@@ -593,6 +593,23 @@ namespace AcCore::Tests
 		assert(Mismatch.Type == EInventoryActionType::None &&
 			Mismatch.Refusal == EInventoryRefusal::AmmoIncompatibleWithLauncher && Mismatch.BlockingItemId == Launcher);
 		assert(State.GetItems().at(Worn).WieldLocation == AmmoSlot && !State.GetItems().at(Incoming).bWielded);
+
+		// MATTEKAR-17: using arrows of another kind that fit the launcher moves the worn stack to the
+		// backpack and then wields them, as retail's AutoWield does. Virindi Tank equips its arrows this way.
+		constexpr uint32_t Broadheads = 0x80000005;
+		DescribeAmmo(Broadheads, 125, 1, 30);
+		Apply({0xF7B0, Player, ++Sequence, 0x22, Broadheads, Player, 3, 0});
+		const FInventoryIntent UseBroadheads{EInventoryIntent::Use, Broadheads};
+		const FInventoryDecision Swap = PlanInventoryAction(State, UseBroadheads, 0);
+		assert(Swap.Type == EInventoryActionType::PutInContainer && Swap.bAnnounceWieldStow);
+		const FPutInContainer& StowWorn = std::get<FPutInContainer>(Swap.Payload);
+		assert(StowWorn.ItemId == Worn && StowWorn.ContainerId == Player);
+		Apply({0xF7B0, Player, ++Sequence, 0x22, Worn, Player, 0, 0});
+		const FInventoryDecision WieldBroadheads =
+			PlanInventoryAction(State, {EInventoryIntent::Wield, Broadheads}, 0);
+		assert(WieldBroadheads.Type == EInventoryActionType::GetAndWield);
+		assert(std::get<FWieldItem>(WieldBroadheads.Payload).ItemId == Broadheads &&
+			std::get<FWieldItem>(WieldBroadheads.Payload).LocationMask == AmmoSlot);
 	}
 
 	inline void TestOffHandSlotPlacement()

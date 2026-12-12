@@ -61,6 +61,7 @@ class IMattekarRenditionParticipant;
 class FAcAudioRenditionParticipant;
 class UAcWeatherAudioRenderer;
 class UAcShoGateBellAudio;
+class UAcSurfAudio;
 class UAcAssetLibrary;
 enum class EMattekarRenditionChoiceV1 : uint8;
 class USoundWave;
@@ -611,8 +612,9 @@ private:
 	// --- The Sho gate's wind-rung bells (#3452) on the World bus, owned by UAcShoGateBellAudio: placed
 	// strikes from the same swing the gate's material draws. Audible on the same owner gate as weather. ---
 	UPROPERTY(Transient) TObjectPtr<UAcShoGateBellAudio> ShoGateBellAudio;
-	void UpdateShoGateBellAudio(const FAcFrameContextV2& Ctx);
-	void StopShoGateBellAudio();
+	UPROPERTY(Transient) TObjectPtr<UAcSurfAudio> SurfAudio = nullptr;
+	void UpdateExteriorAudio(const FAcFrameContextV2& Ctx);
+	void StopExteriorAudio();
 
 	// --- DID -> USoundWave async resolver (PR-B) ---
 	// The generated registry (committed, /Game/Mattekar/Audio), loaded once at Initialize.

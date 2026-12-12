@@ -46,6 +46,16 @@ void UMattekarSettingsSubsystem::SetDraftSurfaceDetailEnabled(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
+void UMattekarSettingsSubsystem::SetDraftWinterEnabled(bool bValue)
+{
+	if (!SettingsModel || bDisplayConfirmationPending)
+	{
+		return;
+	}
+	SettingsModel->EditDraft().bWinterEnabled = bValue;
+	SettingsModel->RefreshDirty();
+}
+
 void UMattekarSettingsSubsystem::SetDraftAutoExposureEnabled(bool bValue)
 {
 	if (!SettingsModel || bDisplayConfirmationPending)

@@ -353,6 +353,18 @@
       ]
     },
     {
+      "id": "freesound-surf-recordings",
+      "name": "Shoreline recordings",
+      "by": "amholma, chris_dagorne, plantmonkey and flumpytripod on Freesound",
+      "use": "Distant surf, breakers, small waves and receding foam",
+      "licence": "CC0 1.0 Universal",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "shipped": "always",
+      "notices": [
+        "repo:ue/SourceArt/Mattekar/Audio/Surf/CREDITS.md"
+      ]
+    },
+    {
       "id": "vcsl-sho-gate-bells",
       "name": "Sho gate bell recordings",
       "by": "Versilian Studios LLC and contributors",

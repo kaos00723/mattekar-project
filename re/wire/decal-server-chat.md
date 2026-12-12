@@ -42,8 +42,13 @@ independent of a typed command's acknowledgment.
 
 Without an active host, publication is immediate. Otherwise an offer has the
 existing 300 ms pickup window; acknowledgment extends it to the existing 17 s
-action timeout. Missing or stalled answers release the line. The pending queue
-is bounded to 128 offers; pressure releases its oldest line. Late, duplicate,
+action timeout. Missing or stalled answers release the line. The host reads
+offers in order, one at a time, so each acknowledgment or answer restarts the
+pickup window of every later unacknowledged offer: a burst such as UtilityBelt's
+startup `/myquests` reply (one line per quest flag, hundreds for an old
+character) stays eatable while the host works through it, and a host that stops
+answering still releases the rest one window after its last answer. The pending
+queue is bounded to 2048 offers; pressure releases its oldest line. Late, duplicate,
 unknown or previous-character answers cannot retract or hide a published line.
 Closing or changing the character clears pending server offers.
 

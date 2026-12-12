@@ -21,7 +21,29 @@ def custom(material, description, code, bindings, kind=unreal.CustomMaterialOutp
     return result
 
 
-def build(material):
+def feed_leaf_mask(material,uv,shared_vertex):
+    """Give the wet film this tree's leaf texels (UV.x < 1.5, 0 <= UV.y <= 1.01, the texels that
+    transmit light) in place of its vertex colour. The film reads leaf where green exceeds red;
+    autumn foliage is orange in its vertex colour, so the whole canopy took the glossy bark film."""
+    editing=unreal.MaterialEditingLibrary
+    films=[e for e in editing.get_material_expressions(material)
+           if isinstance(e,unreal.MaterialExpressionCustom)
+           and e.get_editor_property('description')=='Vegetation moving water film']
+    if len(films)!=1:
+        raise RuntimeError('Expected one vegetation wet film, found '+str(len(films)))
+    film=films[0]
+    names=[str(name) for name in editing.get_material_expression_input_names(film)]
+    previous=editing.get_inputs_for_material_expression(material,film)[names.index('Color')]
+    mask=custom(material,'Leaf texels from UV roles for the wet film',
+        'float Leaf=(1-step(1.5,UV.x))*step(0,UV.y)*step(UV.y,1.01); return float3(1-Leaf,Leaf,0);',
+        [('UV',uv,'')])
+    if not editing.connect_material_expressions(mask,'',film,'Color'):
+        raise RuntimeError('Cannot feed the leaf mask to the wet film')
+    if isinstance(previous,unreal.MaterialExpressionVertexColor) and previous!=shared_vertex:
+        editing.delete_material_expression(material,previous)
+
+
+def build(material,leaf_mask_from_uv=False):
     editing=unreal.MaterialEditingLibrary
     with batch(material) as graph:
         clear_expressions(material)
@@ -141,6 +163,8 @@ return lerp(ivory,float3(.055,.052,.038),torn*.86);
         editing.connect_material_property(relief,'',unreal.MaterialProperty.MP_NORMAL)
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material,True):
             raise RuntimeError('Cannot compose shared vegetation weather')
+        if leaf_mask_from_uv:
+            feed_leaf_mask(material,uv,vertex)
     if graph.errors:
         raise RuntimeError('Autumn tree shaders: '+str(graph.errors))
     return material

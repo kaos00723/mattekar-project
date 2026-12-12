@@ -353,6 +353,32 @@ const FAcInputChord* FAcInputBindingSet::Find(FName ActionId,
 	return nullptr;
 }
 
+bool FAcInputBindingSet::MatchesKeyboardPress(FName ActionId, const FKey& Key, const FModifierKeysState& Modifiers) const
+{
+	for (const EAcInputBindingSlot Slot : {EAcInputBindingSlot::Primary, EAcInputBindingSlot::Secondary})
+	{
+		const FAcInputChord* Chord = Find(ActionId, EAcInputBindingDevice::KeyboardMouse, Slot);
+		if (Chord && Chord->IsValid() && Chord->Key == Key && Chord->MatchesModifiers(Modifiers, false))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool FAcInputBindingSet::HasKeyboardBinding(FName ActionId) const
+{
+	for (const EAcInputBindingSlot Slot : {EAcInputBindingSlot::Primary, EAcInputBindingSlot::Secondary})
+	{
+		const FAcInputChord* Chord = Find(ActionId, EAcInputBindingDevice::KeyboardMouse, Slot);
+		if (Chord && Chord->IsValid())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 FAcInputChord* FAcInputBindingSet::FindMutable(FName ActionId,
 	EAcInputBindingDevice Device, EAcInputBindingSlot Slot)
 {

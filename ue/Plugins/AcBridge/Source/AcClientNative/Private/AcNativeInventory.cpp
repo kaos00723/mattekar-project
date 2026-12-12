@@ -750,7 +750,7 @@ void FAcNativeSessionWorker::ObserveInventory(const AcCore::FInboundMessage& Mes
 		{
 			if (const uint32* ErrorCode = std::get_if<uint32>(&Event->Payload))
 			{
-				FinishSpellCast(*ErrorCode ? AcDecal::EResult::Refused : AcDecal::EResult::Succeeded, *ErrorCode);
+				FinishSpellCast();
 				return;
 			}
 		}

@@ -1,5 +1,6 @@
 #include "AcDarkVolume.h"
 
+#include "AcOwnPrimitiveData.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
@@ -35,6 +36,7 @@ UStaticMeshComponent* AcDarkVolume::Create(AActor& Owner, USceneComponent& Paren
 	Dark->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Dark->SetCanEverAffectNavigation(false);
 	Dark->SetCastShadow(false);
+	AcOwnPrimitiveData::Mark(*Dark);
 	return Dark;
 }
 

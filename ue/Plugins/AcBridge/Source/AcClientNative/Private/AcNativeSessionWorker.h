@@ -320,7 +320,9 @@ private:
 	/** #5387: the kept windows' visibility the host last showed, stored in the player module (the logoff's write). */
 	void StoreKeptWindowVisibility(double Now);
 	void PostGameplayNotice(const TCHAR* Text, bool bScreen = true);
-	AcDecal::EResult SendSpellCast(uint32 SpellId, uint32 Selection, uint64 DecalTicket = 0);
+	/** OutTarget, when given, receives the target the cast went to: 0 for an untargeted or refused cast. */
+	AcDecal::EResult SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget = nullptr);
+	void LogDecalCast(uint32 SpellId, uint32 Target, AcDecal::EResult Result);
 	void PumpDecalAction(double Now);
 	void PublishServerChatLocked(FAcNativeUiEvent Event, const uint8* Data, size_t Size, double Now);
 	void PublishResolvedServerChatLocked(FAcNativeUiEvent Event);
@@ -423,7 +425,8 @@ private:
 	AcDecal::EResult SetDecalCombatMode(const AcDecal::FRequest& Request, double Now);
 	// A plugin's melee attack request, applied as the ordinary combat inputs (#7033).
 	AcDecal::EResult RequestDecalAttack(const AcDecal::FRequest& Request, double Now);
-	void FinishSpellCast(AcDecal::EResult Result, uint32 Detail = 0);
+	// Frees the use slot a cast held until ACE's UseDone or its deadline.
+	void FinishSpellCast();
 	AcDecal::EResult SelectDecalItem(uint32 ObjectId);
 	void UseDecalItem(const AcDecal::FRequest& Request, uint64 Ticket, double Now);
 	AcDecal::EResult MakeDecalInventoryIntent(const AcDecal::FRequest& Request, AcCore::FInventoryIntent& OutIntent) const;
@@ -661,7 +664,8 @@ private:
 	void PublishServerChatOfferLocked(FServerChatOffer& Offer);
 	TArray<FServerChatOffer> PendingServerChatOffers; // UpdateMutex, in publication order
 	uint32 NextServerChatOfferSequence = 0; // Keep advancing across character changes.
-	static constexpr int32 MaxServerChatOffers = 128;
+	// Room for a whole /myquests reply, one line per quest flag, which UtilityBelt eats at login.
+	static constexpr int32 MaxServerChatOffers = 2048;
 	static constexpr int32 MaxEntryText = 32;
 	AcCore::FChatRoomTracker ChatRooms{}; // UpdateMutex
 	TMap<uint32, double> PendingChatReceipts; // transport thread
@@ -756,6 +760,16 @@ private:
 		uint32 StartupAdmission = 0;
 	};
 	AcCore::TNativeSmartBoxFrames<FQueuedSmartBoxMessage> SmartBoxFrames;
+	/** The last plugin cast logged and how often it repeated since, so a plugin's retry loop logs as one run. */
+	struct FDecalCastLogRun
+	{
+		uint32 SpellId = 0;
+		uint32 Target = 0;
+		uint32 Result = 0;
+		uint32 Repeats = 0;
+		bool bActive = false;
+	};
+	FDecalCastLogRun DecalCastLogRun; // Worker thread.
 	AcCore::FPlayerMovementSnapshot MovementSnapshot; // UpdateMutex, published by the transport thread.
 	struct FViewerSource
 	{
@@ -954,7 +968,6 @@ private:
 	bool bDecalInventoryRepliesOnSend = false;
 	double InventoryDeadline = 0.0;
 	double SpellDeadline = 0.0;
-	uint64 DecalSpellTicket = 0;
 	bool bUseDoneUncertain = false;
 	double LastItemUse = -ItemUseInterval;
 	bool bInventoryQueued = false;

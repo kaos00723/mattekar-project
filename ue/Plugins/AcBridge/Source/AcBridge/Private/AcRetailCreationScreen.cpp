@@ -208,7 +208,8 @@ void UAcRetailCreationScreen::SetPage(int32 Page)
 
 FReply UAcRetailCreationScreen::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
-	if (!DialogSurface && (Event.GetKey() != EKeys::G || !bEditingName) &&
+	// A key that types a character goes to the name being typed, whatever the player bound the toggle to.
+	if (!DialogSurface && (!bEditingName || Event.GetCharacter() == 0) &&
 		Domain->HandleNativeRosterViewKey(Event))
 	{
 		return FReply::Handled();

@@ -11,8 +11,11 @@ class IConsoleVariable;
  */
 namespace MattekarGpuCrashDiagnostics
 {
-	/** Turns Variable on when Channel is test and nothing has set it yet; returns whether it did. */
-	bool ApplyTestChannelDefault(IConsoleVariable& Variable, const FString& Channel);
+	/**
+	 * Turns Variable on when Channel is test and nothing has set it yet; returns whether it did. Exported for the
+	 * other test-channel switches (ac.Seasons.Available, ADR 0062).
+	 */
+	MATTEKARSETTINGSBOOTSTRAP_API bool ApplyTestChannelDefault(IConsoleVariable& Variable, const FString& Channel);
 
 	/** Applies the test-channel default to r.GPUCrashDebugging.Aftermath.ResourceTracking for this install. */
 	void ApplyAtStartup();

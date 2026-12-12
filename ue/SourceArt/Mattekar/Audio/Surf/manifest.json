@@ -1,0 +1,100 @@
+{
+  "sounds": [
+    {
+      "file": "bed_01.wav",
+      "role": "bed"
+    },
+    {
+      "file": "break_01.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_02.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_03.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_04.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_05.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_06.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_07.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_08.wav",
+      "role": "break"
+    },
+    {
+      "file": "break_09.wav",
+      "role": "break"
+    },
+    {
+      "file": "lap_01.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_02.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_03.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_04.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_05.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_06.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_07.wav",
+      "role": "lap"
+    },
+    {
+      "file": "lap_08.wav",
+      "role": "lap"
+    },
+    {
+      "file": "wash_01.wav",
+      "role": "wash"
+    },
+    {
+      "file": "wash_02.wav",
+      "role": "wash"
+    },
+    {
+      "file": "wash_03.wav",
+      "role": "wash"
+    },
+    {
+      "file": "wash_04.wav",
+      "role": "wash"
+    },
+    {
+      "file": "wash_05.wav",
+      "role": "wash"
+    },
+    {
+      "file": "wash_06.wav",
+      "role": "wash"
+    }
+  ]
+}

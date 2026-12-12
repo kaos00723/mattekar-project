@@ -160,6 +160,15 @@ manifest, provenance and
 kept in the private art repository. Courtesy Credits come from `licenses/components.json`
 and `licenses/third_party/weather/`.
 
+## Bundled surf recordings
+
+The shoreline ambience, breaking waves and backwash use [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+field recordings by amholma, chris_dagorne, plantmonkey and flumpytripod from Freesound.
+The prepared PCM files, manifest, provenance and
+[recording credits](ue/SourceArt/Mattekar/Audio/Surf/CREDITS.md) live in
+`ue/SourceArt/Mattekar/Audio/Surf/`. The source recordings and preparation recipe live
+in the private art repository.
+
 ## Bundled Sho gate bell recordings
 
 The bronze bells on the Sho ceremonial gate use three CC0 1.0 "Hand Bells, Nepalese" strikes

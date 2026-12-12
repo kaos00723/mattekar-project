@@ -271,6 +271,8 @@ void UAcPreWorldScreen::ApplyWaitingState(bool bWaiting)
 		BrandStatusText->SetVisibility(
 			bWaiting ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+	bTipWaiting = bWaiting;
+	UpdateTipVisibility();
 }
 
 UAcPreWorldRosterButton* UAcPreWorldScreen::FindOrAddRosterRow(int32 RowSlot)

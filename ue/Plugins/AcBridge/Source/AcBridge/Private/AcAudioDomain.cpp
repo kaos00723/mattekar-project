@@ -17,6 +17,7 @@
 #include "AcSoundRegistry.h"
 #include "AcWeatherAudioRenderer.h" // PR-F: owned weather-audio sub-service (rain bed + thunder rendering)
 #include "AcShoGateBellAudio.h"     // #3452: the Sho gate bells
+#include "AcSurfAudio.h"
 #include "AcAssetLibrary.h"
 #include "AcRuntimeContentArchive.h" // ADR 0033 P3: FAcRuntimeContentArchive (sound record reader)
 #include "AcRuntimeSound.h"          // ADR 0033 P3: FAcRuntimeSound::Decode + UAcRuntimeSoundWave
@@ -138,6 +139,7 @@ void UAcAudioDomain::Initialize(UAcBridgeSubsystem& Owner)
 	WeatherAudioRenderer->BeginLoadSounds();
 	ShoGateBellAudio = NewObject<UAcShoGateBellAudio>(this);
 	ShoGateBellAudio->BeginLoadSounds();
+	SurfAudio = NewObject<UAcSurfAudio>(this);
 	LoadRegistry();
 	// Open the runtime sound archive before registering so the participant advertises the runtime
 	// service capability (captured once at registration) only when the archive is ready.
@@ -315,7 +317,7 @@ void UAcAudioDomain::Deinitialize()
 	{
 		WeatherAudioRenderer->Reset(); // PR-F: silence the rain bed, drop scheduled thunder, destroy the rain voice
 	}
-	StopShoGateBellAudio();
+	StopExteriorAudio();
 	PrewarmedWaves.Reset();
 	WaveCandidateIdentities.Reset();
 	WaveCatalogEpochs.Reset();
@@ -358,7 +360,7 @@ void UAcAudioDomain::OnBridgeLost()
 	StopWeatherAudio();
 	StopNativeOriginalViewRainAudio();
 	StopAmbientAudio();
-	StopShoGateBellAudio();
+	StopExteriorAudio();
 	DeferredInterfaceCues.Reset();
 	if (WeatherAudioRenderer)
 	{
@@ -439,7 +441,7 @@ void UAcAudioDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// client-sound REPLAY ownership + the bridge reader connection (it is Mattekar's own weather audio,
 	// driven by the weather seam), so it is updated here before the ownership/reader logic below.
 	UpdateWeatherAudio(Ctx);
-	UpdateShoGateBellAudio(Ctx);
+	UpdateExteriorAudio(Ctx);
 
 	FAcBridgeReader* Reader = Subsystem->GetReader();
 	if (Reader == nullptr || !Reader->IsConnected())
@@ -540,7 +542,7 @@ void UAcAudioDomain::TickDirectEndpointCleanup()
 	{
 		StopAllOwnedVoices();
 		StopWeatherAudio();
-		StopShoGateBellAudio();
+		StopExteriorAudio();
 		bDirectVoicesCleaned = true;
 		UE_LOG(LogAcAudio, Log,
 			TEXT("[audio] P5F direct endpoint reached; all UE-owned voices are silent"));
@@ -991,32 +993,60 @@ void UAcAudioDomain::UpdateWeatherAudio(const FAcFrameContextV2& Ctx)
 	}
 }
 
-void UAcAudioDomain::StopShoGateBellAudio()
+void UAcAudioDomain::StopExteriorAudio()
 {
 	if (ShoGateBellAudio)
 	{
 		ShoGateBellAudio->Stop();
 	}
+	if (SurfAudio)
+	{
+		SurfAudio->Stop();
+	}
 }
 
-void UAcAudioDomain::UpdateShoGateBellAudio(const FAcFrameContextV2& Ctx)
+void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 {
-	if (!ShoGateBellAudio)
-	{
-		return;
-	}
-	// Placed world sounds Mattekar renders itself, like the weather: audible while it owns world audio, the
-	// listener is placed and outside (an enclosed interior hears no exterior soundscape).
-	const FName WorldBusName(TEXT("World"));
-	USoundClass* const WorldBus = GetBusClass(WorldBusName);
 	UWorld* const World = Ctx.World;
 	const bool bAudible = GetPresentationTarget() == EAcAudioPresentation::Remastered &&
 		(Ownership == EOwnership::Active || Ownership == EOwnership::DirectPending) &&
-		Ctx.bInWorld && World != nullptr && WorldBus != nullptr && bHaveListenerPose &&
+		Ctx.bInWorld && World && bHaveListenerPose &&
 		FAcAudioEnvironmentPolicy::AllowsExteriorSoundscape(Ctx.WorldPresentation().bSuppressOverworld);
 	if (!bAudible)
 	{
-		ShoGateBellAudio->Stop();
+		StopExteriorAudio();
+		return;
+	}
+
+	static const FName Ambience(TEXT("Ambience"));
+	if (SurfAudio)
+	{
+		USoundClass* const Bus = GetBusClass(Ambience);
+		if (WorldStreamer && Assets && Assets->WeatherMPC && Bus)
+		{
+			SurfAudio->Update(*World, *WorldStreamer, *Assets->WeatherMPC, *Bus, ListenerLocation,
+				[this, World, Bus](USoundWave& Wave, const FVector& Location, float Volume)
+				{
+					UAudioComponent* Voice = nullptr;
+					SpawnBusVoice(World, &Wave, Bus, Ambience, EBusVoiceMix::Attenuated, Location, 0.2f, Volume,
+						false, 0, false, 0, EAcVoiceClass::Idle, false, &Voice);
+					return Voice;
+				});
+		}
+		else
+		{
+			SurfAudio->Stop();
+		}
+	}
+
+	const FName WorldBusName(TEXT("World"));
+	USoundClass* const WorldBus = GetBusClass(WorldBusName);
+	if (!ShoGateBellAudio || !WorldBus)
+	{
+		if (ShoGateBellAudio)
+		{
+			ShoGateBellAudio->Stop();
+		}
 		return;
 	}
 	const AcShoGateBells::FWind Wind = UAcShoGateBellAudio::ReadWind(*World, Assets ? Assets->BiomeMotionMPC : nullptr);

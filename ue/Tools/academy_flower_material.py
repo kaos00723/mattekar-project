@@ -75,7 +75,7 @@ def build(material, *, pigment_code=None, roughness_code=None):
             [('Force', motion, 'WorldPositionOffset'), ('Position', position, ''),
              ('Root', root, ''), ('Weight', color, 'A')])
         prop(offset, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
-        if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material, True):
+        if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material, True, False, True):
             raise RuntimeError('Cannot compose the shared vegetation weather response')
     if graph.errors:
         raise RuntimeError('Wildflower shader errors: ' + str(graph.errors))

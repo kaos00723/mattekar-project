@@ -105,6 +105,7 @@ void UAcSettingsWidget::HandleMonoDownmixChanged(bool bChecked) { if (!Shell.bRe
 void UAcSettingsWidget::HandleReducedDynamicsChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftReducedDynamics(bChecked); } }
 void UAcSettingsWidget::HandleVSyncChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftVSync(bChecked); } }
 void UAcSettingsWidget::HandleSurfaceDetailChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftSurfaceDetailEnabled(bChecked); } }
+void UAcSettingsWidget::HandleWinterChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftWinterEnabled(bChecked); } }
 void UAcSettingsWidget::HandleAutoExposureChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftAutoExposureEnabled(bChecked); } }
 void UAcSettingsWidget::HandleDepthOfFieldChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftDepthOfFieldEnabled(bChecked); } }
 void UAcSettingsWidget::HandleFrameRateChanged(float Value) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftFrameRateLimit(SnapToSliderStep(FrameRateSlider, Value)); } }

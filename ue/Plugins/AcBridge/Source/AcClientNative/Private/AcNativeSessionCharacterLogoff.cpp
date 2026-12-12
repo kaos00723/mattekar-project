@@ -139,10 +139,6 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 		{
 			Decal->Reply(DecalInventoryTicket, AcDecal::EResult::StaleSession);
 		}
-		if (DecalSpellTicket)
-		{
-			Decal->Reply(DecalSpellTicket, AcDecal::EResult::StaleSession);
-		}
 		if (Vendor.Id)
 		{
 			RecordDecalVendorClose(Vendor.Id);
@@ -239,7 +235,6 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	bUseDoneUncertain = false;
 	LastItemUse = -ItemUseInterval;
 	DecalInventoryTicket = 0;
-	DecalSpellTicket = 0;
 	PublishedBurdenWeight = 0;
 	PublishedBurdenCapacity = 0;
 	SelectedObjectId = 0;

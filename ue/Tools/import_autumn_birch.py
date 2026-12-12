@@ -18,7 +18,7 @@ def build():
         'TREE_MATERIAL':'M_temperate_autumn_birch','TREE_BARK':False})
     material,mesh=result['material'],result['mesh']
     from autumn_birch_material import build as build_material
-    build_material(material)
+    build_material(material,leaf_mask_from_uv=True)
     editor=unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     settings=mesh.get_editor_property('nanite_settings')
     settings.enabled=False

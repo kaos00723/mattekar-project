@@ -35,6 +35,7 @@ notification from the incoming VendorInfo event.
 | 0x00439381 | 4 | Minimum display width, written by the helper |
 | 0x0043938B | 4 | Minimum display height, written by the helper |
 | 0x008379A8 | 8 | `Timer::cur_time`: synchronized seconds from the [native game clock](../wire/game-time.md#decal-clock) |
+| 0x008379B0 | 8 | Client uptime: the sidecar's seconds since it mapped the image, written before each radar tick |
 | 0x008379E4 | 4 | Client projection pointer |
 | 0x00871354 | 4 | Vendor UI projection pointer |
 | 0x00844D68 | 4 | `CPhysicsObj::player_object`: the player's physics projection, or null out of world |
@@ -44,6 +45,7 @@ notification from the incoming VendorInfo event.
 | 0x006AB1D0 | 1 | Readable zero at vendor-close fallback |
 | 0x006AB220 | 1 | Readable zero at vendor-open fallback |
 | 0x006A94A0 | 1 | Readable zero at appraisal fallback (`CM_Item::Event_Appraise`) |
+| 0x00508E60 | 1 | Readable zero at visible-object fallback (`CObjectMaint::UpdateVisibleObjectList`) |
 
 The process maps zero-filled, data-only pages. A call-site page is writable
 for the installed helper's operand stores. Windows denies the helper's
@@ -59,9 +61,16 @@ The sidecar restores read access to that page before the CLR tries to create
 the fallback delegate. Shutdown restores each opened page's prior protection.
 The CLR can construct delegates for the listed fallback addresses. An
 execute fault there redirects to the corresponding compiled sidecar
-handler. The visible-object, login, description, logoff and UI mode sites
-are supplied for startup registration only. No retail target code is read
-for any entry.
+handler. The login, description, logoff and UI mode sites are supplied for
+startup registration only. No retail target code is read for any entry.
+
+The helper raises its `RadarUpdate` event from its detour on the visible-object
+site (`CObjectMaint::UpdateVisibleObjectList`, thiscall with no stack arguments),
+which the retail client runs about once a second. UtilityBelt's dungeon map loads
+its landblock on that event (without it the map stays blank), and its inventory
+and vendor tools poll on it. While the game state is `In_Game` the sidecar calls
+the installed detour once a second from its frame, with `*(0x00842ADC)` as the
+receiver; the detour's call on to the original entry redirects to a no-op.
 
 UtilityBelt's plugin core asks the CLR for a delegate to `CM_Item::Event_Appraise`
 (`bool __cdecl(uint iid)`, [client-functions.md](client-functions.md)). Creating that

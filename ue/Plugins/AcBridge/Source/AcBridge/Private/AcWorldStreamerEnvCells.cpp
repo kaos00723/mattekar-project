@@ -9,6 +9,7 @@
 #include "AcDungeonChandelierFit.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcOccupantLighting.h"
+#include "AcOwnPrimitiveData.h"
 #include "AcSandEntrance.h"
 #include "AcFireComponent.h"
 #include "AcGiantMushroomLightComponent.h"
@@ -1362,9 +1363,9 @@ void UAcWorldStreamer::ReapplyEnvCellInteriorAmbient()
 			TInlineComponentArray<UMeshComponent*> Meshes(Actor);
 			for (UMeshComponent* Mesh : Meshes)
 			{
-				// Static props also own particle primitives. Their authored emission must
-				// not inherit the room geometry's exposure-compensated ambient boost.
-				if (!Mesh || Mesh->IsA<UAcParticlePrimitive>())
+				// Static props also own particle primitives and effect volumes, whose custom
+				// data is their own (AcOwnPrimitiveData): the ambient must not land in it.
+				if (!Mesh || AcOwnPrimitiveData::IsOwned(*Mesh))
 				{
 					continue;
 				}
@@ -1465,7 +1466,7 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 		TInlineComponentArray<UMeshComponent*> Meshes(Actor);
 		for (UMeshComponent* Mesh : Meshes)
 		{
-			if (Mesh == nullptr || Mesh->IsA<UAcParticlePrimitive>())
+			if (Mesh == nullptr || AcOwnPrimitiveData::IsOwned(*Mesh))
 			{
 				continue;
 			}

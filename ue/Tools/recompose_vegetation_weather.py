@@ -7,7 +7,8 @@ Run in the editor (not during PIE) after changing the vegetation wet shaders:
 It finds the masters that hold the film node by scanning Content for the node's description
 (scratch auditions under _LocalArtAuditions are skipped), keeps the film each already has (tree
 or grass, and for grass the glossy dressing lobe or the foliage lobe), with the biome stone and bark
-masters always on the dressing lobe (#3816), then saves the masters whose code changed. Review the
+masters always on the dressing lobe (#3816) and the bark-less tree masters in ALL_LEAF always on the
+leaf film, then saves the masters whose code changed. Review the
 result with git; composing also touches the graph, so there is no in-session dry run.
 """
 
@@ -20,6 +21,11 @@ DRESSING = {"M_BiomeBark", "M_BiomeStone", "M_BiomeTundraStone", "M_ShrubStone"}
 # GrassWetDressing's specular line: stone masters copied from the biome stone (M_MountainSlate,
 # M_TundraSlate) carry the dressing lobe under their own names.
 DRESSING_LOBE = "WetSpecular = lerp(DrySpecular, 0.75, Film);"
+# Tree masters with no bark: their vertex colour is a pigment or white, not a leaf mask, so the
+# colour rule read their fronds as bark and gave them the glossy bark film.
+ALL_LEAF = {"M_AcademyFern", "M_AcademyRosette", "M_AcademyYellowFlower", "M_CandethCanopyLeaf",
+            "M_CandethSunlitLeaf", "M_ForestTallFern", "M_ShorelineCattails"}
+ALL_LEAF_LINE = "float Leaf = 1.0; // AllLeaf"
 
 
 def film_nodes(material):
@@ -51,15 +57,16 @@ def main():
             failed.append("%s (%d film nodes)" % (path, len(nodes)))
             continue
         before = nodes[0].get_editor_property("code")
-        tree = "Color.r" in before
+        tree = "BarkWet" in before
         foliage = not tree and material.get_name() not in DRESSING and DRESSING_LOBE not in before
-        if not library.compose_vegetation_weather(material, tree, foliage):
+        all_leaf = tree and (material.get_name() in ALL_LEAF or ALL_LEAF_LINE in before)
+        if not library.compose_vegetation_weather(material, tree, foliage, all_leaf):
             failed.append(path)
             continue
         if film_nodes(material)[0].get_editor_property("code") == before:
             unchanged.append(path)
             continue
-        changed.append("%s (%s)" % (path, "tree" if tree else "foliage" if foliage else "dressing"))
+        changed.append("%s (%s)" % (path, ("leaf tree" if all_leaf else "tree") if tree else "foliage" if foliage else "dressing"))
         unreal.MaterialEditingLibrary.recompile_material(material)
         unreal.EditorAssetLibrary.save_loaded_asset(material, False)
     for line in changed:

@@ -31,7 +31,7 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 	if (SpellDeadline && Now >= SpellDeadline)
 	{
 		bUseDoneUncertain = true;
-		FinishSpellCast(AcDecal::EResult::TimedOut);
+		FinishSpellCast();
 	}
 	ExpireInventory(Now);
 	FAcNativeGameplayCommand Command;

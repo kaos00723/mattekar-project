@@ -1,7 +1,9 @@
 #include "AcLegacyViewSurface.h"
 
 #include "AcLegacyViewDomain.h"
+#include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
+#include "AcSeasonDomain.h"
 #include "AcOriginalViewBrightness.h"
 #include "AcUiZBands.h"
 #include "Containers/UnrealString.h"
@@ -132,6 +134,12 @@ void UAcLegacyViewDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	SyncViewSwitchTiming(Ctx.bInWorld ? Ctx.World : nullptr);
 #endif
 	TickPresentation(Ctx, Dt);
+	// The season domain ticks before this one; let it see this frame's mode so leaving Original View restores the
+	// season (and its MPC driver) on the same frame (ADR 0062).
+	if (UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr)
+	{
+		Season->RefreshInputs();
+	}
 	SyncOriginalViewBrightness(Ctx.World);
 #if !UE_BUILD_SHIPPING
 	SubmitViewSwitchTiming();

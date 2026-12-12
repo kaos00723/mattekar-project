@@ -1,0 +1,302 @@
+{
+  "sources": [
+    {
+      "file": "DistantSurf-372181.mp3",
+      "id": 372181,
+      "sha256": "3eae88653d26510368d305e0f2bc2030fe4e27a8a6682e50e5a80d73ce28e16e",
+      "bytes": 801792,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/amholma/sounds/372181/",
+      "author": "amholma",
+      "title": "Ocean Noise - Surf",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Breakers-426076.mp3",
+      "id": 426076,
+      "sha256": "931332ae6d38cc03cf3fd794c05996b94f4cbe68713e28afd6f23f446507be3b",
+      "bytes": 1927296,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/chris_dagorne/sounds/426076/",
+      "author": "chris_dagorne",
+      "title": "Storm waves breaking on sandy beach in Bournemouth - clean recording",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "SmallWaves-459813.mp3",
+      "id": 459813,
+      "sha256": "b099dfb86ed5cc567cdeb174529af291bf5f60de709ed41b142cd456847a14c1",
+      "bytes": 1491116,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/plantmonkey/sounds/459813/",
+      "author": "plantmonkey",
+      "title": "Waves on a sand bar",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Foam-845414.mp3",
+      "id": 845414,
+      "sha256": "13050f3a8f5c16d8df619f15b4dbfbbf9dd6821cd31eee8575e84f3ba298007a",
+      "bytes": 1191168,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/flumpytripod/sounds/845414/",
+      "author": "flumpytripod",
+      "title": "Beach Waves Crashing and Fizzing",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "bed_01.wav",
+      "source": "DistantSurf-372181.mp3",
+      "start": 0.45,
+      "duration": 33.5,
+      "gain_db": 19.495,
+      "sha256": "22c7ddea43e1dded3acf5e828f78be144126902ef0f8261b7c32bacc9f86dde0",
+      "loop_crossfade_s": 2.5
+    },
+    {
+      "file": "break_01.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 1.4,
+      "duration": 5.5,
+      "gain_db": 6.96,
+      "sha256": "9c30f057163fbc1fe876ad6e4cf20cb7064de06de1107466eef18521f0d7f069",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_02.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 14.1,
+      "duration": 5.5,
+      "gain_db": 7.824,
+      "sha256": "ce2e17491124a6c4b8903aee7a0a5ffbeff92333ecfa1fcda869fa42da95fe37",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_03.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 21,
+      "duration": 5.5,
+      "gain_db": 8.662,
+      "sha256": "5e2a1c2ff26da74c5f9a2d9cf2eef6ae157478111e5de377f19d0552da9aaad1",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_04.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 26.7,
+      "duration": 5.5,
+      "gain_db": 10.437,
+      "sha256": "44e177192b83233d89a92e82a05e3ea2433bf760979cd7fee77136300aa75e57",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_05.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 37,
+      "duration": 5.5,
+      "gain_db": 9.53,
+      "sha256": "87fba3c4dc19fc03b41b89b5d6a374d3dbbe5ba377e71e415871bd646b7282d2",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_06.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 51.1,
+      "duration": 5.5,
+      "gain_db": 11.776,
+      "sha256": "158842eef022fa47c76f26a73180771b66dd2768597740b33bf605508b1d5746",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_07.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 57.3,
+      "duration": 5.5,
+      "gain_db": 10.871,
+      "sha256": "abc0baec60fc0bf5d7d71917e1fbefaee3b99558774a86fca7a13a88bec891f8",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_08.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 65,
+      "duration": 5.5,
+      "gain_db": 9.265,
+      "sha256": "afb10bdbc6ba40a72cb27a0bb70ce76ef617c23eb9750ae9933d4f710cbd669f",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "break_09.wav",
+      "source": "Breakers-426076.mp3",
+      "start": 77,
+      "duration": 5.5,
+      "gain_db": 11.394,
+      "sha256": "1ca6160a14c573c68a1ccefff9aafbeeb14b75d5a8555bd18e1022ae1f9d4c12",
+      "fade_in_s": 0.68,
+      "fade_out_s": 2.8
+    },
+    {
+      "file": "lap_01.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 6.55,
+      "duration": 3.9,
+      "gain_db": 8.153,
+      "sha256": "afac63c60fe5f9831b808d7641b6db3c03d446ec6db02d2998a6bbda6f6db3b7",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_02.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 14.5,
+      "duration": 3.9,
+      "gain_db": 7.865,
+      "sha256": "2f8c06e47cdc4bf3da6a6406aa2cecdfca0abc1d0e9ecb8be86f51f3d7bf3fc0",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_03.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 22.6,
+      "duration": 3.9,
+      "gain_db": 9.52,
+      "sha256": "42d2c914c74409571a48de3c11af6193b85a20e225886acfb1316624a3f20f1c",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_04.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 30.3,
+      "duration": 3.9,
+      "gain_db": 5.054,
+      "sha256": "1aeed3d3bfd8197c3e30d377ad8c06ba454688c40ebcdb0c53f2344df7ca911e",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_05.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 38,
+      "duration": 3.9,
+      "gain_db": 3.653,
+      "sha256": "b87164fe766430d151b8d9120f2e633c825b6a6d559b8db58f543dc55d1cfdcf",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_06.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 44,
+      "duration": 3.9,
+      "gain_db": 6.936,
+      "sha256": "2b79308ed6fd168ae55dec4cbf5d548b82b23d29d6d82a1fc5fdc4e0849d4551",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_07.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 48.6,
+      "duration": 3.9,
+      "gain_db": 1.421,
+      "sha256": "e0be2fc68aa81abf7550c219101d8e145f03a1d2feca0dc9914adba5a85cbf10",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "lap_08.wav",
+      "source": "SmallWaves-459813.mp3",
+      "start": 56,
+      "duration": 3.9,
+      "gain_db": 6.993,
+      "sha256": "0b7ad35fc831a5394290125551a415e79d21ca13d35ad230f9a6e1088e088b02",
+      "fade_in_s": 0.55,
+      "fade_out_s": 1.5
+    },
+    {
+      "file": "wash_01.wav",
+      "source": "Foam-845414.mp3",
+      "start": 0.15,
+      "duration": 4.9,
+      "gain_db": -2.974,
+      "sha256": "8bc75de74ea6fb6cd1fa371771dc3bfcb59241ffd33e9cde34fa668dfb45b432",
+      "fade_in_s": 0.8,
+      "fade_out_s": 1.9
+    },
+    {
+      "file": "wash_02.wav",
+      "source": "Foam-845414.mp3",
+      "start": 10.25,
+      "duration": 4.9,
+      "gain_db": -5.571,
+      "sha256": "6d417028b7c898f5852b76ab51c26df9085d1e118bc469b3357fe13b91188aef",
+      "fade_in_s": 0.8,
+      "fade_out_s": 1.9
+    },
+    {
+      "file": "wash_03.wav",
+      "source": "Foam-845414.mp3",
+      "start": 18.9,
+      "duration": 4.9,
+      "gain_db": -2.818,
+      "sha256": "a4fb36451e04ab04e3d5f8721d2e99f9f94c8faff21e67c6d6baaa559c1e52e5",
+      "fade_in_s": 0.8,
+      "fade_out_s": 1.9
+    },
+    {
+      "file": "wash_04.wav",
+      "source": "Foam-845414.mp3",
+      "start": 22.35,
+      "duration": 4.9,
+      "gain_db": -0.911,
+      "sha256": "3032df3bc1b77e97cfb8abe3b1ead22a337c1e8062af6bd7156452fdb75953b9",
+      "fade_in_s": 0.8,
+      "fade_out_s": 1.9
+    },
+    {
+      "file": "wash_05.wav",
+      "source": "Foam-845414.mp3",
+      "start": 32.1,
+      "duration": 4.9,
+      "gain_db": -3.015,
+      "sha256": "b6d7129f2689d8cdda051977bab524a32eca94ec36fa7336a326612304999bbc",
+      "fade_in_s": 0.8,
+      "fade_out_s": 1.9
+    },
+    {
+      "file": "wash_06.wav",
+      "source": "Foam-845414.mp3",
+      "start": 35.35,
+      "duration": 4.9,
+      "gain_db": -5.94,
+      "sha256": "7a0bc5be0a30f99a29f86f38da2b0ac5aa1669318ced1fceb844fe25c708baed",
+      "fade_in_s": 0.8,
+      "fade_out_s": 1.9
+    }
+  ],
+  "process": "FFmpeg decode to 32 kHz, mono except stereo bed, DC removal, fades or equal-power loop, gain, PCM16"
+}

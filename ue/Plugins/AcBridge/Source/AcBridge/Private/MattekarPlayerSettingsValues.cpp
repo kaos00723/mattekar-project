@@ -237,6 +237,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 {
 	WeatherQuality = EAcWeatherQuality::High;
 	bSurfaceDetailEnabled = true;
+	bWinterEnabled = false;
 	bAutoExposureEnabled = true;
 	bDepthOfFieldEnabled = true;
 	BrightnessEV = 0.0f;

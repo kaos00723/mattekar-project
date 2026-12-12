@@ -131,7 +131,8 @@ FReply UAcPreWorldScreen::NativeOnPreviewKeyDown(
 		Domain != nullptr ? Domain->GetModel() : nullptr;
 	const bool bTypingCreationName = NameBox && (NameBox->HasKeyboardFocus() ||
 		NameBox->HasUserFocusedDescendants(GetOwningPlayer()));
-	if (!bDeleteConfirmationOpen && (Key != EKeys::G || !bTypingCreationName) && Domain &&
+	// A key that types a character goes to the name being typed, whatever the player bound the toggle to.
+	if (!bDeleteConfirmationOpen && (!bTypingCreationName || InKeyEvent.GetCharacter() == 0) && Domain &&
 		Domain->HandleNativeRosterViewKey(InKeyEvent))
 	{
 		return FReply::Handled();

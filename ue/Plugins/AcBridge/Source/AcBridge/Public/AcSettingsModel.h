@@ -44,6 +44,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bSurfaceDetailEnabled = true;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
+	bool bWinterEnabled = false;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bAutoExposureEnabled = true;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bDepthOfFieldEnabled = true;

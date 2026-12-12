@@ -77,6 +77,7 @@
 #include "AcRetailToolbarDomain.h"
 #include "AcRetailUiDomain.h"
 #include "AcUiModDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcSettingsDomain.h"
 #include "AcSocialDomain.h"
 #include "AcServerDialogDomain.h"
@@ -248,6 +249,10 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Domains.Add(NewObject<UAcMessageShadowDomain>(this));
 	// Retain current-player options before Weather and the presentation/UI consumers read them.
 	Domains.Add(NewObject<UAcSettingsDomain>(this));
+	// ADR 0062: the effective season reads only settings, the asset library's World Art request and Original View's
+	// mode, so it resolves before every presentation reader (the mirror, streamer, far terrain, weather, surface
+	// response and biome dressing).
+	Domains.Add(NewObject<UAcSeasonDomain>(this));
 	Domains.Add(NewObject<UAcObjectMirror>(this));
 	Domains.Add(NewObject<UAcCharacterPresentationDomain>(this));
 	// The crowd budget for the remastered creatures character presentation binds (#4527).

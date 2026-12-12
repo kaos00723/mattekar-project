@@ -346,6 +346,50 @@ AcDecal::EResult FAcNativeSessionWorker::EnterDecalCharacter(const AcDecal::FReq
 	return EResult::Succeeded;
 }
 
+// One line per plugin cast, so a feedback log shows a bot's cast sequence and its refusals (MATTEKAR-16).
+// Busy only means the previous cast still holds the use slot. A cast that repeats the last one exactly
+// (a plugin retrying a refusal) is counted instead, and the count is logged when the run ends or every
+// 100 repeats, so a retry loop cannot crowd the rest out of a feedback report's log excerpt.
+void FAcNativeSessionWorker::LogDecalCast(uint32 SpellId, uint32 Target, AcDecal::EResult Result)
+{
+	if (Result == AcDecal::EResult::Busy)
+	{
+		return;
+	}
+	constexpr uint32 RepeatsPerLine = 100;
+	FDecalCastLogRun& Run = DecalCastLogRun;
+	const uint32 ResultCode = static_cast<uint32>(Result);
+	if (Run.bActive)
+	{
+		if (Run.SpellId == SpellId && Run.Target == Target && Run.Result == ResultCode)
+		{
+			++Run.Repeats;
+			if (Run.Repeats % RepeatsPerLine == 0)
+			{
+				UE_LOG(LogAcNativeDecal, Log, TEXT("Decal plugin cast of spell %u repeated %u more times"),
+					SpellId, RepeatsPerLine);
+			}
+			return;
+		}
+		if (const uint32 Unlogged = Run.Repeats % RepeatsPerLine)
+		{
+			UE_LOG(LogAcNativeDecal, Log, TEXT("Decal plugin cast of spell %u repeated %u more times"),
+				Run.SpellId, Unlogged);
+		}
+	}
+	Run = {SpellId, Target, ResultCode, 0, true};
+	if (Target)
+	{
+		UE_LOG(LogAcNativeDecal, Log, TEXT("Decal plugin cast of spell %u on 0x%08x: result %u"), SpellId, Target,
+			ResultCode);
+	}
+	else
+	{
+		UE_LOG(LogAcNativeDecal, Log, TEXT("Decal plugin cast of spell %u, untargeted: result %u"), SpellId,
+			ResultCode);
+	}
+}
+
 void FAcNativeSessionWorker::PumpDecalAction(double Now)
 {
 	if (!Decal)
@@ -419,11 +463,12 @@ void FAcNativeSessionWorker::HandleDecalRequest(double Now)
 			FScopeLock Lock(&UpdateMutex);
 			Target = SelectedObjectId;
 		}
-		Result = Request.First ? SendSpellCast(Request.First, Target, Ticket) : EResult::InvalidArgument;
-		if (Result == EResult::Succeeded)
-		{
-			return; // The completion goes back to this request after ACE's UseDone.
-		}
+		// Answer once the cast is sent, as retail Decal returns from CastSpell: the sidecar's plugin thread
+		// waits on this reply, and holding it for ACE's UseDone froze the player's chat and plugin windows
+		// for every cast of a buff sequence (MATTEKAR-15). The server's answer reaches plugins as game events.
+		uint32 CastTarget = 0;
+		Result = Request.First ? SendSpellCast(Request.First, Target, &CastTarget) : EResult::InvalidArgument;
+		LogDecalCast(Request.First, CastTarget, Result);
 		break;
 	}
 	case EAction::Confirm:
@@ -638,13 +683,8 @@ AcDecal::EResult FAcNativeSessionWorker::RequestDecalAttack(const AcDecal::FRequ
 	return Refusal ? EResult::Refused : EResult::Succeeded;
 }
 
-void FAcNativeSessionWorker::FinishSpellCast(AcDecal::EResult Result, uint32 Detail)
+void FAcNativeSessionWorker::FinishSpellCast()
 {
-	if (Decal && DecalSpellTicket && !bCloseRequested.load())
-	{
-		Decal->Reply(DecalSpellTicket, Result, Detail);
-	}
-	DecalSpellTicket = 0;
 	FScopeLock Lock(&UpdateMutex);
 	SpellDeadline = 0.0;
 	bInventoryQueued = false;

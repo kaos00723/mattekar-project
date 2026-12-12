@@ -401,9 +401,18 @@ namespace AcCore
 			}
 		}
 		const FPublicWeenieDesc* Worn = FindDescription(State, WornId);
-		if (!Worn || !Item.WeenieClassId || Item.WeenieClassId != Worn->WeenieClassId || IsInTrade(State, WornId))
+		if (!Worn || IsInTrade(State, WornId))
 		{
 			return Refuse(EInventoryRefusal::InvalidTarget);
+		}
+		if (!Item.WeenieClassId || Item.WeenieClassId != Worn->WeenieClassId)
+		{
+			// CPlayerSystem::AutoWield: ammunition that cannot merge into the worn stack makes that
+			// stack the blocker, which goes to the backpack before the new stack is wielded. Virindi
+			// Tank equips its chosen arrows this way and retried forever on a refusal (MATTEKAR-17).
+			FInventoryDecision Stow = PlaceInBackpack(State, WornId, *Worn);
+			Stow.bAnnounceWieldStow = Stow.Type == EInventoryActionType::PutInContainer;
+			return Stow;
 		}
 		const uint32_t WornCount = StackCount(State, WornId, *Worn);
 		if (WornCount >= Worn->MaxStackSize || Quantity > Worn->MaxStackSize - WornCount)

@@ -190,10 +190,10 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 		FString(TEXT("PreWorldCreationSummary,PreWorldPreviewBlock,PreWorldIllustrationBlock,PreWorldMapBlock,")
 			TEXT("PreWorldLorePanel,CreationSkillDetailBeside")));
 	TestNotNull(TEXT("the lore is set on a vellum page"), Find<UAcUiPage>(*Screen, TEXT("PreWorldLorePanel")));
-	TestEqual(TEXT("the Codex block: emblem, wordmark, double rule, tagline, selection, status"),
+	TestEqual(TEXT("the Codex block: emblem, wordmark, double rule, tagline, selection, status, tip"),
 		ChildNames(*Screen, TEXT("PreWorldRosterBrandColumn")),
 		FString(TEXT("PreWorldEmblemPlate,PreWorldRosterBrandFit,PreWorldBrandRuleWidth,PreWorldRosterBrandTagline,")
-			TEXT("PreWorldRosterBrandSelection,PreWorldBrandStatus")));
+			TEXT("PreWorldRosterBrandSelection,PreWorldBrandStatus,PreWorldTipCard")));
 	TestEqual(TEXT("the lockup: the PROJECT kicker over the wordmark, fitted together"),
 		ChildNames(*Screen, TEXT("PreWorldRosterBrandLockup")),
 		FString(TEXT("PreWorldRosterBrandKicker,PreWorldRosterBrand")));

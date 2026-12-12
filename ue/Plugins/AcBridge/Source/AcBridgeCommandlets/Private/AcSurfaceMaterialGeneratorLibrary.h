@@ -12,10 +12,12 @@ class ACBRIDGECOMMANDLETS_API UAcSurfaceMaterialGeneratorLibrary : public UBluep
 public:
 	/** Add coverage-aware vegetation wetness while preserving dry shading and motion. bTree selects
 	 *  the bark/leaf film; otherwise bGrassFoliage selects the softer foliage lobe (M_BiomeFoliage)
-	 *  over the glossy one biome stones and bark keep. */
+	 *  over the glossy one biome stones and bark keep. bAllLeaf gives a tree master with no bark
+	 *  (a fern, rosette, flower or canopy-only master) the leaf film everywhere, whatever its
+	 *  vertex colour holds. */
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Mattekar|Weather")
 	static bool ComposeVegetationWeather(class UMaterial* Material, bool bTree = false,
-		bool bGrassFoliage = false);
+		bool bGrassFoliage = false, bool bAllLeaf = false);
 
 	/** Add the SurfaceTierEnabled/SurfaceTierHigh gates to an already composed vegetation master,
 	 *  leaving its weather code alone. ComposeVegetationWeather adds them itself. */

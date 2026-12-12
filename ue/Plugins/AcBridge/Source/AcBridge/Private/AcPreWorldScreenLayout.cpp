@@ -411,6 +411,34 @@ void UAcPreWorldScreen::BuildRosterBrand(UHorizontalBox* MainContent)
 	BrandStatusText->SetVisibility(ESlateVisibility::Collapsed);
 	RosterBrandColumn->AddChildToVerticalBox(BrandStatusText)->SetPadding(
 		FMargin(0.0f, 22.0f, 0.0f, 0.0f));
+	BuildTipCard();
+}
+
+void UAcPreWorldScreen::BuildTipCard()
+{
+	UTextBlock* TipLabel = AcTextStyle::MakeText(
+		WidgetTree, TEXT("PreWorldTipLabel"), NSLOCTEXT("MattekarPreWorld", "TipLabel", "TIP"),
+		AcTextStyle::EAcTextRole::Caption, 14);
+	AcTextStyle::RegisterTextColor(TipLabel, AcTextStyle::EAcPaletteRole::Accent);
+	TipText = AcTextStyle::MakeText(
+		WidgetTree, TEXT("PreWorldTipText"), FText(), AcTextStyle::EAcTextRole::Body, 18);
+	TipText->SetAutoWrapText(true);
+	UVerticalBox* TipContent = WidgetTree->ConstructWidget<UVerticalBox>(
+		UVerticalBox::StaticClass(), TEXT("PreWorldTipContent"));
+	TipContent->AddChildToVerticalBox(TipLabel)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+	TipContent->AddChildToVerticalBox(TipText);
+	UBorder* TipPanel = AcTextStyle::MakePanel(
+		WidgetTree, TEXT("PreWorldTipPanel"), AcTextStyle::PanelRaised(), FMargin(16.0f, 12.0f));
+	TipPanel->SetContent(TipContent);
+	// At most a short paragraph wide: the column is as wide as its widest part, and a long tip must wrap
+	// rather than widen the Codex block past the wordmark.
+	TipCard = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("PreWorldTipCard"));
+	TipCard->SetMaxDesiredWidth(380.0f);
+	TipCard->SetContent(TipPanel);
+	TipCard->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* TipSlot = RosterBrandColumn->AddChildToVerticalBox(TipCard);
+	TipSlot->SetHorizontalAlignment(HAlign_Center);
+	TipSlot->SetPadding(FMargin(0.0f, 28.0f, 0.0f, 0.0f));
 }
 
 void UAcPreWorldScreen::BuildBrandEmblem()

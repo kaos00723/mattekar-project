@@ -203,6 +203,8 @@ private:
 	/** Automation tests give the domain a model without a bridge (Private/AcUiModelTestAccess.h). */
 	friend struct FAcUiModelTestAccess;
 	friend class UAcPreWorldScreen;
+	/** Whether a press is the player's Original View toggle (their bound keys; F7 on retail's screens without one). */
+	bool IsRosterViewTogglePress(const FKeyEvent& Event) const;
 	friend class UAcRetailCreationScreen;
 	friend class FAcRetailCreationHostTest;
 	friend class FAcPreWorldCoveredWorldTest;

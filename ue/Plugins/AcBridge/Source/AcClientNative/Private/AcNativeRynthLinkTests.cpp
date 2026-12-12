@@ -637,6 +637,12 @@ bool FAcNativeRynthActionsTest::RunTest(const FString& Parameters)
 	Give.Second = 0x80000011u;
 	Give.Amount = 1;
 	TestEqual(TEXT("the refusal left the route free"), Access::Run(*Worker, Give), EActionStatus::Refused);
+	// #7793: Rynth salvages with the panel closed, but only with a salvage tool the player owns.
+	AcCore::RynthLink::FAction Salvage;
+	Salvage.Type = Types::Salvage;
+	Salvage.Object = 0x80000030u;
+	Salvage.Items = {0x80000031u};
+	TestEqual(TEXT("salvage with an unknown tool is refused"), Access::Run(*Worker, Salvage), EActionStatus::Refused);
 	// One item action at a time, as the player's: behind the player's queued one, Rynth's is busy.
 	TestEqual(TEXT("the player's item action queues"),
 		Worker->RequestInventory({AcCore::EInventoryIntent::Move, 0x80000012u}, 1), EAcNativeGameplayResult::Queued);
@@ -700,18 +706,13 @@ bool FAcNativeRynthActionsTest::RunTest(const FString& Parameters)
 	Health.Object = 0x80000021u;
 	TestEqual(TEXT("another object's health is refused"), Access::Run(*Worker, Health), EActionStatus::Refused);
 
-	// No attack outside a matching stance, no salvage without its tool's panel, nothing for an unknown type.
+	// No attack outside a matching stance, nothing for an unknown type.
 	AcCore::RynthLink::FAction Attack;
 	Attack.Type = Types::MeleeAttack;
 	Attack.Object = 0x80000020u;
 	Attack.Second = 2;
 	Attack.Power = 0.5f;
 	TestEqual(TEXT("no attack out of melee"), Access::Run(*Worker, Attack), EActionStatus::Refused);
-	AcCore::RynthLink::FAction Salvage;
-	Salvage.Type = Types::Salvage;
-	Salvage.Object = 0x80000030u;
-	Salvage.Items = {0x80000031u};
-	TestEqual(TEXT("no salvage without the panel"), Access::Run(*Worker, Salvage), EActionStatus::Refused);
 	AcCore::RynthLink::FAction Drop;
 	Drop.Type = 0x1B;
 	TestEqual(TEXT("an unknown type is refused"), Access::Run(*Worker, Drop), EActionStatus::Refused);

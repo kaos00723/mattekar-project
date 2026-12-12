@@ -190,6 +190,10 @@ struct ACBRIDGE_API FAcInputBindingSet
 		EAcInputBindingSlot Slot) const;
 	FAcInputChord* FindMutable(FName ActionId, EAcInputBindingDevice Device,
 		EAcInputBindingSlot Slot);
+	/** Whether Key with exactly Modifiers is one of ActionId's keyboard and mouse chords: a screen that reads keys itself. */
+	bool MatchesKeyboardPress(FName ActionId, const FKey& Key, const FModifierKeysState& Modifiers) const;
+	/** Whether ActionId has a keyboard and mouse chord at all. */
+	bool HasKeyboardBinding(FName ActionId) const;
 	/** The Modern preset. */
 	void ResetToDefaults();
 	/**

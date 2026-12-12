@@ -23,17 +23,19 @@ from import_assets_materials import (
 )
 
 def build_world_origin_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_AcWorld"):
-    """Create/refresh MPC_AcWorld: one vector parameter WorldOriginCm holding the current
-    UWorld::OriginLocation (world-origin rebasing, PR #201). The shader-side WorldPosition node is
-    origin-RELATIVE under rebasing, so any material that maps world position to world-anchored data
-    (M_AcTerrainSplat control/tile UVs) adds WorldOriginCm back to recover absolute AC world cm.
-    The runtime (UAcBridgeSubsystem::MaybeRebaseWorldOrigin) writes it on every rebase; the default
-    (0,0,0) matches the un-rebased origin. Idempotent at the parameter-GUID level: materials bind
-    CollectionParameter nodes by the parameter's hidden FGuid (resolved from the name in
-    PostEditChangeProperty and baked into the compiled shader), and FCollectionParameterBase mints a
-    NEW random GUID per construction -- so once the parameter exists it must NEVER be recreated, or
-    every previously-built material silently loses its binding. The GUID is not script-accessible,
-    which is why identity is preserved by not touching vector_parameters at all on reuse."""
+    """Create/refresh MPC_AcWorld: the vector parameter WorldOriginCm holding the current
+    UWorld::OriginLocation (world-origin rebasing, PR #201) and the scalar SeasonWinter (ADR 0062).
+    The shader-side WorldPosition node is origin-RELATIVE under rebasing, so any material that maps
+    world position to world-anchored data (M_AcTerrainSplat control/tile UVs) adds WorldOriginCm back
+    to recover absolute AC world cm. The runtime (UAcBridgeSubsystem::MaybeRebaseWorldOrigin) writes
+    it on every rebase; the default (0,0,0) matches the un-rebased origin. SeasonWinter is the
+    effective season's winter weight, written only by UAcSeasonDomain; its default 0 is today's world.
+    Idempotent at the parameter-GUID level: materials bind CollectionParameter nodes by the
+    parameter's hidden FGuid (resolved from the name in PostEditChangeProperty and baked into the
+    compiled shader), and FCollectionParameterBase mints a NEW random GUID per construction -- so once
+    a parameter exists it must NEVER be recreated, or every previously-built material silently loses
+    its binding. Missing parameters are appended to the existing lists (their structs, hidden GUID
+    included, are kept as they are), and nothing is saved when the full set is already present."""
     obj = f"{mpc_path}/{mpc_name}.{mpc_name}"
     mpc = unreal.load_asset(obj) if unreal.EditorAssetLibrary.does_asset_exist(obj) else None
     if mpc is None:
@@ -42,15 +44,26 @@ def build_world_origin_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_A
     if mpc is None:
         unreal.log_warning("[import_assets] MPC_AcWorld creation failed")
         return None
-    existing = [str(p.get_editor_property("parameter_name"))
-                for p in (mpc.get_editor_property("vector_parameters") or [])]
-    if "WorldOriginCm" in existing:
-        unreal.log(f"[import_assets] world-origin MPC unchanged (stable parameter GUID) -> {obj}")
+    changed = False
+    vectors = list(mpc.get_editor_property("vector_parameters") or [])
+    if "WorldOriginCm" not in {str(p.get_editor_property("parameter_name")) for p in vectors}:
+        p = unreal.CollectionVectorParameter()
+        p.set_editor_property("parameter_name", "WorldOriginCm")
+        p.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+        vectors.append(p)
+        changed = True
+    scalars = list(mpc.get_editor_property("scalar_parameters") or [])
+    if "SeasonWinter" not in {str(p.get_editor_property("parameter_name")) for p in scalars}:
+        p = unreal.CollectionScalarParameter()
+        p.set_editor_property("parameter_name", "SeasonWinter")
+        p.set_editor_property("default_value", 0.0)
+        scalars.append(p)
+        changed = True
+    if not changed:
+        unreal.log(f"[import_assets] world-origin MPC unchanged (stable parameter GUIDs) -> {obj}")
         return obj
-    p = unreal.CollectionVectorParameter()
-    p.set_editor_property("parameter_name", "WorldOriginCm")
-    p.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
-    mpc.set_editor_property("vector_parameters", [p])
+    mpc.set_editor_property("scalar_parameters", scalars)
+    mpc.set_editor_property("vector_parameters", vectors)
     unreal.EditorAssetLibrary.save_asset(obj)
     unreal.log(f"[import_assets] built world-origin MPC -> {obj}")
     return obj

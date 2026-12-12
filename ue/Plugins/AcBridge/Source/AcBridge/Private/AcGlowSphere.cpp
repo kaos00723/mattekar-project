@@ -1,5 +1,6 @@
 #include "AcGlowSphere.h"
 
+#include "AcOwnPrimitiveData.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
@@ -40,6 +41,7 @@ UStaticMeshComponent* AcGlowSphere::Create(AActor& Owner, USceneComponent& Paren
 	Glow->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Glow->SetCanEverAffectNavigation(false);
 	Glow->SetCastShadow(false);
+	AcOwnPrimitiveData::Mark(*Glow);
 	return Glow;
 }
 

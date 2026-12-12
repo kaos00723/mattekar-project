@@ -422,4 +422,32 @@ bool FAcInputPressObservationTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInputKeyboardPressMatchTest,
+	"Mattekar.Input.KeyboardPressMatchesRebind",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInputKeyboardPressMatchTest::RunTest(const FString&)
+{
+	// Character select reads the toggle's keys itself: a rebind moves it there too.
+	const FName Toggle(TEXT("original_view.toggle"));
+	FAcInputBindingSet Bindings;
+	Bindings.ResetToPreset(EAcInputPreset::Modern);
+	const FModifierKeysState None;
+	const FModifierKeysState Shift(true, false, false, false, false, false, false, false, false);
+	TestTrue(TEXT("Modern's G toggles"), Bindings.MatchesKeyboardPress(Toggle, EKeys::G, None));
+	TestFalse(TEXT("a modifier the chord lacks does not"), Bindings.MatchesKeyboardPress(Toggle, EKeys::G, Shift));
+	TestTrue(TEXT("a rebind takes the new key"),
+		Bindings.ReplaceConflictAndAssign(Toggle, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Primary,
+			FAcInputChord{EKeys::H}));
+	TestTrue(TEXT("the new key toggles"), Bindings.MatchesKeyboardPress(Toggle, EKeys::H, None));
+	TestFalse(TEXT("the old key no longer does"), Bindings.MatchesKeyboardPress(Toggle, EKeys::G, None));
+	TestTrue(TEXT("the secondary key still does"), Bindings.MatchesKeyboardPress(Toggle, EKeys::F7, None));
+	for (const EAcInputBindingSlot Slot : {EAcInputBindingSlot::Primary, EAcInputBindingSlot::Secondary})
+	{
+		*Bindings.FindMutable(Toggle, EAcInputBindingDevice::KeyboardMouse, Slot) = FAcInputChord{};
+	}
+	TestFalse(TEXT("an unbound action has no keyboard binding"), Bindings.HasKeyboardBinding(Toggle));
+	return true;
+}
+
 #endif

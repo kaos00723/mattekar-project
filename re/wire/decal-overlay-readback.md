@@ -35,8 +35,13 @@ plugin dispatch until a GPU frame completes is not.
   and scheduled passes see completed events refuse `DONOTWAIT` with no readback
   progress for one second (at least four scheduled passes), take one blocking
   `LockRect(READONLY)` on the oldest completed slot to drain it, then return to
-  `DONOTWAIT` immediately on the next pass.
-- Read completed slots in submission order. Compare their pixels with the
+  `DONOTWAIT` immediately on the next pass. Two such drains with no
+  nonblocking read between them switch the adapter to the completed-surface path.
+- On the completed-surface path, a scheduled pass reads only the newest slot
+  whose event is complete and drops the older ones unread. With one read per
+  pass, a ring that filled once stayed full, and each frame showed three draws
+  late: a click took up to 750 ms after the 4 Hz idle rate (#7666).
+- Otherwise read completed slots in submission order. Compare their pixels with the
   last completed service image. Compose recorded HUDs and classic views over
   that image, then publish only the rectangle that changed in the composite.
 - Compose recorded HUD changes on plugin frames even when a service slot is

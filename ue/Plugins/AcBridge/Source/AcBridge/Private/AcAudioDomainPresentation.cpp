@@ -295,7 +295,7 @@ void UAcAudioDomain::CommitEmulatedPresentation(EAcAudioPresentation Target, uin
 	// Both routes play on this audio device. An already playing voice belongs to
 	// its old mix, so discard it at the cut and route only new dispatches to the new mix.
 	StopWeatherAudio();
-	StopShoGateBellAudio();
+	StopExteriorAudio();
 	StopAllOwnedVoices();
 	PresentationPolicy.ForceEndpoint(Target);
 	PresentationCutoverEpoch = SoundEpoch == RenderEpoch ? RenderEpoch : 0u;

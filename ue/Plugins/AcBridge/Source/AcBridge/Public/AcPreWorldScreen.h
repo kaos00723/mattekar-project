@@ -225,6 +225,11 @@ private:
 	void BuildRosterBrand(UHorizontalBox* MainContent);
 	/** The Codex block's emblem on its vellum plate (collapsed when the emblem file is missing). */
 	void BuildBrandEmblem();
+	/** The tip card under the Codex block (PreWorldTipCard): one tip, shown on the character list only. */
+	void BuildTipCard();
+	/** Chooses the screen's tip once and rewords it when the player's bindings change (AcPreWorldTips). */
+	void RefreshTip();
+	void UpdateTipVisibility();
 	void BuildCreationPreview();
 	void BuildCreationContext();
 	void BuildCreationHeader(UVerticalBox* ControlsColumn);
@@ -346,6 +351,8 @@ private:
 	 * last paint, a frame late; with the pass off (ac.UiLayoutSettle 0) the wordmark goes back to it.
 	 */
 	void FitRosterBrand(SWidget& Content, const FGeometry& Geometry, bool bSettle);
+	/** The settle pass's part for the tip card: it collapses when the Codex block would not fit the screen's height. */
+	void FitTipCard(SWidget& Content, const FGeometry& Geometry);
 	/**
 	 * The height the lore page (and the gap above it) gets under the art, or -1 while it is hidden:
 	 * what the reference passages (Aluvian and Sho, ReferenceLorePassages) need at the lore's current
@@ -453,6 +460,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiPage> BrandEmblemPlate = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UImage> BrandEmblem = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> BrandStatusText = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> TipCard = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> TipText = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationSummaryText;
 	/** The creator's page tabs (PreWorldCreationNav/Tab<n>), shell-focusable. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiTabStrip> CreationNav = nullptr;
@@ -542,6 +551,15 @@ private:
 	bool bKeybindPresetOffered = false;
 	/** This screen opened the theme picker once already; it never re-offers. */
 	bool bThemePickerOffered = false;
+	/** The tip this screen shows (an AcPreWorldTips::ETip), chosen once; INDEX_NONE before the first choice. */
+	int32 TipChoice = INDEX_NONE;
+	/** The bindings revision the tip was last worded for, so a rebind rewords it. */
+	uint64 TipBindingsRevision = MAX_uint64;
+	bool bTipFeedbackAvailable = false;
+	/** ApplyWaitingState's last answer: the card hides while the screen waits. */
+	bool bTipWaiting = true;
+	/** FitTipCard's last answer: the Codex block has no room for the card on this screen. */
+	bool bTipNoRoom = false;
 	/** #3700: the retail keymap the open prompt offers to import (the player's active one, if it parses). */
 	FString KeybindImportPath;
 	uint32 DeleteConfirmationBridgeEpoch = 0;

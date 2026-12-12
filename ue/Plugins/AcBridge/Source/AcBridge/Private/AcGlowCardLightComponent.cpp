@@ -17,7 +17,6 @@
 #include "AcRuntimeMaterialBinding.h"
 #include "AcRuntimeTexture.h"
 #include "AcStaticParticles.h"
-#include "AcWorldPortalComponent.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerHelpers.h"
 #include "Util/AcFrameMath.h"
@@ -165,10 +164,6 @@ static constexpr float FarTickSeconds = .25f;
 // card hangs 2 m over it; a torch's sits on it).
 static constexpr float GlowFixtureReachCm = 250.f;
 static constexpr double FixtureSettleSeconds = 5.;
-// A card this close to a world portal's root is that portal's halo (the meeting hall portals' card
-// stands within 10 cm of it; a card a step away is a card of its own); how often it asks whether one stands there.
-static constexpr float PortalReachCm = 30.f;
-static constexpr double PortalCheckSeconds = .5;
 // Outdoors a volcano's cards keep a light of their own (#3707): the 10 m cards ringing its rim faked
 // the crater's heat seen from afar, so each stands in as a card this many times its size, its air a
 // broad haze its light shows in, seen from that much farther off. So large, its air and light keep
@@ -527,20 +522,10 @@ void UAcGlowCardLightComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	// Without a view this frame the card counts as out of sight.
 	const double Distance = Effects && Effects->GetParticleViewCamera(Camera) ?
 		FVector::Distance(Camera, Source->GetComponentLocation()) : TNumericLimits<double>::Max();
-	// A card on a world portal's spot was that portal's halo (MATTEKAR-7: a green glow filled a meeting
-	// hall portal's doorway): the portal's own effect stands in for it while one stands there. The
-	// portal is a server object that can arrive long after the room's statics, and leave again, so the
-	// card keeps asking, at a walking pace.
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (!bDark && Now >= NextPortalCheckSeconds)
-	{
-		bOnPortal = UAcWorldPortalComponent::IsNear(*GetWorld(),
-			Source->GetComponentTransform().TransformPosition(OffsetCm), PortalReachCm);
-		NextPortalCheckSeconds = Now + PortalCheckSeconds;
-	}
 	// A fixture whose remastered presentation brings its own light, or burns the kit's fire (a burning
 	// frame, a brazier), needs no stand-in while it does.
-	const bool bShown = Distance < AirDrawCm && Assets && !bOnPortal &&
+	const bool bShown = Distance < AirDrawCm && Assets &&
 		!AcGlowCard::AreShown(Assets->GetRequestedEffectsRendition()) && Source->IsCellEligible() &&
 		!(bFixture && (FAcFixtureOwnLight::IsLighting(*GetOwner()) || UAcFireComponent::IsBurning(*GetOwner())));
 	// A card on a lit fixture (over a candle, round a torch) was that fixture's glow: its own light

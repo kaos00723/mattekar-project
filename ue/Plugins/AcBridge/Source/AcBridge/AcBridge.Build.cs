@@ -495,10 +495,10 @@ public class AcBridge : ModuleRules
 				"Run py -m tools.music.fetch_bank (ADR 0048).", MissingMusic);
 		}
 
-		// Prepared recordings (weather rain bed and thunder #2851, Sho gate bell strikes #3452) are small
+		// Prepared weather, bell and surf recordings are small
 		// files tracked beside their manifest, so every checkout has them; a packaged build reads the
 		// staged copy (AcPreparedSounds).
-		foreach (string Folder in new[] { "Weather", "ShoGateBells" })
+		foreach (string Folder in new[] { "Weather", "ShoGateBells", "Surf" })
 		{
 			string SoundSource = Path.GetFullPath(Path.Combine(ModuleDirectory,
 				"..", "..", "..", "..", "SourceArt", "Mattekar", "Audio", Folder));

@@ -495,6 +495,14 @@ void UAcSettingsWidget::RefreshAccessibleText()
 			OnOffText(Draft.bSurfaceDetailEnabled),
 			ChangedText(Draft.bSurfaceDetailEnabled != Committed.bSurfaceDetailEnabled)));
 	}
+	if (WinterCheckBox)
+	{
+		SetSettingsAccessibleText(WinterCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "WinterAccessible",
+				"Winter, current {0}{1}, default off. Brings snow and winter dressing to the world. Cosmetic only."),
+			OnOffText(Draft.bWinterEnabled),
+			ChangedText(Draft.bWinterEnabled != Committed.bWinterEnabled)));
+	}
 	if (AutoExposureCheckBox)
 	{
 		SetSettingsAccessibleText(AutoExposureCheckBox, FText::Format(

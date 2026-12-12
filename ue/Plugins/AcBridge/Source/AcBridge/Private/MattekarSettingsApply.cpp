@@ -10,6 +10,7 @@
 #include "AcRetailKeymap.h"
 #include "Misc/Paths.h"
 #include "AcBiomeDressingDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcSettingsModel.h"
 #include "AcSettingsWidgetHelpers.h"
 #include "AcSurfaceResponseDomain.h"
@@ -931,6 +932,8 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.ModernSettings = Committed.ModernSettings;
 	Preview.WeatherQuality = Committed.WeatherQuality;
 	Preview.bSurfaceDetailEnabled = Committed.bSurfaceDetailEnabled;
+	// ADR 0062: a season change takes effect on Apply, never per click.
+	Preview.bWinterEnabled = Committed.bWinterEnabled;
 	Preview.BiomeDressingQuality = Committed.BiomeDressingQuality;
 	Preview.WaterQuality = Committed.WaterQuality;
 	Preview.CharacterDetail = Committed.CharacterDetail;
@@ -997,6 +1000,10 @@ void UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Br
 	if (UAcCharacterLodDomain* CharacterLod = Bridge.GetDomain<UAcCharacterLodDomain>())
 	{
 		CharacterLod->SetCharacterDetail(PlayerSettings->GetCharacterDetail());
+	}
+	if (UAcSeasonDomain* Season = Bridge.GetDomain<UAcSeasonDomain>())
+	{
+		Season->SetWinterSetting(PlayerSettings->GetWinterEnabled());
 	}
 }
 

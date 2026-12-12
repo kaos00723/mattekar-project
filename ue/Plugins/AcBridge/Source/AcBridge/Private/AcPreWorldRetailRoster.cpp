@@ -8,15 +8,43 @@
 #include "AcCharacterPreviewStage.h"
 #include "AcTeleportGate.h"
 #include "AcUiZBands.h"
+#include "AcLegacyViewUtilities.h"
+#include "AcSettingsModel.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "MattekarSettingsSubsystem.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
 
+bool UAcPreWorldDomain::IsRosterViewTogglePress(const FKeyEvent& Event) const
+{
+	const FName Toggle = AcLegacyViewPrivate::OriginalViewToggleAction;
+	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	const UMattekarSettingsSubsystem* Settings =
+		GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
+	const UAcSettingsModel* SettingsModel = Settings ? Settings->GetSettingsModel() : nullptr;
+	if (!SettingsModel)
+	{
+		// No settings to read (a test world): the Modern keys.
+		return (Event.GetKey() == EKeys::G || Event.GetKey() == EKeys::F7) && !Event.IsAltDown() &&
+			!Event.IsControlDown() && !Event.IsShiftDown() && !Event.IsCommandDown();
+	}
+	// The player's own toggle keys, as in the world (#5940). On retail's screens F7 also works when the player
+	// bound no key, as Original View's in-world fallback does, so the way back is never lost.
+	const FAcInputBindingSet& Bindings = SettingsModel->GetCommittedBindings();
+	if (Bindings.MatchesKeyboardPress(Toggle, Event.GetKey(), Event.GetModifierKeys()))
+	{
+		return true;
+	}
+	return (RetailRosterScreen || RetailCreationScreen) && !Bindings.HasKeyboardBinding(Toggle) &&
+		Event.GetKey() == EKeys::F7 && !Event.IsAltDown() && !Event.IsControlDown() && !Event.IsShiftDown() &&
+		!Event.IsCommandDown();
+}
+
 bool UAcPreWorldDomain::HandleNativeRosterViewKey(const FKeyEvent& Event)
 {
-	const FKey Key = Event.GetKey();
-	if ((Key != EKeys::G && Key != EKeys::F7) || Event.IsAltDown() || Event.IsControlDown() ||
-		Event.IsShiftDown() || Event.IsCommandDown() || !Lobby || !Model || !Model->IsValid() || Model->IsStale() ||
+	if (!IsRosterViewTogglePress(Event) || !Lobby || !Model || !Model->IsValid() || Model->IsStale() ||
 		(Model->GetMode() != EAcPreWorldPresentationMode::CharacterList &&
 		 Model->GetMode() != EAcPreWorldPresentationMode::Creating))
 	{

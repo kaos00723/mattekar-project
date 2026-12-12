@@ -1,15 +1,17 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcWorldStreamer.h"
+#include "AcGlowSphere.h"
 #include "AcParticlePresentation.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Math/Color.h"
 #include "Misc/ScopeExit.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldStreamerInteriorAmbientTest,
-	"Mattekar.Streaming.WorldStreamer.InteriorAmbientExcludesParticles",
+	"Mattekar.Streaming.WorldStreamer.InteriorAmbientExcludesOwnData",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
@@ -26,6 +28,9 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 	UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
 	TArray<UStaticMeshComponent*> Geometry;
 	TArray<UAcParticlePrimitive*> Particles;
+	// A glow card stand-in's sphere in a building: its custom data is its colour, and the ambient once
+	// landed in its green (MATTEKAR-11).
+	TArray<UStaticMeshComponent*> Glows;
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
 		const uint32 CellId = 0xC88C0184 + Index;
@@ -42,6 +47,10 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 		Particle->SetCustomPrimitiveDataFloat(UAcParticlePrimitive::OpacityDataIndex, 0.4f);
 		Particle->SetCustomPrimitiveDataFloat(UAcParticlePrimitive::StackDepthDataIndex, 3.0f);
 		Particles.Add(Particle);
+		UStaticMeshComponent* Glow = AcGlowSphere::Create(*Actor, *Mesh);
+		if (!TestNotNull(TEXT("glow sphere"), Glow)) { return false; }
+		AcGlowSphere::SetShape(*Glow, 200.f, FLinearColor(.06f, .05f, .03f), 1.f);
+		Glows.Add(Glow);
 		if (Index == 0)
 		{
 			Streamer->EnvCellActors.FindOrAdd(CellId).Add(Actor);
@@ -52,6 +61,7 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 		}
 	}
 	const TArray<float> ParticleData = Particles[0]->GetCustomPrimitiveData().Data;
+	const TArray<float> GlowData = Glows[0]->GetCustomPrimitiveData().Data;
 	float PreviousGeometryAmbient = 0.0f;
 	for (const float Setting : { 1.0f, 2.0f, 0.0f })
 	{
@@ -68,6 +78,8 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 				Setting > 0.0f ? Data[1] > PreviousGeometryAmbient : Data[1] == 0.0f);
 			TestTrue(TEXT("ambient refresh preserves particle emission, opacity and overlap"),
 				Particles[Index]->GetCustomPrimitiveData().Data == ParticleData);
+			TestTrue(TEXT("ambient refresh preserves a glow sphere's colour and shape"),
+				Glows[Index]->GetCustomPrimitiveData().Data == GlowData);
 		}
 		PreviousGeometryAmbient = Geometry[0]->GetCustomPrimitiveData().Data[1];
 	}

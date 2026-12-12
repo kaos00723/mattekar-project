@@ -321,6 +321,36 @@ void UAcPreWorldScreen::FitRosterBrand(SWidget& Content, const FGeometry& Geomet
 	}
 	RosterBrandFit->SetUserSpecifiedScale(Scale);
 	MarkLaidOutGeometryStale();
+	FitTipCard(Content, Geometry);
+}
+
+void UAcPreWorldScreen::FitTipCard(SWidget& Content, const FGeometry& Geometry)
+{
+	// The tip is the Codex block's least part: on a screen too short for it (a small window, a large Text Scale) it
+	// goes, rather than push the block past the screen's edge.
+	bTipNoRoom = false;
+	UpdateTipVisibility();
+	if (!TipCard || TipCard->GetVisibility() == ESlateVisibility::Collapsed)
+	{
+		return;
+	}
+	const TSharedPtr<SWidget> ColumnSlate = RosterBrandColumn->GetCachedWidget();
+	if (!ColumnSlate.IsValid())
+	{
+		return;
+	}
+	Content.MarkPrepassAsDirty();
+	Content.SlatePrepass(Geometry.Scale);
+	FGeometry Column;
+	if (AcUiTextWrap::FindArrangedGeometry(Content, Geometry, *ColumnSlate, Column)
+		&& ColumnSlate->GetDesiredSize().Y > Column.GetLocalSize().Y + 0.5)
+	{
+		bTipNoRoom = true;
+		UpdateTipVisibility();
+		Content.MarkPrepassAsDirty();
+		Content.SlatePrepass(Geometry.Scale);
+	}
+	MarkLaidOutGeometryStale();
 }
 
 bool UAcPreWorldScreen::FindLaidOutGeometry(const UWidget& Widget, FGeometry& OutGeometry)

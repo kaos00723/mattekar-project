@@ -138,12 +138,43 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeDecalSessionTestAccessTag>
 			&& Worker.Connection.Receive(Peer, Confirm, sizeof(Confirm), Now).State == AcCore::ETransportState::Connected;
 	}
 
+	/** A session in the world whose game transport sends to Peer, a bound loopback socket. */
+	struct FLoopbackSession
+	{
+		FUniqueSocket Peer;
+		TSharedPtr<FInternetAddr> Destination;
+		TUniquePtr<FAcNativeSessionWorker> Worker; // Last: it holds Destination.
+	};
+	static bool OpenLoopbackSession(FLoopbackSession& Out)
+	{
+		ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+		Out.Peer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Decal test peer"), FNetworkProtocolTypes::IPv4);
+		const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+		Address->SetIp(0x7F000001u);
+		Address->SetPort(0);
+		if (!Out.Peer || !Out.Peer->Bind(*Address) || !Out.Peer->SetNonBlocking(true))
+		{
+			return false;
+		}
+		Out.Peer->GetAddress(*Address);
+		Out.Destination = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+		Out.Worker = MakeWorker(true);
+		return ConnectSalvageTransport(*Out.Worker, *Out.Destination, static_cast<uint16>(Address->GetPort()));
+	}
 	static void SalvageInbound(FAcNativeSessionWorker& Worker, std::initializer_list<uint32> Words)
 	{
 		Worker.HandleMessage(reinterpret_cast<const uint8*>(Words.begin()), Words.size() * sizeof(uint32), 0, 5.0);
 	}
 
 	static void PumpGameplay(FAcNativeSessionWorker& Worker) { Worker.PumpGameplay(5.0); }
+	/** A self spell (Flags 0x08) with one component, as casting_gameplay_test builds it. */
+	static void LoadSelfSpell(FAcNativeSessionWorker& Worker, uint32 SpellId)
+	{
+		Worker.SpellDat.Spells[SpellId].Flags = 0x08;
+		Worker.SpellDat.Spells[SpellId].Formula.front() = 1;
+		Worker.SpellDat.ComponentClasses[1] = 123;
+		Worker.bSpellDatReady = true;
+	}
 
 	/** One request through the endpoint's pipe, as the plugin host sends it, and the session's answer. */
 	static void PumpEndpoint(FAcNativeSessionWorker& Worker, double Now = 5.0)
@@ -969,23 +1000,13 @@ bool FAcNativeDecalSalvageTest::RunTest(const FString&)
 	using Access = FAcNativeDecalSessionTestAccess;
 	using AcDecal::EAction;
 	using AcDecal::EResult;
-	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
-	FUniqueSocket Peer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Decal salvage peer"), FNetworkProtocolTypes::IPv4);
-	const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	Address->SetIp(0x7F000001u);
-	Address->SetPort(0);
-	if (!TestTrue(TEXT("loopback peer binds"), Peer && Peer->Bind(*Address) && Peer->SetNonBlocking(true)))
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
 	{
 		return false;
 	}
-	Peer->GetAddress(*Address);
-	const TSharedRef<FInternetAddr> Destination = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker(true);
-	if (!TestTrue(TEXT("native transport and pipe open"),
-		Access::ConnectSalvageTransport(*Worker, *Destination, static_cast<uint16>(Address->GetPort()))))
-	{
-		return false;
-	}
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
 	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
 	// Settle the startup ownership query before measuring gameplay sends.
 	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x0226, 0});
@@ -1051,23 +1072,13 @@ bool FAcNativeDecalAutoWieldSwapTest::RunTest(const FString&)
 	using Access = FAcNativeDecalSessionTestAccess;
 	using AcDecal::EAction;
 	using AcDecal::EResult;
-	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
-	FUniqueSocket Peer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Decal wield peer"), FNetworkProtocolTypes::IPv4);
-	const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	Address->SetIp(0x7F000001u);
-	Address->SetPort(0);
-	if (!TestTrue(TEXT("loopback peer binds"), Peer && Peer->Bind(*Address) && Peer->SetNonBlocking(true)))
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
 	{
 		return false;
 	}
-	Peer->GetAddress(*Address);
-	const TSharedRef<FInternetAddr> Destination = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker(true);
-	if (!TestTrue(TEXT("native transport and pipe open"),
-		Access::ConnectSalvageTransport(*Worker, *Destination, static_cast<uint16>(Address->GetPort()))))
-	{
-		return false;
-	}
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
 	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
 	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x0226, 0});
 	constexpr uint32 Dagger = 0x80001241;
@@ -1134,23 +1145,13 @@ bool FAcNativeDecalFellowshipCreateTest::RunTest(const FString&)
 	using Access = FAcNativeDecalSessionTestAccess;
 	using AcDecal::EAction;
 	using AcDecal::EResult;
-	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
-	FUniqueSocket Peer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Decal fellowship peer"), FNetworkProtocolTypes::IPv4);
-	const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	Address->SetIp(0x7F000001u);
-	Address->SetPort(0);
-	if (!TestTrue(TEXT("loopback peer binds"), Peer && Peer->Bind(*Address) && Peer->SetNonBlocking(true)))
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
 	{
 		return false;
 	}
-	Peer->GetAddress(*Address);
-	const TSharedRef<FInternetAddr> Destination = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker(true);
-	if (!TestTrue(TEXT("native transport and pipe open"),
-		Access::ConnectSalvageTransport(*Worker, *Destination, static_cast<uint16>(Address->GetPort()))))
-	{
-		return false;
-	}
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
 	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
 	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x0226, 0});
 	AcDecal::FRequest Request{};
@@ -1402,23 +1403,13 @@ bool FAcNativeDecalTradeAcceptanceTest::RunTest(const FString&)
 	using Access = FAcNativeDecalSessionTestAccess;
 	using AcDecal::EAction;
 	using AcDecal::EResult;
-	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
-	FUniqueSocket Peer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Decal trade peer"), FNetworkProtocolTypes::IPv4);
-	const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	Address->SetIp(0x7F000001u);
-	Address->SetPort(0);
-	if (!TestTrue(TEXT("loopback peer binds"), Peer && Peer->Bind(*Address) && Peer->SetNonBlocking(true)))
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
 	{
 		return false;
 	}
-	Peer->GetAddress(*Address);
-	const TSharedRef<FInternetAddr> Destination = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker(true);
-	if (!TestTrue(TEXT("native transport and pipe open"),
-		Access::ConnectSalvageTransport(*Worker, *Destination, static_cast<uint16>(Address->GetPort()))))
-	{
-		return false;
-	}
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
 	constexpr uint32 Partner = 0x50004321;
 	constexpr uint32 Offered = 0x80001251;
 	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
@@ -1445,6 +1436,43 @@ bool FAcNativeDecalTradeAcceptanceTest::RunTest(const FString&)
 		Worker->CopyTrade(Revision, Snapshot, CompletionCount));
 	TestEqual(TEXT("Decal TradeDecline clears local trade acceptance immediately"),
 		Snapshot.flags & AC_TRADE_SESSION_ACCEPTED, 0u);
+	return true;
+}
+
+// MATTEKAR-15: the plugin host's one thread waits on this pipe's reply, so a cast answered only at ACE's UseDone froze
+// the player's chat and plugin windows for every cast of a VTank buff sequence. Retail Decal's CastSpell returns once
+// the cast is handed to the client; the use slot stays held until UseDone.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalCastAnswersOnSendTest,
+	"Mattekar.NativeCore.Gameplay.DecalCastAnswersOnSend",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeDecalCastAnswersOnSendTest::RunTest(const FString&)
+{
+	using Access = FAcNativeDecalSessionTestAccess;
+	using AcDecal::EAction;
+	using AcDecal::EResult;
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
+	{
+		return false;
+	}
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
+	constexpr uint32 SpellId = 33;
+	Access::LoadSelfSpell(*Worker, SpellId);
+	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
+	Access::SalvageInbound(*Worker, {0xF745, Access::Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 4});
+	// The player description: components not required (0x44 = 0) and the spell in the spellbook.
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x13, 2, 1, 0x00010001, 0x44, 0, 0x100,
+		Access::Player, 0x00010001, SpellId, 0x40000000, 0, 0, 0, 0, 0});
+
+	TestEqual(TEXT("the cast is answered in the same exchange it was sent"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
+	TestEqual(TEXT("a second cast before UseDone finds the use slot held"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Busy);
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 2, 0x01C7, 0});
+	TestEqual(TEXT("UseDone frees the slot for the next cast"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
 	return true;
 }
 #endif

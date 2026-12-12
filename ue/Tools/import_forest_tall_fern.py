@@ -73,6 +73,8 @@ def build():
     with batch(material) as change:
         nodes[0].set_editor_property('code', wind.read_bytes().decode('ascii'))
     assert not change.errors, change.errors
+    # Bark-less fern: the wet film is the leaf film everywhere (its vertex colour is no leaf mask).
+    assert unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material, True, False, True)
     assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
 
     assets = '/Interchange/Pipelines/DefaultGLTFAssetsPipeline.DefaultGLTFAssetsPipeline'

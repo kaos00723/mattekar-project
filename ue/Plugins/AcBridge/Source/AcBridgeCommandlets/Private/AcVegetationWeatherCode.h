@@ -63,8 +63,15 @@ FilmNormalDelta = -Gradient * Film * Filter;
 	inline const TCHAR* GrassFoliageColor = TEXT(R"ACVEG(float3 GrassWet = DryColor * lerp(1.0, 0.68, Hydration);
 return lerp(dot(GrassWet, float3(0.3, 0.59, 0.11)).xxx, GrassWet, 1.0 + 0.3 * Hydration);
 )ACVEG");
-	inline const TCHAR* Tree = TEXT(R"ACVEG(float Leaf = step(Color.r + 0.001, Color.g);
-
+	// A tree tells leaf from bark by its vertex colour: leaf texels are greener than red.
+	inline const TCHAR* TreeLeafFromColor = TEXT(R"ACVEG(float Leaf = step(Color.r + 0.001, Color.g);
+)ACVEG");
+	// A bark-less plant (fern, rosette, flower, a canopy-only master) whose vertex colour is a pigment
+	// or white, not a leaf mask: read as bark, its fronds took the glossy bark film and went grey under
+	// a dusk or night sky.
+	inline const TCHAR* TreeAllLeaf = TEXT(R"ACVEG(float Leaf = 1.0; // AllLeaf: no bark in this master.
+)ACVEG");
+	inline const TCHAR* Tree = TEXT(R"ACVEG(
 // Same ACCV v3 two-roof exposure rule used by the shared surface graph.
 float4 Layers = Texture2DSample(CoverageTexture, CoverageTextureSampler, CoverageUv);
 // The UE origin rebases in X and Y only, so origin-relative height is absolute height.

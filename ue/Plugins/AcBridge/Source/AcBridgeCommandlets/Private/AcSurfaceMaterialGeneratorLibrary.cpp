@@ -99,10 +99,12 @@ bool ConnectFilmFields(UMaterial& Material, UMaterialExpressionCustom& Wet)
     return true;
 }
 
-bool SetVegetationCode(UMaterial* Material, UMaterialExpressionCustom* Wet, bool bTree, bool bGrassFoliage)
+bool SetVegetationCode(UMaterial* Material, UMaterialExpressionCustom* Wet, bool bTree, bool bGrassFoliage,
+    bool bAllLeaf)
 {
     Wet->Modify();
-    Wet->Code = bTree ? FString(AcVegetationWeatherCode::Tree)
+    Wet->Code = bTree ? FString(bAllLeaf ? AcVegetationWeatherCode::TreeAllLeaf
+            : AcVegetationWeatherCode::TreeLeafFromColor) + AcVegetationWeatherCode::Tree
         : FString(AcVegetationWeatherCode::GrassHead) + (bGrassFoliage
             ? AcVegetationWeatherCode::GrassWetFoliage : AcVegetationWeatherCode::GrassWetDressing) +
             AcVegetationWeatherCode::GrassTail + (bGrassFoliage
@@ -265,7 +267,7 @@ void UAcSurfaceMaterialGeneratorLibrary::ClearExpressions(UMaterial& Material)
 }
 
 bool UAcSurfaceMaterialGeneratorLibrary::ComposeVegetationWeather(UMaterial* Material, bool bTree,
-	bool bGrassFoliage)
+	bool bGrassFoliage, bool bAllLeaf)
 {
 	if (!Material) { return false; }
 	UMaterialExpressionCustom* Previous = nullptr;
@@ -282,7 +284,7 @@ bool UAcSurfaceMaterialGeneratorLibrary::ComposeVegetationWeather(UMaterial* Mat
 					Orphaned = Existing;
 					break;
 				}
-				return SetVegetationCode(Material, Existing, bTree, bGrassFoliage) &&
+				return SetVegetationCode(Material, Existing, bTree, bGrassFoliage, bAllLeaf) &&
 					ConnectVegetationTierGates(Material, *Existing);
 			}
 			if (Existing->Description == TEXT("Vegetation wet-up and recovery")) { Previous = Existing; }
@@ -352,7 +354,7 @@ bool UAcSurfaceMaterialGeneratorLibrary::ComposeVegetationWeather(UMaterial* Mat
 	}
 	auto& FilmNormal = Wet->AdditionalOutputs.AddDefaulted_GetRef();
 	FilmNormal.OutputName = TEXT("FilmNormalDelta"); FilmNormal.OutputType = CMOT_Float3;
-	if (!SetVegetationCode(Material, Wet, bTree, bGrassFoliage)) { return false; }
+	if (!SetVegetationCode(Material, Wet, bTree, bGrassFoliage, bAllLeaf)) { return false; }
 	Data->BaseColor.Connect(0, Wet);
 	Wet->RebuildOutputs();
 	Data->Roughness.Connect(1, Wet);

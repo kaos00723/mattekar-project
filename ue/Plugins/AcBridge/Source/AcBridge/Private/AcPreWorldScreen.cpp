@@ -43,7 +43,9 @@
 #include "AcUiTheme.h"
 #include "AcUiThemePickerLayer.h"
 #include "AcRetailKeymap.h"
+#include "AcPreWorldTips.h"
 #include "AcSettingsModel.h"
+#include "MattekarFeedbackSubsystem.h"
 #include "Misc/App.h"
 #include "MattekarPlayerSettings.h"
 
@@ -215,9 +217,56 @@ void UAcPreWorldScreen::NativeTick(
 	OfferBrightnessCalibrationIfDue();
 	OfferKeybindPresetIfDue();
 	OfferThemePickerIfDue();
+	RefreshTip();
 	if (BrightnessCalibration)
 	{
 		BrightnessCalibration->Tick();
+	}
+}
+
+void UAcPreWorldScreen::RefreshTip()
+{
+	if (!TipText)
+	{
+		return;
+	}
+	UGameInstance* GameInstance = GetGameInstance();
+	const UMattekarSettingsSubsystem* Settings =
+		GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
+	const UAcSettingsModel* SettingsModel = Settings ? Settings->GetSettingsModel() : nullptr;
+	const UMattekarFeedbackSubsystem* Feedback =
+		GameInstance ? GameInstance->GetSubsystem<UMattekarFeedbackSubsystem>() : nullptr;
+	const uint64 BindingsRevision = SettingsModel ? SettingsModel->GetBindingsRevision() : 0;
+	const bool bFeedbackAvailable = Feedback && Feedback->IsAvailable();
+	if (TipChoice != INDEX_NONE && BindingsRevision == TipBindingsRevision && bFeedbackAvailable == bTipFeedbackAvailable)
+	{
+		return;
+	}
+	TipBindingsRevision = BindingsRevision;
+	bTipFeedbackAvailable = bFeedbackAvailable;
+	AcPreWorldTips::FContext Context;
+	Context.Bindings = SettingsModel ? &SettingsModel->GetCommittedBindings() : nullptr;
+	Context.bFeedbackAvailable = bFeedbackAvailable;
+	const TArray<AcPreWorldTips::ETip> Tips = AcPreWorldTips::Applicable(Context);
+	// One tip for the screen's life, chosen at random among those that apply; another only when it stops applying.
+	if (!Tips.Contains(static_cast<AcPreWorldTips::ETip>(TipChoice)))
+	{
+		TipChoice = Tips.IsEmpty() ? static_cast<int32>(AcPreWorldTips::ETip::Count)
+			: static_cast<int32>(Tips[FMath::RandRange(0, Tips.Num() - 1)]);
+	}
+	const FText Text = AcPreWorldTips::Describe(static_cast<AcPreWorldTips::ETip>(TipChoice), Context);
+	TipText->SetText(Text);
+	AcPreWorldScreenPrivate::SetPreWorldAccessibleText(TipText, Text);
+	UpdateTipVisibility();
+	RequestLayoutSettle();
+}
+
+void UAcPreWorldScreen::UpdateTipVisibility()
+{
+	if (TipCard)
+	{
+		const bool bShown = !bTipWaiting && !bTipNoRoom && TipText && !TipText->GetText().IsEmpty();
+		TipCard->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 }
 

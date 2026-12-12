@@ -3,6 +3,7 @@
 #include "AcAssetLibrary.h"
 #include "AcAuthoredPropPolicy.h"
 #include "AcEffectsDomain.h"
+#include "AcOwnPrimitiveData.h"
 #include "AcParticleHazeCard.h"
 #include "AcParticles.h"
 #include "AcStaticParticles.h"
@@ -257,6 +258,7 @@ void UAcHazeCardComponent::Present(bool bShown)
 			Lens->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Lens->SetCanEverAffectNavigation(false);
 			Lens->SetCastShadow(false);
+			AcOwnPrimitiveData::Mark(*Lens);
 			// Level whatever the placement's turn: the lens's shader squashes along world up.
 			Lens->SetAbsolute(false, true, true);
 			Lens->SetRelativeLocation(Homes.Last());

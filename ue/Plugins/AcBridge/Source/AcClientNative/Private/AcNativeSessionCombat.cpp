@@ -77,8 +77,12 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestSpellCast(uint32 SpellId)
 	return GameplayCommands.Enqueue(FAcNativeCastCommand{SpellId});
 }
 
-AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Selection, uint64 DecalTicket)
+AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget)
 {
+	if (OutTarget)
+	{
+		*OutTarget = 0;
+	}
 	if (!bSpellDatReady)
 	{
 		PostGameplayNotice(TEXT("The installed spell tables are unavailable."));
@@ -86,6 +90,10 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	}
 	const AcCore::FSpellCastDecision Cast = AcCore::PlanKnownSpellCast(SpellDat, WorldState,
 		SpellId, Selection, AccountBytes);
+	if (OutTarget && Cast.Outcome == AcCore::ESpellCastOutcome::SendTargeted)
+	{
+		*OutTarget = Cast.TargetId;
+	}
 	if (const TCHAR* Refusal = AcNativeCastRefusal(Cast.Outcome))
 	{
 		PostGameplayNotice(Refusal);
@@ -100,7 +108,6 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 			return AcDecal::EResult::Busy;
 		}
 		bInventoryQueued = true;
-		DecalSpellTicket = DecalTicket;
 		SpellDeadline = FPlatformTime::Seconds() + InventoryResponseSeconds;
 	}
 	const uint32 Sequence = LastActionSequence.load() + 1u;
@@ -122,7 +129,7 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	}
 	if (SpellDeadline)
 	{
-		FinishSpellCast(AcDecal::EResult::Unavailable);
+		FinishSpellCast();
 	}
 	return AcDecal::EResult::Unavailable;
 }

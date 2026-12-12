@@ -21,6 +21,7 @@
 #include "AcRuntimeContentPackageProof.h"
 #include "AcRuntimeContentStressProof.h"
 #include "AcScreenshot.h"
+#include "AcSeasonDomain.h"
 #include "AcShadowCasterRefresh.h"
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
@@ -73,6 +74,7 @@ public:
 		AcRuntimeContentStressProof::StartupIfRequested();
 		AcRuntimeAnimCodecProof::RunIfRequested();
 		AcUpscalerDebugViewGuard::Startup();
+		AcSeason::ApplyAvailabilityStartupDefault();
 		AcShadowCasterRefresh::Startup();
 		AcWineCompat::Startup();
 		AcAutomationWorldReclaim::Startup();

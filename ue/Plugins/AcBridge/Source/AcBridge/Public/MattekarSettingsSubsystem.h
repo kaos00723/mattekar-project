@@ -148,6 +148,8 @@ public:
 	bool IsPreviewSuspended() const { return bPreviewSuspended; }
 	void SetDraftUiScale(float Value);
 	void SetDraftSurfaceDetailEnabled(bool bValue);
+	/** ADR 0062: the Winter choice; like the quality tiers it waits for Apply. */
+	void SetDraftWinterEnabled(bool bValue);
 	void SetDraftAutoExposureEnabled(bool bValue);
 	void SetDraftDepthOfFieldEnabled(bool bValue);
 	/** #1961: the Brightness exposure offset in stops, clamped; previews at once. */

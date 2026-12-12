@@ -108,6 +108,7 @@ void UAcSettingsWidget::BuildPageWidgets(FName Category)
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleReducedDynamicsChanged); }
 	if (VSyncCheckBox) { VSyncCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleVSyncChanged); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSurfaceDetailChanged); }
+	if (WinterCheckBox) { WinterCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleWinterChanged); }
 	if (AutoExposureCheckBox) { AutoExposureCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleAutoExposureChanged); }
 	if (DepthOfFieldCheckBox) { DepthOfFieldCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleDepthOfFieldChanged); }
 	if (BrightnessSlider) { BrightnessSlider->OnValueChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleBrightnessChanged); }

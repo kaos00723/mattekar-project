@@ -153,13 +153,26 @@ AcDecal::EResult FAcNativeSessionWorker::AnswerServerChatOffer(const AcDecal::FR
 		return AcDecal::EResult::InvalidArgument;
 	}
 	FScopeLock Lock(&UpdateMutex);
-	FServerChatOffer* Offer = PendingServerChatOffers.FindByPredicate([&Request](const FServerChatOffer& Candidate)
+	const int32 Index = PendingServerChatOffers.IndexOfByPredicate([&Request](const FServerChatOffer& Candidate)
 	{
 		return Candidate.Sequence == Request.First && Candidate.State == EChatOfferState::Open;
 	});
-	if (!Offer || Now >= Offer->Deadline)
+	if (Index == INDEX_NONE || Now >= PendingServerChatOffers[Index].Deadline)
 	{
 		return AcDecal::EResult::StaleConfirmation;
+	}
+	FServerChatOffer* Offer = &PendingServerChatOffers[Index];
+	// The sidecar reads its offers in order, one at a time. While it is working through a burst (a startup
+	// /myquests reply of hundreds of lines), each later line's pickup window runs from this answer, not from
+	// its arrival: otherwise every line past the first few hundred milliseconds of work shows before its
+	// plugin could eat it. A sidecar that stops answering still releases them one window later.
+	for (int32 Later = Index + 1; Later < PendingServerChatOffers.Num(); ++Later)
+	{
+		FServerChatOffer& Waiting = PendingServerChatOffers[Later];
+		if (Waiting.State == EChatOfferState::Open && !Waiting.bAcknowledged)
+		{
+			Waiting.Deadline = FMath::Max(Waiting.Deadline, Now + ChatOfferSeconds);
+		}
 	}
 	if (Request.Second == AcDecal::ChatCommandHandling)
 	{

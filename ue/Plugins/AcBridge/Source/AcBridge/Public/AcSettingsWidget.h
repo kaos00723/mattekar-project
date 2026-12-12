@@ -647,6 +647,7 @@ private:
 	UFUNCTION() void HandleReducedDynamicsChanged(bool bChecked);
 	UFUNCTION() void HandleVSyncChanged(bool bChecked);
 	UFUNCTION() void HandleSurfaceDetailChanged(bool bChecked);
+	UFUNCTION() void HandleWinterChanged(bool bChecked);
 	UFUNCTION() void HandleAutoExposureChanged(bool bChecked);
 	UFUNCTION() void HandleDepthOfFieldChanged(bool bChecked);
 	UFUNCTION() void HandleFrameRateChanged(float Value);
@@ -844,6 +845,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ReducedDynamicsCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> VSyncCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> SurfaceDetailCheckBox;
+	/** ADR 0062: the Winter row, collapsed while ac.Seasons.Available is off (AcSeason::IsAvailable). */
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WinterCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UWidget> WinterRow = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> AutoExposureCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> DepthOfFieldCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> InvertVerticalCheckBox;

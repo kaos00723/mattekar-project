@@ -20,6 +20,7 @@
 #include "AcOlthoiAcid.h"
 #include "AcOlthoiAcidBasinMotion.h"
 #include "AcOlthoiLightOrganComponent.h"
+#include "AcOwnPrimitiveData.h"
 #include "AcRetailLight.h"
 #include "AcRetiredMarkers.h"
 #include "AcReviewHotkey.h"
@@ -467,7 +468,7 @@ static void AcApplyFixtureHousingTreatment(AActor* Actor, bool bActive, float Li
 	TInlineComponentArray<UStaticMeshComponent*> Meshes(Actor);
 	for (UStaticMeshComponent* Mesh : Meshes)
 	{
-		if (Mesh == nullptr || Mesh->IsA<UAcParticlePrimitive>()
+		if (Mesh == nullptr || AcOwnPrimitiveData::IsOwned(*Mesh)
 			// Authored lanterns own both their light-following CPD and shadow policy.
 			|| Mesh->ComponentHasTag(TEXT("MattekarLampGlow")))
 		{

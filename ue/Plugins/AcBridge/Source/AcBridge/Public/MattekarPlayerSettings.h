@@ -320,6 +320,8 @@ public:
 
 	EAcWeatherQuality GetWeatherQuality() const { return WeatherQuality; }
 	bool GetSurfaceDetailEnabled() const { return bSurfaceDetailEnabled; }
+	/** ADR 0062: the saved Winter choice; UAcSeasonDomain decides whether it is in effect. */
+	bool GetWinterEnabled() const { return bWinterEnabled; }
 	bool GetAutoExposureEnabled() const { return bAutoExposureEnabled; }
 	bool GetDepthOfFieldEnabled() const { return bDepthOfFieldEnabled; }
 	float GetBrightnessEV() const { return BrightnessEV; }
@@ -399,6 +401,7 @@ public:
 
 	void SetWeatherQuality(EAcWeatherQuality Value) { WeatherQuality = Value; }
 	void SetSurfaceDetailEnabled(bool bValue) { bSurfaceDetailEnabled = bValue; }
+	void SetWinterEnabled(bool bValue) { bWinterEnabled = bValue; }
 	void SetAutoExposureEnabled(bool bValue) { bAutoExposureEnabled = bValue; }
 	void SetDepthOfFieldEnabled(bool bValue) { bDepthOfFieldEnabled = bValue; }
 	void SetBrightnessEV(float Value) { BrightnessEV = Value; }
@@ -482,6 +485,10 @@ private:
 
 	UPROPERTY(Config)
 	bool bSurfaceDetailEnabled = true;
+
+	// ADR 0062 Winter (#7911). Additive to schema v7: a profile without the key reads Off.
+	UPROPERTY(Config)
+	bool bWinterEnabled = false;
 
 	// Additive to schema v7: older profiles use the default until the player changes it.
 	UPROPERTY(Config)
