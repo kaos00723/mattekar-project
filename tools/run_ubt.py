@@ -53,6 +53,22 @@ def check_fsr_binaries(args: Sequence[str]) -> None:
             f"worktree lacks them); install the pinned files with: py {tools} fetch-fsr")
 
 
+def check_xess_sdk(args: Sequence[str]) -> None:
+    """Refuse a -project build whose checkout has the vendored XeSS plugin but not its
+    fetched Intel SDK (headers, import libs, DLLs): gitignored like the FSR DLLs, so a fresh
+    worktree lacks them and the compile fails late on a missing xess header."""
+    project = _project_dir(args)
+    if project is None:
+        return
+    xess = project / "Plugins" / "third_party" / "Intel" / "XeSS"
+    header = xess / "Source" / "XeSSSDK" / "inc" / "xess" / "xess.h"
+    if (xess / "XeSS.uplugin").is_file() and not header.is_file():
+        tools = project.parent / "tools" / "third_party_plugins.py"
+        raise FileNotFoundError(
+            f"the Intel XeSS SDK is missing from {xess} (gitignored, so a fresh worktree lacks "
+            f"it); install the pinned files with: py {tools} fetch-xess")
+
+
 def invocation(repo: os.PathLike[str] | str, args: Sequence[str],
                runubt: os.PathLike[str] | str | None = None,
                base_environment: Mapping[str, str] | None = None
@@ -66,6 +82,7 @@ def invocation(repo: os.PathLike[str] | str, args: Sequence[str],
     if any(str(arg).lower().startswith("-ubarootdir") for arg in args):
         raise ValueError("run_ubt owns -UBARootDir; do not override it")
     check_fsr_binaries(args)
+    check_xess_sdk(args)
     worker = Path(__file__).resolve()
     return [sys.executable, str(worker), _INTERNAL, str(repo_path), str(batch),
             *map(str, args)], env

@@ -1,7 +1,9 @@
 #pragma once
 
-#include "Engine/StreamableManager.h"
+#include "Templates/SharedPointer.h"
 #include "UObject/SoftObjectPath.h"
+
+struct FStreamableHandle;
 
 // A decoration owns one request until its identity/lifetime ends. No callback
 // can attach stale parts to a recycled actor. A failed load is terminal too;

@@ -11,6 +11,7 @@
 #include "MattekarRenditionSubsystem.h"     // FMattekarRenditionProviderRecord, EMattekarRenditionContextualMeshKind
 #include "MattekarRepresentationPlanning.h" // EMattekarRepresentationFallbackReason, FMattekarExactArchiveArtifactV1
 #include "Async/Future.h"
+#include "Engine/StreamableManager.h"
 
 class FJsonObject;
 class UTexture2DArray;

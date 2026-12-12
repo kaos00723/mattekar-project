@@ -68,8 +68,10 @@ for the screenshot `unavailable` when none could be taken), `decal` (`off`, `not
 `not_started` when none started this login, or `on` on retail), `decal_failed` (the
 Decal plugins and services the native plugin host said failed to start), `decal_exit` (how the
 host last ended: `running`, `stopping`, `stopped` when the game ended it, its exit code such as
-`0xE0434352` for a .NET crash, or `unknown`; absent when no host ran), and `contact` (`yes`
-or `no`). The player may give a way to reach them (an e-mail address, a Discord or Reddit name,
+`0xE0434352` for a .NET crash, or `unknown`; absent when no host ran), `contact` (`yes`
+or `no`), and under Proton or Wine (which report themselves as Windows 10) `wine` (the Wine
+version) with `instance_occlusion_cull` (whether GPU instance occlusion culling was on, the
+`ac.Wine.InstanceOcclusionCull` workaround). The player may give a way to reach them (an e-mail address, a Discord or Reddit name,
 at most 100 characters): an address goes in the feedback's `contact_email`, anything else in its
 `name`, and a sent one is kept in `[Mattekar.FeedbackHistory]` `Contact` for the next report.
 The request runs on the HTTP module's own thread; the log is read and redacted off the game

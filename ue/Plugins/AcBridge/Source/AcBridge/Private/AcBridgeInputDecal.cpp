@@ -9,6 +9,7 @@
 #include "HAL/PlatformTime.h"
 #include "ac_bridge_protocol.h"
 #include "ac_decal_overlay.h"
+#include "AcNativeSessionTypes.h"
 
 static uint32 DecalBindingKeyCode(const FKey& Key)
 {

@@ -13,6 +13,8 @@
 #include "AcNativeSessionTypes.h"
 #include "AcPresentationFrame.h"
 #include "AcPresentationFrameDomain.h"
+#include "AcUpscalerPolicy.h"
+#include "AcWineCompat.h"
 #include "Algo/AllOf.h"
 #include "Async/Async.h"
 #include "Engine/GameInstance.h"
@@ -31,6 +33,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/DateTime.h"
+#include "MattekarIntelXe.h"
+#include "MattekarSettingsSubsystem.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "RHI.h"
@@ -168,6 +172,17 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 	Report.Gpu = AcFeedback::ReadRhiGpu();
 	Report.Tags.Emplace(TEXT("process"), TEXT("game"));
 	Report.Tags.Emplace(TEXT("build"), LexToString(FApp::GetBuildConfiguration()));
+	// Proton players report as Windows 10 (MATTEKAR-W/X): name the Wine version so a report says it ran under Wine.
+	const FString WineVersion = AcWineCompat::GetWineVersion();
+	if (!WineVersion.IsEmpty())
+	{
+		Report.Tags.Emplace(TEXT("wine"), WineVersion.Left(200));
+		// Whether the Proton workaround was on for this report (ac.Wine.InstanceOcclusionCull).
+		if (const IConsoleVariable* Cull = IConsoleManager::Get().FindConsoleVariable(TEXT("r.InstanceCulling.OcclusionCull")))
+		{
+			Report.Tags.Emplace(TEXT("instance_occlusion_cull"), FString::FromInt(Cull->GetInt()));
+		}
+	}
 	if (!Channel.IsEmpty())
 	{
 		Report.Tags.Emplace(TEXT("channel"), Channel);
@@ -194,6 +209,14 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 		{
 			Report.Tags.Emplace(TEXT("decal_exit"), Exit);
 		}
+	}
+	// #7892: the upscaler that ran and the Intel features' state, searchable without the log (an Arc tester's report).
+	if (const UMattekarSettingsSubsystem* Settings = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr)
+	{
+		const AcUpscalerPolicy::FResolved& Effective = Settings->GetEffectivePolicy();
+		Report.Tags.Emplace(TEXT("upscaler"), AcUpscalerPolicy::UpscalerDisplayName(Effective.Upscaler).ToString());
+		Report.Tags.Emplace(TEXT("frame_generation"), Effective.IsFrameGenerationActive() ? TEXT("on") : TEXT("off"));
+		Report.Tags.Emplace(TEXT("xess_test_features"), MattekarIntelXe::AreTestFeaturesEnabled() ? TEXT("on") : TEXT("off"));
 	}
 	const UAcLegacyViewDomain* LegacyView = Bridge ? Bridge->GetDomain<UAcLegacyViewDomain>() : nullptr;
 	Report.Tags.Emplace(TEXT("view"), LegacyView && LegacyView->GetMode() != EAcLegacyViewMode::Remastered
@@ -278,6 +301,13 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 			DecalHostLines = Lobby->GetDecalReportLines();
 		}
 	}
+	// #7892: the adapter, swapchain and XeSS / XeLL / XeFG start-up lines with the SDK's result codes, which the log's
+	// tail misses because they come first.
+	TArray<FString> XessLines;
+	if (Draft.bIncludeLog)
+	{
+		XessLines = MattekarIntelXe::GetDiagnosticLines();
+	}
 	ForgetUnsentReport();
 	bSending = true;
 	PendingDone = MoveTemp(OnDone);
@@ -286,7 +316,7 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	const TWeakObjectPtr<UMattekarFeedbackSubsystem> WeakThis(this);
 	UE::Tasks::Launch(UE_SOURCE_LOCATION,
 		[WeakThis, Dsn, Report = MoveTemp(Report), Redactor = MoveTemp(Redactor), bIncludeLog = Draft.bIncludeLog,
-			DecalHostLines = MoveTemp(DecalHostLines), EventId = PendingEventId]() mutable
+			DecalHostLines = MoveTemp(DecalHostLines), XessLines = MoveTemp(XessLines), EventId = PendingEventId]() mutable
 		{
 			if (bIncludeLog)
 			{
@@ -295,10 +325,16 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 				const FTCHARToUTF8 Utf8(*Excerpt, Excerpt.Len());
 				Log.Bytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
 				Report.Attachments.Add(MoveTemp(Log));
+				if (!XessLines.IsEmpty())
+				{
+					AcFeedback::FAttachment Xess{TEXT("xess-diagnostics.txt"), TEXT("text/plain"),
+						AcFeedback::BuildLineExcerpt(Redactor, XessLines)};
+					Report.Attachments.Add(MoveTemp(Xess));
+				}
 				if (!DecalHostLines.IsEmpty())
 				{
 					AcFeedback::FAttachment Host{TEXT("decal-host.txt"), TEXT("text/plain"),
-						AcFeedback::BuildDecalHostExcerpt(Redactor, DecalHostLines)};
+						AcFeedback::BuildLineExcerpt(Redactor, DecalHostLines)};
 					Report.Attachments.Add(MoveTemp(Host));
 				}
 			}

@@ -44,7 +44,7 @@ after pulling a hook change.
 
 **Fresh machine -> `setup.bat`** ([`tools/bootstrap.py`](../tools/bootstrap.py), ADR 0009).
 It clones and builds the UE engine fork and editor Program tools, installs
-Python dependencies, fetches the AMD FSR runtime DLLs and the ACE world database dump,
+Python dependencies, fetches the AMD FSR runtime DLLs, the Intel XeSS SDK and the ACE world database dump,
 copies the DATs, builds the bridge/datpipe/wizard, and registers the nightly below. Run `setup.bat --check` first to
 see which base-toolchain prereqs (VS + C++ with v143 or newer, .NET 10 SDK, git, gh) you
 still need. `--with-re` adds the RE toolchain + frida; `--skip-engine` iterates without

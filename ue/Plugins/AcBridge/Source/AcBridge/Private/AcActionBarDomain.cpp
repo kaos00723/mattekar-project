@@ -13,6 +13,7 @@
 #include "AcInventoryDomain.h"
 #include "AcInventoryHelpers.h"
 #include "AcUiInventoryModel.h"
+#include "Engine/StreamableManager.h"
 #include "AcUiModel.h"
 #include "AcMagicDomain.h"
 #include "AcMagicModel.h"
@@ -425,7 +426,7 @@ void UAcActionBarDomain::Initialize(UAcBridgeSubsystem& Owner)
 	FailedIconCatalogEpoch = 0;
 	PendingIconLoads.Reset();
 	bIconRefreshPendingAfterTransition = false;
-	IconStreamableManager = MakeUnique<FStreamableManager>();
+	IconStreamableManager = MakePimpl<FStreamableManager>();
 	RegisterRenditionParticipant();
 	EnsureSpellBarWindows();
 }
@@ -1305,7 +1306,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FAcActionBarRenditionParticipantStateTest::RunTest(const FString&)
 {
 	TStrongObjectPtr<UAcActionBarDomain> Domain(NewObject<UAcActionBarDomain>());
-	Domain->IconStreamableManager = MakeUnique<FStreamableManager>();
+	Domain->IconStreamableManager = MakePimpl<FStreamableManager>();
 	FAcActionBarPendingIconLoad StalePending;
 	StalePending.CandidateIdentity = TEXT("stale-provider");
 	StalePending.CatalogEpoch = 3;

@@ -7,6 +7,7 @@
 #include "Components/VerticalBox.h"
 #include "Kit/AcUiCheckBox.h"
 #include "MattekarSettingsSubsystem.h"
+#include "Components/HorizontalBox.h"
 
 // Settings > Interface's Window Docking row: off by default (docking confused players), contextual windows (loot,
 // Vendor, Crafting, ...) move freely when dragged; on, they dock to the Inventory (ADR 0046 P3). Machine scope,

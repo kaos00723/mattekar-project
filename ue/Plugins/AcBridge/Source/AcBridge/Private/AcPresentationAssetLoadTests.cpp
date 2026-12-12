@@ -4,6 +4,7 @@
 #include "AcBiomeDressingDomain.h"
 #include "AcTownDecorationAssets.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPresentationAssetLoadTest,

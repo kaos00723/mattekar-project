@@ -10,7 +10,8 @@ clones/caches live under the repo (dat/, re-tools/, engine/ -- gitignored); only
 the retail DAT source stays external -- and, since ADR 0042, the NVIDIA plugin package:
 its EULA forbids redistributing it, so each developer downloads it from NVIDIA and hands
 the zip to setup.bat (see tools/third_party_plugins.py; the AMD FSR DLLs are fetched from
-AMD's FidelityFX SDK repository automatically). Without the NVIDIA zip the build is complete and
+AMD's FidelityFX SDK repository and the Intel XeSS SDK from Intel's plugin release
+automatically). Without the NVIDIA zip the build is complete and
 falls back to FSR/TSR; `setup.bat --check` says exactly what to download and where.
 
 Default provisions what building/running the product needs:
@@ -140,10 +141,12 @@ def report_prereqs():
     for ok, name, fix in checks:
         p.log(f"  [{'OK  ' if ok else 'MISS'}] {name}" + ("" if ok else f"  ->  {fix}"))
     report_windows_long_paths()
-    # Third-party rendering plugins (ADR 0042). The AMD DLLs are provisioned automatically;
-    # the NVIDIA package is licence-gated, so a MISS here prints the exact download + command
-    # a developer (or their coding agent) needs -- it is optional and never fails the run.
-    p.log("third-party rendering plugins (setup.bat provisions AMD; NVIDIA is yours to download):")
+    # Third-party rendering plugins (ADR 0042). The AMD DLLs and the Intel SDK are provisioned
+    # automatically; the NVIDIA package is licence-gated, so a MISS here prints the exact
+    # download + command a developer (or their coding agent) needs -- it is optional and never
+    # fails the run.
+    p.log("third-party rendering plugins (setup.bat provisions AMD and Intel; "
+          "NVIDIA is yours to download):")
     third_party_plugins.print_status()
     p.log("IMPORTANT: the UE engine fork (lack435/UnrealEngine) is Epic-gated -- your GitHub "
           "account MUST be linked to Epic Games (accept the UE EULA at unrealengine.com/account) or "
@@ -181,8 +184,9 @@ def cache_dats():
 
 
 def provision_third_party_plugins(nvidia_zip):
-    """ADR 0042: fetch the AMD FSR signed DLLs (mandatory -- the tracked plugin does not
-    build without them) and install the NVIDIA plugins from the developer's own download
+    """ADR 0042: fetch the AMD FSR signed DLLs and the Intel XeSS SDK (mandatory -- the
+    tracked plugins do not build without them) and install the NVIDIA plugins from the
+    developer's own download
     when one is given or found. NVIDIA is optional: a missing, partial or wrong-release
     package found by discovery only warns with instructions; an explicitly named bad zip,
     or a failure of the install itself (path in use, disk full), is a real error. Must run
@@ -195,7 +199,8 @@ def provision_third_party_plugins(nvidia_zip):
         # still mapped by an open editor blocking the swap.
         raise RuntimeError(
             f"third-party plugins: installing failed -- {exc}\n  The AMD FSR signed DLLs are "
-            "fetched from AMD's FidelityFX SDK repository and the tracked FSR plugin does not build "
+            "fetched from AMD's FidelityFX SDK repository and the Intel XeSS SDK from Intel's "
+            "XeSSUnrealPlugin release on GitHub; the tracked FSR and XeSS plugins do not build "
             "without them. A download error means check the network/proxy; a permission or "
             "in-use error means close the editor / free the path. The step is idempotent: "
             "re-run setup.bat, or `py tools/third_party_plugins.py provision` on its own.") from exc

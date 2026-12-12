@@ -88,6 +88,35 @@
       ]
     },
     {
+      "id": "intel-xess-sdk",
+      "name": "Intel XeSS SDK (XeSS, XeSS Frame Generation and XeLL)",
+      "by": "Intel Corporation",
+      "use": "Upscaling, frame generation and latency reduction",
+      "licence": "Intel Simplified Software License",
+      "shipped": [
+        "game/Mattekar/Plugins/third_party/Intel/*.dll"
+      ],
+      "notices": [
+        "repo:ue/Plugins/third_party/Intel/XeSS/Licenses/xess-sdk-license.txt",
+        "repo:ue/Plugins/third_party/Intel/XeSS/Licenses/xess-sdk-third-party-programs.txt"
+      ],
+      "statement": [
+        "Intel and XeSS are trademarks of Intel Corporation or its subsidiaries. Mattekar is not endorsed by Intel."
+      ],
+      "game_plugin": "XeSS"
+    },
+    {
+      "id": "intel-xess-plugin",
+      "name": "Intel XeSS Unreal Engine plugin",
+      "by": "Intel Corporation",
+      "use": "Connects XeSS to Unreal Engine; built into the game",
+      "licence": "MIT License",
+      "shipped": "always",
+      "notices": [
+        "repo:ue/Plugins/third_party/Intel/XeSS/Licenses/LICENSE.txt"
+      ]
+    },
+    {
       "id": "hash-without-sine",
       "name": "Hash without Sine",
       "by": "David Hoskins",

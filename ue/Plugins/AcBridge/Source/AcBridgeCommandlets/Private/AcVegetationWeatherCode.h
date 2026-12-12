@@ -27,8 +27,14 @@ WetSpecular = lerp(DrySpecular, 0.75, Film);
 )ACVEG");
 	// #3816: grass foliage stays just rough enough that Lumen never traces it (0.4 is the Epic
 	// foliage cutoff). At 0.13 every wet blade traced its own reflection: about 1.8 ms in rain.
-	inline const TCHAR* GrassWetFoliage = TEXT(R"ACVEG(WetRoughness = lerp(DryRoughness, 0.45, Film);
-WetSpecular = lerp(DrySpecular, 0.5, Film);
+	// MATTEKAR-T: a sheen on every blade (specular 0.5) greyed wet grass against an overcast, dusk
+	// or night sky, because a dark blade is dimmer than the sky it reflects. Grass takes the tree
+	// leaves' rule: sky-facing blades keep their dry finish and only side-facing blades take a
+	// water-film sheen, which reflects the darker surroundings. As with leaves, a blade glossier
+	// than the floor stops tracing as soon as it is wet at all, wet-up and dry-down included.
+	inline const TCHAR* GrassWetFoliage = TEXT(R"ACVEG(float SideSheen = Film * (1.0 - Upward);
+WetRoughness = lerp(Film > 0.0 ? max(DryRoughness, 0.45) : DryRoughness, 0.45, SideSheen);
+WetSpecular = lerp(DrySpecular, 0.35, SideSheen);
 )ACVEG");
 	inline const TCHAR* GrassTail = TEXT(R"ACVEG(
 // Sparse, individually offset beads instead of continuous crossed wave bands.
@@ -50,7 +56,12 @@ float3 Sx = cross(Dy, N), Sy = cross(N, Dx);
 float Det = dot(Dx, Sx);
 float3 Gradient = (Sx * ddx(Height) + Sy * ddy(Height)) * sign(Det) / max(abs(Det), 0.0001);
 FilmNormalDelta = -Gradient * Film * Filter;
-return DryColor * lerp(1.0, lerp(0.68, 0.84, Leaf), Hydration);
+)ACVEG");
+	inline const TCHAR* GrassDressingColor = TEXT(R"ACVEG(return DryColor * lerp(1.0, lerp(0.68, 0.84, Leaf), Hydration);
+)ACVEG");
+	// Wet grass reads darker and slightly more saturated, as wet leaves do (Tree).
+	inline const TCHAR* GrassFoliageColor = TEXT(R"ACVEG(float3 GrassWet = DryColor * lerp(1.0, 0.68, Hydration);
+return lerp(dot(GrassWet, float3(0.3, 0.59, 0.11)).xxx, GrassWet, 1.0 + 0.3 * Hydration);
 )ACVEG");
 	inline const TCHAR* Tree = TEXT(R"ACVEG(float Leaf = step(Color.r + 0.001, Color.g);
 

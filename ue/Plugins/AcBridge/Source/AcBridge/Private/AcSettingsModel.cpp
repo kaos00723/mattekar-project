@@ -25,6 +25,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.LowLatencyMode = Settings.GetLowLatencyMode();
 	Values.DlssFrameGeneration = Settings.GetDlssFrameGeneration();
 	Values.FsrFrameGeneration = Settings.GetFsrFrameGeneration();
+	Values.XessFrameGeneration = Settings.GetXessFrameGeneration();
 	Values.Renditions = Settings.GetRenditionSelection();
 	Values.bReduceEnvironmentalMotion = Settings.GetReduceEnvironmentalMotion();
 	Values.bReduceLightningFlashes = Settings.GetReduceLightningFlashes();
@@ -95,6 +96,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetLowLatencyMode(LowLatencyMode);
 	Settings.SetDlssFrameGeneration(DlssFrameGeneration);
 	Settings.SetFsrFrameGeneration(FsrFrameGeneration);
+	Settings.SetXessFrameGeneration(XessFrameGeneration);
 	Settings.SetRenditionSelection(Renditions);
 	Settings.SetReduceEnvironmentalMotion(bReduceEnvironmentalMotion);
 	Settings.SetReduceLightningFlashes(bReduceLightningFlashes);
@@ -184,6 +186,11 @@ void FMattekarLocalSettingsValues::Validate()
 		static_cast<int64>(FsrFrameGeneration)))
 	{
 		FsrFrameGeneration = EAcFsrFrameGeneration::Off;
+	}
+	if (!StaticEnum<EAcXessFrameGeneration>()->IsValidEnumValue(
+		static_cast<int64>(XessFrameGeneration)))
+	{
+		XessFrameGeneration = EAcXessFrameGeneration::Off;
 	}
 	const auto ValidateRendition = [](EMattekarRendition& Value)
 	{
@@ -297,6 +304,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		LowLatencyMode == Other.LowLatencyMode &&
 		DlssFrameGeneration == Other.DlssFrameGeneration &&
 		FsrFrameGeneration == Other.FsrFrameGeneration &&
+		XessFrameGeneration == Other.XessFrameGeneration &&
 		Renditions == Other.Renditions &&
 		bReduceEnvironmentalMotion == Other.bReduceEnvironmentalMotion &&
 		bReduceLightningFlashes == Other.bReduceLightningFlashes &&
@@ -611,6 +619,8 @@ bool UAcSettingsModel::DraftUsesVendorUpscaler() const
 	AcUpscalerPolicy::FAvailability Availability;
 	Availability.bDlssSupported = bDlssSupportedOnThisMachine;
 	Availability.bFsrSupported = bFsrSupportedOnThisMachine;
+	Availability.bXessSupported = bXessSupportedOnThisMachine;
+	Availability.bXessPreferredByAuto = bXessPreferredByAutoOnThisMachine;
 	return AcUpscalerPolicy::Resolve(Draft.Upscaler, Availability) != EAcUpscaler::TSR;
 }
 

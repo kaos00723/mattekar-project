@@ -585,6 +585,172 @@ namespace PreWorldCapturePrivate {
           return false;
       }
 
+      // Classify a newly accepted request before it becomes the active operation: the
+      // terminal and error it fails with, or NONE when it may be dispatched.
+      static void ClassifyAcceptedRequest(const AcPreWorldOperationMailbox& request,
+                                          const AcPreWorldExtension& extension,
+                                          uint64_t generation, bool snapshot_valid,
+                                          bool proposal_operation,
+                                          uint32_t& terminal, uint32_t& error) {
+          const bool operation_valid =
+              request.operation >= AC_PREWORLD_OPERATION_SELECT &&
+              request.operation <=
+                  AC_PREWORLD_OPERATION_DELETE;
+          const bool creation_operation =
+              IsCreationOperation(request.operation);
+          const uint32_t required_availability =
+              request.operation == AC_PREWORLD_OPERATION_SELECT
+                  ? AC_PREWORLD_AVAILABLE_SELECT
+                  : request.operation == AC_PREWORLD_OPERATION_ENTER
+                      ? AC_PREWORLD_AVAILABLE_ENTER
+                      : request.operation ==
+                              AC_PREWORLD_OPERATION_SHUTDOWN
+                          ? AC_PREWORLD_AVAILABLE_SHUTDOWN
+                          : request.operation ==
+                                  AC_PREWORLD_OPERATION_DELETE
+                              ? AC_PREWORLD_AVAILABLE_DELETE
+                              : AC_PREWORLD_AVAILABLE_CREATE;
+          bool mode_allows_request = false;
+          if (request.operation ==
+                  AC_PREWORLD_OPERATION_SELECT ||
+              request.operation ==
+                  AC_PREWORLD_OPERATION_ENTER ||
+              request.operation ==
+                  AC_PREWORLD_OPERATION_BEGIN_CREATE ||
+              request.operation ==
+                  AC_PREWORLD_OPERATION_DELETE) {
+              mode_allows_request =
+                  extension.snapshot.header.mode ==
+                      AC_PREWORLD_MODE_CHARACTER_LIST;
+          } else if (request.operation ==
+                         AC_PREWORLD_OPERATION_SHUTDOWN) {
+              mode_allows_request =
+                  extension.snapshot.header.mode ==
+                      AC_PREWORLD_MODE_CHARACTER_LIST ||
+                  extension.snapshot.header.mode ==
+                      AC_PREWORLD_MODE_CREATING;
+          } else if (creation_operation) {
+              mode_allows_request =
+                  extension.snapshot.header.mode ==
+                      AC_PREWORLD_MODE_CREATING;
+          }
+        if (request.bridge_epoch != extension.header.bridge_epoch) {
+            terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+            error = AC_PREWORLD_ERROR_STALE_BRIDGE_EPOCH;
+        } else if (Join64(request.expected_generation_lo,
+                          request.expected_generation_hi) != generation) {
+            terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+            error = AC_PREWORLD_ERROR_STALE_GENERATION;
+        } else if (!operation_valid) {
+            terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+            error = AC_PREWORLD_ERROR_INVALID_OPERATION;
+          } else if (!snapshot_valid || !mode_allows_request ||
+                   (extension.snapshot.header.availability &
+                        required_availability) == 0u) {
+              terminal = AC_PREWORLD_TERMINAL_UNAVAILABLE;
+              error = AC_PREWORLD_ERROR_SNAPSHOT_UNAVAILABLE;
+          } else if (creation_operation &&
+                     request.target_gid != 0u) {
+              terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+              error = AC_PREWORLD_ERROR_INVALID_TARGET;
+          } else if (request.operation ==
+                         AC_PREWORLD_OPERATION_BEGIN_CREATE &&
+                     extension.snapshot.header.active_count >=
+                         extension.snapshot.header.allowed_characters) {
+              terminal = AC_PREWORLD_TERMINAL_REJECTED;
+              error = AC_PREWORLD_ERROR_ROSTER_FULL;
+          } else if (request.operation ==
+                         AC_PREWORLD_OPERATION_RANDOMIZE &&
+                     (!CreationStateValid(
+                          extension.creation.state) ||
+                      !CreationCatalogValid(
+                          extension.creation.catalog))) {
+              terminal = AC_PREWORLD_TERMINAL_UNAVAILABLE;
+              error = AC_PREWORLD_ERROR_CATALOG_UNAVAILABLE;
+          } else if ((request.operation ==
+                          AC_PREWORLD_OPERATION_SUBMIT_CREATE ||
+                      request.operation ==
+                          AC_PREWORLD_OPERATION_CONFIRM_UNUSED_ATTRIBUTES) &&
+                     g_original_recv_verification == nullptr) {
+              terminal = AC_PREWORLD_TERMINAL_UNAVAILABLE;
+              error = AC_PREWORLD_ERROR_NATIVE_NOT_READY;
+          } else if (proposal_operation) {
+              const AcPreWorldCreationRequest&
+                  creation_request =
+                      extension.creation.request;
+              if (creation_request.request_id_lo !=
+                      request.request_id_lo ||
+                  creation_request.request_id_hi !=
+                      request.request_id_hi) {
+                  terminal =
+                      AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+                  error =
+                      AC_PREWORLD_ERROR_INVALID_PROPOSAL;
+              } else {
+                  error = ValidateCreationProposal(
+                      creation_request,
+                      extension.creation.catalog,
+                      extension.creation.state,
+                      request.operation !=
+                          AC_PREWORLD_OPERATION_APPLY_PROPOSAL);
+                  if (error != AC_PREWORLD_ERROR_NONE) {
+                      terminal =
+                          AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+                  } else if (request.operation !=
+                                 AC_PREWORLD_OPERATION_APPLY_PROPOSAL &&
+                             !ProposalEchoMatches(
+                                 creation_request.proposal,
+                                 extension.creation.state.echo,
+                                 true)) {
+                      terminal =
+                          AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+                      error =
+                          AC_PREWORLD_ERROR_INVALID_PROPOSAL;
+                  } else if (request.operation ==
+                                 AC_PREWORLD_OPERATION_SUBMIT_CREATE &&
+                             extension.creation.state.header.
+                                 remaining_attribute_credits != 0u) {
+                      terminal = AC_PREWORLD_TERMINAL_REJECTED;
+                      error =
+                          AC_PREWORLD_ERROR_CREDIT_CONFIRMATION_REQUIRED;
+                  } else if (request.operation ==
+                                 AC_PREWORLD_OPERATION_CONFIRM_UNUSED_ATTRIBUTES &&
+                             extension.creation.state.header.
+                                 remaining_attribute_credits == 0u) {
+                      terminal = AC_PREWORLD_TERMINAL_REJECTED;
+                      error =
+                          AC_PREWORLD_ERROR_CREDIT_CONFIRMATION_REQUIRED;
+                  }
+              }
+          } else if (request.operation ==
+                         AC_PREWORLD_OPERATION_SELECT ||
+                     request.operation ==
+                         AC_PREWORLD_OPERATION_ENTER) {
+              const AcPreWorldIdentity* identity =
+                  FindIdentity(request.target_gid);
+            if (!identity) {
+                terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+                error = AC_PREWORLD_ERROR_INVALID_TARGET;
+            } else if ((identity->flags &
+                        AC_PREWORLD_IDENTITY_ENTER_ELIGIBLE) == 0u) {
+                terminal = AC_PREWORLD_TERMINAL_REJECTED;
+                error = AC_PREWORLD_ERROR_NOT_ELIGIBLE;
+            }
+        } else if (request.operation ==
+                       AC_PREWORLD_OPERATION_DELETE) {
+            error = AcPreWorldDeletionValidateEnvelope(
+                extension.snapshot,
+                extension.header.bridge_epoch, request,
+                extension.deletion_request);
+            if (error != AC_PREWORLD_ERROR_NONE) {
+                terminal =
+                    error == AC_PREWORLD_ERROR_NOT_ELIGIBLE
+                        ? AC_PREWORLD_TERMINAL_REJECTED
+                        : AC_PREWORLD_TERMINAL_INVALID_REQUEST;
+            }
+        }
+      }
+
       void TickOperation(bool allow_dispatch) {
         InputLock lock;
         if (!lock.held) return;
@@ -820,12 +986,6 @@ namespace PreWorldCapturePrivate {
                  AC_PREWORLD_SNAPSHOT_COMPLETE);
           uint32_t terminal = AC_PREWORLD_TERMINAL_NONE;
           uint32_t error = AC_PREWORLD_ERROR_NONE;
-          const bool operation_valid =
-              request.operation >= AC_PREWORLD_OPERATION_SELECT &&
-              request.operation <=
-                  AC_PREWORLD_OPERATION_DELETE;
-          const bool creation_operation =
-              IsCreationOperation(request.operation);
           const bool proposal_operation =
               request.operation ==
                       AC_PREWORLD_OPERATION_APPLY_PROPOSAL ||
@@ -833,157 +993,8 @@ namespace PreWorldCapturePrivate {
                       AC_PREWORLD_OPERATION_SUBMIT_CREATE ||
                   request.operation ==
                       AC_PREWORLD_OPERATION_CONFIRM_UNUSED_ATTRIBUTES;
-          const uint32_t required_availability =
-              request.operation == AC_PREWORLD_OPERATION_SELECT
-                  ? AC_PREWORLD_AVAILABLE_SELECT
-                  : request.operation == AC_PREWORLD_OPERATION_ENTER
-                      ? AC_PREWORLD_AVAILABLE_ENTER
-                      : request.operation ==
-                              AC_PREWORLD_OPERATION_SHUTDOWN
-                          ? AC_PREWORLD_AVAILABLE_SHUTDOWN
-                          : request.operation ==
-                                  AC_PREWORLD_OPERATION_DELETE
-                              ? AC_PREWORLD_AVAILABLE_DELETE
-                              : AC_PREWORLD_AVAILABLE_CREATE;
-          bool mode_allows_request = false;
-          if (request.operation ==
-                  AC_PREWORLD_OPERATION_SELECT ||
-              request.operation ==
-                  AC_PREWORLD_OPERATION_ENTER ||
-              request.operation ==
-                  AC_PREWORLD_OPERATION_BEGIN_CREATE ||
-              request.operation ==
-                  AC_PREWORLD_OPERATION_DELETE) {
-              mode_allows_request =
-                  extension.snapshot.header.mode ==
-                      AC_PREWORLD_MODE_CHARACTER_LIST;
-          } else if (request.operation ==
-                         AC_PREWORLD_OPERATION_SHUTDOWN) {
-              mode_allows_request =
-                  extension.snapshot.header.mode ==
-                      AC_PREWORLD_MODE_CHARACTER_LIST ||
-                  extension.snapshot.header.mode ==
-                      AC_PREWORLD_MODE_CREATING;
-          } else if (creation_operation) {
-              mode_allows_request =
-                  extension.snapshot.header.mode ==
-                      AC_PREWORLD_MODE_CREATING;
-          }
-        if (request.bridge_epoch != extension.header.bridge_epoch) {
-            terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-            error = AC_PREWORLD_ERROR_STALE_BRIDGE_EPOCH;
-        } else if (Join64(request.expected_generation_lo,
-                          request.expected_generation_hi) != generation) {
-            terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-            error = AC_PREWORLD_ERROR_STALE_GENERATION;
-        } else if (!operation_valid) {
-            terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-            error = AC_PREWORLD_ERROR_INVALID_OPERATION;
-          } else if (!snapshot_valid || !mode_allows_request ||
-                   (extension.snapshot.header.availability &
-                        required_availability) == 0u) {
-              terminal = AC_PREWORLD_TERMINAL_UNAVAILABLE;
-              error = AC_PREWORLD_ERROR_SNAPSHOT_UNAVAILABLE;
-          } else if (creation_operation &&
-                     request.target_gid != 0u) {
-              terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-              error = AC_PREWORLD_ERROR_INVALID_TARGET;
-          } else if (request.operation ==
-                         AC_PREWORLD_OPERATION_BEGIN_CREATE &&
-                     extension.snapshot.header.active_count >=
-                         extension.snapshot.header.allowed_characters) {
-              terminal = AC_PREWORLD_TERMINAL_REJECTED;
-              error = AC_PREWORLD_ERROR_ROSTER_FULL;
-          } else if (request.operation ==
-                         AC_PREWORLD_OPERATION_RANDOMIZE &&
-                     (!CreationStateValid(
-                          extension.creation.state) ||
-                      !CreationCatalogValid(
-                          extension.creation.catalog))) {
-              terminal = AC_PREWORLD_TERMINAL_UNAVAILABLE;
-              error = AC_PREWORLD_ERROR_CATALOG_UNAVAILABLE;
-          } else if ((request.operation ==
-                          AC_PREWORLD_OPERATION_SUBMIT_CREATE ||
-                      request.operation ==
-                          AC_PREWORLD_OPERATION_CONFIRM_UNUSED_ATTRIBUTES) &&
-                     g_original_recv_verification == nullptr) {
-              terminal = AC_PREWORLD_TERMINAL_UNAVAILABLE;
-              error = AC_PREWORLD_ERROR_NATIVE_NOT_READY;
-          } else if (proposal_operation) {
-              const AcPreWorldCreationRequest&
-                  creation_request =
-                      extension.creation.request;
-              if (creation_request.request_id_lo !=
-                      request.request_id_lo ||
-                  creation_request.request_id_hi !=
-                      request.request_id_hi) {
-                  terminal =
-                      AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-                  error =
-                      AC_PREWORLD_ERROR_INVALID_PROPOSAL;
-              } else {
-                  error = ValidateCreationProposal(
-                      creation_request,
-                      extension.creation.catalog,
-                      extension.creation.state,
-                      request.operation !=
-                          AC_PREWORLD_OPERATION_APPLY_PROPOSAL);
-                  if (error != AC_PREWORLD_ERROR_NONE) {
-                      terminal =
-                          AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-                  } else if (request.operation !=
-                                 AC_PREWORLD_OPERATION_APPLY_PROPOSAL &&
-                             !ProposalEchoMatches(
-                                 creation_request.proposal,
-                                 extension.creation.state.echo,
-                                 true)) {
-                      terminal =
-                          AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-                      error =
-                          AC_PREWORLD_ERROR_INVALID_PROPOSAL;
-                  } else if (request.operation ==
-                                 AC_PREWORLD_OPERATION_SUBMIT_CREATE &&
-                             extension.creation.state.header.
-                                 remaining_attribute_credits != 0u) {
-                      terminal = AC_PREWORLD_TERMINAL_REJECTED;
-                      error =
-                          AC_PREWORLD_ERROR_CREDIT_CONFIRMATION_REQUIRED;
-                  } else if (request.operation ==
-                                 AC_PREWORLD_OPERATION_CONFIRM_UNUSED_ATTRIBUTES &&
-                             extension.creation.state.header.
-                                 remaining_attribute_credits == 0u) {
-                      terminal = AC_PREWORLD_TERMINAL_REJECTED;
-                      error =
-                          AC_PREWORLD_ERROR_CREDIT_CONFIRMATION_REQUIRED;
-                  }
-              }
-          } else if (request.operation ==
-                         AC_PREWORLD_OPERATION_SELECT ||
-                     request.operation ==
-                         AC_PREWORLD_OPERATION_ENTER) {
-              const AcPreWorldIdentity* identity =
-                  FindIdentity(request.target_gid);
-            if (!identity) {
-                terminal = AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-                error = AC_PREWORLD_ERROR_INVALID_TARGET;
-            } else if ((identity->flags &
-                        AC_PREWORLD_IDENTITY_ENTER_ELIGIBLE) == 0u) {
-                terminal = AC_PREWORLD_TERMINAL_REJECTED;
-                error = AC_PREWORLD_ERROR_NOT_ELIGIBLE;
-            }
-        } else if (request.operation ==
-                       AC_PREWORLD_OPERATION_DELETE) {
-            error = AcPreWorldDeletionValidateEnvelope(
-                extension.snapshot,
-                extension.header.bridge_epoch, request,
-                extension.deletion_request);
-            if (error != AC_PREWORLD_ERROR_NONE) {
-                terminal =
-                    error == AC_PREWORLD_ERROR_NOT_ELIGIBLE
-                        ? AC_PREWORLD_TERMINAL_REJECTED
-                        : AC_PREWORLD_TERMINAL_INVALID_REQUEST;
-            }
-        }
+          ClassifyAcceptedRequest(request, extension, generation, snapshot_valid,
+                                  proposal_operation, terminal, error);
         g_active = ActiveOperation{};
         g_active.occupied = true;
           g_active.request_seq = request.publish_seq;

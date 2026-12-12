@@ -31,6 +31,7 @@
 #include "MattekarSettingsSubsystem.h"
 #include "MattekarCursorSubsystem.h"
 #include "UObject/UObjectIterator.h"
+#include "Components/Border.h"
 
 #define LOCTEXT_NAMESPACE "MattekarChat"
 

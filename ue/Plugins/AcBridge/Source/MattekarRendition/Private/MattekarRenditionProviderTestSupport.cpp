@@ -4,6 +4,8 @@
 
 #include "Misc/SecureHash.h"
 
+#include <openssl/sha.h>
+
 namespace MattekarRenditionProviderTestSupport
 {
 TArray<uint8> MakeTestSpellIconKey(uint32 IconDid)

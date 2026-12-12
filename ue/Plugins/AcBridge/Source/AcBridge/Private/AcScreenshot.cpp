@@ -351,7 +351,7 @@ namespace
 			TEXT("AC_PERF_CAPTURE UPSCALER label=%s screen_percentage=%.1f sg_resolution=%.1f "
 				"dlss=%d fsr=%d fsr_mode=%d dlssg=%d dlssg_frames=%d fsr_fi=%d vsync=%d "
 				"rendered_fps=%.1f dlssg_presented_fps=%.1f dlssg_presented_per_frame=%d "
-				"viewport_custom_present=%d"),
+				"viewport_custom_present=%d xess=%d xess_quality=%d xell=%d xefg=%d xefg_frames=%d"),
 			*Label,
 			ScreenshotConsoleFloat(TEXT("r.ScreenPercentage")),
 			ScreenshotConsoleFloat(TEXT("sg.ResolutionQuality")),
@@ -365,7 +365,12 @@ namespace
 			GAverageFPS,
 			bDlssgTiming ? DlssgFrameRate : 0.0f,
 			bDlssgTiming ? DlssgFramesPresented : 0,
-			CustomPresent);
+			CustomPresent,
+			ScreenshotConsoleIntOrAbsent(TEXT("r.XeSS.Enabled")),
+			ScreenshotConsoleIntOrAbsent(TEXT("r.XeSS.Quality")),
+			ScreenshotConsoleIntOrAbsent(TEXT("r.XeLL.Enabled")),
+			ScreenshotConsoleIntOrAbsent(TEXT("r.XeFG.Enabled")),
+			ScreenshotConsoleIntOrAbsent(TEXT("r.XeFG.MaxInterpolatedFrames")));
 	}
 
 	void SetConsoleInt(const TCHAR* Name, int32 Value)

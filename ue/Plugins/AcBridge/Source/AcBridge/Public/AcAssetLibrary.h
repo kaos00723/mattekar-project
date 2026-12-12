@@ -3,7 +3,8 @@
 #include "HAL/PlatformTime.h"        // FPlatformTime::Seconds -- cold-stream load profiler (ac.stream.Profile)
 #include "UObject/TopLevelAssetPath.h"
 #include "UObject/UObjectGlobals.h"  // LoadObject -- wrapped by TimedLoad for the profiler
-#include "Engine/StreamableManager.h" // FStreamableManager/FStreamableHandle -- async asset loads (ADR 0014 P2)
+#include "Templates/SharedPointer.h"
+#include "UObject/SoftObjectPath.h"
 #include "AcAssetLibraryFailedMeshCache.h" // FAcFailedSetupMeshCache -- setup-mesh negative cache
 #include "AcDomain.h"
 #include "AcRuntimeContentCacheDomain.h"
@@ -18,6 +19,7 @@ namespace AcAssetLibraryPrivate
 	struct FAcSurfaceIdentityRegistry;
 }
 
+struct FStreamableHandle;
 class UStaticMesh;
 class USkeletalMesh;
 class UAnimSequence;

@@ -1,7 +1,7 @@
 """Third-party rendering plugins: vendor, fetch, install, and pin (ADR 0042, issue #1147).
 
-The vendor upscaler / latency / frame-generation plugins the client can use come from two
-licensors with two different licences, so they reach a checkout by two different routes:
+The vendor upscaler / latency / frame-generation plugins the client can use come from three
+licensors under different licences, so they reach a checkout by two different routes:
 
   AMD FSR (upscaling + frame generation)  MIT plugin source, binary-redistributable SDK DLLs
     * the plugin SOURCE is vendored in git under ue/Plugins/third_party/AMD/FSR (trimmed:
@@ -10,6 +10,15 @@ licensors with two different licences, so they reach a checkout by two different
       its FidelityFX SDK repository (Kits/FidelityFX/signedbin at a release tag), so
       `fetch-fsr` downloads each one from there, verifies it against its per-file pin in
       tools/vendored-binaries.json, and installs them with AMD's redistribution notice.
+
+  Intel XeSS (upscaling, frame generation, XeLL latency)  MIT plugin source, Intel
+  Simplified Software License SDK (binary redistribution unmodified, with its notice)
+    * the plugin SOURCE is vendored in git under ue/Plugins/third_party/Intel/XeSS (trimmed:
+      no Binaries/, Intermediate/, Content/ or Documents/) with Intel's licence texts;
+    * the SDK headers, import libs and runtime DLLs, and the package's one Epic-copyright
+      shader (FlattenVelocity.usf), are NOT in git: `fetch-xess` downloads Intel's pinned
+      release package (cached beside the NVIDIA zip), verifies it and each file against its
+      pin, and installs them into the plugin's gitignored paths.
 
   NVIDIA DLSS / Streamline (DLSS SR, DLSS-FG, Reflex)  NVIDIA RTX SDK EULA
     * the EULA permits shipping the runtime DLLs inside the game, but forbids redistributing
@@ -25,9 +34,17 @@ Usage (repo-relative paths are fine from any cwd):
 
   py tools/third_party_plugins.py status                      what is installed / missing
   py tools/third_party_plugins.py provision [--nvidia-zip Z]  bootstrap step: fetch FSR
-                                                               DLLs, install NVIDIA if a zip
-                                                               is given/found, warn if not
+                                                               DLLs and the XeSS SDK, install
+                                                               NVIDIA if a zip is given/found,
+                                                               warn if not
   py tools/third_party_plugins.py fetch-fsr [--force]         just the FSR signed DLLs
+  py tools/third_party_plugins.py fetch-xess [--force]        just the XeSS SDK files
+  py tools/third_party_plugins.py vendor-xess XeSS_UE5.8_Plugin_vX.zip
+                                                               (maintainer) rewrite the
+                                                               tracked Intel/XeSS tree
+  py tools/third_party_plugins.py pin-xess <tag> [XeSS_UE5.8_Plugin_vX.zip]
+                                                               (maintainer) pin the release
+                                                               package and its SDK files
   py tools/third_party_plugins.py install-nvidia --nvidia-zip Z
   py tools/third_party_plugins.py vendor-fsr --fsr-zip UE-FSR-x_y_z.zip
                                                                (maintainer) rewrite the
@@ -81,12 +98,29 @@ FSR_NOTICE = os.path.join(FSR_DIR, "Source", "fidelityfx-sdk", "LICENSE-Fidelity
 # Where AMD publishes the signed DLLs: its FidelityFX SDK repository, per release tag.
 FSR_SDK_RAW = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/"
 FSR_SDK_TREE = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/"
+INTEL_DIR = os.path.join(THIRD_PARTY, "Intel")
+XESS_DIR = os.path.join(INTEL_DIR, "XeSS")
+# Intel publishes each plugin build as a GitHub release asset; the UE 5.8 one is ours.
+XESS_RELEASES = "https://github.com/GameTechDev/XeSSUnrealPlugin/releases/"
+XESS_ASSET = "XeSS_UE5.8_Plugin_{tag}.zip"
+# What vendor-xess tracks from the package root (MIT plugin source, shaders, icon, licences).
+XESS_VENDORED = ("XeSS.uplugin", "README.txt", "Source/", "Shaders/", "Resources/", "Licenses/")
+# The Intel-licensed SDK parts of the package (headers, import libs, runtime DLLs): fetched
+# into these plugin subfolders by fetch-xess, gitignored, never tracked. Each is managed as a
+# unit, so a file a newer pin no longer names does not survive an upgrade.
+XESS_SDK_ROOTS = ("Source/XeSSSDK/inc", "Source/XeSSSDK/lib", "Binaries/ThirdParty")
+# Single package files fetched the same way but installed file by file into a folder whose
+# other files are tracked: FlattenVelocity.usf is Epic-copyright engine code, not Intel's MIT
+# plugin code, so it is never published in this repository or its public mirror.
+XESS_FETCHED_FILES = ("Shaders/Private/FlattenVelocity.usf",)
 NVIDIA_DIR = os.path.join(THIRD_PARTY, "NVIDIA")
 STAMP_NAME = ".provisioned.json"
 
 # Manifest ids (tools/vendored-binaries.json, "provisioned" list).
 FSR_SOURCE_ID = "amd-fsr-plugin-source"
 FSR_BINARIES_ID = "amd-fsr-fidelityfx-signedbin"
+XESS_SOURCE_ID = "intel-xess-plugin-source"
+XESS_SDK_ID = "intel-xess-sdk"
 NVIDIA_ID = "nvidia-dlss-streamline-plugins"
 
 # The NVIDIA plugins we install from the package. Not installed on purpose: NIS (a spatial
@@ -207,12 +241,16 @@ def _hash_tree(directory: str) -> dict[str, str]:
     return hashes
 
 
-def write_stamp(directory: str, entry: dict, **extra) -> None:
+def write_stamp(directory: str, entry: dict, files: list[str] | None = None, **extra) -> None:
     """Record what was installed: the manifest pin plus a sha256 of every installed file,
-    so is_installed() can tell a damaged or partially deleted install from a good one."""
+    so is_installed() can tell a damaged or partially deleted install from a good one.
+    `files` (relative, forward-slash) limits the record to those files, for an install that
+    shares its directory with tracked content (the XeSS SDK inside the vendored plugin)."""
     os.makedirs(directory, exist_ok=True)
+    hashes = (_hash_tree(directory) if files is None else
+              {rel: sha256_file(os.path.join(directory, *rel.split("/")))[0] for rel in files})
     stamp = {"id": entry["id"], "version": entry["version"], "sha256": entry["sha256"],
-             "files": _hash_tree(directory)}
+             "files": hashes}
     stamp.update(extra)
     write_json_atomic(os.path.join(directory, STAMP_NAME), stamp, indent=2,
                       encoding="ascii", newline="\n", trailing_newline=True)
@@ -522,6 +560,192 @@ def install_files_clean(paths: list[str], dest_dir: str, entry: dict) -> int:
     return len(paths)
 
 
+# --- Intel XeSS -----------------------------------------------------------------------
+def _xess_vendored(rel: str) -> bool:
+    return any(rel == keep or (keep.endswith("/") and rel.startswith(keep))
+               for keep in XESS_VENDORED)
+
+
+def _xess_sdk_member(rel: str) -> bool:
+    """A package file fetch-xess installs (and vendor-xess never tracks)."""
+    return rel in XESS_FETCHED_FILES or any(rel.startswith(root + "/") for root in XESS_SDK_ROOTS)
+
+
+def _xess_descriptor(zf: zipfile.ZipFile, where: str) -> dict:
+    """The package's XeSS.uplugin; refuses a zip that is not an upstream XeSS plugin package."""
+    try:
+        data = zf.read("XeSS.uplugin")
+    except KeyError:
+        raise RuntimeError(f"{where}: not an upstream XeSS plugin package "
+                           "(no XeSS.uplugin at its root)") from None
+    try:
+        descriptor = json.loads(data.decode("utf-8-sig"))
+    except ValueError as exc:
+        raise RuntimeError(f"{where}: XeSS.uplugin is not a JSON descriptor: {exc}") from None
+    if not isinstance(descriptor, dict):
+        raise RuntimeError(f"{where}: XeSS.uplugin is not a JSON object")
+    return descriptor
+
+
+def vendor_xess(xess_zip: str) -> None:
+    """Rewrite the tracked ue/Plugins/third_party/Intel/XeSS tree from an upstream package.
+
+    Tracked: the MIT plugin (descriptor, Source/, Shaders/, the icon), Intel's licence texts
+    and the readme. Not tracked: the Intel-licensed SDK headers, import libs and runtime DLLs
+    and the Epic-copyright FlattenVelocity.usf (`fetch-xess` installs those), the prebuilt Binaries/Win64 and Intermediate (UBT rebuilds
+    them), Documents/, and Content/ (a string table and its localization that no plugin code
+    references; with no Content/Localization the engine only logs that the descriptor's
+    localization target has no data, and staging skips it). Text takes LF line endings."""
+    with zipfile.ZipFile(xess_zip) as zf:
+        _xess_descriptor(zf, xess_zip)
+        # Preflight everything (member paths, archive CRCs) before touching the tracked tree.
+        members = [(info, rel) for info, rel in zip_subtree_members(zf, "")
+                   if _xess_vendored(rel) and not _xess_sdk_member(rel)]
+        bad = zf.testzip()
+        if bad is not None:
+            raise RuntimeError(f"{xess_zip}: corrupt member {bad}")
+        # Keep the machine-local build output and the fetched files (with their stamp) in place.
+        _clear_tree(XESS_DIR, keep_rel=("Binaries", "Intermediate", *XESS_SDK_ROOTS,
+                                        *XESS_FETCHED_FILES, STAMP_NAME))
+        os.makedirs(XESS_DIR, exist_ok=True)
+        count = extract_members(zf, members, XESS_DIR, normalize_text_eol=True)
+    p.log(f"vendored {count} XeSS plugin files into {_display_path(XESS_DIR)} from "
+          f"{os.path.basename(xess_zip)}. Re-pin the '{XESS_SOURCE_ID}' and '{XESS_SDK_ID}' "
+          f"manifest entries with: py tools/third_party_plugins.py pin-xess <tag> \"{xess_zip}\"")
+
+
+def pin_xess(tag: str, xess_zip: str | None = None) -> None:
+    """Pin the XeSS plugin package of release `tag`: the package itself (both entries -- it is
+    the vendored source's provenance and what fetch-xess downloads) and every SDK file
+    fetch-xess installs from it. Downloads the release asset unless `xess_zip` is given."""
+    asset = XESS_ASSET.format(tag=tag)
+    manifest = load_manifest()
+    source = provisioned_entry(manifest, XESS_SOURCE_ID)
+    sdk = provisioned_entry(manifest, XESS_SDK_ID)
+    url = f"{XESS_RELEASES}download/{tag}/{asset}"
+    staging = None
+    if not xess_zip:
+        staging = _begin_staging("pin-xess")
+        xess_zip = os.path.join(staging, asset)
+        p.download(url, xess_zip)
+    try:
+        digest, size = sha256_file(xess_zip)
+        with zipfile.ZipFile(xess_zip) as zf:
+            version = _xess_descriptor(zf, xess_zip).get("VersionName")
+            pins = []
+            for info, rel in zip_subtree_members(zf, ""):
+                if _xess_sdk_member(rel):
+                    data = zf.read(info)
+                    pins.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest(),
+                                 "size": len(data)})
+    finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+    if not isinstance(version, str) or not version:
+        raise RuntimeError(f"{xess_zip}: XeSS.uplugin carries no VersionName")
+    if not pins:
+        raise RuntimeError(f"{xess_zip}: no SDK files under {', '.join(XESS_SDK_ROOTS)}")
+    missing = sorted(set(XESS_FETCHED_FILES) - {pin["path"] for pin in pins})
+    if missing:
+        raise RuntimeError(f"{xess_zip}: lacks {', '.join(missing)}; update XESS_FETCHED_FILES "
+                           "if this release dropped it")
+    upstream = f"{XESS_RELEASES}tag/{tag}"
+    for entry in (source, sdk):
+        entry.update(version=version, upstream=upstream, asset=asset, sha256=digest, size=size)
+    sdk.update(url=url, files=sorted(pins, key=lambda pin: pin["path"]))
+    save_manifest(manifest)
+    p.log(f"pinned {XESS_SOURCE_ID} and {XESS_SDK_ID} to XeSS {version} ({asset}, "
+          f"{len(pins)} SDK files) -> {MANIFEST_REL}. Commit it with the vendored tree.")
+
+
+def xess_installed(entry: dict, dest_dir: str | None = None) -> bool:
+    """The pinned SDK set is installed intact: a stamp for this package naming exactly the
+    pinned files with their pinned hashes, each still on disk with that hash."""
+    dest_dir = dest_dir or XESS_DIR
+    if not is_installed(dest_dir, entry):
+        return False
+    stamp = read_stamp(dest_dir) or {}
+    return stamp.get("files") == {pin["path"]: pin["sha256"] for pin in entry["files"]}
+
+
+def _xess_package(entry: dict) -> str:
+    """The pinned package in the shared cache (linked worktrees reuse it), downloaded from
+    Intel's release when absent and verified either way; a cached copy that does not match
+    the pin is replaced."""
+    cached = os.path.join(shared_cache_dir(), entry["asset"])
+    if os.path.exists(cached):
+        try:
+            verify_file(cached, entry)
+            return cached
+        except PinMismatch:
+            p.log(f"xess: cached {cached} does not match its pin; re-downloading")
+            os.remove(cached)
+    partial = cached + ".partial"
+    p.download(entry["url"], partial)
+    try:
+        verify_file(partial, entry)
+    except PinMismatch:
+        os.remove(partial)
+        raise
+    os.replace(partial, cached)
+    return cached
+
+
+def install_xess_sdk(zip_path: str, dest_dir: str, entry: dict) -> int:
+    """Install the pinned SDK files from the (verified) package into the plugin at dest_dir.
+    They are extracted into a staging tree outside ue/Plugins and each checked against its own
+    pin; then every managed SDK folder is swapped in whole and the stamp written last, so an
+    interrupted install reads as not installed. Returns the number of files installed."""
+    pins = {pin["path"]: pin for pin in entry["files"]}
+    outside = sorted(rel for rel in pins if not _xess_sdk_member(rel))
+    if outside:
+        raise RuntimeError(f"{MANIFEST_REL} '{entry['id']}': {', '.join(outside)} outside the "
+                           f"managed SDK folders {', '.join(XESS_SDK_ROOTS)} and files "
+                           f"{', '.join(XESS_FETCHED_FILES)}")
+    with zipfile.ZipFile(zip_path) as zf:
+        members = [(info, rel) for info, rel in zip_subtree_members(zf, "") if rel in pins]
+        missing = sorted(set(pins) - {rel for _info, rel in members})
+        if missing:
+            raise RuntimeError(f"{zip_path}: lacks pinned SDK file(s) {', '.join(missing)}")
+        staging = _begin_staging(os.path.basename(os.path.normpath(dest_dir)))
+        extract_members(zf, members, staging)
+    for rel, pin in pins.items():
+        verify_file(os.path.join(staging, *rel.split("/")),
+                    dict(pin, id=entry["id"], version=entry["version"]))
+    stamp = os.path.join(dest_dir, STAMP_NAME)
+    if os.path.exists(stamp):
+        os.remove(stamp)
+    for root in XESS_SDK_ROOTS:
+        staged = os.path.join(staging, *root.split("/"))
+        os.makedirs(staged, exist_ok=True)
+        _swap_in(staged, os.path.join(dest_dir, *root.split("/")))
+    # Single files live beside tracked ones (the shader folder), so each is replaced on its own
+    # -- never its folder -- and one a newer pin no longer names is removed.
+    for rel in XESS_FETCHED_FILES:
+        target = os.path.join(dest_dir, *rel.split("/"))
+        if rel in pins:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.replace(os.path.join(staging, *rel.split("/")), target)
+        elif os.path.exists(target):
+            os.remove(target)
+    write_stamp(dest_dir, entry, files=sorted(pins))
+    shutil.rmtree(staging, ignore_errors=True)
+    return len(pins)
+
+
+def fetch_xess(force: bool = False) -> bool:
+    """Download (or reuse the cached) XeSS plugin package, verify it and install its SDK
+    headers, import libs and runtime DLLs. Returns True when installed."""
+    entry = provisioned_entry(load_manifest(), XESS_SDK_ID)
+    if not force and xess_installed(entry):
+        p.log(f"xess: Intel XeSS SDK {entry['version']} already installed")
+        return True
+    count = install_xess_sdk(_xess_package(entry), XESS_DIR, entry)
+    p.log(f"xess: installed {count} SDK files ({entry['version']}) into "
+          f"{_display_path(XESS_DIR)}")
+    return True
+
+
 # --- NVIDIA ---------------------------------------------------------------------------
 def nvidia_zip_candidates(explicit: str | None, entry: dict) -> list[str]:
     """Where the developer's NVIDIA package may be, in priority order: the explicit path
@@ -617,11 +841,14 @@ def nvidia_help(entry: dict) -> str:
 
 
 def provision(nvidia_zip: str | None = None, skip_fsr: bool = False,
-              skip_nvidia: bool = False) -> bool:
-    """The bootstrap step. FSR is mandatory (the tracked plugin does not build without its
-    DLLs); NVIDIA is optional and only warns. Returns True when NVIDIA ended up installed."""
+              skip_nvidia: bool = False, skip_xess: bool = False) -> bool:
+    """The bootstrap step. FSR and XeSS are mandatory (neither tracked plugin builds without
+    its fetched SDK files); NVIDIA is optional and only warns. Returns True when NVIDIA ended
+    up installed."""
     if not skip_fsr:
         fetch_fsr()
+    if not skip_xess:
+        fetch_xess()
     if skip_nvidia:
         return False
     entry = provisioned_entry(load_manifest(), NVIDIA_ID)
@@ -675,11 +902,15 @@ def status_lines() -> list[tuple[bool, str, str]]:
     """(ok, name, fix) rows in the shape bootstrap.report_prereqs prints."""
     manifest = load_manifest()
     fsr = provisioned_entry(manifest, FSR_BINARIES_ID)
+    xess = provisioned_entry(manifest, XESS_SDK_ID)
     nv = provisioned_entry(manifest, NVIDIA_ID)
     rows = [
         (is_installed(FSR_SIGNEDBIN_DIR, fsr),
          f"AMD FSR signed DLLs {fsr['version']} (fetched from AMD's FidelityFX SDK)",
          "py tools/third_party_plugins.py fetch-fsr"),
+        (xess_installed(xess),
+         f"Intel XeSS SDK {xess['version']} (fetched from Intel's XeSS plugin release)",
+         "py tools/third_party_plugins.py fetch-xess"),
         (is_installed(NVIDIA_DIR, nv),
          f"NVIDIA DLSS/Streamline plugins {nv['version']} (developer-supplied, optional)",
          "download from NVIDIA, then setup.bat --nvidia-zip <path>; "
@@ -704,6 +935,8 @@ def pin(entry_id: str, path: str) -> None:
     digest, size = sha256_file(path)
     if entry.get("kind") == "fetched-files":
         raise RuntimeError(f"{entry_id} pins one file per entry in 'files'; use pin-fsr")
+    if entry_id in (XESS_SOURCE_ID, XESS_SDK_ID):
+        raise RuntimeError(f"{entry_id} is pinned with its SDK files; use pin-xess")
     entry["sha256"], entry["size"] = digest, size
     save_manifest(manifest)
     p.log(f"pinned {entry_id}: sha256 {digest}, {size} bytes -> {MANIFEST_REL}. Update the "
@@ -715,12 +948,22 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="report what is installed")
-    prov = sub.add_parser("provision", help="fetch FSR DLLs; install NVIDIA if a zip is found")
+    prov = sub.add_parser("provision",
+                          help="fetch FSR DLLs and the XeSS SDK; install NVIDIA if a zip is found")
     prov.add_argument("--nvidia-zip", default=None)
     prov.add_argument("--skip-fsr", action="store_true")
+    prov.add_argument("--skip-xess", action="store_true")
     prov.add_argument("--skip-nvidia", action="store_true")
     f = sub.add_parser("fetch-fsr", help="download + verify + unpack the FSR signed DLLs")
     f.add_argument("--force", action="store_true")
+    fx = sub.add_parser("fetch-xess", help="download + verify + install the XeSS SDK files")
+    fx.add_argument("--force", action="store_true")
+    vx = sub.add_parser("vendor-xess", help="(maintainer) rewrite the tracked Intel/XeSS tree")
+    vx.add_argument("xess_zip", help="upstream XeSS_UE5.8_Plugin_<tag>.zip")
+    px = sub.add_parser("pin-xess", help="(maintainer) pin the XeSS package and its SDK files")
+    px.add_argument("tag", help="XeSSUnrealPlugin release tag, e.g. v3.2.2")
+    px.add_argument("xess_zip", nargs="?", default=None,
+                    help="that release's package, if already downloaded")
     n = sub.add_parser("install-nvidia", help="install the NVIDIA plugins from your own download")
     n.add_argument("--nvidia-zip", required=True)
     v = sub.add_parser("vendor-fsr", help="(maintainer) rewrite the tracked AMD/FSR tree")
@@ -737,9 +980,15 @@ def main() -> int:
         if args.cmd == "status":
             return print_status()
         if args.cmd == "provision":
-            provision(args.nvidia_zip, args.skip_fsr, args.skip_nvidia)
+            provision(args.nvidia_zip, args.skip_fsr, args.skip_nvidia, args.skip_xess)
         elif args.cmd == "fetch-fsr":
             fetch_fsr(args.force)
+        elif args.cmd == "fetch-xess":
+            fetch_xess(args.force)
+        elif args.cmd == "vendor-xess":
+            vendor_xess(args.xess_zip)
+        elif args.cmd == "pin-xess":
+            pin_xess(args.tag, args.xess_zip)
         elif args.cmd == "install-nvidia":
             install_nvidia(args.nvidia_zip)
         elif args.cmd == "vendor-fsr":

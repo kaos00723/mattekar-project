@@ -1,6 +1,7 @@
 #include "AcUpscalerPolicy.h"
 
 #include "AcBridgeLog.h"
+#include "MattekarIntelXe.h"
 #include "MattekarSwapchainProviderArbiter.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
@@ -26,6 +27,17 @@ namespace
 	// left pinned off in DefaultEngine.ini; interpolation runs through the RHI present path).
 	const TCHAR* const CVarFsrFiEnabled = TEXT("r.FidelityFX.FI.Enabled");
 	const TCHAR* const CVarVSync = TEXT("r.VSync");
+	// Intel XeSS plugin (#7892). Each feature's read-only "Supported" cvar says whether its module
+	// initialised on this GPU and RHI; "Enabled" is its runtime switch.
+	const TCHAR* const CVarXessEnabled = TEXT("r.XeSS.Enabled");
+	const TCHAR* const CVarXessSupported = TEXT("r.XeSS.Supported");
+	const TCHAR* const CVarXessQuality = TEXT("r.XeSS.Quality");
+	const TCHAR* const CVarXellEnabled = TEXT("r.XeLL.Enabled");
+	const TCHAR* const CVarXellSupported = TEXT("r.XeLL.Supported");
+	const TCHAR* const CVarXefgEnabled = TEXT("r.XeFG.Enabled");
+	const TCHAR* const CVarXefgSupported = TEXT("r.XeFG.Supported");
+	const TCHAR* const CVarXefgMaxFrames = TEXT("r.XeFG.MaxInterpolatedFrames");
+	const TCHAR* const CVarXefgMaxFramesSupported = TEXT("r.XeFG.MaxInterpolatedFramesSupported");
 
 	// Blueprint libraries reached by reflection. Absent plugin -> class does not resolve.
 	const TCHAR* const DlssLibraryPath = TEXT("/Script/DLSSBlueprint.DLSSLibrary");
@@ -68,6 +80,18 @@ namespace
 		case EAcLowLatencyMode::Boost: return StreamlineReflexModeBoost;
 		default: return StreamlineReflexModeOff;
 		}
+	}
+
+	/** A plugin's read-only boolean or integer cvar; false (or 0) when the plugin is absent. */
+	int32 ReadCVarInt(const TCHAR* Name)
+	{
+		const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name);
+		return Var ? Var->GetInt() : 0;
+	}
+
+	bool HasCVar(const TCHAR* Name)
+	{
+		return IConsoleManager::Get().FindConsoleVariable(Name) != nullptr;
 	}
 
 	UClass* FindLibraryClass(const TCHAR* Path)
@@ -324,6 +348,28 @@ namespace AcUpscalerPolicy
 			A.bFsrFrameGenerationSupported = false;
 			A.bFsrFrameGenerationNeedsRestart = true;
 		}
+		// Intel XeSS (#7892). Super Resolution initialises on any GPU with DP4a in D3D11/12 and runs
+		// in PIE; XeLL and XeFG are D3D12 game-process features the plugin itself never initialises in
+		// the editor, and the start-up gate (MattekarIntelXe) keeps them unloaded unless the test
+		// switch is on and the GPU is Intel or the player saved XeSS.
+		A.bXessPluginLoaded = HasCVar(CVarXessEnabled);
+		A.bXessSupported = A.bXessPluginLoaded && ReadCVarInt(CVarXessSupported) != 0;
+		const bool bIntel = GDynamicRHI && !GUsingNullRHI && IsRHIDeviceIntel();
+		A.bXessPreferredByAuto = A.bXessSupported && bIntel && MattekarIntelXe::AreTestFeaturesEnabled();
+		A.bXellPluginLoaded = HasCVar(CVarXellEnabled);
+		A.bXellSupported = A.bXellPluginLoaded && !GIsEditor && ReadCVarInt(CVarXellSupported) != 0;
+		A.bXessFrameGenerationPluginLoaded = HasCVar(CVarXefgEnabled);
+		if (A.bXessFrameGenerationPluginLoaded && !GIsEditor && ReadCVarInt(CVarXefgSupported) != 0)
+		{
+			A.XessMaxGeneratedFrames = FMath::Clamp(ReadCVarInt(CVarXefgMaxFramesSupported), 0, 3);
+			A.bXessFrameGenerationSupported = A.XessMaxGeneratedFrames > 0;
+			if (A.bXessFrameGenerationSupported && FMattekarSwapchainProviderArbiter::IsXeFGProviderRetired())
+			{
+				A.bXessFrameGenerationSupported = false;
+				A.XessMaxGeneratedFrames = 0;
+				A.bXessFrameGenerationNeedsRestart = true;
+			}
+		}
 		return A;
 	}
 
@@ -356,15 +402,21 @@ namespace AcUpscalerPolicy
 		// An explicit choice the machine supports is honoured as is (TSR always is).
 		if (Requested == EAcUpscaler::TSR ||
 			(Requested == EAcUpscaler::DLSS && Availability.bDlssSupported) ||
-			(Requested == EAcUpscaler::FSR && Availability.bFsrSupported))
+			(Requested == EAcUpscaler::FSR && Availability.bFsrSupported) ||
+			(Requested == EAcUpscaler::XeSS && Availability.bXessSupported))
 		{
 			return Requested;
 		}
 		// Auto and an unavailable explicit choice both walk the same chain: the best vendor
-		// reconstructor this machine supports, else the engine's TSR.
+		// reconstructor this machine supports, else the engine's TSR. XeSS joins the chain only on
+		// an Intel GPU with the test switch on; elsewhere it is an explicit choice.
 		if (Availability.bDlssSupported)
 		{
 			return EAcUpscaler::DLSS;
+		}
+		if (Availability.bXessPreferredByAuto)
+		{
+			return EAcUpscaler::XeSS;
 		}
 		if (Availability.bFsrSupported)
 		{
@@ -401,6 +453,76 @@ namespace AcUpscalerPolicy
 		return Availability.bFsrFrameGenerationSupported ? Requested : EAcFsrFrameGeneration::Off;
 	}
 
+	EAcXessFrameGeneration HighestXessFrameGeneration(const FAvailability& Availability)
+	{
+		if (!Availability.bXessFrameGenerationSupported)
+		{
+			return EAcXessFrameGeneration::Off;
+		}
+		switch (FMath::Clamp(Availability.XessMaxGeneratedFrames, 0, 3))
+		{
+		case 3: return EAcXessFrameGeneration::X4;
+		case 2: return EAcXessFrameGeneration::X3;
+		case 1: return EAcXessFrameGeneration::X2;
+		default: return EAcXessFrameGeneration::Off;
+		}
+	}
+
+	EAcXessFrameGeneration ResolveXessFrameGeneration(
+		EAcXessFrameGeneration Requested, const FAvailability& Availability)
+	{
+		const EAcXessFrameGeneration Highest = HighestXessFrameGeneration(Availability);
+		return static_cast<uint8>(Requested) <= static_cast<uint8>(Highest) ? Requested : Highest;
+	}
+
+	int32 XessGeneratedFrames(EAcXessFrameGeneration Level)
+	{
+		switch (Level)
+		{
+		case EAcXessFrameGeneration::X2: return 1;
+		case EAcXessFrameGeneration::X3: return 2;
+		case EAcXessFrameGeneration::X4: return 3;
+		default: return 0;
+		}
+	}
+
+	float XessQualityModePercent(EXessQualityMode Mode)
+	{
+		// Intel's published upscale ratios (XeSS 1.3 and later).
+		switch (Mode)
+		{
+		case EXessQualityMode::UltraPerformance: return 100.0f / 3.0f;
+		case EXessQualityMode::Performance: return 100.0f / 2.3f;
+		case EXessQualityMode::Balanced: return 50.0f;
+		case EXessQualityMode::Quality: return 100.0f / 1.7f;
+		case EXessQualityMode::UltraQuality: return 100.0f / 1.5f;
+		case EXessQualityMode::UltraQualityPlus: return 100.0f / 1.3f;
+		default: return 100.0f;
+		}
+	}
+
+	EXessQualityMode NearestXessQualityMode(float ScreenPercentage)
+	{
+		const EXessQualityMode Modes[] = {
+			EXessQualityMode::NativeAA, EXessQualityMode::UltraQualityPlus, EXessQualityMode::UltraQuality,
+			EXessQualityMode::Quality, EXessQualityMode::Balanced, EXessQualityMode::Performance,
+			EXessQualityMode::UltraPerformance};
+		EXessQualityMode Best = EXessQualityMode::NativeAA;
+		float BestDistance = TNumericLimits<float>::Max();
+		const float Wanted = FMath::IsFinite(ScreenPercentage)
+			? FMath::Clamp(ScreenPercentage, 0.0f, 100.0f) : 100.0f;
+		for (EXessQualityMode Mode : Modes)
+		{
+			const float Distance = FMath::Abs(XessQualityModePercent(Mode) - Wanted);
+			if (Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				Best = Mode;
+			}
+		}
+		return Best;
+	}
+
 	int32 DlssGeneratedFrames(EAcDlssFrameGeneration Level)
 	{
 		switch (Level)
@@ -428,13 +550,25 @@ namespace AcUpscalerPolicy
 			R.FsrFrameGeneration =
 				ResolveFsrFrameGeneration(Request.FsrFrameGeneration, Availability);
 		}
+		else if (R.Upscaler == EAcUpscaler::XeSS)
+		{
+			R.XessFrameGeneration =
+				ResolveXessFrameGeneration(Request.XessFrameGeneration, Availability);
+		}
 		const bool bDlssFgActive = R.DlssFrameGeneration != EAcDlssFrameGeneration::Off;
+		const bool bXessFgActive = R.XessFrameGeneration != EAcXessFrameGeneration::Off;
 		// Streamline requires Reflex under DLSS-FG and turns it on itself when the mode is
 		// Off (t.Streamline.Reflex.Auto); the policy says so instead of pretending otherwise.
 		// Boost stays the player's to choose.
 		R.LowLatency = Request.LowLatency;
 		if (bDlssFgActive && Request.LowLatency == EAcLowLatencyMode::Off &&
 			Availability.bReflexSupported)
+		{
+			R.LowLatency = EAcLowLatencyMode::On;
+			R.bLowLatencyForcedOn = true;
+		}
+		// XeFG requires XeLL: the plugin hands XeFG the XeLL context, so XeLL runs under it.
+		if (bXessFgActive && Request.LowLatency == EAcLowLatencyMode::Off && Availability.bXellSupported)
 		{
 			R.LowLatency = EAcLowLatencyMode::On;
 			R.bLowLatencyForcedOn = true;
@@ -536,6 +670,7 @@ namespace AcUpscalerPolicy
 		const FResolved R = ResolveRequest(Request, Availability);
 		const bool bDlssFgActive = R.DlssFrameGeneration != EAcDlssFrameGeneration::Off;
 		const bool bFsrFgActive = R.FsrFrameGeneration != EAcFsrFrameGeneration::Off;
+		const bool bXessFgActive = R.XessFrameGeneration != EAcXessFrameGeneration::Off;
 		// Frame generators off BEFORE the upscalers move, so no frame runs a generator whose
 		// reconstructor has just been switched away; the winner comes back on at the end.
 		if (!bDlssFgActive)
@@ -546,6 +681,10 @@ namespace AcUpscalerPolicy
 		{
 			SetCVarInt(CVarFsrFiEnabled, 0);
 		}
+		if (!bXessFgActive)
+		{
+			SetCVarInt(CVarXefgEnabled, 0);
+		}
 		// Exactly one temporal upscaler may be active: turn the others off before the winner
 		// on (the FSR plugin documents that two enabled third-party upscalers are unsafe).
 		if (R.Upscaler != EAcUpscaler::DLSS)
@@ -555,6 +694,10 @@ namespace AcUpscalerPolicy
 		if (R.Upscaler != EAcUpscaler::FSR)
 		{
 			SetCVarInt(CVarFsrEnabled, 0);
+		}
+		if (R.Upscaler != EAcUpscaler::XeSS)
+		{
+			SetCVarInt(CVarXessEnabled, 0);
 		}
 		if (R.Upscaler == EAcUpscaler::DLSS)
 		{
@@ -568,10 +711,22 @@ namespace AcUpscalerPolicy
 				static_cast<int32>(NearestFsrQualityMode(Request.ScreenPercentage)));
 			SetCVarInt(CVarFsrEnabled, 1);
 		}
+		else if (R.Upscaler == EAcUpscaler::XeSS)
+		{
+			// XeSS, like DLSS, reconstructs from the engine's screen percentage; the quality mode
+			// tunes its model for the nearest published ratio.
+			SetCVarInt(CVarXessQuality, static_cast<int32>(NearestXessQualityMode(Request.ScreenPercentage)));
+			SetCVarInt(CVarXessEnabled, 1);
+		}
 		if (Availability.bReflexSupported)
 		{
 			CallStaticWithByteArgument(FindLibraryClass(ReflexLibraryPath),
 				ReflexFunctionSetMode, ToReflexMode(R.LowLatency));
+		}
+		if (Availability.bXellSupported)
+		{
+			// XeLL has no boost mode: On and On + Boost both turn it on.
+			SetCVarInt(CVarXellEnabled, R.LowLatency != EAcLowLatencyMode::Off ? 1 : 0);
 		}
 		if (bDlssFgActive)
 		{
@@ -581,6 +736,11 @@ namespace AcUpscalerPolicy
 		if (bFsrFgActive)
 		{
 			SetCVarInt(CVarFsrFiEnabled, 1);
+		}
+		if (bXessFgActive)
+		{
+			SetCVarInt(CVarXefgMaxFrames, XessGeneratedFrames(R.XessFrameGeneration));
+			SetCVarInt(CVarXefgEnabled, 1);
 		}
 		if (R.bVSyncForcedOff)
 		{
@@ -617,6 +777,28 @@ namespace AcUpscalerPolicy
 				: Availability.bFsrFrameGenerationNeedsRestart ? TEXT("needs restart")
 				: Availability.bFsrFrameGenerationPluginLoaded ? TEXT("unsupported here") : TEXT("not installed"),
 			Request.bVSync ? 1 : 0);
+		// The Intel half, on its own line so a feedback report's xess-diagnostics.txt carries it (#7892).
+		const FString IntelLine = FString::Printf(
+			TEXT("Upscaler policy (Intel): requested %s -> %s; XeSS %s%s, quality mode %d; XeLL %s -> %s%s; XeFG %s, max %d interpolated, requested %s -> %s; test features %s, module gate %d"),
+			*UpscalerDisplayName(Request.Upscaler).ToString(), *UpscalerDisplayName(R.Upscaler).ToString(),
+			Availability.bXessSupported ? TEXT("supported") : Availability.bXessPluginLoaded
+				? TEXT("unsupported here") : TEXT("not installed"),
+			Availability.bXessPreferredByAuto ? TEXT(" (Auto prefers it)") : TEXT(""),
+			R.Upscaler == EAcUpscaler::XeSS ? static_cast<int32>(NearestXessQualityMode(Request.ScreenPercentage)) : -1,
+			Availability.bXellSupported ? TEXT("supported") : Availability.bXellPluginLoaded
+				? TEXT("unsupported here") : TEXT("not installed"),
+			Availability.bXellSupported ? (R.LowLatency != EAcLowLatencyMode::Off ? TEXT("on") : TEXT("off")) : TEXT("n/a"),
+			R.bLowLatencyForcedOn && bXessFgActive ? TEXT(" (forced on by XeFG)") : TEXT(""),
+			Availability.bXessFrameGenerationSupported ? TEXT("supported")
+				: Availability.bXessFrameGenerationNeedsRestart ? TEXT("needs restart")
+				: Availability.bXessFrameGenerationPluginLoaded ? TEXT("unsupported here") : TEXT("not installed"),
+			Availability.XessMaxGeneratedFrames,
+			*XessFrameGenerationDisplayName(Request.XessFrameGeneration).ToString(),
+			*XessFrameGenerationDisplayName(R.XessFrameGeneration).ToString(),
+			MattekarIntelXe::AreTestFeaturesEnabled() ? TEXT("on") : TEXT("off"),
+			static_cast<int32>(MattekarIntelXe::GetModuleGate()));
+		UE_LOG(LogAcCamera, Log, TEXT("%s"), *IntelLine);
+		MattekarIntelXe::RecordPolicyLine(IntelLine);
 		return R;
 	}
 
@@ -627,6 +809,7 @@ namespace AcUpscalerPolicy
 		case EAcUpscaler::DLSS: return NSLOCTEXT("MattekarSettings", "UpscalerDLSS", "DLSS");
 		case EAcUpscaler::FSR: return NSLOCTEXT("MattekarSettings", "UpscalerFSR", "FSR");
 		case EAcUpscaler::TSR: return NSLOCTEXT("MattekarSettings", "UpscalerTSR", "TSR");
+		case EAcUpscaler::XeSS: return NSLOCTEXT("MattekarSettings", "UpscalerXeSS", "XeSS");
 		default: return NSLOCTEXT("MattekarSettings", "UpscalerAuto", "Auto");
 		}
 	}
@@ -647,5 +830,19 @@ namespace AcUpscalerPolicy
 		return Level == EAcFsrFrameGeneration::On
 			? NSLOCTEXT("MattekarSettings", "FrameGenOn", "On")
 			: NSLOCTEXT("MattekarSettings", "FrameGenOff", "Off");
+	}
+
+	FText XessFrameGenerationDisplayName(EAcXessFrameGeneration Level)
+	{
+		// The levels read like DLSS-FG's: frames presented per rendered frame.
+		return DlssFrameGenerationDisplayName(static_cast<EAcDlssFrameGeneration>(static_cast<uint8>(Level)));
+	}
+
+	const TArray<EAcUpscaler>& UpscalerStepOrder()
+	{
+		// XeSS was appended to the serialized enum; the row lists it with the other vendors.
+		static const TArray<EAcUpscaler> Order = {
+			EAcUpscaler::Auto, EAcUpscaler::DLSS, EAcUpscaler::FSR, EAcUpscaler::XeSS, EAcUpscaler::TSR};
+		return Order;
 	}
 }

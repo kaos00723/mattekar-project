@@ -28,6 +28,7 @@
 #include "AcPixelStreamingOrigins.h"
 #include "AcUiThemeOverlays.h"
 #include "AcWindowsApplication.h"
+#include "AcWineCompat.h"
 #include "Engine/Engine.h"
 #include "Misc/CoreDelegates.h"
 #if !UE_BUILD_SHIPPING
@@ -73,6 +74,7 @@ public:
 		AcRuntimeAnimCodecProof::RunIfRequested();
 		AcUpscalerDebugViewGuard::Startup();
 		AcShadowCasterRefresh::Startup();
+		AcWineCompat::Startup();
 		AcAutomationWorldReclaim::Startup();
 		AcUiPresentation::InstallTestThemeHold();
 #if AC_WITH_MCP_SERVER
@@ -107,6 +109,7 @@ public:
 		AcUiThemeOverlays::Shutdown();
 		AcUpscalerDebugViewGuard::Shutdown();
 		AcShadowCasterRefresh::Shutdown();
+		AcWineCompat::Shutdown();
 		AcAutomationWorldReclaim::Shutdown();
 		AcUiPresentation::UninstallTestThemeHold();
 #if !UE_BUILD_SHIPPING

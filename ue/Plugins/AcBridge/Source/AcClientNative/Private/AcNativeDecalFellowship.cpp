@@ -2,6 +2,7 @@
 
 #include "AcCore/AcSocialActions.h"
 #include "Misc/ScopeLock.h"
+#include "AcNativeDecalChannel.h"
 
 AcDecal::EResult FAcNativeSessionWorker::SendDecalFellowship(const AcDecal::FRequest& Request)
 {

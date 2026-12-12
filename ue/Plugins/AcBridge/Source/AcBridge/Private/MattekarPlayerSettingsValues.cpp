@@ -104,6 +104,11 @@ void UMattekarPlayerSettings::ValidateValues()
 	{
 		FsrFrameGeneration = EAcFsrFrameGeneration::Off;
 	}
+	if (!StaticEnum<EAcXessFrameGeneration>()->IsValidEnumValue(
+		static_cast<int64>(XessFrameGeneration)))
+	{
+		XessFrameGeneration = EAcXessFrameGeneration::Off;
+	}
 	if (!StaticEnum<EAcWorldTooltipAnchor>()->IsValidEnumValue(static_cast<int64>(WorldTooltipAnchor)))
 	{
 		WorldTooltipAnchor = EAcWorldTooltipAnchor::BottomRight;
@@ -244,6 +249,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	LowLatencyMode = EAcLowLatencyMode::On;
 	DlssFrameGeneration = EAcDlssFrameGeneration::Off;
 	FsrFrameGeneration = EAcFsrFrameGeneration::Off;
+	XessFrameGeneration = EAcXessFrameGeneration::Off;
 	bReduceLightningFlashes = false;
 	UiScale = 1.0f;
 	bHudLayoutLocked = true;

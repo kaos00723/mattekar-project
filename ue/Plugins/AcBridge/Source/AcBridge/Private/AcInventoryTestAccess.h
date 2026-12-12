@@ -27,6 +27,7 @@
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
+#include "Engine/StreamableManager.h"
 #include "InputCoreTypes.h"
 #include "Kit/AcUiItemSlot.h"
 #include "Kit/AcUiTabStrip.h"
@@ -109,7 +110,7 @@ struct FAcInventoryDomainTestAccess
 		Domain.IconPaths.Add(IconDid, FSoftObjectPath(TEXT("/Temp/AcIconNotBuiltYet.AcIconNotBuiltYet")));
 	}
 	/** #3031: the domain loads soft-path icons, as Initialize sets it up (a domain made for a test has none). */
-	static void UseIconLoader(UAcInventoryDomain& Domain) { Domain.IconStreamableManager = MakeUnique<FStreamableManager>(); }
+	static void UseIconLoader(UAcInventoryDomain& Domain) { Domain.IconStreamableManager = MakePimpl<FStreamableManager>(); }
 	/** IconDid's art is the asset at Path, as ResolveItemIcon plans an authored provider's. */
 	static void IconAt(UAcInventoryDomain& Domain, uint32 IconDid, const FSoftObjectPath& Path)
 	{

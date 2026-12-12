@@ -22,8 +22,14 @@
  * project's [Mattekar.Upscaler] row (Performance / Balanced / Quality / Quality) when a vendor
  * upscaler is active -- so the tiers stay defined in one file.
  *
+ * Intel XeSS (#7892) reconstructs from the engine's screen percentage like DLSS, with the
+ * nearest XeSS quality mode chosen for the fraction; Auto picks it on an Intel GPU only while the
+ * XeSS test switch (ac.XeSS.TestFeatures) is on. XeLL is Intel's low latency, driven by the same
+ * Low Latency row as Reflex where Reflex is absent.
+ *
  * Frame generation follows the upscaler that runs: DLSS-FG (via Streamline) under DLSS, FSR
- * frame interpolation under FSR, none under TSR. Each vendor keeps its own persisted level, and
+ * frame interpolation under FSR, XeFG under XeSS (it requires XeLL, which it forces on), none
+ * under TSR. Each vendor keeps its own persisted level, and
  * a level the GPU cannot generate resolves to the highest it can. Two things the plugins force
  * are reported back rather than hidden: Streamline turns Reflex on whenever DLSS-FG is active,
  * and DLSS-FG may not support VSync on this driver, in which case the policy holds VSync off
@@ -64,6 +70,33 @@ namespace AcUpscalerPolicy
 		 * reported as blocked, never as needing a restart.
 		 */
 		bool bDlssFrameGenerationBlockedByFsrOverride = false;
+		/** Intel XeSS Super Resolution: the plugin is present, and it initialised on this GPU and RHI. */
+		bool bXessPluginLoaded = false;
+		bool bXessSupported = false;
+		/** Auto prefers XeSS here: an Intel adapter with the XeSS test switch on. */
+		bool bXessPreferredByAuto = false;
+		/** Intel XeLL low latency (game process, D3D12, initialised on this GPU). */
+		bool bXellPluginLoaded = false;
+		bool bXellSupported = false;
+		/** Intel XeSS frame generation (XeFG; game process, D3D12, initialised on this GPU). */
+		bool bXessFrameGenerationPluginLoaded = false;
+		bool bXessFrameGenerationSupported = false;
+		/** Highest interpolated frames per rendered frame XeFG reports (1..3); 0 when unsupported. */
+		int32 XessMaxGeneratedFrames = 0;
+		/** XeFG initialised, but the arbiter kept another vendor's swapchain this session. */
+		bool bXessFrameGenerationNeedsRestart = false;
+	};
+
+	/** XeSS quality modes as the plugin's r.XeSS.Quality encodes them. */
+	enum class EXessQualityMode : int32
+	{
+		UltraPerformance = 0,
+		Performance = 1,
+		Balanced = 2,
+		Quality = 3,
+		UltraQuality = 4,
+		UltraQualityPlus = 5,
+		NativeAA = 6
 	};
 
 	/** FSR quality modes as the plugin's r.FidelityFX.FSR.QualityMode encodes them. */
@@ -84,6 +117,7 @@ namespace AcUpscalerPolicy
 		float ScreenPercentage = 100.0f;
 		EAcDlssFrameGeneration DlssFrameGeneration = EAcDlssFrameGeneration::Off;
 		EAcFsrFrameGeneration FsrFrameGeneration = EAcFsrFrameGeneration::Off;
+		EAcXessFrameGeneration XessFrameGeneration = EAcXessFrameGeneration::Off;
 		/** The engine VSync setting; the policy may hold it off while DLSS-FG runs. */
 		bool bVSync = false;
 	};
@@ -96,9 +130,11 @@ namespace AcUpscalerPolicy
 		EAcDlssFrameGeneration DlssFrameGeneration = EAcDlssFrameGeneration::Off;
 		/** The level that will run under FSR; Off under any other upscaler. */
 		EAcFsrFrameGeneration FsrFrameGeneration = EAcFsrFrameGeneration::Off;
-		/** Reflex mode as it will be set: the request, or On where DLSS-FG forces it. */
+		/** The level that will run under XeSS; Off under any other upscaler. */
+		EAcXessFrameGeneration XessFrameGeneration = EAcXessFrameGeneration::Off;
+		/** Reflex or XeLL mode as it will be set: the request, or On where a generator forces it. */
 		EAcLowLatencyMode LowLatency = EAcLowLatencyMode::Off;
-		/** True when the player asked for Low Latency Off but DLSS-FG forces Reflex on. */
+		/** True when the player asked for Low Latency Off but DLSS-FG (Reflex) or XeFG (XeLL) forces it on. */
 		bool bLowLatencyForcedOn = false;
 		/** True when the player asked for VSync but DLSS-FG cannot present with it here. */
 		bool bVSyncForcedOff = false;
@@ -106,7 +142,8 @@ namespace AcUpscalerPolicy
 		bool IsFrameGenerationActive() const
 		{
 			return DlssFrameGeneration != EAcDlssFrameGeneration::Off ||
-				FsrFrameGeneration != EAcFsrFrameGeneration::Off;
+				FsrFrameGeneration != EAcFsrFrameGeneration::Off ||
+				XessFrameGeneration != EAcXessFrameGeneration::Off;
 		}
 	};
 
@@ -137,6 +174,22 @@ namespace AcUpscalerPolicy
 	/** An FSR frame interpolation request, Off where it cannot run. */
 	EAcFsrFrameGeneration ResolveFsrFrameGeneration(
 		EAcFsrFrameGeneration Requested, const FAvailability& Availability);
+
+	/** The highest XeFG level this machine offers (Off when unsupported). */
+	EAcXessFrameGeneration HighestXessFrameGeneration(const FAvailability& Availability);
+
+	/** An XeFG request clamped to what this machine offers. */
+	EAcXessFrameGeneration ResolveXessFrameGeneration(
+		EAcXessFrameGeneration Requested, const FAvailability& Availability);
+
+	/** Interpolated frames per rendered frame for an XeFG level (X2 -> 1 ... X4 -> 3; Off -> 0). */
+	int32 XessGeneratedFrames(EAcXessFrameGeneration Level);
+
+	/** The XeSS mode whose resolution fraction is nearest to the requested screen percentage. */
+	EXessQualityMode NearestXessQualityMode(float ScreenPercentage);
+
+	/** Resolution fraction of an XeSS mode, in percent (Intel's published ratios). */
+	float XessQualityModePercent(EXessQualityMode Mode);
 
 	/** Generated frames per rendered frame for a DLSS-FG level (X2 -> 1 ... X4 -> 3; Off -> 0). */
 	int32 DlssGeneratedFrames(EAcDlssFrameGeneration Level);
@@ -189,4 +242,10 @@ namespace AcUpscalerPolicy
 
 	/** Player-facing name of an FSR frame interpolation level ("Off", "On"). */
 	FText FsrFrameGenerationDisplayName(EAcFsrFrameGeneration Level);
+
+	/** Player-facing name of an XeFG level ("Off", "2x", "3x", "4x"). */
+	FText XessFrameGenerationDisplayName(EAcXessFrameGeneration Level);
+
+	/** The Upscaler row's values in the order the stepper walks them (Auto, DLSS, FSR, XeSS, TSR). */
+	const TArray<EAcUpscaler>& UpscalerStepOrder();
 }

@@ -1,6 +1,8 @@
 #include "MattekarSettingsBootstrap.h"
 
+#include "MattekarGpuCrashDiagnostics.h"
 #include "MattekarSettingsTestIsolation.h"
+#include "MattekarIntelXe.h"
 #include "MattekarSwapchainProviderArbiter.h"
 
 #include "Misc/ConfigCacheIni.h"
@@ -326,6 +328,10 @@ public:
 	virtual void StartupModule() override
 	{
 		FMattekarSettingsBootstrap::RecoverBeforeConfigConsumers();
+		// Aftermath reads its feature flags once, when the RHI starts (#7685).
+		MattekarGpuCrashDiagnostics::ApplyAtStartup();
+		// The XeSS test switch's channel default and the diagnostics recorder, before any XeSS module logs (#7892).
+		MattekarIntelXe::Install();
 		// Before the vendor RHI modules (PostSplashScreen) register their swapchain providers and the
 		// pre-init game window takes one of them (ADR 0042 stage 4).
 		FMattekarSwapchainProviderArbiter::Install();
@@ -340,6 +346,7 @@ public:
 		FMattekarSettingsTestIsolation::Uninstall();
 #endif
 		FMattekarSwapchainProviderArbiter::Shutdown();
+		MattekarIntelXe::Shutdown();
 	}
 };
 

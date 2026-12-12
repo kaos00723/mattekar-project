@@ -151,7 +151,7 @@ void UAcBiomeDressingDomain::Initialize(UAcBridgeSubsystem& Owner)
 	RenditionSubsystem = Owner.GetWorld() && Owner.GetWorld()->GetGameInstance()
 		? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
 		: nullptr;
-	StreamableManager = MakeUnique<FStreamableManager>();
+	StreamableManager = MakePimpl<FStreamableManager>();
 	ResponsePresentation->Initialize(SurfaceResponse, EnvironmentInteraction, MotionResolver, Streamer, Assets,
 		Owner.GetDomain<UAcObjectMirror>());
 	BiomeDressingQuality = UMattekarPlayerSettings::Get()->GetBiomeDressingQuality();

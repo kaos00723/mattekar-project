@@ -370,11 +370,12 @@ written.
   the shared engine build cache**: UBT keys its cache on the engine path string, so it
   recompiles engine PCHs into the shared intermediates and every checkout then rebuilds.
   Leave the worktree without `engine/` and point the real engine at the worktree project.
-  The AMD FSR signed DLLs are gitignored too, so install them into the worktree first
-  (from the shared download cache, verified against their pins); `run_ubt.py` refuses a
-  `-project` build without them rather than failing the link with LNK1181:
+  The AMD FSR signed DLLs and the Intel XeSS SDK are gitignored too, so install them into
+  the worktree first (from the shared download cache, verified against their pins);
+  `run_ubt.py` refuses a `-project` build without them rather than failing late:
   ```
   py <worktree>\tools\third_party_plugins.py fetch-fsr
+  py <worktree>\tools\third_party_plugins.py fetch-xess
   py <worktree>\tools\run_ubt.py MattekarEditor Win64 Development ^
     -project="<worktree>\ue\Mattekar.uproject" -WaitMutex
   ```

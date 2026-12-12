@@ -10,6 +10,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "AcBridgeReaderUiEvents.h"
 
 // #5984: `/log` copies the chat the player sees into a file as stock does (re/wire/ui-chat.md, "Logging chat to a
 // file"). Every file here is under the automation transient folder, with made-up names.

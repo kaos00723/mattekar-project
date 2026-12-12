@@ -98,6 +98,30 @@ def _fsr_package(tmp: Path, name: str = "UE-FSR-9_9_9.zip") -> Path:
     })
 
 
+def _xess_package(tmp: Path, name: str = "XeSS_UE5.8_Plugin_v9.9.9.zip",
+                  sdk_dll: bytes = b"MZ libxess") -> Path:
+    """A miniature of Intel's package layout: everything at the zip root."""
+    return _write_zip(tmp / name, {
+        "XeSS.uplugin": json.dumps({"VersionName": "9.9.9"}).encode(),
+        "README.txt": b"Read the PDF.\r\n",
+        "Source/XeSS/XeSSCore.Build.cs": b"// MIT\r\nclass XeSSCore {}\r\n",
+        "Source/XeSSSDK/XeSSSDK.Build.cs": b"// stages the DLLs\n",
+        "Source/XeSSSDK/inc/xess/xess.h": b"// Intel header\n",
+        "Source/XeSSSDK/lib/libxess.lib": b"!<arch>\nlib",
+        "Binaries/ThirdParty/Win64/libxess.dll": sdk_dll,
+        "Binaries/Win64/UnrealEditor-XeSSCore.dll": b"MZ prebuilt",
+        "Intermediate/Build/x.obj": b"obj",
+        "Content/XeSSStringTable.uasset": b"\x00uasset",
+        "Content/Localization/XeSS/XeSS.locmeta": b"\x00meta",
+        "Documents/guide.pdf": b"%PDF",
+        "Shaders/Private/ExtractUI.usf": b"// shader\n",
+        "Shaders/Private/FlattenVelocity.usf": b"// Copyright Epic Games\r\n",
+        "Resources/Icon128.png": b"\x89PNG\r\n\x1a\n\x00\x00",
+        "Licenses/LICENSE.txt": b"MIT\n",
+        "Licenses/xess-sdk-license.txt": b"Intel Simplified Software License\n",
+    })
+
+
 class DisplayPathTests(unittest.TestCase):
     """The install log lines name where files went. That must never abort an install
     (it did: os.path.relpath raises when the target and the repo sit on different
@@ -304,6 +328,135 @@ class ZipTrimRulesTests(unittest.TestCase):
         self.assertTrue((amd / "5.8-LitReactiveShadingModel.patch").is_file())
         self.assertFalse((fsr / "Source/fidelityfx-sdk/Kits/FidelityFX/docs").exists())
 
+    def test_vendor_xess_tracks_the_mit_plugin_and_keeps_sdk_and_build_output(self) -> None:
+        """vendor-xess writes the MIT plugin, shaders, icon, licences and readme (text as LF),
+        never the Intel SDK, the prebuilt output, Content/ or Documents/, and a re-vendor
+        leaves the fetched SDK, its stamp and the local build output where they are."""
+        pkg = _xess_package(self.tmp)
+        xess = self.tmp / "Intel" / "XeSS"
+        kept = {
+            "Binaries/Win64/UnrealEditor-XeSSCore-Win64-DebugGame.dll": b"MZ built",
+            "Binaries/ThirdParty/Win64/libxess.dll": b"MZ fetched",
+            "Intermediate/Build/x.obj": b"obj",
+            "Source/XeSSSDK/inc/xess/xess.h": b"// fetched header\n",
+            "Source/XeSSSDK/lib/libxess.lib": b"!<arch>\nfetched",
+            "Shaders/Private/FlattenVelocity.usf": b"// fetched Epic shader\r\n",
+            tpp.STAMP_NAME: b"{}",
+        }
+        for rel, data in {**kept, "Source/Stale/Old.cpp": b"gone next vendor\n"}.items():
+            target = xess.joinpath(*rel.split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        saved = tpp.XESS_DIR
+        tpp.XESS_DIR = str(xess)
+        try:
+            tpp.vendor_xess(str(pkg))
+        finally:
+            tpp.XESS_DIR = saved
+        files = {path.relative_to(xess).as_posix() for path in xess.rglob("*") if path.is_file()}
+        self.assertEqual(files - set(kept), {
+            "XeSS.uplugin", "README.txt", "Source/XeSS/XeSSCore.Build.cs",
+            "Source/XeSSSDK/XeSSSDK.Build.cs", "Shaders/Private/ExtractUI.usf",
+            "Resources/Icon128.png", "Licenses/LICENSE.txt", "Licenses/xess-sdk-license.txt"})
+        for rel, data in kept.items():
+            self.assertEqual(xess.joinpath(*rel.split("/")).read_bytes(), data, rel)
+        self.assertEqual((xess / "Source/XeSS/XeSSCore.Build.cs").read_bytes(),
+                         b"// MIT\nclass XeSSCore {}\n")
+        self.assertEqual((xess / "Resources/Icon128.png").read_bytes(), b"\x89PNG\r\n\x1a\n\x00\x00")
+        # A zip that is not Intel's package is refused before the tree is touched.
+        with self.assertRaises(RuntimeError):
+            tpp.XESS_DIR = str(xess)
+            try:
+                tpp.vendor_xess(str(_write_zip(self.tmp / "other.zip", {"Source/A.cpp": b"a"})))
+            finally:
+                tpp.XESS_DIR = saved
+        self.assertTrue((xess / "XeSS.uplugin").is_file())
+
+    def test_pin_and_fetch_xess_install_exactly_the_pinned_sdk_files(self) -> None:
+        """pin-xess records the package and each SDK file in it; fetch-xess verifies the
+        package (replacing a bad cached copy, refusing a bad download), installs exactly the
+        pinned files into the plugin's SDK folders beside the tracked source, and leaves an
+        intact install alone."""
+        good = _xess_package(self.tmp)
+        manifest = {"provisioned": [
+            {"id": tpp.XESS_SOURCE_ID, "kind": "vendored-source"},
+            {"id": tpp.XESS_SDK_ID, "kind": "fetched-archive"}]}
+        cache, xess = self.tmp / "cache", self.tmp / "XeSS"
+        cache.mkdir()
+        (xess / "Source/XeSSSDK/inc").mkdir(parents=True)
+        (xess / "Source/XeSSSDK/inc/stale.h").write_bytes(b"// from an older pin\n")
+        (xess / "XeSS.uplugin").write_bytes(b"{} tracked\n")
+        # The fetched Epic shader shares its folder with a tracked one, which must survive.
+        (xess / "Shaders/Private").mkdir(parents=True)
+        (xess / "Shaders/Private/ExtractUI.usf").write_bytes(b"// tracked shader\n")
+        served = {"bytes": good.read_bytes()}
+        downloads = []
+
+        def fake_download(url, target):
+            downloads.append(url)
+            Path(target).parent.mkdir(parents=True, exist_ok=True)
+            Path(target).write_bytes(served["bytes"])
+
+        saved = (tpp.load_manifest, tpp.save_manifest, tpp.shared_cache_dir, tpp.XESS_DIR,
+                 tpp.p.download)
+        tpp.load_manifest = lambda: manifest
+        tpp.save_manifest = lambda _manifest: None
+        tpp.shared_cache_dir = lambda: str(cache)
+        tpp.XESS_DIR = str(xess)
+        tpp.p.download = fake_download
+        try:
+            tpp.pin_xess("v9.9.9", str(good))
+            sdk = manifest["provisioned"][1]
+            self.assertEqual([pin["path"] for pin in sdk["files"]], [
+                "Binaries/ThirdParty/Win64/libxess.dll", "Shaders/Private/FlattenVelocity.usf",
+                "Source/XeSSSDK/inc/xess/xess.h", "Source/XeSSSDK/lib/libxess.lib"])
+            self.assertEqual((sdk["version"], sdk["asset"]), ("9.9.9", good.name))
+            self.assertEqual(sdk["sha256"], manifest["provisioned"][0]["sha256"])
+            self.assertTrue(sdk["url"].endswith("/download/v9.9.9/" + good.name), sdk["url"])
+            # A cached copy that is not the pinned package is replaced by a download; a
+            # download that does not match the pin installs nothing and is not cached.
+            (cache / good.name).write_bytes(b"PK truncated")
+            served["bytes"] = b"PK not the release"
+            with self.assertRaises(tpp.PinMismatch):
+                tpp.fetch_xess()
+            self.assertEqual(os.listdir(cache), [])
+            self.assertFalse(tpp.xess_installed(sdk))
+            served["bytes"] = good.read_bytes()
+            self.assertTrue(tpp.fetch_xess())
+            self.assertEqual(downloads, [sdk["url"]] * 2)
+            self.assertTrue(tpp.xess_installed(sdk))
+            self.assertEqual((xess / "Binaries/ThirdParty/Win64/libxess.dll").read_bytes(),
+                             b"MZ libxess")
+            self.assertFalse((xess / "Source/XeSSSDK/inc/stale.h").exists(),
+                             "a file the pin no longer names does not survive")
+            self.assertEqual((xess / "XeSS.uplugin").read_bytes(), b"{} tracked\n")
+            self.assertEqual((xess / "Shaders/Private/FlattenVelocity.usf").read_bytes(),
+                             b"// Copyright Epic Games\r\n")
+            self.assertEqual((xess / "Shaders/Private/ExtractUI.usf").read_bytes(),
+                             b"// tracked shader\n")
+            self.assertFalse((xess / "Binaries/Win64").exists(), "only the pinned files")
+            # Intact: nothing is downloaded again (the cached package is reused too).
+            self.assertTrue(tpp.fetch_xess())
+            self.assertTrue(tpp.fetch_xess(force=True))
+            self.assertEqual(len(downloads), 2)
+            # A damaged install reads as not installed, and the next fetch repairs it.
+            for rel in ("Source/XeSSSDK/lib/libxess.lib", "Shaders/Private/FlattenVelocity.usf"):
+                (xess / rel).write_bytes(b"tampered")
+                self.assertFalse(tpp.xess_installed(sdk), rel)
+                self.assertTrue(tpp.fetch_xess())
+                self.assertTrue(tpp.xess_installed(sdk))
+            self.assertEqual((xess / "Shaders/Private/ExtractUI.usf").read_bytes(),
+                             b"// tracked shader\n")
+            # A pin the package cannot satisfy fails before the working install is touched.
+            bad = dict(sdk, files=sdk["files"] + [
+                {"path": "Source/XeSSSDK/lib/missing.lib", "sha256": "0" * 64, "size": 1}])
+            with self.assertRaises(RuntimeError):
+                tpp.install_xess_sdk(str(cache / good.name), str(xess), bad)
+            self.assertTrue(tpp.xess_installed(sdk))
+        finally:
+            (tpp.load_manifest, tpp.save_manifest, tpp.shared_cache_dir, tpp.XESS_DIR,
+             tpp.p.download) = saved
+
     def test_clean_install_drops_files_a_newer_pin_no_longer_names(self) -> None:
         dest = self.tmp / "signedbin"
 
@@ -399,23 +552,23 @@ class ZipTrimRulesTests(unittest.TestCase):
         try:
             # Discovered: the bad cache copy is rejected AND removed, the good Downloads copy
             # is installed, no exception, True.
-            self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True))
+            self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True))
             self.assertFalse(bad.exists(), "a bad shared-cache copy must not shadow Downloads")
             self.assertTrue(tpp.is_installed(tpp.NVIDIA_DIR, entry))
             # Nothing discoverable and nothing installed: False after the help text.
             good.unlink()
             __import__("shutil").rmtree(tpp.NVIDIA_DIR)
-            self.assertFalse(tpp.provision(nvidia_zip=None, skip_fsr=True))
+            self.assertFalse(tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True))
             # Only a bad copy discoverable: rejected, False, no exception.
             bad.write_bytes(b"PK partial download")
-            self.assertFalse(tpp.provision(nvidia_zip=None, skip_fsr=True))
+            self.assertFalse(tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True))
             # The env var pointing AT the bad cache copy must not make it a duplicate
             # candidate that is re-tried after its deletion: the good Downloads copy wins.
             bad.write_bytes(b"PK partial download")
             good = _write_zip(downloads / asset, good_members)
             os.environ["MATTEKAR_NVIDIA_DLSS_ZIP"] = str(bad)
             self.assertEqual(len(tpp.nvidia_zip_candidates(None, entry)), 2)
-            self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True))
+            self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True))
             self.assertFalse(bad.exists())
             os.environ.pop("MATTEKAR_NVIDIA_DLSS_ZIP", None)
             good.unlink()
@@ -424,13 +577,13 @@ class ZipTrimRulesTests(unittest.TestCase):
             # path is an error even when the plugins are already installed.
             bad.write_bytes(b"PK partial download")
             with self.assertRaises(tpp.PinMismatch):
-                tpp.provision(nvidia_zip=str(bad), skip_fsr=True)
+                tpp.provision(nvidia_zip=str(bad), skip_fsr=True, skip_xess=True)
             with self.assertRaises(RuntimeError):
-                tpp.provision(nvidia_zip=str(self.tmp / "missing.zip"), skip_fsr=True)
+                tpp.provision(nvidia_zip=str(self.tmp / "missing.zip"), skip_fsr=True, skip_xess=True)
             good = _write_zip(downloads / asset, good_members)
-            self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True))
+            self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True))
             with self.assertRaises(RuntimeError):
-                tpp.provision(nvidia_zip=str(self.tmp / "missing.zip"), skip_fsr=True)
+                tpp.provision(nvidia_zip=str(self.tmp / "missing.zip"), skip_fsr=True, skip_xess=True)
             good.unlink()
             __import__("shutil").rmtree(tpp.NVIDIA_DIR)
             # A candidate that cannot be read (delete-pending / locked) is skipped, not fatal.
@@ -445,7 +598,7 @@ class ZipTrimRulesTests(unittest.TestCase):
                 return real_verify(path, e)
             tpp.verify_file = verify_or_lock
             try:
-                self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True))
+                self.assertTrue(tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True))
             finally:
                 tpp.verify_file = real_verify
             locked.unlink()
@@ -457,7 +610,7 @@ class ZipTrimRulesTests(unittest.TestCase):
                 raise PermissionError("nvngx_dlss.dll is in use")
             tpp._refresh_cache = boom
             with self.assertRaises(OSError):
-                tpp.provision(nvidia_zip=None, skip_fsr=True)
+                tpp.provision(nvidia_zip=None, skip_fsr=True, skip_xess=True)
         finally:
             (tpp.load_manifest, tpp.NVIDIA_DIR, tpp.shared_cache_dir, tpp._refresh_cache,
              profile, env_zip) = saved
@@ -631,8 +784,11 @@ class ProvisioningContractTests(unittest.TestCase):
         source = self.provisioned[tpp.FSR_SOURCE_ID]
         binaries = self.provisioned[tpp.FSR_BINARIES_ID]
         nvidia = self.provisioned[tpp.NVIDIA_ID]
+        xess_source = self.provisioned[tpp.XESS_SOURCE_ID]
+        xess_sdk = self.provisioned[tpp.XESS_SDK_ID]
         for entry, path in ((source, tpp.FSR_DIR), (binaries, tpp.FSR_SIGNEDBIN_DIR),
-                            (nvidia, tpp.NVIDIA_DIR)):
+                            (nvidia, tpp.NVIDIA_DIR), (xess_source, tpp.XESS_DIR),
+                            (xess_sdk, tpp.XESS_DIR)):
             with self.subTest(entry=entry["id"]):
                 self.assertEqual(entry["install_dir"], _rel(path))
         # Fetched from AMD's own FidelityFX SDK repository, and the entry digest is the one the
@@ -643,6 +799,9 @@ class ProvisioningContractTests(unittest.TestCase):
         self.assertEqual(source["version"], binaries["version"])
         # fetch_fsr installs AMD's redistribution notice from the tracked tree beside the DLLs.
         self.assertEqual(_git("ls-files", _rel(tpp.FSR_NOTICE)).strip(), _rel(tpp.FSR_NOTICE))
+        # The XeSS SDK is fetched from the very package the tracked tree was vendored from.
+        self.assertEqual((xess_source["sha256"], xess_source["version"]),
+                         (xess_sdk["sha256"], xess_sdk["version"]))
 
     def test_installed_and_staged_files_are_ignored_and_never_tracked(self) -> None:
         # Everything the installers write -- final trees, stamps, and the same trees while they
@@ -652,11 +811,19 @@ class ProvisioningContractTests(unittest.TestCase):
         # dir, so a layout change in the installer is probed as it now is.
         written = []
         for dest, rels in ((tpp.NVIDIA_DIR, self._installed_nvidia_files()),
-                           (tpp.FSR_SIGNEDBIN_DIR, self._installed_signedbin_files())):
+                           (tpp.FSR_SIGNEDBIN_DIR, self._installed_signedbin_files()),
+                           (tpp.XESS_DIR, self._installed_xess_files())):
             staged = Path(tpp._staging_root(), Path(dest).name)
             for tree in (Path(dest), staged, Path(f"{staged}.old")):
                 written += [_rel(tree / rel) for rel in rels]
-        vendored = [_rel(Path(tpp.FSR_DIR, "FSR.uplugin")), _rel(tpp.FSR_NOTICE)]
+        # The XeSS SDK installs INTO the tracked plugin tree, so its neighbours must stay
+        # trackable: the descriptor, the SDK module's own MIT source and Intel's licences.
+        vendored = [_rel(Path(tpp.FSR_DIR, "FSR.uplugin")), _rel(tpp.FSR_NOTICE),
+                    *(_rel(Path(tpp.XESS_DIR, *rel.split("/"))) for rel in (
+                        "XeSS.uplugin", "Source/XeSSSDK/XeSSSDK.Build.cs",
+                        "Source/XeSSSDK/Private/XeSSSDKLoader.cpp",
+                        "Shaders/Private/ExtractUI.usf",
+                        "Licenses/xess-sdk-license.txt"))]
         ignored = set(_git("check-ignore", "--no-index", *written, *vendored, check=False).split())
         self.assertEqual(set(written) - ignored, set(), "installer output git would pick up")
         self.assertEqual(set(vendored) & ignored, set(), "vendored source git would drop")
@@ -693,6 +860,18 @@ class ProvisioningContractTests(unittest.TestCase):
             dest = tmp / "NVIDIA"
             tpp.install_nvidia_tree(str(_write_zip(tmp / "nv.zip", members)), str(dest),
                                     {"id": "nv", "version": "1", "sha256": "1" * 64})
+            return dest
+        return self._run_installer_in_temp(install)
+
+    def _installed_xess_files(self) -> list[str]:
+        def install(tmp: Path) -> Path:
+            members = {pin["path"]: b"x" for pin in self.provisioned[tpp.XESS_SDK_ID]["files"]}
+            pins = [{"path": rel, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                    for rel, data in members.items()]
+            dest = tmp / "XeSS"
+            tpp.install_xess_sdk(str(_write_zip(tmp / "xess.zip", members)), str(dest),
+                                 {"id": "xess", "version": "1", "sha256": "1" * 64,
+                                  "files": pins})
             return dest
         return self._run_installer_in_temp(install)
 
@@ -733,6 +912,17 @@ class ProvisioningContractTests(unittest.TestCase):
             self.assertNotIn("/kits/fidelityfx/docs/", lower, path)
             self.assertNotIn("/signedbin/", lower, path)
             self.assertFalse(lower.endswith((".dll", ".lib", ".pdb", ".exe")), path)
+
+    def test_tracked_xess_tree_carries_none_of_the_intel_sdk(self) -> None:
+        tracked = _git("ls-files", "ue/Plugins/third_party/Intel").split()
+        if not tracked:
+            self.skipTest("Intel/XeSS tree not yet staged in this checkout")
+        self.assertIn("ue/Plugins/third_party/Intel/XeSS/Licenses/xess-sdk-license.txt", tracked)
+        for path in tracked:
+            rel = path[len("ue/Plugins/third_party/Intel/XeSS/"):]
+            self.assertFalse(tpp._xess_sdk_member(rel), path)
+            self.assertFalse(rel.startswith(("Binaries/", "Intermediate/", "Content/")), path)
+            self.assertFalse(path.lower().endswith((".dll", ".lib", ".pdb", ".exe")), path)
 
     def test_missing_nvidia_help_is_complete_for_a_developer_or_their_agent(self) -> None:
         help_text = tpp.nvidia_help(self.provisioned[tpp.NVIDIA_ID])

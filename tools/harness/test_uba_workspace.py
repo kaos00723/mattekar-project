@@ -273,5 +273,27 @@ class FsrBinariesGateTests(unittest.TestCase):
         run_ubt.check_fsr_binaries(["ShaderCompileWorker", "Win64", "Development"])
 
 
+class XessSdkGateTests(unittest.TestCase):
+    """A -project checkout with the vendored XeSS plugin but no fetched SDK stops before UBT."""
+
+    def test_missing_sdk_names_the_fetch_command_and_an_installed_one_builds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp) / "worktree"
+            xess = checkout / "ue" / "Plugins" / "third_party" / "Intel" / "XeSS"
+            xess.mkdir(parents=True)
+            (xess / "XeSS.uplugin").write_text("{}", encoding="ascii")
+            project = checkout / "ue" / "Mattekar.uproject"
+            project.write_text("{}", encoding="ascii")
+            args = ["MattekarEditor", "Win64", "DebugGame", f'-project="{project}"']
+            with self.assertRaises(FileNotFoundError) as caught:
+                run_ubt.check_xess_sdk(args)
+            self.assertIn("fetch-xess", str(caught.exception))
+            header = xess / "Source" / "XeSSSDK" / "inc" / "xess" / "xess.h"
+            header.parent.mkdir(parents=True)
+            header.write_text("// sdk\n", encoding="ascii")
+            run_ubt.check_xess_sdk(args)
+        run_ubt.check_xess_sdk(["ShaderCompileWorker", "Win64", "Development"])
+
+
 if __name__ == "__main__":
     unittest.main()

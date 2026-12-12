@@ -36,8 +36,9 @@ void UAcSettingsWidget::AddUpscalerRows()
 		NSLOCTEXT("MattekarSettings", "Upscaler", "Upscaler"),
 		NSLOCTEXT("MattekarSettings", "UpscalerDescription",
 			"Reconstructs the frame from the internal resolution. Auto picks the best this machine "
-			"supports: DLSS, then FSR, then the engine's TSR. Overall Quality sets the internal "
-			"resolution per tier; Resolution Scale overrides it.")),
+			"supports: DLSS, then FSR, then the engine's TSR. XeSS is Intel's and runs on most "
+			"recent GPUs. Overall Quality sets the internal resolution per tier; Resolution Scale "
+			"overrides it.")),
 		FMargin(0.0f, 6.0f));
 	// ADR 0042 stage 3. The generator follows the upscaler above it; the row offers only the
 	// levels this machine has and is disabled, with the reason, where none can run.
@@ -45,14 +46,14 @@ void UAcSettingsWidget::AddUpscalerRows()
 		NSLOCTEXT("MattekarSettings", "FrameGeneration", "Frame Generation"),
 		NSLOCTEXT("MattekarSettings", "FrameGenerationDescription",
 			"Presents generated frames between rendered ones: DLSS Frame Generation under DLSS, "
-			"FSR frame interpolation under FSR. Adds latency; Frame Rate Limit caps rendered "
-			"frames, not presented ones.")),
+			"FSR frame interpolation under FSR, XeSS Frame Generation under XeSS on Intel Arc. "
+			"Adds latency; Frame Rate Limit caps rendered frames, not presented ones.")),
 		FMargin(0.0f, 6.0f));
 	AddVertical(SettingsRows, MakeChoiceRow(TEXT("LowLatency"), TEXT("LowLatency"),
 		NSLOCTEXT("MattekarSettings", "LowLatency", "Low Latency"),
 		NSLOCTEXT("MattekarSettings", "LowLatencyDescription",
-			"NVIDIA Reflex. Shortens the render queue on supported GeForce GPUs; Boost also holds "
-			"the GPU clocks up. No effect on other hardware.")),
+			"NVIDIA Reflex on GeForce GPUs, Intel XeLL on Intel Arc. Shortens the render queue; "
+			"Boost also holds the GPU clocks up (Reflex only). No effect on other hardware.")),
 		FMargin(0.0f, 6.0f));
 }
 
@@ -96,15 +97,21 @@ void UAcSettingsWidget::RefreshFrameGenerationRows(const FMattekarLocalSettingsV
 		FrameGenValue = AcUpscalerPolicy::FsrFrameGenerationDisplayName(Resolved.FsrFrameGeneration);
 		bFrameGenChanged = Draft.FsrFrameGeneration != Committed.FsrFrameGeneration;
 	}
+	else if (Resolved.Upscaler == EAcUpscaler::XeSS && Availability.bXessFrameGenerationSupported)
+	{
+		FrameGenValue = AcUpscalerPolicy::XessFrameGenerationDisplayName(Resolved.XessFrameGeneration);
+		bFrameGenChanged = Draft.XessFrameGeneration != Committed.XessFrameGeneration;
+	}
 	else
 	{
 		bFrameGenEnabled = false;
 		if (Resolved.Upscaler == EAcUpscaler::TSR)
 		{
-			FrameGenValue = NSLOCTEXT("MattekarSettings", "FrameGenRequiresVendor", "Requires DLSS or FSR");
+			FrameGenValue = NSLOCTEXT("MattekarSettings", "FrameGenRequiresVendorXe", "Requires DLSS, FSR or XeSS");
 		}
 		else if ((Resolved.Upscaler == EAcUpscaler::DLSS && Availability.bDlssFrameGenerationNeedsRestart) ||
-			(Resolved.Upscaler == EAcUpscaler::FSR && Availability.bFsrFrameGenerationNeedsRestart))
+			(Resolved.Upscaler == EAcUpscaler::FSR && Availability.bFsrFrameGenerationNeedsRestart) ||
+			(Resolved.Upscaler == EAcUpscaler::XeSS && Availability.bXessFrameGenerationNeedsRestart))
 		{
 			// The other upscaler's swapchain provider was chosen at start-up from the saved Upscaler
 			// (one per session); this generator runs after the game restarts with this upscaler saved.
@@ -142,6 +149,14 @@ void UAcSettingsWidget::RefreshFrameGenerationRows(const FMattekarLocalSettingsV
 			NSLOCTEXT("MattekarSettings", "LowLatencyForced", "{0} (Forced by Frame Generation)"),
 			LatencyValue);
 	}
+	else if (Draft.LowLatencyMode != EAcLowLatencyMode::Off && !Availability.bReflexSupported &&
+		Availability.bXellSupported)
+	{
+		// XeLL has one mode: On + Boost runs as On.
+		LatencyValue = Draft.LowLatencyMode == EAcLowLatencyMode::Boost
+			? NSLOCTEXT("MattekarSettings", "LowLatencyXellBoost", "On (XeLL has no Boost)")
+			: NSLOCTEXT("MattekarSettings", "LowLatencyXellOn", "On (XeLL)");
+	}
 	else if (Draft.LowLatencyMode != EAcLowLatencyMode::Off && !Availability.bReflexSupported)
 	{
 		LatencyValue = FText::Format(
@@ -152,7 +167,7 @@ void UAcSettingsWidget::RefreshFrameGenerationRows(const FMattekarLocalSettingsV
 		NSLOCTEXT("MattekarSettings", "LowLatencyLabel", "Low Latency"), LatencyValue,
 		NSLOCTEXT("MattekarSettings", "LowLatencyDefault", "On"),
 		NSLOCTEXT("MattekarSettings", "LowLatencyAccessibleDescription",
-			"Off, On, or On plus Boost. NVIDIA Reflex; no effect without it, forced on under DLSS Frame Generation. Apply to commit."),
+			"Off, On, or On plus Boost. NVIDIA Reflex or Intel XeLL; no effect without them, forced on under DLSS or XeSS Frame Generation. Apply to commit."),
 		Draft.LowLatencyMode != Committed.LowLatencyMode);
 	// VSync: held off by the policy while DLSS-FG cannot present with it; the stored setting
 	// is untouched and the toggle comes back when frame generation stops.

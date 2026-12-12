@@ -32,6 +32,12 @@
 			]
 		},
 		{
+			"Name": "XeSS",
+			"Enabled": true,
+			"Description": "Intel XeSS upscaling, XeLL low latency and XeSS frame generation (ADR 0042, #7892). Vendored under ue/Plugins/third_party/Intel; its SDK headers, libs and DLLs are fetched by setup.bat.",
+			"MarketplaceURL": "https://www.fab.com/listings/8ab057da-982a-4e3b-8c56-ab56720d4641"
+		},
+		{
 			"Name": "StreamlineNGXCommon",
 			"Enabled": true,
 			"Optional": true,

@@ -329,7 +329,7 @@ void UAcSettingsWidget::RefreshEnvironmentAndUpscalerChoices(
 		NSLOCTEXT("MattekarSettings", "UpscalerLabel", "Upscaler"), UpscalerValue,
 		NSLOCTEXT("MattekarSettings", "UpscalerDefault", "Auto"),
 		NSLOCTEXT("MattekarSettings", "UpscalerAccessibleDescription",
-			"Auto, DLSS, FSR, or TSR. An unavailable choice falls back to the next. Apply to commit."),
+			"Auto, DLSS, FSR, XeSS, or TSR. An unavailable choice falls back to the next. Apply to commit."),
 		Draft.Upscaler != Committed.Upscaler);
 }
 

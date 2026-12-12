@@ -8,7 +8,9 @@
 #include "AcDomain.h"
 #include "AcUiModel.h"
 #include "AcUiInventoryModel.h"
-#include "Engine/StreamableManager.h"
+#include "Templates/SharedPointer.h"
+#include "Templates/PimplPtr.h"
+#include "UObject/SoftObjectPath.h"
 #include "Templates/SubclassOf.h"
 #include "AcNotificationStack.h"
 #include "AcInventoryDomain.generated.h"
@@ -17,6 +19,8 @@ enum class EAcUiItemSlotDrop : uint8;
 enum class EAcNativeVendorStageEdit : uint8;
 
 class UAcBridgeInput;
+struct FStreamableHandle;
+struct FStreamableManager;
 struct FAcNativeVendorStageView;
 struct FAcNativeVendorStageEdit;
 class UAcCraftingDomain;
@@ -1169,7 +1173,7 @@ private:
 	UPROPERTY(Transient) TMap<uint32, TObjectPtr<UTexture2D>> LoadedIcons;
 	TMap<uint32, FSoftObjectPath> IconPaths;
 	TMap<uint32, TSharedPtr<FStreamableHandle>> PendingIconLoads;
-	TUniquePtr<FStreamableManager> IconStreamableManager;
+	TPimplPtr<FStreamableManager> IconStreamableManager; // pimpl: the header only forward-declares it
 	TSet<uint32> LoggedMissingIcons;
 	TSet<uint32> RequiredIconLoads;
 	FAcIconLoadFailures FailedIconLoads;

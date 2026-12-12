@@ -1,7 +1,7 @@
 # Third-party rendering plugins (ADR 0042, issue #1147)
 
-Vendor upscaling, frame-generation and latency plugins for the UE 5.8 engine fork. Two
-licensors, two licences, two routes into a checkout. `tools/third_party_plugins.py` is the
+Vendor upscaling, frame-generation and latency plugins for the UE 5.8 engine fork. Three
+licensors, two routes into a checkout. `tools/third_party_plugins.py` is the
 one tool for all of it; `setup.bat` runs it as a bootstrap step; `setup.bat --check` reports
 what is installed. Everything here is Win64-only, like the client.
 
@@ -10,6 +10,8 @@ what is installed. Everything here is Win64-only, like the client.
 | `AMD/FSR/` | yes (source, trimmed) | MIT | vendored from AMD's `UE-FSR-4_1_1.zip` (`vendor-fsr`) |
 | `AMD/FSR/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/` | no (gitignored DLLs) | AMD binary redistribution, notice installed beside them | fetched file by file from AMD's FidelityFX SDK repository at a release tag (`fetch-fsr`), each pinned in `tools/vendored-binaries.json` |
 | `AMD/5.8-LitReactiveShadingModel.patch` | yes | MIT | AMD's optional engine-fork patch (a `LitReactive` shading model for the FSR 3 fallback path); NOT applied -- kept for reference |
+| `Intel/XeSS/` | yes (source, trimmed) | MIT | vendored from Intel's `XeSS_UE5.8_Plugin_v3.2.2.zip` (`vendor-xess`) |
+| `Intel/XeSS/Source/XeSSSDK/inc/`, `Source/XeSSSDK/lib/`, `Binaries/ThirdParty/`, and `Shaders/Private/FlattenVelocity.usf` | no (gitignored) | Intel Simplified Software License (the shader: Epic's copyright) | fetched from Intel's GitHub release of that same package (`fetch-xess`); the package and each file pinned in `tools/vendored-binaries.json` |
 | `NVIDIA/` | **never** (gitignored) | NVIDIA RTX SDK EULA | each developer installs their own download (`install-nvidia`, `setup.bat --nvidia-zip`) |
 
 ## Why NVIDIA is developer-supplied
@@ -82,6 +84,50 @@ six files to its FidelityFX SDK repository (`Kits/FidelityFX/signedbin`, per rel
 notice (the tracked `Source/fidelityfx-sdk/LICENSE-FidelityFX-SDK.md`) beside them, as their
 terms require. Nothing is rehosted. `README-upstream.md` and `LICENSE.txt` next to the plugin are AMD's own.
 
+## Intel XeSS: what is tracked and what is fetched
+
+Intel ships XeSS (super resolution), XeSS Frame Generation and XeLL (latency reduction) as
+one Unreal plugin, published per engine version as a release asset of
+[GameTechDev/XeSSUnrealPlugin](https://github.com/GameTechDev/XeSSUnrealPlugin/releases)
+(`XeSS_UE5.8_Plugin_v3.2.2.zip`, 251 MB). The package mixes two licences:
+
+- **The plugin itself is MIT** (`Licenses/LICENSE.txt`): the descriptor, every module under
+  `Source/` except the SDK's `inc/` and `lib/`, and `Shaders/Private/ExtractUI.usf`. The
+  package's other shader, `Shaders/Private/FlattenVelocity.usf`, carries Epic's copyright
+  (engine code, not Intel's), so it is fetched with the SDK below and never published here.
+  `vendor-xess` tracks the MIT files,
+  with the icon, Intel's licence texts (`Licenses/`) and the readme. It drops the prebuilt
+  `Binaries/Win64` and `Intermediate` (UBT rebuilds them), `Documents/` (PDF and Markdown
+  guides), and `Content/`: a string table and its localization that no plugin code reads.
+  Without `Content/Localization` the engine only logs that the descriptor's `XeSS`
+  localization target has no data, and staging skips it.
+- **The SDK is Intel's** (`Licenses/xess-sdk-license.txt`, the Intel Simplified Software
+  License; third-party notices in `Licenses/xess-sdk-third-party-programs.txt`): the
+  headers (`Source/XeSSSDK/inc`), import libraries (`Source/XeSSSDK/lib`) and runtime DLLs
+  (`Binaries/ThirdParty/Win64`: `libxess.dll`, `libxess_dx11.dll`, `libxess_fg.dll`,
+  `libxell.dll`). `fetch-xess` downloads the pinned package from Intel's release (cached in
+  the shared `dist/third_party/` beside the NVIDIA zip, so linked worktrees do not download
+  it again), verifies the package and then every SDK file against its own pin, and
+  installs them into those gitignored folders. Nothing is rehosted.
+
+This is the project's reading of the SDK licence, not legal advice:
+
+- **What it allows:** using and redistributing the SDK, which it provides in binary form,
+  **unmodified**, provided its copyright notice and terms are reproduced with the
+  distribution. A player release carries the four DLLs (the plugin's `XeSSSDK.Build.cs`
+  stages them), and the bundle build copies Intel's licence and third-party notices into
+  `licenses/intel-xess-sdk/` and lists them in `THIRD-PARTY-NOTICES.md`
+  (`licenses/components.json`), next to the plugin's MIT licence (`licenses/intel-xess-plugin/`).
+- **What it forbids:** reverse engineering or disassembling the SDK, or
+  modifying or altering it or its operation, including at run time; and using Intel's name
+  to endorse or promote Mattekar. Nothing here may claim or imply Intel endorsement.
+- **Why the SDK is not committed:** each SDK header carries Intel's own banner -- use,
+  copy, publish or distribute only as the licence under which it was provided allows, and
+  otherwise not without Intel's prior written permission. The licence speaks of software
+  "provided in binary form only", so it is not a clear grant to publish the headers in a
+  public repository. Fetching them from Intel's own release keeps the repository to the
+  MIT plugin source.
+
 ## Version bumps
 
 1. AMD: download the new `UE-FSR-x_y_z.zip`; `vendor-fsr --fsr-zip`, then
@@ -91,9 +137,13 @@ terms require. Nothing is rehosted. `README-upstream.md` and `LICENSE.txt` next 
    (search the new source for `GetCustomPresent()` casts) unless AMD has fixed it upstream --
    check [FidelityFX-SDK#200](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/issues/200)
    and the new version's release notes.
-2. NVIDIA: download the new package; `pin nvidia-dlss-streamline-plugins <zip>` and edit
+2. Intel: download the new release's UE 5.8 package; `vendor-xess <zip>`, then
+   `pin-xess <tag> <zip>` (both manifest entries and every SDK file; without the zip it
+   downloads the release asset itself). Re-check the descriptor's `MarketplaceURL` against
+   the `.uproject` reference, and the package's `Licenses/` for changed terms.
+3. NVIDIA: download the new package; `pin nvidia-dlss-streamline-plugins <zip>` and edit
    `version`/`asset`. Every developer then re-runs `setup.bat --nvidia-zip` with their own copy.
-3. Commit the manifest with the change; CI validates its shape, the installer verifies bytes.
+4. Commit the manifest with the change; CI validates its shape, the installer verifies bytes.
 
 The vendored files are AMD's content as shipped, with two deliberate changes. Text files are
 written with LF line endings, which the repo's `text=auto eol=lf` attribute would impose on

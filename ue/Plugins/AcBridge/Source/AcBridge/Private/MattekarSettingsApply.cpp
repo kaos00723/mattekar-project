@@ -941,6 +941,7 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.LowLatencyMode = Committed.LowLatencyMode;
 	Preview.DlssFrameGeneration = Committed.DlssFrameGeneration;
 	Preview.FsrFrameGeneration = Committed.FsrFrameGeneration;
+	Preview.XessFrameGeneration = Committed.XessFrameGeneration;
 	Preview.bHudLayoutLocked = Committed.bHudLayoutLocked;
 	Preview.WorldTooltipAnchor = Committed.WorldTooltipAnchor;
 	Preview.bItemTooltipComparison = Committed.bItemTooltipComparison;
@@ -1083,8 +1084,8 @@ void UMattekarSettingsSubsystem::ApplyUpscalerPolicy()
 		bUpscalerAvailabilityQueried = true;
 		if (SettingsModel != nullptr)
 		{
-			SettingsModel->SetUpscalerSupport(
-				UpscalerAvailability.bDlssSupported, UpscalerAvailability.bFsrSupported);
+			SettingsModel->SetUpscalerSupport(UpscalerAvailability.bDlssSupported, UpscalerAvailability.bFsrSupported,
+				UpscalerAvailability.bXessSupported, UpscalerAvailability.bXessPreferredByAuto);
 		}
 	}
 	const UMattekarPlayerSettings* PlayerSettings = UMattekarPlayerSettings::Get();
@@ -1093,6 +1094,7 @@ void UMattekarSettingsSubsystem::ApplyUpscalerPolicy()
 	Request.LowLatency = PlayerSettings->GetLowLatencyMode();
 	Request.DlssFrameGeneration = PlayerSettings->GetDlssFrameGeneration();
 	Request.FsrFrameGeneration = PlayerSettings->GetFsrFrameGeneration();
+	Request.XessFrameGeneration = PlayerSettings->GetXessFrameGeneration();
 	Request.ScreenPercentage = MattekarResolutionScale::Default;
 	if (const UMattekarGameUserSettings* EngineSettings = GetEngineSettings())
 	{
@@ -1130,6 +1132,7 @@ AcUpscalerPolicy::FResolved UMattekarSettingsSubsystem::ResolveDraft(
 	Request.LowLatency = Local.LowLatencyMode;
 	Request.DlssFrameGeneration = Local.DlssFrameGeneration;
 	Request.FsrFrameGeneration = Local.FsrFrameGeneration;
+	Request.XessFrameGeneration = Local.XessFrameGeneration;
 	Request.ScreenPercentage = Engine.ResolutionScale;
 	Request.bVSync = Engine.bVSync;
 	return AcUpscalerPolicy::ResolveRequest(Request, GetUpscalerAvailability());

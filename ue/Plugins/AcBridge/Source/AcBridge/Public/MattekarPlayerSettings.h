@@ -77,8 +77,9 @@ enum class EAcAudioFidelity : uint8
 
 /**
  * Which temporal upscaler reconstructs the frame (ADR 0042). Auto resolves to the best one
- * this machine supports: DLSS, then FSR, then the engine's TSR. An explicit vendor choice the
- * machine cannot honour falls back the same way. Values are serialized; never reorder them.
+ * this machine supports: DLSS, then XeSS on an Intel GPU (with the XeSS test switch on), then
+ * FSR, then the engine's TSR. An explicit vendor choice the machine cannot honour falls back the
+ * same way. Values are serialized; never reorder them (XeSS, #7892, was added last).
  */
 UENUM(BlueprintType)
 enum class EAcUpscaler : uint8
@@ -86,7 +87,8 @@ enum class EAcUpscaler : uint8
 	Auto = 0,
 	DLSS = 1,
 	FSR = 2,
-	TSR = 3
+	TSR = 3,
+	XeSS = 4
 };
 
 /** NVIDIA Reflex low-latency mode (ADR 0042). A no-op where Reflex is unsupported. */
@@ -119,6 +121,20 @@ enum class EAcFsrFrameGeneration : uint8
 {
 	Off = 0,
 	On = 1
+};
+
+/**
+ * Intel XeSS frame generation (XeFG, #7892): frames presented per rendered frame while XeSS
+ * reconstructs. A level the GPU cannot generate resolves to the highest it can. Values are
+ * serialized; never reorder them.
+ */
+UENUM(BlueprintType)
+enum class EAcXessFrameGeneration : uint8
+{
+	Off = 0,
+	X2 = 1,
+	X3 = 2,
+	X4 = 3
 };
 
 /**
@@ -324,6 +340,7 @@ public:
 	EAcLowLatencyMode GetLowLatencyMode() const { return LowLatencyMode; }
 	EAcDlssFrameGeneration GetDlssFrameGeneration() const { return DlssFrameGeneration; }
 	EAcFsrFrameGeneration GetFsrFrameGeneration() const { return FsrFrameGeneration; }
+	EAcXessFrameGeneration GetXessFrameGeneration() const { return XessFrameGeneration; }
 	bool GetReduceLightningFlashes() const { return bReduceLightningFlashes; }
 	float GetUiScale() const { return UiScale; }
 	bool GetHudLayoutLocked() const { return bHudLayoutLocked; }
@@ -400,6 +417,7 @@ public:
 	void SetLowLatencyMode(EAcLowLatencyMode Value) { LowLatencyMode = Value; }
 	void SetDlssFrameGeneration(EAcDlssFrameGeneration Value) { DlssFrameGeneration = Value; }
 	void SetFsrFrameGeneration(EAcFsrFrameGeneration Value) { FsrFrameGeneration = Value; }
+	void SetXessFrameGeneration(EAcXessFrameGeneration Value) { XessFrameGeneration = Value; }
 	void SetReduceLightningFlashes(bool bValue) { bReduceLightningFlashes = bValue; }
 	void SetUiScale(float Value) { UiScale = Value; }
 	void SetHudLayoutLocked(bool bValue) { bHudLayoutLocked = bValue; }
@@ -537,6 +555,10 @@ private:
 
 	UPROPERTY(Config)
 	EAcFsrFrameGeneration FsrFrameGeneration = EAcFsrFrameGeneration::Off;
+
+	// #7892, additive to schema v7 like the two above: XeSS's own level, Off by default.
+	UPROPERTY(Config)
+	EAcXessFrameGeneration XessFrameGeneration = EAcXessFrameGeneration::Off;
 
 	UPROPERTY(Config)
 	bool bReduceLightningFlashes = false;

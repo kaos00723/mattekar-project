@@ -6,6 +6,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 
 // A two-bone strip of Quads quads along X, every vertex on bone 1, drawn with material slot 0.
 static FAcRuntimeSkeletalMeshData AcMakeLodStrip(int32 Quads)

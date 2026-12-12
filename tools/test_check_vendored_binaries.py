@@ -535,6 +535,30 @@ class TestProvisionedSection(CheckerTestCase):
             files=[{"name": "../x.dll", "sha256": "a" * 64, "size": 1}])])
         self.assertFails([], "'name' must be a plain file name")
 
+    def fetched_archive(self, **over) -> dict:
+        pins = [{"path": "Binaries/ThirdParty/Win64/a.dll", "sha256": "a" * 64, "size": 3},
+                {"path": "Source/Sdk/inc/a.h", "sha256": "b" * 64, "size": 4}]
+        return self.provisioned(**{"kind": "fetched-archive", "files": pins, **over})
+
+    def test_fetched_archive_entry_pins_the_package_and_each_member(self):
+        self.with_provisioned([self.fetched_archive()])
+        self.assertPasses()
+        self.with_provisioned([self.fetched_archive(url="http://cdn.example.invalid/x.zip")])
+        self.assertFails([], "needs an https 'url'")
+        self.with_provisioned([self.fetched_archive(files=[])])
+        self.assertFails([], "non-empty 'files' list")
+        for bad in ("../x.dll", "/abs/x.dll", "C:/x.dll", "a\\b.dll", "a//b.dll"):
+            with self.subTest(path=bad):
+                self.with_provisioned([self.fetched_archive(
+                    files=[{"path": bad, "sha256": "a" * 64, "size": 1}])])
+                self.assertFails([], "'path' must be a forward-slash relative path")
+        dup = {"path": "a.dll", "sha256": "a" * 64, "size": 1}
+        self.with_provisioned([self.fetched_archive(files=[dup, dict(dup)])])
+        self.assertFails([], "duplicate file 'a.dll'")
+        self.with_provisioned([self.fetched_archive(
+            files=[{"path": "a.dll", "sha256": "z" * 64, "size": 1}])])
+        self.assertFails([], "'sha256' must be 64 lowercase hex chars")
+
     def test_digest_and_size_are_validated_like_binaries(self):
         self.with_provisioned([self.provisioned(sha256="Z" * 64)])
         self.assertFails([], "'sha256' must be 64 lowercase hex chars")

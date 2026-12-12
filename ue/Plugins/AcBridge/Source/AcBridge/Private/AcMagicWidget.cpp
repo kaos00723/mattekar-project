@@ -34,6 +34,7 @@
 #include "Components/WrapBox.h"
 #include "Components/WrapBoxSlot.h"
 #include "HAL/PlatformTime.h"
+#include "AcUiInventoryModel.h"
 
 // The window's size when the registry has no row for it (it always has one; a test build may not).
 static const FVector2D GAcMagicFallbackSize(540.0, 650.0);

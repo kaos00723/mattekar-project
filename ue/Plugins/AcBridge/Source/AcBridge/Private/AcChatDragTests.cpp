@@ -10,6 +10,7 @@
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "AcUiTheme.h"
 
 // ADR 0046 P3-27c: a Chat tab's drag, driven by its tab button's own Slate events as a player's
 // drag is. Off every strip the tab's window follows the pointer (a new window, unrecorded, over every

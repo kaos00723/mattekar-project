@@ -17,7 +17,6 @@ tools/setup_and_refresh.py runs the three steps.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import hashlib
 import json
 import os
@@ -32,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.biome import compact_coverage_v1 as compact
+from tools.biome import pool_lifeline
 from tools.biome import production_v1 as production
 from tools.biome import town_index_v1 as town_index
 from tools.biome import town_paths as paths
@@ -372,8 +372,8 @@ def generate(world_paths, *, words=None, road_threshold_q8=ROAD_THRESHOLD_Q8, wo
         control = production.read_terrain_control(inputs.paths['control'])
         results = [_produce(task, control) for task in tasks]
     else:
-        with concurrent.futures.ProcessPoolExecutor(max_workers=worker_count, initializer=_worker_init,
-                                                    initargs=(str(inputs.paths['control'].resolve()),)) as pool:
+        with pool_lifeline.pool(worker_count, _worker_init,
+                                (str(inputs.paths['control'].resolve()),)) as pool:
             results = list(pool.map(_produce, tasks, chunksize=4))
     towns = {word: block for word, block, _report, _preview, _spill in results}
     blocks = merge_spill(towns, results)

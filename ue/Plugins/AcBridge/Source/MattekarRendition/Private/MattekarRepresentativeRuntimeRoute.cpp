@@ -6,6 +6,8 @@
 
 #include "Misc/SecureHash.h"
 
+#include <openssl/sha.h>
+
 namespace MattekarRenditionSubsystemInternal
 {
 	bool DecodeHexDigest(const FString& Text, TArray<uint8>& Out)

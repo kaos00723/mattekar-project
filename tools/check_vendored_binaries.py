@@ -113,7 +113,10 @@ TEXT_FIELDS = ("version", "upstream", "asset")
 # verifies the bytes when it installs them.
 PROVISIONED_REQUIRED = ("id", "kind", "version", "upstream", "asset", "sha256",
                         "size", "install_dir")
-PROVISIONED_KINDS = ("vendored-source", "fetched", "fetched-files", "developer-supplied")
+# 'fetched-archive': one pinned package (url, sha256, size) from which the installer extracts
+# the listed 'files' (each a path inside the package, pinned on its own) into install_dir.
+PROVISIONED_KINDS = ("vendored-source", "fetched", "fetched-files", "fetched-archive",
+                     "developer-supplied")
 
 
 def file_pins_digest(files: list[dict]) -> str:
@@ -154,6 +157,32 @@ def _validate_file_pins(entry: dict, where: str) -> list[str]:
                         f"({file_pins_digest(files)})")
     if entry["size"] != sum(pin["size"] for pin in files):
         problems.append(f"{where}: 'size' must be the total of its 'files' sizes")
+    return problems
+
+
+def _validate_archive_pins(entry: dict, where: str) -> list[str]:
+    problems: list[str] = []
+    url = entry.get("url")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        problems.append(f"{where}: a 'fetched-archive' entry needs an https 'url'")
+    files = entry.get("files")
+    if not isinstance(files, list) or not files:
+        return problems + [f"{where}: a 'fetched-archive' entry needs a non-empty 'files' list"]
+    paths: set[str] = set()
+    for j, pin in enumerate(files):
+        pw = f"{where}.files[{j}]"
+        if not isinstance(pin, dict) or not {"path", "sha256", "size"} <= set(pin):
+            problems.append(f"{pw}: must be an object with path, sha256 and size")
+            continue
+        path = pin["path"]
+        if not isinstance(path, str) or not is_repo_relative_path(path):
+            problems.append(f"{pw}: 'path' must be a forward-slash relative path with no "
+                            "'', '.', '..' or drive segments")
+        elif path in paths:
+            problems.append(f"{pw}: duplicate file {path!r}")
+        else:
+            paths.add(path)
+        problems.extend(_check_digest_and_size(pin, pw))
     return problems
 
 
@@ -450,6 +479,8 @@ def validate_provisioned(manifest: dict) -> list[str]:
                 problems.append(f"{where}: a 'fetched' entry needs an https 'url'")
         elif entry["kind"] == "fetched-files":
             problems.extend(_validate_file_pins(entry, where))
+        elif entry["kind"] == "fetched-archive":
+            problems.extend(_validate_archive_pins(entry, where))
         install_dir = entry["install_dir"]
         if isinstance(install_dir, str) and not is_repo_relative_path(install_dir):
             problems.append(f"{where}: 'install_dir' must be a forward-slash repo-relative "

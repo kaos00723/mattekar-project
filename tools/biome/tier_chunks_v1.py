@@ -98,11 +98,13 @@ def prepare_directory(tier, tier_directory: Path, wanted: set[str]) -> None:
 
 
 def write_chunks(producer: Producer, inputs, tier_directory: Path, *, chunk_side: int,
-                 pool_size: int, workers: int | None, reuse=None):
+                 pool_size: int, workers: int | None, reuse=None, placed=None):
     """Write every chunk of the world at `chunk_side` into `tier_directory` (not its marker).
 
     `reuse(name, key, destination)` may place an earlier bake's chunk with that key at
-    `destination` and return True. Returns (built reports by origin, keys by chunk name, the
+    `destination` and return True. `placed(name, key, path)` is told of every chunk once it is
+    in the tier directory, built (on a driver thread) or reused, so a failed bake can resume
+    from it. Returns (built reports by origin, keys by chunk name, the
     names reused)."""
     from tools.biome import compact_coverage_v1 as compact
 
@@ -127,6 +129,10 @@ def write_chunks(producer: Producer, inputs, tier_directory: Path, *, chunk_side
                                        pool=(executor, pool_size), tier_chunk=True)
         os.replace(output / producer.artifact_name, tier_directory / names[origin])
         shutil.rmtree(output, ignore_errors=True)
+        # Here rather than when the parent collects the chunk: a failure elsewhere must not
+        # forget a chunk that already landed.
+        if placed is not None:
+            placed(names[origin], keys[names[origin]], tier_directory / names[origin])
         return report
 
     def progress(origin, verb, report=None):
@@ -158,6 +164,8 @@ def write_chunks(producer: Producer, inputs, tier_directory: Path, *, chunk_side
                     if reuse is not None and reuse(name, keys[name], tier_directory / name):
                         reused.append(name)
                         progress(origin, "reused")
+                        if placed is not None:
+                            placed(name, keys[name], tier_directory / name)
                         continue
                     # Keep at most a few chunks queued behind the running ones, so a failure
                     # stops the bake promptly and the keys stay ahead of the pool.

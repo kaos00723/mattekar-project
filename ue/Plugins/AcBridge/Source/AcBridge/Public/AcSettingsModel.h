@@ -68,6 +68,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcFsrFrameGeneration FsrFrameGeneration = EAcFsrFrameGeneration::Off;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
+	EAcXessFrameGeneration XessFrameGeneration = EAcXessFrameGeneration::Off;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	FMattekarRenditionSelection Renditions;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bReduceEnvironmentalMotion = false;
@@ -302,10 +304,13 @@ public:
 	/** Whether a vendor upscaler (DLSS/FSR) will reconstruct for the draft's request. */
 	bool DraftUsesVendorUpscaler() const;
 	/** Machine facts the model needs to resolve Auto and to pick tier fractions. */
-	void SetUpscalerSupport(bool bDlssSupported, bool bFsrSupported)
+	void SetUpscalerSupport(bool bDlssSupported, bool bFsrSupported, bool bXessSupported = false,
+		bool bXessPreferredByAuto = false)
 	{
 		bDlssSupportedOnThisMachine = bDlssSupported;
 		bFsrSupportedOnThisMachine = bFsrSupported;
+		bXessSupportedOnThisMachine = bXessSupported;
+		bXessPreferredByAutoOnThisMachine = bXessPreferredByAuto;
 	}
 	EMattekarPresentationProfile GetDraftPresentationProfile() const
 	{
@@ -356,6 +361,8 @@ private:
 	bool bDirty = false;
 	bool bDlssSupportedOnThisMachine = false;
 	bool bFsrSupportedOnThisMachine = false;
+	bool bXessSupportedOnThisMachine = false;
+	bool bXessPreferredByAutoOnThisMachine = false;
 	UPROPERTY(Transient)
 	bool bGameplayAvailable = false;
 	UPROPERTY(Transient)

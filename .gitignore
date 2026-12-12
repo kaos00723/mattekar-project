@@ -127,6 +127,15 @@ ue/Plugins/third_party/NVIDIA/
 # notice that must travel with them) are fetched from AMD's FidelityFX SDK repo into this one folder. Installer
 # stamps are never committed.
 ue/Plugins/third_party/AMD/FSR/Source/fidelityfx-sdk/Kits/FidelityFX/signedbin/
+# The Intel XeSS plugin SOURCE is tracked; its Intel-licensed SDK (headers, import libs,
+# runtime DLLs) is fetched from Intel's release package into these folders by fetch-xess.
+# (The plugin's Binaries/ and Intermediate/ are build output, ignored by ue/**/Binaries/ above.)
+ue/Plugins/third_party/Intel/XeSS/Source/XeSSSDK/inc/
+ue/Plugins/third_party/Intel/XeSS/Source/XeSSSDK/lib/
+# One shader in the package is Epic-copyright engine code, so it is fetched too, never tracked.
+ue/Plugins/third_party/Intel/XeSS/Shaders/Private/FlattenVelocity.usf
+ue/Plugins/third_party/Intel/XeSS/Binaries/
+ue/Plugins/third_party/Intel/XeSS/Intermediate/
 ue/Plugins/third_party/**/.provisioned.json
 # (The installer stages both trees under dist/third_party/staging -- gitignored with dist/
 # and outside ue/Plugins so the engine never mounts a half-built plugin -- then swaps.)

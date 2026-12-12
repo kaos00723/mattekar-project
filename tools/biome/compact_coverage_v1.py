@@ -559,10 +559,9 @@ def block_pool(inputs: "_Inputs", workers: int, initializer) -> concurrent.futur
     one for every chunk: a pool started per chunk paid 225 worker start-ups (about 0.7 s for 31
     workers each), with every worker idle while they ran. Workers keep only pure caches between
     blocks, so a block's result is the same in a shared pool as in a fresh one."""
-    return concurrent.futures.ProcessPoolExecutor(
-        max_workers=workers, initializer=initializer,
-        initargs=(str(inputs.control_path.resolve()), inputs.fields_bytes),
-    )
+    from tools.biome import pool_lifeline
+    return pool_lifeline.pool(workers, initializer,
+                              (str(inputs.control_path.resolve()), inputs.fields_bytes))
 
 
 def _worker_init(control_path: str, fields_bytes: bytes = b"") -> None:
@@ -759,8 +758,9 @@ def build_tier(
 
 
 def write_tier(inputs: Inputs, tier_directory: Path, *, chunk_side: int | None = None,
-               workers: int | None = None, reuse=None) -> dict[str, object]:
-    """`reuse` is tier_chunks_v1.write_chunks's: a chunk whose inputs an earlier bake also read
+               workers: int | None = None, reuse=None,
+               placed=None) -> dict[str, object]:
+    """`reuse` and `placed` are tier_chunks_v1.write_chunks's: a chunk whose inputs an earlier bake also read
     may be copied from it. The summary counts the chunks this bake built; its `chunk_keys`
     are what a later bake passes `reuse`."""
     from tools.biome import tier_chunks_v1 as tier_chunks
@@ -773,7 +773,8 @@ def write_tier(inputs: Inputs, tier_directory: Path, *, chunk_side: int | None =
         tier_chunks.Producer("coverage tier", tier, "biome_compact_coverage.acbc", _worker_init,
                              _build_region, region_tasks, chunk_recipe),
         inputs, tier_directory, chunk_side=chunk_side,
-        pool_size=max(workers or default_worker_count(), 1), workers=workers, reuse=reuse)
+        pool_size=max(workers or default_worker_count(), 1), workers=workers, reuse=reuse,
+        placed=placed)
     # Marker last: a directory without it is an incomplete bake and never stages.
     tier.write_version_marker(tier_directory, tier.VersionMarker(
         VERSION, RECIPE_REVISION, chunk_side, inputs.fields.tag(FIELD_CHANNELS),

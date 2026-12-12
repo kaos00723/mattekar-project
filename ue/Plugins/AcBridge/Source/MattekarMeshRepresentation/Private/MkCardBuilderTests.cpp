@@ -4,6 +4,7 @@
 
 #include "MeshCardRepresentation.h"
 #include "Misc/AutomationTest.h"
+#include "MeshCardBuild.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMkCardsFromBothWindingsTest,
 	"Mattekar.MeshRepresentation.Cards.BothWindings",

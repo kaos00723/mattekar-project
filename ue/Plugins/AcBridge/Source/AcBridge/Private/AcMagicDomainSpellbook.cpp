@@ -8,6 +8,7 @@
 #include "AcMessageShadowDomain.h"
 #include "AcPresentationFrame.h"
 #include "Logging/LogMacros.h"
+#include "AcNativePlayerState.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogAcSpellbookDispatch, Log, All);
 

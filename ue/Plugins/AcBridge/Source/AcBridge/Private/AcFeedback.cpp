@@ -559,7 +559,7 @@ TArray<FString> AcFeedback::FRedactor::RedactLog(const FString& LogText) const
 	return Kept;
 }
 
-TArray<uint8> AcFeedback::BuildDecalHostExcerpt(const FRedactor& Redactor, const TArray<FString>& Lines)
+TArray<uint8> AcFeedback::BuildLineExcerpt(const FRedactor& Redactor, const TArray<FString>& Lines)
 {
 	FString Text;
 	for (const FString& Line : Lines)

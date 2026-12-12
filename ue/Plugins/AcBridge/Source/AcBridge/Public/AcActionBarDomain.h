@@ -3,11 +3,15 @@
 #include "CoreMinimal.h"
 #include "AcDomain.h"
 #include "AcActionBarSpellDrop.h"
-#include "Engine/StreamableManager.h"
+#include "Templates/SharedPointer.h"
+#include "Templates/PimplPtr.h"
+#include "UObject/SoftObjectPath.h"
 #include "UObject/ObjectKey.h"
 #include "AcActionBarDomain.generated.h"
 
 class UAcActionBarWidget;
+struct FStreamableHandle;
+struct FStreamableManager;
 class UAcBridgeSubsystem;
 class UAcNotificationsDomain;
 class UAcSpellBarWindows;
@@ -307,7 +311,7 @@ private:
 	uint64 FailedIconCatalogEpoch = 0;
 	uint64 ObservedIconCatalogEpoch = 0;
 	TMap<uint32, FAcActionBarPendingIconLoad> PendingIconLoads;
-	TUniquePtr<FStreamableManager> IconStreamableManager;
+	TPimplPtr<FStreamableManager> IconStreamableManager; // pimpl: the header only forward-declares it
 	UPROPERTY(Transient)
 	TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem = nullptr;
 	TSharedPtr<IMattekarRenditionParticipant> RenditionParticipant;

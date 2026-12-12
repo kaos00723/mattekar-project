@@ -94,7 +94,7 @@ void UAcInventoryDomain::Initialize(UAcBridgeSubsystem& Owner)
 	IconPaths.Reset();
 	LoadedIcons.Reset();
 	PendingIconLoads.Reset();
-	IconStreamableManager = MakeUnique<FStreamableManager>();
+	IconStreamableManager = MakePimpl<FStreamableManager>();
 	LoggedMissingIcons.Reset();
 	RequiredIconLoads.Reset();
 	FailedIconLoads.Reset();

@@ -507,14 +507,14 @@ bool FAcFeedbackDecalHostReportTest::RunTest(const FString& Parameters)
 	// The attachment redacts as the log does.
 	AcFeedback::FRedactor Redactor;
 	Redactor.Add(TEXT("Sir Bob"), TEXT("<character>"));
-	const TArray<uint8> Bytes = AcFeedback::BuildDecalHostExcerpt(Redactor,
+	const TArray<uint8> Bytes = AcFeedback::BuildLineExcerpt(Redactor,
 		{TEXT("[x]LogAcDecalHost: plugin Sir Bob: Initialize"), TEXT("[x]LogAcDecalHost: plugin Other: Initialize")});
 	const FString Text(FUTF8ToTCHAR(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()), Bytes.Num()));
 	TestEqual(TEXT("redacted, one line each"), Text,
 		FString(TEXT("[x]LogAcDecalHost: plugin <character>: Initialize\n[x]LogAcDecalHost: plugin Other: Initialize\n")));
 	FAcNativeDecalSidecar StartupHost;
 	FAcNativeDecalReportTestAccess::Line(StartupHost, TEXT("Decal host could not bind assembly Decal.Adapter 2.9.8.3"));
-	const TArray<uint8> StartupBytes = AcFeedback::BuildDecalHostExcerpt(Redactor, StartupHost.GetReportLines());
+	const TArray<uint8> StartupBytes = AcFeedback::BuildLineExcerpt(Redactor, StartupHost.GetReportLines());
 	const FString StartupText(FUTF8ToTCHAR(reinterpret_cast<const ANSICHAR*>(StartupBytes.GetData()), StartupBytes.Num()));
 	TestTrue(TEXT("the attachment keeps the missing assembly version"),
 		StartupText.EndsWith(TEXT("LogAcDecalHost: Decal host could not bind assembly Decal.Adapter 2.9.8.3\n")));
@@ -556,7 +556,7 @@ bool FAcFeedbackDecalHostReportTest::RunTest(const FString& Parameters)
 	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal overlay received mouse message 0x0201 x=20 y=42"));
 	const TArray<FString> PumpLines = PumpHost.GetReportLines();
 	TestEqual(TEXT("keep only the typed pump lines"), PumpLines.Num(), 10);
-	const TArray<uint8> PumpBytes = AcFeedback::BuildDecalHostExcerpt(Redactor, PumpLines);
+	const TArray<uint8> PumpBytes = AcFeedback::BuildLineExcerpt(Redactor, PumpLines);
 	const FString PumpExcerpt(FUTF8ToTCHAR(reinterpret_cast<const ANSICHAR*>(PumpBytes.GetData()), PumpBytes.Num()));
 	TestTrue(TEXT("distinguish completed readbacks from published changes and input"), PumpExcerpt.Contains(
 		TEXT("readbacks=40 published=2 mouse=0")));

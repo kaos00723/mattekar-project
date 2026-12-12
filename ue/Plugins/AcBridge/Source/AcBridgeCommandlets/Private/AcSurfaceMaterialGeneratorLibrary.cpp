@@ -105,7 +105,8 @@ bool SetVegetationCode(UMaterial* Material, UMaterialExpressionCustom* Wet, bool
     Wet->Code = bTree ? FString(AcVegetationWeatherCode::Tree)
         : FString(AcVegetationWeatherCode::GrassHead) + (bGrassFoliage
             ? AcVegetationWeatherCode::GrassWetFoliage : AcVegetationWeatherCode::GrassWetDressing) +
-            AcVegetationWeatherCode::GrassTail;
+            AcVegetationWeatherCode::GrassTail + (bGrassFoliage
+            ? AcVegetationWeatherCode::GrassFoliageColor : AcVegetationWeatherCode::GrassDressingColor);
     if (!ConnectFilmFields(*Material, *Wet)) { return false; }
     if (bTree && !HasPin(*Wet, TEXT("LocalPosition")))
     {

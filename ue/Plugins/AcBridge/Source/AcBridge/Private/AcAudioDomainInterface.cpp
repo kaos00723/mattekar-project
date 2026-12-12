@@ -18,6 +18,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Engine/World.h"
+#include "ac_bridge_protocol.h"
 
 namespace
 {

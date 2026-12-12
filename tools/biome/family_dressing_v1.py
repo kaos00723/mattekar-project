@@ -774,7 +774,8 @@ def build_tier(
 
 
 def write_tier(inputs: compact.Inputs, tier_directory: Path, *, chunk_side: int | None = None,
-               workers: int | None = None, reuse=None) -> dict[str, object]:
+               workers: int | None = None, reuse=None,
+               placed=None) -> dict[str, object]:
     """As compact_coverage_v1.write_tier, for ACBK."""
     from tools.biome import tier_chunks_v1 as tier_chunks
     from tools.rendition import biome_family_dressing_tier_v1 as tier
@@ -786,7 +787,8 @@ def write_tier(inputs: compact.Inputs, tier_directory: Path, *, chunk_side: int 
         tier_chunks.Producer("family dressing tier", tier, "biome_family_dressing.acbk", _worker_init,
                              _build_region, region_tasks, chunk_recipe),
         inputs, tier_directory, chunk_side=chunk_side,
-        pool_size=max(workers or compact.default_worker_count(), 1), workers=workers, reuse=reuse)
+        pool_size=max(workers or compact.default_worker_count(), 1), workers=workers, reuse=reuse,
+        placed=placed)
     # Marker last: a directory without it is an incomplete bake and never stages. It names the
     # side the chunks were actually cut at; stage() then refuses anything but the world side.
     tier.write_version_marker(tier_directory, tier.VersionMarker(

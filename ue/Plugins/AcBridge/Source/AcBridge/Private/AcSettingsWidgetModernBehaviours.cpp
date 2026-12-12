@@ -7,6 +7,7 @@
 #include "Kit/AcUiCheckBox.h"
 #include "MattekarModernBehaviours.h"
 #include "MattekarSettingsSubsystem.h"
+#include "Components/HorizontalBox.h"
 
 // Settings > Gameplay > Modern Behaviour (ADR 0060): one check box per registered behaviour, ticked by default.
 // The switches are local, machine scope, and take effect on Apply. With none registered the group is not shown.

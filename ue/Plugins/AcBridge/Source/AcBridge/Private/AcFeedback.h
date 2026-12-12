@@ -166,10 +166,10 @@ namespace AcFeedback
 	FString NewEventId();
 
 	/**
-	 * #7498: the decal-host.txt attachment: the plugin host's summarized lines (FAcNativeDecalSidecar::GetReportLines)
-	 * as UTF-8, each cut to MaximumLogLineCharacters and redacted, any the log's drop rules refuse left out.
+	 * A line-list attachment as UTF-8, each line cut to MaximumLogLineCharacters and redacted, any the log's drop rules
+	 * refuse left out: decal-host.txt (#7498, FAcNativeDecalSidecar::GetReportLines) and xess-diagnostics.txt (#7892).
 	 */
-	TArray<uint8> BuildDecalHostExcerpt(const FRedactor& Redactor, const TArray<FString>& Lines);
+	TArray<uint8> BuildLineExcerpt(const FRedactor& Redactor, const TArray<FString>& Lines);
 
 	/** The Sentry envelope: a feedback item, then one attachment item per attachment. */
 	TArray<uint8> BuildEnvelope(const FReport& Report, const FString& EventId, int64 NowUnix);

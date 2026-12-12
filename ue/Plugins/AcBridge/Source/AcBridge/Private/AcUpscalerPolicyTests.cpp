@@ -208,36 +208,66 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FAcSwapchainProviderArbiterTest::RunTest(const FString&)
 {
 	// ADR 0042 stage 4: the RHI keeps one D3D12 swapchain provider and each vendor's frame
-	// generator needs its own, so when both register the player's saved Upscaler decides: FSR
-	// keeps FSR's provider, everything else (DLSS, TSR, Auto, garbage) keeps Streamline's, and a
-	// developer's FSR swapchain override request wins outright.
+	// generator needs its own, so the player's saved Upscaler decides which registered one stays:
+	// FSR keeps FSR's, XeSS keeps Intel's XeFG, everything else (DLSS, TSR, Auto, garbage) keeps
+	// Streamline's, and a developer's FSR swapchain override request wins outright. XeFG is never
+	// kept on another GPU unless the player saved XeSS (#7892).
 	using EOwner = EMattekarSwapchainProviderOwner;
-	TestEqual(TEXT("FSR name is the plugin's"),
-		FString(FMattekarSwapchainProviderArbiter::FsrProviderName()), FString(TEXT("FSRSwapchainProvider")));
-	TestEqual(TEXT("Streamline name is the plugin's"),
-		FString(FMattekarSwapchainProviderArbiter::StreamlineProviderName()),
+	using FArbiter = FMattekarSwapchainProviderArbiter;
+	TestEqual(TEXT("FSR name is the plugin's"), FString(FArbiter::FsrProviderName()), FString(TEXT("FSRSwapchainProvider")));
+	TestEqual(TEXT("Streamline name is the plugin's"), FString(FArbiter::StreamlineProviderName()),
 		FString(TEXT("FStreamlineD3D12DXGISwapchainProvider")));
-	TestEqual(TEXT("saved FSR -> FSR"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("FSR"), false), EOwner::Fsr);
-	TestEqual(TEXT("saved fsr, any case"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("fsr"), false), EOwner::Fsr);
-	TestEqual(TEXT("saved DLSS -> Streamline"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("DLSS"), false), EOwner::Streamline);
-	TestEqual(TEXT("saved Auto -> Streamline"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("Auto"), false), EOwner::Streamline);
-	TestEqual(TEXT("saved TSR -> Streamline"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("TSR"), false), EOwner::Streamline);
+	TestEqual(TEXT("XeFG name is the plugin's"), FString(FArbiter::XeFGProviderName()),
+		FString(TEXT("FXeFGDXGISwapChainProvider")));
+	const auto Inputs = [](const TCHAR* Saved, bool bOverride = false, bool bIntel = false, bool bSwitch = false)
+	{
+		FMattekarSwapchainChoiceInputs Choice;
+		Choice.SavedUpscaler = Saved;
+		Choice.bFsrSwapchainOverrideRequested = bOverride;
+		Choice.bIntelAdapter = bIntel;
+		Choice.bXessTestFeatures = bSwitch;
+		return Choice;
+	};
+	// NVIDIA with DLSS-FG: Streamline and FSR both register.
+	TestEqual(TEXT("saved FSR -> FSR"), FArbiter::ChooseOwner(Inputs(TEXT("FSR")), true, true, false), EOwner::Fsr);
+	TestEqual(TEXT("saved fsr, any case"), FArbiter::ChooseOwner(Inputs(TEXT("fsr")), true, true, false), EOwner::Fsr);
+	TestEqual(TEXT("saved DLSS -> Streamline"), FArbiter::ChooseOwner(Inputs(TEXT("DLSS")), true, true, false), EOwner::Streamline);
+	TestEqual(TEXT("saved Auto -> Streamline"), FArbiter::ChooseOwner(Inputs(TEXT("Auto")), true, true, false), EOwner::Streamline);
+	TestEqual(TEXT("saved TSR -> Streamline"), FArbiter::ChooseOwner(Inputs(TEXT("TSR")), true, true, false), EOwner::Streamline);
 	TestEqual(TEXT("unknown value -> Streamline"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("Nonsense"), false), EOwner::Streamline);
-	TestEqual(TEXT("override wins over DLSS"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("DLSS"), true), EOwner::Fsr);
-	TestEqual(TEXT("override wins over Auto"),
-		FMattekarSwapchainProviderArbiter::ChooseOwner(TEXT("Auto"), true), EOwner::Fsr);
-	// In the editor process only Streamline registers a provider, so nothing is retired there
-	// and the session owner is whichever single vendor showed up.
+		FArbiter::ChooseOwner(Inputs(TEXT("Nonsense")), true, true, false), EOwner::Streamline);
+	TestEqual(TEXT("override wins over DLSS"), FArbiter::ChooseOwner(Inputs(TEXT("DLSS"), true), true, true, false), EOwner::Fsr);
+	TestEqual(TEXT("override wins over Auto"), FArbiter::ChooseOwner(Inputs(TEXT("Auto"), true), true, true, false), EOwner::Fsr);
+	// One vendor alone is kept whatever is saved.
+	TestEqual(TEXT("FSR alone, DLSS saved"), FArbiter::ChooseOwner(Inputs(TEXT("DLSS")), false, true, false), EOwner::Fsr);
+	TestEqual(TEXT("Streamline alone, FSR saved"),
+		FArbiter::ChooseOwner(Inputs(TEXT("FSR")), true, false, false), EOwner::Streamline);
+	TestEqual(TEXT("nothing registered"), FArbiter::ChooseOwner(Inputs(TEXT("Auto")), false, false, false), EOwner::None);
+	// Intel Arc with the test switch on: FSR and XeFG register; Auto and XeSS keep XeFG.
+	TestEqual(TEXT("Intel, Auto, switch on -> XeFG"),
+		FArbiter::ChooseOwner(Inputs(TEXT("Auto"), false, true, true), false, true, true), EOwner::XeFG);
+	TestEqual(TEXT("Intel, XeSS -> XeFG"),
+		FArbiter::ChooseOwner(Inputs(TEXT("XeSS"), false, true, true), false, true, true), EOwner::XeFG);
+	TestEqual(TEXT("Intel, FSR -> FSR"),
+		FArbiter::ChooseOwner(Inputs(TEXT("FSR"), false, true, true), false, true, true), EOwner::Fsr);
+	TestEqual(TEXT("Intel, TSR -> FSR, XeFG retired"),
+		FArbiter::ChooseOwner(Inputs(TEXT("TSR"), false, true, true), false, true, true), EOwner::Fsr);
+	TestEqual(TEXT("Intel, Auto, switch off -> FSR"),
+		FArbiter::ChooseOwner(Inputs(TEXT("Auto"), false, true, false), false, true, true), EOwner::Fsr);
+	TestEqual(TEXT("Intel, override -> FSR"),
+		FArbiter::ChooseOwner(Inputs(TEXT("XeSS"), true, true, true), false, true, true), EOwner::Fsr);
+	// Not Intel: XeFG only where the player saved XeSS, and never kept when ineligible, even alone.
+	TestEqual(TEXT("NVIDIA, Auto, switch on -> Streamline"),
+		FArbiter::ChooseOwner(Inputs(TEXT("Auto"), false, false, true), true, true, true), EOwner::Streamline);
+	TestEqual(TEXT("NVIDIA, XeSS -> XeFG"),
+		FArbiter::ChooseOwner(Inputs(TEXT("XeSS"), false, false, true), true, true, true), EOwner::XeFG);
+	TestEqual(TEXT("XeFG alone, ineligible -> none"),
+		FArbiter::ChooseOwner(Inputs(TEXT("DLSS"), false, false, true), false, false, true), EOwner::None);
+	TestEqual(TEXT("XeSS saved, XeFG absent -> Streamline"),
+		FArbiter::ChooseOwner(Inputs(TEXT("XeSS"), false, false, true), true, true, false), EOwner::Streamline);
+	// In the editor process only Streamline registers a provider, so nothing is retired there.
 	TestFalse(TEXT("nothing retired in this editor session"),
-		FMattekarSwapchainProviderArbiter::IsFsrProviderRetired() &&
-		FMattekarSwapchainProviderArbiter::IsStreamlineProviderRetired());
+		FArbiter::IsFsrProviderRetired() && FArbiter::IsStreamlineProviderRetired());
 	return true;
 }
 
@@ -260,7 +290,8 @@ namespace
 			for (const TCHAR* Name : {TEXT("r.NGX.DLSS.Enable"), TEXT("r.FidelityFX.FSR.Enabled"),
 				TEXT("r.FidelityFX.FSR.QualityMode"), TEXT("r.Streamline.DLSSG.Enable"),
 				TEXT("r.Streamline.DLSSG.FramesToGenerate"), TEXT("r.FidelityFX.FI.Enabled"),
-				TEXT("r.VSync"), TEXT("r.ScreenPercentage")})
+				TEXT("r.XeSS.Enabled"), TEXT("r.XeSS.Quality"), TEXT("r.XeLL.Enabled"), TEXT("r.XeFG.Enabled"),
+				TEXT("r.XeFG.MaxInterpolatedFrames"), TEXT("r.VSync"), TEXT("r.ScreenPercentage")})
 			{
 				if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
 				{
@@ -425,6 +456,31 @@ bool FAcUpscalerPolicyApplyTest::RunTest(const FString&)
 		Apply(Request, DlssOnly);
 		TestEqual(TEXT("DLSS off again"), Dlss->GetInt(), 0);
 	}
+	// #7892: XeSS is exclusive the same way, and takes the quality mode nearest the fraction.
+	IConsoleVariable* Xess = IConsoleManager::Get().FindConsoleVariable(TEXT("r.XeSS.Enabled"));
+	IConsoleVariable* XessQuality = IConsoleManager::Get().FindConsoleVariable(TEXT("r.XeSS.Quality"));
+	if (Xess && XessQuality)
+	{
+		FAvailability XessOnly;
+		XessOnly.bXessPluginLoaded = XessOnly.bXessSupported = true;
+		Request.Upscaler = EAcUpscaler::XeSS;
+		Request.ScreenPercentage = 67.0f;
+		TestEqual(TEXT("XeSS resolves"), Apply(Request, XessOnly).Upscaler, EAcUpscaler::XeSS);
+		TestEqual(TEXT("XeSS on"), Xess->GetInt(), 1);
+		TestEqual(TEXT("XeSS Ultra Quality at 67%"), XessQuality->GetInt(), static_cast<int32>(EXessQualityMode::UltraQuality));
+		if (Dlss)
+		{
+			TestEqual(TEXT("DLSS off under XeSS"), Dlss->GetInt(), 0);
+		}
+		if (Fsr)
+		{
+			TestEqual(TEXT("FSR off under XeSS"), Fsr->GetInt(), 0);
+		}
+		Request.Upscaler = EAcUpscaler::TSR;
+		Request.ScreenPercentage = 100.0f;
+		Apply(Request, XessOnly);
+		TestEqual(TEXT("XeSS off again"), Xess->GetInt(), 0);
+	}
 	return true;
 }
 
@@ -444,6 +500,97 @@ bool FAcUpscalerPolicyEditorFrameGenerationTest::RunTest(const FString&)
 	TestFalse(TEXT("no DLSS-FG in the editor"), Availability.bDlssFrameGenerationSupported);
 	TestEqual(TEXT("no generated frames in the editor"), Availability.DlssMaxGeneratedFrames, 0);
 	TestFalse(TEXT("no FSR-FG in the editor"), Availability.bFsrFrameGenerationSupported);
+	TestFalse(TEXT("no XeFG in the editor"), Availability.bXessFrameGenerationSupported);
+	TestFalse(TEXT("no XeLL in the editor"), Availability.bXellSupported);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcUpscalerPolicyXessTest,
+	"Mattekar.Upscaler.Xess",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUpscalerPolicyXessTest::RunTest(const FString&)
+{
+	using namespace AcUpscalerPolicy;
+	// An NVIDIA machine: XeSS SR runs on DP4a, but Auto keeps DLSS and XeSS is an explicit choice.
+	FAvailability Nvidia;
+	Nvidia.bDlssSupported = Nvidia.bFsrSupported = Nvidia.bXessSupported = Nvidia.bReflexSupported = true;
+	// An AMD machine: XeSS runs, Auto keeps FSR.
+	FAvailability Radeon;
+	Radeon.bFsrSupported = Radeon.bXessSupported = true;
+	// An Intel Arc game process with the test switch on: Auto prefers XeSS; XeLL and XeFG (3 frames).
+	FAvailability Arc;
+	Arc.bFsrSupported = Arc.bXessSupported = Arc.bXessPreferredByAuto = true;
+	Arc.bXellSupported = true;
+	Arc.bXessFrameGenerationSupported = true;
+	Arc.XessMaxGeneratedFrames = 3;
+	// The same Arc with the switch off: XeSS works when picked, Auto stays on FSR.
+	FAvailability ArcSwitchOff;
+	ArcSwitchOff.bFsrSupported = ArcSwitchOff.bXessSupported = true;
+
+	TestEqual(TEXT("NVIDIA Auto -> DLSS"), Resolve(EAcUpscaler::Auto, Nvidia), EAcUpscaler::DLSS);
+	TestEqual(TEXT("NVIDIA XeSS honoured"), Resolve(EAcUpscaler::XeSS, Nvidia), EAcUpscaler::XeSS);
+	TestEqual(TEXT("AMD Auto -> FSR"), Resolve(EAcUpscaler::Auto, Radeon), EAcUpscaler::FSR);
+	TestEqual(TEXT("Arc Auto -> XeSS"), Resolve(EAcUpscaler::Auto, Arc), EAcUpscaler::XeSS);
+	TestEqual(TEXT("Arc, switch off, Auto -> FSR"), Resolve(EAcUpscaler::Auto, ArcSwitchOff), EAcUpscaler::FSR);
+	TestEqual(TEXT("Arc, switch off, XeSS honoured"), Resolve(EAcUpscaler::XeSS, ArcSwitchOff), EAcUpscaler::XeSS);
+	FAvailability FsrOnly;
+	FsrOnly.bFsrSupported = true;
+	TestEqual(TEXT("XeSS unavailable -> FSR"), Resolve(EAcUpscaler::XeSS, FsrOnly), EAcUpscaler::FSR);
+	// DLSS still wins Auto on a machine that somehow reports both.
+	FAvailability Both = Arc;
+	Both.bDlssSupported = true;
+	TestEqual(TEXT("DLSS before XeSS"), Resolve(EAcUpscaler::Auto, Both), EAcUpscaler::DLSS);
+
+	// XeFG follows XeSS, clamps to the driver's range, and forces XeLL on; only under XeSS.
+	FRequest Request;
+	Request.Upscaler = EAcUpscaler::Auto;
+	Request.LowLatency = EAcLowLatencyMode::Off;
+	Request.XessFrameGeneration = EAcXessFrameGeneration::X4;
+	Request.FsrFrameGeneration = EAcFsrFrameGeneration::On;
+	FResolved R = ResolveRequest(Request, Arc);
+	TestEqual(TEXT("Arc XeFG 4x"), R.XessFrameGeneration, EAcXessFrameGeneration::X4);
+	TestEqual(TEXT("Arc FSR-FG idle"), R.FsrFrameGeneration, EAcFsrFrameGeneration::Off);
+	TestTrue(TEXT("XeLL forced on"), R.bLowLatencyForcedOn);
+	TestEqual(TEXT("XeLL on"), R.LowLatency, EAcLowLatencyMode::On);
+	FAvailability ArcTwo = Arc;
+	ArcTwo.XessMaxGeneratedFrames = 1;
+	TestEqual(TEXT("4x clamps to 2x"), ResolveRequest(Request, ArcTwo).XessFrameGeneration, EAcXessFrameGeneration::X2);
+	TestEqual(TEXT("generated frames"), XessGeneratedFrames(EAcXessFrameGeneration::X3), 2);
+	FAvailability ArcNeedsRestart = Arc;
+	ArcNeedsRestart.bXessFrameGenerationSupported = false;
+	ArcNeedsRestart.XessMaxGeneratedFrames = 0;
+	ArcNeedsRestart.bXessFrameGenerationNeedsRestart = true;
+	R = ResolveRequest(Request, ArcNeedsRestart);
+	TestEqual(TEXT("retired XeFG does not run"), R.XessFrameGeneration, EAcXessFrameGeneration::Off);
+	TestFalse(TEXT("nothing forced without XeFG"), R.bLowLatencyForcedOn);
+	Request.Upscaler = EAcUpscaler::FSR;
+	R = ResolveRequest(Request, Arc);
+	TestEqual(TEXT("XeFG idle under FSR"), R.XessFrameGeneration, EAcXessFrameGeneration::Off);
+	// XeSS on NVIDIA has no XeFG (its module is gated off or unsupported) and Reflex is not forced.
+	Request.Upscaler = EAcUpscaler::XeSS;
+	R = ResolveRequest(Request, Nvidia);
+	TestFalse(TEXT("no XeFG on NVIDIA"), R.IsFrameGenerationActive());
+	TestFalse(TEXT("no forced latency on NVIDIA"), R.bLowLatencyForcedOn);
+
+	// Quality modes: the project tiers (58, 67) land on Quality / Ultra Quality.
+	TestEqual(TEXT("58 -> Quality"), NearestXessQualityMode(58.0f), EXessQualityMode::Quality);
+	TestEqual(TEXT("67 -> Ultra Quality"), NearestXessQualityMode(67.0f), EXessQualityMode::UltraQuality);
+	TestEqual(TEXT("50 -> Balanced"), NearestXessQualityMode(50.0f), EXessQualityMode::Balanced);
+	TestEqual(TEXT("100 -> Native AA"), NearestXessQualityMode(100.0f), EXessQualityMode::NativeAA);
+	TestEqual(TEXT("25 -> Ultra Performance"), NearestXessQualityMode(25.0f), EXessQualityMode::UltraPerformance);
+	TestEqual(TEXT("NaN -> Native AA"), NearestXessQualityMode(NAN), EXessQualityMode::NativeAA);
+
+	// The row walks every serialized value exactly once.
+	const TArray<EAcUpscaler>& Order = UpscalerStepOrder();
+	const UEnum* Enum = StaticEnum<EAcUpscaler>();
+	TestEqual(TEXT("every upscaler in the order"), Order.Num(), static_cast<int32>(Enum->NumEnums() - 1));
+	for (int32 Index = 0; Index < Enum->NumEnums() - 1; ++Index)
+	{
+		TestTrue(FString::Printf(TEXT("%s in the order"), *Enum->GetNameStringByIndex(Index)),
+			Order.Contains(static_cast<EAcUpscaler>(Enum->GetValueByIndex(Index))));
+	}
 	return true;
 }
 

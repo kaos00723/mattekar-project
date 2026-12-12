@@ -6,8 +6,8 @@ Run in the editor (not during PIE) after changing the vegetation wet shaders:
 
 It finds the masters that hold the film node by scanning Content for the node's description
 (scratch auditions under _LocalArtAuditions are skipped), keeps the film each already has (tree
-or grass), composes the biome stone and bark masters with the glossy dressing lobe and every other
-grass film with the foliage lobe (#3816), then saves the masters whose code changed. Review the
+or grass, and for grass the glossy dressing lobe or the foliage lobe), with the biome stone and bark
+masters always on the dressing lobe (#3816), then saves the masters whose code changed. Review the
 result with git; composing also touches the graph, so there is no in-session dry run.
 """
 
@@ -17,6 +17,9 @@ import unreal
 
 MARKER = b"Vegetation moving water film"
 DRESSING = {"M_BiomeBark", "M_BiomeStone", "M_BiomeTundraStone", "M_ShrubStone"}
+# GrassWetDressing's specular line: stone masters copied from the biome stone (M_MountainSlate,
+# M_TundraSlate) carry the dressing lobe under their own names.
+DRESSING_LOBE = "WetSpecular = lerp(DrySpecular, 0.75, Film);"
 
 
 def film_nodes(material):
@@ -49,7 +52,7 @@ def main():
             continue
         before = nodes[0].get_editor_property("code")
         tree = "Color.r" in before
-        foliage = not tree and material.get_name() not in DRESSING
+        foliage = not tree and material.get_name() not in DRESSING and DRESSING_LOBE not in before
         if not library.compose_vegetation_weather(material, tree, foliage):
             failed.append(path)
             continue

@@ -575,6 +575,19 @@ bool UMattekarSettingsSubsystem::AdjustDraftFrameGeneration(int32 Delta)
 			static_cast<EAcFsrFrameGeneration>(FMath::Clamp(Current + Delta, 0, 1));
 		return true;
 	}
+	if (Upscaler == EAcUpscaler::XeSS)
+	{
+		const int32 Highest = static_cast<int32>(
+			AcUpscalerPolicy::HighestXessFrameGeneration(Availability));
+		if (Highest == 0)
+		{
+			return false;
+		}
+		const int32 Current = FMath::Min(Highest, static_cast<int32>(Draft.XessFrameGeneration));
+		Draft.XessFrameGeneration =
+			static_cast<EAcXessFrameGeneration>(FMath::Clamp(Current + Delta, 0, Highest));
+		return true;
+	}
 	return false;
 }
 
@@ -673,19 +686,21 @@ void UMattekarSettingsSubsystem::AdjustDraftChoice(FName SettingId, int32 Delta)
 	}
 	else if (SettingId == TEXT("Upscaler"))
 	{
-		// Auto, DLSS, FSR, TSR. Every value is selectable everywhere: an unavailable vendor
+		// Auto, DLSS, FSR, XeSS, TSR. Every value is selectable everywhere: an unavailable vendor
 		// resolves to the next one at apply, and the row's value text says which.
-		const int32 Current = static_cast<int32>(SettingsModel->GetDraft().Upscaler);
-		SettingsModel->EditDraft().Upscaler =
-			static_cast<EAcUpscaler>(FMath::Clamp(Current + Delta, 0, 3));
+		const TArray<EAcUpscaler>& Order = AcUpscalerPolicy::UpscalerStepOrder();
+		const int32 Current = FMath::Max(0, Order.IndexOfByKey(SettingsModel->GetDraft().Upscaler));
+		SettingsModel->EditDraft().Upscaler = Order[FMath::Clamp(Current + Delta, 0, Order.Num() - 1)];
 	}
 	else if (SettingId == TEXT("LowLatency"))
 	{
-		// While DLSS-FG runs Streamline keeps Reflex on, so Off is not offered: the row cycles
-		// On / Boost, starting from On when the stored value is Off (the row shows it forced).
+		// While DLSS-FG runs Streamline keeps Reflex on, and XeFG keeps XeLL on, so Off is not
+		// offered: the row cycles On / Boost, starting from On when the stored value is Off (the
+		// row shows it forced).
 		const AcUpscalerPolicy::FResolved Resolved = ResolveDraft(
 			SettingsModel->GetDraft(), SettingsModel->GetDraftEngine());
-		const int32 Floor = Resolved.DlssFrameGeneration != EAcDlssFrameGeneration::Off ? 1 : 0;
+		const int32 Floor = Resolved.bLowLatencyForcedOn ||
+			Resolved.DlssFrameGeneration != EAcDlssFrameGeneration::Off ? 1 : 0;
 		const int32 Current = FMath::Max(Floor,
 			static_cast<int32>(SettingsModel->GetDraft().LowLatencyMode));
 		SettingsModel->EditDraft().LowLatencyMode =

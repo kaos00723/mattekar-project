@@ -15,6 +15,7 @@
 #include "Containers/Queue.h"
 #include "Async/Future.h"
 #include "Misc/Optional.h"
+#include "Templates/PimplPtr.h"
 #include "Templates/UniquePtr.h"
 #include "UObject/ObjectPtr.h"
 #include "Util/AcPresentationAssetLoad.h"
@@ -492,7 +493,7 @@ private:
 	/** Landblock's ground cover is shown, failed, capped out, or has nothing to build. */
 	bool IsBlockDressingSettled(uint32 Landblock) const;
 	TSharedPtr<IMattekarRenditionParticipant> RenditionParticipant;
-	TUniquePtr<FStreamableManager> StreamableManager;
+	TPimplPtr<FStreamableManager> StreamableManager; // pimpl: the header only forward-declares it
 	FAcPresentationAssetLoad TownGroundLoad;
 	FAcPresentationAssetLoad LawnClumpLoad;
 	bool EnsureDecorationReady(uint32 Landblock);
