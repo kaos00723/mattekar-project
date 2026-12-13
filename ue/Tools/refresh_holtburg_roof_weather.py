@@ -21,14 +21,14 @@ def candidates():
     importlib.reload(authored_roof_weather)
     builder = importlib.reload(preview_holtburg_tavern_patch).material
     result = {}
-    for folder,name,family,texture,shader in (
-            ('Tavern','M_Roof','floor','T_Roof_',tavern_source()/'roof/roof.hlsl'),
-            ('Grocer','M_Thatch','thatch','T_Thatch_',grocer_source()/'bundles.hlsl')):
+    for folder,name,family,texture,shader,cap in (
+            ('Tavern','M_Roof','floor','T_Roof_',tavern_source()/'roof/roof.hlsl','shingle'),
+            ('Grocer','M_Thatch','thatch','T_Thatch_',grocer_source()/'bundles.hlsl','thatch')):
         maps = {channel:unreal.load_asset(f'{ROOT}/{folder}/{texture}{channel}')
                 for channel in ('base','normal')}
         if not all(maps.values()):
             raise RuntimeError('Missing roof textures: '+folder)
-        mat = builder({family:maps},shader,0,roof_weather=True)
+        mat = builder({family:maps},shader,0,roof_weather=True,winter_cap=cap)
         errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(mat)
         if errors:
             raise RuntimeError('Roof shader failed: '+str(errors))

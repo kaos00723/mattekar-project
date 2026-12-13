@@ -570,10 +570,14 @@ void UAcCameraDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		if (Frame.bCoherent && Frame.SourceFrameIndex != LastMovementFrameIndex)
 		{
-			// The bridge velocity field is currently unknown (zero). Observe real horizontal
-			// displacement/turning instead of held keys: running into a wall is not movement.
-			// Absolute coordinates ignore UE origin rebases; large jumps are teleports.
-			if (FAcCameraOrbitYaw::HasPlayerMotion(LastPlayerAbsoluteLocation, AbsoluteLocation,
+			// Observe real horizontal displacement/turning instead of held keys: running into a wall is not
+			// movement. Absolute coordinates ignore UE origin rebases; large jumps are teleports. A stance change
+			// also steps the pose (about 20 cm) while standing Ready, so the player's interpreted motion must agree
+			// before it counts; with no published row the pose alone decides.
+			const FAcAnimatedObjectPresentationFrameV1* PlayerRow = Frame.FindObject(Frame.PlayerGuid);
+			const bool bLocomotion = !PlayerRow || FAcCameraOrbitYaw::IsLocomotion(PlayerRow->Object.anim_state,
+				PlayerRow->Object.side_speed, PlayerRow->Object.turn_speed);
+			if (bLocomotion && FAcCameraOrbitYaw::HasPlayerMotion(LastPlayerAbsoluteLocation, AbsoluteLocation,
 				LastPlayerYaw, Frame.PlayerUeYaw))
 			{
 				LastPlayerMovementSeconds = Now;

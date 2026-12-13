@@ -240,7 +240,7 @@ private:
 	void UpdatePlayerSnowContacts(const FAcFrameContextV2& Ctx, bool bUltra,
 		bool bSnowSimulationActive);
 	void AdvanceSnowGroundBuffer(const FAcFrameContextV2& Ctx, float Dt, bool bUltra,
-		bool bSnowfallActive, float SnowfallRate);
+		bool bSnowfallActive, float SnowfallRate, bool bWinterTracks);
 	void AdvanceDirectSnowCoverDepth(const FAcFrameContextV2& Ctx, float Dt,
 		bool bSnowfallActive, float SnowfallRate);
 	bool EnsureSnowResources(class UWorld* World, bool bUltra);
@@ -278,6 +278,15 @@ private:
 	float ResolveStaticSnowGate(const FAcStaticSnowPlacementSample& Placement);
 	void RebaseStaticSnowHistoryIntegrals();
 	void RebaseDynamicSnowHistoryIntegrals();
+	/**
+	 * A snow gate input changed (the climate override or the season, #7913): settle the active window through the
+	 * old gate, rebase every record's cursor so no earlier interval settles through the new gate, drop the cached
+	 * gates and re-anchor. Depth is kept: fresh powder melts normally, nothing is reset.
+	 */
+	void FenceSnowGateChange(bool bSeasonChanged);
+	/** Drop the season changes no lazy record's cursor predates, and keep at most MaxSeasonFences. */
+	void PruneSeasonFences();
+	static constexpr int32 MaxSeasonFences = 16;
 	void UpdateDynamicSnowHistory(const FAcFrameContextV2& Ctx);
 	void MaintainDynamicSnowHistory();
 	void ClearSnowHistoryForTesting();
@@ -290,9 +299,12 @@ private:
 	friend class FAcWaterRainRouteCursorTest;
 	friend class FAcStaticSpatialRegistrationTest;
 	friend class FAcStaticSnowBindingDeltaTest;
+	friend class FAcSeasonSnowFenceTest;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcSeasonDomain> Season = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcAssetLibrary> Assets;
 	UPROPERTY(Transient)
@@ -390,6 +402,20 @@ private:
 	float DynamicUpdateRemainder = 0.0f;
 	bool bDynamicHistoryIndoors = false;
 	float LastSnowClimateOverride = -1.0f;
+	/** The season revision the snow gates were built for (#7913). */
+	uint32 LastSeasonRevision = 0;
+	/** A season change: the snow-history integrals at it and the season (EAcSeason) that held before it. */
+	struct FAcSnowSeasonFence
+	{
+		double TotalIntegral = 0.0;
+		double FallIntegral = 0.0;
+		double DryIntegral = 0.0;
+		uint8 SeasonBefore = 0;
+	};
+	/** Season changes in weather-time order; a stale terrain tile splits its lazy catch-up at each (#7913). */
+	TArray<FAcSnowSeasonFence> SeasonFences;
+	/** The season the current snow gates were built for. */
+	uint8 SnowGateSeason = 0;
 	struct FAcSnowTrailSegment
 	{
 		uint32 LandblockWord = 0;

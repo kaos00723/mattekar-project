@@ -1185,11 +1185,19 @@ static FAutoConsoleCommandWithWorldAndArgs GAcDecalOverlayClickCommand(
 			UE_LOG(LogAcOverlayInput, Warning, TEXT("ac.DecalOverlay.Click: needs X Y and a present Decal overlay"));
 			return;
 		}
-		Composite->ForwardMouseToClient(WM_MOUSEMOVE, 0, X, Y);
-		Composite->ForwardMouseToClient(WM_LBUTTONDOWN, MK_LBUTTON, X, Y);
-		Composite->ForwardMouseToClient(WM_LBUTTONUP, 0, X, Y);
+		Composite->ClickOverlayAt(X, Y);
 		UE_LOG(LogAcOverlayInput, Log, TEXT("ac.DecalOverlay.Click %d %d forwarded"), X, Y);
 	}));
+
+void UAcOverlayComposite::ClickOverlayAt(int32 ClientX, int32 ClientY)
+{
+	// A physical press on Decal raises the overlay first (FAcOverlayInputPreprocessor::ButtonDown);
+	// without it a window the click opens stays under the Mattekar HUD (#7936).
+	NotePointerPress(true);
+	ForwardMouseToClient(WM_MOUSEMOVE, 0, ClientX, ClientY);
+	ForwardMouseToClient(WM_LBUTTONDOWN, MK_LBUTTON, ClientX, ClientY);
+	ForwardMouseToClient(WM_LBUTTONUP, 0, ClientX, ClientY);
+}
 
 // Development: a key chord as the OS delivers it to Slate (modifiers down, the key down and up,
 // modifiers up), so a plugin hotkey can be checked through the input preprocessors without a keyboard.

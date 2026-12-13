@@ -10,12 +10,16 @@ import sys
 import unreal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import seasonal_vegetation_material as winter
 
 MATERIAL = '/Game/Mattekar/Rendition/WorldArt/TemperateCorner/M_YaraqAppleTree'
 
 
 def apply_orchard_surface(material):
     mel = unreal.MaterialEditingLibrary
+    # The winter bare crown (seasonal_vegetation_material.py) wraps the finished surface, so a re-run of
+    # apply_winter_vegetation.py finds it at the root: lift the importer's pass and lay it over the orchard.
+    winter.strip_bare_broadleaf(material)
     flags = mel.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate, 2000, 1300)
     flags.set_editor_property('coordinate_index', 3)
     color = mel.create_material_expression(material, unreal.MaterialExpressionVertexColor, 2000, 1400)
@@ -50,6 +54,7 @@ def apply_orchard_surface(material):
                 raise RuntimeError('Orchard material lost input '+name)
             assert mel.connect_material_expressions(source, '', node, name)
         assert mel.connect_material_property(node, '', property_type)
+    winter.apply(material, 'yaraq-apple-tree')
     mel.recompile_material(material)
     assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
 

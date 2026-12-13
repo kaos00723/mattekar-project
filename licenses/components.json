@@ -353,6 +353,30 @@
       ]
     },
     {
+      "id": "freesound-freshwater-recordings",
+      "name": "Freshwater recordings",
+      "by": "Andy_Gardner, kentspublicdomain and TRP on Freesound",
+      "use": "River currents, rapids and waves at lake and pond edges",
+      "licence": "CC0 1.0 Universal",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "shipped": "always",
+      "notices": [
+        "repo:ue/SourceArt/Mattekar/Audio/Freshwater/CREDITS.md"
+      ]
+    },
+    {
+      "id": "freesound-wading-recordings",
+      "name": "Wading recordings",
+      "by": "Webb-n-Flow, JW_Audio and Pfannkuchn on Freesound",
+      "use": "Splashing steps and water displaced by the player",
+      "licence": "CC0 1.0 Universal",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "shipped": "always",
+      "notices": [
+        "repo:ue/SourceArt/Mattekar/Audio/Wading/CREDITS.md"
+      ]
+    },
+    {
       "id": "freesound-surf-recordings",
       "name": "Shoreline recordings",
       "by": "amholma, chris_dagorne, plantmonkey and flumpytripod on Freesound",

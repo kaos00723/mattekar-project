@@ -59,12 +59,16 @@ namespace
 			FMath::Clamp(Strength, 0.0f, 1.0f) * 0.99f;
 	}
 
+	// Each nearby mover has a body, motion, and four world-anchored path points.
+	constexpr int32 CreatureVectors = 2 + FAcWaterFieldStampV1::TrailCount;
+	constexpr int32 CreatureParameters = CreatureVectors * FAcWaterInteractionFieldV1::MaxVisibleWakes;
+
 	const TArray<FName>& WaterWakeParameterNames()
 	{
 		static const TArray<FName> Names = []()
 		{
 			TArray<FName> Built;
-			Built.Reserve(3 + FAcWaterWadingWakeV1::CrumbCount);
+			Built.Reserve(3 + FAcWaterWadingWakeV1::CrumbCount + CreatureParameters + 1);
 			Built.Add(FName(TEXT("WaterWakeBody")));
 			Built.Add(FName(TEXT("WaterWakeMotion")));
 			Built.Add(FName(TEXT("WaterWakeShape")));
@@ -72,6 +76,11 @@ namespace
 			{
 				Built.Add(*FString::Printf(TEXT("WaterWakeCrumb%d"), Index));
 			}
+			for (int32 Index = 0; Index < CreatureParameters; ++Index)
+			{
+				Built.Add(*FString::Printf(TEXT("WaterMover%d"), Index));
+			}
+			Built.Add(FName(TEXT("WaterMoverOwners")));
 			return Built;
 		}();
 		return Names;
@@ -114,6 +123,40 @@ namespace
 				PackWakeCrumbStrengthSpeed(Crumb.Strength, Crumb.SpeedCmPerSecond));
 		}
 		return Values;
+	}
+
+	void AppendCreatureWakes(TArray<FLinearColor>& Values, const TArray<FAcWaterFieldStampV1>& Stamps,
+		const FVector& Origin)
+	{
+		static_assert(FAcWaterInteractionFieldV1::MaxVisibleWakes == 4);
+		FLinearColor Owners = FLinearColor::Transparent;
+		int32 Slot = 0;
+		int32 Offset = Values.AddZeroed(CreatureParameters);
+		for (const FAcWaterFieldStampV1& Stamp : Stamps)
+		{
+			if (Stamp.Kind != EAcWaterFieldStampKindV1::Wake || Stamp.WakeOwner == 0 ||
+				Offset + CreatureVectors > Values.Num())
+			{
+				continue;
+			}
+			Owners.Component(Slot++) = static_cast<float>(Stamp.WakeOwner);
+			const FVector Body = Stamp.CenterAbsoluteCm - Origin;
+			Values[Offset++] = FLinearColor(static_cast<float>(Body.X), static_cast<float>(Body.Y),
+				static_cast<float>(Body.Z), Stamp.RadiusCm);
+			const FVector Heading = Stamp.Direction.GetSafeNormal();
+			Values[Offset++] = FLinearColor(static_cast<float>(Heading.X),
+				static_cast<float>(Heading.Y), Stamp.SpeedCmPerSecond, Stamp.Strength01);
+			for (const FAcWaterTrailPoint& Point : Stamp.Trail)
+			{
+				if (Point.Strength > 0.0f)
+				{
+					Values[Offset] = FLinearColor(static_cast<float>(Point.Position.X - Origin.X),
+						static_cast<float>(Point.Position.Y - Origin.Y), Point.Age, Point.Strength);
+				}
+				++Offset;
+			}
+		}
+		Values.Add(Owners);
 	}
 
 	/** Write only the wading wake MPC vectors that changed since the last frame. */
@@ -196,6 +239,8 @@ void UAcWaterDomain::UpdateDedicatedSurfaceResponseBindings()
 	UMaterialParameterCollectionInstance* WeatherCollection =
 		RuntimeWorld && AssetLibrary && AssetLibrary->WeatherMPC
 			? RuntimeWorld->GetParameterCollectionInstance(AssetLibrary->WeatherMPC) : nullptr;
+	TArray<FAcWaterFieldStampV1> AllStamps;
+	InteractionField.GetShaderStamps(AllStamps);
 	if (WeatherCollection)
 	{
 		const bool bClock = WeatherCollection->SetScalarParameterValue(WaterWeatherClockName, Inputs.Clock);
@@ -205,13 +250,14 @@ void UAcWaterDomain::UpdateDedicatedSurfaceResponseBindings()
 		const bool bTint = WeatherCollection->SetScalarParameterValue(
 			WaterHorizonTintScaleName, HorizonTintScale);
 		WeatherCollection->SetScalarParameterValue(BiomeReducedMotionName, Inputs.ReducedMotion);
-		// Issue #1581 / #7739: broadcast the player's wading wake through MPC_AcWeather so both
+		// Broadcast player and creature wakes through MPC_AcWeather so both
 		// M_AcWaterSurface (deep) and M_AcTerrainSplat (shallow shoreline / classic water) shade
 		// the exact same ripples, foam, and duckweed parting with zero handoff gap.
 		const double WakeClock = Environment.WeatherClockSeconds;
 		const bool bWadingWake = PlayerWadingWake.IsActive(WakeClock);
-		const TArray<FLinearColor> WakeValues =
+		TArray<FLinearColor> WakeValues =
 			MakeWadingWakeValues(PlayerWadingWake, bWadingWake, WakeClock, OriginCm);
+		AppendCreatureWakes(WakeValues, AllStamps, OriginCm);
 		if (LastMpcWakeCollection.Get() != WeatherCollection)
 		{
 			LastMpcWakeCollection = WeatherCollection;
@@ -234,10 +280,12 @@ void UAcWaterDomain::UpdateDedicatedSurfaceResponseBindings()
 	{
 		return;
 	}
-	// ADR 0031 section 7 interaction stamps, converted to world-origin-relative for shader
-	// precision (rebase no-op) and filtered per body so a ring/wake never bleeds onto another.
-	TArray<FAcWaterFieldStampV1> AllStamps;
-	InteractionField.GetShaderStamps(AllStamps);
+	// Creature wakes now span the terrain cut via the collection. Only
+	// rain needs per-body MID writes, even while a crowd is crossing.
+	AllStamps.RemoveAll([](const FAcWaterFieldStampV1& Stamp)
+	{
+		return Stamp.Kind == EAcWaterFieldStampKindV1::Wake;
+	});
 	// Issue #1269 fast path. Every per-region parameter derives from the inputs recorded below
 	// plus the region's rain-ring cursor window and the live stamps (with none, every stamp slot
 	// is transparent), so while they repeat every region's desired binding equals its applied one

@@ -16,6 +16,8 @@ import unreal
 from runtime_material_defaults import pin_runtime_texture_defaults
 from import_assets_materials import (
     RUNTIME_CONTENT_ROOT,
+    WATER_MOVER_VECTORS,
+    WATER_WAKE_CRUMBS,
     _coverage_default_texture,
     _expr,
     _fresh_material,
@@ -147,7 +149,8 @@ def build_weather_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_AcWeat
     # M_AcTerrainSplat (shallow shoreline / classic water) so ripples, foam and duckweed parting
     # run continuously from ankle-deep shore water into hip-deep pools.
     for name in (["WaterWakeBody", "WaterWakeMotion", "WaterWakeShape"] +
-                 [f"WaterWakeCrumb{i}" for i in range(12)]):
+                 [f"WaterWakeCrumb{i}" for i in range(WATER_WAKE_CRUMBS)] +
+                 [f"WaterMover{i}" for i in range(WATER_MOVER_VECTORS)] + ["WaterMoverOwners"]):
         if name not in have_v:
             v = unreal.CollectionVectorParameter()
             v.set_editor_property("parameter_name", name)

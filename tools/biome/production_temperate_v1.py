@@ -103,9 +103,10 @@ def _temperate_coverage_noise(absolute_x_cm: int, absolute_y_cm: int) -> float:
     )
 
 
-# One block at resolution 128 is 16k texels; the limit holds a region's worth of
-# samples (~150 MB of tuples at the very worst) and then starts over.
-TERRAIN_SAMPLE_CACHE_LIMIT = 1 << 20
+# Only samples past a block's edge are cached (a block's own texels index its decoded
+# planes); the limit holds far more than a region's block rims (~10 MB of tuples at the
+# very worst) and then starts over.
+TERRAIN_SAMPLE_CACHE_LIMIT = 1 << 16
 
 
 WATER_BANK_PLANE_CACHE_LIMIT = 64
@@ -114,6 +115,15 @@ WATER_BANK_PLANE_CACHE_LIMIT = 64
 def _temperate_control_sample(
     control: TerrainControl, word: int, x: int, y: int,
 ) -> tuple[int, int, int, int]:
+    side = control.resolution
+    if 0 <= x < side and 0 <= y < side:
+        # The block's own texel: its decoded planes are already cached, so index them.
+        index_plane, weight_plane = control.decode(word)
+        offset = (y * side + x) * 2
+        return (index_plane[offset], index_plane[offset + 1],
+                weight_plane[offset], weight_plane[offset + 1])
+    # A texel past the block edge wraps into a neighbour (or leaves the world); the bank and
+    # road neighbourhoods ask those many times, so they are cached.
     cache = getattr(control, "_samples", None)
     if cache is not None:
         hit = cache.get((word, x, y))
@@ -196,26 +206,23 @@ def _temperate_water_within_bank(
     """True when any texel within bank_texels of (x, y) reaches the water threshold.
 
     The predicate per texel is fixed once the planes are decoded, and every texel of a
-    block asks it for the same disc of neighbours, so the block's answer is a padded
-    0/1 plane computed once (the pad reaches into neighbour blocks exactly as the
-    per-call sampling did) and the disc scan is a byte lookup per offset."""
+    block asks it for the same disc of neighbours, so the block's answers are computed
+    once: the water texels of the block and a bank_texels ring of its neighbours (read
+    exactly as the per-call sampling reads them), dilated by the disc into one bit row per
+    block row. A point outside the block, or a control missing an in-world neighbour,
+    keeps the per-point scan, so a query that never touched the missing block still
+    succeeds and one that did still fails the same way."""
     side = control.resolution
     planes = getattr(control, "_water_bank_planes", None)
     key = (word, bank_texels)
-    plane = planes.get(key, False) if planes is not None else None
-    if plane is False:
-        # The pad samples the whole ring of neighbour blocks, where the per-point scan
-        # only reaches into a neighbour from texels near that edge. A control missing
-        # any in-world neighbour keeps the scan, so a query that never touched the
-        # missing block still succeeds and one that did still fails the same way.
-        plane = None
-        if _bank_neighbours_present(control, word):
-            plane = _temperate_water_bank_plane(control, word, bank_texels)
+    rows = planes.get(key, False) if planes is not None else None
+    if rows is False:
+        rows = _water_bank_rows(control, word, bank_texels)
         from tools.biome import production_v1 as _facade
         if len(planes) >= _facade.WATER_BANK_PLANE_CACHE_LIMIT:
             planes.clear()
-        planes[key] = plane
-    if plane is None or not (0 <= x < side and 0 <= y < side):
+        planes[key] = rows
+    if rows is None or not (0 <= x < side and 0 <= y < side):
         return any(
             _temperate_terrain_type_coverage(
                 _temperate_control_sample(control, word, x + delta_x, y + delta_y),
@@ -223,15 +230,103 @@ def _temperate_water_within_bank(
             ) >= TEMPERATE_COVERAGE_WATER_THRESHOLD
             for delta_x, delta_y in _temperate_bank_disc(bank_texels)
         )
-    # Each disc row is one contiguous run of the padded 0/1 plane, so a C-level byte
-    # search per row answers the same any() as probing every offset.
-    width = side + 2 * bank_texels
-    base = (y + bank_texels) * width + x + bank_texels
-    for delta_y, half_width in _temperate_bank_disc_rows(bank_texels):
-        centre = base + delta_y * width
-        if plane.find(1, centre - half_width, centre + half_width + 1) != -1:
-            return True
-    return False
+    return bool((rows[y] >> (x + bank_texels)) & 1)
+
+
+def _water_bank_rows(control: TerrainControl, word: int, bank_texels: int) -> tuple[int, ...] | None:
+    """One int per block row whose bit (x + bank_texels) answers _temperate_water_within_bank
+    at (x, y); None when an in-world neighbour is absent."""
+    channels = _padded_channel_rows(control, word, bank_texels)
+    if channels is None:
+        return None
+    water = TEMPERATE_COVERAGE_WATER_TERRAIN_TYPE
+    bits = []
+    for primary, secondary, blend, _road in zip(*channels):
+        if water not in primary and water not in secondary:
+            bits.append(0)
+            continue
+        row = bytearray(len(primary))
+        for index, (first, second, weight) in enumerate(zip(primary, secondary, blend)):
+            if _temperate_terrain_type_coverage(
+                    (first, second, weight, 0), water) >= TEMPERATE_COVERAGE_WATER_THRESHOLD:
+                row[index] = 1
+        bits.append(_row_bits(bytes(row)))
+    return _dilated_rows(bits, _temperate_bank_disc_rows(bank_texels), bank_texels, control.resolution)
+
+
+def _padded_channel_rows(
+    control: TerrainControl, word: int, pad: int,
+) -> tuple[tuple[bytes, ...], ...] | None:
+    """The block's control bytes and a `pad`-texel ring of its neighbours as four channels
+    (primary, secondary, blend, road), each a tuple of padded rows: the very bytes
+    _temperate_control_sample answers at (x, y) for -pad <= x, y < side + pad, outside the
+    world (0xFF, 0xFF, 0, 0). None when an in-world neighbour is absent, so a caller keeps its
+    per-point path and that path's failure for a query that reaches the missing block."""
+    if not _bank_neighbours_present(control, word):
+        return None
+    side = control.resolution
+    if pad > side:
+        return None
+    block_x = (word >> 8) & 0xFF
+    block_y = word & 0xFF
+    outside = tuple(bytes((value,)) * (side * side) for value in (0xFF, 0xFF, 0, 0))
+    planes: dict[tuple[int, int], tuple[bytes, ...]] = {}
+    for delta_y in (-1, 0, 1):
+        for delta_x in (-1, 0, 1):
+            neighbour_x = block_x + delta_x
+            neighbour_y = block_y + delta_y
+            if not (0 <= neighbour_x <= 0xFE and 0 <= neighbour_y <= 0xFE):
+                planes[(delta_x, delta_y)] = outside
+                continue
+            index_plane, weight_plane = control.decode((neighbour_x << 8) | neighbour_y)
+            planes[(delta_x, delta_y)] = (
+                index_plane[0::2], index_plane[1::2], weight_plane[0::2], weight_plane[1::2])
+    channels = []
+    for channel in range(4):
+        rows = []
+        for padded_y in range(-pad, side + pad):
+            delta_y = -1 if padded_y < 0 else (1 if padded_y >= side else 0)
+            row_start = (padded_y - delta_y * side) * side
+            left = planes[(-1, delta_y)][channel]
+            centre = planes[(0, delta_y)][channel]
+            right = planes[(1, delta_y)][channel]
+            rows.append(
+                left[row_start + side - pad:row_start + side]
+                + centre[row_start:row_start + side]
+                + right[row_start:row_start + pad])
+        channels.append(tuple(rows))
+    return tuple(channels)
+
+
+_BIT_DIGITS = bytes.maketrans(b"\x00\x01", b"01")
+
+
+def _row_bits(row: bytes) -> int:
+    """A 0/1 byte row as an int whose bit i is row[i]."""
+    return int(row[::-1].translate(_BIT_DIGITS), 2) if row else 0
+
+
+def _dilated_rows(rows: list[int], disc_rows, pad: int, side: int) -> tuple[int, ...]:
+    """For each in-block row y, an int whose bit (x + pad) is set when any set bit of the
+    padded `rows` lies in the disc (delta_y, half_width) around (x + pad, y + pad)."""
+    horizontal: dict[int, list[int]] = {}
+    for _delta_y, half_width in disc_rows:
+        if half_width in horizontal:
+            continue
+        spread = []
+        for row in rows:
+            value = row
+            for shift in range(1, half_width + 1):
+                value |= (row << shift) | (row >> shift)
+            spread.append(value)
+        horizontal[half_width] = spread
+    result = []
+    for y in range(side):
+        value = 0
+        for delta_y, half_width in disc_rows:
+            value |= horizontal[half_width][y + pad + delta_y]
+        result.append(value)
+    return tuple(result)
 
 
 def _bank_neighbours_present(control: TerrainControl, word: int) -> bool:
@@ -246,25 +341,6 @@ def _bank_neighbours_present(control: TerrainControl, word: int) -> bool:
             if ((neighbour_x << 8) | neighbour_y) not in control.entries:
                 return False
     return True
-
-
-def _temperate_water_bank_plane(
-    control: TerrainControl, word: int, bank_texels: int,
-) -> bytes:
-    side = control.resolution
-    width = side + 2 * bank_texels
-    plane = bytearray(width * width)
-    for plane_y in range(width):
-        row = plane_y * width
-        for plane_x in range(width):
-            sample = _temperate_control_sample(
-                control, word, plane_x - bank_texels, plane_y - bank_texels,
-            )
-            if _temperate_terrain_type_coverage(
-                sample, TEMPERATE_COVERAGE_WATER_TERRAIN_TYPE,
-            ) >= TEMPERATE_COVERAGE_WATER_THRESHOLD:
-                plane[row + plane_x] = 1
-    return bytes(plane)
 
 
 def _temperate_coverage_masked(
@@ -294,17 +370,24 @@ def _coverage_water_bank_masked(
     control: TerrainControl, word: int, x: int, y: int,
 ) -> bool:
     """The 6 m water-bank band, shared by compact coverage and family dressing."""
-    bank_texels = math.ceil(
-        TEMPERATE_COVERAGE_BANK_WIDTH_CM
-        / (GRID_SIDE * CELL_CENTIMETERS / control.resolution)
-    )
-    return _temperate_water_within_bank(control, word, x, y, bank_texels)
+    return _temperate_water_within_bank(control, word, x, y, _bank_texels(control.resolution))
+
+
+@functools.lru_cache(maxsize=None)
+def _bank_texels(resolution: int) -> int:
+    return math.ceil(TEMPERATE_COVERAGE_BANK_WIDTH_CM / (GRID_SIDE * CELL_CENTIMETERS / resolution))
 
 
 def _coverage_road_masked(
     control: TerrainControl, word: int, x: int, y: int,
 ) -> bool:
     """Feathered road thinning, shared by compact coverage and family dressing."""
+    side = control.resolution
+    if 0 <= x < side and 0 <= y < side:
+        near = _road_near_rows(control, word)
+        if near is not None and not (near[y] >> (x + 1)) & 1:
+            # No texel of the 3x3 neighbourhood reaches the threshold: nearby_road below.
+            return False
     direct = _temperate_control_sample(control, word, x, y)
     direct_road = direct[3] / 255.0
     nearby_road = max(
@@ -332,3 +415,29 @@ def _coverage_road_masked(
         if coarse * 0.65 + fine * 0.35 < exclusion_chance:
             return True
     return False
+
+
+_ROAD_HOT_DIGITS = bytes(
+    ord("1") if value / 255.0 >= TEMPERATE_COVERAGE_ROAD_THRESHOLD else ord("0") for value in range(256))
+
+
+def _road_near_rows(control: TerrainControl, word: int) -> tuple[int, ...] | None:
+    """One int per block row whose bit (x + 1) is set when a texel of the 3x3 neighbourhood
+    of (x, y) reaches the road threshold, cached per block like the water-bank rows; None
+    when the control keeps no cache or an in-world neighbour is absent (the per-point path
+    then answers)."""
+    cache = getattr(control, "_road_near_rows", None)
+    if cache is None:
+        return None
+    rows = cache.get(word, False)
+    if rows is False:
+        rows = None
+        channels = _padded_channel_rows(control, word, 1)
+        if channels is not None:
+            hot = [int(row[::-1].translate(_ROAD_HOT_DIGITS), 2) for row in channels[3]]
+            rows = _dilated_rows(hot, ((-1, 1), (0, 1), (1, 1)), 1, control.resolution)
+        from tools.biome import production_v1 as _facade
+        if len(cache) >= _facade.WATER_BANK_PLANE_CACHE_LIMIT:
+            cache.clear()
+        cache[word] = rows
+    return rows

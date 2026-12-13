@@ -47,9 +47,7 @@ namespace
 	// ADR 0031 P3B interaction-field policy constants.
 	constexpr int32 MaxRainRingsPerFrameV1 = 8;
 	constexpr float WaterWakeSurfaceBandCm = 400.0f; // vertical band around the base surface
-	constexpr float MinWakeSweepCm = 20.0f;          // reject stationary movers
-	constexpr float MaxWakeSweepCm = 4000.0f;        // reject teleports/huge jumps
-	constexpr float WaterWakeCreatureRadiusCm = 20000.0f; // nonzero: 0 grants no creatures
+	constexpr float WaterWakeCreatureRadiusCm = 6000.0f;
 
 	// ADR 0031 section 6 body-class wave recipe. Fixed band budget (a material graph cannot
 	// iterate a dynamic count); a zero-amplitude band is inert. Values are bounded per class and
@@ -546,6 +544,7 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 		}
 		WaterWakeGate = 0.0f;
 		WaterRingGate = 0.0f;
+		InteractionField.Reset();
 		PlayerWadingWake.Reset();
 	LastMpcWakeCollection.Reset();
 	LastMpcWakeValues.Reset();
@@ -577,7 +576,9 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 		Demand.bPrecisePlayerFeetKnees = bPlayerWakes;
 		Demand.bCreatureBodySweeps = bCreatureWakes;
 		Demand.CreatureRadiusCm = WaterWakeCreatureRadiusCm;
-		Demand.CreatureCount = FAcWaterInteractionFieldV1::MaxWakeCreaturePerFrame;
+		// Include some dry bystanders in the broad phase without letting
+		// them use up all the actual wake slots.
+		Demand.CreatureCount = 2 * FAcWaterInteractionFieldV1::MaxWakeCreaturePerFrame;
 		FEnvironmentContactDemandLeaseV1 Refreshed;
 		if (!ContactDemandLease.IsValid())
 		{
@@ -607,64 +608,15 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 	Gate.SourceEpoch = Contacts.SourceEpoch;
 	Gate.bCoherent = EnvironmentSeamStats.bCoherent;
 	Gate.bReducedMotion = bReduced;
+	Gate.bCreatureWakes = bCreatureWakes && Environment.bSpatialServicesValid && !Environment.bIndoors;
 
 	TArray<FAcWaterWakeInputV1> Wakes;
 	TArray<FAcWaterRainInputV1> Rains;
 	if (bDedicated && Candidate && Gate.bCoherent)
 	{
-		auto FindCommittedRegion =
-			[this](const FAcWaterDigest& RegionId) -> const FStagedLandblock*
+		if (Gate.bCreatureWakes)
 		{
-			for (const TPair<uint32, TSharedPtr<FStagedLandblock>>& Pair : StagedLandblocks)
-			{
-				const FStagedLandblock* Region = Pair.Value.Get();
-				if (Region && Region->bDedicatedCommitted &&
-					Region->OwnershipBinding.RegionId == RegionId)
-				{
-					return Region;
-				}
-			}
-			return nullptr;
-		};
-		if (bPlayerWakes || bCreatureWakes)
-		{
-			const FAcWaterMaskArtifact& Mask = Candidate->Artifacts->GetMask();
-			for (const FAcEnvironmentMoverContactV1& Mover : Contacts.Movers)
-			{
-				const bool bPlayer =
-					Mover.MoverClass == EAcEnvironmentMoverClassV1::PlayerBody;
-				// The player's wake is PlayerWadingWake (above); stamps carry creatures only.
-				if (bPlayer || !bCreatureWakes) { continue; }
-				if (!Mover.bHasSweep ||
-					Mover.Confidence == EAcEnvironmentContactConfidenceV1::Invalid)
-				{
-					continue;
-				}
-				// Require positive displacement (bSourceMoving can be set with Start==End).
-				const float Sweep = static_cast<float>(
-					FVector::Dist(Mover.StartAbsoluteCm, Mover.EndAbsoluteCm));
-				if (Sweep < MinWakeSweepCm || Sweep > MaxWakeSweepCm) { continue; }
-				FAcWaterDigest RegionId;
-				if (!Mask.ResolveOwnershipRegion(Mover.EndAbsoluteCm, RegionId)) { continue; }
-				const FStagedLandblock* Region = FindCommittedRegion(RegionId);
-				if (!Region) { continue; }
-				// Base-surface proximity: absolute-UE Z equals AC Z (AcWorldToUe Z is a pure
-				// offset), so compare the contact Z directly against the region base Z.
-				if (FMath::Abs(static_cast<float>(Mover.EndAbsoluteCm.Z) - Region->RegionBaseZcm) >
-					WaterWakeSurfaceBandCm)
-				{
-					continue;
-				}
-				FAcWaterWakeInputV1 Wake;
-				Wake.BodyId = Region->OwnershipBinding.BodyId;
-				Wake.SourceObjectId = Mover.SourceObjectId;
-				Wake.ObjectEpoch = Mover.ObjectEpoch;
-				Wake.StartAbsoluteCm = Mover.StartAbsoluteCm;
-				Wake.EndAbsoluteCm = Mover.EndAbsoluteCm;
-				Wake.RadiusCm = Mover.RadiusCm;
-				Wake.bPlayer = bPlayer;
-				Wakes.Add(Wake);
-			}
+			GatherCreatureWakes(Environment, Contacts, Wakes);
 		}
 		if (bRings)
 		{

@@ -92,6 +92,11 @@ public:
 	float GetSurfaceRainIntensity() const { return SurfaceRainIntensity; }
 	float GetSurfaceSnowIntensity() const { return SurfaceSnowIntensity; }
 	float GetSnowfallRate() const { return SnowfallRate; }
+	/** The settled exterior climate around the player is Snow (the season's included, #7913). */
+	bool IsPlayerRegionSnowClimate() const { return bPlayerRegionSnowClimate; }
+	/** The terrain type under the player and the settled area climate (ac.weather.Status). */
+	uint8 GetPlayerTerrainType() const { return CurrentTerrainType; }
+	EAcTerrainClimate GetTerrainClimate() const { return CurrentTerrainClimate; }
 	FVector2D GetSurfaceWind() const { return SurfaceWind; }
 	EAcEnvironmentPrecipitationFamilyV1 GetPrecipitationFamily() const
 	{

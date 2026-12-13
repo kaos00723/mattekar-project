@@ -1,5 +1,6 @@
 #include "AcFarTerrainMesh.h"
 
+#include "AcSeasonCover.ush"
 #include "MattekarMapRuntimeShared.h"
 #include "Util/AcFrameMath.h"
 
@@ -67,8 +68,15 @@ namespace AcFarTerrainMesh
 		return FLinearColor::FromSRGBColor(MattekarMapRuntimePrivate::TerrainColor(Type));
 	}
 
+	FLinearColor SeasonalTypeColor(uint8 Type, float CoverAffinity, float NormalZ)
+	{
+		FLinearColor Ground = TypeColor(Type);
+		Ground.A = AcSeasonClamp01(CoverAffinity) * AcSeasonSlopeRetention(NormalZ);
+		return Ground;
+	}
+
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
-		FTileMesh& Out)
+		FCoverAffinity CoverAffinity, FTileMesh& Out)
 	{
 		Out = FTileMesh{};
 		if (Drawn == 0)
@@ -113,8 +121,10 @@ namespace AcFarTerrainMesh
 				const float SlopeX = (HeightAt(I + 1, J, Height) - HeightAt(I - 1, J, Height)) / (2.0f * GridStepCm);
 				const float SlopeY = -(HeightAt(I, J + 1, Height) - HeightAt(I, J - 1, Height)) / (2.0f * GridStepCm);
 				Out.Positions.Add(FVector(I * GridStepCm, -J * GridStepCm, Height));
-				Out.Normals.Add(FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal());
-				Out.Colors.Add(TypeColor(Types[Index]));
+				const FVector Normal = FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
+				Out.Normals.Add(Normal);
+				const uint8 Type = Types[Index];
+				Out.Colors.Add(SeasonalTypeColor(Type, CoverAffinity(Type), static_cast<float>(Normal.Z)));
 			}
 		}
 		const auto Vertex = [](int32 I, int32 J) { return I * TileVerts + J; };

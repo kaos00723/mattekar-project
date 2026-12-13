@@ -18,6 +18,11 @@
 #include "AcWeatherAudioRenderer.h" // PR-F: owned weather-audio sub-service (rain bed + thunder rendering)
 #include "AcShoGateBellAudio.h"     // #3452: the Sho gate bells
 #include "AcSurfAudio.h"
+#include "AcFreshwaterAudio.h"
+#include "AcWadingAudio.h"
+#include "AcWinterAudio.h"
+#include "AcSeasonDomain.h"
+#include "AcWaterDomain.h"
 #include "AcAssetLibrary.h"
 #include "AcRuntimeContentArchive.h" // ADR 0033 P3: FAcRuntimeContentArchive (sound record reader)
 #include "AcRuntimeSound.h"          // ADR 0033 P3: FAcRuntimeSound::Decode + UAcRuntimeSoundWave
@@ -130,6 +135,8 @@ void UAcAudioDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Camera = Owner.GetDomain<UAcCameraDomain>();
 	Weather = Owner.GetDomain<UAcWeatherDomain>();
 	SurfaceResponse = Owner.GetDomain<UAcSurfaceResponseDomain>();
+	Water = Owner.GetDomain<UAcWaterDomain>();
+	Season = Owner.GetDomain<UAcSeasonDomain>();
 	WorldStreamer = Owner.GetDomain<UAcWorldStreamer>();
 	Assets = Owner.GetDomain<UAcAssetLibrary>();
 	// PR-F: owned weather-audio renderer (rain bed + thunder). No dependencies of its own; driven each
@@ -140,6 +147,11 @@ void UAcAudioDomain::Initialize(UAcBridgeSubsystem& Owner)
 	ShoGateBellAudio = NewObject<UAcShoGateBellAudio>(this);
 	ShoGateBellAudio->BeginLoadSounds();
 	SurfAudio = NewObject<UAcSurfAudio>(this);
+	FreshwaterAudio = NewObject<UAcFreshwaterAudio>(this);
+	WadingAudio = NewObject<UAcWadingAudio>(this);
+	WadingAudio->BeginLoad();
+	WinterAudio = NewObject<UAcWinterAudio>(this);
+	WinterAudio->BeginLoad();
 	LoadRegistry();
 	// Open the runtime sound archive before registering so the participant advertises the runtime
 	// service capability (captured once at registration) only when the archive is ready.
@@ -330,6 +342,7 @@ void UAcAudioDomain::Deinitialize()
 	Camera = nullptr;
 	Weather = nullptr;
 	SurfaceResponse = nullptr;
+	Water = nullptr;
 	WorldStreamer = nullptr;
 	Assets = nullptr;
 	EffectsSubmix = nullptr;
@@ -1003,6 +1016,19 @@ void UAcAudioDomain::StopExteriorAudio()
 	{
 		SurfAudio->Stop();
 	}
+	if (FreshwaterAudio)
+	{
+		FreshwaterAudio->Stop();
+	}
+	if (WadingAudio)
+	{
+		WadingAudio->Stop();
+	}
+	if (WinterAudio)
+	{
+		WinterAudio->Stop();
+	}
+	bWinterBedOwnsAmbience = false;
 }
 
 void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
@@ -1019,28 +1045,52 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 	}
 
 	static const FName Ambience(TEXT("Ambience"));
-	if (SurfAudio)
+	if (SurfAudio && FreshwaterAudio)
 	{
 		USoundClass* const Bus = GetBusClass(Ambience);
 		if (WorldStreamer && Assets && Assets->WeatherMPC && Bus)
 		{
-			SurfAudio->Update(*World, *WorldStreamer, *Assets->WeatherMPC, *Bus, ListenerLocation,
-				[this, World, Bus](USoundWave& Wave, const FVector& Location, float Volume)
-				{
-					UAudioComponent* Voice = nullptr;
-					SpawnBusVoice(World, &Wave, Bus, Ambience, EBusVoiceMix::Attenuated, Location, 0.2f, Volume,
-						false, 0, false, 0, EAcVoiceClass::Idle, false, &Voice);
-					return Voice;
-				});
+			const auto Spawn = [this, World, Bus](USoundWave& Wave, const FVector& Location, float Volume)
+			{
+				UAudioComponent* Voice = nullptr;
+				SpawnBusVoice(World, &Wave, Bus, Ambience, EBusVoiceMix::Attenuated, Location, 0.2f, Volume,
+					false, 0, false, 0, EAcVoiceClass::Idle, false, &Voice);
+				return Voice;
+			};
+			SurfAudio->Update(*World, *WorldStreamer, *Assets->WeatherMPC, *Bus, ListenerLocation, Spawn);
+			FreshwaterAudio->Update(*World, *WorldStreamer, *Assets->WeatherMPC, ListenerLocation, Spawn);
 		}
 		else
 		{
 			SurfAudio->Stop();
+			FreshwaterAudio->Stop();
 		}
 	}
 
 	const FName WorldBusName(TEXT("World"));
 	USoundClass* const WorldBus = GetBusClass(WorldBusName);
+	if (WadingAudio)
+	{
+		if (Water && WorldBus)
+		{
+			const FAcWaterWadingWakeV1& Wake = Water->GetPlayerWadingWake();
+			const FVector Location = Wake.GetSurfaceAbsoluteCm() - FVector(World->OriginLocation);
+			WadingAudio->Update(Wake, Location, World->GetDeltaSeconds(),
+				[this, World, WorldBus, WorldBusName, &Location](USoundWave& Wave, float Volume)
+				{
+					UAudioComponent* Voice = nullptr;
+					SpawnBusVoice(World, &Wave, WorldBus, WorldBusName, EBusVoiceMix::Attenuated, Location, 0.7f, Volume,
+						false, 0, false, 0, EAcVoiceClass::Idle, true, &Voice);
+					return Voice;
+				});
+		}
+		else
+		{
+			WadingAudio->Stop();
+		}
+	}
+	UpdateWinterAudio(Ctx);
+
 	if (!ShoGateBellAudio || !WorldBus)
 	{
 		if (ShoGateBellAudio)

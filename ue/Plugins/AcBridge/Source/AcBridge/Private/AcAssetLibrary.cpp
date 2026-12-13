@@ -757,6 +757,11 @@ bool UAcAssetLibrary::IsSetupMeshEmptyByDesign(
 	return SetupMeshResolver && SetupMeshResolver->IsSetupMeshEmptyByDesign(SetupId, PlacementVariant);
 }
 
+bool UAcAssetLibrary::PlansRemasteredSetupMesh(uint32 SetupId)
+{
+	return SetupMeshResolver && SetupMeshResolver->PlansRemasteredSetupMesh(SetupId);
+}
+
 UStaticMesh* UAcAssetLibrary::ResolveStreamedMesh(
 	uint32 SetupId,
 	bool* bOutPending,

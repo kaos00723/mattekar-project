@@ -18,6 +18,7 @@
 #include "AcTerrainGroundCoverage.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
+#include "Util/AcSeasonVegetation.h"
 #include "Util/AcSurfaceMath.h"
 #include "Util/AcTerrainMath.h"
 #include "Util/AcMeshCollision.h"
@@ -60,6 +61,13 @@ void UAcWorldStreamer::LoadTerrainWorld()
 		WorldTerrain, WorldHeightTable, WorldVertexDim, RiverFlowField);
 	UE_LOG(LogAcWorldStream, Log, TEXT("river flow field: %d running-water vertices"),
 		RiverFlowField.Num());
+	BuildSeaExposure();
+}
+
+float UAcWorldStreamer::GetRiverSpeed(int32 GridX, int32 GridY) const
+{
+	const FVector3f* Flow = RiverFlowField.Find(AcWorldStreamerWaterFlow::PackGlobalVertexKey(GridX, GridY));
+	return Flow ? Flow->Z : 0.0f;
 }
 
 const FAcVolcanicGroundEnvelope* UAcWorldStreamer::FindVolcanicGroundEnvelope(uint32 LandblockWord) const
@@ -92,6 +100,17 @@ bool UAcWorldStreamer::SampleTerrainWord(
 	const int32 Y = FMath::Clamp(FMath::RoundToInt(AcLocalOrigin.Y / CellSize), 0, Dimension - 1);
 	OutWord = T->Terrain[X * Dimension + Y];
 	return true;
+}
+
+float UAcWorldStreamer::SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const
+{
+	const FAcLandblockTerrain* T = FindRenderTerrain(LandblockWord);
+	if (!T)
+	{
+		return 0.0f;
+	}
+	return AcSeasonVegetation::RootCover(T->Terrain, WorldVertexDim > 1 ? WorldVertexDim : 9,
+		WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y);
 }
 
 // --- Terrain geometry source for the meshrep precompute walker (issue #1182) ---
@@ -796,6 +815,7 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 				false), Actor);
 		if (MID)
 		{
+			BindSeaExposure(*MID);
 			if (SnowAccumulationTexture)
 			{
 				MID->SetTextureParameterValue(TEXT("SnowDepthBuffer"), SnowAccumulationTexture);
@@ -837,6 +857,8 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 				(BakedTerrain->HasCoverageRecord(LandblockWord) && ResolveCoverageTexture(LandblockWord) == nullptr))
 			{
 				MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"), 0.0f);
+				// Settled seasonal snow (ADR 0062) fails the same way: bare, never snowing under an unseen roof.
+				MID->SetScalarParameterValue(TEXT("SeasonCoverValid"), 0.0f);
 			}
 			if (UTexture2D* CovTex = ResolveCoverageTexture(LandblockWord))
 			{

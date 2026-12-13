@@ -206,6 +206,17 @@ bool FAcEffectsEnvironmentalContactParticlesTest::RunTest(const FString&)
 	TestEqual(TEXT("deposited snow puffs over any ground"), Classify(EFooting::Grass), EClass::Snow);
 	Spatial.TerrainSnowDepthM = 0.0f;
 
+	// #7913: winter puffs follow the cover the player sees, not the snow climate the weather uses.
+	Spatial.VisibleSnowCover = 1.0f;
+	Spatial.SnowClimate = 1.0f;
+	TestEqual(TEXT("winter cover puffs snow over grass"), Classify(EFooting::Grass), EClass::Snow);
+	Spatial.VisibleSnowCover = 0.0f;
+	Spatial.RoadWeight = 0.7f;
+	TestEqual(TEXT("a cleared winter road kicks road dust, not powder"), Classify(EFooting::Grass), EClass::Dust);
+	Spatial.RoadWeight = 0.0f;
+	TestEqual(TEXT("snow climate without visible cover throws no powder"), Classify(EFooting::Grass), EClass::Grass);
+	Spatial.SnowClimate = 0.0f;
+
 	Environment.Wetness = 0.8f;
 	TestEqual(TEXT("rain on rock splashes"), Classify(EFooting::Rock), EClass::Wet);
 	TestEqual(TEXT("rain on dirt makes mud"), Classify(EFooting::Dirt), EClass::Mud);

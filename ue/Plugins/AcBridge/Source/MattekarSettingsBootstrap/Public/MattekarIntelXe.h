@@ -45,6 +45,16 @@ namespace MattekarIntelXe
 	 */
 	MATTEKARSETTINGSBOOTSTRAP_API bool IsFrameGenerationAllowed(EModuleGate Gate, uint32 VendorId, const FString& SavedUpscaler);
 
+	/**
+	 * Pure for tests: XeFG was kept unloaded this session only because XeSS was not the saved upscaler at
+	 * start-up, so restarting with XeSS saved would load it. False when the switch is off or there is no
+	 * adapter (a restart changes nothing), and when XeFG was allowed (its support answer is the SDK's).
+	 */
+	MATTEKARSETTINGSBOOTSTRAP_API bool DoesRestartEnableFrameGeneration(EModuleGate Gate, bool bFrameGenerationAllowed);
+
+	/** DoesRestartEnableFrameGeneration for this session's start-up decision (false until it has run). */
+	MATTEKARSETTINGSBOOTSTRAP_API bool IsFrameGenerationDeferredToRestart();
+
 	/** ac.XeSS.TestFeatures as it stands now. */
 	MATTEKARSETTINGSBOOTSTRAP_API bool AreTestFeaturesEnabled();
 

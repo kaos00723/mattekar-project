@@ -15,6 +15,7 @@
 #include "AcGiantMushroomLightComponent.h"
 #include "AcVegetationWindDomain.h"
 #include "AcPrefabLightService.h"
+#include "AcWinterWindowLightComponent.h"
 #include "AcRetiredMarkers.h"
 #include "AcGharundimBazaar.h"
 #include "AcGharundimTerrace.h"
@@ -1056,6 +1057,7 @@ void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, 
 	{
 		UAcWallMountClearanceComponent::AttachCell(*Shell, EnvCellActors[FullCellId]);
 		UAcRestingPropSettleComponent::AttachCell(*Shell, EnvCellActors[FullCellId]);
+		UAcWinterWindowLightComponent::AttachCell(FullCellId, Cell, *Shell);
 	}
 	// The room's furniture is built: its light sources and bounds feed the prefab light slots,
 	// with the landblock statics that stand in it (retail lists some room lamps there, #3088).

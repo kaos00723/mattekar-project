@@ -13,6 +13,7 @@ def terrain_variants(scene):
     master = u.load_asset(runtime + "/M_AcTerrainSplat")
     terrain = clone(master)
     batch = runpy.run_path(str(Path(__file__).with_name("material_graph_edit.py")))["batch"]
+    season = runpy.run_path(str(Path(__file__).with_name("terrain_splat_season.py")))
 
     def wire(source, output, target, pin):
         if not editing.connect_material_expressions(source, output, target, pin):
@@ -39,8 +40,16 @@ def terrain_variants(scene):
                     if isinstance(node, u.MaterialExpressionMaterialFunctionCall)
                     and "SurfaceWeather" in str(node.get_editor_property("material_function"))]
         color, normal, weight = scene.recipe["build_ground_graph"](terrain, integrate=True)
-        blend(root, "False", color, weight)
-        blend(weather, "BaseColor", color, weight)
+        # The canyon colour lands after Classic water, past the settled snow (ADR 0062), so it gives way where the
+        # snow lies; in Default the cover is 0 and this is the canyon's own weight.
+        snow = season["settled_snow_node"](terrain)
+        bare = editing.create_material_expression(terrain, u.MaterialExpressionOneMinus)
+        wire(snow, "Cover", bare, "")
+        exposed = editing.create_material_expression(terrain, u.MaterialExpressionMultiply)
+        wire(weight, "", exposed, "A")
+        wire(bare, "", exposed, "B")
+        blend(root, "False", color, exposed)
+        blend(weather, "BaseColor", color, exposed)
         tangent = editing.create_material_expression(terrain, u.MaterialExpressionTransform)
         tangent.set_editor_property("transform_source_type",
                                     u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
@@ -64,6 +73,8 @@ def terrain_variants(scene):
         raise ValueError(build.errors)
     packager = getattr(scene, "packager", None)
     if packager:
+        # The copy keeps the native graph's settled snow (ADR 0062); this refreshes and checks it before saving.
+        season["apply_settled_snow"](terrain)
         terrain = packager.material(terrain,scene.path.name+"/M_Terrain")
     variants = {}
     for tier in ("Off", "Low", "High", "Ultra"):

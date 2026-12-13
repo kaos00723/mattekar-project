@@ -1,0 +1,796 @@
+#include "AcWinterRoofSnowMesh.h"
+
+#include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "Math/Box.h"
+#include "Math/UnrealMathUtility.h"
+#include "ProceduralMeshComponent.h"
+
+namespace
+{
+	// The placement's top-down height field. Top is the highest surface over each cell centre.
+	struct FSnowField
+	{
+		int32 NX = 0;
+		int32 NY = 0;
+		float Cell = 5.0f;
+		bool bSmallProp = false;
+		FVector2f Origin{ForceInit};
+		TArray<float> Top;
+		TArray<uint8> Takes;
+		TArray<int32> Surface; // connected surface label, INDEX_NONE where nothing lies
+		TArray<float> Smooth;  // Top averaged over its own surface: the shingle courses filled in
+		TArray<float> GradientX;
+		TArray<float> GradientY;
+		TArray<float> Depth; // the slab's depth; 0 where none lies
+		TArray<float> HalfWidth; // per surface label: its widest inscribed half-width, in cells
+
+		// Only little props like barrels and deck rails keep a thin layer. A similar
+		// width along the top of a full wall or gate holds an architectural cornice.
+		bool IsNarrow(int32 Label) const { return 2.0f * HalfWidth[Label] * Cell <= (bSmallProp ? 95.0f : 20.0f); }
+		int32 Index(int32 X, int32 Y) const { return Y * NX + X; }
+		bool Contains(int32 X, int32 Y) const { return X >= 0 && Y >= 0 && X < NX && Y < NY; }
+	};
+
+	// One connected surface's snow, meshed on its own node grid.
+	struct FSnowSurfaceCells
+	{
+		TArray<int32> Cells;
+		int32 MinX = MAX_int32;
+		int32 MinY = MAX_int32;
+		int32 MaxX = MIN_int32;
+		int32 MaxY = MIN_int32;
+	};
+
+	struct FSnowMeshBuilder
+	{
+		TArray<FVector3f> Positions;
+		TArray<float> Depths;
+		TArray<uint8> Rolled;
+		TArray<int32> Triangles; // wound so cross(B - A, C - A) faces out of the slab
+
+		int32 Add(const FVector3f& Position, float Depth, bool bRolled)
+		{
+			Positions.Add(Position);
+			Depths.Add(Depth);
+			Rolled.Add(bRolled ? 255 : 0);
+			return Positions.Num() - 1;
+		}
+		void Triangle(int32 A, int32 B, int32 C)
+		{
+			Triangles.Append({A, B, C});
+		}
+	};
+
+	struct FSnowPolygonPoint
+	{
+		int32 Vertex = INDEX_NONE;
+		bool bEdge = false;
+	};
+}
+
+static constexpr float SnowNoSurface = -1.0e30f;
+// Stay just off exact half coverage so the contour never lies on a corner of the grid.
+static constexpr float SnowIso = 0.49f;
+
+// The cornice's profile across the edge from the slab's top at the roof's edge: outward over the eave in units of
+// its radius, and down through the slab and its hang below the roof in units of that whole drop, then tucked back
+// under the edge.
+static constexpr float SnowRollOut[] = {0.0f, 0.69f, 0.72f, -0.25f};
+static constexpr float SnowRollDown[] = {0.0f, 0.18f, 0.74f, 0.98f};
+// How far the cornice hangs below the roof's edge, in units of its radius.
+static constexpr float SnowRollHang = 0.5f;
+static constexpr int32 SnowRollSteps = UE_ARRAY_COUNT(SnowRollOut);
+// The lie of the snow: broad drifts and small lumps across a roof, as wavelengths in cm.
+static constexpr float SnowDriftCm = 190.0f;
+static constexpr float SnowLumpCm = 60.0f;
+
+static float SnowHash(int32 X, int32 Y, uint32 Seed)
+{
+	uint32 Hash = static_cast<uint32>(X) * 0x8da6b343u ^ static_cast<uint32>(Y) * 0xd8163841u ^ Seed * 0xcb1ab31fu;
+	Hash ^= Hash >> 13;
+	Hash *= 0x5bd1e995u;
+	Hash ^= Hash >> 15;
+	return (Hash & 0xffffffu) / static_cast<float>(0x1000000);
+}
+
+// Smooth value noise in [0, 1) over a unit lattice.
+static float SnowValueNoise(float X, float Y, uint32 Seed)
+{
+	const int32 X0 = FMath::FloorToInt32(X);
+	const int32 Y0 = FMath::FloorToInt32(Y);
+	const float FX = FMath::SmoothStep(0.0f, 1.0f, X - X0);
+	const float FY = FMath::SmoothStep(0.0f, 1.0f, Y - Y0);
+	const float Bottom = FMath::Lerp(SnowHash(X0, Y0, Seed), SnowHash(X0 + 1, Y0, Seed), FX);
+	const float Top = FMath::Lerp(SnowHash(X0, Y0 + 1, Seed), SnowHash(X0 + 1, Y0 + 1, Seed), FX);
+	return FMath::Lerp(Bottom, Top, FY);
+}
+
+static void SnowRasterize(FSnowField& Field, const AcWinterRoofSnowMesh::FTriangle& Triangle, float BareSlope)
+{
+	const FVector2f A(Triangle.A.X, Triangle.A.Y);
+	const FVector2f B(Triangle.B.X, Triangle.B.Y);
+	const FVector2f C(Triangle.C.X, Triangle.C.Y);
+	const float Area = FVector2f::CrossProduct(B - A, C - A);
+	// A wall or a sliver seen edge-on from above covers nothing.
+	if (FMath::Abs(Area) < 1.0f) { return; }
+	// A steep face can step farther than the connectivity threshold each cell. Its
+	// isolated rows then look flat to the height gradient. It still shelters below.
+	const FVector3f Face = FVector3f::CrossProduct(Triangle.B - Triangle.A, Triangle.C - Triangle.A);
+	const bool bSupportsSnow = Triangle.bTakesSnow && Area * Area >= FMath::Square(BareSlope) * Face.SizeSquared();
+	const float InvArea = 1.0f / Area;
+	const float MinX = FMath::Min3(A.X, B.X, C.X);
+	const float MaxX = FMath::Max3(A.X, B.X, C.X);
+	const float MinY = FMath::Min3(A.Y, B.Y, C.Y);
+	const float MaxY = FMath::Max3(A.Y, B.Y, C.Y);
+	const int32 X0 = FMath::Max(0, FMath::CeilToInt32((MinX - Field.Origin.X) / Field.Cell - 0.5f));
+	const int32 X1 = FMath::Min(Field.NX - 1, FMath::FloorToInt32((MaxX - Field.Origin.X) / Field.Cell - 0.5f));
+	const int32 Y0 = FMath::Max(0, FMath::CeilToInt32((MinY - Field.Origin.Y) / Field.Cell - 0.5f));
+	const int32 Y1 = FMath::Min(Field.NY - 1, FMath::FloorToInt32((MaxY - Field.Origin.Y) / Field.Cell - 0.5f));
+	constexpr float Inside = -1.0e-4f;
+	for (int32 Y = Y0; Y <= Y1; ++Y)
+	{
+		for (int32 X = X0; X <= X1; ++X)
+		{
+			const FVector2f P = Field.Origin + FVector2f((X + 0.5f) * Field.Cell, (Y + 0.5f) * Field.Cell);
+			const float WeightB = FVector2f::CrossProduct(P - A, C - A) * InvArea;
+			const float WeightC = FVector2f::CrossProduct(B - A, P - A) * InvArea;
+			const float WeightA = 1.0f - WeightB - WeightC;
+			if (WeightA < Inside || WeightB < Inside || WeightC < Inside) { continue; }
+			const float Z = WeightA * Triangle.A.Z + WeightB * Triangle.B.Z + WeightC * Triangle.C.Z;
+			const int32 Index = Field.Index(X, Y);
+			if (Z > Field.Top[Index])
+			{
+				Field.Top[Index] = Z;
+				Field.Takes[Index] = bSupportsSnow ? 1 : 0;
+			}
+		}
+	}
+}
+
+// Connected surfaces: neighbours whose tops differ by no more than a 67 degree pitch and a shingle course.
+static int32 SnowLabelSurfaces(FSnowField& Field)
+{
+	const float StepMax = Field.Cell * 2.4f + 4.0f;
+	int32 Count = 0;
+	TArray<int32> Stack;
+	for (int32 Start = 0; Start < Field.Top.Num(); ++Start)
+	{
+		if (Field.Top[Start] == SnowNoSurface || Field.Surface[Start] != INDEX_NONE) { continue; }
+		Field.Surface[Start] = Count;
+		Stack.Reset();
+		Stack.Add(Start);
+		while (!Stack.IsEmpty())
+		{
+			const int32 Index = Stack.Pop(EAllowShrinking::No);
+			const int32 X = Index % Field.NX;
+			const int32 Y = Index / Field.NX;
+			const int32 Neighbors[4][2] = {{X - 1, Y}, {X + 1, Y}, {X, Y - 1}, {X, Y + 1}};
+			for (const int32 (&N)[2] : Neighbors)
+			{
+				if (!Field.Contains(N[0], N[1])) { continue; }
+				const int32 Next = Field.Index(N[0], N[1]);
+				if (Field.Surface[Next] != INDEX_NONE || Field.Top[Next] == SnowNoSurface ||
+					FMath::Abs(Field.Top[Next] - Field.Top[Index]) > StepMax) { continue; }
+				Field.Surface[Next] = Count;
+				Stack.Add(Next);
+			}
+		}
+		++Count;
+	}
+	return Count;
+}
+
+// Each surface's widest inscribed half-width: a chamfer distance from its own edge, its largest value.
+static void SnowMeasureWidths(FSnowField& Field, int32 SurfaceCount)
+{
+	constexpr float Diagonal = 1.41421356f;
+	TArray<float> Distance;
+	Distance.Init(0.0f, Field.Top.Num());
+	auto Relax = [&Field, &Distance](int32 X, int32 Y, int32 DX, int32 DY, float Step)
+	{
+		const int32 Index = Field.Index(X, Y);
+		if (!Field.Contains(X + DX, Y + DY)) { Distance[Index] = FMath::Min(Distance[Index], Step); return; }
+		const int32 Other = Field.Index(X + DX, Y + DY);
+		const float Through = Field.Surface[Other] == Field.Surface[Index] ? Distance[Other] + Step : Step;
+		Distance[Index] = FMath::Min(Distance[Index], Through);
+	};
+	for (int32 Index = 0; Index < Field.Top.Num(); ++Index)
+	{
+		Distance[Index] = Field.Surface[Index] == INDEX_NONE ? 0.0f : TNumericLimits<float>::Max();
+	}
+	for (int32 Y = 0; Y < Field.NY; ++Y)
+	{
+		for (int32 X = 0; X < Field.NX; ++X)
+		{
+			if (Field.Surface[Field.Index(X, Y)] == INDEX_NONE) { continue; }
+			Relax(X, Y, -1, 0, 1.0f);
+			Relax(X, Y, 0, -1, 1.0f);
+			Relax(X, Y, -1, -1, Diagonal);
+			Relax(X, Y, 1, -1, Diagonal);
+		}
+	}
+	for (int32 Y = Field.NY - 1; Y >= 0; --Y)
+	{
+		for (int32 X = Field.NX - 1; X >= 0; --X)
+		{
+			if (Field.Surface[Field.Index(X, Y)] == INDEX_NONE) { continue; }
+			Relax(X, Y, 1, 0, 1.0f);
+			Relax(X, Y, 0, 1, 1.0f);
+			Relax(X, Y, 1, 1, Diagonal);
+			Relax(X, Y, -1, 1, Diagonal);
+		}
+	}
+	Field.HalfWidth.Init(0.0f, SurfaceCount);
+	for (int32 Index = 0; Index < Field.Top.Num(); ++Index)
+	{
+		if (Field.Surface[Index] != INDEX_NONE)
+		{
+			Field.HalfWidth[Field.Surface[Index]] = FMath::Max(Field.HalfWidth[Field.Surface[Index]], Distance[Index]);
+		}
+	}
+}
+
+// Values averaged over a (2 Radius + 1) square of the same surface, only where Include holds.
+static void SnowAverageOnSurface(const FSnowField& Field, const TArray<float>& Source, int32 Radius,
+	TFunctionRef<bool(int32)> Include, TArray<float>& Out)
+{
+	Out = Source;
+	for (int32 Y = 0; Y < Field.NY; ++Y)
+	{
+		for (int32 X = 0; X < Field.NX; ++X)
+		{
+			const int32 Index = Field.Index(X, Y);
+			if (!Include(Index)) { continue; }
+			const int32 Label = Field.Surface[Index];
+			double Sum = 0.0;
+			int32 Count = 0;
+			for (int32 DY = -Radius; DY <= Radius; ++DY)
+			{
+				for (int32 DX = -Radius; DX <= Radius; ++DX)
+				{
+					if (!Field.Contains(X + DX, Y + DY)) { continue; }
+					const int32 Other = Field.Index(X + DX, Y + DY);
+					if (Field.Surface[Other] != Label || !Include(Other)) { continue; }
+					Sum += Source[Other];
+					++Count;
+				}
+			}
+			Out[Index] = static_cast<float>(Sum / Count);
+		}
+	}
+}
+
+static float SnowSlope(const FSnowField& Field, int32 X, int32 Y, int32 DX, int32 DY)
+{
+	const int32 Label = Field.Surface[Field.Index(X, Y)];
+	auto Same = [&Field, Label](int32 PX, int32 PY)
+	{
+		return Field.Contains(PX, PY) && Field.Surface[Field.Index(PX, PY)] == Label;
+	};
+	for (const int32 Reach : {2, 1})
+	{
+		if (Same(X + DX * Reach, Y + DY * Reach) && Same(X - DX * Reach, Y - DY * Reach))
+		{
+			return (Field.Smooth[Field.Index(X + DX * Reach, Y + DY * Reach)] -
+				Field.Smooth[Field.Index(X - DX * Reach, Y - DY * Reach)]) / (2.0f * Reach * Field.Cell);
+		}
+	}
+	const float Here = Field.Smooth[Field.Index(X, Y)];
+	if (Same(X + DX, Y + DY)) { return (Field.Smooth[Field.Index(X + DX, Y + DY)] - Here) / Field.Cell; }
+	if (Same(X - DX, Y - DY)) { return (Here - Field.Smooth[Field.Index(X - DX, Y - DY)]) / Field.Cell; }
+	return 0.0f;
+}
+
+static float SnowCellDepth(const FSnowField& Field, int32 X, int32 Y, const AcWinterRoofSnowMesh::FSettings& Settings)
+{
+	const int32 Index = Field.Index(X, Y);
+	if (!Field.Takes[Index] || Field.Top[Index] < Settings.MinHeightCm) { return 0.0f; }
+	const float GX = Field.GradientX[Index];
+	const float GY = Field.GradientY[Index];
+	const float NormalZ = FMath::InvSqrt(1.0f + GX * GX + GY * GY);
+	if (NormalZ < Settings.BareSlope) { return 0.0f; }
+	float Depth = Settings.ThicknessCm *
+		(0.2f + 0.8f * FMath::SmoothStep(Settings.BareSlope, Settings.FullSlope, NormalZ));
+	// The pitch facing the wind is scoured; its lee holds a little more.
+	const float Facing = (-GX * Settings.WindFrom.X - GY * Settings.WindFrom.Y) * NormalZ;
+	Depth *= 1.0f - Settings.WindScour * FMath::Clamp(Facing / 0.6f, 0.0f, 1.0f) +
+		0.12f * FMath::Clamp(-Facing / 0.6f, 0.0f, 1.0f);
+	// Against the surface's own tangent plane: whatever rises above it nearby (the far pitch of a
+	// valley, a chimney, a wall) drifts snow in, and a ridge falling away on both sides loses some.
+	const float Here = Field.Smooth[Index];
+	float Above = 0.0f;
+	float Below = 0.0f;
+	int32 Samples = 0;
+	for (const int32 Reach : {4, 9})
+	{
+		for (int32 Direction = 0; Direction < 12; ++Direction)
+		{
+			static constexpr float Cosine[] = {1, 0.866f, 0.5f, 0, -0.5f, -0.866f, -1, -0.866f, -0.5f, 0, 0.5f, 0.866f};
+			const float Cos = Cosine[Direction];
+			const float Sin = Cosine[(Direction + 9) % 12];
+			++Samples;
+			const int32 PX = X + FMath::RoundToInt32(Cos * Reach);
+			const int32 PY = Y + FMath::RoundToInt32(Sin * Reach);
+			if (!Field.Contains(PX, PY)) { continue; }
+			const float Other = Field.Top[Field.Index(PX, PY)];
+			if (Other == SnowNoSurface) { continue; }
+			const float Plane = Here + (GX * (PX - X) + GY * (PY - Y)) * Field.Cell;
+			Above += FMath::Clamp(Other - Plane, 0.0f, 60.0f);
+			Below += FMath::Clamp(Plane - Other, 0.0f, 60.0f);
+		}
+	}
+	Above /= Samples;
+	Below /= Samples;
+	Depth *= 1.0f - 0.2f * FMath::Clamp(Below / 15.0f, 0.0f, 1.0f);
+	// Snow never lies evenly: broad drifts and lumps swell and thin it, so a thin pitch opens in patches
+	// where the shingles show through.
+	const FVector2f At = Field.Origin + FVector2f((X + 0.5f) * Field.Cell, (Y + 0.5f) * Field.Cell);
+	const float Drift = SnowValueNoise(At.X / SnowDriftCm, At.Y / SnowDriftCm, Settings.Seed);
+	const float Lump = SnowValueNoise(At.X / SnowLumpCm, At.Y / SnowLumpCm, Settings.Seed + 1);
+	// Summed value noise huddles around its middle: stretch it so the full swing is reached. A drift swells the
+	// slab further than a hollow thins it, so the cap stays whole on the shallow pitches.
+	const float Swing = FMath::Clamp((0.65f * Drift + 0.35f * Lump - 0.5f) * 3.5f, -1.0f, 1.0f);
+	if (Field.IsNarrow(Field.Surface[Index]))
+	{
+		const float WidthCm = 2.0f * Field.HalfWidth[Field.Surface[Index]] * Field.Cell;
+		const float Dust = SnowValueNoise(At.X / 36.0f, At.Y / 36.0f, Settings.Seed + 7);
+		const float Scoured = FMath::Clamp(1.0f + Settings.Variation * (Dust - 0.55f) * 4.0f, 0.0f, 1.5f);
+		// A railing has just a hand's width of top. Keep a rounded pillow along
+		// the span, with a little extra depth on the wider post heads.
+		const float Pillow = Field.bSmallProp ? FMath::Min(12.0f, 6.0f + 0.22f * WidthCm) : 4.0f + 0.04f * WidthCm;
+		return Settings.Affinity * FMath::Min(Depth, Pillow * (Field.bSmallProp ? 0.6f + 0.4f * Scoured : Scoured));
+	}
+	// The short, steep windward faces shed most of their blanket. Let hollow patches
+	// sink down between shingle courses, leaving the lips and ridge visible. Concave
+	// areas refill; the shallow apron at the foot of each pitch still rolls over.
+	const float Steep = 1.0f - FMath::SmoothStep(0.48f, 0.84f, NormalZ);
+	const float Scour = Steep * FMath::Clamp(0.9f + Facing * 0.55f, 0.0f, 1.3f);
+	// Keep a thin base between the hollows. A purely multiplicative falloff on both
+	// slope and exposure would strip the entire windward pitch down to its shingles.
+	Depth = FMath::Max(Depth * (1.0f - 0.55f * Scour), Settings.ThicknessCm * (0.36f - 0.08f * Facing));
+	Depth *= 1.0f + Settings.Variation * (Swing > 0.0f ? Swing : (0.5f + 1.35f * Steep) * Swing);
+	// Long wind ripples cross the broad drifts. Break the lee blanket in a few
+	// deeper troughs while leaving the shallow apron and sheltered valleys full.
+	if (Steep > 0.0f && Settings.Variation > 0.0f)
+	{
+		const float Ripple = SnowValueNoise(FVector2f::DotProduct(At, Settings.WindFrom) / 48.0f + Drift,
+			FVector2f::CrossProduct(At, Settings.WindFrom) / 130.0f, Settings.Seed + 13);
+		const float Trough = 1.0f - FMath::SmoothStep(0.06f, 0.34f, Ripple);
+		Depth += Steep * Settings.Variation * (9.0f * (Ripple - 0.5f) - 13.0f * Trough);
+		Depth = FMath::Max(Depth, Settings.MinThicknessCm);
+	}
+	Depth += FMath::Min(Settings.MaxBuildupCm, 0.9f * Above);
+	Depth = FMath::Min(Depth, 4.0f + 0.8f * Field.HalfWidth[Field.Surface[Index]] * Field.Cell);
+	return Depth * Settings.Affinity;
+}
+
+// A short fringe at occasional run-off points. Keep the bases embedded in the lower
+// roll. Only a clear drop off a sloping roof can grow one, never rails or internal seams.
+static void SnowIcicles(const FSnowField& Field, FSnowMeshBuilder& Mesh, int32 RingA, int32 RingB, uint32 Seed)
+{
+	const FVector3f A = Mesh.Positions[RingA + 1];
+	const FVector3f B = Mesh.Positions[RingB + 1];
+	const FVector3f Mid = 0.5f * (A + B);
+	const FVector2f Edge(B.X - A.X, B.Y - A.Y);
+	if (Edge.SizeSquared() < 14.0f * 14.0f || FMath::Abs(B.Z - A.Z) > 10.0f || Mesh.Depths[RingA] < 9.0f) { return; }
+	const FVector2f Out = FVector2f(Edge.Y, -Edge.X).GetSafeNormal();
+	const FVector2f At = (FVector2f(Mid.X, Mid.Y) - Field.Origin) / Field.Cell;
+	const int32 X = FMath::FloorToInt32(At.X);
+	const int32 Y = FMath::FloorToInt32(At.Y);
+	if (SnowHash(X, Y, Seed + 25) > 0.18f) { return; }
+	const FVector2f Inside = At - Out * ((Mesh.Depths[RingA] + 25.0f) / Field.Cell);
+	const int32 IX = FMath::FloorToInt32(Inside.X);
+	const int32 IY = FMath::FloorToInt32(Inside.Y);
+	if (!Field.Contains(IX, IY)) { return; }
+	const int32 Cell = Field.Index(IX, IY);
+	if (Out.X * Field.GradientX[Cell] + Out.Y * Field.GradientY[Cell] > -0.28f ||
+		(Field.Contains(X, Y) && Field.Top[Field.Index(X, Y)] > Mid.Z - 50.0f)) { return; }
+
+	for (int32 Spike = 0; Spike < 3; ++Spike)
+	{
+		const float Size = SnowHash(X, Y, Seed + 26 + Spike);
+		const float Length = 13.0f + Size * 26.0f;
+		const float Width = 1.8f + Size * 1.6f;
+		const FVector3f Base = FMath::Lerp(A, B, 0.16f + Spike * 0.34f) + FVector3f(-Out.X * 3, -Out.Y * 3, 4);
+		const int32 Tip = Mesh.Add(Base - FVector3f(0, 0, Length), 1.0f, true);
+		constexpr int32 Sides = 5;
+		for (int32 Side = 0; Side < Sides; ++Side)
+		{
+			float Sin = 0.0f;
+			float Cos = 0.0f;
+			FMath::SinCos(&Sin, &Cos, Side * (UE_TWO_PI / Sides));
+			Mesh.Add(Base + FVector3f(Cos * Width, Sin * Width, 0), Width, true);
+			Mesh.Triangle(Tip + 1 + Side, Tip, Tip + 1 + (Side + 1) % Sides);
+		}
+	}
+}
+
+// One surface's slab: marching squares over its snow coverage on a MeshStep node grid, the top fanned from
+// each square's inside polygon, the edge rolled over into a cornice.
+static void SnowMeshSurface(const FSnowField& Field, const FSnowSurfaceCells& Surface, int32 Step, uint32 Seed, bool bNarrow, FSnowMeshBuilder& Mesh)
+{
+	const int32 NodeX0 = Surface.MinX / Step - 1;
+	const int32 NodeY0 = Surface.MinY / Step - 1;
+	const int32 NodesX = Surface.MaxX / Step + 3 - NodeX0;
+	const int32 NodesY = Surface.MaxY / Step + 3 - NodeY0;
+	const int32 NodeCount = NodesX * NodesY;
+	TArray<float> Coverage;
+	TArray<double> Height;
+	TArray<double> Depth;
+	TArray<double> SlopeX;
+	TArray<double> SlopeY;
+	TArray<double> CentreX;
+	TArray<double> CentreY;
+	TArray<int32> Count;
+	CentreX.SetNumZeroed(NodeCount);
+	CentreY.SetNumZeroed(NodeCount);
+	Coverage.SetNumZeroed(NodeCount);
+	Height.SetNumZeroed(NodeCount);
+	Depth.SetNumZeroed(NodeCount);
+	SlopeX.SetNumZeroed(NodeCount);
+	SlopeY.SetNumZeroed(NodeCount);
+	Count.SetNumZeroed(NodeCount);
+	const float Share = 1.0f / (4.0f * Step * Step);
+	for (const int32 Cell : Surface.Cells)
+	{
+		const int32 X = Cell % Field.NX;
+		const int32 Y = Cell / Field.NX;
+		// A node's box is the 2 Step square of cells centred on its corner: each cell falls in four.
+		for (int32 NY = Y / Step; NY <= Y / Step + 1; ++NY)
+		{
+			for (int32 NX = X / Step; NX <= X / Step + 1; ++NX)
+			{
+				const int32 Node = (NY - NodeY0) * NodesX + (NX - NodeX0);
+				Coverage[Node] += Share;
+				Height[Node] += Field.Smooth[Cell] + Field.Depth[Cell];
+				Depth[Node] += Field.Depth[Cell];
+				SlopeX[Node] += Field.GradientX[Cell];
+				SlopeY[Node] += Field.GradientY[Cell];
+				CentreX[Node] += Field.Origin.X + (X + 0.5f) * Field.Cell;
+				CentreY[Node] += Field.Origin.Y + (Y + 0.5f) * Field.Cell;
+				++Count[Node];
+			}
+		}
+	}
+	const float NodeCm = Step * Field.Cell;
+	auto NodePosition = [&](int32 Node)
+	{
+		return Field.Origin + FVector2f((Node % NodesX + NodeX0) * NodeCm, (Node / NodesX + NodeY0) * NodeCm);
+	};
+	// The node's covered cells average to their own centre, which near an edge lies inside of the node.
+	auto NodeHeight = [&](int32 Node, const FVector2f& At)
+	{
+		const double Inverse = 1.0 / Count[Node];
+		const double OffsetX = At.X - CentreX[Node] * Inverse;
+		const double OffsetY = At.Y - CentreY[Node] * Inverse;
+		return static_cast<float>((Height[Node] + SlopeX[Node] * OffsetX + SlopeY[Node] * OffsetY) * Inverse);
+	};
+	TArray<int32> Corners;
+	Corners.Init(INDEX_NONE, NodeCount);
+	TMap<uint64, int32> Edges;
+	TMap<int32, FVector2f> Outward;
+	TArray<TPair<int32, int32>> Boundary;
+	auto Corner = [&](int32 Node)
+	{
+		if (Corners[Node] == INDEX_NONE)
+		{
+			const FVector2f At = NodePosition(Node);
+			const float NodeDepth = static_cast<float>(Depth[Node] / Count[Node]);
+			Corners[Node] = Mesh.Add(FVector3f(At.X, At.Y, NodeHeight(Node, At)), NodeDepth, false);
+		}
+		return Corners[Node];
+	};
+	auto Edge = [&](int32 In, int32 Out)
+	{
+		const uint64 Key = (static_cast<uint64>(FMath::Min(In, Out)) << 32) | static_cast<uint32>(FMath::Max(In, Out));
+		if (const int32* Found = Edges.Find(Key)) { return *Found; }
+		const float T = FMath::Clamp((Coverage[In] - SnowIso) / FMath::Max(Coverage[In] - Coverage[Out], 1.0e-4f), 0.0f, 1.0f);
+		const FVector2f At = FMath::Lerp(NodePosition(In), NodePosition(Out), T);
+		const float NodeDepth = static_cast<float>(Depth[In] / Count[In]);
+		const int32 Vertex = Mesh.Add(FVector3f(At.X, At.Y, NodeHeight(In, At)), NodeDepth, false);
+		Edges.Add(Key, Vertex);
+		return Vertex;
+	};
+	TArray<FSnowPolygonPoint, TInlineAllocator<8>> Polygon;
+	auto Emit = [&]()
+	{
+		for (int32 Index = 1; Index + 1 < Polygon.Num(); ++Index)
+		{
+			Mesh.Triangle(Polygon[0].Vertex, Polygon[Index].Vertex, Polygon[Index + 1].Vertex);
+		}
+		for (int32 Index = 0; Index < Polygon.Num(); ++Index)
+		{
+			const FSnowPolygonPoint& From = Polygon[Index];
+			const FSnowPolygonPoint& To = Polygon[(Index + 1) % Polygon.Num()];
+			if (From.bEdge && To.bEdge && From.Vertex != To.Vertex)
+			{
+				// The polygon runs counter-clockwise from above, so the snow lies to the left of this edge.
+				Boundary.Emplace(From.Vertex, To.Vertex);
+				const FVector3f Along = Mesh.Positions[To.Vertex] - Mesh.Positions[From.Vertex];
+				const FVector2f Out = FVector2f(Along.Y, -Along.X).GetSafeNormal();
+				Outward.FindOrAdd(From.Vertex, FVector2f::ZeroVector) += Out;
+				Outward.FindOrAdd(To.Vertex, FVector2f::ZeroVector) += Out;
+			}
+		}
+	};
+	for (int32 Y = 0; Y + 1 < NodesY; ++Y)
+	{
+		for (int32 X = 0; X + 1 < NodesX; ++X)
+		{
+			const int32 Nodes[4] = {Y * NodesX + X, Y * NodesX + X + 1, (Y + 1) * NodesX + X + 1, (Y + 1) * NodesX + X};
+			bool bIn[4];
+			int32 Inside = 0;
+			for (int32 K = 0; K < 4; ++K)
+			{
+				bIn[K] = Coverage[Nodes[K]] >= SnowIso;
+				Inside += bIn[K] ? 1 : 0;
+			}
+			if (Inside == 0) { continue; }
+			const bool bSaddle = Inside == 2 && bIn[0] == bIn[2];
+			const float Centre = 0.25f * (Coverage[Nodes[0]] + Coverage[Nodes[1]] + Coverage[Nodes[2]] + Coverage[Nodes[3]]);
+			if (bSaddle && Centre < SnowIso)
+			{
+				// Two separate corners: a triangle each.
+				for (int32 K = 0; K < 4; ++K)
+				{
+					if (!bIn[K]) { continue; }
+					const int32 Previous = (K + 3) % 4;
+					const int32 Next = (K + 1) % 4;
+					Polygon.Reset();
+					Polygon.Add({Edge(Nodes[K], Nodes[Previous]), true});
+					Polygon.Add({Corner(Nodes[K]), false});
+					Polygon.Add({Edge(Nodes[K], Nodes[Next]), true});
+					Emit();
+				}
+				continue;
+			}
+			Polygon.Reset();
+			for (int32 K = 0; K < 4; ++K)
+			{
+				const int32 Next = (K + 1) % 4;
+				if (bIn[K]) { Polygon.Add({Corner(Nodes[K]), false}); }
+				if (bIn[K] != bIn[Next])
+				{
+					Polygon.Add({bIn[K] ? Edge(Nodes[K], Nodes[Next]) : Edge(Nodes[Next], Nodes[K]), true});
+				}
+			}
+			Emit();
+		}
+	}
+	// The cornice: each edge vertex grows a ring across the edge, the first point the edge vertex itself so
+	// the slab's top rounds into it.
+	TMap<int32, int32> Rings; // edge vertex -> index of its ring's second point
+	auto Ring = [&](int32 Vertex)
+	{
+		if (const int32* Found = Rings.Find(Vertex)) { return *Found; }
+		const FVector2f Out = Outward.FindRef(Vertex).GetSafeNormal();
+		if (bNarrow)
+		{
+			const float Inset = FMath::Min(0.35f * Field.Cell, Mesh.Depths[Vertex] * 0.6f);
+			Mesh.Positions[Vertex] -= FVector3f(Out.X * Inset, Out.Y * Inset, 0);
+		}
+		const FVector3f Top = Mesh.Positions[Vertex];
+		const float Radius = bNarrow ? (Field.bSmallProp ? 4.0f : 0.9f) : FMath::Clamp(1.1f * Mesh.Depths[Vertex], 5.0f, 45.0f);
+		// Down through the slab, the cell the slab is lifted onto the courses' lips, and the hang.
+		const float Drop = Mesh.Depths[Vertex] + (bNarrow ? 1.0f : Field.Cell + SnowRollHang * Radius);
+		const int32 First = Mesh.Positions.Num();
+		for (int32 K = 1; K < SnowRollSteps; ++K)
+		{
+			Mesh.Add(Top + FVector3f(Out.X * SnowRollOut[K] * Radius, Out.Y * SnowRollOut[K] * Radius, -SnowRollDown[K] * Drop),
+				Mesh.Depths[Vertex], true);
+		}
+		Mesh.Rolled[Vertex] = 255;
+		Rings.Add(Vertex, First);
+		return First;
+	};
+	for (const TPair<int32, int32>& Segment : Boundary)
+	{
+		const int32 RingA = Ring(Segment.Key);
+		const int32 RingB = Ring(Segment.Value);
+		if (!bNarrow && Step >= 4) { SnowIcicles(Field, Mesh, RingA, RingB, Seed); }
+		for (int32 K = 0; K + 1 < SnowRollSteps; ++K)
+		{
+			const int32 A0 = K == 0 ? Segment.Key : RingA + K - 1;
+			const int32 B0 = K == 0 ? Segment.Value : RingB + K - 1;
+			const int32 A1 = RingA + K;
+			const int32 B1 = RingB + K;
+			Mesh.Triangle(A0, A1, B0);
+			Mesh.Triangle(B0, A1, B1);
+		}
+	}
+}
+
+bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSettings& Settings,
+	FProcMeshSection& OutSection, FStats* OutStats)
+{
+	OutSection.Reset();
+	if (Triangles.IsEmpty() || Settings.Affinity <= 0.0f || Settings.MeshStep < 1) { return false; }
+	FBox2f Bounds(ForceInit);
+	for (const FTriangle& Triangle : Triangles)
+	{
+		Bounds += FVector2f(Triangle.A.X, Triangle.A.Y);
+		Bounds += FVector2f(Triangle.B.X, Triangle.B.Y);
+		Bounds += FVector2f(Triangle.C.X, Triangle.C.Y);
+	}
+	const FVector2f Size = Bounds.GetSize();
+	FSnowField Field;
+	Field.bSmallProp = FMath::Max(Size.X, Size.Y) < 300.0f;
+	Field.Cell = FMath::Max(Settings.CellCm, FMath::Sqrt(Size.X * Size.Y / FMath::Max(Settings.MaxCells, 1)));
+	// Margin enough for the node grid's outside ring.
+	const float Margin = Field.Cell * (Settings.MeshStep * 2 + 2);
+	Field.Origin = Bounds.Min - FVector2f(Margin);
+	Field.NX = FMath::CeilToInt32((Size.X + 2.0f * Margin) / Field.Cell);
+	Field.NY = FMath::CeilToInt32((Size.Y + 2.0f * Margin) / Field.Cell);
+	const int32 Cells = Field.NX * Field.NY;
+	if (Cells <= 0 || Cells > Settings.MaxCells * 2) { return false; }
+	Field.Top.Init(SnowNoSurface, Cells);
+	Field.Takes.Init(0, Cells);
+	Field.Surface.Init(INDEX_NONE, Cells);
+	for (const FTriangle& Triangle : Triangles)
+	{
+		SnowRasterize(Field, Triangle, Settings.BareSlope);
+	}
+	const int32 SurfaceCount = SnowLabelSurfaces(Field);
+	SnowMeasureWidths(Field, SurfaceCount);
+	// The slab rests on the courses' upper lips, not their mean, so no course edge pokes through a thin slab.
+	TArray<float> Lips = Field.Top;
+	for (int32 Y = 0; Y < Field.NY; ++Y)
+	{
+		for (int32 X = 0; X < Field.NX; ++X)
+		{
+			const int32 Index = Field.Index(X, Y);
+			if (Field.Top[Index] == SnowNoSurface) { continue; }
+			for (int32 DY = -1; DY <= 1; ++DY)
+			{
+				for (int32 DX = -1; DX <= 1; ++DX)
+				{
+					if (!Field.Contains(X + DX, Y + DY)) { continue; }
+					const int32 Other = Field.Index(X + DX, Y + DY);
+					if (Field.Surface[Other] == Field.Surface[Index]) { Lips[Index] = FMath::Max(Lips[Index], Field.Top[Other]); }
+				}
+			}
+		}
+	}
+	SnowAverageOnSurface(Field, Lips, 2, [&Field](int32 Index) { return Field.Top[Index] != SnowNoSurface; }, Field.Smooth);
+	Field.GradientX.Init(0.0f, Cells);
+	Field.GradientY.Init(0.0f, Cells);
+	TArray<float> Raw;
+	Raw.Init(0.0f, Cells);
+	for (int32 Y = 0; Y < Field.NY; ++Y)
+	{
+		for (int32 X = 0; X < Field.NX; ++X)
+		{
+			const int32 Index = Field.Index(X, Y);
+			if (Field.Top[Index] == SnowNoSurface) { continue; }
+			Field.GradientX[Index] = SnowSlope(Field, X, Y, 1, 0);
+			Field.GradientY[Index] = SnowSlope(Field, X, Y, 0, 1);
+		}
+	}
+	for (int32 Y = 0; Y < Field.NY; ++Y)
+	{
+		for (int32 X = 0; X < Field.NX; ++X)
+		{
+			if (Field.Top[Field.Index(X, Y)] != SnowNoSurface) { Raw[Field.Index(X, Y)] = SnowCellDepth(Field, X, Y, Settings); }
+		}
+	}
+	// Soften the depth across each surface so the buildup and scour drift rather than step.
+	TArray<float> Softer;
+	auto HasSnow = [&Raw](int32 Index) { return Raw[Index] > 0.0f; };
+	SnowAverageOnSurface(Field, Raw, 2, HasSnow, Softer);
+	SnowAverageOnSurface(Field, Softer, 2, HasSnow, Field.Depth);
+	TMap<int32, FSnowSurfaceCells> Surfaces;
+	int32 SnowCells = 0;
+	for (int32 Index = 0; Index < Cells; ++Index)
+	{
+		if (Raw[Index] <= 0.0f) { continue; }
+		const bool bNarrow = Field.IsNarrow(Field.Surface[Index]);
+		if (bNarrow)
+		{
+			if (Field.Depth[Index] < 2.2f * Settings.Affinity) { continue; }
+		}
+		else
+		{
+			// A thin patch on a pitch has no free edge. Lower the continuous skin
+			// between courses so the shingle lips reveal it naturally. Cutting a hole
+			// here would roll a second cornice around the rim of every scoured patch.
+			const float Slope = FMath::Sqrt(FMath::Square(Field.GradientX[Index]) + FMath::Square(Field.GradientY[Index]));
+			const float Pitch = FMath::SmoothStep(0.8f, 1.4f, Slope);
+			const float Thin = 1.0f - FMath::SmoothStep(Settings.MinThicknessCm, 14.0f, Field.Depth[Index]);
+			if (Pitch * Thin > 0.0f && Settings.Variation > 0.0f)
+			{
+				// Look up and down the pitch for an eave or the opposite face of a ridge.
+				// Scour isolated pockets there. Sinking a whole hollow exposes every course
+				// in parallel even though the depth varies from one shingle to the next.
+				const int32 X = Index % Field.NX;
+				const int32 Y = Index / Field.NX;
+				const float Reach = 85.0f / (Field.Cell * Slope);
+				const int32 DX = FMath::RoundToInt32(Reach * Field.GradientX[Index]);
+				const int32 DY = FMath::RoundToInt32(Reach * Field.GradientY[Index]);
+				auto IsExposed = [&](int32 PX, int32 PY)
+				{
+					if (!Field.Contains(PX, PY)) { return true; }
+					const int32 Other = Field.Index(PX, PY);
+					return Field.Surface[Other] != Field.Surface[Index] ||
+						Field.GradientX[Index] * Field.GradientX[Other] + Field.GradientY[Index] * Field.GradientY[Other] < 0.0f;
+				};
+				const bool bExposed = IsExposed(X + DX, Y + DY) || IsExposed(X - DX, Y - DY);
+				const FVector2f At = Field.Origin + FVector2f(X, Y) * Field.Cell;
+				const float Patch = 0.65f * SnowValueNoise(At.X / 82.0f, At.Y / 82.0f, Settings.Seed + 17) +
+					0.35f * SnowValueNoise(At.X / 29.0f, At.Y / 29.0f, Settings.Seed + 23);
+				const float Start = bExposed ? 0.34f : 0.56f;
+				const float Pocket = FMath::SmoothStep(Start, Start + 0.32f, Patch);
+				Field.Smooth[Index] -= Pitch * Thin * Pocket * (Field.Cell * Slope + 5.0f);
+			}
+		}
+		FSnowSurfaceCells& Surface = Surfaces.FindOrAdd(Field.Surface[Index]);
+		const int32 X = Index % Field.NX;
+		const int32 Y = Index / Field.NX;
+		Surface.Cells.Add(Index);
+		Surface.MinX = FMath::Min(Surface.MinX, X);
+		Surface.MinY = FMath::Min(Surface.MinY, Y);
+		Surface.MaxX = FMath::Max(Surface.MaxX, X);
+		Surface.MaxY = FMath::Max(Surface.MaxY, Y);
+		++SnowCells;
+	}
+	FSnowMeshBuilder Mesh;
+	int32 Meshed = 0;
+	for (const TPair<int32, FSnowSurfaceCells>& Pair : Surfaces)
+	{
+		// A beam, a wall top or a small hood keeps its shape on a finer grid.
+		const FSnowSurfaceCells& Surface = Pair.Value;
+		const float HalfWidth = Field.HalfWidth[Pair.Key];
+		// Small isolated bits of wall trim make a beaded fringe. Keep continuous rails and broad post tops.
+		const int32 Span = FMath::Max(Surface.MaxX - Surface.MinX, Surface.MaxY - Surface.MinY) + 1;
+		if (Surfaces.Num() > 1 && Span < 8 && Surface.Cells.Num() < 36) { continue; }
+		const bool bNarrow = Field.IsNarrow(Pair.Key);
+		const int32 Step = FMath::Clamp(FMath::FloorToInt32(HalfWidth * 0.65f), 1, Settings.MeshStep);
+		// Too small for any node's box to be half covered: a rail top or a sill.
+		if (Surface.Cells.Num() < 2 * Step * Step) { continue; }
+		SnowMeshSurface(Field, Surface, Step, Settings.Seed, bNarrow, Mesh);
+		++Meshed;
+	}
+	if (OutStats)
+	{
+		OutStats->Cells = Cells;
+		OutStats->SnowCells = SnowCells;
+		OutStats->Surfaces = Meshed;
+		OutStats->Triangles = Mesh.Triangles.Num() / 3;
+	}
+	if (Mesh.Triangles.IsEmpty()) { return false; }
+	TArray<FVector3f> Normals;
+	Normals.Init(FVector3f::ZeroVector, Mesh.Positions.Num());
+	for (int32 Index = 0; Index + 2 < Mesh.Triangles.Num(); Index += 3)
+	{
+		const int32 A = Mesh.Triangles[Index];
+		const int32 B = Mesh.Triangles[Index + 1];
+		const int32 C = Mesh.Triangles[Index + 2];
+		const FVector3f Face = FVector3f::CrossProduct(Mesh.Positions[B] - Mesh.Positions[A], Mesh.Positions[C] - Mesh.Positions[A]);
+		Normals[A] += Face;
+		Normals[B] += Face;
+		Normals[C] += Face;
+	}
+	OutSection.ProcVertexBuffer.Reserve(Mesh.Positions.Num());
+	for (int32 Index = 0; Index < Mesh.Positions.Num(); ++Index)
+	{
+		FProcMeshVertex Vertex;
+		const FVector3f Normal = Normals[Index].GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+		const FVector3f Across = FMath::Abs(Normal.X) < 0.9f ? FVector3f::ForwardVector : FVector3f::RightVector;
+		Vertex.Position = FVector(Mesh.Positions[Index]);
+		Vertex.Normal = FVector(Normal);
+		Vertex.Tangent = FProcMeshTangent(FVector((Across - Normal * FVector3f::DotProduct(Normal, Across)).GetSafeNormal()), false);
+		Vertex.Color = FColor(static_cast<uint8>(FMath::Clamp(Mesh.Depths[Index] / DepthColorScaleCm, 0.0f, 255.0f)),
+			Mesh.Rolled[Index], 0, 255);
+		Vertex.UV0 = FVector2D(Mesh.Positions[Index].X / 100.0f, Mesh.Positions[Index].Y / 100.0f);
+		OutSection.ProcVertexBuffer.Add(Vertex);
+		OutSection.SectionLocalBox += Vertex.Position;
+	}
+	// The engine draws a triangle's front where cross(B - A, C - A) faces away (as its own box mesh is wound).
+	OutSection.ProcIndexBuffer.Reserve(Mesh.Triangles.Num());
+	for (int32 Index = 0; Index + 2 < Mesh.Triangles.Num(); Index += 3)
+	{
+		OutSection.ProcIndexBuffer.Append({static_cast<uint32>(Mesh.Triangles[Index]), static_cast<uint32>(Mesh.Triangles[Index + 2]),
+			static_cast<uint32>(Mesh.Triangles[Index + 1])});
+	}
+	return true;
+}

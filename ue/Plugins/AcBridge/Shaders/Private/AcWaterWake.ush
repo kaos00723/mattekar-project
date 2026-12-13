@@ -351,4 +351,99 @@ float AcWaterWadingWake(float3 P, float Clock, float4 Body, float4 Motion, float
 		UnusedPush, UnusedPileUp, UnusedCoreClear);
 }
 
+// Each moving creature or remote player contributes a body and motion (same layout
+// as the player), then four (relative XY, age in seconds, strength) path samples.
+// The CPU packs the nearest four first. A zero radius terminates the list.
+float AcWaterMoverWakes(float3 P, FWSVector2 AbsXY, float Clock, float4 Movers[24],
+	float4 MoverOwners, float SurfaceOwner,
+	inout float2 Grad, inout float2 PushCm, inout float PileUp, inout float CoreClear)
+{
+	float Density = 0.0;
+	[loop] for (int Base = 0; Base < 24; Base += 6)
+	{
+		float4 Body = Movers[Base];
+		float R = Body.w;
+		if (R <= 0.0)
+		{
+			break;
+		}
+		// Both the sheet and its terrain fringe carry the same water-body
+		// index. Neighbouring bodies can be just centimetres apart.
+		if (MoverOwners[Base / 6] != SurfaceOwner)
+		{
+			continue;
+		}
+		float2 Offset = P.xy - Body.xy;
+		float D2 = dot(Offset, Offset);
+		// A second water plane might be directly below a bridge or cliff.
+		if (abs(P.z - Body.z) > 135.0 || D2 > 1600.0 * 1600.0)
+		{
+			continue;
+		}
+		float4 Motion = Movers[Base + 1];
+		float D = sqrt(D2);
+		float2 Radial = Offset / max(D, 1.0);
+		float Front = smoothstep(-0.68, 0.38, dot(Radial, Motion.xy));
+		float Bow = (D - R * 0.84) / (0.26 * R + 4.0);
+		float Collar = exp(-Bow * Bow) * Motion.w * Front;
+		Grad -= Radial * (0.72 * Bow * Collar);
+		Density = max(Density, 1.35 * Collar);
+
+		// Follow the path through turns. Interpolating age along the closest
+		// segment keeps the wake spreading out from the track after a stop.
+		float4 Prev = float4(Body.xy, 0.0, Motion.w);
+		float4 Hit = Prev;
+		float DistSq = D2;
+		float EndFade = 1.0;
+		[unroll] for (int Index = 2; Index < 6; ++Index)
+		{
+			float4 Next = Movers[Base + Index];
+			if (Next.w > 0.0)
+			{
+				float2 Edge = Next.xy - Prev.xy;
+				float Along = dot(P.xy - Prev.xy, Edge);
+				float EdgeSq = max(dot(Edge, Edge), 0.01);
+				float T = saturate(Along / EdgeSq);
+				float4 Sample = lerp(Prev, Next, T);
+				float2 Delta = P.xy - Sample.xy;
+				float Candidate = dot(Delta, Delta);
+				if (Candidate < DistSq)
+				{
+					DistSq = Candidate;
+					Hit = Sample;
+					// A short, newly started trail must not close into a bright
+					// semicircle around its oldest point.
+					float Beyond = max(0.0, Along - EdgeSq) * rsqrt(EdgeSq);
+					EndFade = 1.0 - smoothstep(0.0, R * 0.85, Beyond);
+				}
+				Prev = Next;
+			}
+		}
+
+		float Age = Hit.z;
+		float Strength = Hit.w * EndFade * (1.0 - smoothstep(0.24, 0.82, Age));
+		float Width = R * 0.80 + Age * clamp(Motion.z * 0.36, 64.0, 270.0);
+		float Dist = sqrt(DistSq);
+		float2 Side = (P.xy - Hit.xy) / max(Dist, 1.0);
+		float Wing = (Dist - Width) / (0.27 * R + 6.0 + 15.0 * Age);
+		float Spread = Strength * smoothstep(0.0, 0.085, Age);
+		float Crest = exp(-Wing * Wing) * Spread;
+		float Outer = Wing * 0.85 - 2.15;
+		float Ripple = exp(-Outer * Outer) * Spread;
+		float Core = (1.0 - smoothstep(0.24, 1.1, Dist / Width)) * Strength;
+		Grad -= Side * (0.89 * Wing * Crest + 0.44 * Outer * Ripple);
+		PushCm += Side * (0.16 * min(R, 65.0) * Core * smoothstep(0.0, R, Dist));
+		PileUp = max(PileUp, max(Collar, Crest));
+		CoreClear = max(CoreClear, Core);
+		Density = max(Density, 1.38 * Crest + 0.99 * Core);
+	}
+	PushCm *= min(1.0, 18.0 / max(1.0, length(PushCm)));
+	// Share one world-anchored lace lookup even where several wakes cross.
+	[branch] if (Density > 0.01)
+	{
+		return 0.86 * AcWaterWakeFoamFromDensity(Density, AcWaterWakeLace(AbsXY, 0.8, Clock));
+	}
+	return 0.0;
+}
+
 #endif

@@ -209,6 +209,14 @@ EAcChatKind AcChatTabs::KindFor(const FAcUiSystemMessage& Message, const FAcChat
 	{
 		return EAcChatKind::Screen;
 	}
+	// A Decal plugin's line (VTank's "[VTank] ..." in color 6 or 7, a /vt reply) passes its color as a retail
+	// chat type, for color only: stock Decal shows it in the main chat window whatever that type, so it reads
+	// in chat, not in the tab its color's type would pick (combat for 6, magic for 7). A Decal window target
+	// (1 main, 2-5 the floating windows) has no tab of its own here, so every target reads in chat too.
+	if (Message.bDecalPlugin)
+	{
+		return EAcChatKind::System;
+	}
 	// The types published as system lines before v108 (0, 5, 0x0D, 0x14, 0x17-0x1A) stay chat.system,
 	// as does any type this build does not know, unless the line is periodic damage in a wording that
 	// names its direction (combat; AcChatUntypedLineKind).
@@ -658,6 +666,15 @@ bool FAcChatLog::AddSystem(const FAcUiSystemMessage& Message)
 	{
 		return AddScreen(Message.Text, Message.ChatType);
 	}
+	// A Decal plugin's color is a retail chat type for color only: the line reads in chat, in the colour that type's
+	// kind has (VTank's 7 the magic blue, 6 the incoming-combat red).
+	TOptional<EAcChatKind> ColorKind;
+	if (Message.bDecalPlugin)
+	{
+		FAcUiSystemMessage ByType = Message;
+		ByType.bDecalPlugin = false;
+		ColorKind = AcChatTabs::KindFor(ByType, Self);
+	}
 	const bool bSpeaker = Message.SpeakerLength > 0 && Message.SpeakerStart >= 0 && !Message.SpeakerName.IsEmpty() &&
 		Message.SpeakerStart + Message.SpeakerLength <= Message.Text.Len();
 	// A plugin's line may carry retail's link markup (#5489): the log shows the labels and keeps the links.
@@ -667,9 +684,11 @@ bool FAcChatLog::AddSystem(const FAcUiSystemMessage& Message)
 	{
 		Add(Kind, MoveTemp(Shown), Message.ChatType);
 		Lines.Last().Links = MoveTemp(Links);
+		Lines.Last().ColorKind = ColorKind;
 		return true;
 	}
 	Add(Kind, Message.Text, Message.ChatType);
+	Lines.Last().ColorKind = ColorKind;
 	if (bSpeaker)
 	{
 		FAcChatLogLine& Added = Lines.Last();

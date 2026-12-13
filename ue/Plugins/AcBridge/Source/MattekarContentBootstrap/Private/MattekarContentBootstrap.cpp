@@ -34,6 +34,13 @@ static HANDLE BaseLease = INVALID_HANDLE_VALUE;
 static TArray<HANDLE> MountedArtifactLeases;
 static TArray<HANDLE> KeyedSlotLeases;
 static TMap<FString, FMattekarLocalBootstrapSnapshot> KeyedSlotSnapshots;
+#if WITH_EDITOR
+// A dev checkout's Local is the legacy set the nightly reconcile writes. A custom DAT folder the
+// dev tools prepared (tools/dev_custom_world.py) has a keyed slot beside it, listed in
+// editor-sources.json; a session on that folder switches to the slot, and back to this set after.
+static FString EditorSourceParent;
+static FMattekarLocalBootstrapSnapshot EditorLegacySnapshot;
+#endif
 // Whether this process holds the Local lock exclusively (the activator: it may repair the
 // active pointer) or joined the shared lease another running game already holds.
 static bool bLocalLeaseExclusive = false;
@@ -327,15 +334,15 @@ static void BootstrapLocalPointers(const FString& LocalRoot, const FString& Acti
 	Snapshot.Diagnostic = TEXT("active rejected: ") + ActiveFailure + TEXT("; backup rejected: ") + Error;
 }
 
-static bool BootstrapKeyedLocal(const FString& SourceKey, FString& OutError)
+static bool BootstrapKeyedLocal(const FString& SourceParent, const FString& SourceKey, FString& OutError)
 {
 	if (const FMattekarLocalBootstrapSnapshot* Existing = KeyedSlotSnapshots.Find(SourceKey))
 	{
 		Snapshot = *Existing;
 		return true;
 	}
-	const FString LocalRoot = LocalSourceParent / SourceKey;
-	if (!MattekarContentBootstrapPrivate::ValidateNoReparseTree(LocalSourceParent, LocalRoot, OutError) ||
+	const FString LocalRoot = SourceParent / SourceKey;
+	if (!MattekarContentBootstrapPrivate::ValidateNoReparseTree(SourceParent, LocalRoot, OutError) ||
 		!AcquireLocalLease(LocalRoot, LocalRoot / TEXT("install.lock"), OutError))
 	{
 		return false;
@@ -466,7 +473,7 @@ static void Bootstrap()
 			{
 				Error = TEXT("This DAT folder has no prepared content. In Mattekar Setup, open Manage game data folders, select it and choose Prepare now.");
 			}
-			else if (BootstrapKeyedLocal(SourceKey, Error))
+			else if (BootstrapKeyedLocal(LocalSourceParent, SourceKey, Error))
 			{
 				return;
 			}
@@ -531,8 +538,57 @@ static void Bootstrap()
 	}
 #if PLATFORM_WINDOWS
 	BootstrapLocalPointers(LocalRoot, ActivePath, BackupPath, false);
+#if WITH_EDITOR
+	if (Snapshot.HasAcceptedLocal() && MattekarContentBootstrapPrivate::HasEditorLocalSourceIndex(LocalRoot))
+	{
+		EditorSourceParent = LocalRoot;
+		EditorLegacySnapshot = Snapshot;
+	}
+#endif
 #endif
 }
+
+#if PLATFORM_WINDOWS && WITH_EDITOR
+static bool SelectEditorSessionSource(const FString& DatDirectory, const FString& OverlayDirectory,
+	bool& bOutChanged, FString& OutError)
+{
+	FString Key;
+	if (!MattekarContentBootstrapPrivate::ReadEditorLocalSourceKey(
+		EditorSourceParent, DatDirectory, OverlayDirectory, Key, OutError))
+	{
+		return false;
+	}
+	if (Key.IsEmpty())
+	{
+		// Not a prepared custom folder: the session runs on the legacy set.
+		if (Snapshot.LocalRoot != EditorLegacySnapshot.LocalRoot)
+		{
+			Snapshot = EditorLegacySnapshot;
+			bOutChanged = true;
+		}
+		return true;
+	}
+	if (Snapshot.HasAcceptedLocal() && Snapshot.LocalRoot == EditorSourceParent / Key)
+	{
+		return true;
+	}
+	// The legacy set's leases stay held for the editor's lifetime, as a keyed slot's do, so
+	// switching back to it later is only a snapshot swap.
+	if (ProcessLease != INVALID_HANDLE_VALUE)
+	{
+		KeyedSlotLeases.Add(ProcessLease);
+		ProcessLease = INVALID_HANDLE_VALUE;
+	}
+	KeyedSlotLeases.Append(MountedArtifactLeases);
+	MountedArtifactLeases.Reset();
+	if (!BootstrapKeyedLocal(EditorSourceParent, Key, OutError))
+	{
+		return false;
+	}
+	bOutChanged = true;
+	return true;
+}
+#endif
 
 FString FMattekarContentBootstrap::GetInstalledContentRoot()
 {
@@ -587,13 +643,19 @@ bool FMattekarContentBootstrap::SelectSessionSource(const FString& DatDirectory,
 		}
 		if (!Snapshot.HasAcceptedLocal() || Snapshot.LocalRoot != LocalSourceParent / Key)
 		{
-			if (!BootstrapKeyedLocal(Key, OutError))
+			if (!BootstrapKeyedLocal(LocalSourceParent, Key, OutError))
 			{
 				return false;
 			}
 			bOutChanged = true;
 		}
 	}
+#if WITH_EDITOR
+	else if (!EditorSourceParent.IsEmpty())
+	{
+		return SelectEditorSessionSource(DatDirectory, OverlayDirectory, bOutChanged, OutError);
+	}
+#endif
 #endif
 	return true;
 }

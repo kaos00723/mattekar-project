@@ -1,0 +1,16 @@
+{
+  "sounds": [
+    {
+      "file": "river_01.wav",
+      "role": "river"
+    },
+    {
+      "file": "rapids_01.wav",
+      "role": "rapids"
+    },
+    {
+      "file": "lap_01.wav",
+      "role": "lap"
+    }
+  ]
+}

@@ -195,8 +195,9 @@ private:
 	void AddDungeonNotes(uint64 Bar, int32 Eighth, TConstArrayView<FDungeonNote> Notes, float Makeup);
 	void AddHiveScore(uint64 Bar, int32 Eighth);
 	// The interiors' alternate tracks (Music card 105), one a piece in turn with the approved score:
-	// Stone below's "Sunken hall" and "Torchbearers", Resin dark's "Amber" and "Worker lines", and
-	// Citadel's "Torchlit keep", "Watchman's vault" and "Iron battlements".
+	// Stone below's "Sunken hall" and "Torchbearers", Resin dark's "Amber" and "Worker lines",
+	// Citadel's "Torchlit keep", "Watchman's vault" and "Iron battlements", and Cavern's "Crystal
+	// grotto", "Dank hollows" and "Deep chasm".
 	void AddStoneSunkenHall(uint64 Bar, int32 Eighth);
 	void AddStoneTorchbearers(uint64 Bar, int32 Eighth);
 	void AddResinAmber(uint64 Bar, int32 Eighth);
@@ -204,6 +205,9 @@ private:
 	void AddCitadelTorchlitKeep(uint64 Bar, int32 Eighth);
 	void AddCitadelWatchmansVault(uint64 Bar, int32 Eighth);
 	void AddCitadelIronBattlements(uint64 Bar, int32 Eighth);
+	void AddCavernCrystalGrotto(uint64 Bar, int32 Eighth);
+	void AddCavernDankHollows(uint64 Bar, int32 Eighth);
+	void AddCavernDeepChasm(uint64 Bar, int32 Eighth);
 	void AddFriendlyScore(uint64 Bar, int32 Eighth);
 	void AddHighlandsScore(uint64 Bar, int32 Eighth);
 	// The biomes' alternate tracks (Music card 104), one a piece in turn with the approved score:

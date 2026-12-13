@@ -15,6 +15,7 @@ from import_assets_materials import (
     _expr,
     _matte,
     _static_switch,
+    build_sea_exposure,
 )
 
 
@@ -154,6 +155,7 @@ def build_surface_response(mat, mf_obj, *, wmask, base_idx, over_idx, over_w, fi
         # marshes use organic duckweed mats and wispy bank froth from terrain_splat_water) +
         # matched fringe roughness/specular so terrain shallows hand off seamlessly to
         # M_AcWaterSurface.
+        exposure = build_sea_exposure(mat, wmask, water_shore.get_editor_property("texture"), 1840, 2090)
         classic_foam_strength = _expr(mat, unreal.MaterialExpressionScalarParameter, 1200, 1420)
         classic_foam_strength.set_editor_property("parameter_name", "WaterClassicFoamStrength")
         classic_foam_strength.set_editor_property("default_value", 1.0)
@@ -162,20 +164,21 @@ def build_surface_response(mat, mf_obj, *, wmask, base_idx, over_idx, over_w, fi
         terrain_foam.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
         terrain_foam_inputs = []
         for input_name in ("WaterMask", "SeaMask", "Coverage", "AbsXY", "Strength", "Clock",
-                           "Reduced", "WetBankRim", "ShoreType", "RoadCov"):
+                           "Reduced", "WetBankRim", "ShoreType", "RoadCov", "SeaExposure"):
             ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
             terrain_foam_inputs.append(ci)
         terrain_foam.set_editor_property("inputs", terrain_foam_inputs)
         terrain_foam.set_editor_property("include_file_paths", [COASTAL_SURF_INCLUDE])
         terrain_foam.set_editor_property("code", """
 return AcBeachWash(LWCAbsXY, saturate(SeaMask), Coverage, max(WaterMask, WetBankRim),
-    Strength, Clock * lerp(1.0, 0.35, saturate(Reduced)), ShoreType, RoadCov);
+    Strength * sqrt(SeaExposure), Clock * lerp(1.0, 0.35, saturate(Reduced)), ShoreType, RoadCov);
 """)
         if not (MEL.connect_material_expressions(wm_node, wm_pin, terrain_foam, "WaterMask") and
                 MEL.connect_material_expressions(sea_mask, "", terrain_foam, "SeaMask") and
                 MEL.connect_material_expressions(dedicated_fraction, "Coast", terrain_foam, "Coverage") and
                 MEL.connect_material_expressions(wmask, "", terrain_foam, "AbsXY") and
                 MEL.connect_material_expressions(classic_foam_strength, "", terrain_foam, "Strength") and
+                MEL.connect_material_expressions(exposure, "R", terrain_foam, "SeaExposure") and
                 MEL.connect_material_expressions(water_clock, "", terrain_foam, "Clock") and
                 MEL.connect_material_expressions(water_reduced, "", terrain_foam, "Reduced") and
                 MEL.connect_material_expressions(wr_node, wr_pin, terrain_foam, "WetBankRim") and
@@ -322,7 +325,7 @@ return r;
         water_normal.set_editor_property("description", "Issue #7686 / #7727 / #7739 world-leveled freshwater breeze, river flow, wading wake and swamp mat normal")
         water_normal.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
         wn_inputs = []
-        for input_name in ("NormalIn", "WaterMask", "SeaMask", "MarshTint", "Flow", "FlowField", "FlowOwner", "AbsXY", "Clock", "Wind", "Rain", "Reduced", "SwampMatCover", "WakeGrad"):
+        for input_name in ("NormalIn", "WaterMask", "SeaMask", "MarshTint", "Flow", "FlowField", "FlowOwner", "AbsXY", "Clock", "Wind", "Rain", "Reduced", "SwampMatCover", "WakeGrad", "SeaExposure"):
             ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
             wn_inputs.append(ci)
         water_normal.set_editor_property("inputs", wn_inputs)
@@ -371,6 +374,7 @@ return normalize(lerp(NormalIn, waterN, w));
             raise RuntimeError("failed to connect terrain normal to water breeze normal")
         if not (MEL.connect_material_expressions(wm_node, wm_pin, water_normal, "WaterMask") and
                 MEL.connect_material_expressions(sea_mask, "", water_normal, "SeaMask") and
+                MEL.connect_material_expressions(exposure, "R", water_normal, "SeaExposure") and
                 MEL.connect_material_expressions(mt_node, mt_pin, water_normal, "MarshTint") and
                 MEL.connect_material_expressions(fl_node, fl_pin, water_normal, "Flow") and
                 MEL.connect_material_expressions(water_boundary, "RGBA", water_normal, "FlowField") and

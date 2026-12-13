@@ -26,6 +26,7 @@
 #include "AcBiomeDressingDomain.h"
 #include "AcWaterDomain.h"
 #include "AcWeatherDomain.h"
+#include "AcWinterBreathDomain.h"
 #include "AcEnvironmentInteractionDomain.h"
 #include "AcAudioDomain.h"
 #include "AcMusicDomain.h"
@@ -78,6 +79,7 @@
 #include "AcRetailUiDomain.h"
 #include "AcUiModDomain.h"
 #include "AcSeasonDomain.h"
+#include "AcWinterFestiveDomain.h"
 #include "AcSettingsDomain.h"
 #include "AcSocialDomain.h"
 #include "AcServerDialogDomain.h"
@@ -269,6 +271,11 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// wind budget as they build them, so it registers first; it reads only those components.
 	Domains.Add(NewObject<UAcVegetationWindDomain>(this));
 	Domains.Add(NewObject<UAcWorldStreamer>(this));
+	// #7916: winter's festive placements stand in the landblocks the streamer has built, and its window lamps ride the
+	// rooms the streamer builds; it reads the season (registered above) and the streamer.
+	// The window dusk curve uses UAcLightingController's previous-frame sun height.
+	// The gradual fade tolerates this one-frame delay (ADR 0010).
+	Domains.Add(NewObject<UAcWinterFestiveDomain>(this));
 	// #4719: the far terrain reads the streamer's terrain record and draws past its window.
 	Domains.Add(NewObject<UAcFarTerrainDomain>(this));
 	// #2892 P2: the character autopilot steers from this frame's player pose (after the streamer's
@@ -284,6 +291,8 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// cinematic camera owns the view, so it reads that domain's actor after its tick.
 	Domains.Add(NewObject<UAcRetailCameraDomain>(this));
 	Domains.Add(NewObject<UAcWeatherDomain>(this));
+	// #7944: winter breath reads the mirrored actors, the season, this frame's camera and the weather's wind.
+	Domains.Add(NewObject<UAcWinterBreathDomain>(this));
 	// ADR 0029 P1: normalize mover/source-pose contacts once after Weather and before
 	// SurfaceResponse consumes them for snow. Later Biome/Water consumers read the same frame.
 	Domains.Add(NewObject<UAcEnvironmentInteractionDomain>(this));

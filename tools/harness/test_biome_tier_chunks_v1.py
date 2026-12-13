@@ -115,5 +115,136 @@ class TierChunkReuseTests(unittest.TestCase):
                 self.assertLessEqual(read, set(tier_chunks.reach([0x0202], tier_chunks.CONTROL_REACH)))
 
 
+
+class ResumableTierTests(unittest.TestCase):
+    """A Base tier bake killed part way (W680: an agent's one-hour tool limit at chunk 158/225)
+    keeps its finished chunks: the rerun builds only the rest."""
+
+    def test_a_killed_tier_bake_resumes_from_its_journalled_chunks(self):
+        import io
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(coverage_tier, "world_chunk_origins", lambda side: ORIGINS))
+        self.enterContext(mock.patch("sys.stdout", new_callable=io.StringIO))
+        inputs = types.SimpleNamespace(source=types.SimpleNamespace(blocks={}), control_path=root / "c",
+                                       control=types.SimpleNamespace(data=b"", entries={}), fields_bytes=b"")
+        built, killed_at = [], []
+
+        def build_region(inputs, output, *, origin_word, **_options):
+            if origin_word in killed_at:
+                raise KeyboardInterrupt  # the process is stopped mid-bake
+            built.append(origin_word)
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "chunk.acbc").write_bytes(origin_word.to_bytes(2, "big"))
+            return {}
+
+        producer = tier_chunks.Producer(
+            "coverage", coverage_tier, "chunk.acbc", lambda *args: None, build_region,
+            lambda inputs, targets: ([targets[0]], frozenset()), lambda inputs: b"recipe")
+
+        def write_tier(inputs, directory, *, reuse, placed):
+            tier_chunks.write_chunks(producer, inputs, directory, chunk_side=SIDE, pool_size=1,
+                                     workers=1, reuse=reuse, placed=placed)
+            (directory / coverage_tier.VERSION_MARKER_NAME).write_text("marker")
+            return {}
+
+        directory = root / "Rendition" / coverage_tier.DIRECTORY_NAME
+        journal = root / "Rendition" / f".{coverage_tier.DIRECTORY_NAME}.chunk-journal.txt"
+        killed_at.append(ORIGINS[-1])
+        with self.assertRaises(KeyboardInterrupt):
+            tier_chunks.resumable_tier(write_tier, inputs, coverage_tier, directory)
+        finished = set(built)
+        self.assertTrue(finished)
+        self.assertTrue(journal.is_file())
+        self.assertFalse((directory / coverage_tier.VERSION_MARKER_NAME).exists())
+        killed_at.clear()
+        built.clear()
+        tier_chunks.resumable_tier(write_tier, inputs, coverage_tier, directory)
+        self.assertEqual(set(built), set(ORIGINS) - finished)
+        self.assertTrue((directory / coverage_tier.VERSION_MARKER_NAME).is_file())
+        self.assertFalse(journal.exists())  # a finished tier needs no journal
+        # A complete bake run again (a recipe bump) builds every chunk: nothing is journalled.
+        built.clear()
+        tier_chunks.resumable_tier(write_tier, inputs, coverage_tier, directory)
+        self.assertEqual(sorted(built), sorted(ORIGINS))
+
+
+class ChunkStoreTests(unittest.TestCase):
+    """The shared chunk store (issue #7956): the writer publishes what it builds, any other
+    machine fetches those chunks instead of building them, and a damaged, foreign or unreachable
+    store only costs a build."""
+
+    def setUp(self):
+        import io
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(coverage_tier, "world_chunk_origins", lambda side: ORIGINS))
+        self.enterContext(mock.patch("sys.stdout", new_callable=io.StringIO))
+        self.inputs = types.SimpleNamespace(source=types.SimpleNamespace(blocks={}), control_path=self.root / "c",
+                                            control=types.SimpleNamespace(data=b"", entries={}), fields_bytes=b"")
+        self.built = []
+        self.recipe = b"recipe"
+
+        def build_region(inputs, output, *, origin_word, **_options):
+            self.built.append(origin_word)
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "chunk.acbc").write_bytes(self.recipe + origin_word.to_bytes(2, "big"))
+            return {}
+
+        producer = tier_chunks.Producer(
+            "coverage", coverage_tier, "chunk.acbc", lambda *args: None, build_region,
+            lambda inputs, targets: ([targets[0]], frozenset()), lambda inputs: self.recipe)
+
+        def write_tier(inputs, directory, *, reuse, placed):
+            tier_chunks.write_chunks(producer, inputs, directory, chunk_side=SIDE, pool_size=1,
+                                     workers=1, reuse=reuse, placed=placed)
+            (directory / coverage_tier.VERSION_MARKER_NAME).write_text("marker")
+            return {}
+        self.write_tier = write_tier
+
+    def bake(self, machine: str, store: Path, *, writer: bool = False) -> dict[str, bytes]:
+        """Bake the tier on `machine` against `store`; its chunk files by name."""
+        import os
+        directory = self.root / machine / "Rendition" / coverage_tier.DIRECTORY_NAME
+        self.built.clear()
+        with mock.patch.dict(os.environ, {"MATTEKAR_TIER_CACHE": str(store),
+                                          "MATTEKAR_TIER_CACHE_WRITE": "1" if writer else ""}):
+            tier_chunks.resumable_tier(self.write_tier, self.inputs, coverage_tier, directory)
+        return {path.name: path.read_bytes() for path in directory.iterdir()
+                if path.name != coverage_tier.VERSION_MARKER_NAME}
+
+    def test_a_reader_fetches_the_writers_chunks_and_builds_none(self):
+        store = self.root / "TierCache"
+        # A reader before any writer: it builds everything and publishes nothing.
+        self.assertEqual(len(self.bake("early", store)), len(ORIGINS))
+        self.assertFalse(store.exists())
+        written = self.bake("builder", store, writer=True)
+        self.assertEqual(sorted(self.built), sorted(ORIGINS))
+        fetched = self.bake("laptop", store)
+        self.assertEqual(self.built, [])
+        self.assertEqual(fetched, written)
+        # A recipe change has new keys: everything is built again.
+        self.recipe = b"recipe 2"
+        self.assertNotEqual(self.bake("laptop", store), written)
+        self.assertEqual(sorted(self.built), sorted(ORIGINS))
+
+    def test_a_damaged_chunk_or_an_unreachable_store_is_built(self):
+        store = self.root / "TierCache"
+        written = self.bake("builder", store, writer=True)
+        chunks = sorted(path for path in store.rglob("*.acbc"))
+        self.assertEqual(len(chunks), len(ORIGINS))
+        chunks[0].write_bytes(b"damaged")
+        Path(f"{chunks[1]}.sha256").write_bytes(b"\xff\xfe not a digest")
+        self.assertEqual(self.bake("laptop", store), written)
+        self.assertEqual(len(self.built), 2)
+        # The writer's next bake repairs both entries, so readers fetch everything again.
+        self.bake("builder again", store, writer=True)
+        self.bake("desktop", store)
+        self.assertEqual(self.built, [])
+        # A store root that is a file stands in for an unreachable share; a writer still bakes.
+        unreachable = self.root / "offline"
+        unreachable.write_text("not a directory")
+        self.assertEqual(self.bake("other", unreachable, writer=True), written)
+        self.assertEqual(sorted(self.built), sorted(ORIGINS))
+
+
 if __name__ == "__main__":
     unittest.main()

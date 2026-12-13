@@ -22,7 +22,9 @@ namespace AcCore { struct FDatCellStruct; struct FDatEnvironment; struct FDatOve
 namespace AcOriginalView { class FTerrainTileGenerator; }
 class UAcObjectMirror;
 class UAcHoltburgDetailStreamer;
+class UAcWinterRoofSnow;
 class UAcRoadPavingStreamer;
+class UAcWinterDrifts;
 class UAcPresentationFrameDomain;
 class UMattekarRenditionSubsystem;
 class IMattekarRenditionParticipant;
@@ -47,43 +49,6 @@ class UHierarchicalInstancedStaticMeshComponent;
 class UTexture2D;
 struct FAcSurfaceWeatherProfile;
 struct FAcShellRoom; // AcRuntimeContentCacheDomain.h -- a building's room for its shell's cards
-
-/** What a built cell's shell draws now (ac.DungeonCoverage): its slots' materials and its visible additions. */
-struct FAcEnvCellShellView
-{
-	struct FSlot
-	{
-		/** The slot's index into the cell's surfaces, and that surface. */
-		int32 SurfaceIndex = INDEX_NONE;
-		uint32 Surface = 0;
-		/** The slot wears its native surface material (or a wrapper over it). */
-		bool bNative = true;
-		FString Material;
-	};
-	bool bShellDrawn = true;
-	/** A remaster draws its own model in the shell's place. */
-	bool bReplaced = false;
-	TArray<FSlot> Slots;
-	/** Each visible addition on the shell actor: a saved mesh's path, else its first tag or class. */
-	TArray<FString> Pieces;
-	/** The visible parts of the light slots placed on the shell (rule and table lights), described the same way. */
-	TArray<FString> Fixtures;
-	int32 Lights = 0;
-	/** How much of one role of the retail shell (floor, wall or ceiling) a remaster covers, in square metres. */
-	struct FCover
-	{
-		double Area = 0.0;
-		double Covered = 0.0;
-	};
-	/** The shell's triangles were readable, so Floor, Wall and Ceiling hold its areas. A surface counts as covered
-	 * where a visible addition (a replacement model included) on this cell or a cell it opens onto lies just in front
-	 * of it, or, while the shell draws,
-	 * where its slot is restyled. */
-	bool bCoverRead = false;
-	FCover Floor;
-	FCover Wall;
-	FCover Ceiling;
-};
 
 /**
  * The world-streaming domain (ADR 0010): terrain (imported-mesh + runtime-generated),
@@ -242,6 +207,9 @@ public:
 	const FAcVolcanicGroundEnvelope* FindVolcanicGroundEnvelope(uint32 LandblockWord) const;
 	/** Whether every static object of the landblock has spawned (an outdoor fire's kit would have). */
 	bool IsLandblockSceneBuilt(uint32 LandblockWord) const { return SceneActors.Contains(LandblockWord); }
+	/** The landblock's realized static placements of one model (each its own actor; an instanced batch is not
+	 *  one), found by the model each build stamped on it; none while the scene is not built. */
+	void FindSceneActors(uint32 LandblockWord, uint32 ModelId, TArray<AActor*>& OutActors) const;
 	/** Editor-proof access to the source-derived 128x128 terrain control planes. The weight
 	 *  plane stores overlay blend in R and exact road coverage in G; the index plane stores
 	 *  the two strongest terrain types. Shipping grass baking will consume the same payload. */
@@ -258,18 +226,18 @@ public:
 	bool HasTerrainDerivedWater(uint32 LandblockWord) const;
 	/** Sea on this block or a cardinal neighbour requires matching swell mesh edges. */
 	bool HasSeaWater(uint32 LandblockWord) const;
-	/** Issue #1164: the bilinear land weight (1 land, 0 water) and the water-weighted per-type
-	 *  weight at an absolute AC position, from the 9x9 vertex types of whichever landblock contains
-	 *  it. A position in a landblock without a terrain record is land with weight 0. This is the
-	 *  one function both the derived coverage plane and the shore texture's B channel come from. */
+	/** Ocean swell reaching a global terrain vertex, independent of streamed neighbours. */
+	float GetSeaExposure(int32 GridX, int32 GridY) const;
+	/** Speed from the rendered downstream flow field at a global terrain vertex, zero outside running water. */
+	float GetRiverSpeed(int32 GridX, int32 GridY) const;
+	void BindSeaExposure(UMaterialInstanceDynamic& Material) const;
+	/** Bilinear land and water-type weights at absolute AC cm for coverage and shore B.
+	 *  Missing terrain counts as dry land. Exposure is sampled separately. */
 	void SampleTerrainDerivedWater(double AcXcm, double AcYcm,
 		float& OutLandWeight, float& OutTypeWeight) const;
-	/** Issue #1164: build the exact TerrainClassic inverse for a terrain-derived water region.
-	 *  Same preconditions as PrepareWaterOwnershipBinding (realized terrain, current candidate);
-	 *  the coverage plane is the bilinear water weight of the 9x9 vertex types at the shipped
-	 *  128 grid, validity is full, the route boundary is empty, and the shore band is the runtime
-	 *  distance to land over the ACWM foam range. The binding carries the candidate's ACWM
-	 *  identity so every currency/resource check stays the one the ACWM path uses. */
+	/** Prepare the TerrainClassic inverse with the same preconditions and ACWM identity as
+	 *  PrepareWaterOwnershipBinding. Rasterize bilinear coverage and shore distance from
+	 *  the terrain grid with full validity and no route boundary. */
 	bool PrepareTerrainDerivedWaterBinding(
 		const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 		uint64 CandidateGeneration, FAcWaterTerrainOwnershipBindingV1& OutBinding,
@@ -296,10 +264,7 @@ public:
 	 *  region id. Both are tagged synthetic digests, never a content hash. */
 	static FAcWaterDigest TerrainDerivedWaterBodyId();
 	static FAcWaterDigest TerrainDerivedWaterRegionId(uint32 LandblockWord);
-	/** Issue #1164: per-type wave/foam weight (0..1) the derived planes carry in the shore
-	 *  texture's B channel. Deep sea is the full recipe; the shallow seas and standing fresh water
-	 *  are scaled down; adjacent types ramp through the bilinear vertex blend instead of switching
-	 *  recipe at a hard edge. Non-water types return 0. */
+	/** Authored depth and water class in shore B (0 on land). Exposure scales the waves separately. */
 	static float TerrainDerivedWaterTypeWeight(uint8 TerrainType);
 	/** Issue #1164: the derived shore band quantizes distance-to-land over this range, the same
 	 *  800 cm the ACWM reader uses (AcWaterArtifacts.cpp), so a derived edge fades like an ACWM one. */
@@ -456,6 +421,8 @@ public:
 	/** Sample the complete raw terrain word. ADR 0025 P4 needs both the type bits (2..6) and
 	 *  scene-slot bits (11..15) to select the retail ambient STB. */
 	bool SampleTerrainWord(uint32 LandblockWord, const FVector& AcLocalOrigin, uint16& OutWord) const;
+	/** A plant's winter cover at an AC landblock-local position, season-independent; 0 on unknown terrain (ADR 0062). */
+	float SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 
 	/** Build the ADR 0016 snow-settling gate around CenterWord. Each output texel is snow-climate
 	 *  terrain blend x baked sky exposure. The atlas is row-major in AC +Y and spans
@@ -464,6 +431,8 @@ public:
 	 *  streamed blob handles are seeked. */
 	bool BuildSnowGate(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock,
 		float ClimateOverride, TArray<uint8>& OutGate);
+	/** BuildSnowGate under Season (an EAcSeason value), whatever the season now: the #7913 history fences. */
+	bool BuildSeasonSnowGate(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock, uint8 Season, float ClimateOverride, TArray<uint8>& OutGate);
 	/** True when the control manifest contains this landblock. Distinguishes a nonexistent
 	 *  world-edge word from a present tile whose data is temporarily unreadable. */
 	bool HasSnowGateLandblock(uint32 LandblockWord) const;
@@ -475,9 +444,9 @@ public:
 		float ClimateOverride, TArray<uint8>& OutGate);
 	/** Resolve one landblock-local semantic sample from the authoritative control/coverage bytes.
 	 *  Missing control or an expected-but-unreadable coverage record fails closed.
-	 *  OutTerrainType is the dominant RegionDesc terrain-type byte (base or overlay). */
+	 *  OutTerrainType is the dominant RegionDesc terrain-type byte (base or overlay). The snow outputs: see FAcEnvironmentSpatialSampleV1. */
 	bool TrySampleEnvironmentSurface(uint32 LandblockWord, const FVector& AcLocalOrigin,
-		float ClimateOverride, float& OutSnowClimate, float& OutSkyExposure,
+		float ClimateOverride, float& OutSnowClimate, float& OutVisibleSnowCover, float& OutSkyExposure,
 		float& OutRoadWeight, uint8& OutTerrainType);
 	bool IsCoverageWorldValid() const;
 
@@ -593,6 +562,11 @@ public:
 	 *  and interiors share some of the finishes. Parts with no gated finish are left as they are. */
 	void BindAuthoredExteriorWeather(TConstArrayView<UStaticMeshComponent*> Parts,
 		UMaterialInterface* NativeWrapper, FName Identity);
+	/** Write an outdoor placement's or sign's winter cap affinity into its primitive data and return it
+	 *  (AcWorldStreamerWinterCaps.cpp); 0 when nothing was written. */
+	float BindWinterCapAffinity(UStaticMeshComponent& Mesh);
+	/** A server-mirrored well or forge has no static placement to register its winter cap. */
+	static void RegisterWinterFixture(UStaticMeshComponent& Part);
 	/** For an owner that draws parts over a placed object: bind the parts' gated finishes to the weather wrapper
 	 *  Source (the placement's own mesh) wears, when it wears one -- a static placement. A mirrored object's own
 	 *  weather pass wraps them instead, and with no streamer (an editor preview) they stay dry. */
@@ -743,7 +717,7 @@ private:
 	// heightmesh + per-landblock control textures + splat MID on stream-in, reusing M_AcTerrainSplat.
 	void LoadTerrainWorld();
 	bool BuildSnowGateInternal(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock,
-		bool bApplyCoverage, float ClimateOverride, TArray<uint8>& OutGate);
+		bool bApplyCoverage, uint8 Season, float ClimateOverride, TArray<uint8>& OutGate);
 	struct FAcEnvironmentSurfaceSemanticTile
 	{
 		TArray<uint8> IndexPlane;
@@ -932,6 +906,9 @@ private:
 
 	// Paving state is private; terrain actor ownership and road-presence input stay here.
 	friend class UAcRoadPavingStreamer;
+	friend class UAcWinterDrifts;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcWinterDrifts> WinterDrifts = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcRoadPavingStreamer> RoadPaving = nullptr;
 	void TickRoadPaving(bool bHavePlayerLandblock, uint32 PlayerLandblock, bool bIndoors);
@@ -943,6 +920,11 @@ private:
 	friend class UAcHoltburgDetailStreamer;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcHoltburgDetailStreamer> HoltburgDetail = nullptr;
+	/** Winter's lying snow slabs on outdoor placements' tops (#7940). */
+	UPROPERTY(Transient)
+	TObjectPtr<UAcWinterRoofSnow> WinterRoofSnow = nullptr;
+	/** The generated dressing that finishes over later ticks: Holtburg building detail, then winter roof snow. */
+	void TickPlacementDressing(const FVector& PlayerLocation);
 	// World-owned, source-local fits survive placement stream-out without retaining actors.
 	UPROPERTY(Transient)
 	TObjectPtr<class UStaticMesh> SandEntranceDressing = nullptr;
@@ -1047,6 +1029,10 @@ private:
 	/** Per-landblock volcanic ground envelopes discovered from WorldTerrain on LoadTerrainWorld. */
 	TMap<uint32, FAcVolcanicGroundEnvelope> VolcanicGroundEnvelopes;
 	TMap<uint32, FVector3f> RiverFlowField; // #7727 global downstream river flow (key -> UE DirX/Y/Speed)
+	void BuildSeaExposure();
+	TArray<uint8> SeaExposure;
+	UPROPERTY(Transient)
+	TObjectPtr<class UTexture2D> SeaExposureTexture = nullptr;
 	/** Deterministic hot-patch candidates in absolute AC metres (nearest-player component pool). */
 	TMap<uint64, FVector> VolcanicThermalLightCandidatesAc;
 	UPROPERTY(Transient)
@@ -1171,7 +1157,15 @@ private:
 		uint32 SetupId);
 	void PruneSurfaceWeatherCaches(const TSet<uint32>& KeepWords);
 	void RebuildSurfaceWeatherSourceRoots();
+	/** ReadCoveragePlane, with the canopy of the block's placed bare-crown trees released to light shelter
+	 *  when bWinter (#7962). Default reads the baked plane unchanged. */
+	bool ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray<uint8>& Plane);
+	/** Re-upload the resident coverage textures of blocks with bare-crown trees when the effective season
+	 *  enters or leaves Winter, so every material bound to them follows without a rebind. */
+	void SyncCoverageSeason();
 	TMap<uint32, UTexture2D*> CoverageTextureCache;
+	/** Whether the resident coverage textures carry the Winter canopy release. */
+	bool bCoverageWinter = false;
 	/** Bounded decoded-plane cache for P2B CPU semantic queries. At the shipped 128 resolution,
 	 *  64 worst-case tiles cost about 8 MiB versus about 28 MiB for the full 225-block terrain
 	 *  window. P2C consumers must batch samples by landblock rather than round-robin across that

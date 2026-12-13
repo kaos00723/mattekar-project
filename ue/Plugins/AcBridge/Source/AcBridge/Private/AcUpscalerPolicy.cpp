@@ -370,6 +370,14 @@ namespace AcUpscalerPolicy
 				A.bXessFrameGenerationNeedsRestart = true;
 			}
 		}
+		else if (A.bXessFrameGenerationPluginLoaded && bD3D12 && !GIsEditor &&
+			MattekarIntelXe::IsFrameGenerationDeferredToRestart())
+		{
+			// The start-up gate kept XeFG unloaded because XeSS was not the saved upscaler then; it loads
+			// once the game restarts with XeSS saved (on D3D12, the only RHI XeFG supports), so this is not
+			// the GPU refusing it.
+			A.bXessFrameGenerationNeedsRestart = true;
+		}
 		return A;
 	}
 

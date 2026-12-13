@@ -1,0 +1,48 @@
+{
+  "sounds": [
+    {
+      "file": "crunch_01.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_02.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_03.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_04.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_05.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_06.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_07.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_08.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_09.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "crunch_10.wav",
+      "role": "crunch"
+    },
+    {
+      "file": "bed_01.wav",
+      "role": "bed"
+    }
+  ]
+}

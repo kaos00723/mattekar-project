@@ -1,0 +1,183 @@
+{
+  "sources": [
+    {
+      "file": "River-810481.mp3",
+      "id": 810481,
+      "sha256": "cd7aaa54e8b7d8010c9d0542e7e20d291d0c063550858ac128d2b605152f1363",
+      "bytes": 1163424,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/Webb-n-Flow/sounds/810481/",
+      "author": "Webb-n-Flow",
+      "title": "Shallow River Footsteps",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Wading-803665.mp3",
+      "id": 803665,
+      "sha256": "51808b505e8f991c6916a65bcfa22f1fe1071c5f8cf7f4abf10eaa086c5abf06",
+      "bytes": 1437888,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/JW_Audio/sounds/803665/",
+      "author": "JW_Audio",
+      "title": "WATRMvmt_Outdoor, Small River, Wading Through water, Distant Traffic Hum, Recording 1, Tascam DR-05X, Mono, 48Khs, 24 bit_JW Audio",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Bow-360631.mp3",
+      "id": 360631,
+      "sha256": "bc3b6b598e0460f21cc60f7071e46a32cf4c3e536fa88a03cc06f9a38a84802e",
+      "bytes": 1811328,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/Pfannkuchn/sounds/360631/",
+      "author": "Pfannkuchn",
+      "title": "Sailing boat, bow wave (close perspective)",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "step_01.wav",
+      "source": "River-810481.mp3",
+      "start": 0.54,
+      "duration": 0.53,
+      "gain_db": 13.038,
+      "sha256": "c47e5eb9ca4e406627dcfce51ce6874b625475b2f88e77ad2030847eeec16a96",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_02.wav",
+      "source": "River-810481.mp3",
+      "start": 1.52,
+      "duration": 0.53,
+      "gain_db": 12.93,
+      "sha256": "839c9a7d953d7465d96a9fc407a5a23e72324a8d6a0759add88e9ed2c76d7178",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_03.wav",
+      "source": "River-810481.mp3",
+      "start": 5.12,
+      "duration": 0.53,
+      "gain_db": 13.941,
+      "sha256": "e5af493b99ad2d3d8fc2f0a89765e483acbe572103a555ce9efd36bc30c9f237",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_04.wav",
+      "source": "River-810481.mp3",
+      "start": 8.9,
+      "duration": 0.53,
+      "gain_db": 14.14,
+      "sha256": "29a1981b778691c1fe1f3191896bbca93ae162ec9b4a13c53963e854937429a4",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_05.wav",
+      "source": "River-810481.mp3",
+      "start": 10.7,
+      "duration": 0.53,
+      "gain_db": 14.704,
+      "sha256": "4043f8d5f1937cfe9630e5d6d44dd82614340cfff5734a67fa97f6eb5a134f78",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_06.wav",
+      "source": "River-810481.mp3",
+      "start": 22.55,
+      "duration": 0.53,
+      "gain_db": 6.626,
+      "sha256": "d469a9f6a2f88838651d76064e9db2b9a8e77c5cf6d100cbf040481c8831a5f3",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_07.wav",
+      "source": "River-810481.mp3",
+      "start": 25.35,
+      "duration": 0.53,
+      "gain_db": 9.513,
+      "sha256": "539096da0a495eeec2f531ba2fba4eb671067669be5b9621fce89fd370a4c5d6",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_08.wav",
+      "source": "River-810481.mp3",
+      "start": 29.15,
+      "duration": 0.53,
+      "gain_db": 1.897,
+      "sha256": "139c2ec0428ecd5a3186df4f0f36d5b709506a9cddbd178ca303bd5edefa39ad",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_09.wav",
+      "source": "River-810481.mp3",
+      "start": 37.75,
+      "duration": 0.53,
+      "gain_db": 8.958,
+      "sha256": "fe84d68cd29bfd6bfb8b2058304ebcf88a71a0d91d852e68f6df8bab27243ed7",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "step_10.wav",
+      "source": "River-810481.mp3",
+      "start": 44.25,
+      "duration": 0.53,
+      "gain_db": 7.673,
+      "sha256": "dc9540b92213c492141c3bffc9238d4ee7f5b3becb8373d0abdec7c8a381cfc6",
+      "fade_in_s": 0.045,
+      "fade_out_s": 0.22
+    },
+    {
+      "file": "push_01.wav",
+      "source": "Wading-803665.mp3",
+      "start": 8.7,
+      "duration": 17.6,
+      "gain_db": 9.368,
+      "sha256": "287bcea350c3e318adaf83eedb71d112365109c651eea60042d607096d4c9ce2",
+      "filters": "highpass=f=155,equalizer=f=680:t=q:w=0.55:g=-5",
+      "wash": {
+        "source": "Bow-360631.mp3",
+        "start": 18.6,
+        "filters": "highpass=f=115",
+        "gain_before_mix_db": -8.612
+      },
+      "post_splice_trim_db": 0.0,
+      "loop_crossfade_s": 1.5
+    },
+    {
+      "file": "push_02.wav",
+      "source": "Wading-803665.mp3",
+      "start": 34.6,
+      "duration": 17.6,
+      "gain_db": 9.462,
+      "sha256": "573ae7871fe3c5be4af8cfb11072e43f2ab761eb1e0202ee2db39a7672f90f20",
+      "filters": "highpass=f=155,equalizer=f=680:t=q:w=0.55:g=-5",
+      "wash": {
+        "source": "Bow-360631.mp3",
+        "start": 39.5,
+        "filters": "highpass=f=115",
+        "gain_before_mix_db": -9.825
+      },
+      "post_splice_trim_db": -0.228,
+      "loop_crossfade_s": 1.5
+    }
+  ],
+  "process": "FFmpeg decode to 32 kHz mono, DC removal, alimiter=limit=0.24:attack=5:release=65:level=false:latency=true, step fades and -4 dB trim before limiting, filtered river and bow wash mixed before push gain and limiting then equal-power loop with 0.24 peak ceiling, PCM16"
+}

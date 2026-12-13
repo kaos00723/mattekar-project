@@ -39,6 +39,11 @@ public:
 	bool OwnsDecalSurface(const class SWidget& Widget) const;
 #endif
 	bool HasKeyboardCapture() const;
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING
+	/** Development (ac.DecalOverlay.Click): a left click at client pixel X,Y as a physical press delivers it,
+	 *  raising the overlay over the Mattekar HUD first, so a window it opens is seen where a player sees it. */
+	void ClickOverlayAt(int32 ClientX, int32 ClientY);
+#endif
 	/** Whether an opaque Decal pixel takes this button's press under the current viewport order.
 	 *  World input must leave that press alone whichever preprocessor Slate runs first. */
 	bool TakesPointerPressAt(const FVector2D& ScreenPosition, const FKey& Button, int32 UserIndex = 0) const;

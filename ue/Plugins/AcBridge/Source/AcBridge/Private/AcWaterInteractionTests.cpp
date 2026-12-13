@@ -51,6 +51,7 @@ namespace
 	{
 		FAcWaterWakeInputV1 Wake;
 		Wake.BodyId = BodyId;
+		Wake.WakeOwner = 2;
 		Wake.SourceObjectId = ObjectId;
 		Wake.ObjectEpoch = 1;
 		Wake.StartAbsoluteCm = FVector(0, 0, 0);
@@ -154,6 +155,86 @@ bool FAcWaterInteractionFieldTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("both body tags are preserved"), bHasA && bHasB);
 	(void)CreatureCount;
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreatureWakeTrailTest, "Mattekar.Water.CreatureWakeTrail",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCreatureWakeTrailTest::RunTest(const FString&)
+{
+	FAcWaterInteractionFieldV1 Field;
+	FAcWaterFieldGateV1 Gate = MakeCoherentGate(1);
+	FAcWaterWakeInputV1 Wake = MakeWake(MakeWaterBodyId(10), 7, false);
+	TArray<FAcWaterFieldStampV1> Stamps;
+	const auto Step = [&](double X, double Y)
+	{
+		Wake.StartAbsoluteCm = Wake.EndAbsoluteCm;
+		Wake.EndAbsoluteCm += FVector(X, Y, 0);
+		Field.Update(Gate, {Wake}, {}, 1.0f / 60.0f);
+		Field.GetShaderStamps(Stamps);
+	};
+	Step(0, 0);
+	TestTrue(TEXT("Standing does not generate foam"), Stamps.IsEmpty());
+	for (int32 Frame = 0; Frame < 40; ++Frame)
+	{
+		Step(4, 0);
+	}
+	if (!TestEqual(TEXT("4 cm per frame is a walk"), Stamps.Num(), 1))
+	{
+		return false;
+	}
+	const float Deep = Stamps[0].Strength01;
+	const FVector2D Point = Stamps[0].Trail[0].Position;
+	Wake.Depth01 = 0.25f;
+	for (int32 Frame = 0; Frame < 16; ++Frame)
+	{
+		Step(0, 4);
+	}
+	if (!TestEqual(TEXT("Turning retains one wake"), Stamps.Num(), 1))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Bow follows new direction"), Stamps[0].Direction.Y > 0.8);
+	TestTrue(TEXT("Shallow wake is weaker"), Stamps[0].Strength01 < Deep);
+	TestTrue(TEXT("Prior leg stays anchored"), Stamps[0].Trail[1].Position.Equals(Point));
+	const float Moving = Stamps[0].Strength01;
+	Step(0, 0);
+	TestTrue(TEXT("Stop lets foam settle"), Stamps.Num() == 1 && Stamps[0].Strength01 < Moving);
+	for (int32 Frame = 0; Frame < 16; ++Frame)
+	{
+		Step(0, -4);
+	}
+	TestTrue(TEXT("Bow reverses with the mover"), Stamps.Num() == 1 && Stamps[0].Direction.Y < -0.8);
+	++Wake.ObjectEpoch;
+	Step(0, 4);
+	TestTrue(TEXT("Reused object cannot inherit path"), Stamps.Num() == 1 && Stamps[0].Trail[1].Strength == 0.0f);
+	for (int32 Frame = 0; Frame < 18; ++Frame)
+	{
+		Step(0, 4);
+	}
+	TestTrue(TEXT("New trail retains its owner"), Stamps.Num() == 1 &&
+		Stamps[0].WakeOwner == 2 && Stamps[0].Trail[1].Strength > 0.0f);
+	Wake.BodyId = MakeWaterBodyId(20);
+	Wake.WakeOwner = 3;
+	Step(0, 4);
+	TestTrue(TEXT("Crossing into another body drops the old track"), Stamps.Num() == 1 &&
+		Stamps[0].WakeOwner == 3 && Stamps[0].Trail[1].Strength == 0.0f);
+	Gate.bCreatureWakes = false;
+	Step(0, 4);
+	TestTrue(TEXT("Quality reduction clears creature trail immediately"), Stamps.IsEmpty());
+
+	Gate.bCreatureWakes = true;
+	TArray<FAcWaterWakeInputV1> Crowd;
+	for (uint32 Index = 0; Index < 10; ++Index)
+	{
+		FAcWaterWakeInputV1& Other = Crowd.Add_GetRef(MakeWake(Wake.BodyId, Index + 1, false));
+		Other.DistanceCm = 4000.0f - Index * 300.0f;
+	}
+	Field.Update(Gate, Crowd, {}, 0.1f);
+	Field.GetShaderStamps(Stamps);
+	TestEqual(TEXT("Bound visible bodies"), Stamps.Num(), FAcWaterInteractionFieldV1::MaxVisibleWakes);
+	TestTrue(TEXT("Closest selected ahead of object order"), !Stamps.IsEmpty() && Stamps[0].SourceObjectId == 10);
 	return true;
 }
 
@@ -298,6 +379,27 @@ bool FAcWaterWaveRecipeTest::RunTest(const FString&)
 	TestEqual(TEXT("same-body tiles share the phase seed"), SeedOceanA, SeedOceanB);
 	TestTrue(TEXT("distinct bodies use distinct phase seeds"),
 		!FMath::IsNearlyEqual(SeedOceanA, SeedLake));
+
+	// The shared wake collection must address the same body on both sides of the
+	// ownership cut. Two sheets can overlap in XY and have the same waterline.
+	const auto CheckWakeOwner = [&](uint32 Landblock)
+	{
+		float SurfaceOwner = 0.0f;
+		float TerrainOwner = 0.0f;
+		TestTrue(TEXT("Dedicated water has a bound authored wake owner"),
+			Domain->GetDedicatedComponentScalarForTesting(Landblock, TEXT("WaterWakeOwner"), SurfaceOwner) &&
+			SurfaceOwner >= 2.0f);
+		const UProceduralMeshComponent* Mesh = Cast<UProceduralMeshComponent>(
+			Terrains.FindChecked(Landblock)->GetRootComponent());
+		const UMaterialInterface* Terrain = Mesh ? Mesh->GetMaterial(0) : nullptr;
+		TestTrue(TEXT("Terrain carries the same wake owner"), Terrain &&
+			Terrain->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WaterWakeOwner")), TerrainOwner) &&
+			TerrainOwner == SurfaceOwner);
+		return SurfaceOwner;
+	};
+	const float OceanOwner = CheckWakeOwner(OceanA);
+	TestEqual(TEXT("Wake crosses same-body tiles"), CheckWakeOwner(OceanB), OceanOwner);
+	TestNotEqual(TEXT("Ocean wake excludes the lake"), CheckWakeOwner(Lake), OceanOwner);
 
 	// P3B: the regenerated material exposes the interaction-field params and the domain writes
 	// them. With no contacts/rain driven here the field is empty (count 0), but the params exist.

@@ -61,6 +61,10 @@ private:
 	float LastPassGroundCoverRadius = -1.0f;
 	uint32 SliceTick = 0;
 
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcSeasonDomain> Season = nullptr;
+	float LastWinterWeight = 0.0f;
+
 	/** Owns MPC_AcWeather (BiomeMotionMPC), where the wind fade reads the main camera. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcAssetLibrary> Assets = nullptr;

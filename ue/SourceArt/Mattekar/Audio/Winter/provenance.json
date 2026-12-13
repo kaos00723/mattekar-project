@@ -1,0 +1,144 @@
+{
+  "sources": [
+    {
+      "file": "Snow-432285.mp3",
+      "id": 432285,
+      "sha256": "8fba09723b5a451a22b28644d37ebe961aa13f7c4132643d0ecf835f1f09975a",
+      "bytes": 965817,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/Nimlos/sounds/432285/",
+      "author": "Nimlos",
+      "title": "snow footsteps (outside recording)",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Forest-352436.mp3",
+      "id": 352436,
+      "sha256": "7b3b9e62885fc65c090d450cc2698358a8900e498e8bcc1bce339f52ee1cf596",
+      "bytes": 1276608,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/Kinoton/sounds/352436/",
+      "author": "Kinoton",
+      "title": "Forest, Winter, Light Wind",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "crunch_01.wav",
+      "source": "Snow-432285.mp3",
+      "start": 1.45,
+      "duration": 0.45,
+      "gain_db": -2.319,
+      "sha256": "ac0dfaccad4d122575f87d7ee2eeef06ffc49e835be002b286ab9fecc972d51b",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_02.wav",
+      "source": "Snow-432285.mp3",
+      "start": 4.09,
+      "duration": 0.45,
+      "gain_db": -2.402,
+      "sha256": "00bfdd26464a4755abd59aefeaf5fc2482b8b26092d4ec98f058f8738a562c42",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_03.wav",
+      "source": "Snow-432285.mp3",
+      "start": 6.68,
+      "duration": 0.45,
+      "gain_db": -1.107,
+      "sha256": "01ad8435914dbb28e7d192d4a6641eb03dc2a58c56df2aa6099e13045448a0fe",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_04.wav",
+      "source": "Snow-432285.mp3",
+      "start": 9.56,
+      "duration": 0.45,
+      "gain_db": -0.001,
+      "sha256": "fedc81d3b54e417cc7e1b8639da397d774a7b7a43a99b73691a99876f2103bd0",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_05.wav",
+      "source": "Snow-432285.mp3",
+      "start": 14.12,
+      "duration": 0.45,
+      "gain_db": -2.279,
+      "sha256": "94139bfbb9b24f3e09f679cb875325018da19b03b2d3c89dba28de77643460cf",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_06.wav",
+      "source": "Snow-432285.mp3",
+      "start": 16.33,
+      "duration": 0.45,
+      "gain_db": -3.222,
+      "sha256": "bf2011612ddabbbe23882e9b57daf39906086e7ddeb95bc87d72a0815561d4d3",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_07.wav",
+      "source": "Snow-432285.mp3",
+      "start": 19.6,
+      "duration": 0.45,
+      "gain_db": -4.283,
+      "sha256": "8695f56eab0dc5e384c4f19b6008e23754cc1f9451a35796402f06c94b3d1f6c",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_08.wav",
+      "source": "Snow-432285.mp3",
+      "start": 24.21,
+      "duration": 0.45,
+      "gain_db": -6.226,
+      "sha256": "c48203fca14095708d0e7c3b8fdfa8988457a070cf252ddbd76b5bfc38261b18",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_09.wav",
+      "source": "Snow-432285.mp3",
+      "start": 29.81,
+      "duration": 0.45,
+      "gain_db": -7.941,
+      "sha256": "b27857193ae98971188515784d8341bba1bcc92a26b9432d8d603f8b6d4fb22f",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "crunch_10.wav",
+      "source": "Snow-432285.mp3",
+      "start": 34.92,
+      "duration": 0.45,
+      "gain_db": -5.123,
+      "sha256": "811bfda194d1e49bc280af187f4430ee80ae5f9a5d72692fae5b0981f9c05f7c",
+      "fade_in_s": 0.008,
+      "fade_out_s": 0.15
+    },
+    {
+      "file": "bed_01.wav",
+      "source": "Forest-352436.mp3",
+      "start": 0.5,
+      "duration": 54.0,
+      "gain_db": 21.148,
+      "sha256": "f94cfef868de9b05987f47ad275c7bfea6ffbf40c67d7860012bbf48c7e78ef0",
+      "loop_crossfade_s": 3.0
+    }
+  ],
+  "process": "FFmpeg decode to 32 kHz, mono except stereo bed, DC removal, fades or equal-power loop, gain (steps include a -4 dB trim), alimiter=limit=0.24:attack=5:release=65:level=false:latency=true on steps, PCM16"
+}

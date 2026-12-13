@@ -12,6 +12,10 @@ Two things make a rebake cheap (issue #7822):
 - Several chunks are in flight at once on the shared pool. One chunk at a time left the
   workers idle while the slowest blocks of each chunk finished and while the parent wrote the
   chunk file and measured its compressed size.
+
+A killed bake keeps its finished chunks: `ChunkJournal` records each chunk's key and digest as
+it lands, and the same bake run again keeps every chunk whose key and bytes still match
+(issue #7799 for the world set; the Base tier bakes too, `resumable_tier`).
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ import os
 import pickle
 import shutil
 import struct
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -86,6 +91,84 @@ def chunk_key(producer: Producer, inputs, targets) -> str:
     return digest.hexdigest()
 
 
+class ChunkJournal:
+    """The chunks a killed or failed bake finished, journalled as each lands. A chunk is kept
+    only when its key matches this bake's and its file still has the recorded digest, so a
+    changed input or a damaged file is rebuilt."""
+
+    def __init__(self, journal: Path):
+        self.journal = Path(journal)
+        self.lock = threading.Lock()
+        self.recorded: dict[tuple[str, str], tuple[str, str]] = {}
+        if self.journal.is_file():
+            data = self.journal.read_bytes()
+            if not data.endswith(b"\n"):
+                # A line cut short by a power loss is dropped, so its chunk is rebuilt and the
+                # next record starts on a line of its own.
+                data = data[:data.rfind(b"\n") + 1]
+                with self.journal.open("r+b") as stream:
+                    stream.truncate(len(data))
+            for line in data.decode("ascii", errors="replace").splitlines():
+                fields = line.split(" ")
+                if len(fields) == 4 and all(len(value) == 64 for value in fields[2:]):
+                    self.recorded[(fields[0], fields[1])] = (fields[2], fields[3])
+
+    def reuse(self, tier, fallback=None):
+        from tools.rendition import tier_files_v1
+
+        def reuse(name: str, key: str, destination: Path) -> bool:
+            recorded = self.recorded.get((tier.DIRECTORY_NAME, name))
+            if (recorded is not None and recorded[0] == key and destination.is_file()
+                    and tier_files_v1.sha256(destination).hex() == recorded[1]):
+                return True
+            return fallback is not None and fallback(name, key, destination)
+        return reuse
+
+    def placed(self, tier):
+        from tools.rendition import tier_files_v1
+
+        def placed(name: str, key: str, path: Path) -> None:
+            entry = (key, tier_files_v1.sha256(path).hex())
+            with self.lock:
+                if self.recorded.get((tier.DIRECTORY_NAME, name)) == entry:
+                    return
+                self.recorded[(tier.DIRECTORY_NAME, name)] = entry
+                self._append(f"{tier.DIRECTORY_NAME} {name} {entry[0]} {entry[1]}\n")
+        return placed
+
+    def _append(self, line: str) -> None:
+        self.journal.parent.mkdir(parents=True, exist_ok=True)
+        with self.journal.open("a", encoding="ascii", newline="\n") as stream:
+            stream.write(line)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def resumable_tier(write_tier, inputs, tier, tier_directory: Path, **options) -> dict[str, object]:
+    """Bake a Base tier in place (`write_tier(inputs, tier_directory, reuse=, placed=, ...)`)
+    resumably: the journal lives beside the tier directory, a run killed part way leaves its
+    finished chunks there (the directory has no marker, so it never stages), and the next run
+    keeps them. The journal goes once the marker is written.
+
+    A chunk the journal lacks is fetched from the shared chunk store when it holds the key
+    (tier_chunk_store), and on the store's writer every chunk built here is published to it."""
+    from tools.biome import tier_chunk_store
+
+    tier_directory = Path(tier_directory)
+    journal = ChunkJournal(tier_directory.parent / f".{tier_directory.name}.chunk-journal.txt")
+    if journal.recorded:
+        print(f"[{tier.DIRECTORY_NAME}] resuming: {len(journal.recorded)} chunk(s) journalled by "
+              "an earlier run", flush=True)
+    store = tier_chunk_store.ChunkStore.configured()
+    print(f"[{tier.DIRECTORY_NAME}] {store.describe()}", flush=True)
+    summary = write_tier(inputs, tier_directory, reuse=journal.reuse(tier, store.reuse(tier)),
+                         placed=store.placed(tier, journal.placed(tier)), **options)
+    journal.journal.unlink(missing_ok=True)
+    print(f"[{tier.DIRECTORY_NAME}] {summary.get('built_chunks', '?')} chunk(s) built, {store.fetched} fetched "
+          f"from the chunk store, {store.published} published to it", flush=True)
+    return summary
+
+
 def prepare_directory(tier, tier_directory: Path, wanted: set[str]) -> None:
     """Clear an earlier bake's residue and marker and every chunk this bake will not write."""
     tier_directory.mkdir(parents=True, exist_ok=True)
@@ -141,6 +224,9 @@ def write_chunks(producer: Producer, inputs, tier_directory: Path, *, chunk_side
         print(f"[{producer.label}] chunk {len(reports) + len(reused)}/{total} 0x{origin:04X} {verb}{detail}",
               flush=True)
 
+    from tools.rendition import process_speed
+    process_speed.run_at_full_speed()
+    print(f"[{producer.label}] {total} chunks on {pool_size} workers, {process_speed.describe_speed()}", flush=True)
     try:
         with compact.block_pool(inputs, pool_size, producer.worker_init) as executor, \
                 concurrent.futures.ThreadPoolExecutor(CHUNKS_IN_FLIGHT) as drivers:

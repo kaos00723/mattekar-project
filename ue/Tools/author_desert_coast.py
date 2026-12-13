@@ -12,6 +12,7 @@ import authored_roof_weather as weather
 from material_graph_edit import batch, clear_expressions, quiet, require_no_play_session
 import material_weather_intent
 from preview_desert_coast import material as terrain_graph
+from terrain_splat_season import apply_settled_snow
 
 ROOT = "/Game/Mattekar/Rendition/WorldArt/DesertCoast"
 KIT = ROOT + "/Kit"
@@ -64,7 +65,9 @@ def terrain(folder):
     ripples = texture(folder, "Ripples")
     straw = texture(folder, "Straw")
     master = asset(SHARED, "M_DesertCoast", source=native)
-    save(terrain_graph(native, ripples, beds, ripples, master, straw))
+    terrain_graph(native, ripples, beds, ripples, master, straw)
+    apply_settled_snow(master)
+    save(master)
     for tier in ("Off", "Low", "High", "Ultra"):
         for family in ("Common", "NoVolcanic", "Volcanic"):
             suffix = family + "_" + tier
@@ -105,11 +108,9 @@ def save_barren_overlap_materials(native=None, beds=None, ripples=None, straw=No
         mountain_shadow_offset(master)
     if build.errors:
         raise RuntimeError(str(build.errors))
-    save(
-        terrain_graph(
-            native, ripples, beds, ripples, master, straw, with_barren=True
-        )
-    )
+    terrain_graph(native, ripples, beds, ripples, master, straw, with_barren=True)
+    apply_settled_snow(master)
+    save(master)
     for tier in ("Off", "Low", "High", "Ultra"):
         for family in ("Common", "NoVolcanic", "Volcanic"):
             suffix = family + "_" + tier

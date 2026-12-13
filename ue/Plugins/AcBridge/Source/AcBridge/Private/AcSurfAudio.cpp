@@ -113,6 +113,7 @@ void UAcSurfAudio::FindCoast(const UAcWorldStreamer& Terrain, const FVector& Lis
 	TArray<FSection> Previous = MoveTemp(Sections);
 	SearchCentre = Listener;
 	CoastDistance = BedRadius;
+	BedGain = 0.0f;
 	constexpr int32 Cell = 2400;
 	const int32 CentreX = FMath::RoundToInt(Listener.X / Cell);
 	const int32 CentreY = FMath::RoundToInt(-Listener.Y / Cell);
@@ -122,6 +123,11 @@ void UAcSurfAudio::FindCoast(const UAcWorldStreamer& Terrain, const FVector& Lis
 		{
 			uint8 Type = 0;
 			if (!ReadVertex(Terrain, X, Y, Type) || UAcWorldStreamer::TerrainDerivedWaterTypeWeight(Type) <= 0.32f)
+			{
+				continue;
+			}
+			const float Exposure = Terrain.GetSeaExposure(X, Y);
+			if (Exposure <= 0.0f)
 			{
 				continue;
 			}
@@ -143,10 +149,12 @@ void UAcSurfAudio::FindCoast(const UAcWorldStreamer& Terrain, const FVector& Lis
 				const float Distance = static_cast<float>(FMath::Min(
 					FVector::Distance(Listener, Break), FVector::Distance(Listener, Shore)));
 				CoastDistance = FMath::Min(CoastDistance, Distance);
+				const float Falloff = 1.0f - FMath::SmoothStep(800.0f, BedRadius, Distance);
+				BedGain = FMath::Max(BedGain, Exposure * Falloff * Falloff);
 				if (Distance < CloseRadius)
 				{
 					const FSection* Old = Previous.FindByPredicate([&](const FSection& Other) { return Other.Break == Break; });
-					FSection& Current = Sections.Add_GetRef(FSection{Break, Shore});
+					FSection& Current = Sections.Add_GetRef(FSection{Break, Shore, Exposure});
 					if (Old)
 					{
 						Current.BreakCycle = Old->BreakCycle;
@@ -159,7 +167,7 @@ void UAcSurfAudio::FindCoast(const UAcWorldStreamer& Terrain, const FVector& Lis
 	}
 	if (Debug.GetValueOnGameThread())
 	{
-		UE_LOG(LogAcAudio, Log, TEXT("[surf] coast=%.1fm sections=%d"), CoastDistance / 100, Sections.Num());
+		UE_LOG(LogAcAudio, Log, TEXT("[surf] coast=%.1fm sections=%d bed_gain=%.3f"), CoastDistance / 100, Sections.Num(), BedGain);
 	}
 }
 
@@ -289,8 +297,7 @@ void UAcSurfAudio::Update(UWorld& World, const UAcWorldStreamer& Terrain, UMater
 	}
 	if (BedVoice)
 	{
-		const float DistanceGain = 1.0f - FMath::SmoothStep(800.0f, BedRadius, CoastDistance);
-		const float Level = Gain * (0.16f + 0.10f * Breeze) * DistanceGain * DistanceGain;
+		const float Level = Gain * (0.16f + 0.10f * Breeze) * BedGain;
 		if (Level < 0.001f)
 		{
 			BedVoice->Stop();
@@ -311,7 +318,11 @@ void UAcSurfAudio::Update(UWorld& World, const UAcWorldStreamer& Terrain, UMater
 		{
 			Section.BreakCycle = Section.WashCycle = MIN_int32;
 		}
-		const FWave Wave = Sample(Section.Break, Time, Breeze);
+		FWave Wave = Sample(Section.Break, Time, Breeze);
+		// Sheltered waves choose the quiet lap recordings. Keep the same
+		// phase as the visible crest and fade the whole take towards still water.
+		Wave.Strength *= Section.Exposure;
+		const float SectionGain = Gain * FMath::Sqrt(Section.Exposure);
 		// Leave time for the recorded attack. Don't pitch the sound down
 		// when Reduced Motion stretches the travel time up the beach.
 		const bool bBreak = Crossed(Wave.Cycles, -0.72f * Motion, Section.BreakCycle);
@@ -320,11 +331,11 @@ void UAcSurfAudio::Update(UWorld& World, const UAcWorldStreamer& Terrain, UMater
 		{
 			const bool bSoft = Wave.Strength < 0.39f;
 			PlayTake(bSoft ? Laps : Breaks, bSoft ? LastLap : LastBreak, Section.Break - Origin,
-				Gain * (0.25f + 0.58f * Wave.Strength), Spawn);
+				SectionGain * (0.25f + 0.58f * Wave.Strength), Spawn);
 		}
 		if (bWash)
 		{
-			PlayTake(Washes, LastWash, Section.Shore - Origin, Gain * (0.095f + 0.24f * Wave.Strength), Spawn);
+			PlayTake(Washes, LastWash, Section.Shore - Origin, SectionGain * (0.095f + 0.24f * Wave.Strength), Spawn);
 		}
 		if (Debug.GetValueOnGameThread() && (bBreak || bWash))
 		{

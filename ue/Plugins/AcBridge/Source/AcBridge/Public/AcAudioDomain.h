@@ -62,6 +62,11 @@ class FAcAudioRenditionParticipant;
 class UAcWeatherAudioRenderer;
 class UAcShoGateBellAudio;
 class UAcSurfAudio;
+class UAcFreshwaterAudio;
+class UAcWadingAudio;
+class UAcWinterAudio;
+class UAcSeasonDomain;
+class UAcWaterDomain;
 class UAcAssetLibrary;
 enum class EMattekarRenditionChoiceV1 : uint8;
 class USoundWave;
@@ -265,6 +270,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcCameraDomain> Camera;
 	UPROPERTY(Transient) TObjectPtr<UAcWeatherDomain> Weather;
 	UPROPERTY(Transient) TObjectPtr<UAcSurfaceResponseDomain> SurfaceResponse;
+	UPROPERTY(Transient) TObjectPtr<UAcWaterDomain> Water = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcSeasonDomain> Season = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcWorldStreamer> WorldStreamer;
 	UPROPERTY(Transient) TObjectPtr<UAcAssetLibrary> Assets; // MPC_AcWeather, the wind the Sho gate bells ring in
 	UPROPERTY(Transient) TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem;
@@ -613,6 +620,15 @@ private:
 	// strikes from the same swing the gate's material draws. Audible on the same owner gate as weather. ---
 	UPROPERTY(Transient) TObjectPtr<UAcShoGateBellAudio> ShoGateBellAudio;
 	UPROPERTY(Transient) TObjectPtr<UAcSurfAudio> SurfAudio = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcFreshwaterAudio> FreshwaterAudio = nullptr;
+
+	// Player motion through water on the World bus, independent of shoreline ambience.
+	UPROPERTY(Transient) TObjectPtr<UAcWadingAudio> WadingAudio = nullptr;
+	// Winter (ADR 0062, #7941): snow crunch on the World bus, and a winter bed that owns the ambience on Winter
+	// ground (the region's terrain ambience is mode-scoped away while it plays).
+	UPROPERTY(Transient) TObjectPtr<UAcWinterAudio> WinterAudio = nullptr;
+	bool bWinterBedOwnsAmbience = false;
+	void UpdateWinterAudio(const FAcFrameContextV2& Ctx);
 	void UpdateExteriorAudio(const FAcFrameContextV2& Ctx);
 	void StopExteriorAudio();
 

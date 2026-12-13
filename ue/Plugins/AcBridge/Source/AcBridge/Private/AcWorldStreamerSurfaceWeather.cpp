@@ -644,6 +644,8 @@ void UAcWorldStreamer::ReleaseSurfaceWeatherInstance(uint32 InstanceKey)
 
 void UAcWorldStreamer::PruneSurfaceWeatherCaches(const TSet<uint32>& KeepWords)
 {
+	// Every coherent frame: the resident coverage textures follow the season in place (#7962).
+	SyncCoverageSeason();
 	bool bSameWindow = SurfaceWeatherKeepWords.Num() == KeepWords.Num();
 	if (bSameWindow)
 	{

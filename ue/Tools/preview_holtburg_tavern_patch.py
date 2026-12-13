@@ -121,15 +121,19 @@ def import_maps(path):
 
 
 def material(textures,shader_path,kind,*,roof_weather=False,exterior_weather=None,model_space=False,
-             shader_code=None,extend=None):
+             shader_code=None,extend=None,winter_cap=None):
     # The whole graph, and extend(mat) when a caller adds to it, is built in one
     # batch: it compiles once, complete (#2522, #2547).
     # exterior_weather: compose() keyword arguments for an authored kit's exterior finish, whose
     # response its owner enables on the bound wrapper (authored_roof_weather.EXTERIOR_GATE).
+    # winter_cap: a winter_cap_graph profile composed over the finished graph (ADR 0062, #7914).
     mat=unreal.new_object(unreal.Material)
     with batch(mat):
         _graph(mat,textures,shader_path,kind,roof_weather,exterior_weather,model_space,shader_code)
         if extend: extend(mat)
+        if winter_cap:
+            from winter_cap_graph import compose_winter_cap
+            compose_winter_cap(mat,winter_cap)
     return mat
 
 

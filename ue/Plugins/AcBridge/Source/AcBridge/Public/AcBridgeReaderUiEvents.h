@@ -139,6 +139,8 @@ struct FAcUiSystemTextEvent
 	uint32 SpeakerIid = 0;
 	FString SpeakerName;
 	uint32 DecalChatTarget = 0;
+	/** A Decal plugin wrote the line: its chat type is only its color. */
+	bool bDecalPlugin = false;
 };
 
 /** Discriminant for one copied-out semantic UI event. */

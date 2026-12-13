@@ -37,16 +37,27 @@ from import_assets_materials import (
     _expr,
     _fresh_material,
     _shore_default_texture,
+    build_sea_exposure,
     build_wading_wake_node,
 )
 
 WATER_FOAM_BLUR_TEXELS = 4.0
 
 WATER_SHORE_RAISE_CM = 3.0
+SHORE_ICE_INCLUDE = "/Plugin/AcBridge/Private/AcShoreIce.ush"
 
 WATER_SHORE_KEEP_WATER_HLSL = """
 float typeW = lerp(1.0, saturate(TypeWeight), saturate(TypeWeightEnabled));
 float seaGate = smoothstep(0.32, 0.42, typeW);
+// Ice adds coverage over the shallow bank without changing either owner's
+// ordinary cut. Temporal coverage lets the terrain show through thin ice.
+#if PIXELSHADER
+float additional = max(Ice.x, max(Ice.z, Ice.w));
+if (additional > 0.0 && additional > InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8))
+{
+    return 1.0;
+}
+#endif
 // Choose a single visible surface before raising the ocean swell.
 // Alternating pixels between two heights leaves a second set of bubbles.
 return Coverage >= lerp(0.965, 0.735, seaGate) ? 1.0 : 0.0;
@@ -83,9 +94,34 @@ WATER_UNDERWATER_REVIEWED_BODIES = (
      "Pond/pool (P5A component 5)"),
 )
 
-def build_water_surface_material(tools, world_mpc_obj, weather_mpc_obj,
-                                 mat_path=f"{RUNTIME_CONTENT_ROOT}/Water",
-                                 mat_name="M_AcWaterSurface"):
+def _ice_node(mat, name, x, y, kind, inputs, code, outputs=()):
+    node = _expr(mat, unreal.MaterialExpressionCustom, x, y)
+    node.set_editor_property("description", name)
+    node.set_editor_property("output_type", kind)
+    node.set_editor_property("include_file_paths", [SHORE_ICE_INCLUDE])
+    pins = []
+    for pin, _, _ in inputs:
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", pin)
+        pins.append(entry)
+    node.set_editor_property("inputs", pins)
+    extra = []
+    for pin, output_type in outputs:
+        entry = unreal.CustomOutput()
+        entry.set_editor_property("output_name", pin)
+        entry.set_editor_property("output_type", output_type)
+        extra.append(entry)
+    node.set_editor_property("additional_outputs", extra)
+    node.set_editor_property("code", code)
+    for pin, source, channel in inputs:
+        if not unreal.MaterialEditingLibrary.connect_material_expressions(source, channel, node, pin):
+            raise RuntimeError(f"failed to wire {name} input {pin}")
+    return node
+
+
+def build_water_surface_master(tools, world_mpc_obj, weather_mpc_obj,
+                               mat_path=f"{RUNTIME_CONTENT_ROOT}/Water",
+                               mat_name="M_AcWaterSurface"):
     """Build the dedicated water surface master.
 
     ACWT owns geometry/base height and ACWM owns the exact complementary visibility fraction.
@@ -219,16 +255,16 @@ def build_water_surface_material(tools, world_mpc_obj, weather_mpc_obj,
     water_keep.set_editor_property("description", "Shoreline coverage (water keep)")
     water_keep.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
     water_keep_inputs = []
-    for input_name in ("Coverage", "TypeWeight", "TypeWeightEnabled"):
+    for input_name in ("Coverage", "TypeWeight", "TypeWeightEnabled", "Ice"):
         ci = unreal.CustomInput()
         ci.set_editor_property("input_name", input_name)
         water_keep_inputs.append(ci)
     water_keep.set_editor_property("inputs", water_keep_inputs)
+    water_keep.set_editor_property("include_file_paths", [SHORE_ICE_INCLUDE])
     water_keep.set_editor_property("code", WATER_SHORE_KEEP_WATER_HLSL)
     if not (MEL.connect_material_expressions(edge_cov, "", water_keep, "Coverage") and
             MEL.connect_material_expressions(shore, "B", water_keep, "TypeWeight")):
         raise RuntimeError("failed to connect dedicated water opacity")
-    MEL.connect_material_property(water_keep, "", MP.MP_OPACITY_MASK)
 
     rendition = _expr(mat, unreal.MaterialExpressionScalarParameter, 300, 200)
     rendition.set_editor_property("parameter_name", "WaterEffectiveRendition")
@@ -268,7 +304,7 @@ def build_water_surface_material(tools, world_mpc_obj, weather_mpc_obj,
     for input_name in ("Rendition", "TypeWeight", "TypeWeightEnabled", "ClassGate",
                        "ShoreProx", "MarshTint", "Flow", "Coverage", "HorizonScale",
                        "CamVec", "AbsXY", "Clock", "Reduced", "Wind", "Rain", "WakePush",
-                       "Crest01", "SurfShadow", "DropOff"):
+                       "Crest01", "SurfShadow", "DropOff", "Winter"):
         ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
         palette_inputs.append(ci)
     water_palette.set_editor_property("inputs", palette_inputs)
@@ -334,6 +370,8 @@ float fresnel = lerp(0.03, 1.0, pow(1.0 - saturate(abs(CamVec.z)), 3.5)) * lerp(
 float3 col = lerp(bodyCol, horizCol * saturate(HorizonScale), fresnel);
 float4 wakePush = WakePush;
 """ + WATER_SWAMP_MAT_HLSL + """
+swampMatMask *= 1.0 - saturate(Winter);
+swampFrothMask *= 1.0 - saturate(Winter);
 col = lerp(col, swampMatCol, swampMatMask);
 col = lerp(col, frothCol, swampFrothMask);
 FilmRoughAdd = saturate(breezeRough + shelfEdge * 0.055);
@@ -401,8 +439,6 @@ return col;
     MEL.connect_material_expressions(water_palette, "MarshOut", reflection, "Marsh")
     MEL.connect_material_expressions(water_palette, "SwampMatOut", reflection, "SwampMat")
     MEL.connect_material_expressions(water_palette, "AbyssOut", reflection, "Abyss")
-    MEL.connect_material_property(reflection, "", MP.MP_ROUGHNESS)
-    MEL.connect_material_property(reflection, "Specular", MP.MP_SPECULAR)
 
     # --- ADR 0031 P3A: body-class analytic waves -------------------------------------------
     # One Custom HLSL node turns the per-MID recipe (fixed 3 chop bands + the issue #1632 swell),
@@ -497,6 +533,7 @@ return col;
         "mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
     MEL.connect_material_expressions(uv, "", shore_vertex, "UVs")
     MEL.connect_material_expressions(cov_mip, "", shore_vertex, "MipValue")
+    exposure = build_sea_exposure(mat, absolute_xy, shore.get_editor_property("texture"), -560, 2580)
     # Issue #7727: vertex/pixel-safe RGBA8 flowmap read (WaterRouteBoundary.gba = UE DirX/DirY/Speed01).
     boundary_vertex = _expr(mat, unreal.MaterialExpressionTextureSampleParameter2D, -140, 1260)
     boundary_vertex.set_editor_property("parameter_name", "WaterRouteBoundary")
@@ -555,7 +592,7 @@ return col;
         "AbsXY", "UV", "Wind", "Band0", "Band1", "Band2", "Swell",
         "NeighborNegX", "NeighborPosX", "NeighborNegY", "NeighborPosY",
         "Clock", "Seed", "Crest", "PhaseVel", "NormalStrength", "ShoreFade01", "Reduced",
-        "Coverage", "ShoreNorm", "ShoreProx", "ShoreTex", "Validity",
+        "Coverage", "ShoreNorm", "ShoreProx", "ShoreTex", "Validity", "SeaExposure",
         "CovTex", "RaiseCm", "ScanValid", "MeshSubdiv",
         "TypeWeight", "TypeWeightEnabled", "MarshTint", "Flow", "FlowField", "FlowOwner", "Rain", "DropOff", "Coast",
     ]
@@ -592,6 +629,7 @@ return col;
         "// runtime has not enabled it or the texel is an offline (ACWM) one.\n"
         "float typeW = lerp(1.0, saturate(TypeWeight), saturate(TypeWeightEnabled));\n"
         "float seaGate = smoothstep(0.32, 0.42, typeW);\n"
+        "float swellGate = seaGate * SeaExposure;\n"
         "float marsh = saturate(MarshTint) * (1.0 - seaGate);\n"
         "float flow = saturate(Flow) * (1.0 - seaGate);\n"
         "float T = Clock * velScale;\n"
@@ -599,7 +637,7 @@ return col;
         "float seaWindScale = lerp(0.85, 2.20, windBoost);\n"
         "float h = 0.0; float dhx = 0.0; float dhy = 0.0;\n"
         "for (int i = 0; i < 3; i++) {\n"
-        "  float amp = bands[i].x * typeW * seaGate * seaWindScale; float wl = max(bands[i].y, 1.0); float dir = bands[i].z;\n"
+        "  float amp = bands[i].x * typeW * swellGate * seaWindScale; float wl = max(bands[i].y, 1.0); float dir = bands[i].z;\n"
         "  float nb = lerp(N2, N1, 0.5 * (float)i);\n"
         "  amp *= lerp(0.55, 1.45, nb);\n"
         "  float2 d = float2(cos(dir), sin(dir));\n"
@@ -616,7 +654,7 @@ return col;
         "h = clamp(h, -halfCT, halfCT);\n"
         "Crest01 = saturate(0.5 + 0.5 * h / max(halfCT, 1.0));\n"
         "// Issue #1632 / #7686 / #7768: geometric swell + subdivided medium open-sea Gerstner swells.\n"
-        "float sAmp = Swell.x * typeW * seaGate * lerp(0.90, 1.85, windBoost);\n"
+        "float sAmp = Swell.x * typeW * swellGate * lerp(0.90, 1.85, windBoost);\n"
         "float sK = 6.2831853 / max(Swell.y, 1.0);\n"
         "float2 sD = float2(cos(Swell.z), sin(Swell.z));\n"
         "float sPhase = dot(AbsXY, sD) * sK + Clock * velScale * sqrt(981.0 * sK);\n"
@@ -627,7 +665,7 @@ return col;
         "float isSubdiv = step(1.5, MeshSubdiv);\n"
         "float gProx = saturate(ShoreProx);\n"
         "float swellWeight = smoothstep(0.76, 0.91, Coast.x);\n"
-        "float openSeaMask = seaGate * isSubdiv * smoothstep(0.62, 0.08, gProx);\n"
+        "float openSeaMask = swellGate * isSubdiv * smoothstep(0.62, 0.08, gProx);\n"
         "[branch] if (openSeaMask > 0.01)\n"
         "{\n"
         "  float2 gD0 = normalize(lerp(float2(cos(Swell.z + 0.42), sin(Swell.z + 0.42)), wdir, 0.35));\n"
@@ -663,7 +701,7 @@ return col;
         "BreakerWash = float4(0.0, 0.0, 0.0, 0.0);\n"
         "float surfZ = 0.0; float2 surfXY = float2(0.0, 0.0); float2 surfSlope = float2(0.0, 0.0);\n"
         "float surfCrest = 0.0; float surfShadow = 0.0;\n"
-        "[branch] if (seaGate > 0.01 && gProx > 0.05 && gProx < 0.98)\n"
+        "[branch] if (swellGate > 0.01 && gProx > 0.05 && gProx < 0.98)\n"
         "{\n"
         "  uint SW, SH;\n"
         "  ShoreTex.GetDimensions(SW, SH);\n"
@@ -686,12 +724,12 @@ return col;
         "  surfCrest = breaker.Backlight;\n"
         "  surfShadow = breaker.Shadow;\n"
         "  BreakerWash = float4(breaker.Wash, Clock * motion);\n"
-        "  float surfGeomGate = seaGate * taper * smoothstep(0.45, 0.92, Coverage) * saturate(Validity) * motion * isSubdiv;\n"
+        "  float surfGeomGate = swellGate * taper * smoothstep(0.45, 0.92, Coverage) * saturate(Validity) * motion * isSubdiv;\n"
         "  surfZ *= surfGeomGate;\n"
         "  surfXY *= surfGeomGate;\n"
-        "  surfSlope *= seaGate * taper * smoothstep(0.25, 0.80, Coverage) * motion;\n"
-        "  Crest01 = max(Crest01, surfCrest * seaGate * smoothstep(0.30, 0.85, Coverage));\n"
-        "  surfShadow *= seaGate * smoothstep(0.30, 0.85, Coverage);\n"
+        "  surfSlope *= swellGate * taper * smoothstep(0.25, 0.80, Coverage) * motion;\n"
+        "  Crest01 = max(Crest01, surfCrest * swellGate * smoothstep(0.30, 0.85, Coverage));\n"
+        "  surfShadow *= swellGate * smoothstep(0.30, 0.85, Coverage);\n"
         "}\n"
         "SurfShadow = surfShadow;\n"
         "// Issue #1118: terrain survives under this surface in the #1102 fade fringe (and on any\n"
@@ -763,6 +801,7 @@ return col;
     MEL.connect_material_expressions(shore_vertex, "R", waves, "ShoreNorm")
     MEL.connect_material_expressions(shore_vertex, "G", waves, "ShoreProx")
     MEL.connect_material_expressions(shore_obj, "", waves, "ShoreTex")
+    MEL.connect_material_expressions(exposure, "R", waves, "SeaExposure")
     MEL.connect_material_expressions(cov_vertex, "G", waves, "Validity")
     MEL.connect_material_expressions(cov_obj, "", waves, "CovTex")
     MEL.connect_material_expressions(raise_cm, "", waves, "RaiseCm")
@@ -902,7 +941,7 @@ return col;
     foam_norm.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
     foam_norm_inputs = []
     for input_name in ("Coverage", "AbsXY", "ShoreProx", "BreakerWash", "Crest01",
-                       "TypeWeight", "TypeWeightEnabled", "ClassGate", "Wind"):
+                       "TypeWeight", "TypeWeightEnabled", "ClassGate", "Wind", "SeaExposure"):
         ci = unreal.CustomInput()
         ci.set_editor_property("input_name", input_name)
         foam_norm_inputs.append(ci)
@@ -913,7 +952,7 @@ return col;
     foam_norm.set_editor_property("code", """
 float typeW = lerp(1.0, saturate(TypeWeight), saturate(TypeWeightEnabled));
 float seaGate = smoothstep(0.32, 0.42, typeW);
-[branch] if (seaGate <= 1e-4 || ClassGate <= 0.0)
+[branch] if (seaGate * SeaExposure <= 1e-4 || ClassGate <= 0.0)
 {
     return 0.6;
 }
@@ -927,11 +966,11 @@ float surfFoam = 0.0;
 {
     FWSVector2 washXY = WSAdd(LWCAbsXY, WSPromote(BreakerWash.xy));
     // Coverage already selects the surface. Keep the foam continuous across the cut.
-    surfFoam = AcSeaFoamSheet(washXY, BreakerWash.z, 0.0, BreakerWash.w) * seaGate;
+    surfFoam = AcSeaFoamSheet(washXY, BreakerWash.z, 0.0, BreakerWash.w) * seaGate * sqrt(SeaExposure);
 }
 
 // Wind-scaled open-sea whitecaps + gale spindrift advected along live wind drift.
-float capGate = smoothstep(0.85, 1.0, saturate(ClassGate)) * smoothstep(0.48, 0.95, typeW)
+float capGate = SeaExposure * smoothstep(0.85, 1.0, saturate(ClassGate)) * smoothstep(0.48, 0.95, typeW)
     * (1.0 - smoothstep(0.08, 0.40, ShoreProx));
 float capFoam = 0.0;
 [branch] if (capGate > 0.01)
@@ -988,6 +1027,7 @@ return 0.6 * (1.0 - saturate(W));
         raise RuntimeError("failed to connect dedicated water opacity type weight")
     MEL.connect_material_expressions(foam_cov, "", foam_norm, "Coverage")
     MEL.connect_material_expressions(absolute_xy, "", foam_norm, "AbsXY")
+    MEL.connect_material_expressions(exposure, "R", foam_norm, "SeaExposure")
     MEL.connect_material_expressions(shore, "G", foam_norm, "ShoreProx")
     if not MEL.connect_material_expressions(waves, "BreakerWash", foam_norm, "BreakerWash"):
         raise RuntimeError("failed to connect breaking wave wash")
@@ -1039,8 +1079,6 @@ return 0.6 * (1.0 - saturate(W));
             raise RuntimeError(f"failed to connect wading wake compose input {input_name}")
     # The combined normal is a TANGENT-SPACE perturbation: with no waves/stamps it is (0,0,1),
     # the identity that preserves the mesh's own interpolated normal for still classes.
-    if not MEL.connect_material_property(wake, "", MP.MP_NORMAL):
-        raise RuntimeError("failed to connect dedicated water interaction normal")
     # Coastal swash/whitecaps stay crisp white; wading churn in stagnant marshes tints warm tan.
     foam_color = _expr(mat, unreal.MaterialExpressionCustom, 820, 180)
     foam_color.set_editor_property("description", "Shore and biome-tinted wading wake foam color")
@@ -1069,7 +1107,33 @@ return lerp(col, wakeCol, saturate(WakeFoam));
             (water_palette, "MarshOut", "Marsh")):
         if not MEL.connect_material_expressions(source, output, foam_color, input_name):
             raise RuntimeError(f"failed to connect water foam color input {input_name}")
-    MEL.connect_material_property(foam_color, "", MP.MP_BASE_COLOR)
+    winter = _expr(mat, unreal.MaterialExpressionCollectionParameter, 500, -600)
+    winter.set_editor_property("collection", unreal.load_asset(world_mpc_obj))
+    winter.set_editor_property("parameter_name", "SeasonWinter")
+    if not MEL.connect_material_expressions(winter, "", water_palette, "Winter"):
+        raise RuntimeError("failed to connect duckweed dormancy")
+    kinds = unreal.CustomMaterialOutputType
+    ice = _ice_node(mat, "Freshwater ice fringe", 750, -580, kinds.CMOT_FLOAT4, (
+        ("AbsXY", absolute_xy, ""), ("Winter", winter, ""), ("Coverage", edge_cov, ""),
+        ("TypeWeight", shore, "B"), ("Enabled", type_weight_enabled, ""),
+        ("ClassGate", foam_class_gate, ""), ("Marsh", edge_cov, "MarshTint"),
+        ("Speed", boundary, "A"), ("Distance01", shore, "R")),
+        "return AcShoreIceBand(LWCAbsXY, saturate(Winter) * Enabled, Coverage, TypeWeight, "
+        "ClassGate, Marsh, Speed, Distance01);")
+    if not MEL.connect_material_expressions(ice, "", water_keep, "Ice"):
+        raise RuntimeError("failed to connect seasonal shore coverage")
+    if not MEL.connect_material_property(water_keep, "", MP.MP_OPACITY_MASK):
+        raise RuntimeError("failed to connect dedicated water opacity mask")
+    surface = _ice_node(mat, "Snow dust and cracked ice", 1160, 80, kinds.CMOT_FLOAT3, (
+        ("AbsXY", absolute_xy, ""), ("Ice", ice, ""), ("Water", foam_color, ""),
+        ("WaterNormal", wake, ""), ("WaterRough", reflection, ""), ("WaterSpec", reflection, "Specular")),
+        "return AcShoreIceSurface(LWCAbsXY, Ice, Water, WaterNormal, WaterRough, WaterSpec, "
+        "SurfaceNormal, Rough, Spec);",
+        (("SurfaceNormal", kinds.CMOT_FLOAT3), ("Rough", kinds.CMOT_FLOAT1), ("Spec", kinds.CMOT_FLOAT1)))
+    for pin, prop in (("", MP.MP_BASE_COLOR), ("SurfaceNormal", MP.MP_NORMAL),
+                      ("Rough", MP.MP_ROUGHNESS), ("Spec", MP.MP_SPECULAR)):
+        if not MEL.connect_material_property(surface, pin, prop):
+            raise RuntimeError(f"failed to connect winter water {prop}")
     # --------------------------------------------------------------------------------------
 
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
@@ -1078,6 +1142,13 @@ return lerp(col, wakeCol, saturate(WakeFoam));
     MEL.recompile_material(mat)
     unreal.EditorAssetLibrary.save_asset(obj)
     unreal.log(f"[import_assets] built water ownership surface -> {obj}")
+    return obj
+
+
+def build_water_surface_material(tools, world_mpc_obj, weather_mpc_obj,
+                                 mat_path=f"{RUNTIME_CONTENT_ROOT}/Water",
+                                 mat_name="M_AcWaterSurface"):
+    obj = build_water_surface_master(tools, world_mpc_obj, weather_mpc_obj, mat_path, mat_name)
     for rendition in ("Restored", "Remastered"):
         route_name = f"DA_AcWaterRoute_{rendition}"
         route_obj = f"{mat_path}/{route_name}.{route_name}"
@@ -1178,13 +1249,14 @@ def build_breaker_spray_material(tools, world_mpc_obj, weather_mpc_obj,
         "Reduced": collection("BiomeReducedMotion", 700),
         "ShoreTex": texture("WaterShoreDistance", _shore_default_texture(tools), 840),
         "CovTex": texture("WaterCoverageValidity", _coverage_default_texture(tools), 1080),
+        "Exposure": build_sea_exposure(mat, xy, unreal.load_asset(_shore_default_texture(tools)), -1020, 1300),
     }, """
 float3 Shore = Texture2DSampleLevel(ShoreTex, ShoreTexSampler, SiteUV, 0).rgb;
 float2 Coverage = Texture2DSampleLevel(CovTex, CovTexSampler, SiteUV, 0).rg;
 float Gate = smoothstep(0.32, 0.42, Shore.b) * smoothstep(0.75, 0.95, Coverage.r * Coverage.g);
 float3 FromCamera = GetTranslatedWorldPosition(Parameters) - ResolvedView.TranslatedWorldCameraOrigin;
 return AcBreakerSpray(LWCAbsXY, SiteUV, Corner, Inward, Shore.g, Gate * (1.0 - saturate(Reduced)),
-    Clock, Wind.xy, FromCamera, Parcel);
+    Exposure.r, Clock, Wind.xy, FromCamera, Parcel);
 """, output.CMOT_FLOAT3, -470, 250, extra="Parcel")
     parcel = create(unreal.MaterialExpressionVertexInterpolator, -230, 0)
     connect(launch, "Parcel", parcel, "")

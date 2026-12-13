@@ -1,0 +1,44 @@
+#pragma once
+
+#include "Util/AcSeasonTerrainCover.h"
+#include "Util/AcSurfaceMath.h"
+
+// Winter's resting snow caps on roofs and top surfaces (ADR 0062, #7914). A static exterior's placement carries one
+// zero-default winter affinity: how much settled snow its ground takes in winter (the season terrain table over the
+// placement's two blended terrain types, before roads are cleared -- a roof beside a lane is still a winter roof)
+// times its sky exposure at its own top (the ACCV two-layer roof test the weather materials run per pixel, so a well
+// under a pavilion stays bare while the pavilion's own roof never shelters itself). The streamer writes it once at
+// stream-in into the custom primitive data slot below; the presentation owners copy their source's data onto the
+// authored pieces, and the cap masters multiply it by MPC_AcWorld.SeasonWinter, so Default draws nothing.
+namespace AcWinterCap
+{
+	/** Custom primitive data slot of the placement's winter affinity, read by the cap masters (winter_cap_graph.py). */
+	inline constexpr int32 AffinityDataIndex = 12;
+
+	/** The season table's winter cover blended over a placement's base and overlay terrain types. */
+	inline float TerrainAffinity(uint8 BaseType, uint8 OverlayType, float OverlayWeight)
+	{
+		const float Weight = AcSurfaceMath::Clamp01(OverlayWeight);
+		return AcSeasonTerrainCover::Winter(BaseType) * (1.0f - Weight) + AcSeasonTerrainCover::Winter(OverlayType) * Weight;
+	}
+
+	/**
+	 * Sky exposure of a point at SurfaceM metres under one ACCV v3 texel (lower roof SDF, lower height, upper roof SDF,
+	 * upper height): the CPU twin of surface_weather_graph.build_sky_open. A roof covers the point only where it lies
+	 * at least 5 cm above it. Without baked heights the texel cannot say which roof is above, so it is open.
+	 */
+	inline float CoverageExposure(const uint8 (&Texel)[4], float RoofBaseM, float RoofRangeM, bool bHasHeight, float SurfaceM)
+	{
+		if (!bHasHeight) { return 1.0f; }
+		auto Smooth = [](float Value)
+		{
+			const float T = AcSurfaceMath::Clamp01((Value - 0.35f) / 0.30f);
+			return T * T * (3.0f - 2.0f * T);
+		};
+		const float LowerZ = RoofBaseM + Texel[1] / 255.0f * RoofRangeM;
+		const float UpperZ = RoofBaseM + Texel[3] / 255.0f * RoofRangeM;
+		const float LowerCovers = SurfaceM + 0.05f <= LowerZ ? Smooth(Texel[0] / 255.0f) : 0.0f;
+		const float UpperCovers = SurfaceM + 0.05f <= UpperZ ? Smooth(Texel[2] / 255.0f) : 0.0f;
+		return 1.0f - AcSurfaceMath::Clamp01(LowerCovers > UpperCovers ? LowerCovers : UpperCovers);
+	}
+}

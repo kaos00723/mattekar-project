@@ -151,6 +151,7 @@ bool UAcWorldStreamer::BuildWaterOwnershipBinding(
 
 	OutBinding.AcwmArtifactIdentity = Artifacts.GetMask().GetArtifactIdentity();
 	OutBinding.BodyId = MaskRegion->BodyId;
+	OutBinding.WakeOwner = Ownership->BodyIndex + 2;
 	OutBinding.RegionId = MaskRegion->RegionId;
 	OutBinding.CandidateGeneration = CandidateGeneration;
 	OutBinding.StreamGeneration = StreamGeneration;
@@ -238,11 +239,15 @@ void UAcWorldStreamer::RemoveWaterOwnershipResources(uint32 BoundLandblock)
 	const bool bHadResources = WaterOwnershipResourceStates.Contains(BoundLandblock);
 	if (FAcWaterOwnershipResourceState* State = WaterOwnershipResourceStates.Find(BoundLandblock))
 	{
-		if (State->bDedicated && State->TerrainSurface.IsValid())
+		if (State->TerrainSurface.IsValid())
 		{
 			if (UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(State->TerrainSurface->GetMaterial(0)))
 			{
-				Material->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), 0.0f);
+				Material->SetScalarParameterValue(TEXT("WaterWakeOwner"), 0.0f);
+				if (State->bDedicated)
+				{
+					Material->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), 0.0f);
+				}
 			}
 		}
 	}
@@ -394,7 +399,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	// Issue #1164 / #7686 / #7768: the shore texture is RGBA8 -- R the shore band, G the shore
 	// proximity, B the per-texel wave/foam TYPE WEIGHT (sampled from the live terrain record on
 	// ACWM and terrain-derived landblocks alike so 0x10 inland rivers connected to the ocean stay
-	// fresh water instead of inheriting ocean surf, while 0x12..0x14 sea keeps full surf/swell;
+	// fresh water instead of inheriting ocean surf, while 0x12..0x14 sea receives swell according to exposure
 	// defaults to 255 when no terrain record exists), A the #7768 impassable all-water landblock
 	// drop-off signed distance ramp (0 = passable, 128 = exact bWholeBlockWet boundary, 255 = abyss).
 	if (!Binding.bTerrainDerived && FindRenderTerrain(Binding.BoundLandblock) != nullptr)
@@ -1145,6 +1150,7 @@ bool UAcWorldStreamer::WriteWaterOwnershipMaterialState(
 	Mid->SetVectorParameterValue(TEXT("WaterOwnershipScale"), OwnershipScale);
 	Mid->SetVectorParameterValue(TEXT("WaterOwnershipOffset"), OwnershipOffset);
 	Mid->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), bDedicated ? 1.0f : 0.0f);
+	Mid->SetScalarParameterValue(TEXT("WaterWakeOwner"), static_cast<float>(Binding.WakeOwner));
 	Mid->SetScalarParameterValue(TEXT("WaterFlowMapValid"), 1.0f);
 	State.bDedicated = bDedicated;
 	// Ownership-cut diagnostic (the #1009 invisible-water regression was silent end to end):

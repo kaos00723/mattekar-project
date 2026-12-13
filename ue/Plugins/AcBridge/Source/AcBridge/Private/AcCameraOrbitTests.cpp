@@ -102,6 +102,16 @@ bool FAcCameraOrbitReturnTest::RunTest(const FString&)
 		FAcCameraOrbitYaw::HasPlayerMotion(Position, Position, 10, 10.01f));
 	TestFalse(TEXT("Pose discontinuity does not count as motion"),
 		FAcCameraOrbitYaw::HasPlayerMotion(Position, Position + FVector(10000, 0, 0), 10, 180));
+	// A stance change steps the pose about 20 cm while standing Ready (peace style 0x3D, magic 0x49, Ready 0x0003):
+	// an orbit set while buffing must hold through it. Walking, running, backing up, strafing and turning still move.
+	TestFalse(TEXT("A stance step while Ready is not locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x003D0003u, 0.0f, 0.0f));
+	TestFalse(TEXT("Casting in magic stance is not locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x00490003u, 0.0f, 0.0f));
+	TestTrue(TEXT("Walking is locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x003D0005u, 0.0f, 0.0f));
+	TestTrue(TEXT("Backing up is locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x003D0006u, 0.0f, 0.0f));
+	TestTrue(TEXT("Running is locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x00490007u, 0.0f, 0.0f));
+	TestTrue(TEXT("Strafing is locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x003D0003u, -1.0f, 0.0f));
+	TestTrue(TEXT("Turning is locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x003D0003u, 0.0f, 1.5f));
+	TestTrue(TEXT("Falling through a run-jump is locomotion"), FAcCameraOrbitYaw::IsLocomotion(0x003D0015u, 0.0f, 0.0f));
 	FAcCameraOrbitYaw Orbit;
 	TestEqual(TEXT("Default follows character"), Orbit.Update(10, 0, false, false, false, false, 0, 0.1f), 10.0f);
 	TestEqual(TEXT("Orbit can look at character front"), Orbit.Update(10, 180, true, true, false, false, 1, 0.1f), -170.0f);

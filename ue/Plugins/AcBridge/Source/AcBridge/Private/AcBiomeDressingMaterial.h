@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AcBiomeAuthoredMotion.h"
+#include "AcBiomeDressingCustomData.h"
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -11,6 +12,43 @@ inline void ConfigureBiomeGrassSurface(UPrimitiveComponent& Component, const FSt
 	// M_BiomeFoliage owns primitive float 0. Per-component selection keeps grass
 	// separate from herbs/sedges that share the same weather MID and motion bucket.
 	Component.SetCustomPrimitiveDataFloat(0, bGrass ? 1.0f : 0.0f);
+}
+
+/** How a dressing species responds to winter (ADR 0062, #7915); see EAcBiomeWinterRole. */
+inline EAcBiomeWinterRole ResolveBiomeWinterRole(const FString& Species)
+{
+	if (Species.Contains(TEXT("flower")))
+	{
+		return EAcBiomeWinterRole::Flower;
+	}
+	if (FAcBiomeAuthoredMotion::ForSpecies(Species).bShortGrass || Species.Contains(TEXT("grass")) ||
+		Species.Contains(TEXT("reed")) || Species.Contains(TEXT("sedge")) || Species.EndsWith(TEXT("dry-tuft")))
+	{
+		return EAcBiomeWinterRole::Grass;
+	}
+	for (const TCHAR* Herbaceous : {TEXT("fern"), TEXT("herb-"), TEXT("weed")})
+	{
+		if (Species.Contains(Herbaceous))
+		{
+			return EAcBiomeWinterRole::Herb;
+		}
+	}
+	for (const TCHAR* Woody : {TEXT("scrub"), TEXT("shrub"), TEXT("saltbush"), TEXT("rosette"), TEXT("willow"),
+		TEXT("juniper")})
+	{
+		if (Species.Contains(Woody))
+		{
+			return EAcBiomeWinterRole::DormantLeaf;
+		}
+	}
+	return EAcBiomeWinterRole::None;
+}
+
+/** Select the component's winter response (M_BiomeFoliage custom primitive float 1). */
+inline void ConfigureBiomeWinterRole(UPrimitiveComponent& Component, const FString& Species)
+{
+	Component.SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData,
+		static_cast<float>(ResolveBiomeWinterRole(Species)));
 }
 
 inline void ApplyBiomeDressingMaterial(UMaterialInstanceDynamic& Material,

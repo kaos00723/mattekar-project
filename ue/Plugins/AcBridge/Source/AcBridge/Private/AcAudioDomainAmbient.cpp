@@ -9,6 +9,9 @@
 
 #include "AcFrameContext.h"           // FAcFrameContextV2 (per-tick ambience inputs)
 #include "AcAmbientScheduler.h"       // FAcAmbientScheduler / FAcAmbientPlayDecision
+#include "AcAssetLibrary.h"           // FindTerrainClimate (authored snow ground)
+#include "AcSeasonDomain.h"           // Winter ground (ADR 0062)
+#include "AcWinterAudio.h"            // snow crunch + the Winter bed (#7941)
 #include "AcAudioEnvironmentPolicy.h" // FAcAudioEnvironmentPolicy::AllowsExteriorSoundscape
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
@@ -158,6 +161,17 @@ void UAcAudioDomain::UpdateAmbientAudio(const FAcFrameContextV2& Ctx, double Now
 		StopAmbientAudio();
 		return;
 	}
+	if (bWinterBedOwnsAmbience)
+	{
+		// The Winter bed stands in for the region's ambience on Winter ground (UpdateWinterAudio). Stand the
+		// scheduler down without stopping the bus: surf shares it, and a region one-shot already sounding ends.
+		if (bAmbientRuntimeActive)
+		{
+			AmbientScheduler.Reset();
+			bAmbientRuntimeActive = false;
+		}
+		return;
+	}
 
 	// Do not begin the authored clocks until every frozen ambience wave is resident. This prevents
 	// the first due decision after an ownership arm from being silently lost to an async load.
@@ -242,5 +256,55 @@ void UAcAudioDomain::UpdateAmbientAudio(const FAcFrameContextV2& Ctx, double Now
 		{
 			++DeviceDropped;
 		}
+	}
+}
+
+void UAcAudioDomain::UpdateWinterAudio(const FAcFrameContextV2& Ctx)
+{
+	bWinterBedOwnsAmbience = false;
+	UWorld* const World = Ctx.World;
+	if (!WinterAudio || !World)
+	{
+		return;
+	}
+	const auto& Frame = Ctx.PresentationFrame();
+	// Winter ground: the season's covered terrain and existing snow terrain, sampled under the player. Default
+	// (and Original View, which always reads Default) never has any, so neither sound reaches it (ADR 0062 s6).
+	bool bWinterGround = false;
+	bool bOnSnow = false;
+	if (Season && Season->GetEffectiveSeason() == EAcSeason::Winter && WorldStreamer &&
+		Frame.bHavePlayerLandblock && Frame.bHavePlayerPose)
+	{
+		uint16 TerrainWord = 0;
+		if (WorldStreamer->SampleTerrainWord(Frame.PlayerLandblock, Frame.PlayerAcLocalOrigin, TerrainWord))
+		{
+			const uint8 TerrainType = static_cast<uint8>((TerrainWord >> 2) & 0x1Fu);
+			const bool bAuthoredSnow = Assets && Assets->FindTerrainClimate(TerrainType) == EAcTerrainClimate::Snow;
+			bWinterGround = bAuthoredSnow || Season->IsSeasonalSnowClimate(TerrainType, Frame.PlayerLandblock);
+			// Roads are cleared (ADR 0062 section 4), and a room's floor holds no snow.
+			bOnSnow = bWinterGround && (TerrainWord & 0x3u) == 0u && !Ctx.WorldPresentation().bInEnvCell;
+		}
+	}
+
+	static const FName WorldBusName(TEXT("World"));
+	USoundClass* const WorldBus = GetBusClass(WorldBusName);
+	if (WorldBus && Frame.bHavePlayerPose)
+	{
+		const FVector Body = Frame.PlayerUeLocation;
+		WinterAudio->UpdateCrunch(Body + FVector(World->OriginLocation), bOnSnow, World->GetDeltaSeconds(),
+			[this, World, WorldBus, &Body](USoundWave& Wave, float Volume)
+			{
+				UAudioComponent* Voice = nullptr;
+				SpawnBusVoice(World, &Wave, WorldBus, WorldBusName, EBusVoiceMix::Attenuated, Body, 0.6f, Volume,
+					false, 0, false, 0, EAcVoiceClass::Idle, true, &Voice);
+				return Voice;
+			});
+	}
+
+	static const FName AmbienceBusName(TEXT("Ambience"));
+	if (USoundClass* const AmbienceBus = GetBusClass(AmbienceBusName))
+	{
+		// While it plays, new region ambience is mode-scoped away in RenderVoice; one already sounding ends.
+		bWinterBedOwnsAmbience = WinterAudio->UpdateBed(*World, *AmbienceBus, bWinterGround);
 	}
 }

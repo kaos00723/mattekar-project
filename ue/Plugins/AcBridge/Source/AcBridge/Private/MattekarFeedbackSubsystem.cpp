@@ -177,11 +177,6 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 	if (!WineVersion.IsEmpty())
 	{
 		Report.Tags.Emplace(TEXT("wine"), WineVersion.Left(200));
-		// Whether the Proton workaround was on for this report (ac.Wine.InstanceOcclusionCull).
-		if (const IConsoleVariable* Cull = IConsoleManager::Get().FindConsoleVariable(TEXT("r.InstanceCulling.OcclusionCull")))
-		{
-			Report.Tags.Emplace(TEXT("instance_occlusion_cull"), FString::FromInt(Cull->GetInt()));
-		}
 	}
 	if (!Channel.IsEmpty())
 	{

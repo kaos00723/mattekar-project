@@ -397,6 +397,11 @@ struct FAcUiSystemMessage
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|UI") bool bLocal = false;
 	/** Decal's chat target. Zero uses the Original View text-type filters. */
 	uint32 DecalChatTarget = 0;
+	/**
+	 * A Decal plugin wrote the line (AddChatText, AddChatTextRaw). Decal's color is a retail chat type used only
+	 * for its color: the line reads in chat whatever that type, as stock Decal shows it in the main window.
+	 */
+	bool bDecalPlugin = false;
 };
 
 /** One client-authored radar contact (protocol v32 AcRadarContact), copied into UHT-safe types. */

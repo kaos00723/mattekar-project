@@ -397,12 +397,18 @@ def stage(repo: Path, content_root: Path) -> MirrorResult:
     """
     source = project_cache_directory(repo)
     if os.path.lexists(source):
-        marker = read_version_marker(source)
-        expected = source_versions(repo)
-        if marker != expected:
-            _error(
-                f"meshrep cache at {source} was authored for builder v{marker.builder_version} "
-                f"file v{marker.file_version}; the source compiles builder v"
-                f"{expected.builder_version} file v{expected.file_version}. Re-run "
-                "AcBridgeEditor.AcMeshRepPrecompute before staging.")
+        require_stageable(repo)
     return mirror(source, staging_directory(content_root))
+
+
+def require_stageable(repo: Path) -> None:
+    """Raise what `stage` would refuse the project cache for; the release preflight (#7937)."""
+    source = project_cache_directory(repo)
+    marker = read_version_marker(source)
+    expected = source_versions(repo)
+    if marker != expected:
+        _error(
+            f"meshrep cache at {source} was authored for builder v{marker.builder_version} "
+            f"file v{marker.file_version}; the source compiles builder v"
+            f"{expected.builder_version} file v{expected.file_version}. Re-run "
+            "AcBridgeEditor.AcMeshRepPrecompute before staging.")

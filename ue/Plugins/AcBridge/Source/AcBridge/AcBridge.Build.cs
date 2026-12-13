@@ -498,7 +498,7 @@ public class AcBridge : ModuleRules
 		// Prepared weather, bell and surf recordings are small
 		// files tracked beside their manifest, so every checkout has them; a packaged build reads the
 		// staged copy (AcPreparedSounds).
-		foreach (string Folder in new[] { "Weather", "ShoGateBells", "Surf" })
+		foreach (string Folder in new[] { "Weather", "ShoGateBells", "Surf", "Wading", "Winter", "Freshwater" })
 		{
 			string SoundSource = Path.GetFullPath(Path.Combine(ModuleDirectory,
 				"..", "..", "..", "..", "SourceArt", "Mattekar", "Audio", Folder));

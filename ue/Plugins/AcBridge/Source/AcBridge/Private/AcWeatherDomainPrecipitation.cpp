@@ -17,6 +17,7 @@
 #include "AcBridgeLog.h"
 #include "AcLightingController.h"
 #include "AcScreenshot.h"
+#include "AcSeasonDomain.h"
 #include "AcWeatherUserSettings.h"
 #include "MattekarSettingsSubsystem.h"
 #include "AcWorldStreamer.h"
@@ -573,11 +574,17 @@ void UAcWeatherDomain::UpdateTerrainClimate(const FAcFrameContextV2& Ctx)
 	uint8 TerrainType = 0xff;
 	TArray<EAcTerrainClimate, TInlineAllocator<ClimateSampleCount>> Climates;
 	const UAcWorldStreamer* Streamer = Subsystem ? Subsystem->GetDomain<UAcWorldStreamer>() : nullptr;
+	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
 	if (Ctx.PresentationFrame().bHavePlayerLandblock && Streamer && Assets)
 	{
 		const uint32 Landblock = Ctx.PresentationFrame().PlayerLandblock;
 		const FVector& Origin = Ctx.PresentationFrame().PlayerAcLocalOrigin;
 		Streamer->SampleTerrainType(Landblock, Origin, TerrainType);
+		// #7913: Winter makes the land it covers Snow climate, per sample and before settling, so the hold below
+		// keeps working across a winter edge. The desert and volcanic studies are resolved first: standing in one,
+		// no seasonal sample counts (a covered neighbour must not out-vote the dust or ash fallback below).
+		const bool bSeasonalClimate = Season && Season->GetEffectiveSeason() != EAcSeason::Default &&
+			!UAcSeasonDomain::IsClimateProtectedLandblock(Landblock);
 		// The climate belongs to the area, not to the terrain vertex under the player (#7158): sample a grid of
 		// vertices around the player and hold the current climate while it keeps a share of them.
 		const int32 BlockX = static_cast<int32>((Landblock >> 8) & 0xFFu);
@@ -599,7 +606,10 @@ void UAcWeatherDomain::UpdateTerrainClimate(const FAcFrameContextV2& Ctx)
 						FVector(X - BlockStepX * AcUtil::AcLandblockMeters, Y - BlockStepY * AcUtil::AcLandblockMeters, 0.0),
 						SampleType))
 				{
-					Climates.Add(Assets->FindTerrainClimate(SampleType));
+					const EAcTerrainClimate Authored = Assets->FindTerrainClimate(SampleType);
+					Climates.Add(Authored == EAcTerrainClimate::None && bSeasonalClimate &&
+						Season->IsSeasonalSnowClimate(SampleType, static_cast<uint32>((SampleX << 8) | SampleY))
+						? EAcTerrainClimate::Snow : Authored);
 				}
 			}
 		}

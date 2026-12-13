@@ -8,6 +8,7 @@
 class FSceneInterface;
 class UAcBridgeSubsystem;
 struct FAcWeatherLightingOverlay;
+struct FAcSeasonLightingOverlay;
 
 /**
  * The world-lighting domain (ADR 0010): owns the sun/sky/atmosphere rig -- caching (or,
@@ -38,6 +39,9 @@ public:
 	 *  (0 = day anchor, 1 = authored night; the same [ac.SunScaleNight .. ac.SkyDayScale]
 	 *  ramp the geometry moon uses). 0 until live client lighting flows. Game thread only. */
 	static float GetNightBlend();
+	/** The client sun's height (the sine of its elevation) as UpdateAcSun last read it; 0 with no sun (night) and
+	 *  until live client lighting flows. Game thread only. */
+	static float GetSunHeight();
 	/** ac.ExposureEV blended toward ac.ExposureEVNight by the night blend (sentinel-aware:
 	 *  an unset night anchor follows the day value). This is the manual reference, also used
 	 *  to center automatic exposure bounds and compensate lights/glows. Never feed adapted
@@ -97,7 +101,7 @@ private:
 	/** Drive the geometry sun, the atmosphere sun and the second-moon lights from the client's
 	 *  live lighting state. Dt is the real frame time for the night-light crossfade (#1477). */
 	void UpdateAcSun(const struct AcLighting& Lighting, bool bIndoors,
-		const FAcWeatherLightingOverlay& WeatherOverlay, float Dt);
+		const FAcWeatherLightingOverlay& WeatherOverlay, const FAcSeasonLightingOverlay& SeasonOverlay, float Dt);
 	/** UpdateAcSun's phases, in call order: the outdoor geometry directionals (the map suns), the
 	 *  outdoor atmosphere-only sky lights, the flat world-ambient SkyLight, and the day/night sky +
 	 *  cloud level (returns the weather-composed sky factor). */
@@ -109,7 +113,7 @@ private:
 	void ApplyAtmosphereSunLight(const FVector& GeomToLight, const FVector* RealToSun, const FLinearColor& AmbSourceColor,
 		const FLinearColor& SunColor, float DayBlend, bool bSecondMoonLit);
 	void UpdateWorldAmbientSkyLight(const FLinearColor& AmbColor, float NightBlend, bool bIndoors,
-		const FAcWeatherLightingOverlay& WeatherOverlay);
+		const FAcWeatherLightingOverlay& WeatherOverlay, const FAcSeasonLightingOverlay& SeasonOverlay);
 	void ApplyWorldAmbientSkyLight(const FLinearColor& Color, float Scale);
 	void RestoreWorldAmbient();
 	void UpdateDungeonAmbient(const FLinearColor& Color, bool bDungeon, float DefaultScale, float WeatherScale);
@@ -127,6 +131,8 @@ private:
 	float UpdateDayNightSkyLevel(float DayBlend, float NightBlend, float PrimarySkyScale, bool bIndoors,
 		const FAcWeatherLightingOverlay& WeatherOverlay);
 	void ApplyWeatherOverlay(const FAcWeatherLightingOverlay& WeatherOverlay, bool bIndoors);
+	/** Disable the winter grade volume at zero strength, including Default, dungeons and logout. */
+	void ApplySeasonGrade(float Strength);
 	/** God rays (AcLightingControllerLightShafts.cpp): the split of volumetric fog in-scatter
 	 *  between the shadowed geometry sun and the unshadowed atmosphere sun, then UpdateSunRays. */
 	void UpdateLightShafts();
@@ -205,6 +211,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UMaterialInstanceDynamic> SunRaysMaterial = nullptr;
 	bool bSunRaysMaterialMissing = false; // log the absent M_AcSunRays once, then stop looking
+	/** The season's grade (ADR 0062 section 9), enabled only while a season asks for it. */
+	UPROPERTY(Transient)
+	TObjectPtr<class APostProcessVolume> SeasonGradeVolume = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> SeasonGradeMaterial = nullptr;
+	bool bSeasonGradeMaterialMissing = false; // log the absent M_AcWinterGrade once, then stop looking
 	/** MPC_AcLighting, written by PublishGlowGain; resolved once on the first in-world tick. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UMaterialParameterCollection> LightingCollection = nullptr;
@@ -360,6 +372,8 @@ private:
 	};
 	TOptional<FWorldAmbientBaseline> WorldAmbientBaseline; // last client-authored ambient before weather
 	float LastWeatherSkylightMultiplier = -1.0f;
+	FLinearColor LastSeasonAmbientTint = FLinearColor::White;
+	float LastSeasonAmbientScale = -1.0f;
 	FLinearColor LastBaseSunColor = FLinearColor::White;
 	float LastBaseSunScale = 0.0f;
 	/** Live re-apply for the spawned-rig atmosphere CVar. */

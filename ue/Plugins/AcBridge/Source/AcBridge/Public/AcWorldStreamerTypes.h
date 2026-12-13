@@ -282,6 +282,9 @@ struct FAcWaterTerrainOwnershipBindingV1
 	FAcWaterDigest AcwmArtifactIdentity;
 	FAcWaterDigest BodyId;
 	FAcWaterDigest RegionId;
+	// Compact material identity. Zero is unbound, one is the shared terrain-derived
+	// body, and authored bodies use their validated ACWB index plus two.
+	uint32 WakeOwner = 0;
 	uint64 CandidateGeneration = 0;
 	uint64 StreamGeneration = 0;
 	uint64 OwnerEpoch = 0;
@@ -323,4 +326,41 @@ struct FAcWaterLandblockLifecycleEventV1
 	EAcWaterLandblockLifecycleV1 Kind = EAcWaterLandblockLifecycleV1::ClassicReady;
 	uint32 Landblock = 0;
 	uint64 StreamGeneration = 0;
+};
+
+/** What a built cell's shell draws now (ac.DungeonCoverage): its slots' materials and its visible additions. */
+struct FAcEnvCellShellView
+{
+	struct FSlot
+	{
+		/** The slot's index into the cell's surfaces, and that surface. */
+		int32 SurfaceIndex = INDEX_NONE;
+		uint32 Surface = 0;
+		/** The slot wears its native surface material (or a wrapper over it). */
+		bool bNative = true;
+		FString Material;
+	};
+	bool bShellDrawn = true;
+	/** A remaster draws its own model in the shell's place. */
+	bool bReplaced = false;
+	TArray<FSlot> Slots;
+	/** Each visible addition on the shell actor: a saved mesh's path, else its first tag or class. */
+	TArray<FString> Pieces;
+	/** The visible parts of the light slots placed on the shell (rule and table lights), described the same way. */
+	TArray<FString> Fixtures;
+	int32 Lights = 0;
+	/** How much of one role of the retail shell (floor, wall or ceiling) a remaster covers, in square metres. */
+	struct FCover
+	{
+		double Area = 0.0;
+		double Covered = 0.0;
+	};
+	/** The shell's triangles were readable, so Floor, Wall and Ceiling hold its areas. A surface counts as covered
+	 * where a visible addition (a replacement model included) on this cell or a cell it opens onto lies just in front
+	 * of it, or, while the shell draws,
+	 * where its slot is restyled. */
+	bool bCoverRead = false;
+	FCover Floor;
+	FCover Wall;
+	FCover Ceiling;
 };

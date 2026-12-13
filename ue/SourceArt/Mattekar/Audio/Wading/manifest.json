@@ -1,0 +1,52 @@
+{
+  "sounds": [
+    {
+      "file": "step_01.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_02.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_03.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_04.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_05.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_06.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_07.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_08.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_09.wav",
+      "role": "step"
+    },
+    {
+      "file": "step_10.wav",
+      "role": "step"
+    },
+    {
+      "file": "push_01.wav",
+      "role": "push"
+    },
+    {
+      "file": "push_02.wav",
+      "role": "push"
+    }
+  ]
+}

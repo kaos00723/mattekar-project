@@ -83,7 +83,10 @@ namespace AcUpscalerPolicy
 		bool bXessFrameGenerationSupported = false;
 		/** Highest interpolated frames per rendered frame XeFG reports (1..3); 0 when unsupported. */
 		int32 XessMaxGeneratedFrames = 0;
-		/** XeFG initialised, but the arbiter kept another vendor's swapchain this session. */
+		/**
+		 * A restart with XeSS saved enables XeFG: it initialised but the arbiter kept another vendor's
+		 * swapchain this session, or the start-up gate kept it unloaded because XeSS was not saved then.
+		 */
 		bool bXessFrameGenerationNeedsRestart = false;
 	};
 

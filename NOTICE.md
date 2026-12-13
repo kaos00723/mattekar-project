@@ -160,6 +160,18 @@ manifest, provenance and
 kept in the private art repository. Courtesy Credits come from `licenses/components.json`
 and `licenses/third_party/weather/`.
 
+## Bundled freshwater recordings
+
+River currents, rapids and lake shores use CC0 1.0 field recordings by Andy_Gardner,
+kentspublicdomain and TRP on Freesound. See the [recording credits](ue/SourceArt/Mattekar/Audio/Freshwater/CREDITS.md).
+The source recordings and preparation recipe live in the art lab.
+
+## Bundled wading recordings
+
+The player's splashes and swishes use CC0 1.0 field recordings by Webb-n-Flow,
+JW_Audio and Pfannkuchn on Freesound. See the [recording credits](ue/SourceArt/Mattekar/Audio/Wading/CREDITS.md)
+for the sources. The preparation recipe and source audio live in the art lab.
+
 ## Bundled surf recordings
 
 The shoreline ambience, breaking waves and backwash use [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)

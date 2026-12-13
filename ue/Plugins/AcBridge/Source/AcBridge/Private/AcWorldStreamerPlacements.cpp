@@ -4,6 +4,8 @@
 #include "AcHoltburgInteriors.h"
 
 #include "AcWorldStreamer.h"
+#include "AcWinterFestiveDomain.h"
+#include "AcWinterRoofSnow.h"
 #include "AcDatMesh.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcWorldSet.h"
@@ -32,6 +34,7 @@
 #include "AcVolcanicDeadwood.h"
 #include "AcVolcanicGeyser.h"
 #include "AcSandstoneVariation.h"
+#include "AcDarkDestinyScenery.h"
 #include "AcBridgeSubsystem.h"
 #include "AcAssetLibrary.h"
 #include "AcTextureScroll.h"
@@ -45,6 +48,7 @@
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
 #include "Util/AcMeshCollision.h"
+#include "Util/AcSeasonVegetation.h" // float 2: the sandstone seed, or the winter cover on its disjoint models
 
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -116,7 +120,9 @@ UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedCom
 	// thousands of instances to FLumenSceneData and fragments the surface-cache atlas (#7618).
 	Hism->SetAffectDistanceFieldLighting(false);
 	Hism->SetAffectDynamicIndirectLighting(false);
-	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(ModelId) ? 3 : 2;
+	const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
+	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(PresentationModelId) ||
+		AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId) ? 3 : 2;
 	Hism->PreAllocateInstancesMemory(PlacementCount);
 	AcInstancedLod::DeferTreeBuild(*Hism);
 	AcWorldStreamerPrivate::TagSourceModel(*Hism, ModelId);
@@ -235,75 +241,6 @@ static bool ReadFileSpan(const FString& Path, int64 Offset, uint32 Bytes, TArray
 	}
 	Out.SetNumUninitialized(static_cast<int32>(Bytes));
 	return File->Read(Out.GetData(), Bytes);
-}
-
-static FName SourceModelTag(uint32 ModelId)
-{
-	return FName(*FString::Printf(TEXT("AcSource_0x%08X"), ModelId));
-}
-
-void AcWorldStreamerPrivate::TagSourceModel(USceneComponent& Component, uint32 ModelId)
-{
-	Component.ComponentTags.AddUnique(SourceModelTag(ModelId));
-}
-
-bool AcWorldStreamerPrivate::HasSourceModel(const AActor& Actor, uint32 ModelId)
-{
-	const FName Tag = SourceModelTag(ModelId);
-	TInlineComponentArray<USceneComponent*> Components(&Actor);
-	return Components.ContainsByPredicate([&Tag](const USceneComponent* Component) { return Component->ComponentHasTag(Tag); });
-}
-
-AActor* AcWorldStreamerPrivate::SpawnMeshlessEffectsHolder(UWorld& World,
-	const UAcAssetLibrary& Assets, UAcEffectsDomain* Effects, uint32 SetupId,
-	const FTransform& SpawnTransform, bool bOutdoor, uint32 ParticleCellId, FName LightTag, uint32 SourceCellId)
-{
-	// Missing or failed art is NOT a marker: only a setup the corpus marks empty by design, and
-	// that owns lights or a default particle script, gets a holder -- anything else stays skipped.
-	const TSharedPtr<const FAcParticleProgramLibrary>& Programs = Assets.GetParticlePrograms();
-	const FAcParticleSetupProgram* Program = Programs ? Programs->Setups.Find(SetupId) : nullptr;
-	const bool bCarriesEffects = Assets.SetupLightDefs.Contains(SetupId) ||
-		(Program && Program->DefaultScript != 0);
-	if (!Effects || !bCarriesEffects || !Assets.IsSetupMeshEmptyByDesign(SetupId))
-	{
-		return nullptr;
-	}
-	FActorSpawnParameters Params;
-	Params.ObjectFlags |= RF_Transient;
-	AActor* Actor = World.SpawnActor<AActor>(AActor::StaticClass(), SpawnTransform, Params);
-	if (Actor == nullptr)
-	{
-		return nullptr;
-	}
-	USceneComponent* Root = NewObject<USceneComponent>(Actor);
-	Actor->SetRootComponent(Root);
-	Actor->SetActorTransform(SpawnTransform);
-	Root->SetMobility(EComponentMobility::Static);
-	TagSourceModel(*Root, SetupId);
-	Root->RegisterComponent();
-	// No housing mesh to treat, so no fixture treatment.
-	if (!LightTag.IsNone()) Actor->Tags.Add(LightTag);
-	Effects->AttachSetupLights(Actor, SetupId, /*bActive*/ true, /*OutComponents*/ nullptr,
-		bOutdoor, /*bFixtureHousing*/ false, /*bCreatureLight*/ false, SourceCellId);
-	Effects->AttachStaticParticleProgram(Actor, SetupId, ParticleCellId);
-	return Actor;
-}
-
-UAcStaticParticleComponent* AcWorldStreamerPrivate::AttachPlacementEffects(UAcEffectsDomain& Effects, AActor& Actor,
-	uint32 ModelId, bool bOutdoor, uint32 SourceCellId, uint32 ParticleCellId, const UAcAssetLibrary* Assets)
-{
-	const uint32 SetupId = AcAuthoredProp::EffectsSetup(ModelId);
-	// A placed lava or acid floor slides its texture as retail's script sets it to (the Mag-Ma! sheet's twins).
-	if (Assets)
-	{
-		const FVector2f Rate = Assets->FindSetupTextureVelocity(ModelId);
-		if (!Rate.IsZero()) { AcTextureScroll::ApplyToActor(Actor, Rate); }
-	}
-	Effects.AttachSetupLights(&Actor, SetupId, /*bActive*/ true, /*OutComponents*/ nullptr, bOutdoor,
-		/*bFixtureHousing*/ true, /*bCreatureLight*/ false, SourceCellId, ModelId);
-	UAcStaticParticleComponent* Program = Effects.AttachStaticParticleProgram(&Actor, SetupId, ParticleCellId);
-	if (Program && SetupId != ModelId) { Program->SetRelativeTransform(UAcAuthoredPropComponent::RestingMount(ModelId)); }
-	return Program;
 }
 
 static void ParsePlacementRecords(const uint8* P, uint32 Count, bool bHasPlacementIds,
@@ -1119,9 +1056,10 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			Pending->Actors.Add(Actor);
 			continue;
 		}
-		AcSandstoneVariation::BindStatic(*Mesh, P.ModelId, LandblockWord, P.AcPos);
+		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(P.ModelId);
+		AcSandstoneVariation::BindStatic(*Mesh, PresentationModelId, LandblockWord, P.AcPos);
 		AcPlankDock::Bind(*Mesh, P, *Placements);
-		ApplyVolcanicPillarMaterial(Mesh, LandblockWord, P.ModelId);
+		ApplyVolcanicPillarMaterial(Mesh, LandblockWord, PresentationModelId);
 		// Before registration, so a hidden static never builds a render proxy.
 		UAcDefaultAnimatedSceneryComponent* Animated = PresentDefaultAnimation(*Mesh, P.ModelId);
 		UMeshComponent& Presented = Animated != nullptr
@@ -1132,6 +1070,8 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			// Animated placements match animated scenery: no static snow binding on a moving rig.
 			BindStaticSurfaceSnow(Mesh, LandblockWord, P.PlacementId);
 		}
+		// Before the presentation owners below copy the shell's primitive data onto their pieces.
+		const float WinterAffinity = bOutdoor ? BindWinterCapAffinity(*Mesh) : 0.0f;
 		AcUtil::EnableCameraCollision(Mesh);
 		const double ActorTConfigured = bActorProfile ? FPlatformTime::Seconds() : 0.0;
 		Mesh->RegisterComponent();
@@ -1170,6 +1110,18 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		if (bOutdoor)
 		{
 			UAcRestingPropSettleComponent::AttachOutdoor(*Actor);
+			if (UAcWinterFestiveDomain* Festive = Subsystem->GetDomain<UAcWinterFestiveDomain>())
+			{
+				Actor->ForEachComponent<UStaticMeshComponent>(false, [Festive](UStaticMeshComponent* Part)
+				{
+					Festive->RegisterExteriorGlass(*Part);
+				});
+			}
+		}
+		// After every owner above has begun dressing it: the slab waits for the dressing to settle.
+		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated)
+		{
+			WinterRoofSnow->Register(*Actor, WinterAffinity, HashCombine(LandblockWord, GetTypeHash(P.AcPos)));
 		}
 		const double ActorTRegistered = bActorProfile ? FPlatformTime::Seconds() : 0.0;
 		if (Effects)
@@ -1367,6 +1319,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			if (bStaticMeshPending) { return false; }
 			Batch.bDefaultAnimated = false;
 		}
+		// Dark Destiny's renumbered copy of a retail model takes that model's per-model presentation.
+		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(Batch.ModelId);
 		UInstancedStaticMeshComponent* Hism = Batch.Component.Get();
 		if (Hism == nullptr)
 		{
@@ -1379,15 +1333,15 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			}
 			Hism = AcWorldStreamerPrivate::CreateSceneryInstancedComponent(
 				*Actor, *Root, *MeshAsset, Batch.ModelId, Batch.Placements.Num());
-			ApplyVolcanicPillarMaterial(Hism, LandblockWord, Batch.ModelId);
-			AcVolcanicGeyser::Configure(*Hism, LandblockWord, Batch.ModelId,
+			ApplyVolcanicPillarMaterial(Hism, LandblockWord, PresentationModelId);
+			AcVolcanicGeyser::Configure(*Hism, LandblockWord, PresentationModelId,
 				Assets->GetRequestedWorldArtTerrainRendition());
 			const bool bVolcanicDeadTree = Assets && ShouldUseVolcanicDeadTreeMaterial(
-				LandblockWord, Batch.ModelId, Assets->GetRequestedWorldArtTerrainRendition());
+				LandblockWord, PresentationModelId, Assets->GetRequestedWorldArtTerrainRendition());
 			ApplySurfaceWeatherMaterials(Hism, LandblockWord, 0.95f,
 				/*SnowBindingClass=*/1, 0, 0, 0,
-				/*InstanceKey=*/bVolcanicDeadTree ? Batch.ModelId : 0);
-			ApplyVolcanicDeadTreeMaterial(Hism, LandblockWord, Batch.ModelId);
+				/*InstanceKey=*/bVolcanicDeadTree ? PresentationModelId : 0);
+			ApplyVolcanicDeadTreeMaterial(Hism, LandblockWord, PresentationModelId);
 			// Scenery is presentation-only for character physics, but trees and other large
 			// placements must occlude the third-person camera just as they do in acclient.
 			// The camera trace rejects translucent faces, so transparent scenery sections do
@@ -1420,8 +1374,9 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			CustomData.Add(Placement.PlacementId != 0 ? 1.0f : 0.0f);
 			if (Hism->NumCustomDataFloats > AcSandstoneVariation::InstanceDataIndex)
 			{
-				CustomData.Add(static_cast<float>(AcSandstoneVariation::PlacementSeed(Batch.ModelId,
-					AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Placement.AcPos))));
+				CustomData.Add(AcSandstoneVariation::IsSupported(PresentationModelId) ? static_cast<float>(AcSandstoneVariation::PlacementSeed(
+					PresentationModelId, AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Placement.AcPos)))
+					: SampleWinterCover(LandblockWord, Placement.AcPos));
 			}
 		}
 		TArray<FTransform> VisualTransforms = Transforms;

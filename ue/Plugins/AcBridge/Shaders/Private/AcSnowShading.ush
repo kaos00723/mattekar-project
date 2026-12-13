@@ -1,0 +1,87 @@
+#ifndef AC_SNOW_SHADING_INCLUDED
+#define AC_SNOW_SHADING_INCLUDED
+
+// ADR 0062 / #7939: one snow shading for every settled-snow layer (the terrain splat and its regional copies, the far
+// terrain, the winter roof caps and the conifer dusting), so ground, roofs and trees read as the same snow in the
+// same light. The scalar half (shade amount, glint fade) lives in AcSeasonCover.ush with the cover math.
+//
+// Deferred shading cannot see cast shadows in a material. The blue of snow in a building's or a tree's shadow comes
+// from the winter sky light. The material adds a blue-violet tint to slopes facing away from the light, a soft
+// forward lobe through the grains and, up close, sparse smooth facets. The glints ride the engine's specular
+// and respect cast shadows.
+
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+
+// The settled snow's albedo, cool and a little below white so it holds texture under the exposure of a bright field.
+static const float3 AcSnowAlbedo = float3(0.66, 0.70, 0.76);
+// The tint of snow lit only by the sky: blue with a touch of violet.
+static const float3 AcSnowShadeTint = float3(0.78, 0.83, 1.0);
+// Snow is rough with a broad, soft sheen; the glints are smooth and a little brighter in specular.
+#define AC_SNOW_ROUGHNESS 0.70
+#define AC_SNOW_SPECULAR 0.50
+#define AC_SNOW_GLINT_ROUGHNESS 0.16
+#define AC_SNOW_GLINT_SPECULAR 1.0
+#define AC_SNOW_GLINT_TILT 0.30
+
+// The primary atmosphere light follows the moon at night, so its elevation alone cannot distinguish day.
+// Fade the highlights with the rig's illuminance (250 lux in clear daylight, about 25 in moonlight).
+float AcSnowDirectLight()
+{
+	float3 Light = View.AtmosphereLightIlluminanceOnGroundPostTransmittance[0].rgb;
+	return smoothstep(40.0, 145.0, max(Light.r, max(Light.g, Light.b)));
+}
+
+// Each material Custom expression supplies its own pixel-to-eye vector, including on the far mesh.
+float3 AcSnowShadeAlbedo(float3 Snow, float3 Normal, float Strength, float3 ToEye)
+{
+	float3 Sun = View.AtmosphereLightDirection[0].xyz;
+	float3 N = normalize(Normal);
+	float Facing = dot(N, Sun);
+	float Direct = AcSnowDirectLight();
+	float Shade = AcSnowShade(Facing, Direct);
+	float3 Tint = lerp(float3(1.0, 1.0, 1.0), AcSnowShadeTint, Shade);
+	// Low sun scattered through a thin surface layer. Keep this in the lit albedo so it cannot glow in the dark.
+	float Grazing = 1.0 - saturate(dot(N, ToEye));
+	float Forward = saturate(dot(-ToEye, Sun));
+	float Sheen = Grazing * Grazing * Forward * Forward * smoothstep(0.0, 0.25, Facing) * Direct;
+	Tint += float3(0.30, 0.23, 0.16) * Sheen;
+	return Snow * lerp(float3(1.0, 1.0, 1.0), Tint, saturate(Strength));
+}
+
+// One glint cell: x = the glint's weight (0 for most cells and for far snow), yz = its facet's tilt, in the
+// normal's own space (tangent or world: the tilt is a small random lean either way). Cell is the world position
+// in units of AC_SNOW_GLINT_CELL_CM (AcPrecisionField.ush AcWorldCell2 on an LWC position). DistanceCm is
+// the camera-to-pixel range.
+float3 AcSnowGlint(float3 Cell, float DistanceCm)
+{
+	float Fade = AcSnowGlintFade(DistanceCm) * AcSnowDirectLight();
+	[branch] if (Fade <= 0.0)
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+	int3 C = (int3)floor(Cell);
+	uint H = (uint)C.x * 1664525u + (uint)C.y * 1013904223u + (uint)C.z * 2654435761u;
+	H ^= H >> 16; H *= 0x7feb352du; H ^= H >> 15; H *= 0x846ca68bu; H ^= H >> 16;
+	float Pick = (float)(H & 0xffffu) / 65536.0;
+	[branch] if (Pick >= AC_SNOW_GLINT_SHARE)
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+	float2 Tilt = float2((float)((H >> 16) & 0xffu), (float)(H >> 24)) / 127.5 - 1.0;
+	// A camera just above the ground resolves the square grid. Give each facet a small, soft
+	// footprint within its cell, widening to the full sample as the cell becomes subpixel.
+	float2 Offset = frac(Cell.xy) - (0.5 + 0.16 * Tilt);
+	float Radius = lerp(0.16, 0.33, saturate(DistanceCm / 460.0));
+	float Facet = 1.0 - smoothstep(0.12, 1.0, dot(Offset, Offset) / (Radius * Radius));
+	Fade *= lerp(Facet, 1.0, smoothstep(300.0, 800.0, DistanceCm));
+	return float3(Fade, Tilt * AC_SNOW_GLINT_TILT);
+}
+
+// Normal leaned toward a glint facet's tilt by Weight (the glint times the snow's cover).
+float3 AcSnowGlintNormal(float3 Normal, float3 Glint, float Weight)
+{
+	float W = saturate(Glint.x * Weight);
+	return W > 0.0 ? normalize(Normal + float3(Glint.yz * W, 0.0)) : Normal;
+}
+
+#endif

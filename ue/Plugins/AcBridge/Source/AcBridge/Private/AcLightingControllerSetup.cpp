@@ -82,6 +82,22 @@ void UAcLightingController::SpawnGradeVolumes(UWorld& World)
 		}
 	}
 
+	// The season's grade (ADR 0062 section 9): its own volume, so it composes with the weather's saturation grade
+	// rather than contesting it, and carries nothing until a season asks (ApplySeasonGrade).
+	{
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		SeasonGradeVolume = World.SpawnActor<APostProcessVolume>(
+			APostProcessVolume::StaticClass(), FTransform::Identity, Params);
+		if (SeasonGradeVolume)
+		{
+			SeasonGradeVolume->bUnbound = true;
+			SeasonGradeVolume->bEnabled = false;
+			SeasonGradeVolume->Priority = 10005.0f;
+			SeasonGradeVolume->BlendWeight = 1.0f;
+		}
+	}
+
 	// Scene-wide exposure + tonemap authority (ADR 0041). Unbound so it grades EVERY view, not
 	// just the follow camera's: the follow ACameraActor's component post-process only applies
 	// while it is the view target, so pressing F8 (eject to the editor spectator/debug camera)

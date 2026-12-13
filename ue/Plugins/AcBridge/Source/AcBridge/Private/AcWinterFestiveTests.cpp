@@ -1,0 +1,289 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AcWinterFestiveDomain.h"
+#include "Util/AcWinterWindows.h"
+#include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterFestiveLifecycleTest,
+	"Mattekar.Seasons.Festive.Lifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterFestiveLifecycleTest::RunTest(const FString&)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("test world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UAcWinterFestiveDomain* Domain = NewObject<UAcWinterFestiveDomain>();
+	TArray<FString> Errors;
+	const FString Data = TEXT(R"({"schema":"mattekar.seasons.festive.v1","placements":[
+		{"landblock":"0x1234","model":"0x02000706","at":[12,34]},
+		{"landblock":"0xFFFFF","model":"0x02000706","at":[12,34]},
+		{"landblock":"0x2345","model":"0x0200033A","at":[23,45,67]}]})");
+	if (!TestTrue(TEXT("parse fixture"), AcWinterFestive::Parse(Data, Domain->Placements, Errors)) ||
+		!TestEqual(TEXT("bad block skipped"), Domain->Placements.Num(), 2))
+	{
+		return false;
+	}
+	TestEqual(TEXT("only the bad block reported"), Errors.Num(), 1);
+	TestFalse(TEXT("ground placement"), Domain->Placements[0].bHasZ);
+	TestTrue(TEXT("absolute height"), Domain->Placements[1].bHasZ);
+	Domain->Standing.SetNum(2);
+	uint32 Loaded = 0x1234;
+	int32 Attempts = 0;
+	auto Tick = [&]()
+	{
+		Domain->Reconcile([&](uint32 Block) { return Block == Loaded; },
+			[&](const AcWinterFestive::FPlacement&) -> AActor*
+			{
+				// The first mesh request is pending until the next frame.
+				return ++Attempts == 1 ? nullptr : World->SpawnActor<AActor>();
+			});
+	};
+	Tick();
+	TestFalse(TEXT("pending"), Domain->Standing[0].IsValid());
+	Tick();
+	TWeakObjectPtr<AActor> First = Domain->Standing[0];
+	TestTrue(TEXT("stands on retry"), First.IsValid());
+	Tick();
+	TestEqual(TEXT("no duplicate or unloaded spawn"), Attempts, 2);
+	Loaded = 0x2345;
+	Tick();
+	TestFalse(TEXT("old block actor destroyed"), First.IsValid());
+	TWeakObjectPtr<AActor> Second = Domain->Standing[1];
+	TestTrue(TEXT("new block stands"), Second.IsValid());
+	Domain->TickPlacements(false, 0.0f);
+	TestFalse(TEXT("Winter Off destroys resident prop"), Second.IsValid());
+	Tick();
+	Second = Domain->Standing[1];
+	TestTrue(TEXT("stands again"), Second.IsValid());
+	Domain->OnBridgeLost();
+	TestFalse(TEXT("disconnect destroys prop"), Second.IsValid());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterFestiveHostedTest,
+	"Mattekar.Seasons.Festive.Hosted",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterFestiveHostedTest::RunTest(const FString&)
+{
+	// #7982: a hosted row dresses a live retail placement in place. The host here is a stand-in actor with a
+	// remastered part; the piece a stand-in mesh and light (the shipped rows wait for the festive art).
+	TArray<FString> Errors;
+	TArray<AcWinterFestive::FPlacement> Rows;
+	const FString Data = TEXT(R"({"schema":"mattekar.seasons.festive.v1","placements":[
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90.119,157.801,66],"part":"Part"},
+		 "mount":[1,2,3],"heading_deg":90,"scale":0.5,"meshes":["/Game/StandIn/SM_Lantern.SM_Lantern"],
+		 "light":{"intensity_cd":4,"radius_m":1.75,"at":[0,0,0.2]}},
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66]},"meshes":["/Game/StandIn/SM_Lantern"]},
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66]},"mount":[0,0,1],"model":"0x0200010B"},
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66],"within_m":20},"mount":[0,0,1],
+		 "meshes":["/Game/StandIn/SM_Lantern"]},
+		{"landblock":"0xA9B4","at":[90,157],"meshes":["/Game/StandIn/SM_Lantern"]},
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66]},"mount":[0,0,1],
+		 "meshes":["/Game/StandIn/SM_Lantern"],"light":{"intensity_cd":4,"radius_m":30}},
+		{"landblock":"0xA9B4","host":"0x02000180","at":[90,157],"model":"0x0200010B","meshes":["/Game/StandIn/SM_Lantern"]},
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66]},"mount":[0,0,1],
+		 "meshes":["/Game/StandIn/SM_Lantern"]}]})");
+	TestTrue(TEXT("parse"), AcWinterFestive::Parse(Data, Rows, Errors));
+	if (!TestEqual(TEXT("only the whole hosted row stands"), Rows.Num(), 1))
+	{
+		return false;
+	}
+	TestEqual(TEXT("no mount, a retail model, too far a match, a free piece without a model, a street-lamp reach, ")
+		TEXT("a malformed host that would stand free, no part"), Errors.Num(), 7);
+	const AcWinterFestive::FPlacement& Row = Rows[0];
+	TestTrue(TEXT("hosted"), Row.bHosted);
+	TestEqual(TEXT("host model"), Row.Host.ModelId, 0x02000180u);
+	TestEqual(TEXT("host part"), Row.Host.Part, FName(TEXT("Part")));
+	TestTrue(TEXT("light"), Row.Light.bPresent && Row.Light.IntensityCd == 4.0f);
+
+	const TArray<FVector> Candidates = {FVector(40.0, 40.0, 60.0), FVector(90.5, 157.5, 66.0), FVector(90.2, 157.9, 66.0)};
+	TestEqual(TEXT("the nearest placement binds"), AcWinterFestive::MatchHost(Row, Candidates), 2);
+	TestEqual(TEXT("nothing near binds nothing"), AcWinterFestive::MatchHost(Row, MakeArrayView(Candidates.GetData(), 1)),
+		static_cast<int32>(INDEX_NONE));
+	const FTransform Mount = AcWinterFestive::MountTransform(Row);
+	TestTrue(TEXT("mount in the streamer frame"), Mount.GetLocation().Equals(FVector(100.0, -200.0, 300.0), 0.01));
+	TestTrue(TEXT("piece scale"), Mount.GetScale3D().Equals(FVector(0.5), 0.001));
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("test world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UAcWinterFestiveDomain* Domain = NewObject<UAcWinterFestiveDomain>();
+	Domain->Placements = Rows;
+	Domain->Standing.SetNum(1);
+	Domain->Anchors.SetNum(1);
+
+	AActor* Host = World->SpawnActor<AActor>();
+	USceneComponent* HostRoot = NewObject<USceneComponent>(Host);
+	Host->SetRootComponent(HostRoot);
+	HostRoot->RegisterComponent();
+	// The remastered part: a mesh of the project's own art (a Holtburg fixture stands in for the host's part).
+	UStaticMesh* PartArt = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/SM_iron.SM_iron"));
+	if (!PartArt)
+	{
+		AddError(TEXT("the stand-in host mesh SM_iron is missing"));
+		return false;
+	}
+	{
+		UStaticMesh* Empty = NewObject<UStaticMesh>(CreatePackage(TEXT("/Game/StandIn/SM_FestiveEmptyHost")),
+			TEXT("SM_FestiveEmptyHost"), RF_Transient);
+		AActor* EmptyHost = World->SpawnActor<AActor>();
+		UStaticMeshComponent* EmptyPart = NewObject<UStaticMeshComponent>(EmptyHost, TEXT("Part"));
+		EmptyPart->SetStaticMesh(Empty);
+		EmptyHost->SetRootComponent(EmptyPart);
+		EmptyPart->RegisterComponent();
+		TestFalse(TEXT("a project mesh without render data is no host"), UAcWinterFestiveDomain::IsAnchorShown(*EmptyPart));
+		EmptyHost->Destroy();
+	}
+	auto MakePart = [&](AActor& Owner, USceneComponent& Root)
+	{
+		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(&Owner, TEXT("Part"));
+		Mesh->SetStaticMesh(PartArt);
+		Mesh->SetupAttachment(&Root);
+		Mesh->RegisterComponent();
+		return Mesh;
+	};
+	UStaticMeshComponent* Part = MakePart(*Host, *HostRoot);
+	TWeakObjectPtr<AActor> HostWeak = Host;
+	TestTrue(TEXT("a mesh part of the project's art is a host"), UAcWinterFestiveDomain::IsAnchorShown(*Part));
+	TestFalse(TEXT("a bare pivot is no host"), UAcWinterFestiveDomain::IsAnchorShown(*HostRoot));
+
+	// A part that draws nothing real is no host: no mesh, or the mirror's engine cube for a missing model.
+	UStaticMeshComponent* Placeholder = NewObject<UStaticMeshComponent>(Host, TEXT("Placeholder"));
+	Placeholder->SetupAttachment(HostRoot);
+	Placeholder->RegisterComponent();
+	TestFalse(TEXT("an empty mesh part is no host"), UAcWinterFestiveDomain::IsAnchorShown(*Placeholder));
+	Placeholder->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	TestFalse(TEXT("a placeholder cube is no host"), UAcWinterFestiveDomain::IsAnchorShown(*Placeholder));
+
+	bool bWanted = true;
+	int32 Spawns = 0;
+	auto Tick = [&](float Weight)
+	{
+		Domain->ReconcileHosted(Weight, [&](uint32) { return bWanted; },
+			[&](const AcWinterFestive::FPlacement&) -> USceneComponent*
+			{
+				return HostWeak.IsValid() ? static_cast<USceneComponent*>(Part) : nullptr;
+			},
+			[&](const AcWinterFestive::FPlacement& Placement, USceneComponent& Anchor) -> AActor*
+			{
+				++Spawns;
+				AActor* Piece = World->SpawnActor<AActor>();
+				USceneComponent* Root = NewObject<USceneComponent>(Piece);
+				Piece->SetRootComponent(Root);
+				Root->RegisterComponent();
+				Root->AttachToComponent(&Anchor, FAttachmentTransformRules::KeepRelativeTransform);
+				UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Piece, TEXT("Mesh"));
+				Mesh->ComponentTags.Add(TEXT("MattekarFestivePiece"));
+				Mesh->SetupAttachment(Root);
+				Mesh->RegisterComponent();
+				UPointLightComponent* Light = NewObject<UPointLightComponent>(Piece, TEXT("Light"));
+				Light->ComponentTags.Add(TEXT("MattekarFestivePiece"));
+				Light->SetupAttachment(Root);
+				Light->RegisterComponent();
+				return Piece;
+			});
+	};
+	auto PieceMesh = [&]() -> const UStaticMeshComponent*
+	{
+		const AActor* Piece = Domain->Standing[0].Get();
+		return Piece ? Piece->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+	};
+	auto PieceLight = [&]() -> const UPointLightComponent*
+	{
+		const AActor* Piece = Domain->Standing[0].Get();
+		return Piece ? Piece->FindComponentByClass<UPointLightComponent>() : nullptr;
+	};
+
+	Tick(0.25f);
+	TestEqual(TEXT("the piece stands on its host"), Spawns, 1);
+	if (!TestNotNull(TEXT("piece mesh"), PieceMesh()) || !TestNotNull(TEXT("piece light"), PieceLight()))
+	{
+		return false;
+	}
+	TestFalse(TEXT("early in the ease the piece is not drawn"), PieceMesh()->IsVisible());
+	TestEqual(TEXT("its light follows the weight"), PieceLight()->Intensity, 1.0f);
+	TestTrue(TEXT("it hangs on the host's part"), Domain->Standing[0]->GetRootComponent()->GetAttachParent() == Part);
+	Tick(1.0f);
+	TestTrue(TEXT("full Winter draws the piece"), PieceMesh()->IsVisible());
+	TestEqual(TEXT("full light"), PieceLight()->Intensity, 4.0f);
+	TestEqual(TEXT("one piece"), Spawns, 1);
+
+	// The remastered part goes away (World Art back to Classic, a failed load): the piece comes down with it.
+	TWeakObjectPtr<AActor> First = Domain->Standing[0];
+	Part->SetVisibility(false);
+	Tick(1.0f);
+	TestFalse(TEXT("a hidden host part takes the piece down"), First.IsValid());
+	TestEqual(TEXT("and it does not stand again while hidden"), Spawns, 1);
+	Part->SetVisibility(true);
+	Tick(1.0f);
+	TestEqual(TEXT("it stands again with the part"), Spawns, 2);
+
+	// The host unloads: nothing is left floating.
+	TWeakObjectPtr<AActor> Second = Domain->Standing[0];
+	Host->Destroy();
+	Tick(1.0f);
+	TestFalse(TEXT("an unloaded host takes the piece down"), Second.IsValid());
+	TestEqual(TEXT("no piece without a host"), Spawns, 2);
+
+	// Winter Off and reloads take every piece down.
+	Host = World->SpawnActor<AActor>();
+	HostRoot = NewObject<USceneComponent>(Host);
+	Host->SetRootComponent(HostRoot);
+	HostRoot->RegisterComponent();
+	Part = MakePart(*Host, *HostRoot);
+	HostWeak = Host;
+	Tick(1.0f);
+	TWeakObjectPtr<AActor> Third = Domain->Standing[0];
+	TestTrue(TEXT("a new host takes the piece"), Third.IsValid());
+	bWanted = false;
+	Tick(0.0f);
+	TestFalse(TEXT("Default takes the piece down"), Third.IsValid());
+	bWanted = true;
+	Tick(1.0f);
+	Third = Domain->Standing[0];
+	Domain->OnBridgeLost();
+	TestFalse(TEXT("disconnect takes the piece down"), Third.IsValid());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterWindowsTest,
+	"Mattekar.Seasons.Festive.Windows",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterWindowsTest::RunTest(const FString&)
+{
+	using namespace AcWinterWindows;
+	TestEqual(TEXT("noon"), DuskWeight(1.0f), 0.0f);
+	TestEqual(TEXT("night"), DuskWeight(-0.1f), 1.0f);
+	TestTrue(TEXT("lit before sunset"), DuskWeight(0.25f) > 0.0f && DuskWeight(0.25f) < 1.0f);
+	TestTrue(TEXT("small vertical opening"), IsWindow(FVector(0.0, 1.1, 1.5)));
+	TestFalse(TEXT("door"), IsWindow(FVector(1.9, 0.0, 2.5)));
+	TestFalse(TEXT("wide shop front"), IsWindow(FVector(0.0, 5.0, 1.5)));
+	TestFalse(TEXT("roof"), IsWindow(FVector(3.0, 4.0, 0.0)));
+	bool bDark = false;
+	bool bLit = false;
+	for (uint32 Cell = 0x100; Cell < 0x120; ++Cell)
+	{
+		const float Share = RoomShare(Cell);
+		bDark |= Share == 0.0f;
+		bLit |= Share > 0.0f && Share < 1.0f;
+	}
+	TestTrue(TEXT("a street has both dark and partly lit rooms"), bDark && bLit);
+	return true;
+}
+
+#endif

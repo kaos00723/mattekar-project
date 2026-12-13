@@ -718,6 +718,7 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		// foam STRENGTH (issue #1119: was a 0/1 gate for the shoreline-supporting classes; now
 		// the recipe's 0..1 strength, Ocean full, Lake a hint, Wetland none).
 		Mid->SetTextureParameterValue(TEXT("WaterShoreDistance"), ShoreDistance);
+		Streamer->BindSeaExposure(*Mid);
 		Mid->SetScalarParameterValue(TEXT("WaterFoamClassGate"), WaveRecipe.FoamStrength01);
 		// Issue #1102: the ownership textures carry a neighbour gutter; the mapping must be the
 		// exact one the terrain cut uses (UAcWorldStreamer::ComputeWaterOwnershipUv).
@@ -727,6 +728,7 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		Mid->SetVectorParameterValue(TEXT("WaterOwnershipScale"), OwnershipScale);
 		Mid->SetVectorParameterValue(TEXT("WaterOwnershipOffset"), OwnershipOffset);
 		Mid->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), 1.0f);
+		Mid->SetScalarParameterValue(TEXT("WaterWakeOwner"), static_cast<float>(Binding.WakeOwner));
 		// Issue #1118: the wave-trough floor's interior scan is only meaningful on the shipped
 		// grid/gutter; the material default is 0 (floor everywhere), so enable it explicitly.
 		Mid->SetScalarParameterValue(TEXT("WaterTroughScanValid"),

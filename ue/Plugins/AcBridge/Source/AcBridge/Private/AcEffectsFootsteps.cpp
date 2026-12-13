@@ -254,7 +254,9 @@ FAcFootstepEffectV1 UAcEffectsDomain::ClassifyEnvironmentalContact(
 	{
 		return bSnowDeposit ? Make(EClass::Snow, SnowTint) : None;
 	}
-	if (bSnowDeposit || Footing == EAcTerrainFootingV1::Snow || Spatial.SnowClimate >= 0.5f)
+	// The snow the player sees, not the snow climate: Winter's climate covers whole areas for the
+	// weather, but its cover is broken on dirt and cleared on roads (#7913).
+	if (bSnowDeposit || Footing == EAcTerrainFootingV1::Snow || Spatial.VisibleSnowCover >= 0.5f)
 	{
 		return Make(EClass::Snow, SnowTint);
 	}

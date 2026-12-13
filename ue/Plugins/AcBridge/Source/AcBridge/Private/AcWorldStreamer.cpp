@@ -389,7 +389,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		RefreshVolcanicThermalLights(
 			Presentation.PlayerUeLocation, Presentation.bHavePlayerPose && !Tick.bIndoors);
 		// The scene window repeats, so no shell retires this tick: a finished detail can attach.
-		TickHoltburgDetail();
+		TickPlacementDressing(Presentation.PlayerUeLocation);
 		Tick.EndStage(EStg::Setup);
 		if (Tick.bDomainProfile)
 		{
@@ -412,7 +412,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	TickEnvCellSystem(Tick);
 	// Generated Holtburg building details attach after scene retirement, so a finished detail
 	// for a shell that left the window this tick is dropped rather than built and then hidden.
-	TickHoltburgDetail();
+	TickPlacementDressing(Presentation.PlayerUeLocation);
 	// After every system has retired this frame's departures, so a set held only by them is seen as unused.
 	ReleaseUnusedTownDecorationSets(FPlatformTime::Seconds());
 

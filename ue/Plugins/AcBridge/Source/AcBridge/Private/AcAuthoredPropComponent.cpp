@@ -948,6 +948,10 @@ bool UAcAuthoredPropComponent::LoadParts()
 	// coverage (#2770): an outdoor placement gets wet, an env cell's stays dry. A mirrored object's
 	// own weather pass wraps the new parts instead. Heat-driven parts keep their animated material.
 	UAcWorldStreamer::BindPlacedPartsWeather(*Source, Weathered, TEXT("AuthoredPropExterior"));
+	if (Role == AcAuthoredProp::ERole::AlchemyForge && !Parts.IsEmpty())
+	{
+		UAcWorldStreamer::RegisterWinterFixture(*Parts[0]);
+	}
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("Authored prop 0x%08X bound to %s (%d parts; source collision retained)"),
 		Identity, *Source->GetPathName(), Parts.Num());
 	return true;

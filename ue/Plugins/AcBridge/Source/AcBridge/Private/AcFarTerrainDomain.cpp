@@ -5,8 +5,10 @@
 #include "AcFarTerrainMesh.h"
 #include "AcFrameContext.h"
 #include "AcGroundWindow.h"
+#include "AcSeasonDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldTeardownHelpers.h"
+#include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcFrameMath.h"
 
 #include "Engine/World.h"
@@ -38,6 +40,7 @@ static TAutoConsoleVariable<float> CVarFarTerrainHazeDesaturation(TEXT("ac.FarTe
 void UAcFarTerrainDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
+	Season = Owner.GetDomain<UAcSeasonDomain>();
 }
 
 void UAcFarTerrainDomain::Deinitialize()
@@ -125,6 +128,11 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 	{
 		return Streamer->GetTerrainVertex(Word, VertexX, VertexY, OutHeightCm, OutType);
 	};
+	// Every tile carries its winter cover whatever the season; the material applies the season's weight (ADR 0062).
+	const auto CoverAffinity = [](uint8 Type)
+	{
+		return AcSeasonTerrainCover::Winter(Type);
+	};
 	TSet<FIntPoint> Wanted;
 	for (int32 TileX = TileOf(Far.MinX); TileX <= TileOf(Far.MaxX); ++TileX)
 	{
@@ -154,7 +162,7 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 				continue;
 			}
 			FTileMesh Mesh;
-			BuildTile(TileX, TileY, Drawn, Window, Sample, Mesh);
+			BuildTile(TileX, TileY, Drawn, Window, Sample, CoverAffinity, Mesh);
 			TObjectPtr<UProceduralMeshComponent>* Existing = TileMeshes.Find(Key);
 			if (Mesh.Triangles.IsEmpty())
 			{
@@ -224,6 +232,7 @@ void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
 	Tone.HazeDesaturation = FMath::Clamp(CVarFarTerrainHazeDesaturation.GetValueOnGameThread(), 0.0f, 1.0f);
 	Tone.FadeStartCm = (WindowRadius + 0.5f) * BlockCm;
 	Tone.FadeEndCm = (FarRadius + 0.5f) * BlockCm;
+	Tone.SeasonWinter = Season ? Season->GetWinterWeight() : 0.0f;
 	if (Tone == AppliedTone)
 	{
 		return;
@@ -234,6 +243,8 @@ void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
 	Material->SetScalarParameterValue(TEXT("HazeDesaturation"), Tone.HazeDesaturation);
 	Material->SetScalarParameterValue(TEXT("FadeStartCm"), Tone.FadeStartCm);
 	Material->SetScalarParameterValue(TEXT("FadeEndCm"), Tone.FadeEndCm);
+	Material->SetScalarParameterValue(TEXT("SeasonWinter"), Tone.SeasonWinter);
+	Material->SetVectorParameterValue(TEXT("SettledSnowColor"), AcFarTerrainMesh::SettledSnowColor);
 	AppliedTone = Tone;
 }
 

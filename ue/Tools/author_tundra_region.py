@@ -9,6 +9,8 @@ import sys
 
 import unreal as u
 
+from terrain_splat_season import apply_settled_snow
+
 
 ROOT = "/Game/Mattekar/Rendition/WorldArt/Tundra"
 SHARED = ROOT + "/Shared"
@@ -31,6 +33,8 @@ def promote_material(source, name):
 
 def saved_terrain(contact_master, tiers):
     master = promote_material(contact_master(tiers[0][1], regional=True), "M_TundraTerrain")
+    apply_settled_snow(master)
+    save(master)
     black = u.load_asset("/Engine/EngineResources/Black")
     for common, tundra in tiers:
         for native in (common, tundra):

@@ -185,5 +185,9 @@ def build(material, role, textures, code, root):
         assert editing.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material, True):
             raise RuntimeError('Cannot compose bent evergreen weather')
+        if role == 'Leaves':
+            # Last, over the finished colour: the winter needle dusting (ADR 0062).
+            from seasonal_vegetation_material import dust_conifer
+            dust_conifer(material, sky=False)
     if graph.errors:
         raise RuntimeError('Bent evergreen shaders: '+str(graph.errors))

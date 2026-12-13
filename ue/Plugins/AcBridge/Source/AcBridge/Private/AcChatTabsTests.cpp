@@ -208,6 +208,44 @@ bool FAcChatFiltersTest::RunTest(const FString& Parameters)
 	PlainRefusal.bScreen = false;
 	TestTrue(TEXT("a 0x1A line not shown centre-screen stays chat.system"),
 		AcChatTabs::KindFor(PlainRefusal) == EAcChatKind::System);
+	// VTank writes AddChatTextRaw(text, 6 or 7, 1): Decal's color is a retail type for its color only, and stock
+	// Decal shows the line in the main window, so it reads in the Main tab, not Combat (its /vt replies, its banner).
+	for (const int32 PluginColor : {6, 7})
+	{
+		for (const uint32 Target : {0u, 1u, 3u})
+		{
+			FAcUiSystemMessage Plugin = AcTestSystem(TEXT("[VTank] Option EnableBuffing = True"), PluginColor);
+			Plugin.bDecalPlugin = true;
+			Plugin.DecalChatTarget = Target;
+			const EAcChatKind Kind = AcChatTabs::KindFor(Plugin);
+			TestTrue(FString::Printf(TEXT("a plugin's line in color %d to target %u reads in Main, not Combat"), PluginColor, Target),
+				Kind == EAcChatKind::System && AcChatTabs::Selects(DefaultTabs[0].Filters, Kind) &&
+				!AcChatTabs::Selects(DefaultTabs[1].Filters, Kind));
+		}
+	}
+	{
+		// In the log, a plugin's line keeps its color's colour: 7 the magic kind's, 6 incoming combat's.
+		FAcChatLog Log;
+		for (const TPair<int32, EAcChatKind>& Pair :
+			{TPair<int32, EAcChatKind>(7, EAcChatKind::Magic), TPair<int32, EAcChatKind>(6, EAcChatKind::CombatIncoming)})
+		{
+			FAcUiSystemMessage Plugin = AcTestSystem(TEXT("[VTank] Option EnableBuffing = True"), Pair.Key);
+			Plugin.bDecalPlugin = true;
+			Plugin.DecalChatTarget = 1;
+			Log.AddSystem(Plugin);
+			const FAcChatLogLine& Added = Log.GetLines().Last();
+			TestTrue(FString::Printf(TEXT("a plugin's line in color %d is a chat line in its color's colour"), Pair.Key),
+				Added.Kind == EAcChatKind::System && Added.ColorKind.IsSet() && Added.ColorKind.GetValue() == Pair.Value);
+		}
+		Log.AddSystem(AcTestSystem(TEXT("You cast Strength Self I."), 7));
+		TestFalse(TEXT("a server line's colour is its kind's"), Log.GetLines().Last().ColorKind.IsSet());
+	}
+	TestTrue(TEXT("the server's own magic line keeps its type's tab"),
+		AcChatTabs::KindFor(AcTestSystem(TEXT("[VTank] Option EnableBuffing = True"), 7)) == EAcChatKind::Magic);
+	FAcUiSystemMessage PluginStatus = AcTestSystem(TEXT("Buffing"), 0x1A);
+	PluginStatus.bDecalPlugin = true;
+	PluginStatus.bScreen = true;
+	TestTrue(TEXT("a plugin's status line stays centre-screen"), AcChatTabs::KindFor(PluginStatus) == EAcChatKind::Screen);
 	TestTrue(TEXT("speech"), AcChatTabs::KindFor(AcTestSpeech(TEXT("Ann"), TEXT("hi"))) == EAcChatKind::Speech);
 	TestTrue(TEXT("a tell"), AcChatTabs::KindFor(AcTestSpeech(TEXT("Ann"), TEXT("hi"), true)) == EAcChatKind::Tell);
 	TestTrue(TEXT("spell words said aloud, by no one known to be you"),

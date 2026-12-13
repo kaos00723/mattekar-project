@@ -336,6 +336,8 @@ private:
 	// lease by quality tier, builds body-tagged wake/rain inputs under the quality/motion policy,
 	// and advances the bounded field.
 	void UpdateInteractionField(float Dt);
+	void GatherCreatureWakes(const FAcEnvironmentPresentationState& Environment,
+		const FAcEnvironmentContactFrame& Contacts, TArray<FAcWaterWakeInputV1>& OutWakes) const;
 	// Issue #1581: sample the player body and the waterline over it into PlayerWadingWake.
 	// Runs inside UpdateInteractionField under the same player-wake quality/motion policy.
 	void UpdatePlayerWadingWake(const FAcEnvironmentPresentationState& Environment,

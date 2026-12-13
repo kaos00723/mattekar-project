@@ -21,6 +21,7 @@ import collections
 import concurrent.futures
 import contextlib
 import copy
+import functools
 import hashlib
 import json
 import lzma
@@ -37,7 +38,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.biome import contracts_v1 as contracts
 from tools.biome import corner_accents_v1 as corner_accents
 from tools.biome import family_v1 as family
 from tools.biome import ground_cover_fields_v1 as ground_fields
@@ -512,6 +512,50 @@ def _fine_terrain_admitted(
 _WORKER_CONTROL: production.TerrainControl | None = None
 _WORKER_FIELDS: ground_fields.Fields | None = None
 
+_CANDIDATE_DOMAIN = "MattekarTemperateCoverageCandidateV1"
+
+
+@functools.lru_cache(maxsize=None)
+def _candidate_seed_prefix():
+    """contracts._domain_hash's hasher for a candidate seed, fed all but the candidate's own
+    part: copying it per candidate hashes exactly the same bytes."""
+    source = production.EXPECTED_SOURCE
+    return hashlib.sha256(
+        _CANDIDATE_DOMAIN.encode("ascii") + b"\0" + struct.pack("<I", len(source)) + source
+        + struct.pack("<I", struct.calcsize("<IHH")))
+
+
+def _candidate_seed(word: int, fine_x: int, fine_y: int) -> bytes:
+    hasher = _candidate_seed_prefix().copy()
+    hasher.update(struct.pack("<IHH", word, fine_x, fine_y))
+    return hasher.digest()
+
+
+@functools.lru_cache(maxsize=None)
+def _candidate_texel_span(resolution: int) -> tuple[int, int]:
+    """The lowest and highest terrain-control texel any jittered candidate of a block samples."""
+    fine_cell_cm = production.GRID_SIDE * production.CELL_CENTIMETERS // GRID_SIDE
+    block_cm = production.GRID_SIDE * production.CELL_CENTIMETERS
+    jitter = production.TEMPERATE_COVERAGE_JITTER_MAX_CM
+    lowest = fine_cell_cm // 2 - jitter
+    highest = (GRID_SIDE - 1) * fine_cell_cm + fine_cell_cm // 2 + jitter
+    return lowest * resolution // block_cm, highest * resolution // block_cm
+
+
+def _no_candidate_terrain(control: production.TerrainControl, word: int) -> bool:
+    """Whether the fine terrain test rejects every candidate of the block whatever the
+    volcanic context (it admits a superset without the context): every texel a candidate can
+    sample lies in the block, and no texel of the block holds admitted terrain. Such a block
+    (open water, unsupported ground) places nothing, and each of its candidates counts as a
+    profile rejection, so the candidate loop can be skipped without changing a byte."""
+    lowest, highest = _candidate_texel_span(control.resolution)
+    if lowest < 0 or highest >= control.resolution:
+        return False
+    index_plane, weight_plane = control.decode(word)
+    kinds = set(zip(index_plane[0::2], index_plane[1::2], weight_plane[0::2]))
+    return not any(_fine_terrain_admitted((primary, secondary, blend, 0), lambda: False)
+                   for primary, secondary, blend in kinds)
+
 
 def density_threshold(density: float) -> float:
     """The coverage noise threshold at a field density: DENSITY_THRESHOLD exactly at the
@@ -548,10 +592,43 @@ def _surface_frames(block: production.SourceBlock) -> bytes:
     return splits.to_bytes(SPLIT_BYTES, "little") + frames
 
 
+# A tier bake worker's peak private memory with headroom (the terrain control, the fields and
+# its bounded caches: about 320 MiB measured on the whole coverage tier), and what the parent
+# and the rest of the machine keep while the workers run.
+WORKER_MEMORY_BYTES = 512 << 20
+RESERVED_MEMORY_BYTES = 4 << 30
+
+
 def default_worker_count() -> int:
     """Both world tier bakes are CPU-bound in their workers (~0.1-0.2 s per landblock), so they
-    use every hardware thread but the one the parent needs to stream results to disk."""
-    return max(1, (os.cpu_count() or 2) - 1)
+    use every hardware thread but the one the parent needs to stream results to disk, and no
+    more workers than the available memory holds past RESERVED_MEMORY_BYTES (at least one)."""
+    workers = max(1, (os.cpu_count() or 2) - 1)
+    available = available_memory_bytes()
+    if available is not None:
+        workers = min(workers, max(1, (available - RESERVED_MEMORY_BYTES) // WORKER_MEMORY_BYTES))
+    return workers
+
+
+def available_memory_bytes() -> int | None:
+    """The physical memory available now, or None where it cannot be read."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                    "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual")]
+
+        status = MemoryStatus(dwLength=ctypes.sizeof(MemoryStatus))
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return int(status.ullAvailPhys)
+    try:
+        return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 def block_pool(inputs: "_Inputs", workers: int, initializer) -> concurrent.futures.ProcessPoolExecutor:
@@ -585,6 +662,10 @@ def _build_block(
     control_rejected = 0
     fine_cell_cm = production.GRID_SIDE * production.CELL_CENTIMETERS // GRID_SIDE
     subcells_per_parent = GRID_SIDE // production.GRID_SIDE
+    if _no_candidate_terrain(control, word):
+        return (word, 0, bytes(MASK_BYTES), b"", candidates, 0, candidates, 0, _surface_frames(block))
+    side = control.resolution
+    index_plane, weight_plane = control.decode(word)
     fields = _WORKER_FIELDS if _WORKER_FIELDS and _WORKER_FIELDS.stores_any(word, FIELD_CHANNELS) else None
     parent_admitted = parent_admitted.steered(fields).tended(control)
     # The grass opens around a region's forest accents: the same colonies the family tier
@@ -600,11 +681,7 @@ def _build_block(
             if not parent_admitted[parent_y * production.GRID_SIDE + parent_x]:
                 profile_rejected += 1
                 continue
-            seed = contracts._domain_hash(
-                "MattekarTemperateCoverageCandidateV1",
-                production.EXPECTED_SOURCE,
-                struct.pack("<IHH", word, fine_x, fine_y),
-            )
+            seed = _candidate_seed(word, fine_x, fine_y)
             jitter_span = production.TEMPERATE_COVERAGE_JITTER_MAX_CM * 2 + 1
             jitter_x = (
                 int.from_bytes(seed[0:2], "little") * jitter_span // 65536
@@ -624,8 +701,15 @@ def _build_block(
             block_cm = production.GRID_SIDE * production.CELL_CENTIMETERS
             control_x = x_cm * control.resolution // block_cm
             control_y = y_cm * control.resolution // block_cm
+            if 0 <= control_x < side and 0 <= control_y < side:
+                # The block's own texel, read from its decoded planes as the sampler reads it.
+                offset = (control_y * side + control_x) * 2
+                sample = (index_plane[offset], index_plane[offset + 1],
+                          weight_plane[offset], weight_plane[offset + 1])
+            else:
+                sample = production._temperate_control_sample(control, word, control_x, control_y)
             if not _fine_terrain_admitted(
-                production._temperate_control_sample(control, word, control_x, control_y),
+                sample,
                 lambda: family.volcanic_texel_context(control, word, control_x, control_y),
             ):
                 profile_rejected += 1
@@ -754,7 +838,10 @@ def build_tier(
     side are removed. The marker is written last, only after every chunk succeeded."""
     inputs = load_tier_inputs(source_path, footprint_path, control_path,
                               region_directory=region_directory, town_index_path=town_index_path)
-    return write_tier(inputs, tier_directory, chunk_side=chunk_side, workers=workers)
+    from tools.biome import tier_chunks_v1 as tier_chunks
+    from tools.rendition import biome_coverage_tier_v1 as tier
+    return tier_chunks.resumable_tier(write_tier, inputs, tier, tier_directory,
+                                      chunk_side=chunk_side, workers=workers)
 
 
 def write_tier(inputs: Inputs, tier_directory: Path, *, chunk_side: int | None = None,

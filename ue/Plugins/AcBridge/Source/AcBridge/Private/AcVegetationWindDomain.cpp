@@ -2,6 +2,7 @@
 #include "AcAssetLibrary.h"
 #include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
+#include "AcSeasonDomain.h"
 #include "AcVegetationWind.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/StaticMeshComponent.h"
@@ -26,6 +27,7 @@ static bool FindCameraLocation(const UWorld* World, FVector& OutLocation)
 void UAcVegetationWindDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Assets = Owner.GetDomain<UAcAssetLibrary>();
+	Season = Owner.GetDomain<UAcSeasonDomain>();
 }
 
 void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
@@ -70,11 +72,20 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	const bool bWakes = !Wakes.Slots.IsEmpty() && GroundCoverRadius > 0.0f;
 	constexpr uint32 Slices = 32;
 	const uint32 Slice = SliceTick++ % Slices;
+	// The effective season changes before the first leaf falls on ease-in. Follow the material
+	// weight instead. Refresh one slice of cached casters per tick -- crowns and seasonal ground
+	// cover such as the winter fern's opacity mask -- and all casters at either endpoint
+	// (including a snap), since the MPC alone does not invalidate virtual shadow pages.
+	const float WinterWeight = Season ? Season->GetWinterWeight() : 0.0f;
+	const bool bWeightChanged = WinterWeight != LastWinterWeight;
+	const bool bSettled = bWeightChanged && (WinterWeight == 0.0f || WinterWeight == 1.0f);
+	LastWinterWeight = WinterWeight;
 	uint32 Index = 0;
 	for (auto It = Tracked.CreateIterator(); It; ++It)
 	{
-		const bool bInPass = bFullPass || Index++ % Slices == Slice;
-		if (!bInPass && !bWakes && WakeRaised.IsEmpty())
+		const bool bInSlice = Index++ % Slices == Slice;
+		const bool bInPass = bFullPass || bInSlice;
+		if (!bInPass && !bSettled && !bWakes && WakeRaised.IsEmpty())
 		{
 			continue;
 		}
@@ -88,6 +99,11 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		if (!Mesh->IsRegistered() || Mesh->GetWorld() != Ctx.World)
 		{
 			continue;
+		}
+		if ((bSettled || (bWeightChanged && bInSlice)) &&
+			Mesh->CastShadow && Mesh->bCastDynamicShadow)
+		{
+			Mesh->MarkRenderStateDirty();
 		}
 		const float WakeRadius = bWakes && It.Value().bVisibleMotion
 			? AcVegetationWind::WakeRadiusCm(Mesh->Bounds.GetBox(), Camera, Wakes) : 0.0f;

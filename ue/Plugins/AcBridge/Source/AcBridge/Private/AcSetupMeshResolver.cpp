@@ -1,5 +1,6 @@
 #include "AcSetupMeshResolver.h"
 #include "AcShoWallScrolls.h"
+#include "AcDarkDestinyScenery.h"
 
 #include "AcAssetLibrary.h"
 #include "AcAssetLibraryUtilities.h"
@@ -99,6 +100,61 @@ void UAcSetupMeshResolver::Tick(uint64 CatalogEpoch, uint64& ReleasedStaleLoads)
 	}
 }
 
+bool UAcSetupMeshResolver::ResolveCatalogSetupMesh(uint32 SetupId, TOptional<uint32> PlacementVariant,
+	uint8 RequestedRendition, FMattekarRenditionAssetResolution& OutResolution, uint32& OutCatalogSetupId) const
+{
+	const FString SemanticKey = AcAssetLibraryPrivate::SetupMeshSemanticKey(SetupId, PlacementVariant);
+	const TSet<FString>* FailedCandidates = FailedSetupMeshCache.FindCandidateIdentities(SemanticKey);
+	const TSet<FString>* FailedRuntimeRoutes = FailedSetupMeshCache.FindRuntimeRouteIds(SemanticKey);
+	const EMattekarRepresentationFallbackReason RuntimeFailureReason =
+		FailedSetupMeshCache.FindRuntimeReason(SemanticKey);
+	const FName ParticipantId = StaticMeshRenditionParticipant.IsValid()
+		? StaticMeshRenditionParticipant->GetParticipantId() : NAME_None;
+	auto ResolveCatalogSetup = [&](uint32 CatalogSetupId)
+	{
+		return Owner->RenditionSubsystem->ResolveAcPortalSetupMesh(
+			CatalogSetupId, PlacementVariant,
+			static_cast<EMattekarRenditionChoiceV1>(RequestedRendition),
+			OutResolution, FailedCandidates, ParticipantId, FailedRuntimeRoutes,
+			RuntimeFailureReason == EMattekarRepresentationFallbackReason::Selected
+				? EMattekarRepresentationFallbackReason::TransactionUnavailable
+				: RuntimeFailureReason);
+	};
+	// A Dark Destiny Setup that presents as a retail Remastered model takes only that model; anything less
+	// (Classic, or the remaster unavailable or failed) keeps Dark Destiny's own art from its own Setup.
+	OutCatalogSetupId = SetupId;
+	const uint32 RetailSetupId =
+		RequestedRendition == static_cast<uint8>(EMattekarRenditionChoiceV1::Remastered)
+			? AcDarkDestinyScenery::FindRetailSetupForWorld(SetupId) : 0;
+	if (RetailSetupId != 0 && ResolveCatalogSetup(RetailSetupId) &&
+		OutResolution.EffectiveRendition == EMattekarRenditionChoiceV1::Remastered)
+	{
+		OutCatalogSetupId = RetailSetupId;
+		return true;
+	}
+	OutResolution = {};
+	return ResolveCatalogSetup(SetupId);
+}
+
+bool UAcSetupMeshResolver::PlansRemasteredSetupMesh(uint32 SetupId)
+{
+	if (!Owner->RenditionSubsystem)
+	{
+		return false;
+	}
+	const uint64 CatalogEpoch =
+		static_cast<uint64>(Owner->RenditionSubsystem->GetStatusSnapshotRef().CatalogEpoch);
+	if (FailedSetupMeshCache.Epoch() != CatalogEpoch)
+	{
+		ResetFailedSetupMeshRepresentations(CatalogEpoch);
+	}
+	FMattekarRenditionAssetResolution Resolution;
+	uint32 CatalogSetupId = SetupId;
+	return ResolveCatalogSetupMesh(SetupId, {},
+			static_cast<uint8>(EMattekarRenditionChoiceV1::Remastered), Resolution, CatalogSetupId) &&
+		Resolution.EffectiveRendition == EMattekarRenditionChoiceV1::Remastered;
+}
+
 bool UAcSetupMeshResolver::BuildSetupMeshPlan(
 	uint32 SetupId,
 	TOptional<uint32> PlacementVariant,
@@ -143,21 +199,14 @@ bool UAcSetupMeshResolver::BuildSetupMeshPlan(
 		static_cast<uint8>(EMattekarRenditionChoiceV1::Remastered))
 	{
 		FMattekarRenditionAssetResolution Resolution;
-		const TSet<FString>* FailedCandidates =
-			FailedSetupMeshCache.FindCandidateIdentities(SemanticKey);
 		const TSet<FString>* FailedRuntimeRoutes =
 			FailedSetupMeshCache.FindRuntimeRouteIds(SemanticKey);
 		const EMattekarRepresentationFallbackReason RuntimeFailureReason =
 			FailedSetupMeshCache.FindRuntimeReason(SemanticKey);
 		const FName ParticipantId = StaticMeshRenditionParticipant.IsValid()
 			? StaticMeshRenditionParticipant->GetParticipantId() : NAME_None;
-		if (Owner->RenditionSubsystem->ResolveAcPortalSetupMesh(
-				SetupId, PlacementVariant,
-				static_cast<EMattekarRenditionChoiceV1>(RequestedRendition),
-				Resolution, FailedCandidates, ParticipantId, FailedRuntimeRoutes,
-				RuntimeFailureReason == EMattekarRepresentationFallbackReason::Selected
-					? EMattekarRepresentationFallbackReason::TransactionUnavailable
-					: RuntimeFailureReason))
+		uint32 CatalogSetupId = SetupId;
+		if (ResolveCatalogSetupMesh(SetupId, PlacementVariant, RequestedRendition, Resolution, CatalogSetupId))
 		{
 			if (OutRepresentationResolution) { *OutRepresentationResolution = Resolution; }
 			OutPath = FSoftObjectPath(Resolution.ObjectPath);
@@ -169,7 +218,7 @@ bool UAcSetupMeshResolver::BuildSetupMeshPlan(
 				OutSource = EAcSetupMeshPlanSource::RuntimeArchive;
 				OutCandidateIdentity = Resolution.ProviderCandidateId +
 					TEXT("|runtime:") + Resolution.RepresentationRouteId;
-				if (OutRuntimeSourceId) { *OutRuntimeSourceId = SetupId; }
+				if (OutRuntimeSourceId) { *OutRuntimeSourceId = CatalogSetupId; }
 				if (OutRuntimeVariant) { *OutRuntimeVariant = PlacementVariant.Get(0); }
 				if (OutRuntimeRouteId) { *OutRuntimeRouteId = Resolution.RepresentationRouteId; }
 				return Owner->RuntimeContentCache != nullptr && Owner->bRuntimeContentReady;

@@ -17,15 +17,29 @@ enum class EAcWaterFieldStampKindV1 : uint8
 	Wake,
 };
 
+struct FAcWaterTrailPoint
+{
+	FVector2D Position = FVector2D::ZeroVector;
+	float Age = 0.0f;
+	float Strength = 0.0f;
+};
+
 struct FAcWaterFieldStampV1
 {
 	EAcWaterFieldStampKindV1 Kind = EAcWaterFieldStampKindV1::Wake;
 	FAcWaterDigest BodyId;
+	uint32 WakeOwner = 0;
 	FVector CenterAbsoluteCm = FVector::ZeroVector;
 	FVector Direction = FVector::ZeroVector;
 	float RadiusCm = 0.0f;
 	float Strength01 = 0.0f;
 	float RemainingSeconds = 0.0f;
+	// Fixed-time samples of the actual path. Keep turns and the receding
+	// end of the trail anchored in the water when the animal turns or stops.
+	static constexpr int32 TrailCount = 4;
+	FAcWaterTrailPoint Trail[TrailCount];
+	float SpeedCmPerSecond = 0.0f;
+	float DistanceCm = 0.0f;
 	bool bPlayer = false;
 	// Exact identity for dedup (never a lossy hash).
 	uint32 SourceObjectId = 0;
@@ -38,11 +52,14 @@ struct FAcWaterFieldStampV1
 struct FAcWaterWakeInputV1
 {
 	FAcWaterDigest BodyId;
+	uint32 WakeOwner = 0;
 	uint32 SourceObjectId = 0;
 	uint64 ObjectEpoch = 0;
 	FVector StartAbsoluteCm = FVector::ZeroVector;
 	FVector EndAbsoluteCm = FVector::ZeroVector;
 	float RadiusCm = 0.0f;
+	float Depth01 = 1.0f;
+	float DistanceCm = 0.0f;
 	bool bPlayer = false;
 };
 
@@ -62,6 +79,7 @@ struct FAcWaterFieldGateV1
 	FPresentationSourceEpochV1 SourceEpoch;
 	bool bCoherent = false;
 	bool bReducedMotion = false;
+	bool bCreatureWakes = true;
 };
 
 class ACBRIDGE_API FAcWaterInteractionFieldV1 final
@@ -71,10 +89,11 @@ public:
 	static constexpr uint32 MaxWakeCreaturePerFrame = 8;
 	static constexpr uint32 MaxRetainedStamps = 48;
 	static constexpr uint32 MaxShaderStamps = 6;
+	static constexpr int32 MaxVisibleWakes = 4;
 	static constexpr float StampLifetimeSeconds = 1.4f;
 	static constexpr float RainRingRadiusCm = 300.0f;
 	static constexpr float MinWakeRadiusCm = 25.0f;
-	static constexpr float MaxWakeRadiusCm = 240.0f;
+	static constexpr float MaxWakeRadiusCm = 110.0f;
 
 	void Update(const FAcWaterFieldGateV1& Gate,
 		TConstArrayView<FAcWaterWakeInputV1> Wakes,

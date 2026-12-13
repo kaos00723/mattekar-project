@@ -467,6 +467,7 @@ bool FAcNativeDecalChatWindowTest::RunTest(const FString& Parameters)
 			if (TestNotNull(TEXT("The event is gameplay text"), Line))
 			{
 				TestEqual(TEXT("The event preserves the full Decal target"), Line->DecalChatTarget, Window);
+				TestTrue(TEXT("The event is marked as a plugin's line"), Line->bDecalPlugin);
 			}
 		}
 	}

@@ -49,6 +49,9 @@ def _watch(parent_pid: int) -> None:
 
 def _initialize(parent_pid: int, initializer, initargs) -> None:
     threading.Thread(target=_watch, args=(parent_pid,), name="pool-lifeline", daemon=True).start()
+    # A worker started by a throttled or below-normal parent would run on the efficiency cores.
+    from tools.rendition import process_speed
+    process_speed.run_at_full_speed()
     if initializer is not None:
         initializer(*initargs)
 

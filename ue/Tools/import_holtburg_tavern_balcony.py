@@ -43,6 +43,9 @@ def build_material(source):
         expression.set_editor_property('code', code+'\n'+tail)
     # After the rim edit, which rewrites every custom node: the bound exterior deck trim (#2770).
     weather.compose(transient, weather.IRON, walls=True, owner_gate=weather.EXTERIOR_GATE)
+    # Winter's thin cap on the deck trim's level top (ADR 0062, #7914).
+    from winter_cap_graph import compose_winter_cap
+    compose_winter_cap(transient, 'ledge')
     mel.recompile_material(transient)
     saved = unreal.AcHoltburgPreviewLibrary.promote_holtburg_material(transient, ROOT+'/M_Balcony')
     if not saved or not unreal.EditorAssetLibrary.save_loaded_asset(saved):

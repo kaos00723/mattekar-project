@@ -37,4 +37,7 @@ def build(material):
                 quiet(node,'code',code.replace(original,'.30*tanh(A/28.0)'))
                 changed.add('wind')
         if changed!={'pigment','wind'}:raise RuntimeError('Missing base tree material expressions')
+        # Last, over the finished colour and motion: the winter bare crown (ADR 0062).
+        from seasonal_vegetation_material import bare_broadleaf
+        bare_broadleaf(material,'uv')
     if graph.errors:raise RuntimeError('Twin-trunk tree shaders: '+str(graph.errors))

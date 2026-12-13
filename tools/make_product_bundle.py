@@ -752,6 +752,28 @@ def _require_size_budget(staged: str) -> None:
           f"{report['packages']:,} packages; within the size budget")
 
 
+def missing_source_inputs(repo: str) -> list[str]:
+    """The checked-in files and folders the bundle copies or builds from that are not there. They
+    exist before the cook, so the release preflight checks them too (#7937)."""
+    required = [os.path.join(repo, "bridge", HOST_CONFIG_EXAMPLE)]
+    required += [os.path.join(repo, "bridge", project) for project, _name in HOST_PROJECTS]
+    required.append(os.path.join(repo, DECAL_HOST_BUILD))
+    required += [os.path.join(repo, "tools", name) for name in (
+        *BUNDLED_TOOL_FILES, *BUNDLED_TOOL_DATA_FILES, *BUNDLED_TOOL_PACKAGE_FILES)]
+    required += [os.path.join(repo, source) for source, _target in BUNDLED_EXTERNAL_TOOL_FILES]
+    required += [os.path.join(repo, name) for name in BUNDLED_REPO_DATA_FILES]
+    required += [os.path.join(repo, "re", name) for name in BUNDLED_RE_FILES]
+    required += [os.path.join(repo, name) for name in ("NOTICE.md", "LICENSE", "TERMS.md")]
+    required += [str(third_party_notices.MANIFEST), os.path.join(repo, PLAIN_SPLASH),
+                 os.path.join(repo, RTX_SPLASH)]
+    required += [os.path.join(repo, brand_fonts.FONT_SOURCE_DIR, name)
+                 for name in brand_fonts.shipped_licences()]
+    missing = [path for path in required if not os.path.isfile(path)]
+    missing += [os.path.join(repo, "tools", name) for name in BUNDLED_TOOL_DIRS
+                if not os.path.isdir(os.path.join(repo, "tools", name))]
+    return missing
+
+
 def source_record(commit: str, rehearsal: bool = False) -> str:
     notice = ("REHEARSAL BUILD -- not for distribution. The commit below was not "
               "verified as published.\n") if rehearsal else ""
@@ -798,23 +820,9 @@ def build(out: str | None = None, python_version: str = DEFAULT_PYTHON_VERSION,
               "run `py tools/release_preflight.py --fix`, then cook and stage again")
     _require_size_budget(staged)
     host_source = os.path.join(repo, "bridge", "Release")
-    required = [os.path.join(repo, "bridge", HOST_CONFIG_EXAMPLE),
-                os.path.join(repo, SHIPPING_RECEIPT)]
-    required += [os.path.join(repo, "bridge", project) for project, _name in HOST_PROJECTS]
-    required.append(os.path.join(repo, DECAL_HOST_BUILD))
-    required += [os.path.join(repo, "tools", name) for name in (
-        *BUNDLED_TOOL_FILES, *BUNDLED_TOOL_DATA_FILES, *BUNDLED_TOOL_PACKAGE_FILES)]
-    required += [os.path.join(repo, source) for source, _target in BUNDLED_EXTERNAL_TOOL_FILES]
-    required += [os.path.join(repo, name) for name in BUNDLED_REPO_DATA_FILES]
-    required += [os.path.join(repo, "re", name) for name in BUNDLED_RE_FILES]
-    required += [os.path.join(repo, name) for name in ("NOTICE.md", "LICENSE", "TERMS.md")]
-    required += [str(third_party_notices.MANIFEST), os.path.join(repo, PLAIN_SPLASH),
-                 os.path.join(repo, RTX_SPLASH)]
-    required += [os.path.join(repo, brand_fonts.FONT_SOURCE_DIR, name)
-                 for name in brand_fonts.shipped_licences()]
-    missing = [path for path in required if not os.path.isfile(path)]
-    missing += [os.path.join(repo, "tools", name) for name in BUNDLED_TOOL_DIRS
-                if not os.path.isdir(os.path.join(repo, "tools", name))]
+    missing = missing_source_inputs(repo)
+    if not os.path.isfile(os.path.join(repo, SHIPPING_RECEIPT)):
+        missing.append(os.path.join(repo, SHIPPING_RECEIPT))
     if missing:
         p.die("player bundle inputs missing: " + ", ".join(missing))
     _require_mod_kit_source(repo)

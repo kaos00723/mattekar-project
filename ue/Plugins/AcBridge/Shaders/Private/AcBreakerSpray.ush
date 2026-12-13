@@ -5,16 +5,17 @@
 // Four coincident corners in the break band. Reconstruct a parcel from its
 // launch time every frame so streaming a tile never restarts the spray.
 float3 AcBreakerSpray(FWSVector2 RestXY, float2 SiteUV, float2 Corner, float2 Inward,
-	float G, float Gate, float Time, float2 Wind, float3 FromCamera, out float4 Parcel)
+	float G, float Gate, float Exposure, float Time, float2 Wind, float3 FromCamera, out float4 Parcel)
 {
 	Parcel = 0.0;
-	Gate *= 1.0 - smoothstep(4800.0, 9600.0, length(FromCamera));
+	Gate *= smoothstep(0.15, 0.65, Exposure) * (1.0 - smoothstep(4800.0, 9600.0, length(FromCamera)));
 	[branch] if (Gate <= 0.001)
 	{
 		return 0.0;
 	}
 	float Breeze = smoothstep(0.35, 1.0, length(Wind));
 	FAcBreaker Wave = AcCoastalBreaker(RestXY, G, Inward, Time, Breeze);
+	Wave.Energy *= Exposure;
 	float3 Seed = AcHash33(float3(SiteUV * 22083.0, Wave.Cycle));
 	float3 Toss = AcHash33(Seed * 271.0);
 	float Release = lerp(-0.51, 0.20, Seed.x);

@@ -41,7 +41,7 @@ def build():
         maps[channel] = texture
     # Complete the small graph while transient, then publish it once. This avoids
     # repeatedly recompiling a loaded production graph in intermediate states.
-    transient = material({'floor':maps},source/'roof/roof.hlsl',0,roof_weather=True)
+    transient = material({'floor':maps},source/'roof/roof.hlsl',0,roof_weather=True,winter_cap='shingle')
     saved = unreal.AcHoltburgPreviewLibrary.promote_holtburg_material(transient,ROOT+'/M_Roof')
     if not saved or not unreal.EditorAssetLibrary.save_loaded_asset(saved):
         raise RuntimeError('Roof material promotion failed')
@@ -75,7 +75,9 @@ def fascia_material(source):
             for channel in ('base','normal')}
     if not all(maps.values()):
         raise RuntimeError('Import saved wall-board textures before the fascia')
-    transient = material({'floor':maps},source/'eave/fascia.hlsl',0,exterior_weather={'response':OAK})
+    # The fascia also boards the shop signs: a thin winter cap on their level tops (#7914).
+    transient = material({'floor':maps},source/'eave/fascia.hlsl',0,exterior_weather={'response':OAK},
+                         winter_cap='ledge')
     saved = unreal.AcHoltburgPreviewLibrary.promote_holtburg_material(transient,ROOT+'/M_EaveFascia')
     if not saved or not unreal.EditorAssetLibrary.save_loaded_asset(saved):
         raise RuntimeError('Fascia material save failed')

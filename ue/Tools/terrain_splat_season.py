@@ -1,0 +1,400 @@
+"""Settled seasonal snow on the terrain masters (ADR 0062, #7912).
+
+Winter lays a static snow cover over the finished dry ground, on the colour entering Classic water, so it is present
+at login in clear weather with no simulation history and shows whatever the Weather Effects / Surface Detail tiers
+are. The loose cover comes from AcSeasonCover.ush, the table and mask math the C++ readers (season domain, far terrain,
+tests) include: the two blended terrain types' cover x road clearance x slope retention x baked sky exposure (only
+where that coverage is valid), shaped by world-stable breakup noise so scoured patches and straw show through partial
+cover. On cleared roads the same exposure and site weight allow packed snow and wet wheel ruts (#7944).
+MPC_AcWorld.SeasonWinter (written only by UAcSeasonDomain) is 0 in Default, where the node returns the ground
+unchanged and every hookup of its Cover output reduces to today's value (x * 1, lerp(x, y, 0), max(x, 0)).
+
+The streamed splat (M_AcTerrainSplat) and every regional copy of it (the wetland, tundra, desert coast, barren
+mountain and Direlands masters, which duplicate the splat once and then compose over their own copy) take the same
+patch, apply_settled_snow, found by anchors every copy carries: the Classic water node's ground input, the DAT puddle
+affinity node, the RainIntensity x sky-exposure product and MF_AcSurfaceWeather's inputs. It is idempotent, so each
+regional builder runs it last; Mattekar.Seasons.TerrainCover.MastersCarrySettledSnow checks every terrain master.
+
+A small tracks node sits between the settled snow and Classic water (#7941): on the tracks tier it presses the ADR 0016
+trail compaction into the cover as darker packed snow.
+
+Live MF_AcSurfaceWeather snow composes later, over this colour, so a storm stacks into the cover's headroom; no
+simulated depth is ever forced."""
+import unreal
+
+import precision_field
+from material_graph_edit import batch, quiet, require_no_play_session
+from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints
+from winter_road import SLUSH_HLSL
+
+SEASON_COVER_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+WORLD_MPC = "/Game/Mattekar/RuntimeContent/MPC_AcWorld.MPC_AcWorld"
+SNOW_DESCRIPTION = "ADR 0062 settled winter snow (AcSeasonCover.ush)"
+WATER_DESCRIPTION_KEY = "wet bank rim"
+PUDDLE_DESCRIPTION = "DAT-authored terrain puddle affinity"
+
+# The live snow depth at which the town ground's normal goes flat (holtburg_ground_material.normal: 1/4.55 m).
+TOWN_NORMAL_FLAT_DEPTH = 0.22
+
+SETTLED_SNOW_HLSL = """
+Cover = 0.0;
+SnowRoughness = AC_SNOW_ROUGHNESS;
+Glint = float3(0.0, 0.0, 0.0);
+float W = saturate(Winter);
+[branch] if (W <= 0.0)
+{
+    return Ground;
+}
+float Affinity = AcSeasonTypeAffinity(BaseType, OverType, OverWeight);
+float Slope = AcSeasonSlopeRetention(NormalWS.z);
+float Road = smoothstep(0.04, 0.88, max(RoadWeight, RoadCov));
+float WinterSite = AcSeasonCoverPotential(W, Affinity, 1.0, Slope, SkyOpen, CoverageValid);
+float Potential = WinterSite * AcSeasonRoadClearance(RoadWeight, RoadCov);
+// Carry straw across the exposed shoulder. The blurred road coverage picks out the verge,
+// while the visible road weight keeps the paving clear.
+float GroundLum = dot(Ground, float3(0.2126, 0.7152, 0.0722));
+float Verge = smoothstep(0.04, 0.30, RoadCov);
+float3 Straw = GroundLum * lerp(float3(1.30, 1.08, 0.70), float3(1.55, 1.04, 0.63), Verge);
+float StrawStrength = lerp(0.75, 1.0, Verge);
+float StrawPotential = AcSeasonStrawPotential(W, Affinity, RoadWeight, Slope, SkyOpen, CoverageValid);
+[branch] if (WinterSite <= 0.0)
+{
+    return lerp(Ground, Straw, AcSeasonStraw(StrawPotential, 0.0) * StrawStrength);
+}
+// World-stable breakup: wind-scoured knolls at ~11 m, smaller bare patches, a ragged edge.
+float N = 0.55 * AcWorldValueNoise2(LWCAbsXY, 1100.0, 41.0) + 0.30 * AcWorldValueNoise2(LWCAbsXY, 370.0, 43.0) +
+    0.15 * AcWorldValueNoise2(LWCAbsXY, 110.0, 47.0);
+float Breakup = saturate((N - 0.5) * 2.2 + 0.5);
+Cover = AcSeasonCoverFromBreakup(Potential, Breakup);
+
+float3 Exposed = lerp(Ground, Straw, AcSeasonStraw(StrawPotential, Cover) * StrawStrength);
+
+// Clean, cool snow (AcSnowShading.ush, shared with the far terrain, the roof caps and the conifers): a fine grain
+// that fades out before it can shimmer, a broad wind-packed tone, a trace of the ground's own relief, and the
+// sky's blue where the ground turns from the sun. Dirt mixes into the broken cover on partial (dirt) land. (A
+// master patched before #7939 still binds a SnowColor pin; the shared albedo replaces it.)
+float Near = 1.0 - saturate(PixelDepth / 6000.0);
+float Grain = (AcWorldValueNoise2(LWCAbsXY, 21.0, 53.0) - 0.5) * Near +
+    (AcWorldValueNoise2(LWCAbsXY, 640.0, 59.0) - 0.5) * 0.9;
+float3 Snow = AcSnowAlbedo * (1.0 + 0.21 * Grain);
+Snow *= lerp(0.90, 1.04, saturate(GroundLum * 4.0));
+Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
+Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - Affinity));
+""" + SLUSH_HLSL + """
+// Near, fully covered snow glitters; the facets lie on the ground plane's cells.
+float3 Facet = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
+Glint = float3(Facet.x * Cover * saturate(Affinity * 2.0 - 1.0) * (1.0 - Road), Facet.yz);
+return lerp(Exposed, Snow, Cover);
+"""
+
+TRACKS_DESCRIPTION = "ADR 0016 tracks pressed into settled winter snow (#7941)"
+
+# Trails pressed into the settled cover. The ADR 0016 ground buffer's G channel is the trail compaction the snow
+# simulation carves on the tracks tier (feet, knees, moving creatures; it fades over 45 s), kept awake while Winter
+# holds. Packed snow reads darker and cooler than the loose cover around it (bright tonemapped snow needs a strong
+# step to read at play distance), and holds near full until the compaction is half gone, so a trail stays legible
+# for most of its life before it fades. Cover 0 (Default, or bare ground) returns the colour unchanged; below the
+# tracks tier the switch feeds 0.
+TRACKS_HLSL = """
+float Pressed = smoothstep(0.0, 0.5, saturate(Compaction)) * saturate(Cover);
+return lerp(Color, Color * float3(0.60, 0.65, 0.74), Pressed);
+"""
+
+EDIT = unreal.MaterialEditingLibrary
+
+
+def _pins(material, node):
+    names = [str(name) for name in EDIT.get_material_expression_input_names(node)]
+    return dict(zip(names, EDIT.get_inputs_for_material_expression(material, node)))
+
+
+def _source(material, node, pin):
+    """(expression, output name) feeding node's input pin."""
+    source = _pins(material, node).get(pin)
+    if not source:
+        raise RuntimeError(f"settled snow anchor {node.get_name()}.{pin} is unconnected")
+    found = EDIT.get_input_node_output_name_for_material_expression(node, source)
+    if isinstance(found, tuple):
+        ok, output = found if isinstance(found[0], bool) else (found[1], found[0])
+        output = output if ok else ""
+    else:
+        output = found or ""
+    return source, str(output)
+
+
+def _one(nodes, what, predicate):
+    found = [node for node in nodes if predicate(node)]
+    if len(found) != 1:
+        raise RuntimeError(f"settled snow: expected one {what}, found {len(found)}")
+    return found[0]
+
+
+def _custom(description_match):
+    return lambda node: isinstance(node, unreal.MaterialExpressionCustom) and \
+        description_match(str(node.get_editor_property("description") or ""))
+
+
+def _snow_node(nodes):
+    return next((node for node in nodes if _custom(lambda d: d == SNOW_DESCRIPTION)(node)), None)
+
+
+def has_settled_snow(material):
+    return _snow_node(EDIT.get_material_expressions(material)) is not None
+
+
+def settled_snow_node(material):
+    """The patched master's settled-snow node, for a compose that layers colour after Classic water: such a layer
+    must give way where its "Cover" output lies (weight x (1 - Cover)), or it paints over the snow."""
+    snow = _snow_node(EDIT.get_material_expressions(material))
+    if not snow:
+        raise RuntimeError(f"{material.get_name()} has no settled snow; run apply_settled_snow on its master first")
+    return snow
+
+
+def _output(name, kind):
+    pin = unreal.CustomOutput()
+    pin.set_editor_property("output_name", name)
+    pin.set_editor_property("output_type", kind)
+    return pin
+
+
+def _configure(node):
+    quiet(node, "description", SNOW_DESCRIPTION)
+    quiet(node, "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    quiet(node, "include_file_paths", [precision_field.INCLUDE, SEASON_COVER_INCLUDE, SNOW_SHADING_INCLUDE])
+    quiet(node, "code", SETTLED_SNOW_HLSL)
+    outputs = [str(pin.get_editor_property("output_name")) for pin in node.get_editor_property("additional_outputs")]
+    if outputs != ["Cover", "Glint", "SnowRoughness"]:
+        # Notified: the node builds its output pins on this change. Cover keeps its index, so its hookups hold.
+        node.set_editor_property("additional_outputs", [
+            _output("Cover", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+            _output("Glint", unreal.CustomMaterialOutputType.CMOT_FLOAT3),
+            _output("SnowRoughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1)])
+
+
+def _road_bindings(material, nodes):
+    gather = _one(nodes, "terrain gather", _custom(lambda d: d.startswith("Terrain type-blend gather")))
+    return {"RoadMap": _source(material, gather, "WtTex"), "RoadUV": _source(material, gather, "UV")}
+
+
+def _refresh_road_inputs(material, snow, nodes):
+    """Append the road inputs on existing graphs without disturbing any upstream connections."""
+    inputs = list(snow.get_editor_property("inputs"))
+    names = {str(pin.get_editor_property("input_name")) for pin in inputs}
+    bindings = _road_bindings(material, nodes)
+    for name in bindings:
+        if name in names:
+            continue
+        pin = unreal.CustomInput()
+        pin.set_editor_property("input_name", name)
+        inputs.append(pin)
+    if not bindings.keys() <= names:
+        snow.set_editor_property("inputs", inputs)
+    for name, (node, output) in bindings.items():
+        if not EDIT.connect_material_expressions(node, output, snow, name):
+            raise RuntimeError(f"settled snow: cannot connect {name}")
+
+
+def _refresh_sheen(material, snow):
+    """Upgrade the previous constant sheen input to the packed snow / wet rut response."""
+    for node in EDIT.get_material_expressions(material):
+        if not isinstance(node, unreal.MaterialExpressionLinearInterpolate):
+            continue
+        pins = _pins(material, node)
+        sheen = pins.get("B")
+        if pins.get("Alpha") == snow and sheen == snow:
+            return
+        if pins.get("Alpha") == snow and isinstance(sheen, unreal.MaterialExpressionConstant):
+            if not EDIT.connect_material_expressions(snow, "SnowRoughness", node, "B"):
+                raise RuntimeError("settled snow: cannot refresh roughness")
+            EDIT.delete_material_expression(material, sheen)
+            return
+    raise RuntimeError("settled snow: missing dry roughness blend")
+
+
+def _configure_tracks(node):
+    quiet(node, "description", TRACKS_DESCRIPTION)
+    quiet(node, "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    quiet(node, "code", TRACKS_HLSL)
+
+
+def _tracks_node(nodes):
+    return next((node for node in nodes if _custom(lambda d: d == TRACKS_DESCRIPTION)(node)), None)
+
+
+def _add_tracks(material, snow, water, x, y):
+    """Insert the tracks node between settled snow and Classic water (inside a batch). The compaction comes from the
+    pixel snow-buffer sample the High-tier snow depth already reads (its G channel, times the same UV validity),
+    behind the same SurfaceTierHigh switch, so Low and Medium masters compile it out."""
+    nodes = list(EDIT.get_material_expressions(material))
+
+    def is_tier_snow(node):
+        if not isinstance(node, unreal.MaterialExpressionStaticSwitchParameter) or \
+                str(node.get_editor_property("parameter_name")) != "SurfaceTierHigh":
+            return False
+        flat = _pins(material, node).get("False")
+        return isinstance(flat, unreal.MaterialExpressionCollectionParameter) and \
+            str(flat.get_editor_property("parameter_name")) == "SnowCover"
+    tier_snow = _one(nodes, "SurfaceTierHigh snow depth switch", is_tier_snow)
+    depth = _source(material, tier_snow, "True")[0]
+    sample = _source(material, depth, "A")[0]
+    valid = _source(material, depth, "B")
+
+    def make(cls, dx, dy):
+        return EDIT.create_material_expression(material, cls, x + dx, y + dy)
+
+    def connect(source, output, target, pin):
+        if not EDIT.connect_material_expressions(source, output, target, pin):
+            raise RuntimeError(f"settled snow tracks: cannot connect {pin}")
+
+    compaction = make(unreal.MaterialExpressionMultiply, 0, 300)
+    connect(sample, "G", compaction, "A")
+    connect(valid[0], valid[1], compaction, "B")
+    untracked = make(unreal.MaterialExpressionConstant, 0, 360)
+    tier = make(unreal.MaterialExpressionStaticSwitchParameter, 120, 320)
+    tier.set_editor_property("parameter_name", "SurfaceTierHigh")
+    tier.set_editor_property("default_value", True)
+    connect(compaction, "", tier, "True")
+    connect(untracked, "", tier, "False")
+    tracks = make(unreal.MaterialExpressionCustom, 150, 0)
+    inputs = []
+    for name in ("Color", "Cover", "Compaction"):
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        inputs.append(entry)
+    quiet(tracks, "inputs", inputs)
+    _configure_tracks(tracks)
+    connect(snow, "", tracks, "Color")
+    connect(snow, "Cover", tracks, "Cover")
+    connect(tier, "", tracks, "Compaction")
+    connect(tracks, "", water, "A")
+    return tracks
+
+
+def apply_settled_snow(material):
+    """Give a terrain master (the splat or a regional copy) the settled-snow branch; idempotent.
+
+    On an existing master, refresh the cover, tracks, sheen and glints. Only the tracks node may sit between
+    the settled cover and Classic water. Any intervening regional colour layer could paint over the snow."""
+    require_no_play_session("Applying settled winter snow")
+    nodes = list(EDIT.get_material_expressions(material))
+    water = _one(nodes, "Classic water node", _custom(lambda d: WATER_DESCRIPTION_KEY in d))
+    existing = _snow_node(nodes)
+    if existing:
+        ground = _source(material, water, "A")[0]
+        tracks = _tracks_node(nodes)
+        if ground != existing and not (tracks and ground == tracks and
+                                       _source(material, tracks, "Color")[0] == existing):
+            raise RuntimeError(f"{material.get_name()}: a layer sits between settled snow and Classic water; "
+                               "apply_settled_snow must run after the regional compose")
+        with batch(material) as build:
+            _refresh_road_inputs(material, existing, nodes)
+            _configure(existing)
+            if tracks:
+                _configure_tracks(tracks)
+            else:
+                _add_tracks(material, existing, water,
+                            existing.get_editor_property("material_expression_editor_x"),
+                            existing.get_editor_property("material_expression_editor_y"))
+            _refresh_sheen(material, existing)
+            apply_glints(material, existing)
+        if build.errors:
+            raise RuntimeError(f"{material.get_name()}: settled snow does not compile: {build.errors}")
+        return existing
+
+    puddle = _one(nodes, "puddle affinity node", _custom(lambda d: d == PUDDLE_DESCRIPTION))
+    weather = _one(nodes, "MF_AcSurfaceWeather call", lambda n: isinstance(
+        n, unreal.MaterialExpressionMaterialFunctionCall) and n.get_editor_property("material_function") and
+        n.get_editor_property("material_function").get_name() == "MF_AcSurfaceWeather")
+
+    def is_rain_by_sky(node):
+        if not isinstance(node, unreal.MaterialExpressionMultiply):
+            return False
+        rain = _pins(material, node).get("A")
+        return isinstance(rain, unreal.MaterialExpressionCollectionParameter) and \
+            str(rain.get_editor_property("parameter_name")) == "RainIntensity"
+    rain_by_sky = _one(nodes, "RainIntensity x sky exposure", is_rain_by_sky)
+    normal_stack = _one(nodes, "town normal stack", lambda n: isinstance(n, unreal.MaterialExpressionCustom)
+                        and {"Town", "Common", "Snow"} <= _pins(material, n).keys())
+
+    bindings = {
+        "Ground": _source(material, water, "A"),
+        "BaseType": _source(material, puddle, "BaseType"),
+        "OverType": _source(material, puddle, "OverlayType"),
+        "OverWeight": _source(material, puddle, "OverlayWeight"),
+        "RoadWeight": _source(material, puddle, "RoadWeight"),
+        "RoadCov": _source(material, water, "RoadCov"),
+        "SkyOpen": _source(material, rain_by_sky, "B"),
+        "AbsXY": _source(material, water, "AbsXY"),
+    }
+    puddle_in = _source(material, weather, "PuddleAffinity")
+    bindings.update(_road_bindings(material, nodes))
+    wet_rim_roughness = _source(material, weather, "Roughness")[0]
+    dry_roughness = _source(material, wet_rim_roughness, "A")
+    town_snow = _source(material, normal_stack, "Snow")
+
+    x = water.get_editor_property("material_expression_editor_x") - 300
+    y = water.get_editor_property("material_expression_editor_y") - 400
+    with batch(material) as build:
+        def make(cls, dx, dy):
+            return EDIT.create_material_expression(material, cls, x + dx, y + dy)
+
+        def connect(source, output, target, pin):
+            if not EDIT.connect_material_expressions(source, output, target, pin):
+                raise RuntimeError(f"settled snow: cannot connect {pin}")
+
+        winter = make(unreal.MaterialExpressionCollectionParameter, -200, 0)
+        # Notified: the node resolves the parameter's id from the collection.
+        winter.set_editor_property("collection", unreal.load_asset(WORLD_MPC))
+        winter.set_editor_property("parameter_name", "SeasonWinter")
+        # The streamer zeroes this where the block's baked roof coverage is missing or stale, so settled snow never
+        # lies under a roof it cannot see. Unbound keeps the default: open sky, like the weather.
+        valid = make(unreal.MaterialExpressionScalarParameter, -200, 60)
+        quiet(valid, "parameter_name", "SeasonCoverValid")
+        quiet(valid, "default_value", 1.0)
+        bindings.update(CoverageValid=(valid, ""), Winter=(winter, ""),
+                        NormalWS=(make(unreal.MaterialExpressionVertexNormalWS, -200, 180), ""),
+                        PixelDepth=(make(unreal.MaterialExpressionPixelDepth, -200, 240), ""))
+
+        snow = make(unreal.MaterialExpressionCustom, 0, 0)
+        inputs = []
+        for name in bindings:
+            entry = unreal.CustomInput()
+            entry.set_editor_property("input_name", name)
+            inputs.append(entry)
+        quiet(snow, "inputs", inputs)
+        _configure(snow)
+        for name, (source, output) in bindings.items():
+            connect(source, output, snow, name)
+        connect(snow, "", water, "A")
+
+        # Puddles vanish under the cover: affinity x (1 - cover).
+        bare = make(unreal.MaterialExpressionOneMinus, 200, 60)
+        connect(snow, "Cover", bare, "")
+        puddles = make(unreal.MaterialExpressionMultiply, 300, 60)
+        connect(puddle_in[0], puddle_in[1], puddles, "A")
+        connect(bare, "", puddles, "B")
+        connect(puddles, "", weather, "PuddleAffinity")
+
+        # Dry roughness takes the snow's sheen; the wet bank rim and live weather still act over it.
+        roughness = make(unreal.MaterialExpressionLinearInterpolate, 300, 120)
+        connect(dry_roughness[0], dry_roughness[1], roughness, "A")
+        connect(snow, "SnowRoughness", roughness, "B")
+        connect(snow, "Cover", roughness, "Alpha")
+        connect(roughness, "", wet_rim_roughness, "A")
+
+        # The town ground's relief flattens under settled cover as under a live fall of the same look.
+        flat = make(unreal.MaterialExpressionConstant, 200, 180)
+        quiet(flat, "r", TOWN_NORMAL_FLAT_DEPTH)
+        depth = make(unreal.MaterialExpressionMultiply, 300, 180)
+        connect(snow, "Cover", depth, "A")
+        connect(flat, "", depth, "B")
+        deeper = make(unreal.MaterialExpressionMax, 400, 180)
+        connect(town_snow[0], town_snow[1], deeper, "A")
+        connect(depth, "", deeper, "B")
+        connect(deeper, "", normal_stack, "Snow")
+        _add_tracks(material, snow, water, x, y)
+        apply_glints(material, snow)
+    if build.errors:
+        raise RuntimeError(f"{material.get_name()}: settled snow does not compile: {build.errors}")
+    return snow

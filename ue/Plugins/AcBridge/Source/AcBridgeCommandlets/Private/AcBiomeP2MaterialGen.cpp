@@ -21,6 +21,7 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionShadingModel.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTransformPosition.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
@@ -104,6 +105,136 @@ namespace AcBiomeP2AssetGenPrivate
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Grass, FString(), Surface, TEXT("Grass")) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Surface, FString(), MP_BaseColor) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Surface, TEXT("BladeNormal"), MP_Normal);
+	}
+
+	static UMaterialExpressionCustom* AddWinterCustom(UMaterial& Material, const TCHAR* Description,
+		const TCHAR* Code, std::initializer_list<TPair<const TCHAR*, UMaterialExpression*>> Bindings, int32 Y)
+	{
+		auto* Custom = Cast<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(
+			&Material, UMaterialExpressionCustom::StaticClass(), 1000, Y));
+		if (!Custom) { return nullptr; }
+		Custom->Description = Description;
+		Custom->OutputType = CMOT_Float3;
+		Custom->Inputs.Reset();
+		for (const TPair<const TCHAR*, UMaterialExpression*>& Binding : Bindings)
+		{
+			Custom->Inputs.AddDefaulted_GetRef().InputName = Binding.Key;
+		}
+		Custom->Code = Code;
+		for (const TPair<const TCHAR*, UMaterialExpression*>& Binding : Bindings)
+		{
+			if (!Binding.Value || !UMaterialEditingLibrary::ConnectMaterialExpressions(
+				Binding.Value, FString(), Custom, Binding.Key))
+			{
+				return nullptr;
+			}
+		}
+		return Custom;
+	}
+
+	/**
+	 * Winter ground cover (ADR 0062, #7915): MPC_AcWorld.SeasonWinter times the instance's winter cover (custom
+	 * float 4, ACBD-HISM-v3; absent reads eligible) for the component's winter role (custom primitive float 1,
+	 * EAcBiomeWinterRole; absent reads none). Grass turns to straw and settles to about half its height so only
+	 * straw tips stand above settled snow; most ferns, herbs and weeds collapse onto their root and the rest stand
+	 * as pale dried stems; woody scrub mutes to a dry olive-brown; bright flowers collapse onto their root, a few
+	 * remaining as dull short stems. Grass and herb tips (their upper height above the root) take a hoar frost
+	 * (#7943). Default writes 0 to SeasonWinter, so the colour is an exact
+	 * lerp(x, y, 0) and the offset an exact zero. Outside the surface tier gates: winter needs no weather tier.
+	 * The cull is staggered over the season's ease (ADR 0062 section 8): an instance goes once the weight passes its
+	 * own variation's share, so flowers thin out across the toggle rather than all at its midpoint; at weight 1 the
+	 * same instances are culled as before (those under the share on ground holding over half cover).
+	 */
+	static bool AddWinterGroundCover(UMaterial& Material, UMaterialParameterCollection& WorldCollection,
+		UMaterialExpressionLinearInterpolate& DustedColor, UMaterialExpression& Variation,
+		UMaterialExpression& Motion, UMaterialExpression*& OutOffset)
+	{
+		auto Create = [&Material](UClass* Class, int32 Y)
+		{
+			return UMaterialEditingLibrary::CreateMaterialExpression(&Material, Class, 760, Y);
+		};
+		auto* Season = Cast<UMaterialExpressionCollectionParameter>(
+			Create(UMaterialExpressionCollectionParameter::StaticClass(), 1700));
+		auto* Cover = Cast<UMaterialExpressionPerInstanceCustomData>(
+			Create(UMaterialExpressionPerInstanceCustomData::StaticClass(), 1780));
+		auto* Role = Cast<UMaterialExpressionScalarParameter>(
+			Create(UMaterialExpressionScalarParameter::StaticClass(), 1860));
+		auto* Position = Cast<UMaterialExpressionWorldPosition>(
+			Create(UMaterialExpressionWorldPosition::StaticClass(), 1940));
+		auto* Zero = Cast<UMaterialExpressionConstant3Vector>(
+			Create(UMaterialExpressionConstant3Vector::StaticClass(), 2020));
+		auto* Up = Cast<UMaterialExpressionConstant3Vector>(
+			Create(UMaterialExpressionConstant3Vector::StaticClass(), 2100));
+		auto* Origin = Cast<UMaterialExpressionTransformPosition>(
+			Create(UMaterialExpressionTransformPosition::StaticClass(), 2020));
+		auto* UpPoint = Cast<UMaterialExpressionTransformPosition>(
+			Create(UMaterialExpressionTransformPosition::StaticClass(), 2100));
+		if (!Season || !Cover || !Role || !Position || !Zero || !Up || !Origin || !UpPoint || !DustedColor.A.Expression)
+		{
+			return false;
+		}
+		Season->Collection = &WorldCollection;
+		Season->ParameterName = TEXT("SeasonWinter");
+		Season->ParameterId = WorldCollection.GetParameterId(Season->ParameterName);
+		if (!Season->ParameterId.IsValid())
+		{
+			UE_LOG(LogAcBiomeP2AssetGen, Error, TEXT("MPC_AcWorld has no SeasonWinter; rebuild it first"));
+			return false;
+		}
+		Cover->DataIndex = 4;
+		Cover->ConstDefaultValue = 1.0f;
+		Role->ParameterName = TEXT("BiomeWinterRole");
+		Role->DefaultValue = 0.0f;
+		Role->bUseCustomPrimitiveData = true;
+		Role->PrimitiveDataIndex = 1;
+		Position->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
+		Zero->Constant = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
+		Up->Constant = FLinearColor(0.0f, 0.0f, 100.0f, 0.0f);
+		for (UMaterialExpressionTransformPosition* Transform : {Origin, UpPoint})
+		{
+			Transform->TransformSourceType = TRANSFORMPOSSOURCE_Instance;
+			Transform->TransformType = TRANSFORMPOSSOURCE_World;
+		}
+		Origin->Input.Expression = Zero;
+		UpPoint->Input.Expression = Up;
+
+		UMaterialExpressionCustom* Color = AddWinterCustom(Material, TEXT("Winter dormant ground cover"), TEXT(R"(
+float Winter=saturate(Season*Cover);
+float R=round(Role);
+float Grass=R==1.0?1.0:0.0;
+float Woody=R==2.0?1.0:0.0;
+float Herb=R==4.0?1.0:0.0;
+float L=dot(Surface,float3(0.2126,0.7152,0.0722));
+float3 Straw=L*float3(1.70,1.28,0.66);
+float3 Dried=lerp(Straw,float3(0.20,0.16,0.10),0.5);
+float3 Muted=L*float3(1.30,1.08,0.78);
+float3 Target=Straw*Grass+Dried*Herb+Muted*Woody;
+float3 Dormant=lerp(Surface,Target,Winter*(Grass*0.92+Herb*0.9+Woody*0.6));
+float3 Axis=normalize(UpPoint-Origin);
+float Height=dot(Position-Origin,Axis);
+float Rime=frac(sin(dot(floor(Position.xy/37.0),float2(12.9898,78.233)))*43758.5453);
+float Frost=Winter*(Grass+Herb)*smoothstep(6.0,32.0,Height)*lerp(0.45,0.8,Rime);
+return lerp(Dormant,float3(0.74,0.77,0.82),Frost);
+)"), {{TEXT("Surface"), DustedColor.A.Expression}, {TEXT("Season"), Season}, {TEXT("Cover"), Cover},
+			{TEXT("Role"), Role}, {TEXT("Position"), Position}, {TEXT("Origin"), Origin}, {TEXT("UpPoint"), UpPoint}}, 1500);
+		UMaterialExpressionCustom* Settle = AddWinterCustom(Material, TEXT("Winter ground cover settle and flower cull"),
+			TEXT(R"(
+float Winter=saturate(Season*Cover);
+float R=round(Role);
+float Keep=R==1.0?0.5:R==2.0?0.9:R==3.0?0.6:R==4.0?0.85:1.0;
+float3 Axis=normalize(UpPoint-Origin);
+float Height=dot(Position-Origin,Axis);
+float3 Settled=Offset-Axis*(Height*(1.0-Keep)*Winter);
+float Share=R==3.0?0.82:R==4.0?0.7:0.0;
+float Cull=(Variation<Share*saturate(Season)&&Cover>0.5)?1.0:0.0;
+return lerp(Settled,Origin-Position,Cull);
+)"), {{TEXT("Offset"), &Motion}, {TEXT("Position"), Position}, {TEXT("Origin"), Origin},
+			{TEXT("UpPoint"), UpPoint}, {TEXT("Variation"), &Variation}, {TEXT("Season"), Season},
+			{TEXT("Cover"), Cover}, {TEXT("Role"), Role}}, 1700);
+		if (!Color || !Settle) { return false; }
+		DustedColor.A.Connect(0, Color);
+		OutOffset = Settle;
+		return true;
 	}
 
 	UMaterial* BuildMaterial()
@@ -403,6 +534,11 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 		RootHeight->DefaultValue = 40.0f;
 		MaximumOffset->ParameterName = TEXT("BiomeMaximumOffsetCm");
 		MaximumOffset->DefaultValue = 0.0f;
+		UMaterialExpression* WinterOffset = nullptr;
+		if (!AddWinterGroundCover(*Material, *WorldCollection, *DustedColor, *StableVariation, *Motion, WinterOffset))
+		{
+			return nullptr;
+		}
 		if (!UMaterialEditingLibrary::ConnectMaterialProperty(
 				DustedColor, FString(), MP_BaseColor) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(
@@ -418,7 +554,7 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(
 				MaximumOffset, FString(), Motion, TEXT("MaximumOffsetCm")) ||
 			!UMaterialEditingLibrary::ConnectMaterialProperty(
-				Motion, FString(), MP_WorldPositionOffset))
+				WinterOffset, FString(), MP_WorldPositionOffset))
 		{
 			return nullptr;
 		}

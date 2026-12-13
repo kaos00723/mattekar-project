@@ -165,6 +165,54 @@ namespace AcSurfaceMath
 		return Next < 0.0f ? 0.0f : (Next > MaxDepth ? MaxDepth : Next);
 	}
 
+	// #7913 season fences. A season change moves the snow gate, but an inactive record catches up lazily, later,
+	// through whatever gate is current then. Split its catch-up at every change since its cursor and settle each
+	// span through the gate of the season that held during it: a storm before Winter came on cannot deposit
+	// through the gate Winter opened, and the snow that fell while Winter held survives Winter going off.
+	struct SnowIntegrals
+	{
+		double Total;
+		double Fall;
+		double Dry;
+	};
+
+	/** One season change: the weather integrals at it and the season (an EAcSeason value) that held before it. */
+	struct SnowSeasonFence
+	{
+		SnowIntegrals At;
+		unsigned char SeasonBefore;
+	};
+
+	// The part of [From, To] after a record's cursor.
+	constexpr double IntegralSpanBetween(double RecordIntegral, double From, double To)
+	{
+		const double Start = RecordIntegral > From ? RecordIntegral : From;
+		return To > Start ? To - Start : 0.0;
+	}
+
+	// Fences are in weather-time order. GateForSeason(Season) is the record's settlement gate under that season.
+	template <typename GateAccessorType>
+	constexpr float AdvanceSnowDepthAcrossFences(float Depth, const SnowIntegrals& Record, const SnowSeasonFence* Fences,
+		int FenceCount, const SnowIntegrals& Now, unsigned char CurrentSeason, GateAccessorType GateForSeason)
+	{
+		SnowIntegrals From = Record;
+		for (int Index = 0; Index <= FenceCount; ++Index)
+		{
+			const bool bLast = Index == FenceCount;
+			const SnowIntegrals& To = bLast ? Now : Fences[Index].At;
+			const double Total = IntegralSpanBetween(Record.Total, From.Total, To.Total);
+			if (Total > 0.0)
+			{
+				Depth = AdvanceSnowDepthIntegrals(Depth,
+					GateForSeason(bLast ? CurrentSeason : Fences[Index].SeasonBefore), static_cast<float>(Total),
+					static_cast<float>(IntegralSpanBetween(Record.Fall, From.Fall, To.Fall)),
+					static_cast<float>(IntegralSpanBetween(Record.Dry, From.Dry, To.Dry)));
+			}
+			if (!bLast) { From = Fences[Index].At; }
+		}
+		return Depth;
+	}
+
 	constexpr unsigned long long DynamicHistoryKey(unsigned int BridgeEpoch, unsigned int ObjectId)
 	{
 		return (static_cast<unsigned long long>(BridgeEpoch) << 32) | ObjectId;
@@ -290,6 +338,35 @@ namespace AcSurfaceMath
 	static_assert(AdvanceSnowDepthIntegrals(0.10f, 0.0f, 5.0f, 5.0f, 0.0f) > 0.0799f &&
 		AdvanceSnowDepthIntegrals(0.10f, 0.0f, 5.0f, 5.0f, 0.0f) < 0.0801f,
 		"a sheltered placement melts even while snow falls elsewhere");
+	static_assert(IntegralSpanBetween(10.0, 10.0, 30.0) == 20.0 && IntegralSpanBetween(10.0, 30.0, 45.0) == 15.0,
+		"a record older than the fence splits its catch-up at the fence");
+	static_assert(IntegralSpanBetween(40.0, 40.0, 30.0) == 0.0 && IntegralSpanBetween(40.0, 30.0, 45.0) == 5.0,
+		"a record newer than the fence catches up entirely through the current gate");
+	// Season 0 is Default (gate closed in these cases), 1 is Winter (gate open).
+	constexpr float FenceTestGate(unsigned char Season) { return Season == 1 ? 1.0f : 0.0f; }
+	constexpr SnowSeasonFence WinterOnAt60[] = {{{60.0, 50.0, 10.0}, 0}};
+	static_assert(AdvanceSnowDepthAcrossFences(0.0f, SnowIntegrals{0.0, 0.0, 0.0}, WinterOnAt60, 1,
+		SnowIntegrals{70.0, 50.0, 20.0}, 1, FenceTestGate) == 0.0f,
+		"a storm before Winter came on cannot deposit through the gate Winter opened (#7913)");
+	static_assert(AdvanceSnowDepthAcrossFences(0.0f, SnowIntegrals{0.0, 0.0, 0.0}, WinterOnAt60, 1,
+		SnowIntegrals{65.0, 55.0, 10.0}, 1, FenceTestGate) > 0.0999f,
+		"snow that falls after the change settles through the newly opened gate");
+	constexpr SnowSeasonFence WinterOffAt5[] = {{{5.0, 5.0, 0.0}, 1}};
+	static_assert(AdvanceSnowDepthAcrossFences(0.0f, SnowIntegrals{0.0, 0.0, 0.0}, WinterOffAt5, 1,
+		SnowIntegrals{5.0, 5.0, 0.0}, 0, FenceTestGate) > 0.0999f,
+		"the snow that fell while Winter held survives Winter going off (#7913)");
+	static_assert(AdvanceSnowDepthAcrossFences(0.0f, SnowIntegrals{0.0, 0.0, 0.0}, WinterOffAt5, 1,
+		SnowIntegrals{10.0, 5.0, 5.0}, 0, FenceTestGate) > 0.0799f &&
+		AdvanceSnowDepthAcrossFences(0.0f, SnowIntegrals{0.0, 0.0, 0.0}, WinterOffAt5, 1,
+		SnowIntegrals{10.0, 5.0, 5.0}, 0, FenceTestGate) < 0.0801f,
+		"after Winter goes off, that snow melts through Default's closed gate");
+	constexpr SnowSeasonFence OnThenOff[] = {{{10.0, 0.0, 10.0}, 0}, {{15.0, 5.0, 10.0}, 1}};
+	static_assert(AdvanceSnowDepthAcrossFences(0.0f, SnowIntegrals{0.0, 0.0, 0.0}, OnThenOff, 2,
+		SnowIntegrals{15.0, 5.0, 10.0}, 0, FenceTestGate) > 0.0999f,
+		"a record stale across several changes settles each span through its own season");
+	static_assert(AdvanceSnowDepthAcrossFences(0.05f, SnowIntegrals{20.0, 5.0, 15.0}, OnThenOff, 2,
+		SnowIntegrals{25.0, 5.0, 20.0}, 0, FenceTestGate) == AdvanceSnowDepthIntegrals(0.05f, 0.0f, 5.0f, 0.0f, 5.0f),
+		"a record newer than every fence integrates exactly as without fences");
 	static_assert(DynamicHistoryKey(1u, 7u) != DynamicHistoryKey(2u, 7u),
 		"bridge epoch prevents object-id reuse from inheriting snow history");
 	static_assert(!IsMovingMotionState(0x003D0003u, 0u),

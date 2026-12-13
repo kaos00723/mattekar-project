@@ -67,9 +67,8 @@ bool UAcWorldStreamer::HasSeaWater(uint32 LandblockWord) const
 float UAcWorldStreamer::TerrainDerivedWaterTypeWeight(uint8 TerrainType)
 {
 	// Depth / body-kind signalling authored into the type (issue #1118 retail read: a dark deep
-	// channel inside a lighter shallow body). Deep sea carries the full swell recipe; the shallow
-	// seas a reduced one; standing fresh water and an offline-unmanaged running-water remainder
-	// a lake-scale fraction. The bilinear vertex blend turns a type edge into a ramp.
+	// channel inside a lighter shallow body). This is the local depth response.
+	// The separate sea exposure field controls how much ocean swell reaches it.
 	switch (TerrainType)
 	{
 	case 0x14: return 1.0f;  // WaterDeepSea
@@ -205,6 +204,7 @@ bool UAcWorldStreamer::PrepareTerrainDerivedWaterBinding(
 	const int32 LbY = static_cast<int32>(BoundLandblock & 0xffu);
 	OutBinding.AcwmArtifactIdentity = Artifacts.GetMask().GetArtifactIdentity();
 	OutBinding.BodyId = TerrainDerivedWaterBodyId();
+	OutBinding.WakeOwner = 1;
 	OutBinding.RegionId = TerrainDerivedWaterRegionId(BoundLandblock);
 	OutBinding.CandidateGeneration = CandidateGeneration;
 	OutBinding.StreamGeneration = StreamGeneration;

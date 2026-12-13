@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from material_graph_edit import batch, require_no_play_session
 from obsidian_ground_surface import ART
 from obsidian_plains_material import compose
+from terrain_splat_season import apply_settled_snow
 
 
 def save(asset):
@@ -31,6 +32,7 @@ def bake_terrain_master(path, variants):
         compose(master)
     if build.errors:
         raise RuntimeError(str(build.errors))
+    apply_settled_snow(master)
     check(master)
     for variant_path in variants:
         variant = u.load_asset(variant_path)

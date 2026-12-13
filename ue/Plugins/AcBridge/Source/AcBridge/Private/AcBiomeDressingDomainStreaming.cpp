@@ -225,6 +225,9 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
                 Contact->SetCullDistances(Cull.Key, Cull.Value);
                 const FString Species = bGrass ? TEXT("species/holtburg-fine-grass") : TEXT("species/forest-moss-rock");
                   ConfigureBiomeGrassSurface(*Contact, Species);
+                // No per-instance cover here: M_BiomeFoliage reads absent float 4 as eligible, and
+                // Holtburg's lawn is full-cover grassland.
+                ConfigureBiomeWinterRole(*Contact, Species);
                 const auto Motion = FAcBiomeAuthoredMotion::ForSpecies(Species);
                 Streamer->ApplySurfaceWeatherMaterials(Contact, Landblock, .95f, 1, 0, 0, 0, 0,
                     Motion.Strength, Motion.Archetype);
@@ -246,6 +249,7 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 		UStaticMesh* const ClumpMesh = AcBiomeLawnClumps::Mesh(Group.ClumpVariant);
 		Component->SetStaticMesh(ClumpMesh ? ClumpMesh : Group.Binding->Mesh.Get());
 		ConfigureBiomeGrassSurface(*Component, Group.Binding->SpeciesKey);
+		ConfigureBiomeWinterRole(*Component, Group.Binding->SpeciesKey);
 		if (Group.Binding->Material)
 		{
 			Component->SetMaterial(0, Group.Binding->Material);
@@ -388,6 +392,9 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 				else
 				{
 					CustomData.Add(Placement.FieldTint);
+					// WinterCoverCustomData: the terrain's season cover at the instance root (ADR 0062).
+					CustomData.Add(Streamer ? Streamer->SampleWinterCover(PendingBlock->Landblock,
+						FVector(Placement.LocalXcm * 0.01, Placement.LocalYcm * 0.01, 0.0)) : 0.0f);
 				}
 			}
 			Component->AddInstances(VisibleTransforms, false, false, false);

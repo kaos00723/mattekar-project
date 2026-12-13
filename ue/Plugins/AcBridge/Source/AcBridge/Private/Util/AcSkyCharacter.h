@@ -72,6 +72,22 @@ namespace AcSkyCharacter
 	// could only ever open to a broken overcast, and the world read as always cloudy.
 	constexpr float ClearCoverage = -0.2f;
 
+	// Below this a snow family is not falling (#7947).
+	constexpr float SnowFallingIntensity = 0.01f;
+
+	// Drift runs only on a dry sky: the profile carries no rain and nothing falls locally. Snow
+	// land under a clear sky (tundra, or temperate land Winter makes snow climate) still resolves
+	// the snow family, at zero intensity; that is not snowing, so it drifts like any clear sky and
+	// a season never changes the sky by itself (ADR 0062 section 3, #7947). Dust and ash are
+	// climate weather at any strength and keep the authored sky. FamilyType is the precipitation
+	// family enum (None, Rain, Snow, Dust, Ash); a template keeps this header UE-free.
+	template <typename FamilyType>
+	constexpr bool IsDriftAllowed(bool bProfileDry, FamilyType LocalFamily, float LocalIntensity)
+	{
+		return bProfileDry && (LocalFamily == FamilyType::None ||
+			(LocalFamily == FamilyType::Snow && LocalIntensity <= SnowFallingIntensity));
+	}
+
 	struct FSkyLook
 	{
 		float Coverage = 0.0f;        // the drifted coverage (replaces the authored value)

@@ -10,6 +10,7 @@ class UAcAssetLibrary;
 class UAcBridgeSubsystem;
 class UAcLegacyViewDomain;
 class UMaterialParameterCollection;
+class UWorld;
 
 /** The season the world presents (ADR 0062). Default is today's world; later seasons append, never renumber. */
 enum class EAcSeason : uint8
@@ -42,6 +43,30 @@ struct FAcSeasonInputs
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FAcSeasonChanged, EAcSeason /*EffectiveSeason*/);
+
+/**
+ * The season's light (ADR 0062 section 9, #7939): what the effective season asks of the world's light, published by
+ * UAcSeasonDomain and applied by the lighting domain, which stays the one writer of the sky light and the grade
+ * volumes (as it applies the weather's overlay). The default is the identity: Default (and Original View) changes
+ * nothing.
+ */
+struct FAcSeasonLightingOverlay
+{
+	/** The winter grade's strength, 0..1 (M_AcWinterGrade): cooler shadows, muted greens, a paler cool horizon. */
+	float GradeStrength = 0.0f;
+	/** Multiplies the world's flat sky ambient outdoors: snow bounce under a clear winter sky reads blue. */
+	FLinearColor AmbientTint = FLinearColor::White;
+	/** Multiplies the outdoor sky ambient's intensity by day: the lift of light thrown back by sunlit snow. */
+	float AmbientScale = 1.0f;
+	/** The same lift at night (the lighting controller's night blend): moonlit snow throws back far less. */
+	float AmbientScaleNight = 1.0f;
+
+	bool IsIdentity() const
+	{
+		return GradeStrength <= 0.0f && AmbientTint == FLinearColor::White && AmbientScale == 1.0f &&
+			AmbientScaleNight == 1.0f;
+	}
+};
 
 namespace AcSeason
 {
@@ -80,13 +105,32 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 
+	/**
+	 * The season whose content stands in the world (ADR 0062 section 8): Winter from the frame Winter starts easing in
+	 * until it has fully eased out, so a consumer that can only be on or off (a placement, a climate gate, a history
+	 * fence) stands up before its material fades in and comes down after it has faded out. Default exactly when the
+	 * winter weight is 0.
+	 */
 	EAcSeason GetEffectiveSeason() const { return EffectiveSeason; }
-	/** Winter's weight in the presented world: 0 or 1 for now. */
-	float GetWinterWeight() const { return EffectiveSeason == EAcSeason::Winter ? 1.0f : 0.0f; }
+	/** The season the inputs ask for; the effective season and the weight follow it through the ease. */
+	EAcSeason GetTargetSeason() const { return TargetSeason; }
+	/** Winter's weight in the presented world, 0..1: eased over ac.Seasons.EaseSeconds after a live toggle, else 0 or 1. */
+	float GetWinterWeight() const { return WinterWeight; }
 	/** Increments on every change of the effective season. */
 	uint32 GetSeasonRevision() const { return SeasonRevision; }
 	/** How much seasonal cover TerrainType takes in the effective season, 0..1; 0 everywhere for Default. */
 	float GetTerrainCoverAffinity(uint8 TerrainType) const;
+	/**
+	 * Whether the season makes TerrainType in LandblockWord Snow climate for the weather paths (#7913): the weather's
+	 * precipitation family, the surface snow gates and spatial samples. False for Default, for terrain the season
+	 * leaves bare, and in a landblock that keeps its own climate (IsClimateProtectedLandblock). The caller keeps the
+	 * terrain's exported climate; this only adds Snow over None.
+	 */
+	bool IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockWord) const;
+	/** The desert basin and the volcanic study keep their dust and ash in every season. */
+	static bool IsClimateProtectedLandblock(uint32 LandblockWord);
+	/** What the effective season asks of the light this frame; the identity in Default. */
+	FAcSeasonLightingOverlay GetLightingOverlay() const;
 	/** Broadcast after every change of the effective season. */
 	FAcSeasonChanged& OnSeasonChanged() { return SeasonChanged; }
 
@@ -103,14 +147,29 @@ public:
 #if WITH_DEV_AUTOMATION_TESTS
 	/** Publish Inputs as though they had been gathered, without a world. */
 	void PublishInputsForTesting(const FAcSeasonInputs& Gathered) { Publish(Gathered); }
+	/** Let a published change ease, as it does once the player is in a world. */
+	void ArmEaseForTesting() { bEaseArmed = true; }
+	/** Advance the ease by DeltaSeconds, as a tick does. */
+	void AdvanceEaseForTesting(float DeltaSeconds) { AdvanceEase(DeltaSeconds); }
+	/** Write the season's material driver to World's instance of Collection, as a tick does with MPC_AcWorld. */
+	void WriteMaterialDriverForTesting(UWorld& World, UMaterialParameterCollection& Collection)
+	{
+		WriteMaterialDriverTo(World, Collection);
+	}
 #endif
 
 private:
 	FAcSeasonInputs GatherInputs() const;
-	/** Resolve Gathered and publish the result when it changed. */
+	/** Resolve Gathered into the target season: a live toggle eases toward it, anything else snaps (ADR 0062 section 8). */
 	void Publish(const FAcSeasonInputs& Gathered);
-	/** Write SeasonWinter to this world's MPC_AcWorld instance when it differs from what was written. */
+	/** Move the weight toward the target season; Winter leaves the world when its weight reaches 0. */
+	void AdvanceEase(float DeltaSeconds);
+	/** Make Season the effective season, publishing the change when it moved. */
+	void SetEffectiveSeason(EAcSeason Season);
+	/** Write SeasonWinter to this world's MPC_AcWorld instance. */
 	void WriteMaterialDriver();
+	/** Write SeasonWinter to World's instance of Collection whenever the value it holds differs from the season's. */
+	void WriteMaterialDriverTo(UWorld& World, UMaterialParameterCollection& Collection);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem = nullptr;
@@ -122,6 +181,12 @@ private:
 	FAcSeasonInputs LastInputs;
 	bool bWinterSetting = false;
 	EAcSeason EffectiveSeason = EAcSeason::Default;
+	EAcSeason TargetSeason = EAcSeason::Default;
+	/** The ease's linear progress toward Winter, 0..1; the weight is its smoothstep. */
+	float EaseProgress = 0.0f;
+	float WinterWeight = 0.0f;
+	/** Set while the player is in a world: only then does a toggle ease rather than snap. */
+	bool bEaseArmed = false;
 	uint32 SeasonRevision = 0;
 	FAcSeasonChanged SeasonChanged;
 

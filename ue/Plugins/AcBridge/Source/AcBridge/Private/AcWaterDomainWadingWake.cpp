@@ -5,12 +5,15 @@
 
 #include "AcWaterDomain.h"
 
+#include "AcBridgeSubsystem.h"
+#include "AcCharacterPresentationDomain.h"
 #include "AcEnvironmentPresentationState.h"
 #include "AcEnvironmentSpatialService.h"
 #include "AcSurfaceResponseDomain.h"
 
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 
@@ -43,6 +46,97 @@ namespace
 	constexpr double WadeForceLoopCm = 800.0;
 	// A drawn skeleton farther than this from the object is a teleport or a stale pose.
 	constexpr double DrawnBodyMaxOffsetCm = 300.0;
+}
+
+void UAcWaterDomain::GatherCreatureWakes(const FAcEnvironmentPresentationState& Environment,
+	const FAcEnvironmentContactFrame& Contacts, TArray<FAcWaterWakeInputV1>& OutWakes) const
+{
+	const FAcEnvironmentMoverContactV1* Player = Contacts.Movers.FindByPredicate(
+		[](const FAcEnvironmentMoverContactV1& Mover) { return Mover.MoverClass == EAcEnvironmentMoverClassV1::PlayerBody; });
+	if (!Player || !RuntimeWorld || !Subsystem)
+	{
+		return;
+	}
+	const UAcCharacterPresentationDomain* Characters = Subsystem->GetDomain<UAcCharacterPresentationDomain>();
+	if (!Characters)
+	{
+		return;
+	}
+	static const FName Owner(TEXT("Water.CreatureWakes"));
+	const FVector Origin(RuntimeWorld->OriginLocation);
+	const FAcWaterMaskArtifact& Mask = Candidate->Artifacts->GetMask();
+	for (const FAcEnvironmentMoverContactV1& Mover : Contacts.Movers)
+	{
+		if (Mover.MoverClass != EAcEnvironmentMoverClassV1::CreatureBody || !Mover.bHasSweep ||
+			Mover.Confidence == EAcEnvironmentContactConfidenceV1::Invalid)
+		{
+			continue;
+		}
+		const float Distance = static_cast<float>(FVector::Dist2D(Player->EndAbsoluteCm, Mover.EndAbsoluteCm));
+		if (Distance >= 6000.0f)
+		{
+			continue;
+		}
+		// Network updates advance in steps. Anchor the surface response to the
+		// rendered root, keeping the client's sunken foot Z for the depth.
+		FCharacterEffectBindingV1 Binding;
+		if (!Characters->GetEffectBinding(Mover.SourceObjectId, Binding) || Binding.ObjectEpoch != Mover.ObjectEpoch)
+		{
+			continue;
+		}
+		const AActor* Actor = Binding.Root.Get();
+		if (!Actor || Actor->IsHidden())
+		{
+			continue;
+		}
+		FVector Body = Actor->GetActorLocation() + Origin;
+		Body.Z = Mover.EndAbsoluteCm.Z;
+		if (Body.ContainsNaN() || FVector::DistSquared2D(Body, Mover.EndAbsoluteCm) > FMath::Square(DrawnBodyMaxOffsetCm))
+		{
+			continue;
+		}
+		FAcEnvironmentSpatialSampleV1 Spatial;
+		if (!SurfaceResponse->QueryEnvironmentSpatialSample(Owner, Environment.EnvironmentStateGeneration, Body, Spatial)
+			|| !Spatial.bWaterSurfaceValid || Spatial.SkyExposure < WadeShelteredSkyExposure)
+		{
+			continue;
+		}
+		const float Depth = Spatial.WaterSurfaceAbsoluteCm - static_cast<float>(Body.Z);
+		const float Depth01 = FAcWaterWadingWakeV1::ResolveDepth01(Depth);
+		if (Depth01 <= 0.0f || Depth > 250.0f)
+		{
+			continue;
+		}
+
+		// A binding owns both the sheet and its wet terrain fringe. Even a
+		// terrain-derived pond has an explicit (synthetic) body. Do not
+		// broadcast a wake while its landblock has no water owner.
+		const TSharedPtr<FStagedLandblock>* Found = StagedLandblocks.Find(Spatial.LandblockWord);
+		if (!Found || !Found->IsValid() || !(*Found)->bHasOwnershipBinding ||
+			(*Found)->Generation != CandidateGeneration)
+		{
+			continue;
+		}
+		const FStagedLandblock& Staged = **Found;
+		const FAcWaterTerrainOwnershipBindingV1& Water = Staged.OwnershipBinding;
+		FAcWaterDigest RegionId{};
+		if (Mask.ResolveOwnershipRegion(Body, RegionId) &&
+			(!(Water.RegionId == RegionId) ||
+				(Staged.bDedicatedCommitted && FMath::Abs(Body.Z - Staged.RegionBaseZcm) > 400.0)))
+		{
+			continue;
+		}
+		FAcWaterWakeInputV1& Wake = OutWakes.AddDefaulted_GetRef();
+		Wake.BodyId = Water.BodyId;
+		Wake.WakeOwner = Water.WakeOwner;
+		Wake.SourceObjectId = Mover.SourceObjectId;
+		Wake.ObjectEpoch = Mover.ObjectEpoch;
+		Wake.StartAbsoluteCm = Body - (Mover.EndAbsoluteCm - Mover.StartAbsoluteCm);
+		Wake.EndAbsoluteCm = FVector(Body.X, Body.Y, Spatial.WaterSurfaceAbsoluteCm);
+		Wake.RadiusCm = Mover.RadiusCm * 0.72f;
+		Wake.Depth01 = Depth01;
+		Wake.DistanceCm = Distance;
+	}
 }
 
 void UAcWaterDomain::UpdatePlayerWadingWake(const FAcEnvironmentPresentationState& Environment,
@@ -160,6 +254,16 @@ void UAcWaterDomain::UpdatePlayerWadingWake(const FAcEnvironmentPresentationStat
 		if (LastLogSeconds < 0.0 || Now - LastLogSeconds >= WadeDebugIntervalSeconds || Now < LastLogSeconds)
 		{
 			LastLogSeconds = Now;
+			TArray<FAcWaterFieldStampV1> Stamps;
+			InteractionField.GetShaderStamps(Stamps);
+			for (const FAcWaterFieldStampV1& Stamp : Stamps)
+			{
+				if (Stamp.Kind == EAcWaterFieldStampKindV1::Wake)
+				{
+					UE_LOG(LogAcWaterDomain, Log, TEXT("AC_WADE_MOVER id=%08X speed=%.0f strength=%.2f radius=%.0f distance=%.0f"),
+						Stamp.SourceObjectId, Stamp.SpeedCmPerSecond, Stamp.Strength01, Stamp.RadiusCm, Stamp.DistanceCm);
+				}
+			}
 			UE_LOG(LogAcWaterDomain, Log,
 				TEXT("AC_WADE body=%d waterline=%d depth=%.1f depth01=%.2f speed=%.0f intensity=%.2f active=%d"),
 				Sample.bBodyValid ? 1 : 0, Sample.bWaterlineValid ? 1 : 0,

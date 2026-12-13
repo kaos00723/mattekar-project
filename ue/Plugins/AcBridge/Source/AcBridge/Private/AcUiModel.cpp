@@ -525,6 +525,7 @@ void UAcUiModel::DispatchUiEvents(TConstArrayView<FAcUiEvent> Events)
 			Message.SpeakerIid = static_cast<int64>(Event.SystemText.SpeakerIid);
 			Message.SpeakerName = Event.SystemText.SpeakerName;
 			Message.DecalChatTarget = Event.SystemText.DecalChatTarget;
+			Message.bDecalPlugin = Event.SystemText.bDecalPlugin;
 			OnSystemMessage.Broadcast(Message);
 		}
 		else if (Event.Kind == EAcUiEventKind::VitalChange)

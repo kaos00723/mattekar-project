@@ -54,7 +54,11 @@ struct FAcEnvironmentSpatialSampleV1
 	uint64 EnvironmentStateGeneration = 0;
 	uint32 LandblockWord = 0;
 	FVector AcLocalOrigin = FVector::ZeroVector;
+	/** Where weather snow settles: snow-climate terrain (the season's included) with roads cleared. */
 	float SnowClimate = 0.0f;
+	/** The snow that lies here in clear weather: existing snow terrain or the season's cover, roads
+	 *  cleared; equal to SnowClimate in the Default season (#7913). */
+	float VisibleSnowCover = 0.0f;
 	float SkyExposure = 0.0f;
 	float RoadWeight = 0.0f;
 	float WetnessDriver = 0.0f;

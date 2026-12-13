@@ -391,6 +391,7 @@ void FAcBridgeReader::ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeE
 			Event.SystemText.bScreen = Text.bScreen;
 			Event.SystemText.Text = MoveTemp(Text.Text);
 			Event.SystemText.DecalChatTarget = Text.DecalChatTarget;
+			Event.SystemText.bDecalPlugin = Text.bDecalPlugin;
 			if (Text.SpeakerStart != INDEX_NONE)
 			{
 				Event.SystemText.SpeakerStart = Text.SpeakerStart;

@@ -100,6 +100,20 @@ public:
 			(Turn > 0.05f && Turn < 90.0f);
 	}
 
+	/**
+	 * The player's interpreted motion says it is going somewhere: walking, running or backing up, strafing, turning,
+	 * or falling (a run-jump publishes Fall while it carries the player on). A stance change steps the pose about
+	 * 20 cm, with a matching physics velocity, while the motion stays Ready, so an orbit the player set holds through
+	 * it (retail never recenters an orbit at all). AnimState is the published style << 16 | forward command.
+	 */
+	static bool IsLocomotion(uint32 AnimState, float SideSpeed, float TurnSpeed)
+	{
+		const uint32 ForwardCommand = AnimState & 0xFFFFu;
+		const bool bForward = ForwardCommand == WalkForwardCommand || ForwardCommand == WalkBackwardCommand ||
+			ForwardCommand == RunForwardCommand || ForwardCommand == FallCommand;
+		return bForward || SideSpeed != 0.0f || TurnSpeed != 0.0f;
+	}
+
 	float Update(float FollowYaw, float DeltaYaw, bool bRotated, bool bDragging,
 		bool bMouseLook, bool bMoving, double Now, float DeltaSeconds)
 	{
@@ -151,6 +165,11 @@ public:
 	}
 
 private:
+	static constexpr uint32 WalkForwardCommand = 0x0005;
+	static constexpr uint32 WalkBackwardCommand = 0x0006;
+	static constexpr uint32 RunForwardCommand = 0x0007;
+	static constexpr uint32 FallCommand = 0x0015;
+
 	float Yaw = 0.0f;
 	float ReturnOffsetYaw = 0.0f;
 	double LastRotationSeconds = 0.0;

@@ -2,13 +2,15 @@
 import json
 from pathlib import Path
 import unreal
-from material_graph_edit import clear_expressions
+from material_graph_edit import clear_expressions, require_no_play_session
 import surface_weather_graph as swg
+from winter_road import compose_paving
 
 ROOT = '/Game/Mattekar/RuntimeContent'
 
 
 def build(*, rebuild_meshes=True):
+    require_no_play_session("Rebuilding the road material")
     payload = json.loads((Path(__file__).resolve().parents[1] /
         'SourceArt/Mattekar/Rendition/Holtburg/holtburg-physical-road.json').read_text())
     if payload['schema'] != 'mattekar.authored-holtburg-roads.v1' or len(payload['meshes']) != 64:
@@ -40,14 +42,15 @@ def build(*, rebuild_meshes=True):
     mel.connect_material_expressions(uv, '', color, 'UV')
     mel.connect_material_expressions(tint, '', color, 'Tint')
     mel.connect_material_expressions(edge, '', color, 'Edge')
-    rough = expr(unreal.MaterialExpressionConstant)
-    rough.set_editor_property('r', .9)
+    color, rough = compose_paving(mat, color, tint, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
     swg.compose_wet_only(mat, color, '', ROOT + '/MF_AcSurfaceWeather',
                         ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault',
                         dry_roughness_source=rough)
     mat.set_editor_property('used_with_instanced_static_meshes', True)
     mel.recompile_material(mat)
-    unreal.EditorAssetLibrary.save_loaded_asset(mat)
+    errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(mat)
+    if errors or not unreal.EditorAssetLibrary.save_loaded_asset(mat):
+        raise RuntimeError(f'Could not build paving material: {errors}')
     if not rebuild_meshes:
         unreal.log('Holtburg physical paving material rebuilt; existing meshes retained')
         return

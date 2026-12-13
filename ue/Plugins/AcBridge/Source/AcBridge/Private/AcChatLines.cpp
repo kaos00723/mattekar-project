@@ -195,8 +195,8 @@ void UAcChatWidget::PaintLogLines()
 	{
 		// The player's colour for the kind (Chat Settings) first, else the kind's theme token.
 		const FAcChatLogLine& Style = ShownLines[Index];
-		const FLinearColor Color = OwnerDomain != nullptr ? OwnerDomain->GetLineColor(Style.Kind, Style.ChatType, bHighContrast)
-			: Theme->Get(AcChatColors::TokenFor(Style.Kind, Style.ChatType), bHighContrast);
+		const FLinearColor Color = OwnerDomain != nullptr ? OwnerDomain->GetLineColor(Style.ColorKind.Get(Style.Kind), Style.ChatType, bHighContrast)
+			: Theme->Get(AcChatColors::TokenFor(Style.ColorKind.Get(Style.Kind), Style.ChatType), bHighContrast);
 		LogLineBlocks[Index]->SetColorAndOpacity(FSlateColor(Color));
 	}
 }

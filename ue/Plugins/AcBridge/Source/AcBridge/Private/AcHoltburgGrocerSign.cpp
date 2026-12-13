@@ -2,6 +2,8 @@
 #include "AcRemasterSourceMaterials.h"
 #include "AcTownDecorationAssets.h"
 #include "AcBridgeLog.h"
+#include "AcDungeonAmbientChannels.h"
+#include "AcWorldStreamer.h"
 #include "Components/MeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -127,6 +129,14 @@ void UAcHoltburgPresentationComponent::FinishGrocerSign()
 	// it does not consider component-owned, and the wrapper copies the painting with the parameters.
 	UMaterialInstanceDynamic* Paint = UMaterialInstanceDynamic::Create(PaintMaster, GetOwner());
 	Paint->SetTextureParameterValue(ShopSignPaintingParameter, Painting);
+	// The sign is a mirrored object, not a streamed placement: sample its winter cap affinity here. The
+	// parts below copy the source's primitive data, so a wintry board gets its thin top cap (#7914).
+	UAcWorldStreamer* Weather = GetWeatherStreamer();
+	if (UStaticMeshComponent* SourceStatic = Cast<UStaticMeshComponent>(Source);
+		Weather && SourceStatic && !AcDungeonAmbientChannels::IsInDungeonCell(*SourceStatic))
+	{
+		Weather->BindWinterCapAffinity(*SourceStatic);
+	}
 	// The sign's parts join the mirrored object, whose weather pass wraps them in its coverage (#2770).
 	for (int32 Index = 0; Index < Meshes.Num(); ++Index)
 	{

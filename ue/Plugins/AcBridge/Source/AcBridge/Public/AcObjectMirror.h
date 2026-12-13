@@ -12,6 +12,7 @@
 #include "AcAnimationCursorSampler.h"
 #include "AcRetainedPartSampler.h"
 #include "AcRestingFootprint.h"
+#include "AcCorpseFootprint.h"
 THIRD_PARTY_INCLUDES_START
 #include "ac_bridge_protocol.h"
 THIRD_PARTY_INCLUDES_END
@@ -606,6 +607,8 @@ private:
 	uint64 StaticPlacementTransformCorrections = 0;
 	/** Rebuilt each coherent frame from the mirrored objects; empty out of world. */
 	TArray<FAcRestingFootprintV1> RestingFootprints;
+	/** Each resting corpse's held grass box (#7893). */
+	FAcCorpseFootprintHoldsV1 CorpseFootprintHolds;
 	/** Object ids published as an attachment child (held by a creature) this tick, to their parent; see IsHeld. */
 	TMap<uint32, uint32> HeldObjectParents;
 

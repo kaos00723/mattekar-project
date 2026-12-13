@@ -8,6 +8,7 @@ import unreal as u
 def author(payload):
     sys.path.insert(0, str(Path(__file__).parent))
     from author_tundra_region import SHARED, ROOT, ASSETS, EDIT, promote_material, save, save_slate
+    from terrain_splat_season import apply_settled_snow
     from material_graph_edit import require_no_play_session
     from preview_tundra_cover import WIND_RESPONSE, colony_levels, colony_material, cover_levels
     from preview_tundra_slate import paint_variant
@@ -45,6 +46,8 @@ def author(payload):
         trial = paint_variant(native)
         if not master:
             master = promote_material(trial.get_base_material(), "M_TundraPaint")
+            apply_settled_snow(master)
+            save(master)
         for family in ("Common", "NoVolcanic"):
             name = "MI_TundraPaint_" + family + "_" + quality
             path = SHARED + "/" + name

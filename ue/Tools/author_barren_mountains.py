@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from author_desert_coast import asset, save
 from material_graph_edit import batch, quiet, require_no_play_session
 from obsidian_plains_material import DESCRIPTION
+from terrain_splat_season import apply_settled_snow
 
 ROOT = "/Game/Mattekar/Rendition/WorldArt/BarrenMountains"
 SHARED = ROOT + "/Shared"
@@ -163,6 +164,7 @@ def save_terrain_materials(turf=None):
         quiet(layer,"code",Path(__file__).with_name("barren_mountains.hlsl").read_text()+"\n"+node(native).get_editor_property("code"))
     if build.errors:
         raise RuntimeError(str(build.errors))
+    apply_settled_snow(master)
     save(master)
     black = u.load_asset("/Engine/EngineResources/Black")
     for quality in ("Off","Low","High","Ultra"):

@@ -1,0 +1,76 @@
+{
+  "sources": [
+    {
+      "file": "River-124733.mp3",
+      "id": 124733,
+      "sha256": "d7b4489ed6d8589606717b5e4b040cd458195debb979535f51abae666e750b84",
+      "bytes": 3065923,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/Andy_Gardner/sounds/124733/",
+      "author": "Andy_Gardner",
+      "title": "river1.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Creek-325182.mp3",
+      "id": 325182,
+      "sha256": "e0c00bf7cf9c970e8daec0d39bb2adb98a8ea8ad5b8cc9f3f80df9d97de77c53",
+      "bytes": 690634,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/kentspublicdomain/sounds/325182/",
+      "author": "kentspublicdomain",
+      "title": "River, stream, creek, sound of waves, moving water",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    },
+    {
+      "file": "Lake-573163.mp3",
+      "id": 573163,
+      "sha256": "915e37f389c9ffa74a58e66170e18385d1d6496a1bddd72e07a1cf935b043694",
+      "bytes": 2038464,
+      "retrieved": "2026-12-12",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/TRP/sounds/573163/",
+      "author": "TRP",
+      "title": "Gentle lapping lake water waves cottage 24 96 180721.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-12"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "river_01.wav",
+      "source": "River-124733.mp3",
+      "start": 34.0,
+      "duration": 38.0,
+      "gain_db": 5.103,
+      "sha256": "a2aca7502c3b9b8943e25c3ce30170d13790311fdcca3c785588af52bbb494bc",
+      "loop_crossfade_s": 3.0
+    },
+    {
+      "file": "rapids_01.wav",
+      "source": "Creek-325182.mp3",
+      "start": 0.4,
+      "duration": 28.0,
+      "gain_db": -1.543,
+      "sha256": "7ae5ef2a38add6ce0f3fd4cb1053db62c8898bb0dfe2305fd76f2a881fba31f1",
+      "loop_crossfade_s": 2.5
+    },
+    {
+      "file": "lap_01.wav",
+      "source": "Lake-573163.mp3",
+      "start": 20.0,
+      "duration": 34.0,
+      "gain_db": 22.25,
+      "sha256": "ac4512d368ddcaf6f6c67da3e2dc66c0823e9c6082718e444d8215a62f56fc63",
+      "loop_crossfade_s": 2.0
+    }
+  ],
+  "process": "FFmpeg decode to 32 kHz mono, DC removal, gain, alimiter=limit=0.24:attack=5:release=65:level=false:latency=true, equal-power loop, PCM16"
+}

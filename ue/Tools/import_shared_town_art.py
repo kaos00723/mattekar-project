@@ -163,7 +163,8 @@ def well_material():
             'wood':{c:unreal.load_asset(ROOT+'Tavern/T_Board_wall_'+c) for c in ('base','normal')}}
     # The well's owner binds it to its source placement's weather (#2770).
     return save_material(material(maps, SOURCE/'well-worn-v1.hlsl', 0, model_space=True,
-                                  exterior_weather={'response': weather.STONE}, extend=model_normal),
+                                  exterior_weather={'response': weather.STONE}, extend=model_normal,
+                                  winter_cap='ledge'),
                          ROOT+'Fixtures/M_Well')
 
 

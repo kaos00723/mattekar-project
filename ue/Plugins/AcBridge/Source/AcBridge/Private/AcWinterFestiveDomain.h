@@ -1,0 +1,115 @@
+#pragma once
+
+#include "AcDomain.h"
+#include "Util/AcWinterFestive.h"
+#include "UObject/WeakObjectPtrTemplates.h"
+#include "AcWinterFestiveDomain.generated.h"
+
+class AActor;
+class UAcAssetLibrary;
+class UAcEffectsDomain;
+class UAcObjectMirror;
+struct AcBridgeFrame;
+class UAcSeasonDomain;
+class UAcWorldStreamer;
+class UMaterialInterface;
+class USceneComponent;
+class UStaticMeshComponent;
+
+/**
+ * Winter's festive layer (ADR 0062 section 7, #7916). While Winter is effective it stands the curated festive
+ * placements (Resources/Seasons/winter_festive_v1.json) in every built landblock that has some: existing
+ * remastered props with their own lights, cosmetic and local, with no collision, so they never block the camera
+ * and nothing can pick them. And it lights the towns' windows: each surface building room carries a dark winter
+ * lamp (UAcWinterWindowLightComponent), which this brings up from late afternoon through the night, and holds
+ * dark while the player is indoors. Winter Off, Original View and Classic/Restored World Art (a Default season)
+ * stand nothing and light nothing. Registered after the streamer, whose built landblocks it reads.
+ *
+ * A hosted row (#7982) dresses a live retail placement in place: its piece hangs at a mount point in the host's
+ * frame, stands only while that host is streamed and drawn (and the named remastered part of it, where the row
+ * names one), and comes down with it, so a missing or unloaded host leaves nothing floating. Its light follows the
+ * eased Winter weight; the piece stands from the middle of the ease. It never collides and nothing picks it.
+ */
+UCLASS()
+class UAcWinterFestiveDomain final : public UAcDomain
+{
+	GENERATED_BODY()
+
+public:
+	//~ UAcDomain
+	void Initialize(UAcBridgeSubsystem& Owner) override;
+	void Deinitialize() override;
+	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
+	void OnBridgeLost() override;
+
+	/** Only outdoor placements offer panes. Room shells using the same glass keep their own finish. */
+	void RegisterExteriorGlass(UStaticMeshComponent& Mesh);
+	float GetWindowWeight() const { return WindowWeight; }
+
+	/** Reads the festive data again; what stood is taken down and stands anew on the next tick. */
+	void LoadPlacements();
+	/** Authoring (ac.Seasons.FestiveMount): on the next tick, log the mount point in the frame of the host of
+	 *  HostModelId nearest the landblock-local AC point At, for a hosted row's mount. */
+	void RequestMount(uint32 Landblock, uint32 HostModelId, FName Part, const FVector& At);
+	/** The ac.Seasons.Festive line: placements loaded and standing, window lamps and their weight. */
+	FString DescribeStatus() const;
+
+private:
+	void TickPlacements(bool bWinter, float WinterWeight);
+	void TickWindows(const FAcFrameContextV2& Ctx, bool bWinter, float Dt);
+	void ApplyWindows(float Weight);
+	AActor* Spawn(const AcWinterFestive::FPlacement& Placement);
+	void Reconcile(TFunctionRef<bool(uint32)> IsWanted,
+		TFunctionRef<AActor*(const AcWinterFestive::FPlacement&)> SpawnActor);
+	void ReconcileHosted(float WinterWeight, TFunctionRef<bool(uint32)> IsWanted,
+		TFunctionRef<USceneComponent*(const AcWinterFestive::FPlacement&)> FindAnchor,
+		TFunctionRef<AActor*(const AcWinterFestive::FPlacement&, USceneComponent&)> SpawnActor);
+	/** The live host component a hosted row hangs on (its named part; the root only for an authoring probe that
+	 *  names none), or null. A host is a
+	 *  server object the mirror draws (the Holtburg well) or a static placement the streamer built. */
+	USceneComponent* FindHostAnchor(const AcWinterFestive::FPlacement& Placement) const;
+	AActor* SpawnHosted(const AcWinterFestive::FPlacement& Placement, USceneComponent& Anchor);
+	FString DescribeMount(const AcWinterFestive::FPlacement& Probe) const;
+	static bool IsAnchorShown(const USceneComponent& Anchor);
+	static void ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement, float WinterWeight);
+	void DestroyAll();
+	friend class FAcWinterFestiveHostedTest;
+	friend class FAcWinterFestiveLifecycleTest;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAcBridgeSubsystem> Subsystem = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcSeasonDomain> Season = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcWorldStreamer> Streamer = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcAssetLibrary> Assets = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcEffectsDomain> Effects = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcObjectMirror> Mirror = nullptr;
+	/** This tick's bridge frame, whose objects name the mirrored hosts; null outside TickDomain. */
+	const struct AcBridgeFrame* TickFrame = nullptr;
+	TOptional<AcWinterFestive::FPlacement> MountRequest;
+
+	TArray<AcWinterFestive::FPlacement> Placements;
+	/** Each placement's actor while it stands (parallel to Placements). */
+	TArray<TWeakObjectPtr<AActor>> Standing;
+	/** Each hosted placement's host component while its piece stands (parallel to Placements). */
+	TArray<TWeakObjectPtr<USceneComponent>> Anchors;
+	struct FPane
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		int32 Slot = 0;
+		bool bPaper = false;
+		bool bApplied = false;
+	};
+	TArray<FPane> Panes;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> GlassGlow = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> ScreenGlow = nullptr;
+
+	float WindowWeight = 0.0f;
+	int32 LitWindows = 0;
+};

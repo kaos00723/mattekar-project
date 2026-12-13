@@ -93,7 +93,31 @@ def make_material(m, oven, crucible=None):
         if not edit.connect_material_expressions(shader, 'Ash', mix, 'Alpha'):
             raise RuntimeError('Cannot wire suspended ash tone')
         color = mix
-    if not (edit.connect_material_property(shader, '', u.MaterialProperty.MP_OPACITY)
+    opacity = shader
+    if not (oven or crucible):
+        # A pale winter sky washed the light chimney smoke out (#7944). In Winter (MPC_AcWorld.SeasonWinter, so it
+        # eases with the season) the smoke cools a little greyer and thickens, reading at least as well as summer's.
+        winter = parameter(u.load_asset('/Game/Mattekar/RuntimeContent/MPC_AcWorld'), 'SeasonWinter')
+        cold = node(u.MaterialExpressionConstant3Vector)
+        cold.set_editor_property('constant', u.LinearColor(.42, .44, .47, 1))
+        tone = node(u.MaterialExpressionLinearInterpolate)
+        wire(color, tone, 'A')
+        wire(cold, tone, 'B')
+        wire(winter, tone, 'Alpha')
+        color = tone
+        thicken = node(u.MaterialExpressionCustom)
+        thicken.set_editor_property('output_type', u.CustomMaterialOutputType.CMOT_FLOAT1)
+        thicken.set_editor_property('code', 'return 1.0 - pow(saturate(1.0 - Opacity), 1.0 + 2.5 * saturate(Winter));')
+        pins = []
+        for name in ('Opacity', 'Winter'):
+            pin = u.CustomInput()
+            pin.set_editor_property('input_name', name)
+            pins.append(pin)
+        thicken.set_editor_property('inputs', pins)
+        wire(shader, thicken, 'Opacity')
+        wire(winter, thicken, 'Winter')
+        opacity = thicken
+    if not (edit.connect_material_property(opacity, '', u.MaterialProperty.MP_OPACITY)
             and edit.connect_material_property(color, '', u.MaterialProperty.MP_BASE_COLOR)):
         raise RuntimeError('Cannot wire chimney surface')
     return m

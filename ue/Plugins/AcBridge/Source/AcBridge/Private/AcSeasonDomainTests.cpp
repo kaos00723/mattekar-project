@@ -8,11 +8,15 @@
 #include "AcSettingsWidgetTestAccess.h"
 #include "MattekarPlayerSettings.h"
 #include "MattekarSettingsSubsystem.h"
+#include "Util/AcConsoleVariableOverride.h"
 #include "Util/AcSeasonTerrainCover.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/ScopeExit.h"
@@ -157,6 +161,7 @@ bool FAcSeasonDomainPublishTest::RunTest(const FString&)
 
 	TestEqual(TEXT("starts Default"), Domain->GetEffectiveSeason(), EAcSeason::Default);
 	TestEqual(TEXT("Default has no winter weight"), Domain->GetWinterWeight(), 0.0f);
+	TestTrue(TEXT("Default leaves lighting alone"), Domain->GetLightingOverlay().IsIdentity());
 	for (int32 Type = 0; Type < 256; ++Type)
 	{
 		if (Domain->GetTerrainCoverAffinity(static_cast<uint8>(Type)) != 0.0f)
@@ -175,6 +180,19 @@ bool FAcSeasonDomainPublishTest::RunTest(const FString&)
 	TestEqual(TEXT("one broadcast"), Broadcasts, 1);
 	TestEqual(TEXT("it names Winter"), Broadcast, EAcSeason::Winter);
 	TestEqual(TEXT("full winter weight"), Domain->GetWinterWeight(), 1.0f);
+	FAcConsoleVariableOverride Grade;
+	if (!TestTrue(TEXT("winter lighting strength"), Grade.Apply(TEXT("ac.Seasons.Grade"), TEXT("1"))))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Grade.Restore(); };
+	const FAcSeasonLightingOverlay Overlay = Domain->GetLightingOverlay();
+	TestEqual(TEXT("winter grade is active"), Overlay.GradeStrength, 1.0f);
+	TestTrue(TEXT("winter bounce is cool and stronger by day"), Overlay.AmbientTint.B > Overlay.AmbientTint.R &&
+		Overlay.AmbientScale > Overlay.AmbientScaleNight && Overlay.AmbientScaleNight >= 1.0f);
+	Grade.Set(TEXT("0"));
+	TestTrue(TEXT("zero strength restores the entire lighting baseline"), Domain->GetLightingOverlay().IsIdentity());
+	Grade.Set(TEXT("1"));
 	TestEqual(TEXT("grassland takes the table's cover"), Domain->GetTerrainCoverAffinity(1),
 		AcSeasonTerrainCover::Winter(1));
 	TestEqual(TEXT("packed dirt takes partial cover"), Domain->GetTerrainCoverAffinity(7), 0.5f);
@@ -193,6 +211,159 @@ bool FAcSeasonDomainPublishTest::RunTest(const FString&)
 	TestEqual(TEXT("a second broadcast"), Broadcasts, 2);
 	TestEqual(TEXT("it names Default"), Broadcast, EAcSeason::Default);
 	TestEqual(TEXT("no cover in Original View"), Domain->GetTerrainCoverAffinity(1), 0.0f);
+	TestTrue(TEXT("Original View clears winter lighting"), Domain->GetLightingOverlay().IsIdentity());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonEaseTest,
+	"Mattekar.Seasons.Domain.EasesALiveToggle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonEaseTest::RunTest(const FString&)
+{
+	IConsoleVariable* EaseSeconds = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Seasons.EaseSeconds"));
+	if (!TestNotNull(TEXT("ac.Seasons.EaseSeconds"), EaseSeconds))
+	{
+		return false;
+	}
+	const float SavedEaseSeconds = EaseSeconds->GetFloat();
+	EaseSeconds->Set(4.0f, ECVF_SetByCode);
+	ON_SCOPE_EXIT
+	{
+		EaseSeconds->Set(SavedEaseSeconds, ECVF_SetByCode);
+	};
+	FAcConsoleVariableOverride Grade;
+	if (!TestTrue(TEXT("winter lighting strength"), Grade.Apply(TEXT("ac.Seasons.Grade"), TEXT("1"))))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Grade.Restore(); };
+
+	UAcSeasonDomain* Domain = NewObject<UAcSeasonDomain>();
+	int32 Broadcasts = 0;
+	Domain->OnSeasonChanged().AddLambda([&Broadcasts](EAcSeason) { ++Broadcasts; });
+	Domain->ArmEaseForTesting();
+	FAcSeasonInputs Winter;
+	Winter.bWinterSetting = true;
+	Winter.bAvailable = true;
+	Winter.bRemasteredWorldArt = true;
+	FAcSeasonInputs Off = Winter;
+	Off.bWinterSetting = false;
+
+	// The first publish brings the switch and the rendition on, which snaps; the toggle after it eases.
+	Domain->PublishInputsForTesting(Off);
+	TestEqual(TEXT("no broadcast while Default stays Default"), Broadcasts, 0);
+	Domain->PublishInputsForTesting(Winter);
+	TestEqual(TEXT("Winter's content stands up as the ease starts"), Domain->GetEffectiveSeason(), EAcSeason::Winter);
+	TestEqual(TEXT("one broadcast at the start"), Broadcasts, 1);
+	TestEqual(TEXT("the weight starts at 0"), Domain->GetWinterWeight(), 0.0f);
+	Domain->AdvanceEaseForTesting(1.0f);
+	const float Quarter = Domain->GetWinterWeight();
+	Domain->AdvanceEaseForTesting(1.0f);
+	const float Half = Domain->GetWinterWeight();
+	TestTrue(TEXT("the weight rises through the ease"), Quarter > 0.0f && Quarter < Half && Half < 1.0f);
+	TestEqual(TEXT("winter's light follows the eased weight"), Domain->GetLightingOverlay().GradeStrength, Half);
+	Domain->AdvanceEaseForTesting(2.0f);
+	TestEqual(TEXT("full Winter is exactly 1"), Domain->GetWinterWeight(), 1.0f);
+	TestEqual(TEXT("no broadcast while easing in"), Broadcasts, 1);
+
+	Domain->PublishInputsForTesting(Off);
+	TestEqual(TEXT("toggling off targets Default"), Domain->GetTargetSeason(), EAcSeason::Default);
+	TestEqual(TEXT("Winter's content stays while it fades"), Domain->GetEffectiveSeason(), EAcSeason::Winter);
+	TestEqual(TEXT("its cover stays while it fades"), Domain->GetTerrainCoverAffinity(1), AcSeasonTerrainCover::Winter(1));
+	Domain->AdvanceEaseForTesting(2.0f);
+	TestTrue(TEXT("the weight falls"), Domain->GetWinterWeight() > 0.0f && Domain->GetWinterWeight() < 1.0f);
+	TestEqual(TEXT("still Winter mid-fade"), Domain->GetEffectiveSeason(), EAcSeason::Winter);
+	Domain->AdvanceEaseForTesting(2.0f);
+	TestEqual(TEXT("Default is exactly 0"), Domain->GetWinterWeight(), 0.0f);
+	TestEqual(TEXT("Winter comes down once faded"), Domain->GetEffectiveSeason(), EAcSeason::Default);
+	TestEqual(TEXT("one broadcast at the end"), Broadcasts, 2);
+
+	// Turning back mid-ease continues from where the weight is; it never jumps.
+	Domain->PublishInputsForTesting(Winter);
+	Domain->AdvanceEaseForTesting(2.0f);
+	const float Turned = Domain->GetWinterWeight();
+	Domain->PublishInputsForTesting(Off);
+	Domain->AdvanceEaseForTesting(0.1f);
+	TestTrue(TEXT("a reversal falls from where it was"),
+		Domain->GetWinterWeight() < Turned && Domain->GetWinterWeight() > Turned - 0.1f);
+
+	Domain->AdvanceEaseForTesting(4.0f);
+	TestEqual(TEXT("the reversal ends at Default"), Domain->GetEffectiveSeason(), EAcSeason::Default);
+
+	// Turning back before the ease takes a step leaves nothing of Winter standing.
+	Domain->PublishInputsForTesting(Winter);
+	TestEqual(TEXT("Winter stands up at once"), Domain->GetEffectiveSeason(), EAcSeason::Winter);
+	Domain->PublishInputsForTesting(Off);
+	TestEqual(TEXT("an untaken ease reverses to Default at once"), Domain->GetEffectiveSeason(), EAcSeason::Default);
+	TestEqual(TEXT("at no weight"), Domain->GetWinterWeight(), 0.0f);
+
+	// Original View snaps: it is exact from its first frame, and so is Winter on leaving it.
+	Domain->PublishInputsForTesting(Winter);
+	FAcSeasonInputs OriginalView = Winter;
+	OriginalView.bOriginalView = true;
+	Domain->PublishInputsForTesting(OriginalView);
+	TestEqual(TEXT("Original View is at 0 at once"), Domain->GetWinterWeight(), 0.0f);
+	TestEqual(TEXT("Original View reads Default at once"), Domain->GetEffectiveSeason(), EAcSeason::Default);
+	Domain->PublishInputsForTesting(Winter);
+	TestEqual(TEXT("leaving Original View restores full Winter at once"), Domain->GetWinterWeight(), 1.0f);
+
+	// Out of a world (unarmed) a toggle snaps, as at startup.
+	UAcSeasonDomain* Startup = NewObject<UAcSeasonDomain>();
+	Startup->PublishInputsForTesting(Winter);
+	TestEqual(TEXT("an unarmed toggle is full Winter at once"), Startup->GetWinterWeight(), 1.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonMaterialDriverTest,
+	"Mattekar.Seasons.Domain.MaterialDriverSurvivesInstanceRecreation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonMaterialDriverTest::RunTest(const FString&)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		World->DestroyWorld(false);
+	};
+	UMaterialParameterCollection* Collection = NewObject<UMaterialParameterCollection>(GetTransientPackage());
+	FCollectionScalarParameter SeasonWinter;
+	SeasonWinter.ParameterName = TEXT("SeasonWinter");
+	SeasonWinter.DefaultValue = 0.0f;
+	Collection->ScalarParameters.Add(SeasonWinter);
+	World->AddParameterCollectionInstance(Collection, false);
+
+	auto HeldWeight = [World, Collection]()
+	{
+		float Value = -1.0f;
+		const UMaterialParameterCollectionInstance* Instance = World->GetParameterCollectionInstance(Collection);
+		return Instance && Instance->GetScalarParameterValue(TEXT("SeasonWinter"), Value) ? Value : -1.0f;
+	};
+
+	UAcSeasonDomain* Domain = NewObject<UAcSeasonDomain>();
+	FAcSeasonInputs Winter;
+	Winter.bWinterSetting = true;
+	Winter.bAvailable = true;
+	Winter.bRemasteredWorldArt = true;
+	Domain->PublishInputsForTesting(Winter);
+	Domain->WriteMaterialDriverForTesting(*World, *Collection);
+	TestEqual(TEXT("Winter writes SeasonWinter"), HeldWeight(), 1.0f);
+
+	// The world replaces the instance (a collection load or edit does this live); the new one holds the default.
+	const UMaterialParameterCollectionInstance* Before = World->GetParameterCollectionInstance(Collection);
+	World->AddParameterCollectionInstance(Collection, false);
+	TestTrue(TEXT("the instance was recreated"), World->GetParameterCollectionInstance(Collection) != Before);
+	TestEqual(TEXT("the recreated instance holds the default"), HeldWeight(), 0.0f);
+	Domain->WriteMaterialDriverForTesting(*World, *Collection);
+	TestEqual(TEXT("the next tick writes Winter again"), HeldWeight(), 1.0f);
+
+	Domain->PublishInputsForTesting(FAcSeasonInputs{});
+	Domain->WriteMaterialDriverForTesting(*World, *Collection);
+	TestEqual(TEXT("Default writes 0 back"), HeldWeight(), 0.0f);
 	return true;
 }
 

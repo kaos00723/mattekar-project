@@ -44,6 +44,15 @@ namespace AcFarTerrainMesh
 
 	/** A landblock vertex's height (UE cm) and terrain type; false when the landblock has no terrain. */
 	using FVertexSampler = TFunctionRef<bool(uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType)>;
+	/** A terrain type's winter cover, 0..1 (AcSeasonTerrainCover::Winter, whatever the season). */
+	using FCoverAffinity = TFunctionRef<float(uint8 Type)>;
+
+	/** Settled snow's flat colour, linear (ADR 0062, #7912): the streamed ground's snow (AcSnowShading.ush
+	 *  AcSnowAlbedo 0.66, 0.70, 0.76) scaled so its brightest channel is 1. Vertex colours clamp at 1 and the tiles'
+	 *  tone (ac.FarTerrain.Albedo, 0.55) multiplies them, so this is the brightest snow of that hue the far tiles can
+	 *  show; it lands within ~15% of the near snow at the window edge. The vertex alpha carries the cover, which
+	 *  M_AcFarTerrain's shared snow shading reads. */
+	inline const FLinearColor SettledSnowColor(0.868f, 0.921f, 1.0f);
 
 	/** A tile's mesh, positions relative to its AC origin (TileX, TileY) x TileBlocks landblocks, in UE axes
 	 *  (x = AC x, y = -AC y, z = height). */
@@ -67,8 +76,13 @@ namespace AcFarTerrainMesh
 
 	/** Build a tile's drawn landblocks. Empty when none of them has terrain. */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
-		FTileMesh& Out);
+		FCoverAffinity CoverAffinity, FTileMesh& Out);
 
 	/** The flat colour of a terrain type, linear (the map's palette). */
 	FLinearColor TypeColor(uint8 Type);
+
+	/** A vertex's colour: RGB the type's flat colour, A its winter cover (CoverAffinity, sliding off steep ground as on
+	 *  the streamed terrain, AcSeasonCover.ush). Built once whatever the season; M_AcFarTerrain whitens RGB toward
+	 *  SettledSnowColor by A times the season's weight, so the far ground eases with the rest (ADR 0062 section 8). */
+	FLinearColor SeasonalTypeColor(uint8 Type, float CoverAffinity, float NormalZ);
 }

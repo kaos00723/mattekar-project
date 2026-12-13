@@ -192,7 +192,8 @@ def bake_biome_coverage_tier(dat):
     ue/Content/Mattekar/Rendition/BiomeCoverage; the editor reads it in place and a release
     stages it. A tier whose marker matches the producer (format, recipe, chunk side) and holds
     every chunk is kept; a format or recipe bump, a missing marker, or a missing chunk rebakes
-    the whole tier (~14 minutes on a 32-thread machine). Inputs: the world production source exported
+    the whole tier (~14 minutes on a 32-thread machine). A bake stopped part way keeps its
+    finished chunks (a journal beside the tier), and the next run builds only the rest. Inputs: the world production source exported
     here, the whole-world footprint artifact and terrain control the reconcile already wrote."""
     tier_dir = biome_coverage.project_cache_directory(REPO)
     expected = biome_coverage.source_versions(REPO)
@@ -266,7 +267,7 @@ def bake_biome_family_dressing_tier(dat):
     Same shape as the coverage tier: 225 ACBK v1 chunk files plus a version marker in
     ue/Content/Mattekar/Rendition/BiomeFamilyDressing. A tier whose marker matches the producer
     (format, recipe tag, chunk side) and holds every chunk is kept; anything else rebakes the
-    whole tier (about ten minutes on a 32-thread machine). The world production source is the
+    whole tier (about ten minutes on a 32-thread machine), resuming as the coverage bake does. The world production source is the
     one the coverage bake exports; it is re-exported here so this step stands on its own when
     the coverage tier was current and skipped."""
     tier_dir = biome_family_dressing.project_cache_directory(REPO)

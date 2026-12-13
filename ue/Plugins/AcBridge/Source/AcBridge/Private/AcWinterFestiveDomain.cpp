@@ -1,0 +1,649 @@
+#include "AcWinterFestiveDomain.h"
+
+#include "AcAssetLibrary.h"
+#include "AcAuthoredPropComponent.h"
+#include "AcBridgeLog.h"
+#include "AcBridgeSubsystem.h"
+#include "AcEffectsDomain.h"
+#include "AcLightingController.h"
+#include "AcObjectMirror.h"
+#include "AcParticleCells.h"
+#include "AcPresentationFrame.h"
+#include "AcSeasonDomain.h"
+#include "AcWinterWindowLightComponent.h"
+#include "AcWorldStreamer.h"
+#include "AcWorldStreamerHelpers.h"
+#include "ac_bridge_protocol.h"
+#include "Util/AcFrameMath.h"
+#include "Util/AcWinterWindows.h"
+
+#include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
+#include "Interfaces/IPluginManager.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+
+static TAutoConsoleVariable<float> CVarWindowWeightOverride(
+	TEXT("ac.Seasons.WindowGlow"), -1.0f,
+	TEXT("Lookdev override of the winter window lamps' weight: -1 follows the sun (dark by day, up through the late ")
+	TEXT("afternoon, full at night), 0..1 holds it. Winter must still be effective, and indoors still holds them dark."),
+	ECVF_Default);
+
+static FString FestiveDataPath()
+{
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("AcBridge"));
+	return Plugin ? FPaths::Combine(Plugin->GetBaseDir(), TEXT("Resources"), TEXT("Seasons"),
+		TEXT("winter_festive_v1.json")) : FString();
+}
+
+void UAcWinterFestiveDomain::Initialize(UAcBridgeSubsystem& Owner)
+{
+	Subsystem = &Owner;
+	Season = Owner.GetDomain<UAcSeasonDomain>();
+	Streamer = Owner.GetDomain<UAcWorldStreamer>();
+	Assets = Owner.GetDomain<UAcAssetLibrary>();
+	Effects = Owner.GetDomain<UAcEffectsDomain>();
+	Mirror = Owner.GetDomain<UAcObjectMirror>();
+	LoadPlacements();
+}
+
+void UAcWinterFestiveDomain::LoadPlacements()
+{
+	DestroyAll();
+	Placements.Reset();
+	FString Text;
+	TArray<FString> Errors;
+	const FString Path = FestiveDataPath();
+	if (Path.IsEmpty() || !FFileHelper::LoadFileToString(Text, *Path) ||
+		!AcWinterFestive::Parse(Text, Placements, Errors))
+	{
+		UE_LOG(LogAcBridge, Warning, TEXT("Winter festive: no placements from %s"), *Path);
+	}
+	// A hosted piece whose art has not landed yet stands nothing; say so once rather than on every tick.
+	Placements.RemoveAll([&Errors](const AcWinterFestive::FPlacement& Row)
+	{
+		const FString* Missing = Row.Meshes.FindByPredicate([](const FString& Path)
+		{
+			return !FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(Path));
+		});
+		if (Missing)
+		{
+			Errors.Add(FString::Printf(TEXT("no mesh %s; its row stands nothing"), **Missing));
+		}
+		return Missing != nullptr;
+	});
+	for (const FString& Error : Errors)
+	{
+		UE_LOG(LogAcBridge, Warning, TEXT("Winter festive: %s"), *Error);
+	}
+	Standing.SetNum(Placements.Num());
+	Anchors.SetNum(Placements.Num());
+}
+
+void UAcWinterFestiveDomain::Deinitialize()
+{
+	OnBridgeLost();
+	GlassGlow = nullptr;
+	ScreenGlow = nullptr;
+	Subsystem = nullptr;
+	Season = nullptr;
+	Streamer = nullptr;
+	Assets = nullptr;
+	Effects = nullptr;
+	Mirror = nullptr;
+}
+
+void UAcWinterFestiveDomain::OnBridgeLost()
+{
+	DestroyAll();
+	ApplyWindows(0.0f);
+	Panes.Reset();
+}
+
+void UAcWinterFestiveDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
+{
+	const bool bWinter = Ctx.bInWorld && Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
+	TickFrame = Ctx.Frame;
+	if (MountRequest)
+	{
+		UE_LOG(LogAcBridge, Display, TEXT("ac.Seasons.FestiveMount: %s"), *DescribeMount(*MountRequest));
+		MountRequest.Reset();
+	}
+	TickPlacements(bWinter, bWinter ? Season->GetWinterWeight() : 0.0f);
+	TickFrame = nullptr;
+	TickWindows(Ctx, bWinter, Dt);
+}
+
+void UAcWinterFestiveDomain::TickPlacements(bool bWinter, float WinterWeight)
+{
+	auto IsWanted = [this, bWinter](uint32 Block) { return bWinter && Streamer && Streamer->IsLandblockSceneBuilt(Block); };
+	Reconcile(IsWanted, [this](const AcWinterFestive::FPlacement& Row) { return Spawn(Row); });
+	ReconcileHosted(WinterWeight, IsWanted,
+		[this](const AcWinterFestive::FPlacement& Row) { return FindHostAnchor(Row); },
+		[this](const AcWinterFestive::FPlacement& Row, USceneComponent& Anchor) { return SpawnHosted(Row, Anchor); });
+}
+
+void UAcWinterFestiveDomain::Reconcile(TFunctionRef<bool(uint32)> IsWanted,
+	TFunctionRef<AActor*(const AcWinterFestive::FPlacement&)> SpawnActor)
+{
+	for (int32 Index = 0; Index < Placements.Num(); ++Index)
+	{
+		const AcWinterFestive::FPlacement& Row = Placements[Index];
+		if (Row.bHosted)
+		{
+			continue;
+		}
+		if (!IsWanted(Row.Landblock))
+		{
+			if (AActor* Actor = Standing[Index].Get())
+			{
+				Actor->Destroy();
+				Standing[Index].Reset();
+			}
+		}
+		else if (!Standing[Index].IsValid())
+		{
+			Standing[Index] = SpawnActor(Row);
+		}
+	}
+}
+
+void UAcWinterFestiveDomain::ReconcileHosted(float WinterWeight, TFunctionRef<bool(uint32)> IsWanted,
+	TFunctionRef<USceneComponent*(const AcWinterFestive::FPlacement&)> FindAnchor,
+	TFunctionRef<AActor*(const AcWinterFestive::FPlacement&, USceneComponent&)> SpawnActor)
+{
+	for (int32 Index = 0; Index < Placements.Num(); ++Index)
+	{
+		const AcWinterFestive::FPlacement& Row = Placements[Index];
+		if (!Row.bHosted)
+		{
+			continue;
+		}
+		const bool bWanted = IsWanted(Row.Landblock);
+		AActor* Piece = Standing[Index].Get();
+		const USceneComponent* Anchor = Anchors[Index].Get();
+		// The piece comes down with its host: unstreamed, hidden, or its remastered part gone.
+		if (Piece && (!bWanted || !Anchor || !IsAnchorShown(*Anchor) || !Piece->GetRootComponent() ||
+			Piece->GetRootComponent()->GetAttachParent() != Anchor))
+		{
+			Piece->Destroy();
+			Piece = nullptr;
+		}
+		if (!Piece)
+		{
+			Standing[Index].Reset();
+			Anchors[Index].Reset();
+			USceneComponent* Found = bWanted ? FindAnchor(Row) : nullptr;
+			if (Found && IsAnchorShown(*Found))
+			{
+				Piece = SpawnActor(Row, *Found);
+				Standing[Index] = Piece;
+				Anchors[Index] = Piece ? Found : nullptr;
+			}
+		}
+		if (Piece)
+		{
+			ApplyHostedWeight(*Piece, Row, WinterWeight);
+		}
+	}
+}
+
+bool UAcWinterFestiveDomain::IsAnchorShown(const USceneComponent& Anchor)
+{
+	const AActor* Host = Anchor.GetOwner();
+	if (!Anchor.IsRegistered() || !Anchor.IsVisible() || !IsValid(Host) || Host->IsHidden())
+	{
+		return false;
+	}
+	// A drawn part is a mesh holding real art: a bare pivot or a mesh without render data draws nothing, and an
+	// engine placeholder (the mirror's cube for a missing model) is no remaster.
+	const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(&Anchor);
+	const UStaticMesh* Asset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+	return Asset && Asset->HasValidRenderData() && !Asset->GetPathName().StartsWith(TEXT("/Engine/"));
+}
+
+static const FName FestivePieceTag(TEXT("MattekarFestivePiece"));
+
+void UAcWinterFestiveDomain::ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement,
+	float WinterWeight)
+{
+	const bool bShow = WinterWeight >= AcWinterFestive::PieceShowWeight;
+	Piece.ForEachComponent<USceneComponent>(false, [&](USceneComponent* Component)
+	{
+		if (!Component->ComponentHasTag(FestivePieceTag))
+		{
+			return;
+		}
+		if (UPointLightComponent* Light = Cast<UPointLightComponent>(Component))
+		{
+			Light->SetIntensity(Placement.Light.IntensityCd * WinterWeight);
+			Light->SetVisibility(WinterWeight > 0.0f);
+		}
+		else
+		{
+			Component->SetVisibility(bShow);
+		}
+	});
+}
+
+USceneComponent* UAcWinterFestiveDomain::FindHostAnchor(const AcWinterFestive::FPlacement& Placement) const
+{
+	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	if (!World || !Streamer)
+	{
+		return nullptr;
+	}
+	TArray<AActor*> Hosts;
+	TArray<FVector> AtAcLocal;
+	// A server object the mirror draws: the bridge frame names its setup and where it stands in its landblock.
+	if (TickFrame && Mirror)
+	{
+		const uint32 Count = FMath::Min<uint32>(TickFrame->header.object_count, AC_BRIDGE_MAX_OBJECTS);
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			const AcObject& Object = TickFrame->objects[Index];
+			if (Object.setup_id != Placement.Host.ModelId || (Object.cell_id >> 16) != Placement.Landblock)
+			{
+				continue;
+			}
+			if (AActor* Actor = Mirror->FindMirroredActor(Object.object_id))
+			{
+				Hosts.Add(Actor);
+				AtAcLocal.Add(FVector(Object.origin.x, Object.origin.y, Object.origin.z));
+			}
+		}
+	}
+	// A static placement the streamer built, back into landblock-local AC metres (AcWorldToUe inverted).
+	TArray<AActor*> Statics;
+	Streamer->FindSceneActors(Placement.Landblock, Placement.Host.ModelId, Statics);
+	const FVector Origin(World->OriginLocation);
+	const FVector Block(static_cast<double>((Placement.Landblock >> 8) & 0xFFu) * AcUtil::AcLandblockMeters,
+		static_cast<double>(Placement.Landblock & 0xFFu) * AcUtil::AcLandblockMeters, 0.0);
+	for (AActor* Host : Statics)
+	{
+		const FVector Ue = Host->GetActorLocation() + Origin;
+		Hosts.Add(Host);
+		AtAcLocal.Add(FVector(Ue.X, -Ue.Y, Ue.Z) / AcUtil::AcToUe - Block);
+	}
+	const int32 Match = AcWinterFestive::MatchHost(Placement, AtAcLocal);
+	if (Match == INDEX_NONE)
+	{
+		return nullptr;
+	}
+	AActor* Host = Hosts[Match];
+	if (Placement.Host.Part.IsNone())
+	{
+		return Host->GetRootComponent();
+	}
+	TInlineComponentArray<USceneComponent*> Components(Host);
+	USceneComponent* const* Part = Components.FindByPredicate([&Placement](const USceneComponent* Component)
+	{
+		return Component->GetFName() == Placement.Host.Part;
+	});
+	return Part ? *Part : nullptr;
+}
+
+AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& Placement, USceneComponent& Anchor)
+{
+	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	if (!World)
+	{
+		return nullptr;
+	}
+	TArray<UStaticMesh*> Meshes;
+	for (const FString& Path : Placement.Meshes)
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *Path);
+		if (!Mesh)
+		{
+			// Missing art stands nothing: the host keeps its plain look.
+			return nullptr;
+		}
+		Meshes.Add(Mesh);
+	}
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	AActor* Piece = World->SpawnActor<AActor>(AActor::StaticClass(), Anchor.GetComponentTransform(), Params);
+	if (!Piece)
+	{
+		return nullptr;
+	}
+	USceneComponent* Root = NewObject<USceneComponent>(Piece);
+	Piece->SetRootComponent(Root);
+	Root->SetMobility(EComponentMobility::Movable);
+	// The piece keeps its own size on a scaled or mirrored host; its mount is in the host's frame.
+	Root->SetAbsolute(false, false, true);
+	Root->RegisterComponent();
+	Root->AttachToComponent(&Anchor, FAttachmentTransformRules::KeepRelativeTransform);
+	Root->SetRelativeTransform(AcWinterFestive::MountTransform(Placement));
+	for (UStaticMesh* Mesh : Meshes)
+	{
+		UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Piece);
+		Component->SetMobility(EComponentMobility::Movable);
+		Component->SetStaticMesh(Mesh);
+		// Cosmetic: nothing collides with it, the camera included, and nothing picks it.
+		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Component->SetGenerateOverlapEvents(false);
+		Component->SetCanEverAffectNavigation(false);
+		Component->ComponentTags.Add(FestivePieceTag);
+		Component->SetupAttachment(Root);
+		Component->RegisterComponent();
+	}
+	// A host that carries its own light (a lamp post) lights its dressing: the row's light is for a dark host.
+	TInlineComponentArray<ULightComponent*> HostLights(Anchor.GetOwner());
+	const bool bHostLit = HostLights.ContainsByPredicate([](const ULightComponent* Light)
+	{
+		return Light->IsRegistered() && Light->IsVisible();
+	});
+	if (Placement.Light.bPresent && !bHostLit)
+	{
+		UPointLightComponent* Light = NewObject<UPointLightComponent>(Piece);
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetIntensityUnits(ELightUnits::Candelas);
+		Light->SetLightColor(Placement.Light.Color);
+		Light->SetAttenuationRadius(Placement.Light.RadiusM * AcUtil::AcToUe);
+		Light->SetCastShadows(false);
+		Light->SetRelativeLocation(FVector(Placement.Light.Offset.X, -Placement.Light.Offset.Y,
+			Placement.Light.Offset.Z) * AcUtil::AcToUe);
+		Light->ComponentTags.Add(FestivePieceTag);
+		Light->SetupAttachment(Root);
+		Light->RegisterComponent();
+	}
+	return Piece;
+}
+
+void UAcWinterFestiveDomain::RequestMount(uint32 Landblock, uint32 HostModelId, FName Part, const FVector& At)
+{
+	AcWinterFestive::FPlacement Probe;
+	Probe.Landblock = Landblock;
+	Probe.Host.ModelId = HostModelId;
+	Probe.Host.At = At;
+	Probe.Host.WithinM = 8.0f;
+	Probe.Host.Part = Part;
+	// The mirrored hosts are named by the bridge frame, which only a tick holds.
+	MountRequest = Probe;
+}
+
+FString UAcWinterFestiveDomain::DescribeMount(const AcWinterFestive::FPlacement& Probe) const
+{
+	const USceneComponent* Anchor = FindHostAnchor(Probe);
+	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	if (!Anchor && !Probe.Host.Part.IsNone())
+	{
+		// The host stands but not that part: name the parts it has.
+		AcWinterFestive::FPlacement Whole = Probe;
+		Whole.Host.Part = NAME_None;
+		if (const USceneComponent* Root = FindHostAnchor(Whole))
+		{
+			FString Parts;
+			TInlineComponentArray<USceneComponent*> Components(Root->GetOwner());
+			for (const USceneComponent* Component : Components)
+			{
+				Parts += FString::Printf(TEXT(" %s%s"), *Component->GetName(), Component->IsVisible() ? TEXT("") : TEXT("(hidden)"));
+			}
+			return FString::Printf(TEXT("host 0x%08X has no part %s; its parts:%s"), Probe.Host.ModelId,
+				*Probe.Host.Part.ToString(), *Parts);
+		}
+	}
+	if (!Anchor || !World)
+	{
+		// Name what of that model the frame does hold, so a wrong spot or landblock is plain.
+		FString Seen;
+		const uint32 Count = TickFrame ? FMath::Min<uint32>(TickFrame->header.object_count, AC_BRIDGE_MAX_OBJECTS) : 0u;
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			const AcObject& Object = TickFrame->objects[Index];
+			if (Object.setup_id == Probe.Host.ModelId)
+			{
+				Seen += FString::Printf(TEXT(" 0x%08X in 0x%08X at [%.3f, %.3f, %.3f]%s;"), Object.object_id,
+					Object.cell_id, Object.origin.x, Object.origin.y, Object.origin.z,
+					Mirror && Mirror->FindMirroredActor(Object.object_id) ? TEXT("") : TEXT(" (not drawn)"));
+			}
+		}
+		return FString::Printf(TEXT("no host 0x%08X within 8 m of [%.3f, %.3f, %.3f] in 0x%04X; the frame has%s"),
+			Probe.Host.ModelId, Probe.Host.At.X, Probe.Host.At.Y, Probe.Host.At.Z, Probe.Landblock,
+			Seen.IsEmpty() ? TEXT(" none") : *Seen);
+	}
+	const FVector Block(static_cast<double>((Probe.Landblock >> 8) & 0xFFu) * AcUtil::AcLandblockMeters,
+		static_cast<double>(Probe.Landblock & 0xFFu) * AcUtil::AcLandblockMeters, 0.0);
+	const FVector Local =
+		Anchor->GetComponentTransform().InverseTransformPosition(AcUtil::AcWorldToUe(Block + Probe.Host.At, World));
+	const FVector HostUe = Anchor->GetOwner()->GetActorLocation() + FVector(World->OriginLocation);
+	const FVector HostAc = FVector(HostUe.X, -HostUe.Y, HostUe.Z) / AcUtil::AcToUe - Block;
+	return FString::Printf(TEXT("host 0x%08X at [%.3f, %.3f, %.3f] on %s: \"mount\": [%.3f, %.3f, %.3f]"),
+		Probe.Host.ModelId, HostAc.X, HostAc.Y, HostAc.Z, *Anchor->GetName(), Local.X / AcUtil::AcToUe,
+		-Local.Y / AcUtil::AcToUe, Local.Z / AcUtil::AcToUe);
+}
+
+void UAcWinterFestiveDomain::RegisterExteriorGlass(UStaticMeshComponent& Mesh)
+{
+	const UStaticMesh* Asset = Mesh.GetStaticMesh();
+	if (!Asset)
+	{
+		return;
+	}
+	const TArray<FStaticMaterial>& Materials = Asset->GetStaticMaterials();
+	for (int32 Slot = 0; Slot < Materials.Num(); ++Slot)
+	{
+		TStringBuilder<128> Name;
+		Materials[Slot].MaterialSlotName.AppendString(Name);
+		const FStringView SlotName = Name.ToView();
+		const bool bPaper = SlotName == TEXT("SHO_screen_paper") || SlotName == TEXT("SHO_exterior_screen_paper");
+		if (bPaper || SlotName.Contains(TEXT("08000724")) || SlotName.Contains(TEXT("080008E0")))
+		{
+			Panes.Add(FPane{&Mesh, Slot, bPaper});
+		}
+	}
+}
+
+void UAcWinterFestiveDomain::TickWindows(const FAcFrameContextV2& Ctx, bool bWinter, float Dt)
+{
+	// Indoors the room keeps its own look: the lamps are for the street.
+	if (!bWinter || Ctx.WorldPresentation().bInEnvCell)
+	{
+		ApplyWindows(0.0f);
+		return;
+	}
+	const float Override = CVarWindowWeightOverride.GetValueOnGameThread();
+	const float Target = Override >= 0.0f ? FMath::Min(Override, 1.0f)
+		: AcWinterWindows::DuskWeight(UAcLightingController::GetSunHeight());
+	ApplyWindows(AcWinterWindows::Ease(WindowWeight, Target * Season->GetWinterWeight(), Dt));
+}
+
+void UAcWinterFestiveDomain::ApplyWindows(float Weight)
+{
+	WindowWeight = Weight;
+	Panes.RemoveAllSwap([](const FPane& Pane) { return !Pane.Mesh.IsValid(); });
+	if (Weight > 0.0f && !GlassGlow)
+	{
+		GlassGlow = LoadObject<UMaterialInterface>(nullptr,
+			TEXT("/Game/Mattekar/RuntimeContent/M_WinterWindowGlow.M_WinterWindowGlow"));
+		ScreenGlow = LoadObject<UMaterialInterface>(nullptr,
+			TEXT("/Game/Mattekar/RuntimeContent/M_WinterScreenGlow.M_WinterScreenGlow"));
+	}
+	for (FPane& Pane : Panes)
+	{
+		UMaterialInterface* Glow = Pane.bPaper ? ScreenGlow.Get() : GlassGlow.Get();
+		const bool bLight = Weight > 0.0f && Glow;
+		if (bLight != Pane.bApplied)
+		{
+			UMaterialInterface* Current = Pane.Mesh->GetOverlayMaterial(true, Pane.Slot);
+			if (bLight ? !Current : Current == Glow)
+			{
+				Pane.Mesh->SetOverlayMaterial(bLight ? Glow : nullptr, true, Pane.Slot);
+			}
+			Pane.bApplied = bLight && !Current;
+		}
+	}
+	// Lit lamps follow the exposure ramp every tick; dark ones are settled once and then skip.
+	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	if (World && (WindowWeight > 0.0f || LitWindows > 0))
+	{
+		LitWindows = UAcWinterWindowLightComponent::ApplyWeight(*World, WindowWeight, GlassGlow);
+	}
+}
+
+AActor* UAcWinterFestiveDomain::Spawn(const AcWinterFestive::FPlacement& Placement)
+{
+	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	if (!World || !Assets)
+	{
+		return nullptr;
+	}
+	bool bPending = false;
+	UStaticMesh* Mesh = Assets->ResolveStreamedMesh(Placement.ModelId, &bPending);
+	if (!Mesh)
+	{
+		return nullptr;
+	}
+	const double BlockX = static_cast<double>((Placement.Landblock >> 8) & 0xFFu) * AcUtil::AcLandblockMeters;
+	const double BlockY = static_cast<double>(Placement.Landblock & 0xFFu) * AcUtil::AcLandblockMeters;
+	FVector AcWorld(BlockX + Placement.Position.X, BlockY + Placement.Position.Y, Placement.Position.Z);
+	if (!Placement.bHasZ)
+	{
+		float GroundCm = 0.0f;
+		if (!Streamer || !Streamer->GetTerrainHeightAtAcCm(AcWorld.X * AcUtil::AcToUe, AcWorld.Y * AcUtil::AcToUe, GroundCm))
+		{
+			return nullptr;
+		}
+		AcWorld.Z = GroundCm / AcUtil::AcToUe;
+	}
+	// The streamer's placement frame: C = (x, -y, z) * 100, the AC rotation conjugated by C.
+	const FQuat AcRot = AcWinterFestive::AcRotation(Placement.HeadingDegrees);
+	const FTransform Transform(FQuat(AcRot.X, -AcRot.Y, AcRot.Z, -AcRot.W), AcUtil::AcWorldToUe(AcWorld, World),
+		FVector(Placement.Scale));
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), Transform, Params);
+	if (!Actor)
+	{
+		return nullptr;
+	}
+	UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Actor);
+	Actor->SetRootComponent(Component);
+	Actor->SetActorTransform(Transform);
+	Component->SetMobility(EComponentMobility::Static);
+	Component->SetStaticMesh(Mesh);
+	Component->bCastShadowAsTwoSided = true;
+	// Cosmetic: nothing collides with it, the camera included, and nothing picks it.
+	Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Component->SetCanEverAffectNavigation(false);
+	Component->RegisterComponent();
+	UAcAuthoredPropComponent::Attach(*Component, Placement.ModelId);
+	Actor->ForEachComponent<UPrimitiveComponent>(false, [](UPrimitiveComponent* Primitive)
+	{
+		Primitive->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	});
+	if (Effects)
+	{
+		// Outdoors, in no building cell: the lantern's own light and flame, on the town's lamp schedule.
+		AcWorldStreamerPrivate::AttachPlacementEffects(*Effects, *Actor, Placement.ModelId, true, 0,
+			FAcParticleCells::OutdoorParentCell(Placement.Landblock, Placement.Position), Assets.Get());
+	}
+	return Actor;
+}
+
+void UAcWinterFestiveDomain::DestroyAll()
+{
+	for (TWeakObjectPtr<AActor>& Weak : Standing)
+	{
+		if (AActor* Actor = Weak.Get())
+		{
+			Actor->Destroy();
+		}
+		Weak.Reset();
+	}
+	for (TWeakObjectPtr<USceneComponent>& Weak : Anchors)
+	{
+		Weak.Reset();
+	}
+}
+
+FString UAcWinterFestiveDomain::DescribeStatus() const
+{
+	int32 Stand = 0;
+	int32 Hosted = 0;
+	for (int32 Index = 0; Index < Standing.Num(); ++Index)
+	{
+		Stand += Standing[Index].IsValid() ? 1 : 0;
+		Hosted += Anchors.IsValidIndex(Index) && Anchors[Index].IsValid() ? 1 : 0;
+	}
+	// Each hosted piece: where it hangs, and whether its meshes are drawn.
+	FString Pieces;
+	for (int32 Index = 0; Index < Standing.Num(); ++Index)
+	{
+		const AActor* Piece = Standing[Index].Get();
+		if (!Piece || !Anchors.IsValidIndex(Index) || !Anchors[Index].IsValid())
+		{
+			continue;
+		}
+		int32 Drawn = 0;
+		int32 Meshes = 0;
+		Piece->ForEachComponent<UStaticMeshComponent>(false, [&](const UStaticMeshComponent* Mesh)
+		{
+			++Meshes;
+			Drawn += Mesh->IsVisible() && Mesh->IsRegistered() && Mesh->GetStaticMesh() ? 1 : 0;
+		});
+		Pieces += FString::Printf(TEXT(" [%d on %s at %s drawn %d/%d bounds %s]"), Index, *Anchors[Index]->GetName(),
+			*Piece->GetActorLocation().ToCompactString(), Drawn, Meshes,
+			*Piece->GetComponentsBoundingBox(true).GetExtent().ToCompactString());
+	}
+	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	return FString::Printf(TEXT("festive placements=%d standing=%d hosted=%d panes=%d window_lamps=%d lit=%d window_weight=%.2f sun_height=%.3f"),
+		Placements.Num(), Stand, Hosted, Panes.Num(), World ? UAcWinterWindowLightComponent::CountInWorld(*World) : 0, LitWindows,
+		WindowWeight, UAcLightingController::GetSunHeight()) + Pieces;
+}
+
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsFestiveReloadCommand(
+	TEXT("ac.Seasons.FestiveReload"),
+	TEXT("Read winter_festive_v1.json again and stand its placements anew (authoring, #7916)."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
+		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
+		{
+			UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+			UAcWinterFestiveDomain* Festive = Bridge ? Bridge->GetDomain<UAcWinterFestiveDomain>() : nullptr;
+			if (Festive)
+			{
+				Festive->LoadPlacements();
+				Output.Log(TEXT("Festive placements reloaded. Standing count updates next tick."));
+			}
+			Output.Log(Festive ? *Festive->DescribeStatus() : TEXT("festive unavailable (no bridge world)"));
+		}));
+
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsFestiveCommand(
+	TEXT("ac.Seasons.Festive"),
+	TEXT("Print winter's festive layer: placements loaded and standing, the window lamps and their weight (#7916)."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
+		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
+		{
+			UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+			const UAcWinterFestiveDomain* Festive = Bridge ? Bridge->GetDomain<UAcWinterFestiveDomain>() : nullptr;
+			Output.Log(Festive ? *Festive->DescribeStatus() : TEXT("festive unavailable (no bridge world)"));
+		}));
+
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsFestiveMountCommand(
+	TEXT("ac.Seasons.FestiveMount"),
+	TEXT("Authoring (#7982): ac.Seasons.FestiveMount <landblock 0xXXYY> <host model 0x...> <x> <y> <z> [part]. Logs the ")
+	TEXT("mount, in the frame of the live host nearest the landblock-local point, for a hosted festive row."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
+		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
+		{
+			UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+			UAcWinterFestiveDomain* Festive = Bridge ? Bridge->GetDomain<UAcWinterFestiveDomain>() : nullptr;
+			if (!Festive || Args.Num() < 5)
+			{
+				Output.Log(TEXT("usage: ac.Seasons.FestiveMount <landblock> <host model> <x> <y> <z> [part]"));
+				return;
+			}
+			const uint32 Landblock = FParse::HexNumber(*Args[0]);
+			const uint32 Host = FParse::HexNumber(*Args[1]);
+			const FVector At(FCString::Atod(*Args[2]), FCString::Atod(*Args[3]), FCString::Atod(*Args[4]));
+			Festive->RequestMount(Landblock, Host, Args.Num() > 5 ? FName(*Args[5]) : NAME_None, At);
+			Output.Log(TEXT("The mount is logged on the next tick (ac.Seasons.FestiveMount: ...)."));
+		}));

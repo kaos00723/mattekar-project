@@ -19,6 +19,7 @@
 #include "Materials/MaterialExpressionTransform.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
+#include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionViewProperty.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
@@ -205,6 +206,8 @@ static bool BuildPostProcessMaterial(const TCHAR* AssetName, EBlendableLocation 
 // FadeStartCm (the window's edge) to FadeEndCm (its own far edge) its lit colour gives way, Haze of the way, to
 // the atmosphere's horizon luminance in its compass direction (the horizon ring's colour), and loses
 // HazeDesaturation of its colour, so the coarse ground reads as distance rather than as low detail.
+// The vertex alpha is the vertex's winter cover; SeasonWinter (the season's eased weight, 0 in Default) of it turns
+// the colour to SettledSnowColor first, so the far ground eases into and out of winter with the streamed ground.
 // UAcFarTerrainDomain sets every parameter from the window and ac.FarTerrain.*. Weather never wets or whitens it
 // (it lies past every surface response), so it carries a distant-terrain exemption.
 static const TCHAR* HorizonDirectionCode();
@@ -246,15 +249,27 @@ static bool BuildFarTerrainMaterial()
 		{ { TEXT("Range"), Range },
 		  { TEXT("FadeStart"), Graph.Scalar(TEXT("FadeStartCm"), 140000.0f) },
 		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) } });
+	// Settled snow (the vertex alpha is its cover, 0 in Default) takes the shared snow shading, so far snow turns
+	// blue where the land faces from the sun as the near snow does (AcSnowShading.ush, #7939).
+	UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(*Material);
 	UMaterialExpressionCustom* Albedo = Graph.Custom(TEXT("Far terrain: the type colour toned to the ground's, hazed"),
-		CMOT_Float3, TEXT("float Grey = dot(Color.rgb, float3(0.299, 0.587, 0.114));\n")
-			TEXT("float3 Toned = lerp(Grey.xxx, Color.rgb, Saturation * (1.0 - HazeDesaturation * Fade)) * Albedo;\n")
+		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter);\n")
+			TEXT("float3 Ground = lerp(Color.rgb, Snow.rgb, Settled);\n")
+			TEXT("float Grey = dot(Ground, float3(0.299, 0.587, 0.114));\n")
+			TEXT("float3 Toned = lerp(Grey.xxx, Ground, Saturation * (1.0 - HazeDesaturation * Fade)) * Albedo;\n")
+			TEXT("Toned = Settled > 0.0 ? AcSnowShadeAlbedo(Toned, Normal, Settled, Parameters.CameraVector) : Toned;\n")
 			TEXT("return Toned * (1.0 - Haze * Fade);"),
-		{ { TEXT("Color"), AddSkyExpression<UMaterialExpressionVertexColor>(*Material) },
+		{ { TEXT("Color"), VertexColor }, { TEXT("Cover"), VertexColor },
+		  { TEXT("Normal"), AddSkyExpression<UMaterialExpressionVertexNormalWS>(*Material) },
+		  { TEXT("Snow"), Graph.Vector(TEXT("SettledSnowColor"), FLinearColor::White) },
+		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
 		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
 		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
 		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },
 		  { TEXT("Haze"), Haze }, { TEXT("Fade"), Fade } });
+	// The vertex colour's alpha (output 4) is the snow cover; Color reads its RGB.
+	Albedo->Inputs[1].Input.Connect(4, VertexColor);
+	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
 	UMaterialExpressionCustom* Direction = Graph.Custom(
 		TEXT("Far terrain: this compass direction, just above the horizon"), CMOT_Float3, HorizonDirectionCode(),
 		{ { TEXT("ViewDirection"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(*Material) } });
@@ -516,6 +531,49 @@ return Color.rgb * (streak + train);
 )HLSL");
 }
 
+// ---- M_AcWinterGrade: winter's grade (UAcSeasonDomain's overlay, applied by UAcLightingController) -------
+// Before bloom, on the pre-exposed HDR image. The season volume is disabled at zero strength.
+static const TCHAR* WinterGradeCode()
+{
+	return TEXT(R"HLSL(
+float3 C = Scene.rgb;
+[branch] if (Strength <= 0.0)
+{
+    return C;
+}
+float3 Weights = float3(0.2126, 0.7152, 0.0722);
+float L = dot(C, Weights);
+float Lead = C.g - max(C.r, C.b);
+float Green = saturate(Lead / max(L, 1e-4) * 3.0);
+C = lerp(C, L.xxx, Green * GreenDesaturation * Strength);
+// Keep detail in dark timbers against a bright field. Fade the bounce into the midtones and leave black black.
+float Sky = step(SkyDepth, Depth.r);
+float Bounce = Day * (1.0 - Sky) * ShadowLift / (1.0 + 16.0 * max(L, 0.0));
+C *= 1.0 + Bounce * Strength;
+float Shadow = 1.0 - smoothstep(ShadowLow, ShadowHigh, L);
+C *= lerp(float3(1.0, 1.0, 1.0), ShadowTint.rgb, Shadow * Strength * lerp(0.35, 1.0, Day));
+// Preserve the warm side of the light at sunrise and sunset. Only pale the sky as the sun clears the horizon.
+float Highlight = smoothstep(HighlightLow, HighlightHigh, L);
+float SunUp = smoothstep(0.02, 0.36, SunHeight) * Day;
+float LowSun = Day * (1.0 - smoothstep(0.18, 0.65, SunHeight));
+C *= lerp(float3(1.0, 1.0, 1.0), HighlightTint.rgb, Highlight * Strength * Day);
+C *= lerp(float3(1.0, 1.0, 1.0), LowSunTint.rgb, smoothstep(0.8, 6.0, L) * Strength * LowSun);
+float3 Direction = normalize(-CameraVector);
+float Low = 1.0 - smoothstep(0.0, HorizonHeight, Direction.z);
+float Horizon = Sky * Low * HorizonAmount * Strength * SunUp;
+float3 Pale = dot(C, Weights) * HorizonTint.rgb;
+C = lerp(C, Pale, Horizon);
+// Preserve the atmosphere's colour and sun disc inside the low sun's aureole. The cool horizon
+// takes over toward the other side of the sky. Only the sky gets this lift, never a foreground silhouette.
+float ToSun = dot(Direction, View.AtmosphereLightDirection[0].xyz);
+float Aureole = Sky * smoothstep(0.57, 0.98, ToSun) * Day * (1.0 - smoothstep(0.26, 0.68, SunHeight));
+C = lerp(C, Scene.rgb * SunGlowTint.rgb, Aureole * Strength);
+float3 Balance = lerp(NightCool.rgb, Cool.rgb, Day);
+C *= lerp(float3(1.0, 1.0, 1.0), Balance, Strength);
+return C;
+)HLSL");
+}
+
 // ---- M_AcHorizonFill: the ring past the streamed ground (UAcHorizonFill) --------------------------
 // The atmosphere's own luminance looking just above the horizon in this pixel's compass direction,
 // so the ring reads as the horizon sky wherever no ground stands in front of it. Translucent at
@@ -570,6 +628,37 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& /*Params*/)
 			  { TEXT("Contrast"), Graph.Scalar(TEXT("Contrast"), 1.0f) },
 			  { TEXT("SkyDepth"), Graph.Scalar(TEXT("SkyDepth"), 1000000.0f) } });
 		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Rays);
+	});
+	bOk &= BuildPostProcessMaterial(TEXT("M_AcWinterGrade"), BL_SceneColorBeforeBloom, [](const FAcSkyMaterialGraph& Graph)
+	{
+		UMaterialExpressionSceneTexture* Scene = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
+		Scene->SceneTextureId = PPI_PostProcessInput0;
+		UMaterialExpressionSceneTexture* Depth = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
+		Depth->SceneTextureId = PPI_SceneDepth;
+		UMaterialExpressionCustom* Grade = Graph.Custom(
+			TEXT("Winter grade: muted greens, cool shadows, a pale cool horizon"), CMOT_Float3, WinterGradeCode(),
+			{ { TEXT("Scene"), Scene }, { TEXT("Depth"), Depth },
+			  { TEXT("CameraVector"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(Graph.Material) },
+			  { TEXT("Strength"), Graph.Scalar(TEXT("Strength"), 0.0f) },
+			  { TEXT("Day"), Graph.Scalar(TEXT("Day"), 1.0f) },
+			  { TEXT("SunHeight"), Graph.Scalar(TEXT("SunHeight"), 1.0f) },
+			  { TEXT("ShadowLift"), Graph.Scalar(TEXT("ShadowLift"), 10.0f) },
+			  { TEXT("LowSunTint"), Graph.Vector(TEXT("LowSunTint"), FLinearColor(1.62f, 1.07f, 0.60f)) },
+			  { TEXT("SunGlowTint"), Graph.Vector(TEXT("SunGlowTint"), FLinearColor(1.95f, 1.32f, 0.82f)) },
+			  { TEXT("GreenDesaturation"), Graph.Scalar(TEXT("GreenDesaturation"), 0.6f) },
+			  { TEXT("ShadowLow"), Graph.Scalar(TEXT("ShadowLow"), 0.0f) },
+			  { TEXT("ShadowHigh"), Graph.Scalar(TEXT("ShadowHigh"), 12.0f) },
+			  { TEXT("ShadowTint"), Graph.Vector(TEXT("ShadowTint"), FLinearColor(0.92f, 0.965f, 1.09f)) },
+			  { TEXT("HighlightLow"), Graph.Scalar(TEXT("HighlightLow"), 9.0f) },
+			  { TEXT("HighlightHigh"), Graph.Scalar(TEXT("HighlightHigh"), 40.0f) },
+			  { TEXT("HighlightTint"), Graph.Vector(TEXT("HighlightTint"), FLinearColor(0.81f, 0.76f, 0.72f)) },
+			  { TEXT("SkyDepth"), Graph.Scalar(TEXT("SkyDepth"), 1000000.0f) },
+			  { TEXT("HorizonHeight"), Graph.Scalar(TEXT("HorizonHeight"), 0.85f) },
+			  { TEXT("HorizonAmount"), Graph.Scalar(TEXT("HorizonAmount"), 0.88f) },
+			  { TEXT("HorizonTint"), Graph.Vector(TEXT("HorizonTint"), FLinearColor(1.8f, 2.36f, 3.72f)) },
+			  { TEXT("NightCool"), Graph.Vector(TEXT("NightCool"), FLinearColor(0.95f, 1.23f, 0.87f)) },
+			  { TEXT("Cool"), Graph.Vector(TEXT("Cool"), FLinearColor(0.97f, 0.99f, 1.03f)) } });
+		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Grade);
 	});
 	bOk &= BuildSkyMaterial(TEXT("M_AcStars"), BLEND_Additive, MTP_AfterDOF, [](const FAcSkyMaterialGraph& Graph)
 	{

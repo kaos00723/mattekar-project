@@ -180,7 +180,8 @@ void AcSeaSurfaceMesh::AddSpray(UProceduralMeshComponent& Mesh, UMaterialInstanc
 	}
 	if (UMaterialInstanceDynamic* Instance = UMaterialInstanceDynamic::Create(Material, &Mesh))
 	{
-		for (const FName Name : {FName(TEXT("WaterShoreDistance")), FName(TEXT("WaterCoverageValidity"))})
+		for (const FName Name : {FName(TEXT("WaterShoreDistance")),
+			FName(TEXT("WaterCoverageValidity")), FName(TEXT("WaterSeaExposure"))})
 		{
 			Instance->SetTextureParameterValue(Name, Surface.K2_GetTextureParameterValue(Name));
 		}

@@ -10,6 +10,7 @@ namespace MattekarContentBootstrapPrivate
 {
 
 static constexpr TCHAR LocalSourceIndexName[] = TEXT("sources.json");
+static constexpr TCHAR EditorLocalSourceIndexName[] = TEXT("editor-sources.json");
 static constexpr const TCHAR* LocalSourceDatFiles[] = {
 	TEXT("client_portal.dat"), TEXT("client_cell_1.dat"),
 	TEXT("client_highres.dat"), TEXT("client_local_English.dat")};
@@ -115,9 +116,8 @@ static bool AreLocalSourceStampsCurrent(const TSharedPtr<FJsonObject>& Entry, co
 #endif
 }
 
-bool HasLocalSourceIndex(const FString& LocalRoot)
+static bool HasIndexFile(const FString& Path)
 {
-	const FString Path = LocalRoot / LocalSourceIndexName;
 #if PLATFORM_WINDOWS
 	return GetFileAttributesW(*ToWin32Path(Path)) != INVALID_FILE_ATTRIBUTES;
 #else
@@ -125,14 +125,28 @@ bool HasLocalSourceIndex(const FString& LocalRoot)
 #endif
 }
 
-bool ReadLocalSourceKey(const FString& LocalRoot, const FString& DatDirectory,
-	const FString& OverlayDirectory, FString& OutKey, FString& OutError)
+bool HasLocalSourceIndex(const FString& LocalRoot)
+{
+	return HasIndexFile(LocalRoot / LocalSourceIndexName);
+}
+
+bool HasEditorLocalSourceIndex(const FString& LocalRoot)
+{
+	return HasIndexFile(LocalRoot / EditorLocalSourceIndexName);
+}
+
+static bool ReadIndexedSourceKey(const FString& LocalRoot, const TCHAR* IndexName, bool bHasDefault,
+	const FString& DatDirectory, const FString& OverlayDirectory, FString& OutKey, FString& OutError)
 {
 	OutKey.Reset();
 #if PLATFORM_WINDOWS
+	if (DatDirectory.IsEmpty() && !bHasDefault)
+	{
+		return true;
+	}
 	TArray<uint8> Data;
 	TSharedPtr<FJsonObject> Index;
-	if (!ReadContainedFile(LocalRoot, LocalRoot / LocalSourceIndexName, MaxRecordBytes, Data, OutError) ||
+	if (!ReadContainedFile(LocalRoot, LocalRoot / IndexName, MaxRecordBytes, Data, OutError) ||
 		!ParseJson(Data, Index, OutError))
 	{
 		return false;
@@ -186,6 +200,20 @@ bool ReadLocalSourceKey(const FString& LocalRoot, const FString& DatDirectory,
 #else
 	return false;
 #endif
+}
+
+bool ReadLocalSourceKey(const FString& LocalRoot, const FString& DatDirectory,
+	const FString& OverlayDirectory, FString& OutKey, FString& OutError)
+{
+	return ReadIndexedSourceKey(LocalRoot, LocalSourceIndexName, true, DatDirectory, OverlayDirectory,
+		OutKey, OutError);
+}
+
+bool ReadEditorLocalSourceKey(const FString& LocalRoot, const FString& DatDirectory,
+	const FString& OverlayDirectory, FString& OutKey, FString& OutError)
+{
+	return ReadIndexedSourceKey(LocalRoot, EditorLocalSourceIndexName, false, DatDirectory, OverlayDirectory,
+		OutKey, OutError);
 }
 
 }

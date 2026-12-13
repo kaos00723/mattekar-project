@@ -366,8 +366,12 @@ UAcAudioDomain::EVoiceDisposition UAcAudioDomain::RouteVoice(
 	{
 		++CertificationBoundaryEscaped;
 	}
+	// On Winter ground the Winter bed is Remastered's ambience (ADR 0062, #7941): the region's terrain ambience
+	// is mode-scoped while it plays. Original View never sees Winter.
+	const bool bWinterReplacedAmbience = bWinterBedOwnsAmbience && !Voice.bOriginalView &&
+		(Voice.Flags & AC_SOUND_AMBIENT) != 0u;
 	if (BoundaryDisposition == EAcAudioBoundaryDisposition::ModeScopedDiscard ||
-		AcWeatherAudio::IsReplacedRetailWeather(Voice.SoundId, Voice.bOriginalView))
+		AcWeatherAudio::IsReplacedRetailWeather(Voice.SoundId, Voice.bOriginalView) || bWinterReplacedAmbience)
 	{
 		// Remastered's weather sound is the Weather bus's recorded rain and thunder, so retail's own
 		// storm-sky rain and thunder are mode-scoped like ambience (ADR sec 10, #2851).

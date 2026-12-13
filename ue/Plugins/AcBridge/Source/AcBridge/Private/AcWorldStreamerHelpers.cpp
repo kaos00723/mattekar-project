@@ -1,0 +1,84 @@
+// The AcWorldStreamerPrivate helpers placed objects share across the streamer's files and their presentation
+// owners: the source-model stamp and the effects holders.
+
+#include "AcWorldStreamerHelpers.h"
+#include "AcAssetLibrary.h"
+#include "AcAuthoredPropComponent.h"
+#include "AcAuthoredPropPolicy.h"
+#include "AcEffectsDomain.h"
+#include "AcParticlePrograms.h"
+#include "AcStaticParticles.h"
+#include "AcTextureScroll.h"
+
+#include "Components/SceneComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+
+static FName SourceModelTag(uint32 ModelId)
+{
+	return FName(*FString::Printf(TEXT("AcSource_0x%08X"), ModelId));
+}
+
+void AcWorldStreamerPrivate::TagSourceModel(USceneComponent& Component, uint32 ModelId)
+{
+	Component.ComponentTags.AddUnique(SourceModelTag(ModelId));
+}
+
+bool AcWorldStreamerPrivate::HasSourceModel(const AActor& Actor, uint32 ModelId)
+{
+	const FName Tag = SourceModelTag(ModelId);
+	TInlineComponentArray<USceneComponent*> Components(&Actor);
+	return Components.ContainsByPredicate([&Tag](const USceneComponent* Component) { return Component->ComponentHasTag(Tag); });
+}
+
+AActor* AcWorldStreamerPrivate::SpawnMeshlessEffectsHolder(UWorld& World,
+	const UAcAssetLibrary& Assets, UAcEffectsDomain* Effects, uint32 SetupId,
+	const FTransform& SpawnTransform, bool bOutdoor, uint32 ParticleCellId, FName LightTag, uint32 SourceCellId)
+{
+	// Missing or failed art is NOT a marker: only a setup the corpus marks empty by design, and
+	// that owns lights or a default particle script, gets a holder -- anything else stays skipped.
+	const TSharedPtr<const FAcParticleProgramLibrary>& Programs = Assets.GetParticlePrograms();
+	const FAcParticleSetupProgram* Program = Programs ? Programs->Setups.Find(SetupId) : nullptr;
+	const bool bCarriesEffects = Assets.SetupLightDefs.Contains(SetupId) ||
+		(Program && Program->DefaultScript != 0);
+	if (!Effects || !bCarriesEffects || !Assets.IsSetupMeshEmptyByDesign(SetupId))
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	AActor* Actor = World.SpawnActor<AActor>(AActor::StaticClass(), SpawnTransform, Params);
+	if (Actor == nullptr)
+	{
+		return nullptr;
+	}
+	USceneComponent* Root = NewObject<USceneComponent>(Actor);
+	Actor->SetRootComponent(Root);
+	Actor->SetActorTransform(SpawnTransform);
+	Root->SetMobility(EComponentMobility::Static);
+	TagSourceModel(*Root, SetupId);
+	Root->RegisterComponent();
+	// No housing mesh to treat, so no fixture treatment.
+	if (!LightTag.IsNone()) Actor->Tags.Add(LightTag);
+	Effects->AttachSetupLights(Actor, SetupId, /*bActive*/ true, /*OutComponents*/ nullptr,
+		bOutdoor, /*bFixtureHousing*/ false, /*bCreatureLight*/ false, SourceCellId);
+	Effects->AttachStaticParticleProgram(Actor, SetupId, ParticleCellId);
+	return Actor;
+}
+
+UAcStaticParticleComponent* AcWorldStreamerPrivate::AttachPlacementEffects(UAcEffectsDomain& Effects, AActor& Actor,
+	uint32 ModelId, bool bOutdoor, uint32 SourceCellId, uint32 ParticleCellId, const UAcAssetLibrary* Assets)
+{
+	const uint32 SetupId = AcAuthoredProp::EffectsSetup(ModelId);
+	// A placed lava or acid floor slides its texture as retail's script sets it to (the Mag-Ma! sheet's twins).
+	if (Assets)
+	{
+		const FVector2f Rate = Assets->FindSetupTextureVelocity(ModelId);
+		if (!Rate.IsZero()) { AcTextureScroll::ApplyToActor(Actor, Rate); }
+	}
+	Effects.AttachSetupLights(&Actor, SetupId, /*bActive*/ true, /*OutComponents*/ nullptr, bOutdoor,
+		/*bFixtureHousing*/ true, /*bCreatureLight*/ false, SourceCellId, ModelId);
+	UAcStaticParticleComponent* Program = Effects.AttachStaticParticleProgram(&Actor, SetupId, ParticleCellId);
+	if (Program && SetupId != ModelId) { Program->SetRelativeTransform(UAcAuthoredPropComponent::RestingMount(ModelId)); }
+	return Program;
+}

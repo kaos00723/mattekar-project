@@ -8,8 +8,8 @@
 
 // Grassland's and Highlands' pieces take turns between their approved score and two alternate
 // tracks, Forest's between its approved score and four alternates (Music card 104), the generic
-// dungeon's and the hive's between three tracks and Citadel's between four (Music card 105), and
-// the three town cultures' between their approved theme and three more (Music card 109).
+// dungeon's and the hive's between three tracks and Citadel's and Cavern's between four (Music
+// card 105), and the three town cultures' between their approved theme and three more (Music card 109).
 namespace
 {
 	struct FAcRotatingScore
@@ -29,6 +29,7 @@ static constexpr FAcRotatingScore AcRotatingScores[] =
 	{EAcMusicBiome::Interior, EAcMusicInterior::Dungeon, EAcMusicRotation::StoneBelow, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Interior, EAcMusicInterior::Hive, EAcMusicRotation::ResinDark, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Interior, EAcMusicInterior::Citadel, EAcMusicRotation::Citadel, EAcMusicRegion::Biome},
+	{EAcMusicBiome::Interior, EAcMusicInterior::Cavern, EAcMusicRotation::Cavern, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Grassland, EAcMusicInterior::Dungeon, EAcMusicRotation::Aluvian, EAcMusicRegion::Aluvian},
 	{EAcMusicBiome::Grassland, EAcMusicInterior::Dungeon, EAcMusicRotation::Sho, EAcMusicRegion::Sho},
 	{EAcMusicBiome::Desert, EAcMusicInterior::Dungeon, EAcMusicRotation::Gharundim, EAcMusicRegion::Gharundim}
@@ -175,6 +176,10 @@ bool FAcMusicLandscapeTrackGridTest::RunTest(const FString&)
 		{EAcMusicBiome::Interior, EAcMusicInterior::Citadel, NoTown, 1, 3, 4, 60, 50},
 		{EAcMusicBiome::Interior, EAcMusicInterior::Citadel, NoTown, 2, 4, 4, 78, 50},
 		{EAcMusicBiome::Interior, EAcMusicInterior::Citadel, NoTown, 3, 4, 4, 108, 50},
+		{EAcMusicBiome::Interior, EAcMusicInterior::Cavern, NoTown, 0, 6, 8, 96, 50},
+		{EAcMusicBiome::Interior, EAcMusicInterior::Cavern, NoTown, 1, 4, 4, 66, 50},
+		{EAcMusicBiome::Interior, EAcMusicInterior::Cavern, NoTown, 2, 4, 4, 74, 50},
+		{EAcMusicBiome::Interior, EAcMusicInterior::Cavern, NoTown, 3, 4, 4, 96, 50},
 		// The towns' approved themes keep their own loops; the new tracks walk their own grids.
 		{EAcMusicBiome::Grassland, Dungeon, EAcMusicRegion::Aluvian, 0, 4, 4, 96, 50},
 		{EAcMusicBiome::Grassland, Dungeon, EAcMusicRegion::Aluvian, 1, 4, 4, 66, 50},
@@ -284,6 +289,8 @@ bool FAcMusicInteriorTrackEntryTest::RunTest(const FString&)
 			EAcMusicRotation::StoneBelow, TEXT("The dungeon")},
 		{MakeAcLandscapeTrackScore(EAcMusicBiome::Interior, -1, EAcMusicInterior::Citadel),
 			MakeAcLandscapeTrackScore(EAcMusicBiome::Forest, -1), EAcMusicRotation::Citadel, TEXT("The citadel")},
+		{MakeAcLandscapeTrackScore(EAcMusicBiome::Interior, -1, EAcMusicInterior::Cavern),
+			MakeAcLandscapeTrackScore(EAcMusicBiome::Forest, -1), EAcMusicRotation::Cavern, TEXT("The cavern")},
 		{MakeAcLandscapeTrackScore(EAcMusicBiome::Grassland, -1, EAcMusicInterior::Dungeon, EAcMusicRegion::Aluvian),
 			MakeAcLandscapeTrackScore(EAcMusicBiome::Grassland, -1), EAcMusicRotation::Aluvian, TEXT("The Aluvian town")}
 	};

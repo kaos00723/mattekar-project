@@ -459,14 +459,14 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// "Non-precipitating" means the profile AND the resolved local family: dust, ash and snow
 	// are climate-selected -- and ac.weather.ForcePrecipitation applied -- by
 	// UpdatePrecipitation later this tick, so read last tick's CurrentPrecipitation (the
-	// smoothing hides the one-frame lag). A forced clear/cloudy state (ac.weather.ForceState
+	// smoothing hides the one-frame lag). Snow at zero intensity is not falling (IsDriftAllowed). A forced clear/cloudy state (ac.weather.ForceState
 	// 0/1) still drifts -- it is how a calibration pass turns the rain off to look at the
 	// clouds -- while the forced rain/storm states carry RainIntensity and are gated by it.
 	// The drift blends in and out through the same transition, so the gate flipping never
 	// steps the sky.
-	const bool bDriftAllowed = bMaster && Profile.Kind != EAcWeatherKind::Rain &&
-		Profile.RainIntensity <= 0.0f &&
-		CurrentPrecipitation == EAcEnvironmentPrecipitationFamilyV1::None;
+	const bool bDriftAllowed = bMaster && AcSkyCharacter::IsDriftAllowed(
+		Profile.Kind != EAcWeatherKind::Rain && Profile.RainIntensity <= 0.0f,
+		CurrentPrecipitation, CurrentPrecipitationIntensity);
 	const float ForcedCharacter = CVarForceSkyCharacter.GetValueOnGameThread();
 	const float ForcedDrift = CVarForceSkyDrift.GetValueOnGameThread();
 	const AcSkyCharacter::FSkyLook SkyLook = AcSkyCharacter::Resolve(SkySeconds,
@@ -692,9 +692,13 @@ static void RunWeatherStatus(const TArray<FString>&, UWorld* World, FOutputDevic
 		Output.Log(TEXT("AC_WEATHER connected=0 valid=0 settled=0"));
 		return;
 	}
-	Output.Logf(TEXT("AC_WEATHER connected=1 valid=%d settled=%d epoch=%u residual=%.3f samples=%u"),
+	Output.Logf(TEXT("AC_WEATHER connected=1 valid=%d settled=%d epoch=%u residual=%.3f samples=%u ")
+		TEXT("terrain=%u climate=%d snow_climate=%d snowfall=%.2f rain=%.2f"),
 		Weather->IsWeatherFrameValid() ? 1 : 0, Weather->IsTransitionSettled() ? 1 : 0,
-		Weather->GetWeatherEpoch(), Weather->GetTransitionResidual(), Weather->GetTransitionSamples());
+		Weather->GetWeatherEpoch(), Weather->GetTransitionResidual(), Weather->GetTransitionSamples(),
+		Weather->GetPlayerTerrainType(), static_cast<int32>(Weather->GetTerrainClimate()),
+		Weather->IsPlayerRegionSnowClimate() ? 1 : 0, Weather->GetSnowfallRate(),
+		Weather->GetSurfaceRainIntensity());
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcWeatherStatusCommand(

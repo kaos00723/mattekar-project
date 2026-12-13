@@ -102,6 +102,13 @@ bool FAcSurfaceResponseQualityPolicyTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("map-edge prewarm rejects the out-of-range landblock"),
 		AcSurfaceResponsePrivate::IsSnowLandblockCoordinateValid(
 			EastMapEdge.X, EastMapEdge.Y));
+	// #7941: Winter's settled cover keeps the ground buffer awake for tracks in clear weather; Default still sleeps.
+	TestFalse(TEXT("clear Default weather with no fresh snow sleeps"),
+		AcSurfaceResponsePrivate::KeepsSnowBufferAwake(false, 0.0f, false));
+	TestTrue(TEXT("Winter on the tracks tier stays awake in clear weather"),
+		AcSurfaceResponsePrivate::KeepsSnowBufferAwake(false, 0.0f, true));
+	TestTrue(TEXT("snowfall wakes it"), AcSurfaceResponsePrivate::KeepsSnowBufferAwake(true, 0.0f, false));
+	TestTrue(TEXT("fresh depth keeps it awake"), AcSurfaceResponsePrivate::KeepsSnowBufferAwake(false, 0.01f, false));
 	return true;
 }
 

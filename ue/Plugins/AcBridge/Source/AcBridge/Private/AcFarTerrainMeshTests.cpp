@@ -27,6 +27,7 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		OutType = static_cast<uint8>(Word & 0x0F);
 		return true;
 	};
+	const auto NoCover = [](uint8) { return 0.0f; };
 
 	// The player at block (100, 100): window radius 2, far radius 12. Tile (12, 12) holds blocks 96..103.
 	const FBlockRect Window = FBlockRect::Around(100, 100, 2);
@@ -40,7 +41,7 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		DrawnBlocks(-1, 0, FBlockRect::Around(0, 0, 2), FBlockRect::Around(0, 0, 12)), 0ull);
 
 	FTileMesh Mesh;
-	BuildTile(12, 12, Drawn, Window, Sample, Mesh);
+	BuildTile(12, 12, Drawn, Window, Sample, NoCover, Mesh);
 	// Eight triangles a drawn block. The window (98..102 square) lies inside the tile, so each of its four sides
 	// hangs 5 blocks x 2 segments of skirt from the blocks beside it, 4 triangles a segment (both faces).
 	const int32 GroundTriangles = (64 - 25) * 8;
@@ -73,7 +74,7 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 
 	// The next tile east starts where this one ends, at the same height.
 	FTileMesh East;
-	BuildTile(13, 12, DrawnBlocks(13, 12, Window, Far), Window, Sample, East);
+	BuildTile(13, 12, DrawnBlocks(13, 12, Window, Far), Window, Sample, NoCover, East);
 	const FVector EdgeHere = Mesh.Positions[(TileVerts - 1) * TileVerts + 2] +
 		FVector(12 * TileBlocks * 19200.0, 0.0, 0.0);
 	const FVector EdgeThere = East.Positions[0 * TileVerts + 2] + FVector(13 * TileBlocks * 19200.0, 0.0, 0.0);
@@ -81,7 +82,7 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 
 	// A landblock without terrain draws nothing; a tile with none draws nothing at all.
 	Missing.Add((97u << 8) | 96u);
-	BuildTile(12, 12, Drawn, Window, Sample, Mesh);
+	BuildTile(12, 12, Drawn, Window, Sample, NoCover, Mesh);
 	TestEqual(TEXT("a missing landblock drops its triangles"), Mesh.Triangles.Num() / 3,
 		GroundTriangles + SkirtTriangles - 8);
 	Missing.Reset();
@@ -93,7 +94,7 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		}
 	}
 	BuildTile(12, 20, DrawnBlocks(12, 20, FBlockRect::Around(100, 160, 2), FBlockRect::Around(100, 160, 12)),
-		FBlockRect::Around(100, 160, 2), Sample, Mesh);
+		FBlockRect::Around(100, 160, 2), Sample, NoCover, Mesh);
 	TestTrue(TEXT("no terrain, no mesh"), Mesh.Triangles.IsEmpty() && Mesh.Positions.IsEmpty());
 	return true;
 }

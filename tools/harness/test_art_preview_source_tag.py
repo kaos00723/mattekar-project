@@ -14,7 +14,7 @@ class SourceTagMirrorTest(unittest.TestCase):
 
     def test_session_selects_the_tag_the_streamer_writes(self):
         # Mirror check (#2563): TagSourceModel writes the tag that Session.find matches.
-        streamer = (PRIVATE / "AcWorldStreamerPlacements.cpp").read_text()
+        streamer = (PRIVATE / "AcWorldStreamerHelpers.cpp").read_text()
         written = re.search(r'TEXT\("(AcSource_[^"]*)"\), ModelId\)', streamer).group(1)
         matched = re.search(r'return "(AcSource_[^"]*)" % identity', self.session).group(1)
         self.assertEqual(written, matched)

@@ -1,5 +1,6 @@
 
 #include "AcLightingController.h"
+#include "AcSeasonDomain.h"
 
 #include "AcCameraCVars.h"
 #include "AcBridgeSubsystem.h"
@@ -221,7 +222,7 @@ void UAcLightingController::ResetDungeonAmbient()
 }
 
 void UAcLightingController::UpdateWorldAmbientSkyLight(const FLinearColor& AmbColor, float NightBlend, bool bIndoors,
-	const FAcWeatherLightingOverlay& WeatherOverlay)
+	const FAcWeatherLightingOverlay& WeatherOverlay, const FAcSeasonLightingOverlay& SeasonOverlay)
 {
 	// LightParms.ambient_color is acclient's final flat world-ambient term, already
 	// composed from the authored SmartBox color and level. Tint a uniform cubemap with it
@@ -246,13 +247,19 @@ void UAcLightingController::UpdateWorldAmbientSkyLight(const FLinearColor& AmbCo
 		WorldAmbientScale = DungeonAmbientScale * FMath::Exp2(DayEV - GetEffectiveExposureEV());
 	}
 	UpdateDungeonAmbient(AmbColor, bIndoors, WorldAmbientScale, WeatherOverlay.SkylightMultiplier);
+	// Compose the cool bounce over the client baseline. Default and dungeons pass the identity overlay.
+	const FLinearColor& SeasonTint = SeasonOverlay.AmbientTint;
+	const float SeasonScale = FMath::Lerp(SeasonOverlay.AmbientScale, SeasonOverlay.AmbientScaleNight, NightBlend);
 	if (!WorldAmbientBaseline || !AmbColor.Equals(WorldAmbientBaseline->Color) ||
 		!FMath::IsNearlyEqual(WorldAmbientScale, WorldAmbientBaseline->Scale) ||
-		!FMath::IsNearlyEqual(WeatherOverlay.SkylightMultiplier, LastWeatherSkylightMultiplier, 0.001f))
+		!FMath::IsNearlyEqual(WeatherOverlay.SkylightMultiplier, LastWeatherSkylightMultiplier, 0.001f) ||
+		SeasonTint != LastSeasonAmbientTint || !FMath::IsNearlyEqual(SeasonScale, LastSeasonAmbientScale, 0.001f))
 	{
 		WorldAmbientBaseline = FWorldAmbientBaseline{AmbColor, WorldAmbientScale};
 		LastWeatherSkylightMultiplier = WeatherOverlay.SkylightMultiplier;
-		ApplyWorldAmbientSkyLight(AmbColor, WorldAmbientScale * WeatherOverlay.SkylightMultiplier);
+		LastSeasonAmbientTint = SeasonTint;
+		LastSeasonAmbientScale = SeasonScale;
+		ApplyWorldAmbientSkyLight(AmbColor * SeasonTint, WorldAmbientScale * WeatherOverlay.SkylightMultiplier * SeasonScale);
 	}
 }
 
@@ -282,5 +289,6 @@ void UAcLightingController::RestoreWorldAmbient()
 	const FWorldAmbientBaseline& Baseline = *WorldAmbientBaseline;
 	ApplyWorldAmbientSkyLight(Baseline.Color, FMath::Max(0.0f, Baseline.Scale));
 	LastWeatherSkylightMultiplier = 1.0f;
+	LastSeasonAmbientScale = -1.0f; // the season's tint re-applies with the next live ambient
 	UpdateDungeonAmbient(Baseline.Color, IsPlayerInDungeon(), Baseline.Scale, 1.0f);
 }

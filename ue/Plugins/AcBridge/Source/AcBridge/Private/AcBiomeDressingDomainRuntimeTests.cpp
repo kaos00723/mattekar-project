@@ -121,12 +121,15 @@ void CheckBuildAndCull(
 					FName(TEXT("species=species/fern-clump"))));
 			if (MicroComponent)
 			{
-				Test.TestEqual(TEXT("ACBD-HISM-v2 dressing custom data width"),
-					MicroComponent->NumCustomDataFloats, 4);
+				Test.TestEqual(TEXT("ACBD-HISM-v3 dressing custom data width"),
+					MicroComponent->NumCustomDataFloats, 5);
 				Test.TestEqual(TEXT("custom data value count"),
-					MicroComponent->PerInstanceSMCustomData.Num(), 4);
-				if (MicroComponent->PerInstanceSMCustomData.Num() == 4)
+					MicroComponent->PerInstanceSMCustomData.Num(), 5);
+				if (MicroComponent->PerInstanceSMCustomData.Num() == 5)
 				{
+					const float WinterCover = MicroComponent->PerInstanceSMCustomData[4];
+					Test.TestTrue(TEXT("winter cover is a 0..1 eligibility"),
+						WinterCover >= 0.0f && WinterCover <= 1.0f);
 					Test.TestTrue(TEXT("no ground-cover field leaves the tint neutral"), FMath::IsNearlyZero(
 						MicroComponent->PerInstanceSMCustomData[3]));
 					Test.TestTrue(TEXT("snow history initializes dry"), FMath::IsNearlyZero(

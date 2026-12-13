@@ -6,10 +6,12 @@
 // transform step (presentation override, character snapshot interpolation, target chaser).
 
 #include "AcObjectMirror.h"
+#include "AcCorpseFootprint.h"
 #include "AcCrowdTuning.h"
 #include "AcMotionCapture.h"
 #include "AcNativeOriginalViewFrame.h"
 #include "AcObjectMirrorInternal.h"
+#include "AcDarkDestinyScenery.h"
 #include "AcSandstoneVariation.h"
 #include "AcBridgeSubsystem.h"
 #include "AcAssetLibrary.h"
@@ -27,6 +29,8 @@
 #include "Components/MeshComponent.h"          // UMeshComponent base (material set across SMC/skeletal followers)
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkinnedAsset.h"
+#include "ReferenceSkeleton.h"
 
 #include "AcBridgeLog.h"
 
@@ -101,17 +105,52 @@ static void LiftOntoRoadPaving(const AcObject& Object, const AActor* Actor, cons
 	InOutLocation.Z += Lift;
 }
 
+// How far a rig's bones reach from the actor's origin in its reference pose: the creature's own size,
+// which bounds (twice over, as a body lying flat reaches farther) where its bones can lie (#7893). At least
+// MinReachCm, so a rig whose reference pose is collapsed still keeps a corpse-sized patch.
+static double RigReachCm(const USkinnedMeshComponent& Skinned, const FVector& Origin)
+{
+	constexpr double MinReachCm = 150.0;
+	const FTransform& ComponentTransform = Skinned.GetComponentTransform();
+	const double Scale = ComponentTransform.GetScale3D().GetAbsMax();
+	double Reach = MinReachCm * Scale;
+	const USkinnedAsset* Asset = Skinned.GetSkinnedAsset();
+	if (!Asset)
+	{
+		return Reach;
+	}
+	const FReferenceSkeleton& Skeleton = Asset->GetRefSkeleton();
+	const TArray<FTransform>& Pose = Skeleton.GetRefBonePose();
+	TArray<FTransform, TInlineAllocator<64>> ComponentSpace;
+	ComponentSpace.SetNum(Pose.Num());
+	const double ComponentOffset = (ComponentTransform.GetLocation() - Origin).Size();
+	for (int32 Bone = 0; Bone < Pose.Num(); ++Bone)
+	{
+		const int32 Parent = Skeleton.GetParentIndex(Bone);
+		ComponentSpace[Bone] = Parent >= 0 && Parent < Bone ? Pose[Bone] * ComponentSpace[Parent] : Pose[Bone];
+		const double Distance = ComponentOffset + ComponentSpace[Bone].GetLocation().Size() * Scale;
+		if (FMath::IsFinite(Distance))
+		{
+			Reach = FMath::Max(Reach, Distance);
+		}
+	}
+	return Reach;
+}
+
 // The plan footprint ground cover bends around (#2827, corpses #2833): the bounds of every rendered mesh on the actor,
 // static or skeletal (a multi-part item draws as a rig), boxed about the object's yaw, so a Remastered
 // item replacement (a posed overlay under the hidden Classic mesh) or an authored prop's parts are what
 // the grass makes room for, framed by the
 // actor where it is presented this frame (an interpolating mover lags its target). A corpse drawn as a
-// rig is boxed around its posed bones instead, with neither size limit. False until a
+// rig is boxed around its posed bones instead, with neither size limit, but ignoring a bone that reads
+// wrong (not finite, or past twice the creature's own reach), and held: a new box replaces it only
+// when it covers more ground while the corpse lies where it fell (#7893: a frame that read the rig
+// unposed changed the box, and the grass under the corpse flickered). False until a
 // mesh shows, for a hidden object, for a prop wider than MaxHalfExtentCm, whose own body already hides
 // the grass under it, and for one taller than MaxHeightCm (a signpost, a lamp), whose bounds would
 // press grass under parts that never touch it.
 static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, const FIntVector& WorldOrigin,
-	FAcRestingFootprintV1& OutFootprint)
+	FAcCorpseFootprintHoldsV1& CorpseHolds, FAcRestingFootprintV1& OutFootprint)
 {
 	constexpr float MaxHalfExtentCm = 150.0f;
 	constexpr double MaxHeightCm = 100.0;
@@ -123,7 +162,7 @@ static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, co
 	}
 	const bool bCorpse = IsCorpse(Object);
 	const FTransform& Transform = Actor->GetActorTransform();
-	const float Yaw = FMath::DegreesToRadians(Transform.Rotator().Yaw);
+	float Yaw = FMath::DegreesToRadians(Transform.Rotator().Yaw);
 	const FVector AxisX(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0);
 	const FVector AxisY(-AxisX.Y, AxisX.X, 0.0);
 	const FVector Origin = Transform.GetLocation();
@@ -142,16 +181,16 @@ static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, co
 		const USkinnedMeshComponent* Skinned = bCorpse ? Cast<USkinnedMeshComponent>(Component) : nullptr;
 		if (Skinned && Skinned->GetNumBones() > 0)
 		{
-			bAnyMesh = true;
-			const double Pad = CorpseLimbCm * Transform.GetScale3D().GetMax();
+			FAcCorpseBoneBoxV1 Bones(RigReachCm(*Skinned, Origin), CorpseLimbCm * Transform.GetScale3D().GetMax());
 			for (int32 Bone = 0; Bone < Skinned->GetNumBones(); ++Bone)
 			{
-				const FVector Offset = Skinned->GetBoneLocation(Skinned->GetBoneName(Bone)) - Origin;
-				Bottom = FMath::Min(Bottom, Offset.Z);
-				Top = FMath::Max(Top, Offset.Z);
-				const FVector2D Along(FVector::DotProduct(Offset, AxisX), FVector::DotProduct(Offset, AxisY));
-				Min = FVector2D::Min(Min, Along - FVector2D(Pad));
-				Max = FVector2D::Max(Max, Along + FVector2D(Pad));
+				Bones.AddBone(Skinned->GetBoneLocation(Skinned->GetBoneName(Bone)) - Origin, AxisX, AxisY);
+			}
+			if (!Bones.IsEmpty())
+			{
+				bAnyMesh = true;
+				Min = FVector2D::Min(Min, Bones.GetMin());
+				Max = FVector2D::Max(Max, Bones.GetMax());
 			}
 			continue;
 		}
@@ -178,16 +217,23 @@ static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, co
 	{
 		return false;
 	}
-	const FVector2D Half = (Max - Min) * .5;
 	// A corpse lies on the ground and should flatten its patch however big the creature was, so neither
-	// limit applies to it.
+	// limit applies to it; its box is held instead.
+	FVector OriginAbsolute = Origin + FVector(WorldOrigin);
+	if (bCorpse)
+	{
+		CorpseHolds.Hold(Object.object_id, OriginAbsolute, Yaw, Min, Max);
+	}
+	const FVector2D Half = (Max - Min) * .5;
 	if (!bCorpse && (Half.GetMax() > MaxHalfExtentCm || Top - Bottom > MaxHeightCm))
 	{
 		return false;
 	}
 	const FVector2D Middle = (Max + Min) * .5;
+	const FVector HeldAxisX(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0);
+	const FVector HeldAxisY(-HeldAxisX.Y, HeldAxisX.X, 0.0);
 	OutFootprint.ObjectId = Object.object_id;
-	OutFootprint.CenterAbsoluteCm = Origin + AxisX * Middle.X + AxisY * Middle.Y + FVector(WorldOrigin);
+	OutFootprint.CenterAbsoluteCm = OriginAbsolute + HeldAxisX * Middle.X + HeldAxisY * Middle.Y;
 	OutFootprint.YawRadians = Yaw;
 	OutFootprint.HalfExtentCm = FVector2f(Half);
 	return true;
@@ -267,6 +313,8 @@ void UAcObjectMirror::TickMirroredObject(const FAcAnimatedObjectPresentationFram
 		BeginActorRetire(Obj.object_id, Pass.Presentation.SourceFrameIndex);
 		// A new identity draws from its own position: drop the old one's smoothing offset (#7283).
 		ForgetRemoteDrawing(Obj.object_id);
+		// ... and its corpse patch is measured afresh, not inherited (#7893).
+		CorpseFootprintHolds.Forget(Obj.object_id);
 	}
 	const TWeakObjectPtr<AActor>* Existing = Actors.Find(Obj.object_id);
 	AActor* Actor = Existing ? Existing->Get() : nullptr;
@@ -293,20 +341,21 @@ void UAcObjectMirror::TickMirroredObject(const FAcAnimatedObjectPresentationFram
 
 	MoveMirroredActor(Actor, Obj, State, TargetTransform, Location, Rotation, ObjScale,
 		bStaticPlacement, bCharacterMover, bJustSpawned, Pass);
-	if (AcSandstoneVariation::IsSupported(Obj.setup_id))
+	const uint32 PresentationSetupId = AcDarkDestinyScenery::PresentationSetup(Obj.setup_id);
+	if (AcSandstoneVariation::IsSupported(PresentationSetupId))
 	{
 		if (UStaticMeshComponent* Component = Actor->FindComponentByClass<UStaticMeshComponent>())
 		{
 			// The native placement, not the road-lifted Location: the hidden streamed
 			// copy hashes the same point, so ownership changes keep the pattern.
-			AcSandstoneVariation::BindStatic(*Component, Obj.setup_id, Obj.cell_id >> 16,
+			AcSandstoneVariation::BindStatic(*Component, PresentationSetupId, Obj.cell_id >> 16,
 				FVector(Obj.origin.x, Obj.origin.y, Obj.origin.z));
 		}
 	}
 
 	FAcRestingFootprintV1 Footprint;
 	if (MakeRestingFootprint(Obj, Actor, Pass.Ctx.World ? Pass.Ctx.World->OriginLocation : FIntVector::ZeroValue,
-		Footprint))
+		CorpseFootprintHolds, Footprint))
 	{
 		RestingFootprints.Add(Footprint);
 	}

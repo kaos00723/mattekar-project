@@ -262,14 +262,15 @@ class CompactCoverageV1Tests(unittest.TestCase):
         block = production.SourceBlock(
             word, 0, (3 << 2,) * 81, (0,) * 81, 0, 0, 0, 0, bytes(32),
         )
-        control = production.TerrainControl(b"", 128, {}, bytes(32))
+        control = production.TerrainControl(
+            b"", 128, {word: production.TerrainControlEntry(0, bytes((3, 3, 0, 0)), 0, 0)}, bytes(32))
         clearing = (compact.corner_accents.MACRO_ORDINAL_BASE, 1, 9600, 9600)  # one moss rock
         from tools.biome import family_dressing_compositions_v1 as compositions
         from tools.harness.test_biome_ground_cover_bake_v1 import fields
 
         def coverage(steering):
             with mock.patch.object(compact, "_WORKER_CONTROL", control),                     mock.patch.object(compact, "_WORKER_FIELDS", steering),                     mock.patch.object(compositions, "forest_accent_rows",
-                                      side_effect=lambda *args: ([], (clearing,) if args[4] else (), 0)),                     mock.patch.object(production, "_temperate_control_sample", return_value=(3, 3, 0, 0)),                     mock.patch.object(production, "_temperate_coverage_masked", return_value=False),                     mock.patch.object(production, "_temperate_coverage_noise", return_value=1.0):
+                                      side_effect=lambda *args: ([], (clearing,) if args[4] else (), 0)),                     mock.patch.object(production, "_temperate_coverage_masked", return_value=False),                     mock.patch.object(production, "_temperate_coverage_noise", return_value=1.0):
                 return compact._build_block((word, block, compact._parent_admitted(block, set()), 0))
 
         plain = coverage(None)
@@ -488,6 +489,56 @@ class BakeFastPathTests(unittest.TestCase):
         self.assertIsNone(control._water_bank_planes[(word, bank)])
         with self.assertRaises(production.ProductionError):
             production._temperate_water_within_bank(control, word, 0, 10, bank)
+
+    def test_road_near_rows_answer_what_the_neighbourhood_scan_answers(self):
+        # Roads at and around the threshold in the block, across the east seam and at the
+        # world's south edge; the rows only answer "no road near", so the masked answer must
+        # equal the per-point path's everywhere, and the cache must have been used.
+        word = 0x0100
+        resolution = 32
+        threshold = math.ceil(production.TEMPERATE_COVERAGE_ROAD_THRESHOLD * 255)
+        roads = {(5, 0): threshold, (12, 12): threshold - 1, (20, 7): 255, (31, 20): threshold}
+        weights = b"".join(bytes((0, roads.get((x, y), 0)))
+                           for y in range(resolution) for x in range(resolution))
+        payload = zlib.compress(bytes((3, 3)) * (resolution * resolution) + weights)
+        east = zlib.compress(bytes((3, 3)) * (resolution * resolution) + b"".join(
+            bytes((0, 255 if x == 0 and y == 3 else 0)) for y in range(resolution) for x in range(resolution)))
+        entries = {(x << 8) | y: production.TerrainControlEntry(0, bytes((3, 3, 0, 0)), 0, 0)
+                   for x in range(0, 3) for y in range(0, 2)}
+        entries[word] = production.TerrainControlEntry(1, b"", len(payload), 0)
+        entries[0x0200] = production.TerrainControlEntry(1, b"", len(east), len(payload))
+        fast = production.TerrainControl(payload + east, resolution, entries, bytes(32))
+        scan = production.TerrainControl(payload + east, resolution, entries, bytes(32))
+        scan._road_near_rows = None
+        texels = [(x, y) for y in range(-1, resolution + 1) for x in range(-1, resolution + 1)]
+        answers = {key: production._coverage_road_masked(fast, word, *key) for key in texels}
+        self.assertEqual(answers, {key: production._coverage_road_masked(scan, word, *key) for key in texels})
+        self.assertTrue(any(answers.values()))
+        self.assertIn(word, fast._road_near_rows)
+
+    def test_a_block_without_candidate_terrain_skips_the_loop_with_the_same_result(self):
+        # Unsupported ground places nothing; SemiBarrenRock outside a volcanic block is grass
+        # and must not be skipped. Either way the block's result matches the full loop's.
+        word = 0x5050
+        block = production.SourceBlock(word, 0, (3 << 2,) * 81, (0,) * 81, 0, 0, 0, 0, bytes(32))
+        contextual = min(compact.CONTEXTUAL_FINE_TERRAIN_TYPES)
+        for terrain, skipped in ((10, True), (contextual, False)):
+            entries = {(x << 8) | y: production.TerrainControlEntry(0, bytes((terrain, terrain, 0, 0)), 0, 0)
+                       for x in range(0x4F, 0x52) for y in range(0x4F, 0x52)}
+            control = production.TerrainControl(b"", 32, entries, bytes(32))
+            self.assertEqual(compact._no_candidate_terrain(control, word), skipped, terrain)
+            task = (word, block, compact._parent_admitted(block, set()), 0)
+            with mock.patch.object(compact, "_WORKER_CONTROL", control):
+                result = compact._build_block(task)
+                with mock.patch.object(compact, "_no_candidate_terrain", return_value=False):
+                    self.assertEqual(result, compact._build_block(task), terrain)
+            self.assertEqual(result[5] == 0, skipped, terrain)
+
+    def test_candidate_seed_is_the_domain_hash(self):
+        for word, x, y in ((0x0000, 0, 0), (0xA9B4, 127, 3), (0xFEFE, 64, 127)):
+            self.assertEqual(compact._candidate_seed(word, x, y), contracts._domain_hash(
+                "MattekarTemperateCoverageCandidateV1", production.EXPECTED_SOURCE,
+                struct.pack("<IHH", word, x, y)))
 
     def test_sample_and_plane_caches_are_bounded(self):
         word = 0x0505

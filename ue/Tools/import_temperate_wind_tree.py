@@ -225,6 +225,9 @@ if asset in COVERAGE_CONIFERS:
 if asset in ('temperate-low-bush', 'temperate-violet-bush'):
     from temperate_bush_motion import compose as compose_bush_motion
     compose_bush_motion(material)
+# Last, over the finished colour and motion: the winter response (ADR 0062, #7915).
+from seasonal_vegetation_material import apply as apply_winter
+apply_winter(material, asset)
 mel.recompile_material(material)
 import material_weather_intent
 material_weather_intent.clear(material)

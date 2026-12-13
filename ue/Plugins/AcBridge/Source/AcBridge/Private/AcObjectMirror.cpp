@@ -278,6 +278,7 @@ void UAcObjectMirror::OnBridgeLost()
 	LooseWorldObjects.Reset();
 	PresentationTransformOverrides.Reset();
 	RestingFootprints.Reset();
+	CorpseFootprintHolds.Reset();
 	HeldObjectParents.Reset();
 	CorpsesHiddenForDeath.Reset();
 	RemoteSmoothers.Reset();
@@ -589,6 +590,7 @@ void UAcObjectMirror::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (!Ctx.bInWorld)
 	{
 		RestingFootprints.Reset();
+		CorpseFootprintHolds.Reset();
 		HeldObjectParents.Reset();
 		return;
 	}
@@ -600,6 +602,7 @@ void UAcObjectMirror::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		return;
 	}
 	RestingFootprints.Reset();
+	CorpseFootprintHolds.BeginFrame();
 	// Before the per-object pass: every mesh-variant decision below reads IsHeld.
 	RebuildHeldObjects(Ctx);
 	const bool bMotionSourceChanged = !(MotionSourceEpoch == Presentation.SourceEpoch);

@@ -6,8 +6,11 @@
 #include "AcWorldStreamer.h"
 #include "AcBakedTerrainReader.h"
 #include "AcAssetLibrary.h"
+#include "AcBridgeSubsystem.h"
+#include "AcSeasonDomain.h"
 #include "AcWorldStreamerSurfaceUtilities.h"
 #include "Util/AcFrameMath.h"
+#include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcSurfaceMath.h"
 
 #include "Components/StaticMeshComponent.h"
@@ -22,6 +25,20 @@
 namespace
 {
 	constexpr int32 SnowShellSubdivisions = 16;
+}
+
+/** The season domain when its effective season is not Default (#7913), else null. */
+static const UAcSeasonDomain* FindActiveSeason(const UAcBridgeSubsystem* Subsystem)
+{
+	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
+	return Season && Season->GetEffectiveSeason() != EAcSeason::Default ? Season : nullptr;
+}
+
+/** The season the live snow gates classify under (an EAcSeason value). */
+static uint8 CurrentGateSeason(const UAcBridgeSubsystem* Subsystem)
+{
+	const UAcSeasonDomain* Season = FindActiveSeason(Subsystem);
+	return static_cast<uint8>(Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
 }
 
 bool UAcWorldStreamer::BuildPaddedSnowControlPlanes(uint32 Word, TArray<uint8>& IdxPlane,
@@ -161,7 +178,14 @@ float UAcWorldStreamer::SampleBlurredSnowControlWeight(uint32 Word, float Source
 bool UAcWorldStreamer::BuildSnowGate(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock,
 	float ClimateOverride, TArray<uint8>& OutGate)
 {
-	return BuildSnowGateInternal(CenterWord, Radius, TexelsPerBlock, true, ClimateOverride, OutGate);
+	return BuildSnowGateInternal(CenterWord, Radius, TexelsPerBlock, true, CurrentGateSeason(Subsystem),
+		ClimateOverride, OutGate);
+}
+
+bool UAcWorldStreamer::BuildSeasonSnowGate(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock, uint8 Season,
+	float ClimateOverride, TArray<uint8>& OutGate)
+{
+	return BuildSnowGateInternal(CenterWord, Radius, TexelsPerBlock, true, Season, ClimateOverride, OutGate);
 }
 
 bool UAcWorldStreamer::HasSnowGateLandblock(uint32 LandblockWord) const
@@ -172,11 +196,12 @@ bool UAcWorldStreamer::HasSnowGateLandblock(uint32 LandblockWord) const
 bool UAcWorldStreamer::BuildSnowClimateGate(uint32 CenterWord, int32 Radius,
 	int32 TexelsPerBlock, float ClimateOverride, TArray<uint8>& OutGate)
 {
-	return BuildSnowGateInternal(CenterWord, Radius, TexelsPerBlock, false, ClimateOverride, OutGate);
+	return BuildSnowGateInternal(CenterWord, Radius, TexelsPerBlock, false, CurrentGateSeason(Subsystem),
+		ClimateOverride, OutGate);
 }
 
 bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
-	int32 TexelsPerBlock, bool bApplyCoverage, float ClimateOverride, TArray<uint8>& OutGate)
+	int32 TexelsPerBlock, bool bApplyCoverage, uint8 Season, float ClimateOverride, TArray<uint8>& OutGate)
 {
 	if (!Assets || !BakedTerrain->IsCoverageWorldValid() || BakedTerrain->GetControlResolution() <= 0 || Radius < 0 || TexelsPerBlock <= 0)
 	{
@@ -194,10 +219,21 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 	bool bAnyControl = false;
 	// Terrain identities are bytes. Resolve the small climate table once per build instead of
 	// performing two TMap lookups for every output texel; do not retain it across rendition changes.
-	bool IsSnow[256];
-	for (int32 Type = 0; Type < UE_ARRAY_COUNT(IsSnow); ++Type)
+	// #7913: the season's table adds Snow over the land it covers; a protected landblock (desert,
+	// volcanic) keeps the authored one, as the weather's climate does.
+	// The season is explicit so a lazy history catch-up can rebuild a past season's gate.
+	const bool bSeasonal = Season != static_cast<uint8>(EAcSeason::Default);
+	bool AuthoredSnow[256];
+	bool SeasonalSnow[256];
+	for (int32 Type = 0; Type < UE_ARRAY_COUNT(AuthoredSnow); ++Type)
 	{
-		IsSnow[Type] = Assets->FindTerrainClimate(static_cast<uint8>(Type)) == EAcTerrainClimate::Snow;
+		const EAcTerrainClimate Authored = Assets->FindTerrainClimate(static_cast<uint8>(Type));
+		AuthoredSnow[Type] = Authored == EAcTerrainClimate::Snow;
+		// Only climate-free terrain takes the season's snow, as in the weather: authored dust or ash keeps its own.
+		SeasonalSnow[Type] = AcSeasonTerrainCover::IsSeasonalSnowClimate(AuthoredSnow[Type],
+			Season == static_cast<uint8>(EAcSeason::Winter) && Authored == EAcTerrainClimate::None
+				? AcSeasonTerrainCover::Winter(static_cast<uint8>(Type)) : 0.0f,
+			false);
 	}
 	for (int32 BlockY = 0; BlockY < Blocks; ++BlockY)
 	{
@@ -209,9 +245,13 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 			const uint32 Word = (static_cast<uint32>(LbX) << 8) | static_cast<uint32>(LbY);
 			if (!BuildPaddedSnowControlPlanes(Word, PaddedIdx, PaddedWt)) { continue; }
 			const bool bCoverageExpected = bApplyCoverage && BakedTerrain->HasCoverageRecord(Word);
-			const bool bHaveCoverage = bApplyCoverage && ReadCoveragePlane(Word, Coverage);
+			// Under Winter the canopy of a bare-crown tree shelters lightly, as in the terrain material (#7962).
+			const bool bHaveCoverage = bApplyCoverage &&
+				ReadSeasonCoveragePlane(Word, Season == static_cast<uint8>(EAcSeason::Winter), Coverage);
 			if (bCoverageExpected && !bHaveCoverage) { continue; }
 			bAnyControl = true;
+			const bool* IsSnow = bSeasonal && !UAcSeasonDomain::IsClimateProtectedLandblock(Word)
+				? SeasonalSnow : AuthoredSnow;
 			for (int32 Y = 0; Y < TexelsPerBlock; ++Y)
 			{
 				const float SourceY = AcSurfaceMath::CenteredControlCoordinate(
@@ -261,10 +301,11 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 }
 
 bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
-	const FVector& AcLocalOrigin, float ClimateOverride, float& OutSnowClimate,
+	const FVector& AcLocalOrigin, float ClimateOverride, float& OutSnowClimate, float& OutVisibleSnowCover,
 	float& OutSkyExposure, float& OutRoadWeight, uint8& OutTerrainType)
 {
 	OutSnowClimate = 0.0f;
+	OutVisibleSnowCover = 0.0f;
 	OutSkyExposure = 0.0f;
 	OutRoadWeight = 0.0f;
 	OutTerrainType = 0xff;
@@ -294,10 +335,20 @@ bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	// Copy the type bytes now: the neighbor sampling below may rehash the tile cache.
 	const uint8 BaseTerrainType = Tile->IndexPlane[Source];
 	const uint8 OverlayTerrainType = Tile->IndexPlane[Source + 1];
-	const bool bBaseSnow = Assets->FindTerrainClimate(BaseTerrainType) ==
-		EAcTerrainClimate::Snow;
-	const bool bOverlaySnow = Assets->FindTerrainClimate(OverlayTerrainType) ==
-		EAcTerrainClimate::Snow;
+	const EAcTerrainClimate BaseAuthored = Assets->FindTerrainClimate(BaseTerrainType);
+	const EAcTerrainClimate OverlayAuthored = Assets->FindTerrainClimate(OverlayTerrainType);
+	const bool bBaseAuthoredSnow = BaseAuthored == EAcTerrainClimate::Snow;
+	const bool bOverlayAuthoredSnow = OverlayAuthored == EAcTerrainClimate::Snow;
+	// #7913: the same per-type season classification as the snow gates and the weather's climate.
+	const UAcSeasonDomain* Season = FindActiveSeason(Subsystem);
+	const bool bSeasonalBlock = Season && !UAcSeasonDomain::IsClimateProtectedLandblock(LandblockWord);
+	// Only climate-free terrain takes the season's cover, as in the weather: authored dust or ash keeps its own.
+	const float BaseCover = bSeasonalBlock && BaseAuthored == EAcTerrainClimate::None
+		? Season->GetTerrainCoverAffinity(BaseTerrainType) : 0.0f;
+	const float OverlayCover = bSeasonalBlock && OverlayAuthored == EAcTerrainClimate::None
+		? Season->GetTerrainCoverAffinity(OverlayTerrainType) : 0.0f;
+	const bool bBaseSnow = AcSeasonTerrainCover::IsSeasonalSnowClimate(bBaseAuthoredSnow, BaseCover, false);
+	const bool bOverlaySnow = AcSeasonTerrainCover::IsSeasonalSnowClimate(bOverlayAuthoredSnow, OverlayCover, false);
 	const float WeightSourceX = AcLocalOrigin.X / AcUtil::AcLandblockMeters *
 		static_cast<float>(BakedTerrain->GetControlResolution()) - 0.5f;
 	const float WeightSourceY = AcLocalOrigin.Y / AcUtil::AcLandblockMeters *
@@ -319,6 +370,13 @@ bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	OutSnowClimate = ClimateOverride >= 0.0f
 		? AcSurfaceMath::Clamp01(ClimateOverride) * (1.0f - AcSurfaceMath::Clamp01(OutRoadWeight))
 		: AuthoredClimate;
+	// What lies there in clear weather: existing snow terrain, or the season's (possibly broken) cover
+	// blended across the two layers, with roads cleared. Default: exactly OutSnowClimate.
+	const float SeasonalCover = (BaseCover + (OverlayCover - BaseCover) * AcSurfaceMath::Clamp01(OverlayWeight)) *
+		(1.0f - AcSurfaceMath::Clamp01(OutRoadWeight));
+	const float AuthoredCover = ClimateOverride >= 0.0f ? OutSnowClimate : AcSurfaceMath::SnowGate(
+		bBaseAuthoredSnow, bOverlayAuthoredSnow, OverlayWeight, OutRoadWeight, 1.0f);
+	OutVisibleSnowCover = FMath::Max(AuthoredCover, SeasonalCover);
 
 	OutSkyExposure = 1.0f;
 	if (Tile->bCoverageRecordPresent)

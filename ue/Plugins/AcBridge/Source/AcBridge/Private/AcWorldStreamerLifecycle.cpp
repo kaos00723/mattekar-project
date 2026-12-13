@@ -11,7 +11,9 @@
 #include "AcDungeonDressing.h"
 #include "AcEffectsDomain.h"
 #include "AcHoltburgDetailStreamer.h"
+#include "AcWinterRoofSnow.h"
 #include "AcRoadPavingStreamer.h"
+#include "AcWinterDrifts.h"
 #include "AcObjectMirror.h"
 #include "AcPrefabLightService.h"
 #include "AcRuntimeContentCacheMeshRep.h"
@@ -72,7 +74,9 @@ void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
 	DungeonDressing = NewObject<UAcDungeonDressing>(this);
 	DungeonDressing->Initialize(*this);
 	HoltburgDetail = NewObject<UAcHoltburgDetailStreamer>(this);
+	WinterRoofSnow = NewObject<UAcWinterRoofSnow>(this);
 	RoadPaving = NewObject<UAcRoadPavingStreamer>(this);
+	WinterDrifts = NewObject<UAcWinterDrifts>(this);
 	RenditionSubsystem = Owner.GetWorld() && Owner.GetWorld()->GetGameInstance()
 		? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
 		: nullptr;
@@ -128,6 +132,10 @@ void UAcWorldStreamer::CancelPendingLoadsForTeardown()
 
 void UAcWorldStreamer::Deinitialize()
 {
+	if (WinterDrifts)
+	{
+		WinterDrifts->Reset();
+	}
 	FCoreUObjectDelegates::GetPostGarbageCollect().RemoveAll(this);
 	TArray<uint32> PendingSceneryWords;
 	PendingSceneryBuilds.GetKeys(PendingSceneryWords);
@@ -214,6 +222,10 @@ void UAcWorldStreamer::Deinitialize()
 
 void UAcWorldStreamer::OnBridgeLost()
 {
+	if (WinterDrifts)
+	{
+		WinterDrifts->Reset();
+	}
 	RestoreWorldDatEnvCells();
 	WorldDatOverlayGeneration = 0;
 	PendingDungeonMapStart = 0;

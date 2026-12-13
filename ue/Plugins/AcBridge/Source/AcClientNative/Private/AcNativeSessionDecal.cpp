@@ -266,6 +266,7 @@ AcDecal::EResult FAcNativeSessionWorker::ShowDecalText(uint32 Color, uint32 Wind
 		Entry.ChatType = bStatus ? 0x1Au : Color;
 		Entry.bScreen = bStatus;
 		Entry.DecalChatTarget = Window;
+		Entry.bDecalPlugin = true;
 		AppendUiEvent({MoveTemp(Entry)});
 	}
 	return AcDecal::EResult::Succeeded;

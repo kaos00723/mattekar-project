@@ -1,0 +1,67 @@
+import subprocess
+import sys
+import unittest
+
+from tools.rendition import process_speed
+
+BELOW_NORMAL_PRIORITY_CLASS = 0x4000
+ABOVE_NORMAL_PRIORITY_CLASS = 0x8000
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows priority classes and power throttling")
+class FullSpeedTests(unittest.TestCase):
+    def _child(self, priority_class):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                 creationflags=priority_class)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        return child
+
+    def test_a_below_normal_process_is_raised_and_unthrottled(self):
+        child = self._child(BELOW_NORMAL_PRIORITY_CLASS)
+        self.assertTrue(process_speed.describe_speed(child.pid).startswith(
+            "priority below normal, speed throttling system default"))
+        self.assertTrue(process_speed.run_at_full_speed(child.pid))
+        self.assertTrue(process_speed.describe_speed(child.pid).startswith("priority normal, speed throttling off, "))
+
+    def test_a_higher_priority_is_kept(self):
+        child = self._child(ABOVE_NORMAL_PRIORITY_CLASS)
+        self.assertTrue(process_speed.run_at_full_speed(child.pid))
+        self.assertTrue(process_speed.describe_speed(child.pid).startswith("priority above normal, speed throttling off"))
+
+
+    def test_a_tree_sweep_reaches_grandchildren_and_survives_their_parent(self):
+        """#7960: the opt-out is not inherited, so a release step's own children need it set."""
+        script = ("import subprocess, sys, time; "
+                  "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
+                  "creationflags=0x4000); "
+                  "print(child.pid, flush=True); time.sleep(60)")
+        parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(parent.wait)
+        self.addCleanup(parent.kill)
+        grandchild = int(parent.stdout.readline())
+        self.addCleanup(lambda: subprocess.run(["taskkill", "/PID", str(grandchild), "/F"],
+                                               capture_output=True))
+        self.assertIn("speed throttling system default", process_speed.describe_speed(grandchild))
+        heard = []
+        tree = process_speed.FullSpeedTree(log=heard.append)
+        self.assertGreaterEqual(tree.sweep(), 2)
+        # The opt-out only: the grandchild keeps its own below-normal class.
+        self.assertTrue(process_speed.describe_speed(grandchild).startswith(
+            "priority below normal, speed throttling off"))
+        self.assertEqual(len(heard), 1)  # one image name (python), however many processes
+        self.assertEqual(tree.sweep(), 0)
+        # A grandchild whose parent exited is still tracked.
+        parent.kill()
+        parent.wait()
+        self.assertIn(grandchild, tree.tracked)
+        tree.sweep()
+        self.assertIn(grandchild, tree.tracked)
+        # A tracked pid whose creation time changed was reused by another process: dropped.
+        tree.tracked[grandchild] -= 1
+        tree.sweep()
+        self.assertNotIn(grandchild, tree.tracked)
+
+
+if __name__ == "__main__":
+    unittest.main()

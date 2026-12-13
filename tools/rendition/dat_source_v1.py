@@ -18,6 +18,9 @@ SOURCE_CACHE_KEY_FILE = "slot-key.txt"
 SOURCE_CACHE_NAME_LENGTH = 32
 EXPORT_CACHE_NAME = "export-cache-v1.json"
 LOCAL_SOURCES_NAME = "sources.json"
+# A dev checkout's custom-DAT slots beside its legacy Local (tools/dev_custom_world.py): the editor
+# switches to one for a session on that folder and keeps the legacy set otherwise. No default.
+EDITOR_SOURCES_NAME = "editor-sources.json"
 _ITERATIONS = re.compile(r"([1-9][0-9]{0,9})-([1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})\Z")
 
 
@@ -76,9 +79,11 @@ def refresh_slot_stamps(local_root: Path, dat: Path, names) -> bool:
     return True
 
 
-def register_slot(local_root: Path, source: dict, *, make_default: bool) -> None:
-    """Publish the lookup only after the source's Local activation committed."""
-    index = local_root / LOCAL_SOURCES_NAME
+def register_slot(local_root: Path, source: dict, *, make_default: bool,
+                  index_name: str = LOCAL_SOURCES_NAME) -> None:
+    """Publish the lookup only after the source's Local activation committed. The editor's index
+    (EDITOR_SOURCES_NAME) never has a default."""
+    index = local_root / index_name
     _reject_redirect(index)
     try:
         state = strict_json.loads(index.read_bytes())
@@ -90,7 +95,9 @@ def register_slot(local_root: Path, source: dict, *, make_default: bool) -> None
                 and os.path.normcase(entry["overlay"] or "") == os.path.normcase(source["overlay"] or ""))
 
     state["slots"] = [entry for entry in state["slots"] if not same_location(entry)] + [source]
-    if make_default or state["default"] is None:
+    if index_name == EDITOR_SOURCES_NAME:
+        state["default"] = None
+    elif make_default or state["default"] is None:
         state["default"] = source["key"]
     strict_json.publish(index, state, label="Local DAT sources")
 

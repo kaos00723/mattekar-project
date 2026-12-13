@@ -1,0 +1,159 @@
+#ifndef AC_SEASON_COVER_INCLUDED
+#define AC_SEASON_COVER_INCLUDED
+
+// ADR 0062 / #7912: where settled seasonal cover lies. One source for the C++ readers (the season domain, the far
+// terrain, tests) and the terrain splat's settled-snow node, so the near ground, the far tiles and the CPU checks
+// cannot disagree. Scalar-only and portable: no HLSL intrinsics a C++ compiler lacks.
+
+#ifdef __cplusplus
+#define AC_SEASON_INLINE inline
+#define AC_SEASON_TABLE inline constexpr float
+#else
+#define AC_SEASON_INLINE
+#define AC_SEASON_TABLE static const float
+#endif
+
+#define AC_SEASON_TERRAIN_TYPES 32
+
+// How much settled snow each AC terrain type takes in Winter, 0..1 (the Region's type numbering, datpipe's names).
+// Retail's winter DATs remapped the Region's type -> texture table; this is Mattekar's table for the same model,
+// tuned by eye. Full cover on grass, semi-barren rock and forest floor; a broken, dirty cover on mud and packed or
+// patchy dirt; none on sand, bare rock, swamp, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow,
+// 27 BlueIce) are 0: they are already snowy and today's systems own them. Roads are cleared by the consumer.
+AC_SEASON_TABLE AcSeasonWinterCoverTable[AC_SEASON_TERRAIN_TYPES] = {
+	0.0f, // 0 BarrenRock
+	1.0f, // 1 Grassland
+	0.0f, // 2 Ice (already snowy)
+	1.0f, // 3 LushGrass
+	0.0f, // 4 MarshSparseSwamp
+	0.5f, // 5 MudRichDirt
+	0.0f, // 6 ObsidianPlain
+	0.5f, // 7 PackedDirt
+	0.5f, // 8 PatchyDirt
+	1.0f, // 9 PatchyGrassland
+	0.0f, // 10 sand-yellow
+	0.0f, // 11 sand-grey
+	0.0f, // 12 sand-rockStrewn
+	0.0f, // 13 SedimentaryRock
+	1.0f, // 14 SemiBarrenRock
+	0.0f, // 15 Snow (already snowy)
+	0.0f, // 16 WaterRunning
+	0.0f, // 17 WaterStandingFresh
+	0.0f, // 18 WaterShallowSea
+	0.0f, // 19 WaterShallowStillSea
+	0.0f, // 20 WaterDeepSea
+	1.0f, // 21 forestfloor
+	0.0f, // 22 FauxWaterRunning
+	0.0f, // 23 SeaSlime
+	0.0f, // 24 Argila
+	0.0f, // 25 Volcano1
+	0.0f, // 26 Volcano2
+	0.0f, // 27 BlueIce (already snowy)
+	0.0f, // 28 Moss
+	0.0f, // 29 DarkMoss
+	0.0f, // 30 olthoi
+	0.0f  // 31 DesolateLands
+};
+
+AC_SEASON_INLINE float AcSeasonClamp01(float Value)
+{
+	return Value < 0.0f ? 0.0f : (Value > 1.0f ? 1.0f : Value);
+}
+
+AC_SEASON_INLINE float AcSeasonSmoothStep(float Low, float High, float Value)
+{
+	float T = AcSeasonClamp01((Value - Low) / (High - Low));
+	return T * T * (3.0f - 2.0f * T);
+}
+
+// Winter cover of a terrain type (the splat gather's slice id, a float holding an integer); 0 outside the table.
+AC_SEASON_INLINE float AcSeasonWinterCover(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index >= 0 && Index < AC_SEASON_TERRAIN_TYPES) ? AcSeasonWinterCoverTable[Index] : 0.0f;
+}
+
+// The two blended types' cover, blended as the ground colour blends them, so snow follows the visible type edge.
+AC_SEASON_INLINE float AcSeasonTypeAffinity(float BaseType, float OverType, float OverWeight)
+{
+	float Base = AcSeasonWinterCover(BaseType);
+	return Base + (AcSeasonWinterCover(OverType) - Base) * AcSeasonClamp01(OverWeight);
+}
+
+// Roads stay clear: the visible road blend (RoadWeight, the splat's noise-edged road share) clears the snow, and
+// the wider blurred road coverage thins it into a feathered, broken shoulder.
+AC_SEASON_INLINE float AcSeasonRoadClearance(float RoadWeight, float RoadCoverage)
+{
+	return (1.0f - AcSeasonSmoothStep(0.02f, 0.30f, RoadWeight)) *
+		(1.0f - 0.65f * AcSeasonSmoothStep(0.04f, 0.55f, RoadCoverage));
+}
+
+// Snow sits on ground up to about 35 degrees and slides off past about 53: cliffs and steep banks stay bare.
+AC_SEASON_INLINE float AcSeasonSlopeRetention(float NormalZ)
+{
+	return AcSeasonSmoothStep(0.60f, 0.82f, NormalZ);
+}
+
+// How much settled snow a point could hold, 0..1, before breakup. Winter is the season weight (0 in Default, so
+// everything after reduces to no cover); SkyOpen is the baked roof coverage (1 = open sky) and CoverageValid is 0
+// where that coverage is missing or stale, which keeps such blocks bare rather than snowing under their roofs.
+AC_SEASON_INLINE float AcSeasonCoverPotential(float Winter, float Affinity, float RoadClearance, float SlopeRetention,
+	float SkyOpen, float CoverageValid)
+{
+	return AcSeasonClamp01(Winter) * AcSeasonClamp01(Affinity) * AcSeasonClamp01(RoadClearance) *
+		AcSeasonClamp01(SlopeRetention) * AcSeasonClamp01(SkyOpen) * AcSeasonClamp01(CoverageValid);
+}
+
+// Settled cover from the potential and a world-stable breakup field (0..1, high = wind-scoured). Each point needs
+// more potential the higher its breakup, so full potential still leaves the highest knolls bare and half potential
+// (dirt) lies as a broken, patchy cover. No potential is exactly no cover.
+AC_SEASON_INLINE float AcSeasonCoverFromBreakup(float Potential, float Breakup)
+{
+	if (Potential <= 0.0f)
+	{
+		return 0.0f;
+	}
+	float Threshold = 0.10f + AcSeasonClamp01(Breakup);
+	return AcSeasonSmoothStep(Threshold - 0.10f, Threshold + 0.06f, Potential);
+}
+
+// How strongly exposed ground inside winter land turns to straw: winter land that the breakup left bare.
+AC_SEASON_INLINE float AcSeasonStraw(float Potential, float Cover)
+{
+	return AcSeasonClamp01(Potential * 1.4f) * (1.0f - AcSeasonClamp01(Cover));
+}
+
+// Snow clears early at the road edge, while straw follows the grass through the mixed shoulder.
+// At 30% paving most of the texel is still grass. Fade to zero on the road itself.
+AC_SEASON_INLINE float AcSeasonStrawPotential(float Winter, float Affinity, float RoadWeight, float SlopeRetention,
+	float SkyOpen, float CoverageValid)
+{
+	return AcSeasonCoverPotential(Winter, Affinity, 1.0f - AcSeasonSmoothStep(0.18f, 0.85f, RoadWeight),
+		SlopeRetention, SkyOpen, CoverageValid);
+}
+
+// ---- Snow shading (#7939): the scalar half of AcSnowShading.ush, shared by every settled-snow layer ----
+
+// Facing away from the sun, snow takes its colour from the sky. Moonlight already has a blue cast.
+AC_SEASON_INLINE float AcSnowShade(float NdotL, float Direct)
+{
+	float Away = 1.0f - AcSeasonSmoothStep(-0.05f, 0.36f, NdotL);
+	return Direct * Away + (1.0f - Direct) * 0.5f;
+}
+
+// Glints: a sparse share of world-locked facets (cells of GlintCellCm) lie tilted and smooth, so the sun's own
+// specular catches a few of them from any view and they twinkle as the camera moves. They fade out with distance
+// before a cell is smaller than a pixel, where they would only shimmer.
+#define AC_SNOW_GLINT_CELL_CM 2.4f
+#define AC_SNOW_GLINT_SHARE 0.16f
+#define AC_SNOW_GLINT_NEAR_CM 900.0f
+#define AC_SNOW_GLINT_FAR_CM 2600.0f
+
+AC_SEASON_INLINE float AcSnowGlintFade(float DistanceCm)
+{
+	return 1.0f - AcSeasonSmoothStep(AC_SNOW_GLINT_NEAR_CM, AC_SNOW_GLINT_FAR_CM, DistanceCm);
+}
+
+#undef AC_SEASON_INLINE
+#undef AC_SEASON_TABLE
+#endif

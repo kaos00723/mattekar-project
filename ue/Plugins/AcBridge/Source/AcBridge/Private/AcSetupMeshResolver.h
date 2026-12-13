@@ -60,6 +60,9 @@ public:
 	// drawable triangles -- empty by design, so a caller with no resolved mesh draws nothing rather
 	// than a placeholder (issue #1532). False for missing, malformed or failed art.
 	bool IsSetupMeshEmptyByDesign(uint32 SetupId, TOptional<uint32> PlacementVariant) const;
+	// True when the Setup's canonical mesh plans as its Remastered model, whatever World Art is set to: the
+	// catalog names one (for a Dark Destiny Setup, the retail model it presents as) and it has not failed to load.
+	bool PlansRemasteredSetupMesh(uint32 SetupId);
 	uint64 GetSetupMeshGeneration() const { return SetupMeshGeneration; }
 	void BeginMirroredSetupMeshResidencyFrame();
 	void TouchMirroredSetupMeshResidency(uint32 SetupId,
@@ -99,6 +102,11 @@ private:
 	// residency touch normalize through this so they key the same cache/residency entry -- otherwise a
 	// stable wielded item's variant key would go untouched and be pruned while still in use.
 	TOptional<uint32> EffectivePlacementVariant(uint32 SetupId, TOptional<uint32> PlacementVariant) const;
+	// The rendition catalog's answer for a Setup, leaving out the candidates and runtime routes that already
+	// failed to load for it. A Dark Destiny Setup asked for Remastered tries the retail model it presents as
+	// first; OutCatalogSetupId names the Setup the answer is for.
+	bool ResolveCatalogSetupMesh(uint32 SetupId, TOptional<uint32> PlacementVariant, uint8 RequestedRendition,
+		FMattekarRenditionAssetResolution& OutResolution, uint32& OutCatalogSetupId) const;
 	bool BuildSetupMeshPlan(
 		uint32 SetupId,
 		TOptional<uint32> PlacementVariant,

@@ -12,6 +12,7 @@
 #include "AcLightingController.h"
 #include "AcObjectMirror.h"
 #include "AcCharacterPresentationDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcWeatherDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarRenditionSubsystem.h"
@@ -143,6 +144,10 @@ void UAcSurfaceResponseDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Mirror = Owner.GetDomain<UAcObjectMirror>();
 	CharacterPresentation = Owner.GetDomain<UAcCharacterPresentationDomain>();
 	EnvironmentInteraction = Owner.GetDomain<UAcEnvironmentInteractionDomain>();
+	Season = Owner.GetDomain<UAcSeasonDomain>();
+	LastSeasonRevision = Season ? Season->GetSeasonRevision() : 0;
+	SnowGateSeason = static_cast<uint8>(Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
+	SeasonFences.Reset();
 	TerrainSnowDepthHistory.Init(0.0f, 65536);
 	TerrainSnowHistoryTotalIntegral.Init(0.0, 65536);
 	TerrainSnowHistoryFallIntegral.Init(0.0, 65536);
@@ -184,6 +189,8 @@ void UAcSurfaceResponseDomain::Deinitialize()
 	Mirror = nullptr;
 	CharacterPresentation = nullptr;
 	EnvironmentInteraction = nullptr;
+	Season = nullptr;
+	SeasonFences.Reset();
 	Wetness = 0.0f;
 	SnowDepthA = nullptr;
 	SnowDepthB = nullptr;
@@ -303,7 +310,9 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 	const bool bUltra = QualityPolicy.bTracksAndDisplacement;
 	constexpr float SnowActivityEpsilon = 0.0001f;
 	const bool bSnowfallActive = SnowfallRate >= SnowActivityEpsilon;
-	const bool bSnowSimulationActive = bSnowfallActive || SnowDepthUpperBound > 0.0f;
+	const bool bWinterTracks = bUltra && Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
+	const bool bSnowSimulationActive = AcSurfaceResponsePrivate::KeepsSnowBufferAwake(bSnowfallActive,
+		SnowDepthUpperBound, bWinterTracks);
 	if (bSnowSimulationActive && !bSnowSimulationAwake)
 	{
 		bSnowSimulationAwake = true;
@@ -331,7 +340,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 			PublishEnvironmentState(Ctx, bCoverageValid);
 			return;
 		}
-		AdvanceSnowGroundBuffer(Ctx, Dt, bUltra, bSnowfallActive, SnowfallRate);
+		AdvanceSnowGroundBuffer(Ctx, Dt, bUltra, bSnowfallActive, SnowfallRate, bWinterTracks);
 	}
 	else if (!QualityPolicy.bGroundBuffer)
 	{
@@ -396,18 +405,14 @@ void UAcSurfaceResponseDomain::AdvanceSnowHistoryClock(
 	const float RawClimateOverride = CVarForceSnowClimate.GetValueOnGameThread();
 	const float SnowClimateOverride = RawClimateOverride >= 0.0f
 		? AcSurfaceMath::Clamp01(RawClimateOverride) : -1.0f;
-	if (!FMath::IsNearlyEqual(SnowClimateOverride, LastSnowClimateOverride))
+	// The season domain ticks before this one, so a change is fenced in the frame it takes effect.
+	const uint32 SeasonRevision = Season ? Season->GetSeasonRevision() : 0;
+	const bool bSeasonChanged = SeasonRevision != LastSeasonRevision;
+	if (bSeasonChanged || !FMath::IsNearlyEqual(SnowClimateOverride, LastSnowClimateOverride))
 	{
-		CommitTerrainSnowWindowHistory();
-		// Climate changes are frame-driven while static and dynamic histories update on bounded
-		// cadences. Preserve existing depth, but do not settle the prior climate interval through
-		// the new gate at the next scheduled record update.
-		RebaseStaticSnowHistoryIntegrals();
-		RebaseDynamicSnowHistoryIntegrals();
+		FenceSnowGateChange(bSeasonChanged);
 		LastSnowClimateOverride = SnowClimateOverride;
-		StaticSnowGateCache.Reset();
-		SnowSettlementGateCache.Reset();
-		bHaveSnowAnchor = false;
+		LastSeasonRevision = SeasonRevision;
 	}
 	const double HistoryDt = static_cast<double>(FMath::Max(Dt, 0.0f));
 	// Advance world snow time only when the player's landblock -- and thus the climate the global
@@ -429,6 +434,56 @@ void UAcSurfaceResponseDomain::AdvanceSnowHistoryClock(
 		RebaseDynamicSnowHistoryIntegrals();
 		bDynamicHistoryIndoors = Ctx.WorldPresentation().bSuppressOverworld;
 	}
+}
+
+void UAcSurfaceResponseDomain::FenceSnowGateChange(bool bSeasonChanged)
+{
+	// Settle the active window through the gate it was built with, before anything reclassifies.
+	CommitTerrainSnowWindowHistory();
+	// Gate changes are frame-driven while static and dynamic histories update on bounded cadences.
+	// Preserve existing depth, but do not settle the prior interval through the new gate at the
+	// next scheduled record update.
+	RebaseStaticSnowHistoryIntegrals();
+	RebaseDynamicSnowHistoryIntegrals();
+	const uint8 NewGateSeason = static_cast<uint8>(Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
+	if (bSeasonChanged && NewGateSeason != SnowGateSeason)
+	{
+		// Terrain tiles outside the window keep their cursors and catch up lazily on a later visit;
+		// AdvanceTerrainSnowTile splits that catch-up at each change and settles every span through the
+		// gate of the season that held during it (#7913), in both directions. A change only needs keeping
+		// while some tile's cursor is older than it, so changes are pruned past every cursor.
+		// Two changes in the same weather instant (the clock is frozen without a player landblock) leave an
+		// empty span between them: the earlier change already records the season before both.
+		if (SeasonFences.IsEmpty() || SeasonFences.Last().TotalIntegral < TerrainSnowTotalIntegral)
+		{
+			SeasonFences.Add({TerrainSnowTotalIntegral, TerrainSnowFallIntegral, TerrainSnowDryIntegral, SnowGateSeason});
+		}
+		PruneSeasonFences();
+		SnowGateSeason = NewGateSeason;
+	}
+	StaticSnowGateCache.Reset();
+	SnowSettlementGateCache.Reset();
+	bHaveSnowAnchor = false;
+}
+
+void UAcSurfaceResponseDomain::PruneSeasonFences()
+{
+	// The oldest cursor any lazy record still holds: a resident tile's, or a landblock's history entry.
+	double OldestCursor = TerrainSnowTotalIntegral;
+	for (const double Cursor : TerrainSnowHistoryTotalIntegral) { OldestCursor = FMath::Min(OldestCursor, Cursor); }
+	for (const TPair<uint32, FAcTerrainSnowTile>& Pair : TerrainSnowTiles)
+	{
+		OldestCursor = FMath::Min(OldestCursor, Pair.Value.TotalIntegral);
+	}
+	int32 Expired = 0;
+	while (Expired < SeasonFences.Num() && SeasonFences[Expired].TotalIntegral <= OldestCursor) { ++Expired; }
+	// A world of never-visited landblocks keeps its cursors at zero, so the list is also capped. Past the cap
+	// the dropped changes collapse into the oldest span kept, which may have mixed seasons: it settles through
+	// Default's gate, which can lose a little old snow but never deposits a Default storm through Winter's gate.
+	const bool bCapped = SeasonFences.Num() - Expired > MaxSeasonFences;
+	Expired = FMath::Max(Expired, SeasonFences.Num() - MaxSeasonFences);
+	if (Expired > 0) { SeasonFences.RemoveAt(0, Expired); }
+	if (bCapped) { SeasonFences[0].SeasonBefore = static_cast<uint8>(EAcSeason::Default); }
 }
 
 void UAcSurfaceResponseDomain::UpdatePlayerSnowContacts(
@@ -591,7 +646,7 @@ void UAcSurfaceResponseDomain::UpdatePlayerSnowContacts(
 }
 
 void UAcSurfaceResponseDomain::AdvanceSnowGroundBuffer(const FAcFrameContextV2& Ctx,
-	float Dt, bool bUltra, bool bSnowfallActive, float SnowfallRate)
+	float Dt, bool bUltra, bool bSnowfallActive, float SnowfallRate, bool bWinterTracks)
 {
 	if (!bHaveSnowAnchor || SnowAnchorWord != Ctx.PresentationFrame().PlayerLandblock)
 	{
@@ -647,9 +702,9 @@ void UAcSurfaceResponseDomain::AdvanceSnowGroundBuffer(const FAcFrameContextV2& 
 	{
 		CommitTerrainSnowWindowHistory();
 	}
-	if (!bSnowfallActive && SnowDepthUpperBound <= 0.0f)
+	if (!AcSurfaceResponsePrivate::KeepsSnowBufferAwake(bSnowfallActive, SnowDepthUpperBound, bWinterTracks))
 	{
-		// Depth is now provably zero throughout the window. Clear the hidden compaction
+		// Depth is now provably zero throughout the window (and no Winter cover holds tracks). Clear the hidden compaction
 		// channel once so a later snowfall starts clean, then submit no more full-buffer
 		// draws until snowfall wakes the simulation again.
 		CommitTerrainSnowWindowHistory();
@@ -799,11 +854,12 @@ bool UAcSurfaceResponseDomain::QueryEnvironmentSpatialSample(FName OwnerId,
 		return false;
 	}
 	float SnowClimate = 0.0f;
+	float VisibleSnowCover = 0.0f;
 	float SkyExposure = 0.0f;
 	float RoadWeight = 0.0f;
 	uint8 TerrainType = 0xff;
 	if (!Streamer->TrySampleEnvironmentSurface(LandblockWord, AcLocalOrigin,
-		LastSnowClimateOverride, SnowClimate, SkyExposure, RoadWeight, TerrainType))
+		LastSnowClimateOverride, SnowClimate, VisibleSnowCover, SkyExposure, RoadWeight, TerrainType))
 	{
 		return false;
 	}
@@ -839,6 +895,7 @@ bool UAcSurfaceResponseDomain::QueryEnvironmentSpatialSample(FName OwnerId,
 	OutSample.LandblockWord = LandblockWord;
 	OutSample.AcLocalOrigin = AcLocalOrigin;
 	OutSample.SnowClimate = AcSurfaceMath::Clamp01(SnowClimate);
+	OutSample.VisibleSnowCover = AcSurfaceMath::Clamp01(VisibleSnowCover);
 	OutSample.SkyExposure = AcSurfaceMath::Clamp01(SkyExposure);
 	OutSample.RoadWeight = AcSurfaceMath::Clamp01(RoadWeight);
 	OutSample.WetnessDriver = AcSurfaceMath::Clamp01(Wetness);

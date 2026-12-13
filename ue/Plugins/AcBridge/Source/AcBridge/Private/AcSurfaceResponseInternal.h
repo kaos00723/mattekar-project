@@ -38,6 +38,14 @@ namespace AcSurfaceResponsePrivate
 		}
 	};
 
+	/** The snow ground buffer runs while snow falls or fresh depth may lie in the window. #7941: Winter's settled
+	 *  cover (ADR 0062) takes tracks too, so on the tracks tier (bWinterTracks: Winter and Ultra) it also stays awake
+	 *  with no snowfall or fresh depth. Default is unchanged. */
+	inline bool KeepsSnowBufferAwake(bool bSnowfallActive, float FreshDepthUpperBound, bool bWinterTracks)
+	{
+		return bSnowfallActive || FreshDepthUpperBound > 0.0f || bWinterTracks;
+	}
+
 	inline bool IsShaderFrameContextValid(bool bInWorld, bool bFramePresent,
 		bool bWorldPresent, bool bPresentationCoherent, bool bWorldCoherent,
 		bool bSourceEpochValid, bool bSourceEpochMatches, bool bWeatherValid,

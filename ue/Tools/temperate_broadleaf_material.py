@@ -44,23 +44,24 @@ def apply(material):
     # expressions stay outered to this material until GC; unreal.ObjectIterator still
     # returns them, so a re-import would wire into the dead graph (#1593).
     nodes=list(mel.get_material_expressions(material))
-    color=next(n for n in nodes if isinstance(n,unreal.MaterialExpressionVertexColor))
-    local=next(n for n in nodes if isinstance(n,unreal.MaterialExpressionLocalPosition))
     palette=next((n for n in nodes if isinstance(n,unreal.MaterialExpressionCustom)
                   and n.get_editor_property('description')=='Broadleaf crown gradient'),None)
     if palette is None:
+        color=next(n for n in nodes if isinstance(n,unreal.MaterialExpressionVertexColor))
+        local=next(n for n in nodes if isinstance(n,unreal.MaterialExpressionLocalPosition))
         palette=mel.create_material_expression(material,unreal.MaterialExpressionCustom,-800,-900)
         palette.set_editor_property('description','Broadleaf crown gradient')
+        # Replacing the pins on a live palette triggers a compile with its inputs disconnected.
         pins=[]
         for name in ('Color','Local'):
             pin=unreal.CustomInput()
             pin.set_editor_property('input_name',name)
             pins.append(pin)
         palette.set_editor_property('inputs',pins)
+        assert mel.connect_material_expressions(color,'',palette,'Color')
+        assert mel.connect_material_expressions(local,'',palette,'Local')
     palette.set_editor_property('output_type',unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     palette.set_editor_property('code',PALETTE_CODE)
-    assert mel.connect_material_expressions(color,'',palette,'Color')
-    assert mel.connect_material_expressions(local,'',palette,'Local')
     # Every target is required: a shared builder that renames or rewrites one must
     # fail the import, not silently ship a broadleaf without that override.
     customs=[n for n in nodes if isinstance(n,unreal.MaterialExpressionCustom)]
@@ -91,9 +92,10 @@ def apply(material):
     bark.set_editor_property('code',code.replace('crack)*.72','crack)*.48'))
     assert mel.connect_material_expressions(palette,'',bark,'Color')
     # Leaf transmission tints with the palette; MaskColor keeps classifying on raw
-    # vertex colour, as it does for the bark.
-    transmission=mel.get_material_property_input_node(material,unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
-    assert transmission.get_editor_property('code')=='return Color.rgb*step(MaskColor.r,MaskColor.g);', \
-        'Shared leaf transmission changed; review broadleaf override'
+    # vertex colour, as it does for the bark. Found by its code: the winter response
+    # (seasonal_vegetation_material, applied last) wraps the subsurface root.
+    transmission=next((n for n in customs
+                       if n.get_editor_property('code')=='return Color.rgb*step(MaskColor.r,MaskColor.g);'),None)
+    assert transmission is not None, 'Shared leaf transmission changed; review broadleaf override'
     assert mel.connect_material_expressions(palette,'',transmission,'Color')
     mel.recompile_material(material)

@@ -244,6 +244,9 @@ public:
 	 *  back empty should too, instead of a placeholder (issue #1532). False for missing/failed art. */
 	bool IsSetupMeshEmptyByDesign(
 		uint32 SetupId, TOptional<uint32> PlacementVariant = TOptional<uint32>()) const;
+	/** True when this Setup would be drawn with its Remastered model, whatever World Art is set to: the catalog
+	 *  names one and it has not failed to load (the world art review, AcWorldArtCoverage). */
+	bool PlansRemasteredSetupMesh(uint32 SetupId);
 	/** Monotonic shared Setup-cache generation used by presentation owners to gate refresh work.
 	 *  Delegates to the owned UAcSetupMeshResolver (out-of-line so this header stays free of it). */
 	uint64 GetSetupMeshGeneration() const;

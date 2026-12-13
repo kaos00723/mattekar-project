@@ -301,6 +301,24 @@ accumulation, snow height and tracks, material-aware response, foliage/scenery c
 and persisted snow/track history are implemented. Dynamic-occluder shelter is out of
 scope.
 
+### Settled winter drifts
+
+While Winter is effective, the streamer builds nearby ground drifts from terrain
+triangles, cover and placement footprints. The material follows the eased
+`SeasonWinter` weight for height and cover. The roof snow pass supplies the
+pillows on rails and posts. Ground patches have no collision, navigation or
+camera effect. Open snow stays ankle deep. Only a narrow band along sampled
+walls and rails gets a higher crest. Bounds-only fallbacks stay shallow.
+
+High and Ultra add rolling relief and can bind the surface snow window. Ultra
+writes foot contacts. The drift material reads the same green compaction channel
+as the ground tracks, pressing and tinting the snow until the trail fades over
+45 seconds. Without a window the drifts keep their resting shape.
+
+The ground mesh budget is 96,000 resident triangles. Enable verbose logging for
+`LogAcWorldStream` to see per-cell additions and the running total. To rebuild
+`M_WinterDrift`, stop PIE and run `ue/Tools/winter_drift_material.py` in the editor.
+
 ## Fog
 
 One Weather-owned exponential height fog carries two layers. The **weather layer** is the

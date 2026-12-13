@@ -72,11 +72,28 @@ def lily_material(form, surface, texture):
             constant = EDIT.create_material_expression(material, unreal.MaterialExpressionConstant)
             quiet(constant, "r", value)
             assert EDIT.connect_material_property(constant, "", prop)
+        # Water plants have no soil affinity. Both forms retract to the instance
+        # pivot with SeasonWinter, keeping the authored offset intact at zero.
+        winter = EDIT.create_material_expression(material, unreal.MaterialExpressionCollectionParameter)
+        winter.set_editor_property("collection", unreal.load_asset("/Game/Mattekar/RuntimeContent/MPC_AcWorld"))
+        winter.set_editor_property("parameter_name", "SeasonWinter")
+        pivot = world_point(material, 0)
+        position = EDIT.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+        quiet(position, "world_position_shader_offset",
+              unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+        collapse = EDIT.create_material_expression(material, unreal.MaterialExpressionSubtract)
+        assert EDIT.connect_material_expressions(pivot, "", collapse, "A")
+        assert EDIT.connect_material_expressions(position, "", collapse, "B")
+        response = EDIT.create_material_expression(material, unreal.MaterialExpressionLinearInterpolate)
+        quiet(response, "const_a", 0.0)
+        assert EDIT.connect_material_expressions(collapse, "", response, "B")
+        assert EDIT.connect_material_expressions(winter, "", response, "Alpha")
         if form == "flowering":
             code = checked("water-lily-flowering-waterline.hlsl", surface["waterline_sha256"]).read_text("ascii")
             offset = custom(material, "Flowering blade water clearance", code,
-                            [("Origin", world_point(material, 0), ""), ("BladeCenter", world_point(material, 7.4), "")])
-            assert EDIT.connect_material_property(offset, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+                            [("Origin", pivot, ""), ("BladeCenter", world_point(material, 7.4), "")])
+            assert EDIT.connect_material_expressions(offset, "", response, "A")
+        assert EDIT.connect_material_property(response, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
         # A broad floating blade shows the crossed ripples in the tree film as a grid.
         # The foliage film uses scattered beads and also keeps ivory petals out of the bark response.
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(

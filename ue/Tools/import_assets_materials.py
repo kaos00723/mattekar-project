@@ -63,6 +63,8 @@ WATER_SWAMP_FROTH_COLOR = (0.145, 0.132, 0.088)
 # Issue #1581 / #7739: shared wading wake crumb count (matches FAcWaterWadingWakeV1::CrumbCount
 # and AC_WATER_WAKE_CRUMBS in AcWaterWake.ush).
 WATER_WAKE_CRUMBS = 12
+# Four nearby movers, each with a body, motion and four path samples.
+WATER_MOVER_VECTORS = 4 * 6
 
 # Shared world-anchored breeze, gust agitation, and algae/pollen surface-film breakup (issue #7686).
 # Used by both M_AcWaterSurface and M_AcTerrainSplat so roughness and subtle marsh film tint match
@@ -308,7 +310,9 @@ float2 seaChopSlope = float2(0.0, 0.0);
     float oa2 = lerp(0.140, 0.340, owBoost) + 0.125 * owGale;
     float oa3 = lerp(0.088, 0.225, owBoost) + 0.085 * owGale;
     float oa4 = lerp(0.052, 0.140, owBoost) + 0.055 * owGale;
-    seaChopSlope = (cg1 * oa1 + cg2 * oa2 + cg3 * oa3 + cg4 * oa4) * oGust * abyssEnergy;
+    // Headlands cut off the long chop. Keep the shorter local wind ripples.
+    seaChopSlope = ((cg1 * oa1 + cg2 * oa2) * SeaExposure
+        + (cg3 * oa3 + cg4 * oa4) * lerp(0.35, 1.0, SeaExposure)) * oGust * abyssEnergy;
 }
 """
 
@@ -538,6 +542,30 @@ def _shore_default_texture(tools):
                           compression=unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP,
                           no_mip=True)
 
+def build_sea_exposure(mat, absolute_xy, default_texture, x, y):
+    """One shared world lattice for water displacement, foam, spray and terrain wash."""
+    mel = unreal.MaterialEditingLibrary
+    uv = _expr(mat, unreal.MaterialExpressionCustom, x, y)
+    uv.set_editor_property("description", "Sea exposure UV at AC terrain vertices")
+    uv.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT2)
+    pin = unreal.CustomInput()
+    pin.set_editor_property("input_name", "AbsXY")
+    uv.set_editor_property("inputs", [pin])
+    # UE Y runs south. The 256 x 256 landblocks each span eight 24 m cells.
+    uv.set_editor_property("code", "return (AbsXY * float2(1,-1) / 2400.0 + 0.5) / 2048.0;")
+    sample = _expr(mat, unreal.MaterialExpressionTextureSampleParameter2D, x + 220, y)
+    sample.set_editor_property("parameter_name", "WaterSeaExposure")
+    sample.set_editor_property("texture", default_texture)
+    sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    sample.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS)
+    sample.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
+    sample.set_editor_property("const_mip_value", 0)
+    if not (mel.connect_material_expressions(absolute_xy, "", uv, "AbsXY") and
+            mel.connect_material_expressions(uv, "", sample, "UVs")):
+        raise RuntimeError("failed to connect sea exposure")
+    return sample
+
+
 def _expr(mat, cls, x, y):
     return unreal.MaterialEditingLibrary.create_material_expression(mat, cls, x, y)
 
@@ -597,7 +625,7 @@ def _matte(mat):
 
 
 def build_wading_wake_node(mat, weather_mpc_asset, world_pos, abs_xy, clock_node, x, y, gate_node=None):
-    """Build the shared Issue #1581 / #7739 player wading wake node reading MPC_AcWeather.
+    """Build the shared player and creature wading wake node reading MPC_AcWeather.
     Returns a MaterialExpressionCustom whose primary output is float2 Grad (dh/dx, dh/dy), with
     additional outputs Foam (0..1) and WakePush (float4: PushCm.xy, PileUp, CoreClear) so both
     M_AcWaterSurface and M_AcTerrainSplat shade the exact same ripples, churn foam, and physical
@@ -618,6 +646,13 @@ def build_wading_wake_node(mat, weather_mpc_asset, world_pos, abs_xy, clock_node
     wake_shape = _wake_mpc("WaterWakeShape", y + 80)
     wake_crumbs = [_wake_mpc(f"WaterWakeCrumb{i}", y + 120 + i * 40)
                    for i in range(WATER_WAKE_CRUMBS)]
+    movers = [_wake_mpc(f"WaterMover{i}", y + 120 + (WATER_WAKE_CRUMBS + i) * 40)
+              for i in range(WATER_MOVER_VECTORS)]
+    owner_y = y + 120 + (WATER_WAKE_CRUMBS + WATER_MOVER_VECTORS) * 40
+    mover_owners = _wake_mpc("WaterMoverOwners", owner_y)
+    surface_owner = _expr(mat, unreal.MaterialExpressionScalarParameter, x - 200, owner_y + 40)
+    surface_owner.set_editor_property("parameter_name", "WaterWakeOwner")
+    surface_owner.set_editor_property("default_value", 0.0)
     wake = _expr(mat, unreal.MaterialExpressionCustom, x, y)
     wake.set_editor_property("description", "Issue #1581 / #7739 shared wading wake (MPC)")
     wake.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT2)
@@ -630,7 +665,8 @@ def build_wading_wake_node(mat, weather_mpc_asset, world_pos, abs_xy, clock_node
     wake.set_editor_property("additional_outputs", [foam_out, push_out])
     input_names = (["P", "AbsXY", "Clock", "Body", "Motion", "Shape"] +
                    [f"C{i}" for i in range(WATER_WAKE_CRUMBS)] +
-                   (["Gate"] if gate_node is not None else []))
+                   (["Gate"] if gate_node is not None else []) +
+                   [f"M{i}" for i in range(WATER_MOVER_VECTORS)] + ["MoverOwners", "SurfaceOwner"])
     inputs = []
     for input_name in input_names:
         ci = unreal.CustomInput()
@@ -641,6 +677,7 @@ def build_wading_wake_node(mat, weather_mpc_asset, world_pos, abs_xy, clock_node
         "include_file_paths", [precision_field.INCLUDE, "/Plugin/AcBridge/Private/AcWaterWake.ush"]
     )
     crumb_list = ", ".join(f"C{i}" for i in range(WATER_WAKE_CRUMBS))
+    mover_list = ", ".join(f"M{i}" for i in range(WATER_MOVER_VECTORS))
     gate_prefix = (
         "[branch] if (Gate <= 1e-4)\n"
         "{\n"
@@ -657,6 +694,12 @@ def build_wading_wake_node(mat, weather_mpc_asset, world_pos, abs_xy, clock_node
         "float PileUp = 0.0;\n"
         "float CoreClear = 0.0;\n"
         "Foam = AcWaterWadingWakeEx(P, LWCAbsXY, Clock, Body, Motion, Shape, Crumbs, Grad, PushCm, PileUp, CoreClear);\n"
+        "[branch] if (M0.w > 0.0 && SurfaceOwner > 0.0 && any(MoverOwners == SurfaceOwner))\n"
+        "{\n"
+        f"  float4 Movers[{WATER_MOVER_VECTORS}] = {{ {mover_list} }};\n"
+        "  Foam = max(Foam, AcWaterMoverWakes(P, LWCAbsXY, Clock, Movers, MoverOwners, SurfaceOwner,\n"
+        "      Grad, PushCm, PileUp, CoreClear));\n"
+        "}\n"
         "WakePush = float4(PushCm.x, PushCm.y, PileUp, CoreClear);\n"
         "return Grad;")
     links = [
@@ -665,6 +708,8 @@ def build_wading_wake_node(mat, weather_mpc_asset, world_pos, abs_xy, clock_node
     ] + [(node, "", f"C{i}") for i, node in enumerate(wake_crumbs)]
     if gate_node is not None:
         links.append((gate_node, "", "Gate"))
+    links.extend((node, "", f"M{i}") for i, node in enumerate(movers))
+    links.extend([(mover_owners, "", "MoverOwners"), (surface_owner, "", "SurfaceOwner")])
     for source, output, input_name in links:
         if not MEL.connect_material_expressions(source, output, wake, input_name):
             raise RuntimeError(f"failed to connect shared wading wake input {input_name}")

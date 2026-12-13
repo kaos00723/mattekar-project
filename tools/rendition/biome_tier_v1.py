@@ -477,17 +477,23 @@ class BiomeTier:
         fields the checked-out regions rasterize to (a tier baked against other regions)."""
         source = self.project_cache_directory(repo)
         if os.path.lexists(source):
-            marker = self.read_version_marker(source)
-            expected = self.source_versions(repo)
-            if marker != expected:
-                self._error(
-                    f"{self.spec.label} tier at {source} was baked as {marker.describe()}; the "
-                    f"producer and regions give {expected.describe()}. Re-run the tier bake "
-                    "before staging.")
-            # Exact contents, not just the marker: a partial or padded tier must fail here, at the
-            # stage, rather than later in publish against a half-mirrored staging sibling.
-            self.build_index(source)
+            self.require_stageable(repo)
         return self.mirror(source, self.staging_directory(content_root))
+
+    def require_stageable(self, repo: Path) -> None:
+        """Raise what `stage` would refuse the project's tier for. The release preflight calls
+        this before the cook (#7937), so the two cannot disagree."""
+        source = self.project_cache_directory(repo)
+        marker = self.read_version_marker(source)
+        expected = self.source_versions(repo)
+        if marker != expected:
+            self._error(
+                f"{self.spec.label} tier at {source} was baked as {marker.describe()}; the "
+                f"producer and regions give {expected.describe()}. Re-run the tier bake "
+                "before staging.")
+        # Exact contents, not just the marker: a partial or padded tier must fail here, at the
+        # stage, rather than later in publish against a half-mirrored staging sibling.
+        self.build_index(source)
 
 
 def export_surface(tier: BiomeTier, namespace: dict) -> None:
@@ -525,4 +531,5 @@ def export_surface(tier: BiomeTier, namespace: dict) -> None:
         installed_cache_directory=tier.installed_cache_directory,
         staging_directory=tier.staging_directory,
         stage=tier.stage,
+        require_stageable=tier.require_stageable,
     )

@@ -281,7 +281,7 @@ def build():
     stone_maps = {channel: require(TAVERN + 'T_Foundation_' + channel)
                   for channel in ('base', 'normal', 'orm')}
     roof = promote(material({'thatch': roof_maps}, source / 'bundles.hlsl', 0,
-                            roof_weather=True), 'M_Thatch')
+                            roof_weather=True, winter_cap='thatch'), 'M_Thatch')
     remove_unused_thatch_orm(roof)
     stone = stone_material(stone_maps, source)
     mel = unreal.MaterialEditingLibrary

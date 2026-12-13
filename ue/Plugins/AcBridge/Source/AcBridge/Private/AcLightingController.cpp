@@ -10,6 +10,8 @@
 // ============================================================================
 
 #include "AcLightingController.h"
+#include "AcWinterFestiveDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcCameraCVars.h"                 // ac.ExposureEV / ac.BloomIntensity (camera domain)
 #include "AcDungeonMode.h"
 #include "AcMegaLightsPolicy.h"
@@ -38,6 +40,7 @@
 #include "Engine/PostProcessVolume.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/SkyAtmosphereComponent.h"   // ASkyAtmosphere (packaged empty-map rig)
 #include "HAL/IConsoleManager.h"
 
@@ -312,6 +315,11 @@ float UAcLightingController::GetNightBlend()
 	return GAcNightBlend;
 }
 
+float UAcLightingController::GetSunHeight()
+{
+	return GAcSunHeight;
+}
+
 float UAcLightingController::GetWeatherExposureOffsetEV()
 {
 	return GAcWeatherExposureOffsetEV;
@@ -405,6 +413,8 @@ void UAcLightingController::Deinitialize()
 	WeatherPostProcessVolume = nullptr;
 	ExposureGradeVolume = nullptr;
 	SunRaysMaterial = nullptr;
+	SeasonGradeVolume = nullptr;
+	SeasonGradeMaterial = nullptr;
 	DungeonViewerLight = nullptr;
 	// Match Initialize: never let a dead world's night blend leak into the next one.
 	GAcNightBlend = 0.0f;
@@ -442,6 +452,7 @@ void UAcLightingController::OnBridgeLost()
 	}
 	// The sun rays too: their weight is only updated in-world, so it would keep the last frame's.
 	SetSunRaysEnabled(false);
+	ApplySeasonGrade(0.0f);
 	HideDungeonViewerLight();
 	bNightLightsSnap = true;
 	if (SecondMoonAtmosphereSun)
@@ -533,8 +544,13 @@ void UAcLightingController::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	UpdateDungeonViewerLight(Ctx, Ctx.WorldPresentation().bSuppressOverworld);
 	UpdateAcMoons(Ctx, Ctx.WorldPresentation().bSuppressOverworld); // draw Auberean's two moons (#1437); publishes the dominant moon for UpdateAcSun (#1468)
 	UpdateStars(Ctx);           // the retail star layer behind them (#1832)
-	UpdateAcSun(Ctx.Frame->header.lighting, Ctx.WorldPresentation().bSuppressOverworld, WeatherOverlay, Dt); // live day/night + weather composition
-	ApplyWeatherOverlay(WeatherOverlay, Ctx.WorldPresentation().bSuppressOverworld);
+	const bool bSuppressOverworld = Ctx.WorldPresentation().bSuppressOverworld;
+	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
+	const FAcSeasonLightingOverlay SeasonOverlay = Season && !bSuppressOverworld
+		? Season->GetLightingOverlay() : FAcSeasonLightingOverlay{};
+	UpdateAcSun(Ctx.Frame->header.lighting, bSuppressOverworld, WeatherOverlay, SeasonOverlay, Dt);
+	ApplyWeatherOverlay(WeatherOverlay, bSuppressOverworld);
+	ApplySeasonGrade(SeasonOverlay.GradeStrength);
 	UpdateLightShafts();        // volumetric god rays: which of the suns UpdateAcSun just placed light the fog
 	UpdateSceneExposure();      // live day/night + weather EV + bloom onto the scene-wide grade volume
 	if (ExposureGradeVolume)
@@ -748,6 +764,11 @@ void UAcLightingController::PublishGlowGain()
 	{
 		static const FName GlowGainName(TEXT("GlowGain"));
 		Instance->SetScalarParameterValue(GlowGainName, GetGlowGain());
+		// One lighting driver for all exterior glass slots, including the runtime fallback.
+		static const FName WindowGlowName(TEXT("WinterWindowGlow"));
+		const UAcWinterFestiveDomain* Festive = Subsystem->GetDomain<UAcWinterFestiveDomain>();
+		const float Weight = Festive ? Festive->GetWindowWeight() : 0.0f;
+		Instance->SetScalarParameterValue(WindowGlowName, Weight * GetGlowExposureCompensation() * 100.0f);
 	}
 }
 
@@ -879,7 +900,7 @@ void UAcLightingController::UpdateSkyRigCVars(float Dt)
 
 void UAcLightingController::UpdateAcSun(
 	const AcLighting& Lighting, bool bIndoors, const FAcWeatherLightingOverlay& WeatherOverlay,
-	float Dt)
+	const FAcSeasonLightingOverlay& SeasonOverlay, float Dt)
 {
 	// Drive the geometry sun + atmosphere sun from the client's live lighting state
 	// (protocol v36+). Snapshot validity is independent of LightParms.m_bSunlightValid:
@@ -1033,7 +1054,7 @@ void UAcLightingController::UpdateAcSun(
 			bSecondMoonLit);
 	}
 
-	UpdateWorldAmbientSkyLight(AmbColor, NightBlend, bIndoors, WeatherOverlay);
+	UpdateWorldAmbientSkyLight(AmbColor, NightBlend, bIndoors, WeatherOverlay, SeasonOverlay);
 
 	const float SkyFactor = UpdateDayNightSkyLevel(DayBlend, NightBlend, PrimarySkyScale, bIndoors, WeatherOverlay);
 
@@ -1044,6 +1065,42 @@ void UAcLightingController::UpdateAcSun(
 			TEXT("AC lighting: driving sun from live client state (dir=(%.3f,%.3f,%.3f) scale=%.3f sky=%.3f color=(%.2f,%.2f,%.2f) t=%.0f)"),
 			ToSunAc.X, ToSunAc.Y, ToSunAc.Z, SunScale, SkyFactor, SunColor.R, SunColor.G, SunColor.B, Lighting.game_time);
 	}
+}
+
+void UAcLightingController::ApplySeasonGrade(float Strength)
+{
+	static const TCHAR* const WinterGradePath = TEXT("/Game/Mattekar/Rendition/Sky/M_AcWinterGrade.M_AcWinterGrade");
+	if (!SeasonGradeVolume)
+	{
+		return;
+	}
+	SeasonGradeVolume->bEnabled = Strength > 0.0f;
+	if (!SeasonGradeVolume->bEnabled)
+	{
+		return;
+	}
+	if (!SeasonGradeMaterial && !bSeasonGradeMaterialMissing)
+	{
+		// Generated by AcBridgeCommandlets.AcStarSkyAssetGen.
+		if (UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, WinterGradePath))
+		{
+			SeasonGradeMaterial = UMaterialInstanceDynamic::Create(Parent, this);
+			SeasonGradeVolume->Settings.WeightedBlendables.Array.Add(FWeightedBlendable(1.0f, SeasonGradeMaterial));
+		}
+		else
+		{
+			bSeasonGradeMaterialMissing = true;
+			UE_LOG(LogAcLighting, Warning, TEXT("Season grade: %s is missing; run AcStarSkyAssetGen"), WinterGradePath);
+		}
+	}
+	if (!SeasonGradeMaterial)
+	{
+		return;
+	}
+	SeasonGradeMaterial->SetScalarParameterValue(TEXT("Strength"), Strength);
+	// Use the client sun here. The primary atmospheric light can be following a moon instead.
+	SeasonGradeMaterial->SetScalarParameterValue(TEXT("Day"), 1.0f - GAcNightBlend);
+	SeasonGradeMaterial->SetScalarParameterValue(TEXT("SunHeight"), GAcSunHeight);
 }
 
 void UAcLightingController::ApplyWeatherOverlay(

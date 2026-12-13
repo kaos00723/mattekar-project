@@ -193,6 +193,8 @@ namespace AcChatTabs
 struct FAcChatLogLine
 {
 	EAcChatKind Kind = EAcChatKind::Speech;
+	/** The kind whose colour the line takes when it is not Kind's (a Decal plugin's line: its color's type). */
+	TOptional<EAcChatKind> ColorKind;
 	/** Retail's chat type of the line (a chat or system line), or -1 (a combat record, a Mattekar line). */
 	int32 ChatType = -1;
 	FString Line;

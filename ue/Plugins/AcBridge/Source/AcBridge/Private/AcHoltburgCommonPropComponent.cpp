@@ -14,6 +14,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MattekarRenditionSubsystem.h"
 #include "Util/AcMeshCollision.h"
+#include "Util/AcWinterCap.h"
 
 UAcHoltburgCommonPropComponent::UAcHoltburgCommonPropComponent()
 {
@@ -188,7 +189,16 @@ void UAcHoltburgCommonPropComponent::TickComponent(float Dt, ELevelTick Type, FA
                 {
                     AcDungeonAmbientChannels::SelectProp(*Well);
                 }
+                // The drawn well stands where its source placement does, so it shares the winter
+                // cap affinity the streamer sampled for that placement (#7914).
+                const TArray<float>& SourceData = Source->GetCustomPrimitiveData().Data;
+                if (SourceData.IsValidIndex(AcWinterCap::AffinityDataIndex))
+                {
+                    Well->SetCustomPrimitiveDataFloat(AcWinterCap::AffinityDataIndex,
+                        SourceData[AcWinterCap::AffinityDataIndex]);
+                }
                 Well->RegisterComponent();
+                UAcWorldStreamer::RegisterWinterFixture(*Well);
                 // A placed well takes its source's weather (#2770); a mirrored one gets the mirror's pass.
                 UAcWorldStreamer* Weather = GetWeatherStreamer();
                 UStaticMeshComponent* Part = Well;

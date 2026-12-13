@@ -49,6 +49,16 @@ float AcWorldValueNoise2(FWSVector2 PositionCm, float CellCm, float Seed)
 	return AcWorldValueNoise2(PositionCm, CellCm, float2(0.0, 0.0), Seed);
 }
 
+// World coordinates in cells of size CellCm, wrapped every 4096 cells. Keep the fractional position
+// for the glint footprint. Stop one float step short of rounding into the next cell at the wrap.
+float2 AcWorldCell2(FWSVector2 PositionCm, float CellCm)
+{
+	const float Period = 4096.0;
+	FWSVector2 Units = WSMultiply(PositionCm, float2(1.0 / CellCm, 1.0 / CellCm));
+	float2 Index = fmod(round(WSFracDemote(WSMultiplyByPow2(WSFloor(Units), 1.0 / Period)) * Period), Period);
+	return Index + min(WSFracDemote(Units), 1.0 - 1.0 / Period);
+}
+
 // LWC-exact 2D Voronoi cellular edge distance (F2 - F1 in cell units): 0 along organic curved
 // walls between jittered cell centers, rising smoothly toward each open cell interior.
 // Eliminates axis-aligned grid artifacts in cellular seafoam webbing and shallow water caustics.

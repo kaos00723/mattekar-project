@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.biome import corner_accents_v1
 from material_graph_edit import batch
 from temperate_conifer_authored_lods import install
+import seasonal_vegetation_material
 
 ASSET = 'forest-tall-fern-v3'
 ROOT = '/Game/Mattekar/Rendition/WorldArt/ForestTallFern'
@@ -70,11 +71,16 @@ def build():
     assert len(nodes) == 1, 'Expected one rooted bend node'
     names = [str(item.get_editor_property('input_name')) for item in nodes[0].get_editor_property('inputs')]
     assert names == ['End', 'Pivot', 'Force', 'Mask', 'Position'], names
+    # The winter dieback wraps the finished surface: lift it while the weather composes, then lay it back on.
+    seasonal_vegetation_material.strip_winter_fern(material)
     with batch(material) as change:
         nodes[0].set_editor_property('code', wind.read_bytes().decode('ascii'))
     assert not change.errors, change.errors
     # Bark-less fern: the wet film is the leaf film everywhere (its vertex colour is no leaf mask).
     assert unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material, True, False, True)
+    # Winter dieback (ADR 0062, #7943); apply_winter_vegetation.py re-runs it alone.
+    seasonal_vegetation_material.apply(material, 'forest-tall-fern')
+    unreal.MaterialEditingLibrary.recompile_material(material)
     assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
 
     assets = '/Interchange/Pipelines/DefaultGLTFAssetsPipeline.DefaultGLTFAssetsPipeline'

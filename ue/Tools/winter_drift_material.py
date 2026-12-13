@@ -1,0 +1,132 @@
+"""Build the ground drift master with PIE stopped. The patch stores depth in UV1.x in cm."""
+from pathlib import Path
+import sys
+
+import unreal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from material_graph_edit import batch, clear_expressions, quiet, require_no_play_session  # noqa: E402
+from material_weather_intent import exempt  # noqa: E402
+import precision_field  # noqa: E402
+from import_assets_materials import _coverage_default_texture  # noqa: E402
+from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints  # noqa: E402
+from terrain_splat_season import WORLD_MPC, SETTLED_SNOW_ROUGHNESS, TRACKS_HLSL  # noqa: E402
+
+ROOT = '/Game/Mattekar/RuntimeContent/Seasons'
+NAME = 'M_WinterDrift'
+
+# G is the journaled contact strength. Let the existing snow simulation decay it.
+# A zero transform means there is no window. Sample explicitly at mip 0 in WPO.
+COMPACTION = """
+float2 UV = AbsXY * WindowScale.xy + WindowOffset.xy;
+if (WindowScale.x > 0 && all(UV >= 0) && all(UV <= 1))
+{
+    return saturate(Texture2DSampleLevel(Window, WindowSampler, UV, 0).g);
+}
+return 0;
+"""
+
+PRESS = """
+// Leave a thin packed layer where the loose bank reached over bare ground.
+float Drop = (1 - Winter) * (Depth.x + 3) + Winter * Compaction * max(Depth.x - 0.8, 0.0);
+return float3(0, 0, -Drop);
+"""
+
+# Use the same grain and facets at the same world coordinates as the ground.
+COLOUR = """
+float Near = 1.0 - saturate(PixelDepth / 6000.0);
+float Grain = (AcWorldValueNoise2(LWCAbsXY, 21.0, 53.0) - 0.5) * Near +
+    (AcWorldValueNoise2(LWCAbsXY, 640.0, 59.0) - 0.5) * 0.9;
+float3 Snow = AcSnowAlbedo * (1.0 + 0.21 * Grain);
+// Map palette swatches are brighter than the terrain splat diffuse at ground level.
+float3 Underlay = Ground.rgb * 0.23;
+float GroundLum = dot(Underlay, float3(0.2126, 0.7152, 0.0722));
+Snow *= lerp(0.90, 1.04, saturate(GroundLum * 4.0));
+// At the skirt, match the packed terrain. Only a full crest gets the loose snow tint.
+Snow *= lerp(0.90, 1.0, smoothstep(0.0, 11.0, Depth.x));
+Glint = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
+Glint.x *= Winter * saturate(Depth.y * 2.0 - 1.0);
+Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
+float Cover = saturate(Winter);
+Snow = lerp(Snow, Underlay, 0.35 * saturate(1.0 - Depth.y));
+float3 Color = lerp(Underlay, Snow, Cover);
+""" + TRACKS_HLSL
+
+
+def build():
+    require_no_play_session('Building winter ground drifts')
+    path = ROOT + '/' + NAME
+    material = (unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path)
+                else unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+                    NAME, ROOT, unreal.Material, unreal.MaterialFactoryNew()))
+    edit = unreal.MaterialEditingLibrary
+    prop = unreal.MaterialProperty
+
+    def make(cls, x=0, y=0, **fields):
+        node = edit.create_material_expression(material, cls, x, y)
+        for key, value in fields.items():
+            quiet(node, key, value)
+        return node
+
+    def shader(channel, code, **inputs):
+        outputs = unreal.CustomMaterialOutputType
+        node = make(unreal.MaterialExpressionCustom, code=code,
+                    output_type=outputs.CMOT_FLOAT1 if channel is None else outputs.CMOT_FLOAT3)
+        if channel == prop.MP_BASE_COLOR:
+            quiet(node, 'include_file_paths', [precision_field.INCLUDE, SNOW_SHADING_INCLUDE])
+            glint = unreal.CustomOutput()
+            glint.set_editor_property('output_name', 'Glint')
+            glint.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+            node.set_editor_property('additional_outputs', [glint])
+        pins = []
+        for name in inputs:
+            pin = unreal.CustomInput()
+            quiet(pin, 'input_name', name)
+            pins.append(pin)
+        node.set_editor_property('inputs', pins)
+        for name, source in inputs.items():
+            if not edit.connect_material_expressions(source, '', node, name):
+                raise RuntimeError('Cannot connect ' + name)
+        if channel is not None and not edit.connect_material_property(node, '', channel):
+            raise RuntimeError('Cannot connect ' + str(channel))
+        return node
+
+    with batch(material) as compiled:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+        quiet(material, 'shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+        quiet(material, 'two_sided', False)
+        winter = make(unreal.MaterialExpressionCollectionParameter)
+        winter.set_editor_property('collection', unreal.load_asset(WORLD_MPC))
+        winter.set_editor_property('parameter_name', 'SeasonWinter')
+        absolute = precision_field.add_world_position_cm(make, WORLD_MPC, -900, 0)
+        xy = make(unreal.MaterialExpressionComponentMask, r=True, g=True, b=False, a=False)
+        edit.connect_material_expressions(absolute, '', xy, '')
+        depth = make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
+        window = make(unreal.MaterialExpressionTextureObjectParameter, parameter_name='SnowDepthBuffer',
+                      texture=unreal.load_asset(_coverage_default_texture(unreal.AssetToolsHelpers.get_asset_tools())),
+                      sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        contact = shader(None, COMPACTION, AbsXY=xy, Window=window,
+                         WindowScale=make(unreal.MaterialExpressionVectorParameter, parameter_name='SnowBufferScale'),
+                         WindowOffset=make(unreal.MaterialExpressionVectorParameter, parameter_name='SnowBufferOffset'))
+        snow = shader(prop.MP_BASE_COLOR, COLOUR, AbsXY=xy, Winter=winter, PixelDepth=make(unreal.MaterialExpressionPixelDepth),
+                      Ground=make(unreal.MaterialExpressionVertexColor), Depth=depth, Compaction=contact,
+                      NormalWS=make(unreal.MaterialExpressionVertexNormalWS))
+        shader(prop.MP_WORLD_POSITION_OFFSET, PRESS, Depth=depth, Winter=winter, Compaction=contact)
+        roughness = make(unreal.MaterialExpressionConstant, r=SETTLED_SNOW_ROUGHNESS)
+        edit.connect_material_property(roughness, '', prop.MP_ROUGHNESS)
+        apply_glints(material, snow)
+        edit.layout_material_expressions(material)
+        exempt(material, 'snow-shell')
+    if compiled.errors:
+        raise RuntimeError(str(compiled.errors))
+    errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(material)
+    if errors:
+        raise RuntimeError(str(errors))
+    if not unreal.EditorAssetLibrary.save_loaded_asset(material, False):
+        raise RuntimeError('Cannot save ' + path)
+    print('WINTER_DRIFT_SAVED', path)
+
+
+if __name__ == '__main__':
+    build()

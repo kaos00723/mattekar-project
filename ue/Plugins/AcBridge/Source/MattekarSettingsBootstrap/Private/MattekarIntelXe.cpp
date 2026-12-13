@@ -28,6 +28,7 @@ static TAutoConsoleVariable<int32> CVarXessTestFeatures(
 	ECVF_Default);
 
 static MattekarIntelXe::EModuleGate GModuleGate = MattekarIntelXe::EModuleGate::DisabledNoAdapter;
+static bool GbFrameGenerationDeferredToRestart = false;
 
 // The player's saved settings branch and the row read (MattekarPlayerSettings).
 static const TCHAR* const PlayerSettingsSection = TEXT("/Script/AcBridge.MattekarPlayerSettings");
@@ -173,6 +174,20 @@ namespace MattekarIntelXe
 			(VendorId == IntelVendorId && SavedUpscaler.Equals(TEXT("Auto"), ESearchCase::IgnoreCase));
 	}
 
+	bool DoesRestartEnableFrameGeneration(EModuleGate Gate, bool bFrameGenerationAllowed)
+	{
+		// EnabledIntel with FSR, DLSS or TSR saved, or another vendor without XeSS saved: the saved choice
+		// alone kept XeFG out. EnabledPickedByPlayer always allows it; the switch and the adapter do not
+		// change on a restart.
+		return !bFrameGenerationAllowed &&
+			(Gate == EModuleGate::EnabledIntel || Gate == EModuleGate::DisabledNotIntel);
+	}
+
+	bool IsFrameGenerationDeferredToRestart()
+	{
+		return GbFrameGenerationDeferredToRestart;
+	}
+
 	bool AreTestFeaturesEnabled()
 	{
 		return CVarXessTestFeatures.GetValueOnAnyThread() != 0;
@@ -262,6 +277,7 @@ static void DecideIntelXeModules()
 	GModuleGate = MattekarIntelXe::DecideModuleGate(bTestFeatures, VendorId, SavedUpscaler);
 	const bool bXeLLAllowed = MattekarIntelXe::IsModuleGateEnabled(GModuleGate);
 	const bool bXeFGAllowed = MattekarIntelXe::IsFrameGenerationAllowed(GModuleGate, VendorId, SavedUpscaler);
+	GbFrameGenerationDeferredToRestart = MattekarIntelXe::DoesRestartEnableFrameGeneration(GModuleGate, bXeFGAllowed);
 	if (!bXeLLAllowed)
 	{
 		FCommandLine::Append(TEXT(" -XeLLDisabled"));
@@ -318,6 +334,14 @@ bool FMattekarIntelXeModuleGateTest::RunTest(const FString&)
 	TestTrue(TEXT("XeFG: NVIDIA, XeSS"), IsFrameGenerationAllowed(EGate::EnabledPickedByPlayer, Nvidia, TEXT("XeSS")));
 	TestFalse(TEXT("XeFG: switch off"), IsFrameGenerationAllowed(EGate::DisabledBySwitch, Intel, TEXT("Auto")));
 	TestFalse(TEXT("XeFG: NVIDIA, Auto"), IsFrameGenerationAllowed(EGate::DisabledNotIntel, Nvidia, TEXT("Auto")));
+	// Gated off only by the saved upscaler: a restart with XeSS saved loads XeFG, so the menu says so
+	// rather than "not supported" (an Arc player who switched TSR -> XeSS in the menu saw that).
+	using MattekarIntelXe::DoesRestartEnableFrameGeneration;
+	TestTrue(TEXT("restart: Intel, TSR saved"), DoesRestartEnableFrameGeneration(EGate::EnabledIntel, false));
+	TestTrue(TEXT("restart: NVIDIA, Auto saved"), DoesRestartEnableFrameGeneration(EGate::DisabledNotIntel, false));
+	TestFalse(TEXT("no restart: XeFG was allowed"), DoesRestartEnableFrameGeneration(EGate::EnabledIntel, true));
+	TestFalse(TEXT("no restart: switch off"), DoesRestartEnableFrameGeneration(EGate::DisabledBySwitch, false));
+	TestFalse(TEXT("no restart: no adapter"), DoesRestartEnableFrameGeneration(EGate::DisabledNoAdapter, false));
 	return true;
 }
 

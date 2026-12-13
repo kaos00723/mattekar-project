@@ -12,6 +12,7 @@
 #include "AcFrameContext.h"
 #include "AcObjectMirror.h"
 #include "AcCharacterPresentationDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcWeatherDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarRenditionSubsystem.h"
@@ -731,6 +732,41 @@ void UAcSurfaceResponseDomain::AdvanceTerrainSnowTile(uint32 LandblockWord,
 		TerrainSnowFallIntegral - Tile->FallIntegral));
 	const float DryDelta = static_cast<float>(FMath::Max(0.0,
 		TerrainSnowDryIntegral - Tile->DryIntegral));
+	// #7913: a tile last advanced before a season change splits its catch-up at each change since its
+	// cursor; every span settles through the gate of the season that held during it, so a storm before
+	// Winter came on cannot pour through the gate Winter opened, and the snow Winter let settle survives
+	// Winter going off. The last span uses the live window gate. Without snowfall in a span its gate
+	// does not matter (dry time is all the time), so no gate is built for it.
+	TArray<AcSurfaceMath::SnowSeasonFence, TInlineAllocator<MaxSeasonFences>> Fences;
+	for (const FAcSnowSeasonFence& Fence : SeasonFences)
+	{
+		if (Fence.TotalIntegral > Tile->TotalIntegral)
+		{
+			Fences.Add({{Fence.TotalIntegral, Fence.FallIntegral, Fence.DryIntegral}, Fence.SeasonBefore});
+		}
+	}
+	const AcSurfaceMath::SnowIntegrals Record{Tile->TotalIntegral, Tile->FallIntegral, Tile->DryIntegral};
+	const AcSurfaceMath::SnowIntegrals Now{TerrainSnowTotalIntegral, TerrainSnowFallIntegral, TerrainSnowDryIntegral};
+	// Past seasons' gates for this block, built once per catch-up. A failed build leaves that gate closed:
+	// its spans only melt, which can lose snow but never invents it.
+	constexpr int32 SeasonCount = static_cast<int32>(EAcSeason::Winter) + 1;
+	TArray<uint8> PastGates[SeasonCount];
+	AcSurfaceMath::SnowIntegrals From = Record;
+	for (const AcSurfaceMath::SnowSeasonFence& Fence : Fences)
+	{
+		const bool bSnowed = AcSurfaceMath::IntegralSpanBetween(Record.Fall, From.Fall, Fence.At.Fall) > 0.0;
+		TArray<uint8>& PastGate = PastGates[FMath::Min<int32>(Fence.SeasonBefore, SeasonCount - 1)];
+		if (bSnowed && Fence.SeasonBefore != SnowGateSeason && PastGate.IsEmpty() && Streamer)
+		{
+			if (!Streamer->BuildSeasonSnowGate(LandblockWord, 0, SnowGateTexelsPerBlock, Fence.SeasonBefore,
+					LastSnowClimateOverride, PastGate) ||
+				PastGate.Num() != SnowGateTexelsPerBlock * SnowGateTexelsPerBlock)
+			{
+				PastGate.Reset();
+			}
+		}
+		From = Fence.At;
+	}
 	float DepthSum = 0.0f;
 	for (int32 Y = 0; Y < TerrainHistoryTileSize; ++Y)
 	{
@@ -744,8 +780,24 @@ void UAcSurfaceResponseDomain::AdvanceTerrainSnowTile(uint32 LandblockWord,
 				GateY * SnowGateResolution + GateX]) / 255.0f;
 			const int32 TileIndex = AcSurfaceMath::HistoryTileIndex(
 				X, Y, TerrainHistoryTileSize);
-			const float Depth = AcSurfaceMath::AdvanceSnowDepthIntegrals(
-				DecodeSnowDepth(Tile->Depth[TileIndex]), Gate, TotalDelta, FallDelta, DryDelta);
+			float Depth = 0.0f;
+			if (!Fences.IsEmpty())
+			{
+				const int32 BlockIndex = (GateY - WindowBlockY * SnowGateTexelsPerBlock) * SnowGateTexelsPerBlock +
+					(GateX - WindowBlockX * SnowGateTexelsPerBlock);
+				Depth = AcSurfaceMath::AdvanceSnowDepthAcrossFences(DecodeSnowDepth(Tile->Depth[TileIndex]), Record,
+					Fences.GetData(), Fences.Num(), Now, SnowGateSeason, [&](uint8 SpanSeason)
+					{
+						if (SpanSeason == SnowGateSeason) { return Gate; }
+						const TArray<uint8>& PastGate = PastGates[FMath::Min<int32>(SpanSeason, SeasonCount - 1)];
+						return PastGate.IsValidIndex(BlockIndex) ? static_cast<float>(PastGate[BlockIndex]) / 255.0f : 0.0f;
+					});
+			}
+			else
+			{
+				Depth = AcSurfaceMath::AdvanceSnowDepthIntegrals(
+					DecodeSnowDepth(Tile->Depth[TileIndex]), Gate, TotalDelta, FallDelta, DryDelta);
+			}
 			Tile->Depth[TileIndex] = EncodeSnowDepth(Depth);
 			DepthSum += Depth;
 		}

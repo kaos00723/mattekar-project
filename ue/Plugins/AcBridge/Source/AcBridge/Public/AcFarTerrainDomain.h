@@ -5,6 +5,7 @@
 #include "AcFarTerrainDomain.generated.h"
 
 class AActor;
+class UAcSeasonDomain;
 class UAcWorldStreamer;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
@@ -17,7 +18,8 @@ class UProceduralMeshComponent;
  * landblocks rebuilt only where the player's block, the window or the far radius changed what they draw. Ground
  * only: no objects, collision, shadows or Lumen. The weather fog reaches it (the cutoff stands past it) and the
  * horizon ring stands behind it. Hidden indoors, in portal space and out of world.
- * Registered after the world streamer, whose terrain record it reads.
+ * Registered after the world streamer, whose terrain record it reads, and the season domain, whose settled cover
+ * colours the tiles (a season change rebuilds them).
  */
 UCLASS()
 class ACBRIDGE_API UAcFarTerrainDomain final : public UAcDomain
@@ -44,6 +46,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcWorldStreamer> Streamer = nullptr;
+	/** The season, whose terrain cover colours the tiles (ADR 0062); registered before this domain. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAcSeasonDomain> Season = nullptr;
 	/** The tiles' one material: M_AcFarTerrain with the tone the cvars set. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> Material = nullptr;
@@ -68,6 +73,8 @@ private:
 		float HazeDesaturation = -1.0f;
 		float FadeStartCm = -1.0f;
 		float FadeEndCm = -1.0f;
+		/** The season's winter weight (ADR 0062): how far the tiles' winter cover whitens them. */
+		float SeasonWinter = -1.0f;
 		bool operator==(const FTone& Other) const = default;
 	};
 	FTone AppliedTone;

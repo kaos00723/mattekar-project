@@ -13,7 +13,7 @@ from runtime_material_defaults import pin_runtime_texture_defaults
 # and each run builds from their current source.
 for _stale_splat_stage in (
         "terrain_splat_inputs", "terrain_splat_weather_inputs", "terrain_splat_water", "terrain_splat_tundra",
-        "terrain_splat_volcanic", "terrain_splat_surface_response"):
+        "terrain_splat_volcanic", "terrain_splat_surface_response", "terrain_splat_season"):
     sys.modules.pop(_stale_splat_stage, None)
 from terrain_splat_inputs import (
     TERRAIN_BLEND_GATHER_HLSL as TERRAIN_BLEND_GATHER_HLSL,
@@ -26,6 +26,7 @@ from terrain_splat_water import build_classic_water
 from terrain_splat_tundra import TUNDRA_BEDROCK_GRADE, build_tundra_ground  # noqa: F401
 from terrain_splat_volcanic import build_volcanic_ground
 from terrain_splat_surface_response import build_surface_response
+from terrain_splat_season import apply_settled_snow
 from import_assets_materials import (
     RUNTIME_CONTENT_ROOT,
     TerrainBaker_RoadType as TerrainBaker_RoadType,
@@ -221,6 +222,8 @@ def build_splat_array_material(tools, array_obj, idx_default, wt_default, mpc_ob
     if mf_obj:
         import obsidian_plains_material
         obsidian_plains_material.compose(mat)
+        # ADR 0062: settled Winter snow, the same patch every regional copy of this master takes.
+        apply_settled_snow(mat)
     MEL.delete_unused_expressions(mat)
     pin_runtime_texture_defaults(mat)
     MEL.recompile_material(mat)

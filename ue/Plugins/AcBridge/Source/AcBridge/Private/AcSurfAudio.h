@@ -40,6 +40,7 @@ private:
 	{
 		FVector Break = FVector::ZeroVector;
 		FVector Shore = FVector::ZeroVector;
+		float Exposure = 1.0f;
 		int32 BreakCycle = MIN_int32;
 		int32 WashCycle = MIN_int32;
 	};
@@ -64,6 +65,7 @@ private:
 	TOptional<FVector> SearchCentre;
 	uint64 SearchResidencyRevision = 0;
 	float CoastDistance = 0.0f;
+	float BedGain = 0.0f;
 	float LastClock = -1.0f;
 	float LastUpdate = -1.0f;
 };

@@ -1,0 +1,167 @@
+"""The master of winter's lying snow slabs on roofs and tops (ADR 0062, #7940).
+
+UAcWinterRoofSnow attaches a generated slab (AcWinterRoofSnowMesh) under each snowy outdoor placement while Winter
+is in effect, and hides it otherwise, so this master needs no season gate of its own. The slab's vertex colour
+carries its depth (R, 255 = 51 cm) and its rolled edge (G). Stable patches on the slab's metre grid (UV0)
+modulate the same settled snow and world-space facets as the underlying cap. Snow takes no rain.
+
+Run in the editor with PIE stopped: py ue/Tools/winter_roof_snow_material.py
+"""
+from pathlib import Path
+import sys
+
+import unreal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from material_graph_edit import batch, clear_expressions, require_no_play_session  # noqa: E402
+from material_weather_intent import exempt  # noqa: E402
+import precision_field  # noqa: E402
+from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_surface_glints  # noqa: E402
+
+ROOT = '/Game/Mattekar/RuntimeContent/Seasons'
+NAME = 'M_WinterRoofSnow'
+
+
+def retain_roof_surfaces():
+    """Run after reimporting the kits. Keep only faces the underlying shell cannot approximate."""
+    require_no_play_session('Retaining winter roof surfaces')
+    root = '/Game/Mattekar/Rendition/Holtburg/'
+    meshes = ['Tavern/SM_Roof', 'Fixtures/SM_Well']
+    meshes += ['Fixtures/Props/SM_railing_' + part + '_oak' for part in ('open_rail', 'post', 'end_panel')]
+    meshes += ['Fixtures/Props/SM_alchemy_forge_' + part for part in ('wood', 'stone', 'crucible')]
+    for prefix in ('Grocer/SM_', 'Town/Remaster/SM_Barn', 'Town/Remaster/SM_Fletcher', 'Town/Remaster/SM_Mage'):
+        meshes += [prefix + 'Thatch_' + side for side in ('east', 'west')]
+    for name in meshes:
+        mesh = unreal.load_asset(root + name)
+        if not isinstance(mesh, unreal.StaticMesh):
+            raise RuntimeError('Missing winter roof surface ' + name)
+        if not mesh.get_editor_property('allow_cpu_access'):
+            mesh.set_editor_property('allow_cpu_access', True)
+            if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
+                raise RuntimeError('Could not retain ' + name)
+            print('WINTER_ROOF_RETAINED', name)
+
+
+COLOR_HLSL = """
+// Two octaves of value noise on the slab's own metre grid, hashed on integer cells.
+float Patches = 0.0;
+float Weight = 0.6;
+float Scale = 0.8;
+[unroll] for (int Octave = 0; Octave < 2; ++Octave)
+{
+    float2 P = UV * Scale + Octave * 13.7;
+    float2 I = floor(P);
+    float2 F = P - I;
+    F = F * F * (3.0 - 2.0 * F);
+    float Corner[4];
+    [unroll] for (int K = 0; K < 4; ++K)
+    {
+        int2 C = (int2)I + int2(K & 1, K >> 1);
+        uint H = (uint)C.x * 1664525u + (uint)C.y * 1013904223u;
+        H ^= H >> 16; H *= 0x7feb352du; H ^= H >> 15; H *= 0x846ca68bu; H ^= H >> 16;
+        Corner[K] = (float)(H & 0xffffffu) / 16777216.0;
+    }
+    Patches += lerp(lerp(Corner[0], Corner[1], F.x), lerp(Corner[2], Corner[3], F.x), F.y) * Weight;
+    Weight = 0.4;
+    Scale = 3.1;
+}
+// Thin snow at the edge of the cover reads a touch greyer, as packed and wind-worn.
+float Fresh = saturate(Depth * 255.0 * 0.2 / 12.0);
+float3 Snow = AcSnowAlbedo * lerp(0.90, 1.0, Patches) * lerp(0.94, 1.0, Fresh);
+Roughness = AC_SNOW_ROUGHNESS;
+Specular = AC_SNOW_SPECULAR;
+return AcSnowShadeAlbedo(Snow, Parameters.TangentToWorld[2], 1.0, Parameters.CameraVector);
+"""
+
+
+def _node(material, cls, x, y, **properties):
+    node = unreal.MaterialEditingLibrary.create_material_expression(material, cls, x, y)
+    for key, value in properties.items():
+        node.set_editor_property(key, value)
+    return node
+
+
+def _connect(source, output, target, pin):
+    if not unreal.MaterialEditingLibrary.connect_material_expressions(source, output, target, pin):
+        raise RuntimeError('Winter roof snow: cannot connect ' + pin)
+
+
+def build():
+    require_no_play_session('Building the winter roof snow master')
+    path = ROOT + '/' + NAME
+    material = unreal.load_asset(path)
+    if not material:
+        material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(NAME, ROOT, unreal.Material,
+                                                                          unreal.MaterialFactoryNew())
+    if not material:
+        raise RuntimeError('Cannot create ' + path)
+    clear_expressions(material)
+    mel = unreal.MaterialEditingLibrary
+    prop = unreal.MaterialProperty
+    with batch(material) as compiled:
+        material.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
+        material.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+        material.set_editor_property('two_sided', False)
+        uv = _node(material, unreal.MaterialExpressionTextureCoordinate, -900, 0)
+        vertex = _node(material, unreal.MaterialExpressionVertexColor, -900, 160)
+        colour = _node(material, unreal.MaterialExpressionCustom, -500, 0, description='Winter roof snow colour',
+                       output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, code=COLOR_HLSL,
+                       include_file_paths=[SNOW_SHADING_INCLUDE])
+        outputs = []
+        for name in ('Roughness', 'Specular'):
+            entry = unreal.CustomOutput()
+            entry.set_editor_property('output_name', name)
+            entry.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+            outputs.append(entry)
+        colour.set_editor_property('additional_outputs', outputs)
+        inputs = []
+        for name in ('UV', 'Depth'):
+            entry = unreal.CustomInput()
+            entry.set_editor_property('input_name', name)
+            inputs.append(entry)
+        colour.set_editor_property('inputs', inputs)
+        _connect(uv, '', colour, 'UV')
+        _connect(vertex, 'R', colour, 'Depth')
+        for output, channel in (('', prop.MP_BASE_COLOR), ('Roughness', prop.MP_ROUGHNESS),
+                                ('Specular', prop.MP_SPECULAR)):
+            if not mel.connect_material_property(colour, output, channel):
+                raise RuntimeError('Winter roof snow: cannot connect ' + str(channel))
+        position = precision_field.add_world_position_cm(
+            lambda cls, x, y: _node(material, cls, x, y), '/Game/Mattekar/RuntimeContent/MPC_AcWorld', -900, 360)
+        apply_surface_glints(material, lambda: position, 'float W = 1.0;', {})
+        # The dedicated slab uses its own primitive data, separate from the cap
+        # on the placement. Only the outer band needs partial coverage.
+        weight = _node(material, unreal.MaterialExpressionScalarParameter, -700, 820,
+                       parameter_name='RoofSnowWeight', default_value=1.0,
+                       use_custom_primitive_data=True, primitive_data_index=0)
+        pin = unreal.CustomInput()
+        pin.set_editor_property('input_name', 'Weight')
+        mask = _node(material, unreal.MaterialExpressionCustom, -450, 820,
+                     description='Blend into material snow at range', inputs=[pin],
+                     output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                     include_file_paths=['/Engine/Private/RandomInterleavedGradientNoise.ush'],
+                     code="""
+#if PIXELSHADER
+if (Weight < 1.0)
+    return Weight > InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8) ? 1.0 : 0.0;
+#endif
+return 1.0;
+""")
+        _connect(weight, '', mask, 'Weight')
+        if not mel.connect_material_property(mask, '', prop.MP_OPACITY_MASK):
+            raise RuntimeError('Cannot connect roof snow fade')
+        exempt(material, 'snow-shell')
+    if compiled.errors:
+        raise RuntimeError(NAME + ': ' + str(compiled.errors))
+    errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(material)
+    if errors:
+        raise RuntimeError(NAME + ': ' + str(errors))
+    if not unreal.EditorAssetLibrary.save_loaded_asset(material, False):
+        raise RuntimeError('Could not save ' + path)
+    print('WINTER_ROOF_SNOW_SAVED', path)
+    return material
+
+
+if __name__ == '__main__':
+    retain_roof_surfaces()
+    build()

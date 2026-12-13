@@ -226,14 +226,17 @@ class TerrainControl:
         # after decoding, and the bank/road neighbourhood scans re-sample each texel
         # dozens of times, so the lookup replaces the wrap-and-index arithmetic.
         self._samples: dict[tuple[int, int, int], tuple[int, int, int, int]] = {}
-        # (word, bank) -> padded 0/1 water-bank plane, or None when a neighbour block is
+        # (word, bank) -> the block's water-bank bit rows, or None when a neighbour block is
         # absent and the per-point scan must keep its own failure behaviour. Both caches
         # are bounded: a compact-coverage worker reuses one control across a region.
-        self._water_bank_planes: dict[tuple[int, int], bytes | None] = {}
+        self._water_bank_planes: dict[tuple[int, int], tuple[int, ...] | None] = {}
+        # word -> the block's near-road bit rows (production_temperate_v1._road_near_rows).
+        self._road_near_rows: dict[int, tuple[int, ...] | None] = {}
 
     def __getstate__(self) -> dict[str, Any]:
         # The caches are derived and bounded; a worker process refills what it samples.
-        return dict(self.__dict__, _decoded={}, _samples={}, _water_bank_planes={})
+        return dict(self.__dict__, _decoded={}, _samples={}, _water_bank_planes={},
+                    _road_near_rows={})
 
     def decode(self, word: int) -> tuple[bytes, bytes]:
         cached = self._decoded.get(word)

@@ -14,6 +14,7 @@ from material_graph_edit import batch, quiet, require_no_play_session
 import material_weather_intent
 from obsidian_plains_material import DESCRIPTION, connect
 import section_preserving_lods
+from terrain_splat_season import apply_settled_snow
 
 ROOT = "/Game/Mattekar/Rendition/WorldArt/Wetland"
 SHARED = ROOT + "/Shared"
@@ -142,6 +143,7 @@ def terrain(folder, site, maps, images):
         quiet(node, "code", shader + "\n" + node_for(native).get_editor_property("code"))
     if build.errors:
         raise RuntimeError(str(build.errors))
+    apply_settled_snow(master)
     save(master)
     for tier in ("Off", "Low", "High", "Ultra"):
         for family in ("Common", "NoVolcanic", "Volcanic"):

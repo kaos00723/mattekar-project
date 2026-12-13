@@ -186,6 +186,8 @@ struct FAcNativeGameplayText
 	EAcNativeEmote Emote = EAcNativeEmote::None;
 	// The target passed to Decal's AddChatText or AddChatTextRaw. Zero uses chat filters.
 	uint32 DecalChatTarget = 0;
+	// A Decal plugin wrote the line (AddChatText, AddChatTextRaw or AddStatusText); its chat type is only its color.
+	bool bDecalPlugin = false;
 };
 
 struct FAcNativeGameplayStatus

@@ -200,11 +200,11 @@ inline int32 GetAcRegionTheme(uint64 Piece, uint32 Seed)
 
 // A rotating score's tracks (Music card 104): an approved score and its alternate tracks of the
 // same land (two alternates for Grassland and Highlands, four for Forest, plus the three-track
-// interior/region and four-track Citadel and town rotations) with an energy and character of their
-// own. A piece plays one track, and pieces take turns like a named region's themes (GetAcRegionTheme).
-// Each track keeps its own grid, tempo and key, as a venue's pieces do, so its piece still runs
-// about three minutes with about ten seconds of rest. Scores are written in D; RootOffset is the
-// key a track sounds in.
+// interior/region and four-track Citadel, Cavern and town rotations) with an energy and character
+// of their own. A piece plays one track, and pieces take turns like a named region's themes
+// (GetAcRegionTheme). Each track keeps its own grid, tempo and key, as a venue's pieces do, so
+// its piece still runs about three minutes with about ten seconds of rest. Scores are written in D;
+// RootOffset is the key a track sounds in.
 // UnitsPerBar is the grid a bar steps: six for 6/8 and 3/4, eight for 4/4 in eighths or 2/4 in
 // sixteenths, seven for 7/8.
 struct FAcLandscapeTrack
@@ -355,11 +355,20 @@ inline constexpr FAcLandscapeTrack AcCitadelTorchlitKeepTrack{120, 2, 3, 4, 12, 
 inline constexpr FAcLandscapeTrack AcCitadelWatchmansVaultTrack{156, 2, 4, 4, 12, 5, 3, 0, 8};
 // "Iron Battlements": 4/4 at quarter = 108, five sixteen-bar statements (about 178 s) and four rest bars (9 s).
 inline constexpr FAcLandscapeTrack AcCitadelIronBattlementsTrack{216, 2, 4, 4, 16, 5, 4, 0, 8};
+// Cavern dungeon rotation: the approved 6/8 ocarina/flute track plus three contrasting subterranean tracks.
+// Approved Cavern: 6/8 at dotted-quarter = 96, seven twenty-bar statements (175 s) and eight rest bars (10 s).
+inline constexpr FAcLandscapeTrack AcCavernApprovedTrack{288, 3, 6, 8, 20, 7, 8, 0, 6};
+// "Crystal Grotto": 4/4 at quarter = 66, five ten-bar statements (about 182 s) and three rest bars (11 s).
+inline constexpr FAcLandscapeTrack AcCavernCrystalGrottoTrack{132, 2, 4, 4, 10, 5, 3, 0, 8};
+// "Dank Hollows": 4/4 at quarter = 74, four twelve-bar statements (about 156 s) and three rest bars (10 s).
+inline constexpr FAcLandscapeTrack AcCavernDankHollowsTrack{148, 2, 4, 4, 12, 4, 3, 0, 8};
+// "Deep Chasm": 4/4 at quarter = 96, four sixteen-bar statements (160 s) and four rest bars (10 s).
+inline constexpr FAcLandscapeTrack AcCavernDeepChasmTrack{192, 2, 4, 4, 16, 4, 4, 0, 8};
 
 // The scores whose pieces take turns between tracks, each with its own place in its pieces.
 enum class EAcMusicRotation : int32
 {
-	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Count
+	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Count
 };
 inline constexpr int32 AcMusicRotations = static_cast<int32>(EAcMusicRotation::Count);
 
@@ -368,18 +377,19 @@ inline constexpr int32 AcMusicRotations = static_cast<int32>(EAcMusicRotation::C
 inline bool DoesAcRotationRestartOnEntry(EAcMusicRotation Rotation)
 {
 	return Rotation == EAcMusicRotation::StoneBelow || Rotation == EAcMusicRotation::ResinDark
-		|| Rotation == EAcMusicRotation::Citadel
+		|| Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
 		|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
 		|| Rotation == EAcMusicRotation::Gharundim;
 }
 
-// How many tracks a rotation's pieces take turns between: five for Forest, four for Citadel and
-// each town culture, else three.
+// How many tracks a rotation's pieces take turns between: five for Forest, four for Citadel, Cavern
+// and each town culture, else three.
 inline int32 GetAcRotationTrackCount(EAcMusicRotation Rotation)
 {
 	return Rotation == EAcMusicRotation::Forest ? 5
-		: (Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Aluvian
-			|| Rotation == EAcMusicRotation::Sho || Rotation == EAcMusicRotation::Gharundim)
+		: (Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
+			|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
+			|| Rotation == EAcMusicRotation::Gharundim)
 		? 4 : AcRegionThemes;
 }
 
@@ -397,6 +407,9 @@ inline const FAcLandscapeTrack& GetAcRotationTrack(EAcMusicRotation Rotation, in
 	case EAcMusicRotation::Citadel:
 		return Track == 1 ? AcCitadelTorchlitKeepTrack : Track == 2 ? AcCitadelWatchmansVaultTrack
 			: Track == 3 ? AcCitadelIronBattlementsTrack : AcCitadelApprovedTrack;
+	case EAcMusicRotation::Cavern:
+		return Track == 1 ? AcCavernCrystalGrottoTrack : Track == 2 ? AcCavernDankHollowsTrack
+			: Track == 3 ? AcCavernDeepChasmTrack : AcCavernApprovedTrack;
 	case EAcMusicRotation::Aluvian:
 		return Track == 1 ? AcAluvianLamplightTrack : Track == 2 ? AcAluvianFairDayTrack
 			: Track == 3 ? AcAluvianLuteWalkTrack : AcAluvianMarketTrack;

@@ -3,6 +3,7 @@
 #include "Util/AcRainGustMath.h"
 #include "Util/AcWeatherMath.h"
 #include "Util/AcSkyCharacter.h"
+#include "AcEnvironmentPresentationTypes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -175,6 +176,16 @@ bool FAcSkyCharacterTest::RunTest(const FString& Parameters)
 	}
 	const AcSkyCharacter::FSkyLook Half = AcSkyCharacter::Resolve(777.0, 0.9f, 0.25f, 1.0f, nullptr, &ForceDriftClear);
 	TestEqual(TEXT("A smaller amplitude clears only part way"), Half.Coverage, 0.9f + (AcSkyCharacter::ClearCoverage - 0.9f) * 0.5f);
+	// #7947: Winter makes temperate land snow climate, which resolves the snow family at zero
+	// intensity under a clear sky. That must drift like the same sky with Winter off.
+	using EFamily = EAcEnvironmentPrecipitationFamilyV1;
+	TestTrue(TEXT("A clear sky drifts"), AcSkyCharacter::IsDriftAllowed(true, EFamily::None, 0.0f));
+	TestTrue(TEXT("Snow land under a clear sky drifts like it"), AcSkyCharacter::IsDriftAllowed(true, EFamily::Snow, 0.0f));
+	TestFalse(TEXT("Falling snow keeps the authored sky"), AcSkyCharacter::IsDriftAllowed(true, EFamily::Snow, 0.3f));
+	TestFalse(TEXT("Rain keeps the authored sky"), AcSkyCharacter::IsDriftAllowed(true, EFamily::Rain, 0.5f));
+	TestFalse(TEXT("Dust keeps the authored sky even when calm"), AcSkyCharacter::IsDriftAllowed(true, EFamily::Dust, 0.0f));
+	TestFalse(TEXT("Ash keeps the authored sky even when calm"), AcSkyCharacter::IsDriftAllowed(true, EFamily::Ash, 0.0f));
+	TestFalse(TEXT("A raining profile never drifts"), AcSkyCharacter::IsDriftAllowed(false, EFamily::Snow, 0.0f));
 	return true;
 }
 #endif

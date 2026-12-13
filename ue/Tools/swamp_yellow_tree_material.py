@@ -64,5 +64,9 @@ def build(material,role,bark_texture,leaf_texture,bark_code):
                 quiet(node,'description','Wetland '+role+' normal')
             elif description=='Only leaves transmit light' and role=='Bark':
                 quiet(node,'code','return float3(0,0,0);')
+        if role=='Leaves':
+            # Last, over the finished colour and motion: the winter bare crown (ADR 0062).
+            from seasonal_vegetation_material import bare_broadleaf
+            bare_broadleaf(material,'all')
     if graph.errors:raise RuntimeError('Wetland '+role+' shaders: '+str(graph.errors))
     return material

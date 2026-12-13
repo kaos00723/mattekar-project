@@ -1,0 +1,106 @@
+#pragma once
+
+#include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
+#include "/Engine/Private/RandomInterleavedGradientNoise.ush"
+
+// X: ice coverage. Y: thickness from the clear lip to the bank, then
+// negative distance back onto the bank for the shaded melt line.
+// Z: clear shallows over dormant duckweed. W: frost on the exposed wet bank.
+// The terrain still draws underneath. Never cut a hole in it or move a vertex.
+float4 AcShoreIceBand(FWSVector2 Position, float Winter, float Coverage, float TypeWeight,
+    float ClassGate, float Marsh, float Speed, float ShoreDistance)
+{
+    // Derived water carries freshwater as 77/255 and the shallowest sea as 102/255.
+    // Reconstructed lakes and ponds carry 255 with their ocean foam gate off.
+    bool lake = TypeWeight > 0.98 && ClassGate < 0.01;
+    bool fresh = TypeWeight > 0.26 && TypeWeight < 0.32;
+    [branch] if (Winter <= 0.0 || (!fresh && !lake) || Coverage <= 0.0)
+    {
+        return 0.0;
+    }
+
+    // The terrain owns the shallow fringe, including a copy of the duckweed.
+    // Lay the same open water over that copy when the summer film retreats.
+    float clear = Winter * smoothstep(0.28, 0.37, Marsh) * smoothstep(0.49, 0.54, Coverage);
+    [branch] if (Speed > 0.60 || (lake ? ShoreDistance > 0.55 : Coverage > 0.81))
+    {
+        return float4(0, 0, clear, 0);
+    }
+
+    // A 24 m cell's halfway contour is the bank. Terrain detail feathers
+    // the waterline across it. Offline bodies have a separate distance field.
+    float bay = AcWorldValueNoise2(Position, 650.0, 108.0);
+    float flake = AcWorldValueNoise2(Position, 105.0, 109.0);
+    float chips = AcWorldValueNoise2(Position, 24.0, 110.0);
+    float calm = 1.0 - smoothstep(0.43, 0.60, Speed);
+    float extent = (0.02 + 0.20 * bay + 0.055 * (flake - 0.5) + 0.012 * (chips - 0.5)) * calm * Winter;
+    float bank = lake ? 0.5 : 0.455 + 0.03 * (chips - 0.5);
+    float outward = lake ? ShoreDistance * 0.65 : Coverage - bank;
+    float edge = extent - outward;
+    float cover = smoothstep(bank - 0.008, bank + 0.008, Coverage) * smoothstep(0.0, 0.005, edge);
+    // Keep the sheet continuous across the muddy line. Shade its gradient in
+    // colour instead of screening between dark terrain and bright frost.
+    if (!lake && outward < 0.0)
+    {
+        float frost = smoothstep(0.002, 0.035 + 0.025 * flake, Coverage);
+        return float4(0, outward, 0, frost * calm * Winter);
+    }
+    return float4((lake ? cover : smoothstep(0.0, 0.005, edge)) * Winter * calm,
+        saturate(edge / max(extent, 0.01)), clear, 0);
+}
+
+// Distance to the nearest split between uneven plates. Use a bounded lattice
+// so the fine cracks stay attached to the shore across origin rebases.
+float AcIceFracture(FWSVector2 Position, float Warp)
+{
+    FWSVector2 units = WSMultiply(Position, float2(1.0 / 235.0, 1.0 / 134.0));
+    float2 local = WSFracDemote(units) + float2(0.11, -0.14) * (Warp - 0.5);
+    float2 cell = round(WSFracDemote(WSMultiplyByPow2(WSFloor(units), 1.0 / 4096.0)) * 4096.0);
+    float first = 9.0;
+    float second = 9.0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    {
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            float2 p = float2(x, y);
+            float2 id = frac((cell + p) / 4096.0) * 4096.0;
+            float2 delta = p + 0.12 + 0.76 * AcHash33(float3(id, 71.0)).xy - local;
+            float d = dot(delta, delta);
+            second = min(second, max(first, d));
+            first = min(first, d);
+        }
+    }
+    return sqrt(second) - sqrt(first);
+}
+
+float3 AcShoreIceSurface(FWSVector2 Position, float4 Ice, float3 Water, float3 InNormal,
+    float InRough, float InSpec, out float3 SurfaceNormal, out float Rough, out float Spec)
+{
+    SurfaceNormal = InNormal;
+    Rough = InRough;
+    Spec = InSpec;
+    [branch] if (Ice.x + Ice.w <= 0.0) { return Water; }
+
+    float grain = AcWorldValueNoise2(Position, 9.0, 111.0);
+    float drift = AcWorldValueNoise2(Position, 82.0, 112.0);
+    SurfaceNormal = float3(0.0, 0.0, 1.0);
+    [branch] if (Ice.w > 0.0)
+    {
+        Rough = 0.86;
+        Spec = 0.11;
+        float3 snow = float3(0.64, 0.68, 0.72) * (0.66 + 0.21 * drift + 0.13 * grain);
+        float3 silt = float3(0.067, 0.053, 0.042) * (0.78 + 0.44 * grain);
+        float distance = -Ice.y * (0.86 + 0.28 * drift);
+        float3 wet = lerp(float3(0.30, 0.34, 0.38), silt, smoothstep(0.0, 0.012, distance));
+        return lerp(wet, snow, smoothstep(0.012, 0.039, distance));
+    }
+    float dust = smoothstep(0.87, 1.09, Ice.y + 0.19 * (drift - 0.5) + 0.10 * (grain - 0.5));
+    // Short, scattered hairlines. Blank spans break up the closed cell outlines.
+    float gap = AcIceFracture(Position, drift + 0.09 * grain);
+    float crack = (1.0 - smoothstep(0.001, 0.008, gap)) * smoothstep(0.42, 0.65, drift);
+    float3 glass = lerp(Water, float3(0.099, 0.151, 0.198), 0.09 + 0.61 * Ice.y + 0.06 * drift);
+    glass += float3(0.064, 0.072, 0.081) * crack;
+    Rough = lerp(0.13 + 0.03 * drift, 0.68, dust);
+    Spec = lerp(0.23, 0.10, dust);
+    return lerp(glass, float3(0.48, 0.53, 0.57), dust);
+}

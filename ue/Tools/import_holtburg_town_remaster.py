@@ -212,7 +212,7 @@ def build_surfaces():
     from import_holtburg_barn_iron import build_materials as iron_materials
     iron_materials(SOURCE)
     surface_materials(maps)
-    roof=material({'floor':maps['floor']},SOURCE/'roof.hlsl',0,roof_weather=True)
+    roof=material({'floor':maps['floor']},SOURCE/'roof.hlsl',0,roof_weather=True,winter_cap='painted_shingle')
     saved=unreal.AcHoltburgPreviewLibrary.promote_holtburg_material(roof,ROOT+'/M_Roof')
     if not saved or not unreal.EditorAssetLibrary.save_loaded_asset(saved):
         raise RuntimeError('Cannot save town roof')
@@ -220,7 +220,7 @@ def build_surfaces():
     reeds={channel:unreal.load_asset('/Game/Mattekar/Rendition/Holtburg/Grocer/T_Thatch_'+channel)
            for channel in ('base','normal')}
     if not all(reeds.values()):raise RuntimeError('Missing accepted cottage thatch maps')
-    candidate=material({'thatch':reeds},SOURCE/'thatch.hlsl',0,roof_weather=True)
+    candidate=material({'thatch':reeds},SOURCE/'thatch.hlsl',0,roof_weather=True,winter_cap='thatch')
     saved=unreal.AcHoltburgPreviewLibrary.promote_holtburg_material(candidate,ROOT+'/M_Thatch')
     if not saved or not unreal.EditorAssetLibrary.save_loaded_asset(saved):raise RuntimeError('Thatch')
 
