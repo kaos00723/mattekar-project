@@ -226,14 +226,22 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpringMeltTest,
 
 bool FAcSpringMeltTest::RunTest(const FString&)
 {
-	const auto Mean = [](float Type, float Height, float Facing = 0.0f)
+	const auto Mean = [](float Type, float Height, float Facing = 0.0f, float SnowWeight = 0.45f)
 	{
-		return AcSeasonMeltMean(AcSeasonSiteCover(AcSeasonWinterCover(Type), 10080.0f, Height), Height, Facing, 1.0f);
+		const float Affinity = AcSeasonTypeAffinity(Type, 15.0f, SnowWeight);
+		return AcSeasonMeltMean(AcSeasonSiteCover(Affinity, 10080.0f, Height), Height, Facing, 1.0f,
+			AcSeasonSnowFringe(Type, 15.0f, SnowWeight));
 	};
+	TestEqual(TEXT("a high meadow with no snow stays clear"), Mean(Grassland, 162.0f, -0.4f, 0.0f), 0.0f);
+	TestEqual(TEXT("grass into dirt is not a snowline"), AcSeasonSnowFringe(Grassland, PackedDirt, 0.45f), 0.0f);
+	TestEqual(TEXT("ice is not a snowline"), AcSeasonSnowFringe(2.0f, Grassland, 0.5f), 0.0f);
+	TestEqual(TEXT("solid snow has no rim"), AcSeasonSnowFringe(Grassland, 15.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("swapping splat order keeps the same margin"),
+		AcSeasonSnowFringe(Grassland, 15.0f, 0.25f), AcSeasonSnowFringe(15.0f, Grassland, 0.75f));
 	const float Pass = Mean(Grassland, 158.0f);
-	TestTrue(TEXT("scattered remnants at the pass"), Pass > 0.0f && Pass < 0.25f);
+	TestTrue(TEXT("a light fringe beside permanent snow"), Pass > 0.0f && Pass < 0.25f);
 	TestTrue(TEXT("shady slopes retain more"), Mean(Grassland, 158.0f, -0.3f) > Mean(Grassland, 158.0f, 0.3f));
-	TestEqual(TEXT("cold valley stays clear"), AcSeasonMeltMean(AcSeasonNorthLoad, 90.0f, 0.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("cold valley stays clear"), Mean(Grassland, 90.0f), 0.0f);
 	TestEqual(TEXT("high sand"), Mean(YellowSand, 200.0f), 0.0f);
 	TestEqual(TEXT("natural snow receives no extra layer"), Mean(15.0f, 200.0f), 0.0f);
 	TestEqual(TEXT("high pond"), Mean(17.0f, 200.0f), 0.0f);
@@ -251,14 +259,13 @@ bool FAcSpringMeltTest::RunTest(const FString&)
 	FTileMesh Tile;
 	BuildTile(28, 6, 1ull, FBlockRect{223, 48, 223, 48}, Sample,
 		[](uint8 Type) { return AcSeasonWinterCover(Type); }, Tile);
-	if (!TestTrue(TEXT("melt coordinates include skirts"), Tile.MeltCoordinates.Num() == Tile.Positions.Num() &&
-		Tile.MeltCoordinates.Num() > TileVerts * TileVerts))
+	if (!TestTrue(TEXT("alpine tiles include skirts"), Tile.SpringMeadow.Num() == Tile.Positions.Num() &&
+		Tile.SpringMeadow.Num() > TileVerts * TileVerts))
 	{
 		return false;
 	}
 	TestEqual(TEXT("alpine Winter alpha stays capped"), Tile.Colors[0].A, 1.0f);
-	TestEqual(TEXT("Spring carries its own mean"), static_cast<float>(Tile.MeltCoordinates[0].X), Pass);
-	TestEqual(TEXT("skirt continues the slope"), Tile.MeltCoordinates.Last().X, Tile.MeltCoordinates[0].X);
+	TestEqual(TEXT("skirt continues the meadow"), Tile.SpringMeadow.Last(), Tile.SpringMeadow[0]);
 	return true;
 }
 
@@ -278,6 +285,58 @@ bool FAcSnowShadeTest::RunTest(const FString&)
 		AcSnowShade(0.9f, 0.5f) < AcSnowShade(0.9f, 0.0f));
 	TestEqual(TEXT("near snow glints"), AcSnowGlintFade(300.0f), 1.0f);
 	TestEqual(TEXT("far snow does not"), AcSnowGlintFade(5000.0f), 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcShoreIceKeepTest,
+	"Mattekar.Seasons.TerrainCover.ShoreIceKeep",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8144: a sand bar at river level took a partial frost in a current. Dithered per pixel, that frost was a sparse white
+// speckle on the river. Frost now covers the bank whole or not at all, whatever the pixel's dither value.
+bool FAcShoreIceKeepTest::RunTest(const FString&)
+{
+	int32 FrostFlips = 0;
+	int32 EdgeKept = 0;
+	constexpr int32 Samples = 64;
+	for (int32 Index = 0; Index < Samples; ++Index)
+	{
+		const float Noise = (Index + 0.5f) / Samples;
+		const bool bPartialFrost = AcShoreIceKeepsWater(0.0f, 0.0f, 0.3f, Noise);
+		const bool bHeavyFrost = AcShoreIceKeepsWater(0.0f, 0.0f, 0.7f, Noise);
+		FrostFlips += (bPartialFrost ? 1 : 0) + (bHeavyFrost ? 0 : 1);
+		EdgeKept += AcShoreIceKeepsWater(0.5f, 0.0f, 0.0f, Noise) ? 1 : 0;
+	}
+	TestEqual(TEXT("frost keeps the whole bank or none of it, with no dither"), FrostFlips, 0);
+	TestTrue(TEXT("the thin ice edge still dithers into a soft edge"), EdgeKept > 0 && EdgeKept < Samples);
+	TestFalse(TEXT("open bank with no ice stays the bank's"), AcShoreIceKeepsWater(0.0f, 0.0f, 0.0f, 0.0f));
+	TestTrue(TEXT("the clearing over dormant duckweed keeps the water"), AcShoreIceKeepsWater(0.0f, 1.0f, 0.0f, 0.99f));
+
+	// #8186: a row of water-typed vertices through a swamp gave its marsh cells partial coverage, and the sheet laid
+	// a straight band of bank frost over them. Marsh draws its own pond ice; the sheet's ice and frost stand down.
+	const float SwampKept = AcShoreIceOutsideMarsh(1.0f);
+	TestEqual(TEXT("open banks keep their ice and frost"), AcShoreIceOutsideMarsh(0.0f), 1.0f);
+	TestEqual(TEXT("a swamp keeps none of the sheet's ice"), SwampKept, 0.0f);
+	TestFalse(TEXT("full frost over a swamp leaves the pixel to the terrain"),
+		AcShoreIceKeepsWater(0.0f, 0.0f, 1.0f * SwampKept, 0.0f));
+	const float Fringe = AcShoreIceOutsideMarsh(0.4f);
+	TestTrue(TEXT("the marsh fringe fades between them"), Fringe > 0.0f && Fringe < 1.0f);
+	// The consumers are all-or-none, so the fade is a dither: the share of pixels that keep their ice follows the
+	// ramp instead of snapping at the keep threshold.
+	int32 OpenKept = 0;
+	int32 SwampKeptPixels = 0;
+	int32 FringeKept = 0;
+	for (int32 Index = 0; Index < Samples; ++Index)
+	{
+		const float Noise = (Index + 0.5f) / Samples;
+		OpenKept += AcShoreIceKeptOverMarsh(0.0f, Noise) ? 1 : 0;
+		SwampKeptPixels += AcShoreIceKeptOverMarsh(1.0f, Noise) ? 1 : 0;
+		FringeKept += AcShoreIceKeptOverMarsh(0.4f, Noise) ? 1 : 0;
+	}
+	TestEqual(TEXT("every open-bank pixel keeps its ice"), OpenKept, Samples);
+	TestEqual(TEXT("no swamp pixel keeps the sheet's ice"), SwampKeptPixels, 0);
+	TestTrue(TEXT("the fringe keeps about its ramp's share of pixels"),
+		FMath::Abs(static_cast<float>(FringeKept) / Samples - Fringe) <= 1.0f / Samples);
 	return true;
 }
 

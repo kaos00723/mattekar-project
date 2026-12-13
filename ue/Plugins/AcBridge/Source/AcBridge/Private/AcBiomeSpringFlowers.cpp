@@ -39,7 +39,7 @@ static double FlowerNoise(double X, double Y, uint32 Seed)
 }
 
 static int32 FlowerSlotAt(const FAcBiomeDressingPlacement& Root, TConstArrayView<uint8> Terrain,
-	int32 Side, bool bDry, TConstArrayView<FIntPoint> Banks)
+	int32 Side, bool bDry, TConstArrayView<FIntPoint> Banks, const FLinearColor* ScatterAridity = nullptr)
 {
 	// The wear pass leaves a few very short tufts even on a desire path.
 	// They must never turn into full-height plants when we exchange the mesh.
@@ -70,7 +70,6 @@ static int32 FlowerSlotAt(const FAcBiomeDressingPlacement& Root, TConstArrayView
 		}
 	}
 
-	const double X = (Root.Landblock >> 8) * 192.0 + Root.LocalXcm * .01;
 	const double Y = (Root.Landblock & 255) * 192.0 + Root.LocalYcm * .01;
 	const float Stage = AcSeasonSpringStage(static_cast<float>(Y), Root.LocalZcm * .01f);
 	const float Bloom = AcSeasonSpringBloom(AC_SPRING_SPECIES_FLOWERS, Stage);
@@ -79,6 +78,32 @@ static int32 FlowerSlotAt(const FAcBiomeDressingPlacement& Root, TConstArrayView
 		return INDEX_NONE;
 	}
 
+	// Plain short grass reaches meadows without pasture colonies. Use only
+	// three open sprays, so the scatter costs at most three groups per binding.
+	const auto Roll = [&Root](uint32 Salt)
+	{
+		return FlowerRandom(Root.LocalXcm, Root.LocalYcm, Root.Landblock + Salt);
+	};
+	if (ScatterAridity)
+	{
+		const double Density = Type == 3 ? .18 : (Type == 1 ? .14 : .075);
+		if (bDry || Roll(11) >= Density * Bloom)
+		{
+			return INDEX_NONE;
+		}
+		const float U = Root.LocalXcm / 19200.0f;
+		const float V = Root.LocalYcm / 19200.0f;
+		const FLinearColor& Corners = *ScatterAridity;
+		const float Arid = FMath::BiLerp(Corners.R, Corners.G, Corners.B, Corners.A, U, V);
+		if (Roll(12) < AcSeasonSmoothStep(0.0f, 0.35f, Arid))
+		{
+			return INDEX_NONE;
+		}
+		const double Mix = Roll(13);
+		return Mix < .42 ? 0 : (Mix < .80 ? 3 : 6);
+	}
+
+	const double X = (Root.Landblock >> 8) * 192.0 + Root.LocalXcm * .01;
 	// Rotate and warp a loose field of ellipses. The large cell picks the species,
 	// while the two smaller scales nibble at the edge independently of the head mix.
 	constexpr uint32 Seed = 1558;
@@ -100,10 +125,6 @@ static int32 FlowerSlotAt(const FAcBiomeDressingPlacement& Root, TConstArrayView
 	const double Edge = (FlowerNoise(X / 1.27, Y / 1.27, 8733) - .5) * .52 +
 		(FlowerNoise(X / .55, Y / .55, 98426) - .5) * .3;
 	const double Core = FMath::SmoothStep(0.0, 1.0, (1.17 - FMath::Sqrt(A * A + B * B) / Radius - Edge) * 1.88);
-	const auto Roll = [&Root](uint32 Salt)
-	{
-		return FlowerRandom(Root.LocalXcm, Root.LocalYcm, Root.Landblock + Salt);
-	};
 	if (Roll(1) >= Bloom * (2.96 * Core + .025))
 	{
 		return INDEX_NONE;
@@ -187,14 +208,16 @@ void UAcBiomeDressingDomain::SplitFlowerSlots(const FBlockPlanInput& Input, TArr
 	for (FGroupPlan& Source : Groups)
 	{
 		const FString& Species = Input.SpeciesBindings[Source.BindingIndex].SpeciesKey;
+		const bool bScatter = Species == TEXT("species/short-grass");
 		if (Source.ClumpVariant != INDEX_NONE || Source.Layer != EAcBiomeDressingLayer::Micro ||
-			(Species != TEXT("species/holtburg-fine-grass") && Species != TEXT("species/holtburg-hill-grass")))
+			(!bScatter && Species != TEXT("species/holtburg-fine-grass") && Species != TEXT("species/holtburg-hill-grass")))
 		{
 			continue;
 		}
 		Source.Placements.RemoveAll([&](FAcBiomeDressingPlacement& Root)
 		{
-			const int32 Slot = FlowerSlotAt(Root, Input.FlowerTerrain, Side, Sand > Side * Side / 10, Banks);
+			const int32 Slot = FlowerSlotAt(Root, Input.FlowerTerrain, Side, Sand > Side * Side / 10, Banks,
+				bScatter ? &Input.FlowerAridity : nullptr);
 			if (Slot == INDEX_NONE)
 			{
 				return false;
@@ -366,6 +389,36 @@ bool FAcSpringFlowerSitesTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("Cores, scattered edges and plenty of plain grass"), Cores > 0 && Cores < Flowers && Flowers < 800);
 	TestTrue(TEXT("The dry street verge has poppies and sage"), Poppies > 0 && Sage > 0);
+
+	// Ordinary grass at the southern conifer meadow. Sample the same roots
+	// with different soils so a density change cannot be a different seed.
+	const FLinearColor Temperate = FLinearColor::Transparent;
+	const FLinearColor Desert = FLinearColor::White;
+	int32 Lush = 0;
+	int32 Patchy = 0;
+	Root.Landblock = 0x2846;
+	Root.LocalZcm = 0;
+	for (int32 Index = 0; Index < 1600; ++Index)
+	{
+		Root.LocalXcm = 14200 + (Index % 40) * 100;
+		Root.LocalYcm = 5100 + (Index / 40) * 100;
+		const int32 Centre = 2 * (Root.LocalYcm / 150 * Side + Root.LocalXcm / 150);
+		Terrain[Centre] = 9;
+		Patchy += FlowerSlotAt(Root, Terrain, Side, false, {}, &Temperate) != INDEX_NONE;
+		Terrain[Centre] = 3;
+		if (FlowerSlotAt(Root, Terrain, Side, false, {}, &Temperate) == INDEX_NONE)
+		{
+			continue;
+		}
+		++Lush;
+		TestEqual(TEXT("No meadow scatter in desert grass"), FlowerSlotAt(Root, Terrain, Side, false, {}, &Desert), INDEX_NONE);
+		Root.FieldWear = .4f;
+		TestEqual(TEXT("Keep trodden tufts short"), FlowerSlotAt(Root, Terrain, Side, false, {}, &Temperate), INDEX_NONE);
+		Root.FieldWear = 0.0f;
+	}
+	TestTrue(TEXT("Sparse meadow heads, fewer on patchy turf"), Patchy > 0 && Lush > Patchy && Lush < 400);
+	Root.Landblock = 0xa9b4;
+	Root.LocalZcm = 6600;
 
 	// Reproduce a busy pasture with just one spare component. Unserved
 	// variants must remain grass and no slot may appear twice.

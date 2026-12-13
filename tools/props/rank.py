@@ -3,8 +3,12 @@
 A town is its map catalog record (canonical_pois_v1.json, category 'city'): its map coordinates give the landblock
 at its centre, and every landblock within ``radius`` of it counts (the town and its outskirts; a building's interior
 cells belong to its landblock). The candidates are the Setups placed there, as landblock objects or interior cell
-statics, that nothing draws a remaster for yet: no AcAuthoredPropComponent role and no other system that names the
+statics, or put there by the server (an ACE landblock_instance, and what a placed generator creates in the world),
+that nothing draws a remaster for yet: no AcAuthoredPropComponent role and no other system that names the
 Setup id in the AcBridge source or a saved art payload (Sho rooms, Gharu'ndim interiors, world art).
+
+A candidate whose weenies recolour (a palette template or a ClothingBase) lies in the world in other colours too
+(dropped loot, quest items): a placed prop hands those to the item payload, so its batch plans one with it (#7991).
 
 Each is scored by the two things that make a remaster worth it, rather than by raw copies (a dungeon room template
 repeated across many landblocks inflated those; batch 05's fungi were late, detailed art in a dozen dungeons):
@@ -108,9 +112,63 @@ def cities(catalog=CATALOG):
             if record['category'] == 'city']
 
 
-def rank(towns, radius=2, assets=placements.ASSETS):
-    """[{setup, towns, placements, triangles}] for the unremastered Setups placed in the towns, best first: in more of
-    the towns, then cruder retail art, then more placements. Setups with no geometry (markers, emitters) are left out."""
+# ACE RegenLocationType: OnTop, Scatter and Specific put a generated object in the world; Contain, Wield, Shop and
+# Treasure put it in a container, a hand or a vendor's stock, or roll a treasure table.
+_IN_WORLD = 0x1 | 0x2 | 0x4
+_OUT_OF_WORLD = 0x8 | 0x10 | 0x20 | 0x40
+_SPECIFIC = 0x4
+# Generators of generators nest a level or two; a deeper chain is a loop.
+_GENERATOR_DEPTH = 4
+
+
+def server_spawns(instances, generators, setup_of):
+    """(landblock word, setup, copies) for what the server puts in the world: each landblock_instance's own weenie,
+    and the init_create copies of every profile its generator creates in the world, through nested generators, in
+    the generator's landblock or the cell a Specific profile names. instances are ace_world.parse_placements rows,
+    generators ace_world.parse_generators, setup_of(wcid) the weenie's Setup or None."""
+    for instance in instances:
+        pending = [(instance['wcid'], 1, 0, instance['cell'] >> 16)]
+        while pending:
+            wcid, copies, depth, word = pending.pop()
+            setup = setup_of(wcid)
+            if setup:
+                yield word, setup, copies
+            if depth < _GENERATOR_DEPTH:
+                for child, init_create, where, cell in generators.get(wcid, ()):
+                    if init_create > 0 and where & _IN_WORLD and not where & _OUT_OF_WORLD:
+                        target = cell >> 16 if where & _SPECIFIC and cell else word
+                        pending.append((child, copies * init_create, depth + 1, target))
+
+
+def recoloured(weenies):
+    """{setup: weenies drawing it in other colours (a palette template or a ClothingBase)}."""
+    counts = collections.Counter()
+    for weenie in weenies:
+        if weenie.get('setup') and (weenie.get('palette_template') or weenie.get('clothing_base')):
+            counts[weenie['setup']] += 1
+    return counts
+
+
+def server_world():
+    """(spawns, recoloured) from the ACE world dump (tools/ace_world.py), or ([], {}) with a note when it is absent."""
+    from tools import ace_world  # noqa: PLC0415 -- reads the ~150 MB dump only here
+    try:
+        dump = ace_world.find_dump()
+        weenies, _, _ = ace_world.load_index()
+    except ace_world.DumpMissing as error:
+        print(f'rank: server spawns and recolours left out: {error}')
+        return [], {}
+    setups = {weenie['wcid']: weenie.get('setup') for weenie in weenies}
+    spawns = list(server_spawns(ace_world.parse_placements(dump), ace_world.parse_generators(dump), setups.get))
+    return spawns, recoloured(weenies)
+
+
+def rank(towns, radius=2, assets=placements.ASSETS, server=None):
+    """[{setup, towns, placements, spawns, recoloured, triangles}] for the unremastered Setups in the towns, best first:
+    in more of the towns, then cruder retail art, then more placements. ``placements`` counts the DAT's statics and
+    the server's spawns, ``spawns`` the latter alone; ``recoloured`` is how many weenies draw it in other colours.
+    server is server_world()'s (spawns, recoloured), read from the dump when None. Setups with no geometry (markers,
+    emitters) are left out."""
     centres = {}  # one entry per city, however it was named (an id and a display name are the same town)
     for town in towns:
         centres.setdefault(town_landblock(town), town.lower())
@@ -120,11 +178,16 @@ def rank(towns, radius=2, assets=placements.ASSETS):
             words[word].add(town)
     seen = collections.defaultdict(collections.Counter)
     total = collections.Counter()  # each placement once, though it may stand in two towns' areas
-    for word, model in placements.statics(assets):
+    spawned = collections.Counter()
+    spawns, recolours = server_world() if server is None else server
+    for word, model, copies in [(word, model, 1) for word, model in placements.statics(assets)] + list(spawns):
         if model >> 24 == 0x02 and word in words:
-            total[model] += 1
+            total[model] += copies
             for town in words[word]:
-                seen[model][town] += 1
+                seen[model][town] += copies
+    for word, model, copies in spawns:
+        if word in words:
+            spawned[model] += copies
     claimed = claimed_ids()
     rows = []
     for setup, by_town in seen.items():
@@ -134,7 +197,7 @@ def rank(towns, radius=2, assets=placements.ASSETS):
         if not triangles:
             continue
         rows.append({'setup': f'0x{setup:08X}', 'towns': sorted(by_town), 'placements': total[setup],
-                     'triangles': triangles})
+                     'spawns': spawned[setup], 'recoloured': recolours.get(setup, 0), 'triangles': triangles})
     rows.sort(key=lambda row: (-len(row['towns']), row['triangles'], -row['placements']))
     return rows
 

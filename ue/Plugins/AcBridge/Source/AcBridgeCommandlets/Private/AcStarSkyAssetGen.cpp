@@ -252,11 +252,11 @@ static bool BuildFarTerrainMaterial()
 		{ { TEXT("Range"), Range },
 		  { TEXT("FadeStart"), Graph.Scalar(TEXT("FadeStartCm"), 140000.0f) },
 		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) } });
-	// Settled snow (both season weights are 0 in Default) takes the shared snow shading, so far snow turns
-	// blue where the land faces from the sun as the near snow does (AcSnowShading.ush, #7939).
+	// Only Winter adds distant snow. A 96 m grid cannot resolve Spring's narrow
+	// melt fringe, which fades out on the splat before the far tiles take over.
 	UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(*Material);
 	UMaterialExpressionCustom* Albedo = Graph.Custom(TEXT("Far terrain: the type colour toned to the ground's, hazed"),
-		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter) + Melt.x * saturate(Spring);\n")
+		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter);\n")
 			TEXT("float3 Ground = Color.rgb;\n")
 			TEXT("if (Spring > 0.0) Ground = lerp(Ground, AcSpringMeadowColor(Ground, Meadow.y, 0, 0), Spring * Meadow.x);\n")
 			TEXT("Ground = lerp(Ground, Snow.rgb, Settled);\n")
@@ -270,7 +270,6 @@ static bool BuildFarTerrainMaterial()
 		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
 		  { TEXT("Spring"), Graph.Scalar(TEXT("SeasonSpring"), 0.0f) },
 		  { TEXT("Meadow"), Graph.TexCoord(0) },
-		  { TEXT("Melt"), Graph.TexCoord(1) },
 		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
 		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
 		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },

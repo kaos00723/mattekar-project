@@ -218,6 +218,7 @@ void UAcPreWorldScreen::NativeTick(
 	OfferKeybindPresetIfDue();
 	OfferThemePickerIfDue();
 	RefreshTip();
+	RefreshSeasons();
 	if (BrightnessCalibration)
 	{
 		BrightnessCalibration->Tick();

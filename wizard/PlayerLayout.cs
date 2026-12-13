@@ -367,8 +367,10 @@ public static class PlayerLayout
     /// <summary>Remove every version folder except those kept (current and previous). A folder
     /// is first renamed out of versions\ -- Windows refuses that while anything in it runs or is
     /// open (the game, its host, the runtime's install.lock) -- so a version in use is never
-    /// half-deleted; it is simply tried again next time.</summary>
-    public static IReadOnlyList<string> RetireVersions(string root, IEnumerable<string?> keep)
+    /// half-deleted; it is simply tried again next time. A rename refused for a moment (antivirus
+    /// or the indexer scanning a freshly written install, a process still exiting; #8147) is
+    /// retried over about 1.5 s; a version still held after that is kept and `log` hears why.</summary>
+    public static IReadOnlyList<string> RetireVersions(string root, IEnumerable<string?> keep, Action<string>? log = null)
     {
         string versions = Path.Combine(root, "versions");
         List<string> retired = new();
@@ -386,13 +388,10 @@ public static class PlayerLayout
                 continue;
             }
             string aside = Path.Combine(versions, $"{RetiringPrefix}{name}-{Guid.NewGuid():N}");
-            try
+            if (MoveAside(folder, aside) is Exception held)
             {
-                Directory.Move(folder, aside);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                continue;   // in use
+                log?.Invoke($"[wizard] could not retire {name} yet: {held.Message} (the next run retries)");
+                continue;
             }
             TryDelete(folder + ".release.json");
             retired.Add(name);
@@ -410,6 +409,31 @@ public static class PlayerLayout
             }
         }
         return retired;
+    }
+
+    // The waits between rename attempts while a version folder is held (about 1.5 s in all).
+    private static readonly int[] RetireRetryDelaysMs = [100, 200, 400, 800];
+
+    /// <summary>Rename `folder` to `aside`, retrying a refusal briefly; null once moved, else the
+    /// last refusal.</summary>
+    private static Exception? MoveAside(string folder, string aside)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(folder, aside);
+                return null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= RetireRetryDelaysMs.Length)
+                {
+                    return exception;
+                }
+                Thread.Sleep(RetireRetryDelaysMs[attempt]);
+            }
+        }
     }
 
     internal static void WriteAtomically(string path, byte[] bytes)

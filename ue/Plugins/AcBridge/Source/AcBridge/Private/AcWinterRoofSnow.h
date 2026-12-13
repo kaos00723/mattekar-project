@@ -6,6 +6,7 @@
 #include "UObject/Object.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/WeakObjectPtrTemplates.h"
+#include "AcWinterSpindrift.h"
 #include "AcWinterRoofSnow.generated.h"
 
 class AActor;
@@ -28,7 +29,7 @@ class UAcWinterRoofSnow final : public UObject
 
 public:
 	/** Game thread: a streamed outdoor placement whose top takes Affinity of winter cover. */
-	void Register(AActor& Placement, float Affinity, uint32 Seed);
+	void Register(AActor& Placement, float Affinity, uint32 Seed, float DockDistanceM = -1.0f, bool bBridge = false);
 	/** Game thread, every streamer tick. */
 	void Tick(float WinterWeight, double NowSeconds, const FVector& Viewer);
 	/**
@@ -40,6 +41,9 @@ public:
 	static constexpr const TCHAR* SlabTag = TEXT("MattekarWinterRoofSnow");
 
 private:
+	friend class UAcWinterSpindrift;
+	// Only resident slabs have powder sites, keyed like Placements (at most 90).
+	TMap<uint32, AcSpindrift::FRoofRun> PowderSites;
 	enum class EState : uint8
 	{
 		Settling,
@@ -67,6 +71,8 @@ private:
 		uint32 Seed = 0;
 		int32 Triangles = 0;
 		float RangeCm = 0.0f;
+		float DockDistanceM = -1.0f;
+		bool bBridge = false;
 		double ReadyAt = 0.0;
 		EState State = EState::Settling;
 	};

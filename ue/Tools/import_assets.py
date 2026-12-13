@@ -158,7 +158,6 @@ from import_assets_terrain import build_terrain_array, build_texture_array, buil
 from import_assets_weather import (
     build_surface_weather_mf,
     build_snow_accumulation_material,
-    build_snow_shell_material,
 )
 # --- portal/particle/marker material cluster now lives in import_assets_portal.py; re-imported
 # so this module's remaining code and callers resolve import_assets.<name> unchanged. ---

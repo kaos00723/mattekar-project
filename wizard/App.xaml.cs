@@ -24,6 +24,10 @@ namespace ACSetupWizard;
 ///                      release on the player's channel and install it if accepted; exits 10 when
 ///                      current.json changed to a newer release, else 0 (play what is installed).
 ///                      The root defaults to the one this setup copy lives in.
+///   --check-for-updates  the lobby's Check for updates (#8201): --check-update as the player asked for it.
+///                      It forgets a skipped version and runs even with checks off, so the latest release is
+///                      offered, and says so when there is nothing newer or the channel cannot be reached.
+///                      Same exit codes.
 ///   --apply-update &lt;version&gt;  what --check-update runs once the player accepts: the offered
 ///                      release's own setup, staged under &lt;root&gt;\updater\ (#3771), applies the
 ///                      update to that version if the channel still offers it, without asking;
@@ -48,6 +52,24 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        if (e.Args.Length == 1 && e.Args[0] == SystemCheck.ProbeOption)
+        {
+            // The graphics check's child (SystemCheck.RunAsync): a driver that fails here fails only this process.
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            int probe;
+            try
+            {
+                probe = SystemCheck.RunProbe(Console.Out);
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine(exception.Message);
+                probe = 3;
+            }
+            Shutdown(probe);
+            return;
+        }
+
         var opts = new StartOptions();
         bool saveLogs = false;
         string? refreshDatStamps = null;
@@ -65,6 +87,7 @@ public partial class App : Application
                 case "--auto": opts.Auto = true; break;
                 case "--accept-terms": opts.AcceptTerms = true; break;
                 case "--check-update": opts.CheckUpdate = true; break;
+                case "--check-for-updates": opts.CheckUpdate = true; opts.CheckRequested = true; break;
                 case UpdateHandoff.ApplyUpdateOption when i + 1 < e.Args.Length: opts.ApplyUpdate = e.Args[++i]; break;
                 case "--uninstall": opts.Uninstall = true; break;
                 case "--quiet": opts.Quiet = true; break;
@@ -138,6 +161,7 @@ public sealed class StartOptions
     public bool Auto;
     public bool AcceptTerms;            // --accept-terms: the player terms, agreed for a headless install
     public bool CheckUpdate;
+    public bool CheckRequested;         // --check-for-updates: the player asked (the lobby's Check for updates)
     public string? ApplyUpdate;         // --apply-update: the version a handed-over update applies
     public bool Uninstall;              // --uninstall: remove the install (Apps & Features runs it)
     public bool Quiet;                  // --quiet: an uninstall that asks nothing

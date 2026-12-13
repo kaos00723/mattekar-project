@@ -7,12 +7,14 @@
 #include "AcWorldStreamer.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcWinterRoofSnow.h"
+#include "AcWinterSpindrift.h"
 #include "AcVegetationWind.h"
 #include "AcVegetationWindDomain.h"
 #include "AcDatMesh.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcWorldSet.h"
 #include "AcPlankDock.h"
+#include "AcRiverBridge.h"
 #include "AcFireComponent.h"
 #include "AcGharundimBazaar.h"
 #include "AcGharundimTerracePropComponent.h"
@@ -25,6 +27,7 @@
 #include "AcCragstoneStructures.h"
 #include "AcGeneralStore.h"
 #include "AcAuthoredPropComponent.h"
+#include "AcAuthoredPropCatalog.h"
 #include "AcAuthoredPropPolicy.h"
 #include "AcItemReplacementComponent.h"
 #include "AcRestingPropSettleComponent.h"
@@ -84,6 +87,19 @@ using AcUtil::AcLandblockMeters;  // a landblock is 8x8 cells of 24m
 // thousands of trees, so model-level yielding alone still produces a visible game-thread spike.
 static constexpr int32 MaxSceneryInstancesPerStep = 256;
 
+// Each scenery component belongs to one landblock. Use its climate veto, not the
+// snow load under a tree (which can vanish on a towpath or an orchard's paving).
+static void BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWorldStreamer& Streamer,
+	uint32 LandblockWord, uint32 ModelId)
+{
+	if (AcSeasonVegetation::IsWinterBroadleaf(ModelId) && !Streamer.IsWinterClimateProtected(LandblockWord))
+	{
+		// Mirrors seasonal_vegetation_material.AUTUMN_CROWN_INDEX. Unbound trees keep their own pigment.
+		constexpr int32 AutumnCrownIndex = 15;
+		Mesh.SetCustomPrimitiveDataFloat(AutumnCrownIndex, 1.0f);
+	}
+}
+
 namespace
 {
 	bool ShouldUseVolcanicPillarMaterial(
@@ -107,29 +123,6 @@ namespace
 		}
 		return AcWorldStreamerPrivate::IsVolcanicStudyLandblock(LandblockWord);
 	}
-}
-
-UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedComponent(
-	AActor& Actor, USceneComponent& Root, UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount)
-{
-	UInstancedStaticMeshComponent* Hism = AcInstancedLod::NewComponent(Actor);
-	Hism->SetStaticMesh(&MeshAsset);
-	Hism->SetupAttachment(&Root);
-	Hism->SetMobility(EComponentMobility::Static);
-	Hism->SetGenerateOverlapEvents(false);
-	Hism->SetCanEverAffectNavigation(false);
-	// Terrain-generated scenery leaves the terrain as its GI proxy (#4109, #7330). On the
-	// GPU-scene ISM path (AcInstancedLod::NewComponent), keeping the defaults adds tens of
-	// thousands of instances to FLumenSceneData and fragments the surface-cache atlas (#7618).
-	Hism->SetAffectDistanceFieldLighting(false);
-	Hism->SetAffectDynamicIndirectLighting(false);
-	const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
-	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(PresentationModelId) ||
-		AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId) ? 3 : 2;
-	Hism->PreAllocateInstancesMemory(PlacementCount);
-	AcInstancedLod::DeferTreeBuild(*Hism);
-	AcWorldStreamerPrivate::TagSourceModel(*Hism, ModelId);
-	return Hism;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1061,7 +1054,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		}
 		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(P.ModelId);
 		AcSandstoneVariation::BindStatic(*Mesh, PresentationModelId, LandblockWord, P.AcPos);
-		AcPlankDock::Bind(*Mesh, P, *Placements);
+		const FAcScenePlacement* DockRamp = AcPlankDock::Bind(*Mesh, P, *Placements);
 		ApplyVolcanicPillarMaterial(Mesh, LandblockWord, PresentationModelId);
 		// Before registration, so a hidden static never builds a render proxy.
 		UAcDefaultAnimatedSceneryComponent* Animated = PresentDefaultAnimation(*Mesh, P.ModelId);
@@ -1074,7 +1067,17 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			BindStaticSurfaceSnow(Mesh, LandblockWord, P.PlacementId);
 		}
 		// Before the presentation owners below copy the shell's primitive data onto their pieces.
-		const float WinterAffinity = bOutdoor ? BindWinterCapAffinity(*Mesh) : 0.0f;
+		const float ShoreLoad = DockRamp && bOutdoor ? SampleWinterCover(LandblockWord, DockRamp->AcPos) : 0.0f;
+		const float WinterAffinity = bOutdoor ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
+		if (bOutdoor)
+		{
+			BindAutumnCrown(*Mesh, *this, LandblockWord, PresentationModelId);
+		}
+		if (WinterAffinity > 0.0f)
+		{
+			UAcWinterSpindrift::TagCrown(*Mesh, PresentationModelId);
+			if (VegetationWind && !Animated) { VegetationWind->BindWinterTree(*Mesh, WinterAffinity); }
+		}
 		AcUtil::EnableCameraCollision(Mesh);
 		const double ActorTConfigured = bActorProfile ? FPlatformTime::Seconds() : 0.0;
 		Mesh->RegisterComponent();
@@ -1128,7 +1131,11 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated &&
 			!UAcHoltburgFixtureComponent::ReplacesCandle(P.ModelId, ObjectCell))
 		{
-			WinterRoofSnow->Register(*Actor, WinterAffinity, HashCombine(LandblockWord, GetTypeHash(P.AcPos)));
+			const float DockDistanceM = DockRamp ? static_cast<float>(FVector::Dist(P.AcPos, DockRamp->AcPos)) : -1.0f;
+			const bool bBridge = AcRiverBridge::IsSupported(P.ModelId) ||
+				AcAuthoredPropCatalog::IsTimberBridge(AcAuthoredProp::Role(P.ModelId));
+			WinterRoofSnow->Register(*Actor, WinterAffinity, HashCombine(LandblockWord, GetTypeHash(P.AcPos)),
+				DockDistanceM, bBridge);
 		}
 		const double ActorTRegistered = bActorProfile ? FPlatformTime::Seconds() : 0.0;
 		if (Effects)
@@ -1349,6 +1356,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				/*SnowBindingClass=*/1, 0, 0, 0,
 				/*InstanceKey=*/bVolcanicDeadTree ? PresentationModelId : 0);
 			ApplyVolcanicDeadTreeMaterial(Hism, LandblockWord, PresentationModelId);
+			BindAutumnCrown(*Hism, *this, LandblockWord, PresentationModelId);
 			if (AcSeasonVegetation::IsGroundFlower(PresentationModelId))
 			{
 				Hism->SetCustomPrimitiveDataFloat(AcSeasonVegetation::GroundFlowerPrimitiveData, 1.0f);
@@ -1459,6 +1467,10 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				Assets->GetRequestedWorldArtTerrainRendition()))
 			{
 				ApplySurfaceWeatherMaterials(Hism, LandblockWord, 0.95f, /*SnowBindingClass=*/1);
+			}
+			if (VegetationWind && AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId))
+			{
+				VegetationWind->BindWinterTree(*Hism);
 			}
 			// After the crown swap, so the match reads the final mesh and its instance scales.
 			AcInstancedLod::MatchComponentSwaps(*Hism);

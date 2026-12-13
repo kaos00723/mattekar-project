@@ -1,3 +1,10 @@
+"""The full-speed opt-out (tools/rendition/process_speed.py).
+
+These tests may run inside a release_detached step, whose own FullSpeedTree sweep opts every
+process in its tree out of throttling every two seconds -- this test's children included (#8146).
+So no test asserts a child's throttling state *before* it acts: priority, which the sweep never
+changes, carries the before-state, and the throttling assertions are on the after-state only.
+"""
 import subprocess
 import sys
 import unittest
@@ -19,8 +26,7 @@ class FullSpeedTests(unittest.TestCase):
 
     def test_a_below_normal_process_is_raised_and_unthrottled(self):
         child = self._child(BELOW_NORMAL_PRIORITY_CLASS)
-        self.assertTrue(process_speed.describe_speed(child.pid).startswith(
-            "priority below normal, speed throttling system default"))
+        self.assertTrue(process_speed.describe_speed(child.pid).startswith("priority below normal, "))
         self.assertTrue(process_speed.run_at_full_speed(child.pid))
         self.assertTrue(process_speed.describe_speed(child.pid).startswith("priority normal, speed throttling off, "))
 
@@ -28,7 +34,6 @@ class FullSpeedTests(unittest.TestCase):
         child = self._child(ABOVE_NORMAL_PRIORITY_CLASS)
         self.assertTrue(process_speed.run_at_full_speed(child.pid))
         self.assertTrue(process_speed.describe_speed(child.pid).startswith("priority above normal, speed throttling off"))
-
 
     def test_a_tree_sweep_reaches_grandchildren_and_survives_their_parent(self):
         """#7960: the opt-out is not inherited, so a release step's own children need it set."""
@@ -42,10 +47,12 @@ class FullSpeedTests(unittest.TestCase):
         grandchild = int(parent.stdout.readline())
         self.addCleanup(lambda: subprocess.run(["taskkill", "/PID", str(grandchild), "/F"],
                                                capture_output=True))
-        self.assertIn("speed throttling system default", process_speed.describe_speed(grandchild))
+        self.assertTrue(process_speed.describe_speed(grandchild).startswith("priority below normal, "))
         heard = []
         tree = process_speed.FullSpeedTree(log=heard.append)
         self.assertGreaterEqual(tree.sweep(), 2)
+        self.assertIn(parent.pid, tree.tracked)
+        self.assertIn(grandchild, tree.tracked)
         # The opt-out only: the grandchild keeps its own below-normal class.
         self.assertTrue(process_speed.describe_speed(grandchild).startswith(
             "priority below normal, speed throttling off"))

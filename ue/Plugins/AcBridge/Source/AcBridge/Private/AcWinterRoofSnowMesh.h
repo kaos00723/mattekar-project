@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Containers/ArrayView.h"
+#include "Containers/Array.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Math/Vector2D.h"
+#include "Templates/Function.h"
 
 struct FProcMeshSection;
 
@@ -33,6 +35,18 @@ namespace AcWinterRoofSnowMesh
 	{
 		FVector3f Position{ForceInit};
 		float Scale = 1.0f;
+	};
+
+	/** A thin post or rail placed on its own over the host, in placement space (#8156). */
+	struct FBorder
+	{
+		FVector2f Center{ForceInit};
+		/** The footprint's long axis, unit length. */
+		FVector2f Axis{1.0f, 0.0f};
+		/** Half the footprint along and across Axis. A flat rail card has no width. */
+		FVector2f HalfExtent{ForceInit};
+		float BottomZ = 0.0f;
+		float TopZ = 0.0f;
 	};
 
 	struct FSettings
@@ -66,6 +80,19 @@ namespace AcWinterRoofSnowMesh
 		float WindScour = 0.45f;
 		/** Tops lower than this above the placement's origin are left to the ground's own snow. */
 		float MinHeightCm = 25.0f;
+		/** Ground samples in placement space at possible approaches. */
+		TArray<FVector3f> Approaches;
+		/** Distance from a dock's shore ramp, negative for other placements. */
+		float DockDistanceM = -1.0f;
+		/** A crossing can carry a deck without touching land on this span. */
+		bool bBridge = false;
+		/**
+		 * Posts and rails dressed as their own placements over the host. A flat top they ring at railing
+		 * height is a balcony or gallery floor, which a parapet built into a roof is not.
+		 */
+		TArray<FBorder> Borders;
+		/** Town traffic at a deck vertex, in placement space. */
+		TFunction<float(const FVector3f&)> TownWear;
 		/** How far drifts and lumps swell or thin the slab either way, as a share of its depth; 0 lies evenly. */
 		float Variation = 0.5f;
 		/** Picks this placement's drifts. */
@@ -83,7 +110,7 @@ namespace AcWinterRoofSnowMesh
 		int32 Triangles = 0;
 	};
 
-	/** Vertex colors: R the slab's depth (255 = 51 cm) or ice frost, G the rolled edge, B the ice fringe. */
+	/** R is depth (255 = 51 cm) or ice frost, G the rolled edge, B the ice fringe. A=0 marks deck wear in R. */
 	inline constexpr float DepthColorScaleCm = 0.2f;
 
 	/** Pure; any thread. False, with an empty section, when no top holds snow. */

@@ -152,8 +152,7 @@ public:
 		return EnvironmentSpatialService.GetStatus();
 	}
 
-	/** Height of the visible procedural snow shell at absolute UE XY, for camera-only collision. */
-	float GetSnowCameraCollisionHeightCm(const FVector2D& AbsoluteWorldXY) const;
+	const class UAcWinterFootprints* GetWinterFootprints() const { return WinterFootprints; }
 	bool RegisterWaterRainRoute(const FAcWaterMaskArtifact& Acwm,
 		const FAcWaterDigest& OwnershipRegionId, EAcWaterRainRouteV1 Renderer,
 		FWaterRainRouteHandleV1& OutHandle);
@@ -311,6 +310,8 @@ private:
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcSeasonDomain> Season = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcWinterFootprints> WinterFootprints = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcAssetLibrary> Assets;
 	UPROPERTY(Transient)

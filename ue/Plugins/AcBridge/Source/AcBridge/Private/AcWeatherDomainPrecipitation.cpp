@@ -582,9 +582,10 @@ void UAcWeatherDomain::UpdateTerrainClimate(const FAcFrameContextV2& Ctx)
 		Streamer->SampleTerrainType(Landblock, Origin, TerrainType);
 		// #7913: Winter makes the land it covers Snow climate, per sample and before settling, so the hold below
 		// keeps working across a winter edge. The desert and volcanic studies are resolved first: standing in one,
-		// no seasonal sample counts (a covered neighbour must not out-vote the dust or ash fallback below).
+		// no seasonal sample counts (a covered neighbour must not out-vote the dust or ash fallback below). A block
+		// sheltered from Winter (#8155) takes no snowfall the same way.
 		const bool bSeasonalClimate = Season && Season->GetSnowClimateSeason() == EAcSeason::Winter &&
-			!UAcSeasonDomain::IsClimateProtectedLandblock(Landblock);
+			!Streamer->IsWinterClimateProtected(Landblock);
 		// The climate belongs to the area, not to the terrain vertex under the player (#7158): sample a grid of
 		// vertices around the player and hold the current climate while it keeps a share of them.
 		const int32 BlockX = static_cast<int32>((Landblock >> 8) & 0xFFu);

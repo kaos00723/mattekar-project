@@ -332,10 +332,19 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     `Into` and in the notification red for `Reject` (`None` clears it); the owner decides the verdict.
     Its tabs never take keyboard focus unless the strip is built
     shell-focusable (`SetShellFocusable(true)`, C++ only, before it is built; refused after, with
-    a warning), which only the pre-world shell does: then each tab takes the keyboard (Enter and
+    a warning), which only the shells do (the pre-world shell; Settings' segmented rows with
+    `SetShellFocusable(true, EAcTextSurface::Settings)`, at the Settings rows' text size): then each tab takes the keyboard (Enter and
     Space select it as a click does), draws the shell focus edge (2 px `color.text`) while it
     holds it from the keyboard (not after a click, #7714), and sets its text at the shell's size. The strip adds no arrow keys; its owner
     moves the focus. A window never sets it (conformance flags `shell_focusable_in_window`).
+    `SetTabEnabled(Index, bEnabled, DisabledReason)` turns one tab off (C++ only; safe before the
+    strip is built and kept across `SetLabels` for the tabs that stay): a click, `SelectTab` and the
+    keyboard pass it by, a segment draws on the `button.disabledFill` plate (the Classic theme's
+    disabled bar) with its label in `color.textMuted`, and `DisabledReason`, when given, is its
+    tooltip. `SetSelectedIndex` never shows it selected (the call changes nothing); an owner whose value
+    is such a tab calls `ClearSelection()` (C++ only) to show none, and `GetSelectedIndex` then returns
+    `INDEX_NONE` until the next `SetSelectedIndex` or `SelectTab`. `IsTabEnabled(Index)` reads it back
+    (false for an index out of range).
   - `UAcUiListRow` ([Kit/AcUiListRow.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/Kit/AcUiListRow.h)),
     "List Row (Mattekar)": a row of a list, in columns. `SetColumns` takes `FAcUiListColumn`s
     (`FixedWidth` in layout units, which grows with Text Scale for a text, number or currency

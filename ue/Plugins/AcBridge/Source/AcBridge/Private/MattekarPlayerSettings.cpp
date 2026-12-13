@@ -512,7 +512,7 @@ bool UMattekarPlayerSettings::CommitCurrentPair(
 	if (PlayerSettings->HasExplicitSeasonChoice())
 	{
 		MattekarSeasonChoice::Write(*CandidateMattekar, MattekarPlayerSettingsCodec::SettingsSection,
-			PlayerSettings->GetSeasonChoice(), PlayerSettings->GetPreservedSeasonToken());
+			PlayerSettings->GetSeasonSetting(), PlayerSettings->GetPreservedSeasonTokens());
 	}
 	const FMattekarV7UserLayer V7Values =
 		MattekarPlayerSettingsCodec::CaptureV7UserLayer(*PlayerSettings);
@@ -565,18 +565,18 @@ bool UMattekarPlayerSettings::IsMigrationCompleted()
 
 void UMattekarPlayerSettings::ReadSeasonChoice(const FConfigFile& UserLayer)
 {
-	// #8025: the Season choice by actual key presence. Nothing is rewritten for it: the next real save writes
-	// the explicit token.
+	// #8025, ADR 0062 section 11: the season setting by actual key presence. Nothing is rewritten for it: the next
+	// real save writes the explicit tokens.
 	const MattekarSeasonChoice::FResolved Season =
 		MattekarSeasonChoice::Resolve(UserLayer, MattekarPlayerSettingsCodec::SettingsSection, bWinterEnabled);
 	const bool bLegacyWinter = bWinterEnabled;
-	SetSeasonChoice(Season.Season, Season.PreservedToken);
+	SetSeasonSetting(Season.Setting, Season.Preserved);
 	// Keep the loaded checkbox as it was until a save writes the mirror, so loading alone changes nothing.
 	bWinterEnabled = bLegacyWinter;
 	// A legacy-only profile stays token-free through a startup publication (a migration or an unrelated repair),
 	// so an older build's later checkbox change still decides when the player comes back.
 	bSeasonTokenOnDisk = Season.bExplicit;
-	LegacySeason = Season.Season;
+	LegacySeasonSetting = Season.Setting;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

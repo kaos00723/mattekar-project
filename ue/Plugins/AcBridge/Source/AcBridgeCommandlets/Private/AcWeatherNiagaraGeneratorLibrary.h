@@ -25,4 +25,8 @@ public:
 	 *  resaving weather fields. */
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Mattekar|Environment")
 	static int32 GenerateEnvironmentalContacts();
+
+	/** Winter powder shed by roofs and crowns. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Mattekar|Weather")
+	static int32 GenerateSpindrift();
 };

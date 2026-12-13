@@ -934,7 +934,7 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.bSurfaceDetailEnabled = Committed.bSurfaceDetailEnabled;
 	// ADR 0062: a season change takes effect on Apply, never per click.
 	Preview.Season = Committed.Season;
-	Preview.PreservedSeasonToken = Committed.PreservedSeasonToken;
+	Preview.PreservedSeasonTokens = Committed.PreservedSeasonTokens;
 	Preview.BiomeDressingQuality = Committed.BiomeDressingQuality;
 	Preview.WaterQuality = Committed.WaterQuality;
 	Preview.CharacterDetail = Committed.CharacterDetail;
@@ -987,7 +987,7 @@ void UMattekarSettingsSubsystem::ApplyValuesAndRuntime(
 	ApplyRuntimeValues();
 }
 
-void UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge, EAcSeason CommittedSeason)
+void UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge, const FAcSeasonSetting& CommittedSeason)
 {
 	const UMattekarPlayerSettings* PlayerSettings = UMattekarPlayerSettings::Get();
 	if (UAcWaterDomain* Water = Bridge.GetDomain<UAcWaterDomain>())
@@ -1040,7 +1040,7 @@ void UMattekarSettingsSubsystem::ApplyRuntimeValues()
 			// The committed choice, never the draft being saved: Apply pushes the draft before the save and rolls it
 			// back if the save fails, and a season must not start easing toward a choice that was never saved.
 			ApplyBridgeRuntimeValues(*Bridge,
-				SettingsModel ? SettingsModel->GetCommitted().Season : PlayerSettings->GetSeasonChoice());
+				SettingsModel ? SettingsModel->GetCommitted().Season : PlayerSettings->GetSeasonSetting());
 		}
 	}
 	ApplyUpscalerPolicy();

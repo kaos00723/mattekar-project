@@ -79,6 +79,11 @@ void UAcMarkerMirror::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// (pre-extraction UpdateMarkers sat after the out-of-world gate and never ran there).
 	if (!Ctx.bInWorld)
 	{
+		if (!TextLabels.IsEmpty())
+		{
+			TextLabels.Reset(); // the overlay paints nothing out of the world
+			TeardownTextOverlay();
+		}
 		return;
 	}
 	// D3DService world markers (ADR 0008 B2c): re-emit the bridge's captured Decal markers as
@@ -620,6 +625,8 @@ void UAcMarkerMirror::UpdateMarkers(const FAcFrameContextV2& Ctx)
 	{
 		PoseMarker(Pair.Key, Pair.Value, Ctx.PlayerGuid);
 	}
+	// #7898: the posed text markers, for the overlay that paints them after the upscaler.
+	UpdateTextLabels(Ctx.PlayerGuid);
 }
 
 void UAcMarkerMirror::DestroyAllMarkers()
@@ -638,6 +645,9 @@ void UAcMarkerMirror::DestroyAllMarkers()
 	// Dev test markers (ac.MarkerTest) share the mirror's lifecycle so they don't linger past teardown.
 	for (TWeakObjectPtr<AActor>& W : DebugMarkerActors) { if (AActor* A = W.Get()) { A->Destroy(); } }
 	DebugMarkerActors.Reset();
+	TextLabels.Reset();
+	TextSight.Reset();
+	TeardownTextOverlay();
 }
 
 // Dev-only (ac.MarkerTest): spawn one marker of every shape in a row in front of the follow camera,

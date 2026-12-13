@@ -208,7 +208,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 	// Every terrain actor owns its MID (there is no shared region MID), so each is rebased onto the
 	// current shader-tier parent individually, carrying its uniform parameters across. Only the generated
 	// splat surface (tagged at spawn) and road paving are rebased: everything else riding on the terrain
-	// actor (the Ultra snow shell, Winter drifts) owns its material, and rebasing it onto the splat drew
+	// actor (Winter drifts, any other rider) owns its material, and rebasing it onto the splat drew
 	// it black until it was rebuilt (#8063). An imported fallback root keeps its authored material.
 	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
 	{

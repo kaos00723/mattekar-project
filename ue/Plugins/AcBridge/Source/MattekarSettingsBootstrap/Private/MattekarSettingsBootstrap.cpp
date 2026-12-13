@@ -1,6 +1,7 @@
 #include "MattekarSettingsBootstrap.h"
 
 #include "MattekarGpuCrashDiagnostics.h"
+#include "MattekarGpuPreflight.h"
 #include "MattekarSettingsTestIsolation.h"
 #include "MattekarIntelXe.h"
 #include "MattekarSwapchainProviderArbiter.h"
@@ -327,6 +328,8 @@ class FMattekarSettingsBootstrapModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		// Before any PostConfigInit module asks which RHI the engine picked (#8128).
+		MattekarGpuPreflight::RunAtStartup();
 		FMattekarSettingsBootstrap::RecoverBeforeConfigConsumers();
 		// Aftermath reads its feature flags once, when the RHI starts (#7685).
 		MattekarGpuCrashDiagnostics::ApplyAtStartup();

@@ -10,6 +10,10 @@ class UAcObjectMirror;
 class UStaticMesh;
 class UMaterialInterface;
 class UTextRenderComponent;
+class UGameViewportClient;
+class SWidget;
+class FSlateWindowElementList;
+struct FGeometry;
 namespace AcDecal { struct FWorldMarker; }
 
 /**
@@ -41,6 +45,20 @@ struct FAcMarkerSpec
 };
 
 /**
+ * #7898: one Decal text marker as the Slate overlay paints it this frame: where its posed text sits,
+ * its world line height, its lines and colour, and whether the camera sees it.
+ */
+struct FAcMarkerLabel
+{
+	uint32 Id = 0;
+	FVector Location = FVector::ZeroVector;
+	float WorldSize = 0.0f;
+	TArray<FString> Lines;
+	FLinearColor Color = FLinearColor::White;
+	bool bInSight = true;
+};
+
+/**
  * The D3DService world-marker domain (ADR 0010; ADR 0008 B2c): re-emits the bridge's
  * AcMarkers channel (Decal radar arrows / pointers / shapes / text) as world-anchored
  * actors. Registered AFTER the object mirror in tick order because anchors/orients carry
@@ -63,6 +81,8 @@ public:
 	int32 GetMarkerActorCount() const { return MarkerActors.Num(); }
 	void VisitVisibleWorldText(TFunctionRef<void(const UTextRenderComponent&)> Visit) const;
 	void VisitVisibleWorldShapes(TFunctionRef<void(uint32, const FTransform&, FColor)> Visit) const;
+	/** #7898: paint this frame's Decal text labels (the overlay widget's OnPaint). */
+	int32 PaintWorldText(const FGeometry& Geometry, FSlateWindowElementList& OutDrawElements, int32 LayerId) const;
 
 	/** Dev-only (ac.MarkerTest console cmd): spawn one persistent marker of every shape in front of
 	 *  the camera, decoupled from Decal, to verify the regenerated meshes (ADR 0008 B2d). */
@@ -90,6 +110,11 @@ private:
 	 *  or text string/color) -- called when the set changes but the actor kind is unchanged. */
 	void ApplyMarkerVisual(AActor* Actor, const FAcMarkerSpec& Spec);
 	void DestroyAllMarkers();
+	/** #7898: gather the posed text markers into TextLabels, trace a budget of them for sight, and
+	 *  keep the overlay that paints them (or the in-scene text, with ac.DecalTextOverlay 0). */
+	void UpdateTextLabels(uint32 PlayerGuid);
+	void EnsureTextOverlay();
+	void TeardownTextOverlay();
 
 	/** Owner subsystem, cached at Initialize (ADR 0010): the follow camera (GetFollowCameraActor)
 	 *  and the marker channel, read through its shared-memory Reader. */
@@ -125,4 +150,14 @@ private:
 	 *  real MarkerActors so a repeat invocation clears the previous set (no pileup) and teardown reaps
 	 *  them. Not shipped (the harness is compiled out of Shipping builds). */
 	TArray<TWeakObjectPtr<AActor>> DebugMarkerActors;
+
+	/** #7898: the text markers the overlay paints this frame, rebuilt each tick after posing. */
+	TArray<FAcMarkerLabel> TextLabels;
+	/** Each text marker's last sight trace (id -> clear), kept across ticks for the round robin. */
+	TMap<uint32, bool> TextSight;
+	/** Where the next tick's sight traces start in TextLabels. */
+	int32 TextSightCursor = 0;
+	/** The raw Slate overlay painting TextLabels, and the viewport it was added to. */
+	TSharedPtr<SWidget> TextOverlay;
+	TWeakObjectPtr<UGameViewportClient> TextOverlayViewport;
 };

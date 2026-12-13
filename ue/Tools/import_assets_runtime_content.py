@@ -31,7 +31,7 @@ from import_assets_water import (
     build_water_underwater_material,
     build_water_underwater_reviewed_bodies,
 )
-from import_assets_weather import build_snow_accumulation_material, build_snow_shell_material, build_surface_weather_mf
+from import_assets_weather import build_snow_accumulation_material, build_surface_weather_mf
 from manifest_io import write_json_atomic
 from tundra_ground_manifest import preserve_tundra_ground
 from volcanic_ground_manifest import preserve_volcanic_ground
@@ -50,7 +50,6 @@ def build_authored_runtime_content(tools):
     surface_mf = build_surface_weather_mf(
         tools, weather_mpc, world_mpc_obj=world_mpc)
     build_snow_accumulation_material(tools)
-    build_snow_shell_material(tools, weather_mpc, world_mpc)
 
     default_array = build_terrain_array(
         tools, {"00": coverage}, array_path=RUNTIME_CONTENT_ROOT,
@@ -128,7 +127,6 @@ def write_authored_runtime_sidecars():
             "weather_mpc": f"{root}/MPC_AcWeather.MPC_AcWeather",
             "biome_motion_mpc": f"{root}/MPC_AcWeather.MPC_AcWeather",
             "snow_accumulation_material": f"{root}/M_AcSnowAccumulate.M_AcSnowAccumulate",
-            "snow_shell_material": f"{root}/M_AcSnowShell.M_AcSnowShell",
         },
         "surface_shader_variants.json": surface_variant_contract.build_manifest(
             f"{root}/SurfaceShaderVariants"),

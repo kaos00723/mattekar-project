@@ -569,7 +569,7 @@ namespace AcTerrainMeshRep
 		Params.bCommitMeshDescription = false;
 		Params.bFastBuild = true;
 		// CPU-readable buffers: Chaos cooks the complex trimesh (camera/weather collision),
-		// the snow shell reads the base geometry back, and the DF/card task hashes it.
+		// and the DF/card task hashes it.
 		Params.bAllowCpuAccess = true;
 		// The asset flag is a separate check: in a cooked build GetPhysicsTriMeshData refuses a
 		// mesh whose UStaticMesh::bAllowCPUAccess is clear before it ever looks at the index

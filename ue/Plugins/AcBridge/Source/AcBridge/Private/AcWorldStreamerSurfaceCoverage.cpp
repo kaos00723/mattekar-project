@@ -8,7 +8,9 @@
 #include "AcWorldStreamerHelpers.h"
 #include "AcBridgeSubsystem.h"
 #include "AcSeasonDomain.h"
+#include "AcWinterDriftMesh.h"
 #include "Util/AcBareCrownShelter.h"
+#include "Util/AcFrameMath.h"
 
 #include "Engine/Texture2D.h"
 
@@ -55,14 +57,32 @@ bool UAcWorldStreamer::ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray
 	{
 		return false;
 	}
-	if (!bWinter)
+	if (bWinter)
 	{
-		return true;
+		ReleaseBareCrownShelter(Word, Plane);
 	}
+	return true;
+}
+
+bool UAcWorldStreamer::SetWinterDriftShelter(uint32 Word, int32 CellX, int32 CellY, AcWinterDriftMesh::FPatch& Patch)
+{
+	// The control probes already loaded this block. Work on a copy so the weather
+	// cache stays season-independent and neighbouring patches need no extra I/O.
+	const FAcEnvironmentSurfaceSemanticTile* Tile = ResolveEnvironmentSurfaceSemanticTile(Word);
+	if (!Tile || !Tile->bValid) { return false; }
+	if (!Tile->bCoverageRecordPresent) { return true; }
+	TArray<uint8> Plane = Tile->CoveragePlane;
+	ReleaseBareCrownShelter(Word, Plane);
+	Patch.SetShelter(Plane, BakedTerrain->GetCoverageResolution(), CellX, CellY);
+	return true;
+}
+
+void UAcWorldStreamer::ReleaseBareCrownShelter(uint32 Word, TArray<uint8>& Plane)
+{
 	const FAcBakedTerrainReader::FAcCoverageEntry* Entry = BakedTerrain->FindCoverage(Word);
 	if (!Entry || !Entry->bHasHeight)
 	{
-		return true;
+		return;
 	}
 	// The placed statics the producer baked (LandblockInfo Objects). A bin-mode read goes to a scratch map, so
 	// it never adds a block to the scene window's cache.
@@ -82,7 +102,7 @@ bool UAcWorldStreamer::ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray
 	}
 	if (!Placements)
 	{
-		return true;
+		return;
 	}
 	TArray<AcBareCrownShelter::FCrown> Crowns;
 	for (const FAcScenePlacement& Placement : *Placements)
@@ -95,7 +115,6 @@ bool UAcWorldStreamer::ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray
 	}
 	AcBareCrownShelter::Release(Plane, BakedTerrain->GetCoverageResolution(), Entry->RoofBaseM, Entry->RoofRangeM,
 		Crowns, AcUtil::AcLandblockMeters);
-	return true;
 }
 
 void UAcWorldStreamer::SyncCoverageSeason()

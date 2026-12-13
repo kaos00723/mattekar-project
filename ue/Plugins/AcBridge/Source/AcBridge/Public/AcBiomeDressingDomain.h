@@ -14,6 +14,7 @@
 #include "Containers/Set.h"
 #include "Containers/Queue.h"
 #include "Async/Future.h"
+#include "Math/Color.h"
 #include "Misc/Optional.h"
 #include "Templates/PimplPtr.h"
 #include "Templates/UniquePtr.h"
@@ -293,6 +294,7 @@ private:
 		TSharedPtr<const FAcBiomeGroundFields, ESPMode::ThreadSafe> GroundFields;
 		int32 TerrainSide = 0;
 		TArray<uint8> FlowerTerrain;
+		FLinearColor FlowerAridity = FLinearColor::Transparent;
 		TArray<uint8> RegionalGrassExclusion;
 		/** Town wear (ACBW), Remastered only; null leaves every placement unworn. */
 		TSharedPtr<const FAcTownWearArtifact> TownWear;

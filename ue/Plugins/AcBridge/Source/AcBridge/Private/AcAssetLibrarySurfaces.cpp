@@ -91,16 +91,10 @@ void UAcAssetLibrary::LoadSurfaceResponseAssets()
 	{
 		SnowAccumulationMaterial = LoadObject<UMaterialInterface>(nullptr, *SnowMaterialPath);
 	}
-	FString SnowShellPath;
-	if (Root->TryGetStringField(TEXT("snow_shell_material"), SnowShellPath))
-	{
-		SnowShellMaterial = LoadObject<UMaterialInterface>(nullptr, *SnowShellPath);
-	}
-	UE_LOG(LogAcAssets, Log, TEXT("loaded surface-response assets: weather_mpc=%s biome_mpc=%s snow_accum=%s snow_shell=%s"),
+	UE_LOG(LogAcAssets, Log, TEXT("loaded surface-response assets: weather_mpc=%s biome_mpc=%s snow_accum=%s"),
 		WeatherMPC ? TEXT("ok") : TEXT("MISSING"),
 		BiomeMotionMPC ? TEXT("ok") : TEXT("MISSING"),
-		SnowAccumulationMaterial ? TEXT("ok") : TEXT("MISSING"),
-		SnowShellMaterial ? TEXT("ok") : TEXT("MISSING"));
+		SnowAccumulationMaterial ? TEXT("ok") : TEXT("MISSING"));
 
 	// Surface identity registry (surface_response.json schema 2) parses off the game thread on
 	// cold start and is awaited on demand (ResolveSurfaceWeatherProfile) or on world entry.

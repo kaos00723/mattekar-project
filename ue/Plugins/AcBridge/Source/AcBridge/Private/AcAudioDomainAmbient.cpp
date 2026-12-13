@@ -12,6 +12,9 @@
 #include "AcAssetLibrary.h"           // FindTerrainClimate (authored snow ground)
 #include "AcSeasonDomain.h"           // Winter ground (ADR 0062)
 #include "AcWinterAudio.h"            // snow crunch + the Winter bed (#7941)
+#include "AcLightingController.h"
+#include "AcWeatherDomain.h"
+#include "Util/AcWindGust.h"
 #include "AcAudioEnvironmentPolicy.h" // FAcAudioEnvironmentPolicy::AllowsExteriorSoundscape
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
@@ -259,7 +262,7 @@ void UAcAudioDomain::UpdateAmbientAudio(const FAcFrameContextV2& Ctx, double Now
 	}
 }
 
-void UAcAudioDomain::UpdateWinterAudio(const FAcFrameContextV2& Ctx)
+void UAcAudioDomain::UpdateWinterAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind)
 {
 	bWinterBedOwnsAmbience = false;
 	UWorld* const World = Ctx.World;
@@ -304,7 +307,20 @@ void UAcAudioDomain::UpdateWinterAudio(const FAcFrameContextV2& Ctx)
 	static const FName AmbienceBusName(TEXT("Ambience"));
 	if (USoundClass* const AmbienceBus = GetBusClass(AmbienceBusName))
 	{
-		// While it plays, new region ambience is mode-scoped away in RenderVoice; one already sounding ends.
-		bWinterBedOwnsAmbience = WinterAudio->UpdateBed(*World, *AmbienceBus, bWinterGround);
+		FAcWinterWindMix Mix;
+		if (bWinterGround)
+		{
+			// Sample the same travelling front as the grass, in rebase-stable world centimetres.
+			const FVector Absolute = Frame.PlayerUeLocation + FVector(World->OriginLocation);
+			Mix.AirSpeedCmPerSecond = AcWindGust::AirVelocity(Wind, FVector2D(Absolute.X, Absolute.Y),
+				World->GetTimeSeconds()).Size();
+			Mix.Night = UAcLightingController::GetNightBlend();
+			if (Weather)
+			{
+				Mix.Precipitation = FMath::Max(Weather->GetSurfaceSnowIntensity(), Weather->GetSurfaceRainIntensity());
+				Mix.Shelter = Weather->GetShelterAmount();
+			}
+		}
+		bWinterBedOwnsAmbience = WinterAudio->UpdateBed(*World, *AmbienceBus, bWinterGround, Mix);
 	}
 }

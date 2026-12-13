@@ -533,8 +533,9 @@ def cmd_rank(args):
     rows = rank.rank(args.towns or rank.cities(), args.radius)[:args.top]
     for row in rows:
         names = ','.join(row['towns'])
+        recolours = f"  recolours {row['recoloured']}: plan an item payload" if row['recoloured'] else ''
         print(f"  {row['setup']}  towns {len(row['towns']):2} {names[:40]:<40} placed {row['placements']:5}"
-              f"  triangles {row['triangles']}")
+              f" (spawned {row['spawns']})  triangles {row['triangles']}{recolours}")
     if args.sheet:
         def render(setup):
             prop = {'key': f"rank-{setup[4:].lower()}", 'setup': setup}

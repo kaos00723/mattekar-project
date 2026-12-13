@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/ArrayView.h"
 #include "Math/Vector2D.h"
 
 struct FProcMeshSection;
@@ -31,13 +32,15 @@ namespace AcWinterDriftMesh
 		bool bRelief = false;
 		// Terrain affinity times site scale and local masks. Can exceed one.
 		float Load[ControlSide + 1][ControlSide + 1]{};
-		float Exposure[ControlSide + 1][ControlSide + 1]{};
+		// Texel-centred like the terrain's winter coverage texture, with a one-texel border.
+		float RoofSdf[ControlSide + 2][ControlSide + 2]{};
 		uint8 GroundType[ControlSide + 1][ControlSide + 1]{};
 		TArray<FBank> Banks;
 		TArray<bool> Cuts;
 		TArray<float> TownWear;
 
 		float Ground(float U, float V) const;
+		void SetShelter(TConstArrayView<uint8> Coverage, int32 Resolution, int32 CellX, int32 CellY);
 	};
 
 	void Build(const FPatch& Patch, FProcMeshSection& OutMesh);

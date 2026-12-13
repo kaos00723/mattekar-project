@@ -1,5 +1,5 @@
-// A quality change rebases only the terrain's own splat surface (#8063): the Winter drifts and the
-// Ultra snow shell ride on the terrain actor with their own materials, and rebasing them onto the
+// A quality change rebases only the terrain's own splat surface (#8063): the Winter drifts and any
+// untagged rider ride on the terrain actor with their own materials, and rebasing them onto the
 // splat drew them black until Winter was toggled. An imported fallback root keeps its authored material.
 
 #include "AcAssetLibrary.h"
@@ -78,7 +78,7 @@ bool FAcTerrainTierRefreshTest::RunTest(const FString&)
 	Surface->SetStaticMesh(TierRefreshMesh(*Terrain, *RuntimeOpaque));
 	Surface->SetMaterial(0, Splat);
 
-	// What rides on it with a material of its own: a Winter drift, and an untagged rider such as the snow shell.
+	// What rides on it with a material of its own: a Winter drift, and an untagged rider.
 	UMaterialInstanceDynamic* DriftFinish = UMaterialInstanceDynamic::Create(RuntimeOpaque, GetTransientPackage());
 	UMaterialInstanceDynamic* ShellFinish = UMaterialInstanceDynamic::Create(RuntimeOpaque, GetTransientPackage());
 	UStaticMeshComponent* Drift = TierRefreshRider(*Terrain, *DriftFinish, TEXT("MattekarWinterDrift"));

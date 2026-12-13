@@ -43,10 +43,10 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	EAcWeatherQuality WeatherQuality = EAcWeatherQuality::High;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bSurfaceDetailEnabled = true;
-	/** ADR 0062 / #8025: the Season choice (Default shows as Off). Not exposed to Blueprint. */
-	EAcSeason Season = EAcSeason::Default;
-	/** An unknown saved token the choice presents as Off; dropped once Season is changed or reset. */
-	FString PreservedSeasonToken;
+	/** ADR 0062 section 11: the season setting. Not exposed to Blueprint. */
+	FAcSeasonSetting Season;
+	/** Unknown saved season tokens; dropped once the season setting is changed or reset. */
+	FAcSeasonPreservedTokens PreservedSeasonTokens;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bAutoExposureEnabled = true;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")

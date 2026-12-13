@@ -17,7 +17,7 @@ def parent(role,sheltered):
               'floor':{'base':require('/Game/Mattekar/Rendition/Holtburg/Tavern/T_Board_floor_base')}}
     shader=(SOURCE/'bridge-surface.hlsl').read_text(encoding='ascii')
     # The shared builder compiles once before bridge-specific pins exist.
-    initial=shader
+    initial=shader.replace('SeasonWinter','0.0')
     for name,value in (('BridgeAlong','1200.'),('BridgeDatum','720.'),('BridgeArchLift','0.'),
                        ('BridgeTint','float3(.80,.82,.76)'),('MeshNormal','cross(ddy(P),ddx(P))')):
         initial=initial.replace(name,value)
@@ -27,6 +27,13 @@ def parent(role,sheltered):
     editing=unreal.MaterialEditingLibrary
     normal=editing.create_material_expression(mat,unreal.MaterialExpressionVertexNormalWS)
     bindings={'MeshNormal':(normal,'')}
+    if role == 0 and not sheltered:
+        season = editing.create_material_expression(mat, unreal.MaterialExpressionCollectionParameter)
+        season.set_editor_property('collection', require('/Game/Mattekar/RuntimeContent/MPC_AcWorld'))
+        season.set_editor_property('parameter_name', 'SeasonWinter')
+        bindings['SeasonWinter'] = (season, '')
+    else:
+        shader = initial
     for pin,name,value in (('BridgeDatum','BridgeDatumCm',720.),('BridgeAlong','BridgeAlongCm',1200.),
                            ('BridgeArchLift','BridgeArchLift',0.)):
         node=editing.create_material_expression(mat,unreal.MaterialExpressionScalarParameter)

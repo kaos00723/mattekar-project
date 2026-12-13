@@ -8,6 +8,7 @@
 #include "AcPreWorldScreen.h"
 #include "AcSocialWidget.h"
 #include "AcTextStyle.h"
+#include "AcTooltipWidget.h"
 #include "AcUiContrastTestHelpers.h"
 #include "AcUiPresentation.h"
 #include "AcUiSlateTestHost.h"
@@ -1011,6 +1012,89 @@ bool FAcUiKitTabStripClassicRingOverArtTest::RunTest(const FString& Parameters)
 	}
 	Strip->SetTabDropVerdict(1, EAcUiItemSlotDrop::None);
 	TestTrue(TEXT("the ring goes with the verdict"), IsArt() && !Slate->HasOutline());
+	return true;
+}
+
+// ADR 0062 section 11 (Settings' Season "Wear" row): a tab turned off draws the kit's disabled look, refuses a
+// click, SelectTab and Enter, says why in its tooltip, and keeps its state through a relabel; turned on again it is a
+// choice like the rest. SetSelectedIndex never shows it selected; ClearSelection shows none instead.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiKitTabStripDisabledTabTest,
+	"Mattekar.UI.Kit.TabStrip.DisabledTab",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiKitTabStripDisabledTabTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const FText Reason = FText::FromString(TEXT("Not built yet."));
+	UAcUiTabStrip* Strip = AcUiKitTabStripTests::MakeSegmented(TEXT("KitTestDisabledTab"));
+	Strip->SetTabEnabled(2, false, Reason);
+	const TSharedRef<SWidget> StripSlate = Strip->TakeWidget();
+	ON_SCOPE_EXIT { Strip->ReleaseSlateResources(true); };
+	const UAcUiKitButton* Off = AcUiKitTabStripTests::Segment(*Strip, 2);
+	if (!TestNotNull(TEXT("the strip builds its segments"), Off))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a tab turned off before the build is off once built"), !Strip->IsTabEnabled(2) &&
+		!Off->GetIsEnabled() && Off->GetCachedWidget().IsValid() && !Off->GetCachedWidget()->IsEnabled());
+	TestTrue(TEXT("the others stay on"), Strip->IsTabEnabled(0) && Strip->IsTabEnabled(1));
+	TestFalse(TEXT("an index off the strip is not on"), Strip->IsTabEnabled(3) || Strip->IsTabEnabled(-1));
+	TestEqual(TEXT("its tooltip says why"), UAcTooltipWidget::GetText(Off).ToString(), Reason.ToString());
+	TestTrue(TEXT("an on tab has no such tooltip"), UAcTooltipWidget::GetText(AcUiKitTabStripTests::Segment(*Strip, 1))
+		.IsEmpty());
+
+	// The kit's disabled look: the disabled plate, the muted label.
+	const AcUiKitStyle::FSegmentPaint Paint = AcUiKitStyle::ResolveSegments(AcUiPresentation::IsHighContrast());
+	const FSlateBrush Plate = AcUiKitStyle::MakeSegmentDisabledPlate(Paint);
+	TestTrue(TEXT("it draws the disabled plate"), Off->GetStyle().Disabled.DrawAs == Plate.DrawAs &&
+		Off->GetStyle().Disabled.TintColor.GetSpecifiedColor() == Plate.TintColor.GetSpecifiedColor());
+	TestEqual(TEXT("with a muted label"), Off->GetLabelText()->GetColorAndOpacity().GetSpecifiedColor(),
+		Paint.DisabledLabel);
+
+	// Refused by a click, SelectTab and the keyboard.
+	Strip->SelectTab(2);
+	TestEqual(TEXT("SelectTab refuses it"), Strip->GetSelectedIndex(), 0);
+	Strip->GetTabButton(2)->OnClicked.Broadcast();
+	TestEqual(TEXT("so does a click"), Strip->GetSelectedIndex(), 0);
+	if (FSlateApplication::IsInitialized())
+	{
+		UAcUiTabStrip* Shell = AcUiKitTabStripTests::MakeSegmented(TEXT("KitTestDisabledShellTab"));
+		Shell->SetShellFocusable(true, AcTextStyle::EAcTextSurface::Settings);
+		Shell->SetTabEnabled(1, false, Reason);
+		const TSharedRef<SWidget> ShellSlate = Shell->TakeWidget();
+		ON_SCOPE_EXIT { Shell->ReleaseSlateResources(true); };
+		FAcUiSlateTestHost Host(ShellSlate);
+		FSlateApplication::Get().SetKeyboardFocus(Shell->GetTabButton(1)->GetCachedWidget(), EFocusCause::Navigation);
+		FAcUiSlateTestHost::PressKey(EKeys::Enter);
+		TestEqual(TEXT("Enter on it selects nothing"), Shell->GetSelectedIndex(), 0);
+		FSlateApplication::Get().ClearKeyboardFocus(EFocusCause::SetDirectly);
+		TestEqual(TEXT("a Settings strip sets its text at the Settings surface's size"),
+			Cast<UAcUiKitButton>(Shell->GetTabButton(0))->GetLabelText()->GetFont().Size,
+			AcTextStyle::Font(AcTextStyle::EAcTextRole::Button, AcTextStyle::EAcTextSurface::Settings).Size);
+	}
+
+	// The owner cannot show it selected either; it shows none instead, and a relabel keeps it off.
+	Strip->SetSelectedIndex(0);
+	Strip->SetSelectedIndex(2);
+	TestEqual(TEXT("SetSelectedIndex never shows an off tab selected"), Strip->GetSelectedIndex(), 0);
+	Strip->ClearSelection();
+	TestEqual(TEXT("ClearSelection shows none"), Strip->GetSelectedIndex(), static_cast<int32>(INDEX_NONE));
+	Strip->SetSelectedIndex(0);
+	TestEqual(TEXT("and the next SetSelectedIndex selects again"), Strip->GetSelectedIndex(), 0);
+	Strip->SetLabels({FText::FromString(TEXT("All")), FText::FromString(TEXT("Beneficial")),
+		FText::FromString(TEXT("Harmful")), FText::FromString(TEXT("Mine"))});
+	TestTrue(TEXT("a relabel keeps it off"), !Strip->IsTabEnabled(2) && !Strip->GetTabButton(2)->GetIsEnabled());
+	TestTrue(TEXT("and a tab added later is on"), Strip->IsTabEnabled(3) && Strip->GetTabButton(3) != nullptr &&
+		Strip->GetTabButton(3)->GetIsEnabled());
+
+	// On again: a choice like the rest, its reason gone.
+	Strip->SetTabEnabled(2, true);
+	TestTrue(TEXT("turned on, it takes clicks"), Strip->IsTabEnabled(2) && Off->GetIsEnabled());
+	TestTrue(TEXT("and its tooltip goes"), UAcTooltipWidget::GetText(Off).IsEmpty());
+	Strip->GetTabButton(2)->OnClicked.Broadcast();
+	TestEqual(TEXT("a click selects it"), Strip->GetSelectedIndex(), 2);
+	TestEqual(TEXT("with the selected label"), Off->GetLabelText()->GetColorAndOpacity().GetSpecifiedColor(),
+		Paint.SelectedLabel);
 	return true;
 }
 

@@ -356,7 +356,8 @@ internal static class EnvCells
             var worldTris = volumeTris.Select(v => System.Numerics.Vector3.Transform(v,
                 c.Position.Orientation) + c.Position.Origin).ToArray();
             intersections.AddRange(TerrainCellIntersection.Build(worldTris,
-                (int)((word >> 8) & 0xFF), (int)(word & 0xFF), terrainZ));
+                (int)((word >> 8) & 0xFF), (int)(word & 0xFF), terrainZ,
+                closedCell: OutsidePortals(c.CellPortals).Count == 0));
             for (int t = 0; t + 2 < tris.Length; t += 3)
             {
                 var a = System.Numerics.Vector3.Transform(tris[t], c.Position.Orientation) + c.Position.Origin;

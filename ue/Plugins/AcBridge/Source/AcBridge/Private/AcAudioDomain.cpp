@@ -21,6 +21,7 @@
 #include "AcFreshwaterAudio.h"
 #include "AcWadingAudio.h"
 #include "AcWinterAudio.h"
+#include "Util/AcWindGust.h"
 #include "AcSeasonDomain.h"
 #include "AcWaterDomain.h"
 #include "AcAssetLibrary.h"
@@ -1089,7 +1090,8 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 			WadingAudio->Stop();
 		}
 	}
-	UpdateWinterAudio(Ctx);
+	const AcShoGateBells::FWind Wind = UAcShoGateBellAudio::ReadWind(*World, Assets ? Assets->BiomeMotionMPC : nullptr);
+	UpdateWinterAudio(Ctx, AcWindGust::FState{Wind.Wind, Wind.PhaseOffset, Wind.SnowBlend});
 
 	if (!ShoGateBellAudio || !WorldBus)
 	{
@@ -1099,7 +1101,6 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 		}
 		return;
 	}
-	const AcShoGateBells::FWind Wind = UAcShoGateBellAudio::ReadWind(*World, Assets ? Assets->BiomeMotionMPC : nullptr);
 	ShoGateBellAudio->Update(*World, Wind, World->GetTimeSeconds(), ListenerLocation,
 		[this, World, WorldBus, WorldBusName](USoundWave& Wave, const FVector& Location, float Volume)
 		{

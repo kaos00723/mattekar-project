@@ -79,7 +79,11 @@ SLUSH_HLSL = """
 # same lane in world space so the gaps between stones continue each rut.
 PAVING_HLSL = """
 Roughness = 0.9;
-[branch] if (Winter <= 0.0 || CoverageValid <= 0.0 || SkyOpen <= 0.0)
+// #8155: the terrain MID's Winter shelter corners (copied with its other uniforms), read as the splat reads them.
+float2 ShelterUV = saturate(float2(AbsXY.x, -AbsXY.y) * (1.0 / 19200.0) - ShelterOrigin.xy);
+float W = Winter * (1.0 - saturate(lerp(lerp(WinterShelter.x, WinterShelter.y, ShelterUV.x),
+    lerp(WinterShelter.z, WinterShelter.w, ShelterUV.x), ShelterUV.y)));
+[branch] if (W <= 0.0 || CoverageValid <= 0.0 || SkyOpen <= 0.0)
 {
     return Ground;
 }
@@ -106,7 +110,7 @@ float Affinity = 0.0;
 // Match the splat's packed fraction. Only XY is rebased, so the stones' Z is already absolute.
 float HeightM = WSDemote(GetWorldPosition(Parameters)).z * 0.01;
 float SiteCover = AcSeasonSiteCover(Affinity, -AbsXY.y * 0.01, HeightM);
-float WinterSite = AcSeasonCoverPotential(Winter, saturate(SiteCover), 1.0,
+float WinterSite = AcSeasonCoverPotential(W, saturate(SiteCover), 1.0,
     AcSeasonSlopeRetention(NormalWS.z), SkyOpen, CoverageValid);
 float Road = 1.0;
 float Cover = 0.0;
@@ -158,6 +162,9 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
         "Types": parameter(unreal.MaterialExpressionTextureObjectParameter, "ControlIdx", "texture", default),
         "RoadMap": parameter(unreal.MaterialExpressionTextureObjectParameter, "ControlWt", "texture", default),
         "CoverageValid": parameter(unreal.MaterialExpressionScalarParameter, "SeasonCoverValid", "default_value", 1.0),
+        # #8155: unbound reads 0, no shelter.
+        "WinterShelter": parameter(unreal.MaterialExpressionVectorParameter, "WinterShelter"),
+        "ShelterOrigin": parameter(unreal.MaterialExpressionVectorParameter, "SpringAridOrigin"),
         "SkyOpen": swg.build_sky_open(mat, world_mpc, coverage_default),
     }
     node = make(unreal.MaterialExpressionCustom, -500, 0)
@@ -177,6 +184,8 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
     rough.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
     node.set_editor_property("additional_outputs", [rough])
     for name, source in bindings.items():
-        if not mel.connect_material_expressions(source, "", node, name):
+        # The shelter corners need all four channels; a vector parameter's default output is RGB.
+        output = "RGBA" if name == "WinterShelter" else ""
+        if not mel.connect_material_expressions(source, output, node, name):
             raise RuntimeError(f"Winter paving: cannot connect {name}")
     return node, swg.pinned(mat, node, "Roughness")

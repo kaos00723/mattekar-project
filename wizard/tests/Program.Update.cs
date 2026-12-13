@@ -174,11 +174,15 @@ internal static partial class Program
         // A running game holds files open in its version (the runtime's install.lock, for one).
         string held = Path.Combine(PlayerLayout.VersionDirectory(root.Path, "2026.09.26.2"), "game", "file.bin");
         IReadOnlyList<string> retired;
+        List<string> log = new();
         using (FileStream running = new(held, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
         {
-            retired = PlayerLayout.RetireVersions(root.Path, ["2026.09.26.4", "2026.09.26.3"]);
+            retired = PlayerLayout.RetireVersions(root.Path, ["2026.09.26.4", "2026.09.26.3"], log.Add);
         }
         Equal("2026.09.26.1", string.Join(",", retired), "only the unused old version retired");
+        Equal(1, log.Count, "a version still held past the retries is logged");
+        True(log[0].StartsWith("[wizard] could not retire 2026.09.26.2 yet: ")
+             && log[0].EndsWith(" (the next run retries)"), $"the skip names the version and why: {log[0]}");
         False(Directory.Exists(PlayerLayout.VersionDirectory(root.Path, "2026.09.26.1")), "its folder is gone");
         False(File.Exists(PlayerLayout.ReleaseManifestPath(root.Path, "2026.09.26.1")), "and its manifest");
         True(File.Exists(held), "a version in use is untouched, not half-deleted");
@@ -187,6 +191,27 @@ internal static partial class Program
         Equal("2026.09.26.2", string.Join(",", PlayerLayout.RetireVersions(root.Path, ["2026.09.26.4", "2026.09.26.3"])),
               "retired once no longer in use");
         return Task.CompletedTask;
+    }
+
+    // A version held only for a moment (antivirus scanning a fresh install; #8147) still retires.
+    private static async Task RetirementWaitsOutABriefHold()
+    {
+        using TestDirectory root = new();
+        foreach (string version in new[] { "2026.09.26.1", "2026.09.26.2", "2026.09.26.3" })
+        {
+            string game = Path.Combine(PlayerLayout.VersionDirectory(root.Path, version), "game");
+            Directory.CreateDirectory(game);
+            File.WriteAllBytes(Path.Combine(game, "file.bin"), [1]);
+        }
+        string held = Path.Combine(PlayerLayout.VersionDirectory(root.Path, "2026.09.26.1"), "game", "file.bin");
+        FileStream scanner = new(held, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Task release = Task.Delay(250).ContinueWith(_ => scanner.Dispose());
+        List<string> log = new();
+        IReadOnlyList<string> retired = PlayerLayout.RetireVersions(root.Path, ["2026.09.26.3", "2026.09.26.2"], log.Add);
+        await release;
+        Equal("2026.09.26.1", string.Join(",", retired), "retired once the brief hold let go");
+        Equal(0, log.Count, "nothing to report");
+        False(Directory.Exists(PlayerLayout.VersionDirectory(root.Path, "2026.09.26.1")), "its folder is gone");
     }
 
     // Release 2026.09.28.6's longest path, 151 characters from the install root (#1907).

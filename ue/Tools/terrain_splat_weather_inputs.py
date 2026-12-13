@@ -208,7 +208,7 @@ return Bank * Slope * Valid * clamp(Enabled, 0.0, 10.0) * (1.0 - PlayerCut);
             mat, snow_height, 48.0):
         raise RuntimeError("failed to connect the hidden Nanite displacement material root")
 
-    # Authored terrain never moves. P5 height belongs exclusively to M_AcSnowShell; retaining these
+    # Authored terrain never moves (the Ultra snow shell that carried P5 height was removed, #8187); these
     # zero roots makes the ownership explicit and prevents raised stone if this master is reused.
     base_wpo_zero = _expr(mat, unreal.MaterialExpressionConstant3Vector, 2320, 1180)
     MEL.connect_material_property(base_wpo_zero, "", MP.MP_WORLD_POSITION_OFFSET)

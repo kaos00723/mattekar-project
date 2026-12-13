@@ -197,6 +197,18 @@ ROW_CALLS = {
         for state, widget in (("interface_nameplates", "NameplateVisibilityChoice"),
                               ("interface_combat_text", "FloatingCombatTextHideNoDamageTakenCheck"))
     },
+    # ADR 0062 section 11: Settings > Graphics scrolled to the Season rows, with Automatic (its pace row) or Choose (its
+    # seasons, the unbuilt ones off) pressed for the capture. Seasons are offered in the editor already; the switch is
+    # set for a session that turned them off. The row's close cancels the draft, so nothing is changed.
+    **{
+        ("SystemMenu", f"graphics_season_{mode}"): RowCall(
+            "call_tool", _console(f"ac.Ui click SystemMenu SeasonMode/Tab{tab}"), "clicked", (), "",
+            setup=(_console("ac.Seasons.Available 1"),
+                   _console("ac.Ui click SystemMenu SystemSettings"),
+                   _console("ac.Ui click SystemMenu CategoryGraphics"),
+                   _console("ac.Ui scroll SystemMenu Season")))
+        for mode, tab in (("automatic", 0), ("choose", 1))
+    },
     # #2475 S3: the Credits page, opened from the root for the capture (the row's close ends it).
     ("SystemMenu", "credits"): RowCall(
         "ac_ui", {"action": "click", "id": "SystemMenu", "widget": "SystemCredits", "settle_frames": 10}, "clicked",

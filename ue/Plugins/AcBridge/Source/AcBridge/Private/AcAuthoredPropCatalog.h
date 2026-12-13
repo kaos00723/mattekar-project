@@ -13,6 +13,8 @@ class UMeshComponent;
  */
 namespace AcAuthoredPropCatalog
 {
+/** Whether this role draws a timber bridge kit. */
+bool IsTimberBridge(AcAuthoredProp::ERole Role);
 /** The kit's part names for Role, in draw order. RoomShell (may be null) is the env cell shell holding
  *  the source, for a fixture whose cut follows its room (the Olthoi ceiling fan). */
 TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* RoomShell, const UMeshComponent& Source);

@@ -730,12 +730,13 @@ UHorizontalBox* UAcSettingsWidget::MakeToggleRow(
 	return Row;
 }
 
-void UAcSettingsWidget::AddControlColumn(UHorizontalBox* Row, UWidget* Control, FName Name, float VerticalPadding)
+void UAcSettingsWidget::AddControlColumn(UHorizontalBox* Row, UWidget* Control, FName Name, float VerticalPadding,
+	float WidthUnits)
 {
 	USizeBox* Column = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), Name);
 	// Fixed, not a minimum (#2468): a longer value is cut short with an ellipsis rather than widening the column,
 	// and the copy beside it has a known width (AddCopyColumn's reserve).
-	Column->SetWidthOverride(ScaledUnits(SettingsChoiceColumnWidth));
+	Column->SetWidthOverride(ScaledUnits(WidthUnits));
 	Column->AddChild(Control);
 	if (USizeBoxSlot* ControlSlot = Cast<USizeBoxSlot>(Control->Slot))
 	{

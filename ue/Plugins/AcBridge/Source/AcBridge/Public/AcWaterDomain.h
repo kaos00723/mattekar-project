@@ -175,6 +175,8 @@ public:
 	void InitializeVisibleHandoffForTesting(UWorld* InWorld, UAcWorldStreamer* InStreamer,
 		UAcSurfaceResponseDomain* InSurfaceResponse);
 	bool DedicatedComponentsArePresentationOnlyForTesting(uint32 Landblock) const;
+	// The smallest local half-height of a surface component's water section (0); -1 with none.
+	double GetDedicatedMinWaterSectionHalfHeightForTesting(uint32 Landblock) const;
 	bool DedicatedComponentsUseWaterQualityForTesting(
 		uint32 Landblock, EAcWaterQuality Expected) const;
 	/** Issue #1164: true when the staged landblock is a terrain-derived region. */

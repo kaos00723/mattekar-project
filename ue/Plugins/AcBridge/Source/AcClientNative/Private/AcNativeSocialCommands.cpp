@@ -112,9 +112,18 @@ static bool ParseSocialCommand(const FString& Command, FAcNativeSocialCommand& O
 	}
 	ESocialActionType Type{};
 	uint32 Value = 0;
-	if (CommandName == TEXT("/friends"))
+	// Retail registers /friends_add and /friends_remove to DoFriendsAdd and DoFriendsRemove, as /friends add and
+	// /friends remove reach them (#8173). A form without a name is the chat parser's local notice.
+	const bool bFriendsAdd = CommandName == TEXT("/friends_add");
+	const bool bFriendsRemove = CommandName == TEXT("/friends_remove");
+	if (CommandName == TEXT("/friends") || bFriendsAdd || bFriendsRemove)
 	{
-		const FString Verb = TakeSocialWord(Arguments);
+		const FString Verb = bFriendsAdd ? FString(TEXT("add")) : bFriendsRemove ? FString(TEXT("remove"))
+			: TakeSocialWord(Arguments);
+		if (Arguments.IsEmpty())
+		{
+			return false;
+		}
 		if (Verb == TEXT("add"))
 		{
 			Type = ESocialActionType::AddFriend;
@@ -148,7 +157,7 @@ static bool ParseSocialCommand(const FString& Command, FAcNativeSocialCommand& O
 		{
 			Topic = TEXT("hometown");
 		}
-		if (Topic == TEXT("chat"))
+		if (Topic == TEXT("chat") || Topic == TEXT("ch"))
 		{
 			return ParseAllegianceChatModeration(MoveTemp(Arguments), Out);
 		}
@@ -272,7 +281,13 @@ static bool IsAllegianceCommand(const FString& Command)
 	{
 		CommandName[0] = TEXT('/');
 	}
-	return CommandName == TEXT("/allegiance") || CommandName == TEXT("/all");
+	if (CommandName != TEXT("/allegiance") && CommandName != TEXT("/all"))
+	{
+		return false;
+	}
+	// /allegiance broadcast (br) is retail's DoAllegianceBroadcast, which the chat parser sends as /ab does.
+	const FString Topic = TakeSocialWord(Arguments);
+	return Topic != TEXT("broadcast") && Topic != TEXT("br");
 }
 
 bool AcParseNativeSocialCommand(const FString& Command, FAcNativeSocialCommand& Out)

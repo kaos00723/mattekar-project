@@ -346,6 +346,32 @@ bool FAcEditHudKeyTogglesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8173: the native chat window's @lockui toggles Edit HUD; any other line, or one Edit HUD cannot act on, goes on
+// to the session, which answers with where Edit HUD is.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcEditHudLockUiTest,
+	"Mattekar.UI.EditHud.LockUiCommandToggles",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcEditHudLockUiTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcEditHudTests;
+	FMode Mode;
+	Mode.Tick();
+	for (const TCHAR* Line : {TEXT("/lockui on"), TEXT("/say /lockui"), TEXT("lockui"), TEXT("/ lockui"), TEXT("/lockuix")})
+	{
+		TestFalse(FString::Printf(TEXT("%s goes on to the session"), Line), Mode.Domain->HandleLockUiCommand(Line));
+	}
+	TestFalse(TEXT("and leaves Edit HUD closed"), Mode.Domain->IsEditing());
+	TestTrue(TEXT("/lockui is handled"), Mode.Domain->HandleLockUiCommand(TEXT(" /lockui ")));
+	TestTrue(TEXT("by opening Edit HUD"), Mode.Domain->IsEditing());
+	TestTrue(TEXT("@LOCKUI is handled"), Mode.Domain->HandleLockUiCommand(TEXT("@LOCKUI")));
+	TestFalse(TEXT("by closing it again"), Mode.Domain->IsEditing());
+	UAcEditHudDomain* Unconnected = NewObject<UAcEditHudDomain>();
+	TestFalse(TEXT("when Edit HUD cannot open, the line goes on to the session"), Unconnected->HandleLockUiCommand(TEXT("/lockui")));
+	return true;
+}
+
 // While editing, Edit HUD is the newest Escape surface, so it is first in the Escape stack (above target
 // mode, registered before it); Escape is Cancel, which puts the layout back and leaves the mode. #2316: with a change
 // since Begin, Escape asks Cancel's question first (a second Escape answers no and keeps editing; a yes cancels); with

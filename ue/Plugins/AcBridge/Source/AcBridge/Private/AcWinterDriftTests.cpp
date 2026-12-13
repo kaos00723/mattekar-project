@@ -27,7 +27,6 @@ bool FAcWinterDriftMeshTest::RunTest(const FString&)
 			for (int32 Y = 0; Y <= ControlSide; ++Y)
 			{
 				Patch.Load[X][Y] = Load;
-				Patch.Exposure[X][Y] = 1.0f;
 			}
 		}
 	};
@@ -90,6 +89,34 @@ bool FAcWinterDriftMeshTest::RunTest(const FString&)
 	TestTrue(TEXT("bank tapers into traffic"), DepthAt(0, -40) > 0.0 && DepthAt(0, -40) < Edge);
 	TestEqual(TEXT("unworn shoulder keeps its bank"), DepthAt(0, -80), Shoulder);
 	Patch.TownWear.Reset();
+
+	// The eave crosses the middle of a patch, between coverage texels. The
+	// same bank runs out into the open and back under the roof.
+	constexpr int32 Resolution = ControlSide * 8;
+	TArray<uint8> Coverage;
+	Coverage.SetNumZeroed(Resolution * Resolution * 4);
+	for (int32 Y = 3 * ControlSide + ControlSide / 2; Y < Resolution; ++Y)
+	{
+		for (int32 X = 0; X < Resolution; ++X)
+		{
+			Coverage[(Y * Resolution + X) * 4] = 255;
+		}
+	}
+	FPatch Porch = Patch;
+	Porch.Banks[0] = {Center, Center, 300.0f, 30.0f};
+	Porch.SetShelter(Coverage, Resolution, 1, 3);
+	Build(Porch, Mesh);
+	const double DripLine = DepthAt(0, 0);
+	TestTrue(TEXT("a light drift at the drip line, full depth outside"), DripLine > 0.0 && DripLine < DepthAt(0, -80));
+	TestEqual(TEXT("the bank stops inside the porch"), DepthAt(0, 80), 0.0);
+	Porch.bRelief = true;
+	Porch.SetShelter(Coverage, Resolution, 1, 7);
+	Build(Porch, Mesh);
+	TestTrue(TEXT("solid shelter clears both banks and relief"), Mesh.ProcIndexBuffer.IsEmpty());
+	Porch.SetShelter(Coverage, Resolution, 1, 0);
+	Build(Porch, Mesh);
+	TestTrue(TEXT("the same bank in the open keeps its crest"), DepthAt(0, 0) > DripLine);
+
 	SetLoad(AcSeasonSiteCover(1.0f, AcSeasonSouthM, 24.0f));
 	Build(Patch, Mesh);
 	TestTrue(TEXT("southern rail is shallower"), DepthAt(0, 0) < Crest && DepthAt(0, -80) < Shoulder);

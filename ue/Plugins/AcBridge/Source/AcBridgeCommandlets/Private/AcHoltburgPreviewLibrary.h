@@ -79,6 +79,11 @@ class ACBRIDGECOMMANDLETS_API UAcHoltburgPreviewLibrary : public UBlueprintFunct
 {
 	GENERATED_BODY()
 public:
+	/** Derive a lighter, leafless render mesh from the existing tree's wood. */
+	UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Import")
+	static class UStaticMesh* BuildBareTree(class UStaticMesh* Source, int32 Level, bool bUvLeaves,
+		bool bLeafSection, float Thickening);
+
 	/** Save the apple's fitted crown with its authored LOD chain and petal release points. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Preview")
 	static class UStaticMesh* BuildAppleBlossom(const TArray<FAcPreviewMeshLod>& Levels,

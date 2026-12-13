@@ -2,7 +2,9 @@
 
 #include "AcCore/AcDatChatPoses.h"
 #include "AcCore/AcLandCoordinates.h"
+#include "AcCore/AcLoginMessages.h"
 #include "Algo/AnyOf.h"
+#include "Algo/StableSort.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -94,9 +96,23 @@ static FAcNativeGameplayText LocalLine(FString Text, uint32 ChatType = 0)
 	return Line;
 }
 
+FAcNativeLocalCommand AcNativeLocalNotice(FString Text, uint32 ChatType)
+{
+	FAcNativeLocalCommand Command;
+	Command.Kind = EAcNativeLocalCommand::Notice;
+	Command.Topic = MoveTemp(Text);
+	Command.ChatType = ChatType;
+	return Command;
+}
+
 TOptional<FAcNativeLocalCommand> AcParseNativeLocalCommand(FStringView Verb, const FString& Arguments)
 {
 	const FString Trimmed = Arguments.TrimStartAndEnd();
+	if (Verb.Equals(TEXT("speaker"), ESearchCase::IgnoreCase))
+	{
+		// Retail's DoSpeaker (0x57E7C0) prints this at type 0 whatever follows it.
+		return AcNativeLocalNotice(TEXT("This command is no longer in use, please see @allegiance officer."), 0);
+	}
 	FAcNativeLocalCommand Command;
 	Command.bHasArguments = !Trimmed.IsEmpty();
 	if (Verb.Equals(TEXT("framerate"), ESearchCase::IgnoreCase))
@@ -186,6 +202,49 @@ static TArray<FAcNativeGameplayText> AnswerHelp(const FString& Topic)
 	return Lines;
 }
 
+/**
+ * gmFriendsUI::RecvNotice_ChatCommand_DisplayFriends (0x48DA40) over the panel's list, which keeps online friends
+ * first and each group in wcscmp order (FindSortedInsertPosition, 0x48D650). A line per friend, all at type 0.
+ */
+static TArray<FAcNativeGameplayText> AnswerFriends(const std::vector<AcCore::FFriendData>& Friends, bool bOnlineOnly)
+{
+	TArray<FAcNativeGameplayText> Lines;
+	if (Friends.empty())
+	{
+		Lines.Add(LocalLine(TEXT("Your friends list is empty!")));
+		return Lines;
+	}
+	struct FRow
+	{
+		FString Name;
+		bool bOnline = false;
+	};
+	TArray<FRow> Rows;
+	for (const AcCore::FFriendData& Friend : Friends)
+	{
+		Rows.Add({UTF8_TO_TCHAR(Friend.Name.c_str()), Friend.Online != 0});
+	}
+	Algo::StableSort(Rows, [](const FRow& Left, const FRow& Right)
+	{
+		return Left.bOnline != Right.bOnline ? Left.bOnline : Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive) < 0;
+	});
+	Lines.Add(LocalLine(TEXT("Your friends:")));
+	int32 Shown = 0;
+	for (const FRow& Row : Rows)
+	{
+		if (Row.bOnline || !bOnlineOnly)
+		{
+			Lines.Add(LocalLine(FString::Printf(TEXT("  %s%s"), *Row.Name, Row.bOnline ? TEXT(" (Online)") : TEXT(""))));
+			++Shown;
+		}
+	}
+	if (Shown == 0)
+	{
+		Lines.Add(LocalLine(TEXT("  You have no friends that are online.")));
+	}
+	return Lines;
+}
+
 TArray<FAcNativeGameplayText> AcAnswerNativeLocalCommand(const FAcNativeLocalCommand& Command, const FAcNativeLocalContext& Context)
 {
 	TArray<FAcNativeGameplayText> Lines;
@@ -229,6 +288,12 @@ TArray<FAcNativeGameplayText> AcAnswerNativeLocalCommand(const FAcNativeLocalCom
 	}
 	case EAcNativeLocalCommand::Help:
 		return AnswerHelp(Command.Topic);
+	case EAcNativeLocalCommand::Notice:
+		Lines.Add(LocalLine(Command.Topic, Command.ChatType));
+		break;
+	case EAcNativeLocalCommand::Friends:
+		Lines = AnswerFriends(Context.Friends ? *Context.Friends : std::vector<AcCore::FFriendData>{}, Command.bOnlineOnly);
+		break;
 	case EAcNativeLocalCommand::Corpse:
 	{
 		double EastWest = 0.0;

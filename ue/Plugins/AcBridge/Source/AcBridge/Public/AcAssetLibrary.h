@@ -626,10 +626,6 @@ public:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> SnowAccumulationMaterial;
 
-	/** P5 masked/WPO material for the dense, non-colliding snow-only terrain shell. */
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInterface> SnowShellMaterial;
-
 private:
 	friend class FAcStaticMeshRenditionParticipant;
 	friend class FAcContextualMeshRenditionParticipant;

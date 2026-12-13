@@ -44,7 +44,6 @@ from import_assets_water import (
 )
 from import_assets_weather import (
     build_snow_accumulation_material,
-    build_snow_shell_material,
     build_surface_weather_mf,
 )
 from manifest_io import read_json_manifest, write_json_atomic
@@ -65,13 +64,11 @@ def import_surface_response(tools):
     if mpc_obj is None:
         return
     snow_material = build_snow_accumulation_material(tools)
-    world_mpc_obj = build_world_origin_mpc(tools)
-    snow_shell = build_snow_shell_material(tools, mpc_obj, world_mpc_obj) if world_mpc_obj else None
+    build_world_origin_mpc(tools)
     biome_mpc = build_biome_motion_mpc(tools)
     manifest = {"weather_mpc": mpc_obj,
                 "biome_motion_mpc": biome_mpc,
-                "snow_accumulation_material": snow_material,
-                "snow_shell_material": snow_shell}
+                "snow_accumulation_material": snow_material}
     out = manifest_path("surface_assets.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     write_json_atomic(out, manifest, indent=1)

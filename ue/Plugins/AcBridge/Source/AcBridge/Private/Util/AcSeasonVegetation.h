@@ -47,8 +47,7 @@ namespace AcSeasonVegetation
 		}
 	}
 
-	/** Whether ModelId's Remastered material reads the winter cover in SceneryWinterCoverCustomData. */
-	inline bool IsWinterResponsiveScenery(uint32 ModelId)
+	inline bool IsWinterBroadleaf(uint32 ModelId)
 	{
 		switch (ModelId)
 		{
@@ -59,6 +58,17 @@ namespace AcSeasonVegetation
 		case 0x020002F4: case 0x020002F5: case 0x02000251: case 0x020002D7: case 0x020002DC:
 		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x020003ED: case 0x020003EE:
 		case 0x020003EF: case 0x02000A38: case 0x020012FC: case 0x020012FD: case 0x02000322:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	/** Whether ModelId's Remastered material reads the winter cover in SceneryWinterCoverCustomData. */
+	inline bool IsWinterResponsiveScenery(uint32 ModelId)
+	{
+		switch (ModelId)
+		{
 		// Flowering bushes (bloom cull).
 		case 0x020007A2: case 0x020007A3: case 0x020007A4:
 		// The world fern (dieback, M_ForestTallFern). The fern beside the boulder (0x02001065) stays out: its
@@ -66,7 +76,7 @@ namespace AcSeasonVegetation
 		case 0x02001064:
 			return true;
 		default:
-			return IsDustedConifer(ModelId) || IsGroundFlower(ModelId);
+			return IsWinterBroadleaf(ModelId) || IsDustedConifer(ModelId) || IsGroundFlower(ModelId);
 		}
 	}
 

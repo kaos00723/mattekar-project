@@ -304,7 +304,7 @@ public:
 	/** Re-read MattekarUser.ini after a test published it directly: re-probes the file and reloads
 	 *  it into GConfig, so the next LoadAndMigrate classifies what is on disk (#4537). */
 	static bool ReloadUserLayerForProof();
-	/** Re-resolve the singleton's Season choice and its provenance from the loaded user layer (#8025), after a test
+	/** Re-resolve the singleton's season setting and its provenance from the loaded user layer (#8025), after a test
 	 *  restored the file and the config properties without running LoadAndMigrate. */
 	static bool ReadSeasonChoiceForProof();
 	/** Read and validate the complete schema-v5 durable user layer for proof code. */
@@ -325,18 +325,18 @@ public:
 
 	EAcWeatherQuality GetWeatherQuality() const { return WeatherQuality; }
 	bool GetSurfaceDetailEnabled() const { return bSurfaceDetailEnabled; }
-	/** ADR 0062 / #8025: the saved Season choice (Default is Off); UAcSeasonDomain decides whether it is in effect. */
-	EAcSeason GetSeasonChoice() const { return SeasonChoice; }
-	/** An unknown SeasonChoice token read from disk, kept until the player changes or resets Season. */
-	const FString& GetPreservedSeasonToken() const { return PreservedSeasonToken; }
+	/** ADR 0062 section 11: the saved season setting; UAcSeasonDomain decides whether a season is in effect. */
+	const FAcSeasonSetting& GetSeasonSetting() const { return SeasonSetting; }
+	/** Unknown season tokens read from disk, each kept until the player changes the part it presents as. */
+	const FAcSeasonPreservedTokens& GetPreservedSeasonTokens() const { return PreservedSeasonTokens; }
 	/**
-	 * The profile holds a SeasonChoice token, or the choice differs from what its legacy checkbox says. A legacy-only
-	 * profile whose choice still matches the checkbox saves no token, so an older build's checkbox keeps deciding.
+	 * The profile holds a season token, or the setting differs from what its legacy checkbox says. A legacy-only
+	 * profile whose setting still matches the checkbox saves no token, so an older build's checkbox keeps deciding.
 	 * Derived from state, so a failed Apply's rollback returns it to false by itself.
 	 */
 	bool HasExplicitSeasonChoice() const
 	{
-		return bSeasonTokenOnDisk || SeasonChoice != LegacySeason || !PreservedSeasonToken.IsEmpty();
+		return bSeasonTokenOnDisk || SeasonSetting != LegacySeasonSetting || !PreservedSeasonTokens.IsEmpty();
 	}
 	bool GetAutoExposureEnabled() const { return bAutoExposureEnabled; }
 	bool GetDepthOfFieldEnabled() const { return bDepthOfFieldEnabled; }
@@ -349,6 +349,7 @@ public:
 	EAcInputPreset GetDefaultKeybindPreset() const;
 	bool IsUiStyleChosen() const { return bUiStyleChosen; }
 	bool IsUiStyleHintShown() const { return bUiStyleHintShown; }
+	bool IsSeasonsNoticeSeen() const { return bSeasonsNoticeSeen; }
 	/** #7636: the interface theme (an unknown value is Mattekar). */
 	EAcUiStyle GetUiStyle() const;
 	EAcBiomeDressingQuality GetBiomeDressingQuality() const { return BiomeDressingQuality; }
@@ -417,7 +418,8 @@ public:
 
 	void SetWeatherQuality(EAcWeatherQuality Value) { WeatherQuality = Value; }
 	void SetSurfaceDetailEnabled(bool bValue) { bSurfaceDetailEnabled = bValue; }
-	void SetSeasonChoice(EAcSeason Value, const FString& PreservedToken = FString());
+	/** Set the season setting; each of Preserved survives only while the part it presents as is unchanged. */
+	void SetSeasonSetting(const FAcSeasonSetting& Value, const FAcSeasonPreservedTokens& Preserved = {});
 	void SetAutoExposureEnabled(bool bValue) { bAutoExposureEnabled = bValue; }
 	void SetDepthOfFieldEnabled(bool bValue) { bDepthOfFieldEnabled = bValue; }
 	void SetBrightnessEV(float Value) { BrightnessEV = Value; }
@@ -428,6 +430,7 @@ public:
 	void SetDefaultKeybindPreset(EAcInputPreset Value);
 	void SetUiStyleChosen(bool bValue) { bUiStyleChosen = bValue; }
 	void SetUiStyleHintShown(bool bValue) { bUiStyleHintShown = bValue; }
+	void SetSeasonsNoticeSeen(bool bValue) { bSeasonsNoticeSeen = bValue; }
 	void SetUiStyle(EAcUiStyle Value);
 	void SetBiomeDressingQuality(EAcBiomeDressingQuality Value) { BiomeDressingQuality = Value; }
 	void SetWaterQuality(EAcWaterQuality Value) { WaterQuality = Value; }
@@ -502,20 +505,20 @@ private:
 	UPROPERTY(Config)
 	bool bSurfaceDetailEnabled = true;
 
-	// ADR 0062 Winter (#7911). Additive to schema v7: a profile without the key reads Off. Since #8025 it is the
-	// legacy checkbox: read only when no SeasonChoice token exists, and written as a mirror (true only for Winter).
+	// ADR 0062 Winter (#7911). Additive to schema v7. Since #8025 it is the legacy checkbox: read only when no season
+	// token exists, and written as a mirror (true only for a chosen Winter).
 	UPROPERTY(Config)
 	bool bWinterEnabled = false;
 
-	// #8025: the resolved Season choice and any unknown token, kept by MattekarSeasonChoice outside UPROPERTY
-	// serialization (the SeasonChoice key).
-	EAcSeason SeasonChoice = EAcSeason::Default;
-	FString PreservedSeasonToken;
-	// Resolve SeasonChoice, PreservedSeasonToken and their provenance from a user layer, leaving bWinterEnabled as read.
+	// #8025, ADR 0062 section 11: the resolved season setting and any unknown tokens, kept by MattekarSeasonChoice
+	// outside UPROPERTY serialization (the SeasonSchedule, SeasonPace and SeasonChoice keys).
+	FAcSeasonSetting SeasonSetting;
+	FAcSeasonPreservedTokens PreservedSeasonTokens;
+	// Resolve SeasonSetting, PreservedSeasonTokens and their provenance from a user layer, leaving bWinterEnabled as read.
 	void ReadSeasonChoice(const FConfigFile& UserLayer);
-	// The loaded (or last published) profile has a SeasonChoice token; else LegacySeason is what its checkbox said.
+	// The loaded (or last published) profile has a season token; else LegacySeasonSetting is what its checkbox said.
 	bool bSeasonTokenOnDisk = false;
-	EAcSeason LegacySeason = EAcSeason::Default;
+	FAcSeasonSetting LegacySeasonSetting;
 
 	// Additive to schema v7: older profiles use the default until the player changes it.
 	UPROPERTY(Config)
@@ -556,6 +559,9 @@ private:
 	/** #7636: set once the world has shown its one-time line pointing at Settings > Interface > Choose Theme. */
 	UPROPERTY(Config)
 	bool bUiStyleHintShown = false;
+	/** #8196: set once character select has shown its one-time "Seasons are here!" notice. Not player-facing. */
+	UPROPERTY(Config)
+	bool bSeasonsNoticeSeen = false;
 	/** #7636: EAcUiStyle's value (0 Mattekar, 2 Classic), the interface theme; an unknown value, and 1 (the retired
 	 * Colorful), is Mattekar. */
 	UPROPERTY(Config)

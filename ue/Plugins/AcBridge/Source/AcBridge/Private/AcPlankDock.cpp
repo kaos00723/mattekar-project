@@ -22,11 +22,13 @@ static bool Before(const FVector& A, const FVector& B)
 	return A.Z < B.Z;
 }
 
-void AcPlankDock::Bind(UStaticMeshComponent& Source, const FAcScenePlacement& Piece, TConstArrayView<FAcScenePlacement> Block)
+const FAcScenePlacement* AcPlankDock::Bind(UStaticMeshComponent& Source, const FAcScenePlacement& Piece,
+	TConstArrayView<FAcScenePlacement> Block)
 {
 	const ERole Role = AcAuthoredProp::Role(Piece.ModelId);
-	if (!AcAuthoredProp::IsPlankDock(Role)) { return; }
+	if (!AcAuthoredProp::IsPlankDock(Role)) { return nullptr; }
 	const FAcScenePlacement* FirstRamp = nullptr;
+	const FAcScenePlacement* ShoreRamp = nullptr;
 	const FAcScenePlacement* FirstPiece = &Piece;
 	const FVector Axis = Piece.AcRot.GetForwardVector();
 	const FVector2D Ends = DeckEnds(Role);
@@ -43,6 +45,12 @@ void AcPlankDock::Bind(UStaticMeshComponent& Source, const FAcScenePlacement& Pi
 		if (Neighbor == ERole::DockRamp)
 		{
 			if (!FirstRamp || Before(Other.AcPos, FirstRamp->AcPos)) { FirstRamp = &Other; }
+			// A crossing can have a ramp on each bank. Bay order stays anchored
+			// to the first, but foot traffic and snow follow the nearer shore.
+			if (!ShoreRamp || Delta.SizeSquared() < FVector::DistSquared(Piece.AcPos, ShoreRamp->AcPos))
+			{
+				ShoreRamp = &Other;
+			}
 			if (Role == ERole::DockLanding && Delta.SizeSquared() < NearestRampSquared && FMath::Abs(Along) > 1.85)
 			{
 				NearestRampSquared = Delta.SizeSquared();
@@ -70,4 +78,5 @@ void AcPlankDock::Bind(UStaticMeshComponent& Source, const FAcScenePlacement& Pi
 	}
 	// Copied to the saved replacement by the authored-prop renderer. Slots match import_plank_dock.py.
 	Source.SetCustomPrimitiveDataVector4(24, FVector4(Bay, ShoreEdge, Trim * 100., (Trim > 0. ? Ends.Y : Ends.X) * 100.));
+	return ShoreRamp;
 }

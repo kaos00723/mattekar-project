@@ -11,6 +11,7 @@
 #include "Components/TextBlock.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
+#include "Kit/AcUiTabStrip.h"
 #include "Components/VerticalBox.h"
 #include "MattekarFeedbackSubsystem.h"
 #include "MattekarSettingsSubsystem.h"
@@ -356,8 +357,9 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("SurfaceDetail")) { Target = SurfaceDetailCheckBox; }
 	else if (SettingId == TEXT("Season"))
 	{
-		TObjectPtr<UAcUiStepper>* Choice = ChoiceSteppers.Find(SettingId);
-		Target = AcSeason::IsAvailable() && Choice && *Choice ? (*Choice)->GetIncreaseButton() : nullptr;
+		// The selected mode segment (ADR 0062 section 11), only while the rows are offered.
+		Target = AcSeason::IsAvailable() && SeasonModeStrip ? SeasonModeStrip->GetTabButton(
+			SeasonModeStrip->GetSelectedIndex()) : nullptr;
 	}
 	else if (SettingId == TEXT("AutoExposure")) { Target = AutoExposureCheckBox; }
 	else if (SettingId == TEXT("DepthOfField")) { Target = DepthOfFieldCheckBox; }

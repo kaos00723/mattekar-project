@@ -404,20 +404,37 @@ void FAcGameInputPreprocessor::ForwardMouseButton(const FPointerEvent& Event, bo
 	}
 }
 
-bool FAcGameInputPreprocessor::HandleMouseButtonDownEvent(FSlateApplication& SlateApp, const FPointerEvent& Event)
+bool FAcGameInputPreprocessor::IsPressKeptFromWorld(const FPointerEvent& Event) const
 {
-	if (UAcBridgeInput* In = Owner.Get(); In != nullptr && In->IsGameplayInputSuppressed())
+	UAcBridgeInput* In = Owner.Get();
+	if (In != nullptr && In->IsGameplayInputSuppressed())
 	{
-		return false;
+		In->NoteLeftPressRefused(Event,
+			FString::Printf(TEXT("input held back by %s"), *In->DescribeGameplayInputSuppression()));
+		return true;
 	}
 	// A registered HUD blocker keeps the press out of the world. The overlay separately
 	// decides whether the hit goes to that HUD or to a raised Decal window.
 	if (UAcHudPanel::IsPointerOverHud(Event.GetScreenSpacePosition()))
 	{
-		return false;
+		if (In != nullptr)
+		{
+			In->NoteLeftPressRefused(Event, TEXT("pressed on a HUD panel"));
+		}
+		return true;
 	}
 	// #6683: nor over a Decal window; the overlay's preprocessor takes that press whether it runs before this one or after.
-	if (UAcBridgeInput* In = Owner.Get(); In != nullptr && In->IsPressOverDecalWindow(Event))
+	if (In != nullptr && In->IsPressOverDecalWindow(Event))
+	{
+		In->NoteLeftPressRefused(Event, TEXT("pressed on a Decal window"));
+		return true;
+	}
+	return false;
+}
+
+bool FAcGameInputPreprocessor::HandleMouseButtonDownEvent(FSlateApplication& SlateApp, const FPointerEvent& Event)
+{
+	if (IsPressKeptFromWorld(Event))
 	{
 		return false;
 	}
@@ -480,15 +497,7 @@ bool FAcGameInputPreprocessor::HandleMouseButtonDoubleClickEvent(FSlateApplicati
 	{
 		return HandleMouseButtonDownEvent(SlateApp, Event);
 	}
-	if (UAcBridgeInput* In = Owner.Get(); In != nullptr && In->IsGameplayInputSuppressed())
-	{
-		return false;
-	}
-	if (UAcHudPanel::IsPointerOverHud(Event.GetScreenSpacePosition()))
-	{
-		return false;
-	}
-	if (UAcBridgeInput* In = Owner.Get(); In != nullptr && In->IsPressOverDecalWindow(Event))
+	if (IsPressKeptFromWorld(Event))
 	{
 		return false;
 	}

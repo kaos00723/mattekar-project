@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Math/UnrealMathUtility.h"
 #include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcSurfaceMath.h"
 
@@ -24,7 +25,7 @@ namespace AcWinterCap
 
 	/**
 	 * Sky exposure of a point at SurfaceM metres under one ACCV v3 texel (lower roof SDF, lower height, upper roof SDF,
-	 * upper height): the CPU twin of surface_weather_graph.build_sky_open. A roof covers the point only where it lies
+	 * upper height). As in surface_weather_graph.build_sky_open, a roof covers the point only where it lies
 	 * at least 5 cm above it. Without baked heights the texel cannot say which roof is above, so it is open.
 	 */
 	inline float CoverageExposure(const uint8 (&Texel)[4], float RoofBaseM, float RoofRangeM, bool bHasHeight, float SurfaceM)
@@ -37,8 +38,17 @@ namespace AcWinterCap
 		};
 		const float LowerZ = RoofBaseM + Texel[1] / 255.0f * RoofRangeM;
 		const float UpperZ = RoofBaseM + Texel[3] / 255.0f * RoofRangeM;
-		const float LowerCovers = SurfaceM + 0.05f <= LowerZ ? Smooth(Texel[0] / 255.0f) : 0.0f;
-		const float UpperCovers = SurfaceM + 0.05f <= UpperZ ? Smooth(Texel[2] / 255.0f) : 0.0f;
+		const float Footprint = Texel[0] / 255.0f;
+		const float LowerCovers = SurfaceM + 0.05f <= LowerZ ? Smooth(Footprint) : 0.0f;
+		float UpperCovers = 0.0f;
+		if (Texel[3] > Texel[1] && SurfaceM + 0.05f <= UpperZ)
+		{
+			// At a prop the prop itself can become the lowest surface. The upper SDF then measures
+			// only the overlap (as narrow as a barrel lid), even in the middle of a continuous roof.
+			// A distinct upper height confirms overlap in this texel. Recover the union's interior,
+			// one soft edge width in from the drip line, leaving the exposed margin to the upper SDF.
+			UpperCovers = FMath::Max(Smooth(Texel[2] / 255.0f), Smooth(Footprint - 0.30f));
+		}
 		return 1.0f - AcSurfaceMath::Clamp01(LowerCovers > UpperCovers ? LowerCovers : UpperCovers);
 	}
 }

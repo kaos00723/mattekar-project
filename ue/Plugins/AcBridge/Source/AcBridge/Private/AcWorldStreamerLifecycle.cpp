@@ -14,6 +14,7 @@
 #include "AcWinterRoofSnow.h"
 #include "AcRoadPavingStreamer.h"
 #include "AcWinterDrifts.h"
+#include "AcWinterSpindrift.h"
 #include "AcObjectMirror.h"
 #include "AcPrefabLightService.h"
 #include "AcRuntimeContentCacheMeshRep.h"
@@ -77,6 +78,7 @@ void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
 	WinterRoofSnow = NewObject<UAcWinterRoofSnow>(this);
 	RoadPaving = NewObject<UAcRoadPavingStreamer>(this);
 	WinterDrifts = NewObject<UAcWinterDrifts>(this);
+	WinterSpindrift = NewObject<UAcWinterSpindrift>(this);
 	RenditionSubsystem = Owner.GetWorld() && Owner.GetWorld()->GetGameInstance()
 		? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
 		: nullptr;
@@ -133,6 +135,7 @@ void UAcWorldStreamer::CancelPendingLoadsForTeardown()
 
 void UAcWorldStreamer::Deinitialize()
 {
+	if (WinterSpindrift) { WinterSpindrift->Reset(); }
 	if (WinterDrifts)
 	{
 		WinterDrifts->Reset();
@@ -224,6 +227,7 @@ void UAcWorldStreamer::Deinitialize()
 
 void UAcWorldStreamer::OnBridgeLost()
 {
+	if (WinterSpindrift) { WinterSpindrift->Reset(); }
 	if (WinterDrifts)
 	{
 		WinterDrifts->Reset();

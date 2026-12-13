@@ -342,6 +342,9 @@ namespace AcUiKitStyle
 		Paint.SelectedFill = Palette(EAcPaletteRole::Selection);
 		Paint.SelectedEdge = Theme.Get(TEXT("color.selectionEdge"), bHighContrast);
 		Paint.SelectedLabel = Palette(EAcPaletteRole::Text);
+		Paint.DisabledFill = Theme.Get(TEXT("button.disabledFill"), bHighContrast);
+		Paint.DisabledEdge = WithAlpha(Paint.TrackEdge, Paint.TrackEdge.A * AcUiKitMetrics::DisabledEdgeScale);
+		Paint.DisabledLabel = Palette(EAcPaletteRole::TextMuted);
 		if (AcUiClassicArt::FindBarButton(AcUiClassicArt::EControlState::Normal, false))
 		{
 			// #7687 Classic: on retail's bar buttons a held-down bar alone barely shows the choice; its label turns
@@ -350,6 +353,15 @@ namespace AcUiKitStyle
 			Paint.SelectedLabel = Palette(EAcPaletteRole::AccentStrong);
 		}
 		return Paint;
+	}
+
+	FSlateBrush MakeSegmentDisabledPlate(const FSegmentPaint& Paint)
+	{
+		if (const FSlateBrush* Disabled = AcUiClassicArt::FindBarButton(AcUiClassicArt::EControlState::Disabled, false))
+		{
+			return *Disabled;
+		}
+		return MakePlate(Paint.DisabledFill, Paint.DisabledEdge);
 	}
 
 	FSlateBrush MakeSegmentTrack(const FSegmentPaint& Paint)

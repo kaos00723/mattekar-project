@@ -308,6 +308,11 @@ static FString PropName(AcAuthoredProp::ERole Role)
 
 namespace AcAuthoredPropCatalog
 {
+bool IsTimberBridge(AcAuthoredProp::ERole Role)
+{
+	return static_cast<bool>(TimberBridgeModule(Role));
+}
+
 uint32 FarmedPineVariation(const UMeshComponent& Source)
 {
 	// A movable item keeps its crown while the server moves it. Static stock varies by planted position.

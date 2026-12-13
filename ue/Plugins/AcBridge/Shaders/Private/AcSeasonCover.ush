@@ -137,14 +137,22 @@ AC_SEASON_INLINE float AcSeasonSlopeRetention(float NormalZ)
 	return AcSeasonSmoothStep(0.60f, 0.82f, NormalZ);
 }
 
-// Mean remaining snow across a patch of alpine ground. Use the uncapped site load
-// and the surface facing (north is -Y). Cold latitude alone never whitens a valley.
-// The streamed surface resolves this mean into islands. Far tiles keep the mean.
-AC_SEASON_INLINE float AcSeasonMeltMean(float SiteCover, float HeightM, float NormalY, float NormalZ)
+// Only the visible blend with retail Snow (15) can carry a wet rim. A type
+// in the splat pair with zero visible weight is not a snowline. Ice is not snow.
+AC_SEASON_INLINE float AcSeasonSnowFringe(float BaseType, float OverType, float OverWeight)
+{
+	float Base = BaseType == 15.0f ? 1.0f : 0.0f;
+	float Over = OverType == 15.0f ? 1.0f : 0.0f;
+	float Snow = Base + (Over - Base) * AcSeasonClamp01(OverWeight);
+	return AcSeasonSmoothStep(0.12f, 0.42f, Snow) * (1.0f - AcSeasonSmoothStep(0.52f, 0.85f, Snow));
+}
+
+// Only a cool high slope at the snowline can retain a remnant (north is -Y).
+AC_SEASON_INLINE float AcSeasonMeltMean(float SiteCover, float HeightM, float NormalY, float NormalZ, float Fringe)
 {
 	float Elevation = AcSeasonSmoothStep(128.0f, 178.0f, HeightM);
 	float Shade = AcSeasonSmoothStep(-0.45f, 0.45f, -NormalY);
-	return AcSeasonClamp01(SiteCover / AcSeasonAlpineLoad) * Elevation *
+	return Fringe * AcSeasonClamp01(SiteCover / AcSeasonAlpineLoad) * Elevation *
 		AcSeasonSlopeRetention(NormalZ) * (0.09f + 0.14f * Shade);
 }
 
@@ -253,8 +261,8 @@ AC_SEASON_INLINE float AcSeasonSpringStageAtUe(float AbsoluteUeYCm, float Absolu
 }
 
 // Each species reads the stage through its own windows, so one place can show early species in full leaf while a
-// late one only blooms. Leaf: how much of the species' spring foliage shows, rising from LeafStart to LeafFull
-// (apple's late window leaves about 60% at Shoushi's stage 1, so its peak blossom keeps branch gaps). Bloom: its blossom, rising from BloomStart to a peak
+// late one only blooms. Leaf: how far the new colour has developed, rising from LeafStart to LeafFull.
+// It never reduces the Default leaf count. Bloom: its blossom, rising from BloomStart to a peak
 // at BloomPeak and falling by BloomEnd (no bloom where BloomPeak <= BloomStart). Starting values, tuned by eye at the
 // locked views. Pass the species as one of the AC_SPRING_SPECIES_* values.
 #define AC_SPRING_SPECIES_BROADLEAF 0
@@ -313,6 +321,41 @@ AC_SEASON_INLINE float AcSeasonSpringAridMeadow(float Arid, float Tip)
 {
 	float Kept = 0.10f + 0.30f * AcSeasonSmoothStep(0.5f, 1.0f, Tip);
 	return 1.0f + (Kept - 1.0f) * AcSeasonClamp01(Arid);
+}
+
+// ---- Freshwater shore ice (#8144) ----
+// Whether the water sheet draws its ice over a pixel the shoreline cut gave to the bank (AcShoreIceBand's channels).
+// The ice lip (Edge) and the clearing over dormant duckweed (Clear) are narrow bands; there a per-pixel dither is
+// resolved by the temporal AA into a soft edge. Frost spreads over the whole land side of the bank, and the river's
+// current keeps it partial; dithered, it left a sparse white speckle over a sand bar at river level. Frost covers the
+// bank only where it is the larger part, so it reads as a sheet with an edge or not at all.
+AC_SEASON_INLINE bool AcShoreIceKeepsWater(float Edge, float Clear, float Frost, float Noise)
+{
+	if (Frost >= 0.5f)
+	{
+		return true;
+	}
+	float Band = Edge > Clear ? Edge : Clear;
+	return Band > 0.0f && Band > Noise;
+}
+
+// #8186: how much of the water sheet's ice and frost to keep over marsh (the 3x3 marsh tint, 0..1). Marsh terrain
+// draws its own water and its own pond ice (the Classic water's AcShoreIceBand, the same channel ramp), and a marsh
+// cell beside a water-typed vertex gets a partial coverage that is no bank at all: a seam row of water vertices in a
+// swamp lit a cell-wide straight band of bank frost and dusty ice across open water. The clearing over dormant
+// duckweed stays; it is open water either way.
+AC_SEASON_INLINE float AcShoreIceOutsideMarsh(float Marsh)
+{
+	return 1.0f - AcSeasonSmoothStep(0.28f, 0.52f, Marsh);
+}
+
+// Whether this pixel keeps the sheet's ice and frost at all. Their consumers are all-or-none (frost keeps a whole
+// bank from 0.5, the ice surface shades any positive channel), so a scaled channel would snap off partway up the
+// ramp. A per-pixel dither of the ramp instead, which the temporal AA resolves into a fade across the marsh fringe.
+// Off the marsh (factor 1) every pixel keeps its ice; in full marsh none does.
+AC_SEASON_INLINE bool AcShoreIceKeptOverMarsh(float Marsh, float Noise)
+{
+	return AcShoreIceOutsideMarsh(Marsh) > Noise;
 }
 
 // ---- Snow shading (#7939): the scalar half of AcSnowShading.ush, shared by every settled-snow layer ----

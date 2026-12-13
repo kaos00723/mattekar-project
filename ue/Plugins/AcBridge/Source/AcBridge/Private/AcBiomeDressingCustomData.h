@@ -31,6 +31,8 @@ static constexpr int32 DressingCustomDataFloats = 6;
 // M_BiomeFoliage's custom primitive float 1: how a dressing component responds to winter. 0 (the default, and every
 // component that never sets it) is no response. Float 0 stays BiomeGrassSurface.
 static constexpr int32 BiomeWinterRolePrimitiveData = 1;
+// M_BiomeFoliage: slot 2 is the sway radius. Only lawn clumps B/C use the flower head UV convention.
+static constexpr int32 BiomeLawnFlowersPrimitiveData = 3;
 enum class EAcBiomeWinterRole : uint8
 {
 	/** Stones, mushrooms and anything unclassified keep their look. */

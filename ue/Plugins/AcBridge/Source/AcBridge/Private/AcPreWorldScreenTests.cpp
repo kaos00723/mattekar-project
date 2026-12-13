@@ -180,7 +180,7 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 		ChildNames(*Screen, TEXT("PreWorldMainContent")),
 		FString(TEXT("PreWorldControlsColumn,PreWorldPreviewColumn,PreWorldRosterBrandColumn")));
 	TestEqual(TEXT("the controls column in order"), ChildNames(*Screen, TEXT("PreWorldControlsColumn")),
-		FString(TEXT("PreWorldCreationPageTip,CreationName,PreWorldRosterPanel,CreationSkillDetailUnder,PreWorldLoadDecal,")
+		FString(TEXT("PreWorldCreationPageTip,CreationName,PreWorldRosterPanel,CreationSkillDetailUnder,PreWorldSeasonsNotice,PreWorldLoadDecal,")
 			TEXT("PreWorldActions,PreWorldDeleteConfirmation")));
 	const UWidget* LoadDecal = Screen->WidgetTree->FindWidget(TEXT("PreWorldLoadDecal"));
 	TestTrue(TEXT("Load Decal is offered only by a native lobby with Decal installed (#5934)"),

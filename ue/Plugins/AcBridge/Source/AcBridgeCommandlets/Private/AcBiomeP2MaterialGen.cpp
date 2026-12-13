@@ -173,7 +173,12 @@ namespace AcBiomeP2AssetGenPrivate
 			Create(UMaterialExpressionTransformPosition::StaticClass(), 2020));
 		auto* UpPoint = Cast<UMaterialExpressionTransformPosition>(
 			Create(UMaterialExpressionTransformPosition::StaticClass(), 2100));
-		if (!Season || !Cover || !Role || !Position || !Zero || !Up || !Origin || !UpPoint || !DustedColor.A.Expression)
+		auto* LawnFlowers = Cast<UMaterialExpressionScalarParameter>(
+			Create(UMaterialExpressionScalarParameter::StaticClass(), 2260));
+		auto* LawnCoordinates = Cast<UMaterialExpressionTextureCoordinate>(
+			Create(UMaterialExpressionTextureCoordinate::StaticClass(), 2340));
+		if (!Season || !Cover || !Role || !Position || !Zero || !Up || !Origin || !UpPoint ||
+			!LawnFlowers || !LawnCoordinates || !DustedColor.A.Expression)
 		{
 			return false;
 		}
@@ -191,6 +196,10 @@ namespace AcBiomeP2AssetGenPrivate
 		Role->DefaultValue = 0.0f;
 		Role->bUseCustomPrimitiveData = true;
 		Role->PrimitiveDataIndex = 1;
+		LawnFlowers->ParameterName = TEXT("BiomeLawnFlowers");
+		LawnFlowers->DefaultValue = 0.0f;
+		LawnFlowers->bUseCustomPrimitiveData = true;
+		LawnFlowers->PrimitiveDataIndex = 3;
 		Position->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
 		Zero->Constant = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
 		Up->Constant = FLinearColor(0.0f, 0.0f, 100.0f, 0.0f);
@@ -244,10 +253,17 @@ float Height=dot(Position-Origin,Axis);
 float3 Settled=Offset-Axis*(Height*(1.0-Keep)*Winter);
 float Share=R==1.0?0.78*Deep:R==3.0?0.82:R==4.0?0.7:0.0;
 float Cull=(Variation<Share*saturate(Season)&&Cover>0.5)?1.0:0.0;
+// Lawn B/C have disconnected five-petal fans. Only their vertices use U=0.5;
+// both edges of each blade and stem use 0 or 1. Stagger whole heads by tuft.
+if(LawnFlowers>0.5 && abs(LawnUV.x-0.5)<0.001 && Cover>0.0 && Season>0.0 && Season>=Variation)
+{
+    return Origin-Position;
+}
 return lerp(Settled,Origin-Position,Cull);
 )"), {{TEXT("Offset"), &Motion}, {TEXT("Position"), Position}, {TEXT("Origin"), Origin},
 			{TEXT("UpPoint"), UpPoint}, {TEXT("Variation"), &Variation}, {TEXT("Season"), Season},
 			{TEXT("Cover"), Cover}, {TEXT("Role"), Role}, {TEXT("Rebase"), &Rebase},
+			{TEXT("LawnFlowers"), LawnFlowers}, {TEXT("LawnUV"), LawnCoordinates},
 			{TEXT("Camera"), Create(UMaterialExpressionCameraPositionWS::StaticClass(), 2180)}}, 1700);
 		if (!Color || !Settle) { return false; }
 		Settle->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSeasonGroundPlants.ush"));
@@ -307,6 +323,21 @@ return lerp(Settled,Origin-Position,Cull);
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Random, FString(), Mask, TEXT("Gate")) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Mask, FString(), MP_OpacityMask) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(&Pigment, FString(), MP_SubsurfaceColor);
+	}
+
+	// During Winter burial the domain lifts UE's WPO cutoff. The motion
+	// function still fades wind at the same distance in all passes.
+	static bool ConnectWinterWindRadius(UMaterial& Material, UMaterialExpressionMaterialFunctionCall& Motion)
+	{
+		auto* Radius = Cast<UMaterialExpressionScalarParameter>(UMaterialEditingLibrary::CreateMaterialExpression(
+			&Material, UMaterialExpressionScalarParameter::StaticClass(), 140, 1240));
+		if (!Radius) { return false; }
+		Radius->ParameterName = TEXT("BiomeWinterWindRadiusCm");
+		Radius->DefaultValue = 0.0f;
+		Radius->bUseCustomPrimitiveData = true;
+		Radius->PrimitiveDataIndex = 2;
+		return UMaterialEditingLibrary::ConnectMaterialExpressions(
+			Radius, FString(), &Motion, TEXT("WinterWindRadiusCm"));
 	}
 
 	static UMaterial* BuildFoliageMaterial(UTexture2D* SpringAtlas)
@@ -677,6 +708,7 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 			return nullptr;
 		}
 		Material->TwoSided = true;
+		Material->bAlwaysEvaluateWorldPositionOffset = false;
 		if (SpringAtlas)
 		{
 			if (!ConnectSpringCards(*Material, *SpringAtlas, *WorldCollection, *CalibratedColor))
@@ -684,7 +716,8 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 				return nullptr;
 			}
 		}
-		else if (!ConnectGrassShading(Material, GrassVariation) ||
+		else if (!ConnectWinterWindRadius(*Material, *Motion) ||
+			!ConnectGrassShading(Material, GrassVariation) ||
 			!UMaterialEditingLibrary::ConnectMaterialProperty(HealthColor, TEXT("BladeTransmission"), MP_SubsurfaceColor))
 		{
 			return nullptr;

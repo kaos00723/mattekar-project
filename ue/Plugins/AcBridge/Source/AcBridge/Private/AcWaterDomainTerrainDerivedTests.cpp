@@ -2,6 +2,7 @@
 // producer for landblocks the offline reconstruction has no ACWM region for. Split from
 // AcWaterDomainTests.cpp to keep that file under the source-hygiene ceiling.
 #include "AcWaterDomain.h"
+#include "AcSeaSurfaceMesh.h"
 #include "AcWorldStreamer.h"
 #include "AcSurfaceResponseDomain.h"
 #include "MattekarRenditionSubsystem.h"
@@ -297,6 +298,9 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 		Domain->GetStagingStats().TerrainDerivedLandblockCount, 2);
 	TestTrue(TEXT("derived sheets carry no collision, overlap, or navigation authority"),
 		Domain->DedicatedComponentsArePresentationOnlyForTesting(SeaA));
+	// #8140: a flat sheet's own displaced crests occluded its flat bounds, so the tile flickered out.
+	TestTrue(TEXT("derived water section bounds cover the wave displacement"),
+		Domain->GetDedicatedMinWaterSectionHalfHeightForTesting(SeaA) >= AcSeaSurfaceMesh::WaveBoundsPadCm);
 	float Crest = -1.0f;
 	TestTrue(TEXT("derived MID exposes the wave crest"),
 		Domain->GetDedicatedComponentScalarForTesting(SeaA, TEXT("WaterWaveCrestTroughCm"), Crest));

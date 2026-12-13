@@ -495,6 +495,50 @@ class RankTest(unittest.TestCase):
             (payloads / 'role-meshy.json').write_text('{"native_identity": "020003BA"}', encoding='utf-8')
             self.assertEqual(rank.claimed_ids(source, payloads), {0x020000F8, 0x020003BA})
 
+    def test_server_spawns_follow_generators_into_the_world_only(self):
+        from tools import ace_world  # noqa: PLC0415
+        from tools.props import rank  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / 'world.sql'
+            # Generator 10 scatters two of generator 11 (NULL delay) and stocks a chest; 11 places a sack where it
+            # stands, a coal lump in a cell of the next landblock (NULL stack, palette and shade) and rolls a
+            # treasure table.
+            dump.write_text(
+                'INSERT INTO `weenie_properties_generator` VALUES (1,10,-1,11,NULL,2,2,2,2,-1,0,0,0,0,0,0,1,0,0,0),'
+                '(2,10,1,30,0,5,5,2,8,-1,0,0,0,0,0,0,1,0,0,0),(3,11,0.5,20,600,3,3,2,4,-1,0,0,0,0,0,0,1,0,0,0),'
+                '(4,11,1,40,0,1,1,2,66,-1,0,0,0,0,0,0,1,0,0,0),'
+                '(5,11,1,60,0,1,1,2,4,NULL,NULL,NULL,2863923218,1,2,3,1,0,0,0);\n', encoding='utf-8')
+            generators = ace_world.parse_generators(dump)
+        self.assertEqual(generators[10], [(11, 2, 2, 0), (30, 5, 8, 0)])
+        self.assertIn((60, 1, 4, 0xAAB40012), generators[11])
+        setups = {10: 0x0200026B, 20: 0x02000181, 30: 0x0200007C, 40: 0x02000179, 50: 0x020000F2, 60: 0x020000ED}
+        instances = [{'wcid': 10, 'cell': 0xA9B40031}, {'wcid': 50, 'cell': 0xA9B50001}]
+        spawns = list(rank.server_spawns(instances, generators, setups.get))
+        self.assertIn((0xA9B4, 0x02000181, 6), spawns)
+        self.assertIn((0xA9B5, 0x020000F2, 1), spawns)
+        self.assertIn((0xAAB4, 0x020000ED, 2), spawns)  # a Specific profile's own cell, not the generator's
+        self.assertNotIn(0x0200007C, {setup for _, setup, _ in spawns})  # stocked in a chest
+        self.assertNotIn(0x02000179, {setup for _, setup, _ in spawns})  # a treasure roll
+        # A generator that creates itself stops at the nesting limit.
+        looped = list(rank.server_spawns([instances[0]], {10: [(10, 1, 2, 0)]}, setups.get))
+        self.assertEqual(len(looped), rank._GENERATOR_DEPTH + 1)
+
+    def test_rank_counts_server_spawns_and_flags_recolours(self):
+        from tools.props import rank  # noqa: PLC0415
+        weenies = [{'wcid': 1, 'setup': 0x02000181, 'palette_template': 4}, {'wcid': 2, 'setup': 0x02000181},
+                   {'wcid': 3, 'setup': 0x02000181, 'clothing_base': 0x100000A1}, {'wcid': 4, 'setup': 0x020000ED}]
+        server = ([(0xA9B4, 0x02000181, 6), (0x0101, 0x02000181, 9)], rank.recoloured(weenies))
+        with mock.patch.object(rank, 'town_landblock', return_value=(0xA9, 0xB4)), \
+                mock.patch.object(rank.placements, 'statics', return_value=[(0xA9B4, 0x020000ED)]), \
+                mock.patch.object(rank, 'claimed_ids', return_value=set()), \
+                mock.patch.object(rank, 'setup_parts', return_value=set()), \
+                mock.patch.object(rank, 'retail_triangles', return_value=12):
+            rows = {row['setup']: row for row in rank.rank(['holtburg'], radius=1, server=server)}
+        # The sack is only ever spawned by the server, and the spawn outside the town does not count.
+        self.assertEqual((rows['0x02000181']['placements'], rows['0x02000181']['spawns']), (6, 6))
+        self.assertEqual(rows['0x02000181']['recoloured'], 2)
+        self.assertEqual((rows['0x020000ED']['spawns'], rows['0x020000ED']['recoloured']), (0, 0))
+
     def test_bare_audit_finds_unmapped_parts_and_unlit_fixtures(self):
         from tools.props import rank  # noqa: PLC0415
         policy = """inline constexpr FRoleEntry RoleEntries[] =

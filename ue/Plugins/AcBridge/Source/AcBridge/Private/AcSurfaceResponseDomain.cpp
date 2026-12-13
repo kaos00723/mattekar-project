@@ -14,6 +14,7 @@
 #include "AcCharacterPresentationDomain.h"
 #include "AcSeasonDomain.h"
 #include "AcWeatherDomain.h"
+#include "AcWinterFootprints.h"
 #include "AcWorldStreamer.h"
 #include "MattekarRenditionSubsystem.h"
 #include "MattekarPlayerSettings.h"
@@ -101,7 +102,8 @@ static TAutoConsoleVariable<float> CVarWetPresentationScaleNight(
 		"night blend. 0.2 default; -1 = follow the day value."));
 static TAutoConsoleVariable<float> CVarSnowDisplacementScale(
 	TEXT("ac.weather.surface.SnowDisplacementScale"), 3.0f,
-	TEXT("Scale Ultra snow-shell displacement (0 = flat, 1 = 12 cm, max 10 = 120 cm)."));
+	TEXT("Ultra snow depth scale in 12 cm steps (0 = flat, max 10 = 120 cm): the displaced snow tint "
+		"and how wide a footprint clears and centres its track."));
 
 static TAutoConsoleVariable<int32> CVarUltraSnowEveryFrame(
 	TEXT("ac.weather.surface.UltraSnowEveryFrame"), 0,
@@ -318,6 +320,27 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 		UE_LOG(LogAcWeather, Log, TEXT("AC surface snow: accumulation simulation awake"));
 	}
 	UpdatePlayerSnowContacts(Ctx, bUltra, bSnowSimulationActive);
+	const FAcEnvironmentContactFrame* Contacts = EnvironmentInteraction
+		? &EnvironmentInteraction->GetContactFrame() : nullptr;
+	static TAutoConsoleVariable<int32> WinterPrints(TEXT("ac.weather.surface.WinterPrints"), 1,
+		TEXT("Ultra Winter footprints and resting straw press. Zero keeps only coarse tracks."));
+	if (bWinterTracks && WinterPrints.GetValueOnGameThread() &&
+		!WorldPresentation.bSuppressOverworld && Presentation.bHavePlayerPose &&
+		Contacts && Contacts->bValid && Contacts->SourceFrameIndex == Presentation.SourceFrameIndex)
+	{
+		if (!WinterFootprints)
+		{
+			WinterFootprints = NewObject<UAcWinterFootprints>(this);
+		}
+		WinterFootprints->Update(*Ctx.World, *Streamer, *Contacts,
+			Presentation.PlayerUeLocation + FVector(Ctx.World->OriginLocation),
+			TerrainSnowTotalIntegral, Season->GetWinterWeight());
+	}
+	else if (WinterFootprints)
+	{
+		WinterFootprints->Clear();
+		WinterFootprints = nullptr;
+	}
 	if (QualityPolicy.bGroundBuffer && bSnowSimulationActive &&
 		Ctx.PresentationFrame().bHavePlayerLandblock &&
 		EnsureSnowResources(Ctx.World, bUltra))
@@ -347,8 +370,6 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 	}
 	UpdateStaticSnowHistory();
 	UpdateDynamicSnowHistory(Ctx);
-	Streamer->SetSnowShellWindow(bUltra && bHaveSnowAnchor && Ctx.PresentationFrame().bHavePlayerLandblock &&
-		(bSnowfallActive || SnowDepthUpperBound > 0.0f), Ctx.PresentationFrame().PlayerLandblock, AcSurfaceResponsePrivate::SnowWindowRadius);
 	WriteDrivers(Ctx.World, RainIntensity, SnowfallRate, Wind,
 		QualityPolicy.bRainImpacts);
 	PublishEnvironmentState(Ctx, bCoverageValid);
@@ -905,33 +926,6 @@ bool UAcSurfaceResponseDomain::QueryEnvironmentSpatialSample(FName OwnerId,
 	OutSample.TerrainSnowDepthM = SampleTerrainSnowHistory(LandblockWord, AcLocalOrigin);
 	OutSample.bValid = true;
 	return true;
-}
-
-float UAcSurfaceResponseDomain::GetSnowCameraCollisionHeightCm(
-	const FVector2D& AbsoluteWorldXY) const
-{
-	if (!bSnowUltra || SnowCoverDepth <= 0.0f) { return 0.0f; }
-	const float HeightScale = FMath::Clamp(
-		CVarSnowDisplacementScale.GetValueOnGameThread(), 0.0f, 10.0f);
-	if (HeightScale <= 0.0f) { return 0.0f; }
-
-	const float GeometryDepth = AcSurfaceMath::Clamp01(SnowCoverDepth / 0.22f);
-	FVector2D Wind = Weather ? Weather->GetSurfaceWind() : FVector2D::ZeroVector;
-	Wind = Wind.SquaredLength() > 0.0001f ? Wind.GetSafeNormal() : FVector2D(0.83f, 0.55f).GetSafeNormal();
-	const FVector2D Cross(-Wind.Y, Wind.X);
-	const float U = FVector2D::DotProduct(AbsoluteWorldXY, Wind);
-	const float V = FVector2D::DotProduct(AbsoluteWorldXY, Cross);
-	const float LongDrift = 0.5f + 0.5f * FMath::Sin(U * 0.00055f + FMath::Sin(V * 0.0017f) * 1.15f);
-	const float CrossDrift = 0.5f + 0.5f * FMath::Sin(V * 0.00105f + U * 0.00019f);
-	const float Fine = 0.5f + 0.5f * FMath::Sin(
-		FVector2D::DotProduct(AbsoluteWorldXY, FVector2D(0.0037f, -0.0029f)) +
-		FMath::Sin(U * 0.0008f));
-	const float Field = AcSurfaceMath::Clamp01(LongDrift * 0.52f + CrossDrift * 0.30f + Fine * 0.18f);
-	const float Threshold = FMath::Lerp(0.82f, 0.36f, GeometryDepth);
-	const float T = AcSurfaceMath::Clamp01((Field - (Threshold - 0.10f)) /
-		(1.02f - (Threshold - 0.10f)));
-	const float SmoothBank = T * T * (3.0f - 2.0f * T);
-	return SmoothBank * GeometryDepth * HeightScale * SnowHeightCmPerDisplacementScale;
 }
 
 void UAcSurfaceResponseDomain::WriteDrivers(UWorld* World, float RainIntensity, float SnowfallRate,

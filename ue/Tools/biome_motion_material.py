@@ -150,6 +150,10 @@ def _rebuild_graph(mf, biome_mpc_obj, world_collection, wake_function):
     contact_response = interface.input("ContactResponse", unreal.FunctionInputType.FUNCTION_INPUT_SCALAR, -900, -660)
     contact_response.set_editor_property("use_preview_value_as_default", True)
     contact_response.set_editor_property("preview_value", unreal.Vector4f())
+    # Only foliage under Winter burial needs to separate sway from the engine cutoff.
+    winter_radius = interface.input("WinterWindRadiusCm", unreal.FunctionInputType.FUNCTION_INPUT_SCALAR, -900, -740)
+    winter_radius.set_editor_property("use_preview_value_as_default", True)
+    winter_radius.set_editor_property("preview_value", unreal.Vector4f())
     world = fx(unreal.MaterialExpressionWorldPosition, -900, -80)
     # Issue #2830: the instance's own pivot, not ObjectPositionWS. For the landblock-wide
     # ground-cover HISMs that node resolves to the component's bounds centre, often tens of
@@ -224,7 +228,7 @@ def _rebuild_graph(mf, biome_mpc_obj, world_collection, wake_function):
              [f"Direction{i}" for i in range(4)] +
              [f"Rest{i}" for i in range(REST_SLOTS)] +
              [f"RestExtent{i}" for i in range(REST_SLOTS)] +
-             [f"RestSpring{i}" for i in range(REST_SLOTS)] + ["Wake"])
+             [f"RestSpring{i}" for i in range(REST_SLOTS)] + ["Wake", "WinterWindRadiusCm"])
     inputs = []
     for name in names:
         item = unreal.CustomInput()
@@ -237,11 +241,13 @@ def _rebuild_graph(mf, biome_mpc_obj, world_collection, wake_function):
 // snaps from mid-sway to rest at the cutoff. The engine measures to the instance bounds
 // from the main view; the 15 percent margin covers a tall crown whose pivot sits below its bounds centre.
 // Measured from the instance pivot (#2830), so a whole plant fades as one.
+// A negative override is still cover. Zero leaves the normal UE wind budget intact.
+[branch] if (WinterWindRadiusCm < 0.0) return float3(0,0,0);
 float Fade = 1.0;
 FPrimitiveSceneData WindPrimitive = GetPrimitiveData(Parameters);
-[branch] if (WindView.w > 0.0 &&
-    (WindPrimitive.Flags & PRIMITIVE_SCENE_DATA_FLAG_WPO_DISABLE_DISTANCE) != 0) {
-    float WindRadius = sqrt(WindPrimitive.InstanceWPODisableDistanceSquared);
+[branch] if (WindView.w > 0.0 && (WinterWindRadiusCm > 0.0 ||
+    (WindPrimitive.Flags & PRIMITIVE_SCENE_DATA_FLAG_WPO_DISABLE_DISTANCE) != 0)) {
+    float WindRadius = WinterWindRadiusCm > 0.0 ? WinterWindRadiusCm : sqrt(WindPrimitive.InstanceWPODisableDistanceSquared);
     Fade = 1.0 - smoothstep(0.55 * WindRadius, 0.85 * WindRadius, length(Pivot - WindView.xyz));
 }
 float Motion = saturate(MotionStrength) * (1.0 - saturate(Reduced)) * Fade;
@@ -404,7 +410,7 @@ float Rise = max(lerp(VertexPos.z - Pivot.z, LocalPos.z, saturate(Rooted)), 0.0)
 return Result;
 """))
     nodes = ([strength, archetype, calm, rooted, root_height, maximum_offset, spring_hz, raw_push, contact_response, sample, world, pivot, local, time, wind, reduced, origin, phase_offset, snow_wind, view] +
-             [rest_bounds] + contacts + directions + rests + extents + springs + [wake])
+             [rest_bounds] + contacts + directions + rests + extents + springs + [wake, winter_radius])
     for node, name in zip(nodes, names):
         mel.connect_material_expressions(node, "", deform, name)
     output = interface.output("WorldPositionOffset", 80, 0)

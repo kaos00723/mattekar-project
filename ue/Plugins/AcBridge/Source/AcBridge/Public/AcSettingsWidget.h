@@ -34,6 +34,7 @@ class UAcUiButton;
 class UAcUiCheckBox;
 class UAcUiSlider;
 class UAcUiStepper;
+class UAcUiTabStrip;
 class UAcUiTextField;
 class UAcUiConfirmation;
 class UAcUiDropdown;
@@ -276,6 +277,21 @@ private:
 	void RefreshNameplateRows(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
 	/**
+	 * ADR 0062 section 11 (AcSettingsWidgetSeason.cpp): Graphics' Season rows -- the mode (Automatic, Choose or Off,
+	 * a segmented strip), under it Automatic's pace or Choose's season, and a status line describing the draft -- each
+	 * collapsed while ac.Seasons.Available is off.
+	 */
+	void AddSeasonRows();
+	/** A Season row whose control is Strip, a segmented strip, filling the choice rows' control column. */
+	UHorizontalBox* MakeSeasonStripRow(FName Name, const FText& Label, const FText& Description, UAcUiTabStrip& Strip,
+		float ColumnWidthUnits = SettingsChoiceColumnWidth);
+	void ClearSeasonRowWidgets();
+	void RefreshSeasonRows(const FMattekarLocalSettingsValues& Draft, const FMattekarLocalSettingsValues& Committed);
+	/** A mode segment: only the mode changes, except that Choose starts on the season the world wears now. */
+	UFUNCTION() void HandleSeasonModeSelected(int32 TabIndex);
+	/** A season segment of Choose's row. */
+	UFUNCTION() void HandleSeasonChosenSelected(int32 TabIndex);
+	/**
 	 * #2345: Interface's last section, EXPERIMENTAL, its Estimated Effects on Nameplates row and (#7818) the icons' size
 	 * slider (AcSettingsWidgetNameplates.cpp).
 	 */
@@ -373,6 +389,8 @@ private:
 	void RefreshFromModel();
 	/** #2509: every built row's value from the model (RefreshFromModel's part for a shown page). */
 	void RefreshPageRows(const UAcSettingsModel& Model);
+	/** Refresh the page's rows when ac.Seasons.Available changed since the Season rows last showed it (NativeTick). */
+	void FollowSeasonAvailability();
 	/** Choice/quality rows split out of RefreshFromModel (AcSettingsWidgetPresentationRows.cpp). */
 	void RefreshChoiceRows();
 	/** Accessible (spoken) text for every control, split out of RefreshFromModel. */
@@ -424,6 +442,8 @@ private:
 	 * available in the editor" between them; a longer value is cut short with an ellipsis.
 	 */
 	static constexpr float SettingsChoiceColumnWidth = 300.0f;
+	/** The Season Wear row's control column: four segments need more than a stepper's column. */
+	static constexpr float SettingsSeasonWearColumnWidth = 440.0f;
 	/** Width of one binding button cell, shared by the buttons and their column headers. */
 	static constexpr float BindingCellWidth = 104.0f;
 	/**
@@ -475,7 +495,8 @@ private:
 	 * A toggle or choice row's control column (#2468): fixed at SettingsChoiceColumnWidth, Control at its right edge,
 	 * so a check box ends where a stepper's arrows do and the copy beside it has a width known before any paint.
 	 */
-	void AddControlColumn(UHorizontalBox* Row, UWidget* Control, FName Name, float VerticalPadding);
+	void AddControlColumn(UHorizontalBox* Row, UWidget* Control, FName Name, float VerticalPadding,
+		float WidthUnits = SettingsChoiceColumnWidth);
 	/** The control column's padding either side: the copy's reserve and the shared right edge both use it. */
 	static constexpr float SettingsControlColumnPadding = 5.0f;
 	/** #2468: a row's copy column and the width it gets, a fixed one or the row's less Reserve. */
@@ -865,8 +886,19 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ReducedDynamicsCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> VSyncCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> SurfaceDetailCheckBox;
-	/** ADR 0062 / #8025: the Season choice row, collapsed while ac.Seasons.Available is off (AcSeason::IsAvailable). */
+	/**
+	 * ADR 0062 section 11: the Season rows (AddSeasonRows), collapsed while ac.Seasons.Available is off: the mode row
+	 * (Season) and its strip, Automatic's pace row (its stepper is ChoiceSteppers' SeasonPace), Choose's season row and
+	 * strip, and the status line.
+	 */
 	UPROPERTY(Transient) TObjectPtr<UWidget> SeasonRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiTabStrip> SeasonModeStrip = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UWidget> SeasonPaceRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UWidget> SeasonChosenRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiTabStrip> SeasonChosenStrip = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> SeasonStatus = nullptr;
+	/** ac.Seasons.Available as the Season rows last showed it, so the open page follows a change (NativeTick). */
+	bool bSeasonRowsAvailable = false;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> AutoExposureCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> DepthOfFieldCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> InvertVerticalCheckBox;

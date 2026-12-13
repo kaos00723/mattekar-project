@@ -4,6 +4,7 @@
 // Procedural sprite shapes for footstep contact bursts (M_AcContactSprite). The emitter picks
 // the shape through Dynamic Parameter X; every shape is soft-edged so no sprite reads as a
 // flat disc, and each particle's random seed varies its silhouette.
+//  -1 spindrift - airborne snow drawn out by wind
 //   0 puff    - billowing dust/snow/ash with a noisy edge and a darker underside
 //   1 droplet - thin velocity-aligned water droplet with a bright core
 //   2 ripple  - ground-aligned expanding ring pair
@@ -182,6 +183,18 @@ float4 AcContactPowder(float2 Q, float Seed, float3 Tint)
 		lerp(0.92, 1.12, Specks), saturate(Density));
 }
 
+float4 AcContactSpindrift(float2 Q, float Seed, float3 Tint)
+{
+	// Break the whole footprint into wisps instead of concentrating the
+	// light at its centre. Keep the outermost grains soft against branches.
+	float2 R = AcContactRotate(Q, Seed * 6.2831);
+	float Threads = AcContactNoise(R * float2(1.9, 4.2) + Seed * 23.0);
+	float Grains = AcContactNoise(Q * 11.0 + Seed * 17.0);
+	float Edge = saturate(1.0 - dot(Q, Q));
+	float Density = smoothstep(0.22, 0.78, Threads * 0.7 + Grains * 0.3);
+	return float4(Tint, Edge * (0.08 + 0.92 * Density));
+}
+
 float4 AcContactGlint(float2 Q, float Seed, float Time, float3 Tint)
 {
 	float R = length(Q);
@@ -208,7 +221,11 @@ float4 AcContactSprite(float2 UV, float Shape, float Seed, float Time, float4 Ti
 {
 	float2 Q = UV * 2.0 - 1.0;
 	float4 Result;
-	if (Shape < 0.5)
+	if (Shape < -0.5)
+	{
+		Result = AcContactSpindrift(Q, Seed, Tint.rgb);
+	}
+	else if (Shape < 0.5)
 	{
 		Result = AcContactPuff(Q, Seed, Tint.rgb);
 	}

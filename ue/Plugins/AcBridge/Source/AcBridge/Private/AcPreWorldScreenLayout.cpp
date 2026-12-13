@@ -6,6 +6,7 @@
 // (RebuildTownMarkers).
 
 #include "AcPreWorldScreen.h"
+#include "AcPreWorldSnowfall.h"
 #include "AcAppearanceEditor.h"
 #include "AcTooltipWidget.h"
 
@@ -115,6 +116,7 @@ void UAcPreWorldScreen::BuildLayout()
 	BuildCreationHeader(ControlsColumn);
 	BuildRosterPanel(ControlsColumn);
 	BuildCreationSkillDetail(ControlsColumn);
+	BuildSeasonsNotice(ControlsColumn);
 	BuildRosterActions(ControlsColumn);
 	BuildDeleteConfirmation(ControlsColumn);
 	BuildCreationActions(Root);
@@ -130,6 +132,11 @@ void UAcPreWorldScreen::PaintCodexSurfaces()
 	if (BackdropArt != nullptr)
 	{
 		BackdropArt->SetColorAndOpacity(AcTextStyle::Color(AcTextStyle::EAcPaletteRole::DocumentGround, 0.11f));
+	}
+	// Snow in the theme's text colour: near white on the dark ground, white in high contrast.
+	if (Snowfall)
+	{
+		Snowfall->SetFlakeColor(AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Text));
 	}
 	if (LoreScroll != nullptr)
 	{
@@ -178,6 +185,15 @@ UVerticalBox* UAcPreWorldScreen::BuildFrame()
 			BackdropArt, PreWorldArt, PreWorldArt->GetMap().Image))
 	{
 		BackdropArt->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	// #8196: a few snowflakes over the map while it is Winter (RefreshSeasons shows it), under the frame.
+	Snowfall = WidgetTree->ConstructWidget<UAcPreWorldSnowfall>(
+		UAcPreWorldSnowfall::StaticClass(), TEXT("PreWorldSnowfall"));
+	Snowfall->SetVisibility(ESlateVisibility::Collapsed);
+	if (UOverlaySlot* SnowSlot = BackdropStack->AddChildToOverlay(Snowfall))
+	{
+		SnowSlot->SetHorizontalAlignment(HAlign_Fill);
+		SnowSlot->SetVerticalAlignment(VAlign_Fill);
 	}
 
 	Frame = WidgetTree->ConstructWidget<USizeBox>(
@@ -449,7 +465,6 @@ void UAcPreWorldScreen::BuildBrandEmblem()
 	BrandEmblem = WidgetTree->ConstructWidget<UImage>(
 		UImage::StaticClass(), TEXT("PreWorldEmblem"));
 	BrandEmblem->SetVisibility(ESlateVisibility::HitTestInvisible);
-	BrandEmblemPlate->SetContent(BrandEmblem);
 	UVerticalBoxSlot* PlateSlot = RosterBrandColumn->AddChildToVerticalBox(BrandEmblemPlate);
 	PlateSlot->SetHorizontalAlignment(HAlign_Center);
 	PlateSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 18.0f));
@@ -457,6 +472,8 @@ void UAcPreWorldScreen::BuildBrandEmblem()
 	if (AcUiBrandImage::MakeEmblemBrush(AcUiBrandImage::BrandDirectory(), EmblemSize, EmblemBrush))
 	{
 		BrandEmblem->SetBrush(EmblemBrush);
+		// In Winter the mattekar wears a hat (#8196); without the hat's file it is the emblem alone.
+		BrandEmblemPlate->SetContent(BuildEmblemWithHat(*BrandEmblem, EmblemSize));
 		AcPreWorldScreenPrivate::SetPreWorldAccessibleText(
 			BrandEmblem, FText::FromString(TEXT("The Project Mattekar emblem")));
 	}

@@ -2,9 +2,12 @@
 #include "AcAssetLibrary.h"
 #include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
+#include "AcInstancedLod.h"
+#include "AcSeasonAssets.h"
 #include "AcSeasonDomain.h"
 #include "AcVegetationWind.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -12,6 +15,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Util/AcWindWake.h"
+#include "Util/AcSeasonVegetation.h"
 
 static bool FindCameraLocation(const UWorld* World, FVector& OutLocation)
 {
@@ -83,7 +87,10 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	for (auto It = Tracked.CreateIterator(); It; ++It)
 	{
 		const bool bInSlice = It.Value().Slice == Slice;
-		const bool bInPass = bFullPass || bInSlice;
+		// Spread the swap over the existing shadow sweep. A snap out of Winter
+		// (including Original View) must restore all remaining trees immediately.
+		const bool bRestore = It.Value().bBare && SeasonPhase <= 0.0f;
+		const bool bInPass = bFullPass || bInSlice || bRestore;
 		if (!bInPass && !bWakes && WakeRaised.IsEmpty())
 		{
 			continue;
@@ -98,6 +105,10 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		if (!Mesh->IsRegistered() || Mesh->GetWorld() != Ctx.World)
 		{
 			continue;
+		}
+		if ((bInSlice || bRestore) && !It.Value().LeafyTree.IsNone())
+		{
+			UpdateTree(*Mesh, It.Value(), SeasonPhase >= 0.95f, false);
 		}
 		if (bRefreshShadows && bInSlice &&
 			Mesh->CastShadow && Mesh->bCastDynamicShadow)
@@ -127,8 +138,16 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 void UAcVegetationWindDomain::OnBridgeLost()
 {
 	Tracked.Reset();
+	LeafyTrees.Reset();
 	WakeRaised.Reset();
 	LastPassTreeRadius = -1.0f;
+}
+
+static int32 FindWinterWindIndex(const UStaticMeshComponent& Mesh)
+{
+	// Only masters with the separate sway input can keep a Winter pose beyond the wind radius.
+	static const FName WinterWindParameter(TEXT("BiomeWinterWindRadiusCm"));
+	return Mesh.GetCustomPrimitiveDataIndexForScalarParameter(WinterWindParameter);
 }
 
 void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bSheltered)
@@ -146,8 +165,12 @@ void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bShel
 		Mesh.SetEvaluateWorldPositionOffset(false);
 		return;
 	}
-	// Authored world-art ground cover (shrubs, ferns, sparse grass) all visibly sways.
-	Track(Mesh, FTracked{Class == AcVegetationWind::EClass::Tree, true});
+	// These two crowns lift the wood itself in Winter, even before the reduced mesh streams in.
+	// Keep the apple on the same ground-cover wind budget as its fitted blossom.
+	const bool bLiftBranches = Asset->GetFName() == TEXT("temperate-wind-broadleaf") ||
+		Asset->GetFName() == TEXT("yaraq-apple-tree");
+	Track(Mesh, FTracked{Class == AcVegetationWind::EClass::Tree, true,
+		bLiftBranches ? FindWinterWindIndex(Mesh) : INDEX_NONE});
 }
 
 void UAcVegetationWindDomain::AddEnclosedWorldArt(UStaticMeshComponent& Mesh)
@@ -162,9 +185,101 @@ void UAcVegetationWindDomain::AddEnclosedWorldArt(UStaticMeshComponent& Mesh)
 	AddWorldArt(Mesh, false);
 }
 
-void UAcVegetationWindDomain::AddGroundCover(UStaticMeshComponent& Mesh, bool bVisibleMotion)
+void UAcVegetationWindDomain::AddGroundCover(UStaticMeshComponent& Mesh, bool bVisibleMotion, bool bWinterBurial)
 {
-	Track(Mesh, FTracked{false, bVisibleMotion});
+	Track(Mesh, FTracked{false, bVisibleMotion, bWinterBurial ? FindWinterWindIndex(Mesh) : INDEX_NONE});
+}
+
+void UAcVegetationWindDomain::AddRegionalGroundCover(UStaticMeshComponent& Mesh)
+{
+	const int32 WinterWindIndex = FindWinterWindIndex(Mesh);
+	if (WinterWindIndex != INDEX_NONE && Mesh.WorldPositionOffsetDisableDistance > 0)
+	{
+		// Regional pages keep their fixed wind budget and do not participate in wake expansion.
+		Track(Mesh, FTracked{false, false, WinterWindIndex, Mesh.WorldPositionOffsetDisableDistance});
+	}
+}
+
+// Only substitute wood where TREE_WEIGHT_CODE reaches full leaf loss.
+// Mixed batches keep per-root leaf masks at every distance.
+static bool HasWinterRoots(const UStaticMeshComponent& Mesh, float StaticAffinity)
+{
+	constexpr float BareCover = 0.16f;
+	const UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(&Mesh);
+	if (!Instances)
+	{
+		return StaticAffinity >= BareCover;
+	}
+	constexpr int32 CoverIndex = AcSeasonVegetation::SceneryWinterCoverCustomData;
+	const int32 Stride = Instances->NumCustomDataFloats;
+	const int32 Count = Instances->GetInstanceCount();
+	if (Count == 0 || Stride <= CoverIndex || Instances->PerInstanceSMCustomData.Num() < Count * Stride)
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		if (Instances->PerInstanceSMCustomData[Index * Stride + CoverIndex] < BareCover)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void UAcVegetationWindDomain::BindWinterTree(UStaticMeshComponent& Mesh, float StaticAffinity)
+{
+	FTracked* Entry = Tracked.Find(&Mesh);
+	UStaticMesh* Tree = Mesh.GetStaticMesh();
+	if (!Entry || !Tree || !AcSeasonAssets::BareTrees().Contains(Tree->GetFName()) ||
+		!HasWinterRoots(Mesh, StaticAffinity))
+	{
+		return;
+	}
+	Entry->LeafyTree = Tree->GetFName();
+	LeafyTrees.Add(Entry->LeafyTree, Tree);
+	UpdateTree(Mesh, *Entry, Season && Season->GetWinterWeight() >= 0.95f, true);
+}
+
+void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBare, bool bStaging)
+{
+	if (Entry.bBare == bBare)
+	{
+		return;
+	}
+	UStaticMesh* Target = bBare
+		? Cast<UStaticMesh>(AcSeasonAssets::BareTrees().FindChecked(Entry.LeafyTree).ResolveObject())
+		: LeafyTrees.FindRef(Entry.LeafyTree).Get();
+	if (!Target || !Target->GetRenderData() || Target->IsCompiling())
+	{
+		// Still streaming. Stay on the material path and retry on the next slice.
+		return;
+	}
+	// Registered static components reject mesh changes. Both meshes share
+	// slots, so weather bindings, placement data and palette pins stay put.
+	const bool bRegistered = Mesh.IsRegistered();
+	if (bRegistered)
+	{
+		Mesh.UnregisterComponent();
+	}
+	if (Mesh.SetStaticMesh(Target))
+	{
+		Entry.bBare = bBare;
+	}
+	if (bRegistered)
+	{
+		Mesh.RegisterComponent();
+	}
+	if (bStaging)
+	{
+		// The streamer finishes LOD matching and the cluster build itself.
+		return;
+	}
+	if (UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(&Mesh))
+	{
+		AcInstancedLod::MatchComponentSwaps(*Instances);
+		AcInstancedLod::BuildTree(*Instances);
+	}
 }
 
 void UAcVegetationWindDomain::Track(UStaticMeshComponent& Mesh, const FTracked& Entry)
@@ -181,13 +296,26 @@ void UAcVegetationWindDomain::Track(UStaticMeshComponent& Mesh, const FTracked& 
 }
 
 void UAcVegetationWindDomain::Apply(UStaticMeshComponent& Mesh, const FTracked& Entry,
-	const FVector& Camera, float GroundCoverRadius, float TreeRadius)
+	const FVector& Camera, float GroundCoverRadius, float TreeRadius) const
 {
+	const bool bWinterPose = Entry.WinterWindIndex != INDEX_NONE && Season && Season->GetWinterWeight() > 0.0f;
+	if (Entry.RegionalCutoffCm > 0)
+	{
+		const AcVegetationWind::FSetting Regional = AcVegetationWind::ResolveRegional(
+			Entry.RegionalCutoffCm, AcVegetationWind::EngineDistanceScale(), bWinterPose);
+		Mesh.SetCustomPrimitiveDataFloat(Entry.WinterWindIndex, Regional.WinterWindRadiusCm);
+		Mesh.SetWorldPositionOffsetDisableDistance(Regional.DisableDistanceCm);
+		return;
+	}
 	const double DistanceCm = FMath::Sqrt(Mesh.Bounds.GetBox().ComputeSquaredDistanceToPoint(Camera));
 	const AcVegetationWind::FSetting Setting = AcVegetationWind::Resolve(
 		Entry.bTree ? AcVegetationWind::EClass::Tree : AcVegetationWind::EClass::GroundCover,
 		Entry.bVisibleMotion, TreeRadius, GroundCoverRadius, DistanceCm,
-		Mesh.bEvaluateWorldPositionOffset);
+		Mesh.bEvaluateWorldPositionOffset, bWinterPose);
+	if (Entry.WinterWindIndex != INDEX_NONE)
+	{
+		Mesh.SetCustomPrimitiveDataFloat(Entry.WinterWindIndex, Setting.WinterWindRadiusCm);
+	}
 	// Both setters return early when nothing changes, so the per-tick pass is a bounds check. The engine scales the
 	// disable distance by the view distance (#4968); this undoes it, so the edge stays at the wind radius.
 	Mesh.SetWorldPositionOffsetDisableDistance(
@@ -212,3 +340,29 @@ bool AcVegetationWind::FSeasonShadowRefresh::Advance(float Weight)
 	}
 	return bChanged;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterTreeRootsTest, "Mattekar.Seasons.WinterTreeRoots",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterTreeRootsTest::RunTest(const FString&)
+{
+	UStaticMeshComponent* Single = NewObject<UStaticMeshComponent>();
+	TestFalse(TEXT("Dry placement stays leafy"), HasWinterRoots(*Single, 0.0f));
+	TestFalse(TEXT("Light frost keeps some leaves"), HasWinterRoots(*Single, 0.15f));
+	TestTrue(TEXT("Outdoor placement loses leaves"), HasWinterRoots(*Single, 0.16f));
+
+	UInstancedStaticMeshComponent* Trees = NewObject<UInstancedStaticMeshComponent>();
+	Trees->SetNumCustomDataFloats(3);
+	TestFalse(TEXT("Wait for the scenery batch"), HasWinterRoots(*Trees, 0.0f));
+	Trees->AddInstance(FTransform::Identity);
+	Trees->AddInstance(FTransform(FVector(500.0, 0.0, 0.0)));
+	Trees->SetCustomDataValue(0, AcSeasonVegetation::SceneryWinterCoverCustomData, 0.65f);
+	TestFalse(TEXT("Mixed roots need per-instance leaf masks"), HasWinterRoots(*Trees, 0.0f));
+	Trees->SetCustomDataValue(1, AcSeasonVegetation::SceneryWinterCoverCustomData, 0.19f);
+	TestTrue(TEXT("Both riverbank trees can use reduced wood"), HasWinterRoots(*Trees, 0.0f));
+	return true;
+}
+#endif

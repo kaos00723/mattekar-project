@@ -58,10 +58,6 @@ private:
 	void SelectTab(bool bHouse);
 	/** Where the player stands as the client reports it this frame; unset when it is not known. */
 	static TOptional<FAcRetailMapPlayer> ReadPlayer(const FAcFrameContextV2& Ctx);
-	/** The frame's synchronized game time (the client's on either backend); unset before it is known. */
-	static TOptional<double> ReadGameTime(const FAcFrameContextV2& Ctx);
-	/** The region calendar from the player's portal DAT, read the first time the page refreshes; null without one. */
-	const AcCore::FRegionCalendar* FindCalendar();
 	/**
 	 * gmMapUI::Update: the date and time label at GameTime, the coordinates line and the player's and the house's
 	 * markers.
@@ -76,9 +72,6 @@ private:
 	TSharedPtr<IAcOriginalViewRetailWindow> Window;
 	/** The appearance the window was drawn from; a new one draws it again. */
 	TWeakPtr<const IAcOriginalViewUiAppearance> WindowAppearance;
-	/** The region calendar the date and time come from, once read; null when the portal DAT has none. */
-	TSharedPtr<const AcCore::FRegionCalendar> Calendar;
-	bool bCalendarReadAttempted = false;
 	/** When the page refreshes next (FPlatformTime seconds); zero refreshes on the next tick it shows. */
 	double NextRefreshSeconds = 0.0;
 	bool bOpen = false;

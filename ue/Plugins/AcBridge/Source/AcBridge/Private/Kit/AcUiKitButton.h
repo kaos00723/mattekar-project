@@ -41,6 +41,8 @@ public:
 	void SetCount(int32 InCount);
 	/** The notification mark beside the label while the tab wants attention (an incoming request). */
 	void SetAlert(bool bInAlert);
+	/** Turn the tab on or off (UAcUiTabStrip::SetTabEnabled): off, it is disabled and Reason is its tooltip. */
+	void SetTabEnabled(bool bInEnabled, const FText& Reason);
 	/** The strip dropped this tab: its clicks no longer reach the strip. */
 	void DetachFromStrip();
 	/** The drop verdict ApplyTabTheme rings this tab with (UAcUiTabStrip::SetTabDropVerdict); None: none. */
@@ -83,6 +85,8 @@ private:
 	bool bShowsShellFocus = false;
 	/** What a drag over this tab would do (SetDropVerdict). */
 	EAcUiItemSlotDrop DropVerdict = EAcUiItemSlotDrop::None;
+	/** The tooltip SetTabEnabled shows while the tab is off (empty while it is on). */
+	FText ShownDisabledReason;
 	/** The outline ApplyTabTheme draws over art the plate cannot ring (SAcUiTabButton::SetOutline); unset: none. */
 	TOptional<FSlateBrush> ArtOutline;
 	/** Classic lights the segment's middle under the pointer (#7687; SAcUiTabButton draws it). */

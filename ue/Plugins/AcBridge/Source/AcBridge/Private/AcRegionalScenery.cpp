@@ -11,8 +11,10 @@
 #include "AcInstancedLod.h"
 #include "AcWorldStreamer.h"
 #include "AcBridgeSubsystem.h"
+#include "AcVegetationWindDomain.h"
 #include "AcWaterDomain.h"
 #include "Util/AcSeasonVegetation.h"
+#include "Util/AcWinterShelter.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/SceneComponent.h"
@@ -606,11 +608,13 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 	Component->SetCullDistances(FMath::RoundToInt(Group.CullDistanceCm * .84f), Group.CullDistanceCm);
 	const bool bMountainGrass = Group.bGrassFiber && Cell.Region->MountainContext;
 	const bool bWetlandGrass = Cell.Region->WetlandBank && Group.bRootedWind && !Group.bLowGroundCover;
-	if (bMountainGrass || (bWetlandGrass && Group.bGrassFiber))
+	const bool bWinterGrass = bMountainGrass || (bWetlandGrass && Group.bGrassFiber);
+	const bool bWinterRunner = Group.bLowGroundCover && Group.bRootedWind;
+	if (bWinterGrass)
 	{
 		ConfigureBiomeWinterRole(*Component, TEXT("species/short-grass"));
 	}
-	else if (bWetlandGrass || (Group.bLowGroundCover && Group.bRootedWind))
+	else if (bWetlandGrass || bWinterRunner)
 	{
 		// Upright sedge dries even beside open water. Leave its unbound load at one.
 		const EAcBiomeWinterRole Role = bWetlandGrass ? EAcBiomeWinterRole::Sedge : EAcBiomeWinterRole::CreepingHerb;
@@ -653,8 +657,10 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 				{
 					Streamer.SampleTerrainDerivedWater(Root.X, -Root.Y, LandShare, TypeWeight);
 				}
-				Load = AcSeasonVegetation::WetlandLitterLoad(Load, Root,
-					AcSeasonVegetation::BankFrostSnow(1.0f - LandShare, TypeWeight));
+				// #8155: the sheet thins with the Winter shelter, as the water surface's ice does.
+				Load = AcSeasonVegetation::WetlandLitterLoad(Load, Root, AcWinterShelter::Apply(
+					AcSeasonVegetation::BankFrostSnow(1.0f - LandShare, TypeWeight),
+					Streamer.SampleWinterShelter(Root.X * 0.01, -Root.Y * 0.01)));
 			}
 			Component->SetCustomDataValue(Index, WinterCoverCustomData, Load, false);
 		}
@@ -689,6 +695,14 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 				else if (Foliage->GetVectorParameterValue(TEXT("BiomeColorTint"), Tint))
 				{
 					Weather->SetVectorParameterValue(TEXT("BiomeColorTint"), Tint);
+				}
+			}
+			if (bWinterGrass || bWinterRunner)
+			{
+				const UAcBridgeSubsystem* Bridge = Streamer.GetTypedOuter<UAcBridgeSubsystem>();
+				if (UAcVegetationWindDomain* Wind = Bridge ? Bridge->GetDomain<UAcVegetationWindDomain>() : nullptr)
+				{
+					Wind->AddRegionalGroundCover(*Component);
 				}
 			}
 		}

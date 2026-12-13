@@ -45,15 +45,16 @@ WATER_FOAM_BLUR_TEXELS = 4.0
 
 WATER_SHORE_RAISE_CM = 3.0
 SHORE_ICE_INCLUDE = "/Plugin/AcBridge/Private/AcShoreIce.ush"
+SEASON_COVER_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonCover.ush"
 
 WATER_SHORE_KEEP_WATER_HLSL = """
 float typeW = lerp(1.0, saturate(TypeWeight), saturate(TypeWeightEnabled));
 float seaGate = smoothstep(0.32, 0.42, typeW);
 // Ice adds coverage over the shallow bank without changing either owner's
-// ordinary cut. Temporal coverage lets the terrain show through thin ice.
+// ordinary cut. Its thin edges dither; frost is a whole sheet (#8144).
 #if PIXELSHADER
-float additional = max(Ice.x, max(Ice.z, Ice.w));
-if (additional > 0.0 && additional > InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8))
+if (AcShoreIceKeepsWater(Ice.x, Ice.z, Ice.w,
+        InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8)))
 {
     return 1.0;
 }
@@ -98,7 +99,7 @@ def _ice_node(mat, name, x, y, kind, inputs, code, outputs=()):
     node = _expr(mat, unreal.MaterialExpressionCustom, x, y)
     node.set_editor_property("description", name)
     node.set_editor_property("output_type", kind)
-    node.set_editor_property("include_file_paths", [SHORE_ICE_INCLUDE])
+    node.set_editor_property("include_file_paths", [SHORE_ICE_INCLUDE, SEASON_COVER_INCLUDE])
     pins = []
     for pin, _, _ in inputs:
         entry = unreal.CustomInput()
@@ -260,7 +261,7 @@ def build_water_surface_master(tools, world_mpc_obj, weather_mpc_obj,
         ci.set_editor_property("input_name", input_name)
         water_keep_inputs.append(ci)
     water_keep.set_editor_property("inputs", water_keep_inputs)
-    water_keep.set_editor_property("include_file_paths", [SHORE_ICE_INCLUDE])
+    water_keep.set_editor_property("include_file_paths", [SHORE_ICE_INCLUDE, SEASON_COVER_INCLUDE])
     water_keep.set_editor_property("code", WATER_SHORE_KEEP_WATER_HLSL)
     if not (MEL.connect_material_expressions(edge_cov, "", water_keep, "Coverage") and
             MEL.connect_material_expressions(shore, "B", water_keep, "TypeWeight")):
@@ -1107,9 +1108,20 @@ return lerp(col, wakeCol, saturate(WakeFoam));
             (water_palette, "MarshOut", "Marsh")):
         if not MEL.connect_material_expressions(source, output, foam_color, input_name):
             raise RuntimeError(f"failed to connect water foam color input {input_name}")
-    winter = _expr(mat, unreal.MaterialExpressionCollectionParameter, 500, -600)
-    winter.set_editor_property("collection", unreal.load_asset(world_mpc_obj))
-    winter.set_editor_property("parameter_name", "SeasonWinter")
+    season = _expr(mat, unreal.MaterialExpressionCollectionParameter, 300, -640)
+    season.set_editor_property("collection", unreal.load_asset(world_mpc_obj))
+    season.set_editor_property("parameter_name", "SeasonWinter")
+    # #8155: the body's Winter shelter (UAcWaterDomain binds it per MID; unbound 0): a pond in a warm region grows no
+    # shore ice and keeps its duckweed, as its banks keep their plants.
+    shelter = _expr(mat, unreal.MaterialExpressionScalarParameter, 300, -560)
+    shelter.set_editor_property("parameter_name", "WaterWinterShelter")
+    shelter.set_editor_property("default_value", 0.0)
+    open_winter = _expr(mat, unreal.MaterialExpressionOneMinus, 400, -560)
+    winter = _expr(mat, unreal.MaterialExpressionMultiply, 500, -600)
+    if not (MEL.connect_material_expressions(shelter, "", open_winter, "")
+            and MEL.connect_material_expressions(season, "", winter, "A")
+            and MEL.connect_material_expressions(open_winter, "", winter, "B")):
+        raise RuntimeError("failed to connect the sheltered Winter weight")
     if not MEL.connect_material_expressions(winter, "", water_palette, "Winter"):
         raise RuntimeError("failed to connect duckweed dormancy")
     kinds = unreal.CustomMaterialOutputType
@@ -1118,8 +1130,17 @@ return lerp(col, wakeCol, saturate(WakeFoam));
         ("TypeWeight", shore, "B"), ("Enabled", type_weight_enabled, ""),
         ("ClassGate", foam_class_gate, ""), ("Marsh", edge_cov, "MarshTint"),
         ("Speed", boundary, "A"), ("Distance01", shore, "R")),
-        "return AcShoreIceBand(LWCAbsXY, saturate(Winter) * Enabled, Coverage, TypeWeight, "
-        "ClassGate, Marsh, Speed, Distance01);")
+        "float4 Band = AcShoreIceBand(LWCAbsXY, saturate(Winter) * Enabled, Coverage, TypeWeight, "
+        "ClassGate, Marsh, Speed, Distance01);\n"
+        "#if PIXELSHADER\n"
+        "// A hash independent of the keep node's gradient-noise edge dither, so the two thresholds\n"
+        "// do not reduce to min(edge, marsh).\n"
+        "float Noise = AcHash33(float3(floor(Parameters.SvPosition.xy), View.StateFrameIndexMod8 + 71.0)).x;\n"
+        "#else\n"
+        "float Noise = 0.5;\n"
+        "#endif\n"
+        "float Kept = AcShoreIceKeptOverMarsh(Marsh, Noise) ? 1.0 : 0.0;\n"
+        "return float4(Band.x * Kept, Band.y, Band.z, Band.w * Kept);")
     if not MEL.connect_material_expressions(ice, "", water_keep, "Ice"):
         raise RuntimeError("failed to connect seasonal shore coverage")
     if not MEL.connect_material_property(water_keep, "", MP.MP_OPACITY_MASK):

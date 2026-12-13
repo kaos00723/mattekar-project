@@ -22,6 +22,7 @@ class FAcPreWorldArtAppearance;
 class UAcBrightnessCalibrationLayer;
 class UAcKeybindPresetLayer;
 class UAcUiThemePickerLayer;
+class UAcPreWorldSnowfall;
 enum class EAcUiStyle : uint8;
 namespace AcKeybindPresetPrompt
 {
@@ -230,6 +231,20 @@ private:
 	/** Chooses the screen's tip once and rewords it when the player's bindings change (AcPreWorldTips). */
 	void RefreshTip();
 	void UpdateTipVisibility();
+	/**
+	 * #8196: the one-time "Seasons are here!" card over the roster's actions (PreWorldSeasonsNotice), with a
+	 * button to Settings' Season control (PreWorldSeasonsNoticeOptions) and one to put it away
+	 * (PreWorldSeasonsNoticeDismiss).
+	 */
+	void BuildSeasonsNotice(UVerticalBox* ControlsColumn);
+	/** The emblem with the hat it wears in Winter over it (AcPreWorldSeasons::HatSocket). */
+	UWidget* BuildEmblemWithHat(UImage& Emblem, float EmblemSize);
+	/** Each frame: the notice by its gate, and Winter's snowfall and hat by the effective season. */
+	void RefreshSeasons();
+	UFUNCTION()
+	void HandleSeasonsNoticeOptions();
+	UFUNCTION()
+	void HandleSeasonsNoticeDismiss();
 	void BuildCreationPreview();
 	void BuildCreationContext();
 	void BuildCreationHeader(UVerticalBox* ControlsColumn);
@@ -462,6 +477,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> BrandStatusText = nullptr;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TipCard = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> TipText = nullptr;
+	/** #8196: the Seasons notice, the snowfall over the backdrop and the emblem's Winter hat. */
+	UPROPERTY(Transient) TObjectPtr<UWidget> SeasonsNotice = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> SeasonsNoticeOptionsButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> SeasonsNoticeDismissButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcPreWorldSnowfall> Snowfall = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UImage> WinterHat = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationSummaryText;
 	/** The creator's page tabs (PreWorldCreationNav/Tab<n>), shell-focusable. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiTabStrip> CreationNav = nullptr;
@@ -560,6 +581,10 @@ private:
 	bool bTipWaiting = true;
 	/** FitTipCard's last answer: the Codex block has no room for the card on this screen. */
 	bool bTipNoRoom = false;
+	/** #8196: this screen shows the Seasons notice; it stays until answered, even once recorded as seen. */
+	bool bSeasonsNoticeShowing = false;
+	/** The player answered the notice on this screen: it does not come back, even when forced. */
+	bool bSeasonsNoticeAnswered = false;
 	/** #3700: the retail keymap the open prompt offers to import (the player's active one, if it parses). */
 	FString KeybindImportPath;
 	uint32 DeleteConfirmationBridgeEpoch = 0;

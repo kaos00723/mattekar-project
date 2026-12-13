@@ -77,13 +77,17 @@ internal static class TerrainCellIntersectionTests
         return triangles.ToArray();
     }
 
+    // Closed 4 x 8 m room over the same footprint as the wedge, floor at z0 and ceiling at z1.
+    private static Vector3[] Box(float z0, float z1)
+        => Wedge(z1, z1).Select(v => v.Z < z1 - 1e-3f ? new Vector3(v.X, v.Y, z0) : v).ToArray();
+
     internal static int Run()
     {
         int failures = 0;
         void Area(string name, Vector3[] triangles, double expected,
-            Func<float, float, float>? height = null, int lbX = 169, int lbY = 180)
+            Func<float, float, float>? height = null, int lbX = 169, int lbY = 180, bool closed = false)
         {
-            var paths = TerrainCellIntersection.Build(triangles, lbX, lbY, height ?? ((_, _) => 0));
+            var paths = TerrainCellIntersection.Build(triangles, lbX, lbY, height ?? ((_, _) => 0), closed);
             double actual = Clipper.Area(paths);
             if (Math.Abs(actual - expected) <= 0.005) return;
             Console.Error.WriteLine($"FAIL {name}: area {actual:F6}, expected {expected:F6}");
@@ -93,6 +97,26 @@ internal static class TerrainCellIntersectionTests
         Area("buried basement", Wedge(2, 2).Select(v => v - new Vector3(0, 0, 8)).ToArray(), 0);
         Area("room above terrain", Wedge(6, 6).Select(v => v + new Vector3(0, 0, 5)).ToArray(), 0);
         Area("coplanar floor", Wedge(2, 2).Select(v => new Vector3(v.X, v.Y, Math.Max(v.Z, 0))).ToArray(), 32);
+        // A closed room under a hillside whose ceiling grazes it (#8184): roof flat at z = 5.5 over
+        // a floor descending from 0 to -4. Terrain at 4 stands over 3 m above the floor everywhere
+        // and 1.5 m under the roof, so it stays and hides the room as in retail. Under a 4.5 m roof
+        // at terrain 2.75 the floor lies within 3 m of it for y < 10.5, and that strip is still cut. A stairwell rising a
+        // full storey past the ground (roof 3.5 m over terrain 2) and a cell open to the landscape
+        // keep the whole cut.
+        Area("closed room under a grazing roof keeps the terrain", Wedge(5.5f, 5.5f), 0, (_, _) => 4, closed: true);
+        Area("closed room still cuts near its floor", Wedge(4.5f, 4.5f), 2, (_, _) => 2.75f, closed: true);
+        Area("stairwell rising past the ground cuts", Wedge(5.5f, 5.5f), 32, (_, _) => 2, closed: true);
+        Area("open cell under a grazing roof cuts", Wedge(5.5f, 5.5f), 32, (_, _) => 4);
+        // Two storeys in one closed cell, floors at 0 and 6 under a roof at 9, terrain at 8: the
+        // upper room's floor is 2 m under the ground, so the lower floor must not pair with the
+        // roof to keep the terrain.
+        Area("upper storey near the ground cuts", Box(0, 4).Concat(Box(6, 9)).ToArray(), 32, (_, _) => 8, closed: true);
+        Area("upper storey deep under a grazing roof keeps", Box(0, 2).Concat(Box(4, 9.5f)).ToArray(), 0, (_, _) => 8, closed: true);
+        // The thresholds include their ends: a floor exactly 3 m under and a ceiling exactly 2 m
+        // over the terrain keep it; a hair less floor depth or more ceiling height cuts.
+        Area("floor 3 m under and ceiling 2 m over keeps", Box(5, 10), 0, (_, _) => 8, closed: true);
+        Area("floor under 3 m cuts", Box(5.01f, 10), 32, (_, _) => 8, closed: true);
+        Area("ceiling over 2 m cuts", Box(5, 10.01f), 32, (_, _) => 8, closed: true);
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.37f);
         var moved = Wedge(2, -2).Select(v => Vector3.Transform(v, rotation) + new Vector3(30, 20, 7)).ToArray();
         Area("rotated placement across terrain splits", moved, 16, (_, _) => 7);

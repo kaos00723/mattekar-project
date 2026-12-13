@@ -26,7 +26,7 @@
 // presentation owners then copy it onto their authored pieces); a shop sign, a mirrored object, calls it once
 // its parts are drawn. It writes nothing -- the zero default every reader sees -- when the coverage world is
 // invalid, the terrain control is missing, an expected coverage record cannot be read or the affinity is zero.
-float UAcWorldStreamer::BindWinterCapAffinity(UStaticMeshComponent& Mesh)
+float UAcWorldStreamer::BindWinterCapAffinity(UStaticMeshComponent& Mesh, float ShoreLoad)
 {
 	const UStaticMesh* Asset = Mesh.GetStaticMesh();
 	if (!Asset) { return 0.0f; }
@@ -83,7 +83,9 @@ float UAcWorldStreamer::BindWinterCapAffinity(UStaticMeshComponent& Mesh)
 	}
 	const float SiteLoad = WinterPlacementLoad(AcWinterCap::TerrainAffinity(BaseType, OverlayType, OverlayWeight),
 		AcX, AcY);
-	const float Affinity = FMath::Min(SiteLoad, 1.0f) * Exposure;
+	// A dock continues its bank's winter out over water, but each section
+	// still respects its own sky exposure and the coverage validity checks.
+	const float Affinity = FMath::Min(FMath::Max(SiteLoad, ShoreLoad), 1.0f) * Exposure;
 	// Zero is the default every reader already sees: only a snowy placement grows its primitive data.
 	if (Affinity > 0.0f)
 	{

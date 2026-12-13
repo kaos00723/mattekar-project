@@ -53,7 +53,6 @@ namespace AcCameraArrival
 	ACBRIDGE_API void Clear(const UWorld* World = nullptr);
 }
 class UAcObjectMirror;
-class UAcSurfaceResponseDomain;
 class UAcEffectsDomain;
 class UAcCinematicCameraDomain;
 enum class EAcDepthOfFieldShot : uint8; // AcDepthOfField.h
@@ -124,7 +123,6 @@ private:
 	float ResolvePivotHeight(const FAcFrameContextV2& Ctx, float Dt);
 	bool ResolveCollision(UWorld* World, const FVector& Pivot, const FVector& Desired,
 		AActor* PlayerActor, FVector& OutLocation, float Radius, float SkinCm);
-	bool ResolveSnowCollision(UWorld* World, AActor* PlayerActor, FVector& InOutLocation);
 	void UpdatePlayerFade(uint32 PlayerGuid, float TargetDissolve, float Dt);
 	void StopNativeViewer() const;
 
@@ -132,8 +130,6 @@ private:
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcObjectMirror> Mirror;
-	UPROPERTY(Transient)
-	TObjectPtr<UAcSurfaceResponseDomain> SurfaceResponse;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcEffectsDomain> Effects;
 	UPROPERTY(Transient)

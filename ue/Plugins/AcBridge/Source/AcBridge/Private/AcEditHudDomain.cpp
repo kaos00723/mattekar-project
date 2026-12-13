@@ -332,6 +332,15 @@ bool UAcEditHudDomain::Toggle()
 	return bEditing ? Done() : Begin();
 }
 
+bool UAcEditHudDomain::HandleLockUiCommand(const FString& Line)
+{
+	// Retail's parser takes either prefix with the verb right after it; anything more is its usage error.
+	const FString Text = Line.TrimStartAndEnd();
+	const bool bLockUi = Text.Len() == 7 && (Text[0] == TEXT('/') || Text[0] == TEXT('@')) &&
+		Text.Mid(1).Equals(TEXT("lockui"), ESearchCase::IgnoreCase);
+	return bLockUi && Toggle();
+}
+
 TArray<FName> UAcEditHudDomain::CollectHudIds() const
 {
 	TArray<FName> Ids;

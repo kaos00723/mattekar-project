@@ -151,7 +151,7 @@ public:
 	void SetDraftSurfaceDetailEnabled(bool bValue);
 	/** ADR 0062: the Winter choice; like the quality tiers it waits for Apply. */
 	/** The Season choice (#8025); clears any preserved unknown token. */
-	void SetDraftSeason(EAcSeason Value);
+	void SetDraftSeason(const FAcSeasonSetting& Value);
 	void SetDraftAutoExposureEnabled(bool bValue);
 	void SetDraftDepthOfFieldEnabled(bool bValue);
 	/** #1961: the Brightness exposure offset in stops, clamped; previews at once. */
@@ -371,7 +371,7 @@ private:
 	 * committed Season choice (passed in: Apply pushes the draft before saving and must not move the season for a
 	 * choice that never saved).
 	 */
-	static void ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge, EAcSeason CommittedSeason);
+	static void ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge, const FAcSeasonSetting& CommittedSeason);
 	void ApplyUpscalerPolicy();
 	/** Engine init finished (plugins initialised): take the availability query and apply. */
 	void HandleEngineLoopInitComplete();

@@ -744,8 +744,14 @@ bool UAcPreWorldScreen::MoveRosterActionFocus(int32 Direction)
 	{
 		return false;
 	}
-	const TArray<UButton*> ActionButtons = {
+	TArray<UButton*> ActionButtons = {
 		EnterButton, CreateButton, DeleteButton, SettingsButton, QuitButton};
+	// #8196: the Seasons notice's buttons, while it shows, after the actions it sits above.
+	if (bSeasonsNoticeShowing)
+	{
+		ActionButtons.Add(SeasonsNoticeOptionsButton);
+		ActionButtons.Add(SeasonsNoticeDismissButton);
+	}
 	int32 FocusedAction = INDEX_NONE;
 	for (int32 Index = 0; Index < ActionButtons.Num(); ++Index)
 	{

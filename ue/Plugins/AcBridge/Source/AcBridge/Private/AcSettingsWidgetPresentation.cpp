@@ -7,7 +7,6 @@
 #include "AcGraphicsQualityCopy.h"
 #include "AcLegacyViewDomain.h"
 #include "AcPlayerOptionCatalog.h"
-#include "AcSeasonDomain.h"
 #include "AcUiThemePickerLayer.h"
 #include "AcSettingsModel.h"
 #include "AcTextStyle.h"
@@ -16,6 +15,7 @@
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
+#include "Kit/AcUiTabStrip.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -145,7 +145,7 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ReducedDynamicsCheckBox = nullptr;
 	VSyncCheckBox = nullptr;
 	SurfaceDetailCheckBox = nullptr;
-	SeasonRow = nullptr;
+	ClearSeasonRowWidgets();
 	AutoExposureCheckBox = nullptr;
 	DepthOfFieldCheckBox = nullptr;
 	BrightnessSlider = nullptr;
@@ -761,14 +761,7 @@ void UAcSettingsWidget::AddEnvironmentQualityRows()
 		NSLOCTEXT("MattekarSettings", "SurfaceDetailDescription",
 			"Enables weather response on surfaces. Off keeps atmospheric weather and releases surface resources."),
 		SurfaceDetailCheckBox), FMargin(0.0f, 6.0f));
-	// ADR 0062: offered on the test channel and in the editor only while seasons are in development. The row is
-	// collapsed (no space, no keyboard stop) whenever ac.Seasons.Available is off; RefreshPageRows keeps it current.
-	SeasonRow = MakeChoiceRow(TEXT("Season"), TEXT("Season"),
-		NSLOCTEXT("MattekarSettings", "Season", "Season"),
-		NSLOCTEXT("MattekarSettings", "SeasonDescription",
-			"Dresses the world for a season. Cosmetic only: weather and gameplay are unchanged."));
-	SeasonRow->SetVisibility(AcSeason::IsAvailable() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	AddVertical(SettingsRows, SeasonRow, FMargin(0.0f, 6.0f));
+	AddSeasonRows();
 	AddVertical(SettingsRows, MakeChoiceRow(
 		TEXT("BiomeDressingQuality"), TEXT("BiomeDressingQuality"),
 		NSLOCTEXT("MattekarSettings", "BiomeDressingQuality", "Biome Dressing"),
@@ -864,10 +857,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->SetIsChecked(Draft.bReducedDynamics); }
 	if (VSyncCheckBox) { VSyncCheckBox->SetIsChecked(DraftEngine.bVSync); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->SetIsChecked(Draft.bSurfaceDetailEnabled); }
-	if (SeasonRow)
-	{
-		SeasonRow->SetVisibility(AcSeason::IsAvailable() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	}
+	RefreshSeasonRows(Draft, Committed);
 	if (AutoExposureCheckBox) { AutoExposureCheckBox->SetIsChecked(Draft.bAutoExposureEnabled); }
 	if (DepthOfFieldCheckBox) { DepthOfFieldCheckBox->SetIsChecked(Draft.bDepthOfFieldEnabled); }
 	if (BrightnessSlider) { BrightnessSlider->SetValue(Draft.BrightnessEV); }
@@ -1259,11 +1249,12 @@ FName UAcSettingsWidget::FocusedControlName() const
 	{
 		if (Candidate != nullptr && Candidate->GetCachedWidget() == Focused)
 		{
-			// A choice row's arrow is its stepper's own control, named as tooling names it
-			// (WorldTooltipAnchorChoice/Increase).
-			if (const UAcUiStepper* Stepper = Cast<UAcUiStepper>(Candidate->GetOuter()))
+			// A choice row's arrow is its stepper's own control, and a segment its strip's, named as tooling names
+			// them (WorldTooltipAnchorChoice/Increase, SeasonMode/Tab1).
+			const UObject* Outer = Candidate->GetOuter();
+			if (Cast<UAcUiStepper>(Outer) || Cast<UAcUiTabStrip>(Outer))
 			{
-				return FName(*FString::Printf(TEXT("%s/%s"), *Stepper->GetName(), *Candidate->GetName()));
+				return FName(*FString::Printf(TEXT("%s/%s"), *Outer->GetName(), *Candidate->GetName()));
 			}
 			return Candidate->GetFName();
 		}
@@ -1300,6 +1291,16 @@ void UAcSettingsWidget::RestoreFocusByName(FName ControlName)
 				{
 					Arrow->SetKeyboardFocus();
 				}
+				return;
+			}
+		}
+		// A strip's segment (SeasonMode/Tab1).
+		for (const TObjectPtr<UButton>& Candidate : FocusButtons)
+		{
+			const UObject* Outer = Candidate != nullptr ? Candidate->GetOuter() : nullptr;
+			if (Cast<UAcUiTabStrip>(Outer) && Outer->GetName() == StepperName && Candidate->GetName() == ArrowName)
+			{
+				Candidate->SetKeyboardFocus();
 				return;
 			}
 		}

@@ -4,9 +4,12 @@
 #include "Containers/StringView.h"
 #include "Misc/Optional.h"
 
+#include <vector>
+
 namespace AcCore
 {
 	class FDatChatPoseTable;
+	struct FFriendData;
 }
 
 /**
@@ -21,15 +24,26 @@ enum class EAcNativeLocalCommand : uint8
 	Endurance,
 	FrameRate,
 	Corpse,
+	/** One fixed line retail prints for a command, or for a wrong use of one (#8173). */
+	Notice,
+	/** /friends and /friends online: the friends list as retail prints it (#8173). */
+	Friends,
 };
 
 struct FAcNativeLocalCommand
 {
 	EAcNativeLocalCommand Kind = EAcNativeLocalCommand::Help;
 	bool bHasArguments = false;
-	/** /help's topic or command name, lower case; empty for the index. */
+	/** /help's topic or command name, lower case; empty for the index. Notice: the line itself. */
 	FString Topic;
+	/** Notice: its chat type (0x1A also shows it on screen). */
+	uint32 ChatType = 0;
+	/** Friends: only the friends who are online. */
+	bool bOnlineOnly = false;
 };
+
+/** A Notice command printing Text at ChatType. */
+FAcNativeLocalCommand AcNativeLocalNotice(FString Text, uint32 ChatType);
 
 /** What the answers read from the session. */
 struct FAcNativeLocalContext
@@ -42,6 +56,8 @@ struct FAcNativeLocalContext
 	const AcCore::FDatChatPoseTable* Poses = nullptr;
 	/** The server's last outside death position, or zero when absent. */
 	uint32 LastOutdoorDeathCell = 0;
+	/** Friends: the friends list the server last sent, or null when none has arrived. */
+	const std::vector<AcCore::FFriendData>* Friends = nullptr;
 };
 
 /** A local command by its verb (no prefix), with the rest of the line, or unset when the verb is not one. */

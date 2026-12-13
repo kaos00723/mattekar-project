@@ -258,7 +258,20 @@ void UAcLobbyScreen::Refresh()
 	RefreshBrowse();
 	RefreshServers();
 	RefreshAccounts();
+	RefreshUpdates();
 	RefreshStatus();
+}
+
+void UAcLobbyScreen::RefreshUpdates()
+{
+	AcLobbyShow(CheckForUpdatesButton, Domain->CanCheckForUpdates());
+	CheckForUpdatesButton->SetLabel(Domain->IsUpdateInstalled()
+		? NSLOCTEXT("MattekarLobby", "RestartIntoUpdate", "Restart")
+		: NSLOCTEXT("MattekarLobby", "CheckForUpdates", "Check for updates"));
+	const FString& Skipped = Domain->GetSkippedUpdateVersion();
+	AcLobbyShow(SkippedUpdateText, !Skipped.IsEmpty() && !Domain->IsUpdateInstalled());
+	SkippedUpdateText->SetText(FText::Format(NSLOCTEXT("MattekarLobby", "SkippingUpdate",
+		"Skipping update {0} -- choose Check for updates to get it."), FText::FromString(Skipped)));
 }
 
 void UAcLobbyScreen::RefreshServerStatuses()
@@ -1263,6 +1276,14 @@ void UAcLobbyScreen::HandlePrepareDatFolder()
 	if (Domain)
 	{
 		Domain->PrepareDatFolder();
+	}
+}
+
+void UAcLobbyScreen::HandleCheckForUpdates()
+{
+	if (Domain)
+	{
+		Domain->CheckForUpdates();
 	}
 }
 

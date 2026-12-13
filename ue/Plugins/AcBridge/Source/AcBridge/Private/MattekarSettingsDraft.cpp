@@ -6,6 +6,7 @@
 #include "AcBiomeDressingDomain.h"
 #include "AcPlayerOptionCatalog.h"
 #include "AcSeasonDomain.h"
+#include "AcSeasonSchedule.h"
 #include "AcSettingsDomain.h"
 #include "AcSettingsModel.h"
 #include "AcTargetHud.h"
@@ -47,15 +48,30 @@ void UMattekarSettingsSubsystem::SetDraftSurfaceDetailEnabled(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
-void UMattekarSettingsSubsystem::SetDraftSeason(EAcSeason Value)
+void UMattekarSettingsSubsystem::SetDraftSeason(const FAcSeasonSetting& Value)
 {
 	if (!SettingsModel || bDisplayConfirmationPending)
 	{
 		return;
 	}
-	// Choosing a season, even Off again, drops an unknown saved token: the player has made the choice explicit.
-	SettingsModel->EditDraft().Season = Value;
-	SettingsModel->EditDraft().PreservedSeasonToken.Reset();
+	// An unknown saved token goes only with the part of the setting it stood for: a new mode drops an unknown schedule,
+	// a new pace an unknown pace, and a new mode or season an unknown choice.
+	FMattekarLocalSettingsValues& Draft = SettingsModel->EditDraft();
+	FAcSeasonPreservedTokens& Preserved = Draft.PreservedSeasonTokens;
+	if (Value.Mode != Draft.Season.Mode)
+	{
+		Preserved.Schedule.Reset();
+		Preserved.Choice.Reset();
+	}
+	if (Value.Chosen != Draft.Season.Chosen)
+	{
+		Preserved.Choice.Reset();
+	}
+	if (Value.Pace != Draft.Season.Pace)
+	{
+		Preserved.Pace.Reset();
+	}
+	Draft.Season = Value;
 	SettingsModel->RefreshDirty();
 }
 
@@ -679,9 +695,19 @@ void UMattekarSettingsSubsystem::AdjustDraftChoice(FName SettingId, int32 Delta)
 	{
 		if (AcSeason::IsAvailable())
 		{
-			const int32 Current = static_cast<int32>(SettingsModel->GetDraft().Season);
-			SetDraftSeason(static_cast<EAcSeason>(FMath::Clamp(Current + Delta,
-				static_cast<int32>(EAcSeason::Default), static_cast<int32>(EAcSeason::Spring))));
+			SetDraftSeason(AcSeasonSchedule::StepSettingRow(SettingsModel->GetDraft().Season, Delta));
+		}
+		return;
+	}
+	else if (SettingId == TEXT("SeasonPace"))
+	{
+		// ADR 0062 section 11: Automatic's pace, With the real seasons through Every 6 hours, its ends held.
+		if (AcSeason::IsAvailable())
+		{
+			FAcSeasonSetting Season = SettingsModel->GetDraft().Season;
+			Season.Pace = static_cast<EAcSeasonPace>(FMath::Clamp(static_cast<int32>(Season.Pace) + Delta, 0,
+				static_cast<int32>(EAcSeasonPace::SixHours)));
+			SetDraftSeason(Season);
 		}
 		return;
 	}

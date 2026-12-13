@@ -91,6 +91,8 @@ static FString AcLobbyPipeFromCommandLine()
 void UAcLobbyDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Subsystem = &Owner;
+	InstalledSetup = FindInstalledSetup();
+	RefreshSkippedUpdate();
 	const bool bNative = IsNativeBackendRequested();
 	UE_LOG(LogAcUi, Log, TEXT("Mattekar backend: %s"), bNative ? TEXT("native") : TEXT("retail"));
 	if (bNative)
@@ -156,6 +158,10 @@ void UAcLobbyDomain::Deinitialize()
 		// Setup goes on preparing on its own; the game only stops waiting for it.
 		FPlatformProcess::CloseProc(PrepareProcess);
 	}
+	if (UpdateProcess.IsValid())
+	{
+		FPlatformProcess::CloseProc(UpdateProcess);
+	}
 	Subsystem = nullptr;
 	Phase = EAcLobbyPhase::Inactive;
 }
@@ -168,6 +174,7 @@ void UAcLobbyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		return;
 	}
 	TickPrepareDatFolder();
+	TickUpdateCheck();
 	if (IsNativeBackend())
 	{
 		TickNative();

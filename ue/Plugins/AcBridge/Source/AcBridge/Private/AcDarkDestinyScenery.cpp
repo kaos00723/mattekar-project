@@ -57,6 +57,9 @@ uint32 AcDarkDestinyScenery::FindRetailSetup(uint32 SetupId)
 	case 0x020022F2: case 0x020022F5: case 0x020022F4: case 0x020023D3: case 0x02002247:
 	case 0x0200232C: case 0x02002322: case 0x020022F6:
 	case 0x02003065: case 0x0200235F:
+	// Earlier art the auditions matched to a retail remaster: the low and short wetland trees, the large swamp tree,
+	// the forked weeping tree and the two bent evergreens.
+	case 0x020023ED: case 0x020023EF: case 0x020023EE: case 0x020024BE: case 0x020023EA: case 0x020023EB:
 	// Same geometry as retail (five retextured: the sparse grass, the world fern, the cave boulder, the palm and
 	// the yellow wildflower).
 	case 0x02002241: case 0x0200243F: case 0x020023D1: case 0x020023D2: case 0x020023E3:

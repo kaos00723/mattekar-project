@@ -5,6 +5,7 @@
 // AcSurfaceResponseDomain.cpp -- behavior is unchanged.
 
 #include "AcSurfaceResponseDomain.h"
+#include "AcWinterFootprints.h"
 
 #include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
@@ -560,7 +561,10 @@ void UAcSurfaceResponseDomain::CollectTrackSamples(const FAcFrameContextV2& Ctx,
 	OutTracks.Reset();
 	if (!bSnowUltra || !bHaveSnowAnchor || EnvironmentInteraction == nullptr) { return; }
 	const float SpanM = AcSurfaceResponsePrivate::SnowWindowBlocks * AcUtil::AcLandblockMeters;
-	const float FootRadiusUv = (AcSurfaceResponsePrivate::FootTrackRadiusCm / AcUtil::AcToUe) / SpanM;
+	// The broad plough still belongs in deep powder. On settled Winter snow the feet
+	// disturb a much narrower, broken strip behind the high resolution impressions.
+	const float Detail = WinterFootprints && Season && SnowDepthUpperBound < 0.01f
+		? Season->GetWinterWeight() : 0.0f;
 	// Animated foot contacts are sampled every rendered frame so a fast stance phase cannot fall
 	// between 10 Hz snow updates. Drain them into this update before lower-priority creature tracks.
 	if (Ctx.World)
@@ -578,12 +582,15 @@ void UAcSurfaceResponseDomain::CollectTrackSamples(const FAcFrameContextV2& Ctx,
 			{
 				// Positive radius marks ordered player points. The accumulation material joins
 				// consecutive positive-radius points as capsules; creatures use negative radii.
-				OutTracks.Emplace(U, V, FootRadiusUv, 0.0f);
+				const float Radius = Detail > 0.0f ? FMath::Lerp(AcSurfaceResponsePrivate::FootTrackRadiusCm,
+					14.0f + 5.0f * static_cast<float>(FMath::Sin(Foot.X * 0.067 + Foot.Y * 0.091)), Detail)
+					: AcSurfaceResponsePrivate::FootTrackRadiusCm;
+				OutTracks.Emplace(U, V, (Radius / AcUtil::AcToUe) / SpanM, 0.0f);
 				if (Contact.bRight)
 				{
 					JournalTrailSegment(2u,
 						bHaveLastCommittedTrackR ? LastCommittedTrackR : Foot,
-						Foot, AcSurfaceResponsePrivate::FootTrackRadiusCm);
+						Foot, Radius);
 					LastCommittedTrackR = Foot;
 					bHaveLastCommittedTrackR = true;
 				}
@@ -591,7 +598,7 @@ void UAcSurfaceResponseDomain::CollectTrackSamples(const FAcFrameContextV2& Ctx,
 				{
 					JournalTrailSegment(1u,
 						bHaveLastCommittedTrackL ? LastCommittedTrackL : Foot,
-						Foot, AcSurfaceResponsePrivate::FootTrackRadiusCm);
+						Foot, Radius);
 					LastCommittedTrackL = Foot;
 					bHaveLastCommittedTrackL = true;
 				}
@@ -908,8 +915,12 @@ float UAcSurfaceResponseDomain::SampleTerrainSnowHistory(uint32 LandblockWord,
 
 void UAcSurfaceResponseDomain::ResetSnow()
 {
+	if (WinterFootprints)
+	{
+		WinterFootprints->Clear();
+		WinterFootprints = nullptr;
+	}
 	CommitTerrainSnowWindowHistory();
-	if (Streamer) { Streamer->SetSnowShellWindow(false, 0, AcSurfaceResponsePrivate::SnowWindowRadius); }
 	PendingPlayerFootContacts.Reset();
 	LastSnowContactSourceEpoch = {};
 	LastSnowContactGeneration = 0;

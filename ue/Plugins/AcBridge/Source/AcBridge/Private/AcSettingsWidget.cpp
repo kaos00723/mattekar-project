@@ -11,9 +11,11 @@
 #include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiStepper.h"
+#include "Kit/AcUiTabStrip.h"
 
 #include "AcSettingsWidgetHelpers.h"
 #include "AcSettingsModel.h"
+#include "AcSeasonDomain.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
@@ -181,6 +183,7 @@ void UAcSettingsWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 	// #2511: a little of the pages not built yet, while the menu shows.
 	TickPagePrebuild();
 	TickVideoMemoryRow();
+	FollowSeasonAvailability();
 	if (BrightnessCalibration)
 	{
 		BrightnessCalibration->Tick();
@@ -401,9 +404,11 @@ FString UAcSettingsWidget::GetCertificationFocusedControl() const
 	{
 		if (IsCertificationWidgetRendered(Button) && Button->HasAnyUserFocus())
 		{
-			// A choice row's arrow by the name tooling reaches it by (WorldTooltipAnchorChoice/Increase).
-			const UAcUiStepper* Stepper = Cast<UAcUiStepper>(Button->GetOuter());
-			return Stepper != nullptr ? Stepper->GetName() + TEXT("/") + Button->GetName() : Button->GetName();
+			// A choice row's arrow or a strip's segment by the name tooling reaches it by
+			// (WorldTooltipAnchorChoice/Increase, SeasonMode/Tab1).
+			const UObject* Outer = Button->GetOuter();
+			return Cast<UAcUiStepper>(Outer) || Cast<UAcUiTabStrip>(Outer) ? Outer->GetName() + TEXT("/") +
+				Button->GetName() : Button->GetName();
 		}
 	}
 	for (const TObjectPtr<UWidget>& Control : FocusControls)

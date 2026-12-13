@@ -95,7 +95,7 @@ bool FAcSeasonSpringSpeciesTest::RunTest(const FString&)
 	TestEqual(TEXT("Shoushi's broadleaves are in full leaf"), AcSeasonSpringLeaf(Broadleaf, Shoushi), 1.0f);
 	TestEqual(TEXT("Shoushi's apples are at peak bloom"), AcSeasonSpringBloom(Apple, Shoushi), 1.0f);
 	const float AppleLeaf = AcSeasonSpringLeaf(Apple, Shoushi);
-	TestTrue(FString::Printf(TEXT("their leaf leaves branch gaps for the blossom (%.2f)"), AppleLeaf),
+	TestTrue(FString::Printf(TEXT("apple pigment is still developing at peak bloom (%.2f)"), AppleLeaf),
 		AppleLeaf >= 0.55f && AppleLeaf <= 0.70f);
 
 	// Holtburg: half-open leaf and green pasture, the apples not yet in flower.
@@ -104,9 +104,9 @@ bool FAcSeasonSpringSpeciesTest::RunTest(const FString&)
 	TestTrue(TEXT("Holtburg's pasture is mostly green"), AcSeasonSpringLeaf(Meadow, Holtburg) > 0.7f);
 	TestEqual(TEXT("Holtburg's apples have not flowered"), AcSeasonSpringBloom(Apple, Holtburg), 0.0f);
 
-	// The high pass: bare, the meadow barely turning.
-	TestTrue(TEXT("the pass's broadleaves are bare"), AcSeasonSpringLeaf(Broadleaf, Pass) < 0.05f);
-	TestTrue(TEXT("the pass's meadow is mostly old straw"), AcSeasonSpringLeaf(Meadow, Pass) < 0.15f);
+	// The high pass: young foliage, the meadow barely turning.
+	TestTrue(TEXT("the pass's broadleaves have young pigment"), AcSeasonSpringLeaf(Broadleaf, Pass) < 0.05f);
+	TestTrue(TEXT("the pass's meadow has little new growth"), AcSeasonSpringLeaf(Meadow, Pass) < 0.15f);
 	TestEqual(TEXT("nothing blooms on the pass"), AcSeasonSpringBloom(Flowers, Pass), 0.0f);
 
 	// A species without a blossom never blooms, and an out-of-range species reads the nearest one.

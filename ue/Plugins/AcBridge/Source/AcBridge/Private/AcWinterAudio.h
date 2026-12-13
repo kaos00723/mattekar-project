@@ -11,6 +11,16 @@ class UAudioComponent;
 class USoundClass;
 class UWorld;
 
+struct FAcWinterWindMix
+{
+	float AirSpeedCmPerSecond = 0.0f;
+	float Night = 0.0f;
+	float Precipitation = 0.0f;
+	float Shelter = 0.0f;
+
+	float Level() const;
+};
+
 // Footfalls on settled Winter snow (ADR 0062, #7941). The cadence follows the player's ground speed, as the
 // wading strokes do; a crunch sounds only while the ground under the player holds Winter cover.
 class FAcSnowStride final
@@ -45,7 +55,7 @@ public:
 	void BeginLoad();
 	void UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds, FSpawn Spawn);
 	// Fades the bed in on Winter ground and out off it; true while the bed owns the ambience.
-	bool UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround);
+	bool UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround, const FAcWinterWindMix& Mix);
 	bool IsBedActive() const { return bBedActive; }
 	void Stop();
 
@@ -70,4 +80,5 @@ private:
 	FAcSnowStride Stride;
 	int32 LastCrunch = INDEX_NONE;
 	bool bBedActive = false;
+	float WindLevel = 0.0f;
 };

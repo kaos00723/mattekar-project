@@ -84,7 +84,7 @@ float TreeRadiusCm()
 }
 
 FSetting Resolve(EClass Class, bool bVisibleMotion, float TreeRadius, float GroundCoverRadius, double BoundsDistanceCm,
-	bool bEvaluating)
+	bool bEvaluating, bool bWinterPose)
 {
 	if (Class == EClass::None)
 	{
@@ -92,10 +92,21 @@ FSetting Resolve(EClass Class, bool bVisibleMotion, float TreeRadius, float Grou
 	}
 	if (GroundCoverRadius < 0.0f)
 	{
+		if (bWinterPose && Class == EClass::Tree)
+		{
+			// The legacy baseline limits trees to 150 m even with unlimited ground cover.
+			return FSetting{true, 0, 15000.0f};
+		}
 		return FSetting{true, Class == EClass::Tree ? 15000 : 0};
 	}
 	const float RadiusCm = Class == EClass::Tree ? TreeRadius
 		: (bVisibleMotion ? GroundCoverRadius : 0.0f);
+	// Keep burial and branch lift independent of motion. MF_AcBiomeMotion
+	// fades sway at the class radius even when UE must evaluate the pose.
+	if (bWinterPose)
+	{
+		return FSetting{true, 0, RadiusCm > 0.0f ? RadiusCm : -1.0f};
+	}
 	if (RadiusCm <= 0.0f)
 	{
 		return FSetting{false, 0};
@@ -104,6 +115,16 @@ FSetting Resolve(EClass Class, bool bVisibleMotion, float TreeRadius, float Grou
 	const int32 DisableDistanceCm = FMath::Max(1, FMath::RoundToInt(RadiusCm));
 	const double OnRadiusCm = RadiusCm + (bEvaluating ? HysteresisCm : 0.0);
 	return FSetting{BoundsDistanceCm < OnRadiusCm, DisableDistanceCm};
+}
+
+FSetting ResolveRegional(int32 CutoffCm, float EngineScale, bool bWinterBurial)
+{
+	if (!bWinterBurial)
+	{
+		return FSetting{true, CutoffCm};
+	}
+	const float SwayRadiusCm = CutoffCm * EngineScale;
+	return FSetting{true, 0, SwayRadiusCm > 0.0f ? SwayRadiusCm : -1.0f};
 }
 
 float EngineDistanceScale()
@@ -412,6 +433,21 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 	TestFalse(TEXT("...but not well past it"), Resolve(EClass::GroundCover, true, 15000.0f, 6000.0f, 7000.0, true).bEvaluate);
 	TestFalse(TEXT("still cover never winds"), Resolve(EClass::GroundCover, false, 15000.0f, 6000.0f, 0.0, true).bEvaluate);
 	TestFalse(TEXT("zero radius disables"), Resolve(EClass::GroundCover, true, 15000.0f, 0.0f, 0.0, true).bEvaluate);
+	const FSetting Buried = Resolve(EClass::GroundCover, true, 15000.0f, 6000.0f, 12000.0, false, true);
+	TestTrue(TEXT("Winter shape survives without extending the wind radius"),
+		Buried.bEvaluate && Buried.DisableDistanceCm == 0 && Buried.WinterWindRadiusCm == 6000.0f);
+	const FSetting Still = Resolve(EClass::GroundCover, true, 15000.0f, 0.0f, 12000.0, false, true);
+	TestTrue(TEXT("turning off wind keeps burial without granting unlimited sway"),
+		Still.bEvaluate && Still.DisableDistanceCm == 0 && Still.WinterWindRadiusCm < 0.0f);
+	const FSetting Restored = Resolve(EClass::GroundCover, true, 15000.0f, 6000.0f, 12000.0, Buried.bEvaluate, false);
+	TestTrue(TEXT("leaving Winter restores both UE cutoffs and clears the sway override"),
+		!Restored.bEvaluate && Restored.DisableDistanceCm == Near.DisableDistanceCm && Restored.WinterWindRadiusCm == 0.0f);
+	const FSetting MountainWinter = ResolveRegional(10000, 0.4f, true);
+	TestTrue(TEXT("mountain burial keeps the scaled regional sway distance"),
+		MountainWinter.DisableDistanceCm == 0 && MountainWinter.WinterWindRadiusCm == 4000.0f);
+	const FSetting MountainDefault = ResolveRegional(10000, 0.4f, false);
+	TestTrue(TEXT("leaving Winter returns the authored regional cutoff to UE"),
+		MountainDefault.DisableDistanceCm == 10000 && MountainDefault.WinterWindRadiusCm == 0.0f);
 	TestEqual(TEXT("tiny radius is still a limit"),
 		Resolve(EClass::GroundCover, true, 15000.0f, 0.1f, 0.0, false).DisableDistanceCm, 1);
 	// #4968: the engine multiplies the disable distance by r.ViewDistanceScale (0.4 at Low view distance), which put
@@ -458,12 +494,23 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 		Resolve(EClass::Tree, true, 3000.0f, 2000.0f, 3100.0, true).bEvaluate);
 	TestFalse(TEXT("zero tree budget disables wind"),
 		Resolve(EClass::Tree, true, 0.0f, 2000.0f, 0.0, true).bEvaluate);
+	const FSetting Lifted = Resolve(EClass::Tree, true, 3000.0f, 2000.0f, 9000.0, false, true);
+	TestTrue(TEXT("distant branches keep their pose but only sway within the tree budget"),
+		Lifted.bEvaluate && Lifted.DisableDistanceCm == 0 && Lifted.WinterWindRadiusCm == 3000.0f);
+	const FSetting StillTree = Resolve(EClass::Tree, true, 0.0f, 2000.0f, 0.0, true, true);
+	TestTrue(TEXT("a zero tree radius keeps lifted branches still even up close"),
+		StillTree.bEvaluate && StillTree.DisableDistanceCm == 0 && StillTree.WinterWindRadiusCm < 0.0f);
+	const FSetting LiftedApple = Resolve(Apple, true, 3000.0f, 0.0f, 0.0, true, true);
+	TestTrue(TEXT("an apple keeps the blossom's zero wind budget during lift"),
+		LiftedApple.bEvaluate && LiftedApple.WinterWindRadiusCm < 0.0f);
 
 	const FSetting BaselineCover = Resolve(EClass::GroundCover, false, 15000.0f, -100.0f, 90000.0, false);
 	TestTrue(TEXT("baseline cover sways everywhere"), BaselineCover.bEvaluate && BaselineCover.DisableDistanceCm == 0);
 	const FSetting BaselineTree = Resolve(EClass::Tree, true, 3000.0f, -100.0f, 90000.0, false);
 	TestTrue(TEXT("baseline trees keep only the instance range"),
 		BaselineTree.bEvaluate && BaselineTree.DisableDistanceCm == 15000);
+	TestEqual(TEXT("lift preserves the legacy tree sway limit"),
+		Resolve(EClass::Tree, true, 3000.0f, -100.0f, 90000.0, false, true).WinterWindRadiusCm, 15000.0f);
 	return true;
 }
 

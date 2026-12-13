@@ -12,11 +12,19 @@ public enum UpdateAnswer
 
 /// <summary>
 /// The launch-time prompt (ADR 0047): Update / Play &lt;current&gt;, with "don't ask about this
-/// version again". Closing the window plays the installed version.
+/// version again" (undone by the lobby's Check for updates). Closing the window plays the installed version.
 /// </summary>
 public sealed class UpdatePrompt : CodexDialog
 {
-    private readonly CheckBox _dontAsk = new() { Content = "Don't ask about this version again" };
+    private readonly CheckBox _dontAsk = new()
+    {
+        // #8201: say where the choice is undone.
+        Content = new TextBlock
+        {
+            Text = "Don't ask about this version again (you can check again from the lobby: Check for updates)",
+            TextWrapping = System.Windows.TextWrapping.Wrap,
+        },
+    };
 
     public UpdatePrompt(string current, string available)
         // Versions stay out of the headings: IM Fell's old-style 1 and 0 read as I and O.

@@ -15,6 +15,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcSpringAridity.h"
+#include "Util/AcWinterShelter.h"
 
 #include <algorithm>
 
@@ -175,8 +176,11 @@ void UAcWorldStreamer::RetireDatOutdoorBlock(uint32 Word)
 			RetireDatTerrain((X << 8) | Y);
 		}
 	}
-	// #8111: the Spring aridity of every block within its window read this block's old ground.
+	// #8111: the Spring aridity of every block within its window read this block's old ground; #8155: so did the
+	// Winter shelter, whose window is the same size.
+	static_assert(AcWinterShelter::Radius == AcSpringAridity::Radius);
 	AcSpringAridity::ForgetAround(SpringAridityBlocks, BlockX, BlockY);
+	AcSpringAridity::ForgetAround(WinterShelterBlocks, BlockX, BlockY);
 	RetireDatOutdoorPlacements(Word);
 }
 
@@ -223,6 +227,7 @@ void UAcWorldStreamer::ClearDatOutdoorCache()
 	DatOutdoorHeightTable.Reset();
 	DatOutdoorTiles.Reset();
 	SpringAridityBlocks.Reset();
+	WinterShelterBlocks.Reset();
 }
 
 void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges& Changes)

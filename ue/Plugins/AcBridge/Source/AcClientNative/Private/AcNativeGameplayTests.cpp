@@ -261,7 +261,7 @@ bool FAcNativeGameplayRouteTest::RunTest(const FString& Parameters)
 		Afk.Afk.IsSet() && Afk.Afk->Kind == AcCore::EAfkCommand::Off);
 	TestTrue(TEXT("invalid restock budget cannot fall through to Talk"),
 		AcParseNativeChatCommand(TEXT("/fillcomps -1"), Invalid) == EAcNativeGameplayResult::InvalidText);
-	for (const TCHAR* Input : {TEXT("@SpEaKeR,"), TEXT("/allegiance chat")})
+	for (const TCHAR* Input : {TEXT("/title Window"), TEXT("/allegiance chat")})
 	{
 		TestTrue(FString::Printf(TEXT("A dedicated retail route refuses Talk fallback for %s"), Input),
 			AcParseNativeChatCommand(Input, Invalid) == EAcNativeGameplayResult::Unsupported && Invalid.Text.IsEmpty());
@@ -333,6 +333,24 @@ bool FAcNativeGameplayRouteTest::RunTest(const FString& Parameters)
 		TestTrue(Input, AcParseNativeChatCommand(Input, Talk) == EAcNativeGameplayResult::Queued &&
 			AcEncodeNativeChatCommand(7, Talk) == HouseRecallAction);
 	}
+	// The player report on beta 2026.12.13.3: /hom answered "unavailable in the native client".
+	const std::vector<uint8_t> MansionRecallAction{0xB1, 0xF7, 0, 0, 7, 0, 0, 0, 0x78, 2, 0, 0};
+	for (const TCHAR* Input : {TEXT("/hom"), TEXT("@HoA"), TEXT("/hom,"), TEXT("/house mansion_recall"),
+		TEXT("@hou ALLEG_RECALL"), TEXT("/house ma")})
+	{
+		TestTrue(Input, AcParseNativeChatCommand(Input, Talk) == EAcNativeGameplayResult::Queued &&
+			AcEncodeNativeChatCommand(7, Talk) == MansionRecallAction);
+	}
+	for (const TCHAR* Input : {TEXT("/hom now"), TEXT("/hr now"), TEXT("/house recall now"),
+		TEXT("/house mansion_recall now")})
+	{
+		TestTrue(FString::Printf(TEXT("%s refuses extra words with the House help pointer"), Input),
+			AcParseNativeChatCommand(Input, Talk) == EAcNativeGameplayResult::Queued && Talk.House &&
+			Talk.House->Notice == AcCore::EHouseCommandNotice::Usage && AcEncodeNativeChatCommand(7, Talk).empty());
+	}
+	TestTrue(TEXT("saying a mansion recall does not recall"),
+		AcParseNativeChatCommand(TEXT("/say /hom"), Talk) == EAcNativeGameplayResult::Queued &&
+		AcEncodeNativeChatCommand(8, Talk) == AcCore::EncodeTalk(8, "/hom"));
 	TestTrue(TEXT("abandonment keeps its separate two-question UI route"),
 		AcParseNativeChatCommand(TEXT("/house abandon"), Talk) == EAcNativeGameplayResult::Unsupported);
 	return true;
@@ -432,9 +450,10 @@ bool FAcNativeAllegianceCommandsTest::RunTest(const FString& Parameters)
 		TestTrue(Input, AcParseNativeSocialCommand(Input, Social) && Social.Kind == EAcNativeSocialCommandKind::Action &&
 			AcCore::PlanSocialAction({}, Social.Action).Refusal == AcCore::ESocialActionRefusal::EmptyName);
 	}
-	TestTrue(TEXT("extra arguments to /alh cannot reach either send path"),
+	TestTrue(TEXT("extra arguments to /alh send nothing and keep retail's local reply"),
 		!AcParseNativeSocialCommand(TEXT("/alh unused"), Social) &&
-		AcParseNativeChatCommand(TEXT("/alh unused"), Chat) == EAcNativeGameplayResult::Unsupported);
+		AcParseNativeChatCommand(TEXT("/alh unused"), Chat) == EAcNativeGameplayResult::Queued && Chat.Local &&
+		Chat.Local->Topic == TEXT("This command takes no arguments!") && AcEncodeNativeChatCommand(9, Chat).empty());
 	return true;
 }
 

@@ -52,8 +52,10 @@ namespace
 	const FName ContactNormalParameter(TEXT("User.ContactNormal"));
 
 	// Matches the shape switch in AcContactParticle.ush.
-	enum class EContactShape : uint8
+	enum class EContactShape : int8
 	{
+		// Negative ids share the lit, non-emissive path with dust.
+		Spindrift = -1,
 		Puff,
 		Droplet,
 		Ripple,
@@ -122,7 +124,22 @@ namespace
 	{
 		const TCHAR* AssetName;
 		TArray<FContactEmitterSpec> Emitters;
+		bool bSurfaceRelease = false;
 	};
+
+	const FName ReleaseExtent(TEXT("User.ReleaseExtent"));
+	const FName ReleaseScale(TEXT("User.ReleaseScale"));
+	const FName ReleaseTravel(TEXT("User.ReleaseTravel"));
+	const FName ReleaseKick(TEXT("User.ReleaseKick"));
+	// Stateless bursts overlap under a soft fade. Their density follows
+	// the rising pressure and tail of one gust without a ticking emitter.
+	constexpr int32 ReleaseWeights[] = {1, 2, 3, 4, 3, 2, 1};
+	constexpr float ReleaseStep = 0.10f;
+
+	FName ReleaseAmount(const FContactEmitterSpec& Spec, int32 Weight)
+	{
+		return FName(*FString::Printf(TEXT("User.%s%d"), Spec.Name, Weight));
+	}
 
 	const FVector3f Backward(-0.45f, 0.0f, 1.0f);
 	const FVector3f SteepBackward(-0.55f, 0.0f, 1.0f);
@@ -382,7 +399,7 @@ namespace
 	}
 
 	bool ConfigureContactEmitter(UNiagaraStatelessEmitter& Emitter, const FContactEmitterSpec& Spec,
-		UMaterialInterface& Material)
+		UMaterialInterface& Material, bool bSurfaceRelease)
 	{
 		Emitter.SetUniqueEmitterName(Spec.Name);
 		FStructProperty* StateProperty = FindFProperty<FStructProperty>(
@@ -409,10 +426,9 @@ namespace
 		}
 		else
 		{
-			// One burst per activation.
+			const float Tail = bSurfaceRelease ? (UE_ARRAY_COUNT(ReleaseWeights) - 1) * ReleaseStep : Spec.SecondBurstDelaySeconds;
 			EmitterState->LoopBehavior = ENiagaraLoopBehavior::Once;
-			EmitterState->LoopDuration.InitConstant(
-				Spec.LifetimeMax + Spec.SecondBurstDelaySeconds + 0.1f);
+			EmitterState->LoopDuration.InitConstant(Spec.LifetimeMax + Tail + 0.1f);
 		}
 		EmitterState->bLoopDelayEnabled = false;
 		EmitterState->bRecalculateDurationEachLoop = false;
@@ -445,8 +461,27 @@ namespace
 		}
 		Spawn->bEnabled = true;
 		const FNiagaraStatelessSpawnInfo FirstBurst = *Spawn;
-		if (!bRate && Spec.SecondBurstDelaySeconds > 0.0f)
+		int32 SpawnCount = 1;
+		if (bSurfaceRelease)
 		{
+			SpawnCount = UE_ARRAY_COUNT(ReleaseWeights);
+			for (int32 Index = 0; Index < SpawnCount; ++Index)
+			{
+				FNiagaraStatelessSpawnInfo* Step = Emitter.GetNumSpawnInfos() > Index
+					? Emitter.GetSpawnInfoByIndex(Index) : &Emitter.AddSpawnInfo();
+				if (!Step) { return false; }
+				*Step = FirstBurst;
+				Step->SpawnTime = ReleaseStep * Index;
+				Step->Amount.Min *= ReleaseWeights[Index];
+				Step->Amount.Max *= ReleaseWeights[Index];
+				Step->Amount.Mode = ENiagaraDistributionMode::Binding;
+				Step->Amount.ParameterBinding = FNiagaraVariableBase(
+					FNiagaraTypeDefinition::GetIntDef(), ReleaseAmount(Spec, ReleaseWeights[Index]));
+			}
+		}
+		else if (!bRate && Spec.SecondBurstDelaySeconds > 0.0f)
+		{
+			SpawnCount = 2;
 			FNiagaraStatelessSpawnInfo* Second = Emitter.GetNumSpawnInfos() > 1
 				? Emitter.GetSpawnInfoByIndex(1) : &Emitter.AddSpawnInfo();
 			if (!Second)
@@ -456,8 +491,7 @@ namespace
 			*Second = FirstBurst;
 			Second->SpawnTime = Spec.SecondBurstDelaySeconds;
 		}
-		for (int32 Index = (!bRate && Spec.SecondBurstDelaySeconds > 0.0f) ? 2 : 1;
-			Index < Emitter.GetNumSpawnInfos(); ++Index)
+		for (int32 Index = SpawnCount; Index < Emitter.GetNumSpawnInfos(); ++Index)
 		{
 			if (FNiagaraStatelessSpawnInfo* Extra = Emitter.GetSpawnInfoByIndex(Index))
 			{
@@ -494,8 +528,39 @@ namespace
 			// A flattened sphere: the burst starts from the footprint, not a ball around the ankle.
 			Shape->ShapeScale.InitConstant(FVector3f(1.0f, 1.0f, 0.25f));
 		}
-		Shape->CoordinateSpace = ENiagaraCoordinateSpace::Simulation;
-		Shape->TransformOffset.InitConstant(FVector3f(Spec.SpawnForwardCm, 0.0f, Spec.SpawnLiftCm));
+		// Stretch a unit shell to the crown, or flatten it to a line along
+		// the cap. A sphere surface projects uniformly along its long axis.
+		if (bSurfaceRelease)
+		{
+			Shape->ShapeScale.Mode = ENiagaraDistributionMode::Binding;
+			Shape->ShapeScale.ParameterBinding = FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), ReleaseExtent);
+			// Stateless AccelerationForce bakes a constant range, discarding
+			// parameter bindings. ShapeLocation samples its offset by particle
+			// age and multiplies by a bound vector in local simulation space.
+			// Different lifetimes spread the leading edge. The vertical
+			// curve settles the grains as the horizontal travel ramps up.
+			Shape->TransformOffset.Mode = ENiagaraDistributionMode::NonUniformCurve;
+			Shape->TransformOffset.ChannelCurves.SetNum(3);
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				FRichCurve& Curve = Shape->TransformOffset.ChannelCurves[Axis];
+				Curve.Reset();
+				Curve.AddKey(0.0f, 0.0f);
+				Curve.AddKey(0.05f, Axis == 2 ? 0.012f : 0.006f);
+				Curve.AddKey(0.15f, Axis == 2 ? 0.09f : 0.05f);
+				Curve.AddKey(0.35f, Axis == 2 ? 0.36f : 0.24f);
+				Curve.AddKey(0.65f, Axis == 2 ? 0.77f : 0.59f);
+				Curve.AddKey(1.0f, 1.0f);
+			}
+			Shape->TransformOffset.UpdateValuesFromDistribution();
+			Shape->TransformOffsetScale.Mode = ENiagaraDistributionMode::Binding;
+			Shape->TransformOffsetScale.ParameterBinding = FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), ReleaseTravel);
+		}
+		else
+		{
+			Shape->TransformOffset.InitConstant(FVector3f(Spec.SpawnForwardCm, 0.0f, Spec.SpawnLiftCm));
+		}
+		Shape->CoordinateSpace = bSurfaceRelease ? ENiagaraCoordinateSpace::Local : ENiagaraCoordinateSpace::Simulation;
 
 		auto* Initialize = FindOrAddModule<UNiagaraStatelessModule_InitializeParticle>(Emitter);
 		Initialize->LifetimeDistribution.Mode = ENiagaraDistributionMode::UniformRange;
@@ -535,7 +600,13 @@ namespace
 		Fade->SetIsModuleEnabled(true);
 
 		auto* Grow = FindOrAddModule<UNiagaraStatelessModule_ScaleSpriteSize>(Emitter);
-		if (!FMath::IsNearlyEqual(Spec.GrowthAtDeath, 1.0f))
+		if (bSurfaceRelease)
+		{
+			Grow->ScaleDistribution.Mode = ENiagaraDistributionMode::Binding;
+			Grow->ScaleDistribution.ParameterBinding = FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec2Def(), ReleaseScale);
+			Grow->SetIsModuleEnabled(true);
+		}
+		else if (!FMath::IsNearlyEqual(Spec.GrowthAtDeath, 1.0f))
 		{
 			// Fast early growth that eases out, the way a puff or ripple spreads.
 			Grow->ScaleDistribution.Mode = ENiagaraDistributionMode::NonUniformCurve;
@@ -551,7 +622,18 @@ namespace
 			Grow->SetIsModuleEnabled(true);
 		}
 
-		if (Spec.SpeedMax > 0.0f && bRadial)
+		if (bSurfaceRelease)
+		{
+			auto* Velocity = FindOrAddModule<UNiagaraStatelessModule_AddVelocity>(Emitter);
+			Velocity->VelocityType = ENSM_VelocityType::Linear;
+			Velocity->LinearVelocityDistribution.Mode = ENiagaraDistributionMode::Binding;
+			Velocity->LinearVelocityDistribution.ParameterBinding =
+				FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), ReleaseKick);
+			Velocity->LinearVelocityScale.InitConstant(1.0f);
+			Velocity->CoordinateSpace = ENiagaraCoordinateSpace::World;
+			Velocity->SetIsModuleEnabled(true);
+		}
+		else if (Spec.SpeedMax > 0.0f && bRadial)
 		{
 			auto* Velocity = FindOrAddModule<UNiagaraStatelessModule_AddVelocity>(Emitter);
 			Velocity->VelocityType = ENSM_VelocityType::FromPoint;
@@ -578,7 +660,7 @@ namespace
 			Velocity->CoordinateSpace = ENiagaraCoordinateSpace::Local;
 			Velocity->SetIsModuleEnabled(true);
 		}
-		if (Spec.Shape != EContactShape::Ripple)
+		if (!bSurfaceRelease && Spec.Shape != EContactShape::Ripple)
 		{
 			auto* Wind = FindOrAddModule<UNiagaraStatelessModule_AccelerationForce>(Emitter);
 			Wind->AccelerationDistribution.Mode = ENiagaraDistributionMode::Binding;
@@ -680,13 +762,46 @@ namespace
 		System->GetExposedParameters().AddParameter(TintParameter);
 		System->GetExposedParameters().SetParameterValue(FLinearColor::White, TintParameter);
 		const FNiagaraVariable WindParameter(FNiagaraTypeDefinition::GetVec3Def(), ContactWindParameter);
-		System->GetExposedParameters().AddParameter(WindParameter);
-		System->GetExposedParameters().SetParameterValue(FVector3f::ZeroVector, WindParameter);
+		if (Spec.bSurfaceRelease)
+		{
+			System->GetExposedParameters().RemoveParameter(WindParameter);
+			const FNiagaraVariable Travel(FNiagaraTypeDefinition::GetVec3Def(), ReleaseTravel);
+			System->GetExposedParameters().AddParameter(Travel);
+			System->GetExposedParameters().SetParameterValue(FVector3f(225, 0, 35), Travel);
+			const FNiagaraVariable Kick(FNiagaraTypeDefinition::GetVec3Def(), ReleaseKick);
+			System->GetExposedParameters().AddParameter(Kick);
+			System->GetExposedParameters().SetParameterValue(FVector3f(115, 0, 180), Kick);
+		}
+		else
+		{
+			System->GetExposedParameters().AddParameter(WindParameter);
+			System->GetExposedParameters().SetParameterValue(FVector3f::ZeroVector, WindParameter);
+		}
 		const FNiagaraVariable NormalParameter(FNiagaraTypeDefinition::GetVec3Def(), ContactNormalParameter);
 		System->GetExposedParameters().AddParameter(NormalParameter);
 		System->GetExposedParameters().SetParameterValue(FVector3f::UpVector, NormalParameter);
+		if (Spec.bSurfaceRelease)
+		{
+			const FNiagaraVariable Extent(FNiagaraTypeDefinition::GetVec3Def(), ReleaseExtent);
+			System->GetExposedParameters().RemoveParameter(
+				FNiagaraVariable(FNiagaraTypeDefinition::GetVec3Def(), TEXT("User.ReleaseDirection")));
+			System->GetExposedParameters().AddParameter(Extent);
+			System->GetExposedParameters().SetParameterValue(FVector3f(400, 22, 8), Extent);
+			const FNiagaraVariable Scale(FNiagaraTypeDefinition::GetVec2Def(), ReleaseScale);
+			System->GetExposedParameters().AddParameter(Scale);
+			System->GetExposedParameters().SetParameterValue(FVector2f(1.0f, 1.0f), Scale);
+		}
 		for (const FContactEmitterSpec& EmitterSpec : Spec.Emitters)
 		{
+			if (Spec.bSurfaceRelease)
+			{
+				for (int32 Weight = 1; Weight <= 4; ++Weight)
+				{
+					const FNiagaraVariable Amount(FNiagaraTypeDefinition::GetIntDef(), ReleaseAmount(EmitterSpec, Weight));
+					System->GetExposedParameters().AddParameter(Amount);
+					System->GetExposedParameters().SetParameterValue(EmitterSpec.BurstMin * Weight, Amount);
+				}
+			}
 			if (EmitterSpec.RateParameter != nullptr)
 			{
 				// Rate-driven emitters start silent; the runtime raises the rate as the body wades.
@@ -717,7 +832,7 @@ namespace
 				return false;
 			}
 			Handle.SetName(FName(Spec.Emitters[Index].Name), *System);
-			if (!ConfigureContactEmitter(*Handle.GetStatelessEmitter(), Spec.Emitters[Index], Material))
+			if (!ConfigureContactEmitter(*Handle.GetStatelessEmitter(), Spec.Emitters[Index], Material, Spec.bSurfaceRelease))
 			{
 				return false;
 			}
@@ -732,6 +847,24 @@ namespace
 		UE_LOG(LogAcContactNiagaraGen, Display, TEXT("generated %s"), Spec.AssetName);
 		return true;
 	}
+}
+
+int32 AcContactNiagaraGenerator::GenerateSpindrift()
+{
+	const FString Path = FString::Printf(TEXT("%s.%s"), ContactMaterialPackage, ContactMaterialName);
+	UMaterial* Material = LoadObject<UMaterial>(nullptr, *Path);
+	UNiagaraSystem* Source = LoadObject<UNiagaraSystem>(nullptr, SourceSystemPath);
+	// Crowns start at rest. The same travel curve follows a brief roof kick.
+	// The seven weights sum to 16. Broader wisps carry the cool shadow,
+	// while the smaller grains catch light above the lee face.
+	const FContactSystemSpec Spec{TEXT("NS_AcSpindrift"), {
+		{ TEXT("Mist"), EContactShape::Spindrift, 24, 24, 1.0f, 5.0f, FVector3f::ZeroVector, 0, 0, 0,
+			7.0f, 12.0f, 0.72f, 1.0f, 1.3f, 1.95f, 0.36f, 0.21f, 0.38f, -115.0f, 2.35f, 100.0f, 20.0f },
+		{ TEXT("Powder"), EContactShape::Spindrift, 28, 28, 1.0f, 4.0f, FVector3f::ZeroVector, 0, 0, 0,
+			2.5f, 6.0f, 0.85f, 1.0f, 1.0f, 1.65f, 0.50f, 0.22f, 0.38f, -65.0f, 1.85f, 145.0f, 25.0f,
+			0.0f, 0.0f, FVector3f(1.65f, 1.55f, 1.38f) },
+	}, true};
+	return Source && Material && GenerateSystem(*Source, Spec, *Material) ? 0 : 1;
 }
 
 int32 AcContactNiagaraGenerator::Generate()

@@ -54,16 +54,10 @@ bool FAcNativeSessionWorker::CanSendRoomChat(EAcNativeChatRoom Room) const
 
 EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString& Command)
 {
-	const FString Line = Command.TrimStartAndEnd();
-	const bool bSuicide = Line.Equals(TEXT("/die"), ESearchCase::IgnoreCase) ||
-		Line.Equals(TEXT("@die"), ESearchCase::IgnoreCase);
-	if (bSuicide || Line.Equals(TEXT("/house abandon"), ESearchCase::IgnoreCase) ||
-		Line.Equals(TEXT("@house abandon"), ESearchCase::IgnoreCase))
+	if (const TOptional<EAcNativeClientQuestionAction> Question = AcParseNativeClientQuestion(Command))
 	{
 		FScopeLock Lock(&UpdateMutex);
-		return bCloseRequested.load() ? EAcNativeGameplayResult::Unavailable :
-			GameplayCommands.Enqueue(bSuicide ? EAcNativeClientQuestionAction::Suicide :
-				EAcNativeClientQuestionAction::AbandonHouse);
+		return bCloseRequested.load() ? EAcNativeGameplayResult::Unavailable : GameplayCommands.Enqueue(*Question);
 	}
 	FAcNativeSocialCommand SocialCommand;
 	if (AcParseNativeSocialCommand(Command, SocialCommand))
@@ -631,7 +625,8 @@ void FAcNativeSessionWorker::SendChat(const FAcNativeChatCommand& Command, doubl
 		const uint32 Sequence = LastActionSequence.load() + 1u;
 		SendGameAction(Sequence, AcEncodeNativeChatCommand(Sequence, Command));
 		if (Command.House.IsSet() && Command.House->Type != AcCore::EHousingActionType::RequestFullGuestList &&
-			Command.House->Type != AcCore::EHousingActionType::RecallHouse)
+			Command.House->Type != AcCore::EHousingActionType::RecallHouse &&
+			Command.House->Type != AcCore::EHousingActionType::RecallMansion)
 		{
 			// The property view follows the server: read the guest list again once it has had time to apply.
 			FScopeLock Lock(&UpdateMutex);

@@ -355,8 +355,8 @@ bool FMattekarSettingsLegacySeasonRepairTest::RunTest(const FString&)
 	}
 	UMattekarPlayerSettings* Settings = UMattekarPlayerSettings::Get();
 	const TArray<TPair<const FProperty*, FString>> OriginalProperties = SnapshotConfigProperties(*Settings);
-	const EAcSeason OriginalSeason = Settings->GetSeasonChoice();
-	const FString OriginalSeasonToken = Settings->GetPreservedSeasonToken();
+	const FAcSeasonSetting OriginalSeason = Settings->GetSeasonSetting();
+	const FAcSeasonPreservedTokens OriginalSeasonTokens = Settings->GetPreservedSeasonTokens();
 	const auto Publish = [this, &OriginalGameBytes](const TArray<uint8>& PlayerBytes)
 	{
 		FMattekarSettingsApplyRecord Record;
@@ -381,8 +381,8 @@ bool FMattekarSettingsLegacySeasonRepairTest::RunTest(const FString&)
 		RestoreConfigProperties(*Settings, OriginalProperties);
 		// The choice and its provenance (token on disk, legacy season) come back from the restored file.
 		TestTrue(TEXT("re-read the restored Season choice"), UMattekarPlayerSettings::ReadSeasonChoiceForProof());
-		TestEqual(TEXT("the Season choice is restored"), Settings->GetSeasonChoice(), OriginalSeason);
-		TestEqual(TEXT("the preserved token is restored"), Settings->GetPreservedSeasonToken(), OriginalSeasonToken);
+		TestTrue(TEXT("the season setting is restored"), Settings->GetSeasonSetting() == OriginalSeason);
+		TestTrue(TEXT("the preserved tokens are restored"), Settings->GetPreservedSeasonTokens() == OriginalSeasonTokens);
 	};
 
 	// The legacy checkbox on, no token, and a threshold off the slider that startup repairs and publishes.
@@ -391,7 +391,8 @@ bool FMattekarSettingsLegacySeasonRepairTest::RunTest(const FString&)
 	Lines.RemoveAll([](const FString& Line)
 	{
 		const FString Trimmed = Line.TrimStart();
-		return Trimmed.StartsWith(TEXT("SeasonChoice=")) || Trimmed.StartsWith(TEXT("bWinterEnabled="));
+		return Trimmed.StartsWith(TEXT("SeasonChoice=")) || Trimmed.StartsWith(TEXT("SeasonSchedule=")) ||
+			Trimmed.StartsWith(TEXT("SeasonPace=")) || Trimmed.StartsWith(TEXT("bWinterEnabled="));
 	});
 	const int32 ThresholdIndex = Lines.IndexOfByPredicate([](const FString& Line)
 	{
@@ -420,14 +421,17 @@ bool FMattekarSettingsLegacySeasonRepairTest::RunTest(const FString&)
 		AddError(Error);
 		return false;
 	}
-	TestEqual(TEXT("the legacy checkbox resolves Winter"), Settings->GetSeasonChoice(), EAcSeason::Winter);
+	TestTrue(TEXT("the legacy checkbox resolves Choose Winter"),
+		Settings->GetSeasonSetting().Mode == EAcSeasonMode::Choose &&
+		Settings->GetSeasonSetting().Chosen == EAcCalendarSeason::Winter);
 	FString After;
 	if (!TestTrue(TEXT("read the published profile"), FFileHelper::LoadFileToString(After, *Filename)))
 	{
 		return false;
 	}
 	TestFalse(TEXT("the repair was published"), After.Contains(TEXT("LowHealthWarningThreshold=95")));
-	TestFalse(TEXT("the publication adds no SeasonChoice token"), After.Contains(TEXT("SeasonChoice=")));
+	TestFalse(TEXT("the publication adds no season token"),
+		After.Contains(TEXT("SeasonChoice=")) || After.Contains(TEXT("SeasonSchedule=")));
 	TestTrue(TEXT("the legacy checkbox is kept"), After.Contains(TEXT("bWinterEnabled=True")));
 	return true;
 }

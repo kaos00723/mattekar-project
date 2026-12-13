@@ -13,7 +13,8 @@ covers, and the existing snow terrain. Default never plays either.
 
 Retail's snow-region ambience was the reference for the mood only; nothing of it is used.
 The [CC0 recordings](CREDITS.md) are cut from Freesound HQ MP3 previews. The crunches take
-the wading recipe's 4 dB trim and limiter so combat stays audible. To regenerate this bank
+a 16 ms fade-in and a dedicated lookahead limiter during preparation. Its peak ceiling is
+0.14 (-17.1 dBFS), below the wading steps' 0.24. To regenerate this bank
 from the art lab checkout, run
 
 ```

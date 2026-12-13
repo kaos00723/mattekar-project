@@ -35,6 +35,35 @@ static constexpr FSquelchCategory SquelchCategories[] = {
 bool AcParseNativeSquelchCommand(const FString& Verb, const FString& Arguments, FAcNativeSquelchCommand& Out)
 {
 	using Kind = EAcNativeSquelchKind;
+	const bool bChat = Verb == TEXT("/chat");
+	if (bChat || Verb == TEXT("/notell"))
+	{
+		// #8173: retail's DoChatToggle (0x5708A0) and DoNoTell (0x5709A0) set the global Speech (2) or Tell (3)
+		// squelch. "/chat on" receives speech again; "/notell on" stops tells, and any word but "off" counts as on.
+		TArray<FString> Words;
+		Arguments.ParseIntoArrayWS(Words);
+		Out = {};
+		Out.Kind = Kind::Global;
+		Out.ChatType = bChat ? 2 : 3;
+		if (Words.Num() != 1)
+		{
+			Out.UsageError = bChat ? TEXT("Please specify if you want chat text on or off.")
+				: TEXT("Please specify if you want tells on or off.");
+		}
+		else if (bChat && Words[0].Equals(TEXT("on"), ESearchCase::IgnoreCase))
+		{
+			Out.bAdd = false;
+		}
+		else if (bChat && !Words[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+		{
+			Out.UsageError = TEXT("Please specify on or off.");
+		}
+		else
+		{
+			Out.bAdd = bChat || !Words[0].Equals(TEXT("off"), ESearchCase::IgnoreCase);
+		}
+		return true;
+	}
 	const bool bGlobal = Verb == TEXT("/filter") || Verb == TEXT("/unfilter");
 	const bool bListTypes = Verb == TEXT("/messagetypes") || Verb == TEXT("/message_types") ||
 		Verb == TEXT("/msgtypes") || Verb == TEXT("/msg_types");

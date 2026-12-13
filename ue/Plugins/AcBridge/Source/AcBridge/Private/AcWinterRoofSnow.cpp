@@ -5,11 +5,16 @@
 #include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgDetailMesh.h"
 #include "AcWinterRoofSnowMesh.h"
+#include "AcWinterSpindrift.h"
+#include "AcWorldStreamer.h"
+#include "AcWorldStreamerTurfDials.h"
 #include "Async/Async.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/Material.h"
@@ -29,6 +34,7 @@ struct FAcWinterRoofSnowResult
 {
 	AcHoltburgDetailMesh::FRenderData RenderData;
 	AcWinterRoofSnowMesh::FStats Stats;
+	TOptional<AcSpindrift::FRoofRun> Ridge;
 	double Milliseconds = 0.0;
 };
 
@@ -61,7 +67,7 @@ static bool IsRoofSnowDrawnMesh(const UStaticMeshComponent& Component)
 		!Component.ComponentHasTag(UAcWinterRoofSnow::SlabTag);
 }
 
-void UAcWinterRoofSnow::Register(AActor& Placement, float Affinity, uint32 Seed)
+void UAcWinterRoofSnow::Register(AActor& Placement, float Affinity, uint32 Seed, float DockDistanceM, bool bBridge)
 {
 	// A mirrored fixture can reattach its presentation, and a placed one already registered.
 	if (Placement.GetClass() != AActor::StaticClass())
@@ -80,6 +86,8 @@ void UAcWinterRoofSnow::Register(AActor& Placement, float Affinity, uint32 Seed)
 	Entry.RangeCm = Radius > 700.0 && bBroad ? 13000.0f : Radius > 100.0 ? 6500.0f : 4000.0f;
 	Entry.Affinity = Affinity;
 	Entry.Seed = Seed;
+	Entry.DockDistanceM = DockDistanceM;
+	Entry.bBridge = bBridge;
 	Entry.ReadyAt = FPlatformTime::Seconds() + RoofSnowSettleSeconds;
 }
 
@@ -340,6 +348,7 @@ void UAcWinterRoofSnow::Tick(float WinterWeight, double NowSeconds, const FVecto
 			Placement.SetCoverWeight(0.0f);
 			if (UStaticMeshComponent* Slab = Placement.Slab.Get()) { Slab->DestroyComponent(); }
 			Placement.Slab.Reset();
+			PowderSites.Remove(It.Key());
 			ResidentTriangles -= Placement.Triangles;
 			--ResidentSlabs;
 			Placement.State = EState::Settling;
@@ -396,6 +405,86 @@ static void ConfigureRoofSnowProfile(const USceneComponent& Root, AcWinterRoofSn
 	}
 }
 
+// Take terrain samples on the game thread. The mesher can then recognise a
+// landing at grade without touching the world or a rebasing actor on the worker.
+static void CaptureDeckApproaches(const UAcWorldStreamer& Streamer, const UStaticMeshComponent& Root,
+	AcWinterRoofSnowMesh::FSettings& Settings)
+{
+	const UStaticMesh* Shell = Root.GetStaticMesh();
+	if (!Shell) { return; }
+	const FBox Bounds = Shell->GetBoundingBox();
+	const FVector Span = Bounds.GetSize();
+	if (FMath::Min(Span.X, Span.Y) < 100.0 || FMath::Max(Span.X, Span.Y) < 160.0) { return; }
+	FTransform Absolute = Root.GetComponentTransform();
+	Absolute.AddToTranslation(FVector(Root.GetWorld()->OriginLocation));
+	for (int32 Y = 0; Y <= 4; ++Y)
+	{
+		for (int32 X = 0; X <= 4; ++X)
+		{
+			const FVector Local = Bounds.Min + FVector(Span.X * X / 4.0, Span.Y * Y / 4.0, 0.0);
+			FVector Point = Absolute.TransformPosition(Local);
+			float Ground = 0.0f;
+			if (Streamer.GetTerrainHeightAtAcCm(Point.X, -Point.Y, Ground))
+			{
+				Point.Z = Ground;
+				Settings.Approaches.Emplace(Absolute.InverseTransformPosition(Point));
+			}
+		}
+	}
+	const float Strength = AcWorldStreamerTurf::TrafficWear();
+	if (Streamer.GetTownWear() && Strength > 0.0f)
+	{
+		Settings.TownWear = [Absolute, Strength, Wear = Streamer.GetTownWear()](const FVector3f& Vertex)
+		{
+			const FVector Point = Absolute.TransformPosition(FVector(Vertex));
+			constexpr double Block = FAcTownWearArtifact::Side * FAcTownWearArtifact::TexelCm;
+			const int32 X = FMath::FloorToInt32(Point.X / Block);
+			const int32 Y = FMath::FloorToInt32(-Point.Y / Block);
+			if (X < 0 || Y < 0 || X > 255 || Y > 255) { return 0.0f; }
+			return Strength * Wear->Sample((X << 8) | Y, Point.X - Block * X, -Point.Y - Block * Y);
+		};
+	}
+}
+
+// A balcony's posts and rails can be placements of their own (#8156). Hand the mesher every thin, railing-height
+// placement over the host's footprint; it keeps those standing on a top.
+static void CaptureStandingBorders(const AActor& Host, const FTransform& Transform, AcWinterRoofSnowMesh::FSettings& Settings)
+{
+	const USceneComponent* Root = Host.GetRootComponent();
+	UWorld* World = Host.GetWorld();
+	if (!Root || !World) { return; }
+	const FBox HostBox = Root->Bounds.GetBox();
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		const AActor* Other = *It;
+		if (Other == &Host || Other->GetClass() != AActor::StaticClass() || Other->IsHidden()) { continue; }
+		const UStaticMeshComponent* Piece = Cast<UStaticMeshComponent>(Other->GetRootComponent());
+		const UStaticMesh* Mesh = Piece ? Piece->GetStaticMesh() : nullptr;
+		if (!Mesh) { continue; }
+		const FBox PieceBox = Piece->Bounds.GetBox();
+		if (!HostBox.IsInsideXY(PieceBox.GetCenter()) || PieceBox.Min.Z < HostBox.Min.Z || PieceBox.Min.Z > HostBox.Max.Z)
+		{
+			continue;
+		}
+		const FBox Local = Mesh->GetBoundingBox();
+		const FTransform ToHost = Piece->GetComponentTransform().GetRelativeTransform(Transform);
+		const FVector Extent = Local.GetExtent();
+		const FVector Center = ToHost.TransformPosition(Local.GetCenter());
+		FVector2f AlongX(FVector2D(ToHost.TransformVector(FVector(Extent.X, 0.0, 0.0))));
+		FVector2f AlongY(FVector2D(ToHost.TransformVector(FVector(0.0, Extent.Y, 0.0))));
+		if (AlongX.SizeSquared() < AlongY.SizeSquared()) { Swap(AlongX, AlongY); }
+		const FBox Upright = Local.TransformBy(ToHost);
+		// Posts, rail cards and balusters: thin, and no taller than a railing.
+		if (AlongX.IsNearlyZero() || AlongY.Size() > 20.0f || Upright.GetSize().Z > 160.0) { continue; }
+		AcWinterRoofSnowMesh::FBorder& Border = Settings.Borders.AddDefaulted_GetRef();
+		Border.Center = FVector2f(Center.X, Center.Y);
+		Border.Axis = AlongX.GetSafeNormal();
+		Border.HalfExtent = FVector2f(AlongX.Size(), AlongY.Size());
+		Border.BottomZ = static_cast<float>(Upright.Min.Z);
+		Border.TopZ = static_cast<float>(Upright.Max.Z);
+	}
+}
+
 void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 {
 	const double BeginCapture = FPlatformTime::Seconds();
@@ -430,8 +519,18 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 	if (const USceneComponent* Root = Actor.GetRootComponent())
 	{
 		ConfigureRoofSnowProfile(*Root, Settings);
+		if (const UStaticMeshComponent* Shell = Cast<UStaticMeshComponent>(Root))
+		{
+			if (const UAcWorldStreamer* Streamer = GetTypedOuter<UAcWorldStreamer>())
+			{
+				CaptureDeckApproaches(*Streamer, *Shell, Settings);
+			}
+		}
 	}
+	CaptureStandingBorders(Actor, Transform, Settings);
 	Settings.Affinity = Placement.Affinity;
+	Settings.DockDistanceM = Placement.DockDistanceM;
+	Settings.bBridge = Placement.bBridge;
 	Settings.SetWorldWind(Transform, RoofSnowWindFromWorld);
 	Settings.Seed = Placement.Seed;
 	Placement.State = EState::Building;
@@ -454,6 +553,7 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 			AcHoltburgDetailMesh::BuildDescription(MakeArrayView(&Section, 1), Description))
 		{
 			Result->RenderData = AcHoltburgDetailMesh::BuildRenderData(Description, 1);
+			Result->Ridge = AcSpindrift::FindRidge(Section);
 		}
 		Result->Milliseconds = (FPlatformTime::Seconds() - Begin) * 1000.0;
 		AsyncTask(ENamedThreads::GameThread, [WeakThis, Key, Result]()
@@ -498,6 +598,7 @@ void UAcWinterRoofSnow::Finish(uint32 Key, FAcWinterRoofSnowResult& Result)
 	Slab->SetVisibility(false);
 	Slab->RegisterComponent();
 	Placement->Slab = Slab;
+	if (Result.Ridge) { PowderSites.Add(Key, *Result.Ridge); }
 	Placement->State = EState::Built;
 	Placement->Triangles = Result.Stats.Triangles;
 	ResidentTriangles += Placement->Triangles;

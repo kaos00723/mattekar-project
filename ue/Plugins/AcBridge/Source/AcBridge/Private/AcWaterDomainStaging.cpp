@@ -759,6 +759,10 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 			TEXT("WaterWaveShoreFade01"), WaveRecipe.ShoreFade01);
 		Mid->SetScalarParameterValue(TEXT("WaterBodyPhaseSeed"), BodyPhaseSeed);
 		Mid->SetScalarParameterValue(TEXT("WaterMeshSubdiv"), bSeaMesh ? AcSeaSurfaceMesh::SwellSubdivisions : 1);
+		// #8155: Winter's shelter at the body's landblock: a sheltered pond grows no shore ice and keeps its duckweed.
+		Mid->SetScalarParameterValue(TEXT("WaterWinterShelter"), Streamer->SampleWinterShelter(
+			(((Binding.BoundLandblock >> 8) & 0xff) + 0.5) * AcUtil::AcLandblockMeters,
+			((Binding.BoundLandblock & 0xff) + 0.5) * AcUtil::AcLandblockMeters));
 	};
 	if (Staged.bTerrainDerived)
 	{
@@ -826,6 +830,7 @@ bool UAcWaterDomain::PrepareTerrainDerivedDedicatedSurface(
 	const TArray<FProcMeshTangent> Tangents;
 	Mesh->CreateMeshSection_LinearColor(
 		0, Positions, Triangles, Normals, UVs, Colors, Tangents, false, false);
+	AcSeaSurfaceMesh::PadWaveBounds(*Mesh);
 	if (bSeaMesh)
 	{
 		Mesh->SetBoundsScale(1.08f);
@@ -967,6 +972,7 @@ bool UAcWaterDomain::PrepareTiledDedicatedSurface(
 		Mesh->CreateMeshSection_LinearColor(
 			0, Positions, Triangles, Normals, UVs, Colors, Tangents,
 			false, false);
+		AcSeaSurfaceMesh::PadWaveBounds(*Mesh);
 		if (bSeaMesh)
 		{
 			Mesh->SetBoundsScale(1.08f);

@@ -132,4 +132,43 @@ bool FAcLightingMenuClockRoutesNativeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLightingMenuWeatherOverridesTest,
+	"Mattekar.Lighting.MenuWeatherOverrides",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8137: a console ac.weather.ForceState hides the day group the menu pins. The menu shows it and clears it, and
+// leaves the fog and sky tuning it edits alone.
+bool FAcLightingMenuWeatherOverridesTest::RunTest(const FString& Parameters)
+{
+	const FAcLightingWeatherCvarScope State(TEXT("ac.weather.ForceState"));
+	const FAcLightingWeatherCvarScope Precipitation(TEXT("ac.weather.ForcePrecipitation"));
+	const FAcLightingWeatherCvarScope Intensity(TEXT("ac.weather.ForceIntensity"));
+	const FAcLightingWeatherCvarScope Lightning(TEXT("ac.weather.ForceLightning"));
+	const FAcLightingWeatherCvarScope Wetness(TEXT("ac.weather.surface.ForceWetness"));
+	const FAcLightingWeatherCvarScope Snow(TEXT("ac.weather.surface.ForceSnow"));
+	const FAcLightingWeatherCvarScope SnowClimate(TEXT("ac.weather.surface.ForceSnowClimate"));
+	const FAcLightingWeatherCvarScope Fog(TEXT("ac.weather.FogDensityScale"));
+	if (!TestNotNull(TEXT("ac.weather.ForceState exists"), State.Variable) ||
+		!TestNotNull(TEXT("ac.weather.FogDensityScale exists"), Fog.Variable))
+	{
+		return false;
+	}
+
+	AcLightingMenuWeather::ClearConsoleOverrides();
+	TestEqual(TEXT("no override shows once cleared"), AcLightingMenuWeather::DescribeConsoleOverrides(), FString());
+	// Clearing restores the value under the console layer, which a project or code setting may own.
+	const int32 UnforcedState = State.Variable->GetInt();
+
+	State.Variable->Set(0, ECVF_SetByConsole);
+	Fog.Variable->Set(1.25f, ECVF_SetByConsole);
+	const FString Shown = AcLightingMenuWeather::DescribeConsoleOverrides();
+	TestEqual(TEXT("the menu shows the forced state, and not the fog tuning"), Shown, FString(TEXT("ForceState=0")));
+
+	TestEqual(TEXT("one override is cleared"), AcLightingMenuWeather::ClearConsoleOverrides(), 1);
+	TestEqual(TEXT("the state follows the weather again"), State.Variable->GetInt(), UnforcedState);
+	TestEqual(TEXT("nothing is left to show"), AcLightingMenuWeather::DescribeConsoleOverrides(), FString());
+	TestEqual(TEXT("the fog tuning stays at the console's value"), Fog.Variable->GetFloat(), 1.25f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -169,6 +169,26 @@ def parse_placements(dump):
     return placements
 
 
+# weenie_properties_generator: (id, object_Id, probability, weenie_Class_Id, delay, init_Create, max_Create,
+# when_Create, where_Create, stack_Size, palette_Id, shade, obj_Cell_Id, ...); the nullable ones may be NULL.
+_NULLABLE = r"(?:NULL|-?[\d.eE+-]+)"
+_GENERATOR_ROW = re.compile(r"\(\d+,(\d+),-?[\d.eE+-]+,(\d+)," + _NULLABLE + r",(-?\d+),-?\d+,\d+,(\d+),"
+                            + ",".join([_NULLABLE] * 3) + r",(NULL|\d+),")
+
+
+def parse_generators(dump):
+    """What each generator weenie creates: {generator wcid: [(wcid, init_create, where_create, cell)]}, where_create
+    the profile's ACE RegenLocationType flags (in the world, in a container, wielded, in a shop, a treasure roll) and
+    cell the full cell id a Specific profile places it in (0 when the profile names none)."""
+    generators = {}
+    for table, line in inserts(dump):
+        if table == 'weenie_properties_generator':
+            for generator, wcid, init_create, where_create, cell in _GENERATOR_ROW.findall(line):
+                generators.setdefault(int(generator), []).append(
+                    (int(wcid), int(init_create), int(where_create), 0 if cell == 'NULL' else int(cell)))
+    return generators
+
+
 def parse_destinations(dump):
     """Where each weenie with a Destination position sends its user (a portal's, chiefly): [(name, full cell id)],
     the weenie's Name ('' when it has none). Read for ADR 0058's dungeon name table: which cell a named portal lands in."""

@@ -75,6 +75,53 @@ bool AcLightingMenuWeather::RequestNative(int32 DayGroup, FString& OutStatus)
 	return true;
 }
 
+// The overrides that freeze the rendered weather whatever the day group says (AcWeatherDomain's test presets set
+// them). ac.weather.ResetOverrides clears these and the fog and sky tuning too; the menu leaves the tuning alone.
+static const TCHAR* const GWeatherStateOverrides[] = {
+	TEXT("ac.weather.ForceState"),
+	TEXT("ac.weather.ForcePrecipitation"),
+	TEXT("ac.weather.ForceIntensity"),
+	TEXT("ac.weather.ForceLightning"),
+	TEXT("ac.weather.surface.ForceWetness"),
+	TEXT("ac.weather.surface.ForceSnow"),
+	TEXT("ac.weather.surface.ForceSnowClimate"),
+};
+
+static bool IsSetByConsole(const IConsoleVariable& Variable)
+{
+	return (Variable.GetFlags() & ECVF_SetByMask) == ECVF_SetByConsole;
+}
+
+FString AcLightingMenuWeather::DescribeConsoleOverrides()
+{
+	FString Description;
+	for (const TCHAR* Name : GWeatherStateOverrides)
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+		if (Variable && IsSetByConsole(*Variable))
+		{
+			Description += FString::Printf(TEXT("%s%s=%s"), Description.IsEmpty() ? TEXT("") : TEXT(", "),
+				Name + FCString::Strlen(TEXT("ac.weather.")), *Variable->GetString());
+		}
+	}
+	return Description;
+}
+
+int32 AcLightingMenuWeather::ClearConsoleOverrides()
+{
+	int32 Cleared = 0;
+	for (const TCHAR* Name : GWeatherStateOverrides)
+	{
+		IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+		if (Variable && IsSetByConsole(*Variable))
+		{
+			Variable->Unset(ECVF_SetByConsole);
+			++Cleared;
+		}
+	}
+	return Cleared;
+}
+
 static IConsoleVariable* FindNativeDayPhaseHold()
 {
 	// Defined beside the day-group pin, outside shipping builds.

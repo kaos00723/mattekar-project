@@ -102,9 +102,19 @@ namespace AcUiKitStyle
 		FLinearColor SelectedEdge = FLinearColor::White;
 		/** The selected segment's label (color.text). */
 		FLinearColor SelectedLabel = FLinearColor::White;
+		/**
+		 * An off segment (UAcUiTabStrip::SetTabEnabled): a button's disabled look, the button.disabledFill plate in a
+		 * faint button.edge, its label muted (color.textMuted).
+		 */
+		FLinearColor DisabledFill = FLinearColor::Black;
+		FLinearColor DisabledEdge = FLinearColor::White;
+		FLinearColor DisabledLabel = FLinearColor::White;
 	};
 
 	FSegmentPaint ResolveSegments(bool bHighContrast);
+
+	/** An off segment's plate: the disabled plate, or #7687 Classic's disabled bar button. */
+	FSlateBrush MakeSegmentDisabledPlate(const FSegmentPaint& Paint);
 
 	/** The track brush behind a segmented strip's segments. */
 	FSlateBrush MakeSegmentTrack(const FSegmentPaint& Paint);

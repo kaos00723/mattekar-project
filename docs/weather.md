@@ -74,12 +74,13 @@ darkens more; metal carries stronger specular response).
 Snow: a renderer-synthesized global snowfall rate drives a fixed-step, absolute-world
 accumulation window. Snow settles per texel only where the streamed terrain climate and
 baked roof coverage permit it; terrain samples the buffer with rebase-stable coordinates,
-and teleports outside the window clear and re-anchor it. Ultra adds wind-shaped vertical
-depth through a separate masked snow shell, persistent animated-foot and client-authored
-creature tracks, camera-only snow collision, and coverage-aware snow on upward-facing
+and teleports outside the window clear and re-anchor it. Ultra adds persistent
+animated-foot and client-authored creature tracks and coverage-aware snow on upward-facing
 non-terrain surfaces. Its local 3x3-landblock buffer resolves at 0.20 m/texel and
 updates every frame only while snow is active, then goes dormant after melt and
-compaction; dense shell sections exist only inside that window.
+compaction. There is no vertical snow surface: the old Ultra snow shell hid buried ground
+cover and drew a seam at the window edge, so it was removed (#8187); Winter drifts are
+the raised snow.
 
 Intensity and quality use one to three independently activated continuous layers plus
 bounded player-relative volume scaling. Active components stay at fixed world anchors, so

@@ -613,9 +613,8 @@ private:
 	bool UpdatePlayerFootfalls(const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentContactFrame& Contacts, float NowSeconds, int32& InOutEmissions,
 		int32 MaxEmissions);
-	/** The planted foot, lifted onto displaced snow when the Ultra snow shell rises above it
-	 *  (open terrain only: never indoors, under a roof, or on a structure), or onto the water
-	 *  surface when the foot is under it (a splash belongs to the waterline, not the riverbed). */
+	/** The planted foot, lifted onto the water surface when the foot is under it (a splash
+	 *  belongs to the waterline, not the riverbed). */
 	FVector ResolveEnvironmentalContactSpawnPoint(const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentSpatialSampleV1& Spatial, const FVector& ContactAbsoluteCm) const;
 	/** The heightfield normal for a contact on open terrain, else up (floors are level). */

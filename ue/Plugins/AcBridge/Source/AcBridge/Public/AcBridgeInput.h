@@ -689,6 +689,12 @@ private:
 	uint32 ExamineRequestCount = 0;
 	uint32 LastExamineIid = 0;
 	FAcCameraOrbitGesture OrbitGesture;
+	/** #8164: why the last left press did not start an orbit, logged if it is dragged. */
+	FAcCameraOrbitRefusal OrbitRefusal;
+	/** A left press that will not orbit: remember why (the preprocessor's gates and NotifyViewportPointerDown's). */
+	void NoteLeftPressRefused(const struct FPointerEvent& Event, const FString& Reason);
+	/** A drag the orbit gave up partway (no press to wait on): log why now, rate-limited. */
+	void ReportOrbitAbandoned(const TCHAR* Reason);
 	FAcWorldDragStarter WorldDragStarter;
 	TWeakPtr<class SViewport> OrbitCapturedViewport;
 	float PendingOrbitYawDelta = 0.0f;

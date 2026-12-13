@@ -34,4 +34,14 @@ namespace AcLightingMenuWeather
 
 	/** Routes one clock request as RequestNative does: on native it holds Phase (or with bRestore releases) now. */
 	bool RequestNativeClock(float Phase, bool bRestore, FString& OutStatus);
+
+	/**
+	 * The console's weather-state overrides (#8137): the ac.weather.Force* state, precipitation and surface cvars set at
+	 * the console, which outrank whatever the day group would show. "Name=Value" each, comma separated; empty when none.
+	 * The fog and sky calibration knobs the menu tunes are not among them.
+	 */
+	FString DescribeConsoleOverrides();
+
+	/** Hands each of those back to what set it before the console, as ac.weather.ResetOverrides does. Returns how many. */
+	int32 ClearConsoleOverrides();
 }

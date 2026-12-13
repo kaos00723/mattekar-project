@@ -64,8 +64,6 @@ namespace AcFarTerrainMesh
 		TArray<FLinearColor> Colors;
 		/** UV0 carries meadow eligibility and local growth stage, independent of the live season. */
 		TArray<FVector2D> SpringMeadow;
-		/** UV1.x holds Spring's mean melt cover independently of Winter's capped alpha. */
-		TArray<FVector2D> MeltCoordinates;
 		TArray<int32> Triangles;
 	};
 
@@ -81,12 +79,14 @@ namespace AcFarTerrainMesh
 
 	/** #8111: Spring aridity at an absolute AC position in metres (UAcWorldStreamer::SampleSpringAridity). */
 	using FSpringArid = TFunctionRef<float(double AcXM, double AcYM)>;
+	/** #8155: Winter's shelter at an absolute AC position in metres (UAcWorldStreamer::SampleWinterShelter). */
+	using FWinterShelter = TFunctionRef<float(double AcXM, double AcYM)>;
 
 	/** Build a tile's drawn landblocks. Empty when none of them has terrain. Arid ground keeps only
-	 *  AcSeasonSpringAridMeadow of its meadow eligibility. */
+	 *  AcSeasonSpringAridMeadow of its meadow eligibility; sheltered ground takes less cover (AcWinterShelter::Apply). */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
-		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FTileMesh& Out);
-	/** The same with no arid ground. */
+		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FWinterShelter WinterShelter, FTileMesh& Out);
+	/** The same with no arid or sheltered ground. */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
 		FCoverAffinity CoverAffinity, FTileMesh& Out);
 

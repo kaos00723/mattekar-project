@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     private static readonly TimeSpan MapStageTimeout = TimeSpan.FromHours(2);
     /// <summary>The welcome page's download line in "You will need" (MainWindow.xaml NeedsList).</summary>
     private const int DownloadNeedIndex = 2;
+    /// <summary>The welcome page's disk line, set from the system check's figure.</summary>
+    private const int DiskNeedIndex = 1;
     /// <summary>Room beyond the release itself: the Local set in the version folder, the DAT
     /// export cache and the world map (5.4 GiB on the 2026-09-26 rehearsal).</summary>
     private const long GeneratedAllowanceBytes = 8L << 30;
@@ -105,6 +107,7 @@ public partial class MainWindow : Window
         {
             NeedsList.Items[DownloadNeedIndex] = $"An internet connection for a download of about {gigabytes} GB";
         }
+        ShowRequirementsNeeds();
         if (opts.PrepareDatFolder is not null)
         {
             ShowDatFolders();
@@ -149,6 +152,8 @@ public partial class MainWindow : Window
             Application.Current.Shutdown(2);
             return;
         }
+        // Headless installs report the check in the run log and go on; nobody is there to decide.
+        _systemCheck = SystemCheck.IsSettled(Root) ? null : await SystemCheck.RunAsync(Root, CancellationToken.None);
         int rc;
         try
         {
@@ -226,15 +231,24 @@ public partial class MainWindow : Window
         if (held is null)
         {
             note("another setup is updating this install; playing the installed version");
+            ReportRequestedCheck(CheckRequestedDialog("Mattekar Setup is already updating this install. "
+                                                      + "Try again once it has finished."));
             return UpdateCheck.PlayCurrentExitCode;
         }
+        if (_opts.CheckRequested)
+        {
+            note("the player asked to check for updates; any skipped version is offered again");
+            UpdateCheck.ForgetSkippedVersion(root);
+        }
+        // The player is waiting on a check they asked for, or on the update they accepted (the
+        // handed-over run re-checks for itself): neither is the short launch-time check.
+        bool requested = _opts.CheckRequested || _opts.ApplyUpdate is not null;
         UpdateCheckResult result;
         using (HttpClient http = ChannelInstaller.CreateHttpClient())
         {
-            // The handed-over run re-checks for itself; the player is already waiting for the update.
-            result = await UpdateCheck.CheckAsync(root, http, _opts.ApplyUpdate is null ? UpdateCheck.Budget
-                                                  : ChannelInstaller.StallTimeout, CancellationToken.None,
-                                                  checkWorldComponents: _opts.ApplyUpdate is null);
+            result = await UpdateCheck.CheckAsync(root, http, requested ? ChannelInstaller.StallTimeout
+                                                  : UpdateCheck.Budget, CancellationToken.None,
+                                                  checkWorldComponents: _opts.ApplyUpdate is null, requested: requested);
         }
         note(result.Reason);
         if (result.Offer is not UpdateOffer offer)
@@ -243,6 +257,19 @@ public partial class MainWindow : Window
             {
                 await RunWorldComponentUpdateAsync(root, components, note);
             }
+            else if (_opts.ApplyUpdate is string unconfirmed)
+            {
+                // The player accepted this version, so a recheck that cannot confirm it says why.
+                await ReportAcceptedNotConfirmedAsync(unconfirmed, PlayerLayout.CurrentVersion(root) ?? "",
+                                           $"the update server could not confirm it ({result.Reason}).");
+            }
+            else
+            {
+                ReportRequestedCheck(result.UpToDate
+                    ? CheckRequestedDialog($"You have the latest Mattekar ({PlayerLayout.CurrentVersion(root)}).")
+                    : CheckRequestedDialog($"Mattekar could not check for updates: {result.Reason}. "
+                                           + "Try again later."));
+            }
             return UpdateCheck.PlayCurrentExitCode;
         }
         // The handed-over run applies only the version the player accepted.
@@ -250,6 +277,8 @@ public partial class MainWindow : Window
         {
             note($"asked to apply {accepted}, but the channel now offers {offer.Pointer.Version}; "
                  + "playing the installed version (it is offered next time)");
+            await ReportAcceptedNotConfirmedAsync(accepted, offer.Current,
+                                       $"the channel now offers {offer.Pointer.Version} instead.");
             return UpdateCheck.PlayCurrentExitCode;
         }
 
@@ -530,6 +559,10 @@ public partial class MainWindow : Window
             case WelcomeStep: OnTypical(sender, e); break;   // Install on Welcome is the Typical install
             case DatsStep:
                 _channelChoice = SelectedChannel;
+                if (!await PassSystemCheckAsync(RootForChoice))
+                {
+                    break;
+                }
                 Show(RunStep);
                 await StartRun();
                 break;
@@ -629,6 +662,10 @@ public partial class MainWindow : Window
             return;
         }
         DatBox.Text = datDirectory;
+        if (!await PassSystemCheckAsync(RootForChoice))
+        {
+            return;
+        }
         Show(RunStep);
         await StartRun();
     }
@@ -782,6 +819,7 @@ public partial class MainWindow : Window
     private async Task<int> InstallLockedAsync(string root, string channelUrl, Uri baseUri, CancellationToken ct)
     {
         Log($"[wizard] installing Mattekar into {root} from {channelUrl}");
+        RecordSystemCheck(root);
         byte[]? trustKey = _trustKey ?? (_opts.TrustKeyPath is null ? null
             : PlayerRelease.ReadPublicKey(await File.ReadAllBytesAsync(_opts.TrustKeyPath, ct)));
         using HttpClient http = ChannelInstaller.CreateHttpClient();
@@ -964,7 +1002,7 @@ public partial class MainWindow : Window
         try
         {
             PlayerLayout.CommitFrontDoor(root);
-            IReadOnlyList<string> retired = PlayerLayout.RetireVersions(root, [version, previous]);
+            IReadOnlyList<string> retired = PlayerLayout.RetireVersions(root, [version, previous], Log);
             if (retired.Count > 0)
             {
                 Log($"[wizard] retired {string.Join(", ", retired)}");

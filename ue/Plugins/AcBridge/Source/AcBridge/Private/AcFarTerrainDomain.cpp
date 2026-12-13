@@ -128,7 +128,7 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 	{
 		return Streamer->GetTerrainVertex(Word, VertexX, VertexY, OutHeightCm, OutType);
 	};
-	// Each tile carries Winter cover, meadow growth and Spring melt. The material applies the season weights (ADR 0062).
+	// Each tile carries Winter cover and Spring meadow growth. The material applies the season weights (ADR 0062).
 	const auto CoverAffinity = [](uint8 Type)
 	{
 		return AcSeasonTerrainCover::Winter(Type);
@@ -136,6 +136,10 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 	const auto SpringArid = [this](double AcXM, double AcYM)
 	{
 		return Streamer->SampleSpringAridity(AcXM, AcYM);
+	};
+	const auto WinterShelter = [this](double AcXM, double AcYM)
+	{
+		return Streamer->SampleWinterShelter(AcXM, AcYM);
 	};
 	TSet<FIntPoint> Wanted;
 	for (int32 TileX = TileOf(Far.MinX); TileX <= TileOf(Far.MaxX); ++TileX)
@@ -166,7 +170,7 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 				continue;
 			}
 			FTileMesh Mesh;
-			BuildTile(TileX, TileY, Drawn, Window, Sample, CoverAffinity, SpringArid, Mesh);
+			BuildTile(TileX, TileY, Drawn, Window, Sample, CoverAffinity, SpringArid, WinterShelter, Mesh);
 			TObjectPtr<UProceduralMeshComponent>* Existing = TileMeshes.Find(Key);
 			if (Mesh.Triangles.IsEmpty())
 			{
@@ -201,7 +205,7 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 				TileY * TileBlocks * AcUtil::AcLandblockMeters, 0.0);
 			Component->SetWorldLocation(AcUtil::AcWorldToUe(TileOriginAc, &World));
 			Component->CreateMeshSection_LinearColor(0, Mesh.Positions, Mesh.Triangles, Mesh.Normals,
-				Mesh.SpringMeadow, Mesh.MeltCoordinates, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
+				Mesh.SpringMeadow, {}, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
 			Component->SetMaterial(0, Material);
 			TileSignatures.Add(Key, Signature);
 			Wanted.Add(Key);

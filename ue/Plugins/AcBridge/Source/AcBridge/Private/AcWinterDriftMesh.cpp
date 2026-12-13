@@ -15,10 +15,30 @@ namespace AcWinterDriftMesh
 		return AcTerrainMath::AcTriangleInterpolate(bSplit, U, V, Heights[0], Heights[1], Heights[2], Heights[3]);
 	}
 
-	static float Sample(const float (&Grid)[ControlSide + 1][ControlSide + 1], float U, float V)
+	void FPatch::SetShelter(TConstArrayView<uint8> Coverage, int32 Resolution, int32 CellX, int32 CellY)
 	{
-		const int32 X = FMath::Min(FMath::FloorToInt(U), ControlSide - 1);
-		const int32 Y = FMath::Min(FMath::FloorToInt(V), ControlSide - 1);
+		// ACCV's lowest layer covers the union of overhead surfaces. Include the upper
+		// layer too where the winter pass has released a bare crown below a roof.
+		auto Texel = [Resolution](int32 Cell, int32 Index)
+		{
+			const float Coordinate = (Cell * ControlSide + Index - 0.5f) / (8 * ControlSide);
+			return FMath::Clamp(FMath::FloorToInt(Coordinate * Resolution), 0, Resolution - 1);
+		};
+		for (int32 X = 0; X < ControlSide + 2; ++X)
+		{
+			for (int32 Y = 0; Y < ControlSide + 2; ++Y)
+			{
+				const int32 Index = (Texel(CellY, Y) * Resolution + Texel(CellX, X)) * 4;
+				RoofSdf[X][Y] = FMath::Max(Coverage[Index], Coverage[Index + 2]) / 255.0f;
+			}
+		}
+	}
+
+	template <int32 Size>
+	static float Sample(const float (&Grid)[Size][Size], float U, float V)
+	{
+		const int32 X = FMath::Min(FMath::FloorToInt(U), Size - 2);
+		const int32 Y = FMath::Min(FMath::FloorToInt(V), Size - 2);
 		return FMath::BiLerp(Grid[X][Y], Grid[X+1][Y], Grid[X][Y+1], Grid[X+1][Y+1], U-X, V-Y);
 	}
 
@@ -100,12 +120,14 @@ namespace AcWinterDriftMesh
 				const FVector2D Point(Patch.Origin.X + X * Step, Patch.Origin.Y + Y * Step);
 				const float Broad = FMath::PerlinNoise2D(Point / 370.0);
 				const float Fine = FMath::PerlinNoise2D(Point / 117.0);
-				const float Exposure = Sample(Patch.Exposure, U * ControlSide, V * ControlSide);
+				// Filter the distance before applying the terrain's soft edge. Close the
+				// bank faster than the settled cover so only a dusting reaches under the eave.
+				const float Sdf = Sample(Patch.RoofSdf, U * ControlSide + 0.5f, V * ControlSide + 0.5f);
+				const float Exposure = 1.0f - FMath::SmoothStep(0.35f, 0.65f, Sdf);
 				const float Load = Sample(Patch.Load, U * ControlSide, V * ControlSide);
 				const float Relief = Patch.bRelief ? 11.5f * FMath::SmoothStep(0.0f, 0.65f, Broad + 0.18f * Fine) : 0.0f;
-				// Blown snow reaches a short way under eaves. Terrain cuts still win.
 				const float Depth = FMath::Max(Exposure * Relief,
-					Field[Index] * (0.82f + 0.18f * Exposure) * FMath::Clamp(0.93f + 0.79f * Broad + 0.24f * Fine, 0.0f, 1.35f));
+					Field[Index] * FMath::Square(Exposure) * FMath::Clamp(0.93f + 0.79f * Broad + 0.24f * Fine, 0.0f, 1.35f));
 				const bool bCut = Patch.Cuts.IsValidIndex(Index) && Patch.Cuts[Index];
 				// Ease towards ankle depth. Open snow, well and lamp aprons and
 				// bounding-box fallbacks get no extra height.

@@ -335,10 +335,11 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 			float Climate = 0.0f;
 			float Cover = 0.0f;
 			float Road = 0.0f;
+			float WeatherExposure = 0.0f;
 			uint8 Type = 0;
 			// The weather probe also reports permanent ice and snow. Only
 			// terrain with seasonal affinity should gain a new shell.
-			if (Streamer.TrySampleEnvironmentSurface(Word, Position, -1.0f, Climate, Cover, Patch.Exposure[I][J], Road, Type) &&
+			if (Streamer.TrySampleEnvironmentSurface(Word, Position, -1.0f, Climate, Cover, WeatherExposure, Road, Type) &&
 				AcSeasonTerrainCover::Winter(Type) > 0.0f)
 			{
 				Patch.GroundType[I][J] = Type;
@@ -389,6 +390,12 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 			});
 	}
 	if (Patch.Banks.IsEmpty() && !bRelief)
+	{
+		return;
+	}
+	// The weather probe samples the raw summer canopy at grid corners. Take the
+	// same winter plane as the terrain once per patch, including bare-crown release.
+	if (!Streamer.SetWinterDriftShelter(Word, X, Y, Patch))
 	{
 		return;
 	}

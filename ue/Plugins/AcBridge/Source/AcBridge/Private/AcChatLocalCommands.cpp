@@ -5,6 +5,7 @@
 #include "AcChatDomain.h"
 #include "AcChatRetailLayout.h"
 #include "AcChatRetailSurface.h"
+#include "AcEditHudDomain.h"
 #include "AcRetailUiDomain.h"
 #include "AcRynthPanelsDomain.h"
 #include "Components/EditableTextBox.h"
@@ -46,6 +47,16 @@ bool UAcChatWidget::HandleLocalChatCommand(UEditableTextBox& Entry, const FStrin
 	if (Text[0] == TEXT('/') && Words.Num() == 1 && Words[0].Equals(TEXT("rui"), ESearchCase::IgnoreCase))
 	{
 		UAcRynthPanelsDomain::TogglePanels();
+		return true;
+	}
+	// #8173: retail's @lockui locks and unlocks its windows. Mattekar's HUD is locked except in Edit HUD, so the native
+	// client's @lockui enters or leaves Edit HUD (UAcEditHudDomain::HandleLockUiCommand); the retail backend's stays
+	// with its client. Edit HUD refuses while Original View hosts retail's UI, whose own layout command then runs;
+	// otherwise a refused line goes on to the session, which answers with where Edit HUD is.
+	const FAcBridgeReader* LockReader = OwnerDomain->Subsystem ? OwnerDomain->Subsystem->GetReader() : nullptr;
+	UAcEditHudDomain* EditHud = OwnerDomain->Subsystem ? OwnerDomain->Subsystem->GetDomain<UAcEditHudDomain>() : nullptr;
+	if (LockReader && LockReader->IsNative() && EditHud && EditHud->HandleLockUiCommand(Text))
+	{
 		return true;
 	}
 	const bool bClear = Words[0].Equals(TEXT("clear"), ESearchCase::IgnoreCase);

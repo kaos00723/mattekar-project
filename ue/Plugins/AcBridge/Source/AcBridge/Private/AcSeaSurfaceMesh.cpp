@@ -157,6 +157,16 @@ void AcSeaSurfaceMesh::BuildSpraySection(const FProcMeshSection& Water, TConstAr
 	}
 }
 
+void AcSeaSurfaceMesh::PadWaveBounds(UProceduralMeshComponent& Mesh)
+{
+	if (FProcMeshSection* Water = Mesh.GetProcMeshSection(0))
+	{
+		Water->SectionLocalBox = Water->SectionLocalBox.ExpandBy(FVector(0.0, 0.0, WaveBoundsPadCm));
+		// Recomputes the component bounds from the sections and pushes them to the render thread.
+		Mesh.SetProcMeshSection(0, *Water);
+	}
+}
+
 void AcSeaSurfaceMesh::AddSpray(UProceduralMeshComponent& Mesh, UMaterialInstanceDynamic& Surface,
 	TConstArrayView<uint8> SurfProximity)
 {

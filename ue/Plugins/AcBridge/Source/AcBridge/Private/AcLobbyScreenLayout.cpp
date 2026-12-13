@@ -609,6 +609,10 @@ void UAcLobbyScreen::BuildFooter(UVerticalBox& Root)
 {
 	Root.AddChildToVerticalBox(AcTextStyle::MakeRule(WidgetTree, TEXT("LobbyFooterRule")))
 		->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 8.0f));
+	SkippedUpdateText = AcLobbyText(*WidgetTree, TEXT("LobbySkippedUpdate"), FText::GetEmpty(),
+		EAcLobbyTextRole::Caption, true);
+	SkippedUpdateText->SetVisibility(ESlateVisibility::Collapsed);
+	Root.AddChildToVerticalBox(SkippedUpdateText)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
 	UHorizontalBox* Footer = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 		TEXT("LobbyFooter"));
 	Root.AddChildToVerticalBox(Footer);
@@ -621,6 +625,11 @@ void UAcLobbyScreen::BuildFooter(UVerticalBox& Root)
 	PrepareDatFolderButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandlePrepareDatFolder);
 	PrepareDatFolderButton->SetVisibility(ESlateVisibility::Collapsed);
 	Footer->AddChildToHorizontalBox(PrepareDatFolderButton)->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
+	CheckForUpdatesButton = AcLobbyButton(*WidgetTree, TEXT("LobbyCheckForUpdates"),
+		NSLOCTEXT("MattekarLobby", "CheckForUpdates", "Check for updates"), EAcUiButtonRole::Ghost);
+	CheckForUpdatesButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandleCheckForUpdates);
+	CheckForUpdatesButton->SetVisibility(ESlateVisibility::Collapsed);
+	Footer->AddChildToHorizontalBox(CheckForUpdatesButton)->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
 	// #7714: quiet, so Play is the action that reads first.
 	SettingsButton = AcLobbyButton(*WidgetTree, TEXT("LobbySettings"),
 		NSLOCTEXT("MattekarLobby", "Settings", "Settings"), EAcUiButtonRole::Ghost);

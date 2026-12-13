@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWinterSpindrift.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcWorldSet.h"
 #include "AcPrefabLightService.h"
@@ -283,15 +284,13 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		UE_LOG(LogAcWorldStream, Log, TEXT("[stream-retire] destroy %.1fms / %d actors | pending %d"),
 			Tick.StageMs[EStg::Retirement], RetiredCount, !RetiredActors.IsEmpty());
 	}
-	// Attach any completed terrain DF/card builds before the coherency gate: the attach only
-	// touches already-spawned actors, so it must not stall while presentation is incoherent.
+	// Maintain existing terrain DF/cards, interior overrides and animation during
+	// incoherent frames too. Powder can retire then, but needs a fresh frame to spawn.
 	DrainTerrainMeshRepresentation();
-	// Live re-apply for ac.InteriorCellAmbient (spawns read it once); also runs before the
-	// coherency gate -- it only touches already-spawned envcell actors.
 	ReapplyEnvCellInteriorAmbient();
 	ReapplyEnvCellDepthNudge();
-	// Already-spawned rigs only, so like the two above it runs before the coherency gate.
 	WakeAnimatedScenery();
+	if (WinterSpindrift) { WinterSpindrift->Tick(*this, Ctx); }
 	const FAcCoherentPresentationFrameV1& Presentation = Ctx.PresentationFrame();
 	if (!Presentation.bCoherent)
 	{

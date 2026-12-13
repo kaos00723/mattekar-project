@@ -149,7 +149,8 @@ void UAcBiomeResponsePresentationResolver::WriteBiomeMotionDrivers(UWorld* World
 	// The characters' parting presses replace the contact nudge (#2833): that nudge followed the stepped
 	// contact sample, so grass at the edge of its radius flickered as a character grazed it.
 	MotionResolver->WriteBiomeMotionDrivers(World, Assets ? Assets->BiomeMotionMPC : nullptr,
-		DeformationField, RestingPress, ViewAbsoluteCm, CVarCharacterPress.GetValueOnGameThread() == 0);
+		DeformationField, RestingPress, ViewAbsoluteCm, CVarCharacterPress.GetValueOnGameThread() == 0,
+		SurfaceResponse ? SurfaceResponse->GetWinterFootprints() : nullptr);
 }
 
 bool UAcBiomeResponsePresentationResolver::RegisterResponseGroups(

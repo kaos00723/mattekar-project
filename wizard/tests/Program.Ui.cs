@@ -353,7 +353,10 @@ internal static partial class Program
             "2026.10.02.1", "2026.09.27.1", RootTooLongProblem));
         yield return ("14c-newer-setup-needed", MainWindow.NewerSetupNeededDialog("2026.09.27.1",
             new NewerSetupNeededException(PlayerRelease.NewerSetupNeeded("2026.10.02.1")).Message));
-        yield return ("14d-incomplete-dats", new IncompleteDatsPrompt(1));
+        yield return ("14f-check-for-updates", MainWindow.CheckRequestedDialog(
+            "You have the latest Mattekar (2026.10.02.1)."));
+        yield return ("14d-incomplete-dats",new IncompleteDatsPrompt(1));
+        yield return ("14e-system-check", new SystemCheckPrompt(OldPascalDriverReport()));
         yield return ("15-terms-and-licences", CodexDialog.TermsAndLicences());
         yield return ("16-uninstall-prompt", new UninstallPrompt(PlayerLayout.DefaultRoot, hasSettings: true));
         yield return ("17-uninstalling", new UninstallProgress());

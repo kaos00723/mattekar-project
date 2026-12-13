@@ -19,8 +19,8 @@ def build():
     material,mesh=result['material'],result['mesh']
     from autumn_birch_material import build as build_material
     build_material(material)
-    from seasonal_vegetation_material import bare_broadleaf
-    bare_broadleaf(material,'uv')  # the winter bare crown (ADR 0062)
+    import seasonal_vegetation_material
+    seasonal_vegetation_material.apply(material, 'temperate-green-birch')
     editor=unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     settings=mesh.get_editor_property('nanite_settings')
     settings.enabled=False

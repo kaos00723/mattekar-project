@@ -55,21 +55,33 @@ public:
 	/** An enclosed cell's static feels the dungeon breeze instead, so it sways after all. Its shadow
 	 *  stays cached: a small sway should not redraw the rigid room's shadow pages every frame. */
 	void AddEnclosedWorldArt(UStaticMeshComponent& Mesh);
-	/** Tracks biome dressing; dressing without visible authored motion never evaluates WPO. */
-	void AddGroundCover(UStaticMeshComponent& Mesh, bool bVisibleMotion);
+	/** Winter burial needs vertex offsets even on still dressing. */
+	void AddGroundCover(UStaticMeshComponent& Mesh, bool bVisibleMotion, bool bWinterBurial = false);
+	/** Preserve a regional kit's own per-instance cutoff outside Winter. */
+	void AddRegionalGroundCover(UStaticMeshComponent& Mesh);
+	/** Bind after the root affinity is known and the scenery batch is complete. */
+	void BindWinterTree(UStaticMeshComponent& Mesh, float StaticAffinity = 0.0f);
 
 private:
 	struct FTracked
 	{
 		bool bTree = false;
 		bool bVisibleMotion = false;
+		int32 WinterWindIndex = INDEX_NONE;
+		int32 RegionalCutoffCm = 0;
 		/** Fixed at tracking (#8049), so removals and additions never move a caster past a sweep's slice. */
 		uint32 Slice = 0;
+		FName LeafyTree = NAME_None;
+		bool bBare = false;
 	};
 
+	void UpdateTree(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBare, bool bStaging);
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<class UStaticMesh>> LeafyTrees;
+
 	void Track(UStaticMeshComponent& Mesh, const FTracked& Entry);
-	static void Apply(UStaticMeshComponent& Mesh, const FTracked& Entry, const FVector& Camera,
-		float GroundCoverRadius, float TreeRadius);
+	void Apply(UStaticMeshComponent& Mesh, const FTracked& Entry, const FVector& Camera,
+		float GroundCoverRadius, float TreeRadius) const;
 
 	TMap<TWeakObjectPtr<UStaticMeshComponent>, FTracked> Tracked;
 	/** Components whose wind radius a spell's wake raised (#4951; AcVegetationWind::WakeRadiusCm): each is set

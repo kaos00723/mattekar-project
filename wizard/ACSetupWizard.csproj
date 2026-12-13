@@ -10,6 +10,8 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- SystemCheck's DirectX 12 probe calls the COM vtables directly (#8128). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Player-facing branding (ADR 0007): Mattekar exe name + icon. The internal
          namespace/csproj stay ACSetupWizard (out of scope per the ADR). -->
     <AssemblyName>MattekarSetup</AssemblyName>

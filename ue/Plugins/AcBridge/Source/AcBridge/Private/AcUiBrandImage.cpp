@@ -13,13 +13,15 @@ namespace AcUiBrandImage
 {
 	static const TCHAR* const EmblemFile = TEXT("mattekar_emblem.png");
 	static const TCHAR* const MonoEmblemFile = TEXT("mattekar_emblem_mono.png");
+	static const TCHAR* const WinterHatFile = TEXT("mattekar_emblem_winter_hat.png");
 
 	FString BrandDirectory()
 	{
 		return FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Slate/Brand/Mattekar"));
 	}
 
-	static bool MakeFileBrush(const FString& Directory, const TCHAR* File, float Size, FSlateBrush& OutBrush)
+	static bool MakeFileBrush(const FString& Directory, const TCHAR* File, const TCHAR* What, float Size,
+		FSlateBrush& OutBrush)
 	{
 		const FString Path = FPaths::Combine(Directory, File);
 		// Slate draws a file brush only when a style registered it (or it is dynamically loaded), so
@@ -32,7 +34,7 @@ namespace AcUiBrandImage
 			Reported.Add(Path, &bAlreadyReported);
 			if (!bAlreadyReported)
 			{
-				UE_LOG(LogAcUi, Warning, TEXT("Brand: %s not found or unreadable; the emblem is not shown"), *Path);
+				UE_LOG(LogAcUi, Warning, TEXT("Brand: %s not found or unreadable; %s is not shown"), *Path, What);
 			}
 			return false;
 		}
@@ -52,11 +54,16 @@ namespace AcUiBrandImage
 
 	bool MakeEmblemBrush(const FString& Directory, float Size, FSlateBrush& OutBrush)
 	{
-		return MakeFileBrush(Directory, EmblemFile, Size, OutBrush);
+		return MakeFileBrush(Directory, EmblemFile, TEXT("the emblem"), Size, OutBrush);
 	}
 
 	bool MakeMonoEmblemBrush(const FString& Directory, float Size, FSlateBrush& OutBrush)
 	{
-		return MakeFileBrush(Directory, MonoEmblemFile, Size, OutBrush);
+		return MakeFileBrush(Directory, MonoEmblemFile, TEXT("the emblem"), Size, OutBrush);
+	}
+
+	bool MakeWinterHatBrush(const FString& Directory, float Size, FSlateBrush& OutBrush)
+	{
+		return MakeFileBrush(Directory, WinterHatFile, TEXT("the Winter hat"), Size, OutBrush);
 	}
 }

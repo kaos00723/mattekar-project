@@ -7,5 +7,7 @@ class UStaticMeshComponent;
 
 namespace AcPlankDock
 {
-	void Bind(UStaticMeshComponent& Source, const FAcScenePlacement& Piece, TConstArrayView<FAcScenePlacement> Block);
+	/** Returns the dock's shore ramp, if any, for sampling the climate on land. */
+	const FAcScenePlacement* Bind(UStaticMeshComponent& Source, const FAcScenePlacement& Piece,
+		TConstArrayView<FAcScenePlacement> Block);
 }

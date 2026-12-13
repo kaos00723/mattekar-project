@@ -85,6 +85,40 @@ bool FAcCameraOrbitGestureTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCameraOrbitRefusalTest,
+	"Mattekar.Camera.OrbitRefusal",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCameraOrbitRefusalTest::RunTest(const FString&)
+{
+	// #8164: a left press that will not orbit names its gate once it is dragged, once, and not too often.
+	FAcCameraOrbitRefusal Refusal;
+	TestTrue(TEXT("Nothing noted reports nothing"), Refusal.TakeDragReason(FVector2D(50.0, 0.0), true, 0.0).IsEmpty());
+	Refusal.Note(TEXT("pressed on a HUD panel"));
+	TestTrue(TEXT("A click-sized move is not an orbit attempt"),
+		Refusal.TakeDragReason(FVector2D(5.0, 0.0), true, 1.0).IsEmpty());
+	TestEqual(TEXT("Past the orbit threshold the gate is named"),
+		Refusal.TakeDragReason(FVector2D(2.0, 0.0), true, 1.0), FString(TEXT("pressed on a HUD panel")));
+	TestTrue(TEXT("Once per press"), Refusal.TakeDragReason(FVector2D(20.0, 0.0), true, 1.0).IsEmpty());
+
+	Refusal.Note(TEXT("pressed on a Decal window"));
+	TestTrue(TEXT("A second refused drag soon after stays quiet"),
+		Refusal.TakeDragReason(FVector2D(20.0, 0.0), true, 2.0).IsEmpty());
+	Refusal.Note(TEXT("input held back by text_entry"));
+	TestEqual(TEXT("A later refused drag reports again"),
+		Refusal.TakeDragReason(FVector2D(20.0, 0.0), true, 20.0), FString(TEXT("input held back by text_entry")));
+
+	Refusal.Note(TEXT("pressed on a HUD panel"));
+	TestTrue(TEXT("Moving with the button up forgets the press"),
+		Refusal.TakeDragReason(FVector2D(1.0, 0.0), false, 40.0).IsEmpty());
+	TestTrue(TEXT("A forgotten press never reports"), Refusal.TakeDragReason(FVector2D(20.0, 0.0), true, 40.0).IsEmpty());
+	Refusal.Note(TEXT("pressed on a HUD panel"));
+	Refusal.Clear();
+	TestTrue(TEXT("An accepted press clears the refusal"),
+		Refusal.TakeDragReason(FVector2D(20.0, 0.0), true, 60.0).IsEmpty());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCameraOrbitReturnTest,
 	"Mattekar.Camera.OrbitReturn",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

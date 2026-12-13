@@ -292,6 +292,17 @@ public:
 	bool CanPrepareDatFolder() const;
 	/** Hand that folder to the installed Setup (--prepare-dat-folder); Play is off until Setup closes. */
 	bool PrepareDatFolder();
+	/** #8201: an installed release whose Setup is not already checking, so Check for updates can run. */
+	bool CanCheckForUpdates() const;
+	/**
+	 * Check for updates: the installed Setup checks the channel as the player asked (--check-for-updates), offering
+	 * a version they chose to skip. Once it has installed an update, restarts into it instead.
+	 */
+	bool CheckForUpdates();
+	/** A check installed an update: the next CheckForUpdates restarts Mattekar into it. */
+	bool IsUpdateInstalled() const { return bUpdateInstalled; }
+	/** The newer version the player chose to skip at the launch-time update prompt, or empty. */
+	const FString& GetSkippedUpdateVersion() const { return SkippedUpdateVersion; }
 	/**
 	 * Character select's "Server list", or Cancel during a login: the host closes the client gracefully
 	 * (CLOSE_CLIENT), then answers CLIENT_CLOSED (or FAILED for a cancelled login) once it has exited.
@@ -328,6 +339,11 @@ public:
 	void HandleMessageForTests(const FAcLobbyMessage& Message);
 	/** Tests: say this DAT folder has no prepared content, as a failed stamp check does. */
 	void OfferPrepareDatFolderForTests(const FString& DatDirectory) { OfferPrepareDatFolder(DatDirectory); }
+	/** Tests: the skipped version update.json's text names, when it is newer than InstalledVersion. */
+	static FString FindSkippedUpdateVersionForTests(const FString& UpdateJson, const FString& InstalledVersion)
+	{
+		return FindSkippedUpdateVersion(UpdateJson, InstalledVersion);
+	}
 	/** Tests: end a Setup handoff for that folder as Setup's exit would. */
 	void FinishPrepareDatFolderForTests(const FString& DatDirectory, bool bPrepared)
 	{
@@ -371,6 +387,12 @@ private:
 	void OfferPrepareDatFolder(const FString& DatDirectory);
 	void TickPrepareDatFolder();
 	void FinishPrepareDatFolder(const FString& DatDirectory, bool bPrepared);
+	static FString FindSkippedUpdateVersion(const FString& UpdateJson, const FString& InstalledVersion);
+	/** Re-read update.json's skipped version (the launch-time prompt or a check may have changed it). */
+	void RefreshSkippedUpdate();
+	void TickUpdateCheck();
+	/** Start the front door (which plays the current version) and quit this game. */
+	void RestartIntoUpdate();
 	bool CloseNative();
 	void LoadStore();
 	bool SaveStore();
@@ -422,6 +444,12 @@ private:
 	/** The Setup preparing PreparingDatDirectory, while it runs (Play is off). */
 	FProcHandle PrepareProcess;
 	FString PreparingDatDirectory;
+	/** #8201: the installed Setup (empty outside an installed release), found once at start. */
+	FString InstalledSetup;
+	/** The Setup checking for updates, while it runs. */
+	FProcHandle UpdateProcess;
+	FString SkippedUpdateVersion;
+	bool bUpdateInstalled = false;
 	/** The reader was connected since this login's READY (its loss is the client going away). */
 	bool bConnectedSinceReady = false;
 	/** The reader's connection as last seen (a change refreshes the screen). */

@@ -17,7 +17,7 @@ def build(asset='temperate-twin-trunk-broadleaf', material_name='M_temperate_twi
         'TREE_MATERIAL':material_name,'TREE_BARK':False})
     material,mesh=result['material'],result['mesh']
     from twin_trunk_tree_material import build as build_material
-    build_material(material)
+    build_material(material, asset)
     editor=unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     settings=mesh.get_editor_property('nanite_settings')
     settings.enabled=False

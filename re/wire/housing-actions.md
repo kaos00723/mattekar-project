@@ -50,8 +50,12 @@ subcommand: `abandon`, `boot`, `guest`, `recall`, `storage`, `open`, `close`, `h
 subcommand sends; the client checks no ownership first, and the server's own text or WeenieError
 reports a refusal (ACE's no-house refusal for a player without a house).
 
-`/house recall`, `/house re`, `/hor` and `/hr` send Recall to House (0x0262).
-Native chat uses the same action without waiting for a house profile or
+`/house recall`, `/house re`, `/hor` and `/hr` send Recall to House (0x0262)
+through `DoHouseRecall` (`0x571220`). `/house mansion_recall`, `/house alleg_recall`,
+`/house ma`, `/hom` and `/hoa` send Recall to Mansion (0x0278) through
+`DoMansionRecall` (`0x571280`). Both handlers refuse any word after the command
+with the local House help pointer (type `0x1A`) and send nothing.
+Native chat uses the same actions without waiting for a house profile or
 refreshing the guest list. The server decides whether the recall can proceed.
 
 `/house open` and `/house close` send Set Open House Status (0x0247), with

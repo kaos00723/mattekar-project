@@ -2,42 +2,60 @@
 
 #include "AcSeasonTypes.h"
 #include "Containers/UnrealString.h"
+#include "Misc/Optional.h"
 
 class FConfigFile;
 
 /**
- * The saved Season choice (#8025, ADR 0062): Off, Winter or Spring, kept as the optional SeasonChoice token in the
- * MattekarUser v7 layer beside the legacy bWinterEnabled checkbox. The token is not a UPROPERTY, so no shipped
- * default can hide a legacy true and the config writer never elides it.
+ * The saved season setting (ADR 0062 sections 1 and 11): the optional SeasonSchedule, SeasonPace and SeasonChoice
+ * tokens in the MattekarUser v7 layer beside the legacy bWinterEnabled checkbox. The tokens are not UPROPERTYs, so
+ * no shipped default can hide a legacy true and the config writer never elides them. Persisted tokens are a
+ * contract: additive only, never repurposed.
  */
 namespace MattekarSeasonChoice
 {
 	inline constexpr const TCHAR* Key = TEXT("SeasonChoice");
+	inline constexpr const TCHAR* ScheduleKey = TEXT("SeasonSchedule");
+	inline constexpr const TCHAR* PaceKey = TEXT("SeasonPace");
+	/** SeasonChoice under Automatic: an older build shows it as Off and keeps it, so its own Off stays distinct. */
+	inline constexpr const TCHAR* AutomaticChoiceToken = TEXT("Auto");
 
 	/** What a profile on disk asks for. */
 	struct FResolved
 	{
-		EAcSeason Season = EAcSeason::Default;
-		/** An unknown token, kept verbatim until the player changes or resets Season; empty otherwise. */
-		FString PreservedToken;
-		/** The profile holds a SeasonChoice token (valid or not); false when only the legacy checkbox speaks. */
+		FAcSeasonSetting Setting;
+		FAcSeasonPreservedTokens Preserved;
+		/** The profile holds any season token (valid or not); false when only the legacy checkbox speaks. */
 		bool bExplicit = false;
 	};
 
-	const TCHAR* ToToken(EAcSeason Season);
-	/** Off, Winter or Spring (case and surrounding space ignored); false for anything else. */
-	bool ParseToken(const FString& Token, EAcSeason& OutSeason);
+	/** SeasonChoice's token for a chosen season, or Off for none. */
+	const TCHAR* ToChoiceToken(const TOptional<EAcCalendarSeason>& Season);
+	/** Off (unset), Winter, Spring, Summer or Autumn (case and surrounding space ignored); false for anything else. */
+	bool ParseChoiceToken(const FString& Token, TOptional<EAcCalendarSeason>& OutSeason);
+	const TCHAR* ToScheduleToken(EAcSeasonMode Mode);
+	const TCHAR* ToPaceToken(EAcSeasonPace Pace);
 
 	/**
-	 * Resolve the choice by actual key presence: a valid token wins (an explicit Off beats a legacy true); with no
-	 * token the legacy checkbox decides (true is Winter, false or absent Off); an unknown token presents Off and is
-	 * preserved.
+	 * Resolve the setting by actual key presence (ADR 0062 section 11). SeasonChoice decides the mode: a season is
+	 * Choose with that season and Off is Off whatever SeasonSchedule says (an older build's edit wins), Auto is
+	 * Automatic; with no SeasonChoice the legacy checkbox decides (true is Choose Winter, anything else Automatic).
+	 * No SeasonPace is Real. An unknown token presents as its part's fallback (SeasonChoice Off, SeasonSchedule
+	 * beside Auto Automatic, SeasonPace Real) and is preserved.
 	 */
 	FResolved Resolve(const FConfigFile& UserLayer, const TCHAR* Section, bool bLegacyWinter);
 
 	/**
-	 * Write the explicit choice (or the preserved unknown token) and mirror bWinterEnabled true only for Winter, so
-	 * an older build's checkbox falls back safely.
+	 * Keep each preserved token only while the part of Setting it presents as is unchanged, so a player's change drops
+	 * it.
 	 */
-	void Write(FConfigFile& UserLayer, const TCHAR* Section, EAcSeason Season, const FString& PreservedToken);
+	FAcSeasonPreservedTokens KeepPreserved(const FAcSeasonSetting& Setting, const FAcSeasonPreservedTokens& Preserved);
+
+	/**
+	 * Write the three tokens (a preserved unknown one verbatim). SeasonChoice holds the chosen season under Choose,
+	 * Auto under Automatic and Off under Off, and bWinterEnabled mirrors a chosen Winter, so an older build shows the
+	 * player's chosen season and Off for Automatic.
+	 */
+	void Write(FConfigFile& UserLayer, const TCHAR* Section, const FAcSeasonSetting& Setting,
+		const FAcSeasonPreservedTokens& Preserved);
 }

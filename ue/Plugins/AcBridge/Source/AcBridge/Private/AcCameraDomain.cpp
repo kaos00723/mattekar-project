@@ -19,7 +19,6 @@
 #include "AcObjectMirror.h"
 #include "AcOriginalViewCamera.h"
 #include "AcEffectsDomain.h"
-#include "AcSurfaceResponseDomain.h"
 #include "MattekarModernBehaviours.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcMeshCollision.h"
@@ -149,7 +148,6 @@ void UAcCameraDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Subsystem = &Owner;
 	Mirror = Owner.GetDomain<UAcObjectMirror>();
-	SurfaceResponse = Owner.GetDomain<UAcSurfaceResponseDomain>();
 	Effects = Owner.GetDomain<UAcEffectsDomain>();
 	// Registered before this domain (ADR 0010 backward-only access): it computes this frame's
 	// cinematic pose first, and this domain applies it to its own camera actor.
@@ -162,7 +160,6 @@ void UAcCameraDomain::Deinitialize()
 	OnBridgeLost();
 	Cinematic = nullptr;
 	Input = nullptr;
-	SurfaceResponse = nullptr;
 	Effects = nullptr;
 	Mirror = nullptr;
 	Subsystem = nullptr;
@@ -419,34 +416,6 @@ bool UAcCameraDomain::ResolveCollision(UWorld* World, const FVector& Pivot, cons
 		bBlocked = true;
 	}
 	return bBlocked;
-}
-
-bool UAcCameraDomain::ResolveSnowCollision(UWorld* World, AActor* PlayerActor,
-	FVector& InOutLocation)
-{
-	if (!World || !SurfaceResponse) { return false; }
-	const FIntVector Origin = World->OriginLocation;
-	const FVector2D AbsoluteWorldXY(InOutLocation.X + Origin.X, InOutLocation.Y + Origin.Y);
-	const float SnowHeightCm = SurfaceResponse->GetSnowCameraCollisionHeightCm(AbsoluteWorldXY);
-	if (SnowHeightCm <= KINDA_SMALL_NUMBER) { return false; }
-
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(AcCameraSnowCollision), /*bTraceComplex*/ true);
-	Params.bReturnFaceIndex = true;
-	if (PlayerActor) { Params.AddIgnoredActor(PlayerActor); }
-	FHitResult GroundHit;
-	const FVector TraceStart = InOutLocation + FVector(0.0f, 0.0f, SnowHeightCm + 100.0f);
-	const FVector TraceEnd = InOutLocation - FVector(0.0f, 0.0f, 2500.0f);
-	if (!World->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_Camera, Params) ||
-		!IsCameraOccluder(GroundHit))
-	{
-		return false;
-	}
-	const float SlopeT = FMath::Clamp((GroundHit.ImpactNormal.Z - 0.35f) / (0.90f - 0.35f), 0.0f, 1.0f);
-	const float SlopeGate = SlopeT * SlopeT * (3.0f - 2.0f * SlopeT);
-	const float SnowSurfaceZ = GroundHit.Location.Z + SnowHeightCm * SlopeGate + CollisionSkinCm;
-	if (InOutLocation.Z >= SnowSurfaceZ) { return false; }
-	InOutLocation.Z = SnowSurfaceZ;
-	return true;
 }
 
 void UAcCameraDomain::UpdatePlayerFade(uint32 PlayerGuid, float TargetDissolve, float Dt)
@@ -758,11 +727,9 @@ void UAcCameraDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		// Map mode looks down on the surface from over its trees and roofs, as retail's does; in a dungeon the ceiling
 		// still holds it.
 		const bool bIgnoreWorldCollision = bMapMode && !bDungeon;
-		const bool bWorldOccluded = !bIgnoreWorldCollision &&
+		const bool bOccluded = !bIgnoreWorldCollision &&
 			ResolveCollision(Ctx.World, Pivot, Desired, Player, Resolved,
 				FMath::Max(CVarCameraCollisionRadiusCm.GetValueOnGameThread(), 0.0f), CollisionSkinCm);
-		const bool bSnowOccluded = ResolveSnowCollision(Ctx.World, Player, Resolved);
-		const bool bOccluded = bWorldOccluded || bSnowOccluded;
 		const float CollisionDistance = FVector::Distance(Pivot, Resolved);
 		// Snap inward to respect blockers, but ease back out along the current arm.
 		// Interpolating world positions here would reintroduce the orbit wobble.

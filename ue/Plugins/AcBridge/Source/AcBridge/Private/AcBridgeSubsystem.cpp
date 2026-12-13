@@ -315,6 +315,7 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// this frame's UAcObjectMirror (emitter transforms), UAcCameraDomain (listener pose), and the
 	// UAcWeatherDomain/UAcSurfaceResponseDomain seam + shelter -- all registered before it -- and
 	// still sits before UAcLegacyViewDomain, which will consume its audio readiness (backward-only).
+	// The Winter wind mix accepts Lighting's previous-frame night blend for its slow dusk fade.
 	Domains.Add(NewObject<UAcAudioDomain>(this));
 	// Weather publishes its lighting overlay before lighting composes it with the
 	// authoritative client day/night baseline in the same frame (ADR 0015 P7).

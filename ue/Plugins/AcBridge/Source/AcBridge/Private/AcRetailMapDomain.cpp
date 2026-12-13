@@ -4,7 +4,6 @@
 #include "AcBridgeReaderTypes.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
-#include "AcCore/AcDatContainer.h"
 #include "AcCore/AcDatRegionCalendar.h"
 #include "AcCore/AcPlayerDescription.h"
 #include "AcFrameContext.h"
@@ -14,6 +13,7 @@
 #include "AcMessageShadowDomain.h"
 #include "AcOriginalViewUiAppearance.h"
 #include "AcOriginalViewUiLayout.h"
+#include "AcRegionCalendarSource.h"
 #include "AcRetailHouseReport.h"
 #include "AcRetailUiDomain.h"
 #include "AcRetailWindowSurface.h"
@@ -23,7 +23,6 @@
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 #include "ac_bridge_protocol.h"
-#include <filesystem>
 
 FIntPoint AcMapRetail::PlaceMarker(double EastWest, double NorthSouth, const FIntPoint& MarkerSize)
 {
@@ -274,7 +273,7 @@ void UAcRetailMapDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		else if (const TOptional<FAcRetailMapPlayer> Player = ReadPlayer(Ctx))
 		{
-			Refresh(*Player, Subsystem->GetHousingModel(), ReadGameTime(Ctx));
+			Refresh(*Player, Subsystem->GetHousingModel(), AcRegionCalendarSource::ReadGameTime(Ctx));
 			NextRefreshSeconds = Now + AcMapRetail::RefreshSeconds;
 		}
 	}
@@ -396,45 +395,11 @@ TOptional<FAcRetailMapPlayer> UAcRetailMapDomain::ReadPlayer(const FAcFrameConte
 	return Player;
 }
 
-TOptional<double> UAcRetailMapDomain::ReadGameTime(const FAcFrameContextV2& Ctx)
-{
-	// The bridge publishes the client's Timer::cur_time, the clock its GameTime runs on (synchronized to the server's);
-	// the native session publishes its own synchronized clock.
-	const AcLighting* Lighting = Ctx.Frame ? &Ctx.Frame->header.lighting : nullptr;
-	if (!Lighting || (Lighting->flags & AC_LIGHTING_STATE_VALID) == 0u || !FMath::IsFinite(Lighting->game_time))
-	{
-		return {};
-	}
-	return Lighting->game_time;
-}
-
-const AcCore::FRegionCalendar* UAcRetailMapDomain::FindCalendar()
-{
-	if (!bCalendarReadAttempted)
-	{
-		bCalendarReadAttempted = true;
-		const FString Directory = FindOriginalViewDatDirectory(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()));
-		AcCore::FDatContainer Portal;
-		const TSharedRef<AcCore::FRegionCalendar> Read = MakeShared<AcCore::FRegionCalendar>();
-		if (!Directory.IsEmpty() && Portal.Open(std::filesystem::path(*Directory) / "client_portal.dat") &&
-			AcCore::ReadDatRegionCalendar(Portal, *Read))
-		{
-			Calendar = Read;
-		}
-		else
-		{
-			UE_LOG(LogAcBridge, Warning, TEXT("Retail map: no region calendar in the portal DAT in '%s'; no date or time."),
-				*Directory);
-		}
-	}
-	return Calendar.Get();
-}
-
 void UAcRetailMapDomain::Refresh(const FAcRetailMapPlayer& Player, const UAcHousingModel* Housing,
 	const TOptional<double>& GameTime)
 {
 	namespace Retail = AcMapRetail;
-	Window->SetText(Retail::DateTimeLabel, Retail::FormatDateTimeLabel(FindCalendar(), GameTime));
+	Window->SetText(Retail::DateTimeLabel, Retail::FormatDateTimeLabel(AcRegionCalendarSource::Find(), GameTime));
 	// Any EnvCell (a dungeon or an interior): the coordinates are blank and the player's marker hides.
 	if (Player.bOutside)
 	{

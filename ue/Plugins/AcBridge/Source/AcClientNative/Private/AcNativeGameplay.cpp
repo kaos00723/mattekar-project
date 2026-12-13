@@ -241,19 +241,39 @@ static bool ParseHouseChatCommand(FStringView Verb, FStringView Arguments, FAcNa
 	const bool bHouseList = Verb.Equals(TEXT("hslist"), ESearchCase::IgnoreCase);
 	const bool bRecallAlias = Verb.Equals(TEXT("hor"), ESearchCase::IgnoreCase) ||
 		Verb.Equals(TEXT("hr"), ESearchCase::IgnoreCase);
-	if (!bHouseList && !bRecallAlias && !Verb.Equals(TEXT("house"), ESearchCase::IgnoreCase) &&
-		!Verb.Equals(TEXT("hou"), ESearchCase::IgnoreCase))
+	// Retail registers /hom and /hoa to DoMansionRecall (0x571280), as /hor and /hr reach DoHouseRecall.
+	const bool bMansionAlias = Verb.Equals(TEXT("hom"), ESearchCase::IgnoreCase) ||
+		Verb.Equals(TEXT("hoa"), ESearchCase::IgnoreCase);
+	const bool bHouseVerb = Verb.Equals(TEXT("house"), ESearchCase::IgnoreCase) ||
+		Verb.Equals(TEXT("hou"), ESearchCase::IgnoreCase);
+	if (!bHouseList && !bRecallAlias && !bMansionAlias && !bHouseVerb)
 	{
 		return false;
 	}
 	TArray<FString> Words;
 	FString(Arguments).ParseIntoArray(Words, TEXT(" "), true);
 	const FStringView Subcommand = Words.IsEmpty() ? FStringView{} : FStringView(Words[0]);
-	if (bRecallAlias || (!bHouseList && (Subcommand.Equals(TEXT("recall"), ESearchCase::IgnoreCase) ||
-		Subcommand.Equals(TEXT("re"), ESearchCase::IgnoreCase))))
+	const auto IsSubcommand = [bHouseVerb, Subcommand](std::initializer_list<const TCHAR*> Names)
 	{
+		return bHouseVerb && Algo::AnyOf(Names, [Subcommand](const TCHAR* Name)
+			{ return Subcommand.Equals(Name, ESearchCase::IgnoreCase); });
+	};
+	const bool bHouseRecall = bRecallAlias || IsSubcommand({TEXT("recall"), TEXT("re")});
+	const bool bMansionRecall = bMansionAlias || IsSubcommand({TEXT("mansion_recall"), TEXT("alleg_recall"), TEXT("ma")});
+	if (bHouseRecall || bMansionRecall)
+	{
+		// Both recall handlers send their header-only action, or refuse any word after the command with the
+		// House help pointer and send nothing.
 		Out.House.Emplace();
-		Out.House->Type = AcCore::EHousingActionType::RecallHouse;
+		if (Words.Num() > (bHouseVerb ? 1 : 0))
+		{
+			Out.House->Notice = AcCore::EHouseCommandNotice::Usage;
+		}
+		else
+		{
+			Out.House->Type = bHouseRecall ? AcCore::EHousingActionType::RecallHouse
+				: AcCore::EHousingActionType::RecallMansion;
+		}
 		return true;
 	}
 	if (bHouseList || Subcommand.Equals(TEXT("available"), ESearchCase::IgnoreCase))
@@ -301,7 +321,15 @@ static bool ParseHouseChatCommand(FStringView Verb, FStringView Arguments, FAcNa
 		}
 		return true;
 	}
-	if (Subcommand.Equals(TEXT("boot"), ESearchCase::IgnoreCase))
+	if (IsSubcommand({TEXT("boot_all"), TEXT("remove_all")}))
+	{
+		// DoHouse sends Boot Everyone for either word and ignores any after it (#8173).
+		Out.House.Emplace();
+		Out.House->Type = AcCore::EHousingActionType::BootAll;
+		return true;
+	}
+	// DoHouse sends "remove" to DoHouseBoot too.
+	if (IsSubcommand({TEXT("boot"), TEXT("remove")}))
 	{
 		Out.House.Emplace();
 		Words.RemoveAt(0);
@@ -322,13 +350,9 @@ static bool ParseHouseChatCommand(FStringView Verb, FStringView Arguments, FAcNa
 		}
 		return true;
 	}
-	// Recognised stock operations can have separate native routes or be unavailable as commands.
+	// Abandonment opens its two questions through AcParseNativeClientQuestion, before this parser.
 	// Only bare /house and unknown subcommands take the stock local usage path here.
-	static constexpr const TCHAR* OtherHouseOperations[] = {
-		TEXT("mansion_recall"), TEXT("alleg_recall"), TEXT("ma"), TEXT("remove"),
-		TEXT("boot_all"), TEXT("remove_all"), TEXT("abandon")};
-	if (Algo::AnyOf(OtherHouseOperations, [Subcommand](const TCHAR* Name)
-		{ return Subcommand.Equals(Name, ESearchCase::IgnoreCase); }))
+	if (IsSubcommand({TEXT("abandon")}))
 	{
 		return false;
 	}
@@ -393,6 +417,142 @@ static FAcNativeCorpsePermissionCommand ParseCorpsePermission(bool bPermit, cons
 	return {Action, Name.Mid(NameStart)};
 }
 
+/** DoCommand's lookup key: the word after the prefix without trailing commas, and where its arguments start. */
+static FStringView FindCommandVerb(const FString& Line, int32& OutArgumentStart)
+{
+	if (!Line.FindChar(TEXT(' '), OutArgumentStart))
+	{
+		OutArgumentStart = Line.Len();
+	}
+	int32 VerbEnd = OutArgumentStart;
+	while (VerbEnd > 1 && Line[VerbEnd - 1] == TEXT(','))
+	{
+		--VerbEnd;
+	}
+	return FStringView(*Line + 1, VerbEnd - 1);
+}
+
+TOptional<EAcNativeClientQuestionAction> AcParseNativeClientQuestion(const FString& Command)
+{
+	const FString Line = Command.TrimStartAndEnd();
+	if (Line.Len() < 2 || (Line[0] != TEXT('/') && Line[0] != TEXT('@')))
+	{
+		return {};
+	}
+	int32 ArgumentStart = 0;
+	const FStringView Verb = FindCommandVerb(Line, ArgumentStart);
+	TArray<FString> Words;
+	Line.Mid(ArgumentStart).ParseIntoArray(Words, TEXT(" "), true);
+	// DoDie (0x580D60) asks only without arguments; DoHouse asks for "abandon" whatever follows it.
+	if (Verb.Equals(TEXT("die"), ESearchCase::IgnoreCase) && Words.IsEmpty())
+	{
+		return EAcNativeClientQuestionAction::Suicide;
+	}
+	if ((Verb.Equals(TEXT("house"), ESearchCase::IgnoreCase) || Verb.Equals(TEXT("hou"), ESearchCase::IgnoreCase)) &&
+		!Words.IsEmpty() && Words[0].Equals(TEXT("abandon"), ESearchCase::IgnoreCase))
+	{
+		return EAcNativeClientQuestionAction::AbandonHouse;
+	}
+	return {};
+}
+
+/**
+ * Retail's fixed replies to a wrong use of a command whose right use another route sends (#8173), the friends
+ * list, and pointers for the retail UI layout and render commands. Also /allegiance broadcast, which retail sends
+ * as /ab. False when the line is none of these.
+ */
+static bool ParseRetailCommandReply(FStringView Verb, const FString& Arguments, FAcNativeChatCommand& Out)
+{
+	TArray<FString> Words;
+	Arguments.ParseIntoArray(Words, TEXT(" "), true);
+	const auto Is = [Verb](const TCHAR* Name) { return Verb.Equals(Name, ESearchCase::IgnoreCase); };
+	const auto Notice = [&Out](const TCHAR* Text)
+	{
+		Out.Local = AcNativeLocalNotice(Text, 0x1A);
+		return true;
+	};
+	if ((Is(TEXT("allegiance")) || Is(TEXT("all"))) && !Words.IsEmpty() &&
+		(Words[0].Equals(TEXT("broadcast"), ESearchCase::IgnoreCase) || Words[0].Equals(TEXT("br"), ESearchCase::IgnoreCase)))
+	{
+		// DoAllegianceBroadcast: the remaining words on the legacy allegiance channel; none is an invalid command.
+		Words.RemoveAt(0);
+		Out.Text = FString::Join(Words, TEXT(" "));
+		if (Out.Text.IsEmpty())
+		{
+			Out.Usage = EAcNativeChatUsage::InvalidRoom;
+		}
+		else
+		{
+			Out.GroupChannel = EAcNativeGroupChatChannel::AllegianceBroadcast;
+		}
+		return true;
+	}
+	if ((Is(TEXT("ah")) || Is(TEXT("alh"))) && !Words.IsEmpty())
+	{
+		return Notice(TEXT("This command takes no arguments!")); // DoAllegianceHometown (0x56FCE0).
+	}
+	if (Is(TEXT("die")) && !Words.IsEmpty())
+	{
+		return Notice(TEXT("Please see @help die for more information on how to use this command."));
+	}
+	// The social parser sends every /friends form with a name; DoFriends (0x57C9D0) answers the rest.
+	const bool bFriendsAdd = Is(TEXT("friends_add"));
+	const bool bFriendsRemove = Is(TEXT("friends_remove"));
+	if (bFriendsAdd || bFriendsRemove || Is(TEXT("friends")))
+	{
+		const FString Subcommand = bFriendsAdd ? FString(TEXT("add")) : bFriendsRemove ? FString(TEXT("remove"))
+			: Words.IsEmpty() ? FString() : Words[0];
+		if (Subcommand.Equals(TEXT("add"), ESearchCase::IgnoreCase))
+		{
+			return Notice(TEXT("You must specify the name of the friend you wish to add."));
+		}
+		if (Subcommand.Equals(TEXT("remove"), ESearchCase::IgnoreCase))
+		{
+			return Notice(TEXT("You must specify the name of the friend you wish to remove."));
+		}
+		// The bare list and "online" print the panel's list. Retail sends "old" to the external UI control
+		// (Proto_UI::SendFriendsCommand 0xF7CD), which native has none of, so it prints the whole list too.
+		const bool bOnline = Subcommand.Equals(TEXT("online"), ESearchCase::IgnoreCase);
+		if (Subcommand.IsEmpty() || bOnline || Subcommand.Equals(TEXT("old"), ESearchCase::IgnoreCase))
+		{
+			FAcNativeLocalCommand List;
+			List.Kind = EAcNativeLocalCommand::Friends;
+			List.bOnlineOnly = bOnline;
+			Out.Local = MoveTemp(List);
+			return true;
+		}
+		return Notice(TEXT("Invalid friends command specified."));
+	}
+	// Retail's UI layout files and its render options drive the retail client's own UI and renderer. Mattekar's
+	// HUD keeps its layout per character and draws the world itself, so these point at the settings that do
+	// the same. The chat window turns @lockui into Edit HUD before the line gets here.
+	const auto Pointer = [&Out](const TCHAR* Text)
+	{
+		Out.Local = AcNativeLocalNotice(Text, 0);
+		return true;
+	};
+	if (Is(TEXT("saveui")) || Is(TEXT("saveautoui")))
+	{
+		return Pointer(TEXT("Mattekar saves each character's HUD layout as you change it. To share it with your other ")
+			TEXT("characters, use Save as Account Default in Settings > Interface > HUD Layout."));
+	}
+	if (Is(TEXT("loadui")) || Is(TEXT("loadautoui")))
+	{
+		return Pointer(TEXT("Mattekar keeps one HUD layout for each character. To change it, use Copy Layout From, ")
+			TEXT("Revert to Account Default or Reset HUD Layout in Settings > Interface > HUD Layout."));
+	}
+	if (Is(TEXT("lockui")))
+	{
+		return Pointer(TEXT("The HUD stays locked except in Edit HUD. Open Edit HUD from Settings > Interface > HUD Layout."));
+	}
+	if (Is(TEXT("render")))
+	{
+		return Pointer(TEXT("Mattekar draws the world with its own renderer, so @render changes nothing. Set how far the ")
+			TEXT("world draws with Land Distance in Settings > Graphics."));
+	}
+	return false;
+}
+
 EAcNativeGameplayResult AcParseNativeChatCommand(const FString& Command, FAcNativeChatCommand& Out)
 {
 	Out = {};
@@ -422,16 +582,7 @@ EAcNativeGameplayResult AcParseNativeChatCommand(const FString& Command, FAcNati
 	}
 
 	int32 ArgumentStart = 0;
-	if (!Line.FindChar(TEXT(' '), ArgumentStart))
-	{
-		ArgumentStart = Line.Len();
-	}
-	int32 VerbEnd = ArgumentStart;
-	while (VerbEnd > 1 && Line[VerbEnd - 1] == TEXT(','))
-	{
-		--VerbEnd;
-	}
-	const FStringView Verb(*Line + 1, VerbEnd - 1);
+	const FStringView Verb = FindCommandVerb(Line, ArgumentStart);
 	if (Verb.Equals(TEXT("day"), ESearchCase::IgnoreCase))
 	{
 		Out.bToggleDaylight = true;
@@ -593,6 +744,10 @@ EAcNativeGameplayResult AcParseNativeChatCommand(const FString& Command, FAcNati
 	else if (TOptional<FAcNativeLocalCommand> Local = AcParseNativeLocalCommand(Verb, Line.Mid(ArgumentStart)))
 	{
 		Out.Local = MoveTemp(Local);
+		return EAcNativeGameplayResult::Queued;
+	}
+	else if (ParseRetailCommandReply(Verb, Line.Mid(ArgumentStart), Out))
+	{
 		return EAcNativeGameplayResult::Queued;
 	}
 	else if (HasRetailCommandHandler(Verb))

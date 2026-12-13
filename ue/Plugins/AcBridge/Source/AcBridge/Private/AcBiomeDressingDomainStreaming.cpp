@@ -237,7 +237,10 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
                     ApplyBiomeDressingMaterial(*Material, Motion, Species);
                     if (Motion.bShortGrass) { RegisterNightGrassMaterial(*Material); }
                 }
-                if (VegetationWind) { VegetationWind->AddGroundCover(*Contact, AcVegetationWind::HasVisibleMotion(Motion.Strength)); }
+                if (VegetationWind)
+                {
+                    VegetationWind->AddGroundCover(*Contact, AcVegetationWind::HasVisibleMotion(Motion.Strength), bGrass);
+                }
             }
         }
     }
@@ -249,6 +252,10 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
             Group.Binding->SpeciesKey==TEXT("species/holtburg-hill-grass");
 		UStaticMesh* const ClumpMesh = AcBiomeLawnClumps::Mesh(Group.ClumpVariant);
 		Component->SetStaticMesh(ClumpMesh ? ClumpMesh : Group.Binding->Mesh.Get());
+		if (ClumpMesh && (Group.ClumpVariant == 1 || Group.ClumpVariant == 2))
+		{
+			Component->SetCustomPrimitiveDataFloat(BiomeLawnFlowersPrimitiveData, 1.0f);
+		}
 		ConfigureBiomeGrassSurface(*Component, Group.Binding->SpeciesKey);
 		const EAcBiomeWinterRole WinterRole = ConfigureBiomeWinterRole(*Component, Group.Binding->SpeciesKey);
 		if (Group.Binding->Material)
@@ -329,9 +336,10 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 			}
 			if (VegetationWind)
 			{
-				// Still litter needs vertex offsets for burial inside the same radius as grass.
-				VegetationWind->AddGroundCover(*Component,
-					WinterRole == EAcBiomeWinterRole::Litter || AcVegetationWind::HasVisibleMotion(Motion.Strength));
+				const bool bWinterBurial = WinterRole != EAcBiomeWinterRole::None &&
+					WinterRole != EAcBiomeWinterRole::Sedge;
+				VegetationWind->AddGroundCover(*Component, AcVegetationWind::HasVisibleMotion(Motion.Strength),
+					bWinterBurial);
 			}
 		}
 		PendingBlock->Components.Add(Component);

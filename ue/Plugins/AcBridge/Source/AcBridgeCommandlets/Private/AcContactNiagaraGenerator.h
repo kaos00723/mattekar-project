@@ -7,4 +7,6 @@ namespace AcContactNiagaraGenerator
 {
 	/** Build M_AcContactSprite and every contact system; 0 on success. */
 	int32 Generate();
+	/** Reuse the shared contact sprite without re-saving the footstep systems. */
+	int32 GenerateSpindrift();
 }

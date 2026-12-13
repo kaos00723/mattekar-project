@@ -10,6 +10,7 @@
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "MattekarContentBootstrap.h"
+#include "Util/AcSpringAridity.h"
 
 #include "Async/Async.h"
 #include "Engine/StaticMesh.h"
@@ -134,6 +135,13 @@ bool UAcBiomeDressingDomain::EnsureBlockPlanReady(uint32 Landblock)
 	if (bRemasteredOnlyAdmitted && Streamer && Season && AcSeason::IsAvailable())
 	{
 		Input.TerrainSide = Streamer->CopyFlowerTerrain(Landblock, Input.FlowerTerrain);
+		// Snapshot the same four corners as the grass shader before planning off-thread.
+		const double Side = AcSpringAridity::BlockMeters;
+		const double East = (Landblock >> 8) * Side;
+		const double North = (Landblock & 255) * Side;
+		Input.FlowerAridity = FLinearColor(Streamer->SampleSpringAridity(East, North),
+			Streamer->SampleSpringAridity(East + Side, North), Streamer->SampleSpringAridity(East, North + Side),
+			Streamer->SampleSpringAridity(East + Side, North + Side));
 	}
 	if (UWorld* World = bRemasteredOnlyAdmitted && Subsystem ? Subsystem->GetWorld() : nullptr)
 	{

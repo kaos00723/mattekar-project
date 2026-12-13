@@ -16,6 +16,16 @@ Custom also picks the release channel: Stable (the default) or Beta. It starts o
 the install is already on. Choosing stable while a newer beta build is installed changes only
 the channel; the next launch offers Switch to stable <version> / Keep <installed>.
 
+Before an install starts, setup checks the computer (`SystemCheck.cs`, #8128): the graphics card
+against the game's own floor (DirectX 12 feature level 12_0, Shader Model 6.6, wave operations,
+typed 64-bit atomics, binding tier 2; the game checks the same numbers before its RHI starts, and
+`tools/harness/test_gpu_requirements_mirror.py` keeps them equal), the driver, memory, free disk and
+Windows. The DirectX 12 probe runs in a child (`MattekarSetup.exe --system-check-probe`), so a driver
+that crashes or hangs cannot take setup with it. A shortfall shows found vs needed and what to do,
+with Install anyway; a check that cannot run is noted in the run log and setup goes on. A root whose
+check passed, or whose player installed anyway, records it in `system-check.json` and is not asked
+again until `GpuRequirements.Revision` changes.
+
 What an install does, in order:
 
 1. Fetch the channel (`<base>/channels/stable.json`, named by `--channel` or built into the

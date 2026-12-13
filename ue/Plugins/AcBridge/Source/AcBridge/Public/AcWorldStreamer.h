@@ -25,6 +25,8 @@ class UAcHoltburgDetailStreamer;
 class UAcWinterRoofSnow;
 class UAcRoadPavingStreamer;
 class UAcWinterDrifts;
+class UAcWinterSpindrift;
+namespace AcWinterDriftMesh { struct FPatch; }
 class UAcPresentationFrameDomain;
 class UMattekarRenditionSubsystem;
 class IMattekarRenditionParticipant;
@@ -427,6 +429,8 @@ public:
 	float SampleWinterLoad(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 	float SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const; // The load capped at full cover.
 	float SampleSpringAridity(double AcXM, double AcYM) const; // #8111: 0..1 at absolute AC metres (AcSpringAridity.h).
+	float SampleWinterShelter(double AcXM, double AcYM) const; // #8155: 0..1 at absolute AC metres (AcWinterShelter.h).
+	bool IsWinterClimateProtected(uint32 LandblockWord) const; // A protected landblock, or a sheltered block centre.
 
 	/** Build the ADR 0016 snow-settling gate around CenterWord. Each output texel is snow-climate
 	 *  terrain blend x baked sky exposure. The atlas is row-major in AC +Y and spans
@@ -470,9 +474,6 @@ public:
 	// Re-apply the ac.turf.* dials to every resident terrain instance (surfaces revision 18).
 	void RefreshTurfDials();
 
-	/** Keep the dense Ultra snow shell resident only in the active accumulation window. The shell
-	 *  is created lazily from terrain section 0 and released when snow sleeps or quality falls. */
-	void SetSnowShellWindow(bool bActive, uint32 CenterWord, int32 Radius);
 	/** Change-driven P6A static-snow update. Mode 0 forces dry, 1 uses conservative fallback,
 	 *  and 2 consumes History. Returns false while the placement is not streamed/bound. */
 	bool SetStaticSurfaceSnowHistory(uint32 LandblockWord, uint32 PlacementId, float History, uint8 Mode);
@@ -571,7 +572,7 @@ public:
 		UMaterialInterface* NativeWrapper, FName Identity);
 	/** Write an outdoor placement's or sign's winter cap affinity into its primitive data and return it
 	 *  (AcWorldStreamerWinterCaps.cpp); 0 when nothing was written. */
-	float BindWinterCapAffinity(UStaticMeshComponent& Mesh);
+	float BindWinterCapAffinity(UStaticMeshComponent& Mesh, float ShoreLoad = 0.0f);
 	/** A server-mirrored well or forge has no static placement to register its winter cap. */
 	static void RegisterWinterFixture(UStaticMeshComponent& Part);
 	/** For an owner that draws parts over a placed object: bind the parts' gated finishes to the weather wrapper
@@ -757,7 +758,6 @@ private:
 	bool ReadTerrainCutPlan(uint32 LandblockWord, TArray<float>& OutMetres);
 	void RefreshVolcanicThermalLights(const FVector& PlayerUeLocation, bool bHavePlayerPose);
 	void RemoveVolcanicThermalLightCandidates(uint32 LandblockWord);
-	void EnsureSnowShellForTerrain(uint32 LandblockWord, AActor* Actor);
 	// Dungeon/interior EnvCell streaming (ADR 0003 P3): load the geometry map + per-cell manifest, and
 	// spawn the geometry mesh for a cell on stream-in (streamed by the player's cell PVS).
 	void LoadEnvCellManifest();
@@ -906,10 +906,10 @@ private:
 	// Paving state is private; terrain actor ownership and road-presence input stay here.
 	friend class UAcRoadPavingStreamer;
 	friend class UAcWinterDrifts;
-	UPROPERTY(Transient)
-	TObjectPtr<UAcWinterDrifts> WinterDrifts = nullptr;
-	UPROPERTY(Transient)
-	TObjectPtr<UAcRoadPavingStreamer> RoadPaving = nullptr;
+	friend class UAcWinterSpindrift;
+	UPROPERTY(Transient) TObjectPtr<UAcWinterSpindrift> WinterSpindrift = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcWinterDrifts> WinterDrifts = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcRoadPavingStreamer> RoadPaving = nullptr;
 	void TickRoadPaving(bool bHavePlayerLandblock, uint32 PlayerLandblock, bool bIndoors);
 	bool GetTerrainGridPositions(uint32 Word, TArray<FVector>& OutGrid) const;
 	mutable TSet<uint32> UnreadableTerrainGridWarned; // present blocks with unreadable heights, warned once each
@@ -918,11 +918,9 @@ private:
 	TMap<uint32, bool> TerrainRoadPresence;
 
 	friend class UAcHoltburgDetailStreamer;
-	UPROPERTY(Transient)
-	TObjectPtr<UAcHoltburgDetailStreamer> HoltburgDetail = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcHoltburgDetailStreamer> HoltburgDetail = nullptr;
 	/** Winter's lying snow slabs on outdoor placements' tops (#7940). */
-	UPROPERTY(Transient)
-	TObjectPtr<UAcWinterRoofSnow> WinterRoofSnow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcWinterRoofSnow> WinterRoofSnow = nullptr;
 	/** The generated dressing that finishes over later ticks: Holtburg building detail, then winter roof snow. */
 	void TickPlacementDressing(const FVector& PlayerLocation);
 	// World-owned, source-local fits survive placement stream-out without retaining actors.
@@ -1083,9 +1081,6 @@ private:
 	TObjectPtr<class UTexture> SnowAccumulationTexture;
 	FLinearColor SnowAccumulationScale = FLinearColor::Black;
 	FLinearColor SnowAccumulationOffset = FLinearColor::Black;
-	bool bSnowShellWindowActive = false;
-	uint32 SnowShellCenterWord = 0;
-	int32 SnowShellWindowRadius = 0;
 
 	/** --- Full-world runtime-generated terrain (ADR 0003) --- */
 	/** landblock word -> per-vertex surface data (from terrain_world.bin; ~30 MB for all 65k, held). */
@@ -1160,6 +1155,8 @@ private:
 	/** ReadCoveragePlane, with the canopy of the block's placed bare-crown trees released to light shelter
 	 *  when bWinter (#7962). Default reads the baked plane unchanged. */
 	bool ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray<uint8>& Plane);
+	void ReleaseBareCrownShelter(uint32 Word, TArray<uint8>& Plane);
+	bool SetWinterDriftShelter(uint32 Word, int32 CellX, int32 CellY, AcWinterDriftMesh::FPatch& Patch);
 	/** Re-upload resident bare-crown coverage textures in place as Winter starts or ends, a few a tick (#8049). */
 	void SyncCoverageSeason();
 	TMap<uint32, UTexture2D*> CoverageTextureCache;
@@ -1194,6 +1191,8 @@ private:
 	void BindTownWear(UMaterialInstanceDynamic* Material, uint32 Word);
 	void PruneTownWear(const TSet<uint32>& KeepWords);
 	mutable TArray<float> SpringAridityBlocks; // #8111: lazy per-block values, negative until computed.
+	mutable TArray<float> WinterShelterBlocks; // #8155: the same, for the Winter shelter.
+	mutable TArray<bool> WarmRegionBlocks; // #8155: landblocks in a warm named region, loaded on first use.
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SurfaceWeatherMIDRoots;
 	/** Preserve dynamic palette/override sources while a live weather wrapper refers back to them.

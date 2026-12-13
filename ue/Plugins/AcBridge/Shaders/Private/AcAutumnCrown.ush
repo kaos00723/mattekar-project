@@ -1,0 +1,58 @@
+#ifndef AC_AUTUMN_CROWN_INCLUDED
+#define AC_AUTUMN_CROWN_INCLUDED
+
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+
+// The stage belongs to the root. A toggle fades toward that stage once, so a
+// southern orchard never passes through the full northern palette on the way.
+float3 AcAutumnCrown(float Autumn, float Eligible, float3 RootCm, float Variation, float Timing, float Copper)
+{
+	float Weight = saturate(Autumn * Eligible);
+	[branch] if (Weight <= 0.0)
+	{
+		return 0.0;
+	}
+	float Site = AcSeasonSiteScale(-RootCm.y * 0.01, RootCm.z * 0.01);
+	float Stage = 0.29 + 0.78 * (Site - AcSeasonSouthLoad) + Timing;
+	// Amber orchard and wetland families keep their narrower range. A mixed
+	// stand needs a spread even when every tree is the same round broadleaf.
+	float Range = smoothstep(0.10, 0.45, Copper);
+	float Hue = saturate(Copper + 0.65 * (Variation - 0.5));
+	// Hash the restored root, never the draw order or a moving leaf. Integer
+	// metres keep the pattern fixed across streaming and origin changes.
+	uint2 RootM = uint2(floor(abs(RootCm.xy) * 0.01 + 0.5));
+	uint Seed = RootM.x * 1597334677u ^ RootM.y * 3812015801u;
+	Seed = (Seed ^ (Seed >> 16u)) * 2246822519u;
+	float Turn = float(Seed >> 16u) * (1.0 / 65536.0);
+	float Late = 1.0 - smoothstep(0.12, 0.30, Turn);
+	float Shift = 0.20 * (Turn - 0.5) - 0.41 * Late;
+	Stage += lerp(0.24 * (Variation - 0.5), Shift, Range);
+	float Rank = Turn + 0.24 * (Copper - 0.65) + 0.31 * (Site - 1.0);
+	return float3(Weight, Stage, lerp(Hue, smoothstep(0.30, 0.79, Rank), Range));
+}
+
+float3 AcAutumnLeaf(float3 Surface, float3 Crown, float3 LocalCm, float Leaf, float Transmission)
+{
+	[branch] if (Leaf <= 0.0)
+	{
+		return Surface;
+	}
+	// Break the turn across sprays in rest space. Preserve the texture's veins
+	// and shade on both sides of the card, even under transmitted sunlight.
+	float Top = smoothstep(115.0, 610.0, LocalCm.z);
+	float Spray = sin(dot(LocalCm, float3(0.014, -0.009, 0.018)) + 8.0 * Crown.y);
+	float Turn = saturate(Crown.y + 0.23 * Top + 0.11 * Spray);
+	float Light = saturate(dot(Surface, float3(0.2126, 0.7152, 0.0722)));
+	float3 Olive = float3(1.04, 1.14, 0.21);
+	float3 Honey = lerp(float3(2.28, 1.05, 0.12), float3(2.18, 1.48, 0.10), smoothstep(0.66, 0.80, Turn));
+	float3 Copper = lerp(float3(2.42, 0.67, 0.10), float3(2.04, 0.34, 0.075), smoothstep(0.78, 1.0, Turn));
+	float3 Colour = lerp(Olive, Honey, smoothstep(0.19, 0.60, Turn));
+	float Russet = Crown.z * smoothstep(0.32, 0.72, Turn);
+	float Tips = smoothstep(0.45, 1.25, Top + 0.50 * Spray);
+	Colour = lerp(Colour, Copper, Russet * (1.0 - 0.46 * Tips));
+	float Brightness = lerp(Light, sqrt(Light), 0.16 + 0.21 * Top + 0.22 * Russet);
+	float3 Dry = Brightness * Colour * lerp(1.0, 1.32, Transmission);
+	return lerp(Surface, saturate(Dry), Crown.x * smoothstep(0.02, 0.36, Turn));
+}
+
+#endif

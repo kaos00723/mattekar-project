@@ -2,6 +2,7 @@
 
 #include "AcOriginalViewCameraControls.h"
 #include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "Math/IntPoint.h"
 #include "Math/Rotator.h"
 #include "Math/RotationMatrix.h"
@@ -84,6 +85,61 @@ private:
 	FVector2D Travel = FVector2D::ZeroVector;
 	double PressSeconds = 0.0;
 	double LastClickSeconds = -1.0;
+};
+
+/** #8164: why a left press did not start a camera orbit, reported once that press is dragged (an orbit attempt). */
+class FAcCameraOrbitRefusal final
+{
+public:
+	void Note(const FString& InReason)
+	{
+		Reason = InReason;
+		Travel = FVector2D::ZeroVector;
+	}
+
+	void Clear() { Reason.Reset(); }
+
+	/** A move while the refused press may still be held: its reason once the press has been dragged past the
+	 *  orbit's threshold, at most once per press and once per MinReportSeconds; else empty. */
+	FString TakeDragReason(const FVector2D& Delta, bool bLeftHeld, double Now)
+	{
+		if (Reason.IsEmpty())
+		{
+			return FString();
+		}
+		if (!bLeftHeld)
+		{
+			Clear();
+			return FString();
+		}
+		Travel += Delta;
+		if (Travel.SizeSquared() <= FMath::Square(DragThreshold))
+		{
+			return FString();
+		}
+		FString Taken = MoveTemp(Reason);
+		Clear();
+		return TakeReport(Now) ? Taken : FString();
+	}
+
+	/** A drag the orbit gave up partway: report now, rate-limited like a refused press. */
+	bool TakeReport(double Now)
+	{
+		if (LastReportSeconds >= 0.0 && Now - LastReportSeconds < MinReportSeconds)
+		{
+			return false;
+		}
+		LastReportSeconds = Now;
+		return true;
+	}
+
+private:
+	static constexpr double DragThreshold = 6.0;
+	static constexpr double MinReportSeconds = 10.0;
+
+	FString Reason;
+	FVector2D Travel = FVector2D::ZeroVector;
+	double LastReportSeconds = -1.0;
 };
 
 /** Presentation-only world yaw. Never feeds the client's character heading. */

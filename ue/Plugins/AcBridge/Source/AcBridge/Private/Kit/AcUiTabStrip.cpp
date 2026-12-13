@@ -3,6 +3,7 @@
 #include "AcAudioDomain.h"
 #include "AcBridgeLog.h"
 #include "AcTextStyle.h"
+#include "AcTooltipWidget.h"
 #include "AcUiClassicArt.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiKitButton.h"
@@ -246,8 +247,10 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 	SetBackgroundColor(FLinearColor::White);
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	const bool bShell = IsShellFocusable();
-	// A shell tab's text is the shell's size; a window's is the HUD's.
-	const AcTextStyle::EAcTextSurface Surface = bShell ? AcTextStyle::EAcTextSurface::Shell
+	// An off tab (SetTabEnabled) draws the kit's disabled look.
+	const bool bOff = !GetIsEnabled();
+	// A shell tab's text is its shell's size (the pre-world's, or Settings'); a window's is the HUD's.
+	const AcTextStyle::EAcTextSurface Surface = bShell && Strip.IsValid() ? Strip->GetShellSurface()
 		: AcTextStyle::EAcTextSurface::Hud;
 	if (CountText != nullptr)
 	{
@@ -272,6 +275,10 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 		// A segment: the selection plate and its edge mark the choice, so no rule under the label.
 		const AcUiKitStyle::FSegmentPaint Paint = AcUiKitStyle::ResolveSegments(AcUiPresentation::IsHighContrast());
 		FButtonStyle SegmentStyle = AcUiKitStyle::MakeSegmentStyle(Paint, bSelected);
+		if (bOff)
+		{
+			SegmentStyle.SetDisabled(AcUiKitStyle::MakeSegmentDisabledPlate(Paint));
+		}
 		if (bShell)
 		{
 			// While focused, the focus edge stands in for the selected segment's edge.
@@ -290,7 +297,8 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 		if (LabelText != nullptr)
 		{
 			LabelText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Button, Surface));
-			LabelText->SetColorAndOpacity(FSlateColor(bSelected ? Paint.SelectedLabel : Paint.Label));
+			LabelText->SetColorAndOpacity(FSlateColor(bOff ? Paint.DisabledLabel
+				: bSelected ? Paint.SelectedLabel : Paint.Label));
 		}
 		if (RuleBox != nullptr)
 		{
@@ -318,7 +326,7 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 		LabelText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Tab, Surface));
 		// Selected is horn; an idle tab is muted text, which stays legible on the hover plate.
 		LabelText->SetColorAndOpacity(FSlateColor(AcTextStyle::Color(
-			bSelected ? EAcPaletteRole::Accent : EAcPaletteRole::TextMuted)));
+			bSelected && !bOff ? EAcPaletteRole::Accent : EAcPaletteRole::TextMuted)));
 	}
 	if (RuleBox != nullptr)
 	{
@@ -358,6 +366,19 @@ void UAcUiKitButton::SetAlert(bool bInAlert)
 	{
 		AlertBox->SetVisibility(bInAlert ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+}
+
+void UAcUiKitButton::SetTabEnabled(bool bInEnabled, const FText& Reason)
+{
+	const FText Shown = bInEnabled ? FText::GetEmpty() : Reason;
+	if (GetIsEnabled() == bInEnabled && ShownDisabledReason.EqualTo(Shown))
+	{
+		return;
+	}
+	// Disabled, Slate's button takes no click or key and its keyboard navigation skips it; the strip repaints it.
+	SetIsEnabled(bInEnabled);
+	ShownDisabledReason = Shown;
+	UAcTooltipWidget::ApplyFitToText(this, Shown);
 }
 
 void UAcUiKitButton::DetachFromStrip()
@@ -528,27 +549,43 @@ void UAcUiTabStrip::SetLabels(const TArray<FText>& InLabels)
 		Counts[Index] = -1;
 	}
 	Alerts.SetNum(Labels.Num());
+	// A new tab is on.
+	Disabled.SetNum(Labels.Num());
+	DisabledReasons.SetNum(Labels.Num());
 	SyncTabs();
 }
 
 void UAcUiTabStrip::SetSelectedIndex(int32 Index)
 {
-	if (!Labels.IsValidIndex(Index) || Index == SelectedIndex)
+	if (!Labels.IsValidIndex(Index) || !IsTabEnabled(Index) || (Index == SelectedIndex && !bSelectionCleared))
 	{
 		return;
 	}
 	SelectedIndex = Index;
+	bSelectionCleared = false;
+	ApplyTheme();
+}
+
+void UAcUiTabStrip::ClearSelection()
+{
+	if (bSelectionCleared)
+	{
+		return;
+	}
+	bSelectionCleared = true;
 	ApplyTheme();
 }
 
 void UAcUiTabStrip::SelectTab(int32 Index)
 {
-	if (!Labels.IsValidIndex(Index))
+	// An off tab is not a choice (SetTabEnabled): nothing moves and nothing is reported.
+	if (!IsTabEnabled(Index))
 	{
 		return;
 	}
-	const bool bChanged = Index != SelectedIndex;
+	const bool bChanged = Index != SelectedIndex || bSelectionCleared;
 	SelectedIndex = Index;
+	bSelectionCleared = false;
 	if (bChanged)
 	{
 		ApplyTheme();
@@ -607,6 +644,29 @@ bool UAcUiTabStrip::IsTabAlerted(int32 Index) const
 	return Alerts.IsValidIndex(Index) && Alerts[Index];
 }
 
+void UAcUiTabStrip::SetTabEnabled(int32 Index, bool bEnabled, const FText& DisabledReason)
+{
+	if (!Labels.IsValidIndex(Index))
+	{
+		return;
+	}
+	Disabled.SetNum(Labels.Num());
+	DisabledReasons.SetNum(Labels.Num());
+	Disabled[Index] = !bEnabled;
+	DisabledReasons[Index] = DisabledReason;
+	// Only the tab's own state changes: safe from an OnTabSelected handler, like SetTabCount.
+	if (UAcUiKitButton* Button = TabButtons.IsValidIndex(Index) ? TabButtons[Index].Get() : nullptr)
+	{
+		Button->SetTabEnabled(bEnabled, DisabledReason);
+		Button->ApplyTabTheme(Index == GetSelectedIndex(), Style);
+	}
+}
+
+bool UAcUiTabStrip::IsTabEnabled(int32 Index) const
+{
+	return Labels.IsValidIndex(Index) && !(Disabled.IsValidIndex(Index) && Disabled[Index]);
+}
+
 void UAcUiTabStrip::SetStyle(EAcUiTabStripStyle InStyle)
 {
 	if (Style == InStyle)
@@ -628,6 +688,18 @@ void UAcUiTabStrip::SetShellFocusable(bool bInShellFocusable)
 		return;
 	}
 	bShellFocusable = bInShellFocusable;
+}
+
+void UAcUiTabStrip::SetShellFocusable(bool bInShellFocusable, AcTextStyle::EAcTextSurface Surface)
+{
+	if (MyTabRow.IsValid())
+	{
+		// Refused with SetShellFocusable's own warning.
+		SetShellFocusable(bInShellFocusable);
+		return;
+	}
+	SetShellFocusable(bInShellFocusable);
+	ShellSurface = Surface;
 }
 
 void UAcUiTabStrip::HandleTabClicked(int32 Index)
@@ -851,11 +923,13 @@ void UAcUiTabStrip::SyncTabs()
 			TabButtons[Index]->SetTabLabel(Labels[Index]);
 		}
 	}
-	// Every tab shows its count and alert, a new one too.
+	// Every tab shows its count, alert and whether it is on, a new one too.
 	const auto ApplyMarks = [this](UAcUiKitButton& Button, int32 Index)
 	{
 		Button.SetCount(Counts.IsValidIndex(Index) ? Counts[Index] : -1);
 		Button.SetAlert(Alerts.IsValidIndex(Index) && Alerts[Index]);
+		Button.SetTabEnabled(IsTabEnabled(Index), DisabledReasons.IsValidIndex(Index) ? DisabledReasons[Index]
+			: FText::GetEmpty());
 	};
 	for (int32 Index = TabButtons.Num(); Index < Labels.Num(); ++Index)
 	{
@@ -928,7 +1002,7 @@ void UAcUiTabStrip::ApplyTheme()
 	const FSlateBrush* TabRule = bSegmented ? nullptr : AcUiClassicArt::FindTabRule();
 	if (MyTabRow.IsValid())
 	{
-		MyTabRow->SetBaseline(TabRule, SelectedIndex);
+		MyTabRow->SetBaseline(TabRule, GetSelectedIndex());
 	}
 	if (MyTrack.IsValid())
 	{
@@ -943,7 +1017,7 @@ void UAcUiTabStrip::ApplyTheme()
 		if (UAcUiKitButton* Button = TabButtons[Index])
 		{
 			Button->SetDropVerdict(Index == DropVerdictTab ? DropVerdict : EAcUiItemSlotDrop::None);
-			Button->ApplyTabTheme(Index == SelectedIndex, Style);
+			Button->ApplyTabTheme(Index == GetSelectedIndex(), Style);
 		}
 	}
 }

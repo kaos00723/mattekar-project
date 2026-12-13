@@ -74,7 +74,7 @@ public:
 		const FAcBiomeDeformationFieldV1& DeformationField,
 		const FAcBiomeRestingPressV1& RestingPress,
 		const FVector& ViewAbsoluteCm,
-		bool bContactStamps) const;
+		bool bContactStamps, const class UAcWinterFootprints* WinterFootprints) const;
 
 	bool HasActiveOriginalMotionBindings() const { return !ActiveOriginalMotionBindings.IsEmpty(); }
 

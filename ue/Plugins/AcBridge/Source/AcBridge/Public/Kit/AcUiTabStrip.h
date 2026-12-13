@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcTextStyle.h"
 #include "Components/Widget.h"
 #include "Kit/AcUiItemSlot.h"
 #include "Kit/AcUiKitChrome.h"
@@ -25,9 +26,9 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FAcUiTabIndexEvent, int32);
 /**
  * ADR 0046 P2 kit: a window's tab strip. One tab per label. The tabs never take keyboard focus: a
  * click selects, and in-world the keyboard stays with the game. The one exception is a strip built
- * shell-focusable (SetShellFocusable, C++ only, the pre-world shell's): its tabs take the keyboard,
- * draw the shell focus edge while focused, select on Enter or Space, and set their text at the
- * shell's size. A window never sets it (ADR 0046 section 6).
+ * shell-focusable (SetShellFocusable, C++ only, the pre-world shell's and Settings'): its tabs take the
+ * keyboard, draw the shell focus edge while focused, select on Enter or Space, and set their text at the
+ * shell's size. A window never sets it (ADR 0046 section 6). A tab can be turned off (SetTabEnabled).
  *
  * Two styles (EAcUiTabStripStyle). Tabs (a frame's page tabs): labels in the display face (the Tab
  * text role), the selected one marked in horn (color.accent), its label and a 2 px rule under it;
@@ -63,12 +64,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Tabs")
 	TArray<FText> GetLabels() const { return Labels; }
 
-	/** Show Index as selected without firing OnTabSelected (the owner changed tab itself). */
+	/**
+	 * Show Index as selected without firing OnTabSelected (the owner changed tab itself). A tab that is off
+	 * (SetTabEnabled) is never shown selected: the call changes nothing.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Kit|Tabs")
 	void SetSelectedIndex(int32 Index);
 
+	/** INDEX_NONE while ClearSelection shows no tab selected. */
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Tabs")
-	int32 GetSelectedIndex() const { return SelectedIndex; }
+	int32 GetSelectedIndex() const { return bSelectionCleared ? INDEX_NONE : SelectedIndex; }
+
+	/**
+	 * Show no tab selected, without firing OnTabSelected: the owner's value is none of the tabs it may show (a
+	 * choice whose tab is off). The next SetSelectedIndex or SelectTab selects again. C++ only.
+	 */
+	void ClearSelection();
 
 	/** Select Index as a click does: the selection moves and OnTabSelected fires. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Kit|Tabs")
@@ -185,7 +196,25 @@ public:
 	 * is built (a call after is refused with a warning). C++ only.
 	 */
 	void SetShellFocusable(bool bInShellFocusable);
+	/**
+	 * As SetShellFocusable, at a shell surface's density: Surface sets the tabs' text size (Settings' rows, ADR 0046
+	 * section 6, at the Settings surface's). Build time only, as SetShellFocusable. C++ only.
+	 */
+	void SetShellFocusable(bool bInShellFocusable, AcTextStyle::EAcTextSurface Surface);
 	bool IsShellFocusable() const { return bShellFocusable; }
+	/** The text surface a shell-focusable strip's tabs are set on (Shell unless SetShellFocusable chose one). */
+	AcTextStyle::EAcTextSurface GetShellSurface() const { return ShellSurface; }
+
+	/**
+	 * Turn tab Index on or off (all are on by default; a tab added later is on). An off tab draws the kit's
+	 * disabled look (the disabled plate, a muted label), takes no click or keyboard (SelectTab refuses it, the
+	 * keyboard skips it), and shows DisabledReason as its tooltip ("Not built yet."). SetSelectedIndex never shows
+	 * it selected either: an owner whose value is an off tab calls ClearSelection to show none. Safe from an
+	 * OnTabSelected handler. C++ only.
+	 */
+	void SetTabEnabled(int32 Index, bool bEnabled, const FText& DisabledReason = FText::GetEmpty());
+	/** Whether tab Index takes a click (SetTabEnabled); false for an index off the strip. */
+	bool IsTabEnabled(int32 Index) const;
 
 	int32 GetTabCount() const { return Labels.Num(); }
 	/** The button of one tab, once the strip has built its widget; null otherwise. */
@@ -239,6 +268,11 @@ private:
 	/** The pre-world shell's tabs take the keyboard (SetShellFocusable); not a designer property. */
 	UPROPERTY()
 	bool bShellFocusable = false;
+	/** ClearSelection: no tab shows selected until the next SetSelectedIndex or SelectTab. */
+	bool bSelectionCleared = false;
+
+	/** A shell-focusable strip's text surface (SetShellFocusable). */
+	AcTextStyle::EAcTextSurface ShellSurface = AcTextStyle::EAcTextSurface::Shell;
 
 	/** Each tab's count (-1: none) and alert, by index; they follow Labels. */
 	UPROPERTY(Transient)
@@ -246,6 +280,13 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<bool> Alerts;
+
+	/** Each tab that is off (SetTabEnabled) and why, by index; they follow Labels. */
+	UPROPERTY(Transient)
+	TArray<bool> Disabled;
+
+	UPROPERTY(Transient)
+	TArray<FText> DisabledReasons;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAcUiKitButton>> TabButtons;

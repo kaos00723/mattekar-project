@@ -38,6 +38,6 @@ def build(material):
                 changed.add('wind')
         if changed!={'pigment','wind'}:raise RuntimeError('Missing base tree material expressions')
         # Last, over the finished colour and motion: the winter bare crown (ADR 0062).
-        from seasonal_vegetation_material import bare_broadleaf
-        bare_broadleaf(material,'uv')
+        import seasonal_vegetation_material
+        seasonal_vegetation_material.apply(material, 'temperate-forked-weeping-tree')
     if graph.errors:raise RuntimeError('Forked tree shaders: '+str(graph.errors))

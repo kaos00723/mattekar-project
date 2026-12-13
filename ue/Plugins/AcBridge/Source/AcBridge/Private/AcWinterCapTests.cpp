@@ -44,6 +44,20 @@ bool FAcWinterCapCoverageExposureTest::RunTest(const FString&)
 	const uint8 UpperRoofAt110[4] = {255, 50, 255, 100};
 	TestEqual(TEXT("an upper roof shelters a point above the lower one"),
 		AcWinterCap::CoverageExposure(UpperRoofAt110, BaseM, RangeM, true, 107.0f), 0.0f);
+	// A narrow prop interrupts a broad roof. Only the overlap is narrow in the upper layer.
+	const uint8 StackUnderPorch[4] = {255, 10, 112, 47};
+	TestEqual(TEXT("the roof shelters the lid at the lower proxy height"),
+		AcWinterCap::CoverageExposure(StackUnderPorch, BaseM, RangeM, true, 101.0f), 0.0f);
+	TestEqual(TEXT("the same roof shelters a second barrel on the first"),
+		AcWinterCap::CoverageExposure(StackUnderPorch, BaseM, RangeM, true, 102.0f), 0.0f);
+	TestEqual(TEXT("the porch roof itself still takes snow"),
+		AcWinterCap::CoverageExposure(StackUnderPorch, BaseM, RangeM, true, 104.7f), 1.0f);
+	const uint8 StackInOpen[4] = {255, 10, 89, 20};
+	TestEqual(TEXT("a stack open to the sky still takes snow on top"),
+		AcWinterCap::CoverageExposure(StackInOpen, BaseM, RangeM, true, 102.0f), 1.0f);
+	const uint8 DeckEdge[4] = {147, 10, 128, 47};
+	const float DeckExposure = AcWinterCap::CoverageExposure(DeckEdge, BaseM, RangeM, true, 102.0f);
+	TestTrue(TEXT("partial overhead at the drip line stays partial"), DeckExposure > 0.0f && DeckExposure < 1.0f);
 	const uint8 OutsideFootprint[4] = {0, 50, 0, 100};
 	TestEqual(TEXT("outside every roof footprint is open"),
 		AcWinterCap::CoverageExposure(OutsideFootprint, BaseM, RangeM, true, 101.0f), 1.0f);

@@ -67,8 +67,11 @@ bool FAcNativeAllegianceHelpTest::RunTest(const FString& Parameters)
 	EAcNativeGameplayResult Result{};
 	TestTrue(TEXT("a recognised form shows no help line"),
 		Access::Notices(*Worker, TEXT("/allegiance hometown"), Result).IsEmpty());
-	TestTrue(TEXT("another verb keeps its own refusal"),
-		Access::Notices(*Worker, TEXT("/alh unused"), Result).IsEmpty() && Result == EAcNativeGameplayResult::Unsupported);
+	TestTrue(TEXT("another verb keeps its own reply, not the Allegiance help line"),
+		Access::Notices(*Worker, TEXT("/alh unused"), Result).IsEmpty() && Result == EAcNativeGameplayResult::Queued);
+	TestTrue(TEXT("/allegiance broadcast is retail's allegiance broadcast, not the help line"),
+		Access::Notices(*Worker, TEXT("/allegiance broadcast Hello all"), Result).IsEmpty() &&
+		Result == EAcNativeGameplayResult::Queued);
 	Access::Close(*Worker);
 	return true;
 }

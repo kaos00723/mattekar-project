@@ -795,3 +795,8 @@ int32 UAcWeatherNiagaraGeneratorLibrary::GenerateEnvironmentalContacts()
 {
 	return AcContactNiagaraGenerator::Generate();
 }
+
+int32 UAcWeatherNiagaraGeneratorLibrary::GenerateSpindrift()
+{
+	return AcContactNiagaraGenerator::GenerateSpindrift();
+}

@@ -30,7 +30,9 @@
 //   rain/thunder scripts run, unlike the UE-only ac.weather.ForceState. Retail publishes the v137
 //   SET_WEATHER_DAY_GROUP action, as the MCP set_client_weather tool does; native sets the
 //   session's ac.Native.CaptureDayGroup pin (#7210, AcLightingMenuWeather):
-//     * Clear / Cloudy / Rain (one representative Dereth group each) and restore
+//     * Clear / Cloudy / Precipitation (one representative Dereth group each) and restore; the
+//       precipitation group snows on Winter-covered land through the Snow climate (#7913)
+//     * the console's ac.weather.Force* state overrides, shown and cleared (a weather press clears them too, #8137)
 //
 //   UE calibration CVars (live controls over every persisted lighting knob, so both
 //   views can be matched side by side; the table is AcLightingPresets::Sections).
@@ -293,9 +295,10 @@ private:
 	}
 
 	// Ask for the client's weather day group to be pinned (or released with INDEX_NONE): native pins at once,
-	// retail queues the bridge action.
+	// retail queues the bridge action. A console weather override would hide the day group, so a press clears it.
 	void RequestWeather(int32 DayGroup)
 	{
+		AcLightingMenuWeather::ClearConsoleOverrides();
 		if (AcLightingMenuWeather::RequestNative(DayGroup, WeatherStatus))
 		{
 			bNativeWeatherApplied = DayGroup != INDEX_NONE;
@@ -1160,7 +1163,7 @@ private:
 		TSharedRef<SVerticalBox> Weather = SNew(SVerticalBox);
 		AddRow(Weather, SNew(STextBlock)
 			.AutoWrapText(true)
-			.Text(FText::FromString(TEXT("Pins the client's weather day group: the sky changes, its rain and thunder scripts run, and Mattekar's weather follows. Retail takes the bridge SET_WEATHER_DAY_GROUP action (as the MCP set_client_weather tool does); native pins the session's day group (ac.Native.CaptureDayGroup). A rain group rains only at the times of day its sky authors rain.")))
+			.Text(FText::FromString(TEXT("Pins the client's weather day group: the sky changes, its rain and thunder scripts run, and Mattekar's weather follows. Retail takes the bridge SET_WEATHER_DAY_GROUP action (as the MCP set_client_weather tool does); native pins the session's day group (ac.Native.CaptureDayGroup). The precipitation group rains, or snows on Winter-covered land, only at the times of day its sky authors it. A press clears the console's weather overrides (ac.weather.Force*), which would otherwise hide it.")))
 			.Font(FCoreStyle::GetDefaultFontStyle("Italic", 8)));
 		AddRow(Weather, SNew(STextBlock)
 			.Text_Lambda([]()
@@ -1174,18 +1177,54 @@ private:
 			const TPair<const TCHAR*, int32> Kinds[] = {
 				{ TEXT("Clear"),   static_cast<int32>(AC_WEATHER_DAY_GROUP_CLEAR) },
 				{ TEXT("Cloudy"),  static_cast<int32>(AC_WEATHER_DAY_GROUP_CLOUDY) },
-				{ TEXT("Rain"),    static_cast<int32>(AC_WEATHER_DAY_GROUP_RAIN) },
+				{ TEXT("Precipitation"), static_cast<int32>(AC_WEATHER_DAY_GROUP_RAIN) },
 				{ TEXT("Restore"), INDEX_NONE },
 			};
 			for (const TPair<const TCHAR*, int32>& Kind : Kinds)
 			{
 				const int32 DayGroup = Kind.Value;
+				const bool bPrecipitation = DayGroup == static_cast<int32>(AC_WEATHER_DAY_GROUP_RAIN);
 				Row->AddSlot().FillWidth(1.0f).Padding(1.0f, 0.0f)
 				[
 					SNew(SButton).Text(FText::FromString(Kind.Key)).HAlign(HAlign_Center)
+						.ToolTipText(FText::FromString(bPrecipitation
+							? TEXT("Rain, or snow on Winter-covered land (the Snow climate)") : TEXT("")))
 						.OnClicked_Lambda([this, DayGroup]() { RequestWeather(DayGroup); return FReply::Handled(); })
 				];
 			}
+			AddRow(Weather, Row);
+		}
+		{
+			// The console's weather overrides outrank the day group: say so, and offer to clear them (#8137).
+			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+			Row->AddSlot().FillWidth(1.0f).VAlign(VAlign_Center)
+			[
+				SNew(STextBlock).AutoWrapText(true)
+					.Text_Lambda([]()
+					{
+						const FString Overrides = AcLightingMenuWeather::DescribeConsoleOverrides();
+						return FText::FromString(Overrides.IsEmpty() ? FString(TEXT("Console overrides: none"))
+							: FString::Printf(TEXT("Console overrides: %s"), *Overrides));
+					})
+					.ColorAndOpacity_Lambda([]()
+					{
+						return AcLightingMenuWeather::DescribeConsoleOverrides().IsEmpty()
+							? FSlateColor::UseForeground() : FSlateColor(FLinearColor(1.0f, 0.55f, 0.15f));
+					})
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+			];
+			Row->AddSlot().AutoWidth().Padding(4.0f, 0.0f, 0.0f, 0.0f)
+			[
+				SNew(SButton).Text(FText::FromString(TEXT("Clear overrides"))).HAlign(HAlign_Center)
+					.ToolTipText(FText::FromString(TEXT("Hand the ac.weather.Force* state cvars back to what set them before the console; the fog and sky tuning stays")))
+					.IsEnabled_Lambda([]() { return !AcLightingMenuWeather::DescribeConsoleOverrides().IsEmpty(); })
+					.OnClicked_Lambda([this]()
+					{
+						WeatherStatus = FString::Printf(TEXT("cleared %d console override(s)"),
+							AcLightingMenuWeather::ClearConsoleOverrides());
+						return FReply::Handled();
+					})
+			];
 			AddRow(Weather, Row);
 		}
 		AddRow(Weather, SNew(STextBlock)

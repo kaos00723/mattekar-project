@@ -42,8 +42,9 @@
 
 #include "AcBridgeLog.h"
 #include "Util/AcSpringAridity.h"
+#include "Util/AcWinterShelter.h"
 
-using AcUtil::AcToUe;             // AC meters -> UE centimeters (Util/AcFrameMath.h)
+using AcUtil::AcToUe;            // AC meters -> UE centimeters (Util/AcFrameMath.h)
 using AcUtil::AcLandblockMeters;  // a landblock is 8x8 cells of 24m
 using AcWorldStreamerPrivate::MakeControlTexture;
 using AcWorldStreamerGround::ApplyCornerGroundParameters;
@@ -56,6 +57,7 @@ void UAcWorldStreamer::LoadTerrainWorld()
 {
 	BakedTerrain->LoadTerrainWorld(*this);
 	SpringAridityBlocks.Reset();
+	WinterShelterBlocks.Reset();
 	AcWorldStreamerVolcanic::BuildVolcanicGroundEnvelopes(
 		WorldTerrain, WorldVertexDim, WorldCellSizeM, VolcanicGroundEnvelopes);
 	UE_LOG(LogAcWorldStream, Log, TEXT("volcanic ground envelopes: %d landblocks"),
@@ -127,11 +129,15 @@ float UAcWorldStreamer::SampleWinterLoad(uint32 LandblockWord, const FVector& Ac
 float UAcWorldStreamer::WinterPlacementLoad(float TerrainAffinity, double AcXM, double AcYM) const
 {
 	float HeightCm = 0.0f;
-	if (TerrainAffinity <= 0.0f || !GetTerrainHeightAtAcCm(AcXM * AcToUe, AcYM * AcToUe, HeightCm))
+	// #8155: a sheltered place takes less of Winter, whatever its terrain: every placement, plant, drift and print reads
+	// its load here.
+	const float Affinity = TerrainAffinity > 0.0f
+		? AcWinterShelter::Apply(TerrainAffinity, SampleWinterShelter(AcXM, AcYM)) : 0.0f;
+	if (Affinity <= 0.0f || !GetTerrainHeightAtAcCm(AcXM * AcToUe, AcYM * AcToUe, HeightCm))
 	{
 		return 0.0f;
 	}
-	return AcSeasonSiteCover(TerrainAffinity, static_cast<float>(AcYM), HeightCm / AcToUe);
+	return AcSeasonSiteCover(Affinity, static_cast<float>(AcYM), HeightCm / AcToUe);
 }
 
 // --- Terrain geometry source for the meshrep precompute walker (issue #1182) ---
@@ -549,7 +555,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord)
 
 	// Headless runs (-nullrhi smoke test, issue #1145) have no RHI: a transient UStaticMesh built
 	// from mesh descriptions would try to initialize render resources, and the control textures,
-	// splat MID, snow shell and DF/card representation are all render-side work with no consumer.
+	// splat MID and DF/card representation are all render-side work with no consumer.
 	// Spawn a bare transient actor so the streamer's bookkeeping (TerrainActors, stream
 	// generations, water lifecycle, bulk ACK) is unchanged, and skip the geometry.
 	if (!FApp::CanEverRender())
@@ -730,16 +736,6 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord)
 		}
 	}
 
-	if (bSnowShellWindowActive)
-	{
-		const int32 CenterX = static_cast<int32>((SnowShellCenterWord >> 8) & 0xff);
-		const int32 CenterY = static_cast<int32>(SnowShellCenterWord & 0xff);
-		if (FMath::Abs(LbX - CenterX) <= SnowShellWindowRadius &&
-			FMath::Abs(LbY - CenterY) <= SnowShellWindowRadius)
-		{
-			EnsureSnowShellForTerrain(LandblockWord, Actor);
-		}
-	}
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("generated terrain landblock 0x%04X at (%.0f,%.0f)"), LandblockWord, Location.X, Location.Y);
 	return Actor;
 }
@@ -903,6 +899,11 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 				SampleSpringAridity((LbX + 1) * AridM, (LbY + 1) * AridM)));
 			MID->SetVectorParameterValue(TEXT("SpringAridOrigin"),
 				FLinearColor(static_cast<float>(LbX), static_cast<float>(LbY), 0.0f, 0.0f));
+			// #8155: the block's Winter shelter corners, read the same way (the origin is shared).
+			MID->SetVectorParameterValue(TEXT("WinterShelter"), FLinearColor(
+				SampleWinterShelter(LbX * AridM, LbY * AridM), SampleWinterShelter((LbX + 1) * AridM, LbY * AridM),
+				SampleWinterShelter(LbX * AridM, (LbY + 1) * AridM),
+				SampleWinterShelter((LbX + 1) * AridM, (LbY + 1) * AridM)));
 			TerrainComponent->SetMaterial(0, MID);
 			// Physical road paving is added by the near-player paving window (TickRoadPaving),
 			// not on stream-in, so a region crossing never instances a whole block at once.

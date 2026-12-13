@@ -121,6 +121,8 @@ public:
 private:
 	friend struct FAcBridgeInputTestAccess;
 	void AddKeyboardRoot(const TSharedRef<SWidget>& Root);
+	/** Suppressed input, a HUD panel or a Decal window keeps this press out of the world (and the orbit). */
+	bool IsPressKeptFromWorld(const FPointerEvent& Event) const;
 	bool TryForwardAuxiliaryMousePress(FSlateApplication& SlateApp, const FPointerEvent& Event);
 	void ForwardMouseButton(const FPointerEvent& Event, bool bPressed);
 	TWeakObjectPtr<UAcBridgeInput> Owner;

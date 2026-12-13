@@ -295,14 +295,46 @@ void UAcBridgeInput::NotifyViewportPointerDown(const FPointerEvent& Event)
 	if (IsGameplayInputSuppressed() || bMouseLook ||
 		Event.IsMouseButtonDown(EKeys::RightMouseButton) || !IsMouseOverGameViewport())
 	{
+		NoteLeftPressRefused(Event, IsGameplayInputSuppressed()
+			? FString::Printf(TEXT("input held back by %s"), *DescribeGameplayInputSuppression())
+			: bMouseLook ? FString(TEXT("mouse-look held"))
+			: Event.IsMouseButtonDown(EKeys::RightMouseButton) ? FString(TEXT("right button held"))
+			: FString(TEXT("game viewport not hovered")));
 		CancelCameraOrbitGesture();
 		return;
 	}
+	OrbitRefusal.Clear();
 	OrbitGesture.Begin(Event.GetScreenSpacePosition(), FPlatformTime::Seconds());
+}
+
+void UAcBridgeInput::NoteLeftPressRefused(const FPointerEvent& Event, const FString& Reason)
+{
+	if (Event.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		OrbitRefusal.Note(Reason);
+	}
+}
+
+void UAcBridgeInput::ReportOrbitAbandoned(const TCHAR* Reason)
+{
+	if (OrbitRefusal.TakeReport(FPlatformTime::Seconds()))
+	{
+		UE_LOG(LogAcBridgeInput, Log, TEXT("Left drag stopped orbiting the camera: %s"), Reason);
+	}
 }
 
 bool UAcBridgeInput::NotifyViewportPointerMove(const FPointerEvent& Event)
 {
+	if (!OrbitGesture.IsHeld())
+	{
+		// #8164: a refused left press dragged like an orbit says which gate refused it, so a report names it.
+		const FString Refused = OrbitRefusal.TakeDragReason(Event.GetCursorDelta(),
+			Event.IsMouseButtonDown(EKeys::LeftMouseButton), FPlatformTime::Seconds());
+		if (!Refused.IsEmpty())
+		{
+			UE_LOG(LogAcBridgeInput, Log, TEXT("Left drag did not orbit the camera: %s"), *Refused);
+		}
+	}
 	if (!Event.IsTouchEvent() && bMouseLook && UsesOriginalViewMouseSamples())
 	{
 #if WITH_EDITOR
@@ -314,11 +346,18 @@ bool UAcBridgeInput::NotifyViewportPointerMove(const FPointerEvent& Event)
 		OriginalViewMouseInput.Queue(FVector2f(Event.GetCursorDelta()));
 		return false;
 	}
-	if (!OrbitGesture.IsHeld()) { return false; }
+	if (!OrbitGesture.IsHeld())
+	{
+		return false;
+	}
 	if (IsGameplayInputSuppressed() || bMouseLook ||
 		!Event.IsMouseButtonDown(EKeys::LeftMouseButton) ||
 		Event.IsMouseButtonDown(EKeys::RightMouseButton))
 	{
+		if (Event.IsMouseButtonDown(EKeys::LeftMouseButton) && IsGameplayInputSuppressed())
+		{
+			ReportOrbitAbandoned(*FString::Printf(TEXT("input held back by %s"), *DescribeGameplayInputSuppression()));
+		}
 		CancelCameraOrbitGesture();
 		return false;
 	}
@@ -337,6 +376,7 @@ bool UAcBridgeInput::NotifyViewportPointerMove(const FPointerEvent& Event)
 	if (bOriginalViewBindings && bCrossesDragThreshold)
 	{
 		// Empty-world left drags cancel the click. They never enter camera orbit.
+		ReportOrbitAbandoned(TEXT("Original View's keys are live"));
 		CancelCameraOrbitGesture();
 		return false;
 	}
@@ -344,6 +384,7 @@ bool UAcBridgeInput::NotifyViewportPointerMove(const FPointerEvent& Event)
 	if (!OrbitGesture.Move(Delta)) { return false; }
 	if (!bWasDragging && !AcquireGestureCapture(&Event))
 	{
+		ReportOrbitAbandoned(TEXT("the game viewport refused the mouse capture"));
 		CancelCameraOrbitGesture();
 		return false;
 	}
@@ -379,6 +420,7 @@ bool UAcBridgeInput::NotifyViewportPointerUp(const FPointerEvent& Event)
 				*DescribeGameplayInputSuppression());
 		}
 	}
+	OrbitRefusal.Clear(); // a refusal belongs to its press only
 	const int32 ClickCount = OrbitGesture.End(bOverWorld);
 	bSelectPressed |= ClickCount > 0;
 	bUsePressed |= ClickCount == 2;

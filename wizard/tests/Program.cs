@@ -50,6 +50,11 @@ internal static partial class Program
                 + " pack=" + ready.Manifest.Pack.Sha256);
             return 0;
         }
+        if (args.Length == 1 && args[0] == SystemCheck.ProbeOption)
+        {
+            // SystemCheck.RunAsync starts its own process with this option; under test that is this one.
+            return SystemCheck.RunProbe(Console.Out);
+        }
         if (args.Length == 2 && args[0] == "render-screens")
         {
             return await RenderSetupScreens(args[1]);
@@ -198,6 +203,7 @@ internal static partial class Program
             ("the mods page says when mods were off", ModsPageSaysWhenModsWereOff),
             ("the mods page before an install", ModsPageBeforeAnInstall),
             ("retirement keeps current, previous and versions in use", RetirementKeepsCurrentPreviousAndVersionsInUse),
+            ("retirement waits out a brief hold", RetirementWaitsOutABriefHold),
             ("front door placement and the current.json commit point", FrontDoorAndCommitPoint),
             ("the host is the version's game\\MattekarHost.exe", HostIsTheVersionsMattekarHost),
             ("processor runs in place with the shared cache", ProcessorRunsInPlace),
@@ -231,6 +237,8 @@ internal static partial class Program
             ("recovery fails closed without its previous generation", MissingPreviousGenerationFailsClosedAsync),
             ("last-known-good reparse children are never promoted", LastKnownGoodReparseIsRejectedAsync),
             ("activation journal is bounded and fails closed", ActivationJournalFailsClosedAsync),
+            ("the system check evaluates fake caps", SystemCheckEvaluatesFakeCaps),
+            ("the system check runs on this machine", SystemCheckRunsOnThisMachine),
         ];
 
         int failures = 0;

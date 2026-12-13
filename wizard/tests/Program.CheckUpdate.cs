@@ -27,7 +27,9 @@ internal static partial class Program
         Equal("2026.09.27.4", offered.Offer?.Current, "against the installed version");
 
         PlayerLayout.WriteCurrent(root.Path, "stable", "2026.09.27.5");
-        Contains("up to date", (await Check()).Reason, "same version");
+        UpdateCheckResult same = await Check();
+        Contains("up to date", same.Reason, "same version");
+        True(same.UpToDate, "up to date is told apart from a failed check");
         PlayerLayout.WriteCurrent(root.Path, "stable", "2026.09.27.9");
         Equal(null, (await Check()).Offer, "never offers an older release");
 
@@ -35,8 +37,18 @@ internal static partial class Program
         PlayerLayout.UpdateSettings settings = PlayerLayout.ReadUpdateSettings(root.Path)!;
         PlayerLayout.WriteUpdateSettings(root.Path, settings with { SkippedVersion = "2026.09.27.5" });
         Contains("skipped", (await Check()).Reason, "a skipped version");
+        // The lobby's Check for updates (#8201) forgets the skip, so this check and every later
+        // launch offers the release again.
+        UpdateCheck.ForgetSkippedVersion(root.Path);
+        Equal(null, PlayerLayout.ReadUpdateSettings(root.Path)!.SkippedVersion, "the skip is cleared");
+        Equal("2026.09.27.5", (await Check()).Offer?.Pointer.Version, "the skipped release is offered again");
+        PlayerLayout.WriteUpdateSettings(root.Path, settings with { SkippedVersion = "2026.09.27.5" });
+        Equal("2026.09.27.5", (await UpdateCheck.CheckAsync(root.Path, http, UpdateCheck.Budget, CancellationToken.None,
+            requested: true)).Offer?.Pointer.Version, "a check the player asked for offers a skipped release");
         PlayerLayout.WriteUpdateSettings(root.Path, settings with { Checks = false });
         Contains("checks are off", (await Check()).Reason, "checks off");
+        Equal("2026.09.27.5", (await UpdateCheck.CheckAsync(root.Path, http, UpdateCheck.Budget, CancellationToken.None,
+            requested: true)).Offer?.Pointer.Version, "a check the player asked for runs with checks off");
         PlayerLayout.WriteUpdateSettings(root.Path, settings);
 
         // Offline, slow, and untrusted servers all play the installed version.

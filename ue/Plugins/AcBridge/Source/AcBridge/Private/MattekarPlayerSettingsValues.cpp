@@ -2,6 +2,7 @@
 // defaults and the rendition-selection accessors. Persistence lives in
 // MattekarPlayerSettings.cpp and the user-layer codec in MattekarPlayerSettingsMigration.cpp.
 #include "MattekarPlayerSettings.h"
+#include "MattekarSeasonChoice.h"
 #include "AcInputActionCatalog.h"
 
 #include "AcSettingsModel.h"
@@ -71,9 +72,10 @@ void UMattekarPlayerSettings::ValidateValues()
 	{
 		NightMode = EAcNightMode::Moody;
 	}
-	if (SeasonChoice > EAcSeason::Spring)
+	if (SeasonSetting.Mode > EAcSeasonMode::Off || SeasonSetting.Pace > EAcSeasonPace::SixHours ||
+		SeasonSetting.Chosen > EAcCalendarSeason::Autumn)
 	{
-		SetSeasonChoice(EAcSeason::Default);
+		SetSeasonSetting(FAcSeasonSetting{});
 	}
 	if (!StaticEnum<EAcDungeonMode>()->IsValidEnumValue(static_cast<int64>(DungeonMode)))
 	{
@@ -237,19 +239,18 @@ void UMattekarPlayerSettings::SetModernSettings(const FMattekarModernSettings& V
 	ModernSettings = Value;
 }
 
-void UMattekarPlayerSettings::SetSeasonChoice(EAcSeason Value, const FString& PreservedToken)
+void UMattekarPlayerSettings::SetSeasonSetting(const FAcSeasonSetting& Value, const FAcSeasonPreservedTokens& Preserved)
 {
-	SeasonChoice = Value;
-	// An unknown token only survives while the choice it presents (Off) is left alone.
-	PreservedSeasonToken = Value == EAcSeason::Default ? PreservedToken : FString();
-	bWinterEnabled = Value == EAcSeason::Winter;
+	SeasonSetting = Value;
+	PreservedSeasonTokens = MattekarSeasonChoice::KeepPreserved(Value, Preserved);
+	bWinterEnabled = Value.Mode == EAcSeasonMode::Choose && Value.Chosen == EAcCalendarSeason::Winter;
 }
 
 void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 {
 	WeatherQuality = EAcWeatherQuality::High;
 	bSurfaceDetailEnabled = true;
-	SetSeasonChoice(EAcSeason::Default);
+	SetSeasonSetting(FAcSeasonSetting{});
 	bAutoExposureEnabled = true;
 	bDepthOfFieldEnabled = true;
 	BrightnessEV = 0.0f;

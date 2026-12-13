@@ -73,6 +73,53 @@ show one type `0x1A` invalid-command notice. Empty speech on a registered
 Turbine Chat room shows that notice twice, from the room handler and command
 dispatcher. Neither the speech, tell nor room usage branch sends an action.
 
+### Toggles, aliases and fixed replies
+
+Handlers receive the remaining argument count first.
+
+- `/chat` (`DoChatToggle`, `0x5708A0`) takes exactly one word. `on` sends
+  ModifyGlobalSquelch (`0x005B`) with add 0 for type 2 (Speech), and `off`
+  sends add 1. Any other word gets "Please specify on or off.", and any other
+  count gets "Please specify if you want chat text on or off."
+- `/notell` (`DoNoTell`, `0x5709A0`) also takes one word. `off` sends add 0
+  for type 3 (Tell), and any other word sends add 1. Another count gets
+  "Please specify if you want tells on or off."
+- `/friends_add` and `/friends_remove` go to `DoFriendsAdd` and
+  `DoFriendsRemove`, as `/friends add` and `remove` do. Without a name they
+  reply "You must specify the name of the friend you wish to add." (or
+  "remove.").
+- An unknown `/friends` word replies "Invalid friends command specified."
+- The bare `/friends` and `/friends online` print the friends list at type 0
+  (gmFriendsUI `0x48DA40`), one chat line each. An empty list prints "Your
+  friends list is empty!". Otherwise the list prints "Your friends:", then
+  "  <name> (Online)" for each online friend and "  <name>" for each offline
+  one. `online` leaves the offline friends out. If it shows nobody, it prints
+  "  You have no friends that are online.". The panel keeps online friends
+  first, with each group in `wcscmp` order (`FindSortedInsertPosition`,
+  `0x48D650`). Retail sends `/friends old` to the external UI control
+  (`Proto_UI::SendFriendsCommand`, `0xF7CD`). Native has no such control, so
+  it prints the whole list.
+- `/saveui`, `/loadui`, `/saveautoui`, `/loadautoui` and `/lockui` drive
+  retail's own UI layout files, and `/render` (`GraphicsOptions::
+  HandleRenderOption`, `0x455D50`) sets retail's landscape radius and field
+  of view. Original View still runs retail's layout commands. Elsewhere, the
+  native chat window turns a bare `/lockui` into the Edit HUD toggle. All the
+  other forms print a type 0 line that points at the matching Mattekar
+  setting.
+- `DoHouse` sends `remove` to `DoHouseBoot`. `boot_all` and `remove_all` send
+  Boot Everyone (`0x025F`). `abandon` asks its questions whatever follows it.
+- `/die` (`DoDie`, `0x580D60`) asks only without arguments. With arguments it
+  replies "Please see @help die for more information on how to use this
+  command."
+- `/ah` and `/alh` (`DoAllegianceHometown`, `0x56FCE0`) reply "This command
+  takes no arguments!" to any argument.
+- `DoAllegiance` takes `ch` for `chat`, and `broadcast` or `br` for
+  `DoAllegianceBroadcast` (the `/ab` route).
+- `/speaker` (`DoSpeaker`) prints "This command is no longer in use, please
+  see @allegiance officer." at type 0.
+
+Every reply above is type `0x1A` unless stated otherwise.
+
 ### Location readout
 
 `/loc` (also `@loc`) stays local. The retail handler at `0x57B020` reads the

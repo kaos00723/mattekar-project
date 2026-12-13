@@ -65,6 +65,7 @@ class UAcSurfAudio;
 class UAcFreshwaterAudio;
 class UAcWadingAudio;
 class UAcWinterAudio;
+namespace AcWindGust { struct FState; }
 class UAcSeasonDomain;
 class UAcWaterDomain;
 class UAcAssetLibrary;
@@ -628,7 +629,7 @@ private:
 	// ground (the region's terrain ambience is mode-scoped away while it plays).
 	UPROPERTY(Transient) TObjectPtr<UAcWinterAudio> WinterAudio = nullptr;
 	bool bWinterBedOwnsAmbience = false;
-	void UpdateWinterAudio(const FAcFrameContextV2& Ctx);
+	void UpdateWinterAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind);
 	void UpdateExteriorAudio(const FAcFrameContextV2& Ctx);
 	void StopExteriorAudio();
 

@@ -1,18 +1,48 @@
 // The AcWorldStreamerPrivate helpers placed objects share across the streamer's files and their presentation
-// owners: the source-model stamp and the effects holders.
+// owners: the source-model stamp, scenery components and effects holders.
 
 #include "AcWorldStreamerHelpers.h"
 #include "AcAssetLibrary.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcAuthoredPropPolicy.h"
+#include "AcDarkDestinyScenery.h"
 #include "AcEffectsDomain.h"
+#include "AcInstancedLod.h"
 #include "AcParticlePrograms.h"
+#include "AcSandstoneVariation.h"
 #include "AcStaticParticles.h"
 #include "AcTextureScroll.h"
+#include "AcWinterSpindrift.h"
+#include "Util/AcSeasonVegetation.h"
 
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+
+UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedComponent(
+	AActor& Actor, USceneComponent& Root, UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount)
+{
+	UInstancedStaticMeshComponent* Hism = AcInstancedLod::NewComponent(Actor);
+	Hism->SetStaticMesh(&MeshAsset);
+	Hism->SetupAttachment(&Root);
+	Hism->SetMobility(EComponentMobility::Static);
+	Hism->SetGenerateOverlapEvents(false);
+	Hism->SetCanEverAffectNavigation(false);
+	// Terrain-generated scenery leaves the terrain as its GI proxy (#4109, #7330). On the
+	// GPU-scene ISM path (AcInstancedLod::NewComponent), keeping the defaults adds tens of
+	// thousands of instances to FLumenSceneData and fragments the surface-cache atlas (#7618).
+	Hism->SetAffectDistanceFieldLighting(false);
+	Hism->SetAffectDynamicIndirectLighting(false);
+	const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
+	UAcWinterSpindrift::TagCrown(*Hism, PresentationModelId);
+	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(PresentationModelId) ||
+		AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId) ? 3 : 2;
+	Hism->PreAllocateInstancesMemory(PlacementCount);
+	AcInstancedLod::DeferTreeBuild(*Hism);
+	AcWorldStreamerPrivate::TagSourceModel(*Hism, ModelId);
+	return Hism;
+}
 
 static FName SourceModelTag(uint32 ModelId)
 {

@@ -4,7 +4,7 @@ import unreal
 from material_graph_edit import batch, quiet
 
 
-def build(material):
+def build(material, asset):
     from autumn_birch_material import build as build_base
     editing=unreal.MaterialEditingLibrary
     with batch(material) as graph:
@@ -37,7 +37,7 @@ def build(material):
                 quiet(node,'code',code.replace(original,'.30*tanh(A/28.0)'))
                 changed.add('wind')
         if changed!={'pigment','wind'}:raise RuntimeError('Missing base tree material expressions')
-        # Last, over the finished colour and motion: the winter bare crown (ADR 0062).
-        from seasonal_vegetation_material import bare_broadleaf
-        bare_broadleaf(material,'uv')
+        # Apply the seasonal crown over the finished colour and motion.
+        import seasonal_vegetation_material
+        seasonal_vegetation_material.apply(material, asset)
     if graph.errors:raise RuntimeError('Twin-trunk tree shaders: '+str(graph.errors))

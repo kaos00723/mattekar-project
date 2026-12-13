@@ -30,7 +30,7 @@ struct FAcSettingsWidgetTestAccess
 	/** The committed values a bridge's domains take, as an apply in that world gives them. */
 	static void ApplyBridgeValues(UAcBridgeSubsystem& Bridge)
 	{
-		UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(Bridge, UMattekarPlayerSettings::Get()->GetSeasonChoice());
+		UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(Bridge, UMattekarPlayerSettings::Get()->GetSeasonSetting());
 	}
 
 	/** UUserWidget initializes a native widget only for a player; the preview world has none. */
@@ -81,6 +81,8 @@ struct FAcSettingsWidgetTestAccess
 	static UVerticalBox* Pages(const UAcSettingsWidget& Shell) { return Shell.SettingsPages; }
 	static void RebuildRows(UAcSettingsWidget& Shell) { Shell.RebuildSettingsRows(); }
 	static void RefreshFromModel(UAcSettingsWidget& Shell) { Shell.RefreshFromModel(); }
+	/** What NativeTick does about ac.Seasons.Available: the open page follows a change. */
+	static void FollowSeasonAvailability(UAcSettingsWidget& Shell) { Shell.FollowSeasonAvailability(); }
 	/** #2511: how many pages' widgets are built, and a built page's rows box (null when it is not built). */
 	static int32 PagesBuilt(const UAcSettingsWidget& Shell) { return Shell.SettingsPageCache.Num(); }
 	static UVerticalBox* PageRows(const UAcSettingsWidget& Shell, FName Category)

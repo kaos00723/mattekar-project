@@ -1,6 +1,22 @@
 #ifndef AC_SPRING_MEADOW_INCLUDED
 #define AC_SPRING_MEADOW_INCLUDED
 
+#ifdef __cplusplus
+#include "AcSeasonCover.ush"
+#else
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+#endif
+
+// Grass runs out on exposed faces well before the snow slides off.
+// Use the same slope window on the splat and the distant terrain mesh.
+#ifdef __cplusplus
+inline
+#endif
+float AcSpringMeadowSlope(float NormalZ)
+{
+	return AcSeasonSmoothStep(0.82f, 0.96f, NormalZ);
+}
+
 // Splat slice ids and far mesh vertex types use the same Region numbering.
 // The forest floor keeps most of its litter. Snow affinity would green rock
 // and packed dirt too, and has no bearing on what grows here.
@@ -47,7 +63,7 @@ float3 AcSpringMeadowColor(float3 Surface, float Stage, float Patch, float Tip)
 {
 	float Light = dot(Surface, float3(0.2126, 0.7152, 0.0722));
 	float Growth = AcSeasonSpringLeaf(AC_SPRING_SPECIES_MEADOW, Stage);
-	// Leave high passes brown. Patch contrast peaks as the first shoots open.
+	// Until the shoots open, high meadows keep their existing turf.
 	float Contrast = min(3.3, 9.5 * min(Growth, 1.20 - Growth));
 	float Flush = saturate(0.77 * Growth + Contrast * Patch);
 	float3 Shoot = lerp(float3(0.91, 1.54, 0.36), float3(0.55, 1.33, 0.43),
@@ -63,7 +79,15 @@ float3 AcSpringMeadowColor(float3 Surface, float Stage, float Patch, float Tip)
 	// Turf and distant land pass Tip=0. Keep the dense lower blade dark
 	// through the middle of the clump, with only its fine end catching sun.
 	float Root = smoothstep(0.0, 0.12, Tip) * (1.0 - 0.65 * smoothstep(0.55, 1.0, Tip));
-	return lerp(Straw, NewGrowth, Flush * 0.90) * (1.0 - 0.46 * Root);
+	// At high sun, keep the young green legible through the middle of the
+	// clump and into the turf. Preserve dark bases and gaps between patches.
+	float Day = Growth * (1.0 - Grazing);
+	float3 Meadow = lerp(Straw, NewGrowth, Flush * 0.90);
+	float3 Young = (Light + 0.18 * (sqrt(saturate(Light)) - Light)) * float3(0.86, 1.48, 0.49);
+	Meadow = lerp(Meadow, Young, Day * (0.12 + 0.46 * Flush) * (1.0 - 0.60 * Tip));
+	Meadow = lerp(Meadow, Surface, Day * (0.08 + 0.32 * (1.0 - Flush)));
+	Meadow *= 1.0 - (0.46 - 0.22 * Day) * Root;
+	return lerp(Surface, Meadow, smoothstep(0.0, 0.50, Growth));
 }
 
 // Thin young ends transmit the actual light through the two-sided foliage
@@ -79,8 +103,9 @@ float3 AcSpringTurf(float3 Ground, float Spring, float Stage, FWSVector2 Positio
 	float BaseType, float OverType, float OverWeight, float RoadWeight, float RoadCoverage, float NormalZ)
 {
 	float Meadow = lerp(AcSpringMeadowType(BaseType), AcSpringMeadowType(OverType), saturate(OverWeight));
-	float Weight = saturate(Spring) * Meadow * AcSeasonRoadClearance(RoadWeight, RoadCoverage)
-		* AcSeasonSlopeRetention(NormalZ);
+	// Restrict the flush to the grass side of a grass / rock transition.
+	float Weight = saturate(Spring) * Meadow * smoothstep(0.0, 0.65, Meadow)
+		* AcSeasonRoadClearance(RoadWeight, RoadCoverage) * AcSpringMeadowSlope(NormalZ);
 	[branch] if (Weight <= 0.0)
 	{
 		return Ground;

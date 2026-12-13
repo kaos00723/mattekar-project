@@ -404,4 +404,33 @@ bool FAcLobbyDomainPrepareDatFolderTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8201: the lobby names a newer release the player chose to skip at the launch-time prompt, so they know why they
+// are behind; a skip they have since updated past, or a damaged record, shows nothing.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLobbyDomainSkippedUpdateTest,
+	"Mattekar.Lobby.Domain.SkippedUpdateLine",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcLobbyDomainSkippedUpdateTest::RunTest(const FString& Parameters)
+{
+	const FString Installed = TEXT("2026.12.13.3");
+	const auto Skipped = [&Installed](const FString& Json)
+	{
+		return UAcLobbyDomain::FindSkippedUpdateVersionForTests(Json, Installed);
+	};
+	TestEqual(TEXT("a newer skipped release is named"),
+		Skipped(TEXT("{\"checks\": true, \"skipped_version\": \"2026.12.13.10\"}")), FString(TEXT("2026.12.13.10")));
+	TestEqual(TEXT("no skip"), Skipped(TEXT("{\"skipped_version\": null}")), FString());
+	TestEqual(TEXT("a skip the install has passed"), Skipped(TEXT("{\"skipped_version\": \"2026.12.13.3\"}")), FString());
+	TestEqual(TEXT("an older skip"), Skipped(TEXT("{\"skipped_version\": \"2026.12.1.9\"}")), FString());
+	TestEqual(TEXT("not a version"), Skipped(TEXT("{\"skipped_version\": \"latest\"}")), FString());
+	TestEqual(TEXT("damaged update.json"), Skipped(TEXT("{\"skipped_version\": ")), FString());
+
+	const FLobbyTestFolder Folder;
+	UAcLobbyDomain* Lobby = NewObject<UAcLobbyDomain>();
+	Lobby->InitializeForTests(Folder.Path);
+	TestFalse(TEXT("an editor has no installed Setup to check for updates"), Lobby->CanCheckForUpdates());
+	TestTrue(TEXT("and names no skip"), Lobby->GetSkippedUpdateVersion().IsEmpty());
+	return true;
+}
+
 #endif

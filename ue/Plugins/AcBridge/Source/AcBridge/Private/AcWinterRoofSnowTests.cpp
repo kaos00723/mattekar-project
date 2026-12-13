@@ -226,6 +226,140 @@ bool FAcWinterRoofSnowSlabTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterWalkableDeckTest, "Mattekar.Seasons.WinterRoofSnow.WalkableDeck",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterWalkableDeckTest::RunTest(const FString&)
+{
+	using namespace AcWinterRoofSnowMesh;
+	FSettings Settings;
+	FProcMeshSection Section;
+	TArray<FTriangle> Faces;
+	AddRoofSnowQuad(Faces, {-600,-200,350}, {600,-200,450}, {600,200,450}, {-600,200,350});
+	if (!TestTrue(TEXT("high shallow roof builds"), Build(Faces, Settings, Section))) { return false; }
+	TestTrue(TEXT("roof retains its lip"), Section.SectionLocalBox.Max.X > 600.0);
+
+	// A roof and an isolated span above the river can have identical parapets.
+	for (const float Y : {-250.0f, 200.0f})
+	{
+		AddRoofSnowQuad(Faces, {-600,Y,440}, {600,Y,540}, {600,Y+50,540}, {-600,Y+50,440});
+	}
+	Settings.TownWear = [](const FVector3f& Point) { return Point.Y > 100.0f ? 1.0f : 0.0f; };
+	if (!TestTrue(TEXT("parapeted roof builds"), Build(Faces, Settings, Section))) { return false; }
+	TestFalse(TEXT("raised borders and traffic below do not make a roof walkable"),
+		Section.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex) { return Vertex.Color.A == 0; }));
+	Settings.bBridge = true;
+	if (!TestTrue(TEXT("span builds"), Build(Faces, Settings, Section))) { return false; }
+	bool bRail = false;
+	bool bLane = false;
+	bool bSide = false;
+	bool bTownPath = false;
+	for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		const FVector& Point = Vertex.Position;
+		const double Above = Point.Z - (400.0 + Point.X / 12.0);
+		if (Vertex.Color.A == 0)
+		{
+			if (Above < 0.0 || Above > 2.0)
+			{
+				AddError(FString::Printf(TEXT("deck film %.2f cm above tread at %s"), Above, *Point.ToString()));
+				return false;
+			}
+			bLane |= FMath::Abs(Point.Y) < 30.0 && Vertex.Color.R > 200;
+			bSide |= Point.Y < -150.0 && Vertex.Color.R < 100;
+			bTownPath |= Point.Y > 150.0 && Vertex.Color.R == 255;
+		}
+		else
+		{
+			bRail |= Above > 90.0;
+		}
+	}
+	TestTrue(TEXT("rail holds a cap"), bRail);
+	TestTrue(TEXT("through path with less traffic at the edge"), bLane && bSide);
+	TestTrue(TEXT("town wear extends to the margin"), bTownPath);
+
+	Settings.bBridge = false;
+	Faces.Reset();
+	AddRoofSnowBox(Faces, {-85,-115,0}, {85,115,84});
+	Settings.Approaches.Add({85,0,0});
+	if (!TestTrue(TEXT("low unrailed dock builds"), Build(Faces, Settings, Section))) { return false; }
+	TestTrue(TEXT("dock wears only a film"), Section.SectionLocalBox.Max.Z <= 86.0);
+	Settings.Approaches.Reset();
+	Settings.TownWear = nullptr;
+	Settings.DockDistanceM = 12.0f;
+	if (!TestTrue(TEXT("offshore section builds"), Build(Faces, Settings, Section))) { return false; }
+	const FColor Far = Section.ProcVertexBuffer[0].Color;
+	Settings.DockDistanceM = 0.0f;
+	if (!TestTrue(TEXT("shore section builds"), Build(Faces, Settings, Section))) { return false; }
+	TestTrue(TEXT("film continues over water with less wear"), Far.A == 0 && Far.R < Section.ProcVertexBuffer[0].Color.R);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRailedBalconyTest, "Mattekar.Seasons.WinterRoofSnow.RailedBalcony",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8156: a raised balcony floor meets its roof's eave at the same height, and its rails are placements of their own.
+bool FAcWinterRailedBalconyTest::RunTest(const FString&)
+{
+	using namespace AcWinterRoofSnowMesh;
+	TArray<FTriangle> Faces;
+	// The floor, 350 cm up, and a pitch rising from its far edge.
+	AddRoofSnowQuad(Faces, {-600,-600,350}, {600,-600,350}, {600,0,350}, {-600,0,350});
+	AddRoofSnowQuad(Faces, {-600,0,350}, {600,0,350}, {600,400,750}, {-600,400,750});
+	FSettings Settings;
+	Settings.Variation = 0.0f;
+	auto FloorFilm = [](const FProcMeshSection& Section)
+	{
+		return Section.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return Vertex.Color.A == 0 && Vertex.Position.Y < -100.0 && Vertex.Position.Z < 352.0;
+		});
+	};
+	FProcMeshSection Section;
+	if (!TestTrue(TEXT("unrailed floor builds"), Build(Faces, Settings, Section))) { return false; }
+	TestFalse(TEXT("a level top joined to a roof stays a roof without a railing"), FloorFilm(Section));
+
+	// Posts and rail cards along the open sides, standing on the floor.
+	auto Rail = [&Settings](const FVector2f& Center, const FVector2f& Axis, float HalfLength, float Bottom)
+	{
+		FBorder& Border = Settings.Borders.AddDefaulted_GetRef();
+		Border.Center = Center;
+		Border.Axis = Axis;
+		Border.HalfExtent = FVector2f(HalfLength, 0.0f);
+		Border.BottomZ = Bottom;
+		Border.TopZ = 440.0f;
+	};
+	Rail({0, -570}, {1, 0}, 560.0f, 380.0f);
+	Rail({-570, -300}, {0, 1}, 280.0f, 380.0f);
+	Rail({570, -300}, {0, 1}, 280.0f, 380.0f);
+	if (!TestTrue(TEXT("railed floor builds"), Build(Faces, Settings, Section))) { return false; }
+	TestTrue(TEXT("the railed floor wears a film"), FloorFilm(Section));
+	bool bDeepOnFloor = false;
+	bool bRoofKept = false;
+	for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		const FVector& Point = Vertex.Position;
+		if (Vertex.Color.A == 0 && (Point.Z < 350.0 || Point.Z > 360.0))
+		{
+			AddError(FString::Printf(TEXT("the floor's film left the tread at %s"), *Point.ToString()));
+			return false;
+		}
+		bDeepOnFloor |= Vertex.Color.A != 0 && Point.Y < -60.0 && Point.Z > 356.0;
+		bRoofKept |= Vertex.Color.A != 0 && Point.Y > 100.0 && Point.Z > 500.0;
+	}
+	TestFalse(TEXT("no slab is left on the railed floor"), bDeepOnFloor);
+	TestTrue(TEXT("the pitch keeps its slab"), bRoofKept);
+
+	// Pieces too tall to be a railing change nothing.
+	for (FBorder& Border : Settings.Borders)
+	{
+		Border.TopZ = 600.0f;
+	}
+	if (!TestTrue(TEXT("tall-bordered floor builds"), Build(Faces, Settings, Section))) { return false; }
+	TestFalse(TEXT("walls are not a railing"), FloorFilm(Section));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofSnowSeasonCoverTest,
 	"Mattekar.Seasons.WinterRoofSnow.SeasonCover",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

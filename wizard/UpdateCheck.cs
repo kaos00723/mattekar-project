@@ -12,6 +12,9 @@ public sealed record UpdateOffer(string Current, Uri BaseUri, ChannelPointer Poi
 public sealed record UpdateCheckResult(UpdateOffer? Offer, string Reason)
 {
     internal WorldComponentOffer? ComponentOffer { get; init; }
+
+    /// <summary>The channel answered and offers nothing newer than the installed version.</summary>
+    public bool UpToDate { get; init; }
 }
 
 /// <summary>Pending components for one DAT input. Owner names its game files for the player
@@ -38,19 +41,33 @@ public static class UpdateCheck
     public const int PlayCurrentExitCode = 0;
     public const int UpdatedExitCode = 10;
 
+    /// <param name="requested">The player asked for this check (the lobby's Check for updates, or the
+    /// update they accepted): a skipped version is offered and checks being off do not stop it.</param>
     public static Task<UpdateCheckResult> CheckAsync(string root, HttpClient http, TimeSpan budget,
-                                                    CancellationToken ct, bool checkWorldComponents = true) =>
-        CheckAsync(root, http, budget, ct, checkWorldComponents ? ObserveWorldSourceAsync : null);
+                                                    CancellationToken ct, bool checkWorldComponents = true,
+                                                    bool requested = false) =>
+        CheckAsync(root, http, budget, ct, checkWorldComponents ? ObserveWorldSourceAsync : null, requested);
+
+    /// <summary>The lobby's Check for updates (#8201): forget a version the player chose to skip, so this
+    /// check and every later launch offers the latest release again. Call it under the install lock.</summary>
+    public static void ForgetSkippedVersion(string root)
+    {
+        if (PlayerLayout.ReadUpdateSettings(root) is { SkippedVersion: not null } settings)
+        {
+            PlayerLayout.WriteUpdateSettings(root, settings with { SkippedVersion = null });
+        }
+    }
 
     internal static async Task<UpdateCheckResult> CheckAsync(string root, HttpClient http, TimeSpan budget,
-        CancellationToken ct, Func<string, string, string?, CancellationToken, Task<string>>? observeWorldSource)
+        CancellationToken ct, Func<string, string, string?, CancellationToken, Task<string>>? observeWorldSource,
+        bool requested = false)
     {
         PlayerLayout.UpdateSettings? settings = PlayerLayout.ReadUpdateSettings(root);
         if (settings is null)
         {
             return new(null, "no update settings (update.json)");
         }
-        if (!settings.Checks)
+        if (!settings.Checks && !requested)
         {
             return new(null, "update checks are off");
         }
@@ -92,9 +109,10 @@ public static class UpdateCheck
             }
             if (order <= 0)
             {
-                return new(null, $"{current} is up to date ({settings.Channel} is at {pointer.Version}){reply}");
+                return new(null, $"{current} is up to date ({settings.Channel} is at {pointer.Version}){reply}")
+                    { UpToDate = true };
             }
-            if (pointer.Version == settings.SkippedVersion)
+            if (pointer.Version == settings.SkippedVersion && !requested)
             {
                 return new(null, $"{pointer.Version} was skipped{reply}");
             }

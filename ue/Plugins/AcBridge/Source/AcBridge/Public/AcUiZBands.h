@@ -26,7 +26,9 @@ namespace AcUiZBands
 	// is never hidden by the markers it rises past. The portal-space composite (UAcTeleportGate) covers
 	// them all, since it replaces the world they mark, and stays under every player UI surface, from the
 	// Decal overlay composite up, so the player can chat while a load holds the tunnel on screen.
-	constexpr int32 LowHealthWarning = 5;
+	constexpr int32 LowHealthWarning = 4;
+	/** #7898: Decal plugins' world text (UtilityBelt's Nametags), under Mattekar's own nameplates. */
+	constexpr int32 DecalWorldText = 5;
 	constexpr int32 Nameplates = 6;
 	constexpr int32 SelectionIndicator = 7;
 	constexpr int32 FloatingCombatText = 8;
@@ -167,7 +169,8 @@ namespace AcUiZBands
 		"the edited HUD rows fit their band");
 
 	// Hosted order, bottom to top.
-	static_assert(LowHealthWarning < Nameplates, "the low-health tint under every world overlay");
+	static_assert(LowHealthWarning < DecalWorldText, "the low-health tint under every world overlay");
+	static_assert(DecalWorldText < Nameplates, "Decal's world text under the nameplates");
 	static_assert(Nameplates < SelectionIndicator, "nameplates under the selection markers");
 	static_assert(SelectionIndicator < FloatingCombatText, "combat numbers over the selection markers");
 	static_assert(FloatingCombatText < TeleportPortal, "the portal over every world overlay");

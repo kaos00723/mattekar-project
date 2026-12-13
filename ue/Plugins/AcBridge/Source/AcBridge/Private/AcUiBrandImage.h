@@ -28,4 +28,10 @@ namespace AcUiBrandImage
 	 * calibration tints it to one grey per symbol (#1961 part 2).
 	 */
 	bool MakeMonoEmblemBrush(const FString& Directory, float Size, FSlateBrush& OutBrush);
+
+	/**
+	 * The same, of the hat the emblem's mattekar wears at character select in Winter
+	 * (mattekar_emblem_winter_hat.png, #8196); AcPreWorldSeasons::HatSocket places it.
+	 */
+	bool MakeWinterHatBrush(const FString& Directory, float Size, FSlateBrush& OutBrush);
 }

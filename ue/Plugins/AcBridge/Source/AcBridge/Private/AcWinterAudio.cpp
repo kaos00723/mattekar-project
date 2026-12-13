@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Sound/SoundClass.h"
+#include "Util/AcWindGust.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -20,7 +21,8 @@ static TAutoConsoleVariable<float> CVarWinterBedVolume(TEXT("ac.audio.WinterBedV
 // A teleport or a portal moves the body farther than any stride in one frame.
 static constexpr float MaxStrideTravelCm = 600.0f;
 static constexpr float BedFadeSeconds = 3.0f;
-static constexpr float BedLevel = 0.35f;
+static constexpr float BedLevel = 0.234f; // -3.5 dB at full wind, before the Ambience bus.
+static constexpr float CrunchLevel = 0.17782794f; // -15 dB on the Winter crunch set, matched to shallow wading.
 static constexpr int32 MaxCrunchVoices = 3;
 
 bool FAcSnowStride::Advance(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds)
@@ -50,7 +52,7 @@ bool FAcSnowStride::Advance(const FVector& BodyAbsoluteCm, bool bOnSnow, float D
 	// A longer stride as the pace rises, so a run is quicker than a walk but never a drum roll.
 	const float Effort = FMath::Min(Speed / 700.0f, 1.0f);
 	const float StepsPerSecond = FMath::Clamp(Speed / FMath::Lerp(130.0f, 200.0f, Effort), 0.8f, 3.0f);
-	// Crunches are short and sit under the winter bed, so they play well above unity (measured live at Holtburg).
+	// Shape each stride by speed before the Winter bank trim.
 	Gain = FMath::Lerp(1.4f, 2.2f, FMath::Sqrt(Effort));
 	if (!bMoving)
 	{
@@ -107,7 +109,7 @@ void UAcWinterAudio::ConsumeBank()
 void UAcWinterAudio::UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds, FSpawn Spawn)
 {
 	ConsumeBank();
-	const float Volume = CVarSnowCrunchVolume.GetValueOnGameThread();
+	const float Volume = CrunchLevel * CVarSnowCrunchVolume.GetValueOnGameThread();
 	if (!Stride.Advance(BodyAbsoluteCm, bOnSnow && Volume > 0.0f, DeltaSeconds) || Crunches.IsEmpty())
 	{
 		return;
@@ -134,12 +136,22 @@ void UAcWinterAudio::UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, f
 	}
 }
 
-bool UAcWinterAudio::UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround)
+float FAcWinterWindMix::Level() const
+{
+	constexpr float PeakSpeed = AcWindGust::SteadyAirCmPerSecond + AcWindGust::GustAirCmPerSecond;
+	const float Pressure = FMath::Clamp(AirSpeedCmPerSecond / PeakSpeed, 0.0f, 1.0f);
+	const float Storm = FMath::SmoothStep(0.4f, 0.8f, Pressure);
+	const float Fullness = FMath::Clamp(FMath::Max3(Night, Precipitation, Storm), 0.0f, 1.0f);
+	const float Exposure = FMath::Lerp(1.0f, 0.18f, FMath::Clamp(Shelter, 0.0f, 1.0f));
+	return BedLevel * FMath::Lerp(0.02f, 1.0f, Pressure) * FMath::Lerp(0.7f, 1.0f, Fullness) * Exposure;
+}
+
+bool UAcWinterAudio::UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround, const FAcWinterWindMix& Mix)
 {
 	ConsumeBank();
-	const float Level = BedLevel * CVarWinterBedVolume.GetValueOnGameThread();
+	const float Volume = CVarWinterBedVolume.GetValueOnGameThread();
 	const bool bWasActive = bBedActive;
-	bBedActive = bWinterGround && Bed && Level > 0.0f;
+	bBedActive = bWinterGround && Bed && Volume > 0.0f;
 	if (!bBedActive)
 	{
 		if (bWasActive && BedVoice)
@@ -151,6 +163,7 @@ bool UAcWinterAudio::UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGrou
 	if (BedVoice && BedVoice->GetWorld() != &World)
 	{
 		StopBed();
+		bBedActive = true;
 	}
 	if (!BedVoice)
 	{
@@ -165,13 +178,16 @@ bool UAcWinterAudio::UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGrou
 		BedVoice->SoundClassOverride = &Bus;
 		BedVoice->bAllowSpatialization = false;
 	}
-	if (!bWasActive || !BedVoice->IsPlaying())
+	// Keep the loop and its region ownership through lulls. Modulate the voice
+	// independently so a gust never restarts or interrupts the season fade.
+	const bool bStart = !bWasActive || !BedVoice->IsPlaying();
+	const float Target = Mix.Level();
+	WindLevel = bStart ? Target : FMath::FInterpTo(WindLevel, Target, World.GetDeltaSeconds(),
+		Target > WindLevel ? 4.0f : 1.25f);
+	BedVoice->SetVolumeMultiplier(Volume * WindLevel);
+	if (bStart)
 	{
-		BedVoice->FadeIn(BedFadeSeconds, Level);
-	}
-	else
-	{
-		BedVoice->AdjustVolume(0.5f, Level);
+		BedVoice->FadeIn(BedFadeSeconds, 1.0f);
 	}
 	return true;
 }
@@ -203,6 +219,32 @@ void UAcWinterAudio::Stop()
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterWindTest, "Mattekar.Audio.WinterWind",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterWindTest::RunTest(const FString&)
+{
+	FAcWinterWindMix Mix;
+	const float Calm = Mix.Level();
+	Mix.AirSpeedCmPerSecond = 70.0f;
+	const float Breeze = Mix.Level();
+	TestTrue(TEXT("Calm nearly subsides"), Calm < 0.005f && Calm < Breeze);
+	Mix.AirSpeedCmPerSecond = 160.0f;
+	const float Gust = Mix.Level();
+	TestTrue(TEXT("Wind rises with the passing front"), Gust > Breeze * 2.0f);
+	Mix.Night = 1.0f;
+	TestTrue(TEXT("Night fills out the same gust"), Mix.Level() > Gust);
+	Mix.Night = 0.0f;
+	Mix.Precipitation = 0.6f;
+	TestTrue(TEXT("Snow fills out the same gust"), Mix.Level() > Gust);
+	Mix.Shelter = 1.0f;
+	TestTrue(TEXT("Under an eave the wind recedes"), Mix.Level() < Breeze);
+	Mix.Shelter = 0.0f;
+	Mix.AirSpeedCmPerSecond = 600.0f;
+	TestTrue(TEXT("Storm peaks are capped at the reduced base"), FMath::IsNearlyEqual(Mix.Level(), BedLevel));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterAudioTest, "Mattekar.Audio.WinterCrunch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

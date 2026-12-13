@@ -185,6 +185,8 @@ using FAcNativeGameplayCommand = std::variant<FAcNativeChatCommand, FAcNativeInv
 	FAcNativeSelectionKeyCommand, FAcNativeAnimationEmoteCommand, FAcNativeAbandonContractCommand,
 	FAcNativeInscriptionCommand>;
 
+/** /die and /house abandon open retail's confirmation questions (#8173); unset for any other line. */
+TOptional<EAcNativeClientQuestionAction> AcParseNativeClientQuestion(const FString& Command);
 EAcNativeGameplayResult AcParseNativeChatCommand(const FString& Command, FAcNativeChatCommand& Out);
 bool AcParseNativeSocialCommand(const FString& Command, FAcNativeSocialCommand& Out);
 bool AcParseNativeSquelchCommand(const FString& Verb, const FString& Arguments, FAcNativeSquelchCommand& Out);

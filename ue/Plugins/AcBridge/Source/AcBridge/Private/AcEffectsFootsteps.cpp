@@ -305,15 +305,6 @@ FVector UAcEffectsDomain::ResolveEnvironmentalContactSpawnPoint(
 	const FAcEnvironmentSpatialSampleV1& Spatial, const FVector& ContactAbsoluteCm) const
 {
 	FVector Point = ContactAbsoluteCm;
-	if (SurfaceResponse && IsOnOpenTerrain(Environment, Spatial, ContactAbsoluteCm))
-	{
-		// The feet walk the heightfield, but Ultra snow displaces its visible surface above
-		// it; a burst left at the foot would be buried inside the drift.
-		const float SnowTop = Spatial.TerrainHeightAbsoluteCm +
-			SurfaceResponse->GetSnowCameraCollisionHeightCm(
-				FVector2D(ContactAbsoluteCm.X, ContactAbsoluteCm.Y));
-		Point.Z = FMath::Max(Point.Z, static_cast<double>(SnowTop));
-	}
 	// A foot under the waterline splashes at the surface, not on the riverbed (issue #1581).
 	// A foot on a structure over the water (a bridge, a jetty) is above it and stays put. This
 	// is not gated on the terrain clearance band: a wader is sunk below the heightfield by the

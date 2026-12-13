@@ -94,6 +94,8 @@ private:
 	void RefreshBrowse();
 	void RefreshServers();
 	void RefreshAccounts();
+	/** #8201: Check for updates (or Restart) and the skipped-update line. */
+	void RefreshUpdates();
 	void RefreshStatus();
 	void RefreshServerStatuses();
 	/** Fill the server form from a saved server (an empty id: a new one). */
@@ -157,6 +159,8 @@ private:
 	UFUNCTION()
 	void HandlePrepareDatFolder();
 	UFUNCTION()
+	void HandleCheckForUpdates();
+	UFUNCTION()
 	void HandleQuit();
 
 	/** The pooled row Index of a list, made on first use (named <Prefix><Index>). */
@@ -172,6 +176,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> StatusText = nullptr;
 	/** #8020: beside a status that names an unprepared DAT folder, hands it to the installed Setup. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> PrepareDatFolderButton = nullptr;
+	/** #8201: Check for updates in an installed release; Restart once a check has installed one. */
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> CheckForUpdatesButton = nullptr;
+	/** "Skipping update <version>" while the player has chosen to skip a newer release. */
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> SkippedUpdateText = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> SettingsButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> QuitButton = nullptr;
 

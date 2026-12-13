@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AcDomain.h"
+#include "AcSeasonSchedule.h"
 #include "AcSeasonTypes.h"
 #include "Delegates/Delegate.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -18,7 +19,7 @@ class UWorld;
 /** What the effective season resolves from. Each is cheap to read, so the domain compares them every tick. */
 struct FAcSeasonInputs
 {
-	/** The applied Season choice (Default is Off). */
+	/** The season the applied setting asks for now: the schedule's presented season (ADR 0062 section 11). */
 	EAcSeason Setting = EAcSeason::Default;
 	/** ac.Seasons.Available: the test-channel switch. */
 	bool bAvailable = false;
@@ -30,12 +31,20 @@ struct FAcSeasonInputs
 	int32 ForceWinter = -1;
 	/** ac.Seasons.ForceSpring: the same for Spring; 1 takes precedence over ForceWinter. */
 	int32 ForceSpring = -1;
+	/** ac.Seasons.ForceAutumn: 1 previews Autumn ahead of both other overrides. */
+	int32 ForceAutumn = -1;
+
+	bool HasSameOverrides(const FAcSeasonInputs& Other) const
+	{
+		return ForceWinter == Other.ForceWinter && ForceSpring == Other.ForceSpring &&
+			ForceAutumn == Other.ForceAutumn;
+	}
 
 	bool operator==(const FAcSeasonInputs& Other) const
 	{
 		return Setting == Other.Setting && bAvailable == Other.bAvailable &&
 			bOriginalView == Other.bOriginalView && bRemasteredWorldArt == Other.bRemasteredWorldArt &&
-			ForceWinter == Other.ForceWinter && ForceSpring == Other.ForceSpring;
+			HasSameOverrides(Other);
 	}
 	bool operator!=(const FAcSeasonInputs& Other) const { return !(*this == Other); }
 };
@@ -87,14 +96,16 @@ namespace AcSeason
 	bool ApplyAvailabilityDefault(IConsoleVariable& Variable, const FString& Channel, bool bIsEditor);
 	/** Applies ApplyAvailabilityDefault to ac.Seasons.Available for this process (AcBridge module startup). */
 	void ApplyAvailabilityStartupDefault();
+	/** The season schedule's real clock: UTC now, moved by ac.Seasons.ScheduleClockOffsetHours (development). */
+	FDateTime ScheduleNow();
 	const TCHAR* LexToString(EAcSeason Season);
 }
 
 /**
  * The seasonal presentation layer's one owner (ADR 0062, #7911): resolves the effective season from the season
- * setting, the test-channel switch, Original View and the World Art rendition, and publishes it -- a C++ API the
- * presentation domains read, a change delegate, and the zero-default MPC_AcWorld.SeasonWinter and SeasonSpring
- * scalars the materials read (Default writes 0 to both, so every consumer reduces to today's output). Cosmetic and local: nothing reaches the
+ * setting through its schedule (section 11), the test-channel switch, Original View and the World Art rendition, and
+ * publishes it through a C++ API, a change delegate and one zero-default MPC_AcWorld scalar per season.
+ * Default writes 0 to every season weight. The changes are cosmetic and local. Nothing reaches the
  * client. It reads only settings and presentation state, so it registers before every reader (the streamer, far
  * terrain, weather, surface response, biome dressing). The settings owner pushes the applied setting
  * (SetSeasonSetting); the other inputs are polled each tick and a change is published only when the result moves.
@@ -114,8 +125,7 @@ public:
 	 * The season whose content stands in the world (ADR 0062 section 8): a season from the frame it starts easing in
 	 * until it has fully eased out, so a consumer that can only be on or off (a placement, a climate gate, a history
 	 * fence) stands up before its material fades in and comes down after it has faded out. One season at a time:
-	 * Winter <-> Spring eases the outgoing weight to exactly 0 before the incoming one stands up. Default exactly when
-	 * both weights are 0.
+	 * the outgoing weight reaches exactly 0 before the incoming season stands up.
 	 */
 	EAcSeason GetEffectiveSeason() const { return EffectiveSeason; }
 	/** The season the inputs ask for; the effective season and the weights follow it through the ease. */
@@ -124,10 +134,11 @@ public:
 	float GetWinterWeight() const { return EffectiveSeason == EAcSeason::Winter ? EffectiveWeight : 0.0f; }
 	/** Spring's weight, the same way; 0 whenever Winter's is not. */
 	float GetSpringWeight() const { return EffectiveSeason == EAcSeason::Spring ? EffectiveWeight : 0.0f; }
+	/** Autumn's weight, zero until the outgoing season has finished fading. */
+	float GetAutumnWeight() const { return EffectiveSeason == EAcSeason::Autumn ? EffectiveWeight : 0.0f; }
 	/**
 	 * The season the weather's snow climate and the snow history classify under: Winter while Winter's content
-	 * stands, else Default. Spring shares Default's climate, shelter and snow history exactly (ADR 0062 section 10),
-	 * so Default <-> Spring is no weather change at all.
+	 * stands, else Default. Spring and Autumn share Default's climate, shelter and snow history.
 	 */
 	EAcSeason GetSnowClimateSeason() const
 	{
@@ -140,8 +151,9 @@ public:
 	/**
 	 * Whether the season makes TerrainType in LandblockWord Snow climate for the weather paths (#7913): the weather's
 	 * precipitation family, the surface snow gates and spatial samples. False outside Winter, for terrain the season
-	 * leaves bare, and in a landblock that keeps its own climate (IsClimateProtectedLandblock). The caller keeps the
-	 * terrain's exported climate; this only adds Snow over None.
+	 * leaves bare, and in a landblock that keeps its own climate (IsClimateProtectedLandblock) or that the Winter shelter
+	 * protects (#8155: UAcWorldStreamer::IsWinterClimateProtected). The caller keeps the terrain's exported climate;
+	 * this only adds Snow over None.
 	 */
 	bool IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockWord) const;
 	/** The desert basin and the volcanic study keep their dust and ash in every season. */
@@ -151,8 +163,20 @@ public:
 	/** Broadcast after every change of the effective season. */
 	FAcSeasonChanged& OnSeasonChanged() { return SeasonChanged; }
 
-	/** The applied season setting, pushed by the settings owner on Apply. */
-	void SetSeasonSetting(EAcSeason Setting);
+	/** The applied season setting, pushed by the settings owner on Apply: a change it makes takes the quick ease. */
+	void SetSeasonSetting(const FAcSeasonSetting& Setting);
+	/**
+	 * What the schedule asks for now (ADR 0062 section 11): the calendar season, why, and when it next turns, for the
+	 * settings status line and the map.
+	 */
+	const AcSeasonSchedule::FResult& GetSchedule() const { return Schedule; }
+	/** The inputs the effective season was last resolved from (character select's Seasons notice reads them, #8196). */
+	const FAcSeasonInputs& GetInputs() const { return LastInputs; }
+	/**
+	 * What the schedule would ask for under Setting at UtcNow, with this world's Dereth clock and pin: Settings' status
+	 * line describes the draft with it before it is applied.
+	 */
+	AcSeasonSchedule::FResult PreviewSchedule(const FAcSeasonSetting& Setting, const FDateTime& UtcNow) const;
 	/**
 	 * Re-reads the polled inputs now. Original View ticks after this domain, so it calls this once its presentation
 	 * mode has settled for the frame; leaving Original View then restores Winter (and the MPC) on that same frame.
@@ -162,8 +186,16 @@ public:
 	FString DescribeStatus() const;
 
 #if WITH_DEV_AUTOMATION_TESTS
-	/** Publish Inputs as though they had been gathered, without a world. */
-	void PublishInputsForTesting(const FAcSeasonInputs& Gathered) { Publish(Gathered); }
+	/**
+	 * Publish Inputs as though they had been gathered, without a world: as the player's change, or with bScheduled as
+	 * the schedule turning (the slow ease).
+	 */
+	void PublishInputsForTesting(const FAcSeasonInputs& Gathered, bool bScheduled = false)
+	{
+		bPlayerChangePending = !bScheduled;
+		ApplyInputs(Gathered);
+		bPlayerChangePending = false;
+	}
 	/** Let a published change ease, as it does once the player is in a world. */
 	void ArmEaseForTesting() { bEaseArmed = true; }
 	/** Advance the ease by DeltaSeconds, as a tick does. */
@@ -177,8 +209,12 @@ public:
 
 private:
 	FAcSeasonInputs GatherInputs() const;
+	/** Evaluate the schedule for the current setting, clock and world. */
+	AcSeasonSchedule::FResult EvaluateSchedule() const;
 	/** Resolve Gathered into the target season: a live toggle eases toward it, anything else snaps (ADR 0062 section 8). */
 	void Publish(const FAcSeasonInputs& Gathered);
+	/** Publish Gathered when it differs from the last inputs; a pending player change first takes the quick pace. */
+	void ApplyInputs(const FAcSeasonInputs& Gathered);
 	/**
 	 * Move the weight toward the target season: a season leaves the world when its weight reaches 0, and only then
 	 * does the next stand up.
@@ -186,8 +222,10 @@ private:
 	void AdvanceEase(float DeltaSeconds);
 	/** Make Season the effective season, publishing the change when it moved. */
 	void SetEffectiveSeason(EAcSeason Season);
-	/** Write SeasonWinter and SeasonSpring to this world's MPC_AcWorld instance. */
+	/** Write the seasonal weights to this world's MPC_AcWorld instance. */
 	void WriteMaterialDriver();
+	/** Ease PlayerWinterShelter toward the shelter at the player's position. */
+	void UpdatePlayerWinterShelter(const FAcFrameContextV2& Ctx, float Dt);
 	/** Write the season weights to World's instance of Collection wherever the value it holds differs. */
 	void WriteMaterialDriverTo(UWorld& World, UMaterialParameterCollection& Collection);
 	/** Write one weight; false when the collection lacks Parameter. */
@@ -201,19 +239,29 @@ private:
 	TObjectPtr<UAcLegacyViewDomain> LegacyView = nullptr;
 
 	FAcSeasonInputs LastInputs;
-	EAcSeason SeasonSetting = EAcSeason::Default;
+	FAcSeasonSetting SeasonSetting;
+	/** The schedule at the last gather. */
+	AcSeasonSchedule::FResult Schedule;
+	/** The server's game time at the last tick, for the Dereth pace; unset before it is known. */
+	TOptional<double> GameTime;
+	/** Set by SetSeasonSetting until the next publish: the player asked for that change, so it takes the quick ease. */
+	bool bPlayerChangePending = false;
+	/** Set while an ease the player did not ask for runs: it takes ac.Seasons.ScheduleEaseSeconds. */
+	bool bSchedulePace = false;
 	EAcSeason EffectiveSeason = EAcSeason::Default;
 	EAcSeason TargetSeason = EAcSeason::Default;
 	/** The ease's linear progress of the effective season, 0..1; its weight is the smoothstep. */
 	float EaseProgress = 0.0f;
 	float EffectiveWeight = 0.0f;
 	/**
-	 * Set while a Winter <-> Spring change is under way: each half (out, then in) takes half the ease time, so the
+	 * Set during a handoff between seasons. Each half (out, then in) takes half the ease time, so the
 	 * whole handoff takes as long as a single toggle.
 	 */
 	bool bHandoffPace = false;
 	/** Set while the player is in a world: only then does a toggle ease rather than snap. */
 	bool bEaseArmed = false;
+	/** The Winter shelter at the player (#8155), eased: a sheltered region keeps only a gentle cool grade. */
+	float PlayerWinterShelter = 0.0f;
 	uint32 SeasonRevision = 0;
 	FAcSeasonChanged SeasonChanged;
 

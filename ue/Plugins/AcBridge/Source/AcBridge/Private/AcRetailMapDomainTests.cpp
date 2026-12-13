@@ -8,6 +8,7 @@
 #include "AcMapRetailLayout.h"
 #include "AcOriginalViewRetailArt.h"
 #include "AcOriginalViewUiAppearance.h"
+#include "AcRegionCalendarSource.h"
 #include "AcRetailHouseReport.h"
 #include "AcRetailUiDomain.h"
 #include "AcUiModelTestAccess.h"
@@ -167,15 +168,15 @@ bool FAcRetailMapDomainTest::RunTest(const FString& Parameters)
 	Calendar->YearSpec = "P.Y.";
 	Calendar->TimesOfDay = {{0.0f, "Night"}, {0.5f, "Day"}};
 	Calendar->Seasons = {{0, "Thaw"}, {3, "Sow"}};
-	Domain->Calendar = Calendar;
-	Domain->bCalendarReadAttempted = true;
+	FAcRegionCalendarSourceTestAccess::Set(Calendar);
+	ON_SCOPE_EXIT { FAcRegionCalendarSourceTestAccess::Reset(); };
 	Domain->Refresh(MakeMapPlayer(true, 33.6, 42.1), Housing, 22.0);
 	TestEqual(TEXT("The fourth day starts the second season, at night"), Window->Texts.FindRef(Retail::DateTimeLabel),
 		FString(TEXT("Date: Sow 1, 10 P.Y.\nTime: Night")));
 	Domain->Refresh(MakeMapPlayer(true, 33.6, 42.1), Housing, 50.0);
 	TestEqual(TEXT("A year on, half through the day"), Window->Texts.FindRef(Retail::DateTimeLabel),
 		FString(TEXT("Date: Thaw 1, 11 P.Y.\nTime: Day")));
-	Domain->Calendar = nullptr;
+	FAcRegionCalendarSourceTestAccess::Set(nullptr);
 	Domain->Refresh(MakeMapPlayer(true, 33.6, 42.1), Housing, 22.0);
 	TestEqual(TEXT("No calendar: a space for each"), Window->Texts.FindRef(Retail::DateTimeLabel), NoDateTime);
 

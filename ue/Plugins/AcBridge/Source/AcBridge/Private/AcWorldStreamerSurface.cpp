@@ -1,6 +1,6 @@
 // ============================================================================
 // Streamed surface response: padded snow control planes, the snow climate/coverage
-// gate atlas, per-texel environment surface sampling, and terrain snow shells.
+// gate atlas, and per-texel environment surface sampling.
 // ============================================================================
 
 #include "AcWorldStreamer.h"
@@ -12,20 +12,9 @@
 #include "Util/AcFrameMath.h"
 #include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcSurfaceMath.h"
-
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
-#include "GameFramework/Actor.h"
-#include "Materials/MaterialInstanceDynamic.h"
-#include "ProceduralMeshComponent.h"
-#include "StaticMeshResources.h"
+#include "Util/AcWinterShelter.h"
 
 #include "AcBridgeLog.h"
-
-namespace
-{
-	constexpr int32 SnowShellSubdivisions = 16;
-}
 
 /** The season domain while Winter's snow climate holds (#7913), else null: Spring shares Default's climate. */
 static const UAcSeasonDomain* FindWinterClimateSeason(const UAcBridgeSubsystem* Subsystem)
@@ -220,7 +209,7 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 	// Terrain identities are bytes. Resolve the small climate table once per build instead of
 	// performing two TMap lookups for every output texel; do not retain it across rendition changes.
 	// #7913: the season's table adds Snow over the land it covers; a protected landblock (desert,
-	// volcanic) keeps the authored one, as the weather's climate does.
+	// volcanic, or sheltered from Winter: #8155) keeps the authored one, as the weather's climate does.
 	// The season is explicit so a lazy history catch-up can rebuild a past season's gate.
 	const bool bSeasonal = Season == static_cast<uint8>(EAcSeason::Winter);
 	bool AuthoredSnow[256];
@@ -250,8 +239,7 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 				ReadSeasonCoveragePlane(Word, Season == static_cast<uint8>(EAcSeason::Winter), Coverage);
 			if (bCoverageExpected && !bHaveCoverage) { continue; }
 			bAnyControl = true;
-			const bool* IsSnow = bSeasonal && !UAcSeasonDomain::IsClimateProtectedLandblock(Word)
-				? SeasonalSnow : AuthoredSnow;
+			const bool* IsSnow = bSeasonal && !IsWinterClimateProtected(Word) ? SeasonalSnow : AuthoredSnow;
 			for (int32 Y = 0; Y < TexelsPerBlock; ++Y)
 			{
 				const float SourceY = AcSurfaceMath::CenteredControlCoordinate(
@@ -365,12 +353,16 @@ bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	const bool bOverlayAuthoredSnow = OverlayAuthored == EAcTerrainClimate::Snow;
 	// #7913: the same per-type season classification as the snow gates and the weather's climate.
 	const UAcSeasonDomain* Season = FindWinterClimateSeason(Subsystem);
-	const bool bSeasonalBlock = Season && !UAcSeasonDomain::IsClimateProtectedLandblock(LandblockWord);
+	const bool bSeasonalBlock = Season && !IsWinterClimateProtected(LandblockWord);
+	// #8155: the cover thins with the Winter shelter here, as on the terrain and every placement.
+	const float Shelter = bSeasonalBlock ? SampleWinterShelter(
+		((LandblockWord >> 8) & 0xff) * AcUtil::AcLandblockMeters + AcLocalOrigin.X,
+		(LandblockWord & 0xff) * AcUtil::AcLandblockMeters + AcLocalOrigin.Y) : 0.0f;
 	// Only climate-free terrain takes the season's cover, as in the weather: authored dust or ash keeps its own.
 	const float BaseCover = bSeasonalBlock && BaseAuthored == EAcTerrainClimate::None
-		? Season->GetTerrainCoverAffinity(BaseTerrainType) : 0.0f;
+		? AcWinterShelter::Apply(Season->GetTerrainCoverAffinity(BaseTerrainType), Shelter) : 0.0f;
 	const float OverlayCover = bSeasonalBlock && OverlayAuthored == EAcTerrainClimate::None
-		? Season->GetTerrainCoverAffinity(OverlayTerrainType) : 0.0f;
+		? AcWinterShelter::Apply(Season->GetTerrainCoverAffinity(OverlayTerrainType), Shelter) : 0.0f;
 	const bool bBaseSnow = AcSeasonTerrainCover::IsSeasonalSnowClimate(bBaseAuthoredSnow, BaseCover, false);
 	const bool bOverlaySnow = AcSeasonTerrainCover::IsSeasonalSnowClimate(bOverlayAuthoredSnow, OverlayCover, false);
 	const float WeightSourceX = AcLocalOrigin.X / AcUtil::AcLandblockMeters *
@@ -457,168 +449,4 @@ UAcWorldStreamer::ResolveEnvironmentSurfaceSemanticTile(uint32 LandblockWord)
 		(!Tile.bCoverageRecordPresent ||
 			ReadCoveragePlane(LandblockWord, Tile.CoveragePlane));
 	return &EnvironmentSurfaceSemanticTiles.Add(LandblockWord, MoveTemp(Tile));
-}
-
-void UAcWorldStreamer::SetSnowShellWindow(bool bActive, uint32 CenterWord, int32 Radius)
-{
-	Radius = FMath::Max(Radius, 0);
-	if (bSnowShellWindowActive == bActive && SnowShellCenterWord == CenterWord &&
-		SnowShellWindowRadius == Radius)
-	{
-		return;
-	}
-	bSnowShellWindowActive = bActive;
-	SnowShellCenterWord = CenterWord;
-	SnowShellWindowRadius = Radius;
-	const int32 CenterX = static_cast<int32>((CenterWord >> 8) & 0xff);
-	const int32 CenterY = static_cast<int32>(CenterWord & 0xff);
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
-	{
-		AActor* Actor = Pair.Value.Get();
-		if (!Actor) { continue; }
-		const int32 X = static_cast<int32>((Pair.Key >> 8) & 0xff);
-		const int32 Y = static_cast<int32>(Pair.Key & 0xff);
-		const bool bDesired = bActive && FMath::Abs(X - CenterX) <= Radius &&
-			FMath::Abs(Y - CenterY) <= Radius;
-		if (bDesired)
-		{
-			EnsureSnowShellForTerrain(Pair.Key, Actor);
-		}
-		else if (UProceduralMeshComponent* PMC = Actor->FindComponentByClass<UProceduralMeshComponent>())
-		{
-			if (PMC->GetProcMeshSection(1))
-			{
-				PMC->ClearMeshSection(1);
-				PMC->SetMaterial(1, nullptr);
-			}
-		}
-	}
-}
-
-void UAcWorldStreamer::EnsureSnowShellForTerrain(uint32 LandblockWord, AActor* Actor)
-{
-	if (!Actor || !Assets || !Assets->SnowShellMaterial || UsesDatOutdoors(LandblockWord)) { return; }
-	// Issue #1015: generated terrain is a transient UStaticMesh now, so the shell sources the base
-	// triangles from the mesh's CPU-readable render buffers (bAllowCpuAccess on the fast build) and
-	// lives in its OWN UProceduralMeshComponent on the terrain actor (still section 1, so the
-	// window clear path is unchanged). Imported terrain keeps the old behavior: its cooked mesh
-	// has no CPU-readable index data, so it never grows a shell -- exactly as before.
-	const UStaticMeshComponent* TerrainComponent = Actor->FindComponentByClass<UStaticMeshComponent>();
-	const UStaticMesh* TerrainMesh = TerrainComponent ? TerrainComponent->GetStaticMesh() : nullptr;
-	if (TerrainMesh == nullptr || TerrainMesh->GetRenderData() == nullptr ||
-		TerrainMesh->GetRenderData()->LODResources.IsEmpty() ||
-		// Generated terrain only (parity with the old PMC-gated path): the generated heightmesh
-		// is a transient-package fast build, while imported terrain is a real cooked asset --
-		// those never grew shells before and must not start now.
-		TerrainMesh->GetOutermost() != GetTransientPackage())
-	{
-		return;
-	}
-	const FStaticMeshLODResources& Lod = TerrainMesh->GetRenderData()->LODResources[0];
-	if (!Lod.IndexBuffer.GetAllowCPUAccess() || Lod.IndexBuffer.GetNumIndices() == 0 ||
-		Lod.VertexBuffers.PositionVertexBuffer.GetNumVertices() == 0)
-	{
-		return;
-	}
-	UProceduralMeshComponent* PMC = Actor->FindComponentByClass<UProceduralMeshComponent>();
-	if (PMC && PMC->GetProcMeshSection(1)) { return; }
-	if (!PMC)
-	{
-		PMC = NewObject<UProceduralMeshComponent>(Actor);
-		PMC->SetMobility(EComponentMobility::Static);
-		PMC->SetupAttachment(Actor->GetRootComponent());
-		PMC->RegisterComponent();
-		PMC->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	}
-	const FPositionVertexBuffer& BasePositions = Lod.VertexBuffers.PositionVertexBuffer;
-	const FStaticMeshVertexBuffer& BaseVertices = Lod.VertexBuffers.StaticMeshVertexBuffer;
-	const int32 NumBaseIndices = Lod.IndexBuffer.GetNumIndices();
-	const uint32 NumBaseVertices = BasePositions.GetNumVertices();
-
-	TArray<FVector> SnowPos;
-	TArray<FVector> SnowNrm;
-	TArray<FVector2D> SnowUV;
-	TArray<int32> SnowTris;
-	SnowPos.Reserve((NumBaseIndices / 3) *
-		((SnowShellSubdivisions + 1) * (SnowShellSubdivisions + 2) / 2));
-	SnowNrm.Reserve(SnowPos.Max());
-	SnowUV.Reserve(SnowPos.Max());
-	SnowTris.Reserve((NumBaseIndices / 3) *
-		SnowShellSubdivisions * SnowShellSubdivisions * 3);
-	struct FShellSourceVertex
-	{
-		FVector Position;
-		FVector Normal;
-	};
-	for (int32 Tri = 0; Tri + 2 < NumBaseIndices; Tri += 3)
-	{
-		const uint32 IA = Lod.IndexBuffer.GetIndex(Tri);
-		const uint32 IB = Lod.IndexBuffer.GetIndex(Tri + 1);
-		const uint32 IC = Lod.IndexBuffer.GetIndex(Tri + 2);
-		if (IA >= NumBaseVertices || IB >= NumBaseVertices || IC >= NumBaseVertices)
-		{
-			continue;
-		}
-		const FVector4f NormalA = BaseVertices.VertexTangentZ(IA);
-		const FVector4f NormalB = BaseVertices.VertexTangentZ(IB);
-		const FVector4f NormalC = BaseVertices.VertexTangentZ(IC);
-		const FShellSourceVertex A{
-			FVector(BasePositions.VertexPosition(IA)),
-			FVector(NormalA.X, NormalA.Y, NormalA.Z) };
-		const FShellSourceVertex B{
-			FVector(BasePositions.VertexPosition(IB)),
-			FVector(NormalB.X, NormalB.Y, NormalB.Z) };
-		const FShellSourceVertex C{
-			FVector(BasePositions.VertexPosition(IC)),
-			FVector(NormalC.X, NormalC.Y, NormalC.Z) };
-		TArray<int32, TInlineAllocator<SnowShellSubdivisions + 1>> RowStart;
-		RowStart.SetNumUninitialized(SnowShellSubdivisions + 1);
-		for (int32 I = 0; I <= SnowShellSubdivisions; ++I)
-		{
-			RowStart[I] = SnowPos.Num();
-			for (int32 J = 0; J <= SnowShellSubdivisions - I; ++J)
-			{
-				const float WB = static_cast<float>(I) / SnowShellSubdivisions;
-				const float WC = static_cast<float>(J) / SnowShellSubdivisions;
-				const float WA = 1.0f - WB - WC;
-				SnowPos.Add(A.Position * WA + B.Position * WB + C.Position * WC);
-				SnowNrm.Add((A.Normal * WA + B.Normal * WB + C.Normal * WC).GetSafeNormal());
-				SnowUV.Add(FVector2D::ZeroVector);
-			}
-		}
-		for (int32 I = 0; I < SnowShellSubdivisions; ++I)
-		{
-			const int32 CellCount = SnowShellSubdivisions - I;
-			for (int32 J = 0; J < CellCount; ++J)
-			{
-				const int32 P0 = RowStart[I] + J;
-				const int32 P1 = RowStart[I + 1] + J;
-				const int32 P2 = RowStart[I] + J + 1;
-				SnowTris.Append({P0, P1, P2});
-				if (J + 1 < CellCount)
-				{
-					const int32 P3 = RowStart[I + 1] + J + 1;
-					SnowTris.Append({P1, P3, P2});
-				}
-			}
-		}
-	}
-	if (SnowPos.Num() == 0 || SnowTris.Num() == 0) { return; }
-	const TArray<FLinearColor> NoColors;
-	const TArray<FProcMeshTangent> NoTangents;
-	PMC->CreateMeshSection_LinearColor(1, SnowPos, SnowTris, SnowNrm, SnowUV,
-		NoColors, NoTangents, /*bCreateCollision*/ false);
-	if (UMaterialInstanceDynamic* SnowMID = UMaterialInstanceDynamic::Create(
-		Assets->SnowShellMaterial, Actor))
-	{
-		if (SnowAccumulationTexture)
-		{
-			SnowMID->SetTextureParameterValue(TEXT("SnowDepthBuffer"), SnowAccumulationTexture);
-			SnowMID->SetVectorParameterValue(TEXT("SnowBufferScale"), SnowAccumulationScale);
-			SnowMID->SetVectorParameterValue(TEXT("SnowBufferOffset"), SnowAccumulationOffset);
-		}
-		PMC->SetMaterial(1, SnowMID);
-	}
-	UE_LOG(LogAcWorldStream, VeryVerbose, TEXT("created Ultra snow shell for landblock 0x%04X"),
-		LandblockWord);
 }

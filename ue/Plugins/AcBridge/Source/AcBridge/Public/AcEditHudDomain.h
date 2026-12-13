@@ -86,6 +86,11 @@ public:
 	bool HasSessionChanges() const;
 	/** The `ui.edit_hud` key and the menu bar: Begin, or Done while editing. */
 	bool Toggle();
+	/**
+	 * #8173: a chat line that is retail's @lockui (or /lockui) alone, any case, toggles Edit HUD as the key does. False
+	 * when the line is anything else or Edit HUD could not change, so the line goes on to the session.
+	 */
+	bool HandleLockUiCommand(const FString& Line);
 
 	/**
 	 * #2316: the snap grid's size in layout units (AcUiHudSnap::GGridSizes: 0 is Off), 8 by default. A machine

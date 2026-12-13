@@ -969,6 +969,29 @@ bool UAcWaterDomain::DedicatedComponentsArePresentationOnlyForTesting(uint32 Lan
 	return true;
 }
 
+double UAcWaterDomain::GetDedicatedMinWaterSectionHalfHeightForTesting(uint32 Landblock) const
+{
+	const TSharedPtr<FStagedLandblock>* Found = StagedLandblocks.Find(Landblock);
+	const AActor* Actor = Found && Found->IsValid() ? (*Found)->SurfaceActor.Get() : nullptr;
+	if (!Actor)
+	{
+		return -1.0;
+	}
+	TArray<UProceduralMeshComponent*> Components;
+	Actor->GetComponents(Components);
+	double Smallest = -1.0;
+	for (UProceduralMeshComponent* Component : Components)
+	{
+		// Section 0 is the water sheet; the spray section carries its own padded box.
+		if (const FProcMeshSection* Water = Component ? Component->GetProcMeshSection(0) : nullptr)
+		{
+			const double HalfHeight = Water->SectionLocalBox.GetExtent().Z;
+			Smallest = Smallest < 0.0 ? HalfHeight : FMath::Min(Smallest, HalfHeight);
+		}
+	}
+	return Smallest;
+}
+
 bool UAcWaterDomain::DedicatedComponentsUseWaterQualityForTesting(
 	uint32 Landblock, EAcWaterQuality Expected) const
 {

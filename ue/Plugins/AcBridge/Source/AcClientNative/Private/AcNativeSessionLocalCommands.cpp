@@ -54,6 +54,10 @@ void FAcNativeSessionWorker::AnswerLocalCommand(const FAcNativeLocalCommand& Com
 			}
 		}
 	}
+	if (Command.Kind == EAcNativeLocalCommand::Friends)
+	{
+		Context.Friends = &SocialFriends;
+	}
 	if (Command.Kind == EAcNativeLocalCommand::FrameRate && !Command.bHasArguments)
 	{
 		AppendUiEvent({FAcNativeFrameRateToggle{}});
