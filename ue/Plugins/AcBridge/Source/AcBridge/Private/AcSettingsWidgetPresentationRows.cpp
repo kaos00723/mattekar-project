@@ -51,6 +51,16 @@ static FText NightModeText(EAcNightMode Value)
 		: NSLOCTEXT("MattekarSettings", "NightModeMoody", "Moody");
 }
 
+static FText SeasonText(EAcSeason Value)
+{
+	switch (Value)
+	{
+	case EAcSeason::Winter: return NSLOCTEXT("MattekarSettings", "SeasonWinter", "Winter");
+	case EAcSeason::Spring: return NSLOCTEXT("MattekarSettings", "SeasonSpring", "Spring");
+	default: return NSLOCTEXT("MattekarSettings", "SeasonOff", "Off");
+	}
+}
+
 static FText DungeonModeText(EAcDungeonMode Value)
 {
 	return Value == EAcDungeonMode::Bright
@@ -281,6 +291,13 @@ void UAcSettingsWidget::RefreshEnvironmentAndUpscalerChoices(
 		NSLOCTEXT("MattekarSettings", "NightModeAccessibleDescription",
 			"Moody keeps nights dark and moonlit. Bright keeps the world easy to see at night."),
 		Draft.NightMode != Committed.NightMode);
+	SetChoiceRow(TEXT("Season"),
+		NSLOCTEXT("MattekarSettings", "SeasonLabel", "Season"),
+		SeasonText(Draft.Season),
+		NSLOCTEXT("MattekarSettings", "SeasonDefault", "Off"),
+		NSLOCTEXT("MattekarSettings", "SeasonAccessibleDescription",
+			"Dresses the world for a season. Cosmetic only: weather and gameplay are unchanged."),
+		Draft.Season != Committed.Season);
 	SetChoiceRow(TEXT("DungeonMode"),
 		NSLOCTEXT("MattekarSettings", "DungeonModeLabel", "Dungeons"),
 		DungeonModeText(Draft.DungeonMode),
@@ -494,14 +511,6 @@ void UAcSettingsWidget::RefreshAccessibleText()
 				"Surface Detail, current {0}{1}, default on. Enables wetness, snow, and rain response on world surfaces."),
 			OnOffText(Draft.bSurfaceDetailEnabled),
 			ChangedText(Draft.bSurfaceDetailEnabled != Committed.bSurfaceDetailEnabled)));
-	}
-	if (WinterCheckBox)
-	{
-		SetSettingsAccessibleText(WinterCheckBox, FText::Format(
-			NSLOCTEXT("MattekarSettings", "WinterAccessible",
-				"Winter, current {0}{1}, default off. Brings snow and winter dressing to the world. Cosmetic only."),
-			OnOffText(Draft.bWinterEnabled),
-			ChangedText(Draft.bWinterEnabled != Committed.bWinterEnabled)));
 	}
 	if (AutoExposureCheckBox)
 	{

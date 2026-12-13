@@ -39,7 +39,7 @@ DEFAULT_PYTHON_VERSION = "3.12.10"
 OWNED_COMPONENTS = ("engine", "ue", "game", "datpipe", "python", "tools", "re", "wizard",
                     "licenses", "NOTICE.md", "SOURCE.txt")
 # How the bundle publishes datpipe (self-contained single file). tools/check_datpipe_reproducible.py
-# publishes the same way, since the player's export cache keys on these bytes (#7471).
+# publishes the same way (#7471); the player's export cache keys on datpipe's source instead.
 DATPIPE_PUBLISH_OPTIONS = ("-c", "Release", "-r", "win-x64", "--self-contained", "true",
                            "-p:PublishSingleFile=true", "-p:DatPipePlayerBundle=true",
                            "-v", "quiet", "--nologo")
@@ -100,6 +100,7 @@ BUNDLED_TOOL_PACKAGE_FILES = (
     os.path.join("rendition", "cookless_content_pack_v1.py"),
     os.path.join("rendition", "cookless_export_cache_v1.py"),
     os.path.join("rendition", "cookless_install_v1.py"),
+    os.path.join("rendition", "cookless_loose_tidy_v1.py"),
     os.path.join("rendition", "cookless_manifests_v1.py"),
     os.path.join("rendition", "cookless_validation_v1.py"),
     os.path.join("rendition", "dat_snapshot_v1.py"),
@@ -860,6 +861,12 @@ def build(out: str | None = None, python_version: str = DEFAULT_PYTHON_VERSION,
                            _clean_repository_revision(p.REPO, "Mattekar"))
     for path in glob.glob(os.path.join(out, "datpipe", "*.pdb")):
         _rm(path)
+    # The player's export cache keys on datpipe's source, not on the published bytes, which a
+    # .NET patch on this machine changes throughout (cookless_content_pack_v1).
+    from tools.rendition import cookless_export_cache_v1 as export_cache
+    with open(os.path.join(out, "datpipe", export_cache.DATPIPE_SOURCE_FINGERPRINT_NAME), "w",
+              encoding="ascii", newline="\n") as stream:
+        stream.write(export_cache.datpipe_source_fingerprint(Path(repo) / "datpipe") + "\n")
     shutil.copy2(os.path.join(repo, "datpipe", "README.md"), os.path.join(out, "datpipe", "README.md"))
     with open(os.path.join(out, SOURCE_RECORD), "w", encoding="ascii") as stream:
         stream.write(source_record(mattekar_source, rehearsal))

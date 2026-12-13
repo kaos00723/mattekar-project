@@ -5,6 +5,9 @@
 
 namespace AcCore
 {
+	// Both versions of each undead player body, with or without its flame.
+	AC_CORE_API bool IsUndeadPlayerSetup(uint32_t SetupId);
+
 	struct FBarberLook
 	{
 		uint32_t HairStyle = 0;

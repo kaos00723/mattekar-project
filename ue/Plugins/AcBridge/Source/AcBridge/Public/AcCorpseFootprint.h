@@ -59,6 +59,12 @@ public:
 	 */
 	void Hold(uint32 ObjectId, FVector& InOutOriginAbsoluteCm, float& InOutYawRadians, FVector2D& InOutMin,
 		FVector2D& InOutMax);
+	/**
+	 * Keeps the corpse's held box this frame without a new measurement (its rig is not posed yet), returning
+	 * it as Hold does. False, with the outputs untouched, when the corpse has no hold.
+	 */
+	bool Keep(uint32 ObjectId, FVector& OutOriginAbsoluteCm, float& OutYawRadians, FVector2D& OutMin,
+		FVector2D& OutMax);
 	/** Forgets the corpses not held since the previous call; call once per frame before the holds. */
 	void BeginFrame();
 	/** Drops one object's hold: its id now names another object, whose patch is measured afresh. */

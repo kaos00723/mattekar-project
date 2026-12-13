@@ -284,6 +284,11 @@ private:
 	 * gates and re-anchor. Depth is kept: fresh powder melts normally, nothing is reset.
 	 */
 	void FenceSnowGateChange(bool bSeasonChanged);
+	/**
+	 * Fence the snow history when the gates' inputs moved: the snow climate season (Winter or not; a cosmetic season
+	 * change such as Default <-> Spring is none) or the ac.Surface snow climate override.
+	 */
+	void FenceSnowGateIfChanged(float SnowClimateOverride);
 	/** Drop the season changes no lazy record's cursor predates, and keep at most MaxSeasonFences. */
 	void PruneSeasonFences();
 	static constexpr int32 MaxSeasonFences = 16;
@@ -300,6 +305,7 @@ private:
 	friend class FAcStaticSpatialRegistrationTest;
 	friend class FAcStaticSnowBindingDeltaTest;
 	friend class FAcSeasonSnowFenceTest;
+	friend class FAcSeasonSpringWeatherIsolationTest;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
@@ -402,8 +408,6 @@ private:
 	float DynamicUpdateRemainder = 0.0f;
 	bool bDynamicHistoryIndoors = false;
 	float LastSnowClimateOverride = -1.0f;
-	/** The season revision the snow gates were built for (#7913). */
-	uint32 LastSeasonRevision = 0;
 	/** A season change: the snow-history integrals at it and the season (EAcSeason) that held before it. */
 	struct FAcSnowSeasonFence
 	{
@@ -414,7 +418,7 @@ private:
 	};
 	/** Season changes in weather-time order; a stale terrain tile splits its lazy catch-up at each (#7913). */
 	TArray<FAcSnowSeasonFence> SeasonFences;
-	/** The season the current snow gates were built for. */
+	/** The snow climate season (UAcSeasonDomain::GetSnowClimateSeason) the current snow gates were built for. */
 	uint8 SnowGateSeason = 0;
 	struct FAcSnowTrailSegment
 	{
@@ -500,7 +504,6 @@ private:
 	int32 SnowTexelsPerBlock = 0;
 	int32 SnowBufferResolution = 0;
 	bool bHaveSnowAnchor = false;
-	bool bSnowUsesA = true;
 	bool bSnowUltra = false;
 	bool bSnowSimulationAwake = false;
 	// Warn at most once when the MPC is absent, so a missing manifest is not spammed per frame.

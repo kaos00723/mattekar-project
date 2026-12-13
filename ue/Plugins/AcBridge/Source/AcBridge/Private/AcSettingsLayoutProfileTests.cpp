@@ -529,4 +529,83 @@ bool FAcSettingsLayoutProfileConfirmAtButtonTest::RunTest(const FString& Paramet
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsLayoutProfileOtherAccountsTest,
+	"Mattekar.UI.Settings.LayoutProfile.OtherAccountsAndNewAccountLayout",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSettingsLayoutProfileOtherAccountsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcSettingsLayoutProfileTests;
+	// #8052: another account's character is offered by name with its account's, never its token; the copy takes
+	// its layout and leaves it alone; Use for New Accounts and Clear each ask first.
+	FRoot Root;
+	const TCHAR* const OtherToken = TEXT("v1-00000000000000ee");
+	const FString OtherFile = FPaths::Combine(Root.Path, TEXT("Accounts"), OtherToken, TEXT("Layout"),
+		FString::Printf(TEXT("%08X.json"), GidA));
+	WriteText(OtherFile, Named(TEXT("Ander"), 0.3));
+	UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
+	WindowManager->GetLayoutProfiles().SetRoot(Root.Path);
+	WindowManager->ActivateLayoutProfile(WritableScope(), GidB);
+	WindowManager->GetLayoutProfiles().SetCharacterName(TEXT("Bel"), 0.0);
+	ON_SCOPE_EXIT { WindowManager->OnBridgeLost(); };
+	FShell Shell(*WindowManager);
+	if (!TestNotNull(TEXT("the Settings shell is built"), Shell.Widget))
+	{
+		return false;
+	}
+	TMap<FString, FString> Names;
+	Names.Add(OtherToken, TEXT("Main"));
+	FAcSettingsWidgetTestAccess::SetLayoutAccountNames(*Shell.Widget, Names);
+	UAcUiDropdown* Source = Shell.Find<UAcUiDropdown>(TEXT("CopyLayoutSource"));
+	UAcUiConfirmation* Copy = Shell.Find<UAcUiConfirmation>(TEXT("CopyLayoutPrompt"));
+	if (!TestNotNull(TEXT("the copy source dropdown is built"), Source) || !TestNotNull(TEXT("and Copy"), Copy))
+	{
+		return false;
+	}
+	const TArray<FAcUiDropdownOption> Options = Source->GetDropdownOptions();
+	TestTrue(TEXT("the other account's character is offered with its account's name"), Options.Num() == 1 &&
+		Options[0].Label.ToString() == TEXT("Ander (Main)") && !Options[0].Key.ToString().Contains(OtherToken));
+	Source->SelectKey(Options.Num() == 1 ? Options[0].Key : NAME_None);
+	const FString SourceText = ReadText(OtherFile);
+	Shell.Click(TEXT("CopyLayout"));
+	TestTrue(TEXT("Copy names the character and the account"), Copy->IsPending() &&
+		Copy->GetQuestion().ToString().Contains(TEXT("Ander")) && Copy->GetQuestion().ToString().Contains(TEXT("Main")) &&
+		!Copy->GetQuestion().ToString().Contains(OtherToken));
+	Copy->Confirm();
+	FAcLayoutDocument Copied;
+	TestTrue(TEXT("Bel has Ander's layout, under Bel's name"), ParseFile(CharacterFile(Root.Path, GidB), Copied) &&
+		Copied.Panels.Contains(TEXT("Radar")) && FMath::IsNearlyEqual(Copied.Panels.FindChecked(TEXT("Radar")).Anchor.X, 0.3) &&
+		Copied.Character == TEXT("Bel"));
+	TestEqual(TEXT("Ander's file is unchanged"), ReadText(OtherFile), SourceText);
+	TestEqual(TEXT("and it said so"), FAcSettingsWidgetTestAccess::LastLayoutResult(*Shell.Widget).ToString(),
+		FString(TEXT("This character's layout is copied from Ander (Main).")));
+
+	const FString MachineFile = FAcLayoutProfileStore::NewAccountDefaultPath(Root.Path);
+	const UButton* ClearButton = Shell.Find<UButton>(TEXT("ClearNewAccountLayout"));
+	UAcUiConfirmation* Use = Shell.Find<UAcUiConfirmation>(TEXT("NewAccountLayoutPrompt"));
+	UAcUiConfirmation* Clear = Shell.Find<UAcUiConfirmation>(TEXT("ClearNewAccountLayoutPrompt"));
+	if (!TestNotNull(TEXT("Use for New Accounts is built"), Use) || !TestNotNull(TEXT("and Clear"), Clear) ||
+		!TestNotNull(TEXT("its button"), ClearButton))
+	{
+		return false;
+	}
+	TestFalse(TEXT("with none set, Clear is off"), ClearButton->GetIsEnabled());
+	const UTextBlock* Note = Shell.Find<UTextBlock>(TEXT("LayoutProfileNote"));
+	TestTrue(TEXT("and the note does not list that"), Note != nullptr &&
+		!Note->GetText().ToString().Contains(TEXT("New accounts")));
+	Shell.Click(TEXT("NewAccountLayout"));
+	TestTrue(TEXT("Use asks first"), Use->IsPending() && !FPaths::FileExists(MachineFile));
+	Use->Confirm();
+	FAcLayoutDocument Machine;
+	TestTrue(TEXT("then new accounts start with Bel's layout"), ParseFile(MachineFile, Machine) &&
+		Machine.Panels.Contains(TEXT("Radar")) && Machine.Character.IsEmpty());
+	TestTrue(TEXT("and Clear is on"), ClearButton->GetIsEnabled());
+	Shell.Click(TEXT("ClearNewAccountLayout"));
+	TestTrue(TEXT("Clear asks first"), Clear->IsPending() && FPaths::FileExists(MachineFile));
+	Clear->Confirm();
+	TestFalse(TEXT("then the layout for new accounts is gone"), FPaths::FileExists(MachineFile));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

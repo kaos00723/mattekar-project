@@ -60,7 +60,7 @@ bool FAcWinterFestiveLifecycleTest::RunTest(const FString&)
 	TestFalse(TEXT("old block actor destroyed"), First.IsValid());
 	TWeakObjectPtr<AActor> Second = Domain->Standing[1];
 	TestTrue(TEXT("new block stands"), Second.IsValid());
-	Domain->TickPlacements(false, 0.0f);
+	Domain->TickPlacements(EAcSeason::Default, 0.0f);
 	TestFalse(TEXT("Winter Off destroys resident prop"), Second.IsValid());
 	Tick();
 	Second = Domain->Standing[1];
@@ -171,9 +171,9 @@ bool FAcWinterFestiveHostedTest::RunTest(const FString&)
 
 	bool bWanted = true;
 	int32 Spawns = 0;
-	auto Tick = [&](float Weight)
+	auto Tick = [&](float Weight, EAcSeason Active = EAcSeason::Winter)
 	{
-		Domain->ReconcileHosted(Weight, [&](uint32) { return bWanted; },
+		Domain->ReconcileHosted(Active, Weight, [&](uint32) { return bWanted; },
 			[&](const AcWinterFestive::FPlacement&) -> USceneComponent*
 			{
 				return HostWeak.IsValid() ? static_cast<USceneComponent*>(Part) : nullptr;
@@ -257,6 +257,22 @@ bool FAcWinterFestiveHostedTest::RunTest(const FString&)
 	Third = Domain->Standing[0];
 	Domain->OnBridgeLost();
 	TestFalse(TEXT("disconnect takes the piece down"), Third.IsValid());
+	const FString Spring = TEXT(R"({"schema":"mattekar.seasons.festive.v1","placements":[
+		{"season":"spring","landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66],"part":"Part"},
+		 "mount":[0,0,1],"meshes":["/Game/StandIn/SM_Flowers"]},
+		{"season":"spring","landblock":"0xA9B4","model":"0x02000180","at":[90,157]}]})");
+	Errors.Reset();
+	if (!AcWinterFestive::Parse(Spring, Domain->Placements, Errors) ||
+		!TestEqual(TEXT("Spring requires a fitted host"), Domain->Placements.Num(), 1))
+	{
+		return false;
+	}
+	Tick(1.0f);
+	TestNull(TEXT("no posy in Winter"), PieceMesh());
+	Tick(1.0f, EAcSeason::Spring);
+	TestNotNull(TEXT("a Spring posy stands"), PieceMesh());
+	Tick(0.0f, EAcSeason::Default);
+	TestNull(TEXT("leaving Spring removes the posy"), PieceMesh());
 	return true;
 }
 
@@ -274,6 +290,9 @@ bool FAcWinterWindowsTest::RunTest(const FString&)
 	TestFalse(TEXT("door"), IsWindow(FVector(1.9, 0.0, 2.5)));
 	TestFalse(TEXT("wide shop front"), IsWindow(FVector(0.0, 5.0, 1.5)));
 	TestFalse(TEXT("roof"), IsWindow(FVector(3.0, 4.0, 0.0)));
+	// Yaraq's street arch is a 50 cm reveal cell; a lamp inside it only flooded the reveal (#8096).
+	TestFalse(TEXT("arch reveal"), IsRoom(FVector(50.0, 300.0, 500.0)));
+	TestTrue(TEXT("small room"), IsRoom(FVector(270.0, 740.0, 650.0)));
 	bool bDark = false;
 	bool bLit = false;
 	for (uint32 Cell = 0x100; Cell < 0x120; ++Cell)

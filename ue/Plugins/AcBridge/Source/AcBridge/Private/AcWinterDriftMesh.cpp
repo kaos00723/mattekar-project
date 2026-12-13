@@ -101,7 +101,7 @@ namespace AcWinterDriftMesh
 				const float Broad = FMath::PerlinNoise2D(Point / 370.0);
 				const float Fine = FMath::PerlinNoise2D(Point / 117.0);
 				const float Exposure = Sample(Patch.Exposure, U * ControlSide, V * ControlSide);
-				const float Cover = Sample(Patch.Cover, U * ControlSide, V * ControlSide);
+				const float Load = Sample(Patch.Load, U * ControlSide, V * ControlSide);
 				const float Relief = Patch.bRelief ? 11.5f * FMath::SmoothStep(0.0f, 0.65f, Broad + 0.18f * Fine) : 0.0f;
 				// Blown snow reaches a short way under eaves. Terrain cuts still win.
 				const float Depth = FMath::Max(Exposure * Relief,
@@ -109,9 +109,14 @@ namespace AcWinterDriftMesh
 				const bool bCut = Patch.Cuts.IsValidIndex(Index) && Patch.Cuts[Index];
 				// Ease towards ankle depth. Open snow, well and lamp aprons and
 				// bounding-box fallbacks get no extra height.
-				const float Height = Cover * Depth - 2.0f;
+				// Extra northern and alpine load fills the bank without raising
+				// the walking limit or extending the protected crest.
+				// Taper the loose shell below the packed terrain before the path core.
+				const float Wear = Patch.TownWear.IsValidIndex(Index) ? Patch.TownWear[Index] : 0.0f;
+				const float Height = Load * Depth * (1.0f - FMath::SmoothStep(0.0f, 0.16f, Wear)) - 2.0f;
 				const float Rise = 1.0f - FMath::Exp(-FMath::Max(Height, 0.0f) / 11.5f);
-				Field[Index] = bCut ? -6.0f : Height <= 0.0f ? Height : (11.5f + Cover * Crest[Index]) * Rise;
+				const float Limit = 11.5f + AcSeasonClamp01(Load) * Crest[Index];
+				Field[Index] = bCut ? -6.0f : Height <= 0.0f ? Height : Limit * Rise;
 				Surface[Index] = Patch.Ground(U, V) + Field[Index];
 			}
 		}
@@ -145,6 +150,8 @@ namespace AcWinterDriftMesh
 					[FMath::RoundToInt(Y * Step * ControlSide / CellCm)];
 				V.Color = AcFarTerrainMesh::TypeColor(Type).ToFColor(true);
 				V.UV1 = FVector2D(FMath::Max(Field[Index], 0.0f), AcSeasonTerrainCover::Winter(Type));
+				// Thaw follows the terrain elevation, independent of snow depth and WPO.
+				V.UV2.X = (Surface[Index] - Field[Index]) * 0.01f;
 				OutMesh.SectionLocalBox += V.Position;
 			}
 			return static_cast<uint32>(Vertices[Index]);

@@ -351,6 +351,7 @@ namespace AcCore
 		Snapshot.StickyTargetId = Constraints.GetStickyId();
 		Snapshot.ViewerResetPosition = ViewerResetPosition;
 		Snapshot.ViewerResetSequence = ViewerResetSequence;
+		Snapshot.PhysicsState = Object.PhysicsFlags;
 		return Snapshot;
 	}
 

@@ -1,8 +1,9 @@
 #include "AcWinterBreath.h"
 
+#include "AcCore/AcBarberAppearance.h"
 #include "Math/UnrealMathUtility.h"
 
-bool AcWinterBreath::IsBreathingCreatureType(int32 CreatureType)
+bool AcWinterBreath::CanBreathe(int32 CreatureType, uint32 SetupId)
 {
 	// AC CreatureType ids (Resources/Music/creature_types_v1.json).
 	switch (CreatureType)
@@ -20,7 +21,8 @@ bool AcWinterBreath::IsBreathingCreatureType(int32 CreatureType)
 	case 66: case 68: case 76: case 91: case 93:                        // Device, DarkSarcophagus, Target, Food, Harvest
 		return false;
 	default:
-		return true;
+		// The visible body is available even for remote players with no heritage or creature type.
+		return !AcCore::IsUndeadPlayerSetup(SetupId);
 	}
 }
 

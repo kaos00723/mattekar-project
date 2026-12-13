@@ -354,7 +354,11 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	}
 	else if (SettingId == TEXT("VSync")) { Target = VSyncCheckBox; }
 	else if (SettingId == TEXT("SurfaceDetail")) { Target = SurfaceDetailCheckBox; }
-	else if (SettingId == TEXT("Winter")) { Target = AcSeason::IsAvailable() ? WinterCheckBox.Get() : nullptr; }
+	else if (SettingId == TEXT("Season"))
+	{
+		TObjectPtr<UAcUiStepper>* Choice = ChoiceSteppers.Find(SettingId);
+		Target = AcSeason::IsAvailable() && Choice && *Choice ? (*Choice)->GetIncreaseButton() : nullptr;
+	}
 	else if (SettingId == TEXT("AutoExposure")) { Target = AutoExposureCheckBox; }
 	else if (SettingId == TEXT("DepthOfField")) { Target = DepthOfFieldCheckBox; }
 	else if (SettingId == TEXT("Brightness")) { Target = BrightnessSlider; }

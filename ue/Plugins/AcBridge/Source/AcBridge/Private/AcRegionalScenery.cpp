@@ -10,6 +10,9 @@
 #include "AcRegionalSceneryData.h"
 #include "AcInstancedLod.h"
 #include "AcWorldStreamer.h"
+#include "AcBridgeSubsystem.h"
+#include "AcWaterDomain.h"
+#include "Util/AcSeasonVegetation.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/SceneComponent.h"
@@ -24,6 +27,78 @@ static FLinearColor RegionFrameOffset(const FIntVector& WorldOrigin, const FVect
 {
 	const FVector Offset = FVector(WorldOrigin) - RegionOrigin;
 	return FLinearColor(Offset.X, Offset.Y, Offset.Z, 1.0f);
+}
+
+/**
+ * #8123: the water surface lays no winter frost sheet where river flow runs (AcShoreIceBand's Speed gate). The flow
+ * field covers the running-water vertices (0x10, 0x16) and reaches two vertices onto their banks
+ * (AcWorldStreamerWaterFlow::SampleFlowPlanes). Flags each vertex of Landblock, with that reach, as near running
+ * water: (Cells + 1) squared flags indexed [X * (Cells + 1) + Y].
+ */
+static TArray<bool> RunningWaterReach(const UAcWorldStreamer& Streamer, uint32 Landblock)
+{
+	constexpr int32 Cells = 8;
+	constexpr int32 Reach = 2;
+	constexpr float CellM = 24.0f;
+	constexpr int32 Side = Cells + 1 + 2 * Reach;
+	const int32 BaseX = static_cast<int32>(Landblock >> 8) * Cells - Reach;
+	const int32 BaseY = static_cast<int32>(Landblock & 0xffu) * Cells - Reach;
+	// A vertex on a seam is shared: when the positive-side block has no terrain, read the previous block's edge, as
+	// the flow sampler does (AcWorldStreamerWaterFlow.cpp).
+	const auto SampleVertex = [&Streamer](int32 BlockX, int32 BlockY, int32 VertexX, int32 VertexY, uint16& OutWord)
+	{
+		return BlockX >= 0 && BlockX <= 255 && BlockY >= 0 && BlockY <= 255 &&
+			Streamer.SampleTerrainWord(static_cast<uint32>(BlockX << 8 | BlockY),
+				FVector(VertexX * CellM, VertexY * CellM, 0.0), OutWord);
+	};
+	TArray<bool> Running;
+	Running.Init(false, Side * Side);
+	for (int32 X = 0; X < Side; ++X)
+	{
+		for (int32 Y = 0; Y < Side; ++Y)
+		{
+			const int32 GlobalX = BaseX + X;
+			const int32 GlobalY = BaseY + Y;
+			if (GlobalX < 0 || GlobalY < 0)
+			{
+				continue;
+			}
+			const int32 BlockX = GlobalX / Cells;
+			const int32 BlockY = GlobalY / Cells;
+			const int32 VertexX = GlobalX % Cells;
+			const int32 VertexY = GlobalY % Cells;
+			uint16 Word = 0;
+			const bool bFound = SampleVertex(BlockX, BlockY, VertexX, VertexY, Word)
+				|| (VertexX == 0 && SampleVertex(BlockX - 1, BlockY, Cells, VertexY, Word))
+				|| (VertexY == 0 && SampleVertex(BlockX, BlockY - 1, VertexX, Cells, Word))
+				|| (VertexX == 0 && VertexY == 0 && SampleVertex(BlockX - 1, BlockY - 1, Cells, Cells, Word));
+			if (bFound)
+			{
+				const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1f);
+				Running[X * Side + Y] = Type == 0x10 || Type == 0x16;
+			}
+		}
+	}
+	TArray<bool> Near;
+	Near.Init(false, (Cells + 1) * (Cells + 1));
+	for (int32 X = 0; X <= Cells; ++X)
+	{
+		for (int32 Y = 0; Y <= Cells; ++Y)
+		{
+			for (int32 DX = 0; DX <= 2 * Reach && !Near[X * (Cells + 1) + Y]; ++DX)
+			{
+				for (int32 DY = 0; DY <= 2 * Reach; ++DY)
+				{
+					if (Running[(X + DX) * Side + Y + DY])
+					{
+						Near[X * (Cells + 1) + Y] = true;
+						break;
+					}
+				}
+			}
+		}
+	}
+	return Near;
 }
 
 void UAcRegionalScenerySubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -530,21 +605,58 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 	}
 	Component->SetCullDistances(FMath::RoundToInt(Group.CullDistanceCm * .84f), Group.CullDistanceCm);
 	const bool bMountainGrass = Group.bGrassFiber && Cell.Region->MountainContext;
-	if (bMountainGrass)
+	const bool bWetlandGrass = Cell.Region->WetlandBank && Group.bRootedWind && !Group.bLowGroundCover;
+	if (bMountainGrass || (bWetlandGrass && Group.bGrassFiber))
 	{
-		Component->SetNumCustomDataFloats(4);
+		ConfigureBiomeWinterRole(*Component, TEXT("species/short-grass"));
+	}
+	else if (bWetlandGrass || (Group.bLowGroundCover && Group.bRootedWind))
+	{
+		// Upright sedge dries even beside open water. Leave its unbound load at one.
+		const EAcBiomeWinterRole Role = bWetlandGrass ? EAcBiomeWinterRole::Sedge : EAcBiomeWinterRole::CreepingHerb;
+		Component->SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData, static_cast<float>(Role));
+	}
+	const bool bSampleWinterLoad = bMountainGrass || Group.bLowGroundCover;
+	if (bSampleWinterLoad)
+	{
+		Component->SetNumCustomDataFloats(DressingCustomDataFloats);
 	}
 	Component->AddInstances(Group.Instances, false, false, false);
-	if (bMountainGrass)
+	if (bSampleWinterLoad)
 	{
+		// #8123: the frost sheet follows the terrain vertices only where the dedicated water is terrain-derived.
+		const UAcBridgeSubsystem* Bridge = Streamer.GetTypedOuter<UAcBridgeSubsystem>();
+		const UAcWaterDomain* Water = Bridge ? Bridge->GetDomain<UAcWaterDomain>() : nullptr;
+		const bool bDerivedWater = Water && Cell.Region->WetlandBank && Group.bLowGroundCover &&
+			Water->UsesTerrainDerivedWater(Cell.Source->Landblocks[0]);
+		const TArray<bool> RiverBank = bDerivedWater ? RunningWaterReach(Streamer, Cell.Source->Landblocks[0]) : TArray<bool>();
 		for (int32 Index = 0; Index < Group.Instances.Num(); ++Index)
 		{
 			const FVector Position = Group.Instances[Index].GetLocation();
 			const uint32 East = FMath::RoundToInt(Position.X);
 			const uint32 North = FMath::RoundToInt(-Position.Y);
 			const uint32 Variation = (East * 73856093u) ^ (North * 19349663u);
-			Component->SetCustomDataValue(Index, 1, 1.0f, false);
-			Component->SetCustomDataValue(Index, 2, (Variation & 255u) / 255.0f, false);
+			Component->SetCustomDataValue(Index, SurfaceSnowHistoryModeCustomData, 1.0f, false);
+			// Wetland plants previously used the unbound material's neutral variation.
+			Component->SetCustomDataValue(Index, VariationCustomData, bMountainGrass ? (Variation & 255u) / 255.0f : 0.5f, false);
+			const FVector LocalMeters(Position.X * 0.01, -Position.Y * 0.01, 0.0);
+			float Load = Streamer.SampleWinterLoad(Cell.Source->Landblocks[0], LocalMeters);
+			if (Cell.Region->WetlandBank && Group.bLowGroundCover)
+			{
+				// #8123: under the water surface's winter frost sheet, the sheet decides the burial.
+				const FVector Root = Cell.Source->OriginCm + Position;
+				float LandShare = 1.0f;
+				float TypeWeight = 0.0f;
+				const int32 VertexX = FMath::Clamp(FMath::RoundToInt32(LocalMeters.X / 24.0), 0, 8);
+				const int32 VertexY = FMath::Clamp(FMath::RoundToInt32(LocalMeters.Y / 24.0), 0, 8);
+				if (bDerivedWater && !RiverBank[VertexX * 9 + VertexY])
+				{
+					Streamer.SampleTerrainDerivedWater(Root.X, -Root.Y, LandShare, TypeWeight);
+				}
+				Load = AcSeasonVegetation::WetlandLitterLoad(Load, Root,
+					AcSeasonVegetation::BankFrostSnow(1.0f - LandShare, TypeWeight));
+			}
+			Component->SetCustomDataValue(Index, WinterCoverCustomData, Load, false);
 		}
 	}
 	AcInstancedLod::MatchComponentSwaps(*Component);

@@ -7,6 +7,7 @@
 
 #include "AcObjectMirror.h"
 #include "AcCorpseFootprint.h"
+#include "AcParticlePresentation.h"
 #include "AcCrowdTuning.h"
 #include "AcMotionCapture.h"
 #include "AcNativeOriginalViewFrame.h"
@@ -27,6 +28,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/MeshComponent.h"          // UMeshComponent base (material set across SMC/skeletal followers)
+#include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkinnedAsset.h"
@@ -145,7 +147,9 @@ static double RigReachCm(const USkinnedMeshComponent& Skinned, const FVector& Or
 // rig is boxed around its posed bones instead, with neither size limit, but ignoring a bone that reads
 // wrong (not finite, or past twice the creature's own reach), and held: a new box replaces it only
 // when it covers more ground while the corpse lies where it fell (#7893: a frame that read the rig
-// unposed changed the box, and the grass under the corpse flickered). False until a
+// unposed changed the box, and the grass under the corpse flickered). A rig the character domain has not
+// posed yet (this domain runs first, so a new actor shows its reference pose for its first frame) is not
+// measured: the corpse keeps its held box, or has none until it is posed. False until a
 // mesh shows, for a hidden object, for a prop wider than MaxHalfExtentCm, whose own body already hides
 // the grass under it, and for one taller than MaxHeightCm (a signpost, a lamp), whose bounds would
 // press grass under parts that never touch it.
@@ -169,10 +173,13 @@ static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, co
 	FVector2D Min(TNumericLimits<double>::Max()), Max(TNumericLimits<double>::Lowest());
 	double Bottom = TNumericLimits<double>::Max(), Top = TNumericLimits<double>::Lowest();
 	bool bAnyMesh = false;
+	bool bUnposedRig = false;
 	TInlineComponentArray<UMeshComponent*> Components(Actor);
 	for (const UMeshComponent* Component : Components)
 	{
-		if (!Component || !Component->ShouldRender())
+		// A particle effect on the object (smoke, sparks) is not its body: its bounds span the whole effect
+		// (#7893: one on a corpse pressed the grass flat across tens of metres).
+		if (!Component || !Component->ShouldRender() || Component->IsA<UAcParticlePrimitive>())
 		{
 			continue;
 		}
@@ -181,6 +188,16 @@ static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, co
 		const USkinnedMeshComponent* Skinned = bCorpse ? Cast<USkinnedMeshComponent>(Component) : nullptr;
 		if (Skinned && Skinned->GetNumBones() > 0)
 		{
+			// The character domain poses a rig by binding a clip to it: the death clip, or its carrier while
+			// that loads. The mirror binds none, so a rig with no clip has never been posed and shows its
+			// reference pose.
+			const USkeletalMeshComponent* Rig = Cast<USkeletalMeshComponent>(Skinned);
+			const UAnimSingleNodeInstance* Clip = Rig ? Rig->GetSingleNodeInstance() : nullptr;
+			if (Rig && !(Clip && Clip->GetAnimationAsset()))
+			{
+				bUnposedRig = true;
+				continue;
+			}
 			FAcCorpseBoneBoxV1 Bones(RigReachCm(*Skinned, Origin), CorpseLimbCm * Transform.GetScale3D().GetMax());
 			for (int32 Bone = 0; Bone < Skinned->GetNumBones(); ++Bone)
 			{
@@ -213,14 +230,21 @@ static bool MakeRestingFootprint(const AcObject& Object, const AActor* Actor, co
 			Max = FVector2D::Max(Max, Along);
 		}
 	}
-	if (!bAnyMesh)
-	{
-		return false;
-	}
 	// A corpse lies on the ground and should flatten its patch however big the creature was, so neither
 	// limit applies to it; its box is held instead.
 	FVector OriginAbsolute = Origin + FVector(WorldOrigin);
-	if (bCorpse)
+	if (bCorpse && bUnposedRig)
+	{
+		if (!CorpseHolds.Keep(Object.object_id, OriginAbsolute, Yaw, Min, Max))
+		{
+			return false;
+		}
+	}
+	else if (!bAnyMesh)
+	{
+		return false;
+	}
+	else if (bCorpse)
 	{
 		CorpseHolds.Hold(Object.object_id, OriginAbsolute, Yaw, Min, Max);
 	}

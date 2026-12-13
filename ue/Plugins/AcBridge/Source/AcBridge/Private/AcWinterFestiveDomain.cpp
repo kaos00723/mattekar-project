@@ -1,5 +1,6 @@
 #include "AcWinterFestiveDomain.h"
 
+#include "AcSeasonAssets.h"
 #include "AcAssetLibrary.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcBridgeLog.h"
@@ -108,23 +109,26 @@ void UAcWinterFestiveDomain::OnBridgeLost()
 
 void UAcWinterFestiveDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
-	const bool bWinter = Ctx.bInWorld && Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
+	const EAcSeason Active = Ctx.bInWorld && Season ? Season->GetEffectiveSeason() : EAcSeason::Default;
+	const bool bWinter = Active == EAcSeason::Winter;
 	TickFrame = Ctx.Frame;
 	if (MountRequest)
 	{
 		UE_LOG(LogAcBridge, Display, TEXT("ac.Seasons.FestiveMount: %s"), *DescribeMount(*MountRequest));
 		MountRequest.Reset();
 	}
-	TickPlacements(bWinter, bWinter ? Season->GetWinterWeight() : 0.0f);
+	TickPlacements(Active, bWinter ? Season->GetWinterWeight() :
+		(Active == EAcSeason::Spring ? Season->GetSpringWeight() : 0.0f));
 	TickFrame = nullptr;
 	TickWindows(Ctx, bWinter, Dt);
 }
 
-void UAcWinterFestiveDomain::TickPlacements(bool bWinter, float WinterWeight)
+void UAcWinterFestiveDomain::TickPlacements(EAcSeason Active, float Weight)
 {
-	auto IsWanted = [this, bWinter](uint32 Block) { return bWinter && Streamer && Streamer->IsLandblockSceneBuilt(Block); };
-	Reconcile(IsWanted, [this](const AcWinterFestive::FPlacement& Row) { return Spawn(Row); });
-	ReconcileHosted(WinterWeight, IsWanted,
+	auto IsBuilt = [this](uint32 Block) { return Streamer && Streamer->IsLandblockSceneBuilt(Block); };
+	Reconcile([&](uint32 Block) { return Active == EAcSeason::Winter && IsBuilt(Block); },
+		[this](const AcWinterFestive::FPlacement& Row) { return Spawn(Row); });
+	ReconcileHosted(Active, Weight, IsBuilt,
 		[this](const AcWinterFestive::FPlacement& Row) { return FindHostAnchor(Row); },
 		[this](const AcWinterFestive::FPlacement& Row, USceneComponent& Anchor) { return SpawnHosted(Row, Anchor); });
 }
@@ -154,7 +158,7 @@ void UAcWinterFestiveDomain::Reconcile(TFunctionRef<bool(uint32)> IsWanted,
 	}
 }
 
-void UAcWinterFestiveDomain::ReconcileHosted(float WinterWeight, TFunctionRef<bool(uint32)> IsWanted,
+void UAcWinterFestiveDomain::ReconcileHosted(EAcSeason Active, float Weight, TFunctionRef<bool(uint32)> IsWanted,
 	TFunctionRef<USceneComponent*(const AcWinterFestive::FPlacement&)> FindAnchor,
 	TFunctionRef<AActor*(const AcWinterFestive::FPlacement&, USceneComponent&)> SpawnActor)
 {
@@ -165,7 +169,7 @@ void UAcWinterFestiveDomain::ReconcileHosted(float WinterWeight, TFunctionRef<bo
 		{
 			continue;
 		}
-		const bool bWanted = IsWanted(Row.Landblock);
+		const bool bWanted = Row.Season == Active && IsWanted(Row.Landblock);
 		AActor* Piece = Standing[Index].Get();
 		const USceneComponent* Anchor = Anchors[Index].Get();
 		// The piece comes down with its host: unstreamed, hidden, or its remastered part gone.
@@ -189,7 +193,7 @@ void UAcWinterFestiveDomain::ReconcileHosted(float WinterWeight, TFunctionRef<bo
 		}
 		if (Piece)
 		{
-			ApplyHostedWeight(*Piece, Row, WinterWeight);
+			ApplyHostedWeight(*Piece, Row, Weight);
 		}
 	}
 }
@@ -211,9 +215,9 @@ bool UAcWinterFestiveDomain::IsAnchorShown(const USceneComponent& Anchor)
 static const FName FestivePieceTag(TEXT("MattekarFestivePiece"));
 
 void UAcWinterFestiveDomain::ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement,
-	float WinterWeight)
+	float Weight)
 {
-	const bool bShow = WinterWeight >= AcWinterFestive::PieceShowWeight;
+	const bool bShow = Weight >= AcWinterFestive::PieceShowWeight;
 	Piece.ForEachComponent<USceneComponent>(false, [&](USceneComponent* Component)
 	{
 		if (!Component->ComponentHasTag(FestivePieceTag))
@@ -222,8 +226,8 @@ void UAcWinterFestiveDomain::ApplyHostedWeight(AActor& Piece, const AcWinterFest
 		}
 		if (UPointLightComponent* Light = Cast<UPointLightComponent>(Component))
 		{
-			Light->SetIntensity(Placement.Light.IntensityCd * WinterWeight);
-			Light->SetVisibility(WinterWeight > 0.0f);
+			Light->SetIntensity(Placement.Light.IntensityCd * Weight);
+			Light->SetVisibility(Weight > 0.0f);
 		}
 		else
 		{
@@ -462,10 +466,8 @@ void UAcWinterFestiveDomain::ApplyWindows(float Weight)
 	Panes.RemoveAllSwap([](const FPane& Pane) { return !Pane.Mesh.IsValid(); });
 	if (Weight > 0.0f && !GlassGlow)
 	{
-		GlassGlow = LoadObject<UMaterialInterface>(nullptr,
-			TEXT("/Game/Mattekar/RuntimeContent/M_WinterWindowGlow.M_WinterWindowGlow"));
-		ScreenGlow = LoadObject<UMaterialInterface>(nullptr,
-			TEXT("/Game/Mattekar/RuntimeContent/M_WinterScreenGlow.M_WinterScreenGlow"));
+		GlassGlow = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterWindowGlowMaterial);
+		ScreenGlow = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterScreenGlowMaterial);
 	}
 	for (FPane& Pane : Panes)
 	{

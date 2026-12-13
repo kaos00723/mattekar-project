@@ -100,7 +100,7 @@ internal static class LandblockObjects
     /// DAT's placement records. center may be a landblock word (0xXXYY) or a full cell id.
     /// all=true sweeps the entire 255x255 grid (center/radius ignored); the JSON manifests are then
     /// skipped -- a whole-world scenery JSON is ~2 GB -- and only the .bin blobs are written.</summary>
-    public static int ExportRegion(uint center, int radius, string outDir, bool all = false)
+    public static int ExportRegion(uint center, int radius, string outDir, bool all = false, bool writeGltf = true)
     {
         if (Dats.Cell is null)
         {
@@ -211,7 +211,7 @@ internal static class LandblockObjects
         // The 0x02 Setup models are already exported by export-all; the 0x01 GfxObj models are not, so
         // export them here (as gfxobj_0xXXXXXXXX.gltf) -- UE imports them into the same model map and the
         // subsystem resolves scene-object models by full id (0x01.. or 0x02..) with no special handling.
-        if (gfxObjIds.Count > 0)
+        if (writeGltf && gfxObjIds.Count > 0)
         {
             Console.WriteLine($"  exporting {gfxObjIds.Count} referenced GfxObj (0x01) meshes...");
             int gok = 0;

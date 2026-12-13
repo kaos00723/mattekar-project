@@ -4,6 +4,7 @@ from pathlib import Path
 import unreal
 from material_graph_edit import clear_expressions, require_no_play_session
 import surface_weather_graph as swg
+import paving_pools
 from winter_road import compose_paving
 
 ROOT = '/Game/Mattekar/RuntimeContent'
@@ -46,6 +47,7 @@ def build(*, rebuild_meshes=True):
     swg.compose_wet_only(mat, color, '', ROOT + '/MF_AcSurfaceWeather',
                         ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault',
                         dry_roughness_source=rough)
+    paving_pools.compose(mat, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
     mat.set_editor_property('used_with_instanced_static_meshes', True)
     mel.recompile_material(mat)
     errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(mat)

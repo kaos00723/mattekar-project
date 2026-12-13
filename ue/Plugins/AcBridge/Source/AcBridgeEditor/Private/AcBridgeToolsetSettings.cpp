@@ -41,14 +41,14 @@ static FString AcToolsetGraphicsStatus(UMattekarSettingsSubsystem& Settings)
 	const FMattekarLocalSettingsValues& Committed = Model->GetCommitted();
 	return FString::Printf(
 		TEXT("pending=%d seconds=%d dirty=%d mode=%d resolution=%dx%d vsync=%d "
-			 "frame_limit=%.0f background_frame_limit=%.0f resolution_scale=%.0f preset=%d weather=%d winter=%d/%d auto_exposure=%d/%d depth_of_field=%d/%d "
+			 "frame_limit=%.0f background_frame_limit=%.0f resolution_scale=%.0f preset=%d weather=%d season=%d/%d auto_exposure=%d/%d depth_of_field=%d/%d "
 			 "quality=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d brightness=%.2f/%.2f night_mode=%d/%d dungeon_mode=%d/%d"),
 		Settings.IsDisplayConfirmationPending() ? 1 : 0,
 		Settings.GetDisplayConfirmationSecondsRemaining(), Model->IsDirty() ? 1 : 0,
 		Engine.DisplayMode, Engine.Resolution.X, Engine.Resolution.Y,
 		Engine.bVSync ? 1 : 0, Engine.FrameRateLimit, Engine.BackgroundFrameRateLimit, Engine.ResolutionScale,
 		Model->GetDraftOverallPreset(), static_cast<int32>(Draft.WeatherQuality),
-		Draft.bWinterEnabled ? 1 : 0, Committed.bWinterEnabled ? 1 : 0,
+		static_cast<int32>(Draft.Season), static_cast<int32>(Committed.Season),
 		Draft.bAutoExposureEnabled ? 1 : 0, Committed.bAutoExposureEnabled ? 1 : 0,
 		Draft.bDepthOfFieldEnabled ? 1 : 0, Committed.bDepthOfFieldEnabled ? 1 : 0,
 		Engine.ViewDistanceQuality, Engine.AntiAliasingQuality, Engine.ShadowQuality,
@@ -176,9 +176,10 @@ static FString AcToolsetSettingsDraftValueAction(UMattekarSettingsSubsystem& Set
 	{
 		Settings.SetDraftDepthOfFieldEnabled(Value >= 0.5f);
 	}
-	else if (Normalized == TEXT("winter"))
+	else if (Normalized == TEXT("season"))
 	{
-		Settings.SetDraftWinterEnabled(Value >= 0.5f);
+		// 0 Off, 1 Winter, 2 Spring.
+		Settings.SetDraftSeason(static_cast<EAcSeason>(FMath::Clamp(FMath::RoundToInt32(Value), 0, 2)));
 	}
 	else if (Normalized == TEXT("brightness"))
 	{

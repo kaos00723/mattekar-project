@@ -3,12 +3,13 @@
 #include "Containers/ArrayView.h"
 #include "HAL/Platform.h"
 #include "Math/UnrealMathUtility.h"
+#include "Math/Vector.h"
 #include "Util/AcSeasonTerrainCover.h"
 
 // ADR 0062 / #7915: winter vegetation. A plant's winter response is a material response, never a second
-// placement set: each eligible instance carries its winter cover eligibility (the season cover affinity of the
-// terrain at its root, 0..1), computed once when it streams and independent of the effective season, and the
-// materials multiply it by MPC_AcWorld.SeasonWinter. Default writes 0 there, so every response reduces exactly to
+// placement set. Each eligible instance carries the site cover at its root, computed once when it streams.
+// Conifers keep loads above one for heavier dusting. Materials multiply the capped fraction by
+// MPC_AcWorld.SeasonWinter. Default writes 0 there, so every response reduces exactly to
 // today's output and a season toggle needs no restream.
 namespace AcSeasonVegetation
 {
@@ -20,8 +21,19 @@ namespace AcSeasonVegetation
 	 */
 	inline constexpr int32 SceneryWinterCoverCustomData = 2;
 
-	/** Whether ModelId's Remastered material reads the winter cover in SceneryWinterCoverCustomData. */
-	inline bool IsWinterResponsiveScenery(uint32 ModelId)
+	/** Primitive data, shared by all placements of a Setup. Mirrors seasonal_vegetation_material.SPRING_PALETTE_INDEX. */
+	inline constexpr int32 SpringPaletteIndex = 13;
+
+	// M_RuntimeContentSurface also draws unrelated props and characters. Only these
+	// scenery components opt in to reading instance float 2 as a flower's root cover.
+	inline constexpr int32 GroundFlowerPrimitiveData = 11;
+
+	inline bool IsGroundFlower(uint32 ModelId)
+	{
+		return ModelId == 0x020007A5 || ModelId == 0x020007A6;
+	}
+
+	inline bool IsDustedConifer(uint32 ModelId)
 	{
 		switch (ModelId)
 		{
@@ -29,6 +41,17 @@ namespace AcSeasonVegetation
 		case 0x02000256: case 0x02000257: case 0x02000258: case 0x020002D3: case 0x02000F06:
 		case 0x020002D8: case 0x020002D9: case 0x020002DA: case 0x020002DB: case 0x020003A1:
 		case 0x020003EA: case 0x020003EB:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	/** Whether ModelId's Remastered material reads the winter cover in SceneryWinterCoverCustomData. */
+	inline bool IsWinterResponsiveScenery(uint32 ModelId)
+	{
+		switch (ModelId)
+		{
 		// Broadleaf trees (bare crowns): the wind broadleaf, the leaf-atlas small broadleaf family,
 		// the twin-trunk, weeping and birch family (0x020002DC is the small twin's alias), the wetland trees and
 		// the Sho apple tree (a static placement in Shoushi, which reads WinterCap affinity instead).
@@ -43,8 +66,45 @@ namespace AcSeasonVegetation
 		case 0x02001064:
 			return true;
 		default:
-			return false;
+			return IsDustedConifer(ModelId) || IsGroundFlower(ModelId);
 		}
+	}
+
+	/**
+	 * #8123: how much of the winter frost sheet over a freshwater bank is snow at a point, 0..1. In Winter the water
+	 * surface lays that sheet over the bank (AcShoreIce.ush: AcShoreIceBand's W channel, drawn by
+	 * AcShoreIceSurface) on top of the terrain and its broken settled snow, so a plant there must be buried by the
+	 * sheet, not by the terrain's cover. The sheet starts a few percent out from dry land and turns to wet silt just
+	 * short of the ice lip at 0.455; this is that band without its noise. WaterShare is the water coverage the
+	 * surface reads (for terrain-derived water, the bilinear water share of the cell's vertices) and TypeWeight the
+	 * water's type weight: only fresh water (0.30) freezes this way.
+	 */
+	inline float BankFrostSnow(float WaterShare, float TypeWeight)
+	{
+		if (TypeWeight <= 0.26f || TypeWeight >= 0.32f)
+		{
+			return 0.0f;
+		}
+		return AcSeasonSmoothStep(0.002f, 0.047f, WaterShare) * AcSeasonSmoothStep(0.012f, 0.039f, 0.455f - WaterShare);
+	}
+
+	// A 24 m root sample can blend in open water even on the dry bank. Give sprawling
+	// leaves a small margin over marsh affinity (0.5) before regional scaling. The
+	// material still applies the local wind, thaw and SeasonWinter at each leaf.
+	// BankFrost (BankFrostSnow at the root) raises the load past any wind breakup, so the
+	// frost sheet over a freshwater bank buries what lies under it while the wet silt
+	// line and the scoured mud beyond keep their leaves.
+	inline float WetlandLitterLoad(float Load, const FVector& AbsoluteRootCm, float BankFrost = 0.0f)
+	{
+		const float NorthM = static_cast<float>(-AbsoluteRootCm.Y * 0.01);
+		const float HeightM = static_cast<float>(AbsoluteRootCm.Z * 0.01);
+		// AcSeasonCoverFromBreakup is full at any breakup once the potential (load over site scale) passes 1.2.
+		const float Sheet = AcSeasonClamp01(BankFrost) * 1.25f * AcSeasonSiteScale(NorthM, HeightM);
+		if (Load <= 0.0f)
+		{
+			return Sheet;
+		}
+		return FMath::Max(FMath::Max(Load, AcSeasonSiteCover(0.62f, NorthM, HeightM)), Sheet);
 	}
 
 	/**

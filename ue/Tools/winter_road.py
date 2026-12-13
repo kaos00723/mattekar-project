@@ -103,7 +103,10 @@ float Affinity = 0.0;
             (X ? Part.x : 1.0 - Part.x) * (Y ? Part.y : 1.0 - Part.y);
     }
 }
-float WinterSite = AcSeasonCoverPotential(Winter, Affinity, 1.0,
+// Match the splat's packed fraction. Only XY is rebased, so the stones' Z is already absolute.
+float HeightM = WSDemote(GetWorldPosition(Parameters)).z * 0.01;
+float SiteCover = AcSeasonSiteCover(Affinity, -AbsXY.y * 0.01, HeightM);
+float WinterSite = AcSeasonCoverPotential(Winter, saturate(SiteCover), 1.0,
     AcSeasonSlopeRetention(NormalWS.z), SkyOpen, CoverageValid);
 float Road = 1.0;
 float Cover = 0.0;

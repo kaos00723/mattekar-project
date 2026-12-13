@@ -4,6 +4,7 @@
 #include "Math/RandomStream.h"
 #include "Templates/SharedPointer.h"
 #include "AcTerrainGroundCoverage.h"
+#include "Util/AcSurfaceMath.h"
 #include "Util/AcTerrainMath.h"
 
 // Deterministic world-wide road paving placement, shared by the streamer and its focused tests.
@@ -171,6 +172,71 @@ struct FNeighborhood
             Grid[CX * GridDim + CY].Z, Grid[(CX + 1) * GridDim + CY].Z,
             Grid[CX * GridDim + CY + 1].Z, Grid[(CX + 1) * GridDim + CY + 1].Z);
     }
+    // Height of grid vertex (VX, VY) relative to the centre block, read from the neighbour that owns
+    // it (adjacent blocks share an edge row). A vertex in a missing neighbour clamps to the centre
+    // block's edge vertex, the fallback the terrain mesh uses for its vertex colours.
+    float VertexHeight(int32 VX, int32 VY) const
+    {
+        const auto Owner = [](int32 V) { return V < 0 ? -1 : (V > GridDim - 1 ? 1 : 0); };
+        int32 DX = Owner(VX), DY = Owner(VY);
+        if (Has(DX, DY)) { VX -= DX * (GridDim - 1); VY -= DY * (GridDim - 1); }
+        else
+        {
+            DX = 0; DY = 0;
+            VX = FMath::Clamp(VX, 0, GridDim - 1);
+            VY = FMath::Clamp(VY, 0, GridDim - 1);
+        }
+        return static_cast<float>(Grids[DX + 1][DY + 1][VX * GridDim + VY].Z);
+    }
+    // Standing-water eligibility of terrain vertex (VX, VY), relative to the centre block: the
+    // generated terrain's collection (vertex colour R) times its flat-ground gate (vertex colour G),
+    // from the same height neighbourhood, so a stone pools where the terrain under it would.
+    float VertexPooling(int32 VX, int32 VY) const
+    {
+        constexpr double Cell = BlockCm / (GridDim - 1);
+        const auto H = [this](int32 X, int32 Y) { return VertexHeight(X, Y); };
+        const float Center = H(VX, VY);
+        float NeighbourSum = 0.0f;
+        for (int32 DX = -1; DX <= 1; ++DX)
+        {
+            for (int32 DY = -1; DY <= 1; ++DY)
+            {
+                if (DX != 0 || DY != 0) { NeighbourSum += H(VX + DX, VY + DY); }
+            }
+        }
+        const float Gate = AcTerrainMath::AcPuddleSlopeGate(AcTerrainMath::AcVertexReliefUp(static_cast<float>(Cell),
+            Center, H(VX - 1, VY), H(VX + 1, VY), H(VX, VY - 1), H(VX, VY + 1)));
+        return AcSurfaceMath::PuddleCollection(Center, NeighbourSum / 8.0f) * Gate;
+    }
+};
+
+// Vertex pooling over the centre block's grid and a one-vertex ring, interpolated at a stone's centre
+// as the terrain mesh interpolates its vertex colours.
+struct FPoolingGrid
+{
+    static constexpr int32 Side = GridDim + 2;
+    float Values[Side * Side] = {};
+
+    explicit FPoolingGrid(const FNeighborhood& N)
+    {
+        for (int32 VX = -1; VX <= GridDim; ++VX)
+        {
+            for (int32 VY = -1; VY <= GridDim; ++VY)
+            {
+                Values[(VX + 1) * Side + VY + 1] = N.VertexPooling(VX, VY);
+            }
+        }
+    }
+    float At(double X, double Y) const
+    {
+        constexpr double Cell = BlockCm / (GridDim - 1);
+        const int32 CX = FMath::Clamp(FMath::FloorToInt(X / Cell), -1, GridDim - 1);
+        const int32 CY = FMath::Clamp(FMath::FloorToInt(Y / Cell), -1, GridDim - 1);
+        const float FX = FMath::Clamp(static_cast<float>(X / Cell - CX), 0.0f, 1.0f);
+        const float FY = FMath::Clamp(static_cast<float>(Y / Cell - CY), 0.0f, 1.0f);
+        const auto V = [this](int32 GX, int32 GY) { return Values[(GX + 1) * Side + GY + 1]; };
+        return FMath::BiLerp(V(CX, CY), V(CX + 1, CY), V(CX, CY + 1), V(CX + 1, CY + 1), FX, FY);
+    }
 };
 
 // One block's paving: per-prototype instance transforms in the terrain actor's frame (X east,
@@ -183,6 +249,8 @@ struct FLayout
     TArray<TArray<FTransform>> Instances;
     TArray<TArray<float>> Shoulders;
     TArray<TArray<float>> Grounds;
+    // Standing-water eligibility under each stone (FPoolingGrid), its custom data 1.
+    TArray<TArray<float>> Pools;
     // Stones bucketed by the 1 m cell holding their centre, so a point query reads a 3x3 cell
     // neighbourhood instead of the whole block. BucketStart holds BucketsPerSide^2 + 1 offsets into
     // BucketStones, each a (prototype, instance) pair. Empty when the block placed no stones.
@@ -311,6 +379,7 @@ inline void Place(uint32 Word, const FNeighborhood& N, const TArray<FVector>& Si
     Out.Instances.Reset(); Out.Instances.SetNum(Sizes.Num());
     Out.Shoulders.Reset(); Out.Shoulders.SetNum(Sizes.Num());
     Out.Grounds.Reset(); Out.Grounds.SetNum(Sizes.Num());
+    Out.Pools.Reset(); Out.Pools.SetNum(Sizes.Num());
     Out.BucketStart.Reset(); Out.BucketStones.Reset();
     Out.Digest = InputDigest(Word, N, Sizes);
     if (!N.Has(0, 0) || Sizes.IsEmpty()) { return; }
@@ -322,6 +391,7 @@ inline void Place(uint32 Word, const FNeighborhood& N, const TArray<FVector>& Si
     RowRoad.Init(false, N.Resolution + 2);
     for (int32 TY = -1; TY <= N.Resolution; ++TY) { RowRoad[TY + 1] = N.RowMayHaveRoad(TY); }
     const bool bAnyCut = N.Ground.HasCut();
+    const FPoolingGrid Pooling(N);
     TArray<FStoneSlot> Slots;
     for (int64 Row = FirstRow - 1; Row <= FirstRow + RowsPerBlock; ++Row)
     {
@@ -383,6 +453,7 @@ inline void Place(uint32 Word, const FNeighborhood& N, const TArray<FVector>& Si
             Out.Instances[Slot.Prototype].Emplace(Rotation, FVector(CX, -Y, Z - Burial), Scale);
             Out.Shoulders[Slot.Prototype].Add(static_cast<float>(Shoulder(Cover)));
             Out.Grounds[Slot.Prototype].Add(static_cast<float>(Z));
+            Out.Pools[Slot.Prototype].Add(Pooling.At(CX, Y));
             ++Out.Count;
         }
     }

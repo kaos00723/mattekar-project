@@ -14,6 +14,7 @@
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Util/AcFrameMath.h"
+#include "Util/AcSpringAridity.h"
 
 #include <algorithm>
 
@@ -174,6 +175,8 @@ void UAcWorldStreamer::RetireDatOutdoorBlock(uint32 Word)
 			RetireDatTerrain((X << 8) | Y);
 		}
 	}
+	// #8111: the Spring aridity of every block within its window read this block's old ground.
+	AcSpringAridity::ForgetAround(SpringAridityBlocks, BlockX, BlockY);
 	RetireDatOutdoorPlacements(Word);
 }
 
@@ -219,6 +222,7 @@ void UAcWorldStreamer::ClearDatOutdoorCache()
 	LoggedDatOutdoorBlocks.Reset();
 	DatOutdoorHeightTable.Reset();
 	DatOutdoorTiles.Reset();
+	SpringAridityBlocks.Reset();
 }
 
 void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges& Changes)
@@ -364,5 +368,11 @@ void UAcWorldStreamer::ApplyDatTerrainMaterial(UStaticMeshComponent& Component, 
 	if (FAcRuntimeMaterialBinding::CreateTransient(Binding, bHasTexture ? &Texture : nullptr, Material, Error))
 	{
 		Component.SetMaterial(0, Material.Material);
+		// SetSnowAccumulationBuffer only rebinds when the window changes, so bind it at spawn as the
+		// generated terrain does.
+		if (SnowAccumulationTexture && Material.Material)
+		{
+			BindSnowAccumulation(*Material.Material);
+		}
 	}
 }

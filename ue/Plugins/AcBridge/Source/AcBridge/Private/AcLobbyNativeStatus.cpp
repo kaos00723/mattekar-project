@@ -26,3 +26,23 @@ FText AcLobbyNativeStatus::DescribeError(EAcNativeSessionError Error)
 		return NSLOCTEXT("MattekarLobby", "NativeConnectionLost", "The connection to the server ended.");
 	}
 }
+
+FText AcLobbyNativeStatus::DescribeServerEnd(const FString& ServerText, const FString& CustomDatFolderName)
+{
+	// The server's own boot reason when the character's location is missing from the client's DATs.
+	if (!ServerText.Contains(TEXT("not present in your data files"), ESearchCase::IgnoreCase))
+	{
+		return FText::FromString(ServerText);
+	}
+	if (CustomDatFolderName.IsEmpty())
+	{
+		return FText::Format(NSLOCTEXT("MattekarLobby", "NativeRetailDatMismatch",
+			"This server's game data doesn't match your Asheron's Call data files. If it runs its own data files, "
+			"download them and choose their folder in this server's settings. The server said: {0}"),
+			FText::FromString(ServerText));
+	}
+	return FText::Format(NSLOCTEXT("MattekarLobby", "NativeCustomDatMismatch",
+		"This server's game data doesn't match the data files in \"{0}\"; the server has probably updated them. "
+		"Download the server's current data files, then choose their folder in this server's settings. "
+		"The server said: {1}"), FText::FromString(CustomDatFolderName), FText::FromString(ServerText));
+}

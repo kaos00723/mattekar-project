@@ -43,6 +43,7 @@ private:
 	uint64 NextRequest = 1;
 	int32 Triangles = 0;
 	int32 InFlight = 0;
+	float WearStrength = 1.0f;
 	bool bTriedMaterial = false;
 	bool bRelief = false;
 };

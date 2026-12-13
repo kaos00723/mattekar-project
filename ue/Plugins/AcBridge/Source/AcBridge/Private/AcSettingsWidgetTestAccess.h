@@ -6,6 +6,7 @@
 #include "AcSettingsBindingButton.h"
 #include "AcSettingsWidget.h"
 #include "AcUiWindowManager.h"
+#include "MattekarPlayerSettings.h"
 #include "MattekarSettingsSubsystem.h"
 
 #include "Components/Border.h"
@@ -27,7 +28,10 @@ struct FAcSettingsWidgetTestAccess
 	}
 
 	/** The committed values a bridge's domains take, as an apply in that world gives them. */
-	static void ApplyBridgeValues(UAcBridgeSubsystem& Bridge) { UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(Bridge); }
+	static void ApplyBridgeValues(UAcBridgeSubsystem& Bridge)
+	{
+		UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(Bridge, UMattekarPlayerSettings::Get()->GetSeasonChoice());
+	}
 
 	/** UUserWidget initializes a native widget only for a player; the preview world has none. */
 	static void Initialize(UAcSettingsWidget& Shell) { Shell.NativeOnInitialized(); }
@@ -42,6 +46,13 @@ struct FAcSettingsWidgetTestAccess
 	static void SetLayoutWindowManager(UAcSettingsWidget& Shell, UAcUiWindowManager* WindowManager)
 	{
 		Shell.LayoutWindowManagerOverride = WindowManager;
+	}
+
+	/** #8052: the account names Copy Layout From shows, by account token, instead of the lobby's saved accounts. */
+	static void SetLayoutAccountNames(UAcSettingsWidget& Shell, const TMap<FString, FString>& Names)
+	{
+		Shell.LayoutAccountNamesOverride = Names;
+		Shell.RefreshLayoutProfileRows(true);
 	}
 
 	/** #2440: a key as the shell's preview sees it first (the calibration's keys, Escape). */

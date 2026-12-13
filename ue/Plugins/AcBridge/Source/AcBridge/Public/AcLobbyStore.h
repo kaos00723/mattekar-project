@@ -72,6 +72,14 @@ namespace AcLobbyStore
 	bool Load(const FString& Path, FAcLobbyState& OutState, FString& OutDiagnostic);
 	/** Write lobby.json atomically (AcUtil::AcWriteFileAtomically). */
 	bool Save(const FString& Path, const FAcLobbyState& State, FString& OutDiagnostic);
+	/**
+	 * #8052: each saved account on each saved server, by its account scope (AcLocalSettingsScope::DeriveAccountScope)
+	 * to the name the lobby shows for it (its alias, else its user name), with " on <server>" when more than one
+	 * server is saved. Never a password.
+	 */
+	TMap<FString, FString> DescribeAccountScopes(const FAcLobbyState& State);
+	/** DescribeAccountScopes of the default directory's lobby.json; empty when there is none. */
+	ACBRIDGE_API TMap<FString, FString> DescribeSavedAccountScopes();
 	/** Read or update the default lobby's Decal preference when no lobby owns the state. */
 	ACBRIDGE_API bool ReadSavedLoadDecal();
 	ACBRIDGE_API bool WriteSavedLoadDecal(bool bLoad);

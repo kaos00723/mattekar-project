@@ -23,10 +23,10 @@ namespace AcWinterBreath
 	inline const FVector RigForward(0.0, -1.0, 0.0);
 
 	/**
-	 * Whether an AC CreatureType breathes. Unknown types (INDEX_NONE: a player, custom server content) do. The
-	 * undead, constructs, spirits, elementals, insects, fish and objects do not.
+	 * Unknown types (players, custom content) breathe unless wearing an undead player body.
+	 * Undead creatures, constructs, spirits, elementals, insects, fish and objects do not.
 	 */
-	bool IsBreathingCreatureType(int32 CreatureType);
+	bool CanBreathe(int32 CreatureType, uint32 SetupId);
 
 	/**
 	 * The head among a runtime rig's parts, from their reference positions in the rig's own space (Z up,

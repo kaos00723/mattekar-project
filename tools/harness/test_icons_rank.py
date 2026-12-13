@@ -121,6 +121,14 @@ class RankTest(unittest.TestCase):
         self.assertEqual([row['did'] for row in rank.character(listing, icons, excluded={'0x060002C8'})],
                          ['0x06004C3B', '0x06000165'])
 
+    def test_retired_skills_a_server_restores_follow_retails_skills(self):
+        # #7836: Dark Destiny's table brings back Bow (retail's Missile Weapons icon) and Crossbow (in no retail table).
+        listing = {'skills': [{'id': 47, 'name': 'Missile Weapons', 'icon': 0x0600015F}]}
+        icons = {did: self.folder / f'{did}.png' for did in ('0x0600015F', '0x06000160')}
+        self.assertEqual(rank.character(listing, icons), [
+            {'did': '0x0600015F', 'score': 0, 'names': ['Missile Weapons', 'Bow']},
+            {'did': '0x06000160', 'score': 0, 'names': ['Crossbow']}])
+
     def test_recolours_of_one_render_are_a_family_and_other_shapes_are_not(self):
         rows, icons = [], {}
         looks = {'0x06000001': icon((200, 40, 40, 255)), '0x06000002': icon((40, 60, 200, 255)),

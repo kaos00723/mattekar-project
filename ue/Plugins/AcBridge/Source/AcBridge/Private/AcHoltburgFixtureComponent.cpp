@@ -22,14 +22,17 @@ UAcHoltburgFixtureComponent::UAcHoltburgFixtureComponent()
     PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
 }
 
+bool UAcHoltburgFixtureComponent::ReplacesCandle(uint32 SetupId, uint32 CellId)
+{
+	// Retail's lit tall stands become street lamps outdoors. Indoors and
+	// without a light (1AAE), UAcStandingCandleComponent keeps the candle.
+	const bool bOutdoorCell = (CellId & 0xFFFF) < 0x100;
+	return bOutdoorCell && (SetupId == 0x020005D8 || SetupId == 0x020016B3);
+}
+
 void UAcHoltburgFixtureComponent::AttachIfSupported(UAcStaticParticleComponent& Program, uint32 SetupId, uint32 CellId)
 {
-    // Retail's tall standing candle (model 0x01001774) is the street lamp outdoors (lit 05D8, 16B3): an
-    // open flame does not belong in the rain. Indoors, and placed without a light (1AAE), it stays a
-    // candle: UAcStandingCandleComponent.
-    const bool bOutdoorCell = (CellId & 0xFFFF) < 0x100;
-    const bool bStandingLamp = bOutdoorCell && (SetupId == 0x020005D8 || SetupId == 0x020016B3);
-    if (!bStandingLamp) { return; }
+	if (!ReplacesCandle(SetupId, CellId)) { return; }
     AActor* Actor = Program.GetOwner();
     if (!Actor) { return; }
     // A program replaced on the actor (its setup changed) takes a fresh fixture with it.

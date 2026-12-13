@@ -301,4 +301,26 @@ bool FAcScreenshotGameViewportOnlyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8099: a teleport away from a world-anchored Cine shot left PIE drawing pure black, and the capture still
+// reported success. A frame with no lit pixel is refused; a dark night scene with a few lit pixels is not.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcScreenshotBlankFrameTest,
+	"Mattekar.UI.Screenshot.BlankFrame",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcScreenshotBlankFrameTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	TArray<FColor> Frame;
+	Frame.Init(FColor(0, 0, 0, 255), 64 * 64);
+	TestTrue(TEXT("all black is blank"), AcScreenshot::IsBlankFrame(Frame));
+	Frame[100] = FColor(2, 1, 2, 255);
+	TestTrue(TEXT("encoder noise is still blank"), AcScreenshot::IsBlankFrame(Frame));
+	Frame.Init(FColor(1, 2, 4, 255), 64 * 64);
+	TestFalse(TEXT("a dim night sky is a scene"), AcScreenshot::IsBlankFrame(Frame));
+	Frame.Init(FColor(0, 0, 0, 255), 64 * 64);
+	Frame[2000] = FColor(40, 30, 10, 255);
+	TestFalse(TEXT("one lit window in the dark is a scene"), AcScreenshot::IsBlankFrame(Frame));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

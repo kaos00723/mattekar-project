@@ -19,6 +19,10 @@ class UStaticMesh;
 
 namespace AcWorldStreamerPrivate
 {
+	/** The generated terrain root that wears the landblock's splat MID. A quality change rebases only it
+	 *  (and road paving): an imported fallback root and every rider on the actor keep their own (#8063). */
+	inline const FName TerrainSplatSurfaceTag(TEXT("AcTerrainSplatSurface"));
+
 	/**
 	 * Stamps a native static placement's component with its retail model identity
 	 * (`AcSource_0x01002D1B`). Editor audition tools select by it (art_preview_session.py

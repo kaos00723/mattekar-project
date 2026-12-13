@@ -12,6 +12,7 @@
 #include "AcLightingController.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcSeasonDomain.h"
+#include "AcSeasonAssets.h"
 #include "AcCameraCVars.h"                 // ac.ExposureEV / ac.BloomIntensity (camera domain)
 #include "AcDungeonMode.h"
 #include "AcMegaLightsPolicy.h"
@@ -547,7 +548,7 @@ void UAcLightingController::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	const bool bSuppressOverworld = Ctx.WorldPresentation().bSuppressOverworld;
 	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
 	const FAcSeasonLightingOverlay SeasonOverlay = Season && !bSuppressOverworld
-		? Season->GetLightingOverlay() : FAcSeasonLightingOverlay{};
+		? Season->GetLightingOverlay(Weather ? Weather->GetSurfaceRainIntensity() : 0.0f) : FAcSeasonLightingOverlay{};
 	UpdateAcSun(Ctx.Frame->header.lighting, bSuppressOverworld, WeatherOverlay, SeasonOverlay, Dt);
 	ApplyWeatherOverlay(WeatherOverlay, bSuppressOverworld);
 	ApplySeasonGrade(SeasonOverlay.GradeStrength);
@@ -1069,7 +1070,7 @@ void UAcLightingController::UpdateAcSun(
 
 void UAcLightingController::ApplySeasonGrade(float Strength)
 {
-	static const TCHAR* const WinterGradePath = TEXT("/Game/Mattekar/Rendition/Sky/M_AcWinterGrade.M_AcWinterGrade");
+	const TCHAR* const WinterGradePath = AcSeasonAssets::WinterGradeMaterial;
 	if (!SeasonGradeVolume)
 	{
 		return;

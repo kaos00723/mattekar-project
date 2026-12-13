@@ -59,6 +59,28 @@ internal static class TerrainClip
         return sol;
     }
 
+    /// <summary>Whether BuildFootprint(tris) would be non-empty, without the union where it is clear: every
+    /// triangle is made additive, so one that keeps a non-zero area on Clipper's integer grid is enough.
+    /// A city block's union takes seconds (issue #8044). The margin covers each vertex moving by up to
+    /// half a grid unit on each axis; only a set of near-degenerate slivers falls back to the union.</summary>
+    public static bool HasFootprint(List<PathD> tris)
+    {
+        double scale = Math.Pow(10, Precision);
+        foreach (var t in tris)
+        {
+            if (t.Count != 3) return BuildFootprint(tris).Count > 0;
+            double ax = t[0].x * scale, ay = t[0].y * scale;
+            double bx = t[1].x * scale, by = t[1].y * scale;
+            double cx = t[2].x * scale, cy = t[2].y * scale;
+            double twiceArea = Math.Abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+            double perimeter = Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+                + Math.Sqrt((cx - bx) * (cx - bx) + (cy - by) * (cy - by))
+                + Math.Sqrt((ax - cx) * (ax - cx) + (ay - cy) * (ay - cy));
+            if (twiceArea > 2 * perimeter + 4) return true;
+        }
+        return BuildFootprint(tris).Count > 0;
+    }
+
     /// <summary>The block's grass triangles (flattened x0,y0,x1,y1,x2,y2 ... in landblock-local metres):
     /// each of the 128 heightmesh split-triangles minus the footprint, triangulated. A split-tri that the
     /// footprint fully covers is dropped; one it doesn't touch is emitted whole.</summary>

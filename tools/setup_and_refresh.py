@@ -745,15 +745,17 @@ class NightlySkip(Exception):
     """A scheduled refresh should stop cleanly because the checkout is busy."""
 
 
-def require_nightly_idle():
-    """Fail closed before starting nightly work or pulling either checkout."""
+def require_nightly_idle(*, watched=False):
+    """Fail closed before starting nightly work or pulling either checkout. `watched`: the build
+    watcher's own checkout (tools/build_watcher.py), which it keeps detached at origin/main itself,
+    so any branch state is its own and only the clean tree and the editor are checked."""
     try:
         branch = subprocess.run(["git", "branch", "--show-current"], cwd=REPO,
                                 capture_output=True, text=True, check=True, timeout=25).stdout.strip()
         # The release runbook keeps a detached pin or hotfix branch for the whole cut.
-        if not branch or branch.startswith("release/"):
+        if not watched and (not branch or branch.startswith("release/")):
             raise NightlySkip("a release may be in progress (detached HEAD or release branch).")
-        if branch != "main":
+        if not watched and branch != "main":
             raise NightlySkip(f"the project checkout is on '{branch}'; the nightly requires main.")
         status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=REPO,
                                 capture_output=True, text=True, check=True, timeout=25).stdout
@@ -765,7 +767,7 @@ def require_nightly_idle():
         raise NightlySkip(f"could not confirm the project checkout is idle ({exc}).") from exc
 
 
-def sync_engine_checkout(*, nightly=False):
+def sync_engine_checkout(*, nightly=False, watched=False):
     """Fast-forward an existing engine checkout without disturbing local engine work.
 
     Return True when the caller must run the full engine refresh: HEAD advanced now, or
@@ -823,7 +825,7 @@ def sync_engine_checkout(*, nightly=False):
         return False
 
     if nightly:
-        require_nightly_idle()
+        require_nightly_idle(watched=watched)
     if run_step(
             f"git pull engine/{ENGINE_BRANCH}",
             ["git", "pull", "--ff-only", "origin", ENGINE_BRANCH], cwd=ENGINE,
@@ -870,26 +872,30 @@ def prepare_manual_project_sync():
     return True
 
 
-def sync_checkouts(*, nightly=False):
-    """Sync the project and engine. Return whether the engine needs a full refresh."""
+def sync_checkouts(*, nightly=False, watched=False):
+    """Sync the project and engine. Return whether the engine needs a full refresh. `watched`: the
+    build watcher already moved its checkout to origin/main, so only the engine is pulled."""
     if nightly:
-        require_nightly_idle()
+        require_nightly_idle(watched=watched)
     elif not prepare_manual_project_sync():
         return False
-    if run_step("git pull", ["git", "pull", "--ff-only"], cwd=REPO) != 0:
+    if not watched and run_step("git pull", ["git", "pull", "--ff-only"], cwd=REPO) != 0:
         log("git pull failed (offline/diverged?); continuing with the current tree.")
 
     # The engine is a separate, gitignored repository. Existing machines must refresh it
     # independently; build_engine.py only clones a missing checkout and otherwise builds the
     # revision already present. Preserve feature branches and tracked local work.
-    return sync_engine_checkout(nightly=nightly)
+    return sync_engine_checkout(nightly=nightly, watched=watched)
 
 
-def _clean_tracking_checkout(root, branch, *, tracked_only=False):
+def _clean_tracking_checkout(root, branch, *, tracked_only=False, any_branch=False):
     status = ["git", "status", "--porcelain"]
     if tracked_only:  # the engine intentionally carries local plugins
         status.append("--untracked-files=no")
-    for args, expected in ((status, ""), (["git", "branch", "--show-current"], branch)):
+    checks = [(status, "")]
+    if not any_branch:  # the build watcher's checkout sits detached at origin/<branch>
+        checks.append((["git", "branch", "--show-current"], branch))
+    for args, expected in checks:
         result = subprocess.run(args, cwd=root, capture_output=True, text=True, check=True)
         if result.stdout.strip() != expected:
             return False
@@ -898,10 +904,11 @@ def _clean_tracking_checkout(root, branch, *, tracked_only=False):
     return len(revisions) == 2 and revisions[0] == revisions[1]
 
 
-def prewarm_shipping():
+def prewarm_shipping(*, watched=False):
     """Warm the existing Shipping build targets after a successful nightly refresh."""
     try:
-        if (cookless_pack._editor_holds_project(strict=True) or not _clean_tracking_checkout(REPO, "main")
+        if (cookless_pack._editor_holds_project(strict=True)
+                or not _clean_tracking_checkout(REPO, "main", any_branch=watched)
                 or not _clean_tracking_checkout(ENGINE, ENGINE_BRANCH, tracked_only=True)):
             log("Shipping prewarm skipped: close the editor and sync the clean project and engine trees.")
             return
@@ -974,6 +981,9 @@ def fetch_ace_world():
             "one. Run `py -m tools.ace_world fetch` when GitHub is reachable.")
 
 
+WATCHED_SKIPPED = 3  # a --watched run that found its checkout busy: the watcher retries later
+
+
 def main():
     ap = argparse.ArgumentParser(description="Set up / refresh an AC dev machine (bootstrap + nightly).")
     ap.add_argument("--check", action="store_true", help="prerequisites only: report and exit (no builds)")
@@ -981,21 +991,27 @@ def main():
     ap.add_argument("--nightly-log", action="store_true",
                     help=f"tee console to ue/Saved/Logs/{NIGHTLY_LOG_NAME} (scheduled runs); "
                          f"other runs tee to {LIVE_LOG_NAME}")
+    ap.add_argument("--watched", action="store_true",
+                    help="the build watcher's run (tools/build_watcher.py): nightly guards and the "
+                         "Shipping prewarm on its own checkout, which it has already moved to "
+                         "origin/main, so the project is not pulled; implies --nightly-log")
     args = ap.parse_args()
+    args.nightly_log = args.nightly_log or args.watched
     if not args.check or args.nightly_log:
         _enable_breadcrumb(NIGHTLY_LOG_NAME if args.nightly_log else LIVE_LOG_NAME)
     try:
         return refresh(args)
     except NightlySkip as exc:
         log(f"Nightly skipped: {exc}")
-        return 0
+        return WATCHED_SKIPPED if args.watched else 0
 
 
 def refresh(args):
     started = datetime.now(timezone.utc)
     log(f"start {started.isoformat()}  (config={args.config}, dat={dat_dir()})")
+    watched = getattr(args, "watched", False)
     if args.nightly_log:
-        require_nightly_idle()
+        require_nightly_idle(watched=watched)
 
     # --- Deliverable 0: prerequisites ---
     blocking, warnings = check_prereqs(auto_fix=not args.check, config=args.config)
@@ -1021,7 +1037,7 @@ def refresh(args):
     datpipe_ok = True
 
     # --- phase 1: sync to main (advisory) ---
-    engine_refresh_needed = sync_checkouts(nightly=args.nightly_log)
+    engine_refresh_needed = sync_checkouts(nightly=args.nightly_log, watched=watched)
     fetch_music_bank()   # not counted as a failure: needs a credential, only music depends on it
     fetch_item_icons()   # likewise: without them the inventory shows retail icons
     fetch_item_payloads()  # likewise: without them items draw their retail meshes
@@ -1073,7 +1089,7 @@ def refresh(args):
         log("skipping cookless content reconcile (datpipe build failed).")
 
     if args.nightly_log and not failures:
-        prewarm_shipping()
+        prewarm_shipping(watched=watched)
 
     # --- summary ---
     dt = (datetime.now(timezone.utc) - started).total_seconds()

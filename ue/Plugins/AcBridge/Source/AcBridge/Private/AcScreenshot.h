@@ -87,7 +87,8 @@ namespace AcScreenshot
 	 * the editor grid) instead of PIE's. ui renders the game viewport widget with its Slate/UMG layer,
 	 * editor its whole window, viewport the scene alone. False with OutError (a refusal from
 	 * FindGameCaptureRefusal, game_viewport_hdr for an HDR viewport, which this 8-bit read does not
-	 * handle, or a failed read or write); nothing is written then.
+	 * handle, blank_frame for a viewport-mode frame with no lit pixel (ui and editor may show the portal's black
+	 * fade on purpose), or a failed read or write); nothing is written then.
 	 */
 	bool CaptureGameViewport(UGameViewportClient* Client, const FMode& Mode, const FString& FileStem, FString& OutPath,
 		FString& OutError);
@@ -95,6 +96,13 @@ namespace AcScreenshot
 	/** CaptureGameViewport's read alone: the game viewport's pixels (opaque, 8-bit sRGB), written nowhere. */
 	bool CaptureGameViewportPixels(UGameViewportClient* Client, const FMode& Mode, TArray<FColor>& OutPixels,
 		FIntPoint& OutSize, FString& OutError);
+
+	/**
+	 * #8099: whether Pixels hold no lit pixel at all (every channel at most 2 of 255). A real scene, even a night
+	 * one, always has some; an all-black frame means the view lost its world (the player was moved away from a
+	 * world-anchored Cine shot), so a capture of it must not report success.
+	 */
+	bool IsBlankFrame(TConstArrayView<FColor> Pixels);
 
 	/** A refusal's words, for a caller's error. */
 	FString DescribeGameCaptureRefusal(const TCHAR* Refusal);

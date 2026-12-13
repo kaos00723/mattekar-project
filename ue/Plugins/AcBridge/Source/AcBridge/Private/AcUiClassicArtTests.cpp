@@ -13,6 +13,8 @@
 #include "Engine/Texture2D.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "ImageCore.h"
+#include "ImageUtils.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
@@ -218,6 +220,34 @@ bool FAcUiSessionSkillIconTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("a skill neither table has stays blank"), AcUiClassicArt::FindSkillIcon(ServerSkill + 1, Session, nullptr));
 	TestNull(TEXT("a retail session reads no server table"),
 		AcUiClassicArt::FindSkillIcon(ServerSkill, AcOriginalView::FDatSource{Root, false}, nullptr));
+
+	// #7836: the session table's DID takes its Remastered icon when there is one (here an icon preview, which stands
+	// in for a promoted icon), so a server-added skill matches retail's.
+	IConsoleVariable* Preview = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.IconPreview"));
+	if (!Preview)
+	{
+		AddWarning(TEXT("No ac.Ui.IconPreview in this build: the Remastered session icon check is skipped"));
+		return true;
+	}
+	const FString PreviewBefore = Preview->GetString();
+	ON_SCOPE_EXIT { Preview->Set(*PreviewBefore, ECVF_SetByConsole); };
+	const FString PreviewFolder = Root / TEXT("Preview");
+	FImage Final(4, 4, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+	if (!TestTrue(TEXT("write the icon's Remastered final"),
+		Files.MakeDirectory(*PreviewFolder, true) &&
+		FImageUtils::SaveImageByExtension(*(PreviewFolder / FString::Printf(TEXT("0x%08X.png"), IconId)), Final)))
+	{
+		return false;
+	}
+	Preview->Set(*PreviewFolder, ECVF_SetByConsole);
+	const UTexture2D* Remastered = AcUiClassicArt::FindSkillIcon(ServerSkill, Session, nullptr);
+	if (TestNotNull(TEXT("a server-added skill draws its DID's Remastered icon"), Remastered))
+	{
+		TestNotEqual(TEXT("in place of the session's image"), Remastered, Drawn);
+	}
+	Preview->Set(TEXT(""), ECVF_SetByConsole);
+	TestTrue(TEXT("without one the session's image stays"),
+		AcUiClassicArt::FindSkillIcon(ServerSkill, Session, nullptr) == Drawn);
 	return true;
 }
 

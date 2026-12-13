@@ -145,8 +145,7 @@ void UAcSurfaceResponseDomain::Initialize(UAcBridgeSubsystem& Owner)
 	CharacterPresentation = Owner.GetDomain<UAcCharacterPresentationDomain>();
 	EnvironmentInteraction = Owner.GetDomain<UAcEnvironmentInteractionDomain>();
 	Season = Owner.GetDomain<UAcSeasonDomain>();
-	LastSeasonRevision = Season ? Season->GetSeasonRevision() : 0;
-	SnowGateSeason = static_cast<uint8>(Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
+	SnowGateSeason = static_cast<uint8>(Season ? Season->GetSnowClimateSeason() : EAcSeason::Default);
 	SeasonFences.Reset();
 	TerrainSnowDepthHistory.Init(0.0f, 65536);
 	TerrainSnowHistoryTotalIntegral.Init(0.0, 65536);
@@ -333,7 +332,6 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 			{
 				UKismetRenderingLibrary::ClearRenderTarget2D(Ctx.World, SnowDepthA, FLinearColor::Black);
 				UKismetRenderingLibrary::ClearRenderTarget2D(Ctx.World, SnowDepthB, FLinearColor::Black);
-				bSnowUsesA = true;
 			}
 			WriteDrivers(Ctx.World, RainIntensity, SnowfallRate, Wind,
 				QualityPolicy.bRainImpacts);
@@ -405,15 +403,7 @@ void UAcSurfaceResponseDomain::AdvanceSnowHistoryClock(
 	const float RawClimateOverride = CVarForceSnowClimate.GetValueOnGameThread();
 	const float SnowClimateOverride = RawClimateOverride >= 0.0f
 		? AcSurfaceMath::Clamp01(RawClimateOverride) : -1.0f;
-	// The season domain ticks before this one, so a change is fenced in the frame it takes effect.
-	const uint32 SeasonRevision = Season ? Season->GetSeasonRevision() : 0;
-	const bool bSeasonChanged = SeasonRevision != LastSeasonRevision;
-	if (bSeasonChanged || !FMath::IsNearlyEqual(SnowClimateOverride, LastSnowClimateOverride))
-	{
-		FenceSnowGateChange(bSeasonChanged);
-		LastSnowClimateOverride = SnowClimateOverride;
-		LastSeasonRevision = SeasonRevision;
-	}
+	FenceSnowGateIfChanged(SnowClimateOverride);
 	const double HistoryDt = static_cast<double>(FMath::Max(Dt, 0.0f));
 	// Advance world snow time only when the player's landblock -- and thus the climate the global
 	// snowfall driver reflects (#1074) -- is known. On a coherent in-world transition frame with no
@@ -436,6 +426,20 @@ void UAcSurfaceResponseDomain::AdvanceSnowHistoryClock(
 	}
 }
 
+void UAcSurfaceResponseDomain::FenceSnowGateIfChanged(float SnowClimateOverride)
+{
+	// The season domain ticks before this one, so a change is fenced in the frame it takes effect. Only a change of
+	// Winter's snow climate moves the gates: Spring presents over Default's exact climate and history (ADR 0062
+	// section 10), so Default <-> Spring fences nothing and later snow is what it would have been.
+	const uint8 GateSeason = static_cast<uint8>(Season ? Season->GetSnowClimateSeason() : EAcSeason::Default);
+	const bool bGateSeasonChanged = GateSeason != SnowGateSeason;
+	if (bGateSeasonChanged || !FMath::IsNearlyEqual(SnowClimateOverride, LastSnowClimateOverride))
+	{
+		FenceSnowGateChange(bGateSeasonChanged);
+		LastSnowClimateOverride = SnowClimateOverride;
+	}
+}
+
 void UAcSurfaceResponseDomain::FenceSnowGateChange(bool bSeasonChanged)
 {
 	// Settle the active window through the gate it was built with, before anything reclassifies.
@@ -445,7 +449,7 @@ void UAcSurfaceResponseDomain::FenceSnowGateChange(bool bSeasonChanged)
 	// next scheduled record update.
 	RebaseStaticSnowHistoryIntegrals();
 	RebaseDynamicSnowHistoryIntegrals();
-	const uint8 NewGateSeason = static_cast<uint8>(Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
+	const uint8 NewGateSeason = static_cast<uint8>(Season ? Season->GetSnowClimateSeason() : EAcSeason::Default);
 	if (bSeasonChanged && NewGateSeason != SnowGateSeason)
 	{
 		// Terrain tiles outside the window keep their cursors and catch up lazily on a later visit;
@@ -710,7 +714,6 @@ void UAcSurfaceResponseDomain::AdvanceSnowGroundBuffer(const FAcFrameContextV2& 
 		CommitTerrainSnowWindowHistory();
 		UKismetRenderingLibrary::ClearRenderTarget2D(Ctx.World, SnowDepthA, FLinearColor::Black);
 		UKismetRenderingLibrary::ClearRenderTarget2D(Ctx.World, SnowDepthB, FLinearColor::Black);
-		bSnowUsesA = true;
 		SnowCoverDepth = 0.0f;
 		SnowStepRemainder = 0.0f;
 		PendingPlayerFootContacts.Reset();

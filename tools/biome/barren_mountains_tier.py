@@ -101,6 +101,10 @@ def refresh(assets, target, workers=None):
     if current(target, identity):
         print("Barren mountain tier is current", flush=True)
         return
+    from tools.biome import tier_file_cache
+    shared = tier_file_cache.region_tier("tools.biome.barren_mountains_tier", CONTENT_PATH, identity)
+    if shared.fetch(target, lambda path: current(path, identity)):
+        return
     started = time.monotonic()
     from tools.biome import scenery_footprints_v1
     from tools.biome.barren_mountains import slice_world_context, world_context
@@ -156,6 +160,7 @@ def refresh(assets, target, workers=None):
         if not current(output, identity) or source_identity(assets) != identity:
             raise ValueError("Mountain bake or source changed during publication")
         output.replace(target)
+    shared.publish(target)
     elapsed = time.monotonic() - started
     print(f"Published {len(encoded)} mountain pages, {target.stat().st_size:,} bytes in {elapsed:.1f}s", flush=True)
 

@@ -106,6 +106,25 @@ bool AcWinterFestive::Parse(const FString& Text, TArray<FPlacement>& OutPlacemen
 		}
 		const TSharedPtr<FJsonObject>* Host = nullptr;
 		Placement.bHosted = Row->HasField(TEXT("host"));
+		FString Season;
+		if (Row->HasField(TEXT("season")))
+		{
+			if (!Row->TryGetStringField(TEXT("season"), Season) ||
+				(Season != TEXT("winter") && Season != TEXT("spring")))
+			{
+				OutErrors.Add(FString::Printf(TEXT("placement %d: unknown season"), Index));
+				continue;
+			}
+			if (Season == TEXT("spring"))
+			{
+				if (!Placement.bHosted || Row->HasField(TEXT("light")))
+				{
+					OutErrors.Add(FString::Printf(TEXT("placement %d: Spring needs a host and no light"), Index));
+					continue;
+				}
+				Placement.Season = EAcSeason::Spring;
+			}
+		}
 		if (Placement.bHosted)
 		{
 			// Hosted: the host by model and where it stands, the remastered part of it the piece hangs on, and the

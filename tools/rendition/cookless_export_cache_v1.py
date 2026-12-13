@@ -18,6 +18,11 @@ from pathlib import Path
 from tools.rendition.activation_v1 import remove_name, replace_name
 
 EXPORT_CACHE_SCHEMA = 1
+# Beside the bundle's published datpipe: the export cache's exporter identity
+# (datpipe_source_fingerprint), so a .NET patch on the build machine re-runs nothing.
+DATPIPE_SOURCE_FINGERPRINT_NAME = "datpipe.source-fingerprint.txt"
+DATPIPE_SOURCE_SUFFIXES = frozenset({".cs", ".csproj", ".json", ".props", ".targets", ".resx"})
+DATPIPE_SOURCE_EXCLUDED_DIRECTORIES = frozenset({"bin", "obj", "out", "Development"})
 
 
 
@@ -331,3 +336,46 @@ def _settle_priors(label, priors) -> bool:
     print(f"[cookless] {label}: kept {kept} of {len(priors)} earlier output(s) byte-identical "
           f"(compared in {time.monotonic() - start:.1f}s)", flush=True)
     return settled
+
+
+def datpipe_source_fingerprint(datpipe_source: Path) -> str:
+    """The exporter's identity for the export cache, from what datpipe is built from: every
+    C# source, project and embedded data file under `datpipe_source` except the developer-only
+    commands the player bundle leaves out (#7471), line endings normalized. The bundle writes
+    it beside the published datpipe (DATPIPE_SOURCE_FINGERPRINT_NAME).
+
+    The published executable's bytes are no identity: the self-contained single file carries the
+    .NET runtime, and a runtime or SDK patch on the build machine changes every byte of it (and
+    the deterministic ids in datpipe.dll) with no datpipe change, so an update re-ran the whole
+    export to byte-identical outputs. To force a re-export after a toolchain change, change
+    datpipe.csproj."""
+    root = Path(datpipe_source)
+    files = []
+    for path in root.rglob("*"):
+        parts = path.relative_to(root).parts
+        if (path.is_file() and parts[0] not in DATPIPE_SOURCE_EXCLUDED_DIRECTORIES
+                and path.suffix.lower() in DATPIPE_SOURCE_SUFFIXES):
+            files.append(("/".join(parts), path))
+    if not any(name.lower().endswith(".csproj") for name, _path in files):
+        raise FileNotFoundError(f"no datpipe project under {root}")
+    digest = hashlib.sha256(b"MattekarDatPipeSourceV1\0")
+    for name, path in sorted(files):
+        content = path.read_bytes().replace(b"\r\n", b"\n")
+        for part in (name.encode("utf-8"), hashlib.sha256(content).digest()):
+            digest.update(len(part).to_bytes(4, "little") + part)
+    return digest.hexdigest()
+
+
+def published_source_fingerprint(published: Path, siblings) -> str | None:
+    """The source fingerprint the bundle recorded beside the single-file datpipe `published`
+    (whose loose `siblings` are the other .dll/.json files beside it), or None."""
+    if siblings:
+        # Loose payloads beside the apphost (a developer's publish) are hashed instead.
+        return None
+    try:
+        value = (Path(published).parent / DATPIPE_SOURCE_FINGERPRINT_NAME).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+        return None
+    return hashlib.sha256(f"datpipe-source:{value}".encode("ascii")).hexdigest()

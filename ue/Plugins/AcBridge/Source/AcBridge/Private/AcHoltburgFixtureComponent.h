@@ -10,6 +10,8 @@ class UAcHoltburgFixtureComponent final : public UActorComponent
     GENERATED_BODY()
 public:
     UAcHoltburgFixtureComponent();
+	/** The outdoor lantern replaces the entire candle, including its profile. */
+	static bool ReplacesCandle(uint32 SetupId, uint32 CellId);
     static void AttachIfSupported(class UAcStaticParticleComponent& Program, uint32 SetupId, uint32 CellId);
     void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
     void OnComponentDestroyed(bool bDestroyingHierarchy) override;

@@ -121,8 +121,12 @@ enum class EAcLayoutProfileAction : uint8
 	RevertToAccountDefault,
 	/** The account default becomes the character's layout. */
 	SaveAsAccountDefault,
-	/** The character's layout becomes a copy of another character's. */
+	/** The character's layout becomes a copy of another character's (#8052: on this account or another). */
 	CopyFromCharacter,
+	/** #8052: new accounts on this machine start from the character's layout. */
+	SaveAsNewAccountDefault,
+	/** #8052: new accounts start from the game default again. */
+	ClearNewAccountDefault,
 };
 
 /**
@@ -831,9 +835,11 @@ public:
 	/**
 	 * Run a profile action on the character in the world and push the result. False, with a
 	 * player-facing OutMessage, out of world ("Enter the world to reset this character's
-	 * layout.") or when the store refused.
+	 * layout.") or when the store refused. A copy's SourceAccountToken names another account on this machine (#8052;
+	 * empty: this one).
 	 */
-	bool RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid, FString& OutMessage);
+	bool RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid, FString& OutMessage,
+		const FString& SourceAccountToken = FString());
 	/** A profile action can run now: a character's profile is active and the bridge is in the world. */
 	bool CanRunLayoutProfileAction() const;
 	/**

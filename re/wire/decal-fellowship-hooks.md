@@ -72,3 +72,21 @@ bounded partner wait before the partner was ready; the continuation recorded
 that server refusal. Both legs cleared their generated groups and restored the
 original pose before server-confirmed logoff and normal close. Native wire
 validation covered the six SDK sends and two ordinary cleanup disbands.
+
+## ChangeFellowship events
+
+ICharacterStatsEvents.ChangeFellowship (DISPID 13) comes from the player's F7B0
+game events in retail DecalFilters.dll 2.9.8.3 (game-event dispatch at RVA
+0x73010; the fire helper is RVA 0x8E10):
+
+| Game event | Change | Character argument |
+|---|---|---|
+| 0x02BE FellowshipFullUpdate | pevtCreate (0) | the update's `leader` |
+| 0x02BF FellowshipDisband | pevtDisband (4) | 0 |
+| 0x00A3 FellowshipQuit | pevtQuit (1) | the event's `fellow` |
+| 0x00A4 FellowshipDismiss | pevtDismiss (2) | the event's `fellow` |
+
+Retail never fires pevtRecruit, and 0x02C0 (one fellow's update) fires
+nothing. Every full update fires Create again. VTank takes its in-fellowship flag
+and leader only from this event. The native host fires it the same way from
+`CharacterFilter::NotifyFellowship` (#7995).

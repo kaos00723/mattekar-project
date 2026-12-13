@@ -5,6 +5,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcBiomeDressingDomain.h"
 #include "AcPlayerOptionCatalog.h"
+#include "AcSeasonDomain.h"
 #include "AcSettingsDomain.h"
 #include "AcSettingsModel.h"
 #include "AcTargetHud.h"
@@ -46,13 +47,15 @@ void UMattekarSettingsSubsystem::SetDraftSurfaceDetailEnabled(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
-void UMattekarSettingsSubsystem::SetDraftWinterEnabled(bool bValue)
+void UMattekarSettingsSubsystem::SetDraftSeason(EAcSeason Value)
 {
 	if (!SettingsModel || bDisplayConfirmationPending)
 	{
 		return;
 	}
-	SettingsModel->EditDraft().bWinterEnabled = bValue;
+	// Choosing a season, even Off again, drops an unknown saved token: the player has made the choice explicit.
+	SettingsModel->EditDraft().Season = Value;
+	SettingsModel->EditDraft().PreservedSeasonToken.Reset();
 	SettingsModel->RefreshDirty();
 }
 
@@ -670,6 +673,16 @@ void UMattekarSettingsSubsystem::AdjustDraftChoice(FName SettingId, int32 Delta)
 		// A preset over cvars is cheap to switch, so the night previews like Brightness.
 		SettingsModel->RefreshDirty();
 		ApplyPreviewValues();
+		return;
+	}
+	else if (SettingId == TEXT("Season"))
+	{
+		if (AcSeason::IsAvailable())
+		{
+			const int32 Current = static_cast<int32>(SettingsModel->GetDraft().Season);
+			SetDraftSeason(static_cast<EAcSeason>(FMath::Clamp(Current + Delta,
+				static_cast<int32>(EAcSeason::Default), static_cast<int32>(EAcSeason::Spring))));
+		}
 		return;
 	}
 	else if (SettingId == TEXT("DungeonMode"))

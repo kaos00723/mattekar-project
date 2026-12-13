@@ -61,7 +61,7 @@ UAcItemReplacementComponent::UAcItemReplacementComponent()
 }
 
 void UAcItemReplacementComponent::Attach(UStaticMeshComponent& Source, uint32 SetupId, uint32 PlacementVariant, bool bNoDraw,
-	bool bHeldByPlayer, bool bMatchesSetupGeometry)
+	bool bHeldByPlayer, bool bMatchesSetupGeometry, uint32 WeenieClassId)
 {
 #if !UE_BUILD_SHIPPING
 	// ac.RemasteredItems.Trace reads what each frame shows once every tick ran.
@@ -125,7 +125,10 @@ void UAcItemReplacementComponent::Attach(UStaticMeshComponent& Source, uint32 Se
 	{
 		return;
 	}
-	FString Directory = AcItemReplacement::FindPayload(SetupId);
+	// A weenie variant (the snowball the salvage bag's Setup also draws) wins over the Setup's own payload; a retail
+	// variant keeps the object Classic.
+	TOptional<FString> Variant = AcItemReplacement::FindWeeniePayload(SetupId, WeenieClassId);
+	FString Directory = Variant ? MoveTemp(*Variant) : AcItemReplacement::FindPayload(SetupId);
 	if (Directory.IsEmpty())
 	{
 		return;

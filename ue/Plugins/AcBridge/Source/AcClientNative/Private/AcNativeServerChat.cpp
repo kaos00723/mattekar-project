@@ -136,7 +136,7 @@ void FAcNativeSessionWorker::PublishServerChatLocked(FAcNativeUiEvent Event, con
 	FServerChatOffer& Offer = PendingServerChatOffers.AddDefaulted_GetRef();
 	Offer.Sequence = NextServerChatOfferSequence;
 	Offer.Event = MoveTemp(Event);
-	Offer.Deadline = Now + ChatOfferSeconds;
+	Offer.Deadline = Now + GetChatPickupSeconds();
 	const bool bRecorded = bServerMessage ? Decal->RecordServerChat(Offer.Sequence, Data, static_cast<uint32>(Size))
 		: Decal->RecordServerChatLine(Offer.Sequence, ChatType, Line);
 	if (!bRecorded)
@@ -162,6 +162,7 @@ AcDecal::EResult FAcNativeSessionWorker::AnswerServerChatOffer(const AcDecal::FR
 		return AcDecal::EResult::StaleConfirmation;
 	}
 	FServerChatOffer* Offer = &PendingServerChatOffers[Index];
+	NoteChatHostAnswered();
 	// The sidecar reads its offers in order, one at a time. While it is working through a burst (a startup
 	// /myquests reply of hundreds of lines), each later line's pickup window runs from this answer, not from
 	// its arrival: otherwise every line past the first few hundred milliseconds of work shows before its
@@ -171,7 +172,7 @@ AcDecal::EResult FAcNativeSessionWorker::AnswerServerChatOffer(const AcDecal::FR
 		FServerChatOffer& Waiting = PendingServerChatOffers[Later];
 		if (Waiting.State == EChatOfferState::Open && !Waiting.bAcknowledged)
 		{
-			Waiting.Deadline = FMath::Max(Waiting.Deadline, Now + ChatOfferSeconds);
+			Waiting.Deadline = FMath::Max(Waiting.Deadline, Now + GetChatPickupSeconds());
 		}
 	}
 	if (Request.Second == AcDecal::ChatCommandHandling)
@@ -206,12 +207,13 @@ void FAcNativeSessionWorker::ReleaseServerChatOffers(double Now)
 		}
 		if (bEarlierHeld && !Offer.bAcknowledged)
 		{
-			Offer.Deadline = FMath::Max(Offer.Deadline, Now + ChatOfferSeconds);
+			Offer.Deadline = FMath::Max(Offer.Deadline, Now + GetChatPickupSeconds());
 			continue;
 		}
 		if (Now >= Offer.Deadline)
 		{
 			Offer.State = EChatOfferState::Release;
+			ChatHostAnsweringGeneration = 0;
 			continue;
 		}
 		bEarlierHeld |= Offer.bAcknowledged;

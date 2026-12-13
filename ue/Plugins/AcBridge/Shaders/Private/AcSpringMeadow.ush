@@ -1,0 +1,98 @@
+#ifndef AC_SPRING_MEADOW_INCLUDED
+#define AC_SPRING_MEADOW_INCLUDED
+
+// Splat slice ids and far mesh vertex types use the same Region numbering.
+// The forest floor keeps most of its litter. Snow affinity would green rock
+// and packed dirt too, and has no bearing on what grows here.
+#ifdef __cplusplus
+inline
+#endif
+float AcSpringMeadowType(float TerrainType)
+{
+	int Type = (int)(TerrainType + 0.5f);
+	if (Type == 1 || Type == 3) // Grassland and lush grass
+	{
+		return 1.0f;
+	}
+	return Type == 9 ? 0.68f : (Type == 21 ? 0.24f : 0.0f);
+}
+
+#ifndef __cplusplus
+#include "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
+
+// Broad flushes of new growth broken up by smaller pockets of last year's
+// grass. Sample before wind in the same absolute frame on blades and turf.
+float AcSpringMeadowPatch(FWSVector2 PositionCm)
+{
+	float Broad = AcThawNoise(PositionCm, 1460.0, float2(0.874620, 0.484810), float2(2.8, -8.1));
+	float Small = AcThawNoise(PositionCm, 320.0, float2(0.406737, 0.913545), float2(-6.4, 12.7));
+	return 0.70 * Broad + 0.30 * Small;
+}
+
+// The sky rig holds nearly the same illuminance under cloud as in clear
+// daylight. Its warm key loses most of its red-green contrast (0.14 to
+// 0.05) under cloud. Use that cue before the air path so low sun can still
+// catch the shoots. Fade out in weak light. Foliage lighting owns shadows.
+float AcSpringSun()
+{
+	float3 Key = View.AtmosphereLightIlluminanceOuterSpace[0].rgb;
+	float Warmth = (Key.r - Key.g) / max(Key.r, 1.0);
+	return smoothstep(105.0, 235.0, Key.r) * smoothstep(0.05, 0.13, Warmth);
+}
+
+// Work in linear reflectance. Keep the local luminance detail, including dark
+// roots and bare flecks. The first blades are yellow-green, deepening as the
+// south fills in. Only the blade tips catch the paler colour.
+float3 AcSpringMeadowColor(float3 Surface, float Stage, float Patch, float Tip)
+{
+	float Light = dot(Surface, float3(0.2126, 0.7152, 0.0722));
+	float Growth = AcSeasonSpringLeaf(AC_SPRING_SPECIES_MEADOW, Stage);
+	// Leave high passes brown. Patch contrast peaks as the first shoots open.
+	float Contrast = min(3.3, 9.5 * min(Growth, 1.20 - Growth));
+	float Flush = saturate(0.77 * Growth + Contrast * Patch);
+	float3 Shoot = lerp(float3(0.91, 1.54, 0.36), float3(0.55, 1.33, 0.43),
+		smoothstep(0.36, 0.96, Stage));
+	Shoot += smoothstep(0.35, 1.0, Tip) * float3(1.20, 0.91, 0.21);
+	float3 Straw = lerp(Surface, Light * float3(1.27, 0.90, 0.43), 0.45);
+	float3 Cloud = lerp(float3(0.91, 1.02, 0.79), Shoot, 0.53);
+	// A low clear sun has the same key colour as overhead sun, but cool
+	// sky fill dominates the meadow. Warm only the clear-light palette.
+	float Grazing = 1.0 - smoothstep(0.0, 1.0, View.AtmosphereLightDirection[0].z);
+	Shoot += Grazing * float3(0.74, 0.13, -0.18);
+	float3 NewGrowth = Light * lerp(Cloud, Shoot, AcSpringSun());
+	// Turf and distant land pass Tip=0. Keep the dense lower blade dark
+	// through the middle of the clump, with only its fine end catching sun.
+	float Root = smoothstep(0.0, 0.12, Tip) * (1.0 - 0.65 * smoothstep(0.55, 1.0, Tip));
+	return lerp(Straw, NewGrowth, Flush * 0.90) * (1.0 - 0.46 * Root);
+}
+
+// Thin young ends transmit the actual light through the two-sided foliage
+// model. No emission in shade, and no transmission at the roots or above thaw.
+float3 AcSpringBladeTransmission(float3 Shoot, float Stage, float Tip, float Open)
+{
+	float Growth = AcSeasonSpringLeaf(AC_SPRING_SPECIES_MEADOW, Stage);
+	float End = smoothstep(lerp(0.79, 0.49, Open), 0.98, Tip);
+	return Shoot * float3(0.15, 0.10, 0.045) * Growth * End * lerp(0.05, 1.0, Open * Open) * AcSpringSun();
+}
+
+float3 AcSpringTurf(float3 Ground, float Spring, float Stage, FWSVector2 PositionCm, float DepthCm,
+	float BaseType, float OverType, float OverWeight, float RoadWeight, float RoadCoverage, float NormalZ)
+{
+	float Meadow = lerp(AcSpringMeadowType(BaseType), AcSpringMeadowType(OverType), saturate(OverWeight));
+	float Weight = saturate(Spring) * Meadow * AcSeasonRoadClearance(RoadWeight, RoadCoverage)
+		* AcSeasonSlopeRetention(NormalZ);
+	[branch] if (Weight <= 0.0)
+	{
+		return Ground;
+	}
+	// Lose the individual patches before the far mesh, which uses their mean.
+	float Patch = 0.0;
+	[branch] if (DepthCm < 42000.0)
+	{
+		Patch = AcSpringMeadowPatch(PositionCm) * (1.0 - smoothstep(18000.0, 42000.0, DepthCm));
+	}
+	return lerp(Ground, AcSpringMeadowColor(Ground, Stage, Patch, 0.0), Weight);
+}
+#endif
+
+#endif

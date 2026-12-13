@@ -155,6 +155,8 @@ private:
 	UFUNCTION()
 	void HandleSettings();
 	UFUNCTION()
+	void HandlePrepareDatFolder();
+	UFUNCTION()
 	void HandleQuit();
 
 	/** The pooled row Index of a list, made on first use (named <Prefix><Index>). */
@@ -168,6 +170,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiTabStrip> Tabs = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> Pages = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> StatusText = nullptr;
+	/** #8020: beside a status that names an unprepared DAT folder, hands it to the installed Setup. */
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> PrepareDatFolderButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> SettingsButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> QuitButton = nullptr;
 

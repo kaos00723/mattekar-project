@@ -294,6 +294,33 @@ class WaterReconstructionV1Tests(unittest.TestCase):
             overrides[1][4], contracts_v1.EvidenceClass.REVIEWED_OVERRIDE,
         )
 
+    def test_region_worker_pool_builds_the_same_artifacts_as_one_process(self):
+        blocks = tuple(source_block(word) for word in (0x0101, 0x0201, 0x0301))
+        selected = classification(reconstruction.build_components(
+            reconstruction.collect_vertices(blocks))[0])
+
+        def build(min_regions):
+            with mock.patch.object(reconstruction, "PARALLEL_MIN_REGIONS", min_regions), \
+                    mock.patch.object(reconstruction, "MAX_REGION_WORKERS", 2), \
+                    mock.patch.object(reconstruction, "_region_samples",
+                                      wraps=reconstruction._region_samples) as in_process:
+                blobs, report = reconstruction.build_production(
+                    source_document(blocks), (selected,), source_identity(),
+                    REGISTRY.read_bytes(), hashlib.sha256(b"overrides").digest(),
+                )
+            return blobs, report, in_process.call_count
+
+        serial, serial_report, serial_calls = build(10 ** 9)
+        pooled, pooled_report, pooled_calls = build(1)
+        self.assertEqual((serial_calls, pooled_calls), (3, 0))  # the pool's workers baked them
+        self.assertEqual(pooled, serial)
+        self.assertEqual(pooled_report, serial_report)
+
+    def test_record_view_iteration_matches_indexing(self):
+        layout = struct.Struct("<HI")
+        view = contracts_v1._RecordView(layout.pack(1, 2) + layout.pack(3, 4) + b"\0", layout)
+        self.assertEqual(list(view), [view[0], view[1]])
+
     def test_p4c_unclassified_body_defers_with_nonzero_source_presence(self):
         # ADR 0031 P4C: an unclassified body is UNKNOWN -> deferred to its existing owner. It must
         # produce zero managed regions yet still report nonzero SOURCE presence, and the accepted

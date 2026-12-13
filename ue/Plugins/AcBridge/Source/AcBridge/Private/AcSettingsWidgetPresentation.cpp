@@ -145,8 +145,7 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ReducedDynamicsCheckBox = nullptr;
 	VSyncCheckBox = nullptr;
 	SurfaceDetailCheckBox = nullptr;
-	WinterCheckBox = nullptr;
-	WinterRow = nullptr;
+	SeasonRow = nullptr;
 	AutoExposureCheckBox = nullptr;
 	DepthOfFieldCheckBox = nullptr;
 	BrightnessSlider = nullptr;
@@ -764,13 +763,12 @@ void UAcSettingsWidget::AddEnvironmentQualityRows()
 		SurfaceDetailCheckBox), FMargin(0.0f, 6.0f));
 	// ADR 0062: offered on the test channel and in the editor only while seasons are in development. The row is
 	// collapsed (no space, no keyboard stop) whenever ac.Seasons.Available is off; RefreshPageRows keeps it current.
-	WinterRow = MakeToggleRow(TEXT("Winter"),
-		NSLOCTEXT("MattekarSettings", "Winter", "Winter"),
-		NSLOCTEXT("MattekarSettings", "WinterDescription",
-			"Brings snow and winter dressing to the world. Cosmetic only."),
-		WinterCheckBox);
-	WinterRow->SetVisibility(AcSeason::IsAvailable() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	AddVertical(SettingsRows, WinterRow, FMargin(0.0f, 6.0f));
+	SeasonRow = MakeChoiceRow(TEXT("Season"), TEXT("Season"),
+		NSLOCTEXT("MattekarSettings", "Season", "Season"),
+		NSLOCTEXT("MattekarSettings", "SeasonDescription",
+			"Dresses the world for a season. Cosmetic only: weather and gameplay are unchanged."));
+	SeasonRow->SetVisibility(AcSeason::IsAvailable() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	AddVertical(SettingsRows, SeasonRow, FMargin(0.0f, 6.0f));
 	AddVertical(SettingsRows, MakeChoiceRow(
 		TEXT("BiomeDressingQuality"), TEXT("BiomeDressingQuality"),
 		NSLOCTEXT("MattekarSettings", "BiomeDressingQuality", "Biome Dressing"),
@@ -866,10 +864,9 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->SetIsChecked(Draft.bReducedDynamics); }
 	if (VSyncCheckBox) { VSyncCheckBox->SetIsChecked(DraftEngine.bVSync); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->SetIsChecked(Draft.bSurfaceDetailEnabled); }
-	if (WinterCheckBox) { WinterCheckBox->SetIsChecked(Draft.bWinterEnabled); }
-	if (WinterRow)
+	if (SeasonRow)
 	{
-		WinterRow->SetVisibility(AcSeason::IsAvailable() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		SeasonRow->SetVisibility(AcSeason::IsAvailable() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
 	if (AutoExposureCheckBox) { AutoExposureCheckBox->SetIsChecked(Draft.bAutoExposureEnabled); }
 	if (DepthOfFieldCheckBox) { DepthOfFieldCheckBox->SetIsChecked(Draft.bDepthOfFieldEnabled); }

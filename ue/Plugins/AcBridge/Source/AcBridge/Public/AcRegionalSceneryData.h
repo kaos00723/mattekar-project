@@ -27,6 +27,7 @@ struct FAcRegionalMeshGroup
 	bool bCastContactShadow = true;
 	bool bRootedWind = false;
 	bool bGrassFiber = false;
+	bool bLowGroundCover = false;
 	bool bPinnedToGround = false;
 };
 

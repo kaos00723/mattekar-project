@@ -32,23 +32,34 @@ internal static partial class RuntimeContentArchive
         var models = new SortedSet<uint>();
         var placedModels = new SortedSet<uint>();
         var buildingModels = new SortedSet<uint>();
-        foreach (var block in blocks)
+        // The world's blocks, meshes and textures fan out (issue #8044); the sets are order-free and the
+        // records keep the serial order.
+        foreach (var (scenery, placed, buildings) in ParallelExport.Map(blocks.ToArray(), block =>
+                 {
+                     var blockScenery = cell.Contains((block << 16) | 0xffff)
+                         ? SceneryGen.Generate(block, region).Select(placement => placement.ModelId).ToArray()
+                         : Array.Empty<uint>();
+                     var blockPlaced = new List<uint>();
+                     var blockBuildings = new List<uint>();
+                     uint infoId = (block << 16) | 0xfffe;
+                     if (cell.Contains(infoId))
+                     {
+                         var info = cell.Get<DatLandblockInfo>(infoId);
+                         blockPlaced.AddRange(info.Objects.Select(placement => placement.Id));
+                         blockBuildings.AddRange(info.Buildings.Select(building => building.ModelId));
+                         for (uint index = 0x0100; index < 0x0100u + info.NumCells; ++index)
+                         {
+                             uint cellId = (block << 16) | index;
+                             if (cell.Contains(cellId))
+                                 blockPlaced.AddRange(cell.Get<DatEnvCell>(cellId).StaticObjects.Select(placement => placement.Id));
+                         }
+                     }
+                     return (blockScenery, blockPlaced, blockBuildings);
+                 }))
         {
-            if (cell.Contains((block << 16) | 0xffff))
-                models.UnionWith(SceneryGen.Generate(block, region).Select(placement => placement.ModelId));
-            uint infoId = (block << 16) | 0xfffe;
-            if (cell.Contains(infoId))
-            {
-                var info = cell.Get<DatLandblockInfo>(infoId);
-                placedModels.UnionWith(info.Objects.Select(placement => placement.Id));
-                buildingModels.UnionWith(info.Buildings.Select(building => building.ModelId));
-                for (uint index = 0x0100; index < 0x0100u + info.NumCells; ++index)
-                {
-                    uint cellId = (block << 16) | index;
-                    if (cell.Contains(cellId))
-                        placedModels.UnionWith(cell.Get<DatEnvCell>(cellId).StaticObjects.Select(placement => placement.Id));
-                }
-            }
+            models.UnionWith(scenery);
+            placedModels.UnionWith(placed);
+            buildingModels.UnionWith(buildings);
         }
 
         var records = new List<RuntimeContentRecord>();
@@ -115,28 +126,44 @@ internal static partial class RuntimeContentArchive
         }
 
         var surfaces = new SortedSet<uint>();
-        foreach (uint mesh in meshes)
+        foreach (var (record, meshSurfaces) in ParallelExport.Map(meshes.ToArray(), mesh =>
+                 {
+                     try
+                     {
+                         var payload = BuildStaticMeshPayload(mesh, out _, out _, out _, out _, out var built,
+                             rawGfxObj: true);
+                         return (new RuntimeContentRecord(RuntimeContentKind.StaticMesh, mesh, 0, payload), built);
+                     }
+                     catch (EmptyRuntimeMeshException)
+                     {
+                         return (UnsupportedStaticMesh(mesh, RuntimeContentUnsupportedReason.NoDrawableTriangles),
+                             (SortedSet<uint>?)null);
+                     }
+                 }))
         {
-            try
-            {
-                var payload = BuildStaticMeshPayload(mesh, out _, out _, out _, out _, out var meshSurfaces,
-                    rawGfxObj: true);
-                records.Add(new RuntimeContentRecord(RuntimeContentKind.StaticMesh, mesh, 0, payload));
+            records.Add(record);
+            if (meshSurfaces != null)
                 surfaces.UnionWith(meshSurfaces);
-            }
-            catch (EmptyRuntimeMeshException)
-            {
-                records.Add(UnsupportedStaticMesh(mesh, RuntimeContentUnsupportedReason.NoDrawableTriangles));
-            }
         }
 
         var textures = new HashSet<(uint SourceId, uint Variant)>();
-        foreach (uint surface in surfaces)
+        var surfaceList = surfaces.ToArray();
+        var bindings = ParallelExport.Map(surfaceList, RuntimeMaterialBindingCodec.Build);
+        // A texture is encoded where its first binding lands, as the serial loop placed it.
+        var textureAt = new Dictionary<int, RuntimeMaterialBindingDefinition>();
+        for (var index = 0; index < surfaceList.Length; ++index)
+            if (bindings[index].TextureSourceId != 0 &&
+                textures.Add((bindings[index].TextureSourceId, bindings[index].TextureVariant)))
+                textureAt[index] = bindings[index];
+        var textureIndices = textureAt.Keys.Order().ToArray();
+        var sceneryTextures = ParallelExport.Map(textureIndices, index => EncodeOriginalViewSceneryTexture(textureAt[index]));
+        var nextTexture = 0;
+        for (var index = 0; index < surfaceList.Length; ++index)
         {
-            var binding = RuntimeMaterialBindingCodec.Build(surface);
-            records.Add(new RuntimeContentRecord(RuntimeContentKind.MaterialBinding, surface, 0, binding.Payload));
-            if (binding.TextureSourceId != 0 && textures.Add((binding.TextureSourceId, binding.TextureVariant)))
-                records.Add(EncodeOriginalViewSceneryTexture(binding));
+            records.Add(new RuntimeContentRecord(RuntimeContentKind.MaterialBinding, surfaceList[index], 0,
+                bindings[index].Payload));
+            if (nextTexture < textureIndices.Length && textureIndices[nextTexture] == index)
+                records.Add(sceneryTextures[nextTexture++]);
         }
 
         // Include the closest baked parts of placed statics, including room objects, and
@@ -157,14 +184,24 @@ internal static partial class RuntimeContentArchive
                 objectTextures.Add(material.OrigTextureId);
         }
         var objectTextureCount = 0;
-        foreach (uint texture in objectTextures)
+        RuntimeContentRecord? EncodeObjectTexture(uint texture)
         {
             var image = ResolveOriginalViewPortalImage(texture);
             if (image == null || EncodeOriginalViewObjectTexture(image, legacyBc1) is not { } payload)
-                continue;
+                return null;
             uint variant = image.Format == PixelFormatId.PFID_INDEX16
                 ? OriginalViewIndexedObjectTextureVariant : OriginalViewObjectTextureVariant;
-            records.Add(new RuntimeContentRecord(RuntimeContentKind.Texture2D, texture, variant, payload));
+            return new RuntimeContentRecord(RuntimeContentKind.Texture2D, texture, variant, payload);
+        }
+        // The legacy baker drives one D3D9 device, so it stays on this thread.
+        var objectRecords = legacyBc1 == null
+            ? ParallelExport.Map(objectTextures.ToArray(), EncodeObjectTexture)
+            : objectTextures.Select(EncodeObjectTexture).ToArray();
+        foreach (var record in objectRecords)
+        {
+            if (record == null)
+                continue;
+            records.Add(record);
             ++objectTextureCount;
         }
 

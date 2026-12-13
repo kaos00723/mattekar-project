@@ -166,6 +166,10 @@ private:
 	void AddForestDeepwoodStride(uint64 Bar, int32 Eighth);
 	void AddForestPineRidge(uint64 Bar, int32 Eighth);
 	void AddDesertScore(uint64 Bar, int32 Eighth);
+	void AddDesertStarlitOasis(uint64 Bar, int32 Unit);
+	void AddDesertCaravanHorizon(uint64 Bar, int32 Unit);
+	void AddDesertSandstoneRuins(uint64 Bar, int32 Unit);
+	void AddDesertSunwind(uint64 Bar, int32 Unit);
 	void AddDesertTownScore(uint64 Bar, int32 Eighth);
 	void AddShoScore(uint64 Bar, int32 Eighth);
 	void AddAluvianScore(uint64 Bar, int32 Eighth);

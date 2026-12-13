@@ -97,11 +97,11 @@ def retail(did):
 
 
 def character_dids():
-    """The skill, attribute and vital icon DIDs of the export (none before it has character_icons.json)."""
+    """The skill, attribute and vital icon DIDs of the export and the retired skills (the export's only once it has
+    character_icons.json)."""
     if 'character' not in _EXPORTED:
         listing = json.loads(CHARACTER_ICONS.read_text(encoding='utf-8')) if CHARACTER_ICONS.is_file() else {}
-        _EXPORTED['character'] = {f"0x{entry['icon']:08X}" for group in rank.CHARACTER_GROUPS
-                                  for entry in listing.get(group, ())}
+        _EXPORTED['character'] = {f"0x{entry['icon']:08X}" for _, entry in rank.character_entries(listing)}
     return _EXPORTED['character']
 
 

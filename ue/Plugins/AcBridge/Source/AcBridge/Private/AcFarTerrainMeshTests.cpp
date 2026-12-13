@@ -47,6 +47,12 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 	const int32 GroundTriangles = (64 - 25) * 8;
 	const int32 SkirtTriangles = 4 * 5 * SamplesPerBlock * 4;
 	TestEqual(TEXT("ground and skirt triangles"), Mesh.Triangles.Num() / 3, GroundTriangles + SkirtTriangles);
+	if (!TestEqual(TEXT("spring data reaches every skirt vertex"), Mesh.SpringMeadow.Num(), Mesh.Positions.Num()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("grassland grows even with no winter cover"), Mesh.SpringMeadow[SamplesPerBlock].X, 1.0);
+	TestEqual(TEXT("the marsh stays out of the meadow"), Mesh.SpringMeadow[4 * SamplesPerBlock].X, 0.0);
 	// Ground triangles use grid vertices only; a skirt adds its own lower ones.
 	int32 Ground = 0;
 	bool bAllUp = true;
@@ -79,6 +85,19 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		FVector(12 * TileBlocks * 19200.0, 0.0, 0.0);
 	const FVector EdgeThere = East.Positions[0 * TileVerts + 2] + FVector(13 * TileBlocks * 19200.0, 0.0, 0.0);
 	TestTrue(TEXT("neighbouring tiles share their edge"), EdgeHere.Equals(EdgeThere, 0.01));
+	TestTrue(TEXT("spring growth matches at the tile boundary"),
+		Mesh.SpringMeadow[(TileVerts - 1) * TileVerts + 2].Equals(East.SpringMeadow[2]));
+
+	const auto Lowland = [](uint32, int32, int32, float& OutHeightCm, uint8& OutType)
+	{
+		OutHeightCm = 2000.0f;
+		OutType = 1;
+		return true;
+	};
+	FTileMesh Valley;
+	BuildTile(12, 12, Drawn, Window, Lowland, NoCover, Valley);
+	TestTrue(TEXT("growth on the high slope trails the valley at the same latitude"),
+		Mesh.SpringMeadow[SamplesPerBlock].Y < Valley.SpringMeadow[SamplesPerBlock].Y);
 
 	// A landblock without terrain draws nothing; a tile with none draws nothing at all.
 	Missing.Add((97u << 8) | 96u);

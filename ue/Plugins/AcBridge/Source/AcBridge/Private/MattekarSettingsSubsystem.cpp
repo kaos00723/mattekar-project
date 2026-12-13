@@ -654,7 +654,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 			NAME_None, TEXT("DisplayMode"), TEXT("Resolution"), TEXT("VSync"),
 			TEXT("FrameRateLimit"), TEXT("BackgroundFrameRateLimit"), TEXT("ResolutionScale"), TEXT("Upscaler"),
 			TEXT("FrameGeneration"), TEXT("LowLatency"), TEXT("OverallQuality"),
-			TEXT("DetectRecommendedGraphics"), TEXT("WeatherQuality"), TEXT("SurfaceDetail"), TEXT("Winter"), TEXT("BiomeDressingQuality"),
+			TEXT("DetectRecommendedGraphics"), TEXT("WeatherQuality"), TEXT("SurfaceDetail"), TEXT("Season"), TEXT("BiomeDressingQuality"),
 			TEXT("CharacterDetail"), TEXT("AutoExposure"), TEXT("DepthOfField"), TEXT("Brightness"), TEXT("NightMode"), TEXT("DungeonMode"), TEXT("ViewDistanceQuality"),
 			TEXT("AntiAliasingQuality"), TEXT("ShadowQuality"),
 			TEXT("GlobalIlluminationQuality"), TEXT("ReflectionQuality"),

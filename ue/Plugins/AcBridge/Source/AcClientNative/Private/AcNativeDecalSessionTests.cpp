@@ -406,15 +406,22 @@ bool FAcNativeDecalServerChatTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("duplicate cannot hide a published line"),
 		Access::Exchange(*Worker, EAction::ServerChatResult, Access::Player, First, 1), EResult::StaleConfirmation);
 	const uint32 Missing = Access::QueueServerText(*Worker, 'C', 10.0);
-	Access::TickServerText(*Worker, 10.31);
+	// #8062: the host has answered, so a two-second stall on its thread does not show the line uneaten.
+	Access::TickServerText(*Worker, 12.0);
+	TestEqual(TEXT("a responsive host's line waits out a stall"), Access::ServerLines(*Worker).Last(), FString(TEXT("B")));
+	Access::TickServerText(*Worker, 13.01);
 	TestEqual(TEXT("missing pickup releases"), Access::ServerLines(*Worker).Last(), FString(TEXT("C")));
 	TestEqual(TEXT("late answer is stale"), Access::Exchange(*Worker, EAction::ServerChatResult,
-		Access::Player, Missing, 1, 10.32), EResult::StaleConfirmation);
+		Access::Player, Missing, 1, 13.02), EResult::StaleConfirmation);
+	// After a timeout the next line gets the short window until the host answers again.
+	Access::QueueServerText(*Worker, 'F', 15.0);
+	Access::TickServerText(*Worker, 15.31);
+	TestEqual(TEXT("a timed-out host gets the short window"), Access::ServerLines(*Worker).Last(), FString(TEXT("F")));
 	const uint32 Stalled = Access::QueueServerText(*Worker, 'D', 20.0);
 	TestEqual(TEXT("slow callback pickup"), Access::Exchange(*Worker, EAction::ServerChatResult,
 		Access::Player, Stalled, AcDecal::ChatCommandHandling, 20.0), EResult::Succeeded);
 	Access::TickServerText(*Worker, 21.0);
-	TestEqual(TEXT("acknowledged callback waits"), Access::ServerLines(*Worker).Last(), FString(TEXT("C")));
+	TestEqual(TEXT("acknowledged callback waits"), Access::ServerLines(*Worker).Last(), FString(TEXT("F")));
 	Access::TickServerText(*Worker, 37.01);
 	TestEqual(TEXT("stalled callback eventually releases"), Access::ServerLines(*Worker).Last(), FString(TEXT("D")));
 	Worker->SetDecalHostActive(false);
@@ -431,7 +438,7 @@ bool FAcNativeDecalServerChatTest::RunTest(const FString& Parameters)
 		Access::Exchange(*Worker, EAction::ServerChatResult, Access::Player, AllowedEntry), EResult::Succeeded);
 	Access::EnterWorld(*Worker);
 	TestTrue(TEXT("entry replay contains only its allowed line"),
-		Access::ServerLines(*Worker) == TArray<FString>{TEXT("B"), TEXT("C"), TEXT("D"), TEXT("E"), TEXT("N")});
+		Access::ServerLines(*Worker) == TArray<FString>{TEXT("B"), TEXT("C"), TEXT("F"), TEXT("D"), TEXT("E"), TEXT("N")});
 	return true;
 }
 
@@ -1102,15 +1109,27 @@ bool FAcNativeDecalAutoWieldSwapTest::RunTest(const FString&)
 			&& Peer->Recv(Datagram, sizeof(Datagram), Read) && Read >= Bytes
 			&& FMemory::Memcmp(Datagram + Read - Bytes, Expected.begin(), Bytes) == 0;
 	};
-	// Stock answers once the request is sent, so the plugin's deadline never spans the swap's continuation.
+	// #8069: stock answers a move or wield once it is sent, so the plugin's thread never waits on the server.
+	AcDecal::FRequest Move{};
+	Move.PlayerId = Access::Player;
+	Move.Action = EAction::MoveItem;
+	Move.First = Dagger;
+	Move.Second = Access::Player;
+	Move.Third = 1;
+	Move.Quantity = 1;
+	TestTrue(TEXT("a move is answered once it is sent"), Access::ExchangeRequest(*Worker, Move) == EResult::Succeeded);
+	TestTrue(TEXT("the move goes to the server"), Receives({0xF7B1, 1, 0x0019, Dagger, Access::Player, 1}));
+	TestTrue(TEXT("a request behind it waits for the inventory lane"), Access::ExchangeRequest(*Worker, Move) == EResult::Busy);
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 3, 0x0022, Dagger, Access::Player, 1, 0});
+	Access::PumpGameplay(*Worker);
 	TestTrue(TEXT("the swap is acknowledged when its stow is sent"),
 		Access::Exchange(*Worker, EAction::AutoWield, Access::Player, Dagger) == EResult::Succeeded);
-	TestTrue(TEXT("the wielded sword goes to the main pack first"), Receives({0xF7B1, 1, 0x0019, Sword, Access::Player, 0}));
+	TestTrue(TEXT("the wielded sword goes to the main pack first"), Receives({0xF7B1, 2, 0x0019, Sword, Access::Player, 0}));
 	TestTrue(TEXT("a second wield waits for the inventory lane"),
 		Access::Exchange(*Worker, EAction::AutoWield, Access::Player, Dagger) == EResult::Busy);
-	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 3, 0x0022, Sword, Access::Player, 0, 0});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 4, 0x0022, Sword, Access::Player, 0, 0});
 	Access::PumpGameplay(*Worker);
-	TestTrue(TEXT("the confirmed stow continues to the dagger's wield"), Receives({0xF7B1, 2, 0x001A, Dagger, 0x00100000}));
+	TestTrue(TEXT("the confirmed stow continues to the dagger's wield"), Receives({0xF7B1, 3, 0x001A, Dagger, 0x00100000}));
 	return true;
 }
 

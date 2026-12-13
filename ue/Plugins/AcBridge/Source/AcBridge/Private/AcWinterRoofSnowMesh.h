@@ -29,12 +29,22 @@ namespace AcWinterRoofSnowMesh
 		bool bTakesSnow = true;
 	};
 
+	struct FDripSite
+	{
+		FVector3f Position{ForceInit};
+		float Scale = 1.0f;
+	};
+
 	struct FSettings
 	{
 		/** The height field's cell; raised for a placement too large for MaxCells. */
 		float CellCm = 5.0f;
 		/** Cells per mesh step. */
 		int32 MeshStep = 4;
+		/** Sho gates and tiers carry snow right over their narrow, upturned fascia. */
+		bool bSweptEaves = false;
+		/** Selected runoff points on this kit's lower cornice, in local cm. Backed by static data. */
+		TConstArrayView<FDripSite> DripSites;
 		/** The slab on a level, sheltered top at full winter cover. */
 		float ThicknessCm = 20.0f;
 		/** On steep pitches thinner snow sinks between courses, revealing the shingle lips. */
@@ -73,7 +83,7 @@ namespace AcWinterRoofSnowMesh
 		int32 Triangles = 0;
 	};
 
-	/** Vertex color channels: R the slab's depth (255 = 51 cm), G 255 on the rolled edge. */
+	/** Vertex colors: R the slab's depth (255 = 51 cm) or ice frost, G the rolled edge, B the ice fringe. */
 	inline constexpr float DepthColorScaleCm = 0.2f;
 
 	/** Pure; any thread. False, with an empty section, when no top holds snow. */

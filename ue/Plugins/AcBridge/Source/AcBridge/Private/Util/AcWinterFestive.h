@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcSeasonDomain.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/UnrealString.h"
@@ -49,6 +50,8 @@ namespace AcWinterFestive
 
 	struct FPlacement
 	{
+		/** Only hosted dressing can opt into Spring. Untagged rows keep their Winter behaviour. */
+		EAcSeason Season = EAcSeason::Winter;
 		/** The landblock word (0xXXYY) the spot is in; the prop stands while that landblock's scene is built. */
 		uint32 Landblock = 0;
 		/** The retail Setup or GfxObj to stand there; its remastered prop and its lights come with it. */

@@ -13,7 +13,8 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	FMattekarLocalSettingsValues Values;
 	Values.WeatherQuality = Settings.GetWeatherQuality();
 	Values.bSurfaceDetailEnabled = Settings.GetSurfaceDetailEnabled();
-	Values.bWinterEnabled = Settings.GetWinterEnabled();
+	Values.Season = Settings.GetSeasonChoice();
+	Values.PreservedSeasonToken = Settings.GetPreservedSeasonToken();
 	Values.bAutoExposureEnabled = Settings.GetAutoExposureEnabled();
 	Values.bDepthOfFieldEnabled = Settings.GetDepthOfFieldEnabled();
 	Values.BrightnessEV = Settings.GetBrightnessEV();
@@ -85,7 +86,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 {
 	Settings.SetWeatherQuality(WeatherQuality);
 	Settings.SetSurfaceDetailEnabled(bSurfaceDetailEnabled);
-	Settings.SetWinterEnabled(bWinterEnabled);
+	Settings.SetSeasonChoice(Season, PreservedSeasonToken);
 	Settings.SetAutoExposureEnabled(bAutoExposureEnabled);
 	Settings.SetDepthOfFieldEnabled(bDepthOfFieldEnabled);
 	Settings.SetBrightnessEV(BrightnessEV);
@@ -294,7 +295,7 @@ bool FMattekarLocalSettingsValues::Equals(
 {
 	return WeatherQuality == Other.WeatherQuality &&
 		bSurfaceDetailEnabled == Other.bSurfaceDetailEnabled &&
-		bWinterEnabled == Other.bWinterEnabled &&
+		Season == Other.Season && PreservedSeasonToken == Other.PreservedSeasonToken &&
 		bAutoExposureEnabled == Other.bAutoExposureEnabled &&
 		bDepthOfFieldEnabled == Other.bDepthOfFieldEnabled &&
 		FMath::IsNearlyEqual(BrightnessEV, Other.BrightnessEV) &&

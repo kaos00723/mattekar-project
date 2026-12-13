@@ -12,9 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import authored_roof_weather
 from material_graph_edit import batch, quiet, require_no_play_session
 import material_weather_intent
+import precision_field
 from obsidian_plains_material import DESCRIPTION, connect
 import section_preserving_lods
-from terrain_splat_season import apply_settled_snow
+from terrain_splat_season import WORLD_MPC, apply_settled_snow
 
 ROOT = "/Game/Mattekar/Rendition/WorldArt/Wetland"
 SHARED = ROOT + "/Shared"
@@ -223,12 +224,55 @@ def terrain_maps():
     return maps, flood
 
 
+def winter_litter(litter):
+    """Apply the same settled cover as the creeping plants to the masked leaf and reed debris."""
+    require_no_play_session("Updating winter wetland litter")
+    prop = u.MaterialProperty.MP_OPACITY_MASK
+    mask = EDIT.get_material_property_input_node(litter, prop)
+    description = "Wetland litter under settled snow"
+    if not mask:
+        raise RuntimeError("Wetland litter requires a cutout mask")
+    with batch(litter) as build:
+        if isinstance(mask, u.MaterialExpressionCustom) and mask.get_editor_property("description") == description:
+            node = mask
+        else:
+            def make(cls, x, y):
+                return EDIT.create_material_expression(litter, cls, x, y)
+
+            season = make(u.MaterialExpressionCollectionParameter, 300, 1050)
+            season.set_editor_property("collection", u.load_asset(WORLD_MPC))
+            season.set_editor_property("parameter_name", "SeasonWinter")
+            load = make(u.MaterialExpressionPerInstanceCustomData, 300, 1150)
+            quiet(load, "data_index", 4)  # WinterCoverCustomData
+            bindings = dict(Cutout=mask, Season=season, Load=load,
+                            AbsoluteCm=precision_field.add_world_position_cm(make, WORLD_MPC, 300, 920),
+                            Depth=make(u.MaterialExpressionPixelDepth, 300, 1250))
+            node = make(u.MaterialExpressionCustom, 650, 920)
+            quiet(node, "description", description)
+            quiet(node, "output_type", u.CustomMaterialOutputType.CMOT_FLOAT1)
+            inputs = []
+            for name in bindings:
+                pin = u.CustomInput()
+                pin.set_editor_property("input_name", name)
+                inputs.append(pin)
+            quiet(node, "inputs", inputs)
+            for name, source in bindings.items():
+                connect(source, "", node, name)
+            if not EDIT.connect_material_property(node, "", prop):
+                raise RuntimeError("Cannot connect wetland litter mask")
+        quiet(node, "include_file_paths", ["/Plugin/AcBridge/Private/AcSeasonGroundPlants.ush"])
+        quiet(node, "code", "return Cutout * (1.0 - AcGroundPlantBurial(LWCAbsoluteCm, Load, Season, Depth));")
+    if build.errors:
+        raise RuntimeError(str(build.errors))
+
+
 def author_kit(folder, maps, flood, images):
     kit = runpy.run_path(str(folder / "wetland_plants.py"))
     litter = create("M_WetlandLitter", u.Material, u.MaterialFactoryNew())
     EDIT.delete_all_material_expressions(litter)
     kit["material"](images["creeping_bank_blades_albedo"], master=litter)
     material_weather_intent.exterior(litter, authored_roof_weather.OAK)
+    winter_litter(litter)
     material_weather_intent.require(litter, litter.get_path_name())
     save(litter)
     foliage = u.load_asset("/Game/Mattekar/Rendition/Biome/P2/M_BiomeFoliage")

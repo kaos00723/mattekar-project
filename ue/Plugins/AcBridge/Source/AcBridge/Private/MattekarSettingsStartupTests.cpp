@@ -327,6 +327,111 @@ bool FMattekarSettingsReloadClassifiesFileTest::RunTest(const FString&)
 	return true;
 }
 
+// #8025: a legacy-only Winter profile that gets an unrelated startup repair is published without a SeasonChoice
+// token, so an older build's later checkbox change still decides when the player comes back.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarSettingsLegacySeasonRepairTest,
+	"Mattekar.Settings.Startup.LegacySeasonSurvivesRepair",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMattekarSettingsLegacySeasonRepairTest::RunTest(const FString&)
+{
+	if (!PrepareStartupTestPair(*this))
+	{
+		return false;
+	}
+	UMattekarPlayerSettings::GetUserConfigFilename();
+	const FString Root = FMattekarSettingsBootstrap::GetStatus().RootDirectory;
+	const FString Filename = FPaths::Combine(Root, FMattekarSettingsApplyJournal::MattekarUserName());
+	const FString GameFilename = FPaths::Combine(Root, FMattekarSettingsApplyJournal::GameUserName());
+	TArray<uint8> OriginalGameBytes;
+	TArray<uint8> OriginalPlayerBytes;
+	FString Contents;
+	if (!TestTrue(TEXT("snapshot the owned pair"),
+		FFileHelper::LoadFileToArray(OriginalGameBytes, *GameFilename) &&
+		FFileHelper::LoadFileToArray(OriginalPlayerBytes, *Filename) &&
+		FFileHelper::LoadFileToString(Contents, *Filename)))
+	{
+		return false;
+	}
+	UMattekarPlayerSettings* Settings = UMattekarPlayerSettings::Get();
+	const TArray<TPair<const FProperty*, FString>> OriginalProperties = SnapshotConfigProperties(*Settings);
+	const EAcSeason OriginalSeason = Settings->GetSeasonChoice();
+	const FString OriginalSeasonToken = Settings->GetPreservedSeasonToken();
+	const auto Publish = [this, &OriginalGameBytes](const TArray<uint8>& PlayerBytes)
+	{
+		FMattekarSettingsApplyRecord Record;
+		FString Error;
+		EMattekarSettingsApplyFailure Failure = EMattekarSettingsApplyFailure::Unavailable;
+		const bool bPublished = FMattekarSettingsBootstrap::CommitPair(
+			OriginalGameBytes, PlayerBytes, Record, Error, Failure);
+		TestTrue(TEXT("publish the test pair through its owner"), bPublished);
+		if (!Error.IsEmpty())
+		{
+			AddError(Error);
+		}
+		return bPublished;
+	};
+	ON_SCOPE_EXIT
+	{
+		Publish(OriginalPlayerBytes);
+		UMattekarPlayerSettings::ReloadUserLayerForProof();
+		FConfigContext GameContext = FConfigContext::ForceReloadIntoGConfig();
+		GameContext.bWriteDestIni = false;
+		TestTrue(TEXT("reload the restored GameUserSettings branch"), GameContext.Load(TEXT("GameUserSettings")));
+		RestoreConfigProperties(*Settings, OriginalProperties);
+		// The choice and its provenance (token on disk, legacy season) come back from the restored file.
+		TestTrue(TEXT("re-read the restored Season choice"), UMattekarPlayerSettings::ReadSeasonChoiceForProof());
+		TestEqual(TEXT("the Season choice is restored"), Settings->GetSeasonChoice(), OriginalSeason);
+		TestEqual(TEXT("the preserved token is restored"), Settings->GetPreservedSeasonToken(), OriginalSeasonToken);
+	};
+
+	// The legacy checkbox on, no token, and a threshold off the slider that startup repairs and publishes.
+	TArray<FString> Lines;
+	Contents.ParseIntoArrayLines(Lines, false);
+	Lines.RemoveAll([](const FString& Line)
+	{
+		const FString Trimmed = Line.TrimStart();
+		return Trimmed.StartsWith(TEXT("SeasonChoice=")) || Trimmed.StartsWith(TEXT("bWinterEnabled="));
+	});
+	const int32 ThresholdIndex = Lines.IndexOfByPredicate([](const FString& Line)
+	{
+		return Line.TrimStart().StartsWith(TEXT("LowHealthWarningThreshold="));
+	});
+	if (!TestTrue(TEXT("the current profile carries the low-health threshold"), ThresholdIndex != INDEX_NONE))
+	{
+		return false;
+	}
+	Lines[ThresholdIndex] = TEXT("LowHealthWarningThreshold=95.000000");
+	Lines.Insert(TEXT("bWinterEnabled=True"), ThresholdIndex + 1);
+	const FString LegacyContents = FString::Join(Lines, TEXT("\r\n")) + TEXT("\r\n");
+	const FTCHARToUTF8 Utf8(*LegacyContents);
+	TArray<uint8> LegacyBytes;
+	LegacyBytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+	if (!Publish(LegacyBytes) ||
+		!TestTrue(TEXT("reload the published profile"), UMattekarPlayerSettings::ReloadUserLayerForProof()))
+	{
+		return false;
+	}
+
+	FString Error;
+	FString Warning;
+	if (!TestTrue(TEXT("load the legacy profile"), UMattekarPlayerSettings::LoadAndMigrate(Error, Warning)))
+	{
+		AddError(Error);
+		return false;
+	}
+	TestEqual(TEXT("the legacy checkbox resolves Winter"), Settings->GetSeasonChoice(), EAcSeason::Winter);
+	FString After;
+	if (!TestTrue(TEXT("read the published profile"), FFileHelper::LoadFileToString(After, *Filename)))
+	{
+		return false;
+	}
+	TestFalse(TEXT("the repair was published"), After.Contains(TEXT("LowHealthWarningThreshold=95")));
+	TestFalse(TEXT("the publication adds no SeasonChoice token"), After.Contains(TEXT("SeasonChoice=")));
+	TestTrue(TEXT("the legacy checkbox is kept"), After.Contains(TEXT("bWinterEnabled=True")));
+	return true;
+}
+
 // #2341 S2: interface.floating_combat_text and interface.floating_combat_text_misses are additive
 // MattekarUser.ini keys. Their defaults, a round trip of both, and an older file without them.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarSettingsFloatingCombatTextKeysTest,

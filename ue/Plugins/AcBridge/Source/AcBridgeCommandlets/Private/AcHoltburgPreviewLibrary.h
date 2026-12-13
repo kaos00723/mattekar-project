@@ -37,9 +37,40 @@ struct FAcPreviewMeshLod
 	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
 	TArray<FVector2D> UVs;
 
+	/** Fitted blossom LODs keep the normals and the host bough's pivot (metres) and phase (turns). */
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	TArray<FVector> Normals;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	TArray<FVector4> PivotPhase;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	TArray<float> Opening;
+
 	/** The screen size at which this level takes over: 1 for the first, then strictly decreasing. */
 	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
 	float ScreenSize = 1.0f;
+};
+
+USTRUCT(BlueprintType)
+struct FAcBlossomShoot
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	FVector Centre = FVector::ZeroVector;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	FVector Pivot = FVector::ZeroVector;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	float Phase = 0.0f;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	float Weight = 0.0f;
+
+	UPROPERTY(BlueprintReadWrite, Category = "Mattekar|Art Preview")
+	float Opening = 0.0f;
 };
 
 /** Holtburg mesh authoring and unsaved auditions in the editor play world. */
@@ -48,6 +79,11 @@ class ACBRIDGECOMMANDLETS_API UAcHoltburgPreviewLibrary : public UBlueprintFunct
 {
 	GENERATED_BODY()
 public:
+	/** Save the apple's fitted crown with its authored LOD chain and petal release points. */
+	UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Preview")
+	static class UStaticMesh* BuildAppleBlossom(const TArray<FAcPreviewMeshLod>& Levels,
+		const TArray<FAcBlossomShoot>& Shoots, class UMaterialInterface* Material);
+
     UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Import")
     static class UMaterial* PromoteHoltburgMaterial(class UMaterial* Source, const FString& AssetPath);
 

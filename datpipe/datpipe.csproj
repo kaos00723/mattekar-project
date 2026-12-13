@@ -14,12 +14,13 @@
     <!-- Zero-warnings gate (CI + local): our code builds clean, so fail on any warning. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
-    <!-- Reproducible build (#7471): the player's local export keys on the published datpipe's
-         bytes, so the same datpipe source must give the same bytes whatever commit or checkout
-         path it is built from. Without these the SDK stamps the git commit into the informational
-         version and into the PDB's SourceLink map (whose checksum the exe carries), and the
-         absolute PDB path into the exe, so every release re-ran the export. The bundle ships no
-         PDB, so SourceLink bought nothing. -->
+    <!-- Reproducible build (#7471): the same datpipe source gives the same bytes whatever commit
+         or checkout path it is built from. Without these the SDK stamps the git commit into the
+         informational version and into the PDB's SourceLink map (whose checksum the exe carries),
+         and the absolute PDB path into the exe. The bundle ships no PDB, so SourceLink bought
+         nothing. The player's export cache keys on this folder's source instead of these bytes
+         (cookless_content_pack_v1.datpipe_source_fingerprint): a .NET patch on the build machine
+         still changes them. Edit this file to make every player re-run the export. -->
     <Deterministic>true</Deterministic>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <EnableSourceLink>false</EnableSourceLink>

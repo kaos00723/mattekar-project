@@ -22,9 +22,10 @@ public:
 	/** Called by the object mirror every frame for a static item actor (bHeldByPlayer while the player wields or
 	 *  holds it), and by the world streamer once for a static standing on an item's world Setup (a smith's wall, a
 	 *  weapon rack: #4291, variant 0, no draw false, not held); a no-op for unregistered Setups. A new overlay
-	 *  presents in this call, so the frame the item appears never draws it Classic (#7413). */
+	 *  presents in this call, so the frame the item appears never draws it Classic (#7413). WeenieClassId (0 for a
+	 *  static) picks a weenie variant payload over the Setup's own (AcItemReplacement::FindWeeniePayload). */
 	static void Attach(UStaticMeshComponent& Source, uint32 SetupId, uint32 PlacementVariant, bool bNoDraw,
-		bool bHeldByPlayer, bool bMatchesSetupGeometry = true);
+		bool bHeldByPlayer, bool bMatchesSetupGeometry = true, uint32 WeenieClassId = 0);
 
 	/** Called by the character domain every frame for a recolored item: the payload its texture overrides draw
 	 *  (AcItemReplacement::FindMaterialPayload; empty draws Classic, as for a material it has no payload for), and

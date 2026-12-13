@@ -786,7 +786,7 @@ void FAcNativeSessionWorker::ObserveInventory(const AcCore::FInboundMessage& Mes
 		if (!Completion.HasFailed() && PendingInventoryWield)
 		{
 			// The reducer already applied the matching stow. Replan on the next
-			// pump, keeping the original request and Decal ticket pending.
+			// pump, keeping the original request pending; a plugin's ticket was answered with the stow.
 			PendingInventory = {};
 			PendingInventoryItem = 0;
 			return;
@@ -1066,11 +1066,12 @@ bool FAcNativeSessionWorker::SendInventoryDecision(uint32 ItemId, double Now, bo
 			TrackSplitPlacementLocked(ItemId, InventoryDeadline);
 		}
 	}
-	if (DecalInventoryTicket && (bDecalInventoryRepliesOnSend || Type == AcCore::EInventoryActionType::Drop ||
-		Type == AcCore::EInventoryActionType::SplitToGround))
+	if (DecalInventoryTicket)
 	{
-		// Stock returns after submission, an automatic wield's swap included. The inventory lane stays
-		// pending for the server response and any wield continuation.
+		// Stock Decal returns once the client has sent the request (re/wire/decal-give-item.md): a use, move,
+		// give, drop or automatic wield never waits for the server. The plugin's thread would otherwise stall
+		// while the server walks the player to a corpse or plays a pickup, freezing every plugin with it
+		// (#8069). The inventory lane stays pending for the server response and any wield continuation.
 		Decal->Reply(DecalInventoryTicket, AcDecal::EResult::Succeeded);
 		DecalInventoryTicket = 0;
 	}
@@ -1095,7 +1096,7 @@ bool FAcNativeSessionWorker::SendInventoryDecision(uint32 ItemId, double Now, bo
 
 bool FAcNativeSessionWorker::IsUseAwaitingDone() const
 {
-	// A plugin's Use keeps the route until its one reply.
+	// A plugin's Use is answered once sent, so from then on it waits for its UseDone as the player's does.
 	return !DecalInventoryTicket && (PendingInventory.Type == AcCore::EInventoryActionType::Use ||
 		PendingInventory.Type == AcCore::EInventoryActionType::UseWithTarget);
 }

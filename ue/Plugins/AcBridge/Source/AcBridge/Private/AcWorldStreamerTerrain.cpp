@@ -18,6 +18,7 @@
 #include "AcTerrainGroundCoverage.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
+#include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcSeasonVegetation.h"
 #include "Util/AcSurfaceMath.h"
 #include "Util/AcTerrainMath.h"
@@ -40,6 +41,7 @@
 #include "Misc/Paths.h"
 
 #include "AcBridgeLog.h"
+#include "Util/AcSpringAridity.h"
 
 using AcUtil::AcToUe;             // AC meters -> UE centimeters (Util/AcFrameMath.h)
 using AcUtil::AcLandblockMeters;  // a landblock is 8x8 cells of 24m
@@ -53,6 +55,7 @@ using AcWorldStreamerGround::ApplyCornerGroundParameters;
 void UAcWorldStreamer::LoadTerrainWorld()
 {
 	BakedTerrain->LoadTerrainWorld(*this);
+	SpringAridityBlocks.Reset();
 	AcWorldStreamerVolcanic::BuildVolcanicGroundEnvelopes(
 		WorldTerrain, WorldVertexDim, WorldCellSizeM, VolcanicGroundEnvelopes);
 	UE_LOG(LogAcWorldStream, Log, TEXT("volcanic ground envelopes: %d landblocks"),
@@ -104,13 +107,31 @@ bool UAcWorldStreamer::SampleTerrainWord(
 
 float UAcWorldStreamer::SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const
 {
+	return AcSeasonClamp01(SampleWinterLoad(LandblockWord, AcLocalOrigin));
+}
+
+float UAcWorldStreamer::SampleWinterLoad(uint32 LandblockWord, const FVector& AcLocalOrigin) const
+{
 	const FAcLandblockTerrain* T = FindRenderTerrain(LandblockWord);
 	if (!T)
 	{
 		return 0.0f;
 	}
-	return AcSeasonVegetation::RootCover(T->Terrain, WorldVertexDim > 1 ? WorldVertexDim : 9,
+	const float TerrainAffinity = AcSeasonVegetation::RootCover(T->Terrain, WorldVertexDim > 1 ? WorldVertexDim : 9,
 		WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y);
+	return WinterPlacementLoad(TerrainAffinity,
+		(LandblockWord >> 8) * AcLandblockMeters + AcLocalOrigin.X,
+		(LandblockWord & 0xff) * AcLandblockMeters + AcLocalOrigin.Y);
+}
+
+float UAcWorldStreamer::WinterPlacementLoad(float TerrainAffinity, double AcXM, double AcYM) const
+{
+	float HeightCm = 0.0f;
+	if (TerrainAffinity <= 0.0f || !GetTerrainHeightAtAcCm(AcXM * AcToUe, AcYM * AcToUe, HeightCm))
+	{
+		return 0.0f;
+	}
+	return AcSeasonSiteCover(TerrainAffinity, static_cast<float>(AcYM), HeightCm / AcToUe);
 }
 
 // --- Terrain geometry source for the meshrep precompute walker (issue #1182) ---
@@ -609,6 +630,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord)
 	AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(FQuat::Identity, Location), Params);
 	if (Actor == nullptr) { return nullptr; }
 	UStaticMeshComponent* TerrainComponent = NewObject<UStaticMeshComponent>(Actor);
+	TerrainComponent->ComponentTags.Add(AcWorldStreamerPrivate::TerrainSplatSurfaceTag);
 	Actor->SetRootComponent(TerrainComponent);
 	// SetRootComponent on a fresh NewObject component does NOT adopt the actor's spawn transform -- the
 	// new root sits at identity, so without this every landblock stacks at world origin. Apply Location
@@ -818,9 +840,7 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 			BindSeaExposure(*MID);
 			if (SnowAccumulationTexture)
 			{
-				MID->SetTextureParameterValue(TEXT("SnowDepthBuffer"), SnowAccumulationTexture);
-				MID->SetVectorParameterValue(TEXT("SnowBufferScale"), SnowAccumulationScale);
-				MID->SetVectorParameterValue(TEXT("SnowBufferOffset"), SnowAccumulationOffset);
+				BindSnowAccumulation(*MID);
 			}
 			if (Assets->SplatArray) { MID->SetTextureParameterValue(TEXT("TerrainArray"), Assets->SplatArray); }
 			if (UAcRegionalScenerySubsystem* Regions = Actor->GetWorld()->GetSubsystem<UAcRegionalScenerySubsystem>())
@@ -875,6 +895,14 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 				}
 			}
 			BindTownWear(MID, LandblockWord);
+			// #8111: the block's Spring aridity corners (SW, SE, NW, NE), which the splat reads bilinearly.
+			const double AridM = AcSpringAridity::BlockMeters;
+			MID->SetVectorParameterValue(TEXT("SpringArid"), FLinearColor(
+				SampleSpringAridity(LbX * AridM, LbY * AridM), SampleSpringAridity((LbX + 1) * AridM, LbY * AridM),
+				SampleSpringAridity(LbX * AridM, (LbY + 1) * AridM),
+				SampleSpringAridity((LbX + 1) * AridM, (LbY + 1) * AridM)));
+			MID->SetVectorParameterValue(TEXT("SpringAridOrigin"),
+				FLinearColor(static_cast<float>(LbX), static_cast<float>(LbY), 0.0f, 0.0f));
 			TerrainComponent->SetMaterial(0, MID);
 			// Physical road paving is added by the near-player paving window (TickRoadPaving),
 			// not on stream-in, so a region crossing never instances a whole block at once.

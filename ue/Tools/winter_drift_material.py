@@ -10,7 +10,7 @@ from material_weather_intent import exempt  # noqa: E402
 import precision_field  # noqa: E402
 from import_assets_materials import _coverage_default_texture  # noqa: E402
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints  # noqa: E402
-from terrain_splat_season import WORLD_MPC, SETTLED_SNOW_ROUGHNESS, TRACKS_HLSL  # noqa: E402
+from terrain_splat_season import SEASON_THAW_INCLUDE, WORLD_MPC, TRACKS_HLSL  # noqa: E402
 
 ROOT = '/Game/Mattekar/RuntimeContent/Seasons'
 NAME = 'M_WinterDrift'
@@ -26,14 +26,23 @@ if (WindowScale.x > 0 && all(UV >= 0) && all(UV <= 1))
 return 0;
 """
 
+# The same node runs at vertices for height and at pixels for the islands of
+# exposed ground smaller than a 40 cm triangle. UV2.x is bare terrain height.
+THAW = """
+float SiteScale = AcSeasonSiteScale(-AbsXY.y * 0.01, GroundHeight.x);
+return AcSeasonThawRetention(LWCAbsXY, SiteScale, PixelDepth);
+"""
+
 PRESS = """
 // Leave a thin packed layer where the loose bank reached over bare ground.
-float Drop = (1 - Winter) * (Depth.x + 3) + Winter * Compaction * max(Depth.x - 0.8, 0.0);
+float Remaining = Winter * Retention;
+float Drop = (1 - Remaining) * (Depth.x + 3) + Remaining * Compaction * max(Depth.x - 0.8, 0.0);
 return float3(0, 0, -Drop);
 """
 
 # Use the same grain and facets at the same world coordinates as the ground.
 COLOUR = """
+Roughness = AC_SNOW_ROUGHNESS;
 float Near = 1.0 - saturate(PixelDepth / 6000.0);
 float Grain = (AcWorldValueNoise2(LWCAbsXY, 21.0, 53.0) - 0.5) * Near +
     (AcWorldValueNoise2(LWCAbsXY, 640.0, 59.0) - 0.5) * 0.9;
@@ -70,14 +79,20 @@ def build():
 
     def shader(channel, code, **inputs):
         outputs = unreal.CustomMaterialOutputType
+        scalar = channel in (None, prop.MP_OPACITY_MASK)
         node = make(unreal.MaterialExpressionCustom, code=code,
-                    output_type=outputs.CMOT_FLOAT1 if channel is None else outputs.CMOT_FLOAT3)
+                    output_type=outputs.CMOT_FLOAT1 if scalar else outputs.CMOT_FLOAT3)
+        if channel == prop.MP_OPACITY_MASK:
+            node.set_editor_property('include_file_paths', [SEASON_THAW_INCLUDE])
         if channel == prop.MP_BASE_COLOR:
             quiet(node, 'include_file_paths', [precision_field.INCLUDE, SNOW_SHADING_INCLUDE])
             glint = unreal.CustomOutput()
             glint.set_editor_property('output_name', 'Glint')
             glint.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-            node.set_editor_property('additional_outputs', [glint])
+            roughness = unreal.CustomOutput()
+            roughness.set_editor_property('output_name', 'Roughness')
+            roughness.set_editor_property('output_type', outputs.CMOT_FLOAT1)
+            node.set_editor_property('additional_outputs', [glint, roughness])
         pins = []
         for name in inputs:
             pin = unreal.CustomInput()
@@ -93,7 +108,9 @@ def build():
 
     with batch(material) as compiled:
         clear_expressions(material)
-        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+        material.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
+        # Let the terrain draw the partially thawed rim with its own straw blend.
+        material.set_editor_property('opacity_mask_clip_value', 0.98)
         quiet(material, 'shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
         quiet(material, 'two_sided', False)
         winter = make(unreal.MaterialExpressionCollectionParameter)
@@ -103,18 +120,21 @@ def build():
         xy = make(unreal.MaterialExpressionComponentMask, r=True, g=True, b=False, a=False)
         edit.connect_material_expressions(absolute, '', xy, '')
         depth = make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
+        view_depth = make(unreal.MaterialExpressionPixelDepth)
+        retention = shader(prop.MP_OPACITY_MASK, THAW, AbsXY=xy, PixelDepth=view_depth,
+                           GroundHeight=make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=2))
         window = make(unreal.MaterialExpressionTextureObjectParameter, parameter_name='SnowDepthBuffer',
                       texture=unreal.load_asset(_coverage_default_texture(unreal.AssetToolsHelpers.get_asset_tools())),
                       sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
         contact = shader(None, COMPACTION, AbsXY=xy, Window=window,
                          WindowScale=make(unreal.MaterialExpressionVectorParameter, parameter_name='SnowBufferScale'),
                          WindowOffset=make(unreal.MaterialExpressionVectorParameter, parameter_name='SnowBufferOffset'))
-        snow = shader(prop.MP_BASE_COLOR, COLOUR, AbsXY=xy, Winter=winter, PixelDepth=make(unreal.MaterialExpressionPixelDepth),
+        snow = shader(prop.MP_BASE_COLOR, COLOUR, AbsXY=xy, Winter=winter, PixelDepth=view_depth,
                       Ground=make(unreal.MaterialExpressionVertexColor), Depth=depth, Compaction=contact,
                       NormalWS=make(unreal.MaterialExpressionVertexNormalWS))
-        shader(prop.MP_WORLD_POSITION_OFFSET, PRESS, Depth=depth, Winter=winter, Compaction=contact)
-        roughness = make(unreal.MaterialExpressionConstant, r=SETTLED_SNOW_ROUGHNESS)
-        edit.connect_material_property(roughness, '', prop.MP_ROUGHNESS)
+        shader(prop.MP_WORLD_POSITION_OFFSET, PRESS, Depth=depth, Winter=winter, Retention=retention, Compaction=contact)
+        if not edit.connect_material_property(snow, 'Roughness', prop.MP_ROUGHNESS):
+            raise RuntimeError('Cannot connect snow roughness')
         apply_glints(material, snow)
         edit.layout_material_expressions(material)
         exempt(material, 'snow-shell')

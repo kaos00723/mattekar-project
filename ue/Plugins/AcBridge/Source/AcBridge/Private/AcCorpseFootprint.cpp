@@ -70,6 +70,22 @@ void FAcCorpseFootprintHoldsV1::Hold(uint32 ObjectId, FVector& InOutOriginAbsolu
 	InOutYawRadians = Existing->YawRadians;
 }
 
+bool FAcCorpseFootprintHoldsV1::Keep(uint32 ObjectId, FVector& OutOriginAbsoluteCm, float& OutYawRadians,
+	FVector2D& OutMin, FVector2D& OutMax)
+{
+	FHeld* Existing = Held.Find(ObjectId);
+	if (!Existing)
+	{
+		return false;
+	}
+	Existing->bSeen = true;
+	OutOriginAbsoluteCm = Existing->OriginAbsoluteCm;
+	OutYawRadians = Existing->YawRadians;
+	OutMin = Existing->Min;
+	OutMax = Existing->Max;
+	return true;
+}
+
 void FAcCorpseFootprintHoldsV1::BeginFrame()
 {
 	for (auto It = Held.CreateIterator(); It; ++It)

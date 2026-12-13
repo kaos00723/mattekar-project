@@ -160,6 +160,25 @@ internal static partial class Exporter
             return BuildMesh(byClass.Select((sm, ord) => (slots[ord].repId, sm)), name);
         }
 
+        /// <summary>Whether AddCellStructByClass would build a mesh (some class has a triangle).
+        /// Throws InvalidDataException for a non-finite position, which the glTF writer cannot
+        /// bound and the runtime mesh decoder rejects, so both paths report a malformed shape.</summary>
+        public static bool HasCellStructTriangles(DatCellStruct cs,
+                                                  IReadOnlyList<(uint repId, int[] memberIndices)> slots, string name)
+        {
+            if (slots.Count == 0) return false;
+            var drawn = AccumulateCellStruct(cs, slots, name).Where(sm => sm.Indices.Count > 0).ToList();
+            foreach (var sm in drawn)
+            {
+                foreach (var p in sm.Positions)
+                {
+                    if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
+                        throw new InvalidDataException($"{name}: non-finite vertex position");
+                }
+            }
+            return drawn.Count > 0;
+        }
+
         private static List<SurfaceMesh> AccumulateCellStruct(DatCellStruct cs,
             IReadOnlyList<(uint repId, int[] memberIndices)> slots, string name)
         {

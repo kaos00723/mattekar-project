@@ -112,6 +112,53 @@ bool FAcRoadPavingPlacementTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("Every stone centre lies inside its owning block"), bInside);
     TestTrue(TEXT("Shoulder custom data is normalised"), bShouldersValid);
+    // Standing-water eligibility (#8064): flat paving keeps only the terrain's micro-pooling floor,
+    // while a stone over a real depression pools fully, as the terrain under it would.
+    bool bPoolsFlat = true;
+    for (int32 Prototype = 0; Prototype < Sizes.Num(); ++Prototype)
+    {
+        TestEqual(TEXT("One pool value per stone"), Layout.Pools[Prototype].Num(), Layout.Instances[Prototype].Num());
+        for (int32 Index = 0; Index < Layout.Instances[Prototype].Num(); Index += 97)
+        {
+            const FVector P = Layout.Instances[Prototype][Index].GetLocation();
+            if (P.X > 4800 && P.X < BlockCm - 4800)
+            {
+                bPoolsFlat = bPoolsFlat && FMath::IsNearlyEqual(Layout.Pools[Prototype][Index], 0.02f, 1e-3f);
+            }
+        }
+    }
+    TestTrue(TEXT("Flat paving keeps the micro-pooling floor"), bPoolsFlat);
+    FNeighborhood Dipped = Paved;
+    constexpr double PoolCell = BlockCm / (GridDim - 1);
+    Dipped.Grids[1][1][4 * GridDim + 4].Z -= 60;
+    const FPoolingGrid DippedPools(Dipped);
+    TestTrue(TEXT("A 60 cm depression pools fully"), FMath::IsNearlyEqual(DippedPools.At(4 * PoolCell, 4 * PoolCell), 1.0f, 1e-3f));
+    TestTrue(TEXT("Pooling fades across the depression's cells"),
+        DippedPools.At(4.5 * PoolCell, 4 * PoolCell) < .7f && DippedPools.At(4.5 * PoolCell, 4 * PoolCell) > .1f);
+    FLayout Pooled;
+    Place(0xA9B4, Dipped, Sizes, Pooled);
+    float Deepest = 0.0f;
+    bool bPoolsBounded = true;
+    for (int32 Prototype = 0; Prototype < Sizes.Num(); ++Prototype)
+    {
+        for (const float Pool : Pooled.Pools[Prototype])
+        {
+            Deepest = FMath::Max(Deepest, Pool);
+            bPoolsBounded = bPoolsBounded && Pool >= 0.0f && Pool <= 1.0f;
+        }
+    }
+    TestTrue(TEXT("Stones over the depression carry its pooling"), Deepest > .9f);
+    TestTrue(TEXT("Pool custom data is normalised"), bPoolsBounded);
+    // Pooling heights follow the terrain mesh's vertex lookup: a present neighbour's own vertex past the
+    // shared edge, and the centre's edge vertex where the neighbour is missing (no extrapolation).
+    FNeighborhood Seam = N;
+    Seam.Grids[1][1][(GridDim - 1) * GridDim + 4].Z -= 30;
+    Seam.Grids[1][2][4 * GridDim + 1].Z += 40;
+    TestEqual(TEXT("A missing neighbour's vertex clamps to the edge vertex"),
+        Seam.VertexHeight(GridDim, 4), Seam.VertexHeight(GridDim - 1, 4));
+    TestEqual(TEXT("A present neighbour's vertex reads its own grid"),
+        Seam.VertexHeight(4, GridDim), static_cast<float>(Seam.Grids[1][2][4 * GridDim + 1].Z));
+
     const uint8 None[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
     FLayout Bare;
     Place(0xA9B4, MakeNeighborhood(0xA9B4, 2, None, All), Sizes, Bare);

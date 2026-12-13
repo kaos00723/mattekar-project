@@ -56,3 +56,7 @@ const FAcLootPalette* AcFindLootPalette(uint32 SetupId, const AcItemStudio::FOpt
  *  (AcItemReplacement::FindMaterialTextures, #4293); empty otherwise. An authored side draws the payload of that
  *  texture set (AcStudioDirectory). */
 TMap<uint32, uint32> AcStudioTextures(uint32 SetupId, const AcItemStudio::FOptions& Options);
+
+/** The weenie the studio draws Options' item as: Options.Wcid, else the first of the weenie variant Options.Item names
+ *  (AcItemReplacement::FindVariantWeenies), else 0. */
+uint32 AcStudioWeenie(const AcItemStudio::FOptions& Options);

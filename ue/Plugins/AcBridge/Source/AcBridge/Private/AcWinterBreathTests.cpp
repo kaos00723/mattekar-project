@@ -47,11 +47,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterBreathRulesTest,
 
 bool FAcWinterBreathRulesTest::RunTest(const FString&)
 {
-	TestTrue(TEXT("a human breathes"), AcWinterBreath::IsBreathingCreatureType(31));
-	TestTrue(TEXT("an unknown type (a player, custom content) breathes"), AcWinterBreath::IsBreathingCreatureType(INDEX_NONE));
-	TestFalse(TEXT("the undead do not"), AcWinterBreath::IsBreathingCreatureType(14));
-	TestFalse(TEXT("nor golems"), AcWinterBreath::IsBreathingCreatureType(13));
-	TestFalse(TEXT("nor olthoi"), AcWinterBreath::IsBreathingCreatureType(1));
+	TestTrue(TEXT("a human breathes"), AcWinterBreath::CanBreathe(31, 0x02000001u));
+	TestTrue(TEXT("unknown custom content breathes"), AcWinterBreath::CanBreathe(INDEX_NONE, 0));
+	TestFalse(TEXT("an undead player with flame"), AcWinterBreath::CanBreathe(INDEX_NONE, 0x02001A9Cu));
+	TestFalse(TEXT("removing the flame keeps the player breathless"), AcWinterBreath::CanBreathe(INDEX_NONE, 0x02001A9Eu));
+	TestFalse(TEXT("an undead body overrides a human type"), AcWinterBreath::CanBreathe(31, 0x02001AA1u));
+	TestFalse(TEXT("the undead do not"), AcWinterBreath::CanBreathe(14, 0));
+	TestFalse(TEXT("nor skeletons"), AcWinterBreath::CanBreathe(30, 0x02000059u));
+	TestFalse(TEXT("nor golems"), AcWinterBreath::CanBreathe(13, 0));
+	TestFalse(TEXT("nor olthoi"), AcWinterBreath::CanBreathe(1, 0));
 
 	TestTrue(TEXT("breath comes quicker on the run"),
 		AcWinterBreath::BreathPeriodSeconds(600.0f) < AcWinterBreath::BreathPeriodSeconds(0.0f));

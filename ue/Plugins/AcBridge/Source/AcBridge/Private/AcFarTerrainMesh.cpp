@@ -1,6 +1,7 @@
 #include "AcFarTerrainMesh.h"
 
 #include "AcSeasonCover.ush"
+#include "AcSpringMeadow.ush"
 #include "MattekarMapRuntimeShared.h"
 #include "Util/AcFrameMath.h"
 
@@ -68,15 +69,21 @@ namespace AcFarTerrainMesh
 		return FLinearColor::FromSRGBColor(MattekarMapRuntimePrivate::TerrainColor(Type));
 	}
 
-	FLinearColor SeasonalTypeColor(uint8 Type, float CoverAffinity, float NormalZ)
+	FLinearColor SeasonalTypeColor(uint8 Type, float SiteCover, float NormalZ)
 	{
 		FLinearColor Ground = TypeColor(Type);
-		Ground.A = AcSeasonClamp01(CoverAffinity) * AcSeasonSlopeRetention(NormalZ);
+		Ground.A = AcSeasonClamp01(SiteCover) * AcSeasonSlopeRetention(NormalZ);
 		return Ground;
 	}
 
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
 		FCoverAffinity CoverAffinity, FTileMesh& Out)
+	{
+		BuildTile(TileX, TileY, Drawn, Window, Sample, CoverAffinity, [](double, double) { return 0.0f; }, Out);
+	}
+
+	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
+		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FTileMesh& Out)
 	{
 		Out = FTileMesh{};
 		if (Drawn == 0)
@@ -111,6 +118,8 @@ namespace AcFarTerrainMesh
 		Out.Positions.Reserve(TileVerts * TileVerts);
 		Out.Normals.Reserve(TileVerts * TileVerts);
 		Out.Colors.Reserve(TileVerts * TileVerts);
+		Out.SpringMeadow.Reserve(TileVerts * TileVerts);
+		Out.MeltCoordinates.Reserve(TileVerts * TileVerts);
 		for (int32 I = 0; I < TileVerts; ++I)
 		{
 			for (int32 J = 0; J < TileVerts; ++J)
@@ -124,7 +133,19 @@ namespace AcFarTerrainMesh
 				const FVector Normal = FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
 				Out.Normals.Add(Normal);
 				const uint8 Type = Types[Index];
-				Out.Colors.Add(SeasonalTypeColor(Type, CoverAffinity(Type), static_cast<float>(Normal.Z)));
+				const float NorthM = (GridOriginY + J) * GridStepCm / AcUtil::AcToUe;
+				const float HeightM = Height / AcUtil::AcToUe;
+				const float SiteCover = AcSeasonSiteCover(CoverAffinity(Type), NorthM, HeightM);
+				Out.Colors.Add(SeasonalTypeColor(Type, SiteCover, static_cast<float>(Normal.Z)));
+				float Meadow = AcSpringMeadowType(Type) * AcSeasonSlopeRetention(static_cast<float>(Normal.Z));
+				if (Meadow > 0.0f)
+				{
+					const double EastM = static_cast<double>(GridOriginX + I) * GridStepCm / AcUtil::AcToUe;
+					Meadow *= AcSeasonSpringAridMeadow(SpringArid(EastM, NorthM), 0.0f);
+				}
+				Out.SpringMeadow.Emplace(Meadow, AcSeasonSpringStage(NorthM, HeightM));
+				Out.MeltCoordinates.Emplace(AcSeasonMeltMean(SiteCover, HeightM,
+					static_cast<float>(Normal.Y), static_cast<float>(Normal.Z)), 0.0);
 			}
 		}
 		const auto Vertex = [](int32 I, int32 J) { return I * TileVerts + J; };
@@ -144,12 +165,20 @@ namespace AcFarTerrainMesh
 			const FVector Normal1 = Out.Normals[Top1];
 			const FLinearColor Color0 = Out.Colors[Top0];
 			const FLinearColor Color1 = Out.Colors[Top1];
+			const FVector2D Meadow0 = Out.SpringMeadow[Top0];
+			const FVector2D Meadow1 = Out.SpringMeadow[Top1];
+			const FVector2D Melt0 = Out.MeltCoordinates[Top0];
+			const FVector2D Melt1 = Out.MeltCoordinates[Top1];
 			const int32 Bottom0 = Out.Positions.Add(Position0 - Drop);
 			Out.Normals.Add(Normal0);
 			Out.Colors.Add(Color0);
+			Out.SpringMeadow.Add(Meadow0);
+			Out.MeltCoordinates.Add(Melt0);
 			const int32 Bottom1 = Out.Positions.Add(Position1 - Drop);
 			Out.Normals.Add(Normal1);
 			Out.Colors.Add(Color1);
+			Out.SpringMeadow.Add(Meadow1);
+			Out.MeltCoordinates.Add(Melt1);
 			// Both faces: the skirt is seen from the window on whichever side of the block it hangs.
 			Out.Triangles.Append({Top0, Top1, Bottom1, Top0, Bottom1, Bottom0});
 			Out.Triangles.Append({Top0, Bottom1, Top1, Top0, Bottom0, Bottom1});

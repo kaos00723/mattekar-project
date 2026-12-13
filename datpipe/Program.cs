@@ -74,6 +74,7 @@ internal static partial class Program
         public bool ExportShapes = true; // export-envcells: --no-shapes regenerates only the .bin (unchanged meshes skipped)
         public bool AllBlocks = false;   // export-objects/export-envcells: whole 255x255 world, .bin only
         public bool EmitRuntimeAcsm = false; // export-envcells: also emit runtime-envcell-shapes.accontent (ADR 0033 P3)
+        public bool WriteGltf = true;    // export-envcells/export-objects: --no-gltf skips the editor glTF + texture sidecars
         public string MapPath = "";
         public string CursorCatalogPath = Path.Combine("tools", "product_data", "cursor-catalog-v1.json");
         public readonly List<string> Rest = new();
@@ -111,6 +112,7 @@ internal static partial class Program
             else if (args[i] == "--dry-run") commandLine.DryRun = true;
             else if (args[i] == "--no-shapes") commandLine.ExportShapes = false;
             else if (args[i] == "--runtime-acsm") commandLine.EmitRuntimeAcsm = true;
+            else if (args[i] == "--no-gltf") commandLine.WriteGltf = false;
             else commandLine.Rest.Add(args[i]);
         }
         return commandLine;
@@ -214,7 +216,7 @@ internal static partial class Program
           datpipe [--dat <dir>] export-building-portals <center> [radius=0] [--out <dir>]   export every building portal aperture (door/window/ceiling polygons in landblock-local metres) for a region as building_portals.json (issue #1325 footpath investigation)
           datpipe [--dat <dir>] export-building-portals --words <file> [--out <dir>]   the same for the landblocks listed in <file>, one id per line (the world town wear scope, issue #2620)
           datpipe [--dat <dir>] export-building-cells --words <file> [--out <dir>]   every surface EnvCell's portals (cell-local polygons, the cell each opens into) and its statics' model bounds, as building_cells.json (prefab light markup, issue #2928)
-          datpipe [--dat <dir>] export-envcells <center> [radius=0] [--out <dir>] [--runtime-acsm]  export dungeon/interior geometry + EnvCell placements (ADR 0003 P3); --runtime-acsm also writes runtime-envcell-shapes.accontent (ADR 0033 P3)
+          datpipe [--dat <dir>] export-envcells <center> [radius=0] [--out <dir>] [--runtime-acsm]  export dungeon/interior geometry + EnvCell placements (ADR 0003 P3); --runtime-acsm also writes runtime-envcell-shapes.accontent (ADR 0033 P3); --no-gltf (here and on export-objects) skips the glTF/texture sidecars only the editor tools read
           both verbs accept --all instead of <center>: whole-world sweep, packed .bin manifests only (no JSON; see PlacementBin.cs)
 
         ids are decimal or 0x-hex. default --out: ./out, default --dat: C:\Turbine\Asheron's Call

@@ -414,7 +414,8 @@ bool UAcUiWindowManager::CanRunLayoutProfileAction() const
 	return LayoutProfiles.IsActive() && (Owner == nullptr || Owner->WasLastFrameInWorld());
 }
 
-bool UAcUiWindowManager::RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid, FString& OutMessage)
+bool UAcUiWindowManager::RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid, FString& OutMessage,
+	const FString& SourceAccountToken)
 {
 	if (!CanRunLayoutProfileAction())
 	{
@@ -441,15 +442,26 @@ bool UAcUiWindowManager::RunLayoutProfileAction(EAcLayoutProfileAction Action, u
 	{
 		// By name, never a hex id (ADR 0046 section 9): the source's file names it (P5-4).
 		FString SourceName;
-		for (const FAcLayoutCharacterProfile& Profile : LayoutProfiles.ListCharacterProfiles())
+		const bool bThisAccount = SourceAccountToken.IsEmpty() || SourceAccountToken == LayoutProfiles.GetAccountToken();
+		for (const FAcLayoutCharacterProfile& Profile : bThisAccount ? LayoutProfiles.ListCharacterProfiles()
+			: LayoutProfiles.ListOtherAccountProfiles(TMap<FString, FString>()))
 		{
-			SourceName = Profile.Gid == SourceGid ? Profile.Name : SourceName;
+			SourceName = Profile.Gid == SourceGid && (bThisAccount || Profile.AccountToken == SourceAccountToken)
+				? Profile.Name : SourceName;
 		}
-		bDone = LayoutProfiles.CopyFromCharacter(SourceGid, Error);
+		bDone = LayoutProfiles.CopyFromCharacter(SourceGid, Error, SourceAccountToken);
 		OutMessage = SourceName.IsEmpty() ? FString(TEXT("This character's layout is copied from another character."))
 			: FString::Printf(TEXT("This character's layout is copied from %s."), *SourceName);
 		break;
 	}
+	case EAcLayoutProfileAction::SaveAsNewAccountDefault:
+		bDone = LayoutProfiles.SaveAsNewAccountDefault(Error);
+		OutMessage = TEXT("New accounts on this computer start with this character's layout.");
+		break;
+	case EAcLayoutProfileAction::ClearNewAccountDefault:
+		bDone = LayoutProfiles.ClearNewAccountDefault(Error);
+		OutMessage = TEXT("New accounts on this computer start with the game's default layout.");
+		break;
 	}
 	// A reset, revert or copy moved the generation even when its write failed: the panels
 	// follow what the store now holds.

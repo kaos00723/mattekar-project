@@ -2,7 +2,7 @@
 
 UAcWinterRoofSnow attaches a generated slab (AcWinterRoofSnowMesh) under each snowy outdoor placement while Winter
 is in effect, and hides it otherwise, so this master needs no season gate of its own. The slab's vertex colour
-carries its depth (R, 255 = 51 cm) and its rolled edge (G). Stable patches on the slab's metre grid (UV0)
+carries its depth (R, 255 = 51 cm, or frost on ice), rolled edge (G) and ice fringe (B). Patches on the metre grid (UV0)
 modulate the same settled snow and world-space facets as the underlying cap. Snow takes no rain.
 
 Run in the editor with PIE stopped: py ue/Tools/winter_roof_snow_material.py
@@ -17,6 +17,7 @@ from material_graph_edit import batch, clear_expressions, require_no_play_sessio
 from material_weather_intent import exempt  # noqa: E402
 import precision_field  # noqa: E402
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_surface_glints  # noqa: E402
+from winter_cap_graph import PATCH_HLSL, REVEAL_HLSL, WORLD_MPC  # noqa: E402
 
 ROOT = '/Game/Mattekar/RuntimeContent/Seasons'
 NAME = 'M_WinterRoofSnow'
@@ -43,6 +44,15 @@ def retain_roof_surfaces():
 
 
 COLOR_HLSL = """
+// A cold glassy core and milky rim. Keep it opaque in the snow draw.
+[branch] if (Ice > 0.5)
+{
+    Roughness = lerp(0.19, AC_SNOW_ROUGHNESS, Depth);
+    Specular = 0.52;
+    float Rim = 1.0 - saturate(dot(Parameters.TangentToWorld[2], Parameters.CameraVector));
+    float3 Glacier = lerp(float3(0.38, 0.49, 0.60), float3(0.79, 0.88, 0.92), Rim * Rim);
+    return lerp(Glacier, AcSnowAlbedo, Depth);
+}
 // Two octaves of value noise on the slab's own metre grid, hashed on integer cells.
 float Patches = 0.0;
 float Weight = 0.6;
@@ -115,13 +125,14 @@ def build():
             outputs.append(entry)
         colour.set_editor_property('additional_outputs', outputs)
         inputs = []
-        for name in ('UV', 'Depth'):
+        for name in ('UV', 'Depth', 'Ice'):
             entry = unreal.CustomInput()
             entry.set_editor_property('input_name', name)
             inputs.append(entry)
         colour.set_editor_property('inputs', inputs)
         _connect(uv, '', colour, 'UV')
         _connect(vertex, 'R', colour, 'Depth')
+        _connect(vertex, 'B', colour, 'Ice')
         for output, channel in (('', prop.MP_BASE_COLOR), ('Roughness', prop.MP_ROUGHNESS),
                                 ('Specular', prop.MP_SPECULAR)):
             if not mel.connect_material_property(colour, output, channel):
@@ -130,24 +141,47 @@ def build():
             lambda cls, x, y: _node(material, cls, x, y), '/Game/Mattekar/RuntimeContent/MPC_AcWorld', -900, 360)
         apply_surface_glints(material, lambda: position, 'float W = 1.0;', {})
         # The dedicated slab uses its own primitive data, separate from the cap
-        # on the placement. Only the outer band needs partial coverage.
+        # on the placement. The ice can never outlast the slab supporting it.
         weight = _node(material, unreal.MaterialExpressionScalarParameter, -700, 820,
                        parameter_name='RoofSnowWeight', default_value=1.0,
                        use_custom_primitive_data=True, primitive_data_index=0)
-        pin = unreal.CustomInput()
-        pin.set_editor_property('input_name', 'Weight')
+        season = _node(material, unreal.MaterialExpressionCollectionParameter, -900, 970,
+                       collection=unreal.load_asset(WORLD_MPC), parameter_name='SeasonWinter')
+        distance = _node(material, unreal.MaterialExpressionDistance, -700, 1150)
+        _connect(_node(material, unreal.MaterialExpressionCameraPositionWS, -950, 1100), '', distance, 'A')
+        _connect(_node(material, unreal.MaterialExpressionWorldPosition, -950, 1260), '', distance, 'B')
+        inputs = []
+        for name in ('Slab', 'Ice', 'WorldPos', 'Season', 'RangeCm'):
+            pin = unreal.CustomInput()
+            pin.set_editor_property('input_name', name)
+            inputs.append(pin)
         mask = _node(material, unreal.MaterialExpressionCustom, -450, 820,
-                     description='Blend into material snow at range', inputs=[pin],
+                     description='Cap reveal on ice and slab fade at range', inputs=inputs,
                      output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1,
                      include_file_paths=['/Engine/Private/RandomInterleavedGradientNoise.ush'],
                      code="""
 #if PIXELSHADER
-if (Weight < 1.0)
-    return Weight > InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8) ? 1.0 : 0.0;
+float Coverage = Slab;
+[branch] if (Ice > 0.5)
+{
+    Coverage = min(Coverage, 1.0 - smoothstep(2400.0, 3600.0, RangeCm));
+    float Winter = saturate(Season);
+    [branch] if (Winter < 1.0)
+    {
+""" + PATCH_HLSL + REVEAL_HLSL + """
+        Coverage = min(Coverage, Reveal);
+    }
+}
+if (Coverage < 1.0)
+    return Coverage > InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8) ? 1.0 : 0.0;
 #endif
 return 1.0;
 """)
-        _connect(weight, '', mask, 'Weight')
+        _connect(weight, '', mask, 'Slab')
+        _connect(vertex, 'B', mask, 'Ice')
+        _connect(position, '', mask, 'WorldPos')
+        _connect(season, '', mask, 'Season')
+        _connect(distance, '', mask, 'RangeCm')
         if not mel.connect_material_property(mask, '', prop.MP_OPACITY_MASK):
             raise RuntimeError('Cannot connect roof snow fade')
         exempt(material, 'snow-shell')

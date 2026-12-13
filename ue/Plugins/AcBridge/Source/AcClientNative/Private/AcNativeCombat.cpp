@@ -370,6 +370,8 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 		// Retail's UseTime: a build that loses the ready position starts over once ready again, and with auto-repeat on
 		// it cancels the server's repeat, so the held key holds the shots until it comes up (#7147). The rebuild waits
 		// for the cancel's AttackDone: a request the server queues before then is dropped with the cancelled swing.
+		// With nothing of ours on the server (a first build, say, knocked out by a weapon swap) no AttackDone comes,
+		// and retail's rebuild waits only on a sent attack's response, so ours does not wait either (#8087).
 		if (Charge.IsBuilding())
 		{
 			WaitingAttack = FWaitingAttack{Charge.GetTarget(), Charge.GetHeight(), Mode, std::nullopt};
@@ -377,10 +379,16 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 			AttackDeadline = Now + AttackWaitSeconds;
 			if (bAutoRepeat)
 			{
-				UE_LOG(LogAcNativeCombat, Verbose, TEXT("Attack build left the ready position: cancelling the repeat"));
+				const bool bServerAttack = RepeatMode != ECombatMode::Unknown || bAttackInProgress ||
+					bAttackReplyPending || bAttackResponsePending;
+				UE_LOG(LogAcNativeCombat, Verbose,
+					TEXT("Attack build left the ready position: cancelling the repeat server_attack=%d"), bServerAttack);
 				ClearRepeatAttack();
-				bAttackResponsePending = true;
-				ResponseDeadline = Now + AttackWaitSeconds;
+				if (bServerAttack)
+				{
+					bAttackResponsePending = true;
+					ResponseDeadline = Now + AttackWaitSeconds;
+				}
 				return {AcCore::EncodeCancelAttack(Sequence)};
 			}
 		}

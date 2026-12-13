@@ -14,10 +14,12 @@ The first version of the summarizer treated both as deltas and reported 0.0 tree
 CPU for a grandchild that had burned four seconds.
 """
 
+import contextlib
 import ctypes
 import os
 import importlib.util
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +46,38 @@ def load_module():
 
 pt = load_module()
 WINDOWS = os.name == "nt"
+
+
+@contextlib.contextmanager
+def child_scratch():
+    """A temporary folder for a monitored child's script. A run that stops monitoring before its
+    tree exits (the fail-closed tests) returns while the child may still hold its script open, so
+    removal retries for a few seconds instead of failing the test with WinError 32 (#7978). A
+    folder still held after that fails the test, unless the test body already raised."""
+    folder = tempfile.mkdtemp(prefix="proc-telemetry-")
+    try:
+        yield folder
+    except BaseException:
+        _remove_scratch(folder, raise_on_failure=False)
+        raise
+    _remove_scratch(folder, raise_on_failure=True)
+
+
+def _remove_scratch(folder, *, raise_on_failure):
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                if raise_on_failure:
+                    raise
+                shutil.rmtree(folder, ignore_errors=True)
+                return
+            time.sleep(0.1)
 
 
 class SummarizeSamplesTests(unittest.TestCase):
@@ -256,8 +290,7 @@ class JobTreeTests(unittest.TestCase):
         ))
 
     def run_tree(self, script, poll_seconds=0.25, **kwargs):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with child_scratch() as tmp:
             path = os.path.join(tmp, "child.py")
             with open(path, "w", encoding="ascii") as fh:
                 fh.write(script)
@@ -319,8 +352,7 @@ class JobTreeTests(unittest.TestCase):
     def test_monitoring_continues_until_the_whole_tree_is_done(self):
         """A launcher can exit while its work continues -- UAT's exact shape. Treating
         the root's exit as completion stops monitoring mid-phase."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with child_scratch() as tmp:
             worker = os.path.join(tmp, "worker.py")
             with open(worker, "w", encoding="ascii") as fh:
                 fh.write(self.hog(1.0))
@@ -343,8 +375,7 @@ class JobTreeTests(unittest.TestCase):
         high-water, not from what the polls happened to catch. Polls
         are deliberately slow here so the 300 MiB spike falls entirely between two of
         them: a sampled-value derivation would report roughly nothing."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with child_scratch() as tmp:
             path = os.path.join(tmp, "spike.py")
             with open(path, "w", encoding="ascii") as fh:
                 fh.write("\n".join((
@@ -364,8 +395,7 @@ class JobTreeTests(unittest.TestCase):
         exits the handle stays signaled and the wait returns instantly. Without a
         sleep on that path the loop burns a core and floods the sample series during
         exactly the window this design exists to cover."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with child_scratch() as tmp:
             worker = os.path.join(tmp, "worker.py")
             with open(worker, "w", encoding="ascii") as fh:
                 fh.write(self.hog(1.0))
@@ -377,10 +407,12 @@ class JobTreeTests(unittest.TestCase):
                 )))
             result = pt.run_monitored(["cmd", "/c", sys.executable, launcher],
                                       tree=True, poll_seconds=0.5)
-            # ~1s of descendant life at 0.5s polls is a handful of samples. A spin
-            # would produce thousands.
-            self.assertLess(len(result["samples"]), 30)
+            # A spin samples thousands of times a second; a sleeping loop takes about one
+            # sample per poll. The worker burns 1 s of its own CPU, so on a loaded machine
+            # its wall time (and the honest sample count) stretches: bound the samples by
+            # the run's own elapsed time, not by a fixed count (#7978).
             self.assertGreater(result["elapsed_seconds"], 0.75)
+            self.assertLessEqual(len(result["samples"]), 2 * result["elapsed_seconds"] / 0.5 + 5)
 
     def test_an_exit_code_of_259_is_not_mistaken_for_still_running(self):
         """259 is STILL_ACTIVE, and it is also a value a process can legitimately
@@ -515,8 +547,7 @@ class JobTreeTests(unittest.TestCase):
         diagnostics, so a launcher that cannot capture is not usable there. The pipe
         is inherited through PROC_THREAD_ATTRIBUTE_HANDLE_LIST, so the child gets the
         pipe and nothing else."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with child_scratch() as tmp:
             path = os.path.join(tmp, "chatty.py")
             with open(path, "w", encoding="ascii") as fh:
                 fh.write("\n".join((
@@ -593,8 +624,7 @@ class JobTreeTests(unittest.TestCase):
 
     def test_close_releases_the_capture_read_end(self):
         """close() must drop job.stdout, or every measured child leaks a descriptor."""
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with child_scratch() as tmp:
             path = os.path.join(tmp, "q.py")
             with open(path, "w", encoding="ascii") as fh:
                 fh.write("print('hi')\n")
@@ -699,7 +729,7 @@ class LiveProcessTests(unittest.TestCase):
         # runner's does): cmd strips the outer pair of quotes from a quoted command
         # line, so "C:\Program Files\...\python.exe" -c "..." becomes C:\Program. The
         # child lives in its own .py so no source text passes through cmd quoting.
-        with tempfile.TemporaryDirectory() as temp:
+        with child_scratch() as temp:
             script = os.path.join(temp, "child.py")
             with open(script, "w", encoding="ascii") as handle:
                 handle.write(child)

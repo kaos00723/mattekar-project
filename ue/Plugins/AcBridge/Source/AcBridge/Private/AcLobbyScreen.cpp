@@ -635,6 +635,7 @@ void UAcLobbyScreen::RefreshStatus()
 	{
 		return;
 	}
+	AcLobbyShow(PrepareDatFolderButton, Domain->CanPrepareDatFolder());
 	FString Shown = Domain->GetStatusText().ToString();
 	if (Domain->IsBusy() && !Shown.IsEmpty())
 	{
@@ -1254,6 +1255,14 @@ void UAcLobbyScreen::HandleSettings()
 		{
 			Settings->OpenSettings(NAME_None, NAME_None);
 		}
+	}
+}
+
+void UAcLobbyScreen::HandlePrepareDatFolder()
+{
+	if (Domain)
+	{
+		Domain->PrepareDatFolder();
 	}
 }
 

@@ -335,6 +335,19 @@ public class AcBridge : ModuleRules
 						RowDirectories.Add(Material.GetStringField("directory"));
 					}
 				}
+				// And a weenie variant's own payload; a retail variant has none.
+				JsonObject[] Weenies;
+				if (Item.TryGetObjectArrayField("weenies", out Weenies))
+				{
+					foreach (JsonObject Weenie in Weenies)
+					{
+						string VariantDirectory;
+						if (Weenie.TryGetStringField("directory", out VariantDirectory))
+						{
+							RowDirectories.Add(VariantDirectory);
+						}
+					}
+				}
 			}
 			foreach (string Directory in RowDirectories)
 			{

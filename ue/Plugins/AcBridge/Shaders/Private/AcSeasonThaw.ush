@@ -1,0 +1,70 @@
+#ifndef AC_SEASON_THAW_INCLUDED
+#define AC_SEASON_THAW_INCLUDED
+
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+#include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
+
+float AcSeasonFineGrain(FWSVector2 PositionCm)
+{
+	return AcWorldValueNoise2(PositionCm, 21.0, 53.0) - 0.5;
+}
+
+// Directional derivatives at lattice corners, with a different unit gradient at
+// each corner. Wrap only the hash inputs, keeping sub-cell detail across rebases.
+float AcThawGradient(float2 Corner, float2 Delta)
+{
+	float2 G = AcHash33(float3(fmod(Corner, 4096.0), 73.0)).xy * 2.0 - 1.0;
+	return dot(G, Delta) * rsqrt(max(dot(G, G), 1e-5));
+}
+
+float AcThawNoise(FWSVector2 PositionCm, float CellCm, float2 Axis, float2 Phase)
+{
+	// Rotate at world precision. Demoting the full world position would move
+	// the smallest islands as the player crosses a landblock near the map edge.
+	float2 Basis = Axis / CellCm;
+	FWSVector2 Units = MakeWSVector(WSDot(PositionCm, Basis), WSDot(PositionCm, float2(-Basis.y, Basis.x)));
+	Units = WSAdd(Units, WSPromote(Phase));
+	float2 F = WSFracDemote(Units);
+	float2 C = round(WSFracDemote(WSMultiplyByPow2(WSFloor(Units), 1.0 / 4096.0)) * 4096.0);
+	float2 Fade = F * F * F * (F * (F * 6.0 - 15.0) + 10.0);
+	float2 X = float2(1.0, 0.0);
+	float2 Y = float2(0.0, 1.0);
+	return lerp(lerp(AcThawGradient(C, F), AcThawGradient(C + X, F - X), Fade.x),
+		lerp(AcThawGradient(C + Y, F - Y), AcThawGradient(C + 1.0, F - 1.0), Fade.x), Fade.y);
+}
+
+// The settled cover's wind breakup (#8000): scoured knolls at ~11 m, smaller patches and a ragged edge, about 0.5
+// on average with the spread the old value noise had. Rotated gradient octaves (AcThawNoise, 37 degrees apart, each
+// with its own phase) and a warp of the finest by the broader two keep the patches organic, never the boxy,
+// axis-aligned lobes of grid value noise.
+float AcSeasonWindField(FWSVector2 PositionCm)
+{
+	float Broad = AcThawNoise(PositionCm, 1100.0, float2(0.945519, 0.325568), float2(3.1, -6.2));
+	float Medium = AcThawNoise(PositionCm, 370.0, float2(0.559193, 0.829038), float2(-4.7, 12.9));
+	FWSVector2 Bent = WSAdd(PositionCm, WSPromote(float2(Broad, Medium) * 160.0));
+	float Small = AcThawNoise(Bent, 110.0, float2(-0.052336, 0.998630), float2(9.4, 2.6));
+	return 0.5 + 0.55 * Broad + 0.30 * Medium + 0.15 * Small;
+}
+
+// Shared multiplier for ground and raised snow after local shelter. All lengths
+// are in cm. The large gradients bend the smaller ones. Each octave has its own
+// phase and rotates another 37 degrees so their axes cannot reinforce one another.
+float AcSeasonThawRetention(FWSVector2 PositionCm, float SiteScale, float ViewDepthCm)
+{
+	[branch] if (SiteScale >= 1.0)
+	{
+		return 1.0;
+	}
+	float Broad = AcThawNoise(PositionCm, 340.0, float2(0.945519, 0.325568), float2(4.3, -7.05));
+	float Medium = AcThawNoise(PositionCm, 153.0, float2(0.559193, 0.829038), float2(-5.3, 23.4));
+	FWSVector2 Bent = WSAdd(PositionCm, WSPromote(float2(Broad, Medium) * 53.0));
+	float Small = AcThawNoise(Bent, 62.0, float2(-0.052336, 0.998630), float2(16.8, 8.1));
+	float Detail = AcThawNoise(Bent, 24.0, float2(-0.642788, 0.766044), float2(5.4, 31.7));
+	FWSVector2 Rim = WSAdd(Bent, WSPromote(float2(Small, Detail) * 12.0));
+	float Fleck = AcThawNoise(Rim, 8.0, float2(-0.974370, 0.224951), float2(-11.9, 6.3));
+	float Near = 1.0 - smoothstep(1800.0, 4800.0, ViewDepthCm);
+	float Patch = 0.5 + 0.40 * Broad + 0.28 * Medium + 0.19 * Small + 0.12 * Detail + 0.065 * Near * Fleck;
+	return AcSeasonPatchRetention(SiteScale, Patch);
+}
+
+#endif

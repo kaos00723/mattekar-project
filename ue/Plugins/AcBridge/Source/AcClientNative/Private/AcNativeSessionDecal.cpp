@@ -114,7 +114,7 @@ void FAcNativeSessionWorker::SendChatOffers(double Now)
 		FChatOffer& Offer = PendingChatOffers.AddDefaulted_GetRef();
 		Offer.Sequence = NextChatOfferSequence;
 		Offer.Line = MoveTemp(Line);
-		Offer.Deadline = Now + ChatOfferSeconds;
+		Offer.Deadline = Now + GetChatPickupSeconds();
 	}
 }
 
@@ -129,6 +129,7 @@ bool FAcNativeSessionWorker::AnswerChatOffer(uint32 Sequence, bool bEaten, doubl
 		return false;
 	}
 	Offer->State = bEaten ? EChatOfferState::Eaten : EChatOfferState::Release;
+	NoteChatHostAnswered();
 	if (Offer->bAcknowledged)
 	{
 		// The sidecar is free again: the lines it has yet to take get their pickup window from now.
@@ -136,7 +137,7 @@ bool FAcNativeSessionWorker::AnswerChatOffer(uint32 Sequence, bool bEaten, doubl
 		{
 			if (Later.State == EChatOfferState::Open && !Later.bAcknowledged)
 			{
-				Later.Deadline = FMath::Max(Later.Deadline, Now + ChatOfferSeconds);
+				Later.Deadline = FMath::Max(Later.Deadline, Now + GetChatPickupSeconds());
 			}
 		}
 	}
@@ -163,6 +164,7 @@ bool FAcNativeSessionWorker::AcknowledgeChatOffer(uint32 Sequence, double Now)
 	}
 	Offer->Deadline = FMath::Max(Offer->Deadline, Now + ChatAnswerSeconds);
 	Offer->bAcknowledged = true;
+	NoteChatHostAnswered();
 	return true;
 }
 
@@ -181,12 +183,13 @@ void FAcNativeSessionWorker::ReleaseChatOffers(double Now)
 		}
 		if (bEarlierHeld && !Offer.bAcknowledged)
 		{
-			Offer.Deadline = FMath::Max(Offer.Deadline, Now + ChatOfferSeconds);
+			Offer.Deadline = FMath::Max(Offer.Deadline, Now + GetChatPickupSeconds());
 			continue;
 		}
 		if (Now >= Offer.Deadline)
 		{
 			Offer.State = EChatOfferState::Release;
+			ChatHostAnsweringGeneration = 0;
 			continue;
 		}
 		bEarlierHeld |= Offer.bAcknowledged;

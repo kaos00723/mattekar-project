@@ -17,15 +17,15 @@
 
 // How much settled snow each AC terrain type takes in Winter, 0..1 (the Region's type numbering, datpipe's names).
 // Retail's winter DATs remapped the Region's type -> texture table; this is Mattekar's table for the same model,
-// tuned by eye. Full cover on grass, semi-barren rock and forest floor; a broken, dirty cover on mud and packed or
-// patchy dirt; none on sand, bare rock, swamp, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow,
+// tuned by eye. Full cover on grass, semi-barren rock and forest floor, broken cover on marsh flats, mud and
+// dirt, none on sand, bare rock, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow,
 // 27 BlueIce) are 0: they are already snowy and today's systems own them. Roads are cleared by the consumer.
 AC_SEASON_TABLE AcSeasonWinterCoverTable[AC_SEASON_TERRAIN_TYPES] = {
 	0.0f, // 0 BarrenRock
 	1.0f, // 1 Grassland
 	0.0f, // 2 Ice (already snowy)
 	1.0f, // 3 LushGrass
-	0.0f, // 4 MarshSparseSwamp
+	0.5f, // 4 MarshSparseSwamp
 	0.5f, // 5 MudRichDirt
 	0.0f, // 6 ObsidianPlain
 	0.5f, // 7 PackedDirt
@@ -80,6 +80,49 @@ AC_SEASON_INLINE float AcSeasonTypeAffinity(float BaseType, float OverType, floa
 	return Base + (AcSeasonWinterCover(OverType) - Base) * AcSeasonClamp01(OverWeight);
 }
 
+// Lowland snow load by latitude, then the climb to the high passes. NorthM is absolute AC +Y
+// in metres, continuous across landblocks. The level stretch around Holtburg keeps its existing
+// cover. All latitudes converge on the same deep snow above the high end of the climb.
+// Full grass must still shed its summer flowers (the meadow and bush threshold is > 0.5).
+AC_SEASON_TABLE AcSeasonSouthLoad = 0.52f;
+AC_SEASON_TABLE AcSeasonNorthLoad = 1.18f;
+AC_SEASON_TABLE AcSeasonAlpineLoad = 1.32f;
+AC_SEASON_TABLE AcSeasonSouthM = 86.0f * 192.0f;
+AC_SEASON_TABLE AcSeasonTemperateStartM = 177.0f * 192.0f;
+AC_SEASON_TABLE AcSeasonTemperateEndM = 184.0f * 192.0f;
+AC_SEASON_TABLE AcSeasonNorthM = 214.0f * 192.0f;
+AC_SEASON_TABLE AcSeasonFoothillHeightM = 108.0f;
+AC_SEASON_TABLE AcSeasonAlpineHeightM = 170.0f;
+
+// The scale alone is available to thickness consumers. The cubed southern ramp keeps the
+// mild lowlands patchy until the approach to Holtburg. Neither input depends on the season.
+AC_SEASON_INLINE float AcSeasonSiteScale(float NorthM, float HeightM)
+{
+	float South = AcSeasonSmoothStep(AcSeasonSouthM, AcSeasonTemperateStartM, NorthM);
+	float North = AcSeasonSmoothStep(AcSeasonTemperateEndM, AcSeasonNorthM, NorthM);
+	float Lowland = 1.0f - (1.0f - AcSeasonSouthLoad) * (1.0f - South * South * South) + (AcSeasonNorthLoad - 1.0f) * North;
+	float Climb = AcSeasonSmoothStep(AcSeasonFoothillHeightM, AcSeasonAlpineHeightM, HeightM);
+	return Lowland + (AcSeasonAlpineLoad - Lowland) * Climb;
+}
+
+// A load above one still buries grass on full-affinity terrain. Only consumers storing a
+// fraction (e.g. far vertex alpha) cap the result.
+AC_SEASON_INLINE float AcSeasonSiteCover(float TerrainAffinity, float NorthM, float HeightM)
+{
+	return AcSeasonClamp01(TerrainAffinity) * AcSeasonSiteScale(NorthM, HeightM);
+}
+
+// Thin snow retreats in patches AFTER the normal road, shelter and wind mask. Lowering the
+// site's potential before thresholding would cut hard canopy silhouettes into partial snow.
+// The full range of the breakup field must leave the reference load exactly unchanged.
+AC_SEASON_INLINE float AcSeasonPatchRetention(float SiteScale, float Patch)
+{
+	float Edge = 0.05f + AcSeasonSmoothStep(0.14f, 0.86f, Patch) * 0.90f;
+	// Preserve a majority of snow even on the lightest lowland turf.
+	float Retention = SiteScale + 0.22f * (1.0f - SiteScale);
+	return AcSeasonSmoothStep(Edge - 0.016f, Edge + 0.016f, Retention);
+}
+
 // Roads stay clear: the visible road blend (RoadWeight, the splat's noise-edged road share) clears the snow, and
 // the wider blurred road coverage thins it into a feathered, broken shoulder.
 AC_SEASON_INLINE float AcSeasonRoadClearance(float RoadWeight, float RoadCoverage)
@@ -94,19 +137,33 @@ AC_SEASON_INLINE float AcSeasonSlopeRetention(float NormalZ)
 	return AcSeasonSmoothStep(0.60f, 0.82f, NormalZ);
 }
 
-// How much settled snow a point could hold, 0..1, before breakup. Winter is the season weight (0 in Default, so
+// Mean remaining snow across a patch of alpine ground. Use the uncapped site load
+// and the surface facing (north is -Y). Cold latitude alone never whitens a valley.
+// The streamed surface resolves this mean into islands. Far tiles keep the mean.
+AC_SEASON_INLINE float AcSeasonMeltMean(float SiteCover, float HeightM, float NormalY, float NormalZ)
+{
+	float Elevation = AcSeasonSmoothStep(128.0f, 178.0f, HeightM);
+	float Shade = AcSeasonSmoothStep(-0.45f, 0.45f, -NormalY);
+	return AcSeasonClamp01(SiteCover / AcSeasonAlpineLoad) * Elevation *
+		AcSeasonSlopeRetention(NormalZ) * (0.09f + 0.14f * Shade);
+}
+
+// How much settled snow a point could hold before breakup. Winter is the season weight (0 in Default, so
 // everything after reduces to no cover); SkyOpen is the baked roof coverage (1 = open sky) and CoverageValid is 0
 // where that coverage is missing or stale, which keeps such blocks bare rather than snowing under their roofs.
-AC_SEASON_INLINE float AcSeasonCoverPotential(float Winter, float Affinity, float RoadClearance, float SlopeRetention,
+AC_SEASON_INLINE float AcSeasonCoverPotential(float Winter, float SiteCover, float RoadClearance, float SlopeRetention,
 	float SkyOpen, float CoverageValid)
 {
-	return AcSeasonClamp01(Winter) * AcSeasonClamp01(Affinity) * AcSeasonClamp01(RoadClearance) *
+	return AcSeasonClamp01(Winter) * SiteCover * AcSeasonClamp01(RoadClearance) *
 		AcSeasonClamp01(SlopeRetention) * AcSeasonClamp01(SkyOpen) * AcSeasonClamp01(CoverageValid);
 }
 
 // Settled cover from the potential and a world-stable breakup field (0..1, high = wind-scoured). Each point needs
-// more potential the higher its breakup, so full potential still leaves the highest knolls bare and half potential
-// (dirt) lies as a broken, patchy cover. No potential is exactly no cover.
+// more potential the higher its breakup, so half potential (dirt) lies as a broken, patchy cover with soft edges.
+// Full potential is never bared: its most scoured spots keep a thin dusting the grass shows through (#8000), so
+// open grass has no bald patches. The dusting starts only near full potential, so ground a road shoulder, a slope
+// or partial shelter has thinned keeps its broken look; a site load above one (deep-snow country) may lift
+// lightly masked ground into it. No potential is exactly no cover.
 AC_SEASON_INLINE float AcSeasonCoverFromBreakup(float Potential, float Breakup)
 {
 	if (Potential <= 0.0f)
@@ -114,7 +171,22 @@ AC_SEASON_INLINE float AcSeasonCoverFromBreakup(float Potential, float Breakup)
 		return 0.0f;
 	}
 	float Threshold = 0.10f + AcSeasonClamp01(Breakup);
-	return AcSeasonSmoothStep(Threshold - 0.10f, Threshold + 0.06f, Potential);
+	float Broken = AcSeasonSmoothStep(Threshold - 0.10f, Threshold + 0.10f, Potential);
+	float Dusting = 0.5f * AcSeasonSmoothStep(0.85f, 1.0f, Potential);
+	return Dusting + (1.0f - Dusting) * Broken;
+}
+
+// Plant roots carry affinity times site scale. On warmer sites the terrain uses
+// unscaled affinity for breakup, then applies the patchy thaw separately.
+AC_SEASON_INLINE float AcSeasonPlantBurial(float Load, float SiteScale, float Winter, float Breakup, float Thaw)
+{
+	if (SiteScale <= 0.0f)
+	{
+		return 0.0f;
+	}
+	float Potential = AcSeasonClamp01(Winter) * Load / AcSeasonClamp01(SiteScale);
+	float Cover = AcSeasonCoverFromBreakup(Potential, Breakup) * Thaw;
+	return AcSeasonSmoothStep(0.08f, 0.35f, Cover);
 }
 
 // How strongly exposed ground inside winter land turns to straw: winter land that the breakup left bare.
@@ -130,6 +202,117 @@ AC_SEASON_INLINE float AcSeasonStrawPotential(float Winter, float Affinity, floa
 {
 	return AcSeasonCoverPotential(Winter, Affinity, 1.0f - AcSeasonSmoothStep(0.18f, 0.85f, RoadWeight),
 		SlopeRetention, SkyOpen, CoverageValid);
+}
+
+// ---- Spring growth (#8026): how far spring has come at a place, and what each species shows there ----
+
+// The growth stage, 0..1: 1 is late spring (full leaf, late blossom), 0 is the end of winter (bare, old straw).
+// It descends with the unclamped geographic site scale above, so the mild south greens first and the north and
+// the high passes last. It never reads a terrain type or its cover: where plants grow stays with the biome and
+// species data, so sand is never the greenest land. Piecewise linear through the art anchors (the site's scale ->
+// its stage): Shoushi 0.52 -> 1.00, Rithwic 0.655 -> 0.85, Holtburg 1.00 -> 0.50, Stonehold 1.18 -> 0.22, the E234
+// pass at 158 m 1.24 -> 0.10, and the deep-snow ceiling (AcSeasonAlpineLoad) -> 0. The live SeasonSpring weight
+// is separate: a consumer applies it once, on top.
+AC_SEASON_INLINE float AcSeasonSpringSegment(float Scale, float FromScale, float ToScale, float FromStage, float ToStage)
+{
+	return FromStage + (ToStage - FromStage) * AcSeasonClamp01((Scale - FromScale) / (ToScale - FromScale));
+}
+
+AC_SEASON_INLINE float AcSeasonSpringStageFromScale(float Scale)
+{
+	if (Scale <= 0.655f)
+	{
+		return AcSeasonSpringSegment(Scale, 0.52f, 0.655f, 1.00f, 0.85f);
+	}
+	if (Scale <= 1.00f)
+	{
+		return AcSeasonSpringSegment(Scale, 0.655f, 1.00f, 0.85f, 0.50f);
+	}
+	if (Scale <= 1.18f)
+	{
+		return AcSeasonSpringSegment(Scale, 1.00f, 1.18f, 0.50f, 0.22f);
+	}
+	if (Scale <= 1.24f)
+	{
+		return AcSeasonSpringSegment(Scale, 1.18f, 1.24f, 0.22f, 0.10f);
+	}
+	return AcSeasonSpringSegment(Scale, 1.24f, AcSeasonAlpineLoad, 0.10f, 0.0f);
+}
+
+// The stage at a place: NorthM is absolute AC +Y in metres and HeightM the ground elevation in metres, as for
+// AcSeasonSiteScale. Sample a plant at its root and the ground at its own point, so they agree.
+AC_SEASON_INLINE float AcSeasonSpringStage(float NorthM, float HeightM)
+{
+	return AcSeasonSpringStageFromScale(AcSeasonSiteScale(NorthM, HeightM));
+}
+
+// The same from an origin-restored (absolute) UE position in centimetres: AC north is UE -Y.
+AC_SEASON_INLINE float AcSeasonSpringStageAtUe(float AbsoluteUeYCm, float AbsoluteUeZCm)
+{
+	return AcSeasonSpringStage(-AbsoluteUeYCm * 0.01f, AbsoluteUeZCm * 0.01f);
+}
+
+// Each species reads the stage through its own windows, so one place can show early species in full leaf while a
+// late one only blooms. Leaf: how much of the species' spring foliage shows, rising from LeafStart to LeafFull
+// (apple's late window leaves about 60% at Shoushi's stage 1, so its peak blossom keeps branch gaps). Bloom: its blossom, rising from BloomStart to a peak
+// at BloomPeak and falling by BloomEnd (no bloom where BloomPeak <= BloomStart). Starting values, tuned by eye at the
+// locked views. Pass the species as one of the AC_SPRING_SPECIES_* values.
+#define AC_SPRING_SPECIES_BROADLEAF 0
+#define AC_SPRING_SPECIES_APPLE 1
+#define AC_SPRING_SPECIES_CONIFER 2
+#define AC_SPRING_SPECIES_MEADOW 3
+#define AC_SPRING_SPECIES_FLOWERS 4
+#define AC_SPRING_SPECIES_COUNT 5
+
+//                                                      broadleaf apple  conifer meadow flowers
+AC_SEASON_TABLE AcSpringLeafStart[AC_SPRING_SPECIES_COUNT] = {0.15f, 0.55f, 0.25f, 0.00f, 0.00f};
+AC_SEASON_TABLE AcSpringLeafFull[AC_SPRING_SPECIES_COUNT] = {0.85f, 1.35f, 0.90f, 0.60f, 0.60f};
+AC_SEASON_TABLE AcSpringBloomStart[AC_SPRING_SPECIES_COUNT] = {0.00f, 0.70f, 0.00f, 0.00f, 0.30f};
+AC_SEASON_TABLE AcSpringBloomPeak[AC_SPRING_SPECIES_COUNT] = {0.00f, 1.00f, 0.00f, 0.00f, 0.80f};
+AC_SEASON_TABLE AcSpringBloomEnd[AC_SPRING_SPECIES_COUNT] = {0.00f, 1.30f, 0.00f, 0.00f, 1.40f};
+
+AC_SEASON_INLINE int AcSeasonSpringSpeciesIndex(float Species)
+{
+	int Index = (int)(Species + 0.5f);
+	return Index < 0 ? 0 : (Index >= AC_SPRING_SPECIES_COUNT ? AC_SPRING_SPECIES_COUNT - 1 : Index);
+}
+
+AC_SEASON_INLINE float AcSeasonSpringLeaf(float Species, float Stage)
+{
+	int Index = AcSeasonSpringSpeciesIndex(Species);
+	return AcSeasonSmoothStep(AcSpringLeafStart[Index], AcSpringLeafFull[Index], Stage);
+}
+
+AC_SEASON_INLINE float AcSeasonSpringBloom(float Species, float Stage)
+{
+	int Index = AcSeasonSpringSpeciesIndex(Species);
+	float Start = AcSpringBloomStart[Index];
+	float Peak = AcSpringBloomPeak[Index];
+	if (Peak <= Start)
+	{
+		return 0.0f;
+	}
+	float Rise = AcSeasonSmoothStep(Start, Peak, Stage);
+	float Fall = AcSpringBloomEnd[Index] > Peak ? AcSeasonSmoothStep(Peak, AcSpringBloomEnd[Index], Stage) : 0.0f;
+	return Rise * (1.0f - Fall);
+}
+
+// ---- Arid ground (#8111) ----
+// The Gharu'ndim desert keeps its dusty straw in Spring. A place's aridity comes from the DAT ground the desert is
+// painted with: the share of arid types (sand and sedimentary rock) among the land within a few landblocks.
+// It fades where that window holds little land, so a beach strip dries at most the dune grass at its edge.
+// AcSpringAridity.h evaluates the field on the landblock-corner lattice; every consumer interpolates the same corners.
+AC_SEASON_INLINE float AcSeasonSpringAridity(float AridShare, float LandShare)
+{
+	return AcSeasonSmoothStep(0.28f, 0.48f, AridShare) * AcSeasonSmoothStep(0.35f, 0.65f, LandShare);
+}
+
+// How much of Spring's meadow green-up arid ground keeps. Turf and far land (Tip 0) keep a trace. Blade tips keep a
+// faint fresh flush. Non-arid ground (Arid 0) keeps all of it, exactly.
+AC_SEASON_INLINE float AcSeasonSpringAridMeadow(float Arid, float Tip)
+{
+	float Kept = 0.10f + 0.30f * AcSeasonSmoothStep(0.5f, 1.0f, Tip);
+	return 1.0f + (Kept - 1.0f) * AcSeasonClamp01(Arid);
 }
 
 // ---- Snow shading (#7939): the scalar half of AcSnowShading.ush, shared by every settled-snow layer ----

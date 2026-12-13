@@ -933,7 +933,8 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.WeatherQuality = Committed.WeatherQuality;
 	Preview.bSurfaceDetailEnabled = Committed.bSurfaceDetailEnabled;
 	// ADR 0062: a season change takes effect on Apply, never per click.
-	Preview.bWinterEnabled = Committed.bWinterEnabled;
+	Preview.Season = Committed.Season;
+	Preview.PreservedSeasonToken = Committed.PreservedSeasonToken;
 	Preview.BiomeDressingQuality = Committed.BiomeDressingQuality;
 	Preview.WaterQuality = Committed.WaterQuality;
 	Preview.CharacterDetail = Committed.CharacterDetail;
@@ -986,7 +987,7 @@ void UMattekarSettingsSubsystem::ApplyValuesAndRuntime(
 	ApplyRuntimeValues();
 }
 
-void UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge)
+void UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge, EAcSeason CommittedSeason)
 {
 	const UMattekarPlayerSettings* PlayerSettings = UMattekarPlayerSettings::Get();
 	if (UAcWaterDomain* Water = Bridge.GetDomain<UAcWaterDomain>())
@@ -1003,7 +1004,7 @@ void UMattekarSettingsSubsystem::ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Br
 	}
 	if (UAcSeasonDomain* Season = Bridge.GetDomain<UAcSeasonDomain>())
 	{
-		Season->SetWinterSetting(PlayerSettings->GetWinterEnabled());
+		Season->SetSeasonSetting(CommittedSeason);
 	}
 }
 
@@ -1036,7 +1037,10 @@ void UMattekarSettingsSubsystem::ApplyRuntimeValues()
 	{
 		if (UAcBridgeSubsystem* Bridge = World->GetSubsystem<UAcBridgeSubsystem>())
 		{
-			ApplyBridgeRuntimeValues(*Bridge);
+			// The committed choice, never the draft being saved: Apply pushes the draft before the save and rolls it
+			// back if the save fails, and a season must not start easing toward a choice that was never saved.
+			ApplyBridgeRuntimeValues(*Bridge,
+				SettingsModel ? SettingsModel->GetCommitted().Season : PlayerSettings->GetSeasonChoice());
 		}
 	}
 	ApplyUpscalerPolicy();

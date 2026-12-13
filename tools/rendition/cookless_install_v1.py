@@ -107,6 +107,22 @@ def _load_local_candidate(receipt: Path, key: dict, loose_root: Path) -> product
         return None
 
 
+def _receipt_content_id(receipt: Path, key: dict) -> str | None:
+    """The Local content id the candidate receipt records for exactly these inputs, or None."""
+    try:
+        with receipt.open("rb") as handle:
+            model = strict_json.loads(handle.read(strict_json.MAX_RECORD_BYTES + 1))
+        if not isinstance(model, dict) or model.get("inputs") != key:
+            return None
+        record = install_record.parse(strict_json.canonical_bytes(model["record"]))
+        if (record.state != install_record.InstallState.COMPLETE
+                or record.value["built_against_base_content_id"] != key["base"]):
+            return None
+        return record.value["local_content_id"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def _prepare_local_set(repo: Path, content_root: Path, base_id: str,
                        cache_root: Path | None = None, source_key: str | None = None) -> str:
     """Activate a zero-container Local set against an already-installed Base. ``cache_root``
@@ -123,6 +139,28 @@ def _prepare_local_set(repo: Path, content_root: Path, base_id: str,
         key = dat_source.require_slot_key(source_key)
         # The slot has its own activation lock, below the shared Local boundary.
         local_root = activation.resolve_local_root(local_root, create=True) / key
+    receipt = work / "local-candidate-v1.json"
+    key = _local_candidate_key(loose_root, base_id) if cache_root is not None else None
+    # An unchanged source whose slot is already active (a second server overlay of the same DATs,
+    # a re-run Setup): reuse the active set after a cheap check instead of assembling and
+    # activating, each of which hashes every loose file (issue #8016).
+    def before_reuse():
+        # Under the slot's lock, as activation checks before a commit: Base publication takes
+        # another lock, so a Base replaced since base_id was read fails here as it does there.
+        if production.validated_base_content_id(content_root / "Mattekar" / "Rendition" / "Base") != base_id:
+            raise production.ProductionPackError(
+                "the installed Base identity changed while the Local set was being assembled; "
+                "re-run the installer")
+        production.retire_fixed_local_containers(staged_paks)
+
+    if key is not None and (content_id := _receipt_content_id(receipt, key)) is not None:
+        reused = activation.reuse_unchanged_active(
+            local_root, content_id, base_id,
+            {f"AcAssets/{name}": loose_root / name for name in production.RUNTIME_LOOSE_FILES},
+            before_return=before_reuse)
+        if reused is not None:
+            print("[cookless] the active Local set is current for this source; reused it", flush=True)
+            return reused.content_id
     recovery = activation.recover(local_root)
     if recovery.outcome == activation.RecoveryOutcome.REPAIR_REQUIRED:
         raise production.ProductionPackError(recovery.diagnostic)
@@ -150,8 +188,8 @@ def _prepare_local_set(repo: Path, content_root: Path, base_id: str,
 
     # Take the shortcut only for a new version's empty Local root. Repairs and
     # rebinds still assemble a fresh candidate through the ordinary path.
-    receipt = work / "local-candidate-v1.json"
-    key = _local_candidate_key(loose_root, base_id) if cache_root is not None and recovery.active is None else None
+    if recovery.active is not None:
+        key = None
     if key is not None and (cached := _load_local_candidate(receipt, key, loose_root)) is not None:
         try:
             content_id = activate(cached)

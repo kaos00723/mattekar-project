@@ -231,6 +231,9 @@ public:
 	/** Speed from the rendered downstream flow field at a global terrain vertex, zero outside running water. */
 	float GetRiverSpeed(int32 GridX, int32 GridY) const;
 	void BindSeaExposure(UMaterialInstanceDynamic& Material) const;
+	/** Bind the remembered snow-depth window (SetSnowAccumulationBuffer) to one terrain material. Every
+	 *  terrain material created after a publish needs it: an unchanged publish rebinds nothing. */
+	void BindSnowAccumulation(UMaterialInstanceDynamic& Material) const;
 	/** Bilinear land and water-type weights at absolute AC cm for coverage and shore B.
 	 *  Missing terrain counts as dry land. Exposure is sampled separately. */
 	void SampleTerrainDerivedWater(double AcXcm, double AcYcm,
@@ -418,11 +421,12 @@ public:
 
 	/** Sample the nearest client-authored terrain vertex at an AC landblock-local position. */
 	bool SampleTerrainType(uint32 LandblockWord, const FVector& AcLocalOrigin, uint8& OutType) const;
-	/** Sample the complete raw terrain word. ADR 0025 P4 needs both the type bits (2..6) and
-	 *  scene-slot bits (11..15) to select the retail ambient STB. */
+	/** The complete raw terrain word: ADR 0025 P4 selects the retail ambient STB from its type (2..6) and slot (11..15) bits. */
 	bool SampleTerrainWord(uint32 LandblockWord, const FVector& AcLocalOrigin, uint16& OutWord) const;
-	/** A plant's winter cover at an AC landblock-local position, season-independent; 0 on unknown terrain (ADR 0062). */
-	float SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
+	/** Site load at an AC landblock-local position, before season weight. Can exceed one. Zero on unknown terrain. */
+	float SampleWinterLoad(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
+	float SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const; // The load capped at full cover.
+	float SampleSpringAridity(double AcXM, double AcYM) const; // #8111: 0..1 at absolute AC metres (AcSpringAridity.h).
 
 	/** Build the ADR 0016 snow-settling gate around CenterWord. Each output texel is snow-climate
 	 *  terrain blend x baked sky exposure. The atlas is row-major in AC +Y and spans
@@ -448,10 +452,13 @@ public:
 	bool TrySampleEnvironmentSurface(uint32 LandblockWord, const FVector& AcLocalOrigin,
 		float ClimateOverride, float& OutSnowClimate, float& OutVisibleSnowCover, float& OutSkyExposure,
 		float& OutRoadWeight, uint8& OutTerrainType);
+	/** Copy the primary type and road weight for the off-thread flower pass. */
+	int32 CopyFlowerTerrain(uint32 LandblockWord, TArray<uint8>& OutTerrain);
 	bool IsCoverageWorldValid() const;
 
 	/** Bind the current absolute-world snow-depth window to every resident terrain MID and remember
-	 *  it for landblocks streamed later. Scale/Offset map absolute UE XY centimetres to buffer UV. */
+	 *  it for landblocks streamed later. Scale/Offset map absolute UE XY centimetres to buffer UV.
+	 *  Does nothing when the binding is unchanged. */
 	void SetSnowAccumulationBuffer(class UTexture* Texture, const FLinearColor& Scale,
 		const FLinearColor& Offset);
 
@@ -588,8 +595,7 @@ public:
 	/** The key of a current weather wrapper. An owner that sets a slot's wrapper aside under its own
 	 *  material keeps it, and the wrapper's source, to rebuild the wrapper after a tier change. */
 	bool GetSurfaceWeatherKey(const UMaterialInterface* Wrapper, FAcWeatherMaterialKey& OutKey) const;
-	/** Rebuild a set-aside wrapper (see GetSurfaceWeatherKey) at the current surface shader tier;
-	 *  null when it is already current or cannot be rebuilt. */
+	/** Rebuild a set-aside wrapper (GetSurfaceWeatherKey) at the current tier; null if current or unbuildable. */
 	UMaterialInstanceDynamic* RefreshSetAsideSurfaceWeather(UMaterialInterface& Wrapper, const FAcWeatherMaterialKey& Key);
 	/** The material a weather wrapper stands for, or null when Material is not one of ours. */
 	UMaterialInterface* GetSurfaceWeatherSource(const UMaterialInterface* Material) const;
@@ -619,6 +625,7 @@ private:
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcActorWeatherOwnershipTest;
+	friend class FAcTerrainTierRefreshTest;
 	void RegisterWaterRenditionParticipant();
 	void UnregisterWaterRenditionParticipant();
 	bool PublishWaterLifecycle(
@@ -718,15 +725,6 @@ private:
 	void LoadTerrainWorld();
 	bool BuildSnowGateInternal(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock,
 		bool bApplyCoverage, uint8 Season, float ClimateOverride, TArray<uint8>& OutGate);
-	struct FAcEnvironmentSurfaceSemanticTile
-	{
-		TArray<uint8> IndexPlane;
-		TArray<uint8> WeightPlane;
-		TArray<uint8> CoveragePlane;
-		uint64 LastUseSerial = 0;
-		bool bValid = false;
-		bool bCoverageRecordPresent = false;
-	};
 	const FAcEnvironmentSurfaceSemanticTile* ResolveEnvironmentSurfaceSemanticTile(
 		uint32 LandblockWord);
 	// Terrain cutout (ADR 0003): load the per-landblock land-cell cut bitmask so
@@ -876,6 +874,8 @@ private:
 	void RetireDatTerrain(uint32 Word);
 	const TArray<FAcScenePlacement>* ResolveScenePlacements(uint32 Word);
 	const FAcLandblockTerrain* FindRenderTerrain(uint32 Word) const;
+	/** Cover at the ground height under a placement, independent of the roof, plant or probe's own Z. */
+	float WinterPlacementLoad(float TerrainAffinity, double AcXM, double AcYM) const;
 	float RenderTerrainHeight(uint32 Word, int32 X, int32 Y, const FAcLandblockTerrain& Terrain) const;
 	void ApplyDatTerrainMaterial(UStaticMeshComponent& Component, uint32 Word);
 	/** One block's EnvCell records from the bin, keyed by cell index, without touching the resident
@@ -903,7 +903,6 @@ private:
 	void TickEnvCellSystem(FAcWorldStreamerTickState& Tick);
 	bool RetireEnvCellsOutside(const TSet<uint32>& Desired, uint32 PlayerLandblock, double DeadlineSeconds);
 	bool bEnvCellRetirementComplete = true;
-
 	// Paving state is private; terrain actor ownership and road-presence input stay here.
 	friend class UAcRoadPavingStreamer;
 	friend class UAcWinterDrifts;
@@ -913,6 +912,7 @@ private:
 	TObjectPtr<UAcRoadPavingStreamer> RoadPaving = nullptr;
 	void TickRoadPaving(bool bHavePlayerLandblock, uint32 PlayerLandblock, bool bIndoors);
 	bool GetTerrainGridPositions(uint32 Word, TArray<FVector>& OutGrid) const;
+	mutable TSet<uint32> UnreadableTerrainGridWarned; // present blocks with unreadable heights, warned once each
 	class UMaterialInstanceDynamic* FindTerrainSplatMid(uint32 Word) const;
 	/** Landblock word -> whether its road control channel supports paving; recorded at terrain spawn. */
 	TMap<uint32, bool> TerrainRoadPresence;
@@ -1160,12 +1160,12 @@ private:
 	/** ReadCoveragePlane, with the canopy of the block's placed bare-crown trees released to light shelter
 	 *  when bWinter (#7962). Default reads the baked plane unchanged. */
 	bool ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray<uint8>& Plane);
-	/** Re-upload the resident coverage textures of blocks with bare-crown trees when the effective season
-	 *  enters or leaves Winter, so every material bound to them follows without a rebind. */
+	/** Re-upload resident bare-crown coverage textures in place as Winter starts or ends, a few a tick (#8049). */
 	void SyncCoverageSeason();
 	TMap<uint32, UTexture2D*> CoverageTextureCache;
-	/** Whether the resident coverage textures carry the Winter canopy release. */
+	/** The season coverage textures should carry; resident ones in CoverageSeasonPending are still on their way. */
 	bool bCoverageWinter = false;
+	TArray<uint32> CoverageSeasonPending;
 	/** Bounded decoded-plane cache for P2B CPU semantic queries. At the shipped 128 resolution,
 	 *  64 worst-case tiles cost about 8 MiB versus about 28 MiB for the full 225-block terrain
 	 *  window. P2C consumers must batch samples by landblock rather than round-robin across that
@@ -1193,6 +1193,7 @@ private:
 	void LoadTownWear();
 	void BindTownWear(UMaterialInstanceDynamic* Material, uint32 Word);
 	void PruneTownWear(const TSet<uint32>& KeepWords);
+	mutable TArray<float> SpringAridityBlocks; // #8111: lazy per-block values, negative until computed.
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SurfaceWeatherMIDRoots;
 	/** Preserve dynamic palette/override sources while a live weather wrapper refers back to them.

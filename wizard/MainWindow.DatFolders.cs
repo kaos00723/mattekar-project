@@ -294,6 +294,13 @@ public partial class MainWindow
             RunHeading.Text = heading;
             RunIntro.Text = intro;
         }
+        if (note is null && _opts.PrepareDatFolder is not null)
+        {
+            // The lobby's handoff (#8020): back to the waiting game, which plays the folder's new content.
+            Log($"[wizard] {folder.Name} prepared for the lobby");
+            EndLobbyPrepare(LobbyPrepared);
+            return;
+        }
         if (note is null)
         {
             ShowPreparedFolder(folder, unchanged
@@ -302,6 +309,53 @@ public partial class MainWindow
             return;
         }
         ShowDatFolders(note, folder.Id);
+    }
+
+    /// <summary>--prepare-dat-folder exit codes: prepared, closed without it prepared, no saved folder there.</summary>
+    internal const int LobbyPrepared = 0;
+    internal const int LobbyNotPrepared = 1;
+    internal const int LobbyNoSuchFolder = 2;
+
+    private int _lobbyPrepareExit = LobbyNotPrepared;
+
+    /// <summary>How a lobby handoff ends Setup; tests replace it to keep their process.</summary>
+    internal Action<int> ExitLobbyPrepare = code => Application.Current.Shutdown(code);
+
+    /// <summary>#8020: the lobby's Prepare now. Select the saved folder at the path the game named and prepare
+    /// it at once; a failure or cancel leaves the player on Game data folders with the note.</summary>
+    internal void BeginLobbyPrepare()
+    {
+        string path = _opts.PrepareDatFolder!;
+        PlayerDatFolder? folder = (DatFolderList.ItemsSource as IReadOnlyList<PlayerDatFolder>)?
+            .FirstOrDefault(saved => DatFolderSlots.SamePath(saved.Path, path));
+        if (folder is null)
+        {
+            _lobbyPrepareExit = LobbyNoSuchFolder;
+            DatFolderNote.Text = $"Setup has no saved game data folder at {path}. Add it here, then return to Mattekar.";
+            return;
+        }
+        DatFolderList.SelectedItem = folder;
+        if (PreparedTools() is null)
+        {
+            DatFolderNote.Text = "Update Mattekar before preparing this folder.";
+            return;
+        }
+        OnPrepareDatFolder(this, new RoutedEventArgs());
+    }
+
+    private void EndLobbyPrepare(int code)
+    {
+        _lobbyPrepareExit = code;
+        ExitLobbyPrepare(code);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        if (_opts.PrepareDatFolder is not null)
+        {
+            ExitLobbyPrepare(_lobbyPrepareExit);
+        }
     }
 
     private async Task PrepareChangedFolderAsync(string tools, PlayerDatFolder folder, CancellationToken cancellationToken)

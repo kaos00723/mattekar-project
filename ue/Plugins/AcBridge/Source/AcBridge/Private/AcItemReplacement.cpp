@@ -236,6 +236,105 @@ bool AcItemReplacement::ReadMaterials(const FJsonObject& Row, const FString& Own
 	return bValid;
 }
 
+// The Setups with weenie variants, by Setup (each variant's directory a full path, empty for retail), and each
+// variant's Setup by its directory name.
+static TMap<uint32, TArray<AcItemReplacement::FWeenieVariant>>& AcItemWeenieSetups()
+{
+	static TMap<uint32, TArray<AcItemReplacement::FWeenieVariant>> Setups;
+	return Setups;
+}
+
+static TMap<FString, uint32>& AcItemVariantOwners()
+{
+	static TMap<FString, uint32> Owners;
+	return Owners;
+}
+
+// One entry of a row's weenies ({"directory": "snowball", "wcids": [5762], "batch": ...} or {"retail": true,
+// "wcids": [...]}); false when it is malformed.
+static bool AcReadWeenieVariant(const FJsonValue& Value, AcItemReplacement::FWeenieVariant& OutVariant)
+{
+	const TSharedPtr<FJsonObject>* Entry = nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* Classes = nullptr;
+	if (!Value.TryGetObject(Entry) || !(*Entry)->TryGetArrayField(TEXT("wcids"), Classes) || Classes->IsEmpty())
+	{
+		return false;
+	}
+	bool bRetail = false;
+	const bool bHasRetail = (*Entry)->TryGetBoolField(TEXT("retail"), bRetail);
+	const bool bHasDirectory = (*Entry)->TryGetStringField(TEXT("directory"), OutVariant.Directory);
+	if (bHasRetail && !bRetail)
+	{
+		return false;
+	}
+	if (bRetail == bHasDirectory || (bHasDirectory && !AcIsSimpleDirectory(OutVariant.Directory)))
+	{
+		return false;
+	}
+	for (const TSharedPtr<FJsonValue>& Class : *Classes)
+	{
+		double Number = 0.0;
+		// A JSON number: TryGetNumber would also parse a quoted one.
+		if (Class->Type != EJson::Number || !Class->TryGetNumber(Number) || Number < 1.0 || Number > static_cast<double>(MAX_uint32) ||
+			Number != FMath::FloorToDouble(Number))
+		{
+			return false;
+		}
+		OutVariant.WeenieClassIds.Add(static_cast<uint32>(Number));
+	}
+	(*Entry)->TryGetStringField(TEXT("batch"), OutVariant.Batch);
+	return true;
+}
+
+bool AcItemReplacement::ReadWeenieVariants(const FJsonObject& Row, const FString& OwnDirectory,
+	TArray<FWeenieVariant>& OutVariants)
+{
+	OutVariants.Reset();
+	if (!Row.HasField(TEXT("weenies")))
+	{
+		return true;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
+	bool bValid = Row.TryGetArrayField(TEXT("weenies"), Entries) && !Row.HasField(TEXT("alias_of"));
+	TSet<uint32> Classes;
+	for (int32 Index = 0; bValid && Index < Entries->Num(); ++Index)
+	{
+		FWeenieVariant Variant;
+		bValid = AcReadWeenieVariant(*(*Entries)[Index], Variant) && Variant.Directory != OwnDirectory;
+		for (const FWeenieVariant& Earlier : OutVariants)
+		{
+			bValid = bValid && (Variant.Directory.IsEmpty() || Earlier.Directory != Variant.Directory);
+		}
+		for (const uint32 Class : Variant.WeenieClassIds)
+		{
+			bool bSeen = false;
+			Classes.Add(Class, &bSeen);
+			bValid = bValid && !bSeen;
+		}
+		OutVariants.Add(MoveTemp(Variant));
+	}
+	if (!bValid)
+	{
+		OutVariants.Reset();
+	}
+	return bValid;
+}
+
+TOptional<FString> AcItemReplacement::PickWeenieVariant(TConstArrayView<FWeenieVariant> Variants, uint32 WeenieClassId)
+{
+	if (WeenieClassId != 0)
+	{
+		for (const FWeenieVariant& Variant : Variants)
+		{
+			if (Variant.WeenieClassIds.Contains(WeenieClassId))
+			{
+				return Variant.Directory;
+			}
+		}
+	}
+	return {};
+}
+
 // Each valid row of Root's registrations.json: its Setup, directory name and the row itself.
 static void AcReadRegistrationRows(const FString& Root,
 	TFunctionRef<void(uint32 SetupId, const FString& Directory, const FJsonObject& Row)> Visit)
@@ -304,13 +403,31 @@ static const TMap<uint32, FString>& AcItemRegistrations()
 			}
 			TArray<AcItemReplacement::FMaterial> Materials;
 			const bool bMaterialsValid = AcItemReplacement::ReadMaterials(Row, Directory, Materials);
+			TArray<AcItemReplacement::FWeenieVariant> Variants;
+			const bool bVariantsValid = AcItemReplacement::ReadWeenieVariants(Row, Directory, Variants);
 			// A material's directory is no other payload's, whichever row comes first: neither another material's nor
 			// a row's own (an earlier row's, or this one's against an earlier row's material).
-			bool bMaterialTaken = AcItemMaterialOwners().Contains(Directory);
+			bool bMaterialTaken = AcItemMaterialOwners().Contains(Directory) || AcItemVariantOwners().Contains(Directory);
+			TSet<FString> RowPayloads;
 			for (const AcItemReplacement::FMaterial& Material : Materials)
 			{
 				bMaterialTaken = bMaterialTaken || AcItemMaterialOwners().Contains(Material.Directory) ||
-					AcItemBaseSetups().Contains(Material.Directory);
+					AcItemVariantOwners().Contains(Material.Directory) || AcItemBaseSetups().Contains(Material.Directory);
+				RowPayloads.Add(Material.Directory);
+			}
+			// A weenie variant's directory is no other payload's either, this row's materials included.
+			for (const AcItemReplacement::FWeenieVariant& Variant : Variants)
+			{
+				bMaterialTaken = bMaterialTaken || (!Variant.Directory.IsEmpty() &&
+					(AcItemMaterialOwners().Contains(Variant.Directory) || AcItemVariantOwners().Contains(Variant.Directory) ||
+						AcItemBaseSetups().Contains(Variant.Directory) || RowPayloads.Contains(Variant.Directory)));
+			}
+			if (!bVariantsValid)
+			{
+				// Drawn without them, a snowball would wear the salvage bag's payload.
+				UE_LOG(LogAcObjectMirror, Warning,
+					TEXT("AC_ITEM_REPLACEMENT setup 0x%08X rejected in %s: its weenie variants are malformed"), SetupId, *Root);
+				return;
 			}
 			if (!bMaterialsValid || bMaterialTaken)
 			{
@@ -334,6 +451,18 @@ static const TMap<uint32, FString>& AcItemRegistrations()
 					Material.Directory = FPaths::ConvertRelativePathToFull(FPaths::Combine(Root, Material.Directory));
 				}
 				AcItemMaterialSetups().Add(SetupId, MoveTemp(Materials));
+			}
+			if (!Variants.IsEmpty())
+			{
+				for (AcItemReplacement::FWeenieVariant& Variant : Variants)
+				{
+					if (!Variant.Directory.IsEmpty())
+					{
+						AcItemVariantOwners().Add(Variant.Directory, SetupId);
+						Variant.Directory = FPaths::ConvertRelativePathToFull(FPaths::Combine(Root, Variant.Directory));
+					}
+				}
+				AcItemWeenieSetups().Add(SetupId, MoveTemp(Variants));
 			}
 			if (!Row.HasField(TEXT("alias_of")) && !AcItemBaseSetups().Contains(Directory))
 			{
@@ -463,6 +592,43 @@ FString AcItemReplacement::FindMaterialPayload(uint32 SetupId, const TMap<uint32
 		}
 	}
 	return FString();
+}
+
+TOptional<FString> AcItemReplacement::FindWeeniePayload(uint32 SetupId, uint32 WeenieClassId)
+{
+	AcItemRegistrations();
+	const TArray<FWeenieVariant>* Variants = AcItemWeenieSetups().Find(SetupId);
+	return Variants ? PickWeenieVariant(*Variants, WeenieClassId) : TOptional<FString>();
+}
+
+FString AcItemReplacement::FindObjectPayload(uint32 SetupId, uint32 WeenieClassId, const TMap<uint32, uint32>& Retarget)
+{
+	if (TOptional<FString> Variant = FindWeeniePayload(SetupId, WeenieClassId))
+	{
+		return MoveTemp(*Variant);
+	}
+	return FindMaterialPayload(SetupId, Retarget);
+}
+
+bool AcItemReplacement::FindVariantWeenies(const FString& Slug, TArray<uint32>& OutWeenieClassIds)
+{
+	OutWeenieClassIds.Reset();
+	AcItemRegistrations();
+	const uint32* SetupId = AcItemVariantOwners().Find(Slug);
+	const TArray<FWeenieVariant>* Variants = SetupId ? AcItemWeenieSetups().Find(*SetupId) : nullptr;
+	if (!Variants)
+	{
+		return false;
+	}
+	for (const FWeenieVariant& Variant : *Variants)
+	{
+		if (!Variant.Directory.IsEmpty() && FPaths::GetCleanFilename(Variant.Directory) == Slug)
+		{
+			OutWeenieClassIds = Variant.WeenieClassIds;
+			return true;
+		}
+	}
+	return false;
 }
 
 bool AcItemReplacement::FindMaterialTextures(const FString& Slug, TMap<uint32, uint32>& OutTextures)
@@ -603,6 +769,17 @@ TArray<AcItemReplacement::FRegisteredItem> AcItemReplacement::ListItems()
 			Items.Add({Owned.Key, FPaths::GetCleanFilename(Material.Directory), Material.Batch, true, false});
 		}
 	}
+	// So is a weenie variant; a retail entry draws nothing of its own.
+	for (const TPair<uint32, TArray<FWeenieVariant>>& Owned : AcItemWeenieSetups())
+	{
+		for (const FWeenieVariant& Variant : Owned.Value)
+		{
+			if (!Variant.Directory.IsEmpty())
+			{
+				Items.Add({Owned.Key, FPaths::GetCleanFilename(Variant.Directory), Variant.Batch, true, false});
+			}
+		}
+	}
 	// An item reviewed for the first time has a candidate and no payload yet; a retail-only row has neither.
 	for (const TPair<FString, uint32>& Base : Candidates.Bases)
 	{
@@ -631,6 +808,10 @@ uint32 AcItemReplacement::FindItem(const FString& SetupOrSlug)
 		return *Base;
 	}
 	if (const uint32* Owner = AcItemMaterialOwners().Find(SetupOrSlug))
+	{
+		return *Owner;
+	}
+	if (const uint32* Owner = AcItemVariantOwners().Find(SetupOrSlug))
 	{
 		return *Owner;
 	}

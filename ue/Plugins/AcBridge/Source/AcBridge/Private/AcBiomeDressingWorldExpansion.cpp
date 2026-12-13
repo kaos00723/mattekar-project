@@ -3,6 +3,7 @@
 
 #include "AcBiomeDressingDomain.h"
 #include "AcBiomeCoverageVariants.h"
+#include "AcSeasonDomain.h"
 #include "AcBiomeLawnClumps.h"
 #include "AcRegionalScenery.h"
 #include "AcWorldStreamer.h"
@@ -130,6 +131,10 @@ bool UAcBiomeDressingDomain::EnsureBlockPlanReady(uint32 Landblock)
 	// Every block gets the fields: one no region stores still samples the channels' neutrals,
 	// which carry the world's short-grass variant mix (AcBiomeCoverageVariants).
 	Input.GroundFields = GroundFields;
+	if (bRemasteredOnlyAdmitted && Streamer && Season && AcSeason::IsAvailable())
+	{
+		Input.TerrainSide = Streamer->CopyFlowerTerrain(Landblock, Input.FlowerTerrain);
+	}
 	if (UWorld* World = bRemasteredOnlyAdmitted && Subsystem ? Subsystem->GetWorld() : nullptr)
 	{
 		if (const UAcRegionalScenerySubsystem* Regional = World->GetSubsystem<UAcRegionalScenerySubsystem>())

@@ -28,6 +28,7 @@ from import_assets_materials import (
 )
 
 WATER_SHORE_CORE_CUT = 0.97
+SHORE_ICE_INCLUDE = "/Plugin/AcBridge/Private/AcShoreIce.ush"
 
 # Terrain types used by the generated splat response (match TerrainBaker). The authored water
 # types are the contiguous range 0x10 WaterRunning .. 0x14 WaterDeepSea (issue #1118) plus 0x16
@@ -251,8 +252,83 @@ def build_classic_water(mat, tools, wmask, base_idx, over_idx, wt_r, wt_g, base_
         ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
         sb_inputs.append(ci)
     shallow_blend.set_editor_property("inputs", sb_inputs)
-    shallow_blend.set_editor_property("include_file_paths", [COASTAL_SURF_INCLUDE])
-    shallow_blend.set_editor_property("code", f"""
+    shallow_blend.set_editor_property("include_file_paths", [COASTAL_SURF_INCLUDE, SHORE_ICE_INCLUDE])
+    shallow_blend.set_editor_property("code", shallow_water_code())
+    for src, pin, dst in (
+            (final, "", "A"),
+            (base_s, "RGB", "BaseCol"),
+            (over_s, "RGB", "OverCol"),
+            (base_water, "", "BaseIsWater"),
+            (over_water, "", "OverIsWater"),
+            (ground_water, "", "GroundWater"),
+            (wt_r, "", "WtR"),
+            (wt_g, "", "RoadCov"),
+            (sea_mask, "", "SeaMask"),
+            (base_idx, "", "BaseType"),
+            (over_idx, "", "OverType"),
+            (dedicated_fraction, "MarshTint", "CovMarsh"),
+            (dedicated_fraction, "FlowMask", "Flow"),
+            (water_owner, "", "WaterOwner"),
+            (wmask, "", "AbsXY"),
+            (classic_palette, "RGB", "ClassicPalette"),
+            (classic_strength, "", "ClassicStrength"),
+            (horizon_scale, "", "HorizonScale"),
+            (water_clock, "", "WaterClock"),
+            (water_wind, "", "WaterWind"),
+            (water_rain, "", "WaterRain"),
+            (water_reduced, "", "Reduced"),
+            (cam_vec, "", "CamVec"),
+            (wading_wake, "WakePush", "WakePush"),
+            (dedicated_fraction, "", "Coverage")):
+        if not MEL.connect_material_expressions(src, pin, shallow_blend, dst):
+            raise RuntimeError(f"failed to connect terrain shallow water input {dst}")
+
+    # Flatness-gated core-only ownership cut (ADR 0041 s5, the 0x1CBB canyon holes).
+    terrain_cut_worldpos = _expr(mat, unreal.MaterialExpressionWorldPosition, 2440, 1320)
+    terrain_owner = _expr(mat, unreal.MaterialExpressionCustom, 2580, 1240)
+    terrain_owner.set_editor_property("description", "Flatness-gated core-only ownership cut (terrain keep)")
+    terrain_owner.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    terrain_owner_inputs = []
+    for input_name in ("Coverage", "WorldPos"):
+        ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
+        terrain_owner_inputs.append(ci)
+    terrain_owner.set_editor_property("inputs", terrain_owner_inputs)
+    terrain_owner.set_editor_property(
+        "code",
+        "float3 FaceN = normalize(cross(ddy(WorldPos), ddx(WorldPos)));\n"
+        "float Flat = smoothstep(0.85, 0.97, abs(FaceN.z));\n"
+        "float Fraction = Coverage * Flat;\n"
+        f"return Fraction > {WATER_SHORE_CORE_CUT} ? 0.0 : 1.0;")
+    if not (MEL.connect_material_expressions(dedicated_fraction, "", terrain_owner, "Coverage") and
+            MEL.connect_material_expressions(terrain_cut_worldpos, "", terrain_owner, "WorldPos")):
+        raise RuntimeError("failed to connect water terrain-owner cut")
+    MEL.connect_material_property(terrain_owner, "", MP.MP_OPACITY_MASK)
+    return (
+        shallow_blend,
+        (shallow_blend, "WeatherColor"),
+        (shallow_blend, "WaterSurfaceMask"),
+        dedicated_fraction,
+        sea_mask,
+        (shallow_blend, "MarshOut"),
+        (shallow_blend, "FlowOut"),
+        (shallow_blend, "WetBankRim"),
+        (shallow_blend, "FilmRoughAdd"),
+        (shallow_blend, "SwampMatOut"),
+        (shallow_blend, "SwampMatCover"),
+        wading_wake,
+        water_boundary,
+        water_shore,
+        water_flow_valid,
+        water_clock,
+        water_wind,
+        water_rain,
+        water_reduced,
+    )
+
+
+def shallow_water_code(winter="0.0"):
+    """The base splat compiles before apply_settled_snow binds the season collection."""
+    return f"""
 float bt = round(BaseType);
 float ot = round(OverType);
 float bm = (bt == 4.0 || bt == 24.0) ? 1.0 : (bt == 5.0 ? 0.72 : (bt == 23.0 ? 0.65 : 0.0));
@@ -350,6 +426,31 @@ float bankFroth = 0.0;
     bankFroth = bankFrothBand * bankFrothPocket * bankFrothLace * smoothstep(0.40, 0.78, marsh) * (1.0 - smoothstep(0.15, 0.70, flow)) * (1.0 - saturate(wakePush.w) * 0.90) * 0.48;
 }}
 float totalFroth = saturate(max(swampFrothMask, bankFroth));
+// Classic terrain can own both banks of a channel without a dedicated lake surface.
+// Fade its copy of the duckweed too. Use the pond ice right at the Classic waterline.
+float dormancy = saturate({winter}) * (1.0 - sea);
+[branch] if (dormancy > 0.0 && marsh > 0.0)
+{{
+    swampMatMask *= 1.0 - dormancy;
+    totalFroth *= 1.0 - dormancy;
+    float channel = smoothstep(0.28, 0.52, marsh);
+    [branch] if (channel > 0.0 && flow < 0.60 && wRaw < 0.62)
+    {{
+        // Here water starts at 0.18, reaching full strength at 0.34. Map its
+        // midpoint onto the pond bank and fade the ice with the water itself.
+        // Use the derived freshwater class (77/255) for these inland shallows.
+        float4 ice = AcShoreIceBand(LWCAbsXY, dormancy, max(0.48, wRaw + 0.195),
+            0.30, 0.0, marsh, flow, 0.0);
+        float3 iceNormal;
+        float iceRough, iceSpec;
+        float3 glass = AcShoreIceSurface(LWCAbsXY, ice, submergedMix, float3(0, 0, 1),
+            0.0, 0.0, iceNormal, iceRough, iceSpec);
+        float iceMask = ice.x * channel;
+        submergedMix = lerp(submergedMix, glass, iceMask);
+        // The fringe optics node adds the 0.075 water base after this film offset.
+        FilmRoughAdd = lerp(FilmRoughAdd, iceRough - 0.075, iceMask);
+    }}
+}}
 submergedMix = lerp(submergedMix, swampMatCol, swampMatMask);
 submergedMix = lerp(submergedMix, frothCol, totalFroth);
 SwampMatOut = saturate(swampMatMask + totalFroth * 0.85) * waterSurf;
@@ -358,74 +459,4 @@ float blendAlpha = waterSurf * saturate(ClassicStrength);
 float3 outCol = lerp(dryToWetBank, submergedMix, blendAlpha);
 WeatherColor = lerp(dryToWetBank, submergedMix * {1.0 / WATER_MF_DEEP_COLOR_FACTOR}, blendAlpha);
 return outCol;
-""")
-    for src, pin, dst in (
-            (final, "", "A"),
-            (base_s, "RGB", "BaseCol"),
-            (over_s, "RGB", "OverCol"),
-            (base_water, "", "BaseIsWater"),
-            (over_water, "", "OverIsWater"),
-            (ground_water, "", "GroundWater"),
-            (wt_r, "", "WtR"),
-            (wt_g, "", "RoadCov"),
-            (sea_mask, "", "SeaMask"),
-            (base_idx, "", "BaseType"),
-            (over_idx, "", "OverType"),
-            (dedicated_fraction, "MarshTint", "CovMarsh"),
-            (dedicated_fraction, "FlowMask", "Flow"),
-            (water_owner, "", "WaterOwner"),
-            (wmask, "", "AbsXY"),
-            (classic_palette, "RGB", "ClassicPalette"),
-            (classic_strength, "", "ClassicStrength"),
-            (horizon_scale, "", "HorizonScale"),
-            (water_clock, "", "WaterClock"),
-            (water_wind, "", "WaterWind"),
-            (water_rain, "", "WaterRain"),
-            (water_reduced, "", "Reduced"),
-            (cam_vec, "", "CamVec"),
-            (wading_wake, "WakePush", "WakePush"),
-            (dedicated_fraction, "", "Coverage")):
-        if not MEL.connect_material_expressions(src, pin, shallow_blend, dst):
-            raise RuntimeError(f"failed to connect terrain shallow water input {dst}")
-
-    # Flatness-gated core-only ownership cut (ADR 0041 s5, the 0x1CBB canyon holes).
-    terrain_cut_worldpos = _expr(mat, unreal.MaterialExpressionWorldPosition, 2440, 1320)
-    terrain_owner = _expr(mat, unreal.MaterialExpressionCustom, 2580, 1240)
-    terrain_owner.set_editor_property("description", "Flatness-gated core-only ownership cut (terrain keep)")
-    terrain_owner.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    terrain_owner_inputs = []
-    for input_name in ("Coverage", "WorldPos"):
-        ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
-        terrain_owner_inputs.append(ci)
-    terrain_owner.set_editor_property("inputs", terrain_owner_inputs)
-    terrain_owner.set_editor_property(
-        "code",
-        "float3 FaceN = normalize(cross(ddy(WorldPos), ddx(WorldPos)));\n"
-        "float Flat = smoothstep(0.85, 0.97, abs(FaceN.z));\n"
-        "float Fraction = Coverage * Flat;\n"
-        f"return Fraction > {WATER_SHORE_CORE_CUT} ? 0.0 : 1.0;")
-    if not (MEL.connect_material_expressions(dedicated_fraction, "", terrain_owner, "Coverage") and
-            MEL.connect_material_expressions(terrain_cut_worldpos, "", terrain_owner, "WorldPos")):
-        raise RuntimeError("failed to connect water terrain-owner cut")
-    MEL.connect_material_property(terrain_owner, "", MP.MP_OPACITY_MASK)
-    return (
-        shallow_blend,
-        (shallow_blend, "WeatherColor"),
-        (shallow_blend, "WaterSurfaceMask"),
-        dedicated_fraction,
-        sea_mask,
-        (shallow_blend, "MarshOut"),
-        (shallow_blend, "FlowOut"),
-        (shallow_blend, "WetBankRim"),
-        (shallow_blend, "FilmRoughAdd"),
-        (shallow_blend, "SwampMatOut"),
-        (shallow_blend, "SwampMatCover"),
-        wading_wake,
-        water_boundary,
-        water_shore,
-        water_flow_valid,
-        water_clock,
-        water_wind,
-        water_rain,
-        water_reduced,
-    )
+"""

@@ -867,4 +867,39 @@ bool FAcNativeRepeatHoldChargeTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeFirstBuildLeavesReadyTest, "Mattekar.NativeCore.Combat.FirstBuildLeavesReadyRebuildsAtOnce",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8087: with auto-repeat on, a first build knocked out of the ready position (VTank swapping the launcher just after
+// drawing) still sends retail's cancel, but with no attack of ours on the server no AttackDone answers it, so the
+// rebuild must not wait for one: it starts as soon as the bow is ready again, not 15 s later.
+bool FAcNativeFirstBuildLeavesReadyTest::RunTest(const FString&)
+{
+	using AcCore::ECombatMode;
+	using EInput = EAcNativeCombatInputKind;
+	constexpr uint64 Repeat = uint64{1} << AC_PLAYER_OPTION_AUTO_REPEAT_ATTACK;
+	FStanceAttackFixture Fixture;
+	if (!TestTrue(TEXT("missile stance is ready"), Fixture.Initialize(ECombatMode::Missile) &&
+		Fixture.Confirm(ECombatMode::Missile)))
+	{
+		return false;
+	}
+	Fixture.Motion.PendingActionCount = 0;
+	Fixture.Combat.ApplyInput({EInput::Power, 0, 0.25f}, Fixture.World, Fixture.Motion, Fixture.Selection, 10.0);
+	Fixture.Advance(10.0, Repeat);
+	TestNull(TEXT("the first press is accepted"), Fixture.Input(EInput::Press, 10.0));
+	TestTrue(TEXT("the first build starts"), Fixture.Advance(10.05, Repeat).Bytes.empty());
+	Fixture.Motion.bForwardReady = false;
+	TestTrue(TEXT("leaving the ready position still sends retail's cancel"),
+		Fixture.Advance(10.1, Repeat).Bytes == AcCore::EncodeCancelAttack(Fixture.Sequence));
+	Fixture.Motion.bForwardReady = true;
+	TestTrue(TEXT("the rebuild starts once ready again"), Fixture.Advance(10.2, Repeat).Bytes.empty());
+	TestTrue(TEXT("the meter climbs without an AttackDone"),
+		Fixture.Combat.MakeBar(ECombatMode::Missile, 10.3, Repeat, std::nullopt).charge_power > 0.0f);
+	Fixture.Input(EInput::Release, 10.3);
+	TestTrue(TEXT("the attack goes at the slider within the second"), Fixture.Advance(10.5, Repeat).Bytes ==
+		AcCore::EncodeTargetedMissileAttack(Fixture.Sequence, {Fixture.Target, AC_ATK_HEIGHT_LOW, 0.25f}));
+	return true;
+}
+
 #endif

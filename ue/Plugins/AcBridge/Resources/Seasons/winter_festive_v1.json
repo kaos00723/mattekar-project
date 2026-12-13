@@ -1,4 +1,148 @@
 {
   "schema": "mattekar.seasons.festive.v1",
-  "placements": []
+  "placements": [
+    {
+      "season": "spring",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x02000180", "at": [90.119, 157.801, 66], "part": "HoltburgWell"},
+      "mount": [0.6, 0.08, 1.08],
+      "meshes": ["/Game/Mattekar/Rendition/Holtburg/Fixtures/SM_SpringPosy.SM_SpringPosy"]
+    },
+    {
+      "town": "Holtburg",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x02000180", "at": [90.119, 157.801, 66], "part": "HoltburgWell"},
+      "mount": [-0.069, 0.479, 0.94],
+      "light": {"intensity_cd": 1.75, "radius_m": 1.75, "at": [0, 0, 0.125], "color": [1, 0.445, 0.15]},
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_TinLantern.SM_TinLantern",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_TinLantern_Glow.SM_TinLantern_Glow"
+      ]
+    },
+    {
+      "town": "Holtburg",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x02000180", "at": [90.119, 157.801, 66], "part": "HoltburgWell"},
+      "mount": [0, 0.876, 2.067],
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_FirSwag.SM_FirSwag"
+      ]
+    },
+    {
+      "town": "Holtburg",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x02000180", "at": [90.119, 157.801, 66], "part": "HoltburgWell"},
+      "mount": [0, -0.876, 2.067],
+      "heading_deg": 180,
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_FirSwag.SM_FirSwag"
+      ]
+    },
+    {
+      "town": "Holtburg",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x020005D8", "at": [90.285, 151.743, 66.005], "part": "StaticMeshComponent_1"},
+      "mount": [-0.056, 0.004, 1.3],
+      "heading_deg": 266.43,
+      "scale": 0.8,
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_HollyWreath.SM_HollyWreath"
+      ]
+    },
+    {
+      "town": "Holtburg",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x01000C1E", "at": [84.093, 131.542, 66], "part": "StaticMeshComponent_4"},
+      "mount": [-7.578, -4.65, 0.826],
+      "heading_deg": 90,
+      "light": {"intensity_cd": 2, "radius_m": 1.2, "at": [0, 0, 0.29], "color": [1, 0.445, 0.15]},
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SillCandles.SM_SillCandles",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SillCandles_Glow.SM_SillCandles_Glow"
+      ]
+    },
+    {
+      "town": "Hebian-To",
+      "landblock": "0xE74E",
+      "host": {"model": "0x0200071A", "at": [79.914, 80.154, 32.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 1.189],
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade.SM_PaperShade",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade_Glow.SM_PaperShade_Glow"
+      ]
+    },
+    {
+      "town": "Hebian-To",
+      "landblock": "0xE74E",
+      "host": {"model": "0x0200071A", "at": [79.62, 107.14, 32.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 1.189],
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade.SM_PaperShade",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade_Glow.SM_PaperShade_Glow"
+      ]
+    },
+    {
+      "town": "Hebian-To",
+      "landblock": "0xE74E",
+      "host": {"model": "0x0200071A", "at": [90.747, 107.757, 32.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 1.189],
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade.SM_PaperShade",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade_Glow.SM_PaperShade_Glow"
+      ]
+    },
+    {
+      "town": "Hebian-To",
+      "landblock": "0xE74E",
+      "host": {"model": "0x0200071A", "at": [87.052, 138.259, 32.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 1.189],
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade.SM_PaperShade",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_PaperShade_Glow.SM_PaperShade_Glow"
+      ]
+    },
+    {
+      "town": "Hebian-To",
+      "landblock": "0xE74E",
+      "host": {"model": "0x01000D15", "at": [84, 156.12, 32], "part": "StaticMeshComponent_2"},
+      "mount": [0, -11.86, 7.812],
+      "scale": 1.035,
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_VigilString.SM_VigilString",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_VigilString_Glow.SM_VigilString_Glow"
+      ]
+    },
+    {
+      "town": "Yaraq",
+      "landblock": "0x7D64",
+      "host": {"model": "0x02000719", "at": [63.018, 104.161, 12.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 0.916],
+      "heading_deg": 125,
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_WovenTie.SM_WovenTie"
+      ]
+    },
+    {
+      "town": "Yaraq",
+      "landblock": "0x7D64",
+      "host": {"model": "0x02000719", "at": [99.29, 100.925, 12.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 0.916],
+      "heading_deg": 345,
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_WovenTie.SM_WovenTie"
+      ]
+    },
+    {
+      "town": "Yaraq",
+      "landblock": "0x7D64",
+      "host": {"model": "0x01000E40", "at": [85.5, 109.5, 12], "part": "StaticMeshComponent_1"},
+      "mount": [-2.702, -5, 4.633],
+      "heading_deg": 90,
+      "light": {"intensity_cd": 2, "radius_m": 1.45, "at": [0, 0, 0.36], "color": [1, 0.445, 0.15]},
+      "meshes": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_ClayLights.SM_ClayLights",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_ClayLights_Glow.SM_ClayLights_Glow"
+      ]
+    }
+  ]
 }

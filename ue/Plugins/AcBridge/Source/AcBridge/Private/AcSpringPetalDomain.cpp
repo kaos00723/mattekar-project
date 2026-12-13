@@ -1,0 +1,503 @@
+#include "AcSpringPetalDomain.h"
+
+#include "AcBridgeSubsystem.h"
+#include "AcPresentationFrame.h"
+#include "AcSeasonAssets.h"
+#include "AcSeasonCover.ush"
+#include "AcSeasonDomain.h"
+#include "AcWorldStreamer.h"
+#include "MattekarPlayerSettings.h"
+#include "Util/AcFrameMath.h"
+#include "Util/AcParticleWind.h"
+
+#include "Camera/PlayerCameraManager.h"
+#include "CollisionQueryParams.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
+#include "Math/RandomStream.h"
+
+static TAutoConsoleVariable<int32> CVarSeasonsPetals(
+	TEXT("ac.Seasons.Petals"),
+	1,
+	TEXT("Spring petal falls (#8031): 1 blooming crowns near the camera shed a few petals (default), 0 off."),
+	ECVF_Default);
+
+/** The placeholder petal until the crowns bring their own: a flattened basic sphere (radius 50 cm). */
+static const TCHAR* const PetalMeshPath = TEXT("/Engine/BasicShapes/Sphere.Sphere");
+static const TCHAR* const PetalMaterialPath = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
+static constexpr double PetalMeshRadiusCm = 50.0;
+/** A petal's length, width and thickness, cm: several times life size, so the placeholder reads at gameplay distance. */
+static constexpr double PetalLengthCm = 7.0;
+static constexpr double PetalWidthCm = 5.0;
+static constexpr double PetalThicknessCm = 0.5;
+/** Points a mesh without Shoot_NN sockets sheds from. */
+static constexpr int32 FallbackShootCount = 16;
+/** A trace that ends this close to the streamed terrain landed on the ground itself, cm. */
+static constexpr float GroundToleranceCm = 25.0f;
+
+void UAcSpringPetalDomain::Initialize(UAcBridgeSubsystem& Owner)
+{
+	Season = Owner.GetDomain<UAcSeasonDomain>();
+	Streamer = Owner.GetDomain<UAcWorldStreamer>();
+}
+
+void UAcSpringPetalDomain::Deinitialize()
+{
+	ClearBlossom();
+	DestroyRig();
+	LocalShoots.Reset();
+	Season = nullptr;
+	Streamer = nullptr;
+}
+
+void UAcSpringPetalDomain::OnBridgeLost()
+{
+	ClearBlossom();
+	DestroyRig();
+}
+
+void UAcSpringPetalDomain::ClearBlossom()
+{
+	for (const TPair<TObjectKey<UStaticMeshComponent>, TWeakObjectPtr<UStaticMeshComponent>>& Pair : Blossoms)
+	{
+		if (UStaticMeshComponent* Component = Pair.Value.Get())
+		{
+			Component->DestroyComponent();
+		}
+	}
+	Blossoms.Reset();
+}
+
+void UAcSpringPetalDomain::FitBlossom(UStaticMeshComponent* Host, uint32 Word, const FVector& Origin)
+{
+	const FVector Absolute = Host->GetComponentLocation() + Origin;
+	const float Stage = AcSeasonSpringStageAtUe(static_cast<float>(Absolute.Y), static_cast<float>(Absolute.Z));
+	const float Window = AcSeasonSpringBloom(AC_SPRING_SPECIES_APPLE, Stage);
+	if (Window <= 0.0f)
+	{
+		return;
+	}
+	if (Blossoms.FindRef(Host).IsValid())
+	{
+		return;
+	}
+	if (!BlossomMesh && !bTriedBlossom)
+	{
+		bTriedBlossom = true;
+		BlossomMesh = LoadObject<UStaticMesh>(nullptr, AcSeasonAssets::AppleBlossomMesh);
+		const UStaticMeshSocket* Marker = BlossomMesh ? BlossomMesh->FindSocket(TEXT("AcBlossomCrown")) : nullptr;
+		if (!Marker || Marker->Tag != TEXT("species=apple"))
+		{
+			BlossomMesh = nullptr;
+		}
+	}
+	if (!BlossomMesh)
+	{
+		return;
+	}
+	UStaticMeshComponent* Flowers = NewObject<UStaticMeshComponent>(Host->GetOwner(), NAME_None, RF_Transient);
+	Flowers->SetupAttachment(Host);
+	Flowers->SetMobility(Host->Mobility);
+	Flowers->SetStaticMesh(BlossomMesh);
+	Flowers->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Flowers->SetGenerateOverlapEvents(false);
+	Flowers->SetCanEverAffectNavigation(false);
+	Flowers->SetCastShadow(Host->CastShadow);
+	Flowers->SetAffectDistanceFieldLighting(false);
+	Flowers->SetVisibleInRayTracing(false);
+	Flowers->SetCustomPrimitiveDataFloat(0, Window);
+	Flowers->RegisterComponent();
+	Streamer->ApplySurfaceWeatherMaterials(Flowers, Word, .95f, 1);
+	Blossoms.Add(Host, Flowers);
+}
+
+void UAcSpringPetalDomain::UpdateBlossom(const FAcFrameContextV2& Ctx)
+{
+	// Petal motion may be disabled independently of the fitted art.
+	if (!Ctx.bInWorld || !Ctx.World || !Streamer || !Season || Season->GetEffectiveSeason() != EAcSeason::Spring)
+	{
+		ClearBlossom();
+		return;
+	}
+	const APlayerController* Controller = Ctx.World->GetFirstPlayerController();
+	const APlayerCameraManager* Camera = Controller ? Controller->PlayerCameraManager.Get() : nullptr;
+	if (!Camera)
+	{
+		ClearBlossom();
+		return;
+	}
+	const FVector Origin(Ctx.World->OriginLocation);
+	const FVector Absolute = Camera->GetCameraLocation() + Origin;
+	const int32 BlockX = FMath::FloorToInt32(Absolute.X / (AcUtil::AcLandblockMeters * AcUtil::AcToUe));
+	const int32 BlockY = FMath::FloorToInt32(-Absolute.Y / (AcUtil::AcLandblockMeters * AcUtil::AcToUe));
+	TSet<TObjectKey<UStaticMeshComponent>> Seen;
+	TArray<AActor*> Actors;
+	for (int32 X = FMath::Max(0, BlockX - 1); X <= FMath::Min(AcUtil::AcExteriorLandblockCount - 1, BlockX + 1); ++X)
+	{
+		for (int32 Y = FMath::Max(0, BlockY - 1); Y <= FMath::Min(AcUtil::AcExteriorLandblockCount - 1, BlockY + 1); ++Y)
+		{
+			const uint32 Word = (X << 8) | Y;
+			Streamer->FindSceneActors(Word, 0x02000322, Actors);
+			for (AActor* Actor : Actors)
+			{
+				if (Actor->IsHidden())
+				{
+					continue;
+				}
+				TInlineComponentArray<UStaticMeshComponent*> Meshes(Actor);
+				for (UStaticMeshComponent* Host : Meshes)
+				{
+					// The fit is for this individual authored tree only, never a batch origin or a proxy.
+					if (!Host->ComponentHasTag(TEXT("AcSource_0x02000322")) || !Host->IsRegistered() ||
+						!Host->IsVisible() || !Host->GetStaticMesh() || Host->IsA<UInstancedStaticMeshComponent>() ||
+						Host->GetStaticMesh()->GetPathName() != TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/yaraq-apple-tree/StaticMeshes/yaraq-apple-tree.yaraq-apple-tree"))
+					{
+						continue;
+					}
+					Seen.Add(Host);
+					FitBlossom(Host, Word, Origin);
+				}
+			}
+		}
+	}
+	for (auto It = Blossoms.CreateIterator(); It; ++It)
+	{
+		if (!Seen.Contains(It.Key()))
+		{
+			if (UStaticMeshComponent* Flowers = It.Value().Get())
+			{
+				Flowers->DestroyComponent();
+			}
+			It.RemoveCurrent();
+		}
+	}
+}
+
+bool UAcSpringPetalDomain::IsEnabled(const FAcFrameContextV2& Ctx) const
+{
+	if (!Ctx.bInWorld || !Ctx.World || !Season || !Streamer || CVarSeasonsPetals.GetValueOnGameThread() == 0)
+	{
+		return false;
+	}
+	// Original View and Default both read a Spring weight of exactly 0.
+	if (Season->GetEffectiveSeason() != EAcSeason::Spring || Season->GetSpringWeight() <= 0.0f)
+	{
+		return false;
+	}
+	if (UMattekarPlayerSettings::Get()->GetReduceEnvironmentalMotion())
+	{
+		return false;
+	}
+	return AcUtil::IsOutdoorParticleCell(Ctx.WorldPresentation().PlayerCellId);
+}
+
+void UAcSpringPetalDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
+{
+	UpdateBlossom(Ctx);
+	bEnabled = IsEnabled(Ctx);
+	CrownCount = 0;
+	PeakBloom = 0.0f;
+	if (!bEnabled)
+	{
+		Clear();
+		return;
+	}
+	UWorld& World = *Ctx.World;
+	const APlayerController* Controller = World.GetFirstPlayerController();
+	const APlayerCameraManager* Camera = Controller ? Controller->PlayerCameraManager.Get() : nullptr;
+	if (!Camera || !EnsureRig(World))
+	{
+		Clear();
+		return;
+	}
+	FollowOrigin(World);
+	TArray<AcSpringPetals::FCrown> Crowns;
+	GatherCrowns(World, Camera->GetCameraLocation(), Camera->GetCameraRotation().Vector(), Crowns);
+	CrownCount = Crowns.Num();
+	for (const AcSpringPetals::FCrown& Crown : Crowns)
+	{
+		PeakBloom = FMath::Max(PeakBloom, Crown.Bloom);
+	}
+	Simulation.Tick(World.GetTimeSeconds(), Dt, Crowns, ReadWind(World), true,
+		[this, &World](const FVector& From, float& OutGroundZ) { return FindGround(World, From, OutGroundZ); });
+	Draw();
+}
+
+FString UAcSpringPetalDomain::DescribeStatus() const
+{
+	return FString::Printf(TEXT("petals enabled=%d crowns=%d peak_bloom=%.2f falling=%d resting=%d fitted=%d"),
+		bEnabled ? 1 : 0, CrownCount, PeakBloom, Simulation.CountFalling(), Simulation.CountResting(), Blossoms.Num());
+}
+
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsPetalsStatusCommand(
+	TEXT("ac.Seasons.Petals.Status"),
+	TEXT("Print Spring's petal falls: whether they shed, the crowns shedding, the petals in the air and at rest (#8031)."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
+		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
+		{
+			UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+			const UAcSpringPetalDomain* Petals = Bridge ? Bridge->GetDomain<UAcSpringPetalDomain>() : nullptr;
+			Output.Log(Petals ? *Petals->DescribeStatus() : TEXT("petals unavailable (no bridge world)"));
+		}));
+
+void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, const FVector& Forward,
+	TArray<AcSpringPetals::FCrown>& OutCrowns)
+{
+	struct FCandidate
+	{
+		double DistanceSquared = 0.0;
+		AcSpringPetals::FCrown Crown;
+	};
+	TArray<FCandidate> Candidates;
+	const FVector Origin(World.OriginLocation);
+	const float SpringWeight = Season->GetSpringWeight();
+	auto Consider = [&](const UStaticMeshComponent& Component, const FTransform& Transform)
+	{
+		const FVector Location = Transform.GetLocation();
+		const double DistanceSquared = FVector::DistSquared(Location, Camera);
+		if (DistanceSquared > FMath::Square(AcSpringPetals::NearDistanceCm))
+		{
+			return;
+		}
+		// A crown well behind the camera sheds unseen; one beside it still drops petals into view.
+		const FVector ToCrown = Location - Camera;
+		if (DistanceSquared > FMath::Square(1500.0) && FVector::DotProduct(ToCrown.GetSafeNormal(), Forward) < 0.25)
+		{
+			return;
+		}
+		const FVector Absolute = Location + Origin;
+		const float Stage = AcSeasonSpringStageAtUe(static_cast<float>(Absolute.Y), static_cast<float>(Absolute.Z));
+		const float Bloom = SpringWeight * AcSeasonSpringBloom(AC_SPRING_SPECIES_APPLE, Stage);
+		if (Bloom <= 0.0f)
+		{
+			return;
+		}
+		FCandidate& Candidate = Candidates.AddDefaulted_GetRef();
+		Candidate.DistanceSquared = DistanceSquared;
+		Candidate.Crown.Id = Component.GetUniqueID();
+		Candidate.Crown.Bloom = Bloom;
+		for (const AcSpringPetals::FShoot& Shoot : FindLocalShoots(*Component.GetStaticMesh()))
+		{
+			// The material opens a fan over the next six percent of bloom.
+			if (Bloom >= Shoot.Opening * .94f + .06f)
+			{
+				Candidate.Crown.Shoots.Add({Transform.TransformPosition(Shoot.Location), Shoot.Phase});
+			}
+		}
+	};
+	for (const TPair<TObjectKey<UStaticMeshComponent>, TWeakObjectPtr<UStaticMeshComponent>>& Pair : Blossoms)
+	{
+		if (const UStaticMeshComponent* Mesh = Pair.Value.Get())
+		{
+			if (Mesh->IsVisible() && Mesh->WasRecentlyRendered(0.5f))
+			{
+				Consider(*Mesh, Mesh->GetComponentTransform());
+			}
+		}
+	}
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.DistanceSquared < B.DistanceSquared; });
+	const int32 Count = FMath::Min(Candidates.Num(), AcSpringPetals::MaxCrowns);
+	OutCrowns.Reserve(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		OutCrowns.Add(MoveTemp(Candidates[Index].Crown));
+	}
+}
+
+const TArray<AcSpringPetals::FShoot>& UAcSpringPetalDomain::FindLocalShoots(const UStaticMesh& Mesh)
+{
+	if (const TArray<AcSpringPetals::FShoot>* Found = LocalShoots.Find(&Mesh))
+	{
+		return *Found;
+	}
+	return LocalShoots.Add(&Mesh, ReadLocalShoots(Mesh));
+}
+
+TArray<AcSpringPetals::FShoot> UAcSpringPetalDomain::ReadLocalShoots(const UStaticMesh& Mesh)
+{
+	TArray<AcSpringPetals::FShoot> Shoots;
+	for (const UStaticMeshSocket* Socket : Mesh.Sockets)
+	{
+		if (!Socket || !Socket->SocketName.ToString().StartsWith(TEXT("Shoot_")))
+		{
+			continue;
+		}
+		AcSpringPetals::FShoot& Shoot = Shoots.AddDefaulted_GetRef();
+		Shoot.Location = Socket->RelativeLocation;
+		FString Phase;
+		if (FParse::Value(*Socket->Tag, TEXT("phase="), Phase))
+		{
+			Shoot.Phase = FMath::Frac(FCString::Atof(*Phase));
+		}
+		FParse::Value(*Socket->Tag, TEXT("opening="), Shoot.Opening);
+	}
+	if (Shoots.Num() > 0)
+	{
+		return Shoots;
+	}
+	// No authored shoots: spread points through the crown, the upper part of the bounds pulled in from the edge.
+	const FBox Bounds = Mesh.GetBoundingBox();
+	if (!Bounds.IsValid)
+	{
+		return Shoots;
+	}
+	const FVector Size = Bounds.GetSize();
+	const FVector Centre(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z + Size.Z * 0.72);
+	const FVector Reach(Size.X * 0.36, Size.Y * 0.36, Size.Z * 0.22);
+	FRandomStream Random(static_cast<int32>(GetTypeHash(Mesh.GetPathName())));
+	for (int32 Index = 0; Index < FallbackShootCount; ++Index)
+	{
+		const FVector Direction = Random.GetUnitVector();
+		const float Depth = FMath::Sqrt(Random.FRandRange(0.35f, 1.0f));
+		Shoots.Add({Centre + Direction * Reach * Depth, Random.FRand()});
+	}
+	return Shoots;
+}
+
+bool UAcSpringPetalDomain::FindGround(const UWorld& World, const FVector& From, float& OutGroundZ) const
+{
+	const FVector Absolute = From + FVector(World.OriginLocation);
+	float TerrainZ = 0.0f;
+	if (!Streamer || !Streamer->GetTerrainHeightAtAcCm(Absolute.X, -Absolute.Y, TerrainZ))
+	{
+		return false;
+	}
+	const float GroundZ = TerrainZ - static_cast<float>(World.OriginLocation.Z);
+	if (GroundZ >= From.Z)
+	{
+		return false;
+	}
+	// The terrain counts only where nothing stands on it: a roof, a wall top, a bench or the tree's own trunk takes
+	// the petal out of the air instead.
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AcSpringPetalGround), false);
+	if (Rig)
+	{
+		Params.AddIgnoredActor(Rig);
+	}
+	FHitResult Hit;
+	const FVector End(From.X, From.Y, GroundZ - GroundToleranceCm);
+	if (World.LineTraceSingleByChannel(Hit, From, End, ECC_Visibility, Params) &&
+		FMath::Abs(Hit.ImpactPoint.Z - GroundZ) > GroundToleranceCm)
+	{
+		return false;
+	}
+	OutGroundZ = GroundZ + 0.2f;
+	return true;
+}
+
+FVector UAcSpringPetalDomain::ReadWind(UWorld& World) const
+{
+	FLinearColor Value = FLinearColor::Transparent;
+	UMaterialParameterCollectionInstance* Collection = Weather ? World.GetParameterCollectionInstance(Weather) : nullptr;
+	// BiomeWind is m/s at grass height.
+	return Collection && Collection->GetVectorParameterValue(TEXT("BiomeWind"), Value)
+		? FVector(Value.R, Value.G, 0.0f) * AcUtil::AcToUe : FVector::ZeroVector;
+}
+
+void UAcSpringPetalDomain::FollowOrigin(const UWorld& World)
+{
+	if (World.OriginLocation != CachedOrigin)
+	{
+		Simulation.Shift(FVector(CachedOrigin - World.OriginLocation));
+		CachedOrigin = World.OriginLocation;
+	}
+}
+
+bool UAcSpringPetalDomain::EnsureRig(UWorld& World)
+{
+	if (Rig && Instances && Rig->GetWorld() == &World)
+	{
+		return true;
+	}
+	if (bRigFailed)
+	{
+		return false;
+	}
+	DestroyRig();
+	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, PetalMeshPath);
+	UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, PetalMaterialPath);
+	Weather = LoadObject<UMaterialParameterCollection>(nullptr, AcSeasonAssets::WeatherCollection);
+	if (!Mesh || !Parent)
+	{
+		bRigFailed = true;
+		return false;
+	}
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Rig = World.SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Params);
+	if (!Rig)
+	{
+		bRigFailed = true;
+		return false;
+	}
+	UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Parent, Rig);
+	// Petal blush (DIRECTION.md); the crowns' own petal art replaces this placeholder.
+	Material->SetVectorParameterValue(TEXT("Color"), FLinearColor::FromSRGBColor(FColor(0xF1, 0xB7, 0xB1)));
+	Instances = NewObject<UInstancedStaticMeshComponent>(Rig, TEXT("SpringPetals"));
+	Instances->SetMobility(EComponentMobility::Movable);
+	Instances->SetStaticMesh(Mesh);
+	Instances->SetMaterial(0, Material);
+	Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Instances->SetCanEverAffectNavigation(false);
+	Instances->SetCastShadow(false);
+	Instances->SetGenerateOverlapEvents(false);
+	Instances->RegisterComponent();
+	Rig->SetRootComponent(Instances);
+	CachedOrigin = World.OriginLocation;
+	return true;
+}
+
+void UAcSpringPetalDomain::Draw()
+{
+	if (!Instances)
+	{
+		return;
+	}
+	Instances->ClearInstances();
+	TConstArrayView<AcSpringPetals::FPetal> Petals = Simulation.GetPetals();
+	if (Petals.IsEmpty())
+	{
+		return;
+	}
+	TArray<FTransform> Transforms;
+	Transforms.Reserve(Petals.Num());
+	const FVector Scale = FVector(PetalLengthCm, PetalWidthCm, PetalThicknessCm) / (2.0 * PetalMeshRadiusCm);
+	for (const AcSpringPetals::FPetal& Petal : Petals)
+	{
+		// A falling petal tumbles about a tilted axis; a resting one lies flat, turned by its phase.
+		const FQuat Facing(FVector::UpVector, Petal.Phase);
+		const FQuat Rotation = Petal.bResting ? Facing
+			: FQuat(FVector(FMath::Cos(Petal.Phase), FMath::Sin(Petal.Phase), 0.4).GetSafeNormal(), Petal.SpinRadians) * Facing;
+		Transforms.Add(FTransform(Rotation, Petal.Location, Scale * AcSpringPetals::FSimulation::Visibility(Petal)));
+	}
+	Instances->AddInstances(Transforms, false, true);
+}
+
+void UAcSpringPetalDomain::Clear()
+{
+	const bool bDrawn = Simulation.GetPetals().Num() > 0;
+	Simulation.Reset();
+	if (bDrawn)
+	{
+		Draw();
+	}
+}
+
+void UAcSpringPetalDomain::DestroyRig()
+{
+	Simulation.Reset();
+	if (Rig)
+	{
+		Rig->Destroy();
+	}
+	Rig = nullptr;
+	Instances = nullptr;
+}

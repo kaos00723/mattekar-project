@@ -4,6 +4,8 @@
 
 #include "AcBiomeDressingMaterial.h"
 #include "AcSandstoneVariation.h"
+#include "AcSeasonCover.ush"
+#include "Util/AcBareCrownShelter.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -12,6 +14,49 @@
 static uint16 TerrainWordOfType(uint8 Type)
 {
 	return static_cast<uint16>(Type << 2);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonPlantBurialTest,
+	"Mattekar.Seasons.Vegetation.PlantBurial",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonPlantBurialTest::RunTest(const FString&)
+{
+	const EAcBiomeWinterRole Grass = EAcBiomeWinterRole::Grass;
+	TestTrue(TEXT("packed path presses grass"), BiomePathWinterLoad(Grass, 1, 0.7f) > BiomePathWinterLoad(Grass, 1, 0.4f));
+	TestEqual(TEXT("unworn grass keeps its load"), BiomePathWinterLoad(Grass, 1, 0), 1.0f);
+	TestEqual(TEXT("traffic preserves partial cover"), BiomePathWinterLoad(Grass, 0.6f, 1), 0.6f);
+	TestEqual(TEXT("wear does not bury herbs"), BiomePathWinterLoad(EAcBiomeWinterRole::Herb, 1, 1), 1.0f);
+	const float Marsh = AcSeasonWinterCover(4.0f);
+	TestEqual(TEXT("settled snow hides a runner"), AcSeasonPlantBurial(Marsh, 1, 1, 0.2f, 1), 1.0f);
+	TestEqual(TEXT("scoured mud beside it keeps the leaves"), AcSeasonPlantBurial(Marsh, 1, 1, 0.8f, 1), 0.0f);
+	TestEqual(TEXT("thawed clover emerges"), AcSeasonPlantBurial(0.7f, 0.7f, 1, 0.2f, 0), 0.0f);
+	TestEqual(TEXT("deep snow buries even windblown litter"), AcSeasonPlantBurial(1.2f, 1.2f, 1, 1, 1), 1.0f);
+	TestEqual(TEXT("no burial outside winter"), AcSeasonPlantBurial(1.2f, 1.2f, 0, 0, 1), 0.0f);
+	const FVector SouthBank(0.0, -85.0 * 19200.0, 2000.0);
+	const float Scale = AcSeasonSiteScale(85.0f * 192.0f, 20.0f);
+	const float BankLoad = AcSeasonVegetation::WetlandLitterLoad(0.2f * Scale, SouthBank);
+	TestEqual(TEXT("a water-diluted runner sinks on settled snow"), AcSeasonPlantBurial(BankLoad, Scale, 1, 0.4f, 1), 1.0f);
+	TestEqual(TEXT("southern wind scour still reveals the runner"), AcSeasonPlantBurial(BankLoad, Scale, 1, 0.8f, 1), 0.0f);
+	TestEqual(TEXT("no load stays dry"), AcSeasonVegetation::WetlandLitterLoad(0.0f, SouthBank), 0.0f);
+	TestEqual(TEXT("a heavier load survives"), AcSeasonVegetation::WetlandLitterLoad(Scale, SouthBank), Scale);
+
+	// #8123: the water surface's frost sheet over a freshwater bank (AcShoreIceBand) buries what lies under it.
+	constexpr float Fresh = 0.30f;
+	TestEqual(TEXT("dry land carries no frost sheet"), AcSeasonVegetation::BankFrostSnow(0.0f, Fresh), 0.0f);
+	TestEqual(TEXT("the bank under the sheet is snow"), AcSeasonVegetation::BankFrostSnow(0.25f, Fresh), 1.0f);
+	TestEqual(TEXT("the wet silt line at the ice lip is not"), AcSeasonVegetation::BankFrostSnow(0.45f, Fresh), 0.0f);
+	TestEqual(TEXT("open water is not"), AcSeasonVegetation::BankFrostSnow(0.8f, Fresh), 0.0f);
+	TestEqual(TEXT("a sea bank lays no frost sheet"), AcSeasonVegetation::BankFrostSnow(0.25f, 0.55f), 0.0f);
+	const float SheetLoad = AcSeasonVegetation::WetlandLitterLoad(0.2f * Scale, SouthBank, 1.0f);
+	TestEqual(TEXT("litter under the sheet sinks even where the wind scours"),
+		AcSeasonPlantBurial(SheetLoad, Scale, 1, 1.0f, 1), 1.0f);
+	TestEqual(TEXT("an all-water root under the sheet still sinks"),
+		AcSeasonPlantBurial(AcSeasonVegetation::WetlandLitterLoad(0.0f, SouthBank, 1.0f), Scale, 1, 1.0f, 1), 1.0f);
+	TestEqual(TEXT("the sheet buries nothing outside winter"), AcSeasonPlantBurial(SheetLoad, Scale, 0, 0, 1), 0.0f);
+	TestEqual(TEXT("off the sheet the load is unchanged"), AcSeasonVegetation::WetlandLitterLoad(0.2f * Scale, SouthBank, 0.0f),
+		BankLoad);
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonVegetationRootCoverTest,
@@ -68,7 +113,7 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 	// A conifer, the wind broadleaf, a leaf-atlas broadleaf, the small twin's alias, a wetland tree, a bush, the
 	// large green wetland tree and the Sho apple tree (#7943), the world fern.
 	for (const uint32 Model : {0x020002DAu, 0x02000246u, 0x02000240u, 0x020002DCu, 0x020012FDu, 0x020007A3u,
-		0x020003EEu, 0x02000322u, 0x02001064u})
+		0x020003EEu, 0x02000322u, 0x02001064u, 0x020007A5u, 0x020007A6u})
 	{
 		TestTrue(FString::Printf(TEXT("%08X responds to winter"), Model),
 			AcSeasonVegetation::IsWinterResponsiveScenery(Model));
@@ -76,6 +121,12 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 		TestFalse(FString::Printf(TEXT("%08X is not a sandstone model"), Model),
 			AcSandstoneVariation::IsSupported(Model));
 	}
+	for (const uint32 Flower : {0x020007A5u, 0x020007A6u})
+	{
+		TestTrue(TEXT("ground flowers use the rosette mask"), AcSeasonVegetation::IsGroundFlower(Flower));
+		TestFalse(TEXT("flowers cannot release canopy shelter"), AcBareCrownShelter::HasBareWinterCrown(Flower));
+	}
+	TestFalse(TEXT("a flowering bush keeps its branches"), AcSeasonVegetation::IsGroundFlower(0x020007A4));
 	TestFalse(TEXT("a snow-laden fir keeps its authored snow"),
 		AcSeasonVegetation::IsWinterResponsiveScenery(0x020003A4));
 	TestFalse(TEXT("a giant mushroom has no winter look"),
@@ -91,6 +142,10 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 		ResolveBiomeWinterRole(TEXT("species/holtburg-white-flowers")) == EAcBiomeWinterRole::Flower);
 	TestTrue(TEXT("ferns die back"),
 		ResolveBiomeWinterRole(TEXT("species/forest-tall-fern")) == EAcBiomeWinterRole::Herb);
+	TestTrue(TEXT("clover can be buried separately from tall herbs"),
+		ResolveBiomeWinterRole(TEXT("species/holtburg-creeping-weed")) == EAcBiomeWinterRole::CreepingHerb);
+	TestTrue(TEXT("a deep layer buries fallen needles"),
+		ResolveBiomeWinterRole(TEXT("species/tundra-conifer-litter")) == EAcBiomeWinterRole::Litter);
 	TestTrue(TEXT("woody scrub stays dormant"),
 		ResolveBiomeWinterRole(TEXT("species/desert-scrub")) == EAcBiomeWinterRole::DormantLeaf);
 	TestTrue(TEXT("stones keep their look"),

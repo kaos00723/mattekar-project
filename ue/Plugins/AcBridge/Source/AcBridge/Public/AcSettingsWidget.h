@@ -164,8 +164,13 @@ private:
 		bool bAccountDefaultReadOnly = false;
 		/** #2590: the character's spell bar mode as last shown. */
 		EAcSpellBarMode SpellBarMode = EAcSpellBarMode::Single;
-		/** The account's other characters with a saved layout, as Copy Layout From offers them. */
+		/**
+		 * The other characters with a saved layout, as Copy Layout From offers them: this account's, then (#8052) this
+		 * machine's other accounts' (AccountToken set).
+		 */
 		TArray<FAcLayoutCharacterProfile> Characters;
+		/** #8052: a layout for new accounts is set on this machine. */
+		bool bHasNewAccountDefault = false;
 		/** What the last action said (also the footer status, which fades). */
 		FText LastResult;
 	};
@@ -332,10 +337,17 @@ private:
 	UAcUiWindowManager* FindLayoutWindowManager() const;
 	/** Why Action's control is off now (out of world, nothing to revert, a newer default, no one to copy); empty: on. */
 	FText FindLayoutActionBlock(EAcLayoutProfileAction Action) const;
-	/** Ask Action's question in its row (SourceGid: Copy's character); an action that is off says why instead. */
-	void AskLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid = 0u);
+	/**
+	 * Ask Action's question in its row (SourceGid: Copy's character, SourceAccount its account, empty for this one);
+	 * an action that is off says why instead.
+	 */
+	void AskLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid = 0u,
+		const FString& SourceAccount = FString());
 	/** Run Action through the window manager and say how it went; false when refused. */
-	bool RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid);
+	bool RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid,
+		const FString& SourceAccount = FString());
+	/** #8052: the characters Copy Layout From offers (LayoutProfile.Characters) for the window manager's profile. */
+	TArray<FAcLayoutCharacterProfile> ListLayoutCopySources(const FAcLayoutProfileStore& Store) const;
 	void HandleLayoutPromptConfirmed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload);
 	void HandleLayoutPromptDismissed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload);
 	/** Answer every pending layout question no; true when one was pending (Escape answers it first). */
@@ -583,6 +595,8 @@ private:
 	UFUNCTION() void HandleRevertLayout();
 	UFUNCTION() void HandleSaveDefaultLayout();
 	UFUNCTION() void HandleCopyLayout();
+	UFUNCTION() void HandleSaveNewAccountLayout();
+	UFUNCTION() void HandleClearNewAccountLayout();
 	UFUNCTION() void HandleDetectRecommendedGraphics();
 	/** #3699: Controls' Reset to Modern / Reset to Classic, into the draft. */
 	UFUNCTION() void HandleResetBindingsModern();
@@ -647,7 +661,6 @@ private:
 	UFUNCTION() void HandleReducedDynamicsChanged(bool bChecked);
 	UFUNCTION() void HandleVSyncChanged(bool bChecked);
 	UFUNCTION() void HandleSurfaceDetailChanged(bool bChecked);
-	UFUNCTION() void HandleWinterChanged(bool bChecked);
 	UFUNCTION() void HandleAutoExposureChanged(bool bChecked);
 	UFUNCTION() void HandleDepthOfFieldChanged(bool bChecked);
 	UFUNCTION() void HandleFrameRateChanged(float Value);
@@ -798,12 +811,19 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiConfirmation> RevertLayoutPrompt = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiConfirmation> SaveDefaultLayoutPrompt = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiConfirmation> CopyLayoutPrompt = nullptr;
+	/** #8052: the machine's layout for new accounts: set it from this character, or clear it. */
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> NewAccountLayoutButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiConfirmation> NewAccountLayoutPrompt = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ClearNewAccountLayoutButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiConfirmation> ClearNewAccountLayoutPrompt = nullptr;
 	/** #2590: the question Spell Bar Mode asks under its row before Split. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiConfirmation> SpellBarModePrompt = nullptr;
 	/** Why the rows are off: out of world, or a row's own reason. */
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LayoutProfileNote = nullptr;
 	/** Tests act on their own window manager (the preview world has no bridge). */
 	TWeakObjectPtr<UAcUiWindowManager> LayoutWindowManagerOverride;
+	/** #8052: tests name the accounts themselves (the player's names come from the lobby's saved accounts). */
+	TOptional<TMap<FString, FString>> LayoutAccountNamesOverride;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> DetectGraphicsButton;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ResetBindingsModernButton;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ResetBindingsClassicButton;
@@ -845,9 +865,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ReducedDynamicsCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> VSyncCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> SurfaceDetailCheckBox;
-	/** ADR 0062: the Winter row, collapsed while ac.Seasons.Available is off (AcSeason::IsAvailable). */
-	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WinterCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UWidget> WinterRow = nullptr;
+	/** ADR 0062 / #8025: the Season choice row, collapsed while ac.Seasons.Available is off (AcSeason::IsAvailable). */
+	UPROPERTY(Transient) TObjectPtr<UWidget> SeasonRow = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> AutoExposureCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> DepthOfFieldCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> InvertVerticalCheckBox;

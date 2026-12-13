@@ -158,6 +158,7 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	RemoteMovement.Reset();
 	PlayerMovement.Reset();
 	TeleportHold.Reset();
+	HiddenWatch = {};
 	LogoffVisualStart = 0.0;
 	bLogoffCovered = false;
 	SmartBoxFrames = {};

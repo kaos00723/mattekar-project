@@ -1,0 +1,98 @@
+#ifndef AC_SPRING_CROWN_INCLUDED
+#define AC_SPRING_CROWN_INCLUDED
+
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+
+// Root stays fixed as a crown bends. All passes, including shadow depth,
+// see the same eased weight, leaf development and missing leaf fraction.
+float3 AcSpringCrown(float Spring, float3 RootCm, float Variation, float Species)
+{
+	[branch] if (Spring <= 0.0)
+	{
+		return 0.0;
+	}
+	float Stage = AcSeasonSpringStageAtUe(RootCm.y, RootCm.z);
+	float Window = AcSeasonSpringLeaf(Species, Stage);
+	float Open = saturate(Window + (Variation - 0.5) * 0.46 * Window * (1.0 - Window));
+	// The late apple window leaves room for blossom even at peak growth.
+	// Earlier species keep some copper buds at the cold end of the route.
+	float Loss = (Species == AC_SPRING_SPECIES_APPLE ? 1.0 : 0.78) * (1.0 - Open);
+	return float3(Spring, Open, Spring * Loss);
+}
+
+float3 AcSpringLeaf(float3 Surface, float3 Growth, float3 LocalCm, float Leaf, float Transmission)
+{
+	[branch] if (Growth.x <= 0.0 || Leaf <= 0.0)
+	{
+		return Surface;
+	}
+	// The young upper sprays open to a warmer yellow than the deep crown.
+	// Only the two-sided foliage path transmits the extra backlight.
+	float Top = smoothstep(100.0, 590.0, LocalCm.z);
+	float Light = dot(Surface, float3(0.2126, 0.7152, 0.0722));
+	float3 Shoot = lerp(float3(0.79, 1.18, 0.22), float3(1.47, 1.65, 0.32), Top);
+	float3 Pigment = lerp(float3(1.28, 0.62, 0.18), Shoot, smoothstep(0.07, 0.42, Growth.y));
+	Pigment = lerp(Pigment, float3(0.54, 1.25, 0.30), 0.76 * smoothstep(0.50, 1.0, Growth.y));
+	float Flush = smoothstep(0.1, 0.46, Growth.y) * (1.0 - smoothstep(0.55, 0.89, Growth.y));
+	float Reflectance = lerp(Light, sqrt(saturate(Light)), 0.22 + 0.16 * Top + 0.38 * Top * Flush);
+	float3 Young = Reflectance * Pigment * lerp(1.0, 1.75, Transmission);
+	return lerp(Surface, saturate(Young), Growth.x * 0.88);
+}
+
+// A species can also wear its spring colours year round. This is pigment
+// only: the season still owns leaf loss, movement and the final winter coat.
+float3 AcSpringPalette(float3 Surface, float3 Growth, float3 LocalCm, float Leaf, float Transmission,
+	float Variant, float Variation, float3 Inner, float3 Outer, float3 Fleck = 0.0, float3 Mottle = 0.0)
+{
+	float3 Live = AcSpringLeaf(Surface, Growth, LocalCm, Leaf, Transmission);
+	[branch] if (Variant <= 0.0 || Leaf <= 0.0)
+	{
+		return Live;
+	}
+	// Preserve the authored veins and dapple. Stagger the flush across
+	// overlapping sprays in rest space, with a small shift per tree.
+	float Light = saturate(dot(Surface, float3(0.2126, 0.7152, 0.0722)));
+	float Spray = sin(dot(LocalCm, float3(0.017, 0.011, 0.009)) + 6.28 * Variation);
+	float Flush = smoothstep(0.04, 0.29, Light + 0.12 * Spray + 0.09 * (Variation - 0.5));
+	float3 Pigment = lerp(Inner, Outer, Flush);
+	// Material constants select the pattern. The twins change colour in
+	// whole groups of boughs, including sheltered leaves below the tips.
+	if (Mottle.r > 0.0)
+	{
+		float Bough = sin(dot(LocalCm, float3(0.005, -0.004, 0.003)) + 6.28 * Variation);
+		float Cross = sin(dot(LocalCm, float3(0.003, 0.006, 0.005)) + 1.3 * Spray);
+		float Patch = smoothstep(-0.08, 0.48, 0.70 * Bough + 0.56 * Cross + 0.22 * Spray);
+		Pigment = lerp(Pigment, lerp(Mottle, Fleck, Flush), Patch);
+	}
+	else if (Fleck.r > 0.0)
+	{
+		float Group = sin(dot(LocalCm, float3(-0.059, 0.088, 0.071)) + 6.28 * Variation);
+		Pigment = lerp(Pigment, Fleck, smoothstep(0.65, 0.94, Flush + 0.28 * Group));
+	}
+	float Value = lerp(Light, sqrt(Light), 0.42);
+	return lerp(Live, saturate(Value * Pigment), saturate(Variant));
+}
+
+// The atlas runs from V=1 at the base to V=0 at the end of each curved
+// spray. This follows wind and also catches short sprays near the leader.
+float2 AcSpringFirTip(float3 Growth, float SprayV)
+{
+	[branch] if (Growth.x <= 0.0)
+	{
+		return 0.0;
+	}
+	float Flush = smoothstep(0.05, 0.34, Growth.y) * (1.0 - 0.52 * smoothstep(0.65, 1.0, Growth.y));
+	return float2(Growth.x, Flush * (1.0 - smoothstep(0.08, 0.31, SprayV)));
+}
+
+float3 AcSpringNeedle(float3 Surface, float Spring, float Tip, float Transmission)
+{
+	// Spring sky fill lifts sheltered needles. Keep their old depth and
+	// let only the tips take the new pigment, including in transmission.
+	float3 Mature = Surface * float3(0.51, 0.36, 0.21);
+	float Light = dot(Surface, float3(0.2126, 0.7152, 0.0722));
+	float3 Young = sqrt(saturate(Light)) * float3(1.04, 1.39, 0.36) * lerp(1.0, 1.35, Transmission);
+	return lerp(Surface, lerp(Mature, saturate(Young), Tip * 0.86), Spring);
+}
+
+#endif

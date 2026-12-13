@@ -136,7 +136,7 @@ void UAcObjectMirror::ReconcileMirroredFixture(AActor* Actor, const AcObject& Ob
 			const uint32 Holder = GetHolder(Obj.object_id);
 			UAcItemReplacementComponent::Attach(*SMC, Obj.setup_id,
 				WieldPlacementVariant(Obj.placement_id, Holder != 0).Get(0), (Obj.flags & AC_OBJ_NODRAW) != 0,
-				Holder != 0 && Holder == Pass.Ctx.PlayerGuid, !State.bHasSwappedStaticGeometry);
+				Holder != 0 && Holder == Pass.Ctx.PlayerGuid, !State.bHasSwappedStaticGeometry, Obj.weenie_class_id);
 			// An item on a house hook clears Remastered relief behind it, as a room's hangings do (#3973).
 			UAcWallMountClearanceComponent::AttachHooked(*SMC, Obj, State.bStaticMeshPending, *this);
 			// A camp's bonfire burns in the fire ring kit wherever its camp spawns.

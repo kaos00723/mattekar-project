@@ -592,10 +592,10 @@ def _surface_frames(block: production.SourceBlock) -> bytes:
     return splits.to_bytes(SPLIT_BYTES, "little") + frames
 
 
-# A tier bake worker's peak private memory with headroom (the terrain control, the fields and
-# its bounded caches: about 320 MiB measured on the whole coverage tier), and what the parent
-# and the rest of the machine keep while the workers run.
-WORKER_MEMORY_BYTES = 512 << 20
+# A tier bake worker's committed memory with headroom (the terrain control, the fields and its
+# bounded caches: a coverage bake at 31 workers committed about 29 GiB, #7956), and what the
+# parent and the rest of the machine keep while the workers run.
+WORKER_MEMORY_BYTES = 1 << 30
 RESERVED_MEMORY_BYTES = 4 << 30
 
 

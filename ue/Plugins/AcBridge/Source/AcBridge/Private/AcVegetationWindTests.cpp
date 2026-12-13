@@ -51,4 +51,36 @@ bool FAcVegetationWindShelterTest::RunTest(const FString&)
 	TestTrue(TEXT("Shelter leaves meshes that are not world art alone"), Other->bEvaluateWorldPositionOffset);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcVegetationWindSeasonShadowRefreshTest,
+	"Mattekar.Biome.VegetationWind.SeasonShadowRefreshSpreads",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAcVegetationWindSeasonShadowRefreshTest::RunTest(const FString&)
+{
+	// #8049: a settled season refreshes one slice a tick for one sweep, never every caster in one frame.
+	AcVegetationWind::FSeasonShadowRefresh Refresh;
+	const auto CountRefreshes = [&Refresh](float Weight, int32 Ticks)
+	{
+		int32 Count = 0;
+		for (int32 Tick = 0; Tick < Ticks; ++Tick)
+		{
+			Count += Refresh.Advance(Weight) ? 1 : 0;
+		}
+		return Count;
+	};
+	TestEqual(TEXT("a steady season refreshes nothing"), CountRefreshes(0.0f, 100), 0);
+	TestTrue(TEXT("each easing tick refreshes its slice"), Refresh.Advance(0.25f) && Refresh.Advance(0.5f));
+	TestEqual(TEXT("settling at 1 refreshes for exactly one sweep"), CountRefreshes(1.0f, 100),
+		static_cast<int32>(AcVegetationWind::ShadowRefreshSlices));
+	TestEqual(TEXT("snapping from Winter to Spring also sweeps once"), CountRefreshes(-1.0f, 100),
+		static_cast<int32>(AcVegetationWind::ShadowRefreshSlices));
+	TestTrue(TEXT("the first easing tick out of Spring refreshes"), Refresh.Advance(-0.75f));
+	TestFalse(TEXT("holding a partial crown needs no extra sweep"), Refresh.Advance(-0.75f));
+	TestEqual(TEXT("a snap back to 0 also sweeps once"), CountRefreshes(0.0f, 100),
+		static_cast<int32>(AcVegetationWind::ShadowRefreshSlices));
+	Refresh.Advance(1.0f);
+	TestTrue(TEXT("easing again mid-sweep refreshes that tick"), Refresh.Advance(0.9f));
+	TestFalse(TEXT("and ends the sweep while the weight holds"), Refresh.Advance(0.9f));
+	return true;
+}
 #endif

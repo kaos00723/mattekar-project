@@ -93,11 +93,10 @@ void FAcNativeSessionWorker::HandleDecalInventory(const AcDecal::FRequest& Reque
 		Decal->Reply(Ticket, Result);
 		return;
 	}
-	SendDecalInventory(Intent, Ticket, Now, Request.Action == AcDecal::EAction::AutoWield);
+	SendDecalInventory(Intent, Ticket, Now);
 }
 
-void FAcNativeSessionWorker::SendDecalInventory(const AcCore::FInventoryIntent& Intent, uint64 Ticket, double Now,
-	bool bReplyOnSend)
+void FAcNativeSessionWorker::SendDecalInventory(const AcCore::FInventoryIntent& Intent, uint64 Ticket, double Now)
 {
 	{
 		FScopeLock Lock(&UpdateMutex);
@@ -109,6 +108,5 @@ void FAcNativeSessionWorker::SendDecalInventory(const AcCore::FInventoryIntent& 
 		bInventoryQueued = true;
 	}
 	DecalInventoryTicket = Ticket;
-	bDecalInventoryRepliesOnSend = bReplyOnSend;
 	SendInventory(FAcNativeInventoryCommand{Intent, 0}, Now);
 }

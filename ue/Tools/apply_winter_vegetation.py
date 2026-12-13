@@ -1,7 +1,8 @@
-"""Add or refresh the winter vegetation response on the saved tree and bush masters (ADR 0062, #7915).
+"""Add or refresh the seasonal vegetation response on saved masters (ADR 0062).
 
 Run in a running editor outside PIE (the save hook then refreshes each master's surface tier set):
     py <repo>/ue/Tools/apply_winter_vegetation.py
+Append --trees to refresh Spring crowns and Winter tree responses without saving bushes or ferns.
 It patches the saved graphs in place, so everything else in them is unchanged; a full re-import through each
 master's importer adds the same response.
 """
@@ -12,6 +13,7 @@ import sys
 import unreal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import material_graph_edit
 import seasonal_vegetation_material as winter
 import temperate_broadleaf_material
 
@@ -55,15 +57,20 @@ MASTERS = (
 def main():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
         raise RuntimeError('Stop PIE before editing tree masters')
-    mel = unreal.MaterialEditingLibrary
     for path, asset in MASTERS:
+        if '--trees' in sys.argv and asset in winter.BLOOM_BUSHES + winter.FERNS:
+            continue
         material = unreal.load_asset(ROOT + path)
         if not isinstance(material, unreal.Material):
             raise RuntimeError('Missing tree master ' + path)
-        if asset == 'temperate-wind-broadleaf':
-            temperate_broadleaf_material.apply(material)
-        winter.apply(material, asset)
-        mel.recompile_material(material)
+        # A live conifer node gains its tip pin before that pin can be wired.
+        # Compile the complete graph once, and only save a successful build.
+        with material_graph_edit.batch(material) as build:
+            if asset == 'temperate-wind-broadleaf':
+                temperate_broadleaf_material.apply(material)
+            winter.apply(material, asset)
+        if build.errors:
+            raise RuntimeError(f'{path}: {build.errors}')
         if not unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False):
             raise RuntimeError('Save failed: ' + path)
         unreal.log('WINTER_VEGETATION PASS ' + material.get_path_name())

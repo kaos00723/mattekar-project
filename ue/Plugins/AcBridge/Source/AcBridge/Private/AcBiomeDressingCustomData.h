@@ -18,19 +18,22 @@ static constexpr int32 BiomeCustomDataFloats = 3;
 // ground-cover tint at 3, a signed shade offset (0: unchanged); the volcanic wall keeps its own
 // extension (AcVolcanicWall::CustomDataFloats).
 static constexpr int32 FieldTintCustomData = 3;
-// ACBD-HISM-v3 (ADR 0062, #7915) appends the winter cover at 4: the season cover affinity of the terrain at the
-// instance root, 0..1, computed once as the block streams (UAcWorldStreamer::SampleWinterCover) and independent of
-// the effective season. M_BiomeFoliage multiplies it by MPC_AcWorld.SeasonWinter for the components whose winter
+// ACBD-HISM-v3 (ADR 0062, #7915) appends the winter load at 4, computed once at the instance root as the block
+// streams (UAcWorldStreamer::SampleWinterLoad). Excess over one buries grass. M_BiomeFoliage multiplies the
+// capped fraction by MPC_AcWorld.SeasonWinter for the components whose winter
 // role (custom primitive float BiomeWinterRolePrimitiveData) asks for a response. The volcanic wall has no float 4.
 static constexpr int32 WinterCoverCustomData = 4;
-static constexpr int32 DressingCustomDataFloats = 5;
+// ACBD-HISM-v4 (#8111) appends Spring aridity at 5, sampled at the root (UAcWorldStreamer::SampleSpringAridity). The
+// short grass's Spring flush keeps only AcSeasonSpringAridMeadow of its green-up there.
+static constexpr int32 SpringAridityCustomData = 5;
+static constexpr int32 DressingCustomDataFloats = 6;
 
 // M_BiomeFoliage's custom primitive float 1: how a dressing component responds to winter. 0 (the default, and every
 // component that never sets it) is no response. Float 0 stays BiomeGrassSurface.
 static constexpr int32 BiomeWinterRolePrimitiveData = 1;
 enum class EAcBiomeWinterRole : uint8
 {
-	/** Stones, litter, mushrooms and anything unclassified keep their look. */
+	/** Stones, mushrooms and anything unclassified keep their look. */
 	None = 0,
 	/** Grass goes to straw and settles shorter, so only straw tips stand above settled snow. */
 	Grass = 1,
@@ -40,4 +43,10 @@ enum class EAcBiomeWinterRole : uint8
 	Flower = 3,
 	/** Ferns, herbs and weeds die back: most are culled, the few that stay stand as pale dried stems. */
 	Herb = 4,
+	/** Clover and runners dry on exposed ground and sink beneath settled snow. */
+	CreepingHerb = 5,
+	/** Fallen leaves and needles show through the gaps in settled snow. */
+	Litter = 6,
+	/** Tall wetland sedge dries in winter without the lawn's height loss or white tips. */
+	Sedge = 7,
 };

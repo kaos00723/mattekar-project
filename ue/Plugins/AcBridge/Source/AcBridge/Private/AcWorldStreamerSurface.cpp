@@ -27,18 +27,18 @@ namespace
 	constexpr int32 SnowShellSubdivisions = 16;
 }
 
-/** The season domain when its effective season is not Default (#7913), else null. */
-static const UAcSeasonDomain* FindActiveSeason(const UAcBridgeSubsystem* Subsystem)
+/** The season domain while Winter's snow climate holds (#7913), else null: Spring shares Default's climate. */
+static const UAcSeasonDomain* FindWinterClimateSeason(const UAcBridgeSubsystem* Subsystem)
 {
 	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
-	return Season && Season->GetEffectiveSeason() != EAcSeason::Default ? Season : nullptr;
+	return Season && Season->GetSnowClimateSeason() == EAcSeason::Winter ? Season : nullptr;
 }
 
-/** The season the live snow gates classify under (an EAcSeason value). */
+/** The season the live snow gates classify under (an EAcSeason value: Winter or Default). */
 static uint8 CurrentGateSeason(const UAcBridgeSubsystem* Subsystem)
 {
-	const UAcSeasonDomain* Season = FindActiveSeason(Subsystem);
-	return static_cast<uint8>(Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
+	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
+	return static_cast<uint8>(Season ? Season->GetSnowClimateSeason() : EAcSeason::Default);
 }
 
 bool UAcWorldStreamer::BuildPaddedSnowControlPlanes(uint32 Word, TArray<uint8>& IdxPlane,
@@ -222,7 +222,7 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 	// #7913: the season's table adds Snow over the land it covers; a protected landblock (desert,
 	// volcanic) keeps the authored one, as the weather's climate does.
 	// The season is explicit so a lazy history catch-up can rebuild a past season's gate.
-	const bool bSeasonal = Season != static_cast<uint8>(EAcSeason::Default);
+	const bool bSeasonal = Season == static_cast<uint8>(EAcSeason::Winter);
 	bool AuthoredSnow[256];
 	bool SeasonalSnow[256];
 	for (int32 Type = 0; Type < UE_ARRAY_COUNT(AuthoredSnow); ++Type)
@@ -300,6 +300,30 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 	return bAnyControl;
 }
 
+int32 UAcWorldStreamer::CopyFlowerTerrain(uint32 LandblockWord, TArray<uint8>& OutTerrain)
+{
+	OutTerrain.Reset();
+	if (!BakedTerrain->IsCoverageWorldValid())
+	{
+		return 0;
+	}
+	const int32 Side = BakedTerrain->GetControlResolution();
+	const int32 Stride = BakedTerrain->GetControlBytesPerTexel();
+	const FAcEnvironmentSurfaceSemanticTile* Tile = ResolveEnvironmentSurfaceSemanticTile(LandblockWord);
+	if (!Tile || !Tile->bValid || Side <= 0 || Stride < 2 ||
+		Tile->IndexPlane.Num() / Stride < Side * Side || Tile->WeightPlane.Num() / Stride < Side * Side)
+	{
+		return 0;
+	}
+	OutTerrain.Reserve(2 * Side * Side);
+	for (int32 Index = 0; Index < Side * Side; ++Index)
+	{
+		OutTerrain.Add(Tile->IndexPlane[Index * Stride]);
+		OutTerrain.Add(Tile->WeightPlane[Index * Stride + 1]);
+	}
+	return Side;
+}
+
 bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	const FVector& AcLocalOrigin, float ClimateOverride, float& OutSnowClimate, float& OutVisibleSnowCover,
 	float& OutSkyExposure, float& OutRoadWeight, uint8& OutTerrainType)
@@ -340,7 +364,7 @@ bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	const bool bBaseAuthoredSnow = BaseAuthored == EAcTerrainClimate::Snow;
 	const bool bOverlayAuthoredSnow = OverlayAuthored == EAcTerrainClimate::Snow;
 	// #7913: the same per-type season classification as the snow gates and the weather's climate.
-	const UAcSeasonDomain* Season = FindActiveSeason(Subsystem);
+	const UAcSeasonDomain* Season = FindWinterClimateSeason(Subsystem);
 	const bool bSeasonalBlock = Season && !UAcSeasonDomain::IsClimateProtectedLandblock(LandblockWord);
 	// Only climate-free terrain takes the season's cover, as in the weather: authored dust or ash keeps its own.
 	const float BaseCover = bSeasonalBlock && BaseAuthored == EAcTerrainClimate::None
@@ -399,7 +423,7 @@ bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	return true;
 }
 
-const UAcWorldStreamer::FAcEnvironmentSurfaceSemanticTile*
+const FAcEnvironmentSurfaceSemanticTile*
 UAcWorldStreamer::ResolveEnvironmentSurfaceSemanticTile(uint32 LandblockWord)
 {
 	checkf(EnvironmentSurfaceSemanticUseSerial != MAX_uint64,

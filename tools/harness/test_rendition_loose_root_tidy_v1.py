@@ -104,6 +104,25 @@ class LooseRootTidyTests(unittest.TestCase):
         self.assertFalse(retired.exists())
         self.assertEqual(linked.read_bytes(), b"older version's rooms")
 
+    def test_a_player_cache_drops_the_editor_sidecars_and_the_export_skips_them(self):
+        sidecars = [_touch(self.root / "envcell_0x00010203.gltf"), _touch(self.root / "gfxobj_0x01000007.bin"),
+                    _touch(self.root / "envcell_surfaces.gltf"), _touch(self.root / "textures" / "0600378B.png")]
+        with mock.patch.multiple(pack, CACHE_ROOT=self.base, CONTENT_ACASSETS=self.root), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            pack._tidy_export_loose_root(self.base / "dat")
+            steps = {step.label: step.command for step in pack.cookless_export_steps(
+                self.base / "dat", self.root, self.base / "src")}
+        self.assertIn("removed 4 editor glTF sidecar(s)", output.getvalue())
+        for path in sidecars:
+            self.assertFalse(path.exists(), path)
+        for name in production.RUNTIME_LOOSE_FILES:  # envcell_shapes.json among them
+            self.assertTrue((self.root / name).is_file(), name)
+        self.assertIn("--no-gltf", steps["runtime envcell shapes + envcell bins"])
+        self.assertIn("--no-gltf", steps["objects world"])
+        developer = {step.label: step.command for step in pack.cookless_export_steps(
+            self.base / "dat", self.root, self.base / "src")}
+        self.assertNotIn("--no-gltf", developer["runtime envcell shapes + envcell bins"])
+
     def test_a_removal_failure_is_reported_and_the_rest_continue(self):
         _touch(self.root / "landblock_envcell_sweep.bin")
         _touch(self.root / "landblock_olthoi_wide_rooms.bin")

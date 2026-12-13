@@ -303,6 +303,7 @@ internal static partial class RuntimeContentArchive
             throw new InvalidOperationException(
                 $"BC3 golden block drifted: {Convert.ToHexStringLower(goldenBc3)}");
         }
+        RuntimeTextureCodec.ColorScorerSelfTest();
         var diagonal = Enumerable.Range(0, 16)
             .SelectMany(pixel => pixel < 8
                 ? new byte[] { 0, 0, 255, 255 }

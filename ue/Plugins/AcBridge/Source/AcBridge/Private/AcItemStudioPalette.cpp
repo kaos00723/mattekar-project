@@ -13,7 +13,8 @@
 
 bool AcStudioDrawsWeenie(const AcItemStudio::FOptions& Options)
 {
-	return Options.View != AcItemStudio::EView::Regions && (Options.Palette != INDEX_NONE || Options.Wcid > 0);
+	// A weenie variant draws its own weenie's texture changes even when no wcid is asked for (AcStudioWeenie).
+	return Options.View != AcItemStudio::EView::Regions && (Options.Palette != INDEX_NONE || AcStudioWeenie(Options) > 0);
 }
 
 bool AcParseLootPalette(const FString& Json, FAcLootPalette& OutPalette, FString& OutError)
@@ -217,7 +218,7 @@ const FAcLootPalette* AcFindLootPalette(uint32 SetupId, const AcItemStudio::FOpt
 	{
 		Arguments += FString::Printf(TEXT(" --shade %.17g"), Options.Shade);
 	}
-	Arguments += AcWcidArgument(Options.Wcid);
+	Arguments += AcWcidArgument(static_cast<int32>(AcStudioWeenie(Options)));
 	if (const TSharedRef<FAcLootPalette>* Palette = Palettes.Find(Arguments))
 	{
 		return &Palette->Get();
@@ -281,4 +282,14 @@ TMap<uint32, uint32> AcStudioTextures(uint32 SetupId, const AcItemStudio::FOptio
 	TMap<uint32, uint32> Textures;
 	AcItemReplacement::FindMaterialTextures(Options.Item, Textures);
 	return Textures;
+}
+
+uint32 AcStudioWeenie(const AcItemStudio::FOptions& Options)
+{
+	if (Options.Wcid > 0)
+	{
+		return static_cast<uint32>(Options.Wcid);
+	}
+	TArray<uint32> Weenies;
+	return AcItemReplacement::FindVariantWeenies(Options.Item, Weenies) ? Weenies[0] : 0;
 }

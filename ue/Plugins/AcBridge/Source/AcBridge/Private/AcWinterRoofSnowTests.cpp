@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcWinterRoofSnow.h"
 #include "Misc/AutomationTest.h"
 #include "ProceduralMeshComponent.h"
 
@@ -66,6 +67,83 @@ bool FAcWinterRoofMirroredWindTest::RunTest(const FString&)
 	const float Lee = RoofSnowDepthAt(Section, -150.0f, -100.0f);
 	TestTrue(TEXT("mirrored roof still scours the world-facing pitch"), Windward > 0.0f && Windward < Lee - 3.0f);
 	TestTrue(TEXT("local wind stays normalized"), FMath::IsNearlyEqual(Settings.WindFrom.SizeSquared(), 1.0f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofDripTest, "Mattekar.Seasons.WinterRoofSnow.DripStrip",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofDripTest::RunTest(const FString&)
+{
+	TArray<AcWinterRoofSnowMesh::FTriangle> Roof;
+	AddRoofSnowQuad(Roof, {-300, -200, 300}, {300, -200, 300}, {300, 200, 300}, {-300, 200, 300});
+	AcWinterRoofSnowMesh::FSettings Settings;
+	Settings.Variation = 0.0f;
+	static const AcWinterRoofSnowMesh::FDripSite Sites[] = {{{100, -215, 295}}, {{-150, 215, 500}}};
+	Settings.DripSites = Sites;
+	FProcMeshSection Section;
+	AcWinterRoofSnowMesh::Build(Roof, Settings, Section);
+	int32 IceVertices = 0;
+	double Lowest = 300.0;
+	for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		if (!Vertex.Color.B) { continue; }
+		++IceVertices;
+		Lowest = FMath::Min(Lowest, Vertex.Position.Z);
+		if (FMath::Abs(Vertex.Position.X - 100.0) > 55.0 || Vertex.Position.Y > -200.0)
+		{
+			AddError(TEXT("Ice extended beyond the fitted eave or attached to the wrong tier"));
+			return false;
+		}
+	}
+	TestTrue(TEXT("Short fringe below the overhang"), IceVertices > 0 && Lowest > 245.0 && Lowest < 285.0);
+	// Twelve sites, each matching at least three edges on the 20 cm grid. A first-come
+	// budget would spend all 24 strips before reaching the end of the second eave.
+	TArray<AcWinterRoofSnowMesh::FDripSite> Runs;
+	for (int32 X = -250; X <= 250; X += 100)
+	{
+		Runs.Add({{static_cast<float>(X), -215, 295}});
+		Runs.Add({{static_cast<float>(X), 215, 295}});
+	}
+	Settings.DripSites = Runs;
+	AcWinterRoofSnowMesh::Build(Roof, Settings, Section);
+	for (const AcWinterRoofSnowMesh::FDripSite& Site : Runs)
+	{
+		TestTrue(TEXT("Every matched site gets ice even when the strip budget fills"),
+			Section.ProcVertexBuffer.ContainsByPredicate([&Site](const FProcMeshVertex& Vertex)
+			{
+				return Vertex.Color.B && FVector::DistSquared(Vertex.Position, FVector(Site.Position)) < 50.0 * 50.0;
+			}));
+	}
+	Settings.Affinity = 0.0f;
+	TestFalse(TEXT("No fringe on a bare host"), AcWinterRoofSnowMesh::Build(Roof, Settings, Section));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofGateTest, "Mattekar.Seasons.WinterRoofSnow.Gate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofGateTest::RunTest(const FString&)
+{
+	TArray<AcWinterRoofSnowMesh::FTriangle> Gate;
+	AddRoofSnowQuad(Gate, {-200, -10, 550}, {200, -10, 550}, {200, 10, 550}, {-200, 10, 550});
+	AddRoofSnowQuad(Gate, {200, -10, 550}, {350, -10, 590}, {350, 10, 590}, {200, 10, 550});
+	AcWinterRoofSnowMesh::FSettings Settings;
+	Settings.Affinity = 0.68f;
+	Settings.MeshStep = 10;
+	Settings.bSweptEaves = true;
+	FProcMeshSection Section;
+	if (!TestTrue(TEXT("gate supports a cap"), AcWinterRoofSnowMesh::Build(Gate, Settings, Section))) { return false; }
+	bool bOverhang = false;
+	bool bUpturn = false;
+	for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		const FVector& P = Vertex.Position;
+		bOverhang |= FMath::Abs(P.X) < 150 && P.Y > 13 && P.Z < 550;
+		bUpturn |= P.X > 340 && P.Z > 590;
+	}
+	TestTrue(TEXT("lip extends past the narrow crown"), bOverhang);
+	TestTrue(TEXT("cap follows the raised end"), bUpturn);
 	return true;
 }
 
@@ -145,6 +223,20 @@ bool FAcWinterRoofSnowSlabTest::RunTest(const FString&)
 
 	Settings.Affinity = 0.0f;
 	TestFalse(TEXT("no winter cover builds nothing"), AcWinterRoofSnowMesh::Build(Building, Settings, Section));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofSnowSeasonCoverTest,
+	"Mattekar.Seasons.WinterRoofSnow.SeasonCover",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofSnowSeasonCoverTest::RunTest(const FString&)
+{
+	// A slab built in the first second of the ease once appeared at full snow while the ground was still bare (#8097).
+	TestEqual(TEXT("bare while the ground is still bare"), UAcWinterRoofSnow::SeasonCover(0.25f), 0.0f);
+	const float Half = UAcWinterRoofSnow::SeasonCover(0.5f);
+	TestTrue(TEXT("partial while the ground fills in"), Half > 0.0f && Half < 0.5f);
+	TestEqual(TEXT("full in full Winter"), UAcWinterRoofSnow::SeasonCover(1.0f), 1.0f);
 	return true;
 }
 

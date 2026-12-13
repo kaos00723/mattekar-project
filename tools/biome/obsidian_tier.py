@@ -112,6 +112,10 @@ def refresh(assets, target):
     if current(target, identity):
         print("Obsidian Plains tier is current; skipping the bake", flush=True)
         return
+    from tools.biome import tier_file_cache
+    shared = tier_file_cache.region_tier("tools.biome.obsidian_tier", CONTENT_PATH, identity)
+    if shared.fetch(target, lambda path: current(path, identity)):
+        return
     body = bake(assets)
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".obsidian-", dir=target.parent.parent) as scratch:
@@ -120,6 +124,7 @@ def refresh(assets, target):
         if not current(output, identity) or source_identity(assets) != identity:
             raise ValueError("Obsidian tier validation or input freshness check failed")
         output.replace(target)
+    shared.publish(target)
     print(f"Published Obsidian Plains tier, {target.stat().st_size:,} bytes", flush=True)
 
 

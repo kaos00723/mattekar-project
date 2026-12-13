@@ -2,6 +2,7 @@
 #include "AcWorldMaterialWeather.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Misc/Parse.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionCameraVectorWS.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
@@ -22,6 +23,7 @@
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionViewProperty.h"
 #include "Misc/PackageName.h"
+#include "Misc/Parse.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -208,7 +210,8 @@ static bool BuildPostProcessMaterial(const TCHAR* AssetName, EBlendableLocation 
 // HazeDesaturation of its colour, so the coarse ground reads as distance rather than as low detail.
 // The vertex alpha is the vertex's winter cover; SeasonWinter (the season's eased weight, 0 in Default) of it turns
 // the colour to SettledSnowColor first, so the far ground eases into and out of winter with the streamed ground.
-// UAcFarTerrainDomain sets every parameter from the window and ac.FarTerrain.*. Weather never wets or whitens it
+// UV0 carries Spring's meadow share and stage. UV1.x holds the alpine remnant mean over that meadow.
+// UAcFarTerrainDomain sets the weights, window and ac.FarTerrain.*. Weather never wets or whitens it
 // (it lies past every surface response), so it carries a distant-terrain exemption.
 static const TCHAR* HorizonDirectionCode();
 
@@ -249,12 +252,14 @@ static bool BuildFarTerrainMaterial()
 		{ { TEXT("Range"), Range },
 		  { TEXT("FadeStart"), Graph.Scalar(TEXT("FadeStartCm"), 140000.0f) },
 		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) } });
-	// Settled snow (the vertex alpha is its cover, 0 in Default) takes the shared snow shading, so far snow turns
+	// Settled snow (both season weights are 0 in Default) takes the shared snow shading, so far snow turns
 	// blue where the land faces from the sun as the near snow does (AcSnowShading.ush, #7939).
 	UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(*Material);
 	UMaterialExpressionCustom* Albedo = Graph.Custom(TEXT("Far terrain: the type colour toned to the ground's, hazed"),
-		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter);\n")
-			TEXT("float3 Ground = lerp(Color.rgb, Snow.rgb, Settled);\n")
+		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter) + Melt.x * saturate(Spring);\n")
+			TEXT("float3 Ground = Color.rgb;\n")
+			TEXT("if (Spring > 0.0) Ground = lerp(Ground, AcSpringMeadowColor(Ground, Meadow.y, 0, 0), Spring * Meadow.x);\n")
+			TEXT("Ground = lerp(Ground, Snow.rgb, Settled);\n")
 			TEXT("float Grey = dot(Ground, float3(0.299, 0.587, 0.114));\n")
 			TEXT("float3 Toned = lerp(Grey.xxx, Ground, Saturation * (1.0 - HazeDesaturation * Fade)) * Albedo;\n")
 			TEXT("Toned = Settled > 0.0 ? AcSnowShadeAlbedo(Toned, Normal, Settled, Parameters.CameraVector) : Toned;\n")
@@ -263,6 +268,9 @@ static bool BuildFarTerrainMaterial()
 		  { TEXT("Normal"), AddSkyExpression<UMaterialExpressionVertexNormalWS>(*Material) },
 		  { TEXT("Snow"), Graph.Vector(TEXT("SettledSnowColor"), FLinearColor::White) },
 		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
+		  { TEXT("Spring"), Graph.Scalar(TEXT("SeasonSpring"), 0.0f) },
+		  { TEXT("Meadow"), Graph.TexCoord(0) },
+		  { TEXT("Melt"), Graph.TexCoord(1) },
 		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
 		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
 		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },
@@ -270,6 +278,7 @@ static bool BuildFarTerrainMaterial()
 	// The vertex colour's alpha (output 4) is the snow cover; Color reads its RGB.
 	Albedo->Inputs[1].Input.Connect(4, VertexColor);
 	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
+	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSpringMeadow.ush"));
 	UMaterialExpressionCustom* Direction = Graph.Custom(
 		TEXT("Far terrain: this compass direction, just above the horizon"), CMOT_Float3, HorizonDirectionCode(),
 		{ { TEXT("ViewDirection"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(*Material) } });
@@ -532,7 +541,10 @@ return Color.rgb * (streak + train);
 }
 
 // ---- M_AcWinterGrade: winter's grade (UAcSeasonDomain's overlay, applied by UAcLightingController) -------
-// Before bloom, on the pre-exposed HDR image. The season volume is disabled at zero strength.
+// After DOF, on the pre-exposed HDR image at render resolution, before the temporal upscaler. Its
+// depth sky mask is hard, so it must run before TSR: after it, jittered silhouettes against the sky
+// flip between the sky and ground grades every frame and shimmer (#8053). The season volume is
+// disabled at zero strength.
 static const TCHAR* WinterGradeCode()
 {
 	return TEXT(R"HLSL(
@@ -588,8 +600,12 @@ return normalize(float3(d.xy, max(d.z, 0.01)));
 )HLSL");
 }
 
-int32 UAcStarSkyAssetGenCommandlet::Main(const FString& /*Params*/)
+int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 {
+	if (FParse::Param(*Params, TEXT("FarTerrainOnly")))
+	{
+		return BuildFarTerrainMaterial() ? 0 : 1;
+	}
 	bool bOk = true;
 	bOk &= BuildFarTerrainMaterial();
 	bOk &= BuildSkyMaterial(TEXT("M_AcHorizonFill"), BLEND_Translucent, MTP_BeforeDOF, [](const FAcSkyMaterialGraph& Graph)
@@ -629,7 +645,7 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& /*Params*/)
 			  { TEXT("SkyDepth"), Graph.Scalar(TEXT("SkyDepth"), 1000000.0f) } });
 		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Rays);
 	});
-	bOk &= BuildPostProcessMaterial(TEXT("M_AcWinterGrade"), BL_SceneColorBeforeBloom, [](const FAcSkyMaterialGraph& Graph)
+	bOk &= BuildPostProcessMaterial(TEXT("M_AcWinterGrade"), BL_SceneColorAfterDOF, [](const FAcSkyMaterialGraph& Graph)
 	{
 		UMaterialExpressionSceneTexture* Scene = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
 		Scene->SceneTextureId = PPI_PostProcessInput0;

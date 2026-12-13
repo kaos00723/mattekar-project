@@ -22,10 +22,12 @@ UAcRuntimeContentCacheDomain* AcStudioContentCache(UWorld& World);
 /** The Classic Setup mesh from the runtime content cache; pending while it loads, null when unavailable. */
 UStaticMesh* AcFindClassicMesh(UWorld& World, uint32 SetupId, bool& bOutPending);
 
-/** The authored directory a side draws under Textures (AcStudioTextures): the accepted payload's, for a Setup with
- *  materials the one of that texture set (AcItemReplacement::FindMaterialPayload), or the candidate's, which stands
- *  for the Setup's own textures only; empty for Classic or none. */
-FString AcStudioDirectory(uint32 SetupId, AcItemStudio::ESide Side, const TMap<uint32, uint32>& Textures);
+/** The authored directory a side draws under Textures (AcStudioTextures) for weenie Weenie (AcStudioWeenie): the
+ *  accepted payload's (the weenie's variant, else for a Setup with materials the one of that texture set:
+ *  AcItemReplacement::FindObjectPayload), or the candidate's, which stands for the Setup's own textures only; empty
+ *  for Classic or none. */
+FString AcStudioDirectory(uint32 SetupId, AcItemStudio::ESide Side, const TMap<uint32, uint32>& Textures,
+	uint32 Weenie);
 
 /**
  * The regions view: every studio mesh's base colour replaced by the false colour of the default palette ramp of the
@@ -49,6 +51,6 @@ bool AcApplyRegionMaterials(UWorld& World, uint32 SetupId, const AcItemStudio::F
  * components change. Fails (pending while it loads) without the Classic composition both read, or while a changed
  * texture loads; OutNote says which sides keep their own colours.
  */
-bool AcApplyLootPalette(UWorld& World, uint32 SetupId, const FAcLootPalette& Palette,
+bool AcApplyLootPalette(UWorld& World, uint32 SetupId, const FAcLootPalette& Palette, uint32 Weenie,
 	const TMap<AcItemStudio::ESide, AStaticMeshActor*>& Actors, EShaderPlatform ShaderPlatform, FAcStudioStage& Stage,
 	FString& OutError, FString& OutNote, bool& bOutPending);

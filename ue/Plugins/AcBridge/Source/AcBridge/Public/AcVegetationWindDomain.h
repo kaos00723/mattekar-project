@@ -4,6 +4,29 @@
 #include "UObject/WeakObjectPtr.h"
 #include "AcVegetationWindDomain.generated.h"
 
+namespace AcVegetationWind
+{
+	/** How many slices the tracked casters are split into for the seasonal shadow refresh (one slice a tick). */
+	inline constexpr uint32 ShadowRefreshSlices = 32;
+
+	/**
+	 * When the seasonal shadow refresh runs (#8049). The MPC alone does not invalidate cached virtual shadow pages, so
+	 * a caster's render state is recreated for the season weight to reach its shadow. While the weight eases, one slice
+	 * a tick is refreshed. The signed weight is -1 in Spring, 0 in Default and +1 in Winter. Settling or snapping to
+	 * any of these values starts one more sweep over ShadowRefreshSlices ticks so each caster gets the final weight
+	 * without recreating all casters in one frame (a ~140 ms hitch at both ends of the ease).
+	 */
+	struct FSeasonShadowRefresh
+	{
+		/** Advance one tick at Weight; true when this tick's slice should be refreshed. */
+		bool Advance(float Weight);
+
+	private:
+		float LastWeight = 0.0f;
+		uint32 SettleTicksLeft = 0;
+	};
+}
+
 class UStaticMeshComponent;
 
 /**
@@ -40,6 +63,8 @@ private:
 	{
 		bool bTree = false;
 		bool bVisibleMotion = false;
+		/** Fixed at tracking (#8049), so removals and additions never move a caster past a sweep's slice. */
+		uint32 Slice = 0;
 	};
 
 	void Track(UStaticMeshComponent& Mesh, const FTracked& Entry);
@@ -60,10 +85,11 @@ private:
 	float LastPassTreeRadius = -1.0f;
 	float LastPassGroundCoverRadius = -1.0f;
 	uint32 SliceTick = 0;
+	uint32 NextSlice = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcSeasonDomain> Season = nullptr;
-	float LastWinterWeight = 0.0f;
+	AcVegetationWind::FSeasonShadowRefresh ShadowRefresh;
 
 	/** Owns MPC_AcWeather (BiomeMotionMPC), where the wind fade reads the main camera. */
 	UPROPERTY(Transient)

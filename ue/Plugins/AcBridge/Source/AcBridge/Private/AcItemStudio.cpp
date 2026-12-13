@@ -248,13 +248,13 @@ static TArray<AcItemStudio::ESide> AcStudioPanels(const AcItemStudio::FOptions& 
 /** The mesh a side draws: the Classic canonical mesh, or the payload's or candidate's LOD Lod (Classic has only
  *  one). */
 static const FAcRuntimeStaticMeshData* AcStudioMeshData(uint32 SetupId, AcItemStudio::ESide Side, int32 Lod,
-	const TMap<uint32, uint32>& Textures)
+	const TMap<uint32, uint32>& Textures, uint32 Weenie)
 {
 	if (Side == AcItemStudio::ESide::Classic)
 	{
 		return AcItemReplacement::FindClassicMesh(SetupId);
 	}
-	const FString Directory = AcStudioDirectory(SetupId, Side, Textures);
+	const FString Directory = AcStudioDirectory(SetupId, Side, Textures, Weenie);
 	return Directory.IsEmpty() ? nullptr : AcItemReplacement::FindPayloadMesh(Directory, Lod);
 }
 
@@ -505,7 +505,12 @@ bool AcItemStudio::ListPalettes(const FString& Item, int32 Wcid, TArray<FPalette
 		OutError = FString::Printf(TEXT("'%s' is not a registered item"), *Item);
 		return false;
 	}
-	const TArray<FPaletteChoice>* Choices = AcFindLootPaletteTemplates(SetupId, Wcid, OutError, bOutPending);
+	// A weenie variant lists its own weenie's palettes unless another wcid is asked for.
+	FOptions Variant;
+	Variant.Item = Item;
+	Variant.Wcid = Wcid;
+	const TArray<FPaletteChoice>* Choices = AcFindLootPaletteTemplates(SetupId, static_cast<int32>(AcStudioWeenie(Variant)),
+		OutError, bOutPending);
 	if (!Choices)
 	{
 		return false;
@@ -543,6 +548,7 @@ bool AcItemStudio::Render(UWorld& World, const FOptions& Options, FImage& OutIma
 	}
 	// The texture set drawn: the weenie's, else a material payload's (#4293), whose look Classic then takes too.
 	const TMap<uint32, uint32> Textures = AcStudioTextures(SetupId, Options);
+	const uint32 Weenie = AcStudioWeenie(Options);
 	FAcLootPalette MaterialLook;
 	if (!Palette && !Textures.IsEmpty() && Options.View != EView::Regions)
 	{
@@ -551,8 +557,8 @@ bool AcItemStudio::Render(UWorld& World, const FOptions& Options, FImage& OutIma
 		Palette = &MaterialLook;
 	}
 	// The authored sides: the accepted payload and the candidate, each drawn when the shot asks for it and it exists.
-	const bool bHasPayload = !AcStudioDirectory(SetupId, ESide::Remastered, Textures).IsEmpty();
-	const bool bHasCandidate = !AcStudioDirectory(SetupId, ESide::Candidate, Textures).IsEmpty();
+	const bool bHasPayload = !AcStudioDirectory(SetupId, ESide::Remastered, Textures, Weenie).IsEmpty();
+	const bool bHasCandidate = !AcStudioDirectory(SetupId, ESide::Candidate, Textures, Weenie).IsEmpty();
 	if (Options.Side == ESide::Remastered && !bHasPayload)
 	{
 		OutError = AcItemReplacement::HasMaterials(SetupId)
@@ -584,13 +590,13 @@ bool AcItemStudio::Render(UWorld& World, const FOptions& Options, FImage& OutIma
 	for (const ESide Side : Authored)
 	{
 		const TCHAR* Name = Side == ESide::Candidate ? TEXT("candidate") : TEXT("Remastered payload");
-		UStaticMesh* Mesh = Owner ? AcItemReplacement::FindMesh(*Owner, AcStudioDirectory(SetupId, Side, Textures)) : nullptr;
+		UStaticMesh* Mesh = Owner ? AcItemReplacement::FindMesh(*Owner, AcStudioDirectory(SetupId, Side, Textures, Weenie)) : nullptr;
 		if (!Mesh)
 		{
 			OutError = FString::Printf(TEXT("the %s for 0x%08X did not load (see the log)"), Name, SetupId);
 			return false;
 		}
-		if (!AcStudioMeshData(SetupId, Side, Options.Lod, Textures))
+		if (!AcStudioMeshData(SetupId, Side, Options.Lod, Textures, Weenie))
 		{
 			OutError = FString::Printf(TEXT("the %s of '%s' has no LOD %d (a one-mesh payload has only LOD 0)"), Name,
 				*Options.Item, Options.Lod);
@@ -642,7 +648,7 @@ bool AcItemStudio::Render(UWorld& World, const FOptions& Options, FImage& OutIma
 	{
 		bool bVariantPending = false;
 		const TArray<UMaterialInterface*> Variant = AcItemReplacement::FindVariantMaterials(*Owner,
-			AcStudioDirectory(SetupId, Side, Textures), SetupId, &bVariantPending);
+			AcStudioDirectory(SetupId, Side, Textures, Weenie), SetupId, &bVariantPending);
 		if (bVariantPending)
 		{
 			bOutPending = true;
@@ -679,7 +685,7 @@ bool AcItemStudio::Render(UWorld& World, const FOptions& Options, FImage& OutIma
 	if (Palette)
 	{
 		FString Note;
-		if (!AcApplyLootPalette(World, SetupId, *Palette, Actors, ShaderPlatform, Stage, OutError, Note, bOutPending))
+		if (!AcApplyLootPalette(World, SetupId, *Palette, Weenie, Actors, ShaderPlatform, Stage, OutError, Note, bOutPending))
 		{
 			return false;
 		}
@@ -706,7 +712,7 @@ bool AcItemStudio::Render(UWorld& World, const FOptions& Options, FImage& OutIma
 	for (const ESide Panel : Panels)
 	{
 		// The detail LOD frames every LOD, so switching LOD keeps the camera where it is.
-		AcAddBounds(AcStudioMeshData(SetupId, Panel, 0, Textures), Bounds);
+		AcAddBounds(AcStudioMeshData(SetupId, Panel, 0, Textures, Weenie), Bounds);
 	}
 	if (!Bounds.IsValid)
 	{
@@ -901,13 +907,14 @@ bool AcItemStudio::Pick(const FOptions& Options, const FVector2D& ImagePoint, TC
 		return false;
 	}
 	const TMap<uint32, uint32> Textures = AcStudioTextures(SetupId, Options);
+	const uint32 Weenie = AcStudioWeenie(Options);
 	FBox Bounds(ForceInit);
 	for (const ESide Panel : Panels)
 	{
-		AcAddBounds(AcStudioMeshData(SetupId, Panel, 0, Textures), Bounds);
+		AcAddBounds(AcStudioMeshData(SetupId, Panel, 0, Textures, Weenie), Bounds);
 	}
 	const int32 Panel = FMath::Clamp(FMath::FloorToInt32(ImagePoint.X * Panels.Num()), 0, Panels.Num() - 1);
-	const FAcRuntimeStaticMeshData* Mesh = AcStudioMeshData(SetupId, Panels[Panel], Options.Lod, Textures);
+	const FAcRuntimeStaticMeshData* Mesh = AcStudioMeshData(SetupId, Panels[Panel], Options.Lod, Textures, Weenie);
 	if (!Mesh || !Bounds.IsValid)
 	{
 		return false;
@@ -963,10 +970,11 @@ int32 AcItemStudio::FindMark(const FOptions& Options, const FVector2D& ImagePoin
 		return INDEX_NONE;
 	}
 	const TMap<uint32, uint32> Textures = AcStudioTextures(SetupId, Options);
+	const uint32 Weenie = AcStudioWeenie(Options);
 	FBox Bounds(ForceInit);
 	for (const ESide Panel : Panels)
 	{
-		AcAddBounds(AcStudioMeshData(SetupId, Panel, 0, Textures), Bounds);
+		AcAddBounds(AcStudioMeshData(SetupId, Panel, 0, Textures, Weenie), Bounds);
 	}
 	if (!Bounds.IsValid)
 	{
@@ -1011,13 +1019,14 @@ FString AcItemStudio::SaveMarks(const FOptions& Options, const FString& PngPath)
 {
 	const uint32 SetupId = AcItemReplacement::FindItem(Options.Item);
 	const TMap<uint32, uint32> Textures = AcStudioTextures(SetupId, Options);
+	const uint32 Weenie = AcStudioWeenie(Options);
 	TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetStringField(TEXT("item"), Options.Item);
 	Root->SetStringField(TEXT("setup_id"), FString::Printf(TEXT("0x%08X"), SetupId));
 	Root->SetStringField(TEXT("shot"), PngPath);
 	for (const ESide Side : {ESide::Remastered, ESide::Candidate})
 	{
-		const FString Directory = AcStudioDirectory(SetupId, Side, Textures);
+		const FString Directory = AcStudioDirectory(SetupId, Side, Textures, Weenie);
 		if (!Directory.IsEmpty())
 		{
 			Root->SetStringField(Side == ESide::Candidate ? TEXT("candidate_mesh") : TEXT("payload_mesh"),
@@ -1043,7 +1052,7 @@ FString AcItemStudio::SaveMarks(const FOptions& Options, const FString& PngPath)
 		Uv.Add(MakeShared<FJsonValueNumber>(Mark.Uv.X));
 		Uv.Add(MakeShared<FJsonValueNumber>(Mark.Uv.Y));
 		Row->SetArrayField(TEXT("uv"), Uv);
-		const FAcRuntimeStaticMeshData* Mesh = AcStudioMeshData(SetupId, Mark.Side, Options.Lod, Textures);
+		const FAcRuntimeStaticMeshData* Mesh = AcStudioMeshData(SetupId, Mark.Side, Options.Lod, Textures, Weenie);
 		if (Mesh && Mark.Triangle >= 0 && Mark.Triangle * 3 + 2 < Mesh->Indices.Num())
 		{
 			TArray<TSharedPtr<FJsonValue>> Corners;

@@ -310,6 +310,12 @@ pillows on rails and posts. Ground patches have no collision, navigation or
 camera effect. Open snow stays ankle deep. Only a narrow band along sampled
 walls and rails gets a higher crest. Bounds-only fallbacks stay shallow.
 
+Drift height uses the local snow load before it is clamped to a cover fraction.
+Latitude and elevation can fill a bank without raising its height limit. The
+material samples the terrain thaw field at ground elevation to lower vertices
+and expose bare patches smaller than the mesh grid. The terrain draws the
+partially thawed rim. Holtburg keeps its full cover and reference bank height.
+
 High and Ultra add rolling relief and can bind the surface snow window. Ultra
 writes foot contacts. The drift material reads the same green compaction channel
 as the ground tracks, pressing and tinting the snow until the trail fades over

@@ -1,5 +1,6 @@
 #include "AcWinterRoofSnow.h"
 
+#include "AcSeasonAssets.h"
 #include "AcBridgeLog.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgDetailMesh.h"
@@ -31,7 +32,7 @@ struct FAcWinterRoofSnowResult
 	double Milliseconds = 0.0;
 };
 
-static const TCHAR* const RoofSnowSlabMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterRoofSnow.M_WinterRoofSnow");
+static const TCHAR* const RoofSnowSlabMaterialPath = AcSeasonAssets::WinterRoofSnowMaterial;
 // The prevailing winter wind blows from the north-west: AC north is UE -Y.
 static const FVector RoofSnowWindFromWorld = FVector(-1.0, -1.0, 0.0).GetSafeNormal();
 // A placement's dressing attaches over several ticks; allow time for the detail to arrive.
@@ -345,7 +346,7 @@ void UAcWinterRoofSnow::Tick(float WinterWeight, double NowSeconds, const FVecto
 		}
 		else if (Placement.State == EState::Built)
 		{
-			Placement.SetCoverWeight(bWinter ? RoofCoverWeight(Distance, Placement.RangeCm) : 0.0f);
+			Placement.SetCoverWeight(SeasonCover(WinterWeight) * RoofCoverWeight(Distance, Placement.RangeCm));
 		}
 		if (!Actor)
 		{
@@ -360,6 +361,38 @@ void UAcWinterRoofSnow::Tick(float WinterWeight, double NowSeconds, const FVecto
 	if (Key && InFlight < RoofSnowMaxInFlight && ResidentSlabs < 90 && ResidentTriangles < 280000 && ResolveMaterial())
 	{
 		Start(Key, Placements.FindChecked(Key));
+	}
+}
+
+static void ConfigureRoofSnowProfile(const USceneComponent& Root, AcWinterRoofSnowMesh::FSettings& Settings)
+{
+	Settings.bSweptEaves = Root.ComponentHasTag(TEXT("ShoTowerBound")) ||
+		Root.ComponentHasTag(TEXT("ShoGatewayBound"));
+	// Local to the authored shells. Leave the deck, doors and lantern string clear.
+	if (Root.ComponentHasTag(TEXT("AcSource_0x01000C17")))
+	{
+		static const AcWinterRoofSnowMesh::FDripSite Tavern[] = {
+			{{515, 581, 360}}, {{515, 740, 360}}, {{515, 987, 360}}, {{515, 1040, 360}},
+			{{635, 515, 360}, 0.6f}, {{-822, 515, 360}}, {{-1015, 515, 360}},
+			{{-515, 635, 360}}, {{-515, 941, 360}}};
+		Settings.DripSites = Tavern;
+	}
+	else if (Root.ComponentHasTag(TEXT("ShoTowerBound")))
+	{
+		static const AcWinterRoofSnowMesh::FDripSite Tower[] = {
+			{{-317, 1215, 790}}, {{-86, 1215, 790}}, {{135, 1215, 790}}, {{315, 1215, 790}},
+			{{461, 1135, 790}}, {{697, 900, 790}}, {{-615, 985, 790}}, {{-1215, 185, 790}},
+			{{1215, -240, 790}}, {{-305, -1215, 790}}, {{198, -1215, 790}}};
+		Settings.DripSites = Tower;
+	}
+	if (Root.ComponentHasTag(TEXT("BronzeMonumentAttached")))
+	{
+		// Smooth bronze sheds snow much sooner than shingles. The flared skirt
+		// is 53-58 degrees. Keep just a dusting on the near-level ledges.
+		Settings.BareSlope = 0.87f;
+		Settings.FullSlope = 0.97f;
+		Settings.ThicknessCm = 6.0f;
+		Settings.MaxBuildupCm = 2.0f;
 	}
 }
 
@@ -394,6 +427,10 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 	// The shell-only path has broad, simple faces. Spend the close grid on detailed
 	// shingle courses and thatch. The mesher tightens either grid to fit narrow tops.
 	Settings.MeshStep = InputTriangles < 2500 ? 10 : 4;
+	if (const USceneComponent* Root = Actor.GetRootComponent())
+	{
+		ConfigureRoofSnowProfile(*Root, Settings);
+	}
 	Settings.Affinity = Placement.Affinity;
 	Settings.SetWorldWind(Transform, RoofSnowWindFromWorld);
 	Settings.Seed = Placement.Seed;
@@ -471,6 +508,31 @@ void UAcWinterRoofSnow::Finish(uint32 Key, FAcWinterRoofSnowResult& Result)
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterMonumentSnowTest, "Mattekar.Seasons.WinterRoofSnow.Monument",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterMonumentSnowTest::RunTest(const FString&)
+{
+	// A 53 degree skirt beneath a flat ledge, in centimetres.
+	const TArray<AcWinterRoofSnowMesh::FTriangle> Faces = {
+		{{-200, 0, 0}, {200, 0, 0}, {200, 150, 200}},
+		{{-200, 0, 0}, {200, 150, 200}, {-200, 150, 200}},
+		{{-200, 150, 680}, {200, 150, 680}, {200, 450, 680}},
+		{{-200, 150, 680}, {200, 450, 680}, {-200, 450, 680}}};
+	UStaticMeshComponent* Root = NewObject<UStaticMeshComponent>();
+	for (const bool bMonument : {false, true})
+	{
+		if (bMonument) { Root->ComponentTags.Add(TEXT("BronzeMonumentAttached")); }
+		AcWinterRoofSnowMesh::FSettings Settings;
+		ConfigureRoofSnowProfile(*Root, Settings);
+		FProcMeshSection Section;
+		if (!TestTrue(TEXT("flat top retains snow"), AcWinterRoofSnowMesh::Build(Faces, Settings, Section))) { return false; }
+		TestEqual(TEXT("only shingles hold this pitch"), Section.SectionLocalBox.Min.Z < 250.0, !bMonument);
+		TestEqual(TEXT("only the monument has a thin ledge cap"), Section.SectionLocalBox.Max.Z < 690.0, bMonument);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofLightingTest, "Mattekar.Seasons.WinterRoofSnow.Lighting",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

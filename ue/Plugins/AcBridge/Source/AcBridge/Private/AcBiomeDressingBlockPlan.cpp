@@ -29,7 +29,8 @@ void UAcBiomeDressingDomain::SplitDenseGroupsIntoWindCells(TArray<FGroupPlan>& G
 	{
 		const bool bSways = !Group.Placements.IsEmpty() && AcVegetationWind::HasVisibleMotion(
 			FAcBiomeAuthoredMotion::ForSpecies(Group.Placements[0].SpeciesKey).Strength);
-		if (!bSways || Group.Placements.Num() < WindCellMinimumInstances || Spare < CellCount - 1)
+		if (!bSways || Group.FlowerSlot != INDEX_NONE ||
+			Group.Placements.Num() < WindCellMinimumInstances || Spare < CellCount - 1)
 		{
 			Result.Add(MoveTemp(Group));
 			continue;
@@ -651,6 +652,9 @@ bool UAcBiomeDressingDomain::BuildBlockPlan(
 	{
 		return false;
 	}
+	// Reserve the flower groups before spending spare components on 4x4 wind cells:
+	// a dense pasture otherwise runs out of groups partway through a colony.
+	SplitFlowerSlots(Input, OutGroups, MaximumComponentsPerLandblock);
 	SplitDenseGroupsIntoWindCells(OutGroups, MaximumComponentsPerLandblock);
 	if (OutGroups.Num() > MaximumComponentsPerLandblock)
 	{

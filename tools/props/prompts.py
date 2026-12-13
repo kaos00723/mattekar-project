@@ -46,7 +46,16 @@ _STYLE = (
 
 # A fixture (grade 'fixture'): a hall's centrepiece that players look up at -- the batch-17 hanging coal braziers.
 # The reviewer wants these to impress, so the tableware's "ordinary workers, a little wonky" brief would undersell them.
-GRADES = ('', 'fixture')
+GRADES = ('', 'fixture', 'loot')
+# Loot (grade 'loot'): the small things adventurers carry and drop -- gems, keys, reagents, ingots (props batch 24).
+# Many are cut stones or magical crystals, which the town-goods brief forbids.
+_LOOT = (
+    "Remaster this Asheron's Call item for Mattekar: a small object an adventurer carries in a pack and drops on the "
+    "ground as loot, a reagent or a quest token. Make it the same object as a believable physical thing for a modern "
+    "fantasy game, with real materials and honest construction: cut and polished stone, cast and forged metal, carved "
+    "wood and bone, stitched leather and cloth, glass. It reads clearly at a small size: a bold, simple silhouette with "
+    "crisp detail at its scale and a little wear from handling. A gem or crystal is cut or broken the way the "
+    "reference shows and may glow faintly from within; nothing else glows. No skulls, wings or text.")
 _FIXTURE = (
     "Remaster this Asheron's Call prop for Mattekar: an important fixture that stands in a hall of the game world "
     "and that players notice. Make it the same object as a believable physical thing for a modern fantasy game, "
@@ -106,7 +115,7 @@ def build(spec, style='', placed=False, gold=False, views=(), heritage='', grade
     item = f"Prop: {spec['name']}. {spec['description']}"
     if spec.get('signature'):
         item += f" Signature: {spec['signature']}."
-    parts = [_FIXTURE if grade == 'fixture' else _STYLE]
+    parts = [{'fixture': _FIXTURE, 'loot': _LOOT}.get(grade, _STYLE)]
     if style:
         line = _HERITAGE if heritage in _PEOPLE else _FAMILY
         parts.append(line.format(style=style.rstrip('.'), people=_PEOPLE.get(heritage, '')))

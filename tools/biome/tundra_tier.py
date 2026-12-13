@@ -123,6 +123,10 @@ def refresh(assets, target, workers=None):
     if current(target, identity):
         print("Tundra outcrop tier is current; skipping the bake", flush=True)
         return
+    from tools.biome import tier_file_cache
+    shared = tier_file_cache.region_tier("tools.biome.tundra_tier", CONTENT_PATH, identity)
+    if shared.fetch(target, lambda path: current(path, identity)):
+        return
     started = time.monotonic()
     from tools.biome.tundra_outcrop_region import fitted_features_for_words
     from tools.biome.tundra_slate_bake import world_fields
@@ -144,6 +148,7 @@ def refresh(assets, target, workers=None):
         if not current(output, identity) or source_identity(assets) != identity:
             raise ValueError("Tundra tier validation or input freshness check failed")
         output.replace(target)
+    shared.publish(target)
     elapsed = time.monotonic() - started
     print(f"Published {len(features)} outcrop blocks and {len(cover)} painted blocks, "
           f"{target.stat().st_size:,} bytes in {elapsed:.1f}s", flush=True)

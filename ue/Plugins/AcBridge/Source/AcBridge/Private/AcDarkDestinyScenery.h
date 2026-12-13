@@ -1,14 +1,17 @@
 #pragma once
 
+#include "Containers/ArrayView.h"
 #include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
+#include "Math/MathFwd.h"
+
+class UInstancedStaticMeshComponent;
 
 // #7745: Dark Destiny's DATs carry the landscape scenery renumbered (Setup + 0x2000), so retail's Remastered
 // replacements never matched it. Its scenery is mostly Turbine's foliage from before the later retail rework. Where that
 // earlier art is the same plant as the reworked one (the firs, the saplings, the green broadleafs, the rock vignettes and
-// the scenery that never changed), it presents as the retail Remastered model; the earlier coloured broadleafs, bushes
-// and flowers keep their own art until they have their own remasters (#7964, #7965). Classic world art always shows
-// Dark Destiny's own models.
+// the scenery that never changed), it presents as the retail Remastered model. Coloured trees use that model with
+// the species' spring palette. Flowering shrubs and spikes keep their own art (#7965), as does all Classic scenery.
 namespace AcDarkDestinyScenery
 {
 	/** The retail Setup whose Remastered model presents Dark Destiny Setup SetupId, or 0 when its own art stays. */
@@ -25,4 +28,7 @@ namespace AcDarkDestinyScenery
 	 * on: the retail Setup a mapped Dark Destiny Setup presents as, else SetupId itself.
 	 */
 	uint32 PresentationSetup(uint32 SetupId);
+
+	/** Fit a mapped tree to the early crown and pin its pigment on the per-Setup component. */
+	void ApplySpringTree(uint32 SetupId, UInstancedStaticMeshComponent& Component, TArrayView<FTransform> VisualTransforms);
 }

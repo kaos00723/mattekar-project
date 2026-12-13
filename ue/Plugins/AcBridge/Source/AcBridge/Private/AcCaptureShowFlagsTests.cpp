@@ -1,6 +1,7 @@
 #include "AcCaptureBackground.h"
 #include "AcCaptureShowFlags.h"
 #include "AcPortalRig.h"
+#include "AcSeasonAssets.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcTeleportGate.h"
@@ -117,22 +118,24 @@ bool FAcPortalAuthoredTunnelKeyLightTest::RunTest(const FString&)
 }
 
 #if WITH_EDITOR
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPortalCaptureIgnoresWorldWarpTest,
-	"Mattekar.Rendering.Portal.CaptureIgnoresWorldWarp",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPortalCaptureIgnoresWorldPostProcessTest,
+	"Mattekar.Rendering.Portal.CaptureIgnoresWorldPostProcess",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
 
 // #7468: the reveal's unbound world warp reaches the portal capture too, which would warp the live portal
-// a second time. The capture neutralises it in every build, since a Shipping build cannot turn the
-// PostProcessMaterial show flag off.
-bool FAcPortalCaptureIgnoresWorldWarpTest::RunTest(const FString&)
+// a second time. #8117: so does the season's unbound grade, which washed the tunnel pale in Winter. The
+// capture neutralises both in every build, since a Shipping build cannot turn the PostProcessMaterial show
+// flag off.
+bool FAcPortalCaptureIgnoresWorldPostProcessTest::RunTest(const FString&)
 {
 	UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr,
 		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentTranslucent.M_RuntimeContentTranslucent"));
 	UMaterialInterface* WarpMaster = LoadObject<UMaterialInterface>(nullptr,
 		TEXT("/Game/Mattekar/RuntimeContent/M_AcPortalWarp.M_AcPortalWarp"));
+	UMaterialInterface* GradeMaster = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterGradeMaterial);
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (!TestNotNull(TEXT("the runtime master loads"), Master) || !TestNotNull(TEXT("the warp loads"), WarpMaster) ||
-		!TestNotNull(TEXT("the cube loads"), Cube))
+		!TestNotNull(TEXT("the winter grade loads"), GradeMaster) || !TestNotNull(TEXT("the cube loads"), Cube))
 	{
 		return false;
 	}
@@ -151,9 +154,11 @@ bool FAcPortalCaptureIgnoresWorldWarpTest::RunTest(const FString&)
 	Glow->SetScalarParameterValue(TEXT("EmissiveScale"), 1.0f);
 	Glow->SetScalarParameterValue(TEXT("OpacityScale"), 1.0f);
 	UMaterialInstanceDynamic* Warp = UMaterialInstanceDynamic::Create(WarpMaster, World);
+	UMaterialInstanceDynamic* Grade = UMaterialInstanceDynamic::Create(GradeMaster, World);
 	FString Error;
 	if (!TestTrue(FString::Printf(TEXT("the materials are ready (%s)"), *Error),
-		AcPrepareStudioMaterial(*Glow, Platform, Error) && AcPrepareStudioMaterial(*Warp, Platform, Error)))
+		AcPrepareStudioMaterial(*Glow, Platform, Error) && AcPrepareStudioMaterial(*Warp, Platform, Error) &&
+		AcPrepareStudioMaterial(*Grade, Platform, Error)))
 	{
 		return false;
 	}
@@ -231,8 +236,37 @@ bool FAcPortalCaptureIgnoresWorldWarpTest::RunTest(const FString&)
 		return false;
 	}
 	const int32 GuardedPixels = CountDiffering(Plain, Guarded);
-	TestTrue(FString::Printf(TEXT("the guarded capture is the unwarped portal (%d pixels differ)"), GuardedPixels),
-		GuardedPixels <= Size * Size / 1000);
+	if (!TestTrue(FString::Printf(TEXT("the guarded capture is the unwarped portal (%d pixels differ)"), GuardedPixels),
+		GuardedPixels <= Size * Size / 1000))
+	{
+		return false;
+	}
+	// Full Winter, as UAcLightingController's unbound season volume carries it.
+	UPostProcessComponent* SeasonVolume = NewObject<UPostProcessComponent>(Rig, NAME_None, RF_Transient);
+	SeasonVolume->bUnbound = true;
+	SeasonVolume->RegisterComponent();
+	Grade->SetScalarParameterValue(TEXT("Strength"), 1.0f);
+	SeasonVolume->Settings.AddBlendable(Grade, 1.0f);
+	FImage Graded;
+	if (!TestTrue(TEXT("the portal is captured under the winter grade"), Shoot(Graded)))
+	{
+		return false;
+	}
+	const int32 GradedPixels = CountDiffering(Plain, Graded);
+	if (!TestTrue(FString::Printf(TEXT("the winter grade reaches an unguarded capture (%d pixels changed)"), GradedPixels),
+		GradedPixels > Size * Size / 100))
+	{
+		return false;
+	}
+	Rig->KeepSeasonGradeOutOfCapture(*GradeMaster);
+	FImage Neutral;
+	if (!TestTrue(TEXT("the season-guarded portal is captured"), Shoot(Neutral)))
+	{
+		return false;
+	}
+	const int32 NeutralPixels = CountDiffering(Plain, Neutral);
+	TestTrue(FString::Printf(TEXT("the season-guarded capture is the ungraded portal (%d pixels differ)"), NeutralPixels),
+		NeutralPixels <= Size * Size / 1000);
 	return true;
 }
 #endif

@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
+from unittest import mock
 
 from tools.rendition import activation_v1 as activation
 from tools.rendition import cookless_export_cache_v1 as export_cache
@@ -92,6 +95,23 @@ class SealedNameTests(unittest.TestCase):
     def test_removing_a_tree_of_sealed_links_keeps_the_other_names(self):
         cached, linked = self._sealed_pair("scene.json", b"kept")
         activation.remove_tree(self.local_set)
+        self.assertFalse(self.local_set.exists())
+        self.assertEqual(cached.read_bytes(), b"kept")
+
+    def test_removing_a_sealed_tree_on_python_3_11(self):
+        """#8018: the editor launcher runs this under the engine's Python 3.11, whose rmtree has
+        no onexc; the launch went on without regional content."""
+        cached, _ = self._sealed_pair("scene.json", b"kept")
+        real_rmtree = shutil.rmtree
+
+        def rmtree_3_11(path, ignore_errors=False, onerror=None, *, dir_fd=None):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)  # onerror, deprecated in 3.12
+                real_rmtree(path, ignore_errors, onerror, dir_fd=dir_fd)
+
+        with (mock.patch.object(activation.sys, "version_info", (3, 11, 8, "final", 0)),
+              mock.patch.object(activation.shutil, "rmtree", rmtree_3_11)):
+            activation.remove_tree(self.local_set)
         self.assertFalse(self.local_set.exists())
         self.assertEqual(cached.read_bytes(), b"kept")
 

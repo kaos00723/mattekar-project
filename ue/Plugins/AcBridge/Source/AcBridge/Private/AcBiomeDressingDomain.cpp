@@ -1,4 +1,5 @@
 #include "AcBiomeDressingDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcBiomeDressingMaterial.h"
 #include "AcRegionalScenery.h"
 #include "AcVolcanicWallDressing.h"
@@ -143,6 +144,7 @@ void UAcBiomeDressingDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 	TeleportGate = Owner.GetDomain<UAcTeleportGate>();
 	VegetationWind = Owner.GetDomain<UAcVegetationWindDomain>();
+	Season = Owner.GetDomain<UAcSeasonDomain>();
 	SurfaceResponse = Owner.GetDomain<UAcSurfaceResponseDomain>();
 	EnvironmentInteraction = Owner.GetDomain<UAcEnvironmentInteractionDomain>();
 	// GetDomain returns the first registered runtime cache: the setup-mesh cache the asset
@@ -165,6 +167,8 @@ void UAcBiomeDressingDomain::Deinitialize()
 	DestroyAll();
 	ResetMesoState();
 	TeleportGate = nullptr;
+	Season = nullptr;
+	FlowerMeshes.Reset();
 	HoldBudgetScale = 1.0;
 	if (ResponsePresentation)
 	{
@@ -740,11 +744,15 @@ void UAcBiomeDressingDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsPrune);
 		TArray<uint32> Remove;
-		for (const TPair<uint32, FCommittedBlock>& Pair : CommittedActors)
+		for (TPair<uint32, FCommittedBlock>& Pair : CommittedActors)
 		{
 			if (!Resident.Contains(Pair.Key))
 			{
 				Remove.Add(Pair.Key);
+			}
+			else if (!Pair.Value.Flowers.IsEmpty())
+			{
+				UpdateFlowers(Pair.Key, Pair.Value);
 			}
 		}
 		for (uint32 Landblock : Remove)

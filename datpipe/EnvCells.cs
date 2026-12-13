@@ -481,6 +481,7 @@ internal static class EnvCells
         DatCellStruct? cs,
         IReadOnlyList<(uint repId, int[] memberIndices)> slots,
         string outDir,
+        bool writeGltf,
         SortedDictionary<string, Dictionary<string, int>> shapesJson,
         List<RuntimeContentRecord>? runtimeShapeRecords,
         SortedSet<uint>? runtimeShapeSurfaces,
@@ -488,7 +489,7 @@ internal static class EnvCells
     {
         try
         {
-            if (!Exporter.ExportEnvCellShape(shapeKey, env, si.CellStructure, slots, outDir))
+            if (!Exporter.ExportEnvCellShape(shapeKey, env, si.CellStructure, slots, outDir, writeGltf))
             {
                 runtimeShapeRecords?.Add(RuntimeContentArchive.UnsupportedStaticMesh(
                     shapeKey, RuntimeContentUnsupportedReason.NoDrawableTriangles));
@@ -551,7 +552,8 @@ internal static class EnvCells
     /// only per-cell fields changed (e.g. the ACEC v4 seenOutside byte) -- the shape geometry is
     /// identical, so re-exporting + re-importing thousands of unchanged meshes is wasted work.</summary>
     public static int ExportRegion(uint center, int radius, string outDir, bool all = false,
-                                   bool exportShapes = true, string? runtimeAcsmOut = null)
+                                   bool exportShapes = true, string? runtimeAcsmOut = null,
+                                   bool writeGltf = true)
     {
         if (Dats.Cell is null)
         {
@@ -693,7 +695,7 @@ internal static class EnvCells
                 continue;
             }
 
-            if (!BakeShapeMesh(shapeKey, env, si, cs, slots, outDir,
+            if (!BakeShapeMesh(shapeKey, env, si, cs, slots, outDir, writeGltf,
                     shapesJson, runtimeShapeRecords, runtimeShapeSurfaces, ref geomCount))
             {
                 continue;
@@ -726,7 +728,7 @@ internal static class EnvCells
         // Harvest carrier for EVERY surface any cell uses (canonical + variants), so the shared-material
         // import lands a MIC for each -- variant surfaces are never baked into a shape mesh, and without
         // a MIC the runtime falls back to the wrong baked (canonical) tileset (see ExportEnvCellSurfaceCarrier).
-        if (Exporter.ExportEnvCellSurfaceCarrier(allSurfaces, outDir))
+        if (writeGltf && Exporter.ExportEnvCellSurfaceCarrier(allSurfaces, outDir))
             Console.WriteLine($"  -> {Path.Combine(outDir, "envcell_surfaces.gltf")} ({allSurfaces.Count:N0} distinct surfaces)");
 
         // A3 in-world surface textures: bind EVERY referenced surface (canonical + variants), the same
@@ -811,7 +813,7 @@ internal static class EnvCells
         Console.WriteLine($"  -> {portalPath} ({portalBytes:N0} bytes)");
         Console.WriteLine($"  -> {cutPath} ({cutBlocks:N0} landblocks cut, {cutBytes:N0} bytes)");
 
-        if (exportShapes && gfxObjIds.Count > 0)
+        if (exportShapes && writeGltf && gfxObjIds.Count > 0)
         {
             Console.WriteLine($"  exporting {gfxObjIds.Count} referenced static-object GfxObj meshes...");
             int gok = 0;

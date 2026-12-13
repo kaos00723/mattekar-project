@@ -16,6 +16,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcHoltburgFixtureRoutingTest,
 
 bool FAcHoltburgFixtureRoutingTest::RunTest(const FString& Parameters)
 {
+	TestTrue(TEXT("the second outdoor stand also replaces its candle shell"),
+		UAcHoltburgFixtureComponent::ReplacesCandle(0x020016B3, 0));
+	TestFalse(TEXT("an indoor stand retains its shell"),
+		UAcHoltburgFixtureComponent::ReplacesCandle(0x020016B3, 0x64D50101));
+	TestFalse(TEXT("the Sho lantern retains its own hood"),
+		UAcHoltburgFixtureComponent::ReplacesCandle(0x0200071A, 0));
 	AcParticleComponentTestPrivate::FScopedParticleWorld Fixture;
 	UWorld* World = Fixture.GetWorld();
 	if (!TestNotNull(TEXT("Isolated world"), World)) { return false; }

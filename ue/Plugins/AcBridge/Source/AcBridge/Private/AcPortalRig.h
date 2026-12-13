@@ -74,4 +74,10 @@ public:
 	 * show flag cannot keep it out, since a Shipping build fixes PostProcessMaterial on (#7468).
 	 */
 	void KeepWorldWarpOutOfCapture(UMaterialInterface& WarpMaterial);
+
+	/**
+	 * Keeps the season's grade (UAcLightingController's unbound SeasonGradeVolume, M_AcWinterGrade) out of
+	 * the capture: portal space has no season, and the Winter grade washed the tunnel pale (#8117).
+	 */
+	void KeepSeasonGradeOutOfCapture(UMaterialInterface& GradeMaterial);
 };

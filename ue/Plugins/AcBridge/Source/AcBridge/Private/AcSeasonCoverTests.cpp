@@ -38,6 +38,22 @@ static float CoveredShare(float Potential)
 	return Sum / Steps;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonMarshCoverTest,
+	"Mattekar.Seasons.TerrainCover.MarshChannels",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonMarshCoverTest::RunTest(const FString&)
+{
+	constexpr float Marsh = 4.0f;
+	constexpr float StillWater = 17.0f;
+	const float Flat = CoveredShare(OpenGroundPotential(Marsh));
+	TestTrue(TEXT("the flat has both snow and exposed mud"), Flat > 0.25f && Flat < 0.65f);
+	const float Bank = AcSeasonTypeAffinity(Marsh, StillWater, 0.5f);
+	TestTrue(TEXT("snow thins along a mixed bank"), Bank > 0.0f && Bank < OpenGroundPotential(Marsh));
+	TestEqual(TEXT("the channel itself takes no terrain snow"), OpenGroundPotential(StillWater), 0.0f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonCoverMaskTest,
 	"Mattekar.Seasons.TerrainCover.SettledSnowMask",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -53,15 +69,34 @@ bool FAcSeasonCoverMaskTest::RunTest(const FString&)
 		TestEqual(TEXT("no potential, no straw"), AcSeasonStraw(Potential, 0.0f), 0.0f);
 	}
 
-	// Grass in Winter: covered nearly everywhere, the highest knolls scoured bare.
+	// Grass in Winter: covered nearly everywhere; the most scoured spots keep a thin dusting, never bare (#8000).
 	const float GrassPotential = OpenGroundPotential(Grassland);
 	TestEqual(TEXT("open flat grass has full potential"), GrassPotential, 1.0f);
 	TestEqual(TEXT("ordinary grass is covered"), AcSeasonCoverFromBreakup(GrassPotential, 0.5f), 1.0f);
-	TestEqual(TEXT("a scoured knoll is bare"), AcSeasonCoverFromBreakup(GrassPotential, 1.0f), 0.0f);
+	const float Scoured = AcSeasonCoverFromBreakup(GrassPotential, 1.0f);
+	TestTrue(FString::Printf(TEXT("a scoured spot keeps a thin dusting (%.2f)"), Scoured), Scoured > 0.4f && Scoured < 0.6f);
+	float Lowest = 1.0f;
+	float Steepest = 0.0f;
+	float Last = AcSeasonCoverFromBreakup(GrassPotential, 0.0f);
+	for (int32 Step = 1; Step <= 100; ++Step)
+	{
+		const float Cover = AcSeasonCoverFromBreakup(GrassPotential, Step / 100.0f);
+		Lowest = FMath::Min(Lowest, Cover);
+		Steepest = FMath::Max(Steepest, FMath::Abs(Cover - Last));
+		Last = Cover;
+	}
+	TestTrue(FString::Printf(TEXT("open grass is never bared (%.2f)"), Lowest), Lowest > 0.4f);
+	TestTrue(FString::Printf(TEXT("and fades into a scoured spot softly (%.3f per 0.01 breakup)"), Steepest), Steepest < 0.06f);
 	const float GrassShare = CoveredShare(GrassPotential);
-	TestTrue(FString::Printf(TEXT("grass reads white with a few scoured patches (%.2f)"), GrassShare),
-		GrassShare > 0.85f && GrassShare < 0.97f);
+	TestTrue(FString::Printf(TEXT("grass reads white (%.2f)"), GrassShare), GrassShare > 0.9f);
+	// The dusting is for open ground only: a thinned shoulder or partly sheltered grass stays broken.
+	const float ShoulderScoured = AcSeasonCoverFromBreakup(
+		AcSeasonCoverPotential(1.0f, 1.0f, AcSeasonRoadClearance(0.0f, 0.4f), 1.0f, 1.0f, 1.0f), 1.0f);
+	TestTrue(FString::Printf(TEXT("a scoured road shoulder stays bare (%.2f)"), ShoulderScoured), ShoulderScoured < 0.05f);
+	const float ShelterScoured = AcSeasonCoverFromBreakup(AcSeasonCoverPotential(1.0f, 1.0f, 1.0f, 1.0f, 0.8f, 1.0f), 1.0f);
+	TestTrue(FString::Printf(TEXT("scoured, partly sheltered grass stays bare (%.2f)"), ShelterScoured), ShelterScoured < 0.05f);
 	TestTrue(TEXT("bare ground in winter land turns to straw"), AcSeasonStraw(GrassPotential, 0.0f) > 0.9f);
+	TestTrue(TEXT("grass shows through the dusting"), AcSeasonStraw(GrassPotential, Scoured) > 0.4f);
 	TestEqual(TEXT("no straw under full cover"), AcSeasonStraw(GrassPotential, 1.0f), 0.0f);
 
 	// Dirt: a broken, patchy cover.
@@ -127,6 +162,106 @@ bool FAcSeasonFarTerrainColourTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonSiteCoverTest,
+	"Mattekar.Seasons.TerrainCover.LatitudeAndElevation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonSiteCoverTest::RunTest(const FString&)
+{
+	// Absolute AC northings and ground elevations in metres, sampled along the town route.
+	const float Grass = AcSeasonWinterCover(Grassland);
+	const float South = AcSeasonSiteCover(Grass, 16419.0f, 20.0f);
+	const float Rithwic = AcSeasonSiteCover(Grass, 27070.0f, 22.0f);
+	const float Holtburg = AcSeasonSiteCover(Grass, 34723.0f, 66.0f);
+	const float North = AcSeasonSiteCover(Grass, 40946.0f, 78.0f);
+	const float High = AcSeasonSiteCover(Grass, 10080.0f, 158.0f);
+	TestTrue(TEXT("snow deepens northward"), South > 0.0f && South < Rithwic && Rithwic < Holtburg && Holtburg < North);
+	TestEqual(TEXT("Holtburg keeps its calibrated cover"), Holtburg, Grass);
+	TestTrue(TEXT("a high southern pass holds more than the northern lowlands"), High > North);
+	TestEqual(TEXT("load preserves fractional terrain in deep snow"), AcSeasonSiteCover(0.5f, 10080.0f, 158.0f),
+		AcSeasonSiteScale(10080.0f, 158.0f) * 0.5f);
+	TestEqual(TEXT("Holtburg keeps even the most windblown site"), AcSeasonPatchRetention(Holtburg, 1.0f), 1.0f);
+	TestEqual(TEXT("southern snow remains in pockets"), AcSeasonPatchRetention(South, 0.2f), 1.0f);
+	TestEqual(TEXT("Rithwic still exposes dry ground"), AcSeasonPatchRetention(Rithwic, 0.8f), 0.0f);
+	TestTrue(TEXT("a patch recedes gradually between the southern towns"),
+		AcSeasonPatchRetention(South, 0.58f) < AcSeasonPatchRetention(Rithwic, 0.58f));
+	TestEqual(TEXT("even high northern sand stays bare"), AcSeasonSiteCover(AcSeasonWinterCover(YellowSand),
+		40946.0f, 220.0f), 0.0f);
+
+	const auto Potential = [](float Site, float Winter)
+	{
+		return AcSeasonCoverPotential(Winter, Site, 1.0f, 1.0f, 1.0f, 1.0f);
+	};
+	TestEqual(TEXT("Default stays dry at altitude"), Potential(High, 0.0f), 0.0f);
+	TestEqual(TEXT("the eased weight applies once"), Potential(North, 0.5f), North * 0.5f);
+	TestTrue(TEXT("even southern grass still loses summer blooms"), South > 0.5f);
+	TestTrue(TEXT("even full-affinity grass fills more scoured patches in the north"),
+		CoveredShare(Potential(North, 1.0f)) > CoveredShare(Potential(Holtburg, 1.0f)));
+	TestEqual(TEXT("deep snow cannot cover a cleared road"), AcSeasonCoverPotential(1.0f, High,
+		AcSeasonRoadClearance(1.0f, 1.0f), 1.0f, 1.0f, 1.0f), 0.0f);
+
+	// Exercise the actual far grid. It must sample global northing, including the shared tile edge,
+	// and convert the authored height from centimetres. Dirt leaves headroom in the alpha channel.
+	using namespace AcFarTerrainMesh;
+	const auto Sample = [](uint32, int32, int32, float& OutHeightCm, uint8& OutType)
+	{
+		OutHeightCm = 2000.0f;
+		OutType = 7;
+		return true;
+	};
+	const auto Affinity = [](uint8 Type) { return AcSeasonWinterCover(Type); };
+	FTileMesh SouthTile;
+	FTileMesh NorthTile;
+	BuildTile(10, 16, 1ull << (TileBlocks - 1), FBlockRect{}, Sample, Affinity, SouthTile);
+	BuildTile(10, 17, 1ull, FBlockRect{}, Sample, Affinity, NorthTile);
+	TestEqual(TEXT("far cover at the shared edge"), SouthTile.Colors[TileVerts - 1].A, NorthTile.Colors[0].A);
+	TestEqual(TEXT("far alpha uses ground metres and absolute northing"), NorthTile.Colors[0].A,
+		AcSeasonSiteCover(AcSeasonWinterCover(PackedDirt), 17 * TileBlocks * 192.0f, 20.0f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpringMeltTest,
+	"Mattekar.Seasons.TerrainCover.SpringMelt",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSpringMeltTest::RunTest(const FString&)
+{
+	const auto Mean = [](float Type, float Height, float Facing = 0.0f)
+	{
+		return AcSeasonMeltMean(AcSeasonSiteCover(AcSeasonWinterCover(Type), 10080.0f, Height), Height, Facing, 1.0f);
+	};
+	const float Pass = Mean(Grassland, 158.0f);
+	TestTrue(TEXT("scattered remnants at the pass"), Pass > 0.0f && Pass < 0.25f);
+	TestTrue(TEXT("shady slopes retain more"), Mean(Grassland, 158.0f, -0.3f) > Mean(Grassland, 158.0f, 0.3f));
+	TestEqual(TEXT("cold valley stays clear"), AcSeasonMeltMean(AcSeasonNorthLoad, 90.0f, 0.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("high sand"), Mean(YellowSand, 200.0f), 0.0f);
+	TestEqual(TEXT("natural snow receives no extra layer"), Mean(15.0f, 200.0f), 0.0f);
+	TestEqual(TEXT("high pond"), Mean(17.0f, 200.0f), 0.0f);
+	TestEqual(TEXT("covered path"), AcSeasonCoverPotential(1.0f, Pass, AcSeasonRoadClearance(1.0f, 1.0f),
+		1.0f, 1.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("under cover"), AcSeasonCoverPotential(1.0f, Pass, 1.0f, 1.0f, 0.0f, 1.0f), 0.0f);
+
+	using namespace AcFarTerrainMesh;
+	const auto Sample = [](uint32, int32, int32, float& OutHeightCm, uint8& OutType)
+	{
+		OutHeightCm = 15800.0f;
+		OutType = 1;
+		return true;
+	};
+	FTileMesh Tile;
+	BuildTile(28, 6, 1ull, FBlockRect{223, 48, 223, 48}, Sample,
+		[](uint8 Type) { return AcSeasonWinterCover(Type); }, Tile);
+	if (!TestTrue(TEXT("melt coordinates include skirts"), Tile.MeltCoordinates.Num() == Tile.Positions.Num() &&
+		Tile.MeltCoordinates.Num() > TileVerts * TileVerts))
+	{
+		return false;
+	}
+	TestEqual(TEXT("alpine Winter alpha stays capped"), Tile.Colors[0].A, 1.0f);
+	TestEqual(TEXT("Spring carries its own mean"), static_cast<float>(Tile.MeltCoordinates[0].X), Pass);
+	TestEqual(TEXT("skirt continues the slope"), Tile.MeltCoordinates.Last().X, Tile.MeltCoordinates[0].X);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSnowShadeTest,
 	"Mattekar.Seasons.TerrainCover.SnowShade",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -155,8 +290,8 @@ bool FAcSeasonTerrainMastersTest::RunTest(const FString&)
 {
 	// Every terrain master -- the streamed splat and each regional copy of it, found as the materials that sample
 	// the terrain array -- carries the settled-snow node (ue/Tools/terrain_splat_season.py), reading
-	// MPC_AcWorld.SeasonWinter and feeding Classic water directly. A regional rebuild or a new copy without it would
-	// leave its region bare in Winter.
+	// both season weights and feeding Classic water through the tracks stage. A regional rebuild or a new copy
+	// without it would leave its region bare in Winter and at the high passes in Spring.
 	const TCHAR* const SnowDescription = TEXT("ADR 0062 settled winter snow (AcSeasonCover.ush)");
 	const UMaterialParameterCollection* WorldCollection = LoadObject<UMaterialParameterCollection>(
 		nullptr, TEXT("/Game/Mattekar/RuntimeContent/MPC_AcWorld.MPC_AcWorld"));
@@ -208,17 +343,22 @@ bool FAcSeasonTerrainMastersTest::RunTest(const FString&)
 			{
 				continue;
 			}
-			const FCustomInput* WinterInput = Snow->Inputs.FindByPredicate(
-				[](const FCustomInput& Input) { return Input.InputName == TEXT("Winter"); });
-			const UMaterialExpressionCollectionParameter* Driver = WinterInput
-				? Cast<UMaterialExpressionCollectionParameter>(WinterInput->Input.Expression) : nullptr;
-			TestTrue(Name + TEXT(" reads MPC_AcWorld.SeasonWinter"), Driver && Driver->Collection == WorldCollection &&
-				Driver->ParameterName == TEXT("SeasonWinter"));
 			auto FindInput = [](const UMaterialExpressionCustom* Node, const TCHAR* InputName)
 			{
 				return Node ? Node->Inputs.FindByPredicate(
 					[InputName](const FCustomInput& Input) { return Input.InputName == InputName; }) : nullptr;
 			};
+			for (const TCHAR* Season : {TEXT("Winter"), TEXT("Spring")})
+			{
+				const FCustomInput* Input = FindInput(Snow, Season);
+				const UMaterialExpressionCollectionParameter* Driver = Input
+					? Cast<UMaterialExpressionCollectionParameter>(Input->Input.Expression) : nullptr;
+				const FString Parameter = FString(TEXT("Season")) + Season;
+				TestTrue(Name + TEXT(" reads MPC_AcWorld.") + Parameter, Driver && Driver->Collection == WorldCollection &&
+					Driver->ParameterName == FName(*Parameter));
+			}
+			const FCustomInput* Hollow = FindInput(Snow, TEXT("Hollow"));
+			TestTrue(Name + TEXT(" supplies collection to Spring melt"), Hollow && Hollow->Input.Expression);
 			// #7941: the snow reaches Classic water through the tracks node, which presses the ADR 0016
 			// compaction channel into the cover.
 			const FCustomInput* Ground = FindInput(Water, TEXT("A"));

@@ -1,6 +1,7 @@
 #include "AcLobbyStore.h"
 
 #include "AcBridgeLog.h"
+#include "AcLocalSettingsScope.h"
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
@@ -189,6 +190,40 @@ static bool AcLobbyReadAccount(const FJsonObject& Object, FAcLobbyAccount& OutAc
 	OutAccount.Alias = AcLobbyReadText(Object, TEXT("alias"));
 	OutAccount.UserName = AcLobbyReadText(Object, TEXT("user_name"));
 	return AcLobbyStore::IsValidId(OutAccount.Id) && !OutAccount.UserName.IsEmpty();
+}
+
+TMap<FString, FString> AcLobbyStore::DescribeAccountScopes(const FAcLobbyState& State)
+{
+	TMap<FString, FString> Names;
+	for (const FAcLobbyServer& Server : State.Servers)
+	{
+		for (const FAcLobbyAccount& Account : State.Accounts)
+		{
+			if (Account.UserName.IsEmpty())
+			{
+				continue;
+			}
+			const FString Shown = Account.Alias.IsEmpty() ? Account.UserName : Account.Alias;
+			Names.Add(AcLocalSettingsScope::DeriveAccountScope(Server.Host, static_cast<uint16>(Server.Port),
+				Account.UserName), State.Servers.Num() > 1
+					? FString::Printf(TEXT("%s on %s"), *Shown, Server.Name.IsEmpty() ? *Server.Host : *Server.Name)
+					: Shown);
+		}
+	}
+	return Names;
+}
+
+TMap<FString, FString> AcLobbyStore::DescribeSavedAccountScopes()
+{
+	const FString Directory = DefaultDirectory();
+	FAcLobbyState State;
+	FString Diagnostic;
+	if (Directory.IsEmpty() || !FPaths::FileExists(StatePath(Directory)))
+	{
+		return TMap<FString, FString>();
+	}
+	Load(StatePath(Directory), State, Diagnostic);
+	return DescribeAccountScopes(State);
 }
 
 bool AcLobbyStore::Load(const FString& Path, FAcLobbyState& OutState, FString& OutDiagnostic)

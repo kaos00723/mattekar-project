@@ -376,9 +376,12 @@ bool FAcNativeDecalChatOfferTest::RunTest(const FString& Parameters)
 	Access::PumpOffers(*Worker, 3.0);
 	Access::PumpOffers(*Worker, 3.1);
 	TestEqual(TEXT("an offer waits for its answer"), Access::GameplayCommandCount(*Worker), 2);
+	// #8062: the sidecar has answered, so its pickup window covers a plugin stalling its thread.
 	Access::PumpOffers(*Worker, 3.5);
+	TestEqual(TEXT("a host that has answered gets the longer window"), Access::GameplayCommandCount(*Worker), 2);
+	Access::PumpOffers(*Worker, 6.01);
 	TestEqual(TEXT("an unanswered offer falls back to the session"), Access::GameplayCommandCount(*Worker), 3);
-	Access::AnswerOffer(*Worker, 3, true, 3.6);
+	Access::AnswerOffer(*Worker, 3, true, 6.1);
 	TestEqual(TEXT("a late answer changes nothing"), Access::GameplayCommandCount(*Worker), 3);
 
 	// Typed order holds: a later line answered first waits for the earlier one.
@@ -389,28 +392,36 @@ bool FAcNativeDecalChatOfferTest::RunTest(const FString& Parameters)
 	Worker->RequestChatCommand(TEXT("/say First"));
 	Worker->RequestChatCommand(TEXT("/say Second"));
 	Worker->RequestChatCommand(TEXT("/say Third"));
-	Access::PumpOffers(*Worker, 4.0);
-	Access::AnswerOffer(*Worker, 5, false, 4.1);
+	// The last offer timed out, so these get the short window: a hung host delays one line, not every line.
+	Access::PumpOffers(*Worker, 6.2);
+	Access::AnswerOffer(*Worker, 5, false, 6.3);
 	TestEqual(TEXT("an answered line waits behind an open one"), Access::GameplayCommandCount(*Worker), 0);
-	Access::PumpOffers(*Worker, 4.4);
+	Access::PumpOffers(*Worker, 6.6);
 	TestEqual(TEXT("lines expiring together keep their order"), Access::NextSpeech(*Worker), FString(TEXT("First")));
 	TestEqual(TEXT("second line"), Access::NextSpeech(*Worker), FString(TEXT("Second")));
 	TestEqual(TEXT("third line"), Access::NextSpeech(*Worker), FString(TEXT("Third")));
 
 	// #5647: a plugin acting on the line (a VTank mexec cast) answers after the pickup window. The
 	// sidecar's acknowledgment holds the line until the answer, so an eaten line never leaks.
+	// #8062: once the host answers again, a line it picks up two seconds late (a plugin's window message
+	// held its thread) still reaches its plugin.
+	Worker->RequestChatCommand(TEXT("/vt opt list"));
+	Access::PumpOffers(*Worker, 6.8);
+	Access::AnswerOffer(*Worker, 7, true, 6.9);
 	Worker->RequestChatCommand(TEXT("/vt mexec cast"));
-	Access::PumpOffers(*Worker, 5.0);
-	TestTrue(TEXT("the sidecar acknowledges its open offer"), Access::AcknowledgeOffer(*Worker, 7, 5.1));
 	Access::PumpOffers(*Worker, 7.0);
+	Access::PumpOffers(*Worker, 9.0);
+	TestEqual(TEXT("a stalled host's line still waits for it"), Access::PendingOffers(*Worker), 1);
+	TestTrue(TEXT("the sidecar acknowledges its open offer"), Access::AcknowledgeOffer(*Worker, 8, 9.0));
+	Access::PumpOffers(*Worker, 11.0);
 	TestEqual(TEXT("an acknowledged offer outlasts the pickup window"), Access::PendingOffers(*Worker), 1);
-	Access::AnswerOffer(*Worker, 7, true, 7.5);
+	Access::AnswerOffer(*Worker, 8, true, 11.5);
 	TestEqual(TEXT("a slow eaten line never reaches the session"), Access::GameplayCommandCount(*Worker), 0);
-	TestFalse(TEXT("a closed offer cannot be acknowledged"), Access::AcknowledgeOffer(*Worker, 7, 7.6));
+	TestFalse(TEXT("a closed offer cannot be acknowledged"), Access::AcknowledgeOffer(*Worker, 8, 11.6));
 	Worker->RequestChatCommand(TEXT("/say Hung"));
-	Access::PumpOffers(*Worker, 8.0);
-	Access::AcknowledgeOffer(*Worker, 8, 8.1);
-	Access::PumpOffers(*Worker, 8.1 + Access::ChatAnswerSeconds() + 0.1);
+	Access::PumpOffers(*Worker, 12.0);
+	Access::AcknowledgeOffer(*Worker, 9, 12.1);
+	Access::PumpOffers(*Worker, 12.1 + Access::ChatAnswerSeconds() + 0.1);
 	TestEqual(TEXT("a plugin that never answers still releases the line"), Access::NextSpeech(*Worker),
 		FString(TEXT("Hung")));
 
@@ -419,23 +430,25 @@ bool FAcNativeDecalChatOfferTest::RunTest(const FString& Parameters)
 	Worker->RequestChatCommand(TEXT("/vt mexec slow"));
 	Worker->RequestChatCommand(TEXT("/vt stop"));
 	Access::PumpOffers(*Worker, 30.0);
-	Access::AcknowledgeOffer(*Worker, 9, 30.1);
+	Access::AcknowledgeOffer(*Worker, 10, 30.1);
 	Access::PumpOffers(*Worker, 32.0);
 	TestEqual(TEXT("a line behind a held one waits"), Access::PendingOffers(*Worker), 2);
-	Access::AnswerOffer(*Worker, 9, true, 32.5);
+	Access::AnswerOffer(*Worker, 10, true, 32.5);
 	TestEqual(TEXT("it outlives the held line's answer"), Access::PendingOffers(*Worker), 1);
-	TestTrue(TEXT("and the sidecar can still take it"), Access::AcknowledgeOffer(*Worker, 10, 32.6));
-	Access::AnswerOffer(*Worker, 10, true, 32.7);
+	TestTrue(TEXT("and the sidecar can still take it"), Access::AcknowledgeOffer(*Worker, 11, 32.6));
+	Access::AnswerOffer(*Worker, 11, true, 32.7);
 	TestEqual(TEXT("neither eaten line reaches the session"), Access::GameplayCommandCount(*Worker), 0);
 	Worker->RequestChatCommand(TEXT("/say Busy"));
 	Worker->RequestChatCommand(TEXT("/say Behind"));
 	Access::PumpOffers(*Worker, 40.0);
-	Access::AcknowledgeOffer(*Worker, 11, 40.1);
+	Access::AcknowledgeOffer(*Worker, 12, 40.1);
 	Access::PumpOffers(*Worker, 41.0);
-	Access::AnswerOffer(*Worker, 11, false, 41.0);
+	Access::AnswerOffer(*Worker, 12, false, 41.0);
 	Access::PumpOffers(*Worker, 41.2);
 	TestEqual(TEXT("a line behind gets a fresh pickup window"), Access::GameplayCommandCount(*Worker), 1);
-	Access::PumpOffers(*Worker, 41.5);
+	Access::PumpOffers(*Worker, 43.5);
+	TestEqual(TEXT("the window runs from the answer, not from when it was sent"), Access::GameplayCommandCount(*Worker), 1);
+	Access::PumpOffers(*Worker, 44.1);
 	TestEqual(TEXT("and releases once it passes unanswered"), Access::GameplayCommandCount(*Worker), 2);
 	return true;
 }

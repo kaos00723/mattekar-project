@@ -7,6 +7,8 @@
 #include "AcSettingsWidget.h"
 #include "AcSettingsWidgetTestAccess.h"
 #include "MattekarPlayerSettings.h"
+#include "MattekarPlayerSettingsMigration.h"
+#include "MattekarSeasonChoice.h"
 #include "MattekarSettingsSubsystem.h"
 #include "Util/AcConsoleVariableOverride.h"
 #include "Util/AcSeasonTerrainCover.h"
@@ -96,16 +98,16 @@ bool FAcSeasonResolveTest::RunTest(const FString&)
 	for (int32 Bits = 0; Bits < 16; ++Bits)
 	{
 		FAcSeasonInputs Inputs;
-		Inputs.bWinterSetting = (Bits & 1) != 0;
+		Inputs.Setting = (Bits & 1) != 0 ? EAcSeason::Winter : EAcSeason::Default;
 		Inputs.bAvailable = (Bits & 2) != 0;
 		Inputs.bOriginalView = (Bits & 4) != 0;
 		Inputs.bRemasteredWorldArt = (Bits & 8) != 0;
 		const FString What = FString::Printf(TEXT("setting=%d available=%d ov=%d remastered=%d"),
-			Inputs.bWinterSetting ? 1 : 0, Inputs.bAvailable ? 1 : 0, Inputs.bOriginalView ? 1 : 0,
+			Inputs.Setting == EAcSeason::Winter ? 1 : 0, Inputs.bAvailable ? 1 : 0, Inputs.bOriginalView ? 1 : 0,
 			Inputs.bRemasteredWorldArt ? 1 : 0);
 
 		Inputs.ForceWinter = -1;
-		const bool bAuthoredWinter = Inputs.bWinterSetting && Inputs.bAvailable && !Inputs.bOriginalView &&
+		const bool bAuthoredWinter = Inputs.Setting == EAcSeason::Winter && Inputs.bAvailable && !Inputs.bOriginalView &&
 			Inputs.bRemasteredWorldArt;
 		TestEqual(What + TEXT(": authored"), AcSeason::Resolve(Inputs),
 			bAuthoredWinter ? EAcSeason::Winter : EAcSeason::Default);
@@ -116,7 +118,47 @@ bool FAcSeasonResolveTest::RunTest(const FString&)
 
 		Inputs.ForceWinter = 0;
 		TestEqual(What + TEXT(": forced off"), AcSeason::Resolve(Inputs), EAcSeason::Default);
+
+		const EAcSeason Offered = !Inputs.bOriginalView && Inputs.bAvailable ? EAcSeason::Spring : EAcSeason::Default;
+		Inputs.ForceSpring = 1;
+		TestEqual(What + TEXT(": forced Spring honours Original View and the switch"), AcSeason::Resolve(Inputs),
+			Offered);
+		Inputs.ForceWinter = 1;
+		TestEqual(What + TEXT(": forced Spring takes precedence over forced Winter"), AcSeason::Resolve(Inputs),
+			Offered);
+		Inputs.ForceWinter = -1;
+		Inputs.ForceSpring = 0;
+		TestEqual(What + TEXT(": ForceSpring 0 forces Default"), AcSeason::Resolve(Inputs), EAcSeason::Default);
+		Inputs.ForceSpring = -1;
+		Inputs.Setting = EAcSeason::Spring;
+		TestEqual(What + TEXT(": a Spring setting resolves like Winter's"), AcSeason::Resolve(Inputs),
+			Inputs.bAvailable && !Inputs.bOriginalView && Inputs.bRemasteredWorldArt ? EAcSeason::Spring
+				: EAcSeason::Default);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonWinterPreloadGateTest,
+	"Mattekar.Seasons.Resolve.WinterPreloadGate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonWinterPreloadGateTest::RunTest(const FString&)
+{
+	FAcSeasonInputs Inputs;
+	Inputs.bRemasteredWorldArt = true;
+	TestFalse(TEXT("seasons not offered: nothing preloads"), AcSeason::CanShowWinter(Inputs));
+	Inputs.bAvailable = true;
+	TestTrue(TEXT("offered on a Remastered world: Winter can be picked, so it preloads even while Default"),
+		AcSeason::CanShowWinter(Inputs));
+	Inputs.bOriginalView = true;
+	TestTrue(TEXT("Original View is not gated: leaving it brings the chosen season back"),
+		AcSeason::CanShowWinter(Inputs));
+	Inputs.bRemasteredWorldArt = false;
+	TestFalse(TEXT("retail world art never shows Winter"), AcSeason::CanShowWinter(Inputs));
+	Inputs.ForceWinter = 1;
+	TestTrue(TEXT("forced Winter shows on any world art"), AcSeason::CanShowWinter(Inputs));
+	Inputs.bAvailable = false;
+	TestFalse(TEXT("the availability switch wins over the force"), AcSeason::CanShowWinter(Inputs));
 	return true;
 }
 
@@ -127,7 +169,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonTerrainCoverTest,
 bool FAcSeasonTerrainCoverTest::RunTest(const FString&)
 {
 	const TSet<int32> Full = {1, 3, 9, 14, 21};
-	const TSet<int32> Partial = {5, 7, 8};
+	const TSet<int32> Partial = {4, 5, 7, 8};
 	for (int32 Type = 0; Type < AcSeasonTerrainCover::TerrainTypeCount; ++Type)
 	{
 		const float Expected = Full.Contains(Type) ? 1.0f : Partial.Contains(Type) ? 0.5f : 0.0f;
@@ -171,7 +213,7 @@ bool FAcSeasonDomainPublishTest::RunTest(const FString&)
 	}
 
 	FAcSeasonInputs Winter;
-	Winter.bWinterSetting = true;
+	Winter.Setting = EAcSeason::Winter;
 	Winter.bAvailable = true;
 	Winter.bRemasteredWorldArt = true;
 	Domain->PublishInputsForTesting(Winter);
@@ -244,11 +286,11 @@ bool FAcSeasonEaseTest::RunTest(const FString&)
 	Domain->OnSeasonChanged().AddLambda([&Broadcasts](EAcSeason) { ++Broadcasts; });
 	Domain->ArmEaseForTesting();
 	FAcSeasonInputs Winter;
-	Winter.bWinterSetting = true;
+	Winter.Setting = EAcSeason::Winter;
 	Winter.bAvailable = true;
 	Winter.bRemasteredWorldArt = true;
 	FAcSeasonInputs Off = Winter;
-	Off.bWinterSetting = false;
+	Off.Setting = EAcSeason::Default;
 
 	// The first publish brings the switch and the rendition on, which snaps; the toggle after it eases.
 	Domain->PublishInputsForTesting(Off);
@@ -335,18 +377,23 @@ bool FAcSeasonMaterialDriverTest::RunTest(const FString&)
 	SeasonWinter.ParameterName = TEXT("SeasonWinter");
 	SeasonWinter.DefaultValue = 0.0f;
 	Collection->ScalarParameters.Add(SeasonWinter);
+	FCollectionScalarParameter SeasonSpring;
+	SeasonSpring.ParameterName = TEXT("SeasonSpring");
+	SeasonSpring.DefaultValue = 0.0f;
+	Collection->ScalarParameters.Add(SeasonSpring);
 	World->AddParameterCollectionInstance(Collection, false);
 
-	auto HeldWeight = [World, Collection]()
+	auto HeldValue = [World, Collection](const TCHAR* Parameter)
 	{
 		float Value = -1.0f;
 		const UMaterialParameterCollectionInstance* Instance = World->GetParameterCollectionInstance(Collection);
-		return Instance && Instance->GetScalarParameterValue(TEXT("SeasonWinter"), Value) ? Value : -1.0f;
+		return Instance && Instance->GetScalarParameterValue(Parameter, Value) ? Value : -1.0f;
 	};
+	auto HeldWeight = [&HeldValue]() { return HeldValue(TEXT("SeasonWinter")); };
 
 	UAcSeasonDomain* Domain = NewObject<UAcSeasonDomain>();
 	FAcSeasonInputs Winter;
-	Winter.bWinterSetting = true;
+	Winter.Setting = EAcSeason::Winter;
 	Winter.bAvailable = true;
 	Winter.bRemasteredWorldArt = true;
 	Domain->PublishInputsForTesting(Winter);
@@ -361,9 +408,17 @@ bool FAcSeasonMaterialDriverTest::RunTest(const FString&)
 	Domain->WriteMaterialDriverForTesting(*World, *Collection);
 	TestEqual(TEXT("the next tick writes Winter again"), HeldWeight(), 1.0f);
 
+	FAcSeasonInputs Spring = Winter;
+	Spring.Setting = EAcSeason::Spring;
+	Domain->PublishInputsForTesting(Spring);
+	Domain->WriteMaterialDriverForTesting(*World, *Collection);
+	TestEqual(TEXT("Spring writes SeasonSpring"), HeldValue(TEXT("SeasonSpring")), 1.0f);
+	TestEqual(TEXT("and SeasonWinter goes back to 0"), HeldWeight(), 0.0f);
+
 	Domain->PublishInputsForTesting(FAcSeasonInputs{});
 	Domain->WriteMaterialDriverForTesting(*World, *Collection);
 	TestEqual(TEXT("Default writes 0 back"), HeldWeight(), 0.0f);
+	TestEqual(TEXT("to both"), HeldValue(TEXT("SeasonSpring")), 0.0f);
 	return true;
 }
 
@@ -375,69 +430,173 @@ bool FAcSeasonSettingTest::RunTest(const FString&)
 {
 	UMattekarPlayerSettings* Settings = NewObject<UMattekarPlayerSettings>();
 	Settings->ResetPlayerFacingDefaults();
-	TestFalse(TEXT("Winter defaults to Off"), Settings->GetWinterEnabled());
+	TestEqual(TEXT("Season defaults to Off"), Settings->GetSeasonChoice(), EAcSeason::Default);
 	UAcSettingsModel* Model = NewObject<UAcSettingsModel>();
 	Model->SetCommitted(FMattekarLocalSettingsValues::FromSettings(*Settings));
-	Model->EditDraft().bWinterEnabled = true;
+	Model->EditDraft().Season = EAcSeason::Winter;
 	Model->RefreshDirty();
 	TestTrue(TEXT("a change marks the draft dirty"), Model->IsDirty());
 	Model->RestoreDraft();
-	TestFalse(TEXT("cancel restores Off"), Model->GetDraft().bWinterEnabled);
+	TestEqual(TEXT("cancel restores Off"), Model->GetDraft().Season, EAcSeason::Default);
 
-	Model->EditDraft().bWinterEnabled = true;
+	Model->EditDraft().Season = EAcSeason::Spring;
 	for (const int32 Preset : {0, 3})
 	{
 		Model->SetDraftOverallPreset(Preset);
-		TestTrue(FString::Printf(TEXT("Overall Quality %d leaves Winter"), Preset), Model->GetDraft().bWinterEnabled);
+		TestEqual(FString::Printf(TEXT("Overall Quality %d leaves the Season"), Preset), Model->GetDraft().Season,
+			EAcSeason::Spring);
 	}
 	Model->GetDraft().ApplyTo(*Settings);
-	TestTrue(TEXT("apply reaches the settings"), Settings->GetWinterEnabled());
+	TestEqual(TEXT("apply reaches the settings"), Settings->GetSeasonChoice(), EAcSeason::Spring);
 	Settings->ApplyNamedPresentationProfile(EMattekarPresentationProfile::Classic);
-	TestTrue(TEXT("a presentation profile leaves Winter"), Settings->GetWinterEnabled());
+	TestEqual(TEXT("a presentation profile leaves the Season"), Settings->GetSeasonChoice(), EAcSeason::Spring);
 
-	// The same UObject config serialization as the settings commit, in an isolated temporary cache.
-	FConfigCacheIni Cache(EConfigCacheType::Temporary);
-	const FString Filename(TEXT("SeasonSettingTest.ini"));
-	FConfigFile Empty;
-	Cache.SetFile(Filename, &Empty);
-	Settings->SaveConfig(CPF_Config, *Filename, &Cache, false);
-	UObject::FLoadConfigParams Load;
-	Load.ConfigSystem = &Cache;
-	Load.Filename = Filename;
-	Settings->ResetPlayerFacingDefaults();
-	Settings->LoadConfig(Load);
-	TestTrue(TEXT("Winter On round-trips"), Settings->GetWinterEnabled());
-	Settings->SetWinterEnabled(false);
-	Settings->SaveConfig(CPF_Config, *Filename, &Cache, false);
-	Settings->SetWinterEnabled(true);
-	Settings->LoadConfig(Load);
-	TestFalse(TEXT("Winter Off round-trips"), Settings->GetWinterEnabled());
-	Settings->SetWinterEnabled(true);
-	Cache.SetFile(Filename, &Empty);
-	Settings->ResetPlayerFacingDefaults();
-	Settings->LoadConfig(Load);
-	TestFalse(TEXT("a profile written before the key reads Off"), Settings->GetWinterEnabled());
-
+	// An unknown saved token presents Off and survives an Apply that leaves Season alone.
+	Settings->SetSeasonChoice(EAcSeason::Default, TEXT("Autumn"));
+	Model->SetCommitted(FMattekarLocalSettingsValues::FromSettings(*Settings));
+	Model->RestoreDraft();
+	TestEqual(TEXT("an unknown token presents Off"), Model->GetDraft().Season, EAcSeason::Default);
+	Model->GetDraft().ApplyTo(*Settings);
+	TestEqual(TEXT("an untouched Apply keeps the unknown token"), Settings->GetPreservedSeasonToken(),
+		FString(TEXT("Autumn")));
 	Model->SetDefaultsDraft();
-	TestFalse(TEXT("Reset to defaults restores Off"), Model->GetDraft().bWinterEnabled);
+	TestEqual(TEXT("Reset to defaults restores Off"), Model->GetDraft().Season, EAcSeason::Default);
+	TestTrue(TEXT("and drops the unknown token"), Model->GetDraft().PreservedSeasonToken.IsEmpty());
+	Model->RefreshDirty();
+	TestTrue(TEXT("so the reset is a change to save"), Model->IsDirty());
+	Settings->SetSeasonChoice(EAcSeason::Winter, TEXT("Autumn"));
+	TestTrue(TEXT("choosing a season drops the unknown token"), Settings->GetPreservedSeasonToken().IsEmpty());
+
+	// The switch off presents Default whatever is saved, and the saved choice is kept.
+	FAcSeasonInputs Unavailable;
+	Unavailable.Setting = Settings->GetSeasonChoice();
+	Unavailable.bRemasteredWorldArt = true;
+	TestEqual(TEXT("off the switch the world is Default"), AcSeason::Resolve(Unavailable), EAcSeason::Default);
+	TestEqual(TEXT("and the saved choice is untouched"), Settings->GetSeasonChoice(), EAcSeason::Winter);
+	return true;
+}
+
+/** A MattekarUser layer holding Lines (each "Key=Value") in the settings section, as read from disk. */
+static FConfigFile SeasonProfile(std::initializer_list<const TCHAR*> Lines)
+{
+	FString Text = FString::Printf(TEXT("[%s]\n"), MattekarPlayerSettingsCodec::SettingsSection);
+	for (const TCHAR* Line : Lines)
+	{
+		Text += Line;
+		Text += TEXT("\n");
+	}
+	FConfigFile File;
+	File.ProcessInputFileContents(Text, TEXT("SeasonProfile.ini"));
+	return File;
+}
+
+/** Whether Profile's legacy checkbox reads true. */
+static bool LegacyWinter(const FConfigFile& Profile)
+{
+	FString Value;
+	return Profile.GetString(MattekarPlayerSettingsCodec::SettingsSection, TEXT("bWinterEnabled"), Value) &&
+		FCString::ToBool(*Value);
+}
+
+/** Write Season (and PreservedToken) into Profile, serialize it as the settings commit does, and parse the bytes. */
+static FConfigFile SaveAndReread(FAutomationTestBase& Test, FConfigFile Profile, EAcSeason Season,
+	const FString& PreservedToken)
+{
+	MattekarSeasonChoice::Write(Profile, MattekarPlayerSettingsCodec::SettingsSection, Season, PreservedToken);
+	TArray<uint8> Bytes;
+	FString Error;
+	Test.TestTrue(TEXT("the candidate serializes"), MattekarPlayerSettingsCodec::SerializeConfigCandidate(
+		Profile, TEXT("SeasonProfile.ini"), nullptr, Bytes, Error));
+	const FUTF8ToTCHAR Converted(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()), Bytes.Num());
+	const FString Text(Converted.Length(), Converted.Get());
+	FConfigFile Reread;
+	Reread.ProcessInputFileContents(Text, TEXT("SeasonProfile.ini"));
+	return Reread;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonChoiceProfileTest,
+	"Mattekar.Seasons.Settings.SavedProfileCompatibility",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonChoiceProfileTest::RunTest(const FString&)
+{
+	const TCHAR* Section = MattekarPlayerSettingsCodec::SettingsSection;
+	auto Resolve = [Section](const FConfigFile& Profile)
+	{
+		return MattekarSeasonChoice::Resolve(Profile, Section, LegacyWinter(Profile));
+	};
+
+	// Profiles written before the Season choice: the old checkbox decides.
+	TestEqual(TEXT("an old true is Winter"), Resolve(SeasonProfile({TEXT("bWinterEnabled=True")})).Season,
+		EAcSeason::Winter);
+	TestEqual(TEXT("an old false is Off"), Resolve(SeasonProfile({TEXT("bWinterEnabled=False")})).Season,
+		EAcSeason::Default);
+	TestEqual(TEXT("a profile without either key is Off"), Resolve(SeasonProfile({})).Season, EAcSeason::Default);
+
+	// A valid token wins, including an explicit Off over an old true.
+	TestEqual(TEXT("explicit Off beats an old true"),
+		Resolve(SeasonProfile({TEXT("bWinterEnabled=True"), TEXT("SeasonChoice=Off")})).Season, EAcSeason::Default);
+	TestEqual(TEXT("a token is read without regard to case"), Resolve(SeasonProfile({TEXT("SeasonChoice=spring")})).Season,
+		EAcSeason::Spring);
+
+	// Saving writes the explicit token and mirrors the old checkbox only for Winter, through the standalone file.
+	const FConfigFile SpringSaved = SaveAndReread(*this, SeasonProfile({TEXT("bWinterEnabled=True")}), EAcSeason::Spring,
+		FString());
+	TestEqual(TEXT("Spring survives a restart"), Resolve(SpringSaved).Season, EAcSeason::Spring);
+	TestFalse(TEXT("an older build reads Spring as its checkbox off"), LegacyWinter(SpringSaved));
+	const FConfigFile WinterSaved = SaveAndReread(*this, SeasonProfile({}), EAcSeason::Winter, FString());
+	TestEqual(TEXT("Winter survives a restart"), Resolve(WinterSaved).Season, EAcSeason::Winter);
+	TestTrue(TEXT("an older build reads Winter as its checkbox on"), LegacyWinter(WinterSaved));
+	const FConfigFile OffSaved = SaveAndReread(*this, SeasonProfile({TEXT("bWinterEnabled=True")}), EAcSeason::Default,
+		FString());
+	FString OffToken;
+	TestTrue(TEXT("Off is written explicitly, never elided"), OffSaved.GetString(Section, TEXT("SeasonChoice"), OffToken) &&
+		OffToken == TEXT("Off"));
+	TestFalse(TEXT("and clears the old checkbox"), LegacyWinter(OffSaved));
+	// An older build that turned its checkbox back on cannot supersede the token on re-upgrade.
+	FConfigFile Downgraded = OffSaved;
+	Downgraded.SetString(Section, TEXT("bWinterEnabled"), TEXT("True"));
+	TestEqual(TEXT("the token outlives an older build's checkbox"), Resolve(Downgraded).Season, EAcSeason::Default);
+
+	// An unknown token presents Off and is kept verbatim until the choice changes.
+	const MattekarSeasonChoice::FResolved Unknown =
+		Resolve(SeasonProfile({TEXT("bWinterEnabled=True"), TEXT("SeasonChoice=Autumn")}));
+	TestEqual(TEXT("an unknown token presents Off"), Unknown.Season, EAcSeason::Default);
+	TestEqual(TEXT("and is preserved"), Unknown.PreservedToken, FString(TEXT("Autumn")));
+	const FConfigFile KeptUnknown = SaveAndReread(*this, SeasonProfile({TEXT("SeasonChoice=Autumn")}),
+		Unknown.Season, Unknown.PreservedToken);
+	FString KeptToken;
+	TestTrue(TEXT("a save that leaves Season alone writes it back"),
+		KeptUnknown.GetString(Section, TEXT("SeasonChoice"), KeptToken) && KeptToken == TEXT("Autumn"));
+	const FConfigFile ChangedUnknown = SaveAndReread(*this, SeasonProfile({TEXT("SeasonChoice=Autumn")}),
+		EAcSeason::Winter, Unknown.PreservedToken);
+	TestEqual(TEXT("choosing a season replaces it"), Resolve(ChangedUnknown).Season, EAcSeason::Winter);
+
+	// A legacy-only profile (a fresh object: no token, checkbox off) saves a token only while the choice differs
+	// from its checkbox, so a failed Apply's rollback to the committed season leaves it token-free again.
+	UMattekarPlayerSettings* Legacy = NewObject<UMattekarPlayerSettings>();
+	TestFalse(TEXT("a legacy-only profile is not explicit"), Legacy->HasExplicitSeasonChoice());
+	Legacy->SetSeasonChoice(EAcSeason::Spring);
+	TestTrue(TEXT("a changed choice is explicit"), Legacy->HasExplicitSeasonChoice());
+	Legacy->SetSeasonChoice(EAcSeason::Default);
+	TestFalse(TEXT("rolled back to the checkbox's season, it is not"), Legacy->HasExplicitSeasonChoice());
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonSettingsRowTest,
-	"Mattekar.UI.Settings.WinterRowFollowsSwitch",
+	"Mattekar.UI.Settings.SeasonRowFollowsSwitch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcSeasonSettingsRowTest::RunTest(const FString&)
 {
 	AddExpectedMessage(TEXT("is not a valid local player"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains,
 		-1, false);
-	IConsoleVariable* Available = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Seasons.Available"));
-	if (!TestNotNull(TEXT("the switch exists"), Available))
+	FAcConsoleVariableOverride Available;
+	if (!TestTrue(TEXT("the switch exists"), Available.Apply(TEXT("ac.Seasons.Available"), TEXT("0"))))
 	{
 		return false;
 	}
-	const int32 OriginalAvailable = Available->GetInt();
-	ON_SCOPE_EXIT { Available->Set(*FString::FromInt(OriginalAvailable), ECVF_SetByCode); };
+	ON_SCOPE_EXIT { Available.Restore(); };
 
 	FHudLayoutTestViewport Viewport;
 	UAcSettingsWidget* Widget = CreateWidget<UAcSettingsWidget>(Viewport.World, UAcSettingsWidget::StaticClass());
@@ -461,21 +620,31 @@ bool FAcSeasonSettingsRowTest::RunTest(const FString&)
 		Settings->SetPreviewSuspended(false);
 	};
 
-	Available->Set(TEXT("0"), ECVF_SetByCode);
 	Widget->ShowSettings(true, TEXT("Graphics"));
-	UWidget* Row = Widget->WidgetTree->FindWidget(TEXT("Winter"));
-	if (!TestNotNull(TEXT("the Graphics page has the Winter row"), Row))
+	UWidget* Row = Widget->WidgetTree->FindWidget(TEXT("Season"));
+	if (!TestNotNull(TEXT("the Graphics page has the Season row"), Row))
 	{
 		return false;
 	}
 	TestEqual(TEXT("off the switch the row is collapsed"), Row->GetVisibility(), ESlateVisibility::Collapsed);
-	Available->Set(TEXT("1"), ECVF_SetByCode);
+	Available.Set(TEXT("1"));
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Widget);
 	TestEqual(TEXT("on the switch it shows"), Row->GetVisibility(), ESlateVisibility::Visible);
-	Available->Set(TEXT("0"), ECVF_SetByCode);
+	Settings->AdjustDraftChoice(TEXT("Season"), 1);
+	TestEqual(TEXT("the first step from Off is Winter"), Model->GetDraft().Season, EAcSeason::Winter);
+	Settings->AdjustDraftChoice(TEXT("Season"), 1);
+	TestEqual(TEXT("Spring follows Winter"), Model->GetDraft().Season, EAcSeason::Spring);
+	TestEqual(TEXT("stepping leaves the applied choice alone"), Model->GetCommitted().Season, EAcSeason::Default);
+
+	Available.Set(TEXT("0"));
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Widget);
 	TestEqual(TEXT("turned off again it collapses on the next refresh"), Row->GetVisibility(),
 		ESlateVisibility::Collapsed);
+	Settings->AdjustDraftChoice(TEXT("Season"), -1);
+	TestEqual(TEXT("a hidden row cannot change the draft"), Model->GetDraft().Season, EAcSeason::Spring);
+	Available.Set(TEXT("1"));
+	Settings->AdjustDraftChoice(TEXT("Season"), -1);
+	TestEqual(TEXT("stepping back from Spring reaches Winter"), Model->GetDraft().Season, EAcSeason::Winter);
 	return true;
 }
 

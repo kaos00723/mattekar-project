@@ -5,8 +5,10 @@
 #include "AcSurfaceMaterialGeneratorLibrary.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Engine/Texture2D.h"
 #include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionCameraPositionWS.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
@@ -21,6 +23,8 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionShadingModel.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionPerInstanceFadeAmount.h"
 #include "Materials/MaterialExpressionTransformPosition.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
@@ -136,9 +140,9 @@ namespace AcBiomeP2AssetGenPrivate
 	 * Winter ground cover (ADR 0062, #7915): MPC_AcWorld.SeasonWinter times the instance's winter cover (custom
 	 * float 4, ACBD-HISM-v3; absent reads eligible) for the component's winter role (custom primitive float 1,
 	 * EAcBiomeWinterRole; absent reads none). Grass turns to straw and settles to about half its height so only
-	 * straw tips stand above settled snow; most ferns, herbs and weeds collapse onto their root and the rest stand
-	 * as pale dried stems; woody scrub mutes to a dry olive-brown; bright flowers collapse onto their root, a few
-	 * remaining as dull short stems. Grass and herb tips (their upper height above the root) take a hoar frost
+	 * straw tips stand above settled snow. Loads above one shorten and bury more tufts. Most ferns, herbs and
+	 * weeds collapse onto their root and the rest stand as pale dried stems. Woody scrub mutes to a dry
+	 * olive-brown. A few bright flowers remain as dull short stems. Grass and herb tips take a hoar frost
 	 * (#7943). Default writes 0 to SeasonWinter, so the colour is an exact
 	 * lerp(x, y, 0) and the offset an exact zero. Outside the surface tier gates: winter needs no weather tier.
 	 * The cull is staggered over the season's ease (ADR 0062 section 8): an instance goes once the weight passes its
@@ -147,7 +151,7 @@ namespace AcBiomeP2AssetGenPrivate
 	 */
 	static bool AddWinterGroundCover(UMaterial& Material, UMaterialParameterCollection& WorldCollection,
 		UMaterialExpressionLinearInterpolate& DustedColor, UMaterialExpression& Variation,
-		UMaterialExpression& Motion, UMaterialExpression*& OutOffset)
+		UMaterialExpression& Motion, UMaterialExpression& Rebase, UMaterialExpression*& OutOffset)
 	{
 		auto Create = [&Material](UClass* Class, int32 Y)
 		{
@@ -199,13 +203,14 @@ namespace AcBiomeP2AssetGenPrivate
 		UpPoint->Input.Expression = Up;
 
 		UMaterialExpressionCustom* Color = AddWinterCustom(Material, TEXT("Winter dormant ground cover"), TEXT(R"(
-float Winter=saturate(Season*Cover);
+float Winter=saturate(Season)*saturate(Cover);
 float R=round(Role);
 float Grass=R==1.0?1.0:0.0;
 float Woody=R==2.0?1.0:0.0;
-float Herb=R==4.0?1.0:0.0;
+float Herb=(R==4.0||R==5.0)?1.0:0.0;
 float L=dot(Surface,float3(0.2126,0.7152,0.0722));
 float3 Straw=L*float3(1.70,1.28,0.66);
+if(R==7.0) { return lerp(Surface,Straw,Winter); }
 float3 Dried=lerp(Straw,float3(0.20,0.16,0.10),0.5);
 float3 Muted=L*float3(1.30,1.08,0.78);
 float3 Target=Straw*Grass+Dried*Herb+Muted*Woody;
@@ -219,25 +224,92 @@ return lerp(Dormant,float3(0.74,0.77,0.82),Frost);
 			{TEXT("Role"), Role}, {TEXT("Position"), Position}, {TEXT("Origin"), Origin}, {TEXT("UpPoint"), UpPoint}}, 1500);
 		UMaterialExpressionCustom* Settle = AddWinterCustom(Material, TEXT("Winter ground cover settle and flower cull"),
 			TEXT(R"(
-float Winter=saturate(Season*Cover);
+float Winter=saturate(Season)*saturate(Cover);
 float R=round(Role);
-float Keep=R==1.0?0.5:R==2.0?0.9:R==3.0?0.6:R==4.0?0.85:1.0;
+float Deep=smoothstep(1.0,1.22,Cover);
+// Sink vertically at the local snow edge. Collapsing a partly covered runner to
+// its origin would stretch triangles back across the exposed mud.
+[branch] if(R==5.0||R==6.0)
+{
+    float3 Wind=R==5.0?Offset:float3(0,0,0);
+    [branch] if(Winter<=0.0) { return Wind; }
+    float Depth=length(Position-Camera);
+    float Sink=AcGroundPlantBurial(WSAdd(LWCPosition,WSPromote(Rebase.xyz)),Cover,Season,Depth);
+    float3 Axis=normalize(UpPoint-Origin);
+    return Wind-Axis*(max(0.0,dot(Position-Origin+Wind,Axis))+4.0)*Sink;
+}
+float Keep=R==1.0?lerp(0.5,0.15,Deep):R==2.0?0.9:R==3.0?0.6:R==4.0?0.85:1.0;
 float3 Axis=normalize(UpPoint-Origin);
 float Height=dot(Position-Origin,Axis);
 float3 Settled=Offset-Axis*(Height*(1.0-Keep)*Winter);
-float Share=R==3.0?0.82:R==4.0?0.7:0.0;
+float Share=R==1.0?0.78*Deep:R==3.0?0.82:R==4.0?0.7:0.0;
 float Cull=(Variation<Share*saturate(Season)&&Cover>0.5)?1.0:0.0;
 return lerp(Settled,Origin-Position,Cull);
 )"), {{TEXT("Offset"), &Motion}, {TEXT("Position"), Position}, {TEXT("Origin"), Origin},
 			{TEXT("UpPoint"), UpPoint}, {TEXT("Variation"), &Variation}, {TEXT("Season"), Season},
-			{TEXT("Cover"), Cover}, {TEXT("Role"), Role}}, 1700);
+			{TEXT("Cover"), Cover}, {TEXT("Role"), Role}, {TEXT("Rebase"), &Rebase},
+			{TEXT("Camera"), Create(UMaterialExpressionCameraPositionWS::StaticClass(), 2180)}}, 1700);
 		if (!Color || !Settle) { return false; }
+		Settle->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSeasonGroundPlants.ush"));
 		DustedColor.A.Connect(0, Color);
 		OutOffset = Settle;
 		return true;
 	}
 
-	UMaterial* BuildMaterial()
+	static bool ConnectSpringCards(UMaterial& Material, UTexture2D& Atlas,
+		UMaterialParameterCollection& WorldCollection, UMaterialExpressionMultiply& Pigment)
+	{
+		auto Create = [&Material](UClass* Class, int32 Y)
+		{
+			return UMaterialEditingLibrary::CreateMaterialExpression(&Material, Class, -1200, Y);
+		};
+		auto* Sample = Cast<UMaterialExpressionTextureSample>(Create(UMaterialExpressionTextureSample::StaticClass(), 0));
+		auto* Spring = Cast<UMaterialExpressionCollectionParameter>(
+			Create(UMaterialExpressionCollectionParameter::StaticClass(), 320));
+		auto* Fade = Cast<UMaterialExpressionPerInstanceFadeAmount>(
+			Create(UMaterialExpressionPerInstanceFadeAmount::StaticClass(), 400));
+		auto* Mask = Cast<UMaterialExpressionCustom>(Create(UMaterialExpressionCustom::StaticClass(), 480));
+		if (!Sample || !Spring || !Fade || !Mask)
+		{
+			return false;
+		}
+		Spring->Collection = &WorldCollection;
+		Spring->ParameterName = TEXT("SeasonSpring");
+		Spring->ParameterId = WorldCollection.GetParameterId(Spring->ParameterName);
+		if (!Spring->ParameterId.IsValid())
+		{
+			return false;
+		}
+		Material.BlendMode = BLEND_Masked;
+		Material.OpacityMaskClipValue = 0.33f;
+		Material.SetShadingModel(MSM_TwoSidedFoliage);
+		Sample->Texture = &Atlas;
+		Sample->SamplerType = SAMPLERTYPE_Color;
+		// Texture alpha cuts the silhouettes. Vertex alpha remains available for motion.
+		Mask->OutputType = CMOT_Float1;
+		Mask->Inputs.Reset();
+		for (const TCHAR* Name : {TEXT("Coverage"), TEXT("Spring"), TEXT("Fade")})
+		{
+			Mask->Inputs.AddDefaulted_GetRef().InputName = Name;
+		}
+		auto* Random = Cast<UMaterialExpressionPerInstanceRandom>(
+			Create(UMaterialExpressionPerInstanceRandom::StaticClass(), 550));
+		if (!Random)
+		{
+			return false;
+		}
+		Mask->Inputs.AddDefaulted_GetRef().InputName = TEXT("Gate");
+		Mask->Code = TEXT("return Coverage * smoothstep(.92 * Gate, .92 * Gate + .08, Spring) * saturate(Fade);");
+		return UMaterialEditingLibrary::ConnectMaterialExpressions(Sample, TEXT("RGB"), &Pigment, TEXT("A")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Sample, TEXT("A"), Mask, TEXT("Coverage")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Spring, FString(), Mask, TEXT("Spring")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Fade, FString(), Mask, TEXT("Fade")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Random, FString(), Mask, TEXT("Gate")) &&
+			UMaterialEditingLibrary::ConnectMaterialProperty(Mask, FString(), MP_OpacityMask) &&
+			UMaterialEditingLibrary::ConnectMaterialProperty(&Pigment, FString(), MP_SubsurfaceColor);
+	}
+
+	static UMaterial* BuildFoliageMaterial(UTexture2D* SpringAtlas)
 	{
 		UMaterialFunctionInterface* MotionFunction = LoadObject<UMaterialFunctionInterface>(
 			nullptr, BiomeMotionFunctionPath);
@@ -248,16 +320,17 @@ return lerp(Settled,Origin-Position,Cull);
 			UE_LOG(LogAcBiomeP2AssetGen, Error, TEXT("missing shared biome motion/world material dependency"));
 			return nullptr;
 		}
-		const FString PackageName = FString(AssetRoot) + TEXT("/M_BiomeFoliage");
+		const FString AssetName = SpringAtlas ? TEXT("M_SpringFlowers") : TEXT("M_BiomeFoliage");
+		const FString PackageName = FString(AssetRoot) + TEXT("/") + AssetName;
 		UMaterial* Material = LoadObject<UMaterial>(
-			nullptr, *(PackageName + TEXT(".M_BiomeFoliage")));
+			nullptr, *(PackageName + TEXT(".") + AssetName));
 		UPackage* Package = Material ? Material->GetPackage() : CreatePackage(*PackageName);
 		if (Package == nullptr) { return nullptr; }
 		const bool bCreated = Material == nullptr;
 		if (Material == nullptr)
 		{
 			Material = NewObject<UMaterial>(
-				Package, TEXT("M_BiomeFoliage"), RF_Public | RF_Standalone | RF_Transactional);
+				Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
 		}
 		if (Material == nullptr) { return nullptr; }
 		UAcSurfaceMaterialGeneratorLibrary::ClearExpressions(*Material);
@@ -422,7 +495,25 @@ return lerp(Settled,Origin-Position,Cull);
 		UMaterialExpressionCustom* HealthColor = Cast<UMaterialExpressionCustom>(
 			UMaterialEditingLibrary::CreateMaterialExpression(
 				Material, UMaterialExpressionCustom::StaticClass(), -80, 1100));
-		if (!Position || !Origin || !HealthColor) { return nullptr; }
+		UMaterialExpressionCollectionParameter* Spring = Cast<UMaterialExpressionCollectionParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				Material, UMaterialExpressionCollectionParameter::StaticClass(), -700, 1340));
+		// #8111: Spring aridity at the root, ACBD-HISM custom float 5 (SpringAridityCustomData). Absent data reads 0:
+		// the full green-up.
+		auto* Arid = Cast<UMaterialExpressionPerInstanceCustomData>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), -700, 1460));
+		if (!Position || !Origin || !HealthColor || !Spring || !Arid) { return nullptr; }
+		Arid->DataIndex = 5;
+		Arid->ConstDefaultValue = 0.0f;
+		Spring->Collection = WorldCollection;
+		Spring->ParameterName = TEXT("SeasonSpring");
+		Spring->ParameterId = WorldCollection->GetParameterId(Spring->ParameterName);
+		if (!Spring->ParameterId.IsValid())
+		{
+			UE_LOG(LogAcBiomeP2AssetGen, Error, TEXT("MPC_AcWorld has no SeasonSpring"));
+			return nullptr;
+		}
 		Position->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
 		Origin->Collection = WorldCollection;
 		Origin->ParameterName = TEXT("WorldOriginCm");
@@ -430,12 +521,18 @@ return lerp(Settled,Origin-Position,Cull);
 		HealthColor->OutputType = CMOT_Float3;
 		HealthColor->Description = TEXT("Soft lush-to-dry grass patches in absolute world space");
 		HealthColor->Inputs.Reset();
-		for (const TCHAR* Name : { TEXT("Position"), TEXT("Origin"), TEXT("BladeColor"), TEXT("TintedColor") })
+		for (const TCHAR* Name : { TEXT("Position"), TEXT("Origin"), TEXT("BladeColor"), TEXT("TintedColor"),
+			TEXT("Tip"), TEXT("Spring"), TEXT("Arid") })
 		{
 			FCustomInput& Input = HealthColor->Inputs.AddDefaulted_GetRef();
 			Input.InputName = Name;
 		}
+		FCustomOutput& Transmission = HealthColor->AdditionalOutputs.AddDefaulted_GetRef();
+		Transmission.OutputName = TEXT("BladeTransmission");
+		Transmission.OutputType = CMOT_Float3;
+		HealthColor->RebuildOutputs();
 		HealthColor->IncludeFilePaths.AddUnique(AcPrecisionField::IncludePath);
+		HealthColor->IncludeFilePaths.AddUnique(TEXT("/Plugin/AcBridge/Private/AcSpringMeadow.ush"));
 		HealthColor->Code = TEXT(R"(
 // The lattice is taken from the exact large-world position (#3975).
 FWSVector2 AbsoluteXY = WSSwizzle(WSAdd(LWCPosition, WSPromote(Origin.xyz)), 0, 1);
@@ -446,11 +543,32 @@ float Dry = smoothstep(0.52, 0.76, Patch);
 float3 Green = lerp(TintedColor, BladeColor * float3(0.70, 1.03, 0.78), Lush * 0.7);
 float Brightness = dot(BladeColor, float3(0.2126, 0.7152, 0.0722));
 float3 Straw = Brightness * float3(1.35, 0.87, 0.42);
-return lerp(Green, Straw, Dry * 0.95);
+float3 Grass = lerp(Green, Straw, Dry * 0.95);
+// Only short grass uses the two-sided foliage model. Keep its unconnected
+// transmission value (black) outside Spring.
+BladeTransmission = 0.0;
+[branch] if (Spring > 0.0)
+{
+	float3 Site = (Position.xyz + Origin.xyz) * 0.01;
+	float Stage = AcSeasonSpringStage(-Site.y, Site.z);
+	// The dry older clumps keep their dark roots and block more light, even
+	// among the first shoots. Reuse the health field and the turf patch.
+	float MeadowPatch = AcSpringMeadowPatch(AbsoluteXY);
+	float3 Shoot = AcSpringMeadowColor(Grass, Stage, MeadowPatch, Tip);
+	float Open = smoothstep(-0.16, 0.20, MeadowPatch) * (1.0 - 0.85 * Dry);
+	// Arid ground keeps its straw: only a faint fresh flush near the tips (#8111).
+	float Flush = Spring * AcSeasonSpringAridMeadow(Arid, Tip);
+	BladeTransmission = Flush * AcSpringBladeTransmission(Shoot, Stage, Tip, Open);
+	return lerp(Grass, Shoot, Flush);
+}
+return Grass;
 )");
 		if (!UMaterialEditingLibrary::ConnectMaterialExpressions(Position, FString(), HealthColor, TEXT("Position")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(Origin, FString(), HealthColor, TEXT("Origin")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), HealthColor, TEXT("BladeColor")) ||
+			!UMaterialEditingLibrary::ConnectMaterialExpressions(Color, TEXT("A"), HealthColor, TEXT("Tip")) ||
+			!UMaterialEditingLibrary::ConnectMaterialExpressions(Spring, FString(), HealthColor, TEXT("Spring")) ||
+			!UMaterialEditingLibrary::ConnectMaterialExpressions(Arid, FString(), HealthColor, TEXT("Arid")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(TintedColor, FString(), HealthColor, TEXT("TintedColor")))
 		{
 			return nullptr;
@@ -535,7 +653,7 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 		MaximumOffset->ParameterName = TEXT("BiomeMaximumOffsetCm");
 		MaximumOffset->DefaultValue = 0.0f;
 		UMaterialExpression* WinterOffset = nullptr;
-		if (!AddWinterGroundCover(*Material, *WorldCollection, *DustedColor, *StableVariation, *Motion, WinterOffset))
+		if (!AddWinterGroundCover(*Material, *WorldCollection, *DustedColor, *StableVariation, *Motion, *Origin, WinterOffset))
 		{
 			return nullptr;
 		}
@@ -559,7 +677,18 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 			return nullptr;
 		}
 		Material->TwoSided = true;
-		if (!ConnectGrassShading(Material, GrassVariation)) { return nullptr; }
+		if (SpringAtlas)
+		{
+			if (!ConnectSpringCards(*Material, *SpringAtlas, *WorldCollection, *CalibratedColor))
+			{
+				return nullptr;
+			}
+		}
+		else if (!ConnectGrassShading(Material, GrassVariation) ||
+			!UMaterialEditingLibrary::ConnectMaterialProperty(HealthColor, TEXT("BladeTransmission"), MP_SubsurfaceColor))
+		{
+			return nullptr;
+		}
 		Material->bUsedWithInstancedStaticMeshes = true;
 		if (!UAcSurfaceMaterialGeneratorLibrary::ComposeVegetationWeather(
 			Material, /*bTree=*/false, /*bGrassFoliage=*/true)) { return nullptr; }
@@ -569,4 +698,14 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 		if (bCreated) { FAssetRegistryModule::AssetCreated(Material); }
 		return SaveAsset(*Package, *Material) ? Material : nullptr;
 	}
+
+	UMaterial* BuildMaterial()
+	{
+		return BuildFoliageMaterial(nullptr);
+	}
+}
+
+UMaterial* UAcSurfaceMaterialGeneratorLibrary::BuildSpringFlowers(UTexture2D* Atlas)
+{
+	return Atlas ? AcBiomeP2AssetGenPrivate::BuildFoliageMaterial(Atlas) : nullptr;
 }

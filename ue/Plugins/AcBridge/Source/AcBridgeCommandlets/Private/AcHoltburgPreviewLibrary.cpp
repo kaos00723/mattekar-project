@@ -10,6 +10,7 @@
 #include "UObject/Package.h"
 #include "Misc/CoreMisc.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
 #include "MeshUVChannelInfo.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshOperations.h"
@@ -335,6 +336,7 @@ static UStaticMesh* CreatePreviewMesh(
 	}
 	const bool bAsset = !AssetPath.IsEmpty();
 	if (bAsset && ((!AssetPath.StartsWith(TEXT("/Game/Mattekar/RuntimeContent/HoltburgRoads/")) &&
+		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/Biome/P2/Spring/SM_")) &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Docks/")) &&
 		!bAuthoredPropAsset &&
 		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/MineralGeysers/SM_AmberGeyser") &&
@@ -446,6 +448,90 @@ UStaticMesh* UAcHoltburgPreviewLibrary::CreatePropMesh(
 	UMaterialInterface* Material, const FString& AssetPath, EAcPreviewVertexColorEncoding VertexColorEncoding)
 {
 	return CreatePreviewMesh(Vertices, Triangles, Colors, UVs, &Normals, Material, AssetPath, 0.0f, VertexColorEncoding);
+}
+
+UStaticMesh* UAcHoltburgPreviewLibrary::BuildAppleBlossom(const TArray<FAcPreviewMeshLod>& Levels,
+	const TArray<FAcBlossomShoot>& Shoots, UMaterialInterface* Material)
+{
+	if (!Material || Levels.Num() != 4 || Shoots.IsEmpty())
+	{
+		return nullptr;
+	}
+	TArray<FMeshDescription> Data;
+	Data.SetNum(Levels.Num());
+	TArray<const FMeshDescription*> Descriptions;
+	for (int32 Index = 0; Index < Levels.Num(); ++Index)
+	{
+		const FAcPreviewMeshLod& Level = Levels[Index];
+		if (Level.Normals.Num() != Level.Vertices.Num() || Level.PivotPhase.Num() != Level.Vertices.Num() ||
+			Level.Opening.Num() != Level.Vertices.Num() ||
+			!(Level.ScreenSize > 0.f && (Index == 0 ? Level.ScreenSize == 1.f : Level.ScreenSize < Levels[Index - 1].ScreenSize)))
+		{
+			return RefusePreviewMesh(TEXT("Invalid crown LOD attributes"));
+		}
+		FMeshDescription& Description = Data[Index];
+		FString Problem = PreviewGeometryProblem(Level.Vertices, Level.Triangles, Level.Colors, Level.UVs, 16000, 30000);
+		if (Problem.IsEmpty())
+		{
+			Problem = BuildPreviewDescription(Level.Vertices, Level.Triangles, Level.Colors, Level.UVs, &Level.Normals,
+				EAcPreviewVertexColorEncoding::Authored, Description);
+		}
+		if (!Problem.IsEmpty())
+		{
+			return RefusePreviewMesh(Problem);
+		}
+		FStaticMeshAttributes Attributes(Description);
+		TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+		UVs.SetNumChannels(4);
+		for (const FVertexInstanceID Corner : Description.VertexInstances().GetElementIDs())
+		{
+			const int32 Vertex = Description.GetVertexInstanceVertex(Corner).GetValue();
+			const FVector4& Pivot = Level.PivotPhase[Vertex];
+			UVs.Set(Corner, 3, FVector2f(Level.Opening[Vertex], 0.f));
+			UVs.Set(Corner, 1, FVector2f(Pivot.X, Pivot.Y));
+			UVs.Set(Corner, 2, FVector2f(Pivot.Z, Pivot.W));
+		}
+		Descriptions.Add(&Description);
+	}
+	UPackage* Package = CreateLoadedAssetPackage(TEXT("/Game/Mattekar/Rendition/Biome/P2/Spring/SM_AppleBlossom"));
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_AppleBlossom"), RF_Public | RF_Standalone);
+	Mesh->GetStaticMaterials().Emplace(Material, FName(TEXT("foliage")));
+	Mesh->SetNumSourceModels(Levels.Num());
+	Mesh->bAutoComputeLODScreenSize = false;
+	for (int32 Index = 0; Index < Levels.Num(); ++Index)
+	{
+		FStaticMeshSourceModel& Model = Mesh->GetSourceModel(Index);
+		Model.BuildSettings.bRecomputeNormals = false;
+		Model.BuildSettings.bUseFullPrecisionUVs = true;
+		Model.BuildSettings.bGenerateLightmapUVs = false;
+		Model.ScreenSize.Default = Levels[Index].ScreenSize;
+	}
+	UStaticMesh::FBuildMeshDescriptionsParams Params;
+	Params.bFastBuild = false;
+	Params.bBuildSimpleCollision = false;
+	Params.bCommitMeshDescription = true;
+	if (!Mesh->BuildFromMeshDescriptions(Descriptions, Params))
+	{
+		return nullptr;
+	}
+	auto AddSocket = [Mesh](FName Name, const FVector& Centre, const FString& Tag)
+	{
+		UStaticMeshSocket* Socket = NewObject<UStaticMeshSocket>(Mesh);
+		Socket->SocketName = Name;
+		Socket->RelativeLocation = Centre;
+		Socket->Tag = Tag;
+		Mesh->Sockets.Add(Socket);
+	};
+	AddSocket(FName(TEXT("AcBlossomCrown")), FVector::ZeroVector, TEXT("species=apple"));
+	for (int32 Index = 0; Index < Shoots.Num(); ++Index)
+	{
+		const FAcBlossomShoot& Shoot = Shoots[Index];
+		AddSocket(FName(*FString::Printf(TEXT("Shoot_%03d"), Index)), Shoot.Centre,
+			FString::Printf(TEXT("phase=%.6f;weight=%.6f;opening=%.6f"), Shoot.Phase, Shoot.Weight, Shoot.Opening));
+		AddSocket(FName(*FString::Printf(TEXT("Pivot_%03d"), Index)), Shoot.Pivot, FString());
+	}
+	FAssetRegistryModule::AssetCreated(Mesh);
+	return Mesh;
 }
 
 UStaticMesh* UAcHoltburgPreviewLibrary::CreatePreviewMeshLods(

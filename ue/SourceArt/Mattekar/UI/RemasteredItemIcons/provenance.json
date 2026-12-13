@@ -2,8 +2,8 @@
   "schema": "mattekar.art-asset.v1",
   "asset_id": "remastered-item-icons",
   "display_name": "Remastered item icons",
-  "authored_revision": 91,
-  "source_revision": "e907547b42f2c8038e22a5a87a9db730956611de",
+  "authored_revision": 92,
+  "source_revision": "04efca6f5ab3d6ead7cf20b27faf8c8619cca2f9",
   "status": "candidate",
   "provenance": "ProjectAuthored",
   "authors": [
@@ -36,6 +36,7 @@
     "source/assets/remastered-icons/batches/batch-110.json",
     "source/assets/remastered-icons/batches/batch-111-spell-chrome.json",
     "source/assets/remastered-icons/batches/batch-112-character.json",
+    "source/assets/remastered-icons/batches/batch-113-retired-skills.json",
     "source/assets/remastered-icons/batches/batch-12.json",
     "source/assets/remastered-icons/batches/batch-13-families.json",
     "source/assets/remastered-icons/batches/batch-14-portal-gems.json",
@@ -159,6 +160,26 @@
       }
     },
     {
+      "did": "06000160",
+      "file": "06000160.png",
+      "sha256": "ba41efd006047d78480df640f47203ce4fb2562966ae463756570f41919e95d0",
+      "texture": {
+        "file": "T_Icon_06000160.uasset",
+        "sha256": "661c319d7fa50624c1e2c43e6a38586232a4215b8dc20fd824bb0b7cddf9766a",
+        "size": 100022
+      }
+    },
+    {
+      "did": "06000162",
+      "file": "06000162.png",
+      "sha256": "4d57a94564569662d247213f134c7994fdfc2113b6894d4ae121c19a17735063",
+      "texture": {
+        "file": "T_Icon_06000162.uasset",
+        "sha256": "cc7c7a1f898bafd25ad09291770c48517ebfcc759e7e0b468954e0d51e8bcd72",
+        "size": 91482
+      }
+    },
+    {
       "did": "06000163",
       "file": "06000163.png",
       "sha256": "89df49aa196e8bda8fe34831bd644072e77c0e7ec321f275fc47d10e0276fd3a",
@@ -186,6 +207,16 @@
         "file": "T_Icon_06000165.uasset",
         "sha256": "7621f87e4709da81bc053eb05136e9ac84d597ffe9c90fa23543675eedc23d2f",
         "size": 93671
+      }
+    },
+    {
+      "did": "06000167",
+      "file": "06000167.png",
+      "sha256": "85306c2d3545fa0c2b52cb19bb1637a1beddf3c65b2c1fdd5e11222288240d86",
+      "texture": {
+        "file": "T_Icon_06000167.uasset",
+        "sha256": "ce4c224b38242d7f09bc4e6f3f0008c21b1e62c17b23ec5e2a32d68ff12148f5",
+        "size": 92616
       }
     },
     {
@@ -229,6 +260,16 @@
       }
     },
     {
+      "did": "0600016F",
+      "file": "0600016F.png",
+      "sha256": "d3642ebf012b3088448091c9886367998b5d7730f8727d7e7ab8d469112745cf",
+      "texture": {
+        "file": "T_Icon_0600016F.uasset",
+        "sha256": "4eb31ee0b279c06bf6a796158e4436b68d356f1c54807dbe5c38e5ffa2734d50",
+        "size": 97406
+      }
+    },
+    {
       "did": "06000170",
       "file": "06000170.png",
       "sha256": "eeb19295b34ec513996ec82437ca2398464e520961f87b99b115947a03c49443",
@@ -246,6 +287,36 @@
         "file": "T_Icon_06000173.uasset",
         "sha256": "e9cc7382dff5d6db5fbe865f19429df61d2ae414e151135cc5bd254c2a932ef8",
         "size": 104880
+      }
+    },
+    {
+      "did": "06000178",
+      "file": "06000178.png",
+      "sha256": "3d48aa2eef3b1f86e9abf14ab793fa3024827a40257b20c20a9b846a7100fea3",
+      "texture": {
+        "file": "T_Icon_06000178.uasset",
+        "sha256": "d6759b29e81dc35c414ac1fd6e7fdb1c01ccac24b74bfd35f73130e7b3a01d05",
+        "size": 93134
+      }
+    },
+    {
+      "did": "0600017B",
+      "file": "0600017B.png",
+      "sha256": "8983b8ec9a5408618fcbc8dfb6867c5bebb1c5e9037f01d077b436993c60bee1",
+      "texture": {
+        "file": "T_Icon_0600017B.uasset",
+        "sha256": "66a7b2db1aa281e2d93df8d89c42b31a8897c048b056a48d6cd955a07c557bb8",
+        "size": 90852
+      }
+    },
+    {
+      "did": "0600017C",
+      "file": "0600017C.png",
+      "sha256": "272e1bccb4493e79a9b23a2d358c5dc19b4cdd55460df49b1f712f51425b93b5",
+      "texture": {
+        "file": "T_Icon_0600017C.uasset",
+        "sha256": "33abe7ad3b47df0ec315cd7f6aeeb1fae1515ff14b327a2fdd7dd4a00f714153",
+        "size": 95670
       }
     },
     {
@@ -28551,6 +28622,16 @@
         "file": "T_Icon_06002051.uasset",
         "sha256": "34fb0fbeceb568d66fed8c40d98fd49d9cc4abcd2d0246d703cc2bc1fdea85f8",
         "size": 122577
+      }
+    },
+    {
+      "did": "06002052",
+      "file": "06002052.png",
+      "sha256": "2c1f53a83ff08e1ca19857366d2e77f83d43be5e3651d703036b8e6ae182ff0e",
+      "texture": {
+        "file": "T_Icon_06002052.uasset",
+        "sha256": "5b502d27d00fdd151895d43b68d376cc2c5d61fcb26312f9161087ea2c6895eb",
+        "size": 83656
       }
     },
     {

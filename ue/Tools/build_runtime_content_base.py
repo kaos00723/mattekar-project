@@ -504,6 +504,9 @@ def build_material(name, blend_mode, dissolve=False):
             compose_surface_weather(material, diffuse)
 
         quiet(material, "blend_mode", blend_mode)
+        if name == "M_RuntimeContentSurface":
+            import winter_ground_flowers
+            winter_ground_flowers.apply(material, authored=False)
         if clip_bucket:
             quiet(material, "translucency_pass", unreal.MaterialTranslucencyPass.MTP_BEFORE_STANDARD)
             quiet(material, "write_translucent_depth", clip_test)

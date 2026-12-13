@@ -46,6 +46,12 @@ bool FAcDatOutdoorTerrainTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("both sides of the seam use the patched height"), Height, 2300.0f);
 	TestTrue(TEXT("the untouched interior is still baked"), Streamer->GetTerrainVertex(West, 7, 5, Height, Type));
 	TestEqual(TEXT("the baked interior keeps its height"), Height, 0.0f);
+	TArray<FVector> PavingGrid;
+	if (TestTrue(TEXT("road paving reads the baked block's grid"), Streamer->GetTerrainGridPositions(West, PavingGrid)))
+	{
+		TestEqual(TEXT("road paving sits on the patched seam height"), PavingGrid[8 * Dimension + 5].Z, 2300.0);
+		TestEqual(TEXT("road paving keeps the baked interior"), PavingGrid[7 * Dimension + 5].Z, 0.0);
+	}
 
 	AcTerrainMeshRep::FTerrainLandblockGeometry Geometry;
 	if (!TestTrue(TEXT("build the plain runtime block"), Streamer->BuildTerrainLandblockGeometry(East, Geometry)))
@@ -55,6 +61,17 @@ bool FAcDatOutdoorTerrainTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("grid uses the native elevation"), Geometry.GridPositions[0].Z, 2300.0);
 	TestEqual(TEXT("full grid renders two triangles per cell"), Geometry.Triangles.Num(), 8 * 8 * 6);
 	TestFalse(TEXT("baked cuts are suppressed"), Geometry.bClipped);
+	// A present block with an unreadable grid drops its paving and says so, once; an absent block is silent.
+	constexpr uint32 Truncated = 0x1434;
+	FAcLandblockTerrain Short;
+	Short.Height.Init(0, 3);
+	Short.Terrain.Init(0, 3);
+	Streamer->WorldTerrain.Add(Truncated, Short);
+	AddExpectedMessage(TEXT("landblock 0x1434 has terrain"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1, false);
+	TestFalse(TEXT("an unreadable grid gives no paving grid"), Streamer->GetTerrainGridPositions(Truncated, PavingGrid));
+	TestFalse(TEXT("it stays unreadable"), Streamer->GetTerrainGridPositions(Truncated, PavingGrid));
+	TestFalse(TEXT("an absent block gives no paving grid"), Streamer->GetTerrainGridPositions(0x1534, PavingGrid));
 	Streamer->OnBridgeLost();
 	TestFalse(TEXT("bridge loss clears the cached placements"), Streamer->BlockHasSceneObjects(East));
 	TestTrue(TEXT("the installed terrain is available after bridge loss"), Streamer->GetTerrainVertex(East, 0, 5, Height, Type));

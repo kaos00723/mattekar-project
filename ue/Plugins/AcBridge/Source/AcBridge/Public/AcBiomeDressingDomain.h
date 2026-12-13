@@ -237,6 +237,7 @@ private:
 	friend class UAcBiomeResponsePresentationResolver;
 	friend class UAcBiomeMesoResolver;
 	friend class FAcBiomeWindCellTest;
+	friend class FAcSpringFlowerSitesTest;
 	friend class FAcBiomeBlockPlanTest;
 	friend class FAcBiomeGroundFieldsTest;
 	friend class FAcBiomeCoverageVariantsTest;
@@ -250,6 +251,7 @@ private:
 		EAcBiomeResponseClass ResponseClass = EAcBiomeResponseClass::Rigid;
 		/** Wind cell of a dense swaying group split for the wind budget; INDEX_NONE = whole block. */
 		int32 WindCell = INDEX_NONE;
+		int32 FlowerSlot = INDEX_NONE;
 		/** The lawn clump mesh (AcBiomeLawnClumps) the group draws its placements with;
 		 *  INDEX_NONE = the binding's mesh. */
 		int32 ClumpVariant = INDEX_NONE;
@@ -289,6 +291,8 @@ private:
 		TSharedPtr<const FAcBiomeFamilyDressingArtifact, ESPMode::ThreadSafe> FamilyDressing;
 		/** ADR 0049 ground-cover fields; null leaves every placement neutral. */
 		TSharedPtr<const FAcBiomeGroundFields, ESPMode::ThreadSafe> GroundFields;
+		int32 TerrainSide = 0;
+		TArray<uint8> FlowerTerrain;
 		TArray<uint8> RegionalGrassExclusion;
 		/** Town wear (ACBW), Remastered only; null leaves every placement unworn. */
 		TSharedPtr<const FAcTownWearArtifact> TownWear;
@@ -324,6 +328,16 @@ private:
 
 	struct FCommittedBlock
 	{
+		struct FFlowerGroup
+		{
+			TWeakObjectPtr<UInstancedStaticMeshComponent> Component;
+			int32 BindingIndex = INDEX_NONE;
+			int32 Slot = INDEX_NONE;
+			TArray<FVector> GrassScales;
+		};
+		TArray<FFlowerGroup> Flowers;
+		bool bFlowering = false;
+
 		struct FResponseGroup
 		{
 			TWeakObjectPtr<UInstancedStaticMeshComponent> Component;
@@ -396,6 +410,8 @@ private:
 		TArray<FAcBiomeDressingPlacement>& CompactPlacements, TArray<FGroupPlan>& OutGroups,
 		FString& OutError);
 	static void SortGroupPlans(const FBlockPlanInput& Input, TArray<FGroupPlan>& OutGroups);
+	static void SplitFlowerSlots(const FBlockPlanInput& Input, TArray<FGroupPlan>& Groups, int32 Limit);
+	void UpdateFlowers(uint32 Landblock, FCommittedBlock& Block);
 	bool StartBlock(uint32 Landblock, UWorld& World);
 	void AdvancePendingBlock();
 	/** Thin wrapper over MesoResolver->ResetMesoState(); kept so the inline test helpers and the
@@ -453,6 +469,12 @@ private:
 	/** Owns WPO on ground cover (issue #1604); cached at Initialize. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcVegetationWindDomain> VegetationWind = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcSeasonDomain> Season = nullptr;
+
+	UPROPERTY(Transient)
+	TMap<int32, TObjectPtr<UStaticMesh>> FlowerMeshes;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem = nullptr;

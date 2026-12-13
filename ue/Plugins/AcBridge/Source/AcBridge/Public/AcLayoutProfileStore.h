@@ -211,6 +211,9 @@ namespace AcLayoutProfileFormat
 	/** The panel whose entry carries `tabs`. */
 	inline constexpr const TCHAR* ChatPanelKey = TEXT("Chat");
 
+	/** An account token the store will name a directory by: 1-64 of [A-Za-z0-9_-]. */
+	ACBRIDGE_API bool IsSafeAccountToken(const FString& Token);
+
 	/** #2190: the `EffectPins` entry's pin list: 0-8 pins, names up to 64 characters. */
 	inline constexpr int32 MaxEffectPins = 8;
 	inline constexpr int32 MaxEffectPinNameLength = 64;
@@ -323,6 +326,13 @@ struct ACBRIDGE_API FAcLayoutCharacterProfile
 	uint32 Gid = 0u;
 	/** Its file's `character` name; never empty. */
 	FString Name;
+	/**
+	 * #8052: the account the profile belongs to, empty for the active account. Only the copy reads it: the
+	 * token is never shown, nor logged.
+	 */
+	FString AccountToken;
+	/** #8052: the account's name to show (AccountNames given to ListOtherAccountProfiles); empty when unknown. */
+	FString AccountName;
 };
 
 /**
@@ -346,6 +356,12 @@ public:
 	static FString DefaultRoot();
 	/** The legacy [Mattekar.HudLayout] seed: <Root>/Layout/legacy_hud_layout.json. */
 	static FString SeedPath(const FString& Root);
+	/**
+	 * #8052: the machine's layout for new accounts, <Root>/Layout/new_account_default.json. An account activated for
+	 * the first time on this machine (no <Root>/Accounts/<token> yet) starts from it (its default.json is written
+	 * from it, once), ahead of the legacy seed.
+	 */
+	static FString NewAccountDefaultPath(const FString& Root);
 
 	FAcLayoutProfileStore();
 
@@ -457,8 +473,22 @@ public:
 	bool ResetToGameDefault(FString& OutError);
 	/** Delete the character's file: every panel follows the account default again. */
 	bool RevertToAccountDefault(FString& OutError);
-	/** The character's profile becomes a copy of SourceGid's. */
-	bool CopyFromCharacter(uint32 SourceGid, FString& OutError);
+	/**
+	 * The character's profile becomes a copy of SourceGid's. #8052: SourceAccountToken names another account on
+	 * this machine (empty: this one). A copy from another account takes the panels the source followed from its
+	 * account default too and stops inheriting, so it resolves exactly as the source did; the source is never
+	 * changed.
+	 */
+	bool CopyFromCharacter(uint32 SourceGid, FString& OutError, const FString& SourceAccountToken = FString());
+	/**
+	 * #8052: the machine's layout for new accounts (NewAccountDefaultPath) becomes the character's resolved layout,
+	 * as Save as account default builds it. Nothing is written in a session read-only scope.
+	 */
+	bool SaveAsNewAccountDefault(FString& OutError);
+	/** #8052: new accounts start from the game default again (the file goes). */
+	bool ClearNewAccountDefault(FString& OutError);
+	/** #8052: a layout for new accounts is set on this machine (a file check). */
+	bool HasNewAccountDefault() const;
 	/**
 	 * The account default becomes the character's current (resolved) layout, keeping the
 	 * default's unknown top-level fields. Refused while the account default is a newer version.
@@ -486,6 +516,12 @@ public:
 	 * Empty when inactive or in a read-only account scope.
 	 */
 	TArray<FAcLayoutCharacterProfile> ListCharacterProfiles() const;
+	/**
+	 * #8052: the named character layouts of this machine's other accounts (every <Root>/Accounts/<token>/Layout but
+	 * the active one), by the same rules, each with its AccountToken and, from AccountNames (token to name), its
+	 * AccountName; sorted by account name, then name. Empty when inactive or in a read-only account scope.
+	 */
+	TArray<FAcLayoutCharacterProfile> ListOtherAccountProfiles(const TMap<FString, FString>& AccountNames) const;
 
 	/**
 	 * ADR 0046 P5 Edit HUD: open a session over the active profile. A change still waiting for its debounce
@@ -588,6 +624,10 @@ private:
 	/** Flush, scheduling a retry after Now on failure (Now < 0: after the current deadline). */
 	bool FlushPending(double Now);
 	void SeedAccountDefault();
+	/** The character's resolved layout as one document (Save as account default's), keeping Base's unknown fields. */
+	FAcLayoutDocument BuildResolvedDocument(const FAcLayoutDocument* Base) const;
+	/** <Root>/Accounts/<Token>/Layout. */
+	FString GetAccountLayoutDirectory(const FString& Token) const;
 	bool CanWriteCharacter() const;
 	/** Files may be written or deleted: a writable scope, and no session read-only scope. */
 	bool CanPublishFiles() const { return bScopeWritable && !bSessionReadOnly; }

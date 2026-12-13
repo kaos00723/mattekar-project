@@ -640,6 +640,7 @@ private:
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcActorWeatherOwnershipTest;
+	friend class FAcTerrainTierRefreshTest;
 	friend class FAcWorldMaterialWeatherSweepTest;
 	friend class FAcPresentationSurfaceTierTest;
 	friend class UAcSetupMeshResolver;

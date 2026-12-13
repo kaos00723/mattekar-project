@@ -38,6 +38,9 @@ namespace ACSetupWizard;
 ///   --remove-settings  with --uninstall --quiet: remove Saved\ and MattekarHost.cfg too
 ///   --save-logs        save a support zip for this install, then show it in Explorer
 ///   --game-data-folders  open the installed Setup to Game data folders (run by the front door)
+///   --prepare-dat-folder &lt;dir&gt;  the lobby's Prepare now (#8020): open Game data folders and prepare that
+///                      saved folder at once; exits 0 once it is prepared, 1 when the player closes Setup
+///                      without it prepared (a failure or cancel), 2 when no saved folder has that path.
 /// </summary>
 public partial class App : Application
 {
@@ -67,6 +70,7 @@ public partial class App : Application
                 case "--quiet": opts.Quiet = true; break;
                 case "--remove-settings": opts.RemoveSettings = true; break;
                 case "--game-data-folders": opts.GameDataFolders = true; break;
+                case "--prepare-dat-folder" when i + 1 < e.Args.Length: opts.PrepareDatFolder = e.Args[++i]; break;
                 case "--refresh-dat-stamps" when i + 1 < e.Args.Length: refreshDatStamps = e.Args[++i]; break;
                 case SupportLogs.Command: saveLogs = true; break;
             }
@@ -112,6 +116,11 @@ public partial class App : Application
         }
         else
         {
+            if (opts.PrepareDatFolder is not null)
+            {
+                // The lobby waits on the exit code, so the window decides it when it closes.
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            }
             win.Show();
         }
     }
@@ -134,4 +143,5 @@ public sealed class StartOptions
     public bool Quiet;                  // --quiet: an uninstall that asks nothing
     public bool RemoveSettings;         // --remove-settings: a quiet uninstall also removes Saved\ and the cfg
     public bool GameDataFolders;         // --game-data-folders: open the installed maintenance page
+    public string? PrepareDatFolder;     // --prepare-dat-folder: the lobby's Prepare now for this saved folder
 }

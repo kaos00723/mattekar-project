@@ -718,19 +718,79 @@ def _region_mask_samples(
     return [row for _, row in local_sample_rows], weighted_area
 
 
-def _emit_region(
-    region: dict[str, Any],
-    streams: _TileStreams,
+def _region_samples(
+    region: Mapping[str, Any],
+    blocks_by_word: Mapping[int, SourceBlock],
+    assignments: Mapping[int, array],
+    region_by_key: Mapping[tuple[bytes, int, int], Mapping[str, Any]],
+) -> tuple[bytes, int, int]:
+    """One region's joined ACWM mask-sample rows, their count, and its weighted water area."""
+    distances = _distance_field(
+        region["block"], region["ordinal"], blocks_by_word, assignments,
+    )
+    rows, weighted_area = _region_mask_samples(region, distances, region_by_key)
+    return b"".join(rows), len(rows), weighted_area
+
+
+# Fewer regions than this bake in this process: a pool's start-up costs more than it saves.
+PARALLEL_MIN_REGIONS = 32
+MAX_REGION_WORKERS = 8
+_WORKER_INPUTS: dict[str, Any] = {}
+
+
+def _slim_region(region: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields _region_samples reads, without the body's component (its whole sample list)."""
+    return {
+        "block": region["block"], "coverages": region["coverages"],
+        "region_id": region["region_id"], "region_index": region["region_index"],
+        "tile_index": region["tile_index"], "ordinal": region["body"]["component"].ordinal,
+        "body": {"body_id": region["body"]["body_id"], "body_index": region["body"]["body_index"]},
+    }
+
+
+def _init_region_worker(blocks_by_word, assignments, region_by_key) -> None:
+    _WORKER_INPUTS.update(blocks_by_word=blocks_by_word, assignments=assignments,
+                          region_by_key=region_by_key)
+
+
+def _region_samples_in_worker(region: Mapping[str, Any]) -> tuple[bytes, int, int]:
+    return _region_samples(region, _WORKER_INPUTS["blocks_by_word"],
+                           _WORKER_INPUTS["assignments"], _WORKER_INPUTS["region_by_key"])
+
+
+def _all_region_samples(
+    regions: Sequence[dict[str, Any]],
     blocks_by_word: Mapping[int, SourceBlock],
     assignments: Mapping[int, array],
     region_by_key: Mapping[tuple[bytes, int, int], dict[str, Any]],
+) -> list[tuple[bytes, int, int]]:
+    """Every region's mask samples, in region order. Each region is independent of the others, so
+    a whole world fans out across processes (issue #8044); the rows are the same either way. A pool
+    that cannot start or breaks falls back to baking here."""
+    slim = [_slim_region(region) for region in regions]
+    workers = min(os.cpu_count() or 1, MAX_REGION_WORKERS)
+    if len(regions) >= PARALLEL_MIN_REGIONS and workers > 1:
+        from concurrent.futures.process import BrokenProcessPool
+        from tools.biome import pool_lifeline
+        neighbors = {key: {"coverages": row["coverages"]} for key, row in region_by_key.items()}
+        try:
+            with pool_lifeline.pool(workers, _init_region_worker,
+                                    (blocks_by_word, assignments, neighbors)) as executor:
+                return list(executor.map(_region_samples_in_worker, slim,
+                                         chunksize=max(1, len(slim) // (workers * 4))))
+        except (BrokenProcessPool, OSError) as exc:
+            print(f"water reconstruction: worker pool failed ({type(exc).__name__}: {exc}); "
+                  "baking the regions in this process", file=sys.stderr, flush=True)
+    return [_region_samples(region, blocks_by_word, assignments, region_by_key) for region in slim]
+
+
+def _emit_region(
+    region: dict[str, Any],
+    samples: tuple[bytes, int, int],
+    streams: _TileStreams,
 ) -> None:
     """Append one region's mesh, mask and index rows to the streams; record its area and edges."""
     block = region["block"]
-    ordinal = region["body"]["component"].ordinal
-    distances = _distance_field(
-        block, ordinal, blocks_by_word, assignments,
-    )
 
     first_vertex = len(streams.vertices)
     first_seam = len(streams.seams)
@@ -744,12 +804,10 @@ def _emit_region(
     streams.tile_triangle_counts.append(len(tile_triangle_rows))
 
     first_sample = streams.mask_sample_count
-    local_sample_rows, weighted_area = _region_mask_samples(
-        region, distances, region_by_key,
-    )
-    streams.mask_samples.extend(b"".join(local_sample_rows))
-    streams.mask_sample_count += len(local_sample_rows)
-    sample_digest = _sha(b"".join(local_sample_rows))
+    sample_bytes, sample_count, weighted_area = samples
+    streams.mask_samples.extend(sample_bytes)
+    streams.mask_sample_count += sample_count
+    sample_digest = _sha(sample_bytes)
     streams.total_weighted_area += weighted_area
 
     minimum_x = block.block_x * CELL_SIDE * CELL_CENTIMETERS
@@ -1033,8 +1091,14 @@ def build_production(
     }
 
     streams = _TileStreams()
-    for region in regions:
-        _emit_region(region, streams, blocks_by_word, assignments, region_by_key)
+    samples = _all_region_samples(regions, blocks_by_word, assignments, region_by_key)
+    if len(samples) != len(regions):
+        _fail("water region sample count does not match the regions")
+    for index, region in enumerate(regions):
+        _emit_region(region, samples[index], streams)
+        # The stream now holds these rows; keep one whole-world copy, not two (it is ~280 MB).
+        samples[index] = None
+    del samples
 
     regions_by_body = {body["body_id"]: [] for body in bodies}
     for region in regions:

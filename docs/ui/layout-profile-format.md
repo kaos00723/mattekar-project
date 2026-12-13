@@ -12,14 +12,15 @@ Saved/Mattekar/Accounts/<account token>/Layout/
     default.json           the account default
     <GID %08X>.json        one character's profile, e.g. 50000014.json
     *.json.lkg             last-known-good copy of each, written by the store
-    legacy_seed.done       marker: this account was seeded from the legacy layout
+    legacy_seed.done       marker: a seed (new-account layout or legacy layout) was considered
 Saved/Mattekar/Layout/legacy_hud_layout.json   the one-time migration seed
+Saved/Mattekar/Layout/new_account_default.json the machine's layout for new accounts (#8052)
 ```
 
 The account token comes from `MATTEKAR_ACCOUNT_SCOPE` (`AcLocalSettingsScope::ResolveAccountScope`):
 `LocalDefault` for a manual or editor launch, `v1-<16 hex>` for a launcher-scoped account.
-An invalid token is a read-only scope: it uses the seed in memory as its account default
-and writes nothing. Every file is written through `AcUtil::AcWriteFileAtomically` (temporary,
+An invalid token is a read-only scope: it uses the layout for new accounts, else the seed, in
+memory as its account default and writes nothing. Every file is written through `AcUtil::AcWriteFileAtomically` (temporary,
 flush, rename), then copied to its `.lkg`.
 
 ## Document
@@ -478,6 +479,11 @@ same account can offer it by name in Settings > Interface > Copy Layout From (ne
   than the active character's that read as profiles (no `.lkg` recovery) and have a name, sorted by
   name; of two files with one name (a character deleted and made again), the newer. An unnamed or
   malformed file is not offered.
+- **Other accounts** (#8052, `ListOtherAccountProfiles`): the same listing for every other account
+  directory on the machine. Settings shows each as "<character> (<account>)", the account named as
+  the lobby names its saved account (its alias, else its user name, with " on <server>" when more
+  than one server is saved; the token is matched by deriving each saved account's scope). An account
+  the lobby does not know reads "another account". The token is never shown or logged.
 
 ## Resolution
 
@@ -493,15 +499,18 @@ overwrites a panel a character moved.
 | Reset to game default (Settings "Reset HUD Layout", `ac.Ui profile reset`, `ac.HudLayoutReset`) | The character file becomes `{"inherits": false, "panels": {}}` (with its `character` name). |
 | Revert to account default (Settings "Revert to Account Default", `ac.Ui profile revert`) | The character file and its `.lkg` are deleted. |
 | Save as account default (Settings "Save as Account Default", `ac.Ui profile save_default`) | `default.json` becomes the character's resolved layout, keeping its unknown top-level fields. The character file is unchanged. Refused while `default.json` is a newer version. |
-| Copy from another character (Settings "Copy Layout From", by name; `ac.Ui profile copy <gid>`) | The character file becomes a copy of that character's file, named for this character. |
+| Copy from another character (Settings "Copy Layout From", by name; `ac.Ui profile copy <gid>`) | The character file becomes a copy of that character's file, named for this character. From another account (#8052, Settings only), the panels the source followed from its own account default are copied in too and `inherits` becomes false, so the copy resolves exactly as the source did. The source's files are never changed. |
+| Use for new accounts (Settings "Use for New Accounts", #8052) | `Saved/Mattekar/Layout/new_account_default.json` becomes the character's resolved layout (as Save as account default builds it). |
+| Clear the new-account layout (Settings "Clear New Account Layout") | That file and its `.lkg` are deleted. |
 
 The actions work only in-world; out of world they are refused with "Enter the world to reset
 this character's layout." (or "...to change..."). The player's controls are Settings > Interface's
-"HUD Layout" rows (ADR 0046 P5-4): Edit HUD, then the four actions, each asking first in its row
+"HUD Layout" rows (ADR 0046 P5-4): Edit HUD, then the actions, each asking first in its row
 (the kit's inline confirmation; its yes runs it, its no or Escape keeps the layout) and
 running through `UAcUiWindowManager::RunLayoutProfileAction`. Out of world each is off with that
 refusal; Revert is off while the character has no layout of its own, Save while `default.json` is a
-newer version, and Copy while no other character of the account has a named layout. Edit
+newer version, Copy while no other character on the machine has a named layout, and Clear New
+Account Layout while none is set (that one is not listed in the rows' note). Edit
 HUD's own Reset (P5-1) is not this action: inside the session it clears `anchor`, `size`, `visible`, `scale`, `opacity` and `options` from
 each HUD element's character entry (copy-on-write, keeping chat tabs, effect pins, `detached` and unknown
 fields), leaves windows alone, and is written by Done or undone by Cancel. It keeps the spell bar's `spellBarMode` and `spellTabs`
@@ -561,3 +570,10 @@ once the seed exists, `default.json` is written from the seed (unless it exists)
 `default.json` is deleted later. The marker is written only when a seed was considered: an
 account activated while there is no seed (a fresh install, or a seed that could not be written
 yet) and no `default.json` gets no marker, so a seed written by a later launch still reaches it.
+
+The machine's layout for new accounts (#8052) is seeded the same way and comes first: an account
+activated for the first time on this machine (nothing of it saved yet under
+`Saved/Mattekar/Accounts/<token>/`) gets `default.json` from `new_account_default.json` when it
+exists, then the marker. Every activation makes the account's `Layout/` directory, so an account
+played before never takes it, whether or not it saved a layout, and a later change to it never
+reaches an account already seeded.

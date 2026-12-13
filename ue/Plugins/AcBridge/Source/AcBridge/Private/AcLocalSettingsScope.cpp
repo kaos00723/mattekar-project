@@ -110,6 +110,19 @@ FString AcLocalSettingsScope::DeriveInventoryCharacterScope(
 		TEXT("v2-%016llx"), static_cast<unsigned long long>(Value));
 }
 
+FString AcLocalSettingsScope::DeriveAccountScope(const FString& Host, uint16 Port, const FString& Account)
+{
+	// Same v1 scope as the hosted lobby, so switching the backend keeps per-account settings.
+	const FString Identity = FString::Printf(TEXT("%s:%u\n%s"), *Host, static_cast<uint32>(Port), *Account);
+	uint64 Hash = 14695981039346656037ull;
+	for (TCHAR Unit : Identity)
+	{
+		Hash ^= static_cast<uint16>(Unit >= TEXT('A') && Unit <= TEXT('Z') ? Unit + (TEXT('a') - TEXT('A')) : Unit);
+		Hash *= 1099511628211ull;
+	}
+	return FString::Printf(TEXT("v1-%016llx"), static_cast<unsigned long long>(Hash));
+}
+
 FAcLocalAccountScope AcLocalSettingsScope::ResolveAccountScope()
 {
 	FAcLocalAccountScope Result;

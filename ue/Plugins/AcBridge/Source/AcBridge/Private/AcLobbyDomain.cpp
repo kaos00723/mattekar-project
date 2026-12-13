@@ -151,6 +151,11 @@ void UAcLobbyDomain::Deinitialize()
 	}
 	Link.Reset();
 	LeaveNativeLobby();
+	if (PrepareProcess.IsValid())
+	{
+		// Setup goes on preparing on its own; the game only stops waiting for it.
+		FPlatformProcess::CloseProc(PrepareProcess);
+	}
 	Subsystem = nullptr;
 	Phase = EAcLobbyPhase::Inactive;
 }
@@ -162,6 +167,7 @@ void UAcLobbyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		return;
 	}
+	TickPrepareDatFolder();
 	if (IsNativeBackend())
 	{
 		TickNative();
@@ -258,7 +264,7 @@ bool UAcLobbyDomain::AllowsBridgeConnect() const
 
 bool UAcLobbyDomain::IsBusy() const
 {
-	return bCheckingDatStamps || Phase == EAcLobbyPhase::Connecting || Phase == EAcLobbyPhase::Waiting ||
+	return bCheckingDatStamps || PrepareProcess.IsValid() || Phase == EAcLobbyPhase::Connecting || Phase == EAcLobbyPhase::Waiting ||
 		Phase == EAcLobbyPhase::LoggingIn || Phase == EAcLobbyPhase::Ready ||
 		Phase == EAcLobbyPhase::ClientEnding || (bPreview && bPreviewBusy);
 }
@@ -267,6 +273,7 @@ void UAcLobbyDomain::SetStatus(const FText& Text, EAcUiTone Tone)
 {
 	StatusText = Text;
 	StatusTone = Tone;
+	PrepareDatDirectory.Reset();
 }
 
 void UAcLobbyDomain::LoseHost(const FText& Text)
@@ -925,6 +932,11 @@ bool UAcLobbyDomain::CanPlay(const FString& ServerId, const FString& AccountId, 
 		OutReason = NSLOCTEXT("MattekarLobby", "PlayHostLost", "The Mattekar launcher closed. Quit and start Mattekar again.");
 		return false;
 	}
+	if (PrepareProcess.IsValid())
+	{
+		OutReason = NSLOCTEXT("MattekarLobby", "PlayPreparing", "Mattekar Setup is preparing game data.");
+		return false;
+	}
 	if (Phase != EAcLobbyPhase::Idle || bCheckingDatStamps)
 	{
 		OutReason = Phase == EAcLobbyPhase::Connecting || Phase == EAcLobbyPhase::Waiting
@@ -966,66 +978,6 @@ bool UAcLobbyDomain::CanPlay(const FString& ServerId, const FString& AccountId, 
 bool UAcLobbyDomain::RequestPlay(const FString& ServerId, const FString& AccountId)
 {
 	return RequestPlayInternal(ServerId, AccountId, true);
-}
-
-bool UAcLobbyDomain::RefreshDatStamps(const FString& DatDirectory, const FString& ServerId, const FString& AccountId)
-{
-#if PLATFORM_WINDOWS
-	const FString InstallRoot = FPlatformMisc::GetEnvironmentVariable(TEXT("MATTEKAR_INSTALL_ROOT"));
-	FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
-	FPaths::NormalizeDirectoryName(Project);
-	const FString Version = FPaths::GetPath(FPaths::GetPath(Project));
-	const FString Setup = Version / TEXT("setup/MattekarSetup.exe");
-	if (InstallRoot.IsEmpty() || !FPaths::IsUnderDirectory(Version, InstallRoot / TEXT("versions")) ||
-		!FPaths::FileExists(Setup))
-	{
-		return false;
-	}
-	FString ArgumentDirectory = DatDirectory;
-	FPaths::NormalizeDirectoryName(ArgumentDirectory);
-	const FString Arguments = FString::Printf(TEXT("--refresh-dat-stamps \"%s\""), *ArgumentDirectory);
-	bCheckingDatStamps = true;
-	SetStatus(NSLOCTEXT("MattekarLobby", "CheckingDatStamps", "Checking game data..."), EAcUiTone::Normal);
-	const TWeakObjectPtr<UAcLobbyDomain> WeakThis(this);
-	Async(EAsyncExecution::ThreadPool, [WeakThis, Setup, Arguments, ServerId, AccountId]()
-	{
-		int32 ExitCode = 1;
-		const bool bVerified = FPlatformProcess::ExecProcess(*Setup, *Arguments, &ExitCode, nullptr, nullptr) &&
-			ExitCode == 0;
-		AsyncTask(ENamedThreads::GameThread, [WeakThis, bVerified, ServerId, AccountId]()
-		{
-			if (UAcLobbyDomain* Lobby = WeakThis.Get())
-			{
-				Lobby->bCheckingDatStamps = false;
-				if (Lobby->Phase == EAcLobbyPhase::Idle)
-				{
-					const bool bSameSelection = Lobby->Screen && Lobby->Screen->GetPlayServerId() == ServerId &&
-						Lobby->Screen->GetPlayAccountId() == AccountId;
-					if (!bSameSelection)
-					{
-						Lobby->SetStatus(FText::GetEmpty(), EAcUiTone::Normal);
-					}
-					else if (bVerified)
-					{
-						Lobby->SetStatus(FText::GetEmpty(), EAcUiTone::Normal);
-						Lobby->RequestPlayInternal(ServerId, AccountId, false);
-					}
-					else
-					{
-						Lobby->SetStatus(NSLOCTEXT("MattekarLobby", "PrepareDatFolder",
-							"This DAT folder has no prepared content. In Mattekar Setup, open Manage game data folders, "
-							"select it and choose Prepare now."), EAcUiTone::Negative);
-					}
-				}
-				Lobby->Broadcast();
-			}
-		});
-	});
-	Broadcast();
-	return true;
-#else
-	return false;
-#endif
 }
 
 bool UAcLobbyDomain::RequestPlayInternal(const FString& ServerId, const FString& AccountId, bool bRefreshDatStamps)

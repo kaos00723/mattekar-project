@@ -1,7 +1,9 @@
 #pragma once
 
 #include "AcRuntimeStaticMesh.h"
+#include "Containers/ArrayView.h"
 #include "Math/Color.h"
+#include "Misc/Optional.h"
 #include "Math/Transform.h"
 
 class FJsonObject;
@@ -77,6 +79,47 @@ namespace AcItemReplacement
 	/** For a material payload's directory name ("coif-leather"), the texture overrides it was authored for; false,
 	 *  leaving OutTextures empty, for any other name. */
 	bool FindMaterialTextures(const FString& Slug, TMap<uint32, uint32>& OutTextures);
+
+	/**
+	 * Weenie variants (props batch 24). Retail draws one simple model for very different items, telling them apart
+	 * only by palette or name: one lump is a sealed salvage bag, a snowball and a summoning gem. A registration row
+	 * can list weenies, each entry a payload authored for those weenie classes ({"directory": "snowball", "wcids":
+	 * [5762, 5763]}) or, with "retail": true and no directory, weenie classes that keep the Classic model. An object
+	 * of a listed class draws its entry whatever its texture set; any other draws as the row says without it. A
+	 * variant takes its object's palette like any payload.
+	 */
+	struct FWeenieVariant
+	{
+		/** The payload directory: its name in a registration row, a full path once registered; empty for retail. */
+		FString Directory;
+		/** The weenie classes that draw it, each listed once across the row. */
+		TArray<uint32> WeenieClassIds;
+		/** The remaster batch it came in; empty when the row names none. */
+		FString Batch;
+	};
+
+	/** A registration row's weenie variants ([{"directory": "snowball", "wcids": [5762], "batch": "props-batch-24"},
+	 *  {"retail": true, "wcids": [7701]}]), empty when it has none. False, leaving them empty, when they are
+	 *  malformed: on an alias; a directory that is not a payload name, OwnDirectory or named twice; an entry with both
+	 *  or neither of a directory and "retail": true; no weenie classes, or one that is not a positive integer or is
+	 *  listed twice. */
+	bool ReadWeenieVariants(const FJsonObject& Row, const FString& OwnDirectory, TArray<FWeenieVariant>& OutVariants);
+
+	/** The variant Variants names for WeenieClassId: set to its directory (empty for a retail entry), unset when no
+	 *  entry lists the class or the class is 0 (unknown). */
+	TOptional<FString> PickWeenieVariant(TConstArrayView<FWeenieVariant> Variants, uint32 WeenieClassId);
+
+	/** SetupId's registered variant for WeenieClassId as PickWeenieVariant gives it (a full path, or empty for
+	 *  retail); unset when it has none. */
+	TOptional<FString> FindWeeniePayload(uint32 SetupId, uint32 WeenieClassId);
+
+	/** The payload directory an object of SetupId and WeenieClassId draws under Retarget: its weenie variant when
+	 *  it has one, FindMaterialPayload's otherwise. Empty draws Classic. */
+	FString FindObjectPayload(uint32 SetupId, uint32 WeenieClassId, const TMap<uint32, uint32>& Retarget);
+
+	/** For a weenie variant's directory name ("snowball"), the weenie classes it was authored for; false for any
+	 *  other name. */
+	bool FindVariantWeenies(const FString& Slug, TArray<uint32>& OutWeenieClassIds);
 
 	/**
 	 * Alias surface tints (#3291). A surface map assumes the mapped surfaces look alike, as the Weeping set's do; an

@@ -71,6 +71,10 @@ void UMattekarPlayerSettings::ValidateValues()
 	{
 		NightMode = EAcNightMode::Moody;
 	}
+	if (SeasonChoice > EAcSeason::Spring)
+	{
+		SetSeasonChoice(EAcSeason::Default);
+	}
 	if (!StaticEnum<EAcDungeonMode>()->IsValidEnumValue(static_cast<int64>(DungeonMode)))
 	{
 		DungeonMode = EAcDungeonMode::Moody;
@@ -233,11 +237,19 @@ void UMattekarPlayerSettings::SetModernSettings(const FMattekarModernSettings& V
 	ModernSettings = Value;
 }
 
+void UMattekarPlayerSettings::SetSeasonChoice(EAcSeason Value, const FString& PreservedToken)
+{
+	SeasonChoice = Value;
+	// An unknown token only survives while the choice it presents (Off) is left alone.
+	PreservedSeasonToken = Value == EAcSeason::Default ? PreservedToken : FString();
+	bWinterEnabled = Value == EAcSeason::Winter;
+}
+
 void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 {
 	WeatherQuality = EAcWeatherQuality::High;
 	bSurfaceDetailEnabled = true;
-	bWinterEnabled = false;
+	SetSeasonChoice(EAcSeason::Default);
 	bAutoExposureEnabled = true;
 	bDepthOfFieldEnabled = true;
 	BrightnessEV = 0.0f;

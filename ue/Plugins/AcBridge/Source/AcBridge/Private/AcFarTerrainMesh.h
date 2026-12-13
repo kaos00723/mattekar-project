@@ -4,6 +4,7 @@
 #include "HAL/Platform.h"
 #include "Math/Color.h"
 #include "Math/Vector.h"
+#include "Math/Vector2D.h"
 #include "Templates/Function.h"
 
 /**
@@ -61,6 +62,10 @@ namespace AcFarTerrainMesh
 		TArray<FVector> Positions;
 		TArray<FVector> Normals;
 		TArray<FLinearColor> Colors;
+		/** UV0 carries meadow eligibility and local growth stage, independent of the live season. */
+		TArray<FVector2D> SpringMeadow;
+		/** UV1.x holds Spring's mean melt cover independently of Winter's capped alpha. */
+		TArray<FVector2D> MeltCoordinates;
 		TArray<int32> Triangles;
 	};
 
@@ -74,15 +79,22 @@ namespace AcFarTerrainMesh
 	 *  inside the world's 0..255 grid. */
 	uint64 DrawnBlocks(int32 TileX, int32 TileY, const FBlockRect& Window, const FBlockRect& Far);
 
-	/** Build a tile's drawn landblocks. Empty when none of them has terrain. */
+	/** #8111: Spring aridity at an absolute AC position in metres (UAcWorldStreamer::SampleSpringAridity). */
+	using FSpringArid = TFunctionRef<float(double AcXM, double AcYM)>;
+
+	/** Build a tile's drawn landblocks. Empty when none of them has terrain. Arid ground keeps only
+	 *  AcSeasonSpringAridMeadow of its meadow eligibility. */
+	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
+		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FTileMesh& Out);
+	/** The same with no arid ground. */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
 		FCoverAffinity CoverAffinity, FTileMesh& Out);
 
 	/** The flat colour of a terrain type, linear (the map's palette). */
 	FLinearColor TypeColor(uint8 Type);
 
-	/** A vertex's colour: RGB the type's flat colour, A its winter cover (CoverAffinity, sliding off steep ground as on
-	 *  the streamed terrain, AcSeasonCover.ush). Built once whatever the season; M_AcFarTerrain whitens RGB toward
-	 *  SettledSnowColor by A times the season's weight, so the far ground eases with the rest (ADR 0062 section 8). */
-	FLinearColor SeasonalTypeColor(uint8 Type, float CoverAffinity, float NormalZ);
+	/** RGB stores the terrain type's flat colour. BuildTile scales terrain affinity by latitude and elevation.
+	 *  Alpha stores that site cover clamped to [0, 1] and then multiplied by slope retention. M_AcFarTerrain
+	 *  scales alpha by the Winter weight. Spring reads its own mean from UV1.x (ADR 0062 section 8). */
+	FLinearColor SeasonalTypeColor(uint8 Type, float SiteCover, float NormalZ);
 }

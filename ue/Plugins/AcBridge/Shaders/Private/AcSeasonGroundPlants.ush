@@ -1,0 +1,18 @@
+#pragma once
+
+#include "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
+
+// Root load includes latitude and elevation. Match the terrain's wind and thaw at
+// each blade or leaf, including where one runner crosses several patches of mud.
+float AcGroundPlantBurial(FWSVector3 AbsoluteCm, float Load, float Winter, float ViewDepthCm)
+{
+    [branch] if (Winter <= 0.0 || Load <= 0.0)
+    {
+        return 0.0;
+    }
+    float3 position = WSDemote(AbsoluteCm);
+    float scale = AcSeasonSiteScale(-position.y * 0.01, position.z * 0.01);
+    FWSVector2 xy = WSSwizzle(AbsoluteCm, 0, 1);
+    float breakup = saturate((AcSeasonWindField(xy) - 0.5) * 2.2 + 0.5);
+    return AcSeasonPlantBurial(Load, scale, Winter, breakup, AcSeasonThawRetention(xy, scale, ViewDepthCm));
+}

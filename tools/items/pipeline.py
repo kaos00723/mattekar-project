@@ -35,6 +35,13 @@ takes one payload per texture set. Its own is published with --materials; each o
     py -m tools.items.pipeline payload 0x02000268 coif-chainmail --materials
     py -m tools.items.pipeline payload 0x02000268@leather coif-leather
 
+Weenie variants (weenie_variants.py): a Setup retail draws as unrelated things (the salvage bundle's lump is also
+the snowball) takes a payload per group of weenies, keyed <setup>@<variant> like a material, registered with
+--weenies; retail-weenies keeps a group Classic:
+
+    py -m tools.items.pipeline payload 0x020006FF@snowball snowball --weenies 5762,7701
+    py -m tools.items.pipeline retail-weenies 0x020006FF 49431
+
 The payload stage writes ue/SourceArt/Mattekar/Items/<slug>/ (the detail LOD's maps; the budget LOD's in
 lod1/) and registers the Setup in registrations.json. Those files are gitignored: release pins them in the
 tracked manifest.json and copies them into art-lab's release/items/, and tools/items/fetch_payloads.py fetches
@@ -144,7 +151,8 @@ def export_setup(key, fresh=False):
     gltf = work / f'setup_{setup}.gltf'
     if fresh or not gltf.exists():
         command = [str(DATPIPE), '--dat', str(ROOT / 'dat'), '--out', str(work), 'export', setup]
-        if material:
+        # A material draws in its texture set; a weenie variant in its weenie's, when refs --wcid named one.
+        if material and (work / 'material.json').is_file():
             from tools.items import materials
             command += ['--retexture', materials.retexture_argument(read_material(key))]
         subprocess.run(command, check=True, capture_output=True)
@@ -406,20 +414,30 @@ def payload_row(setup, slug, material, args, catalog, accepted, candidates):
     refit of a Setup with materials, keeps its materials), or for a material its Setup's own row with the material
     registered (materials.with_material). Refuses a slug another payload or material owns, and a material of a Setup
     with no payload of its own."""
-    from tools.items import materials
+    from tools.items import materials, weenie_variants
+    variant = bool(material and args.weenies)
     for each in (accepted, candidates):
         owner = payload_owner(each, slug)
         if owner and (owner != setup or material):
             raise SystemExit(f'payload directory {slug} is produced by {owner}; pick another slug')
         for row in each['items']:
             for entry in row.get('materials', []):
-                if entry['directory'] == slug and not (material and row['setup_id'] == setup):
+                if entry['directory'] == slug and not (material and not variant and row['setup_id'] == setup):
                     raise SystemExit(f'payload directory {slug} is a material of {row["setup_id"]}; pick another slug')
+            if slug in weenie_variants.directories(row) and not (variant and row['setup_id'] == setup):
+                raise SystemExit(f'payload directory {slug} is a weenie variant of {row["setup_id"]}; pick another slug')
     previous = next((row for row in catalog['items'] if row['setup_id'] == setup), {})
     if material:
         if not previous or 'alias_of' in previous:
             raise SystemExit(f'{setup} has no payload of its own yet: publish the one for its own textures first '
-                             f'(pipeline payload {setup} <slug> --materials)')
+                             f'(pipeline payload {setup} <slug>{"" if variant else " --materials"})')
+        if variant:
+            earlier = next((entry for entry in previous.get('weenies', []) if entry.get('directory') == slug), {})
+            try:
+                return weenie_variants.with_variant(previous, slug, weenie_variants.parse_wcids(args.weenies),
+                                                    args.batch or earlier.get('batch', ''))
+            except ValueError as error:
+                raise SystemExit(str(error))
         earlier = next((entry for entry in previous.get('materials', []) if entry['directory'] == slug), {})
         return materials.with_material(previous, slug, read_material(f'{setup}@{material}'),
                                        args.batch or earlier.get('batch', ''))
@@ -429,6 +447,8 @@ def payload_row(setup, slug, material, args, catalog, accepted, candidates):
                            (previous, accepted_row, candidate_row))
     if args.materials or 'materials' in previous:
         row['materials'] = previous.get('materials', [])
+    if 'weenies' in previous:
+        row['weenies'] = previous['weenies']
     return row
 
 
@@ -441,6 +461,9 @@ def cmd_payload(args):
         raise SystemExit('slug must be lowercase letter/digit words joined by single hyphens, at most 64 characters')
     if material and (args.candidate or args.finish_surface or args.materials):
         raise SystemExit('a material is published as it is: no --candidate, --finish-surface or --materials')
+    if args.weenies and not material:
+        raise SystemExit(f'a weenie variant is its own item key: pipeline payload {setup}@<variant> {args.slug} '
+                         '--weenies ...')
     accepted = read_catalog(ITEMS / 'registrations.json')
     alias = next((row['alias_of'] for row in accepted['items'] if row['setup_id'] == setup and 'alias_of' in row), None)
     if args.candidate and alias:
@@ -481,6 +504,24 @@ def cmd_payload(args):
     catalog['items'].sort(key=lambda other: other['setup_id'])
     write_json_atomic(catalog_path, catalog, indent=2, encoding='utf-8', newline='\n', trailing_newline=True)
     print(f'{"candidate" if args.candidate else "payload"} {target} registered for {key}')
+
+
+def cmd_retail_weenies(args):
+    """Keep the listed weenies of a Setup Classic (weenie_variants.with_retail) in the accepted catalog."""
+    from tools.items import weenie_variants
+    setup = setup_hex(args.setup)
+    catalog_path = ITEMS / 'registrations.json'
+    catalog = read_catalog(catalog_path)
+    row = next((row for row in catalog['items'] if row['setup_id'] == setup and 'alias_of' not in row), None)
+    if not row:
+        raise SystemExit(f'{setup} has no payload of its own to keep weenies Classic beside')
+    try:
+        updated = weenie_variants.with_retail(row, weenie_variants.parse_wcids(args.wcids))
+    except ValueError as error:
+        raise SystemExit(str(error))
+    catalog['items'] = [updated if other is row else other for other in catalog['items']]
+    write_json_atomic(catalog_path, catalog, indent=2, encoding='utf-8', newline='\n', trailing_newline=True)
+    print(f'{setup} keeps {args.wcids} Classic')
 
 
 def cmd_retag(args):
@@ -616,7 +657,13 @@ def main(argv=None):
                    help='draw the parts of one retail surface in an authored finish, kept by later refits: fullbright '
                    '(Classic\'s own emission instead of the Remastered glow, for dark wood retail marks luminous) or '
                    'retail (drop it); repeatable')
+    p.add_argument('--weenies', default='', metavar='WCID,...',
+                   help='publish a <setup>@<variant> key as a weenie variant: the listed weenies draw it in place of '
+                   "the Setup's own payload or materials (the snowball on the salvage bundle's Setup)")
     p.set_defaults(func=cmd_payload)
+    p = sub.add_parser('retail-weenies', help="keep some of a Setup's weenies Classic, whatever its payloads")
+    p.add_argument('setup'); p.add_argument('wcids', help='comma-separated weenie class ids')
+    p.set_defaults(func=cmd_retail_weenies)
     p = sub.add_parser('compare'); p.add_argument('setup'); p.add_argument('--run', default='')
     p.set_defaults(func=cmd_compare)
     p = sub.add_parser('alias'); p.add_argument('setup'); p.add_argument('slug'); p.set_defaults(func=cmd_alias)

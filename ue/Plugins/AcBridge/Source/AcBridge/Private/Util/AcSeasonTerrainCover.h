@@ -10,7 +10,7 @@
 namespace AcSeasonTerrainCover
 {
 	inline constexpr int32 TerrainTypeCount = AC_SEASON_TERRAIN_TYPES;
-	/** The table's two cover levels: grass, semi-barren rock and forest floor; and the broken cover on dirt. */
+	/** Grass, semi-barren rock and forest floor get full cover. Marsh flats and dirt get broken cover. */
 	inline constexpr float Full = 1.0f;
 	inline constexpr float Partial = 0.5f;
 

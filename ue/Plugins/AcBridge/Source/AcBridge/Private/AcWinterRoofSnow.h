@@ -31,6 +31,11 @@ public:
 	void Register(AActor& Placement, float Affinity, uint32 Seed);
 	/** Game thread, every streamer tick. */
 	void Tick(float WinterWeight, double NowSeconds, const FVector& Viewer);
+	/**
+	 * The slab's share of the season ease (#8097). It follows the ground's patch reveal, which starts about a
+	 * third of the way in, instead of switching on with the first frame of Winter.
+	 */
+	static float SeasonCover(float WinterWeight) { return FMath::SmoothStep(0.3f, 0.9f, WinterWeight); }
 
 	static constexpr const TCHAR* SlabTag = TEXT("MattekarWinterRoofSnow");
 

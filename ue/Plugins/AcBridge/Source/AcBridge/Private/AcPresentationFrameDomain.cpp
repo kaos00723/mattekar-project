@@ -3,6 +3,7 @@
 #include "AcBridgeInput.h"
 #include "AcBridgeReader.h"
 #include "AcBridgeSubsystem.h"
+#include "AcCreatureAppearance.h"
 #include "AcFrameContext.h"
 #include "AcNativeOriginalViewFrame.h"
 #include "Util/AcFrameMath.h"
@@ -19,10 +20,14 @@ namespace
 
 // #7292: creatures and players are movers; a bridge that still settles a pausing one as a static placement
 // (one built before the rule excluded them) must not give it a new lifetime each time it pauses or moves.
-static uint32 WithoutMoverStaticPlacement(uint32 Flags)
+// #7893: nor a corpse, which is drawn as its creature's rig. Settling half a second after it falls gave
+// it a new lifetime, and the mirror rebuilt its actor: the new rig read unposed until the character
+// domain posed it, and the grass patch under the corpse was measured afresh from that pose.
+static uint32 WithoutRigStaticPlacement(const AcObject& Object)
 {
-	return (Flags & (AC_OBJ_IS_CREATURE | AC_OBJ_IS_PLAYER)) != 0u
-		? Flags & ~static_cast<uint32>(AC_OBJ_STATIC_PLACEMENT) : Flags;
+	return (Object.flags & (AC_OBJ_IS_CREATURE | AC_OBJ_IS_PLAYER)) != 0u ||
+			Object.weenie_class_id == AcCorpseWeenieClassId
+		? Object.flags & ~static_cast<uint32>(AC_OBJ_STATIC_PLACEMENT) : Object.flags;
 }
 
 void UAcPresentationFrameDomain::Initialize(UAcBridgeSubsystem& Owner)
@@ -175,7 +180,7 @@ void UAcPresentationFrameDomain::TickDomain(const FAcFrameContextV2& Ctx, float 
 		const AcObject& Object = Ctx.Frame->objects[Index];
 		SeenObjectIds.Add(Object.object_id);
 		FLifetimeState& Lifetime = Lifetimes.FindOrAdd(Object.object_id);
-		const uint32 SourceFlags = WithoutMoverStaticPlacement(Object.flags);
+		const uint32 SourceFlags = WithoutRigStaticPlacement(Object);
 		const uint32 IdentityFlags = SourceFlags & IdentityFlagMask;
 		if (!Lifetime.bPresent || Lifetime.ObjectEpoch == 0 || Lifetime.SetupId != Object.setup_id ||
 			Lifetime.IdentityFlags != IdentityFlags)
@@ -505,7 +510,7 @@ bool FAcPresentationMoverStaticPlacementTest::RunTest(const FString&)
 	FMemory::Memzero(*Frame);
 	Frame->header.flags = AC_FRAME_IN_WORLD;
 	Frame->header.frame_index = 40;
-	Frame->header.object_count = 2;
+	Frame->header.object_count = 3;
 	AcObject& Creature = Frame->objects[0];
 	Creature.object_id = 0x80000201u;
 	Creature.cell_id = 0xA9B3001Fu;
@@ -517,6 +522,10 @@ bool FAcPresentationMoverStaticPlacementTest::RunTest(const FString&)
 	Fixture = Creature;
 	Fixture.object_id = 0x80000202u;
 	Fixture.flags = AC_OBJ_VISIBLE;
+	AcObject& Corpse = Frame->objects[2];
+	Corpse = Fixture;
+	Corpse.object_id = 0x80000203u;
+	Corpse.weenie_class_id = AcCorpseWeenieClassId;
 	FAcFrameContextV2 Context;
 	Context.Frame = Frame.Get();
 	Context.BridgeEpoch = 4;
@@ -531,13 +540,16 @@ bool FAcPresentationMoverStaticPlacementTest::RunTest(const FString&)
 	};
 	const uint64 CreatureEpoch = Tick()->Objects[0].ObjectEpoch;
 	const uint64 FixtureEpoch = Domain->GetPresentationFrame()->Objects[1].ObjectEpoch;
+	const uint64 CorpseEpoch = Domain->GetPresentationFrame()->Objects[2].ObjectEpoch;
 	Creature.flags |= AC_OBJ_STATIC_PLACEMENT;
 	Fixture.flags |= AC_OBJ_STATIC_PLACEMENT;
+	Corpse.flags |= AC_OBJ_STATIC_PLACEMENT;
 	const TSharedPtr<const FAcCoherentPresentationFrameV1, ESPMode::ThreadSafe> Settled = Tick();
 	TestEqual(TEXT("a pausing creature keeps its lifetime"), Settled->Objects[0].ObjectEpoch, CreatureEpoch);
 	TestEqual(TEXT("and is presented without the static placement"),
 		Settled->Objects[0].Object.flags & AC_OBJ_STATIC_PLACEMENT, 0u);
 	TestNotEqual(TEXT("a fixture that settles still gets a static lifetime"), Settled->Objects[1].ObjectEpoch, FixtureEpoch);
+	TestEqual(TEXT("a corpse that settles keeps its lifetime (#7893)"), Settled->Objects[2].ObjectEpoch, CorpseEpoch);
 	Creature.flags &= ~static_cast<uint32>(AC_OBJ_STATIC_PLACEMENT);
 	TestEqual(TEXT("moving again keeps it too"), Tick()->Objects[0].ObjectEpoch, CreatureEpoch);
 	return true;

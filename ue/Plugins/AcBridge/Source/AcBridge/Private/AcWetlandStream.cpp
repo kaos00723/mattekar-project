@@ -156,6 +156,8 @@ UAcRegionalSceneryData* FAcWetlandStream::Realize(UAcRegionalScenerySubsystem& O
 			Group.bCastContactShadow = false;
 			Group.bRootedWind = bSedge || bRunner || bSwath;
 			Group.bGrassFiber = bSwath;
+			// Runners and loose reeds/leaves lie on the soil. Slot 20 is raised driftwood.
+			Group.bLowGroundCover = bRunner || (Slot >= 12 && Slot < 20);
 		}
 		const double Angle = Yaw*(UE_DOUBLE_TWO_PI/65536.);
 		const double X = FMath::Cos(Angle), Y = FMath::Sin(Angle);

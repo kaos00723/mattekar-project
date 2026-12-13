@@ -913,6 +913,11 @@ bool UAcWaterDomain::HasDedicatedLandblock(uint32 Landblock) const
 		(*Staged)->SurfaceActor.IsValid();
 }
 
+bool UAcWaterDomain::UsesTerrainDerivedWater(uint32 Landblock) const
+{
+	return Candidate && Candidate->Artifacts && !Candidate->Artifacts->GetMask().FindRegionByLandblock(Landblock);
+}
+
 uint64 UAcWaterDomain::GetStagedLandblockBytes(uint32 Landblock) const
 {
 	check(IsInGameThread());

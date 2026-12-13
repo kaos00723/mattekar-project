@@ -81,7 +81,9 @@ float UAcWorldStreamer::BindWinterCapAffinity(UStaticMeshComponent& Mesh)
 		Exposure = AcWinterCap::CoverageExposure(Texel, Entry->RoofBaseM, Entry->RoofRangeM, Entry->bHasHeight,
 			static_cast<float>(Box.Max.Z / AcUtil::AcToUe));
 	}
-	const float Affinity = AcSurfaceMath::Clamp01(AcWinterCap::TerrainAffinity(BaseType, OverlayType, OverlayWeight) * Exposure);
+	const float SiteLoad = WinterPlacementLoad(AcWinterCap::TerrainAffinity(BaseType, OverlayType, OverlayWeight),
+		AcX, AcY);
+	const float Affinity = FMath::Min(SiteLoad, 1.0f) * Exposure;
 	// Zero is the default every reader already sees: only a snowy placement grows its primitive data.
 	if (Affinity > 0.0f)
 	{

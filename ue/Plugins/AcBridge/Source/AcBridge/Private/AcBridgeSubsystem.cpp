@@ -15,6 +15,7 @@
 #include "AcWeaponElementDomain.h"
 #include "AcSpellEffectDomain.h"
 #include "AcSpellWakeDomain.h"
+#include "AcSpringPetalDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcVegetationWindDomain.h"
 #include "AcCameraDomain.h"
@@ -293,6 +294,8 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Domains.Add(NewObject<UAcWeatherDomain>(this));
 	// #7944: winter breath reads the mirrored actors, the season, this frame's camera and the weather's wind.
 	Domains.Add(NewObject<UAcWinterBreathDomain>(this));
+	// #8031: spring petals read the season, the streamer's host trees and terrain, this frame's camera and the wind.
+	Domains.Add(NewObject<UAcSpringPetalDomain>(this));
 	// ADR 0029 P1: normalize mover/source-pose contacts once after Weather and before
 	// SurfaceResponse consumes them for snow. Later Biome/Water consumers read the same frame.
 	Domains.Add(NewObject<UAcEnvironmentInteractionDomain>(this));

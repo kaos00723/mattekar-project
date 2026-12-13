@@ -98,6 +98,7 @@ void UAcWorldStreamer::ReloadLocalWorldData()
 	TerrainGroundCache.Reset();
 	TerrainGroundCacheOrder.Reset();
 	CoverageTextureCache.Reset();
+	CoverageSeasonPending.Reset();
 	CoverageTextureRoots.Reset();
 	SceneObjectsBin = {};
 	SceneryBin = {};
@@ -175,6 +176,7 @@ void UAcWorldStreamer::Deinitialize()
 	TerrainGroundCacheOrder.Empty();
 	BakedTerrain->CloseCoverageWorld();
 	CoverageTextureCache.Empty();
+	CoverageSeasonPending.Empty();
 	TownWear.Reset();
 	TownWearTextures.Empty();
 	TownWearTextureRoots.Empty();
@@ -228,6 +230,7 @@ void UAcWorldStreamer::OnBridgeLost()
 	}
 	RestoreWorldDatEnvCells();
 	WorldDatOverlayGeneration = 0;
+	UnreadableTerrainGridWarned.Reset();
 	PendingDungeonMapStart = 0;
 	DrainRetiredStreamActors(RetiredActors, 0.0);
 	QueuedTerrainDistanceFieldBytes = 0;

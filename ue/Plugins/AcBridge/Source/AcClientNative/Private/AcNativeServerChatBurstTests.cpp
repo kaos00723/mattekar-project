@@ -112,10 +112,20 @@ bool FAcNativeDecalServerChatBurstTest::RunTest(const FString& Parameters)
 	Access::QueueServerText(*Worker, 'b', 10.0);
 	TestEqual(TEXT("the first line is answered late in its window"), Access::Answer(*Worker, Answered, true, 10.2),
 		EResult::Succeeded);
-	Access::Tick(*Worker, 10.45);
+	// The sidecar has been answering, so the window is the stall one (#8062).
+	Access::Tick(*Worker, 13.1);
 	TestEqual(TEXT("the next line still has its window"), Access::ServerLines(*Worker).Last(), FString(TEXT("z")));
-	Access::Tick(*Worker, 10.51);
+	Access::Tick(*Worker, 13.21);
 	TestEqual(TEXT("then it shows"), Access::ServerLines(*Worker).Last(), FString(TEXT("b")));
+	// A restarted host has answered nothing yet, so it gets the short window even after its predecessor answered.
+	const uint32 AnsweredBefore = Access::QueueServerText(*Worker, 'g', 14.0);
+	TestEqual(TEXT("the host answers"), Access::Answer(*Worker, AnsweredBefore, false, 14.0), EResult::Succeeded);
+	Access::Tick(*Worker, 14.0);
+	Worker->SetDecalHostActive(false);
+	Worker->SetDecalHostActive(true);
+	Access::QueueServerText(*Worker, 'h', 15.0);
+	Access::Tick(*Worker, 15.31);
+	TestEqual(TEXT("a restarted host gets the short window"), Access::ServerLines(*Worker).Last(), FString(TEXT("h")));
 	return true;
 }
 

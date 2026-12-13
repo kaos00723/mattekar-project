@@ -616,6 +616,11 @@ void UAcLobbyScreen::BuildFooter(UVerticalBox& Root)
 	UHorizontalBoxSlot* StatusSlot = Footer->AddChildToHorizontalBox(StatusText);
 	StatusSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	StatusSlot->SetVerticalAlignment(VAlign_Center);
+	PrepareDatFolderButton = AcLobbyButton(*WidgetTree, TEXT("LobbyPrepareDatFolder"),
+		NSLOCTEXT("MattekarLobby", "PrepareDatFolderAction", "Prepare now"), EAcUiButtonRole::Secondary);
+	PrepareDatFolderButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandlePrepareDatFolder);
+	PrepareDatFolderButton->SetVisibility(ESlateVisibility::Collapsed);
+	Footer->AddChildToHorizontalBox(PrepareDatFolderButton)->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
 	// #7714: quiet, so Play is the action that reads first.
 	SettingsButton = AcLobbyButton(*WidgetTree, TEXT("LobbySettings"),
 		NSLOCTEXT("MattekarLobby", "Settings", "Settings"), EAcUiButtonRole::Ghost);

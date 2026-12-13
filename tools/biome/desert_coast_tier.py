@@ -253,6 +253,10 @@ def refresh(assets, target, workers=None):
     if current(target, identity):
         print("Desert coast tier is current; skipping the bake", flush=True)
         return
+    from tools.biome import tier_file_cache
+    shared = tier_file_cache.region_tier("tools.biome.desert_coast_tier", CONTENT_PATH, identity)
+    if shared.fetch(target, lambda path: current(path, identity)):
+        return
     started = time.monotonic()
     from tools.biome import scenery_footprints_v1
     from tools.biome.wetland_world import WetlandWorld
@@ -333,6 +337,7 @@ def refresh(assets, target, workers=None):
         if not current(output, identity) or source_identity(assets) != identity:
             raise ValueError("Desert coast source or output changed during bake")
         output.replace(target)
+    shared.publish(target)
     elapsed = time.monotonic() - started
     print(
         f"Published {pages} coastal landblocks, {target.stat().st_size:,} bytes in {elapsed:.1f}s",

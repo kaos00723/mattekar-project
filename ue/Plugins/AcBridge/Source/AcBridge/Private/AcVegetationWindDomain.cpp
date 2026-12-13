@@ -70,22 +70,21 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// raised to take in the wake's stretch (AcVegetationWind::WakeRadiusCm), and dropped back the tick after. Not
 	// where wind is off by choice (a zero radius) or already unlimited (the -1 baseline).
 	const bool bWakes = !Wakes.Slots.IsEmpty() && GroundCoverRadius > 0.0f;
-	constexpr uint32 Slices = 32;
+	constexpr uint32 Slices = AcVegetationWind::ShadowRefreshSlices;
 	const uint32 Slice = SliceTick++ % Slices;
 	// The effective season changes before the first leaf falls on ease-in. Follow the material
 	// weight instead. Refresh one slice of cached casters per tick -- crowns and seasonal ground
-	// cover such as the winter fern's opacity mask -- and all casters at either endpoint
-	// (including a snap), since the MPC alone does not invalidate virtual shadow pages.
-	const float WinterWeight = Season ? Season->GetWinterWeight() : 0.0f;
-	const bool bWeightChanged = WinterWeight != LastWinterWeight;
-	const bool bSettled = bWeightChanged && (WinterWeight == 0.0f || WinterWeight == 1.0f);
-	LastWinterWeight = WinterWeight;
-	uint32 Index = 0;
+	// cover such as the winter fern's opacity mask -- while it eases and for one sweep after it
+	// settles (#8049), since the MPC alone does not invalidate virtual shadow pages.
+	// Winter and Spring ease through zero. Opposite signs make a direct snap
+	// from one to the other visible even when both are at full strength.
+	const float SeasonPhase = Season ? Season->GetWinterWeight() - Season->GetSpringWeight() : 0.0f;
+	const bool bRefreshShadows = ShadowRefresh.Advance(SeasonPhase);
 	for (auto It = Tracked.CreateIterator(); It; ++It)
 	{
-		const bool bInSlice = Index++ % Slices == Slice;
+		const bool bInSlice = It.Value().Slice == Slice;
 		const bool bInPass = bFullPass || bInSlice;
-		if (!bInPass && !bSettled && !bWakes && WakeRaised.IsEmpty())
+		if (!bInPass && !bWakes && WakeRaised.IsEmpty())
 		{
 			continue;
 		}
@@ -100,7 +99,7 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		{
 			continue;
 		}
-		if ((bSettled || (bWeightChanged && bInSlice)) &&
+		if (bRefreshShadows && bInSlice &&
 			Mesh->CastShadow && Mesh->bCastDynamicShadow)
 		{
 			Mesh->MarkRenderStateDirty();
@@ -170,7 +169,9 @@ void UAcVegetationWindDomain::AddGroundCover(UStaticMeshComponent& Mesh, bool bV
 
 void UAcVegetationWindDomain::Track(UStaticMeshComponent& Mesh, const FTracked& Entry)
 {
-	Tracked.Add(&Mesh, Entry);
+	FTracked& Stored = Tracked.Add(&Mesh, Entry);
+	// A new proxy already draws the current season, so a caster tracked mid-sweep needs no refresh of its own.
+	Stored.Slice = NextSlice++ % AcVegetationWind::ShadowRefreshSlices;
 	// Resolve now so a newly streamed block never draws one frame of far-away wind.
 	FVector Camera{FVector::ZeroVector};
 	if (FindCameraLocation(Mesh.GetWorld(), Camera))
@@ -192,4 +193,22 @@ void UAcVegetationWindDomain::Apply(UStaticMeshComponent& Mesh, const FTracked& 
 	Mesh.SetWorldPositionOffsetDisableDistance(
 		AcVegetationWind::EngineDisableDistance(Setting.DisableDistanceCm, AcVegetationWind::EngineDistanceScale()));
 	Mesh.SetEvaluateWorldPositionOffset(Setting.bEvaluate);
+}
+
+bool AcVegetationWind::FSeasonShadowRefresh::Advance(float Weight)
+{
+	const bool bChanged = Weight != LastWeight;
+	LastWeight = Weight;
+	if (bChanged)
+	{
+		// Settling (or snapping) at an endpoint starts one full sweep; easing on again ends any sweep, since the ease
+		// refreshes a slice every tick itself.
+		SettleTicksLeft = Weight == 0.0f || FMath::Abs(Weight) == 1.0f ? ShadowRefreshSlices : 0;
+	}
+	if (SettleTicksLeft > 0)
+	{
+		--SettleTicksLeft;
+		return true;
+	}
+	return bChanged;
 }

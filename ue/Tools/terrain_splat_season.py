@@ -1,13 +1,14 @@
-"""Settled seasonal snow on the terrain masters (ADR 0062, #7912).
+"""Seasonal ground on the terrain masters (ADR 0062).
 
 Winter lays a static snow cover over the finished dry ground, on the colour entering Classic water, so it is present
 at login in clear weather with no simulation history and shows whatever the Weather Effects / Surface Detail tiers
 are. The loose cover comes from AcSeasonCover.ush, the table and mask math the C++ readers (season domain, far terrain,
-tests) include: the two blended terrain types' cover x road clearance x slope retention x baked sky exposure (only
+tests) include: the terrain blend's site cover x road clearance x slope retention x baked sky exposure (only
 where that coverage is valid), shaped by world-stable breakup noise so scoured patches and straw show through partial
 cover. On cleared roads the same exposure and site weight allow packed snow and wet wheel ruts (#7944).
-MPC_AcWorld.SeasonWinter (written only by UAcSeasonDomain) is 0 in Default, where the node returns the ground
-unchanged and every hookup of its Cover output reduces to today's value (x * 1, lerp(x, y, 0), max(x, 0)).
+Spring lays scattered alpine remnants over the dry meadow colour. UAcSeasonDomain writes both weights
+to MPC_AcWorld. Both are 0 in Default, where the node returns the ground unchanged and every hookup of its Cover
+output reduces to today's value (x * 1, lerp(x, y, 0), max(x, 0)).
 
 The streamed splat (M_AcTerrainSplat) and every regional copy of it (the wetland, tundra, desert coast, barren
 mountain and Direlands masters, which duplicate the splat once and then compose over their own copy) take the same
@@ -23,11 +24,15 @@ simulated depth is ever forced."""
 import unreal
 
 import precision_field
+from holtburg_ground_material import DESCRIPTION as TOWN_GROUND_DESCRIPTION
 from material_graph_edit import batch, quiet, require_no_play_session
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints
+from terrain_splat_water import SHORE_ICE_INCLUDE, shallow_water_code
 from winter_road import SLUSH_HLSL
 
 SEASON_COVER_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+SEASON_THAW_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
+SPRING_MEADOW_INCLUDE = "/Plugin/AcBridge/Private/AcSpringMeadow.ush"
 WORLD_MPC = "/Game/Mattekar/RuntimeContent/MPC_AcWorld.MPC_AcWorld"
 SNOW_DESCRIPTION = "ADR 0062 settled winter snow (AcSeasonCover.ush)"
 WATER_DESCRIPTION_KEY = "wet bank rim"
@@ -40,50 +45,142 @@ SETTLED_SNOW_HLSL = """
 Cover = 0.0;
 SnowRoughness = AC_SNOW_ROUGHNESS;
 Glint = float3(0.0, 0.0, 0.0);
+// AbsXY is origin-restored UE cm (north is -Y). The streamer only rebases horizontally.
+float HeightM = WSDemote(GetWorldPosition(Parameters)).z * 0.01;
 float W = saturate(Winter);
-[branch] if (W <= 0.0)
+[branch] if (W <= 0.0 && Spring <= 0.0)
 {
     return Ground;
 }
 float Affinity = AcSeasonTypeAffinity(BaseType, OverType, OverWeight);
+[branch] if (Spring > 0.0)
+{
+    float Stage = AcSeasonSpringStage(-AbsXY.y * 0.01, HeightM);
+    // The town pass has already laid the packed earth on top of the turf.
+    float Unworn = 1.0 - smoothstep(0.025, 0.55, TownWear);
+    // Arid ground keeps its straw (#8111): the block's four aridity corners, read bilinearly in landblock units.
+    float2 AridUV = saturate(float2(AbsXY.x, -AbsXY.y) * (1.0 / 19200.0) - SpringAridOrigin.xy);
+    float Arid = lerp(lerp(SpringArid.x, SpringArid.y, AridUV.x), lerp(SpringArid.z, SpringArid.w, AridUV.x), AridUV.y);
+    Unworn *= AcSeasonSpringAridMeadow(Arid, 0.0);
+    float3 Turf = AcSpringTurf(Ground, Spring * Unworn, Stage, LWCAbsXY, PixelDepth,
+        BaseType, OverType, OverWeight, RoadWeight, RoadCov, NormalWS.z);
+    float Load = AcSeasonSiteCover(Affinity, -AbsXY.y * 0.01, HeightM);
+    float Mean = AcSeasonMeltMean(Load, HeightM, NormalWS.y, NormalWS.z);
+    float Open = AcSeasonCoverPotential(Spring, Mean, AcSeasonRoadClearance(RoadWeight, RoadCov),
+        1.0, SkyOpen, CoverageValid);
+    [branch] if (Open <= 0.0)
+    {
+        return Turf;
+    }
+    // Old snow persists in folds and on cool, shaded slopes. The terrain collection
+    // channel picks out hollows at the foot of a slope. Keep the whole road clear.
+    float Detail = 1.0 - smoothstep(14000.0, 36000.0, PixelDepth);
+    float Rind = 0.0;
+    float Dirt = 0.0;
+    Cover = Open;
+    [branch] if (Detail > 0.0)
+    {
+        float Incline = smoothstep(0.006, 0.105, 1.0 - NormalWS.z);
+        float Shade = saturate(-NormalWS.y * 1.6 + (1.0 - SkyOpen));
+        float Shelter = saturate(0.62 * Incline + 0.58 * Shade + 0.47 * Hollow);
+        float Close = 1.0 - smoothstep(2200.0, 8500.0, PixelDepth);
+        float Drift = AcThawNoise(LWCAbsXY, 1310.0, float2(0.945519, 0.325568), float2(4.3, -7.05));
+        float Crust = AcThawNoise(LWCAbsXY, 260.0, float2(0.559193, 0.829038), float2(-5.3, 23.4));
+        // Bend the fine granular margin with both broader fields. Rotate between
+        // octaves and lose the grit first as it approaches subpixel size.
+        FWSVector2 Rim = WSAdd(LWCAbsXY, WSPromote(float2(Crust, Drift) * 64.0));
+        float Grain = AcThawNoise(Rim, 34.0, float2(-0.052336, 0.998630), float2(16.8, 8.1));
+        float Grit = AcThawNoise(Rim, 12.0, float2(-0.642788, 0.766044), float2(-4.7, 12.9));
+        Grain = Close * (0.78 * Grain + 0.38 * Grit * (1.0 - smoothstep(950.0, 3300.0, PixelDepth)));
+        float Bank = smoothstep(0.11, 0.39, -Drift - 0.33 * Crust + Grain * 0.23 + 0.17 * Shelter);
+        // Thin patches perforate before the interior thaws, leaving wet grit in the margin.
+        float Islands = AcSeasonThawRetention(LWCAbsXY, 0.14 + 0.32 * Shelter, PixelDepth);
+        float Body = Bank * lerp(Islands, 1.0, Bank * 0.79);
+        Rind = Detail * (1.0 - smoothstep(0.16, 0.95, Body));
+        Dirt = Detail * saturate(0.12 - Grain + 0.28 * Crust);
+        Cover = lerp(Open, saturate(Open * 5.0) * Body, Detail);
+        SnowRoughness = lerp(AC_SNOW_ROUGHNESS, 0.36, Rind);
+    }
+    float3 Remnant = AcSnowShadeAlbedo(AcSnowAlbedo, NormalWS, 1.0, Parameters.CameraVector);
+    Remnant *= lerp(float3(0.83, 0.83, 0.80), float3(0.43, 0.40, 0.36), Rind);
+    Remnant = lerp(Remnant, Turf * 0.64, Dirt * (0.27 + 0.54 * Rind));
+    return lerp(Turf, Remnant, Cover);
+}
+float SiteScale = AcSeasonSiteScale(-AbsXY.y * 0.01, HeightM);
 float Slope = AcSeasonSlopeRetention(NormalWS.z);
-float Road = smoothstep(0.04, 0.88, max(RoadWeight, RoadCov));
-float WinterSite = AcSeasonCoverPotential(W, Affinity, 1.0, Slope, SkyOpen, CoverageValid);
-float Potential = WinterSite * AcSeasonRoadClearance(RoadWeight, RoadCov);
+// The contrast blend can pick out individual dark road texels even where
+// the road map is empty. Only let it clear snow or lay slush inside the
+// mapped shoulder. Keep the original texture breakup on the lane itself.
+float WinterRoadWeight = RoadWeight * smoothstep(0.04, 0.32, RoadCov);
+float Road = smoothstep(0.04, 0.88, max(WinterRoadWeight, RoadCov));
+// Packed slush is a fraction on both the splat and the near stone paving. Loose snow
+// retains excess load for scour and thaws only after shelter.
+float WinterSite = AcSeasonCoverPotential(W, saturate(Affinity * SiteScale), 1.0, Slope, SkyOpen, CoverageValid);
+float Potential = AcSeasonCoverPotential(W, Affinity * max(1.0, SiteScale),
+    AcSeasonRoadClearance(WinterRoadWeight, RoadCov), Slope, SkyOpen, CoverageValid);
 // Carry straw across the exposed shoulder. The blurred road coverage picks out the verge,
 // while the visible road weight keeps the paving clear.
 float GroundLum = dot(Ground, float3(0.2126, 0.7152, 0.0722));
 float Verge = smoothstep(0.04, 0.30, RoadCov);
 float3 Straw = GroundLum * lerp(float3(1.30, 1.08, 0.70), float3(1.55, 1.04, 0.63), Verge);
 float StrawStrength = lerp(0.75, 1.0, Verge);
-float StrawPotential = AcSeasonStrawPotential(W, Affinity, RoadWeight, Slope, SkyOpen, CoverageValid);
+float StrawPotential = AcSeasonStrawPotential(W, Affinity, WinterRoadWeight, Slope, SkyOpen, CoverageValid);
 [branch] if (WinterSite <= 0.0)
 {
     return lerp(Ground, Straw, AcSeasonStraw(StrawPotential, 0.0) * StrawStrength);
 }
-// World-stable breakup: wind-scoured knolls at ~11 m, smaller bare patches, a ragged edge.
-float N = 0.55 * AcWorldValueNoise2(LWCAbsXY, 1100.0, 41.0) + 0.30 * AcWorldValueNoise2(LWCAbsXY, 370.0, 43.0) +
-    0.15 * AcWorldValueNoise2(LWCAbsXY, 110.0, 47.0);
+float N = AcSeasonWindField(LWCAbsXY);
 float Breakup = saturate((N - 0.5) * 2.2 + 0.5);
-Cover = AcSeasonCoverFromBreakup(Potential, Breakup);
+float FineGrain = AcSeasonFineGrain(LWCAbsXY);
+float Near = 1.0 - saturate(PixelDepth / 6000.0);
+Cover = AcSeasonCoverFromBreakup(Potential, Breakup) *
+    AcSeasonThawRetention(LWCAbsXY, SiteScale, PixelDepth);
 
 float3 Exposed = lerp(Ground, Straw, AcSeasonStraw(StrawPotential, Cover) * StrawStrength);
+
+// Frozen silt between the snow patches. Follow the actual marsh slice
+// through the bank blend, leaving the water and road responses separate.
+float Marsh = lerp(BaseType == 4.0 ? 1.0 : 0.0, OverType == 4.0 ? 1.0 : 0.0, saturate(OverWeight));
+if (Marsh > 0.0)
+{
+    float Frost = Marsh * W * saturate(SiteScale) * Slope * SkyOpen * CoverageValid * (1.0 - Road);
+    float3 Silt = lerp(Ground, GroundLum * float3(0.69, 0.63, 0.57), 0.68);
+    float Rime = smoothstep(0.26, 0.55, FineGrain + (0.54 - N) * 0.7) * Near;
+    Exposed = lerp(Exposed, Silt + float3(0.030, 0.032, 0.035) * Rime, Frost);
+}
 
 // Clean, cool snow (AcSnowShading.ush, shared with the far terrain, the roof caps and the conifers): a fine grain
 // that fades out before it can shimmer, a broad wind-packed tone, a trace of the ground's own relief, and the
 // sky's blue where the ground turns from the sun. Dirt mixes into the broken cover on partial (dirt) land. (A
 // master patched before #7939 still binds a SnowColor pin; the shared albedo replaces it.)
-float Near = 1.0 - saturate(PixelDepth / 6000.0);
-float Grain = (AcWorldValueNoise2(LWCAbsXY, 21.0, 53.0) - 0.5) * Near +
+float Grain = FineGrain * Near +
     (AcWorldValueNoise2(LWCAbsXY, 640.0, 59.0) - 0.5) * 0.9;
 float3 Snow = AcSnowAlbedo * (1.0 + 0.21 * Grain);
 Snow *= lerp(0.90, 1.04, saturate(GroundLum * 4.0));
 Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
 Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - Affinity));
 """ + SLUSH_HLSL + """
+// Use the town ground's filtered 75 cm wear map. The narrow spurs to doors
+// peak near 0.5, while traffic around destinations reaches 1. Break up the
+// transition at boot scale without widening the path beyond its footprint.
+float Footpath = 0.0;
+[branch] if (TownWear > 0.0 && Cover > 0.0 && Road < 1.0)
+{
+    float Scuff = AcThawNoise(LWCAbsXY, 49.0, float2(0.559193, 0.829038), float2(4.3, -7.05));
+    float Grit = AcThawNoise(LWCAbsXY, 13.0, float2(-0.642788, 0.766044), float2(-4.7, 12.9));
+    float Churn = (Scuff + Grit * 0.58) * Near;
+    float Wear = TownWear * (1.0 + 0.52 * Churn);
+    Footpath = smoothstep(0.035, 0.58, Wear) * (1.0 - Road);
+    float Slush = smoothstep(0.55, 1.17, Wear + Churn * 0.49);
+    float3 Compressed = Snow * float3(0.50, 0.48, 0.46) * (1.0 + 0.28 * Churn);
+    float3 DampEarth = lerp(Ground, GroundLum.xxx, 0.52) * 0.62;
+    float3 Worn = lerp(Compressed, DampEarth, Slush * 0.78);
+    Snow = lerp(Snow, Worn, Footpath);
+    SnowRoughness = lerp(SnowRoughness, lerp(0.61, 0.40, Slush), Footpath);
+}
 // Near, fully covered snow glitters; the facets lie on the ground plane's cells.
 float3 Facet = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
-Glint = float3(Facet.x * Cover * saturate(Affinity * 2.0 - 1.0) * (1.0 - Road), Facet.yz);
+Glint = float3(Facet.x * Cover * saturate(Affinity * 2.0 - 1.0) * (1.0 - Road) * (1.0 - Footpath), Facet.yz);
 return lerp(Exposed, Snow, Cover);
 """
 
@@ -161,7 +258,8 @@ def _output(name, kind):
 def _configure(node):
     quiet(node, "description", SNOW_DESCRIPTION)
     quiet(node, "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    quiet(node, "include_file_paths", [precision_field.INCLUDE, SEASON_COVER_INCLUDE, SNOW_SHADING_INCLUDE])
+    quiet(node, "include_file_paths", [precision_field.INCLUDE, SEASON_COVER_INCLUDE, SEASON_THAW_INCLUDE,
+                                       SNOW_SHADING_INCLUDE, SPRING_MEADOW_INCLUDE])
     quiet(node, "code", SETTLED_SNOW_HLSL)
     outputs = [str(pin.get_editor_property("output_name")) for pin in node.get_editor_property("additional_outputs")]
     if outputs != ["Cover", "Glint", "SnowRoughness"]:
@@ -172,16 +270,55 @@ def _configure(node):
             _output("SnowRoughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1)])
 
 
-def _road_bindings(material, nodes):
+def _weather_node(nodes):
+    return _one(nodes, "MF_AcSurfaceWeather call", lambda n: isinstance(
+        n, unreal.MaterialExpressionMaterialFunctionCall) and n.get_editor_property("material_function") and
+        n.get_editor_property("material_function").get_name() == "MF_AcSurfaceWeather")
+
+
+def _ground_bindings(material, nodes):
     gather = _one(nodes, "terrain gather", _custom(lambda d: d.startswith("Terrain type-blend gather")))
-    return {"RoadMap": _source(material, gather, "WtTex"), "RoadUV": _source(material, gather, "UV")}
+    town = _one(nodes, "town ground", _custom(lambda d: d == TOWN_GROUND_DESCRIPTION))
+    bindings = {"RoadMap": _source(material, gather, "WtTex"), "RoadUV": _source(material, gather, "UV"),
+                "TownWear": _source(material, town, "GeneratedWear"),
+                "Hollow": _source(material, _weather_node(nodes), "CollectionMask")}
+    # #8111: the block's Spring aridity corners (SW, SE, NW, NE) and its landblock x, y. UAcWorldStreamer binds both;
+    # unbound reads 0, the full green-up.
+    x = gather.get_editor_property("material_expression_editor_x") - 400
+    y = gather.get_editor_property("material_expression_editor_y") + 300
+    for offset, name in enumerate(("SpringArid", "SpringAridOrigin")):
+        bindings[name] = (_vector_parameter(material, nodes, name, x, y + 120 * offset), "RGBA")
+    return bindings
 
 
-def _refresh_road_inputs(material, snow, nodes):
-    """Append the road inputs on existing graphs without disturbing any upstream connections."""
+def _vector_parameter(material, nodes, name, x, y):
+    for node in nodes:
+        if isinstance(node, unreal.MaterialExpressionVectorParameter) and \
+                str(node.get_editor_property("parameter_name")) == name:
+            return node
+    node = EDIT.create_material_expression(material, unreal.MaterialExpressionVectorParameter, x, y)
+    quiet(node, "parameter_name", name)
+    quiet(node, "default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+    return node
+
+
+def _season_weight(material, name, x, y):
+    node = EDIT.create_material_expression(material, unreal.MaterialExpressionCollectionParameter, x, y)
+    # Notified so the node resolves the parameter's id from the collection.
+    node.set_editor_property("collection", unreal.load_asset(WORLD_MPC))
+    node.set_editor_property("parameter_name", name)
+    return node, ""
+
+
+def _refresh_inputs(material, snow, nodes):
+    """Upgrade existing graphs in place, retaining the upstream connections and pin order."""
     inputs = list(snow.get_editor_property("inputs"))
     names = {str(pin.get_editor_property("input_name")) for pin in inputs}
-    bindings = _road_bindings(material, nodes)
+    bindings = _ground_bindings(material, nodes)
+    if "Spring" not in names:
+        x = snow.get_editor_property("material_expression_editor_x")
+        y = snow.get_editor_property("material_expression_editor_y")
+        bindings["Spring"] = _season_weight(material, "SeasonSpring", x - 200, y + 120)
     for name in bindings:
         if name in names:
             continue
@@ -220,6 +357,20 @@ def _configure_tracks(node):
 
 def _tracks_node(nodes):
     return next((node for node in nodes if _custom(lambda d: d == TRACKS_DESCRIPTION)(node)), None)
+
+
+def _freeze_shallows(water, winter):
+    inputs = list(water.get_editor_property("inputs"))
+    if not any(str(pin.get_editor_property("input_name")) == "Winter" for pin in inputs):
+        pin = unreal.CustomInput()
+        pin.set_editor_property("input_name", "Winter")
+        water.set_editor_property("inputs", inputs + [pin])
+    if not EDIT.connect_material_expressions(winter, "", water, "Winter"):
+        raise RuntimeError("settled snow: cannot connect shallows to SeasonWinter")
+    includes = list(water.get_editor_property("include_file_paths"))
+    if SHORE_ICE_INCLUDE not in includes:
+        quiet(water, "include_file_paths", includes + [SHORE_ICE_INCLUDE])
+    quiet(water, "code", shallow_water_code("Winter"))
 
 
 def _add_tracks(material, snow, water, x, y):
@@ -288,8 +439,9 @@ def apply_settled_snow(material):
             raise RuntimeError(f"{material.get_name()}: a layer sits between settled snow and Classic water; "
                                "apply_settled_snow must run after the regional compose")
         with batch(material) as build:
-            _refresh_road_inputs(material, existing, nodes)
+            _refresh_inputs(material, existing, nodes)
             _configure(existing)
+            _freeze_shallows(water, _source(material, existing, "Winter")[0])
             if tracks:
                 _configure_tracks(tracks)
             else:
@@ -303,9 +455,7 @@ def apply_settled_snow(material):
         return existing
 
     puddle = _one(nodes, "puddle affinity node", _custom(lambda d: d == PUDDLE_DESCRIPTION))
-    weather = _one(nodes, "MF_AcSurfaceWeather call", lambda n: isinstance(
-        n, unreal.MaterialExpressionMaterialFunctionCall) and n.get_editor_property("material_function") and
-        n.get_editor_property("material_function").get_name() == "MF_AcSurfaceWeather")
+    weather = _weather_node(nodes)
 
     def is_rain_by_sky(node):
         if not isinstance(node, unreal.MaterialExpressionMultiply):
@@ -328,7 +478,7 @@ def apply_settled_snow(material):
         "AbsXY": _source(material, water, "AbsXY"),
     }
     puddle_in = _source(material, weather, "PuddleAffinity")
-    bindings.update(_road_bindings(material, nodes))
+    bindings.update(_ground_bindings(material, nodes))
     wet_rim_roughness = _source(material, weather, "Roughness")[0]
     dry_roughness = _source(material, wet_rim_roughness, "A")
     town_snow = _source(material, normal_stack, "Snow")
@@ -343,16 +493,14 @@ def apply_settled_snow(material):
             if not EDIT.connect_material_expressions(source, output, target, pin):
                 raise RuntimeError(f"settled snow: cannot connect {pin}")
 
-        winter = make(unreal.MaterialExpressionCollectionParameter, -200, 0)
-        # Notified: the node resolves the parameter's id from the collection.
-        winter.set_editor_property("collection", unreal.load_asset(WORLD_MPC))
-        winter.set_editor_property("parameter_name", "SeasonWinter")
         # The streamer zeroes this where the block's baked roof coverage is missing or stale, so settled snow never
         # lies under a roof it cannot see. Unbound keeps the default: open sky, like the weather.
         valid = make(unreal.MaterialExpressionScalarParameter, -200, 60)
         quiet(valid, "parameter_name", "SeasonCoverValid")
         quiet(valid, "default_value", 1.0)
-        bindings.update(CoverageValid=(valid, ""), Winter=(winter, ""),
+        bindings.update(CoverageValid=(valid, ""),
+                        Winter=_season_weight(material, "SeasonWinter", x - 200, y),
+                        Spring=_season_weight(material, "SeasonSpring", x - 200, y + 120),
                         NormalWS=(make(unreal.MaterialExpressionVertexNormalWS, -200, 180), ""),
                         PixelDepth=(make(unreal.MaterialExpressionPixelDepth, -200, 240), ""))
 
@@ -367,6 +515,7 @@ def apply_settled_snow(material):
         for name, (source, output) in bindings.items():
             connect(source, output, snow, name)
         connect(snow, "", water, "A")
+        _freeze_shallows(water, bindings["Winter"][0])
 
         # Puddles vanish under the cover: affinity x (1 - cover).
         bare = make(unreal.MaterialExpressionOneMinus, 200, 60)

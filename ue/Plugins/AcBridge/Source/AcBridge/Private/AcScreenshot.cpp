@@ -150,6 +150,19 @@ namespace AcScreenshot
 		return Reason;
 	}
 
+	bool IsBlankFrame(TConstArrayView<FColor> Pixels)
+	{
+		constexpr uint8 Unlit = 2;
+		for (const FColor& Pixel : Pixels)
+		{
+			if (Pixel.R > Unlit || Pixel.G > Unlit || Pixel.B > Unlit)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	FIntRect GetViewportPixelRect(const FVector2D& OriginInWindow, const FVector2D& DrawSize)
 	{
 		const FVector2D FarEdge = OriginInWindow + DrawSize;
@@ -249,6 +262,14 @@ namespace AcScreenshot
 		FIntPoint Size = FIntPoint::ZeroValue;
 		if (!CaptureGameViewportPixels(Client, Mode, Bitmap, Size, OutError))
 		{
+			return false;
+		}
+		// Scene-only captures alone: ui and editor composite Slate, which may show the portal tunnel's black fade on
+		// purpose, while a viewport capture waits out the portal and should always see the world.
+		if (!Mode.bShowUI && IsBlankFrame(Bitmap))
+		{
+			OutError = TEXT("blank_frame: the game viewport rendered no lit pixel (did the player leave a world-anchored "
+				"Cine shot's area? ac.Cine.Bookmark names the pose); return there and replay the pose, then retry");
 			return false;
 		}
 		FString Path = FileStem;

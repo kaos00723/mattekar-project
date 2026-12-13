@@ -277,6 +277,14 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 	Resolution.SurfaceResponseMaterialPath = Resolution.RouteMaterialPath;
 	TestTrue(TEXT("dedicated candidate commits"),
 		Domain->CommitResolvedCandidate(Resolution, Acwr, Acwb, Acwt, Acwm, Error));
+	// #8123: winter litter follows the frost sheet only where the water is terrain-derived.
+	TestTrue(TEXT("a block without an ACWM region uses terrain-derived water"), Domain->UsesTerrainDerivedWater(SeaA));
+	TArray<FAcWaterDigest> MaskRegions;
+	Group->GetMask().GetRegionIds(MaskRegions);
+	if (const FAcWaterMaskRegionV1* Masked = MaskRegions.IsEmpty() ? nullptr : Group->GetMask().FindRegion(MaskRegions[0]))
+	{
+		TestFalse(TEXT("an ACWM-bound block does not"), Domain->UsesTerrainDerivedWater(Masked->BoundLandblock));
+	}
 	Domain->SetResidentLandblocksForTesting(TSet<uint32>{SeaA, SeaB});
 	TestTrue(TEXT("deep-sea block commits a terrain-derived dedicated surface"),
 		PumpDerivedUntilDedicated(*Domain, SeaA, 5.0));

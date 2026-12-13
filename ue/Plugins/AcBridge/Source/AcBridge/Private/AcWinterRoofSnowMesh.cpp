@@ -6,6 +6,8 @@
 #include "Math/UnrealMathUtility.h"
 #include "ProceduralMeshComponent.h"
 
+static constexpr int32 MaxDripStrips = 24;
+
 namespace
 {
 	// The placement's top-down height field. Top is the highest surface over each cell centre.
@@ -15,6 +17,8 @@ namespace
 		int32 NY = 0;
 		float Cell = 5.0f;
 		bool bSmallProp = false;
+		bool bSweptEaves = false;
+		TConstArrayView<AcWinterRoofSnowMesh::FDripSite> DripSites;
 		FVector2f Origin{ForceInit};
 		TArray<float> Top;
 		TArray<uint8> Takes;
@@ -27,7 +31,13 @@ namespace
 
 		// Only little props like barrels and deck rails keep a thin layer. A similar
 		// width along the top of a full wall or gate holds an architectural cornice.
-		bool IsNarrow(int32 Label) const { return 2.0f * HalfWidth[Label] * Cell <= (bSmallProp ? 95.0f : 20.0f); }
+		bool IsNarrow(int32 Label) const
+		{
+			const float Width = 2.0f * HalfWidth[Label] * Cell;
+			if (bSmallProp) { return Width <= 95.0f; }
+			// The 20 cm crown of a gate carries a continuous lip, unlike a deck rail.
+			return bSweptEaves ? Width < 20.0f : Width <= 20.0f;
+		}
 		int32 Index(int32 X, int32 Y) const { return Y * NX + X; }
 		bool Contains(int32 X, int32 Y) const { return X >= 0 && Y >= 0 && X < NX && Y < NY; }
 	};
@@ -42,18 +52,34 @@ namespace
 		int32 MaxY = MIN_int32;
 	};
 
+	struct FDripEdge
+	{
+		int32 Start = INDEX_NONE;
+		int32 End = INDEX_NONE;
+		float Scale = 1.0f;
+	};
+
 	struct FSnowMeshBuilder
 	{
 		TArray<FVector3f> Positions;
 		TArray<float> Depths;
-		TArray<uint8> Rolled;
+		TArray<FColor> Colors;
 		TArray<int32> Triangles; // wound so cross(B - A, C - A) faces out of the slab
+		TArray<FDripEdge> DripEdges;
 
 		int32 Add(const FVector3f& Position, float Depth, bool bRolled)
 		{
 			Positions.Add(Position);
 			Depths.Add(Depth);
-			Rolled.Add(bRolled ? 255 : 0);
+			Colors.Emplace(static_cast<uint8>(FMath::Clamp(Depth / AcWinterRoofSnowMesh::DepthColorScaleCm, 0.0f, 255.0f)),
+				bRolled ? 255 : 0, 0, 255);
+			return Positions.Num() - 1;
+		}
+		int32 AddIce(const FVector3f& Position, uint8 Frost)
+		{
+			Positions.Add(Position);
+			Depths.Add(0.0f);
+			Colors.Emplace(Frost, 255, 255, 255);
 			return Positions.Num() - 1;
 		}
 		void Triangle(int32 A, int32 B, int32 C)
@@ -365,6 +391,62 @@ static float SnowCellDepth(const FSnowField& Field, int32 X, int32 Y, const AcWi
 	return Depth * Settings.Affinity;
 }
 
+// Fit a scalloped frozen drip strip inside the lower roll and draw out a few tapered drops.
+// Share the slab's section and bounds. Both ends of the strip turn back into the snow.
+static void SnowDripStrip(FSnowMeshBuilder& Mesh, int32 Start, int32 End, uint32 Seed, float Scale)
+{
+	const FVector3f A = Mesh.Positions[Start];
+	const FVector3f B = Mesh.Positions[End];
+	const FVector3f Out = FVector3f(B.Y - A.Y, A.X - B.X, 0).GetSafeNormal();
+	const FVector3f Up = FVector3f::UpVector;
+	const int32 X = FMath::RoundToInt32(A.X);
+	const int32 Y = FMath::RoundToInt32(A.Y);
+	const int32 Count = FMath::Clamp(FMath::RoundToInt32((B - A).Size() / 11.0f), 2, 5);
+	const int32 First = Mesh.Positions.Num();
+	for (int32 Row = 0; Row <= Count + 1; ++Row)
+	{
+		const float T = static_cast<float>(Row) / (Count + 1);
+		const FVector3f Base = FMath::Lerp(A, B, T);
+		const bool bEnd = Row == 0 || Row == Count + 1;
+		const float Drop = bEnd ? -2.0f : 5.0f + 5.0f * SnowHash(X, Y, Seed + Row);
+		const int32 Back = Mesh.AddIce(Base - 8.0f * Out + 3.0f * Up, 255);
+		Mesh.AddIce(Base - 3.0f * Out - Drop * Up, 90);
+		Mesh.AddIce(Base - (bEnd ? 3.0f : 0.5f) * Out + 5.0f * Up, 255);
+		if (Back > First)
+		{
+			for (int32 Index = Back; Index < Back + 2; ++Index)
+			{
+				Mesh.Triangle(Index - 3, Index, Index + 1);
+				Mesh.Triangle(Index - 3, Index + 1, Index - 2);
+			}
+		}
+	}
+	for (int32 Spike = 0; Spike < Count; ++Spike)
+	{
+		const float Size = SnowHash(X, Y, Seed + 12 + Spike);
+		if (Spike > 0 && Size < 0.26f) { continue; }
+		const float T = (Spike + 0.28f + 0.44f * SnowHash(X, Y, Seed + 20 + Spike)) / Count;
+		const FVector3f Base = FMath::Lerp(A, B, T) - 5.0f * Out + 2.0f * Up;
+		const float Length = (14.0f + Size * Size * 30.0f) * Scale;
+		const float Radius = (2.8f + Size * 2.2f) * Scale;
+		const int32 Tip = Mesh.AddIce(Base - Length * Up + (Size - 0.5f) * Out, 0);
+		constexpr int32 Sides = 5;
+		for (int32 Side = 0; Side < Sides; ++Side)
+		{
+			float Sin = 0.0f;
+			float Cos = 0.0f;
+			FMath::SinCos(&Sin, &Cos, Side * (UE_TWO_PI / Sides) + T);
+			const FVector3f Rim = Radius * FVector3f(Cos, Sin, 0);
+			const int32 Root = Mesh.AddIce(Base + Rim, 255);
+			Mesh.AddIce(Base + 0.51f * Rim - 0.36f * Length * Up, 40);
+			const int32 Next = Tip + 1 + 2 * ((Side + 1) % Sides);
+			Mesh.Triangle(Root, Root + 1, Next);
+			Mesh.Triangle(Next, Root + 1, Next + 1);
+			Mesh.Triangle(Root + 1, Tip, Next + 1);
+		}
+	}
+}
+
 // A short fringe at occasional run-off points. Keep the bases embedded in the lower
 // roll. Only a clear drop off a sloping roof can grow one, never rails or internal seams.
 static void SnowIcicles(const FSnowField& Field, FSnowMeshBuilder& Mesh, int32 RingA, int32 RingB, uint32 Seed)
@@ -373,19 +455,49 @@ static void SnowIcicles(const FSnowField& Field, FSnowMeshBuilder& Mesh, int32 R
 	const FVector3f B = Mesh.Positions[RingB + 1];
 	const FVector3f Mid = 0.5f * (A + B);
 	const FVector2f Edge(B.X - A.X, B.Y - A.Y);
-	if (Edge.SizeSquared() < 14.0f * 14.0f || FMath::Abs(B.Z - A.Z) > 10.0f || Mesh.Depths[RingA] < 9.0f) { return; }
+	if (Edge.SizeSquared() < 14.0f * 14.0f || FMath::Abs(B.Z - A.Z) > 10.0f) { return; }
 	const FVector2f Out = FVector2f(Edge.Y, -Edge.X).GetSafeNormal();
 	const FVector2f At = (FVector2f(Mid.X, Mid.Y) - Field.Origin) / Field.Cell;
 	const int32 X = FMath::FloorToInt32(At.X);
 	const int32 Y = FMath::FloorToInt32(At.Y);
-	if (SnowHash(X, Y, Seed + 25) > 0.18f) { return; }
+	if (Field.Contains(X, Y) && Field.Top[Field.Index(X, Y)] > Mid.Z - 50.0f) { return; }
+	if (!Field.DripSites.IsEmpty())
+	{
+		// The hand-placed runs replace the scattered fringe in their neighbourhood.
+		float Nearest = MAX_flt;
+		int32 NearestSite = 0;
+		for (int32 Index = 0; Index < Field.DripSites.Num(); ++Index)
+		{
+			const float DistanceSquared = FVector3f::DistSquared(Mid, Field.DripSites[Index].Position);
+			if (DistanceSquared < Nearest)
+			{
+				Nearest = DistanceSquared;
+				NearestSite = Index;
+			}
+		}
+		const float Scale = Field.DripSites[NearestSite].Scale;
+		if (Nearest < FMath::Square(38.0f * Scale))
+		{
+			// Reserve one edge per site before spending the remaining budget on longer runs.
+			const FDripEdge EdgeFit{RingA + 1, RingB + 1, Scale};
+			if (Mesh.DripEdges[NearestSite].Start == INDEX_NONE)
+			{
+				Mesh.DripEdges[NearestSite] = EdgeFit;
+			}
+			else if (Mesh.DripEdges.Num() < Field.DripSites.Num() + MaxDripStrips)
+			{
+				Mesh.DripEdges.Add(EdgeFit);
+			}
+		}
+		if (Nearest < 115.0f * 115.0f) { return; }
+	}
+	if (Mesh.Depths[RingA] < 9.0f || SnowHash(X, Y, Seed + 25) > 0.18f) { return; }
 	const FVector2f Inside = At - Out * ((Mesh.Depths[RingA] + 25.0f) / Field.Cell);
 	const int32 IX = FMath::FloorToInt32(Inside.X);
 	const int32 IY = FMath::FloorToInt32(Inside.Y);
 	if (!Field.Contains(IX, IY)) { return; }
 	const int32 Cell = Field.Index(IX, IY);
-	if (Out.X * Field.GradientX[Cell] + Out.Y * Field.GradientY[Cell] > -0.28f ||
-		(Field.Contains(X, Y) && Field.Top[Field.Index(X, Y)] > Mid.Z - 50.0f)) { return; }
+	if (Out.X * Field.GradientX[Cell] + Out.Y * Field.GradientY[Cell] > -0.28f) { return; }
 
 	for (int32 Spike = 0; Spike < 3; ++Spike)
 	{
@@ -393,14 +505,14 @@ static void SnowIcicles(const FSnowField& Field, FSnowMeshBuilder& Mesh, int32 R
 		const float Length = 13.0f + Size * 26.0f;
 		const float Width = 1.8f + Size * 1.6f;
 		const FVector3f Base = FMath::Lerp(A, B, 0.16f + Spike * 0.34f) + FVector3f(-Out.X * 3, -Out.Y * 3, 4);
-		const int32 Tip = Mesh.Add(Base - FVector3f(0, 0, Length), 1.0f, true);
+		const int32 Tip = Mesh.AddIce(Base - FVector3f(0, 0, Length), 0);
 		constexpr int32 Sides = 5;
 		for (int32 Side = 0; Side < Sides; ++Side)
 		{
 			float Sin = 0.0f;
 			float Cos = 0.0f;
 			FMath::SinCos(&Sin, &Cos, Side * (UE_TWO_PI / Sides));
-			Mesh.Add(Base + FVector3f(Cos * Width, Sin * Width, 0), Width, true);
+			Mesh.AddIce(Base + FVector3f(Cos * Width, Sin * Width, 0), 255);
 			Mesh.Triangle(Tip + 1 + Side, Tip, Tip + 1 + (Side + 1) % Sides);
 		}
 	}
@@ -571,16 +683,33 @@ static void SnowMeshSurface(const FSnowField& Field, const FSnowSurfaceCells& Su
 			Mesh.Positions[Vertex] -= FVector3f(Out.X * Inset, Out.Y * Inset, 0);
 		}
 		const FVector3f Top = Mesh.Positions[Vertex];
-		const float Radius = bNarrow ? (Field.bSmallProp ? 4.0f : 0.9f) : FMath::Clamp(1.1f * Mesh.Depths[Vertex], 5.0f, 45.0f);
+		// Clear the projecting tile ends of the Sho tiers. Keep the top thin,
+		// and spend the extra snow on the turned lip visible from the street.
+		float Lip = 0.0f;
+		bool bUnderTier = false;
+		if (Field.bSweptEaves && !bNarrow)
+		{
+			// The back edge of each ring is a shadow line cast by the tier above.
+			// Tuck it into the tiles so it cannot poke through between the rafters.
+			const FVector2f Across = (FVector2f(Top.X, Top.Y) - Field.Origin) / Field.Cell + Out * (Step * 0.5f + 1.0f);
+			const int32 X = FMath::FloorToInt32(Across.X);
+			const int32 Y = FMath::FloorToInt32(Across.Y);
+			bUnderTier = Field.Contains(X, Y) && Field.Top[Field.Index(X, Y)] > Top.Z + 50.0f;
+			Lip = FMath::Min(Mesh.Depths[Vertex], 12.0f);
+		}
+		const float EaveRadius = FMath::Clamp(1.1f * Mesh.Depths[Vertex] + Lip, 5.0f, 45.0f);
+		const float NarrowRadius = Field.bSmallProp ? 4.0f : 0.9f;
+		const float Radius = bUnderTier ? 0.0f : (bNarrow ? NarrowRadius : EaveRadius);
 		// Down through the slab, the cell the slab is lifted onto the courses' lips, and the hang.
-		const float Drop = Mesh.Depths[Vertex] + (bNarrow ? 1.0f : Field.Cell + SnowRollHang * Radius);
+		const float Hang = Field.Cell + SnowRollHang * Radius + 0.5f * Lip;
+		const float Drop = Mesh.Depths[Vertex] + (bNarrow || bUnderTier ? 1.0f : Hang);
 		const int32 First = Mesh.Positions.Num();
 		for (int32 K = 1; K < SnowRollSteps; ++K)
 		{
 			Mesh.Add(Top + FVector3f(Out.X * SnowRollOut[K] * Radius, Out.Y * SnowRollOut[K] * Radius, -SnowRollDown[K] * Drop),
 				Mesh.Depths[Vertex], true);
 		}
-		Mesh.Rolled[Vertex] = 255;
+		Mesh.Colors[Vertex].G = 255;
 		Rings.Add(Vertex, First);
 		return First;
 	};
@@ -616,6 +745,8 @@ bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSe
 	const FVector2f Size = Bounds.GetSize();
 	FSnowField Field;
 	Field.bSmallProp = FMath::Max(Size.X, Size.Y) < 300.0f;
+	Field.bSweptEaves = Settings.bSweptEaves;
+	Field.DripSites = Settings.DripSites.Left(MaxDripStrips);
 	Field.Cell = FMath::Max(Settings.CellCm, FMath::Sqrt(Size.X * Size.Y / FMath::Max(Settings.MaxCells, 1)));
 	// Margin enough for the node grid's outside ring.
 	const float Margin = Field.Cell * (Settings.MeshStep * 2 + 2);
@@ -734,6 +865,7 @@ bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSe
 		++SnowCells;
 	}
 	FSnowMeshBuilder Mesh;
+	Mesh.DripEdges.SetNum(Field.DripSites.Num());
 	int32 Meshed = 0;
 	for (const TPair<int32, FSnowSurfaceCells>& Pair : Surfaces)
 	{
@@ -749,6 +881,13 @@ bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSe
 		if (Surface.Cells.Num() < 2 * Step * Step) { continue; }
 		SnowMeshSurface(Field, Surface, Step, Settings.Seed, bNarrow, Mesh);
 		++Meshed;
+	}
+	int32 Strips = 0;
+	for (const FDripEdge& Edge : Mesh.DripEdges)
+	{
+		if (Edge.Start == INDEX_NONE) { continue; }
+		SnowDripStrip(Mesh, Edge.Start, Edge.End, Settings.Seed, Edge.Scale);
+		if (++Strips == MaxDripStrips) { break; }
 	}
 	if (OutStats)
 	{
@@ -779,8 +918,7 @@ bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSe
 		Vertex.Position = FVector(Mesh.Positions[Index]);
 		Vertex.Normal = FVector(Normal);
 		Vertex.Tangent = FProcMeshTangent(FVector((Across - Normal * FVector3f::DotProduct(Normal, Across)).GetSafeNormal()), false);
-		Vertex.Color = FColor(static_cast<uint8>(FMath::Clamp(Mesh.Depths[Index] / DepthColorScaleCm, 0.0f, 255.0f)),
-			Mesh.Rolled[Index], 0, 255);
+		Vertex.Color = Mesh.Colors[Index];
 		Vertex.UV0 = FVector2D(Mesh.Positions[Index].X / 100.0f, Mesh.Positions[Index].Y / 100.0f);
 		OutSection.ProcVertexBuffer.Add(Vertex);
 		OutSection.SectionLocalBox += Vertex.Position;

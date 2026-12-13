@@ -24,16 +24,35 @@ return Gain * float3(1,.32,.053) * light * vignette * glass.x * glass.y * 1.85;
 """
 
 # Paper diffuses the light. Keep the actual timber lattice visible and vary
-# the strength across each screen as if a lamp stood behind one end.
+# the strength across each screen as if a lamp stood behind one end. One UV
+# tile is one screen. Lamps stand behind some screens, not all: each screen
+# takes a stable share from its own centre (found from the UV derivatives), so
+# whole screens stay dark and a broad shoji wall such as the Hebian-To pagoda
+# reads as lit rooms, not one orange wall (#8095).
 PAPER = """
 float2 p = frac(UV);
 float diffuse = exp(-dot((p-.5)*float2(3.8,2.2), (p-.5)*float2(3.8,2.2)));
 float light = .05 + .27 * diffuse + .035 * sin(12.56*p.x);
-return Gain * float3(1,.29,.051) * light;
+float3 centre = Local;
+#if PIXELSHADER
+float2 du = ddx(UV);
+float2 dv = ddy(UV);
+float det = du.x * dv.y - du.y * dv.x;
+if (abs(det) > 1e-10)
+{
+    float3 dx = ddx(Local);
+    float3 dy = ddy(Local);
+    centre -= ((dx * dv.y - dy * du.y) * (p.x - .5) + (dy * du.x - dx * dv.x) * (p.y - .5)) / det;
+}
+#endif
+float3 screen = round(centre / 40.0) + frac(dot(Origin, float3(.000731, .000917, .000413))) * 61.0;
+float n = frac(sin(dot(screen, float3(127.1, 311.7, 74.7))) * 43758.5453);
+float lamp = n < .5 ? 0.0 : lerp(.5, 1.0, (n - .5) / .5);
+return Gain * float3(1,.29,.051) * light * lamp;
 """
 
 
-def build():
+def build(screen_only=False):
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError("Stop PIE before building winter windows")
     collection = lighting_collection()
@@ -47,11 +66,12 @@ def build():
         if not unreal.EditorAssetLibrary.save_loaded_asset(collection):
             raise RuntimeError('Cannot save lighting collection')
 
-    _overlay(collection, name, 'M_WinterWindowGlow', GLASS)
-    _overlay(collection, name, 'M_WinterScreenGlow', PAPER)
+    if not screen_only:
+        _overlay(collection, name, 'M_WinterWindowGlow', GLASS)
+    _overlay(collection, name, 'M_WinterScreenGlow', PAPER, rooms=True)
 
 
-def _overlay(collection, name, asset, code):
+def _overlay(collection, name, asset, code, rooms=False):
     folder = '/Game/Mattekar/RuntimeContent'
     path = f'{folder}/{asset}'
     material = (unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path)
@@ -70,12 +90,22 @@ def _overlay(collection, name, asset, code):
         gain = edit.create_material_expression(material, unreal.MaterialExpressionCollectionParameter)
         gain.set_editor_property('collection', collection)
         gain.set_editor_property('parameter_name', name)
-        pins = [unreal.CustomInput(), unreal.CustomInput()]
-        for pin, label in zip(pins, ('UV', 'Gain')):
+        labels = ('UV', 'Gain', 'Local', 'Origin') if rooms else ('UV', 'Gain')
+        pins = [unreal.CustomInput() for _ in labels]
+        for pin, label in zip(pins, labels):
             quiet(pin, 'input_name', label)
         shader.set_editor_property('inputs', pins)
         edit.connect_material_expressions(uv, '', shader, 'UV')
         edit.connect_material_expressions(gain, '', shader, 'Gain')
+        if rooms:
+            # Relative to the object, so the field stays put on the building and keeps float precision.
+            world = edit.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
+            origin = edit.create_material_expression(material, unreal.MaterialExpressionObjectPositionWS)
+            local = edit.create_material_expression(material, unreal.MaterialExpressionSubtract)
+            edit.connect_material_expressions(world, '', local, 'A')
+            edit.connect_material_expressions(origin, '', local, 'B')
+            edit.connect_material_expressions(local, '', shader, 'Local')
+            edit.connect_material_expressions(origin, '', shader, 'Origin')
         edit.connect_material_property(shader, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
         edit.layout_material_expressions(material)
     if compiled.errors:

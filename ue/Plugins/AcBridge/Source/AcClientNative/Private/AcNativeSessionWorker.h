@@ -27,6 +27,7 @@
 #include "AcNativeSelectionQueries.h"
 #include "AcCore/AcSelectionCycle.h"
 #include "AcNativeServerDialogSnapshot.h"
+#include "AcNativeHiddenWatch.h"
 #include "AcNativeSessionTypes.h"
 #include "AcNativeStartupDiagnostics.h"
 #include "AcNativeTeleportHold.h"
@@ -188,7 +189,14 @@ public:
 	void SetRynthUiView(const FAcNativeRynthUiView& View);
 	void SendRynthUiInput(const std::vector<uint8_t>& Events);
 	FString GetDecalEndpoint() const;
-	void SetDecalHostActive(bool bActive) { bDecalHostActive.store(bActive); }
+	void SetDecalHostActive(bool bActive)
+	{
+		// A host stopped or started again is a new host: it has answered nothing yet (#8062).
+		if (bDecalHostActive.exchange(bActive) != bActive)
+		{
+			++DecalHostGeneration;
+		}
+	}
 	// Before Start: connect to a RynthHost the player runs (re/wire/native-rynthlink.md).
 	void SetRynthLinkEnabled(bool bEnabled) { bRynthLinkEnabled = bEnabled; }
 	void SetCreatureSeparation(uint8 Mode, const AcCore::FCreatureSeparationTuning& Tuning)
@@ -431,7 +439,7 @@ private:
 	void UseDecalItem(const AcDecal::FRequest& Request, uint64 Ticket, double Now);
 	AcDecal::EResult MakeDecalInventoryIntent(const AcDecal::FRequest& Request, AcCore::FInventoryIntent& OutIntent) const;
 	void HandleDecalInventory(const AcDecal::FRequest& Request, uint64 Ticket, double Now);
-	void SendDecalInventory(const AcCore::FInventoryIntent& Intent, uint64 Ticket, double Now, bool bReplyOnSend = false);
+	void SendDecalInventory(const AcCore::FInventoryIntent& Intent, uint64 Ticket, double Now);
 	AcDecal::EResult ReplyToDecalConfirmation(const AcDecal::FRequest& Request);
 	AcDecal::EResult PresentDecalConfirmation(const AcDecal::FRequest& Request);
 	void ObserveDecalConfirmation(const AcCore::FConfirmationEvent& Event, uint32 RecordSequence, double Now);
@@ -677,6 +685,20 @@ private:
 	// Long enough for the sidecar to pick a line up (it acknowledges, or answers a quick plugin), short
 	// enough that ordinary chat does not feel slow when no sidecar is running.
 	static constexpr double ChatOfferSeconds = 0.3;
+	// The pickup window while the plugin host is answering offers (#8062): a plugin's own window message
+	// can hold the sidecar's thread for about two seconds, and a line released meanwhile reaches the server
+	// before its plugin sees it. Retail's parser runs in the client's input path, so a slow plugin delays
+	// the line but never leaks it.
+	static constexpr double ChatStallSeconds = 3.0;
+	// The host generation that has answered an offer since the last one timed out: a hung host delays one
+	// line, then the session falls back to ChatOfferSeconds until it answers again; a restarted host starts
+	// on ChatOfferSeconds too. 0 is none.
+	uint32 ChatHostAnsweringGeneration = 0; // transport thread
+	void NoteChatHostAnswered() { ChatHostAnsweringGeneration = DecalHostGeneration.load(); }
+	double GetChatPickupSeconds() const
+	{
+		return ChatHostAnsweringGeneration == DecalHostGeneration.load() ? ChatStallSeconds : ChatOfferSeconds;
+	}
 	// An acknowledged offer waits this long for the plugins' answer.
 	static constexpr double ChatAnswerSeconds = AcDecal::ActionTimeoutMilliseconds / 1000.0;
 	static constexpr int32 MaxQueuedChatOffers = 16;
@@ -715,6 +737,7 @@ private:
 	bool bLogoffCovered = false; // UpdateMutex
 	// #5934: a plugin host runs for the Decal endpoint, so plugins see typed lines and prompts first.
 	std::atomic<bool> bDecalHostActive{false};
+	std::atomic<uint32> DecalHostGeneration{1}; // bumped on each change of bDecalHostActive
 	std::atomic<uint8> CreatureSeparation{0};
 	std::atomic<float> SeparationGain{AcCore::FCreatureSeparationTuning{}.Gain};
 	std::atomic<float> SeparationMaxSpeed{AcCore::FCreatureSeparationTuning{}.MaxSpeed};
@@ -752,6 +775,7 @@ private:
 	std::optional<double> ServerClockOffset; // UpdateMutex
 	AcCore::FPlayerMovement PlayerMovement{true}; // Transport thread, including its resident physics data.
 	FAcNativeTeleportHold TeleportHold; // UpdateMutex
+	FAcNativeHiddenWatch HiddenWatch; // UpdateMutex
 	AcCore::FRemoteMovement RemoteMovement;
 	struct FQueuedSmartBoxMessage
 	{
@@ -963,9 +987,9 @@ private:
 	bool bSelectedPartVisible = false;
 	bool bSelectionProbeAwaitingFrame = false;
 	uint64 PendingInventoryRequestId = 0;
+	// A plugin's inventory request, answered once its first inventory action is sent (#8069;
+	// re/wire/decal-vtank-auto-wield.md), or at once when it is refused before that.
 	uint64 DecalInventoryTicket = 0;
-	// The ticket succeeds once its first inventory action is sent (re/wire/decal-vtank-auto-wield.md).
-	bool bDecalInventoryRepliesOnSend = false;
 	double InventoryDeadline = 0.0;
 	double SpellDeadline = 0.0;
 	bool bUseDoneUncertain = false;

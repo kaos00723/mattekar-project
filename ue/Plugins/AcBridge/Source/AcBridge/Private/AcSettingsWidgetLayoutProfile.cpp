@@ -3,6 +3,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcConfirmationFocusScope.h"
 #include "AcEditHudDomain.h"
+#include "AcLobbyStore.h"
 #include "AcSettingsModel.h"
 #include "AcSettingsWidgetHelpers.h"
 #include "AcTooltipWidget.h"
@@ -30,10 +31,26 @@ using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
 // actions. Each action asks first, in place, on the kit's inline confirmation; out of the world each is off
 // with the refusal the window manager gives; every action runs through UAcUiWindowManager::RunLayoutProfileAction.
 
-static FName AcCopySourceKey(uint32 Gid)
+static FName AcCopySourceKey(const FAcLayoutCharacterProfile& Character)
 {
-	// A key the dropdown acts on, never shown (the player reads the name).
-	return FName(*FString::Printf(TEXT("Character%08X"), Gid));
+	// A key the dropdown acts on, never shown (the player reads the name). #8052: another account's carries a hash of
+	// its token, never the token.
+	return Character.AccountToken.IsEmpty() ? FName(*FString::Printf(TEXT("Character%08X"), Character.Gid))
+		: FName(*FString::Printf(TEXT("Character%08X_%08X"), Character.Gid, GetTypeHash(Character.AccountToken)));
+}
+
+static FText AcCopySourceAccountName(const FAcLayoutCharacterProfile& Character)
+{
+	return Character.AccountName.IsEmpty() ? NSLOCTEXT("MattekarSettings", "CopyLayoutOtherAccount", "another account")
+		: FText::FromString(Character.AccountName);
+}
+
+/** #8052: this account's characters by name; another account's with the account, "Ander (Main)". */
+static FText AcCopySourceLabel(const FAcLayoutCharacterProfile& Character)
+{
+	return Character.AccountToken.IsEmpty() ? FText::FromString(Character.Name) : FText::Format(
+		NSLOCTEXT("MattekarSettings", "CopyLayoutSourceOtherAccount", "{0} ({1})"), FText::FromString(Character.Name),
+		AcCopySourceAccountName(Character));
 }
 
 static FText AcLayoutOutOfWorldText()
@@ -141,9 +158,24 @@ void UAcSettingsWidget::AddLayoutProfileRows()
 	CopyLayoutPrompt = AddLayoutProfileActionRow(TEXT("CopyLayout"),
 		NSLOCTEXT("MattekarSettings", "CopyLayout", "Copy Layout From"),
 		NSLOCTEXT("MattekarSettings", "CopyLayoutDescription",
-			"Replaces this character's layout with a copy of another character's on this account."),
+			"Replaces this character's layout with a copy of another character's on this computer, from any account. "
+			"The other character's layout is not changed."),
 		true, CopyLayoutButton, CopyLayoutSource);
 	CopyLayoutButton->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleCopyLayout);
+
+	// #8052: the machine-wide layout a new account starts from.
+	NewAccountLayoutPrompt = AddLayoutProfileActionRow(TEXT("NewAccountLayout"),
+		NSLOCTEXT("MattekarSettings", "NewAccountLayout", "Use for New Accounts"),
+		NSLOCTEXT("MattekarSettings", "NewAccountLayoutDescription",
+			"New accounts on this computer start with this character's layout. Accounts you already play keep theirs."),
+		false, NewAccountLayoutButton);
+	NewAccountLayoutButton->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSaveNewAccountLayout);
+	ClearNewAccountLayoutPrompt = AddLayoutProfileActionRow(TEXT("ClearNewAccountLayout"),
+		NSLOCTEXT("MattekarSettings", "ClearNewAccountLayout", "Clear New Account Layout"),
+		NSLOCTEXT("MattekarSettings", "ClearNewAccountLayoutDescription",
+			"New accounts on this computer start with the game's default layout again."),
+		true, ClearNewAccountLayoutButton);
+	ClearNewAccountLayoutButton->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleClearNewAccountLayout);
 
 	LayoutProfile.bRefreshed = false;
 	RefreshLayoutProfileRows(true);
@@ -192,7 +224,8 @@ void UAcSettingsWidget::RefreshLayoutProfileRows(bool bForce)
 	LayoutProfile.bAccountDefaultReadOnly = bDefaultReadOnly;
 	LayoutProfile.SpellBarMode = SpellBarMode;
 	// A directory read, so only when the profile may have changed (never every frame).
-	LayoutProfile.Characters = bInWorld ? Store->ListCharacterProfiles() : TArray<FAcLayoutCharacterProfile>();
+	LayoutProfile.Characters = bInWorld ? ListLayoutCopySources(*Store) : TArray<FAcLayoutCharacterProfile>();
+	LayoutProfile.bHasNewAccountDefault = bInWorld && Store->HasNewAccountDefault();
 	if (!bInWorld)
 	{
 		// What a question asked about is gone: answer it no.
@@ -225,6 +258,10 @@ void UAcSettingsWidget::RefreshLayoutProfileRows(bool bForce)
 			NSLOCTEXT("MattekarSettings", "SaveDefaultLayout", "Save as Account Default")},
 		{CopyLayoutButton, EAcLayoutProfileAction::CopyFromCharacter,
 			NSLOCTEXT("MattekarSettings", "CopyLayout", "Copy Layout From")},
+		{NewAccountLayoutButton, EAcLayoutProfileAction::SaveAsNewAccountDefault,
+			NSLOCTEXT("MattekarSettings", "NewAccountLayout", "Use for New Accounts")},
+		{ClearNewAccountLayoutButton, EAcLayoutProfileAction::ClearNewAccountDefault,
+			NSLOCTEXT("MattekarSettings", "ClearNewAccountLayout", "Clear New Account Layout")},
 	};
 	TArray<FText> Reasons;
 	for (const FRowState& Row : Rows)
@@ -238,7 +275,8 @@ void UAcSettingsWidget::RefreshLayoutProfileRows(bool bForce)
 		// A disabled control says why on its tooltip; an enabled one has none, which would repeat its label (#2317).
 		Row.Button->SetTooltip(Reason.IsEmpty() ? FText::GetEmpty() : FText::Format(
 			NSLOCTEXT("MattekarSettings", "LayoutActionOff", "{0}: {1}"), Row.Label, Reason), false);
-		if (bInWorld && !Reason.IsEmpty())
+		// #8052: Clear off with none set is a state, not a problem: its tooltip says so, the note does not.
+		if (bInWorld && !Reason.IsEmpty() && Row.Action != EAcLayoutProfileAction::ClearNewAccountDefault)
 		{
 			Reasons.Add(Reason);
 		}
@@ -249,8 +287,8 @@ void UAcSettingsWidget::RefreshLayoutProfileRows(bool bForce)
 		for (const FAcLayoutCharacterProfile& Character : LayoutProfile.Characters)
 		{
 			FAcUiDropdownOption& Option = Options.AddDefaulted_GetRef();
-			Option.Key = AcCopySourceKey(Character.Gid);
-			Option.Label = FText::FromString(Character.Name);
+			Option.Key = AcCopySourceKey(Character);
+			Option.Label = AcCopySourceLabel(Character);
 		}
 		CopyLayoutSource->SetOptions(Options);
 		// Held while Copy asks: the question names the character it would copy.
@@ -282,14 +320,20 @@ FText UAcSettingsWidget::FindLayoutActionBlock(EAcLayoutProfileAction Action) co
 			"SaveDefaultLayoutNewer", "The account default was saved by a newer version of Mattekar, so it can't be replaced here.");
 	case EAcLayoutProfileAction::CopyFromCharacter:
 		return !LayoutProfile.Characters.IsEmpty() ? FText::GetEmpty() : NSLOCTEXT("MattekarSettings", "CopyLayoutNone",
-			"No other character on this account has a saved layout yet.");
+			"No other character on this computer has a saved layout yet.");
+	case EAcLayoutProfileAction::ClearNewAccountDefault:
+		return LayoutProfile.bHasNewAccountDefault ? FText::GetEmpty() : NSLOCTEXT("MattekarSettings",
+			"ClearNewAccountLayoutNone", "New accounts already start with the game's default layout.");
 	default:
 		return FText::GetEmpty();
 	}
 }
 
-void UAcSettingsWidget::AskLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid)
+void UAcSettingsWidget::AskLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid,
+	const FString& InSourceAccount)
 {
+	// A copy first: the caller's may live in LayoutProfile.Characters, which the refresh replaces.
+	const FString SourceAccount = InSourceAccount;
 	RefreshLayoutProfileRows(true);
 	// A control that is off asks nothing and runs nothing: it says why (a click that raced the change).
 	const FText Block = FindLayoutActionBlock(Action);
@@ -331,16 +375,36 @@ void UAcSettingsWidget::AskLayoutProfileAction(EAcLayoutProfileAction Action, ui
 	{
 		Prompt = CopyLayoutPrompt;
 		const FAcLayoutCharacterProfile* Source = LayoutProfile.Characters.FindByPredicate(
-			[SourceGid](const FAcLayoutCharacterProfile& Character) { return Character.Gid == SourceGid; });
+			[SourceGid, &SourceAccount](const FAcLayoutCharacterProfile& Character)
+			{
+				return Character.Gid == SourceGid && Character.AccountToken == SourceAccount;
+			});
 		if (Source == nullptr)
 		{
 			return;
 		}
-		Question = FText::Format(NSLOCTEXT("MattekarSettings", "CopyLayoutQuestion",
-			"Replace this character's layout with a copy of {0}'s?"), FText::FromString(Source->Name));
+		Question = Source->AccountToken.IsEmpty()
+			? FText::Format(NSLOCTEXT("MattekarSettings", "CopyLayoutQuestion",
+				"Replace this character's layout with a copy of {0}'s?"), FText::FromString(Source->Name))
+			: FText::Format(NSLOCTEXT("MattekarSettings", "CopyLayoutQuestionOtherAccount",
+				"Replace this character's layout with a copy of {0}'s, from {1}?"), FText::FromString(Source->Name),
+				AcCopySourceAccountName(*Source));
 		ConfirmLabel = NSLOCTEXT("MattekarSettings", "CopyLayoutConfirm", "Copy");
 		break;
 	}
+	case EAcLayoutProfileAction::SaveAsNewAccountDefault:
+		Prompt = NewAccountLayoutPrompt;
+		Question = NSLOCTEXT("MattekarSettings", "NewAccountLayoutQuestion",
+			"Start new accounts on this computer with this character's layout?");
+		ConfirmLabel = NSLOCTEXT("MattekarSettings", "NewAccountLayoutConfirm", "Use");
+		Role = EAcUiButtonRole::Primary;
+		break;
+	case EAcLayoutProfileAction::ClearNewAccountDefault:
+		Prompt = ClearNewAccountLayoutPrompt;
+		Question = NSLOCTEXT("MattekarSettings", "ClearNewAccountLayoutQuestion",
+			"Start new accounts with the game's default layout again?");
+		ConfirmLabel = NSLOCTEXT("MattekarSettings", "ClearNewAccountLayoutConfirm", "Clear");
+		break;
 	}
 	if (Prompt == nullptr)
 	{
@@ -351,6 +415,8 @@ void UAcSettingsWidget::AskLayoutProfileAction(EAcLayoutProfileAction Action, ui
 	FAcUiPayload Payload;
 	Payload.Aux = static_cast<int32>(Action);
 	Payload.Id = static_cast<int64>(SourceGid);
+	// Internal: the copy's account, never shown.
+	Payload.Text = SourceAccount;
 	Prompt->Ask(Question, ConfirmLabel, Role, Payload, EAcUiClaim::None);
 	if (Prompt == CopyLayoutPrompt && CopyLayoutSource != nullptr)
 	{
@@ -364,17 +430,22 @@ void UAcSettingsWidget::AskLayoutProfileAction(EAcLayoutProfileAction Action, ui
 	}
 }
 
-bool UAcSettingsWidget::RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid)
+bool UAcSettingsWidget::RunLayoutProfileAction(EAcLayoutProfileAction Action, uint32 SourceGid,
+	const FString& InSourceAccount)
 {
+	// A copy: the caller's is the prompt's payload, and the prompt may change while the action runs.
+	const FString SourceAccount = InSourceAccount;
 	UAcUiWindowManager* WindowManager = FindLayoutWindowManager();
-	FString SourceName;
+	FText SourceName;
 	for (const FAcLayoutCharacterProfile& Character : LayoutProfile.Characters)
 	{
-		SourceName = Character.Gid == SourceGid ? Character.Name : SourceName;
+		SourceName = Character.Gid == SourceGid && Character.AccountToken == SourceAccount
+			? AcCopySourceLabel(Character) : SourceName;
 	}
 	const bool bInWorld = WindowManager != nullptr && WindowManager->CanRunLayoutProfileAction();
 	FString Message;
-	const bool bDone = WindowManager != nullptr && WindowManager->RunLayoutProfileAction(Action, SourceGid, Message);
+	const bool bDone = WindowManager != nullptr &&
+		WindowManager->RunLayoutProfileAction(Action, SourceGid, Message, SourceAccount);
 	FText Result;
 	if (bDone)
 	{
@@ -391,7 +462,15 @@ bool UAcSettingsWidget::RunLayoutProfileAction(EAcLayoutProfileAction Action, ui
 			break;
 		case EAcLayoutProfileAction::CopyFromCharacter:
 			Result = FText::Format(NSLOCTEXT("MattekarSettings", "LayoutCopied", "This character's layout is copied from {0}."),
-				FText::FromString(SourceName));
+				SourceName);
+			break;
+		case EAcLayoutProfileAction::SaveAsNewAccountDefault:
+			Result = NSLOCTEXT("MattekarSettings", "NewAccountLayoutSaved",
+				"New accounts on this computer start with this character's layout.");
+			break;
+		case EAcLayoutProfileAction::ClearNewAccountDefault:
+			Result = NSLOCTEXT("MattekarSettings", "NewAccountLayoutCleared",
+				"New accounts on this computer start with the game's default layout.");
 			break;
 		}
 	}
@@ -418,7 +497,7 @@ bool UAcSettingsWidget::RunLayoutProfileAction(EAcLayoutProfileAction Action, ui
 void UAcSettingsWidget::HandleLayoutPromptConfirmed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload)
 {
 	(void)Prompt;
-	RunLayoutProfileAction(static_cast<EAcLayoutProfileAction>(Payload.Aux), static_cast<uint32>(Payload.Id));
+	RunLayoutProfileAction(static_cast<EAcLayoutProfileAction>(Payload.Aux), static_cast<uint32>(Payload.Id), Payload.Text);
 }
 
 void UAcSettingsWidget::HandleLayoutPromptDismissed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload)
@@ -432,7 +511,9 @@ void UAcSettingsWidget::HandleLayoutPromptDismissed(UAcUiConfirmation& Prompt, c
 	UButton* Asker = &Prompt == ResetHudPrompt ? ResetHudButton.Get()
 		: &Prompt == RevertLayoutPrompt ? RevertLayoutButton.Get()
 		: &Prompt == SaveDefaultLayoutPrompt ? SaveDefaultLayoutButton.Get()
-		: &Prompt == CopyLayoutPrompt ? CopyLayoutButton.Get() : nullptr;
+		: &Prompt == CopyLayoutPrompt ? CopyLayoutButton.Get()
+		: &Prompt == NewAccountLayoutPrompt ? NewAccountLayoutButton.Get()
+		: &Prompt == ClearNewAccountLayoutPrompt ? ClearNewAccountLayoutButton.Get() : nullptr;
 	if (Asker != nullptr && Asker->GetIsEnabled())
 	{
 		Asker->SetKeyboardFocus();
@@ -443,7 +524,7 @@ bool UAcSettingsWidget::DismissLayoutPrompts()
 {
 	bool bDismissed = false;
 	for (UAcUiConfirmation* Prompt : {ResetHudPrompt.Get(), RevertLayoutPrompt.Get(), SaveDefaultLayoutPrompt.Get(),
-		CopyLayoutPrompt.Get(), SpellBarModePrompt.Get()})
+		CopyLayoutPrompt.Get(), NewAccountLayoutPrompt.Get(), ClearNewAccountLayoutPrompt.Get(), SpellBarModePrompt.Get()})
 	{
 		bDismissed |= Prompt != nullptr && Prompt->Dismiss();
 	}
@@ -461,7 +542,7 @@ bool UAcSettingsWidget::IsDestructiveControl(const UWidget& Widget) const
 		}
 	}
 	for (const UAcUiConfirmation* Prompt : {ResetHudPrompt.Get(), RevertLayoutPrompt.Get(), SaveDefaultLayoutPrompt.Get(),
-		CopyLayoutPrompt.Get(), SpellBarModePrompt.Get()})
+		CopyLayoutPrompt.Get(), NewAccountLayoutPrompt.Get(), ClearNewAccountLayoutPrompt.Get(), SpellBarModePrompt.Get()})
 	{
 		if (Prompt != nullptr && static_cast<const UWidget*>(Prompt->GetConfirmButton()) == &Widget)
 		{
@@ -488,15 +569,26 @@ bool UAcSettingsWidget::IsDestructiveControl(const UWidget& Widget) const
 void UAcSettingsWidget::HandleResetHudLayout() { AskLayoutProfileAction(EAcLayoutProfileAction::ResetToGameDefault); }
 void UAcSettingsWidget::HandleRevertLayout() { AskLayoutProfileAction(EAcLayoutProfileAction::RevertToAccountDefault); }
 void UAcSettingsWidget::HandleSaveDefaultLayout() { AskLayoutProfileAction(EAcLayoutProfileAction::SaveAsAccountDefault); }
+void UAcSettingsWidget::HandleSaveNewAccountLayout() { AskLayoutProfileAction(EAcLayoutProfileAction::SaveAsNewAccountDefault); }
+void UAcSettingsWidget::HandleClearNewAccountLayout() { AskLayoutProfileAction(EAcLayoutProfileAction::ClearNewAccountDefault); }
+
+TArray<FAcLayoutCharacterProfile> UAcSettingsWidget::ListLayoutCopySources(const FAcLayoutProfileStore& Store) const
+{
+	TArray<FAcLayoutCharacterProfile> Sources = Store.ListCharacterProfiles();
+	// #8052: the other accounts' too, named as the lobby names its saved accounts (a file read, as the listing is).
+	Sources.Append(Store.ListOtherAccountProfiles(LayoutAccountNamesOverride.IsSet()
+		? LayoutAccountNamesOverride.GetValue() : AcLobbyStore::DescribeSavedAccountScopes()));
+	return Sources;
+}
 
 void UAcSettingsWidget::HandleCopyLayout()
 {
 	const FName Key = CopyLayoutSource != nullptr ? CopyLayoutSource->GetSelectedKey() : NAME_None;
 	for (const FAcLayoutCharacterProfile& Character : LayoutProfile.Characters)
 	{
-		if (AcCopySourceKey(Character.Gid) == Key)
+		if (AcCopySourceKey(Character) == Key)
 		{
-			AskLayoutProfileAction(EAcLayoutProfileAction::CopyFromCharacter, Character.Gid);
+			AskLayoutProfileAction(EAcLayoutProfileAction::CopyFromCharacter, Character.Gid, Character.AccountToken);
 			return;
 		}
 	}

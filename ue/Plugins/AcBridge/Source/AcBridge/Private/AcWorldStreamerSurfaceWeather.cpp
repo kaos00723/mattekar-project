@@ -67,16 +67,16 @@ namespace
 void UAcWorldStreamer::SetSnowAccumulationBuffer(UTexture* Texture, const FLinearColor& Scale,
 	const FLinearColor& Offset)
 {
+	// The snow sim publishes every 10 Hz step; walking every terrain MID each time cost ~2 ms of
+	// game thread at Ultra. Streamed-in terrain binds the remembered window at spawn, so an
+	// unchanged binding has nothing to update.
+	if (SnowAccumulationTexture == Texture && SnowAccumulationScale == Scale && SnowAccumulationOffset == Offset)
+	{
+		return;
+	}
 	SnowAccumulationTexture = Texture;
 	SnowAccumulationScale = Scale;
 	SnowAccumulationOffset = Offset;
-	auto Bind = [Texture, &Scale, &Offset](UMaterialInstanceDynamic* MID)
-	{
-		if (!MID) { return; }
-		MID->SetTextureParameterValue(TEXT("SnowDepthBuffer"), Texture);
-		MID->SetVectorParameterValue(TEXT("SnowBufferScale"), Scale);
-		MID->SetVectorParameterValue(TEXT("SnowBufferOffset"), Offset);
-	};
 	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
 	{
 		AActor* Actor = Pair.Value.Get();
@@ -91,10 +91,20 @@ void UAcWorldStreamer::SetSnowAccumulationBuffer(UTexture* Texture, const FLinea
 			}
 			for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
 			{
-				Bind(Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)));
+				if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))
+				{
+					BindSnowAccumulation(*MID);
+				}
 			}
 		}
 	}
+}
+
+void UAcWorldStreamer::BindSnowAccumulation(UMaterialInstanceDynamic& Material) const
+{
+	Material.SetTextureParameterValue(TEXT("SnowDepthBuffer"), SnowAccumulationTexture);
+	Material.SetVectorParameterValue(TEXT("SnowBufferScale"), SnowAccumulationScale);
+	Material.SetVectorParameterValue(TEXT("SnowBufferOffset"), SnowAccumulationOffset);
 }
 
 void UAcWorldStreamer::RefreshTerrainSplatArray()
@@ -196,7 +206,10 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 {
 	if (!Assets) { return; }
 	// Every terrain actor owns its MID (there is no shared region MID), so each is rebased onto the
-	// current shader-tier parent individually, carrying its uniform parameters across.
+	// current shader-tier parent individually, carrying its uniform parameters across. Only the generated
+	// splat surface (tagged at spawn) and road paving are rebased: everything else riding on the terrain
+	// actor (the Ultra snow shell, Winter drifts) owns its material, and rebasing it onto the splat drew
+	// it black until it was rebuilt (#8063). An imported fallback root keeps its authored material.
 	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
 	{
 		if (UsesDatOutdoorTerrain(Pair.Key))
@@ -213,6 +226,11 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 				RefreshSurfaceWeatherMaterialsForTier(Mesh);
 				continue;
 			}
+			const bool bRoadPaving = Mesh->ComponentHasTag(AcRoadPaving::ComponentTag);
+			if (!bRoadPaving && !Mesh->ComponentHasTag(AcWorldStreamerPrivate::TerrainSplatSurfaceTag))
+			{
+				continue;
+			}
 			for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
 			{
 				UMaterialInterface* Current = Mesh->GetMaterial(Slot);
@@ -221,8 +239,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 				{
 					Replacement = UMaterialInstanceDynamic::Create(
 						Assets->ResolveSurfaceShaderVariant(
-							Mesh->ComponentHasTag(AcRoadPaving::ComponentTag)
-							? Current->GetMaterial() : Assets->SplatMaterial,
+							bRoadPaving ? Current->GetMaterial() : Assets->SplatMaterial,
 							FindVolcanicGroundEnvelope(Pair.Key) != nullptr,
 							false), Actor);
 					if (Replacement) { Replacement->CopyMaterialUniformParameters(Current); }

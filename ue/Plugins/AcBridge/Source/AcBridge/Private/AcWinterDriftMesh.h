@@ -29,11 +29,13 @@ namespace AcWinterDriftMesh
 		float Heights[4]{};
 		bool bSplit = false;
 		bool bRelief = false;
-		float Cover[ControlSide + 1][ControlSide + 1]{};
+		// Terrain affinity times site scale and local masks. Can exceed one.
+		float Load[ControlSide + 1][ControlSide + 1]{};
 		float Exposure[ControlSide + 1][ControlSide + 1]{};
 		uint8 GroundType[ControlSide + 1][ControlSide + 1]{};
 		TArray<FBank> Banks;
 		TArray<bool> Cuts;
+		TArray<float> TownWear;
 
 		float Ground(float U, float V) const;
 	};

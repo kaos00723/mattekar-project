@@ -608,6 +608,57 @@ def inspect_active(local_root: Path) -> tuple[
         raise ActivationError(f"active Local set is unavailable: {exc}") from exc
 
 
+def reuse_unchanged_active(local_root: Path, content_id: str, base_content_id: str,
+                           loose_sources: dict[str, Path], *,
+                           before_return: Callable[[], None] | None = None,
+                           ) -> active_record.ActivePackRecord | None:
+    """The active set, when it is already the candidate an activation would publish (issue #8016):
+    `content_id` built against `base_content_id`, its every loose artifact the very file at
+    `loose_sources` (a hard link a player install's activation sealed, ADR 0047). None, with
+    nothing changed, when anything differs, so the caller assembles and activates as usual.
+
+    The check is cheap: under the install lock the pointer, its install record, the set's
+    structure and ancestry load as recovery loads them, the small envelope and catalog are
+    hashed, and each loose artifact is compared by file identity and size instead of re-hashing
+    a few GiB. A sealed link refuses in-place writes, and an export replaces a changed output
+    under a new file, so the same file holds the bytes activation validated when it staged it.
+    `before_return` runs under the lock on a reuse, as activation's `before_pointer_commit` does
+    for a same-content candidate."""
+    try:
+        with exclusive_install_lock(local_root) as root:
+            active_path = root / ACTIVE_NAME
+            if not active_path.is_file() or _is_reparse(active_path):
+                return None
+            pointer, record = _load_pointer(root, active_path, validate_artifacts=False)
+            additional = ()
+            backup_path = root / BACKUP_NAME
+            if backup_path.is_file() and not _is_reparse(backup_path):
+                with contextlib.suppress(ValueError):
+                    additional = (active_record.parse(backup_path.read_bytes()),)
+            _validate_ancestry(root, pointer, record, additional)
+            if (pointer.content_id != content_id or record.containers
+                    or record.value["built_against_base_content_id"] != base_content_id
+                    or {entry.relative_name for entry in record.loose} != set(loose_sources)):
+                return None
+            set_root = root / pointer.value["set_relative_path"]
+            for entry in (record.envelope, record.catalog):
+                if _entry(set_root / entry.relative_name, entry.relative_name) != entry:
+                    return None
+            record.bind((set_root / install_record.ENVELOPE_NAME).read_bytes(),
+                        (set_root / install_record.CATALOG_NAME).read_bytes())
+            for entry in record.loose:
+                staged = set_root / entry.relative_name
+                source = Path(loose_sources[entry.relative_name])
+                if (_is_reparse(staged) or staged.stat().st_size != entry.bytes
+                        or not os.path.samefile(staged, source)):
+                    return None
+            if before_return is not None:
+                before_return()
+            return pointer
+    except (OSError, ValueError, ActivationError):
+        return None
+
+
 def _expected_sources(record: install_record.InstallRecord) -> set[str]:
     return {
         install_record.ENVELOPE_NAME,
@@ -768,7 +819,12 @@ def remove_tree(path) -> None:
             function(failed)
         else:
             raise error
-    shutil.rmtree(path, onexc=retry_read_only)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry_read_only)
+    else:
+        # The editor launcher runs this under the engine's Python 3.11, which has only onerror
+        # (whose third argument is the exc_info tuple) (#8018).
+        shutil.rmtree(path, onerror=lambda function, failed, info: retry_read_only(function, failed, info[1]))
 
 
 def _link_sealed(source: Path, destination: Path) -> bool:

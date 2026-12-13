@@ -53,18 +53,17 @@ internal static partial class Program
         Equal("retail", (window.DatFolderList.Items[0] as PlayerDatFolder)?.Id, "shows this install's saved DAT folder");
     });
 
-    // #7784: a saved folder whose DAT files changed since its slot was prepared offers Prepare now; a current one
-    // goes straight back to Play with nothing rebuilt.
-    private static Task ChangedDatFolderOffersPrepareNow() => OnUiThread(() =>
+    /// <summary>An install whose retail folder is prepared and whose custom folder changed since; returns the
+    /// retail folder's path.</summary>
+    private static string SavedFoldersWithAChangedOne(string rootPath)
     {
-        using TestDirectory root = new();
-        PlayerLayout.WriteCurrent(root.Path, "test", NewVersion, OldVersion);
-        string version = PlayerLayout.VersionDirectory(root.Path, NewVersion);
+        PlayerLayout.WriteCurrent(rootPath, "test", NewVersion, OldVersion);
+        string version = PlayerLayout.VersionDirectory(rootPath, NewVersion);
         string rendition = Path.Combine(version, "tools", "rendition");
         Directory.CreateDirectory(rendition);
         File.WriteAllText(Path.Combine(rendition, "dat_source_v1.py"), "");
-        string retail = GameFolder(root.Path, "retail");
-        string custom = GameFolder(root.Path, "custom");
+        string retail = GameFolder(rootPath, "retail");
+        string custom = GameFolder(rootPath, "custom");
         string local = Path.Combine(version, "game", "Mattekar", "Content", "Mattekar", "Rendition", "Local");
         Directory.CreateDirectory(local);
         object Slot(string path, string key) => new
@@ -81,8 +80,17 @@ internal static partial class Program
             new { slots = new[] { Slot(retail, "2072-982-994-" + new string('a', 64)),
                                   Slot(custom, "10000-10001-994-" + new string('b', 64)) } }));
         File.WriteAllBytes(Path.Combine(custom, "client_cell_1.dat"), [1, 2]);
-        PlayerLayout.WriteUpdateSettings(root.Path, new("https://example.test/", "test", true, null, null, null, true,
+        PlayerLayout.WriteUpdateSettings(rootPath, new("https://example.test/", "test", true, null, null, null, true,
             [new("retail", "Retail", retail), new("custom", "Dark Destiny", custom)]));
+        return retail;
+    }
+
+    // #7784: a saved folder whose DAT files changed since its slot was prepared offers Prepare now; a current one
+    // goes straight back to Play with nothing rebuilt.
+    private static Task ChangedDatFolderOffersPrepareNow() => OnUiThread(() =>
+    {
+        using TestDirectory root = new();
+        SavedFoldersWithAChangedOne(root.Path);
 
         MainWindow window = new(new StartOptions { Root = root.Path, GameDataFolders = true });
         window.ShowDatFolders(selected: "custom");
@@ -95,6 +103,30 @@ internal static partial class Program
         Equal(Visibility.Visible, window.StepDone.Visibility, "a current folder goes straight back to Play");
         Equal("Play now", window.NextBtn.Content as string, "the done page offers Play now");
         Contains("nothing needed rebuilding", window.DoneText.Text, "and says nothing was rebuilt");
+    });
+
+    // #8020: the lobby's Prepare now opens Setup on the saved folder at the game's path and prepares it at once;
+    // a current folder ends the handoff with 0 at once, a path no saved folder has ends it with 2 on close.
+    private static Task LobbyPrepareHandsBackToTheGame() => OnUiThread(() =>
+    {
+        using TestDirectory root = new();
+        string retail = SavedFoldersWithAChangedOne(root.Path);
+
+        List<int> exits = [];
+        MainWindow window = new(new StartOptions { Root = root.Path, PrepareDatFolder = retail + "\\" });
+        window.ExitLobbyPrepare = exits.Add;
+        window.BeginLobbyPrepare();
+        Equal(retail, (window.DatFolderList.SelectedItem as PlayerDatFolder)?.Path, "selects the game's folder");
+        Equal("0", string.Join(",", exits), "a current folder hands straight back as prepared");
+
+        exits.Clear();
+        MainWindow unknown = new(new StartOptions { Root = root.Path, PrepareDatFolder = Path.Combine(root.Path, "gone") });
+        unknown.ExitLobbyPrepare = exits.Add;
+        unknown.BeginLobbyPrepare();
+        Contains("no saved game data folder", unknown.DatFolderNote.Text, "says no saved folder has that path");
+        Equal(0, exits.Count, "and waits for the player");
+        unknown.Close();
+        Equal("2", string.Join(",", exits), "closing reports no such folder");
     });
 
     private static Task UpdateProgressFollowsContentPasses() => OnUiThread(() =>

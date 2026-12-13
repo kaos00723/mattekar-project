@@ -583,7 +583,7 @@ void UAcWeatherDomain::UpdateTerrainClimate(const FAcFrameContextV2& Ctx)
 		// #7913: Winter makes the land it covers Snow climate, per sample and before settling, so the hold below
 		// keeps working across a winter edge. The desert and volcanic studies are resolved first: standing in one,
 		// no seasonal sample counts (a covered neighbour must not out-vote the dust or ash fallback below).
-		const bool bSeasonalClimate = Season && Season->GetEffectiveSeason() != EAcSeason::Default &&
+		const bool bSeasonalClimate = Season && Season->GetSnowClimateSeason() == EAcSeason::Winter &&
 			!UAcSeasonDomain::IsClimateProtectedLandblock(Landblock);
 		// The climate belongs to the area, not to the terrain vertex under the player (#7158): sample a grid of
 		// vertices around the player and hold the current climate while it keeps a share of them.

@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcWinterDriftMesh.h"
+#include "AcSeasonCover.ush"
 #include "Misc/AutomationTest.h"
 #include "ProceduralMeshComponent.h"
 
@@ -19,14 +20,18 @@ bool FAcWinterDriftMeshTest::RunTest(const FString&)
 	FProcMeshSection Mesh;
 	Build(Patch, Mesh);
 	TestTrue(TEXT("no bank on cleared ground"), Mesh.ProcIndexBuffer.IsEmpty());
-	for (int32 X = 0; X <= ControlSide; ++X)
+	auto SetLoad = [&](float Load)
 	{
-		for (int32 Y = 0; Y <= ControlSide; ++Y)
+		for (int32 X = 0; X <= ControlSide; ++X)
 		{
-			Patch.Cover[X][Y] = 1.0f;
-			Patch.Exposure[X][Y] = 1.0f;
+			for (int32 Y = 0; Y <= ControlSide; ++Y)
+			{
+				Patch.Load[X][Y] = Load;
+				Patch.Exposure[X][Y] = 1.0f;
+			}
 		}
-	}
+	};
+	SetLoad(1.0f);
 	for (bool bSplit : {false, true})
 	{
 		Patch.bSplit = bSplit;
@@ -38,6 +43,11 @@ bool FAcWinterDriftMeshTest::RunTest(const FString&)
 		{
 			const FVector& Point = Vertex.Position;
 			const float Depth = Point.Z - Patch.Ground(Point.X / CellCm, -Point.Y / CellCm);
+			if (!FMath::IsNearlyEqual(Vertex.UV2.X * 100.0, Point.Z - Depth, 0.001))
+			{
+				AddError(TEXT("thaw elevation must match the ground"));
+				return false;
+			}
 			bPeak |= Depth > 10.0f;
 			bBuriedEdge |= Depth < 0.0f;
 			if (!Vertex.Normal.IsNormalized() || Vertex.Normal.Z <= 0.0 || Depth > 15.001f)
@@ -70,10 +80,30 @@ bool FAcWinterDriftMeshTest::RunTest(const FString&)
 	TestTrue(TEXT("windward side is scoured"), Shoulder > DepthAt(0, 80));
 	TestTrue(TEXT("bank dips at posts"), Crest > DepthAt(120, 0));
 	TestTrue(TEXT("rail crest stays behind the walking line"), Crest > 15.0 && DepthAt(0, -40) <= 15.0);
+	Patch.TownWear.Init(0.0f, (Side + 1) * (Side + 1));
+	const int32 Middle = Patch.TownWear.Num() / 2;
+	Patch.TownWear[Middle] = 0.6f;
+	Patch.TownWear[Middle - (Side + 1)] = 0.08f;
+	const double Edge = DepthAt(0, -40);
+	Build(Patch, Mesh);
+	TestEqual(TEXT("packed path has no loose bank"), DepthAt(0, 0), 0.0);
+	TestTrue(TEXT("bank tapers into traffic"), DepthAt(0, -40) > 0.0 && DepthAt(0, -40) < Edge);
+	TestEqual(TEXT("unworn shoulder keeps its bank"), DepthAt(0, -80), Shoulder);
+	Patch.TownWear.Reset();
+	SetLoad(AcSeasonSiteCover(1.0f, AcSeasonSouthM, 24.0f));
+	Build(Patch, Mesh);
+	TestTrue(TEXT("southern rail is shallower"), DepthAt(0, 0) < Crest && DepthAt(0, -80) < Shoulder);
+	SetLoad(AcSeasonSiteCover(1.0f, AcSeasonNorthM, 66.0f));
+	Build(Patch, Mesh);
+	TestTrue(TEXT("northern rail fills below its limit"), DepthAt(0, 0) > Crest &&
+		DepthAt(0, 0) <= 24.5 && DepthAt(0, -80) > Shoulder && DepthAt(0, -40) <= 11.5);
+	SetLoad(AcSeasonSiteCover(1.0f, AcSeasonSouthM, AcSeasonAlpineHeightM));
 	Patch.Banks[0].bRail = false;
 	Patch.Banks[0].ProtectedCrest = 18.0f;
 	Build(Patch, Mesh);
-	TestTrue(TEXT("wall falls to ankle depth"), DepthAt(0, 0) > 15.0 && DepthAt(0, 40) <= 15.0);
+	TestTrue(TEXT("alpine wall falls to ankle depth"), DepthAt(0, 0) > 15.0 &&
+		DepthAt(0, 0) <= 29.5 && DepthAt(0, 40) <= 11.5);
+	SetLoad(1.0f);
 	Patch.Banks.Reset();
 	Patch.bRelief = true;
 	Build(Patch, Mesh);

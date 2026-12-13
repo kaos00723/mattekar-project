@@ -1,10 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AcSeasonTypes.h"
 #include "MattekarModernBehaviours.h"
 #include "UObject/Object.h"
 #include "MattekarPlayerSettings.generated.h"
 
+class FConfigFile;
 class UMattekarGameUserSettings;
 enum class EAcInputPreset : uint8;
 enum class EAcUiStyle : uint8;
@@ -302,6 +304,9 @@ public:
 	/** Re-read MattekarUser.ini after a test published it directly: re-probes the file and reloads
 	 *  it into GConfig, so the next LoadAndMigrate classifies what is on disk (#4537). */
 	static bool ReloadUserLayerForProof();
+	/** Re-resolve the singleton's Season choice and its provenance from the loaded user layer (#8025), after a test
+	 *  restored the file and the config properties without running LoadAndMigrate. */
+	static bool ReadSeasonChoiceForProof();
 	/** Read and validate the complete schema-v5 durable user layer for proof code. */
 	static bool ReadUserLayerForProof(
 		const FString& Filename,
@@ -320,8 +325,19 @@ public:
 
 	EAcWeatherQuality GetWeatherQuality() const { return WeatherQuality; }
 	bool GetSurfaceDetailEnabled() const { return bSurfaceDetailEnabled; }
-	/** ADR 0062: the saved Winter choice; UAcSeasonDomain decides whether it is in effect. */
-	bool GetWinterEnabled() const { return bWinterEnabled; }
+	/** ADR 0062 / #8025: the saved Season choice (Default is Off); UAcSeasonDomain decides whether it is in effect. */
+	EAcSeason GetSeasonChoice() const { return SeasonChoice; }
+	/** An unknown SeasonChoice token read from disk, kept until the player changes or resets Season. */
+	const FString& GetPreservedSeasonToken() const { return PreservedSeasonToken; }
+	/**
+	 * The profile holds a SeasonChoice token, or the choice differs from what its legacy checkbox says. A legacy-only
+	 * profile whose choice still matches the checkbox saves no token, so an older build's checkbox keeps deciding.
+	 * Derived from state, so a failed Apply's rollback returns it to false by itself.
+	 */
+	bool HasExplicitSeasonChoice() const
+	{
+		return bSeasonTokenOnDisk || SeasonChoice != LegacySeason || !PreservedSeasonToken.IsEmpty();
+	}
 	bool GetAutoExposureEnabled() const { return bAutoExposureEnabled; }
 	bool GetDepthOfFieldEnabled() const { return bDepthOfFieldEnabled; }
 	float GetBrightnessEV() const { return BrightnessEV; }
@@ -401,7 +417,7 @@ public:
 
 	void SetWeatherQuality(EAcWeatherQuality Value) { WeatherQuality = Value; }
 	void SetSurfaceDetailEnabled(bool bValue) { bSurfaceDetailEnabled = bValue; }
-	void SetWinterEnabled(bool bValue) { bWinterEnabled = bValue; }
+	void SetSeasonChoice(EAcSeason Value, const FString& PreservedToken = FString());
 	void SetAutoExposureEnabled(bool bValue) { bAutoExposureEnabled = bValue; }
 	void SetDepthOfFieldEnabled(bool bValue) { bDepthOfFieldEnabled = bValue; }
 	void SetBrightnessEV(float Value) { BrightnessEV = Value; }
@@ -486,9 +502,20 @@ private:
 	UPROPERTY(Config)
 	bool bSurfaceDetailEnabled = true;
 
-	// ADR 0062 Winter (#7911). Additive to schema v7: a profile without the key reads Off.
+	// ADR 0062 Winter (#7911). Additive to schema v7: a profile without the key reads Off. Since #8025 it is the
+	// legacy checkbox: read only when no SeasonChoice token exists, and written as a mirror (true only for Winter).
 	UPROPERTY(Config)
 	bool bWinterEnabled = false;
+
+	// #8025: the resolved Season choice and any unknown token, kept by MattekarSeasonChoice outside UPROPERTY
+	// serialization (the SeasonChoice key).
+	EAcSeason SeasonChoice = EAcSeason::Default;
+	FString PreservedSeasonToken;
+	// Resolve SeasonChoice, PreservedSeasonToken and their provenance from a user layer, leaving bWinterEnabled as read.
+	void ReadSeasonChoice(const FConfigFile& UserLayer);
+	// The loaded (or last published) profile has a SeasonChoice token; else LegacySeason is what its checkbox said.
+	bool bSeasonTokenOnDisk = false;
+	EAcSeason LegacySeason = EAcSeason::Default;
 
 	// Additive to schema v7: older profiles use the default until the player changes it.
 	UPROPERTY(Config)

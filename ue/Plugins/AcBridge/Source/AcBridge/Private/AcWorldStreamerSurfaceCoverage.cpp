@@ -102,21 +102,31 @@ void UAcWorldStreamer::SyncCoverageSeason()
 {
 	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
 	const bool bWinter = Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
-	if (bWinter == bCoverageWinter)
+	if (bWinter != bCoverageWinter)
+	{
+		// Every resident texture heads for the new season, including any still pending for the last one.
+		bCoverageWinter = bWinter;
+		CoverageTextureCache.GenerateKeyArray(CoverageSeasonPending);
+	}
+	if (CoverageSeasonPending.IsEmpty())
 	{
 		return;
 	}
-	bCoverageWinter = bWinter;
+	// About 0.04 ms a block: a 289-block window settles in roughly a dozen ticks.
+	constexpr double BudgetSeconds = 0.001;
+	const double Start = FPlatformTime::Seconds();
 	const int32 Resolution = BakedTerrain->GetCoverageResolution();
 	TArray<uint8> Baked;
 	TArray<uint8> Plane;
-	for (const TPair<uint32, UTexture2D*>& Pair : CoverageTextureCache)
+	while (!CoverageSeasonPending.IsEmpty() && FPlatformTime::Seconds() - Start < BudgetSeconds)
 	{
-		UTexture2D* Texture = Pair.Value;
-		if (!Texture || Resolution <= 0 || !ReadCoveragePlane(Pair.Key, Baked) ||
-			!ReadSeasonCoveragePlane(Pair.Key, true, Plane) || Plane == Baked)
+		const uint32 Word = CoverageSeasonPending.Pop(EAllowShrinking::No);
+		UTexture2D* const* Found = CoverageTextureCache.Find(Word);
+		UTexture2D* Texture = Found ? *Found : nullptr;
+		if (!Texture || Resolution <= 0 || !ReadCoveragePlane(Word, Baked) ||
+			!ReadSeasonCoveragePlane(Word, true, Plane) || Plane == Baked)
 		{
-			continue; // no bare crown here: the texture already holds both seasons' plane
+			continue; // gone, or no bare crown here: the texture already holds both seasons' plane
 		}
 		const TArray<uint8>& Upload = bWinter ? Plane : Baked;
 		uint8* Data = new uint8[Upload.Num()];

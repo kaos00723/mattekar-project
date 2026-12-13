@@ -3,6 +3,7 @@
 #include "AcDomain.h"
 #include "AcLobbyDirectory.h"
 #include "AcLobbyStore.h"
+#include "HAL/PlatformProcess.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Math/MathFwd.h"
 #include "Templates/Function.h"
@@ -285,6 +286,13 @@ public:
 	/** Send the login: the account's password is read, encoded and scrubbed here. */
 	bool RequestPlay(const FString& ServerId, const FString& AccountId);
 	/**
+	 * #8020: the status names a DAT folder Setup has not prepared (its files changed, say), and the installed Setup
+	 * can prepare it now. The game never generates content itself (docs/map/source-selection.md).
+	 */
+	bool CanPrepareDatFolder() const;
+	/** Hand that folder to the installed Setup (--prepare-dat-folder); Play is off until Setup closes. */
+	bool PrepareDatFolder();
+	/**
 	 * Character select's "Server list", or Cancel during a login: the host closes the client gracefully
 	 * (CLOSE_CLIENT), then answers CLIENT_CLOSED (or FAILED for a cancelled login) once it has exited.
 	 */
@@ -318,6 +326,13 @@ public:
 	void InitializeForTests(const FString& InStoreDirectory);
 	/** Tests: hand the domain a host message as the pipe would. */
 	void HandleMessageForTests(const FAcLobbyMessage& Message);
+	/** Tests: say this DAT folder has no prepared content, as a failed stamp check does. */
+	void OfferPrepareDatFolderForTests(const FString& DatDirectory) { OfferPrepareDatFolder(DatDirectory); }
+	/** Tests: end a Setup handoff for that folder as Setup's exit would. */
+	void FinishPrepareDatFolderForTests(const FString& DatDirectory, bool bPrepared)
+	{
+		FinishPrepareDatFolder(DatDirectory, bPrepared);
+	}
 
 private:
 	friend class FAcLobbyServerStatusLifecycleTest;
@@ -350,6 +365,12 @@ private:
 	static FText DescribeLoginDatProblem(const FString& Directory);
 	bool RequestPlayInternal(const FString& ServerId, const FString& AccountId, bool bRefreshDatStamps);
 	bool RefreshDatStamps(const FString& DatDirectory, const FString& ServerId, const FString& AccountId);
+	/** The installed release's Setup beside this version, or empty outside an installed release. */
+	static FString FindInstalledSetup();
+	/** The status says the folder has no prepared content and offers Prepare now. */
+	void OfferPrepareDatFolder(const FString& DatDirectory);
+	void TickPrepareDatFolder();
+	void FinishPrepareDatFolder(const FString& DatDirectory, bool bPrepared);
 	bool CloseNative();
 	void LoadStore();
 	bool SaveStore();
@@ -396,6 +417,11 @@ private:
 	double ConnectDeadlineSeconds = 0.0;
 	bool bGameplayInputRestored = false;
 	bool bCheckingDatStamps = false;
+	/** #8020: the folder the status offers to prepare; any other status clears it. */
+	FString PrepareDatDirectory;
+	/** The Setup preparing PreparingDatDirectory, while it runs (Play is off). */
+	FProcHandle PrepareProcess;
+	FString PreparingDatDirectory;
 	/** The reader was connected since this login's READY (its loss is the client going away). */
 	bool bConnectedSinceReady = false;
 	/** The reader's connection as last seen (a change refreshes the screen). */

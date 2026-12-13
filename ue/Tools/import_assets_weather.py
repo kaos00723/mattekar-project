@@ -53,9 +53,22 @@ def build_surface_weather_mf(tools, weather_mpc_obj, world_mpc_obj=None, mf_path
     MPC_AcWorld collection; absent -> falls back to raw WorldPosition, the pre-P1 behaviour)."""
     obj = f"{mf_path}/{mf_name}.{mf_name}"
     MEL = unreal.MaterialEditingLibrary
+
+    def connect(source, output, target, pin):
+        # A misnamed pin returns False rather than raising; an unchecked one silently left the
+        # puddle noise on its default position (#8092).
+        if not MEL.connect_material_expressions(source, output, target, pin):
+            message = f"{mf_name}: cannot connect {target.get_name()}.{pin or '<input>'}"
+            # The interface already deleted the old implementation: revert to the saved function
+            # (without the editor's "reload?" prompt) so a later save cannot write the half-built graph.
+            if saved:
+                unreal.EditorLoadingAndSavingUtils.reload_packages(
+                    [mf.get_package()], unreal.ReloadPackagesInteractionMode.ASSUME_POSITIVE)
+            raise RuntimeError(message)
     # Rebuilt in place: its callers bind each pin to the saved input and output nodes, and the
     # pipeline does not rebuild every caller (#3984).
     mf = unreal.load_asset(obj) if unreal.EditorAssetLibrary.does_asset_exist(obj) else None
+    saved = mf is not None
     if mf is None:
         mf = tools.create_asset(mf_name, mf_path, unreal.MaterialFunction,
                                 unreal.MaterialFunctionFactoryNew())
@@ -111,22 +124,22 @@ def build_surface_weather_mf(tools, weather_mpc_obj, world_mpc_obj=None, mf_path
     # rain. Everything downstream (damp darken/gloss/spec + the puddle mask) keys off wet_eff, so the
     # coverage gate needs no per-effect plumbing -- one multiply disables the whole response under roofs.
     wet_covered = fx(unreal.MaterialExpressionMultiply, -600, 380)
-    MEL.connect_material_expressions(wet, "", wet_covered, "A")
-    MEL.connect_material_expressions(in_sky, "", wet_covered, "B")
+    connect(wet, "", wet_covered, "A")
+    connect(in_sky, "", wet_covered, "B")
     # Presentation scales visible response, not hydration: dimming moonlit sheen must
     # not raise the puddle formation threshold on already saturated ground.
     presentation = fx(unreal.MaterialExpressionCollectionParameter, -600, 460)
     presentation.set_editor_property("collection", unreal.load_asset(weather_mpc_obj))
     presentation.set_editor_property("parameter_name", "WetPresentationScale")
     wet_presented = fx(unreal.MaterialExpressionMultiply, -530, 380)
-    MEL.connect_material_expressions(wet_covered, "", wet_presented, "A")
-    MEL.connect_material_expressions(presentation, "", wet_presented, "B")
+    connect(wet_covered, "", wet_presented, "A")
+    connect(presentation, "", wet_presented, "B")
     wet_eff = fx(unreal.MaterialExpressionMultiply, -460, 380)
-    MEL.connect_material_expressions(wet_presented, "", wet_eff, "A")
-    MEL.connect_material_expressions(in_response, "", wet_eff, "B")
+    connect(wet_presented, "", wet_eff, "A")
+    connect(in_response, "", wet_eff, "B")
     wet_hydration = fx(unreal.MaterialExpressionMultiply, -460, 480)
-    MEL.connect_material_expressions(wet_covered, "", wet_hydration, "A")
-    MEL.connect_material_expressions(in_response, "", wet_hydration, "B")
+    connect(wet_covered, "", wet_hydration, "A")
+    connect(in_response, "", wet_hydration, "B")
     # Film roughness follows hydration, not the sheen brightness control. Scaling
     # hydration by 0.4 left saturated terrain above the reflection roughness cutoff.
     # Keep a smooth dry bypass at presentation zero without making water matte.
@@ -140,8 +153,8 @@ def build_surface_weather_mf(tools, weather_mpc_obj, world_mpc_obj=None, mf_path
     wet_film.set_editor_property("inputs", film_inputs)
     wet_film.set_editor_property("code",
         "return saturate(Hydration) * smoothstep(0.0, 0.15, Presentation);")
-    MEL.connect_material_expressions(wet_hydration, "", wet_film, "Hydration")
-    MEL.connect_material_expressions(presentation, "", wet_film, "Presentation")
+    connect(wet_hydration, "", wet_film, "Hydration")
+    connect(presentation, "", wet_film, "Presentation")
     wet_retained = fx(unreal.MaterialExpressionCustom, -300, 440)
     wet_retained.set_editor_property("description", "Material-aware visible damp retention")
     wet_retained.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
@@ -156,8 +169,8 @@ float W = saturate(Wet);
 float Exponent = lerp(1.0, 2.2, saturate(Affinity));
 return saturate(1.0 - pow(1.0 - W, Exponent));
 """)
-    MEL.connect_material_expressions(wet_eff, "", wet_retained, "Wet")
-    MEL.connect_material_expressions(in_affinity, "", wet_retained, "Affinity")
+    connect(wet_eff, "", wet_retained, "Wet")
+    connect(in_affinity, "", wet_retained, "Affinity")
 
     def const(v, x, y):
         c = fx(unreal.MaterialExpressionConstant, x, y)
@@ -166,9 +179,9 @@ return saturate(1.0 - pow(1.0 - W, Exponent));
 
     def lerp(a_expr, a_pin, b_expr, b_pin, alpha_expr, x, y):
         n = fx(unreal.MaterialExpressionLinearInterpolate, x, y)
-        MEL.connect_material_expressions(a_expr, a_pin, n, "A")
-        MEL.connect_material_expressions(b_expr, b_pin, n, "B")
-        MEL.connect_material_expressions(alpha_expr, "", n, "Alpha")
+        connect(a_expr, a_pin, n, "A")
+        connect(b_expr, b_pin, n, "B")
+        connect(alpha_expr, "", n, "Alpha")
         return n
 
     # --- World-anchored puddle mask ---------------------------------------------------------
@@ -196,7 +209,7 @@ return saturate(1.0 - pow(1.0 - W, Exponent));
     noise.set_editor_property("turbulence", True)
     noise.set_editor_property("output_min", 0.0)
     noise.set_editor_property("output_max", 1.0)
-    MEL.connect_material_expressions(abspos, "", noise, "Position")
+    connect(abspos, "", noise, "World Position")
 
     # Material-aware fill: permeable terrain keeps the threshold high even when saturated, while
     # stone/road lowers it early enough to retain standing water. PuddleAffinity is authored semantic
@@ -207,19 +220,19 @@ return saturate(1.0 - pow(1.0 - W, Exponent));
                    in_affinity, -820, 770)
     thr = lerp(dry_thr, "", wet_thr, "", wet_hydration, -660, 720)
     thr_hi = fx(unreal.MaterialExpressionAdd, -600, 740)
-    MEL.connect_material_expressions(thr, "", thr_hi, "A")
-    MEL.connect_material_expressions(const(0.12, -740, 800), "", thr_hi, "B")
+    connect(thr, "", thr_hi, "A")
+    connect(const(0.12, -740, 800), "", thr_hi, "B")
     pud_raw = fx(unreal.MaterialExpressionSmoothStep, -460, 700)
-    MEL.connect_material_expressions(thr, "", pud_raw, "Min")
-    MEL.connect_material_expressions(thr_hi, "", pud_raw, "Max")
-    MEL.connect_material_expressions(noise, "", pud_raw, "Value")
+    connect(thr, "", pud_raw, "Min")
+    connect(thr_hi, "", pud_raw, "Max")
+    connect(noise, "", pud_raw, "Value")
 
     # A puddle must be in a collection area as well as on a flat face. Generated terrain derives
     # CollectionMask from its cross-landblock height neighborhood, so noise can break up a real
     # depression but cannot invent standing water across every impermeable flat.
     pud_collection = fx(unreal.MaterialExpressionMultiply, -380, 700)
-    MEL.connect_material_expressions(pud_raw, "", pud_collection, "A")
-    MEL.connect_material_expressions(in_collection, "", pud_collection, "B")
+    connect(pud_raw, "", pud_collection, "A")
+    connect(in_collection, "", pud_collection, "B")
 
     # Up-facing gate: generated terrain supplies a continuous shared-vertex relief response.
     # Interpolation preserves one value across duplicated cell/landblock edges, while the complementary
@@ -242,40 +255,40 @@ float AuthoredGate = saturate(SlopeFeather);
 float FinalGate = lerp(GeometricGate, AuthoredGate, saturate(UseSlopeFeather));
 return float3(GeometricGate, AuthoredGate, FinalGate);
 """)
-    MEL.connect_material_expressions(slope_normal, "", slope, "WorldNormal")
-    MEL.connect_material_expressions(in_slope_feather, "", slope, "SlopeFeather")
-    MEL.connect_material_expressions(in_slope_mode, "", slope, "UseSlopeFeather")
+    connect(slope_normal, "", slope, "WorldNormal")
+    connect(in_slope_feather, "", slope, "SlopeFeather")
+    connect(in_slope_mode, "", slope, "UseSlopeFeather")
     slope_geometric = fx(unreal.MaterialExpressionComponentMask, -420, 880)
     slope_geometric.set_editor_property("r", True); slope_geometric.set_editor_property("g", False)
     slope_geometric.set_editor_property("b", False); slope_geometric.set_editor_property("a", False)
-    MEL.connect_material_expressions(slope, "", slope_geometric, "")
+    connect(slope, "", slope_geometric, "")
     slope_authored = fx(unreal.MaterialExpressionComponentMask, -300, 900)
     slope_authored.set_editor_property("r", False); slope_authored.set_editor_property("g", True)
     slope_authored.set_editor_property("b", False); slope_authored.set_editor_property("a", False)
-    MEL.connect_material_expressions(slope, "", slope_authored, "")
+    connect(slope, "", slope_authored, "")
     slope_final = fx(unreal.MaterialExpressionComponentMask, -180, 920)
     slope_final.set_editor_property("r", False); slope_final.set_editor_property("g", False)
     slope_final.set_editor_property("b", True); slope_final.set_editor_property("a", False)
-    MEL.connect_material_expressions(slope, "", slope_final, "")
+    connect(slope, "", slope_final, "")
 
     pud_s = fx(unreal.MaterialExpressionMultiply, -380, 780)
-    MEL.connect_material_expressions(pud_collection, "", pud_s, "A")
-    MEL.connect_material_expressions(slope_final, "", pud_s, "B")
+    connect(pud_collection, "", pud_s, "A")
+    connect(slope_final, "", pud_s, "B")
     pud_wet = fx(unreal.MaterialExpressionMultiply, -260, 780) # zero when dry OR covered
-    MEL.connect_material_expressions(pud_s, "", pud_wet, "A")
+    connect(pud_s, "", pud_wet, "A")
     # Puddle coverage is water coverage, not sheen opacity. Partly blending a
     # saturated puddle with matte dirt erases its reflection even when its mask exists.
-    MEL.connect_material_expressions(wet_film, "", pud_wet, "B")
+    connect(wet_film, "", pud_wet, "B")
     # Authored type 0x10 water receives the uniform damp response and rain ripples, but must not get
     # a second patchy layer of procedural "puddles on water".
     no_water = fx(unreal.MaterialExpressionOneMinus, -260, 860)
-    MEL.connect_material_expressions(in_water, "", no_water, "")
+    connect(in_water, "", no_water, "")
     pud = fx(unreal.MaterialExpressionMultiply, -120, 800)
-    MEL.connect_material_expressions(pud_wet, "", pud, "A")
-    MEL.connect_material_expressions(no_water, "", pud, "B")
+    connect(pud_wet, "", pud, "A")
+    connect(no_water, "", pud, "B")
     pud_enabled = fx(unreal.MaterialExpressionMultiply, 20, 800)
-    MEL.connect_material_expressions(pud, "", pud_enabled, "A")
-    MEL.connect_material_expressions(in_puddle, "", pud_enabled, "B")
+    connect(pud, "", pud_enabled, "A")
+    connect(in_puddle, "", pud_enabled, "B")
     pud = pud_enabled
 
     # --- Rain ripples ----------------------------------------------------------------------
@@ -286,7 +299,7 @@ return float3(GeometricGate, AuthoredGate, FinalGate);
     abs_xy = fx(unreal.MaterialExpressionComponentMask, -1040, 1120)
     abs_xy.set_editor_property("r", True); abs_xy.set_editor_property("g", True)
     abs_xy.set_editor_property("b", False); abs_xy.set_editor_property("a", False)
-    MEL.connect_material_expressions(abspos, "", abs_xy, "")
+    connect(abspos, "", abs_xy, "")
     ripple_impacts = fx(unreal.MaterialExpressionCustom, -620, 1160)
     ripple_impacts.set_editor_property("description", "Shared Niagara landing impact rings")
     ripple_impacts.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT2)
@@ -318,40 +331,40 @@ for (int I = 0; I < {impact_count}; ++I)
 }}
 return Slope * 0.65;
 """)
-    MEL.connect_material_expressions(abs_xy, "", ripple_impacts, "AbsXY")
+    connect(abs_xy, "", ripple_impacts, "AbsXY")
     for i in range(impact_count):
         impact = fx(unreal.MaterialExpressionCollectionParameter, -1040, 1200 + i * 70)
         impact.set_editor_property("collection", unreal.load_asset(weather_mpc_obj))
         impact.set_editor_property("parameter_name", f"RainImpact{i}")
-        MEL.connect_material_expressions(impact, "", ripple_impacts, f"Impact{i}")
+        connect(impact, "", ripple_impacts, f"Impact{i}")
 
     # Every shared landing dimples an exposed wet film; puddles and terrain type 0x10 water receive
     # the full ring. This prevents a collision-valid drop from silently disappearing merely because
     # the procedural puddle mask is below its narrow pooling threshold at that exact pixel.
     wet_film_ripple = fx(unreal.MaterialExpressionMultiply, 40, 1400)
-    MEL.connect_material_expressions(wet_eff, "", wet_film_ripple, "A")
-    MEL.connect_material_expressions(const(0.35, -100, 1460), "", wet_film_ripple, "B")
+    connect(wet_eff, "", wet_film_ripple, "A")
+    connect(const(0.35, -100, 1460), "", wet_film_ripple, "B")
     pooled_ripple = fx(unreal.MaterialExpressionMax, 180, 1400)
-    MEL.connect_material_expressions(wet_film_ripple, "", pooled_ripple, "A")
-    MEL.connect_material_expressions(pud, "", pooled_ripple, "B")
+    connect(wet_film_ripple, "", pooled_ripple, "A")
+    connect(pud, "", pooled_ripple, "B")
     ripple_surface = fx(unreal.MaterialExpressionMax, 320, 1400)
-    MEL.connect_material_expressions(pooled_ripple, "", ripple_surface, "A")
-    MEL.connect_material_expressions(in_water, "", ripple_surface, "B")
+    connect(pooled_ripple, "", ripple_surface, "A")
+    connect(in_water, "", ripple_surface, "B")
     exposed_rain = fx(unreal.MaterialExpressionMultiply, 320, 1340)
-    MEL.connect_material_expressions(rain, "", exposed_rain, "A")
-    MEL.connect_material_expressions(in_sky, "", exposed_rain, "B")
+    connect(rain, "", exposed_rain, "A")
+    connect(in_sky, "", exposed_rain, "B")
     ripple_gate = fx(unreal.MaterialExpressionMultiply, 460, 1320)
-    MEL.connect_material_expressions(ripple_surface, "", ripple_gate, "A")
-    MEL.connect_material_expressions(exposed_rain, "", ripple_gate, "B")
+    connect(ripple_surface, "", ripple_gate, "A")
+    connect(exposed_rain, "", ripple_gate, "B")
     ripple_enabled = fx(unreal.MaterialExpressionMultiply, 540, 1360)
-    MEL.connect_material_expressions(ripple_gate, "", ripple_enabled, "A")
-    MEL.connect_material_expressions(in_puddle, "", ripple_enabled, "B")
+    connect(ripple_gate, "", ripple_enabled, "A")
+    connect(in_puddle, "", ripple_enabled, "B")
     ripple_amp = fx(unreal.MaterialExpressionMultiply, 600, 1240)
-    MEL.connect_material_expressions(ripple_impacts, "", ripple_amp, "A")
-    MEL.connect_material_expressions(ripple_enabled, "", ripple_amp, "B")
+    connect(ripple_impacts, "", ripple_amp, "A")
+    connect(ripple_enabled, "", ripple_amp, "B")
     ripple_small = fx(unreal.MaterialExpressionMultiply, 740, 1240)
-    MEL.connect_material_expressions(ripple_amp, "", ripple_small, "A")
-    MEL.connect_material_expressions(const(0.32, 600, 1400), "", ripple_small, "B")
+    connect(ripple_amp, "", ripple_small, "A")
+    connect(const(0.32, 600, 1400), "", ripple_small, "B")
 
     # P6A authored water remains inside the terrain splat. Add a low-frequency analytic slope that
     # advects with the client-authored wind but is evaluated from absolute AC XY, so origin rebases
@@ -380,10 +393,10 @@ float FineWave = cos((U + V) * 0.0095 - Time * 2.6);
 float2 Slope = W * (LongWave * 0.055 + FineWave * 0.016) + C * (CrossWave * 0.035);
 return Slope * saturate(WaterMask);
 """)
-    MEL.connect_material_expressions(abs_xy, "", water_flow, "AbsXY")
-    MEL.connect_material_expressions(surface_wind, "", water_flow, "Wind")
-    MEL.connect_material_expressions(flow_time, "", water_flow, "Time")
-    MEL.connect_material_expressions(in_water, "", water_flow, "WaterMask")
+    connect(abs_xy, "", water_flow, "AbsXY")
+    connect(surface_wind, "", water_flow, "Wind")
+    connect(flow_time, "", water_flow, "Time")
+    connect(in_water, "", water_flow, "WaterMask")
 
     # Rain that cannot pool becomes a thin downhill film rather than disappearing at the slope gate.
     # The streamed shared-vertex vector supplies both physical fall direction and local activation.
@@ -455,41 +468,41 @@ for (int I = 0; I < 8; ++I)
 }
 return Active * float3(WeightedSlope, WeightedRibbon) / max(WeightSum, 1.0e-4);
 """)
-    MEL.connect_material_expressions(in_runoff_x, "", runoff_flow, "RunoffX")
-    MEL.connect_material_expressions(in_runoff_y, "", runoff_flow, "RunoffY")
-    MEL.connect_material_expressions(abs_xy, "", runoff_flow, "AbsXY")
-    MEL.connect_material_expressions(in_slope_mode, "", runoff_flow, "Generated")
-    MEL.connect_material_expressions(flow_time, "", runoff_flow, "Time")
-    MEL.connect_material_expressions(rain, "", runoff_flow, "Rain")
-    MEL.connect_material_expressions(wet_film, "", runoff_flow, "Wet")
-    MEL.connect_material_expressions(in_puddle, "", runoff_flow, "Terrain")
-    MEL.connect_material_expressions(no_water, "", runoff_flow, "NoWater")
-    MEL.connect_material_expressions(runoff_view_distance, "", runoff_flow, "ViewDistanceCm")
+    connect(in_runoff_x, "", runoff_flow, "RunoffX")
+    connect(in_runoff_y, "", runoff_flow, "RunoffY")
+    connect(abs_xy, "", runoff_flow, "AbsXY")
+    connect(in_slope_mode, "", runoff_flow, "Generated")
+    connect(flow_time, "", runoff_flow, "Time")
+    connect(rain, "", runoff_flow, "Rain")
+    connect(wet_film, "", runoff_flow, "Wet")
+    connect(in_puddle, "", runoff_flow, "Terrain")
+    connect(no_water, "", runoff_flow, "NoWater")
+    connect(runoff_view_distance, "", runoff_flow, "ViewDistanceCm")
     runoff_mask = fx(unreal.MaterialExpressionComponentMask, 960, 1700)
     runoff_mask.set_editor_property("r", False); runoff_mask.set_editor_property("g", False)
     runoff_mask.set_editor_property("b", True); runoff_mask.set_editor_property("a", False)
-    MEL.connect_material_expressions(runoff_flow, "", runoff_mask, "")
+    connect(runoff_flow, "", runoff_mask, "")
     runoff_slope = fx(unreal.MaterialExpressionComponentMask, 960, 1780)
     runoff_slope.set_editor_property("r", True); runoff_slope.set_editor_property("g", True)
     runoff_slope.set_editor_property("b", False); runoff_slope.set_editor_property("a", False)
-    MEL.connect_material_expressions(runoff_flow, "", runoff_slope, "")
+    connect(runoff_flow, "", runoff_slope, "")
 
     combined_water_slope = fx(unreal.MaterialExpressionAdd, 1020, 1320)
-    MEL.connect_material_expressions(ripple_small, "", combined_water_slope, "A")
-    MEL.connect_material_expressions(water_flow, "", combined_water_slope, "B")
+    connect(ripple_small, "", combined_water_slope, "A")
+    connect(water_flow, "", combined_water_slope, "B")
     surface_water_slope = fx(unreal.MaterialExpressionAdd, 1100, 1320)
-    MEL.connect_material_expressions(combined_water_slope, "", surface_water_slope, "A")
-    MEL.connect_material_expressions(runoff_slope, "", surface_water_slope, "B")
+    connect(combined_water_slope, "", surface_water_slope, "A")
+    connect(runoff_slope, "", surface_water_slope, "B")
     ripple_xyz = fx(unreal.MaterialExpressionAppendVector, 880, 1240)
-    MEL.connect_material_expressions(surface_water_slope, "", ripple_xyz, "A")
-    MEL.connect_material_expressions(const(1.0, 740, 1400), "", ripple_xyz, "B")
+    connect(surface_water_slope, "", ripple_xyz, "A")
+    connect(const(1.0, 740, 1400), "", ripple_xyz, "B")
     out_normal = fx(unreal.MaterialExpressionNormalize, 1020, 1240)
-    MEL.connect_material_expressions(ripple_xyz, "", out_normal, "")
+    connect(ripple_xyz, "", out_normal, "")
 
     # --- Blend damp (non-puddle wet) vs pooled/authored water for each output ---
     water_surface = fx(unreal.MaterialExpressionMax, -430, 20)
-    MEL.connect_material_expressions(pud, "", water_surface, "A")
-    MEL.connect_material_expressions(in_water, "", water_surface, "B")
+    connect(pud, "", water_surface, "A")
+    connect(in_water, "", water_surface, "B")
 
     # A narrow, lightly animated band makes the transition from authored water to adjacent terrain
     # legible without introducing a separate water mesh. The mask itself is streamed/world-anchored;
@@ -507,9 +520,9 @@ float Edge = smoothstep(0.18, 0.88, saturate(4.0 * WaterMask * (1.0 - WaterMask)
 float Grain = 0.82 + 0.18 * sin(dot(AbsXY, float2(0.0107, -0.0083)) - Time * 0.85);
 return Edge * Grain;
 """)
-    MEL.connect_material_expressions(abs_xy, "", shoreline, "AbsXY")
-    MEL.connect_material_expressions(flow_time, "", shoreline, "Time")
-    MEL.connect_material_expressions(in_water, "", shoreline, "WaterMask")
+    connect(abs_xy, "", shoreline, "AbsXY")
+    connect(flow_time, "", shoreline, "Time")
+    connect(in_water, "", shoreline, "WaterMask")
 
     # BaseColor: damp darkens ~20%; pooled water is darker, with a readable shallow edge.
     damp_dark = lerp(const(1.0, -560, -80), "", const(0.8, -560, -20), "",
@@ -520,8 +533,8 @@ return Edge * Grain;
     color_fac = lerp(pooled_color_fac, "", const(0.38, -160, 80), "",
                      runoff_mask, -20, -20)
     out_color = fx(unreal.MaterialExpressionMultiply, -160, -120)
-    MEL.connect_material_expressions(in_color, "", out_color, "A")
-    MEL.connect_material_expressions(color_fac, "", out_color, "B")
+    connect(in_color, "", out_color, "A")
+    connect(color_fac, "", out_color, "B")
 
     # Ordinary damp soil stays rough; the separate puddle/runoff masks own glossy water.
     damp_rough = lerp(in_rough, "", const(0.60, -560, 200), "", wet_film, -430, 160)
@@ -571,9 +584,9 @@ float Patch = smoothstep(Threshold - 0.10, Threshold + 0.10, Field);
 float Bank = smoothstep(Threshold - 0.10, 1.02, Field) * D;
 return saturate(max(D * 0.18 + Patch * D * 0.82, Bank));
 """)
-    MEL.connect_material_expressions(abspos, "", snow_alpha, "AbsPos")
-    MEL.connect_material_expressions(in_snow, "", snow_alpha, "Depth")
-    MEL.connect_material_expressions(snow_wind, "", snow_alpha, "Wind")
+    connect(abspos, "", snow_alpha, "AbsPos")
+    connect(in_snow, "", snow_alpha, "Depth")
+    connect(snow_wind, "", snow_alpha, "Wind")
 
     # Keep the client's authored terrain identity visible under accumulated snow. Full drift cover
     # lifts/desaturates the source rather than replacing it with a flat color; the spatial alpha
@@ -586,7 +599,7 @@ return saturate(max(D * 0.18 + Patch * D * 0.82, Bank));
     # SnowDisplacement is a height multiplier (default 3), not a normalized blend. Feeding it
     # straight to Lerp extrapolates past the displaced tint and washes the authored terrain flat.
     snow_displacement_gate = fx(unreal.MaterialExpressionClamp, 160, -120)
-    MEL.connect_material_expressions(snow_displacement, "", snow_displacement_gate, "")
+    connect(snow_displacement, "", snow_displacement_gate, "")
     snow_tint_strength = lerp(const(SURFACE_SNOW_COLOR_BLEND, 20, -180), "",
                               const(SURFACE_SNOW_DISPLACED_COLOR_BLEND, 20, -140), "",
                               snow_displacement_gate, 200, -180)
@@ -623,9 +636,9 @@ float2 DriftSlope = (LongGrad * 0.52 + CrossGrad * 0.30 + FineGrad * 0.18) * (95
 float2 Grain = float2(sin(U * 0.013 + V * 0.007), sin(V * 0.014 - U * 0.006)) * 0.025;
 return normalize(float3(-DriftSlope + Grain * D, 1.0));
 """)
-    MEL.connect_material_expressions(abspos, "", snow_normal, "AbsPos")
-    MEL.connect_material_expressions(in_snow, "", snow_normal, "Depth")
-    MEL.connect_material_expressions(snow_wind, "", snow_normal, "Wind")
+    connect(abspos, "", snow_normal, "AbsPos")
+    connect(in_snow, "", snow_normal, "Depth")
+    connect(snow_wind, "", snow_normal, "Wind")
     snowed_normal = lerp(out_normal, "", snow_normal, "", snow_alpha, 980, 1080)
 
     # Terrain uses the same final-output diagnostic CVar as wrapped objects. Modes 4..8 expose
@@ -671,18 +684,18 @@ float Gate = M < 2.5 ? WetGate :
 Gate = saturate(Gate);
 return float3(Gate, 0.0, Gate);
 """)
-    MEL.connect_material_expressions(snowed_color, "", debug_output, "BaseColor")
-    MEL.connect_material_expressions(wet_eff, "", debug_output, "WetGate")
-    MEL.connect_material_expressions(snow_alpha, "", debug_output, "SnowGate")
-    MEL.connect_material_expressions(in_affinity, "", debug_output, "Affinity")
-    MEL.connect_material_expressions(in_water, "", debug_output, "WaterMask")
-    MEL.connect_material_expressions(in_collection, "", debug_output, "Collection")
-    MEL.connect_material_expressions(slope_geometric, "", debug_output, "GeometricSlope")
-    MEL.connect_material_expressions(slope_authored, "", debug_output, "AuthoredSlope")
-    MEL.connect_material_expressions(slope_final, "", debug_output, "Slope")
-    MEL.connect_material_expressions(pud, "", debug_output, "Puddle")
-    MEL.connect_material_expressions(runoff_mask, "", debug_output, "Runoff")
-    MEL.connect_material_expressions(debug_mode, "", debug_output, "Mode")
+    connect(snowed_color, "", debug_output, "BaseColor")
+    connect(wet_eff, "", debug_output, "WetGate")
+    connect(snow_alpha, "", debug_output, "SnowGate")
+    connect(in_affinity, "", debug_output, "Affinity")
+    connect(in_water, "", debug_output, "WaterMask")
+    connect(in_collection, "", debug_output, "Collection")
+    connect(slope_geometric, "", debug_output, "GeometricSlope")
+    connect(slope_authored, "", debug_output, "AuthoredSlope")
+    connect(slope_final, "", debug_output, "Slope")
+    connect(pud, "", debug_output, "Puddle")
+    connect(runoff_mask, "", debug_output, "Runoff")
+    connect(debug_mode, "", debug_output, "Mode")
 
     # Diagnostics must report masks, not the live water BRDF. Neutralize roughness, specular, and
     # normal whenever a debug mode is active so camera angle cannot turn a stable mask into shimmer.
@@ -693,7 +706,7 @@ return float3(Gate, 0.0, Gate);
     debug_active_input.set_editor_property("input_name", "Mode")
     debug_active.set_editor_property("inputs", [debug_active_input])
     debug_active.set_editor_property("code", "return step(0.5, Mode);")
-    MEL.connect_material_expressions(debug_mode, "", debug_active, "Mode")
+    connect(debug_mode, "", debug_active, "Mode")
     debug_rough = lerp(snowed_rough, "", const(1.0, 820, -180), "",
                        debug_active, 1020, -160)
     debug_spec = lerp(snowed_spec, "", const(0.0, 820, -100), "",
@@ -705,13 +718,13 @@ return float3(Gate, 0.0, Gate);
 
     # Outputs (the function's single-input default pin is "").
     o_color = interface.output("BaseColor", -40, -120)
-    MEL.connect_material_expressions(debug_output, "", o_color, "")
+    connect(debug_output, "", o_color, "")
     o_rough = interface.output("Roughness", -40, 120)
-    MEL.connect_material_expressions(debug_rough, "", o_rough, "")
+    connect(debug_rough, "", o_rough, "")
     o_spec = interface.output("Specular", -40, 340)
-    MEL.connect_material_expressions(debug_spec, "", o_spec, "")
+    connect(debug_spec, "", o_spec, "")
     o_normal = interface.output("Normal", 1160, 1240)
-    MEL.connect_material_expressions(debug_normal, "", o_normal, "")
+    connect(debug_normal, "", o_normal, "")
 
     interface.finish()
     MEL.update_material_function(mf, None)

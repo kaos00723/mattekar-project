@@ -4,7 +4,8 @@ Composed over the finished material -- after the weather stage and its SurfaceTi
 shows at every Surface Detail tier, including Off, and with Weather Effects off: it is the season's
 settled baseline, not weather. Live snowfall and fresh accumulation stay with the weather stage.
 
-Its strength is MPC_AcWorld.SeasonWinter (the season domain's eased 0..1 weight) times the placement's
+Its strength is MPC_AcWorld.SeasonWinter (the season domain's eased 0..1 weight, which uncovers the cap patch
+by patch so it arrives with the ground) times the placement's
 winter affinity, which the streamer writes once per outdoor placement into custom primitive data
 slot 12 (Util/AcWinterCap.h): the placement's terrain winter cover times its sky exposure at its own
 top. Default (or any placement that sampled nothing) multiplies to exactly zero, and every output
@@ -49,11 +50,7 @@ PROFILES = {
                   shade=(0.80, 5.0), relief=(0.65, 0.95)),
 }
 
-COVER_HLSL = """
-float Uniform = saturate(Season) * saturate(Affinity) * saturate(Exposure);
-[branch] if (Uniform <= 0.0) return float2(0.0, 0.5);
-float Slope = smoothstep(SlopeMin, SlopeMax, Geo.z);
-if (Slope <= 0.0) return float2(0.0, 0.5);
+PATCH_HLSL = """\
 // Two octaves of world-space value noise on a top-down metre grid, hashed on integer cells so it
 // stays stable at any distance from the world origin.
 float2 Q = WorldPos.xy * 0.01;
@@ -82,13 +79,31 @@ float Footprint = max(length(ddx(Q)), length(ddy(Q)));
     Weight = 0.35;
     Scale = 2.1;
 }
+"""
+
+REVEAL_HLSL = """\
+// The season uncovers the cap patch by patch across the whole ease, as the ground's breakup does (#8097):
+// each patch has its own point on the season weight, whatever the placement's affinity, so the roofs whiten
+// with the ground instead of all at once. Every patch is whole by 0.98, so a full Winter is the full cap.
+float RevealAt = 0.03 + 0.75 * smoothstep(0.2, 0.8, 1.0 - Patches);
+float Reveal = smoothstep(RevealAt, RevealAt + 0.2, Winter);
+"""
+
+COVER_HLSL = """
+float Uniform = saturate(Affinity) * saturate(Exposure);
+float Winter = saturate(Season);
+[branch] if (Winter * Uniform <= 0.0) return float2(0.0, 0.5);
+float Slope = smoothstep(SlopeMin, SlopeMax, Geo.z);
+if (Slope <= 0.0) return float2(0.0, 0.5);
+""" + PATCH_HLSL + """\
 float Cover = Uniform * Slope;
 float Threshold = Edge * (1.0 - Patches);
 // Even a full cover lies thinner in places: a little of the finish reads through there.
 // Broad roofs replace a solid slab at range. Keep the same average albedo
 // there, leaving the more broken dusting on small exposed ledges.
 float Depth = lerp(MinDepth, 1.0, smoothstep(0.30, 0.70, Patches));
-float Alpha = smoothstep(Threshold, Threshold + 0.35, Cover) * Amount * Depth;
+""" + REVEAL_HLSL + """\
+float Alpha = smoothstep(Threshold, Threshold + 0.35, Cover) * Amount * Depth * Reveal;
 return float2(Alpha, Patches);
 """
 

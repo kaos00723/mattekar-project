@@ -43,7 +43,8 @@ namespace AcBareCrownShelter
 	/** Whether ModelId's Remastered crown goes bare in Winter: every other winter-responsive model. */
 	inline bool HasBareWinterCrown(uint32 ModelId)
 	{
-		return AcSeasonVegetation::IsWinterResponsiveScenery(ModelId) && !KeepsWinterCover(ModelId);
+		return AcSeasonVegetation::IsWinterResponsiveScenery(ModelId) && !KeepsWinterCover(ModelId) &&
+			!AcSeasonVegetation::IsGroundFlower(ModelId);
 	}
 
 	/** The SDF byte a released canopy texel keeps: smoothstep(0.35, 0.65, 114 / 255) is 0.25 shelter, a light

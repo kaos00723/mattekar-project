@@ -35,6 +35,10 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "RHICommandList.h"
+#include "RHIUtilities.h"
+#include "RenderingThread.h"
+#include "TextureResource.h"
 
 #include "AcSurfaceResponseInternal.h"
 
@@ -408,16 +412,18 @@ void UAcSurfaceResponseDomain::AdvanceSnow(UWorld* World, float SnowfallRate, fl
 	}
 	// While M_AcSnowAccumulate's shaders are still compiling (the first PIE/editor seconds),
 	// DrawMaterialToRenderTarget renders the engine fallback material instead, poisoning the
-	// ping-pong with structured garbage that the splat and Ultra shell then present as bright
+	// snow buffer with structured garbage that the splat and Ultra shell then present as bright
 	// crack-vein snow for minutes. Skip the step -- losing simulated seconds during shader
 	// warmup is invisible, publishing a fallback frame is not.
 	if (!SnowUpdateMID->IsComplete())
 	{
 		return;
 	}
-	UTextureRenderTarget2D* Previous = bSnowUsesA ? SnowDepthA : SnowDepthB;
-	UTextureRenderTarget2D* Next = bSnowUsesA ? SnowDepthB : SnowDepthA;
-	SnowUpdateMID->SetTextureParameterValue(TEXT("PreviousDepth"), Previous);
+	// A is the published buffer and B the scratch target: the step reads A, draws into B, then
+	// copies B back over A on the render thread. Publishing a ping-pong target instead made every
+	// step rebind the snow buffer on every streamed terrain MID (Winter perf pass: ~2 ms of game
+	// thread per frame at Ultra in Winter); a fixed published texture binds once per window.
+	SnowUpdateMID->SetTextureParameterValue(TEXT("PreviousDepth"), SnowDepthA);
 	SnowUpdateMID->SetTextureParameterValue(TEXT("HistorySeed"), SnowHistorySeed);
 	SnowUpdateMID->SetTextureParameterValue(TEXT("SnowGate"), SnowGate);
 	SnowUpdateMID->SetVectorParameterValue(TEXT("ReprojectOffset"),
@@ -432,8 +438,22 @@ void UAcSurfaceResponseDomain::AdvanceSnow(UWorld* World, float SnowfallRate, fl
 			? TrackSamples[Index] : FLinearColor::Transparent;
 		SnowUpdateMID->SetVectorParameterValue(*FString::Printf(TEXT("Track%d"), Index), Track);
 	}
-	UKismetRenderingLibrary::DrawMaterialToRenderTarget(World, Next, SnowUpdateMID);
-	bSnowUsesA = !bSnowUsesA;
+	UKismetRenderingLibrary::DrawMaterialToRenderTarget(World, SnowDepthB, SnowUpdateMID);
+	FTextureRenderTargetResource* Scratch = SnowDepthB->GameThread_GetRenderTargetResource();
+	FTextureRenderTargetResource* Published = SnowDepthA->GameThread_GetRenderTargetResource();
+	if (Scratch && Published)
+	{
+		ENQUEUE_RENDER_COMMAND(AcPublishSnowDepth)(
+			[Scratch, Published](FRHICommandListImmediate& RHICmdList)
+			{
+				FRHITexture* Source = Scratch->GetRenderTargetTexture();
+				FRHITexture* Destination = Published->GetRenderTargetTexture();
+				if (Source && Destination)
+				{
+					TransitionAndCopyTexture(RHICmdList, Source, Destination, FRHICopyTextureInfo());
+				}
+			});
+	}
 	PublishSnowBuffer();
 }
 
@@ -628,7 +648,7 @@ void UAcSurfaceResponseDomain::PublishSnowBuffer()
 	const FLinearColor Scale(1.0f / SpanCm, -1.0f / SpanCm, 0.0f, 0.0f);
 	const FLinearColor Offset(-static_cast<float>(SnowMinBlockX) / AcSurfaceResponsePrivate::SnowWindowBlocks,
 		-static_cast<float>(SnowMinBlockY) / AcSurfaceResponsePrivate::SnowWindowBlocks, 0.0f, 0.0f);
-	Streamer->SetSnowAccumulationBuffer(bSnowUsesA ? SnowDepthA : SnowDepthB, Scale, Offset);
+	Streamer->SetSnowAccumulationBuffer(SnowDepthA, Scale, Offset);
 }
 
 void UAcSurfaceResponseDomain::CommitTerrainSnowWindowHistory()
@@ -749,6 +769,7 @@ void UAcSurfaceResponseDomain::AdvanceTerrainSnowTile(uint32 LandblockWord,
 	const AcSurfaceMath::SnowIntegrals Now{TerrainSnowTotalIntegral, TerrainSnowFallIntegral, TerrainSnowDryIntegral};
 	// Past seasons' gates for this block, built once per catch-up. A failed build leaves that gate closed:
 	// its spans only melt, which can lose snow but never invents it.
+	// The snow climate seasons: Default and Winter (Spring classifies as Default).
 	constexpr int32 SeasonCount = static_cast<int32>(EAcSeason::Winter) + 1;
 	TArray<uint8> PastGates[SeasonCount];
 	AcSurfaceMath::SnowIntegrals From = Record;
@@ -909,7 +930,6 @@ void UAcSurfaceResponseDomain::ResetSnow()
 	SnowDepthUpperBound = 0.0f;
 	SnowGateCpu.Reset();
 	bHaveSnowAnchor = false;
-	bSnowUsesA = true;
 	bSnowSimulationAwake = false;
 }
 

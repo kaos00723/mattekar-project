@@ -1,5 +1,6 @@
 #include "AcWinterBreathDomain.h"
 
+#include "AcSeasonAssets.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcMusicWorldState.h"
@@ -30,10 +31,6 @@ static TAutoConsoleVariable<int32> CVarSeasonsBreath(
 	TEXT("(default), 0 off."),
 	ECVF_Default);
 
-static const TCHAR* const BreathMaterialPath =
-	TEXT("/Game/Mattekar/RuntimeContent/Effects/Winter/M_AcWinterBreath.M_AcWinterBreath");
-static const TCHAR* const PuffMeshPath = TEXT("/Engine/BasicShapes/Sphere.Sphere");
-static const TCHAR* const WeatherPath = TEXT("/Game/Mattekar/RuntimeContent/MPC_AcWeather.MPC_AcWeather");
 /** The basic sphere's radius (cm). */
 static constexpr double PuffMeshRadiusCm = 50.0;
 /** Matches the per-instance inputs in build_winter_breath.py. */
@@ -50,7 +47,7 @@ void UAcWinterBreathDomain::Initialize(UAcBridgeSubsystem& Owner)
 	TSharedRef<FAcMusicCreatureTable> Table = MakeShared<FAcMusicCreatureTable>();
 	if (!Table->LoadShipped(Error))
 	{
-		// Every creature then breathes, the undead among them; breath is cosmetic, so it carries on.
+		// Creature exclusions need the table. Player bodies can still be checked directly.
 		UE_LOG(LogAcBridge, Warning, TEXT("Winter breath: no creature type table (%s)"), *Error);
 	}
 	CreatureTypes = Table;
@@ -102,14 +99,14 @@ bool UAcWinterBreathDomain::EnsureRig(UWorld& World)
 		return false;
 	}
 	DestroyRig();
-	UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, BreathMaterialPath);
-	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, PuffMeshPath);
-	Weather = LoadObject<UMaterialParameterCollection>(nullptr, WeatherPath);
+	UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterBreathMaterial);
+	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, AcSeasonAssets::WinterBreathPuffMesh);
+	Weather = LoadObject<UMaterialParameterCollection>(nullptr, AcSeasonAssets::WeatherCollection);
 	if (!Material || !Mesh)
 	{
 		bRigFailed = true;
 		UE_LOG(LogAcBridge, Warning, TEXT("Winter breath: %s missing -- run ue/Tools/build_winter_breath.py"),
-			BreathMaterialPath);
+			AcSeasonAssets::WinterBreathMaterial);
 		return false;
 	}
 	FActorSpawnParameters Params;
@@ -165,7 +162,7 @@ bool UAcWinterBreathDomain::Breathes(const AcObject& Object) const
 	}
 	const int32 CreatureType = CreatureTypes && Object.weenie_class_id != 0u
 		? CreatureTypes->FindCreatureType(Object.weenie_class_id) : INDEX_NONE;
-	return AcWinterBreath::IsBreathingCreatureType(CreatureType);
+	return AcWinterBreath::CanBreathe(CreatureType, Object.setup_id);
 }
 
 const UAcWinterBreathDomain::FHeadAnchor& UAcWinterBreathDomain::FindHeadAnchor(USkeletalMesh& Mesh)

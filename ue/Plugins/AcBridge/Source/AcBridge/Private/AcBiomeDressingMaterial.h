@@ -3,6 +3,7 @@
 #include "AcBiomeAuthoredMotion.h"
 #include "AcBiomeDressingCustomData.h"
 #include "Components/PrimitiveComponent.h"
+#include "Math/UnrealMathUtility.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 inline void ConfigureBiomeGrassSurface(UPrimitiveComponent& Component, const FString& Species)
@@ -17,6 +18,14 @@ inline void ConfigureBiomeGrassSurface(UPrimitiveComponent& Component, const FSt
 /** How a dressing species responds to winter (ADR 0062, #7915); see EAcBiomeWinterRole. */
 inline EAcBiomeWinterRole ResolveBiomeWinterRole(const FString& Species)
 {
+	if (Species.EndsWith(TEXT("-creeping-weed")) || Species.EndsWith(TEXT("-clover")))
+	{
+		return EAcBiomeWinterRole::CreepingHerb;
+	}
+	if (Species.EndsWith(TEXT("-litter")))
+	{
+		return EAcBiomeWinterRole::Litter;
+	}
 	if (Species.Contains(TEXT("flower")))
 	{
 		return EAcBiomeWinterRole::Flower;
@@ -44,11 +53,23 @@ inline EAcBiomeWinterRole ResolveBiomeWinterRole(const FString& Species)
 	return EAcBiomeWinterRole::None;
 }
 
-/** Select the component's winter response (M_BiomeFoliage custom primitive float 1). */
-inline void ConfigureBiomeWinterRole(UPrimitiveComponent& Component, const FString& Species)
+// The grass shader uses load above one solely for Winter burial, fully
+// pressing the surviving tufts at 1.22. Never raise the site's cover fraction.
+inline float BiomePathWinterLoad(EAcBiomeWinterRole Role, float Load, float FieldWear)
 {
-	Component.SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData,
-		static_cast<float>(ResolveBiomeWinterRole(Species)));
+	if (Role != EAcBiomeWinterRole::Grass || Load < 1.0f || FieldWear <= 0.0f)
+	{
+		return Load;
+	}
+	return FMath::Max(Load, 1.0f + 0.22f * FMath::SmoothStep(0.24f, 0.58f, FieldWear));
+}
+
+/** Select the component's winter response (M_BiomeFoliage custom primitive float 1). */
+inline EAcBiomeWinterRole ConfigureBiomeWinterRole(UPrimitiveComponent& Component, const FString& Species)
+{
+	const EAcBiomeWinterRole Role = ResolveBiomeWinterRole(Species);
+	Component.SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData, static_cast<float>(Role));
+	return Role;
 }
 
 inline void ApplyBiomeDressingMaterial(UMaterialInstanceDynamic& Material,

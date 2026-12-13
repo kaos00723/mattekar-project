@@ -77,4 +77,5 @@ void AcShoFences::Attach(UStaticMeshComponent& Source, uint32 Identity)
 		UAcHoltburgPresentationComponent::AddSurface(Source, Slot, Hidden);
 	}
 	Source.ComponentTags.Add(TEXT("ShoFenceBound"));
+	if (Identity == Gateway) { Source.ComponentTags.Add(TEXT("ShoGatewayBound")); }
 }

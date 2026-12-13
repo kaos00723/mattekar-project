@@ -22,13 +22,14 @@ class UStaticMeshComponent;
  * remastered props with their own lights, cosmetic and local, with no collision, so they never block the camera
  * and nothing can pick them. And it lights the towns' windows: each surface building room carries a dark winter
  * lamp (UAcWinterWindowLightComponent), which this brings up from late afternoon through the night, and holds
- * dark while the player is indoors. Winter Off, Original View and Classic/Restored World Art (a Default season)
+ * dark while the player is indoors. Default, Original View and Classic/Restored World Art
  * stand nothing and light nothing. Registered after the streamer, whose built landblocks it reads.
  *
  * A hosted row (#7982) dresses a live retail placement in place: its piece hangs at a mount point in the host's
  * frame, stands only while that host is streamed and drawn (and the named remastered part of it, where the row
  * names one), and comes down with it, so a missing or unloaded host leaves nothing floating. Its light follows the
- * eased Winter weight; the piece stands from the middle of the ease. It never collides and nothing picks it.
+ * eased Winter weight. Spring rows are hosted and unlit. Each piece stands from the middle of its season's
+ * ease. It never collides and nothing picks it.
  */
 UCLASS()
 class UAcWinterFestiveDomain final : public UAcDomain
@@ -55,13 +56,13 @@ public:
 	FString DescribeStatus() const;
 
 private:
-	void TickPlacements(bool bWinter, float WinterWeight);
+	void TickPlacements(EAcSeason Active, float Weight);
 	void TickWindows(const FAcFrameContextV2& Ctx, bool bWinter, float Dt);
 	void ApplyWindows(float Weight);
 	AActor* Spawn(const AcWinterFestive::FPlacement& Placement);
 	void Reconcile(TFunctionRef<bool(uint32)> IsWanted,
 		TFunctionRef<AActor*(const AcWinterFestive::FPlacement&)> SpawnActor);
-	void ReconcileHosted(float WinterWeight, TFunctionRef<bool(uint32)> IsWanted,
+	void ReconcileHosted(EAcSeason Active, float Weight, TFunctionRef<bool(uint32)> IsWanted,
 		TFunctionRef<USceneComponent*(const AcWinterFestive::FPlacement&)> FindAnchor,
 		TFunctionRef<AActor*(const AcWinterFestive::FPlacement&, USceneComponent&)> SpawnActor);
 	/** The live host component a hosted row hangs on (its named part; the root only for an authoring probe that
@@ -71,7 +72,7 @@ private:
 	AActor* SpawnHosted(const AcWinterFestive::FPlacement& Placement, USceneComponent& Anchor);
 	FString DescribeMount(const AcWinterFestive::FPlacement& Probe) const;
 	static bool IsAnchorShown(const USceneComponent& Anchor);
-	static void ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement, float WinterWeight);
+	static void ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement, float Weight);
 	void DestroyAll();
 	friend class FAcWinterFestiveHostedTest;
 	friend class FAcWinterFestiveLifecycleTest;

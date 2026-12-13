@@ -1,12 +1,14 @@
-"""Winter response of the placed temperate trees, flowering bushes and ferns (ADR 0062, #7915, #7943).
+"""Seasonal response of the placed temperate trees, flowering bushes and ferns (ADR 0062).
 
-Every response is the season weight MPC_AcWorld.SeasonWinter times the instance's winter cover (scenery HISM
+Spring uses the growth stage at each tree root. The same rest-space leaf masks and boughs control the opening crown
+in both the colour and shadow passes. Only the new shoots on the outside of the fir catch the brighter green.
+
+The winter response is the season weight MPC_AcWorld.SeasonWinter times the instance's winter cover (scenery HISM
 custom float 2, the terrain's season cover at the plant's root, written by the streamer for the models in
 AcSeasonVegetation::IsWinterResponsiveScenery). Broadleaf trees also read a static placement's winter affinity
-(custom primitive data 12), and the fern a biome clump's cover (float 4). Default writes 0 to SeasonWinter, so
-each response reduces to an exact lerp(x, y, 0), a zero offset or a full opacity: Winter Off renders today's
-plant. The responses sit outside the surface tier gates, so winter does not depend on Weather Effects or Surface
-Detail.
+(custom primitive data 12), and the fern a biome clump's cover (float 4). Default writes 0 to both season weights
+and keeps the original plant. The responses sit outside the surface tier gates, independent of Weather Effects
+and Surface Detail.
 
 The responses:
 - conifers take a fine needle dusting on their sky-exposed boughs;
@@ -25,6 +27,9 @@ import precision_field
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_surface_glints
 
 WORLD_MPC = '/Game/Mattekar/RuntimeContent/MPC_AcWorld'
+SPRING_INCLUDE = '/Plugin/AcBridge/Private/AcSpringCrown.ush'
+SPRING_GROWTH = 'Spring growth at tree root'
+FIR_TIP = 'Spring outer fir sprays'
 COVER_INDEX = 2
 
 # Needles classify by vertex colour (green above red) and carry baked sky visibility in UV3.x.
@@ -72,13 +77,18 @@ LEAF_MASKS = {
 # Needles open to the sky take a fine, cool dusting. Ordinary firs carry no UV3.y snow weights, so this never
 # reads the resting-snow path. Each bough's pivot varies the load so the crown stays broken.
 DUSTING_WEIGHT = '''
-float Winter=saturate(Season*Cover);
+float Winter=saturate(Season)*saturate(Cover);
 float Needle=NEEDLE;
 float Exposed=EXPOSED;
 float Bough=frac(sin(dot(floor(Pivot.xy*10.0),float2(12.9898,78.233)))*43758.5453);
-float W=Winter*Needle*Exposed*lerp(0.45,0.78,Bough);
+float W=Winter*Needle*Exposed*min(0.78,lerp(0.45,0.78,Bough)*max(1.0,Cover));
 '''
 DUSTING_CODE = '''
+[branch] if (Tip.x>0.0)
+{
+    float Flush=Tip.y*lerp(0.30,1.0,Exposed)*lerp(0.66,1.0,Bough);
+    return AcSpringNeedle(Surface,Tip.x*Needle,Flush,Transmission);
+}
 float3 Snow=AcSnowShadeAlbedo(AcSnowAlbedo*1.15,Parameters.TangentToWorld[2],0.6,Parameters.CameraVector);
 return lerp(Surface,Snow*Gain,W);
 '''
@@ -94,6 +104,17 @@ NORMAL_EXPOSURE = 'smoothstep(0.15,0.75,abs(normalize(Sky).z))'
 # 40% cover. Clamp the climate first so even a fully covered tree follows the entire toggle ease.
 TREE_WEIGHT_CODE = 'return saturate(Season)*saturate(max(Instance,Static)*2.5);'
 STATIC_AFFINITY_INDEX = 12
+# Spring pigment on the scenery component, independent of the season and the instance's cover.
+SPRING_PALETTE_INDEX = 13
+# Inner leaves, outer sprays, optional flecks and a mottled base. On the
+# twins, dark ochre extends the olive tips into patches across the crown.
+RUSSET = ((0.76, 0.052, 0.068), (1.08, 0.22, 0.048), (0.74, 0.72, 0.08), (0.46, 0.385, 0.054))
+SPRING_PALETTES = {
+    'temperate-twin-trunk-broadleaf': RUSSET,
+    'temperate-small-twin-broadleaf': RUSSET,
+    'temperate-autumn-birch': ((1.17, 0.055, 0.13), (2.53, 0.19, 0.18)),
+    'temperate-green-birch': ((1.58, 0.30, 0.035), (2.51, 1.67, 0.07), (2.74, 2.57, 0.085)),
+}
 # The UV and leaf-only families share the bough frame the wind already reads. Fold foliage
 # onto that axis and drop entire sprays by pivot. Scale is the fraction of wind motion to keep.
 TWIG_CODE = '''
@@ -118,15 +139,15 @@ return Winter>Gate && LEAF>0.5 ? 0.0 : Surface;
 ORCHARD_MASK_CODE = '''
 if (LEAF<0.5 && (Flags.y>0.5 || Mask.r<0.12))
 {
-    // Shed apples with their stalks by scaffold, before the last leaves fall.
+    // Fruit and stalks go together even on a fully leafed-out spring tree.
     float FruitGate=0.6*frac(Pivot.z*0.137+Random);
-    return Winter>FruitGate ? 0.0 : Surface;
+    return max(Winter,Growth.x)>FruitGate ? 0.0 : Surface;
 }
 '''
 
 # On the wind tree keep a few dry leaves along selected outer shoots. Only the authored wood takes frost.
 WIND_MASK_CODE = '''
-[branch] if (Winter<=0.0 || LEAF<0.5)
+[branch] if (Loss<=0.0 || (Growth.x<=0.0 && LEAF<0.5))
 {
     return Surface;
 }
@@ -135,28 +156,50 @@ float3 V=Local-Pivot;
 float Along=dot(V.xy,Axis);
 float Across=dot(V.xy,float2(-Axis.y,Axis.x));
 float H=frac(sin(dot(floor(Pivot),float3(31.1,19.9,73.5)))*43758.5453);
-float Tip=lerp(100.0,155.0,frac(H*17.0));
-float3 D=float3(Along-Tip,Across,V.z-0.13*Along);
-float Keep=(H<0.18 && dot(D,D)<100.0)?1.0:0.0;
-if (Winter>=1.0 || Keep>0.0) return Surface*Keep;
+float Bough=frac(H*31.0+Random);
+[branch] if (Growth.x>0.0)
+{
+    if (Pivot.z<30.0) return Surface;
+    // The leaf gate below keeps a fraction saturate(1+Bough-2*sqrt(Loss))
+    // of this limb's sprays. Trim bare ends back inside the crown while
+    // keeping the central fork and the wood supporting dense fans.
+    float Fans=saturate(1.0+Bough-2.0*sqrt(Loss));
+    float Reach=lerp(200.0,115.0,smoothstep(515.0,660.0,Pivot.z));
+    float Limit=lerp(1.60,lerp(0.34,0.94,smoothstep(0.0,0.36,Fans)),smoothstep(0.0,0.32,Loss));
+    // Cut stray cards along with the wood, leaving a leaf length past the tip.
+    float Overhang=14.0*LEAF;
+    if (length(V.xy)>Reach*Limit+Overhang || abs(Across)>52.0*Limit+Overhang) return 0.0;
+    if (LEAF<0.5) return Surface;
+}
+else
+{
+    float Tip=lerp(100.0,155.0,frac(H*17.0));
+    float3 D=float3(Along-Tip,Across,V.z-0.13*Along);
+    float Keep=(H<0.18 && dot(D,D)<100.0)?1.0:0.0;
+    if (Loss>=1.0 || Keep>0.0) return Surface*Keep;
+}
 // Hundreds of leaves overlap on a wind bough. Thin its sprays progressively in rest space
 // so the last boughs lose density too, even when their wood is still moving with the ease.
-float Bough=frac(H*31.0+Random);
 float Spray=frac(52.982*frac(dot(floor(V/14.0),float3(0.06711,0.00584,0.03371))+Bough));
 float Gate=0.5*(Bough+Spray);
-return Winter>Gate*Gate ? 0.0 : Surface;
+return Loss>Gate*Gate ? 0.0 : Surface;
 '''
 # The wind tree carries 84 almost horizontal spokes up a straight leader. Lower the leader and bend it
 # off centre above the first fork. Move the roots of the limbs with it, then raise the lower scaffolds
 # and spread the higher ones out into a rounded crown. All vertices on a limb share its authored frame.
 LIFT_CODE = '''
 Scale=1.0;
+// As thinning exposes the spokes, lift the sprays into the same branching
+// habit as the winter tree. Open crowns need less lift. Keep live limbs.
+bool Spring=Growth.x>0.0;
+float Lift=saturate(Spring?Loss*1.6:Loss);
 float3 A=End-Pivot; A.z=0.0;
 bool Trunk=Pivot.z<30.0||dot(A,A)<1e-4;
 float3 Root=Trunk?Local:Pivot;
 float Height=saturate((Root.z-175.0)/530.0);
 float Fork=smoothstep(0.0,0.65,Height);
 float3 Bend=float3(85.0*Fork-36.0*Height,38.0*sin(Height*5.0)*Fork,-150.0*Height);
+if (Spring) Bend.z*=0.50;
 float3 Target=Root+Bend;
 [branch] if (!Trunk)
 {
@@ -167,7 +210,7 @@ float3 Target=Root+Bend;
     float3 V=Local-Pivot;
     // Crimp the few surviving leaf fans around the shoot and turn down their edges.
     float Side=dot(V,K);
-    V-=LEAF*(K*Side*0.48+float3(0,0,0.055*min(Side*Side,100.0)));
+    if (!Spring) V-=LEAF*(K*Side*0.48+float3(0,0,0.055*min(Side*Side,100.0)));
     float C=cos(Angle); float S=sin(Angle);
     float3 Raised=V*C+cross(K,V)*S+K*dot(K,V)*(1.0-C);
     float Span=saturate(length(V.xy)/180.0);
@@ -178,11 +221,11 @@ float3 Target=Root+Bend;
     float Shoot=saturate(abs(Side)/65.0);
     Raised.z+=Shoot*Shoot*lerp(9.0,16.0,Reach);
     // Prune entire spokes, including their wind motion, to let the main forks show through.
-    float Retain=step(0.52,frac(H*41.0));
-    Scale=lerp(1.0,Retain,saturate(Winter));
+    float Retain=Spring?1.0:step(0.52,frac(H*41.0));
+    Scale=lerp(1.0,Retain,Lift);
     Target+=Raised*Retain;
 }
-return lerp(Local,Target,saturate(Winter));
+return lerp(Local,Target,Lift);
 '''
 # The orchard mesh ends in a single taper above its six scaffolds. Bend that leader into the
 # crown and open the outer shoots above the crotch. The lowest 260 cm stay at their rest positions.
@@ -214,8 +257,31 @@ return Local+Bend*saturate(Winter);
 BOUGH_LIFT_TARGET = 'Winter bough lift'
 LIFTED_BROADLEAF = ('temperate-wind-broadleaf',)
 BARE_OFFSET_CODE = 'return Winter>0.0?Target-Position+Offset*Scale:Offset;'
+SPRING_COLOUR = '''
+[branch] if (Growth.x>0.0)
+{
+    return AcSpringLeaf(Surface,Growth,Local,LEAF,TRANSMISSION);
+}
+'''
+# Blossom opens over the apple's pale leaf cards. Suppress transmitted lime
+# in the sheltered interior, keeping the tips sunlit and the wood visible.
+SPRING_ORCHARD = '''
+[branch] if (Growth.x>0.0)
+{
+    if (LEAF < 0.5)
+    {
+        float3 Wood=Surface*1.35+float3(0.042,0.024,0.012);
+        return lerp(Surface,Wood,Growth.x*(1.0-TRANSMISSION));
+    }
+    float3 Young=AcSpringLeaf(Surface,Growth,Local,1.0,TRANSMISSION);
+    float3 Radius=(Local-float3(0,26.6,564))/float3(413,413,245);
+    float Exposed=smoothstep(0.35,0.99,length(Radius));
+    float Shade=lerp(0.48,0.93,Exposed)*lerp(1.0,0.58,TRANSMISSION);
+    return Young*lerp(1.0,float3(0.78,0.93,1.12)*Shade,Growth.x);
+}
+'''
 # Upper edges of the limbs take a narrow line of frost. The residual leaves stay dark on both sides.
-BARE_CODE = '''
+BARE_CODE = '''\
 float3 N=normalize(Normal);
 float V=frac(sin(dot(floor(Local/24.0),float3(12.9898,78.233,37.719)))*43758.5453);
 float3 Dead=float3(0.095,0.045,0.018)*lerp(0.68,1.24,V);
@@ -223,7 +289,7 @@ float Snow=smoothstep(0.24,0.60,N.z)*smoothstep(45.0,110.0,Local.z);
 float3 Bark=lerp(Surface,float3(0.82,0.88,0.94),Snow*lerp(0.83,1.0,V));
 return lerp(Surface,lerp(Bark,Dead,LEAF),saturate(Winter));
 '''
-BARE_TRANSMISSION_CODE = '''
+BARE_TRANSMISSION_CODE = '''\
 return lerp(Surface,float3(0.018,0.008,0.003),saturate(Winter)*LEAF);
 '''
 TWIG_THIN = '0.16'
@@ -455,6 +521,47 @@ def instance_position(material, source, to_world, x, y):
     return node
 
 
+def spring_growth(material, species):
+    """One instance-space root per tree, also valid for a standalone placement."""
+    code = f'return AcSpringCrown(Spring,Root+Origin,Variation,AC_SPRING_SPECIES_{species});'
+    growth = find_custom(material, SPRING_GROWTH)
+    if growth is None:
+        def create(cls, x, y):
+            return unreal.MaterialEditingLibrary.create_material_expression(material, cls, x, y)
+
+        spring = create(unreal.MaterialExpressionCollectionParameter, 2200, 2600)
+        spring.set_editor_property('collection', unreal.load_asset(WORLD_MPC))
+        spring.set_editor_property('parameter_name', 'SeasonSpring')
+        zero = create(unreal.MaterialExpressionConstant3Vector, 2000, 2700)
+        zero.set_editor_property('constant', unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+        root = instance_position(material, zero, True, 2200, 2700)
+        origin = precision_field.add_world_origin_cm(create, WORLD_MPC, 2200, 2800)
+        variation = create(unreal.MaterialExpressionPerInstanceRandom, 2200, 2900)
+        growth = custom_node(material, SPRING_GROWTH, code,
+                             [('Spring', spring, ''), ('Root', root, ''), ('Origin', origin, ''),
+                              ('Variation', variation, '')], unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2500, 2600)
+    else:
+        growth.set_editor_property('code', code)
+    growth.set_editor_property('include_file_paths', [SPRING_INCLUDE])
+    return growth
+
+
+def _fir_tips(material):
+    growth = spring_growth(material, 'CONIFER')
+    code = 'return AcSpringFirTip(Growth,Spray.y);'
+    tip = find_custom(material, FIR_TIP)
+    if tip is None:
+        spray = unreal.MaterialEditingLibrary.create_material_expression(
+            material, unreal.MaterialExpressionTextureCoordinate, 2750, 2700)
+        tip = custom_node(material, FIR_TIP, code, [('Growth', growth, ''), ('Spray', spray, '')],
+                          unreal.CustomMaterialOutputType.CMOT_FLOAT2, 3000, 2600)
+    else:
+        tip.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT2)
+        tip.set_editor_property('code', code)
+    tip.set_editor_property('include_file_paths', [SPRING_INCLUDE])
+    return tip
+
+
 def dust_conifer(material, sky=True):
     """Sky-exposed needle dusting on base and transmission colour. Without a sky bake, the card's world normal
     stands in for its exposure and every texel of the (leaf-only) master is a needle."""
@@ -465,7 +572,7 @@ def dust_conifer(material, sky=True):
     # Share the exact mask with colour, without pulling the base colour graph into the normal path.
     inputs = {str(name): source for name, source in zip(mel.get_material_expression_input_names(dust),
                                                        mel.get_inputs_for_material_expression(material, dust))
-              if str(name) != 'Surface'}
+              if str(name) not in ('Surface', 'Tip')}
 
     def rest_position():
         # Sample before wind displacement so the facets stay on the moving needles.
@@ -482,16 +589,25 @@ def dust_conifer(material, sky=True):
 
 
 def _dusting_colour(material, sky, code):
+    mel = unreal.MaterialEditingLibrary
+
+    def shader(transmission):
+        return code.replace('Gain', '0.55' if transmission else '1.0').replace(
+            'Transmission', '1.0' if transmission else '0.0')
+
+    tip = _fir_tips(material)
     existing = find_custom(material, DUSTING)
     if existing is not None:
-        for node in unreal.MaterialEditingLibrary.get_material_expressions(material):
-            if (isinstance(node, unreal.MaterialExpressionCustom)
-                    and node.get_editor_property('description') in (DUSTING, DUSTING + ' transmission')):
-                gain = '1.0' if node.get_editor_property('description') == DUSTING else '0.55'
-                node.set_editor_property('code', code.replace('Gain', gain))
-                node.set_editor_property('include_file_paths', [SNOW_SHADING_INCLUDE])
+        for transmission, node in enumerate((existing, find_custom(material, DUSTING + ' transmission'))):
+            if 'Tip' not in pins(material, node):
+                pin = unreal.CustomInput()
+                pin.set_editor_property('input_name', 'Tip')
+                node.set_editor_property('inputs', list(node.get_editor_property('inputs')) + [pin])
+                if not mel.connect_material_expressions(tip, '', node, 'Tip'):
+                    raise RuntimeError(material.get_name() + ' cannot bind fir tips')
+            node.set_editor_property('include_file_paths', [SNOW_SHADING_INCLUDE, SPRING_INCLUDE])
+            node.set_editor_property('code', shader(transmission))
         return existing
-    mel = unreal.MaterialEditingLibrary
     season, cover = season_inputs(material, 2600, 900)
     color = mel.create_material_expression(material, unreal.MaterialExpressionVertexColor, 2600, 1060)
     if sky:
@@ -501,15 +617,15 @@ def _dusting_colour(material, sky, code):
         exposure = mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, 2600, 1140)
     pivot = mel.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate, 2600, 1220)
     pivot.set_editor_property('coordinate_index', 1)
-    for prop, description, gain, y in (
-            (unreal.MaterialProperty.MP_BASE_COLOR, DUSTING, '1.0', 700),
-            (unreal.MaterialProperty.MP_SUBSURFACE_COLOR, DUSTING + ' transmission', '0.55', 820)):
+    for prop, description, transmission, y in (
+            (unreal.MaterialProperty.MP_BASE_COLOR, DUSTING, False, 700),
+            (unreal.MaterialProperty.MP_SUBSURFACE_COLOR, DUSTING + ' transmission', True, 820)):
         source, output = root_input(material, prop)
-        node = custom_node(material, description, code.replace('Gain', gain),
+        node = custom_node(material, description, shader(transmission),
                        [('Surface', source, output), ('Color', color, ''), ('Sky', exposure, ''),
-                        ('Pivot', pivot, ''), ('Season', season, ''), ('Cover', cover, '')],
+                        ('Pivot', pivot, ''), ('Season', season, ''), ('Cover', cover, ''), ('Tip', tip, '')],
                        unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, y)
-        node.set_editor_property('include_file_paths', [SNOW_SHADING_INCLUDE])
+        node.set_editor_property('include_file_paths', [SNOW_SHADING_INCLUDE, SPRING_INCLUDE])
         assert mel.connect_material_property(node, '', prop)
     return find_custom(material, DUSTING)
 
@@ -603,7 +719,7 @@ def bough_frame(material):
     raise RuntimeError(material.get_name() + ' has no authored bough frame')
 
 
-def bare_broadleaf(material, leaf, lift=False, orchard=False):
+def bare_broadleaf(material, leaf, lift=False, orchard=False, palette=None):
     """Mask leaf cards or fold foliage onto its bough. Rebuild from the original graph on each run."""
     mel = unreal.MaterialEditingLibrary
     strip_bare_broadleaf(material)
@@ -623,6 +739,14 @@ def bare_broadleaf(material, leaf, lift=False, orchard=False):
     weight = custom_node(material, TREE_WEIGHT, TREE_WEIGHT_CODE,
                          [('Season', season, ''), ('Instance', cover, ''), ('Static', static, '')],
                          unreal.CustomMaterialOutputType.CMOT_FLOAT1, 2900, 1700)
+    growth = spring_growth(material, 'APPLE' if orchard else 'BROADLEAF')
+    # Only thinning and spray shape are shared. Bark, frost and orchard geometry stay separate.
+    # The wind tree stacks hundreds of leaves per limb. Leave gaps between sprays.
+    thinning = 'return max(Winter,1.14*Growth.z);' if lift else 'return max(Winter,Growth.z);'
+    loss = custom_node(material, 'Seasonal leaf thinning', thinning,
+                       [('Winter', weight, ''), ('Growth', growth, '')],
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT1, 3110, 1800)
+    loss.set_editor_property('desc', BARE_HELPER)
     mask = helper(unreal.MaterialExpressionVertexColor if leaf == 'vertex'
                   else unreal.MaterialExpressionTextureCoordinate, 2600, 1860)
     position = helper(unreal.MaterialExpressionWorldPosition, 2600, 1940)
@@ -636,14 +760,28 @@ def bare_broadleaf(material, leaf, lift=False, orchard=False):
     def fill(code):
         return code.replace('LEAF', mask_code).replace('THIN', TWIG_THIN).replace('DROP', BOUGH_DROP)
 
-    for prop, description, code, y in (
-            (unreal.MaterialProperty.MP_BASE_COLOR, BARE_CROWN, BARE_CODE, 1500),
-            (unreal.MaterialProperty.MP_SUBSURFACE_COLOR, BARE_CROWN + ' transmission', BARE_TRANSMISSION_CODE, 1600)):
+    pigment = SPRING_ORCHARD if orchard else SPRING_COLOUR
+    colour_inputs = []
+    if palette:
+        variant = helper(unreal.MaterialExpressionScalarParameter, 2850, 1490)
+        variant.set_editor_property('parameter_name', 'SpringPalette')
+        variant.set_editor_property('default_value', 0.0)
+        variant.set_editor_property('use_custom_primitive_data', True)
+        variant.set_editor_property('primitive_data_index', SPRING_PALETTE_INDEX)
+        colour_inputs = [('Variant', variant, ''), ('Variation', random, '')]
+        colours = ','.join(f'float3{colour}' for colour in palette)
+        pigment = ('Surface=AcSpringPalette(Surface,Growth,Local,LEAF,TRANSMISSION,Variant,Variation,'
+                   f'{colours});\n')
+    for prop, description, code, transmission, y in (
+            (unreal.MaterialProperty.MP_BASE_COLOR, BARE_CROWN, BARE_CODE, '0.0', 1500),
+            (unreal.MaterialProperty.MP_SUBSURFACE_COLOR, BARE_CROWN + ' transmission',
+             BARE_TRANSMISSION_CODE, '1.0', 1600)):
         source, output = root_input(material, prop)
-        node = custom_node(material, description, fill(code),
+        node = custom_node(material, description, fill(pigment.replace('TRANSMISSION', transmission) + code),
                            [('Surface', source, output), ('Mask', mask, ''), ('Local', local, ''),
-                            ('Winter', weight, ''), ('Normal', normal, '')],
+                            ('Winter', weight, ''), ('Normal', normal, ''), ('Growth', growth, '')] + colour_inputs,
                            unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, y)
+        node.set_editor_property('include_file_paths', [SPRING_INCLUDE])
         assert mel.connect_material_property(node, '', prop)
 
     if leaf == 'vertex':
@@ -653,16 +791,17 @@ def bare_broadleaf(material, leaf, lift=False, orchard=False):
             material.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
         else:
             source, output = root_input(material, unreal.MaterialProperty.MP_OPACITY_MASK)
-        bindings = [('Surface', source, output), ('Mask', mask, ''), ('Winter', weight, ''), ('Random', random, '')]
+        bindings = [('Surface', source, output), ('Mask', mask, ''), ('Loss' if lift else 'Winter', loss, ''),
+                    ('Random', random, '')]
         code = fill(WIND_MASK_CODE if lift else CARD_MASK_CODE)
         if lift:
             pivot, end = bough_frame(material)
-            bindings.extend([('Local', local, ''), ('Pivot', pivot, ''), ('End', end, '')])
+            bindings.extend([('Local', local, ''), ('Pivot', pivot, ''), ('End', end, ''), ('Growth', growth, '')])
         if orchard:
             # UV3.y marks fruit. The separate stalks use dark wood (red 0.085 vs 0.16 for bark).
             flags = helper(unreal.MaterialExpressionTextureCoordinate, 2600, 2340)
             flags.set_editor_property('coordinate_index', 3)
-            bindings.extend([('Flags', flags, ''), ('Pivot', bough_frame(material)[0], '')])
+            bindings.extend([('Flags', flags, ''), ('Pivot', bough_frame(material)[0], ''), ('Growth', growth, '')])
             code = fill(ORCHARD_MASK_CODE) + code
         node = custom_node(material, CROWN_MASK, code, bindings,
                            unreal.CustomMaterialOutputType.CMOT_FLOAT1, 3300, 2300)
@@ -671,10 +810,13 @@ def bare_broadleaf(material, leaf, lift=False, orchard=False):
             return
     pivot, end = bough_frame(material)
     target_code = ORCHARD_CODE if orchard else LIFT_CODE if lift else TWIG_CODE
+    deformation = weight if orchard else loss
+    inputs = [('Mask', mask, ''), ('Local', local, ''), ('Loss' if lift else 'Winter', deformation, ''),
+              ('Random', random, ''), ('Pivot', pivot, ''), ('End', end, '')]
+    if lift:
+        inputs.append(('Growth', growth, ''))
     twig = custom_node(material, BOUGH_LIFT_TARGET if lift else TWIG_TARGET, fill(target_code),
-                       [('Mask', mask, ''), ('Local', local, ''), ('Winter', weight, ''), ('Random', random, ''),
-                        ('Pivot', pivot, ''), ('End', end, '')],
-                       unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 2100)
+                       inputs, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 2100)
     scale = unreal.CustomOutput()
     scale.set_editor_property('output_name', 'Scale')
     scale.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
@@ -684,7 +826,7 @@ def bare_broadleaf(material, leaf, lift=False, orchard=False):
     offset, output = root_input(material, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     crown = custom_node(material, BARE_OFFSET, BARE_OFFSET_CODE,
                         [('Offset', offset, output), ('Position', position, ''), ('Target', target, ''),
-                          ('Scale', twig, 'Scale'), ('Winter', weight, '')],
+                         ('Scale', twig, 'Scale'), ('Winter', deformation, '')],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1900)
     assert mel.connect_material_property(crown, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 
@@ -723,7 +865,7 @@ def cull_blooms(material):
 
 
 def apply(material, asset):
-    """The winter response for asset (its catalog slug, or the shared wetland/bent-evergreen leaf master's
+    """The seasonal response for asset (its catalog slug, or the shared wetland/bent-evergreen leaf master's
     key above), if it has one."""
     if asset in DUSTED_CONIFERS:
         dust_conifer(material)
@@ -733,7 +875,7 @@ def apply(material, asset):
         bare_broadleaf(material, 'vertex', lift=asset in LIFTED_BROADLEAF,
                        orchard=asset == 'yaraq-apple-tree')
     elif asset in UV_LEAF_BROADLEAF:
-        bare_broadleaf(material, 'uv')
+        bare_broadleaf(material, 'uv', palette=SPRING_PALETTES.get(asset))
     elif asset in LEAF_ONLY_BROADLEAF:
         bare_broadleaf(material, 'all')
     elif asset in BLOOM_BUSHES:

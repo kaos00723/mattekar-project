@@ -45,6 +45,12 @@ class _RecordView(Sequence[tuple[object, ...]]):
             raise IndexError(index)
         return self._layout.unpack_from(self._payload, index * self._layout.size)
 
+    def __iter__(self):
+        # Sequence's default iterates through __getitem__ one row at a time; a whole-world mask
+        # section has millions of rows (issue #8044).
+        whole_rows = memoryview(self._payload)[:len(self) * self._layout.size]
+        return self._layout.iter_unpack(whole_rows)
+
 
 def _records(parsed: ParsedArtifact, kind: int,
                layout: struct.Struct) -> Sequence[tuple[object, ...]]:

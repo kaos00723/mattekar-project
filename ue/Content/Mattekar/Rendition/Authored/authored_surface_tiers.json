@@ -38,6 +38,24 @@
       ]
     },
     {
+      "source": "/Game/Mattekar/Rendition/Biome/P2/M_SpringFlowers.M_SpringFlowers",
+      "variants": [
+        "/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_SpringFlowers_SurfaceOff.MI_SpringFlowers_SurfaceOff",
+        "/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_SpringFlowers_SurfaceLow.MI_SpringFlowers_SurfaceLow",
+        "/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_SpringFlowers_SurfaceHigh.MI_SpringFlowers_SurfaceHigh",
+        "/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_SpringFlowers_SurfaceUltra.MI_SpringFlowers_SurfaceUltra"
+      ]
+    },
+    {
+      "source": "/Game/Mattekar/Rendition/Biome/P2/Spring/M_AppleBlossom.M_AppleBlossom",
+      "variants": [
+        "/Game/Mattekar/Rendition/Biome/P2/Spring/SurfaceTiers/MI_AppleBlossom_SurfaceOff.MI_AppleBlossom_SurfaceOff",
+        "/Game/Mattekar/Rendition/Biome/P2/Spring/SurfaceTiers/MI_AppleBlossom_SurfaceLow.MI_AppleBlossom_SurfaceLow",
+        "/Game/Mattekar/Rendition/Biome/P2/Spring/SurfaceTiers/MI_AppleBlossom_SurfaceHigh.MI_AppleBlossom_SurfaceHigh",
+        "/Game/Mattekar/Rendition/Biome/P2/Spring/SurfaceTiers/MI_AppleBlossom_SurfaceUltra.MI_AppleBlossom_SurfaceUltra"
+      ]
+    },
+    {
       "source": "/Game/Mattekar/Rendition/Holtburg/Arcanum/M_CragstoneGlass.M_CragstoneGlass",
       "variants": [
         "/Game/Mattekar/Rendition/Holtburg/Arcanum/SurfaceTiers/MI_CragstoneGlass_SurfaceOff.MI_CragstoneGlass_SurfaceOff",
@@ -152,6 +170,15 @@
         "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_Banner2_SurfaceLow.MI_Banner2_SurfaceLow",
         "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_Banner2_SurfaceHigh.MI_Banner2_SurfaceHigh",
         "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_Banner2_SurfaceUltra.MI_Banner2_SurfaceUltra"
+      ]
+    },
+    {
+      "source": "/Game/Mattekar/Rendition/Holtburg/Fixtures/M_SpringPosy.M_SpringPosy",
+      "variants": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_SpringPosy_SurfaceOff.MI_SpringPosy_SurfaceOff",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_SpringPosy_SurfaceLow.MI_SpringPosy_SurfaceLow",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_SpringPosy_SurfaceHigh.MI_SpringPosy_SurfaceHigh",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/SurfaceTiers/MI_SpringPosy_SurfaceUltra.MI_SpringPosy_SurfaceUltra"
       ]
     },
     {
@@ -2906,6 +2933,15 @@
         "/Game/Mattekar/Rendition/Holtburg/Fixtures/StandingCandle/SurfaceTiers/MI_wick_SurfaceLow.MI_wick_SurfaceLow",
         "/Game/Mattekar/Rendition/Holtburg/Fixtures/StandingCandle/SurfaceTiers/MI_wick_SurfaceHigh.MI_wick_SurfaceHigh",
         "/Game/Mattekar/Rendition/Holtburg/Fixtures/StandingCandle/SurfaceTiers/MI_wick_SurfaceUltra.MI_wick_SurfaceUltra"
+      ]
+    },
+    {
+      "source": "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/M_WinterFittings.M_WinterFittings",
+      "variants": [
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SurfaceTiers/MI_WinterFittings_SurfaceOff.MI_WinterFittings_SurfaceOff",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SurfaceTiers/MI_WinterFittings_SurfaceLow.MI_WinterFittings_SurfaceLow",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SurfaceTiers/MI_WinterFittings_SurfaceHigh.MI_WinterFittings_SurfaceHigh",
+        "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SurfaceTiers/MI_WinterFittings_SurfaceUltra.MI_WinterFittings_SurfaceUltra"
       ]
     },
     {

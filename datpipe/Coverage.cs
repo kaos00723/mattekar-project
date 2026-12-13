@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
 using Clipper2Lib;
-using LibTessDotNet;
 
 using DatPipe.Dat;
 
@@ -91,70 +90,28 @@ internal static class Coverage
             if ((key & 0xFFFF) == 0xFFFE && InRegion(key >> 16))
                 infoWords.Add(key >> 16);
 
-        // Bucket each building block's SeenOutside interior cells (the roof-bearing envcells).
-        var envCellsByWord = new Dictionary<uint, List<(uint EnvId, ushort Cs, Vector3 Pos, Quaternion Rot,
-            IReadOnlyList<DatCellPortal> Portals)>>();
-        var cutoffCache = new Dictionary<uint, uint?>();
+        // Bucket each building block's interior cell ids, in directory order (parsed per block below).
+        var cellKeysByWord = new Dictionary<uint, List<uint>>();
         foreach (var key in Dats.Cell!.DirectoryOrderIds)
         {
             var idx = key & 0xFFFF;
             if (idx < 0x0100 || idx > 0xFFFD) continue;
             var word = key >> 16;
             if (!infoWords.Contains(word)) continue;   // only building blocks bear surface roofs
-            if (!cutoffCache.TryGetValue(word, out var cutoff)) cutoffCache[word] = cutoff = EnvCells.RealCellCutoff(word);
-            if (cutoff != null && idx >= cutoff) continue;   // orphan cell -- never instantiated
-            var ec = Dats.Cell!.Get<DatEnvCell>(key);
-            if (!ec.SeenOutside) continue;                    // dungeon cell -> hides terrain -> no gate needed
-            if (!envCellsByWord.TryGetValue(word, out var list)) envCellsByWord[word] = list = new();
-            list.Add((ec.EnvironmentId, ec.CellStructure, ec.Position.Origin, ec.Position.Orientation, ec.CellPortals));
+            if (!cellKeysByWord.TryGetValue(word, out var list)) cellKeysByWord[word] = list = new();
+            list.Add(key);
         }
 
-        var envCache = new Dictionary<uint, DatEnvironment?>();
-
-        // Accumulate coverage entries (sorted by word, like the terrain blobs).
+        // Each block bakes independently, so the blocks fan out across threads (issue #8044); the
+        // entries are keyed and sorted by word, so the blob is byte-identical to a serial run.
+        using var envCaches = new ThreadLocal<Dictionary<uint, DatEnvironment?>>(() => new());
+        var baked = ParallelExport.Map(infoWords.ToArray(), word =>
+            BakeWord(word, heightTable, cellKeysByWord.GetValueOrDefault(word), envCaches.Value!));
         var entries = new SortedDictionary<uint, (byte[] rgba, byte ur, byte ug, byte ub, byte ua,
                                                    bool uniform, float roofBaseM, float roofRangeM)>();
-        int roofBlocks = 0, scanned = 0;
-        foreach (var word in infoWords)
-        {
-            if (all && ++scanned % 8192 == 0)
-                Console.WriteLine($"  scan: {scanned:N0}/{infoWords.Count:N0} building blocks ({roofBlocks:N0} roofed so far)");
-
-            var terrainZ = EnvCells.BuildHeightSampler(word, heightTable);
-            var roofTris = new List<PathD>();
-            var roofHeightTris = new List<RoofTri>();
-
-            // EnvCell roofs (inverse of the cutout floor band).
-            if (envCellsByWord.TryGetValue(word, out var cells))
-                foreach (var cell in cells)
-                {
-                    var tris = EnvCells.ShapeSurfaceTris(cell.EnvId, cell.Cs, envCache, cell.Portals);
-                    AddRoofTris(roofTris, roofHeightTris, tris, cell.Rot, cell.Pos, terrainZ);
-                }
-
-            // Building / overhang roofs over open ground (LandblockInfo Buildings + Objects).
-            var infoId = (word << 16) | 0xFFFE;
-            if (Dats.Cell!.Contains(infoId))
-            {
-                var info = Dats.Cell!.Get<DatLandblockInfo>(infoId);
-                foreach (var b in info.Buildings)
-                    AddPlacementRoofTris(roofTris, roofHeightTris, b.ModelId, b.Frame, terrainZ);
-                foreach (var s in info.Objects)
-                    AddPlacementRoofTris(roofTris, roofHeightTris, s.Id, s.Frame, terrainZ);
-            }
-
-            if (roofTris.Count == 0) continue;
-            var footprint = TerrainClip.BuildFootprint(roofTris);
-            if (footprint.Count == 0) continue;
-
-            var (rgba, uniform, ur, ug, ub, ua, roofBaseM, roofRangeM) = BakeBlock(footprint, roofHeightTris);
-            // A footprint that rasterised to NO covered texels (a degenerate sub-texel roof) bakes to a
-            // uniform fully-open plane. Emitting it would bind a coverageRes^2 texture identical to no
-            // entry -- so skip it: a missing entry already reads as open (R below the material's edge).
-            if (uniform && ur < 128) continue;
-            entries[word] = (rgba, ur, ug, ub, ua, uniform, roofBaseM, roofRangeM);
-            roofBlocks++;
-        }
+        foreach (var entry in baked)
+            if (entry is { } e)
+                entries[e.Word] = (e.Rgba, e.Ur, e.Ug, e.Ub, e.Ua, e.Uniform, e.RoofBaseM, e.RoofRangeM);
 
         var binPath = Path.Combine(outDir, "landblock_coverage.bin");
         long bytes = WriteBlob(binPath, entries);
@@ -184,6 +141,52 @@ internal static class Coverage
                           $"{entries.Count:N0} roofed blocks of {infoWords.Count:N0} building blocks");
         Console.WriteLine($"  -> {binPath} ({bytes:N0} bytes, res {CoverageRes})");
         return entries.Count > 0 ? 0 : 1;
+    }
+
+    private readonly record struct BakedWord(uint Word, byte[] Rgba, byte Ur, byte Ug, byte Ub, byte Ua,
+                                             bool Uniform, float RoofBaseM, float RoofRangeM);
+
+    /// <summary>One building block's coverage entry, or null when it has no roof footprint.</summary>
+    private static BakedWord? BakeWord(uint word, IReadOnlyList<float> heightTable, List<uint>? cellKeys,
+                                       Dictionary<uint, DatEnvironment?> envCache)
+    {
+        var terrainZ = EnvCells.BuildHeightSampler(word, heightTable);
+        var roofTris = new List<PathD>();
+        var roofHeightTris = new List<RoofTri>();
+
+        // EnvCell roofs (inverse of the cutout floor band): the block's SeenOutside interior cells.
+        if (cellKeys is not null)
+        {
+            var cutoff = EnvCells.RealCellCutoff(word);
+            foreach (var key in cellKeys)
+            {
+                if (cutoff != null && (key & 0xFFFF) >= cutoff) continue;   // orphan cell -- never instantiated
+                var ec = Dats.Cell!.Get<DatEnvCell>(key);
+                if (!ec.SeenOutside) continue;            // dungeon cell -> hides terrain -> no gate needed
+                var tris = EnvCells.ShapeSurfaceTris(ec.EnvironmentId, ec.CellStructure, envCache, ec.CellPortals);
+                AddRoofTris(roofTris, roofHeightTris, tris, ec.Position.Orientation, ec.Position.Origin, terrainZ);
+            }
+        }
+
+        // Building / overhang roofs over open ground (LandblockInfo Buildings + Objects).
+        var infoId = (word << 16) | 0xFFFE;
+        if (Dats.Cell!.Contains(infoId))
+        {
+            var info = Dats.Cell!.Get<DatLandblockInfo>(infoId);
+            foreach (var b in info.Buildings)
+                AddPlacementRoofTris(roofTris, roofHeightTris, b.ModelId, b.Frame, terrainZ);
+            foreach (var s in info.Objects)
+                AddPlacementRoofTris(roofTris, roofHeightTris, s.Id, s.Frame, terrainZ);
+        }
+
+        if (roofTris.Count == 0 || !TerrainClip.HasFootprint(roofTris)) return null;
+
+        var (rgba, uniform, ur, ug, ub, ua, roofBaseM, roofRangeM) = BakeBlock(roofHeightTris);
+        // A footprint that rasterised to NO covered texels (a degenerate sub-texel roof) bakes to a
+        // uniform fully-open plane. Emitting it would bind a coverageRes^2 texture identical to no
+        // entry -- so skip it: a missing entry already reads as open (R below the material's edge).
+        if (uniform && ur < 128) return null;
+        return new BakedWord(word, rgba, ur, ug, ub, ua, uniform, roofBaseM, roofRangeM);
     }
 
     /// <summary>Keep the near-horizontal triangles of a posed shape that sit above the terrain roof band,
@@ -289,17 +292,14 @@ internal static class Coverage
     /// Returns the interleaved bytes, uniform texel, and the shared height remap.</summary>
     private static (byte[] rgba, bool uniform, byte ur, byte ug, byte ub, byte ua,
                     float roofBaseM, float roofRangeM)
-        BakeBlock(PathsD footprint, List<RoofTri> heightTris)
+        BakeBlock(List<RoofTri> heightTris)
     {
-        int fine = CoverageRes * Super;
-        _ = footprint; // The caller's union rejects degenerate footprints before this layer bake.
-        var (fineLower, fineUpper) = RasterRoofLayers(heightTris, fine);
-        var lowerMask = fineLower.Select(float.IsFinite).ToArray();
-        var upperMask = fineUpper.Select(float.IsFinite).ToArray();
-        var lowerSdf = lowerMask.Any(v => v) ? SignedDistanceTexels(lowerMask, fine)
-            : Enumerable.Repeat(-SdfBandTexels, CoverageRes * CoverageRes).ToArray();
-        var upperSdf = upperMask.Any(v => v) ? SignedDistanceTexels(upperMask, fine)
-            : Enumerable.Repeat(-SdfBandTexels, CoverageRes * CoverageRes).ToArray();
+        const int fine = Fine;
+        var scratch = t_scratch ??= new BakeScratch();
+        var (fineLower, fineUpper) = (scratch.Lower, scratch.Upper);
+        RasterRoofLayers(heightTris, fine, fineLower, fineUpper);
+        var lowerSdf = SignedDistanceTexels(fineLower, fine, scratch);
+        var upperSdf = SignedDistanceTexels(fineUpper, fine, scratch);
 
         var coarseLower = new float[CoverageRes * CoverageRes];
         var coarseUpper = new float[CoverageRes * CoverageRes];
@@ -378,9 +378,9 @@ internal static class Coverage
         };
         // Room ceiling, deck floor, and a roof whose eaves overhang the shaft.
         var tower = Square(6, 10).Concat(Square(6, 15)).Concat(Square(8, 25)).ToList();
-        var (rgba, _, _, _, _, _, roofBaseM, roofRangeM) = BakeBlock(new PathsD(), tower);
+        var (rgba, _, _, _, _, _, roofBaseM, roofRangeM) = BakeBlock(tower);
         var reversed = Enumerable.Reverse(tower).ToList();
-        if (!BakeBlock(new PathsD(), reversed).rgba.SequenceEqual(rgba))
+        if (!BakeBlock(reversed).rgba.SequenceEqual(rgba))
             return Fail("layer selection depends on triangle order");
         // Roof sheets within the merge epsilon of each other: every order bakes the same layers.
         var sheets = new[] { Square(8, 25f), Square(8, 25.14f), Square(8, 25.28f) };
@@ -388,13 +388,13 @@ internal static class Coverage
         foreach (var order in new[] { new[] { 0, 1, 2 }, new[] { 2, 1, 0 }, new[] { 1, 0, 2 }, new[] { 0, 2, 1 } })
         {
             var stack = Square(6, 10).Concat(order.SelectMany(i => sheets[i])).ToList();
-            var baked = BakeBlock(new PathsD(), stack).rgba;
+            var baked = BakeBlock(stack).rgba;
             firstOrder ??= baked;
             if (!baked.SequenceEqual(firstOrder))
                 return Fail("near-epsilon roof sheets bake differently by triangle order");
         }
         // A coplanar overlap is one layer.
-        var coplanar = BakeBlock(new PathsD(), Square(6, 10).Concat(Square(6, 10.1f)).ToList()).rgba;
+        var coplanar = BakeBlock(Square(6, 10).Concat(Square(6, 10.1f)).ToList()).rgba;
         if (coplanar[(64 * CoverageRes + 64) * 4 + 2] >= 128)
             return Fail("coplanar overlap baked as two layers");
         float Height(int texel, int channel) => roofBaseM + rgba[texel * 4 + channel] / 255f * roofRangeM;
@@ -438,10 +438,8 @@ internal static class Coverage
     /// stored layer lies above it, so the topmost layer must survive: keeping the two LOWEST let a
     /// tower's interior ceiling and watch-deck floor fill both slots and drop the roof over the deck
     /// (issue #2443). Intermediate layers add no shelter that the topmost one does not already give.</summary>
-    private static (float[] lower, float[] upper) RasterRoofLayers(List<RoofTri> tris, int res)
+    private static void RasterRoofLayers(List<RoofTri> tris, int res, float[] lower, float[] upper)
     {
-        var lower = new float[res * res];
-        var upper = new float[res * res];
         Array.Fill(lower, float.NaN);
         Array.Fill(upper, float.NaN);
         float scale = res / BlockMeters;
@@ -479,79 +477,42 @@ internal static class Coverage
         for (int i = 0; i < upper.Length; i++)
             if (float.IsFinite(upper[i]) && upper[i] - lower[i] <= LayerMergeEpsilonM)
                 upper[i] = float.NaN;
-        return (lower, upper);
     }
 
-    /// <summary>Point-in-footprint mask at fine x fine, from LibTess-triangulated footprint scan-converted
-    /// per triangle (the footprint is Clipper2-unioned outers+holes; positive-winding tessellation yields
-    /// the filled region as triangles, which rasterise without an even-odd test).</summary>
-    private static bool[] RasterInside(PathsD footprint, int fine)
-    {
-        var mask = new bool[fine * fine];
-        float s = fine / BlockMeters;   // metres -> fine pixels
+    private const int Fine = CoverageRes * Super;
 
-        var tess = new Tess();
-        int contours = 0;
-        foreach (var p in footprint)
-        {
-            if (p.Count < 3) continue;
-            var cv = new ContourVertex[p.Count];
-            for (int i = 0; i < p.Count; i++)
-                cv[i] = new ContourVertex { Position = new Vec3 { X = (float)p[i].x, Y = (float)p[i].y, Z = 0f } };
-            tess.AddContour(cv, ContourOrientation.Original);
-            contours++;
-        }
-        if (contours == 0) return mask;
-        tess.Tessellate(WindingRule.Positive, ElementType.Polygons, 3);
-        for (int e = 0; e < tess.ElementCount; e++)
-        {
-            int i0 = tess.Elements[e * 3], i1 = tess.Elements[e * 3 + 1], i2 = tess.Elements[e * 3 + 2];
-            if (i0 == Tess.Undef || i1 == Tess.Undef || i2 == Tess.Undef) continue;
-            var p0 = tess.Vertices[i0].Position;
-            var p1 = tess.Vertices[i1].Position;
-            var p2 = tess.Vertices[i2].Position;
-            RasterTri(mask, fine, p0.X * s, p0.Y * s, p1.X * s, p1.Y * s, p2.X * s, p2.Y * s);
-        }
-        return mask;
+    /// <summary>One thread's fine-resolution work buffers. A bake used to allocate about 12 MB of
+    /// large-object arrays, and across thousands of blocks on every core the collector stalled all
+    /// threads (issue #8044); every array here is fully overwritten before it is read.</summary>
+    private sealed class BakeScratch
+    {
+        public readonly float[] Lower = new float[Fine * Fine];
+        public readonly float[] Upper = new float[Fine * Fine];
+        public readonly float[] DistOut = new float[Fine * Fine];
+        public readonly float[] DistIn = new float[Fine * Fine];
+        public readonly float[] Line = new float[Fine];
+        public readonly float[] LineOut = new float[Fine];
+        public readonly int[] Envelope = new int[Fine];
+        public readonly float[] Bounds = new float[Fine + 1];
     }
 
-    /// <summary>Fill one triangle (fine-pixel coords) into the mask via half-plane tests over its bbox.</summary>
-    private static void RasterTri(bool[] mask, int fine, float ax, float ay, float bx, float by, float cx, float cy)
-    {
-        int minX = Math.Max(0, (int)MathF.Floor(Math.Min(ax, Math.Min(bx, cx))));
-        int maxX = Math.Min(fine - 1, (int)MathF.Ceiling(Math.Max(ax, Math.Max(bx, cx))));
-        int minY = Math.Max(0, (int)MathF.Floor(Math.Min(ay, Math.Min(by, cy))));
-        int maxY = Math.Min(fine - 1, (int)MathF.Ceiling(Math.Max(ay, Math.Max(by, cy))));
-        float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-        if (MathF.Abs(area) < 1e-9f) return;
-        float inv = 1f / area;
-        for (int y = minY; y <= maxY; y++)
-        {
-            float py = y + 0.5f;
-            for (int x = minX; x <= maxX; x++)
-            {
-                float px = x + 0.5f;
-                float w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) * inv;
-                float w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * inv;
-                float w2 = 1f - w0 - w1;
-                if (w0 >= 0f && w1 >= 0f && w2 >= 0f) mask[y * fine + x] = true;
-            }
-        }
-    }
+    [ThreadStatic] private static BakeScratch? t_scratch;
 
-    /// <summary>Signed distance (in COARSE coverage-texel units) at each coverage texel: positive inside the
-    /// footprint (distance to nearest open pixel), negative outside (distance to nearest covered pixel). Two
-    /// exact Euclidean distance transforms on the fine mask, downsampled by averaging each Super x Super
-    /// block and dividing by Super (fine pixels -> coarse texels).</summary>
-    private static float[] SignedDistanceTexels(bool[] inside, int fine)
+    /// <summary>Signed distance (in COARSE coverage-texel units) at each coverage texel of a roof layer
+    /// (a finite sample is inside): positive inside the footprint (distance to nearest open pixel),
+    /// negative outside (distance to nearest covered pixel), or -SdfBandTexels everywhere when the layer
+    /// is empty. Two exact Euclidean distance transforms on the fine mask, downsampled by averaging each
+    /// Super x Super block and dividing by Super (fine pixels -> coarse texels).</summary>
+    private static float[] SignedDistanceTexels(float[] layer, int fine, BakeScratch scratch)
     {
-        var distOut = Edt(inside, fine, seedWhenInside: false);  // distance to nearest OPEN pixel
-        var distIn = Edt(inside, fine, seedWhenInside: true);    // distance to nearest COVERED pixel
-        var signedFine = new float[fine * fine];
-        for (int i = 0; i < signedFine.Length; i++)
-            signedFine[i] = inside[i] ? MathF.Sqrt(distOut[i]) : -MathF.Sqrt(distIn[i]);
-
         var outp = new float[CoverageRes * CoverageRes];
+        if (Array.FindIndex(layer, float.IsFinite) < 0)
+        {
+            Array.Fill(outp, -SdfBandTexels);
+            return outp;
+        }
+        var distOut = Edt(layer, fine, seedWhenInside: false, scratch.DistOut, scratch);  // to nearest OPEN pixel
+        var distIn = Edt(layer, fine, seedWhenInside: true, scratch.DistIn, scratch);     // to nearest COVERED pixel
         float invCount = 1f / (Super * Super);
         for (int ty = 0; ty < CoverageRes; ty++)
             for (int tx = 0; tx < CoverageRes; tx++)
@@ -559,45 +520,45 @@ internal static class Coverage
                 float sum = 0f;
                 for (int sy = 0; sy < Super; sy++)
                     for (int sx = 0; sx < Super; sx++)
-                        sum += signedFine[(ty * Super + sy) * fine + (tx * Super + sx)];
+                    {
+                        int i = (ty * Super + sy) * fine + (tx * Super + sx);
+                        sum += float.IsFinite(layer[i]) ? MathF.Sqrt(distOut[i]) : -MathF.Sqrt(distIn[i]);
+                    }
                 outp[ty * CoverageRes + tx] = (sum * invCount) / Super;   // fine pixels -> coarse texels
             }
         return outp;
     }
 
-    /// <summary>Exact squared Euclidean distance transform (Felzenszwalb-Huttenlocher). Seeds (distance 0)
-    /// are the pixels where inside == seedWhenInside; every other pixel gets the squared distance to the
-    /// nearest seed, in fine-pixel units. Returns squared distances.</summary>
-    private static float[] Edt(bool[] inside, int fine, bool seedWhenInside)
+    /// <summary>Exact squared Euclidean distance transform (Felzenszwalb-Huttenlocher) into f. Seeds
+    /// (distance 0) are the samples whose finiteness equals seedWhenInside; every other sample gets the
+    /// squared distance to the nearest seed, in fine-pixel units. Returns f.</summary>
+    private static float[] Edt(float[] layer, int fine, bool seedWhenInside, float[] f, BakeScratch scratch)
     {
         const float INF = 1e20f;
-        var f = new float[fine * fine];
-        for (int i = 0; i < f.Length; i++) f[i] = (inside[i] == seedWhenInside) ? 0f : INF;
+        for (int i = 0; i < f.Length; i++) f[i] = (float.IsFinite(layer[i]) == seedWhenInside) ? 0f : INF;
 
         // Transform along columns, then rows (1D lower-envelope DT on each).
-        var col = new float[fine];
+        var line = scratch.Line;
+        var dt = scratch.LineOut;
         for (int x = 0; x < fine; x++)
         {
-            for (int y = 0; y < fine; y++) col[y] = f[y * fine + x];
-            var dt = Dt1D(col, fine);
+            for (int y = 0; y < fine; y++) line[y] = f[y * fine + x];
+            Dt1D(line, fine, dt, scratch.Envelope, scratch.Bounds);
             for (int y = 0; y < fine; y++) f[y * fine + x] = dt[y];
         }
-        var row = new float[fine];
         for (int y = 0; y < fine; y++)
         {
-            for (int x = 0; x < fine; x++) row[x] = f[y * fine + x];
-            var dt = Dt1D(row, fine);
+            for (int x = 0; x < fine; x++) line[x] = f[y * fine + x];
+            Dt1D(line, fine, dt, scratch.Envelope, scratch.Bounds);
             for (int x = 0; x < fine; x++) f[y * fine + x] = dt[x];
         }
         return f;
     }
 
-    /// <summary>1D squared distance transform of a sampled function (Felzenszwalb-Huttenlocher).</summary>
-    private static float[] Dt1D(float[] func, int n)
+    /// <summary>1D squared distance transform of a sampled function (Felzenszwalb-Huttenlocher) into d,
+    /// using v (n) and z (n + 1) as work space.</summary>
+    private static void Dt1D(float[] func, int n, float[] d, int[] v, float[] z)
     {
-        var d = new float[n];
-        var v = new int[n];
-        var z = new float[n + 1];
         int k = 0;
         v[0] = 0; z[0] = -1e20f; z[1] = 1e20f;
         for (int q = 1; q < n; q++)
@@ -618,7 +579,6 @@ internal static class Coverage
             float dx = q - v[k];
             d[q] = dx * dx + func[v[k]];
         }
-        return d;
     }
 
     /// <summary>Write the ACCV v3 blob: 14-byte header, 28-byte index (kind 0 uniform / kind 1 zlib),

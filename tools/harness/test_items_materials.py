@@ -16,7 +16,7 @@ OWN_ROW = {'setup_id': COIF, 'directory': 'coif-chainmail', 'batch': 'armour-bat
 
 
 def payload_args(**overrides):
-    return Namespace(**{'batch': '', 'finish_surface': [], 'materials': False, **overrides})
+    return Namespace(**{'batch': '', 'finish_surface': [], 'materials': False, 'weenies': '', **overrides})
 
 
 class MaterialKeyTest(unittest.TestCase):

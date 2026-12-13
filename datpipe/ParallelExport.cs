@@ -28,9 +28,18 @@ internal static class ParallelExport
         // Every item runs even after one throws, and the lowest-index failure is the one
         // rethrown, so a failing export reports the same record a serial run would. Running
         // out of memory is the exception: no new item starts, and it is the one rethrown.
+        // The workers run below normal priority (issue #8044): Setup runs several exporters at once,
+        // and a fan-out on every core must not starve another step's single-threaded critical path.
+        // Idle cores still take all of it, so a fan-out alone runs exactly as fast as before.
         var failures = new Exception?[items.Count];
         Parallel.For(0, items.Count, new ParallelOptions { MaxDegreeOfParallelism = Workers },
-            (index, loop) =>
+            () =>
+            {
+                var saved = Thread.CurrentThread.Priority;
+                Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                return saved;
+            },
+            (index, loop, saved) =>
             {
                 try
                 {
@@ -42,7 +51,9 @@ internal static class ParallelExport
                     if (error is OutOfMemoryException)
                         loop.Stop();
                 }
-            });
+                return saved;
+            },
+            saved => Thread.CurrentThread.Priority = saved);
         var failure = Array.Find(failures, error => error is OutOfMemoryException) ??
             Array.Find(failures, error => error is not null);
         if (failure is not null)

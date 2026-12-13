@@ -80,7 +80,7 @@ def _write_manifest(entries: list[dict], items: Path) -> None:
 
 def registered(items: Path = ITEMS) -> set[str]:
     """Every payload directory registrations.json names (aliases name their base's), with each material payload a
-    row lists (#4293)."""
+    row lists (#4293) and each weenie variant's."""
     path = items / "registrations.json"
     if not path.exists():
         return set()
@@ -88,6 +88,7 @@ def registered(items: Path = ITEMS) -> set[str]:
         rows = json.loads(path.read_text(encoding="utf-8"))["items"]
         directories = {row["directory"] for row in rows}
         directories |= {material["directory"] for row in rows for material in row.get("materials", [])}
+        directories |= {entry["directory"] for row in rows for entry in row.get("weenies", []) if "directory" in entry}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise StoreError(f"unreadable item registrations ({type(error).__name__})") from None
     # The slug grammar AcBridge.Build.cs enforces; release joins these into paths.

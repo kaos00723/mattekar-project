@@ -105,7 +105,12 @@ public partial class MainWindow : Window
         {
             NeedsList.Items[DownloadNeedIndex] = $"An internet connection for a download of about {gigabytes} GB";
         }
-        if (opts.GameDataFolders)
+        if (opts.PrepareDatFolder is not null)
+        {
+            ShowDatFolders();
+            Loaded += (_, _) => BeginLobbyPrepare();
+        }
+        else if (opts.GameDataFolders)
             ShowDatFolders();
         else
             Show(WelcomeStep);

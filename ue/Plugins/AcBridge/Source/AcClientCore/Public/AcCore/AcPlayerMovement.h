@@ -69,6 +69,8 @@ namespace AcCore
 		uint32_t StickyTargetId = 0;
 		FObjectPosition ViewerResetPosition;
 		uint32_t ViewerResetSequence = 0;
+		// #8100: the physics state the player's update runs with (Hidden 0x4000 skips its motion, as retail's does).
+		uint32_t PhysicsState = 0;
 	};
 
 	struct FPlayerTeleportState

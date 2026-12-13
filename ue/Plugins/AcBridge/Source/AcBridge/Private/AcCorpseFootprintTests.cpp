@@ -103,6 +103,17 @@ bool FAcCorpseFootprintTest::RunTest(const FString& Parameters)
 		FMath::IsNearlyEqual(Max.X, 100.0 * Cos + 10.0 * Sin, 1e-3) &&
 		FMath::IsNearlyEqual(Max.Y, 100.0 * Sin + 10.0 * Cos, 1e-3) && Yaw == 0.0f);
 
+	// A frame whose rig is not posed yet keeps the held box and the hold itself.
+	Holds.BeginFrame();
+	FVector KeptOrigin(FVector::ZeroVector);
+	float KeptYaw = 1.0f;
+	FVector2D KeptMin(FVector2D::ZeroVector), KeptMax(FVector2D::ZeroVector);
+	TestTrue(TEXT("An unposed frame keeps the held box"), Holds.Keep(9, KeptOrigin, KeptYaw, KeptMin, KeptMax) &&
+		KeptOrigin.Equals(FVector(500.0, 0.0, 0.0)) && KeptYaw == 0.0f && KeptMax.Equals(Max));
+	Holds.BeginFrame();
+	TestEqual(TEXT("and the kept corpse is not forgotten"), Holds.Num(), 1);
+	TestFalse(TEXT("A corpse never measured has nothing to keep"), Holds.Keep(11, KeptOrigin, KeptYaw, KeptMin, KeptMax));
+
 	// An id that now names another object starts over.
 	Holds.Forget(9);
 	TestEqual(TEXT("A forgotten hold is gone"), Holds.Num(), 0);

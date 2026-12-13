@@ -222,6 +222,9 @@ float AO=1.0, Metallic=0.0;
         editing.connect_material_property(base,'',unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(candidate,True):
             raise RuntimeError('Cannot compose current foliage weather')
+        if record['setup_id'] == '020007A6':
+            import winter_ground_flowers
+            winter_ground_flowers.apply(candidate, authored=True)
         # These sources already have closed tissue. Drawing both faces exposes
         # the reduced back skin through the front and produces grey triangles.
         quiet(candidate,'two_sided',False)

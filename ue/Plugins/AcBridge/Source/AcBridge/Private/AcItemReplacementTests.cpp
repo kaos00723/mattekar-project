@@ -414,6 +414,63 @@ bool FAcItemReplacementMaterialsTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcItemReplacementWeenieVariantsTest,
+	"AcBridge.Items.WeenieVariants",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// A Setup retail draws as unrelated things (the salvage bundle's lump is also a snowball): a row lists a payload per
+// group of weenies, or keeps a group Classic, and an object of a listed weenie draws that one.
+bool FAcItemReplacementWeenieVariantsTest::RunTest(const FString&)
+{
+	using AcItemReplacement::FWeenieVariant;
+	const auto ReadRow = [](const TCHAR* Json, TArray<FWeenieVariant>& OutVariants)
+	{
+		TSharedPtr<FJsonObject> Row;
+		return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Row) && Row &&
+			AcItemReplacement::ReadWeenieVariants(*Row, TEXT("salvage-bundle"), OutVariants);
+	};
+	TArray<FWeenieVariant> Variants;
+	TestTrue(TEXT("a row without weenies reads"), ReadRow(TEXT("{\"directory\": \"salvage-bundle\"}"), Variants));
+	TestTrue(TEXT("and lists none"), Variants.IsEmpty());
+	TestTrue(TEXT("a row's weenies read"), ReadRow(TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"batch\": "
+		"\"props-batch-24\", \"wcids\": [5762, 7701]}, {\"retail\": true, \"wcids\": [9000]}]}"), Variants));
+	if (TestEqual(TEXT("two variants"), Variants.Num(), 2))
+	{
+		TestEqual(TEXT("its directory"), Variants[0].Directory, FString(TEXT("snowball")));
+		TestEqual(TEXT("its batch"), Variants[0].Batch, FString(TEXT("props-batch-24")));
+		TestEqual(TEXT("its weenies"), Variants[0].WeenieClassIds.Num(), 2);
+		TestTrue(TEXT("a retail variant has no directory"), Variants[1].Directory.IsEmpty());
+	}
+	TestEqual(TEXT("a listed weenie draws its variant"), AcItemReplacement::PickWeenieVariant(Variants, 7701).Get(FString()),
+		FString(TEXT("snowball")));
+	const TOptional<FString> Retail = AcItemReplacement::PickWeenieVariant(Variants, 9000);
+	TestTrue(TEXT("a retail weenie is picked, and draws Classic"), Retail.IsSet() && Retail->IsEmpty());
+	TestFalse(TEXT("an unlisted weenie keeps the Setup's payload"), AcItemReplacement::PickWeenieVariant(Variants, 1234).IsSet());
+	TestFalse(TEXT("an object of no known weenie keeps it too"), AcItemReplacement::PickWeenieVariant(Variants, 0).IsSet());
+	for (const TCHAR* Malformed : {
+			 TEXT("{\"weenies\": {\"snowball\": [5762]}}"),
+			 TEXT("{\"alias_of\": \"0x02000181\", \"weenies\": [{\"directory\": \"snowball\", \"wcids\": [5762]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"wcids\": []}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\"}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"wcids\": [0]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"wcids\": [57.5]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"wcids\": [\"5762\"]}]}"),
+			 TEXT("{\"weenies\": [{\"wcids\": [5762]}]}"),
+			 TEXT("{\"weenies\": [{\"retail\": false, \"wcids\": [5762]}]}"),
+			 TEXT("{\"weenies\": [{\"retail\": true, \"directory\": \"snowball\", \"wcids\": [5762]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"Snow Ball\", \"wcids\": [5762]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"salvage-bundle\", \"wcids\": [5762]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"wcids\": [5762]}, {\"directory\": \"snowball\", "
+				  "\"wcids\": [7701]}]}"),
+			 TEXT("{\"weenies\": [{\"directory\": \"snowball\", \"wcids\": [5762]}, {\"retail\": true, \"wcids\": [5762]}]}")})
+	{
+		TestFalse(FString::Printf(TEXT("malformed weenies are refused: %s"), Malformed), ReadRow(Malformed, Variants));
+		TestTrue(TEXT("and list nothing"), Variants.IsEmpty());
+	}
+	return true;
+}
+
 // A 10 cm square in the XZ plane at X offset Left; UV maps each corner's (x, z) to a texture coordinate.
 static void AddQuad(FAcRuntimeStaticMeshData& Mesh, float Left, TFunctionRef<FVector2f(float, float)> Uv)
 {

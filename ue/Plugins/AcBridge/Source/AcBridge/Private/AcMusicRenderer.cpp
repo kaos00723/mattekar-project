@@ -33,8 +33,8 @@ namespace
 static int32 GetInteriorScore(const FAcMusicParameters& Score);
 
 // Which rotation (EAcMusicRotation) Score's pieces take turns in, or -1 when they don't: Grassland,
-// Highlands and Forest (Music card 104), the Northern Direlands canyon, Citadel, Cavern, the
-// generic dungeon and the hive (Music card 105), and the three town cultures (Music card 109).
+// Highlands, Forest and Desert (Music card 104), the Northern Direlands canyon, Citadel, Cavern,
+// the generic dungeon and the hive (Music card 105), and the three town cultures (Music card 109).
 static int32 GetMusicRotation(const FAcMusicParameters& Score)
 {
 	const EAcMusicScoreSource Source = ResolveAcMusicScoreSource(Score);
@@ -70,7 +70,8 @@ static int32 GetMusicRotation(const FAcMusicParameters& Score)
 		return -1;
 	}
 	return static_cast<int32>(Score.Biome == EAcMusicBiome::Grassland ? EAcMusicRotation::Grassland
-		: Score.Biome == EAcMusicBiome::Forest ? EAcMusicRotation::Forest : EAcMusicRotation::Highlands);
+		: Score.Biome == EAcMusicBiome::Forest ? EAcMusicRotation::Forest
+		: Score.Biome == EAcMusicBiome::Desert ? EAcMusicRotation::Desert : EAcMusicRotation::Highlands);
 }
 
 static FAcMusicMeter GetMusicMeter(const FAcMusicParameters& Score, int32 VenuePiece, int32 LandscapeTrack)
@@ -640,7 +641,14 @@ void FAcMusicRenderer::AddAmbientScore(uint64 Bar, int32 Eighth)
 	}
 	if (ScoreParameters.Biome == EAcMusicBiome::Desert)
 	{
-		AddDesertScore(Bar, Eighth);
+		switch (LandscapeTrack)
+		{
+		case 1: AddDesertStarlitOasis(Bar, Eighth); break;
+		case 2: AddDesertCaravanHorizon(Bar, Eighth); break;
+		case 3: AddDesertSandstoneRuins(Bar, Eighth); break;
+		case 4: AddDesertSunwind(Bar, Eighth); break;
+		default: AddDesertScore(Bar, Eighth); break;
+		}
 		return;
 	}
 	if (ScoreParameters.Biome == EAcMusicBiome::Highlands)

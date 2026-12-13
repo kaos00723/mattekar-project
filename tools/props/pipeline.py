@@ -14,6 +14,7 @@ placed prop to approved concepts, then Meshy.
     py -m tools.props.pipeline meshy <manifest> [key ...]      # Meshy API runs for accepted props (35 credits each)
     py -m tools.props.pipeline retexture <manifest> key ...    # remesh + texture a prop's latest run (15 credits)
     py -m tools.props.pipeline placements <manifest>          # where each prop stands, by town heritage (a hint)
+    py -m tools.props.pipeline contexts <manifest> [key ...]  # every weenie drawing each Setup, by texture set
     py -m tools.props.pipeline check <manifest>               # each prop's light, flame program, twins, bare parts
     py -m tools.props.pipeline fit <manifest> [key ...]        # the item fit of each latest run (upright)
     py -m tools.props.pipeline finish <manifest> [key ...]     # the pewter finish on fitted props' baked maps
@@ -93,9 +94,14 @@ STATE = ('session', 'concept', 'accepted', 'review')
 # a near-symmetric box that fits backwards: the batch-02 closed book's spine landed where retail's fore-edge is, so
 # the shelf books that stand on that spine (batch 16) showed their clasps to the room.
 # grade: 'fixture' briefs imagegen for a hall's centrepiece made by a master maker (prompts.GRADES), where the
-# default is town-made goods (the batch-17 hanging braziers: the reviewer wants important fixtures to impress).
+# default is town-made goods (the batch-17 hanging braziers: the reviewer wants important fixtures to impress); 'loot'
+# briefs the small things adventurers carry, where a cut gem or a crystal's faint glow is allowed (batch 24).
 # untwist: 'true' squares each height band of the export up and centres it before any other stretch, for a Meshy
 # piece that twists along its height (the batch-16 sandstone bench; export.untwist).
+# variant: the prop is another look of its Setup than its own, a material or a weenie variant (the sealed salvage bag
+# and the snowball on the salvage bundle's lump): its item work goes to out/items/<setup>@<variant> (item_key), whose
+# material.json (`tools.items.pipeline refs <setup>@<variant> --wcid N`) retextures its retail refs, and its payload
+# registers as a material, or with --weenies as a weenie variant; it is never a placed prop (no role).
 # meshy_views: more views of the accepted concept (batch-relative paths, comma-separated) Meshy builds the mesh from
 # beside it, where the three-quarter view alone leaves the shape open: a level front view keeps a bowl's rim level
 # (the batch-20 coal pedestal) and a side view pins a back's thickness (the batch-04 couch). The texture still comes
@@ -104,7 +110,7 @@ SETTABLE = frozenset(prompts.FIELDS + STATE + ('notes', 'placed', 'design', 'vie
                                                'item', 'height', 'width', 'facing', 'surfaces', 'radius', 'detail',
                                                'matte', 'tone',
                                                'contrast',
-                                               'texture', 'untwist', 'roll', 'grade', 'meshy_views'))
+                                               'texture', 'untwist', 'roll', 'grade', 'meshy_views', 'variant'))
 TEXTURES = ('', '1024', '2048', '4096')
 POSES = ('', 'free')
 HEIGHTS = ('', 'retail', 'box')
@@ -251,7 +257,11 @@ def set_fields(prop, pairs):
         elif key == 'roll' and value and not _DEGREES.fullmatch(value):
             raise SystemExit('roll is a whole number of degrees')
         elif key == 'grade' and value not in prompts.GRADES:
-            raise SystemExit('grade is fixture, or empty for town-made goods')
+            raise SystemExit('grade is fixture, loot, or empty for town-made goods')
+        elif key == 'variant' and value and not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', value):
+            raise SystemExit('variant is a weenie variant name: lowercase words joined by single hyphens')
+        elif (key == 'variant' and value and prop.get('role')) or (key == 'role' and value and prop.get('variant')):
+            raise SystemExit('a weenie variant is never a placed prop: it takes no role')
         elif key == 'untwist' and value not in ('', 'true'):
             raise SystemExit("untwist is true, or empty to keep the fit's own shape")
         elif key == 'width' and value not in WIDTHS:
@@ -295,8 +305,14 @@ def make_refs(prop):
     """Export the retail Setup and render it, and the placed prop, from the same cameras."""
     retail = retail_dir(prop)
     retail.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(DATPIPE), '--dat', str(ROOT / 'dat'), '--out', str(retail), 'export', prop['setup']],
-                   check=True, capture_output=True)
+    command = [str(DATPIPE), '--dat', str(ROOT / 'dat'), '--out', str(retail), 'export', prop['setup']]
+    # A variant or material draws its own texture set (tools.items.pipeline refs <setup>@<name> --wcid N names it).
+    material = ROOT / 'out' / 'items' / item_key(prop) / 'material.json'
+    if prop.get('variant') and material.is_file():
+        from tools.items import materials  # noqa: PLC0415
+        textures = json.loads(material.read_text(encoding='utf-8'))['textures']
+        command += ['--retexture', materials.retexture_argument(textures)]
+    subprocess.run(command, check=True, capture_output=True)
     refs = refs_dir(prop)
     views = (REFERENCE_PIXELS, prop.get('facing') or 0)
     blender(refs, 'retail', retail / f"setup_{prop['setup']}.gltf", *views)
@@ -545,6 +561,30 @@ def cmd_placements(args):
         print(f"  {prop['key']:<20} {heritage_of(manifest, prop) or '-':<10} {sum(counts.values()):6d}  {shares}")
 
 
+def cmd_contexts(args):
+    """Every weenie drawing each prop's Setup, grouped by texture set with its palettes and names (contexts.py), before
+    specs: written to out/props/<batch>-contexts.md and .json."""
+    from tools import ace_world  # noqa: PLC0415 -- the ACE world index is only read here
+    from tools.props import contexts  # noqa: PLC0415
+    manifest = load(args.manifest)
+    weenies, _, _ = ace_world.load_index()
+    props = [find(manifest, key) for key in args.keys] if args.keys else manifest['props']
+    surveyed = []
+    for prop in props:
+        setup = int(prop['setup'], 16)
+        found = contexts.groups(weenies, setup, contexts.datpipe_changes(setup))
+        surveyed.append((prop, found))
+        palettes = {template for group in found for template, _ in group['palettes']}
+        print(f"  {prop['key']:<20} {sum(len(group['wcids']) for group in found):4d} weenies  "
+              f"{len(found)} texture set(s)  {len(palettes)} palette(s)", flush=True)
+    WORK.mkdir(parents=True, exist_ok=True)
+    report = WORK / f"{manifest['name']}-contexts.md"
+    report.write_text(contexts.markdown(manifest['name'], surveyed), encoding='utf-8')
+    write_json_atomic(report.with_suffix('.json'), {prop['key']: found for prop, found in surveyed}, indent=1,
+                      encoding='utf-8')
+    print(f'contexts: {report}')
+
+
 def cmd_check(args):
     """Each prop's light and flame program, its same-model twins and its bare parts, before concepts (intake.py)."""
     from tools.props import intake  # noqa: PLC0415 -- reads the world exports and datpipe only here
@@ -599,11 +639,17 @@ def latest_run(prop):
     return runs[-1] if runs else None
 
 
+def item_key(prop):
+    """The prop's item pipeline key: its Setup, or <setup>@<variant> for a weenie variant (tools/items/weenie_variants:
+    the snowball the salvage bundle's Setup also draws), which keeps its own work folder."""
+    return f"{prop['setup']}@{prop['variant']}" if prop.get('variant') else prop['setup']
+
+
 def item_run(prop, run):
-    """The item pipeline's copy of a Meshy run (out/items/<setup>/meshy/r<N>), where its fit writes. A piece of a
-    Setup keeps its own copy (<key>-r<N>): the Setup's other pieces number their runs the same way."""
+    """The item pipeline's copy of a Meshy run (out/items/<key>/meshy/r<N>, item_key), where its fit writes. A piece
+    of a Setup keeps its own copy (<key>-r<N>): the Setup's other pieces number their runs the same way."""
     name = f"{prop['key']}-{run.name}" if is_piece(prop) else run.name
-    return ROOT / 'out' / 'items' / prop['setup'] / 'meshy' / name
+    return ROOT / 'out' / 'items' / item_key(prop) / 'meshy' / name
 
 
 def is_piece(prop):
@@ -723,10 +769,10 @@ def fit_one(prop):
     target = item_run(prop, run)
     if not target.exists():
         shutil.copytree(run, target)
-    if not (ROOT / 'out' / 'items' / prop['setup'] / f"setup_{prop['setup']}.gltf").is_file():
-        subprocess.run([sys.executable, '-m', 'tools.items.pipeline', 'refs', prop['setup']], cwd=ROOT, check=True,
+    if not (ROOT / 'out' / 'items' / item_key(prop) / f"setup_{prop['setup']}.gltf").is_file():
+        subprocess.run([sys.executable, '-m', 'tools.items.pipeline', 'refs', item_key(prop)], cwd=ROOT, check=True,
                        capture_output=True)
-    command = [sys.executable, '-m', 'tools.items.pipeline', 'fit', prop['setup'], '--kind',
+    command = [sys.executable, '-m', 'tools.items.pipeline', 'fit', item_key(prop), '--kind',
                'prop' if prop.get('pose') == 'free' else 'upright', '--run', target.name,
                '--detail-budget', str(detail_triangles(prop)), '--detail-map', prop.get('texture') or '1024']
     if prop.get('roll'):
@@ -868,15 +914,38 @@ def cmd_promote(args):
     art_source = base.relative_to(base.parents[2]).as_posix()  # source/assets/remastered-props
     for sub in ('meshy', 'fitted'):
         (base / sub).mkdir(exist_ok=True)
-    for role, props in by_role(manifest, targets).items():
+    # A loot prop with no role is an item alone (its payload is the item pipeline's): only its source record is kept.
+    items_only = [prop for prop in targets if prop.get('grade') == 'loot' and not prop.get('role')]
+    placed = [prop for prop in targets if all(prop is not item for item in items_only)]
+
+    def fitted(prop):
+        run = latest_run(prop)
+        return bool(run) and (item_run(prop, run) / 'aligned.glb').is_file()
+
+    def keep_source(prop):
+        """Copy the prop's Meshy run and fit into art-lab; False (and nothing copied) when it is not fitted."""
+        if not fitted(prop):
+            print(f"  {prop['key']:<20} not fitted")
+            return False
+        run = latest_run(prop)
+        shutil.copyfile(run / 'model.glb', base / 'meshy' / f"{prop['key']}-{run.name}.glb")
+        shutil.copyfile(item_run(prop, run) / 'aligned.glb', base / 'fitted' / f"{prop['key']}.glb")
+        return True
+
+    roles = by_role(manifest, placed)
+    # Provenance names each placed prop's Meshy run and fit, so every one must exist before anything is written.
+    unfitted = [prop['key'] for props in roles.values() for prop in props if not prop.get('item') and not fitted(prop)]
+    if unfitted:
+        raise SystemExit(f"{', '.join(unfitted)}: not fitted; run fit first")
+    for role, props in roles.items():
         written = promote_role(props, provenance, art_source)
         print(f"  {'+'.join(prop['key'] for prop in props):<20} {role:<16} {', '.join(written)}")
         for prop in props:
-            if prop.get('item'):
-                continue  # its source is the released item payload
-            run = latest_run(prop)
-            shutil.copyfile(run / 'model.glb', base / 'meshy' / f"{prop['key']}-{run.name}.glb")
-            shutil.copyfile(item_run(prop, run) / 'aligned.glb', base / 'fitted' / f"{prop['key']}.glb")
+            if not prop.get('item'):  # otherwise its source is the released item payload
+                keep_source(prop)
+    for prop in items_only:
+        if keep_source(prop):
+            print(f"  {prop['key']:<20} {'(item only)':<16} source kept")
     write_json_atomic(provenance_path, provenance, indent=2, encoding='ascii', newline='\n', trailing_newline=True)
 
 
@@ -979,6 +1048,10 @@ def main(argv=None):
     finisher.add_argument('manifest')
     finisher.add_argument('keys', nargs='*')
     finisher.set_defaults(run=cmd_finish)
+    surveyor = commands.add_parser('contexts', help='every weenie drawing each Setup, by texture set (contexts.py)')
+    surveyor.add_argument('manifest')
+    surveyor.add_argument('keys', nargs='*')
+    surveyor.set_defaults(run=cmd_contexts)
     for name, run in (('status', cmd_status), ('refine', cmd_refine), ('placements', cmd_placements)):
         command = commands.add_parser(name)
         command.add_argument('manifest')

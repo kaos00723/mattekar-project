@@ -29,6 +29,10 @@ def refresh(assets, target, workers):
     if canyon_tile.current(target, identity):
         print("Northern Direlands canyon tier is current; skipping the bake", flush=True)
         return
+    from tools.biome import tier_file_cache
+    shared = tier_file_cache.region_tier("tools.biome.canyon_tier", CONTENT_PATH, identity)
+    if shared.fetch(target, lambda path: canyon_tile.current(path, identity)):
+        return
     from tools.biome import canyon_bake
     words = sorted(canyon_bake.eligible_words(
         canyon_bake.read_terrain_control(assets / "terrain_control.bin")))
@@ -52,6 +56,7 @@ def refresh(assets, target, workers):
         if source_identity(assets) != identity or not canyon_tile.current(output, identity):
             raise ValueError("Canyon tier validation or input freshness check failed")
         output.replace(target)
+    shared.publish(target)
     print(f"Published {len(words)} canyon landblocks, {target.stat().st_size:,} bytes", flush=True)
 
 

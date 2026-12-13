@@ -258,12 +258,25 @@ inline constexpr FAcLandscapeTrack AcForestDeepwoodStrideTrack{208, 2, 4, 4, 16,
 // "Pine ridge": D Dorian, 6/8 at dotted-quarter = 96, six twenty-four-bar statements (180 s) and
 // eight rest bars (10 s).
 inline constexpr FAcLandscapeTrack AcForestPineRidgeTrack{288, 3, 6, 8, 24, 6, 8, 0, 6};
+// Desert's four alternate tracks joining "Dune shade" for a five-track open-desert rotation:
+// "Starlit Oasis": D Hijaz night, 4/4 at quarter = 62, four ten-bar statements (about 155 s) and
+// three rest bars (about 12 s).
+inline constexpr FAcLandscapeTrack AcDesertStarlitOasisTrack{124, 2, 4, 4, 10, 4, 3, 0, 8};
+// "Caravan Horizon": D Aeolian trek, 4/4 at quarter = 94, four sixteen-bar statements (about 163 s)
+// and four rest bars (about 10 s).
+inline constexpr FAcLandscapeTrack AcDesertCaravanHorizonTrack{188, 2, 4, 4, 16, 4, 4, 0, 8};
+// "Sandstone Ruins": D Hijaz ancient, 3/4 at quarter = 68, five fourteen-bar statements (about
+// 185 s) and four rest bars (about 11 s).
+inline constexpr FAcLandscapeTrack AcDesertSandstoneRuinsTrack{136, 2, 3, 4, 14, 5, 4, 0, 6};
+// "Sunwind": D Dorian dune ride, 6/8 at dotted-quarter = 100, seven twenty-two-bar statements
+// (about 185 s) and eight rest bars (about 10 s).
+inline constexpr FAcLandscapeTrack AcDesertSunwindTrack{300, 3, 6, 8, 22, 7, 8, 0, 6};
 
-// How many tracks a biome's pieces take turns between: five for Forest, three for Grassland and
-// Highlands (the approved score first), one elsewhere.
+// How many tracks a biome's pieces take turns between: five for Forest and Desert, three for
+// Grassland and Highlands (the approved score first), one elsewhere.
 inline int32 GetAcLandscapeTrackCount(EAcMusicBiome Biome)
 {
-	return Biome == EAcMusicBiome::Forest ? 5
+	return (Biome == EAcMusicBiome::Forest || Biome == EAcMusicBiome::Desert) ? 5
 		: (Biome == EAcMusicBiome::Grassland || Biome == EAcMusicBiome::Highlands) ? AcRegionThemes : 1;
 }
 
@@ -281,6 +294,11 @@ inline const FAcLandscapeTrack& GetAcLandscapeTrack(EAcMusicBiome Biome, int32 T
 	{
 		return Track == 1 ? AcForestOvercastPinesTrack : Track == 2 ? AcForestQuietSpireTrack
 			: Track == 3 ? AcForestDeepwoodStrideTrack : Track == 4 ? AcForestPineRidgeTrack : AcApprovedLandscapeTrack;
+	}
+	if (Biome == EAcMusicBiome::Desert)
+	{
+		return Track == 1 ? AcDesertStarlitOasisTrack : Track == 2 ? AcDesertCaravanHorizonTrack
+			: Track == 3 ? AcDesertSandstoneRuinsTrack : Track == 4 ? AcDesertSunwindTrack : AcApprovedLandscapeTrack;
 	}
 	return AcApprovedLandscapeTrack;
 }
@@ -368,7 +386,7 @@ inline constexpr FAcLandscapeTrack AcCavernDeepChasmTrack{192, 2, 4, 4, 16, 4, 4
 // The scores whose pieces take turns between tracks, each with its own place in its pieces.
 enum class EAcMusicRotation : int32
 {
-	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Count
+	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Desert, Count
 };
 inline constexpr int32 AcMusicRotations = static_cast<int32>(EAcMusicRotation::Count);
 
@@ -382,11 +400,11 @@ inline bool DoesAcRotationRestartOnEntry(EAcMusicRotation Rotation)
 		|| Rotation == EAcMusicRotation::Gharundim;
 }
 
-// How many tracks a rotation's pieces take turns between: five for Forest, four for Citadel, Cavern
-// and each town culture, else three.
+// How many tracks a rotation's pieces take turns between: five for Forest and Desert, four for
+// Citadel, Cavern and each town culture, else three.
 inline int32 GetAcRotationTrackCount(EAcMusicRotation Rotation)
 {
-	return Rotation == EAcMusicRotation::Forest ? 5
+	return (Rotation == EAcMusicRotation::Forest || Rotation == EAcMusicRotation::Desert) ? 5
 		: (Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
 			|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
 			|| Rotation == EAcMusicRotation::Gharundim)
@@ -400,6 +418,7 @@ inline const FAcLandscapeTrack& GetAcRotationTrack(EAcMusicRotation Rotation, in
 	case EAcMusicRotation::Grassland: return GetAcLandscapeTrack(EAcMusicBiome::Grassland, Track);
 	case EAcMusicRotation::Highlands: return GetAcLandscapeTrack(EAcMusicBiome::Highlands, Track);
 	case EAcMusicRotation::Forest: return GetAcLandscapeTrack(EAcMusicBiome::Forest, Track);
+	case EAcMusicRotation::Desert: return GetAcLandscapeTrack(EAcMusicBiome::Desert, Track);
 	case EAcMusicRotation::StoneBelow:
 		return Track == 1 ? AcStoneSunkenHallTrack : Track == 2 ? AcStoneTorchbearersTrack : AcApprovedLandscapeTrack;
 	case EAcMusicRotation::ResinDark:

@@ -1,0 +1,27 @@
+{
+    "asset_id":  "spring-flowers",
+    "authors":  [
+                    "Mattekar project contributors"
+                ],
+    "spdx_license":  "MIT",
+    "provenance":  "ProjectAuthored",
+    "source_files":  [
+                         "scripts/blender/generate_spring_ground.py"
+                     ],
+    "payloads":  {
+                     "ButtercupBud.json":  "6fdc095275491fab21c8a1cf41d8dbb99534fd3261657669c2b11cd089d06ea1",
+                     "ButtercupCore.json":  "90b77ff8a885c92d17ecfe48d0aa1db8c5fcf52ca2f6d6004e22f02a85f635b7",
+                     "ButtercupEdge.json":  "c6ad0627a628506c12dc7e74afd9410a883329938214a6c41d554246ae973a10",
+                     "PoppyBud.json":  "dc5520863da3eca1c5d4542bf70179fe15e938e4293306a7a7fe07ec7887a829",
+                     "PoppyCore.json":  "40a457ed375af19fc8ee6fc119c78182f9b0abf63678c5b9924ed06d381d21e8",
+                     "PoppyEdge.json":  "cf67fe3e1995a6a87c67460f11202a8b1ce21dccdb415dc0fbeb35943092f5e5",
+                     "RiverBlueBud.json":  "ab3036f5c07e464c920565e0d3141c46f88608bf7c2220ef1159b8cd1ff761f5",
+                     "RiverBlueCore.json":  "67d03d040ed062fd89a52c2890ce461e92ba249c13041d43361bee8a76545889",
+                     "RiverBlueEdge.json":  "e2b26880c9601e6888a9331b045e8a019f6d30d81a086e6693de67f2769877bf",
+                     "Sage.json":  "544081bd37f4cd15e299928a4a64eea4c4fdbd28252225a5f10c759af8859133",
+                     "StitchwortBud.json":  "235a4e495513fbd2d123ecfb7fab316d712b52e879153db7379fff621062c49d",
+                     "StitchwortCore.json":  "826d9f6f73d3fdab574f84619d475a6b5cca87c3d8e2725f2b98bf9ed9fb275f",
+                     "StitchwortEdge.json":  "b0b2af5e29802cd8580e9362fed4009185ca28a93946734ab77ae7d903c7646e",
+                     "T_SpringFlowers.tga":  "f5c3567e83417e80cfef741cac341711ce0b8880ef732a2d255a4e607f9f54c8"
+                 }
+}

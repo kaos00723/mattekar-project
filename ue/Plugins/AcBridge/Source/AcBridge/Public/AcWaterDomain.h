@@ -157,6 +157,12 @@ public:
 	bool HasStagedLandblock(uint32 Landblock) const;
 	bool HasDedicatedLandblock(uint32 Landblock) const;
 	uint64 GetStagedLandblockBytes(uint32 Landblock) const;
+	/**
+	 * #8123: whether the dedicated water surface over Landblock is terrain-derived (a dedicated candidate is resolved
+	 * and the block has no ACWM region), so its shore coverage is the bilinear water share of the terrain vertices
+	 * (UAcWorldStreamer::SampleTerrainDerivedWater). False in Classic and before a candidate resolves.
+	 */
+	bool UsesTerrainDerivedWater(uint32 Landblock) const;
 	/** Read-only ACWM coverage/validity/bank sample for editor-side biome baking proofs. */
 	/** Apply the schema-v6 graphics.water_quality value to current and future dedicated MIDs. */
 	void SetWaterQuality(EAcWaterQuality InQuality);

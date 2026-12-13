@@ -494,6 +494,19 @@ void FAcNativeSessionWorker::PumpMovement(double Now)
 			// The release rehearsal's player-path smoke reads this to see a scripted move move the player (#7371).
 			UE_LOG(LogAcNativeSession, Log, TEXT("Native player cell 0x%08X"), Movement.Position.CellId);
 		}
+		if (Movement.ObjectId && Movement.PhysicsState != MovementSnapshot.PhysicsState)
+		{
+			// #8100: a Hidden (0x4000) or Frozen state the server leaves on the player stops its motion.
+			UE_LOG(LogAcNativeSession, Log, TEXT("Native player physics state 0x%08X"), Movement.PhysicsState);
+		}
+		if (HiddenWatch.Observe(Movement.PhysicsState, PlayerMovement.GetPendingTeleport().has_value(), Now))
+		{
+			// A feedback report carries this line in its log excerpt.
+			UE_LOG(LogAcNativeSession, Warning,
+				TEXT("Native player stuck hidden: physics state 0x%08X for %.0f s with no teleport pending; the server has ")
+				TEXT("not cleared its teleport Hidden state, so the player cannot move (#8100)"),
+				Movement.PhysicsState, HiddenWatch.GetHiddenSeconds(Now));
+		}
 		MovementSnapshot = MoveTemp(Movement);
 		MovementSnapshotSeconds = Now;
 		PublishedViewer = MoveTemp(Viewer);

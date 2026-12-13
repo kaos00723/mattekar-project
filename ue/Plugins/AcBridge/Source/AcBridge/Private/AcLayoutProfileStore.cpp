@@ -461,6 +461,11 @@ FAcLayoutDocument FAcLayoutDocument::Clone() const
 
 //~ Format
 
+bool AcLayoutProfileFormat::IsSafeAccountToken(const FString& Token)
+{
+	return AcLayoutIsSafeToken(Token);
+}
+
 bool AcLayoutProfileFormat::IsValidPanelKey(const FString& Id)
 {
 	if (Id.IsEmpty() || Id.Len() > 64 || !FChar::IsAlpha(Id[0]))
@@ -662,6 +667,11 @@ FString FAcLayoutProfileStore::SeedPath(const FString& InRoot)
 	return FPaths::Combine(InRoot, TEXT("Layout"), TEXT("legacy_hud_layout.json"));
 }
 
+FString FAcLayoutProfileStore::NewAccountDefaultPath(const FString& InRoot)
+{
+	return FPaths::Combine(InRoot, TEXT("Layout"), TEXT("new_account_default.json"));
+}
+
 FAcLayoutProfileStore::FAcLayoutProfileStore()
 	: Root(DefaultRoot())
 {
@@ -675,7 +685,12 @@ void FAcLayoutProfileStore::SetRoot(const FString& InRoot)
 
 FString FAcLayoutProfileStore::GetLayoutDirectory() const
 {
-	return FPaths::Combine(Root, TEXT("Accounts"), AccountToken, TEXT("Layout"));
+	return GetAccountLayoutDirectory(AccountToken);
+}
+
+FString FAcLayoutProfileStore::GetAccountLayoutDirectory(const FString& Token) const
+{
+	return FPaths::Combine(Root, TEXT("Accounts"), Token, TEXT("Layout"));
 }
 
 FString FAcLayoutProfileStore::GetAccountDefaultPath() const
@@ -804,16 +819,19 @@ void FAcLayoutProfileStore::LoadActiveProfile(bool bSeed)
 	{
 		// A read-only scope has no account directory: the seed is its account default, and
 		// nothing is written (ADR 0046 section 5).
+		// #8052: the machine's layout for new accounts first, as a new account would start from it.
 		FString SeedError;
-		bHasAccountDefault = FPaths::FileExists(SeedPath(Root)) &&
-			AcLayoutReadFile(SeedPath(Root), AccountDefault, SeedError);
+		const bool bNewAccountDefault = FPaths::FileExists(NewAccountDefaultPath(Root)) &&
+			AcLayoutReadFile(NewAccountDefaultPath(Root), AccountDefault, SeedError);
+		bHasAccountDefault = bNewAccountDefault || (FPaths::FileExists(SeedPath(Root)) &&
+			AcLayoutReadFile(SeedPath(Root), AccountDefault, SeedError));
 		if (!bHasAccountDefault)
 		{
 			AccountDefault = FAcLayoutDocument();
 		}
 		Diagnostic = FString::Printf(TEXT("read-only account scope (%s), character %08X; %s"),
-			*ScopeDiagnostic, Gid, bHasAccountDefault ? TEXT("the legacy seed is the account default")
-				: TEXT("no legacy seed"));
+			*ScopeDiagnostic, Gid, bNewAccountDefault ? TEXT("the layout for new accounts is the account default")
+				: bHasAccountDefault ? TEXT("the legacy seed is the account default") : TEXT("no legacy seed"));
 	}
 	++Generation;
 	UE_LOG(LogAcUi, Log, TEXT("Layout profile active: %s (generation %d)"), *Diagnostic, Generation);
@@ -846,14 +864,25 @@ void FAcLayoutProfileStore::Deactivate()
 
 void FAcLayoutProfileStore::SeedAccountDefault()
 {
+	// #8052: an account is new on its first activation here, before anything of it is saved on this machine (its
+	// layout, chat history, map places...). Its layout directory is made now, so every later activation knows the
+	// account was played, whether or not it ever saves a layout.
+	const bool bNewAccount = !IFileManager::Get().DirectoryExists(*FPaths::Combine(Root, TEXT("Accounts"), AccountToken));
+	IFileManager::Get().MakeDirectory(*GetLayoutDirectory(), true);
 	const FString Marker = GetSeedMarkerPath();
 	if (FPaths::FileExists(Marker))
 	{
 		return;
 	}
-	const FString Seed = SeedPath(Root);
 	if (!FPaths::FileExists(GetAccountDefaultPath()))
 	{
+		// #8052: a new account starts from the machine's layout for new accounts when one is set, ahead of the
+		// legacy seed. An account played before never takes it.
+		const FString NewAccountDefault = NewAccountDefaultPath(Root);
+		const bool bFromNewAccountDefault = bNewAccount && FPaths::FileExists(NewAccountDefault);
+		const FString Seed = bFromNewAccountDefault ? NewAccountDefault : SeedPath(Root);
+		const TCHAR* const SeedName = bFromNewAccountDefault ? TEXT("the layout for new accounts")
+			: TEXT("the legacy HUD layout");
 		if (!FPaths::FileExists(Seed))
 		{
 			// No seed (yet): nothing was considered, so no marker. A migration that could not
@@ -864,8 +893,8 @@ void FAcLayoutProfileStore::SeedAccountDefault()
 		FString Error;
 		if (!AcLayoutReadFile(Seed, SeedDocument, Error))
 		{
-			UE_LOG(LogAcUi, Warning, TEXT("Legacy HUD layout seed %s rejected (%s); the account is not seeded"),
-				*Seed, *Error);
+			UE_LOG(LogAcUi, Warning, TEXT("Seed %s (%s) rejected (%s); the account is not seeded"),
+				*FPaths::GetCleanFilename(Seed), SeedName, *Error);
 		}
 		else if (!PublishDocument(SeedDocument, GetAccountDefaultPath(), Error))
 		{
@@ -875,11 +904,11 @@ void FAcLayoutProfileStore::SeedAccountDefault()
 		}
 		else
 		{
-			UE_LOG(LogAcUi, Log, TEXT("The account default layout was seeded from the legacy HUD layout (%d panels)"),
+			UE_LOG(LogAcUi, Log, TEXT("The account default layout was seeded from %s (%d panels)"), SeedName,
 				SeedDocument.Panels.Num());
 		}
 	}
-	const FTCHARToUTF8 Text(TEXT("The legacy HUD layout seed was considered for this account; it is never applied again.\n"));
+	const FTCHARToUTF8 Text(TEXT("A layout seed was considered for this account; none is ever applied again.\n"));
 	if (AcUtil::AcWriteFileAtomically(Marker, TArrayView<const uint8>(
 		reinterpret_cast<const uint8*>(Text.Get()), Text.Length())) != AcUtil::EAcAtomicWriteResult::Written)
 	{
@@ -1296,7 +1325,7 @@ bool FAcLayoutProfileStore::RevertToAccountDefault(FString& OutError)
 	return true;
 }
 
-bool FAcLayoutProfileStore::CopyFromCharacter(uint32 SourceGid, FString& OutError)
+bool FAcLayoutProfileStore::CopyFromCharacter(uint32 SourceGid, FString& OutError, const FString& SourceAccountToken)
 {
 	OutError.Reset();
 	// A profile action ends an open Edit HUD session first, keeping (and writing) its changes.
@@ -1314,19 +1343,48 @@ bool FAcLayoutProfileStore::CopyFromCharacter(uint32 SourceGid, FString& OutErro
 		OutError = TEXT("the account scope is read-only: no other character profiles");
 		return false;
 	}
-	if (SourceGid == 0u || SourceGid == ActiveGid)
+	// #8052: another account on this machine; its token is never logged (crash reports carry the log, #7423).
+	const bool bOtherAccount = !SourceAccountToken.IsEmpty() && SourceAccountToken != AccountToken;
+	if (bOtherAccount && !AcLayoutIsSafeToken(SourceAccountToken))
+	{
+		OutError = TEXT("copy needs a valid account");
+		return false;
+	}
+	if (SourceGid == 0u || (!bOtherAccount && SourceGid == ActiveGid))
 	{
 		OutError = TEXT("copy needs another character's GID");
 		return false;
 	}
+	const FString SourceDirectory = bOtherAccount ? GetAccountLayoutDirectory(SourceAccountToken) : GetLayoutDirectory();
 	FAcLayoutDocument Source;
 	FString SourceDiagnostic;
-	const EAcLayoutLoad Load = AcLayoutLoad(GetCharacterPath(SourceGid), Source, SourceDiagnostic);
+	const EAcLayoutLoad Load = AcLayoutLoad(FPaths::Combine(SourceDirectory, FString::Printf(TEXT("%08X.json"), SourceGid)),
+		Source, SourceDiagnostic);
 	if (Load == EAcLayoutLoad::Missing || Load == EAcLayoutLoad::Rejected)
 	{
 		OutError = Load == EAcLayoutLoad::Missing
 			? FString::Printf(TEXT("character %08X has no layout profile"), SourceGid) : SourceDiagnostic;
 		return false;
+	}
+	if (bOtherAccount && Source.bInherits)
+	{
+		// What the source followed from its own account default comes along, and the copy stops inheriting: this
+		// account's default would otherwise fill those panels, and the copy would not look like the source.
+		FAcLayoutDocument SourceDefault;
+		FString DefaultDiagnostic;
+		const EAcLayoutLoad DefaultLoad = AcLayoutLoad(FPaths::Combine(SourceDirectory, TEXT("default.json")),
+			SourceDefault, DefaultDiagnostic);
+		if (DefaultLoad == EAcLayoutLoad::Loaded || DefaultLoad == EAcLayoutLoad::Recovered)
+		{
+			for (const TPair<FString, FAcLayoutEntry>& Pair : SourceDefault.Panels)
+			{
+				if (!Source.Panels.Contains(Pair.Key))
+				{
+					Source.Panels.Add(Pair.Key, Pair.Value.Clone());
+				}
+			}
+		}
+		Source.bInherits = false;
 	}
 	bPendingWrite = false;
 	WriteFailureStreak = 0;
@@ -1361,29 +1419,35 @@ bool FAcLayoutProfileStore::SaveAsAccountDefault(FString& OutError)
 		OutError = TEXT("the account default is from a newer version of Mattekar and is read-only");
 		return false;
 	}
-	FAcLayoutDocument Promoted;
-	if (bHasAccountDefault)
+	// Unknown top-level fields of the account default are kept, like any other rewrite.
+	FAcLayoutDocument Promoted = BuildResolvedDocument(bHasAccountDefault ? &AccountDefault : nullptr);
+	// The character's own entries stay: its placements are never overwritten, and its
+	// resolved layout is unchanged, so nothing is pushed.
+	AccountDefault = MoveTemp(Promoted);
+	bHasAccountDefault = true;
+	return !CanPublishFiles() || PublishDocument(AccountDefault, GetAccountDefaultPath(), OutError);
+}
+
+FAcLayoutDocument FAcLayoutProfileStore::BuildResolvedDocument(const FAcLayoutDocument* Base) const
+{
+	FAcLayoutDocument Resolved;
+	if (Base)
 	{
-		// Unknown top-level fields of the account default are kept, like any other rewrite.
-		Promoted.Extra = AcLayoutCloneObject(AccountDefault.Extra);
+		Resolved.Extra = AcLayoutCloneObject(Base->Extra);
 	}
 	if (bHasAccountDefault && (!bHasCharacter || Character.bInherits))
 	{
 		for (const TPair<FString, FAcLayoutEntry>& Pair : AccountDefault.Panels)
 		{
-			Promoted.Panels.Add(Pair.Key, Pair.Value.Clone());
+			Resolved.Panels.Add(Pair.Key, Pair.Value.Clone());
 		}
 	}
 	if (bHasCharacter)
 	{
 		for (const TPair<FString, FAcLayoutEntry>& Pair : Character.Panels)
 		{
-			Promoted.Panels.Add(Pair.Key, Pair.Value.Clone());
+			Resolved.Panels.Add(Pair.Key, Pair.Value.Clone());
 		}
 	}
-	// The character's own entries stay: its placements are never overwritten, and its
-	// resolved layout is unchanged, so nothing is pushed.
-	AccountDefault = MoveTemp(Promoted);
-	bHasAccountDefault = true;
-	return !CanPublishFiles() || PublishDocument(AccountDefault, GetAccountDefaultPath(), OutError);
+	return Resolved;
 }

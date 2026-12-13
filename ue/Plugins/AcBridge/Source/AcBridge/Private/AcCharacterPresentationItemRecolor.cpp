@@ -116,7 +116,9 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 		FStaticItemRecolorState* Existing = StaticItemRecolors.Find(Object.object_id);
 		// A Setup with materials needs its texture set even when it has no overrides: a truncated channel may have
 		// dropped them (#4293).
-		const bool bMaterialsUnknown = !bCustomizationChannelsComplete && AcItemReplacement::HasMaterials(Object.setup_id);
+		// A weenie variant draws whatever texture set the object wears, so it never waits for one.
+		const bool bMaterialsUnknown = !bCustomizationChannelsComplete && AcItemReplacement::HasMaterials(Object.setup_id) &&
+			!AcItemReplacement::FindWeeniePayload(Object.setup_id, Object.weenie_class_id).IsSet();
 		if (OverrideIdx == nullptr && ShiftIdx == nullptr && Existing == nullptr && !bMaterialsUnknown)
 		{
 			continue;
@@ -178,8 +180,9 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 				}
 			}
 		}
-		// The payload these overrides draw: a Setup with materials has one per texture set, or none (#4293).
-		const FString Payload = AcItemReplacement::FindMaterialPayload(Object.setup_id, Retarget);
+		// The payload these overrides draw: the object's weenie variant, else a Setup with materials has one per
+		// texture set, or none (#4293).
+		const FString Payload = AcItemReplacement::FindObjectPayload(Object.setup_id, Object.weenie_class_id, Retarget);
 		// Recolor only the Setup mesh the mirror actually bound (the wield-pose variant or the canonical
 		// fallback); its compose slots are parallel to that mesh's material slots.
 		const UStaticMesh* Mesh = Component->GetStaticMesh();
@@ -198,6 +201,7 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 		const int32 PaletteIndex = ShiftIdx
 			? AcUniformItemPalette(Frame, *ShiftIdx, CustomizationIndex.PalHashes, PalHash) : INDEX_NONE;
 		uint32 Signature = HashCombine(GetTypeHash(Mesh), HashCombine(PalHash, static_cast<uint32>(PaletteIndex)));
+		Signature = HashCombine(Signature, Object.weenie_class_id);
 		if (OverrideIdx != nullptr)
 		{
 			for (const int32 Index : *OverrideIdx)

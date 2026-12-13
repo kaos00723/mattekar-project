@@ -75,6 +75,8 @@ UInstancedStaticMeshComponent* AcRoadPaving::Realize(AActor* Owner, UMaterialIns
     }
     const TArray<FTransform>& Instances = Layout.Instances[Prototype];
     const TArray<float>& Shoulders = Layout.Shoulders[Prototype];
+    static const TArray<float> NoPools;
+    const TArray<float>& Pools = Layout.Pools.IsValidIndex(Prototype) ? Layout.Pools[Prototype] : NoPools;
     UInstancedStaticMeshComponent* Component = AcInstancedLod::NewComponent(*Owner);
     Component->ComponentTags.Add(ComponentTag);
     Component->SetMobility(EComponentMobility::Static);
@@ -95,12 +97,14 @@ UInstancedStaticMeshComponent* AcRoadPaving::Realize(AActor* Owner, UMaterialIns
     UMaterialInstanceDynamic* StoneMaterial = UMaterialInstanceDynamic::Create(Material, Component);
     StoneMaterial->CopyMaterialUniformParameters(Terrain);
     Component->SetMaterial(0, StoneMaterial);
-    Component->NumCustomDataFloats = 1;
+    // 0: shoulder burial; 1: standing-water eligibility (paving_pools.py).
+    Component->NumCustomDataFloats = 2;
     Component->PreAllocateInstancesMemory(Instances.Num());
     Component->AddInstances(Instances, false, false, false);
     for (int32 Index = 0; Index < Instances.Num(); ++Index)
     {
         Component->SetCustomDataValue(Index, 0, Shoulders.IsValidIndex(Index) ? Shoulders[Index] : 0.0f, false);
+        Component->SetCustomDataValue(Index, 1, Pools.IsValidIndex(Index) ? Pools[Index] : 0.0f, false);
     }
     Owner->AddInstanceComponent(Component);
     AcInstancedLod::MatchComponentSwaps(*Component);

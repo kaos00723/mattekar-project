@@ -10,6 +10,10 @@ class ACBRIDGECOMMANDLETS_API UAcSurfaceMaterialGeneratorLibrary : public UBluep
 	GENERATED_BODY()
 
 public:
+	/** Generate only the masked Spring variant, sharing the biome foliage graph. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Mattekar|Seasons")
+	static class UMaterial* BuildSpringFlowers(class UTexture2D* Atlas);
+
 	/** Add coverage-aware vegetation wetness while preserving dry shading and motion. bTree selects
 	 *  the bark/leaf film; otherwise bGrassFoliage selects the softer foliage lobe (M_BiomeFoliage)
 	 *  over the glossy one biome stones and bark keep. bAllLeaf gives a tree master with no bark

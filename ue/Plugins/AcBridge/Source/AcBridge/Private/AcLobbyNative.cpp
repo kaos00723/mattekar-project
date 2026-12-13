@@ -236,19 +236,6 @@ bool UAcLobbyDomain::RequestNativeEnter(uint32 CharacterId)
 	return Native->bEnterRequested;
 }
 
-static FString DeriveNativeAccountScope(const FString& Host, uint16 Port, const FString& Account)
-{
-	// Same v1 scope as the hosted lobby, so switching the backend keeps per-account settings.
-	const FString Identity = FString::Printf(TEXT("%s:%u\n%s"), *Host, static_cast<uint32>(Port), *Account);
-	uint64 Hash = 14695981039346656037ull;
-	for (TCHAR Unit : Identity)
-	{
-		Hash ^= static_cast<uint16>(Unit >= TEXT('A') && Unit <= TEXT('Z') ? Unit + (TEXT('a') - TEXT('A')) : Unit);
-		Hash *= 1099511628211ull;
-	}
-	return FString::Printf(TEXT("v1-%016llx"), static_cast<unsigned long long>(Hash));
-}
-
 bool UAcLobbyDomain::StartNative(const FString& Host, uint16 Port, const FString& Account, FString& Password,
 	bool bOpenDecalEndpoint, const FString& DatFolderId)
 {
@@ -262,7 +249,7 @@ bool UAcLobbyDomain::StartNative(const FString& Host, uint16 Port, const FString
 		Broadcast();
 		return false;
 	}
-	const FString AccountScope = DeriveNativeAccountScope(Host, Port, Account);
+	const FString AccountScope = AcLocalSettingsScope::DeriveAccountScope(Host, Port, Account);
 	WaitForRetiringNativeAccount(AccountScope);
 	ApplyNativeRynthCoreChoice();
 	Native->Session = FAcNativeSession::Start(Host, Port, Account, Password, DatDirectory, bOpenDecalEndpoint,
@@ -275,6 +262,16 @@ bool UAcLobbyDomain::StartNative(const FString& Host, uint16 Port, const FString
 	}
 	Native->AccountScope = AccountScope;
 	Native->LocalContentError.Reset();
+	Native->CustomDatFolderName.Reset();
+	// By the folder the login resolved to, so a default that falls back to a custom (legacy) folder is named too.
+	for (const FAcNativeDatFolder& Folder : AcConfiguredDatFolders())
+	{
+		if (Folder.Id != TEXT("retail") && FPaths::IsSamePath(Folder.Directory, DatDirectory))
+		{
+			Native->CustomDatFolderName = Folder.Name.IsEmpty() ? Folder.Id : Folder.Name;
+			break;
+		}
+	}
 	LoginAccountName = Account;
 	LoginServerHost = Host;
 	LoginServerPort = Port;
@@ -434,7 +431,7 @@ bool UAcLobbyDomain::SyncNativeSession()
 		Phase = EAcLobbyPhase::ClientEnding;
 		SetStatus(Native->Update.ErrorText.IsEmpty()
 			? NSLOCTEXT("MattekarLobby", "NativeDisconnecting", "Closing the connection to the server...")
-			: FText::FromString(Native->Update.ErrorText),
+			: AcLobbyNativeStatus::DescribeServerEnd(Native->Update.ErrorText, Native->CustomDatFolderName),
 			Native->Update.ErrorText.IsEmpty() ? EAcUiTone::Muted : EAcUiTone::Negative);
 		break;
 	case EAcNativeSessionPhase::Closed:
@@ -453,7 +450,8 @@ bool UAcLobbyDomain::SyncNativeSession()
 		Native->LauncherCharacter.Reset();
 		Native->DecalHost.Release(FPlatformTime::Seconds());
 		SetStatus(!Native->LocalContentError.IsEmpty() ? FText::FromString(Native->LocalContentError)
-			: !Native->Update.ErrorText.IsEmpty() ? FText::FromString(Native->Update.ErrorText)
+			: !Native->Update.ErrorText.IsEmpty()
+				? AcLobbyNativeStatus::DescribeServerEnd(Native->Update.ErrorText, Native->CustomDatFolderName)
 			: bFailed ? AcLobbyNativeStatus::DescribeError(Native->Update.Error)
 			: (Native->Update.bLogoffConfirmed ? NSLOCTEXT("MattekarLobby", "NativeLoggedOut", "Logged out.")
 				: FText::GetEmpty()), bFailed || !Native->LocalContentError.IsEmpty() ? EAcUiTone::Negative : EAcUiTone::Muted);

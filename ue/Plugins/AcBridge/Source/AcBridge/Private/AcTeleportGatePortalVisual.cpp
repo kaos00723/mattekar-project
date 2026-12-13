@@ -16,6 +16,8 @@
 #include "AcBridgeSubsystem.h"
 #include "AcLegacyViewDomain.h"
 #include "AcAssetLibrary.h"
+#include "AcSeasonAssets.h"
+#include "AcSeasonDomain.h"
 #include "AcBridgeLog.h"
 
 #include "Engine/World.h"
@@ -490,6 +492,16 @@ bool UAcTeleportGate::EnsurePortalSpawned(UWorld* World)
 	// the exit keeps it live.
 	Rig->WorldWarp->Settings.AddBlendable(WarpMID, 1.0f);
 	Rig->KeepWorldWarpOutOfCapture(*WarpMID->Parent);
+	// Portal space has no season (#8117). Neutralised in the capture rather than switched off in the world, so
+	// the world under the collapse and the reveal keeps its grade and nothing pops when the tunnel lifts. Only
+	// while seasons are offered: otherwise no grade can stand, and the grade is not preloaded to find resident.
+	if (AcSeason::IsAvailable())
+	{
+		if (UMaterialInterface* SeasonGrade = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterGradeMaterial))
+		{
+			Rig->KeepSeasonGradeOutOfCapture(*SeasonGrade);
+		}
+	}
 
 	// Retail composites its CreatureMode viewport during the UI pass. Mirror that shape directly:
 	// draw the RT as a hit-test-invisible full-screen Slate image over the world and its overlays and

@@ -3,6 +3,7 @@
 #include "AcBridgeLog.h"
 
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -58,21 +59,21 @@ bool FAcLayoutProfileStore::SetCharacterName(const FString& Name, double Now)
 	return true;
 }
 
-TArray<FAcLayoutCharacterProfile> FAcLayoutProfileStore::ListCharacterProfiles() const
+/**
+ * Directory's named character layouts other than SkipGid's, by name (ignoring case; of two files with one name, the
+ * newer), each with AccountToken. Sorted by name.
+ */
+static TArray<FAcLayoutCharacterProfile> AcLayoutListCharacters(const FString& Directory, uint32 SkipGid,
+	const FString& AccountToken)
 {
 	TArray<FAcLayoutCharacterProfile> Profiles;
-	if (!IsActive() || !bScopeWritable || AccountToken.IsEmpty())
-	{
-		return Profiles;
-	}
-	const FString Directory = GetLayoutDirectory();
 	TArray<FString> Files;
 	IFileManager::Get().FindFiles(Files, *FPaths::Combine(Directory, TEXT("*.json")), true, false);
 	TArray<FDateTime> Stamps;
 	for (const FString& File : Files)
 	{
 		const uint32 Gid = AcLayoutGidFromFileName(File);
-		if (Gid == 0u || Gid == ActiveGid)
+		if (Gid == 0u || Gid == SkipGid)
 		{
 			continue;
 		}
@@ -101,6 +102,7 @@ TArray<FAcLayoutCharacterProfile> FAcLayoutProfileStore::ListCharacterProfiles()
 		FAcLayoutCharacterProfile& Profile = Profiles.AddDefaulted_GetRef();
 		Profile.Gid = Gid;
 		Profile.Name = Document.Character;
+		Profile.AccountToken = AccountToken;
 		Stamps.Add(Stamp);
 	}
 	Profiles.Sort([](const FAcLayoutCharacterProfile& A, const FAcLayoutCharacterProfile& B)
@@ -109,4 +111,118 @@ TArray<FAcLayoutCharacterProfile> FAcLayoutProfileStore::ListCharacterProfiles()
 		return Order != 0 ? Order < 0 : A.Gid < B.Gid;
 	});
 	return Profiles;
+}
+
+TArray<FAcLayoutCharacterProfile> FAcLayoutProfileStore::ListCharacterProfiles() const
+{
+	if (!IsActive() || !bScopeWritable || AccountToken.IsEmpty())
+	{
+		return TArray<FAcLayoutCharacterProfile>();
+	}
+	return AcLayoutListCharacters(GetLayoutDirectory(), ActiveGid, FString());
+}
+
+TArray<FAcLayoutCharacterProfile> FAcLayoutProfileStore::ListOtherAccountProfiles(
+	const TMap<FString, FString>& AccountNames) const
+{
+	TArray<FAcLayoutCharacterProfile> Profiles;
+	if (!IsActive() || !bScopeWritable || AccountToken.IsEmpty())
+	{
+		return Profiles;
+	}
+	TArray<FString> Tokens;
+	IFileManager::Get().FindFiles(Tokens, *FPaths::Combine(Root, TEXT("Accounts"), TEXT("*")), false, true);
+	for (const FString& Token : Tokens)
+	{
+		if (Token == AccountToken || !AcLayoutProfileFormat::IsSafeAccountToken(Token))
+		{
+			continue;
+		}
+		TArray<FAcLayoutCharacterProfile> Account = AcLayoutListCharacters(GetAccountLayoutDirectory(Token), 0u, Token);
+		const FString* Name = AccountNames.Find(Token);
+		for (FAcLayoutCharacterProfile& Profile : Account)
+		{
+			Profile.AccountName = Name ? *Name : FString();
+		}
+		Profiles.Append(MoveTemp(Account));
+	}
+	// Named accounts first, by name; then the unnamed ones, each account's characters together.
+	Profiles.StableSort([](const FAcLayoutCharacterProfile& A, const FAcLayoutCharacterProfile& B)
+	{
+		if (A.AccountName.IsEmpty() != B.AccountName.IsEmpty())
+		{
+			return B.AccountName.IsEmpty();
+		}
+		const int32 Order = A.AccountName.Compare(B.AccountName, ESearchCase::IgnoreCase);
+		if (Order != 0)
+		{
+			return Order < 0;
+		}
+		if (A.AccountToken != B.AccountToken)
+		{
+			return A.AccountToken < B.AccountToken;
+		}
+		return A.Name.Compare(B.Name, ESearchCase::IgnoreCase) < 0;
+	});
+	return Profiles;
+}
+
+bool FAcLayoutProfileStore::SaveAsNewAccountDefault(FString& OutError)
+{
+	OutError.Reset();
+	// A profile action ends an open Edit HUD session first, keeping (and writing) its changes.
+	if (bEditSession)
+	{
+		Flush();
+	}
+	if (!IsActive())
+	{
+		OutError = TEXT("no character is in the world");
+		return false;
+	}
+	if (bSessionReadOnly)
+	{
+		// Tooling: nothing is written, and nothing in memory follows the machine's file.
+		return true;
+	}
+	// The file's own unknown top-level fields are kept, like any other rewrite; `character` never is.
+	FAcLayoutDocument Existing;
+	const FString Path = NewAccountDefaultPath(Root);
+	const bool bExisting = FPaths::FileExists(Path) && AcLayoutReadProfileForListing(Path, Existing);
+	if (bExisting && Existing.IsReadOnly())
+	{
+		OutError = TEXT("the layout for new accounts is from a newer version of Mattekar and is read-only");
+		return false;
+	}
+	const FAcLayoutDocument Resolved = BuildResolvedDocument(bExisting ? &Existing : nullptr);
+	if (!PublishDocument(Resolved, Path, OutError))
+	{
+		return false;
+	}
+	UE_LOG(LogAcUi, Log, TEXT("The layout for new accounts is this character's (%d panels)"), Resolved.Panels.Num());
+	return true;
+}
+
+bool FAcLayoutProfileStore::ClearNewAccountDefault(FString& OutError)
+{
+	OutError.Reset();
+	if (bSessionReadOnly)
+	{
+		return true;
+	}
+	IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
+	const FString Path = NewAccountDefaultPath(Root);
+	if (Files.FileExists(*Path) && !Files.DeleteFile(*Path))
+	{
+		OutError = FString::Printf(TEXT("%s could not be deleted"), *FPaths::GetCleanFilename(Path));
+		return false;
+	}
+	Files.DeleteFile(*(Path + TEXT(".lkg")));
+	UE_LOG(LogAcUi, Log, TEXT("New accounts start from the game default layout again"));
+	return true;
+}
+
+bool FAcLayoutProfileStore::HasNewAccountDefault() const
+{
+	return FPaths::FileExists(NewAccountDefaultPath(Root));
 }

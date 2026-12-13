@@ -26,12 +26,14 @@ from import_assets_materials import (
 
 def build_world_origin_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_AcWorld"):
     """Create/refresh MPC_AcWorld: the vector parameter WorldOriginCm holding the current
-    UWorld::OriginLocation (world-origin rebasing, PR #201) and the scalar SeasonWinter (ADR 0062).
+    UWorld::OriginLocation (world-origin rebasing, PR #201) and the scalars SeasonWinter and SeasonSpring
+    (ADR 0062).
     The shader-side WorldPosition node is origin-RELATIVE under rebasing, so any material that maps
     world position to world-anchored data (M_AcTerrainSplat control/tile UVs) adds WorldOriginCm back
     to recover absolute AC world cm. The runtime (UAcBridgeSubsystem::MaybeRebaseWorldOrigin) writes
-    it on every rebase; the default (0,0,0) matches the un-rebased origin. SeasonWinter is the
-    effective season's winter weight, written only by UAcSeasonDomain; its default 0 is today's world.
+    it on every rebase; the default (0,0,0) matches the un-rebased origin. SeasonWinter and
+    SeasonSpring are the seasons' eased weights, written only by UAcSeasonDomain (at most one is nonzero); their
+    default 0 is today's world.
     Idempotent at the parameter-GUID level: materials bind CollectionParameter nodes by the
     parameter's hidden FGuid (resolved from the name in PostEditChangeProperty and baked into the
     compiled shader), and FCollectionParameterBase mints a NEW random GUID per construction -- so once
@@ -55,12 +57,13 @@ def build_world_origin_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_A
         vectors.append(p)
         changed = True
     scalars = list(mpc.get_editor_property("scalar_parameters") or [])
-    if "SeasonWinter" not in {str(p.get_editor_property("parameter_name")) for p in scalars}:
-        p = unreal.CollectionScalarParameter()
-        p.set_editor_property("parameter_name", "SeasonWinter")
-        p.set_editor_property("default_value", 0.0)
-        scalars.append(p)
-        changed = True
+    for name in ("SeasonWinter", "SeasonSpring"):
+        if name not in {str(p.get_editor_property("parameter_name")) for p in scalars}:
+            p = unreal.CollectionScalarParameter()
+            p.set_editor_property("parameter_name", name)
+            p.set_editor_property("default_value", 0.0)
+            scalars.append(p)
+            changed = True
     if not changed:
         unreal.log(f"[import_assets] world-origin MPC unchanged (stable parameter GUIDs) -> {obj}")
         return obj

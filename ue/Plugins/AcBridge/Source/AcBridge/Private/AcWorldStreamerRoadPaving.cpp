@@ -71,11 +71,12 @@ bool AcWorldStreamerPrivate::ControlPlaneHasRoad(const TArray<uint8>& WeightPlan
 
 bool UAcWorldStreamer::GetTerrainGridPositions(uint32 Word, TArray<FVector>& OutGrid) const
 {
-	const FAcLandblockTerrain* T = WorldTerrain.Find(Word);
-	if (T == nullptr || WorldVertexDim != AcRoadPaving::GridDim || WorldHeightTable.Num() == 0)
+	if (WorldVertexDim != AcRoadPaving::GridDim)
 	{
 		return false;
 	}
+	// The heights the terrain mesh renders: a DAT outdoor overlay's own grid, and its patched height on
+	// the vertices a baked neighbour shares with it, so stones and their pooling sit on the drawn ground.
 	const int32 VD = WorldVertexDim;
 	const float CS = WorldCellSizeM * AcUtil::AcToUe;
 	OutGrid.SetNumUninitialized(VD * VD);
@@ -83,8 +84,26 @@ bool UAcWorldStreamer::GetTerrainGridPositions(uint32 Word, TArray<FVector>& Out
 	{
 		for (int32 Y = 0; Y < VD; ++Y)
 		{
-			const int32 Index = T->Height[X * VD + Y];
-			const float Z = WorldHeightTable.IsValidIndex(Index) ? WorldHeightTable[Index] * AcUtil::AcToUe : 0.0f;
+			float Z = 0.0f;
+			uint8 Type = 0;
+			if (!GetTerrainVertex(Word, X, Y, Z, Type))
+			{
+				// An absent block is ordinary streaming; a present block with unreadable heights loses
+				// its paving (and its neighbours' context), which must not go unnoticed.
+				bool bAlreadyWarned = false;
+				if (FindRenderTerrain(Word))
+				{
+					UnreadableTerrainGridWarned.Add(Word, &bAlreadyWarned);
+					if (!bAlreadyWarned)
+					{
+						UE_LOG(LogAcWorldStream, Warning,
+							TEXT("Road paving: landblock 0x%04X has terrain but vertex (%d, %d) has no readable height; "
+								"the block draws no paving stones."), Word, X, Y);
+					}
+				}
+				OutGrid.Reset();
+				return false;
+			}
 			OutGrid[X * VD + Y] = FVector(X * CS, -Y * CS, Z);
 		}
 	}

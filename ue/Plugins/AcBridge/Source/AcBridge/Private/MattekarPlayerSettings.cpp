@@ -4,6 +4,7 @@
 #include "AcSettingsModel.h"
 #include "MattekarGameUserSettings.h"
 #include "MattekarPlayerSettingsMigration.h"
+#include "MattekarSeasonChoice.h"
 #include "MattekarSettingsBootstrap.h"
 
 #include "Engine/Engine.h"
@@ -215,6 +216,7 @@ bool UMattekarPlayerSettings::LoadAndMigrate(
 		Settings->SetModernSettings(MattekarModernBehaviours::ReadFromConfig(*UserLayer,
 			MattekarPlayerSettingsCodec::SettingsSection, MattekarModernBehaviours::Registered(),
 			bModernSettingsRepaired));
+		Settings->ReadSeasonChoice(*UserLayer);
 	}
 	if (ProfileLoadAction == EMattekarProfileLoadAction::PreserveV7 ||
 		ProfileLoadAction == EMattekarProfileLoadAction::MigrateV6ToV7)
@@ -507,6 +509,11 @@ bool UMattekarPlayerSettings::CommitCurrentPair(
 	}
 	MattekarModernBehaviours::WriteToConfig(*CandidateMattekar, MattekarPlayerSettingsCodec::SettingsSection,
 		MattekarModernBehaviours::Registered(), PlayerSettings->GetModernSettings());
+	if (PlayerSettings->HasExplicitSeasonChoice())
+	{
+		MattekarSeasonChoice::Write(*CandidateMattekar, MattekarPlayerSettingsCodec::SettingsSection,
+			PlayerSettings->GetSeasonChoice(), PlayerSettings->GetPreservedSeasonToken());
+	}
 	const FMattekarV7UserLayer V7Values =
 		MattekarPlayerSettingsCodec::CaptureV7UserLayer(*PlayerSettings);
 	MattekarPlayerSettingsCodec::ApplyDurableV7Keys(*CandidateMattekar, V7Values);
@@ -544,6 +551,8 @@ bool UMattekarPlayerSettings::CommitCurrentPair(
 
 	AdoptCandidate(*CachedGame, *CandidateGame);
 	AdoptCandidate(*CachedMattekar, *CandidateMattekar);
+	// Once written, the token stays authoritative: later saves must keep it current, not leave it stale.
+	PlayerSettings->bSeasonTokenOnDisk = PlayerSettings->HasExplicitSeasonChoice();
 	PreGenerationProfileProbe =
 		MattekarPlayerSettingsMigration::ProbeUserLayer(MattekarUserIni);
 	return true;
@@ -554,7 +563,34 @@ bool UMattekarPlayerSettings::IsMigrationCompleted()
 	return bSettingsMigrationCompleted;
 }
 
+void UMattekarPlayerSettings::ReadSeasonChoice(const FConfigFile& UserLayer)
+{
+	// #8025: the Season choice by actual key presence. Nothing is rewritten for it: the next real save writes
+	// the explicit token.
+	const MattekarSeasonChoice::FResolved Season =
+		MattekarSeasonChoice::Resolve(UserLayer, MattekarPlayerSettingsCodec::SettingsSection, bWinterEnabled);
+	const bool bLegacyWinter = bWinterEnabled;
+	SetSeasonChoice(Season.Season, Season.PreservedToken);
+	// Keep the loaded checkbox as it was until a save writes the mirror, so loading alone changes nothing.
+	bWinterEnabled = bLegacyWinter;
+	// A legacy-only profile stays token-free through a startup publication (a migration or an unrelated repair),
+	// so an older build's later checkbox change still decides when the player comes back.
+	bSeasonTokenOnDisk = Season.bExplicit;
+	LegacySeason = Season.Season;
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
+bool UMattekarPlayerSettings::ReadSeasonChoiceForProof()
+{
+	const FConfigFile* UserLayer = GConfig->Find(MattekarUserIni);
+	if (!UserLayer)
+	{
+		return false;
+	}
+	Get()->ReadSeasonChoice(*UserLayer);
+	return true;
+}
+
 bool UMattekarPlayerSettings::ReloadUserLayerForProof()
 {
 	// #4537: a pair published behind the owner's back (FMattekarSettingsBootstrap::CommitPair

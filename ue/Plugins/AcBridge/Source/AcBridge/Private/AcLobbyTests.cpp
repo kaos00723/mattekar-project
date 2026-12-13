@@ -370,4 +370,38 @@ bool FAcLobbyDomainSaveFailureTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8020: a DAT folder with no prepared content offers Prepare now; Setup's exit decides what follows: Play once it
+// prepared the folder, the offer again when it did not. The game never prepares content itself.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLobbyDomainPrepareDatFolderTest,
+	"Mattekar.Lobby.Domain.PrepareDatFolderHandsOffToSetup",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcLobbyDomainPrepareDatFolderTest::RunTest(const FString& Parameters)
+{
+	const FLobbyTestFolder Folder;
+	UAcLobbyDomain* Lobby = NewObject<UAcLobbyDomain>();
+	Lobby->InitializeForTests(Folder.Path);
+	FAcLobbyMessage Hello;
+	Hello.Kind = EAcLobbyMessageKind::Hello;
+	Hello.Version = AC_LOBBY_LINK_VERSION;
+	Lobby->HandleMessageForTests(Hello);
+	TestFalse(TEXT("nothing to prepare at first"), Lobby->CanPrepareDatFolder());
+
+	const FString Dat = FPaths::Combine(Folder.Path, TEXT("DarkDestiny"));
+	Lobby->OfferPrepareDatFolderForTests(Dat);
+	TestTrue(TEXT("a folder with no prepared content offers Prepare now"), Lobby->CanPrepareDatFolder());
+	TestTrue(TEXT("and says so"), Lobby->GetStatusText().ToString().Contains(TEXT("Prepare now")));
+	TestFalse(TEXT("an editor has no installed Setup to hand it to"), Lobby->PrepareDatFolder());
+
+	Lobby->FinishPrepareDatFolderForTests(Dat, false);
+	TestTrue(TEXT("a cancelled or failed Setup offers it again"), Lobby->CanPrepareDatFolder());
+	TestTrue(TEXT("as a problem"), Lobby->GetStatusTone() == EAcUiTone::Negative);
+
+	Lobby->FinishPrepareDatFolderForTests(Dat, true);
+	TestFalse(TEXT("a prepared folder offers nothing more"), Lobby->CanPrepareDatFolder());
+	TestTrue(TEXT("and says Play is ready"), Lobby->GetStatusTone() == EAcUiTone::Positive &&
+		Lobby->GetStatusText().ToString().Contains(TEXT("Press Play")));
+	return true;
+}
+
 #endif

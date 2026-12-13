@@ -142,21 +142,40 @@ def spells(spell_table, retail_icons, excluded=frozenset()):
 # The Character window's groups, in the order it lists them.
 CHARACTER_GROUPS = ('attributes', 'vitals', 'skills')
 
+# The weapon skills retail's skill table dropped, which a server's own table brings back (Dark Destiny, #7836): the
+# Character window shows the icon that table names, a retail image the 2015 portal.dat still carries. Listed after
+# retail's skills, as character_icons.json would list them.
+RETIRED_SKILLS = [
+    {'id': 1, 'name': 'Axe', 'icon': 0x0600015D}, {'id': 2, 'name': 'Bow', 'icon': 0x0600015F},
+    {'id': 3, 'name': 'Crossbow', 'icon': 0x06000160}, {'id': 4, 'name': 'Dagger', 'icon': 0x06000162},
+    {'id': 5, 'name': 'Mace', 'icon': 0x0600016F}, {'id': 9, 'name': 'Spear', 'icon': 0x06002052},
+    {'id': 10, 'name': 'Staff', 'icon': 0x06000178}, {'id': 11, 'name': 'Sword', 'icon': 0x0600017B},
+    {'id': 12, 'name': 'Thrown Weapons', 'icon': 0x0600017C}, {'id': 13, 'name': 'Unarmed Combat', 'icon': 0x06000167}]
+
+
+def character_entries(character_icons):
+    """(group, entry) for every Character window icon: character_icons.json's groups in the window's order, then the
+    retired skills a server's table restores."""
+    for group in CHARACTER_GROUPS:
+        for entry in character_icons.get(group, ()):
+            yield group, entry
+    for entry in RETIRED_SKILLS:
+        yield 'skills', entry
+
 
 def character(character_icons, retail_icons, excluded=frozenset()):
-    """The Character window's icons in the order it lists them (attributes, vitals, skills): [{'did', 'score',
-    'names'}], score 0 (every one is on screen together). character_icons is datpipe's character_icons.json; an icon
-    two entries share (a vital and its maximum) is listed once with both names."""
+    """The Character window's icons in the order it lists them (attributes, vitals, skills, retired skills): [{'did',
+    'score', 'names'}], score 0 (every one is on screen together). character_icons is datpipe's
+    character_icons.json; an icon two entries share (a vital and its maximum) is listed once with both names."""
     names = {}
-    for group in CHARACTER_GROUPS:
-        for entry in character_icons[group]:
-            did = f"0x{entry['icon']:08X}"
-            if entry['icon'] >> 24 != 0x06 or did in excluded or did not in retail_icons:
-                continue
-            label = entry['name'].replace('_', ' ') or f"{group} {entry['id']}"
-            names.setdefault(did, [])
-            if label not in names[did]:
-                names[did].append(label)
+    for group, entry in character_entries(character_icons):
+        did = f"0x{entry['icon']:08X}"
+        if entry['icon'] >> 24 != 0x06 or did in excluded or did not in retail_icons:
+            continue
+        label = entry['name'].replace('_', ' ') or f"{group} {entry['id']}"
+        names.setdefault(did, [])
+        if label not in names[did]:
+            names[did].append(label)
     return [{'did': did, 'score': 0, 'names': labels} for did, labels in names.items()]
 
 

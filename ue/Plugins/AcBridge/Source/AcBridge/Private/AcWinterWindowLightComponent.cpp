@@ -61,7 +61,7 @@ void UAcWinterWindowLightComponent::AttachCell(uint32 FullCellId, const FAcEnvCe
 	{
 		return;
 	}
-	UAcWinterWindowLightComponent* Lamp = NewObject<UAcWinterWindowLightComponent>(&Shell);
+	TArray<FTransform> Openings;
 	for (const FAcEnvCellPortal& Opening : Cell.Portals)
 	{
 		if (Opening.OtherCell != 0xFFFF || !Opening.bHasBounds)
@@ -74,10 +74,16 @@ void UAcWinterWindowLightComponent::AttachCell(uint32 FullCellId, const FAcEnvCe
 			// Same cell-local frame as the shell. The engine plane is one metre square in XY.
 			const FVector Middle = (Opening.Min + Opening.Max) * 0.5;
 			const FVector Across = Size.X > Size.Y ? FVector::ForwardVector : FVector::RightVector;
-			Lamp->Openings.Emplace(FRotationMatrix::MakeFromXY(Across, FVector::UpVector).ToQuat(),
+			Openings.Emplace(FRotationMatrix::MakeFromXY(Across, FVector::UpVector).ToQuat(),
 				FVector(Middle.X, -Middle.Y, Middle.Z) * 100.0, FVector(FMath::Max(Size.X, Size.Y), Size.Z, 1.0));
 		}
 	}
+	if (Openings.IsEmpty() && !AcWinterWindows::IsRoom(Shell.CalculateComponentsBoundingBoxInLocalSpace(true).GetSize()))
+	{
+		return;
+	}
+	UAcWinterWindowLightComponent* Lamp = NewObject<UAcWinterWindowLightComponent>(&Shell);
+	Lamp->Openings = MoveTemp(Openings);
 	Lamp->RoomShare = Share;
 	const FVector Extent = Bounds.GetExtent();
 	FVector Position = Bounds.GetCenter() - FVector(0.0, 0.0, Extent.Z * 0.2);

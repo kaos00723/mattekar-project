@@ -21,6 +21,18 @@ namespace AcCore
 		{0x02001AA0u, 0x02001A9Fu}, {0x02001AA1u, 0x02001AA2u},
 	};
 
+	bool IsUndeadPlayerSetup(uint32_t SetupId)
+	{
+		for (const auto& [WithFlame, WithoutFlame] : UndeadSetups)
+		{
+			if (SetupId == WithFlame || SetupId == WithoutFlame)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool FBarberCatalog::Load(const FDatContainer& Portal, uint32_t Heritage, uint32_t Gender)
 	{
 		*this = {};

@@ -291,9 +291,12 @@ internal static partial class Exporter
     public static bool ExportEnvCellShape(uint shapeKey, DatEnvironment env,
                                           ushort cellStruct,
                                           IReadOnlyList<(uint repId, int[] memberIndices)> slots,
-                                          string outDir)
+                                          string outDir, bool writeGltf = true)
     {
         if (!env.Cells.TryGetValue(cellStruct, out var cs)) return false;
+        // Without the sidecar (export-envcells --no-gltf) only the outcome matters: whether the
+        // shape has a drawable triangle, the same test the mesh builder applies.
+        if (!writeGltf) return Gltf.HasCellStructTriangles(cs, slots, $"envcell_0x{shapeKey:X8}");
         var gltf = new Gltf(outDir);
         var name = $"envcell_0x{shapeKey:X8}";
         var mesh = gltf.AddCellStructByClass(cs, slots, name);

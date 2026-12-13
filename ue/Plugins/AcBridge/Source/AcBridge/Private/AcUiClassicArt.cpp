@@ -375,9 +375,12 @@ namespace AcUiClassicArt
 
 	/**
 	 * The session's own icon for a skill from its DATs (a native session's server DAT directory): the skill table's icon
-	 * and the image it names, both read from those DATs. Null for a retail session or a skill the table lacks.
+	 * names a DID, whose Remastered icon shows while Interface Art is Remastered (#7836: Dark Destiny's retired weapon
+	 * skills name retail images), else the image read from those DATs. Null for a retail session or a skill the table
+	 * lacks.
 	 */
-	static UTexture2D* FindSessionSkillIcon(uint32 Skill, const AcOriginalView::FDatSource& Session)
+	static UTexture2D* FindSessionSkillIcon(uint32 Skill, const AcOriginalView::FDatSource& Session,
+		const UObject* WorldContext)
 	{
 		using namespace AcUiClassicArtPrivate;
 		check(IsInGameThread());
@@ -398,6 +401,10 @@ namespace AcUiClassicArt
 		{
 			return nullptr;
 		}
+		if (UTexture2D* Remastered = FindRemasteredIcon(SurfaceId, WorldContext))
+		{
+			return Remastered;
+		}
 		const TUniquePtr<FClassicImage>* Found = GSessionArt.Icons.Find(SurfaceId);
 		if (!Found)
 		{
@@ -415,7 +422,7 @@ namespace AcUiClassicArt
 			return Icon;
 		}
 		// A server's own skill table (Dark Destiny re-adds retail's retired weapon skills) names skills retail's lacks.
-		return FindSessionSkillIcon(Skill, Session);
+		return FindSessionSkillIcon(Skill, Session, WorldContext);
 	}
 
 	UTexture2D* FindSkillIcon(uint32 Skill, const UObject* WorldContext)

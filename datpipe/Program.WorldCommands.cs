@@ -17,6 +17,7 @@ internal static partial class Program
         bool exportShapes = commandLine.ExportShapes;
         bool allBlocks = commandLine.AllBlocks;
         bool emitRuntimeAcsm = commandLine.EmitRuntimeAcsm;
+        bool writeGltf = commandLine.WriteGltf;
         List<string> rest = commandLine.Rest;
         switch (command)
         {
@@ -52,7 +53,7 @@ internal static partial class Program
                 if (rest.Count < 2 && !allBlocks) { Console.Error.WriteLine("usage: datpipe export-objects <center landblock|cellid> [radius=7] [--out <dir>]  |  export-objects --all [--out <dir>]"); return 1; }
                 Open(datDir, loadCell: true);
                 var orad = rest.Count >= 3 && int.TryParse(rest[2], out var or) ? or : 7;
-                return LandblockObjects.ExportRegion(allBlocks ? 0 : ParseId(rest[1]), orad, outDir, allBlocks);
+                return LandblockObjects.ExportRegion(allBlocks ? 0 : ParseId(rest[1]), orad, outDir, allBlocks, writeGltf);
             case "export-building-footprints":
                 Open(datDir, loadCell: true);
                 return BuildingFootprints.Export(outDir);
@@ -64,7 +65,7 @@ internal static partial class Program
                 Open(datDir, loadCell: true);
                 var erad = rest.Count >= 3 && int.TryParse(rest[2], out var er) ? er : 0;
                 return EnvCells.ExportRegion(allBlocks ? 0 : ParseId(rest[1]), erad, outDir, allBlocks,
-                    exportShapes, emitRuntimeAcsm ? outDir : null);
+                    exportShapes, emitRuntimeAcsm ? outDir : null, writeGltf);
             case "terrain-tiling":
             {
                 Open(datDir, loadCell: true);

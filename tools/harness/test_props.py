@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from tools.props import prompts
@@ -41,6 +42,13 @@ class PromptTest(unittest.TestCase):
         fixture = prompts.build(spec, grade='fixture')
         self.assertIn('master smith', fixture)
         self.assertNotIn('ordinary workers', fixture)
+
+    def test_loot_may_be_a_glowing_gem(self):
+        spec = {'name': 'Portal Gem', 'description': 'A cut gem.', 'colours': 'blue'}
+        self.assertIn('No gems, glowing effects', prompts.build(spec))
+        loot = prompts.build(spec, grade='loot')
+        self.assertIn('may glow faintly', loot)
+        self.assertNotIn('No gems', loot)
 
     def test_rejects_a_spec_without_colours(self):
         with self.assertRaises(ValueError):
@@ -161,6 +169,17 @@ class ManifestTest(unittest.TestCase):
         self.assertAlmostEqual(part['normals'][0][0], 1.0, places=4)
         with self.assertRaises(SystemExit):
             pipeline.set_fields({}, ['width=wide'])
+
+    def test_a_weenie_variant_works_in_its_own_item_folder_and_is_never_placed(self):
+        # The snowball the salvage bundle's lump also draws: its fit must not overwrite the bundle's runs.
+        snowball = {'key': 'snowball', 'setup': '0x020006FF'}
+        pipeline.set_fields(snowball, ['variant=snowball'])
+        self.assertEqual(pipeline.item_key(snowball), '0x020006FF@snowball')
+        self.assertEqual(pipeline.item_run(snowball, Path('r2')).parent.parent.name, '0x020006FF@snowball')
+        self.assertEqual(pipeline.item_key({'key': 'bundle', 'setup': '0x020006FF'}), '0x020006FF')
+        for prop, pair in ((snowball, 'role=salvage-bundle'), ({'role': 'mug'}, 'variant=mug'), ({}, 'variant=Snow')):
+            with self.assertRaises(SystemExit, msg=pair):
+                pipeline.set_fields(dict(prop), [pair])
 
     def test_normals_follow_the_stretch_and_the_squaring(self):
         # The payload carries the fit's normals (#4194); a fit's stretch must keep them facing off their surface.
@@ -795,6 +814,46 @@ class PieceTest(unittest.TestCase):
         twins = [{'key': 'a', 'role': 'chair'}, {'key': 'b', 'role': 'chair'}]
         with self.assertRaises(SystemExit):
             pipeline.by_role({'props': twins}, twins)
+
+    def test_a_loot_prop_without_a_role_promotes_its_source_alone(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            assets = root / 'art' / 'source' / 'assets' / 'remastered-props'
+            (assets / 'batches').mkdir(parents=True)
+            props = root / 'props'
+            props.mkdir()
+            (props / 'provenance.json').write_text('{"files": {}, "assets": []}', encoding='ascii')
+            coin = {'key': 'coin', 'setup': '0x020000E3', 'grade': 'loot', 'accepted': True}
+            manifest = assets / 'batches' / 'loot.json'
+            manifest.write_text(json.dumps({'version': pipeline.VERSION, 'props': [coin]}), encoding='utf-8')
+            with mock.patch.object(pipeline, 'WORK', root / 'work'), mock.patch.object(pipeline, 'PROPS', props), \
+                    mock.patch.object(pipeline, 'ROOT', root):
+                run = pipeline.meshy_dir(coin) / 'r2'
+                run.mkdir(parents=True)
+                (run / 'model.glb').write_bytes(b'meshy')
+                fitted = pipeline.item_run(coin, run)
+                fitted.mkdir(parents=True)
+                (fitted / 'aligned.glb').write_bytes(b'fitted')
+                pipeline.cmd_promote(SimpleNamespace(manifest=str(manifest), keys=['coin']))
+            self.assertEqual((assets / 'meshy' / 'coin-r2.glb').read_bytes(), b'meshy')
+            self.assertEqual((assets / 'fitted' / 'coin.glb').read_bytes(), b'fitted')
+            # No placed-prop payload: the item pipeline publishes it.
+            self.assertEqual(sorted(path.name for path in props.iterdir()), ['provenance.json'])
+            # A prop of any other grade still needs its role.
+            del coin['grade']
+            manifest.write_text(json.dumps({'version': pipeline.VERSION, 'props': [coin]}), encoding='utf-8')
+            with mock.patch.object(pipeline, 'PROPS', props), self.assertRaises(SystemExit):
+                pipeline.cmd_promote(SimpleNamespace(manifest=str(manifest), keys=['coin']))
+            # A placed prop with no fit stops before provenance names a fit that was never copied.
+            coin['role'] = 'coin'
+            manifest.write_text(json.dumps({'version': pipeline.VERSION, 'props': [coin]}), encoding='utf-8')
+            with mock.patch.object(pipeline, 'WORK', root / 'work'), mock.patch.object(pipeline, 'PROPS', props), \
+                    mock.patch.object(pipeline, 'ROOT', root / 'elsewhere'), \
+                    mock.patch.object(pipeline, 'promote_role') as promote_role, self.assertRaises(SystemExit):
+                pipeline.cmd_promote(SimpleNamespace(manifest=str(manifest), keys=['coin']))
+            promote_role.assert_not_called()
+            self.assertEqual(json.loads((props / 'provenance.json').read_text(encoding='ascii')),
+                             {'files': {}, 'assets': []})
 
     def test_pieces_that_share_a_role_promote_as_one_payload(self):
         with tempfile.TemporaryDirectory() as temp:

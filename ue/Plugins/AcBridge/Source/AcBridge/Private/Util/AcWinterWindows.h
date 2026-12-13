@@ -17,6 +17,18 @@ namespace AcWinterWindows
 			Size.Z >= 0.8 && Size.Z <= 1.85;
 	}
 
+	/** The least depth (cm, across the cell's own frame) of a shell that holds a room rather than a door or arch reveal. */
+	constexpr double MinRoomDepthCm = 120.0;
+
+	/**
+	 * Whether a windowless cell with a shell of LocalSizeCm is a room worth a lamp (#8096). A lamp in a shallow
+	 * door or arch reveal lights only that reveal, which then glows orange from the street.
+	 */
+	inline bool IsRoom(const FVector& LocalSizeCm)
+	{
+		return FMath::Min(LocalSizeCm.X, LocalSizeCm.Y) >= MinRoomDepthCm;
+	}
+
 	/** The sine of the sun's elevation where the windows begin to glow (about 22 deg: late afternoon). */
 	constexpr float GlowStartSunHeight = 0.375f;
 	/** The sine of the sun's elevation where they are full (about 6 deg: the sun about to set), and on through the night. */

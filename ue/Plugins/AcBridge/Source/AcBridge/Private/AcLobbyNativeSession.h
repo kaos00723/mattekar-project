@@ -19,6 +19,8 @@ struct FAcNativeLobbySession
 	FString AccountScope;
 	FString PreviousAccountScope;
 	FString LocalContentError;
+	// The custom DAT folder this login uses, by its Setup name; empty for the retail folder (#8013).
+	FString CustomDatFolderName;
 	bool bQuitAfterClose = false;
 	bool bEnterRequested = false;
 	// -MattekarNativeDecal: the developer attaches a plugin host by hand, so the lobby starts none.

@@ -399,28 +399,53 @@ def generate(world_paths, *, words=None, road_threshold_q8=ROAD_THRESHOLD_Q8, wo
     return data, report
 
 
-def build_tier(tier_directory, world_paths, *, report_path=None, workers=None, allow_custom_water_source=False):
+def build_tier(tier_directory, world_paths, *, report_path=None, workers=None, allow_custom_water_source=False,
+               store=None):
     """Bake the shipped Base tier: every town's wear as its one chunk (`acbw_0000_255.acbw`),
-    then the version marker, written last."""
+    then the version marker, written last. The chunk is fetched from the shared tier chunk store
+    (tier_file_cache) when it holds one keyed by this producer and these world inputs, and on
+    the store's writer a baked chunk is published to it."""
+    from tools.biome import tier_file_cache
     from tools.rendition import biome_town_wear_tier_v1 as tier
 
-    data, report = generate(world_paths, workers=workers, allow_custom_water_source=allow_custom_water_source)
     side = tier.WORLD_CHUNK_SIDE
     (origin,) = tier.world_chunk_origins(side)
     chunk_name = tier.chunk_file_name(origin, side)
     tier_directory = Path(tier_directory)
-    tier_directory.mkdir(parents=True, exist_ok=True)
-    tier.sweep_temporaries(tier_directory)
-    (tier_directory / tier.VERSION_MARKER_NAME).unlink(missing_ok=True)
-    for name in tier.list_tier_files(tier_directory):
-        if name != chunk_name:
-            (tier_directory / name).unlink()
-    temporary = tier_directory / f".{chunk_name}.{uuid.uuid4().hex}.tmp"
+    world = b''.join(key.encode('ascii') + b'\0' + (file_hash(world_paths[key]) if Path(world_paths[key]).is_file()
+                                                    else b'missing')
+                     for key in codec.WORLD_INPUTS)
+    shared = tier_file_cache.whole_tier(
+        tier.DIRECTORY_NAME, ('tools.biome.town_wear', 'tools.rendition.biome_town_wear_tier_v1'),
+        world + (b'custom-water' if allow_custom_water_source else b''), store)
+    # Fetched or generated before the tier directory is touched, so a failed bake leaves it be.
+    # Named to end in the chunk's own extension, which the store keys the entry by.
+    fetched = tier_directory.parent / f'.{tier_directory.name}.{uuid.uuid4().hex}.{chunk_name}'
     try:
-        temporary.write_bytes(data)
-        os.replace(temporary, tier_directory / chunk_name)
+        if shared.fetch(fetched, lambda path: not stale_inputs(path, world_paths)):
+            data, report = None, {'status': 0, 'fetched_from_chunk_store': True}
+        else:
+            data, report = generate(world_paths, workers=workers,
+                                    allow_custom_water_source=allow_custom_water_source)
+        tier_directory.mkdir(parents=True, exist_ok=True)
+        tier.sweep_temporaries(tier_directory)
+        (tier_directory / tier.VERSION_MARKER_NAME).unlink(missing_ok=True)
+        for name in tier.list_tier_files(tier_directory):
+            if name != chunk_name:
+                (tier_directory / name).unlink()
+        chunk = tier_directory / chunk_name
+        if data is None:
+            os.replace(fetched, chunk)
+        else:
+            temporary = tier_directory / f".{chunk_name}.{uuid.uuid4().hex}.tmp"
+            try:
+                temporary.write_bytes(data)
+                os.replace(temporary, chunk)
+            finally:
+                temporary.unlink(missing_ok=True)
+            shared.publish(chunk)
     finally:
-        temporary.unlink(missing_ok=True)
+        fetched.unlink(missing_ok=True)
     index = town_index.TownIndex(Path(world_paths['index']).read_bytes())
     tier.write_version_marker(tier_directory, tier.VersionMarker(
         codec.VERSION, RECIPE_REVISION, side, 0, index.tag()))

@@ -2,11 +2,45 @@
 
 #include "AcCore/AcClientRuleProfile.h"
 #include "AcWorldSet.h"
+#include "Util/AcSeasonVegetation.h"
 
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Misc/CString.h"
 
 // Dark Destiny numbers its copy of retail Setup 0x02000xxx / 0x02001xxx as 0x02002xxx / 0x02003xxx.
 static constexpr uint32 DarkDestinySetupOffset = 0x2000;
+
+namespace
+{
+	struct FSpringTree
+	{
+		uint32 SetupId;
+		FName MeshName;
+		FVector Scale;
+	};
+}
+
+static const FSpringTree* FindSpringTree(uint32 SetupId)
+{
+	// Fit in the mesh's local axes. The later twin trunks grew much wider, and two very
+	// different early silhouettes now share the small twin. Keep the placement's own scale.
+	static const FSpringTree Trees[] = {
+		{0x02002251, TEXT("temperate-twin-trunk-broadleaf"), FVector(0.38, 0.38, 0.66)},
+		{0x020022D7, TEXT("temperate-small-twin-broadleaf"), FVector(0.44, 0.44, 0.69)},
+		{0x020022DC, TEXT("temperate-small-twin-broadleaf"), FVector(0.74, 0.74, 2.10)},
+		{0x0200262B, TEXT("temperate-autumn-birch"), FVector::OneVector},
+		{0x0200262C, TEXT("temperate-green-birch"), FVector::OneVector},
+	};
+	for (const FSpringTree& Tree : Trees)
+	{
+		if (Tree.SetupId == SetupId)
+		{
+			return &Tree;
+		}
+	}
+	return nullptr;
+}
 
 uint32 AcDarkDestinyScenery::FindRetailSetup(uint32 SetupId)
 {
@@ -35,7 +69,28 @@ uint32 AcDarkDestinyScenery::FindRetailSetup(uint32 SetupId)
 	case 0x02003063: case 0x02003064:
 		return SetupId - DarkDestinySetupOffset;
 	default:
-		return 0;
+		return FindSpringTree(SetupId) ? SetupId - DarkDestinySetupOffset : 0;
+	}
+}
+
+void AcDarkDestinyScenery::ApplySpringTree(uint32 SetupId, UInstancedStaticMeshComponent& Component,
+	TArrayView<FTransform> VisualTransforms)
+{
+	const FSpringTree* Tree = FindSpringTree(SetupId);
+	const UStaticMesh* Mesh = Component.GetStaticMesh();
+	// PresentationSetup identifies the mapping even in Classic and when a remaster fails to
+	// load. Only the auditioned asset gets the fit. A fallback keeps its native dimensions.
+	if (!Tree || !Mesh || Mesh->GetFName() != Tree->MeshName)
+	{
+		return;
+	}
+	if (Component.GetInstanceCount() == 0)
+	{
+		Component.SetCustomPrimitiveDataFloat(AcSeasonVegetation::SpringPaletteIndex, 1.0f);
+	}
+	for (FTransform& Transform : VisualTransforms)
+	{
+		Transform.MultiplyScale3D(Tree->Scale);
 	}
 }
 
@@ -61,7 +116,6 @@ uint32 AcDarkDestinyScenery::PresentationSetup(uint32 SetupId)
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
-#include "Util/AcSeasonVegetation.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDarkDestinySceneryTest, "Mattekar.WorldArt.DarkDestinyScenery",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -71,13 +125,36 @@ bool FAcDarkDestinySceneryTest::RunTest(const FString&)
 	using namespace AcDarkDestinyScenery;
 	TestEqual(TEXT("fir maps to retail"), FindRetailSetup(0x020022D3), 0x020002D3u);
 	TestEqual(TEXT("second Setup page maps to retail"), FindRetailSetup(0x02003063), 0x02001063u);
-	TestEqual(TEXT("recoloured broadleaf keeps its own art"), FindRetailSetup(0x02002246), 0u);
+	TestEqual(TEXT("flowering shrub keeps its own art"), FindRetailSetup(0x02002246), 0u);
+	TestEqual(TEXT("small flowering shrub keeps its own art"), FindRetailSetup(0x02002240), 0u);
 	TestEqual(TEXT("flowering bush keeps its own art"), FindRetailSetup(0x020027A3), 0u);
 	TestEqual(TEXT("retail Setup is not remapped"), FindRetailSetup(0x020002D3), 0u);
 	TestTrue(TEXT("mapped fir keeps the winter response"),
 		AcSeasonVegetation::IsWinterResponsiveScenery(FindRetailSetup(0x020022D3)));
 	TestTrue(TEXT("mapped green broadleaf gains the winter response"),
 		AcSeasonVegetation::IsWinterResponsiveScenery(FindRetailSetup(0x020022F2)));
+	TestTrue(TEXT("pinned birch keeps winter cover"),
+		AcSeasonVegetation::IsWinterResponsiveScenery(FindRetailSetup(0x0200262B)));
+
+	UInstancedStaticMeshComponent* Trees = NewObject<UInstancedStaticMeshComponent>();
+	Trees->NumCustomDataFloats = 3;
+	const FVector Anchor(110.0, 205.0, 50.0);
+	FTransform Visual(FQuat::Identity, Anchor, FVector(0.8));
+	const TArrayView<FTransform> Batch(&Visual, 1);
+	Trees->SetStaticMesh(NewObject<UStaticMesh>(Trees));
+	ApplySpringTree(0x020022D7, *Trees, Batch);
+	TestTrue(TEXT("native fallback keeps placement size"), Visual.GetScale3D().Equals(FVector(0.8)));
+	Trees->SetStaticMesh(NewObject<UStaticMesh>(Trees, TEXT("temperate-small-twin-broadleaf")));
+	ApplySpringTree(0x020002D7, *Trees, Batch);
+	TestTrue(TEXT("retail and fallback leave palette alone"), Trees->GetCustomPrimitiveData().Data.IsEmpty());
+	ApplySpringTree(0x020022D7, *Trees, Batch);
+	const TArray<float>& PrimitiveData = Trees->GetCustomPrimitiveData().Data;
+	constexpr int32 Palette = AcSeasonVegetation::SpringPaletteIndex;
+	TestTrue(TEXT("early twin pins spring independently of the season"),
+		PrimitiveData.IsValidIndex(Palette) && PrimitiveData[Palette] == 1.0f);
+	TestTrue(TEXT("fit keeps the root and narrows the crown"),
+		Visual.GetTranslation().Equals(Anchor) && Visual.GetScale3D().X < 0.8);
+	TestEqual(TEXT("no new instance floats"), Trees->NumCustomDataFloats, 3);
 
 	TestTrue(TEXT("Dark Destiny 1.3"), IsDarkDestinySource(TEXT("10086-10009-10002")));
 	TestFalse(TEXT("retail"), IsDarkDestinySource(TEXT("2072-982-994")));

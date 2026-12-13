@@ -17,6 +17,17 @@ class UMaterialInterface;
 class UMeshComponent;
 class UStaticMesh;
 
+/** Cached terrain control and coverage planes for the streamed environment. */
+struct FAcEnvironmentSurfaceSemanticTile
+{
+	TArray<uint8> IndexPlane;
+	TArray<uint8> WeightPlane;
+	TArray<uint8> CoveragePlane;
+	uint64 LastUseSerial = 0;
+	bool bValid = false;
+	bool bCoverageRecordPresent = false;
+};
+
 namespace AcSurfaceTier
 {
 	/** On a component whose own MIDs (not surface-weather wrappers) follow the surface shader tier:

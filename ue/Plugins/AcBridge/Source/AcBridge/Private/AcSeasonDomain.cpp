@@ -5,6 +5,8 @@
 #include "AcBridgeSubsystem.h"
 #include "AcInstallRelease.h"
 #include "AcLegacyViewDomain.h"
+#include "AcPresentationFrame.h"
+#include "AcSeasonAssets.h"
 #include "AcWorldStreamerHelpers.h"
 #include "MattekarGpuCrashDiagnostics.h"
 #include "MattekarPlayerSettings.h"
@@ -23,7 +25,7 @@
 // a player's own setting (ini, command line, console) always wins.
 static TAutoConsoleVariable<int32> CVarSeasonsAvailable(
 	TEXT("ac.Seasons.Available"), 0,
-	TEXT("Offer seasons (ADR 0062): 1 shows the Winter option and lets it apply, 0 hides it and presents Default ")
+	TEXT("Offer seasons (ADR 0062): 1 shows the Season choice (Off, Winter, Spring), 0 hides it and presents Default ")
 	TEXT("whatever is saved. On by default for the test channel and in the editor."),
 	ECVF_Default);
 
@@ -33,18 +35,27 @@ static TAutoConsoleVariable<int32> CVarSeasonsForceWinter(
 	TEXT("(ignores the setting and World Art; ac.Seasons.Available 0 and Original View still present Default)."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<int32> CVarSeasonsForceSpring(
+	TEXT("ac.Seasons.ForceSpring"), -1,
+	TEXT("Lookdev override of the effective season: -1 follows the setting, 0 forces Default, 1 forces Spring ")
+	TEXT("(takes precedence over ac.Seasons.ForceWinter; ac.Seasons.Available 0 and Original View still present ")
+	TEXT("Default)."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarSeasonsGrade(
 	TEXT("ac.Seasons.Grade"), 1.0f,
-	TEXT("How much of winter's light applies while Winter is effective (#7939): the winter grade and the cool, ")
-	TEXT("lifted sky ambient. 1 is the authored look, 0 leaves the light as in Default (lookdev A/B)."),
+	TEXT("How much seasonal light applies: winter grade and sky fill, or spring daylight fill. ")
+	TEXT("1 is the authored look, 0 leaves the light as in Default (lookdev A/B)."),
 	ECVF_Default);
 
 static TAutoConsoleVariable<float> CVarSeasonsEaseSeconds(
 	TEXT("ac.Seasons.EaseSeconds"), 4.0f,
-	TEXT("How long the world takes to ease into or out of Winter after a live toggle (ADR 0062 section 8); 0 snaps."),
+	TEXT("How long the world takes to ease into or out of a season after a live toggle, or to hand Winter over to ")
+	TEXT("Spring and back (ADR 0062 section 8); 0 snaps."),
 	ECVF_Default);
 
 static const FName SeasonWinterParameter(TEXT("SeasonWinter"));
+static const FName SeasonSpringParameter(TEXT("SeasonSpring"));
 
 // Winter's light at full grade: the sky ambient turned to the blue of a clear winter sky and lifted for the light
 // snow throws back, so snow in a cast shadow reads blue and bright rather than grey. Far less at night, when moonlit
@@ -54,6 +65,10 @@ static const FLinearColor WinterAmbientTint(0.55f, 0.69f, 1.0f);
 static constexpr float WinterAmbientScale = 2.2f;
 static constexpr float WinterAmbientScaleNight = 1.3f;
 
+// Cool light in the shade of the new canopy. Preserve the warm sun, sky and moon.
+static const FLinearColor SpringAmbientTint(0.54f, 0.73f, 1.0f);
+static constexpr float SpringAmbientScale = 2.10f;
+
 bool AcSeason::IsAvailable()
 {
 	return CVarSeasonsAvailable.GetValueOnGameThread() != 0;
@@ -61,17 +76,30 @@ bool AcSeason::IsAvailable()
 
 EAcSeason AcSeason::Resolve(const FAcSeasonInputs& Inputs)
 {
-	if (Inputs.bOriginalView || Inputs.ForceWinter == 0)
+	if (Inputs.bOriginalView || !Inputs.bAvailable)
 	{
 		return EAcSeason::Default;
 	}
+	// A lookdev override of the setting and World Art, never of the availability switch or Original View.
+	if (Inputs.ForceSpring > 0)
+	{
+		return EAcSeason::Spring;
+	}
 	if (Inputs.ForceWinter > 0)
 	{
-		// A lookdev override of the setting and World Art, never of the availability switch.
-		return Inputs.bAvailable ? EAcSeason::Winter : EAcSeason::Default;
+		return EAcSeason::Winter;
 	}
-	return Inputs.bAvailable && Inputs.bWinterSetting && Inputs.bRemasteredWorldArt
-		? EAcSeason::Winter : EAcSeason::Default;
+	if (Inputs.ForceWinter == 0 || Inputs.ForceSpring == 0)
+	{
+		return EAcSeason::Default;
+	}
+	return Inputs.bRemasteredWorldArt ? Inputs.Setting : EAcSeason::Default;
+}
+
+bool AcSeason::CanShowWinter(const FAcSeasonInputs& Inputs)
+{
+	// Original View is not gated: leaving it returns the chosen season on the same frame.
+	return Inputs.bAvailable && (Inputs.bRemasteredWorldArt || Inputs.ForceWinter > 0);
 }
 
 bool AcSeason::ApplyAvailabilityDefault(IConsoleVariable& Variable, const FString& Channel, bool bIsEditor)
@@ -98,6 +126,7 @@ const TCHAR* AcSeason::LexToString(EAcSeason Season)
 	switch (Season)
 	{
 	case EAcSeason::Winter: return TEXT("Winter");
+	case EAcSeason::Spring: return TEXT("Spring");
 	default: return TEXT("Default");
 	}
 }
@@ -108,7 +137,7 @@ void UAcSeasonDomain::Initialize(UAcBridgeSubsystem& Owner)
 	AssetLibrary = Owner.GetDomain<UAcAssetLibrary>();
 	// Registered later (Original View follows the presentation suffix); only its mode is read here.
 	LegacyView = Owner.GetDomain<UAcLegacyViewDomain>();
-	bWinterSetting = UMattekarPlayerSettings::Get()->GetWinterEnabled();
+	SeasonSetting = UMattekarPlayerSettings::Get()->GetSeasonChoice();
 	Publish(GatherInputs());
 	WriteMaterialDriver();
 }
@@ -119,6 +148,7 @@ void UAcSeasonDomain::Deinitialize()
 	Subsystem = nullptr;
 	AssetLibrary = nullptr;
 	LegacyView = nullptr;
+	WinterPreload.Reset();
 	WrittenCollection.Reset();
 	bDriverWritten = false;
 }
@@ -127,6 +157,10 @@ void UAcSeasonDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	bEaseArmed = Ctx.bInWorld;
 	RefreshInputs();
+	if (!WinterPreload.IsRequested() && AcSeason::CanShowWinter(LastInputs))
+	{
+		WinterPreload.Request(AcSeasonAssets::WinterPreloadPaths());
+	}
 	// Out of a world nobody watches the ease, so an unfinished one completes at once.
 	AdvanceEase(bEaseArmed ? Dt : 1.0e6f);
 	WriteMaterialDriver();
@@ -137,16 +171,28 @@ float UAcSeasonDomain::GetTerrainCoverAffinity(uint8 TerrainType) const
 	return EffectiveSeason == EAcSeason::Winter ? AcSeasonTerrainCover::Winter(TerrainType) : 0.0f;
 }
 
-FAcSeasonLightingOverlay UAcSeasonDomain::GetLightingOverlay() const
+FAcSeasonLightingOverlay UAcSeasonDomain::GetLightingOverlay(float RainIntensity) const
 {
 	FAcSeasonLightingOverlay Overlay;
-	const float Grade = GetWinterWeight() * FMath::Clamp(CVarSeasonsGrade.GetValueOnGameThread(), 0.0f, 1.0f);
+	const float Strength = FMath::Clamp(CVarSeasonsGrade.GetValueOnGameThread(), 0.0f, 1.0f);
+	const float Spring = GetSpringWeight() * Strength;
+	if (Spring > 0.0f)
+	{
+		// Wet turf reflects the cool sky. Ease back the extra fill with the
+		// weather domain's settled exterior rain, including through doorways.
+		const float Fill = Spring * (1.0f - 0.65f * FMath::Clamp(RainIntensity, 0.0f, 1.0f));
+		Overlay.AmbientTint = FMath::Lerp(FLinearColor::White, SpringAmbientTint, Fill);
+		Overlay.AmbientScale = FMath::Lerp(1.0f, SpringAmbientScale, Fill);
+		return Overlay;
+	}
+	const float Grade = GetWinterWeight() * Strength;
 	if (Grade <= 0.0f)
 	{
 		return Overlay;
 	}
 	Overlay.GradeStrength = Grade;
 	Overlay.AmbientTint = FMath::Lerp(FLinearColor::White, WinterAmbientTint, Grade);
+	Overlay.AmbientTintNight = Overlay.AmbientTint;
 	Overlay.AmbientScale = FMath::Lerp(1.0f, WinterAmbientScale, Grade);
 	Overlay.AmbientScaleNight = FMath::Lerp(1.0f, WinterAmbientScaleNight, Grade);
 	return Overlay;
@@ -154,7 +200,8 @@ FAcSeasonLightingOverlay UAcSeasonDomain::GetLightingOverlay() const
 
 bool UAcSeasonDomain::IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockWord) const
 {
-	return EffectiveSeason != EAcSeason::Default && AcSeasonTerrainCover::IsSeasonalSnowClimate(false,
+	// Winter only: Spring shares Default's climate exactly.
+	return GetSnowClimateSeason() == EAcSeason::Winter && AcSeasonTerrainCover::IsSeasonalSnowClimate(false,
 		GetTerrainCoverAffinity(TerrainType), IsClimateProtectedLandblock(LandblockWord));
 }
 
@@ -164,9 +211,9 @@ bool UAcSeasonDomain::IsClimateProtectedLandblock(uint32 LandblockWord)
 		AcClimateWeather::IsDesertWeatherArea(LandblockWord);
 }
 
-void UAcSeasonDomain::SetWinterSetting(bool bEnabled)
+void UAcSeasonDomain::SetSeasonSetting(EAcSeason Setting)
 {
-	bWinterSetting = bEnabled;
+	SeasonSetting = Setting;
 	RefreshInputs();
 }
 
@@ -184,11 +231,12 @@ FString UAcSeasonDomain::DescribeStatus() const
 {
 	const FAcSeasonInputs Current = GatherInputs();
 	return FString::Printf(
-		TEXT("seasons setting_winter=%d available=%d original_view=%d remastered_world_art=%d force_winter=%d ")
-		TEXT("target=%s effective=%s winter_weight=%.3f revision=%u mpc=%s"),
-		Current.bWinterSetting ? 1 : 0, Current.bAvailable ? 1 : 0, Current.bOriginalView ? 1 : 0,
-		Current.bRemasteredWorldArt ? 1 : 0, Current.ForceWinter, AcSeason::LexToString(TargetSeason),
-		AcSeason::LexToString(EffectiveSeason), GetWinterWeight(), SeasonRevision,
+		TEXT("seasons setting=%s available=%d original_view=%d remastered_world_art=%d force_winter=%d ")
+		TEXT("force_spring=%d target=%s effective=%s winter_weight=%.3f spring_weight=%.3f revision=%u mpc=%s"),
+		AcSeason::LexToString(Current.Setting), Current.bAvailable ? 1 : 0, Current.bOriginalView ? 1 : 0,
+		Current.bRemasteredWorldArt ? 1 : 0, Current.ForceWinter, Current.ForceSpring,
+		AcSeason::LexToString(TargetSeason), AcSeason::LexToString(EffectiveSeason), GetWinterWeight(),
+		GetSpringWeight(), SeasonRevision,
 		!bDriverWritten ? TEXT("unwritten") : !bDriverParameterFound ? TEXT("missing_parameter")
 			: WrittenCollection.IsValid() ? TEXT("written") : TEXT("stale"));
 }
@@ -196,59 +244,112 @@ FString UAcSeasonDomain::DescribeStatus() const
 FAcSeasonInputs UAcSeasonDomain::GatherInputs() const
 {
 	FAcSeasonInputs Gathered;
-	Gathered.bWinterSetting = bWinterSetting;
+	Gathered.Setting = SeasonSetting;
 	Gathered.bAvailable = AcSeason::IsAvailable();
 	Gathered.bOriginalView = LegacyView && LegacyView->GetNativePresentationMode() != EAcLegacyViewMode::Remastered;
 	Gathered.bRemasteredWorldArt = AssetLibrary && AssetLibrary->GetRequestedWorldArtTerrainRendition() == 2;
 	Gathered.ForceWinter = FMath::Clamp(CVarSeasonsForceWinter.GetValueOnGameThread(), -1, 1);
+	Gathered.ForceSpring = FMath::Clamp(CVarSeasonsForceSpring.GetValueOnGameThread(), -1, 1);
 	return Gathered;
 }
 
 void UAcSeasonDomain::Publish(const FAcSeasonInputs& Gathered)
 {
-	// Only the player's own toggle (the setting, or its lookdev stand-in) eases, and only in a world. Original View,
+	// Only the player's own toggle (the setting, or its lookdev stand-ins) eases, and only in a world. Original View,
 	// the availability switch and the World Art rendition swap the whole presentation, so the season snaps with them:
 	// Original View and Default stay exact from their first frame.
 	const bool bSnap = !bEaseArmed || CVarSeasonsEaseSeconds.GetValueOnGameThread() <= 0.0f ||
 		Gathered.bOriginalView != LastInputs.bOriginalView || Gathered.bAvailable != LastInputs.bAvailable ||
 		Gathered.bRemasteredWorldArt != LastInputs.bRemasteredWorldArt;
+	const EAcSeason PreviousTarget = TargetSeason;
 	LastInputs = Gathered;
 	TargetSeason = AcSeason::Resolve(Gathered);
 	if (bSnap)
 	{
-		EaseProgress = TargetSeason == EAcSeason::Winter ? 1.0f : 0.0f;
-		WinterWeight = EaseProgress;
-		SetEffectiveSeason(TargetSeason);
+		bHandoffPace = false;
+		// The weight first, so a listener reads the snapped weight.
+		EaseProgress = TargetSeason != EAcSeason::Default ? 1.0f : 0.0f;
+		EffectiveWeight = EaseProgress;
+		if (TargetSeason != EffectiveSeason)
+		{
+			// Through Default, so no frame has two seasons' content standing.
+			SetEffectiveSeason(EAcSeason::Default);
+			SetEffectiveSeason(TargetSeason);
+		}
 		return;
 	}
-	if (TargetSeason == EAcSeason::Winter)
+	if (TargetSeason == PreviousTarget)
 	{
-		// Winter's content stands up as the ease starts, so the materials have something to fade in.
-		SetEffectiveSeason(EAcSeason::Winter);
+		return;
 	}
-	else if (EaseProgress == 0.0f)
+	if (EffectiveSeason != TargetSeason && EaseProgress == 0.0f)
 	{
-		// Turned back before the ease took a step: nothing has faded in, so Winter's content comes down at once.
+		// Turned before the ease took a step: nothing has faded in, so the content changes at once (through Default).
 		SetEffectiveSeason(EAcSeason::Default);
+	}
+	// A season handing over to the other one (or turned back to it mid-handoff) runs each half at twice the pace, so
+	// the whole handoff takes one toggle's time; a change to or from Default runs at the toggle's pace, so turning
+	// seasons off mid-handoff simply drains the weight.
+	bHandoffPace = TargetSeason != EAcSeason::Default && EffectiveSeason != EAcSeason::Default &&
+		(EffectiveSeason != TargetSeason || PreviousTarget != EAcSeason::Default);
+	if (EffectiveSeason == EAcSeason::Default && TargetSeason != EAcSeason::Default)
+	{
+		// The incoming season's content stands up as its ease starts, so the materials have something to fade in.
+		EaseProgress = 0.0f;
+		EffectiveWeight = 0.0f;
+		SetEffectiveSeason(TargetSeason);
 	}
 }
 
 void UAcSeasonDomain::AdvanceEase(float DeltaSeconds)
 {
-	const float Goal = TargetSeason == EAcSeason::Winter ? 1.0f : 0.0f;
-	if (EaseProgress == Goal || DeltaSeconds <= 0.0f)
+	float Remaining = FMath::Max(DeltaSeconds, 0.0f);
+	const float FullSeconds = FMath::Max(CVarSeasonsEaseSeconds.GetValueOnGameThread(), UE_KINDA_SMALL_NUMBER);
+	// The outgoing season out, Default for an instant, the incoming one in, then the pace resets: four steps at most.
+	for (int32 Step = 0; Step < 4; ++Step)
 	{
-		return;
+		if (EffectiveSeason == EAcSeason::Default)
+		{
+			if (TargetSeason == EAcSeason::Default)
+			{
+				break;
+			}
+			EaseProgress = 0.0f;
+			EffectiveWeight = 0.0f;
+			SetEffectiveSeason(TargetSeason);
+		}
+		const float Goal = EffectiveSeason == TargetSeason ? 1.0f : 0.0f;
+		if (EaseProgress == Goal)
+		{
+			if (Goal == 0.0f)
+			{
+				// The outgoing season has faded out: only now does its content come down.
+				EffectiveWeight = 0.0f;
+				SetEffectiveSeason(EAcSeason::Default);
+				continue;
+			}
+			bHandoffPace = false;
+			break;
+		}
+		if (Remaining <= 0.0f)
+		{
+			break;
+		}
+		const float Rate = (bHandoffPace ? 2.0f : 1.0f) / FullSeconds;
+		const float Needed = FMath::Abs(Goal - EaseProgress) / Rate;
+		if (Remaining >= Needed)
+		{
+			EaseProgress = Goal;
+			Remaining -= Needed;
+		}
+		else
+		{
+			EaseProgress = FMath::Clamp(EaseProgress + (Goal > EaseProgress ? 1.0f : -1.0f) * Remaining * Rate, 0.0f, 1.0f);
+			Remaining = 0.0f;
+		}
 	}
-	const float Step = DeltaSeconds / FMath::Max(CVarSeasonsEaseSeconds.GetValueOnGameThread(), UE_KINDA_SMALL_NUMBER);
-	EaseProgress = Goal > EaseProgress ? FMath::Min(EaseProgress + Step, Goal) : FMath::Max(EaseProgress - Step, Goal);
-	// Exactly 0 and 1 at the ends, so Default and full Winter are the snapped values.
-	WinterWeight = EaseProgress * EaseProgress * (3.0f - 2.0f * EaseProgress);
-	if (EaseProgress == 0.0f)
-	{
-		// Winter's content comes down only once its materials have faded out.
-		SetEffectiveSeason(EAcSeason::Default);
-	}
+	// Exactly 0 and 1 at the ends, so Default and a full season are the snapped values.
+	EffectiveWeight = EaseProgress * EaseProgress * (3.0f - 2.0f * EaseProgress);
 }
 
 void UAcSeasonDomain::SetEffectiveSeason(EAcSeason Season)
@@ -267,7 +368,7 @@ void UAcSeasonDomain::SetEffectiveSeason(EAcSeason Season)
 void UAcSeasonDomain::WriteMaterialDriver()
 {
 	// MPC_AcWorld rather than MPC_AcWeather or MPC_AcLighting: the terrain and shared masters already read it, and a
-	// material may read only two collections. This domain is the one writer of SeasonWinter; the subsystem's
+	// material may read only two collections. This domain is the one writer of SeasonWinter and SeasonSpring; the subsystem's
 	// origin rebase owns WorldOriginCm.
 	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
 	UMaterialParameterCollection* Collection = AssetLibrary ? AssetLibrary->WorldOriginMPC.Get() : nullptr;
@@ -285,34 +386,44 @@ void UAcSeasonDomain::WriteMaterialDriverTo(UWorld& World, UMaterialParameterCol
 	{
 		return;
 	}
-	const float Weight = GetWinterWeight();
+	const float Winter = GetWinterWeight();
+	const float Spring = GetSpringWeight();
 	// The world recreates a collection's instance when the collection is loaded, reloaded or edited, and the new
-	// instance holds the asset's default 0. Compare the value the instance holds, not the one last written, so
-	// Winter survives that (it once left a live Winter world with SeasonWinter 0 in every material).
-	float HeldWeight = 0.0f;
-	bDriverParameterFound = Instance->GetScalarParameterValue(SeasonWinterParameter, HeldWeight);
-	if (bDriverParameterFound)
+	// instance holds the asset's default 0. Compare the value the instance holds, not the one last written, so a
+	// season survives that (it once left a live Winter world with SeasonWinter 0 in every material).
+	const bool bWinterFound = WriteMaterialScalar(*Instance, SeasonWinterParameter, Winter);
+	const bool bSpringFound = WriteMaterialScalar(*Instance, SeasonSpringParameter, Spring);
+	bDriverParameterFound = bWinterFound && bSpringFound;
+	const float Weight = FMath::Max(Winter, Spring);
+	const bool bMissing = (!bWinterFound && Winter != 0.0f) || (!bSpringFound && Spring != 0.0f);
+	if (bMissing && (!bDriverWritten || WrittenCollection.Get() != &Collection || WrittenWeight == 0.0f))
 	{
-		if (HeldWeight != Weight)
-		{
-			Instance->SetScalarParameterValue(SeasonWinterParameter, Weight);
-		}
-	}
-	else if (Weight != 0.0f &&
-		(!bDriverWritten || WrittenCollection.Get() != &Collection || WrittenWinterWeight == 0.0f))
-	{
-		UE_LOG(LogAcBridge, Warning, TEXT("Season: MPC_AcWorld has no SeasonWinter; rebuild it "
+		UE_LOG(LogAcBridge, Warning, TEXT("Season: MPC_AcWorld lacks SeasonWinter or SeasonSpring; rebuild it "
 			"(import_assets_authored.build_world_origin_mpc)"));
 	}
 	WrittenCollection = &Collection;
-	WrittenWinterWeight = Weight;
+	WrittenWeight = Weight;
 	bDriverWritten = true;
+}
+
+bool UAcSeasonDomain::WriteMaterialScalar(UMaterialParameterCollectionInstance& Instance, FName Parameter, float Weight)
+{
+	float Held = 0.0f;
+	if (!Instance.GetScalarParameterValue(Parameter, Held))
+	{
+		return false;
+	}
+	if (Held != Weight)
+	{
+		Instance.SetScalarParameterValue(Parameter, Weight);
+	}
+	return true;
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsStatusCommand(
 	TEXT("ac.Seasons.Status"),
-	TEXT("Print the season inputs (setting, ac.Seasons.Available, Original View, World Art, ForceWinter), the ")
-	TEXT("effective season and its revision (ADR 0062)."),
+	TEXT("Print the season inputs (setting, ac.Seasons.Available, Original View, World Art, ForceWinter, ")
+	TEXT("ForceSpring), the effective season, its weights and its revision (ADR 0062)."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
 		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
 		{

@@ -15,26 +15,32 @@ internal static partial class RuntimeContentArchive
 {
     // One export owns these successful encodings. Failed descriptors never publish partial records,
     // and a failed encoding is not cached. Shared payload arrays are immutable after construction.
+    // Shared by the corpus's parallel Setup bakes: a clip or part mesh is a pure function of its DID,
+    // so two threads that race to encode one store identical bytes. The reuse counts only feed the log.
     private sealed class RigidExportCache
     {
-        public readonly Dictionary<uint, byte[]> Clips = new();
-        public readonly Dictionary<uint, (byte[] Payload, int Triangles, SortedSet<uint> Surfaces)> Meshes = new();
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<uint, byte[]> Clips = new();
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (byte[] Payload, int Triangles, SortedSet<uint> Surfaces)> Meshes = new();
         public int ClipReuses;
         public int MeshReuses;
         public long ReusedPayloadBytes;
+
+        public void CountReuse(ref int counter, int bytes)
+        {
+            Interlocked.Increment(ref counter);
+            Interlocked.Add(ref ReusedPayloadBytes, bytes);
+        }
     }
 
     private static byte[] EncodeRigidClip(uint animationId, DatAnimation animation, RigidExportCache? cache)
     {
         if (cache is not null && cache.Clips.TryGetValue(animationId, out var cached))
         {
-            ++cache.ClipReuses;
-            cache.ReusedPayloadBytes += cached.Length;
+            cache.CountReuse(ref cache.ClipReuses, cached.Length);
             return cached;
         }
         var payload = BuildRigidAnimationClipPayload(animationId, animation);
-        cache?.Clips.Add(animationId, payload);
-        return payload;
+        return cache is null ? payload : cache.Clips.GetOrAdd(animationId, payload);
     }
 
     internal static int ExportRigidAnimation(
@@ -181,6 +187,7 @@ internal static partial class RuntimeContentArchive
         // caches (not just the record-level byKey dedup) are what keep the textured corpus affordable.
         var boundSurfaces = new HashSet<uint>();
         var boundTextures = new HashSet<(uint SourceId, uint Variant)>();
+        var surfaceOrder = new List<uint>();
         var setups = 0;
         var skippedNoAnimation = 0;
         var skippedNoParts = 0;
@@ -191,122 +198,55 @@ internal static partial class RuntimeContentArchive
         var alternateTables = 0;
         var alternateOnlyAnims = 0;
         long triangles = 0;
-        foreach (var setupId in setupIds)
+        // Each Setup bakes on its own (issue #8044), and the results merge in Setup order, so the
+        // counts, the surface order and the archive are what a serial loop gives. Every record is
+        // keyed by (kind, DID, variant) and a pure function of that key, so first-wins is order-free.
+        foreach (var rig in ParallelExport.Map(setupIds.ToArray(), setupId => BakeCorpusSetup(setupId, tableMap, encoded)))
         {
-            DatSetup setup;
-            try { setup = Dats.Portal.Get<DatSetup>(setupId); }
-            catch (Exception) { ++skippedNoAnimation; continue; }
-
-            uint tableId = 0;
-            var motions = new List<(uint key, List<DatAnimData> anims, bool looping)>();
-            IReadOnlyDictionary<uint, uint> authoritativeAnims = new SortedDictionary<uint, uint>();
-            if (Exporter.TryResolveRuntimeIdle(setupId, setup, tableMap.Primary,
-                    out tableId, out _, out var table, out var idle))
-            {
-                // The normalized idle is the spawn/preview carrier. Live playback resolves raw DIDs;
-                // semantic stance/motion descriptors have no runtime consumer.
-                motions.Add((RuntimeSkeletalCorpusIdleKey, idle!.Anims.ToList(), true));
-                // A2e: every raw animation the setup's tables can render authoritatively
-                // (playback_anim_id channel) -- the idle's table first, then each alternate table the
-                // server pairs this setup with (#1731), so an NPC's or a player's own clips both bind.
-                var sources = new List<(uint Table, IEnumerable<uint> Anims)>
-                {
-                    (tableId, Exporter.BuildAuthoritativeAnimSet(table!)),
-                };
-                if (tableMap.Alternates.TryGetValue(setupId, out var alternates))
-                    foreach (var alternateId in alternates)
-                    {
-                        if (alternateId == tableId || !Dats.Portal.Contains(alternateId))
-                            continue;
-                        DatMotionTable alternate;
-                        try { alternate = Dats.Portal.Get<DatMotionTable>(alternateId); }
-                        catch (Exception) { continue; }
-                        sources.Add((alternateId, Exporter.BuildAuthoritativeAnimSet(alternate)));
-                        ++alternateTables;
-                    }
-                var union = Exporter.UnionAuthoritativeAnims(sources);
-                alternateOnlyAnims += union.Count(kv => kv.Value != tableId);
-                authoritativeAnims = union;
-            }
-
-            // Retail PartArray initialization auto-plays Setup.DefaultAnimation even when the Setup has no
-            // motion table. Bake that clip under a reserved runtime key so static world placements such as
-            // birds, flags, and waterwheels can opt into animation while ordinary scenery remains instanced.
-            if ((setup.DefaultAnimation >> 24) == 0x03 &&
-                Dats.Portal.Contains(setup.DefaultAnimation))
-            {
-                motions.Add((RuntimeSkeletalCorpusDefaultAnimationKey,
-                    new List<DatAnimData>
-                    {
-                        Exporter.MakeAnimData(setup.DefaultAnimation, 0, -1, DefaultAnimationFps),
-                    },
-                    looping: true));
-                // A live object with this Setup publishes the default clip as its playback cursor, so it
-                // also needs the raw descriptor its tables would have given it (#3380): a Setup with no
-                // motion table otherwise stays a static mirror. Table 0 when no table reaches it.
-                authoritativeAnims = Exporter.WithDefaultAnimation(authoritativeAnims, setup.DefaultAnimation);
-            }
-            if (motions.Count == 0)
-            {
-                ++skippedNoAnimation;
-                continue;
-            }
-            var setupRecords = new List<RuntimeContentRecord>();
-            int meshCount;
-            long tri;
-            int motionCount;
-            int authoritativeCount;
-            SortedSet<uint> surfaceIds;
-            try
-            {
-                if (!TryAppendSetupRig(setup, setupId, tableId, motions, authoritativeAnims,
-                        setupRecords, out meshCount, out tri, out motionCount,
-                        out authoritativeCount, out surfaceIds, encoded))
-                {
-                    ++skippedNoParts;
-                    continue;
-                }
-            }
-            catch (InvalidDataException)
-            {
-                // A malformed rig for this Setup (bad scale) -- skip and count it, exactly as the static
-                // corpus drops degenerate setups. Malformed individual motions are dropped per-motion
-                // inside TryAppendSetupRig, not here.
-                ++skippedNoParts;
-                continue;
-            }
-            triangles += tri;
-            totalMotions += motionCount;
-            totalAuthoritative += authoritativeCount;
-            foreach (var record in setupRecords)
+            alternateTables += rig.AlternateTables;
+            alternateOnlyAnims += rig.AlternateOnlyAnims;
+            if (rig.Outcome == CorpusSetupOutcome.NoAnimation) { ++skippedNoAnimation; continue; }
+            if (rig.Outcome == CorpusSetupOutcome.NoParts) { ++skippedNoParts; continue; }
+            triangles += rig.Triangles;
+            totalMotions += rig.Motions;
+            totalAuthoritative += rig.Authoritative;
+            foreach (var record in rig.Records)
                 byKey.TryAdd(((ushort)record.Kind, record.SourceId, record.Variant), record);
-            foreach (var surfaceId in surfaceIds)
-            {
-                if (!boundSurfaces.Add(surfaceId))
-                    continue;
-                RuntimeMaterialBindingDefinition binding = RuntimeMaterialBindingCodec.Build(surfaceId);
-                byKey.TryAdd(((ushort)RuntimeContentKind.MaterialBinding, surfaceId, 0u),
-                    new RuntimeContentRecord(RuntimeContentKind.MaterialBinding, surfaceId, 0, binding.Payload));
-                if (binding.TextureSourceId == 0)
-                    continue;
-                ++texturedBindings;
-                var textureKey = (binding.TextureSourceId, binding.TextureVariant);
-                if (!boundTextures.Add(textureKey))
-                    continue;
-                byKey.TryAdd(((ushort)RuntimeContentKind.Texture2D, binding.TextureSourceId, binding.TextureVariant),
-                    EncodeBoundTexture(binding));
-                // A2b-2b: pair a palette index buffer with the flattened ACTX for palette-indexed
-                // surfaces, so the runtime can recolor the rig to a live composed palette. Absent for
-                // unpaletted/solid surfaces (they keep the flattened ACTX).
-                RuntimeContentRecord? indexMap = EncodePaletteIndexMap(binding);
-                if (indexMap != null)
-                {
-                    ++paletteIndexMaps;
-                    byKey.TryAdd(((ushort)RuntimeContentKind.PaletteIndex, binding.TextureSourceId, binding.TextureVariant),
-                        indexMap);
-                }
-            }
+            foreach (var surfaceId in rig.Surfaces)
+                if (boundSurfaces.Add(surfaceId))
+                    surfaceOrder.Add(surfaceId);
             ++setups;
+        }
+
+        // The surface closure: bind every surface, then encode each distinct texture once (first
+        // binding to reach it wins, as before), both fanned out.
+        var bindings = ParallelExport.Map(surfaceOrder, RuntimeMaterialBindingCodec.Build);
+        var newTextures = new List<RuntimeMaterialBindingDefinition>();
+        for (var index = 0; index < surfaceOrder.Count; ++index)
+        {
+            var surfaceId = surfaceOrder[index];
+            var binding = bindings[index];
+            byKey.TryAdd(((ushort)RuntimeContentKind.MaterialBinding, surfaceId, 0u),
+                new RuntimeContentRecord(RuntimeContentKind.MaterialBinding, surfaceId, 0, binding.Payload));
+            if (binding.TextureSourceId == 0)
+                continue;
+            ++texturedBindings;
+            if (boundTextures.Add((binding.TextureSourceId, binding.TextureVariant)))
+                newTextures.Add(binding);
+        }
+        // A2b-2b: pair a palette index buffer with the flattened ACTX for palette-indexed surfaces, so
+        // the runtime can recolor the rig to a live composed palette. Absent for unpaletted/solid
+        // surfaces (they keep the flattened ACTX).
+        var encodedTextures = ParallelExport.Map(newTextures,
+            binding => (Texture: EncodeBoundTexture(binding), IndexMap: EncodePaletteIndexMap(binding)));
+        for (var index = 0; index < newTextures.Count; ++index)
+        {
+            var (sourceId, variant) = (newTextures[index].TextureSourceId, newTextures[index].TextureVariant);
+            byKey.TryAdd(((ushort)RuntimeContentKind.Texture2D, sourceId, variant), encodedTextures[index].Texture);
+            if (encodedTextures[index].IndexMap is not { } indexMap)
+                continue;
+            ++paletteIndexMaps;
+            byKey.TryAdd(((ushort)RuntimeContentKind.PaletteIndex, sourceId, variant), indexMap);
         }
         if (setups == 0)
             throw new InvalidDataException("no skeletal Setup produced a runtime rig");
@@ -338,6 +278,94 @@ internal static partial class RuntimeContentArchive
                           $"meshes={encoded.Meshes.Count} mesh_reuses={encoded.MeshReuses} " +
                           $"reused_payload_bytes={encoded.ReusedPayloadBytes} elapsed_ms={started.ElapsedMilliseconds}");
         return 0;
+    }
+
+    private enum CorpusSetupOutcome { Baked, NoAnimation, NoParts }
+
+    private sealed record CorpusSetupRig(
+        CorpusSetupOutcome Outcome, List<RuntimeContentRecord> Records, SortedSet<uint> Surfaces,
+        long Triangles, int Motions, int Authoritative, int AlternateTables, int AlternateOnlyAnims);
+
+    /// <summary>One Setup's rig for the corpus: its records and part surfaces, or why it is skipped.</summary>
+    private static CorpusSetupRig BakeCorpusSetup(uint setupId, RuntimeSkeletalTableMap tableMap,
+                                                  RigidExportCache encoded)
+    {
+        int alternateTables = 0, alternateOnlyAnims = 0;
+        CorpusSetupRig Skip(CorpusSetupOutcome outcome) =>
+            new(outcome, new List<RuntimeContentRecord>(), new SortedSet<uint>(), 0, 0, 0,
+                alternateTables, alternateOnlyAnims);
+        DatSetup setup;
+        try { setup = Dats.Portal.Get<DatSetup>(setupId); }
+        catch (Exception) { return Skip(CorpusSetupOutcome.NoAnimation); }
+
+        uint tableId = 0;
+        var motions = new List<(uint key, List<DatAnimData> anims, bool looping)>();
+        IReadOnlyDictionary<uint, uint> authoritativeAnims = new SortedDictionary<uint, uint>();
+        if (Exporter.TryResolveRuntimeIdle(setupId, setup, tableMap.Primary,
+                out tableId, out _, out var table, out var idle))
+        {
+            // The normalized idle is the spawn/preview carrier. Live playback resolves raw DIDs;
+            // semantic stance/motion descriptors have no runtime consumer.
+            motions.Add((RuntimeSkeletalCorpusIdleKey, idle!.Anims.ToList(), true));
+            // A2e: every raw animation the setup's tables can render authoritatively
+            // (playback_anim_id channel) -- the idle's table first, then each alternate table the
+            // server pairs this setup with (#1731), so an NPC's or a player's own clips both bind.
+            var sources = new List<(uint Table, IEnumerable<uint> Anims)>
+            {
+                (tableId, Exporter.BuildAuthoritativeAnimSet(table!)),
+            };
+            if (tableMap.Alternates.TryGetValue(setupId, out var alternates))
+                foreach (var alternateId in alternates)
+                {
+                    if (alternateId == tableId || !Dats.Portal.Contains(alternateId))
+                        continue;
+                    DatMotionTable alternate;
+                    try { alternate = Dats.Portal.Get<DatMotionTable>(alternateId); }
+                    catch (Exception) { continue; }
+                    sources.Add((alternateId, Exporter.BuildAuthoritativeAnimSet(alternate)));
+                    ++alternateTables;
+                }
+            var union = Exporter.UnionAuthoritativeAnims(sources);
+            alternateOnlyAnims += union.Count(kv => kv.Value != tableId);
+            authoritativeAnims = union;
+        }
+
+        // Retail PartArray initialization auto-plays Setup.DefaultAnimation even when the Setup has no
+        // motion table. Bake that clip under a reserved runtime key so static world placements such as
+        // birds, flags, and waterwheels can opt into animation while ordinary scenery remains instanced.
+        if ((setup.DefaultAnimation >> 24) == 0x03 &&
+            Dats.Portal.Contains(setup.DefaultAnimation))
+        {
+            motions.Add((RuntimeSkeletalCorpusDefaultAnimationKey,
+                new List<DatAnimData>
+                {
+                    Exporter.MakeAnimData(setup.DefaultAnimation, 0, -1, DefaultAnimationFps),
+                },
+                looping: true));
+            // A live object with this Setup publishes the default clip as its playback cursor, so it
+            // also needs the raw descriptor its tables would have given it (#3380): a Setup with no
+            // motion table otherwise stays a static mirror. Table 0 when no table reaches it.
+            authoritativeAnims = Exporter.WithDefaultAnimation(authoritativeAnims, setup.DefaultAnimation);
+        }
+        if (motions.Count == 0)
+            return Skip(CorpusSetupOutcome.NoAnimation);
+        var setupRecords = new List<RuntimeContentRecord>();
+        try
+        {
+            if (!TryAppendSetupRig(setup, setupId, tableId, motions, authoritativeAnims,
+                    setupRecords, out _, out var tri, out var motionCount,
+                    out var authoritativeCount, out var surfaceIds, encoded))
+                return Skip(CorpusSetupOutcome.NoParts);
+            return new CorpusSetupRig(CorpusSetupOutcome.Baked, setupRecords, surfaceIds, tri, motionCount,
+                authoritativeCount, alternateTables, alternateOnlyAnims);
+        }
+        catch (InvalidDataException)
+        {
+            // A malformed rig for this Setup (bad scale) -- skip and count it, exactly as the static
+            // corpus drops degenerate setups. Malformed individual motions are dropped per-motion
+            // inside TryAppendSetupRig, not here.
+            return Skip(CorpusSetupOutcome.NoParts);
+        }
     }
 
     // Append one Setup's rig records (per-part ACSM meshes, one ACAN cycle per motion keyed by its real
@@ -373,13 +401,11 @@ internal static partial class RuntimeContentArchive
                 {
                     var payload = BuildStaticMeshPayload(
                         gfxId, out _, out var tri, out _, out _, out var surfaces);
-                    mesh = (payload, tri, surfaces);
-                    encoded.Meshes.Add(gfxId, mesh);
+                    mesh = encoded.Meshes.GetOrAdd(gfxId, (payload, tri, surfaces));
                 }
                 else
                 {
-                    ++encoded.MeshReuses;
-                    encoded.ReusedPayloadBytes += mesh.Payload.Length;
+                    encoded.CountReuse(ref encoded.MeshReuses, mesh.Payload.Length);
                 }
                 triangleCount += mesh.Triangles;
                 meshRecords.Add(new RuntimeContentRecord(RuntimeContentKind.StaticMesh, gfxId, 0, mesh.Payload));

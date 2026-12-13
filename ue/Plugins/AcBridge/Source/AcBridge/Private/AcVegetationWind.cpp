@@ -1,5 +1,6 @@
 #include "AcVegetationWind.h"
 #include "AcBridgeLog.h"
+#include "AcSeasonAssets.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -41,7 +42,9 @@ static TAutoConsoleVariable<float> CVarGroundCoverWindRadius(
 
 EClass ClassifyWorldArt(const FString& MeshPath)
 {
-	if (MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")))
+	// The fitted crown shares the TemperateCorner apple's wind radius and seasonal shadow refresh.
+	if (MeshPath == AcSeasonAssets::AppleBlossomMesh ||
+		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")))
 	{
 		return EClass::GroundCover;
 	}
@@ -363,6 +366,9 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 			Name, Name, Name);
 	};
 	TestTrue(TEXT("fir"), ClassifyWorldArt(Corner(TEXT("temperate-green-fir"))) == EClass::Tree);
+	const EClass Apple = ClassifyWorldArt(Corner(TEXT("yaraq-apple-tree")));
+	TestTrue(TEXT("Blossom is tracked with the same wind budget as its apple"),
+		Apple != EClass::None && ClassifyWorldArt(AcSeasonAssets::AppleBlossomMesh) == Apple);
 	TestTrue(TEXT("any sapling"), ClassifyWorldArt(Corner(TEXT("snow-laden-large-sapling"))) == EClass::Tree);
 	TestTrue(TEXT("broadleaf tree"), ClassifyWorldArt(Corner(TEXT("temperate-open-broadleaf-tree"))) == EClass::Tree);
 	TestTrue(TEXT("bent evergreen uses canopy wind"),

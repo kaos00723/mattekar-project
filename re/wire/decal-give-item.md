@@ -51,6 +51,11 @@ remain errors. Both native session and sidecar must be rebuilt for v12.
 The matching v12 native session and sidecar passed the same three public calls
 under a temporary headless Development probe. Server messages and the recipient's
 independent inventory reads confirmed two Apples, four Apples and the empty Sack.
-The source-stack update also reset the selected amount to four. Native waits for
-its ordinary inventory completion before replying on the pipe; identical call
-latency to stock was not established. The temporary probe was removed afterward.
+The source-stack update also reset the selected amount to four. The temporary
+probe was removed afterward.
+
+Like stock, the native session answers the pipe with success once it has sent the
+request's first action (#8069), so the plugin's thread never waits on the server.
+The inventory request itself stays pending until the server's remove or stack
+update completes it, or a wield continues after its stow; a later server refusal
+reaches the plugin only through the ordinary inventory events, as on stock.

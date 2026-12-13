@@ -2,10 +2,13 @@
 #include "AcInstancedLod.h"
 // Placement streaming: packed-bin parsing/caching plus scene-object and scenery realization for active landblocks.
 #include "AcHoltburgInteriors.h"
+#include "AcHoltburgFixtureComponent.h"
 
 #include "AcWorldStreamer.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcWinterRoofSnow.h"
+#include "AcVegetationWind.h"
+#include "AcVegetationWindDomain.h"
 #include "AcDatMesh.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcWorldSet.h"
@@ -1119,7 +1122,11 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			}
 		}
 		// After every owner above has begun dressing it: the slab waits for the dressing to settle.
-		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated)
+		// A candle replaced by a lantern has no matching shell. Its wax tray
+		// crosses the new panes and its tip floats above the hood. Decide here
+		// even if the fixture streams in after the slab would have settled.
+		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated &&
+			!UAcHoltburgFixtureComponent::ReplacesCandle(P.ModelId, ObjectCell))
 		{
 			WinterRoofSnow->Register(*Actor, WinterAffinity, HashCombine(LandblockWord, GetTypeHash(P.AcPos)));
 		}
@@ -1342,6 +1349,16 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				/*SnowBindingClass=*/1, 0, 0, 0,
 				/*InstanceKey=*/bVolcanicDeadTree ? PresentationModelId : 0);
 			ApplyVolcanicDeadTreeMaterial(Hism, LandblockWord, PresentationModelId);
+			if (AcSeasonVegetation::IsGroundFlower(PresentationModelId))
+			{
+				Hism->SetCustomPrimitiveDataFloat(AcSeasonVegetation::GroundFlowerPrimitiveData, 1.0f);
+				// Authored plants already participate in seasonal shadow refresh. The
+				// runtime flower cards need the same refresh, without enabling wind.
+				if (VegetationWind && AcVegetationWind::ClassifyWorldArt(MeshAsset->GetPathName()) == AcVegetationWind::EClass::None)
+				{
+					VegetationWind->AddGroundCover(*Hism, false);
+				}
+			}
 			// Scenery is presentation-only for character physics, but trees and other large
 			// placements must occlude the third-person camera just as they do in acclient.
 			// The camera trace rejects translucent faces, so transparent scenery sections do
@@ -1374,12 +1391,24 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			CustomData.Add(Placement.PlacementId != 0 ? 1.0f : 0.0f);
 			if (Hism->NumCustomDataFloats > AcSandstoneVariation::InstanceDataIndex)
 			{
-				CustomData.Add(AcSandstoneVariation::IsSupported(PresentationModelId) ? static_cast<float>(AcSandstoneVariation::PlacementSeed(
-					PresentationModelId, AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Placement.AcPos)))
-					: SampleWinterCover(LandblockWord, Placement.AcPos));
+				if (AcSandstoneVariation::IsSupported(PresentationModelId))
+				{
+					CustomData.Add(static_cast<float>(AcSandstoneVariation::PlacementSeed(PresentationModelId,
+						AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Placement.AcPos))));
+				}
+				else
+				{
+					CustomData.Add(AcSeasonVegetation::IsDustedConifer(PresentationModelId)
+						? SampleWinterLoad(LandblockWord, Placement.AcPos)
+						: SampleWinterCover(LandblockWord, Placement.AcPos));
+				}
 			}
 		}
 		TArray<FTransform> VisualTransforms = Transforms;
+		if (PresentationModelId != Batch.ModelId)
+		{
+			AcDarkDestinyScenery::ApplySpringTree(Batch.ModelId, *Hism, VisualTransforms);
+		}
 		AcVolcanicGeyser::FitInstances(*Hism, VisualTransforms);
 		Hism->AddInstances(VisualTransforms, /*bShouldReturnIndices=*/false,
 			/*bWorldSpace=*/true, /*bUpdateNavigation=*/false);

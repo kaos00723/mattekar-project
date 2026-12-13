@@ -7,9 +7,10 @@
 #include "Misc/AutomationTest.h"
 
 // Grassland's and Highlands' pieces take turns between their approved score and two alternate
-// tracks, Forest's between its approved score and four alternates (Music card 104), the generic
-// dungeon's and the hive's between three tracks and Citadel's and Cavern's between four (Music
-// card 105), and the three town cultures' between their approved theme and three more (Music card 109).
+// tracks, Forest's and Desert's between their approved score and four alternates (Music card 104),
+// the generic dungeon's and the hive's between three tracks and Citadel's and Cavern's between
+// four (Music card 105), and the three town cultures' between their approved theme and three more
+// (Music card 109).
 namespace
 {
 	struct FAcRotatingScore
@@ -26,6 +27,7 @@ static constexpr FAcRotatingScore AcRotatingScores[] =
 	{EAcMusicBiome::Grassland, EAcMusicInterior::Dungeon, EAcMusicRotation::Grassland, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Highlands, EAcMusicInterior::Dungeon, EAcMusicRotation::Highlands, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Forest, EAcMusicInterior::Dungeon, EAcMusicRotation::Forest, EAcMusicRegion::Biome},
+	{EAcMusicBiome::Desert, EAcMusicInterior::Dungeon, EAcMusicRotation::Desert, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Interior, EAcMusicInterior::Dungeon, EAcMusicRotation::StoneBelow, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Interior, EAcMusicInterior::Hive, EAcMusicRotation::ResinDark, EAcMusicRegion::Biome},
 	{EAcMusicBiome::Interior, EAcMusicInterior::Citadel, EAcMusicRotation::Citadel, EAcMusicRegion::Biome},
@@ -166,6 +168,11 @@ bool FAcMusicLandscapeTrackGridTest::RunTest(const FString&)
 		{EAcMusicBiome::Forest, Dungeon, NoTown, 2, 4, 4, 62, 50},
 		{EAcMusicBiome::Forest, Dungeon, NoTown, 3, 4, 4, 104, 50},
 		{EAcMusicBiome::Forest, Dungeon, NoTown, 4, 6, 8, 96, 50},
+		{EAcMusicBiome::Desert, Dungeon, NoTown, 0, 6, 8, 80, 50},
+		{EAcMusicBiome::Desert, Dungeon, NoTown, 1, 4, 4, 62, 50},
+		{EAcMusicBiome::Desert, Dungeon, NoTown, 2, 4, 4, 94, 50},
+		{EAcMusicBiome::Desert, Dungeon, NoTown, 3, 3, 4, 68, 50},
+		{EAcMusicBiome::Desert, Dungeon, NoTown, 4, 6, 8, 100, 50},
 		{EAcMusicBiome::Interior, Dungeon, NoTown, 0, 6, 8, 80, 50},
 		{EAcMusicBiome::Interior, Dungeon, NoTown, 1, 3, 4, 56, 50},
 		{EAcMusicBiome::Interior, Dungeon, NoTown, 2, 6, 8, 100, 50},

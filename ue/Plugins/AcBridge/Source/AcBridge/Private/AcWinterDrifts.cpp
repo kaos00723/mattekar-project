@@ -1,12 +1,15 @@
 #include "AcWinterDrifts.h"
 
+#include "AcSeasonAssets.h"
 #include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcHoltburgDetailMesh.h"
 #include "AcTerrainGroundCoverage.h"
+#include "AcTownWearArtifact.h"
 #include "AcWinterDriftMesh.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerTurfDials.h"
 #include "Async/Async.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -82,10 +85,12 @@ static uint32 DriftBlock(FIntPoint Key)
 void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bool bWinter)
 {
 	const bool bHigh = Streamer.Assets && Streamer.Assets->GetSurfaceShaderTier() >= 2;
-	if (!bWinter || bHigh != bRelief)
+	const float TrafficWear = AcWorldStreamerTurf::TrafficWear();
+	if (!bWinter || bHigh != bRelief || TrafficWear != WearStrength)
 	{
 		Reset();
 		bRelief = bHigh;
+		WearStrength = TrafficWear;
 	}
 	if (!bWinter || !Streamer.Subsystem)
 	{
@@ -99,8 +104,7 @@ void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bo
 	if (!bTriedMaterial)
 	{
 		bTriedMaterial = true;
-		if (UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr,
-			TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterDrift.M_WinterDrift")))
+		if (UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterDriftMaterial))
 		{
 			Material = UMaterialInstanceDynamic::Create(Master, this);
 		}
@@ -338,9 +342,9 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 				AcSeasonTerrainCover::Winter(Type) > 0.0f)
 			{
 				Patch.GroundType[I][J] = Type;
-				Patch.Cover[I][J] = Streamer.SampleWinterCover(Word, Position) *
+				Patch.Load[I][J] = Streamer.SampleWinterLoad(Word, Position) *
 					FMath::SmoothStep(0.28f, 0.78f, Cover) * (1.0f - FMath::SmoothStep(0.12f, 0.52f, Road));
-				bCovered |= Patch.Cover[I][J] > 0.0f;
+				bCovered |= Patch.Load[I][J] > 0.0f;
 			}
 		}
 	}
@@ -390,18 +394,37 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 	}
 
 	const TSharedPtr<const FAcTerrainGroundCoverage> Ground = Streamer.FindTerrainGround(Word);
+	const TSharedPtr<const FAcTownWearArtifact> Wear = Streamer.GetTownWear();
 	++InFlight;
 	TWeakObjectPtr<UAcWinterDrifts> WeakThis(this);
-	Async(EAsyncExecution::ThreadPool, [WeakThis, Key, Request = Cell.Request, Patch = MoveTemp(Patch), Ground, Offset]() mutable
+	Async(EAsyncExecution::ThreadPool, [WeakThis, Key, Request = Cell.Request, Patch = MoveTemp(Patch),
+		Ground, Offset, Wear, Word, Strength = WearStrength]() mutable
 	{
-		if (Ground)
+		// The 1.5 m weather grid can skip an entire doorway spur. Sample the
+		// immutable town map at drift vertices on the worker, alongside cuts.
+		const FAcTownWearArtifact::FBlock* Block = Wear ? Wear->Find(Word) : nullptr;
+		const bool bWorn = Block && !Block->Pixels.IsEmpty() && Strength > 0.0f;
+		if (Ground || bWorn)
 		{
-			Patch.Cuts.Reserve((Side + 1) * (Side + 1));
+			constexpr int32 Count = (Side + 1) * (Side + 1);
+			Patch.Cuts.Reserve(Ground ? Count : 0);
+			Patch.TownWear.Reserve(bWorn ? Count : 0);
 			for (int32 J = 0; J <= Side; ++J)
 			{
 				for (int32 I = 0; I <= Side; ++I)
 				{
-					Patch.Cuts.Add(!Ground->Contains(Offset.X + I * (CellCm / Side), -Offset.Y + J * (CellCm / Side)));
+					const double East = Offset.X + I * (CellCm / Side);
+					const double North = -Offset.Y + J * (CellCm / Side);
+					if (Ground)
+					{
+						Patch.Cuts.Add(!Ground->Contains(East, North));
+					}
+					if (bWorn)
+					{
+						// The last vertex lies on the exclusive block boundary.
+						constexpr double Edge = 8.0 * CellCm - 0.01;
+						Patch.TownWear.Add(Strength * Wear->Sample(Word, FMath::Min(East, Edge), FMath::Min(North, Edge)));
+					}
 				}
 			}
 		}

@@ -189,3 +189,16 @@ void AAcPortalRig::KeepWorldWarpOutOfCapture(UMaterialInterface& WarpMaterial)
 	Neutral->SetVectorParameterValue(TEXT("Landing"), FLinearColor::Transparent);
 	Capture->PostProcessSettings.AddBlendable(Neutral, 1.0f);
 }
+
+void AAcPortalRig::KeepSeasonGradeOutOfCapture(UMaterialInterface& GradeMaterial)
+{
+	// The same override as the warp's: at weight one the capture's grade runs at Strength 0, which the grade
+	// returns untouched, whatever the world's season volume holds.
+	UMaterialInstanceDynamic* Neutral = UMaterialInstanceDynamic::Create(&GradeMaterial, this);
+	if (!Neutral || !Capture)
+	{
+		return;
+	}
+	Neutral->SetScalarParameterValue(TEXT("Strength"), 0.0f);
+	Capture->PostProcessSettings.AddBlendable(Neutral, 1.0f);
+}

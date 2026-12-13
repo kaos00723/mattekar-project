@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AcSeasonTypes.h"
 #include "AcSettingsModel.h"
 #include "AcInputBindingStore.h"
 #include "AcUpscalerPolicy.h"
@@ -149,7 +150,8 @@ public:
 	void SetDraftUiScale(float Value);
 	void SetDraftSurfaceDetailEnabled(bool bValue);
 	/** ADR 0062: the Winter choice; like the quality tiers it waits for Apply. */
-	void SetDraftWinterEnabled(bool bValue);
+	/** The Season choice (#8025); clears any preserved unknown token. */
+	void SetDraftSeason(EAcSeason Value);
 	void SetDraftAutoExposureEnabled(bool bValue);
 	void SetDraftDepthOfFieldEnabled(bool bValue);
 	/** #1961: the Brightness exposure offset in stops, clamped; previews at once. */
@@ -364,8 +366,12 @@ private:
 	void ApplyPreviewValues();
 	void ApplyValuesAndRuntime(const FMattekarLocalSettingsValues& Values);
 	void ApplyRuntimeValues();
-	/** The committed values the bridge's domains take: water quality, Surface Detail, Character Detail. */
-	static void ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge);
+	/**
+	 * The committed values the bridge's domains take: water quality, Surface Detail, Character Detail, and the
+	 * committed Season choice (passed in: Apply pushes the draft before saving and must not move the season for a
+	 * choice that never saved).
+	 */
+	static void ApplyBridgeRuntimeValues(UAcBridgeSubsystem& Bridge, EAcSeason CommittedSeason);
 	void ApplyUpscalerPolicy();
 	/** Engine init finished (plugins initialised): take the availability query and apply. */
 	void HandleEngineLoopInitComplete();

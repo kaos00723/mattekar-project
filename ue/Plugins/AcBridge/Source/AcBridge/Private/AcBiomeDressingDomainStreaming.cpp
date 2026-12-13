@@ -14,6 +14,7 @@
 #include "AcVolcanicWallDressing.h"
 #include "AcBiomeAuthoredMotion.h"
 #include "AcBiomeDressingCustomData.h"
+#include "Util/AcSpringAridity.h"
 #include "AcBiomeMotionResolver.h"
 #include "AcBiomeResponsePresentationResolver.h"
 #include "AcBiomeMesoResolver.h"
@@ -249,12 +250,12 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 		UStaticMesh* const ClumpMesh = AcBiomeLawnClumps::Mesh(Group.ClumpVariant);
 		Component->SetStaticMesh(ClumpMesh ? ClumpMesh : Group.Binding->Mesh.Get());
 		ConfigureBiomeGrassSurface(*Component, Group.Binding->SpeciesKey);
-		ConfigureBiomeWinterRole(*Component, Group.Binding->SpeciesKey);
+		const EAcBiomeWinterRole WinterRole = ConfigureBiomeWinterRole(*Component, Group.Binding->SpeciesKey);
 		if (Group.Binding->Material)
 		{
 			Component->SetMaterial(0, Group.Binding->Material);
 		}
-		Component->SetMobility(EComponentMobility::Static);
+		Component->SetMobility(Group.FlowerSlot == INDEX_NONE ? EComponentMobility::Static : EComponentMobility::Movable);
 		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Component->SetGenerateOverlapEvents(false);
 		Component->SetCanEverAffectNavigation(false);
@@ -328,7 +329,9 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 			}
 			if (VegetationWind)
 			{
-				VegetationWind->AddGroundCover(*Component, AcVegetationWind::HasVisibleMotion(Motion.Strength));
+				// Still litter needs vertex offsets for burial inside the same radius as grass.
+				VegetationWind->AddGroundCover(*Component,
+					WinterRole == EAcBiomeWinterRole::Litter || AcVegetationWind::HasVisibleMotion(Motion.Strength));
 			}
 		}
 		PendingBlock->Components.Add(Component);
@@ -365,6 +368,7 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 			PendingBlock.Reset();
 			return;
 		}
+		const EAcBiomeWinterRole WinterRole = ResolveBiomeWinterRole(Group.Binding->SpeciesKey);
 		while (Remaining > 0 && PendingBlock->PlacementIndex < Group.Placements.Num())
 		{
 			const int32 BatchCount = FMath::Min(
@@ -392,9 +396,15 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 				else
 				{
 					CustomData.Add(Placement.FieldTint);
-					// WinterCoverCustomData: the terrain's season cover at the instance root (ADR 0062).
-					CustomData.Add(Streamer ? Streamer->SampleWinterCover(PendingBlock->Landblock,
-						FVector(Placement.LocalXcm * 0.01, Placement.LocalYcm * 0.01, 0.0)) : 0.0f);
+					// WinterCoverCustomData: keep the load above one for grass burial (ADR 0062).
+					const float Load = Streamer ? Streamer->SampleWinterLoad(PendingBlock->Landblock,
+						FVector(Placement.LocalXcm * 0.01, Placement.LocalYcm * 0.01, 0.0)) : 0.0f;
+					CustomData.Add(BiomePathWinterLoad(WinterRole, Load, Placement.FieldWear));
+					// SpringAridityCustomData (#8111).
+					CustomData.Add(Streamer ? Streamer->SampleSpringAridity(
+						(PendingBlock->Landblock >> 8) * AcSpringAridity::BlockMeters + Placement.LocalXcm * 0.01,
+						(PendingBlock->Landblock & 0xff) * AcSpringAridity::BlockMeters + Placement.LocalYcm * 0.01)
+						: 0.0f);
 				}
 			}
 			Component->AddInstances(VisibleTransforms, false, false, false);
@@ -472,6 +482,14 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 			{
 				Staged.MesoComponents.Add(PendingBlock->Components[Index]);
 			}
+			const FGroupPlan& Group = PendingBlock->Groups[Index];
+			if (Group.FlowerSlot != INDEX_NONE)
+			{
+				FCommittedBlock::FFlowerGroup& Flower = Staged.Flowers.AddDefaulted_GetRef();
+				Flower.Component = PendingBlock->Components[Index];
+				Flower.BindingIndex = Group.BindingIndex;
+				Flower.Slot = Group.FlowerSlot;
+			}
 		}
 		Staged.MesoInstances = MoveTemp(PendingBlock->MesoInstances);
 		Staged.ComponentCount = PendingBlock->Components.Num();
@@ -505,6 +523,7 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 		// retry on later frames instead of converting temporary pressure into a permanent block fail.
 		return;
 	}
+	UpdateFlowers(PendingBlock->Landblock, Committed);
 	for (int32 Index = 0; Index < PendingBlock->Components.Num(); ++Index)
 	{
 		if (UInstancedStaticMeshComponent* Component =

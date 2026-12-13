@@ -41,12 +41,12 @@ UStaticMesh* AcFindClassicMesh(UWorld& World, uint32 SetupId, bool& bOutPending)
 	return nullptr;
 }
 
-FString AcStudioDirectory(uint32 SetupId, AcItemStudio::ESide Side, const TMap<uint32, uint32>& Textures)
+FString AcStudioDirectory(uint32 SetupId, AcItemStudio::ESide Side, const TMap<uint32, uint32>& Textures, uint32 Weenie)
 {
 	using AcItemStudio::ESide;
 	if (Side == ESide::Remastered)
 	{
-		return AcItemReplacement::FindMaterialPayload(SetupId, Textures);
+		return AcItemReplacement::FindObjectPayload(SetupId, Weenie, Textures);
 	}
 	const bool bOwnTextures = !AcItemReplacement::HasMaterials(SetupId) ||
 		AcItemReplacement::DrawsTextureSet(Textures, {});
@@ -168,6 +168,7 @@ bool AcApplyRegionMaterials(UWorld& World, uint32 SetupId, const AcItemStudio::F
 	EShaderPlatform ShaderPlatform, FAcStudioStage& Stage, FString& OutError, FString& OutNote, bool& bOutPending)
 {
 	using AcItemStudio::ESide;
+	const uint32 Weenie = AcStudioWeenie(Options);
 	AcFindClassicMesh(World, SetupId, bOutPending);
 	if (bOutPending)
 	{
@@ -265,7 +266,7 @@ bool AcApplyRegionMaterials(UWorld& World, uint32 SetupId, const AcItemStudio::F
 	UStaticMesh* AuthoredMesh = nullptr;
 	for (const ESide Side : {ESide::Remastered, ESide::Candidate})
 	{
-		const FString Directory = AcStudioDirectory(SetupId, Side, Textures);
+		const FString Directory = AcStudioDirectory(SetupId, Side, Textures, Weenie);
 		if (!AuthoredMesh && Owner && !Directory.IsEmpty())
 		{
 			AuthoredMesh = AcItemReplacement::FindMesh(*Owner, Directory);
@@ -310,7 +311,7 @@ bool AcApplyRegionMaterials(UWorld& World, uint32 SetupId, const AcItemStudio::F
 			}
 			continue;
 		}
-		const FString Directory = AcStudioDirectory(SetupId, Actor.Key, Textures);
+		const FString Directory = AcStudioDirectory(SetupId, Actor.Key, Textures, Weenie);
 		const FAcRuntimeStaticMeshData* Payload = AcItemReplacement::FindPayloadMesh(Directory, Options.Lod);
 		const TArray<uint32>* Surfaces = AcItemReplacement::FindPayloadTriangleSurfaces(Directory, Options.Lod);
 		AcItemReplacement::FRegionMap Map;
@@ -364,7 +365,7 @@ bool AcApplyRegionMaterials(UWorld& World, uint32 SetupId, const AcItemStudio::F
 	return true;
 }
 
-bool AcApplyLootPalette(UWorld& World, uint32 SetupId, const FAcLootPalette& Palette,
+bool AcApplyLootPalette(UWorld& World, uint32 SetupId, const FAcLootPalette& Palette, uint32 Weenie,
 	const TMap<AcItemStudio::ESide, AStaticMeshActor*>& Actors, EShaderPlatform ShaderPlatform, FAcStudioStage& Stage,
 	FString& OutError, FString& OutNote, bool& bOutPending)
 {
@@ -479,7 +480,7 @@ bool AcApplyLootPalette(UWorld& World, uint32 SetupId, const FAcLootPalette& Pal
 		// texture changes as the overrides: their index buffers, surface swaps and hues.
 		bool bRecolorPending = false;
 		const TArray<UMaterialInterface*> Recolored = AcItemReplacement::FindRecoloredMaterials(*Owner,
-			AcStudioDirectory(SetupId, Actor.Key, Palette.TextureChanges), SetupId, *Compose, Palette.TextureChanges,
+			AcStudioDirectory(SetupId, Actor.Key, Palette.TextureChanges, Weenie), SetupId, *Compose, Palette.TextureChanges,
 			Palette.Colors, PaletteHash, *Cache, true, &bRecolorPending);
 		if (bRecolorPending)
 		{
