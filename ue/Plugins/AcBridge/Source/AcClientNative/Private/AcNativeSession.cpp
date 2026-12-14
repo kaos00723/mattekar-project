@@ -51,6 +51,13 @@ static TAutoConsoleVariable<bool> CVarRynthLink(TEXT("ac.Native.RynthLink"), fal
 	TEXT("Connect the next native login to a RynthHost the player runs (RynthCore plugins over RynthLink). ")
 	TEXT("-MattekarRynthLink on the command line turns it on too."));
 
+// RynthLink 0.5: RynthHost always runs the bot (RynthAi, RynthNav); the rest of the suite runs only when the client
+// names it. RynthChat is left out: it feeds the engine's chat window, which RynthHost does not have.
+static TAutoConsoleVariable<FString> CVarRynthPlugins(TEXT("ac.Native.RynthPlugins"),
+	TEXT("RynthDefective,RynthInventory,RynthLua,RynthNet,RynthOracle,RynthSort,RynthTracker,RynthVision"),
+	TEXT("The optional RynthCore plugins the next native login asks its RynthHost for, comma-separated (empty for ")
+	TEXT("only the bot). In game, /rynth off NAME turns one off for the account."));
+
 DEFINE_LOG_CATEGORY(LogAcNativeSession);
 
 static constexpr double SocketPollCeilingSeconds = 0.025;
@@ -239,13 +246,36 @@ uint32 FAcNativeSessionWorker::Run()
 		const double Time = FPlatformTime::Seconds();
 		if (Deadline && Time >= *Deadline)
 		{
-			Apply(Connection.Advance(Time));
+			if (bQuitClose.load() && State == AcCore::ETransportState::Connected && Connection.HasReceiveExpired(Time))
+			{
+				// The exit's logoff and close must go out while the transport can still send them; a timed-out one
+				// cannot. The exit may have arrived during the wait, before any pump began the close.
+				if (Phase != EAcNativeSessionPhase::Closing)
+				{
+					BeginClose(EAcNativeSessionError::None);
+				}
+				if (State == AcCore::ETransportState::Connected)
+				{
+					Disconnect();
+				}
+			}
+			else
+			{
+				Apply(Connection.Advance(Time));
+			}
 		}
 	}
 	Socket.Reset();
 	Finish(Error);
 	RynthLink.Reset();
 	return 0;
+}
+
+void FAcNativeSessionWorker::RequestQuitClose()
+{
+	// Before the close request, so the pump that sees the close sees that it is the exit too.
+	bQuitClose.store(true);
+	Stop();
 }
 
 void FAcNativeSessionWorker::Stop()
@@ -362,15 +392,7 @@ void FAcNativeSessionWorker::Apply(AcCore::FTransportStep Step)
 	}
 	for (AcCore::FTransportDatagram& Datagram : Step.Datagrams)
 	{
-		const std::array<uint8_t, 4>& Address = Datagram.Destination.Address;
-		SendAddress->SetIp((uint32{Address[0]} << 24) | (uint32{Address[1]} << 16) |
-			(uint32{Address[2]} << 8) | uint32{Address[3]});
-		SendAddress->SetPort(Datagram.Destination.Port);
-		const int32 Size = static_cast<int32>(Datagram.Bytes.size());
-		int32 BytesSent = 0;
-		// Loss here is handled by the transport in the same way as loss on the wire.
-		const bool bSent = Socket->SendTo(Datagram.Bytes.data(), Size, BytesSent, *SendAddress);
-		Startup.RecordSend(Step.State, bSent && BytesSent == Size);
+		SendDatagram(Datagram, Step.State);
 		if (Step.State == AcCore::ETransportState::AwaitingConnect)
 		{
 			ScrubBytes(Datagram.Bytes.data(), Datagram.Bytes.size());
@@ -396,7 +418,7 @@ void FAcNativeSessionWorker::Apply(AcCore::FTransportStep Step)
 				? EAcNativeSessionError::LoginTimeout : EAcNativeSessionError::ConnectionLost;
 		}
 	}
-	else if (!Deadline && PlayerId && !bLogoffConfirmed && Error == EAcNativeSessionError::None)
+	else if (!Deadline && PlayerId && !bLogoffConfirmed && Error == EAcNativeSessionError::None && !bQuitClose.load())
 	{
 		Error = EAcNativeSessionError::ConnectionLost;
 	}
@@ -427,6 +449,19 @@ void FAcNativeSessionWorker::Apply(AcCore::FTransportStep Step)
 			}
 		}
 	}
+}
+
+void FAcNativeSessionWorker::SendDatagram(const AcCore::FTransportDatagram& Datagram, AcCore::ETransportState StepState)
+{
+	const std::array<uint8_t, 4>& Address = Datagram.Destination.Address;
+	SendAddress->SetIp((uint32{Address[0]} << 24) | (uint32{Address[1]} << 16) |
+		(uint32{Address[2]} << 8) | uint32{Address[3]});
+	SendAddress->SetPort(Datagram.Destination.Port);
+	const int32 Size = static_cast<int32>(Datagram.Bytes.size());
+	int32 BytesSent = 0;
+	// Loss here is handled by the transport in the same way as loss on the wire.
+	const bool bSent = Socket->SendTo(Datagram.Bytes.data(), Size, BytesSent, *SendAddress);
+	Startup.RecordSend(StepState, bSent && BytesSent == Size);
 }
 
 bool FAcNativeSessionWorker::Send(uint16 Queue, std::vector<uint8_t> Bytes)
@@ -462,6 +497,11 @@ void FAcNativeSessionWorker::PumpRequests(double Now)
 {
 	if (Phase == EAcNativeSessionPhase::Closing)
 	{
+		if (bQuitClose.load() && State == AcCore::ETransportState::Connected)
+		{
+			PumpQuitFlush(Now);
+			return;
+		}
 		if (State == AcCore::ETransportState::Connected && Now >= ApplicationDeadline)
 		{
 			Error = EAcNativeSessionError::LogoffTimeout;
@@ -480,6 +520,10 @@ void FAcNativeSessionWorker::PumpRequests(double Now)
 		if (Phase != EAcNativeSessionPhase::Closing)
 		{
 			BeginClose(EAcNativeSessionError::None);
+		}
+		if (bQuitClose.load() && State == AcCore::ETransportState::Connected)
+		{
+			PumpQuitFlush(Now);
 		}
 		return;
 	}
@@ -575,5 +619,13 @@ TUniquePtr<FAcNativeSession> FAcNativeSession::Start(const FString& Host, uint16
 	Session->Worker->SetDecalHostActive(bManualDecalHost);
 	Session->Worker->SetRynthLinkEnabled(CVarRynthLink.GetValueOnAnyThread()
 		|| FParse::Param(FCommandLine::Get(), TEXT("MattekarRynthLink")));
+	TArray<FString> RynthPlugins;
+	CVarRynthPlugins.GetValueOnAnyThread().ParseIntoArray(RynthPlugins, TEXT(","), true);
+	for (FString& Plugin : RynthPlugins)
+	{
+		Plugin.TrimStartAndEndInline();
+	}
+	RynthPlugins.RemoveAll([](const FString& Plugin) { return Plugin.IsEmpty(); });
+	Session->Worker->SetRynthPlugins(MoveTemp(RynthPlugins));
 	return Session->Worker->Start() ? MoveTemp(Session) : nullptr;
 }

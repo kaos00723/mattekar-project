@@ -233,6 +233,11 @@ void FAcNativeSession::RequestClose()
 	Worker->Stop();
 }
 
+void FAcNativeSession::RequestQuitClose()
+{
+	Worker->RequestQuitClose();
+}
+
 bool FAcNativeSession::IsFinished() const
 {
 	return !Worker || Worker->IsFinished();

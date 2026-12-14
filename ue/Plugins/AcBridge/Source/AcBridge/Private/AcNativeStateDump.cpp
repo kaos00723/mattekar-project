@@ -189,6 +189,9 @@ static void AcDumpNativeState(const TArray<FString>& Args, UWorld* World, FOutpu
 		Row->SetNumberField(TEXT("scale"), AcRoundNumber(Object.scale, 1000.0));
 		Row->SetNumberField(TEXT("placement_id"), static_cast<double>(Object.placement_id));
 		Row->SetNumberField(TEXT("anim_state"), static_cast<double>(Object.anim_state));
+		// The raw clip the motion interpreter plays (0 when none): says which table drives the object.
+		Row->SetStringField(TEXT("playback_anim_id"), AcFormatHex32(Object.playback_anim_id));
+		Row->SetNumberField(TEXT("playback_flags"), static_cast<double>(Object.playback_flags));
 		if (const AcObjectAttachment* const* Attached = AttachmentByChild.Find(Object.object_id))
 		{
 			const AcObjectAttachment& Record = **Attached;

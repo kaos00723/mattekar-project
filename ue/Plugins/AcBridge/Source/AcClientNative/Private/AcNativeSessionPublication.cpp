@@ -616,6 +616,19 @@ bool FAcNativeSession::TakeRynthUi(uint32& InOutRevision, FAcNativeRynthUi& Out)
 	return Worker && Worker->TakeRynthUi(InOutRevision, Out);
 }
 
+bool FAcNativeSession::TakeRynthShapes(uint32& InOutRevision, FAcRynthShapesRef& Out)
+{
+	return Worker && Worker->TakeRynthShapes(InOutRevision, Out);
+}
+
+void FAcNativeSession::SetRynthCamera(const FAcNativeRynthCamera& Camera)
+{
+	if (Worker)
+	{
+		Worker->SetRynthCamera(Camera);
+	}
+}
+
 void FAcNativeSession::SetRynthUiView(const FAcNativeRynthUiView& View)
 {
 	if (Worker)

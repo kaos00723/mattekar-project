@@ -196,6 +196,17 @@ centre-screen text is not offered. The texts are the native chat's own
 (retail's formats, `AcNativeGameplayText.cpp`, `AcNativeChatRooms.cpp`);
 matching each against a stock callback is still open.
 
+A legacy channel line from someone else carries retail's sender link in the
+offered line, though the chat window shows the name plain (#8321;
+`ClientCommunicationSystem_Handle_Communication_ChannelBroadcast` @0x571960):
+`[Fellowship] <Tell:IIDString:0:Name>Name<\Tell> says, "text"`, and the same
+link in the patron, vassal, follower, Co-Vassals and Allegiance Broadcast
+forms. A named channel's line starts with the link's format string appended
+unformatted, `<Tell:IIDString:0:%s>Name<\Tell> says on the Help channel, "text"`.
+Follower metas (VTank's IBControl, driven by ChaosHelper's `#action` lines)
+find the leader's name in that link, so a line without it moves nobody. Your
+own echo (`[Fellowship] You say, "..."`) has none.
+
 Weapon hits and outgoing evasion also use the line notice. The session and
 chat log use the same formatter for the sentence. The stock callback color is
 22 for outgoing weapon hits and evasion and 21 for incoming weapon hits.

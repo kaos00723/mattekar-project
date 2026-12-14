@@ -5,6 +5,7 @@
 #include "AcNativeSessionTypes.h"
 #include "AcPreWorldNativeCreation.h"
 #include "AcPreWorldScreenTestFixture.h"
+#include "Kit/AcUiButton.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
 #include "Misc/AutomationTest.h"
@@ -239,7 +240,8 @@ bool FAcPreWorldNativeHeritageTemplateTest::RunTest(const FString& Parameters)
 }
 
 // #8259: an attribute is a number the player can type or hold an arrow on, not a choice clicked a point at a
-// time. A typed value goes as far as the credits and 10..100 let it; Randomize is offered only on Appearance.
+// time. A typed value goes as far as 10..100 lets it, past the credits taking from the other attributes as retail's
+// sliders do (#8332); the points left show over the list; Randomize is offered only on Appearance.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreWorldTypedAttributeTest,
 	"Mattekar.UI.PreWorld.TypedAttributeAndRandomizePage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -277,7 +279,8 @@ bool FAcPreWorldTypedAttributeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("an attribute is a number to type"), Endurance->GetMode(), EAcUiStepperMode::Numeric);
 	TestTrue(TEXT("whose arrows repeat while held"), Endurance->IsRepeatOnHold());
 	TestEqual(TEXT("it shows the value"), Endurance->GetValue(), 30);
-	TestEqual(TEXT("and goes no higher than the credits left allow"), Endurance->GetMaximum(), 50);
+	TestEqual(TEXT("and may rise to 100, taking from the others past the credits left (#8332)"), Endurance->GetMaximum(),
+		100);
 	TestEqual(TEXT("nor lower than 10"), Endurance->GetMinimum(), 10);
 	const UAcUiStepper* Heritage = nullptr;
 	Click(*Screen, PageButtons[0]);
@@ -291,50 +294,97 @@ bool FAcPreWorldTypedAttributeTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	// #8332: past the credits left a change takes the points from the other attributes, as retail's sliders do
+	// (CharGenState::BalanceAttributes): one point at a time, round-robin in screen order, never under 10, the
+	// pool conserved. The fixture's attributes are 10, 30, 50, 70, 90, 110 with 20 credits left: a pool of 380.
+	const auto ExpectAttributes = [this, Domain](const TCHAR* What, std::initializer_list<int32> Values)
+	{
+		int32 Index = 0;
+		int32 Sum = 0;
+		for (const int32 Value : Values)
+		{
+			const int32 Shown = static_cast<int32>(Domain->GetPresentedCreation().attributes[Index]);
+			TestEqual(FString::Printf(TEXT("%s: attribute %d"), What, Index), Shown, Value);
+			Sum += Shown;
+			++Index;
+		}
+		TestEqual(FString::Printf(TEXT("%s: the pool is conserved"), What),
+			Sum + Domain->GetPresentedRemainingAttributeCredits(), 380);
+	};
 	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 95);
-	TestEqual(TEXT("a typed value past the credits spends them all"),
-		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 50);
-	TestEqual(TEXT("and the field shows where it went"), Endurance->GetValue(), 50);
+	ExpectAttributes(TEXT("Endurance typed to 95 spends the 20 left, then takes 45 round-robin from the first"),
+		{10, 95, 38, 59, 79, 99});
 	TestEqual(TEXT("with nothing left"), Domain->GetPresentedRemainingAttributeCredits(), 0);
+	TestEqual(TEXT("and the field shows where it went"), Endurance->GetValue(), 95);
 	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 3);
-	TestEqual(TEXT("a typed value under 10 is 10"), static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 10);
-	TestEqual(TEXT("and refunds the rest"), Domain->GetPresentedRemainingAttributeCredits(), 40);
-	TestEqual(TEXT("which raises its own ceiling"), Endurance->GetMaximum(), 50);
+	ExpectAttributes(TEXT("a typed value under 10 is 10, refunding the rest to the pool"), {10, 10, 38, 59, 79, 99});
+	TestEqual(TEXT("as credits left"), Domain->GetPresentedRemainingAttributeCredits(), 85);
+	// #8332: the points left show over the list where they are spent, and follow each change.
+	const UTextBlock* PointsLabel = Find<UTextBlock>(*Screen, TEXT("PreWorldCreationPointsLabel"));
+	const UTextBlock* PointsValue = Find<UTextBlock>(*Screen, TEXT("PreWorldCreationPointsValue"));
+	if (!TestNotNull(TEXT("the Profession page shows the points left"), PointsValue) || !PointsLabel)
+	{
+		return false;
+	}
+	TestEqual(TEXT("named as attribute points"), PointsLabel->GetText().ToString(),
+		FString(TEXT("Attribute points remaining")));
+	TestEqual(TEXT("the number follows the draft"), PointsValue->GetText().ToString(), FString(TEXT("85")));
+	TestTrue(TEXT("the row is shown"), IsShown(*Screen, TEXT("PreWorldCreationPoints")));
 	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 24);
 	TestEqual(TEXT("a typed value in range is taken as typed"),
 		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 24);
 
-	// The slider beside it, as retail's attribute sliders: the whole 10..100, a drag held to the credits.
-	UAcUiSlider* Slider = Find<UAcUiSlider>(*Screen, TEXT("CreationAttribute1Slider"));
+	// The slider, as retail's attribute sliders: the whole 10..100, a drag past the credits taking from the others.
+	UAcUiSlider* Slider = Find<UAcUiSlider>(*Screen, TEXT("CreationAttribute0Slider"));
 	if (!TestNotNull(TEXT("each attribute has a slider"), Slider))
 	{
 		return false;
 	}
 	TestTrue(TEXT("over 10 to 100"), Slider->GetMinValue() == 10.0f && Slider->GetMaxValue() == 100.0f);
-	TestEqual(TEXT("at the attribute's value"), FMath::RoundToInt(Slider->GetValue()), 24);
+	TestEqual(TEXT("at the attribute's value"), FMath::RoundToInt(Slider->GetValue()), 10);
 	const auto Drag = [Slider](float Value)
 	{
 		Slider->SetValue(Value);
 		Slider->OnValueChanged.Broadcast(Value);
 	};
-	Drag(30.0f);
-	TestEqual(TEXT("a drag moves the attribute"), static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 30);
-	Drag(90.0f);
-	TestEqual(TEXT("a drag past the credits stops where they run out"),
-		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 50);
-	TestEqual(TEXT("and the slider shows it there"), FMath::RoundToInt(Slider->GetValue()), 50);
-	Drag(70.0f);
-	TestEqual(TEXT("with nothing left, a drag up changes nothing"),
-		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 50);
-	TestEqual(TEXT("and the slider goes back"), FMath::RoundToInt(Slider->GetValue()), 50);
-	TestEqual(TEXT("as does the number"), Endurance->GetValue(), 50);
+	Drag(81.0f);
+	ExpectAttributes(TEXT("Strength dragged to 81 spends exactly the credits left"), {81, 24, 38, 59, 79, 99});
+	TestEqual(TEXT("a full spend"), Domain->GetPresentedRemainingAttributeCredits(), 0);
+	TestEqual(TEXT("the readout shows none left"), PointsValue->GetText().ToString(), FString(TEXT("0")));
+	UAcUiStepper* Strength = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute0"));
+	if (!TestNotNull(TEXT("Strength's number"), Strength))
+	{
+		return false;
+	}
+	TestTrue(TEXT("with nothing left, raising Strength is still offered"), Strength->GetIncreaseButton() &&
+		Strength->GetIncreaseButton()->GetIsEnabled());
+	Drag(100.0f);
+	// The balancing resumes after Coordination, the last attribute the Endurance raise lowered: Quickness, Focus,
+	// Self, Endurance, Coordination, four rounds less one.
+	ExpectAttributes(TEXT("Strength dragged to 100 from a full spend"), {100, 20, 35, 55, 75, 95});
+	TestEqual(TEXT("and the slider shows it there"), FMath::RoundToInt(Slider->GetValue()), 100);
+	TestFalse(TEXT("at 100 its raise is off"), Strength->GetIncreaseButton()->GetIsEnabled());
+	Endurance = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute1"));
+	if (!Endurance)
+	{
+		return false;
+	}
+	TestEqual(TEXT("another attribute may still rise to 100 with nothing left"), Endurance->GetMaximum(), 100);
 	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 45);
 	TestEqual(TEXT("the next change is measured from what is shown"),
 		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 45);
 
+	// The Skills page shows its skill credits there instead (retail's "Skill Credits" over its list); Heritage shows none.
+	Click(*Screen, PageButtons[2]);
+	TestEqual(TEXT("the Skills page names skill credits"), PointsLabel->GetText().ToString(),
+		FString(TEXT("Skill credits remaining")));
+	TestEqual(TEXT("with the draft's skill credits"), PointsValue->GetText().ToString(),
+		FText::AsNumber(Domain->GetPresentedRemainingSkillCredits()).ToString());
+	Click(*Screen, PageButtons[0]);
+	TestFalse(TEXT("the Heritage page shows no points"), IsShown(*Screen, TEXT("PreWorldCreationPoints")));
+
 	// While a heritage refit settles, its refit decides the attributes: a typed value or a drag is not taken and goes back
 	// (the draft would keep it as a difference from a value about to move, not as the number asked).
-	Click(*Screen, PageButtons[0]);
 	Screen->AdjustCreationField(EAcPreWorldCreationField::Heritage, 0, 1);
 	Click(*Screen, PageButtons[1]);
 	Endurance = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute1"));

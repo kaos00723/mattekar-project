@@ -48,6 +48,10 @@ public:
 	// repeat pauses until the next attack request. New movement, taking control back from the server and a stance
 	// change call it (#7431). Reason names the caller in the log.
 	void AbortAutomaticAttack(const TCHAR* Reason);
+	// A plugin's attack (a Decal plugin, Rynth) asks for its own power: call it just before that attack's Press. The
+	// power goes into that attack and its repeats only, never into the player's power slider, as a plugin's write reaches
+	// retail's ClientCombatSystem but never the combat bar's slider, which only the player moves (#8316).
+	void RequestPluginAttackPower(float Power);
 	FAcNativeCombatStep Advance(const AcCore::FShadowState& World, const AcCore::FCombatMotionState& Motion,
 		uint32 Selection, uint64 PlayerOptionBits, uint32 Sequence, double Now);
 	void Observe(const AcCore::FInboundMessage& Message, uint32 PlayerId);
@@ -107,7 +111,12 @@ private:
 	double ModeDeadline = 0.0;
 	double AttackDeadline = 0.0;
 	double ResponseDeadline = 0.0;
+	// The player's power slider: only the player's own power input moves it.
 	float DesiredPower = 0.5f;
+	// The power attacks charge to and repeat at: the slider's, or a plugin's for the plugin's own attack.
+	float AttackPower = 0.5f;
+	// A plugin's power, waiting for the Press it belongs to.
+	std::optional<float> PluginPower;
 	float HeldRepeatCharge = 0.0f;
 	AcCore::FTargetedAttack LastAttack{};
 	// The melee follow-up waits for the server to start the charged swing.

@@ -180,6 +180,60 @@ internal static partial class Exporter
         return 0;
     }
 
+    /// <summary>DAT-independent check of the body-sibling seed (#8320) over Dark Destiny's shapes: the
+    /// Withered Tumerok (every part a mapped Tumerok's) and Withered drudge (16 of 17 parts a mapped
+    /// drudge's, index for index) take their sibling's table, and what must not borrow a table does not.</summary>
+    internal static int PartSiblingSelfTest()
+    {
+        var failures = new List<string>();
+        void Expect(bool condition, string message) { if (!condition) failures.Add(message); }
+        uint[] Body(uint first, int count, uint swapped = 0, int swapAt = -1) =>
+            Enumerable.Range(0, count).Select(i => i == swapAt ? swapped : first + (uint)i).ToArray();
+        uint[] Chain(int count) => Enumerable.Range(0, count).Select(i => i == 0 ? 0xFFFFFFFFu : (uint)(i - 1)).ToArray();
+        SetupBody Of(uint[] parts, uint[] parents, bool hasDefault = false) => new(parts, parents, hasDefault);
+
+        var tumerok = Body(0x01000100, 17);
+        var drudge = Body(0x01000200, 17);
+        var bodies = new Dictionary<uint, SetupBody>
+        {
+            [0x02000040] = Of(tumerok, Chain(17)),                                    // mapped Tumerok
+            [0x020007DD] = Of(drudge, Chain(17)),                                     // mapped drudge
+            [0x020012B1] = Of(tumerok, Chain(17)),                                    // Withered Tumerok
+            [0x020012B2] = Of(Body(0x01000200, 17, 0x01000900, 16), Chain(17)),       // Withered drudge
+            [0x02002001] = Of(Body(0x01000100, 17, 0x01000900, 3)
+                .Select((p, i) => i is 4 or 5 or 6 or 7 or 8 ? 0x01000A00u + (uint)i : p).ToArray(), Chain(17)),
+            [0x02002002] = Of(tumerok, Enumerable.Repeat(0xFFFFFFFFu, 17).ToArray()), // same parts, flat
+            [0x02002003] = Of(tumerok.Take(16).ToArray(), Chain(16)),                 // one part fewer
+            [0x02002004] = Of(tumerok, Chain(17), hasDefault: true),                  // the DAT names a table
+            [0x02002005] = Of(new uint[] { 0x01000100 }, new uint[] { 0xFFFFFFFF }),  // a single part
+            [0x02002006] = Of(tumerok.Reverse().ToArray(), Chain(17)),                // same meshes, reordered
+        };
+        var mapped = new HashSet<uint> { 0x02000040, 0x020007DD };
+        var donors = PartSiblingDonors(bodies, mapped).ToDictionary(p => p.Setup, p => p.Donor);
+        Expect(donors.TryGetValue(0x020012B1, out var d1) && d1 == 0x02000040,
+            "Withered Tumerok 0x020012B1 must take the Tumerok body's table");
+        Expect(donors.TryGetValue(0x020012B2, out var d2) && d2 == 0x020007DD,
+            "Withered drudge 0x020012B2 must take the drudge body's table");
+        Expect(!donors.ContainsKey(0x02002001), "a body sharing under three quarters of its parts borrows nothing");
+        Expect(!donors.ContainsKey(0x02002002), "a different part hierarchy borrows nothing");
+        Expect(!donors.ContainsKey(0x02002003), "a different part count borrows nothing");
+        Expect(!donors.ContainsKey(0x02002004), "a setup with its own DAT table borrows nothing");
+        Expect(!donors.ContainsKey(0x02002005), "a single-part setup borrows nothing");
+        Expect(!donors.ContainsKey(0x02002006), "the same meshes at other part indices borrow nothing");
+        Expect(!donors.ContainsKey(0x02000040) && !donors.ContainsKey(0x020007DD), "a mapped setup keeps its own");
+
+        // Two equal siblings: the lower DID donates, so the corpus is stable.
+        var tie = new Dictionary<uint, SetupBody>(bodies) { [0x0200003F] = Of(tumerok, Chain(17)) };
+        var tieDonors = PartSiblingDonors(tie, new HashSet<uint> { 0x02000040, 0x0200003F })
+            .ToDictionary(p => p.Setup, p => p.Donor);
+        Expect(tieDonors.TryGetValue(0x020012B1, out var d3) && d3 == 0x0200003F, "a tie goes to the lower DID");
+
+        foreach (var failure in failures) Console.Error.WriteLine($"part-sibling-self-test: FAIL {failure}");
+        if (failures.Count > 0) return 1;
+        Console.WriteLine("part-sibling-self-test: PASS");
+        return 0;
+    }
+
     /// <summary>Load a setup_id -> motion_table_id map: the world-weenie extract
     /// (re/tools/extract_world_motiontables.py) or a live harvest (re/tools/frida/ac_motiontable_harvest.py).
     /// JSON { "map": { "0x0200....": "0x0900...." }, "alternates": { "0x0200....": ["0x0900....", ...] } };
@@ -217,13 +271,101 @@ internal static partial class Exporter
 
     // Zero-cook world-art A2a: build the setup->motion-table map the runtime rig corpus uses -- the
     // optional harvested map (external json, usually absent zero-cook) plus the CharGen playable-race
-    // seed (authoritative for player setups whose DAT record carries no DefaultMotionTable). Creatures
-    // resolve via setup.DefaultMotionTable at the use site.
+    // seed (authoritative for player setups whose DAT record carries no DefaultMotionTable), plus the
+    // body-sibling seed for setups the world map never names. Creatures with a DAT DefaultMotionTable
+    // resolve through it at the use site.
     internal static RuntimeSkeletalTableMap BuildRuntimeSkeletalTableMap(string mapPath)
     {
         var map = LoadSetupTableMap(mapPath);
         SeedPlayerRaceTables(map);
+        SeedPartSiblingTables(map);
         return map;
+    }
+
+    /// <summary>The shape of a setup's body that decides which animations it can play: its part
+    /// meshes in part order, each part's parent index, and whether the DAT names a default table.</summary>
+    internal readonly record struct SetupBody(
+        IReadOnlyList<uint> Parts, IReadOnlyList<uint> ParentIndex, bool HasDefaultMotionTable);
+
+    /// <summary>Share of an unmapped setup's parts a mapped setup must wear at the same part index
+    /// for the two to count as one creature's body.</summary>
+    private const double PartSiblingMinimumShare = 0.75;
+
+    /// <summary>For each setup with no table (not in the map, no DAT DefaultMotionTable), the mapped
+    /// setup whose body it shares: the same part count and parent hierarchy, wearing the same part
+    /// mesh at at least PartSiblingMinimumShare of the part indices. The best share wins, then the
+    /// lowest DID.
+    /// A server may pair a creature with a retail setup that no ACE world weenie uses (Dark Destiny's
+    /// Withered Tumerok wears 0x020012B1, the Tumerok body 0x02000040 with the Tumerok table): without
+    /// a table it bakes no rig and the creature stands unanimated, alive and dead (#8320).</summary>
+    internal static IEnumerable<(uint Setup, uint Donor)> PartSiblingDonors(
+        IReadOnlyDictionary<uint, SetupBody> bodies, IReadOnlyCollection<uint> mapped)
+    {
+        var donorsByPartCount = new Dictionary<int, List<uint>>();
+        foreach (var donor in mapped.OrderBy(id => id))
+        {
+            if (!bodies.TryGetValue(donor, out var body) || body.Parts.Count < 2)
+                continue;
+            if (!donorsByPartCount.TryGetValue(body.Parts.Count, out var list))
+                donorsByPartCount[body.Parts.Count] = list = new List<uint>();
+            list.Add(donor);
+        }
+        var mappedSet = mapped as ISet<uint> ?? mapped.ToHashSet();
+        foreach (var (setup, body) in bodies.OrderBy(kv => kv.Key))
+        {
+            if (mappedSet.Contains(setup) || body.HasDefaultMotionTable || body.Parts.Count < 2 ||
+                !donorsByPartCount.TryGetValue(body.Parts.Count, out var donors))
+                continue;
+            var bestDonor = 0u;
+            var bestShare = 0.0;
+            foreach (var donor in donors)
+            {
+                var donorBody = bodies[donor];
+                if (!donorBody.ParentIndex.SequenceEqual(body.ParentIndex))
+                    continue;
+                // Index-aligned: an animation drives parts by index, so the same meshes in another
+                // order are another body.
+                var share = (double)body.Parts.Where((part, index) => donorBody.Parts[index] == part).Count() /
+                            body.Parts.Count;
+                if (share > bestShare)
+                {
+                    bestShare = share;
+                    bestDonor = donor;
+                }
+            }
+            if (bestDonor != 0 && bestShare >= PartSiblingMinimumShare)
+                yield return (setup, bestDonor);
+        }
+    }
+
+    /// <summary>Give every table-less setup that shares a mapped setup's body that setup's tables
+    /// (primary and alternates), so a creature a custom server builds on it animates.</summary>
+    private static void SeedPartSiblingTables(RuntimeSkeletalTableMap map)
+    {
+        var bodies = new Dictionary<uint, SetupBody>();
+        foreach (var id in Dats.Portal.Ids.Where(id => (id >> 24) == 0x02))
+        {
+            try
+            {
+                var setup = Dats.Portal.Get<DatSetup>(id);
+                bodies[id] = new SetupBody(setup.Parts, setup.ParentIndex, setup.DefaultMotionTable != 0);
+            }
+            catch (Exception)
+            {
+                // An unreadable setup bakes no rig either way.
+            }
+        }
+        var mapped = map.Primary.Keys.ToHashSet();
+        var seeded = 0;
+        foreach (var (setup, donor) in PartSiblingDonors(bodies, mapped))
+        {
+            var tables = map.TablesFor(donor).ToList();
+            map.Primary[setup] = tables[0];
+            foreach (var table in tables.Skip(1))
+                map.AddAlternate(setup, table);
+            seeded++;
+        }
+        if (seeded > 0) Console.WriteLine($"seeded {seeded} setup->table pair(s) from body siblings");
     }
 
     /// <summary>Every raw (0x03) animation reachable from a setup's tables, each attributed to the

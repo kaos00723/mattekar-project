@@ -9,6 +9,7 @@ template <>
 struct TAcNativeSessionWorkerTestAccess<FAcNativeUseDoneNoticeTestAccessTag>
 {
 	static constexpr uint32 PlayerId = 0x50001234;
+	static constexpr double LateUseDoneSeconds = FAcNativeSessionWorker::LateUseDoneSeconds;
 
 	static TUniquePtr<FAcNativeSessionWorker> MakeWorker(bool bWaitingForCast = true)
 	{
@@ -60,6 +61,13 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeUseDoneNoticeTestAccessTag>
 		return Inventory != nullptr;
 	}
 	static void Expire(FAcNativeSessionWorker& Worker, double Now) { Worker.ExpireInventory(Now); }
+	static void ExpireCast(FAcNativeSessionWorker& Worker, double Now) { Worker.ExpireSpellCast(Now); }
+	/** SendSpellCast's state once a plugin's cast is sent. */
+	static void StartCast(FAcNativeSessionWorker& Worker, double Deadline)
+	{
+		Worker.SpellDeadline = Deadline;
+		Worker.bInventoryQueued = true;
+	}
 	static void SetPendingType(FAcNativeSessionWorker& Worker, AcCore::EInventoryActionType Type)
 	{
 		Worker.PendingInventory.Type = Type;
@@ -190,6 +198,32 @@ bool FAcNativeUseDoneNoticeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("UseDone keeps stock's generic crafting sentence distinct from separate server chat"), Notice &&
 		Notice->Text == TEXT("Either you or one of the items involved does not pass the requirements for this craft interaction.") &&
 		Notice->ChatType == 0x1A && Notice->bScreen);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeLostUseDoneTest,
+	"Mattekar.NativeCore.Gameplay.LostUseDone",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeLostUseDoneTest::RunTest(const FString& Parameters)
+{
+	// #8312: ACE can drop a cast without a UseDone. The wait for it must end, or every later plugin cast stays busy.
+	using Access = FAcNativeUseDoneNoticeTestAccess;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	Access::ExpireCast(*Worker, 100.0);
+	TestTrue(TEXT("a cast past its deadline frees its slot"), Access::IsCastComplete(*Worker));
+	Access::StartCast(*Worker, 200.0);
+	Access::Deliver(*Worker, 0);
+	TestFalse(TEXT("a UseDone soon after the timeout is taken as the late one"), Access::IsCastComplete(*Worker));
+	Access::Deliver(*Worker, 0);
+	TestTrue(TEXT("the next UseDone completes the newer cast"), Access::IsCastComplete(*Worker));
+
+	Worker = Access::MakeWorker();
+	Access::ExpireCast(*Worker, 100.0);
+	Access::ExpireCast(*Worker, 100.0 + Access::LateUseDoneSeconds);
+	Access::StartCast(*Worker, 200.0);
+	Access::Deliver(*Worker, 0);
+	TestTrue(TEXT("once no late UseDone came, a new cast completes on its own UseDone"), Access::IsCastComplete(*Worker));
 	return true;
 }
 

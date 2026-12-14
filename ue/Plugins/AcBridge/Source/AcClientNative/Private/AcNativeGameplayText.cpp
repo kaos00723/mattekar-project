@@ -95,6 +95,9 @@ static bool DecodeNamedChannelBroadcast(const AcCore::FChannelBroadcast& Broadca
 		Out.SpeakerName = DecodeNativeText(Broadcast.SpeakerName);
 		Out.SpeakerStart = 0;
 		Out.Text = FString::Printf(TEXT("%s says on the %s channel, %s"), *Out.SpeakerName, Channel, *Quoted);
+		// Retail appends this link's format string unformatted, so its id is a literal %s.
+		Out.DecalText = FString::Printf(TEXT("<Tell:IIDString:0:%%s>%s<\\Tell> says on the %s channel, %s"),
+			*Out.SpeakerName, Channel, *Quoted);
 	}
 	Out.bChannelBroadcast = true;
 	return true;
@@ -140,6 +143,9 @@ static bool DecodeGroupChat(const AcCore::FChannelBroadcast& Broadcast, FAcNativ
 			Out.SpeakerName = DecodeNativeText(Broadcast.SpeakerName);
 			Out.SpeakerStart = FCString::Strlen(Presentation.IncomingPrefix);
 			Out.Text = Presentation.IncomingPrefix + Out.SpeakerName + Presentation.IncomingSuffix + Quoted;
+			// #8321: plugins see retail's sender link; follower metas match their leader's name in it.
+			Out.DecalText = FString::Printf(TEXT("%s<Tell:IIDString:0:%s>%s<\\Tell>%s%s"), Presentation.IncomingPrefix,
+				*Out.SpeakerName, *Out.SpeakerName, Presentation.IncomingSuffix, *Quoted);
 		}
 		Out.bChannelBroadcast = true;
 		return true;

@@ -285,6 +285,8 @@ private:
 	UAcPreWorldRosterButton* FindOrAddRosterRow(int32 RowSlot);
 	void RefreshRenditionArt();
 	void RebuildCreationControls();
+	/** #8332: show the credits left on the Profession and Skills pages (CreationPointsRow), hide it elsewhere. */
+	void RefreshCreationPoints();
 	/** The creation page's choice rows for the client's echo, in page order (their arrows left off). */
 	TArray<FAcPreWorldCreationChoiceRow> GatherCreationChoiceRows() const;
 	/**
@@ -333,8 +335,11 @@ private:
 	void SelectCreationSkill(int32 SkillId);
 	/** The skill whose lower (-1) or raise (+1) button holds the keyboard, or INDEX_NONE. */
 	int32 FindFocusedCreationSkill(int32& OutDirection) const;
-	/** After a click moved its row to another section, scroll so the row stays under the pointer. */
-	void ApplyCreationSkillAnchor();
+	/** After a skill step re-sorted the list, keep its scroll offset where it was (#8355). */
+	void HoldCreationSkillScroll();
+	/** The player scrolled the list (wheel, bar): a skill step's scroll hold gives way to it. */
+	UFUNCTION()
+	void HandleRosterUserScrolled(float CurrentOffset);
 	/** Give Widget the keyboard: the player's focus in play, Slate's directly with no player (tests). */
 	void FocusControl(UWidget* Widget);
 	/** Left/Right in the creator: an arrow's sibling, the next tab, or the next action. */
@@ -430,6 +435,13 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> CreationStepsBox;
 	/** The creation page's note (loading, the summary's review note). */
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationNoteText;
+	/**
+	 * #8332: the credits left where they are spent, pinned over the list (it does not scroll away): attribute points
+	 * on the Profession page, skill credits on the Skills page (retail's "Skill Credits" over its list).
+	 */
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> CreationPointsRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationPointsLabel = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationPointsValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> EnterButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> CreateButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> DeleteButton = nullptr;
@@ -528,10 +540,9 @@ private:
 	float CreationSkillTextScale = -1.0f;
 	/** A click on a row's button that moves it waits until Slate lets the clicked tree go (#1928). */
 	FAcUiDeferredRebuild CreationSkillLayoutRebuild;
-	/** The clicked row to keep under the pointer, its absolute top before the move, and the frames left to wait. */
-	int32 CreationSkillAnchor = INDEX_NONE;
-	double CreationSkillAnchorTop = 0.0;
-	int32 CreationSkillAnchorFrames = 0;
+	/** The list's scroll offset before a skill step, kept through its re-sort for the frames left (#8355). */
+	float CreationSkillHeldScroll = 0.0f;
+	int32 CreationSkillHeldScrollFrames = 0;
 	/** The roster rows shown now, in order: the first entries of the slot pool below. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAcPreWorldRosterButton>> RosterButtons;

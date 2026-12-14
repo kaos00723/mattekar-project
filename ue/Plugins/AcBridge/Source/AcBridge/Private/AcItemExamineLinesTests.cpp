@@ -217,6 +217,39 @@ bool FAcNativeItemSpecialsTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeItemRatingsTest,
+	"Mattekar.UI.ItemExamineLines.NativeRatings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeItemRatingsTest::RunTest(const FString&)
+{
+	// #8314: a rated breastplate (Crit Dam Resist 1, as the player's) with a damage rating, a heal boost, a zero
+	// rating retail leaves out and a vitality bonus, on the native backend.
+	using namespace AcItemExamineLinesTests;
+	FAcNativeAppraisal Armor;
+	Armor.Profile.WireSuccess = 1;
+	Armor.Profile.Integers.Entries = {{375, 1}, {370, 3}, {376, 2}, {371, 0}, {379, 10}};
+	const FAcUiInventoryItem Item;
+	FAcUiInventoryDetail Detail = Appraised();
+	Detail.Extras = AcProjectNativeItemDetail(Armor, 1).Extras;
+	FAcUiRichTooltipContent Out;
+	AcItemExamineLines::AppendBasics({Item, &Detail}, Out);
+	TestTrue(TEXT("The ratings line, in retail's order, without the zero"),
+		Out.Lines.ContainsByPredicate([](const FAcUiRichTooltipLine& Line)
+		{
+			return Line.Text.ToString() == TEXT("Ratings: Dam 3, Crit Dam Resist 1, Heal Boost 2.");
+		}));
+	TestEqual(TEXT("The vitality bonus"), RowValue(Out, TEXT("Vitality")), FString(TEXT("+10")));
+
+	Armor.Profile.Integers.Entries = {{388, 5}, {389, 4}, {383, 2}, {384, 6}, {377, 7}, {378, 8}, {372, 9}, {373, 11},
+		{374, 12}};
+	Detail.Extras = AcProjectNativeItemDetail(Armor, 1).Extras;
+	TestEqual(TEXT("Every rating, each from its own property"), AcItemTooltipText::Ratings(Detail.Extras).ToString(),
+		FString(TEXT("Crit 9, Crit Dam 12, Crit Resist 11, Overpower% 5, Overpower Reduction% 4, PK Dam 2, PK Dam Resist 6, "
+			"Nether Resist 7, Life Resist 8")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcItemExamineLinesCoverageTest,
 	"Mattekar.UI.ItemExamineLines.WearableCoverage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

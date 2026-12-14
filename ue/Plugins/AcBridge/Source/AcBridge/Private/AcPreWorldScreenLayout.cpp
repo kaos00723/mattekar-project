@@ -581,6 +581,7 @@ void UAcPreWorldScreen::BuildRosterPanel(UVerticalBox* ControlsColumn)
 		UScrollBox::StaticClass(), TEXT("PreWorldRosterScroll"));
 	RosterScroll->SetScrollBarVisibility(
 		ESlateVisibility::Visible);
+	RosterScroll->OnUserScrolled.AddDynamic(this, &UAcPreWorldScreen::HandleRosterUserScrolled);
 	RosterBox = WidgetTree->ConstructWidget<UVerticalBox>(
 		UVerticalBox::StaticClass(), TEXT("PreWorldRoster"));
 	RosterScroll->AddChild(RosterBox);
@@ -601,10 +602,28 @@ void UAcPreWorldScreen::BuildRosterPanel(UVerticalBox* ControlsColumn)
 	AppearanceEditor->OnChooseRequested().BindUObject(this, &UAcPreWorldScreen::HandleAppearanceChoose);
 	AppearanceEditor->OnShadeRequested().BindUObject(this, &UAcPreWorldScreen::HandleAppearanceShade);
 	AppearanceEditor->OnFocusRequested().BindWeakLambda(this, [this](UWidget& Target) { FocusControl(&Target); });
+	// #8332: the credits left, pinned over the list where they are spent (RefreshCreationPoints): the label, then the
+	// number at the panel's right edge, large, in a tone that says whether points are left, spent or overspent.
+	UVerticalBox* RosterPanelContent = WidgetTree->ConstructWidget<UVerticalBox>(
+		UVerticalBox::StaticClass(), TEXT("PreWorldRosterPanelContent"));
+	CreationPointsRow = WidgetTree->ConstructWidget<UHorizontalBox>(
+		UHorizontalBox::StaticClass(), TEXT("PreWorldCreationPoints"));
+	CreationPointsLabel = AcTextStyle::MakeText(WidgetTree, TEXT("PreWorldCreationPointsLabel"), FText(),
+		AcTextStyle::EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Shell);
+	// The body face, large: its lining figures read as a count (the display face's old-style 0 reads as a letter o).
+	CreationPointsValue = AcTextStyle::MakeText(WidgetTree, TEXT("PreWorldCreationPointsValue"), FText(),
+		AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Shell, 26);
+	UHorizontalBoxSlot* PointsLabelSlot = CreationPointsRow->AddChildToHorizontalBox(CreationPointsLabel);
+	PointsLabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	PointsLabelSlot->SetVerticalAlignment(VAlign_Center);
+	CreationPointsRow->AddChildToHorizontalBox(CreationPointsValue)->SetVerticalAlignment(VAlign_Center);
+	CreationPointsRow->SetVisibility(ESlateVisibility::Collapsed);
+	RosterPanelContent->AddChildToVerticalBox(CreationPointsRow)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
+	RosterPanelContent->AddChildToVerticalBox(RosterScroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	UBorder* RosterPanel = AcTextStyle::MakePanel(
 		WidgetTree, TEXT("PreWorldRosterPanel"),
 		AcTextStyle::Panel(), FMargin(12.0f, 10.0f));
-	RosterPanel->SetContent(RosterScroll);
+	RosterPanel->SetContent(RosterPanelContent);
 	UVerticalBoxSlot* RosterSlot =
 		ControlsColumn->AddChildToVerticalBox(RosterPanel);
 	RosterSlot->SetSize(

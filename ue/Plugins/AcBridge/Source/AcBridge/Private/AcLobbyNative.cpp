@@ -474,13 +474,25 @@ bool UAcLobbyDomain::SyncNativeSession()
 	return true;
 }
 
-bool UAcLobbyDomain::CloseNative()
+bool UAcLobbyDomain::CloseNative(bool bForQuit)
 {
-	if (!Native->Session || Phase == EAcLobbyPhase::ClientEnding)
+	if (!Native->Session)
 	{
 		return false;
 	}
-	Native->Session->RequestClose();
+	if (bForQuit)
+	{
+		// Also cuts short a close already waiting for the server's answer.
+		Native->Session->RequestQuitClose();
+	}
+	if (Phase == EAcLobbyPhase::ClientEnding)
+	{
+		return false;
+	}
+	if (!bForQuit)
+	{
+		Native->Session->RequestClose();
+	}
 	Phase = EAcLobbyPhase::ClientEnding;
 	SetStatus(NSLOCTEXT("MattekarLobby", "NativeDisconnecting", "Closing the connection to the server..."), EAcUiTone::Muted);
 	Broadcast();
@@ -500,7 +512,7 @@ bool UAcLobbyDomain::RequestNativeQuit()
 		return false;
 	}
 	Native->bQuitAfterClose = true;
-	CloseNative();
+	CloseNative(true);
 	return true;
 }
 

@@ -23,6 +23,9 @@
 // authors it under /Game/Mattekar/Audio). Absent on a fresh checkout until the generator runs.
 static const TCHAR* const kAcAudioSoundRegistryPath = TEXT("/Game/Mattekar/Audio/DA_AcSoundRegistry.DA_AcSoundRegistry");
 
+// The cookless registry prewarm's share of a tick (at least one wave a tick).
+static constexpr double CooklessPrewarmSliceSeconds = 0.003;
+
 // PR-B verification hook: set to a Wave DID (decimal, e.g. 167773100 for 0x0A0003AC) to have
 // the audio domain test-resolve it next tick, log the outcome + resolver counters, and clear.
 static TAutoConsoleVariable<int32> CVarAudioResolveTest(
@@ -351,9 +354,41 @@ void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now)
 		}
 		if (bCanAttempt && ProbeDid != 0 && EnsureRuntimeWaveResident(ProbeDid) != nullptr)
 		{
-			// Route is ready: this pass resolves every registry wave through the runtime archive.
-			PrewarmRegistryWaves();
-			if (CountResidentRegistryWaves() != SoundRegistry->Waves.Num())
+			// Route is ready: resolve the registry waves through the runtime archive, a few milliseconds of
+			// them a tick (#8327). In one pass the 786 waves stalled the world-entry frame by ~130 ms.
+			const double Deadline = FPlatformTime::Seconds() + CooklessPrewarmSliceSeconds;
+			int32 Index = 0;
+			int32 Resolved = 0;
+			for (const TPair<int32, TSoftObjectPtr<USoundWave>>& Entry : SoundRegistry->Waves)
+			{
+				if (Index++ < RuntimeRegistryPrewarmCursor)
+				{
+					continue;
+				}
+				if (Resolved++ > 0 && FPlatformTime::Seconds() >= Deadline)
+				{
+					break;
+				}
+				++RuntimeRegistryPrewarmCursor;
+				ResolveSound(static_cast<uint32>(Entry.Key));
+				if (MissingDids.Contains(Entry.Key) && !bRegistryPrewarmFailed)
+				{
+					bRegistryPrewarmFailed = true;
+					UE_LOG(LogAcAudio, Error,
+						TEXT("[audio] complete registry prewarm failed: Wave DID 0x%08X could not be resolved"),
+						static_cast<uint32>(Entry.Key));
+				}
+			}
+			if (RuntimeRegistryPrewarmCursor < SoundRegistry->Waves.Num())
+			{
+				return;
+			}
+			RuntimeRegistryPrewarmCursor = 0;
+			UE_LOG(LogAcAudio, Log,
+				TEXT("[audio] cookless registry prewarm pass: total=%d resident=%d (runtime=%d) pending=%d missing=%d"),
+				SoundRegistry->Waves.Num(), CountResidentRegistryWaves(), RuntimeResidentWaves.Num(),
+				PendingLoads.Num(), MissingDids.Num());
+			if (!bRegistryPrewarmFailed && CountResidentRegistryWaves() != SoundRegistry->Waves.Num())
 			{
 				// The route is ready (the probe built a wave) yet the registry still is not fully
 				// resident -- a genuine archive/registry mismatch, not a boot-timing gap. Fail closed
@@ -365,8 +400,10 @@ void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now)
 					CountResidentRegistryWaves(), SoundRegistry->Waves.Num());
 			}
 		}
-		else if (Now >= RuntimeRegistryPrewarmDeadlineSeconds)
+		else if (RuntimeRegistryPrewarmCursor == 0 && Now >= RuntimeRegistryPrewarmDeadlineSeconds)
 		{
+			// Only until the first slice: once the route was ready, a sweep a rendition transition pauses
+			// resumes from its cursor when the transition ends instead of timing out.
 			// The route never became ready in the budget -- e.g. the sound archive never bound
 			// (missing/unreadable in this cookless install), no rendition subsystem/participant, or the
 			// renderer capability/catalog never published. Fail closed loudly so a broken cookless

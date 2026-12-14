@@ -88,6 +88,11 @@ namespace AcCore
 		AC_CORE_API FTransportStep Receive(const FTransportEndpoint& Source, const uint8_t* Data, size_t Size, double Now);
 		AC_CORE_API FTransportStep SendMessage(const FTransportMessage& Message, double Now);
 		AC_CORE_API FTransportStep Advance(double Now);
+		// Sends every keyed packet the peer has not acknowledged again, flagged as a retransmission, as a
+		// negative acknowledgment would. A client about to leave uses it so one lost datagram does not lose its logoff.
+		AC_CORE_API FTransportStep RetransmitUnacknowledged(double Now);
+		// True when the peer has been silent long enough that the next Advance ends the session as timed out.
+		AC_CORE_API bool HasReceiveExpired(double Now) const;
 		// Sends the direct close and ends the session in the same step.
 		AC_CORE_API FTransportStep Disconnect(double Now);
 		// Existing callers may supply a reason. The direct close has an empty body.
@@ -114,6 +119,8 @@ namespace AcCore
 			FTransportPacket& OutPacket);
 		void DeliverPacket(const FTransportPacket& Packet, double Now, FTransportStep& OutStep);
 		void ReceiveNegativeAck(const FTransportOption& Option, double Now, FTransportStep& OutStep);
+		void Retransmit(uint32_t Sequence, const FRetainedPacket& Retained, double SessionTime, double Now,
+			FTransportStep& OutStep);
 		void FlushBefore(uint32_t Sequence);
 		bool SendPacket(FTransportPacket Packet, bool bReliable, double Now, FTransportStep& OutStep);
 		void CoalesceControls(FTransportPacket& Packet, double Now, bool& bOutAcknowledgment, size_t& OutEmptyAcks) const;

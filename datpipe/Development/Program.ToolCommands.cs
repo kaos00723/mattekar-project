@@ -169,7 +169,7 @@ internal static partial class Program
             case "item-palette-self-test": return ItemPalettes.SelfTest() | ItemPaletteRanges.SelfTest();
             case "retexture-self-test": return Exporter.RetextureSelfTest();
             case "runtime-content-archive-self-test": return RuntimeContentArchive.SelfTest(outDir) | RestoredTextureRecipesTests.Run(outDir);
-            case "player-setup-seed-self-test": return Exporter.PlayerSetupSeedSelfTest();
+            case "player-setup-seed-self-test": return Exporter.PlayerSetupSeedSelfTest() | Exporter.PartSiblingSelfTest();
             case "runtime-terrain-array-self-test": return RuntimeTerrainArray.SelfTest();
             default: return null;
         }

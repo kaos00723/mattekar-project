@@ -9,6 +9,7 @@
 #include "AcPreWorldCreationDraft.h"
 #include "AcPreWorldModel.h"
 #include "Engine/EngineTypes.h"
+#include "Util/AcPresentationAssetLoad.h"
 THIRD_PARTY_INCLUDES_START
 #include "ac_bridge_protocol.h"
 THIRD_PARTY_INCLUDES_END
@@ -208,6 +209,9 @@ private:
 	friend class UAcRetailCreationScreen;
 	friend class FAcRetailCreationHostTest;
 	friend class FAcRetailCreationSliderDragTest;
+	friend class FAcRetailCreationSkillThumbTest;
+	friend class FAcRetailCreationSkillResortScrollTest;
+	friend class FAcRetailCreationSummaryHowToTest;
 	friend class FAcPreWorldCoveredWorldTest;
 	friend class FAcPreWorldNativeTemplateRefreshTest;
 	friend class FAcPreWorldCreationLockLifetimeTest;
@@ -228,6 +232,10 @@ private:
 	void ForgetStaleCreationAttributeLocks();
 	/** Drag one attribute toward Wanted, balancing the unlocked others (AcPreWorldCreationCredits::DragAttribute). */
 	bool DragCreationAttribute(int32 Attribute, int32 Wanted);
+	/** How high DragCreationAttribute can take Attribute (AcPreWorldCreationCredits::AttributeCeiling). */
+	int32 GetCreationAttributeCeiling(int32 Attribute) const;
+	/** The presented attributes plus the attribute credits left: the pool a drag balances within. */
+	int32 GetPresentedTotalAttributeCredits() const;
 	/** The locks as of the presented heritage and profession (none once either changed). */
 	uint8 GetCreationAttributeLocks() const;
 	uint8 CreationAttributeLocks = 0;
@@ -291,6 +299,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcRetailRosterScreen> RetailRosterScreen = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcRetailCreationScreen> RetailCreationScreen = nullptr;
 	bool bPreferRetailRoster = false;
+	/** The world-entry assets (AcWorldEntryAssets), loaded asynchronously from the first roster tick. */
+	FAcPresentationAssetLoad WorldEntryAssets;
 	/**
 	 * The creation preview: the dressed figure on its stage, its camera and its capture (#2903: the stage a barber
 	 * reuses in world). A default subobject, so a domain exercised without Initialize (tests) frames it too.

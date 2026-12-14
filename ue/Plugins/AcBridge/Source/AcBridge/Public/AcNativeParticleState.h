@@ -54,6 +54,8 @@ public:
 	uint64 CapacityDrops = 0;
 	static bool IsEmitterInView(const FAcNativeParticleEmitter& Emitter, const FVector& Viewer,
 		const FVector& ChildOrigin);
+	/** The client's own eligibility for the emitter's child, whatever the viewer's distance. */
+	static bool IsEmitterEligible(const FAcNativeParticleEmitter& Emitter);
 	static bool IsDrawnRow(const AcParticleVisualState& State);
 	static FTransform WorldTransform(const AcParticleVisualState& State, const FIntVector& WorldOrigin);
 	/** The owner root the client posed an emitter's rows against, in the same UE world frame as

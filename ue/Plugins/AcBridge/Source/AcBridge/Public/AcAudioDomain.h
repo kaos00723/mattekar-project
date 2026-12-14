@@ -665,6 +665,8 @@ private:
 	// retries until the route is ready, and fails closed (loud) if it never becomes ready by this time.
 	// 0.0 = unset; lazily set to Now + budget on the first eligible tick.
 	double RuntimeRegistryPrewarmDeadlineSeconds = 0.0;
+	// Cookless only: the registry entry the sliced prewarm resumes at next tick (#8327).
+	int32 RuntimeRegistryPrewarmCursor = 0;
 	uint64 SoundsResolved = 0;           // returned a resident wave
 	uint64 SoundsPending = 0;            // async load kicked / in flight (voice dropped this frame)
 	uint64 SoundsMissing = 0;            // not in the registry, or permanently unresolvable

@@ -170,6 +170,10 @@ void UAcPreWorldScreen::Refresh()
 		CreationStepsBox->SetVisibility(ESlateVisibility::Collapsed);
 		CreationNoteText->SetVisibility(ESlateVisibility::Collapsed);
 	}
+	if (CreationPointsRow)
+	{
+		CreationPointsRow->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	// The next creator starts on its skills afresh: nothing selected, every section expanded.
 	ClearCreationSkills();
 	SelectedCreationSkill = INDEX_NONE;

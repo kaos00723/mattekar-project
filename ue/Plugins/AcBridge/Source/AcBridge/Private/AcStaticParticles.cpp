@@ -542,7 +542,7 @@ void UAcStaticParticleComponent::VisitOriginalViewCards(const FVector& Camera, T
 }
 
 void UAcStaticParticleComponent::VisitPlacedCards(const FVector& Camera,
-	TFunctionRef<void(const FAcParticleCard&)> Visit) const
+	TFunctionRef<void(const FAcParticleCard&)> Visit, bool bAnyDistance) const
 {
 	if (!IsCellEligible() || !GetOwner() || GetOwner()->IsHidden())
 	{
@@ -550,10 +550,22 @@ void UAcStaticParticleComponent::VisitPlacedCards(const FVector& Camera,
 	}
 	for (const TPair<uint32, FAcStaticParticleEmitter>& Entry : Emitters)
 	{
-		if (const UAcParticleComponent* Emitter = Entry.Value.Component.Get(); IsValid(Emitter))
+		const UAcParticleComponent* Emitter = Entry.Value.Component.Get();
+		if (!IsValid(Emitter))
 		{
-			Emitter->VisitDrawableCards(Camera, bExamination, Visit);
+			continue;
 		}
+		if (bAnyDistance && Emitter->IsEmitting() && Emitter->GetLiveParticleCount() == 0)
+		{
+			FAcParticleCard Card;
+			Card.GfxId = Emitter->GetEmitterGfxId();
+			Card.Transform = Emitter->GetComponentTransform();
+			Card.EmitterOrigin = Emitter->GetComponentLocation();
+			Card.Opacity = KINDA_SMALL_NUMBER;
+			Visit(Card);
+			continue;
+		}
+		Emitter->VisitDrawableCards(Camera, bExamination || bAnyDistance, Visit);
 	}
 }
 

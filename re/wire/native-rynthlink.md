@@ -2,7 +2,7 @@
 
 RynthCore's plugins (RynthAi first) run in **RynthHost** (`rynth-host`), a separate program their
 author ships. A game client connects to it over **RynthLink**, the author's local protocol:
-[tombohar/RynthLink](https://github.com/tombohar/RynthLink) `SPEC.md` (protocol 1, draft 0.4, MIT).
+[tombohar/RynthLink](https://github.com/tombohar/RynthLink) `SPEC.md` (protocol 1, draft 0.5, MIT).
 The native session is such a client (ADR 0059 section 5; issue #7629). Mattekar ships nothing of Rynth's.
 
 ## Turning it on
@@ -21,14 +21,28 @@ saved choice is not applied.
   `%LOCALAPPDATA%\RynthCore\link.json` (`{"port":N,"token":"..."}`) at each attempt and connects to
   `127.0.0.1:port` without blocking (a stale file costs at most a 2 s connect timeout, never a
   stall). It sends `HELLO`: protocol 1, the token, `client` `Mattekar`, the account name, the DAT
-  folder and the capabilities `select`, `own_actions`, `action_results`, `replay`, `move`, `jump` and `ui`.
-- `HELLO_ACK` makes it ready and carries the command prefixes and Rynth's `features`. A different
-  protocol number closes the connection.
+  folder, the capabilities `select`, `own_actions`, `action_results`, `replay`, `move`, `jump`, `ui` and `draw3d`,
+  and `plugins`: the optional plugins to run (below).
+- `HELLO_ACK` makes it ready and carries the command prefixes, Rynth's `features`, and (0.5) `plugins`,
+  what runs for this client, and `optionalPlugins`, what it could also ask for; the log lists both. A
+  different protocol number closes the connection.
 - A dropped connection, a malformed frame (length 0 or over 16 MiB), or more than 32 MiB queued
   for a Rynth that stopped reading closes it; the link tries again 5 s later. Unknown frame types
   are ignored.
 - The framing and binary bodies are `AcCore::RynthLink` (`AcClientCore`, tested by
   `rynth_link_test`); the connection by `Mattekar.NativeCore.RynthLink.*` against a fake Rynth.
+
+## Plugins
+
+RynthHost always runs the bot (RynthAi and RynthNav); every other plugin of the suite runs only for a
+client that names it in HELLO's `plugins` (SPEC.md "Optional plugins"). `ac.Native.RynthPlugins` is the
+list the next login asks for, comma-separated: by default RynthDefective, RynthInventory, RynthLua,
+RynthNet, RynthOracle, RynthSort, RynthTracker and RynthVision (which needs `draw3d`). RynthChat is left out, since it feeds the engine's own
+chat window, which RynthHost does not have; empty asks for the bot alone (and leaves `plugins` out). A
+name this RynthHost lacks is ignored. The player takes one away with `/rynth off NAME` (`/rynth` lists
+them, `/rynth on NAME` brings one back): RynthHost keeps that per account, and `/rynth` and each running
+plugin's words (`/rsort`, `/lua`, `/ro`, ...) arrive in `commandPrefixes`, so typed lines reach it as
+`COMMAND`s like `/ra`.
 
 ## What the session sends
 
@@ -39,6 +53,7 @@ saved choice is not applied.
 | `POSE` | The player's position and ground flag: every 0.1 s while it changes, every 1 s while it does not. In the world only. |
 | `SERVER_TIME` | Local time plus the transport's server clock offset, once a second. |
 | `SELECTION` | The selected object when it changes, and at each new connection. In the world only. |
+| `CAMERA` | The view-projection Rynth puts its labels with, as it changes (at most 30 a second), and to each new connection. In the world only. |
 | `COMMAND` | A typed line whose first word is one of Rynth's prefixes (ASCII case-insensitive, then the end or a space). When the Decal sidecar runs, its plugins are offered the line first and Rynth gets it only if none ate it; without the sidecar it goes straight to Rynth. Never to the server. |
 
 **Late attach.** The link keeps the session's history in the compacted replay log Decal's late
@@ -68,6 +83,7 @@ CharacterList.
 | `SEND_ACTION`, `SEND_ACTION_TRACKED` | Run through the session's typed operations (below). A tracked one is answered with `ACTION_RESULT`: accepted, busy or refused, code 0. |
 | `KEY`, `AUTORUN`, `STOP`, `FACE`, `JUMP` | Rynth's held keys, beside the player's (below). |
 | `UI_TEXTURE`, `UI_FRAME` | Rynth's panels, drawn over the HUD (below). |
+| `DRAW3D` | Rynth's shapes, drawn in the world (below). |
 
 ## Actions
 
@@ -144,13 +160,49 @@ sends the player's input back.
 - **Checking them live.** `ac.Rynth.Pointer X Y` and `ac.Rynth.Click X Y` (development builds)
   move the pointer to, or left-click, pixel X Y of the area through Slate's own input path. Point
   first: Rynth learns a window is under the pointer one frame later.
-- Not done yet: Rynth's own icons (the spec does not send them), and a live check of typing
-  into a Rynth text box.
+- **Icons.** Plugin windows draw item, spell and UI pictures from the portal DAT named in HELLO. Each
+  is one more texture (an id past the font atlas's), sent with `UI_TEXTURE` before the first frame
+  that uses it and never deleted; a draw command names the texture it uses, so the panels draw any
+  number of them.
+- Not done yet: a live check of typing into a Rynth text box.
+
+## Shapes in the world
+
+The session offers `draw3d` (SPEC.md "Shapes in the world"): RynthAi's and RynthNav's route lines and
+rings, and RynthVision's unclimbable slopes and water.
+
+- `DRAW3D` is decoded in `AcCore::RynthLink::DecodeDraw3D` and replaces the last set; an empty one
+  clears it. A kind this client does not know, or a shape cut short, ends the reading there; a shape
+  with a value that is not a finite number is skipped, and past Rynth's limits (256 rings, 512 lines,
+  8192 triangles) the extra ones are dropped. The newest set waits for the game thread; a new
+  connection starts with none.
+- `UAcRynthWorldDomain` (after the panels) draws it as Rynth's own renderer does, unlit and
+  see-through, depth-tested against the world: a line is a flat strip `thickness` metres either side
+  plus a 0.15 m wall, a ring a flat band plus a wall of its height (32 segments), a triangle itself.
+  The points are in the player's landblock's frame (D3D axes: X east, Y up, Z north, metres from its
+  south-west corner), placed through `AcUtil::AcWorldToUe`, and placed again when the world origin
+  is rebased. `ac.Rynth.Shapes 0` hides them.
+- `CAMERA` is the player's view: the landblock under the camera and UE's view-projection with that
+  landblock's frame in front and depth turned to the spec's 0 at the near plane (UE draws reversed
+  Z), and the view's size in pixels. Rynth puts its windows' labels over things with it
+  (WorldToScreen).
+- Tests: `rynth_link_test` (decoding and the camera's bytes), `Mattekar.NativeCore.RynthLink.Draw3D`
+  (over the link) and `.WorldShapes` (the placement, and a point the camera puts where UE's does).
+  `log LogAcRynthLink Verbose` logs each `DRAW3D` received, `log LogAcRynthWorld Verbose` each set drawn.
+- Not done yet: the shapes draw darker than their colour, as UE's exposure scales the unlit colour
+  (issue 8335).
+- The HELLO's `datDir` is the session's DAT folder, the one holding `client_portal.dat` and
+  `client_cell_1.dat` (an extra-DAT server's own folder). rynth-host takes `--ac-folder`, then
+  `datDir`, then the default install, and gives it to plugins (API v102 `GetClientDataFolder`):
+  RynthVision's slopes and water and RynthAi's line of sight read the DATs there. An older
+  rynth-host (plugin API before v102) looked beside `rynth-host.exe` instead.
+  Server DAT patches stay in Mattekar's own overlay, which Rynth does not read.
 
 ## Developing without RynthHost
 
 `py tools/rynthlink/stand_in_host.py` writes the discovery file and answers as a minimal Rynth
-with the prefix `/ra`: `/ra status` reports what it has received (message kinds, pose, selection,
-server time, own actions), `/ra select <hex id>` selects, `/ra say <text>` and `/ra use <hex id>` send tracked actions
+with the prefixes `/ra` and `/rynth`, and the plugin lists a RynthHost 0.5 answers (it runs no plugin
+code; `/rynth` lists and switches them): `/ra status` reports what it has received (message kinds, pose, selection,
+server time, own actions, cameras), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra say <text>` and `/ra use <hex id>` send tracked actions
 (their results show in chat), `/ra action` sends one Mattekar refuses, `/ra bye`
 drops the connection to exercise the retry.

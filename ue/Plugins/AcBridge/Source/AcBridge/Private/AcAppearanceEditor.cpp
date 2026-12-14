@@ -158,6 +158,9 @@ void UAcAppearanceEditor::ShowRows(const TArray<FAcPreWorldCreationChoiceRow>& R
 			const int32 Lowest = Row.bCanDecrease ? FMath::Min(Row.NumericMinimum, Row.NumericValue) : Row.NumericValue;
 			const int32 Highest = Row.bCanIncrease ? FMath::Max(Row.NumericMaximum, Row.NumericValue) : Row.NumericValue;
 			Stepper->SetRange(Lowest, Highest);
+			// Every row's field keeps room for the slider's whole span, so the fields, and the slider tracks beside
+			// them, are one width down the column whatever each row's credits allow (#8332).
+			Stepper->SetWidestValue(FMath::Max(Row.SliderMaximum, Row.NumericMaximum));
 			Stepper->SetValue(Row.NumericValue);
 			const int32 Key = AcAppearanceEditorRows::RowKey(Row.Field, Row.Index);
 			if (UAcUiSlider* Slider = Sliders.FindRef(Key))

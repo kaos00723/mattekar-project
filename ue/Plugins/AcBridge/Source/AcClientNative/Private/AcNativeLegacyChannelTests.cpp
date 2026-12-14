@@ -98,6 +98,31 @@ bool FAcNativeLegacyChannelDisplayTest::RunTest(const FString& Parameters)
 		TestTrue(Case.Text, bDecoded && Line.Text == Case.Text && Line.ChatType == Case.ChatType &&
 			Line.bChannelBroadcast && !Line.bSpeech && bSpeakerRight);
 	}
+
+	// #8321: plugins see retail's sender link (follower metas match the leader's name in it); echoes have none.
+	struct FPluginCase
+	{
+		uint32 Channel;
+		bool bEcho;
+		const TCHAR* DecalText;
+	};
+	const FPluginCase PluginCases[] = {
+		{0x800u, false, TEXT("[Fellowship] <Tell:IIDString:0:B>B<\\Tell> says, \"A\"")},
+		{0x800u, true, TEXT("")},
+		{0x1000u, false, TEXT("Your patron <Tell:IIDString:0:B>B<\\Tell> says to you, \"A\"")},
+		{0x02000000u, false, TEXT("[Allegiance Broadcast] <Tell:IIDString:0:B>B<\\Tell> says, \"A\"")},
+		// Retail appends the named-channel link's format string unformatted.
+		{0x08000000u, false, TEXT("<Tell:IIDString:0:%s>B<\\Tell> says on the Celestial Hand channel, \"A\"")},
+		{0x08000000u, true, TEXT("")},
+	};
+	for (const FPluginCase& Case : PluginCases)
+	{
+		const uint32 Message[] = {0x0147u, Case.Channel, Case.bEcho ? 0u : 0x00420001u, 0x00410001u};
+		FAcNativeGameplayText Line;
+		TestTrue(FString::Printf(TEXT("plugin line for channel 0x%x%s"), Case.Channel, Case.bEcho ? TEXT(" echo") : TEXT("")),
+			AcDecodeNativeGameplayText(reinterpret_cast<const uint8*>(Message), sizeof(Message), Line) &&
+			Line.DecalText == Case.DecalText);
+	}
 	return true;
 }
 

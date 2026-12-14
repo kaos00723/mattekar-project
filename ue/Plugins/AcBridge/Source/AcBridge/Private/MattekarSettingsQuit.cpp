@@ -8,10 +8,13 @@
 #include "AcPreWorldModel.h"
 #include "AcSettingsModel.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
+#include "Widgets/SWindow.h"
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -163,6 +166,17 @@ void UMattekarSettingsSubsystem::RequestApplicationExit()
 		return;
 	}
 #endif
+	// #8338: the player asked to leave and the game has nothing more to say, so go from the screen and the speakers now.
+	// The engine's own teardown (seconds of module and render shutdown) then finishes out of sight.
+	// The app volume is not saved; the unfocused one is (FApp writes it to the engine ini), so it is left alone.
+	FApp::SetVolumeMultiplier(0.0f);
+	if (UGameViewportClient* Viewport = GEngine ? GEngine->GameViewport.Get() : nullptr)
+	{
+		if (const TSharedPtr<SWindow> Window = Viewport->GetWindow())
+		{
+			Window->HideWindow();
+		}
+	}
 	FPlatformMisc::RequestExit(false);
 }
 

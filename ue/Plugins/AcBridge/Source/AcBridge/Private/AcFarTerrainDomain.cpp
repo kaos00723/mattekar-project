@@ -75,7 +75,11 @@ void UAcFarTerrainDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (PlayerX != BuiltPlayerX || PlayerY != BuiltPlayerY || WindowRadius != BuiltWindowRadius ||
 		FarRadius != BuiltFarRadius)
 	{
-		Rebuild(*Ctx.World, PlayerX, PlayerY, WindowRadius, FarRadius);
+		Rebuild(PlayerX, PlayerY, WindowRadius, FarRadius);
+	}
+	if (!PendingTiles.IsEmpty())
+	{
+		BuildPendingTiles(*Ctx.World);
 	}
 	ApplyTone(WindowRadius, FarRadius);
 	SetVisible(true);
@@ -115,7 +119,7 @@ bool UAcFarTerrainDomain::EnsureRig(UWorld& World)
 	return true;
 }
 
-void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius)
+void UAcFarTerrainDomain::Rebuild(int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius)
 {
 	using namespace AcFarTerrainMesh;
 	BuiltPlayerX = PlayerX;
@@ -124,6 +128,61 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 	BuiltFarRadius = FarRadius;
 	const FBlockRect Window = FBlockRect::Around(PlayerX, PlayerY, WindowRadius);
 	const FBlockRect Far = FBlockRect::Around(PlayerX, PlayerY, FarRadius);
+	PendingTiles.Reset();
+	TSet<FIntPoint> Wanted;
+	for (int32 TileX = TileOf(Far.MinX); TileX <= TileOf(Far.MaxX); ++TileX)
+	{
+		for (int32 TileY = TileOf(Far.MinY); TileY <= TileOf(Far.MaxY); ++TileY)
+		{
+			const uint64 Drawn = DrawnBlocks(TileX, TileY, Window, Far);
+			if (Drawn == 0)
+			{
+				continue;
+			}
+			const FIntPoint Key(TileX, TileY);
+			Wanted.Add(Key);
+			// Skirts follow the window's edge where it passes within a block of the tile.
+			const FBlockRect Near{TileX * TileBlocks - 1, TileY * TileBlocks - 1,
+				TileX * TileBlocks + TileBlocks, TileY * TileBlocks + TileBlocks};
+			const bool bWindowNear = Window.MaxX >= Near.MinX && Window.MinX <= Near.MaxX &&
+				Window.MaxY >= Near.MinY && Window.MinY <= Near.MaxY;
+			uint64 Signature = Drawn;
+			if (bWindowNear)
+			{
+				Signature = HashCombine(GetTypeHash(Drawn), HashCombine(GetTypeHash(FIntPoint(Window.MinX, Window.MinY)),
+					GetTypeHash(FIntPoint(Window.MaxX, Window.MaxY)))) | (1ull << 63);
+			}
+			const uint64* Built = TileSignatures.Find(Key);
+			if (!Built || *Built != Signature)
+			{
+				PendingTiles.Add({Key, Drawn, Signature});
+			}
+		}
+	}
+	// Tiles past the far edge go at once; the rest rebuild nearest first, the window's edge before the horizon.
+	for (auto It = TileMeshes.CreateIterator(); It; ++It)
+	{
+		if (!Wanted.Contains(It.Key()))
+		{
+			if (It.Value())
+			{
+				It.Value()->DestroyComponent();
+			}
+			TileSignatures.Remove(It.Key());
+			It.RemoveCurrent();
+		}
+	}
+	const FIntPoint PlayerTile(TileOf(PlayerX), TileOf(PlayerY));
+	PendingTiles.Sort([PlayerTile](const FPendingTile& A, const FPendingTile& B)
+	{
+		return (A.Key - PlayerTile).SizeSquared() > (B.Key - PlayerTile).SizeSquared();
+	});
+}
+
+void UAcFarTerrainDomain::BuildPendingTiles(UWorld& World)
+{
+	using namespace AcFarTerrainMesh;
+	const FBlockRect Window = FBlockRect::Around(BuiltPlayerX, BuiltPlayerY, BuiltWindowRadius);
 	const auto Sample = [this](uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType)
 	{
 		return Streamer->GetTerrainVertex(Word, VertexX, VertexY, OutHeightCm, OutType);
@@ -141,88 +200,53 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 	{
 		return Streamer->SampleWinterShelter(AcXM, AcYM);
 	};
-	TSet<FIntPoint> Wanted;
-	for (int32 TileX = TileOf(Far.MinX); TileX <= TileOf(Far.MaxX); ++TileX)
+	// A few milliseconds of tiles a tick (#8327): the first build after world entry is a whole far window, which
+	// would otherwise land in the entry frame. At least one tile a tick, so a slow machine still finishes.
+	const double Deadline = FPlatformTime::Seconds() + TileBuildBudgetSeconds;
+	do
 	{
-		for (int32 TileY = TileOf(Far.MinY); TileY <= TileOf(Far.MaxY); ++TileY)
+		const FPendingTile Tile = PendingTiles.Pop(EAllowShrinking::No);
+		FTileMesh Mesh;
+		BuildTile(Tile.Key.X, Tile.Key.Y, Tile.Drawn, Window, Sample, CoverAffinity, SpringArid, WinterShelter, Mesh);
+		TObjectPtr<UProceduralMeshComponent>* Existing = TileMeshes.Find(Tile.Key);
+		if (Mesh.Triangles.IsEmpty())
 		{
-			const uint64 Drawn = DrawnBlocks(TileX, TileY, Window, Far);
-			if (Drawn == 0)
+			if (Existing && *Existing)
 			{
-				continue;
+				(*Existing)->DestroyComponent();
 			}
-			const FIntPoint Key(TileX, TileY);
-			// Skirts follow the window's edge where it passes within a block of the tile.
-			const FBlockRect Near{TileX * TileBlocks - 1, TileY * TileBlocks - 1,
-				TileX * TileBlocks + TileBlocks, TileY * TileBlocks + TileBlocks};
-			const bool bWindowNear = Window.MaxX >= Near.MinX && Window.MinX <= Near.MaxX &&
-				Window.MaxY >= Near.MinY && Window.MinY <= Near.MaxY;
-			uint64 Signature = Drawn;
-			if (bWindowNear)
-			{
-				Signature = HashCombine(GetTypeHash(Drawn), HashCombine(GetTypeHash(FIntPoint(Window.MinX, Window.MinY)),
-					GetTypeHash(FIntPoint(Window.MaxX, Window.MaxY)))) | (1ull << 63);
-			}
-			const uint64* Built = TileSignatures.Find(Key);
-			if (Built && *Built == Signature)
-			{
-				Wanted.Add(Key);
-				continue;
-			}
-			FTileMesh Mesh;
-			BuildTile(TileX, TileY, Drawn, Window, Sample, CoverAffinity, SpringArid, WinterShelter, Mesh);
-			TObjectPtr<UProceduralMeshComponent>* Existing = TileMeshes.Find(Key);
-			if (Mesh.Triangles.IsEmpty())
-			{
-				if (Existing && *Existing)
-				{
-					(*Existing)->DestroyComponent();
-				}
-				TileMeshes.Remove(Key);
-				TileSignatures.Remove(Key);
-				continue;
-			}
-			UProceduralMeshComponent* Component = Existing ? Existing->Get() : nullptr;
-			if (!Component)
-			{
-				Component = NewObject<UProceduralMeshComponent>(Rig);
-				Component->SetMobility(EComponentMobility::Movable);
-				Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-				Component->SetCanEverAffectNavigation(false);
-				Component->SetCastShadow(false);
-				Component->bReceivesDecals = false;
-				// Ground only, past Lumen's reach: no cards, distance field or ray-traced copies.
-				Component->bAffectDynamicIndirectLighting = false;
-				Component->bAffectDistanceFieldLighting = false;
-				Component->bVisibleInRayTracing = false;
-				Component->bUseAsyncCooking = false;
-				Component->AttachToComponent(Rig->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
-				Component->RegisterComponent();
-				Component->SetVisibility(bVisible);
-				TileMeshes.Add(Key, Component);
-			}
-			const FVector TileOriginAc(TileX * TileBlocks * AcUtil::AcLandblockMeters,
-				TileY * TileBlocks * AcUtil::AcLandblockMeters, 0.0);
-			Component->SetWorldLocation(AcUtil::AcWorldToUe(TileOriginAc, &World));
-			Component->CreateMeshSection_LinearColor(0, Mesh.Positions, Mesh.Triangles, Mesh.Normals,
-				Mesh.SpringMeadow, Mesh.AutumnMeadow, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
-			Component->SetMaterial(0, Material);
-			TileSignatures.Add(Key, Signature);
-			Wanted.Add(Key);
+			TileMeshes.Remove(Tile.Key);
+			TileSignatures.Remove(Tile.Key);
+			continue;
 		}
-	}
-	for (auto It = TileMeshes.CreateIterator(); It; ++It)
-	{
-		if (!Wanted.Contains(It.Key()))
+		UProceduralMeshComponent* Component = Existing ? Existing->Get() : nullptr;
+		if (!Component)
 		{
-			if (It.Value())
-			{
-				It.Value()->DestroyComponent();
-			}
-			TileSignatures.Remove(It.Key());
-			It.RemoveCurrent();
+			Component = NewObject<UProceduralMeshComponent>(Rig);
+			Component->SetMobility(EComponentMobility::Movable);
+			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Component->SetCanEverAffectNavigation(false);
+			Component->SetCastShadow(false);
+			Component->bReceivesDecals = false;
+			// Ground only, past Lumen's reach: no cards, distance field or ray-traced copies.
+			Component->bAffectDynamicIndirectLighting = false;
+			Component->bAffectDistanceFieldLighting = false;
+			Component->bVisibleInRayTracing = false;
+			Component->bUseAsyncCooking = false;
+			Component->AttachToComponent(Rig->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
+			Component->RegisterComponent();
+			Component->SetVisibility(bVisible);
+			TileMeshes.Add(Tile.Key, Component);
 		}
+		const FVector TileOriginAc(Tile.Key.X * TileBlocks * AcUtil::AcLandblockMeters,
+			Tile.Key.Y * TileBlocks * AcUtil::AcLandblockMeters, 0.0);
+		Component->SetWorldLocation(AcUtil::AcWorldToUe(TileOriginAc, &World));
+		Component->CreateMeshSection_LinearColor(0, Mesh.Positions, Mesh.Triangles, Mesh.Normals,
+			Mesh.SpringMeadow, Mesh.AutumnMeadow, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
+		Component->SetMaterial(0, Material);
+		TileSignatures.Add(Tile.Key, Tile.Signature);
 	}
+	while (!PendingTiles.IsEmpty() && FPlatformTime::Seconds() < Deadline);
 }
 
 void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
@@ -285,6 +309,7 @@ void UAcFarTerrainDomain::DestroyAll()
 	Rig = nullptr;
 	TileMeshes.Reset();
 	TileSignatures.Reset();
+	PendingTiles.Reset();
 	Material = nullptr;
 	AppliedTone = FTone{};
 	BuiltPlayerX = BuiltPlayerY = BuiltWindowRadius = BuiltFarRadius = -1;

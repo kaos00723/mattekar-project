@@ -75,7 +75,12 @@ private:
 	void SampleNativeOwner(const AcObject& Object, uint32 OwnerSerial, FAcNativeParticleOwner& Out) const;
 	void VisitOriginalViewCards(const FVector& Camera, TFunctionRef<bool(uint32)> IsVisibleCell,
 		TFunctionRef<void(uint32, const FAcParticleCard&)> Visit) const;
-	void VisitPlacedCards(const FVector& Camera, TFunctionRef<void(const FAcParticleCard&)> Visit) const;
+	/** bAnyDistance also visits an emitter past its view distance (its live particles, still held), as the
+	 *  world portal's hue reads it (#8329). An emitting emitter with no live particle yet (a persistent swirl
+	 *  first seen from past its view distance never emits) visits one near-transparent card of its
+	 *  particle mesh, so the hue is known before the swirl is. */
+	void VisitPlacedCards(const FVector& Camera, TFunctionRef<void(const FAcParticleCard&)> Visit,
+		bool bAnyDistance = false) const;
 	void SetPlacedState(uint32 CellId, bool bOwnerVisible, bool bDrawPrimitives, bool bReplaced);
 
     friend class UAcHoltburgFixtureComponent;

@@ -90,6 +90,7 @@ public:
 	bool Start();
 	uint32 Run() override;
 	void Stop() override;
+	void RequestQuitClose();
 	bool IsFinished() const { return bFinished.load(); }
 	const FString& GetDatDirectory() const { return DatDirectory; }
 	const AcCore::FClientRuleProfile& GetClientRules() const { return ClientRules; }
@@ -188,6 +189,8 @@ public:
 	bool TakeRynthUi(uint32& InOutRevision, FAcNativeRynthUi& Out);
 	void SetRynthUiView(const FAcNativeRynthUiView& View);
 	void SendRynthUiInput(const std::vector<uint8_t>& Events);
+	bool TakeRynthShapes(uint32& InOutRevision, FAcRynthShapesRef& Out);
+	void SetRynthCamera(const FAcNativeRynthCamera& Camera);
 	FString GetDecalEndpoint() const;
 	void SetDecalHostActive(bool bActive)
 	{
@@ -199,6 +202,8 @@ public:
 	}
 	// Before Start: connect to a RynthHost the player runs (re/wire/native-rynthlink.md).
 	void SetRynthLinkEnabled(bool bEnabled) { bRynthLinkEnabled = bEnabled; }
+	// Before Start: the optional RynthCore plugins to ask the RynthHost for (HELLO's "plugins").
+	void SetRynthPlugins(TArray<FString> Plugins) { RynthPlugins = MoveTemp(Plugins); }
 	void SetCreatureSeparation(uint8 Mode, const AcCore::FCreatureSeparationTuning& Tuning)
 	{
 		CreatureSeparation.store(Mode);
@@ -437,6 +442,10 @@ private:
 	AcDecal::EResult RequestDecalAttack(const AcDecal::FRequest& Request, double Now);
 	// Frees the use slot a cast held until ACE's UseDone or its deadline.
 	void FinishSpellCast();
+	// A cast or Use outlived its deadline: the next UseDone is presumed late and is swallowed, for a while.
+	void MarkUseDoneUncertain(double Now);
+	// The spell deadline, and the end of the wait for a late UseDone, which ACE may never send (#8312).
+	void ExpireSpellCast(double Now);
 	AcDecal::EResult SelectDecalItem(uint32 ObjectId);
 	void UseDecalItem(const AcDecal::FRequest& Request, uint64 Ticket, double Now);
 	AcDecal::EResult MakeDecalInventoryIntent(const AcDecal::FRequest& Request, AcCore::FInventoryIntent& OutIntent) const;
@@ -516,7 +525,9 @@ private:
 	void FinishCharacterLogoff(double Now);
 	void ConfirmCharacterLogoff();
 	void BeginClose(EAcNativeSessionError InError);
+	void PumpQuitFlush(double Now);
 	void Disconnect();
+	void SendDatagram(const AcCore::FTransportDatagram& Datagram, AcCore::ETransportState StepState);
 	void FinishDatNegotiation();
 	// #7539: server DAT patches go into this server's overlay (AcCore/AcDatOverlay.h), AcNativeSessionDatPatch.cpp.
 	void OpenDatOverlay();
@@ -562,6 +573,8 @@ private:
 	static constexpr double LoginTimeoutSeconds = 45.0;
 	static constexpr double ItemUseInterval = 0.2;
 	static constexpr double InventoryResponseSeconds = 15.0;
+	// How long a late UseDone is waited for after its action timed out, before plugin casts and uses go on.
+	static constexpr double LateUseDoneSeconds = 15.0;
 	static constexpr double CraftQuestionSeconds = 30.0;
 	static constexpr uint32 AllegianceConfirmationType = 1;
 	static constexpr uint32 FellowshipConfirmationType = 4;
@@ -594,6 +607,7 @@ private:
 	FString CommandEndpoint;
 	// RynthLink: set before Start. The link itself and the Rynth* pacing state are transport thread only.
 	bool bRynthLinkEnabled = false;
+	TArray<FString> RynthPlugins;
 	TUniquePtr<FAcNativeRynthLink> RynthLink;
 	std::vector<std::string> RynthCommandPrefixes; // UpdateMutex, empty while Rynth is not ready
 	TArray<FString> QueuedRynthCommands; // UpdateMutex
@@ -638,6 +652,13 @@ private:
 		FAcNativeRynthUiView View;
 		bool bViewChanged = false;
 		std::vector<uint8_t> Input;
+		// The last DRAW3D of this connection (null before one, or once it is gone) and its revision.
+		FAcRynthShapesRef Shapes;
+		uint32 ShapesRevision = 0;
+		// The camera the game thread last set, and whether Rynth has yet to hear it.
+		FAcNativeRynthCamera Camera;
+		bool bHasCamera = false;
+		bool bCameraChanged = false;
 	};
 	FRynthUiShared RynthUi; // UpdateMutex
 	// The panel input waiting for the transport thread is bounded; past it, events are dropped.
@@ -646,6 +667,7 @@ private:
 	bool bRynthSentGrounded = false;
 	double RynthPoseTime = 0.0;
 	double RynthClockTime = 0.0;
+	double RynthCameraTime = 0.0;
 	bool bPreferStandardObjectTextures = true; // UpdateMutex
 	enum class EChatOfferState : uint8
 	{
@@ -733,6 +755,13 @@ private:
 	bool bInitialLoginCompleteTaken = false;
 
 	std::atomic<bool> bCloseRequested{false};
+	// #8338: the close is the application's exit, so it repeats the logoff and closes after QuitFlushSeconds.
+	std::atomic<bool> bQuitClose{false};
+	static constexpr double QuitFlushSeconds = 0.15;
+	static constexpr double QuitRepeatSeconds = 0.05;
+	static constexpr int32 QuitDisconnectCopies = 3;
+	double QuitFlushDeadline = 0.0;
+	double QuitNextRepeat = 0.0;
 	std::atomic<bool> bFinished{false};
 	std::atomic<bool> bCharacterLogoffRequested{false};
 	double LogoffVisualStart = 0.0; // UpdateMutex
@@ -996,6 +1025,7 @@ private:
 	double InventoryDeadline = 0.0;
 	double SpellDeadline = 0.0;
 	bool bUseDoneUncertain = false;
+	double UseDoneUncertainDeadline = 0.0;
 	double LastItemUse = -ItemUseInterval;
 	bool bInventoryQueued = false;
 	// UpdateMutex: the pending action is a sent direct Use that only waits for its UseDone, and the next action

@@ -160,6 +160,8 @@ public:
 	 *  draws as its toggle and rendition decide, whatever the fixture's own presentation asks of its other emitters. */
 	void SetRetailCardReplaced(bool bReplaced) { bRetailCard = true; bRetailCardReplaced = bReplaced; }
     bool IsEmitting() const { return !bStopped; }
+	/** The particle mesh (0x01 GfxObj) this emitter spawns, whether or not a particle is alive. */
+	uint32 GetEmitterGfxId() const { return Spec.GfxId; }
 	/** An exterior fixture dark by day (#3010) hides its flame while the program still simulates,
 	 *  so it relights at dusk mid-cycle instead of restarting. */
 	void SetScheduleDark(bool bDark) { bScheduleDark = bDark; }

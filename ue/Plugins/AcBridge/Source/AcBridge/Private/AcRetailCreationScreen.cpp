@@ -338,6 +338,17 @@ void UAcRetailCreationScreen::NativeTick(const FGeometry& Geometry, float DeltaS
 	{
 		Domain->RotatePreview(RotationDirection * 120.0f * DeltaSeconds);
 	}
+	// The pointer changes the page without a change to the draft: a scroll thumb's drag, an arrow's repeat, the wheel,
+	// a hover. The window redraws only when one of them marked it, so this is free on a still frame; without it the
+	// page stood still until the next draft change and the creator looked hung (#8333).
+	if (Surface)
+	{
+		Surface->Present();
+	}
+	if (DialogSurface)
+	{
+		DialogSurface->Present();
+	}
 }
 
 void UAcRetailCreationScreen::HandleModelChanged()

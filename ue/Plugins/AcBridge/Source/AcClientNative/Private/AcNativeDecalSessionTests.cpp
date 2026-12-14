@@ -248,9 +248,25 @@ bool FAcNativeDecalChatLineTest::RunTest(const FString& Parameters)
 
 	FAcNativeGameplayText Channel;
 	Channel.Text = TEXT("[Fellowship] Example says, \"Ready\"");
+	Channel.DecalText = TEXT("[Fellowship] <Tell:IIDString:0:Example>Example<\\Tell> says, \"Ready\"");
 	Channel.ChatType = 0x13;
 	Channel.bChannelBroadcast = true;
 	const uint32 ChannelOffer = Access::QueueLine(*Worker, Channel, 6.0);
+	// #8321: plugins read the line with retail's sender link; the chat window shows it without.
+	const int32 ChannelBytes = static_cast<int32>(sizeof(Notice) + sizeof(ChatType) + Channel.DecalText.Len() * sizeof(uint16));
+	if (TestEqual(TEXT("the channel line reaches the ring"), AcMessageRing_ReadNextSized(&Ring->Header, Ring->Data,
+			AcDecal::NativeMessageDataBytes, &Reader, &Record, Bytes, sizeof(Bytes)), AC_MESSAGE_READ_RECORD)
+		&& TestEqual(TEXT("with the linked line's length"), static_cast<int32>(Record.payload_bytes), ChannelBytes))
+	{
+		FString Linked;
+		for (int32 Index = 0; Index < Channel.DecalText.Len(); ++Index)
+		{
+			uint16 Unit = 0;
+			FMemory::Memcpy(&Unit, Bytes + sizeof(Notice) + sizeof(ChatType) + Index * sizeof(Unit), sizeof(Unit));
+			Linked.AppendChar(static_cast<TCHAR>(Unit));
+		}
+		TestEqual(TEXT("the plugin line carries the sender link"), Linked, Channel.DecalText);
+	}
 	TestEqual(TEXT("uneaten answer accepted"),
 		Access::Exchange(*Worker, EAction::ServerChatResult, Access::Player, ChannelOffer), EResult::Succeeded);
 	Access::TickServerText(*Worker, 6.0);
@@ -782,6 +798,35 @@ bool FAcNativeDecalUseHeldCasterTest::RunTest(const FString&)
 	return true;
 }
 
+// #8319: a plugin's ApplyItem that retail asks the player about first (an empty mana stone on a weapon) puts the same
+// question to the player and returns, where it used to answer Unsupported, which threw "not implemented" in VTank.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalApplyItemQuestionTest,
+	"Mattekar.NativeCore.Gameplay.DecalApplyItemQuestion", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeDecalApplyItemQuestionTest::RunTest(const FString&)
+{
+	using Access = FAcNativeDecalSessionTestAccess;
+	constexpr uint32 Stone = 0x80001234;
+	constexpr uint32 Sword = 0x80002345;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeCharacterListWorker();
+	if (!TestNotNull(TEXT("the sidecar pipe opens"), Worker.Get()))
+	{
+		return false;
+	}
+	Access::EnterWorld(*Worker);
+	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
+	// An uncharged mana stone that targets weapons, and a sword.
+	Access::SalvageInbound(*Worker, {AcCore::CreateObjectMessageType, Stone, 0x11, 0, 0, 0, 0, 0, 0, 0,
+		0x00080010, 0x74530005, 0x00656E6F, 1, 0x00080000, 0, 0x00100010, 1});
+	Access::SalvageInbound(*Worker, {AcCore::CreateObjectMessageType, Sword, 0x11, 0, 0, 0, 0, 0, 0, 0,
+		0, 0x77530005, 0x0064726F, 1, 1, 0});
+	TestTrue(TEXT("the plugin's ApplyItem returns as retail Decal does"),
+		Access::Exchange(*Worker, AcDecal::EAction::ApplyItem, Access::Player, Stone, Sword) == AcDecal::EResult::Succeeded);
+	TestTrue(TEXT("the player is asked before the sword is drained"),
+		Access::LocalCraftQuestion(*Worker).Contains(TEXT("drain its mana")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalFellowshipCreateTest,
 	"Mattekar.NativeCore.Gameplay.DecalFellowshipCreate", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -918,11 +963,11 @@ bool FAcNativeDecalAttackRequestTest::RunTest(const FString& Parameters)
 		return Access::ExchangeRequest(*Worker, Request);
 	};
 	using AcDecal::EAction;
-	// VTank's sequence: its requested power, set height, then end with -1. Out of combat the press is refused,
-	// but the requested power stands, as the plugin's write to the receiver does.
+	// VTank's sequence: its requested power, set height, then end with -1. Out of combat the press is refused. The
+	// plugin's power is its own attack's: the player's power slider never moves (#8316).
 	TestTrue(TEXT("a press out of combat is refused"),
 		Call(EAction::AttackRequestBegin, AC_ATK_HEIGHT_MEDIUM, 0.8f) == EResult::Refused);
-	TestEqual(TEXT("the requested power applies before the press"), Access::DesiredAttackPower(*Worker), 0.8f);
+	TestEqual(TEXT("the plugin's power leaves the player's slider"), Access::DesiredAttackPower(*Worker), 0.5f);
 	TestTrue(TEXT("the -1 release succeeds"), Call(EAction::AttackRequestEnd, AC_ATK_HEIGHT_MEDIUM, -1.0f) == EResult::Succeeded);
 	TestTrue(TEXT("height zero is rejected"), Call(EAction::AttackRequestBegin, 0, 0.5f) == EResult::InvalidArgument);
 	TestTrue(TEXT("height four is rejected"), Call(EAction::AttackRequestEnd, 4, -1.0f) == EResult::InvalidArgument);
@@ -932,7 +977,7 @@ bool FAcNativeDecalAttackRequestTest::RunTest(const FString& Parameters)
 		Call(EAction::AttackRequestBegin, AC_ATK_HEIGHT_LOW, std::numeric_limits<float>::quiet_NaN()) == EResult::InvalidArgument);
 	TestTrue(TEXT("an explicit release power is unsupported input"),
 		Call(EAction::AttackRequestEnd, AC_ATK_HEIGHT_LOW, 0.5f) == EResult::InvalidArgument);
-	TestEqual(TEXT("rejected requests leave the requested power"), Access::DesiredAttackPower(*Worker), 0.8f);
+	TestEqual(TEXT("rejected requests leave the slider"), Access::DesiredAttackPower(*Worker), 0.5f);
 	for (uint32 AcDecal::FRequest::* Word : {&AcDecal::FRequest::Third, &AcDecal::FRequest::ConfirmationRecord,
 		&AcDecal::FRequest::Quantity, &AcDecal::FRequest::AutoStack})
 	{
@@ -944,7 +989,7 @@ bool FAcNativeDecalAttackRequestTest::RunTest(const FString& Parameters)
 	++Request.PlayerId;
 	TestTrue(TEXT("a stale player cannot attack"),
 		Call(EAction::AttackRequestBegin, AC_ATK_HEIGHT_HIGH, 0.2f) == EResult::StaleSession);
-	TestEqual(TEXT("a stale request leaves the requested power"), Access::DesiredAttackPower(*Worker), 0.8f);
+	TestEqual(TEXT("a stale request leaves the slider"), Access::DesiredAttackPower(*Worker), 0.5f);
 	return true;
 }
 

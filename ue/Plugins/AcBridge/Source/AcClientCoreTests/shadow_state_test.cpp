@@ -106,9 +106,12 @@ namespace AcCore::Tests
 		constexpr uint32_t Destination = 0x80000009;
 		constexpr uint32_t PlayerParent = 0x8000000A;
 		constexpr uint32_t PlayerChild = 0x8000000B;
+		constexpr uint32_t TwoAway = 0x8000000C;
 		constexpr uint32_t Holtburg = 0xA9B40019;
 		constexpr uint32_t Shoushi = 0xDA550019;
-		constexpr uint32_t ShoushiCorner = 0xD5500001;
+		// The server tracks the player's landblock and its eight neighbours; one further out it forgets (#8244).
+		constexpr uint32_t ShoushiNeighbour = 0xD9540001;
+		constexpr uint32_t ShoushiTwoAway = 0xD8560001;
 		FShadowState State;
 		ConsumePhysics(State, {CreatePlayerMessageType, Player});
 		for (const uint32_t Id :
@@ -116,7 +119,8 @@ namespace AcCore::Tests
 		{
 			CreatePlaced(State, Id, 1, {}, Holtburg);
 		}
-		CreatePlaced(State, Destination, 1, {}, ShoushiCorner);
+		CreatePlaced(State, Destination, 1, {}, ShoushiNeighbour);
+		CreatePlaced(State, TwoAway, 1, {}, ShoushiTwoAway);
 		ConsumePhysics(State, {CreateObjectMessageType, Attached, 0x11, PhysicsDescFlags::HasParent, 0,
 			OldCreature, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0x10, 0});
 		ConsumePhysics(State, {0xF7B0, Player, 1, 0x0022, Pack, Player, 0, 1});
@@ -130,7 +134,7 @@ namespace AcCore::Tests
 		assert(State.GetTrade().PartnerItems.count(TradeItem));
 
 		const auto Away = State.UpdateObjectVisibility(Shoushi, Chest, 1.0);
-		assert((Away.Departed == std::vector<uint32_t>{OldCreature, Attached}));
+		assert((Away.Departed == std::vector<uint32_t>{OldCreature, Attached, TwoAway}));
 		assert(Away.Expired.empty());
 		for (const uint32_t Id :
 			{Player, Pack, Packed, Wielded, Chest, ChestItem, TradeItem, Destination, PlayerParent, PlayerChild})
@@ -139,6 +143,7 @@ namespace AcCore::Tests
 		}
 		const auto Back = State.UpdateObjectVisibility(Holtburg, Chest, 24.0);
 		assert((Back.Returned == std::vector<uint32_t>{OldCreature, Attached}));
+		assert((Back.Departed == std::vector<uint32_t>{Destination}));
 		assert(Back.Expired.empty());
 
 		State.UpdateObjectVisibility(Shoushi, Chest, 25.0);
@@ -146,14 +151,20 @@ namespace AcCore::Tests
 		ConsumePhysics(State, {DeleteObjectMessageType, Attached, 1},
 			[&](const FInboundMessage& Message) { bServerDeleted = Message.DeletedObject.has_value(); });
 		assert(bServerDeleted);
-		assert((State.UpdateObjectVisibility(Shoushi, Chest, 50.0).Expired == std::vector<uint32_t>{OldCreature}));
+		// TwoAway, two landblocks out the whole time, is forgotten with them: the server stopped tracking it and sends
+		// no delete when it decays, so a corpse there would otherwise ghost (#8244).
+		// ACE can still know it until the heartbeat after its own 25 s, and would not send it again, so keep it past that.
+		assert(State.UpdateObjectVisibility(Shoushi, Chest, 31.0).Expired.empty());
+		assert((State.UpdateObjectVisibility(Shoushi, Chest, 32.0).Expired == std::vector<uint32_t>{TwoAway}));
+		assert(!State.GetObjects().count(TwoAway) && State.GetObjects().count(Destination));
+		assert((State.UpdateObjectVisibility(Shoushi, Chest, 56.0).Expired == std::vector<uint32_t>{OldCreature}));
 		assert(!State.GetObjects().count(OldCreature) && !State.GetObjects().count(Attached));
 		// A late ACE delete after local expiry must not delete a same-stamp create on return.
 		ConsumePhysics(State, {DeleteObjectMessageType, OldCreature, 1});
 		CreatePlaced(State, OldCreature, 1, {}, Holtburg);
 		assert(State.GetObjects().count(OldCreature));
 		assert(State.IsItemOwned(Packed) && State.IsItemOwned(Wielded));
-		assert((State.UpdateObjectVisibility(Shoushi, 0, 51.0).Departed ==
+		assert((State.UpdateObjectVisibility(Shoushi, 0, 57.0).Departed ==
 			std::vector<uint32_t>{OldCreature, Chest, ChestItem}));
 	}
 
@@ -186,9 +197,10 @@ namespace AcCore::Tests
 		assert((Entered.Returned == std::vector<uint32_t>{Far}));
 		assert((Entered.Departed == std::vector<uint32_t>{Near}));
 		State.UpdateObjectVisibility(Hall, 0, 11.0, &HallSees);
-		const auto Expired = State.UpdateObjectVisibility(Hall, 0, 28.0, &HallSees);
+		assert(State.UpdateObjectVisibility(Hall, 0, 33.0, &HallSees).Expired.empty());
+		const auto Expired = State.UpdateObjectVisibility(Hall, 0, 34.0, &HallSees);
 		assert((Expired.Expired == std::vector<uint32_t>{OtherBlock}));
-		assert((State.UpdateObjectVisibility(Hall, 0, 36.0, &HallSees).Expired == std::vector<uint32_t>{Far}));
+		assert((State.UpdateObjectVisibility(Hall, 0, 42.0, &HallSees).Expired == std::vector<uint32_t>{Far}));
 		assert(!State.GetObjects().count(Far) && !State.GetObjects().count(OtherBlock));
 		assert(State.GetObjects().count(Near) && State.GetObjects().count(Outdoor));
 	}

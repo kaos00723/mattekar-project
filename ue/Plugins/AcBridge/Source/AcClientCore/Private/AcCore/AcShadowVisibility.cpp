@@ -6,8 +6,16 @@
 
 namespace AcCore
 {
-	static constexpr int32_t VisibilityLandblockRadius = 5; // LScape's default mid_radius.
-	static constexpr double VisibilityGraceSeconds = 25.0; // CObjectMaint::AddObjectToBeDestroyed.
+	// Outdoors, and from a cell that sees outside, the server tracks only the player's landblock and its eight
+	// neighbours (ACE's ObjCell::IsVisible and GetBlockDist <= 1; GDLE's ExchangePVS sends those when the player enters
+	// a landblock). Past that it forgets an object and sends no delete when it decays, so the client forgets it too.
+	// Retail kept its whole LScape (mid_radius 5), but against these servers that left corpses ghosting (#8244).
+	static constexpr int32_t VisibilityLandblockRadius = 1;
+	// CObjectMaint::AddObjectToBeDestroyed waits 25 s. ACE forgets an object only on the player's next heartbeat (about
+	// 5 s) after that, and an object it still knows is not sent again when it comes back into view, so the client waits
+	// longer than the server: 25 s, plus the heartbeat, plus the client's own 1 s check. GDLE re-sends any object it has
+	// not sent in the last 25 s, so the longer wait is safe there too.
+	static constexpr double VisibilityGraceSeconds = 31.0;
 
 	static bool IsOutsideVisibility(uint32_t Cell, uint32_t Center, const std::vector<uint16_t>* EnclosedVisibleCells)
 	{

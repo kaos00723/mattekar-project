@@ -393,7 +393,8 @@ private:
 	void TickUpdateCheck();
 	/** Start the front door (which plays the current version) and quit this game. */
 	void RestartIntoUpdate();
-	bool CloseNative();
+	/** bForQuit: the application is exiting, so the session logs off and goes without waiting for the server (#8338). */
+	bool CloseNative(bool bForQuit = false);
 	void LoadStore();
 	bool SaveStore();
 	/** Save after a change; on a failed write put State back to Before and say so in OutError. */

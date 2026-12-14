@@ -84,6 +84,24 @@ namespace AcPreWorldCreationCredits
 		return !(SkillsNext < SkillsNow && SkillsNext < 0) && !(AttributesNext < AttributesNow && AttributesNext < 0);
 	}
 
+	int32 AttributeCeiling(const AcPreWorldCreationProposal& Draft, int32 Total, int32 Index, uint8 Locked)
+	{
+		constexpr int32 Count = 6;
+		constexpr int32 Minimum = 10;
+		if (Index < 0 || Index >= Count)
+		{
+			return 0;
+		}
+		int64 Held = 0;
+		for (int32 Attribute = 0; Attribute < Count; ++Attribute)
+		{
+			const bool bHeld = Attribute == Index || (Locked & (1u << Attribute)) != 0u;
+			Held += bHeld ? static_cast<int64>(Draft.attributes[Attribute]) : Minimum;
+		}
+		const int64 Current = Draft.attributes[Index];
+		return static_cast<int32>(FMath::Clamp<int64>(Current + FMath::Max<int64>(Total - Held, 0), 0, MAX_int32));
+	}
+
 	bool DragAttribute(AcPreWorldCreationProposal& InOutDraft, int32 Total, int32 Index, int32 Wanted, uint8 Locked,
 		int32& InOutNext)
 	{
@@ -97,19 +115,16 @@ namespace AcPreWorldCreationCredits
 		{
 			return Attribute == Index || (Locked & (1u << Attribute)) != 0u;
 		};
-		int64 Held = 0;
 		int64 Sum = 0;
 		for (int32 Attribute = 0; Attribute < Count; ++Attribute)
 		{
-			const int64 Value = InOutDraft.attributes[Attribute];
-			Held += IsHeld(Attribute) ? Value : Minimum;
-			Sum += Value;
+			Sum += InOutDraft.attributes[Attribute];
 		}
 		const int64 Current = InOutDraft.attributes[Index];
 		int64 Target = FMath::Max<int64>(Wanted, Minimum);
 		if (Target > Current)
 		{
-			Target = FMath::Min<int64>(Target, Current + FMath::Max<int64>(Total - Held, 0));
+			Target = FMath::Min<int64>(Target, AttributeCeiling(InOutDraft, Total, Index, Locked));
 		}
 		if (Target == Current)
 		{

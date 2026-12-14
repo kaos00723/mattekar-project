@@ -28,11 +28,7 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 	ExpireCraftingPrompt(Now);
 	ResumeInventoryWield(Now);
 	ResumeConfirmedCraftUse(Now);
-	if (SpellDeadline && Now >= SpellDeadline)
-	{
-		bUseDoneUncertain = true;
-		FinishSpellCast();
-	}
+	ExpireSpellCast(Now);
 	ExpireInventory(Now);
 	FAcNativeGameplayCommand Command;
 	uint32 Selection = 0;

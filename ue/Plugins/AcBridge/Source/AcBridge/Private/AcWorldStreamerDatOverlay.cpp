@@ -123,6 +123,9 @@ void UAcWorldStreamer::ApplyWorldDatEnvCell(uint32 Id)
 		{
 			return;
 		}
+		// The export's shape tables (portal planes, floor patches, arches) key on the shape, so a
+		// patched cell that keeps an exported shape draws and collides like the exported one.
+		EnvCellPortals.FillStreamedCellShape(Decoded);
 		NewCell.Emplace(MoveTemp(Decoded));
 	}
 	if (!OverriddenEnvCells.Contains(Id))
@@ -286,6 +289,7 @@ const FAcEnvCell* UAcWorldStreamer::FindOrLoadNativeRoomCell(uint32 Id)
 	{
 		return nullptr;
 	}
+	EnvCellPortals.FillStreamedCellShape(Cell);
 	OverriddenEnvCells.Add(Id);
 	SetWorldDatEnvCell(Id, MoveTemp(Cell));
 	return EnvCellsByCell.Find(Id);
@@ -299,29 +303,28 @@ bool UAcWorldStreamer::RequiresDatRoom(uint32 Id, const FAcEnvCell& Cell) const
 	}
 	// Base room coverage comes from the local export. Server world sets carry the Remastered
 	// biome fields; they do not vouch for the local EnvCell or its geometry.
-	const TMap<FName, int32>* Slots = Assets->EnvCellShapeSlots.Find(Cell.ShapeKey);
-	if (OverriddenEnvCells.Contains(Id) || !Slots)
+	const bool bServerCell = OverriddenEnvCells.Contains(Id);
+	bool bEnvironmentPatched = false;
+	if (bServerCell)
 	{
-		return true;
+		// A zero read bound reports a stored record as Invalid without reading it.
+		std::vector<uint8> Bytes;
+		bEnvironmentPatched = AcCore::ReadDatOverlayRecord(AcCore::EDatOverlayFile::Portal,
+			0x0D000000u | (Cell.ShapeKey >> 16), Bytes, 0) != AcCore::EDatOverlayRecord::Absent;
 	}
 	const TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe> Archive = Assets->GetRuntimeEnvCellArchive();
-	if (!Archive)
+	// Named, so they outlive the TFunctionRefs that point at them.
+	const auto HasShapeMesh = [&Archive](uint32 ShapeKey)
 	{
-		return false; // Legacy cooked installation with this shape's slot table.
-	}
-	if (!Archive->Contains(EAcRuntimeContentKind::StaticMesh, Cell.ShapeKey, 0))
+		return Archive->Contains(EAcRuntimeContentKind::StaticMesh, ShapeKey, 0);
+	};
+	const auto HasSurfaceBinding = [&Archive](uint32 SurfaceId)
 	{
-		return true;
-	}
-	for (const TPair<FName, int32>& Slot : *Slots)
-	{
-		if (!Cell.Surfaces.IsValidIndex(Slot.Value) ||
-			!Archive->Contains(EAcRuntimeContentKind::MaterialBinding, Cell.Surfaces[Slot.Value], 0))
-		{
-			return true;
-		}
-	}
-	return false;
+		return Archive->Contains(EAcRuntimeContentKind::MaterialBinding, SurfaceId, 0);
+	};
+	const AcDatRoom::FExportCoverage Export{
+		Assets->EnvCellShapeSlots.Find(Cell.ShapeKey), Archive.IsValid(), HasShapeMesh, HasSurfaceBinding};
+	return AcDatRoom::RequiresDatRoom(Export, Cell.ShapeKey, Cell.Surfaces, bServerCell, bEnvironmentPatched);
 }
 
 const AcCore::FDatCellStruct* UAcWorldStreamer::FindDatRoomShape(uint32 ShapeKey)

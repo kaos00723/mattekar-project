@@ -125,10 +125,50 @@ void FAcNativeSessionWorker::BeginClose(EAcNativeSessionError InError)
 	Disconnect();
 }
 
+void FAcNativeSessionWorker::PumpQuitFlush(double Now)
+{
+	// #8338: the application is exiting. The logoff went out with the close request; repeat what the server has
+	// not acknowledged (the protocol's own retransmission) for a short bounded flush, then close the connection,
+	// never waiting for the server's answer. ACE and GDLE log the character off when the connection closes.
+	if (QuitFlushDeadline == 0.0)
+	{
+		QuitFlushDeadline = Now + QuitFlushSeconds;
+		QuitNextRepeat = Now + QuitRepeatSeconds;
+		return;
+	}
+	if (Now >= QuitFlushDeadline)
+	{
+		Disconnect();
+		return;
+	}
+	if (Now >= QuitNextRepeat)
+	{
+		QuitNextRepeat = Now + QuitRepeatSeconds;
+		Apply(Connection.RetransmitUnacknowledged(Now));
+	}
+}
+
 void FAcNativeSessionWorker::Disconnect()
 {
 	ApplicationDeadline = TNumericLimits<double>::Max();
-	Apply(Connection.Disconnect({}, FPlatformTime::Seconds()));
+	AcCore::FTransportStep Step = Connection.Disconnect({}, FPlatformTime::Seconds());
+	if (!bQuitClose.load())
+	{
+		Apply(std::move(Step));
+		return;
+	}
+	// Nothing answers the close once the application has gone, so it goes more than once: one lost datagram must not
+	// leave the character in the world until the server times it out. The close carries no sequence, so a copy is inert.
+	const std::vector<AcCore::FTransportDatagram> Copies = Step.Datagrams;
+	const AcCore::ETransportState StepState = Step.State;
+	Apply(std::move(Step));
+	for (int32 Copy = 1; Copy < QuitDisconnectCopies; ++Copy)
+	{
+		for (const AcCore::FTransportDatagram& Datagram : Copies)
+		{
+			SendDatagram(Datagram, StepState);
+		}
+	}
 }
 
 void FAcNativeSessionWorker::ResetCharacterLocked()
@@ -236,6 +276,7 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	bPendingExternalClose = false;
 	bCreateShortcutAfterPickup = false;
 	bUseDoneUncertain = false;
+	UseDoneUncertainDeadline = 0.0;
 	LastItemUse = -ItemUseInterval;
 	DecalInventoryTicket = 0;
 	PublishedBurdenWeight = 0;

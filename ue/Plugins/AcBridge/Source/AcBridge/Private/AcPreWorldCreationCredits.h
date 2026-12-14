@@ -59,4 +59,11 @@ namespace AcPreWorldCreationCredits
 	 */
 	bool DragAttribute(AcPreWorldCreationProposal& InOutDraft, int32 Total, int32 Index, int32 Wanted, uint8 Locked,
 		int32& InOutNext);
+
+	/**
+	 * The highest attribute Index can reach by DragAttribute: its value plus what is left of Total once the locked
+	 * others keep theirs and every unlocked other is at 10 (retail's CharGenState::GetAbsRemainingCredits), never
+	 * below its value.
+	 */
+	int32 AttributeCeiling(const AcPreWorldCreationProposal& Draft, int32 Total, int32 Index, uint8 Locked);
 }

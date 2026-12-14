@@ -142,6 +142,12 @@ public:
 
 	bool IsRepeatOnHold() const { return bRepeatOnHold; }
 
+	/**
+	 * Numeric mode: the field keeps room for InWidestValue as well as the range's ends (#8332), so steppers in a
+	 * column whose ranges differ (the creator's attributes, each held by its own credits) keep one width. C++ only.
+	 */
+	void SetWidestValue(int32 InWidestValue) { WidestValue = InWidestValue; }
+
 	/** How long an arrow is held before it repeats, and its first and fastest repeat intervals. */
 	static constexpr float RepeatDelaySeconds = 0.4f;
 	static constexpr float RepeatFirstIntervalSeconds = 0.1f;
@@ -244,6 +250,9 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Stepper", meta = (AllowPrivateAccess = "true"))
 	int32 Maximum = 99;
+
+	/** SetWidestValue: a value the Numeric field keeps room for besides the range's ends (0: only the ends). */
+	int32 WidestValue = 0;
 
 	UPROPERTY(EditAnywhere, Category = "Stepper", meta = (AllowPrivateAccess = "true"))
 	int32 Value = 0;

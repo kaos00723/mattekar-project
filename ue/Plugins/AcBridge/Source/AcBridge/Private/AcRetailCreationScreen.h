@@ -35,6 +35,9 @@ protected:
 private:
 	friend class FAcRetailCreationHostTest;
 	friend class FAcRetailCreationSliderDragTest;
+	friend class FAcRetailCreationSkillThumbTest;
+	friend class FAcRetailCreationSkillResortScrollTest;
+	friend class FAcRetailCreationSummaryHowToTest;
 	enum class EQuestion : uint8 { None, Exit, Randomize, UnusedAttributes, Message };
 	void SetPage(int32 Page);
 	void Activate(uint32 ElementId);

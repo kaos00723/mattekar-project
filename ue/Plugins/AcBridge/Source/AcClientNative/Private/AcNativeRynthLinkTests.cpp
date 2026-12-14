@@ -180,6 +180,7 @@ bool FAcNativeRynthLinkConnectionTest::RunTest(const FString& Parameters)
 	Hello.Account = TEXT("fixture");
 	Hello.DatDirectory = TEXT("D:\\dat");
 	Hello.Capabilities = {TEXT("select"), TEXT("own_actions")};
+	Hello.Plugins = {TEXT("RynthSort"), TEXT("RynthLua")};
 	FAcNativeRynthLink Link(Sockets, Hello, Rynth.DiscoveryPath);
 
 	// Before world entry the login waits for a Rynth that connects later.
@@ -204,13 +205,17 @@ bool FAcNativeRynthLinkConnectionTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("the account"), HelloJson->GetStringField(TEXT("account")), FString(TEXT("fixture")));
 		TestEqual(TEXT("the DAT folder"), HelloJson->GetStringField(TEXT("datDir")), FString(TEXT("D:\\dat")));
 		TestEqual(TEXT("and two capabilities"), HelloJson->GetArrayField(TEXT("capabilities")).Num(), 2);
+		TArray<FString> AskedPlugins;
+		HelloJson->TryGetStringArrayField(TEXT("plugins"), AskedPlugins);
+		TestEqual(TEXT("the optional plugins it asks for, by name"), AskedPlugins, Hello.Plugins);
 	}
 	TestEqual(TEXT("the kept login follows"), Rynth.ReadType(Link, Now, Requests, Frame), static_cast<int32>(RynthFrames::ServerMessage));
 	TestTrue(TEXT("byte for byte"), Frame.Body == CharacterList);
 	TestFalse(TEXT("not ready before Rynth answers"), Link.IsReady());
 
 	// Rynth's answer, a line to show, a selection, two actions (one a type Rynth never sends) and a frame never offered.
-	Rynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[\"/ra\",\"/rynth\"],\"features\":[]}"));
+	Rynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[\"/ra\",\"/rynth\"],\"features\":[],")
+		TEXT("\"plugins\":[\"RynthAi\",\"RynthNav\",\"RynthSort\"],\"optionalPlugins\":[\"RynthLua\",\"RynthSort\",\"RynthVision\"]}"));
 	std::vector<uint8_t> PrintBody = RynthTestWords({0x1A});
 	PrintBody.insert(PrintBody.end(), {'R', 'y', 'n', 't', 'h', ' ', 'h', 'e', 'r', 'e'});
 	Rynth.Send(RynthFrames::Print, PrintBody);
@@ -227,6 +232,9 @@ bool FAcNativeRynthLinkConnectionTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("ready after HELLO_ACK"), Link.IsReady() && Answer.bReadyChanged);
 	TestEqual(TEXT("with Rynth's command prefixes"), static_cast<int32>(Link.GetCommandPrefixes().size()), 2);
+	TestEqual(TEXT("what runs for this client"), Link.GetPlugins(),
+		TArray<FString>{TEXT("RynthAi"), TEXT("RynthNav"), TEXT("RynthSort")});
+	TestEqual(TEXT("and what it could also ask for"), Link.GetOptionalPlugins().Num(), 3);
 	if (TestEqual(TEXT("one line to show"), Answer.Prints.Num(), 1))
 	{
 		TestEqual(TEXT("its chat type"), Answer.Prints[0].ChatType, 0x1Au);
@@ -396,6 +404,9 @@ bool FAcNativeRynthLinkHandshakeTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
+		const TSharedPtr<FJsonObject> HelloJson = RynthTestParseJson(Frame);
+		TestTrue(TEXT("a hello asking for no plugins leaves \"plugins\" out (only the bot)"),
+			HelloJson.IsValid() && !HelloJson->HasField(TEXT("plugins")));
 		Rynth.SendText(RynthFrames::HelloAck, Answer);
 		Rynth.Send(RynthFrames::Select, RynthTestWords({0x80001234}));
 		FAcRynthLinkRequests Answered;
@@ -850,6 +861,74 @@ bool FAcNativeRynthPanelsTest::RunTest(const FString& Parameters)
 	ExpectedInput.U8(RynthFrames::Ui::FocusLost);
 	TestTrue(TEXT("the input goes to Rynth as one frame"), Rynth.ReadType(Link, 1.0, Panels, Frame) == RynthFrames::UiInput
 		&& Frame.Body == ExpectedInput.Bytes);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthDraw3DTest,
+	"Mattekar.NativeCore.RynthLink.Draw3D", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeRynthDraw3DTest::RunTest(const FString& Parameters)
+{
+	// The decoding itself is rynth_link_test's; here, the newest set reaches the session and the camera goes back.
+	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	FFakeRynth Rynth(Sockets);
+	FAcNativeRynthLink Link(Sockets, FAcRynthLinkHello{}, Rynth.DiscoveryPath);
+	FAcRynthLinkRequests Requests;
+	RynthFrames::FFrame Frame;
+	if (!TestTrue(TEXT("the fake Rynth accepts"), Rynth.IsListening() && Rynth.Accept(Link, 1.0, Requests))
+		|| !TestEqual(TEXT("and hears hello"), Rynth.ReadType(Link, 1.0, Requests, Frame), static_cast<int32>(RynthFrames::Hello)))
+	{
+		return false;
+	}
+	FAcNativeRynthCamera Camera;
+	Camera.Landblock = 0xA9B40000;
+	Camera.ViewProjection[0] = 1.0f;
+	Camera.ViewProjection[15] = 1.0f;
+	Camera.Width = 1920.0f;
+	Camera.Height = 1080.0f;
+	Link.SendCamera(Camera); // not ready yet: nothing goes
+	Rynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[],\"features\":[]}"));
+	FRynthTestBytes Route;
+	Route.U32(0xA9B40000).U32(1).U8(RynthFrames::Shapes::Line).U32(0xFF00FF00);
+	for (const float Value : {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 0.25f})
+	{
+		Route.F32(Value);
+	}
+	FRynthTestBytes Cleared;
+	Cleared.U32(0).U32(0);
+	Rynth.Send(RynthFrames::Draw3D, Route.Bytes);
+	Rynth.Send(RynthFrames::Draw3D, {1, 2, 3}); // malformed: dropped
+	Rynth.Send(RynthFrames::Select, RynthTestWords({0x80001234}));
+	FAcRynthLinkRequests Shapes;
+	double Deadline = FPlatformTime::Seconds() + 3.0;
+	while (!Shapes.Select && FPlatformTime::Seconds() < Deadline)
+	{
+		Link.Pump(1.0, Shapes);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	TestTrue(TEXT("the route reaches the session"), Shapes.Shapes.IsValid() && Shapes.Shapes->Landblock == 0xA9B40000
+		&& Shapes.Shapes->Shapes.size() == 1 && Shapes.Shapes->Shapes[0].Values[6] == 0.25f);
+	Rynth.Send(RynthFrames::Draw3D, Cleared.Bytes);
+	Rynth.Send(RynthFrames::Select, RynthTestWords({0x80001235}));
+	FAcRynthLinkRequests Clear;
+	Deadline = FPlatformTime::Seconds() + 3.0;
+	while (!Clear.Select && FPlatformTime::Seconds() < Deadline)
+	{
+		Link.Pump(1.0, Clear);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	TestTrue(TEXT("an empty set clears them"), Clear.Shapes.IsValid() && Clear.Shapes->Shapes.empty());
+
+	Link.SendCamera(Camera);
+	FRynthTestBytes Expected;
+	Expected.U32(0xA9B40000);
+	for (const float Value : Camera.ViewProjection)
+	{
+		Expected.F32(Value);
+	}
+	Expected.F32(1920.0f).F32(1080.0f);
+	TestTrue(TEXT("the camera goes to Rynth once it is ready"), Rynth.ReadType(Link, 1.0, Clear, Frame) == RynthFrames::Camera
+		&& Frame.Body == Expected.Bytes);
 	return true;
 }
 

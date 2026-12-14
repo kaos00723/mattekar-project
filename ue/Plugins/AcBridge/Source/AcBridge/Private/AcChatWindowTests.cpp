@@ -471,7 +471,9 @@ bool FAcChatTimestampToggleTest::RunTest(const FString& Parameters)
 		Fixture.Open();
 		Fixture.Model->OnChatMessage.Broadcast(Speech(TEXT("earlier")));
 		Fixture.Domain->SetTabShowsTimestamps(AcChatTabs::MainTabId, true);
-		Fixture.Manager->GetLayoutProfiles().SetRoot(Fixture.Root);
+		// Deactivate (which writes the choice) and activate again, so the profile is loaded and pushed afresh.
+		// The store's root is already the fixture's: SetRoot is refused on an active store (#8340).
+		Fixture.Manager->GetLayoutProfiles().Deactivate();
 		Fixture.Manager->ActivateLayoutProfile(FChatFixture::Scope(), Gid);
 		const TArray<FString> Lines = Fixture.Chat() != nullptr ? ShownLines(*Fixture.Chat()) : TArray<FString>();
 		TestTrue(TEXT("a profile push stamps the tab's earlier line too"), Lines.Num() == 1 && IsStamped(Lines[0]));

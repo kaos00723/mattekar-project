@@ -105,8 +105,13 @@ bool FAcNativeParticleState::IsEmitterInView(const FAcNativeParticleEmitter& Emi
 	const FVector& ChildOrigin)
 {
 	return FVector::Distance(Viewer, ChildOrigin) <= Emitter.Census.max_emit_distance_m * AcUtil::AcToUe &&
-		(!(Emitter.Census.flags & AC_PARTICLE_EMITTER_ELIGIBILITY_VALID) ||
-		 (Emitter.Census.flags & AC_PARTICLE_EMITTER_ELIGIBLE));
+		IsEmitterEligible(Emitter);
+}
+
+bool FAcNativeParticleState::IsEmitterEligible(const FAcNativeParticleEmitter& Emitter)
+{
+	return !(Emitter.Census.flags & AC_PARTICLE_EMITTER_ELIGIBILITY_VALID) ||
+		(Emitter.Census.flags & AC_PARTICLE_EMITTER_ELIGIBLE);
 }
 
 bool FAcNativeParticleState::IsDrawnRow(const AcParticleVisualState& State)

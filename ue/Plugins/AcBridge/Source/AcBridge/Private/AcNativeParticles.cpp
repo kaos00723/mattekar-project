@@ -386,39 +386,7 @@ void UAcEffectsDomain::TickNativeParticles(const FAcFrameContextV2& Ctx, bool bV
 		return Spec && AcGlowCard::IsServerFixtureGlow(Published->Object.flags, *Spec,
 			Assets->GetParticleDrawPolicy(Spec->GfxId).FacingMode);
 	};
-	// Keep the portal's hue tied to the actually executing swirl, rather than the
-	// common (blue) anchor mesh shared by every colored Setup. Eligibility remains
-	// native; an absent/culled swirl never becomes a permanently glowing replacement.
-	for (const auto& OwnerPair : NativeParticles.GetOwners())
-	{
-		AActor* Actor = FindMirroredActor(OwnerPair.Key);
-		UAcWorldPortalComponent* Portal = Actor ? Actor->FindComponentByClass<UAcWorldPortalComponent>() : nullptr;
-		if (!Portal) { continue; }
-		UMaterialInterface* Appearance = nullptr;
-		float BestAlpha = 0.f;
-		if (bAccepted && bVisible && bViewer && OwnerPair.Value.bPresent)
-		{
-			for (const auto& EmitterPair : OwnerPair.Value.Emitters)
-			{
-				const FAcNativeParticleEmitter& Emitter = EmitterPair.Value;
-				if (!(Emitter.Range.flags & AC_PARTICLE_VISUAL_CHILD_CELL_PRESENT) ||
-					!FAcNativeParticleState::IsEmitterInView(Emitter, Viewer, NativeChildOrigin(Emitter.Range, Ctx.World->OriginLocation))) { continue; }
-				for (const AcParticleVisualState& State : Emitter.States)
-				{
-					if (!FAcNativeParticleState::IsDrawnRow(State) || State.material_alpha <= BestAlpha) { continue; }
-					bool bPending = false;
-					const FAcParticleVisual* Visual = Assets->ResolveNativeParticleVisual(State.base_gfx_id, bPending);
-					if (Visual && !Visual->Surfaces.IsEmpty())
-					{
-						Appearance = Visual->Surfaces[0].FullOpacity;
-						BestAlpha = State.material_alpha;
-					}
-					else if (bPending) { ++NativePendingRows; }
-				}
-			}
-		}
-		Portal->SetNativeAppearance(Appearance);
-	}
+	UpdateNativePortalAppearances(bAccepted && bVisible && bViewer, Viewer, Ctx.World->OriginLocation);
 	TSet<uint64> Used;
 	if (bAccepted && bVisible && bViewer)
 	{
@@ -625,6 +593,70 @@ void UAcEffectsDomain::TickNativeParticles(const FAcFrameContextV2& Ctx, bool bV
 			}
 			It.RemoveCurrent();
 		}
+	}
+}
+
+void UAcEffectsDomain::UpdateNativePortalAppearances(bool bDrawing, const FVector& Viewer, const FIntVector& WorldOrigin)
+{
+	// Keep the portal's hue tied to the actually executing swirl, rather than the
+	// common (blue) anchor mesh shared by every colored Setup. Eligibility remains
+	// native; an absent or ineligible swirl never becomes a permanently glowing replacement.
+	// A swirl past its emitter's reach (about 100 m) only stops emitting, so the portal keeps
+	// the hue it last drew rather than vanishing while its light still shows (#8329); one first
+	// seen from there takes the hue of its emitter's particle mesh. A stopped swirl keeps nothing.
+	const TSharedPtr<const FAcParticleProgramLibrary>& Programs = Assets->GetParticlePrograms();
+	for (const auto& OwnerPair : NativeParticles.GetOwners())
+	{
+		AActor* Actor = FindMirroredActor(OwnerPair.Key);
+		UAcWorldPortalComponent* Portal = Actor ? Actor->FindComponentByClass<UAcWorldPortalComponent>() : nullptr;
+		if (!Portal) { continue; }
+		UMaterialInterface* Appearance = nullptr;
+		float BestAlpha = 0.f;
+		bool bBeyondReach = false;
+		uint32 BeyondReachGfxId = 0;
+		if (bDrawing && OwnerPair.Value.bPresent)
+		{
+			for (const auto& EmitterPair : OwnerPair.Value.Emitters)
+			{
+				const FAcNativeParticleEmitter& Emitter = EmitterPair.Value;
+				if (!(Emitter.Range.flags & AC_PARTICLE_VISUAL_CHILD_CELL_PRESENT) ||
+					!FAcNativeParticleState::IsEmitterEligible(Emitter)) { continue; }
+				if (!FAcNativeParticleState::IsEmitterInView(Emitter, Viewer, NativeChildOrigin(Emitter.Range, WorldOrigin)))
+				{
+					if (!(Emitter.Census.flags & AC_PARTICLE_EMITTER_STOPPED))
+					{
+						bBeyondReach = true;
+						const FAcEmitterSpec* Spec = Programs ? Programs->EmitterInfos.Find(Emitter.Census.info_id) : nullptr;
+						if (Spec && !BeyondReachGfxId) { BeyondReachGfxId = Spec->GfxId; }
+					}
+					continue;
+				}
+				for (const AcParticleVisualState& State : Emitter.States)
+				{
+					if (!FAcNativeParticleState::IsDrawnRow(State) || State.material_alpha <= BestAlpha) { continue; }
+					bool bPending = false;
+					const FAcParticleVisual* Visual = Assets->ResolveNativeParticleVisual(State.base_gfx_id, bPending);
+					if (Visual && !Visual->Surfaces.IsEmpty())
+					{
+						Appearance = Visual->Surfaces[0].FullOpacity;
+						BestAlpha = State.material_alpha;
+					}
+					else if (bPending) { ++NativePendingRows; }
+				}
+			}
+		}
+		if (!Appearance && bBeyondReach)
+		{
+			Appearance = Portal->GetNativeAppearance();
+			if (!Appearance && BeyondReachGfxId)
+			{
+				bool bPending = false;
+				const FAcParticleVisual* Visual = Assets->ResolveNativeParticleVisual(BeyondReachGfxId, bPending);
+				if (Visual && !Visual->Surfaces.IsEmpty()) { Appearance = Visual->Surfaces[0].FullOpacity; }
+				else if (bPending) { ++NativePendingRows; }
+			}
+		}
+		Portal->SetNativeAppearance(Appearance);
 	}
 }
 

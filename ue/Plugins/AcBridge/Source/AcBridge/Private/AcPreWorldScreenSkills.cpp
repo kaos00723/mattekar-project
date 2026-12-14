@@ -509,7 +509,7 @@ void UAcPreWorldScreen::ClearCreationSkills()
 	CreationSkillLaidOut.Reset();
 	CreationSkillOrder.Reset();
 	ShowCreationSkillDetail(false);
-	CreationSkillAnchor = INDEX_NONE;
+	CreationSkillHeldScrollFrames = 0;
 }
 
 void UAcPreWorldScreen::LayoutCreationSkills()
@@ -807,12 +807,11 @@ void UAcPreWorldScreen::HandleCreationSkillButtonClicked(UAcUiButton& Button, co
 {
 	const int32 SkillId = static_cast<int32>(Payload.Id);
 	SelectCreationSkill(SkillId);
-	// The row is about to move to its new section: keep it under the pointer (ApplyCreationSkillAnchor).
-	if (const UWidget* Box = CreationSkillRowBoxes.FindRef(SkillId))
+	// The row may move to another section: the list keeps its scroll offset meanwhile (HoldCreationSkillScroll).
+	if (RosterScroll)
 	{
-		CreationSkillAnchor = SkillId;
-		CreationSkillAnchorTop = Box->GetCachedGeometry().GetAbsolutePosition().Y;
-		CreationSkillAnchorFrames = 8;
+		CreationSkillHeldScroll = RosterScroll->GetScrollOffset();
+		CreationSkillHeldScrollFrames = 8;
 	}
 	(void)Button;
 	AdjustCreationField(EAcPreWorldCreationField::Skill, SkillId, Payload.Aux < 0 ? -1 : 1);
@@ -851,35 +850,32 @@ int32 UAcPreWorldScreen::FindFocusedCreationSkill(int32& OutDirection) const
 	return INDEX_NONE;
 }
 
-void UAcPreWorldScreen::ApplyCreationSkillAnchor()
+void UAcPreWorldScreen::HandleRosterUserScrolled(float CurrentOffset)
 {
-	if (CreationSkillAnchor == INDEX_NONE)
+	(void)CurrentOffset;
+	CreationSkillHeldScrollFrames = 0;
+}
+
+void UAcPreWorldScreen::HoldCreationSkillScroll()
+{
+	if (CreationSkillHeldScrollFrames <= 0)
 	{
 		return;
 	}
-	const UWidget* Box = CreationSkillRowBoxes.FindRef(CreationSkillAnchor);
-	if (!Box || !RosterScroll || --CreationSkillAnchorFrames < 0)
+	--CreationSkillHeldScrollFrames;
+	if (!RosterScroll)
 	{
-		CreationSkillAnchor = INDEX_NONE;
+		CreationSkillHeldScrollFrames = 0;
 		return;
 	}
-	// Wait for the row to be laid out where it went; a step that kept its section leaves it where it was.
-	if (CreationSkillOrder != CreationSkillLaidOut || !Box->IsVisible())
+	// The re-sorted rows lay out over the next frames, and the list may be shorter now: the offset is put back each
+	// frame until then, as far as the list's end allows. The view stays put and the row goes to its new section
+	// out of the way, as the player asked (#8355); it used to follow the row, and jumped when that missed.
+	const float Held = FMath::Min(CreationSkillHeldScroll, RosterScroll->GetScrollOffsetOfEnd());
+	if (!FMath::IsNearlyEqual(RosterScroll->GetScrollOffset(), Held, 0.5f))
 	{
-		return;
+		RosterScroll->SetScrollOffset(Held);
 	}
-	const double Top = Box->GetCachedGeometry().GetAbsolutePosition().Y;
-	const double Moved = Top - CreationSkillAnchorTop;
-	if (FMath::Abs(Moved) < 0.5)
-	{
-		return;
-	}
-	const FGeometry& ScrollGeometry = RosterScroll->GetCachedGeometry();
-	const double Scale = FMath::Max(ScrollGeometry.Scale, 0.01f);
-	const float Offset = FMath::Clamp(RosterScroll->GetScrollOffset() + static_cast<float>(Moved / Scale), 0.0f,
-		RosterScroll->GetScrollOffsetOfEnd());
-	RosterScroll->SetScrollOffset(Offset);
-	CreationSkillAnchor = INDEX_NONE;
 }
 
 bool UAcPreWorldScreen::ClickCreationControl(const FString& WidgetName)

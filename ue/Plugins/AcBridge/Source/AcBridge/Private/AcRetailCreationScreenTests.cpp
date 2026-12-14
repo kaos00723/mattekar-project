@@ -187,6 +187,260 @@ bool FAcRetailCreationSliderDragTest::RunTest(const FString&)
 	return true;
 }
 
+// #8333: a drag of the Skills list's scroll thumb scrolls a list that overflows, and the creator draws it at its next
+// tick (it drew only on a draft change, so the list stood still and the creator looked hung); a list that fits stays.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationSkillThumbTest,
+	"Mattekar.UI.PreWorld.RetailCreatorSkillListThumbDrag",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRetailCreationSkillThumbTest::RunTest(const FString&)
+{
+	if (&IAcOriginalViewUiAppearance::GetRetail().Get() == &IAcOriginalViewUiAppearance::GetDefault().Get())
+	{
+		AddWarning(TEXT("No player DATs: the hosted creator is unavailable"));
+		return true;
+	}
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	for (const bool bOverflow : {false, true})
+	{
+		const FString Case = bOverflow ? TEXT("an overflowing list") : TEXT("a list that fits");
+		UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+		OpenCreation(*Domain->GetModel());
+		if (bOverflow)
+		{
+			// Enough skills to overflow the list, as every heritage's do.
+			FAcPreWorldCreationCatalogState Catalog = Domain->GetModel()->GetCreationCatalog();
+			FAcPreWorldCreationStateState State = Domain->GetModel()->GetCreationState();
+			for (uint32 Skill = 4; Skill < 30; ++Skill)
+			{
+				FAcPreWorldCreationOptionState Option = MakeOption(AC_PREWORLD_CREATION_OPTION_SKILL, Skill, 0u, 0u,
+					*FString::Printf(TEXT("Skill %02u"), Skill));
+				Option.Flags |= AC_PREWORLD_CREATION_OPTION_FLAG_VALUE0_VALID | AC_PREWORLD_CREATION_OPTION_FLAG_VALUE1_VALID;
+				Option.Value0 = 4;
+				Option.Value1 = 8;
+				Catalog.Options.Add(Option);
+				State.Echo.skill_levels[Skill] = 1u;
+			}
+			State.Echo.skill_count = 30u;
+			FAcUiModelTestAccess::SetPreWorldCreation(*Domain->GetModel(), MoveTemp(Catalog), MoveTemp(State));
+		}
+		Domain->NativeCreation = MakeShared<FAcPreWorldNativeCreation>();
+		FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+		UAcRetailCreationScreen* Retail = CreateWidget<UAcRetailCreationScreen>(Viewport.World,
+			UAcRetailCreationScreen::StaticClass());
+		if (!TestTrue(TEXT("installed creator master opens"), Retail && Retail->Prepare(*Domain))) { return false; }
+		ON_SCOPE_EXIT { Retail->RemoveFromParent(); };
+		const TSharedRef<SVirtualWindow> Host = SNew(SVirtualWindow).Size(FVector2D(1280.0, 720.0));
+		Host->SetContent(Retail->TakeWidget());
+		ON_SCOPE_EXIT { Host->SetContent(SNullWidget::NullWidget); };
+		Host->SlatePrepass(1.0f);
+		Retail->SetPage(2);
+		FIntRect ListRect;
+		if (!TestTrue(TEXT("the skill list is shown"), Retail->Window->FindElementRect(0x100003F7, ListRect))) { return false; }
+		const FIntPoint Probe = ListRect.Min + FIntPoint(20, 20);
+		uint32 ListId = 0;
+		int32 Before = INDEX_NONE;
+		Retail->Window->FindItemSlotAt(Probe, ListId, Before);
+		// The thumb at the top of the bar beside the list.
+		const FIntPoint Thumb(466, 145);
+		Retail->Window->MovePointer(Thumb);
+		TestEqual(Case + TEXT(": the press takes the thumb"), Retail->Window->PressPointer(0.0), 1u);
+		const uint32 DrawsBefore = Retail->Window->GetDrawCount();
+		for (int32 Step = 1; Step <= 10; ++Step)
+		{
+			Retail->Window->MovePointer(Thumb + FIntPoint(0, Step * 10));
+		}
+		Retail->NativeTick(FGeometry(), 0.016f);
+		Retail->Window->ReleasePointer();
+		int32 After = INDEX_NONE;
+		Retail->Window->FindItemSlotAt(Probe, ListId, After);
+		if (bOverflow)
+		{
+			TestTrue(Case + TEXT(": the drag scrolls it"), After > Before);
+			TestTrue(Case + TEXT(": the tick draws the scrolled list"), Retail->Window->GetDrawCount() > DrawsBefore);
+		}
+		else
+		{
+			TestEqual(Case + TEXT(": the drag leaves it in place"), After, Before);
+		}
+	}
+	return true;
+}
+
+// #8355: training or untraining a skill moves it to another section of the Skills list, and the list keeps its scroll
+// offset: it neither jumps nor follows the skill. Scrolled partway, a skill near the bottom of the view is trained
+// through its row's arrow (it moves up into Trained), then untrained, and the row at the same point of the list is
+// the same row index each time.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationSkillResortScrollTest,
+	"Mattekar.UI.PreWorld.RetailCreatorSkillResortKeepsScroll",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRetailCreationSkillResortScrollTest::RunTest(const FString&)
+{
+	if (&IAcOriginalViewUiAppearance::GetRetail().Get() == &IAcOriginalViewUiAppearance::GetDefault().Get())
+	{
+		AddWarning(TEXT("No player DATs: the hosted creator is unavailable"));
+		return true;
+	}
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	OpenCreation(*Domain->GetModel());
+	FAcPreWorldCreationCatalogState Catalog = Domain->GetModel()->GetCreationCatalog();
+	FAcPreWorldCreationStateState State = Domain->GetModel()->GetCreationState();
+	for (uint32 Skill = 4; Skill < 30; ++Skill)
+	{
+		FAcPreWorldCreationOptionState Option = MakeOption(AC_PREWORLD_CREATION_OPTION_SKILL, Skill, 0u, 0u,
+			*FString::Printf(TEXT("Skill %02u"), Skill));
+		Option.Flags |= AC_PREWORLD_CREATION_OPTION_FLAG_VALUE0_VALID | AC_PREWORLD_CREATION_OPTION_FLAG_VALUE1_VALID;
+		Option.Value0 = 4;
+		Option.Value1 = 8;
+		Catalog.Options.Add(Option);
+		State.Echo.skill_levels[Skill] = 1u;
+	}
+	State.Echo.skill_count = 30u;
+	FAcUiModelTestAccess::SetPreWorldCreation(*Domain->GetModel(), MoveTemp(Catalog), MoveTemp(State));
+	Domain->NativeCreation = MakeShared<FAcPreWorldNativeCreation>();
+	FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+	UAcRetailCreationScreen* Retail = CreateWidget<UAcRetailCreationScreen>(Viewport.World,
+		UAcRetailCreationScreen::StaticClass());
+	if (!TestTrue(TEXT("installed creator master opens"), Retail && Retail->Prepare(*Domain))) { return false; }
+	ON_SCOPE_EXIT { Retail->RemoveFromParent(); };
+	const TSharedRef<SVirtualWindow> Host = SNew(SVirtualWindow).Size(FVector2D(1280.0, 720.0));
+	Host->SetContent(Retail->TakeWidget());
+	ON_SCOPE_EXIT { Host->SetContent(SNullWidget::NullWidget); };
+	Host->SlatePrepass(1.0f);
+	Retail->SetPage(2);
+	constexpr uint32 SkillList = 0x100003F7;
+	FIntRect ListRect;
+	if (!TestTrue(TEXT("the skill list is shown"), Retail->Window->FindElementRect(SkillList, ListRect))) { return false; }
+	const FIntPoint Probe = ListRect.Min + FIntPoint(20, 20);
+	const auto RowAt = [Retail](const FIntPoint& Pixel)
+	{
+		uint32 ListId = 0;
+		int32 Index = INDEX_NONE;
+		Retail->Window->FindItemSlotAt(Pixel, ListId, Index);
+		return Index;
+	};
+	// Partway down, as a drag of the bar's thumb leaves it.
+	const FIntPoint Thumb(466, 145);
+	Retail->Window->MovePointer(Thumb);
+	Retail->Window->PressPointer(0.0);
+	for (int32 Step = 1; Step <= 6; ++Step)
+	{
+		Retail->Window->MovePointer(Thumb + FIntPoint(0, Step * 10));
+	}
+	Retail->Window->ReleasePointer();
+	Retail->NativeTick(FGeometry(), 0.016f);
+	const int32 Top = RowAt(Probe);
+	if (!TestTrue(FString::Printf(TEXT("the list is scrolled partway (top row %d)"), Top), Top > 0)) { return false; }
+
+	// A usable untrained skill near the bottom of the view.
+	int32 Index = RowAt(FIntPoint(Probe.X, ListRect.Max.Y - 30));
+	if (!TestTrue(TEXT("a skill row near the bottom"), Retail->SkillRows.IsValidIndex(Index) &&
+		Retail->SkillRows[Index] != INDEX_NONE))
+	{
+		return false;
+	}
+	const int32 Skill = Retail->SkillRows[Index];
+	FIntRect Raise;
+	if (!TestTrue(TEXT("its raise arrow"), Retail->Window->FindListRowFieldRect(SkillList, Index, 0x10000304, Raise))) { return false; }
+	Retail->ClickRow(SkillList, Index, Raise.Min + Raise.Size() / 2);
+	Retail->NativeTick(FGeometry(), 0.016f);
+	TestTrue(TEXT("training moves the skill up"), Retail->SkillRows.IndexOfByKey(Skill) < Index);
+	TestEqual(TEXT("training keeps the scroll"), RowAt(Probe), Top);
+
+	Domain->StepCreation(EAcPreWorldCreationField::Skill, Skill, -1);
+	Retail->NativeTick(FGeometry(), 0.016f);
+	TestEqual(TEXT("untraining moves it back"), Retail->SkillRows.IndexOfByKey(Skill), Index);
+	TestEqual(TEXT("untraining keeps the scroll"), RowAt(Probe), Top);
+	return true;
+}
+
+// #8333: the Summary page's middle box shows retail's how-to text (gmCGSummaryPage::SetHowToText): how to name the
+// character, sample names for its heritage and gender, and the closing advice. It was blank.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationSummaryHowToTest,
+	"Mattekar.UI.PreWorld.RetailCreatorSummaryHowTo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRetailCreationSummaryHowToTest::RunTest(const FString&)
+{
+	if (&IAcOriginalViewUiAppearance::GetRetail().Get() == &IAcOriginalViewUiAppearance::GetDefault().Get())
+	{
+		AddWarning(TEXT("No player DATs: the hosted creator is unavailable"));
+		return true;
+	}
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	OpenCreation(*Domain->GetModel());
+	Domain->NativeCreation = MakeShared<FAcPreWorldNativeCreation>();
+	FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+	UAcRetailCreationScreen* Retail = CreateWidget<UAcRetailCreationScreen>(Viewport.World,
+		UAcRetailCreationScreen::StaticClass());
+	if (!TestTrue(TEXT("installed creator master opens"), Retail && Retail->Prepare(*Domain))) { return false; }
+	ON_SCOPE_EXIT { Retail->RemoveFromParent(); };
+	const TSharedRef<SVirtualWindow> Host = SNew(SVirtualWindow).Size(FVector2D(1280.0, 720.0));
+	Host->SetContent(Retail->TakeWidget());
+	ON_SCOPE_EXIT { Host->SetContent(SNullWidget::NullWidget); };
+	Host->SlatePrepass(1.0f);
+	Retail->SetPage(5);
+	// The box's own scroll bar stands as retail's UpdateScrollbarSize places it: the up arrow at its top, the down arrow
+	// at its bottom, the thumb between them. Every text box from the template holds a bar of the same id, and this one
+	// was left as the template drew it (arrows the wrong way round, the thumb over the top arrow).
+	AcCore::FUiPanelInspection Inspection;
+	TestTrue(TEXT("the page can be inspected"), Retail->Window->InspectPanel(Inspection));
+	const auto ChildOf = [&Inspection](size_t Parent, uint32 Id)
+	{
+		for (size_t Index = 0; Index < Inspection.Elements.size(); ++Index)
+		{
+			if (Inspection.Elements[Index].Parent == Parent && Inspection.Elements[Index].Id == Id)
+			{
+				return Index;
+			}
+		}
+		return static_cast<size_t>(-1);
+	};
+	size_t Text = static_cast<size_t>(-1);
+	for (size_t Index = 0; Index < Inspection.Elements.size(); ++Index)
+	{
+		if (Inspection.Elements[Index].Id == 0x10000404) { Text = Index; }
+	}
+	const size_t Bar = Text == static_cast<size_t>(-1) ? Text : ChildOf(Text, 0x100002E7);
+	const size_t Up = Bar == static_cast<size_t>(-1) ? Bar : ChildOf(Bar, 0x10000071);
+	const size_t Down = Bar == static_cast<size_t>(-1) ? Bar : ChildOf(Bar, 0x10000072);
+	const size_t ThumbNode = Bar == static_cast<size_t>(-1) ? Bar : ChildOf(Bar, 1u);
+	if (TestTrue(TEXT("the how-to box has its bar, arrows and thumb"), Up < Inspection.Elements.size() &&
+		Down < Inspection.Elements.size() && ThumbNode < Inspection.Elements.size()))
+	{
+		const AcCore::FUiRect& BarBox = Inspection.Elements[Bar].Box;
+		const AcCore::FUiRect& UpBox = Inspection.Elements[Up].Box;
+		const AcCore::FUiRect& DownBox = Inspection.Elements[Down].Box;
+		const AcCore::FUiRect& ThumbBox = Inspection.Elements[ThumbNode].Box;
+		TestEqual(TEXT("the up arrow is at the bar's top"), UpBox.Top, BarBox.Top);
+		TestEqual(TEXT("the down arrow is at the bar's bottom"), DownBox.Bottom, BarBox.Bottom);
+		TestTrue(TEXT("the thumb is between them"), ThumbBox.Top >= UpBox.Bottom && ThumbBox.Bottom <= DownBox.Top);
+	}
+	// Read the box back as a reader would copy it: a selection from its first line to its last.
+	FIntRect Box;
+	if (!TestTrue(TEXT("the how-to box is shown"), Retail->Window->FindElementRect(0x10000404, Box))) { return false; }
+	Retail->Window->SelectLogAt(0x10000404, Box.Min + FIntPoint(1, 1), false);
+	Retail->Window->SelectLogAt(0x10000404, Box.Max - FIntPoint(2, 2), true);
+	const FString HowTo = Retail->Window->GetLogSelectionText(0x10000404);
+	const FString Expected = IAcOriginalViewUiAppearance::GetRetail()->FormatRetailText(0x23000002, "ID_CharGen_SummaryHowTo", {});
+	AddInfo(FString::Printf(TEXT("expected start: %s"), *Expected));
+	AddInfo(FString::Printf(TEXT("how-to: %s"), *HowTo));
+	TestFalse(TEXT("the how-to text is in the string table"), Expected.IsEmpty());
+	TestTrue(TEXT("the how-to box starts with it"), !Expected.IsEmpty() && HowTo.StartsWith(Expected.Left(20)));
+	TestTrue(TEXT("and names an Aluvian man's sample names"), HowTo.Contains(
+		IAcOriginalViewUiAppearance::GetRetail()->FormatRetailText(0x23000002, "ID_CharGen_AluMaleNames", {}).Left(10)));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationChoiceTest,
 	"Mattekar.UI.PreWorld.RetailCreatorCatalogChoices",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

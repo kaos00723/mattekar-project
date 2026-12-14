@@ -338,7 +338,7 @@ bool FAcNativePluginAttackRequestTest::RunTest(const FString&)
 		{
 			return Fixture.Combat.ApplyInput({Kind, Height, Power}, Fixture.World, Fixture.Motion, Fixture.Selection, 10.0);
 		};
-		TestNull(TEXT("the requested power applies"), Apply(EInput::Power, 0, 0.8f));
+		Fixture.Combat.RequestPluginAttackPower(0.8f);
 		TestNull(TEXT("the press is accepted"), Apply(EInput::Press, AC_ATK_HEIGHT_MEDIUM, 0.0f));
 		if (bStepBetween)
 		{
@@ -355,7 +355,52 @@ bool FAcNativePluginAttackRequestTest::RunTest(const FString&)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeAbortAutomaticAttackTest, "Mattekar.NativeCore.Combat.AbortAutomaticAttack",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativePluginPowerKeepsSliderTest, "Mattekar.NativeCore.Combat.PluginPowerKeepsSlider",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8316: a plugin's attack (VTank, Rynth) goes and repeats at the plugin's power, but the player's power slider stays
+// where the player put it, and the player's own next attack goes at the slider's power.
+bool FAcNativePluginPowerKeepsSliderTest::RunTest(const FString&)
+{
+	using EInput = EAcNativeCombatInputKind;
+	constexpr uint64 Repeat = uint64{1} << AC_PLAYER_OPTION_AUTO_REPEAT_ATTACK;
+	FStanceAttackFixture Fixture;
+	if (!TestTrue(TEXT("melee fixture initializes"), Fixture.Initialize() && Fixture.Confirm(AcCore::ECombatMode::Melee)))
+	{
+		return false;
+	}
+	Fixture.Motion.PendingActionCount = 0;
+	const auto ExpectedAttack = [&Fixture](float Power)
+	{
+		return AcCore::EncodeTargetedMeleeAttack(Fixture.Sequence, {Fixture.Target, AC_ATK_HEIGHT_LOW, Power});
+	};
+	const auto Bar = [&Fixture](double Now)
+	{
+		return Fixture.Combat.MakeBar(AcCore::ECombatMode::Melee, Now, Repeat, std::nullopt);
+	};
+	Fixture.Advance(10.0, Repeat);
+	Fixture.Combat.ApplyInput({EInput::Power, 0, 0.9f}, Fixture.World, Fixture.Motion, Fixture.Selection, 10.0);
+
+	Fixture.Combat.RequestPluginAttackPower(0.5f);
+	TestNull(TEXT("the plugin's press is accepted"), Fixture.Input(EInput::Press, 10.0));
+	Fixture.Advance(10.0, Repeat);
+	Fixture.Input(EInput::Release, 10.0);
+	TestTrue(TEXT("the plugin's attack goes at the plugin's power"), Fixture.Advance(10.6, Repeat).Bytes == ExpectedAttack(0.5f));
+	TestEqual(TEXT("the player's slider stays put"), Bar(10.6).desired_power, 0.9f);
+	TestTrue(TEXT("the server commences the swing"), Fixture.ObserveCombatEvent({0xF7B0, Fixture.Player, 2, 0x01B8}));
+	TestTrue(TEXT("and completes it"), Fixture.ObserveCombatEvent({0xF7B0, Fixture.Player, 3, 0x01A7, 0}));
+	TestTrue(TEXT("the plugin's repeat keeps its power: nothing is resent"), Fixture.Advance(11.0, Repeat).Bytes.empty());
+	TestEqual(TEXT("the slider still stays put"), Bar(11.0).desired_power, 0.9f);
+
+	TestNull(TEXT("the player's own press is accepted"), Fixture.Input(EInput::Press, 11.0));
+	Fixture.Advance(11.0, Repeat);
+	Fixture.Input(EInput::Release, 11.1);
+	TestTrue(TEXT("it builds to the slider"), Fixture.Advance(11.5, Repeat).Bytes.empty());
+	TestTrue(TEXT("and goes at the slider's power"), Fixture.Advance(12.0, Repeat).Bytes == ExpectedAttack(0.9f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeAbortAutomaticAttackTest,"Mattekar.NativeCore.Combat.AbortAutomaticAttack",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcNativeAbortAutomaticAttackTest::RunTest(const FString&)

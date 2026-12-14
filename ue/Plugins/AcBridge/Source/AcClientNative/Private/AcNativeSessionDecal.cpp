@@ -674,8 +674,8 @@ AcDecal::EResult FAcNativeSessionWorker::RequestDecalAttack(const AcDecal::FRequ
 	const TCHAR* Refusal = nullptr;
 	if (bBegin)
 	{
-		// The plugin's power write stands as the requested power even when the attack is refused.
-		Combat.ApplyInput({EAcNativeCombatInputKind::Power, 0, Power}, WorldState, Motion, SelectedObjectId, Now);
+		// The plugin's power is its own attack's: the player's power slider stays where the player put it (#8316).
+		Combat.RequestPluginAttackPower(Power);
 		Refusal = Combat.ApplyInput({EAcNativeCombatInputKind::Press, Request.First}, WorldState, Motion,
 			SelectedObjectId, Now);
 	}
@@ -692,6 +692,30 @@ void FAcNativeSessionWorker::FinishSpellCast()
 	FScopeLock Lock(&UpdateMutex);
 	SpellDeadline = 0.0;
 	bInventoryQueued = false;
+}
+
+void FAcNativeSessionWorker::MarkUseDoneUncertain(double Now)
+{
+	bUseDoneUncertain = true;
+	UseDoneUncertainDeadline = Now + LateUseDoneSeconds;
+	UE_LOG(LogAcNativeDecal, Log, TEXT("No UseDone for the last cast or use; waiting %.0f s for a late one"),
+		LateUseDoneSeconds);
+}
+
+void FAcNativeSessionWorker::ExpireSpellCast(double Now)
+{
+	if (SpellDeadline && Now >= SpellDeadline)
+	{
+		MarkUseDoneUncertain(Now);
+		FinishSpellCast();
+	}
+	// ACE drops a cast it queued behind a busy player without a UseDone. Waiting for one forever refused every later
+	// plugin cast and use as busy, so Virindi Tank stopped damaging its targets and deleted them as ghosts (#8312).
+	if (bUseDoneUncertain && Now >= UseDoneUncertainDeadline)
+	{
+		bUseDoneUncertain = false;
+		UE_LOG(LogAcNativeDecal, Log, TEXT("No late UseDone arrived; plugin casts and uses resume"));
+	}
 }
 
 AcDecal::EResult FAcNativeSessionWorker::SelectDecalItem(uint32 ObjectId)

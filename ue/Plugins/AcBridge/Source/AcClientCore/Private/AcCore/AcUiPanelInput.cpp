@@ -220,6 +220,15 @@ namespace AcCore
 		{
 			return Node.Element->Type == TypeScrollbar && Node.Element->Id == Id;
 		};
+		// A text box made from a template holds its own bar, with the same ID in every box made from it (the
+		// creator's lore and how-to texts): its own comes first, or it would drive another's (#8333).
+		for (size_t Child : Nodes[List].Children)
+		{
+			if (Matches(Nodes[Child]))
+			{
+				return Child;
+			}
+		}
 		// Pages such as Chat and Config can each have a scrollbar of the same ID next to their list.
 		const size_t Parent = Nodes[List].Parent;
 		if (Parent != NoNode)
@@ -361,7 +370,8 @@ namespace AcCore
 		const FUiLayoutProperty* Horizontal = FindProperty(Nodes[DragScrollbar], PropertyHorizontal);
 		const bool bHorizontal = Horizontal && Horizontal->Word;
 		const int32_t Beside = bHorizontal ? PointerY - Bar.Top : PointerX - Bar.Left;
-		const int32_t Room = GetScrollContent(List) - GetScrollView(List);
+		// A list that fits has no room to move: a drag of its thumb leaves it where it is (#8333).
+		const int32_t Room = std::max(GetScrollContent(List) - GetScrollView(List), 0);
 		const auto Apply = [&](float Position)
 		{
 			const int32_t Offset = static_cast<int32_t>(std::trunc(static_cast<double>(Room) * Position));

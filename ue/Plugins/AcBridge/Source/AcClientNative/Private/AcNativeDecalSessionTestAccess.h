@@ -249,6 +249,13 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeDecalSessionTestAccessTag>
 		return ExchangeRequest(Worker, Request, Now);
 	}
 
+	/** The player's own local crafting question (a mana drain's or salvage's "Are you sure"), if one is up. */
+	static FString LocalCraftQuestion(const FAcNativeSessionWorker& Worker)
+	{
+		return Worker.CraftingPrompt.bActive && !Worker.CraftingPrompt.bServerChance && Worker.LocalCraftConfirmation ?
+			Worker.CraftingPrompt.Text : FString();
+	}
+
 	static uint32 RequestedCharacter(const FAcNativeSessionWorker& Worker) { return Worker.RequestedCharacter.load(); }
 	static void SetPhase(FAcNativeSessionWorker& Worker, EAcNativeSessionPhase Phase) { Worker.Publish(Phase); }
 	static void StartEntry(FAcNativeSessionWorker& Worker)

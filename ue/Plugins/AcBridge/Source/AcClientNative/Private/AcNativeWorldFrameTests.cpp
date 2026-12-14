@@ -98,7 +98,7 @@ bool FAcNativeLandblockVisibilityTest::RunTest(const FString&)
 	CheckFrame(Shoushi, ShoushiNpc, 2.0);
 	CheckFrame(Holtburg, HoltburgNpc, 3.0);
 	CheckFrame(Shoushi, ShoushiNpc, 4.0);
-	CheckFrame(Shoushi, ShoushiNpc, 29.0);
+	CheckFrame(Shoushi, ShoushiNpc, 35.0);
 	TestFalse(TEXT("the old NPC is forgotten once grace expires"), State.GetObjects().count(HoltburgNpc) != 0);
 	return true;
 }

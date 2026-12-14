@@ -398,6 +398,86 @@ bool FAcPreWorldSkillCreditsSpacingTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8355: training or untraining a skill moves its row to another section, and the list keeps its scroll offset:
+// it neither jumps nor follows the row. On a small frame the list scrolls; scrolled partway, Axe is trained (its
+// row moves up into Trained) and untrained again, and the offset is the same after each.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreWorldSkillScrollKeptTest,
+	"Mattekar.UI.PreWorld.SkillResortKeepsScroll",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPreWorldSkillScrollKeptTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcPreWorldSkillsTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the painted scroll checks are skipped"));
+		return true;
+	}
+	ExpectNoPlayerFocus(*this);
+	FNoStaleScrollWarning NoStaleScroll(*this);
+	const TOptional<float> PriorTextScale = AcUiPresentation::GetTextScaleOverride();
+	ON_SCOPE_EXIT { AcUiPresentation::SetTextScaleOverride(PriorTextScale); };
+	AcUiPresentation::SetTextScaleOverride(1.5f);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldScreen* Screen = MakeScreen(*this, Viewport);
+	if (Screen == nullptr)
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Screen->RemoveFromParent(); };
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	PublishRoster(*Domain->GetModel());
+	Screen->SetPreWorldDomain(Domain);
+	PublishSkillDefinitions(*Domain);
+	OpenCreation(*Domain->GetModel());
+	Click(*Screen, PageButtons[2]);
+	FFramePainter Painter(FIntPoint(1280, 720));
+	Painter.Scale = 1.5f;
+	TArray<FColor> Pixels;
+	const auto PaintFrames = [&Painter, &Viewport, &Pixels, Screen]()
+	{
+		for (int32 Paint = 0; Paint < 10; ++Paint)
+		{
+			FAcPreWorldScreenTestAccess::Tick(*Screen);
+			Pixels.Reset();
+			Painter.Paint(Viewport, Pixels);
+		}
+	};
+	PaintFrames();
+	UScrollBox* List = Find<UScrollBox>(*Screen, TEXT("PreWorldRosterScroll"));
+	if (!TestNotNull(TEXT("the list"), List) ||
+		!TestTrue(FString::Printf(TEXT("the list scrolls on this frame (room %.1f)"), List->GetScrollOffsetOfEnd()),
+			List->GetScrollOffsetOfEnd() > 8.0f))
+	{
+		return false;
+	}
+	// Partway down, short of the end, so a jump either way would show.
+	const float Held = FMath::Max(1.0f, FMath::RoundToFloat(List->GetScrollOffsetOfEnd() * 0.5f));
+	List->SetScrollOffset(Held);
+	PaintFrames();
+	TestEqual(TEXT("the list is scrolled partway"), List->GetScrollOffset(), Held, 0.5f);
+
+	for (const TCHAR* Step : {TEXT("CreationSkill0Raise"), TEXT("CreationSkill0Lower")})
+	{
+		const FString Before = ChildNames(*Screen, TEXT("CreationSectionTrainedRows"));
+		Click(*Screen, Step);
+		PaintFrames();
+		TestNotEqual(FString::Printf(TEXT("%s re-sorts the list"), Step),
+			ChildNames(*Screen, TEXT("CreationSectionTrainedRows")), Before);
+		TestEqual(FString::Printf(TEXT("%s keeps the scroll offset"), Step), List->GetScrollOffset(),
+			FMath::Min(Held, List->GetScrollOffsetOfEnd()), 0.5f);
+	}
+
+	// The player's own scroll right after a step is not undone: the hold gives way to it.
+	Click(*Screen, TEXT("CreationSkill0Raise"));
+	List->SetScrollOffset(0.0f);
+	List->OnUserScrolled.Broadcast(0.0f);
+	PaintFrames();
+	TestEqual(TEXT("a wheel or bar scroll after a step stays"), List->GetScrollOffset(), 0.0f, 0.5f);
+	return true;
+}
+
 // #2192: the creator on a short frame. At 1920x1080 (UI Scale 1, Text Scale 1.0 and 1.5) it is as before: its
 // title, the Skills page's detail box under the list, the 3D preview beside it, the name field over the list.
 // On its worst case (1280x720, UI Scale 1.25, Text Scale 1.5) the title leaves the frame, and the Skills page

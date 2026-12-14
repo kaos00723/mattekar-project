@@ -1354,6 +1354,31 @@ bool FAcStaticParticleProgramTest::RunTest(const FString&)
 	Placed->VisitPlacedCards(FVector::ZeroVector, SaveCard);
 	TestEqual(TEXT("The same emitter returns across cells and view changes"), Cards.Num(), 1);
 	TestEqual(TEXT("View and cell transitions do not recreate the emitter"), Placed->Creates, uint64(1));
+	// Past its view distance the emitter draws nothing, but a reader that asks for any distance (the
+	// world portal's hue) still sees its live particle, so the portal does not vanish far off (#8329).
+	const FVector FarCamera(1.0e6, 0.0, 0.0);
+	Cards.Reset();
+	Placed->VisitPlacedCards(FarCamera, SaveCard);
+	TestEqual(TEXT("A far camera sees no drawable card"), Cards.Num(), 0);
+	Placed->VisitPlacedCards(FarCamera, SaveCard, true);
+	TestEqual(TEXT("Any distance still reads the live particle"), Cards.Num(), 1);
+	// A persistent swirl first seen from past its view distance never emits; its particle mesh still names the hue.
+	UAcParticleComponent* Swirl = Placed->Emitters.FindChecked(20).Component;
+	for (int32 Index = 0; Index < Swirl->Particles.Num(); ++Index) { Swirl->Particles[Index].bAlive = false; }
+	Swirl->NumAlive = 0;
+	Cards.Reset();
+	Placed->VisitPlacedCards(FarCamera, SaveCard, true);
+	if (TestEqual(TEXT("An emitting swirl with no particle yet gives its mesh"), Cards.Num(), 1))
+	{
+		TestEqual(TEXT("The card names the emitter's particle mesh"), Cards[0].GfxId, 0x01000001u);
+		TestTrue(TEXT("Any live card outweighs it"), Cards[0].Opacity > 0.0f && Cards[0].Opacity < 0.01f);
+	}
+	Cards.Reset();
+	Placed->VisitPlacedCards(FarCamera, SaveCard);
+	TestEqual(TEXT("Drawing never sees the mesh stand-in"), Cards.Num(), 0);
+	Swirl->bStopped = true;
+	Placed->VisitPlacedCards(FarCamera, SaveCard, true);
+	TestEqual(TEXT("A stopped, empty swirl names no hue"), Cards.Num(), 0);
 	Placed->DestroyComponent();
 	return true;
 }

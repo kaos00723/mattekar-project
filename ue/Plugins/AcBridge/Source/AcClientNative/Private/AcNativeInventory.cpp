@@ -567,7 +567,7 @@ void FAcNativeSessionWorker::ExpireInventory(double Now)
 	if (Decal && (PendingInventory.Type == AcCore::EInventoryActionType::Use
 		|| PendingInventory.Type == AcCore::EInventoryActionType::UseWithTarget))
 	{
-		bUseDoneUncertain = true;
+		MarkUseDoneUncertain(Now);
 	}
 	// Retail has no timeout for a direct Use, so a stalled approach ends without a message.
 	FinishInventory(AC_INVENTORY_OPERATION_TIMED_OUT, AC_INVENTORY_ERROR_TIMEOUT, 0,

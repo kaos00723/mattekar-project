@@ -308,8 +308,8 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthAttack(const AcCore::RynthLink
 		ChangeSelectionLocked(Action.Object);
 	}
 	const AcCore::FCombatMotionState Motion = PlayerMovement.GetCombatMotion(WorldState);
-	// Rynth's power stands as the requested power, as a Decal plugin's does.
-	Combat.ApplyInput({EAcNativeCombatInputKind::Power, 0, Action.Power}, WorldState, Motion, SelectedObjectId, Now);
+	// Rynth's power is its own attack's, as a Decal plugin's is: the player's power slider stays put (#8316).
+	Combat.RequestPluginAttackPower(Action.Power);
 	if (Combat.ApplyInput({EAcNativeCombatInputKind::Press, Action.Second}, WorldState, Motion, SelectedObjectId, Now))
 	{
 		return Combat.IsAwaitingAttackReply() || Combat.IsAttacking() ? RynthActionStatus::Busy : RynthActionStatus::Refused;

@@ -65,11 +65,16 @@ const TCHAR* FAcNativeCombat::ApplyInput(const FAcNativeCombatInput& Input, cons
 	case EAcNativeCombatInputKind::Power:
 		if (FMath::IsFinite(Input.Power) && Input.Power >= 0.0f && Input.Power <= 1.0f)
 		{
+			// The player's slider also sets the power of a repeat under way, a plugin's too.
 			DesiredPower = Input.Power;
+			AttackPower = Input.Power;
 		}
 		return nullptr;
 	case EAcNativeCombatInputKind::Press:
 	{
+		// A plugin's power belongs to the press right after it, accepted or not; the player's own press uses the slider.
+		const float PressPower = PluginPower.value_or(DesiredPower);
+		PluginPower.reset();
 		const ECombatMode AttackMode = RequestedMode == ECombatMode::Unknown ? Mode : RequestedMode;
 		if (!IsPhysicalCombat(AttackMode) || Motion.bInPortal)
 		{
@@ -91,6 +96,7 @@ const TCHAR* FAcNativeCombat::ApplyInput(const FAcNativeCombatInput& Input, cons
 			return NoTargetNotice;
 		}
 		AttackHeight = Input.Height;
+		AttackPower = PressPower;
 		std::optional<double> PressedDuringStanceChange;
 		if (Input.StanceAttackPressedAt > 0.0 || RequestedMode != ECombatMode::Unknown)
 		{
@@ -121,6 +127,14 @@ const TCHAR* FAcNativeCombat::ApplyInput(const FAcNativeCombatInput& Input, cons
 		return nullptr;
 	}
 	return nullptr;
+}
+
+void FAcNativeCombat::RequestPluginAttackPower(float Power)
+{
+	if (FMath::IsFinite(Power) && Power >= 0.0f && Power <= 1.0f)
+	{
+		PluginPower = Power;
+	}
 }
 
 void FAcNativeCombat::ObserveCombatMode(ECombatMode Mode, uint64 PlayerOptionBits)
@@ -321,11 +335,11 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 			{
 				RepeatCharge.Begin(LastAttack.TargetId, LastAttack.AttackHeight, Motion.Style, Now);
 			}
-			bRepeatPowerPending = LastAttack.Power != DesiredPower;
+			bRepeatPowerPending = LastAttack.Power != AttackPower;
 			if (bRepeatPowerPending && !bAttackInProgress && IsCombatMotionReady(Mode, Motion, true))
 			{
 				bRepeatPowerPending = false;
-				LastAttack.Power = DesiredPower;
+				LastAttack.Power = AttackPower;
 				return MakeAttackStep(LastAttack, Mode, Sequence, Now);
 			}
 		}
@@ -416,7 +430,7 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 	// Ordinary: the attack goes once released and charged to the slider's power. Advanced: on release, at the charge
 	// reached, to whatever is selected then (ClientCombatSystem::EndAttackRequest, ExecuteAttack).
 	std::optional<AcCore::FTargetedAttack> Attack =
-		bAdvancedCombat ? Charge.TakeReleased() : Charge.TakeReady(Now, DesiredPower);
+		bAdvancedCombat ? Charge.TakeReleased() : Charge.TakeReady(Now, AttackPower);
 	if (!Attack)
 	{
 		return {};
@@ -440,7 +454,7 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 	RepeatMode = bAutoRepeat ? Mode : ECombatMode::Unknown;
 	LastAttack = *Attack;
 	const bool bMissile = Mode == ECombatMode::Missile;
-	if ((bAutoRepeat || bMissile) && !bAdvancedCombat && Attack->Power > DesiredPower)
+	if ((bAutoRepeat || bMissile) && !bAdvancedCombat && Attack->Power > AttackPower)
 	{
 		ESliderFollowUpStage Stage = ESliderFollowUpStage::WaitForChargedSwing;
 		if (bMissile)
@@ -451,7 +465,7 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 		{
 			Stage = ESliderFollowUpStage::WaitForPreviousSwing;
 		}
-		SliderFollowUp = FSliderFollowUp{{Attack->TargetId, Attack->AttackHeight, DesiredPower}, Mode, Stage};
+		SliderFollowUp = FSliderFollowUp{{Attack->TargetId, Attack->AttackHeight, AttackPower}, Mode, Stage};
 	}
 	return MakeAttackStep(*Attack, Mode, Sequence, Now);
 }
@@ -574,7 +588,7 @@ AcCombatBar FAcNativeCombat::MakeBar(ECombatMode Mode, double Now, uint64 Player
 			FMath::Min(RepeatCharge.GetLevel(Now), LastAttack.Power) : HeldRepeatCharge;
 		const bool bManualCharge = Charge.IsBuilding();
 		Bar.charge_power = bManualCharge ? Charge.GetLevel(Now) : (bAdvancedAttack ? LastAttack.Power : RepeatLevel);
-		Bar.requested_power = DesiredPower;
+		Bar.requested_power = AttackPower;
 		const bool bAutoRepeat = (PlayerOptionBits & AutoRepeatAttackOptionMask) != 0;
 		const bool bUseCharge = (PlayerOptionBits & (uint64{1} << AcCore::UseCombatChargeOptionId)) != 0;
 		Bar.flags = ((bManualCharge || RepeatCharge.IsBuilding()) ? AC_COMBAT_BAR_BUILDING : 0) |

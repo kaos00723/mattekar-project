@@ -15,6 +15,8 @@ static constexpr double RynthMovingPoseSeconds = 0.1;
 static constexpr double RynthStillPoseSeconds = 1.0;
 static constexpr double RynthClockSeconds = 1.0;
 static constexpr int32 MaxQueuedRynthCommands = 16;
+// The camera at most this often: Rynth draws its labels at about 30 frames a second.
+static constexpr double RynthCameraSeconds = 1.0 / 30.0;
 
 static bool IsSameRynthPose(const AcCore::FObjectPosition& Left, const AcCore::FObjectPosition& Right)
 {
@@ -37,9 +39,11 @@ void FAcNativeSessionWorker::OpenRynthLink()
 	// "action_results": Rynth hears when the session would not start one of its actions. "replay": a Rynth that
 	// connects in the world gets the session's history (FAcNativeRynthLink). "move" and "jump": Rynth holds movement
 	// keys, faces and jumps for the player (RunRynthMoves). "ui": Rynth's panels, which the game thread draws
-	// (TakeRynthUi) and sends the player's input to (SendRynthUiInput).
+	// (TakeRynthUi) and sends the player's input to (SendRynthUiInput). "draw3d": Rynth's shapes in the world, which
+	// the game thread draws (TakeRynthShapes), and the camera it puts labels with (SetRynthCamera).
 	Hello.Capabilities = {TEXT("select"), TEXT("own_actions"), TEXT("action_results"), TEXT("replay"), TEXT("move"),
-		TEXT("jump"), TEXT("ui")};
+		TEXT("jump"), TEXT("ui"), TEXT("draw3d")};
+	Hello.Plugins = RynthPlugins;
 	RynthLink = MakeUnique<FAcNativeRynthLink>(Sockets, MoveTemp(Hello));
 	UE_LOG(LogAcNativeRynth, Log, TEXT("RynthLink is on: the session connects to a RynthHost when one runs."));
 }
@@ -120,6 +124,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 		RynthSentPose.Reset();
 		RynthSentSelection.Reset();
 		RynthClockTime = 0.0;
+		RynthCameraTime = 0.0;
 		bRynthInvalidActionLogged = false;
 		// The last Rynth's waiting actions are not this one's to hear about.
 		RynthCombatResults.Reset();
@@ -129,6 +134,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 
 	TArray<FString> RynthLines;
 	TOptional<FAcNativeRynthUiView> UiView;
+	TOptional<FAcNativeRynthCamera> Camera;
 	std::vector<uint8_t> UiInput;
 	TOptional<double> ClockOffset;
 	uint32 CurrentSelection = 0;
@@ -161,6 +167,17 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 			{
 				UiView = RynthUi.View;
 				RynthUi.bViewChanged = false;
+			}
+			if (Requests.Shapes)
+			{
+				RynthUi.Shapes = MoveTemp(Requests.Shapes);
+				++RynthUi.ShapesRevision;
+			}
+			if (RynthUi.bCameraChanged && RynthUi.bHasCamera && Now >= RynthCameraTime)
+			{
+				Camera = RynthUi.Camera;
+				RynthUi.bCameraChanged = false;
+				RynthCameraTime = Now + RynthCameraSeconds;
 			}
 			UiInput = MoveTemp(RynthUi.Input);
 		}
@@ -202,6 +219,10 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 		RynthLink->SendUiView(*UiView);
 	}
 	RynthLink->SendUiInput(UiInput);
+	if (Camera)
+	{
+		RynthLink->SendCamera(*Camera);
+	}
 	for (const FString& Command : RynthLines)
 	{
 		if (RynthLink->IsReady())
@@ -305,6 +326,10 @@ void FAcNativeSessionWorker::ResetRynthUiLocked()
 	RynthUi.Textures.Reset();
 	RynthUi.Frame.Reset();
 	RynthUi.Input.clear();
+	// A new Rynth draws its own shapes and hears the camera again.
+	RynthUi.Shapes.Reset();
+	++RynthUi.ShapesRevision;
+	RynthUi.bCameraChanged = RynthUi.bHasCamera;
 }
 
 bool FAcNativeSessionWorker::IsRynthUiReady() const
@@ -335,6 +360,29 @@ void FAcNativeSessionWorker::SetRynthUiView(const FAcNativeRynthUiView& View)
 	{
 		RynthUi.View = View;
 		RynthUi.bViewChanged = true;
+	}
+}
+
+bool FAcNativeSessionWorker::TakeRynthShapes(uint32& InOutRevision, FAcRynthShapesRef& Out)
+{
+	FScopeLock Lock(&UpdateMutex);
+	if (InOutRevision == RynthUi.ShapesRevision)
+	{
+		return false;
+	}
+	InOutRevision = RynthUi.ShapesRevision;
+	Out = RynthUi.Shapes;
+	return true;
+}
+
+void FAcNativeSessionWorker::SetRynthCamera(const FAcNativeRynthCamera& Camera)
+{
+	FScopeLock Lock(&UpdateMutex);
+	if (!RynthUi.bHasCamera || !(RynthUi.Camera == Camera))
+	{
+		RynthUi.Camera = Camera;
+		RynthUi.bHasCamera = true;
+		RynthUi.bCameraChanged = true;
 	}
 }
 

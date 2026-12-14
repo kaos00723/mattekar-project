@@ -262,23 +262,29 @@ def client_pids():
 def pids_named(image):
     """Every running pid whose executable name is `image` (case-insensitive)."""
     image = image.lower()
-    pids = []
+    return [pid for pid, _parent, name in processes() if name.lower() == image]
+
+
+def processes():
+    """Every running process as (pid, parent pid, executable name), from one snapshot. Raises
+    OSError when the process list cannot be read. A parent pid can name a process that has
+    exited (Windows keeps the number), so following it never proves the parent still runs."""
     snap = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if not snap or snap == INVALID_HANDLE_VALUE:
         raise OSError(f"CreateToolhelp32Snapshot failed "
                       f"(err={ctypes.get_last_error()}) -- cannot enumerate "
                       "processes; treating as unknown, NOT as 'not running'")
+    rows = []
     try:
         entry = _PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(entry)
         ok = _kernel32.Process32FirstW(snap, ctypes.byref(entry))
         while ok:
-            if entry.szExeFile.lower() == image:
-                pids.append(int(entry.th32ProcessID))
+            rows.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID), entry.szExeFile))
             ok = _kernel32.Process32NextW(snap, ctypes.byref(entry))
     finally:
         _kernel32.CloseHandle(snap)
-    return pids
+    return rows
 
 
 def loaded_module_pids(module_name, pids=None):
@@ -563,6 +569,11 @@ def _pin_process(pid):
         _kernel32.CloseHandle(h)
         return None, None
     return h, times[0]
+
+
+def _unpin_process(handle):
+    """Close a handle _pin_process returned, so Windows may reuse its pid again."""
+    _kernel32.CloseHandle(handle)
 
 
 def _ping(host, timeout_ms=1000):

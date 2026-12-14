@@ -73,6 +73,44 @@ bool FAcDatRoomBindingTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDatRoomCoverageTest, "AcBridge.Native.DatRoom.ExportCoverage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcDatRoomCoverageTest::RunTest(const FString& Parameters)
+{
+	// #8330: Dark Destiny patched cells of the A9B4 bunkers whose shape and surfaces the export
+	// still covers; they drew from the DATs with no Remastered dressing.
+	constexpr uint32 ShapeKey = 0x03F40001;
+	constexpr uint32 Covered = 0x080006B1;
+	constexpr uint32 Uncovered = 0x08009999;
+	const TMap<FName, int32> Slots = {{FName(TEXT("surface_0x080006B1")), 1}};
+	const auto HasMesh = [](uint32 Key) { return Key == ShapeKey; };
+	const auto HasBinding = [](uint32 Surface) { return Surface == Covered; };
+	const AcDatRoom::FExportCoverage Export{&Slots, true, HasMesh, HasBinding};
+	const TArray<uint32> Surfaces = {0x08000001, Covered};
+	TestFalse(TEXT("an installed cell the export covers is dressed"),
+		AcDatRoom::RequiresDatRoom(Export, ShapeKey, Surfaces, false, false));
+	TestFalse(TEXT("a patched cell the export covers stays dressed"),
+		AcDatRoom::RequiresDatRoom(Export, ShapeKey, Surfaces, true, false));
+	TestTrue(TEXT("a patched cell drawing a surface the export lacks draws from the DATs"),
+		AcDatRoom::RequiresDatRoom(Export, ShapeKey, {0x08000001, Uncovered}, true, false));
+	TestTrue(TEXT("a slot past the cell's surface list draws from the DATs"),
+		AcDatRoom::RequiresDatRoom(Export, ShapeKey, {Covered}, true, false));
+	TestTrue(TEXT("a shape the archive lacks draws from the DATs"),
+		AcDatRoom::RequiresDatRoom(Export, 0x03F40002, Surfaces, false, false));
+	TestTrue(TEXT("a patched cell whose Environment was replaced draws from the DATs"),
+		AcDatRoom::RequiresDatRoom(Export, ShapeKey, Surfaces, true, true));
+	const AcDatRoom::FExportCoverage NoSlots{nullptr, true, HasMesh, HasBinding};
+	TestTrue(TEXT("a shape with no slot table draws from the DATs"),
+		AcDatRoom::RequiresDatRoom(NoSlots, ShapeKey, Surfaces, false, false));
+	const AcDatRoom::FExportCoverage Legacy{&Slots, false, HasMesh, HasBinding};
+	TestFalse(TEXT("a legacy install dresses its installed cells"),
+		AcDatRoom::RequiresDatRoom(Legacy, ShapeKey, Surfaces, false, false));
+	TestTrue(TEXT("a legacy install cannot vouch for a patched cell"),
+		AcDatRoom::RequiresDatRoom(Legacy, ShapeKey, Surfaces, true, false));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDatRoomPortalRefreshTest, "AcBridge.Native.DatRoom.OverlayRefresh",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

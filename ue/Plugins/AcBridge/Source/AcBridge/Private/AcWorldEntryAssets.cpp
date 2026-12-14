@@ -1,0 +1,78 @@
+#include "AcWorldEntryAssets.h"
+
+TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
+{
+	// Grouped by the owner that loads each one on its first in-world tick.
+	static const TCHAR* const Paths[] =
+	{
+		// UAcWeatherDomain: atmosphere, precipitation rig and horizon fill.
+		TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"),
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherOccludedSprite.M_AcWeatherOccludedSprite"),
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherRainSprite.M_AcWeatherRainSprite"),
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherSnowSprite.M_AcWeatherSnowSprite"),
+		TEXT("/Game/Mattekar/Weather/NS_AcWeatherRain.NS_AcWeatherRain"),
+		TEXT("/Game/Mattekar/Weather/NS_AcWeatherSnow.NS_AcWeatherSnow"),
+		TEXT("/Game/Mattekar/Weather/NS_AcWeatherDust.NS_AcWeatherDust"),
+		TEXT("/Game/Mattekar/Weather/NS_AcWeatherAsh.NS_AcWeatherAsh"),
+		TEXT("/Game/Mattekar/Weather/NS_AcWeatherRainCollision.NS_AcWeatherRainCollision"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcHorizonFill.M_AcHorizonFill"),
+		// UAcLightingController: moons, the Remastered sky and sun rays.
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoon.M_AcMoon"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoonGlow.M_AcMoonGlow"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoonHalo.M_AcMoonHalo"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoonAtmosphere.M_AcMoonAtmosphere"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoonRemastered.M_AcMoonRemastered"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcSkyStarsRemastered.M_AcSkyStarsRemastered"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcSkyDust.M_AcSkyDust"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcSkyMeteor.M_AcSkyMeteor"),
+		TEXT("/Game/Mattekar/Rendition/Sky/Authored/remastered-sky-dust.remastered-sky-dust"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcSunRays.M_AcSunRays"),
+		// UAcEffectsDomain: ground-contact and wading particles, runtime particle masters.
+		TEXT("/Game/Mattekar/Weather/NS_AcContactDust.NS_AcContactDust"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactAsh.NS_AcContactAsh"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactLeaves.NS_AcContactLeaves"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactWet.NS_AcContactWet"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactSnow.NS_AcContactSnow"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactMud.NS_AcContactMud"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactWater.NS_AcContactWater"),
+		TEXT("/Game/Mattekar/Weather/NS_AcContactGrass.NS_AcContactGrass"),
+		TEXT("/Game/Mattekar/Weather/NS_AcWadingSpray.NS_AcWadingSpray"),
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleClip.M_RuntimeParticleClip"),
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleClipFading.M_RuntimeParticleClipFading"),
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleAdditive.M_RuntimeParticleAdditive"),
+		// UAcWaterDomain and UAcFarTerrainDomain.
+		TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcWaterSurface.M_AcWaterSurface"),
+		TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcBreakerSpray.M_AcBreakerSpray"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcFarTerrain.M_AcFarTerrain"),
+		// UAcBiomeDressingDomain: the foliage, fern and bark tier sets most outdoor blocks use.
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeFoliage_SurfaceOff.MI_BiomeFoliage_SurfaceOff"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeFoliage_SurfaceLow.MI_BiomeFoliage_SurfaceLow"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeFoliage_SurfaceHigh.MI_BiomeFoliage_SurfaceHigh"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeFoliage_SurfaceUltra.MI_BiomeFoliage_SurfaceUltra"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/ForestTallFern/SurfaceTiers/MI_ForestTallFern_SurfaceOff.MI_ForestTallFern_SurfaceOff"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/ForestTallFern/SurfaceTiers/MI_ForestTallFern_SurfaceLow.MI_ForestTallFern_SurfaceLow"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/ForestTallFern/SurfaceTiers/MI_ForestTallFern_SurfaceHigh.MI_ForestTallFern_SurfaceHigh"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/ForestTallFern/SurfaceTiers/MI_ForestTallFern_SurfaceUltra.MI_ForestTallFern_SurfaceUltra"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceOff.MI_BiomeBark_SurfaceOff"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceLow.MI_BiomeBark_SurfaceLow"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceHigh.MI_BiomeBark_SurfaceHigh"),
+		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceUltra.MI_BiomeBark_SurfaceUltra"),
+		// The HUD's menu-bar icons (menu bar, inventory, social, journal and target HUD).
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Inventory.T_MenuBar_Inventory"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Examine.T_MenuBar_Examine"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Chevron.T_MenuBar_Chevron"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Social.T_MenuBar_Social"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Journal.T_MenuBar_Journal"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Map.T_MenuBar_Map"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_EditHud.T_MenuBar_EditHud"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_System.T_MenuBar_System"),
+		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_StancePeace.T_MenuBar_StancePeace"),
+	};
+	TArray<FSoftObjectPath> Result;
+	Result.Reserve(UE_ARRAY_COUNT(Paths));
+	for (const TCHAR* Path : Paths)
+	{
+		Result.Emplace(Path);
+	}
+	return Result;
+}

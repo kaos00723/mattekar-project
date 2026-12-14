@@ -247,7 +247,9 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     the buttons never do. A click into the field selects its number, so typing replaces it.
     `SetRepeatOnHold(true)` (C++ only, off by default) makes a held arrow repeat its step after
     0.4 s, faster the longer it is held, until it is let go or turns off at a bound; a held press
-    is not stepped again by its release. Its controls are its own: tooling reaches `<Stepper>/Decrease`,
+    is not stepped again by its release. `SetWidestValue(Value)` (C++ only) makes the numeric field keep
+    room for that value as well as the range's ends, so a column of steppers whose ranges differ keeps one
+    width. Its controls are its own: tooling reaches `<Stepper>/Decrease`,
     `<Stepper>/Value` and `<Stepper>/Increase` (`JournalTimerDays/Increase`). `SetMode(Choice)`
   (build time) makes it step through a list the window owns instead: the choice's name
   (`SetChoiceText`) sits between "<" and ">", an arrow only asks to move

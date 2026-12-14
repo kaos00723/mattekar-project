@@ -22,6 +22,8 @@ struct FAcRynthLinkHello
 	FString Account;
 	FString DatDirectory;
 	TArray<FString> Capabilities;
+	// The optional plugins to run (RynthLink 0.5); empty leaves "plugins" out, for only the ones Rynth always runs.
+	TArray<FString> Plugins;
 };
 
 // A chat line Rynth asked the client to show (PRINT).
@@ -54,6 +56,8 @@ struct FAcRynthLinkRequests
 	// UI_TEXTURE sets and deletes in order, and the last UI_FRAME; malformed ones are dropped.
 	TArray<AcCore::RynthLink::FUiTexture> UiTextures;
 	FAcRynthUiFrameRef UiFrame;
+	// The last DRAW3D (a malformed one is dropped); null when none came in this pump.
+	FAcRynthShapesRef Shapes;
 	// The connection became ready, or stopped being ready, in this pump.
 	bool bReadyChanged = false;
 };
@@ -84,6 +88,10 @@ public:
 	bool IsReady() const { return State == EState::Ready; }
 	// UTF-8, as HELLO_ACK listed them; empty until IsReady(). AcCore::RynthLink::MatchesCommandPrefix checks a line.
 	const std::vector<std::string>& GetCommandPrefixes() const { return CommandPrefixes; }
+	// HELLO_ACK's "plugins" (what runs for this client) and "optionalPlugins" (what it could also ask for); empty
+	// until IsReady(), and from a Rynth before 0.5.
+	const TArray<FString>& GetPlugins() const { return Plugins; }
+	const TArray<FString>& GetOptionalPlugins() const { return OptionalPlugins; }
 
 	// A whole server game message, opcode first, before the session handles it. It is also kept in the history (the
 	// compacted replay log Decal's late attach uses), so a Rynth that connects or reconnects later catches up.
@@ -100,6 +108,8 @@ public:
 	// UI_VIEW and UI_INPUT (the panels), once Rynth accepted the hello.
 	void SendUiView(const FAcNativeRynthUiView& View);
 	void SendUiInput(const std::vector<uint8_t>& Events);
+	// CAMERA (the shapes in the world), once Rynth accepted the hello.
+	void SendCamera(const FAcNativeRynthCamera& Camera);
 	// ACTION_RESULT for a SEND_ACTION_TRACKED: what became of the action on this side.
 	void SendActionResult(uint32 Id, AcCore::RynthLink::EActionStatus Status, uint32 Code);
 
@@ -146,6 +156,8 @@ private:
 	size_t OutgoingSent = 0;
 	AcCore::RynthLink::FFrameReader Reader;
 	std::vector<std::string> CommandPrefixes;
+	TArray<FString> Plugins;
+	TArray<FString> OptionalPlugins;
 	AcCore::FDecalReplayLog History{MaxHistoryBytes};
 	uint32 HistorySequence = 0;
 	bool bInWorld = false;

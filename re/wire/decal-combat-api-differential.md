@@ -75,10 +75,12 @@ These are appended in action-channel version 22; request and ring layouts are
 unchanged.
 
 The native worker validates player and session, a height of 1 to 3 and the
-reserved words. Begin's power must be finite in [0, 1]; it becomes the
-session's requested power first, whatever happens to the press, as the
-plugin's write to the receiver does in stock. Begin then applies the ordinary
-combat Press with that height, which reports Refused when the press is
+reserved words. Begin's power must be finite in [0, 1]; it is the power of
+that press's attack and its repeats only. The player's power slider never
+moves: in stock the plugin's write reaches ClientCombatSystem, but the combat
+bar's slider follows only the player's own DesiredAttackPowerChanged (#8316).
+A refused press drops the plugin's power; the player's own presses use the
+slider. Begin then applies the ordinary combat Press with that height, which reports Refused when the press is
 refused (out of combat, no target, an attack still in progress) and posts no
 notice. End supports only `-1.0` and applies the ordinary Release, as a
 combat-bar release does. In the ordinary interface the attack goes once

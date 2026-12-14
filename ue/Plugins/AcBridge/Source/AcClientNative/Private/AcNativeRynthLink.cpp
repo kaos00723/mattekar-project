@@ -194,6 +194,8 @@ void FAcNativeRynthLink::Close(const TCHAR* Reason, double Now, FAcRynthLinkRequ
 	OutgoingSent = 0;
 	Reader.Reset();
 	CommandPrefixes.clear();
+	Plugins.Reset();
+	OptionalPlugins.Reset();
 }
 
 void FAcNativeRynthLink::Flush(double Now, FAcRynthLinkRequests& OutRequests)
@@ -272,6 +274,25 @@ void FAcNativeRynthLink::Receive(double Now, FAcRynthLinkRequests& OutRequests)
 	}
 }
 
+// The non-empty strings of one of HELLO_ACK's arrays; anything else in it is skipped.
+static TArray<FString> ReadAckStrings(const FJsonObject& Ack, const TCHAR* Field)
+{
+	TArray<FString> Out;
+	const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+	if (Ack.TryGetArrayField(Field, Values))
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Values)
+		{
+			FString Text;
+			if (Value.IsValid() && Value->TryGetString(Text) && !Text.IsEmpty())
+			{
+				Out.Add(MoveTemp(Text));
+			}
+		}
+	}
+	return Out;
+}
+
 void FAcNativeRynthLink::Dispatch(const RynthFrames::FFrame& Frame, FAcRynthLinkRequests& OutRequests)
 {
 	switch (Frame.Type)
@@ -302,31 +323,18 @@ void FAcNativeRynthLink::Dispatch(const RynthFrames::FFrame& Frame, FAcRynthLink
 			return;
 		}
 		CommandPrefixes.clear();
-		const TArray<TSharedPtr<FJsonValue>>* Prefixes = nullptr;
-		if (Ack->TryGetArrayField(TEXT("commandPrefixes"), Prefixes))
+		for (const FString& Prefix : ReadAckStrings(*Ack, TEXT("commandPrefixes")))
 		{
-			for (const TSharedPtr<FJsonValue>& Prefix : *Prefixes)
-			{
-				FString Value;
-				if (Prefix.IsValid() && Prefix->TryGetString(Value) && !Value.IsEmpty())
-				{
-					const FTCHARToUTF8 Utf8(*Value);
-					CommandPrefixes.emplace_back(reinterpret_cast<const char*>(Utf8.Get()), Utf8.Length());
-				}
-			}
+			const FTCHARToUTF8 Utf8(*Prefix);
+			CommandPrefixes.emplace_back(reinterpret_cast<const char*>(Utf8.Get()), Utf8.Length());
 		}
-		UE_LOG(LogAcRynthLink, Log, TEXT("RynthLink: Rynth accepted the hello with %d command prefixes."),
-			static_cast<int32>(CommandPrefixes.size()));
-		bool bRynthReplays = false;
-		const TArray<TSharedPtr<FJsonValue>>* Features = nullptr;
-		if (Ack->TryGetArrayField(TEXT("features"), Features))
-		{
-			for (const TSharedPtr<FJsonValue>& Feature : *Features)
-			{
-				FString Value;
-				bRynthReplays |= Feature.IsValid() && Feature->TryGetString(Value) && Value == TEXT("replay");
-			}
-		}
+		// "plugins" and "optionalPlugins" (0.5): what runs for this client and what it could also ask for. A Rynth
+		// from before 0.5 sends neither.
+		Plugins = ReadAckStrings(*Ack, TEXT("plugins"));
+		OptionalPlugins = ReadAckStrings(*Ack, TEXT("optionalPlugins"));
+		UE_LOG(LogAcRynthLink, Log, TEXT("RynthLink: Rynth accepted the hello with %d command prefixes; running [%s], could also run [%s]."),
+			static_cast<int32>(CommandPrefixes.size()), *FString::Join(Plugins, TEXT(", ")), *FString::Join(OptionalPlugins, TEXT(", ")));
+		const bool bRynthReplays = ReadAckStrings(*Ack, TEXT("features")).Contains(TEXT("replay"));
 		if (State != EState::Ready)
 		{
 			State = EState::Ready;
@@ -411,6 +419,21 @@ void FAcNativeRynthLink::Dispatch(const RynthFrames::FFrame& Frame, FAcRynthLink
 		else
 		{
 			UE_LOG(LogAcRynthLink, Verbose, TEXT("RynthLink: dropped a malformed panel frame."));
+		}
+		return;
+	}
+	case RynthFrames::Draw3D:
+	{
+		TSharedRef<RynthFrames::FDraw3D, ESPMode::ThreadSafe> Shapes = MakeShared<RynthFrames::FDraw3D, ESPMode::ThreadSafe>();
+		if (RynthFrames::DecodeDraw3D(Frame.Body, *Shapes))
+		{
+			UE_LOG(LogAcRynthLink, Verbose, TEXT("RynthLink: DRAW3D, %d shapes in landblock 0x%08X."),
+				static_cast<int32>(Shapes->Shapes.size()), Shapes->Landblock);
+			OutRequests.Shapes = Shapes;
+		}
+		else
+		{
+			UE_LOG(LogAcRynthLink, Verbose, TEXT("RynthLink: dropped a malformed DRAW3D."));
 		}
 		return;
 	}
@@ -544,6 +567,16 @@ void FAcNativeRynthLink::SendUiInput(const std::vector<uint8_t>& Events)
 	}
 }
 
+void FAcNativeRynthLink::SendCamera(const FAcNativeRynthCamera& Camera)
+{
+	if (IsReady())
+	{
+		std::vector<uint8_t> Frame;
+		RynthFrames::AppendCamera(Frame, Camera.Landblock, Camera.ViewProjection, Camera.Width, Camera.Height);
+		Enqueue(Frame);
+	}
+}
+
 void FAcNativeRynthLink::SetInWorld(bool bNowInWorld)
 {
 	bInWorld = bNowInWorld;
@@ -566,6 +599,15 @@ std::string FAcNativeRynthLink::MakeHello(const FString& Token) const
 		Writer->WriteValue(Capability);
 	}
 	Writer->WriteArrayEnd();
+	if (!Hello.Plugins.IsEmpty())
+	{
+		Writer->WriteArrayStart(TEXT("plugins"));
+		for (const FString& Plugin : Hello.Plugins)
+		{
+			Writer->WriteValue(Plugin);
+		}
+		Writer->WriteArrayEnd();
+	}
 	Writer->WriteObjectEnd();
 	Writer->Close();
 	const FTCHARToUTF8 Utf8(*Json);

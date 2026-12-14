@@ -212,7 +212,7 @@ void UAcPreWorldScreen::NativeTick(
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	RestoreTownMarkerFocus();
-	ApplyCreationSkillAnchor();
+	HoldCreationSkillScroll();
 	UpdateFocusStyles();
 	OfferBrightnessCalibrationIfDue();
 	OfferKeybindPresetIfDue();

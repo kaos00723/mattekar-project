@@ -332,9 +332,14 @@ TSharedRef<SWidget> UAcUiStepper::RebuildWidget()
 				{
 					return FOptionalSize();
 				}
-				// The widest value as it shows (grouped), each digit a zero.
-				FString Widest = FText::AsNumber(FMath::Abs(Self->Maximum) >= FMath::Abs(Self->Minimum)
-					? Self->Maximum : Self->Minimum).ToString();
+				// The widest value as it shows (grouped), each digit a zero: the range's ends, or the window's
+				// SetWidestValue when that is wider (#8332).
+				int32 WidestValue = FMath::Abs(Self->Maximum) >= FMath::Abs(Self->Minimum) ? Self->Maximum : Self->Minimum;
+				if (FMath::Abs(static_cast<int64>(Self->WidestValue)) > FMath::Abs(static_cast<int64>(WidestValue)))
+				{
+					WidestValue = Self->WidestValue;
+				}
+				FString Widest = FText::AsNumber(WidestValue).ToString();
 				for (TCHAR& Character : Widest)
 				{
 					Character = FChar::IsDigit(Character) ? TEXT('0') : Character;

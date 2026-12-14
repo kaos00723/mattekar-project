@@ -964,6 +964,8 @@ bool UAcPreWorldScreen::MoveCreationFocus(int32 Direction)
 		// for them would move unrelated content.
 		if (RosterScroll != nullptr && (Stop.Decrease != nullptr || Stop.Increase != nullptr) && Stop.Widget != nullptr)
 		{
+			// The keyboard's move scrolls on purpose: a skill step's scroll hold gives way to it.
+			CreationSkillHeldScrollFrames = 0;
 			RosterScroll->ScrollWidgetIntoView(Stop.Widget);
 		}
 		return true;

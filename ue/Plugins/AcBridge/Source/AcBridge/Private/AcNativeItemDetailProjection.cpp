@@ -544,6 +544,17 @@ static void ProjectNativeItemExtras(const AcCore::FAppraisalProfile& Profile, FA
 	}
 	ProjectNativeItemLevel(Profile, Out);
 	ProjectNativeItemSpecials(Profile, Out.Examine);
+	// #8314: the item ratings ShowRatings reads (ints 370-379, 383-384, 388-389), indexed by AcItemDetailRating.
+	static constexpr uint32 RatingProperties[AC_ITEM_DETAIL_RATING_COUNT] = {
+		370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 383, 384, 388, 389};
+	for (int32 Index = 0; Index < static_cast<int32>(AC_ITEM_DETAIL_RATING_COUNT); ++Index)
+	{
+		if (const int32* Rating = FindNativeItemProperty(Profile.Integers, RatingProperties[Index]))
+		{
+			Out.Ratings[Index] = *Rating;
+			Out.RatingMask |= 1u << Index;
+		}
+	}
 	// #8224: the rare's number, the imbue words (int 179 or-ed with the per-slot imbues 303-306) and wield
 	// requirements 2-4 (ints 270-278), as the retail bridge's appraisal hook fills them.
 	CopyNativeItemInteger(Profile, 17, AC_ITEM_DETAIL_EXTRA_RARE_ID, Out.RareId, Out.PresentMask);

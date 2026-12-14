@@ -37,7 +37,10 @@ public:
 
 private:
 	bool EnsureRig(UWorld& World);
-	void Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius);
+	/** Queue the tiles the player's block, window or far radius now draw differently; drop those past the far edge. */
+	void Rebuild(int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius);
+	/** Build queued tiles, nearest first, for up to TileBuildBudgetSeconds (at least one). */
+	void BuildPendingTiles(UWorld& World);
 	void SetVisible(bool bVisible);
 	/** Push the tone (ac.FarTerrain.*) and the fade distances (the window's and the far edge) to the tiles'
 	 *  material when they change. */
@@ -59,6 +62,16 @@ private:
 	TMap<FIntPoint, TObjectPtr<UProceduralMeshComponent>> TileMeshes;
 	/** What each tile was built for (its drawn blocks and the window edge beside it); equal means current. */
 	TMap<FIntPoint, uint64> TileSignatures;
+	/** A tile the last rebuild queued: its drawn blocks and the signature it is built for. */
+	struct FPendingTile
+	{
+		FIntPoint Key{0, 0};
+		uint64 Drawn = 0;
+		uint64 Signature = 0;
+	};
+	/** Tiles still to build, farthest first (built from the back). */
+	TArray<FPendingTile> PendingTiles;
+	static constexpr double TileBuildBudgetSeconds = 0.003;
 	/** The inputs of the last rebuild; -1 = none. */
 	int32 BuiltPlayerX = -1;
 	int32 BuiltPlayerY = -1;

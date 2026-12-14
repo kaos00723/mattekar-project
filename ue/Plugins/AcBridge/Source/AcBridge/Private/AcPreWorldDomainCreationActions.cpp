@@ -251,17 +251,29 @@ bool UAcPreWorldDomain::DragCreationAttribute(int32 Attribute, int32 Wanted)
 	ForgetStaleCreationAttributeLocks();
 	const uint8 Locks = CreationAttributeLocks;
 	AcPreWorldCreationProposal Draft = GetPresentedCreation();
-	int64 Total = GetPresentedRemainingAttributeCredits();
-	for (int32 Index = 0; Index < 6; ++Index)
-	{
-		Total += Draft.attributes[Index];
-	}
 	int32 Next = CreationBalanceNext;
-	if (!AcPreWorldCreationCredits::DragAttribute(Draft, static_cast<int32>(FMath::Clamp<int64>(Total, 0, MAX_int32)),
-		Attribute, Wanted, Locks, Next) || !RequestApplyCreation(Draft))
+	if (!AcPreWorldCreationCredits::DragAttribute(Draft, GetPresentedTotalAttributeCredits(), Attribute, Wanted, Locks,
+		Next) || !RequestApplyCreation(Draft))
 	{
 		return false;
 	}
 	CreationBalanceNext = Next;
 	return true;
+}
+
+int32 UAcPreWorldDomain::GetCreationAttributeCeiling(int32 Attribute) const
+{
+	return Model ? AcPreWorldCreationCredits::AttributeCeiling(GetPresentedCreation(),
+		GetPresentedTotalAttributeCredits(), Attribute, GetCreationAttributeLocks()) : 0;
+}
+
+int32 UAcPreWorldDomain::GetPresentedTotalAttributeCredits() const
+{
+	const AcPreWorldCreationProposal& Presented = GetPresentedCreation();
+	int64 Total = GetPresentedRemainingAttributeCredits();
+	for (int32 Index = 0; Index < 6; ++Index)
+	{
+		Total += Presented.attributes[Index];
+	}
+	return static_cast<int32>(FMath::Clamp<int64>(Total, 0, MAX_int32));
 }

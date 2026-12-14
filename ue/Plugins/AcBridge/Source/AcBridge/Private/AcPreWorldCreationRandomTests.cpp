@@ -50,6 +50,10 @@ bool FAcPreWorldCreationDragAttributeTest::RunTest(const FString& Parameters)
 	Expect(TEXT("locked Endurance to 50"), {10, 50, 10, 10, 20, 230}, -1);
 	AcPreWorldCreationCredits::DragAttribute(Draft, 330, 0, 300, Locked, Next);
 	Expect(TEXT("Strength to 300 stops at the ceiling"), {240, 50, 10, 10, 10, 10}, 0);
+	TestEqual(TEXT("the ceiling is the value once every unlocked other is at 10"),
+		AcPreWorldCreationCredits::AttributeCeiling(Draft, 330, 0, Locked), 240);
+	TestEqual(TEXT("another's ceiling takes the others down to 10 and keeps the locked one"),
+		AcPreWorldCreationCredits::AttributeCeiling(Draft, 330, 2, Locked), 240);
 	AcPreWorldCreationCredits::DragAttribute(Draft, 330, 2, 60, Locked, Next);
 	Expect(TEXT("Coordination's rise comes off the one unlocked attribute above 10"), {190, 50, 60, 10, 10, 10}, 1);
 	Locked |= (1u << 0) | (1u << 2);

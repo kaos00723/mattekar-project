@@ -527,6 +527,64 @@ namespace AcCore::RynthLink
 		AppendFrame(Out, ActionResult, Body.data(), Body.size());
 	}
 
+	bool DecodeDraw3D(const std::vector<uint8_t>& Body, FDraw3D& Out)
+	{
+		Out = {};
+		if (Body.size() < 8)
+		{
+			return false;
+		}
+		const uint8_t* Bytes = Body.data();
+		Out.Landblock = ReadU32(Bytes);
+		const uint32_t Count = ReadU32(Bytes + 4);
+		uint32_t Lines = 0;
+		uint32_t Rings = 0;
+		uint32_t Triangles = 0;
+		size_t Offset = 8;
+		for (uint32_t Index = 0; Index < Count && Body.size() - Offset >= 5; ++Index)
+		{
+			const uint8_t Kind = Bytes[Offset];
+			const size_t ValueCount = Kind == Shapes::Line ? 7 : Kind == Shapes::Ring ? 6 : Kind == Shapes::Triangle ? 9 : 0;
+			if (!ValueCount || Body.size() - Offset - 5 < ValueCount * 4)
+			{
+				// A kind this client does not know has a size it cannot know: nothing after it can be read.
+				break;
+			}
+			FShape3D Shape;
+			Shape.Kind = Kind;
+			Shape.Argb = ReadU32(Bytes + Offset + 1);
+			bool bFinite = true;
+			for (size_t Value = 0; Value < ValueCount; ++Value)
+			{
+				Shape.Values[Value] = ReadF32(Bytes + Offset + 5 + Value * 4);
+				bFinite &= std::isfinite(Shape.Values[Value]);
+			}
+			Offset += 5 + ValueCount * 4;
+			uint32_t& Taken = Kind == Shapes::Line ? Lines : Kind == Shapes::Ring ? Rings : Triangles;
+			const uint32_t Limit = Kind == Shapes::Line ? Shapes::MaxLines : Kind == Shapes::Ring ? Shapes::MaxRings : Shapes::MaxTriangles;
+			if (bFinite && Taken < Limit)
+			{
+				++Taken;
+				Out.Shapes.push_back(Shape);
+			}
+		}
+		return true;
+	}
+
+	void AppendCamera(std::vector<uint8_t>& Out, uint32_t Landblock, const float (&ViewProjection)[16], float Width, float Height)
+	{
+		std::vector<uint8_t> Body;
+		Body.reserve(76);
+		AppendU32(Body, Landblock);
+		for (const float Value : ViewProjection)
+		{
+			AppendF32(Body, Value);
+		}
+		AppendF32(Body, Width);
+		AppendF32(Body, Height);
+		AppendFrame(Out, Camera, Body.data(), Body.size());
+	}
+
 	bool MatchesCommandPrefix(std::string_view Line, const std::vector<std::string>& Prefixes)
 	{
 		for (const std::string& Prefix : Prefixes)

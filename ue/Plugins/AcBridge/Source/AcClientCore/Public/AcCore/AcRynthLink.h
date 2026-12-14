@@ -35,6 +35,8 @@ namespace AcCore::RynthLink
 	inline constexpr uint8_t ReplayBegin = 0x0A;
 	inline constexpr uint8_t ReplayEnd = 0x0B;
 	inline constexpr uint8_t ActionResult = 0x0C;
+	// The client's camera (the "draw3d" capability, draft 0.5).
+	inline constexpr uint8_t Camera = 0x0D;
 
 	// Rynth to client.
 	inline constexpr uint8_t HelloAck = 0x81;
@@ -50,6 +52,8 @@ namespace AcCore::RynthLink
 	inline constexpr uint8_t Jump = 0x94;
 	inline constexpr uint8_t UiTexture = 0xB0;
 	inline constexpr uint8_t UiFrame = 0xB1;
+	// Shapes in the world (the "draw3d" capability, draft 0.5).
+	inline constexpr uint8_t Draw3D = 0xC0;
 
 	// The game action envelope (0xF7B1): u32 opcode, u32 sequence, u32 action type, payload.
 	inline constexpr uint32_t GameActionOpcode = 0xF7B1;
@@ -263,6 +267,46 @@ namespace AcCore::RynthLink
 	AC_CORE_API void AppendUiKey(std::vector<uint8_t>& Events, uint16_t VirtualKey, bool bDown);
 	AC_CORE_API void AppendUiCharacter(std::vector<uint8_t>& Events, uint32_t Codepoint);
 	AC_CORE_API void AppendUiFocusLost(std::vector<uint8_t>& Events);
+
+	// Shapes in the world (SPEC.md "Shapes in the world"): points in one landblock's frame, D3D axes (X east, Y up,
+	// Z north), metres from its south-west corner.
+	namespace Shapes
+	{
+		inline constexpr uint8_t Line = 1;
+		inline constexpr uint8_t Ring = 2;
+		inline constexpr uint8_t Triangle = 3;
+		// Rynth's own limits; past them a DRAW3D's extra shapes of that kind are dropped.
+		inline constexpr uint32_t MaxRings = 256;
+		inline constexpr uint32_t MaxLines = 512;
+		inline constexpr uint32_t MaxTriangles = 8192;
+	}
+
+	// One shape. Values by kind: Line x1 y1 z1 x2 y2 z2 thickness; Ring x y z radius thickness height (a flat band on
+	// the ground with a wall of that height); Triangle x1 y1 z1 x2 y2 z2 x3 y3 z3, filled.
+	struct FShape3D
+	{
+		uint8_t Kind = 0;
+		// 0xAARRGGBB.
+		uint32_t Argb = 0;
+		float Values[9] = {};
+	};
+
+	// DRAW3D: everything to draw now, in place of the last set; no shapes clears them.
+	struct FDraw3D
+	{
+		// 0xXXYY0000 (XX east-west, YY north-south), the frame the points are in; 0 when there are no shapes.
+		uint32_t Landblock = 0;
+		std::vector<FShape3D> Shapes;
+	};
+
+	// False for a body too short for its header. A kind this client does not know, or a shape cut short, ends the
+	// reading there (the shapes before it are kept, as the spec says); a shape with a value that is not a finite
+	// number is skipped, and shapes past a kind's limit are dropped.
+	AC_CORE_API bool DecodeDraw3D(const std::vector<uint8_t>& Body, FDraw3D& Out);
+	// CAMERA: the landblock the matrix is relative to, the view-projection for row vectors in that landblock's
+	// frame (clip = [x y z 1] x M, row by row, clip depth 0 to w), and the view's size in pixels.
+	AC_CORE_API void AppendCamera(std::vector<uint8_t>& Out, uint32_t Landblock, const float (&ViewProjection)[16],
+		float Width, float Height);
 
 	// Splits the bytes Rynth sends into frames.
 	class FFrameReader final

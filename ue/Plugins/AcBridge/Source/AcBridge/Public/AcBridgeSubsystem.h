@@ -298,6 +298,10 @@ private:
 	int32 DomainProfileDispatches = 0;
 	/** Log the window's per-domain means, largest first, and start a new window. */
 	void LogDomainProfileSummary();
+	/** While ac.domains.Profile is on: each synchronous package load is logged with the domain ticking then. */
+	void SetSyncLoadLogging(bool bEnable);
+	FDelegateHandle SyncLoadLogHandle;
+	FName ProfiledDomain;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcPresentationFrameDomain> PresentationFrame;

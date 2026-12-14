@@ -9,6 +9,8 @@
 #include "AcPreWorldDomain.h"
 
 static constexpr uint32 CreationPartsLayout = 0x2100004C;
+/** The Summary page's how-to text (gmCGSummaryPage::m_pHowToText), scrolled by 0x10000401. */
+static constexpr uint32 CreationSummaryHowTo = 0x10000404;
 static constexpr uint32 HeritageButtons[] = {
 	0x100003BF, 0x100003C1, 0x100003C2, 0x100003C3, 0x10000590, 0x10000591,
 	0x100005A9, 0x100005BF, 0x100005C4, 0x100005C7, 0x100005C8, 0x100005E8, 0x100005F1
@@ -34,6 +36,36 @@ static FString CreationOptionLabel(const UAcPreWorldDomain& Domain, uint32 Kind,
 		}
 	}
 	return FString();
+}
+
+// The Summary page's how-to text, as retail's gmCGSummaryPage::SetHowToText (0x47B1E0) builds it from the character
+// generation strings: how to name the character, sample names for its heritage and gender, then the closing advice.
+static FString SummaryHowToText(uint32 Heritage, uint32 Gender)
+{
+	static constexpr uint32 CharacterGenerationStringTable = 0x23000002;
+	static constexpr const char* NameRows[][2] = {
+		{"ID_CharGen_AluMaleNames", "ID_CharGen_AluFemaleNames"},
+		{"ID_CharGen_GharuMaleNames", "ID_CharGen_GharuFemaleNames"},
+		{"ID_CharGen_ShoMaleNames", "ID_CharGen_ShoFemaleNames"},
+		{"ID_CharGen_ViaMaleNames", "ID_CharGen_ViaFemaleNames"},
+		{"ID_CharGen_ShadMaleNames", "ID_CharGen_ShadFemaleNames"},
+		{"ID_CharGen_GearMaleNames", "ID_CharGen_GearFemaleNames"},
+		{"ID_CharGen_AunTMaleNames", "ID_CharGen_AunTFemaleNames"},
+		{"ID_CharGen_LugMaleNames", "ID_CharGen_LugFemaleNames"},
+		{"ID_CharGen_EmpMaleNames", "ID_CharGen_EmpFemaleNames"},
+		{"ID_CharGen_ShadMaleNames", "ID_CharGen_ShadFemaleNames"},
+		{"ID_CharGen_UndMaleNames", "ID_CharGen_UndFemaleNames"},
+		{"ID_CharGen_OlthoiMaleNames", "ID_CharGen_OlthoiFemaleNames"},
+		{"ID_CharGen_OlthoiMaleNames", "ID_CharGen_OlthoiFemaleNames"}};
+	const IAcOriginalViewUiAppearance& Appearance = IAcOriginalViewUiAppearance::GetRetail().Get();
+	const auto Row = [&Appearance](const char* Key) { return Appearance.FormatRetailText(CharacterGenerationStringTable, Key, {}); };
+	FString Text = Row("ID_CharGen_SummaryHowTo");
+	// Retail's heritage ids run 1 to 13 (Penumbraen, 10, shares the Umbraen names); another shows no names.
+	if (Heritage >= 1 && Heritage <= UE_ARRAY_COUNT(NameRows))
+	{
+		Text += Row(NameRows[Heritage - 1][Gender == 2 ? 1 : 0]);
+	}
+	return Text + Row("ID_CharGen_SummaryHowToEnd");
 }
 
 void UAcRetailCreationScreen::PresentHeritage()
@@ -169,6 +201,7 @@ void UAcRetailCreationScreen::PresentSummary()
 		}
 	}
 	Window->SetLayoutList(0x10000400, CreationPartsLayout, Rows, INDEX_NONE);
+	Window->SetTextDocument(CreationSummaryHowTo, {SummaryHowToText(Draft.heritage_key, Draft.gender_key)});
 	const FString Text = Name();
 	Window->SetText(0x10000402, !bEditingName && Text.IsEmpty() ? TEXT("[ Name ]") : Text);
 	Window->SetTextCaret(0x10000402, bEditingName ? TOptional<int32>(Text.Len()) : TOptional<int32>());

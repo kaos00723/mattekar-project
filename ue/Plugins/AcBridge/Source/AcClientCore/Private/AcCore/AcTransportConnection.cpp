@@ -521,48 +521,75 @@ namespace AcCore
 				}
 				continue;
 			}
-			FTransportPacket Packet = Found->second.Packet;
-			Packet.Header.Flags |= TransportRetransmitted;
-			Packet.Header.Interval = LocalInterval;
-			for (FTransportOption& RetainedOption : Packet.Options)
-			{
-				switch (RetainedOption.Type)
-				{
-				case ETransportOption::TimeSync:
-					RetainedOption = MakeControl(ETransportOption::TimeSync, SessionTime + WireClockOffset);
-					break;
-				case ETransportOption::EchoRequest:
-					RetainedOption = MakeControl(ETransportOption::EchoRequest, static_cast<float>(SessionTime));
-					break;
-				case ETransportOption::EchoResponse:
-				{
-					const float Held = static_cast<float>(Now - Found->second.EchoArrival);
-					std::memcpy(RetainedOption.Bytes.data() + sizeof(float), &Held, sizeof(Held));
-					break;
-				}
-				default:
-					break;
-				}
-			}
-			std::vector<uint8_t> Bytes;
-			if (EncodeTransportPacket(Packet, Found->second.Key, Bytes))
-			{
-				if (std::any_of(Packet.Options.begin(), Packet.Options.end(), [](const FTransportOption& Value)
-					{ return Value.Type == ETransportOption::EchoRequest; }))
-				{
-					EchoSentAt = Now;
-				}
-				if (Sequence == HighestSent)
-				{
-					// A control repeats this sequence, so its retransmission restarts the guard as well.
-					LastReliableSent = Now;
-				}
-				OutStep.Datagrams.push_back({Peer, std::move(Bytes)});
-			}
+			Retransmit(Sequence, Found->second, SessionTime, Now, OutStep);
 		}
 		// EmptyAcks is an unkeyed control too: it rides in the next keyed packet or waits out the guard.
 		SendControls(Now, OutStep);
 		FlushBefore(First);
+	}
+
+	void FTransportConnection::Retransmit(uint32_t Sequence, const FRetainedPacket& Retained, double SessionTime, double Now,
+		FTransportStep& OutStep)
+	{
+		FTransportPacket Packet = Retained.Packet;
+		Packet.Header.Flags |= TransportRetransmitted;
+		Packet.Header.Interval = LocalInterval;
+		for (FTransportOption& RetainedOption : Packet.Options)
+		{
+			switch (RetainedOption.Type)
+			{
+			case ETransportOption::TimeSync:
+				RetainedOption = MakeControl(ETransportOption::TimeSync, SessionTime + WireClockOffset);
+				break;
+			case ETransportOption::EchoRequest:
+				RetainedOption = MakeControl(ETransportOption::EchoRequest, static_cast<float>(SessionTime));
+				break;
+			case ETransportOption::EchoResponse:
+			{
+				const float Held = static_cast<float>(Now - Retained.EchoArrival);
+				std::memcpy(RetainedOption.Bytes.data() + sizeof(float), &Held, sizeof(Held));
+				break;
+			}
+			default:
+				break;
+			}
+		}
+		std::vector<uint8_t> Bytes;
+		if (EncodeTransportPacket(Packet, Retained.Key, Bytes))
+		{
+			if (std::any_of(Packet.Options.begin(), Packet.Options.end(), [](const FTransportOption& Value)
+				{ return Value.Type == ETransportOption::EchoRequest; }))
+			{
+				EchoSentAt = Now;
+			}
+			if (Sequence == HighestSent)
+			{
+				// A control repeats this sequence, so its retransmission restarts the guard as well.
+				LastReliableSent = Now;
+			}
+			OutStep.Datagrams.push_back({Peer, std::move(Bytes)});
+		}
+	}
+
+	bool FTransportConnection::HasReceiveExpired(double Now) const
+	{
+		return IsOpen() && Now > LastReceive + ReceiveTimeout;
+	}
+
+	FTransportStep FTransportConnection::RetransmitUnacknowledged(double Now)
+	{
+		FTransportStep Step;
+		if (!AcceptTime(Now) || State != ETransportState::Connected)
+		{
+			return Finish(std::move(Step));
+		}
+		const double SessionTime = GetSessionTime(Now);
+		for (const auto& [Sequence, Retained] : SentPackets)
+		{
+			Retransmit(Sequence, Retained, SessionTime, Now, Step);
+		}
+		Step.bAccepted = true;
+		return Finish(std::move(Step));
 	}
 
 	bool FTransportConnection::SendPacket(FTransportPacket Packet, bool bReliable, double Now, FTransportStep& OutStep)

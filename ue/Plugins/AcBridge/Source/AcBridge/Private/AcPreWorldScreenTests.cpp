@@ -775,6 +775,8 @@ bool FAcPreWorldWorstCaseLabelsFitTest::RunTest(const FString& Parameters)
 		{
 			Name->OnTextChanged.Broadcast(FText::FromString(TEXT("Aldric")));
 		}
+		// Randomize shows only on Appearance (#8259).
+		Click(*Screen, PageButtons[3]);
 		FFramePainter Painter(FIntPoint(1280, 720));
 		Painter.Scale = 1.25f;
 		TArray<FColor> Pixels;
@@ -854,6 +856,12 @@ bool FAcPreWorldWorstCaseLabelsFitTest::RunTest(const FString& Parameters)
 			continue;
 		}
 		// The first page's two choice rows show whole, without scrolling.
+		Click(*Screen, PageButtons[0]);
+		for (int32 Paint = 0; Paint < 3; ++Paint)
+		{
+			Pixels.Reset();
+			Painter.Paint(Viewport, Pixels);
+		}
 		const UWidget* Scroll = Find<UWidget>(*Screen, TEXT("PreWorldRosterScroll"));
 		for (const TCHAR* Row : {TEXT("CreationHeritageRow"), TEXT("CreationGenderRow")})
 		{

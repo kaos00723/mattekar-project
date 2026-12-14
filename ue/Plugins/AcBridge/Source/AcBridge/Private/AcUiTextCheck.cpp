@@ -8,6 +8,8 @@
 #include "Blueprint/UserWidget.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Internationalization/Regex.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/Clipping.h"
@@ -16,6 +18,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Misc/Char.h"
 #include "Misc/Optional.h"
+#include "Rendering/SlateRenderer.h"
 #include "Types/ISlateMetaData.h"
 #include "Widgets/Input/SEditableText.h"
 #include "Widgets/SWidget.h"
@@ -198,6 +201,44 @@ static bool IsUiElidingText(const SWidget& Widget)
 	return false;
 }
 
+/**
+ * Shortfall (how much wider Block asks to be than its box) less what shows nothing. A wrapped line's size keeps the
+ * space it broke at, so a line that fills its box exactly asks for one space more than the box (#8341): a wrapped
+ * block's shortfall is taken one space short. A block wraps when it asks for less than its text on one line (in the
+ * case it is drawn in): one that does not wrap asks for at least that. A word too long for a wrapped box still runs
+ * past it, by up to a space more than reported.
+ */
+static double VisibleTextShortfall(const STextBlock& Block, double Shortfall)
+{
+	if (!FSlateApplication::IsInitialized() || !FSlateApplication::Get().GetRenderer())
+	{
+		return Shortfall;
+	}
+	FString Text = Block.GetText().ToString();
+	if (Text.Contains(TEXT("\n")))
+	{
+		return Shortfall;
+	}
+	switch (Block.GetTransformPolicyImpl())
+	{
+	case ETextTransformPolicy::ToUpper:
+		Text = Text.ToUpper();
+		break;
+	case ETextTransformPolicy::ToLower:
+		Text = Text.ToLower();
+		break;
+	default:
+		break;
+	}
+	const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+	const FSlateFontInfo Font = Block.GetFont();
+	if (Block.GetDesiredSize().X >= Measure->Measure(Text, Font).X - 1.0)
+	{
+		return Shortfall;
+	}
+	return FMath::Max(0.0, Shortfall - Measure->Measure(TEXT(" "), Font).X);
+}
+
 static void WalkUiTextTree(SWidget& Widget, const FGeometry& Geometry, const FSlateRect& Clip,
 	FAcUiTextWalk& Walk)
 {
@@ -234,7 +275,12 @@ static void WalkUiTextTree(SWidget& Widget, const FGeometry& Geometry, const FSl
 			// off (or runs under its neighbour). Text that wraps asks for its box's width, so
 			// it passes; a word too long to wrap does not. Text built to end in an ellipsis
 			// there is shortened on purpose: elided, not cut off.
-			const double Shortfall = Widget.GetDesiredSize().X - Geometry.GetLocalSize().X;
+			const STextBlock& Block = static_cast<const STextBlock&>(Widget);
+			double Shortfall = Widget.GetDesiredSize().X - Geometry.GetLocalSize().X;
+			if (Shortfall > 1.0)
+			{
+				Shortfall = VisibleTextShortfall(Block, Shortfall);
+			}
 			const bool bShort = Shortfall > 1.0;
 			const bool bElided = bShort && IsUiElidingText(Widget);
 			const int32 OverflowPx = bShort && !bElided ? FMath::RoundToInt(Shortfall * Geometry.Scale) : 0;

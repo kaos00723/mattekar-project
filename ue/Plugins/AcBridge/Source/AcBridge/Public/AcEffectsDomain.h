@@ -403,6 +403,8 @@ private:
 	TArray<uint64> FollowedNativeParticles;
 	/** Re-present the followed rows against their actors' current transforms (the actor moves every tick). */
 	void PresentFollowedNativeParticles(const FVector& Viewer);
+	/** Each world portal's hue from its live native swirl (#8329: a swirl past its reach keeps its hue). */
+	void UpdateNativePortalAppearances(bool bDrawing, const FVector& Viewer, const FIntVector& WorldOrigin);
 	TArray<TWeakObjectPtr<UAcParticlePrimitive>> FreeNativeParticlePrimitives;
 	/** Every input the native presentation walk reads. While the next tick's key equals the
 	 *  one the last full walk ran with, and that walk left no row pending a visual, the walk

@@ -170,6 +170,9 @@ enum class EAcNativeEmote : uint8
 struct FAcNativeGameplayText
 {
 	FString Text;
+	// #8321: the line Decal plugins see, when retail printed markup Text leaves out (a channel speaker's
+	// <Tell:IIDString:...> link). Empty offers Text.
+	FString DecalText;
 	FString SpeakerName;
 	uint32 SpeakerId = 0;
 	uint32 TargetId = 0;

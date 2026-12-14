@@ -281,6 +281,33 @@ static void CheckSendReliability()
 		Alone.Options[0].Type == ETransportOption::EmptyAcks);
 }
 
+static void CheckRetransmitUnacknowledged()
+{
+	FTransportConnection Connection;
+	assert(!Connection.RetransmitUnacknowledged(0).bAccepted);
+	ConfirmConnection(Connection);
+	const auto Sent = Connection.SendMessage({5, std::vector<uint8_t>(600, 0xBB)}, 0.1);
+	assert(Sent.bAccepted && Sent.Datagrams.size() == 2);
+	FTransportIsaac ClientKeys(0);
+	ClientKeys.Next();
+	const uint32_t SecondKey = ClientKeys.Next();
+	const auto Second = ReadDatagram(Sent, 1, SecondKey);
+	// The peer has sequence 2: only sequence 3 goes again, under its own key, flagged as a retransmission.
+	assert(ReceiveWire(Connection, PeerPacket(1, std::nullopt, {{ETransportOption::PositiveAck, {3, 0, 0, 0}}}), 0.2)
+		.bAccepted);
+	const auto Repeat = Connection.RetransmitUnacknowledged(0.25);
+	assert(Repeat.bAccepted && Repeat.State == ETransportState::Connected && Repeat.Datagrams.size() == 1);
+	const auto Again = ReadDatagram(Repeat, 0, SecondKey);
+	assert(Again.Header.Sequence == 3 && Again.Header.Flags == 7 && Again.Fragments[0].Bytes == Second.Fragments[0].Bytes);
+	// Repeating is idempotent for the peer and leaves the packet retained.
+	assert(Connection.RetransmitUnacknowledged(0.3).Datagrams.size() == 1);
+	// A quitting caller closes first when the peer's silence would end the session at the next Advance.
+	assert(!Connection.HasReceiveExpired(140.2) && Connection.HasReceiveExpired(140.21));
+	assert(Connection.Disconnect(0.35).bAccepted && !Connection.HasReceiveExpired(500));
+	const auto Closed = Connection.RetransmitUnacknowledged(0.4);
+	assert(!Closed.bAccepted && Closed.Datagrams.empty());
+}
+
 static void CheckMaintenance()
 {
 	FTransportConnection Connection;
@@ -561,6 +588,7 @@ int main()
 	CheckProvisionalAcknowledgments();
 	CheckReceiveReliability();
 	CheckSendReliability();
+	CheckRetransmitUnacknowledged();
 	CheckMaintenance();
 	CheckAcknowledgmentNeverOvertakesKeyedPacket();
 	CheckAcknowledgmentDuringFullPackets();

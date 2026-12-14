@@ -10,6 +10,7 @@
 #include "Engine/World.h"
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "RenderingThread.h"
@@ -187,6 +188,12 @@ bool FAcSurfaceResponseSnowResizeTest::RunTest(const FString& Parameters)
 	{
 		FlushRenderingCommands();
 		if (!TestTrue(Label, Target && Target->SizeX == ExpectedSize && Target->SizeY == ExpectedSize))
+		{
+			return;
+		}
+		// Without a renderer (the headless -nullrhi run) a render target has no resource and no pixels to read: the
+		// resize and the state above are what that run can check (#8343).
+		if (!FApp::CanEverRender())
 		{
 			return;
 		}

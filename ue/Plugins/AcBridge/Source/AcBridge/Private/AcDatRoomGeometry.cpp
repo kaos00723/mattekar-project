@@ -114,6 +114,31 @@ static void AppendMapFace(uint16 Slot, const TArray<FVector>& Points, const FVec
 	}
 }
 
+bool AcDatRoom::RequiresDatRoom(const FExportCoverage& Export, uint32 ShapeKey, const TArray<uint32>& Surfaces,
+	bool bServerCell, bool bEnvironmentPatched)
+{
+	if (!Export.Slots || (bServerCell && bEnvironmentPatched))
+	{
+		return true;
+	}
+	if (!Export.bHasArchive)
+	{
+		return bServerCell; // A legacy slot table vouches for the installed cell only.
+	}
+	if (!Export.HasShapeMesh(ShapeKey))
+	{
+		return true;
+	}
+	for (const TPair<FName, int32>& Slot : *Export.Slots)
+	{
+		if (!Surfaces.IsValidIndex(Slot.Value) || !Export.HasSurfaceBinding(Surfaces[Slot.Value]))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void AcDatRoom::FillGeometry(const AcCore::FDatCellStruct& Shape, FAcEnvCell& OutCell, FAcRuntimeStaticMeshData* OutMesh)
 {
 	OutCell.Patches.Reset();

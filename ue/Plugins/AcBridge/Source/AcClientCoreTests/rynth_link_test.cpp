@@ -434,6 +434,63 @@ static void TestUiViewAndInput()
 	assert(Events[25] == Ui::Character && U32At(Events, 26) == 0x1F600);
 	assert(Events[30] == Ui::FocusLost);
 }
+
+static void PutShape(std::vector<uint8_t>& Out, uint8_t Kind, uint32_t Argb, std::initializer_list<float> Values)
+{
+	Out.push_back(Kind);
+	PutU32(Out, Argb);
+	for (const float Value : Values)
+	{
+		PutF32(Out, Value);
+	}
+}
+
+static void TestDraw3D()
+{
+	std::vector<uint8_t> Body;
+	PutU32(Body, 0xA9B40000);
+	PutU32(Body, 5);
+	PutShape(Body, Shapes::Line, 0xFF00FF00, {1, 2, 3, 4, 5, 6, 0.25f});
+	PutShape(Body, Shapes::Ring, 0x8000FFFF, {10, 20, 30, 2, 0.1f, 0.5f});
+	PutShape(Body, Shapes::Triangle, 0x40FF0000, {0, 0, 0, 1, 0, 0, 0, 0, 1});
+	// A kind this client does not know: the reading stops there, the shape after it is not read.
+	PutShape(Body, 9, 0xFFFFFFFF, {0});
+	PutShape(Body, Shapes::Line, 0xFFFFFFFF, {0, 0, 0, 1, 1, 1, 1});
+	FDraw3D Draw;
+	assert(DecodeDraw3D(Body, Draw));
+	assert(Draw.Landblock == 0xA9B40000 && Draw.Shapes.size() == 3);
+	assert(Draw.Shapes[0].Kind == Shapes::Line && Draw.Shapes[0].Argb == 0xFF00FF00 && Draw.Shapes[0].Values[6] == 0.25f);
+	assert(Draw.Shapes[1].Kind == Shapes::Ring && Draw.Shapes[1].Values[3] == 2.0f && Draw.Shapes[1].Values[5] == 0.5f);
+	assert(Draw.Shapes[2].Kind == Shapes::Triangle && Draw.Shapes[2].Values[8] == 1.0f);
+
+	// An empty set clears; a header cut short is no frame; a shape cut short ends the reading.
+	std::vector<uint8_t> Empty;
+	PutU32(Empty, 0);
+	PutU32(Empty, 0);
+	assert(DecodeDraw3D(Empty, Draw) && Draw.Landblock == 0 && Draw.Shapes.empty());
+	assert(!DecodeDraw3D(std::vector<uint8_t>(Empty.begin(), Empty.end() - 1), Draw));
+	std::vector<uint8_t> Cut = Body;
+	Cut.resize(8 + 5 + 7 * 4 + 5 + 3 * 4);
+	assert(DecodeDraw3D(Cut, Draw) && Draw.Shapes.size() == 1);
+
+	// A value that is not a number skips its shape; past a kind's limit the extra ones are dropped.
+	std::vector<uint8_t> Many;
+	PutU32(Many, 0x12340000);
+	PutU32(Many, Shapes::MaxRings + 2);
+	PutShape(Many, Shapes::Ring, 0, {std::numeric_limits<float>::quiet_NaN(), 0, 0, 1, 1, 1});
+	for (uint32_t Index = 0; Index <= Shapes::MaxRings; ++Index)
+	{
+		PutShape(Many, Shapes::Ring, Index, {0, 0, 0, 1, 1, 1});
+	}
+	assert(DecodeDraw3D(Many, Draw) && Draw.Shapes.size() == Shapes::MaxRings && Draw.Shapes.front().Argb == 0);
+
+	const float Matrix[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+	std::vector<uint8_t> Out;
+	AppendCamera(Out, 0xA9B40031, Matrix, 1920.0f, 1080.0f);
+	assert(Out.size() == 5 + 76 && Out[4] == Camera);
+	assert(U32At(Out, 5) == 0xA9B40031 && F32At(Out, 9) == 1.0f && F32At(Out, 9 + 15 * 4) == 16.0f);
+	assert(F32At(Out, 73) == 1920.0f && F32At(Out, 77) == 1080.0f);
+}
 }
 
 int main()
@@ -451,5 +508,6 @@ int main()
 	TestUiTextures();
 	TestUiFrames();
 	TestUiViewAndInput();
+	TestDraw3D();
 	return 0;
 }

@@ -125,7 +125,7 @@ private:
 	TMap<uint64, TObjectPtr<UStaticMesh>> ParticleMeshCache;
 	UPROPERTY(Transient)
 	TMap<uint64, FAcParticleVisual> ParticleVisualCache;
-	/** The Boost the cached additive MIDs carry: ac.ParticleAdditiveBoost times the night glow
-	 *  gain, kept current by Tick. */
+	/** The Boost the cached additive MIDs carry: ac.ParticleAdditiveBoost (retail sprites take no
+	 *  night glow gain), kept current by Tick. */
 	float AppliedAdditiveBoost = 1.0f;
 };

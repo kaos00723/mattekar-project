@@ -4,6 +4,7 @@
 #include "AcNativeSessionTypes.h"
 #include "AcTeleportGate.h"
 #include "AcUiZBands.h"
+#include "AcWorldEntryAssets.h"
 
 #include "AcBridgeInputWriter.h"
 #include "AcBridgeLog.h"
@@ -22,6 +23,7 @@
 #include "MattekarSettingsSubsystem.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
+#include "Misc/App.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 
@@ -97,6 +99,12 @@ void UAcPreWorldDomain::TickDomain(
 	const FAcFrameContextV2& Ctx, float Dt)
 {
 	(void)Dt;
+	// While the roster is up, load what the first in-world frames would otherwise load synchronously
+	// (#8327). Held for the session; a headless run renders none of it.
+	if (!Ctx.bInWorld && !WorldEntryAssets.IsRequested() && FApp::CanEverRender())
+	{
+		WorldEntryAssets.Request(AcWorldEntryAssets::Gather());
+	}
 	ForgetStaleCreationAttributeLocks();
 	if (Lobby && Lobby->IsNativeBackend())
 	{

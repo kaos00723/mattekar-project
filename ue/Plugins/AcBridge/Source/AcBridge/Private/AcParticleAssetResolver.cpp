@@ -1,7 +1,6 @@
 #include "AcParticleAssetResolver.h"
 
 #include "AcAssetLibrary.h"
-#include "AcLightingController.h"
 #include "AcAssetManifestLoaders.h"  // AcAssetLibraryPrivate::LoadParticleManifests
 #include "AcRuntimeContentCacheDomain.h" // UAcRuntimeContentCacheDomain, EAcRuntimeContentRequestFailure, FAcRuntimeMaterialBindingData
 #include "AcParticles.h"             // FAcParticleVisual, FAcParticleDrawPolicy, FAcParticleDegradeLevel
@@ -496,11 +495,12 @@ const FAcParticleVisual* UAcParticleAssetResolver::ResolveParticleVisual(uint32 
 
 void UAcParticleAssetResolver::Tick()
 {
-	// The night glow gain moves with the day/night blend, so the cached additive MIDs follow it
-	// here rather than from a cvar sink. A step under 1% is not visible; skipping it keeps the
-	// dusk ramp to a few hundred refreshes instead of one per frame.
-	const float Boost = FMath::Max(0.0f, CVarParticleAdditiveBoost.GetValueOnGameThread())
-		* UAcLightingController::GetGlowGain();
+	// The cached additive MIDs follow the boost here rather than from a cvar sink. Retail draws
+	// its additive sprites with no day/night gain: the master already adds them in display units
+	// at the adapted exposure, so the night glow gain (ac.GlowGainNight) stays with the authored
+	// glows. On retail sprites it doubled every glow at night over stock (#8339, the strange
+	// device's halo). A step under 1% is not visible.
+	const float Boost = FMath::Max(0.0f, CVarParticleAdditiveBoost.GetValueOnGameThread());
 	if (FMath::IsNearlyEqual(Boost, AppliedAdditiveBoost, 0.01f * FMath::Max(Boost, AppliedAdditiveBoost)))
 	{
 		return;

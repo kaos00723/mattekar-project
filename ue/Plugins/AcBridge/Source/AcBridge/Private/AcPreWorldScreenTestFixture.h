@@ -40,6 +40,8 @@ struct FAcPreWorldScreenTestAccess
 {
 	/** What CreateWidget runs for a widget with a player: build the layout and the first refresh. */
 	static void Initialize(UAcPreWorldScreen& Screen) { Screen.NativeOnInitialized(); }
+	/** One frame of the screen's own tick, which a painted frame does not run. */
+	static void Tick(UAcPreWorldScreen& Screen) { Screen.NativeTick(Screen.GetCachedGeometry(), 1.0f / 60.0f); }
 	static int32 StepperCount(const UAcPreWorldScreen& Screen)
 	{
 		return Screen.AppearanceEditor ? Screen.AppearanceEditor->GetLaidOutCount() : 0;

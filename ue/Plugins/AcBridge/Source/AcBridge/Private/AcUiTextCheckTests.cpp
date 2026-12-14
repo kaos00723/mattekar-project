@@ -3,7 +3,10 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Dom/JsonObject.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Misc/App.h"
+#include "Rendering/SlateRenderer.h"
 #include "Misc/AutomationTest.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBox.h"
@@ -189,6 +192,98 @@ bool FAcUiTextCheckOverflowTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the label that wraps reports none"), Wrapped->OverflowPx, 0);
 	TestTrue(TEXT("the JSON carries overflow_px"), AcUiTextCheck::RunToJson(*Long)->HasField(TEXT("overflow_px")));
 	TestFalse(TEXT("and omits it when the text fits"), AcUiTextCheck::RunToJson(*Short)->HasField(TEXT("overflow_px")));
+	return true;
+}
+
+// #8341: a wrapped line that fills its box exactly keeps the space it broke at in its size, so the block asks for a
+// space more than its box; nothing shown is cut off. A word too long for a wrapping box still is.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiTextCheckWrappedLineFillsBoxTest,
+	"Mattekar.UI.TextCheck.WrappedLineFillsBox",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiTextCheckWrappedLineFillsBoxTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the painted overflow checks are skipped"));
+		return true;
+	}
+	const FString FirstLine = TEXT("these short");
+	const FString Fills = FirstLine + TEXT(" words wrap");
+	const FString LongWord = TEXT("an Unbreakablewordthatislong here");
+	// Every word fits a 60-unit box, the line does not, and its lines are tall: it does not wrap, so it is cut off.
+	const FString TallLine = TEXT("tall line of words");
+	// Wraps between characters, with no space anywhere (CJK ideographs, written as escapes).
+	FString Ideographs;
+	for (int32 Index = 0; Index < 30; ++Index)
+	{
+		Ideographs.AppendChar(static_cast<TCHAR>(0x4E00 + Index * 7));
+	}
+	const FString UpperFills = TEXT("shout loud words wrap");
+	const TSharedRef<STextBlock> FillsBlock = SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Fills));
+	const TSharedRef<STextBlock> UpperBlock = SNew(STextBlock).AutoWrapText(true)
+		.TransformPolicy(ETextTransformPolicy::ToUpper).Text(FText::FromString(UpperFills));
+	const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+	// Each box is exactly as wide as its block's first line without its space (as drawn: upper case).
+	const float Width = static_cast<float>(Measure->Measure(FirstLine, FillsBlock->GetFont()).X);
+	const float UpperWidth = static_cast<float>(Measure->Measure(TEXT("SHOUT LOUD"), UpperBlock->GetFont()).X);
+	FHudLayoutTestViewport Viewport;
+	Viewport.Layer->AddSlot()
+	[
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+		[
+			SNew(SBox).WidthOverride(Width)[FillsBlock]
+		]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+		[
+			SNew(SBox).WidthOverride(80.0f)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(LongWord))]
+		]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+		[
+			SNew(SBox).WidthOverride(60.0f)[SNew(STextBlock).LineHeightPercentage(3.0f).Text(FText::FromString(TallLine))]
+		]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+		[
+			SNew(SBox).WidthOverride(80.0f)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Ideographs))]
+		]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+		[
+			SNew(SBox).WidthOverride(UpperWidth)[UpperBlock]
+		]
+	];
+	for (int32 Frame = 0; Frame < 3; ++Frame)
+	{
+		PaintHudLayoutTestViewport(Viewport, FIntPoint(800, 600));
+	}
+	TestTrue(FString::Printf(TEXT("the filled line asks for more than its box (%.1f > %.1f)"),
+		FillsBlock->GetDesiredSize().X, Width), FillsBlock->GetDesiredSize().X > Width + 1.0f);
+	TArray<FAcUiTextRun> Runs;
+	bool bTruncated = false;
+	AcUiTextCheck::CollectSlateRuns(Viewport.Layer.Get(), FVector2D::ZeroVector, Runs, bTruncated);
+	const auto FindRun = [&Runs](const FString& Text)
+	{
+		return Runs.FindByPredicate([&Text](const FAcUiTextRun& Run) { return Run.Text == Text; });
+	};
+	const FAcUiTextRun* Filled = FindRun(Fills);
+	const FAcUiTextRun* Long = FindRun(LongWord);
+	const FAcUiTextRun* Tall = FindRun(TallLine);
+	const FAcUiTextRun* Wrapped = FindRun(Ideographs);
+	const FAcUiTextRun* Upper = FindRun(UpperFills);
+	if (!TestNotNull(TEXT("the filled block is walked"), Filled) || !TestNotNull(TEXT("the long word's"), Long) ||
+		!TestNotNull(TEXT("the tall line's"), Tall) || !TestNotNull(TEXT("the ideographs'"), Wrapped) ||
+		!TestNotNull(TEXT("the upper-case block's"), Upper))
+	{
+		return false;
+	}
+	TestEqual(TEXT("a line that fills its box is not cut off"), Filled->OverflowPx, 0);
+	TestTrue(FString::Printf(TEXT("a word too long to wrap is (%d)"), Long->OverflowPx), Long->OverflowPx > 20);
+	TestTrue(FString::Printf(TEXT("a tall line that does not wrap is (%d)"), Tall->OverflowPx), Tall->OverflowPx > 20);
+	TestEqual(TEXT("text with no spaces that wraps is not"), Wrapped->OverflowPx, 0);
+	TestTrue(FString::Printf(TEXT("the upper-case line asks for more than its box (%.1f > %.1f)"),
+		UpperBlock->GetDesiredSize().X, UpperWidth), UpperBlock->GetDesiredSize().X > UpperWidth + 1.0f);
+	TestEqual(TEXT("an upper-case line that fills its box is not cut off"), Upper->OverflowPx, 0);
 	return true;
 }
 

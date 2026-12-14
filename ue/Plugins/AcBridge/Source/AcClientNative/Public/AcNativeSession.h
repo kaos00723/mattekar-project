@@ -132,6 +132,11 @@ public:
 	void SetRynthUiView(const FAcNativeRynthUiView& View);
 	/** UI_INPUT events (AcCore::RynthLink::AppendUi*), sent in order with the next pump; dropped while not ready. */
 	void SendRynthUiInput(const std::vector<uint8_t>& Events);
+	/** Rynth's shapes in the world (RynthLink's "draw3d"): the last DRAW3D when it changed since InOutRevision (null
+	 *  while there is none). */
+	bool TakeRynthShapes(uint32& InOutRevision, FAcRynthShapesRef& Out);
+	/** CAMERA: sent when it changes (at most 30 times a second), and again to a Rynth that connects. */
+	void SetRynthCamera(const FAcNativeRynthCamera& Camera);
 	/** The local Decal endpoint while a session started with bDecalEndpoint runs, else empty. */
 	FString GetDecalEndpoint() const;
 	/**
@@ -173,6 +178,11 @@ public:
 	bool RequestRestoreCharacter(uint32 CharacterId, uint64 ExpectedRevision, uint32& OutRequestId);
 	bool RequestCharacterLogoff();
 	void RequestClose();
+	/**
+	 * Closes for the application's exit (#8338): sends the logoff and the transport close, each more than once, over a
+	 * short bounded flush, and never waits for the server's answer. RequestClose waits for it.
+	 */
+	void RequestQuitClose();
 	/** True once the worker thread's Run() loop has finished (joining the thread will not block). */
 	bool IsFinished() const;
 

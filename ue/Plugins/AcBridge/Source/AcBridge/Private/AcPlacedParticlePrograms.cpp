@@ -193,6 +193,9 @@ void UAcEffectsDomain::UpdatePlacedParticlePrograms(const FAcFrameContextV2& Con
 			UMaterialInterface* Material = nullptr;
 			if (bDrawPrimitives && bHaveCamera)
 			{
+				// The hue reads the swirl's live particles at any distance: past its emitter's view distance
+				// (about 100 m) the swirl only stops drawing, and the portal must not vanish while its light
+				// still shows (#8329). A swirl first seen from that far has no particle yet and gives its mesh.
 				float BestOpacity = 0.0f;
 				Program->VisitPlacedCards(Camera, [&](const FAcParticleCard& Card)
 				{
@@ -204,7 +207,7 @@ void UAcEffectsDomain::UpdatePlacedParticlePrograms(const FAcFrameContextV2& Con
 						Material = Visual->Surfaces[0].FullOpacity;
 						BestOpacity = Card.Opacity;
 					}
-				});
+				}, true);
 			}
 			Portal->SetNativeAppearance(Material);
 		}

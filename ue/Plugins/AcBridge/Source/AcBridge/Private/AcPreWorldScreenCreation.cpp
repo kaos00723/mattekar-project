@@ -270,6 +270,7 @@ void UAcPreWorldScreen::RebuildCreationControls()
 			: FText::GetEmpty();
 	CreationNoteText->SetText(Note);
 	CreationNoteText->SetVisibility(Note.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	RefreshCreationPoints();
 
 	// The Skills page is retail's sectioned list, not choice rows (#2155: AcPreWorldScreenSkills.cpp).
 	if (bHasDraft && CreationPage == 2)
@@ -309,11 +310,17 @@ void UAcPreWorldScreen::RebuildCreationControls()
 		const int32 RowKey = AcAppearanceEditorRows::RowKey(Row.Field, Row.Index);
 		const TPair<bool, bool>* Held = bHoldArrows ? CreationSettledArrows.Find(RowKey) : nullptr;
 		// With its stops known, a shade's arrows step by stop (AdjustCreationField), off at either end.
-		const TPair<bool, bool> Arrows = Held ? *Held
+		TPair<bool, bool> Arrows = Held ? *Held
 			: AcAppearanceEditorRows::ClampToShadeStops(
 				TPair<bool, bool>(Domain->CanStepCreation(Row.Field, Row.Index, -1),
 					Domain->CanStepCreation(Row.Field, Row.Index, 1)),
 				Pickers.Find(static_cast<int32>(Row.Field)));
+		if (!Held && Row.Field == EAcPreWorldCreationField::Attribute)
+		{
+			// A raise past the credits left takes points from the others (#8332), so the credits never turn it off: only
+			// the ceiling (every other attribute at 10, or 100) does.
+			Arrows.Value = Domain->CanEditCreationNow() && Row.NumericValue < Row.NumericMaximum;
+		}
 		if (!bHoldArrows)
 		{
 			CreationSettledArrows.Add(RowKey, Arrows);
@@ -322,6 +329,38 @@ void UAcPreWorldScreen::RebuildCreationControls()
 		Row.bCanIncrease = Arrows.Value;
 	}
 	AppearanceEditor->ShowRows(Rows, Pickers);
+}
+
+void UAcPreWorldScreen::RefreshCreationPoints()
+{
+	if (!CreationPointsRow || !CreationPointsLabel || !CreationPointsValue)
+	{
+		return;
+	}
+	const UAcPreWorldModel* Model = Domain ? Domain->GetModel() : nullptr;
+	const bool bHasDraft = Model && Model->GetMode() == EAcPreWorldPresentationMode::Creating &&
+		Model->HasCreationCatalog() && Model->HasCreationState();
+	const bool bAttributes = CreationPage == 1;
+	const bool bSkills = CreationPage == 2;
+	if (!bHasDraft || (!bAttributes && !bSkills))
+	{
+		CreationPointsRow->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	// The presented draft's credits, so the number follows a drag or a typed value at once (the header's line too).
+	const int32 Remaining = bAttributes ? Domain->GetPresentedRemainingAttributeCredits()
+		: Domain->GetPresentedRemainingSkillCredits();
+	CreationPointsLabel->SetText(bAttributes
+		? NSLOCTEXT("MattekarPreWorld", "CreationAttributePointsRemaining", "Attribute points remaining")
+		: NSLOCTEXT("MattekarPreWorld", "CreationSkillCreditsRemaining", "Skill credits remaining"));
+	CreationPointsValue->SetText(FText::AsNumber(Remaining));
+	// Points left to spend in horn, all spent in the positive tone, overspent (a draft past the credits) negative.
+	AcTextStyle::RegisterTextColor(CreationPointsValue, Remaining > 0 ? AcTextStyle::EAcPaletteRole::Accent
+		: Remaining == 0 ? AcTextStyle::EAcPaletteRole::Positive : AcTextStyle::EAcPaletteRole::Negative);
+	const FText Spoken = FText::Format(NSLOCTEXT("MattekarPreWorld", "CreationPointsSpoken", "{0}: {1}"),
+		CreationPointsLabel->GetText(), CreationPointsValue->GetText());
+	AcPreWorldScreenPrivate::SetPreWorldAccessibleText(CreationPointsValue, Spoken);
+	CreationPointsRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
 TArray<FAcPreWorldCreationChoiceRow> UAcPreWorldScreen::GatherCreationChoiceRows() const
@@ -360,9 +399,9 @@ TArray<FAcPreWorldCreationChoiceRow> UAcPreWorldScreen::GatherCreationChoiceRows
 			EAcPreWorldCreationField::Template, Echo.heritage_key, 0u);
 		static const TCHAR* AttributeNames[6] = {TEXT("Strength"), TEXT("Endurance"), TEXT("Coordination"),
 			TEXT("Quickness"), TEXT("Focus"), TEXT("Self")};
-		// #8259: each attribute is a slider over 10..100, as retail's, beside a number to type or hold an arrow on; a
-		// drag, a typed value and an arrow each go as far as the credits left allow.
-		const int32 Remaining = FMath::Max(0, Domain->GetPresentedRemainingAttributeCredits());
+		// #8259: each attribute is a slider over 10..100, as retail's, beside a number to type or hold an arrow on. #8332:
+		// past the credits left a drag, a typed value and an arrow take the points from the other attributes, as retail's
+		// sliders do, so each goes as far as the others can give down to 10 (DragCreationAttribute).
 		for (int32 Index = 0; Index < 6; ++Index)
 		{
 			const int32 Value = static_cast<int32>(Echo.attributes[Index]);
@@ -371,7 +410,8 @@ TArray<FAcPreWorldCreationChoiceRow> UAcPreWorldScreen::GatherCreationChoiceRows
 			Row.bNumeric = true;
 			Row.NumericValue = Value;
 			Row.NumericMinimum = MinimumCreationAttribute;
-			Row.NumericMaximum = FMath::Min(MaximumCreationAttribute, Value + Remaining);
+			Row.NumericMaximum = FMath::Clamp(Domain->GetCreationAttributeCeiling(Index), Value,
+				FMath::Max(Value, MaximumCreationAttribute));
 			Row.SliderMinimum = MinimumCreationAttribute;
 			Row.SliderMaximum = MaximumCreationAttribute;
 		}
@@ -399,24 +439,24 @@ void UAcPreWorldScreen::HandleAppearanceStep(EAcPreWorldCreationField Field, int
 		AdjustCreationField(Field, Index, Direction);
 		return;
 	}
-	// An attribute's arrow spends a point, a typed value or a slider drag moves it by its difference (#8259). Each is
-	// held to 10..100 and to the credits left, so a change past them still goes as far as it can.
+	// An attribute's arrow moves it a point, a typed value or a slider drag by its difference (#8259). Each is held to
+	// 10..100; past the credits left it takes the points from the other attributes as retail's sliders do (#8332:
+	// CharGenState::BalanceAttributes, round-robin), so it stops only once every other is at 10.
 	if (Domain == nullptr || Index < 0 || Index >= 6)
 	{
 		return;
 	}
 	const int32 Current = static_cast<int32>(Domain->GetPresentedCreation().attributes[Index]);
-	const int32 Remaining = FMath::Max(0, Domain->GetPresentedRemainingAttributeCredits());
 	const int32 Target = FMath::Clamp(Current + Direction, MinimumCreationAttribute,
-		FMath::Max(Current, FMath::Min(MaximumCreationAttribute, Current + Remaining)));
+		FMath::Max(Current, MaximumCreationAttribute));
 	// While a heritage, gender or profession edit settles, its refit decides the attributes (a profession sets them), so
 	// no change is taken: the draft would keep it as a difference from a value about to move, not as the number asked.
 	const bool bAccepted = Target != Current && !Domain->IsCreationIdentityPending() &&
-		Domain->StepCreation(Field, Index, Target - Current);
+		Domain->DragCreationAttribute(Index, Target);
 	if (AppearanceEditor && !bAccepted)
 	{
-		// Nothing spent (no credits, a refit settling, or the draft refused the edit): show the value again, and measure the next
-		// change from it, so a typed number or a drag that did not take goes back.
+		// Nothing moved (every other attribute at 10, a refit settling, or the draft refused the edit): show the value
+		// again, and measure the next change from it, so a typed number or a drag that did not take goes back.
 		AppearanceEditor->ShowNumber(Field, Index, Current);
 	}
 }

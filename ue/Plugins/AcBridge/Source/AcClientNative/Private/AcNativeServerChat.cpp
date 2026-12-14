@@ -73,7 +73,7 @@ static bool FindServerChatLine(const FAcNativeUiEvent& UiEvent, FString& OutLine
 		return false;
 	}
 	// The host adds the line's one break; a text that already ends in one (a channel list) would get two.
-	OutLine = Text->Text;
+	OutLine = Text->DecalText.IsEmpty() ? Text->Text : Text->DecalText;
 	while (!OutLine.IsEmpty() && (OutLine[OutLine.Len() - 1] == TEXT('\n') || OutLine[OutLine.Len() - 1] == TEXT('\r')))
 	{
 		OutLine.LeftChopInline(1, EAllowShrinking::No);

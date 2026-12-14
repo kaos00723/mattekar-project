@@ -52,6 +52,7 @@
 #include "AcHousingDomain.h"
 #include "AcLinkStatusDomain.h"
 #include "AcRynthPanelsDomain.h"
+#include "AcRynthWorldDomain.h"
 #include "AcLobbyDomain.h"
 #include "AcPreWorldDomain.h"
 #include "AcInventoryDomain.h"
@@ -113,6 +114,8 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/CoreDelegates.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #if WITH_EDITOR
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
@@ -413,6 +416,8 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Domains.Add(NewObject<UAcLinkStatusDomain>(this));
 	// Rynth's panels (RynthLink "ui"): reads the lobby's native session, draws over every window.
 	Domains.Add(NewObject<UAcRynthPanelsDomain>(this));
+	// Rynth's shapes in the world (RynthLink "draw3d"): after the cameras, so the CAMERA it sends is this frame's.
+	Domains.Add(NewObject<UAcRynthWorldDomain>(this));
 	// ADR 0034: client-authored Social state follows its retained player options,
 	// which seed Fellowship creation and invitation behavior.
 	Domains.Add(NewObject<UAcSocialDomain>(this));
@@ -536,6 +541,7 @@ void UAcBridgeSubsystem::HandlePrePieEnded(bool /*bIsSimulating*/)
 
 void UAcBridgeSubsystem::Deinitialize()
 {
+	SetSyncLoadLogging(false);
 #if WITH_EDITOR
 	if (PrePieEndedHandle.IsValid())
 	{
@@ -686,6 +692,7 @@ void UAcBridgeSubsystem::DispatchDomains(const AcBridgeFrame* Frame, UWorld* Wor
 	{
 		LogDomainProfileSummary();
 	}
+	SetSyncLoadLogging(bProfile);
 	const double MinMs = static_cast<double>(CVarDomainProfileMinMs.GetValueOnGameThread());
 	const bool bTickLine = bProfile && MinMs >= 0.0;
 	FString ProfileLine;
@@ -699,13 +706,17 @@ void UAcBridgeSubsystem::DispatchDomains(const AcBridgeFrame* Frame, UWorld* Wor
 		{
 			continue;
 		}
+		// Each domain's tick as its own scope in an Insights CPU trace (free when the channel is off).
+		TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(D->GetClass()->GetFName());
 		if (!bProfile)
 		{
 			D->TickDomain(Ctx, DeltaTime);
 			continue;
 		}
 		const double T0 = FPlatformTime::Seconds();
+		ProfiledDomain = D->GetClass()->GetFName();
 		D->TickDomain(Ctx, DeltaTime);
+		ProfiledDomain = NAME_None;
 		const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
 		TotalMs += Ms;
 		DomainProfileTotalsMs.FindOrAdd(D->GetClass()->GetFName()) += Ms;
@@ -723,6 +734,28 @@ void UAcBridgeSubsystem::DispatchDomains(const AcBridgeFrame* Frame, UWorld* Wor
 			UE_LOG(LogAcBridge, Log, TEXT("[domain-prof] dispatch %.1fms%s"), TotalMs, *ProfileLine);
 		}
 	}
+}
+
+void UAcBridgeSubsystem::SetSyncLoadLogging(bool bEnable)
+{
+	if (bEnable == SyncLoadLogHandle.IsValid())
+	{
+		return;
+	}
+	if (!bEnable)
+	{
+		FCoreDelegates::OnSyncLoadPackage.Remove(SyncLoadLogHandle);
+		SyncLoadLogHandle.Reset();
+		return;
+	}
+	SyncLoadLogHandle = FCoreDelegates::OnSyncLoadPackage.AddWeakLambda(this, [this](const FString& PackageName)
+	{
+		if (IsInGameThread())
+		{
+			UE_LOG(LogAcBridge, Log, TEXT("[domain-prof] sync load in %s: %s"),
+				ProfiledDomain.IsNone() ? TEXT("(outside a domain)") : *ProfiledDomain.ToString(), *PackageName);
+		}
+	});
 }
 
 void UAcBridgeSubsystem::LogDomainProfileSummary()
