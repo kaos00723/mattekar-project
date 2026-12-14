@@ -25,6 +25,17 @@ namespace AcWinterDriftMesh
 		float ProtectedCrest = 0.0f;
 	};
 
+	// Ground-level or sunken building room footprint in patch-local AC east/north centimetres (#8228).
+	struct FInteriorBox
+	{
+		FVector2f Center{ForceInit};
+		FVector2f AxisX{1.0f, 0.0f};
+		FVector2f AxisY{0.0f, 1.0f};
+		FVector2f HalfExtent{ForceInit};
+		FVector2f Min{ForceInit};
+		FVector2f Max{ForceInit};
+	};
+
 	struct FPatch : FAcDriftGround
 	{
 		bool bRelief = false;
@@ -34,11 +45,24 @@ namespace AcWinterDriftMesh
 		float RoofSdf[ControlSide + 2][ControlSide + 2]{};
 		uint8 GroundType[ControlSide + 1][ControlSide + 1]{};
 		TArray<FBank> Banks;
+		TArray<FInteriorBox> InteriorBoxes;
 		TArray<bool> Cuts;
 		TArray<float> TownWear;
 
 		void SetShelter(TConstArrayView<uint8> Coverage, int32 Resolution, int32 CellX, int32 CellY);
 	};
+
+	// #8264: control-grid border (in 1.5 m control steps) sampled around each cell so the opaque 3D
+	// drift shell tapers below the ground well inside full-cover snow, never protruding across a
+	// terrain-type seam (sand/grass, rock/grass, olthoi/grass, water/grass) or partial-cover marsh.
+	inline constexpr int32 SeamMargin = 4;
+
+	/**
+	 * Taper factor (0..1) for sample (I, J) inside a (ControlSide + 1 + 2 * SeamMargin)^2 full-cover
+	 * grid (indexed (I + SeamMargin) + (J + SeamMargin) * GridStride). Returns 1 far from any seam,
+	 * ramps smoothly down over ~2.25..5.6 m from any non-full-cover sample, and is 0 within ~2.25 m.
+	 */
+	float SeamMarginFactor(TConstArrayView<uint8> FullCoverGrid, int32 GridStride, int32 I, int32 J);
 
 	void Build(const FPatch& Patch, FProcMeshSection& OutMesh);
 }

@@ -18,6 +18,7 @@
 #include "AcLightingController.h"
 #include "AcObjectMirror.h"
 #include "AcRuntimeContentCacheDomain.h"
+#include "AcSpellGroundDomain.h"
 #include "AcSurfaceResponseDomain.h"
 #include "AcTeleportGate.h"
 #include "AcVegetationWindDomain.h"
@@ -155,7 +156,7 @@ void UAcBiomeDressingDomain::Initialize(UAcBridgeSubsystem& Owner)
 		: nullptr;
 	StreamableManager = MakePimpl<FStreamableManager>();
 	ResponsePresentation->Initialize(SurfaceResponse, EnvironmentInteraction, MotionResolver, Streamer, Assets,
-		Owner.GetDomain<UAcObjectMirror>());
+		Owner.GetDomain<UAcObjectMirror>(), Owner.GetDomain<UAcSpellGroundDomain>());
 	BiomeDressingQuality = UMattekarPlayerSettings::Get()->GetBiomeDressingQuality();
 	LoadDynamicBoundsArtifact();
 	RegisterRenditionParticipant();
@@ -209,6 +210,52 @@ void UAcBiomeDressingDomain::Deinitialize()
 	Subsystem = nullptr;
 }
 
+static bool HasSameArtifactIdentities(
+	const FAcBiomeArtifactIdentities& Left, const FAcBiomeArtifactIdentities& Right)
+{
+	return Left.MatchesExceptExclusion(Right) && Left.Exclusion == Right.Exclusion;
+}
+
+static bool HasSameSpeciesBindings(
+	const TArray<FAcBiomeSpeciesBinding>& Left, const TArray<FAcBiomeSpeciesBinding>& Right)
+{
+	if (Left.Num() != Right.Num())
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < Left.Num(); ++Index)
+	{
+		const FAcBiomeSpeciesBinding& A = Left[Index];
+		const FAcBiomeSpeciesBinding& B = Right[Index];
+		if (A.SpeciesKey != B.SpeciesKey ||
+			A.Mesh != B.Mesh ||
+			A.Material != B.Material ||
+			A.MeshCandidateIdentity != B.MeshCandidateIdentity ||
+			A.MaterialCandidateIdentity != B.MaterialCandidateIdentity ||
+			A.LodPolicy != B.LodPolicy ||
+			A.bCastShadow != B.bCastShadow ||
+			A.bOmitted != B.bOmitted)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool HasSameCompactCoverage(
+	const TSharedPtr<const FAcBiomeCompactCoverageArtifact, ESPMode::ThreadSafe>& Left,
+	const TSharedPtr<const FAcBiomeCompactCoverageArtifact, ESPMode::ThreadSafe>& Right)
+{
+	return Left == Right || (Left && Right && Left->HasSameDescriptor(*Right));
+}
+
+static bool HasSameFamilyDressing(
+	const TSharedPtr<const FAcBiomeFamilyDressingArtifact, ESPMode::ThreadSafe>& Left,
+	const TSharedPtr<const FAcBiomeFamilyDressingArtifact, ESPMode::ThreadSafe>& Right)
+{
+	return Left == Right || (Left && Right && Left->HasSameDescriptor(*Right));
+}
+
 void UAcBiomeDressingDomain::SetBiomeDressingQuality(EAcBiomeDressingQuality InQuality)
 {
 	if (!StaticEnum<EAcBiomeDressingQuality>()->IsValidEnumValue(
@@ -227,9 +274,8 @@ void UAcBiomeDressingDomain::SetBiomeDressingQuality(EAcBiomeDressingQuality InQ
 		ClearResolvedCandidate();
 		return;
 	}
-	DestroyAll();
-	ResetMesoState();
-	FailedBlocks.Reset();
+	// Keep resident grass visible until each block's replacement swaps in atomically (#8219).
+	MarkResidentBlocksForRebuild();
 }
 
 bool UAcBiomeDressingDomain::CaptureRenditionContinuity(TArray<uint8>& OutBytes) const
@@ -358,15 +404,15 @@ void UAcBiomeDressingDomain::SetGroundFields(
 	TSharedPtr<const FAcBiomeGroundFields, ESPMode::ThreadSafe> InGroundFields)
 {
 	check(IsInGameThread());
-	if (GroundFields == InGroundFields)
+	if (GroundFields == InGroundFields ||
+		(GroundFields && InGroundFields && GroundFields->HasSamePayload(*InGroundFields)))
 	{
 		return;
 	}
 	GroundFields = MoveTemp(InGroundFields);
 	// Plans already built or in flight sampled the old fields: the generation bump discards
-	// them, and resident blocks re-plan on later ticks.
-	DestroyAll();
-	FailedBlocks.Reset();
+	// them, and resident blocks swap in place once rebuilt.
+	MarkResidentBlocksForRebuild();
 }
 
 void UAcBiomeDressingDomain::RefreshWorldSetTiers()
@@ -463,6 +509,45 @@ bool UAcBiomeDressingDomain::CommitPreparedArtifactWithBounds(
 	{
 		return false;
 	}
+	const TSharedPtr<const FAcBiomeDynamicBoundsArtifact, ESPMode::ThreadSafe>& EffectiveBounds =
+		bReplaceDynamicBounds ? InDynamicBounds : DynamicBoundsArtifact;
+	FAcBiomeArtifactGenerationV2 ResponseGeneration;
+	ResponseGeneration.Identity = AcMakeBiomeResponseArtifactIdentity(
+		InArtifacts->GetDressing()->GetIdentities(), EffectiveBounds->GetArtifactIdentity(),
+		InProviderCandidateIdentity);
+	ResponseGeneration.RuntimeGeneration = InGeneration;
+	ResponseGeneration.TownWearIdentity = Streamer ? Streamer->GetTownWearIdentity() : FAcBiomeDigest{};
+	const bool bSameResponseArtifact = !ResponsePresentation ||
+		(ResponsePresentation->GetResponseArtifactGeneration().Identity == ResponseGeneration.Identity &&
+		 ResponsePresentation->GetResponseArtifactGeneration().TownWearIdentity == ResponseGeneration.TownWearIdentity);
+	const bool bSameProvider =
+#if WITH_DEV_AUTOMATION_TESTS
+		!bTestArtifactInjected &&
+#endif
+		PreparedArtifacts && Artifact && DynamicBoundsArtifact &&
+		EffectiveBounds &&
+		ProviderCandidateIdentity == InProviderCandidateIdentity &&
+		HasSameArtifactIdentities(Artifact->GetIdentities(), InArtifacts->GetDressing()->GetIdentities()) &&
+		Artifact->GetSourceIdentity() == InArtifacts->GetDressing()->GetSourceIdentity() &&
+		Artifact->GetExclusionIdentity() == InArtifacts->GetDressing()->GetExclusionIdentity() &&
+		Artifact->GetPlacementCount() == InArtifacts->GetDressing()->GetPlacementCount() &&
+		PreparedArtifacts->GetExclusion()->GetArtifactIdentity() == InArtifacts->GetExclusion()->GetArtifactIdentity() &&
+		DynamicBoundsArtifact->GetArtifactIdentity() == EffectiveBounds->GetArtifactIdentity() &&
+		HasSameCompactCoverage(CompactCoverageArtifact, InCompactCoverage) &&
+		HasSameFamilyDressing(FamilyDressingArtifact, InFamilyDressing) &&
+		HasSameSpeciesBindings(SpeciesBindings, InSpeciesBindings) &&
+		bSameResponseArtifact;
+	if (bSameProvider)
+	{
+		// Same provider/artifacts/species (e.g. a live High <-> Ultra quality transition): keep
+		// resident blocks and lazily-opened tier chunks intact instead of wiping the world (#8219).
+		PreparedArtifacts = MoveTemp(InArtifacts);
+		Artifact = PreparedArtifacts->GetDressing();
+		SpeciesBindings = InSpeciesBindings;
+		ArtifactGeneration = InGeneration;
+		if (ResponsePresentation) { ResponsePresentation->AdvanceRuntimeGeneration(InGeneration); }
+		return true;
+	}
 	DestroyAll();
 #if WITH_DEV_AUTOMATION_TESTS
 	if (bReplaceDynamicBounds && !bTestArtifactInjected)
@@ -482,12 +567,6 @@ bool UAcBiomeDressingDomain::CommitPreparedArtifactWithBounds(
 	SpeciesBindings = InSpeciesBindings;
 	ArtifactGeneration = InGeneration;
 	ProviderCandidateIdentity = InProviderCandidateIdentity;
-	FAcBiomeArtifactGenerationV2 ResponseGeneration;
-	ResponseGeneration.Identity = AcMakeBiomeResponseArtifactIdentity(
-		Artifact->GetIdentities(), DynamicBoundsArtifact->GetArtifactIdentity(),
-		ProviderCandidateIdentity);
-	ResponseGeneration.RuntimeGeneration = InGeneration;
-	ResponseGeneration.TownWearIdentity = Streamer ? Streamer->GetTownWearIdentity() : FAcBiomeDigest{};
 	if (ResponsePresentation) { ResponsePresentation->BeginArtifact(ResponseGeneration); }
 	RebuildCertifiedMotionMeshes();
 	FailedBlocks.Reset();
@@ -587,7 +666,7 @@ bool UAcBiomeDressingDomain::IsBlockDressingSettled(uint32 Landblock) const
 	}
 	if (const FCommittedBlock* Block = CommittedActors.Find(Landblock))
 	{
-		return Block->bRevealed;
+		return Block->bRevealed && !Block->bNeedsRebuild;
 	}
 	const bool bHasSparseBlock = Artifact && Artifact->FindBlock(Landblock) != nullptr;
 	if (!bHasSparseBlock && !HasCompactBlock(Landblock) && !HasFamilyBlock(Landblock))
@@ -744,15 +823,22 @@ void UAcBiomeDressingDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsPrune);
 		TArray<uint32> Remove;
+		const bool bSpring = Season && Season->GetEffectiveSeason() == EAcSeason::Spring;
+		// During an ease crossing (flowers invisible at weight ~0) spread flower <-> grass swaps across ticks
+		// so resident blocks do not rebuild every HISM LOD tree on one frame (#8198).
+		const bool bPaceFlowers = !bSpring || !Season || Season->GetSpringWeight() < 0.05f;
+		bool bUpdatedFlowersThisTick = false;
 		for (TPair<uint32, FCommittedBlock>& Pair : CommittedActors)
 		{
 			if (!Resident.Contains(Pair.Key))
 			{
 				Remove.Add(Pair.Key);
 			}
-			else if (!Pair.Value.Flowers.IsEmpty())
+			else if (!Pair.Value.Flowers.IsEmpty() && Pair.Value.bFlowering != bSpring &&
+				(!bPaceFlowers || !bUpdatedFlowersThisTick))
 			{
 				UpdateFlowers(Pair.Key, Pair.Value);
+				bUpdatedFlowersThisTick = true;
 			}
 		}
 		for (uint32 Landblock : Remove)
@@ -761,9 +847,16 @@ void UAcBiomeDressingDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		if (PendingBlock && !Resident.Contains(PendingBlock->Landblock))
 		{
-			if (AActor* Actor = PendingBlock->Actor.Get())
+			if (!PendingBlock->bAwaitingResponseRegistration)
 			{
-				RetireBlockActor(*Actor);
+				if (AActor* Actor = PendingBlock->Actor.Get())
+				{
+					RetireBlockActor(*Actor);
+				}
+			}
+			if (PendingBlock->ReplacedBlock)
+			{
+				RetireReplacedBlock(PendingBlock->Landblock, *PendingBlock->ReplacedBlock, true);
 			}
 			PendingBlock.Reset();
 		}
@@ -802,8 +895,11 @@ void UAcBiomeDressingDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		{
 			const bool bHasSparseBlock = Artifact->FindBlock(Landblock) != nullptr;
 			const bool bHasWorldBlock = HasCompactBlock(Landblock) || HasFamilyBlock(Landblock);
-			if (CommittedActors.Num() >= MaximumActiveLandblocks ||
-				CommittedActors.Contains(Landblock) || FailedBlocks.Contains(Landblock) ||
+			const FCommittedBlock* Existing = CommittedActors.Find(Landblock);
+			const bool bReplacingExisting = Existing && Existing->bNeedsRebuild;
+			if ((!bReplacingExisting && CommittedActors.Num() >= MaximumActiveLandblocks) ||
+				(Existing && !Existing->bNeedsRebuild) ||
+				FailedBlocks.Contains(Landblock) ||
 				(!bHasSparseBlock && !bHasWorldBlock))
 			{
 				continue;

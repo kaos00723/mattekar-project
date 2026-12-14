@@ -36,8 +36,12 @@ void AcSpringPetals::FSimulation::Tick(double Now, float Dt, TConstArrayView<FCr
 			Live.Add(Crown.Id);
 		}
 	}
-	// A crown that stopped shedding (unloaded, hidden, out of range, faded) takes its petals and traces with it.
-	Petals.RemoveAllSwap([&Live](const FPetal& Petal) { return !Live.Contains(Petal.CrownId); }, EAllowShrinking::No);
+	// A crown that stopped shedding (unloaded, hidden, out of range, faded) takes its petals and traces with it;
+	// ground-scattered Autumn leaves stay alive until they settle and fade or the simulation disables.
+	Petals.RemoveAllSwap([&Live](const FPetal& Petal)
+	{
+		return Petal.CrownId != GroundScatterCrownId && !Live.Contains(Petal.CrownId);
+	}, EAllowShrinking::No);
 	for (auto It = CrownStates.CreateIterator(); It; ++It)
 	{
 		if (!Live.Contains(It.Key()))
@@ -164,6 +168,138 @@ void AcSpringPetals::FSimulation::Emit(double Now, const FCrown& Crown, FCrownSt
 	}
 }
 
+int32 AcSpringPetals::FSimulation::ShakeCrown(double Now, const FCrown& Crown, int32 MaxBurst,
+	const FVector& PushVelocity, FGroundQuery Ground)
+{
+	const float Strength = FMath::Clamp(Crown.Bloom, 0.0f, 1.0f);
+	if (Strength <= 0.0f || Crown.Shoots.IsEmpty() || MaxBurst <= 0)
+	{
+		return 0;
+	}
+	FCrownState& State = CrownStates.FindOrAdd(Crown.Id);
+	if (Now < State.NextShake)
+	{
+		return 0;
+	}
+	State.NextShake = Now + ShakeCooldownSeconds;
+	const bool bLeaf = Crown.LeafTurn.IsSet();
+	const int32 CapPerCrown = bLeaf ? MaxLeavesPerCrown : MaxFallingPerCrown;
+	const int32 CapTotal = bLeaf ? MaxFallingLeaves : MaxFalling;
+	int32 Falling = 0;
+	int32 FallingHere = 0;
+	for (const FPetal& Petal : Petals)
+	{
+		if (!Petal.bResting)
+		{
+			++Falling;
+			FallingHere += Petal.CrownId == Crown.Id ? 1 : 0;
+		}
+	}
+	const int32 Target = FMath::Max(1, FMath::RoundToInt(MaxBurst * Strength));
+	const int32 Count = FMath::Min3(Target, CapPerCrown - FallingHere, CapTotal - Falling);
+	if (Count <= 0)
+	{
+		return 0;
+	}
+	const bool bHasPush = !PushVelocity.IsNearlyZero();
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		int32 Selected = Random.RandHelper(Crown.Shoots.Num());
+		if (bHasPush)
+		{
+			for (int32 Trial = 1; Trial < 4; ++Trial)
+			{
+				const int32 Other = Random.RandHelper(Crown.Shoots.Num());
+				if (FVector::DotProduct(Crown.Shoots[Other].Location - Crown.Shoots[Selected].Location, PushVelocity) > 0.0)
+				{
+					Selected = Other;
+				}
+			}
+		}
+		const FShoot& Shoot = Crown.Shoots[Selected];
+		FPetal& Petal = Petals.AddDefaulted_GetRef();
+		Petal.CrownId = Crown.Id;
+		Petal.LeafTurn = Crown.LeafTurn;
+		Petal.Location = Shoot.Location;
+		if (!bLeaf)
+		{
+			Petal.Location += FVector(Random.FRandRange(-1.0f, 1.0f), Random.FRandRange(-1.0f, 1.0f),
+				Random.FRandRange(-1.0f, 1.0f)) * ReleaseJitterCm;
+		}
+		const float Angle = Random.FRand() * UE_TWO_PI;
+		const FVector Jitter(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
+		Petal.Drift = (bHasPush ? PushVelocity * Random.FRandRange(0.45f, 0.80f) : FVector::ZeroVector) +
+			Jitter * Random.FRandRange(35.0f, 95.0f);
+		if (bLeaf)
+		{
+			Petal.Drift *= 0.80;
+		}
+		Petal.Velocity = Petal.Drift * 0.60 + FVector(0.0, 0.0, Random.FRandRange(24.0f, 82.0f));
+		Petal.Phase = Shoot.Phase * UE_TWO_PI + Random.FRandRange(0.0f, 1.0f);
+		Petal.SpinRate = Random.FRandRange(2.4f, 5.4f) * (Random.RandHelper(2) == 0 ? -1.0f : 1.0f);
+		if (bLeaf)
+		{
+			Petal.SwingHeading = static_cast<float>(FMath::Atan2(Petal.Drift.Y, Petal.Drift.X)) + UE_HALF_PI +
+				Random.FRandRange(-1.05f, 1.05f);
+		}
+		float GroundZ = 0.0f;
+		Petal.bHasGround = Ground(Petal.Location, GroundZ) && GroundZ < Petal.Location.Z;
+		Petal.GroundZ = GroundZ;
+	}
+	return Count;
+}
+
+int32 AcSpringPetals::FSimulation::ScatterGroundLeaves(const FVector& OriginUe, const FVector& Direction,
+	float RadiusCm, int32 MaxBurst, bool bForceWind, float Turn, FGroundQuery Ground)
+{
+	if (MaxBurst <= 0)
+	{
+		return 0;
+	}
+	int32 Falling = 0;
+	int32 GroundFalling = 0;
+	for (const FPetal& Petal : Petals)
+	{
+		if (!Petal.bResting)
+		{
+			++Falling;
+			GroundFalling += Petal.CrownId == GroundScatterCrownId ? 1 : 0;
+		}
+	}
+	const int32 Count = FMath::Min3(MaxBurst, MaxGroundScatterLeaves - GroundFalling, MaxFallingLeaves - Falling);
+	if (Count <= 0)
+	{
+		return 0;
+	}
+	const FVector2D Flight = FVector2D(Direction.X, Direction.Y).GetSafeNormal();
+	const float ScatterRadius = FMath::Clamp(RadiusCm, 40.0f, 220.0f);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		const float Angle = (UE_TWO_PI * (Index + Random.FRand())) / Count;
+		const FVector2D Radial(FMath::Cos(Angle), FMath::Sin(Angle));
+		const float Distance = ScatterRadius * FMath::Sqrt(Random.FRandRange(0.08f, 0.72f));
+		const FVector2D Outward = (Radial + Flight * (bForceWind ? 0.65f : 0.35f)).GetSafeNormal();
+		const float Speed = bForceWind ? Random.FRandRange(180.0f, 360.0f) : Random.FRandRange(90.0f, 200.0f);
+		const float Lift = bForceWind ? Random.FRandRange(220.0f, 360.0f) : Random.FRandRange(130.0f, 230.0f);
+
+		FPetal& Leaf = Petals.AddDefaulted_GetRef();
+		Leaf.CrownId = GroundScatterCrownId;
+		Leaf.LeafTurn = FMath::Clamp(Turn + Random.FRandRange(-0.12f, 0.12f), 0.0f, 1.0f);
+		Leaf.Location = OriginUe + FVector(Radial.X * Distance, Radial.Y * Distance, Random.FRandRange(8.0f, 22.0f));
+		Leaf.Drift = FVector(Outward.X, Outward.Y, 0.0) * Speed;
+		Leaf.Velocity = Leaf.Drift * 0.75 + FVector(0.0, 0.0, Lift);
+		Leaf.Phase = Random.FRand() * UE_TWO_PI;
+		Leaf.SpinRate = Random.FRandRange(2.8f, 5.8f) * (Random.RandHelper(2) == 0 ? -1.0f : 1.0f);
+		Leaf.SwingHeading = static_cast<float>(FMath::Atan2(Outward.Y, Outward.X)) + UE_HALF_PI +
+			Random.FRandRange(-1.05f, 1.05f);
+		float GroundZ = 0.0f;
+		const FVector Probe = Leaf.Location + FVector(0.0, 0.0, 80.0);
+		Leaf.bHasGround = Ground(Probe, GroundZ) && GroundZ < Probe.Z;
+		Leaf.GroundZ = GroundZ;
+	}
+	return Count;
+}
+
 void AcSpringPetals::FSimulation::Advance(float Dt, const FVector& Wind, FGroundQuery Ground)
 {
 	const float Catch = 1.0f - FMath::Exp(-3.0f * Dt);
@@ -200,7 +336,7 @@ void AcSpringPetals::FSimulation::Advance(float Dt, const FVector& Wind, FGround
 			Petal.Location.Z += 11.0f * (After * After - Before * Before);
 		}
 		Petal.SpinRadians += Petal.SpinRate * Dt;
-		if (Petal.bHasGround && Petal.Location.Z <= Petal.GroundZ + LandingRecheckCm)
+		if (Petal.bHasGround && Petal.Velocity.Z <= 0.0 && Petal.Location.Z <= Petal.GroundZ + LandingRecheckCm)
 		{
 			// The wind has carried it since its release: verify the ground where it is about to land, from just above
 			// it, so it settles only on ground checked at this spot. Ground it loses fades it out in the air.
@@ -216,7 +352,7 @@ void AcSpringPetals::FSimulation::Advance(float Dt, const FVector& Wind, FGround
 				Petal.Age = FMath::Max(Petal.Age, MaxFallSeconds - FallFadeSeconds);
 			}
 		}
-		if (Petal.bHasGround && Petal.Location.Z <= Petal.GroundZ)
+		if (Petal.bHasGround && Petal.Velocity.Z <= 0.0 && Petal.Location.Z <= Petal.GroundZ)
 		{
 			int32 Resting = 0;
 			int32 RestingHere = 0;

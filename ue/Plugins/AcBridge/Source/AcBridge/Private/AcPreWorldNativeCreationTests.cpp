@@ -5,6 +5,7 @@
 #include "AcNativeSessionTypes.h"
 #include "AcPreWorldNativeCreation.h"
 #include "AcPreWorldScreenTestFixture.h"
+#include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -77,7 +78,7 @@ bool FAcPreWorldNativeTemplateRefreshTest::RunTest(const FString& Parameters)
 			if (TestNotNull(*Name, Row))
 			{
 				TestEqual(FString::Printf(TEXT("step %d attribute %d refreshes without another click"), Step, Attribute),
-					Row->GetChoiceText().ToString(), FString::FromInt(Attributes[Template][Attribute]));
+					Row->GetValue(), static_cast<int32>(Attributes[Template][Attribute]));
 			}
 		}
 		TestTrue(TEXT("the applied template settles"), Domain->CreationDraft.IsSettled());
@@ -155,7 +156,23 @@ bool FAcPreWorldNativeHeritageTemplateTest::RunTest(const FString& Parameters)
 
 	FAcPreWorldCreationCatalogState Catalog;
 	FAcPreWorldCreationStateState State;
+	Creator.BuildCatalog();
 	Creator.CopyPresentation(Catalog, State);
+	// #8259: template 0 is retail's Custom choice; a heritage with only one template keeps its DAT name.
+	const auto TemplateLabel = [&Catalog](uint32 HeritageKey, uint32 Index)
+	{
+		for (const FAcPreWorldCreationOptionState& Option : Catalog.Options)
+		{
+			if (Option.Kind == AC_PREWORLD_CREATION_OPTION_TEMPLATE && Option.HeritageKey == HeritageKey &&
+				Option.NativeIndex == Index)
+			{
+				return Option.Label;
+			}
+		}
+		return FString(TEXT("<missing>"));
+	};
+	TestEqual(TEXT("a heritage's first profession is offered as Custom"), TemplateLabel(1, 0), FString(TEXT("Custom")));
+	TestEqual(TEXT("the Olthoi's only profession keeps its name"), TemplateLabel(12, 0), FString(TEXT("Ripper")));
 	Proposal = State.Echo;
 	const uint32 MovedAttributes[] = {10, 100, 100, 100, 10, 10};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(MovedAttributes); ++Index)
@@ -218,6 +235,131 @@ bool FAcPreWorldNativeHeritageTemplateTest::RunTest(const FString& Parameters)
 	Proposal.template_index = -1;
 	TestTrue(TEXT("an unavailable expansion town still refits"), Creator.Apply(Proposal, true));
 	TestEqual(TEXT("Sanamar remains unavailable without the expansion"), Creator.Choice.StartingArea, 0u);
+	return true;
+}
+
+// #8259: an attribute is a number the player can type or hold an arrow on, not a choice clicked a point at a
+// time. A typed value goes as far as the credits and 10..100 let it; Randomize is offered only on Appearance.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreWorldTypedAttributeTest,
+	"Mattekar.UI.PreWorld.TypedAttributeAndRandomizePage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPreWorldTypedAttributeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldScreen* Screen = MakeScreen(*this, Viewport);
+	if (!Screen)
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Screen->RemoveFromParent(); };
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	OpenCreation(*Domain->GetModel(), 20u);
+	FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+	Screen->SetPreWorldDomain(Domain);
+
+	for (int32 Page = 0; Page < 6; ++Page)
+	{
+		Click(*Screen, PageButtons[Page]);
+		TestEqual(FString::Printf(TEXT("Randomize is shown on page %d only if it is Appearance"), Page),
+			IsShown(*Screen, TEXT("CreationRandomize")), Page == 3);
+	}
+
+	Click(*Screen, PageButtons[1]);
+	UAcUiStepper* Endurance = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute1"));
+	if (!TestNotNull(TEXT("the Profession page shows the attribute"), Endurance))
+	{
+		return false;
+	}
+	TestEqual(TEXT("an attribute is a number to type"), Endurance->GetMode(), EAcUiStepperMode::Numeric);
+	TestTrue(TEXT("whose arrows repeat while held"), Endurance->IsRepeatOnHold());
+	TestEqual(TEXT("it shows the value"), Endurance->GetValue(), 30);
+	TestEqual(TEXT("and goes no higher than the credits left allow"), Endurance->GetMaximum(), 50);
+	TestEqual(TEXT("nor lower than 10"), Endurance->GetMinimum(), 10);
+	const UAcUiStepper* Heritage = nullptr;
+	Click(*Screen, PageButtons[0]);
+	Heritage = Find<UAcUiStepper>(*Screen, TEXT("CreationHeritage"));
+	TestTrue(TEXT("a choice stays a choice, with no repeat"),
+		Heritage && Heritage->GetMode() == EAcUiStepperMode::Choice && !Heritage->IsRepeatOnHold());
+	Click(*Screen, PageButtons[1]);
+	Endurance = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute1"));
+	if (!Endurance)
+	{
+		return false;
+	}
+
+	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 95);
+	TestEqual(TEXT("a typed value past the credits spends them all"),
+		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 50);
+	TestEqual(TEXT("and the field shows where it went"), Endurance->GetValue(), 50);
+	TestEqual(TEXT("with nothing left"), Domain->GetPresentedRemainingAttributeCredits(), 0);
+	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 3);
+	TestEqual(TEXT("a typed value under 10 is 10"), static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 10);
+	TestEqual(TEXT("and refunds the rest"), Domain->GetPresentedRemainingAttributeCredits(), 40);
+	TestEqual(TEXT("which raises its own ceiling"), Endurance->GetMaximum(), 50);
+	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 24);
+	TestEqual(TEXT("a typed value in range is taken as typed"),
+		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 24);
+
+	// The slider beside it, as retail's attribute sliders: the whole 10..100, a drag held to the credits.
+	UAcUiSlider* Slider = Find<UAcUiSlider>(*Screen, TEXT("CreationAttribute1Slider"));
+	if (!TestNotNull(TEXT("each attribute has a slider"), Slider))
+	{
+		return false;
+	}
+	TestTrue(TEXT("over 10 to 100"), Slider->GetMinValue() == 10.0f && Slider->GetMaxValue() == 100.0f);
+	TestEqual(TEXT("at the attribute's value"), FMath::RoundToInt(Slider->GetValue()), 24);
+	const auto Drag = [Slider](float Value)
+	{
+		Slider->SetValue(Value);
+		Slider->OnValueChanged.Broadcast(Value);
+	};
+	Drag(30.0f);
+	TestEqual(TEXT("a drag moves the attribute"), static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 30);
+	Drag(90.0f);
+	TestEqual(TEXT("a drag past the credits stops where they run out"),
+		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 50);
+	TestEqual(TEXT("and the slider shows it there"), FMath::RoundToInt(Slider->GetValue()), 50);
+	Drag(70.0f);
+	TestEqual(TEXT("with nothing left, a drag up changes nothing"),
+		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 50);
+	TestEqual(TEXT("and the slider goes back"), FMath::RoundToInt(Slider->GetValue()), 50);
+	TestEqual(TEXT("as does the number"), Endurance->GetValue(), 50);
+	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 45);
+	TestEqual(TEXT("the next change is measured from what is shown"),
+		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), 45);
+
+	// While a heritage refit settles, its refit decides the attributes: a typed value or a drag is not taken and goes back
+	// (the draft would keep it as a difference from a value about to move, not as the number asked).
+	Click(*Screen, PageButtons[0]);
+	Screen->AdjustCreationField(EAcPreWorldCreationField::Heritage, 0, 1);
+	Click(*Screen, PageButtons[1]);
+	Endurance = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute1"));
+	if (!Endurance)
+	{
+		return false;
+	}
+	TestTrue(TEXT("the heritage refit is pending"), Domain->IsCreationIdentityPending());
+	const int32 BeforeRefit = static_cast<int32>(Domain->GetPresentedCreation().attributes[1]);
+	TestEqual(TEXT("the field shows the presented value"), Endurance->GetValue(), BeforeRefit);
+	// As the player types it: the field shows the number, then says it changed.
+	Endurance->SetValue(BeforeRefit - 5);
+	Endurance->OnStepperValueChanged().Broadcast(*Endurance, BeforeRefit - 5);
+	TestEqual(TEXT("a value typed during the refit is not taken"),
+		static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), BeforeRefit);
+	TestEqual(TEXT("and the field goes back"), Endurance->GetValue(), BeforeRefit);
+	UAcUiSlider* RefitSlider = Find<UAcUiSlider>(*Screen, TEXT("CreationAttribute1Slider"));
+	if (!TestNotNull(TEXT("the slider is still shown"), RefitSlider))
+	{
+		return false;
+	}
+	RefitSlider->SetValue(static_cast<float>(BeforeRefit + 5));
+	RefitSlider->OnValueChanged.Broadcast(static_cast<float>(BeforeRefit + 5));
+	TestEqual(TEXT("nor is a drag"), static_cast<int32>(Domain->GetPresentedCreation().attributes[1]), BeforeRefit);
+	TestEqual(TEXT("whose slider goes back"), FMath::RoundToInt(RefitSlider->GetValue()), BeforeRefit);
 	return true;
 }
 

@@ -154,6 +154,12 @@ void UAcSurfaceResponseDomain::Initialize(UAcBridgeSubsystem& Owner)
 	TerrainSnowHistoryFallIntegral.Init(0.0, 65536);
 	TerrainSnowHistoryDryIntegral.Init(0.0, 65536);
 	bSurfaceDetailEnabled = UMattekarPlayerSettings::Get()->GetSurfaceDetailEnabled();
+#if WITH_EDITOR
+	bSnowStartupScrubCompleted = false;
+#else
+	// Cooked builds ship precompiled shaders, so they never need the editor startup scrub hold.
+	bSnowStartupScrubCompleted = true;
+#endif
 	UpdateContactDemand(false);
 }
 
@@ -198,6 +204,7 @@ void UAcSurfaceResponseDomain::Deinitialize()
 	SnowGate = nullptr;
 	SnowHistorySeed = nullptr;
 	SnowUpdateMID = nullptr;
+	bSnowStartupScrubCompleted = false;
 	SnowGateCpu.Reset();
 	TerrainSnowDepthHistory.Reset();
 	TerrainSnowHistoryTotalIntegral.Reset();
@@ -334,7 +341,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 		}
 		WinterFootprints->Update(*Ctx.World, *Streamer, *Contacts,
 			Presentation.PlayerUeLocation + FVector(Ctx.World->OriginLocation),
-			TerrainSnowTotalIntegral, Season->GetWinterWeight());
+			TerrainSnowTotalIntegral, Season->GetWinterWeight(), WorldPresentation.bInEnvCell);
 	}
 	else if (WinterFootprints)
 	{
@@ -353,6 +360,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 			SnowStartupScrubRemaining -= FMath::Max(Dt, 0.0f);
 			if (SnowStartupScrubRemaining <= 0.0f)
 			{
+				bSnowStartupScrubCompleted = true;
 				UKismetRenderingLibrary::ClearRenderTarget2D(Ctx.World, SnowDepthA, FLinearColor::Black);
 				UKismetRenderingLibrary::ClearRenderTarget2D(Ctx.World, SnowDepthB, FLinearColor::Black);
 			}
@@ -522,6 +530,18 @@ void UAcSurfaceResponseDomain::UpdatePlayerSnowContacts(
 	PlayerSnowTrailEndL = FLinearColor::Transparent;
 	PlayerSnowTrailStartR = FLinearColor::Transparent;
 	PlayerSnowTrailEndR = FLinearColor::Transparent;
+	const bool bPlayerIndoors = Ctx.WorldPresentation().bInEnvCell ||
+		(Streamer && Ctx.PresentationFrame().bHavePlayerPose &&
+		 Streamer->IsInAnyEnvCell(Ctx.PresentationFrame().PlayerUeLocation));
+	if (bPlayerIndoors)
+	{
+		PendingPlayerFootContacts.Reset();
+		LastSnowContactSourceEpoch = {};
+		LastSnowContactGeneration = 0;
+		bHaveLastCommittedTrackL = false;
+		bHaveLastCommittedTrackR = false;
+		return;
+	}
 	const FAcEnvironmentContactFrame* ContactFrame = EnvironmentInteraction
 		? &EnvironmentInteraction->GetContactFrame() : nullptr;
 	if (bUltra && bSnowSimulationActive && Ctx.PresentationFrame().bHavePlayerPose &&
@@ -559,12 +579,29 @@ void UAcSurfaceResponseDomain::UpdatePlayerSnowContacts(
 			const bool bRightContact = RightContact->FootAbsoluteCm.Z <=
 				LowestFootZ + FootContactHeightToleranceCm;
 			const float ClearanceRadiusCm = CurrentFootClearanceRadiusCm();
+			const double PlayerZ = Ctx.PresentationFrame().PlayerUeLocation.Z;
+			const auto IsPointInEnvCell = [&](const FVector2D& Point) -> bool
+			{
+				return Streamer && Streamer->IsInAnyEnvCell(FVector(Point.X - Origin.X, Point.Y - Origin.Y, PlayerZ));
+			};
+			const auto DoesSegmentHitEnvCell = [&](const FVector2D& A, const FVector2D& B) -> bool
+			{
+				return Streamer && Streamer->DoesSegmentIntersectAnyEnvCell(
+					FVector(A.X - Origin.X, A.Y - Origin.Y, PlayerZ),
+					FVector(B.X - Origin.X, B.Y - Origin.Y, PlayerZ));
+			};
 			// Both animated lower legs temporarily displace the live shell. Ground-contact gating is
 			// retained below for durable tracks, so an airborne foot does not leave a footprint.
-			PlayerSnowFootL = FLinearColor(LeftFoot.X, LeftFoot.Y, ClearanceRadiusCm, 1.0f);
-			PlayerSnowFootR = FLinearColor(RightFoot.X, RightFoot.Y, ClearanceRadiusCm, 1.0f);
-			PlayerSnowKneeL = FLinearColor(LeftKnee.X, LeftKnee.Y, 0.0f, 1.0f);
-			PlayerSnowKneeR = FLinearColor(RightKnee.X, RightKnee.Y, 0.0f, 1.0f);
+			if (!IsPointInEnvCell(LeftFoot))
+			{
+				PlayerSnowFootL = FLinearColor(LeftFoot.X, LeftFoot.Y, ClearanceRadiusCm, 1.0f);
+				PlayerSnowKneeL = FLinearColor(LeftKnee.X, LeftKnee.Y, 0.0f, 1.0f);
+			}
+			if (!IsPointInEnvCell(RightFoot))
+			{
+				PlayerSnowFootR = FLinearColor(RightFoot.X, RightFoot.Y, ClearanceRadiusCm, 1.0f);
+				PlayerSnowKneeR = FLinearColor(RightKnee.X, RightKnee.Y, 0.0f, 1.0f);
+			}
 			// Deep snow is plowed by the character's passage, but animated knee midpoints oscillate
 			// through the gait and turn that passage into a heading-dependent sawtooth. Ground contact
 			// still comes from the evaluated feet; only the deep-snow stamp position converges on the
@@ -573,15 +610,23 @@ void UAcSurfaceResponseDomain::UpdatePlayerSnowContacts(
 			const float TrackCenterBlend = CurrentTrackCenterBlend();
 			const FVector2D LeftTrack = FMath::Lerp(LeftFoot, PassageCenter, TrackCenterBlend);
 			const FVector2D RightTrack = FMath::Lerp(RightFoot, PassageCenter, TrackCenterBlend);
-			if (bLeftContact)
+			if (bLeftContact && !IsPointInEnvCell(LeftTrack))
 			{
-				const FVector2D Start = bHaveLastCommittedTrackL ? LastCommittedTrackL : LeftTrack;
+				FVector2D Start = bHaveLastCommittedTrackL ? LastCommittedTrackL : LeftTrack;
+				if (bHaveLastCommittedTrackL && DoesSegmentHitEnvCell(Start, LeftTrack))
+				{
+					Start = LeftTrack;
+				}
 				PlayerSnowTrailStartL = FLinearColor(Start.X, Start.Y, AcSurfaceResponsePrivate::FootTrackRadiusCm, 1.0f);
 				PlayerSnowTrailEndL = FLinearColor(LeftTrack.X, LeftTrack.Y, 0.0f, 1.0f);
 			}
-			if (bRightContact)
+			if (bRightContact && !IsPointInEnvCell(RightTrack))
 			{
-				const FVector2D Start = bHaveLastCommittedTrackR ? LastCommittedTrackR : RightTrack;
+				FVector2D Start = bHaveLastCommittedTrackR ? LastCommittedTrackR : RightTrack;
+				if (bHaveLastCommittedTrackR && DoesSegmentHitEnvCell(Start, RightTrack))
+				{
+					Start = RightTrack;
+				}
 				PlayerSnowTrailStartR = FLinearColor(Start.X, Start.Y, AcSurfaceResponsePrivate::FootTrackRadiusCm, 1.0f);
 				PlayerSnowTrailEndR = FLinearColor(RightTrack.X, RightTrack.Y, 0.0f, 1.0f);
 			}
@@ -632,6 +677,11 @@ void UAcSurfaceResponseDomain::UpdatePlayerSnowContacts(
 				{
 					const float Alpha = bSweep ? static_cast<float>(SampleIndex) / SampleCount : 1.0f;
 					const FVector2D Sample = FMath::Lerp(PreviousFoot, Foot, Alpha);
+					if (Streamer && Streamer->IsInAnyEnvCell(FVector(
+						Sample.X - Origin.X, Sample.Y - Origin.Y, Ctx.PresentationFrame().PlayerUeLocation.Z)))
+					{
+						continue;
+					}
 					bool bDuplicate = false;
 					for (int32 Index = PendingPlayerFootContacts.Num() - 1; Index >= 0; --Index)
 					{

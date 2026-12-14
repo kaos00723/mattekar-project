@@ -28,20 +28,51 @@ def retain_roof_surfaces():
     """Run after reimporting the kits. Keep only faces the underlying shell cannot approximate."""
     require_no_play_session('Retaining winter roof surfaces')
     root = '/Game/Mattekar/Rendition/Holtburg/'
-    meshes = ['Tavern/SM_Roof', 'Fixtures/SM_Well']
-    meshes += ['Fixtures/Props/SM_railing_' + part + '_oak' for part in ('open_rail', 'post', 'end_panel')]
-    meshes += ['Fixtures/Props/SM_alchemy_forge_' + part for part in ('wood', 'stone', 'crucible')]
+    sho = '/Game/Mattekar/Rendition/WorldArt/Sho/'
+    meshes = [
+        root + 'Tavern/SM_Roof',
+        root + 'Fixtures/SM_Well',
+        root + 'Town/GeneralStore/SM_roof',
+        root + 'Town/TraderShack/SM_roof',
+        '/Game/Mattekar/Rendition/WorldArt/DryreachCottage/SM_01001050',
+        '/Game/Mattekar/Rendition/WorldArt/LytelthorpeLogCottage/SM_010017FE',
+        sho + 'Smith/SM_exterior',
+        sho + 'Inn/SM_exterior',
+        sho + 'Trader/SM_exterior',
+        sho + 'Archmage/SM_exterior',
+        sho + 'Fletcher/SM_exterior',
+        sho + 'Scribe/SM_exterior',
+        sho + 'BlackSwan/SM_roof',
+        sho + 'Jeweler/SM_roof',
+        sho + 'Grocer/SM_roof_lower',
+        sho + 'Grocer/SM_roof_upper',
+        sho + 'Grocer/Shingled/SM_exterior',
+        sho + 'Tower/SM_roof_lower',
+        sho + 'Tower/SM_roof_upper',
+        sho + 'Arcanum/SM_roof_shop',
+        sho + 'Arcanum/SM_roof_tower',
+        sho + 'Arcanum/SM_roof_lantern',
+        sho + 'Arcanum/SM_roof_bay',
+        sho + 'ArcanumB/SM_roof_shop',
+        sho + 'ArcanumB/SM_roof_lantern',
+        sho + 'ArcanumC/SM_roof_shop',
+        sho + 'ArcanumC/SM_roof_lantern',
+        sho + 'ArcanumC/SM_roof_porch',
+        sho + 'Gates/SM_architecture',
+    ]
+    meshes += [root + 'Fixtures/Props/SM_railing_' + part + '_oak' for part in ('open_rail', 'post', 'end_panel')]
+    meshes += [root + 'Fixtures/Props/SM_alchemy_forge_' + part for part in ('wood', 'stone', 'crucible')]
     for prefix in ('Grocer/SM_', 'Town/Remaster/SM_Barn', 'Town/Remaster/SM_Fletcher', 'Town/Remaster/SM_Mage'):
-        meshes += [prefix + 'Thatch_' + side for side in ('east', 'west')]
-    for name in meshes:
-        mesh = unreal.load_asset(root + name)
+        meshes += [root + prefix + 'Thatch_' + side for side in ('east', 'west')]
+    for path in meshes:
+        mesh = unreal.load_asset(path)
         if not isinstance(mesh, unreal.StaticMesh):
-            raise RuntimeError('Missing winter roof surface ' + name)
+            raise RuntimeError('Missing winter roof surface ' + path)
         if not mesh.get_editor_property('allow_cpu_access'):
             mesh.set_editor_property('allow_cpu_access', True)
             if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
-                raise RuntimeError('Could not retain ' + name)
-            print('WINTER_ROOF_RETAINED', name)
+                raise RuntimeError('Could not retain ' + path)
+            print('WINTER_ROOF_RETAINED', path)
 
 
 COLOR_HLSL = """

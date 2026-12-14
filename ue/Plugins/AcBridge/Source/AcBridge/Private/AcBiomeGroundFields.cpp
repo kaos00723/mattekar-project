@@ -80,6 +80,7 @@ TSharedPtr<const FAcBiomeGroundFields, ESPMode::ThreadSafe> FAcBiomeGroundFields
 	const uint8* PayloadDigest = Data + 52;
 
 	TSharedRef<FAcBiomeGroundFields, ESPMode::ThreadSafe> Fields = MakeShared<FAcBiomeGroundFields, ESPMode::ThreadSafe>();
+	FMemory::Memcpy(Fields->PayloadDigest.GetData(), PayloadDigest, Fields->PayloadDigest.Num());
 	TArray<TConstArrayView<uint8>> ChannelEntries;
 	int64 Offset = HeaderBytes;
 	for (int32 Index = 0; Index < ChannelCount; ++Index)
@@ -214,6 +215,11 @@ TSharedPtr<const FAcBiomeGroundFields, ESPMode::ThreadSafe> FAcBiomeGroundFields
 		return nullptr;
 	}
 	return Fields;
+}
+
+bool FAcBiomeGroundFields::HasSamePayload(const FAcBiomeGroundFields& Other) const
+{
+	return FMemory::Memcmp(PayloadDigest.GetData(), Other.PayloadDigest.GetData(), PayloadDigest.Num()) == 0;
 }
 
 FString FAcBiomeGroundFields::TierFile(const FString& ContentRoot)

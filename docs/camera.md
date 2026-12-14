@@ -45,7 +45,9 @@ client's character heading.
 - When collision or manual zoom brings the camera inside 220 cm of its pivot, the local
   character dissolves so head and armor do not obscure the view, reaching the maximum
   fade at 140 cm (covering the 120 cm closest zoom even with a shoulder offset). Once the
-  camera clears the zone the opaque materials are restored immediately.
+  camera clears the zone the opaque materials are restored immediately. A wall that pushes the
+  camera on into the head (inside 100 cm) hides the character completely by 50 cm, so no ghost
+  of the near face, ears or helm fills the view (#8286).
   `ac.CameraFadeStartCm`, `ac.CameraFadeEndCm`, and `ac.CameraFadeMax` tune it. Camera
   fade combines with script-authored portal/recall dissolves, so it cannot reveal a
   character an AC effect is hiding. The fade draws the character's nearest surface as smooth

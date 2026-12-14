@@ -1043,6 +1043,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		// Single-sided AC building shells must occlude from both sides or interior/buried
 		// authored lights shine through them (see the EnvCell spawn note).
 		Mesh->bCastShadowAsTwoSided = true;
+		if (!bOutdoor) { Mesh->SetReceivesDecals(false); }
 		AcWorldStreamerPrivate::TagSourceModel(*Mesh, P.ModelId);
 		if (bDatPlacement)
 		{
@@ -1059,6 +1060,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		UAcDefaultAnimatedSceneryComponent* Animated = PresentDefaultAnimation(*Mesh, P.ModelId);
 		UMeshComponent& Presented = Animated != nullptr
 			? static_cast<UMeshComponent&>(*Animated) : static_cast<UMeshComponent&>(*Mesh);
+		if (!bOutdoor) { Presented.SetReceivesDecals(false); }
 		ApplySurfaceWeatherMaterials(&Presented, LandblockWord);
 		if (Animated == nullptr)
 		{

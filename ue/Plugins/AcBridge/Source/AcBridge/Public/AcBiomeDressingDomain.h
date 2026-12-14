@@ -261,6 +261,8 @@ private:
 	/** Issue #1604: splits dense swaying groups into wind cells within the component limit. */
 	static void SplitDenseGroupsIntoWindCells(TArray<FGroupPlan>& Groups, int32 ComponentLimit);
 
+	struct FCommittedBlock;
+
 	struct FPendingBlock
 	{
 		struct FMesoInstance
@@ -271,8 +273,12 @@ private:
 			FTransform VisibleTransform = FTransform::Identity;
 		};
 
+		~FPendingBlock();
+
 		uint32 Landblock = 0;
 		TWeakObjectPtr<AActor> Actor;
+		/** Old visible block kept intact until the replacement reveals, and restored if the swap fails (#8219). */
+		TUniquePtr<FCommittedBlock> ReplacedBlock;
 		TArray<FGroupPlan> Groups;
 		TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Components;
 		TArray<FMesoInstance> MesoInstances;
@@ -371,6 +377,7 @@ private:
 		int32 ComponentCount = 0;
 		int32 InstanceCount = 0;
 		bool bRevealed = false;
+		bool bNeedsRebuild = false;
 		bool bMesoVisible = false;
 		bool bMesoRegistrationPending = false;
 	};
@@ -421,8 +428,11 @@ private:
 	void ResetMesoState();
 	void RebuildCertifiedMotionMeshes();
 	void DestroyBlock(uint32 Landblock, bool bDeferDestruction = false);
+	void RetireReplacedBlock(uint32 Landblock, FCommittedBlock& Replaced, bool bDeferDestruction);
+	void RestoreReplacedBlock(uint32 Landblock, TUniquePtr<FCommittedBlock>& Replaced);
 	void RetireBlockActor(AActor& Actor);
 	void DrainRetiredBlocks(bool bUnbounded);
+	void MarkResidentBlocksForRebuild();
 	void DestroyAll();
 	/** Short-grass materials and their authored BiomeColorTint. Upright blades take the low moon
 	 *  face-on with no self-shadow, so they read day-bright at night; ac.NightGrassBrightness

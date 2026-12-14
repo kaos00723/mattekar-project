@@ -48,8 +48,9 @@ static TAutoConsoleVariable<int32> CVarSeasonsForceSpring(
 
 static TAutoConsoleVariable<int32> CVarSeasonsForceAutumn(
 	TEXT("ac.Seasons.ForceAutumn"), -1,
-	TEXT("Preview Autumn while the schedule still presents Default for it. -1 follows the setting, 0 forces ")
-	TEXT("Default, 1 overrides ForceSpring, ForceWinter and World Art. Availability and Original View still win."),
+	TEXT("Lookdev override of the effective season: -1 follows the setting, 0 forces Default, 1 forces Autumn ")
+	TEXT("(takes precedence over ac.Seasons.ForceSpring and ac.Seasons.ForceWinter; ac.Seasons.Available 0 and ")
+	TEXT("Original View still present Default)."),
 	ECVF_Default);
 
 static TAutoConsoleVariable<float> CVarSeasonsGrade(
@@ -127,10 +128,10 @@ EAcSeason AcSeason::Resolve(const FAcSeasonInputs& Inputs)
 	return Inputs.bRemasteredWorldArt ? Inputs.Setting : EAcSeason::Default;
 }
 
-bool AcSeason::CanShowWinter(const FAcSeasonInputs& Inputs)
+bool AcSeason::ShouldPreloadAssets(const FAcSeasonInputs& Inputs)
 {
 	// Original View is not gated: leaving it returns the chosen season on the same frame.
-	return Inputs.bAvailable && (Inputs.bRemasteredWorldArt || Inputs.ForceWinter > 0);
+	return Inputs.bAvailable && (Inputs.bRemasteredWorldArt || Inputs.ForceWinter > 0 || Inputs.ForceAutumn > 0);
 }
 
 bool AcSeason::ApplyAvailabilityDefault(IConsoleVariable& Variable, const FString& Channel, bool bIsEditor)
@@ -181,9 +182,29 @@ void UAcSeasonDomain::Deinitialize()
 	Subsystem = nullptr;
 	AssetLibrary = nullptr;
 	LegacyView = nullptr;
-	WinterPreload.Reset();
+	SeasonPreload.Reset();
+	SpringPreload.Reset();
 	WrittenCollection.Reset();
 	bDriverWritten = false;
+}
+
+void UAcSeasonDomain::UpdatePreloads()
+{
+	if (!SeasonPreload.IsRequested() && AcSeason::ShouldPreloadAssets(LastInputs))
+	{
+		SeasonPreload.Request(AcSeasonAssets::PreloadPaths());
+	}
+	// Stream Spring's meshes while Spring is targeted (including the outgoing half of a Winter or Autumn -> Spring
+	// handoff) so the Default -> Spring crossing finds them resident; release once Spring is neither targeted nor active.
+	const bool bNeedSpring = TargetSeason == EAcSeason::Spring || EffectiveSeason == EAcSeason::Spring;
+	if (bNeedSpring && !SpringPreload.IsRequested())
+	{
+		SpringPreload.Request(AcSeasonAssets::SpringPreloadPaths());
+	}
+	else if (!bNeedSpring && SpringPreload.IsRequested())
+	{
+		SpringPreload.Reset();
+	}
 }
 
 void UAcSeasonDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
@@ -194,12 +215,9 @@ void UAcSeasonDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		GameTime = Time;
 	}
 	RefreshInputs();
-	if (!WinterPreload.IsRequested() && AcSeason::CanShowWinter(LastInputs))
-	{
-		WinterPreload.Request(AcSeasonAssets::WinterPreloadPaths());
-	}
 	// Out of a world nobody watches the ease, so an unfinished one completes at once.
 	AdvanceEase(bEaseArmed ? Dt : 1.0e6f);
+	UpdatePreloads();
 	WriteMaterialDriver();
 	UpdatePlayerWinterShelter(Ctx, Dt);
 }
@@ -225,16 +243,17 @@ float UAcSeasonDomain::GetTerrainCoverAffinity(uint8 TerrainType) const
 	return EffectiveSeason == EAcSeason::Winter ? AcSeasonTerrainCover::Winter(TerrainType) : 0.0f;
 }
 
-FAcSeasonLightingOverlay UAcSeasonDomain::GetLightingOverlay(float RainIntensity) const
+FAcSeasonLightingOverlay UAcSeasonDomain::GetLightingOverlay(float RainIntensity, float VerticalSun) const
 {
 	FAcSeasonLightingOverlay Overlay;
 	const float Strength = FMath::Clamp(CVarSeasonsGrade.GetValueOnGameThread(), 0.0f, 1.0f);
 	const float Spring = GetSpringWeight() * Strength;
 	if (Spring > 0.0f)
 	{
-		// Wet turf reflects the cool sky. Ease back the extra fill with the
-		// weather domain's settled exterior rain, including through doorways.
-		const float Fill = Spring * (1.0f - 0.65f * FMath::Clamp(RainIntensity, 0.0f, 1.0f));
+		// The night blend is still zero at dusk. Fade the cool canopy fill
+		// with the sun falling on level ground (about 0.13 at dusk, 0.77 at noon).
+		const float Daylight = FMath::SmoothStep(0.16f, 0.54f, VerticalSun);
+		const float Fill = Spring * Daylight * (1.0f - 0.65f * FMath::Clamp(RainIntensity, 0.0f, 1.0f));
 		Overlay.AmbientTint = FMath::Lerp(FLinearColor::White, SpringAmbientTint, Fill);
 		Overlay.AmbientScale = FMath::Lerp(1.0f, SpringAmbientScale, Fill);
 		return Overlay;

@@ -326,6 +326,7 @@ FAcBiomeCompactCoverageArtifact::Parse(TConstArrayView<uint8> Bytes, FString& Ou
 	Result->SourceIdentity = Header.SourceDigest;
 	Result->SceneryIdentity = Header.SceneryDigest;
 	Result->TerrainIdentity = Header.TerrainDigest;
+	Result->PayloadDigest = Header.PayloadDigest;
 	if (!Result->ReadDirectory(Data + AcbcHeaderBytes, Header, OutError))
 	{
 		return nullptr;
@@ -414,6 +415,7 @@ FAcBiomeCompactCoverageArtifact::Open(
 	Result->SourceIdentity = Header.SourceDigest;
 	Result->SceneryIdentity = Header.SceneryDigest;
 	Result->TerrainIdentity = Header.TerrainDigest;
+	Result->PayloadDigest = Header.PayloadDigest;
 	if (!Result->ReadDirectory(DirectoryBytes.GetData(), Header, OutError))
 	{
 		return nullptr;
@@ -583,7 +585,9 @@ FAcBiomeCompactCoverageArtifact::OpenTier(const FString& Directory, FString& Out
 		}
 		FChunk Chunk;
 		Chunk.Path = Directory / Name;
-		Chunk.Bytes = static_cast<uint64>(FMath::Max<int64>(0, FileManager.FileSize(*Chunk.Path)));
+		const FFileStatData Stat = FileManager.GetStatData(*Chunk.Path);
+		Chunk.Bytes = static_cast<uint64>(FMath::Max<int64>(0, Stat.FileSize));
+		Chunk.ModificationTime = Stat.ModificationTime;
 		Chunk.OriginWord = Origin;
 		Result->Chunks.Add(Origin, MoveTemp(Chunk));
 	}
@@ -598,6 +602,47 @@ FAcBiomeCompactCoverageArtifact::OpenTier(const FString& Directory, FString& Out
 	Result->OriginWord = 0;
 	Result->RegionSide = static_cast<uint16>(WorldSide);
 	return Result;
+}
+
+bool FAcBiomeCompactCoverageArtifact::HasSameDescriptor(
+	const FAcBiomeCompactCoverageArtifact& Other) const
+{
+	if (this == &Other)
+	{
+		return true;
+	}
+	if (IsTier() != Other.IsTier())
+	{
+		return false;
+	}
+	if (IsTier())
+	{
+		if (TierChunkSide != Other.TierChunkSide || Chunks.Num() != Other.Chunks.Num())
+		{
+			return false;
+		}
+		for (const TPair<uint32, FChunk>& Pair : Chunks)
+		{
+			const FChunk* OtherChunk = Other.Chunks.Find(Pair.Key);
+			if (!OtherChunk || OtherChunk->Path != Pair.Value.Path ||
+				OtherChunk->Bytes != Pair.Value.Bytes ||
+				OtherChunk->ModificationTime != Pair.Value.ModificationTime)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	return OriginWord == Other.OriginWord &&
+		RegionSide == Other.RegionSide &&
+		FileBytes == Other.FileBytes &&
+		Directory.Num() == Other.Directory.Num() &&
+		CompleteBlockCount == Other.CompleteBlockCount &&
+		PlacementCount == Other.PlacementCount &&
+		SourceIdentity == Other.SourceIdentity &&
+		SceneryIdentity == Other.SceneryIdentity &&
+		TerrainIdentity == Other.TerrainIdentity &&
+		PayloadDigest == Other.PayloadDigest;
 }
 
 const FAcBiomeCompactCoverageArtifact* FAcBiomeCompactCoverageArtifact::ResolveChunk(

@@ -57,8 +57,12 @@ void FAcPreWorldNativeCreation::BuildCatalog()
 			AC_PREWORLD_CREATION_OPTION_FLAG_VALUE0_VALID | AC_PREWORLD_CREATION_OPTION_FLAG_VALUE1_VALID;
 		for (uint32 Index = 0; Index < Heritage.Templates.size(); ++Index)
 		{
+			// #8259: template 0 is retail's Custom choice. The DAT names it after the title a custom
+			// build gets ("Adventurer"), but retail's Profession page offers it as Custom beside the
+			// presets. A heritage with one template (the Olthoi) keeps the DAT's name.
+			const bool bCustom = Index == 0 && Heritage.Templates.size() > 1;
 			FAcPreWorldCreationOptionState& Template = Add(AC_PREWORLD_CREATION_OPTION_TEMPLATE, Index,
-				HeritageId, 0, CreationLabel(Heritage.Templates[Index].Name));
+				HeritageId, 0, bCustom ? FString(TEXT("Custom")) : CreationLabel(Heritage.Templates[Index].Name));
 			Template.DataId0 = Heritage.Templates[Index].IconId;
 			Template.Flags |= AC_PREWORLD_CREATION_OPTION_FLAG_DATA_ID0_VALID;
 		}

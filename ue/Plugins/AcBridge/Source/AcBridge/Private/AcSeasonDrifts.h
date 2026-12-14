@@ -29,8 +29,11 @@ class UAcSeasonDrifts final : public UObject
 public:
 	void Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EAcSeason Season);
 	void RegisterFixture(AActor& Fixture);
+	/** Invalidate Winter drift cells overlapping a newly realized EnvCell shell so interior floors stay clear (#8228). */
+	void NotifyEnvCellBuilt(AActor& Shell);
 	void Reset();
 	float LeafScuffLevel(const FVector& Feet, float Visible) const;
+	float LeafLitterLevel(const FVector& GroundUe, float RadiusCm, float Visible, float& OutTurn) const;
 
 private:
 #if WITH_DEV_AUTOMATION_TESTS
@@ -43,6 +46,7 @@ private:
 		int32 Triangles = 0;
 		uint64 Request = 0;
 		uint8 LeafSources = 0;
+		bool bBudgetDeferred = false;
 		TArray<AcAutumnLeafMesh::FContact> LeafContacts;
 	};
 
@@ -65,8 +69,10 @@ private:
 	uint64 NextRequest = 1;
 	uint64 ResidencyRevision = 0;
 	int32 Triangles = 0;
+	int32 LastActiveBudget = 0;
 	int32 InFlight = 0;
 	float WearStrength = 1.0f;
+	bool bBudgetFreed = false;
 	bool bTriedMaterial = false;
 	bool bRelief = false;
 };

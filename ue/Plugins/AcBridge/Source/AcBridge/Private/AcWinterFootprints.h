@@ -28,7 +28,7 @@ class UAcWinterFootprints final : public UObject
 
 public:
 	void Update(UWorld& World, UAcWorldStreamer& Streamer, const FAcEnvironmentContactFrame& Contacts,
-		const FVector& Player, double Seconds, float Winter);
+		const FVector& Player, double Seconds, float Winter, bool bPlayerInEnvCell = false);
 	void Clear();
 	void AddGrassPresses(TArray<FAcBiomeRestingPressV1::FStamp>& Presses) const;
 

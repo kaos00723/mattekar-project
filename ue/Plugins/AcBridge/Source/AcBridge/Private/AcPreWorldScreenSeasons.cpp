@@ -174,7 +174,7 @@ void UAcPreWorldScreen::HandleSeasonsNoticeOptions()
 	UGameInstance* GameInstance = GetGameInstance();
 	UMattekarSettingsSubsystem* Settings =
 		GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
-	if (Settings && !Settings->OpenSettings(TEXT("Graphics"), TEXT("Season")))
+	if (Settings && !Settings->OpenSettings(TEXT("Presentation"), TEXT("Season")))
 	{
 		// The Season control moved or is hidden: Settings itself still helps more than nothing.
 		Settings->OpenSettings(NAME_None, NAME_None);

@@ -84,6 +84,8 @@ public:
 
 	/** Same immutable identity retains history; a different accepted closure expires it. */
 	void BeginArtifact(const FAcBiomeArtifactGenerationV2& Artifact);
+	/** Advances RuntimeGeneration for the same immutable artifact without dropping live handles. */
+	void AdvanceRuntimeGeneration(uint64 RuntimeGeneration);
 	/** Invalidates live handles only. Histories remain dormant across presentation switches. */
 	void BeginEnvironment(int64 PresentationGeneration, uint64 EnvironmentStateGeneration);
 	bool Register(const FBiomeSurfaceResponseRegistrationV1& Registration,

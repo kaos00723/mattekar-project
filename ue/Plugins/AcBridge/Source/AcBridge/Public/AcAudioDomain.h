@@ -66,6 +66,7 @@ class UAcFreshwaterAudio;
 class UAcWadingAudio;
 class UAcWinterAudio;
 class UAcSpringDawnAudio;
+class UAcSpringPetalDomain;
 namespace AcWindGust { struct FState; }
 class UAcSeasonDomain;
 class UAcWaterDomain;
@@ -274,6 +275,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcSurfaceResponseDomain> SurfaceResponse;
 	UPROPERTY(Transient) TObjectPtr<UAcWaterDomain> Water = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcSeasonDomain> Season = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcSpringPetalDomain> LeafSources = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcWorldStreamer> WorldStreamer;
 	UPROPERTY(Transient) TObjectPtr<UAcAssetLibrary> Assets; // MPC_AcWeather, the wind the Sho gate bells ring in
 	UPROPERTY(Transient) TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem;

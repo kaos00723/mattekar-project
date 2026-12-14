@@ -94,6 +94,8 @@ public:
 	float GetSnowfallRate() const { return SnowfallRate; }
 	/** The settled exterior climate around the player is Snow (the season's included, #7913). */
 	bool IsPlayerRegionSnowClimate() const { return bPlayerRegionSnowClimate; }
+	float GetCloudCoverage() const { return CurrentCloudCoverage; }
+	float GetPrecipitationIntensity() const { return CurrentPrecipitationIntensity; }
 	/** The terrain type under the player and the settled area climate (ac.weather.Status). */
 	uint8 GetPlayerTerrainType() const { return CurrentTerrainType; }
 	EAcTerrainClimate GetTerrainClimate() const { return CurrentTerrainClimate; }
@@ -158,7 +160,8 @@ private:
 	/** Write the smoothed sky-character cloud type (density, erosion, layer altitude and
 	 *  thickness; AcSkyCharacter.h) to the cloud material and component, change-gated. */
 	void ApplySkyLook();
-	void ApplyFog(const FAcWeatherProfile& Profile, bool bVisible, float Dt, bool bCaldera = false);
+	void ApplyFog(const FAcFrameContextV2& Context, const FAcWeatherProfile& Profile, bool bVisible, float Dt, bool bCaldera = false);
+	float AutumnMistDensity(const FAcFrameContextV2& Context, float Rain, float& OutHeightOffset);
 	/** Anchor the fog's height at world zero, or at the player (ac.weather.FogFollowPlayer). */
 	void UpdateFogAnchor(bool bHavePlayer, double PlayerZ);
 	void UpdateLightingOverlay(const FAcWeatherProfile& Profile, bool bVisible,
@@ -280,6 +283,9 @@ private:
 	float CurrentCloudCoverage = 0.0f;
 	float CurrentFogDensity = 0.0f;
 	float CurrentFogFloor = 0.0f; // smoothed rain/overcast floor share (sky cutoff fallback)
+	TOptional<FVector> MistSource;
+	float NextMistSearch = 0.0f;
+	FVector LastMistSearch = FVector::ZeroVector;
 	float CurrentPrecipitationIntensity = 0.0f;
 	float SurfaceRainIntensity = 0.0f;
 	float SurfaceSnowIntensity = 0.0f;

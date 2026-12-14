@@ -3,6 +3,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcSurfaceMath.h"
+#include "Util/AcWinterShelter.h"
 
 // Winter's resting snow caps on roofs and top surfaces (ADR 0062, #7914). A static exterior's placement carries one
 // zero-default winter affinity: how much settled snow its ground takes in winter (the season terrain table over the
@@ -16,11 +17,34 @@ namespace AcWinterCap
 	/** Custom primitive data slot of the placement's winter affinity, read by the cap masters (winter_cap_graph.py). */
 	inline constexpr int32 AffinityDataIndex = 12;
 
+	/**
+	 * Minimum winter cover load that supports a visible resting cap or 3D roof snow slab (#8309).
+	 * Below this, AcSeasonCoverFromBreakup leaves the surrounding ground virtually bare (e.g. arid-edge
+	 * shelter at Al-Jalima or a faint seam tail), while M_WinterRoofSnow would still draw an opaque white
+	 * cap. Mild snowy towns stay above this floor (Shoushi on dirt: 0.5 * 0.52 = 0.26).
+	 */
+	inline constexpr float MinRoofAffinity = 0.22f;
+
 	/** The season table's winter cover blended over a placement's base and overlay terrain types. */
 	inline float TerrainAffinity(uint8 BaseType, uint8 OverlayType, float OverlayWeight)
 	{
 		const float Weight = AcSurfaceMath::Clamp01(OverlayWeight);
 		return AcSeasonTerrainCover::Winter(BaseType) * (1.0f - Weight) + AcSeasonTerrainCover::Winter(OverlayType) * Weight;
+	}
+
+	/**
+	 * Effective roof-cap affinity from the sampled winter load, sky exposure and climate shelter (#8309).
+	 * Climate-sheltered locations (AcWinterShelter::ShelteredAt, where Winter does not snow) and sub-threshold
+	 * loads over bare ground keep roofs and tents bare instead of wearing opaque white caps.
+	 */
+	inline float ResolveAffinity(float Load, float Exposure, float Shelter)
+	{
+		if (Shelter >= AcWinterShelter::ShelteredAt)
+		{
+			return 0.0f;
+		}
+		const float Affinity = AcSurfaceMath::Clamp01(Load) * AcSurfaceMath::Clamp01(Exposure);
+		return Affinity >= MinRoofAffinity ? Affinity : 0.0f;
 	}
 
 	/**

@@ -68,6 +68,8 @@ bool FAcUiKitStepperClampTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	TestTrue(TEXT("a click into the field selects its number, so typing replaces it (#8259)"),
+		Field->GetSelectAllTextWhenFocused());
 	Stepper->SetValue(30);
 	TestEqual(TEXT("a set value above the range is the maximum"), Stepper->GetValue(), 23);
 	TestEqual(TEXT("and the field shows it"), Field->GetText().ToString(), FString(TEXT("23")));
@@ -412,6 +414,104 @@ bool FAcUiKitStepperReaddedInClickTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("an ordinary removal releases the arrows' Slate"),
 		Stepper->GetDecreaseButton()->GetCachedWidget().IsValid() ||
 		Stepper->GetIncreaseButton()->GetCachedWidget().IsValid());
+	return true;
+}
+
+// #8259: a held arrow repeats its step after a delay, faster the longer it is held, and stops at a bound;
+// a press let go before the delay is one step, as a click; a held press is not stepped again by its release.
+// Off by default.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiKitStepperRepeatOnHoldTest,
+	"Mattekar.UI.Kit.Stepper.RepeatOnHold",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiKitStepperRepeatOnHoldTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UAcUiStepper* Stepper = AcUiKitStepperTests::MakeStepper(TEXT("KitTestHeldPoints"), 10, 100, TEXT("points"));
+	Stepper->TakeWidget();
+	ON_SCOPE_EXIT { Stepper->ReleaseSlateResources(true); };
+	UAcUiButton* Decrease = Stepper->GetDecreaseButton();
+	UAcUiButton* Increase = Stepper->GetIncreaseButton();
+	if (!TestTrue(TEXT("the stepper built its buttons"), Decrease && Increase))
+	{
+		return false;
+	}
+	TArray<int32> Changes;
+	Stepper->OnStepperValueChanged().AddLambda([&Changes](UAcUiStepper&, int32 Value) { Changes.Add(Value); });
+
+	Stepper->SetValue(10);
+	Stepper->BeginHold(1);
+	TestEqual(TEXT("off by default, a hold repeats nothing"), Stepper->AdvanceHold(2.0f), 0);
+	Stepper->EndHold();
+
+	Stepper->SetRepeatOnHold(true);
+	Increase->OnPressed.Broadcast();
+	TestEqual(TEXT("nothing repeats before the delay"),
+		Stepper->AdvanceHold(UAcUiStepper::RepeatDelaySeconds * 0.5f), 0);
+	Increase->OnReleased.Broadcast();
+	Increase->OnClicked.Broadcast();
+	TestEqual(TEXT("a press let go before the delay is one step, as a click"), Stepper->GetValue(), 11);
+
+	Changes.Reset();
+	Increase->OnPressed.Broadcast();
+	TestEqual(TEXT("at the delay it steps once"), Stepper->AdvanceHold(UAcUiStepper::RepeatDelaySeconds), 1);
+	const auto HoldFor = [Stepper](float Seconds)
+	{
+		int32 Steps = 0;
+		for (float Held = 0.0f; Held < Seconds; Held += 1.0f / 60.0f)
+		{
+			Steps += Stepper->AdvanceHold(1.0f / 60.0f);
+		}
+		return Steps;
+	};
+	const int32 EarlyRepeats = HoldFor(0.5f);
+	TestTrue(TEXT("and goes on repeating while held"), EarlyRepeats >= 3);
+	TestTrue(TEXT("each repeat is reported"), Changes.Num() == Stepper->GetValue() - 11);
+	Increase->OnReleased.Broadcast();
+	Increase->OnClicked.Broadcast();
+
+	// Measured on a range wide enough not to reach its bound.
+	Stepper->SetRange(0, 100000);
+	Stepper->SetValue(0);
+	Increase->OnPressed.Broadcast();
+	Stepper->AdvanceHold(UAcUiStepper::RepeatDelaySeconds);
+	const int32 FirstHalfSecond = HoldFor(0.5f);
+	HoldFor(UAcUiStepper::RepeatRampSeconds);
+	const int32 LateHalfSecond = HoldFor(0.5f);
+	TestTrue(FString::Printf(TEXT("faster the longer it is held (%d, then %d a half second)"), FirstHalfSecond,
+		LateHalfSecond), LateHalfSecond > FirstHalfSecond * 2);
+	Stepper->SetRange(10, 100);
+	Stepper->SetValue(50);
+	Changes.Reset();
+	Increase->OnPressed.Broadcast();
+	Stepper->AdvanceHold(UAcUiStepper::RepeatDelaySeconds);
+	HoldFor(0.2f);
+	Increase->OnReleased.Broadcast();
+	const int32 Released = Stepper->GetValue();
+	Increase->OnClicked.Broadcast();
+	TestEqual(TEXT("its release is not one more step"), Stepper->GetValue(), Released);
+	TestEqual(TEXT("and a let-go arrow repeats no more"), Stepper->AdvanceHold(1.0f), 0);
+
+	Stepper->SetValue(97);
+	Increase->OnPressed.Broadcast();
+	Stepper->AdvanceHold(UAcUiStepper::RepeatDelaySeconds);
+	for (int32 Frame = 0; Frame < 60; ++Frame)
+	{
+		Stepper->AdvanceHold(1.0f / 60.0f);
+	}
+	TestEqual(TEXT("a hold stops at the bound"), Stepper->GetValue(), 100);
+	TestEqual(TEXT("and is over there"), Stepper->AdvanceHold(1.0f), 0);
+	Increase->OnReleased.Broadcast();
+
+	Decrease->OnPressed.Broadcast();
+	Stepper->AdvanceHold(UAcUiStepper::RepeatDelaySeconds);
+	Decrease->OnReleased.Broadcast();
+	Decrease->OnClicked.Broadcast();
+	TestEqual(TEXT("Decrease holds the same way"), Stepper->GetValue(), 99);
+	Decrease->OnPressed.Broadcast();
+	Decrease->OnReleased.Broadcast();
+	Decrease->OnClicked.Broadcast();
+	TestEqual(TEXT("and the next plain click after a hold still steps"), Stepper->GetValue(), 98);
 	return true;
 }
 

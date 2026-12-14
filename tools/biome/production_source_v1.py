@@ -1,6 +1,10 @@
 """Source, profile, terrain-control, and water readers (see production_v1)."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
+import os
+import struct
 import sys
 from pathlib import Path as _Path
 if str(_Path(__file__).resolve().parents[2]) not in sys.path:
@@ -235,9 +239,131 @@ def load_profiles(path: Path) -> tuple[dict[int, str], dict[str, dict[str, Any]]
     return terrain_map, profiles, _sha(_canonical(document))
 
 
+# The biome bake and town wear check every ACWM sample (about 5.9 million for the retail world, ~30 s
+# on one core). The regions are independent, so a large mask fans them out over worker processes
+# (#8044); a small one (the fixtures) stays in process, where starting workers would cost more.
+WATER_CELL_WORKERS = max(1, min(4, (os.cpu_count() or 1) - 1))
+WATER_CELL_PARALLEL_SAMPLES = 1_000_000
+
+
+@dataclass(frozen=True)
+class _WaterRegion:
+    """One ACWM mask region's sample checks, as a worker receives them."""
+    region_index: int
+    region_id: bytes
+    word: int
+    grid_side: int
+    bank_band_cm: int
+    span_digest: bytes
+    # A view into the ACWM's sample section; a batch sent to a worker carries its own copy.
+    samples: bytes | memoryview
+
+
+@dataclass(frozen=True)
+class _WaterRegionCells:
+    body_index: int
+    invalid: bool
+    cells: dict[tuple[int, int, int], tuple[int, bool]]
+
+
+def _water_region_cells(region: _WaterRegion) -> _WaterRegionCells:
+    """Check one region's samples and project its valid ones onto its landblock's 8x8 cells. The
+    region's single body index is returned for the reader's cross-region order checks."""
+    from tools.water import contracts_v1 as water_contracts
+
+    record = water_contracts.MASK_SAMPLE_RECORD
+    unknown = water_contracts.CoverageDisposition.UNKNOWN
+    managed = water_contracts.CoverageDisposition.MANAGED_EXTERIOR
+    grid_side = region.grid_side
+    region_id = region.region_id
+    word = region.word
+    region_index = region.region_index
+    bank_band_cm = region.bank_band_cm
+    count = len(region.samples) // record.size
+    identity = struct.Struct("<32sHH")
+    sha256 = hashlib.sha256
+    from_bytes = int.from_bytes
+    cells: dict[tuple[int, int, int], tuple[int, bool]] = {}
+    coordinates: set[tuple[int, int]] = set()
+    previous_sample_key: int | None = None
+    body_index: int | None = None
+    invalid = False
+    for sample in record.iter_unpack(region.samples):
+        coordinate = (sample[1], sample[2])
+        if (
+            sample[1] >= grid_side or sample[2] >= grid_side
+            or coordinate in coordinates or sample[3] not in (0, 1)
+            or sample[6] not in (0, 1) or sample[13] or sample[14]
+            or sample[0] != from_bytes(sha256(identity.pack(
+                region_id, sample[1], sample[2],
+            )).digest()[:8], "little")
+            or previous_sample_key is not None and sample[0] <= previous_sample_key
+            or sample[9] != region_index or sample[10] != region_index
+        ):
+            _fail("ACWM sample identity, coordinates, or validity are invalid")
+        if body_index is None:
+            body_index = sample[8]
+        elif sample[8] != body_index:
+            _fail("ACWM sample body index disagrees with its metadata body")
+        previous_sample_key = sample[0]
+        coordinates.add(coordinate)
+        if not sample[3]:
+            if sample[4] or sample[5] or sample[6] or sample[11] != unknown:
+                _fail("invalid ACWM sample is not fail-closed")
+            invalid = True
+            continue
+        if sample[5] != int(0 <= sample[7] <= bank_band_cm) or sample[11] != managed:
+            _fail("ACWM wet-bank sample disagrees with its signed shore distance")
+        key = (
+            word,
+            min(7, sample[1] * 8 // grid_side),
+            min(7, sample[2] * 8 // grid_side),
+        )
+        coverage, bank = cells.get(key, (0, False))
+        cells[key] = (max(coverage, sample[4]), bank or bool(sample[5]))
+    if len(coordinates) != count:
+        _fail("ACWM sample coordinates do not cover the square mask")
+    if sha256(region.samples).digest() != region.span_digest:
+        _fail("ACWM metadata does not bind its exact sample span")
+    if body_index is None:
+        _fail("ACWM sample coordinates do not cover the square mask")
+    return _WaterRegionCells(body_index, invalid, cells)
+
+
+def _water_region_batch(regions: list[_WaterRegion]) -> list[_WaterRegionCells]:
+    return [_water_region_cells(region) for region in regions]
+
+
+def _water_regions_cells(regions: list[_WaterRegion], workers: int) -> list[_WaterRegionCells]:
+    """Each region's cells, in `regions` order; the same however many workers run it."""
+    workers = min(workers, len(regions))
+    if workers <= 1:
+        return [_water_region_cells(region) for region in regions]
+    from collections import deque
+    from concurrent.futures import ProcessPoolExecutor
+    from dataclasses import replace
+
+    # A few batches per worker keep the load even without pickling one region at a time. Only
+    # two batches per worker are in flight, so at most those copies of the samples are held.
+    size = max(1, -(-len(regions) // (workers * 4)))
+    results: list[_WaterRegionCells] = []
+    pending: deque = deque()
+    with ProcessPoolExecutor(max_workers=workers) as executor:
+        for index in range(0, len(regions), size):
+            batch = [replace(region, samples=bytes(region.samples)) for region in regions[index:index + size]]
+            pending.append(executor.submit(_water_region_batch, batch))
+            if len(pending) >= workers * 2:
+                results.extend(pending.popleft().result())
+        while pending:
+            results.extend(pending.popleft().result())
+    return results
+
+
 def read_water_cells(
-    path: Path, *, allow_custom_source: bool = False,
+    path: Path, *, allow_custom_source: bool = False, workers: int | None = None,
 ) -> tuple[WaterCells, bytes]:
+    """The ACWM's projected cells and its digest. `workers` processes check the samples (None:
+    WATER_CELL_WORKERS for a mask of at least WATER_CELL_PARALLEL_SAMPLES samples, else none)."""
     from tools.water import contracts_v1 as water_contracts
 
     data = _read_limited(path, water_contracts.MAX_FILE_BYTES)
@@ -255,13 +381,12 @@ def read_water_cells(
         water_contracts.MASK_META_RECORD.unpack_from(metadata.payload, offset)
         for offset in range(0, len(metadata.payload), water_contracts.MASK_META_RECORD.size)
     ]
-    result = WaterCells()
+    sample_bytes = water_contracts.MASK_SAMPLE_RECORD.size
+    sample_payload = memoryview(samples.payload)
+    regions: list[_WaterRegion] = []
     sample_cursor = 0
     seen_words: set[int] = set()
     previous_identity: tuple[bytes, bytes] | None = None
-    body_indices: dict[bytes, int] = {}
-    body_ids_by_index: dict[int, bytes] = {}
-    previous_body_index: int | None = None
     for region_index, meta in enumerate(rows):
         region_id, body_id, tile_id = meta[:3]
         word = meta[3]
@@ -293,63 +418,33 @@ def read_water_cells(
             _fail("ACWM metadata identity or bounds are invalid")
         previous_identity = identity_key
         seen_words.add(word)
-        coordinates: set[tuple[int, int]] = set()
-        packed_rows: list[bytes] = []
-        previous_sample_key: int | None = None
-        for index in range(first, first + count):
-            offset = index * water_contracts.MASK_SAMPLE_RECORD.size
-            sample = water_contracts.MASK_SAMPLE_RECORD.unpack_from(samples.payload, offset)
-            packed_rows.append(samples.payload[offset:offset + water_contracts.MASK_SAMPLE_RECORD.size])
-            coordinate = (sample[1], sample[2])
-            if (
-                sample[1] >= grid_side or sample[2] >= grid_side
-                or coordinate in coordinates or sample[3] not in (0, 1)
-                or sample[6] not in (0, 1) or sample[13] or sample[14]
-                or sample[0] != int.from_bytes(_sha(struct.pack(
-                    "<32sHH", region_id, sample[1], sample[2],
-                ))[:8], "little")
-                or previous_sample_key is not None and sample[0] <= previous_sample_key
-                or sample[9] != region_index or sample[10] != region_index
-            ):
-                _fail("ACWM sample identity, coordinates, or validity are invalid")
-            if body_id not in body_indices:
-                if (
-                    sample[8] >= MAX_WATER_BODY_COUNT
-                    or previous_body_index is not None and sample[8] <= previous_body_index
-                ):
-                    _fail("ACWM sample body indices are outside the canonical bounded order")
-                previous_body_index = sample[8]
-            known_body_index = body_indices.setdefault(body_id, sample[8])
-            known_body_id = body_ids_by_index.setdefault(sample[8], body_id)
-            if sample[8] != known_body_index or body_id != known_body_id:
-                _fail("ACWM sample body index disagrees with its metadata body")
-            previous_sample_key = sample[0]
-            coordinates.add(coordinate)
-            if not sample[3]:
-                if (
-                    sample[4] or sample[5] or sample[6]
-                    or sample[11] != water_contracts.CoverageDisposition.UNKNOWN
-                ):
-                    _fail("invalid ACWM sample is not fail-closed")
-                result.invalid_words.add(word)
-                continue
-            if (
-                sample[5] != int(0 <= sample[7] <= bank_band_cm)
-                or sample[11] != water_contracts.CoverageDisposition.MANAGED_EXTERIOR
-            ):
-                _fail("ACWM wet-bank sample disagrees with its signed shore distance")
-            key = (
-                word,
-                min(7, sample[1] * 8 // grid_side),
-                min(7, sample[2] * 8 // grid_side),
-            )
-            coverage, bank = result.get(key, (0, False))
-            result[key] = (max(coverage, sample[4]), bank or bool(sample[5]))
-        if len(coordinates) != count:
-            _fail("ACWM sample coordinates do not cover the square mask")
-        if _sha(b"".join(packed_rows)) != meta[15]:
-            _fail("ACWM metadata does not bind its exact sample span")
+        regions.append(_WaterRegion(
+            region_index, region_id, word, grid_side, bank_band_cm, meta[15],
+            sample_payload[first * sample_bytes:(first + count) * sample_bytes],
+        ))
         sample_cursor += count
     if sample_cursor != samples.count:
         _fail("ACWM metadata does not cover the complete sample section")
+    if workers is None:
+        workers = WATER_CELL_WORKERS if samples.count >= WATER_CELL_PARALLEL_SAMPLES else 1
+    result = WaterCells()
+    body_indices: dict[bytes, int] = {}
+    body_ids_by_index: dict[int, bytes] = {}
+    previous_body_index: int | None = None
+    for meta, cells in zip(rows, _water_regions_cells(regions, workers)):
+        body_id = meta[1]
+        if body_id not in body_indices:
+            if (
+                cells.body_index >= MAX_WATER_BODY_COUNT
+                or previous_body_index is not None and cells.body_index <= previous_body_index
+            ):
+                _fail("ACWM sample body indices are outside the canonical bounded order")
+            previous_body_index = cells.body_index
+        known_body_index = body_indices.setdefault(body_id, cells.body_index)
+        known_body_id = body_ids_by_index.setdefault(cells.body_index, body_id)
+        if cells.body_index != known_body_index or body_id != known_body_id:
+            _fail("ACWM sample body index disagrees with its metadata body")
+        if cells.invalid:
+            result.invalid_words.add(meta[3])
+        result.update(cells.cells)
     return result, digest

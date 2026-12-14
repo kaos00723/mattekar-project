@@ -17,8 +17,9 @@
 
 // How much settled snow each AC terrain type takes in Winter, 0..1 (the Region's type numbering, datpipe's names).
 // Retail's winter DATs remapped the Region's type -> texture table; this is Mattekar's table for the same model,
-// tuned by eye. Full cover on grass, semi-barren rock and forest floor, broken cover on marsh flats, mud and
-// dirt, none on sand, bare rock, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow,
+// tuned by eye. Full cover on grass, semi-barren rock and forest floor, broken cover on marsh flats, mud, dirt
+// and sedimentary hillsides (steep cliffs still shed via AcSeasonSlopeRetention and deserts stay bare via
+// AcWinterShelter), none on sand, bare rock, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow,
 // 27 BlueIce) are 0: they are already snowy and today's systems own them. Roads are cleared by the consumer.
 AC_SEASON_TABLE AcSeasonWinterCoverTable[AC_SEASON_TERRAIN_TYPES] = {
 	0.0f, // 0 BarrenRock
@@ -34,7 +35,7 @@ AC_SEASON_TABLE AcSeasonWinterCoverTable[AC_SEASON_TERRAIN_TYPES] = {
 	0.0f, // 10 sand-yellow
 	0.0f, // 11 sand-grey
 	0.0f, // 12 sand-rockStrewn
-	0.0f, // 13 SedimentaryRock
+	0.5f, // 13 SedimentaryRock
 	1.0f, // 14 SemiBarrenRock
 	0.0f, // 15 Snow (already snowy)
 	0.0f, // 16 WaterRunning
@@ -80,6 +81,22 @@ AC_SEASON_INLINE float AcSeasonTypeAffinity(float BaseType, float OverType, floa
 	return Base + (AcSeasonWinterCover(OverType) - Base) * AcSeasonClamp01(OverWeight);
 }
 
+// Whether a terrain type is water (16..20, 22, matching AcSpringAridity::IsWaterType).
+AC_SEASON_INLINE float AcSeasonIsWaterType(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return ((Index >= 16 && Index <= 20) || Index == 22) ? 1.0f : 0.0f;
+}
+
+// #8264: keeps spatially blurred snow affinity off water and underwater terrain while letting
+// snow feather across land-type seams (sand/grass, rock/grass, olthoi/grass).
+AC_SEASON_INLINE float AcSeasonWaterMask(float BaseType, float OverType, float OverWeight)
+{
+	float Base = AcSeasonIsWaterType(BaseType);
+	float LocalWater = Base + (AcSeasonIsWaterType(OverType) - Base) * AcSeasonClamp01(OverWeight);
+	return 1.0f - AcSeasonSmoothStep(0.05f, 0.45f, LocalWater);
+}
+
 // Lowland snow load by latitude, then the climb to the high passes. NorthM is absolute AC +Y
 // in metres, continuous across landblocks. The level stretch around Holtburg keeps its existing
 // cover. All latitudes converge on the same deep snow above the high end of the climb.
@@ -117,10 +134,14 @@ AC_SEASON_INLINE float AcSeasonSiteCover(float TerrainAffinity, float NorthM, fl
 // The full range of the breakup field must leave the reference load exactly unchanged.
 AC_SEASON_INLINE float AcSeasonPatchRetention(float SiteScale, float Patch)
 {
-	float Edge = 0.05f + AcSeasonSmoothStep(0.14f, 0.86f, Patch) * 0.90f;
+	// Linear ramp across the patch field (no double-smoothstep steepening) and a ~0.6-1 m soft
+	// rim on warmer sites so retreating snow keeps solid white patch interiors with a feathered
+	// edge instead of stencilling or smearing into fog (#8263, #8264). Holtburg stays untouched.
+	float Edge = 0.02f + AcSeasonClamp01((Patch - 0.18f) / 0.62f) * 0.93f;
 	// Preserve a majority of snow even on the lightest lowland turf.
 	float Retention = SiteScale + 0.22f * (1.0f - SiteScale);
-	return AcSeasonSmoothStep(Edge - 0.016f, Edge + 0.016f, Retention);
+	float Half = 0.05f + 0.07f * (1.0f - AcSeasonSmoothStep(0.80f, 1.0f, SiteScale));
+	return AcSeasonSmoothStep(Edge - Half, Edge + Half, Retention);
 }
 
 // Roads stay clear: the visible road blend (RoadWeight, the splat's noise-edged road share) clears the snow, and
@@ -131,10 +152,10 @@ AC_SEASON_INLINE float AcSeasonRoadClearance(float RoadWeight, float RoadCoverag
 		(1.0f - 0.65f * AcSeasonSmoothStep(0.04f, 0.55f, RoadCoverage));
 }
 
-// Snow sits on ground up to about 35 degrees and slides off past about 53: cliffs and steep banks stay bare.
+// Snow sits on ground up to about 31 degrees and slides off past about 49: cliffs and steep banks stay bare.
 AC_SEASON_INLINE float AcSeasonSlopeRetention(float NormalZ)
 {
-	return AcSeasonSmoothStep(0.60f, 0.82f, NormalZ);
+	return AcSeasonSmoothStep(0.65f, 0.86f, NormalZ);
 }
 
 // Only the visible blend with retail Snow (15) can carry a wet rim. A type
@@ -178,10 +199,15 @@ AC_SEASON_INLINE float AcSeasonCoverFromBreakup(float Potential, float Breakup)
 	{
 		return 0.0f;
 	}
-	float Threshold = 0.10f + AcSeasonClamp01(Breakup);
-	float Broken = AcSeasonSmoothStep(Threshold - 0.10f, Threshold + 0.10f, Potential);
+	// Keep partial-cover patch interiors (marsh, mud, dirt) solid white while softening their
+	// ~0.5-1 m rim (#8263, #8264), and fade low potential (arid-edge shelter at Al-Jalima,
+	// drifting seam margins) to a light dusting instead of stencilling solid blobs. Full grass
+	// stays white and scoured grass keeps its thin dusting (#8000).
+	float Center = 0.14f + 0.96f * AcSeasonClamp01(Breakup);
+	float Broken = AcSeasonSmoothStep(Center - 0.12f, Center + 0.12f, Potential);
+	float Peak = AcSeasonSmoothStep(0.09f, 0.34f, Potential);
 	float Dusting = 0.5f * AcSeasonSmoothStep(0.85f, 1.0f, Potential);
-	return Dusting + (1.0f - Dusting) * Broken;
+	return Dusting + (1.0f - Dusting) * Broken * Peak;
 }
 
 // Plant roots carry affinity times site scale. On warmer sites the terrain uses
@@ -339,23 +365,29 @@ AC_SEASON_INLINE bool AcShoreIceKeepsWater(float Edge, float Clear, float Frost,
 	return Band > 0.0f && Band > Noise;
 }
 
-// #8186: how much of the water sheet's ice and frost to keep over marsh (the 3x3 marsh tint, 0..1). Marsh terrain
-// draws its own water and its own pond ice (the Classic water's AcShoreIceBand, the same channel ramp), and a marsh
-// cell beside a water-typed vertex gets a partial coverage that is no bank at all: a seam row of water vertices in a
-// swamp lit a cell-wide straight band of bank frost and dusty ice across open water. The clearing over dormant
-// duckweed stays; it is open water either way.
+// #8186 / #8267: how much of the water sheet's ice and frost to keep over marsh (the 3x3 marsh tint, 0..1). Marsh
+// terrain draws its own water and pond ice from Marsh 0.28..0.52 (terrain_splat_water.py), and a row of water-typed
+// vertices through a swamp dilutes the 3x3 marsh tint to ~0.28..0.48 while giving neighbouring cells partial coverage
+// that is no bank at all. Stand the sheet's ice and frost down cleanly before 0.28 so the seam carries neither a hard
+// white band nor a speckled dither fringe. Dormant duckweed clearing stays; it is open water either way.
 AC_SEASON_INLINE float AcShoreIceOutsideMarsh(float Marsh)
 {
-	return 1.0f - AcSeasonSmoothStep(0.28f, 0.52f, Marsh);
+	return 1.0f - AcSeasonSmoothStep(0.05f, 0.28f, Marsh);
 }
 
-// Whether this pixel keeps the sheet's ice and frost at all. Their consumers are all-or-none (frost keeps a whole
-// bank from 0.5, the ice surface shades any positive channel), so a scaled channel would snap off partway up the
-// ramp. A per-pixel dither of the ramp instead, which the temporal AA resolves into a fade across the marsh fringe.
-// Off the marsh (factor 1) every pixel keeps its ice; in full marsh none does.
-AC_SEASON_INLINE bool AcShoreIceKeptOverMarsh(float Marsh, float Noise)
+// #8267: landward bank-frost reach on the dedicated water sheet as the shoreline enters marsh. On open banks
+// (Marsh <= 0.05) frost begins just inside dry land (0.002); across Marsh 0.05..0.28 the floor retracts continuously
+// to Bank so the frost sheet narrows smoothly to zero width at the waterline instead of dropping whole mid-bank at
+// AcShoreIceKeepsWater's Frost >= 0.5 cut.
+AC_SEASON_INLINE float AcShoreIceBankFrost(float Coverage, float Bank, float Marsh, float Flake)
 {
-	return AcShoreIceOutsideMarsh(Marsh) > Noise;
+	float Outside = AcShoreIceOutsideMarsh(Marsh);
+	if (Outside <= 0.0f)
+	{
+		return 0.0f;
+	}
+	float Floor = Bank + (0.002f - Bank) * Outside;
+	return AcSeasonSmoothStep(Floor, Floor + 0.033f + 0.025f * Flake, Coverage);
 }
 
 // ---- Snow shading (#7939): the scalar half of AcSnowShading.ush, shared by every settled-snow layer ----

@@ -34,6 +34,7 @@ protected:
 
 private:
 	friend class FAcRetailCreationHostTest;
+	friend class FAcRetailCreationSliderDragTest;
 	enum class EQuestion : uint8 { None, Exit, Randomize, UnusedAttributes, Message };
 	void SetPage(int32 Page);
 	void Activate(uint32 ElementId);
@@ -45,7 +46,10 @@ private:
 	void PresentSummary();
 	bool Press(const FIntPoint& Pixel);
 	bool BeginHold(const FIntPoint& Pixel);
+	/** A held slider moved: remembered, and applied once a frame by ApplyHeldMove (#8259). */
 	void MoveHeld(const FIntPoint& Pixel);
+	/** Drag the held slider to the last pointer position MoveHeld remembered, if one is waiting. */
+	void ApplyHeldMove();
 	void ClickRow(uint32 ListId, int32 Index, const FIntPoint& Pixel);
 	bool TypeName(TCHAR Character);
 	bool EditNameKey(const FKeyEvent& Event);
@@ -73,6 +77,9 @@ private:
 	EAcPreWorldCreationField AppearanceField = EAcPreWorldCreationField::HairStyle;
 	int32 SelectedSkill = INDEX_NONE;
 	int32 DraggedAttribute = INDEX_NONE;
+	/** A held slider's latest pointer position, not yet applied (a mouse sends many moves a frame). */
+	FIntPoint PendingHeldPixel{0, 0};
+	bool bHeldMovePending = false;
 	bool bClothes = false;
 	bool bEditingName = false;
 	bool bSelectNameAll = false;

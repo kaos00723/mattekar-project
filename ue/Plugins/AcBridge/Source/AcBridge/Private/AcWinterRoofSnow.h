@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "CoreTypes.h"
+#include "Math/Box.h"
 #include "UObject/Object.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -28,10 +29,30 @@ class UAcWinterRoofSnow final : public UObject
 	GENERATED_BODY()
 
 public:
+	/** One realized room's oriented box for interior roof-snow exclusion (#8228). */
+	struct FInteriorRoom
+	{
+		FBox WorldBounds{ForceInit};
+		FVector Center = FVector::ZeroVector;
+		FVector Axes[3] = {FVector::ForwardVector, FVector::RightVector, FVector::UpVector};
+		FVector HalfExtents = FVector::ZeroVector;
+
+		static FInteriorRoom FromLocalBox(const FTransform& Transform, const FBox& LocalBox);
+	};
+
+	/** Occupied building interior to exclude from exterior roof snow slabs (#8228). */
+	struct FInteriorExclusion
+	{
+		bool bActive = false;
+		FVector BuildingOrigin = FVector::ZeroVector;
+		TArray<FInteriorRoom> Rooms;
+	};
+
 	/** Game thread: a streamed outdoor placement whose top takes Affinity of winter cover. */
 	void Register(AActor& Placement, float Affinity, uint32 Seed, float DockDistanceM = -1.0f, bool bBridge = false);
 	/** Game thread, every streamer tick. */
-	void Tick(float WinterWeight, double NowSeconds, const FVector& Viewer);
+	void Tick(float WinterWeight, double NowSeconds, const FVector& Viewer,
+		const FInteriorExclusion& Interior = FInteriorExclusion());
 	/**
 	 * The slab's share of the season ease (#8097). It follows the ground's patch reveal, which starts about a
 	 * third of the way in, instead of switching on with the first frame of Winter.
@@ -42,6 +63,9 @@ public:
 
 private:
 	friend class UAcWinterSpindrift;
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FAcWinterRoofInteriorAndFallbackTest;
+#endif
 	// Only resident slabs have powder sites, keyed like Placements (at most 90).
 	TMap<uint32, AcSpindrift::FRoofRun> PowderSites;
 	enum class EState : uint8
@@ -59,10 +83,15 @@ private:
 			float Affinity = 0.0f;
 		};
 		void SetCoverWeight(float Weight);
+		void SetInteriorHidden(bool bHidden);
 		void SuppressCaps(bool bSuppress);
 		void SetRoofLighting(bool bWinter);
 		bool bWinterLighting = false;
+		bool bInteriorHidden = false;
+		bool bUsedShellFallback = false;
+		bool bBuiltLowDetail = false;
 		TArray<TWeakObjectPtr<UStaticMeshComponent>> SnowLitRoofs;
+		TArray<TWeakObjectPtr<const UStaticMeshComponent>> CapturedComponents;
 		float CoverWeight = 0.0f;
 		TArray<FCoveredPart> CoveredParts;
 		TWeakObjectPtr<AActor> Actor;
@@ -70,6 +99,7 @@ private:
 		float Affinity = 0.0f;
 		uint32 Seed = 0;
 		int32 Triangles = 0;
+		int32 MaxRetryTriangles = MAX_int32;
 		float RangeCm = 0.0f;
 		float DockDistanceM = -1.0f;
 		bool bBridge = false;
@@ -86,6 +116,7 @@ private:
 	int32 InFlight = 0;
 	int32 ResidentTriangles = 0;
 	int32 ResidentSlabs = 0;
+	bool bLowDetail = false;
 	bool bMaterialResolved = false;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> Material = nullptr;

@@ -16,6 +16,7 @@ class UAcAssetLibrary;
 class UAcBiomeMotionResolver;
 class UAcEnvironmentInteractionDomain;
 class UAcObjectMirror;
+class UAcSpellGroundDomain;
 class UAcSurfaceResponseDomain;
 class UAcWorldStreamer;
 class UWorld;
@@ -42,13 +43,16 @@ public:
 		UAcBiomeMotionResolver* InMotionResolver,
 		UAcWorldStreamer* InStreamer,
 		UAcAssetLibrary* InAssets,
-		const UAcObjectMirror* InObjectMirror);
+		const UAcObjectMirror* InObjectMirror,
+		const UAcSpellGroundDomain* InSpellGround = nullptr);
 
 	/** Drops the collaborator references. The domain calls this once its own teardown has run. */
 	void Shutdown();
 
 	/** Publishes the committed artifact's response identity so registration can proceed. */
 	void BeginArtifact(const FAcBiomeArtifactGenerationV2& Generation);
+	/** Bumps RuntimeGeneration for an unchanged provider without releasing live handles. */
+	void AdvanceRuntimeGeneration(uint64 RuntimeGeneration);
 
 	/** The live response artifact identity; the domain retains and reapplies it across a bridge loss. */
 	FAcBiomeArtifactGenerationV2 GetResponseArtifactGeneration() const
@@ -131,6 +135,10 @@ private:
 	/** Source of the resting-object footprints the ground cover bends around (#2827). */
 	UPROPERTY(Transient)
 	TObjectPtr<const UAcObjectMirror> ObjectMirror = nullptr;
+
+	/** Brief impact tuft presses from spell strikes on seasonal ground (#8207). */
+	UPROPERTY(Transient)
+	TObjectPtr<const UAcSpellGroundDomain> SpellGround = nullptr;
 
 	FAcBiomeSurfaceResponseRegistryV1 SurfaceResponseRegistry;
 	FAcBiomeDeformationFieldV1 DeformationField;

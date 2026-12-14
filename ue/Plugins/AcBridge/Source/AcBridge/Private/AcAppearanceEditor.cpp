@@ -20,7 +20,9 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitTypes.h"
+#include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
+#include "Templates/UnrealTemplate.h"
 
 /** A swatch's colour well height, in layout units (the ring around it is the kit's Swatch inset). */
 static constexpr float AppearanceEditorSwatchHeight = 16.0f;
@@ -150,9 +152,31 @@ void UAcAppearanceEditor::ShowRows(const TArray<FAcPreWorldCreationChoiceRow>& R
 			Label->SetText(FText::FromString(Row.Label));
 		}
 		Stepper->SetValueName(FText::FromString(Row.Label.ToLower()));
-		Stepper->SetChoiceText(FText::FromString(Row.Value));
-		// Each arrow on its own (never the whole stepper: the traversal reads each arrow's own enabled state).
-		Stepper->SetStepsAvailable(Row.bCanDecrease, Row.bCanIncrease);
+		if (Row.bNumeric)
+		{
+			// The range is what the arrows may reach: an arrow that has nowhere to go holds its end at the value.
+			const int32 Lowest = Row.bCanDecrease ? FMath::Min(Row.NumericMinimum, Row.NumericValue) : Row.NumericValue;
+			const int32 Highest = Row.bCanIncrease ? FMath::Max(Row.NumericMaximum, Row.NumericValue) : Row.NumericValue;
+			Stepper->SetRange(Lowest, Highest);
+			Stepper->SetValue(Row.NumericValue);
+			const int32 Key = AcAppearanceEditorRows::RowKey(Row.Field, Row.Index);
+			if (UAcUiSlider* Slider = Sliders.FindRef(Key))
+			{
+				// The slider spans the whole range; a drag past what the credits allow comes back to where they stop.
+				TGuardValue<bool> Setting(bSettingSliders, true);
+				Slider->SetMinValue(static_cast<float>(Row.SliderMinimum));
+				Slider->SetMaxValue(static_cast<float>(FMath::Max(Row.SliderMaximum, Row.SliderMinimum + 1)));
+				Slider->SetValue(static_cast<float>(Row.NumericValue));
+				Slider->SetIsEnabled(Row.bCanDecrease || Row.bCanIncrease);
+			}
+			ShownNumbers.Add(Key, Row.NumericValue);
+		}
+		else
+		{
+			Stepper->SetChoiceText(FText::FromString(Row.Value));
+			// Each arrow on its own (never the whole stepper: the traversal reads each arrow's own enabled state).
+			Stepper->SetStepsAvailable(Row.bCanDecrease, Row.bCanIncrease);
+		}
 		if (bHasPendingFocus && Row.Field == PendingFocusField && Row.Index == PendingFocusIndex)
 		{
 			RestoreStepper = Stepper;
@@ -255,6 +279,21 @@ UAcUiStepper* UAcAppearanceEditor::FindFocusedStepper(int32& OutDirection) const
 	return nullptr;
 }
 
+void UAcAppearanceEditor::ShowNumber(EAcPreWorldCreationField Field, int32 Index, int32 Value)
+{
+	const int32 Key = AcAppearanceEditorRows::RowKey(Field, Index);
+	if (UAcUiStepper* Stepper = Steppers.FindRef(Key))
+	{
+		Stepper->SetValue(Value);
+	}
+	if (UAcUiSlider* Slider = Sliders.FindRef(Key))
+	{
+		TGuardValue<bool> Setting(bSettingSliders, true);
+		Slider->SetValue(static_cast<float>(Value));
+	}
+	ShownNumbers.Add(Key, Value);
+}
+
 TArray<UAcUiStepper*> UAcAppearanceEditor::GetShownSteppers() const
 {
 	TArray<UAcUiStepper*> Shown;
@@ -283,7 +322,9 @@ UAcUiStepper* UAcAppearanceEditor::FindOrAddStepper(const FAcPreWorldCreationCho
 		AcTextStyle::EAcTextRole::Body, bWindowHost ? AcTextStyle::EAcTextSurface::Hud : AcTextStyle::EAcTextSurface::Shell);
 	Label->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
 	UAcUiStepper* Stepper = WidgetTree->ConstructWidget<UAcUiStepper>(UAcUiStepper::StaticClass(), FName(Stem));
-	Stepper->SetMode(EAcUiStepperMode::Choice);
+	// A number (an attribute) is typed or held (#8259: a point a click was 200 clicks a character); a choice steps.
+	Stepper->SetMode(Row.bNumeric ? EAcUiStepperMode::Numeric : EAcUiStepperMode::Choice);
+	Stepper->SetRepeatOnHold(Row.bNumeric);
 	// ADR 0046 section 6: only the shell's controls take the keyboard; a window's stay mouse-only.
 	Stepper->SetShellFocusable(!bWindowHost);
 	FAcUiPayload Payload;
@@ -292,13 +333,36 @@ UAcUiStepper* UAcAppearanceEditor::FindOrAddStepper(const FAcPreWorldCreationCho
 	Payload.Aux = Row.Index;
 	Stepper->SetPayload(Payload);
 	Stepper->OnStepperStepRequested().AddUObject(this, &UAcAppearanceEditor::HandleStep);
+	Stepper->OnStepperValueChanged().AddUObject(this, &UAcAppearanceEditor::HandleNumberChanged);
 	UHorizontalBoxSlot* LabelSlot = RowBox->AddChildToHorizontalBox(Label);
 	LabelSlot->SetSize(AppearanceEditorFill(0.42f));
 	LabelSlot->SetVerticalAlignment(VAlign_Center);
 	LabelSlot->SetPadding(FMargin(0.0f, 0.0f, 8.0f, 0.0f));
-	UHorizontalBoxSlot* StepperSlot = RowBox->AddChildToHorizontalBox(Stepper);
-	StepperSlot->SetSize(AppearanceEditorFill(0.58f));
-	StepperSlot->SetVerticalAlignment(VAlign_Center);
+	if (Row.bNumeric)
+	{
+		// [Label .42][slider .58][- value +]: the slider drags the number as retail's attribute sliders do, the
+		// stepper beside it types or steps it (and is the keyboard's way: the slider is mouse-only, as a swatch is).
+		UAcUiSlider* Slider = WidgetTree->ConstructWidget<UAcUiSlider>(UAcUiSlider::StaticClass(),
+			FName(Stem + TEXT("Slider")));
+		Slider->SetStepSize(1.0f);
+		// A mouse sends bursts of moves: only one that crosses a whole point should ask for a change.
+		Slider->MouseUsesStep = true;
+		Slider->OnValueChanged.AddUniqueDynamic(this, &UAcAppearanceEditor::HandleSliderChanged);
+		UHorizontalBoxSlot* SliderSlot = RowBox->AddChildToHorizontalBox(Slider);
+		SliderSlot->SetSize(AppearanceEditorFill(0.58f));
+		SliderSlot->SetVerticalAlignment(VAlign_Center);
+		SliderSlot->SetPadding(FMargin(4.0f, 0.0f, 10.0f, 0.0f));
+		Sliders.Add(Key, Slider);
+		UHorizontalBoxSlot* StepperSlot = RowBox->AddChildToHorizontalBox(Stepper);
+		StepperSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+		StepperSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	else
+	{
+		UHorizontalBoxSlot* StepperSlot = RowBox->AddChildToHorizontalBox(Stepper);
+		StepperSlot->SetSize(AppearanceEditorFill(0.58f));
+		StepperSlot->SetVerticalAlignment(VAlign_Center);
+	}
 	Steppers.Add(Key, Stepper);
 	StepperRows.Add(Key, RowBox);
 	StepperLabels.Add(Key, Label);
@@ -402,6 +466,46 @@ void UAcAppearanceEditor::HandleStep(UAcUiStepper& Stepper, int32 Direction)
 {
 	const FAcUiPayload& Payload = Stepper.GetPayload();
 	StepRequested.ExecuteIfBound(static_cast<EAcPreWorldCreationField>(Payload.Id), Payload.Aux, Direction);
+}
+
+void UAcAppearanceEditor::HandleNumberChanged(UAcUiStepper& Stepper, int32 Value)
+{
+	const FAcUiPayload& Payload = Stepper.GetPayload();
+	RequestNumber(static_cast<EAcPreWorldCreationField>(Payload.Id), static_cast<int32>(Payload.Aux), Value);
+}
+
+void UAcAppearanceEditor::HandleSliderChanged(float Value)
+{
+	if (bSettingSliders)
+	{
+		return;
+	}
+	const int32 Wanted = FMath::RoundToInt(Value);
+	for (const TPair<int32, TObjectPtr<UAcUiSlider>>& Entry : Sliders)
+	{
+		const int32* Shown = ShownNumbers.Find(Entry.Key);
+		const UAcUiStepper* Stepper = Steppers.FindRef(Entry.Key);
+		if (Entry.Value && Stepper && Shown && FMath::RoundToInt(Entry.Value->GetValue()) == Wanted && Wanted != *Shown)
+		{
+			const FAcUiPayload& Payload = Stepper->GetPayload();
+			RequestNumber(static_cast<EAcPreWorldCreationField>(Payload.Id), static_cast<int32>(Payload.Aux), Wanted);
+			return;
+		}
+	}
+}
+
+void UAcAppearanceEditor::RequestNumber(EAcPreWorldCreationField Field, int32 Index, int32 Value)
+{
+	const int32 Key = AcAppearanceEditorRows::RowKey(Field, Index);
+	const int32* Shown = ShownNumbers.Find(Key);
+	if (!Shown || Value == *Shown)
+	{
+		return;
+	}
+	const int32 Delta = Value - *Shown;
+	// Measured from what this change asked for: a held arrow's next step goes on from here, not from the echo.
+	ShownNumbers.Add(Key, Value);
+	StepRequested.ExecuteIfBound(Field, Index, Delta);
 }
 
 void UAcAppearanceEditor::HandleSwatchClicked(UAcUiButton& Button, const FAcUiPayload& Payload)

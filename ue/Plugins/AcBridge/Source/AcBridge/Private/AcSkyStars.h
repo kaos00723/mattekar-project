@@ -14,6 +14,7 @@ class UTexture2D;
 class UWorld;
 struct AcSky;
 struct FAcSkyMoonGlare;
+struct FAcWinterAurora;
 
 /**
  * Auberean's night stars (issue #1832): the retail star layer, GfxObj 0x010015EF, a bottomless
@@ -37,11 +38,19 @@ public:
 	/** One in-world frame. Draws the layer when outdoors, the sky snapshot is valid and it
 	 *  publishes the star row visibly; hides it otherwise. */
 	void Update(UWorld& World, const AcSky& Sky, bool bIndoors, UAcAssetLibrary* Assets,
-		const FAcSkyMoonGlare& Moons);
+		const FAcSkyMoonGlare& Moons, const FAcWinterAurora& Aurora);
 	/** Hide every star layer (indoors, out of world, bridge loss). */
 	void Hide();
 
 private:
+	void UpdateAurora(UWorld& World, const FVector& CameraLocation, float Opacity, const FAcWinterAurora& Aurora);
+	UPROPERTY(Transient)
+	TObjectPtr<UProceduralMeshComponent> AuroraCurtain = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> AuroraMaterial = nullptr;
+	float AuroraSeconds = 0.0f;
+	bool bAuroraMaterialMissing = false;
+
 	/** Hide only the retail box (the Remastered sky may be drawing instead). */
 	void HideBox();
 	/** Spawn the rig actor and the retail half-box mesh once. False if the world refused. */

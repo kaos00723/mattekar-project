@@ -64,8 +64,12 @@ private:
 	static float RetailReachCm(const FAcParticleDrawPolicy& Policy, float CardScale);
 	/** What a card of this tint keeps of its light and air so it is as bright as a magenta card. */
 	static float EvenTintShare(const FLinearColor& Tint);
-	/** Drift and breathe the air at Seconds, faded by Fade (0..1, by distance), and breathe the light with it. */
-	void Animate(double Seconds, float Fade);
+	/** How much of a glow sphere of RadiusCm shows with the camera CameraCm from its middle (0..1):
+	 *  none once the camera nears its edge, all from a few radii off (#8270). */
+	static float NearFade(float CameraCm, float RadiusCm);
+	/** Drift and breathe the air at Seconds, faded by Fade (0..1, by distance) and each sphere by its
+	 *  nearness to the Camera (NearFade), and breathe the light with it. */
+	void Animate(double Seconds, float Fade, const FVector& Camera);
 	UPROPERTY(Transient) TObjectPtr<class UAcStaticParticleComponent> Source = nullptr;
 	UPROPERTY(Transient) TObjectPtr<class UPointLightComponent> Light = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<class UStaticMeshComponent>> Glows;

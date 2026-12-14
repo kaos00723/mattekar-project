@@ -124,6 +124,14 @@ void FAcBiomeSurfaceResponseRegistryV1::BeginArtifact(
 	RefreshCounts();
 }
 
+void FAcBiomeSurfaceResponseRegistryV1::AdvanceRuntimeGeneration(uint64 RuntimeGeneration)
+{
+	if (ActiveArtifact.IsValid() && RuntimeGeneration != 0)
+	{
+		ActiveArtifact.RuntimeGeneration = RuntimeGeneration;
+	}
+}
+
 void FAcBiomeSurfaceResponseRegistryV1::BeginEnvironment(
 	int64 PresentationGeneration, uint64 EnvironmentStateGeneration)
 {

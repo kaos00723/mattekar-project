@@ -114,6 +114,13 @@ bool FAcGlowCardLightTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Green keeps under half"), Green > .35f && Green < .45f);
 	TestNearlyEqual(TEXT("A black tint keeps all"), UAcGlowCardLightComponent::EvenTintShare(FLinearColor::Black), 1.f, .001f);
 
+	// A glow sphere fades out as the camera nears it, gone before the camera reaches its edge (#8270).
+	TestNearlyEqual(TEXT("Gone with the camera inside"), UAcGlowCardLightComponent::NearFade(50.f, 200.f), 0.f, .001f);
+	TestNearlyEqual(TEXT("Gone at its edge"), UAcGlowCardLightComponent::NearFade(200.f, 200.f), 0.f, .001f);
+	const float Halfway = UAcGlowCardLightComponent::NearFade(400.f, 200.f);
+	TestTrue(TEXT("Part shown a couple of radii off"), Halfway > 0.f && Halfway < 1.f);
+	TestNearlyEqual(TEXT("Whole from afar"), UAcGlowCardLightComponent::NearFade(2000.f, 200.f), 1.f, .001f);
+
 	// One stand-in per card, following the actor's program when it is replaced; outdoors its air alone.
 	AActor* Placed = World->SpawnActor<AActor>();
 	auto Make = [Placed](uint32 Cell)

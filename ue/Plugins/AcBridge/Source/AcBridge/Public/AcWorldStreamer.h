@@ -107,21 +107,19 @@ public:
 	AActor* FindEnvCellShellActor(uint32 FullCellId) const;
 	/** Every active cell's shell actor (parallel arrays; a cell whose shell is gone is skipped). */
 	void GetEnvCellShellActors(TArray<uint32>& OutCells, TArray<AActor*>& OutShells) const;
-	/** Whether a UE world point stands in a streamed building interior (a SeenOutside cell): within
-	 *  the local bounds of the cell's shell mesh. A camera off the player can be in another cell than
-	 *  the player's (#4256); a cell not streamed counts as outdoors. */
+	/** True when UeLocation stands inside a streamed SeenOutside building shell (#4256). */
 	bool IsInBuildingCell(const FVector& UeLocation) const;
-	/** Diagnostics (ac.OlthoiLights world): every bin block's EnvCells with their portal and sweep
-	 *  sidecars, parsed into a scratch map one block at a time; the resident set is untouched. False
-	 *  when the EnvCells are not bin-backed. */
+	/** EnvCell interior queries for snow exclusion: point, segment, and camera-occupied rooms (#8228). */
+	bool IsInAnyEnvCell(const FVector& UeLocation) const;
+	bool DoesSegmentIntersectAnyEnvCell(const FVector& StartUe, const FVector& EndUe) const;
+	bool FindBuildingInteriorAt(const FVector& CameraLocation, bool bPlayerInEnvCell, uint32 PlayerCellId,
+		FVector& OutBuildingOrigin, TArray<TPair<FTransform, FBox>>& OutRooms) const;
+	/** Diagnostics (ac.OlthoiLights world): iterate every bin block's EnvCells into a scratch map. */
 	bool VisitAllEnvCellBlocks(TFunctionRef<void(uint32 LandblockWord, const TMap<uint32, FAcEnvCell>& Cells)> Visit) const;
-	/** One bin block's EnvCells with their portal sidecar, in the export's file order, for the
-	 *  wide Olthoi room generator (#4432); the resident set is untouched. False when not bin-backed or
-	 *  on an I/O failure; a block without interiors is an empty snapshot. */
+	/** One bin block's EnvCells in export order for the wide Olthoi room generator (#4432). */
 	bool SnapshotEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint32, FAcEnvCell>>& OutCells) const;
 	/** Snapshot the live map's connected area. Pending DDD records defer the snapshot. */
-	bool SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 StartCell,
-		TArray<TPair<uint32, FAcEnvCell>>& OutCells, bool& bOutPending);
+	bool SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 StartCell, TArray<TPair<uint32, FAcEnvCell>>& OutCells, bool& bOutPending);
 	uint64 GetDatRoomGeometryRevision() const { return DatRoomGeometryRevision; }
 	bool UsesDatOutdoors(uint32 LandblockWord) const;
 	/** Authoring preview: retire every streamed EnvCell; the next ticks build them again, dressed afresh. */
@@ -215,8 +213,9 @@ public:
 	/** Broadleaf sources for seasonal litter and leaf fall. Standalone trees use INDEX_NONE. */
 	void VisitAutumnCrowns(uint32 Word, const FBox& Search,
 		TFunctionRef<void(UStaticMeshComponent&, const FTransform&, int32)> Visit) const;
-	/** Strength of the visible drift at the player's feet, in rebased UE space. */
+	/** Visible Autumn leaf drift strength (scuff at feet, or radius litter density + turn) in rebased UE space. */
 	float LeafScuffLevel(const FVector& Feet, float Visible) const;
+	float LeafLitterLevel(const FVector& GroundUe, float RadiusCm, float Visible, float& OutTurn) const;
 	/** Editor-proof access to the source-derived 128x128 terrain control planes. The weight
 	 *  plane stores overlay blend in R and exact road coverage in G; the index plane stores
 	 *  the two strongest terrain types. Shipping grass baking will consume the same payload. */

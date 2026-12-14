@@ -6,12 +6,14 @@
 #include "Containers/Map.h"
 #include "Math/IntVector.h"
 #include "ProceduralMeshComponent.h"
+#include "Templates/Function.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/ObjectPtr.h"
 #include "AcSpringPetalDomain.generated.h"
 
 class AActor;
 class UAcSeasonDomain;
+class UAcWaterDomain;
 class UAcWeatherDomain;
 class UAcWorldStreamer;
 class UInstancedStaticMeshComponent;
@@ -47,6 +49,17 @@ public:
 	/** The ac.Seasons.Petals.Status line: whether petals shed, the crowns shedding and the petals held. */
 	FString DescribeStatus() const;
 
+	/** Share the cached nearby broadleaves with spatial audio, including trees behind the listener. */
+	void VisitLeafHosts(const UWorld& World, const FVector& Centre,
+		TFunctionRef<void(const UStaticMeshComponent&, const FTransform&, int32)> Visit);
+
+	/** Shake loose a few petals (Spring) or leaves (Autumn) from visible crowns near AbsoluteCm (#8207). */
+	int32 ShakeCrowns(UWorld& World, const FVector& AbsoluteCm, const FVector& Direction, float RangeCm, bool bStrong);
+
+	/** Scatter folded Autumn leaves up from ground litter at GroundAbsoluteCm (#8207). */
+	int32 ScatterAutumnLeaves(UWorld& World, const FVector& GroundAbsoluteCm, const FVector& Direction,
+		float LitterDensity, bool bForceWind, float Turn);
+
 private:
 	friend class FAcSpringPetalShootsTest;
 
@@ -80,6 +93,21 @@ private:
 	void GatherLeafHosts(const UWorld& World, const FVector& Camera);
 	bool CreateLeafRig(UWorld& World);
 	void DrawLeaves();
+	void GatherFloatingLeaves(const UWorld& World, const FVector& Camera);
+	struct FFloatingLeaf
+	{
+		FVector Centre = FVector::ZeroVector;
+		float Phase = 0.0f;
+		float Heading = 0.0f;
+		float Length = 0.0f;
+		FColor Pigment = FColor::Black;
+	};
+	static constexpr int32 MaxFloatingLeaves = 96;
+	TArray<FFloatingLeaf> FloatingLeaves;
+	double NextWaterSearch = 0.0;
+	FVector LastWaterSearch = FVector::ZeroVector;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcWaterDomain> Water = nullptr;
 	TArray<FLeafHost> LeafHosts;
 	double NextLeafSearch = 0.0;
 	FVector LastSearch = FVector::ZeroVector;
@@ -110,6 +138,7 @@ private:
 	TObjectPtr<UMaterialParameterCollection> Weather = nullptr;
 
 	AcSpringPetals::FSimulation Simulation;
+	TArray<AcSpringPetals::FCrown> CachedCrowns;
 	TMap<TObjectKey<UStaticMesh>, TArray<AcSpringPetals::FShoot>> LocalShoots;
 	FIntVector CachedOrigin = FIntVector::ZeroValue;
 	bool bRigFailed = false;

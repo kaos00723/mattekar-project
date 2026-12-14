@@ -468,9 +468,26 @@ bool FAcWaterVisibleOwnershipHandoffTest::RunTest(const FString&)
 	Resolution.SurfaceResponseMaterialPath = Resolution.RouteMaterialPath;
 	TestTrue(TEXT("dedicated candidate commits without changing Classic immediately"),
 		Domain->CommitResolvedCandidate(Resolution, Acwr, Acwb, Acwt, Acwm, Error));
+	const FVector2D PondCentre(0.5 * (Mask->MinimumXcm + Mask->MaximumXcm),
+		-0.5 * (Mask->MinimumYcm + Mask->MaximumYcm));
+	float SurfaceHeight = -1.0f;
+	TestFalse(TEXT("floating detail waits for the visible sheet"),
+		Domain->TryGetFlatWaterHeight(Landblock, PondCentre, SurfaceHeight));
 	Domain->SetResidentLandblocksForTesting(TSet<uint32>{Landblock});
 	TestTrue(TEXT("complete hidden surface stages and commits dedicated ownership"),
 		AcWaterDomainTestsPrivate::PumpUntilDedicated(*Domain, Landblock, 5.0));
+	TestTrue(TEXT("tiled pond admits floating detail without water vertices"),
+		Domain->TryGetFlatWaterHeight(Landblock, PondCentre, SurfaceHeight));
+	FVector Centre = FVector::ZeroVector;
+	float Low = 0.0f;
+	float High = 0.0f;
+	uint8 BodyClass = 0;
+	FAcWaterDigest BodyId{};
+	TestTrue(TEXT("floaters sit on the rendered pond plane"),
+		Domain->GetUnderwaterProbeForTesting(Landblock, Centre, Low, High, BodyClass, BodyId) &&
+		SurfaceHeight == Low && SurfaceHeight == High);
+	TestFalse(TEXT("points outside the committed pond stay dry"),
+		Domain->TryGetFlatWaterHeight(Landblock, FVector2D(Mask->MaximumXcm + 1.0, PondCentre.Y), SurfaceHeight));
 	TestTrue(TEXT("committed tiles have no collision, overlaps, or navigation authority"),
 		Domain->DedicatedComponentsArePresentationOnlyForTesting(Landblock));
 	TestTrue(TEXT("schema-v6 High quality initializes committed dedicated MIDs"),

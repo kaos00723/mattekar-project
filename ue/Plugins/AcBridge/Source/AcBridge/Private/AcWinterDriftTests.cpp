@@ -142,4 +142,96 @@ bool FAcWinterDriftMeshTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterDriftInteriorExclusionTest, "Mattekar.Seasons.Drifts.InteriorExclusion",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterDriftInteriorExclusionTest::RunTest(const FString&)
+{
+	using namespace AcWinterDriftMesh;
+	FPatch Patch;
+	Patch.bRelief = true;
+	for (int32 X = 0; X <= ControlSide; ++X)
+	{
+		for (int32 Y = 0; Y <= ControlSide; ++Y)
+		{
+			Patch.Load[X][Y] = 1.0f;
+		}
+	}
+	const FVector2f Center(CellCm * 0.5f, CellCm * 0.5f);
+	// A strong wall bank running straight across the rotated room boundary.
+	Patch.Banks.Add({Center - FVector2f(300.0f, 0.0f), Center + FVector2f(300.0f, 0.0f), 220.0f, 44.0f, false, 18.0f});
+
+	// Rotated 45-degree building room footprint centred on the patch.
+	const FVector2f AxisX(0.70710678f, 0.70710678f);
+	const FVector2f AxisY(-0.70710678f, 0.70710678f);
+	const FVector2f HalfExtent(260.0f, 180.0f);
+	FInteriorBox Room;
+	Room.Center = Center;
+	Room.AxisX = AxisX;
+	Room.AxisY = AxisY;
+	Room.HalfExtent = HalfExtent;
+	const float Reach = (HalfExtent.X + HalfExtent.Y) * 0.70710678f + 1.0f;
+	Room.Min = Center - FVector2f(Reach, Reach);
+	Room.Max = Center + FVector2f(Reach, Reach);
+	Patch.InteriorBoxes.Add(Room);
+
+	FProcMeshSection Mesh;
+	Build(Patch, Mesh);
+	TestFalse(TEXT("outdoor drifts outside the room still build"), Mesh.ProcIndexBuffer.IsEmpty());
+
+	auto IsStrictlyInside = [&](const FVector& Pos) -> bool
+	{
+		const FVector2f Delta(static_cast<float>(Pos.X) - Room.Center.X, static_cast<float>(-Pos.Y) - Room.Center.Y);
+		return FMath::Abs(Delta | AxisX) < HalfExtent.X - 0.5f &&
+			FMath::Abs(Delta | AxisY) < HalfExtent.Y - 0.5f;
+	};
+	for (int32 Tri = 0; Tri + 2 < Mesh.ProcIndexBuffer.Num(); Tri += 3)
+	{
+		const FVector& A = Mesh.ProcVertexBuffer[Mesh.ProcIndexBuffer[Tri]].Position;
+		const FVector& B = Mesh.ProcVertexBuffer[Mesh.ProcIndexBuffer[Tri + 1]].Position;
+		const FVector& C = Mesh.ProcVertexBuffer[Mesh.ProcIndexBuffer[Tri + 2]].Position;
+		const FVector Centroid = (A + B + C) / 3.0;
+		if (IsStrictlyInside(A) || IsStrictlyInside(B) || IsStrictlyInside(C) || IsStrictlyInside(Centroid))
+		{
+			AddError(TEXT("drift triangle intruded into the rotated interior room box"));
+			return false;
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterDriftSeamMarginTest, "Mattekar.Seasons.Drifts.SeamMargin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterDriftSeamMarginTest::RunTest(const FString&)
+{
+	using namespace AcWinterDriftMesh;
+	constexpr int32 GridSide = ControlSide + 1 + 2 * SeamMargin;
+	TArray<uint8> AllSnow;
+	AllSnow.Init(1, GridSide * GridSide);
+	TestEqual(TEXT("open full-cover terrain keeps full drift load"),
+		SeamMarginFactor(AllSnow, GridSide, ControlSide / 2, ControlSide / 2), 1.0f);
+
+	// Vertical terrain-type seam: left half (I < 6) is bare sand/rock, right half (I >= 6) is snowy grass.
+	TArray<uint8> Seam;
+	Seam.SetNumZeroed(GridSide * GridSide);
+	for (int32 J = -SeamMargin; J <= ControlSide + SeamMargin; ++J)
+	{
+		for (int32 I = -SeamMargin; I <= ControlSide + SeamMargin; ++I)
+		{
+			if (I >= 6)
+			{
+				Seam[(I + SeamMargin) + (J + SeamMargin) * GridSide] = 1;
+			}
+		}
+	}
+	TestEqual(TEXT("bare side carries zero drift"), SeamMarginFactor(Seam, GridSide, 5, 8), 0.0f);
+	TestEqual(TEXT("immediate seam rim suppresses opaque 3D drift"), SeamMarginFactor(Seam, GridSide, 6, 8), 0.0f);
+	const float Mid = SeamMarginFactor(Seam, GridSide, 8, 8);
+	TestTrue(FString::Printf(TEXT("mid-margin tapers smoothly into the terrain snow (%.2f)"), Mid),
+		Mid > 0.1f && Mid < 0.9f);
+	TestEqual(TEXT("interior past the margin restores full drift load"), SeamMarginFactor(Seam, GridSide, 10, 8), 1.0f);
+	return true;
+}
+
 #endif

@@ -277,6 +277,17 @@ def configured_server(profile=None):
     return os.environ.get("AC_SERVER") or None
 
 
+def configured_client(profile=None):
+    """The acclient.exe the requested (else the active) profile names, or None (#8199). A
+    custom-DAT server needs its own client copy, whose folder holds that server's DATs, so the
+    profile carries it and resolve() passes it to the launch as AC_EXE, over this process's
+    own AC_EXE. None leaves the inherited AC_EXE (or ac_login's retail default) in force."""
+    index = load_index()
+    entry = index["profiles"].get(profile or active_profile(index) or "", {})
+    client = entry.get("client")
+    return client if isinstance(client, str) and client else None
+
+
 def default_server():
     """The ACE endpoint when a caller names none: configured_server(), else a local
     server on the default port."""
@@ -338,7 +349,18 @@ def _index_locked(change):
     return locked
 
 
-def _record_profile(index, profile, account, char, server=None, note=None):
+def _require_client(client):
+    """A profile's client must be an existing acclient.exe, named by an absolute path, so a
+    launch never starts whatever a relative path happens to find, nor another program that
+    the client process checks (which look for acclient.exe) would not see."""
+    if (not os.path.isabs(client) or not os.path.isfile(client)
+            or os.path.basename(client).lower() != "acclient.exe"):
+        raise CredentialError(
+            f"client {client!r} is not an existing acclient.exe named by an absolute path")
+    return os.path.normpath(client)
+
+
+def _record_profile(index, profile, account, char, server=None, note=None, client=None):
     """Put one profile's non-secret entry into `index` (the caller saves it), making it
     active if it is the first."""
     _require_label(profile)
@@ -347,6 +369,8 @@ def _record_profile(index, profile, account, char, server=None, note=None):
     entry = {"account": account, "char": char}
     if server:
         entry["server"] = server
+    if client:
+        entry["client"] = _require_client(client)
     if note:
         entry["note"] = note
     index["profiles"][profile] = entry
@@ -356,23 +380,55 @@ def _record_profile(index, profile, account, char, server=None, note=None):
 
 
 @_index_locked
-def put_profile(profile, account, char, server=None, note=None):
+def put_profile(profile, account, char, server=None, note=None, client=None):
     """Record the non-secret half of a profile, and make it active if it is the
     first one. Does not touch the vault."""
     index = load_index()
-    entry = _record_profile(index, profile, account, char, server=server, note=note)
+    entry = _record_profile(index, profile, account, char, server=server, note=note, client=client)
     save_index(index)
     return entry
 
 
 @_index_locked
-def store_profile(profile, account, char, password, server=None, note=None):
+def set_profile_client(profile, client):
+    """Set (or, with None, clear) the acclient.exe an existing profile launches (#8199). It
+    needs no password, so an agent shell may run it."""
+    index = load_index()
+    entry = index["profiles"].get(profile)
+    if entry is None:
+        raise CredentialError(f"no profile {profile!r} in the index")
+    if client:
+        entry["client"] = _require_client(client)
+    else:
+        entry.pop("client", None)
+    save_index(index)
+    return entry
+
+
+@_index_locked
+def store_profile(profile, account, char, password, server=None, note=None, client=None):
     """Write a profile's secret to the vault and its entry to the index under the index lock,
     the lock add_generated_profiles holds while it picks names, so a profile written here and
-    one generated at the same moment cannot interleave their vault and index writes."""
+    one generated at the same moment cannot interleave their vault and index writes.
+
+    client None keeps the profile's current client, read under the lock, so a set-client
+    made while `add` waited for its password prompt is not reverted. A kept client whose file
+    is gone is refused before the vault write rather than saved to fail at launch."""
     index = load_index()
+    if client:
+        _require_client(client)  # before the vault write, so a bad path changes nothing
+    kept_client = None if client else index["profiles"].get(profile, {}).get("client")
+    if kept_client:
+        try:
+            _require_client(kept_client)
+        except CredentialError as exc:
+            raise CredentialError(
+                f"{exc}; give --client, or clear it first with "
+                f"`py tools\\ac_credentials.py set-client {profile} --clear`") from None
     vault_write(profile, account, password)
-    entry = _record_profile(index, profile, account, char, server=server, note=note)
+    entry = _record_profile(index, profile, account, char, server=server, note=note, client=client)
+    if kept_client:
+        entry["client"] = kept_client
     save_index(index)
     return entry
 
@@ -417,7 +473,7 @@ def _unused(make, taken):
             return value
 
 
-def add_generated_profiles(prefix, count, server=None):
+def add_generated_profiles(prefix, count, server=None, client=None):
     """Create `count` profiles named `<prefix>-NN`, each with a unique random account, a
     random character name and a random password stored only in the vault.
 
@@ -433,6 +489,8 @@ def add_generated_profiles(prefix, count, server=None):
         raise CredentialError(f"count must be 1-{GENERATED_MAX_COUNT}")
     _require_label(prefix)
     _require_label(f"{prefix}-{count:02d}")
+    if client:
+        _require_client(client)
     stem = "".join(ch for ch in prefix if ch.isalnum())[:_ACCOUNT_STEM_LENGTH] or "gen"
     created = []
     with _file_lock(INDEX_FILE + ".lock", "account index lock", "check for a stuck tool"):
@@ -459,7 +517,8 @@ def add_generated_profiles(prefix, count, server=None):
                 vault_write(profile, account, _random_text(_PASSWORD_ALPHABET, _PASSWORD_LENGTH))
                 vault_only = profile
                 taken_profiles.add(profile)
-                _record_profile(index, profile, account, char, server=server, note=GENERATED_NOTE)
+                _record_profile(index, profile, account, char, server=server, note=GENERATED_NOTE,
+                                client=client)
                 save_index(index)
                 vault_only = None
                 created.append({"profile": profile, "account": account, "char": char})
@@ -529,6 +588,7 @@ def list_profiles():
             "account": entry.get("account") or in_vault.get(name),
             "char": entry.get("char"),
             "server": entry.get("server"),
+            "client": entry.get("client"),
             "note": entry.get("note"),
             "active": name == active,
             "has_secret": name in in_vault,
@@ -582,6 +642,9 @@ def resolve(profile=None):
         server = configured_server(profile)
         if server:
             creds["AC_SERVER"] = server
+        client = configured_client(profile)
+        if client:
+            creds["AC_EXE"] = client
         return creds, "environment"
 
     index = load_index()
@@ -611,6 +674,9 @@ def resolve(profile=None):
     server = configured_server(name)
     if server:
         creds["AC_SERVER"] = server
+    client = configured_client(name)
+    if client:
+        creds["AC_EXE"] = client
     return creds, f"profile:{name}"
 
 

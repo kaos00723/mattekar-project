@@ -86,7 +86,7 @@ void UAcWinterAudio::BeginLoad()
 		}
 		else
 		{
-			UE_LOG(LogAcAudio, Warning, TEXT("[audio] Autumn leaf scuffs unavailable: %s"), *Error);
+			UE_LOG(LogAcAudio, Warning, TEXT("[audio] Autumn sounds unavailable: %s"), *Error);
 		}
 		return Bank;
 	});
@@ -116,6 +116,16 @@ void UAcWinterAudio::ConsumeBank()
 		{
 			Wave->InitializeFromRuntimeData(Sound.Data);
 			Scuffs.Add(Wave);
+		}
+		else if (Sound.Role == TEXT("rustle") || Sound.Role == TEXT("strong_rustle"))
+		{
+			Wave->InitializeFromRuntimeData(Sound.Data);
+			(Sound.Role == TEXT("rustle") ? Rustles : StrongRustles).Add(Wave);
+		}
+		else if (Sound.Role == TEXT("geese"))
+		{
+			Wave->InitializeFromRuntimeData(Sound.Data);
+			Geese = Wave;
 		}
 	}
 	if (!Bed || Crunches.IsEmpty())
@@ -232,6 +242,8 @@ void UAcWinterAudio::StopBed()
 
 void UAcWinterAudio::Stop()
 {
+	StopGeese();
+	StopRustle();
 	StopBed();
 	Stride = FAcSeasonStride();
 	for (const TWeakObjectPtr<UAudioComponent>& Weak : Voices)

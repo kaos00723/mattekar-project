@@ -1,6 +1,7 @@
 #include "AcBiomeDressingDomain.h"
 #include "AcBiomeDressingMaterial.h"
 #include "AcInstancedLod.h"
+#include "AcSeasonAssets.h"
 #include "AcSeasonCover.ush"
 #include "AcSeasonDomain.h"
 #include "AcWorldStreamer.h"
@@ -8,14 +9,6 @@
 #include "Engine/StaticMesh.h"
 
 // Select among roots which already survived the quality, wear and floor filters.
-// Each row is one species, from open heads through edge mixes to closed buds.
-static constexpr const TCHAR* FlowerNames[] = {
-	TEXT("ButtercupCore"), TEXT("ButtercupEdge"), TEXT("ButtercupBud"),
-	TEXT("StitchwortCore"), TEXT("StitchwortEdge"), TEXT("StitchwortBud"),
-	TEXT("RiverBlueCore"), TEXT("RiverBlueEdge"), TEXT("RiverBlueBud"),
-	TEXT("PoppyCore"), TEXT("PoppyEdge"), TEXT("PoppyBud"), TEXT("Sage")
-};
-
 static double FlowerRandom(int32 X, int32 Y, uint32 Seed)
 {
 	uint32 Value = X * 0x9e3779b1u + Y * 0x165667b1u + Seed * 0x27d4eb2du;
@@ -269,9 +262,8 @@ void UAcBiomeDressingDomain::UpdateFlowers(uint32 Landblock, FCommittedBlock& Bl
 		{
 			if (!FlowerMeshes.Contains(Group.Slot))
 			{
-				const FString Path = FString::Printf(TEXT("/Game/Mattekar/Rendition/Biome/P2/Spring/SM_%s.SM_%s"),
-					FlowerNames[Group.Slot], FlowerNames[Group.Slot]);
-				FlowerMeshes.Add(Group.Slot, LoadObject<UStaticMesh>(nullptr, *Path));
+				const FString Path = AcSeasonAssets::SpringFlowerMeshPath(Group.Slot);
+				FlowerMeshes.Add(Group.Slot, Path.IsEmpty() ? nullptr : LoadObject<UStaticMesh>(nullptr, *Path));
 			}
 			Mesh = FlowerMeshes[Group.Slot];
 			if (!Mesh || !Mesh->GetMaterial(0))

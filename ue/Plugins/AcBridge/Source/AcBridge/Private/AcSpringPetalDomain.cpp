@@ -6,6 +6,7 @@
 #include "AcSeasonAssets.h"
 #include "AcSeasonCover.ush"
 #include "AcSeasonDomain.h"
+#include "AcWaterDomain.h"
 #include "AcWeatherDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarPlayerSettings.h"
@@ -53,6 +54,7 @@ static constexpr float GroundToleranceCm = 25.0f;
 void UAcSpringPetalDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Season = Owner.GetDomain<UAcSeasonDomain>();
+	Water = Owner.GetDomain<UAcWaterDomain>();
 	WeatherDomain = Owner.GetDomain<UAcWeatherDomain>();
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 }
@@ -62,6 +64,7 @@ void UAcSpringPetalDomain::Deinitialize()
 	ClearBlossom();
 	DestroyRig();
 	Season = nullptr;
+	Water = nullptr;
 	WeatherDomain = nullptr;
 	Streamer = nullptr;
 }
@@ -230,23 +233,90 @@ void UAcSpringPetalDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		return;
 	}
 	FollowOrigin(World);
-	TArray<AcSpringPetals::FCrown> Crowns;
-	const FVector Wind = GatherCrowns(World, Camera->GetCameraLocation(), Camera->GetCameraRotation().Vector(), Crowns);
-	CrownCount = Crowns.Num();
-	for (const AcSpringPetals::FCrown& Crown : Crowns)
+	CachedCrowns.Reset();
+	const FVector Wind = GatherCrowns(World, Camera->GetCameraLocation(), Camera->GetCameraRotation().Vector(), CachedCrowns);
+	if (LeafMesh && Water)
+	{
+		GatherFloatingLeaves(World, Camera->GetCameraLocation());
+	}
+	CrownCount = CachedCrowns.Num();
+	for (const AcSpringPetals::FCrown& Crown : CachedCrowns)
 	{
 		PeakBloom = FMath::Max(PeakBloom, Crown.Bloom);
 	}
-	Simulation.Tick(World.GetTimeSeconds(), Dt, Crowns, Wind, true,
+	Simulation.Tick(World.GetTimeSeconds(), Dt, CachedCrowns, Wind, true,
 		[this, &World](const FVector& From, float& OutGroundZ) { return FindGround(World, From, OutGroundZ); });
 	Draw();
 }
 
+int32 UAcSpringPetalDomain::ShakeCrowns(UWorld& World, const FVector& AbsoluteCm, const FVector& Direction,
+	float RangeCm, bool bStrong)
+{
+	if (!bEnabled || !Rig || Rig->GetWorld() != &World || CachedCrowns.IsEmpty() || RangeCm <= 0.0f)
+	{
+		return 0;
+	}
+	const FVector Strike = AbsoluteCm - FVector(World.OriginLocation);
+	const double RangeSquared = FMath::Square(static_cast<double>(RangeCm));
+	const FVector Flight = FVector(Direction.X, Direction.Y, 0.0).GetSafeNormal();
+	const int32 MaxBurst = LeafMesh ? (bStrong ? 6 : 4) : (bStrong ? 9 : 6);
+	const double PushSpeed = bStrong ? 380.0 : 260.0;
+	const double Now = World.GetTimeSeconds();
+	int32 Total = 0;
+	for (const AcSpringPetals::FCrown& Crown : CachedCrowns)
+	{
+		if (Crown.Shoots.IsEmpty())
+		{
+			continue;
+		}
+		FVector Centre{FVector::ZeroVector};
+		for (const AcSpringPetals::FShoot& Shoot : Crown.Shoots)
+		{
+			Centre += Shoot.Location;
+		}
+		Centre /= static_cast<double>(Crown.Shoots.Num());
+		if (FVector::DistSquared2D(Strike, Centre) > RangeSquared || FMath::Abs(Strike.Z - Centre.Z) > 850.0)
+		{
+			continue;
+		}
+		const FVector Outward = FVector(Centre.X - Strike.X, Centre.Y - Strike.Y, 0.0).GetSafeNormal();
+		const FVector Push = (Outward + Flight * 0.5).GetSafeNormal() * PushSpeed;
+		Total += Simulation.ShakeCrown(Now, Crown, MaxBurst, Push,
+			[this, &World](const FVector& From, float& OutGroundZ) { return FindGround(World, From, OutGroundZ); });
+	}
+	if (Total > 0)
+	{
+		Draw();
+	}
+	return Total;
+}
+
+int32 UAcSpringPetalDomain::ScatterAutumnLeaves(UWorld& World, const FVector& GroundAbsoluteCm,
+	const FVector& Direction, float LitterDensity, bool bForceWind, float Turn)
+{
+	if (!bEnabled || !LeafMesh || !Rig || Rig->GetWorld() != &World || !Season || Season->GetAutumnWeight() <= 0.0f ||
+		LitterDensity <= 0.0f)
+	{
+		return 0;
+	}
+	const FVector OriginUe = GroundAbsoluteCm - FVector(World.OriginLocation);
+	const float Scale = FMath::Clamp(LitterDensity, 0.35f, 1.0f);
+	const int32 Burst = FMath::Max(2, FMath::RoundToInt((bForceWind ? 13.0f : 7.0f) * Scale));
+	const float RadiusCm = bForceWind ? 180.0f : 115.0f;
+	const int32 Scattered = Simulation.ScatterGroundLeaves(OriginUe, Direction, RadiusCm, Burst, bForceWind, Turn,
+		[this, &World](const FVector& From, float& OutGroundZ) { return FindGround(World, From, OutGroundZ); });
+	if (Scattered > 0)
+	{
+		Draw();
+	}
+	return Scattered;
+}
+
 FString UAcSpringPetalDomain::DescribeStatus() const
 {
-	return FString::Printf(TEXT("petals enabled=%d crowns=%d peak_bloom=%.2f falling=%d resting=%d fitted=%d leaves=%d"),
+	return FString::Printf(TEXT("petals enabled=%d crowns=%d peak_bloom=%.2f falling=%d resting=%d fitted=%d leaves=%d floating=%d"),
 		bEnabled ? 1 : 0, CrownCount, PeakBloom, Simulation.CountFalling(), Simulation.CountResting(), Blossoms.Num(),
-		LeafMesh && bEnabled ? 1 : 0);
+		LeafMesh && bEnabled ? 1 : 0, FloatingLeaves.Num());
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsPetalsStatusCommand(
@@ -271,11 +341,7 @@ FVector UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera,
 	TArray<FCandidate> Candidates;
 	const FVector Origin(World.OriginLocation);
 	const float SpringWeight = Season->GetSpringWeight();
-	if (LeafMesh)
-	{
-		GatherLeafHosts(World, Camera);
-	}
-	if (LeafHosts.IsEmpty() && Blossoms.IsEmpty())
+	if (!LeafMesh && Blossoms.IsEmpty())
 	{
 		return FVector::ZeroVector;
 	}
@@ -363,21 +429,16 @@ FVector UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera,
 			}
 		}
 	}
-	for (const FLeafHost& Host : LeafHosts)
+	if (LeafMesh)
 	{
-		const UStaticMeshComponent* Mesh = Host.Tree.Get();
-		if (!Mesh || !Mesh->IsRegistered() || !Mesh->GetStaticMesh() || !Mesh->IsVisible() ||
-			Mesh->bHiddenInGame || !Mesh->GetOwner() || Mesh->GetOwner()->IsHidden() || !Mesh->WasRecentlyRendered(0.5f))
-		{
-			continue;
-		}
-		FTransform Transform = Mesh->GetComponentTransform();
-		if (Host.Instance != INDEX_NONE && !CastChecked<UInstancedStaticMeshComponent>(Mesh)->GetInstanceTransform(
-			Host.Instance, Transform, true))
-		{
-			continue;
-		}
-		Consider(*Mesh, Transform, Host.Instance);
+		VisitLeafHosts(World, Camera,
+			[&Consider](const UStaticMeshComponent& Mesh, const FTransform& Transform, int32 Instance)
+			{
+				if (Mesh.WasRecentlyRendered(0.5f))
+				{
+					Consider(Mesh, Transform, Instance);
+				}
+			});
 	}
 	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.DistanceSquared < B.DistanceSquared; });
 	const int32 Count = FMath::Min(Candidates.Num(), AcSpringPetals::MaxCrowns);
@@ -387,6 +448,32 @@ FVector UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera,
 		OutCrowns.Add(MoveTemp(Candidates[Index].Crown));
 	}
 	return FVector(Field.Wind, 0.0) * AcUtil::AcToUe;
+}
+
+void UAcSpringPetalDomain::VisitLeafHosts(const UWorld& World, const FVector& Centre,
+	TFunctionRef<void(const UStaticMeshComponent&, const FTransform&, int32)> Visit)
+{
+	if (!Streamer)
+	{
+		return;
+	}
+	GatherLeafHosts(World, Centre);
+	for (const FLeafHost& Host : LeafHosts)
+	{
+		const UStaticMeshComponent* Mesh = Host.Tree.Get();
+		if (!Mesh || !Mesh->IsRegistered() || !Mesh->GetStaticMesh() || !Mesh->IsVisible() ||
+			Mesh->bHiddenInGame || !Mesh->GetOwner() || Mesh->GetOwner()->IsHidden())
+		{
+			continue;
+		}
+		FTransform Transform = Mesh->GetComponentTransform();
+		if (Host.Instance != INDEX_NONE && !CastChecked<UInstancedStaticMeshComponent>(Mesh)->GetInstanceTransform(
+			Host.Instance, Transform, true))
+		{
+			continue;
+		}
+		Visit(*Mesh, Transform, Host.Instance);
+	}
 }
 
 const TArray<AcSpringPetals::FShoot>& UAcSpringPetalDomain::FindLocalShoots(const UStaticMesh& Mesh)
@@ -562,9 +649,12 @@ void UAcSpringPetalDomain::Draw()
 
 void UAcSpringPetalDomain::Clear()
 {
+	CachedCrowns.Reset();
 	LeafHosts.Reset();
 	NextLeafSearch = 0.0;
-	const bool bDrawn = Simulation.GetPetals().Num() > 0;
+	const bool bDrawn = !Simulation.GetPetals().IsEmpty() || !FloatingLeaves.IsEmpty();
+	FloatingLeaves.Reset();
+	NextWaterSearch = 0.0;
 	Simulation.Reset();
 	if (bDrawn)
 	{
@@ -574,6 +664,9 @@ void UAcSpringPetalDomain::Clear()
 
 void UAcSpringPetalDomain::DestroyRig()
 {
+	FloatingLeaves.Reset();
+	NextWaterSearch = 0.0;
+	CachedCrowns.Reset();
 	Simulation.Reset();
 	LocalShoots.Reset();
 	if (Rig)

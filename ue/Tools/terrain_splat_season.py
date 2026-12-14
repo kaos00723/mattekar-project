@@ -134,6 +134,11 @@ float Unworn = 1.0 - smoothstep(0.025, 0.55, TownWear);
 }
 float SiteScale = AcSeasonSiteScale(-AbsXY.y * 0.01, HeightM);
 float Slope = AcSeasonSlopeRetention(NormalWS.z);
+// #8264: blur and wind-warp terrain-type affinity across ~4-6 m for Winter snow so snowlines
+// feather organically across sand/grass, rock/grass, and olthoi/grass seams instead of stopping
+// on straight 24 m cell boundaries. Keep raw Affinity for grass straw so bare sand/rock never tints.
+float WinterAffinity = AcSeasonBlurredWinterAffinity(Types, RoadMap, RoadUV, LWCAbsXY,
+    Affinity, AcSeasonWaterMask(BaseType, OverType, OverWeight));
 // The contrast blend can pick out individual dark road texels even where
 // the road map is empty. Only let it clear snow or lay slush inside the
 // mapped shoulder. Keep the original texture breakup on the lane itself.
@@ -141,8 +146,8 @@ float WinterRoadWeight = RoadWeight * smoothstep(0.04, 0.32, RoadCov);
 float Road = smoothstep(0.04, 0.88, max(WinterRoadWeight, RoadCov));
 // Packed slush is a fraction on both the splat and the near stone paving. Loose snow
 // retains excess load for scour and thaws only after shelter.
-float WinterSite = AcSeasonCoverPotential(W, saturate(Affinity * SiteScale), 1.0, Slope, SkyOpen, CoverageValid);
-float OpenPotential = AcSeasonCoverPotential(W, Affinity * max(1.0, SiteScale),
+float WinterSite = AcSeasonCoverPotential(W, saturate(WinterAffinity * SiteScale), 1.0, Slope, SkyOpen, CoverageValid);
+float OpenPotential = AcSeasonCoverPotential(W, WinterAffinity * max(1.0, SiteScale),
     AcSeasonRoadClearance(WinterRoadWeight, RoadCov), Slope, 1.0, CoverageValid);
 // Carry straw across the exposed shoulder. The blurred road coverage picks out the verge,
 // while the visible road weight keeps the paving clear.
@@ -204,7 +209,7 @@ float Grain = FineGrain * Near +
 float3 Snow = AcSnowAlbedo * (1.0 + 0.21 * Grain);
 Snow *= lerp(0.90, 1.04, saturate(GroundLum * 4.0));
 Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
-Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - Affinity));
+Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - WinterAffinity));
 """ + SLUSH_HLSL + """
 // Use the town ground's filtered 75 cm wear map. The narrow spurs to doors
 // peak near 0.5, while traffic around destinations reaches 1. Break up the
@@ -226,7 +231,7 @@ float Footpath = 0.0;
 }
 // Near, fully covered snow glitters; the facets lie on the ground plane's cells.
 float3 Facet = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
-Glint = float3(Facet.x * Cover * saturate(Affinity * 2.0 - 1.0) * (1.0 - Road) * (1.0 - Footpath), Facet.yz);
+Glint = float3(Facet.x * Cover * saturate(WinterAffinity * 2.0 - 1.0) * (1.0 - Road) * (1.0 - Footpath), Facet.yz);
 return lerp(Exposed, Snow, Cover);
 """
 
@@ -327,7 +332,8 @@ def _weather_node(nodes):
 def _ground_bindings(material, nodes):
     gather = _one(nodes, "terrain gather", _custom(lambda d: d.startswith("Terrain type-blend gather")))
     town = _one(nodes, "town ground", _custom(lambda d: d == TOWN_GROUND_DESCRIPTION))
-    bindings = {"RoadMap": _source(material, gather, "WtTex"), "RoadUV": _source(material, gather, "UV"),
+    bindings = {"Types": _source(material, gather, "IdxTex"),
+                "RoadMap": _source(material, gather, "WtTex"), "RoadUV": _source(material, gather, "UV"),
                 "TownWear": _source(material, town, "GeneratedWear"),
                 "Hollow": _source(material, _weather_node(nodes), "CollectionMask")}
     # #8111: the block's Spring aridity corners (SW, SE, NW, NE) and its landblock x, y. UAcWorldStreamer binds both;

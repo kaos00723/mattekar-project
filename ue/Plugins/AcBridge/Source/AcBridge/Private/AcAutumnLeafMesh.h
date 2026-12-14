@@ -38,14 +38,17 @@ namespace AcAutumnLeafMesh
 		uint32 Word = 0;
 	};
 
-	// Only the drift cards that survive the mesh budget can sound underfoot.
+	// Only the drift cards that survive the mesh budget can sound underfoot or scatter on spell impact.
 	struct FContact
 	{
 		FVector3f Centre{ForceInit};
 		float Radius = 0.0f;
 		float Reveal = 0.0f;
+		float Turn = 0.5f;
 	};
 
 	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh);
 	float ScuffLevel(TConstArrayView<FContact> Contacts, FVector3f Feet, float Visible);
+	float LitterLevel(TConstArrayView<FContact> Contacts, FVector3f Center, float RadiusCm, float Visible,
+		float& OutTurn);
 }

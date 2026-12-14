@@ -16,6 +16,7 @@
 #include "AcVegetationWindDomain.h"
 #include "AcPrefabLightService.h"
 #include "AcWinterWindowLightComponent.h"
+#include "AcSeasonDrifts.h"
 #include "AcRetiredMarkers.h"
 #include "AcGharundimBazaar.h"
 #include "AcGharundimTerrace.h"
@@ -721,6 +722,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 		// culled from shadow depths and interior/buried authored lights shine straight
 		// through walls (the shadow-path twin of the DF bGenerateAsIfTwoSided fix).
 		Mesh->bCastShadowAsTwoSided = true;
+		Mesh->SetReceivesDecals(false);
 		// Retail's constant per-cell interior light (see CVarInteriorCellAmbient above). Set
 		// before registration; ReapplyEnvCellInteriorAmbient handles live cvar/exposure changes.
 		const float InteriorAmbient =
@@ -922,6 +924,12 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 			}
 			continue;
 		}
+		if (AcWorldStreamerPrivate::IsSkyScaleBuildingRoomStatic(bSurfaceBuildingCell, PropMesh->GetBounds().SphereRadius))
+		{
+			UE_LOG(LogAcWorldStream, Log, TEXT("envcells: cell 0x%08X static 0x%08X reaches %.0f m from its origin; a building room shows it only through its portals, so it is not drawn"),
+				FullCellId, S.ModelId, PropMesh->GetBounds().SphereRadius * 0.01f);
+			continue;
+		}
 		if (IsDefaultAnimationPending(S.ModelId))
 		{
 			// The rig left residency after the readiness pass; place this static once it rebuilds.
@@ -1053,11 +1061,20 @@ void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, 
 	EnvCellRoomOverlap.Record(FullCellId, Cell, Shell, Shell ? ShellSpawnTransforms.Find(Shell) : nullptr);
 	// Hangings clear the relief Remastered architecture adds to a flat retail wall (#3962); small props
 	// settle onto the surface under them (#3966).
+	for (const TWeakObjectPtr<AActor>& Weak : EnvCellActors[FullCellId])
+	{
+		if (AActor* Actor = Weak.Get())
+		{
+			TInlineComponentArray<UMeshComponent*> Meshes(Actor);
+			for (UMeshComponent* Mesh : Meshes) { if (Mesh) { Mesh->SetReceivesDecals(false); } }
+		}
+	}
 	if (Shell)
 	{
 		UAcWallMountClearanceComponent::AttachCell(*Shell, EnvCellActors[FullCellId]);
 		UAcRestingPropSettleComponent::AttachCell(*Shell, EnvCellActors[FullCellId]);
 		UAcWinterWindowLightComponent::AttachCell(FullCellId, Cell, *Shell);
+		if (SeasonDrifts) { SeasonDrifts->NotifyEnvCellBuilt(*Shell); }
 	}
 	// The room's furniture is built: its light sources and bounds feed the prefab light slots,
 	// with the landblock statics that stand in it (retail lists some room lamps there, #3088).
@@ -1103,6 +1120,14 @@ void UAcWorldStreamer::AttachContainedStaticFits(uint32 FullCellId)
 			}))
 		{
 			Standing.Add(Weak);
+		}
+	}
+	for (const TWeakObjectPtr<AActor>& Weak : Standing)
+	{
+		if (AActor* Actor = Weak.Get())
+		{
+			TInlineComponentArray<UMeshComponent*> Meshes(Actor);
+			for (UMeshComponent* Mesh : Meshes) { if (Mesh) { Mesh->SetReceivesDecals(false); } }
 		}
 	}
 	UAcWallMountClearanceComponent::AttachCell(*Shell, Standing);
@@ -1228,30 +1253,6 @@ void UAcWorldStreamer::GetEnvCellShellActors(TArray<uint32>& OutCells, TArray<AA
 	{
 		if (AActor* Shell = FindEnvCellShellActor(P.Key)) { OutCells.Add(P.Key); OutShells.Add(Shell); }
 	}
-}
-
-bool UAcWorldStreamer::IsInBuildingCell(const FVector& UeLocation) const
-{
-	// A retail cell's shell is the room's inside faces, so its mesh box in the shell's own frame is
-	// the room (the depth nudge only shrinks it by a fraction of a millimetre).
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
-	{
-		const FAcEnvCell* Cell = EnvCellsByCell.Find(P.Key);
-		bool bSeenOutside = false;
-		if (!Cell || !Cell->TryGetSeenOutside(bSeenOutside) || !bSeenOutside)
-		{
-			continue;
-		}
-		const AActor* Shell = FindEnvCellShellActor(P.Key);
-		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
-		const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
-		if (MeshAsset && MeshAsset->GetBoundingBox().IsInsideOrOn(
-			Mesh->GetComponentTransform().InverseTransformPosition(UeLocation)))
-		{
-			return true;
-		}
-	}
-	return false;
 }
 
 void UAcWorldStreamer::RecordShellSpawnTransform(AActor& Shell, const FTransform& SpawnTransform)

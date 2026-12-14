@@ -435,6 +435,53 @@ bool FAcInventoryClickSelectsInGameTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8272: a click in the pack column opens the pack and selects it in game, as retail's press and Original View's pack
+// column do, so plugins that read the selected pack (MUDSort's Set Source and Set Dest) see the side pack.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInventoryPackClickSelectsInGameTest,
+	"Mattekar.UI.Inventory.PackClickSelectsInGame",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInventoryPackClickSelectsInGameTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcInventoryWidgetTests;
+	FHudLayoutTestViewport Viewport;
+	UAcInventoryDomain* Domain = nullptr;
+	UAcUiWindowManager* WindowManager = nullptr;
+	UAcInventoryWidget* Inventory = OpenInventory(*this, Viewport, Domain, WindowManager);
+	if (Inventory == nullptr)
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Inventory->RemoveFromParent(); };
+	TArray<TPair<uint32, uint32>> Commands;
+	FAcInventoryDomainTestAccess::RecordObjectCommands(*Domain, Commands);
+	constexpr int64 SidePackIid = 0x80000051;
+	constexpr int64 FocusPackIid = 0x80000053;
+	Publish(*Domain->GetModel(), {MakePack(SidePackIid, TEXT("Sack"), 0), MakePack(FocusPackIid, TEXT("Foci of Strife"), 1, 0),
+		MakeItem(0x80000052, TEXT("Pyreal"), SidePackIid, 0, 40)});
+	const auto ClickPack = [this, Inventory](const TCHAR* Name)
+	{
+		UAcUiItemSlot* Pack = Find<UAcUiItemSlot>(*Inventory, Name);
+		if (TestNotNull(FString::Printf(TEXT("%s is shown"), Name), Pack))
+		{
+			Pack->OnSlotClicked().Broadcast(*Pack, Pack->GetPayload());
+		}
+	};
+	ClickPack(TEXT("InventoryPack1"));
+	TestEqual(TEXT("a side pack opens"), Inventory->GetSelectedContainerIid(), SidePackIid);
+	TestTrue(TEXT("and is selected in game"), Commands.Num() == 1 &&
+		Commands[0].Key == static_cast<uint32>(AC_USE_VERB_SELECT) && Commands[0].Value == static_cast<uint32>(SidePackIid));
+	ClickPack(TEXT("InventoryPack0"));
+	TestTrue(TEXT("the main pack selects the player, its object"), Commands.Num() == 2 &&
+		Commands[1].Key == static_cast<uint32>(AC_USE_VERB_SELECT) && Commands[1].Value == static_cast<uint32>(PlayerIid));
+	ClickPack(TEXT("InventoryPack2"));
+	TestEqual(TEXT("a focus does not open"), Inventory->GetSelectedContainerIid(), static_cast<int64>(PlayerIid));
+	TestTrue(TEXT("but is selected in game, as Original View's press selects it"), Commands.Num() == 3 &&
+		Commands[2].Key == static_cast<uint32>(AC_USE_VERB_SELECT) && Commands[2].Value == static_cast<uint32>(FocusPackIid));
+	return true;
+}
+
 // Giving a stack with nobody to give it to says so at once, rather than asking how many first.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInventoryGiveNeedsTargetTest,
 	"Mattekar.UI.Inventory.GiveNeedsTarget",

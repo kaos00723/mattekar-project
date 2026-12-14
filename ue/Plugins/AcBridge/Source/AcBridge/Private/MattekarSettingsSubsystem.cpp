@@ -641,7 +641,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 	if (CategoryId == TEXT("Presentation"))
 	{
 		static const TSet<FName> Settings = {
-			NAME_None, TEXT("presentation.profile"), TEXT("presentation.world_art"),
+			NAME_None, TEXT("presentation.profile"), TEXT("Season"), TEXT("presentation.world_art"),
 			TEXT("presentation.characters"), TEXT("presentation.animation"),
 			TEXT("presentation.effects"), TEXT("presentation.interface_art"),
 			TEXT("presentation.audio_sources"), TEXT("presentation.environment"),
@@ -654,7 +654,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 			NAME_None, TEXT("DisplayMode"), TEXT("Resolution"), TEXT("VSync"),
 			TEXT("FrameRateLimit"), TEXT("BackgroundFrameRateLimit"), TEXT("ResolutionScale"), TEXT("Upscaler"),
 			TEXT("FrameGeneration"), TEXT("LowLatency"), TEXT("OverallQuality"),
-			TEXT("DetectRecommendedGraphics"), TEXT("WeatherQuality"), TEXT("SurfaceDetail"), TEXT("Season"), TEXT("BiomeDressingQuality"),
+			TEXT("DetectRecommendedGraphics"), TEXT("WeatherQuality"), TEXT("SurfaceDetail"), TEXT("BiomeDressingQuality"),
 			TEXT("CharacterDetail"), TEXT("AutoExposure"), TEXT("DepthOfField"), TEXT("Brightness"), TEXT("NightMode"), TEXT("DungeonMode"), TEXT("ViewDistanceQuality"),
 			TEXT("AntiAliasingQuality"), TEXT("ShadowQuality"),
 			TEXT("GlobalIlluminationQuality"), TEXT("ReflectionQuality"),

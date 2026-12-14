@@ -38,12 +38,23 @@ class _RecordView(Sequence[tuple[object, ...]]):
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            return [self[row] for row in range(*index.indices(len(self)))]
+            start, stop, step = index.indices(len(self))
+            if step == 1:
+                # One unpack pass over the span, not a call per row (issue #8044).
+                return list(self._layout.iter_unpack(self.raw(start, stop)))
+            return [self[row] for row in range(start, stop, step)]
         if index < 0:
             index += len(self)
         if index < 0 or index >= len(self):
             raise IndexError(index)
         return self._layout.unpack_from(self._payload, index * self._layout.size)
+
+    def raw(self, start: int, stop: int) -> memoryview:
+        """Rows start..stop (clipped like a slice) as their packed bytes: the same bytes as
+        packing each row again, since every layout here round-trips exactly."""
+        start, stop, _ = slice(start, stop).indices(len(self))
+        size = self._layout.size
+        return memoryview(self._payload)[start * size:max(start, stop) * size]
 
     def __iter__(self):
         # Sequence's default iterates through __getitem__ one row at a time; a whole-world mask
@@ -58,6 +69,9 @@ def _records(parsed: ParsedArtifact, kind: int,
     if section is None or section.record_bytes != layout.size:
         _fail(f"{parsed.name} section {kind} layout is unavailable")
     return _RecordView(section.payload, layout)
+
+
+_COVERAGE_DISPOSITIONS = frozenset(int(value) for value in CoverageDisposition)
 
 
 def _enum(enum_type: type[IntEnum], value: int, label: str) -> IntEnum:
@@ -374,8 +388,8 @@ def validate_contract_semantics(blobs: Mapping[str, bytes]) -> dict[str, int]:
                 len(seam_span) != meta[13] or len(flow_span) != meta[15]):
             _fail("ACWT tile section span exceeds its section")
         if (tile[5] != meta[9] or tile[6] != meta[11] or
-                _sha(b"".join(VERTEX_RECORD.pack(*row) for row in vertex_span)) != meta[16] or
-                _sha(b"".join(TRIANGLE_RECORD.pack(*row) for row in triangle_span)) != meta[17]):
+                _sha(vertices.raw(meta[8], meta[8] + meta[9])) != meta[16] or
+                _sha(triangles.raw(meta[10], meta[10] + meta[11])) != meta[17]):
             _fail("ACWB tile counts or ACWT tile digests disagree")
         low, high = meta[8], meta[8] + meta[9]
         if any(not (low <= corner < high) for triangle in triangle_span
@@ -421,8 +435,8 @@ def validate_contract_semantics(blobs: Mapping[str, bytes]) -> dict[str, int]:
         first_sample, sample_count = mask[6], mask[11]
         mask_sample_spans.append((first_sample, sample_count))
         span = samples[first_sample:first_sample + sample_count]
-        if len(span) != sample_count or _sha(b"".join(
-                MASK_SAMPLE_RECORD.pack(*row) for row in span)) != mask[15]:
+        if len(span) != sample_count or _sha(
+                samples.raw(first_sample, first_sample + sample_count)) != mask[15]:
             _fail("ACWM sample span or digest is invalid")
         if [row[0] for row in span] != sorted(row[0] for row in span):
             _fail("ACWM samples are not canonical within their region")
@@ -436,9 +450,10 @@ def validate_contract_semantics(blobs: Mapping[str, bytes]) -> dict[str, int]:
              distance, body_index, sample_region_index, tile_index,
              disposition_value, _base_z, reserved0, reserved1) = sample
             del sample_key, sx, sy
-            disposition = _enum(
-                CoverageDisposition, disposition_value, "sample coverage"
-            )
+            # 5.9 million samples: a set lookup, not an IntEnum per sample (issue #8044).
+            if disposition_value not in _COVERAGE_DISPOSITIONS:
+                _enum(CoverageDisposition, disposition_value, "sample coverage")
+            disposition = disposition_value
             if (body_index != body_by_id[region[1]][0] or
                     sample_region_index != region_index or
                     tile_index != region[6] or reserved0 or reserved1):

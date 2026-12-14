@@ -260,4 +260,31 @@ bool FAcCameraOrbitReturnFromOriginalViewTest::RunTest(const FString&)
 	TestTrue(TEXT("Subsequent Remastered frames still smooth new turns"), NextYaw > 120 && NextYaw < 150);
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCameraProximityFadeTest,
+	"Mattekar.Camera.ProximityFade",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCameraProximityFadeTest::RunTest(const FString&)
+{
+	// The shipped tuning: fade from 220 cm, a 0.9 ghost from 140 cm.
+	const auto Fade = [](float DistanceCm) { return FAcCameraProximityFade::Dissolve(DistanceCm, 220.0f, 140.0f, 0.9f); };
+	TestEqual(TEXT("A camera beyond the fade zone leaves the character opaque"), Fade(300.0f), 0.0f);
+	TestEqual(TEXT("Halfway into the fade zone the character is half the ghost"), Fade(180.0f), 0.45f, 1.0e-4f);
+	TestEqual(TEXT("The closest zoom keeps the ghost, not a hidden character"), Fade(120.0f), 0.9f, 1.0e-4f);
+	// #8286: a wall pushing the camera into the head hid the body but left a ghost of the ears across the view.
+	TestEqual(TEXT("A camera inside the head hides the character"), Fade(50.0f), 1.0f);
+	TestEqual(TEXT("A camera at the pivot hides the character"), Fade(0.0f), 1.0f);
+	float Previous = 0.0f;
+	bool bMonotonic = true;
+	for (float DistanceCm = 300.0f; DistanceCm >= 0.0f; DistanceCm -= 5.0f)
+	{
+		const float Current = Fade(DistanceCm);
+		bMonotonic = bMonotonic && Current >= Previous;
+		Previous = Current;
+	}
+	TestTrue(TEXT("The fade only deepens as the camera closes in"), bMonotonic);
+	TestTrue(TEXT("A fade zone tuned inside the hide band still starts smoothly"),
+		FAcCameraProximityFade::Dissolve(99.0f, 60.0f, 40.0f, 0.9f) < 0.05f);
+	return true;
+}
 #endif

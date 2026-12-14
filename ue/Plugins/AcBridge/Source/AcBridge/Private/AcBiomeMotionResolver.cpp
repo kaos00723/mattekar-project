@@ -3,6 +3,7 @@
 #include "AcBiomeDressingDomain.h"
 #include "AcBiomeRestingPress.h"
 #include "AcBiomeSurfaceResponse.h"
+#include "AcSpellGroundDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcWinterFootprints.h"
 #include "Engine/StaticMesh.h"
@@ -101,7 +102,8 @@ void UAcBiomeMotionResolver::WriteBiomeMotionDrivers(
 	const FAcBiomeDeformationFieldV1& DeformationField,
 	const FAcBiomeRestingPressV1& RestingPress,
 	const FVector& ViewAbsoluteCm,
-	bool bContactStamps, const UAcWinterFootprints* WinterFootprints) const
+	bool bContactStamps, const UAcWinterFootprints* WinterFootprints,
+	const UAcSpellGroundDomain* SpellGround) const
 {
 	if (!World || !MotionMPC) { return; }
 	UMaterialParameterCollectionInstance* Instance =
@@ -144,6 +146,10 @@ void UAcBiomeMotionResolver::WriteBiomeMotionDrivers(
 	constexpr double PressMarginCm = 25.0;
 	TArray<FAcBiomeRestingPressV1::FStamp> Presses;
 	RestingPress.GetShaderStamps(ViewAbsoluteCm, Presses);
+	if (SpellGround && !DeformationField.IsReducedMotion())
+	{
+		SpellGround->AddGrassPresses(Presses);
+	}
 	if (WinterFootprints && !bContactStamps && !DeformationField.IsReducedMotion())
 	{
 		WinterFootprints->AddGrassPresses(Presses);

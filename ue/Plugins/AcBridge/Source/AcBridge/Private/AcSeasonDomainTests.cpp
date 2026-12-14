@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcHudLayoutTestViewport.h"
+#include "AcSeasonAssets.h"
 #include "AcSettingsModel.h"
 #include "AcSettingsWidget.h"
 #include "AcSettingsWidgetTestAccess.h"
@@ -127,7 +128,7 @@ bool FAcSeasonResolveTest::RunTest(const FString&)
 		TestEqual(What + TEXT(": forced Spring takes precedence over forced Winter"), AcSeason::Resolve(Inputs),
 			Offered);
 		Inputs.ForceAutumn = 1;
-		TestEqual(What + TEXT(": Autumn preview wins only when available and outside Original View"),
+		TestEqual(What + TEXT(": forced Autumn honours Original View and the switch"),
 			AcSeason::Resolve(Inputs), Inputs.bAvailable && !Inputs.bOriginalView ? EAcSeason::Autumn : EAcSeason::Default);
 		Inputs.ForceAutumn = -1;
 		Inputs.ForceWinter = -1;
@@ -138,31 +139,40 @@ bool FAcSeasonResolveTest::RunTest(const FString&)
 		TestEqual(What + TEXT(": a Spring setting resolves like Winter's"), AcSeason::Resolve(Inputs),
 			Inputs.bAvailable && !Inputs.bOriginalView && Inputs.bRemasteredWorldArt ? EAcSeason::Spring
 				: EAcSeason::Default);
+		Inputs.Setting = EAcSeason::Autumn;
+		TestEqual(What + TEXT(": an Autumn setting resolves like Winter's"), AcSeason::Resolve(Inputs),
+			Inputs.bAvailable && !Inputs.bOriginalView && Inputs.bRemasteredWorldArt ? EAcSeason::Autumn
+				: EAcSeason::Default);
 	}
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonWinterPreloadGateTest,
-	"Mattekar.Seasons.Resolve.WinterPreloadGate",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonPreloadGateTest,
+	"Mattekar.Seasons.Resolve.PreloadGate",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FAcSeasonWinterPreloadGateTest::RunTest(const FString&)
+bool FAcSeasonPreloadGateTest::RunTest(const FString&)
 {
 	FAcSeasonInputs Inputs;
 	Inputs.bRemasteredWorldArt = true;
-	TestFalse(TEXT("seasons not offered: nothing preloads"), AcSeason::CanShowWinter(Inputs));
+	TestFalse(TEXT("seasons not offered: nothing preloads"), AcSeason::ShouldPreloadAssets(Inputs));
 	Inputs.bAvailable = true;
-	TestTrue(TEXT("offered on a Remastered world: Winter can be picked, so it preloads even while Default"),
-		AcSeason::CanShowWinter(Inputs));
+	TestTrue(TEXT("offered on a Remastered world: seasons can be picked, so assets preload even while Default"),
+		AcSeason::ShouldPreloadAssets(Inputs));
 	Inputs.bOriginalView = true;
 	TestTrue(TEXT("Original View is not gated: leaving it brings the chosen season back"),
-		AcSeason::CanShowWinter(Inputs));
+		AcSeason::ShouldPreloadAssets(Inputs));
 	Inputs.bRemasteredWorldArt = false;
-	TestFalse(TEXT("retail world art never shows Winter"), AcSeason::CanShowWinter(Inputs));
+	TestFalse(TEXT("retail world art never shows seasons"), AcSeason::ShouldPreloadAssets(Inputs));
 	Inputs.ForceWinter = 1;
-	TestTrue(TEXT("forced Winter shows on any world art"), AcSeason::CanShowWinter(Inputs));
+	TestTrue(TEXT("forced Winter preloads on any world art"), AcSeason::ShouldPreloadAssets(Inputs));
+	Inputs.ForceWinter = -1;
+	Inputs.ForceAutumn = 1;
+	TestTrue(TEXT("forced Autumn preloads on any world art"), AcSeason::ShouldPreloadAssets(Inputs));
 	Inputs.bAvailable = false;
-	TestFalse(TEXT("the availability switch wins over the force"), AcSeason::CanShowWinter(Inputs));
+	TestFalse(TEXT("the availability switch wins over the force"), AcSeason::ShouldPreloadAssets(Inputs));
+	TestTrue(TEXT("seasonal preload includes the Autumn leaf material"),
+		AcSeasonAssets::PreloadPaths().Contains(FSoftObjectPath(AcSeasonAssets::AutumnLeaves)));
 	return true;
 }
 
@@ -173,7 +183,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonTerrainCoverTest,
 bool FAcSeasonTerrainCoverTest::RunTest(const FString&)
 {
 	const TSet<int32> Full = {1, 3, 9, 14, 21};
-	const TSet<int32> Partial = {4, 5, 7, 8};
+	const TSet<int32> Partial = {4, 5, 7, 8, 13};
 	for (int32 Type = 0; Type < AcSeasonTerrainCover::TerrainTypeCount; ++Type)
 	{
 		const float Expected = Full.Contains(Type) ? 1.0f : Partial.Contains(Type) ? 0.5f : 0.0f;
@@ -591,6 +601,12 @@ bool FAcSeasonChoiceProfileTest::RunTest(const FString&)
 	TestTrue(TEXT("Choose Spring survives a restart"), Resolve(SpringSaved).Setting == Chose(EAcCalendarSeason::Spring));
 	TestEqual(TEXT("as Manual"), Token(SpringSaved, TEXT("SeasonSchedule")), FString(TEXT("Manual")));
 	TestFalse(TEXT("an older build reads Spring as its checkbox off"), LegacyWinter(SpringSaved));
+	const FConfigFile AutumnSaved = SaveAndReread(*this, SeasonProfile({TEXT("bWinterEnabled=True")}),
+		Chose(EAcCalendarSeason::Autumn));
+	TestTrue(TEXT("Choose Autumn survives a restart"), Resolve(AutumnSaved).Setting == Chose(EAcCalendarSeason::Autumn));
+	TestEqual(TEXT("Autumn saves as Manual"), Token(AutumnSaved, TEXT("SeasonSchedule")), FString(TEXT("Manual")));
+	TestEqual(TEXT("Autumn writes SeasonChoice=Autumn"), Token(AutumnSaved, TEXT("SeasonChoice")), FString(TEXT("Autumn")));
+	TestFalse(TEXT("an older build reads Autumn as its checkbox off"), LegacyWinter(AutumnSaved));
 	const FConfigFile WinterSaved = SaveAndReread(*this, SeasonProfile({}), Chose(EAcCalendarSeason::Winter));
 	TestTrue(TEXT("an older build reads a chosen Winter as its checkbox on"), LegacyWinter(WinterSaved));
 	FAcSeasonSetting Daily = Automatic;
@@ -691,10 +707,13 @@ bool FAcSeasonSettingsRowTest::RunTest(const FString&)
 	};
 
 	Widget->ShowSettings(true, TEXT("Graphics"));
+	TestNull(TEXT("the Graphics page no longer has the Season row"), Widget->WidgetTree->FindWidget(TEXT("Season")));
+
+	Widget->ShowSettings(true, TEXT("Presentation"));
 	UWidget* Row = Widget->WidgetTree->FindWidget(TEXT("Season"));
 	UWidget* Pace = Widget->WidgetTree->FindWidget(TEXT("SeasonPace"));
 	UWidget* Status = Widget->WidgetTree->FindWidget(TEXT("SeasonStatus"));
-	if (!TestNotNull(TEXT("the Graphics page has the Season row"), Row) ||
+	if (!TestNotNull(TEXT("the Presentation page has the Season row"), Row) ||
 		!TestNotNull(TEXT("its pace row"), Pace) || !TestNotNull(TEXT("and its status line"), Status))
 	{
 		return false;
@@ -713,6 +732,12 @@ bool FAcSeasonSettingsRowTest::RunTest(const FString&)
 		Model->GetDraft().PreservedSeasonTokens.Pace, FString(TEXT("Tidal")));
 	Settings->AdjustDraftChoice(TEXT("Season"), 1);
 	TestTrue(TEXT("Spring follows Winter"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Spring));
+	Settings->AdjustDraftChoice(TEXT("Season"), 1);
+	TestTrue(TEXT("Summer follows Spring"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Summer));
+	Settings->AdjustDraftChoice(TEXT("Season"), 1);
+	TestTrue(TEXT("Autumn follows Summer"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Autumn));
+	Settings->AdjustDraftChoice(TEXT("Season"), 1);
+	TestTrue(TEXT("Autumn holds the upper end"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Autumn));
 	TestTrue(TEXT("stepping leaves the applied setting alone"), Model->GetCommitted().Season == FAcSeasonSetting{});
 
 	Available.Set(TEXT("0"));
@@ -720,14 +745,127 @@ bool FAcSeasonSettingsRowTest::RunTest(const FString&)
 	TestTrue(TEXT("turned off again it collapses while the page is open"), Row->GetVisibility() ==
 		ESlateVisibility::Collapsed && Status->GetVisibility() == ESlateVisibility::Collapsed);
 	Settings->AdjustDraftChoice(TEXT("Season"), -1);
-	TestTrue(TEXT("a hidden row cannot change the draft"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Spring));
+	TestTrue(TEXT("a hidden row cannot change the draft"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Autumn));
 	Available.Set(TEXT("1"));
+	Settings->AdjustDraftChoice(TEXT("Season"), -1);
+	TestTrue(TEXT("stepping back from Autumn reaches Summer"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Summer));
+	Settings->AdjustDraftChoice(TEXT("Season"), -1);
+	TestTrue(TEXT("then Spring"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Spring));
 	Settings->AdjustDraftChoice(TEXT("Season"), -1);
 	TestTrue(TEXT("stepping back from Spring reaches Winter"), Model->GetDraft().Season == Chose(EAcCalendarSeason::Winter));
 	Settings->AdjustDraftChoice(TEXT("Season"), -1);
 	TestTrue(TEXT("then Automatic"), Model->GetDraft().Season == FAcSeasonSetting{});
 	Settings->AdjustDraftChoice(TEXT("Season"), -1);
 	TestTrue(TEXT("and then Off"), Model->GetDraft().Season == SeasonOf(EAcSeasonMode::Off));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonSpringPreloadTest,
+	"Mattekar.Seasons.SpringPreload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonSpringPreloadTest::RunTest(const FString&)
+{
+	const TArray<FSoftObjectPath> Paths = AcSeasonAssets::SpringPreloadPaths();
+	TestEqual(TEXT("spring preload includes all flower meshes plus blossom and festive posy"),
+		Paths.Num(), AcSeasonAssets::SpringFlowerNames().Num() + 2);
+	for (const FSoftObjectPath& Path : Paths)
+	{
+		TestTrue(FString::Printf(TEXT("valid soft path: %s"), *Path.ToString()), Path.IsValid());
+	}
+	TestEqual(TEXT("out-of-range flower slot returns empty path"),
+		AcSeasonAssets::SpringFlowerMeshPath(-1), FString());
+	TestEqual(TEXT("past-end flower slot returns empty path"),
+		AcSeasonAssets::SpringFlowerMeshPath(AcSeasonAssets::SpringFlowerNames().Num()), FString());
+
+	FAcConsoleVariableOverride ScheduleEase;
+	ScheduleEase.Apply(TEXT("ac.Seasons.ScheduleEaseSeconds"), TEXT("300"));
+	ON_SCOPE_EXIT { ScheduleEase.Restore(); };
+
+	UAcSeasonDomain* Domain = NewObject<UAcSeasonDomain>();
+	FAcSeasonInputs Winter;
+	Winter.bAvailable = true;
+	Winter.bRemasteredWorldArt = true;
+	Winter.Setting = EAcSeason::Winter;
+	Domain->PublishInputsForTesting(Winter);
+	Domain->UpdatePreloadsForTesting();
+	TestFalse(TEXT("Winter alone does not request Spring preload"), Domain->IsSpringPreloadRequestedForTesting());
+
+	// Arm ease and hand off Winter -> Default -> Spring: Spring preload must begin at t=0 while Winter still stands.
+	Domain->ArmEaseForTesting();
+	FAcSeasonInputs Spring = Winter;
+	Spring.Setting = EAcSeason::Spring;
+	Domain->PublishInputsForTesting(Spring, true);
+	Domain->UpdatePreloadsForTesting();
+	TestEqual(TEXT("Winter still stands during the outgoing half"), Domain->GetEffectiveSeason(), EAcSeason::Winter);
+	TestTrue(TEXT("Spring preload starts as soon as Spring is targeted"),
+		Domain->IsSpringPreloadRequestedForTesting());
+
+	// Complete the ease into Spring, then hand off back to Winter and confirm Spring preload releases once Spring leaves.
+	Domain->AdvanceEaseForTesting(300.0f);
+	Domain->UpdatePreloadsForTesting();
+	TestEqual(TEXT("Spring now stands"), Domain->GetEffectiveSeason(), EAcSeason::Spring);
+	TestTrue(TEXT("Spring preload stays held while Spring stands"), Domain->IsSpringPreloadRequestedForTesting());
+
+	Domain->PublishInputsForTesting(Winter, true);
+	Domain->AdvanceEaseForTesting(75.0f);
+	Domain->UpdatePreloadsForTesting();
+	TestEqual(TEXT("Spring still stands during its outgoing half"), Domain->GetEffectiveSeason(), EAcSeason::Spring);
+	TestTrue(TEXT("Spring preload stays held until Spring finishes easing out"),
+		Domain->IsSpringPreloadRequestedForTesting());
+
+	Domain->AdvanceEaseForTesting(100.0f);
+	Domain->UpdatePreloadsForTesting();
+	TestEqual(TEXT("Winter now stands"), Domain->GetEffectiveSeason(), EAcSeason::Winter);
+	TestFalse(TEXT("Spring preload releases once Spring is neither targeted nor effective"),
+		Domain->IsSpringPreloadRequestedForTesting());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonLightingInteriorScaleTest,
+	"Mattekar.Seasons.Lighting.InteriorScale",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonLightingInteriorScaleTest::RunTest(const FString&)
+{
+	UAcSeasonDomain* Domain = NewObject<UAcSeasonDomain>();
+	FAcSeasonInputs Inputs;
+	Inputs.bAvailable = true;
+	Inputs.bRemasteredWorldArt = true;
+
+	for (const EAcSeason Season : {EAcSeason::Winter, EAcSeason::Spring})
+	{
+		Inputs.Setting = Season;
+		Domain->PublishInputsForTesting(Inputs);
+		const FAcSeasonLightingOverlay Full = Domain->GetLightingOverlay();
+		TestFalse(TEXT("outdoor seasonal overlay is non-identity"), Full.IsIdentity());
+
+		// Building interior (OutdoorShadowGradeWeight == 0) and Dungeon sentinel (-1) both reduce to Default.
+		TestTrue(TEXT("weight 0 reduces overlay to identity"), Full.Scaled(0.0f).IsIdentity());
+		TestTrue(TEXT("negative dungeon sentinel reduces overlay to identity"), Full.Scaled(-1.0f).IsIdentity());
+
+		// Outdoors (weight 1) and clamped > 1 preserve the full seasonal overlay.
+		const FAcSeasonLightingOverlay Clamped = Full.Scaled(2.0f);
+		TestEqual(TEXT("clamped grade matches full"), Clamped.GradeStrength, Full.GradeStrength);
+		TestTrue(TEXT("clamped day tint matches full"), Clamped.AmbientTint.Equals(Full.AmbientTint, 1.0e-4f));
+		TestTrue(TEXT("clamped night tint matches full"),
+			Clamped.AmbientTintNight.Equals(Full.AmbientTintNight, 1.0e-4f));
+		TestEqual(TEXT("clamped day scale matches full"), Clamped.AmbientScale, Full.AmbientScale);
+		TestEqual(TEXT("clamped night scale matches full"), Clamped.AmbientScaleNight, Full.AmbientScaleNight);
+
+		// Doorway transition (weight 0.5) blends smoothly halfway between identity and full.
+		const FAcSeasonLightingOverlay Half = Full.Scaled(0.5f);
+		TestTrue(TEXT("halfway grade is half of full"),
+			FMath::IsNearlyEqual(Half.GradeStrength, Full.GradeStrength * 0.5f, 1.0e-4f));
+		TestTrue(TEXT("halfway day tint is midpoint"),
+			Half.AmbientTint.Equals(FMath::Lerp(FLinearColor::White, Full.AmbientTint, 0.5f), 1.0e-4f));
+		TestTrue(TEXT("halfway night tint is midpoint"),
+			Half.AmbientTintNight.Equals(FMath::Lerp(FLinearColor::White, Full.AmbientTintNight, 0.5f), 1.0e-4f));
+		TestTrue(TEXT("halfway day scale is midpoint"),
+			FMath::IsNearlyEqual(Half.AmbientScale, 0.5f * (1.0f + Full.AmbientScale), 1.0e-4f));
+		TestTrue(TEXT("halfway night scale is midpoint"),
+			FMath::IsNearlyEqual(Half.AmbientScaleNight, 0.5f * (1.0f + Full.AmbientScaleNight), 1.0e-4f));
+	}
 	return true;
 }
 

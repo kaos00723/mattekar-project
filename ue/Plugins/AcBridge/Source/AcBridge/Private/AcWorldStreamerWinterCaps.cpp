@@ -7,9 +7,12 @@
 #include "AcWorldStreamer.h"
 #include "AcBakedTerrainReader.h"
 #include "AcBridgeSubsystem.h"
+#include "AcPresentationFrameDomain.h"
 #include "AcSeasonDomain.h"
 #include "AcSetupLightService.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/PlayerController.h"
 #include "AcWinterRoofSnow.h"
 #include "AcSeasonDrifts.h"
 #include "AcWorldStreamerHelpers.h"
@@ -81,11 +84,16 @@ float UAcWorldStreamer::BindWinterCapAffinity(UStaticMeshComponent& Mesh, float 
 		Exposure = AcWinterCap::CoverageExposure(Texel, Entry->RoofBaseM, Entry->RoofRangeM, Entry->bHasHeight,
 			static_cast<float>(Box.Max.Z / AcUtil::AcToUe));
 	}
+	const float Shelter = SampleWinterShelter(AcX, AcY);
+	if (Shelter >= AcWinterShelter::ShelteredAt)
+	{
+		return 0.0f;
+	}
 	const float SiteLoad = WinterPlacementLoad(AcWinterCap::TerrainAffinity(BaseType, OverlayType, OverlayWeight),
 		AcX, AcY);
 	// A dock continues its bank's winter out over water, but each section
-	// still respects its own sky exposure and the coverage validity checks.
-	const float Affinity = FMath::Min(FMath::Max(SiteLoad, ShoreLoad), 1.0f) * Exposure;
+	// still respects its own sky exposure, climate shelter and the coverage validity checks.
+	const float Affinity = AcWinterCap::ResolveAffinity(FMath::Max(SiteLoad, ShoreLoad), Exposure, Shelter);
 	// Zero is the default every reader already sees: only a snowy placement grows its primitive data.
 	if (Affinity > 0.0f)
 	{
@@ -138,6 +146,196 @@ void UAcWorldStreamer::TickPlacementDressing(const FVector& PlayerLocation)
 	}
 	if (WinterRoofSnow)
 	{
-		WinterRoofSnow->Tick(Season ? Season->GetWinterWeight() : 0.0f, FPlatformTime::Seconds(), PlayerLocation);
+		FVector CameraLocation = PlayerLocation;
+		if (const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr)
+		{
+			if (const APlayerController* Controller = World->GetFirstPlayerController())
+			{
+				if (const APlayerCameraManager* Camera = Controller->PlayerCameraManager)
+				{
+					CameraLocation = Camera->GetCameraLocation();
+				}
+			}
+		}
+		bool bPlayerInEnvCell = false;
+		uint32 PlayerCellId = 0;
+		if (PresentationFrame)
+		{
+			if (const TSharedPtr<const FWorldPresentationContextV1> Context =
+				PresentationFrame->GetWorldPresentationContext())
+			{
+				bPlayerInEnvCell = Context->bInEnvCell;
+				PlayerCellId = Context->PlayerCellId;
+			}
+		}
+		UAcWinterRoofSnow::FInteriorExclusion Interior;
+		TArray<TPair<FTransform, FBox>> Rooms;
+		Interior.bActive = FindBuildingInteriorAt(CameraLocation, bPlayerInEnvCell, PlayerCellId,
+			Interior.BuildingOrigin, Rooms);
+		Interior.Rooms.Reserve(Rooms.Num());
+		for (const TPair<FTransform, FBox>& Room : Rooms)
+		{
+			Interior.Rooms.Add(UAcWinterRoofSnow::FInteriorRoom::FromLocalBox(Room.Key, Room.Value));
+		}
+		WinterRoofSnow->Tick(Season ? Season->GetWinterWeight() : 0.0f, FPlatformTime::Seconds(),
+			PlayerLocation, Interior);
 	}
+}
+
+bool UAcWorldStreamer::IsInBuildingCell(const FVector& UeLocation) const
+{
+	// A retail cell's shell is the room's inside faces, so its mesh box in the shell's own frame is
+	// the room (the depth nudge only shrinks it by a fraction of a millimetre).
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	{
+		const FAcEnvCell* Cell = EnvCellsByCell.Find(P.Key);
+		bool bSeenOutside = false;
+		if (!Cell || !Cell->TryGetSeenOutside(bSeenOutside) || !bSeenOutside)
+		{
+			continue;
+		}
+		const AActor* Shell = FindEnvCellShellActor(P.Key);
+		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+		const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+		if (MeshAsset && MeshAsset->GetBoundingBox().IsInsideOrOn(
+			Mesh->GetComponentTransform().InverseTransformPosition(UeLocation)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UAcWorldStreamer::IsInAnyEnvCell(const FVector& UeLocation) const
+{
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	{
+		const AActor* Shell = FindEnvCellShellActor(P.Key);
+		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+		const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+		if (MeshAsset && MeshAsset->GetBoundingBox().IsInsideOrOn(
+			Mesh->GetComponentTransform().InverseTransformPosition(UeLocation)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UAcWorldStreamer::DoesSegmentIntersectAnyEnvCell(const FVector& StartUe, const FVector& EndUe) const
+{
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	{
+		const AActor* Shell = FindEnvCellShellActor(P.Key);
+		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+		const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+		if (!MeshAsset) { continue; }
+		const FTransform& Transform = Mesh->GetComponentTransform();
+		const FBox LocalBox = MeshAsset->GetBoundingBox();
+		const FVector LocalStart = Transform.InverseTransformPosition(StartUe);
+		const FVector LocalEnd = Transform.InverseTransformPosition(EndUe);
+		if (LocalBox.IsInsideOrOn(LocalStart) || LocalBox.IsInsideOrOn(LocalEnd) ||
+			FMath::LineBoxIntersection(LocalBox, LocalStart, LocalEnd, LocalEnd - LocalStart))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UAcWorldStreamer::FindBuildingInteriorAt(const FVector& CameraLocation, bool bPlayerInEnvCell,
+	uint32 PlayerCellId, FVector& OutBuildingOrigin, TArray<TPair<FTransform, FBox>>& OutRooms) const
+{
+	OutBuildingOrigin = FVector::ZeroVector;
+	OutRooms.Reset();
+	constexpr double SameBuildingOriginCm = 5.0;
+	constexpr double WallMarginCm = 50.0;
+
+	bool bFoundOrigin = false;
+	FVector MatchedOrigin = FVector::ZeroVector;
+	// Pass 1: camera strictly inside any realized EnvCell (surface buildings, alcoves, dungeons).
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	{
+		AActor* Shell = FindEnvCellShellActor(P.Key);
+		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+		const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+		if (!MeshAsset)
+		{
+			continue;
+		}
+		if (MeshAsset->GetBoundingBox().IsInsideOrOn(
+			Mesh->GetComponentTransform().InverseTransformPosition(CameraLocation)))
+		{
+			FTransform SpawnTransform = Mesh->GetComponentTransform();
+			FindShellSpawnTransform(*Shell, SpawnTransform);
+			MatchedOrigin = SpawnTransform.GetLocation();
+			bFoundOrigin = true;
+			break;
+		}
+	}
+	// Pass 2: while the player is inside an EnvCell, allow a world-space wall-thickness margin so a
+	// third-person camera pressed into an interior wall or ceiling still excludes the occupied
+	// building's roof slab without hiding it when the camera sits outdoors looking into a doorway.
+	if (!bFoundOrigin && bPlayerInEnvCell && PlayerCellId != 0)
+	{
+		if (AActor* PlayerShell = FindEnvCellShellActor(PlayerCellId))
+		{
+			FTransform PlayerSpawn = PlayerShell->GetActorTransform();
+			FindShellSpawnTransform(*PlayerShell, PlayerSpawn);
+			const FVector CandidateOrigin = PlayerSpawn.GetLocation();
+			for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+			{
+				AActor* Shell = FindEnvCellShellActor(P.Key);
+				const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+				const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+				if (!MeshAsset)
+				{
+					continue;
+				}
+				const FTransform& Transform = Mesh->GetComponentTransform();
+				FTransform SpawnTransform = Transform;
+				FindShellSpawnTransform(*Shell, SpawnTransform);
+				if (!SpawnTransform.GetLocation().Equals(CandidateOrigin, SameBuildingOriginCm))
+				{
+					continue;
+				}
+				const FVector AbsScale = Transform.GetScale3D().GetAbs();
+				const FVector LocalMargin(
+					AbsScale.X > KINDA_SMALL_NUMBER ? WallMarginCm / AbsScale.X : WallMarginCm,
+					AbsScale.Y > KINDA_SMALL_NUMBER ? WallMarginCm / AbsScale.Y : WallMarginCm,
+					AbsScale.Z > KINDA_SMALL_NUMBER ? WallMarginCm / AbsScale.Z : WallMarginCm);
+				if (MeshAsset->GetBoundingBox().ExpandBy(LocalMargin).IsInsideOrOn(
+					Transform.InverseTransformPosition(CameraLocation)))
+				{
+					MatchedOrigin = CandidateOrigin;
+					bFoundOrigin = true;
+					break;
+				}
+			}
+		}
+	}
+	if (!bFoundOrigin)
+	{
+		return false;
+	}
+	// Collect each realized room's oriented box sharing this building's origin (no AABB union bloat).
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	{
+		AActor* Shell = FindEnvCellShellActor(P.Key);
+		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+		const UStaticMesh* MeshAsset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+		if (!MeshAsset)
+		{
+			continue;
+		}
+		const FTransform& Transform = Mesh->GetComponentTransform();
+		FTransform SpawnTransform = Transform;
+		FindShellSpawnTransform(*Shell, SpawnTransform);
+		if (SpawnTransform.GetLocation().Equals(MatchedOrigin, SameBuildingOriginCm))
+		{
+			OutRooms.Emplace(Transform, MeshAsset->GetBoundingBox());
+		}
+	}
+	OutBuildingOrigin = MatchedOrigin;
+	return !OutRooms.IsEmpty();
 }

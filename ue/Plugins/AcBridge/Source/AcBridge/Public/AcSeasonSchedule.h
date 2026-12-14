@@ -69,7 +69,7 @@ namespace AcSeasonSchedule
 
 	/**
 	 * One-dimensional season steps for AdjustDraftChoice("Season") (the editor toolset's): Off, Automatic (at the
-	 * kept pace), then Choose Winter, Spring and Summer. Settings itself shows the two-level Season rows.
+	 * kept pace), then Choose Winter, Spring, Summer and Autumn. Settings itself shows the two-level Season rows.
 	 */
 	ACBRIDGE_API FAcSeasonSetting StepSettingRow(const FAcSeasonSetting& Current, int32 Delta);
 

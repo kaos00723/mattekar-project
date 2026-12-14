@@ -160,6 +160,12 @@ static constexpr double BreathRate = .35;
 static constexpr float FadeStartCm = 4500.f;
 static constexpr float DrawDistanceCm = 6000.f;
 static constexpr float FarTickSeconds = .25f;
+// A glow sphere close to the camera fades out, measured in its own radii from the camera: gone by
+// the time the camera reaches its edge, whole from this far off. A lantern's or a hearth's glow
+// beside the third-person camera otherwise filled the view, and one cut by the near plane drew
+// as a hard-edged wedge (#8270).
+static constexpr float NearGoneRadii = 1.25f;
+static constexpr float NearWholeRadii = 3.f;
 // A fixture's light this close to a card makes the card that fixture's glow (in 0117 a candle's
 // card hangs 2 m over it; a torch's sits on it).
 static constexpr float GlowFixtureReachCm = 250.f;
@@ -470,7 +476,12 @@ void UAcGlowCardLightComponent::Present(bool bShown, bool bAir)
 	if (Light) { Light->SetVisibility(bShown); }
 }
 
-void UAcGlowCardLightComponent::Animate(double Seconds, float Fade)
+float UAcGlowCardLightComponent::NearFade(float CameraCm, float RadiusCm)
+{
+	return FMath::SmoothStep(RadiusCm * NearGoneRadii, RadiusCm * NearWholeRadii, CameraCm);
+}
+
+void UAcGlowCardLightComponent::Animate(double Seconds, float Fade, const FVector& Camera)
 {
 	const double Clock = (Seconds + Seed) * DriftRate * Tuned(CVarGlowDrift);
 	const float Size = SizeCm * Tuned(CVarGlowSize);
@@ -486,10 +497,11 @@ void UAcGlowCardLightComponent::Animate(double Seconds, float Fade)
 		const double Bob = Air * (GlowRaisePerSize + .1 * FMath::Sin(Clock * .5 + Index * 1.7));
 		const float Radius = Air * GlowPerSize;
 		Glow->SetRelativeLocation(OffsetCm + FVector(FMath::Cos(Angle) * Orbit, FMath::Sin(Angle) * Orbit, Bob));
+		const float Near = NearFade(static_cast<float>(FVector::Distance(Camera, Glow->GetComponentLocation())), Radius);
 		const float Swell = 1.f + Breath * (2.f * static_cast<float>(AcAuthoredProp::Noise(Clock * BreathRate, Index * 7. + Seed)) - 1.f);
 		Mean += Swell;
 		// Two spheres overlap: each carries half the glow.
-		const FLinearColor Colour = Tint * (GlowStrength * GlowShare * Tuned(CVarGlowStrength) * Swell * Fade / Glows.Num());
+		const FLinearColor Colour = Tint * (GlowStrength * GlowShare * Tuned(CVarGlowStrength) * Swell * Fade * Near / Glows.Num());
 		AcGlowSphere::SetShape(*Glow, Radius, Colour, static_cast<float>(Seed) + Index * 3.7f);
 		AcGlowSphere::SetDrift(*Glow, Clock);
 	}
@@ -559,7 +571,7 @@ void UAcGlowCardLightComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	Present(bShown, Fade > 0.f);
 	// Drift every frame only while it can be seen.
 	SetComponentTickInterval(bShown ? 0.f : FarTickSeconds);
-	if (bShown) { Animate(GetWorld()->GetTimeSeconds(), Fade); }
+	if (bShown) { Animate(GetWorld()->GetTimeSeconds(), Fade, Camera); }
 }
 
 void UAcGlowCardLightComponent::OnComponentDestroyed(bool bDestroyingHierarchy)

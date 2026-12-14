@@ -19,6 +19,28 @@ struct FAcCameraOverrideRange final
 	}
 };
 
+/**
+ * The close-camera dissolve of the local character for a camera this far from its pivot. It ramps from
+ * opaque at FadeStart to FadeMax at FadeEnd, the ghost a close zoom keeps. A camera pushed in further
+ * by a wall reaches the head itself, where a ghost of the near face, ears or helm fills the view
+ * (#8286), so it then ramps on to fully hidden between HideStartCm and HideEndCm.
+ */
+struct FAcCameraProximityFade final
+{
+	static constexpr float HideStartCm = 100.0f;
+	static constexpr float HideEndCm = 50.0f;
+
+	static float Dissolve(float DistanceCm, float FadeStartCm, float FadeEndCm, float FadeMax)
+	{
+		const float Start = FMath::Max(FadeStartCm, 1.0f);
+		const float End = FMath::Clamp(FadeEndCm, 0.0f, Start - 1.0f);
+		const float Max = FMath::Clamp(FadeMax, 0.0f, 1.0f);
+		const float Approach = FMath::Clamp((Start - DistanceCm) / (Start - End), 0.0f, 1.0f);
+		const float Inside = FMath::Clamp((HideStartCm - DistanceCm) / (HideStartCm - HideEndCm), 0.0f, 1.0f);
+		return FMath::Lerp(Approach * Max, 1.0f, Inside);
+	}
+};
+
 /** Click/drag arbitration shared by ordinary and OS double-click presses. */
 class FAcCameraOrbitGesture final
 {

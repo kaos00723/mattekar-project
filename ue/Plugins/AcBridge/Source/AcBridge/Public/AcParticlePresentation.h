@@ -45,7 +45,8 @@ public:
 	/** Fixture-owned presentation only. Clearing restores the current native fade material. */
 	void SetPresentationMaterial(UMaterialInterface* Material);
 	/** UnfacedWorld includes particle scale, in UE centimeters; sort center is raw AC meters.
-	 * Null ViewerPosition preserves the supplied rotation. Opacity is the part material alpha. */
+	 * Null ViewerPosition preserves the supplied rotation. Opacity is the part material alpha; with a
+	 * ViewerPosition it also fades out as the camera nears the particle (#8270). */
 	void Present(const FTransform& UnfacedWorld, const FVector& AcSortCenter,
 		EAcParticleFacingMode FacingMode, const FVector* ViewerPosition, float Opacity,
 		const FVector* SharedViewerCenter = nullptr);

@@ -42,5 +42,16 @@ void UAcBiomeDressingDomain::RefreshSurfaceShaderMaterials(UAcWorldStreamer& InS
 		{
 			Refresh(PendingBlock->Landblock, Weak.Get());
 		}
+		if (PendingBlock->ReplacedBlock)
+		{
+			if (AActor* Replaced = PendingBlock->ReplacedBlock->Actor.Get())
+			{
+				TInlineComponentArray<UInstancedStaticMeshComponent*> Components(Replaced);
+				for (UInstancedStaticMeshComponent* Component : Components)
+				{
+					Refresh(PendingBlock->Landblock, Component);
+				}
+			}
+		}
 	}
 }

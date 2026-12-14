@@ -227,6 +227,13 @@ void UAcPreWorldScreen::RebuildCreationControls()
 		return;
 	}
 	UAcPreWorldModel* Model = Domain->GetModel();
+	if (RandomizeButton != nullptr)
+	{
+		// #8259: Randomize rolls the face (the Remastered creator's scope), so it shows only on Appearance, where
+		// that is what the page is about; elsewhere it changed something the page does not show. Hidden, not
+		// collapsed: the create action and Cancel keep their places from page to page.
+		RandomizeButton->SetVisibility(CreationPage == 3 ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
+	}
 	if (RosterBox != nullptr && RosterBox->GetVisibility() != ESlateVisibility::Collapsed)
 	{
 		RosterBox->SetVisibility(ESlateVisibility::Collapsed);
@@ -353,10 +360,20 @@ TArray<FAcPreWorldCreationChoiceRow> UAcPreWorldScreen::GatherCreationChoiceRows
 			EAcPreWorldCreationField::Template, Echo.heritage_key, 0u);
 		static const TCHAR* AttributeNames[6] = {TEXT("Strength"), TEXT("Endurance"), TEXT("Coordination"),
 			TEXT("Quickness"), TEXT("Focus"), TEXT("Self")};
+		// #8259: each attribute is a slider over 10..100, as retail's, beside a number to type or hold an arrow on; a
+		// drag, a typed value and an arrow each go as far as the credits left allow.
+		const int32 Remaining = FMath::Max(0, Domain->GetPresentedRemainingAttributeCredits());
 		for (int32 Index = 0; Index < 6; ++Index)
 		{
-			AddRow(AttributeNames[Index], FString::FromInt(Echo.attributes[Index]),
-				EAcPreWorldCreationField::Attribute, Index);
+			const int32 Value = static_cast<int32>(Echo.attributes[Index]);
+			AddRow(AttributeNames[Index], FString::FromInt(Value), EAcPreWorldCreationField::Attribute, Index);
+			FAcPreWorldCreationChoiceRow& Row = Rows.Last();
+			Row.bNumeric = true;
+			Row.NumericValue = Value;
+			Row.NumericMinimum = MinimumCreationAttribute;
+			Row.NumericMaximum = FMath::Min(MaximumCreationAttribute, Value + Remaining);
+			Row.SliderMinimum = MinimumCreationAttribute;
+			Row.SliderMaximum = MaximumCreationAttribute;
 		}
 	}
 	else if (CreationPage == 3)
@@ -377,10 +394,31 @@ TArray<FAcPreWorldCreationChoiceRow> UAcPreWorldScreen::GatherCreationChoiceRows
 
 void UAcPreWorldScreen::HandleAppearanceStep(EAcPreWorldCreationField Field, int32 Index, int32 Direction)
 {
-	// An attribute spends a point a click, ten with Shift, as retail's do.
-	const bool bShift = FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsShiftDown();
-	AdjustCreationField(Field, Index, Field == EAcPreWorldCreationField::Attribute && bShift
-		? Direction * AttributeShiftStep : Direction);
+	if (Field != EAcPreWorldCreationField::Attribute)
+	{
+		AdjustCreationField(Field, Index, Direction);
+		return;
+	}
+	// An attribute's arrow spends a point, a typed value or a slider drag moves it by its difference (#8259). Each is
+	// held to 10..100 and to the credits left, so a change past them still goes as far as it can.
+	if (Domain == nullptr || Index < 0 || Index >= 6)
+	{
+		return;
+	}
+	const int32 Current = static_cast<int32>(Domain->GetPresentedCreation().attributes[Index]);
+	const int32 Remaining = FMath::Max(0, Domain->GetPresentedRemainingAttributeCredits());
+	const int32 Target = FMath::Clamp(Current + Direction, MinimumCreationAttribute,
+		FMath::Max(Current, FMath::Min(MaximumCreationAttribute, Current + Remaining)));
+	// While a heritage, gender or profession edit settles, its refit decides the attributes (a profession sets them), so
+	// no change is taken: the draft would keep it as a difference from a value about to move, not as the number asked.
+	const bool bAccepted = Target != Current && !Domain->IsCreationIdentityPending() &&
+		Domain->StepCreation(Field, Index, Target - Current);
+	if (AppearanceEditor && !bAccepted)
+	{
+		// Nothing spent (no credits, a refit settling, or the draft refused the edit): show the value again, and measure the next
+		// change from it, so a typed number or a drag that did not take goes back.
+		AppearanceEditor->ShowNumber(Field, Index, Current);
+	}
 }
 
 UAcUiStepper* UAcPreWorldScreen::FindFocusedCreationStepper(int32& OutDirection) const

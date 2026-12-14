@@ -291,6 +291,12 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 		PumpDerivedUntilDedicated(*Domain, SeaA, 5.0));
 	TestTrue(TEXT("mixed block commits a terrain-derived dedicated surface"),
 		PumpDerivedUntilDedicated(*Domain, SeaB, 5.0));
+	float FloatingHeight = -1.0f;
+	TestTrue(TEXT("the shallow side admits small floating details"),
+		Domain->TryGetFlatWaterHeight(SeaB, FVector2D(BX + 6.5 * 2400.0, -BY - 4.5 * 2400.0), FloatingHeight));
+	TestEqual(TEXT("floating details use the shallow sheet height"), FloatingHeight, 0.0f);
+	TestFalse(TEXT("the dry side of the same sheet stays clear"),
+		Domain->TryGetFlatWaterHeight(SeaB, FVector2D(BX + 1.5 * 2400.0, -BY - 4.5 * 2400.0), FloatingHeight));
 	TestTrue(TEXT("staged regions are marked terrain-derived"),
 		Domain->IsTerrainDerivedLandblockForTesting(SeaA) &&
 		Domain->IsTerrainDerivedLandblockForTesting(SeaB));

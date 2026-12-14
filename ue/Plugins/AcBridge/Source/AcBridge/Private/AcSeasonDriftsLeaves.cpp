@@ -148,6 +148,17 @@ float UAcWorldStreamer::LeafScuffLevel(const FVector& Feet, float Visible) const
 	return SeasonDrifts ? SeasonDrifts->LeafScuffLevel(Feet, Visible) : 0.0f;
 }
 
+float UAcWorldStreamer::LeafLitterLevel(const FVector& GroundUe, float RadiusCm, float Visible,
+	float& OutTurn) const
+{
+	if (!SeasonDrifts)
+	{
+		OutTurn = 0.5f;
+		return 0.0f;
+	}
+	return SeasonDrifts->LeafLitterLevel(GroundUe, RadiusCm, Visible, OutTurn);
+}
+
 float UAcSeasonDrifts::LeafScuffLevel(const FVector& Feet, float Visible) const
 {
 	if (!bAutumn || Visible <= 0.0f)
@@ -169,5 +180,43 @@ float UAcSeasonDrifts::LeafScuffLevel(const FVector& Feet, float Visible) const
 		const FVector3f Local(Mesh->GetComponentTransform().InverseTransformPosition(Feet));
 		Level += AcAutumnLeafMesh::ScuffLevel(Cell.LeafContacts, Local, Visible);
 	}
+	return FMath::Min(1.0f, Level);
+}
+
+float UAcSeasonDrifts::LeafLitterLevel(const FVector& GroundUe, float RadiusCm, float Visible,
+	float& OutTurn) const
+{
+	OutTurn = 0.5f;
+	if (!bAutumn || Visible <= 0.0f || RadiusCm <= 0.0f)
+	{
+		return 0.0f;
+	}
+	const double PadSquared = FMath::Square(static_cast<double>(RadiusCm) + 55.0);
+	float Level = 0.0f;
+	float TurnSum = 0.0f;
+	for (const TPair<FIntPoint, FCell>& Pair : Cells)
+	{
+		const FCell& Cell = Pair.Value;
+		const UStaticMeshComponent* Mesh = Cell.Mesh.Get();
+		const AActor* Terrain = Cell.Terrain.Get();
+		if (!Mesh || !Terrain || Terrain->IsHidden() || !Mesh->IsRegistered() || !Mesh->IsVisible() ||
+			Mesh->bHiddenInGame || Mesh->Bounds.GetBox().ComputeSquaredDistanceToPoint(GroundUe) > PadSquared)
+		{
+			continue;
+		}
+		const FVector3f Local(Mesh->GetComponentTransform().InverseTransformPosition(GroundUe));
+		float CellTurn = 0.5f;
+		const float CellLevel = AcAutumnLeafMesh::LitterLevel(Cell.LeafContacts, Local, RadiusCm, Visible, CellTurn);
+		if (CellLevel > 0.0f)
+		{
+			Level += CellLevel;
+			TurnSum += CellTurn * CellLevel;
+			if (Level >= 1.0f)
+			{
+				break;
+			}
+		}
+	}
+	OutTurn = Level > 0.0f ? TurnSum / Level : 0.5f;
 	return FMath::Min(1.0f, Level);
 }

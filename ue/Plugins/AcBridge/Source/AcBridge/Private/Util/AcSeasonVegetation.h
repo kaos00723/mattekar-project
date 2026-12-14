@@ -36,6 +36,16 @@ namespace AcSeasonVegetation
 		return ModelId == 0x020007A5 || ModelId == 0x020007A6;
 	}
 
+	/**
+	 * Floating river lilies (#8267): flat on the water plane, WPO-cleared in Default and masked/retracted in Winter.
+	 * Static ISM shadow caching reads un-displaced geometry and leaves a dark silhouette on frozen ponds and a
+	 * self-shadow crescent in Default, so lily components disable shadow casting.
+	 */
+	inline bool IsWaterLily(uint32 ModelId)
+	{
+		return ModelId == 0x020003D1 || ModelId == 0x020003D2;
+	}
+
 	inline bool IsDustedConifer(uint32 ModelId)
 	{
 		switch (ModelId)

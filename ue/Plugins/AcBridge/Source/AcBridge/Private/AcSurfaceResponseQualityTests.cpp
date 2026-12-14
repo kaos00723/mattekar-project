@@ -1,8 +1,20 @@
 #include "AcSurfaceResponseInternal.h"
+#include "AcSurfaceResponseDomain.h"
+#include "AcAssetLibrary.h"
+#include "AcWorldStreamer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Engine/Engine.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/World.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "RenderingThread.h"
+#include "TextureResource.h"
+#include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSurfaceResponseQualityPolicyTest,
 	"Mattekar.Environment.SurfaceResponse.QualityPolicy",
@@ -109,6 +121,123 @@ bool FAcSurfaceResponseQualityPolicyTest::RunTest(const FString& Parameters)
 		AcSurfaceResponsePrivate::KeepsSnowBufferAwake(false, 0.0f, true));
 	TestTrue(TEXT("snowfall wakes it"), AcSurfaceResponsePrivate::KeepsSnowBufferAwake(true, 0.0f, false));
 	TestTrue(TEXT("fresh depth keeps it awake"), AcSurfaceResponsePrivate::KeepsSnowBufferAwake(false, 0.01f, false));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSurfaceResponseSnowResizeTest,
+	"Mattekar.Environment.SurfaceResponse.SnowBufferQualityResize",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSurfaceResponseSnowResizeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UMaterialInterface* SnowMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Game/Mattekar/RuntimeContent/M_AcSnowAccumulate.M_AcSnowAccumulate"));
+	if (!TestNotNull(TEXT("snow accumulation material loads"), SnowMaterial))
+	{
+		return false;
+	}
+	UWorld::InitializationValues Initialization;
+	Initialization.AllowAudioPlayback(false).RequiresHitProxies(false).CreatePhysicsScene(false)
+		.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false)
+		.SetTransactional(false).CreateFXSystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false, NAME_None, nullptr,
+		true, ERHIFeatureLevel::Num, &Initialization);
+	if (!TestNotNull(TEXT("preview world creates"), World))
+	{
+		return false;
+	}
+	GEngine->CreateNewWorldContext(EWorldType::EditorPreview).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	};
+
+	TStrongObjectPtr<UAcAssetLibrary> Assets(NewObject<UAcAssetLibrary>(World));
+	Assets->SnowAccumulationMaterial = SnowMaterial;
+	TStrongObjectPtr<UAcWorldStreamer> Streamer(NewObject<UAcWorldStreamer>(World));
+	TStrongObjectPtr<UAcSurfaceResponseDomain> Domain(NewObject<UAcSurfaceResponseDomain>(World));
+	Domain->Assets = Assets.Get();
+	Domain->Streamer = Streamer.Get();
+
+	// Initial standard-tier creation (High) and simulated completed startup scrub + live Winter snow.
+	TestTrue(TEXT("High snow buffer initializes"), Domain->EnsureSnowResources(World, false));
+	TestEqual(TEXT("High snow buffer uses standard resolution"), Domain->SnowBufferResolution, 576);
+	TestFalse(TEXT("High snow buffer is not Ultra"), Domain->bSnowUltra);
+
+	Domain->bSnowStartupScrubCompleted = true;
+	Domain->SnowStartupScrubRemaining = 0.0f;
+	Domain->bHaveSnowAnchor = true;
+	Domain->SnowAnchorWord = 0xA9B4;
+	Domain->SnowMinBlockX = 0xA8;
+	Domain->SnowMinBlockY = 0xB3;
+	Domain->SnowCoverDepth = 0.25f;
+	Domain->SnowDepthUpperBound = 0.28f;
+	Domain->bSnowSimulationAwake = true;
+
+	// Seed the published High target with known nonzero depth (R) and compaction (G).
+	constexpr float SeedDepth = 0.22f;
+	constexpr float SeedCompaction = 0.40f;
+	UKismetRenderingLibrary::ClearRenderTarget2D(
+		World, Domain->SnowDepthA, FLinearColor(SeedDepth, SeedCompaction, 0.0f, 1.0f));
+	FlushRenderingCommands();
+
+	auto VerifyCenterSnowPixels = [this](const TCHAR* Label, UTextureRenderTarget2D* Target, int32 ExpectedSize)
+	{
+		FlushRenderingCommands();
+		if (!TestTrue(Label, Target && Target->SizeX == ExpectedSize && Target->SizeY == ExpectedSize))
+		{
+			return;
+		}
+		FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
+		if (!TestNotNull(TEXT("snow target render resource is valid"), Resource))
+		{
+			return;
+		}
+		const int32 Center = ExpectedSize / 2;
+		const FIntRect Patch(Center - 2, Center - 2, Center + 2, Center + 2);
+		TArray<FLinearColor> Pixels;
+		if (!TestTrue(TEXT("snow target pixels read back"),
+				Resource->ReadLinearColorPixels(Pixels, FReadSurfaceDataFlags(), Patch)) ||
+			!TestTrue(TEXT("snow target pixel patch is non-empty"), !Pixels.IsEmpty()))
+		{
+			return;
+		}
+		const FLinearColor& Sample = Pixels[Pixels.Num() / 2];
+		TestTrue(FString::Printf(TEXT("%s preserves snow depth (got %.3f, expected %.3f)"),
+				Label, Sample.R, SeedDepth),
+			FMath::IsNearlyEqual(Sample.R, SeedDepth, 0.02f));
+		TestTrue(FString::Printf(TEXT("%s preserves track compaction (got %.3f, expected %.3f)"),
+				Label, Sample.G, SeedCompaction),
+			FMath::IsNearlyEqual(Sample.G, SeedCompaction, 0.02f));
+	};
+
+	// Live High -> Ultra resize must preserve anchor, cover depth, GPU pixels, and skip the 2 s scrub hold (#8219).
+	TestTrue(TEXT("High -> Ultra resize succeeds"), Domain->EnsureSnowResources(World, true));
+	TestTrue(TEXT("Ultra flag updates on resize"), Domain->bSnowUltra);
+	TestEqual(TEXT("Ultra resize switches to 2880x2880"), Domain->SnowBufferResolution, 2880);
+	TestTrue(TEXT("Ultra target A matches new size"), Domain->SnowDepthA && Domain->SnowDepthA->SizeX == 2880);
+	TestTrue(TEXT("Ultra target B matches new size"), Domain->SnowDepthB && Domain->SnowDepthB->SizeX == 2880);
+	TestTrue(TEXT("High -> Ultra preserves live snow anchor"), Domain->bHaveSnowAnchor);
+	TestEqual(TEXT("High -> Ultra preserves snow cover depth"), Domain->SnowCoverDepth, 0.25f);
+	TestEqual(TEXT("High -> Ultra preserves snow depth upper bound"), Domain->SnowDepthUpperBound, 0.28f);
+	TestEqual(TEXT("High -> Ultra does not re-arm startup scrub"), Domain->SnowStartupScrubRemaining, 0.0f);
+	VerifyCenterSnowPixels(TEXT("High -> Ultra resized SnowDepthA"), Domain->SnowDepthA, 2880);
+
+	// Live Ultra -> High resize must likewise preserve GPU snow pixels seamlessly.
+	TestTrue(TEXT("Ultra -> High resize succeeds"), Domain->EnsureSnowResources(World, false));
+	TestFalse(TEXT("High flag updates on resize"), Domain->bSnowUltra);
+	TestEqual(TEXT("High resize switches back to 576x576"), Domain->SnowBufferResolution, 576);
+	TestTrue(TEXT("Ultra -> High preserves live snow anchor"), Domain->bHaveSnowAnchor);
+	TestEqual(TEXT("Ultra -> High preserves snow cover depth"), Domain->SnowCoverDepth, 0.25f);
+	TestEqual(TEXT("Ultra -> High does not re-arm startup scrub"), Domain->SnowStartupScrubRemaining, 0.0f);
+	VerifyCenterSnowPixels(TEXT("Ultra -> High resized SnowDepthA"), Domain->SnowDepthA, 576);
+
+	// Dropping the ground buffer (e.g. Low quality) and returning to Ultra must not re-arm editor scrub.
+	Domain->ReleaseSurfaceResources();
+	TestTrue(TEXT("recreating snow buffer after Low succeeds"), Domain->EnsureSnowResources(World, true));
+	TestEqual(TEXT("recreated buffer skips one-time editor startup scrub"), Domain->SnowStartupScrubRemaining, 0.0f);
 	return true;
 }
 

@@ -29,6 +29,7 @@
 #include "AcWorldStreamer.h"
 #include "AcPrefabLightService.h"
 #include "AcSkyStars.h"
+#include "AcWinterAurora.h"
 #include "AcRemasteredSky.h"                // FAcSkyMoonGlare
 #include "AcAssetLibrary.h"
 #include "Util/AcLightingMath.h"
@@ -547,8 +548,12 @@ void UAcLightingController::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	UpdateStars(Ctx);           // the retail star layer behind them (#1832)
 	const bool bSuppressOverworld = Ctx.WorldPresentation().bSuppressOverworld;
 	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
+	// Surface building interiors (cellars, shops, taverns: bLightingViewInBuildingCell) keep Default's lighting
+	// and grade, easing smoothly across doorways on the same OutdoorShadowGradeWeight ramp as night shadows (#8265).
 	const FAcSeasonLightingOverlay SeasonOverlay = Season && !bSuppressOverworld
-		? Season->GetLightingOverlay(Weather ? Weather->GetSurfaceRainIntensity() : 0.0f) : FAcSeasonLightingOverlay{};
+		? Season->GetLightingOverlay(Weather ? Weather->GetSurfaceRainIntensity() : 0.0f,
+			Ctx.Frame->header.lighting.sun_direction.z).Scaled(OutdoorShadowGradeWeight)
+		: FAcSeasonLightingOverlay{};
 	UpdateAcSun(Ctx.Frame->header.lighting, bSuppressOverworld, WeatherOverlay, SeasonOverlay, Dt);
 	ApplyWeatherOverlay(WeatherOverlay, bSuppressOverworld);
 	ApplySeasonGrade(SeasonOverlay.GradeStrength);
@@ -590,8 +595,10 @@ void UAcLightingController::UpdateStars(const FAcFrameContextV2& Ctx)
 		Moons.Direction[Index] = LitMoons[Index].Dir;
 		Moons.Weight[Index] = FMath::Clamp(LitMoons[Index].Score, 0.0f, 1.0f);
 	}
+	const FAcWinterAurora Aurora = Subsystem && !bLightingViewInBuildingCell
+		? FAcWinterAurora::Resolve(Ctx, *Subsystem) : FAcWinterAurora{};
 	Stars->Update(*World, Ctx.Frame->sky, Ctx.WorldPresentation().bSuppressOverworld,
-		Subsystem ? Subsystem->GetDomain<UAcAssetLibrary>() : nullptr, Moons);
+		Subsystem ? Subsystem->GetDomain<UAcAssetLibrary>() : nullptr, Moons, Aurora);
 }
 
 void UAcLightingController::UpdateAcLighting(bool bIndoors)

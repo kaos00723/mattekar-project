@@ -594,9 +594,14 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord)
 	UTexture2D* WtTex = nullptr;
 	bool bPadded = false;
 	const FAcVolcanicGroundEnvelope* VolcanicEnvelopeForSubdiv = bDat ? nullptr : FindVolcanicGroundEnvelope(LandblockWord);
+	// #8264: settled winter snow blurs terrain-type affinity across ~4-6 m (up to ~3.6 control
+	// texels including wind meander) so snow fades organically across terrain-type seams instead
+	// of stopping on straight cell lines. Keep a 4-texel neighbor gutter on every non-uniform
+	// landblock so those taps never clamp at a landblock border.
+	constexpr int32 DefaultControlPadding = 4;
 	const int32 ControlPadding = (bHasSplatControl && VolcanicEnvelopeForSubdiv)
-		? FMath::Clamp(FMath::CeilToInt(BakedTerrain->GetControlResolution() * (60.0f / 192.0f)) + 2, 1, BakedTerrain->GetControlResolution())
-		: 1;
+		? FMath::Clamp(FMath::CeilToInt(BakedTerrain->GetControlResolution() * (60.0f / 192.0f)) + 2, DefaultControlPadding, BakedTerrain->GetControlResolution())
+		: (bHasSplatControl ? FMath::Min(DefaultControlPadding, BakedTerrain->GetControlResolution()) : 1);
 	TArray<uint8> ThermalIdx;
 	TArray<uint8> ThermalWt;
 	TArray<uint8> PaddedIdx;

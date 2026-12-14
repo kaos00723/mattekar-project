@@ -31,6 +31,8 @@ namespace AcVegetationWind
 		int32 DisableDistanceCm = 0;
 		/** Independent sway limit during burial or branch lift. Zero uses UE's cutoff, negative means still. */
 		float WinterWindRadiusCm = 0.0f;
+		/** False when WPO only holds a static Winter pose beyond the sway radius (skips velocity and VSM redraws). */
+		bool bWritesVelocity = true;
 	};
 
 	/** Classifies authored world art by its static mesh path. */
@@ -43,12 +45,13 @@ namespace AcVegetationWind
 	float TreeRadiusCm();
 	/**
 	 * The wind setting for one component whose bounds are BoundsDistanceCm from the camera.
-	 * bEvaluating is its current state, for hysteresis at the radius.
+	 * bEvaluating is its current swaying state, for hysteresis at the radius.
 	 */
 	FSetting Resolve(EClass Class, bool bVisibleMotion, float TreeRadius, float GroundCoverRadius, double BoundsDistanceCm,
 		bool bEvaluating, bool bWinterPose = false);
 	/** A regional page keeps evaluating as a whole. UE scales its authored instance cutoff. */
-	FSetting ResolveRegional(int32 CutoffCm, float EngineScale, bool bWinterBurial);
+	FSetting ResolveRegional(int32 CutoffCm, float EngineScale, bool bWinterBurial,
+		double BoundsDistanceCm = 0.0, bool bEvaluating = false);
 	/**
 	 * What the engine multiplies every instance WPO disable distance by before the GPU sees it: r.ViewDistanceScale
 	 * (0.4 at Low view distance; FPrimitiveUniformShaderParametersBuilder::InstanceWorldPositionOffsetDisableDistance).

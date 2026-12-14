@@ -6,6 +6,7 @@
 #include "AcBiomeSurfaceResponse.h"
 #include "AcEnvironmentInteractionDomain.h"
 #include "AcObjectMirror.h"
+#include "AcSpellGroundDomain.h"
 #include "AcSurfaceResponseDomain.h"
 #include "AcWorldStreamer.h"
 #include "Camera/PlayerCameraManager.h"
@@ -33,7 +34,8 @@ void UAcBiomeResponsePresentationResolver::Initialize(
 	UAcBiomeMotionResolver* InMotionResolver,
 	UAcWorldStreamer* InStreamer,
 	UAcAssetLibrary* InAssets,
-	const UAcObjectMirror* InObjectMirror)
+	const UAcObjectMirror* InObjectMirror,
+	const UAcSpellGroundDomain* InSpellGround)
 {
 	SurfaceResponse = InSurfaceResponse;
 	EnvironmentInteraction = InEnvironmentInteraction;
@@ -41,6 +43,7 @@ void UAcBiomeResponsePresentationResolver::Initialize(
 	Streamer = InStreamer;
 	Assets = InAssets;
 	ObjectMirror = InObjectMirror;
+	SpellGround = InSpellGround;
 }
 
 void UAcBiomeResponsePresentationResolver::Shutdown()
@@ -51,6 +54,7 @@ void UAcBiomeResponsePresentationResolver::Shutdown()
 	Streamer = nullptr;
 	Assets = nullptr;
 	ObjectMirror = nullptr;
+	SpellGround = nullptr;
 }
 
 void UAcBiomeResponsePresentationResolver::BeginArtifact(
@@ -58,6 +62,15 @@ void UAcBiomeResponsePresentationResolver::BeginArtifact(
 {
 	ResponseArtifactGeneration = Generation;
 	SurfaceResponseRegistry.BeginArtifact(ResponseArtifactGeneration);
+}
+
+void UAcBiomeResponsePresentationResolver::AdvanceRuntimeGeneration(uint64 RuntimeGeneration)
+{
+	if (ResponseArtifactGeneration.IsValid() && RuntimeGeneration != 0)
+	{
+		ResponseArtifactGeneration.RuntimeGeneration = RuntimeGeneration;
+		SurfaceResponseRegistry.AdvanceRuntimeGeneration(RuntimeGeneration);
+	}
 }
 
 uint64 UAcBiomeResponsePresentationResolver::MakeResponseGroupKey(
@@ -150,7 +163,7 @@ void UAcBiomeResponsePresentationResolver::WriteBiomeMotionDrivers(UWorld* World
 	// contact sample, so grass at the edge of its radius flickered as a character grazed it.
 	MotionResolver->WriteBiomeMotionDrivers(World, Assets ? Assets->BiomeMotionMPC : nullptr,
 		DeformationField, RestingPress, ViewAbsoluteCm, CVarCharacterPress.GetValueOnGameThread() == 0,
-		SurfaceResponse ? SurfaceResponse->GetWinterFootprints() : nullptr);
+		SurfaceResponse ? SurfaceResponse->GetWinterFootprints() : nullptr, SpellGround);
 }
 
 bool UAcBiomeResponsePresentationResolver::RegisterResponseGroups(

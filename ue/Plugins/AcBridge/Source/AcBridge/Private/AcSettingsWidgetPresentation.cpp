@@ -217,6 +217,7 @@ void UAcSettingsWidget::RebuildPresentationRows()
 		NSLOCTEXT("MattekarSettings", "PresentationFallbackNotice",
 			"Your requested choices are retained. Unavailable content may use a safe fallback."),
 		true), FMargin(0.0f, 2.0f, 0.0f, 12.0f));
+	AddSeasonRows();
 	AddVertical(SettingsRows, AcTextStyle::MakeText(
 		WidgetTree, TEXT("PresentationAdvancedTitle"),
 		NSLOCTEXT("MattekarSettings", "PresentationAdvancedTitle",
@@ -761,7 +762,6 @@ void UAcSettingsWidget::AddEnvironmentQualityRows()
 		NSLOCTEXT("MattekarSettings", "SurfaceDetailDescription",
 			"Enables weather response on surfaces. Off keeps atmospheric weather and releases surface resources."),
 		SurfaceDetailCheckBox), FMargin(0.0f, 6.0f));
-	AddSeasonRows();
 	AddVertical(SettingsRows, MakeChoiceRow(
 		TEXT("BiomeDressingQuality"), TEXT("BiomeDressingQuality"),
 		NSLOCTEXT("MattekarSettings", "BiomeDressingQuality", "Biome Dressing"),

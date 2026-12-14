@@ -30,6 +30,15 @@ static uint32 WithoutRigStaticPlacement(const AcObject& Object)
 		? Object.flags & ~static_cast<uint32>(AC_OBJ_STATIC_PLACEMENT) : Object.flags;
 }
 
+// #8257: a spent missile that stops where it struck is settled as a static placement half a second later. That is
+// not a new object: a new lifetime made the mirror rebuild its actor and the session start the missile's default
+// (flight) script again, so the Remastered bolt was drawn afresh where it struck until the server removed it. The
+// presented flags keep the placement, which is how a stopped missile is hidden (#4884).
+static uint32 LifetimeIdentityFlags(const AcObject& Object, uint32 SourceFlags)
+{
+	return (Object.flags & AC_OBJ_IS_MISSILE) != 0u ? 0u : SourceFlags & IdentityFlagMask;
+}
+
 void UAcPresentationFrameDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Subsystem = &Owner;
@@ -181,7 +190,7 @@ void UAcPresentationFrameDomain::TickDomain(const FAcFrameContextV2& Ctx, float 
 		SeenObjectIds.Add(Object.object_id);
 		FLifetimeState& Lifetime = Lifetimes.FindOrAdd(Object.object_id);
 		const uint32 SourceFlags = WithoutRigStaticPlacement(Object);
-		const uint32 IdentityFlags = SourceFlags & IdentityFlagMask;
+		const uint32 IdentityFlags = LifetimeIdentityFlags(Object, SourceFlags);
 		if (!Lifetime.bPresent || Lifetime.ObjectEpoch == 0 || Lifetime.SetupId != Object.setup_id ||
 			Lifetime.IdentityFlags != IdentityFlags)
 		{
@@ -485,10 +494,14 @@ bool FAcPresentationStoppedMissileTest::RunTest(const FString&)
 	};
 	TestEqual(TEXT("a missile in flight is presented as the bridge publishes it"), PresentedFlags(),
 		Missile.flags);
+	const uint64 FlightEpoch = Domain->GetPresentationFrame()->Objects[0].ObjectEpoch;
 	Missile.flags |= AC_OBJ_STATIC_PLACEMENT;
 	const uint32 Stopped = PresentedFlags();
 	TestTrue(TEXT("one that has stopped is not drawn"), (Stopped & AC_OBJ_NODRAW) != 0u);
 	TestEqual(TEXT("and keeps every flag the bridge set"), Stopped & ~static_cast<uint32>(AC_OBJ_NODRAW), Missile.flags);
+	// #8257: a new lifetime started its flight script again where it struck.
+	TestEqual(TEXT("and is the same object, not a new lifetime"), Domain->GetPresentationFrame()->Objects[0].ObjectEpoch,
+		FlightEpoch);
 	Missile.flags &= ~static_cast<uint32>(AC_OBJ_STATIC_PLACEMENT);
 	TestEqual(TEXT("moving again, it is drawn again"), PresentedFlags() & AC_OBJ_NODRAW, 0u);
 	Missile.flags = AC_OBJ_VISIBLE | AC_OBJ_STATIC_PLACEMENT;

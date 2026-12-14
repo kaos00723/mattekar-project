@@ -92,6 +92,36 @@ namespace AcWinterDriftMesh
 		}
 	}
 
+	float SeamMarginFactor(TConstArrayView<uint8> FullCoverGrid, int32 GridStride, int32 I, int32 J)
+	{
+		const int32 CenterX = I + SeamMargin;
+		const int32 CenterY = J + SeamMargin;
+		if (GridStride <= 0 || CenterX < SeamMargin || CenterY < SeamMargin ||
+			CenterX + SeamMargin >= GridStride || CenterY + SeamMargin >= GridStride ||
+			FullCoverGrid.Num() < GridStride * GridStride)
+		{
+			return 0.0f;
+		}
+		if (!FullCoverGrid[CenterX + CenterY * GridStride])
+		{
+			return 0.0f;
+		}
+		int32 MinDistSq = (SeamMargin + 1) * (SeamMargin + 1) * 2;
+		for (int32 Dy = -SeamMargin; Dy <= SeamMargin; ++Dy)
+		{
+			const int32 Row = (CenterY + Dy) * GridStride;
+			for (int32 Dx = -SeamMargin; Dx <= SeamMargin; ++Dx)
+			{
+				if (!FullCoverGrid[CenterX + Dx + Row])
+				{
+					MinDistSq = FMath::Min(MinDistSq, Dx * Dx + Dy * Dy);
+				}
+			}
+		}
+		const float Dist = FMath::Sqrt(static_cast<float>(MinDistSq));
+		return FMath::SmoothStep(1.5f, 3.75f, Dist);
+	}
+
 	void Build(const FPatch& Patch, FProcMeshSection& OutMesh)
 	{
 		OutMesh.Reset();
@@ -138,48 +168,211 @@ namespace AcWinterDriftMesh
 			}
 		}
 
+		struct FClipVertex
+		{
+			FProcMeshVertex Mesh;
+			float Field = 0.0f;
+		};
+		auto MakeVertex = [&](int32 Index) -> FProcMeshVertex
+		{
+			const int32 X = Index % Stride;
+			const int32 Y = Index / Stride;
+			const int32 Left = Index - (X > 0);
+			const int32 Right = Index + (X < Side);
+			const int32 Down = Index - (Y > 0 ? Stride : 0);
+			const int32 Up = Index + (Y < Side ? Stride : 0);
+			// Blend the central differences into the terrain slope where
+			// the skirt disappears into the settled cover.
+			const float Edge = 1.0f - FMath::SmoothStep(0.0f, 7.0f, Field[Index]);
+			const float Dx = (Surface[Right] - Surface[Left] - Edge * (Field[Right] - Field[Left])) / (Step * (Right - Left));
+			const float Dy = (Surface[Up] - Surface[Down] - Edge * (Field[Up] - Field[Down])) / (Step * ((Up - Down) / Stride));
+			FProcMeshVertex V;
+			V.Position = FVector(X * Step, -Y * Step, Surface[Index]);
+			V.Normal = FVector(-Dx, Dy, 1.0).GetSafeNormal();
+			V.Tangent = FProcMeshTangent(FVector(1.0, 0.0, Dx).GetSafeNormal(), true);
+			V.UV0 = FVector2D(X * Step, Y * Step) * 0.01;
+			// The loose shell has no terrain splat. Carry the terrain type's
+			// ground tint and affinity for the settled snow shading.
+			const uint8 Type = Patch.GroundType[FMath::RoundToInt(X * Step * ControlSide / CellCm)]
+				[FMath::RoundToInt(Y * Step * ControlSide / CellCm)];
+			V.Color = AcFarTerrainMesh::TypeColor(Type).ToFColor(true);
+			V.UV1 = FVector2D(FMath::Max(Field[Index], 0.0f), AcSeasonTerrainCover::Winter(Type));
+			// Thaw follows the terrain elevation, independent of snow depth and WPO.
+			V.UV2.X = (Surface[Index] - Field[Index]) * 0.01f;
+			return V;
+		};
+		auto LerpClipVertex = [](const FClipVertex& P, const FClipVertex& Q, float T) -> FClipVertex
+		{
+			FClipVertex Out;
+			Out.Mesh.Position = FMath::Lerp(P.Mesh.Position, Q.Mesh.Position, T);
+			Out.Mesh.Normal = FMath::Lerp(P.Mesh.Normal, Q.Mesh.Normal, T).GetSafeNormal();
+			Out.Mesh.Tangent = FProcMeshTangent(
+				FMath::Lerp(P.Mesh.Tangent.TangentX, Q.Mesh.Tangent.TangentX, T).GetSafeNormal(),
+				P.Mesh.Tangent.bFlipTangentY);
+			Out.Mesh.UV0 = FMath::Lerp(P.Mesh.UV0, Q.Mesh.UV0, T);
+			Out.Mesh.UV1 = FMath::Lerp(P.Mesh.UV1, Q.Mesh.UV1, T);
+			Out.Mesh.UV2 = FMath::Lerp(P.Mesh.UV2, Q.Mesh.UV2, T);
+			Out.Mesh.Color = FColor(
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(P.Mesh.Color.R, Q.Mesh.Color.R, T)), 0, 255)),
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(P.Mesh.Color.G, Q.Mesh.Color.G, T)), 0, 255)),
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(P.Mesh.Color.B, Q.Mesh.Color.B, T)), 0, 255)),
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp<float>(P.Mesh.Color.A, Q.Mesh.Color.A, T)), 0, 255)));
+			Out.Field = FMath::Lerp(P.Field, Q.Field, T);
+			Out.Mesh.UV1.X = FMath::Max(Out.Field, 0.0f);
+			return Out;
+		};
+		auto ClipHalfSpace = [&](const TArray<FClipVertex>& Input,
+			TFunctionRef<float(const FClipVertex&)> SignedDistance, TArray<FClipVertex>& Output)
+		{
+			Output.Reset();
+			const int32 Count = Input.Num();
+			if (Count < 3) { return; }
+			for (int32 I = 0; I < Count; ++I)
+			{
+				const FClipVertex& Cur = Input[I];
+				const FClipVertex& Next = Input[(I + 1) % Count];
+				const float DCur = SignedDistance(Cur);
+				const float DNext = SignedDistance(Next);
+				const bool bCurIn = DCur >= 0.0f;
+				const bool bNextIn = DNext >= 0.0f;
+				if (bCurIn) { Output.Add(Cur); }
+				if (bCurIn != bNextIn)
+				{
+					const float Denom = DCur - DNext;
+					const float T = FMath::Abs(Denom) > KINDA_SMALL_NUMBER ? FMath::Clamp(DCur / Denom, 0.0f, 1.0f) : 0.0f;
+					Output.Add(LerpClipVertex(Cur, Next, T));
+				}
+			}
+		};
+		auto PolygonArea2D = [](const TArray<FClipVertex>& Poly) -> float
+		{
+			if (Poly.Num() < 3) { return 0.0f; }
+			double Sum = 0.0;
+			const FVector& P0 = Poly[0].Mesh.Position;
+			for (int32 I = 1; I + 1 < Poly.Num(); ++I)
+			{
+				const FVector& P1 = Poly[I].Mesh.Position;
+				const FVector& P2 = Poly[I + 1].Mesh.Position;
+				Sum += FMath::Abs((P1.X - P0.X) * (P2.Y - P0.Y) - (P1.Y - P0.Y) * (P2.X - P0.X));
+			}
+			return static_cast<float>(Sum * 0.5);
+		};
+		auto IsCutVertex = [&](int32 Index) -> bool
+		{
+			return Patch.Cuts.IsValidIndex(Index) && Patch.Cuts[Index];
+		};
+
 		TArray<int32> Vertices;
 		Vertices.Init(INDEX_NONE, Field.Num());
 		auto Vertex = [&](int32 Index) -> uint32
 		{
 			if (Vertices[Index] == INDEX_NONE)
 			{
-				const int32 X = Index % Stride;
-				const int32 Y = Index / Stride;
-				const int32 Left = Index - (X > 0);
-				const int32 Right = Index + (X < Side);
-				const int32 Down = Index - (Y > 0 ? Stride : 0);
-				const int32 Up = Index + (Y < Side ? Stride : 0);
-				// Blend the central differences into the terrain slope where
-				// the skirt disappears into the settled cover.
-				const float Edge = 1.0f - FMath::SmoothStep(0.0f, 7.0f, Field[Index]);
-				const float Dx = (Surface[Right] - Surface[Left] - Edge * (Field[Right] - Field[Left])) / (Step * (Right - Left));
-				const float Dy = (Surface[Up] - Surface[Down] - Edge * (Field[Up] - Field[Down])) / (Step * ((Up - Down) / Stride));
 				Vertices[Index] = OutMesh.ProcVertexBuffer.Num();
-				FProcMeshVertex& V = OutMesh.ProcVertexBuffer.AddDefaulted_GetRef();
-				V.Position = FVector(X * Step, -Y * Step, Surface[Index]);
-				V.Normal = FVector(-Dx, Dy, 1.0).GetSafeNormal();
-				V.Tangent = FProcMeshTangent(FVector(1.0, 0.0, Dx).GetSafeNormal(), true);
-				V.UV0 = FVector2D(X * Step, Y * Step) * 0.01;
-				// The loose shell has no terrain splat. Carry the terrain type's
-				// ground tint and affinity for the settled snow shading.
-				const uint8 Type = Patch.GroundType[FMath::RoundToInt(X * Step * ControlSide / CellCm)]
-					[FMath::RoundToInt(Y * Step * ControlSide / CellCm)];
-				V.Color = AcFarTerrainMesh::TypeColor(Type).ToFColor(true);
-				V.UV1 = FVector2D(FMath::Max(Field[Index], 0.0f), AcSeasonTerrainCover::Winter(Type));
-				// Thaw follows the terrain elevation, independent of snow depth and WPO.
-				V.UV2.X = (Surface[Index] - Field[Index]) * 0.01f;
+				const FProcMeshVertex V = MakeVertex(Index);
+				OutMesh.ProcVertexBuffer.Add(V);
 				OutMesh.SectionLocalBox += V.Position;
 			}
 			return static_cast<uint32>(Vertices[Index]);
 		};
+		TArray<const FInteriorBox*> OverlappingBoxes;
+		TArray<TArray<FClipVertex>> Polygons;
+		TArray<TArray<FClipVertex>> NextPolygons;
+		TArray<FClipVertex> Remaining;
+		TArray<FClipVertex> OutsidePiece;
+		TArray<FClipVertex> NextRemaining;
 		auto Triangle = [&](int32 A, int32 B, int32 C)
 		{
-			if (FMath::Max3(Field[A], Field[B], Field[C]) > 0.0f)
+			if (FMath::Max3(Field[A], Field[B], Field[C]) <= 0.0f)
+			{
+				return;
+			}
+			OverlappingBoxes.Reset();
+			if (!Patch.InteriorBoxes.IsEmpty())
+			{
+				const FVector2f PA((A % Stride) * Step, (A / Stride) * Step);
+				const FVector2f PB((B % Stride) * Step, (B / Stride) * Step);
+				const FVector2f PC((C % Stride) * Step, (C / Stride) * Step);
+				const FVector2f TriMin = PA.ComponentMin(PB).ComponentMin(PC);
+				const FVector2f TriMax = PA.ComponentMax(PB).ComponentMax(PC);
+				for (const FInteriorBox& Box : Patch.InteriorBoxes)
+				{
+					if (TriMax.X >= Box.Min.X && TriMin.X <= Box.Max.X &&
+						TriMax.Y >= Box.Min.Y && TriMin.Y <= Box.Max.Y)
+					{
+						OverlappingBoxes.Add(&Box);
+					}
+				}
+			}
+			const bool bAnyCut = IsCutVertex(A) || IsCutVertex(B) || IsCutVertex(C);
+			if (OverlappingBoxes.IsEmpty() && !bAnyCut)
 			{
 				OutMesh.ProcIndexBuffer.Add(Vertex(A));
 				OutMesh.ProcIndexBuffer.Add(Vertex(B));
 				OutMesh.ProcIndexBuffer.Add(Vertex(C));
+				return;
+			}
+			Polygons.Reset();
+			TArray<FClipVertex>& Initial = Polygons.AddDefaulted_GetRef();
+			Initial.Add({MakeVertex(A), Field[A]});
+			Initial.Add({MakeVertex(B), Field[B]});
+			Initial.Add({MakeVertex(C), Field[C]});
+			for (const FInteriorBox* Box : OverlappingBoxes)
+			{
+				NextPolygons.Reset();
+				for (const TArray<FClipVertex>& Poly : Polygons)
+				{
+					Remaining = Poly;
+					for (int32 Edge = 0; Edge < 4 && Remaining.Num() >= 3; ++Edge)
+					{
+						const FVector2f Normal = Edge == 0 ? Box->AxisX : Edge == 1 ? -Box->AxisX
+							: Edge == 2 ? Box->AxisY : -Box->AxisY;
+						const float Extent = Edge < 2 ? Box->HalfExtent.X : Box->HalfExtent.Y;
+						auto OutsideDistance = [&](const FClipVertex& V) -> float
+						{
+							const FVector2f Plan(static_cast<float>(V.Mesh.Position.X), static_cast<float>(-V.Mesh.Position.Y));
+							return ((Plan - Box->Center) | Normal) - Extent;
+						};
+						ClipHalfSpace(Remaining, OutsideDistance, OutsidePiece);
+						if (PolygonArea2D(OutsidePiece) > 0.05f)
+						{
+							NextPolygons.Add(OutsidePiece);
+						}
+						ClipHalfSpace(Remaining, [&](const FClipVertex& V) { return -OutsideDistance(V); }, NextRemaining);
+						Swap(Remaining, NextRemaining);
+					}
+				}
+				Swap(Polygons, NextPolygons);
+				if (Polygons.IsEmpty()) { return; }
+			}
+			if (bAnyCut)
+			{
+				NextPolygons.Reset();
+				for (const TArray<FClipVertex>& Poly : Polygons)
+				{
+					ClipHalfSpace(Poly, [](const FClipVertex& V) { return V.Field; }, OutsidePiece);
+					if (PolygonArea2D(OutsidePiece) > 0.05f)
+					{
+						NextPolygons.Add(OutsidePiece);
+					}
+				}
+				Swap(Polygons, NextPolygons);
+			}
+			for (const TArray<FClipVertex>& Poly : Polygons)
+			{
+				if (Poly.Num() < 3) { continue; }
+				const uint32 Base = static_cast<uint32>(OutMesh.ProcVertexBuffer.Num());
+				for (const FClipVertex& V : Poly)
+				{
+					OutMesh.ProcVertexBuffer.Add(V.Mesh);
+					OutMesh.SectionLocalBox += V.Mesh.Position;
+				}
+				for (int32 I = 1; I + 1 < Poly.Num(); ++I)
+				{
+					OutMesh.ProcIndexBuffer.Add(Base);
+					OutMesh.ProcIndexBuffer.Add(Base + static_cast<uint32>(I));
+					OutMesh.ProcIndexBuffer.Add(Base + static_cast<uint32>(I + 1));
+				}
 			}
 		};
 		for (int32 Y = 0; Y < Side; ++Y)

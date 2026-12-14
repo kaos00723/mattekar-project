@@ -92,9 +92,10 @@ DAT_OVERLAY_HEADER = b"MKDO\x01\x00\x00\x00"
 
 def _default_export_workers() -> int:
     logical_cpus = os.cpu_count() or 1
-    # Eight independent DAT readers helped on a 32-thread Windows host. Limit that path to
+    # Eight independent DAT readers helped on a 32-thread Windows host and on a 20-thread one
+    # (an uncached export 97.5 s -> 87.5 s, about 16 GiB at its peak; #8044). Limit that path to
     # machines that also have headroom in both physical RAM and system commit.
-    if logical_cpus >= 32 and commit_charge.available_worker_memory() >= 32 * (1 << 30):
+    if logical_cpus >= 16 and commit_charge.available_worker_memory() >= 32 * (1 << 30):
         return 8
     return max(1, min(4, (logical_cpus + 3) // 4))
 

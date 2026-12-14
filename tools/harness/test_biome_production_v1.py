@@ -480,6 +480,31 @@ class BiomeProductionV1Tests(BiomeProductionFixtures, unittest.TestCase):
             ):
                 production.read_water_cells(water)
 
+    def test_water_cells_read_the_same_in_worker_processes(self):
+        # The retail mask's regions are checked in worker processes (#8044): the cells, their
+        # order and a rejected sample must not depend on that.
+        with tempfile.TemporaryDirectory() as tmp:
+            water = self.write_water(
+                tmp, words=(0x211D, 0x211E, 0x221D), invalid=True,
+                wet_coordinate=(64, 64), wet_coverage=64,
+            )
+            serial = production.read_water_cells(water, workers=1)
+            parallel = production.read_water_cells(water, workers=2)
+            self.assertEqual(list(parallel[0].items()), list(serial[0].items()))
+            self.assertEqual(parallel[0].invalid_words, {0x211D, 0x211E, 0x221D})
+            self.assertEqual(parallel[1], serial[1])
+            self.assertEqual(parallel[0][(0x221D, 4, 4)], (64, True))
+
+            # Checked in a worker: an invalid sample that still claims coverage.
+            water = self.write_water(
+                tmp, words=(0x211D, 0x211E), invalid=True, wet_coordinate=(0, 0))
+            with self.assertRaisesRegex(production.ProductionError, "not fail-closed"):
+                production.read_water_cells(water, workers=2)
+            # Checked across regions, in the reader.
+            water = self.write_water(tmp, words=(0x211D, 0x211E), body_index=999)
+            with self.assertRaisesRegex(production.ProductionError, "canonical bounded order"):
+                production.read_water_cells(water, workers=2)
+
     def test_fractional_coverage_can_be_in_the_signed_distance_bank(self):
         with tempfile.TemporaryDirectory() as tmp:
             water = self.write_water(

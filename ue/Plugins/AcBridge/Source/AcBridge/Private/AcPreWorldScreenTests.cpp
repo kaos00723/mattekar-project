@@ -368,12 +368,12 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 	Click(*Screen, PageButtons[1]);
 	const UAcUiStepper* Endurance = Find<UAcUiStepper>(*Screen, TEXT("CreationAttribute1"));
 	TestTrue(TEXT("its dependents keep their values, with no placeholder"),
-		Endurance && Endurance->GetChoiceText().ToString() == TEXT("30"));
+		Endurance && Endurance->GetValue() == 30);
 	TestTrue(TEXT("and their arrows keep their settled state (review 16)"), Endurance &&
 		Endurance->GetDecreaseButton() && Endurance->GetDecreaseButton()->GetIsEnabled());
 	Screen->AdjustCreationField(EAcPreWorldCreationField::Attribute, 1, -1);
 	TestTrue(TEXT("a click on one meanwhile waits for the refit"), Endurance &&
-		Endurance->GetChoiceText().ToString() == TEXT("30"));
+		Endurance->GetValue() == 30);
 	Click(*Screen, PageButtons[0]);
 
 	PublishRoster(Model);

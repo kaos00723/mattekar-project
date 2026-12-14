@@ -1,19 +1,22 @@
 #pragma once
 
 #include "AcMusicParameters.h"
+#include "Containers/ArrayView.h"
 #include "HAL/Platform.h"
 #include "Math/UnrealMathUtility.h"
 #include "Templates/Function.h"
+#include "Util/AcSpringAridity.h"
 
 #include "AcSeasonCover.ush"
 
 // #8155: Winter's climate shelter, the one local signal every Winter cue follows: 0 takes Winter as today, 1 takes no
 // Winter snow at all (no ground or roof cover, dusted crowns, drifts, prints, crunch or snowfall). Each landblock's
 // value comes from the warm regions the world data names (the named-region table, Resources/Music/named_regions_v1.json,
-// built from the cell DAT): the share of warm-region land among all land in a Gaussian window of its neighbours, so
-// the sea between islands is neutral and a warm island's coast is as sheltered as its interior, while land beside a
-// warm region blends smoothly. The field lives on the landblock-corner lattice of AcSpringAridity (its Sample and
-// BlockCorners), so the near terrain, the far tiles and every point sample agree, with no seam at a landblock edge.
+// built from the cell DAT) and the tropical palm scenery encoded in the terrain words (#8266): the share of warm land
+// among all land in a Gaussian window of its neighbours, so the sea between islands is neutral and a warm island's
+// coast is as sheltered as its interior, while land beside a warm biome blends smoothly. The field lives on the
+// landblock-corner lattice of AcSpringAridity (its Sample and BlockCorners), so the near terrain, the far tiles and
+// every point sample agree, with no seam at a landblock edge.
 // #8138: the desert's aridity (AcSpringAridity) is the second term, joined block by block in Combine.
 namespace AcWinterShelter
 {
@@ -33,20 +36,86 @@ namespace AcWinterShelter
 			Region == EAcMusicNamedRegion::MaraeLassel;
 	}
 
-	/** A landblock's ground as fractions of its own vertices: land (not water), and the land that lies in a warm region. */
+	/**
+	 * #8266: whether a raw AC terrain word selects one of the Region DAT's tropical palm scene types (SceneTypes
+	 * 31..38 in 0x13000000, which place the beach and oasis palms 0x020004B1/0x020004B2/0x020004BB/0x020004BC).
+	 * Checked against both TerrainType (bits 2-6) and SceneSlot (bits 11-15) so snowy pine slots on Snow/Ice are never
+	 * mistaken for palms.
+	 */
+	inline bool IsPalmScene(uint16 TerrainWord)
+	{
+		const uint8 Type = static_cast<uint8>((TerrainWord >> 2) & 0x1fu);
+		const uint8 Slot = static_cast<uint8>(TerrainWord >> 11);
+		if (Slot >= 25 && Slot <= 30)
+		{
+			// Grassland, LushGrass, MarshSparseSwamp, PackedDirt, PatchyDirt, PatchyGrassland,
+			// sand-yellow, sand-grey, sand-rockStrewn, forestfloor, DarkMoss -> SceneTypes 31..38.
+			return Type == 1 || Type == 3 || Type == 4 || (Type >= 7 && Type <= 12) || Type == 21 || Type == 29;
+		}
+		// Oasis palm slots on yellow and grey sand (slots 9..12 -> SceneTypes 34..36).
+		return (Type == 10 || Type == 11) && Slot >= 9 && Slot <= 12;
+	}
+
+	/**
+	 * A landblock's ground as fractions of its own vertices: land (not water), warm land (in a warm region or carrying
+	 * a palm scene), and palm-scene land alone. Arid desert shelter stays exclusively in AcSpringAridity.
+	 */
 	struct FBlockClimate
 	{
 		float WarmLand = 0.0f;
 		float Land = 0.0f;
+		float PalmLand = 0.0f;
 	};
+
+	/** Count a landblock's own vertices from its raw terrain words, indexed X * Dimension + Y. */
+	inline FBlockClimate CountBlock(TConstArrayView<uint16> Terrain, int32 Dimension, bool bWarmRegion)
+	{
+		FBlockClimate Climate;
+		const int32 Own = Dimension - 1;
+		if (Own <= 0 || Terrain.Num() != Dimension * Dimension)
+		{
+			return Climate;
+		}
+		int32 Warm = 0;
+		int32 Palm = 0;
+		int32 Land = 0;
+		for (int32 X = 0; X < Own; ++X)
+		{
+			for (int32 Y = 0; Y < Own; ++Y)
+			{
+				const uint16 Word = Terrain[X * Dimension + Y];
+				const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1fu);
+				if (AcSpringAridity::IsWaterType(Type))
+				{
+					continue;
+				}
+				++Land;
+				const bool bPalm = IsPalmScene(Word);
+				if (bPalm)
+				{
+					++Palm;
+				}
+				if (bWarmRegion || bPalm)
+				{
+					++Warm;
+				}
+			}
+		}
+		const float Count = static_cast<float>(Own * Own);
+		Climate.WarmLand = Warm / Count;
+		Climate.Land = Land / Count;
+		Climate.PalmLand = Palm / Count;
+		return Climate;
+	}
 
 	/** A block's ground; a missing or out-of-world block is no land. */
 	using FClimateLookup = TFunctionRef<FBlockClimate(int32 BlockX, int32 BlockY)>;
 
-	/** The shelter of block (BlockX, BlockY), 0..1: its window's warm share of land, eased so a warm island reads whole. */
+	/** The shelter of block (BlockX, BlockY), 0..1: its window's warm share of land, eased so warm islands and palm groves read whole. */
 	inline float BlockValue(int32 BlockX, int32 BlockY, FClimateLookup Ground)
 	{
 		float WarmLand = 0.0f;
+		float PalmLand = 0.0f;
 		float Land = 0.0f;
 		for (int32 DX = -Radius; DX <= Radius; ++DX)
 		{
@@ -55,10 +124,19 @@ namespace AcWinterShelter
 				const float W = FMath::Exp(-static_cast<float>(DX * DX + DY * DY) / (2.0f * Sigma * Sigma));
 				const FBlockClimate Block = Ground(BlockX + DX, BlockY + DY);
 				WarmLand += W * Block.WarmLand;
+				PalmLand += W * Block.PalmLand;
 				Land += W * Block.Land;
 			}
 		}
-		return Land > 0.0f ? AcSeasonSmoothStep(0.15f, 0.85f, WarmLand / Land) : 0.0f;
+		if (Land <= 0.0f)
+		{
+			return 0.0f;
+		}
+		const float WarmShelter = AcSeasonSmoothStep(0.15f, 0.85f, WarmLand / Land);
+		// Narrow mainland palm groves (2-3 landblocks wide) reach full shelter where palms stand while
+		// still easing smoothly across several landblocks (steepest single-block step < 0.6).
+		const float PalmShelter = AcSeasonSmoothStep(0.05f, 0.55f, PalmLand / Land);
+		return FMath::Max(WarmShelter, PalmShelter);
 	}
 
 	/**

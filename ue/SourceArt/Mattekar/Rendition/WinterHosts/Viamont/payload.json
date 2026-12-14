@@ -1,0 +1,12 @@
+{
+  "source": "source/assets/winter-hosts/viamont.py",
+  "spdx_license": "MIT",
+  "revision": 1,
+  "files": {
+    "CourtSwag.mesh.json": "fdc05b68564b106ddd5a1defbead2b1305924cd31dbda8e185c427b39ca7b517",
+    "CourtStandard.mesh.json": "9bd020d69d87d1cff650a6c7ab113f921e8ebf1f0e8af2af82a03993b07619b4",
+    "CourtEave.mesh.json": "850632d53b6367ddacdf297a4a538a40288411a87d66bd7f372ebc834c0aedda",
+    "CourtClasp.mesh.json": "a2033cceb0d9ef7767f411ef9ee07dffb9a30636c0f98ac828745b4cac28d814",
+    "CourtLamp.mesh.json": "4333062de986d525c867678a6b8f214f5ceee77c9fc2b3b472689c2c74e3dc76"
+  }
+}

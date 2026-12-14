@@ -9,11 +9,16 @@
 
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcFrameContext.h"
 #include "AcGroundWindow.h"
 #include "AcHorizonFill.h"
 #include "AcLightingController.h"
 #include "AcPlayerOptionCatalog.h"
+#include "AcSeasonDomain.h"
 #include "AcSettingsDomain.h"
+#include "AcWaterDomain.h"
+#include "AcWorldStreamer.h"
+#include "Util/AcSpringAridity.h"
 #include "Util/AcWeatherMath.h"
 
 #include "Components/ExponentialHeightFogComponent.h"
@@ -24,6 +29,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 // -0.3 (#1468 night pass): -0.2 still read overcast on authored-clear day groups; -0.3 lets a
 // clear sky be clear while cloudy/rain groups (0.58+) stay clouded.
@@ -152,6 +161,8 @@ void UAcWeatherDomain::SetupAtmosphere()
 			Fog->SetMobility(EComponentMobility::Movable);
 			Fog->SetVolumetricFog(true);
 			Fog->SetFogDensity(0.0f);
+			Fog->SetSecondFogDensity(0.0f);
+			Fog->SetSecondFogHeightFalloff(2.0f);
 			Fog->SetFogHeightFalloff(0.15f);
 			Fog->SetFogMaxOpacity(0.85f);
 		}
@@ -208,7 +219,94 @@ void UAcWeatherDomain::ApplySkyLook()
 	}
 }
 
-void UAcWeatherDomain::ApplyFog(const FAcWeatherProfile& Profile, bool bVisible, float Dt, bool bCaldera)
+// Dereth's morning clock distinguishes the two low suns. The normal clear-weather
+// breeze is 0.35, so keep the full riverbank look through that breeze.
+static float MorningMistDensity(float DayFraction, float Autumn, float Wind, float Rain)
+{
+	const float Morning = FMath::SmoothStep(0.215f, 0.255f, DayFraction) *
+		(1.0f - FMath::SmoothStep(0.27f, 0.36f, DayFraction));
+	return 0.043f * Autumn * Morning * (1.0f - FMath::SmoothStep(0.35f, 0.7f, Wind)) *
+		(1.0f - FMath::SmoothStep(0.0f, 0.5f, Rain));
+}
+
+// Fixed absolute probes keep a bank in place across rebases and player movement.
+// A lake above the player must never put the camera deep inside the fog.
+static TOptional<FVector> FindMistSource(const FVector& Player, TFunctionRef<bool(FVector2D, float&)> Sample)
+{
+	constexpr double Spacing = 2000.0;
+	const FVector2D Centre(FMath::GridSnap(Player.X, Spacing), FMath::GridSnap(Player.Y, Spacing));
+	double NearestSquared = FMath::Square(6000.0);
+	TOptional<FVector> Source;
+	for (int32 X = -3; X <= 3; ++X)
+	{
+		for (int32 Y = -3; Y <= 3; ++Y)
+		{
+			const FVector2D Point = Centre + FVector2D(X, Y) * Spacing;
+			float Height = 0.0f;
+			if (FVector2D::DistSquared(Point, FVector2D(Player)) >= NearestSquared ||
+				!Sample(Point, Height) || Height > Player.Z + 100.0)
+			{
+				continue;
+			}
+			const FVector Candidate(Point, Height);
+			const double DistanceSquared = FVector::DistSquared(Player, Candidate);
+			if (DistanceSquared < NearestSquared)
+			{
+				NearestSquared = DistanceSquared;
+				Source = Candidate;
+			}
+		}
+	}
+	return Source;
+}
+
+float UAcWeatherDomain::AutumnMistDensity(const FAcFrameContextV2& Context, float Rain, float& OutHeightOffset)
+{
+	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
+	const float Autumn = Season ? Season->GetAutumnWeight() : 0.0f;
+	if (Autumn <= 0.0f || !Context.World || !(Context.Frame->sky.flags & AC_SKY_DAY_FRACTION_VALID) ||
+		EffectiveQuality() == 0 || (!(Context.Frame->weather.flags & AC_WEATHER_ENABLED) &&
+			AcWeatherDomainInternal::CVarForceState.GetValueOnGameThread() < 0))
+	{
+		return 0.0f;
+	}
+	const float Density = MorningMistDensity(Context.Frame->sky.day_fraction, Autumn, WeatherWind.Size(), Rain);
+	const FAcCoherentPresentationFrameV1& Frame = Context.PresentationFrame();
+	if (Density <= 0.0f || !Frame.bHavePlayerPose || !Frame.bHavePlayerLandblock ||
+		CurrentTerrainClimate != EAcTerrainClimate::None || CurrentTerrainType == 0xff ||
+		AcSpringAridity::IsAridType(CurrentTerrainType))
+	{
+		return 0.0f;
+	}
+	const UAcWorldStreamer* Streamer = Subsystem->GetDomain<UAcWorldStreamer>();
+	const UAcWaterDomain* Water = Subsystem->GetDomain<UAcWaterDomain>();
+	if (!Water || !Streamer || Streamer->UsesDatOutdoors(Frame.PlayerLandblock) ||
+		Streamer->IsWinterClimateProtected(Frame.PlayerLandblock))
+	{
+		return 0.0f;
+	}
+	const FVector Player = Frame.PlayerUeLocation + FVector(Context.World->OriginLocation);
+	if (WeatherClock >= NextMistSearch || FVector::DistSquared(Player, LastMistSearch) > FMath::Square(500.0) ||
+		(MistSource && MistSource->Z > Player.Z + 100.0))
+	{
+		LastMistSearch = Player;
+		NextMistSearch = WeatherClock + 0.5f;
+		MistSource = FindMistSource(Player, [Water](FVector2D Point, float& OutHeight)
+		{
+			return Water->TryGetShelteredWaterHeight(Point, OutHeight);
+		});
+	}
+	if (!MistSource)
+	{
+		return 0.0f;
+	}
+	// The primary fog can follow the player. Keep the second layer at the waterline.
+	OutHeightOffset = MistSource->Z - Context.World->OriginLocation.Z - HeightFog->GetActorLocation().Z;
+	return Density * (1.0 - FMath::SmoothStep(2000.0, 6000.0, FVector::Dist(Player, *MistSource)));
+}
+
+void UAcWeatherDomain::ApplyFog(const FAcFrameContextV2& Context, const FAcWeatherProfile& Profile,
+	bool bVisible, float Dt, bool bCaldera)
 {
 	if (!HeightFog) { return; }
 	UExponentialHeightFogComponent* Fog = HeightFog->GetComponent();
@@ -219,6 +317,16 @@ void UAcWeatherDomain::ApplyFog(const FAcWeatherProfile& Profile, bool bVisible,
 		Settings->ReadPlayerOption(AcPlayerOptionCatalog::DisableDistanceFogOptionId, bDisableDistanceFog);
 	}
 	Fog->SetVisibility(!bDisableDistanceFog);
+
+	float MistHeightOffset = 0.0f;
+	const float Mist = bVisible && !bDisableDistanceFog
+		? AutumnMistDensity(Context, FMath::Max(Profile.RainIntensity, CurrentPrecipitationIntensity), MistHeightOffset)
+		: 0.0f;
+	if (Mist > 0.0f)
+	{
+		Fog->SetSecondFogHeightOffset(MistHeightOffset);
+	}
+	Fog->SetSecondFogDensity(Mist);
 
 	const float SnowHaze = bVisible ? CurrentSnowStormAtmosphere : 0.0f;
 	const float DustHaze = bVisible ? CurrentDustHaze : 0.0f;
@@ -323,3 +431,32 @@ void UAcWeatherDomain::UpdateFogAnchor(bool bHavePlayer, double PlayerZ)
 		HeightFog->SetActorLocation(FVector(0.0, 0.0, TargetZ));
 	}
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAutumnMistTest, "Mattekar.Seasons.Autumn.MorningMist",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcAutumnMistTest::RunTest(const FString&)
+{
+	const float Dawn = MorningMistDensity(0.258f, 1.0f, 0.35f, 0.0f);
+	TestTrue(TEXT("A clear morning carries mist"), Dawn > 0.0f);
+	TestEqual(TEXT("Default clears the layer"), MorningMistDensity(0.258f, 0.0f, 0.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("Follows the season blend"), MorningMistDensity(0.258f, 0.5f, 0.35f, 0.0f), Dawn * 0.5f);
+	const float Later = MorningMistDensity(0.31f, 1.0f, 0.35f, 0.0f);
+	TestTrue(TEXT("Mist thins as the sun rises"), Later > 0.0f && Later < Dawn);
+	TestEqual(TEXT("No second peak at dusk"), MorningMistDensity(0.87f, 1.0f, 0.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("Wind disperses it"), MorningMistDensity(0.258f, 1.0f, 0.8f, 0.0f), 0.0f);
+	TestEqual(TEXT("Rain takes over"), MorningMistDensity(0.258f, 1.0f, 0.0f, 0.6f), 0.0f);
+
+	const auto Shore = [](FVector2D Point, float& OutHeight)
+	{
+		OutHeight = 2800.0f;
+		return Point.X >= 0.0;
+	};
+	const TOptional<FVector> Bank = FindMistSource(FVector(-500, 0, 3100), Shore);
+	TestTrue(TEXT("Nearest water anchors the layer"), Bank && *Bank == FVector(0, 0, 2800));
+	TestFalse(TEXT("Dry inland"), FindMistSource(FVector(-8500, 0, 3100), Shore).IsSet());
+	TestFalse(TEXT("Higher lakes cannot flood a valley"), FindMistSource(FVector(0, 0, 500), Shore).IsSet());
+	return true;
+}
+#endif

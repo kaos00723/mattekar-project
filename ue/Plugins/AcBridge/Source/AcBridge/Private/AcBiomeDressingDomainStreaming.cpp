@@ -145,14 +145,20 @@ void UAcBiomeDressingDomain::ApplySmallCoverDistanceScaleIfChanged()
 	if (PendingBlock)
 	{
 		Reapply(PendingBlock->Actor.Get());
+		if (PendingBlock->ReplacedBlock)
+		{
+			Reapply(PendingBlock->ReplacedBlock->Actor.Get());
+		}
 	}
 }
 
-// A failed block stays bare until the artifact, fields or quality change, so every failure says
-// why: a silent one reads as a foliage-streaming hole with nothing in the log.
+UAcBiomeDressingDomain::FPendingBlock::~FPendingBlock() = default;
+
+// A failed block is not retried until the artifact, fields or quality change (a fresh block stays
+// empty; a rebuild keeps its previous committed dressing), so every failure says why in the log.
 static void MarkBlockFailed(TMap<uint32, FString>& FailedBlocks, uint32 Landblock, FString Reason)
 {
-	UE_LOG(LogAcWorldStream, Warning, TEXT("[biome] landblock 0x%04X failed empty: %s"),
+	UE_LOG(LogAcWorldStream, Warning, TEXT("[biome] landblock 0x%04X build failed: %s"),
 		Landblock, *Reason);
 	FailedBlocks.Add(Landblock, MoveTemp(Reason));
 }
@@ -179,8 +185,20 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 		InstanceCount += Group.Placements.Num();
 	}
 	// Residency may have changed while the worker ran; enforce its limits at admission.
-	if (CommittedComponentCount > MaximumComponentsResident - Groups.Num() ||
-		CommittedInstanceCount > MaximumInstancesResident - InstanceCount)
+	int32 ReplacedComponents = 0;
+	int32 ReplacedInstances = 0;
+	if (const FCommittedBlock* Existing = CommittedActors.Find(Landblock))
+	{
+		if (Existing->bRevealed)
+		{
+			ReplacedComponents = Existing->ComponentCount;
+			ReplacedInstances = Existing->InstanceCount;
+		}
+	}
+	const int32 BaseComponents = FMath::Max(0, CommittedComponentCount - ReplacedComponents);
+	const int32 BaseInstances = FMath::Max(0, CommittedInstanceCount - ReplacedInstances);
+	if (BaseComponents > MaximumComponentsResident - Groups.Num() ||
+		BaseInstances > MaximumInstancesResident - InstanceCount)
 	{
 		MarkBlockFailed(FailedBlocks, Landblock, TEXT("biome residency cap would be exceeded"));
 		return false;
@@ -485,12 +503,39 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 	AActor* Actor = PendingBlock->Actor.Get();
 	if (!Actor)
 	{
+		if (PendingBlock->bAwaitingResponseRegistration)
+		{
+			DestroyBlock(PendingBlock->Landblock, true);
+			RestoreReplacedBlock(PendingBlock->Landblock, PendingBlock->ReplacedBlock);
+		}
 		MarkBlockFailed(FailedBlocks, PendingBlock->Landblock, TEXT("staged actor was destroyed"));
 		PendingBlock.Reset();
 		return;
 	}
 	if (!PendingBlock->bAwaitingResponseRegistration)
 	{
+		if (!ResponsePresentation)
+		{
+			Actor->Destroy();
+			MarkBlockFailed(FailedBlocks, PendingBlock->Landblock,
+				TEXT("biome response registration failed: resolver unavailable"));
+			PendingBlock.Reset();
+			return;
+		}
+		// If rebuilding a resident block in place, unregister the old response handles now so the
+		// replacement can claim the same StableGroupKey, but keep the old block intact (visible
+		// actor and Meso registration) until the replacement reveals -- and restore it on failure (#8219).
+		FCommittedBlock OldBlock;
+		if (CommittedActors.RemoveAndCopyValue(PendingBlock->Landblock, OldBlock))
+		{
+			if (OldBlock.bRevealed)
+			{
+				CommittedComponentCount -= OldBlock.ComponentCount;
+				CommittedInstanceCount -= OldBlock.InstanceCount;
+			}
+			ResponsePresentation->UnregisterResponseGroups(OldBlock);
+			PendingBlock->ReplacedBlock = MakeUnique<FCommittedBlock>(MoveTemp(OldBlock));
+		}
 		FCommittedBlock& Staged = CommittedActors.Add(PendingBlock->Landblock);
 		Staged.Actor = Actor;
 		for (int32 Index = 0; Index < PendingBlock->Groups.Num(); ++Index)
@@ -512,11 +557,12 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 		Staged.ComponentCount = PendingBlock->Components.Num();
 		Staged.InstanceCount = PendingBlock->AddedInstances;
 		FString ResponseError;
-		if (!ResponsePresentation || !ResponsePresentation->RegisterResponseGroups(
+		if (!ResponsePresentation->RegisterResponseGroups(
 				PendingBlock->Landblock, *PendingBlock, Staged, ResponseError))
 		{
 			CommittedActors.Remove(PendingBlock->Landblock);
 			Actor->Destroy();
+			RestoreReplacedBlock(PendingBlock->Landblock, PendingBlock->ReplacedBlock);
 			MarkBlockFailed(FailedBlocks, PendingBlock->Landblock,
 				FString::Printf(TEXT("biome response registration failed: %s"), *ResponseError));
 			PendingBlock.Reset();
@@ -552,6 +598,10 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 	}
 	Actor->SetActorHiddenInGame(false);
 	RevealHoltburgStoneCamera(*Actor);
+	if (PendingBlock->ReplacedBlock)
+	{
+		RetireReplacedBlock(PendingBlock->Landblock, *PendingBlock->ReplacedBlock, true);
+	}
 	Committed.bRevealed = true;
 	CommittedComponentCount += PendingBlock->Components.Num();
 	CommittedInstanceCount += PendingBlock->AddedInstances;
@@ -611,6 +661,69 @@ void UAcBiomeDressingDomain::CancelPendingLoadsForTeardown()
 	ReadyBlockPlan.Reset();
 }
 
+void UAcBiomeDressingDomain::RetireReplacedBlock(
+	uint32 Landblock, FCommittedBlock& Replaced, bool bDeferDestruction)
+{
+	if (Replaced.StreamGeneration != 0)
+	{
+		MesoResolver->StreamOutLandblock(Landblock, Replaced.StreamGeneration);
+	}
+	if (AActor* Resolved = Replaced.Actor.Get())
+	{
+		if (!AcWorldTeardown::IsWorldTearingDown(Resolved->GetWorld()))
+		{
+			if (bDeferDestruction) { RetireBlockActor(*Resolved); }
+			else { Resolved->Destroy(); }
+		}
+	}
+}
+
+void UAcBiomeDressingDomain::RestoreReplacedBlock(
+	uint32 Landblock, TUniquePtr<FCommittedBlock>& Replaced)
+{
+	if (!Replaced)
+	{
+		return;
+	}
+	FCommittedBlock& Restored = CommittedActors.Add(Landblock, MoveTemp(*Replaced));
+	Replaced.Reset();
+	if (Restored.bRevealed)
+	{
+		CommittedComponentCount += Restored.ComponentCount;
+		CommittedInstanceCount += Restored.InstanceCount;
+	}
+	if (ResponsePresentation)
+	{
+		ResponsePresentation->RefreshResponseRegistrations(CommittedActors);
+	}
+}
+
+void UAcBiomeDressingDomain::MarkResidentBlocksForRebuild()
+{
+	TownGroundLoad.Reset();
+	LawnClumpLoad.Reset();
+	++BlockPlanGeneration;
+	ReadyBlockPlan.Reset();
+	if (PendingBlock)
+	{
+		if (PendingBlock->bAwaitingResponseRegistration)
+		{
+			DestroyBlock(PendingBlock->Landblock, true);
+			RestoreReplacedBlock(PendingBlock->Landblock, PendingBlock->ReplacedBlock);
+		}
+		else if (AActor* Actor = PendingBlock->Actor.Get())
+		{
+			RetireBlockActor(*Actor);
+		}
+		PendingBlock.Reset();
+	}
+	for (TPair<uint32, FCommittedBlock>& Pair : CommittedActors)
+	{
+		Pair.Value.bNeedsRebuild = true;
+	}
+	FailedBlocks.Reset();
+}
+
 void UAcBiomeDressingDomain::DestroyAll()
 {
 	TownGroundLoad.Reset();
@@ -622,12 +735,16 @@ void UAcBiomeDressingDomain::DestroyAll()
 	// generation will be rejected when it finishes.
 	if (PendingBlock)
 	{
-		if (!CommittedActors.Contains(PendingBlock->Landblock))
+		if (!PendingBlock->bAwaitingResponseRegistration)
 		{
 			if (AActor* Actor = PendingBlock->Actor.Get())
 			{
 				AcWorldTeardown::DestroyActorUnlessTearingDown(Actor);
 			}
+		}
+		if (PendingBlock->ReplacedBlock)
+		{
+			RetireReplacedBlock(PendingBlock->Landblock, *PendingBlock->ReplacedBlock, false);
 		}
 		PendingBlock.Reset();
 	}

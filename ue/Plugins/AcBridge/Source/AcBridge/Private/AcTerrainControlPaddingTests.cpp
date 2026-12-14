@@ -8,7 +8,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTerrainControlPaddingTest,
 bool FAcTerrainControlPaddingTest::RunTest(const FString& Parameters)
 {
     constexpr int32 N = 8, Bpt = 2;
-    for (int32 Padding : {1, 3})
+    for (int32 Padding : {1, 3, 4})
     {
         const int32 M = N + 2 * Padding;
         TArray<uint8> Padded;

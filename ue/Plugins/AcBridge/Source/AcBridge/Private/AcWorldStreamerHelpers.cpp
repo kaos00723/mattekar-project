@@ -35,6 +35,10 @@ UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedCom
 	Hism->SetAffectDistanceFieldLighting(false);
 	Hism->SetAffectDynamicIndirectLighting(false);
 	const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
+	if (AcSeasonVegetation::IsWaterLily(PresentationModelId))
+	{
+		Hism->SetCastShadow(false);
+	}
 	UAcWinterSpindrift::TagCrown(*Hism, PresentationModelId);
 	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(PresentationModelId) ||
 		AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId) ? 3 : 2;

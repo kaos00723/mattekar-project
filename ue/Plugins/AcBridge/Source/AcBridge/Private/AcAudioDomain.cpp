@@ -22,6 +22,7 @@
 #include "AcWadingAudio.h"
 #include "AcWinterAudio.h"
 #include "AcSpringDawnAudio.h"
+#include "AcSpringPetalDomain.h"
 #include "Util/AcWindGust.h"
 #include "AcSeasonDomain.h"
 #include "AcWaterDomain.h"
@@ -139,6 +140,7 @@ void UAcAudioDomain::Initialize(UAcBridgeSubsystem& Owner)
 	SurfaceResponse = Owner.GetDomain<UAcSurfaceResponseDomain>();
 	Water = Owner.GetDomain<UAcWaterDomain>();
 	Season = Owner.GetDomain<UAcSeasonDomain>();
+	LeafSources = Owner.GetDomain<UAcSpringPetalDomain>();
 	WorldStreamer = Owner.GetDomain<UAcWorldStreamer>();
 	Assets = Owner.GetDomain<UAcAssetLibrary>();
 	// PR-F: owned weather-audio renderer (rain bed + thunder). No dependencies of its own; driven each
@@ -346,6 +348,7 @@ void UAcAudioDomain::Deinitialize()
 	Weather = nullptr;
 	SurfaceResponse = nullptr;
 	Water = nullptr;
+	LeafSources = nullptr;
 	WorldStreamer = nullptr;
 	Assets = nullptr;
 	EffectsSubmix = nullptr;

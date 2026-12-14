@@ -81,6 +81,7 @@ class BiomeProductionFixtures:
     def write_water(
         self, directory, *, word=None, invalid=False, declared_word=None,
         wet_coordinate=None, wet_coverage=255, body_index=0, source_identity=None,
+        words=None,
     ):
         path = Path(directory) / "water.acwm"
         identities = water_contracts.Identities(
@@ -94,12 +95,14 @@ class BiomeProductionFixtures:
         samples = b""
         metadata_count = 0
         sample_count = 0
-        if word is not None:
+        # `words` writes one region per landblock (the reader orders them by region id).
+        words = tuple(words) if words is not None else (() if word is None else (word,))
+        body_id = hashlib.sha256(b"test-body").digest()
+        regions = sorted(
+            (water_contracts._region_id(identities, body_id, item >> 8, item & 0xFF), item)
+            for item in words)
+        for region_index, (region_id, word) in enumerate(regions):
             block_x, block_y = word >> 8, word & 0xFF
-            body_id = hashlib.sha256(b"test-body").digest()
-            region_id = water_contracts._region_id(
-                identities, body_id, block_x, block_y,
-            )
             tile_id = water_contracts._tile_id(identities, region_id, 0, 0)
             rows = []
             for y in range(128):
@@ -114,25 +117,26 @@ class BiomeProductionFixtures:
                     rows.append((sample_key, water_contracts.MASK_SAMPLE_RECORD.pack(
                         sample_key, x, y, int(not is_invalid), coverage,
                         int(is_wet), 0, distance,
-                        body_index, 0, 0,
+                        body_index, region_index, region_index,
                         (water_contracts.CoverageDisposition.UNKNOWN if is_invalid else
                          water_contracts.CoverageDisposition.MANAGED_EXTERIOR),
                         0, 0, 0,
                     )))
             rows.sort(key=lambda row: row[0])
-            samples = b"".join(row for _, row in rows)
+            region_samples = b"".join(row for _, row in rows)
             minimum_x = block_x * production.GRID_SIDE * production.CELL_CENTIMETERS
             minimum_y = block_y * production.GRID_SIDE * production.CELL_CENTIMETERS
-            metadata = water_contracts.MASK_META_RECORD.pack(
+            metadata += water_contracts.MASK_META_RECORD.pack(
                 region_id, body_id, tile_id,
                 word if declared_word is None else declared_word,
-                128, 1, 0, minimum_x, minimum_y,
+                128, 1, sample_count, minimum_x, minimum_y,
                 minimum_x + production.GRID_SIDE * production.CELL_CENTIMETERS,
                 minimum_y + production.GRID_SIDE * production.CELL_CENTIMETERS,
-                len(rows), 128, 255, 2400, hashlib.sha256(samples).digest(),
+                len(rows), 128, 255, 2400, hashlib.sha256(region_samples).digest(),
             )
-            metadata_count = 1
-            sample_count = len(rows)
+            samples += region_samples
+            metadata_count += 1
+            sample_count += len(rows)
         path.write_bytes(water_contracts.build_artifact("ACWM", identities, [
             water_contracts.Section(
                 1, metadata, metadata_count, water_contracts.MASK_META_RECORD.size,

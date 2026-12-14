@@ -38,6 +38,12 @@ bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 			ScuffLevel(Contacts, Feet + FVector3f(0, 0, 140), 1.0f), 0.0f);
 		TestEqual(TEXT("Bare ground away from the trees stays silent"),
 			ScuffLevel(Contacts, FVector3f(100, -100, 0), 1.0f), 0.0f);
+		float Turn = 0.0f;
+		TestTrue(TEXT("Litter query reads density and turn on a drift"),
+			LitterLevel(Contacts, Feet, 150.0f, 1.0f, Turn) > 0.0f && Turn >= 0.0f && Turn <= 1.0f);
+		TestEqual(TEXT("Unrevealed litter returns zero"), LitterLevel(Contacts, Feet, 150.0f, 0.0f, Turn), 0.0f);
+		TestEqual(TEXT("Bare ground outside radius returns zero"),
+			LitterLevel(Contacts, FVector3f(100, -100, 0), 80.0f, 1.0f, Turn), 0.0f);
 	}
 	int32 Skirt = 0;
 	int32 Edge = 0;

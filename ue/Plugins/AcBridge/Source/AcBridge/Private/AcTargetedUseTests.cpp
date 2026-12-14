@@ -574,6 +574,50 @@ bool FAcTargetedUseDoubleClickThenTargetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8272: with target mode armed, a click in the pack column picks the pack as the target, as an item click does: it
+// neither opens the pack nor makes it the game's selection.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTargetedUsePackColumnTargetTest,
+	"Mattekar.UI.TargetedUse.PackColumnTarget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcTargetedUsePackColumnTargetTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcTargetedUseTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the laid-out target mode checks are skipped"));
+		return true;
+	}
+	FTargetWindow Window;
+	if (!Window.Open(*this))
+	{
+		return false;
+	}
+	constexpr int64 PackTargetIid = 0x80000210;
+	TArray<FAcUiInventoryItem> WithPack = Items();
+	WithPack.Add(MakePack(PackTargetIid, TEXT("Sack"), 5));
+	Publish(Window.Model(), WithPack);
+	Window.Paint();
+	TArray<TPair<uint32, uint32>> Selected;
+	FAcInventoryDomainTestAccess::RecordObjectCommands(*Window.Domain, Selected);
+	const int64 OpenBefore = Window.Inventory->GetSelectedContainerIid();
+	if (!TestTrue(TEXT("the bag arms target mode"), Window.DoubleClick(BagIid) && Window.TargetedUse->IsArmed()))
+	{
+		return false;
+	}
+	UAcUiItemSlot* Pack = Find<UAcUiItemSlot>(*Window.Inventory, TEXT("InventoryPack1"));
+	if (!TestNotNull(TEXT("the sack is in the pack column"), Pack))
+	{
+		return false;
+	}
+	Pack->OnSlotClicked().Broadcast(*Pack, Pack->GetPayload());
+	TestTrue(TEXT("the click uses the bag on the sack"), Window.Sent.Num() == 1 && IsUseOn(Window.Sent[0], BagIid, PackTargetIid));
+	TestEqual(TEXT("it does not open the sack"), Window.Inventory->GetSelectedContainerIid(), OpenBefore);
+	TestEqual(TEXT("nor select it in game"), Selected.Num(), 0);
+	return true;
+}
+
 // #2613: a double-click puts on or takes off before it aims, as retail's ItemHolder_DetermineUseResult decides
 // (2 for an item the player wears, 3 for an unworn caster) before the useability's targeted bits are read. A
 // wand with a spell double-clicked in the pack is the client's Use (it wields it); worn, on the paper doll, the

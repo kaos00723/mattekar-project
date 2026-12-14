@@ -23,13 +23,13 @@
 #include "Misc/DateTime.h"
 #include "Misc/ScopeExit.h"
 
-// ADR 0062 section 11: Settings > Graphics' two-level Season rows -- the mode strip, Automatic's pace, Choose's
+// ADR 0062 section 11: Settings > Presentation's two-level Season rows -- the mode strip, Automatic's pace, Choose's
 // seasons (the unbuilt ones off) and the status line -- driven as the player drives them, on a test-owned settings
 // subsystem and model, with ac.Seasons.Available on and the schedule's clock moved to a fixed date.
 
 namespace AcSettingsSeasonTests
 {
-	/** The Settings shell on Graphics, over a settings subsystem and model of the test's own. */
+	/** The Settings shell on Presentation, over a settings subsystem and model of the test's own. */
 	struct FShell
 	{
 		FHudLayoutTestViewport Viewport;
@@ -57,14 +57,14 @@ namespace AcSettingsSeasonTests
 			// Its preview held, so nothing reaches this editor's settings.
 			Settings->SetPreviewSuspended(true);
 			Widget->SetSettingsSubsystem(Settings);
-			Widget->ShowSettings(true, TEXT("Graphics"));
+			Widget->ShowSettings(true, TEXT("Presentation"));
 			UWidgetTree& Tree = *Widget->WidgetTree;
 			Mode = Tree.FindWidget<UAcUiTabStrip>(TEXT("SeasonMode"));
 			Wear = Tree.FindWidget<UAcUiTabStrip>(TEXT("SeasonChosen"));
 			PaceRow = Tree.FindWidget(TEXT("SeasonPace"));
 			WearRow = Tree.FindWidget(TEXT("SeasonWear"));
 			Status = Tree.FindWidget<UTextBlock>(TEXT("SeasonStatus"));
-			return Test.TestTrue(TEXT("Graphics has the Season rows"), Mode && Wear && PaceRow && WearRow && Status &&
+			return Test.TestTrue(TEXT("Presentation has the Season rows"), Mode && Wear && PaceRow && WearRow && Status &&
 				Mode->GetTabCount() == 3 && Wear->GetTabCount() == 4);
 		}
 
@@ -207,6 +207,19 @@ bool FAcSettingsSeasonModeTest::RunTest(const FString&)
 	TestEqual(TEXT("Choose over a season not built yet starts on Winter"), Shell.Draft().Chosen,
 		EAcCalendarSeason::Winter);
 
+	// Autumn under the real seasons is built: Choose starts on Autumn, and Autumn can be picked directly.
+	Shell.Press(*Shell.Mode, 0);
+	SetClock(Clock, FDateTime(2027, 10, 15, 12));
+	Shell.Press(*Shell.Mode, 1);
+	TestEqual(TEXT("Choose during Autumn starts on Autumn"), Shell.Draft().Chosen, EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("the wear strip selects Autumn"), Shell.Wear->GetSelectedIndex(),
+		static_cast<int32>(EAcCalendarSeason::Autumn));
+	TestEqual(TEXT("and the status line says Autumn stays"), Shell.Status->GetText().ToString(),
+		FString(TEXT("Now: Autumn -- stays until you change it")));
+	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Winter));
+	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Autumn));
+	TestEqual(TEXT("pressing Autumn picks it"), Shell.Draft().Chosen, EAcCalendarSeason::Autumn);
+
 	Shell.Model->RestoreDraft();
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Shell.Widget);
 	TestTrue(TEXT("Cancel restores Automatic with the real seasons"), Shell.Draft() == FAcSeasonSetting{} &&
@@ -216,7 +229,7 @@ bool FAcSettingsSeasonModeTest::RunTest(const FString&)
 	return true;
 }
 
-// Choose's seasons that are not built yet (Summer and Autumn today) are off: a click changes nothing, their tooltip
+// Choose's seasons that are not built yet (Summer today) are off: a click changes nothing, their tooltip
 // says why, and the keyboard passes them by; the built ones are choices.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsSeasonUnbuiltTest,
 	"Mattekar.UI.Settings.Season.UnbuiltSeasonsDisabled",
@@ -268,10 +281,16 @@ bool FAcSettingsSeasonUnbuiltTest::RunTest(const FString&)
 			TestEqual(*(What + TEXT(": and the strip keeps Winter")), Shell.Wear->GetSelectedIndex(), 0);
 		}
 	}
-	TestTrue(TEXT("Summer and Autumn are not built today"), !AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Summer) &&
-		!AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Autumn));
+	TestTrue(TEXT("only Summer is unbuilt today"), !AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Summer) &&
+		AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Winter) &&
+		AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Spring) &&
+		AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Autumn));
 	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Spring));
 	TestEqual(TEXT("a built season is a choice"), Shell.Draft().Chosen, EAcCalendarSeason::Spring);
+	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Autumn));
+	TestEqual(TEXT("Autumn is a choice"), Shell.Draft().Chosen, EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("and the strip selects Autumn"), Shell.Wear->GetSelectedIndex(),
+		static_cast<int32>(EAcCalendarSeason::Autumn));
 
 	// A saved choice of a season not built here (a newer build's) shows no segment selected rather than an off one.
 	FAcSeasonSetting Saved = Shell.Draft();
@@ -285,9 +304,9 @@ bool FAcSettingsSeasonUnbuiltTest::RunTest(const FString&)
 	return true;
 }
 
-// A deep link to Graphics' "Season" (OpenSettings(TEXT("Graphics"), TEXT("Season")), as character select's season
-// notice opens it) is accepted and puts the keyboard on the mode strip's selected segment (which the shared deep-link
-// path scrolls into view).
+// A deep link to Presentation's "Season" (OpenSettings(TEXT("Presentation"), TEXT("Season")), as character select's
+// season notice opens it) is accepted and puts the keyboard on the mode strip's selected segment (which the shared
+// deep-link path scrolls into view); the former Graphics deep link is rejected and Graphics carries no Season row.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsSeasonDeepLinkTest,
 	"Mattekar.UI.Settings.Season.DeepLinkFocusesMode",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -314,17 +333,39 @@ bool FAcSettingsSeasonDeepLinkTest::RunTest(const FString&)
 	{
 		return false;
 	}
+	const FName Presentation(TEXT("Presentation"));
 	const FName Graphics(TEXT("Graphics"));
 	const FName Season(TEXT("Season"));
-	TestEqual(TEXT("the deep link is one OpenSettings accepts"),
-		FAcSettingsWidgetTestAccess::ResolveOpenCategory(*Shell.Settings, Graphics, Season), Graphics);
+	TestEqual(TEXT("Presentation/Season deep link is accepted"),
+		FAcSettingsWidgetTestAccess::ResolveOpenCategory(*Shell.Settings, Presentation, Season), Presentation);
+	TestEqual(TEXT("former Graphics/Season deep link is rejected"),
+		FAcSettingsWidgetTestAccess::ResolveOpenCategory(*Shell.Settings, Graphics, Season), FName(NAME_None));
+
+	Shell.Widget->ShowSettings(true, Graphics);
+	TArray<UWidget*> GraphicsChildren;
+	if (UWidget* GraphicsRows = FAcSettingsWidgetTestAccess::Rows(*Shell.Widget))
+	{
+		UWidgetTree::GetChildWidgets(GraphicsRows, GraphicsChildren);
+	}
+	TestFalse(TEXT("Graphics page no longer carries a Season row"),
+		GraphicsChildren.ContainsByPredicate([](const UWidget* Child)
+		{
+			return Child && Child->GetFName() == TEXT("Season");
+		}));
+
+	Shell.Widget->ShowSettings(true, Presentation);
+	Shell.Mode = Shell.Widget->WidgetTree->FindWidget<UAcUiTabStrip>(TEXT("SeasonMode"));
+	if (!TestNotNull(TEXT("Presentation keeps the Season mode strip"), Shell.Mode))
+	{
+		return false;
+	}
 
 	Shell.Press(*Shell.Mode, 1);
 	FAcUiSlateTestHost Host(Shell.Widget->TakeWidget(), FVector2D(1920.0, 1080.0));
 	ON_SCOPE_EXIT { static_cast<UWidget*>(Shell.Widget)->ReleaseSlateResources(true); };
 	// What OpenSettings does once the menu is open: the link recorded, then the page shown.
-	Shell.Model->SetDeepLink(Graphics, Season);
-	Shell.Widget->ShowSettings(true, Graphics);
+	Shell.Model->SetDeepLink(Presentation, Season);
+	Shell.Widget->ShowSettings(true, Presentation);
 	Host.Prepass();
 	const UButton* Selected = Shell.Mode->GetTabButton(Shell.Mode->GetSelectedIndex());
 	TestTrue(TEXT("the keyboard is on the selected mode, Choose"), Shell.Mode->GetSelectedIndex() == 1 &&
@@ -333,7 +374,7 @@ bool FAcSettingsSeasonDeepLinkTest::RunTest(const FString&)
 	// Off the switch the rows are hidden: the link falls back to the page's category button.
 	Available.Set(TEXT("0"));
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Shell.Widget);
-	Shell.Widget->ShowSettings(true, Graphics);
+	Shell.Widget->ShowSettings(true, Presentation);
 	Host.Prepass();
 	TestTrue(TEXT("off the switch no Season control takes the keyboard"), Selected && !Selected->HasKeyboardFocus());
 	return true;

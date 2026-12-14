@@ -1,0 +1,11 @@
+{
+  "source": "source/assets/winter-hosts/sho.py",
+  "spdx_license": "MIT",
+  "revision": 1,
+  "files": {
+    "BellCord.mesh.json": "f11111db61f9ce510a35600a29203b12383201b4d39eb26b0053f5d028f52ab1",
+    "BambooSpray.mesh.json": "fbc5469bf89bc46343d6b49ab5abb0ce0cfc155dc2ef1e2bcc3ac661bf1b2cad",
+    "MulberryLamp.mesh.json": "11812cd68a8538f3f0e9ec588e6114587a3cad9b5d13b7599bf99718fbb450fa",
+    "PaperPendants.mesh.json": "cf81214bab39a9f54ca6704d96168680b66f379571a1a29a12d154d59bc48d2e"
+  }
+}

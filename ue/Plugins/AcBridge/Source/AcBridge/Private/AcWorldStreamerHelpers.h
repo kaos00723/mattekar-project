@@ -171,6 +171,20 @@ namespace AcWorldStreamerPrivate
 			NowSeconds >= DeadlineSeconds;
 	}
 
+	/**
+	 * A surface building's room static far larger than any building (#8302). Retail draws a building cell's
+	 * contents only through that cell's portals, so a room's sky dome (GfxObj 0x010015EF, a 1 km star
+	 * hemisphere in a 0xBC11 hilltop room) shows only through its windows. A placed actor has no portal
+	 * clip: from Kara, 1 km away, that dome hung across the daytime sky. A building room static past this
+	 * radius is not furniture and is not drawn; dungeon cells (no outside view) keep theirs.
+	 */
+	constexpr float MaxBuildingRoomStaticRadiusCm = 10000.0f;
+
+	constexpr bool IsSkyScaleBuildingRoomStatic(bool bSurfaceBuildingCell, float MeshSphereRadiusCm)
+	{
+		return bSurfaceBuildingCell && MeshSphereRadiusCm > MaxBuildingRoomStaticRadiusCm;
+	}
+
 	// Streamed actors leave their maps at once and are destroyed across ticks under a shared
 	// slice (the streamer's Retirement stage); bridge loss and shutdown drain unbounded.
 	inline void RetireStreamedActor(AActor* Actor, TQueue<TWeakObjectPtr<AActor>>& Retired)

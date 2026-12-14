@@ -184,6 +184,8 @@ void UAcUiStepper::EnsureControls()
 	DecreaseButton->SetRole(EAcUiButtonRole::Compact);
 	DecreaseButton->SetLabel(FText::AsCultureInvariant(bChoice ? TEXT("<") : TEXT("-")));
 	DecreaseButton->OnPayloadClicked().AddUObject(this, &UAcUiStepper::HandleDecreaseClicked);
+	DecreaseButton->OnPressed.AddUniqueDynamic(this, &UAcUiStepper::HandleDecreasePressed);
+	DecreaseButton->OnReleased.AddUniqueDynamic(this, &UAcUiStepper::HandleArrowReleased);
 	if (bChoice)
 	{
 		// The choice's name: the window's words on one line, cut short with an ellipsis if they must be.
@@ -199,6 +201,9 @@ void UAcUiStepper::EnsureControls()
 		ValueField = NewObject<UAcUiTextField>(this, TEXT("Value"), RF_Transient);
 		ValueField->SetRole(EAcUiTextFieldRole::Numeric);
 		ValueField->SetSurface(Surface);
+		// A click into the number selects it, so what the player types replaces it rather than joining it
+		// ("10" then 75 read as 1075, #8259).
+		ValueField->SetSelectAllTextWhenFocused(true);
 		ValueField->OnTextChanged.AddUniqueDynamic(this, &UAcUiStepper::HandleFieldChanged);
 		ValueField->OnTextCommitted.AddUniqueDynamic(this, &UAcUiStepper::HandleFieldCommitted);
 	}
@@ -207,6 +212,8 @@ void UAcUiStepper::EnsureControls()
 	IncreaseButton->SetRole(EAcUiButtonRole::Compact);
 	IncreaseButton->SetLabel(FText::AsCultureInvariant(bChoice ? TEXT(">") : TEXT("+")));
 	IncreaseButton->OnPayloadClicked().AddUObject(this, &UAcUiStepper::HandleIncreaseClicked);
+	IncreaseButton->OnPressed.AddUniqueDynamic(this, &UAcUiStepper::HandleIncreasePressed);
+	IncreaseButton->OnReleased.AddUniqueDynamic(this, &UAcUiStepper::HandleArrowReleased);
 	ApplyLabels();
 	ApplyValue();
 }
@@ -357,6 +364,12 @@ void UAcUiStepper::HandleDecreaseClicked(UAcUiButton& Button, const FAcUiPayload
 {
 	(void)Button;
 	(void)ButtonPayload;
+	// A held press that repeated has had its steps; its release is not one more.
+	if (bHoldRepeated)
+	{
+		bHoldRepeated = false;
+		return;
+	}
 	Step(-1);
 }
 
@@ -364,7 +377,110 @@ void UAcUiStepper::HandleIncreaseClicked(UAcUiButton& Button, const FAcUiPayload
 {
 	(void)Button;
 	(void)ButtonPayload;
+	if (bHoldRepeated)
+	{
+		bHoldRepeated = false;
+		return;
+	}
 	Step(1);
+}
+
+void UAcUiStepper::HandleDecreasePressed()
+{
+	BeginHold(-1);
+}
+
+void UAcUiStepper::HandleIncreasePressed()
+{
+	BeginHold(1);
+}
+
+void UAcUiStepper::HandleArrowReleased()
+{
+	EndHold();
+}
+
+void UAcUiStepper::BeginHold(int32 Direction)
+{
+	EndHold();
+	bHoldRepeated = false;
+	if (!bRepeatOnHold || Direction == 0)
+	{
+		return;
+	}
+	HeldDirection = Direction < 0 ? -1 : 1;
+	HeldSeconds = 0.0f;
+	NextRepeatSeconds = RepeatDelaySeconds;
+	// Only a live widget's arrows are held; tests drive AdvanceHold themselves.
+	if (!IsTemplate() && FSlateApplication::IsInitialized())
+	{
+		HoldTicker = FTSTicker::GetCoreTicker().AddTicker(
+			FTickerDelegate::CreateUObject(this, &UAcUiStepper::TickHold));
+	}
+}
+
+void UAcUiStepper::EndHold()
+{
+	HeldDirection = 0;
+	if (HoldTicker.IsValid())
+	{
+		FTSTicker::RemoveTicker(HoldTicker);
+		HoldTicker.Reset();
+	}
+}
+
+int32 UAcUiStepper::AdvanceHold(float DeltaSeconds)
+{
+	int32 Steps = 0;
+	if (HeldDirection == 0 || DeltaSeconds <= 0.0f)
+	{
+		return Steps;
+	}
+	HeldSeconds += DeltaSeconds;
+	// A slow frame takes its repeats all at once, but never more than a frame's worth at the fastest rate.
+	constexpr int32 MaximumStepsPerAdvance = 8;
+	while (HeldDirection != 0 && HeldSeconds >= NextRepeatSeconds && Steps < MaximumStepsPerAdvance)
+	{
+		const UAcUiButton* Arrow = HeldDirection < 0 ? DecreaseButton.Get() : IncreaseButton.Get();
+		if (Arrow != nullptr && !Arrow->GetIsEnabled())
+		{
+			// At a bound (or out of credits): the hold is over.
+			EndHold();
+			break;
+		}
+		const int32 Direction = HeldDirection;
+		bHoldRepeated = true;
+		++Steps;
+		Step(Direction);
+		// The interval eases from the first to the fastest over the ramp, from the first repeat on.
+		const float Ramp = FMath::Clamp((HeldSeconds - RepeatDelaySeconds) / RepeatRampSeconds, 0.0f, 1.0f);
+		NextRepeatSeconds += FMath::Lerp(RepeatFirstIntervalSeconds, RepeatFastestIntervalSeconds, Ramp);
+	}
+	if (HeldDirection != 0 && HeldSeconds >= NextRepeatSeconds)
+	{
+		// Behind by more than a frame's worth: catch the schedule up rather than burst next frame.
+		NextRepeatSeconds = HeldSeconds;
+	}
+	return Steps;
+}
+
+bool UAcUiStepper::TickHold(float DeltaSeconds)
+{
+	const UAcUiButton* Arrow = HeldDirection < 0 ? DecreaseButton.Get() : IncreaseButton.Get();
+	if (HeldDirection == 0 || Arrow == nullptr || !Arrow->IsPressed())
+	{
+		// Let go somewhere the release did not reach (the pointer left the window), or the stepper was rebuilt.
+		HeldDirection = 0;
+		HoldTicker.Reset();
+		return false;
+	}
+	AdvanceHold(DeltaSeconds);
+	if (HeldDirection == 0)
+	{
+		HoldTicker.Reset();
+		return false;
+	}
+	return true;
 }
 
 void UAcUiStepper::HandleFieldChanged(const FText& Text)
@@ -420,6 +536,7 @@ void UAcUiStepper::ReleaseSlateResources(bool bReleaseChildren)
 		return;
 	}
 	Super::ReleaseSlateResources(bReleaseChildren);
+	EndHold();
 	for (UWidget* Control : {static_cast<UWidget*>(DecreaseButton.Get()), static_cast<UWidget*>(ValueField.Get()),
 		static_cast<UWidget*>(ChoiceBlock.Get()), static_cast<UWidget*>(IncreaseButton.Get())})
 	{

@@ -186,7 +186,7 @@ static FString AcToolsetSettingsDraftValueAction(UMattekarSettingsSubsystem& Set
 	}
 	else if (Normalized == TEXT("season"))
 	{
-		// 0 Off, 1 Automatic, 2 Winter, 3 Spring, 4 Summer (the settings row's steps from Off).
+		// 0 Off, 1 Automatic, 2 Winter, 3 Spring, 4 Summer, 5 Autumn (the settings row's steps from Off).
 		FAcSeasonSetting Off = Settings.GetSettingsModel()->GetDraft().Season;
 		Off.Mode = EAcSeasonMode::Off;
 		Settings.SetDraftSeason(AcSeasonSchedule::StepSettingRow(Off, FMath::RoundToInt32(Value)));

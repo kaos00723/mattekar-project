@@ -234,6 +234,7 @@ bool UAcRetailCreationScreen::BeginHold(const FIntPoint& Pixel)
 			{
 				DraggedAttribute = Index;
 				MoveHeld(Pixel);
+				ApplyHeldMove();
 				return true;
 			}
 		}
@@ -242,6 +243,7 @@ bool UAcRetailCreationScreen::BeginHold(const FIntPoint& Pixel)
 	{
 		DraggedAttribute = -2;
 		MoveHeld(Pixel);
+		ApplyHeldMove();
 		return true;
 	}
 	return false;
@@ -249,6 +251,17 @@ bool UAcRetailCreationScreen::BeginHold(const FIntPoint& Pixel)
 
 void UAcRetailCreationScreen::MoveHeld(const FIntPoint& Pixel)
 {
+	// A mouse sends many moves a frame, and each drag refits the build and redraws the page: applying every one
+	// left the slider trailing the pointer (#8259). The latest one waits for the frame's ApplyHeldMove.
+	PendingHeldPixel = Pixel;
+	bHeldMovePending = true;
+}
+
+void UAcRetailCreationScreen::ApplyHeldMove()
+{
+	if (!bHeldMovePending) { return; }
+	bHeldMovePending = false;
+	const FIntPoint Pixel = PendingHeldPixel;
 	if (!CanEdit()) { return; }
 	bPresentationDirty = true;
 	FIntRect Rect;

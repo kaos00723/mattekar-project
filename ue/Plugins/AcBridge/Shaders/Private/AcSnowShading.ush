@@ -45,6 +45,12 @@ float3 AcSnowShadeAlbedo(float3 Snow, float3 Normal, float Strength, float3 ToEy
 	float Forward = saturate(dot(-ToEye, Sun));
 	float Sheen = Grazing * Grazing * Forward * Forward * smoothstep(0.0, 0.25, Facing) * Direct;
 	Tint += float3(0.30, 0.23, 0.16) * Sheen;
+	// The moon and winter sky already light snow blue. Subdue its bright
+	// daytime albedo under moonlight. Measure before atmospheric scattering
+	// so low sunlight and deep daytime shadows keep their existing colour.
+	float3 Key = View.AtmosphereLightIlluminanceOuterSpace[0].rgb;
+	float Daylight = smoothstep(28.0, 135.0, max(Key.r, max(Key.g, Key.b)));
+	Tint = lerp(Tint, float3(0.18, 0.14, 0.075), 1.0 - Daylight);
 	return Snow * lerp(float3(1.0, 1.0, 1.0), Tint, saturate(Strength));
 }
 
@@ -52,7 +58,7 @@ float3 AcSnowShadeAlbedo(float3 Snow, float3 Normal, float Strength, float3 ToEy
 // normal's own space (tangent or world: the tilt is a small random lean either way). Cell is the world position
 // in units of AC_SNOW_GLINT_CELL_CM (AcPrecisionField.ush AcWorldCell2 on an LWC position). DistanceCm is
 // the camera-to-pixel range.
-float3 AcSnowGlint(float3 Cell, float DistanceCm)
+float3 AcSnowGlintWithBasis(float3 Cell, float DistanceCm, float3 ToEye, float3 TangentX, float3 TangentY, float3 NormalWS)
 {
 	float Fade = AcSnowGlintFade(DistanceCm) * AcSnowDirectLight();
 	[branch] if (Fade <= 0.0)
@@ -68,14 +74,43 @@ float3 AcSnowGlint(float3 Cell, float DistanceCm)
 		return float3(0.0, 0.0, 0.0);
 	}
 	float2 Tilt = float2((float)((H >> 16) & 0xffu), (float)(H >> 24)) / 127.5 - 1.0;
+	float3 Sun = View.AtmosphereLightDirection[0].xyz;
+	float3 HalfSum = Sun + ToEye;
+	float HalfLenSq = dot(HalfSum, HalfSum);
+	[branch] if (!(HalfLenSq > 1e-6))
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+	float3 Half = HalfSum * rsqrt(HalfLenSq);
+#if MATERIAL_TANGENTSPACENORMAL
+	float3 FacetRaw = NormalWS + TangentX * (Tilt.x * AC_SNOW_GLINT_TILT) + TangentY * (Tilt.y * AC_SNOW_GLINT_TILT);
+#else
+	float3 FacetRaw = NormalWS + float3(Tilt * AC_SNOW_GLINT_TILT, 0.0);
+#endif
+	float FacetLenSq = dot(FacetRaw, FacetRaw);
+	[branch] if (!(FacetLenSq > 1e-6))
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+	float3 FacetN = FacetRaw * rsqrt(FacetLenSq);
+	// Only facets aligned near the sun-camera half-vector produce a visible sparkle at roughness 0.16.
+	// Dropping off-angle facets keeps non-sparkling snow at matte roughness (0.70) so it does not
+	// promote 8x8 Lumen reflection tiles across the snowfield into voxel ray traces.
+	float Align = smoothstep(0.88, 0.94, dot(FacetN, Half));
+	[branch] if (!(Align > 0.0))
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
 	// A camera just above the ground resolves the square grid. Give each facet a small, soft
 	// footprint within its cell, widening to the full sample as the cell becomes subpixel.
 	float2 Offset = frac(Cell.xy) - (0.5 + 0.16 * Tilt);
 	float Radius = lerp(0.16, 0.33, saturate(DistanceCm / 460.0));
 	float Facet = 1.0 - smoothstep(0.12, 1.0, dot(Offset, Offset) / (Radius * Radius));
-	Fade *= lerp(Facet, 1.0, smoothstep(300.0, 800.0, DistanceCm));
+	Fade *= Align * lerp(Facet, 1.0, smoothstep(300.0, 800.0, DistanceCm));
 	return float3(Fade, Tilt * AC_SNOW_GLINT_TILT);
 }
+
+#define AcSnowGlint(Cell, DistanceCm) AcSnowGlintWithBasis((Cell), (DistanceCm), Parameters.CameraVector, Parameters.TangentToWorld[0], Parameters.TangentToWorld[1], Parameters.TangentToWorld[2])
 
 // Normal leaned toward a glint facet's tilt by Weight (the glint times the snow's cover).
 float3 AcSnowGlintNormal(float3 Normal, float3 Glint, float Weight)

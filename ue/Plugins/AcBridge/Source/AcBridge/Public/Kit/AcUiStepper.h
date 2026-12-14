@@ -2,6 +2,7 @@
 
 #include "AcTextStyle.h"
 #include "Components/Widget.h"
+#include "Containers/Ticker.h"
 #include "Kit/AcUiKitChrome.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Templates/Function.h"
@@ -131,6 +132,32 @@ public:
 
 	bool IsShellFocusable() const { return bShellFocusable; }
 
+	/**
+	 * Holding an arrow down repeats its step (#8259): after RepeatDelaySeconds, then faster the longer it is held, until
+	 * it is let go or turns off at a bound. A press let go before the delay is one step, as a click; a held press is
+	 * not stepped again on release. Off by default (a choice list cycling under a held arrow would race past what
+	 * the player wanted). C++ only.
+	 */
+	void SetRepeatOnHold(bool bInRepeatOnHold) { bRepeatOnHold = bInRepeatOnHold; }
+
+	bool IsRepeatOnHold() const { return bRepeatOnHold; }
+
+	/** How long an arrow is held before it repeats, and its first and fastest repeat intervals. */
+	static constexpr float RepeatDelaySeconds = 0.4f;
+	static constexpr float RepeatFirstIntervalSeconds = 0.1f;
+	static constexpr float RepeatFastestIntervalSeconds = 0.025f;
+	/** How long a held arrow takes to go from the first interval to the fastest. */
+	static constexpr float RepeatRampSeconds = 1.5f;
+
+	/** An arrow's press began (Direction -1 or +1); the repeat waits for its delay. C++ only (the buttons call it). */
+	void BeginHold(int32 Direction);
+
+	/** The held arrow was let go. */
+	void EndHold();
+
+	/** Advance a held arrow by DeltaSeconds, stepping as often as its repeat says; returns how many steps it took. */
+	int32 AdvanceHold(float DeltaSeconds);
+
 	/** What the stepper is drawn on: its field's surface (UAcUiTextField::SetSurface). */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Kit|Stepper")
 	void SetSurface(EAcUiSurface InSurface);
@@ -195,6 +222,18 @@ private:
 	void HandleIncreaseClicked(UAcUiButton& Button, const FAcUiPayload& ButtonPayload);
 
 	UFUNCTION()
+	void HandleDecreasePressed();
+
+	UFUNCTION()
+	void HandleIncreasePressed();
+
+	UFUNCTION()
+	void HandleArrowReleased();
+
+	/** The ticker while an arrow is held: ends the hold once the arrow is no longer pressed or is off. */
+	bool TickHold(float DeltaSeconds);
+
+	UFUNCTION()
 	void HandleFieldChanged(const FText& Text);
 
 	UFUNCTION()
@@ -255,4 +294,14 @@ private:
 	/** Choice mode: which arrows have somewhere to go. */
 	bool bDecreaseAvailable = true;
 	bool bIncreaseAvailable = true;
+	/** SetRepeatOnHold. */
+	bool bRepeatOnHold = false;
+	/** The arrow held now (-1, +1), or 0. */
+	int32 HeldDirection = 0;
+	/** How long it has been held, and how long until its next repeat. */
+	float HeldSeconds = 0.0f;
+	float NextRepeatSeconds = 0.0f;
+	/** The held press repeated, so its release's click is not one more step. */
+	bool bHoldRepeated = false;
+	FTSTicker::FDelegateHandle HoldTicker;
 };

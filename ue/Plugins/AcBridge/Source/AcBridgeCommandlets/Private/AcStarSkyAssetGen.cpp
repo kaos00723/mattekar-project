@@ -602,14 +602,53 @@ return normalize(float3(d.xy, max(d.z, 0.01)));
 )HLSL");
 }
 
+// The mesh supplies the large folded silhouette. Move whole columns in the vertex
+// shader and let the finer, slanting rays slip slowly across them in the pixel shader.
+static bool BuildWinterAurora()
+{
+	return BuildSkyMaterial(TEXT("M_AcWinterAurora"), BLEND_Additive, MTP_AfterDOF, [](const FAcSkyMaterialGraph& Graph)
+	{
+		UMaterialExpressionTextureCoordinate* Coordinates = Graph.TexCoord(0);
+		UMaterialExpressionScalarParameter* Drift = Graph.Scalar(TEXT("Drift"), 0.0f);
+		UMaterialExpressionCustom* Offset = Graph.Custom(TEXT("Winter aurora folds"), CMOT_Float3, TEXT(R"HLSL(
+float t = Drift * 0.16;
+float wave = sin(UV.x * 10.0 - t);
+float lift = 0.015 * sin(UV.x * 13.0 + t) + 0.005 * sin(UV.x * 26.0 - 1.6 * t);
+return SkyDistance * float3(0.032 * wave + UV.y * 0.024 * sin(t + UV.x * 7.0), 0, lift);
+)HLSL"), { { TEXT("UV"), Coordinates }, { TEXT("Drift"), Drift },
+			{ TEXT("SkyDistance"), Graph.Scalar(TEXT("SkyDistance"), 0.0f) } });
+		UMaterialExpressionCustom* Curtain = Graph.Custom(TEXT("Winter aurora rays"), CMOT_Float3, TEXT(R"HLSL(
+float u = UV.x;
+float v = UV.y;
+float x = u - 0.034 * v + Drift * 0.0028;
+float swathe = 0.70 + 0.19 * sin(x * 32.0) + 0.11 * sin(x * 73.0 - Drift * 0.13);
+float rays = 0.78 + 0.12 * sin(x * 187.0) + 0.10 * sin(x * 356.0) + 0.07 * sin(x * 580.0);
+float edge = smoothstep(0.0, 0.31, min(u, 1.0 - u));
+float h = max(0.0, v) / (0.50 + 0.50 * swathe * rays);
+float base = smoothstep(-0.085, 0.012, v) * (1.0 - smoothstep(0.55, 1.0, h));
+float3 green = float3(0.19, 1.0, 0.72) * exp2(-7.6 * h);
+float3 violet = float3(0.092, 0.024, 0.136) * smoothstep(0.25, 0.72, h);
+return (green + violet) * (12.0 * Brightness * edge * (0.56 + 0.77 * smoothstep(0.42, 0.76, u)) * base * swathe * rays);
+)HLSL"), { { TEXT("UV"), Coordinates }, { TEXT("Drift"), Drift },
+			{ TEXT("Brightness"), Graph.Scalar(TEXT("Brightness"), 0.0f) } });
+		Graph.Material.GetEditorOnlyData()->WorldPositionOffset.Connect(0, Offset);
+		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Curtain);
+	});
+}
+
 int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 {
+	if (FParse::Param(*Params, TEXT("AuroraOnly")))
+	{
+		return BuildWinterAurora() ? 0 : 1;
+	}
 	if (FParse::Param(*Params, TEXT("FarTerrainOnly")))
 	{
 		return BuildFarTerrainMaterial() ? 0 : 1;
 	}
 	bool bOk = true;
 	bOk &= BuildFarTerrainMaterial();
+	bOk &= BuildWinterAurora();
 	bOk &= BuildSkyMaterial(TEXT("M_AcHorizonFill"), BLEND_Translucent, MTP_BeforeDOF, [](const FAcSkyMaterialGraph& Graph)
 	{
 		UMaterialExpressionCustom* Direction = Graph.Custom(

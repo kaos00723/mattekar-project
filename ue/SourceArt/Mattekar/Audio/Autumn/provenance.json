@@ -13,6 +13,34 @@
       "license": "CC0-1.0",
       "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
       "license_verified": "2026-12-13"
+    },
+    {
+      "file": "Canopy-523389.mp3",
+      "id": 523389,
+      "sha256": "80eb06d3a6b4d8e00f89d9cd20f4d0262b90714ca7bf4603238ec5e51d8e5b2c",
+      "bytes": 3160704,
+      "retrieved": "2026-12-13",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/Anya_Media/sounds/523389/",
+      "author": "Anya_Media",
+      "title": "Forest, close up of trees rustling in the wind.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-13"
+    },
+    {
+      "file": "Geese-469764.mp3",
+      "id": 469764,
+      "sha256": "a7f463733e2a7380a4c908c84bd8d6ad559423d0592677a4ff14ef399fd73ecf",
+      "bytes": 1383157,
+      "retrieved": "2026-12-13",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/hargissssound/sounds/469764/",
+      "author": "hargissssound",
+      "title": "Geese Flyby",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-13"
     }
   ],
   "outputs": [
@@ -115,7 +143,73 @@
       "sha256": "9b581e49f8b302812a6714d6ad169da1643b5f45a646333ecbf8ba900d2d2210",
       "fade_in_s": 0.033,
       "fade_out_s": 0.122
+    },
+    {
+      "file": "rustle_01.wav",
+      "source": "Canopy-523389.mp3",
+      "start": 51.4,
+      "duration": 3.6,
+      "gain_db": 37.004,
+      "sha256": "0c4fd566ed487b0d9ac10c1f3ee080c673375ea31906979355b874b69562263a",
+      "filters": "highpass=f=340,treble=f=2600:t=s:w=0.85:g=-6,lowpass=f=4900",
+      "fade_in_s": 1.42,
+      "fade_out_s": 1.86
+    },
+    {
+      "file": "rustle_02.wav",
+      "source": "Canopy-523389.mp3",
+      "start": 78.0,
+      "duration": 3.6,
+      "gain_db": 36.27,
+      "sha256": "15d661457c2fbd75e2c10b99ec00991a09ca89606dab3e3ebb0f9e4370aa2ff5",
+      "filters": "highpass=f=340,treble=f=2600:t=s:w=0.85:g=-6,lowpass=f=4900",
+      "fade_in_s": 1.42,
+      "fade_out_s": 1.86
+    },
+    {
+      "file": "rustle_03.wav",
+      "source": "Canopy-523389.mp3",
+      "start": 128.0,
+      "duration": 3.6,
+      "gain_db": 38.418,
+      "sha256": "972ba3b43bd4e4d385fdf3c033d15478f842bd1fed1e27717eb4e9deef8d07d0",
+      "filters": "highpass=f=340,treble=f=2600:t=s:w=0.85:g=-6,lowpass=f=4900",
+      "fade_in_s": 1.42,
+      "fade_out_s": 1.86
+    },
+    {
+      "file": "strong_rustle_01.wav",
+      "source": "Canopy-523389.mp3",
+      "start": 42.7,
+      "duration": 3.4,
+      "gain_db": 25.885,
+      "sha256": "ed961fc053d350f7c1c7ab1c09ab80fc4428c22f7bd1403eb85b3fe4515cc498",
+      "filters": "highpass=f=225,treble=f=3000:t=s:w=0.85:g=-5,lowpass=f=5100",
+      "fade_in_s": 0.82,
+      "fade_out_s": 1.48
+    },
+    {
+      "file": "strong_rustle_02.wav",
+      "source": "Canopy-523389.mp3",
+      "start": 116.4,
+      "duration": 3.4,
+      "gain_db": 29.826,
+      "sha256": "355dcca9a3f701bf1c88621f9022c8c63577770f3a150e4c732ee8dc8abc4841",
+      "filters": "highpass=f=225,treble=f=3000:t=s:w=0.85:g=-5,lowpass=f=5100",
+      "fade_in_s": 0.82,
+      "fade_out_s": 1.48
+    },
+    {
+      "file": "geese_01.wav",
+      "source": "Geese-469764.mp3",
+      "start": 30.78,
+      "duration": 8.4,
+      "gain_db": 14.378,
+      "sha256": "999f2599652d932157226fe348f24f3482318604320cf929aab9d5aee81a44bd",
+      "filters": "highpass=f=360,highpass=f=330,lowpass=f=1330,lowpass=f=1510",
+      "fade_in_s": 1.85,
+      "fade_out_s": 2.3
     }
   ],
-  "process": "FFmpeg highpass=f=115,equalizer=f=350:t=q:w=0.75:g=2.5,treble=f=2350:t=s:w=0.8:g=-4.5,lowpass=f=4850, mono 32 kHz, DC removal, fades, scuff RMS 0.0235 before limiting, alimiter=limit=0.10:attack=5:release=25:level=false:latency=true, PCM16"
+  "process": "FFmpeg mono 32 kHz, DC removal, fades, scuffs highpass=f=115,equalizer=f=350:t=q:w=0.75:g=2.5,treble=f=2350:t=s:w=0.8:g=-4.5,lowpass=f=4850, RMS 0.0235 before limiting, alimiter=limit=0.10:attack=5:release=25:level=false:latency=true, canopy and geese per-take filters, RMS 0.043 with 0.34 peak ceiling, PCM16"
 }

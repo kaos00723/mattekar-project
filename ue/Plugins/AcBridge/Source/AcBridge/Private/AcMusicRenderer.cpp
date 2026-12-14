@@ -33,8 +33,9 @@ namespace
 static int32 GetInteriorScore(const FAcMusicParameters& Score);
 
 // Which rotation (EAcMusicRotation) Score's pieces take turns in, or -1 when they don't: Grassland,
-// Highlands, Forest and Desert (Music card 104), the Northern Direlands canyon, Citadel, Cavern,
-// the generic dungeon and the hive (Music card 105), and the three town cultures (Music card 109).
+// Highlands, Forest, Desert and Snow (Music card 104), the Northern Direlands canyon, Citadel,
+// Cavern, the generic dungeon and the hive (Music card 105), and the three town cultures (Music
+// card 109).
 static int32 GetMusicRotation(const FAcMusicParameters& Score)
 {
 	const EAcMusicScoreSource Source = ResolveAcMusicScoreSource(Score);
@@ -71,7 +72,8 @@ static int32 GetMusicRotation(const FAcMusicParameters& Score)
 	}
 	return static_cast<int32>(Score.Biome == EAcMusicBiome::Grassland ? EAcMusicRotation::Grassland
 		: Score.Biome == EAcMusicBiome::Forest ? EAcMusicRotation::Forest
-		: Score.Biome == EAcMusicBiome::Desert ? EAcMusicRotation::Desert : EAcMusicRotation::Highlands);
+		: Score.Biome == EAcMusicBiome::Desert ? EAcMusicRotation::Desert
+		: Score.Biome == EAcMusicBiome::Snow ? EAcMusicRotation::Snow : EAcMusicRotation::Highlands);
 }
 
 static FAcMusicMeter GetMusicMeter(const FAcMusicParameters& Score, int32 VenuePiece, int32 LandscapeTrack)
@@ -668,7 +670,14 @@ void FAcMusicRenderer::AddAmbientScore(uint64 Bar, int32 Eighth)
 	}
 	if (ScoreParameters.Biome == EAcMusicBiome::Snow)
 	{
-		AddSnowScore(Bar, Eighth);
+		switch (LandscapeTrack)
+		{
+		case 1: AddSnowSunlitSnowfield(Bar, Eighth); break;
+		case 2: AddSnowFrozenRidge(Bar, Eighth); break;
+		case 3: AddSnowCrispPass(Bar, Eighth); break;
+		case 4: AddSnowNorthernGale(Bar, Eighth); break;
+		default: AddSnowScore(Bar, Eighth); break;
+		}
 		return;
 	}
 	if (ScoreParameters.Biome == EAcMusicBiome::Coast)
@@ -772,14 +781,16 @@ void FAcMusicRenderer::AdvanceScore()
 				&& bNextThreatened != bThreatened);
 		if (bHarmonyChanged || bSamplesOnlyChanged)
 		{
-			// Danger alone recolors the same key: a sounding melody note finishes within one
-			// beat instead of being cut, so the darker harmony layers in. A new key, region or
-			// root still clears modal notes promptly.
+			// Danger alone recolors the same key: a sounding melody note fades out over one beat
+			// (capped at a third of a second) instead of being cut, so bright leading tones clear
+			// cleanly as the darker harmony and stinger layer in. A new key, region or root still
+			// clears modal notes promptly.
 			// A beat in the playing grid's steps: a quarter (two eighths) in 4/4, 2/4 and 3/4, a dotted
 			// quarter otherwise, counted in sixteenths on a sixteenth grid.
 			const int32 BarEighths = EighthsPerBar / UnitsPerEighth;
 			const int32 BeatEighths = (BarEighths == 8 || BarEighths == 4 || bQuarterBeats ? 2 : 3) * UnitsPerEighth;
 			const int32 BeatFrames = FMath::Max(1, BeatEighths * 60 * SampleRate / EighthsPerMinute);
+			const int32 FinishFrames = FMath::Min(BeatFrames, FMath::Max(1, SampleRate / 3));
 			for (FVoice& Voice : Voices)
 			{
 				const bool bCarryTonic = Voice.Layer == ELayer::Transition && ScoreParameters.RootMidi == NextRoot;
@@ -788,8 +799,8 @@ void FAcMusicRenderer::AdvanceScore()
 				if (bModalClash || (bSamplesOnlyChanged && !Voice.Recording))
 				{
 					const bool bFinishNote = bModalClash && !bKeyChanged && !(bSamplesOnlyChanged && !Voice.Recording);
-					Voice.Remaining = FMath::Min(Voice.Remaining, bFinishNote ? BeatFrames : SampleRate / 25);
-					Voice.ReleaseFrames = FMath::Min(Voice.ReleaseFrames, Voice.Remaining);
+					Voice.Remaining = FMath::Min(Voice.Remaining, bFinishNote ? FinishFrames : SampleRate / 25);
+					Voice.ReleaseFrames = bFinishNote ? Voice.Remaining : FMath::Min(Voice.ReleaseFrames, Voice.Remaining);
 				}
 			}
 		}

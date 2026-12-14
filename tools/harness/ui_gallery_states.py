@@ -572,8 +572,8 @@ STATES = {
         ("controls_save_profile", {"character": {"skill_credits": 0}}, None),
         ("interface_nameplates", {"character": {"skill_credits": 0}}, None),
         ("interface_combat_text", {"character": {"skill_credits": 0}}, None),
-        ("graphics_season_automatic", {"character": {"skill_credits": 0}}, None),
-        ("graphics_season_choose", {"character": {"skill_credits": 0}}, None),
+        ("presentation_season_automatic", {"character": {"skill_credits": 0}}, None),
+        ("presentation_season_choose", {"character": {"skill_credits": 0}}, None),
         ("credits", {"character": {"skill_credits": 0}}, None),
     ],
 }

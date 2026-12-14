@@ -59,10 +59,13 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 	TestEqual(TEXT("1 Jun is Summer"), *CalendarAt(Real, FDateTime(2027, 6, 1)).Calendar, EAcCalendarSeason::Summer);
 	TestEqual(TEXT("1 Sep is Autumn"), *CalendarAt(Real, FDateTime(2027, 9, 1)).Calendar, EAcCalendarSeason::Autumn);
 
-	// The built-season map: Summer and Autumn present as Default until they are built.
+	// The built-season map: Winter, Spring and Autumn present themselves; Summer presents as Default until built.
 	TestEqual(TEXT("Winter presents Winter"), Midwinter.Presented, EAcSeason::Winter);
 	TestEqual(TEXT("Summer presents Default"), CalendarAt(Real, FDateTime(2027, 7, 1)).Presented, EAcSeason::Default);
-	TestEqual(TEXT("Autumn presents Default"), CalendarAt(Real, FDateTime(2027, 10, 1)).Presented, EAcSeason::Default);
+	TestEqual(TEXT("1 Sep presents Autumn"), CalendarAt(Real, FDateTime(2027, 9, 1)).Presented, EAcSeason::Autumn);
+	TestEqual(TEXT("1 Oct presents Autumn"), CalendarAt(Real, FDateTime(2027, 10, 1)).Presented, EAcSeason::Autumn);
+	TestEqual(TEXT("30 Nov presents Autumn"), CalendarAt(Real, FDateTime(2026, 11, 30, 23, 59)).Presented,
+		EAcSeason::Autumn);
 
 	// The timed paces count from 2025-12-01 00:00 UTC, which is Winter.
 	const FAcSeasonSetting SixHours = AutomaticAt(EAcSeasonPace::SixHours);
@@ -71,19 +74,24 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 	const FResult Morning = CalendarAt(SixHours, FDateTime(2026, 12, 13, 6));
 	TestEqual(TEXT("06:00 UTC is Spring"), *Morning.Calendar, EAcCalendarSeason::Spring);
 	TestTrue(TEXT("until 12:00"), Morning.NextChange.IsSet() && *Morning.NextChange == FDateTime(2026, 12, 13, 12));
-	TestEqual(TEXT("18:00 UTC is Autumn"), *CalendarAt(SixHours, FDateTime(2026, 12, 13, 18)).Calendar,
-		EAcCalendarSeason::Autumn);
+	const FResult Evening = CalendarAt(SixHours, FDateTime(2026, 12, 13, 18));
+	TestEqual(TEXT("18:00 UTC is Autumn"), *Evening.Calendar, EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("18:00 UTC presents Autumn"), Evening.Presented, EAcSeason::Autumn);
 	const FAcSeasonSetting Daily = AutomaticAt(EAcSeasonPace::Day);
 	TestEqual(TEXT("the epoch day is Winter"), *CalendarAt(Daily, FDateTime(2025, 12, 1, 12)).Calendar,
 		EAcCalendarSeason::Winter);
 	TestEqual(TEXT("the next day Spring"), *CalendarAt(Daily, FDateTime(2025, 12, 2)).Calendar, EAcCalendarSeason::Spring);
-	TestEqual(TEXT("a day before the epoch is Autumn"), *CalendarAt(Daily, FDateTime(2025, 11, 30)).Calendar,
-		EAcCalendarSeason::Autumn);
+	const FResult BeforeEpoch = CalendarAt(Daily, FDateTime(2025, 11, 30));
+	TestEqual(TEXT("a day before the epoch is Autumn"), *BeforeEpoch.Calendar, EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("a day before the epoch presents Autumn"), BeforeEpoch.Presented, EAcSeason::Autumn);
 	const FAcSeasonSetting Monthly = AutomaticAt(EAcSeasonPace::Month);
 	TestEqual(TEXT("December 2025 is Winter"), *CalendarAt(Monthly, FDateTime(2025, 12, 20)).Calendar,
 		EAcCalendarSeason::Winter);
 	TestEqual(TEXT("January 2026 is Spring"), *CalendarAt(Monthly, FDateTime(2026, 1, 20)).Calendar,
 		EAcCalendarSeason::Spring);
+	const FResult MarchMonthly = CalendarAt(Monthly, FDateTime(2026, 3, 20));
+	TestEqual(TEXT("March 2026 is Autumn on the monthly pace"), *MarchMonthly.Calendar, EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("March 2026 presents Autumn on the monthly pace"), MarchMonthly.Presented, EAcSeason::Autumn);
 	TestEqual(TEXT("December 2026 is Winter again"), *CalendarAt(Monthly, FDateTime(2026, 12, 20)).Calendar,
 		EAcCalendarSeason::Winter);
 
@@ -100,6 +108,13 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 			*Summer.NextChange - FDateTime(2026, 12, 13) <= FTimespan::FromSeconds(90.0 * 7620.0) &&
 			Summer.NextSeason == EAcCalendarSeason::Autumn);
 	}
+	const FDerethClock Harvestgain{6, 1000.0};
+	const FResult DerethAutumn = CalendarAt(AutomaticAt(EAcSeasonPace::Dereth), FDateTime(2026, 7, 1), Harvestgain);
+	TestEqual(TEXT("Harvestgain is Autumn"), *DerethAutumn.Calendar, EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("Harvestgain presents Autumn"), DerethAutumn.Presented, EAcSeason::Autumn);
+	const FDerethClock Frostfell{8, 1000.0};
+	TestEqual(TEXT("Frostfell presents Autumn"),
+		CalendarAt(AutomaticAt(EAcSeasonPace::Dereth), FDateTime(2026, 7, 1), Frostfell).Presented, EAcSeason::Autumn);
 	const FDerethClock Snowreap{9, 1000.0};
 	TestEqual(TEXT("Snowreap is Winter"), *CalendarAt(AutomaticAt(EAcSeasonPace::Dereth), FDateTime(2026, 7, 1),
 		Snowreap).Calendar, EAcCalendarSeason::Winter);
@@ -120,11 +135,16 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 	TestEqual(TEXT("Choose wins over the pin"), CalendarAt(Chosen, FDateTime(2026, 7, 1), {}, SpringPin).Presented,
 		EAcSeason::Winter);
 	Chosen.Chosen = EAcCalendarSeason::Summer;
-	TestEqual(TEXT("Choose stops at Summer during Autumn lookdev"), StepSettingRow(Chosen, 1).Chosen,
+	const FAcSeasonSetting SteppedToAutumn = StepSettingRow(Chosen, 1);
+	TestTrue(TEXT("StepSettingRow steps past Summer to Choose Autumn"),
+		SteppedToAutumn.Mode == EAcSeasonMode::Choose && SteppedToAutumn.Chosen == EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("Choose stops at Autumn"), StepSettingRow(SteppedToAutumn, 1).Chosen,
+		EAcCalendarSeason::Autumn);
+	TestEqual(TEXT("Stepping back from Autumn reaches Summer"), StepSettingRow(SteppedToAutumn, -1).Chosen,
 		EAcCalendarSeason::Summer);
 	Chosen.Chosen = EAcCalendarSeason::Autumn;
-	TestEqual(TEXT("A saved Autumn choice cannot enable the preview"),
-		CalendarAt(Chosen, FDateTime(2026, 7, 1)).Presented, EAcSeason::Default);
+	TestEqual(TEXT("Choose Autumn presents Autumn and wins over a world pin"),
+		CalendarAt(Chosen, FDateTime(2026, 7, 1), {}, SpringPin).Presented, EAcSeason::Autumn);
 	FAcSeasonSetting Off;
 	Off.Mode = EAcSeasonMode::Off;
 	const FResult OffResult = CalendarAt(Off, FDateTime(2026, 12, 13), {}, SpringPin);
@@ -194,6 +214,25 @@ bool FAcSeasonScheduledEaseTest::RunTest(const FString&)
 	Domain->AdvanceEaseForTesting(4.0f);
 	TestEqual(TEXT("and finishes within the quick ease"), Domain->GetWinterWeight(), 1.0f);
 
+	// A scheduled turn from Autumn to Winter hands over through Default: 150 s out, 150 s in.
+	Domain->PublishInputsForTesting(Asking(EAcSeason::Autumn));
+	Domain->AdvanceEaseForTesting(4.0f);
+	TestEqual(TEXT("settled in Autumn"), Domain->GetAutumnWeight(), 1.0f);
+	Domain->PublishInputsForTesting(Asking(EAcSeason::Winter), true);
+	Domain->AdvanceEaseForTesting(75.0f);
+	TestTrue(TEXT("a quarter into the slow Autumn->Winter handoff, Autumn is half out and Winter has not begun"),
+		Domain->GetEffectiveSeason() == EAcSeason::Autumn &&
+		FMath::IsNearlyEqual(Domain->GetAutumnWeight(), 0.5f, 0.01f) && Domain->GetWinterWeight() == 0.0f);
+	Domain->AdvanceEaseForTesting(75.0f);
+	TestTrue(TEXT("at half the slow ease both weights are zero"),
+		Domain->GetAutumnWeight() == 0.0f && Domain->GetWinterWeight() == 0.0f);
+	Domain->AdvanceEaseForTesting(75.0f);
+	TestTrue(TEXT("three quarters in, Winter is half in with no Autumn"),
+		Domain->GetEffectiveSeason() == EAcSeason::Winter &&
+		FMath::IsNearlyEqual(Domain->GetWinterWeight(), 0.5f, 0.01f) && Domain->GetAutumnWeight() == 0.0f);
+	Domain->AdvanceEaseForTesting(75.0f);
+	TestEqual(TEXT("full Winter after the full slow ease"), Domain->GetWinterWeight(), 1.0f);
+
 	// An override takes the quick pace even when the schedule changes in the same frame.
 	FAcSeasonInputs Preview = Asking(EAcSeason::Default);
 	Preview.ForceAutumn = 1;
@@ -208,7 +247,7 @@ bool FAcSeasonScheduledEaseTest::RunTest(const FString&)
 	Domain->AdvanceEaseForTesting(2.0f);
 	TestEqual(TEXT("ForceAutumn 0 drains to Default"), Domain->GetEffectiveSeason(), EAcSeason::Default);
 
-	// A scheduled turn that leaves the presented season alone (Summer to Autumn, both Default) changes nothing.
+	// A scheduled turn that leaves the presented season alone (Default staying Default) changes nothing.
 	const uint32 Revision = Domain->GetSeasonRevision();
 	Domain->PublishInputsForTesting(Asking(EAcSeason::Default), true);
 	TestEqual(TEXT("no revision for an unchanged presented season"), Domain->GetSeasonRevision(), Revision);

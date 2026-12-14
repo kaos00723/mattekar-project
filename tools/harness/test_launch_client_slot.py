@@ -434,6 +434,17 @@ class LaunchClientSlotTest(unittest.TestCase):
         self.assertTrue(out["ok"], out)
         return self.envs[-1]
 
+    def test_the_profile_client_overrides_the_inherited_ac_exe(self):
+        # #8199: a custom-DAT server's profile names its own client copy, which must win over
+        # this server's AC_EXE; a profile without one leaves the inherited value alone.
+        os.environ["AC_EXE"] = r"C:\Inherited\acclient.exe"
+        self.assertEqual(self._launch()["AC_EXE"], r"C:\Inherited\acclient.exe")
+        client = os.path.join(self.tmp, "ddclient", "acclient.exe")
+        os.makedirs(os.path.dirname(client))
+        open(client, "wb").close()
+        self.cs.put_profile("dd", "ACCT", "Char", server="example.test:9000", client=client)
+        self.assertEqual(self._launch()["AC_EXE"], os.path.normpath(client))
+
     def test_the_cursor_cert_token_reaches_the_client_only_when_asked(self):
         # ADR 0024: the injected bridge reads the environment the client process
         # was CREATED with, so the token has to travel through this launch or

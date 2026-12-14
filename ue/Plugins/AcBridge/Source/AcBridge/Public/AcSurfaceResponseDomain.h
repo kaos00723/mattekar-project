@@ -223,6 +223,9 @@ public:
 		const FAcWaterDigest& OwnershipRegionId) const;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FAcSurfaceResponseSnowResizeTest;
+#endif
 	// Push the current drivers into MPC_AcWeather's world instance. No-op (logs once) if the
 	// MPC or world is unavailable, so a missing manifest leaves materials at their dry defaults.
 	void WriteDrivers(class UWorld* World, float RainIntensity, float SnowfallRate,
@@ -305,6 +308,7 @@ private:
 	friend class FAcStaticSnowBindingDeltaTest;
 	friend class FAcSeasonSnowFenceTest;
 	friend class FAcSeasonSpringWeatherIsolationTest;
+	friend class FAcSeasonAutumnHandoffTest;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
@@ -498,6 +502,7 @@ private:
 	bool bHaveLastCommittedTrackR = false;
 	float SnowStepRemainder = 0.0f;
 	float SnowStartupScrubRemaining = 0.0f;
+	bool bSnowStartupScrubCompleted = false;
 	float TerrainHistoryCommitRemainder = 0.0f;
 	uint32 SnowAnchorWord = 0;
 	int32 SnowMinBlockX = 0;

@@ -59,7 +59,8 @@ void UAcWinterFootprints::Clear()
 }
 
 void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
-	const FAcEnvironmentContactFrame& Contacts, const FVector& Player, double Seconds, float Winter)
+	const FAcEnvironmentContactFrame& Contacts, const FVector& Player, double Seconds, float Winter,
+	bool bPlayerInEnvCell)
 {
 	if (Generation && !(Epoch == Contacts.SourceEpoch))
 	{
@@ -84,7 +85,7 @@ void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
 	{
 		const bool bLocal = Mover.MoverClass == EAcEnvironmentMoverClassV1::PlayerBody;
 		const bool bCreature = !bLocal && (Mover.SourceObjectId & 0xf0000000u) != 0x50000000u;
-		if (!Mover.bHasSweep || (bLocal && Contacts.PlayerFeet.Num() != 2) ||
+		if (!Mover.bHasSweep || (bLocal && (bPlayerInEnvCell || Contacts.PlayerFeet.Num() != 2)) ||
 			(!bLocal && (!Mover.bSourceMoving || FVector::DistSquared2D(Player, Mover.EndAbsoluteCm) >
 				FMath::Square(bCreature ? 500.0 : 950.0))))
 		{
@@ -98,6 +99,10 @@ void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
 		Stride.Advance(Mover.StartAbsoluteCm, Mover.EndAbsoluteCm, Mover.VelocityCmPerSecond.Size2D(),
 			[&](const FVector& Center, const FVector2D& Forward, bool bRight)
 			{
+				if (Streamer.IsInAnyEnvCell(Center - FVector(World.OriginLocation)))
+				{
+					return; // Never lay snow footprints inside any building or EnvCell (#8228).
+				}
 				float Ground = 0.0f;
 				if (!Streamer.GetTerrainHeightAtAcCm(Center.X, -Center.Y, Ground) ||
 					FMath::Abs(Center.Z - Ground) > 32.0)

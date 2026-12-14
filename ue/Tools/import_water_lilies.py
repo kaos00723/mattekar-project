@@ -58,6 +58,8 @@ def lily_material(form, surface, texture):
         clear_expressions(material)
         for flag in ("two_sided", "used_with_instanced_static_meshes", "dithered_lod_transition"):
             quiet(material, flag, True)
+        quiet(material, "blend_mode", unreal.BlendMode.BLEND_MASKED)
+        quiet(material, "opacity_mask_clip_value", 0.333)
         color = EDIT.create_material_expression(material, unreal.MaterialExpressionVertexColor)
         uv = EDIT.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate)
         mask = EDIT.create_material_expression(material, unreal.MaterialExpressionTextureSample)
@@ -72,11 +74,18 @@ def lily_material(form, surface, texture):
             constant = EDIT.create_material_expression(material, unreal.MaterialExpressionConstant)
             quiet(constant, "r", value)
             assert EDIT.connect_material_property(constant, "", prop)
-        # Water plants have no soil affinity. Both forms retract to the instance
-        # pivot with SeasonWinter, keeping the authored offset intact at zero.
+        # Water plants have no soil affinity. Retire them in the opacity mask so they
+        # vanish at every distance even beyond the ground-cover WPO cutoff (#8267),
+        # while retracting nearby pads smoothly during the ease.
         winter = EDIT.create_material_expression(material, unreal.MaterialExpressionCollectionParameter)
         winter.set_editor_property("collection", unreal.load_asset("/Game/Mattekar/RuntimeContent/MPC_AcWorld"))
         winter.set_editor_property("parameter_name", "SeasonWinter")
+        random = EDIT.create_material_expression(material, unreal.MaterialExpressionPerInstanceRandom)
+        retire = custom(material, "Winter lily retire mask",
+                        "return saturate(Winter) > 0.05 + 0.90 * Random ? 0.0 : 1.0;",
+                        [("Winter", winter, ""), ("Random", random, "")],
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        assert EDIT.connect_material_property(retire, "", unreal.MaterialProperty.MP_OPACITY_MASK)
         pivot = world_point(material, 0)
         position = EDIT.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
         quiet(position, "world_position_shader_offset",

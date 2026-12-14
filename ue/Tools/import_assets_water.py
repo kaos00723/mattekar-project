@@ -1130,17 +1130,8 @@ return lerp(col, wakeCol, saturate(WakeFoam));
         ("TypeWeight", shore, "B"), ("Enabled", type_weight_enabled, ""),
         ("ClassGate", foam_class_gate, ""), ("Marsh", edge_cov, "MarshTint"),
         ("Speed", boundary, "A"), ("Distance01", shore, "R")),
-        "float4 Band = AcShoreIceBand(LWCAbsXY, saturate(Winter) * Enabled, Coverage, TypeWeight, "
-        "ClassGate, Marsh, Speed, Distance01);\n"
-        "#if PIXELSHADER\n"
-        "// A hash independent of the keep node's gradient-noise edge dither, so the two thresholds\n"
-        "// do not reduce to min(edge, marsh).\n"
-        "float Noise = AcHash33(float3(floor(Parameters.SvPosition.xy), View.StateFrameIndexMod8 + 71.0)).x;\n"
-        "#else\n"
-        "float Noise = 0.5;\n"
-        "#endif\n"
-        "float Kept = AcShoreIceKeptOverMarsh(Marsh, Noise) ? 1.0 : 0.0;\n"
-        "return float4(Band.x * Kept, Band.y, Band.z, Band.w * Kept);")
+        "return AcShoreIceBandForSheet(LWCAbsXY, saturate(Winter) * Enabled, Coverage, TypeWeight, "
+        "ClassGate, Marsh, Speed, Distance01);")
     if not MEL.connect_material_expressions(ice, "", water_keep, "Ice"):
         raise RuntimeError("failed to connect seasonal shore coverage")
     if not MEL.connect_material_property(water_keep, "", MP.MP_OPACITY_MASK):
@@ -1148,7 +1139,7 @@ return lerp(col, wakeCol, saturate(WakeFoam));
     surface = _ice_node(mat, "Snow dust and cracked ice", 1160, 80, kinds.CMOT_FLOAT3, (
         ("AbsXY", absolute_xy, ""), ("Ice", ice, ""), ("Water", foam_color, ""),
         ("WaterNormal", wake, ""), ("WaterRough", reflection, ""), ("WaterSpec", reflection, "Specular")),
-        "return AcShoreIceSurface(LWCAbsXY, Ice, Water, WaterNormal, WaterRough, WaterSpec, "
+        "return AcShoreIceSurfaceSheet(LWCAbsXY, Ice, Water, WaterNormal, WaterRough, WaterSpec, "
         "SurfaceNormal, Rough, Spec);",
         (("SurfaceNormal", kinds.CMOT_FLOAT3), ("Rough", kinds.CMOT_FLOAT1), ("Spec", kinds.CMOT_FLOAT1)))
     for pin, prop in (("", MP.MP_BASE_COLOR), ("SurfaceNormal", MP.MP_NORMAL),

@@ -24,7 +24,7 @@ using AcSettingsWidgetPrivate::MakeBody;
 using AcSettingsWidgetPrivate::MakeRowLabel;
 using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
 
-// ADR 0062 section 11: Graphics' Season rows. The mode is a segmented Automatic / Choose / Off; under it, indented,
+// ADR 0062 section 11: Presentation's Season rows. The mode is a segmented Automatic / Choose / Off; under it, indented,
 // Automatic's pace (a choice row) or Choose's season (a segmented strip whose unbuilt seasons are off), and a status
 // line saying what the draft would put on the world and when it next turns. Offered on the test channel and in the
 // editor only while seasons are in development: every part is collapsed (no space, no keyboard stop) while

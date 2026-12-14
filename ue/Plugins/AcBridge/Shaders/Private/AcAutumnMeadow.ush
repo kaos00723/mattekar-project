@@ -4,6 +4,7 @@
 #ifdef __cplusplus
 #include "AcSpringMeadow.ush"
 #else
+#include "/Plugin/AcBridge/Private/AcAutumnLight.ush"
 #include "/Plugin/AcBridge/Private/AcSpringMeadow.ush"
 #endif
 
@@ -35,7 +36,9 @@ float3 AcAutumnMeadowColor(float3 Surface, float Stage, float Patch)
 	float Dry = saturate(0.61 + 0.18 * Stage + 2.45 * Patch);
 	float3 Olive = lerp(Surface, Light * float3(1.03, 1.04, 0.46), 0.38);
 	float3 Straw = lerp(float3(1.69, 1.03, 0.42), float3(1.62, 0.93, 0.47), Stage);
-	return lerp(Olive, lerp(Light, sqrt(Light), 0.08) * Straw, Dry);
+	float3 Sunlit = lerp(Light, sqrt(Light), 0.08) * Straw;
+	float3 Shade = Light * lerp(1.0, Straw, 0.44);
+	return lerp(Olive, lerp(Sunlit, Shade, 1.0 - AcAutumnDaylight()), Dry);
 }
 
 // AcAutumnGround::WoodlandColumns supplies one landblock, west to east.
@@ -76,6 +79,7 @@ float3 AcAutumnBladeColor(float3 Grass, float Stage, float Patch, float Tip, flo
 	float Dry = smoothstep(-0.10, 0.08, Patch + 0.06 * Stage);
 	float Light = saturate(dot(Grass, float3(0.2126, 0.7152, 0.0722)));
 	float3 Oat = lerp(Light, sqrt(Light), 0.52) * float3(2.68, 1.98, 0.86);
+	Oat = lerp(Oat, Light * float3(1.42, 1.22, 0.94), 1.0 - AcAutumnDaylight());
 	float3 Blade = lerp(Grass, Body, smoothstep(0.02, 0.42, Tip) * lerp(0.28, 1.0, Dry));
 	float3 Meadow = lerp(Blade, Oat, smoothstep(0.49, 0.96, Tip) * lerp(0.04, 0.91, Dry));
 	float3 Wood = lerp(Grass, Light * float3(0.66, 1.16, 0.38), 0.32);

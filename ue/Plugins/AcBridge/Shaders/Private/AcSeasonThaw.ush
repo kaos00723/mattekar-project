@@ -33,17 +33,78 @@ float AcThawNoise(FWSVector2 PositionCm, float CellCm, float2 Axis, float2 Phase
 		lerp(AcThawGradient(C + Y, F - Y), AcThawGradient(C + 1.0, F - 1.0), Fade.x), Fade.y);
 }
 
-// The settled cover's wind breakup (#8000): scoured knolls at ~11 m, smaller patches and a ragged edge, about 0.5
-// on average with the spread the old value noise had. Rotated gradient octaves (AcThawNoise, 37 degrees apart, each
-// with its own phase) and a warp of the finest by the broader two keep the patches organic, never the boxy,
-// axis-aligned lobes of grid value noise.
+// The settled cover's wind breakup (#8000, #8263, #8264): scoured knolls at ~11 m, smaller patches and a ragged edge,
+// centred at 0.5 with enough variance that (N - 0.5) * 2.2 + 0.5 reaches solid white patch interiors and clean bare
+// pockets on marsh/dirt while the 110 cm and 34 cm octaves break up coarse crests without flat plateaus.
 float AcSeasonWindField(FWSVector2 PositionCm)
 {
 	float Broad = AcThawNoise(PositionCm, 1100.0, float2(0.945519, 0.325568), float2(3.1, -6.2));
 	float Medium = AcThawNoise(PositionCm, 370.0, float2(0.559193, 0.829038), float2(-4.7, 12.9));
 	FWSVector2 Bent = WSAdd(PositionCm, WSPromote(float2(Broad, Medium) * 160.0));
 	float Small = AcThawNoise(Bent, 110.0, float2(-0.052336, 0.998630), float2(9.4, 2.6));
-	return 0.5 + 0.55 * Broad + 0.30 * Medium + 0.15 * Small;
+	float Fine = AcThawNoise(Bent, 34.0, float2(-0.642788, 0.766044), float2(-7.8, 15.3));
+	return 0.5 + 0.32 * Broad + 0.21 * Medium + 0.13 * Small + 0.07 * Fine;
+}
+
+// #8264: smooth world-space meander (in control texels, +-1.35 texels = +-2.0 m) to break up
+// straight 24 m AC terrain-cell boundaries when sampling winter snow affinity.
+float2 AcSeasonSeamWarpTexels(FWSVector2 PositionCm)
+{
+	float Wx = AcThawNoise(PositionCm, 1450.0, float2(0.939693, 0.342020), float2(11.3, -4.7))
+		+ 0.45 * AcThawNoise(PositionCm, 520.0, float2(0.422618, 0.906308), float2(-8.2, 19.1));
+	float Wy = AcThawNoise(PositionCm, 1450.0, float2(-0.342020, 0.939693), float2(-14.6, 8.9))
+		+ 0.45 * AcThawNoise(PositionCm, 520.0, float2(-0.906308, 0.422618), float2(6.5, -13.4));
+	return clamp(float2(Wx, Wy) * 1.45, float2(-1.35, -1.35), float2(1.35, 1.35));
+}
+
+float AcSeasonSampleAffinityBilinear(Texture2D Types, Texture2D RoadMap, float2 Pos, int2 Hi)
+{
+	float2 F = floor(Pos);
+	float2 T = saturate(Pos - F);
+	int2 I0 = int2(F);
+	float Sum = 0.0;
+	[unroll] for (int Y = 0; Y < 2; ++Y)
+	{
+		[unroll] for (int X = 0; X < 2; ++X)
+		{
+			int2 C = clamp(I0 + int2(X, Y), int2(0, 0), Hi);
+			float2 Id = floor(Types.Load(int3(C, 0)).rg * 255.0 + 0.5);
+			float Share = saturate(RoadMap.Load(int3(C, 0)).r);
+			float W = (X == 1 ? T.x : 1.0 - T.x) * (Y == 1 ? T.y : 1.0 - T.y);
+			Sum += AcSeasonTypeAffinity(Id.x, Id.y, Share) * W;
+		}
+	}
+	return Sum;
+}
+
+// #8264: spatially blurred and wind-warped Winter terrain affinity across ~4-6 m so snow drifts
+// organically across sand/grass, rock/grass, and olthoi/grass seams instead of stopping on
+// straight 24 m cell lines. Uniform blocks (1x1) return immediately, and WaterMask keeps snow
+// off water and underwater banks. Max tap reach (1.35 warp + 1.70 ring + 0.5 bilinear = 3.55
+// texels) fits inside AcWorldStreamerTerrain's 4-texel neighbor gutter so landblock edges match.
+float AcSeasonBlurredWinterAffinity(Texture2D Types, Texture2D RoadMap, float2 RoadUV,
+	FWSVector2 PositionCm, float FallbackAffinity, float WaterMask)
+{
+	if (WaterMask <= 0.0)
+	{
+		return 0.0;
+	}
+	uint SizeX, SizeY;
+	Types.GetDimensions(SizeX, SizeY);
+	if (SizeX <= 1 || SizeY <= 1)
+	{
+		return FallbackAffinity * WaterMask;
+	}
+	int2 Hi = int2((int)SizeX - 1, (int)SizeY - 1);
+	float2 BasePos = RoadUV * float2(SizeX, SizeY) - 0.5 + AcSeasonSeamWarpTexels(PositionCm);
+	const float2 D0 = float2(1.42, 0.94);
+	const float2 D1 = float2(-0.94, 1.42);
+	float Sum = 0.28 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos, Hi)
+		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos + D0, Hi)
+		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos - D0, Hi)
+		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos + D1, Hi)
+		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos - D1, Hi);
+	return saturate(Sum) * WaterMask;
 }
 
 // Shared multiplier for ground and raised snow after local shelter. All lengths
@@ -63,7 +124,7 @@ float AcSeasonThawRetention(FWSVector2 PositionCm, float SiteScale, float ViewDe
 	FWSVector2 Rim = WSAdd(Bent, WSPromote(float2(Small, Detail) * 12.0));
 	float Fleck = AcThawNoise(Rim, 8.0, float2(-0.974370, 0.224951), float2(-11.9, 6.3));
 	float Near = 1.0 - smoothstep(1800.0, 4800.0, ViewDepthCm);
-	float Patch = 0.5 + 0.40 * Broad + 0.28 * Medium + 0.19 * Small + 0.12 * Detail + 0.065 * Near * Fleck;
+	float Patch = 0.5 + 0.38 * Broad + 0.26 * Medium + 0.16 * Small + 0.07 * Detail + 0.03 * Near * Fleck;
 	return AcSeasonPatchRetention(SiteScale, Patch);
 }
 

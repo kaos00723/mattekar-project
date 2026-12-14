@@ -69,7 +69,7 @@ void UAcSpringPetalDomain::GatherLeafHosts(const UWorld& World, const FVector& C
 		for (int32 Y = FMath::Max(0, FMath::FloorToInt32((-Absolute.Y - Range) / Block)); Y <= EndY; ++Y)
 		{
 			const uint32 Word = (X << 8) | Y;
-			if (!Streamer->UsesDatOutdoors(Word))
+			if (!Streamer->UsesDatOutdoors(Word) && !Streamer->IsWinterClimateProtected(Word))
 			{
 				Streamer->VisitAutumnCrowns(Word, Search,
 					[this, &Search](UStaticMeshComponent& Tree, const FTransform& Transform, int32 Instance)
@@ -121,7 +121,7 @@ void UAcSpringPetalDomain::DrawLeaves()
 {
 	using namespace AcSpringPetals;
 	const TConstArrayView<FPetal> Leaves = Simulation.GetPetals();
-	if (Leaves.IsEmpty())
+	if (Leaves.IsEmpty() && FloatingLeaves.IsEmpty())
 	{
 		LeafMesh->SetVisibility(false);
 		return;
@@ -134,23 +134,45 @@ void UAcSpringPetalDomain::DrawLeaves()
 
 	// One fixed section. Collapse unused cards to the first leaf instead of
 	// rebuilding topology as each leaf lands. UV1 selects the cutout used in the litter.
-	constexpr int32 Capacity = MaxFallingLeaves + MaxRestingLeaves;
+	const int32 Capacity = MaxFallingLeaves + MaxRestingLeaves + (FloatingLeaves.IsEmpty() ? 0 : MaxFloatingLeaves);
+	const bool bBuild = LeafMesh->GetNumSections() == 0 || LeafPositions.Num() != Capacity * 6;
 	const FVector Origin = LeafMesh->GetComponentLocation();
-	LeafPositions.Init(Leaves[0].Location - Origin, Capacity * 6);
+	const FVector AbsoluteOrigin = Origin + FVector(LeafMesh->GetWorld()->OriginLocation);
+	const FVector First = Leaves.IsEmpty() ? FloatingLeaves[0].Centre - AbsoluteOrigin : Leaves[0].Location - Origin;
+	LeafPositions.Init(First, Capacity * 6);
 	LeafNormals.Init(FVector::UpVector, Capacity * 6);
 	LeafColors.SetNumZeroed(Capacity * 6);
 	LeafTangents.SetNum(Capacity * 6);
 	int32 Vertex = 0;
+	auto AddCard = [&](const FVector& Location, const FQuat& Rotation, float Length, float Curl, float Tilt, FColor Pigment)
+	{
+		const FVector Across = Rotation.GetAxisX();
+		const FVector Along = Rotation.GetAxisY();
+		const FVector Up = Rotation.GetAxisZ();
+		const float Width = Length * 0.65f;
+		for (int32 Row = 0; Row < 2; ++Row)
+		{
+			for (int32 Column = -1; Column <= 1; ++Column)
+			{
+				LeafPositions[Vertex] = Location + Along * ((Row - 0.5f) * Length) +
+					Across * (Column * 0.5f * Width) + Up * (Column ? Curl : 0.0f);
+				LeafNormals[Vertex] = (Up - Across * (Column * Tilt)).GetSafeNormal();
+				LeafTangents[Vertex] = FProcMeshTangent(Across, false);
+				LeafColors[Vertex++] = Pigment;
+			}
+		}
+	};
 	for (const FPetal& Leaf : Leaves)
 	{
+		if (Vertex + 6 > LeafPositions.Num())
+		{
+			break;
+		}
 		const float Flutter = FMath::Sin(Leaf.Phase + Leaf.SpinRadians * 2.3f);
 		const FQuat Heading(FVector::UpVector, Leaf.SwingHeading + 0.32f * FMath::Sin(Leaf.SpinRadians));
 		const FQuat Rotation = Leaf.bResting ? Heading : Heading *
 			FQuat(FVector::RightVector, -0.94f * Leaf.Swing(Leaf.Age)) *
 			FQuat(FVector::ForwardVector, 0.55f * Flutter + 0.28f * FMath::Sin(Leaf.Phase));
-		const FVector Across = Rotation.GetAxisX();
-		const FVector Along = Rotation.GetAxisY();
-		const FVector Up = Rotation.GetAxisZ();
 		// Each release eases away separately when leaving Autumn, before the
 		// common material masks the whole batch at the bottom of the fade.
 		const float FadeEnd = 0.32f + 0.14f * FMath::Sin(Leaf.Phase);
@@ -161,19 +183,25 @@ void UAcSpringPetalDomain::DrawLeaves()
 		const bool bGold = AcAutumnIsGold(Leaf.LeafTurn.GetValue());
 		const FLinearColor Color = bGold ? FLinearColor(0.82f, 0.39f, 0.034f) : FLinearColor(0.59f, 0.13f, 0.024f);
 		const FColor Pigment = (Color * (0.77f + 0.21f * FMath::Sin(Leaf.Phase))).ToFColor(false);
-		for (int32 Row = 0; Row < 2; ++Row)
-		{
-			for (int32 Column = -1; Column <= 1; ++Column)
-			{
-				LeafPositions[Vertex] = Leaf.Location - Origin + Along * ((Row - 0.5f) * Length) +
-					Across * (Column * 0.5f * Width) + Up * (Column ? Curl : 0.0f);
-				LeafNormals[Vertex] = (Up - Across * (Column * 0.28f)).GetSafeNormal();
-				LeafTangents[Vertex] = FProcMeshTangent(Across, false);
-				LeafColors[Vertex++] = Pigment;
-			}
-		}
+		AddCard(Leaf.Location - Origin, Rotation, Length, Curl, 0.28f, Pigment);
 	}
-	if (LeafMesh->GetNumSections() == 0)
+	const double Time = LeafMesh->GetWorld()->GetTimeSeconds();
+	for (const FFloatingLeaf& Leaf : FloatingLeaves)
+	{
+		if (Vertex + 6 > LeafPositions.Num())
+		{
+			break;
+		}
+		// A slow eddy carries each knot together. Individual blades turn at
+		// different rates without ever travelling beyond the sampled water.
+		const double Phase = Leaf.Phase + Time * 0.21;
+		const double Turn = Leaf.Heading + 0.35 * FMath::Sin(Phase + Leaf.Heading);
+		const FVector Drift(26.0 * FMath::Cos(Phase), 17.0 * FMath::Sin(Phase), 0.0);
+		const float Length = Leaf.Length * FMath::SmoothStep(0.05f, 0.36f, Season->GetAutumnWeight());
+		AddCard(Leaf.Centre - AbsoluteOrigin + Drift, FQuat(FVector::UpVector, Turn), Length,
+			Length * 0.046f, 0.15f, Leaf.Pigment);
+	}
+	if (bBuild)
 	{
 		TArray<int32> Indices;
 		TArray<FVector2D> Coordinates;

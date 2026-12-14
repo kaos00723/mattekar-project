@@ -67,15 +67,17 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// A still camera re-checks one slice a tick: a component's bounds still grow after it is tracked
 	// (staging adds its instances afterwards), so every component is revisited within the slice count.
 	const float EngineScale = AcVegetationWind::EngineDistanceScale();
+	const bool bWinterPoseActive = Season && Season->GetWinterWeight() > 0.0f;
 	const bool bFullPass = FVector::DistSquared(Camera, LastPassCamera) >= FMath::Square(100.0) ||
 		GroundCoverRadius != LastPassGroundCoverRadius || TreeRadius != LastPassTreeRadius ||
-		EngineScale != LastPassEngineScale;
+		EngineScale != LastPassEngineScale || bWinterPoseActive != bLastPassWinterPose;
 	if (bFullPass)
 	{
 		LastPassCamera = Camera;
 		LastPassEngineScale = EngineScale;
 		LastPassGroundCoverRadius = GroundCoverRadius;
 		LastPassTreeRadius = TreeRadius;
+		bLastPassWinterPose = bWinterPoseActive;
 	}
 	// A passing spell's wake must show wherever the camera stands, so while one reaches a component its radius is
 	// raised to take in the wake's stretch (AcVegetationWind::WakeRadiusCm), and dropped back the tick after. Not
@@ -148,6 +150,7 @@ void UAcVegetationWindDomain::OnBridgeLost()
 	LeafyTrees.Reset();
 	WakeRaised.Reset();
 	LastPassTreeRadius = -1.0f;
+	bLastPassWinterPose = false;
 }
 
 static int32 FindWinterWindIndex(const UStaticMeshComponent& Mesh)
@@ -292,13 +295,14 @@ void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& E
 void UAcVegetationWindDomain::Track(UStaticMeshComponent& Mesh, const FTracked& Entry)
 {
 	FTracked& Stored = Tracked.Add(&Mesh, Entry);
+	Stored.bKeepRigidShadows = Mesh.ShadowCacheInvalidationBehavior == EShadowCacheInvalidationBehavior::Rigid;
 	// A new proxy already draws the current season, so a caster tracked mid-sweep needs no refresh of its own.
 	Stored.Slice = NextSlice++ % AcVegetationWind::ShadowRefreshSlices;
 	// Resolve now so a newly streamed block never draws one frame of far-away wind.
 	FVector Camera{FVector::ZeroVector};
 	if (FindCameraLocation(Mesh.GetWorld(), Camera))
 	{
-		Apply(Mesh, Entry, Camera, AcVegetationWind::GroundCoverRadiusCm(), AcVegetationWind::TreeRadiusCm());
+		Apply(Mesh, Stored, Camera, AcVegetationWind::GroundCoverRadiusCm(), AcVegetationWind::TreeRadiusCm());
 	}
 }
 
@@ -306,19 +310,43 @@ void UAcVegetationWindDomain::Apply(UStaticMeshComponent& Mesh, const FTracked& 
 	const FVector& Camera, float GroundCoverRadius, float TreeRadius) const
 {
 	const bool bWinterPose = Entry.WinterWindIndex != INDEX_NONE && Season && Season->GetWinterWeight() > 0.0f;
+	const double DistanceCm = FMath::Sqrt(Mesh.Bounds.GetBox().ComputeSquaredDistanceToPoint(Camera));
+	const bool bSwaying = Mesh.bEvaluateWorldPositionOffset && Mesh.bWorldPositionOffsetWritesVelocity;
+	const auto ApplyStaticPoseState = [&Mesh, &Entry](const AcVegetationWind::FSetting& Setting)
+	{
+		const bool bStaticPose = Setting.bEvaluate && !Setting.bWritesVelocity;
+		const bool bTargetVelocity = !bStaticPose;
+		const EShadowCacheInvalidationBehavior TargetInvalidation = (Entry.bKeepRigidShadows || bStaticPose)
+			? EShadowCacheInvalidationBehavior::Rigid
+			: EShadowCacheInvalidationBehavior::Auto;
+		bool bRenderStateDirty = false;
+		if (Mesh.bWorldPositionOffsetWritesVelocity != bTargetVelocity)
+		{
+			Mesh.bWorldPositionOffsetWritesVelocity = bTargetVelocity;
+			bRenderStateDirty = true;
+		}
+		if (Mesh.ShadowCacheInvalidationBehavior != TargetInvalidation)
+		{
+			Mesh.ShadowCacheInvalidationBehavior = TargetInvalidation;
+			bRenderStateDirty = true;
+		}
+		if (bRenderStateDirty)
+		{
+			Mesh.MarkRenderStateDirty();
+		}
+	};
 	if (Entry.RegionalCutoffCm > 0)
 	{
 		const AcVegetationWind::FSetting Regional = AcVegetationWind::ResolveRegional(
-			Entry.RegionalCutoffCm, AcVegetationWind::EngineDistanceScale(), bWinterPose);
+			Entry.RegionalCutoffCm, AcVegetationWind::EngineDistanceScale(), bWinterPose, DistanceCm, bSwaying);
 		Mesh.SetCustomPrimitiveDataFloat(Entry.WinterWindIndex, Regional.WinterWindRadiusCm);
 		Mesh.SetWorldPositionOffsetDisableDistance(Regional.DisableDistanceCm);
+		ApplyStaticPoseState(Regional);
 		return;
 	}
-	const double DistanceCm = FMath::Sqrt(Mesh.Bounds.GetBox().ComputeSquaredDistanceToPoint(Camera));
 	const AcVegetationWind::FSetting Setting = AcVegetationWind::Resolve(
 		Entry.bTree ? AcVegetationWind::EClass::Tree : AcVegetationWind::EClass::GroundCover,
-		Entry.bVisibleMotion, TreeRadius, GroundCoverRadius, DistanceCm,
-		Mesh.bEvaluateWorldPositionOffset, bWinterPose);
+		Entry.bVisibleMotion, TreeRadius, GroundCoverRadius, DistanceCm, bSwaying, bWinterPose);
 	if (Entry.WinterWindIndex != INDEX_NONE)
 	{
 		Mesh.SetCustomPrimitiveDataFloat(Entry.WinterWindIndex, Setting.WinterWindRadiusCm);
@@ -328,6 +356,7 @@ void UAcVegetationWindDomain::Apply(UStaticMeshComponent& Mesh, const FTracked& 
 	Mesh.SetWorldPositionOffsetDisableDistance(
 		AcVegetationWind::EngineDisableDistance(Setting.DisableDistanceCm, AcVegetationWind::EngineDistanceScale()));
 	Mesh.SetEvaluateWorldPositionOffset(Setting.bEvaluate);
+	ApplyStaticPoseState(Setting);
 }
 
 bool AcVegetationWind::FSeasonShadowRefresh::Advance(float Weight)

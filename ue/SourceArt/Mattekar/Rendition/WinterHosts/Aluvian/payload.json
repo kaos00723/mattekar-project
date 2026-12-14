@@ -1,0 +1,12 @@
+{
+  "source": "source/assets/winter-hosts/aluvian.py",
+  "spdx_license": "MIT",
+  "revision": 1,
+  "files": {
+    "SmithSwag.mesh.json": "eda9be5c8f61f0fb85da3e8d2c4f11cf5712b45c71cedf05ba11acb5eb146fba",
+    "SmithWreath.mesh.json": "e4dc74259123191a83ad22305afe1cc39472ca56f1eedd9557c3e99b31571229",
+    "VelvetBow.mesh.json": "1ed4d261c44b5e53fa0d21a29ff5cdbee6bd4feb62ed1c68b9e583cdabc1e047",
+    "SmithLamp.mesh.json": "71815e020d7fa8a8baa65f0945c3b1fd6dff23d4f73d2caab837c0d3e9ff8097",
+    "InnBracket.mesh.json": "62d18174f3338f7fc0f2ea83af2082192fab977f04183d3ab4f22696cdc3d725"
+  }
+}

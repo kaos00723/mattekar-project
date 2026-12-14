@@ -9,6 +9,7 @@
 #include "AcHoltburgDetailMesh.h"
 #include "AcTerrainGroundCoverage.h"
 #include "AcTownWearArtifact.h"
+#include "AcVegetationWind.h"
 #include "AcWinterDriftMesh.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerTurfDials.h"
@@ -36,8 +37,19 @@ struct FAcSeasonDriftResult
 };
 
 static constexpr int32 DriftTriangleBudget = 96000;
+static constexpr int32 LowWinterDriftTriangleBudget = 42000;
 static constexpr double DriftRadius = 6600.0;
 static constexpr double DriftRetainRadius = 8000.0;
+
+static bool IsLowWinterDriftDetail(bool bAutumn)
+{
+	return !bAutumn && AcVegetationWind::EngineDistanceScale() < 0.5f;
+}
+
+static int32 ActiveDriftTriangleBudget(bool bAutumn)
+{
+	return IsLowWinterDriftDetail(bAutumn) ? LowWinterDriftTriangleBudget : DriftTriangleBudget;
+}
 
 void UAcSeasonDrifts::RegisterFixture(AActor& Fixture)
 {
@@ -65,7 +77,50 @@ void UAcSeasonDrifts::RegisterFixture(AActor& Fixture)
 			{
 				Mesh->DestroyComponent();
 			}
-			Triangles -= It.Value().Triangles;
+			if (It.Value().Triangles > 0)
+			{
+				Triangles -= It.Value().Triangles;
+				bBudgetFreed = true;
+			}
+			It.RemoveCurrent();
+		}
+	}
+}
+
+void UAcSeasonDrifts::NotifyEnvCellBuilt(AActor& Shell)
+{
+	if (bAutumn)
+	{
+		return;
+	}
+	const USceneComponent* Root = Shell.GetRootComponent();
+	if (!Root)
+	{
+		return;
+	}
+	const FBox ShellBox = Root->Bounds.GetBox().ExpandBy(100.0);
+	constexpr double Size = AcWinterDriftMesh::CellCm;
+	for (auto It = Cells.CreateIterator(); It; ++It)
+	{
+		const AActor* Terrain = It.Value().Terrain.Get();
+		if (!Terrain)
+		{
+			continue;
+		}
+		const FVector Origin = Terrain->GetActorLocation() +
+			FVector((It.Key().X % 8) * Size, -(It.Key().Y % 8) * Size, 0.0);
+		const FBox CellBox(Origin + FVector(0.0, -Size, -100000.0), Origin + FVector(Size, 0.0, 100000.0));
+		if (CellBox.IntersectXY(ShellBox))
+		{
+			if (UStaticMeshComponent* Mesh = It.Value().Mesh.Get())
+			{
+				Mesh->DestroyComponent();
+			}
+			if (It.Value().Triangles > 0)
+			{
+				Triangles -= It.Value().Triangles;
+				bBudgetFreed = true;
+			}
 			It.RemoveCurrent();
 		}
 	}
@@ -82,6 +137,7 @@ void UAcSeasonDrifts::Reset()
 	}
 	Cells.Reset();
 	Triangles = 0;
+	bBudgetFreed = false;
 }
 
 static uint32 DriftBlock(FIntPoint Key)
@@ -116,13 +172,17 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 	if (bAutumn && !Leaves)
 	{
 		const FSoftObjectPath Path(AcSeasonAssets::AutumnLeaves);
-		if (!LeafLoad.IsRequested())
+		Leaves = Cast<UMaterialInterface>(Path.ResolveObject());
+		if (!Leaves)
 		{
-			LeafLoad.Request({Path});
-		}
-		if (LeafLoad.IsComplete())
-		{
-			Leaves = Cast<UMaterialInterface>(Path.ResolveObject());
+			if (!LeafLoad.IsRequested())
+			{
+				LeafLoad.Request({Path});
+			}
+			if (LeafLoad.IsComplete())
+			{
+				Leaves = Cast<UMaterialInterface>(Path.ResolveObject());
+			}
 		}
 	}
 	if (bWinter && !bTriedMaterial)
@@ -158,28 +218,84 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 	};
 	const bool bCheckSources = bAutumn && ResidencyRevision != Streamer.GetResidencyRevision();
 	ResidencyRevision = Streamer.GetResidencyRevision();
+	const bool bLowWinterDetail = IsLowWinterDriftDetail(bAutumn);
+	const double ActiveRadius = bAutumn ? 5000.0 : (bLowWinterDetail ? 4200.0 : DriftRadius);
+	const double ActiveRetainRadius = bAutumn ? 5900.0 : (bLowWinterDetail ? 5400.0 : DriftRetainRadius);
+	const int32 ActiveBudget = ActiveDriftTriangleBudget(bAutumn);
+	const bool bBudgetGrew = ActiveBudget > LastActiveBudget;
+	LastActiveBudget = ActiveBudget;
+	if (bBudgetGrew)
+	{
+		bBudgetFreed = true;
+	}
 	for (auto It = Cells.CreateIterator(); It; ++It)
 	{
 		const FCell& Cell = It.Value();
 		if (!Cell.Terrain.IsValid() || Streamer.TerrainActors.FindRef(DriftBlock(It.Key())) != Cell.Terrain ||
 			(bCheckSources && Cell.LeafSources != LeafSourceMask(Streamer, It.Key())) ||
-			DistanceSquared(It.Key()) > FMath::Square(bAutumn ? 5900.0 : DriftRetainRadius))
+			DistanceSquared(It.Key()) > FMath::Square(ActiveRetainRadius))
 		{
 			if (UStaticMeshComponent* Mesh = Cell.Mesh.Get())
 			{
 				Mesh->DestroyComponent();
 			}
-			Triangles -= Cell.Triangles;
+			if (Cell.Triangles > 0)
+			{
+				Triangles -= Cell.Triangles;
+				bBudgetFreed = true;
+			}
 			It.RemoveCurrent();
 		}
 	}
-	if (InFlight >= 2 || Triangles >= DriftTriangleBudget)
+	// On a High-to-Low switch, trim the farthest resident cells until within the active budget.
+	while (Triangles > ActiveBudget)
+	{
+		FIntPoint Farthest = FIntPoint::ZeroValue;
+		double MaxDistance = -1.0;
+		for (const TPair<FIntPoint, FCell>& Pair : Cells)
+		{
+			if (Pair.Value.Triangles <= 0)
+			{
+				continue;
+			}
+			const double Distance = DistanceSquared(Pair.Key);
+			if (Distance > MaxDistance)
+			{
+				MaxDistance = Distance;
+				Farthest = Pair.Key;
+			}
+		}
+		if (MaxDistance < 0.0)
+		{
+			break;
+		}
+		FCell& Drop = Cells.FindChecked(Farthest);
+		if (UStaticMeshComponent* Mesh = Drop.Mesh.Get())
+		{
+			Mesh->DestroyComponent();
+		}
+		Triangles -= Drop.Triangles;
+		bBudgetFreed = true;
+		Cells.Remove(Farthest);
+	}
+	if (bBudgetFreed)
+	{
+		bBudgetFreed = false;
+		for (auto It = Cells.CreateIterator(); It; ++It)
+		{
+			if (It.Value().bBudgetDeferred)
+			{
+				It.RemoveCurrent();
+			}
+		}
+	}
+	if (InFlight >= 2 || Triangles >= ActiveBudget)
 	{
 		return;
 	}
 	const FIntPoint Center(FMath::FloorToInt(Position.X / Size), FMath::FloorToInt(Position.Y / Size));
 	// The last leaves fade at 32 m. Include the cell half-diagonal.
-	double Nearest = FMath::Square(bAutumn ? 5000.0 : DriftRadius);
+	double Nearest = FMath::Square(ActiveRadius);
 	FIntPoint Best = FIntPoint::ZeroValue;
 	AActor* Terrain = nullptr;
 	for (int32 X = Center.X - 3; X <= Center.X + 3; ++X)
@@ -361,32 +477,79 @@ void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 		}
 		return;
 	}
-	// Sample the same terrain control grid used for surface weather (roads,
-	// coverage and regional snow exemptions), once per patch at control density.
-	bool bCovered = false;
-	for (int32 I = 0; I <= ControlSide; ++I)
+	// Sample the same terrain control grid used for surface weather (roads, coverage and regional
+	// snow exemptions), plus a SeamMargin border (crossing landblock edges where needed) so the
+	// opaque 3D drift shell tapers below the ground before any terrain-type seam (#8264).
+	constexpr int32 GridSide = ControlSide + 1 + 2 * SeamMargin;
+	TArray<uint8> FullCoverGrid;
+	FullCoverGrid.SetNumZeroed(GridSide * GridSide);
+	uint8 CellType[ControlSide + 1][ControlSide + 1]{};
+	float CellCover[ControlSide + 1][ControlSide + 1]{};
+	float CellRoad[ControlSide + 1][ControlSide + 1]{};
+	bool CellValid[ControlSide + 1][ControlSide + 1]{};
+	const double CellOriginXM = static_cast<double>(Key.X) * 24.0;
+	const double CellOriginYM = static_cast<double>(Key.Y) * 24.0;
+	for (int32 J = -SeamMargin; J <= ControlSide + SeamMargin; ++J)
 	{
-		for (int32 J = 0; J <= ControlSide; ++J)
+		for (int32 I = -SeamMargin; I <= ControlSide + SeamMargin; ++I)
 		{
-			const float U = static_cast<float>(I) / ControlSide;
-			const float V = static_cast<float>(J) / ControlSide;
-			const FVector Position(FMath::Min((X + U) * 24.0f, 191.99f),
-				FMath::Min((Y + V) * 24.0f, 191.99f), Patch.Ground(U, V) * 0.01f);
+			const double SampleXM = CellOriginXM + (static_cast<double>(I) / ControlSide) * 24.0;
+			const double SampleYM = CellOriginYM + (static_cast<double>(J) / ControlSide) * 24.0;
+			const int32 SampleLbX = FMath::Clamp(FMath::FloorToInt(SampleXM / 192.0), 0, 255);
+			const int32 SampleLbY = FMath::Clamp(FMath::FloorToInt(SampleYM / 192.0), 0, 255);
+			const uint32 SampleWord = (static_cast<uint32>(SampleLbX) << 8) | static_cast<uint32>(SampleLbY);
+			const float LocalX = FMath::Clamp(static_cast<float>(SampleXM - SampleLbX * 192.0), 0.0f, 191.99f);
+			const float LocalY = FMath::Clamp(static_cast<float>(SampleYM - SampleLbY * 192.0), 0.0f, 191.99f);
+			const float U = FMath::Clamp(static_cast<float>(I) / ControlSide, 0.0f, 1.0f);
+			const float V = FMath::Clamp(static_cast<float>(J) / ControlSide, 0.0f, 1.0f);
+			const FVector Position(LocalX, LocalY, Patch.Ground(U, V) * 0.01f);
 			float Climate = 0.0f;
 			float Cover = 0.0f;
 			float Road = 0.0f;
 			float WeatherExposure = 0.0f;
 			uint8 Type = 0;
-			// The weather probe also reports permanent ice and snow. Only
-			// terrain with seasonal affinity should gain a new shell.
-			if (Streamer.TrySampleEnvironmentSurface(Word, Position, -1.0f, Climate, Cover, WeatherExposure, Road, Type) &&
+			// The weather probe also reports permanent ice and snow. Only terrain with seasonal
+			// full cover should carry the opaque 3D drift shell; partial-cover terrain and seams
+			// are shaded by the terrain splat's soft blurred snow.
+			const bool bSampled = Streamer.TrySampleEnvironmentSurface(
+				SampleWord, Position, -1.0f, Climate, Cover, WeatherExposure, Road, Type);
+			if (bSampled && AcSeasonTerrainCover::Winter(Type) >= 0.99f && Cover >= 0.78f)
+			{
+				FullCoverGrid[(I + SeamMargin) + (J + SeamMargin) * GridSide] = 1;
+			}
+			if (I >= 0 && I <= ControlSide && J >= 0 && J <= ControlSide && bSampled &&
 				AcSeasonTerrainCover::Winter(Type) > 0.0f)
 			{
-				Patch.GroundType[I][J] = Type;
-				Patch.Load[I][J] = Streamer.SampleWinterLoad(Word, Position) *
-					FMath::SmoothStep(0.28f, 0.78f, Cover) * (1.0f - FMath::SmoothStep(0.12f, 0.52f, Road));
-				bCovered |= Patch.Load[I][J] > 0.0f;
+				CellType[I][J] = Type;
+				CellCover[I][J] = Cover;
+				CellRoad[I][J] = Road;
+				CellValid[I][J] = true;
 			}
+		}
+	}
+	bool bCovered = false;
+	for (int32 I = 0; I <= ControlSide; ++I)
+	{
+		for (int32 J = 0; J <= ControlSide; ++J)
+		{
+			if (!CellValid[I][J])
+			{
+				continue;
+			}
+			const float Seam = SeamMarginFactor(FullCoverGrid, GridSide, I, J);
+			if (Seam <= 0.0f)
+			{
+				continue;
+			}
+			const float U = static_cast<float>(I) / ControlSide;
+			const float V = static_cast<float>(J) / ControlSide;
+			const FVector Position(FMath::Min((X + U) * 24.0f, 191.99f),
+				FMath::Min((Y + V) * 24.0f, 191.99f), Patch.Ground(U, V) * 0.01f);
+			Patch.GroundType[I][J] = CellType[I][J];
+			Patch.Load[I][J] = Streamer.SampleWinterLoad(Word, Position) * Seam *
+				FMath::SmoothStep(0.28f, 0.78f, CellCover[I][J]) *
+				(1.0f - FMath::SmoothStep(0.12f, 0.52f, CellRoad[I][J]));
+			bCovered |= Patch.Load[I][J] > 0.0f;
 		}
 	}
 	if (!bCovered)
@@ -432,6 +595,83 @@ void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 	if (Patch.Banks.IsEmpty() && !bRelief)
 	{
 		return;
+	}
+	// Gather ground-level and sunken realized building room footprints so drifts clip cleanly
+	// outside interior walls and never poke through wooden floor corners (#8228).
+	const double PatchGroundMin = Origin.Z + FMath::Min(
+		FMath::Min(Patch.Heights[0], Patch.Heights[1]), FMath::Min(Patch.Heights[2], Patch.Heights[3]));
+	const double PatchGroundMax = Origin.Z + FMath::Max(
+		FMath::Max(Patch.Heights[0], Patch.Heights[1]), FMath::Max(Patch.Heights[2], Patch.Heights[3]));
+	const FBox PatchBox(Origin + FVector(-40.0, -CellCm - 40.0, PatchGroundMin - 80.0),
+		Origin + FVector(CellCm + 40.0, 40.0, PatchGroundMax + 80.0));
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : Streamer.EnvCellActors)
+	{
+		const AActor* Shell = Streamer.FindEnvCellShellActor(Pair.Key);
+		const UStaticMeshComponent* Root = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
+		const UStaticMesh* Mesh = Root ? Root->GetStaticMesh() : nullptr;
+		if (!Mesh)
+		{
+			continue;
+		}
+		const FBox WorldBox = Root->Bounds.GetBox();
+		if (!WorldBox.IntersectXY(PatchBox) || WorldBox.Min.Z > PatchGroundMax + 80.0 ||
+			WorldBox.Max.Z < PatchGroundMin - 80.0)
+		{
+			continue;
+		}
+		const FBox Local = Mesh->GetBoundingBox();
+		const FTransform Transform = Root->GetComponentTransform();
+		auto Plan = [&](const FVector& LocalPoint) -> FVector2f
+		{
+			const FVector WorldPoint = Transform.TransformPosition(LocalPoint) - Origin;
+			return FVector2f(static_cast<float>(WorldPoint.X), static_cast<float>(-WorldPoint.Y));
+		};
+		const FVector LocalCenter = Local.GetCenter();
+		const FVector LocalExtent = Local.GetExtent();
+		const FVector2f Center = Plan(LocalCenter);
+		FVector2f AxisX = Plan(LocalCenter + FVector(LocalExtent.X, 0.0, 0.0)) - Center;
+		if (AxisX.SizeSquared() < 1.0f)
+		{
+			AxisX = Plan(LocalCenter + FVector(0.0, LocalExtent.Y, 0.0)) - Center;
+		}
+		if (AxisX.SizeSquared() < 1.0f)
+		{
+			continue;
+		}
+		AxisX.Normalize();
+		const FVector2f AxisY(-AxisX.Y, AxisX.X);
+		FVector2f MinProj(FLT_MAX, FLT_MAX);
+		FVector2f MaxProj(-FLT_MAX, -FLT_MAX);
+		FVector2f BoxMin(FLT_MAX, FLT_MAX);
+		FVector2f BoxMax(-FLT_MAX, -FLT_MAX);
+		for (int32 Corner = 0; Corner < 8; ++Corner)
+		{
+			const FVector LocalCorner(
+				(Corner & 1) ? Local.Max.X : Local.Min.X,
+				(Corner & 2) ? Local.Max.Y : Local.Min.Y,
+				(Corner & 4) ? Local.Max.Z : Local.Min.Z);
+			const FVector2f PlanPoint = Plan(LocalCorner);
+			const FVector2f Delta = PlanPoint - Center;
+			const float Px = Delta | AxisX;
+			const float Py = Delta | AxisY;
+			MinProj.X = FMath::Min(MinProj.X, Px);
+			MaxProj.X = FMath::Max(MaxProj.X, Px);
+			MinProj.Y = FMath::Min(MinProj.Y, Py);
+			MaxProj.Y = FMath::Max(MaxProj.Y, Py);
+			BoxMin = BoxMin.ComponentMin(PlanPoint);
+			BoxMax = BoxMax.ComponentMax(PlanPoint);
+		}
+		// Small wall-seam margin (4 cm) covers the 0.3 mm EnvCell depth nudge and plank/wall joints.
+		constexpr float WallSeamMarginCm = 4.0f;
+		const FVector2f MidProj = (MinProj + MaxProj) * 0.5f;
+		FInteriorBox Box;
+		Box.Center = Center + AxisX * MidProj.X + AxisY * MidProj.Y;
+		Box.AxisX = AxisX;
+		Box.AxisY = AxisY;
+		Box.HalfExtent = (MaxProj - MinProj) * 0.5f + FVector2f(WallSeamMarginCm, WallSeamMarginCm);
+		Box.Min = BoxMin - FVector2f(WallSeamMarginCm, WallSeamMarginCm);
+		Box.Max = BoxMax + FVector2f(WallSeamMarginCm, WallSeamMarginCm);
+		Patch.InteriorBoxes.Add(Box);
 	}
 	// The weather probe samples the raw summer canopy at grid corners. Take the
 	// same winter plane as the terrain once per patch, including bare-crown release.
@@ -509,9 +749,13 @@ void UAcSeasonDrifts::Finish(FIntPoint Key, uint64 Request, FAcSeasonDriftResult
 	FCell* Cell = Cells.Find(Key);
 	// A worker may finish after a toggle, teleport or terrain replacement.
 	UMaterialInterface* Surface = bAutumn ? Leaves.Get() : Material.Get();
-	if (!Cell || Cell->Request != Request || !Result.RenderData.IsValid() || !Surface ||
-		Triangles + Result.Triangles > DriftTriangleBudget)
+	if (!Cell || Cell->Request != Request || !Result.RenderData.IsValid() || !Surface)
 	{
+		return;
+	}
+	if (Triangles + Result.Triangles > ActiveDriftTriangleBudget(bAutumn))
+	{
+		Cell->bBudgetDeferred = true;
 		return;
 	}
 	AActor* Terrain = Cell->Terrain.Get();
@@ -534,6 +778,10 @@ void UAcSeasonDrifts::Finish(FIntPoint Key, uint64 Request, FAcSeasonDriftResult
 	// The terrain receives the same shadows. A second shadow caster a few
 	// centimetres above it leaves faceted self-shadows across the shallow rolls.
 	Component->SetCastShadow(false);
+	Component->bVisibleInRayTracing = false;
+	// Drift WPO holds thaw depth and underfoot compaction rather than per-frame motion.
+	Component->bWorldPositionOffsetWritesVelocity = false;
+	Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 	Component->SetCanEverAffectNavigation(false);
 	Component->SetAffectDistanceFieldLighting(false);
 	Component->SetAffectDynamicIndirectLighting(false);

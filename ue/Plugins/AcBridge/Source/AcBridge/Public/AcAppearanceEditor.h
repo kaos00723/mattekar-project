@@ -14,6 +14,7 @@
 
 class FAcPreWorldArtAppearance;
 class UAcUiButton;
+class UAcUiSlider;
 class UAcUiStepper;
 class UHorizontalBox;
 class UTextBlock;
@@ -36,6 +37,17 @@ struct FAcPreWorldCreationChoiceRow
 	int32 Index = 0;
 	bool bCanDecrease = false;
 	bool bCanIncrease = false;
+	/**
+	 * A number (an attribute, #8259) rather than a choice: NumericValue in NumericMinimum..NumericMaximum (what the
+	 * credits allow), shown on a slider over SliderMinimum..SliderMaximum beside a Numeric stepper the player may
+	 * type into or hold an arrow on, instead of the choice's Value.
+	 */
+	bool bNumeric = false;
+	int32 NumericValue = 0;
+	int32 NumericMinimum = 0;
+	int32 NumericMaximum = 0;
+	int32 SliderMinimum = 0;
+	int32 SliderMaximum = 0;
 };
 
 /**
@@ -50,7 +62,10 @@ struct FAcPreWorldAppearancePicker
 	bool bShadeStops = false;
 };
 
-/** A choice row's arrow asked to move Field (Index: the attribute or skill) by Direction (-1, +1). */
+/**
+ * A choice row's arrow asked to move Field (Index: the attribute or skill) by Direction (-1, +1); a number row
+ * (bNumeric) by how far its value moved (an arrow's 1, a typed value's or a slider drag's difference).
+ */
 DECLARE_DELEGATE_ThreeParams(FAcAppearanceEditorStepDelegate, EAcPreWorldCreationField, int32, int32);
 /** A choice's swatch was clicked: pick Value for Field. */
 DECLARE_DELEGATE_TwoParams(FAcAppearanceEditorChooseDelegate, EAcPreWorldCreationField, int32);
@@ -112,6 +127,11 @@ public:
 
 	/** The shown choice stepper whose arrow holds the keyboard, and which arrow (-1, +1); null when none. */
 	UAcUiStepper* FindFocusedStepper(int32& OutDirection) const;
+	/**
+	 * Show Value again on a number row (its stepper and slider) and measure its next change from it: the host
+	 * found nothing to spend, so what was typed or dragged goes back.
+	 */
+	void ShowNumber(EAcPreWorldCreationField Field, int32 Index, int32 Value);
 	/** The shown steppers, top to bottom. */
 	TArray<UAcUiStepper*> GetShownSteppers() const;
 	/** How many rows and pickers the panel holds now. */
@@ -130,6 +150,13 @@ private:
 	/** Paint each shown picker. */
 	void PaintPickers(const TMap<int32, FAcPreWorldAppearancePicker>& Pickers);
 	void HandleStep(UAcUiStepper& Stepper, int32 Direction);
+	/** A number row's value moved (an arrow, held or not, or a typed value): pass on by how much. */
+	void HandleNumberChanged(UAcUiStepper& Stepper, int32 Value);
+	/** A number row's slider moved (USlider's event names no slider: the one off its shown value moved). */
+	UFUNCTION()
+	void HandleSliderChanged(float Value);
+	/** Pass on a number row's move to Value, measured from what it showed. */
+	void RequestNumber(EAcPreWorldCreationField Field, int32 Index, int32 Value);
 	void HandleSwatchClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
 
 	UPROPERTY(Transient) TObjectPtr<UWidgetTree> WidgetTree = nullptr;
@@ -140,6 +167,12 @@ private:
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UAcUiStepper>> Steppers;
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UWidget>> StepperRows;
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UTextBlock>> StepperLabels;
+	/** A number row's slider, by row key. */
+	UPROPERTY(Transient) TMap<int32, TObjectPtr<UAcUiSlider>> Sliders;
+	/** The editor is setting a slider's range or value itself: its change event is not the player's drag. */
+	bool bSettingSliders = false;
+	/** A number row's value as last shown, by row key: what a change is measured from. */
+	TMap<int32, int32> ShownNumbers;
 	/** The pickers by field, each holding its pooled swatch buttons. */
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UHorizontalBox>> PickerRows;
 	/** The keys of the rows and pickers the panel shows now, in order. */

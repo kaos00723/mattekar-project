@@ -453,3 +453,181 @@ bool FAcBiomeRuntimeSpeciesLifecycleTest::RunTest(const FString&)
 	TestTrue(TEXT("replace and clear leave no pin behind"), NoPinsLeft());
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBiomeQualitySwapContinuityTest,
+	"Mattekar.Environment.Biome.QualitySwapContinuity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcBiomeQualitySwapContinuityTest::RunTest(const FString&)
+{
+	const FString FixtureRoot = FPaths::Combine(
+		FPaths::ProjectDir(), TEXT("../tests/biome/p0/contracts_v1"));
+	TArray<uint8> ExclusionBytes, DressingBytes, BoundsBytes;
+	if (!FFileHelper::LoadFileToArray(ExclusionBytes,
+			*FPaths::Combine(FixtureRoot, TEXT("biome_exclusions.acbx"))) ||
+		!FFileHelper::LoadFileToArray(DressingBytes,
+			*FPaths::Combine(FixtureRoot, TEXT("biome_dressing.acbd"))) ||
+		!FFileHelper::LoadFileToArray(BoundsBytes,
+			*FPaths::Combine(FixtureRoot, TEXT("dynamic_bounds.acbo"))))
+	{
+		AddError(TEXT("biome quality swap fixtures must load"));
+		return false;
+	}
+	FString Error;
+	const TSharedPtr<const FAcBiomePreparedArtifacts, ESPMode::ThreadSafe> Artifacts =
+		FAcBiomePreparedArtifacts::Parse(ExclusionBytes, DressingBytes, Error);
+	const TSharedPtr<const FAcBiomeDynamicBoundsArtifact, ESPMode::ThreadSafe> Bounds =
+		FAcBiomeDynamicBoundsArtifact::Parse(BoundsBytes, Error);
+	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestTrue(TEXT("biome fixtures parse"), Artifacts.IsValid() && Bounds.IsValid()) ||
+		!TestNotNull(TEXT("cube mesh loads"), Mesh))
+	{
+		return false;
+	}
+	TArray<FAcBiomeSpeciesBinding> Bindings;
+	for (const TCHAR* Species : {TEXT("species/grass-blade"), TEXT("species/fern-clump")})
+	{
+		FAcBiomeSpeciesBinding& Binding = Bindings.AddDefaulted_GetRef();
+		Binding.SpeciesKey = Species;
+		Binding.Mesh = Mesh;
+		Binding.MeshCandidateIdentity = FString::Printf(TEXT("test:%s:mesh"), Species);
+		Binding.MaterialCandidateIdentity = FString::Printf(TEXT("test:%s:material"), Species);
+		Binding.LodPolicy = TEXT("test-static");
+	}
+
+	UWorld::InitializationValues Initialization;
+	Initialization.AllowAudioPlayback(false).RequiresHitProxies(false).CreatePhysicsScene(false)
+		.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false)
+		.SetTransactional(false).CreateFXSystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false, NAME_None, nullptr,
+		true, ERHIFeatureLevel::Num, &Initialization);
+	if (!TestNotNull(TEXT("quality swap preview world creates"), World))
+	{
+		return false;
+	}
+	GEngine->CreateNewWorldContext(EWorldType::EditorPreview).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	};
+
+	TStrongObjectPtr<UAcBiomeDressingDomain> Domain(NewObject<UAcBiomeDressingDomain>(World));
+	TSharedRef<FAcBiomeRenditionParticipant> Participant =
+		MakeShared<FAcBiomeRenditionParticipant>(*Domain.Get());
+
+	auto CommitTransaction = [&](uint64 Token, uint64 Generation, EAcBiomeDressingQuality Quality)
+	{
+		FMattekarRenditionPrepareContext Context;
+		Context.TransactionToken = Token;
+		Context.ProposedGeneration = Generation;
+		FBiomePreparedTransaction Transaction;
+		Transaction.Identity = Token;
+		Transaction.Generation = Generation;
+		Transaction.ProviderCandidateIdentity = TEXT("same-provider");
+		Transaction.Artifacts = Artifacts;
+		Transaction.DynamicBounds = Bounds;
+		Transaction.SpeciesBindings = Bindings;
+		Transaction.WorldTierRoot = AcWorldSet::GetTierRoot();
+		Transaction.Quality = Quality;
+		Transaction.bMesoProfileEnabled = true;
+		Transaction.bRemasteredOnlyAdmitted = true;
+		Participant->Prepared.Add(Token, MoveTemp(Transaction));
+		const TSharedRef<const FMattekarRenditionPreparedHandle> Handle = MakeBiomeHandle(Token);
+		Participant->Commit(Context, *Handle);
+	};
+
+	FAcFrameContextV2 Frame;
+	Frame.World = World;
+	Frame.bInWorld = true;
+
+	// Initial High commit and full stream-in of block 0x0F5A.
+	CommitTransaction(801, 1, EAcBiomeDressingQuality::High);
+	Domain->SetResidentLandblocksForTesting({0x0F5A});
+	Domain->SetBuildInstancesPerTickForTesting(8);
+	Domain->TickDomain(Frame, 0.016f);
+	if (!TestTrue(TEXT("initial High block plan finishes"), Domain->WaitForBlockPlanForTesting()))
+	{
+		return false;
+	}
+	Domain->TickDomain(Frame, 0.016f);
+	AActor* HighActor = Domain->GetCommittedActorForTesting(0x0F5A);
+	if (!TestNotNull(TEXT("High block committed"), HighActor))
+	{
+		return false;
+	}
+	TestFalse(TEXT("High block actor is visible"), HighActor->IsHidden());
+	TestEqual(TEXT("High block reports one committed block"), Domain->GetCommittedLandblockCount(), 1);
+	TestEqual(TEXT("High block reports two instances"), Domain->GetCommittedInstanceCount(), 2);
+
+	// Live High -> Ultra rendition commit for the same provider must NOT drop the visible grass (#8219).
+	CommitTransaction(802, 2, EAcBiomeDressingQuality::Ultra);
+	TestEqual(TEXT("same-provider Ultra commit advances artifact generation"),
+		Domain->GetArtifactGeneration(), static_cast<uint64>(2));
+	TestEqual(TEXT("same-provider Ultra commit keeps committed block visible"),
+		Domain->GetCommittedLandblockCount(), 1);
+	TestEqual(TEXT("same-provider Ultra commit keeps the live actor"),
+		Domain->GetCommittedActorForTesting(0x0F5A), HighActor);
+	TestFalse(TEXT("old High actor stays visible immediately after Ultra commit"), HighActor->IsHidden());
+	TestFalse(TEXT("block awaits rebuild before reporting settled"),
+		Domain->IsLandblockRevealSafe(0x0F5A));
+
+	// Stage the Ultra replacement over two ticks so we can observe the mid-build state.
+	Domain->SetResidentLandblocksForTesting({0x0F5A});
+	Domain->SetBuildInstancesPerTickForTesting(1);
+	Domain->TickDomain(Frame, 0.016f);
+	TestFalse(TEXT("old High actor stays visible while Ultra plan runs"), HighActor->IsHidden());
+	if (!TestTrue(TEXT("Ultra replacement block plan finishes"), Domain->WaitForBlockPlanForTesting()))
+	{
+		return false;
+	}
+	Domain->TickDomain(Frame, 0.016f);
+	AActor* PendingUltraActor = Domain->GetPendingActorForTesting();
+	TestTrue(TEXT("Ultra replacement stages in a hidden actor"),
+		PendingUltraActor && PendingUltraActor != HighActor && PendingUltraActor->IsHidden());
+	TestEqual(TEXT("old High actor remains the committed actor while Ultra stages"),
+		Domain->GetCommittedActorForTesting(0x0F5A), HighActor);
+	TestFalse(TEXT("old High actor stays visible while Ultra stages"), HighActor->IsHidden());
+	TestEqual(TEXT("committed landblock count stays one while Ultra stages"),
+		Domain->GetCommittedLandblockCount(), 1);
+
+	// Final tick reveals Ultra and retires High in the same tick.
+	Domain->TickDomain(Frame, 0.016f);
+	AActor* UltraActor = Domain->GetCommittedActorForTesting(0x0F5A);
+	TestEqual(TEXT("Ultra replacement actor is now committed"), UltraActor, PendingUltraActor);
+	TestTrue(TEXT("Ultra replacement actor is visible"), UltraActor && !UltraActor->IsHidden());
+	TestTrue(TEXT("old High actor was retired when Ultra revealed"), HighActor->IsHidden());
+	TestEqual(TEXT("committed landblock count stays one after swap"), Domain->GetCommittedLandblockCount(), 1);
+	TestEqual(TEXT("committed instance count stays two after swap"), Domain->GetCommittedInstanceCount(), 2);
+	TestTrue(TEXT("rebuilt block reports reveal-safe"), Domain->IsLandblockRevealSafe(0x0F5A));
+
+	// A failed rebuild must leave the previously committed visible grass intact instead of dropping it.
+	CommitTransaction(803, 3, EAcBiomeDressingQuality::High);
+	Domain->SetResidentLandblocksForTesting({0x0F5A});
+	Domain->SetBuildInstancesPerTickForTesting(1);
+	Domain->TickDomain(Frame, 0.016f);
+	if (!TestTrue(TEXT("High rebuild plan finishes"), Domain->WaitForBlockPlanForTesting()))
+	{
+		return false;
+	}
+	Domain->TickDomain(Frame, 0.016f);
+	AActor* FailingPendingActor = Domain->GetPendingActorForTesting();
+	if (!TestTrue(TEXT("High rebuild stages in a hidden actor before failure"),
+			FailingPendingActor && FailingPendingActor != UltraActor))
+	{
+		return false;
+	}
+	FailingPendingActor->Destroy();
+	Domain->TickDomain(Frame, 0.016f);
+	TestNull(TEXT("failed staging clears pending block"), Domain->GetPendingActorForTesting());
+	TestEqual(TEXT("failed rebuild preserves old committed actor"),
+		Domain->GetCommittedActorForTesting(0x0F5A), UltraActor);
+	TestTrue(TEXT("failed rebuild keeps old committed actor visible"), UltraActor && !UltraActor->IsHidden());
+	TestEqual(TEXT("failed rebuild keeps committed landblock count"), Domain->GetCommittedLandblockCount(), 1);
+	TestEqual(TEXT("failed rebuild keeps committed instance count"), Domain->GetCommittedInstanceCount(), 2);
+
+	// Switching Off still clears everything.
+	CommitTransaction(804, 4, EAcBiomeDressingQuality::Off);
+	TestEqual(TEXT("Off clears committed blocks"), Domain->GetCommittedLandblockCount(), 0);
+	return true;
+}

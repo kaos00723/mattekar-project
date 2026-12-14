@@ -81,6 +81,91 @@ bool UAcSurfaceResponseDomain::EnsureSnowResources(UWorld* World, bool bUltra)
 		return true;
 	}
 	if (!World || !Assets || !Assets->SnowAccumulationMaterial || !Streamer) { return false; }
+
+	const int32 NewResolution = AcSurfaceResponsePrivate::SnowWindowBlocks * DesiredTexelsPerBlock;
+	auto CreateSnowTarget = [this, World, NewResolution]() -> UTextureRenderTarget2D*
+	{
+		// Quality changes replace the targets. Let UObject assign unique names so a live Standard ->
+		// Ultra switch never overwrites a still-releasing render resource with the same outer/name.
+		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(this);
+		Target->ClearColor = FLinearColor::Black;
+		Target->Filter = TF_Bilinear;
+		Target->AddressX = TA_Clamp;
+		Target->AddressY = TA_Clamp;
+		// R = depth metres, G = track compaction/recovery. The second channel prevents fresh
+		// snowfall from erasing a footprint almost immediately after the foot leaves it.
+		Target->InitCustomFormat(NewResolution, NewResolution, PF_G16R16F, false);
+		Target->UpdateResourceImmediate(true);
+		// UpdateResourceImmediate's clear is not reliable during PIE startup: the pooled GPU
+		// allocation reproducibly comes back with stale memory (bright cellular vein patterns)
+		// that the 0.004 m/s melt then takes minutes to erase from the published buffer. Clear
+		// through the canvas path, which is the same call that provably scrubs it at dormancy.
+		UKismetRenderingLibrary::ClearRenderTarget2D(World, Target, FLinearColor::Black);
+		return Target;
+	};
+
+	// Live High <-> Ultra resize: resample the existing published RG16F buffer into the new
+	// resolution and publish it on the same frame so snow cover never drops to black (#8219).
+	if (bSnowStartupScrubCompleted && bHaveSnowAnchor && SnowDepthA && SnowDepthB &&
+		SnowGate && SnowHistorySeed && SnowUpdateMID && SnowUpdateMID->IsComplete())
+	{
+		CommitTerrainSnowWindowHistory();
+		if (!bUltra && WinterFootprints)
+		{
+			WinterFootprints->Clear();
+			WinterFootprints = nullptr;
+		}
+		UTextureRenderTarget2D* PreviousPublished = SnowDepthA;
+		SnowTexelsPerBlock = DesiredTexelsPerBlock;
+		SnowBufferResolution = NewResolution;
+		bSnowUltra = bUltra;
+		SnowDepthA = CreateSnowTarget();
+		SnowDepthB = CreateSnowTarget();
+		if (!SnowDepthA || !SnowDepthB)
+		{
+			ResetSnow();
+			SnowDepthA = nullptr;
+			SnowDepthB = nullptr;
+			SnowTexelsPerBlock = 0;
+			SnowBufferResolution = 0;
+			return false;
+		}
+		SnowUpdateMID->SetTextureParameterValue(TEXT("PreviousDepth"), PreviousPublished);
+		SnowUpdateMID->SetTextureParameterValue(TEXT("HistorySeed"), SnowHistorySeed);
+		SnowUpdateMID->SetTextureParameterValue(TEXT("SnowGate"), SnowGate);
+		SnowUpdateMID->SetVectorParameterValue(TEXT("ReprojectOffset"), FLinearColor::Black);
+		SnowUpdateMID->SetScalarParameterValue(TEXT("SnowfallRate"), 0.0f);
+		SnowUpdateMID->SetScalarParameterValue(TEXT("FixedDt"), 0.0f);
+		SnowUpdateMID->SetScalarParameterValue(TEXT("TrackCount"), 0.0f);
+		UKismetRenderingLibrary::DrawMaterialToRenderTarget(World, SnowDepthB, SnowUpdateMID);
+		SnowUpdateMID->SetTextureParameterValue(TEXT("PreviousDepth"), SnowDepthA);
+		FTextureRenderTargetResource* Scratch = SnowDepthB->GameThread_GetRenderTargetResource();
+		FTextureRenderTargetResource* Published = SnowDepthA->GameThread_GetRenderTargetResource();
+		if (Scratch && Published)
+		{
+			ENQUEUE_RENDER_COMMAND(AcPublishResizedSnowDepth)(
+				[Scratch, Published](FRHICommandListImmediate& RHICmdList)
+				{
+					FRHITexture* Source = Scratch->GetRenderTargetTexture();
+					FRHITexture* Destination = Published->GetRenderTargetTexture();
+					if (Source && Destination)
+					{
+						TransitionAndCopyTexture(RHICmdList, Source, Destination, FRHICopyTextureInfo());
+					}
+				});
+		}
+		PublishSnowBuffer();
+		if (bSnowUltra)
+		{
+			ReplayTrailHistory(World);
+		}
+		UE_LOG(LogAcWeather, Log,
+			TEXT("AC surface snow: resized to %s buffer %dx%d (%.2fm/texel, preserved live cover)"),
+			bSnowUltra ? TEXT("Ultra") : TEXT("standard"), SnowBufferResolution, SnowBufferResolution,
+			AcUtil::AcLandblockMeters / static_cast<float>(SnowTexelsPerBlock));
+		return true;
+	}
+
 	ResetSnow();
 	SnowDepthA = nullptr;
 	SnowDepthB = nullptr;
@@ -89,28 +174,10 @@ bool UAcSurfaceResponseDomain::EnsureSnowResources(UWorld* World, bool bUltra)
 	SnowUpdateMID = nullptr;
 	SnowGateCpu.Reset();
 	SnowTexelsPerBlock = DesiredTexelsPerBlock;
-	SnowBufferResolution = AcSurfaceResponsePrivate::SnowWindowBlocks * SnowTexelsPerBlock;
+	SnowBufferResolution = NewResolution;
 	bSnowUltra = bUltra;
-	// Quality changes replace the targets. Let UObject assign unique names so a live Standard ->
-	// Ultra switch never overwrites a still-releasing render resource with the same outer/name.
-	SnowDepthA = NewObject<UTextureRenderTarget2D>(this);
-	SnowDepthB = NewObject<UTextureRenderTarget2D>(this);
-	for (UTextureRenderTarget2D* Target : { SnowDepthA.Get(), SnowDepthB.Get() })
-	{
-		Target->ClearColor = FLinearColor::Black;
-		Target->Filter = TF_Bilinear;
-		Target->AddressX = TA_Clamp;
-		Target->AddressY = TA_Clamp;
-		// R = depth metres, G = track compaction/recovery. The second channel prevents fresh
-		// snowfall from erasing a footprint almost immediately after the foot leaves it.
-		Target->InitCustomFormat(SnowBufferResolution, SnowBufferResolution, PF_G16R16F, false);
-		Target->UpdateResourceImmediate(true);
-		// UpdateResourceImmediate's clear is not reliable during PIE startup: the pooled GPU
-		// allocation reproducibly comes back with stale memory (bright cellular vein patterns)
-		// that the 0.004 m/s melt then takes minutes to erase from the published buffer. Clear
-		// through the canvas path, which is the same call that provably scrubs it at dormancy.
-		UKismetRenderingLibrary::ClearRenderTarget2D(World, Target, FLinearColor::Black);
-	}
+	SnowDepthA = CreateSnowTarget();
+	SnowDepthB = CreateSnowTarget();
 	// CreateTransient leaves the mip bulk data uninitialized, and UpdateResource uploads it
 	// verbatim -- heap garbage would read as a nonzero settlement gate / stored depth until the
 	// first ReanchorSnowWindow succeeds and overwrites it. Both textures must start provably dry.
@@ -156,10 +223,14 @@ bool UAcSurfaceResponseDomain::EnsureSnowResources(UWorld* World, bool bUltra)
 	// the explicit clears above and with IsComplete() reporting true (the accumulate material can
 	// still render the engine fallback while its shaders finish loading, and one such draw leaves
 	// bright structured garbage that the 0.004 m/s melt takes minutes to erase). Hold the sim for
-	// a short scrub window; TickDomain clears both targets again when it closes, so the first
-	// anchored accumulation step provably starts from black. Cooked builds ship precompiled
-	// shaders, so the hold only ever costs an editor session two startup seconds.
-	SnowStartupScrubRemaining = 2.0f;
+	// a short scrub window once per editor session; TickDomain clears both targets again when it
+	// closes, so the first anchored accumulation step provably starts from black. Cooked builds
+	// ship precompiled shaders and skip this hold altogether.
+#if WITH_EDITOR
+	SnowStartupScrubRemaining = bSnowStartupScrubCompleted ? 0.0f : 2.0f;
+#else
+	SnowStartupScrubRemaining = 0.0f;
+#endif
 	UE_LOG(LogAcWeather, Log, TEXT("AC surface snow: %s buffer %dx%d (%.2fm/texel)"),
 		bSnowUltra ? TEXT("Ultra") : TEXT("standard"), SnowBufferResolution, SnowBufferResolution,
 		AcUtil::AcLandblockMeters / static_cast<float>(SnowTexelsPerBlock));
@@ -570,9 +641,16 @@ void UAcSurfaceResponseDomain::CollectTrackSamples(const FAcFrameContextV2& Ctx,
 	if (Ctx.World)
 	{
 		const FIntVector Origin = Ctx.World->OriginLocation;
+		const double PlayerZ = Ctx.PresentationFrame().PlayerUeLocation.Z;
+		bool bHavePreviousEmitted = false;
+		FVector2D PreviousEmittedFoot = FVector2D::ZeroVector;
 		for (const FAcPendingSnowFootContact& Contact : PendingPlayerFootContacts)
 		{
 			const FVector2D& Foot = Contact.Position;
+			if (Streamer && Streamer->IsInAnyEnvCell(FVector(Foot.X - Origin.X, Foot.Y - Origin.Y, PlayerZ)))
+			{
+				continue;
+			}
 			const float WorldX = Foot.X / AcUtil::AcToUe;
 			const float WorldY = -Foot.Y / AcUtil::AcToUe;
 			const float U = WorldX / SpanM - static_cast<float>(SnowMinBlockX) / AcSurfaceResponsePrivate::SnowWindowBlocks;
@@ -581,24 +659,40 @@ void UAcSurfaceResponseDomain::CollectTrackSamples(const FAcFrameContextV2& Ctx,
 				OutTracks.Num() < AcSurfaceResponsePrivate::MaxTrackSamples)
 			{
 				// Positive radius marks ordered player points. The accumulation material joins
-				// consecutive positive-radius points as capsules; creatures use negative radii.
+				// consecutive positive-radius points as capsules unless W < 0 resets the chain.
 				const float Radius = Detail > 0.0f ? FMath::Lerp(AcSurfaceResponsePrivate::FootTrackRadiusCm,
 					14.0f + 5.0f * static_cast<float>(FMath::Sin(Foot.X * 0.067 + Foot.Y * 0.091)), Detail)
 					: AcSurfaceResponsePrivate::FootTrackRadiusCm;
-				OutTracks.Emplace(U, V, (Radius / AcUtil::AcToUe) / SpanM, 0.0f);
+				const bool bResetChain = bHavePreviousEmitted && Streamer &&
+					Streamer->DoesSegmentIntersectAnyEnvCell(
+						FVector(PreviousEmittedFoot.X - Origin.X, PreviousEmittedFoot.Y - Origin.Y, PlayerZ),
+						FVector(Foot.X - Origin.X, Foot.Y - Origin.Y, PlayerZ));
+				OutTracks.Emplace(U, V, (Radius / AcUtil::AcToUe) / SpanM, bResetChain ? -1.0f : 0.0f);
+				PreviousEmittedFoot = Foot;
+				bHavePreviousEmitted = true;
 				if (Contact.bRight)
 				{
-					JournalTrailSegment(2u,
-						bHaveLastCommittedTrackR ? LastCommittedTrackR : Foot,
-						Foot, Radius);
+					FVector2D SegmentStart = bHaveLastCommittedTrackR ? LastCommittedTrackR : Foot;
+					if (bHaveLastCommittedTrackR && Streamer && Streamer->DoesSegmentIntersectAnyEnvCell(
+						FVector(SegmentStart.X - Origin.X, SegmentStart.Y - Origin.Y, PlayerZ),
+						FVector(Foot.X - Origin.X, Foot.Y - Origin.Y, PlayerZ)))
+					{
+						SegmentStart = Foot;
+					}
+					JournalTrailSegment(2u, SegmentStart, Foot, Radius);
 					LastCommittedTrackR = Foot;
 					bHaveLastCommittedTrackR = true;
 				}
 				else
 				{
-					JournalTrailSegment(1u,
-						bHaveLastCommittedTrackL ? LastCommittedTrackL : Foot,
-						Foot, Radius);
+					FVector2D SegmentStart = bHaveLastCommittedTrackL ? LastCommittedTrackL : Foot;
+					if (bHaveLastCommittedTrackL && Streamer && Streamer->DoesSegmentIntersectAnyEnvCell(
+						FVector(SegmentStart.X - Origin.X, SegmentStart.Y - Origin.Y, PlayerZ),
+						FVector(Foot.X - Origin.X, Foot.Y - Origin.Y, PlayerZ)))
+					{
+						SegmentStart = Foot;
+					}
+					JournalTrailSegment(1u, SegmentStart, Foot, Radius);
 					LastCommittedTrackL = Foot;
 					bHaveLastCommittedTrackL = true;
 				}
@@ -628,6 +722,18 @@ void UAcSurfaceResponseDomain::CollectTrackSamples(const FAcFrameContextV2& Ctx,
 			!Contact.bSourceMoving)
 		{
 			continue;
+		}
+		if (Streamer && Ctx.World)
+		{
+			const FVector Origin(Ctx.World->OriginLocation);
+			const FVector EndUe = Contact.EndAbsoluteCm - Origin;
+			const bool bIndoors = Contact.bHasSweep
+				? Streamer->DoesSegmentIntersectAnyEnvCell(Contact.StartAbsoluteCm - Origin, EndUe)
+				: Streamer->IsInAnyEnvCell(EndUe);
+			if (bIndoors)
+			{
+				continue;
+			}
 		}
 		const FVector2D AbsoluteCm(Contact.EndAbsoluteCm.X, Contact.EndAbsoluteCm.Y);
 		const float WorldX = AbsoluteCm.X / AcUtil::AcToUe;

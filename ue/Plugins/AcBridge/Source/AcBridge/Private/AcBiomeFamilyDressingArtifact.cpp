@@ -427,6 +427,7 @@ FAcBiomeFamilyDressingArtifact::Parse(TConstArrayView<uint8> Bytes, FString& Out
 	Result->TerrainIdentity = Header.TerrainDigest;
 	Result->ClassifierIdentity = Header.ClassifierDigest;
 	Result->RecipeIdentity = Header.RecipeDigest;
+	Result->PayloadDigest = Header.PayloadDigest;
 	if (!Result->ReadTable(Data + HeaderBytes, Header.TableBytes, OutError) ||
 		!Result->ReadDirectory(Data + HeaderBytes + Header.TableBytes, Header, OutError))
 	{
@@ -510,6 +511,7 @@ FAcBiomeFamilyDressingArtifact::Open(const FString& Path, uint64 ExpectedBytes, 
 	Result->TerrainIdentity = Header.TerrainDigest;
 	Result->ClassifierIdentity = Header.ClassifierDigest;
 	Result->RecipeIdentity = Header.RecipeDigest;
+	Result->PayloadDigest = Header.PayloadDigest;
 	if (!Result->ReadTable(Resident.GetData(), Header.TableBytes, OutError) ||
 		!Result->ReadDirectory(Resident.GetData() + Header.TableBytes, Header, OutError))
 	{
@@ -668,7 +670,9 @@ FAcBiomeFamilyDressingArtifact::OpenTier(const FString& Directory, FString& OutE
 		}
 		FChunk Chunk;
 		Chunk.Path = Directory / Name;
-		Chunk.Bytes = static_cast<uint64>(FMath::Max<int64>(0, FileManager.FileSize(*Chunk.Path)));
+		const FFileStatData Stat = FileManager.GetStatData(*Chunk.Path);
+		Chunk.Bytes = static_cast<uint64>(FMath::Max<int64>(0, Stat.FileSize));
+		Chunk.ModificationTime = Stat.ModificationTime;
 		Chunk.OriginWord = Origin;
 		Result->Chunks.Add(Origin, MoveTemp(Chunk));
 	}
@@ -681,6 +685,49 @@ FAcBiomeFamilyDressingArtifact::OpenTier(const FString& Directory, FString& OutE
 	Result->OriginWord = 0;
 	Result->RegionSide = static_cast<uint16>(WorldSide);
 	return Result;
+}
+
+bool FAcBiomeFamilyDressingArtifact::HasSameDescriptor(
+	const FAcBiomeFamilyDressingArtifact& Other) const
+{
+	if (this == &Other)
+	{
+		return true;
+	}
+	if (IsTier() != Other.IsTier())
+	{
+		return false;
+	}
+	if (IsTier())
+	{
+		if (TierChunkSide != Other.TierChunkSide || Chunks.Num() != Other.Chunks.Num())
+		{
+			return false;
+		}
+		for (const TPair<uint32, FChunk>& Pair : Chunks)
+		{
+			const FChunk* OtherChunk = Other.Chunks.Find(Pair.Key);
+			if (!OtherChunk || OtherChunk->Path != Pair.Value.Path ||
+				OtherChunk->Bytes != Pair.Value.Bytes ||
+				OtherChunk->ModificationTime != Pair.Value.ModificationTime)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	return OriginWord == Other.OriginWord &&
+		RegionSide == Other.RegionSide &&
+		FileBytes == Other.FileBytes &&
+		Directory.Num() == Other.Directory.Num() &&
+		CompleteBlockCount == Other.CompleteBlockCount &&
+		PlacementCount == Other.PlacementCount &&
+		SourceIdentity == Other.SourceIdentity &&
+		SceneryIdentity == Other.SceneryIdentity &&
+		TerrainIdentity == Other.TerrainIdentity &&
+		ClassifierIdentity == Other.ClassifierIdentity &&
+		RecipeIdentity == Other.RecipeIdentity &&
+		PayloadDigest == Other.PayloadDigest;
 }
 
 const FAcBiomeFamilyDressingArtifact* FAcBiomeFamilyDressingArtifact::ResolveChunk(uint32 Landblock) const

@@ -172,11 +172,12 @@ Spring dawn uses CC0 1.0 recordings by holkham, Sacha.Julien and tinga.
 The [recording credits](ue/SourceArt/Mattekar/Audio/Spring/CREDITS.md) link
 to the sources. The preparation recipe and source recordings live in the art lab.
 
-## Bundled Autumn leaf scuffs
+## Bundled Autumn leaves
 
-The wet leaves underfoot come from a CC0 1.0 field recording by nickmaysoundmusic.
+The wet leaves underfoot and wind in nearby trees come from CC0 1.0 field recordings
+by nickmaysoundmusic and Anya_Media, respectively.
 See the [recording credits](ue/SourceArt/Mattekar/Audio/Autumn/CREDITS.md).
-The source recording and preparation recipe live in the art lab.
+The source recordings and preparation recipe live in the art lab.
 
 ## Bundled wading recordings
 

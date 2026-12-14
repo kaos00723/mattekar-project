@@ -1,0 +1,15 @@
+#ifndef AC_AUTUMN_LIGHT_INCLUDED
+#define AC_AUTUMN_LIGHT_INCLUDED
+
+// The atmosphere light also follows the moons. Its intensity distinguishes
+// night from daylight. Keep some lift at dusk and under cloud, but reserve
+// the full gold for a warm, clear key (about 245 on the rig's red channel).
+float AcAutumnDaylight()
+{
+	float3 Key = View.AtmosphereLightIlluminanceOuterSpace[0].rgb;
+	float Warmth = (Key.r - Key.g) / max(Key.r, 1.0);
+	float Clear = smoothstep(212.0, 243.0, Key.r) * smoothstep(0.05, 0.13, Warmth);
+	return smoothstep(24.0, 155.0, Key.r) * lerp(0.62, 1.0, Clear);
+}
+
+#endif

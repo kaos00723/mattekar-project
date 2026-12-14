@@ -47,8 +47,8 @@ FDateTime AcSeasonSchedule::Epoch()
 
 bool AcSeasonSchedule::IsBuilt(EAcCalendarSeason Season)
 {
-	// Autumn is available to lookdev only until its art is approved.
-	return Season == EAcCalendarSeason::Winter || Season == EAcCalendarSeason::Spring;
+	return Season == EAcCalendarSeason::Winter || Season == EAcCalendarSeason::Spring ||
+		Season == EAcCalendarSeason::Autumn;
 }
 
 EAcSeason AcSeasonSchedule::Present(EAcCalendarSeason Season)
@@ -184,8 +184,7 @@ AcSeasonSchedule::FResult AcSeasonSchedule::Resolve(const FAcSeasonSetting& Sett
 
 FAcSeasonSetting AcSeasonSchedule::StepSettingRow(const FAcSeasonSetting& Current, int32 Delta)
 {
-	const int32 LastChoice = static_cast<int32>(IsBuilt(EAcCalendarSeason::Autumn)
-		? EAcCalendarSeason::Autumn : EAcCalendarSeason::Summer);
+	constexpr int32 LastChoice = static_cast<int32>(EAcCalendarSeason::Autumn);
 	int32 Index = 0;
 	switch (Current.Mode)
 	{

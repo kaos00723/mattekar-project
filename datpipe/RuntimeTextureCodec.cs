@@ -612,7 +612,74 @@ internal static class RuntimeTextureCodec
         }
     }
 
+    // A block's color encoding is a pure function of its pixels (and whether alpha weights
+    // them), and icons, upscaled icons and mip tails repeat blocks often: flat backgrounds,
+    // bled transparent texels. Each worker thread remembers the blocks it encoded, so a repeat
+    // costs a lookup instead of the endpoint search, with the same bytes out (issue #8044).
+    private const int ColorBlockCacheCapacity = 1 << 16;
+    [ThreadStatic] private static Dictionary<ColorBlockKey, ulong>? ColorBlockCache;
+    private static bool UseColorBlockCache = true;
+
+    private readonly struct ColorBlockKey : IEquatable<ColorBlockKey>
+    {
+        private readonly ulong P0, P1, P2, P3, P4, P5, P6, P7;
+        private readonly bool AlphaWeighted;
+
+        public ColorBlockKey(ReadOnlySpan<byte> bgra, bool alphaWeighted)
+        {
+            // Unweighted, the search never reads alpha, so blocks that differ only there share one entry.
+            var mask = alphaWeighted ? ulong.MaxValue : 0x00FFFFFF_00FFFFFFUL;
+            var words = MemoryMarshal.Cast<byte, ulong>(bgra[..64]);
+            P0 = words[0] & mask; P1 = words[1] & mask; P2 = words[2] & mask; P3 = words[3] & mask;
+            P4 = words[4] & mask; P5 = words[5] & mask; P6 = words[6] & mask; P7 = words[7] & mask;
+            AlphaWeighted = alphaWeighted;
+        }
+
+        public bool Equals(ColorBlockKey other) =>
+            P0 == other.P0 && P1 == other.P1 && P2 == other.P2 && P3 == other.P3 &&
+            P4 == other.P4 && P5 == other.P5 && P6 == other.P6 && P7 == other.P7 &&
+            AlphaWeighted == other.AlphaWeighted;
+
+        public override bool Equals(object? obj) => obj is ColorBlockKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = (P0 * 0x9E3779B97F4A7C15UL) ^ P1;
+            hash = (hash * 0x9E3779B97F4A7C15UL) ^ P2;
+            hash = (hash * 0x9E3779B97F4A7C15UL) ^ P3;
+            hash = (hash * 0x9E3779B97F4A7C15UL) ^ P4;
+            hash = (hash * 0x9E3779B97F4A7C15UL) ^ P5;
+            hash = (hash * 0x9E3779B97F4A7C15UL) ^ P6;
+            hash = (hash * 0x9E3779B97F4A7C15UL) ^ P7;
+            hash = hash * 0x9E3779B97F4A7C15UL + (AlphaWeighted ? 1UL : 0UL);
+            return (int)(hash ^ (hash >> 32));
+        }
+    }
+
     private static void EncodeColorBlock(
+        ReadOnlySpan<byte> bgra, Span<byte> output, bool alphaWeighted)
+    {
+        if (!UseColorBlockCache)
+        {
+            SearchColorBlock(bgra, output, alphaWeighted);
+            return;
+        }
+        var cache = ColorBlockCache ??= new Dictionary<ColorBlockKey, ulong>();
+        var key = new ColorBlockKey(bgra, alphaWeighted);
+        if (cache.TryGetValue(key, out var encoded))
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(output[..8], encoded);
+            return;
+        }
+        SearchColorBlock(bgra, output, alphaWeighted);
+        if (cache.Count >= ColorBlockCacheCapacity)
+        {
+            cache.Clear();
+        }
+        cache.Add(key, BinaryPrimitives.ReadUInt64LittleEndian(output[..8]));
+    }
+
+    private static void SearchColorBlock(
         ReadOnlySpan<byte> bgra, Span<byte> output, bool alphaWeighted)
     {
         byte minR = 255, minG = 255, minB = 255;
@@ -810,11 +877,15 @@ internal static class RuntimeTextureCodec
             // Smooth half, so the search runs its refinement as well as its seeds.
             texture.AsSpan(pixel * 4, 3).Fill((byte)(pixel % 256));
         }
+        // Repeated blocks, so the block cache below has hits within a level as well as across.
+        texture.AsSpan(0, 64 * 4 * 8).CopyTo(texture.AsSpan(64 * 4 * 8, 64 * 4 * 8));
         foreach (var format in new[] { RuntimeTexturePixelFormat.Bc1, RuntimeTexturePixelFormat.Bc3 })
         {
             var previous = UseVectorScorer;
+            var previousCache = UseColorBlockCache;
             try
             {
+                UseColorBlockCache = false;
                 UseVectorScorer = false;
                 var scalar = EncodeLevel(new MipLevel(64, 64, texture), format);
                 UseVectorScorer = true;
@@ -823,10 +894,21 @@ internal static class RuntimeTextureCodec
                 {
                     throw new InvalidOperationException($"vector and scalar {format} encodes differ");
                 }
+                // The block cache returns what the search would: cold, then warm.
+                UseColorBlockCache = true;
+                ColorBlockCache?.Clear();
+                foreach (var pass in new[] { "cold", "warm" })
+                {
+                    if (!EncodeLevel(new MipLevel(64, 64, texture), format).AsSpan().SequenceEqual(vector))
+                    {
+                        throw new InvalidOperationException($"{format} encode differs with the block cache {pass}");
+                    }
+                }
             }
             finally
             {
                 UseVectorScorer = previous;
+                UseColorBlockCache = previousCache;
             }
         }
     }

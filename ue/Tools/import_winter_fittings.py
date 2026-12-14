@@ -75,11 +75,14 @@ def import_part(name, geo, luminous, material):
         return
     if luminous:
         name += "_Glow"
+    path = DEST + "SM_" + name
+    if u.EditorAssetLibrary.does_asset_exist(path):
+        u.load_asset(path)
     mesh = u.AcHoltburgPreviewLibrary.create_grass_mesh(
         [u.Vector(*geo["vertices"][v]) for v in remap], faces,
         [u.LinearColor(*geo["colors"][v]) for v in remap], [u.Vector2D(*geo["uvs"][v]) for v in remap],
-        material, DEST + "SM_" + name, vertex_color_encoding=u.AcPreviewVertexColorEncoding.AUTHORED)
-    if not mesh:
+        material, path, vertex_color_encoding=u.AcPreviewVertexColorEncoding.AUTHORED)
+    if not mesh or mesh.get_material(0) != material:
         raise RuntimeError(f"Cannot import {name}")
     counts = set_reduced_lods(mesh, ((1, 1), (.5, .10), (.2, .032)))
     if not u.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False):
@@ -87,22 +90,42 @@ def import_part(name, geo, luminous, material):
     print(name, "triangles", counts)
 
 
-def build():
-    require_no_play_session("Importing Winter host fittings")
-    payload = json.loads((SOURCE / "payload.json").read_text(encoding="ascii"))
+def import_collection(source, solid, wick):
+    payload = json.loads((source / "payload.json").read_text(encoding="ascii"))
     if payload["spdx_license"] != "MIT" or not payload["files"]:
         raise ValueError("Invalid Winter host payload")
-    solid, wick = finish(False), finish(True)
     for filename, digest in payload["files"].items():
         name = filename.removesuffix(".mesh.json")
         if not name.isalnum() or not name.isascii() or filename != name + ".mesh.json":
             raise ValueError(filename)
-        data = (SOURCE / filename).read_bytes()
+        data = (source / filename).read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"Stale Winter host payload for {name}")
         geo = json.loads(data)
         import_part(name, geo, False, solid)
         import_part(name, geo, True, wick)
+
+
+KITS = ("Desert", "Sho", "Aluvian", "Viamont")
+
+
+def build_kit(name):
+    require_no_play_session("Importing Winter fittings")
+    if name not in KITS:
+        raise ValueError(f"Unknown Winter kit: {name}")
+    solid = u.load_asset(DEST + "M_WinterFittings")
+    wick = u.load_asset(DEST + "M_WinterWick")
+    if not solid or not wick:
+        raise RuntimeError("Missing Winter fitting finishes")
+    import_collection(SOURCE / name, solid, wick)
+
+
+def build():
+    require_no_play_session("Importing Winter host fittings")
+    solid, wick = finish(False), finish(True)
+    import_collection(SOURCE, solid, wick)
+    for name in KITS:
+        import_collection(SOURCE / name, solid, wick)
 
 
 if __name__ == "__main__":

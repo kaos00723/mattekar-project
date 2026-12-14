@@ -244,7 +244,10 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     typed value reads with or without the separators. A Numeric text field sits between two `Compact` buttons, "-" and "+"; the one
     that would pass a bound is off at it. `SetSurface(Vellum)` paints its field for a vellum page. `SetValueName` names what it counts ("days"), which the
     buttons' accessible labels and tooltips say ("Increase days"). The field takes the keyboard;
-    the buttons never do. Its controls are its own: tooling reaches `<Stepper>/Decrease`,
+    the buttons never do. A click into the field selects its number, so typing replaces it.
+    `SetRepeatOnHold(true)` (C++ only, off by default) makes a held arrow repeat its step after
+    0.4 s, faster the longer it is held, until it is let go or turns off at a bound; a held press
+    is not stepped again by its release. Its controls are its own: tooling reaches `<Stepper>/Decrease`,
     `<Stepper>/Value` and `<Stepper>/Increase` (`JournalTimerDays/Increase`). `SetMode(Choice)`
   (build time) makes it step through a list the window owns instead: the choice's name
   (`SetChoiceText`) sits between "<" and ">", an arrow only asks to move

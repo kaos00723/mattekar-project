@@ -126,6 +126,12 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 		TestTrue(TEXT("ground flowers use the rosette mask"), AcSeasonVegetation::IsGroundFlower(Flower));
 		TestFalse(TEXT("flowers cannot release canopy shelter"), AcBareCrownShelter::HasBareWinterCrown(Flower));
 	}
+	for (const uint32 Lily : {0x020003D1u, 0x020003D2u})
+	{
+		TestTrue(FString::Printf(TEXT("%08X is a floating water lily"), Lily),
+			AcSeasonVegetation::IsWaterLily(Lily));
+	}
+	TestFalse(TEXT("cattails are not water lilies"), AcSeasonVegetation::IsWaterLily(0x020003D3u));
 	for (const uint32 Wetland : {0x020003EDu, 0x020003EEu, 0x020003EFu, 0x02000A38u, 0x020012FCu, 0x020012FDu})
 	{
 		TestTrue(FString::Printf(TEXT("%08X is a dusted wetland tree"), Wetland),

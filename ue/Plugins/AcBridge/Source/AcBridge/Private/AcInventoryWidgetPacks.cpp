@@ -12,6 +12,7 @@
 #include "AcInventoryDomain.h"
 #include "AcInventoryItemWidget.h"
 #include "AcInventoryPackDragOperation.h"
+#include "AcTargetedUseDomain.h"
 #include "MattekarCursorSubsystem.h"
 #include "AcInventoryHelpers.h"
 #include "AcInventoryWidgetParts.h"
@@ -363,10 +364,30 @@ void UAcInventoryWidget::ApplyPackSelection()
 void UAcInventoryWidget::HandlePackSlotClicked(UAcUiItemSlot& PackSlot, const FAcUiPayload& Payload)
 {
 	(void)PackSlot;
+	// Target mode (ADR 0040): a pack is picked as the target, as any item click picks it, and nothing opens or is selected.
+	if (UAcTargetedUseDomain* TargetedUse = Domain != nullptr ? Domain->GetTargetedUse() : nullptr;
+		TargetedUse != nullptr && TargetedUse->IsArmed())
+	{
+		if (Payload.Id > 0)
+		{
+			TargetedUse->Acquire(Payload.Id);
+		}
+		return;
+	}
 	// A pack that holds nothing (a focus) is not a pack to open.
 	if (Payload.Aux != 0)
 	{
 		SelectContainer(Payload.Id);
+	}
+	else
+	{
+		SelectItem(Payload.Id);
+	}
+	// #8272: the pack is the game's selection too, as retail's press and Original View's pack column select it (the main
+	// pack's object is the player, #6643). Plugins read it there: MUDSort's Set Source and Set Dest take the selected pack.
+	if (Domain != nullptr && Payload.Id > 0)
+	{
+		Domain->SelectOtherItem(Payload.Id);
 	}
 }
 

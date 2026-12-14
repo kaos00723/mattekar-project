@@ -80,7 +80,12 @@ bool UAcRetailCreationScreen::Prepare(UAcPreWorldDomain& InDomain)
 	};
 	Surface->OnHeldEnded = [Weak](bool)
 	{
-		if (UAcRetailCreationScreen* Screen = Weak.Get()) { Screen->DraggedAttribute = INDEX_NONE; }
+		if (UAcRetailCreationScreen* Screen = Weak.Get())
+		{
+			// Where the pointer let go is where the slider stays.
+			Screen->ApplyHeldMove();
+			Screen->DraggedAttribute = INDEX_NONE;
+		}
 	};
 	Surface->OnSlotEditPressed = [Weak](uint32 List, int32 Index, const FIntPoint& Pixel)
 	{
@@ -317,6 +322,7 @@ void UAcRetailCreationScreen::UpdateFigure()
 void UAcRetailCreationScreen::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
+	ApplyHeldMove();
 	const float Scale = FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), UE_SMALL_NUMBER);
 	if (LayoutBounds && !FMath::IsNearlyEqual(Scale, PresentedViewportScale))
 	{

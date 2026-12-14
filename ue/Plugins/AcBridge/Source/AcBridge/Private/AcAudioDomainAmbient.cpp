@@ -11,9 +11,11 @@
 #include "AcAmbientScheduler.h"       // FAcAmbientScheduler / FAcAmbientPlayDecision
 #include "AcAssetLibrary.h"           // FindTerrainClimate (authored snow ground)
 #include "AcSeasonDomain.h"           // Winter ground (ADR 0062)
-#include "AcWinterAudio.h"            // seasonal steps and the Winter bed
+#include "AcWinterAudio.h"            // seasonal steps, canopy gusts and the Winter bed
 #include "AcLightingController.h"
+#include "AcWaterDomain.h"
 #include "AcWeatherDomain.h"
+#include "Util/AcAutumnGround.h"
 #include "Util/AcWindGust.h"
 #include "AcAudioEnvironmentPolicy.h" // FAcAudioEnvironmentPolicy::AllowsExteriorSoundscape
 #include "AcObjectMirror.h"
@@ -262,6 +264,29 @@ void UAcAudioDomain::UpdateAmbientAudio(const FAcFrameContextV2& Ctx, double Now
 	}
 }
 
+static bool IsNearAutumnWater(const UAcWaterDomain* Water, const FVector& Absolute)
+{
+	if (!Water)
+	{
+		return false;
+	}
+	// Probe the committed sheet only when a pass is due. A river below a high cliff doesn't count.
+	const FVector2D Centre(Absolute.X, Absolute.Y);
+	for (int32 X = -1; X <= 1; ++X)
+	{
+		for (int32 Y = -1; Y <= 1; ++Y)
+		{
+			float Height = 0.0f;
+			if (Water->TryGetShelteredWaterHeight(Centre + FVector2D(X, Y) * 1800.0, Height) &&
+				FMath::Abs(Absolute.Z - Height) < 1200.0)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind)
 {
 	bWinterBedOwnsAmbience = false;
@@ -291,12 +316,12 @@ void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWin
 
 	static const FName WorldBusName(TEXT("World"));
 	USoundClass* const WorldBus = GetBusClass(WorldBusName);
+	const float Autumn = Season && WorldStreamer && Frame.bHavePlayerLandblock && Frame.bHavePlayerPose &&
+		!Ctx.WorldPresentation().bInEnvCell && !Ctx.WorldPresentation().bEnclosedInteriorKnown ?
+		Season->GetAutumnWeight() : 0.0f;
 	if (WorldBus && Frame.bHavePlayerPose)
 	{
 		const FVector Body = Frame.PlayerUeLocation;
-		const float Autumn = Season && WorldStreamer && Frame.bHavePlayerLandblock &&
-			!Ctx.WorldPresentation().bInEnvCell && !Ctx.WorldPresentation().bEnclosedInteriorKnown ?
-			Season->GetAutumnWeight() : 0.0f;
 		WinterAudio->UpdateSteps(Body + FVector(World->OriginLocation), bOnSnow, Autumn > 0.0f, World->GetDeltaSeconds(),
 			[this, &Body, Autumn]()
 			{
@@ -315,7 +340,54 @@ void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWin
 	}
 
 	static const FName AmbienceBusName(TEXT("Ambience"));
-	if (USoundClass* const AmbienceBus = GetBusClass(AmbienceBusName))
+	USoundClass* const AmbienceBus = GetBusClass(AmbienceBusName);
+	const float DayFraction = Ctx.Frame && (Ctx.Frame->sky.flags & AC_SKY_DAY_FRACTION_VALID) ?
+		Ctx.Frame->sky.day_fraction : -1.0f;
+	WinterAudio->UpdateGeese(AmbienceBus ? Autumn : 0.0f, DayFraction, World->GetDeltaSeconds(),
+		[this, &Frame, World](bool bStarting)
+		{
+			uint16 Word = 0;
+			if (!Weather || !Assets || !Weather->IsWeatherFrameValid() || Weather->GetShelterAmount() >= 0.45f ||
+				Weather->GetSurfaceRainIntensity() >= 0.2f || Weather->GetSurfaceSnowIntensity() > 0.0f ||
+				Weather->GetSurfaceWind().Size() >= 0.75 || Weather->GetTerrainClimate() != EAcTerrainClimate::None ||
+				WorldStreamer->UsesDatOutdoors(Frame.PlayerLandblock) ||
+				WorldStreamer->IsWinterClimateProtected(Frame.PlayerLandblock) ||
+				!WorldStreamer->SampleTerrainWord(Frame.PlayerLandblock, Frame.PlayerAcLocalOrigin, Word))
+			{
+				return false;
+			}
+			const uint8 Type = static_cast<uint8>((Word >> 2) & 31u);
+			if (Assets->FindTerrainClimate(Type) != EAcTerrainClimate::None || AcSpringAridity::IsAridType(Type))
+			{
+				return false;
+			}
+			// Let a distant call finish across a verge, but never into a protected climate.
+			if (!bStarting)
+			{
+				return true;
+			}
+			const bool bOpen = Assets->FindTerrainFooting(Type) == EAcTerrainFootingV1::Grass &&
+				AcAutumnGround::WoodlandVertex(Word) < 3 && (Word & 3u) == 0 &&
+				WorldStreamer->SampleTownWear(Frame.PlayerLandblock,
+					Frame.PlayerAcLocalOrigin.X * 100.0, Frame.PlayerAcLocalOrigin.Y * 100.0) < 0.2f;
+			return bOpen || IsNearAutumnWater(Water, Frame.PlayerUeLocation + FVector(World->OriginLocation));
+		},
+		[this, World, AmbienceBus](USoundWave& Wave, float Volume)
+		{
+			UAudioComponent* Voice = nullptr;
+			SpawnBusVoice(World, &Wave, AmbienceBus, AmbienceBusName, EBusVoiceMix::Flat, FVector::ZeroVector,
+				0.2f, Volume, false, 0, false, 0, EAcVoiceClass::Idle, false, &Voice);
+			return Voice;
+		});
+	WinterAudio->UpdateRustle(*World, AmbienceBus ? LeafSources.Get() : nullptr, Wind, ListenerLocation, Autumn,
+		[this, World, AmbienceBus](USoundWave& Wave, const FVector& Crown, float Volume)
+		{
+			UAudioComponent* Voice = nullptr;
+			SpawnBusVoice(World, &Wave, AmbienceBus, AmbienceBusName, EBusVoiceMix::Attenuated, Crown, 0.2f, Volume,
+				false, 0, false, 0, EAcVoiceClass::Idle, false, &Voice);
+			return Voice;
+		});
+	if (AmbienceBus)
 	{
 		FAcWinterWindMix Mix;
 		if (bWinterGround)

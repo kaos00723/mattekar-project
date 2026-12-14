@@ -204,16 +204,24 @@ void UAcWinterWindowLightComponent::SetLit(bool bLit, UMaterialInterface* Glass)
 	{
 		return;
 	}
+	USceneComponent* ShellRoot = Shell->GetRootComponent();
 	for (const FTransform& Opening : Openings)
 	{
 		UStaticMeshComponent* Window = NewObject<UStaticMeshComponent>(Shell);
-		Window->SetupAttachment(Shell->GetRootComponent());
+		Window->SetupAttachment(ShellRoot);
+		if (ShellRoot)
+		{
+			Window->SetMobility(ShellRoot->Mobility);
+		}
 		Window->SetRelativeTransform(Opening);
 		Window->SetStaticMesh(Plane);
 		Window->SetMaterial(0, Glass);
 		Window->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Window->SetCanEverAffectNavigation(false);
 		Window->SetCastShadow(false);
+		Window->SetAffectDistanceFieldLighting(false);
+		Window->SetAffectDynamicIndirectLighting(false);
+		Window->bVisibleInRayTracing = false;
 		Window->RegisterComponent();
 		Windows.Add(Window);
 	}

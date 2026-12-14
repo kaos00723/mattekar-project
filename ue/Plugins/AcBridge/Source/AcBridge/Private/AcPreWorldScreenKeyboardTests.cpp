@@ -197,9 +197,9 @@ bool FAcPreWorldKeyboardTraversalTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("focus returns after a pending operation"), Focused(), FString(TEXT("CreationGender/Decrease")));
 
 	Press(EKeys::Down);
-	TestEqual(TEXT("Down past the rows: the first usable action"), Focused(), FString(TEXT("CreationRandomize")));
-	Press(EKeys::Right);
-	TestEqual(TEXT("Right skips an unusable action"), Focused(), FString(TEXT("CreationCancel")));
+	// Randomize shows only on Appearance (#8259) and the create action is not usable yet, so Down
+	// skips both to Cancel.
+	TestEqual(TEXT("Down past the rows: the first usable, shown action"), Focused(), FString(TEXT("CreationCancel")));
 	Press(EKeys::Up);
 	TestEqual(TEXT("Up from the actions: the last row"), Focused(), FString(TEXT("CreationGender/Decrease")));
 

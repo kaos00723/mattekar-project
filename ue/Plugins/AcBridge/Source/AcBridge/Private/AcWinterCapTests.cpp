@@ -69,4 +69,28 @@ bool FAcWinterCapCoverageExposureTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterCapResolveAffinityTest,
+	"Mattekar.Seasons.WinterCaps.ResolveAffinity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterCapResolveAffinityTest::RunTest(const FString&)
+{
+	// Normal temperate, alpine and mild southern snowy towns keep their roof caps.
+	TestEqual(TEXT("temperate grass keeps full cap"), AcWinterCap::ResolveAffinity(1.0f, 1.0f, 0.0f), 1.0f);
+	TestEqual(TEXT("alpine load clamps to one"), AcWinterCap::ResolveAffinity(1.32f, 1.0f, 0.0f), 1.0f);
+	TestEqual(TEXT("mild southern dirt (Shoushi) stays above the roof floor"),
+		AcWinterCap::ResolveAffinity(0.26f, 1.0f, 0.0f), 0.26f);
+
+	// Arid-edge and warm-sheltered locations (#8309) keep roofs and tents bare over bare ground.
+	TestEqual(TEXT("arid-edge sub-threshold load stays bare"),
+		AcWinterCap::ResolveAffinity(0.14f, 1.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("climate-sheltered placement at ShelteredAt stays bare"),
+		AcWinterCap::ResolveAffinity(0.45f, 1.0f, AcWinterShelter::ShelteredAt), 0.0f);
+	TestEqual(TEXT("strongly arid-sheltered placement (Al-Jalima) stays bare"),
+		AcWinterCap::ResolveAffinity(0.12f, 1.0f, 0.80f), 0.0f);
+	TestEqual(TEXT("partially sky-sheltered drop below floor stays bare"),
+		AcWinterCap::ResolveAffinity(0.40f, 0.50f, 0.0f), 0.0f);
+	return true;
+}
+
 #endif

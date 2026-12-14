@@ -97,6 +97,45 @@ bool FAcAutumnLeafFallTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("An isolated strong gust releases a cluster"), Burst >= 6 && Burst <= MaxLeavesPerCrown);
 	TestTrue(TEXT("The first leaf swings back and forth across the gust"), bLeft && bRight);
+
+	// Spell-impact crown shake: obeys cooldown and per-crown/global caps.
+	FSimulation Shaken;
+	TArray<FCrown> SpringCrowns = MakePetalCrowns(2, 1.0f);
+	const int32 FirstShake = Shaken.ShakeCrown(1.0, SpringCrowns[0], 6, FVector(260.0, 0.0, 0.0), PetalGroundAtZero);
+	TestEqual(TEXT("spell impact shakes petals from a blooming crown"), FirstShake, 6);
+	TestEqual(TEXT("per-crown cooldown blocks rapid repeat shakes"),
+		Shaken.ShakeCrown(1.1, SpringCrowns[0], 6, FVector(260.0, 0.0, 0.0), PetalGroundAtZero), 0);
+	TestTrue(TEXT("crown shakes again after cooldown"),
+		Shaken.ShakeCrown(1.0 + ShakeCooldownSeconds + 0.05, SpringCrowns[0], 6, FVector(260.0, 0.0, 0.0),
+			PetalGroundAtZero) > 0);
+
+	// Spell-impact Autumn ground litter scatter: rises first, settles later, stays within hard caps in a crowd.
+	FSimulation Scattered;
+	const int32 Launch = Scattered.ScatterGroundLeaves(FVector(0.0, 0.0, 0.0), FVector(1.0, 0.0, 0.0), 160.0f, 12,
+		true, 0.72f, PetalGroundAtZero);
+	TestEqual(TEXT("force strike kicks up ground leaves"), Launch, 12);
+	Scattered.Tick(0.0, Dt, {}, FVector::ZeroVector, true, PetalGroundAtZero);
+	TestEqual(TEXT("upward-launched ground leaves stay airborne right after launch"), Scattered.CountFalling(), 12);
+	TestEqual(TEXT("and do not clamp to the ground while rising"), Scattered.CountResting(), 0);
+	int32 PeakCrowdFalling = 0;
+	int32 PeakCrowdResting = 0;
+	for (int32 Tick = 1; Tick <= 240; ++Tick)
+	{
+		if (Tick <= 40)
+		{
+			Scattered.ScatterGroundLeaves(FVector(Tick * 10.0, 0.0, 0.0), FVector(1.0, 0.0, 0.0), 180.0f, 14,
+				true, 0.65f, PetalGroundAtZero);
+		}
+		Scattered.Tick(Tick * Dt, Dt, {}, FVector(40.0, 0.0, 0.0), true, PetalGroundAtZero);
+		PeakCrowdFalling = FMath::Max(PeakCrowdFalling, Scattered.CountFalling());
+		PeakCrowdResting = FMath::Max(PeakCrowdResting, Scattered.CountResting());
+	}
+	TestTrue(TEXT("crowded ground-scatter bursts respect MaxGroundScatterLeaves"),
+		PeakCrowdFalling > 0 && PeakCrowdFalling <= MaxGroundScatterLeaves && PeakCrowdFalling <= MaxFallingLeaves);
+	TestTrue(TEXT("scattered leaves eventually land within MaxRestingLeaves"),
+		PeakCrowdResting > 0 && PeakCrowdResting <= MaxRestingLeaves);
+	Scattered.Tick(20.0, Dt, {}, FVector::ZeroVector, false, PetalGroundAtZero);
+	TestTrue(TEXT("disabling clears ground-scattered leaves too"), Scattered.GetPetals().IsEmpty());
 	return true;
 }
 

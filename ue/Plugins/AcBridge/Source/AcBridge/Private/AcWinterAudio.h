@@ -7,9 +7,15 @@
 #include "UObject/Object.h"
 #include "AcWinterAudio.generated.h"
 
+class UAcSpringPetalDomain;
 class UAudioComponent;
 class USoundClass;
 class UWorld;
+
+namespace AcWindGust
+{
+	struct FState;
+}
 
 struct FAcWinterWindMix
 {
@@ -42,7 +48,7 @@ private:
 	bool bMoving = false;
 };
 
-// Seasonal steps on the World bus, plus the calm Winter bed on the Ambience bus.
+// Seasonal steps on the World bus, Autumn calls, crowns and the Winter bed on Ambience.
 UCLASS()
 class UAcWinterAudio final : public UObject
 {
@@ -54,6 +60,10 @@ public:
 	void BeginLoad();
 	void UpdateSteps(const FVector& BodyAbsoluteCm, bool bOnSnow, bool bAutumn, float DeltaSeconds,
 		TFunctionRef<float()> SampleLitter, FSpawn Spawn);
+	void UpdateRustle(UWorld& World, UAcSpringPetalDomain* Trees, const AcWindGust::FState& Wind,
+		const FVector& Listener, float Weight, TFunctionRef<UAudioComponent*(USoundWave&, const FVector&, float)> Spawn);
+	void UpdateGeese(float Weight, float DayFraction, float DeltaSeconds,
+		TFunctionRef<bool(bool)> CanPass, FSpawn Spawn);
 	// Fades the bed in on Winter ground and out off it; true while the bed owns the ambience.
 	bool UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround, const FAcWinterWindMix& Mix);
 	bool IsBedActive() const { return bBedActive; }
@@ -63,6 +73,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FAcWinterAudioTest;
 	friend class FAcLeafScuffTest;
+	friend class FAcAutumnGeeseTest;
 #endif
 	struct FBank
 	{
@@ -72,10 +83,21 @@ private:
 
 	void ConsumeBank();
 	void StopBed();
+	void StopRustle();
+	void StopGeese();
 
 	TFuture<FBank> Pending;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> Crunches;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> Scuffs;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> Rustles;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> StrongRustles;
+	TWeakObjectPtr<UAudioComponent> RustleVoice;
+	double NextRustleSearch = 0.0;
+	int32 LastRustle = INDEX_NONE;
+	int32 LastStrongRustle = INDEX_NONE;
+	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> Geese = nullptr;
+	TWeakObjectPtr<UAudioComponent> GeeseVoice;
+	float SecondsUntilGeese = -1.0f;
 	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> Bed = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> BedVoice = nullptr;
 	TArray<TWeakObjectPtr<UAudioComponent>> Voices;

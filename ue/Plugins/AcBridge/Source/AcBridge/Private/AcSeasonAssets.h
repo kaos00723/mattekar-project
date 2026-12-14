@@ -1,13 +1,15 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/ArrayView.h"
 #include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "UObject/SoftObjectPath.h"
 
 /**
- * Fixed seasonal assets. Winter preloads its set before Winter stands (#8076). Each consumer loads its own
- * from these paths; UAcSeasonDomain preloads them all asynchronously while seasons can be shown, so the first
- * Winter-on finds them resident instead of flushing five synchronous loads in one frame.
+ * Fixed seasonal assets. UAcSeasonDomain preloads the shared Winter and Autumn set asynchronously while seasons can be
+ * shown (#8076), and streams Spring's meshes while Spring is targeted or active (#8198), so a cold entry snap or a
+ * handoff finds them resident instead of loading late or flushing synchronous loads in one frame.
  */
 namespace AcSeasonAssets
 {
@@ -15,6 +17,8 @@ namespace AcSeasonAssets
 		TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_AutumnLeaves.M_AutumnLeaves");
 	inline const TCHAR* const AppleBlossomMesh =
 		TEXT("/Game/Mattekar/Rendition/Biome/P2/Spring/SM_AppleBlossom.SM_AppleBlossom");
+	inline const TCHAR* const SpringFestivePosy =
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/SM_SpringPosy.SM_SpringPosy");
 	inline const TCHAR* const WinterBreathMaterial =
 		TEXT("/Game/Mattekar/RuntimeContent/Effects/Winter/M_AcWinterBreath.M_AcWinterBreath");
 	inline const TCHAR* const WinterBreathPuffMesh = TEXT("/Engine/BasicShapes/Sphere.Sphere");
@@ -23,9 +27,11 @@ namespace AcSeasonAssets
 		TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterDrift.M_WinterDrift");
 	inline const TCHAR* const WinterFootprintsMaterial =
 		TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterFootprints.M_WinterFootprints");
-	// Built by ue/Tools/winter_melt_ring_material.py (#8207).
+	// Built by ue/Tools/winter_melt_ring_material.py and winter_frost_bloom_material.py (#8207).
 	inline const TCHAR* const WinterMeltRingMaterial =
 		TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterMeltRing.M_WinterMeltRing");
+	inline const TCHAR* const WinterFrostBloomMaterial =
+		TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterFrostBloom.M_WinterFrostBloom");
 	inline const TCHAR* const WinterRoofSnowMaterial =
 		TEXT("/Game/Mattekar/RuntimeContent/Seasons/M_WinterRoofSnow.M_WinterRoofSnow");
 	inline const TCHAR* const WinterSpindriftSystem =
@@ -69,13 +75,14 @@ namespace AcSeasonAssets
 		return Trees;
 	}
 
-	inline TArray<FSoftObjectPath> WinterPreloadPaths()
+	inline TArray<FSoftObjectPath> PreloadPaths()
 	{
 		TArray<FSoftObjectPath> Paths = {
+			FSoftObjectPath(AutumnLeaves),
 			FSoftObjectPath(WinterBreathMaterial), FSoftObjectPath(WinterBreathPuffMesh),
 			FSoftObjectPath(WeatherCollection), FSoftObjectPath(WinterDriftMaterial),
 			FSoftObjectPath(WinterFootprintsMaterial), FSoftObjectPath(WinterMeltRingMaterial),
-			FSoftObjectPath(WinterRoofSnowMaterial), FSoftObjectPath(WinterWindowGlowMaterial),
+			FSoftObjectPath(WinterFrostBloomMaterial), FSoftObjectPath(WinterRoofSnowMaterial), FSoftObjectPath(WinterWindowGlowMaterial),
 			FSoftObjectPath(WinterSpindriftSystem),
 			FSoftObjectPath(WinterScreenGlowMaterial), FSoftObjectPath(WinterGradeMaterial),
 		};
@@ -83,6 +90,43 @@ namespace AcSeasonAssets
 		{
 			Paths.Add(Pair.Value);
 		}
+		return Paths;
+	}
+
+	// Each row is one Spring ground-cover flower species, from open heads through edge mixes to closed buds.
+	inline TConstArrayView<const TCHAR*> SpringFlowerNames()
+	{
+		static constexpr const TCHAR* Names[] = {
+			TEXT("ButtercupCore"), TEXT("ButtercupEdge"), TEXT("ButtercupBud"),
+			TEXT("StitchwortCore"), TEXT("StitchwortEdge"), TEXT("StitchwortBud"),
+			TEXT("RiverBlueCore"), TEXT("RiverBlueEdge"), TEXT("RiverBlueBud"),
+			TEXT("PoppyCore"), TEXT("PoppyEdge"), TEXT("PoppyBud"), TEXT("Sage"),
+		};
+		return MakeArrayView(Names, UE_ARRAY_COUNT(Names));
+	}
+
+	inline FString SpringFlowerMeshPath(int32 Slot)
+	{
+		const TConstArrayView<const TCHAR*> Names = SpringFlowerNames();
+		if (!Names.IsValidIndex(Slot))
+		{
+			return FString();
+		}
+		return FString::Printf(TEXT("/Game/Mattekar/Rendition/Biome/P2/Spring/SM_%s.SM_%s"),
+			Names[Slot], Names[Slot]);
+	}
+
+	inline TArray<FSoftObjectPath> SpringPreloadPaths()
+	{
+		const TConstArrayView<const TCHAR*> Names = SpringFlowerNames();
+		TArray<FSoftObjectPath> Paths;
+		Paths.Reserve(Names.Num() + 2);
+		for (int32 Slot = 0; Slot < Names.Num(); ++Slot)
+		{
+			Paths.Add(FSoftObjectPath(SpringFlowerMeshPath(Slot)));
+		}
+		Paths.Add(FSoftObjectPath(AppleBlossomMesh));
+		Paths.Add(FSoftObjectPath(SpringFestivePosy));
 		return Paths;
 	}
 }

@@ -43,6 +43,10 @@ bool FAcSeasonSettingsStatusTextTest::RunTest(const FString&)
 		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Choose, EAcSeasonPace::Real, EAcCalendarSeason::Winter),
 			MidDecember),
 		FString(TEXT("Now: Winter -- stays until you change it")));
+	TestEqual(TEXT("a chosen Autumn stays"),
+		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Choose, EAcSeasonPace::Real, EAcCalendarSeason::Autumn),
+			MidDecember),
+		FString(TEXT("Now: Autumn -- stays until you change it")));
 	TestEqual(TEXT("a chosen season not built yet shows the usual look"),
 		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Choose, EAcSeasonPace::Real, EAcCalendarSeason::Summer),
 			MidDecember),
@@ -65,9 +69,12 @@ bool FAcSeasonSettingsStatusTextTest::RunTest(const FString&)
 		TestEqual(TEXT("on its UTC date, late in the day too"),
 			AcSeasonSettingsText::ChangeDate(FDateTime(2027, 3, 1, 23, 30)).ToString(), FString(TEXT("Mar 1")));
 	}
-	TestEqual(TEXT("a season not built yet, then the next change"), SeasonStatusAt(Automatic, FDateTime(2026, 11, 19, 12)),
-		FString::Printf(TEXT("Now: Autumn -- shown as the usual look until it is ready; Winter arrives %s (in 12 days)"),
+	TestEqual(TEXT("built Autumn, then the next change"), SeasonStatusAt(Automatic, FDateTime(2026, 11, 19, 12)),
+		FString::Printf(TEXT("Now: Autumn -- Winter arrives %s (in 12 days)"),
 			*AcSeasonSettingsText::ChangeDate(FDateTime(2026, 12, 1)).ToString()));
+	TestEqual(TEXT("a season not built yet, then the next change"), SeasonStatusAt(Automatic, FDateTime(2026, 8, 20, 12)),
+		FString::Printf(TEXT("Now: Summer -- shown as the usual look until it is ready; Autumn arrives %s (in 12 days)"),
+			*AcSeasonSettingsText::ChangeDate(FDateTime(2026, 9, 1)).ToString()));
 
 	// Every 6 hours from the Winter epoch: under two days the change is counted in hours, then under an hour.
 	const FAcSeasonSetting SixHours = SeasonSettingOf(EAcSeasonMode::Automatic, EAcSeasonPace::SixHours);

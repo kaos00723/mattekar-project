@@ -165,6 +165,10 @@ void UAcHoltburgPresentationComponent::Attach(UStaticMeshComponent& SourceMesh, 
 			Mesh->SetMobility(SourceMesh.GetMobility());
 			Mesh->SetStaticMesh(Piece.Mesh);
 			Mesh->SetCastShadow(Piece.bCastShadow);
+			if (!bExterior)
+			{
+				Mesh->SetReceivesDecals(false);
+			}
 			Mesh->SetGenerateOverlapEvents(false);
 			Mesh->SetCanEverAffectNavigation(false);
 			Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -303,6 +307,7 @@ UStaticMeshComponent* UAcHoltburgPresentationComponent::AddMesh(UMeshComponent& 
 	}
 	Mesh->SetGenerateOverlapEvents(false);
 	Mesh->SetCanEverAffectNavigation(false);
+	Mesh->SetReceivesDecals(SourceMesh.bReceivesDecals);
 	// Drawn Remastered art stops the camera by default (#2804); UpdateAdditions enables the query
 	// while it is drawn. A piece that must not block opts out with AcUtil::OptOutOfCameraCollision.
 	AcUtil::PrepareCameraBody(*Mesh);

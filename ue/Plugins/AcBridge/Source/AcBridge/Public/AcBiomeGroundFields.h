@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/Map.h"
+#include "Containers/StaticArray.h"
 #include "Containers/UnrealString.h"
 #include "Templates/SharedPointer.h"
 
@@ -49,6 +50,7 @@ public:
 	double Sample(int32 Channel, double XCm, double YCm) const;
 	int32 GetChannelCount() const { return Channels.Num(); }
 	int32 GetBlockCount() const { return Blocks.Num(); }
+	bool HasSamePayload(const FAcBiomeGroundFields& Other) const;
 
 private:
 	struct FChannel
@@ -62,6 +64,7 @@ private:
 		int64 EncodeNeutral() const;
 	};
 
+	TStaticArray<uint8, 32> PayloadDigest{InPlace, 0};
 	TArray<FChannel> Channels;
 	/** Per landblock word, per stored channel index, GridSide * GridSide codes. */
 	TMap<uint32, TMap<int32, TArray<uint16>>> Blocks;

@@ -7,7 +7,7 @@
 #include "Util/AcWinterShelter.h"
 
 // #8155: the Winter shelter field from the render terrain and the shipped named-region table (AcWinterShelter.h),
-// joined with the desert's Spring aridity (#8138).
+// joined with tropical palm scenery (#8266) and the desert's Spring aridity (#8138).
 // Block values are computed on first use and reset with the Spring aridity's (LoadTerrainWorld, the DAT outdoor cache,
 // a changed DAT overlay block).
 
@@ -44,8 +44,9 @@ float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
 			return AcWinterShelter::FBlockClimate{};
 		}
 		const FAcLandblockTerrain* Terrain = FindRenderTerrain(static_cast<uint32>(X << 8 | Y));
-		const float Land = Terrain ? CountBlock(Terrain->Terrain, Dimension).Land : 0.0f;
-		return AcWinterShelter::FBlockClimate{WarmRegionBlocks[X * BlocksPerSide + Y] ? Land : 0.0f, Land};
+		return Terrain
+			? AcWinterShelter::CountBlock(Terrain->Terrain, Dimension, WarmRegionBlocks[X * BlocksPerSide + Y])
+			: AcWinterShelter::FBlockClimate{};
 	};
 	// #8138: the desert's ground, the same window the Spring aridity reads.
 	const auto AridGround = [this, Dimension](int32 X, int32 Y)

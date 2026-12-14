@@ -56,7 +56,10 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Camera|Proximity Fade", meta = (ClampMin = "0"))
 	float CameraFadeEndCm = 140.0f;
 
-	/** Maximum close-camera character dissolve: 0 = opaque, 1 = invisible. */
+	/**
+	 * Close-camera character dissolve reached at the fade end: 0 = opaque, 1 = invisible. A camera pushed
+	 * on into the head (inside 100 cm) still hides the character fully by 50 cm, whatever this is.
+	 */
 	UPROPERTY(config, EditAnywhere, Category = "Camera|Proximity Fade", meta = (ClampMin = "0", ClampMax = "1"))
 	float CameraFadeMax = 0.9f;
 

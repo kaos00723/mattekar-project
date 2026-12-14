@@ -59,12 +59,13 @@ public:
 	void ActivateRosterIdentity(int64 Gid);
 	/** Select a start town by its client-published start-area index. */
 	void ActivateStartArea(int32 StartArea);
-	/** Step a creation choice; an attribute steps by Direction's points (a click is one, Shift+click ten). */
+	/** Step a creation choice; an attribute steps by Direction's points. */
 	void AdjustCreationField(
 		EAcPreWorldCreationField Field,
 		int32 Index, int32 Direction);
-	/** The points a Shift+click on an attribute arrow steps. */
-	static constexpr int32 AttributeShiftStep = 10;
+	/** An attribute at creation is 10 to 100 (AcPreWorldCreationStep's clamp; the credits may hold it lower). */
+	static constexpr int32 MinimumCreationAttribute = 10;
+	static constexpr int32 MaximumCreationAttribute = 100;
 	void SetPreviewFigure(UMaterialInterface* Figure);
 	uint64 GetResponsiveUpdateCount() const
 	{

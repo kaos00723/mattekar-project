@@ -115,4 +115,112 @@ bool FAcWinterShelterRegionsTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterShelterPalmBiomeTest,
+	"Mattekar.Seasons.WinterShelter.PalmBiome",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterShelterPalmBiomeTest::RunTest(const FString&)
+{
+	using namespace AcWinterShelter;
+	const auto MakeWord = [](uint8 Type, uint8 Slot) -> uint16
+	{
+		return static_cast<uint16>((static_cast<uint16>(Slot) << 11) | (static_cast<uint16>(Type) << 2));
+	};
+
+	// Palm scene slots (SceneTypes 31..38 in Region 0x13000000).
+	TestTrue(TEXT("LushGrass slot 28 (Ariake) is a palm scene"), IsPalmScene(MakeWord(3, 28)));
+	TestTrue(TEXT("PatchyGrassland slot 25 (wild-a651) is a palm scene"), IsPalmScene(MakeWord(9, 25)));
+	TestTrue(TEXT("Grassland slot 30 is a palm scene"), IsPalmScene(MakeWord(1, 30)));
+	TestTrue(TEXT("forestfloor slot 27 is a palm scene"), IsPalmScene(MakeWord(21, 27)));
+	TestTrue(TEXT("yellow sand oasis slot 10 is a palm scene"), IsPalmScene(MakeWord(10, 10)));
+
+	// Non-palm and cold-climate slots must never match.
+	TestFalse(TEXT("LushGrass slot 2 (Hebian-To/swamp) is not a palm scene"), IsPalmScene(MakeWord(3, 2)));
+	TestFalse(TEXT("Grassland slot 15 (Holtburg) is not a palm scene"), IsPalmScene(MakeWord(1, 15)));
+	TestFalse(TEXT("Snow slot 28 (winter pines) is not a palm scene"), IsPalmScene(MakeWord(15, 28)));
+	TestFalse(TEXT("Ice slot 25 is not a palm scene"), IsPalmScene(MakeWord(2, 25)));
+	TestFalse(TEXT("BlueIce slot 30 is not a palm scene"), IsPalmScene(MakeWord(27, 30)));
+	TestFalse(TEXT("BarrenRock slot 28 is not a palm scene"), IsPalmScene(MakeWord(0, 28)));
+	TestFalse(TEXT("WaterShallowSea slot 26 is not a palm scene"), IsPalmScene(MakeWord(18, 26)));
+
+	// CountBlock separates warm/palm land from non-palm sand and water cleanly on an 8x8 own-vertex grid (Dimension = 9).
+	TArray<uint16> AriakeGrid;
+	AriakeGrid.Init(MakeWord(3, 28), 81);
+	const FBlockClimate Ariake = CountBlock(AriakeGrid, 9, /*bWarmRegion=*/false);
+	TestEqual(TEXT("all-palm block has full warm land"), Ariake.WarmLand, 1.0f);
+	TestEqual(TEXT("all-palm block has full palm land"), Ariake.PalmLand, 1.0f);
+	TestEqual(TEXT("all-palm block has full land"), Ariake.Land, 1.0f);
+
+	TArray<uint16> MixedGrid;
+	MixedGrid.Init(MakeWord(1, 15), 81); // temperate grass default
+	for (int32 X = 0; X < 4; ++X)
+	{
+		for (int32 Y = 0; Y < 8; ++Y)
+		{
+			MixedGrid[X * 9 + Y] = MakeWord(10, 25); // palm on yellow sand -> counted in Warm+Palm
+		}
+	}
+	for (int32 X = 4; X < 6; ++X)
+	{
+		for (int32 Y = 0; Y < 8; ++Y)
+		{
+			MixedGrid[X * 9 + Y] = MakeWord(10, 0); // bare yellow sand -> not warm here (handled by AcSpringAridity)
+		}
+	}
+	for (int32 X = 6; X < 8; ++X)
+	{
+		for (int32 Y = 0; Y < 8; ++Y)
+		{
+			MixedGrid[X * 9 + Y] = MakeWord(18, 0); // shallow sea -> excluded from Land
+		}
+	}
+	const FBlockClimate Mixed = CountBlock(MixedGrid, 9, /*bWarmRegion=*/false);
+	TestTrue(TEXT("mixed block counts half palm warm"), FMath::IsNearlyEqual(Mixed.WarmLand, 0.5f, 1.0e-4f));
+	TestTrue(TEXT("mixed block counts half palm"), FMath::IsNearlyEqual(Mixed.PalmLand, 0.5f, 1.0e-4f));
+	TestTrue(TEXT("mixed block excludes quarter water from land"), FMath::IsNearlyEqual(Mixed.Land, 0.75f, 1.0e-4f));
+
+	// Bare sandy shoreline without palms stays 0 in AcWinterShelter::BlockValue (left to AcSpringAridity's land-share gate).
+	TArray<uint16> ColdSandCoastGrid;
+	ColdSandCoastGrid.Init(MakeWord(18, 0), 81);
+	for (int32 X = 0; X < 3; ++X)
+	{
+		for (int32 Y = 0; Y < 8; ++Y)
+		{
+			ColdSandCoastGrid[X * 9 + Y] = MakeWord(10, 0);
+		}
+	}
+	const FBlockClimate ColdSandCoast = CountBlock(ColdSandCoastGrid, 9, /*bWarmRegion=*/false);
+	TestEqual(TEXT("bare sandy shore has no warm land"), ColdSandCoast.WarmLand, 0.0f);
+	TestEqual(TEXT("bare sandy shore has no palm land"), ColdSandCoast.PalmLand, 0.0f);
+	const auto SandyShore = [&ColdSandCoast](int32, int32) { return ColdSandCoast; };
+	TestEqual(TEXT("bare sandy coastline does not trigger warm shelter"), BlockValue(20, 20, SandyShore), 0.0f);
+
+	// Narrow 2-block palm strip (like wild-a651) reaches strong shelter where palms stand even with non-palm neighbours.
+	const auto PalmStrip = [](int32 X, int32)
+	{
+		if (X == 50 || X == 51)
+		{
+			return FBlockClimate{1.0f, 1.0f, 1.0f};
+		}
+		return FBlockClimate{0.0f, 1.0f, 0.0f};
+	};
+	TestTrue(TEXT("narrow palm strip reaches high shelter"), BlockValue(50, 0, PalmStrip) > 0.9f);
+
+	// Narrow mainland palm grove (like Ariake): palms west of x = 50, temperate grass from x = 50 east.
+	const auto PalmCoast = [](int32 X, int32)
+	{
+		return X < 50 ? FBlockClimate{1.0f, 1.0f, 1.0f} : FBlockClimate{0.0f, 1.0f, 0.0f};
+	};
+	TestEqual(TEXT("inside a mainland palm grove shelter is full"), BlockValue(48, 0, PalmCoast), 1.0f);
+	TestEqual(TEXT("temperate land well away from palms keeps its Winter"), BlockValue(55, 0, PalmCoast), 0.0f);
+	float Steepest = 0.0f;
+	for (int32 X = 46; X < 56; ++X)
+	{
+		Steepest = FMath::Max(Steepest,
+			FMath::Abs(BlockValue(X + 1, 0, PalmCoast) - BlockValue(X, 0, PalmCoast)));
+	}
+	TestTrue(TEXT("palm edge still ramps smoothly without a sharp cut"), Steepest < 0.6f);
+	return true;
+}
+
 #endif

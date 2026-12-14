@@ -174,6 +174,10 @@ private:
 	void AddShoScore(uint64 Bar, int32 Eighth);
 	void AddAluvianScore(uint64 Bar, int32 Eighth);
 	void AddSnowScore(uint64 Bar, int32 Eighth);
+	void AddSnowSunlitSnowfield(uint64 Bar, int32 Unit);
+	void AddSnowFrozenRidge(uint64 Bar, int32 Unit);
+	void AddSnowCrispPass(uint64 Bar, int32 Unit);
+	void AddSnowNorthernGale(uint64 Bar, int32 Unit);
 	void AddInteriorScore(uint64 Bar, int32 Eighth);
 	void AddCitadelScore(uint64 Bar, int32 Eighth);
 	void AddCavernScore(uint64 Bar, int32 Eighth);

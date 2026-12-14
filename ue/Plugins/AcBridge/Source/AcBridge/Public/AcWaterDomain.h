@@ -163,7 +163,10 @@ public:
 	 * (UAcWorldStreamer::SampleTerrainDerivedWater). False in Classic and before a candidate resolves.
 	 */
 	bool UsesTerrainDerivedWater(uint32 Landblock) const;
-	/** Read-only ACWM coverage/validity/bank sample for editor-side biome baking proofs. */
+	/** Absolute Z for small floating details on the flat, covered part of the committed water sheet. */
+	bool TryGetFlatWaterHeight(uint32 Landblock, const FVector2D& AbsoluteUeCm, float& OutHeightCm) const;
+	/** Seasonal leaves and mist share the same sheltered, unprotected parts of the committed sheet. */
+	bool TryGetShelteredWaterHeight(const FVector2D& Point, float& OutHeightCm) const;
 	/** Apply the schema-v6 graphics.water_quality value to current and future dedicated MIDs. */
 	void SetWaterQuality(EAcWaterQuality InQuality);
 	/** Issue #1581: the player's wading wake (depth, churn, heading), shaded into the dedicated

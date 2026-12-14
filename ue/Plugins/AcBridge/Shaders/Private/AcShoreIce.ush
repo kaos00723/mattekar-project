@@ -1,14 +1,15 @@
 #pragma once
 
 #include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
 #include "/Engine/Private/RandomInterleavedGradientNoise.ush"
 
 // X: ice coverage. Y: thickness from the clear lip to the bank, then
 // negative distance back onto the bank for the shaded melt line.
 // Z: clear shallows over dormant duckweed. W: frost on the exposed wet bank.
 // The terrain still draws underneath. Never cut a hole in it or move a vertex.
-float4 AcShoreIceBand(FWSVector2 Position, float Winter, float Coverage, float TypeWeight,
-    float ClassGate, float Marsh, float Speed, float ShoreDistance)
+float4 AcShoreIceBandImpl(FWSVector2 Position, float Winter, float Coverage, float TypeWeight,
+    float ClassGate, float Marsh, float Speed, float ShoreDistance, float Outside, float FrostMarsh)
 {
     // Derived water carries freshwater as 77/255 and the shallowest sea as 102/255.
     // Reconstructed lakes and ponds carry 255 with their ocean foam gate off.
@@ -22,7 +23,7 @@ float4 AcShoreIceBand(FWSVector2 Position, float Winter, float Coverage, float T
     // The terrain owns the shallow fringe, including a copy of the duckweed.
     // Lay the same open water over that copy when the summer film retreats.
     float clear = Winter * smoothstep(0.28, 0.37, Marsh) * smoothstep(0.49, 0.54, Coverage);
-    [branch] if (Speed > 0.60 || (lake ? ShoreDistance > 0.55 : Coverage > 0.81))
+    [branch] if (Outside <= 0.0 || Speed > 0.60 || (lake ? ShoreDistance > 0.55 : Coverage > 0.81))
     {
         return float4(0, 0, clear, 0);
     }
@@ -33,20 +34,39 @@ float4 AcShoreIceBand(FWSVector2 Position, float Winter, float Coverage, float T
     float flake = AcWorldValueNoise2(Position, 105.0, 109.0);
     float chips = AcWorldValueNoise2(Position, 24.0, 110.0);
     float calm = 1.0 - smoothstep(0.43, 0.60, Speed);
-    float extent = (0.02 + 0.20 * bay + 0.055 * (flake - 0.5) + 0.012 * (chips - 0.5)) * calm * Winter;
+    float extent = (0.02 + 0.20 * bay + 0.055 * (flake - 0.5) + 0.012 * (chips - 0.5)) * calm * Winter * Outside;
     float bank = lake ? 0.5 : 0.455 + 0.03 * (chips - 0.5);
     float outward = lake ? ShoreDistance * 0.65 : Coverage - bank;
     float edge = extent - outward;
-    float cover = smoothstep(bank - 0.008, bank + 0.008, Coverage) * smoothstep(0.0, 0.005, edge);
+    // Feather the outer ice lip over a broken few-decimetre margin so thin pond and river
+    // ice melts softly into open water instead of ending in a hard shelf (#8267).
+    float feather = 0.028 + 0.022 * flake;
+    float lip = smoothstep(0.0, feather, edge);
+    float cover = smoothstep(bank - 0.008, bank + 0.008, Coverage) * lip;
     // Keep the sheet continuous across the muddy line. Shade its gradient in
     // colour instead of screening between dark terrain and bright frost.
     if (!lake && outward < 0.0)
     {
-        float frost = smoothstep(0.002, 0.035 + 0.025 * flake, Coverage);
+        float frost = AcShoreIceBankFrost(Coverage, bank, FrostMarsh, flake);
         return float4(0, outward, 0, frost * calm * Winter);
     }
-    return float4((lake ? cover : smoothstep(0.0, 0.005, edge)) * Winter * calm,
+    return float4((lake ? cover : lip) * Winter * calm * Outside,
         saturate(edge / max(extent, 0.01)), clear, 0);
+}
+
+float4 AcShoreIceBand(FWSVector2 Position, float Winter, float Coverage, float TypeWeight,
+    float ClassGate, float Marsh, float Speed, float ShoreDistance)
+{
+    return AcShoreIceBandImpl(Position, Winter, Coverage, TypeWeight, ClassGate, Marsh, Speed, ShoreDistance, 1.0, 0.0);
+}
+
+// Dedicated water sheet entry point (#8186, #8267): retracts both the ice lip and bank frost
+// continuously to the waterline before Marsh 0.28 while keeping full-weight dormant duckweed clearing.
+float4 AcShoreIceBandForSheet(FWSVector2 Position, float Winter, float Coverage, float TypeWeight,
+    float ClassGate, float Marsh, float Speed, float ShoreDistance)
+{
+    return AcShoreIceBandImpl(Position, Winter, Coverage, TypeWeight, ClassGate, Marsh, Speed, ShoreDistance,
+        AcShoreIceOutsideMarsh(Marsh), Marsh);
 }
 
 // Distance to the nearest split between uneven plates. Use a bounded lattice
@@ -94,13 +114,40 @@ float3 AcShoreIceSurface(FWSVector2 Position, float4 Ice, float3 Water, float3 I
         float3 wet = lerp(float3(0.30, 0.34, 0.38), silt, smoothstep(0.0, 0.012, distance));
         return lerp(wet, snow, smoothstep(0.012, 0.039, distance));
     }
-    float dust = smoothstep(0.87, 1.09, Ice.y + 0.19 * (drift - 0.5) + 0.10 * (grain - 0.5));
-    // Short, scattered hairlines. Blank spans break up the closed cell outlines.
+    float thickness = saturate(Ice.y);
+    // Keep shore snow dusting broken and translucent-edged rather than a solid white shelf (#8267).
+    float dust = smoothstep(0.82, 1.15, thickness + 0.24 * (drift - 0.5) + 0.12 * (grain - 0.5)) * 0.65;
+    // Short, scattered hairlines inside thicker ice; fade them out before the melted lip.
     float gap = AcIceFracture(Position, drift + 0.09 * grain);
-    float crack = (1.0 - smoothstep(0.001, 0.008, gap)) * smoothstep(0.42, 0.65, drift);
-    float3 glass = lerp(Water, float3(0.099, 0.151, 0.198), 0.09 + 0.61 * Ice.y + 0.06 * drift);
+    float crack = (1.0 - smoothstep(0.001, 0.008, gap)) * smoothstep(0.42, 0.65, drift)
+        * smoothstep(0.12, 0.45, thickness);
+    // Thin outer ice fades continuously from open water so the feathered lip has no hard colour step.
+    float3 glass = lerp(Water, float3(0.099, 0.151, 0.198), thickness * (0.64 + 0.06 * drift));
     glass += float3(0.064, 0.072, 0.081) * crack;
     Rough = lerp(0.13 + 0.03 * drift, 0.68, dust);
     Spec = lerp(0.23, 0.10, dust);
     return lerp(glass, float3(0.48, 0.53, 0.57), dust);
+}
+
+// Dedicated water sheet surface (#8267): applies Ice.x once when shading ice over open water, while
+// AcShoreIceSurface stays unweighted for terrain_splat_water.py (which blends with ice.x * channel).
+float3 AcShoreIceSurfaceSheet(FWSVector2 Position, float4 Ice, float3 Water, float3 InNormal,
+    float InRough, float InSpec, out float3 SurfaceNormal, out float Rough, out float Spec)
+{
+    float3 IceNormal;
+    float IceRough, IceSpec;
+    float3 IceColor = AcShoreIceSurface(Position, Ice, Water, InNormal, InRough, InSpec,
+        IceNormal, IceRough, IceSpec);
+    if (Ice.w > 0.0 || Ice.x <= 0.0)
+    {
+        SurfaceNormal = IceNormal;
+        Rough = IceRough;
+        Spec = IceSpec;
+        return IceColor;
+    }
+    float Alpha = saturate(Ice.x);
+    SurfaceNormal = normalize(lerp(InNormal, IceNormal, Alpha));
+    Rough = lerp(InRough, IceRough, Alpha);
+    Spec = lerp(InSpec, IceSpec, Alpha);
+    return lerp(Water, IceColor, Alpha);
 }

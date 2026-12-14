@@ -95,7 +95,7 @@ namespace
 	TAutoConsoleVariable<float> CVarCameraFadeEndCm(TEXT("ac.CameraFadeEndCm"), 140.0f,
 		TEXT("Character reaches maximum fade when the resolved camera is this many cm from its pivot."));
 	TAutoConsoleVariable<float> CVarCameraFadeMax(TEXT("ac.CameraFadeMax"), 0.9f,
-		TEXT("Maximum close-camera character dissolve (0=opaque, 1=invisible)."));
+		TEXT("Close-camera character dissolve at the fade end (0=opaque, 1=invisible); a camera inside 100 cm still hides it fully by 50 cm."));
 
 	TAutoConsoleVariable<float> CVarCameraMapArmCm(TEXT("ac.CameraMapArmCm"), 45000.0f,
 		TEXT("#3713: map mode's camera distance from the character, along its tilt (retail's 450 m)."));
@@ -743,11 +743,11 @@ void UAcCameraDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		const float FadeStart = FMath::Max(CVarCameraFadeStartCm.GetValueOnGameThread(), 1.0f);
 		const float FadeEnd = FMath::Clamp(CVarCameraFadeEndCm.GetValueOnGameThread(), 0.0f, FadeStart - 1.0f);
 		bFirstPersonView = bFirstPersonMode || FVector::Distance(Pivot, Resolved) <= FadeEnd;
-		const float Proximity = FMath::Clamp((FadeStart - FVector::Distance(Pivot, Resolved)) /
-			(FadeStart - FadeEnd), 0.0f, 1.0f);
-		// The first-person view hides the character, as retail's does; a camera pushed in close only fades it.
+		// The first-person view hides the character, as retail's does; a camera pushed in close fades it,
+		// and one pushed into the head hides it.
 		UpdatePlayerFade(Ctx.PlayerGuid, bFirstPersonMode ? 1.0f
-			: Proximity * FMath::Clamp(CVarCameraFadeMax.GetValueOnGameThread(), 0.0f, 1.0f), Dt);
+			: FAcCameraProximityFade::Dissolve(FVector::Distance(Pivot, Resolved), FadeStart, FadeEnd,
+				CVarCameraFadeMax.GetValueOnGameThread()), Dt);
 		// First person has no subject to hold in focus, and the near walls it sees are the view.
 		UpdateCamera(Resolved, OrbitRig.GetRotation(), bDungeon, FollowFovDeg,
 			bFirstPersonView ? EAcDepthOfFieldShot::Off : EAcDepthOfFieldShot::Gameplay,

@@ -132,6 +132,61 @@ bool FAcRetailCreationHostTest::RunTest(const FString&)
 	return true;
 }
 
+// #8259: in Original View a slider drag is applied once a frame, from the latest pointer position, not once per mouse
+// move: each refits the build and redraws the page, and the slider trailed the pointer.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationSliderDragTest,
+	"Mattekar.UI.PreWorld.RetailCreatorSliderDragOncePerFrame",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRetailCreationSliderDragTest::RunTest(const FString&)
+{
+	if (&IAcOriginalViewUiAppearance::GetRetail().Get() == &IAcOriginalViewUiAppearance::GetDefault().Get())
+	{
+		AddWarning(TEXT("No player DATs: the hosted creator is unavailable"));
+		return true;
+	}
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	OpenCreation(*Domain->GetModel());
+	Domain->NativeCreation = MakeShared<FAcPreWorldNativeCreation>();
+	FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+	UAcRetailCreationScreen* Retail = CreateWidget<UAcRetailCreationScreen>(Viewport.World, UAcRetailCreationScreen::StaticClass());
+	if (!TestTrue(TEXT("installed creator master opens"), Retail && Retail->Prepare(*Domain))) { return false; }
+	ON_SCOPE_EXIT { Retail->RemoveFromParent(); };
+	const TSharedRef<SVirtualWindow> Host = SNew(SVirtualWindow).Size(FVector2D(1280.0, 720.0));
+	Host->SetContent(Retail->TakeWidget());
+	Host->SlatePrepass(1.0f);
+	Retail->SetPage(1);
+	// #8259: a slider drag is applied once a frame, from the latest pointer position, not once per mouse move (each
+	// refits the build and redraws the page, and the slider trailed the pointer).
+	FIntRect StrengthRect;
+	if (TestTrue(TEXT("Strength has its slider"), Retail->Window->FindElementRect(0x100003E6, StrengthRect)))
+	{
+		const auto At = [&StrengthRect](int32 Value)
+		{
+			return FIntPoint(StrengthRect.Min.X + FMath::RoundToInt32(166.5f + (Value - 10) * 254.0f / 90.0f),
+				(StrengthRect.Min.Y + StrengthRect.Max.Y) / 2);
+		};
+		const auto Strength = [Domain]() { return static_cast<int32>(Domain->GetPresentedCreation().attributes[0]); };
+		TestTrue(TEXT("a press on the slider holds it"), Retail->Surface->OnHold(At(20)));
+		TestEqual(TEXT("the press itself moves it at once"), Strength(), 20);
+		for (const int32 Value : {25, 30, 35, 40})
+		{
+			Retail->Surface->OnHeldMove(At(Value));
+		}
+		TestEqual(TEXT("moves wait for the frame"), Strength(), 20);
+		Retail->ApplyHeldMove();
+		TestEqual(TEXT("which takes the latest"), Strength(), 40);
+		Retail->Surface->OnHeldMove(At(45));
+		Retail->Surface->OnHeldEnded(false);
+		TestEqual(TEXT("a release keeps where the pointer let go"), Strength(), 45);
+	}
+	Host->SetContent(SNullWidget::NullWidget);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationChoiceTest,
 	"Mattekar.UI.PreWorld.RetailCreatorCatalogChoices",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

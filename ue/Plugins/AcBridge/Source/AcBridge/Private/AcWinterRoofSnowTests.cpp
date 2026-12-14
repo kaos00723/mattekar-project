@@ -374,4 +374,168 @@ bool FAcWinterRoofSnowSeasonCoverTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofWallAbutmentTest,
+	"Mattekar.Seasons.WinterRoofSnow.WallAbutmentCornice",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofWallAbutmentTest::RunTest(const FString&)
+{
+	// A lower porch roof (Y in [-200, 0], Z = 250) abutting a rising wall/upper body (Y in [0, 200], Z = 520)
+	// on an ordinary non-swept-eave building: the wall-side edge must tuck flush rather than push a cornice
+	// through the wall into the room (#8228), while the free eave at Y = -200 keeps its overhanging lip.
+	TArray<AcWinterRoofSnowMesh::FTriangle> Building;
+	AddRoofSnowQuad(Building, {-250, -200, 250}, {250, -200, 250}, {250, 0, 250}, {-250, 0, 250});
+	AddRoofSnowBox(Building, {-250, 0, 0}, {250, 200, 520});
+	AcWinterRoofSnowMesh::FSettings Settings;
+	Settings.Variation = 0.0f;
+	Settings.bSweptEaves = false;
+	FProcMeshSection Section;
+	if (!TestTrue(TEXT("two-tier building builds a slab"), AcWinterRoofSnowMesh::Build(Building, Settings, Section)))
+	{
+		return false;
+	}
+	bool bFreeEaveOverhang = false;
+	bool bCorniceInsideWall = false;
+	for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		const FVector& P = Vertex.Position;
+		if (FMath::Abs(P.X) < 180.0)
+		{
+			bFreeEaveOverhang |= P.Y < -208.0 && P.Z < 250.0;
+			// Lower-tier cornice pushing past the wall plane Y = 0 into the upper body's interior (Z < 320).
+			bCorniceInsideWall |= P.Y > 8.0 && P.Z < 320.0;
+		}
+	}
+	TestTrue(TEXT("free eave keeps its snow cornice"), bFreeEaveOverhang);
+	TestFalse(TEXT("wall-abutting edge tucks flush without protruding through the wall"), bCorniceInsideWall);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofBarrelTileTest,
+	"Mattekar.Seasons.WinterRoofSnow.BarrelTileRidges",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofBarrelTileTest::RunTest(const FString&)
+{
+	// #8280: sculpted 3D barrel tiles have steep (~75 deg) side ribs on an otherwise gentle
+	// (~22 deg) roof pitch. The slab must bridge those ribs smoothly above the tile crests
+	// without punching holes along the tile courses, while a standalone steep panel stays bare.
+	TArray<AcWinterRoofSnowMesh::FTriangle> Roof;
+	auto BaseZ = [](float Y) { return 380.0f - 0.40f * (Y + 200.0f); };
+	constexpr float TileSpan = 20.0f;
+	constexpr float RibHeight = 8.0f;
+	for (float X = -300.0f; X < 300.0f; X += TileSpan)
+	{
+		const float X0 = X;
+		const float X1 = X + 5.0f;
+		const float X2 = X + 7.5f;
+		const float X3 = X + 12.5f;
+		const float X4 = X + 15.0f;
+		const float X5 = X + TileSpan;
+		const float ZBack = BaseZ(-200.0f);
+		const float ZFront = BaseZ(200.0f);
+		// Flat trough, steep left rib (~73 deg), flat tile crest, steep right rib (~73 deg), flat trough.
+		AddRoofSnowQuad(Roof, {X0, -200, ZBack}, {X1, -200, ZBack}, {X1, 200, ZFront}, {X0, 200, ZFront});
+		AddRoofSnowQuad(Roof, {X1, -200, ZBack}, {X2, -200, ZBack + RibHeight}, {X2, 200, ZFront + RibHeight}, {X1, 200, ZFront});
+		AddRoofSnowQuad(Roof, {X2, -200, ZBack + RibHeight}, {X3, -200, ZBack + RibHeight}, {X3, 200, ZFront + RibHeight}, {X2, 200, ZFront + RibHeight});
+		AddRoofSnowQuad(Roof, {X3, -200, ZBack + RibHeight}, {X4, -200, ZBack}, {X4, 200, ZFront}, {X3, 200, ZFront + RibHeight});
+		AddRoofSnowQuad(Roof, {X4, -200, ZBack}, {X5, -200, ZBack}, {X5, 200, ZFront}, {X4, 200, ZFront});
+	}
+	// Attached steep roof-edge trim (~73 deg fascia dropping off X = 300..308, continuous in height
+	// with the roof edge so it shares the roof surface label) must not be promoted by the rib bridge.
+	AddRoofSnowQuad(Roof, {300, -200, BaseZ(-200.0f)}, {308, -200, BaseZ(-200.0f) - 26.0f},
+		{308, 200, BaseZ(200.0f) - 26.0f}, {300, 200, BaseZ(200.0f)});
+	// Standalone 75-degree panel beside the roof must still stay bare.
+	AddRoofSnowQuad(Roof, {500, -100, 200}, {700, -100, 200}, {700, -46, 400}, {500, -46, 400});
+
+	AcWinterRoofSnowMesh::FSettings Settings;
+	Settings.Affinity = 0.52f; // Shoushi southern winter affinity
+	Settings.Variation = 0.0f;
+	FProcMeshSection Section;
+	if (!TestTrue(TEXT("barrel-tiled roof holds a slab"), AcWinterRoofSnowMesh::Build(Roof, Settings, Section)))
+	{
+		return false;
+	}
+	// Every interior sample across the tile courses has snow above the tile crest (no holes).
+	for (float X = -220.0f; X <= 220.0f; X += 20.0f)
+	{
+		for (float Y = -120.0f; Y <= 120.0f; Y += 60.0f)
+		{
+			float Highest = -1.0e9f;
+			for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+			{
+				if (Vertex.Color.G != 0 || FVector2D::Distance(FVector2D(Vertex.Position), FVector2D(X, Y)) > 16.0) { continue; }
+				Highest = FMath::Max(Highest, static_cast<float>(Vertex.Position.Z));
+			}
+			TestTrue(FString::Printf(TEXT("tile course at (%.0f, %.0f) stays covered above crest"), X, Y),
+				Highest > BaseZ(Y) + RibHeight);
+		}
+	}
+	// Interior top-surface vertices (G == 0, excluding the rolled cornice) must stop at the roof
+	// plane (X <= 302) rather than climbing onto the attached steep edge trim at X = 304..308.
+	const bool bTopOnEdgeTrim = Section.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+	{
+		return Vertex.Color.G == 0 && Vertex.Position.X > 302.0 && Vertex.Position.X < 480.0;
+	});
+	TestFalse(TEXT("attached steep roof-edge trim is not promoted onto the slab top"), bTopOnEdgeTrim);
+	const bool bOnSteepPanel = Section.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+	{
+		return Vertex.Position.X > 480.0;
+	});
+	TestFalse(TEXT("standalone steep panel still stays bare"), bOnSteepPanel);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofOpenLadderTest,
+	"Mattekar.Seasons.WinterRoofSnow.OpenLadder",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofOpenLadderTest::RunTest(const FString&)
+{
+	// #8307: open-riser wooden fort ladders/stairs (0x020003FB: 10 horizontal treads, 50 cm deep,
+	// 40 cm vertical riser, joined along both edges by sloped side stringers) must not receive a
+	// solid snow sheet bridging across the open risers, while a nearby fort wall top keeps snow.
+	TArray<AcWinterRoofSnowMesh::FTriangle> Ladder;
+	for (int32 Step = 0; Step < 10; ++Step)
+	{
+		const float YMax = 25.0f - Step * 50.0f;
+		const float YMin = YMax - 50.0f;
+		const float Z = 40.0f + Step * 40.0f;
+		AddRoofSnowQuad(Ladder, {-85.0f, YMin, Z}, {85.0f, YMin, Z}, {85.0f, YMax, Z}, {-85.0f, YMax, Z});
+	}
+	// Left and right sloped side stringers rising continuously beside the treads.
+	AddRoofSnowQuad(Ladder, {-100.0f, -475.0f, 440.0f}, {-85.0f, -475.0f, 440.0f},
+		{-85.0f, 25.0f, 0.0f}, {-100.0f, 25.0f, 0.0f});
+	AddRoofSnowQuad(Ladder, {85.0f, -475.0f, 440.0f}, {100.0f, -475.0f, 440.0f},
+		{100.0f, 25.0f, 0.0f}, {85.0f, 25.0f, 0.0f});
+
+	AcWinterRoofSnowMesh::FSettings Settings;
+	Settings.MeshStep = 10;
+	Settings.Variation = 0.0f;
+	FProcMeshSection Section;
+	TestFalse(TEXT("open-riser ladder with side stringers stays bare"),
+		AcWinterRoofSnowMesh::Build(Ladder, Settings, Section));
+
+	// Add a separate flat fort wall top behind the ladder: the wall top must keep its snow slab
+	// while the stepped ladder itself still stays clear.
+	AddRoofSnowQuad(Ladder, {-400.0f, -700.0f, 500.0f}, {400.0f, -700.0f, 500.0f},
+		{400.0f, -520.0f, 500.0f}, {-400.0f, -520.0f, 500.0f});
+	if (!TestTrue(TEXT("wall top beside the ladder still builds snow"),
+		AcWinterRoofSnowMesh::Build(Ladder, Settings, Section)))
+	{
+		return false;
+	}
+	const bool bWallHasSnow = Section.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+	{
+		return Vertex.Position.Y < -540.0 && Vertex.Position.Z > 505.0;
+	});
+	const bool bLadderHasSnow = Section.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+	{
+		return Vertex.Position.Y > -460.0 && Vertex.Position.Z < 480.0;
+	});
+	TestTrue(TEXT("fort wall top retains its winter snow"), bWallHasSnow);
+	TestFalse(TEXT("open-riser ladder stays clear beside the snowy wall"), bLadderHasSnow);
+	return true;
+}
+
 #endif

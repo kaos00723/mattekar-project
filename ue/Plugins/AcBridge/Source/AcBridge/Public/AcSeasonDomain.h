@@ -31,7 +31,7 @@ struct FAcSeasonInputs
 	int32 ForceWinter = -1;
 	/** ac.Seasons.ForceSpring: the same for Spring; 1 takes precedence over ForceWinter. */
 	int32 ForceSpring = -1;
-	/** ac.Seasons.ForceAutumn: 1 previews Autumn ahead of both other overrides. */
+	/** ac.Seasons.ForceAutumn: the same for Autumn; 1 takes precedence over ForceSpring and ForceWinter. */
 	int32 ForceAutumn = -1;
 
 	bool HasSameOverrides(const FAcSeasonInputs& Other) const
@@ -74,20 +74,41 @@ struct FAcSeasonLightingOverlay
 		return GradeStrength <= 0.0f && AmbientTint == FLinearColor::White && AmbientTintNight == FLinearColor::White &&
 			AmbientScale == 1.0f && AmbientScaleNight == 1.0f;
 	}
+
+	/** Blend this overlay toward the identity by Weight (0 = Default, 1 = full; values outside [0,1] clamp). */
+	FAcSeasonLightingOverlay Scaled(float Weight) const
+	{
+		const float Clamped = FMath::Clamp(Weight, 0.0f, 1.0f);
+		if (Clamped <= 0.0f)
+		{
+			return FAcSeasonLightingOverlay{};
+		}
+		if (Clamped >= 1.0f)
+		{
+			return *this;
+		}
+		FAcSeasonLightingOverlay Result;
+		Result.GradeStrength = GradeStrength * Clamped;
+		Result.AmbientTint = FMath::Lerp(FLinearColor::White, AmbientTint, Clamped);
+		Result.AmbientTintNight = FMath::Lerp(FLinearColor::White, AmbientTintNight, Clamped);
+		Result.AmbientScale = FMath::Lerp(1.0f, AmbientScale, Clamped);
+		Result.AmbientScaleNight = FMath::Lerp(1.0f, AmbientScaleNight, Clamped);
+		return Result;
+	}
 };
 
 namespace AcSeason
 {
-	/** Whether seasons are offered at all (ac.Seasons.Available): off hides the Winter row and reads Default. */
+	/** Whether seasons are offered at all (ac.Seasons.Available): off hides the Season rows and reads Default. */
 	bool IsAvailable();
 	/** The effective season for Inputs. */
 	EAcSeason Resolve(const FAcSeasonInputs& Inputs);
 	/**
-	 * Whether Winter could stand under Inputs, now or after a Settings change, so its assets are worth preloading
-	 * (#8076): seasons are offered and the world is Remastered (or Winter is forced). False keeps a player who cannot
-	 * pick a season paying nothing.
+	 * Whether seasonal assets (AcSeasonAssets::PreloadPaths) are worth preloading under Inputs, now or after a
+	 * Settings change (#8076): seasons are offered and the world is Remastered (or Winter or Autumn is forced). False
+	 * keeps a player who cannot see a season paying nothing.
 	 */
-	bool CanShowWinter(const FAcSeasonInputs& Inputs);
+	bool ShouldPreloadAssets(const FAcSeasonInputs& Inputs);
 	/**
 	 * ac.Seasons.Available's startup default: on for the test channel and in the editor, unless something (the
 	 * player's ini, command line or console) has already set it; their setting also wins when read later. Returns
@@ -158,8 +179,8 @@ public:
 	bool IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockWord) const;
 	/** The desert basin and the volcanic study keep their dust and ash in every season. */
 	static bool IsClimateProtectedLandblock(uint32 LandblockWord);
-	/** Exterior rain softens Spring's daylight fill. Default always returns the identity. */
-	FAcSeasonLightingOverlay GetLightingOverlay(float RainIntensity = 0.0f) const;
+	/** Rain and low sun soften Spring's fill. VerticalSun is the client's unnormalised sunlight Z. */
+	FAcSeasonLightingOverlay GetLightingOverlay(float RainIntensity = 0.0f, float VerticalSun = 1.0f) const;
 	/** Broadcast after every change of the effective season. */
 	FAcSeasonChanged& OnSeasonChanged() { return SeasonChanged; }
 
@@ -205,6 +226,9 @@ public:
 	{
 		WriteMaterialDriverTo(World, Collection);
 	}
+	/** Run the preload state sync without a full frame tick. */
+	void UpdatePreloadsForTesting() { UpdatePreloads(); }
+	bool IsSpringPreloadRequestedForTesting() const { return SpringPreload.IsRequested(); }
 #endif
 
 private:
@@ -222,6 +246,8 @@ private:
 	void AdvanceEase(float DeltaSeconds);
 	/** Make Season the effective season, publishing the change when it moved. */
 	void SetEffectiveSeason(EAcSeason Season);
+	/** Keep seasonal preload handles in sync with what is active or easing in. */
+	void UpdatePreloads();
 	/** Write the seasonal weights to this world's MPC_AcWorld instance. */
 	void WriteMaterialDriver();
 	/** Ease PlayerWinterShelter toward the shelter at the player's position. */
@@ -269,6 +295,8 @@ private:
 	float WrittenWeight = 0.0f;
 	bool bDriverWritten = false;
 	bool bDriverParameterFound = false;
-	/** Winter's fixed assets (AcSeasonAssets), requested once AcSeason::CanShowWinter holds and kept resident. */
-	FAcPresentationAssetLoad WinterPreload;
+	/** Fixed seasonal assets (AcSeasonAssets::PreloadPaths), requested once AcSeason::ShouldPreloadAssets holds. */
+	FAcPresentationAssetLoad SeasonPreload;
+	/** Spring's flower and festive meshes, streamed while Spring is targeted or active and released once it leaves. */
+	FAcPresentationAssetLoad SpringPreload;
 };

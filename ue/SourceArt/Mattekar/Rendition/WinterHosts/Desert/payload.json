@@ -1,0 +1,14 @@
+{
+  "source": "source/assets/winter-hosts/desert.py",
+  "spdx_license": "MIT",
+  "revision": 1,
+  "files": {
+    "DateDrape.mesh.json": "81660c85f852eac3f89965c7a7700658faf99293164e165986bfa26f336191d1",
+    "SaffronKnot.mesh.json": "d672440fd1c9f30f7531201206defaba9e7f05108ad44d4ec988e43ec91a81d4",
+    "CitrusSwag.mesh.json": "fe93478c1f1264abb021a80b46db4de202a40b7bf3b5b200d20a53dd46a218a8",
+    "PalmWreath.mesh.json": "a4fa2f01242d2b2c921e246c18d6cc334c1bef83199be3ffb745f739e27632fd",
+    "BrassLight.mesh.json": "68d495a571c5d12ca7bf711f46870bb404aa14928e3a2a34f1115720a7ecca57",
+    "MarketPennants.mesh.json": "d9a3645f5a79448ae13c9b978e49e867784baed2ab23a103a31d66bfbac43c60",
+    "TentGarland.mesh.json": "ab58c4a89fc9e2c49c17d8e4847483b3d6bd25c7674d239f1e10467f51f4c3ff"
+  }
+}

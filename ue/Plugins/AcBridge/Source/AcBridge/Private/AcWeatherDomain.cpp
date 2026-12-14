@@ -328,8 +328,11 @@ void UAcWeatherDomain::OnBridgeLost()
 		if (UExponentialHeightFogComponent* Fog = HeightFog->GetComponent())
 		{
 			Fog->SetFogDensity(0.0f);
+			Fog->SetSecondFogDensity(0.0f);
 		}
 	}
+	MistSource.Reset();
+	NextMistSearch = 0.0f;
 	CurrentFogFloor = 0.0f; // ApplyFog does not run out of world; a stale floor would cut the sky
 	if (HorizonFill)
 	{
@@ -406,7 +409,7 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		ApplyClouds(0.0f, false);
 		FAcWeatherProfile Clear;
 		UpdateWind(Ctx, Clear, false, false, Dt);
-		ApplyFog(Clear, false, Dt);
+		ApplyFog(Ctx, Clear, false, Dt);
 		ResetPrecipitationField(0.0f);
 		ResetRainImpacts();
 		CurrentPrecipitation = EAcEnvironmentPrecipitationFamilyV1::None;
@@ -549,7 +552,7 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsFog);
 		UpdateFogAnchor(Ctx.PresentationFrame().bHavePlayerPose, Ctx.PresentationFrame().PlayerUeLocation.Z);
-		ApplyFog(AtmosphereProfile, bMaster && !Ctx.WorldPresentation().bSuppressOverworld, Dt, bVolcanicAtmosphere);
+		ApplyFog(Ctx, AtmosphereProfile, bMaster && !Ctx.WorldPresentation().bSuppressOverworld, Dt, bVolcanicAtmosphere);
 	}
 	// Light snowfall leaves more open sky; the blizzard still closes all gaps.
 	const float SnowCloudOpening = 0.65f * FMath::Clamp(SurfaceSnowIntensity * 5.0f, 0.0f, 1.0f);

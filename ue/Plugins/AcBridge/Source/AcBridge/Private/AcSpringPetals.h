@@ -31,6 +31,12 @@ namespace AcSpringPetals
 	inline constexpr int32 MaxFallingLeaves = 48;
 	inline constexpr int32 MaxLeavesPerCrown = 11;
 	inline constexpr int32 MaxRestingLeaves = 12;
+	/** Cap on airborne leaves kicked up from Autumn ground litter by spell strikes (#8207). */
+	inline constexpr int32 MaxGroundScatterLeaves = 24;
+	/** Sentinel CrownId for ground-scattered Autumn leaves (never collides with a UObject UniqueID). */
+	inline constexpr uint64 GroundScatterCrownId = MAX_uint64;
+	/** Per-crown cooldown between spell-impact shakes, s. */
+	inline constexpr double ShakeCooldownSeconds = 0.45;
 	/** Gap between single petals at full bloom, in seconds; thinner bloom waits longer. */
 	inline constexpr float MinQuietGapSeconds = 3.5f;
 	inline constexpr float MaxQuietGapSeconds = 6.0f;
@@ -99,6 +105,11 @@ namespace AcSpringPetals
 		 * hidden, out of range, no longer blooming) goes at once with every trace it left. Disabled clears everything.
 		 */
 		void Tick(double Now, float Dt, TConstArrayView<FCrown> Crowns, const FVector& Wind, bool bEnabled, FGroundQuery Ground);
+		/** Shake loose a bounded burst of petals or leaves from Crown on a spell impact (#8207). */
+		int32 ShakeCrown(double Now, const FCrown& Crown, int32 MaxBurst, const FVector& PushVelocity, FGroundQuery Ground);
+		/** Kick up folded Autumn leaves from ground litter at OriginUe (local UE cm) on a spell strike (#8207). */
+		int32 ScatterGroundLeaves(const FVector& OriginUe, const FVector& Direction, float RadiusCm, int32 MaxBurst,
+			bool bForceWind, float Turn, FGroundQuery Ground);
 		/** Keep cached positions in step with a world-origin rebase. */
 		void Shift(const FVector& Offset);
 		void Reset();
@@ -116,6 +127,7 @@ namespace AcSpringPetals
 		{
 			double NextPetal = 0.0;
 			double NextGust = 0.0;
+			double NextShake = 0.0;
 			int32 Remaining = 0;
 			bool bSampling = false;
 			bool bFlurry = false;

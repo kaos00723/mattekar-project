@@ -277,7 +277,7 @@ private:
 	void RefreshNameplateRows(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
 	/**
-	 * ADR 0062 section 11 (AcSettingsWidgetSeason.cpp): Graphics' Season rows -- the mode (Automatic, Choose or Off,
+	 * ADR 0062 section 11 (AcSettingsWidgetSeason.cpp): Presentation's Season rows -- the mode (Automatic, Choose or Off,
 	 * a segmented strip), under it Automatic's pace or Choose's season, and a status line describing the draft -- each
 	 * collapsed while ac.Seasons.Available is off.
 	 */

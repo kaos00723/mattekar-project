@@ -98,7 +98,7 @@ namespace AcAutumnLeafMesh
 			Mesh.ProcIndexBuffer.Add(Base + Index);
 		}
 		const float Ground = Patch.Ground(Card.Point.X / Size, Card.Point.Y / Size);
-		return {FVector3f(Card.Point.X, -Card.Point.Y, Ground), Width * 0.5f, static_cast<float>(Shape.Y)};
+		return {FVector3f(Card.Point.X, -Card.Point.Y, Ground), Width * 0.5f, static_cast<float>(Shape.Y), Card.Turn};
 	}
 
 	static float CrownTurn(FVector2f Absolute)
@@ -239,6 +239,35 @@ namespace AcAutumnLeafMesh
 			}
 		}
 		return Level;
+	}
+
+	float LitterLevel(TConstArrayView<FContact> Contacts, FVector3f Center, float RadiusCm, float Visible,
+		float& OutTurn)
+	{
+		if (Visible <= 0.0f || RadiusCm <= 0.0f)
+		{
+			OutTurn = 0.5f;
+			return 0.0f;
+		}
+		float Level = 0.0f;
+		float TurnSum = 0.0f;
+		for (const FContact& Leaf : Contacts)
+		{
+			const FVector3f Delta = Center - Leaf.Centre;
+			if (Visible >= Leaf.Reveal && FMath::Abs(Delta.Z) < 60.0f &&
+				Delta.SizeSquared2D() < FMath::Square(Leaf.Radius + RadiusCm))
+			{
+				const float Weight = Leaf.Radius > 10.0f ? 0.35f : 0.16f;
+				Level += Weight;
+				TurnSum += Leaf.Turn * Weight;
+				if (Level >= 1.0f)
+				{
+					break;
+				}
+			}
+		}
+		OutTurn = Level > 0.0f ? TurnSum / Level : 0.5f;
+		return FMath::Min(1.0f, Level);
 	}
 
 	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh)

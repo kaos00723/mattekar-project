@@ -521,6 +521,18 @@ public:
 			QualityLatch.Reset();
 			return;
 		}
+		const bool bDomainConfigChanged =
+			Domain->WorldTierRoot != Transaction.WorldTierRoot ||
+			Domain->bMesoProfileEnabled != Transaction.bMesoProfileEnabled ||
+			Domain->bRemasteredOnlyAdmitted != Transaction.bRemasteredOnlyAdmitted;
+		if (bDomainConfigChanged)
+		{
+			Domain->WorldTierRoot = Transaction.WorldTierRoot;
+			Domain->bMesoProfileEnabled = Transaction.bMesoProfileEnabled;
+			Domain->bRemasteredOnlyAdmitted = Transaction.bRemasteredOnlyAdmitted;
+			Domain->DestroyAll();
+			Domain->ResetMesoState();
+		}
 		FString Error;
 		const bool bCommitted = Domain->CommitPreparedArtifact(
 				MoveTemp(Transaction.Artifacts), Transaction.DynamicBounds,
@@ -567,6 +579,7 @@ public:
 private:
 	friend class FAcBiomeRuntimeSpeciesLifecycleTest;
 	friend class FAcBiomeStreamingContinuityTest;
+	friend class FAcBiomeQualitySwapContinuityTest;
 
 	// Queue every Restored species Setup on the setup-mesh cache; false when the cache cannot
 	// build one (no corpus, or a terminal failure such as an unsupported Setup).

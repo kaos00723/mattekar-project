@@ -75,7 +75,7 @@ class CredentialStoreTest(unittest.TestCase):
         # so the invariant to pin is that an entry can hold nothing else either.
         self.cs.put_profile("re2", "ACCT", "Charname", server="10.0.0.1:9000")
         entry = self.cs.load_index()["profiles"]["re2"]
-        self.assertLessEqual(set(entry), {"account", "char", "server", "note"})
+        self.assertLessEqual(set(entry), {"account", "char", "server", "note", "client"})
         self.assertEqual(entry["account"], "ACCT")
         self.assertEqual(self.cs.load_index()["active"], "re2")
 
@@ -262,6 +262,49 @@ class CredentialStoreTest(unittest.TestCase):
         creds, _ = self.cs.resolve()
         self.assertNotIn("AC_SERVER", creds)
         self.assertEqual(self.cs.default_server(), self.cs.DEFAULT_SERVER)
+
+    def test_a_profile_client_resolves_as_ac_exe(self):
+        # #8199: the profile's client reaches the launch as AC_EXE; none adds no key, so the
+        # launcher's inherited AC_EXE (or the retail default) stays in force.
+        client = os.path.join(self.tmp, "acclient.exe")
+        open(client, "wb").close()
+        self.cs.put_profile("dd", "A", "C", server="10.0.0.7:9000")
+        os.environ.update(AC_ACCOUNT="E", AC_PASSWORD="P", AC_CHAR="C")
+        self.assertNotIn("AC_EXE", self.cs.resolve()[0])
+        self.cs.set_profile_client("dd", client)
+        self.assertEqual(self.cs.resolve()[0]["AC_EXE"], os.path.normpath(client))
+        rows = {row["profile"]: row for row in self.cs.list_profiles()["profiles"]}
+        self.assertEqual(rows["dd"]["client"], os.path.normpath(client))
+        self.cs.set_profile_client("dd", None)
+        self.assertNotIn("AC_EXE", self.cs.resolve()[0])
+
+    def test_a_profile_client_must_be_an_existing_absolute_file(self):
+        self.cs.put_profile("dd", "A", "C")
+        other = os.path.join(self.tmp, "notepad.exe")
+        open(other, "wb").close()
+        for bad in ("acclient.exe", os.path.join(self.tmp, "missing", "acclient.exe"), self.tmp, other):
+            with self.assertRaises(self.cs.CredentialError):
+                self.cs.set_profile_client("dd", bad)
+        with self.assertRaises(self.cs.CredentialError):
+            self.cs.set_profile_client("nobody", os.path.join(self.tmp, "acclient.exe"))
+        self.assertNotIn("client", self.cs.load_index()["profiles"]["dd"])
+
+    def test_re_adding_a_profile_keeps_its_current_client(self):
+        # `add` re-stores a profile after its password prompt; a client set meanwhile (or before)
+        # must survive, read under the lock rather than from a snapshot taken before the prompt.
+        client = os.path.join(self.tmp, "acclient.exe")
+        open(client, "wb").close()
+        self.cs.put_profile("dd", "A", "C")
+        self.cs.set_profile_client("dd", client)
+        with mock.patch.object(self.cs, "vault_write"):
+            entry = self.cs.store_profile("dd", "A", "C", "secret", server="10.0.0.8:9000")
+        self.assertEqual(entry["client"], os.path.normpath(client))
+        self.assertEqual(self.cs.configured_client("dd"), os.path.normpath(client))
+        os.remove(client)
+        with mock.patch.object(self.cs, "vault_write") as wrote:
+            with self.assertRaises(self.cs.CredentialError):
+                self.cs.store_profile("dd", "A", "C", "secret")
+        wrote.assert_not_called()
 
     def test_presentation_scope_matches_achost_v1_contract(self):
         self.assertEqual(

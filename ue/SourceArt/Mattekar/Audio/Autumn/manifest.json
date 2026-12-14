@@ -39,6 +39,30 @@
     {
       "file": "scuff_10.wav",
       "role": "scuff"
+    },
+    {
+      "file": "rustle_01.wav",
+      "role": "rustle"
+    },
+    {
+      "file": "rustle_02.wav",
+      "role": "rustle"
+    },
+    {
+      "file": "rustle_03.wav",
+      "role": "rustle"
+    },
+    {
+      "file": "strong_rustle_01.wav",
+      "role": "strong_rustle"
+    },
+    {
+      "file": "strong_rustle_02.wav",
+      "role": "strong_rustle"
+    },
+    {
+      "file": "geese_01.wav",
+      "role": "geese"
     }
   ]
 }

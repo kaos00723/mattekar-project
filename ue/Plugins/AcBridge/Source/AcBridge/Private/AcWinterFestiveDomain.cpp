@@ -332,21 +332,25 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 	}
 	USceneComponent* Root = NewObject<USceneComponent>(Piece);
 	Piece->SetRootComponent(Root);
-	Root->SetMobility(EComponentMobility::Movable);
+	Root->SetMobility(Anchor.Mobility);
 	// The piece keeps its own size on a scaled or mirrored host; its mount is in the host's frame.
 	Root->SetAbsolute(false, false, true);
-	Root->RegisterComponent();
-	Root->AttachToComponent(&Anchor, FAttachmentTransformRules::KeepRelativeTransform);
+	Root->SetupAttachment(&Anchor);
 	Root->SetRelativeTransform(AcWinterFestive::MountTransform(Placement));
+	Root->RegisterComponent();
 	for (UStaticMesh* Mesh : Meshes)
 	{
 		UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Piece);
-		Component->SetMobility(EComponentMobility::Movable);
+		Component->SetMobility(Anchor.Mobility);
 		Component->SetStaticMesh(Mesh);
 		// Cosmetic: nothing collides with it, the camera included, and nothing picks it.
 		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Component->SetGenerateOverlapEvents(false);
 		Component->SetCanEverAffectNavigation(false);
+		Component->SetCastShadow(false);
+		Component->SetAffectDistanceFieldLighting(false);
+		Component->SetAffectDynamicIndirectLighting(false);
+		Component->bVisibleInRayTracing = false;
 		Component->ComponentTags.Add(FestivePieceTag);
 		Component->SetupAttachment(Root);
 		Component->RegisterComponent();

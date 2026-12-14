@@ -99,10 +99,39 @@ bool FAcSeasonCoverMaskTest::RunTest(const FString&)
 	TestTrue(TEXT("grass shows through the dusting"), AcSeasonStraw(GrassPotential, Scoured) > 0.4f);
 	TestEqual(TEXT("no straw under full cover"), AcSeasonStraw(GrassPotential, 1.0f), 0.0f);
 
-	// Dirt: a broken, patchy cover.
-	const float DirtShare = CoveredShare(OpenGroundPotential(PackedDirt));
+	// Dirt and marsh: solid white patch interiors with a soft ~0.5-1 m rim (#8263, #8264).
+	const float DirtPotential = OpenGroundPotential(PackedDirt);
+	const float DirtShare = CoveredShare(DirtPotential);
 	TestTrue(FString::Printf(TEXT("packed dirt is about half covered (%.2f)"), DirtShare),
 		DirtShare > 0.3f && DirtShare < 0.6f);
+	TestEqual(TEXT("partial-cover patch interiors reach solid white"),
+		AcSeasonCoverFromBreakup(DirtPotential, 0.20f), 1.0f);
+	float DirtSteepest = 0.0f;
+	float DirtLast = AcSeasonCoverFromBreakup(DirtPotential, 0.0f);
+	for (int32 Step = 1; Step <= 100; ++Step)
+	{
+		const float Cover = AcSeasonCoverFromBreakup(DirtPotential, Step / 100.0f);
+		DirtSteepest = FMath::Max(DirtSteepest, FMath::Abs(Cover - DirtLast));
+		DirtLast = Cover;
+	}
+	TestTrue(FString::Printf(TEXT("partial cover feathers softly across breakup (%.3f per 0.01)"), DirtSteepest),
+		DirtSteepest < 0.07f);
+	// Sedimentary hillsides (e.g. Stonehold, Plateau Village) take broken snow on gentle slopes (#8264),
+	// while steep cliff faces still shed via AcSeasonSlopeRetention and deserts via AcWinterShelter.
+	constexpr float SedimentaryRock = 13.0f;
+	TestEqual(TEXT("sedimentary hillsides take broken snow cover"), AcSeasonWinterCover(SedimentaryRock), 0.5f);
+	// #8264: water mask keeps spatially blurred snow off water and underwater banks without affecting land seams.
+	constexpr float ShallowSea = 18.0f;
+	TestEqual(TEXT("pure land seam keeps full blurred snow affinity"),
+		AcSeasonWaterMask(Grassland, YellowSand, 0.5f), 1.0f);
+	TestEqual(TEXT("water pixels never take blurred snow"),
+		AcSeasonWaterMask(ShallowSea, ShallowSea, 0.0f), 0.0f);
+	const float BankMask = AcSeasonWaterMask(Grassland, ShallowSea, 0.25f);
+	TestTrue(FString::Printf(TEXT("mixed water bank feathers cleanly (%.2f)"), BankMask),
+		BankMask > 0.1f && BankMask < 0.9f);
+	// Arid-edge shelter (e.g. Al-Jalima at ~85% shelter -> Potential ~0.15) keeps at most a faint dusting (#8263).
+	const float AridEdge = AcSeasonCoverFromBreakup(0.15f, 0.0f);
+	TestTrue(FString::Printf(TEXT("arid-edge potential stays a faint dusting (%.3f)"), AridEdge), AridEdge < 0.10f);
 
 	// Places that stay bare.
 	TestEqual(TEXT("sand takes none"), OpenGroundPotential(YellowSand), 0.0f);
@@ -185,6 +214,17 @@ bool FAcSeasonSiteCoverTest::RunTest(const FString&)
 	TestEqual(TEXT("Rithwic still exposes dry ground"), AcSeasonPatchRetention(Rithwic, 0.8f), 0.0f);
 	TestTrue(TEXT("a patch recedes gradually between the southern towns"),
 		AcSeasonPatchRetention(South, 0.58f) < AcSeasonPatchRetention(Rithwic, 0.58f));
+	float ThawSteepest = 0.0f;
+	float ThawLast = AcSeasonPatchRetention(South, 0.0f);
+	for (int32 Step = 1; Step <= 100; ++Step)
+	{
+		const float Retention = AcSeasonPatchRetention(South, Step / 100.0f);
+		ThawSteepest = FMath::Max(ThawSteepest, FMath::Abs(Retention - ThawLast));
+		ThawLast = Retention;
+	}
+	TestEqual(TEXT("southern thaw patch interiors stay solid white"), AcSeasonPatchRetention(South, 0.45f), 1.0f);
+	TestTrue(FString::Printf(TEXT("southern thaw patches feather softly (%.3f per 0.01 patch)"), ThawSteepest),
+		ThawSteepest < 0.11f);
 	TestEqual(TEXT("even high northern sand stays bare"), AcSeasonSiteCover(AcSeasonWinterCover(YellowSand),
 		40946.0f, 220.0f), 0.0f);
 
@@ -312,31 +352,32 @@ bool FAcShoreIceKeepTest::RunTest(const FString&)
 	TestFalse(TEXT("open bank with no ice stays the bank's"), AcShoreIceKeepsWater(0.0f, 0.0f, 0.0f, 0.0f));
 	TestTrue(TEXT("the clearing over dormant duckweed keeps the water"), AcShoreIceKeepsWater(0.0f, 1.0f, 0.0f, 0.99f));
 
-	// #8186: a row of water-typed vertices through a swamp gave its marsh cells partial coverage, and the sheet laid
-	// a straight band of bank frost over them. Marsh draws its own pond ice; the sheet's ice and frost stand down.
+	// #8186 / #8267: a row of water-typed vertices through a swamp dilutes the 3x3 marsh tint to ~0.28..0.48
+	// while giving neighbouring marsh cells partial coverage that is no bank at all. Marsh terrain owns pond ice
+	// from Marsh 0.28..0.52, so the dedicated sheet's ice and frost stand down continuously before 0.28 with no
+	// per-pixel dither speckle.
 	const float SwampKept = AcShoreIceOutsideMarsh(1.0f);
 	TestEqual(TEXT("open banks keep their ice and frost"), AcShoreIceOutsideMarsh(0.0f), 1.0f);
+	TestEqual(TEXT("the sheet's ice has stood down by the marsh pond start (0.28)"), AcShoreIceOutsideMarsh(0.28f), 0.0f);
 	TestEqual(TEXT("a swamp keeps none of the sheet's ice"), SwampKept, 0.0f);
 	TestFalse(TEXT("full frost over a swamp leaves the pixel to the terrain"),
 		AcShoreIceKeepsWater(0.0f, 0.0f, 1.0f * SwampKept, 0.0f));
-	const float Fringe = AcShoreIceOutsideMarsh(0.4f);
-	TestTrue(TEXT("the marsh fringe fades between them"), Fringe > 0.0f && Fringe < 1.0f);
-	// The consumers are all-or-none, so the fade is a dither: the share of pixels that keep their ice follows the
-	// ramp instead of snapping at the keep threshold.
-	int32 OpenKept = 0;
-	int32 SwampKeptPixels = 0;
-	int32 FringeKept = 0;
-	for (int32 Index = 0; Index < Samples; ++Index)
-	{
-		const float Noise = (Index + 0.5f) / Samples;
-		OpenKept += AcShoreIceKeptOverMarsh(0.0f, Noise) ? 1 : 0;
-		SwampKeptPixels += AcShoreIceKeptOverMarsh(1.0f, Noise) ? 1 : 0;
-		FringeKept += AcShoreIceKeptOverMarsh(0.4f, Noise) ? 1 : 0;
-	}
-	TestEqual(TEXT("every open-bank pixel keeps its ice"), OpenKept, Samples);
-	TestEqual(TEXT("no swamp pixel keeps the sheet's ice"), SwampKeptPixels, 0);
-	TestTrue(TEXT("the fringe keeps about its ramp's share of pixels"),
-		FMath::Abs(static_cast<float>(FringeKept) / Samples - Fringe) <= 1.0f / Samples);
+	TestFalse(TEXT("a marsh seam at 0.30 marsh tint keeps none of the sheet's bank frost"),
+		AcShoreIceKeepsWater(0.0f, 0.0f, 1.0f * AcShoreIceOutsideMarsh(0.30f), 0.0f));
+	const float Fringe = AcShoreIceOutsideMarsh(0.16f);
+	TestTrue(TEXT("the transition before the marsh pond fades smoothly between 1 and 0"),
+		Fringe > 0.0f && Fringe < 1.0f);
+	// #8267: bank frost retracts continuously toward the waterline across Marsh 0.05..0.28 rather than
+	// snapping off the whole bank at Marsh 0.165 (Frost == 0.5).
+	constexpr float Bank = 0.455f;
+	TestTrue(TEXT("open bank keeps frost near the dry edge"),
+		AcShoreIceKeepsWater(0.0f, 0.0f, AcShoreIceBankFrost(0.10f, Bank, 0.0f, 0.5f), 0.0f));
+	TestFalse(TEXT("mid-transition marsh has retracted frost away from the dry edge"),
+		AcShoreIceKeepsWater(0.0f, 0.0f, AcShoreIceBankFrost(0.10f, Bank, 0.165f, 0.5f), 0.0f));
+	TestTrue(TEXT("mid-transition marsh still keeps frost closer to the waterline"),
+		AcShoreIceKeepsWater(0.0f, 0.0f, AcShoreIceBankFrost(0.35f, Bank, 0.165f, 0.5f), 0.0f));
+	TestFalse(TEXT("by Marsh 0.28 bank frost has retracted completely to the waterline"),
+		AcShoreIceKeepsWater(0.0f, 0.0f, AcShoreIceBankFrost(0.45f, Bank, 0.28f, 0.5f), 0.0f));
 	return true;
 }
 
@@ -418,6 +459,9 @@ bool FAcSeasonTerrainMastersTest::RunTest(const FString&)
 			}
 			const FCustomInput* Hollow = FindInput(Snow, TEXT("Hollow"));
 			TestTrue(Name + TEXT(" supplies collection to Spring melt"), Hollow && Hollow->Input.Expression);
+			const FCustomInput* Types = FindInput(Snow, TEXT("Types"));
+			TestTrue(Name + TEXT(" supplies terrain types for blurred winter seam affinity"),
+				Types && Types->Input.Expression);
 			// #7941: the snow reaches Classic water through the tracks node, which presses the ADR 0016
 			// compaction channel into the cover.
 			const FCustomInput* Ground = FindInput(Water, TEXT("A"));

@@ -9,7 +9,10 @@ it straight to the vault -- so an agent shell may run it (#5049).
 
     py tools\\ac_credentials.py list
     py tools\\ac_credentials.py add <profile> [--account A] [--char C] [--server host:port]
+                                     [--client <acclient.exe>]
     py tools\\ac_credentials.py add-generated --prefix <p> --count <n> [--server host:port]
+                                               [--client <acclient.exe>]
+    py tools\\ac_credentials.py set-client <profile> (<acclient.exe> | --clear)
     py tools\\ac_credentials.py select <profile>
     py tools\\ac_credentials.py remove <profile>
     py tools\\ac_credentials.py import [--profile default]
@@ -57,6 +60,8 @@ def cmd_list(args):
             flags = f"  ({', '.join(marks)})" if marks else ""
             print(f"  {row['profile']:<{width}}  account={row['account']} "
                   f"char={row['char']} server={row['server'] or '-'}{flags}")
+            if row.get("client"):
+                print(f"  {'':<{width}}  client={row['client']}")
     print(f"\nindex : {view['index_file']}  (no passwords -- safe to read)")
     print(f"vault : Windows Credential Manager, {cs.TARGET_PREFIX}<profile>")
     if view.get("vault_error"):
@@ -84,13 +89,16 @@ def cmd_add(args):
         print("aborted: passwords did not match", file=sys.stderr)
         return 2
     try:
-        cs.store_profile(profile, account, char, password, server=server)
+        entry = cs.store_profile(profile, account, char, password, server=server,
+                                 client=args.client)
     except cs.CredentialError as exc:
         print(f"failed: {exc}", file=sys.stderr)
         return 1
     active = cs.load_index().get("active")
     print(f"saved profile {profile!r}: account={account} char={char} "
           f"server={server or '(default)'}")
+    if entry.get("client"):
+        print(f"  client -> {entry['client']}")
     print(f"  secret -> Windows Credential Manager ({cs.TARGET_PREFIX}{profile})")
     print(f"  rest   -> {cs.INDEX_FILE}")
     if active == profile:
@@ -105,7 +113,8 @@ def cmd_add_generated(args):
     """Make test accounts for the local server, which creates an account at its first login.
     The passwords are generated and stored in the vault inside this process; none is shown."""
     try:
-        rows = cs.add_generated_profiles(args.prefix, args.count, server=args.server)
+        rows = cs.add_generated_profiles(args.prefix, args.count, server=args.server,
+                                         client=args.client)
     except cs.CredentialError as exc:
         print(f"failed: {exc}", file=sys.stderr)
         return 1
@@ -119,6 +128,22 @@ def cmd_add_generated(args):
           "(preworld_creation_operation begin_create, then submit_create with the "
           "profile's char as requested_name and confirm=true)")
     print("  use one: select_account, or py tools\\ac_credentials.py select <profile>")
+    return 0
+
+
+def cmd_set_client(args):
+    """Point an existing profile at the acclient.exe its server needs (#8199), or clear it.
+    No password is involved, so this is safe from any shell."""
+    if bool(args.client) == bool(args.clear):
+        print("give either a client path or --clear", file=sys.stderr)
+        return 2
+    try:
+        cs.set_profile_client(args.profile, None if args.clear else args.client)
+    except cs.CredentialError as exc:
+        print(f"failed: {exc}", file=sys.stderr)
+        return 1
+    client = cs.configured_client(args.profile)
+    print(f"profile {args.profile!r} launches {client or 'the default client (AC_EXE, else retail)'}")
     return 0
 
 
@@ -215,7 +240,8 @@ def cmd_check(args):
     # Never print the password; prove it resolved by shape only.
     print(f"resolve: ok via {source}")
     print(f"  account={creds['AC_ACCOUNT']} char={creds['AC_CHAR']} "
-          f"server={creds.get('AC_SERVER', '(ac_login default)')}")
+          f"server={creds.get('AC_SERVER', '(ac_login default)')} "
+          f"client={creds.get('AC_EXE', '(AC_EXE, else retail)')}")
     print(f"  password: present ({len(creds['AC_PASSWORD'])} chars, not shown)")
     return 0
 
@@ -235,6 +261,8 @@ def main(argv=None):
     add.add_argument("--account", help="AC account name (prompted if omitted)")
     add.add_argument("--char", help="character name (prompted if omitted)")
     add.add_argument("--server", help="host:port; defaults to ac_login's AC_SERVER")
+    add.add_argument("--client", help="absolute path of the acclient.exe this profile launches; "
+                                      "defaults to AC_EXE, else the retail install")
     add.set_defaults(fn=cmd_add)
 
     gen = sub.add_parser(
@@ -244,7 +272,15 @@ def main(argv=None):
     gen.add_argument("--count", type=int, required=True,
                      help=f"how many profiles to add (1-{cs.GENERATED_MAX_COUNT})")
     gen.add_argument("--server", help="host:port; defaults to ac_login's AC_SERVER")
+    gen.add_argument("--client", help="absolute path of the acclient.exe these profiles launch")
     gen.set_defaults(fn=cmd_add_generated)
+
+    client = sub.add_parser("set-client",
+                            help="set or clear the acclient.exe a profile launches (no password)")
+    client.add_argument("profile")
+    client.add_argument("client", nargs="?", help="absolute path of the acclient.exe")
+    client.add_argument("--clear", action="store_true", help="launch the default client again")
+    client.set_defaults(fn=cmd_set_client)
 
     sel = sub.add_parser("select", help="make a profile active")
     sel.add_argument("profile")

@@ -26,6 +26,7 @@ bool AcAutumnIsGold(float Turn)
 }
 
 #ifndef __cplusplus
+#include "/Plugin/AcBridge/Private/AcAutumnLight.ush"
 #include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
 
 // The stage belongs to the root. A toggle fades toward that stage once, so a
@@ -89,7 +90,11 @@ float3 AcAutumnLeaf(float3 Surface, float3 Crown, float3 LocalCm, float Leaf, fl
 		Brightness = lerp(Brightness, lerp(Light, sqrt(Light), 0.31 + 0.62 * Sun), Gold);
 	}
 	float3 Dry = Brightness * Colour * lerp(1.0, 1.32, Transmission);
-	return lerp(Surface, saturate(Dry), Crown.x * smoothstep(0.02, 0.36, Turn));
+	// At night anchor the pigment in warm ochre at the wet leaf's value.
+	// A neutral base picks up too much blue from the violet moonlight.
+	float3 Shade = Light * lerp(float3(1.10, 1.44, 0.0), Colour, 0.24);
+	float3 Tint = lerp(saturate(Dry), Shade, 1.0 - AcAutumnDaylight());
+	return lerp(Surface, Tint, Crown.x * smoothstep(0.02, 0.36, Turn));
 }
 
 #endif

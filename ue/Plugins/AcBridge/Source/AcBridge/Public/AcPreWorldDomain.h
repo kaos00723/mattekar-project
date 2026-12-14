@@ -207,6 +207,7 @@ private:
 	bool IsRosterViewTogglePress(const FKeyEvent& Event) const;
 	friend class UAcRetailCreationScreen;
 	friend class FAcRetailCreationHostTest;
+	friend class FAcRetailCreationSliderDragTest;
 	friend class FAcPreWorldCoveredWorldTest;
 	friend class FAcPreWorldNativeTemplateRefreshTest;
 	friend class FAcPreWorldCreationLockLifetimeTest;

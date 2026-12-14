@@ -81,6 +81,8 @@ private:
 		uint32 Slice = 0;
 		FName LeafyTree = NAME_None;
 		bool bBare = false;
+		/** Preserves caller-assigned Rigid shadow caching (e.g. enclosed world art). */
+		bool bKeepRigidShadows = false;
 	};
 
 	void UpdateTree(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBare, bool bStaging);
@@ -104,6 +106,7 @@ private:
 	float LastPassEngineScale = -1.0f;
 	float LastPassTreeRadius = -1.0f;
 	float LastPassGroundCoverRadius = -1.0f;
+	bool bLastPassWinterPose = false;
 	uint32 SliceTick = 0;
 	uint32 NextSlice = 0;
 

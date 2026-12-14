@@ -6,6 +6,7 @@
 #include "Containers/Map.h"
 #include "GenericPlatform/GenericPlatformFile.h"
 #include "HAL/CriticalSection.h"
+#include "Misc/DateTime.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/UniquePtr.h"
 
@@ -114,6 +115,8 @@ public:
 	const FAcBiomeDigest& GetTerrainIdentity() const { return TerrainIdentity; }
 	const FAcBiomeDigest& GetClassifierIdentity() const { return ClassifierIdentity; }
 	const FAcBiomeDigest& GetRecipeIdentity() const { return RecipeIdentity; }
+	/** O(1)/O(chunks) identity check that avoids streaming file-backed bytes on the game thread. */
+	bool HasSameDescriptor(const FAcBiomeFamilyDressingArtifact& Other) const;
 
 	~FAcBiomeFamilyDressingArtifact();
 
@@ -148,6 +151,7 @@ private:
 	{
 		FString Path;
 		uint64 Bytes = 0;
+		FDateTime ModificationTime;
 		uint32 OriginWord = 0;
 		TSharedPtr<const FAcBiomeFamilyDressingArtifact, ESPMode::ThreadSafe> Opened;
 		bool bFailed = false;
@@ -172,6 +176,7 @@ private:
 	FAcBiomeDigest TerrainIdentity;
 	FAcBiomeDigest ClassifierIdentity;
 	FAcBiomeDigest RecipeIdentity;
+	FAcBiomeDigest PayloadDigest;
 	TArray<FAcBiomeFamilyDressingKit> Kits;
 	TArray<FAcBiomeFamilyDressingSpecies> Species;
 	uint32 OriginWord = 0;

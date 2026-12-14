@@ -3,6 +3,30 @@
 #include "Engine/StaticMesh.h"
 #include "Util/AcParticleFacingMath.h"
 
+// A particle close to the camera fades out, measured in its own radii from the camera: gone well
+// before the camera reaches it, whole from this far off. A lantern's or a fire's sprites beside the
+// third-person camera otherwise filled the view, and one cut by the near plane drew as a hard-edged
+// wedge (#8270).
+static constexpr double NearGoneRadii = 1.5;
+static constexpr double NearWholeRadii = 4.;
+
+/** How much of a particle drawn as Mesh at DrawWorld shows to a camera at Viewer (0..1). */
+static float NearCameraFade(const UStaticMesh* Mesh, const FTransform& DrawWorld, const FVector& Viewer)
+{
+	if (!Mesh)
+	{
+		return 1.f;
+	}
+	const FBoxSphereBounds Local = Mesh->GetBounds();
+	const double Radius = Local.SphereRadius * DrawWorld.GetMaximumAxisScale();
+	if (Radius <= 0.)
+	{
+		return 1.f;
+	}
+	const double Distance = FVector::Distance(Viewer, DrawWorld.TransformPosition(Local.Origin));
+	return static_cast<float>(FMath::SmoothStep(Radius * NearGoneRadii, Radius * NearWholeRadii, Distance));
+}
+
 UAcParticlePrimitive::UAcParticlePrimitive()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -63,6 +87,15 @@ void UAcParticlePrimitive::Present(const FTransform& UnfacedWorld, const FVector
 	{
 		DrawWorld.SetRotation(AcUtil::ParticleFacingRotation(
 			FacingMode, UnfacedWorld.GetRotation(), *ViewerPosition - SortCenterWorld));
+	}
+	if (ViewerPosition)
+	{
+		Opacity *= NearCameraFade(Visual.Mesh, DrawWorld, *ViewerPosition);
+		if (Opacity <= 0.0f)
+		{
+			HideParticle();
+			return;
+		}
 	}
 	const bool bNewFading = Opacity < 1.0f;
 	if (bFading != bNewFading)

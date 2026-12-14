@@ -84,6 +84,10 @@ void UAcSkyStars::HideBox()
 
 void UAcSkyStars::Hide()
 {
+	if (AuroraCurtain)
+	{
+		AuroraCurtain->SetVisibility(false);
+	}
 	HideBox();
 	if (RemasteredSky)
 	{
@@ -162,7 +166,7 @@ bool UAcSkyStars::BindTexture(UAcAssetLibrary* Assets)
 }
 
 void UAcSkyStars::Update(UWorld& World, const AcSky& Sky, bool bIndoors, UAcAssetLibrary* Assets,
-	const FAcSkyMoonGlare& Moons)
+	const FAcSkyMoonGlare& Moons, const FAcWinterAurora& Aurora)
 {
 	using namespace AcSkyStarsPrivate;
 	if (bIndoors || CVarStarsEnable.GetValueOnGameThread() == 0 || (Sky.flags & AC_SKY_VALID) == 0)
@@ -192,6 +196,8 @@ void UAcSkyStars::Update(UWorld& World, const AcSky& Sky, bool bIndoors, UAcAsse
 		FRotator ViewRotation;
 		Controller->GetPlayerViewPoint(CameraLocation, ViewRotation);
 	}
+
+	UpdateAurora(World, CameraLocation, Opacity, Aurora);
 
 	// Remastered: the authored sky, when its set is in Content (else fall back to the box below).
 	if (Assets && Assets->GetRequestedFamilyRendition(EMattekarRenditionFamily::Environment) ==

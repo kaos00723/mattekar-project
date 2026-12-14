@@ -262,6 +262,21 @@ bool FAcParticlePrimitiveMaterialsTest::RunTest(const FString&)
 	TestTrue(TEXT("Reused primitive starts in its fading material"), First->GetMaterial(0) == Visual.Surfaces[0].Fading);
 	First->Present(Unfaced, AcCenter, EAcParticleFacingMode::Full, &Camera, 0.0f);
 	TestFalse(TEXT("Zero opacity hides geometry without a singular transform"), First->IsVisible());
+	// A particle beside the camera fades out rather than fill the view (#8270).
+	const FBoxSphereBounds Local = Visual.Mesh->GetBounds();
+	const FVector Middle = Unfaced.TransformPosition(Local.Origin);
+	const double Radius = Local.SphereRadius * Unfaced.GetMaximumAxisScale();
+	const FVector AtCamera = Middle + FVector(Radius, 0.0, 0.0);
+	First->Present(Unfaced, AcCenter, EAcParticleFacingMode::Fixed, &AtCamera, 1.0f);
+	TestFalse(TEXT("A particle at the camera is hidden"), First->IsVisible());
+	const FVector NearCamera = Middle + FVector(Radius * 2.5, 0.0, 0.0);
+	First->Present(Unfaced, AcCenter, EAcParticleFacingMode::Fixed, &NearCamera, 1.0f);
+	const float NearOpacity = First->GetCustomPrimitiveData().Data[UAcParticlePrimitive::OpacityDataIndex];
+	TestTrue(TEXT("A particle near the camera is partly faded"), First->IsVisible() && NearOpacity > 0.0f && NearOpacity < 1.0f);
+	const FVector FarCamera = Middle + FVector(Radius * 10.0, 0.0, 0.0);
+	First->Present(Unfaced, AcCenter, EAcParticleFacingMode::Fixed, &FarCamera, 1.0f);
+	TestEqual(TEXT("A particle away from the camera keeps its opacity"),
+		First->GetCustomPrimitiveData().Data[UAcParticlePrimitive::OpacityDataIndex], 1.0f);
 	First->Present(Unfaced, AcCenter, EAcParticleFacingMode::Fixed, nullptr, 1.0f);
 	TestTrue(TEXT("Reused primitive restores full-opacity slot"), First->GetMaterial(0) == Visual.Surfaces[0].FullOpacity);
 	const FVector Rebase(10000.0, -20000.0, 0.0);
@@ -1121,19 +1136,21 @@ bool FAcParticleDegradeComponentTest::RunTest(const FString&)
 	Spec.Lifespan = 10;
 	UAcParticleComponent* Emitter = TestWorld.CreateEmitter(Spec);
 	if (!TestNotNull(TEXT("degrade emitter"), Emitter)) { return false; }
-	Emitter->DrawPolicy.DegradeLevels = { { Spec.GfxId, 2, 1, 2, 100 }, { 0, 1, 1000, 1000, 1000 } };
+	// The engine cube stands in for the card, so the root level reaches far enough that the camera
+	// stands clear of the cube's near-camera fade (#8270).
+	Emitter->DrawPolicy.DegradeLevels = { { Spec.GfxId, 2, 1, 10, 100 }, { 0, 1, 1000, 1000, 1000 } };
 	Emitter->ViewSettings = { true, false, -1, 0, 0, 625 };
 	Emitter->bCamValid = true;
-	Emitter->CamPos = FVector(100, 0, 0);
+	Emitter->CamPos = FVector(500, 0, 0);
 	Emitter->AdvanceParticles(0, true);
 	if (!TestNotNull(TEXT("root-level primitive"), Emitter->GetParticlePrimitive(0))) { return false; }
 	TestTrue(TEXT("root level is visible"), Emitter->GetParticlePrimitive(0)->IsVisible());
-	Emitter->CamPos = FVector(300, 0, 0);
+	Emitter->CamPos = FVector(1500, 0, 0);
 	Emitter->AdvanceParticles(0.25f, true);
 	TestFalse(TEXT("authored null level hides the retained slot"), Emitter->GetParticlePrimitive(0)->IsVisible());
 	TestEqual(TEXT("null mesh does not alter occupancy"), Emitter->NumAlive, 1);
 	TestEqual(TEXT("null mesh selection does not suspend simulation age"), Emitter->Clock - Emitter->Particles[0].Birth, 0.25);
-	Emitter->CamPos = FVector(100, 0, 0);
+	Emitter->CamPos = FVector(500, 0, 0);
 	Emitter->AdvanceParticles(0, true);
 	TestTrue(TEXT("return shows the same occupied particle"), Emitter->GetParticlePrimitive(0)->IsVisible());
 	return true;
