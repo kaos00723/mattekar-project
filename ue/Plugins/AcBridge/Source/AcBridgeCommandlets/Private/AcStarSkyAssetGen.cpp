@@ -259,6 +259,7 @@ static bool BuildFarTerrainMaterial()
 		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter);\n")
 			TEXT("float3 Ground = Color.rgb;\n")
 			TEXT("if (Spring > 0.0) Ground = lerp(Ground, AcSpringMeadowColor(Ground, Meadow.y, 0, 0), Spring * Meadow.x);\n")
+			TEXT("if (Autumn > 0.0) Ground = lerp(Ground, AcAutumnMeadowColor(Ground, Dry.y, 0), Autumn * Dry.x);\n")
 			TEXT("Ground = lerp(Ground, Snow.rgb, Settled);\n")
 			TEXT("float Grey = dot(Ground, float3(0.299, 0.587, 0.114));\n")
 			TEXT("float3 Toned = lerp(Grey.xxx, Ground, Saturation * (1.0 - HazeDesaturation * Fade)) * Albedo;\n")
@@ -270,6 +271,8 @@ static bool BuildFarTerrainMaterial()
 		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
 		  { TEXT("Spring"), Graph.Scalar(TEXT("SeasonSpring"), 0.0f) },
 		  { TEXT("Meadow"), Graph.TexCoord(0) },
+		  { TEXT("Autumn"), Graph.Scalar(TEXT("SeasonAutumn"), 0.0f) },
+		  { TEXT("Dry"), Graph.TexCoord(1) },
 		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
 		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
 		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },
@@ -277,7 +280,7 @@ static bool BuildFarTerrainMaterial()
 	// The vertex colour's alpha (output 4) is the snow cover; Color reads its RGB.
 	Albedo->Inputs[1].Input.Connect(4, VertexColor);
 	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
-	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSpringMeadow.ush"));
+	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcAutumnMeadow.ush"));
 	UMaterialExpressionCustom* Direction = Graph.Custom(
 		TEXT("Far terrain: this compass direction, just above the horizon"), CMOT_Float3, HorizonDirectionCode(),
 		{ { TEXT("ViewDirection"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(*Material) } });

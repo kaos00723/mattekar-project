@@ -202,6 +202,8 @@ ue/Content/Mattekar/Audio/ShoGateBells/
 ue/Content/Mattekar/Audio/Surf/
 ue/Content/Mattekar/Audio/Wading/
 ue/Content/Mattekar/Audio/Winter/
+ue/Content/Mattekar/Audio/Spring/
+ue/Content/Mattekar/Audio/Autumn/
 ue/Content/Mattekar/Audio/Freshwater/
 # The music bank recordings are fetched from the art-lab LFS store by the hashes in its
 # tracked manifest.json (ADR 0048; py -m tools.music.fetch_bank).

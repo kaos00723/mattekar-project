@@ -24,6 +24,9 @@ namespace AcSeasonVegetation
 	/** Primitive data, shared by all placements of a Setup. Mirrors seasonal_vegetation_material.SPRING_PALETTE_INDEX. */
 	inline constexpr int32 SpringPaletteIndex = 13;
 
+	// Eligible broadleaves and their leaf drifts. Mirrors seasonal_vegetation_material.AUTUMN_CROWN_INDEX.
+	inline constexpr int32 AutumnCrownIndex = 15;
+
 	// M_RuntimeContentSurface also draws unrelated props and characters. Only these
 	// scenery components opt in to reading instance float 2 as a flower's root cover.
 	inline constexpr int32 GroundFlowerPrimitiveData = 11;
@@ -47,17 +50,33 @@ namespace AcSeasonVegetation
 		}
 	}
 
+	/**
+	 * Wetland trees sharing M_SwampYellowLeaves (#8230): the marsh/swamp trees carry decimated fine wood and
+	 * petioles hidden under their leaf canopy and have no connected bare-wood crown, so this family keeps its
+	 * canopy in Winter with sky-exposed snow dusting rather than shedding to floating branches.
+	 */
+	inline bool IsDustedWetlandTree(uint32 ModelId)
+	{
+		switch (ModelId)
+		{
+		case 0x020003ED: case 0x020003EE: case 0x020003EF:
+		case 0x02000A38: case 0x020012FC: case 0x020012FD:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	inline bool IsWinterBroadleaf(uint32 ModelId)
 	{
 		switch (ModelId)
 		{
 		// Broadleaf trees (bare crowns): the wind broadleaf, the leaf-atlas small broadleaf family,
-		// the twin-trunk, weeping and birch family (0x020002DC is the small twin's alias), the wetland trees and
+		// the twin-trunk, weeping and birch family (0x020002DC is the small twin's alias), and
 		// the Sho apple tree (a static placement in Shoushi, which reads WinterCap affinity instead).
 		case 0x02000246: case 0x02000240: case 0x020002F1: case 0x020002F2: case 0x020002F3:
 		case 0x020002F4: case 0x020002F5: case 0x02000251: case 0x020002D7: case 0x020002DC:
-		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x020003ED: case 0x020003EE:
-		case 0x020003EF: case 0x02000A38: case 0x020012FC: case 0x020012FD: case 0x02000322:
+		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x02000322:
 			return true;
 		default:
 			return false;
@@ -76,7 +95,8 @@ namespace AcSeasonVegetation
 		case 0x02001064:
 			return true;
 		default:
-			return IsWinterBroadleaf(ModelId) || IsDustedConifer(ModelId) || IsGroundFlower(ModelId);
+			return IsWinterBroadleaf(ModelId) || IsDustedWetlandTree(ModelId) || IsDustedConifer(ModelId) ||
+				IsGroundFlower(ModelId);
 		}
 	}
 

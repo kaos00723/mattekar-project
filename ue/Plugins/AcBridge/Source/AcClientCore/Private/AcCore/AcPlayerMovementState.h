@@ -68,6 +68,16 @@ namespace AcCore
 		{
 			return Dat.CopyResidentSoundPlacements(CellId, Out);
 		}
+		bool CopyEnclosedVisibleCells(uint32_t CellId, std::vector<uint16_t>& Out) const
+		{
+			const FSphereTransitionWorld* World = Dat.GetResidentWorld();
+			const std::vector<uint16_t>* Cells = World ? World->FindEnclosedVisibleCells(CellId) : nullptr;
+			if (Cells)
+			{
+				Out = *Cells;
+			}
+			return Cells != nullptr;
+		}
 		std::vector<FTerrainAmbientPlay> TickTerrainAmbience(const FObjectPosition& Listener,
 			double Now, const std::function<float()>& Draw)
 		{

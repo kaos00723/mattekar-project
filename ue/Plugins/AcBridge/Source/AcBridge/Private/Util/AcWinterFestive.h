@@ -50,7 +50,7 @@ namespace AcWinterFestive
 
 	struct FPlacement
 	{
-		/** Only hosted dressing can opt into Spring. Untagged rows keep their Winter behaviour. */
+		/** Only hosted dressing can opt into Spring or Autumn. Untagged rows keep their Winter behaviour. */
 		EAcSeason Season = EAcSeason::Winter;
 		/** The landblock word (0xXXYY) the spot is in; the prop stands while that landblock's scene is built. */
 		uint32 Landblock = 0;

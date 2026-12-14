@@ -3,6 +3,10 @@
 // splat drew them black until Winter was toggled. An imported fallback root keeps its authored material.
 
 #include "AcAssetLibrary.h"
+#include "AcAutumnLeafMesh.h"
+#include "AcSeasonAssets.h"
+#include "AcSeasonDrifts.h"
+#include "AcSeasonTypes.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerHelpers.h"
 
@@ -78,11 +82,22 @@ bool FAcTerrainTierRefreshTest::RunTest(const FString&)
 	Surface->SetStaticMesh(TierRefreshMesh(*Terrain, *RuntimeOpaque));
 	Surface->SetMaterial(0, Splat);
 
-	// What rides on it with a material of its own: a Winter drift, and an untagged rider.
+	// Winter keeps its material. Autumn keeps its mesh and changes weather variant.
 	UMaterialInstanceDynamic* DriftFinish = UMaterialInstanceDynamic::Create(RuntimeOpaque, GetTransientPackage());
 	UMaterialInstanceDynamic* ShellFinish = UMaterialInstanceDynamic::Create(RuntimeOpaque, GetTransientPackage());
 	UStaticMeshComponent* Drift = TierRefreshRider(*Terrain, *DriftFinish, TEXT("MattekarWinterDrift"));
 	UStaticMeshComponent* Shell = TierRefreshRider(*Terrain, *ShellFinish, NAME_None);
+	UMaterialInterface* LeafMaster = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::AutumnLeaves);
+	if (!TestNotNull(TEXT("fallen leaf master"), LeafMaster))
+	{
+		return false;
+	}
+	UStaticMeshComponent* Leaves = TierRefreshRider(*Terrain, *LeafMaster, AcAutumnLeafMesh::ComponentTag);
+	Streamer->ApplySurfaceWeatherMaterials(Leaves, 0xA9B4);
+	UMaterialInterface* PreviousLeaves = Leaves->GetMaterial(0);
+	TStrongObjectPtr<UAcSeasonDrifts> Drifts(NewObject<UAcSeasonDrifts>(Streamer.Get()));
+	Drifts->Tick(*Streamer, FVector::ZeroVector, EAcSeason::Autumn);
+	Drifts->Cells.Add(FIntPoint::ZeroValue).Mesh = Leaves;
 	Surface->ComponentTags.Add(AcWorldStreamerPrivate::TerrainSplatSurfaceTag); // as SpawnTerrainGenerated does
 	Streamer->TerrainActors.Add(0xA9B4FFFFu, Terrain);
 
@@ -97,9 +112,11 @@ bool FAcTerrainTierRefreshTest::RunTest(const FString&)
 	Streamer->TerrainActors.Add(0xA9B5FFFFu, Imported);
 	Streamer->WorldTerrain.Add(0xA9B5FFFFu, FAcLandblockTerrain{});
 
-	// Ultra -> High.
-	Assets->SetSurfaceShaderTier(2);
+	// Cross the snow relief threshold. A quality change must not evict the leaf patch.
+	Assets->SetSurfaceShaderTier(1);
 	Streamer->RefreshResidentSurfaceShaderMaterials();
+	Drifts->Tick(*Streamer, FVector::ZeroVector, EAcSeason::Autumn);
+	TestTrue(TEXT("Autumn retains the resident leaf patch through a tier change"), Leaves->IsRegistered());
 
 	UMaterialInstanceDynamic* Rebased = Cast<UMaterialInstanceDynamic>(Surface->GetMaterial(0));
 	TestTrue(TEXT("the splat surface is rebased onto a fresh instance of the block's own"),
@@ -112,6 +129,9 @@ bool FAcTerrainTierRefreshTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("the drift keeps its material"), Drift->GetMaterial(0),
 		static_cast<UMaterialInterface*>(DriftFinish));
+	const UMaterialInstanceDynamic* LeafFinish = Cast<UMaterialInstanceDynamic>(Leaves->GetMaterial(0));
+	TestTrue(TEXT("resident leaves switch to their own weather variant"),
+		LeafFinish && LeafFinish != PreviousLeaves && LeafFinish->Parent == Assets->ResolveSurfaceShaderVariant(LeafMaster));
 	TestEqual(TEXT("an untagged rider keeps its material"), Shell->GetMaterial(0),
 		static_cast<UMaterialInterface*>(ShellFinish));
 	TestEqual(TEXT("an imported fallback root keeps its own material"), ImportedSurface->GetMaterial(0),

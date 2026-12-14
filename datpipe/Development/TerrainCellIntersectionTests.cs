@@ -77,17 +77,48 @@ internal static class TerrainCellIntersectionTests
         return triangles.ToArray();
     }
 
-    // Closed 4 x 8 m room over the same footprint as the wedge, floor at z0 and ceiling at z1.
-    private static Vector3[] Box(float z0, float z1)
-        => Wedge(z1, z1).Select(v => v.Z < z1 - 1e-3f ? new Vector3(v.X, v.Y, z0) : v).ToArray();
+    // A closed 10 x 4 x 6 m room: inward-facing floor, ceiling and walls, no portals.
+    private static Dictionary<uint, DatEnvironment?> ClosedRoomCache()
+    {
+        var shape = new CellStructBuilder();
+        Vector3 P(float x, float y, float z) => new(x, y, z);
+        shape.Add(new[] { P(0, -2, 0), P(10, -2, 0), P(10, 2, 0), P(0, 2, 0) }, Vector3.UnitZ);
+        shape.Add(new[] { P(0, -2, 6), P(10, -2, 6), P(10, 2, 6), P(0, 2, 6) }, -Vector3.UnitZ);
+        shape.Add(new[] { P(0, -2, 0), P(10, -2, 0), P(10, -2, 6), P(0, -2, 6) }, Vector3.UnitY);
+        shape.Add(new[] { P(0, 2, 0), P(10, 2, 0), P(10, 2, 6), P(0, 2, 6) }, -Vector3.UnitY);
+        shape.Add(new[] { P(0, -2, 0), P(0, 2, 0), P(0, 2, 6), P(0, -2, 6) }, Vector3.UnitX);
+        shape.Add(new[] { P(10, -2, 0), P(10, 2, 0), P(10, 2, 6), P(10, -2, 6) }, -Vector3.UnitX);
+        var environment = new DatEnvironment(0x0D000001, new Dictionary<uint, DatCellStruct> { [0] = shape.Build() });
+        return new() { [0x0D000001] = environment };
+    }
+
+    // The room placed at origin as a seen-outside EnvCell with no portals, decoded through the
+    // retail CEnvCell layout.
+    private static DatEnvCell ClosedCell(Vector3 origin)
+    {
+        using var data = new MemoryStream();
+        using var writer = new BinaryWriter(data);
+        writer.Write(0xA9B40100u); // object id
+        writer.Write(1u);          // flags: seen outside
+        writer.Write(0xA9B40100u); // cell id
+        writer.Write((byte)0);     // surfaces
+        writer.Write((byte)0);     // portals
+        writer.Write((ushort)0);   // visible cells
+        writer.Write((ushort)1);   // environment 0x0D000001
+        writer.Write((ushort)0);   // cell structure
+        writer.Write(origin.X); writer.Write(origin.Y); writer.Write(origin.Z);
+        writer.Write(1f); writer.Write(0f); writer.Write(0f); writer.Write(0f); // identity w, x, y, z
+        var cursor = new DatCursor(data.ToArray());
+        return DatEnvCell.Unpack(0xA9B40100u, ref cursor);
+    }
 
     internal static int Run()
     {
         int failures = 0;
         void Area(string name, Vector3[] triangles, double expected,
-            Func<float, float, float>? height = null, int lbX = 169, int lbY = 180, bool closed = false)
+            Func<float, float, float>? height = null, int lbX = 169, int lbY = 180)
         {
-            var paths = TerrainCellIntersection.Build(triangles, lbX, lbY, height ?? ((_, _) => 0), closed);
+            var paths = TerrainCellIntersection.Build(triangles, lbX, lbY, height ?? ((_, _) => 0));
             double actual = Clipper.Area(paths);
             if (Math.Abs(actual - expected) <= 0.005) return;
             Console.Error.WriteLine($"FAIL {name}: area {actual:F6}, expected {expected:F6}");
@@ -97,26 +128,6 @@ internal static class TerrainCellIntersectionTests
         Area("buried basement", Wedge(2, 2).Select(v => v - new Vector3(0, 0, 8)).ToArray(), 0);
         Area("room above terrain", Wedge(6, 6).Select(v => v + new Vector3(0, 0, 5)).ToArray(), 0);
         Area("coplanar floor", Wedge(2, 2).Select(v => new Vector3(v.X, v.Y, Math.Max(v.Z, 0))).ToArray(), 32);
-        // A closed room under a hillside whose ceiling grazes it (#8184): roof flat at z = 5.5 over
-        // a floor descending from 0 to -4. Terrain at 4 stands over 3 m above the floor everywhere
-        // and 1.5 m under the roof, so it stays and hides the room as in retail. Under a 4.5 m roof
-        // at terrain 2.75 the floor lies within 3 m of it for y < 10.5, and that strip is still cut. A stairwell rising a
-        // full storey past the ground (roof 3.5 m over terrain 2) and a cell open to the landscape
-        // keep the whole cut.
-        Area("closed room under a grazing roof keeps the terrain", Wedge(5.5f, 5.5f), 0, (_, _) => 4, closed: true);
-        Area("closed room still cuts near its floor", Wedge(4.5f, 4.5f), 2, (_, _) => 2.75f, closed: true);
-        Area("stairwell rising past the ground cuts", Wedge(5.5f, 5.5f), 32, (_, _) => 2, closed: true);
-        Area("open cell under a grazing roof cuts", Wedge(5.5f, 5.5f), 32, (_, _) => 4);
-        // Two storeys in one closed cell, floors at 0 and 6 under a roof at 9, terrain at 8: the
-        // upper room's floor is 2 m under the ground, so the lower floor must not pair with the
-        // roof to keep the terrain.
-        Area("upper storey near the ground cuts", Box(0, 4).Concat(Box(6, 9)).ToArray(), 32, (_, _) => 8, closed: true);
-        Area("upper storey deep under a grazing roof keeps", Box(0, 2).Concat(Box(4, 9.5f)).ToArray(), 0, (_, _) => 8, closed: true);
-        // The thresholds include their ends: a floor exactly 3 m under and a ceiling exactly 2 m
-        // over the terrain keep it; a hair less floor depth or more ceiling height cuts.
-        Area("floor 3 m under and ceiling 2 m over keeps", Box(5, 10), 0, (_, _) => 8, closed: true);
-        Area("floor under 3 m cuts", Box(5.01f, 10), 32, (_, _) => 8, closed: true);
-        Area("ceiling over 2 m cuts", Box(5, 10.01f), 32, (_, _) => 8, closed: true);
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.37f);
         var moved = Wedge(2, -2).Select(v => Vector3.Transform(v, rotation) + new Vector3(30, 20, 7)).ToArray();
         Area("rotated placement across terrain splits", moved, 16, (_, _) => 7);
@@ -161,6 +172,16 @@ internal static class TerrainCellIntersectionTests
         }
         Surfaces("outside floor portal is not a surface", 0xFFFF, 6, 0);
         Surfaces("storey opening is a surface", 0x0101, 8, 2);
+        // A closed room (no portals) buried 5 m deep whose roof rises 1 m above the ground, like
+        // Dark Destiny's shrine rooms (#8232): the block footprint cuts the terrain over the whole
+        // room, so no ground shows inside it.
+        double buried = Clipper.Area(EnvCells.BlockFootprint(new[] { ClosedCell(new Vector3(20, 20, -5)) },
+            ClosedRoomCache(), (_, _) => 0, (169u << 8) | 180u));
+        if (Math.Abs(buried - 40) > 0.005)
+        {
+            Console.Error.WriteLine($"FAIL buried closed room under a grazing roof: area {buried:F6}, expected 40");
+            failures++;
+        }
         Console.WriteLine($"terrain-cut-self-test: {(failures == 0 ? "PASS" : "FAIL")} ({failures} failures)");
         return failures == 0 ? 0 : 1;
     }

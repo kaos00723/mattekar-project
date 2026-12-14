@@ -1,0 +1,44 @@
+{
+  "sounds": [
+    {
+      "file": "scuff_01.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_02.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_03.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_04.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_05.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_06.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_07.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_08.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_09.wav",
+      "role": "scuff"
+    },
+    {
+      "file": "scuff_10.wav",
+      "role": "scuff"
+    }
+  ]
+}

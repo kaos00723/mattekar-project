@@ -11,7 +11,7 @@
 #include "AcAmbientScheduler.h"       // FAcAmbientScheduler / FAcAmbientPlayDecision
 #include "AcAssetLibrary.h"           // FindTerrainClimate (authored snow ground)
 #include "AcSeasonDomain.h"           // Winter ground (ADR 0062)
-#include "AcWinterAudio.h"            // snow crunch + the Winter bed (#7941)
+#include "AcWinterAudio.h"            // seasonal steps and the Winter bed
 #include "AcLightingController.h"
 #include "AcWeatherDomain.h"
 #include "Util/AcWindGust.h"
@@ -166,7 +166,7 @@ void UAcAudioDomain::UpdateAmbientAudio(const FAcFrameContextV2& Ctx, double Now
 	}
 	if (bWinterBedOwnsAmbience)
 	{
-		// The Winter bed stands in for the region's ambience on Winter ground (UpdateWinterAudio). Stand the
+		// The Winter bed stands in for the region's ambience on Winter ground (UpdateSeasonAudio). Stand the
 		// scheduler down without stopping the bus: surf shares it, and a region one-shot already sounding ends.
 		if (bAmbientRuntimeActive)
 		{
@@ -262,7 +262,7 @@ void UAcAudioDomain::UpdateAmbientAudio(const FAcFrameContextV2& Ctx, double Now
 	}
 }
 
-void UAcAudioDomain::UpdateWinterAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind)
+void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind)
 {
 	bWinterBedOwnsAmbience = false;
 	UWorld* const World = Ctx.World;
@@ -294,7 +294,17 @@ void UAcAudioDomain::UpdateWinterAudio(const FAcFrameContextV2& Ctx, const AcWin
 	if (WorldBus && Frame.bHavePlayerPose)
 	{
 		const FVector Body = Frame.PlayerUeLocation;
-		WinterAudio->UpdateCrunch(Body + FVector(World->OriginLocation), bOnSnow, World->GetDeltaSeconds(),
+		const float Autumn = Season && WorldStreamer && Frame.bHavePlayerLandblock &&
+			!Ctx.WorldPresentation().bInEnvCell && !Ctx.WorldPresentation().bEnclosedInteriorKnown ?
+			Season->GetAutumnWeight() : 0.0f;
+		WinterAudio->UpdateSteps(Body + FVector(World->OriginLocation), bOnSnow, Autumn > 0.0f, World->GetDeltaSeconds(),
+			[this, &Body, Autumn]()
+			{
+				// Same per-card reveal and distance fade as the folded litter material.
+				const float Distance = static_cast<float>(FVector::Dist(Body, ListenerLocation));
+				const float Visible = Autumn * (1.0f - FMath::SmoothStep(1850.0f, 3200.0f, Distance));
+				return Visible * WorldStreamer->LeafScuffLevel(Body, Visible);
+			},
 			[this, World, WorldBus, &Body](USoundWave& Wave, float Volume)
 			{
 				UAudioComponent* Voice = nullptr;

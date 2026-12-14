@@ -2,6 +2,7 @@
 #include "AcBridgeLog.h"
 #include "AcMusicNamedRegionTable.h"
 #include "AcSeasonDomain.h"
+#include "Util/AcAutumnGround.h"
 #include "Util/AcSpringAridity.h"
 #include "Util/AcWinterShelter.h"
 
@@ -77,4 +78,21 @@ bool UAcWorldStreamer::IsWinterClimateProtected(uint32 LandblockWord) const
 	return UAcSeasonDomain::IsClimateProtectedLandblock(LandblockWord) ||
 		SampleWinterShelter(((LandblockWord >> 8) & 0xff) * BlockM + 0.5 * BlockM,
 			(LandblockWord & 0xff) * BlockM + 0.5 * BlockM) >= AcWinterShelter::ShelteredAt;
+}
+
+AcAutumnGround::FGrassField::FGrassField(uint32 Landblock, const UAcWorldStreamer* Streamer)
+{
+	if (!Streamer)
+	{
+		return;
+	}
+	const int32 X = (Landblock >> 8) & 0xff;
+	const int32 Y = Landblock & 0xff;
+	Open = OpenCorners(X, Y);
+	const double Size = AcSpringAridity::BlockMeters;
+	Shelter = FLinearColor(
+		Streamer->SampleWinterShelter(X * Size, Y * Size),
+		Streamer->SampleWinterShelter((X + 1) * Size, Y * Size),
+		Streamer->SampleWinterShelter(X * Size, (Y + 1) * Size),
+		Streamer->SampleWinterShelter((X + 1) * Size, (Y + 1) * Size));
 }

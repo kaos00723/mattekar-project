@@ -53,7 +53,32 @@ void AcSpringPetals::FSimulation::Tick(double Now, float Dt, TConstArrayView<FCr
 		}
 		if (FCrownState* State = CrownStates.Find(Crown.Id))
 		{
-			if (Now >= State->NextBurst)
+			if (Now >= State->NextGust && !Crown.Crest.IsNearlyZero())
+			{
+				// Wait for the crest. A strong front crosses the ordinary threshold on its way up.
+				State->Crest = FVector::ZeroVector;
+				State->bSampling = true;
+				State->bFlurry = false;
+				State->NextGust = Now + (Crown.LeafTurn.IsSet() ? 8.0 : 12.0);
+				State->NextPetal = Now + 0.42;
+			}
+			if (State->bSampling)
+			{
+				if (Crown.Crest.SizeSquared() > State->Crest.SizeSquared())
+				{
+					State->Crest = Crown.Crest;
+				}
+				State->bFlurry |= Crown.bStrongFront;
+				if (Now < State->NextPetal)
+				{
+					continue;
+				}
+				State->bSampling = false;
+				const int32 Count = Crown.LeafTurn.IsSet() ? (State->bFlurry ? Random.RandRange(8, 10) : Random.RandRange(5, 7))
+					: State->bFlurry ? Random.RandRange(20, MaxFallingPerCrown) : Random.RandRange(6, 10);
+				State->Remaining = FMath::RoundToInt(Count * Crown.Bloom);
+			}
+			if (Now >= State->NextPetal)
 			{
 				Emit(Now, Crown, *State, Ground);
 			}
@@ -61,7 +86,7 @@ void AcSpringPetals::FSimulation::Tick(double Now, float Dt, TConstArrayView<FCr
 		else
 		{
 			// Newly in view: wait a moment, so crowns coming into range do not all shed together.
-			CrownStates.Add(Crown.Id).NextBurst = Now + Random.FRandRange(0.5f, MinBurstGapSeconds);
+			CrownStates.Add(Crown.Id).NextPetal = Now + Random.FRandRange(0.5f, MinQuietGapSeconds);
 		}
 	}
 	Advance(Dt, Wind, Ground);
@@ -70,7 +95,15 @@ void AcSpringPetals::FSimulation::Tick(double Now, float Dt, TConstArrayView<FCr
 void AcSpringPetals::FSimulation::Emit(double Now, const FCrown& Crown, FCrownState& State, FGroundQuery Ground)
 {
 	const float Strength = FMath::Clamp(Crown.Bloom, 0.0f, 1.0f);
-	State.NextBurst = Now + Random.FRandRange(MinBurstGapSeconds, MaxBurstGapSeconds) / FMath::Max(Strength, 0.25f);
+	const bool bLeaf = Crown.LeafTurn.IsSet();
+	const bool bCarried = State.Remaining > 0;
+	if (bCarried)
+	{
+		--State.Remaining;
+	}
+	State.NextPetal = Now + (State.Remaining > 0 ?
+		(State.bFlurry || bLeaf ? Random.FRandRange(0.045f, 0.076f) : Random.FRandRange(0.10f, 0.21f)) :
+		Random.FRandRange(MinQuietGapSeconds, MaxQuietGapSeconds) * (bLeaf ? 0.85f : 1.0f) / FMath::Max(Strength, 0.25f));
 	int32 Falling = 0;
 	int32 FallingHere = 0;
 	for (const FPetal& Petal : Petals)
@@ -81,19 +114,50 @@ void AcSpringPetals::FSimulation::Emit(double Now, const FCrown& Crown, FCrownSt
 			FallingHere += Petal.CrownId == Crown.Id ? 1 : 0;
 		}
 	}
-	// Two to six at full bloom, two when thin.
-	int32 Count = 2 + Random.RandHelper(1 + FMath::RoundToInt(Strength * 4.0f));
-	Count = FMath::Min3(Count, MaxFallingPerCrown - FallingHere, MaxFalling - Falling);
-	for (int32 Index = 0; Index < Count; ++Index)
+	if (FallingHere < (bLeaf ? MaxLeavesPerCrown : MaxFallingPerCrown) && Falling < (bLeaf ? MaxFallingLeaves : MaxFalling))
 	{
-		const FShoot& Shoot = Crown.Shoots[Random.RandHelper(Crown.Shoots.Num())];
+		// Sample a few open sprays and take the one projecting farthest downwind.
+		// Vary the contenders each time so one exposed twig never supplies the whole drift.
+		int32 Selected = Random.RandHelper(Crown.Shoots.Num());
+		if (bCarried)
+		{
+			for (int32 Trial = 1; Trial < 5; ++Trial)
+			{
+				const int32 Other = Random.RandHelper(Crown.Shoots.Num());
+				if (FVector::DotProduct(Crown.Shoots[Other].Location - Crown.Shoots[Selected].Location, State.Crest) > 0.0)
+				{
+					Selected = Other;
+				}
+			}
+		}
+		const FShoot& Shoot = Crown.Shoots[Selected];
 		FPetal& Petal = Petals.AddDefaulted_GetRef();
 		Petal.CrownId = Crown.Id;
-		Petal.Location = Shoot.Location + FVector(Random.FRandRange(-1.0f, 1.0f), Random.FRandRange(-1.0f, 1.0f),
-			Random.FRandRange(-1.0f, 1.0f)) * ReleaseJitterCm;
+		Petal.LeafTurn = Crown.LeafTurn;
+		Petal.Location = Shoot.Location;
+		if (!bLeaf)
+		{
+			Petal.Location += FVector(Random.FRandRange(-1.0f, 1.0f), Random.FRandRange(-1.0f, 1.0f),
+				Random.FRandRange(-1.0f, 1.0f)) * ReleaseJitterCm;
+		}
 		Petal.Velocity = FVector(0.0, 0.0, -0.5 * SinkCmPerSecond);
+		if (bCarried)
+		{
+			Petal.Drift = State.Crest * (State.bFlurry ? Random.FRandRange(0.58f, 0.95f) : Random.FRandRange(0.40f, 0.69f));
+			if (bLeaf)
+			{
+				Petal.Drift *= 0.77;
+			}
+			Petal.Velocity = Petal.Drift * 0.55 + FVector(0.0, 0.0, Random.FRandRange(18.0f, 62.0f));
+		}
 		Petal.Phase = Shoot.Phase * UE_TWO_PI + Random.FRandRange(0.0f, 1.0f);
 		Petal.SpinRate = Random.FRandRange(2.0f, 5.0f) * (Random.RandHelper(2) == 0 ? -1.0f : 1.0f);
+		if (bLeaf)
+		{
+			// Mostly across the gust. Each leaf keeps its own swing plane as the gust dies away.
+			Petal.SwingHeading = bCarried ? static_cast<float>(FMath::Atan2(Petal.Drift.Y, Petal.Drift.X)) + UE_HALF_PI +
+				Random.FRandRange(-1.05f, 1.05f) : Petal.Phase;
+		}
 		float GroundZ = 0.0f;
 		Petal.bHasGround = Ground(Petal.Location, GroundZ) && GroundZ < Petal.Location.Z;
 		Petal.GroundZ = GroundZ;
@@ -107,9 +171,10 @@ void AcSpringPetals::FSimulation::Advance(float Dt, const FVector& Wind, FGround
 	{
 		FPetal& Petal = Petals[Index];
 		Petal.Age += Dt;
+		const bool bLeaf = Petal.LeafTurn.IsSet();
 		if (Petal.bResting)
 		{
-			if (Petal.Age >= RestSeconds)
+			if (Petal.Age >= (bLeaf ? FadeSeconds : RestSeconds))
 			{
 				Petals.RemoveAtSwap(Index, EAllowShrinking::No);
 			}
@@ -117,10 +182,23 @@ void AcSpringPetals::FSimulation::Advance(float Dt, const FVector& Wind, FGround
 		}
 		// A petal sinks unevenly and slips sideways as it turns, carried by a share of the wind.
 		const float Flutter = Petal.Phase + Petal.Age;
-		const FVector Target = Wind * WindShare + FVector(FMath::Cos(Flutter * 2.3f), FMath::Sin(Flutter * 1.9f), 0.0f) *
-			FlutterCmPerSecond + FVector(0.0, 0.0, -SinkCmPerSecond * (1.0f + 0.45f * FMath::Sin(Flutter * 3.1f)));
+		const float Lift = Petal.Drift.IsNearlyZero() ? 0.0f : 1.0f - FMath::SmoothStep(0.5f, 5.0f, Petal.Age);
+		const float Sink = bLeaf ? 142.0f : SinkCmPerSecond;
+		const FVector Target = Wind * WindShare + Petal.Drift * Lift +
+			FVector(FMath::Cos(Flutter * 2.3f), FMath::Sin(Flutter * 1.9f), 0.0f) * FlutterCmPerSecond +
+			FVector(0.0, 0.0, -Sink * (1.0f - 0.67f * Lift + 0.45f * FMath::Sin(Flutter * 3.1f)));
 		Petal.Velocity += (Target - Petal.Velocity) * Catch;
 		Petal.Location += Petal.Velocity * Dt;
+		if (bLeaf)
+		{
+			// Add the change in the pendulum arc before checking the landing. Each pass dips
+			// through the middle and briefly lifts at the turn, independent of frame rate.
+			const float Before = Petal.Swing(Petal.Age - Dt);
+			const float After = Petal.Swing(Petal.Age);
+			const FVector Across(FMath::Cos(Petal.SwingHeading), FMath::Sin(Petal.SwingHeading), 0.0);
+			Petal.Location += Across * (39.0f * (After - Before));
+			Petal.Location.Z += 11.0f * (After * After - Before * Before);
+		}
 		Petal.SpinRadians += Petal.SpinRate * Dt;
 		if (Petal.bHasGround && Petal.Location.Z <= Petal.GroundZ + LandingRecheckCm)
 		{
@@ -150,7 +228,7 @@ void AcSpringPetals::FSimulation::Advance(float Dt, const FVector& Wind, FGround
 					RestingHere += Other.CrownId == Petal.CrownId ? 1 : 0;
 				}
 			}
-			if (Resting >= MaxResting || RestingHere >= MaxRestingPerCrown)
+			if (Resting >= (bLeaf ? MaxRestingLeaves : MaxResting) || RestingHere >= MaxRestingPerCrown)
 			{
 				Petals.RemoveAtSwap(Index, EAllowShrinking::No);
 				continue;
@@ -201,8 +279,9 @@ float AcSpringPetals::FSimulation::Visibility(const FPetal& Petal)
 {
 	if (Petal.bResting)
 	{
-		return FMath::Clamp((RestSeconds - Petal.Age) / FadeSeconds, 0.0f, 1.0f);
+		const float Lifetime = Petal.LeafTurn.IsSet() ? FadeSeconds : RestSeconds;
+		return FMath::Clamp((Lifetime - Petal.Age) / FadeSeconds, 0.0f, 1.0f);
 	}
-	const float In = FMath::Clamp(Petal.Age / FadeInSeconds, 0.0f, 1.0f);
+	const float In = FMath::Clamp(Petal.Age / (Petal.LeafTurn.IsSet() ? 0.14f : FadeInSeconds), 0.0f, 1.0f);
 	return Petal.bHasGround ? In : In * FMath::Clamp((MaxFallSeconds - Petal.Age) / FallFadeSeconds, 0.0f, 1.0f);
 }

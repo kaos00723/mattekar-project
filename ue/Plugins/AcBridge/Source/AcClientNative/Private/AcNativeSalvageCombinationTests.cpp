@@ -96,6 +96,12 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSalvageCombinationTestAccessTag
 		return Worker.RunRynthAction(Action, FPlatformTime::Seconds());
 	}
 
+	static void Expire(FAcNativeSessionWorker& Worker)
+	{
+		Worker.SalvageDeadline = 1.0;
+		Worker.ExpireSalvage(2.0);
+	}
+
 	static void OpenPanel(FAcNativeSessionWorker& Worker, uint32 Tool) { Worker.OpenSalvage(Tool); }
 	static void SetInventoryBusy(FAcNativeSessionWorker& Worker, bool bBusy) { Worker.bInventoryQueued = bBusy; }
 	static bool IsOwned(const FAcNativeSessionWorker& Worker, uint32 Id) { return Worker.WorldState.IsItemOwned(Id); }
@@ -152,6 +158,34 @@ bool FAcNativeSalvageCombineTest::RunTest(const FString& Parameters)
 	Access::PlaceSalvageBag(*Worker, Next);
 	TestTrue(TEXT("creation followed by placement also settles"), Worker->TakeSalvageResult(Result));
 	TestEqual(TEXT("the second completion has its own request"), Result.request_id_lo, 8u);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeSalvageCombinationUncarriedTest,
+	"Mattekar.NativeCore.Gameplay.SalvageCombinationUncarried", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8241: ACE answers a bag combine with the new bag alone. When the player is over burden or out of pack room it takes
+// the input bags and creates nothing, so the combine must not keep the player's salvage reserved for the session.
+bool FAcNativeSalvageCombinationUncarriedTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeSalvageCombinationTestAccess;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	constexpr uint32 First = 0x80001230;
+	constexpr uint32 Second = 0x80001231;
+	for (const TPair<uint32, uint32> Bag : {TPair<uint32, uint32>(First, 12), TPair<uint32, uint32>(Second, 24)})
+	{
+		Access::PlaceSalvageBag(*Worker, Bag.Key);
+		Access::DescribeSalvageBag(*Worker, Bag.Key, Bag.Value);
+	}
+	TestTrue(TEXT("two partial bags arm combination tracking"), Access::AwaitSalvageCombination(*Worker, 9, {First, Second}));
+	Access::Inbound(*Worker, {0x0024, First});
+	Access::Inbound(*Worker, {0x0024, Second});
+	Access::Expire(*Worker);
+	AcCraftingOperationResult Result{};
+	TestTrue(TEXT("the player hears the salvage went unanswered"), Worker->TakeSalvageResult(Result)
+		&& Result.request_id_lo == 9u && Result.terminal_state == AC_CRAFTING_TERMINAL_INDETERMINATE
+		&& Result.error_code == AC_CRAFTING_ERROR_LATE_RESULT_EXPIRED);
+	TestFalse(TEXT("and can salvage again"), Access::IsPending(*Worker));
 	return true;
 }
 

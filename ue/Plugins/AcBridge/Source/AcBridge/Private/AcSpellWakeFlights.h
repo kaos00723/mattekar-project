@@ -29,10 +29,21 @@ public:
 	 *  out from it as a ring. It is kept, fades and is dropped as a flown stretch is. */
 	void Burst(const FVector& AbsoluteCm, double Now, const FAcSpellWake& Wake);
 
+	/** Where a flight that flew ended: its projectile struck, or the client dropped it, there (#8207). */
+	struct FEnded
+	{
+		/** Absolute world cm. */
+		FVector AbsoluteCm{FVector::ZeroVector};
+		/** The way its last stretch flew, unit; zero when that stretch had no length. */
+		FVector Direction{FVector::ZeroVector};
+		FAcSpellWake Wake;
+	};
+
 	/** End every flight not observed since the last Build where it was last seen, drop the stretches that have rung
 	 *  down, and write the newest AcWindWake::MaxSlots into OutState in world cm (absolute less OriginCm), their
-	 *  strengths scaled by Scale. */
-	void Build(double Now, const FVector& OriginCm, float Scale, AcWindWake::FState& OutState);
+	 *  strengths scaled by Scale. Each ended flight that had flown is added to OutEnded when given. */
+	void Build(double Now, const FVector& OriginCm, float Scale, AcWindWake::FState& OutState,
+		TArray<FEnded>* OutEnded = nullptr);
 
 	void Reset();
 	bool IsEmpty() const { return Flights.IsEmpty() && Finished.IsEmpty(); }
@@ -51,6 +62,8 @@ private:
 	{
 		FStretch Current;
 		bool bSeen = false;
+		/** It has moved as a flight does: a projectile that never flew struck nothing. */
+		bool bFlew = false;
 	};
 
 	/** Keep Stretch while it has been laid down (it has a length). */

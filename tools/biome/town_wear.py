@@ -86,10 +86,15 @@ def file_hash(path):
 
 
 def town_words(source, index):
-    """The landblocks that hold a destination keeping town care, ascending."""
+    """The landblocks that hold a destination keeping town care, ascending. A world with no town
+    index (a custom-DAT server, whose spawns we do not have: #8233) takes every complete landblock
+    holding a DAT building instead, so its doors are still routed to its roads."""
     buildings = production._global_mask_cells(source, 'building_mask', 0)
-    cells = compact.care_destinations(source, index, buildings)
     cell = production.GRID_SIDE
+    if not index.blocks:
+        words = {((x // cell) << 8) | (y // cell) for x, y in buildings}
+        return tuple(sorted(word for word in words if word in source.blocks and not source.blocks[word].flags))
+    cells = compact.care_destinations(source, index, buildings)
     return tuple(sorted({((x // cell) << 8) | (y // cell) for x, y in cells}))
 
 
@@ -378,7 +383,7 @@ def generate(world_paths, *, words=None, road_threshold_q8=ROAD_THRESHOLD_Q8, wo
     towns = {word: block for word, block, _report, _preview, _spill in results}
     blocks = merge_spill(towns, results)
     if not blocks:
-        # A server without a town catalogue produces a neutral tier. ACBW v2 requires
+        # A world with no towns (no index and no buildings) produces a neutral tier. ACBW v2 requires
         # one directory entry; its zero block and all absent blocks sample the same.
         blocks[min(inputs.source.blocks)] = codec.Block(0)
     data = codec.encode(blocks, inputs.hashes, road_threshold_q8=road_threshold_q8,

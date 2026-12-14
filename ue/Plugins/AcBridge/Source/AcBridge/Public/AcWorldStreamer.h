@@ -24,7 +24,7 @@ class UAcObjectMirror;
 class UAcHoltburgDetailStreamer;
 class UAcWinterRoofSnow;
 class UAcRoadPavingStreamer;
-class UAcWinterDrifts;
+class UAcSeasonDrifts;
 class UAcWinterSpindrift;
 namespace AcWinterDriftMesh { struct FPatch; }
 class UAcPresentationFrameDomain;
@@ -212,6 +212,11 @@ public:
 	/** The landblock's realized static placements of one model (each its own actor; an instanced batch is not
 	 *  one), found by the model each build stamped on it; none while the scene is not built. */
 	void FindSceneActors(uint32 LandblockWord, uint32 ModelId, TArray<AActor*>& OutActors) const;
+	/** Broadleaf sources for seasonal litter and leaf fall. Standalone trees use INDEX_NONE. */
+	void VisitAutumnCrowns(uint32 Word, const FBox& Search,
+		TFunctionRef<void(UStaticMeshComponent&, const FTransform&, int32)> Visit) const;
+	/** Strength of the visible drift at the player's feet, in rebased UE space. */
+	float LeafScuffLevel(const FVector& Feet, float Visible) const;
 	/** Editor-proof access to the source-derived 128x128 terrain control planes. The weight
 	 *  plane stores overlay blend in R and exact road coverage in G; the index plane stores
 	 *  the two strongest terrain types. Shipping grass baking will consume the same payload. */
@@ -425,6 +430,8 @@ public:
 	bool SampleTerrainType(uint32 LandblockWord, const FVector& AcLocalOrigin, uint8& OutType) const;
 	/** The complete raw terrain word: ADR 0025 P4 selects the retail ambient STB from its type (2..6) and slot (11..15) bits. */
 	bool SampleTerrainWord(uint32 LandblockWord, const FVector& AcLocalOrigin, uint16& OutWord) const;
+	/** Autumn grass uses the same woodland and wetland neighbourhood as the terrain, in local AC metres. */
+	float SampleAutumnWoodland(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 	/** Site load at an AC landblock-local position, before season weight. Can exceed one. Zero on unknown terrain. */
 	float SampleWinterLoad(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 	float SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const; // The load capped at full cover.
@@ -905,10 +912,10 @@ private:
 	bool bEnvCellRetirementComplete = true;
 	// Paving state is private; terrain actor ownership and road-presence input stay here.
 	friend class UAcRoadPavingStreamer;
-	friend class UAcWinterDrifts;
+	friend class UAcSeasonDrifts;
 	friend class UAcWinterSpindrift;
 	UPROPERTY(Transient) TObjectPtr<UAcWinterSpindrift> WinterSpindrift = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UAcWinterDrifts> WinterDrifts = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcSeasonDrifts> SeasonDrifts = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcRoadPavingStreamer> RoadPaving = nullptr;
 	void TickRoadPaving(bool bHavePlayerLandblock, uint32 PlayerLandblock, bool bIndoors);
 	bool GetTerrainGridPositions(uint32 Word, TArray<FVector>& OutGrid) const;

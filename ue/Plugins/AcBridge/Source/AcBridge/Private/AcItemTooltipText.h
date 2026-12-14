@@ -55,6 +55,12 @@ namespace AcItemTooltipText
 	FText VitalName(int32 VitalId);
 	/** A heritage's name (ACE HeritageGroup 1-13) as a race requirement names it; empty when unknown. */
 	FText HeritageName(int32 HeritageGroup);
+	/**
+	 * #8224: a creature type's name (STypeInt 166 slayer, a kind 11 wield requirement) as
+	 * AppraisalSystem::InqCreatureDisplayName (0x5B6A90) gives it: the portal DAT's enum mapper
+	 * 0x2200000E with each underscore a space; empty for a type that table lacks.
+	 */
+	FText CreatureTypeName(int32 CreatureType);
 	/** Time left on an enchantment: "42:10 left" (or "1:02:03 left"). */
 	FText TimeLeft(double Seconds);
 	/**

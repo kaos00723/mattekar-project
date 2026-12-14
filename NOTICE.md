@@ -166,6 +166,18 @@ River currents, rapids and lake shores use CC0 1.0 field recordings by Andy_Gard
 kentspublicdomain and TRP on Freesound. See the [recording credits](ue/SourceArt/Mattekar/Audio/Freshwater/CREDITS.md).
 The source recordings and preparation recipe live in the art lab.
 
+## Bundled Spring dawn recordings
+
+Spring dawn uses CC0 1.0 recordings by holkham, Sacha.Julien and tinga.
+The [recording credits](ue/SourceArt/Mattekar/Audio/Spring/CREDITS.md) link
+to the sources. The preparation recipe and source recordings live in the art lab.
+
+## Bundled Autumn leaf scuffs
+
+The wet leaves underfoot come from a CC0 1.0 field recording by nickmaysoundmusic.
+See the [recording credits](ue/SourceArt/Mattekar/Audio/Autumn/CREDITS.md).
+The source recording and preparation recipe live in the art lab.
+
 ## Bundled wading recordings
 
 The player's splashes and swishes use CC0 1.0 field recordings by Webb-n-Flow,

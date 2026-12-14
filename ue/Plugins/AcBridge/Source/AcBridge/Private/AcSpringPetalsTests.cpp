@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Misc/AutomationTest.h"
+#include "HAL/PlatformTime.h"
 
 static TArray<AcSpringPetals::FCrown> MakePetalCrowns(int32 Count, float Bloom)
 {
@@ -36,6 +37,69 @@ static bool PetalNoGround(const FVector&, float&)
 	return false;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAutumnLeafFallTest, "Mattekar.Seasons.Autumn.LeafFall",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcAutumnLeafFallTest::RunTest(const FString&)
+{
+	using namespace AcSpringPetals;
+	FSimulation Simulation;
+	TArray<FCrown> Crowns = MakePetalCrowns(MaxCrowns, 1.0f);
+	for (FCrown& Crown : Crowns)
+	{
+		Crown.LeafTurn = 0.7f;
+		Crown.Crest = FVector(310.0, 0.0, 0.0);
+		Crown.bStrongFront = true;
+	}
+	constexpr float Dt = 1.0f / 30.0f;
+	int32 PeakFalling = 0;
+	int32 PeakResting = 0;
+	bool bCarried = false;
+	bool bShedPastLimit = false;
+	for (int32 Tick = 0; Tick < 450; ++Tick)
+	{
+		Simulation.Tick(Tick * Dt, Dt, Crowns, FVector(60, 0, 0), true, PetalGroundAtZero);
+		PeakFalling = FMath::Max(PeakFalling, Simulation.CountFalling());
+		PeakResting = FMath::Max(PeakResting, Simulation.CountResting());
+		for (const FPetal& Leaf : Simulation.GetPetals())
+		{
+			bCarried |= Leaf.Drift.X > 0 && Leaf.LeafTurn.Get(0.0f) == 0.7f;
+			bShedPastLimit |= Leaf.bResting && Leaf.Age >= FadeSeconds;
+		}
+	}
+	TestTrue(TEXT("Gust carries the crown's pigment"), bCarried);
+	TestTrue(TEXT("Airborne leaves fit their part of the mesh"), PeakFalling > 0 && PeakFalling <= MaxFallingLeaves);
+	TestTrue(TEXT("Landed leaves fade within their smaller budget"),
+		PeakResting > 0 && PeakResting <= MaxRestingLeaves && !bShedPastLimit);
+	Simulation.Tick(15.0, Dt, {}, FVector::ZeroVector, true, PetalGroundAtZero);
+	TestTrue(TEXT("Leaving the stand clears the batch"), Simulation.GetPetals().IsEmpty());
+
+	// Watch one crown's first release. The air only moves downwind (+X).
+	// A swinging leaf should travel briskly both ways across it before it lands.
+	Crowns.SetNum(1);
+	int32 Burst = 0;
+	bool bLeft = false;
+	bool bRight = false;
+	for (int32 Tick = 0; Tick < 90; ++Tick)
+	{
+		const TConstArrayView<FPetal> Previous = Simulation.GetPetals();
+		const double LastY = Previous.IsEmpty() ? 0.0 : Previous[0].Location.Y;
+		const bool bTracking = !Previous.IsEmpty();
+		Simulation.Tick(Tick * Dt, Dt, Crowns, FVector(60, 0, 0), true, PetalGroundAtZero);
+		Burst = FMath::Max(Burst, Simulation.CountFalling());
+		const TConstArrayView<FPetal> Current = Simulation.GetPetals();
+		if (bTracking && !Current.IsEmpty())
+		{
+			const double Speed = (Current[0].Location.Y - LastY) / Dt;
+			bLeft |= Speed < -45.0;
+			bRight |= Speed > 45.0;
+		}
+	}
+	TestTrue(TEXT("An isolated strong gust releases a cluster"), Burst >= 6 && Burst <= MaxLeavesPerCrown);
+	TestTrue(TEXT("The first leaf swings back and forth across the gust"), bLeft && bRight);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpringPetalBudgetTest, "Mattekar.Seasons.SpringPetals.Budgets",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -44,7 +108,13 @@ bool FAcSpringPetalBudgetTest::RunTest(const FString&)
 	using namespace AcSpringPetals;
 	FSimulation Simulation;
 	// Far more crowns than ever reach the simulation, all in full bloom, for two minutes.
-	const TArray<FCrown> Crowns = MakePetalCrowns(30, 1.0f);
+	TArray<FCrown> Crowns = MakePetalCrowns(30, 1.0f);
+	for (FCrown& Crown : Crowns)
+	{
+		Crown.Crest = FVector(460.0, 0.0, 0.0);
+		Crown.bStrongFront = true;
+	}
+	double SimulationSeconds = 0.0;
 	int32 PeakFalling = 0;
 	int32 PeakResting = 0;
 	int32 WorstFallingHere = 0;
@@ -52,7 +122,9 @@ bool FAcSpringPetalBudgetTest::RunTest(const FString&)
 	constexpr float Dt = 1.0f / 30.0f;
 	for (int32 Tick = 0; Tick < 3600; ++Tick)
 	{
+		const double Start = FPlatformTime::Seconds();
 		Simulation.Tick(Tick * Dt, Dt, Crowns, FVector(120.0, 0.0, 0.0), true, PetalGroundAtZero);
+		SimulationSeconds += FPlatformTime::Seconds() - Start;
 		PeakFalling = FMath::Max(PeakFalling, Simulation.CountFalling());
 		PeakResting = FMath::Max(PeakResting, Simulation.CountResting());
 		TMap<uint64, int32> Falling;
@@ -70,6 +142,8 @@ bool FAcSpringPetalBudgetTest::RunTest(const FString&)
 			WorstRestingHere = FMath::Max(WorstRestingHere, Pair.Value);
 		}
 	}
+	AddInfo(FString::Printf(TEXT("30 crowns, peak %d falling and %d resting, simulation only %.4f ms/tick"),
+		PeakFalling, PeakResting, SimulationSeconds * 1000.0 / 3600.0));
 	TestTrue(TEXT("petals fell"), PeakFalling > 0);
 	TestTrue(TEXT("petals came to rest on verified ground"), PeakResting > 0);
 	TestTrue(FString::Printf(TEXT("in the air at once: %d <= %d"), PeakFalling, MaxFalling), PeakFalling <= MaxFalling);
@@ -230,23 +304,43 @@ static bool PetalSteppedGround(const FVector& From, float& OutGroundZ)
 	return true;
 }
 
-/** The first burst a lone crown sheds at this bloom, from an empty simulation. */
-static int32 FirstPetalBurst(float Bloom, int32 Seed)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpringGustTest, "Mattekar.Seasons.SpringPetals.Gust",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSpringGustTest::RunTest(const FString&)
 {
 	using namespace AcSpringPetals;
-	FSimulation Simulation;
-	Simulation.SetSeed(Seed);
-	const TArray<FCrown> One = MakePetalCrowns(1, Bloom);
-	constexpr float Dt = 1.0f / 30.0f;
-	for (int32 Tick = 0; Tick < 600; ++Tick)
+	TArray<FCrown> Crowns = MakePetalCrowns(1, 1.0f);
+	Crowns[0].Crest = FVector(0.0, 400.0, 0.0);
+	int32 Released = 0;
+	int32 Outer = 0;
+	for (int32 Seed = 1; Seed <= 24; ++Seed)
 	{
-		Simulation.Tick(Tick * Dt, Dt, One, FVector::ZeroVector, true, PetalGroundAtZero);
-		if (Simulation.GetPetals().Num() > 0)
+		FSimulation Simulation;
+		Simulation.SetSeed(Seed);
+		const bool bStrong = Seed % 2 == 0;
+		int32 Previous = 0;
+		constexpr float Dt = 1.0f / 30.0f;
+		for (int32 Tick = 0; Tick < 90; ++Tick)
 		{
-			return Simulation.GetPetals().Num();
+			Crowns[0].bStrongFront = bStrong && Tick >= 5 && Tick <= 10;
+			Simulation.Tick(Tick * Dt, Dt, Crowns, FVector::ZeroVector, true, PetalNoGround);
+			const int32 Count = Simulation.CountFalling();
+			if (Count > Previous)
+			{
+				TestEqual(TEXT("one release per beat"), Count, Previous + 1);
+				const FPetal& Petal = Simulation.GetPetals().Last();
+				TestTrue(TEXT("gust carries downwind"), Petal.Velocity.Y > 0.0);
+				Outer += Petal.Location.Y > 140.0 ? 1 : 0;
+				++Released;
+			}
+			Previous = Count;
 		}
+		TestTrue(TEXT("one staggered drift in a sustained gust"),
+			bStrong ? Previous >= 20 && Previous <= MaxFallingPerCrown : Previous >= 6 && Previous <= 10);
 	}
-	return 0;
+	TestTrue(TEXT("most start on the downwind half"), Outer > Released * 0.8f);
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpringPetalLandingTest, "Mattekar.Seasons.SpringPetals.Landing",
@@ -255,19 +349,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpringPetalLandingTest, "Mattekar.Seasons.Sp
 bool FAcSpringPetalLandingTest::RunTest(const FString&)
 {
 	using namespace AcSpringPetals;
-	// A burst is two to six petals at full bloom and two when thin.
-	int32 FewestRich = TNumericLimits<int32>::Max();
-	int32 MostRich = 0;
-	for (int32 Seed = 1; Seed <= 40; ++Seed)
-	{
-		const int32 Rich = FirstPetalBurst(1.0f, Seed);
-		FewestRich = FMath::Min(FewestRich, Rich);
-		MostRich = FMath::Max(MostRich, Rich);
-		TestEqual(TEXT("a thin bloom's burst is two petals"), FirstPetalBurst(0.1f, Seed), 2);
-	}
-	TestTrue(FString::Printf(TEXT("a full bloom's bursts stay within two to six (%d..%d)"), FewestRich, MostRich),
-		FewestRich >= 2 && MostRich <= 6 && MostRich > FewestRich);
-
 	// Released over the low ground, the wind carries petals onto the step and past it: each settles on the ground
 	// checked where it lands, never at the height sampled at its release, and none rests past the verified ground.
 	TArray<FCrown> Crowns = MakePetalCrowns(1, 1.0f);
@@ -353,6 +434,30 @@ bool FAcSpringPetalShootsTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("the same mesh spreads the same shoots"), UAcSpringPetalDomain::ReadLocalShoots(*Sphere)[3].Location,
 		Spread[3].Location);
+
+	// Wind clearance dwarfs a sapling. Neither tree should shed from that empty space.
+	for (const double Height : {240.0, 1100.0})
+	{
+		const FVector Centre(12.0, -9.0, Height * 0.5);
+		const FVector Extent(Height * 0.28, Height * 0.35, Height * 0.5);
+		const FVector Padding(160.0);
+		UStaticMesh* Tree = NewObject<UStaticMesh>();
+		Tree->SetNegativeBoundsExtension(Padding);
+		Tree->SetPositiveBoundsExtension(Padding);
+		Tree->SetExtendedBounds(FBoxSphereBounds(Centre, Extent + Padding, (Extent + Padding).Size()));
+		const TArray<AcSpringPetals::FShoot> Releases = UAcSpringPetalDomain::ReadLeafShoots(*Tree);
+		TestFalse(TEXT("Autumn has release sites"), Releases.IsEmpty());
+		for (const AcSpringPetals::FShoot& Shoot : Releases)
+		{
+			const FVector Relative = (Shoot.Location - Centre) / Extent;
+			if (Relative.Z < 0.0 || Relative.Z > 0.5 || Relative.Size2D() < 0.35 || Relative.Size2D() > 0.8)
+			{
+				AddError(FString::Printf(TEXT("A %.0f cm tree released outside the lower crown at %s"),
+					Height, *Shoot.Location.ToString()));
+				break;
+			}
+		}
+	}
 	return true;
 }
 

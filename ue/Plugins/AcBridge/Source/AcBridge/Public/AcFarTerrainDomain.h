@@ -76,6 +76,7 @@ private:
 		/** The season's winter weight (ADR 0062): how far the tiles' winter cover whitens them. */
 		float SeasonWinter = -1.0f;
 		float SeasonSpring = -1.0f;
+		float SeasonAutumn = -1.0f;
 		bool operator==(const FTone& Other) const = default;
 	};
 	FTone AppliedTone;

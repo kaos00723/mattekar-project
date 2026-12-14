@@ -103,6 +103,11 @@ namespace AcCore
 		return Cell != InteriorCells.end() && !(Cell->second.Flags & SeenOutside);
 	}
 
+	const std::vector<uint16_t>* FSphereTransitionWorld::FindEnclosedVisibleCells(uint32_t CellId) const
+	{
+		return IsEnclosedCell(CellId) ? &InteriorCells.at(CellId).VisibleCells : nullptr;
+	}
+
 	void FSphereTransitionWorld::AddBuildingEntrance(uint32_t OutdoorCellId, uint32_t InteriorCellId)
 	{
 		BuildingEntrances.emplace(OutdoorCellId, InteriorCellId);

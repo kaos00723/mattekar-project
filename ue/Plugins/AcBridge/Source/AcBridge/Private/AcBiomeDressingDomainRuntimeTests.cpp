@@ -5,6 +5,7 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 
 #include "AcBiomeDressingTestHelpers.h"
+#include "AcBiomeDressingCustomData.h"
 #include "AcBiomeResponsePresentationResolver.h"
 #include "AcBiomeSurfaceResponse.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -121,12 +122,14 @@ void CheckBuildAndCull(
 					FName(TEXT("species=species/fern-clump"))));
 			if (MicroComponent)
 			{
-				Test.TestEqual(TEXT("ACBD-HISM-v4 dressing custom data width"),
-					MicroComponent->NumCustomDataFloats, 6);
+				Test.TestEqual(TEXT("grass carries its Autumn exposure"),
+					MicroComponent->NumCustomDataFloats, GrassCustomDataFloats);
 				Test.TestEqual(TEXT("custom data value count"),
-					MicroComponent->PerInstanceSMCustomData.Num(), 6);
-				if (MicroComponent->PerInstanceSMCustomData.Num() == 6)
+					MicroComponent->PerInstanceSMCustomData.Num(), GrassCustomDataFloats);
+				if (MicroComponent->PerInstanceSMCustomData.Num() == GrassCustomDataFloats)
 				{
+					Test.TestEqual(TEXT("no streamer leaves the grass unchanged in Autumn"),
+						MicroComponent->PerInstanceSMCustomData[AutumnExposureCustomData], 0.0f);
 					const float Arid = MicroComponent->PerInstanceSMCustomData[5];
 					Test.TestTrue(TEXT("spring aridity is a 0..1 share"), Arid >= 0.0f && Arid <= 1.0f);
 					const float WinterCover = MicroComponent->PerInstanceSMCustomData[4];

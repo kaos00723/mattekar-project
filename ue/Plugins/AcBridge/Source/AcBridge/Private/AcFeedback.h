@@ -5,7 +5,10 @@
 #include "Internationalization/Text.h"
 #include "Math/Color.h"
 #include "Math/IntPoint.h"
+#include "Misc/Optional.h"
 #include "Templates/Tuple.h"
+
+struct FMattekarRenditionStatusSnapshot;
 
 /** What the player is sending (#7423): a thought about the game, or a bug. */
 enum class EAcFeedbackKind : uint8
@@ -145,8 +148,18 @@ namespace AcFeedback
 		FString OsVersion;
 		FGpu Gpu;
 		TArray<TPair<FString, FString>> Tags;
+		/** #8237: the presentation context, sent as Sentry's "presentation" context when not empty. */
+		TArray<TPair<FString, FString>> Presentation;
 		TArray<FAttachment> Attachments;
 	};
+
+	/**
+	 * #8237: which render path each presentation family was on when the report was made. Tags each family's requested
+	 * choice (pres.characters=restored), the rendition state (pres.state: settled, or the transition it is in) and,
+	 * when known, whether the creature replacements' gate was open (pres.creatures=remastered|local); the presentation
+	 * context adds each family's effective choice, its fallback reason and the requested and committed generations.
+	 */
+	void AddPresentation(const FMattekarRenditionStatusSnapshot& Status, TOptional<bool> bCreaturesRemastered, FReport& Report);
 
 	/** The widest a screenshot is sent; a wider capture is scaled down to it. */
 	inline constexpr int32 MaximumScreenshotWidth = 1920;

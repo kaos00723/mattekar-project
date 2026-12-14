@@ -265,6 +265,64 @@ namespace AcItemTooltipText
 		return HeritageGroup >= 1 && HeritageGroup <= UE_ARRAY_COUNT(Names) ? Names[HeritageGroup - 1] : FText::GetEmpty();
 	}
 
+	FText CreatureTypeName(int32 CreatureType)
+	{
+		// The retail portal DAT's creature-type enum mapper (0x2200000E), ids 0-101 in order.
+		static const FText Names[] = {
+			LOCTEXT("CreatureType0", "Invalid"), LOCTEXT("CreatureType1", "Olthoi"),
+			LOCTEXT("CreatureType2", "Banderling"), LOCTEXT("CreatureType3", "Drudge"),
+			LOCTEXT("CreatureType4", "Mosswart"), LOCTEXT("CreatureType5", "Lugian"),
+			LOCTEXT("CreatureType6", "Tumerok"), LOCTEXT("CreatureType7", "Mite"), LOCTEXT("CreatureType8", "Tusker"),
+			LOCTEXT("CreatureType9", "Phyntos Wasp"), LOCTEXT("CreatureType10", "Rat"),
+			LOCTEXT("CreatureType11", "Auroch"), LOCTEXT("CreatureType12", "Cow"), LOCTEXT("CreatureType13", "Golem"),
+			LOCTEXT("CreatureType14", "Undead"), LOCTEXT("CreatureType15", "Gromnie"),
+			LOCTEXT("CreatureType16", "Reedshark"), LOCTEXT("CreatureType17", "Armoredillo"),
+			LOCTEXT("CreatureType18", "Fae"), LOCTEXT("CreatureType19", "Virindi"), LOCTEXT("CreatureType20", "Wisp"),
+			LOCTEXT("CreatureType21", "Knathtead"), LOCTEXT("CreatureType22", "Shadow"),
+			LOCTEXT("CreatureType23", "Mattekar"), LOCTEXT("CreatureType24", "Mumiyah"),
+			LOCTEXT("CreatureType25", "Rabbit"), LOCTEXT("CreatureType26", "Sclavus"),
+			LOCTEXT("CreatureType27", "Shallows Shark"), LOCTEXT("CreatureType28", "Monouga"),
+			LOCTEXT("CreatureType29", "Zefir"), LOCTEXT("CreatureType30", "Skeleton"),
+			LOCTEXT("CreatureType31", "Human"), LOCTEXT("CreatureType32", "Shreth"),
+			LOCTEXT("CreatureType33", "Chittick"), LOCTEXT("CreatureType34", "Moarsman"),
+			LOCTEXT("CreatureType35", "Olthoi Larvae"), LOCTEXT("CreatureType36", "Slithis"),
+			LOCTEXT("CreatureType37", "Deru"), LOCTEXT("CreatureType38", "Fire Elemental"),
+			LOCTEXT("CreatureType39", "Snowman"), LOCTEXT("CreatureType40", "Unknown"),
+			LOCTEXT("CreatureType41", "Bunny"), LOCTEXT("CreatureType42", "Lightning Elemental"),
+			LOCTEXT("CreatureType43", "Rockslide"), LOCTEXT("CreatureType44", "Grievver"),
+			LOCTEXT("CreatureType45", "Niffis"), LOCTEXT("CreatureType46", "Ursuin"),
+			LOCTEXT("CreatureType47", "Crystal"), LOCTEXT("CreatureType48", "Hollow Minion"),
+			LOCTEXT("CreatureType49", "Scarecrow"), LOCTEXT("CreatureType50", "Idol"),
+			LOCTEXT("CreatureType51", "Empyrean"), LOCTEXT("CreatureType52", "Hopeslayer"),
+			LOCTEXT("CreatureType53", "Doll"), LOCTEXT("CreatureType54", "Marionette"),
+			LOCTEXT("CreatureType55", "Carenzi"), LOCTEXT("CreatureType56", "Siraluun"),
+			LOCTEXT("CreatureType57", "Aun Tumerok"), LOCTEXT("CreatureType58", "Hea Tumerok"),
+			LOCTEXT("CreatureType59", "Simulacrum"), LOCTEXT("CreatureType60", "Acid Elemental"),
+			LOCTEXT("CreatureType61", "Frost Elemental"), LOCTEXT("CreatureType62", "Elemental"),
+			LOCTEXT("CreatureType63", "Statue"), LOCTEXT("CreatureType64", "Wall"),
+			LOCTEXT("CreatureType65", "Altered Human"), LOCTEXT("CreatureType66", "Device"),
+			LOCTEXT("CreatureType67", "Harbinger"), LOCTEXT("CreatureType68", "Dark Sarcophagus"),
+			LOCTEXT("CreatureType69", "Chicken"), LOCTEXT("CreatureType70", "Gotrok Lugian"),
+			LOCTEXT("CreatureType71", "Margul"), LOCTEXT("CreatureType72", "Bleached Rabbit"),
+			LOCTEXT("CreatureType73", "Nasty Rabbit"), LOCTEXT("CreatureType74", "Grimacing Rabbit"),
+			LOCTEXT("CreatureType75", "Burun"), LOCTEXT("CreatureType76", "Target"),
+			LOCTEXT("CreatureType77", "Ghost"), LOCTEXT("CreatureType78", "Fiun"), LOCTEXT("CreatureType79", "Eater"),
+			LOCTEXT("CreatureType80", "Penguin"), LOCTEXT("CreatureType81", "Ruschk"),
+			LOCTEXT("CreatureType82", "Thrungus"), LOCTEXT("CreatureType83", "Viamontian Knight"),
+			LOCTEXT("CreatureType84", "Remoran"), LOCTEXT("CreatureType85", "Swarm"),
+			LOCTEXT("CreatureType86", "Moar"), LOCTEXT("CreatureType87", "Enchanted Arms"),
+			LOCTEXT("CreatureType88", "Sleech"), LOCTEXT("CreatureType89", "Mukkir"),
+			LOCTEXT("CreatureType90", "Merwart"), LOCTEXT("CreatureType91", "Food"),
+			LOCTEXT("CreatureType92", "Paradox Olthoi"), LOCTEXT("CreatureType93", "Harvest"),
+			LOCTEXT("CreatureType94", "Energy"), LOCTEXT("CreatureType95", "Apparition"),
+			LOCTEXT("CreatureType96", "Aerbax"), LOCTEXT("CreatureType97", "Touched"),
+			LOCTEXT("CreatureType98", "Blighted Moarsman"), LOCTEXT("CreatureType99", "Gear Knight"),
+			LOCTEXT("CreatureType100", "Gurog"), LOCTEXT("CreatureType101", "A'nekshay"),
+
+		};
+		return CreatureType >= 0 && CreatureType < UE_ARRAY_COUNT(Names) ? Names[CreatureType] : FText::GetEmpty();
+	}
+
 	FText SetName(int32 SetId)
 	{
 		// ItemExamineUI::ShowSet's switch (jump table 0x4AF204): the literal each id prints. Retail

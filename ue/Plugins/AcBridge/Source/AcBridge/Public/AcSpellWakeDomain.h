@@ -1,6 +1,10 @@
 #pragma once
 
 #include "AcDomain.h"
+#include "Containers/Array.h"
+#include "Containers/ArrayView.h"
+#include "Math/Vector.h"
+#include "UObject/NameTypes.h"
 #include "AcSpellWakeDomain.generated.h"
 
 class FAcSpellWakeFlights;
@@ -8,6 +12,17 @@ class FAcSpellWindupBursts;
 class UAcAssetLibrary;
 class UAcEffectsDomain;
 class UAcObjectMirror;
+
+/** Where a spell projectile that flew ended this frame (#8207): its strike, as the seasonal ground answers it. */
+struct FAcSpellImpact
+{
+	/** Absolute world cm (world plus the origin rebase). */
+	FVector AbsoluteCm{FVector::ZeroVector};
+	/** The way it was flying, unit; zero when unknown. */
+	FVector Direction{FVector::ZeroVector};
+	/** The wake table's element (fire, frost, ...). */
+	FName Element = NAME_None;
+};
 
 /**
  * Spell wakes (#4951; docs/remastered-temperate-wind-and-storm.md "Wind"): a spell projectile flying past stirs the air
@@ -19,7 +34,8 @@ class UAcObjectMirror;
  * stage it charges (FAcSpellWindupBursts, from the particle census) sends a burst of air out as a ring, stronger and
  * wider the further the windup has charged. Owns MPC_AcWeather's WindWake parameters. Registered after the object mirror,
  * whose actors place the projectiles and casters, and the Effects domain, whose census carries the windups.
- * ac.SpellWakes 0 turns it off, ac.SpellWakeScale scales every wake. Presentation only.
+ * ac.SpellWakes 0 turns it off, ac.SpellWakeScale scales every wake. The flights it follows also name where each
+ * ended this frame (GetImpacts), which the seasonal ground answers (UAcSpellGroundDomain, #8207). Presentation only.
  */
 UCLASS()
 class ACBRIDGE_API UAcSpellWakeDomain final : public UAcDomain
@@ -30,6 +46,9 @@ public:
 	void Initialize(UAcBridgeSubsystem& Owner) override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+
+	/** The flights that ended this frame, oldest first; empty while spell wakes are off. */
+	TConstArrayView<FAcSpellImpact> GetImpacts() const { return Impacts; }
 
 private:
 	/** Clear MPC_AcWeather's wakes, once, when it carries any. */
@@ -48,6 +67,7 @@ private:
 	/** The census epoch WindupBursts tracks; a new one resets it. */
 	uint32 WindupCensusBridgeEpoch = 0;
 	uint32 WindupCensusParticleEpoch = 0;
+	TArray<FAcSpellImpact> Impacts;
 	/** MPC_AcWeather carries a wake: the next frame without one clears it. */
 	bool bPublished = false;
 };

@@ -11,7 +11,7 @@
 #include "AcSetupLightService.h"
 #include "GameFramework/Actor.h"
 #include "AcWinterRoofSnow.h"
-#include "AcWinterDrifts.h"
+#include "AcSeasonDrifts.h"
 #include "AcWorldStreamerHelpers.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcWinterCap.h"
@@ -105,9 +105,9 @@ void UAcWorldStreamer::RegisterWinterFixture(UStaticMeshComponent& Part)
 	if (Affinity > 0.0f)
 	{
 		Streamer->WinterRoofSnow->Register(*Owner, Affinity, GetTypeHash(Part.GetStaticMesh()->GetFName()));
-		if (Streamer->WinterDrifts)
+		if (Streamer->SeasonDrifts)
 		{
-			Streamer->WinterDrifts->RegisterFixture(*Owner);
+			Streamer->SeasonDrifts->RegisterFixture(*Owner);
 		}
 	}
 }
@@ -132,9 +132,9 @@ void UAcWorldStreamer::TickPlacementDressing(const FVector& PlayerLocation)
 {
 	TickHoltburgDetail();
 	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
-	if (WinterDrifts)
+	if (SeasonDrifts)
 	{
-		WinterDrifts->Tick(*this, PlayerLocation, Season && Season->GetEffectiveSeason() == EAcSeason::Winter);
+		SeasonDrifts->Tick(*this, PlayerLocation, Season ? Season->GetEffectiveSeason() : EAcSeason::Default);
 	}
 	if (WinterRoofSnow)
 	{

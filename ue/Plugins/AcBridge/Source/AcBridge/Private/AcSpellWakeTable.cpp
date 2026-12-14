@@ -41,7 +41,7 @@ bool FAcSpellWakeTable::LoadFromString(const FString& Json, FString& OutError)
 			return false;
 		}
 		Wakes.Add(Element.Key, FAcSpellWake{static_cast<float>(Strength), static_cast<float>(Reach),
-			static_cast<float>(Spread)});
+			static_cast<float>(Spread), FName(*Element.Key)});
 	}
 	for (const TPair<FString, TSharedPtr<FJsonValue>>& Weenie : (*Weenies)->Values)
 	{

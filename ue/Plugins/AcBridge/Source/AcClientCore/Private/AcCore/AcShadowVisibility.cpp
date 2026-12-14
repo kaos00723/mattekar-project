@@ -1,5 +1,6 @@
 #include "AcCore/AcShadowState.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iterator>
 
@@ -8,15 +9,24 @@ namespace AcCore
 	static constexpr int32_t VisibilityLandblockRadius = 5; // LScape's default mid_radius.
 	static constexpr double VisibilityGraceSeconds = 25.0; // CObjectMaint::AddObjectToBeDestroyed.
 
-	static bool IsOutsideVisibility(uint32_t Cell, uint32_t Center)
+	static bool IsOutsideVisibility(uint32_t Cell, uint32_t Center, const std::vector<uint16_t>* EnclosedVisibleCells)
 	{
+		// CEnvCell::grab_visible_cells keeps only an enclosed cell and its stab list; flush_cells releases every
+		// other interior cell. ACE mirrors it and sends no delete for a corpse that decays there (#8244).
+		constexpr uint32_t FirstInteriorCell = 0x0100u;
+		if (EnclosedVisibleCells && (Cell & 0xFFFFu) >= FirstInteriorCell && Cell != Center)
+		{
+			return (Cell >> 16) != (Center >> 16) || std::find(EnclosedVisibleCells->begin(),
+				EnclosedVisibleCells->end(), static_cast<uint16_t>(Cell)) == EnclosedVisibleCells->end();
+		}
 		const int32_t East = static_cast<int32_t>(Cell >> 24) - static_cast<int32_t>(Center >> 24);
 		const int32_t North = static_cast<int32_t>((Cell >> 16) & 0xFFu) -
 			static_cast<int32_t>((Center >> 16) & 0xFFu);
 		return std::abs(East) > VisibilityLandblockRadius || std::abs(North) > VisibilityLandblockRadius;
 	}
 
-	FObjectVisibilityChanges FShadowState::UpdateObjectVisibility(uint32_t PlayerCell, uint32_t OpenContainer, double Now)
+	FObjectVisibilityChanges FShadowState::UpdateObjectVisibility(uint32_t PlayerCell, uint32_t OpenContainer, double Now,
+		const std::vector<uint16_t>* EnclosedVisibleCells)
 	{
 		FObjectVisibilityChanges Changes;
 		if (!PlayerId || !PlayerCell)
@@ -53,7 +63,7 @@ namespace AcCore
 				{
 					const auto Object = Objects.find(Id);
 					const uint32_t Cell = Object == Objects.end() ? 0u : Object->second.Description.Physics.Position.CellId;
-					return Cell && IsOutsideVisibility(Cell, PlayerCell)
+					return Cell && IsOutsideVisibility(Cell, PlayerCell, EnclosedVisibleCells)
 						? Object->second.VisibilityExpiry.value_or(Now + VisibilityGraceSeconds)
 						: std::optional<double>{};
 				}

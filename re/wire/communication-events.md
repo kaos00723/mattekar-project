@@ -522,6 +522,13 @@ using @tell`. The messages are local chat notices (type `0x1A`). Once the
 recipient is resolved, delivery and failure feedback come from the usual
 private-tell actions.
 
+Native Reply sends the teller's name through TalkDirectByName instead
+(#8222). ACE resolves a TalkDirect target only in the sender's own and adjacent
+landblocks and answers anyone further away with `0x052B`
+(`That person is not available now.`), so retail's IID reply cannot reach a
+teller in another town there. The recorded name drops the Olthoi `^`/`&`
+suffix; a teller with no name falls back to the IID.
+
 Native history belongs to the active character session. The shared chat entry
 offers the command to Decal before resolving either alias, and closing the
 session clears both recipients.

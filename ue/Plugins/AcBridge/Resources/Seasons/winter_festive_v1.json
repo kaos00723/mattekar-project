@@ -2,6 +2,32 @@
   "schema": "mattekar.seasons.festive.v1",
   "placements": [
     {
+      "season": "autumn",
+      "town": "Holtburg",
+      "landblock": "0xA9B4",
+      "host": {"model": "0x02000180", "at": [90.119, 157.801, 66], "part": "HoltburgWell"},
+      "mount": [0.6, 0.08, 1.08],
+      "meshes": ["/Game/Mattekar/Rendition/Holtburg/Fixtures/Autumn/SM_HarvestSheaf.SM_HarvestSheaf"]
+    },
+    {
+      "season": "autumn",
+      "town": "Shoushi",
+      "landblock": "0xDA55",
+      "host": {"model": "0x0200071A", "at": [89.271, 108.505, 20.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 0.91],
+      "heading_deg": 269,
+      "meshes": ["/Game/Mattekar/Rendition/Holtburg/Fixtures/Autumn/SM_RicePanicles.SM_RicePanicles"]
+    },
+    {
+      "season": "autumn",
+      "town": "Qalaba'r",
+      "landblock": "0x9722",
+      "host": {"model": "0x02000719", "at": [159.944, 39.879, 102.005], "part": "StaticMeshComponent_1"},
+      "mount": [0, 0, 0.916],
+      "heading_deg": 137,
+      "meshes": ["/Game/Mattekar/Rendition/Holtburg/Fixtures/Autumn/SM_DateBraid.SM_DateBraid"]
+    },
+    {
       "season": "spring",
       "landblock": "0xA9B4",
       "host": {"model": "0x02000180", "at": [90.119, 157.801, 66], "part": "HoltburgWell"},

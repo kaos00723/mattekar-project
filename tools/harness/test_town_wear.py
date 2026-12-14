@@ -17,11 +17,12 @@ from tools.biome import town_wear_geometry as g
 from tools.biome import town_paths as paths
 from tools.biome.contracts_v1 import MaskClass
 from tools.harness.biome_production_fixtures import BiomeProductionFixtures
-from tools.harness.test_town_paths import flat_block, make_grid
+from tools.harness.test_town_paths import aperture, flat_block, make_grid
 from tools.rendition import biome_town_wear_tier_v1 as tier
 
 WORLD = tuple(hashlib.sha256(key.encode()).digest() for key in c.WORLD_INPUTS)
 WORD = 0xA9B4
+DOOR_BUILDING = {'ordinal': 0, 'model': '0x01000830', 'portals': [aperture(0, '0x0100', 1.5, 2.5, 0.0)]}
 SPARSE_STREAM_SHA256 = '048f9303afb9b130422db84d0c3fd91418552db36d3626cf1d95f05f8e4d9794'
 RAMP_STREAM_SHA256 = 'ea1b9db5119290c58e1d12797efb2ea5bb3271c6fd8a71c8d6bccc423bac18b1'
 
@@ -410,6 +411,22 @@ class WorldProducerTests(unittest.TestCase):
             WORD: (town_index.Instance('well', 0, 9600, 9600, 0, False, 'Well'),),
             WORD + 1: (town_index.Instance('portal', 0, 9600, 9600, 0, False, 'Wild Portal'),)})
         self.assertEqual(producer.town_words(source, index), (WORD,))
+
+    def test_without_a_town_index_the_scope_is_every_complete_landblock_with_a_building(self):
+        # A custom-DAT server (#8233): we have its DATs but not its spawns.
+        source = SimpleNamespace(blocks={
+            WORD: source_block(WORD, building_mask=1 << (3 * 8 + 3)),
+            WORD + 1: source_block(WORD + 1),
+            WORD + 2: producer.production.SourceBlock(WORD + 2, 1, (0,) * 81, (0,) * 81, 0, 0, 0, 1, bytes(32))})
+        self.assertEqual(producer.town_words(source, SimpleNamespace(blocks={})), (WORD,))
+
+    def test_a_door_alone_is_routed_to_the_road(self):
+        # No index rows: the DAT building's door is the only destination, and its trail still wears.
+        with patch.object(paths, 'Grid', return_value=make_grid(road_columns=(100,))), patch.object(
+                producer, 'admission_masks', return_value=(bytearray([1]) * c.PIXELS, bytearray([1]) * c.PIXELS)):
+            block, report, *_ = producer.produce_block([DOOR_BUILDING], [], flat_block(), object(), 0, None, [0] * 64)
+        self.assertEqual((block.status, report['destinations'], report['routes']), (0, 1, 1))
+        self.assertGreater(report['nonzero_texels'], 0)
 
     def test_exclusions_fail_closed_with_their_evidence(self):
         block = source_block(WORD)

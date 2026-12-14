@@ -10,6 +10,9 @@
 
 static constexpr uint32 Retained = 0x01000000u;
 static constexpr uint32 SalvageBagItemType = 0x40000000u;
+// How long a plugin's unanswered salvage keeps the player's salvage waiting (#8241). The server result carries no
+// request id, so a late answer to the plugin's salvage would be taken for the player's: wait well past any real reply.
+static constexpr double PluginSalvageReleaseSeconds = 60.0;
 
 static const AcCore::FPublicWeenieDesc* FindDescription(const AcCore::FShadowState& World, uint32 Id)
 {
@@ -108,7 +111,7 @@ bool FAcNativeSessionWorker::EditSalvage(uint32 Generation, uint32 ItemId, bool 
 		OutReason = SalvageRefusalText(AcCore::ESalvageRefusal::PanelClosed);
 		return false;
 	}
-	if (SalvageRequest.IsSet())
+	if (IsSalvageHeldLocked(false))
 	{
 		OutReason = TEXT("Wait for the salvage to finish.");
 		return false;
@@ -123,7 +126,7 @@ bool FAcNativeSessionWorker::EditSalvage(uint32 Generation, uint32 ItemId, bool 
 void FAcNativeSessionWorker::StageDecalSalvageItem(uint32 ItemId)
 {
 	FScopeLock Lock(&UpdateMutex);
-	if (ItemId && SalvageTool && !SalvageRequest.IsSet() && !bCloseRequested.load())
+	if (ItemId && SalvageTool && !IsSalvageHeldLocked(true) && !bCloseRequested.load())
 	{
 		FString Reason;
 		StageSalvageItemLocked(ItemId, false, false, Reason);
@@ -187,7 +190,7 @@ EAcNativeGameplayResult FAcNativeSessionWorker::QueueSalvageLocked(const FAcNati
 	{
 		return EAcNativeGameplayResult::Unavailable;
 	}
-	if (SalvageRequest.IsSet() || IsInventoryBusyLocked())
+	if (IsSalvageHeldLocked(Command.RequestId == 0) || IsInventoryBusyLocked())
 	{
 		return EAcNativeGameplayResult::Busy;
 	}
@@ -197,6 +200,29 @@ EAcNativeGameplayResult FAcNativeSessionWorker::QueueSalvageLocked(const FAcNati
 		SalvageRequest = Command.RequestId;
 	}
 	return Result;
+}
+
+// A plugin's salvage that was sent does not hold the panel (#8241). Retail Decal sends every Salvage press at once,
+// and VTank presses it again until the item is gone. Stock ACE may never answer: it sends no result when it skips
+// every item, and a bag combine that overflows 100 units never matches the combination tracker. The player's own
+// request (a nonzero id) waits for its answer, and Rynth's salvage action answers Busy while any is in flight.
+// The result carries no request id, so the player's salvage also waits out any plugin salvage still unanswered.
+bool FAcNativeSessionWorker::IsSalvageHeldLocked(bool bPlugin) const
+{
+	if (bPlugin)
+	{
+		return SalvageRequest.IsSet() && !(bAwaitingSalvageResult && SalvageRequest.GetValue() == 0);
+	}
+	return SalvageRequest.IsSet() || PluginSalvageHoldDeadline != 0.0;
+}
+
+// While a plugin salvage is unanswered the player's cannot be sent, so any answer belongs to a plugin's.
+void FAcNativeSessionWorker::NotePluginSalvageAnsweredLocked()
+{
+	if (UnansweredPluginSalvages && --UnansweredPluginSalvages == 0)
+	{
+		PluginSalvageHoldDeadline = 0.0;
+	}
 }
 
 void FAcNativeSessionWorker::SendSalvage(const FAcNativeSalvageCommand& Command, double Now)
@@ -219,7 +245,7 @@ AcCore::RynthLink::EActionStatus FAcNativeSessionWorker::RunRynthSalvage(
 	std::optional<AcCore::FCreateTinkeringTool> Request;
 	{
 		FScopeLock Lock(&UpdateMutex);
-		if (SalvageRequest.IsSet() || IsInventoryBusyLocked())
+		if (IsSalvageHeldLocked(false) || IsInventoryBusyLocked())
 		{
 			return EActionStatus::Busy;
 		}
@@ -268,6 +294,13 @@ bool FAcNativeSessionWorker::SendSalvageRequest(const std::optional<AcCore::FCre
 	{
 		bAwaitingSalvageResult = true;
 		SalvageDeadline = Now + InventoryResponseSeconds;
+		if (!RequestId)
+		{
+			// An answer ends this hold only when no other plugin salvage can still be answered.
+			FScopeLock Lock(&UpdateMutex);
+			PluginSalvageHoldDeadline = Now + PluginSalvageReleaseSeconds;
+			++UnansweredPluginSalvages;
+		}
 		return true;
 	}
 	FScopeLock Lock(&UpdateMutex);
@@ -328,6 +361,10 @@ void FAcNativeSessionWorker::ObserveSalvage(const AcCore::FInboundMessage& Messa
 		if (bAwaitingSalvageResult)
 		{
 			CompleteSalvageLocked(Result);
+		}
+		else
+		{
+			NotePluginSalvageAnsweredLocked();
 		}
 	}
 	else if (bAwaitingSalvageResult && SalvageCombination.IsSet() && (Message.Type.Opcode == AcCore::CreateObjectMessageType ||
@@ -433,6 +470,7 @@ void FAcNativeSessionWorker::ObserveSalvageCombinationLocked(const AcCore::FInbo
 
 void FAcNativeSessionWorker::CompleteSalvageLocked(const AcCore::FSalvageResult& Result)
 {
+	NotePluginSalvageAnsweredLocked();
 	const uint64 RequestId = SalvageRequest.Get(0);
 	SalvageRequest.Reset();
 	SalvageDeadline = 0.0;
@@ -467,16 +505,34 @@ void FAcNativeSessionWorker::CompleteSalvageLocked(const AcCore::FSalvageResult&
 
 void FAcNativeSessionWorker::ExpireSalvage(double Now)
 {
+	if (PluginSalvageHoldDeadline && Now >= PluginSalvageHoldDeadline)
+	{
+		FScopeLock Lock(&UpdateMutex);
+		PluginSalvageHoldDeadline = 0.0;
+		UnansweredPluginSalvages = 0;
+	}
 	if (!SalvageDeadline || Now < SalvageDeadline)
 	{
 		return;
 	}
 	FScopeLock Lock(&UpdateMutex);
-	// The server result has no request id. Keep this request reserved until its
-	// result arrives or this character session ends.
-	SetSalvageResultLocked(SalvageRequest.Get(0), AC_CRAFTING_TERMINAL_INDETERMINATE,
-		AC_CRAFTING_ERROR_TIMEOUT);
 	SalvageDeadline = 0.0;
+	const uint64 RequestId = SalvageRequest.Get(0);
+	// A plugin's salvage has no result to report, and the server may never answer it (#8241): release the panel
+	// rather than refuse the next salvage for the rest of the session. The player's still waits out the hold.
+	// A bag combine is never answered with a result, only with the new bags, and none come when the player cannot
+	// carry them: nothing late can be taken for a later salvage, so the player's is released too, unconfirmed.
+	if (!RequestId || SalvageCombination.IsSet())
+	{
+		SetSalvageResultLocked(RequestId, AC_CRAFTING_TERMINAL_INDETERMINATE, AC_CRAFTING_ERROR_LATE_RESULT_EXPIRED);
+		SalvageRequest.Reset();
+		bAwaitingSalvageResult = false;
+		SalvageCombination.Reset();
+		return;
+	}
+	// The server result has no request id. Keep the player's request reserved until its
+	// result arrives or this character session ends.
+	SetSalvageResultLocked(RequestId, AC_CRAFTING_TERMINAL_INDETERMINATE, AC_CRAFTING_ERROR_TIMEOUT);
 }
 
 bool FAcNativeSessionWorker::TakeSalvageResult(AcCraftingOperationResult& Out)

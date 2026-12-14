@@ -14,6 +14,7 @@
 #include "AcFarTerrainDomain.h"
 #include "AcWeaponElementDomain.h"
 #include "AcSpellEffectDomain.h"
+#include "AcSpellGroundDomain.h"
 #include "AcSpellWakeDomain.h"
 #include "AcSpringPetalDomain.h"
 #include "AcWorldStreamer.h"
@@ -311,6 +312,9 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// ADR 0031 P2A: dormant water staging follows BiomeDressing and consumes only
 	// already-realized exterior landblocks. It creates no component or terrain ownership change.
 	Domains.Add(NewObject<UAcWaterDomain>(this));
+	// #8207: spell strikes on Winter snow read this frame's spell wake impacts, the season and the surface
+	// response's ground sample, all registered above.
+	Domains.Add(NewObject<UAcSpellGroundDomain>(this));
 	// ADR 0025 audio ownership: registers after the environmental presentation suffix, so it reads
 	// this frame's UAcObjectMirror (emitter transforms), UAcCameraDomain (listener pose), and the
 	// UAcWeatherDomain/UAcSurfaceResponseDomain seam + shelter -- all registered before it -- and

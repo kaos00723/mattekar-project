@@ -9,12 +9,18 @@ namespace AcVegetationWind
 	/** How many slices the tracked casters are split into for the seasonal shadow refresh (one slice a tick). */
 	inline constexpr uint32 ShadowRefreshSlices = 32;
 
+	/** How far the signed season weight moves between two sweeps of the seasonal shadow refresh while it eases. */
+	inline constexpr float ShadowRefreshStep = 0.04f;
+
 	/**
 	 * When the seasonal shadow refresh runs (#8049). The MPC alone does not invalidate cached virtual shadow pages, so
-	 * a caster's render state is recreated for the season weight to reach its shadow. While the weight eases, one slice
-	 * a tick is refreshed. The signed weight is -1 in Spring, 0 in Default and +1 in Winter. Settling or snapping to
-	 * any of these values starts one more sweep over ShadowRefreshSlices ticks so each caster gets the final weight
-	 * without recreating all casters in one frame (a ~140 ms hitch at both ends of the ease).
+	 * a caster's render state is recreated for the season weight to reach its shadow, one slice a tick over a sweep of
+	 * ShadowRefreshSlices ticks (recreating every caster in one frame is a ~140 ms hitch). The signed weight is -1 in
+	 * Spring, 0 in Default and +1 in Winter. While it eases, a sweep starts once the weight has moved ShadowRefreshStep
+	 * since the last sweep began, and a sweep under way always finishes: a quick ease sweeps back to back, and the
+	 * schedule's slow ease (ADR 0062 section 11, 300 s) sweeps a few seconds at a time instead of every tick for five
+	 * minutes (#8198: +3 ms of render thread for the whole ease). Settling or snapping to -1, 0 or +1 always starts
+	 * one more sweep, so each caster gets the final weight.
 	 */
 	struct FSeasonShadowRefresh
 	{
@@ -23,7 +29,9 @@ namespace AcVegetationWind
 
 	private:
 		float LastWeight = 0.0f;
-		uint32 SettleTicksLeft = 0;
+		/** The weight the running (or last) sweep began at. */
+		float SweepWeight = 0.0f;
+		uint32 SweepTicksLeft = 0;
 	};
 }
 

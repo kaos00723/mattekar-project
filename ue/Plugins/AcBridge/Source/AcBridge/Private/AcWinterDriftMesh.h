@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcDriftGround.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Math/Vector2D.h"
@@ -11,8 +12,8 @@ struct FProcMeshSection;
 namespace AcWinterDriftMesh
 {
 	inline constexpr int32 Side = 60;
-	inline constexpr int32 ControlSide = 16;
-	inline constexpr float CellCm = 2400.0f;
+	inline constexpr int32 ControlSide = FAcDriftGround::ControlSide;
+	inline constexpr float CellCm = FAcDriftGround::CellCm;
 
 	struct FBank
 	{
@@ -24,11 +25,8 @@ namespace AcWinterDriftMesh
 		float ProtectedCrest = 0.0f;
 	};
 
-	struct FPatch
+	struct FPatch : FAcDriftGround
 	{
-		FVector2f Origin{ForceInit};
-		float Heights[4]{};
-		bool bSplit = false;
 		bool bRelief = false;
 		// Terrain affinity times site scale and local masks. Can exceed one.
 		float Load[ControlSide + 1][ControlSide + 1]{};
@@ -39,7 +37,6 @@ namespace AcWinterDriftMesh
 		TArray<bool> Cuts;
 		TArray<float> TownWear;
 
-		float Ground(float U, float V) const;
 		void SetShelter(TConstArrayView<uint8> Coverage, int32 Resolution, int32 CellX, int32 CellY);
 	};
 

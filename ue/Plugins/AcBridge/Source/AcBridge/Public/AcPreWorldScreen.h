@@ -581,7 +581,7 @@ private:
 	bool bTipWaiting = true;
 	/** FitTipCard's last answer: the Codex block has no room for the card on this screen. */
 	bool bTipNoRoom = false;
-	/** #8196: this screen shows the Seasons notice; it stays until answered, even once recorded as seen. */
+	/** #8196: this screen shows the Seasons notice; it stays until answered. */
 	bool bSeasonsNoticeShowing = false;
 	/** The player answered the notice on this screen: it does not come back, even when forced. */
 	bool bSeasonsNoticeAnswered = false;

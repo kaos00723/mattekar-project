@@ -147,6 +147,8 @@ namespace AcCore
 			FDatSound& OutSound);
 		AC_CORE_API bool SelectSound(uint32_t TableId, uint32_t SoundType, float Roll, FDatSound& OutSound) const;
 		AC_CORE_API bool CopyResidentSoundPlacements(uint32_t CellId, std::vector<FDatPlacedSound>& Out) const;
+		/** The cells retail keeps around a resident enclosed cell (CEnvCell::grab_visible_cells), or false. */
+		AC_CORE_API bool CopyEnclosedVisibleCells(uint32_t CellId, std::vector<uint16_t>& Out) const;
 		AC_CORE_API std::vector<FTerrainAmbientPlay> TickTerrainAmbience(const FObjectPosition& Listener,
 			double Now, const std::function<float()>& Draw);
 		/** #5848: the sounds the player's animation hooks played since the last take (footsteps, swings). */

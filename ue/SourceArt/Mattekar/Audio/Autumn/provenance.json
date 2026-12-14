@@ -1,0 +1,121 @@
+{
+  "sources": [
+    {
+      "file": "Leaves-503262.mp3",
+      "id": 503262,
+      "sha256": "7d2c9fadd5998d992d32ff5502a3946b283b7af1343b9637f9bb663ee519ce2c",
+      "bytes": 1003869,
+      "retrieved": "2026-12-13",
+      "format": "Freesound HQ MP3 preview",
+      "page": "https://freesound.org/people/nickmaysoundmusic/sounds/503262/",
+      "author": "nickmaysoundmusic",
+      "title": "Walking forest wet leaves foley trousers rustle.wav",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-13"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "scuff_01.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 9.486,
+      "duration": 0.252,
+      "gain_db": 13.347,
+      "sha256": "f296b3ad1b6357d4b987ad30fe8ab5017d04731fc629cf0b997675ec2ac6b752",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_02.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 20.221,
+      "duration": 0.252,
+      "gain_db": 2.575,
+      "sha256": "e7d69bfbcccb6eedd699d737fbc72eec77703bc71f2eec2cc89340e370f01865",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_03.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 39.406,
+      "duration": 0.252,
+      "gain_db": 6.288,
+      "sha256": "2d49e803fdfd0f11f5a4a3bcf172a00c30852a63a54eb90312e9f16c1297f3ba",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_04.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 2.546,
+      "duration": 0.252,
+      "gain_db": 12.028,
+      "sha256": "7ec0fd11a1cf1b7e4f28fe9a103c64eef2c4bf3b211d2d9df1a3c39027a5fdb0",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_05.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 15.196,
+      "duration": 0.252,
+      "gain_db": 8.205,
+      "sha256": "062c8455dcf4264058ff405a39c5d83f5cbcbe4a22ffe762fbb0ea32cb15ad82",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_06.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 21.001,
+      "duration": 0.252,
+      "gain_db": 9.997,
+      "sha256": "ad48d74bc7d2e2e510466934d7abef033c8b1a711ef791877fb3b6a89c0d33a4",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_07.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 28.621,
+      "duration": 0.252,
+      "gain_db": 10.929,
+      "sha256": "60f354b653e067f88f03f5a0941ecfa41c79a4d57a986daa2bea8cc97247646f",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_08.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 5.666,
+      "duration": 0.252,
+      "gain_db": 12.655,
+      "sha256": "a68941588859d65be56e7df0dc30f78e07fb54c4f5599ca94b652a9534ed01ff",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_09.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 19.726,
+      "duration": 0.252,
+      "gain_db": 9.666,
+      "sha256": "f59e4aa663532ea7d7fa6a1f226cc87e62b3e77029f3baafb1547f6682ce20aa",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    },
+    {
+      "file": "scuff_10.wav",
+      "source": "Leaves-503262.mp3",
+      "start": 28.061,
+      "duration": 0.252,
+      "gain_db": 11.462,
+      "sha256": "9b581e49f8b302812a6714d6ad169da1643b5f45a646333ecbf8ba900d2d2210",
+      "fade_in_s": 0.033,
+      "fade_out_s": 0.122
+    }
+  ],
+  "process": "FFmpeg highpass=f=115,equalizer=f=350:t=q:w=0.75:g=2.5,treble=f=2350:t=s:w=0.8:g=-4.5,lowpass=f=4850, mono 32 kHz, DC removal, fades, scuff RMS 0.0235 before limiting, alimiter=limit=0.10:attack=5:release=25:level=false:latency=true, PCM16"
+}

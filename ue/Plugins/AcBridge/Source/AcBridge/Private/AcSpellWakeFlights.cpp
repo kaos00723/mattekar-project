@@ -52,8 +52,10 @@ void FAcSpellWakeFlights::Observe(uint32 ObjectId, const FVector& AbsoluteCm, do
 	{
 		Finish(Current);
 		Current = FStretch{AbsoluteCm, AbsoluteCm, Now, Now, Wake};
+		Flight->bFlew = false;
 		return;
 	}
+	Flight->bFlew = true;
 	const FVector Laid = Current.End - Current.Start;
 	const double LaidCm = Laid.Size();
 	if (LaidCm >= AcWakeTurnLengthCm && FVector::DotProduct(Laid / LaidCm, Step / StepCm) < AcWakeTurnCosine)
@@ -76,13 +78,19 @@ void FAcSpellWakeFlights::Burst(const FVector& AbsoluteCm, double Now, const FAc
 	}
 }
 
-void FAcSpellWakeFlights::Build(double Now, const FVector& OriginCm, float Scale, AcWindWake::FState& OutState)
+void FAcSpellWakeFlights::Build(double Now, const FVector& OriginCm, float Scale, AcWindWake::FState& OutState,
+	TArray<FEnded>* OutEnded)
 {
 	for (auto It = Flights.CreateIterator(); It; ++It)
 	{
 		if (!It.Value().bSeen)
 		{
-			Finish(It.Value().Current);
+			const FStretch& Last = It.Value().Current;
+			if (OutEnded && It.Value().bFlew)
+			{
+				OutEnded->Add({Last.End, (Last.End - Last.Start).GetSafeNormal(), Last.Wake});
+			}
+			Finish(Last);
 			It.RemoveCurrent();
 			continue;
 		}

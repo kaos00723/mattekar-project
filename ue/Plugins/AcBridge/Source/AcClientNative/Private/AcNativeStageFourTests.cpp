@@ -480,15 +480,16 @@ bool FAcNativeTellHistoryTest::RunTest(const FString& Parameters)
 	Worker->RequestChatCommand(TEXT("/tell Other Player, first"));
 	TestTrue(TEXT("the ordinary explicit tell is sent by name"),
 		Access::NextChatAction(*Worker) == AcCore::EncodeTalkDirectByName(9, "first", "Other Player"));
-	Access::ReceiveChat(*Worker, Teller, Access::Player, true);
-	Access::ReceiveChat(*Worker, Other, 0, false);
-	Access::ReceiveChat(*Worker, Other, Teller, true);
-	Access::ReceiveChat(*Worker, Access::Player, Access::Player, true);
-	Access::ReceiveChat(*Worker, Other, Access::Player, true, true);
+	Access::ReceiveChat(*Worker, Teller, Access::Player, true, false, 'T');
+	Access::ReceiveChat(*Worker, Other, 0, false, false, 'O');
+	Access::ReceiveChat(*Worker, Other, Teller, true, false, 'O');
+	Access::ReceiveChat(*Worker, Access::Player, Access::Player, true, false, 'P');
+	Access::ReceiveChat(*Worker, Other, Access::Player, true, true, 'O');
 	Worker->RequestChatCommand(TEXT("@RP  answer "));
-	Access::ReceiveChat(*Worker, Other, Access::Player, true);
-	TestTrue(TEXT("reply uses the previous eligible incoming IID at submit"),
-		Access::NextChatAction(*Worker) == AcCore::EncodeTalkDirect(9, "answer", Teller));
+	Access::ReceiveChat(*Worker, Other, Access::Player, true, false, 'O');
+	// #8222: ACE resolves a TalkDirect IID only near the sender, so reply goes by the teller's name.
+	TestTrue(TEXT("reply names the previous eligible incoming teller at submit"),
+		Access::NextChatAction(*Worker) == AcCore::EncodeTalkDirectByName(9, "answer", "T"));
 	Worker->RequestChatCommand(TEXT("/rt again"));
 	TestTrue(TEXT("retell still uses the explicit outgoing name"),
 		Access::NextChatAction(*Worker) == AcCore::EncodeTalkDirectByName(9, "again", "Other Player"));

@@ -3,6 +3,7 @@
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
+#include "UObject/NameTypes.h"
 
 /** The wake a spell projectile leaves in the wind (#4951; AcWindField.ush "Spell wakes"). */
 struct FAcSpellWake
@@ -13,6 +14,8 @@ struct FAcSpellWake
 	float ReachCm = 0.0f;
 	/** 0 pushes along the flight, 1 straight out from the path (a pressure ring). */
 	float Spread = 0.0f;
+	/** The table's element (fire, frost, ...): what its strike leaves on seasonal ground (#8207). None for a burst. */
+	FName Element = NAME_None;
 };
 
 /**

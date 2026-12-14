@@ -56,6 +56,7 @@ ue/SourceArt/Mattekar/Audio/Music/*.json -text
 ue/SourceArt/Mattekar/Audio/Weather/*.wav binary
 ue/SourceArt/Mattekar/Audio/ShoGateBells/*.wav binary
 ue/SourceArt/Mattekar/Audio/Winter/*.wav binary
+ue/SourceArt/Mattekar/Audio/Spring/*.wav binary
 ue/SourceArt/Mattekar/Creatures/*/mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Creatures/*/lod*/mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Creatures/*/*.png filter=lfs -diff merge=lfs -text

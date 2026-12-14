@@ -333,6 +333,198 @@ static void ProjectNativeItemLines(const FAcNativeAppraisal& Appraisal, FAcItemL
 	ProjectNativeItemActivationRequirements(Profile, Out);
 }
 
+static bool IsNativeItemXpStyle(int32 Style)
+{
+	return Style == 1 || Style == 2 || Style == 3;
+}
+
+static uint64 SaturatingMultiply(uint64 Left, uint64 Right)
+{
+	return Right != 0 && Left > MAX_uint64 / Right ? MAX_uint64 : Left * Right;
+}
+
+// ExperienceSystem::ItemLevelToTotalXP (0x5C90E0): the total XP that reaches a level (capped at the maximum) on the
+// item's curve: style 1 a base a level, 2 each level doubling (base, 2 base, 4 base, ...), 3 each level one base more
+// (base, 2 base, 3 base, ...). Closed forms that saturate rather than wrap, so a malformed appraisal costs no loop.
+static uint64 NativeItemLevelToTotalXp(int32 Level, uint64 BaseXp, int32 MaxLevel, int32 Style)
+{
+	Level = FMath::Min(Level, MaxLevel);
+	if (Level < 1)
+	{
+		return 0;
+	}
+	const uint64 Levels = static_cast<uint64>(Level);
+	switch (Style)
+	{
+	case 1:
+		return SaturatingMultiply(Levels, BaseXp);
+	case 2:
+		return Levels >= 64 ? MAX_uint64 : SaturatingMultiply(BaseXp, (uint64{1} << Levels) - 1);
+	case 3:
+		// Level is below 2^31, so Level * (Level + 1) / 2 fits.
+		return SaturatingMultiply(BaseXp, Levels * (Levels + 1) / 2);
+	default:
+		return 0;
+	}
+}
+
+// ExperienceSystem::ItemTotalXPToLevel (0x5C9190): the highest level, up to the maximum, whose total the earned XP
+// reaches; an unknown style is level 0. A binary search over the monotonic curve above.
+static int32 NativeItemTotalXpToLevel(uint64 TotalXp, uint64 BaseXp, int32 MaxLevel, int32 Style)
+{
+	if (!IsNativeItemXpStyle(Style))
+	{
+		return 0;
+	}
+	int32 Low = 0;
+	int32 High = MaxLevel;
+	while (Low < High)
+	{
+		// 64-bit: High - Low + 1 overflows int32 when the maximum is MAX_int32.
+		const int32 Middle = static_cast<int32>(Low + (static_cast<int64>(High) - Low + 1) / 2);
+		if (NativeItemLevelToTotalXp(Middle, BaseXp, MaxLevel, Style) <= TotalXp)
+		{
+			Low = Middle;
+		}
+		else
+		{
+			High = Middle - 1;
+		}
+	}
+	return Low;
+}
+
+// ShowItemLevelInfo (0x4B4300): an item has a level line only with a base XP cost (int64 5), a maximum level (int 319)
+// and an XP style (int 320); earned XP (int64 4) is zero when absent, so a fresh Aetheria reads "0 / 5".
+static void ProjectNativeItemLevel(const AcCore::FAppraisalProfile& Profile, FAcItemDetailExtras& Out)
+{
+	const int64* BaseXp = FindNativeItemProperty(Profile.LongIntegers, 5);
+	const int32* MaxLevel = FindNativeItemProperty(Profile.Integers, 319);
+	const int32* Style = FindNativeItemProperty(Profile.Integers, 320);
+	if (!BaseXp || *BaseXp == 0 || !MaxLevel || *MaxLevel <= 0 || !Style || *Style <= 0)
+	{
+		return;
+	}
+	const int64* EarnedXp = FindNativeItemProperty(Profile.LongIntegers, 4);
+	const uint64 TotalXp = EarnedXp ? static_cast<uint64>(*EarnedXp) : 0;
+	const uint64 Base = static_cast<uint64>(*BaseXp);
+	Out.ItemLevel = NativeItemTotalXpToLevel(TotalXp, Base, *MaxLevel, *Style);
+	Out.ItemMaxLevel = *MaxLevel;
+	Out.PresentMask |= AC_ITEM_DETAIL_EXTRA_ITEM_LEVEL;
+	Out.Examine.TotalExperience = TotalXp;
+	// The next level's total, or the maximum's once there (written so the level never overflows past it).
+	Out.Examine.NextLevelExperience = NativeItemLevelToTotalXp(FMath::Min(Out.ItemLevel, *MaxLevel - 1) + 1, Base,
+		*MaxLevel, *Style);
+	Out.Examine.Present |= AC_ITEM_EXAMINE_XP;
+}
+
+// A name the examine record holds, cut to its capacity as the retail record's 64-byte buffer cuts it.
+static void SetNativeItemExamineName(FString Name, uint32 Bit, FString& OutName, FAcItemExamine& Out)
+{
+	constexpr int32 Capacity = AC_ITEM_EXAMINE_NAME_MAX - 1;
+	if (Name.Len() > Capacity)
+	{
+		Name.LeftInline(Capacity);
+		Out.Truncated |= Bit;
+	}
+	OutName = MoveTemp(Name);
+	Out.Present |= Bit;
+}
+
+// #8224: the rest of retail's examine record (bridge/src/item_examine_capture.h FillItemExamine): who tinkered and
+// imbued the item, its unique, cleave and cooldown numbers, its slayer, ShowSpecialProperties' words, and the names
+// its property wield requirements show.
+static void ProjectNativeItemSpecials(const AcCore::FAppraisalProfile& Profile, FAcItemExamine& Out)
+{
+	CopyNativeItemText(Profile, 39, AC_ITEM_EXAMINE_TINKER, AC_ITEM_EXAMINE_NAME_MAX,
+		Out.LastTinkeredBy, Out.Present, Out.Truncated);
+	CopyNativeItemText(Profile, 40, AC_ITEM_EXAMINE_IMBUER, AC_ITEM_EXAMINE_NAME_MAX,
+		Out.ImbuedBy, Out.Present, Out.Truncated);
+	CopyNativeItemInteger(Profile, 279, AC_ITEM_EXAMINE_UNIQUE, Out.UniqueCount, Out.Present);
+	CopyNativeItemInteger(Profile, 292, AC_ITEM_EXAMINE_CLEAVE, Out.CleaveCount, Out.Present);
+	CopyNativeItemInteger(Profile, 280, AC_ITEM_EXAMINE_SHARED_COOLDOWN, Out.SharedCooldown, Out.Present);
+	if (const double* Cooldown = FindNativeItemProperty(Profile.Floats, 167); Cooldown && FMath::IsFinite(*Cooldown))
+	{
+		Out.CooldownSeconds = *Cooldown;
+		Out.Present |= AC_ITEM_EXAMINE_COOLDOWN;
+	}
+	if (const int32* Slayer = FindNativeItemProperty(Profile.Integers, 166))
+	{
+		const FText Creature = AcItemTooltipText::CreatureTypeName(*Slayer);
+		if (!Creature.IsEmpty())
+		{
+			constexpr int32 HumanCreatureType = 31;
+			SetNativeItemExamineName(*Slayer == HumanCreatureType ? FString(TEXT("Bael'Zharon's Hate")) :
+				Creature.ToString() + TEXT(" slayer"), AC_ITEM_EXAMINE_SLAYER, Out.Slayer, Out);
+		}
+	}
+	constexpr int32 MultiStrikeAttacks = 0x79E0;
+	if (const int32* Attacks = FindNativeItemProperty(Profile.Integers, 47); Attacks && (*Attacks & MultiStrikeAttacks))
+	{
+		Out.Special |= AC_ITEM_EXAMINE_MULTI_STRIKE;
+	}
+	// ShowSpecialProperties tests these floats' presence, not their magnitude (even zero).
+	static constexpr struct
+	{
+		uint32 Key;
+		uint32 Bit;
+	} SpecialFloats[] = {
+		{159, AC_ITEM_EXAMINE_MAGIC_ABSORBING},
+		{136, AC_ITEM_EXAMINE_CRUSHING_BLOW},
+		{147, AC_ITEM_EXAMINE_BITING_STRIKE},
+		{155, AC_ITEM_EXAMINE_ARMOR_CLEAVING},
+	};
+	for (const auto& Property : SpecialFloats)
+	{
+		if (FindNativeItemProperty(Profile.Floats, Property.Key))
+		{
+			Out.Special |= Property.Bit;
+		}
+	}
+	if (const int32* Resistance = FindNativeItemProperty(Profile.Integers, 263);
+		Resistance && FindNativeItemProperty(Profile.Floats, 157))
+	{
+		Out.ResistanceType = *Resistance;
+		Out.Special |= AC_ITEM_EXAMINE_RESISTANCE_CLEAVING;
+	}
+	if (FindNativeItemProperty(Profile.DataIds, 55))
+	{
+		Out.Special |= AC_ITEM_EXAMINE_CAST_ON_STRIKE;
+	}
+	if (const int32* Tether = FindNativeItemProperty(Profile.WireBooleans, 130); Tether && *Tether == 1)
+	{
+		Out.Special |= AC_ITEM_EXAMINE_LEFT_TETHER;
+	}
+	// The panel names kinds 9/10 (society standing) by a small literal switch, and kind 11 by the creature type in the
+	// requirement's difficulty, not its property id. Requirements 2-4 are ints 270-278, three to a requirement.
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		const uint32 First = Index == 0 ? 158u : 270u + 3u * static_cast<uint32>(Index - 1);
+		const int32* Kind = FindNativeItemProperty(Profile.Integers, First);
+		const int32* Id = FindNativeItemProperty(Profile.Integers, First + 1);
+		const int32* Difficulty = FindNativeItemProperty(Profile.Integers, First + 2);
+		if (!Kind || !Id || !Difficulty)
+		{
+			continue;
+		}
+		FString Name;
+		if (*Kind == 9 || *Kind == 10)
+		{
+			Name = *Id == 287 ? TEXT("Standing with the Celestial Hand") :
+				*Id == 288 ? TEXT("Standing with the Eldrytch Web") :
+				*Id == 289 ? TEXT("Standing with the Radiant Blood") : TEXT("unknown quality");
+		}
+		else if (*Kind == 11)
+		{
+			Name = AcItemTooltipText::CreatureTypeName(*Difficulty).ToString();
+		}
+		if (!Name.IsEmpty())
+		{
+			SetNativeItemExamineName(MoveTemp(Name), AC_ITEM_EXAMINE_REQUIREMENT_1 << Index, Out.RequirementNames[Index], Out);
+		}
+	}
+}
+
 static void ProjectNativeItemExtras(const AcCore::FAppraisalProfile& Profile, FAcItemDetailExtras& Out)
 {
 	Out.PresentMask = AC_ITEM_DETAIL_EXTRA_READ;
@@ -342,6 +534,40 @@ static void ProjectNativeItemExtras(const AcCore::FAppraisalProfile& Profile, FA
 	CopyNativeItemFloat(Profile, 149, AC_ITEM_DETAIL_EXTRA_MISSILE_DEFENSE, Out.MissileDefense, Out.PresentMask);
 	CopyNativeItemFloat(Profile, 150, AC_ITEM_DETAIL_EXTRA_MAGIC_DEFENSE, Out.MagicDefense, Out.PresentMask);
 	CopyNativeItemFloat(Profile, 152, AC_ITEM_DETAIL_EXTRA_ELEMENTAL_DAMAGE, Out.ElementalDamage, Out.PresentMask);
+	// ShowCasterData's damage type (int 45), and its "vs. players" bonus: CombatSystem::GetElementalModPKModifier
+	// (0x5CA000) halves the bonus over 1 (1.16 -> 1.08).
+	CopyNativeItemInteger(Profile, 45, AC_ITEM_DETAIL_EXTRA_CASTER_DAMAGE_TYPE, Out.CasterDamageType, Out.PresentMask);
+	if (const double* Bonus = FindNativeItemProperty(Profile.Floats, 152); Bonus && Out.Has(AC_ITEM_DETAIL_EXTRA_ELEMENTAL_DAMAGE))
+	{
+		Out.Examine.PlayerDamage = static_cast<float>((*Bonus - 1.0) * 0.5 + 1.0);
+		Out.Examine.Present |= AC_ITEM_EXAMINE_PLAYER_DAMAGE;
+	}
+	ProjectNativeItemLevel(Profile, Out);
+	ProjectNativeItemSpecials(Profile, Out.Examine);
+	// #8224: the rare's number, the imbue words (int 179 or-ed with the per-slot imbues 303-306) and wield
+	// requirements 2-4 (ints 270-278), as the retail bridge's appraisal hook fills them.
+	CopyNativeItemInteger(Profile, 17, AC_ITEM_DETAIL_EXTRA_RARE_ID, Out.RareId, Out.PresentMask);
+	for (const uint32 Key : {179u, 303u, 304u, 305u, 306u})
+	{
+		if (const int32* Imbues = FindNativeItemProperty(Profile.Integers, Key))
+		{
+			Out.ImbuedEffects |= static_cast<uint32>(*Imbues);
+			Out.PresentMask |= AC_ITEM_DETAIL_EXTRA_IMBUED_EFFECTS;
+		}
+	}
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const uint32 First = 270u + 3u * static_cast<uint32>(Index);
+		if (const int32* Kind = FindNativeItemProperty(Profile.Integers, First))
+		{
+			const int32* Skill = FindNativeItemProperty(Profile.Integers, First + 1);
+			const int32* Difficulty = FindNativeItemProperty(Profile.Integers, First + 2);
+			Out.Requirements[Index].Kind = *Kind;
+			Out.Requirements[Index].SkillType = Skill ? *Skill : 0;
+			Out.Requirements[Index].Difficulty = Difficulty ? *Difficulty : 0;
+			Out.PresentMask |= AC_ITEM_DETAIL_EXTRA_REQUIREMENT_2 << Index;
+		}
+	}
 	CopyNativeItemText(Profile, 16, AC_ITEM_EXAMINE_DESCRIPTION, AC_ITEM_EXAMINE_DESCRIPTION_MAX,
 		Out.Examine.Description, Out.Examine.Present, Out.Examine.Truncated);
 	if (Out.Examine.Description.IsEmpty())

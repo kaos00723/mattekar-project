@@ -13,8 +13,10 @@ and Surface Detail.
 
 The responses:
 - conifers take a fine needle dusting on their sky-exposed boughs;
-- broadleaf trees shed cards in Winter in the opacity mask at every wind distance.
+- bare-crown broadleaf trees shed cards in Winter in the opacity mask at every wind distance.
   The wind broadleaf spreads its bare limbs (LIFT_CODE);
+- wetland trees (M_SwampYellowLeaves) keep their opaque canopies in Winter with sky-exposed
+  snow dusting and glints instead of shedding to decimated fine wood and petioles (#8230);
 - the flowering bushes drop their blooms and mute their leaves;
 - the tall fern dies back: most clumps disappear, the rest turn pale and frosted.
 
@@ -24,7 +26,7 @@ apply_winter_vegetation.py can both run it.
 import unreal
 
 import precision_field
-from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_surface_glints
+from snow_glint_graph import SAMPLE_DESCRIPTION, SNOW_SHADING_INCLUDE, apply_surface_glints
 
 WORLD_MPC = '/Game/Mattekar/RuntimeContent/MPC_AcWorld'
 SPRING_INCLUDE = '/Plugin/AcBridge/Private/AcSpringCrown.ush'
@@ -50,9 +52,10 @@ VERTEX_LEAF_BROADLEAF = (
 UV_LEAF_BROADLEAF = (
     'temperate-twin-trunk-broadleaf', 'temperate-small-twin-broadleaf', 'temperate-forked-weeping-tree',
     'temperate-green-birch', 'temperate-autumn-birch')
-# Leaf-only broadleaf masters: every texel is a leaf (the wetland leaves, worn by the yellow and large green
-# wetland trees).
-LEAF_ONLY_BROADLEAF = ('temperate-wetland-leaves',)
+# Leaf-only wetland master (M_SwampYellowLeaves): keeps its canopy in Winter with sky-exposed snow dusting
+# instead of shedding to decimated fine wood and petioles (#8230), while retaining Spring and Autumn colour.
+DUSTED_WETLAND_LEAVES = ('temperate-wetland-leaves',)
+LEAF_ONLY_BROADLEAF = DUSTED_WETLAND_LEAVES
 # The flowering bushes (0x020007A2/A3/A4).
 BLOOM_BUSHES = ('temperate-low-bush', 'temperate-violet-bush', 'temperate-gold-bush')
 # The tall fern (M_ForestTallFern), worn by the biome fern clumps and the scenery world fern.
@@ -160,12 +163,13 @@ if (LEAF<0.5 && (Flags.y>0.5 || Mask.r<0.12))
 }
 '''
 
-# On the wind tree keep a few dry leaves along selected outer shoots. Only the authored wood takes frost.
+# Selected outer shoots shed their dry leaves last, before the handoff to wood alone.
 WIND_MASK_CODE = '''
 [branch] if (Loss<=0.0 || LEAF<0.5)
 {
     return Surface;
 }
+if (Loss>=1.0) return 0.0;
 float2 Axis=normalize(End.xy-Pivot.xy+float2(0.0001,0.0));
 float3 V=Local-Pivot;
 float Along=dot(V.xy,Axis);
@@ -174,8 +178,7 @@ float H=frac(sin(dot(floor(Pivot),float3(31.1,19.9,73.5)))*43758.5453);
 float Bough=frac(H*31.0+Random);
 float Tip=lerp(100.0,155.0,frac(H*17.0));
 float3 D=float3(Along-Tip,Across,V.z-0.13*Along);
-float Keep=(H<0.18 && dot(D,D)<100.0)?1.0:0.0;
-if (Loss>=1.0 || Keep>0.0) return Surface*Keep;
+if (H<0.18 && dot(D,D)<100.0) return Loss>lerp(0.8,1.0,Bough) ? 0.0 : Surface;
 // Hundreds of leaves overlap on a wind bough. Thin its sprays progressively in rest space
 // so the last boughs lose density too, even when their wood is still moving with the ease.
 float Spray=frac(52.982*frac(dot(floor(V/14.0),float3(0.06711,0.00584,0.03371))+Bough));
@@ -898,6 +901,114 @@ def cull_blooms(material):
         assert mel.connect_material_property(mute, '', prop)
 
 
+WETLAND_DUSTING = 'Winter wetland leaf dusting'
+WETLAND_DUST_WEIGHT = '''
+float Load=max(Cover,Static);
+float Winter=saturate(Season)*saturate(Load);
+float Exposed=smoothstep(0.15,0.75,abs(normalize(Normal).z));
+float Bough=frac(sin(dot(floor(Pivot.xy*10.0),float2(12.9898,78.233)))*43758.5453);
+float W=Winter*Exposed*min(0.78,lerp(0.45,0.78,Bough)*max(1.0,Load));
+'''
+WETLAND_DUST_CODE = '''
+float3 Cool=lerp(Surface,Surface*float3(0.72,0.74,0.78),Winter*0.45);
+float3 Snow=AcSnowShadeAlbedo(AcSnowAlbedo*1.15,Parameters.TangentToWorld[2],0.6,Parameters.CameraVector);
+return lerp(Cool,Snow*Gain,W);
+'''
+
+
+def _wetland_static_affinity(material, mel):
+    for node in mel.get_material_expressions(material):
+        if (isinstance(node, unreal.MaterialExpressionScalarParameter) and
+                node.get_editor_property('use_custom_primitive_data') and
+                node.get_editor_property('primitive_data_index') == STATIC_AFFINITY_INDEX):
+            return node
+    static = mel.create_material_expression(material, unreal.MaterialExpressionScalarParameter, 2600, 1780)
+    static.set_editor_property('parameter_name', 'WinterAffinity')
+    static.set_editor_property('default_value', 0.0)
+    static.set_editor_property('use_custom_primitive_data', True)
+    static.set_editor_property('primitive_data_index', STATIC_AFFINITY_INDEX)
+    return static
+
+
+def _ensure_custom_pin(material, mel, node, name, source):
+    if name in pins(material, node):
+        return
+    pin = unreal.CustomInput()
+    pin.set_editor_property('input_name', name)
+    node.set_editor_property('inputs', list(node.get_editor_property('inputs')) + [pin])
+    if not mel.connect_material_expressions(source, '', node, name):
+        raise RuntimeError(material.get_name() + ' cannot bind ' + name)
+
+
+def dusted_wetland_leaves(material, asset):
+    """Keep wetland leaves opaque in Winter with sky-exposed settled snow dusting, plus Spring and Autumn (#8230)."""
+    mel = unreal.MaterialEditingLibrary
+    strip_bare_broadleaf(material)
+
+    def shader(transmission):
+        t = '1.0' if transmission else '0.0'
+        gain = '0.55' if transmission else '1.0'
+        pigment = (SPRING_COLOUR + AUTUMN_COLOUR).replace('LEAF', '1.0').replace('TRANSMISSION', t)
+        return pigment + WETLAND_DUST_WEIGHT + WETLAND_DUST_CODE.replace('Gain', gain)
+
+    static = _wetland_static_affinity(material, mel)
+    existing = find_custom(material, WETLAND_DUSTING)
+    if existing is not None:
+        for transmission, node in enumerate((existing, find_custom(material, WETLAND_DUSTING + ' transmission'))):
+            _ensure_custom_pin(material, mel, node, 'Static', static)
+            node.set_editor_property('include_file_paths', [SNOW_SHADING_INCLUDE, SPRING_INCLUDE, AUTUMN_INCLUDE])
+            node.set_editor_property('code', shader(transmission))
+        dust = existing
+    else:
+        season, cover = season_inputs(material, 2600, 1700)
+        normal = mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, 2600, 1860)
+        pivot = mel.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate, 2600, 1940)
+        pivot.set_editor_property('coordinate_index', 1)
+        position = mel.create_material_expression(material, unreal.MaterialExpressionWorldPosition, 2600, 2020)
+        position.set_editor_property('world_position_shader_offset',
+                                     unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+        local = instance_position(material, position, False, 2750, 2020)
+        growth = spring_growth(material, 'BROADLEAF')
+
+        def helper(cls, x, y):
+            return mel.create_material_expression(material, cls, x, y)
+
+        autumn = autumn_crown(material, asset, helper, growth)
+        # Keep Autumn crown untouched by any future bare-strip pass; this master uses WETLAND_DUSTING.
+        autumn.set_editor_property('desc', '')
+        for prop, description, transmission, y in (
+                (unreal.MaterialProperty.MP_BASE_COLOR, WETLAND_DUSTING, False, 1500),
+                (unreal.MaterialProperty.MP_SUBSURFACE_COLOR, WETLAND_DUSTING + ' transmission', True, 1600)):
+            source, output = root_input(material, prop)
+            node = custom_node(material, description, shader(transmission),
+                               [('Surface', source, output), ('Normal', normal, ''), ('Pivot', pivot, ''),
+                                ('Season', season, ''), ('Cover', cover, ''), ('Static', static, ''),
+                                ('Local', local, ''), ('Growth', growth, ''), ('Autumn', autumn, '')],
+                               unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, y)
+            node.set_editor_property('include_file_paths', [SNOW_SHADING_INCLUDE, SPRING_INCLUDE, AUTUMN_INCLUDE])
+            assert mel.connect_material_property(node, '', prop)
+        dust = find_custom(material, WETLAND_DUSTING)
+
+    inputs = {str(name): source for name, source in zip(mel.get_material_expression_input_names(dust),
+                                                       mel.get_inputs_for_material_expression(material, dust))
+              if str(name) in ('Season', 'Cover', 'Static', 'Normal', 'Pivot')}
+
+    def rest_position():
+        def create(cls, x, y):
+            node = mel.create_material_expression(material, cls, x, y)
+            if cls == unreal.MaterialExpressionWorldPosition:
+                node.set_editor_property('world_position_shader_offset',
+                                         unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+            return node
+
+        return precision_field.add_world_position_cm(create, WORLD_MPC, 2600, 1520)
+
+    sample = find_custom(material, SAMPLE_DESCRIPTION)
+    if sample is not None:
+        _ensure_custom_pin(material, mel, sample, 'Static', static)
+    apply_surface_glints(material, rest_position, WETLAND_DUST_WEIGHT, inputs)
+
+
 def apply(material, asset):
     """The seasonal response for asset (its catalog slug, or the shared wetland/bent-evergreen leaf master's
     key above), if it has one."""
@@ -910,8 +1021,8 @@ def apply(material, asset):
                        orchard=asset == 'yaraq-apple-tree')
     elif asset in UV_LEAF_BROADLEAF:
         bare_broadleaf(material, asset, 'uv', palette=SPRING_PALETTES.get(asset), birch=asset.endswith('-birch'))
-    elif asset in LEAF_ONLY_BROADLEAF:
-        bare_broadleaf(material, asset, 'all')
+    elif asset in DUSTED_WETLAND_LEAVES:
+        dusted_wetland_leaves(material, asset)
     elif asset in BLOOM_BUSHES:
         cull_blooms(material)
     elif asset in FERNS:

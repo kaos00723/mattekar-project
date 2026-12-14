@@ -273,6 +273,26 @@ bool FAcWinterFestiveHostedTest::RunTest(const FString&)
 	TestNotNull(TEXT("a Spring posy stands"), PieceMesh());
 	Tick(0.0f, EAcSeason::Default);
 	TestNull(TEXT("leaving Spring removes the posy"), PieceMesh());
+
+	const FString Harvest = TEXT(R"({"schema":"mattekar.seasons.festive.v1","placements":[
+		{"season":"autumn","landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66],"part":"Part"},
+		 "mount":[0,0,1],"meshes":["/Game/StandIn/SM_Sheaf"]},
+		{"season":"autumn","landblock":"0xA9B4","model":"0x02000180","at":[90,157]},
+		{"season":"autumn","landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66],"part":"Part"},
+		 "mount":[0,0,1],"light":{"intensity_cd":1},"meshes":["/Game/StandIn/SM_Lantern"]}]})");
+	Errors.Reset();
+	if (!AcWinterFestive::Parse(Harvest, Domain->Placements, Errors) ||
+		!TestEqual(TEXT("only the unlit hosted harvest piece is accepted"), Domain->Placements.Num(), 1))
+	{
+		return false;
+	}
+	TestEqual(TEXT("reject both the loose prop and the lamp"), Errors.Num(), 2);
+	Tick(0.1f, EAcSeason::Autumn);
+	TestTrue(TEXT("the sheaf waits for the ease"), PieceMesh() && !PieceMesh()->IsVisible());
+	Tick(1.0f, EAcSeason::Autumn);
+	TestTrue(TEXT("the sheaf appears in Autumn"), PieceMesh() && PieceMesh()->IsVisible());
+	Tick(1.0f, EAcSeason::Winter);
+	TestNull(TEXT("Winter removes the sheaf"), PieceMesh());
 	return true;
 }
 

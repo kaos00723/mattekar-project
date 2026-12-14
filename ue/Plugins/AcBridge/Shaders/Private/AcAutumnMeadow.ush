@@ -1,0 +1,88 @@
+#ifndef AC_AUTUMN_MEADOW_INCLUDED
+#define AC_AUTUMN_MEADOW_INCLUDED
+
+#ifdef __cplusplus
+#include "AcSpringMeadow.ush"
+#else
+#include "/Plugin/AcBridge/Private/AcSpringMeadow.ush"
+#endif
+
+// Warm islands and the desert keep their colour. Reach zero by the
+// sheltered threshold, including the interpolated edges of both fields.
+#ifdef __cplusplus
+inline
+#endif
+float AcAutumnExposure(float Shelter)
+{
+	return 1.0f - AcSeasonSmoothStep(0.02f, 0.50f, Shelter);
+}
+
+#ifdef __cplusplus
+inline
+#endif
+float AcAutumnStage(float NorthM, float HeightM)
+{
+	float Site = AcSeasonSiteScale(NorthM, HeightM);
+	return AcSeasonClamp01((Site - AcSeasonSouthLoad) / (AcSeasonAlpineLoad - AcSeasonSouthLoad));
+}
+
+#ifndef __cplusplus
+// A dry field even in the southern lowlands. Keep swales olive. Work at
+// the local luminance to preserve texture and shade under the grass.
+float3 AcAutumnMeadowColor(float3 Surface, float Stage, float Patch)
+{
+	float Light = saturate(dot(Surface, float3(0.2126, 0.7152, 0.0722)));
+	float Dry = saturate(0.61 + 0.18 * Stage + 2.45 * Patch);
+	float3 Olive = lerp(Surface, Light * float3(1.03, 1.04, 0.46), 0.38);
+	float3 Straw = lerp(float3(1.69, 1.03, 0.42), float3(1.62, 0.93, 0.47), Stage);
+	return lerp(Olive, lerp(Light, sqrt(Light), 0.08) * Straw, Dry);
+}
+
+// AcAutumnGround::WoodlandColumns supplies one landblock, west to east.
+// Read four neighbouring samples exactly as the grass does at its roots.
+float AcAutumnWoodland(float2 UV, float3 West, float3 Center, float3 East)
+{
+	float2 Grid = saturate(UV) * 8.0;
+	uint2 Cell = min((uint2)Grid, 7u);
+	float2 Blend = Grid - Cell;
+	uint Columns[9] = { (uint)West.x, (uint)West.y, (uint)West.z,
+		(uint)Center.x, (uint)Center.y, (uint)Center.z, (uint)East.x, (uint)East.y, (uint)East.z };
+	uint2 Pair = uint2(Columns[Cell.x], Columns[Cell.x + 1]) >> (2u * Cell.y);
+	float2 South = float2(Pair & 3u);
+	float2 North = float2((Pair >> 2u) & 3u);
+	float2 Strip = lerp(South, North, Blend.y);
+	return lerp(Strip.x, Strip.y, Blend.x) / 3.0;
+}
+
+// Retain green under woodland and on moist ground, broken by occasional
+// dry clumps in the same places on the splat and on the standing grass.
+float AcAutumnGreenShare(float Woodland, float Patch)
+{
+	return smoothstep(0.04, 0.85, Woodland) * (1.0 - 0.92 * smoothstep(0.13, 0.30, Patch));
+}
+
+float3 AcAutumnTurfColor(float3 Ground, float Stage, float Patch, float Woodland)
+{
+	float Light = saturate(dot(Ground, float3(0.2126, 0.7152, 0.0722)));
+	float3 Moss = lerp(Ground, Light * float3(0.63, 1.15, 0.37), 0.65);
+	return lerp(AcAutumnMeadowColor(Ground, Stage, Patch), Moss, AcAutumnGreenShare(Woodland, Patch));
+}
+
+// The same swales stay olive across the terrain and the standing grass.
+// Leave the bases dark and concentrate pale oat on the fine upper ends.
+float3 AcAutumnBladeColor(float3 Grass, float Stage, float Patch, float Tip, float Woodland)
+{
+	float3 Body = AcAutumnMeadowColor(Grass, Stage, Patch);
+	float Dry = smoothstep(-0.10, 0.08, Patch + 0.06 * Stage);
+	float Light = saturate(dot(Grass, float3(0.2126, 0.7152, 0.0722)));
+	float3 Oat = lerp(Light, sqrt(Light), 0.52) * float3(2.68, 1.98, 0.86);
+	float3 Blade = lerp(Grass, Body, smoothstep(0.02, 0.42, Tip) * lerp(0.28, 1.0, Dry));
+	float3 Meadow = lerp(Blade, Oat, smoothstep(0.49, 0.96, Tip) * lerp(0.04, 0.91, Dry));
+	float3 Wood = lerp(Grass, Light * float3(0.66, 1.16, 0.38), 0.32);
+	Wood = lerp(Wood, Oat, smoothstep(0.70, 1.0, Tip) * lerp(0.17, 0.52, Dry));
+	return lerp(Meadow, Wood, AcAutumnGreenShare(Woodland, Patch));
+}
+
+#endif
+
+#endif

@@ -130,8 +130,11 @@ namespace AcCore
 			double ReceivedAt = 0.0, const FMessageObserver& Observe = {},
 			FInboundDispatchObservation* DispatchObservation = nullptr);
 		AC_CORE_API void Reset();
-		// Hide objects from unloaded landblocks, then forget them after retail's reentry grace.
-		AC_CORE_API FObjectVisibilityChanges UpdateObjectVisibility(uint32_t PlayerCell, uint32_t OpenContainer, double Now);
+		// Hide objects from unloaded landblocks, then forget them after retail's reentry grace. In an enclosed
+		// player cell (EnclosedVisibleCells: its stab list), an interior object outside that cell and its
+		// stab list departs too, as retail releases every other dungeon cell (#8244).
+		AC_CORE_API FObjectVisibilityChanges UpdateObjectVisibility(uint32_t PlayerCell, uint32_t OpenContainer, double Now,
+			const std::vector<uint16_t>* EnclosedVisibleCells = nullptr);
 
 		uint32_t GetPlayerId() const { return PlayerId; }
 		const std::map<uint32_t, FShadowObject>& GetObjects() const { return Objects; }

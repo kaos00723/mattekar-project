@@ -97,6 +97,126 @@ bool FAcNativeShieldProfileTest::RunTest(const FString&)
 	return true;
 }
 
+// #8220: a native appraisal's caster bonus and item level reach the examine lines (they had no rows on the native backend).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeCasterAndItemLevelTest,
+	"Mattekar.UI.ItemExamineLines.NativeCasterAndItemLevel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeCasterAndItemLevelTest::RunTest(const FString&)
+{
+	using namespace AcItemExamineLinesTests;
+	FAcNativeAppraisal Caster;
+	Caster.Profile.WireSuccess = 1;
+	Caster.Profile.Integers.Entries = {{45, 0x20}};
+	Caster.Profile.Floats.Entries = {{152, 1.1}};
+	const FAcUiInventoryItem Item;
+	FAcUiInventoryDetail Detail = Appraised();
+	AcItemExamineLines::FContext Context{Item, &Detail};
+	Detail.Extras = AcProjectNativeItemDetail(Caster, 1).Extras;
+	FAcUiRichTooltipContent Out;
+	AcItemExamineLines::AppendWeapon(Context, Out);
+	TestEqual(TEXT("A caster's bonus against monsters, with its element"), RowValue(Out, TEXT("Spells vs. monsters")),
+		FString(TEXT("+10.0%, acid")));
+	TestEqual(TEXT("Against players retail halves the bonus over 1"), RowValue(Out, TEXT("Spells vs. players")),
+		FString(TEXT("+5.0%")));
+
+	// A purple Coalesced Aetheria as ACE sends it: no earned XP yet, a doubling curve from 1,000,000,000 to level 5.
+	FAcNativeAppraisal Aetheria;
+	Aetheria.Profile.WireSuccess = 1;
+	Aetheria.Profile.Integers.Entries = {{319, 5}, {320, 2}};
+	Aetheria.Profile.LongIntegers.Entries = {{5, 1000000000}};
+	Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+	Out = {};
+	AcItemExamineLines::AppendRequirements(Context, Out);
+	TestEqual(TEXT("No earned XP is level 0"), RowValue(Out, TEXT("Item level")), FString(TEXT("0 / 5")));
+	TestEqual(TEXT("The XP the first level takes"), RowValue(Out, TEXT("Item XP")), FString(TEXT("0 / 1,000,000,000")));
+
+	Aetheria.Profile.LongIntegers.Entries[4] = 3500000000;
+	Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+	Out = {};
+	AcItemExamineLines::AppendRequirements(Context, Out);
+	TestEqual(TEXT("1e9 then 2e9 reach level 2"), RowValue(Out, TEXT("Item level")), FString(TEXT("2 / 5")));
+	TestEqual(TEXT("Level 3 is 1e9 + 2e9 + 4e9 in all"), RowValue(Out, TEXT("Item XP")),
+		FString(TEXT("3,500,000,000 / 7,000,000,000")));
+
+	Aetheria.Profile.Integers.Entries[320] = 3;
+	Aetheria.Profile.LongIntegers.Entries = {{4, 60000}, {5, 10000}};
+	Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+	TestEqual(TEXT("A triangular curve: 1, 2, 3 bases reach level 3"), Detail.Extras.ItemLevel, 3);
+	TestEqual(TEXT("Level 4 takes 1 + 2 + 3 + 4 bases"), Detail.Extras.Examine.NextLevelExperience, uint64{100000});
+
+	Aetheria.Profile.LongIntegers.Entries[4] = 1000000;
+	Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+	TestEqual(TEXT("The level stops at the item's maximum"), Detail.Extras.ItemLevel, 5);
+	TestEqual(TEXT("At the maximum the next total is the maximum's"), Detail.Extras.Examine.NextLevelExperience,
+		uint64{150000});
+
+	// A malformed appraisal (negative earned XP, the largest maximum) settles at once, without wrapping a threshold.
+	Aetheria.Profile.Integers.Entries[319] = MAX_int32;
+	Aetheria.Profile.LongIntegers.Entries = {{4, -1}, {5, 1}};
+	for (const int32 Style : {1, 2, 3})
+	{
+		Aetheria.Profile.Integers.Entries[320] = Style;
+		Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+		TestEqual(TEXT("A huge earned total reaches the maximum"), Detail.Extras.ItemLevel, MAX_int32);
+		// Base 1: the maximum's total is the level itself, saturated for doubling, and the triangle number.
+		const uint64 MaximumTotal = Style == 1 ? uint64{MAX_int32} : Style == 2 ? MAX_uint64 : uint64{2305843008139952128};
+		TestEqual(TEXT("At the maximum the next total is the maximum's, saturated"),
+			Detail.Extras.Examine.NextLevelExperience, MaximumTotal);
+	}
+	Aetheria.Profile.Integers.Entries[320] = 7;
+	Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+	TestEqual(TEXT("An unknown XP style is level 0, as retail"), Detail.Extras.ItemLevel, 0);
+
+	Aetheria.Profile.Integers.Entries.erase(320);
+	Detail.Extras = AcProjectNativeItemDetail(Aetheria, 1).Extras;
+	Out = {};
+	AcItemExamineLines::AppendRequirements(Context, Out);
+	TestEqual(TEXT("Without an XP style retail shows no level"), RowValue(Out, TEXT("Item level")), FString());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeItemSpecialsTest,
+	"Mattekar.UI.ItemExamineLines.NativeSpecials",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeItemSpecialsTest::RunTest(const FString&)
+{
+	// #8224: a weapon like the Thunder Turkey Leg players compared with retail (absorb magic float 159, critical
+	// frequency float 147, unenchantable), with a slayer, a tinkerer, a cleave, a cast-on-strike and a creature
+	// wield requirement.
+	FAcNativeAppraisal Weapon;
+	Weapon.Profile.WireSuccess = 1;
+	Weapon.Profile.Integers.Entries = {{36, 9999}, {166, 2}, {292, 3}, {279, 1}, {179, 0x1}, {303, 0x80}, {17, 42},
+		{270, 11}, {271, 0}, {272, 1}};
+	Weapon.Profile.Floats.Entries = {{159, 0.0}, {147, 0.1}};
+	Weapon.Profile.DataIds.Entries = {{55, 0x0200001Au}};
+	Weapon.Profile.Strings.Entries[39].Text = "Tinkerer";
+	const FAcItemDetailExtras Extras = AcProjectNativeItemDetail(Weapon, 1).Extras;
+	const FAcItemExamine& Examine = Extras.Examine;
+	TestEqual(TEXT("Retail's words, in its order"), AcItemTooltipText::Properties(Extras, false).ToString(),
+		FString(TEXT("Banderling slayer, Magic Absorbing, Unenchantable, Biting Strike, Cast on Strike, Rare #42")));
+	TestEqual(TEXT("The last tinkerer"), Examine.LastTinkeredBy, FString(TEXT("Tinkerer")));
+	TestTrue(TEXT("A cleave and a unique count"), Examine.Has(AC_ITEM_EXAMINE_CLEAVE) && Examine.CleaveCount == 3 &&
+		Examine.Has(AC_ITEM_EXAMINE_UNIQUE));
+	TestEqual(TEXT("The imbue words or the per-slot imbues"), Extras.ImbuedEffects, 0x81u);
+	TestTrue(TEXT("The rare's number"), Extras.Has(AC_ITEM_DETAIL_EXTRA_RARE_ID) && Extras.RareId == 42);
+	TestTrue(TEXT("The second wield requirement"), Extras.Has(AC_ITEM_DETAIL_EXTRA_REQUIREMENT_2) &&
+		Extras.Requirements[0].Kind == 11 && Extras.Requirements[0].Difficulty == 1);
+	TestEqual(TEXT("Kind 11 names the creature in its difficulty"), Examine.RequirementNames[1], FString(TEXT("Olthoi")));
+
+	Weapon.Profile.Integers.Entries[166] = 31;
+	TestEqual(TEXT("Human is Bael'Zharon's Hate"), AcProjectNativeItemDetail(Weapon, 1).Extras.Examine.Slayer,
+		FString(TEXT("Bael'Zharon's Hate")));
+	Weapon.Profile.Integers.Entries[166] = 27;
+	TestEqual(TEXT("Underscores read as spaces"), AcProjectNativeItemDetail(Weapon, 1).Extras.Examine.Slayer,
+		FString(TEXT("Shallows Shark slayer")));
+	Weapon.Profile.Integers.Entries[166] = 5000;
+	TestFalse(TEXT("A type the table lacks names no slayer"),
+		AcProjectNativeItemDetail(Weapon, 1).Extras.Examine.Has(AC_ITEM_EXAMINE_SLAYER));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcItemExamineLinesCoverageTest,
 	"Mattekar.UI.ItemExamineLines.WearableCoverage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

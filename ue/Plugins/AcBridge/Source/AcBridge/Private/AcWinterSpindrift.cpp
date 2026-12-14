@@ -91,8 +91,14 @@ TOptional<AcSpindrift::FRoofRun> AcSpindrift::FindRidge(const FProcMeshSection& 
 
 void UAcWinterSpindrift::TagCrown(UStaticMeshComponent& Component, uint32 ModelId)
 {
-	if (AcSeasonVegetation::IsDustedConifer(ModelId)) { Component.ComponentTags.Add(FirTag); }
-	else if (AcSeasonVegetation::IsWinterBroadleaf(ModelId)) { Component.ComponentTags.Add(BroadleafTag); }
+	if (AcSeasonVegetation::IsDustedConifer(ModelId) || AcSeasonVegetation::IsDustedWetlandTree(ModelId))
+	{
+		Component.ComponentTags.Add(FirTag);
+	}
+	else if (AcSeasonVegetation::IsWinterBroadleaf(ModelId))
+	{
+		Component.ComponentTags.Add(BroadleafTag);
+	}
 }
 
 bool UAcWinterSpindrift::EnsurePool(UWorld& World)

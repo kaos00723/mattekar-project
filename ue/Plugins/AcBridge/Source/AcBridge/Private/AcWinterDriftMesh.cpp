@@ -10,11 +10,6 @@ namespace AcWinterDriftMesh
 	static constexpr int32 Stride = Side + 1;
 	static constexpr float Step = CellCm / Side;
 
-	float FPatch::Ground(float U, float V) const
-	{
-		return AcTerrainMath::AcTriangleInterpolate(bSplit, U, V, Heights[0], Heights[1], Heights[2], Heights[3]);
-	}
-
 	void FPatch::SetShelter(TConstArrayView<uint8> Coverage, int32 Resolution, int32 CellX, int32 CellY)
 	{
 		// ACCV's lowest layer covers the union of overhead surfaces. Include the upper

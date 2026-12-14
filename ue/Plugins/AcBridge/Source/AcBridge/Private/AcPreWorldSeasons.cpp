@@ -30,11 +30,11 @@ namespace AcPreWorldSeasons
 		return Gate.bAutoShowAllowed && Gate.bSettingsIdle && !Gate.bSeen;
 	}
 
-	bool ShouldRecordNotice(const FNoticeGate& Gate)
+	bool ShouldRecordNoticeAnswer(const FNoticeAnswerGate& Gate)
 	{
-		// Only the automatic rule records, and only once a save cannot carry a settings draft's previews: a card
-		// forced up and then left to the automatic rule stays up but is not recorded until then.
-		return Gate.Override < 0 && !Gate.bSeen && Gate.bAutoShowAllowed && Gate.bSettingsIdle && ShouldShowNotice(Gate);
+		// Only the automatic rule records, only when the player answers a showing card, and only once a save cannot
+		// carry a settings draft's previews: merely showing the card or answering a forced one never spends it.
+		return Gate.bShowing && Gate.Override < 0 && !Gate.bSeen && Gate.bAutoShowAllowed && Gate.bSettingsIdle;
 	}
 
 	FHatSocket HatSocket()

@@ -92,11 +92,10 @@ static constexpr int32 MaxSceneryInstancesPerStep = 256;
 static void BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWorldStreamer& Streamer,
 	uint32 LandblockWord, uint32 ModelId)
 {
-	if (AcSeasonVegetation::IsWinterBroadleaf(ModelId) && !Streamer.IsWinterClimateProtected(LandblockWord))
+	if ((AcSeasonVegetation::IsWinterBroadleaf(ModelId) || AcSeasonVegetation::IsDustedWetlandTree(ModelId)) &&
+		!Streamer.IsWinterClimateProtected(LandblockWord))
 	{
-		// Mirrors seasonal_vegetation_material.AUTUMN_CROWN_INDEX. Unbound trees keep their own pigment.
-		constexpr int32 AutumnCrownIndex = 15;
-		Mesh.SetCustomPrimitiveDataFloat(AutumnCrownIndex, 1.0f);
+		Mesh.SetCustomPrimitiveDataFloat(AcSeasonVegetation::AutumnCrownIndex, 1.0f);
 	}
 }
 

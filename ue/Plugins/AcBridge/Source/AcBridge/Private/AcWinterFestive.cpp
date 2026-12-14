@@ -110,19 +110,19 @@ bool AcWinterFestive::Parse(const FString& Text, TArray<FPlacement>& OutPlacemen
 		if (Row->HasField(TEXT("season")))
 		{
 			if (!Row->TryGetStringField(TEXT("season"), Season) ||
-				(Season != TEXT("winter") && Season != TEXT("spring")))
+				(Season != TEXT("winter") && Season != TEXT("spring") && Season != TEXT("autumn")))
 			{
 				OutErrors.Add(FString::Printf(TEXT("placement %d: unknown season"), Index));
 				continue;
 			}
-			if (Season == TEXT("spring"))
+			if (Season != TEXT("winter"))
 			{
 				if (!Placement.bHosted || Row->HasField(TEXT("light")))
 				{
-					OutErrors.Add(FString::Printf(TEXT("placement %d: Spring needs a host and no light"), Index));
+					OutErrors.Add(FString::Printf(TEXT("placement %d: %s needs a host and no light"), Index, *Season));
 					continue;
 				}
-				Placement.Season = EAcSeason::Spring;
+				Placement.Season = Season == TEXT("spring") ? EAcSeason::Spring : EAcSeason::Autumn;
 			}
 		}
 		if (Placement.bHosted)

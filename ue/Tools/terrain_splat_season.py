@@ -6,8 +6,8 @@ are. The loose cover comes from AcSeasonCover.ush, the table and mask math the C
 tests) include: the terrain blend's site cover x road clearance x slope retention x baked sky exposure (only
 where that coverage is valid), shaped by world-stable breakup noise so scoured patches and straw show through partial
 cover. On cleared roads the same exposure and site weight allow packed snow and wet wheel ruts (#7944).
-Spring leaves a wet fringe at the natural snowline. UAcSeasonDomain writes both weights
-to MPC_AcWorld. Both are 0 in Default, where the node returns the ground unchanged and every hookup of its Cover
+Spring leaves a wet fringe at the natural snowline. Autumn warms open turf before water and weather.
+UAcSeasonDomain writes the weights to MPC_AcWorld. All are 0 in Default, where the node returns the ground unchanged and every hookup of its Cover
 output reduces to today's value (x * 1, lerp(x, y, 0), max(x, 0)).
 
 The streamed splat (M_AcTerrainSplat) and every regional copy of it (the wetland, tundra, desert coast, barren
@@ -32,7 +32,7 @@ from winter_road import SLUSH_HLSL
 
 SEASON_COVER_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonCover.ush"
 SEASON_THAW_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
-SPRING_MEADOW_INCLUDE = "/Plugin/AcBridge/Private/AcSpringMeadow.ush"
+MEADOW_INCLUDE = "/Plugin/AcBridge/Private/AcAutumnMeadow.ush"
 WORLD_MPC = "/Game/Mattekar/RuntimeContent/MPC_AcWorld.MPC_AcWorld"
 SNOW_DESCRIPTION = "ADR 0062 settled winter snow (AcSeasonCover.ush)"
 WATER_DESCRIPTION_KEY = "wet bank rim"
@@ -56,15 +56,31 @@ float WarmShelter = saturate(lerp(lerp(WinterShelter.x, WinterShelter.y, AridUV.
 float W = saturate(Winter) * (1.0 - WarmShelter);
 // Classic water's shallows freeze with the same sheltered weight.
 ShelteredWinter = W;
-[branch] if (W <= 0.0 && Spring <= 0.0)
+[branch] if (W <= 0.0 && Spring <= 0.0 && Autumn <= 0.0)
 {
     return Ground;
 }
 // W already carries the shelter, so the Winter paths read the raw affinity.
 float Affinity = AcSeasonTypeAffinity(BaseType, OverType, OverWeight);
 // The town pass has already laid packed earth over the turf. Keep it clear
-// of both the Spring flush and the dry grass under a Winter roof.
+// of meadow colour and the dry grass under a Winter roof.
 float Unworn = 1.0 - smoothstep(0.025, 0.55, TownWear);
+[branch] if (Autumn > 0.0)
+{
+    float Open = lerp(lerp(AutumnOpen.x, AutumnOpen.y, AridUV.x), lerp(AutumnOpen.z, AutumnOpen.w, AridUV.x), AridUV.y);
+    float Strength = Autumn * Unworn * Open * AcAutumnExposure(WarmShelter);
+    float2 Field = AcMeadowField(Strength, LWCAbsXY, PixelDepth,
+        BaseType, OverType, OverWeight, RoadWeight, RoadCov, NormalWS.z);
+    [branch] if (Field.x <= 0.0)
+    {
+        return Ground;
+    }
+    float Stage = AcAutumnStage(-AbsXY.y * 0.01, HeightM);
+    // Match grass roots near the camera, then fade to the distant meadow mean with the patch detail.
+    float Woodland = AcAutumnWoodland(AridUV, WoodlandWest.rgb, WoodlandCenter.rgb, WoodlandEast.rgb)
+        * (1.0 - smoothstep(18000.0, 42000.0, PixelDepth));
+    return lerp(Ground, AcAutumnTurfColor(Ground, Stage, Field.y, Woodland), Field.x);
+}
 [branch] if (Spring > 0.0)
 {
     float Stage = AcSeasonSpringStage(-AbsXY.y * 0.01, HeightM);
@@ -289,7 +305,7 @@ def _configure(node):
     quiet(node, "description", SNOW_DESCRIPTION)
     quiet(node, "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     quiet(node, "include_file_paths", [precision_field.INCLUDE, SEASON_COVER_INCLUDE, SEASON_THAW_INCLUDE,
-                                       SNOW_SHADING_INCLUDE, SPRING_MEADOW_INCLUDE])
+                                       SNOW_SHADING_INCLUDE, MEADOW_INCLUDE])
     quiet(node, "code", SETTLED_SNOW_HLSL)
     outputs = [str(pin.get_editor_property("output_name")) for pin in node.get_editor_property("additional_outputs")]
     if outputs != ["Cover", "Glint", "SnowRoughness", "ShelteredWinter"]:
@@ -319,7 +335,8 @@ def _ground_bindings(material, nodes):
     x = gather.get_editor_property("material_expression_editor_x") - 400
     y = gather.get_editor_property("material_expression_editor_y") + 300
     # #8155: the block's Winter shelter corners, in the same order, read with the same origin.
-    for offset, name in enumerate(("SpringArid", "SpringAridOrigin", "WinterShelter")):
+    for offset, name in enumerate(("SpringArid", "SpringAridOrigin", "WinterShelter", "AutumnOpen",
+                                   "WoodlandWest", "WoodlandCenter", "WoodlandEast")):
         bindings[name] = (_vector_parameter(material, nodes, name, x, y + 120 * offset), "RGBA")
     return bindings
 
@@ -348,10 +365,12 @@ def _refresh_inputs(material, snow, nodes):
     inputs = list(snow.get_editor_property("inputs"))
     names = {str(pin.get_editor_property("input_name")) for pin in inputs}
     bindings = _ground_bindings(material, nodes)
-    if "Spring" not in names:
+    for season, offset in (("Spring", 120), ("Autumn", 240)):
+        if season in names:
+            continue
         x = snow.get_editor_property("material_expression_editor_x")
         y = snow.get_editor_property("material_expression_editor_y")
-        bindings["Spring"] = _season_weight(material, "SeasonSpring", x - 200, y + 120)
+        bindings[season] = _season_weight(material, "Season" + season, x - 200, y + offset)
     for name in bindings:
         if name in names:
             continue
@@ -535,6 +554,7 @@ def apply_settled_snow(material):
         bindings.update(CoverageValid=(valid, ""),
                         Winter=_season_weight(material, "SeasonWinter", x - 200, y),
                         Spring=_season_weight(material, "SeasonSpring", x - 200, y + 120),
+                        Autumn=_season_weight(material, "SeasonAutumn", x - 200, y + 240),
                         NormalWS=(make(unreal.MaterialExpressionVertexNormalWS, -200, 180), ""),
                         PixelDepth=(make(unreal.MaterialExpressionPixelDepth, -200, 240), ""))
 

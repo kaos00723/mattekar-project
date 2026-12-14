@@ -215,6 +215,12 @@ namespace AcCore
 		return State && State->CopyResidentSoundPlacements(CellId, Out);
 	}
 
+	bool FPlayerMovement::CopyEnclosedVisibleCells(uint32_t CellId, std::vector<uint16_t>& Out) const
+	{
+		Out.clear();
+		return State && State->CopyEnclosedVisibleCells(CellId, Out);
+	}
+
 	std::vector<FTerrainAmbientPlay> FPlayerMovement::TickTerrainAmbience(const FObjectPosition& Listener,
 		double Now, const std::function<float()>& Draw)
 	{

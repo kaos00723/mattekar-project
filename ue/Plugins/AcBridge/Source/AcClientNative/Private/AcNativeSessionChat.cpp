@@ -182,7 +182,14 @@ EAcNativeGameplayResult FAcNativeSessionWorker::SubmitParsedChat(FAcNativeChatCo
 	else
 	{
 		Command.TellShortcut = EAcNativeTellShortcut::None;
-		if (bReply)
+		if (bReply && !LastIncomingTellerName.IsEmpty())
+		{
+			// Retail replies by IID (TalkDirect), but ACE resolves that IID only in the sender's own and adjacent
+			// landblocks, so a reply to a teller elsewhere fails "That person is not available now." (#8222).
+			// The teller's name reaches them wherever they are, as /tell does.
+			Command.Recipient = LastIncomingTellerName;
+		}
+		else if (bReply)
 		{
 			Command.RecipientId = LastIncomingTeller;
 		}

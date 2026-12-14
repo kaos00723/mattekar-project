@@ -84,6 +84,9 @@ bool FAcWinterShelterFieldTest::RunTest(const FString&)
 	{
 		TestTrue(TEXT("open grassland carries Winter cover"), Open.Colors[0].A > 0.0f);
 		TestEqual(TEXT("sheltered grassland carries none"), Sheltered.Colors[0].A, 0.0f);
+		TestEqual(TEXT("sheltered grassland skips the Autumn tint"), Sheltered.AutumnMeadow[0].X, 0.0);
+		TestEqual(TEXT("the Autumn shelter leaves Spring growth intact"),
+			Sheltered.SpringMeadow[0].X, Open.SpringMeadow[0].X);
 	}
 	return true;
 }

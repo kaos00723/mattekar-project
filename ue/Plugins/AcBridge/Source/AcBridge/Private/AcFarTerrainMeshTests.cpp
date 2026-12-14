@@ -47,12 +47,14 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 	const int32 GroundTriangles = (64 - 25) * 8;
 	const int32 SkirtTriangles = 4 * 5 * SamplesPerBlock * 4;
 	TestEqual(TEXT("ground and skirt triangles"), Mesh.Triangles.Num() / 3, GroundTriangles + SkirtTriangles);
-	if (!TestEqual(TEXT("spring data reaches every skirt vertex"), Mesh.SpringMeadow.Num(), Mesh.Positions.Num()))
+	if (!TestEqual(TEXT("spring data reaches every skirt vertex"), Mesh.SpringMeadow.Num(), Mesh.Positions.Num()) ||
+		!TestEqual(TEXT("autumn data reaches every skirt vertex"), Mesh.AutumnMeadow.Num(), Mesh.Positions.Num()))
 	{
 		return false;
 	}
 	TestEqual(TEXT("grassland grows even with no winter cover"), Mesh.SpringMeadow[SamplesPerBlock].X, 1.0);
 	TestEqual(TEXT("the marsh stays out of the meadow"), Mesh.SpringMeadow[4 * SamplesPerBlock].X, 0.0);
+	TestEqual(TEXT("autumn leaves the marsh alone"), Mesh.AutumnMeadow[4 * SamplesPerBlock].X, 0.0);
 	// Ground triangles use grid vertices only; a skirt adds its own lower ones.
 	int32 Ground = 0;
 	bool bAllUp = true;
@@ -98,6 +100,16 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 	BuildTile(12, 12, Drawn, Window, Lowland, NoCover, Valley);
 	TestTrue(TEXT("growth on the high slope trails the valley at the same latitude"),
 		Mesh.SpringMeadow[SamplesPerBlock].Y < Valley.SpringMeadow[SamplesPerBlock].Y);
+	TestTrue(TEXT("the high slope turns ahead of the valley"),
+		Mesh.AutumnMeadow[SamplesPerBlock].Y > Valley.AutumnMeadow[SamplesPerBlock].Y);
+	TestEqual(TEXT("the southern valley turns without snow affinity"), Valley.AutumnMeadow[0].X, 1.0);
+
+	// Force grass across the protected desert basin, including its shared east edge.
+	FTileMesh Study;
+	BuildTile(4, 3, ~0ull, FBlockRect{}, Lowland, NoCover, Study);
+	const int32 EastEdge = 3 * SamplesPerBlock * TileVerts + 5 * SamplesPerBlock;
+	TestEqual(TEXT("the last desert vertex keeps its colour"), Study.AutumnMeadow[EastEdge].X, 0.0);
+	TestEqual(TEXT("colour eases back outside the basin"), Study.AutumnMeadow[EastEdge + TileVerts].X, 0.5);
 
 	// A landblock without terrain draws nothing; a tile with none draws nothing at all.
 	Missing.Add((97u << 8) | 96u);

@@ -1,15 +1,18 @@
 #pragma once
 
 #include "AcDomain.h"
+#include "AcAuthoredSurfaceTier.h"
 #include "AcSpringPetals.h"
 #include "Containers/Map.h"
 #include "Math/IntVector.h"
+#include "ProceduralMeshComponent.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/ObjectPtr.h"
 #include "AcSpringPetalDomain.generated.h"
 
 class AActor;
 class UAcSeasonDomain;
+class UAcWeatherDomain;
 class UAcWorldStreamer;
 class UInstancedStaticMeshComponent;
 class UMaterialParameterCollection;
@@ -27,6 +30,7 @@ class UStaticMeshComponent;
  * tree's own growth stage times the Spring weight, is above zero. Its shoots are the mesh's Shoot_NN sockets (#8030
  * crowns carry them, the socket tag "phase=<0..1>"); a mesh without them sheds from points in its upper bounds.
  * Registered after the season (the weight), the streamer (the host trees and the terrain) and the weather (the wind).
+ * In Autumn this same simulation sheds a smaller number of folded leaves from the litter sources instead.
  */
 UCLASS()
 class UAcSpringPetalDomain final : public UAcDomain
@@ -46,18 +50,19 @@ public:
 private:
 	friend class FAcSpringPetalShootsTest;
 
-	/** Whether petals may shed at all this tick: Spring stands, out of doors, motion allowed. */
+	/** Seasonal leaf or petal fall, out of doors with motion allowed. */
 	bool IsEnabled(const FAcFrameContextV2& Ctx) const;
-	/** The crowns allowed to shed this tick, nearest first, at most AcSpringPetals::MaxCrowns. */
-	void GatherCrowns(UWorld& World, const FVector& Camera, const FVector& Forward,
+	/** Gather the nearest shedding crowns and return the steady wind in cm/s. */
+	FVector GatherCrowns(UWorld& World, const FVector& Camera, const FVector& Forward,
 		TArray<AcSpringPetals::FCrown>& OutCrowns);
 	/** The shoots of Mesh in its own space, read once per mesh. */
 	const TArray<AcSpringPetals::FShoot>& FindLocalShoots(const UStaticMesh& Mesh);
 	/** Mesh's shoots: its Shoot_NN sockets, else points spread through the upper part of its bounds. */
 	static TArray<AcSpringPetals::FShoot> ReadLocalShoots(const UStaticMesh& Mesh);
+	/** Autumn releases inside the lower canopy, excluding wind clearance around the tree. */
+	static TArray<AcSpringPetals::FShoot> ReadLeafShoots(const UStaticMesh& Mesh);
 	/** The verified ground under From: a trace down that meets the streamed terrain itself. */
 	bool FindGround(const UWorld& World, const FVector& From, float& OutGroundZ) const;
-	FVector ReadWind(UWorld& World) const;
 	void FollowOrigin(const UWorld& World);
 	bool EnsureRig(UWorld& World);
 	void Draw();
@@ -66,6 +71,27 @@ private:
 	void UpdateBlossom(const FAcFrameContextV2& Ctx);
 	void FitBlossom(UStaticMeshComponent* Host, uint32 Word, const FVector& Origin);
 	void ClearBlossom();
+
+	struct FLeafHost
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Tree;
+		int32 Instance = INDEX_NONE;
+	};
+	void GatherLeafHosts(const UWorld& World, const FVector& Camera);
+	bool CreateLeafRig(UWorld& World);
+	void DrawLeaves();
+	TArray<FLeafHost> LeafHosts;
+	double NextLeafSearch = 0.0;
+	FVector LastSearch = FVector::ZeroVector;
+	FAcAuthoredSurfaceTier LeafTier;
+	TArray<FVector> LeafPositions;
+	TArray<FVector> LeafNormals;
+	TArray<FColor> LeafColors;
+	TArray<FProcMeshTangent> LeafTangents;
+	UPROPERTY(Transient)
+	TObjectPtr<UProceduralMeshComponent> LeafMesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcWeatherDomain> WeatherDomain = nullptr;
 
 	TMap<TObjectKey<UStaticMeshComponent>, TWeakObjectPtr<UStaticMeshComponent>> Blossoms;
 	bool bTriedBlossom = false;

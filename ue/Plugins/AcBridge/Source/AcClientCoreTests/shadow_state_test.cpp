@@ -157,6 +157,42 @@ namespace AcCore::Tests
 			std::vector<uint32_t>{OldCreature, Chest, ChestItem}));
 	}
 
+	// #8244: a corpse left in a dungeon room the player no longer sees is forgotten, as ACE sends no delete for it.
+	static void TestEnclosedCellVisibility()
+	{
+		constexpr uint32_t Player = 0x50000001;
+		constexpr uint32_t Near = 0x80000002;
+		constexpr uint32_t Far = 0x80000003;
+		constexpr uint32_t OtherBlock = 0x80000004;
+		constexpr uint32_t Outdoor = 0x80000005;
+		constexpr uint32_t Hall = 0x00A40162;
+		constexpr uint32_t Room = 0x00A40200;
+		FShadowState State;
+		ConsumePhysics(State, {CreatePlayerMessageType, Player});
+		CreatePlaced(State, Player, 1, {}, Hall);
+		CreatePlaced(State, Near, 1, {}, 0x00A40163);
+		CreatePlaced(State, Far, 1, {}, Room);
+		CreatePlaced(State, OtherBlock, 1, {}, 0x00A50105);
+		CreatePlaced(State, Outdoor, 1, {}, 0x00A40020);
+		const std::vector<uint16_t> HallSees{0x0163};
+		const std::vector<uint16_t> RoomSees{0x0162};
+
+		assert((State.UpdateObjectVisibility(Hall, 0, 1.0, &HallSees).Departed ==
+			std::vector<uint32_t>{Far, OtherBlock}));
+		// A cell that sees outside keeps the landblock radius alone.
+		assert((State.UpdateObjectVisibility(Hall, 0, 2.0).Returned == std::vector<uint32_t>{Far, OtherBlock}));
+		State.UpdateObjectVisibility(Hall, 0, 3.0, &HallSees);
+		const auto Entered = State.UpdateObjectVisibility(Room, 0, 10.0, &RoomSees);
+		assert((Entered.Returned == std::vector<uint32_t>{Far}));
+		assert((Entered.Departed == std::vector<uint32_t>{Near}));
+		State.UpdateObjectVisibility(Hall, 0, 11.0, &HallSees);
+		const auto Expired = State.UpdateObjectVisibility(Hall, 0, 28.0, &HallSees);
+		assert((Expired.Expired == std::vector<uint32_t>{OtherBlock}));
+		assert((State.UpdateObjectVisibility(Hall, 0, 36.0, &HallSees).Expired == std::vector<uint32_t>{Far}));
+		assert(!State.GetObjects().count(Far) && !State.GetObjects().count(OtherBlock));
+		assert(State.GetObjects().count(Near) && State.GetObjects().count(Outdoor));
+	}
+
 	static void TestDeferredPickup()
 	{
 		constexpr uint32_t Item = 0x80000001;
@@ -685,6 +721,7 @@ int main()
 {
 	AcCore::Tests::TestPrivateQuality();
 	AcCore::Tests::TestLandblockVisibility();
+	AcCore::Tests::TestEnclosedCellVisibility();
 	AcCore::Tests::TestDeferredPickup();
 	AcCore::Tests::TestDeferredParent();
 	AcCore::Tests::TestHiddenParentDrawsChildren();

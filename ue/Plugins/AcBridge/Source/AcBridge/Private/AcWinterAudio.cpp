@@ -15,6 +15,8 @@
 
 static TAutoConsoleVariable<float> CVarSnowCrunchVolume(TEXT("ac.audio.SnowCrunchVolume"), 1.0f,
 	TEXT("Footsteps on settled Winter snow on the World bus. Zero silences them."));
+static TAutoConsoleVariable<float> CVarLeafScuffVolume(TEXT("ac.audio.LeafScuffVolume"), 1.0f,
+	TEXT("Footsteps through visible Autumn litter on the World bus. Zero silences them."));
 static TAutoConsoleVariable<float> CVarWinterBedVolume(TEXT("ac.audio.WinterBedVolume"), 1.0f,
 	TEXT("The Winter ambience bed on the Ambience bus. Zero silences it and gives the ambience back to the region."));
 
@@ -23,9 +25,10 @@ static constexpr float MaxStrideTravelCm = 600.0f;
 static constexpr float BedFadeSeconds = 3.0f;
 static constexpr float BedLevel = 0.234f; // -3.5 dB at full wind, before the Ambience bus.
 static constexpr float CrunchLevel = 0.17782794f; // -15 dB on the Winter crunch set, matched to shallow wading.
-static constexpr int32 MaxCrunchVoices = 3;
+static constexpr float LeafScuffTrim = 0.12589254f; // -18 dB on the softer, peak-limited leaf takes.
+static constexpr int32 MaxStepVoices = 3;
 
-bool FAcSnowStride::Advance(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds)
+bool FAcSeasonStride::Advance(const FVector& BodyAbsoluteCm, bool bEnabled, float DeltaSeconds)
 {
 	if (DeltaSeconds <= 0.0f)
 	{
@@ -42,7 +45,7 @@ bool FAcSnowStride::Advance(const FVector& BodyAbsoluteCm, bool bOnSnow, float D
 		return false;
 	}
 	Speed = FMath::Lerp(Speed, Travel / DeltaSeconds, FMath::Min(1.0f, DeltaSeconds * 8.0f));
-	if (!bOnSnow || Speed <= (bMoving ? StopSpeedCmPerSecond : StartSpeedCmPerSecond))
+	if (!bEnabled || Speed <= (bMoving ? StopSpeedCmPerSecond : StartSpeedCmPerSecond))
 	{
 		// Standing still or stepping off the snow lets the last crunch finish; the next stride starts fresh.
 		Phase = 0.0f;
@@ -52,7 +55,7 @@ bool FAcSnowStride::Advance(const FVector& BodyAbsoluteCm, bool bOnSnow, float D
 	// A longer stride as the pace rises, so a run is quicker than a walk but never a drum roll.
 	const float Effort = FMath::Min(Speed / 700.0f, 1.0f);
 	const float StepsPerSecond = FMath::Clamp(Speed / FMath::Lerp(130.0f, 200.0f, Effort), 0.8f, 3.0f);
-	// Shape each stride by speed before the Winter bank trim.
+	// Shape each stride by speed before the bank trim.
 	Gain = FMath::Lerp(1.4f, 2.2f, FMath::Sqrt(Effort));
 	if (!bMoving)
 	{
@@ -75,6 +78,16 @@ void UAcWinterAudio::BeginLoad()
 	{
 		FBank Bank;
 		AcPreparedSounds::Load(AcPreparedSounds::ShippedDirectory(TEXT("Winter")), Bank.Sounds, Bank.Error);
+		TArray<AcPreparedSounds::FSound> Autumn;
+		FString Error;
+		if (AcPreparedSounds::Load(AcPreparedSounds::ShippedDirectory(TEXT("Autumn")), Autumn, Error))
+		{
+			Bank.Sounds.Append(MoveTemp(Autumn));
+		}
+		else
+		{
+			UE_LOG(LogAcAudio, Warning, TEXT("[audio] Autumn leaf scuffs unavailable: %s"), *Error);
+		}
 		return Bank;
 	});
 }
@@ -99,6 +112,11 @@ void UAcWinterAudio::ConsumeBank()
 			Wave->InitializeFromRuntimeData(Sound.Data);
 			Crunches.Add(Wave);
 		}
+		else if (Sound.Role == TEXT("scuff"))
+		{
+			Wave->InitializeFromRuntimeData(Sound.Data);
+			Scuffs.Add(Wave);
+		}
 	}
 	if (!Bed || Crunches.IsEmpty())
 	{
@@ -106,11 +124,19 @@ void UAcWinterAudio::ConsumeBank()
 	}
 }
 
-void UAcWinterAudio::UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds, FSpawn Spawn)
+void UAcWinterAudio::UpdateSteps(const FVector& BodyAbsoluteCm, bool bOnSnow, bool bAutumn, float DeltaSeconds,
+	TFunctionRef<float()> SampleLitter, FSpawn Spawn)
 {
 	ConsumeBank();
-	const float Volume = CrunchLevel * CVarSnowCrunchVolume.GetValueOnGameThread();
-	if (!Stride.Advance(BodyAbsoluteCm, bOnSnow && Volume > 0.0f, DeltaSeconds) || Crunches.IsEmpty())
+	const float Trim = bAutumn ? LeafScuffTrim * CVarLeafScuffVolume.GetValueOnGameThread() :
+		CrunchLevel * CVarSnowCrunchVolume.GetValueOnGameThread();
+	const TArray<TObjectPtr<UAcRuntimeSoundWave>>& Takes = bAutumn ? Scuffs : Crunches;
+	if (!Stride.Advance(BodyAbsoluteCm, (bAutumn || bOnSnow) && Trim > 0.0f, DeltaSeconds) || Takes.IsEmpty())
+	{
+		return;
+	}
+	const float Volume = bAutumn ? Trim * SampleLitter() : Trim;
+	if (Volume <= 0.0f)
 	{
 		return;
 	}
@@ -118,7 +144,7 @@ void UAcWinterAudio::UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, f
 	{
 		return !Voice.IsValid() || !Voice->IsPlaying();
 	});
-	if (Voices.Num() >= MaxCrunchVoices)
+	if (Voices.Num() >= MaxStepVoices)
 	{
 		if (UAudioComponent* Oldest = Voices[0].Get())
 		{
@@ -128,9 +154,10 @@ void UAcWinterAudio::UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, f
 		Voices.RemoveAt(0, 1, EAllowShrinking::No);
 	}
 	// Never the same take twice in a row.
-	LastCrunch = LastCrunch == INDEX_NONE ? FMath::RandHelper(Crunches.Num()) :
-		(LastCrunch + FMath::RandRange(1, FMath::Max(1, Crunches.Num() - 1))) % Crunches.Num();
-	if (UAudioComponent* Voice = Spawn(*Crunches[LastCrunch], Volume * Stride.GetGain()))
+	int32& Last = bAutumn ? LastScuff : LastCrunch;
+	Last = Last == INDEX_NONE ? FMath::RandHelper(Takes.Num()) :
+		(Last + FMath::RandRange(1, FMath::Max(1, Takes.Num() - 1))) % Takes.Num();
+	if (UAudioComponent* Voice = Spawn(*Takes[Last], Volume * Stride.GetGain()))
 	{
 		Voices.Add(Voice);
 	}
@@ -206,7 +233,7 @@ void UAcWinterAudio::StopBed()
 void UAcWinterAudio::Stop()
 {
 	StopBed();
-	Stride = FAcSnowStride();
+	Stride = FAcSeasonStride();
 	for (const TWeakObjectPtr<UAudioComponent>& Weak : Voices)
 	{
 		if (UAudioComponent* Voice = Weak.Get())
@@ -245,12 +272,48 @@ bool FAcWinterWindTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLeafScuffTest, "Mattekar.Audio.Autumn.LeafScuffs",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcLeafScuffTest::RunTest(const FString&)
+{
+	UAcWinterAudio* Audio = NewObject<UAcWinterAudio>();
+	Audio->Scuffs.Add(NewObject<UAcRuntimeSoundWave>(Audio));
+	FVector Body = FVector::ZeroVector;
+	int32 Samples = 0;
+	int32 Steps = 0;
+	float Peak = 0.0f;
+	auto Walk = [&](bool bAutumn, float Coverage)
+	{
+		for (int32 Index = 0; Index < 150; ++Index)
+		{
+			Body.X += 5.0;
+			Audio->UpdateSteps(Body, false, bAutumn, 0.02f,
+				[&]() { ++Samples; return Coverage; },
+				[&](USoundWave&, float Level) -> UAudioComponent*
+				{
+					++Steps;
+					Peak = FMath::Max(Peak, Level);
+					return nullptr;
+				});
+		}
+	};
+	Walk(false, 1.0f);
+	TestEqual(TEXT("Default does not query litter"), Samples, 0);
+	Walk(true, 0.0f);
+	TestEqual(TEXT("No leaf layer on bare ground"), Steps, 0);
+	TestTrue(TEXT("Sample at stride cadence"), Samples > 0 && Samples < 10);
+	Walk(true, 1.0f);
+	TestTrue(TEXT("A few quiet scuffs when crossing a drift"), Steps > 0 && Steps < 10 && Peak < 0.3f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterAudioTest, "Mattekar.Audio.WinterCrunch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcWinterAudioTest::RunTest(const FString& Parameters)
 {
-	FAcSnowStride Stride;
+	FAcSeasonStride Stride;
 	FVector Body = FVector::ZeroVector;
 	constexpr float Dt = 0.02f;
 	const auto Tick = [&](float SpeedCmPerSecond, bool bOnSnow)

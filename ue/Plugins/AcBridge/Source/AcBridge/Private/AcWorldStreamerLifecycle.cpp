@@ -13,7 +13,7 @@
 #include "AcHoltburgDetailStreamer.h"
 #include "AcWinterRoofSnow.h"
 #include "AcRoadPavingStreamer.h"
-#include "AcWinterDrifts.h"
+#include "AcSeasonDrifts.h"
 #include "AcWinterSpindrift.h"
 #include "AcObjectMirror.h"
 #include "AcPrefabLightService.h"
@@ -77,7 +77,7 @@ void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
 	HoltburgDetail = NewObject<UAcHoltburgDetailStreamer>(this);
 	WinterRoofSnow = NewObject<UAcWinterRoofSnow>(this);
 	RoadPaving = NewObject<UAcRoadPavingStreamer>(this);
-	WinterDrifts = NewObject<UAcWinterDrifts>(this);
+	SeasonDrifts = NewObject<UAcSeasonDrifts>(this);
 	WinterSpindrift = NewObject<UAcWinterSpindrift>(this);
 	RenditionSubsystem = Owner.GetWorld() && Owner.GetWorld()->GetGameInstance()
 		? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
@@ -136,9 +136,9 @@ void UAcWorldStreamer::CancelPendingLoadsForTeardown()
 void UAcWorldStreamer::Deinitialize()
 {
 	if (WinterSpindrift) { WinterSpindrift->Reset(); }
-	if (WinterDrifts)
+	if (SeasonDrifts)
 	{
-		WinterDrifts->Reset();
+		SeasonDrifts->Reset();
 	}
 	FCoreUObjectDelegates::GetPostGarbageCollect().RemoveAll(this);
 	TArray<uint32> PendingSceneryWords;
@@ -228,9 +228,9 @@ void UAcWorldStreamer::Deinitialize()
 void UAcWorldStreamer::OnBridgeLost()
 {
 	if (WinterSpindrift) { WinterSpindrift->Reset(); }
-	if (WinterDrifts)
+	if (SeasonDrifts)
 	{
-		WinterDrifts->Reset();
+		SeasonDrifts->Reset();
 	}
 	RestoreWorldDatEnvCells();
 	WorldDatOverlayGeneration = 0;

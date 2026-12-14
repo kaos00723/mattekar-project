@@ -1,8 +1,9 @@
 #include "AcFarTerrainMesh.h"
 
 #include "AcSeasonCover.ush"
-#include "AcSpringMeadow.ush"
+#include "AcAutumnMeadow.ush"
 #include "MattekarMapRuntimeShared.h"
+#include "Util/AcAutumnGround.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcWinterShelter.h"
 
@@ -121,6 +122,7 @@ namespace AcFarTerrainMesh
 		Out.Normals.Reserve(TileVerts * TileVerts);
 		Out.Colors.Reserve(TileVerts * TileVerts);
 		Out.SpringMeadow.Reserve(TileVerts * TileVerts);
+		Out.AutumnMeadow.Reserve(TileVerts * TileVerts);
 		for (int32 I = 0; I < TileVerts; ++I)
 		{
 			for (int32 J = 0; J < TileVerts; ++J)
@@ -137,19 +139,21 @@ namespace AcFarTerrainMesh
 				const float NorthM = (GridOriginY + J) * GridStepCm / AcUtil::AcToUe;
 				const double EastM = static_cast<double>(GridOriginX + I) * GridStepCm / AcUtil::AcToUe;
 				const float HeightM = Height / AcUtil::AcToUe;
-				float Affinity = CoverAffinity(Type);
-				if (Affinity > 0.0f)
-				{
-					Affinity = AcWinterShelter::Apply(Affinity, WinterShelter(EastM, NorthM));
-				}
-				const float SiteCover = AcSeasonSiteCover(Affinity, NorthM, HeightM);
+				const float Affinity = CoverAffinity(Type);
+				const float Turf = AcSpringMeadowType(Type);
+				float Meadow = Turf * AcSpringMeadowSlope(static_cast<float>(Normal.Z));
+				const float Shelter = Affinity > 0.0f || Meadow > 0.0f ? WinterShelter(EastM, NorthM) : 0.0f;
+				const float SiteCover = AcSeasonSiteCover(AcWinterShelter::Apply(Affinity, Shelter), NorthM, HeightM);
 				Out.Colors.Add(SeasonalTypeColor(Type, SiteCover, static_cast<float>(Normal.Z)));
-				float Meadow = AcSpringMeadowType(Type) * AcSpringMeadowSlope(static_cast<float>(Normal.Z));
+				float Autumn = 0.0f;
 				if (Meadow > 0.0f)
 				{
+					Autumn = Meadow * AcSeasonSmoothStep(0.0f, 0.65f, Turf) * AcAutumnExposure(Shelter) *
+						AcAutumnGround::OpenAt(EastM, NorthM);
 					Meadow *= AcSeasonSpringAridMeadow(SpringArid(EastM, NorthM), 0.0f);
 				}
 				Out.SpringMeadow.Emplace(Meadow, AcSeasonSpringStage(NorthM, HeightM));
+				Out.AutumnMeadow.Emplace(Autumn, AcAutumnStage(NorthM, HeightM));
 			}
 		}
 		const auto Vertex = [](int32 I, int32 J) { return I * TileVerts + J; };
@@ -171,14 +175,18 @@ namespace AcFarTerrainMesh
 			const FLinearColor Color1 = Out.Colors[Top1];
 			const FVector2D Meadow0 = Out.SpringMeadow[Top0];
 			const FVector2D Meadow1 = Out.SpringMeadow[Top1];
+			const FVector2D Autumn0 = Out.AutumnMeadow[Top0];
+			const FVector2D Autumn1 = Out.AutumnMeadow[Top1];
 			const int32 Bottom0 = Out.Positions.Add(Position0 - Drop);
 			Out.Normals.Add(Normal0);
 			Out.Colors.Add(Color0);
 			Out.SpringMeadow.Add(Meadow0);
+			Out.AutumnMeadow.Add(Autumn0);
 			const int32 Bottom1 = Out.Positions.Add(Position1 - Drop);
 			Out.Normals.Add(Normal1);
 			Out.Colors.Add(Color1);
 			Out.SpringMeadow.Add(Meadow1);
+			Out.AutumnMeadow.Add(Autumn1);
 			// Both faces: the skirt is seen from the window on whichever side of the block it hangs.
 			Out.Triangles.Append({Top0, Top1, Bottom1, Top0, Bottom1, Bottom0});
 			Out.Triangles.Append({Top0, Bottom1, Top1, Top0, Bottom0, Bottom1});

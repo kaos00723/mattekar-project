@@ -34,6 +34,13 @@ void UAcVegetationWindDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Season = Owner.GetDomain<UAcSeasonDomain>();
 }
 
+// Card and bough gates span [0, 1). The ease reaches exactly 1, the only
+// weight where every eligible crown has shed its last spray in the material.
+static bool ShouldUseBareTree(float WinterWeight)
+{
+	return WinterWeight >= 1.0f;
+}
+
 void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	FVector Camera{FVector::ZeroVector};
@@ -77,9 +84,9 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	constexpr uint32 Slices = AcVegetationWind::ShadowRefreshSlices;
 	const uint32 Slice = SliceTick++ % Slices;
 	// The effective season changes before the first leaf falls on ease-in. Follow the material
-	// weight instead. Refresh one slice of cached casters per tick -- crowns and seasonal ground
-	// cover such as the winter fern's opacity mask -- while it eases and for one sweep after it
-	// settles (#8049), since the MPC alone does not invalidate virtual shadow pages.
+	// weight instead. Refresh cached casters -- crowns and seasonal ground cover such as the winter
+	// fern's opacity mask -- one slice a tick in sweeps while it eases and for one sweep after it
+	// settles (#8049, FSeasonShadowRefresh), since the MPC alone does not invalidate virtual shadow pages.
 	// Winter and Spring ease through zero. Opposite signs make a direct snap
 	// from one to the other visible even when both are at full strength.
 	const float SeasonPhase = Season ? Season->GetWinterWeight() - Season->GetSpringWeight() : 0.0f;
@@ -108,7 +115,7 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		if ((bInSlice || bRestore) && !It.Value().LeafyTree.IsNone())
 		{
-			UpdateTree(*Mesh, It.Value(), SeasonPhase >= 0.95f, false);
+			UpdateTree(*Mesh, It.Value(), ShouldUseBareTree(SeasonPhase), false);
 		}
 		if (bRefreshShadows && bInSlice &&
 			Mesh->CastShadow && Mesh->bCastDynamicShadow)
@@ -238,7 +245,7 @@ void UAcVegetationWindDomain::BindWinterTree(UStaticMeshComponent& Mesh, float S
 	}
 	Entry->LeafyTree = Tree->GetFName();
 	LeafyTrees.Add(Entry->LeafyTree, Tree);
-	UpdateTree(Mesh, *Entry, Season && Season->GetWinterWeight() >= 0.95f, true);
+	UpdateTree(Mesh, *Entry, Season && ShouldUseBareTree(Season->GetWinterWeight()), true);
 }
 
 void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBare, bool bStaging)
@@ -327,18 +334,21 @@ bool AcVegetationWind::FSeasonShadowRefresh::Advance(float Weight)
 {
 	const bool bChanged = Weight != LastWeight;
 	LastWeight = Weight;
-	if (bChanged)
+	// Settling (or snapping) at an endpoint always (re)starts a full sweep. Otherwise a sweep starts once the weight
+	// stands a step from where the last one began, checked whenever none runs (a weight that moved during a sweep and
+	// then holds still gets its catch-up sweep), never cutting a running sweep short.
+	const bool bEndpoint = bChanged && (Weight == 0.0f || FMath::Abs(Weight) == 1.0f);
+	if (bEndpoint || (SweepTicksLeft == 0 && FMath::Abs(Weight - SweepWeight) >= ShadowRefreshStep))
 	{
-		// Settling (or snapping) at an endpoint starts one full sweep; easing on again ends any sweep, since the ease
-		// refreshes a slice every tick itself.
-		SettleTicksLeft = Weight == 0.0f || FMath::Abs(Weight) == 1.0f ? ShadowRefreshSlices : 0;
+		SweepWeight = Weight;
+		SweepTicksLeft = ShadowRefreshSlices;
 	}
-	if (SettleTicksLeft > 0)
+	if (SweepTicksLeft > 0)
 	{
-		--SettleTicksLeft;
+		--SweepTicksLeft;
 		return true;
 	}
-	return bChanged;
+	return false;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -349,6 +359,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterTreeRootsTest, "Mattekar.Seasons.Winte
 
 bool FAcWinterTreeRootsTest::RunTest(const FString&)
 {
+	TestFalse(TEXT("Late sprays still fall at the former swap point"), ShouldUseBareTree(0.95f));
+	TestFalse(TEXT("Partial Winter needs the card mask in either direction"), ShouldUseBareTree(0.9999f));
+	TestTrue(TEXT("Settled Winter can use reduced wood"), ShouldUseBareTree(1.0f));
+
 	UStaticMeshComponent* Single = NewObject<UStaticMeshComponent>();
 	TestFalse(TEXT("Dry placement stays leafy"), HasWinterRoots(*Single, 0.0f));
 	TestFalse(TEXT("Light frost keeps some leaves"), HasWinterRoots(*Single, 0.15f));

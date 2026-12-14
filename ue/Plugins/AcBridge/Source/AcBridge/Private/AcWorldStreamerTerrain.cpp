@@ -42,6 +42,7 @@
 
 #include "AcBridgeLog.h"
 #include "Util/AcSpringAridity.h"
+#include "Util/AcAutumnGround.h"
 #include "Util/AcWinterShelter.h"
 
 using AcUtil::AcToUe;            // AC meters -> UE centimeters (Util/AcFrameMath.h)
@@ -105,6 +106,13 @@ bool UAcWorldStreamer::SampleTerrainWord(
 	const int32 Y = FMath::Clamp(FMath::RoundToInt(AcLocalOrigin.Y / CellSize), 0, Dimension - 1);
 	OutWord = T->Terrain[X * Dimension + Y];
 	return true;
+}
+
+float UAcWorldStreamer::SampleAutumnWoodland(uint32 LandblockWord, const FVector& AcLocalOrigin) const
+{
+	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);
+	return Terrain ? AcAutumnGround::WoodlandAt(Terrain->Terrain,
+		FVector2D(AcLocalOrigin.X, AcLocalOrigin.Y) / AcSpringAridity::BlockMeters) : 0.0f;
 }
 
 float UAcWorldStreamer::SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const
@@ -891,6 +899,13 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 				}
 			}
 			BindTownWear(MID, LandblockWord);
+			MID->SetVectorParameterValue(TEXT("AutumnOpen"), AcAutumnGround::OpenCorners(LbX, LbY));
+			if (const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord))
+			{
+				MID->SetVectorParameterValue(TEXT("WoodlandWest"), AcAutumnGround::WoodlandColumns(Terrain->Terrain, 0));
+				MID->SetVectorParameterValue(TEXT("WoodlandCenter"), AcAutumnGround::WoodlandColumns(Terrain->Terrain, 3));
+				MID->SetVectorParameterValue(TEXT("WoodlandEast"), AcAutumnGround::WoodlandColumns(Terrain->Terrain, 6));
+			}
 			// #8111: the block's Spring aridity corners (SW, SE, NW, NE), which the splat reads bilinearly.
 			const double AridM = AcSpringAridity::BlockMeters;
 			MID->SetVectorParameterValue(TEXT("SpringArid"), FLinearColor(

@@ -1,5 +1,7 @@
 #include "AcFeedback.h"
 
+#include "MattekarRenditionSubsystem.h"
+
 #include "Algo/Reverse.h"
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
@@ -794,6 +796,15 @@ TArray<uint8> AcFeedback::BuildEnvelope(const FReport& Report, const FString& Ev
 	{
 		Contexts->SetObjectField(TEXT("gpu"), Gpu);
 	}
+	if (!Report.Presentation.IsEmpty())
+	{
+		const TSharedRef<FJsonObject> Presentation = MakeShared<FJsonObject>();
+		for (const TPair<FString, FString>& Field : Report.Presentation)
+		{
+			Presentation->SetStringField(Field.Key, Field.Value);
+		}
+		Contexts->SetObjectField(TEXT("presentation"), Presentation);
+	}
 	Event->SetObjectField(TEXT("contexts"), Contexts);
 
 	TArray<uint8> Out;
@@ -942,5 +953,82 @@ FString AcFeedback::BuildIssueUrl(const FString& NewIssueUrl, const FReport& Rep
 			return Url;
 		}
 		Length = FMath::Max(0, FMath::Min(Length - 50, Length * 9 / 10));
+	}
+}
+
+static const TCHAR* PresentationFamilyName(const EMattekarRenditionFamily Family)
+{
+	switch (Family)
+	{
+	case EMattekarRenditionFamily::WorldArt: return TEXT("world_art");
+	case EMattekarRenditionFamily::Characters: return TEXT("characters");
+	case EMattekarRenditionFamily::Animation: return TEXT("animation");
+	case EMattekarRenditionFamily::Effects: return TEXT("effects");
+	case EMattekarRenditionFamily::InterfaceArt: return TEXT("interface_art");
+	case EMattekarRenditionFamily::AudioSources: return TEXT("audio_sources");
+	case EMattekarRenditionFamily::Environment: return TEXT("environment");
+	case EMattekarRenditionFamily::Water: return TEXT("water");
+	}
+	return TEXT("unknown");
+}
+
+static const TCHAR* PresentationChoiceName(const EMattekarRenditionChoiceV1 Choice)
+{
+	switch (Choice)
+	{
+	case EMattekarRenditionChoiceV1::Classic: return TEXT("classic");
+	case EMattekarRenditionChoiceV1::Restored: return TEXT("restored");
+	case EMattekarRenditionChoiceV1::Remastered: return TEXT("remastered");
+	}
+	return TEXT("unknown");
+}
+
+static const TCHAR* PresentationStateName(const EMattekarRenditionTransitionState State)
+{
+	switch (State)
+	{
+	case EMattekarRenditionTransitionState::Idle: return TEXT("idle");
+	case EMattekarRenditionTransitionState::Preparing: return TEXT("preparing");
+	case EMattekarRenditionTransitionState::WaitingForAbort: return TEXT("waiting_for_abort");
+	case EMattekarRenditionTransitionState::ReadyToCommit: return TEXT("ready_to_commit");
+	case EMattekarRenditionTransitionState::Committed: return TEXT("committed");
+	case EMattekarRenditionTransitionState::RetainedPreviousGeneration: return TEXT("retained_previous_generation");
+	case EMattekarRenditionTransitionState::AbortUnresponsive: return TEXT("abort_unresponsive");
+	case EMattekarRenditionTransitionState::OwnerBlocked: return TEXT("owner_blocked");
+	}
+	return TEXT("unknown");
+}
+
+void AcFeedback::AddPresentation(const FMattekarRenditionStatusSnapshot& Status, const TOptional<bool> bCreaturesRemastered,
+	FReport& Report)
+{
+	// Settled as the creature replacements read it (AcCreaturePilotRemastered): no transition under way.
+	const bool bSettled = (Status.State == EMattekarRenditionTransitionState::Idle ||
+		Status.State == EMattekarRenditionTransitionState::Committed) && Status.RequestedGeneration == Status.CommittedGeneration;
+	Report.Tags.Emplace(TEXT("pres.state"), bSettled ? TEXT("settled") : PresentationStateName(Status.State));
+	for (const FMattekarRenditionFamilyStatus& Family : Status.Families)
+	{
+		const FString Name = PresentationFamilyName(Family.Family);
+		Report.Tags.Emplace(TEXT("pres.") + Name, PresentationChoiceName(Family.Requested));
+		Report.Presentation.Emplace(Name + TEXT(".requested"), PresentationChoiceName(Family.Requested));
+		Report.Presentation.Emplace(Name + TEXT(".effective"), PresentationChoiceName(Family.Effective));
+		if (!Family.FallbackReason.IsNone())
+		{
+			Report.Presentation.Emplace(Name + TEXT(".fallback"), Family.FallbackReason.ToString());
+		}
+	}
+	if (bCreaturesRemastered.IsSet())
+	{
+		const TCHAR* Creatures = bCreaturesRemastered.GetValue() ? TEXT("remastered") : TEXT("local");
+		Report.Tags.Emplace(TEXT("pres.creatures"), Creatures);
+		Report.Presentation.Emplace(TEXT("creatures"), Creatures);
+	}
+	Report.Presentation.Emplace(TEXT("state"), PresentationStateName(Status.State));
+	Report.Presentation.Emplace(TEXT("requested_generation"), LexToString(Status.RequestedGeneration));
+	Report.Presentation.Emplace(TEXT("committed_generation"), LexToString(Status.CommittedGeneration));
+	if (!Status.FailureReason.IsEmpty())
+	{
+		// Only that it failed: the reason is free text that can name a local path, and the log carries it.
+		Report.Presentation.Emplace(TEXT("failed"), TEXT("true"));
 	}
 }

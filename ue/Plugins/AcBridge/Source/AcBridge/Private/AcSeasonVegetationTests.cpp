@@ -126,6 +126,15 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 		TestTrue(TEXT("ground flowers use the rosette mask"), AcSeasonVegetation::IsGroundFlower(Flower));
 		TestFalse(TEXT("flowers cannot release canopy shelter"), AcBareCrownShelter::HasBareWinterCrown(Flower));
 	}
+	for (const uint32 Wetland : {0x020003EDu, 0x020003EEu, 0x020003EFu, 0x02000A38u, 0x020012FCu, 0x020012FDu})
+	{
+		TestTrue(FString::Printf(TEXT("%08X is a dusted wetland tree"), Wetland),
+			AcSeasonVegetation::IsDustedWetlandTree(Wetland));
+		TestFalse(FString::Printf(TEXT("%08X does not swap to a bare crown"), Wetland),
+			AcSeasonVegetation::IsWinterBroadleaf(Wetland));
+		TestTrue(FString::Printf(TEXT("%08X still reads winter root cover"), Wetland),
+			AcSeasonVegetation::IsWinterResponsiveScenery(Wetland));
+	}
 	TestFalse(TEXT("a flowering bush keeps its branches"), AcSeasonVegetation::IsGroundFlower(0x020007A4));
 	TestFalse(TEXT("a snow-laden fir keeps its authored snow"),
 		AcSeasonVegetation::IsWinterResponsiveScenery(0x020003A4));

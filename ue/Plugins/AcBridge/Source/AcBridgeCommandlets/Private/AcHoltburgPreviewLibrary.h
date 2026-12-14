@@ -82,7 +82,7 @@ public:
 	/** Derive a lighter, leafless render mesh from the existing tree's wood. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Import")
 	static class UStaticMesh* BuildBareTree(class UStaticMesh* Source, int32 Level, bool bUvLeaves,
-		bool bLeafSection, float Thickening);
+		bool bLeafSection, float Thickening, float AttachmentToleranceCm = 8.0f);
 
 	/** Save the apple's fitted crown with its authored LOD chain and petal release points. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Preview")

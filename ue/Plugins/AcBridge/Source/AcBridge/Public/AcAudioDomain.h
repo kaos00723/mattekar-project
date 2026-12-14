@@ -65,6 +65,7 @@ class UAcSurfAudio;
 class UAcFreshwaterAudio;
 class UAcWadingAudio;
 class UAcWinterAudio;
+class UAcSpringDawnAudio;
 namespace AcWindGust { struct FState; }
 class UAcSeasonDomain;
 class UAcWaterDomain;
@@ -625,11 +626,12 @@ private:
 
 	// Player motion through water on the World bus, independent of shoreline ambience.
 	UPROPERTY(Transient) TObjectPtr<UAcWadingAudio> WadingAudio = nullptr;
-	// Winter (ADR 0062, #7941): snow crunch on the World bus, and a winter bed that owns the ambience on Winter
+	// Seasonal footsteps on the World bus, and a winter bed that owns the ambience on Winter
 	// ground (the region's terrain ambience is mode-scoped away while it plays).
 	UPROPERTY(Transient) TObjectPtr<UAcWinterAudio> WinterAudio = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcSpringDawnAudio> SpringDawnAudio = nullptr;
 	bool bWinterBedOwnsAmbience = false;
-	void UpdateWinterAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind);
+	void UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind);
 	void UpdateExteriorAudio(const FAcFrameContextV2& Ctx);
 	void StopExteriorAudio();
 

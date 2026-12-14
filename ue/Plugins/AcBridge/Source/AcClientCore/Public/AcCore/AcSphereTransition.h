@@ -156,6 +156,8 @@ namespace AcCore
 		void AddInteriorCell(FDatEnvCell Cell);
 		void AddOutdoorRestriction(uint32_t CellId, uint32_t MarkerId);
 		bool IsEnclosedCell(uint32_t CellId) const;
+		// The cells a resident enclosed cell sees (its stab list), or null for any other cell.
+		const std::vector<uint16_t>* FindEnclosedVisibleCells(uint32_t CellId) const;
 		bool IsInteriorCellVisibleFrom(uint32_t ViewerCellId, uint32_t SourceCellId) const;
 		// Register resolved entrances in the order of the building's portal slots.
 		void AddBuildingEntrance(uint32_t OutdoorCellId, uint32_t InteriorCellId);

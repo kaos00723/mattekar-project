@@ -28,7 +28,7 @@ class UStaticMeshComponent;
  * A hosted row (#7982) dresses a live retail placement in place: its piece hangs at a mount point in the host's
  * frame, stands only while that host is streamed and drawn (and the named remastered part of it, where the row
  * names one), and comes down with it, so a missing or unloaded host leaves nothing floating. Its light follows the
- * eased Winter weight. Spring rows are hosted and unlit. Each piece stands from the middle of its season's
+ * eased Winter weight. Spring and Autumn rows are hosted and unlit. Each piece stands from the middle of its season's
  * ease. It never collides and nothing picks it.
  */
 UCLASS()

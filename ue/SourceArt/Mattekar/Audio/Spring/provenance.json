@@ -1,0 +1,131 @@
+{
+  "sources": [
+    {
+      "file": "151772.mp3",
+      "id": 151772,
+      "url": "https://cdn.freesound.org/previews/151/151772_505412-hq.mp3",
+      "sha256": "0eb078221048e27f55e6523e97f164edc99854ef8f618ac6ca04f1ebc1b58261",
+      "bytes": 7211520,
+      "retrieved": "2026-12-13",
+      "page": "https://freesound.org/people/holkham/sounds/151772/",
+      "author": "holkham",
+      "title": "song thrush",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-13",
+      "format": "Freesound HQ MP3 preview"
+    },
+    {
+      "file": "725328.mp3",
+      "id": 725328,
+      "url": "https://cdn.freesound.org/previews/725/725328_14889307-hq.mp3",
+      "sha256": "46dbc3e9fac2a81efe284c7b156f8a9a27f5c5f3f4b941296e568c5c9f5990f5",
+      "bytes": 1439103,
+      "retrieved": "2026-12-13",
+      "page": "https://freesound.org/people/Sacha.Julien/sounds/725328/",
+      "author": "Sacha.Julien",
+      "title": "Common Chaffinch (Fringilla coelebs) song",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-13",
+      "format": "Freesound HQ MP3 preview"
+    },
+    {
+      "file": "blackbird.flac",
+      "page": "https://commons.wikimedia.org/wiki/File:Common_blackbird_singing_denoised.flac",
+      "author": "tinga",
+      "title": "Common blackbird singing denoised",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_verified": "2026-12-13",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/6/6b/Common_blackbird_singing_denoised.flac",
+      "sha256": "0ae0d232c38d06511e15536b8444004f2063c6e79c8b8f44526558399f8e0d4f",
+      "bytes": 318784,
+      "retrieved": "2026-12-13"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "dawn_01.wav",
+      "calls": [
+        {
+          "source": "151772.mp3",
+          "offset": 0,
+          "start": 0.17,
+          "end": 2.47,
+          "pan": -0.48,
+          "peak_db": -9,
+          "filters": "highpass=f=950,highpass=f=950,lowpass=f=6900"
+        },
+        {
+          "source": "725328.mp3",
+          "offset": 2.88,
+          "start": 0.41,
+          "end": 3.22,
+          "pan": 0.59,
+          "peak_db": -10,
+          "filters": "highpass=f=1750,highpass=f=1750,lowpass=f=6700"
+        }
+      ],
+      "sha256": "ad00e2eae68508acaafdf076cab55dc12f336b9acec834992a90dff6b053dce5"
+    },
+    {
+      "file": "dawn_02.wav",
+      "calls": [
+        {
+          "source": "151772.mp3",
+          "offset": 0,
+          "start": 9.55,
+          "end": 11.92,
+          "pan": -0.45,
+          "peak_db": -12,
+          "filters": "highpass=f=950,highpass=f=950,lowpass=f=6600"
+        },
+        {
+          "source": "blackbird.flac",
+          "offset": 2.48,
+          "start": 0,
+          "end": 4.15,
+          "pan": 0.15,
+          "peak_db": -8,
+          "filters": "highpass=f=800,highpass=f=800,lowpass=f=7000"
+        },
+        {
+          "source": "151772.mp3",
+          "offset": 5.99,
+          "start": 33.75,
+          "end": 35.34,
+          "pan": -0.61,
+          "peak_db": -14,
+          "filters": "highpass=f=1200,highpass=f=1200,lowpass=f=6300"
+        }
+      ],
+      "sha256": "665dda3d387353a6a9d31c234e54f6dcaf0a17762175c124fb99594203d5ae8c"
+    },
+    {
+      "file": "dawn_03.wav",
+      "calls": [
+        {
+          "source": "725328.mp3",
+          "offset": 0,
+          "start": 10.79,
+          "end": 13.48,
+          "pan": 0.61,
+          "peak_db": -13,
+          "filters": "highpass=f=1550,highpass=f=1550,lowpass=f=6400"
+        },
+        {
+          "source": "151772.mp3",
+          "offset": 3.5,
+          "start": 35.9,
+          "end": 40.25,
+          "pan": -0.5,
+          "peak_db": -10,
+          "filters": "highpass=f=900,highpass=f=900,lowpass=f=6900"
+        }
+      ],
+      "sha256": "814996927d26c8fdc36546b1c3cf85146f97ab1efb1b08211eadf2d37d8ce1e8"
+    }
+  ],
+  "process": "FFmpeg EQ and mono decode, DC removal, 105/280 ms fades, pan and early reflections, stereo PCM16 at 32 kHz"
+}

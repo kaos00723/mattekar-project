@@ -7668,6 +7668,15 @@
         "/Game/Mattekar/RuntimeContent/SurfaceTiers/MI_RuntimeContentSurfaceDissolveFront_SurfaceHigh.MI_RuntimeContentSurfaceDissolveFront_SurfaceHigh",
         "/Game/Mattekar/RuntimeContent/SurfaceTiers/MI_RuntimeContentSurfaceDissolveFront_SurfaceUltra.MI_RuntimeContentSurfaceDissolveFront_SurfaceUltra"
       ]
+    },
+    {
+      "source": "/Game/Mattekar/RuntimeContent/Seasons/M_AutumnLeaves.M_AutumnLeaves",
+      "variants": [
+        "/Game/Mattekar/RuntimeContent/Seasons/SurfaceTiers/MI_AutumnLeaves_SurfaceOff.MI_AutumnLeaves_SurfaceOff",
+        "/Game/Mattekar/RuntimeContent/Seasons/SurfaceTiers/MI_AutumnLeaves_SurfaceLow.MI_AutumnLeaves_SurfaceLow",
+        "/Game/Mattekar/RuntimeContent/Seasons/SurfaceTiers/MI_AutumnLeaves_SurfaceHigh.MI_AutumnLeaves_SurfaceHigh",
+        "/Game/Mattekar/RuntimeContent/Seasons/SurfaceTiers/MI_AutumnLeaves_SurfaceUltra.MI_AutumnLeaves_SurfaceUltra"
+      ]
     }
   ]
 }

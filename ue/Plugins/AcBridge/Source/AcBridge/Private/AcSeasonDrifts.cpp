@@ -1,7 +1,9 @@
-#include "AcWinterDrifts.h"
+#include "AcSeasonDrifts.h"
 
 #include "AcSeasonAssets.h"
+#include "AcSeasonTypes.h"
 #include "AcAssetLibrary.h"
+#include "AcAutumnLeafMesh.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcHoltburgDetailMesh.h"
@@ -26,9 +28,10 @@
 #include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcTerrainMath.h"
 
-struct FAcWinterDriftResult
+struct FAcSeasonDriftResult
 {
 	AcHoltburgDetailMesh::FRenderData RenderData;
+	TArray<AcAutumnLeafMesh::FContact> LeafContacts;
 	int32 Triangles = 0;
 };
 
@@ -36,10 +39,14 @@ static constexpr int32 DriftTriangleBudget = 96000;
 static constexpr double DriftRadius = 6600.0;
 static constexpr double DriftRetainRadius = 8000.0;
 
-void UAcWinterDrifts::RegisterFixture(AActor& Fixture)
+void UAcSeasonDrifts::RegisterFixture(AActor& Fixture)
 {
 	Fixtures.RemoveAllSwap([](const TWeakObjectPtr<AActor>& Item) { return !Item.IsValid(); });
 	Fixtures.AddUnique(&Fixture);
+	if (bAutumn)
+	{
+		return;
+	}
 	// A mirrored well can arrive after the surrounding land cell is already built.
 	// Refresh just its neighbours, including any pending requests.
 	for (auto It = Cells.CreateIterator(); It; ++It)
@@ -64,7 +71,7 @@ void UAcWinterDrifts::RegisterFixture(AActor& Fixture)
 	}
 }
 
-void UAcWinterDrifts::Reset()
+void UAcSeasonDrifts::Reset()
 {
 	for (const TPair<FIntPoint, FCell>& Pair : Cells)
 	{
@@ -82,17 +89,22 @@ static uint32 DriftBlock(FIntPoint Key)
 	return static_cast<uint32>((Key.X / 8) << 8 | (Key.Y / 8));
 }
 
-void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bool bWinter)
+void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EAcSeason Season)
 {
-	const bool bHigh = Streamer.Assets && Streamer.Assets->GetSurfaceShaderTier() >= 2;
+	const bool bWinter = Season == EAcSeason::Winter;
+	const bool bLeaves = Season == EAcSeason::Autumn;
+	// Only snow changes shape with the surface tier. Leaves keep their
+	// geometry and the resident material refresh swaps their weather variant.
+	const bool bNeedsRelief = bWinter && Streamer.Assets && Streamer.Assets->GetSurfaceShaderTier() >= 2;
 	const float TrafficWear = AcWorldStreamerTurf::TrafficWear();
-	if (!bWinter || bHigh != bRelief || TrafficWear != WearStrength)
+	if ((!bWinter && !bLeaves) || bLeaves != bAutumn || bNeedsRelief != bRelief || TrafficWear != WearStrength)
 	{
 		Reset();
-		bRelief = bHigh;
+		bAutumn = bLeaves;
+		bRelief = bNeedsRelief;
 		WearStrength = TrafficWear;
 	}
-	if (!bWinter || !Streamer.Subsystem)
+	if ((!bWinter && !bAutumn) || !Streamer.Subsystem)
 	{
 		return;
 	}
@@ -101,7 +113,19 @@ void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bo
 	{
 		return;
 	}
-	if (!bTriedMaterial)
+	if (bAutumn && !Leaves)
+	{
+		const FSoftObjectPath Path(AcSeasonAssets::AutumnLeaves);
+		if (!LeafLoad.IsRequested())
+		{
+			LeafLoad.Request({Path});
+		}
+		if (LeafLoad.IsComplete())
+		{
+			Leaves = Cast<UMaterialInterface>(Path.ResolveObject());
+		}
+	}
+	if (bWinter && !bTriedMaterial)
 	{
 		bTriedMaterial = true;
 		if (UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterDriftMaterial))
@@ -109,13 +133,13 @@ void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bo
 			Material = UMaterialInstanceDynamic::Create(Master, this);
 		}
 	}
-	if (!Material)
+	if ((bWinter && !Material) || (bAutumn && !Leaves))
 	{
 		return;
 	}
 	// All patches share a single window. SetSnowAccumulationBuffer updates terrain
 	// components as the targets swap. Seed the first patch after a gap as well.
-	if (Triangles == 0)
+	if (bWinter && Triangles == 0)
 	{
 		if (Streamer.SnowAccumulationTexture)
 		{
@@ -132,11 +156,14 @@ void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bo
 	{
 		return (FVector2D((Key.X + 0.5) * Size, (Key.Y + 0.5) * Size) - Position).SizeSquared();
 	};
+	const bool bCheckSources = bAutumn && ResidencyRevision != Streamer.GetResidencyRevision();
+	ResidencyRevision = Streamer.GetResidencyRevision();
 	for (auto It = Cells.CreateIterator(); It; ++It)
 	{
 		const FCell& Cell = It.Value();
 		if (!Cell.Terrain.IsValid() || Streamer.TerrainActors.FindRef(DriftBlock(It.Key())) != Cell.Terrain ||
-			DistanceSquared(It.Key()) > FMath::Square(DriftRetainRadius))
+			(bCheckSources && Cell.LeafSources != LeafSourceMask(Streamer, It.Key())) ||
+			DistanceSquared(It.Key()) > FMath::Square(bAutumn ? 5900.0 : DriftRetainRadius))
 		{
 			if (UStaticMeshComponent* Mesh = Cell.Mesh.Get())
 			{
@@ -151,7 +178,8 @@ void UAcWinterDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, bo
 		return;
 	}
 	const FIntPoint Center(FMath::FloorToInt(Position.X / Size), FMath::FloorToInt(Position.Y / Size));
-	double Nearest = FMath::Square(DriftRadius);
+	// The last leaves fade at 32 m. Include the cell half-diagonal.
+	double Nearest = FMath::Square(bAutumn ? 5000.0 : DriftRadius);
 	FIntPoint Best = FIntPoint::ZeroValue;
 	AActor* Terrain = nullptr;
 	for (int32 X = Center.X - 3; X <= Center.X + 3; ++X)
@@ -293,12 +321,16 @@ static void GatherDriftFootprint(AcWinterDriftMesh::FPatch& Patch, const FVector
 	}
 }
 
-void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, AActor& Terrain)
+void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, AActor& Terrain)
 {
 	using namespace AcWinterDriftMesh;
 	FCell& Cell = Cells.Add(Key);
 	Cell.Terrain = &Terrain;
 	Cell.Request = NextRequest++;
+	if (bAutumn)
+	{
+		Cell.LeafSources = LeafSourceMask(Streamer, Key);
+	}
 	FPatch Patch;
 	const int32 X = Key.X % 8;
 	const int32 Y = Key.Y % 8;
@@ -319,6 +351,14 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 		FMath::Abs(Patch.Heights[2] - Patch.Heights[1]));
 	if (Rise > 0.65f * CellCm)
 	{
+		return;
+	}
+	if (bAutumn)
+	{
+		if (!Streamer.IsWinterClimateProtected(Word))
+		{
+			StartLeaves(Streamer, Key, Word, Origin, Patch);
+		}
 		return;
 	}
 	// Sample the same terrain control grid used for surface weather (roads,
@@ -402,10 +442,8 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 
 	const TSharedPtr<const FAcTerrainGroundCoverage> Ground = Streamer.FindTerrainGround(Word);
 	const TSharedPtr<const FAcTownWearArtifact> Wear = Streamer.GetTownWear();
-	++InFlight;
-	TWeakObjectPtr<UAcWinterDrifts> WeakThis(this);
-	Async(EAsyncExecution::ThreadPool, [WeakThis, Key, Request = Cell.Request, Patch = MoveTemp(Patch),
-		Ground, Offset, Wear, Word, Strength = WearStrength]() mutable
+	Dispatch(Key, [Patch = MoveTemp(Patch), Ground, Offset, Wear, Word, Strength = WearStrength]
+		(FProcMeshSection& Section, TArray<AcAutumnLeafMesh::FContact>&) mutable
 	{
 		// The 1.5 m weather grid can skip an entire doorway spur. Sample the
 		// immutable town map at drift vertices on the worker, alongside cuts.
@@ -435,9 +473,20 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 				}
 			}
 		}
-		TSharedRef<FAcWinterDriftResult> Result = MakeShared<FAcWinterDriftResult>();
-		FProcMeshSection Section;
 		Build(Patch, Section);
+	});
+}
+
+void UAcSeasonDrifts::Dispatch(FIntPoint Key, FBuilder BuildSection)
+{
+	++InFlight;
+	TWeakObjectPtr<UAcSeasonDrifts> WeakThis(this);
+	Async(EAsyncExecution::ThreadPool, [WeakThis, Key, Request = Cells.FindChecked(Key).Request,
+		BuildSection = MoveTemp(BuildSection)]() mutable
+	{
+		TSharedRef<FAcSeasonDriftResult> Result = MakeShared<FAcSeasonDriftResult>();
+		FProcMeshSection Section;
+		BuildSection(Section, Result->LeafContacts);
 		Result->Triangles = Section.ProcIndexBuffer.Num() / 3;
 		FMeshDescription Description;
 		if (Result->Triangles && AcHoltburgDetailMesh::BuildDescription(MakeArrayView(&Section, 1), Description))
@@ -446,7 +495,7 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 		}
 		AsyncTask(ENamedThreads::GameThread, [WeakThis, Key, Request, Result]()
 		{
-			if (UAcWinterDrifts* Drifts = WeakThis.Get())
+			if (UAcSeasonDrifts* Drifts = WeakThis.Get())
 			{
 				Drifts->Finish(Key, Request, *Result);
 			}
@@ -454,12 +503,13 @@ void UAcWinterDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 	});
 }
 
-void UAcWinterDrifts::Finish(FIntPoint Key, uint64 Request, FAcWinterDriftResult& Result)
+void UAcSeasonDrifts::Finish(FIntPoint Key, uint64 Request, FAcSeasonDriftResult& Result)
 {
 	--InFlight;
 	FCell* Cell = Cells.Find(Key);
 	// A worker may finish after a toggle, teleport or terrain replacement.
-	if (!Cell || Cell->Request != Request || !Result.RenderData.IsValid() || !Material ||
+	UMaterialInterface* Surface = bAutumn ? Leaves.Get() : Material.Get();
+	if (!Cell || Cell->Request != Request || !Result.RenderData.IsValid() || !Surface ||
 		Triangles + Result.Triangles > DriftTriangleBudget)
 	{
 		return;
@@ -470,7 +520,7 @@ void UAcWinterDrifts::Finish(FIntPoint Key, uint64 Request, FAcWinterDriftResult
 	{
 		return;
 	}
-	UStaticMesh* Mesh = AcHoltburgDetailMesh::Create(this, MoveTemp(Result.RenderData), {Material.Get()}, false);
+	UStaticMesh* Mesh = AcHoltburgDetailMesh::Create(this, MoveTemp(Result.RenderData), {Surface}, false);
 	if (!Mesh)
 	{
 		return;
@@ -487,14 +537,22 @@ void UAcWinterDrifts::Finish(FIntPoint Key, uint64 Request, FAcWinterDriftResult
 	Component->SetCanEverAffectNavigation(false);
 	Component->SetAffectDistanceFieldLighting(false);
 	Component->SetAffectDynamicIndirectLighting(false);
-	Component->ComponentTags.Add(TEXT("MattekarWinterDrift"));
+	Component->ComponentTags.Add(bAutumn ? AcAutumnLeafMesh::ComponentTag : FName(TEXT("MattekarWinterDrift")));
 	AcUtil::OptOutOfCameraCollision(*Component);
 	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(0, Material);
+	Component->SetMaterial(0, Surface);
+	if (bAutumn)
+	{
+		if (UAcWorldStreamer* Streamer = GetTypedOuter<UAcWorldStreamer>())
+		{
+			Streamer->ApplySurfaceWeatherMaterials(Component, DriftBlock(Key));
+		}
+	}
 	Component->RegisterComponent();
 	Cell->Mesh = Component;
+	Cell->LeafContacts = MoveTemp(Result.LeafContacts);
 	Cell->Triangles = Result.Triangles;
 	Triangles += Result.Triangles;
-	UE_LOG(LogAcWorldStream, Verbose, TEXT("Winter drifts: cell %d,%d added %d triangles, %d resident, relief=%d"),
-		Key.X, Key.Y, Result.Triangles, Triangles, bRelief);
+	UE_LOG(LogAcWorldStream, Verbose, TEXT("%s drifts: cell %d,%d added %d triangles, %d resident, relief=%d"),
+		bAutumn ? TEXT("Autumn") : TEXT("Winter"), Key.X, Key.Y, Result.Triangles, Triangles, bRelief);
 }

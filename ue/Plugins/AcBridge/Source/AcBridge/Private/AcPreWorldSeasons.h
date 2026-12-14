@@ -21,16 +21,13 @@ namespace AcPreWorldSeasons
 		bool bSeasonsAvailable = false;
 		/** Original View is presenting: seasons never show there, so there is nothing to adjust. */
 		bool bOriginalView = false;
-		/** The notice has been shown once to this player (MattekarUser.ini). */
+		/** The notice has been answered once by this player (MattekarUser.ini). */
 		bool bSeen = false;
 		/** This screen has the notice up already: it stays until the player answers it. */
 		bool bShowing = false;
 		/** A player's game, not the editor or an unattended run (the first-run prompts' rule). */
 		bool bAutoShowAllowed = false;
-		/**
-		 * No settings draft is open: recording saves the live settings object, which holds a draft's previews, so a
-		 * first showing waits for the draft to settle (as the theme hint does).
-		 */
+		/** No settings draft is open: first showing waits for a draft to settle (as the first-run prompts do). */
 		bool bSettingsIdle = false;
 		/** ac.Seasons.Notice. */
 		int32 Override = -1;
@@ -38,8 +35,26 @@ namespace AcPreWorldSeasons
 
 	/** Whether the notice shows now. */
 	bool ShouldShowNotice(const FNoticeGate& Gate);
-	/** Whether showing the notice now records it as seen (never for a forced one). */
-	bool ShouldRecordNotice(const FNoticeGate& Gate);
+
+	/** Inputs for deciding whether answering the notice ("Got it" or "Season options") records it as seen. */
+	struct FNoticeAnswerGate
+	{
+		/** This screen had the notice up when the player answered it. */
+		bool bShowing = false;
+		/** The notice has already been recorded as seen (MattekarUser.ini). */
+		bool bSeen = false;
+		/** A player's game, not the editor or an unattended run (the first-run prompts' rule). */
+		bool bAutoShowAllowed = false;
+		/**
+		 * No settings draft is open: recording saves the live settings object, which holds a draft's previews.
+		 */
+		bool bSettingsIdle = false;
+		/** ac.Seasons.Notice. */
+		int32 Override = -1;
+	};
+
+	/** Whether answering the notice now records it as seen (never for a forced one, in the editor, or mid-draft). */
+	bool ShouldRecordNoticeAnswer(const FNoticeAnswerGate& Gate);
 
 	/**
 	 * The hat's socket on the emblem, for whoever paints the hat: the emblem art is square, and the hat's PNG

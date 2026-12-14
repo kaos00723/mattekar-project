@@ -1,14 +1,17 @@
 #include "AcSpringPetalDomain.h"
 
 #include "AcBridgeSubsystem.h"
+#include "AcAutumnCrown.ush"
 #include "AcPresentationFrame.h"
 #include "AcSeasonAssets.h"
 #include "AcSeasonCover.ush"
 #include "AcSeasonDomain.h"
+#include "AcWeatherDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarPlayerSettings.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcParticleWind.h"
+#include "Util/AcWindGust.h"
 
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
@@ -24,6 +27,10 @@
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Math/RandomStream.h"
 
+static TAutoConsoleVariable<int32> CVarAutumnLeafFall(
+	TEXT("ac.Seasons.LeafFall"), 1,
+	TEXT("Allow nearby Autumn broadleaves to shed in the wind. Does not affect the settled litter."));
+
 static TAutoConsoleVariable<int32> CVarSeasonsPetals(
 	TEXT("ac.Seasons.Petals"),
 	1,
@@ -35,8 +42,8 @@ static const TCHAR* const PetalMeshPath = TEXT("/Engine/BasicShapes/Sphere.Spher
 static const TCHAR* const PetalMaterialPath = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
 static constexpr double PetalMeshRadiusCm = 50.0;
 /** A petal's length, width and thickness, cm: several times life size, so the placeholder reads at gameplay distance. */
-static constexpr double PetalLengthCm = 7.0;
-static constexpr double PetalWidthCm = 5.0;
+static constexpr double PetalLengthCm = 9.5;
+static constexpr double PetalWidthCm = 6.6;
 static constexpr double PetalThicknessCm = 0.5;
 /** Points a mesh without Shoot_NN sockets sheds from. */
 static constexpr int32 FallbackShootCount = 16;
@@ -46,6 +53,7 @@ static constexpr float GroundToleranceCm = 25.0f;
 void UAcSpringPetalDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Season = Owner.GetDomain<UAcSeasonDomain>();
+	WeatherDomain = Owner.GetDomain<UAcWeatherDomain>();
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 }
 
@@ -53,8 +61,8 @@ void UAcSpringPetalDomain::Deinitialize()
 {
 	ClearBlossom();
 	DestroyRig();
-	LocalShoots.Reset();
 	Season = nullptr;
+	WeatherDomain = nullptr;
 	Streamer = nullptr;
 }
 
@@ -183,12 +191,15 @@ void UAcSpringPetalDomain::UpdateBlossom(const FAcFrameContextV2& Ctx)
 
 bool UAcSpringPetalDomain::IsEnabled(const FAcFrameContextV2& Ctx) const
 {
-	if (!Ctx.bInWorld || !Ctx.World || !Season || !Streamer || CVarSeasonsPetals.GetValueOnGameThread() == 0)
+	if (!Ctx.bInWorld || !Ctx.World || !Season || !Streamer)
 	{
 		return false;
 	}
-	// Original View and Default both read a Spring weight of exactly 0.
-	if (Season->GetEffectiveSeason() != EAcSeason::Spring || Season->GetSpringWeight() <= 0.0f)
+	// Neither weight is positive in Default or Original View.
+	const bool bSpring = Season->GetSpringWeight() > 0.0f && CVarSeasonsPetals.GetValueOnGameThread() != 0;
+	const bool bAutumn = Season->GetAutumnWeight() > 0.0f && CVarAutumnLeafFall.GetValueOnGameThread() != 0 &&
+		WeatherDomain && WeatherDomain->GetEffectiveQuality() > 0 && !Ctx.WorldPresentation().bEnclosedInteriorKnown;
+	if (!bSpring && !bAutumn)
 	{
 		return false;
 	}
@@ -220,26 +231,27 @@ void UAcSpringPetalDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 	FollowOrigin(World);
 	TArray<AcSpringPetals::FCrown> Crowns;
-	GatherCrowns(World, Camera->GetCameraLocation(), Camera->GetCameraRotation().Vector(), Crowns);
+	const FVector Wind = GatherCrowns(World, Camera->GetCameraLocation(), Camera->GetCameraRotation().Vector(), Crowns);
 	CrownCount = Crowns.Num();
 	for (const AcSpringPetals::FCrown& Crown : Crowns)
 	{
 		PeakBloom = FMath::Max(PeakBloom, Crown.Bloom);
 	}
-	Simulation.Tick(World.GetTimeSeconds(), Dt, Crowns, ReadWind(World), true,
+	Simulation.Tick(World.GetTimeSeconds(), Dt, Crowns, Wind, true,
 		[this, &World](const FVector& From, float& OutGroundZ) { return FindGround(World, From, OutGroundZ); });
 	Draw();
 }
 
 FString UAcSpringPetalDomain::DescribeStatus() const
 {
-	return FString::Printf(TEXT("petals enabled=%d crowns=%d peak_bloom=%.2f falling=%d resting=%d fitted=%d"),
-		bEnabled ? 1 : 0, CrownCount, PeakBloom, Simulation.CountFalling(), Simulation.CountResting(), Blossoms.Num());
+	return FString::Printf(TEXT("petals enabled=%d crowns=%d peak_bloom=%.2f falling=%d resting=%d fitted=%d leaves=%d"),
+		bEnabled ? 1 : 0, CrownCount, PeakBloom, Simulation.CountFalling(), Simulation.CountResting(), Blossoms.Num(),
+		LeafMesh && bEnabled ? 1 : 0);
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsPetalsStatusCommand(
 	TEXT("ac.Seasons.Petals.Status"),
-	TEXT("Print Spring's petal falls: whether they shed, the crowns shedding, the petals in the air and at rest (#8031)."),
+	TEXT("Print Spring petal or Autumn leaf counts, in the air and at rest."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
 		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
 		{
@@ -248,7 +260,7 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeasonsPetalsStatusComma
 			Output.Log(Petals ? *Petals->DescribeStatus() : TEXT("petals unavailable (no bridge world)"));
 		}));
 
-void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, const FVector& Forward,
+FVector UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, const FVector& Forward,
 	TArray<AcSpringPetals::FCrown>& OutCrowns)
 {
 	struct FCandidate
@@ -259,7 +271,28 @@ void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, co
 	TArray<FCandidate> Candidates;
 	const FVector Origin(World.OriginLocation);
 	const float SpringWeight = Season->GetSpringWeight();
-	auto Consider = [&](const UStaticMeshComponent& Component, const FTransform& Transform)
+	if (LeafMesh)
+	{
+		GatherLeafHosts(World, Camera);
+	}
+	if (LeafHosts.IsEmpty() && Blossoms.IsEmpty())
+	{
+		return FVector::ZeroVector;
+	}
+	AcWindGust::FState Field;
+	if (UMaterialParameterCollectionInstance* Collection = Weather ? World.GetParameterCollectionInstance(Weather) : nullptr)
+	{
+		FLinearColor Wind = FLinearColor::Transparent;
+		FLinearColor Phase = FLinearColor::Transparent;
+		Collection->GetVectorParameterValue(TEXT("BiomeWind"), Wind);
+		Collection->GetVectorParameterValue(TEXT("WindPhaseOffset"), Phase);
+		Collection->GetScalarParameterValue(TEXT("SnowWindBlend"), Field.SnowBlend);
+		Field.Wind = FVector2D(Wind.R, Wind.G);
+		Field.PhaseOffset = FVector2D(Phase.R, Phase.G);
+	}
+	const float LeafWeight = LeafMesh ? Season->GetAutumnWeight() *
+		(1.0f - 0.65f * FMath::Clamp(WeatherDomain->GetSurfaceRainIntensity(), 0.0f, 1.0f)) : 0.0f;
+	auto Consider = [&](const UStaticMeshComponent& Component, const FTransform& Transform, int32 Instance)
 	{
 		const FVector Location = Transform.GetLocation();
 		const double DistanceSquared = FVector::DistSquared(Location, Camera);
@@ -274,8 +307,16 @@ void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, co
 			return;
 		}
 		const FVector Absolute = Location + Origin;
-		const float Stage = AcSeasonSpringStageAtUe(static_cast<float>(Absolute.Y), static_cast<float>(Absolute.Z));
-		const float Bloom = SpringWeight * AcSeasonSpringBloom(AC_SPRING_SPECIES_APPLE, Stage);
+		constexpr double BlockSize = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
+		const int32 X = FMath::FloorToInt32(Absolute.X / BlockSize);
+		const int32 Y = FMath::FloorToInt32(-Absolute.Y / BlockSize);
+		if (X < 0 || Y < 0 || X >= AcUtil::AcExteriorLandblockCount || Y >= AcUtil::AcExteriorLandblockCount ||
+			Streamer->IsWinterClimateProtected((X << 8) | Y))
+		{
+			return;
+		}
+		const float Bloom = LeafMesh ? LeafWeight : SpringWeight * AcSeasonSpringBloom(AC_SPRING_SPECIES_APPLE,
+			AcSeasonSpringStageAtUe(static_cast<float>(Absolute.Y), static_cast<float>(Absolute.Z)));
 		if (Bloom <= 0.0f)
 		{
 			return;
@@ -283,11 +324,30 @@ void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, co
 		FCandidate& Candidate = Candidates.AddDefaulted_GetRef();
 		Candidate.DistanceSquared = DistanceSquared;
 		Candidate.Crown.Id = Component.GetUniqueID();
+		if (LeafMesh)
+		{
+			Candidate.Crown.Id = (Candidate.Crown.Id << 32) | static_cast<uint32>(Instance);
+			Candidate.Crown.LeafTurn = AcAutumnRootTurn(FMath::RoundToInt(Absolute.X * .01), FMath::RoundToInt(-Absolute.Y * .01));
+		}
 		Candidate.Crown.Bloom = Bloom;
+		const double Strength = Field.Wind.Size();
+		const FVector Air = AcWindGust::AirVelocity(Field, FVector2D(Absolute), World.GetTimeSeconds());
+		if (Strength > 0.20 && Air.Size() >= Strength * (AcWindGust::SteadyAirCmPerSecond + 0.60 * AcWindGust::GustAirCmPerSecond))
+		{
+			Candidate.Crown.Crest = Air;
+			// Front strength is 0.15 + 0.85 * U^2. The 85th percentile is 0.764.
+			// Allow a little for the previous pulse's tail, then apply the field's storm lift.
+			const float Amount = static_cast<float>(Strength);
+			const float Lift = AcWindStrongFronts(AcWindGust::SmoothStep(0.2f, 0.9f, Amount),
+				AcWindGust::StormAmount(Amount));
+			const float Peak = 0.78f + 0.11f * Lift;
+			Candidate.Crown.bStrongFront = Strength >= 0.45 &&
+				Air.Size() >= Strength * (AcWindGust::SteadyAirCmPerSecond + Peak * AcWindGust::GustAirCmPerSecond);
+		}
 		for (const AcSpringPetals::FShoot& Shoot : FindLocalShoots(*Component.GetStaticMesh()))
 		{
 			// The material opens a fan over the next six percent of bloom.
-			if (Bloom >= Shoot.Opening * .94f + .06f)
+			if (LeafMesh || Bloom >= Shoot.Opening * .94f + .06f)
 			{
 				Candidate.Crown.Shoots.Add({Transform.TransformPosition(Shoot.Location), Shoot.Phase});
 			}
@@ -299,9 +359,25 @@ void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, co
 		{
 			if (Mesh->IsVisible() && Mesh->WasRecentlyRendered(0.5f))
 			{
-				Consider(*Mesh, Mesh->GetComponentTransform());
+				Consider(*Mesh, Mesh->GetComponentTransform(), INDEX_NONE);
 			}
 		}
+	}
+	for (const FLeafHost& Host : LeafHosts)
+	{
+		const UStaticMeshComponent* Mesh = Host.Tree.Get();
+		if (!Mesh || !Mesh->IsRegistered() || !Mesh->GetStaticMesh() || !Mesh->IsVisible() ||
+			Mesh->bHiddenInGame || !Mesh->GetOwner() || Mesh->GetOwner()->IsHidden() || !Mesh->WasRecentlyRendered(0.5f))
+		{
+			continue;
+		}
+		FTransform Transform = Mesh->GetComponentTransform();
+		if (Host.Instance != INDEX_NONE && !CastChecked<UInstancedStaticMeshComponent>(Mesh)->GetInstanceTransform(
+			Host.Instance, Transform, true))
+		{
+			continue;
+		}
+		Consider(*Mesh, Transform, Host.Instance);
 	}
 	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.DistanceSquared < B.DistanceSquared; });
 	const int32 Count = FMath::Min(Candidates.Num(), AcSpringPetals::MaxCrowns);
@@ -310,6 +386,7 @@ void UAcSpringPetalDomain::GatherCrowns(UWorld& World, const FVector& Camera, co
 	{
 		OutCrowns.Add(MoveTemp(Candidates[Index].Crown));
 	}
+	return FVector(Field.Wind, 0.0) * AcUtil::AcToUe;
 }
 
 const TArray<AcSpringPetals::FShoot>& UAcSpringPetalDomain::FindLocalShoots(const UStaticMesh& Mesh)
@@ -318,7 +395,7 @@ const TArray<AcSpringPetals::FShoot>& UAcSpringPetalDomain::FindLocalShoots(cons
 	{
 		return *Found;
 	}
-	return LocalShoots.Add(&Mesh, ReadLocalShoots(Mesh));
+	return LocalShoots.Add(&Mesh, LeafMesh ? ReadLeafShoots(Mesh) : ReadLocalShoots(Mesh));
 }
 
 TArray<AcSpringPetals::FShoot> UAcSpringPetalDomain::ReadLocalShoots(const UStaticMesh& Mesh)
@@ -393,15 +470,6 @@ bool UAcSpringPetalDomain::FindGround(const UWorld& World, const FVector& From, 
 	return true;
 }
 
-FVector UAcSpringPetalDomain::ReadWind(UWorld& World) const
-{
-	FLinearColor Value = FLinearColor::Transparent;
-	UMaterialParameterCollectionInstance* Collection = Weather ? World.GetParameterCollectionInstance(Weather) : nullptr;
-	// BiomeWind is m/s at grass height.
-	return Collection && Collection->GetVectorParameterValue(TEXT("BiomeWind"), Value)
-		? FVector(Value.R, Value.G, 0.0f) * AcUtil::AcToUe : FVector::ZeroVector;
-}
-
 void UAcSpringPetalDomain::FollowOrigin(const UWorld& World)
 {
 	if (World.OriginLocation != CachedOrigin)
@@ -413,15 +481,20 @@ void UAcSpringPetalDomain::FollowOrigin(const UWorld& World)
 
 bool UAcSpringPetalDomain::EnsureRig(UWorld& World)
 {
-	if (Rig && Instances && Rig->GetWorld() == &World)
+	const bool bAutumn = Season->GetAutumnWeight() > 0.0f;
+	if (Rig && ((bAutumn && LeafMesh) || (!bAutumn && Instances)) && Rig->GetWorld() == &World)
 	{
 		return true;
 	}
-	if (bRigFailed)
+	if (bRigFailed && !bAutumn)
 	{
 		return false;
 	}
 	DestroyRig();
+	if (bAutumn)
+	{
+		return CreateLeafRig(World);
+	}
 	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, PetalMeshPath);
 	UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, PetalMaterialPath);
 	Weather = LoadObject<UMaterialParameterCollection>(nullptr, AcSeasonAssets::WeatherCollection);
@@ -457,6 +530,11 @@ bool UAcSpringPetalDomain::EnsureRig(UWorld& World)
 
 void UAcSpringPetalDomain::Draw()
 {
+	if (LeafMesh)
+	{
+		DrawLeaves();
+		return;
+	}
 	if (!Instances)
 	{
 		return;
@@ -476,13 +554,16 @@ void UAcSpringPetalDomain::Draw()
 		const FQuat Facing(FVector::UpVector, Petal.Phase);
 		const FQuat Rotation = Petal.bResting ? Facing
 			: FQuat(FVector(FMath::Cos(Petal.Phase), FMath::Sin(Petal.Phase), 0.4).GetSafeNormal(), Petal.SpinRadians) * Facing;
-		Transforms.Add(FTransform(Rotation, Petal.Location, Scale * AcSpringPetals::FSimulation::Visibility(Petal)));
+		const float Size = 1.0f + 0.10f * FMath::Cos(Petal.Phase);
+		Transforms.Add(FTransform(Rotation, Petal.Location, Scale * (Size * AcSpringPetals::FSimulation::Visibility(Petal))));
 	}
 	Instances->AddInstances(Transforms, false, true);
 }
 
 void UAcSpringPetalDomain::Clear()
 {
+	LeafHosts.Reset();
+	NextLeafSearch = 0.0;
 	const bool bDrawn = Simulation.GetPetals().Num() > 0;
 	Simulation.Reset();
 	if (bDrawn)
@@ -494,10 +575,14 @@ void UAcSpringPetalDomain::Clear()
 void UAcSpringPetalDomain::DestroyRig()
 {
 	Simulation.Reset();
+	LocalShoots.Reset();
 	if (Rig)
 	{
 		Rig->Destroy();
 	}
 	Rig = nullptr;
 	Instances = nullptr;
+	LeafMesh = nullptr;
+	LeafHosts.Reset();
+	NextLeafSearch = 0.0;
 }

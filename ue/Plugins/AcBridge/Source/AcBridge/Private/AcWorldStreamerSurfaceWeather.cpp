@@ -8,6 +8,7 @@
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamerTurfDials.h"
 #include "AcRoadPaving.h"
+#include "AcAutumnLeafMesh.h"
 #include "AcWorldStreamerVolcanicClutter.h"
 #include "AcVolcanicPillarMesh.h"
 #include "AcVolcanicDeadwood.h"
@@ -221,7 +222,8 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 		TInlineComponentArray<UMeshComponent*> Meshes(Actor);
 		for (UMeshComponent* Mesh : Meshes)
 		{
-			if (Mesh->ComponentHasTag(AcVolcanicAshClutter::ComponentTag))
+			if (Mesh->ComponentHasTag(AcVolcanicAshClutter::ComponentTag) ||
+				Mesh->ComponentHasTag(AcAutumnLeafMesh::ComponentTag))
 			{
 				RefreshSurfaceWeatherMaterialsForTier(Mesh);
 				continue;

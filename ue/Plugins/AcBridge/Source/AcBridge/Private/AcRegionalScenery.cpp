@@ -13,6 +13,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcVegetationWindDomain.h"
 #include "AcWaterDomain.h"
+#include "Util/AcAutumnGround.h"
 #include "Util/AcSeasonVegetation.h"
 #include "Util/AcWinterShelter.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -623,7 +624,7 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 	const bool bSampleWinterLoad = bMountainGrass || Group.bLowGroundCover;
 	if (bSampleWinterLoad)
 	{
-		Component->SetNumCustomDataFloats(DressingCustomDataFloats);
+		Component->SetNumCustomDataFloats(bMountainGrass ? GrassCustomDataFloats : DressingCustomDataFloats);
 	}
 	Component->AddInstances(Group.Instances, false, false, false);
 	if (bSampleWinterLoad)
@@ -634,6 +635,7 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 		const bool bDerivedWater = Water && Cell.Region->WetlandBank && Group.bLowGroundCover &&
 			Water->UsesTerrainDerivedWater(Cell.Source->Landblocks[0]);
 		const TArray<bool> RiverBank = bDerivedWater ? RunningWaterReach(Streamer, Cell.Source->Landblocks[0]) : TArray<bool>();
+		const AcAutumnGround::FGrassField Autumn(Cell.Source->Landblocks[0], bMountainGrass ? &Streamer : nullptr);
 		for (int32 Index = 0; Index < Group.Instances.Num(); ++Index)
 		{
 			const FVector Position = Group.Instances[Index].GetLocation();
@@ -644,6 +646,13 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 			// Wetland plants previously used the unbound material's neutral variation.
 			Component->SetCustomDataValue(Index, VariationCustomData, bMountainGrass ? (Variation & 255u) / 255.0f : 0.5f, false);
 			const FVector LocalMeters(Position.X * 0.01, -Position.Y * 0.01, 0.0);
+			if (bMountainGrass)
+			{
+				Component->SetCustomDataValue(Index, AutumnExposureCustomData,
+					Autumn.Exposure(LocalMeters.X, LocalMeters.Y), false);
+				Component->SetCustomDataValue(Index, AutumnWoodlandCustomData,
+					Streamer.SampleAutumnWoodland(Cell.Source->Landblocks[0], LocalMeters), false);
+			}
 			float Load = Streamer.SampleWinterLoad(Cell.Source->Landblocks[0], LocalMeters);
 			if (Cell.Region->WetlandBank && Group.bLowGroundCover)
 			{

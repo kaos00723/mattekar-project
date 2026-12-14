@@ -141,8 +141,8 @@ void UAcPreWorldScreen::RefreshSeasons()
 		return;
 	}
 	AcPreWorldSeasons::FNoticeGate Gate;
-	// A first-run prompt collapses the frame: the card is first shown (and recorded) only once the player can see
-	// it, and a card already up waits out a later prompt hidden rather than being lost.
+	// A first-run prompt collapses the frame: the card is first shown only once the player can see it, and a card
+	// already up waits out a later prompt hidden rather than being lost.
 	const bool bPromptOpen = IsBrightnessCalibrationOpen() || IsKeybindPresetOpen() || IsThemePickerOpen();
 	Gate.bRosterReady = bRosterPage && !Model->IsStale() && !bDeleteConfirmationOpen
 		&& (bSeasonsNoticeShowing || !bPromptOpen) && !bSeasonsNoticeAnswered;
@@ -158,18 +158,6 @@ void UAcPreWorldScreen::RefreshSeasons()
 	Gate.bSettingsIdle = SettingsSubsystem && SettingsSubsystem->IsDraftSettled();
 	Gate.Override = AcPreWorldSeasons::NoticeOverride();
 	const bool bShow = AcPreWorldSeasons::ShouldShowNotice(Gate);
-	if (AcPreWorldSeasons::ShouldRecordNotice(Gate))
-	{
-		// Shown once: recorded the first time it shows, so a player who never answers it is not asked again.
-		UMattekarPlayerSettings* Writable = UMattekarPlayerSettings::Get();
-		Writable->SetSeasonsNoticeSeen(true);
-		FString Error;
-		if (!Writable->SaveValidated(Error))
-		{
-			UE_LOG(LogAcUi, Log, TEXT("Seasons notice: its flag was not saved (%s); it shows again next session"),
-				*Error);
-		}
-	}
 	bSeasonsNoticeShowing = bShow;
 	const ESlateVisibility NoticeVisibility =
 		bShow && !bPromptOpen ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
@@ -198,6 +186,29 @@ void UAcPreWorldScreen::HandleSeasonsNoticeDismiss()
 	bSeasonsNoticeAnswered = true;
 	if (SeasonsNotice && bSeasonsNoticeShowing)
 	{
+		UMattekarPlayerSettings* PlayerSettings = UMattekarPlayerSettings::Get();
+		UGameInstance* GameInstance = GetGameInstance();
+		const UMattekarSettingsSubsystem* SettingsSubsystem =
+			GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
+		AcPreWorldSeasons::FNoticeAnswerGate AnswerGate;
+		AnswerGate.bShowing = bSeasonsNoticeShowing;
+		AnswerGate.bSeen = PlayerSettings->IsSeasonsNoticeSeen();
+		// As the first-run prompts: the editor's settings are the developer's, and automation runs unattended.
+		AnswerGate.bAutoShowAllowed = !GIsEditor && !FApp::IsUnattended();
+		AnswerGate.bSettingsIdle = SettingsSubsystem && SettingsSubsystem->IsDraftSettled();
+		AnswerGate.Override = AcPreWorldSeasons::NoticeOverride();
+		if (AcPreWorldSeasons::ShouldRecordNoticeAnswer(AnswerGate))
+		{
+			// #8231: recorded only once the player answers ("Got it" or "Season options"), so switching servers or
+			// relaunching before answering keeps the notice.
+			PlayerSettings->SetSeasonsNoticeSeen(true);
+			FString Error;
+			if (!PlayerSettings->SaveValidated(Error))
+			{
+				UE_LOG(LogAcUi, Log, TEXT("Seasons notice: its flag was not saved (%s); it shows again next session"),
+					*Error);
+			}
+		}
 		// The keyboard was on the card: it goes to Enter world rather than nowhere.
 		const bool bHadFocus = (SeasonsNoticeOptionsButton && SeasonsNoticeOptionsButton->HasKeyboardFocus())
 			|| (SeasonsNoticeDismissButton && SeasonsNoticeDismissButton->HasKeyboardFocus());

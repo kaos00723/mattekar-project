@@ -21,12 +21,12 @@ struct FAcWinterWindMix
 	float Level() const;
 };
 
-// Footfalls on settled Winter snow (ADR 0062, #7941). The cadence follows the player's ground speed, as the
-// wading strokes do; a crunch sounds only while the ground under the player holds Winter cover.
-class FAcSnowStride final
+// Seasonal footfalls follow ground speed. Keep the cadence between leaf patches so
+// crossing several small clumps in one stride can never trigger several sounds.
+class FAcSeasonStride final
 {
 public:
-	bool Advance(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds);
+	bool Advance(const FVector& BodyAbsoluteCm, bool bEnabled, float DeltaSeconds);
 	float GetGain() const { return Gain; }
 
 	// The speed a stride starts at and the speed it stops below (cm/s): small pose shifts stay quiet.
@@ -42,8 +42,7 @@ private:
 	bool bMoving = false;
 };
 
-// The Winter bank: snow crunches on the World bus and a calm winter bed that stands in for the region's
-// terrain ambience while the player is on Winter ground. Default never reaches it: no Winter ground.
+// Seasonal steps on the World bus, plus the calm Winter bed on the Ambience bus.
 UCLASS()
 class UAcWinterAudio final : public UObject
 {
@@ -53,7 +52,8 @@ public:
 	using FSpawn = TFunctionRef<UAudioComponent*(USoundWave&, float)>;
 
 	void BeginLoad();
-	void UpdateCrunch(const FVector& BodyAbsoluteCm, bool bOnSnow, float DeltaSeconds, FSpawn Spawn);
+	void UpdateSteps(const FVector& BodyAbsoluteCm, bool bOnSnow, bool bAutumn, float DeltaSeconds,
+		TFunctionRef<float()> SampleLitter, FSpawn Spawn);
 	// Fades the bed in on Winter ground and out off it; true while the bed owns the ambience.
 	bool UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround, const FAcWinterWindMix& Mix);
 	bool IsBedActive() const { return bBedActive; }
@@ -62,6 +62,7 @@ public:
 private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FAcWinterAudioTest;
+	friend class FAcLeafScuffTest;
 #endif
 	struct FBank
 	{
@@ -74,11 +75,13 @@ private:
 
 	TFuture<FBank> Pending;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> Crunches;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> Scuffs;
 	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> Bed = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> BedVoice = nullptr;
 	TArray<TWeakObjectPtr<UAudioComponent>> Voices;
-	FAcSnowStride Stride;
+	FAcSeasonStride Stride;
 	int32 LastCrunch = INDEX_NONE;
+	int32 LastScuff = INDEX_NONE;
 	bool bBedActive = false;
 	float WindLevel = 0.0f;
 };

@@ -1,0 +1,10 @@
+{
+  "source": "source/assets/winter-hosts/harvest.py",
+  "spdx_license": "MIT",
+  "revision": 2,
+  "files": {
+    "HarvestSheaf.mesh.json": "a8d370427ed6c29e3a3bd77374c8722c537dcadc849f1de4102750107468822b",
+    "RicePanicles.mesh.json": "a265e67556aff29169263daab6b1d3a4d017c31369a26621d91e16f768f5828b",
+    "DateBraid.mesh.json": "39cb7b7f867b015869721a33dd057a354c9d8eae8482dec36af8f32fcfa337df"
+  }
+}

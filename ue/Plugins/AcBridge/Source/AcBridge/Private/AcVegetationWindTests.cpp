@@ -68,19 +68,34 @@ bool FAcVegetationWindSeasonShadowRefreshTest::RunTest(const FString&)
 		}
 		return Count;
 	};
+	constexpr int32 Sweep = static_cast<int32>(AcVegetationWind::ShadowRefreshSlices);
 	TestEqual(TEXT("a steady season refreshes nothing"), CountRefreshes(0.0f, 100), 0);
-	TestTrue(TEXT("each easing tick refreshes its slice"), Refresh.Advance(0.25f) && Refresh.Advance(0.5f));
-	TestEqual(TEXT("settling at 1 refreshes for exactly one sweep"), CountRefreshes(1.0f, 100),
-		static_cast<int32>(AcVegetationWind::ShadowRefreshSlices));
-	TestEqual(TEXT("snapping from Winter to Spring also sweeps once"), CountRefreshes(-1.0f, 100),
-		static_cast<int32>(AcVegetationWind::ShadowRefreshSlices));
-	TestTrue(TEXT("the first easing tick out of Spring refreshes"), Refresh.Advance(-0.75f));
-	TestFalse(TEXT("holding a partial crown needs no extra sweep"), Refresh.Advance(-0.75f));
-	TestEqual(TEXT("a snap back to 0 also sweeps once"), CountRefreshes(0.0f, 100),
-		static_cast<int32>(AcVegetationWind::ShadowRefreshSlices));
-	Refresh.Advance(1.0f);
-	TestTrue(TEXT("easing again mid-sweep refreshes that tick"), Refresh.Advance(0.9f));
-	TestFalse(TEXT("and ends the sweep while the weight holds"), Refresh.Advance(0.9f));
+	TestFalse(TEXT("a weight that has barely moved waits for a step"), Refresh.Advance(0.01f));
+	TestTrue(TEXT("a step's move starts a sweep"), Refresh.Advance(0.25f));
+	TestEqual(TEXT("which runs to its end even while the weight holds"), CountRefreshes(0.25f, 100), Sweep - 1);
+	TestEqual(TEXT("settling at 1 refreshes for exactly one sweep"), CountRefreshes(1.0f, 100), Sweep);
+	TestEqual(TEXT("snapping from Winter to Spring also sweeps once"), CountRefreshes(-1.0f, 100), Sweep);
+	TestTrue(TEXT("a step out of Spring starts a sweep"), Refresh.Advance(-0.75f));
+	TestEqual(TEXT("a snap back to 0 restarts the sweep, so every caster gets 0"), CountRefreshes(0.0f, 100), Sweep);
+	TestTrue(TEXT("a step starts a sweep"), Refresh.Advance(0.1f));
+	TestTrue(TEXT("a further step during it does not restart it"), Refresh.Advance(0.3f));
+	TestEqual(TEXT("held there, the sweep finishes and a catch-up sweep follows for the casters it passed early"),
+		CountRefreshes(0.3f, 200), 2 * Sweep - 2);
+
+	// The schedule's slow ease (#8198): 300 s at 60 ticks a second from Winter through Default to Spring, on the
+	// domain's smoothstep halves, refreshes a small share of its ticks instead of every one, and still ends swept.
+	constexpr int32 HalfTicks = 150 * 60;
+	int32 Refreshed = 0;
+	for (int32 Tick = 1; Tick <= 2 * HalfTicks; ++Tick)
+	{
+		const float Progress = static_cast<float>(Tick <= HalfTicks ? HalfTicks - Tick : Tick - HalfTicks) / HalfTicks;
+		const float Weight = Progress * Progress * (3.0f - 2.0f * Progress) * (Tick <= HalfTicks ? 1.0f : -1.0f);
+		Refreshed += Refresh.Advance(Weight) ? 1 : 0;
+	}
+	TestTrue(FString::Printf(TEXT("a slow ease refreshes under a fifth of its ticks (%d of %d)"), Refreshed,
+		2 * HalfTicks), Refreshed > 0 && Refreshed < 2 * HalfTicks / 5);
+	// The last tick reached -1 and started the settling sweep; its remaining ticks run on.
+	TestEqual(TEXT("and its settle at Spring sweeps once more"), CountRefreshes(-1.0f, 100), Sweep - 1);
 	return true;
 }
 #endif

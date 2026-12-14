@@ -135,6 +135,7 @@ void UAcSpellWakeDomain::ObserveWindups(const FAcFrameContextV2& Ctx, double Now
 
 void UAcSpellWakeDomain::Clear(UWorld* World)
 {
+	Impacts.Reset();
 	if (Flights)
 	{
 		Flights->Reset();
@@ -161,6 +162,7 @@ void UAcSpellWakeDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		Clear(Ctx.World);
 		return;
 	}
+	Impacts.Reset();
 	const double Now = Ctx.World->GetTimeSeconds();
 	const FVector Origin(Ctx.World->OriginLocation);
 	const FAcSpellWakeTable& Table = FAcSpellWakeTable::Shipped();
@@ -189,7 +191,12 @@ void UAcSpellWakeDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		return;
 	}
 	AcWindWake::FState State;
-	Flights->Build(Now, Origin, CVarSpellWakeScale.GetValueOnGameThread(), State);
+	TArray<FAcSpellWakeFlights::FEnded> Ended;
+	Flights->Build(Now, Origin, CVarSpellWakeScale.GetValueOnGameThread(), State, &Ended);
+	for (const FAcSpellWakeFlights::FEnded& Flight : Ended)
+	{
+		Impacts.Add({Flight.AbsoluteCm, Flight.Direction, Flight.Wake.Element});
+	}
 	if (!Assets || !Assets->BiomeMotionMPC)
 	{
 		return;

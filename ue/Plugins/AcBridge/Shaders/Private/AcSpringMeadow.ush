@@ -99,16 +99,17 @@ float3 AcSpringBladeTransmission(float3 Shoot, float Stage, float Tip, float Ope
 	return Shoot * float3(0.15, 0.10, 0.045) * Growth * End * lerp(0.05, 1.0, Open * Open) * AcSpringSun();
 }
 
-float3 AcSpringTurf(float3 Ground, float Spring, float Stage, FWSVector2 PositionCm, float DepthCm,
+// The same turf edge and absolute patches carry Spring growth and Autumn straw.
+float2 AcMeadowField(float Season, FWSVector2 PositionCm, float DepthCm,
 	float BaseType, float OverType, float OverWeight, float RoadWeight, float RoadCoverage, float NormalZ)
 {
 	float Meadow = lerp(AcSpringMeadowType(BaseType), AcSpringMeadowType(OverType), saturate(OverWeight));
 	// Restrict the flush to the grass side of a grass / rock transition.
-	float Weight = saturate(Spring) * Meadow * smoothstep(0.0, 0.65, Meadow)
+	float Weight = saturate(Season) * Meadow * smoothstep(0.0, 0.65, Meadow)
 		* AcSeasonRoadClearance(RoadWeight, RoadCoverage) * AcSpringMeadowSlope(NormalZ);
 	[branch] if (Weight <= 0.0)
 	{
-		return Ground;
+		return 0.0;
 	}
 	// Lose the individual patches before the far mesh, which uses their mean.
 	float Patch = 0.0;
@@ -116,7 +117,19 @@ float3 AcSpringTurf(float3 Ground, float Spring, float Stage, FWSVector2 Positio
 	{
 		Patch = AcSpringMeadowPatch(PositionCm) * (1.0 - smoothstep(18000.0, 42000.0, DepthCm));
 	}
-	return lerp(Ground, AcSpringMeadowColor(Ground, Stage, Patch, 0.0), Weight);
+	return float2(Weight, Patch);
+}
+
+float3 AcSpringTurf(float3 Ground, float Spring, float Stage, FWSVector2 PositionCm, float DepthCm,
+	float BaseType, float OverType, float OverWeight, float RoadWeight, float RoadCoverage, float NormalZ)
+{
+	float2 Field = AcMeadowField(Spring, PositionCm, DepthCm, BaseType, OverType, OverWeight,
+		RoadWeight, RoadCoverage, NormalZ);
+	[branch] if (Field.x <= 0.0)
+	{
+		return Ground;
+	}
+	return lerp(Ground, AcSpringMeadowColor(Ground, Stage, Field.y, 0.0), Field.x);
 }
 #endif
 

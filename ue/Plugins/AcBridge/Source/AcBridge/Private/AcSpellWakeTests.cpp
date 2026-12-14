@@ -102,6 +102,42 @@ bool FAcSpellWakeFlightsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpellWakeImpactsTest, "AcBridge.SpellEffects.WakeImpacts",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// Where a bolt's flight ends is where it struck (#8207): the season's ground marks read it with its element.
+bool FAcSpellWakeImpactsTest::RunTest(const FString& Parameters)
+{
+	const FAcSpellWake Fire{0.35f, 220.0f, 0.4f, FName(TEXT("fire"))};
+	const FVector Origin(100000.0, 0.0, 0.0);
+	FAcSpellWakeFlights Flights;
+	AcWindWake::FState State;
+	TArray<FAcSpellWakeFlights::FEnded> Ended;
+
+	double Now = 10.0;
+	for (int32 Frame = 0; Frame <= 30; ++Frame, Now += 1.0 / 60.0)
+	{
+		Flights.Observe(7, Origin + FVector(0.0, 1400.0 * Frame / 60.0, 100.0), Now, Fire);
+		Flights.Build(Now, Origin, 1.0f, State, &Ended);
+	}
+	TestEqual(TEXT("A bolt in flight has not struck"), Ended.Num(), 0);
+	// A still missile (a spent one, or a spell that never flew) is seen too, and vanishes without having flown.
+	Flights.Observe(8, Origin + FVector(-500.0, 0.0, 0.0), Now, Fire);
+	Flights.Build(Now, Origin, 1.0f, State, &Ended);
+	Flights.Observe(8, Origin + FVector(-500.0, 0.0, 0.0), Now + 0.1, Fire);
+	Flights.Build(Now + 0.1, Origin, 1.0f, State, &Ended);
+	Flights.Build(Now + 0.2, Origin, 1.0f, State, &Ended);
+	TestEqual(TEXT("Both gone: one strike"), Ended.Num(), 1);
+	if (Ended.Num() == 1)
+	{
+		TestTrue(TEXT("Where the bolt was last seen, in absolute cm"),
+			Ended[0].AbsoluteCm.Equals(Origin + FVector(0.0, 700.0, 100.0), 0.1));
+		TestTrue(TEXT("Along its flight"), Ended[0].Direction.Equals(FVector(0.0, 1.0, 0.0), 0.001));
+		TestEqual(TEXT("With its element"), Ended[0].Wake.Element, FName(TEXT("fire")));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpellWindupBurstTest, "AcBridge.SpellEffects.WindupBursts",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

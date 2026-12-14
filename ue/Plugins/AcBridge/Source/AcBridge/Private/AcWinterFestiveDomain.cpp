@@ -117,8 +117,20 @@ void UAcWinterFestiveDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		UE_LOG(LogAcBridge, Display, TEXT("ac.Seasons.FestiveMount: %s"), *DescribeMount(*MountRequest));
 		MountRequest.Reset();
 	}
-	TickPlacements(Active, bWinter ? Season->GetWinterWeight() :
-		(Active == EAcSeason::Spring ? Season->GetSpringWeight() : 0.0f));
+	float Weight = 0.0f;
+	if (bWinter)
+	{
+		Weight = Season->GetWinterWeight();
+	}
+	else if (Active == EAcSeason::Spring)
+	{
+		Weight = Season->GetSpringWeight();
+	}
+	else if (Active == EAcSeason::Autumn)
+	{
+		Weight = Season->GetAutumnWeight();
+	}
+	TickPlacements(Active, Weight);
 	TickFrame = nullptr;
 	TickWindows(Ctx, bWinter, Dt);
 }

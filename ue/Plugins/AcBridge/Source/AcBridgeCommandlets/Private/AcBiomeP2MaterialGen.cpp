@@ -340,6 +340,61 @@ return lerp(Settled,Origin-Position,Cull);
 			Radius, FString(), &Motion, TEXT("WinterWindRadiusCm"));
 	}
 
+	static bool ConnectMeadowInputs(UMaterial& Material, UMaterialParameterCollection& WorldCollection,
+		UMaterialExpressionCustom& HealthColor)
+	{
+		UMaterialExpressionCollectionParameter* Spring = Cast<UMaterialExpressionCollectionParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				&Material, UMaterialExpressionCollectionParameter::StaticClass(), -700, 1340));
+		// #8111: Spring aridity at the root, ACBD-HISM custom float 5 (SpringAridityCustomData). Absent data reads 0:
+		// the full green-up.
+		UMaterialExpressionPerInstanceCustomData* Arid = Cast<UMaterialExpressionPerInstanceCustomData>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				&Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), -700, 1460));
+		UMaterialExpressionCollectionParameter* Autumn = Cast<UMaterialExpressionCollectionParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				&Material, UMaterialExpressionCollectionParameter::StaticClass(), -700, 1580));
+		UMaterialExpressionPerInstanceCustomData* Exposure = Cast<UMaterialExpressionPerInstanceCustomData>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				&Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), -700, 1700));
+		UMaterialExpressionPerInstanceCustomData* Woodland = Cast<UMaterialExpressionPerInstanceCustomData>(
+			UMaterialEditingLibrary::CreateMaterialExpression(
+				&Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), -700, 1820));
+		if (!Spring || !Arid || !Autumn || !Exposure || !Woodland)
+		{
+			return false;
+		}
+		// AutumnExposureCustomData at the root. The unbound contact tufts on
+		// Holtburg common have the same open exposure as the surrounding lawn.
+		Exposure->DataIndex = 6;
+		Exposure->ConstDefaultValue = 1.0f;
+		Woodland->DataIndex = 7; // AutumnWoodlandCustomData
+		Woodland->ConstDefaultValue = 0.0f;
+		Autumn->Collection = &WorldCollection;
+		Autumn->ParameterName = TEXT("SeasonAutumn");
+		Autumn->ParameterId = WorldCollection.GetParameterId(Autumn->ParameterName);
+		if (!Autumn->ParameterId.IsValid())
+		{
+			UE_LOG(LogAcBiomeP2AssetGen, Error, TEXT("MPC_AcWorld has no SeasonAutumn"));
+			return false;
+		}
+		Arid->DataIndex = 5;
+		Arid->ConstDefaultValue = 0.0f;
+		Spring->Collection = &WorldCollection;
+		Spring->ParameterName = TEXT("SeasonSpring");
+		Spring->ParameterId = WorldCollection.GetParameterId(Spring->ParameterName);
+		if (!Spring->ParameterId.IsValid())
+		{
+			UE_LOG(LogAcBiomeP2AssetGen, Error, TEXT("MPC_AcWorld has no SeasonSpring"));
+			return false;
+		}
+		return UMaterialEditingLibrary::ConnectMaterialExpressions(Spring, FString(), &HealthColor, TEXT("Spring")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Arid, FString(), &HealthColor, TEXT("Arid")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Autumn, FString(), &HealthColor, TEXT("Autumn")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Exposure, FString(), &HealthColor, TEXT("AutumnExposure")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Woodland, FString(), &HealthColor, TEXT("Woodland"));
+	}
+
 	static UMaterial* BuildFoliageMaterial(UTexture2D* SpringAtlas)
 	{
 		UMaterialFunctionInterface* MotionFunction = LoadObject<UMaterialFunctionInterface>(
@@ -526,23 +581,8 @@ return lerp(Settled,Origin-Position,Cull);
 		UMaterialExpressionCustom* HealthColor = Cast<UMaterialExpressionCustom>(
 			UMaterialEditingLibrary::CreateMaterialExpression(
 				Material, UMaterialExpressionCustom::StaticClass(), -80, 1100));
-		UMaterialExpressionCollectionParameter* Spring = Cast<UMaterialExpressionCollectionParameter>(
-			UMaterialEditingLibrary::CreateMaterialExpression(
-				Material, UMaterialExpressionCollectionParameter::StaticClass(), -700, 1340));
-		// #8111: Spring aridity at the root, ACBD-HISM custom float 5 (SpringAridityCustomData). Absent data reads 0:
-		// the full green-up.
-		auto* Arid = Cast<UMaterialExpressionPerInstanceCustomData>(
-			UMaterialEditingLibrary::CreateMaterialExpression(
-				Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), -700, 1460));
-		if (!Position || !Origin || !HealthColor || !Spring || !Arid) { return nullptr; }
-		Arid->DataIndex = 5;
-		Arid->ConstDefaultValue = 0.0f;
-		Spring->Collection = WorldCollection;
-		Spring->ParameterName = TEXT("SeasonSpring");
-		Spring->ParameterId = WorldCollection->GetParameterId(Spring->ParameterName);
-		if (!Spring->ParameterId.IsValid())
+		if (!Position || !Origin || !HealthColor)
 		{
-			UE_LOG(LogAcBiomeP2AssetGen, Error, TEXT("MPC_AcWorld has no SeasonSpring"));
 			return nullptr;
 		}
 		Position->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
@@ -553,7 +593,8 @@ return lerp(Settled,Origin-Position,Cull);
 		HealthColor->Description = TEXT("Soft lush-to-dry grass patches in absolute world space");
 		HealthColor->Inputs.Reset();
 		for (const TCHAR* Name : { TEXT("Position"), TEXT("Origin"), TEXT("BladeColor"), TEXT("TintedColor"),
-			TEXT("Tip"), TEXT("Spring"), TEXT("Arid") })
+			TEXT("Tip"), TEXT("Spring"), TEXT("Arid"), TEXT("Autumn"), TEXT("AutumnExposure"),
+			TEXT("ShortGrass"), TEXT("Woodland") })
 		{
 			FCustomInput& Input = HealthColor->Inputs.AddDefaulted_GetRef();
 			Input.InputName = Name;
@@ -563,7 +604,7 @@ return lerp(Settled,Origin-Position,Cull);
 		Transmission.OutputType = CMOT_Float3;
 		HealthColor->RebuildOutputs();
 		HealthColor->IncludeFilePaths.AddUnique(AcPrecisionField::IncludePath);
-		HealthColor->IncludeFilePaths.AddUnique(TEXT("/Plugin/AcBridge/Private/AcSpringMeadow.ush"));
+		HealthColor->IncludeFilePaths.AddUnique(TEXT("/Plugin/AcBridge/Private/AcAutumnMeadow.ush"));
 		HealthColor->Code = TEXT(R"(
 // The lattice is taken from the exact large-world position (#3975).
 FWSVector2 AbsoluteXY = WSSwizzle(WSAdd(LWCPosition, WSPromote(Origin.xyz)), 0, 1);
@@ -592,14 +633,23 @@ BladeTransmission = 0.0;
 	BladeTransmission = Flush * AcSpringBladeTransmission(Shoot, Stage, Tip, Open);
 	return lerp(Grass, Shoot, Flush);
 }
+// Skip the meadow noise for the other plants sharing this master.
+float Turn = Autumn * AutumnExposure;
+[branch] if (ShortGrass > 0.0 && Turn > 0.0)
+{
+	float3 Site = (Position.xyz + Origin.xyz) * 0.01;
+	float Stage = AcAutumnStage(-Site.y, Site.z);
+	float3 Blade = AcAutumnBladeColor(Grass, Stage, AcSpringMeadowPatch(AbsoluteXY), Tip, Woodland);
+	return lerp(Grass, Blade, Turn);
+}
 return Grass;
 )");
 		if (!UMaterialEditingLibrary::ConnectMaterialExpressions(Position, FString(), HealthColor, TEXT("Position")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(Origin, FString(), HealthColor, TEXT("Origin")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), HealthColor, TEXT("BladeColor")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(Color, TEXT("A"), HealthColor, TEXT("Tip")) ||
-			!UMaterialEditingLibrary::ConnectMaterialExpressions(Spring, FString(), HealthColor, TEXT("Spring")) ||
-			!UMaterialEditingLibrary::ConnectMaterialExpressions(Arid, FString(), HealthColor, TEXT("Arid")) ||
+			!ConnectMeadowInputs(*Material, *WorldCollection, *HealthColor) ||
+			!UMaterialEditingLibrary::ConnectMaterialExpressions(GrassVariation, FString(), HealthColor, TEXT("ShortGrass")) ||
 			!UMaterialEditingLibrary::ConnectMaterialExpressions(TintedColor, FString(), HealthColor, TEXT("TintedColor")))
 		{
 			return nullptr;

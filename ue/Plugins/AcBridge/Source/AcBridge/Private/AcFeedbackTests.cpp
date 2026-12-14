@@ -1,5 +1,6 @@
 #include "AcFeedback.h"
 #include "AcNativeDecalSidecar.h"
+#include "MattekarRenditionSubsystem.h"
 
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
@@ -721,6 +722,83 @@ bool FAcFeedbackUnsentReportTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("only an https page"), AcFeedback::BuildIssueUrl(TEXT("http://example.com/new"), Report), FString());
 	TestEqual(TEXT("with no query of its own"), AcFeedback::BuildIssueUrl(NewIssue + TEXT("?x=1"), Report), FString());
 	TestEqual(TEXT("and none configured"), AcFeedback::BuildIssueUrl(FString(), Report), FString());
+	return true;
+}
+
+// #8237: a report says which render path each presentation family was on, and whether the creature replacements' gate
+// was open, so a report of creatures drawn in the wrong look or pose says which path drew them.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFeedbackPresentationTest,
+	"Mattekar.Feedback.CarriesThePresentation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcFeedbackPresentationTest::RunTest(const FString& Parameters)
+{
+	FMattekarRenditionStatusSnapshot Status;
+	Status.State = EMattekarRenditionTransitionState::Preparing;
+	Status.RequestedGeneration = 5;
+	Status.CommittedGeneration = 4;
+	FMattekarRenditionFamilyStatus Characters;
+	Characters.Family = EMattekarRenditionFamily::Characters;
+	Characters.Requested = EMattekarRenditionChoiceV1::Restored;
+	Characters.Effective = EMattekarRenditionChoiceV1::Classic;
+	Status.Families.Add(Characters);
+	FMattekarRenditionFamilyStatus Animation;
+	Animation.Family = EMattekarRenditionFamily::Animation;
+	Animation.Requested = EMattekarRenditionChoiceV1::Remastered;
+	Animation.Effective = EMattekarRenditionChoiceV1::Remastered;
+	Animation.FallbackReason = NAME_None;
+	Status.Families.Add(Animation);
+
+	AcFeedback::FReport Report;
+	AcFeedback::AddPresentation(Status, false, Report);
+	const TArray<uint8> Bytes = AcFeedback::BuildEnvelope(Report, AcFeedback::NewEventId(), 1796558400);
+	TSharedPtr<FJsonObject> Header;
+	TArray<TPair<TSharedPtr<FJsonObject>, TArray<uint8>>> Items;
+	if (!TestTrue(TEXT("the envelope reads back"), ReadEnvelope(Bytes, Header, Items)) || !TestEqual(TEXT("one item"), Items.Num(), 1))
+	{
+		return false;
+	}
+	const FUTF8ToTCHAR EventText(reinterpret_cast<const ANSICHAR*>(Items[0].Value.GetData()), Items[0].Value.Num());
+	TSharedPtr<FJsonObject> Event;
+	if (!TestTrue(TEXT("the feedback is JSON"), FJsonSerializer::Deserialize(
+		TJsonReaderFactory<>::Create(FString(EventText.Length(), EventText.Get())), Event) && Event.IsValid()))
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject> Tags = Event->GetObjectField(TEXT("tags"));
+	TestEqual(TEXT("the requested Characters choice"), Tags->GetStringField(TEXT("pres.characters")), FString(TEXT("restored")));
+	TestEqual(TEXT("the requested Animation choice"), Tags->GetStringField(TEXT("pres.animation")), FString(TEXT("remastered")));
+	TestEqual(TEXT("a transition under way is named"), Tags->GetStringField(TEXT("pres.state")), FString(TEXT("preparing")));
+	TestEqual(TEXT("the creature gate"), Tags->GetStringField(TEXT("pres.creatures")), FString(TEXT("local")));
+	const TSharedPtr<FJsonObject> Presentation = Event->GetObjectField(TEXT("contexts"))->GetObjectField(TEXT("presentation"));
+	TestEqual(TEXT("the effective Characters choice"), Presentation->GetStringField(TEXT("characters.effective")),
+		FString(TEXT("classic")));
+	TestEqual(TEXT("its fallback reason"), Presentation->GetStringField(TEXT("characters.fallback")),
+		FString(TEXT("SyntheticClassicNoOp")));
+	TestFalse(TEXT("no fallback where none applied"), Presentation->HasField(TEXT("animation.fallback")));
+	TestEqual(TEXT("the requested generation"), Presentation->GetStringField(TEXT("requested_generation")), FString(TEXT("5")));
+	TestEqual(TEXT("the committed generation"), Presentation->GetStringField(TEXT("committed_generation")), FString(TEXT("4")));
+
+	// Settled, and no character domain to ask: the state says so and the gate is left out.
+	Status.State = EMattekarRenditionTransitionState::Committed;
+	Status.CommittedGeneration = 5;
+	AcFeedback::FReport Settled;
+	AcFeedback::AddPresentation(Status, {}, Settled);
+	const TPair<FString, FString>* State = Settled.Tags.FindByPredicate(
+		[](const TPair<FString, FString>& Tag) { return Tag.Key == TEXT("pres.state"); });
+	TestTrue(TEXT("a settled rendition"), State && State->Value == TEXT("settled"));
+	TestFalse(TEXT("no gate tag without the domain"), Settled.Tags.ContainsByPredicate(
+		[](const TPair<FString, FString>& Tag) { return Tag.Key == TEXT("pres.creatures"); }));
+
+	// A failure says only that it failed: its reason can name a local path.
+	Status.FailureReason = TEXT("Rendition manifest unreadable: C:/Users/Someone/Mattekar/rendition.json");
+	AcFeedback::FReport Failed;
+	AcFeedback::AddPresentation(Status, {}, Failed);
+	const TPair<FString, FString>* FailedField = Failed.Presentation.FindByPredicate(
+		[](const TPair<FString, FString>& Field) { return Field.Key == TEXT("failed"); });
+	TestTrue(TEXT("a failure is flagged"), FailedField && FailedField->Value == TEXT("true"));
+	TestFalse(TEXT("its reason is not sent"), Failed.Presentation.ContainsByPredicate(
+		[](const TPair<FString, FString>& Field) { return Field.Value.Contains(TEXT("Users")); }));
 	return true;
 }
 

@@ -559,7 +559,7 @@ private:
 	/** #7636: set once the world has shown its one-time line pointing at Settings > Interface > Choose Theme. */
 	UPROPERTY(Config)
 	bool bUiStyleHintShown = false;
-	/** #8196: set once character select has shown its one-time "Seasons are here!" notice. Not player-facing. */
+	/** #8196: set once the player has answered character select's one-time "Seasons are here!" notice. Not player-facing. */
 	UPROPERTY(Config)
 	bool bSeasonsNoticeSeen = false;
 	/** #7636: EAcUiStyle's value (0 Mattekar, 2 Classic), the interface theme; an unknown value, and 1 (the retired

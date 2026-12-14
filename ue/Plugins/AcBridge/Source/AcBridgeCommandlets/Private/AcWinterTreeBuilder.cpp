@@ -1,11 +1,13 @@
 #include "AcHoltburgPreviewLibrary.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/StaticMesh.h"
-#include "MeshDescription.h"
+#include "Math/Box.h"
+#include "Math/IntVector.h"
 #include "Math/RandomStream.h"
+#include "MeshDescription.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
-#include "PhysicsEngine/BodySetup.h"
 
 // Copy the host's wind frame so each tapered shoot stays seated.
 static void AddWinterShoot(FMeshDescription& Wood, FVertexInstanceID Parent, FPolygonGroupID Slot,
@@ -145,9 +147,203 @@ static void ForkWinterPole(FMeshDescription& Wood, const TArray<FTriangleID>& Po
 	}
 }
 
+// Keep only wood shells spatially attached to the trunk within AttachmentToleranceCm (#8230).
+// Shells that meet a parent cylinder mid-face are kept via point-to-triangle distance; detached
+// twigs and floating remnants left after leaf removal are pruned.
+static void PruneDetachedWinterWood(const FMeshDescription& Wood, const TArray<TArray<FTriangleID>>& Groups,
+	float AttachmentToleranceCm, TArray<FTriangleID>& OutRemove)
+{
+	if (AttachmentToleranceCm <= 0.0f || Groups.Num() <= 1)
+	{
+		return;
+	}
+	const TVertexAttributesConstRef<FVector3f> Positions = Wood.GetVertexPositions();
+	struct FWoodShell
+	{
+		FBox3f Bounds = FBox3f(ForceInit);
+		TArray<FVector3f> Points;
+		TArray<FVector3f> TriangleVertices;
+		int32 FaceCount = 0;
+	};
+	TArray<FWoodShell> Shells;
+	Shells.Reserve(Groups.Num());
+	float BaseZ = FLT_MAX;
+	int32 TrunkIndex = 0;
+	int32 LargestFaceCount = -1;
+	TSet<FVertexID> SeenVertices;
+	for (int32 GroupIndex = 0; GroupIndex < Groups.Num(); ++GroupIndex)
+	{
+		const TArray<FTriangleID>& Group = Groups[GroupIndex];
+		FWoodShell Shell;
+		Shell.FaceCount = Group.Num();
+		Shell.TriangleVertices.Reserve(Group.Num() * 3);
+		SeenVertices.Reset();
+		for (const FTriangleID Face : Group)
+		{
+			for (const FVertexID Vertex : Wood.GetTriangleVertices(Face))
+			{
+				const FVector3f Position = Positions[Vertex];
+				Shell.TriangleVertices.Add(Position);
+				Shell.Bounds += Position;
+				bool bAlreadySeen = false;
+				SeenVertices.Add(Vertex, &bAlreadySeen);
+				if (!bAlreadySeen)
+				{
+					Shell.Points.Add(Position);
+				}
+			}
+		}
+		if (Shell.Bounds.IsValid && Shell.Bounds.Min.Z < BaseZ)
+		{
+			BaseZ = Shell.Bounds.Min.Z;
+		}
+		if (Shell.FaceCount > LargestFaceCount)
+		{
+			LargestFaceCount = Shell.FaceCount;
+			TrunkIndex = GroupIndex;
+		}
+		Shells.Add(MoveTemp(Shell));
+	}
+
+	const float CellSize = FMath::Max(50.0f, AttachmentToleranceCm * 4.0f);
+	const float ToleranceSquared = AttachmentToleranceCm * AttachmentToleranceCm;
+	TMap<FIntVector, TArray<int32>> Grid;
+	for (int32 Index = 0; Index < Shells.Num(); ++Index)
+	{
+		const FBox3f Expanded = Shells[Index].Bounds.ExpandBy(AttachmentToleranceCm);
+		const FIntVector MinCell(
+			FMath::FloorToInt32(Expanded.Min.X / CellSize),
+			FMath::FloorToInt32(Expanded.Min.Y / CellSize),
+			FMath::FloorToInt32(Expanded.Min.Z / CellSize));
+		const FIntVector MaxCell(
+			FMath::FloorToInt32(Expanded.Max.X / CellSize),
+			FMath::FloorToInt32(Expanded.Max.Y / CellSize),
+			FMath::FloorToInt32(Expanded.Max.Z / CellSize));
+		for (int32 CellX = MinCell.X; CellX <= MaxCell.X; ++CellX)
+		{
+			for (int32 CellY = MinCell.Y; CellY <= MaxCell.Y; ++CellY)
+			{
+				for (int32 CellZ = MinCell.Z; CellZ <= MaxCell.Z; ++CellZ)
+				{
+					Grid.FindOrAdd(FIntVector(CellX, CellY, CellZ)).Add(Index);
+				}
+			}
+		}
+	}
+
+	auto HasPointNearTriangles = [AttachmentToleranceCm, ToleranceSquared](
+		const FWoodShell& PointShell, const FWoodShell& TriangleShell)
+	{
+		const int32 TriangleCount = TriangleShell.TriangleVertices.Num() / 3;
+		for (int32 TriangleIndex = 0; TriangleIndex < TriangleCount; ++TriangleIndex)
+		{
+			const FVector3f& A = TriangleShell.TriangleVertices[TriangleIndex * 3];
+			const FVector3f& B = TriangleShell.TriangleVertices[TriangleIndex * 3 + 1];
+			const FVector3f& C = TriangleShell.TriangleVertices[TriangleIndex * 3 + 2];
+			FBox3f TriangleBounds(ForceInit);
+			TriangleBounds += A;
+			TriangleBounds += B;
+			TriangleBounds += C;
+			TriangleBounds = TriangleBounds.ExpandBy(AttachmentToleranceCm);
+			if (!TriangleBounds.Intersect(PointShell.Bounds))
+			{
+				continue;
+			}
+			for (const FVector3f& Point : PointShell.Points)
+			{
+				if (!TriangleBounds.IsInsideOrOn(Point))
+				{
+					continue;
+				}
+				const FVector Closest = FMath::ClosestPointOnTriangleToPoint(
+					FVector(Point), FVector(A), FVector(B), FVector(C));
+				if (FVector::DistSquared(FVector(Point), Closest) <= ToleranceSquared)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+
+	auto AreShellsAttached = [&Shells, AttachmentToleranceCm, &HasPointNearTriangles](int32 First, int32 Second)
+	{
+		if (!Shells[First].Bounds.ExpandBy(AttachmentToleranceCm).Intersect(Shells[Second].Bounds))
+		{
+			return false;
+		}
+		return HasPointNearTriangles(Shells[First], Shells[Second]) ||
+			HasPointNearTriangles(Shells[Second], Shells[First]);
+	};
+
+	TArray<uint8> Attached;
+	Attached.Init(0, Shells.Num());
+	TArray<int32> Queue;
+	constexpr float BaseAnchorMarginCm = 25.0f;
+	for (int32 Index = 0; Index < Shells.Num(); ++Index)
+	{
+		if (Index == TrunkIndex || (Shells[Index].Bounds.IsValid && Shells[Index].Bounds.Min.Z <= BaseZ + BaseAnchorMarginCm))
+		{
+			Attached[Index] = 1;
+			Queue.Add(Index);
+		}
+	}
+
+	TSet<int32> Candidates;
+	for (int32 Head = 0; Head < Queue.Num(); ++Head)
+	{
+		const int32 Current = Queue[Head];
+		const FBox3f Expanded = Shells[Current].Bounds.ExpandBy(AttachmentToleranceCm);
+		const FIntVector MinCell(
+			FMath::FloorToInt32(Expanded.Min.X / CellSize),
+			FMath::FloorToInt32(Expanded.Min.Y / CellSize),
+			FMath::FloorToInt32(Expanded.Min.Z / CellSize));
+		const FIntVector MaxCell(
+			FMath::FloorToInt32(Expanded.Max.X / CellSize),
+			FMath::FloorToInt32(Expanded.Max.Y / CellSize),
+			FMath::FloorToInt32(Expanded.Max.Z / CellSize));
+		Candidates.Reset();
+		for (int32 CellX = MinCell.X; CellX <= MaxCell.X; ++CellX)
+		{
+			for (int32 CellY = MinCell.Y; CellY <= MaxCell.Y; ++CellY)
+			{
+				for (int32 CellZ = MinCell.Z; CellZ <= MaxCell.Z; ++CellZ)
+				{
+					if (const TArray<int32>* Bucket = Grid.Find(FIntVector(CellX, CellY, CellZ)))
+					{
+						for (const int32 Neighbor : *Bucket)
+						{
+							if (!Attached[Neighbor])
+							{
+								Candidates.Add(Neighbor);
+							}
+						}
+					}
+				}
+			}
+		}
+		for (const int32 Neighbor : Candidates)
+		{
+			if (AreShellsAttached(Current, Neighbor))
+			{
+				Attached[Neighbor] = 1;
+				Queue.Add(Neighbor);
+			}
+		}
+	}
+
+	for (int32 Index = 0; Index < Groups.Num(); ++Index)
+	{
+		if (!Attached[Index])
+		{
+			OutRemove.Append(Groups[Index]);
+		}
+	}
+}
+
 // Winter shows the timber behind the leaf canopy. Build once from the tree's
 // existing wood, so no seasonal LOD ever has to infer branches from a leaf card.
-UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32 Level, bool bUvLeaves, bool bLeafSection, float Thickening)
+UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32 Level, bool bUvLeaves, bool bLeafSection, float Thickening, float AttachmentToleranceCm)
 {
 	FMeshDescription Wood;
 	if (!Source || !Source->IsSourceModelValid(Level) || !Source->CloneMeshDescription(Level, Wood))
@@ -193,6 +389,7 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32
 	Remove.Reset();
 	TSet<FTriangleID> Seen;
 	TArray<FTriangleID> Group;
+	TArray<TArray<FTriangleID>> KeptGroups;
 	TArray<TArray<FTriangleID>> Poles;
 	const bool bSmallCrown = Wood.Triangles().Num() == 208;
 	for (const FTriangleID Face : Wood.Triangles().GetElementIDs())
@@ -223,9 +420,21 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32
 		{
 			Remove.Append(Group);
 		}
-		else if (bSmallCrown && Group.Num() == 26)
+		else
 		{
-			Poles.Add(Group);
+			KeptGroups.Add(Group);
+		}
+	}
+	PruneDetachedWinterWood(Wood, KeptGroups, AttachmentToleranceCm, Remove);
+	if (bSmallCrown)
+	{
+		const TSet<FTriangleID> RemovedSet(Remove);
+		for (const TArray<FTriangleID>& Kept : KeptGroups)
+		{
+			if (Kept.Num() == 26 && !RemovedSet.Contains(Kept[0]))
+			{
+				Poles.Add(Kept);
+			}
 		}
 	}
 	Wood.DeleteTriangles(Remove);
@@ -297,3 +506,79 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32
 	FAssetRegistryModule::AssetCreated(Mesh);
 	return Mesh;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterTreeBuilderAttachmentTest,
+	"Mattekar.Seasons.WinterTreeBuilder.Attachment",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterTreeBuilderAttachmentTest::RunTest(const FString&)
+{
+	FMeshDescription Wood;
+	FStaticMeshAttributes Attributes(Wood);
+	Attributes.Register();
+	const FPolygonGroupID Slot = Wood.CreatePolygonGroup();
+	TVertexAttributesRef<FVector3f> Positions = Wood.GetVertexPositions();
+
+	auto AddQuad = [&](const FVector3f& A, const FVector3f& B, const FVector3f& C, const FVector3f& D)
+	{
+		const FVertexID VA = Wood.CreateVertex();
+		const FVertexID VB = Wood.CreateVertex();
+		const FVertexID VC = Wood.CreateVertex();
+		const FVertexID VD = Wood.CreateVertex();
+		Positions[VA] = A;
+		Positions[VB] = B;
+		Positions[VC] = C;
+		Positions[VD] = D;
+		const FVertexInstanceID IA = Wood.CreateVertexInstance(VA);
+		const FVertexInstanceID IB = Wood.CreateVertexInstance(VB);
+		const FVertexInstanceID IC = Wood.CreateVertexInstance(VC);
+		const FVertexInstanceID ID = Wood.CreateVertexInstance(VD);
+		const FTriangleID First = Wood.CreateTriangle(Slot, {IA, IB, IC});
+		const FTriangleID Second = Wood.CreateTriangle(Slot, {IA, IC, ID});
+		return TArray<FTriangleID>{First, Second};
+	};
+
+	// Trunk (4 faces so it is the largest component, anchored at Z = 0..400).
+	TArray<FTriangleID> Trunk = AddQuad(
+		FVector3f(-10.0f, 0.0f, 0.0f), FVector3f(10.0f, 0.0f, 0.0f),
+		FVector3f(10.0f, 0.0f, 400.0f), FVector3f(-10.0f, 0.0f, 400.0f));
+	Trunk.Append(AddQuad(
+		FVector3f(10.0f, 0.0f, 0.0f), FVector3f(10.0f, 20.0f, 0.0f),
+		FVector3f(10.0f, 20.0f, 400.0f), FVector3f(10.0f, 0.0f, 400.0f)));
+
+	// Primary limb meeting the trunk mid-face at Z = 200 (far from trunk vertices at Z = 0 and 400).
+	const TArray<FTriangleID> Limb = AddQuad(
+		FVector3f(12.0f, 10.0f, 198.0f), FVector3f(12.0f, 10.0f, 202.0f),
+		FVector3f(120.0f, 10.0f, 260.0f), FVector3f(120.0f, 10.0f, 256.0f));
+
+	// Secondary twig attached near the primary limb's outer end.
+	const TArray<FTriangleID> Twig = AddQuad(
+		FVector3f(118.0f, 10.0f, 262.0f), FVector3f(122.0f, 10.0f, 262.0f),
+		FVector3f(160.0f, 10.0f, 300.0f), FVector3f(156.0f, 10.0f, 300.0f));
+
+	// Detached floating branch 40 cm away from all attached wood.
+	const TArray<FTriangleID> Floating = AddQuad(
+		FVector3f(200.0f, 10.0f, 340.0f), FVector3f(204.0f, 10.0f, 340.0f),
+		FVector3f(260.0f, 10.0f, 380.0f), FVector3f(256.0f, 10.0f, 380.0f));
+
+	const TArray<TArray<FTriangleID>> Groups = {Trunk, Limb, Twig, Floating};
+	TArray<FTriangleID> Removed;
+	PruneDetachedWinterWood(Wood, Groups, 8.0f, Removed);
+
+	TestEqual(TEXT("only the detached branch triangles are pruned"), Removed.Num(), Floating.Num());
+	TestTrue(TEXT("first floating triangle is pruned"), Removed.Contains(Floating[0]));
+	TestTrue(TEXT("second floating triangle is pruned"), Removed.Contains(Floating[1]));
+	TestFalse(TEXT("trunk is kept"), Removed.Contains(Trunk[0]));
+	TestFalse(TEXT("mid-face attached limb is kept"), Removed.Contains(Limb[0]));
+	TestFalse(TEXT("chained secondary twig is kept"), Removed.Contains(Twig[0]));
+
+	// Zero tolerance disables pruning (used for shader-seated orchard twigs).
+	TArray<FTriangleID> DisabledRemoved;
+	PruneDetachedWinterWood(Wood, Groups, 0.0f, DisabledRemoved);
+	TestEqual(TEXT("zero tolerance keeps all groups"), DisabledRemoved.Num(), 0);
+	return true;
+}
+#endif

@@ -1,0 +1,16 @@
+{
+  "sounds": [
+    {
+      "file": "dawn_01.wav",
+      "role": "dawn"
+    },
+    {
+      "file": "dawn_02.wav",
+      "role": "dawn"
+    },
+    {
+      "file": "dawn_03.wav",
+      "role": "dawn"
+    }
+  ]
+}

@@ -270,6 +270,8 @@ private:
 	void CompleteVendorStageLocked(uint32 ResultState);
 	bool StageSalvageItemLocked(uint32 ItemId, bool bPreview, bool bExpandContents, FString& OutReason);
 	EAcNativeGameplayResult QueueSalvageLocked(const FAcNativeSalvageCommand& Command);
+	bool IsSalvageHeldLocked(bool bPlugin) const;
+	void NotePluginSalvageAnsweredLocked();
 	bool PlanTargetedInventoryUse(const AcCore::FInventoryIntent& Intent, double Now);
 	bool SendInventoryDecision(uint32 ItemId, double Now, bool bObserveWorldUse = true);
 	void ObserveSpellEndowment();
@@ -815,6 +817,7 @@ private:
 	uint32 AppliedViewerResetSequence = 0; // Transport thread.
 	double MovementSnapshotSeconds = 0.0; // UpdateMutex.
 	double NextObjectVisibilityCheck = 0.0;
+	std::vector<uint16_t> EnclosedVisibleCells; // Scratch for UpdateObjectVisibilityLocked.
 	std::vector<AcCore::FRemoteMovementSnapshot> RemoteMovementSnapshot;
 	mutable FAcNativeCreatureDeath CreatureDeath;
 	std::vector<AcCore::FRemoteObjectAttachment> AttachmentSnapshot;
@@ -1085,6 +1088,9 @@ private:
 	TOptional<uint64> SalvageRequest;
 	double SalvageDeadline = 0.0;
 	bool bAwaitingSalvageResult = false;
+	// Written by the worker under UpdateMutex: the player's salvage waits until then after a plugin's (#8241).
+	double PluginSalvageHoldDeadline = 0.0;
+	uint32 UnansweredPluginSalvages = 0;
 	AcCraftingOperationResult SalvageResult{};
 	struct FPendingSalvageCombination
 	{

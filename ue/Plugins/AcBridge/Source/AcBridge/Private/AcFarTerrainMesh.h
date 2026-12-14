@@ -64,6 +64,8 @@ namespace AcFarTerrainMesh
 		TArray<FLinearColor> Colors;
 		/** UV0 carries meadow eligibility and local growth stage, independent of the live season. */
 		TArray<FVector2D> SpringMeadow;
+		/** UV1 carries autumn turf exposure and stage. Sheltered islands keep their colour. */
+		TArray<FVector2D> AutumnMeadow;
 		TArray<int32> Triangles;
 	};
 
@@ -95,6 +97,6 @@ namespace AcFarTerrainMesh
 
 	/** RGB stores the terrain type's flat colour. BuildTile scales terrain affinity by latitude and elevation.
 	 *  Alpha stores that site cover clamped to [0, 1] and then multiplied by slope retention. M_AcFarTerrain
-	 *  scales alpha by the Winter weight. Spring reads its own mean from UV1.x (ADR 0062 section 8). */
+	 *  scales alpha by the Winter weight. Spring and Autumn have separate meadow channels. */
 	FLinearColor SeasonalTypeColor(uint8 Type, float SiteCover, float NormalZ);
 }

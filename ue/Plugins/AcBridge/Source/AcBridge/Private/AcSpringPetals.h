@@ -5,6 +5,7 @@
 #include "Containers/Map.h"
 #include "Math/RandomStream.h"
 #include "Math/Vector.h"
+#include "Misc/Optional.h"
 #include "Templates/Function.h"
 
 /**
@@ -21,21 +22,25 @@ namespace AcSpringPetals
 	/** The nearest crowns considered each tick; the rest wait their turn. */
 	inline constexpr int32 MaxCrowns = 12;
 	/** Petals in the air at once, per crown and in all. */
-	inline constexpr int32 MaxFallingPerCrown = 14;
-	inline constexpr int32 MaxFalling = 90;
+	inline constexpr int32 MaxFallingPerCrown = 24;
+	inline constexpr int32 MaxFalling = 120;
 	/** Petals at rest at once, per crown and in all. */
 	inline constexpr int32 MaxRestingPerCrown = 16;
 	inline constexpr int32 MaxResting = 120;
-	/** A burst's quiet gap at full bloom, in seconds; thinner bloom waits longer. */
-	inline constexpr float MinBurstGapSeconds = 1.2f;
-	inline constexpr float MaxBurstGapSeconds = 3.5f;
+	// Larger, heavier Autumn leaves share the simulation, with a much smaller draw budget.
+	inline constexpr int32 MaxFallingLeaves = 48;
+	inline constexpr int32 MaxLeavesPerCrown = 11;
+	inline constexpr int32 MaxRestingLeaves = 12;
+	/** Gap between single petals at full bloom, in seconds; thinner bloom waits longer. */
+	inline constexpr float MinQuietGapSeconds = 3.5f;
+	inline constexpr float MaxQuietGapSeconds = 6.0f;
 	/** A petal with no verified ground under it fades out after this long in the air. */
 	inline constexpr float MaxFallSeconds = 9.0f;
 	/** A resting petal's life, the last FadeSeconds of it fading. */
 	inline constexpr float RestSeconds = 24.0f;
 	inline constexpr float FadeSeconds = 4.0f;
 	/** Mean sink rate of a petal, cm/s, and the share of the wind it takes. */
-	inline constexpr float SinkCmPerSecond = 65.0f;
+	inline constexpr float SinkCmPerSecond = 91.0f;
 	inline constexpr float WindShare = 0.35f;
 
 	/** One shoot a crown can shed from: a world position (cm) and its sway phase, 0..1. */
@@ -51,9 +56,13 @@ namespace AcSpringPetals
 	struct FCrown
 	{
 		uint64 Id = 0;
-		/** Blossom on the tree, 0..1, the season's weight already applied. */
+		/** Shedding strength, 0..1, the season's weight already applied. */
 		float Bloom = 0.0f;
 		TArray<FShoot> Shoots;
+		FVector Crest = FVector::ZeroVector;
+		bool bStrongFront = false;
+		/** Autumn only. The same stable tone as this tree's fallen leaves. */
+		TOptional<float> LeafTurn;
 	};
 
 	struct FPetal
@@ -61,14 +70,19 @@ namespace AcSpringPetals
 		uint64 CrownId = 0;
 		FVector Location = FVector::ZeroVector;
 		FVector Velocity = FVector::ZeroVector;
+		FVector Drift = FVector::ZeroVector;
 		float Age = 0.0f;
 		float Phase = 0.0f;
 		float SpinRadians = 0.0f;
 		float SpinRate = 0.0f;
+		float SwingHeading = 0.0f;
+		/** Signed distance through a leaf's swing. The folded card banks into the same turn. */
+		float Swing(float Time) const { return FMath::Sin(Phase + Time * (3.1f + 0.46f * FMath::Abs(SpinRate))); }
 		/** The verified ground under the petal (UE z, cm); none means it never rests. */
 		float GroundZ = 0.0f;
 		bool bHasGround = false;
 		bool bResting = false;
+		TOptional<float> LeafTurn;
 	};
 
 	/**
@@ -100,7 +114,12 @@ namespace AcSpringPetals
 	private:
 		struct FCrownState
 		{
-			double NextBurst = 0.0;
+			double NextPetal = 0.0;
+			double NextGust = 0.0;
+			int32 Remaining = 0;
+			bool bSampling = false;
+			bool bFlurry = false;
+			FVector Crest = FVector::ZeroVector;
 		};
 
 		void Emit(double Now, const FCrown& Crown, FCrownState& State, FGroundQuery Ground);

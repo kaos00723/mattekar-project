@@ -128,7 +128,7 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 	{
 		return Streamer->GetTerrainVertex(Word, VertexX, VertexY, OutHeightCm, OutType);
 	};
-	// Each tile carries Winter cover and Spring meadow growth. The material applies the season weights (ADR 0062).
+	// Each tile carries Winter cover and seasonal meadow data. The material applies the live weights.
 	const auto CoverAffinity = [](uint8 Type)
 	{
 		return AcSeasonTerrainCover::Winter(Type);
@@ -205,7 +205,7 @@ void UAcFarTerrainDomain::Rebuild(UWorld& World, int32 PlayerX, int32 PlayerY, i
 				TileY * TileBlocks * AcUtil::AcLandblockMeters, 0.0);
 			Component->SetWorldLocation(AcUtil::AcWorldToUe(TileOriginAc, &World));
 			Component->CreateMeshSection_LinearColor(0, Mesh.Positions, Mesh.Triangles, Mesh.Normals,
-				Mesh.SpringMeadow, {}, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
+				Mesh.SpringMeadow, Mesh.AutumnMeadow, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
 			Component->SetMaterial(0, Material);
 			TileSignatures.Add(Key, Signature);
 			Wanted.Add(Key);
@@ -242,6 +242,7 @@ void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
 	Tone.FadeEndCm = (FarRadius + 0.5f) * BlockCm;
 	Tone.SeasonWinter = Season ? Season->GetWinterWeight() : 0.0f;
 	Tone.SeasonSpring = Season ? Season->GetSpringWeight() : 0.0f;
+	Tone.SeasonAutumn = Season ? Season->GetAutumnWeight() : 0.0f;
 	if (Tone == AppliedTone)
 	{
 		return;
@@ -254,6 +255,7 @@ void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
 	Material->SetScalarParameterValue(TEXT("FadeEndCm"), Tone.FadeEndCm);
 	Material->SetScalarParameterValue(TEXT("SeasonWinter"), Tone.SeasonWinter);
 	Material->SetScalarParameterValue(TEXT("SeasonSpring"), Tone.SeasonSpring);
+	Material->SetScalarParameterValue(TEXT("SeasonAutumn"), Tone.SeasonAutumn);
 	Material->SetVectorParameterValue(TEXT("SettledSnowColor"), AcFarTerrainMesh::SettledSnowColor);
 	AppliedTone = Tone;
 }

@@ -421,13 +421,14 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeRouteTestAccessTag>
 		Worker.Publish(EAcNativeSessionPhase::Closing);
 	}
 	static void ReceiveChat(FAcNativeSessionWorker& Worker, uint32 Sender, uint32 Target, bool bDirect,
-		bool bOlthoiSpeaker = false)
+		bool bOlthoiSpeaker = false, ANSICHAR SpeakerLetter = 'B')
 	{
+		const uint32 Letter = static_cast<uint8>(SpeakerLetter);
 		const uint32 Message[] = {
 			static_cast<uint32>(bDirect ? AcCore::ECommunicationEventType::HearDirectSpeech :
 				AcCore::ECommunicationEventType::HearSpeech),
 			0x00410001u, // One packed byte "A".
-			bOlthoiSpeaker ? 0x26420002u : 0x00420001u, // Sender name "B&" or "B".
+			bOlthoiSpeaker ? (0x26000002u | (Letter << 16)) : ((Letter << 16) | 1u), // Sender name "B&" or "B".
 			Sender, bDirect ? Target : 0u, 3u, 0u,
 		};
 		Worker.HandleGameplayText(reinterpret_cast<const uint8*>(Message),

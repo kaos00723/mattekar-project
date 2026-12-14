@@ -19,14 +19,35 @@ bool FAcPreWorldSeasonsNoticeGateTest::RunTest(const FString& Parameters)
 	Player.bAutoShowAllowed = true;
 	Player.bSettingsIdle = true;
 	TestTrue(TEXT("A player's first character list shows it"), AcPreWorldSeasons::ShouldShowNotice(Player));
-	TestTrue(TEXT("and records it as seen"), AcPreWorldSeasons::ShouldRecordNotice(Player));
+
+	// #8231: showing the notice does not mark it seen; leaving character select unanswered (server swap or relaunch)
+	// shows it again until the player answers it.
+	AcPreWorldSeasons::FNoticeGate Showing = Player;
+	Showing.bShowing = true;
+	TestTrue(TEXT("While shown and unanswered it stays up"), AcPreWorldSeasons::ShouldShowNotice(Showing));
+	TestTrue(TEXT("A fresh character list after leaving unanswered still shows it"),
+		AcPreWorldSeasons::ShouldShowNotice(Player));
+
+	AcPreWorldSeasons::FNoticeAnswerGate Answer;
+	Answer.bShowing = true;
+	Answer.bAutoShowAllowed = true;
+	Answer.bSettingsIdle = true;
+	TestTrue(TEXT("Answering a showing automatic notice records it as seen"),
+		AcPreWorldSeasons::ShouldRecordNoticeAnswer(Answer));
+
+	AcPreWorldSeasons::FNoticeAnswerGate NotShowingAnswer = Answer;
+	NotShowingAnswer.bShowing = false;
+	TestFalse(TEXT("Answering when the notice is not showing records nothing"),
+		AcPreWorldSeasons::ShouldRecordNoticeAnswer(NotShowingAnswer));
 
 	AcPreWorldSeasons::FNoticeGate Seen = Player;
 	Seen.bSeen = true;
 	TestFalse(TEXT("Once seen it does not come back"), AcPreWorldSeasons::ShouldShowNotice(Seen));
 	Seen.bShowing = true;
-	TestTrue(TEXT("but the screen that showed it keeps it until answered"), AcPreWorldSeasons::ShouldShowNotice(Seen));
-	TestFalse(TEXT("without recording it again"), AcPreWorldSeasons::ShouldRecordNotice(Seen));
+	TestTrue(TEXT("but a card already up stays until answered"), AcPreWorldSeasons::ShouldShowNotice(Seen));
+	AcPreWorldSeasons::FNoticeAnswerGate SeenAnswer = Answer;
+	SeenAnswer.bSeen = true;
+	TestFalse(TEXT("without recording it again"), AcPreWorldSeasons::ShouldRecordNoticeAnswer(SeenAnswer));
 
 	AcPreWorldSeasons::FNoticeGate Unavailable = Player;
 	Unavailable.bSeasonsAvailable = false;
@@ -34,42 +55,48 @@ bool FAcPreWorldSeasonsNoticeGateTest::RunTest(const FString& Parameters)
 	AcPreWorldSeasons::FNoticeGate OriginalView = Player;
 	OriginalView.bOriginalView = true;
 	TestFalse(TEXT("Not in Original View"), AcPreWorldSeasons::ShouldShowNotice(OriginalView));
-	TestFalse(TEXT("which records nothing"), AcPreWorldSeasons::ShouldRecordNotice(OriginalView));
 	AcPreWorldSeasons::FNoticeGate Waiting = Player;
 	Waiting.bRosterReady = false;
 	TestFalse(TEXT("Not before the character list is up"), AcPreWorldSeasons::ShouldShowNotice(Waiting));
-	TestFalse(TEXT("so a wait never spends it"), AcPreWorldSeasons::ShouldRecordNotice(Waiting));
 	AcPreWorldSeasons::FNoticeGate Drafting = Player;
 	Drafting.bSettingsIdle = false;
 	TestFalse(TEXT("Not first shown while a settings draft is open"), AcPreWorldSeasons::ShouldShowNotice(Drafting));
-	TestFalse(TEXT("so its save never commits a draft's previews"), AcPreWorldSeasons::ShouldRecordNotice(Drafting));
 	Drafting.bShowing = true;
 	Drafting.bSeen = true;
 	TestTrue(TEXT("A card already up stays while a draft opens"), AcPreWorldSeasons::ShouldShowNotice(Drafting));
+	AcPreWorldSeasons::FNoticeAnswerGate DraftingAnswer = Answer;
+	DraftingAnswer.bSettingsIdle = false;
+	TestFalse(TEXT("Answering while a settings draft is open does not save previews"),
+		AcPreWorldSeasons::ShouldRecordNoticeAnswer(DraftingAnswer));
+
 	AcPreWorldSeasons::FNoticeGate ForcedThenAuto = Player;
 	ForcedThenAuto.bShowing = true;
 	ForcedThenAuto.bSettingsIdle = false;
 	TestTrue(TEXT("A forced card left to the automatic rule stays up"), AcPreWorldSeasons::ShouldShowNotice(ForcedThenAuto));
-	TestFalse(TEXT("but is not recorded while a draft is open"), AcPreWorldSeasons::ShouldRecordNotice(ForcedThenAuto));
-	ForcedThenAuto.bSettingsIdle = true;
-	ForcedThenAuto.bAutoShowAllowed = false;
-	TestFalse(TEXT("nor in the editor"), AcPreWorldSeasons::ShouldRecordNotice(ForcedThenAuto));
 	AcPreWorldSeasons::FNoticeGate Editor = Player;
 	Editor.bAutoShowAllowed = false;
 	TestFalse(TEXT("Not by itself in the editor or an unattended run"), AcPreWorldSeasons::ShouldShowNotice(Editor));
+	AcPreWorldSeasons::FNoticeAnswerGate EditorAnswer = Answer;
+	EditorAnswer.bAutoShowAllowed = false;
+	TestFalse(TEXT("Answering in the editor or an unattended run records nothing"),
+		AcPreWorldSeasons::ShouldRecordNoticeAnswer(EditorAnswer));
 
 	AcPreWorldSeasons::FNoticeGate Forced = Editor;
 	Forced.bSeen = true;
 	Forced.Override = 1;
 	TestTrue(TEXT("ac.Seasons.Notice 1 shows it anywhere"), AcPreWorldSeasons::ShouldShowNotice(Forced));
-	Forced.bSeen = false;
-	TestFalse(TEXT("and never records it"), AcPreWorldSeasons::ShouldRecordNotice(Forced));
+	AcPreWorldSeasons::FNoticeAnswerGate ForcedAnswer = Answer;
+	ForcedAnswer.Override = 1;
+	TestFalse(TEXT("and answering a forced notice never records it"),
+		AcPreWorldSeasons::ShouldRecordNoticeAnswer(ForcedAnswer));
 	Forced.bOriginalView = true;
 	TestFalse(TEXT("Original View still wins over the override"), AcPreWorldSeasons::ShouldShowNotice(Forced));
 	AcPreWorldSeasons::FNoticeGate Never = Player;
 	Never.Override = 0;
 	TestFalse(TEXT("ac.Seasons.Notice 0 hides it"), AcPreWorldSeasons::ShouldShowNotice(Never));
-	TestFalse(TEXT("and records nothing"), AcPreWorldSeasons::ShouldRecordNotice(Never));
+	AcPreWorldSeasons::FNoticeAnswerGate NeverAnswer = Answer;
+	NeverAnswer.Override = 0;
+	TestFalse(TEXT("and records nothing"), AcPreWorldSeasons::ShouldRecordNoticeAnswer(NeverAnswer));
 	return true;
 }
 

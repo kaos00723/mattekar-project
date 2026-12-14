@@ -407,15 +407,16 @@ void FAcNativeSessionWorker::AdvanceMovement(double Now, bool bEndBeforeSmartBox
 
 void FAcNativeSessionWorker::UpdateObjectVisibilityLocked(uint32 PlayerCell, double Now)
 {
-	if (!PlayerCell || ((PlayerCell >> 16) == (MovementSnapshot.Position.CellId >> 16) &&
-		Now < NextObjectVisibilityCheck))
+	if (!PlayerCell || (PlayerCell == MovementSnapshot.Position.CellId && Now < NextObjectVisibilityCheck))
 	{
 		return;
 	}
-	// Recheck late positions, closed windows and grace expiry between landblock changes.
-	NextObjectVisibilityCheck = Now + 1.0;
-	const AcCore::FObjectVisibilityChanges Changes =
-		WorldState.UpdateObjectVisibility(PlayerCell, ExternalContainer.GetOpenId(), Now);
+	// Recheck late positions, closed windows and grace expiry between cell changes. In an enclosed cell a
+	// creature walking into the stab list should not wait long to reappear.
+	const bool bEnclosed = PlayerMovement.CopyEnclosedVisibleCells(PlayerCell, EnclosedVisibleCells);
+	NextObjectVisibilityCheck = Now + (bEnclosed ? 0.25 : 1.0);
+	const AcCore::FObjectVisibilityChanges Changes = WorldState.UpdateObjectVisibility(PlayerCell,
+		ExternalContainer.GetOpenId(), Now, bEnclosed ? &EnclosedVisibleCells : nullptr);
 	UE_CLOG(!Changes.Departed.empty() || !Changes.Returned.empty() || !Changes.Expired.empty(),
 		LogAcNativeSession, Verbose, TEXT("Native visibility at cell 0x%08X: %zu departed, %zu returned, %zu expired"),
 		PlayerCell, Changes.Departed.size(), Changes.Returned.size(), Changes.Expired.size());

@@ -3,6 +3,7 @@
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcBugSnapshot.h"
+#include "AcCharacterPresentationDomain.h"
 #include "AcFeedbackWidget.h"
 #include "AcNotificationsDomain.h"
 #include "AcScreenshot.h"
@@ -34,6 +35,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/DateTime.h"
 #include "MattekarIntelXe.h"
+#include "MattekarRenditionSubsystem.h"
 #include "MattekarSettingsSubsystem.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -216,6 +218,14 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 	const UAcLegacyViewDomain* LegacyView = Bridge ? Bridge->GetDomain<UAcLegacyViewDomain>() : nullptr;
 	Report.Tags.Emplace(TEXT("view"), LegacyView && LegacyView->GetMode() != EAcLegacyViewMode::Remastered
 		? TEXT("original") : TEXT("remastered"));
+	// #8237: which render path each presentation family was on; "view" only tells Original View from the rest.
+	if (const UMattekarRenditionSubsystem* Rendition = GetGameInstance()
+		? GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>() : nullptr)
+	{
+		const UAcCharacterPresentationDomain* Characters = Bridge ? Bridge->GetDomain<UAcCharacterPresentationDomain>() : nullptr;
+		AcFeedback::AddPresentation(Rendition->GetStatusSnapshotRef(),
+			Characters ? TOptional<bool>(Characters->IsCreatureReplacementRemastered()) : TOptional<bool>(), Report);
+	}
 	// Where the player stood: a landblock and cell are places in the game world, not the player's.
 	const UAcPresentationFrameDomain* Frames = Bridge ? Bridge->GetDomain<UAcPresentationFrameDomain>() : nullptr;
 	const TSharedPtr<const FWorldPresentationContextV1, ESPMode::ThreadSafe> Place =

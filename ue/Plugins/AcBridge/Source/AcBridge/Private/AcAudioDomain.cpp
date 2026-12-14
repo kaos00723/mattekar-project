@@ -21,6 +21,7 @@
 #include "AcFreshwaterAudio.h"
 #include "AcWadingAudio.h"
 #include "AcWinterAudio.h"
+#include "AcSpringDawnAudio.h"
 #include "Util/AcWindGust.h"
 #include "AcSeasonDomain.h"
 #include "AcWaterDomain.h"
@@ -153,6 +154,7 @@ void UAcAudioDomain::Initialize(UAcBridgeSubsystem& Owner)
 	WadingAudio->BeginLoad();
 	WinterAudio = NewObject<UAcWinterAudio>(this);
 	WinterAudio->BeginLoad();
+	SpringDawnAudio = NewObject<UAcSpringDawnAudio>(this);
 	LoadRegistry();
 	// Open the runtime sound archive before registering so the participant advertises the runtime
 	// service capability (captured once at registration) only when the archive is ready.
@@ -1029,6 +1031,10 @@ void UAcAudioDomain::StopExteriorAudio()
 	{
 		WinterAudio->Stop();
 	}
+	if (SpringDawnAudio)
+	{
+		SpringDawnAudio->Stop();
+	}
 	bWinterBedOwnsAmbience = false;
 }
 
@@ -1046,6 +1052,10 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 	}
 
 	static const FName Ambience(TEXT("Ambience"));
+	if (SpringDawnAudio)
+	{
+		SpringDawnAudio->Update(Ctx, GetBusClass(Ambience), Season, Weather, WorldStreamer, Assets);
+	}
 	if (SurfAudio && FreshwaterAudio)
 	{
 		USoundClass* const Bus = GetBusClass(Ambience);
@@ -1091,7 +1101,7 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 		}
 	}
 	const AcShoGateBells::FWind Wind = UAcShoGateBellAudio::ReadWind(*World, Assets ? Assets->BiomeMotionMPC : nullptr);
-	UpdateWinterAudio(Ctx, AcWindGust::FState{Wind.Wind, Wind.PhaseOffset, Wind.SnowBlend});
+	UpdateSeasonAudio(Ctx, AcWindGust::FState{Wind.Wind, Wind.PhaseOffset, Wind.SnowBlend});
 
 	if (!ShoGateBellAudio || !WorldBus)
 	{

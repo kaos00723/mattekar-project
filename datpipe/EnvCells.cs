@@ -341,7 +341,7 @@ internal static class EnvCells
     /// <summary>Union of cell/terrain intersections and coplanar floor footprints in landblock-local
     /// metres. Portal orientation and destinations belong to the placed EnvCell, so neither set of
     /// triangles is cached per shape.</summary>
-    private static PathsD BlockFootprint(
+    internal static PathsD BlockFootprint(
         IEnumerable<DatEnvCell> cells,
         Dictionary<uint, DatEnvironment?> envCache,
         Func<float, float, float> terrainZ, uint word)
@@ -356,8 +356,7 @@ internal static class EnvCells
             var worldTris = volumeTris.Select(v => System.Numerics.Vector3.Transform(v,
                 c.Position.Orientation) + c.Position.Origin).ToArray();
             intersections.AddRange(TerrainCellIntersection.Build(worldTris,
-                (int)((word >> 8) & 0xFF), (int)(word & 0xFF), terrainZ,
-                closedCell: OutsidePortals(c.CellPortals).Count == 0));
+                (int)((word >> 8) & 0xFF), (int)(word & 0xFF), terrainZ));
             for (int t = 0; t + 2 < tris.Length; t += 3)
             {
                 var a = System.Numerics.Vector3.Transform(tris[t], c.Position.Orientation) + c.Position.Origin;
