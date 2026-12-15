@@ -25,29 +25,38 @@ return Gain * float3(1,.32,.053) * light * vignette * glass.x * glass.y * 1.85;
 
 # Paper diffuses the light. Keep the actual timber lattice visible and vary
 # the strength across each screen as if a lamp stood behind one end. One UV
-# tile is one screen. Lamps stand behind some screens, not all: each screen
-# takes a stable share from its own centre (found from the UV derivatives), so
-# whole screens stay dark and a broad shoji wall such as the Hebian-To pagoda
-# reads as lit rooms, not one orange wall (#8095).
+# tile is one screen. Lamps stand behind some rooms, not all: sample a smooth
+# 3D room-scale value-noise field in object-relative space so broad shoji walls
+# (such as the Hebian-To pagoda and Shoushi jeweler) read as lit and dark rooms
+# without pixel-derivative centre reconstruction or rounding seams (#8095, #8505).
 PAPER = """
 float2 p = frac(UV);
 float diffuse = exp(-dot((p-.5)*float2(3.8,2.2), (p-.5)*float2(3.8,2.2)));
 float light = .05 + .27 * diffuse + .035 * sin(12.56*p.x);
-float3 centre = Local;
-#if PIXELSHADER
-float2 du = ddx(UV);
-float2 dv = ddy(UV);
-float det = du.x * dv.y - du.y * dv.x;
-if (abs(det) > 1e-10)
+float3 q = Local / float3(340.0, 340.0, 520.0) + frac(dot(Origin, float3(.000731, .000917, .000413))) * 37.0;
+float3 i = floor(q);
+float3 f = q - i;
+float3 u = f * f * (3.0 - 2.0 * f);
+float v = 0.0;
+[unroll]
+for (int dz = 0; dz <= 1; ++dz)
 {
-    float3 dx = ddx(Local);
-    float3 dy = ddy(Local);
-    centre -= ((dx * dv.y - dy * du.y) * (p.x - .5) + (dy * du.x - dx * dv.x) * (p.y - .5)) / det;
+    float wz = dz == 0 ? (1.0 - u.z) : u.z;
+    [unroll]
+    for (int dy = 0; dy <= 1; ++dy)
+    {
+        float wy = dy == 0 ? (1.0 - u.y) : u.y;
+        [unroll]
+        for (int dx = 0; dx <= 1; ++dx)
+        {
+            float wx = dx == 0 ? (1.0 - u.x) : u.x;
+            float3 c = frac((i + float3(dx, dy, dz)) * float3(0.1031, 0.1030, 0.0973));
+            c += dot(c, c.yzx + 33.33);
+            v += frac((c.x + c.y) * c.z) * wx * wy * wz;
+        }
+    }
 }
-#endif
-float3 screen = round(centre / 40.0) + frac(dot(Origin, float3(.000731, .000917, .000413))) * 61.0;
-float n = frac(sin(dot(screen, float3(127.1, 311.7, 74.7))) * 43758.5453);
-float lamp = n < .5 ? 0.0 : lerp(.5, 1.0, (n - .5) / .5);
+float lamp = smoothstep(0.42, 0.70, v);
 return Gain * float3(1,.29,.051) * light * lamp;
 """
 

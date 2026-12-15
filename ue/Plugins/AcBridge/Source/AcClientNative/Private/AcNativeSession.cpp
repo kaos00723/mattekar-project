@@ -46,9 +46,9 @@ THIRD_PARTY_INCLUDES_END
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, AcClientNative);
 
-// Off by default until RynthLink has run against a released RynthHost (re/wire/native-rynthlink.md).
+// The lobby sets this for each login when the player has chosen to load RynthCore plugins.
 static TAutoConsoleVariable<bool> CVarRynthLink(TEXT("ac.Native.RynthLink"), false,
-	TEXT("Connect the next native login to a RynthHost the player runs (RynthCore plugins over RynthLink). ")
+	TEXT("Connect the next native login to RynthHost (RynthCore plugins over RynthLink). ")
 	TEXT("-MattekarRynthLink on the command line turns it on too."));
 
 // RynthLink 0.5: RynthHost always runs the bot (RynthAi, RynthNav); the rest of the suite runs only when the client

@@ -21,7 +21,6 @@
 #include "Engine/World.h"
 #include "GenericPlatform/GenericPlatformCrashContext.h"
 #include "HAL/FileManager.h"
-#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "HttpModule.h"
@@ -782,19 +781,6 @@ bool UAcLobbyDomain::SetLoadRynthCore(bool bLoad)
 	}
 	Broadcast();
 	return bSaved;
-}
-
-void UAcLobbyDomain::ApplyNativeRynthCoreChoice() const
-{
-	if (!IsLoadRynthCoreOffered())
-	{
-		return;
-	}
-	// The new session samples the switch at startup. Explicit development overrides take priority.
-	if (IConsoleVariable* RynthLink = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Native.RynthLink")))
-	{
-		RynthLink->Set(State.bLoadRynthCore ? 1 : 0, ECVF_SetByGameSetting);
-	}
 }
 
 void UAcLobbyDomain::RefreshDirectory()

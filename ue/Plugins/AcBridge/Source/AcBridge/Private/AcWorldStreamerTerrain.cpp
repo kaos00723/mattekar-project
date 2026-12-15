@@ -890,8 +890,10 @@ void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord
 	}
 	if (bUniformIsland)
 	{
+		uint8 UniformWtRgba[4];
+		PackUniformControlWeightRgba(Center->Uniform, UniformWtRgba);
 		OutIdxTex = MakeControlTexture(1, Center->Uniform, 2, /*nearest*/ true);
-		OutWtTex = MakeControlTexture(1, Center->Uniform + 2, 2, /*nearest*/ false);
+		OutWtTex = MakeControlTexture(1, UniformWtRgba, 4, /*nearest*/ false);
 		OutThermalIdx.Append(Center->Uniform, 2);
 		OutThermalWt.Append(Center->Uniform + 2, 2);
 		OutThermalControlRes = 1;
@@ -933,7 +935,7 @@ void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord
 					CopyTerrainControlSection(PWt, SWt, N, Bpt, ControlPadding, Dx, Dy, bHaveNb);
 				}
 			OutIdxTex = MakeControlTexture(M, PIdx.GetData(), Bpt, /*nearest*/ true);
-			OutWtTex = MakeControlTexture(M, PWt.GetData(), Bpt, /*nearest*/ false);
+			OutWtTex = MakePaddedControlWeightTexture(PIdx, PWt, M, Bpt, MakeControlTexture);
 			if (OutPaddedIdx)
 			{
 				*OutPaddedIdx = MoveTemp(PIdx);

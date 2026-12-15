@@ -1,15 +1,18 @@
 #pragma once
 
 #include "AcRuntimeTexture.h"
+#include "AcWorldStreamerTypes.h"
 #include "AcWorldTeardownHelpers.h"
 #include "Engine/Texture2D.h"
 #include "TextureResource.h"
 #include "Containers/Queue.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
+#include "Templates/Function.h"
 #include "UObject/WeakObjectPtr.h"
 
 class UAcAssetLibrary;
+class UAcCharacterPresentationDomain;
 class UAcEffectsDomain;
 class UAcStaticParticleComponent;
 class UInstancedStaticMeshComponent;
@@ -37,6 +40,22 @@ namespace AcWorldStreamerPrivate
 	/** Create and configure the instanced component for one landblock scenery model batch. */
 	UInstancedStaticMeshComponent* CreateSceneryInstancedComponent(
 		AActor& Actor, USceneComponent& Root, UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount);
+
+	struct FSceneryBatchGroup
+	{
+		uint32 ModelId = 0;
+		bool bDefaultAnimated = false;
+		bool bLeafySplitBatch = false;
+		TArray<FAcScenePlacement> Placements;
+		uint32 StablePlacementCount = 0;
+	};
+
+	/** Group a landblock's scenery placements by model, splitting mixed bare-eligible broadleaf models so
+	 *  root-cover >= BareTreeRootCoverThreshold instances swap to SM_Bare_* in settled Winter. */
+	void BuildSceneryBatchGroups(const TArray<FAcScenePlacement>& Placements,
+		const UAcCharacterPresentationDomain* CharacterPresentation,
+		TFunctionRef<bool(uint32)> HasBareTreeMeshFn,
+		TFunctionRef<float(const FVector&)> SampleWinterCoverFn, TArray<FSceneryBatchGroup>& OutGroups);
 
 	/**
 	 * Retail markers: setups whose geometry is empty by design (no drawable triangles) and which

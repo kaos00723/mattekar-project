@@ -10,6 +10,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Math/RandomStream.h"
 #include "MattekarPlayerSettings.h"
 #include "ProceduralMeshComponent.h"
 #include "Util/AcClimateWeather.h"
@@ -42,8 +43,17 @@ static bool IsHotGround(uint16 Word, float Aridity, bool bDesertBasin)
 		(AcSpringAridity::IsAridType(Type) && (bDesertBasin || Aridity >= 0.5f));
 }
 
+static float HeatGroundWeight(uint16 Word, const FVector& Normal, const FVector& ToSun)
+{
+	const uint8 Type = static_cast<uint8>((Word >> 2) & 31u);
+	const float Cover = Type == 9 ? 0.25f : (Type == 13 || (Word & 3u) != 0 ? 0.55f : 1.0f);
+	const float Flat = FMath::SmoothStep(0.86f, 0.995f, static_cast<float>(Normal.Z));
+	const float Sun = FMath::SmoothStep(0.0f, 0.85f, static_cast<float>(FVector::DotProduct(Normal, ToSun)));
+	return Cover * FMath::Lerp(0.15f, 1.0f, Flat) * Sun;
+}
+
 // A player on the grass at an oasis can see heat rise over the surrounding sand.
-static bool IsHeatSite(const UAcWorldStreamer& Terrain, double East, double North)
+static bool IsHeatSite(const UAcWorldStreamer& Terrain, double East, double North, uint16& OutWord)
 {
 	constexpr double BlockSize = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
 	const int32 X = FMath::FloorToInt(East / BlockSize);
@@ -54,12 +64,11 @@ static bool IsHeatSite(const UAcWorldStreamer& Terrain, double East, double Nort
 	}
 	const uint32 Block = (X << 8) | Y;
 	const FVector Local((East - X * BlockSize) / AcUtil::AcToUe, (North - Y * BlockSize) / AcUtil::AcToUe, 0.0);
-	uint16 Word = 0;
-	if (Terrain.UsesDatOutdoors(Block) || !Terrain.SampleTerrainWord(Block, Local, Word))
+	if (Terrain.UsesDatOutdoors(Block) || !Terrain.SampleTerrainWord(Block, Local, OutWord))
 	{
 		return false;
 	}
-	return IsHotGround(Word, Terrain.SampleSpringAridity(East / AcUtil::AcToUe, North / AcUtil::AcToUe),
+	return IsHotGround(OutWord, Terrain.SampleSpringAridity(East / AcUtil::AcToUe, North / AcUtil::AcToUe),
 		AcClimateWeather::IsDesertWeatherArea(Block));
 }
 
@@ -172,34 +181,27 @@ void UAcWeatherDomain::UpdateDesertHeat(const FAcFrameContextV2& Context, bool b
 	LastHeatScan = Player;
 	HeatScanSeconds = 3.0f;
 
-	// One depth-tested mesh of short upright strips. The terrain grid fixes
-	// their positions and their bases follow the slope. No camera-facing quad
-	// or post pass. Leave clearance for the strip half-width and player travel.
+	// One depth-tested mesh. Keep the hot air in short, irregular pockets
+	// with gaps between them even on a perfectly flat expanse of sand.
 	TArray<FVector> Vertices;
 	TArray<int32> Indices;
 	TArray<FVector2D> Coordinates;
-	const auto AddStrip = [&](const FVector& Site, const FVector& Across, double Phase)
+	TArray<FLinearColor> SiteColors;
+	const auto AddStrip = [&](const FVector& Site, const FVector& HalfSpan, double Height, double Phase,
+		float Left, float Middle, float Right, const FLinearColor& Color)
 	{
 		const int32 First = Vertices.Num();
+		const float Heights[] = { Left, Middle, Right };
 		for (int32 Column = 0; Column < 3; ++Column)
 		{
-			FVector Base = Site + Across * ((Column - 1) * 710.0);
-			float Height = 0.0f;
-			if (!Terrain->GetTerrainHeightAtAcCm(Base.X, -Base.Y, Height))
-			{
-				break;
-			}
-			Base.Z = Height;
+			FVector Base = Site + HalfSpan * (Column - 1);
+			Base.Z = Heights[Column];
 			Vertices.Add(Base - Player);
-			Vertices.Add(Base - Player + FVector(0.0, 0.0, 215.0));
+			Vertices.Add(Base - Player + FVector(0.0, 0.0, Height));
+			SiteColors.Add(Color);
+			SiteColors.Add(Color);
 			Coordinates.Emplace(Phase + 0.5 * Column, 0.0);
 			Coordinates.Emplace(Phase + 0.5 * Column, 1.0);
-		}
-		if (Vertices.Num() != First + 6)
-		{
-			Vertices.SetNum(First, EAllowShrinking::No);
-			Coordinates.SetNum(First, EAllowShrinking::No);
-			return;
 		}
 		for (int32 Start = First; Start < First + 4; Start += 2)
 		{
@@ -212,25 +214,62 @@ void UAcWeatherDomain::UpdateDesertHeat(const FAcFrameContextV2& Context, bool b
 		}
 	};
 
+	const AcLighting& Lighting = Context.Frame->header.lighting;
+	const FVector ToSun = FVector(Lighting.sun_direction.x, -Lighting.sun_direction.y, Lighting.sun_direction.z)
+		.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 	constexpr double Step = 1200.0;
-	constexpr int32 Radius = 11;
+	// The shader fades out by 198 m. Allow for the 12 m arm, 4 m between
+	// scans and the strip half-width. Search one extra cell for jitter.
+	constexpr double ScanRange = 22000.0;
+	constexpr int32 Radius = static_cast<int32>(ScanRange / Step) + 2;
 	const int32 CentreX = FMath::RoundToInt(Player.X / Step);
 	const int32 CentreY = FMath::RoundToInt(-Player.Y / Step);
 	for (int32 X = CentreX - Radius; X <= CentreX + Radius; ++X)
 	{
 		for (int32 Y = CentreY - Radius; Y <= CentreY + Radius; ++Y)
 		{
-			const FVector Site(X * Step, -Y * Step, 0.0);
+			// Seed in absolute terrain coordinates. Rescans and rebases must
+			// reproduce the same locations, dimensions and directions.
+			const FRandomStream Random(static_cast<int32>(GetTypeHash(FIntPoint(X, Y))));
+			const double East = X * Step + Random.FRandRange(-500.0, 500.0);
+			const double North = Y * Step + Random.FRandRange(-500.0, 500.0);
+			const FVector Site(East, -North, 0.0);
 			const double Distance = FVector::DistSquared2D(Site, Player);
-			if (Distance < FMath::Square(1150.0) || Distance > FMath::Square(13000.0) ||
-				!IsHeatSite(*Terrain, Site.X, -Site.Y))
+			uint16 Word = 0;
+			if (Distance < FMath::Square(3500.0) || Distance > FMath::Square(ScanRange) ||
+				!IsHeatSite(*Terrain, East, North, Word))
 			{
 				continue;
 			}
-			// Cross the strips so a row stays continuous at any bearing.
-			const uint32 Seed = GetTypeHash(FIntPoint(X, Y));
-			AddStrip(Site, FVector::ForwardVector, Seed & 31u);
-			AddStrip(Site, FVector::RightVector, (Seed >> 5) & 31u);
+
+			// Sample the slope along and across this strip in UE axes.
+			const double HalfWidth = Random.FRandRange(200.0, 480.0);
+			const double Height = Random.FRandRange(160.0, 420.0);
+			const FVector Across = FRotator(0.0, Random.FRandRange(0.0, 180.0), 0.0).Vector();
+			const FVector Along(-Across.Y, Across.X, 0.0);
+			const auto Sample = [&](const FVector& Direction, float& OutHeight)
+			{
+				return Terrain->GetTerrainHeightAtAcCm(East + Direction.X * HalfWidth,
+					North - Direction.Y * HalfWidth, OutHeight);
+			};
+			float Middle = 0.0f;
+			float Left = 0.0f;
+			float Right = 0.0f;
+			float Back = 0.0f;
+			float Front = 0.0f;
+			if (!Terrain->GetTerrainHeightAtAcCm(East, North, Middle) ||
+				!Sample(-Across, Left) || !Sample(Across, Right) || !Sample(-Along, Back) || !Sample(Along, Front))
+			{
+				continue;
+			}
+			const FVector Normal = (Across * (Left - Right) + Along * (Back - Front) +
+				FVector::UpVector * (2.0 * HalfWidth)).GetSafeNormal();
+			// Absolute grid phases in turns survive world origin shifts. Keep each
+			// constant across a strip so wrapping never interpolates through a seam.
+			const FLinearColor Color(FMath::Frac((0.11 * East + 0.07 * North) / Step),
+				FMath::Frac((0.05 * East + 0.19 * North) / Step),
+				HeatGroundWeight(Word, Normal, ToSun));
+			AddStrip(Site, Across * HalfWidth, Height, Random.RandRange(0, 31), Left, Middle, Right, Color);
 		}
 	}
 	if (Vertices.IsEmpty())
@@ -262,7 +301,7 @@ void UAcWeatherDomain::UpdateDesertHeat(const FAcFrameContextV2& Context, bool b
 	}
 	DesertHeat->SetWorldLocation(Player - Origin);
 	DesertHeat->CreateMeshSection_LinearColor(0, Vertices, Indices, TArray<FVector>(), Coordinates,
-		TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
+		SiteColors, TArray<FProcMeshTangent>(), false);
 	DesertHeat->SetVisibility(true);
 }
 
@@ -283,6 +322,13 @@ bool FAcDesertHeatTest::RunTest(const FString&)
 	TestTrue(TEXT("desert scrub"), IsHotGround(9u << 2, 1.0f, false));
 	TestFalse(TEXT("temperate scrub"), IsHotGround(9u << 2, 0.3f, false));
 	TestFalse(TEXT("beach"), IsHotGround(11u << 2, 0.1f, false));
+	const FVector Sun = FVector(0.6, 0.0, 0.8);
+	const FVector Slope = FVector(0.4, 0.0, 1.0).GetSafeNormal();
+	const float Open = HeatGroundWeight(Sand, FVector::UpVector, Sun);
+	const float Facing = HeatGroundWeight(Sand, Slope, Sun);
+	TestTrue(TEXT("open sand stronger than scrub"), Open > HeatGroundWeight(9u << 2, FVector::UpVector, Sun));
+	TestTrue(TEXT("flat sand stronger than slope"), Open > Facing);
+	TestTrue(TEXT("sunward stronger than lee"), Facing > HeatGroundWeight(Sand, Slope, FVector(-0.6, 0.0, 0.8)));
 	return true;
 }
 #endif

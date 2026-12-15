@@ -7,13 +7,18 @@ The native session is such a client (ADR 0059 section 5; issue #7629). Mattekar 
 
 ## Turning it on
 
-Off by default. Launch with `-MattekarRynthLink` (or `ac.Native.RynthLink 1` in the console) to
-turn the link on for native logins. The player starts RynthHost; with none running the session
-carries on and tries again every 5 s.
+The native lobby's Play page offers **Load RynthCore plugins** on Windows (including Wine)
+when the `Path` value at `HKCU\Software\RynthCore\RynthHost` points to an existing file.
+The choice is off by default and is saved. If the registration or file goes away, the choice
+is hidden and its saved value is inactive.
 
-The native lobby's Play page has a saved **Load RynthCore plugins** choice, hidden until a
-RynthHost with RynthLink is released (`UAcLobbyDomain::IsLoadRynthCoreOffered`); while hidden, a
-saved choice is not applied.
+With the choice on, each native login starts the registered executable with `--ensure`, without
+a window or a wait. RynthHost keeps one instance per session and exits after its last client
+leaves. Mattekar logs the launch or failure and continues logging in. The link retries every
+5 s, so a manually started host can still connect.
+
+To enable the link for a manually started host even when the lobby choice is hidden, launch with
+`-MattekarRynthLink` or set `ac.Native.RynthLink 1` in the console.
 
 ## Connection
 

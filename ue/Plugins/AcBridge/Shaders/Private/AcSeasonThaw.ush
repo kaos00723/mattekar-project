@@ -10,27 +10,59 @@ float AcSeasonFineGrain(FWSVector2 PositionCm)
 }
 
 // Directional derivatives at lattice corners, with a different unit gradient at
-// each corner. Wrap only the hash inputs, keeping sub-cell detail across rebases.
+// each corner. Corner is already wrapped to [0, 4095], keeping sub-cell detail across rebases.
+float AcThawGradientWrapped(float2 Corner, float2 Delta)
+{
+	float2 G = AcHash33(float3(Corner, 73.0)).xy * 2.0 - 1.0;
+	return dot(G, Delta) * rsqrt(max(dot(G, G), 1e-5));
+}
+
 float AcThawGradient(float2 Corner, float2 Delta)
 {
-	float2 G = AcHash33(float3(fmod(Corner, 4096.0), 73.0)).xy * 2.0 - 1.0;
-	return dot(G, Delta) * rsqrt(max(dot(G, G), 1e-5));
+	return AcThawGradientWrapped(fmod(Corner, 4096.0), Delta);
 }
 
 float AcThawNoise(FWSVector2 PositionCm, float CellCm, float2 Axis, float2 Phase)
 {
-	// Rotate at world precision. Demoting the full world position would move
-	// the smallest islands as the player crosses a landblock near the map edge.
 	float2 Basis = Axis / CellCm;
-	FWSVector2 Units = MakeWSVector(WSDot(PositionCm, Basis), WSDot(PositionCm, float2(-Basis.y, Basis.x)));
-	Units = WSAdd(Units, WSPromote(Phase));
-	float2 F = WSFracDemote(Units);
-	float2 C = round(WSFracDemote(WSMultiplyByPow2(WSFloor(Units), 1.0 / 4096.0)) * 4096.0);
+	float2 F;
+	float2 C0;
+	if (CellCm >= 100.0)
+	{
+		// At CellCm >= 100 cm, demoted float32 cm resolves to <= 0.5 cm even at 49 km (< 0.005 cell),
+		// avoiding two emulated double-float dot products and LWC floor/frac passes per octave.
+		float2 P = WSDemote(PositionCm);
+		float2 Units = float2(dot(P, Basis), dot(P, float2(-Basis.y, Basis.x))) + Phase;
+		float2 Cell = floor(Units);
+		F = Units - Cell;
+		C0 = Cell - 4096.0 * floor(Cell * (1.0 / 4096.0));
+	}
+	else
+	{
+		// Fine octaves (< 100 cm) rotate at world precision so the smallest islands never shift
+		// across landblock rebases near the map edge.
+		FWSVector2 Units = MakeWSVector(WSDot(PositionCm, Basis), WSDot(PositionCm, float2(-Basis.y, Basis.x)));
+		Units = WSAdd(Units, WSPromote(Phase));
+	#if WSVECTOR_IS_DOUBLEFLOAT
+		float2 FloorHi = floor(Units.High);
+		float2 FracSum = (Units.High - FloorHi) + Units.Low;
+		float2 Carry = floor(FracSum);
+		F = FracSum - Carry;
+		float2 Cell = FloorHi + Carry;
+		C0 = Cell - 4096.0 * floor(Cell * (1.0 / 4096.0));
+	#else
+		F = WSFracDemote(Units);
+		C0 = round(WSFracDemote(WSMultiplyByPow2(WSFloor(Units), 1.0 / 4096.0)) * 4096.0);
+	#endif
+	}
+	// Wrap C0 and C0 + 1 into [0, 4095] without four per-octave fmod divisions.
+	C0 -= 4096.0 * step(4095.5, C0);
+	float2 C1 = C0 + 1.0 - 4096.0 * step(4094.5, C0);
 	float2 Fade = F * F * F * (F * (F * 6.0 - 15.0) + 10.0);
 	float2 X = float2(1.0, 0.0);
 	float2 Y = float2(0.0, 1.0);
-	return lerp(lerp(AcThawGradient(C, F), AcThawGradient(C + X, F - X), Fade.x),
-		lerp(AcThawGradient(C + Y, F - Y), AcThawGradient(C + 1.0, F - 1.0), Fade.x), Fade.y);
+	return lerp(lerp(AcThawGradientWrapped(C0, F), AcThawGradientWrapped(float2(C1.x, C0.y), F - X), Fade.x),
+		lerp(AcThawGradientWrapped(float2(C0.x, C1.y), F - Y), AcThawGradientWrapped(C1, F - 1.0), Fade.x), Fade.y);
 }
 
 // The settled cover's wind breakup (#8000, #8263, #8264): scoured knolls at ~11 m, smaller patches and a ragged edge,
@@ -57,74 +89,103 @@ float2 AcSeasonSeamWarpTexels(FWSVector2 PositionCm)
 	return clamp(float2(Wx, Wy) * 1.45, float2(-1.35, -1.35), float2(1.35, 1.35));
 }
 
-float AcSeasonSampleAffinityBilinear(Texture2D Types, Texture2D RoadMap, float2 Pos, int2 Hi)
-{
-	float2 F = floor(Pos);
-	float2 T = saturate(Pos - F);
-	int2 I0 = int2(F);
-	float Sum = 0.0;
-	[unroll] for (int Y = 0; Y < 2; ++Y)
-	{
-		[unroll] for (int X = 0; X < 2; ++X)
-		{
-			int2 C = clamp(I0 + int2(X, Y), int2(0, 0), Hi);
-			float2 Id = floor(Types.Load(int3(C, 0)).rg * 255.0 + 0.5);
-			float Share = saturate(RoadMap.Load(int3(C, 0)).r);
-			float W = (X == 1 ? T.x : 1.0 - T.x) * (Y == 1 ? T.y : 1.0 - T.y);
-			Sum += AcSeasonTypeAffinity(Id.x, Id.y, Share) * W;
-		}
-	}
-	return Sum;
-}
-
 // #8264: spatially blurred and wind-warped Winter terrain affinity across ~4-6 m so snow drifts
 // organically across sand/grass, rock/grass, and olthoi/grass seams instead of stopping on
 // straight 24 m cell lines. Uniform blocks (1x1) return immediately, and WaterMask keeps snow
-// off water and underwater banks. Max tap reach (1.35 warp + 1.70 ring + 0.5 bilinear = 3.55
-// texels) fits inside AcWorldStreamerTerrain's 4-texel neighbor gutter so landblock edges match.
+// off water and underwater banks. AcWorldStreamerTerrain packs exact per-texel Winter affinity
+// into RoadMap.b and flags texels within +/-3 of any affinity change in RoadMap.a (covering the
+// +/-1.35-texel warp plus +/-1.42-texel 5-tap ring): constant plateaus return in 1 hardware
+// bilinear fetch, while seams evaluate the exact 5-tap ring with 5 hardware bilinear fetches
+// instead of 40 Texture2D.Load calls and 40 table lookups.
 float AcSeasonBlurredWinterAffinity(Texture2D Types, Texture2D RoadMap, float2 RoadUV,
 	FWSVector2 PositionCm, float FallbackAffinity, float WaterMask)
 {
-	if (WaterMask <= 0.0)
+	[branch] if (WaterMask <= 0.0)
 	{
 		return 0.0;
 	}
 	uint SizeX, SizeY;
 	Types.GetDimensions(SizeX, SizeY);
-	if (SizeX <= 1 || SizeY <= 1)
+	[branch] if (SizeX <= 1 || SizeY <= 1)
 	{
 		return FallbackAffinity * WaterMask;
 	}
-	int2 Hi = int2((int)SizeX - 1, (int)SizeY - 1);
-	float2 BasePos = RoadUV * float2(SizeX, SizeY) - 0.5 + AcSeasonSeamWarpTexels(PositionCm);
-	const float2 D0 = float2(1.42, 0.94);
-	const float2 D1 = float2(-0.94, 1.42);
-	float Sum = 0.28 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos, Hi)
-		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos + D0, Hi)
-		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos - D0, Hi)
-		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos + D1, Hi)
-		+ 0.18 * AcSeasonSampleAffinityBilinear(Types, RoadMap, BasePos - D1, Hi);
-	return saturate(Sum) * WaterMask;
+	float2 Precomputed = RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(RoadUV), 0).ba;
+	[branch] if (Precomputed.y <= 0.0)
+	{
+		return Precomputed.x * WaterMask;
+	}
+	float2 InvSize = 1.0 / float2(SizeX, SizeY);
+	float2 WarpedUV = RoadUV + AcSeasonSeamWarpTexels(PositionCm) * InvSize;
+	float2 D0 = float2(1.42, 0.94) * InvSize;
+	float2 D1 = float2(-0.94, 1.42) * InvSize;
+	float Blurred = 0.28 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV), 0).b
+		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV + D0), 0).b
+		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV - D0), 0).b
+		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV + D1), 0).b
+		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV - D1), 0).b;
+	return Blurred * WaterMask;
 }
 
 // Shared multiplier for ground and raised snow after local shelter. All lengths
 // are in cm. The large gradients bend the smaller ones. Each octave has its own
 // phase and rotates another 37 degrees so their axes cannot reinforce one another.
+// Unit-gradient 2D Perlin noise is strictly bounded by sqrt(2)/2 < 0.72, so once
+// the lower octaves place Patch outside the smoothstep transition band we return
+// the exact 0 or 1 plateau without evaluating the remaining LWC octaves.
 float AcSeasonThawRetention(FWSVector2 PositionCm, float SiteScale, float ViewDepthCm)
 {
 	[branch] if (SiteScale >= 1.0)
 	{
 		return 1.0;
 	}
+	const float MaxOctave = 0.72;
+	float Retention = SiteScale + 0.22 * (1.0 - SiteScale);
+	float Half = 0.05 + 0.07 * (1.0 - smoothstep(0.80, 1.0, SiteScale));
+	float FullEdge = Retention - Half;
+	float BareEdge = Retention + Half;
+	float Near = 1.0 - smoothstep(1800.0, 4800.0, ViewDepthCm);
+
 	float Broad = AcThawNoise(PositionCm, 340.0, float2(0.945519, 0.325568), float2(4.3, -7.05));
 	float Medium = AcThawNoise(PositionCm, 153.0, float2(0.559193, 0.829038), float2(-5.3, 23.4));
+	float Base2 = 0.5 + 0.38 * Broad + 0.26 * Medium;
+	float Rem2 = (0.23 + 0.03 * Near) * MaxOctave;
+	[branch] if (0.02 + saturate(((Base2 + Rem2) - 0.18) / 0.62) * 0.93 <= FullEdge)
+	{
+		return 1.0;
+	}
+	[branch] if (0.02 + saturate(((Base2 - Rem2) - 0.18) / 0.62) * 0.93 >= BareEdge)
+	{
+		return 0.0;
+	}
+
 	FWSVector2 Bent = WSAdd(PositionCm, WSPromote(float2(Broad, Medium) * 53.0));
 	float Small = AcThawNoise(Bent, 62.0, float2(-0.052336, 0.998630), float2(16.8, 8.1));
+	float Base3 = Base2 + 0.16 * Small;
+	float Rem3 = (0.07 + 0.03 * Near) * MaxOctave;
+	[branch] if (0.02 + saturate(((Base3 + Rem3) - 0.18) / 0.62) * 0.93 <= FullEdge)
+	{
+		return 1.0;
+	}
+	[branch] if (0.02 + saturate(((Base3 - Rem3) - 0.18) / 0.62) * 0.93 >= BareEdge)
+	{
+		return 0.0;
+	}
+
 	float Detail = AcThawNoise(Bent, 24.0, float2(-0.642788, 0.766044), float2(5.4, 31.7));
-	FWSVector2 Rim = WSAdd(Bent, WSPromote(float2(Small, Detail) * 12.0));
-	float Fleck = AcThawNoise(Rim, 8.0, float2(-0.974370, 0.224951), float2(-11.9, 6.3));
-	float Near = 1.0 - smoothstep(1800.0, 4800.0, ViewDepthCm);
-	float Patch = 0.5 + 0.38 * Broad + 0.26 * Medium + 0.16 * Small + 0.07 * Detail + 0.03 * Near * Fleck;
+	float Base4 = Base3 + 0.07 * Detail;
+	float Fleck = 0.0;
+	[branch] if (Near > 0.0)
+	{
+		float Rem4 = 0.03 * Near * MaxOctave;
+		if (0.02 + saturate(((Base4 + Rem4) - 0.18) / 0.62) * 0.93 > FullEdge &&
+			0.02 + saturate(((Base4 - Rem4) - 0.18) / 0.62) * 0.93 < BareEdge)
+		{
+			FWSVector2 Rim = WSAdd(Bent, WSPromote(float2(Small, Detail) * 12.0));
+			Fleck = AcThawNoise(Rim, 8.0, float2(-0.974370, 0.224951), float2(-11.9, 6.3));
+		}
+	}
+	float Patch = Base4 + 0.03 * Near * Fleck;
 	return AcSeasonPatchRetention(SiteScale, Patch);
 }
 

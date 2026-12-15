@@ -20,6 +20,8 @@ namespace AcSeasonVegetation
 	 * mode. The snow-laden firs already carry resting snow and stay out.
 	 */
 	inline constexpr int32 SceneryWinterCoverCustomData = 2;
+	/** Minimum root winter cover for a broadleaf batch to swap to its reduced bare mesh in settled Winter. */
+	inline constexpr float BareTreeRootCoverThreshold = 0.16f;
 	// M_ForestTallFern also draws the world's standalone scenery batches.
 	inline constexpr uint32 WorldFern = 0x02001064;
 	inline constexpr int32 SceneryFernStandCustomData = 3;

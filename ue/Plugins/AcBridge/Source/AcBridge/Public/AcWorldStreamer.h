@@ -1466,13 +1466,13 @@ private:
 	TMap<uint32, TArray<FAcScenePlacement>> LandblockScenery;
 
 	/** Active landblock word (0xXXYY) -> one actor holding the block's HISM and default-animated
-	 *  skeletal components. Spawned on entering range, destroyed on leaving -- same lifecycle as
-	 *  TerrainActors. */
+	 *  skeletal components; same lifecycle as TerrainActors. */
 	TMap<uint32, TWeakObjectPtr<AActor>> SceneryActors;
 	struct FPendingSceneryBatch
 	{
 		uint32 ModelId = 0;
 		bool bDefaultAnimated = false;
+		bool bLeafySplitBatch = false;
 		TArray<FAcScenePlacement> Placements;
 		TWeakObjectPtr<class UInstancedStaticMeshComponent> Component;
 		int32 NextPlacementIndex = 0;

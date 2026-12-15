@@ -12,7 +12,36 @@ float AcGroundPlantBurial(FWSVector3 AbsoluteCm, float Load, float Winter, float
     }
     float3 position = WSDemote(AbsoluteCm);
     float scale = AcSeasonSiteScale(-position.y * 0.01, position.z * 0.01);
+    if (scale <= 0.0)
+    {
+        return 0.0;
+    }
+    float potential = saturate(Winter) * Load / saturate(scale);
+    // Below 0.09 both Peak and Dusting in AcSeasonCoverFromBreakup are identically 0.
+    [branch] if (potential <= 0.09)
+    {
+        return 0.0;
+    }
     FWSVector2 xy = WSSwizzle(AbsoluteCm, 0, 1);
+    float thaw = AcSeasonThawRetention(xy, scale, ViewDepthCm);
+    // AcSeasonPlantBurial smoothsteps Cover over [0.08, 0.35], and Cover <= thaw.
+    [branch] if (thaw <= 0.08)
+    {
+        return 0.0;
+    }
+    // Dusting is the breakup-independent floor of AcSeasonCoverFromBreakup(potential, breakup).
+    // On full grassland/forest (potential >= 0.95) where thaw >= 0.70, Dusting * thaw >= 0.35
+    // so burial is identically 1.0 without evaluating AcSeasonWindField's 4 LWC octaves.
+    float dusting = 0.5 * smoothstep(0.85, 1.0, potential);
+    [branch] if (dusting * thaw >= 0.35)
+    {
+        return 1.0;
+    }
+    // Above potential 1.22, Broken is identically 1.0 for every breakup in [0, 1].
+    [branch] if (potential >= 1.22)
+    {
+        return smoothstep(0.08, 0.35, thaw);
+    }
     float breakup = saturate((AcSeasonWindField(xy) - 0.5) * 2.2 + 0.5);
-    return AcSeasonPlantBurial(Load, scale, Winter, breakup, AcSeasonThawRetention(xy, scale, ViewDepthCm));
+    return AcSeasonPlantBurial(Load, scale, Winter, breakup, thaw);
 }

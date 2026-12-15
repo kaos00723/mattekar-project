@@ -261,13 +261,10 @@ public:
 	bool IsLoadDecalChosen() const { return State.bLoadDecal; }
 	/** Save the Load Decal choice; false (nothing changed, the status line says why) when it could not be saved. */
 	bool SetLoadDecal(bool bLoad);
-	/** Save whether future native logins connect to RynthHost. */
+	/** Save whether future native logins start and connect to an installed RynthHost. */
 	bool SetLoadRynthCore(bool bLoad);
-	/**
-	 * Whether the Play page offers Load RynthCore plugins. Off until a RynthHost with RynthLink is released: until
-	 * then the choice is hidden and a saved one is not applied (-MattekarRynthLink still turns the link on).
-	 */
-	static constexpr bool IsLoadRynthCoreOffered() { return false; }
+	/** Whether the current user's RynthHost registration points to an existing file. */
+	static bool IsLoadRynthCoreOffered();
 	/**
 	 * Decal's state as a feedback report tags it: "off" (Load Decal not chosen), "not_installed", "host_missing" (the
 	 * native backend with no plugin host in this install), "manual" (a developer's own host), "running",

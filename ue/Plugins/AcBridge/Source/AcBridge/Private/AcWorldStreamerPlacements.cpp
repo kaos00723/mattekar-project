@@ -5,6 +5,7 @@
 #include "AcHoltburgFixtureComponent.h"
 
 #include "AcWorldStreamer.h"
+#include "AcSeasonAssets.h"
 #include "AcSeasonDomain.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcWinterRoofSnow.h"
@@ -1242,26 +1243,23 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		Pending->SetupMeshGeneration = SetupGeneration;
 		Pending->StaticSnowBindings.Reserve(Placements->Num());
 
-		TMap<uint32, TArray<FAcScenePlacement>> PlacementsByModel;
-		for (const FAcScenePlacement& Placement : *Placements)
-		{
-			PlacementsByModel.FindOrAdd(Placement.ModelId).Add(Placement);
-		}
-		TArray<uint32> ModelIds;
-		PlacementsByModel.GetKeys(ModelIds);
-		ModelIds.Sort();
-		Pending->Batches.Reserve(ModelIds.Num());
-		for (const uint32 ModelId : ModelIds)
+		TArray<AcWorldStreamerPrivate::FSceneryBatchGroup> Groups;
+		AcWorldStreamerPrivate::BuildSceneryBatchGroups(*Placements, CharacterPresentation,
+			[this](uint32 ModelId)
+			{
+				const UStaticMesh* MeshAsset = Assets ? Assets->ResolveStreamedMesh(ModelId) : nullptr;
+				return MeshAsset && AcSeasonAssets::BareTrees().Contains(MeshAsset->GetFName());
+			},
+			[this, LandblockWord](const FVector& AcPos) { return SampleWinterCover(LandblockWord, AcPos); }, Groups);
+		Pending->Batches.Reserve(Groups.Num());
+		for (AcWorldStreamerPrivate::FSceneryBatchGroup& Group : Groups)
 		{
 			FPendingSceneryBatch& Batch = Pending->Batches.AddDefaulted_GetRef();
-			Batch.ModelId = ModelId;
-			Batch.bDefaultAnimated = CharacterPresentation != nullptr &&
-				CharacterPresentation->HasRuntimeDefaultAnimation(ModelId);
-			Batch.Placements = MoveTemp(PlacementsByModel.FindChecked(ModelId));
-			for (const FAcScenePlacement& Placement : Batch.Placements)
-			{
-				Batch.StablePlacementCount += Placement.PlacementId != 0 ? 1u : 0u;
-			}
+			Batch.ModelId = Group.ModelId;
+			Batch.bDefaultAnimated = Group.bDefaultAnimated;
+			Batch.bLeafySplitBatch = Group.bLeafySplitBatch;
+			Batch.StablePlacementCount = Group.StablePlacementCount;
+			Batch.Placements = MoveTemp(Group.Placements);
 		}
 	}
 	AActor* Actor = Pending->Actor.Get();
@@ -1432,8 +1430,9 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			CancelPendingScenery(LandblockWord);
 			return false;
 		}
-		const uint64 StableGroupKey =
-			(1ull << 63) | (static_cast<uint64>(LandblockWord) << 32) | Batch.ModelId;
+		const uint64 StableGroupKey = (1ull << 63) |
+			(Batch.bLeafySplitBatch ? (1ull << 62) : 0ull) |
+			(static_cast<uint64>(LandblockWord) << 32) | Batch.ModelId;
 		for (int32 Offset = 0; Offset < BatchCount; ++Offset)
 		{
 			const FAcScenePlacement& Placement =

@@ -5,14 +5,17 @@
 #include "AcAssetLibrary.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcAuthoredPropPolicy.h"
+#include "AcCharacterPresentationDomain.h"
 #include "AcDarkDestinyScenery.h"
 #include "AcEffectsDomain.h"
 #include "AcInstancedLod.h"
 #include "AcParticlePrograms.h"
 #include "AcSandstoneVariation.h"
+#include "AcSeasonAssets.h"
 #include "AcStaticParticles.h"
 #include "AcTextureScroll.h"
 #include "AcWinterSpindrift.h"
+#include "AcWorldStreamer.h"
 #include "Util/AcSeasonVegetation.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
@@ -119,4 +122,67 @@ UAcStaticParticleComponent* AcWorldStreamerPrivate::AttachPlacementEffects(UAcEf
 	UAcStaticParticleComponent* Program = Effects.AttachStaticParticleProgram(&Actor, SetupId, ParticleCellId);
 	if (Program && SetupId != ModelId) { Program->SetRelativeTransform(UAcAuthoredPropComponent::RestingMount(ModelId)); }
 	return Program;
+}
+
+void AcWorldStreamerPrivate::BuildSceneryBatchGroups(const TArray<FAcScenePlacement>& Placements,
+	const UAcCharacterPresentationDomain* CharacterPresentation,
+	TFunctionRef<bool(uint32)> HasBareTreeMeshFn,
+	TFunctionRef<float(const FVector&)> SampleWinterCoverFn, TArray<FSceneryBatchGroup>& OutGroups)
+{
+	TMap<uint32, TArray<FAcScenePlacement>> PlacementsByModel;
+	for (const FAcScenePlacement& Placement : Placements)
+	{
+		PlacementsByModel.FindOrAdd(Placement.ModelId).Add(Placement);
+	}
+	TArray<uint32> ModelIds;
+	PlacementsByModel.GetKeys(ModelIds);
+	ModelIds.Sort();
+	OutGroups.Reset();
+	OutGroups.Reserve(ModelIds.Num());
+
+	const auto EmitGroup = [&OutGroups](uint32 ModelId, bool bDefaultAnimated, bool bLeafySplit,
+		TArray<FAcScenePlacement>&& GroupPlacements)
+	{
+		FSceneryBatchGroup& Group = OutGroups.AddDefaulted_GetRef();
+		Group.ModelId = ModelId;
+		Group.bDefaultAnimated = bDefaultAnimated;
+		Group.bLeafySplitBatch = bLeafySplit;
+		Group.Placements = MoveTemp(GroupPlacements);
+		for (const FAcScenePlacement& Placement : Group.Placements)
+		{
+			Group.StablePlacementCount += Placement.PlacementId != 0 ? 1u : 0u;
+		}
+	};
+
+	for (const uint32 ModelId : ModelIds)
+	{
+		const bool bDefaultAnimated = CharacterPresentation &&
+			CharacterPresentation->HasRuntimeDefaultAnimation(ModelId);
+		TArray<FAcScenePlacement> ModelPlacements = MoveTemp(PlacementsByModel.FindChecked(ModelId));
+		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
+		if (!bDefaultAnimated && ModelPlacements.Num() > 1 &&
+			AcSeasonVegetation::IsWinterBroadleaf(PresentationModelId) && HasBareTreeMeshFn(ModelId))
+		{
+			TArray<FAcScenePlacement> BareEligible;
+			TArray<FAcScenePlacement> LeafyOnly;
+			for (const FAcScenePlacement& Placement : ModelPlacements)
+			{
+				if (SampleWinterCoverFn(Placement.AcPos) >= AcSeasonVegetation::BareTreeRootCoverThreshold)
+				{
+					BareEligible.Add(Placement);
+				}
+				else
+				{
+					LeafyOnly.Add(Placement);
+				}
+			}
+			if (BareEligible.Num() > 0 && LeafyOnly.Num() > 0)
+			{
+				EmitGroup(ModelId, false, false, MoveTemp(BareEligible));
+				EmitGroup(ModelId, false, true, MoveTemp(LeafyOnly));
+				continue;
+			}
+		}
+		EmitGroup(ModelId, bDefaultAnimated, false, MoveTemp(ModelPlacements));
+	}
 }

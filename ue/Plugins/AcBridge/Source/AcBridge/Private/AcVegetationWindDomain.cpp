@@ -214,7 +214,7 @@ void UAcVegetationWindDomain::AddRegionalGroundCover(UStaticMeshComponent& Mesh)
 // Mixed batches keep per-root leaf masks at every distance.
 static bool HasWinterRoots(const UStaticMeshComponent& Mesh, float StaticAffinity)
 {
-	constexpr float BareCover = 0.16f;
+	constexpr float BareCover = AcSeasonVegetation::BareTreeRootCoverThreshold;
 	const UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(&Mesh);
 	if (!Instances)
 	{

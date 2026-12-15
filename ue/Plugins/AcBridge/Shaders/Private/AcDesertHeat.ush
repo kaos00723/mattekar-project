@@ -2,25 +2,38 @@
 
 // UV runs along the strip and up from its terrain-following base.
 // Use the distortion pass only at grazing angles, behind the foreground.
-float2 AcDesertHeat(float2 UV, float Clock, float Depth, float3 ViewRay, float Heat, float Background, float Sight)
+float2 AcDesertHeat(float2 UV, float Clock, float Depth, float3 ViewRay, float Heat, float Background, float Sight, float3 Site)
 {
+	// The patch moves across fixed sites. The hottest pockets refract
+	// farther up from the sand, with still air between them.
+	float2 Phase = Site.rg * 6.2831853;
+	float Warmth = 0.5 + 0.28 * sin(Phase.x - Clock * 0.12) + 0.22 * sin(Phase.y + Clock * 0.17);
+	float LocalHeat = Heat * smoothstep(0.27, 0.70, Warmth) * (Site.b * (2.0 - Site.b));
+
+	// Distance only protects the foreground and hides the mesh boundary.
+	// Stagger both limits per strip, leaving a long stretch of hot ground.
+	float Seed = floor(UV.x);
+	float Onset = 6000.0 + 2500.0 * frac(Seed * 0.618);
+	float End = 15200.0 + 4600.0 * frac(Seed * 0.381 + Site.r);
+	float Range = Depth / max(0.01, -dot(ViewRay, ResolvedView.ViewForward));
+	float Distant = smoothstep(Onset, Onset + 1800.0, Range) * (1.0 - smoothstep(End - 3200.0, End, Range));
+
 	// Taper out against open sky and remote silhouettes.
-	float Ground = 1.0 - smoothstep(4200.0, 8500.0, Background - Depth);
+	float Ground = 1.0 - smoothstep(11000.0, 26000.0, Background - Depth);
 	float ClearSight = 1.0 - smoothstep(0.9996, 1.0, Sight);
-	float Distant = smoothstep(2600.0, 3550.0, Depth) * (1.0 - smoothstep(4000.0, 6600.0, Depth));
 	float Horizon = 1.0 - smoothstep(0.072, 0.105, abs(ViewRay.z));
 	float Sides = smoothstep(0.0, 0.15, min(frac(UV.x), 1.0 - frac(UV.x)));
-	float Height = smoothstep(0.0, 0.085, UV.y) * (1.0 - smoothstep(0.28, 1.0, UV.y));
+	float Height = smoothstep(0.0, 0.045, UV.y) * (1.0 - smoothstep(0.24, 0.53 + 0.47 * LocalHeat, UV.y));
 
-	// Broad, slow convection breaks up the finer rising ripples. Vertical
-	// displacement dominates and there is no tint or opacity contribution.
-	float Column = UV.x * 15.0 + sin(Clock * 1.7 + UV.x * 9.0);
-	float Swell = sin(Column + UV.y * 3.0 - Clock * 2.8);
-	float Fine = sin(Column * 1.9 + UV.y * 9.0 - Clock * 6.4 + Swell);
-	float Lift = sin(UV.y * 13.0 - Clock * 4.3 + 1.4 * Swell + 0.5 * Fine);
-	float2 Bend = float2(0.48 * Fine, 0.72 * Lift + 0.28 * Swell);
+	// Drift along the ground. Vary the bend with height without scrolling
+	// the layers upward, so a distant edge wavers in place.
+	float Drift = sin(UV.x * 5.0 + Phase.y + Clock * 0.29);
+	float Layer = sin(UV.y * 16.0 + Phase.x + 0.85 * Drift);
+	float Swell = sin(UV.x * 8.0 - Clock * 0.48 + Drift);
+	float Fine = sin(UV.x * 19.0 + Clock * 0.80 + Layer);
+	float2 Bend = float2(0.27 * Fine, 0.42 * Layer + 0.36 * Swell + 0.22 * Fine);
 	// UE scales its refraction offset by viewport width. Keep the apparent
 	// size of the ripple consistent when switching to a high resolution.
 	float Scale = min(1.5, 1400.0 * ResolvedView.ViewSizeAndInvSize.z);
-	return 0.019 * Scale * Heat * Ground * ClearSight * Distant * Horizon * Sides * Height * Bend;
+	return 0.028 * Scale * LocalHeat * Ground * ClearSight * Distant * Horizon * Sides * Height * Bend;
 }

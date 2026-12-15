@@ -31,11 +31,33 @@ float3 AcHash33(float3 P)
 float AcWorldValueNoise2(FWSVector2 PositionCm, float CellCm, float2 OffsetCells, float Seed)
 {
 	const float Period = 4096.0;
-	FWSVector2 Units = WSAdd(WSMultiply(PositionCm, float2(1.0 / CellCm, 1.0 / CellCm)), WSPromote(OffsetCells));
-	float2 F = WSFracDemote(Units);
-	// floor(Units) mod Period, exact: the scaled integer's fraction times a power of two.
-	float2 C = fmod(round(WSFracDemote(WSMultiplyByPow2(WSFloor(Units), 1.0 / Period)) * Period), Period);
-	float2 C1 = fmod(C + 1.0, Period);
+	float2 F;
+	float2 C;
+	if (CellCm >= 100.0)
+	{
+		float2 Units = WSDemote(PositionCm) * (1.0 / CellCm) + OffsetCells;
+		float2 Cell = floor(Units);
+		F = Units - Cell;
+		C = Cell - Period * floor(Cell * (1.0 / Period));
+	}
+	else
+	{
+		FWSVector2 Units = WSAdd(WSMultiply(PositionCm, float2(1.0 / CellCm, 1.0 / CellCm)), WSPromote(OffsetCells));
+	#if WSVECTOR_IS_DOUBLEFLOAT
+		float2 FloorHi = floor(Units.High);
+		float2 FracSum = (Units.High - FloorHi) + Units.Low;
+		float2 Carry = floor(FracSum);
+		F = FracSum - Carry;
+		float2 Cell = FloorHi + Carry;
+		C = Cell - Period * floor(Cell * (1.0 / Period));
+	#else
+		F = WSFracDemote(Units);
+		// floor(Units) mod Period, exact: the scaled integer's fraction times a power of two.
+		C = round(WSFracDemote(WSMultiplyByPow2(WSFloor(Units), 1.0 / Period)) * Period);
+	#endif
+	}
+	C -= Period * step(Period - 0.5, C);
+	float2 C1 = C + 1.0 - Period * step(Period - 1.5, C);
 	F = F * F * (3.0 - 2.0 * F);
 	float H00 = AcHash13(float3(C.x, C.y, Seed));
 	float H10 = AcHash13(float3(C1.x, C.y, Seed));

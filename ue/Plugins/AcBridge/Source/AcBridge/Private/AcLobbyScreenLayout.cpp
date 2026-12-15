@@ -401,7 +401,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayRynthCore->SetVisibility(ESlateVisibility::Collapsed);
 	PlayRynthCore->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleRynthCoreChanged);
 	UAcTooltipWidget::Apply(PlayRynthCore, NSLOCTEXT("MattekarLobby", "PlayRynthCoreTooltip",
-		"Start RynthHost separately. Mattekar will look for it every five seconds after your next login."));
+		"Mattekar starts RynthHost when you log in with this option on."));
 	UVerticalBoxSlot* RynthCoreSlot = Actions->AddChildToVerticalBox(PlayRynthCore);
 	RynthCoreSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
 	RynthCoreSlot->SetHorizontalAlignment(HAlign_Left);

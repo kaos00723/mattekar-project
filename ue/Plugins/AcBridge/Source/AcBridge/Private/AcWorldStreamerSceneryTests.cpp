@@ -92,4 +92,67 @@ bool FAcSceneryLumenPolicyTest::RunTest(const FString&)
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcSceneryWinterBroadleafSplitTest,
+	"Mattekar.Streaming.WorldStreamer.SceneryWinterBroadleafSplit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSceneryWinterBroadleafSplitTest::RunTest(const FString&)
+{
+	const auto MakePlacement = [](uint32 ModelId, uint32 PlacementId, double X)
+	{
+		FAcScenePlacement Placement;
+		Placement.ModelId = ModelId;
+		Placement.PlacementId = PlacementId;
+		Placement.AcPos = FVector(X, 0.0, 0.0);
+		return Placement;
+	};
+	constexpr uint32 BroadleafModel = 0x02000246;
+	constexpr uint32 ConiferModel = 0x02000256;
+
+	// Mixed broadleaf model splits into bare-eligible (>= 0.16) and leafy-only (< 0.16) batches;
+	// mixed conifer stays one batch.
+	TArray<FAcScenePlacement> Placements = {
+		MakePlacement(BroadleafModel, 1, 10.0),
+		MakePlacement(BroadleafModel, 2, 20.0),
+		MakePlacement(BroadleafModel, 3, 80.0),
+		MakePlacement(ConiferModel, 4, 10.0),
+		MakePlacement(ConiferModel, 5, 80.0),
+	};
+	TArray<AcWorldStreamerPrivate::FSceneryBatchGroup> Groups;
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Placements, nullptr,
+		[](uint32 ModelId) { return ModelId == BroadleafModel; },
+		[](const FVector& Pos) { return Pos.X < 50.0 ? 0.8f : 0.05f; }, Groups);
+
+	if (!TestEqual(TEXT("Broadleaf splits into two groups while conifer stays one"), Groups.Num(), 3))
+	{
+		return false;
+	}
+	TestEqual(TEXT("First broadleaf batch is bare-eligible"), Groups[0].ModelId, BroadleafModel);
+	TestFalse(TEXT("First broadleaf batch keeps primary group key"), Groups[0].bLeafySplitBatch);
+	TestEqual(TEXT("Bare-eligible batch holds the two snowy placements"), Groups[0].Placements.Num(), 2);
+	TestEqual(TEXT("Bare-eligible stable count"), Groups[0].StablePlacementCount, 2u);
+
+	TestEqual(TEXT("Second broadleaf batch is leafy-only"), Groups[1].ModelId, BroadleafModel);
+	TestTrue(TEXT("Second broadleaf batch carries split group flag"), Groups[1].bLeafySplitBatch);
+	TestEqual(TEXT("Leafy-only batch holds the sheltered placement"), Groups[1].Placements.Num(), 1);
+	TestEqual(TEXT("Leafy-only stable count"), Groups[1].StablePlacementCount, 1u);
+
+	TestEqual(TEXT("Conifer stays combined"), Groups[2].ModelId, ConiferModel);
+	TestFalse(TEXT("Conifer has no split flag"), Groups[2].bLeafySplitBatch);
+	TestEqual(TEXT("Conifer retains both placements"), Groups[2].Placements.Num(), 2);
+
+	// Homogeneous snowy broadleaf does not split.
+	TArray<FAcScenePlacement> Homogeneous = {
+		MakePlacement(BroadleafModel, 1, 10.0),
+		MakePlacement(BroadleafModel, 2, 20.0),
+	};
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Homogeneous, nullptr,
+		[](uint32 ModelId) { return ModelId == BroadleafModel; },
+		[](const FVector&) { return 0.9f; }, Groups);
+	TestEqual(TEXT("Homogeneous broadleaf stays one batch"), Groups.Num(), 1);
+	TestFalse(TEXT("Homogeneous broadleaf has no split flag"), Groups[0].bLeafySplitBatch);
+	return true;
+}
 #endif

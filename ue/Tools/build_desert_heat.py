@@ -38,6 +38,7 @@ def build():
         ("Heat", node(unreal.MaterialExpressionScalarParameter, -800, 300,
                       parameter_name="Heat", default_value=0.0)),
         ("Background", node(unreal.MaterialExpressionSceneDepth, -800, 450)),
+        ("Site", node(unreal.MaterialExpressionVertexColor, -800, 600)),
     )
     masks = []
     for index in range(12):
@@ -48,7 +49,7 @@ def build():
     code = "float Sight = 0.0;\n"
     for key, _ in masks:
         code += f"Sight = max(Sight, dot(ViewRay, {key}.rgb));\n"
-    code += "return AcDesertHeat(UV, Clock, Depth, ViewRay, Heat, Background, Sight);"
+    code += "return AcDesertHeat(UV, Clock, Depth, ViewRay, Heat, Background, Sight, Site.rgb);"
     inputs = []
     for key, _ in sources:
         item = unreal.CustomInput()

@@ -407,7 +407,7 @@ void UAcLobbyScreen::RefreshPlay()
 			? NSLOCTEXT("MattekarLobby", "NativeDecalHostMissing", "This Mattekar install has no Decal plugin host. Reinstall Mattekar to load Decal plugins.")
 			: NSLOCTEXT("MattekarLobby", "PlayDecalNotInstalled", "Decal isn't installed on this computer. Install Decal to load its plugins.");
 	AcLobbySetNote(PlayDecalNote, DecalNote, EAcUiTone::Muted);
-	AcLobbyShow(PlayRynthCore, UAcLobbyDomain::IsLoadRynthCoreOffered() && Domain->IsNativeBackend());
+	AcLobbyShow(PlayRynthCore, Domain->IsNativeBackend() && UAcLobbyDomain::IsLoadRynthCoreOffered());
 	PlayRynthCore->SetIsChecked(State.bLoadRynthCore);
 
 	FText Reason;
