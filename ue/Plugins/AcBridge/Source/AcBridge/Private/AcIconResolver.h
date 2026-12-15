@@ -63,6 +63,9 @@ public:
 
 	// Drop all per-session icon state (Deinitialize).
 	void Reset();
+	// Status-only hibernation (#8437): release runtime texture pins and memoized textures while
+	// keeping the configured cache handle and ready state intact for refocus.
+	void FlushForHibernation();
 
 #if WITH_DEV_AUTOMATION_TESTS
 	// Drive one icon from a clean per-icon state and report what happened, so a proof can re-attempt

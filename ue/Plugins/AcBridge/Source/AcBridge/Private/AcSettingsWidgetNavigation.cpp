@@ -320,6 +320,8 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("NormalizeEffects")) { Target = NormalizeEffectsCheckBox; }
 	else if (SettingId == TEXT("MonoDownmix")) { Target = MonoDownmixCheckBox; }
 	else if (SettingId == TEXT("ReducedDynamics")) { Target = ReducedDynamicsCheckBox; }
+	else if (SettingId == TEXT("HighlightUnclimbableSlopes")) { Target = HighlightSlopesCheckBox; }
+	else if (SettingId == TEXT("HighlightImpassableWater")) { Target = HighlightWaterCheckBox; }
 	else if (SettingId == TEXT("MattekarEffectsVolume")) { Target = EffectsVolumeSlider; }
 	else if (SettingId == TEXT("WorldVolume")) { Target = WorldVolumeSlider; }
 	else if (SettingId == TEXT("AmbienceVolume")) { Target = AmbienceVolumeSlider; }
@@ -370,6 +372,7 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("LookHorizontal")) { Target = LookHorizontalSlider; }
 	else if (SettingId == TEXT("LookVertical")) { Target = LookVerticalSlider; }
 	else if (SettingId == TEXT("InvertVerticalLook")) { Target = InvertVerticalCheckBox; }
+	else if (SettingId == TEXT("DefaultCameraDistance")) { Target = DefaultCameraDistanceSlider; }
 	else if (TObjectPtr<UAcUiCheckBox>* Gameplay = GameplayCheckBoxes.Find(SettingId))
 	{
 		Target = Gameplay->Get();

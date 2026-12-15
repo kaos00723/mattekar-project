@@ -225,6 +225,13 @@ EAcDecalOverlayRead FAcDecalOverlayReader::Withdraw(FAcOverlayFrame& Out)
 	return EAcDecalOverlayRead::Withdrawn;
 }
 
+void FAcDecalOverlayReader::ResetImageReadState()
+{
+	LastSequence = 0;
+	LastGeneration = 0;
+	bPresent = false;
+}
+
 EAcDecalOverlayRead FAcDecalOverlayReader::Read(FAcOverlayFrame& Out, FIntRect& OutDirty)
 {
 	if (!Header)

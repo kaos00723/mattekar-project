@@ -42,8 +42,8 @@ namespace
 	constexpr float FirstPersonPitchMaxDeg = 40.0f; // #3713: retail's in-head view tilts about 39 deg up
 	constexpr float OriginalViewInHeadPitchLimitDeg = 53.1301f; // asin(0.8), the settled aim vector limit
 	constexpr float ZoomStepCm = 80.0f;   // arm-length change per scroll notch
-	constexpr float ArmMinCm = 120.0f;    // closest zoom; first person is its own view (#3713), not a zoom
-	constexpr float ArmMaxCm = 1200.0f;   // max zoom-out
+	constexpr float ArmMinCm = UAcBridgeInput::MinArmLengthCm; // closest zoom; first person is its own view (#3713)
+	constexpr float ArmMaxCm = UAcBridgeInput::MaxArmLengthCm; // max zoom-out
 	constexpr float ExamineMaxDrag = 3.0f; // mouse units: RMB hold under this total motion
 	                                       // is a click (examine), not a look drag
 	constexpr float ExamineClickMaxTravelPx = 4.0f;     // #3699: a right click that moves less examines
@@ -301,10 +301,12 @@ void UAcBridgeInput::NotifyViewportPointerDown(const FPointerEvent& Event)
 			: Event.IsMouseButtonDown(EKeys::RightMouseButton) ? FString(TEXT("right button held"))
 			: FString(TEXT("game viewport not hovered")));
 		CancelCameraOrbitGesture();
+		bClickPressAccepted = false;
 		return;
 	}
 	OrbitRefusal.Clear();
 	OrbitGesture.Begin(Event.GetScreenSpacePosition(), FPlatformTime::Seconds());
+	bClickPressAccepted = true;
 }
 
 void UAcBridgeInput::NoteLeftPressRefused(const FPointerEvent& Event, const FString& Reason)
@@ -312,6 +314,8 @@ void UAcBridgeInput::NoteLeftPressRefused(const FPointerEvent& Event, const FStr
 	if (Event.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
 		OrbitRefusal.Note(Reason);
+		// A press whose release was lost (input torn down mid-press) must not make this refused one look accepted.
+		bClickPressAccepted = false;
 	}
 }
 
@@ -407,23 +411,35 @@ bool UAcBridgeInput::NotifyViewportPointerMove(const FPointerEvent& Event)
 bool UAcBridgeInput::NotifyViewportPointerUp(const FPointerEvent& Event)
 {
 	const bool bWasDragging = OrbitGesture.IsDragging();
-	const bool bPointerOnWorld = IsMouseOverGameViewport() && !UAcHudPanel::IsPointerOverHud(Event.GetScreenSpacePosition());
+	const FVector2D ReleasePosition = Event.GetScreenSpacePosition();
+	const bool bViewportHovered = IsMouseOverGameViewport();
+	const bool bOverHud = UAcHudPanel::IsPointerOverHud(ReleasePosition);
+	const bool bPointerOnWorld = bViewportHovered && !bOverHud;
 	const bool bOverWorld = !IsGameplayInputSuppressed() && !bMouseLook && bPointerOnWorld;
-	if (bPointerOnWorld && IsGameplayInputSuppressed() && Event.GetEffectingButton() == EKeys::LeftMouseButton)
-	{
-		// A world click that selects nothing says why (#7462), at most every few seconds.
-		const double Now = FPlatformTime::Seconds();
-		if (Now - LastDroppedWorldClickLogSeconds >= 5.0)
-		{
-			LastDroppedWorldClickLogSeconds = Now;
-			UE_LOG(LogAcBridgeInput, Log, TEXT("World click dropped: input held back by %s"),
-				*DescribeGameplayInputSuppression());
-		}
-	}
+	FAcWorldClickRelease Release;
+	Release.bPressAccepted = bClickPressAccepted;
+	Release.bPressHeld = OrbitGesture.IsHeld();
+	Release.bDragged = bWasDragging;
+	Release.PressRefusal = OrbitRefusal.GetReason();
 	OrbitRefusal.Clear(); // a refusal belongs to its press only
+	bClickPressAccepted = false;
 	const int32 ClickCount = OrbitGesture.End(bOverWorld);
 	bSelectPressed |= ClickCount > 0;
 	bUsePressed |= ClickCount == 2;
+	if (Event.GetEffectingButton() == EKeys::LeftMouseButton && ClickCount == 0 && !bWasDragging)
+	{
+		// #7462, #8422: a left click that latches no select says why, so a player's log names a stuck gate.
+		Release.Suppression = IsGameplayInputSuppressed() ? DescribeGameplayInputSuppression() : FString();
+		Release.bMouseLook = bMouseLook;
+		Release.bViewportHovered = bViewportHovered;
+		Release.HudAtRelease = bOverHud ? UAcHudPanel::DescribePointerBlockersAt(ReleasePosition) : FString();
+		const FString Reason = Release.DescribeDroppedClick(ClickCount);
+		if (!Reason.IsEmpty() && DroppedWorldClickLog.ShouldLog(Reason, FPlatformTime::Seconds()))
+		{
+			UE_LOG(LogAcBridgeInput, Log, TEXT("Left click selected nothing at screen (%.0f, %.0f): %s"),
+				ReleasePosition.X, ReleasePosition.Y, *Reason);
+		}
+	}
 	ReleaseCameraOrbitCapture();
 	return bWasDragging;
 }
@@ -871,10 +887,34 @@ void UAcBridgeInput::ResetCameraView()
 	{
 		CameraView = EAcCameraView::Follow;
 		PitchDeg = DefaultPitchDeg;
-		ArmLengthCm = DefaultArmLengthCm;
+		// #8415: the player's default distance (Settings > Controls); Original View keeps retail's above.
+		ArmLengthCm = PreferredArmLengthCm;
 	}
 	CameraShoulderSide = 0;
 	bCameraRecenterRequested = true;
+}
+
+void UAcBridgeInput::SetDefaultFollowDistanceCm(float ArmCm)
+{
+	const float NewDefault = FMath::IsFinite(ArmCm) ? FMath::Clamp(ArmCm, ArmMinCm, ArmMaxCm) : DefaultArmLengthCm;
+	// A camera still where the old default put it (a new session's start, or the reset key's) takes the new one, so
+	// the setting shows at once and a new session starts there; a distance the player zoomed to stays theirs.
+	if (FMath::IsNearlyEqual(ArmLengthCm, PreferredArmLengthCm, 0.5f))
+	{
+		ArmLengthCm = NewDefault;
+	}
+	PreferredArmLengthCm = NewDefault;
+}
+
+bool UAcBridgeInput::GetRemasteredFollowDistanceCm(float& OutArmCm) const
+{
+	// First person and map mode draw at their own distances; only the follow view shows the distance it keeps.
+	if (bUseNativeOriginalViewCamera || CameraView != EAcCameraView::Follow)
+	{
+		return false;
+	}
+	OutArmCm = ArmLengthCm;
+	return true;
 }
 
 void UAcBridgeInput::LookDown()

@@ -35,6 +35,9 @@ public:
 	// Drop all per-session contextual-mesh state, releasing runtime EnvCell shape pins first through
 	// the library's RuntimeEnvCellCache (called from Deinitialize).
 	void Reset();
+	// Status-only hibernation (#8437): release runtime shape pins, streamable handles, pending loads,
+	// and cached meshes while keeping the rendition participant and catalog epoch intact for refocus.
+	void FlushForHibernation();
 
 	// Per-tick contextual-mesh maintenance (called from UAcAssetLibrary::TickDomain with the
 	// subsystem's current catalog epoch): on a catalog-epoch change bumps the contextual generation

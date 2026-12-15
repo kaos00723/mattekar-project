@@ -43,6 +43,8 @@ public:
 	void SetAlert(bool bInAlert);
 	/** Turn the tab on or off (UAcUiTabStrip::SetTabEnabled): off, it is disabled and Reason is its tooltip. */
 	void SetTabEnabled(bool bInEnabled, const FText& Reason);
+	/** Optional tooltip shown while the tab is enabled (UAcUiTabStrip::SetTabTooltip); empty clears it. */
+	void SetTabTooltip(const FText& Tooltip);
 	/** The strip dropped this tab: its clicks no longer reach the strip. */
 	void DetachFromStrip();
 	/** The drop verdict ApplyTabTheme rings this tab with (UAcUiTabStrip::SetTabDropVerdict); None: none. */
@@ -77,6 +79,8 @@ private:
 	bool IsTabDraggable() const;
 	/** A shell-focusable tab gained or lost the keyboard: draw or clear its focus edge. */
 	void HandleShellFocusChanged(bool bFocused);
+	/** Apply the active tooltip: DisabledReason while off, else TabTooltip. */
+	void RefreshTooltip();
 
 	/** The paint ApplyTabTheme last applied, so a focus change repaints the same state. */
 	bool bLastSelected = false;
@@ -86,7 +90,11 @@ private:
 	/** What a drag over this tab would do (SetDropVerdict). */
 	EAcUiItemSlotDrop DropVerdict = EAcUiItemSlotDrop::None;
 	/** The tooltip SetTabEnabled shows while the tab is off (empty while it is on). */
-	FText ShownDisabledReason;
+	FText DisabledReason;
+	/** The tooltip SetTabTooltip shows while the tab is on (empty when none is set). */
+	FText TabTooltip;
+	/** The tooltip text last applied to UAcTooltipWidget. */
+	FText ShownTooltip;
 	/** The outline ApplyTabTheme draws over art the plate cannot ring (SAcUiTabButton::SetOutline); unset: none. */
 	TOptional<FSlateBrush> ArtOutline;
 	/** Classic lights the segment's middle under the pointer (#7687; SAcUiTabButton draws it). */

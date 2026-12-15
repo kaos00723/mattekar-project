@@ -33,4 +33,12 @@ public:
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) {}
 	// Writer lost / world teardown: each domain reaps its own actors.
 	virtual void OnBridgeLost() {}
+	/** True when this domain owns 3D world presentation (actors, meshes, textures, VFX, RTs)
+	 *  that pauses and tears down during Status-only hibernation (#8437). Semantic, network,
+	 *  UI, and teleport-ack domains keep returning false. */
+	virtual bool IsWorldPresentationDomain() const { return false; }
+	/** Tear down 3D world actors and flush GPU caches for Status-only hibernation (#8437).
+	 *  Default reaps actors via OnBridgeLost(); domains retaining GPU caches across OnBridgeLost
+	 *  override this to release them too while keeping session configuration intact for resume. */
+	virtual void OnWorldPresentationHibernated() { OnBridgeLost(); }
 };

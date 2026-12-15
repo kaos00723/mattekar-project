@@ -36,6 +36,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Paint-time placement in the overlay's local space; false when nothing should draw. */
 	bool ResolvePlacement(const FVector2f& LocalSize, bool bRetail, FAcSelectionIndicatorPlacement& OutPlacement) const;

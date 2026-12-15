@@ -377,6 +377,41 @@ void UAcWeatherDomain::OnBridgeLost()
 	TransitionResidual = 1.0f;
 }
 
+void UAcWeatherDomain::OnWorldPresentationHibernated()
+{
+	OnBridgeLost();
+	if (EffectsActor)
+	{
+		EffectsActor->Destroy();
+	}
+	EffectsActor = nullptr;
+	PrecipitationComponents.Reset();
+	PrecipitationComponentsB.Reset();
+	PrecipitationSystems.Reset();
+	RainImpactSystem = nullptr;
+	RainDropComponents.Reset();
+	RainImpactFrame = {};
+	RainDropLandings.Reset();
+	RainDropLandingTimes.Reset();
+	RainDropActive.Reset();
+	PrecipitationMIDs.Reset();
+	PrecipitationMIDsB.Reset();
+	PrecipitationAnchors.Reset();
+	PrecipitationAnchorValid.Reset();
+	PrecipitationLiveSlot.Reset();
+	PrecipitationOpacity.Reset();
+	PrecipitationOpacityB.Reset();
+	RoofDepthTarget = nullptr;
+	RoofDepthCapture = nullptr;
+	RainDepthTarget = nullptr;
+	RainDepthCapture = nullptr;
+	bRainDepthValid = false;
+	PrecipitationMaterial = nullptr;
+	LightningLight = nullptr;
+	CloudMID = nullptr;
+	bConfigured = false;
+}
+
 void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	SCOPE_CYCLE_COUNTER(STAT_AcWeatherTick);

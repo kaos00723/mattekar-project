@@ -22,6 +22,8 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 uint32 FarmedPineVariation(const UMeshComponent& Source);
 /** The static mesh object path for one of Role's parts. */
 FString PropAsset(AcAuthoredProp::ERole Role, const FString& Part);
+/** Optional slot-0 material override for a colour-variant role that reuses another role's mesh; empty otherwise. */
+FString RoleMaterialOverridePath(AcAuthoredProp::ERole Role);
 /** The road arrow sign's per-destination material for its weenie class. */
 FString RoadSignMaterialPath(uint32 WeenieClassId);
 }

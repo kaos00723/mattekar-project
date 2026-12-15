@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcAssetLibrary.h"
+#include "AcAuthoredPropCatalog.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcFurnishedChamber.h"
@@ -13,6 +14,7 @@
 #include "AcHoltburgTradeProps.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcSetupLightService.h"
+#include "AcTownDecorationAssets.h"
 #include "AcWorldSet.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -99,6 +101,28 @@ bool FAcAuthoredPropPolicyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Alchemy forge shares setup/scenery routing and controlled brew glow"),
 		Role(0x0200124C) == ERole::AlchemyForge && Role(0x01003652) == ERole::AlchemyForge &&
 		IsSkeletalForge(0x0200124C) && HasForgeHeat(Role(0x0200124C)));
+	// #8402: crimson and black static sacks reuse ERole::Sack's mesh with palette-shifted materials.
+	TestTrue(TEXT("Colour-variant sacks route Setup and bare part to distinct roles without touching standard Sack"),
+		Role(0x02000181) == ERole::Sack && Role(0x0100029A) == ERole::Sack &&
+		Role(0x02000F82) == ERole::CrimsonSack && Role(0x01002EE8) == ERole::CrimsonSack &&
+		Role(0x02000F7E) == ERole::BlackSack && Role(0x01002EE4) == ERole::BlackSack);
+	TestEqual(TEXT("Crimson bare sack mounts against its own Setup"), FittedSetup(0x01002EE8), 0x02000F82u);
+	TestEqual(TEXT("Black bare sack mounts against its own Setup"), FittedSetup(0x01002EE4), 0x02000F7Eu);
+	const FString SackMeshPath = AcAuthoredPropCatalog::PropAsset(ERole::Sack, TEXT("sack"));
+	TestEqual(TEXT("Crimson sack reuses the existing Sack mesh"),
+		AcAuthoredPropCatalog::PropAsset(ERole::CrimsonSack, TEXT("sack")), SackMeshPath);
+	TestEqual(TEXT("Black sack reuses the existing Sack mesh"),
+		AcAuthoredPropCatalog::PropAsset(ERole::BlackSack, TEXT("sack")), SackMeshPath);
+	TestTrue(TEXT("Standard brown sack keeps its default mesh material"),
+		AcAuthoredPropCatalog::RoleMaterialOverridePath(ERole::Sack).IsEmpty());
+	const FString CrimsonMatPath = AcAuthoredPropCatalog::RoleMaterialOverridePath(ERole::CrimsonSack);
+	const FString BlackMatPath = AcAuthoredPropCatalog::RoleMaterialOverridePath(ERole::BlackSack);
+	TestTrue(TEXT("Crimson and black sacks resolve to distinct saved override materials"),
+		!CrimsonMatPath.IsEmpty() && !BlackMatPath.IsEmpty() && CrimsonMatPath != BlackMatPath);
+	TestNotNull(TEXT("Crimson sack override material loads"),
+		Cast<UMaterialInterface>(AcTownDecorationAssets::ObjectPath(CrimsonMatPath).TryLoad()));
+	TestNotNull(TEXT("Black sack override material loads"),
+		Cast<UMaterialInterface>(AcTownDecorationAssets::ObjectPath(BlackMatPath).TryLoad()));
 	double Min = 2;
 	double Max = 0;
 	for (int32 I = -100; I < 1000; ++I)

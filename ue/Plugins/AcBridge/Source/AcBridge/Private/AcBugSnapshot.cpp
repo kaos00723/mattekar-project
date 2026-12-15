@@ -7,6 +7,7 @@
 #include "AcCameraOrbit.h"
 #include "AcCinematicCameraDomain.h"
 #include "AcInputActionCatalog.h"
+#include "AcInputBindingProfiles.h"
 #include "AcInventoryDomain.h"
 #include "AcLegacyViewDomain.h"
 #include "AcLobbyDomain.h"
@@ -16,12 +17,15 @@
 #include "AcRetailUiDomain.h"
 #include "AcRetailUserPreferences.h"
 #include "AcScreenshot.h"
+#include "AcSettingsModel.h"
 #include "AcUiModel.h"
 #include "MattekarPlayerSettings.h"
+#include "MattekarSettingsSubsystem.h"
 
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -231,6 +235,58 @@ static bool IsPreferenceOn(const TCHAR* Name)
 	return Value.Equals(TEXT("True"), ESearchCase::IgnoreCase) || Value == TEXT("1");
 }
 
+static const TCHAR* DescribePresetMatch(const FAcInputBindingSet& Bindings)
+{
+	for (const EAcInputPreset Preset : {EAcInputPreset::Modern, EAcInputPreset::Classic})
+	{
+		FAcInputBindingSet PresetBindings;
+		PresetBindings.ResetToPreset(Preset);
+		if (Bindings.Equals(PresetBindings))
+		{
+			return Preset == EAcInputPreset::Classic ? TEXT("classic") : TEXT("modern");
+		}
+	}
+	return TEXT("edited");
+}
+
+// #8427: the keys in use, where the report once gave only the preset a new account starts with. The account's active
+// profile by name, whether its keys are still a preset's, and Mouse Look's keys as the live set has them (Original
+// View's keymap while that view shows).
+static void AddKeyProfile(FJsonObject& Json, TArray<FString>& Markdown, const UAcBridgeSubsystem& Subsystem)
+{
+	const TSharedRef<FJsonObject> Keys = MakeShared<FJsonObject>();
+	TArray<FString> Parts;
+	const UGameInstance* GameInstance = Subsystem.GetWorld() ? Subsystem.GetWorld()->GetGameInstance() : nullptr;
+	const UMattekarSettingsSubsystem* Settings = GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
+	if (const UAcSettingsModel* Model = Settings ? Settings->GetSettingsModel() : nullptr)
+	{
+		const FAcInputBindingProfiles& Profiles = Model->GetCommittedBindingProfiles();
+		const FString Name = Profiles.GetDisplayName(Profiles.GetActiveIndex()).ToString();
+		const TCHAR* Match = DescribePresetMatch(Profiles.GetActive());
+		Keys->SetStringField(TEXT("profile"), Name);
+		Keys->SetStringField(TEXT("profile_keys"), Match);
+		Parts.Add(FString::Printf(TEXT("profile %s (%s keys)"), *Name, Match));
+	}
+	if (const UAcBridgeInput* Input = Subsystem.GetInputSource())
+	{
+		TArray<FString> Look;
+		for (const EAcInputBindingSlot Slot : {EAcInputBindingSlot::Primary, EAcInputBindingSlot::Secondary})
+		{
+			const FAcInputChord* Chord = Input->GetCommittedBindingsForDiagnostics().Find(TEXT("camera.look"),
+				EAcInputBindingDevice::KeyboardMouse, Slot);
+			if (Chord && Chord->IsValid())
+			{
+				Look.Add(Chord->ToDisplayString());
+			}
+		}
+		const FString LookKeys = Look.IsEmpty() ? TEXT("unbound") : FString::Join(Look, TEXT(", "));
+		Keys->SetStringField(TEXT("mouse_look"), LookKeys);
+		Parts.Add(FString::Printf(TEXT("Mouse Look %s"), *LookKeys));
+	}
+	Json.SetObjectField(TEXT("keys"), Keys);
+	Markdown.Add(FString::Printf(TEXT("- Keys: %s"), Parts.IsEmpty() ? TEXT("unknown") : *FString::Join(Parts, TEXT("; "))));
+}
+
 // The saved settings that playtest reports have turned out to be (#7229): a saved Invert Vertical Look read as an
 // inverted camera (#7159), and the Original View mouse-turning preset changes turning, mouse look and zoom keys.
 static void AddKeySettings(FJsonObject& Json, TArray<FString>& Markdown, const UAcBridgeSubsystem& Subsystem)
@@ -291,15 +347,30 @@ FString AcBugSnapshot::Take(UAcBridgeSubsystem& Subsystem, FString& OutError)
 	const bool bNative = Lobby && Lobby->IsNativeBackend();
 	const UAcLegacyViewDomain* LegacyView = Subsystem.GetDomain<UAcLegacyViewDomain>();
 	const bool bOriginalView = LegacyView && LegacyView->GetMode() != EAcLegacyViewMode::Remastered;
-	const bool bClassic = GetDefault<UMattekarPlayerSettings>()->GetDefaultKeybindPreset() == EAcInputPreset::Classic;
 	Json->SetStringField(TEXT("build"), Build);
 	Json->SetStringField(TEXT("backend"), bNative ? TEXT("native") : TEXT("retail"));
 	Json->SetStringField(TEXT("view"), bOriginalView ? TEXT("original") : TEXT("remastered"));
-	Json->SetStringField(TEXT("key_preset"), bClassic ? TEXT("classic") : TEXT("modern"));
 	Md.Add(FString::Printf(TEXT("- Build: %s"), *Build));
-	Md.Add(FString::Printf(TEXT("- Backend: %s; view: %s; keys: %s"), bNative ? TEXT("native") : TEXT("retail"),
-		bOriginalView ? TEXT("Original View") : TEXT("Remastered"), bClassic ? TEXT("Classic") : TEXT("Modern")));
+	Md.Add(FString::Printf(TEXT("- Backend: %s; view: %s"), bNative ? TEXT("native") : TEXT("retail"),
+		bOriginalView ? TEXT("Original View") : TEXT("Remastered")));
+	AddKeyProfile(*Json, Md, Subsystem);
 	AddKeySettings(*Json, Md, Subsystem);
+	// #8410: held keys, the engine's state beside the OS's (the snapshot's own Ctrl and Shift show held here).
+	if (const UAcBridgeInput* Input = Subsystem.GetInputSource())
+	{
+		const TArray<FAcHeldKeyState> HeldKeys = Input->CollectHeldKeyStates();
+		const TSharedRef<FJsonObject> Held = MakeShared<FJsonObject>();
+		Held->SetBoolField(TEXT("run_key_held"), Input->IsRunKeyHeld());
+		Held->SetStringField(TEXT("mismatch"), AcHeldKeyReport::SummarizeMismatches(HeldKeys));
+		TArray<TSharedPtr<FJsonValue>> KeyValues;
+		for (const FAcHeldKeyState& State : HeldKeys)
+		{
+			KeyValues.Add(MakeShared<FJsonValueString>(AcHeldKeyReport::DescribeKey(State)));
+		}
+		Held->SetArrayField(TEXT("keys"), KeyValues);
+		Json->SetObjectField(TEXT("held_keys"), Held);
+		Md.Add(FString::Printf(TEXT("- Held keys: %s"), *AcHeldKeyReport::DescribeAll(HeldKeys, Input->IsRunKeyHeld())));
+	}
 	// An Original View entry that has not shown yet says what it waits for (#7157, #7229).
 	FString EntryWait;
 	double EntryWaitSeconds = 0.0;

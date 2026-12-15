@@ -865,12 +865,23 @@ bool UMattekarSettingsSubsystem::AnswerUiStyle(bool bContinue, EAcUiStyle Style)
 	return true;
 }
 
+// #8427: a preset's keys go into the built-in profile named for them, so Classic keys never sit under the Modern name. A
+// profile the player saved keeps its name and takes the keys.
+static void SelectBuiltInProfileFor(UAcSettingsModel& Model, EAcInputPreset Preset)
+{
+	if (Model.GetDraftBindingProfiles().IsActiveBuiltIn())
+	{
+		Model.SelectDraftBindingPreset(Preset);
+	}
+}
+
 void UMattekarSettingsSubsystem::ResetDraftBindingsToPreset(EAcInputPreset Preset)
 {
 	if (SettingsModel == nullptr)
 	{
 		return;
 	}
+	SelectBuiltInProfileFor(*SettingsModel, Preset);
 	SettingsModel->EditDraftBindings([Preset](FAcInputBindingSet& Bindings) { Bindings.ResetToPreset(Preset); });
 	SettingsModel->RefreshDirty();
 }
@@ -891,6 +902,8 @@ bool UMattekarSettingsSubsystem::ImportKeymapIntoDraft(const FString& Path)
 		return false;
 	}
 	AcRetailKeymap::FImportResult Result;
+	// An imported retail keymap is Classic's keys with the player's changes.
+	SelectBuiltInProfileFor(*SettingsModel, EAcInputPreset::Classic);
 	SettingsModel->EditDraftBindings([&Keymap, &Result](FAcInputBindingSet& Bindings)
 	{
 		AcRetailKeymap::Import(Keymap, Bindings, Result);
@@ -969,6 +982,8 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.NameplateEffectIconSize = Committed.NameplateEffectIconSize;
 	Preview.bLowHealthWarning = Committed.bLowHealthWarning;
 	Preview.LowHealthWarningThreshold = Committed.LowHealthWarningThreshold;
+	// #8415: the default camera distance takes effect on Apply (a camera still at its default moves then).
+	Preview.DefaultCameraDistance = Committed.DefaultCameraDistance;
 	TGuardValue<bool> ApplyingPreview(bApplyingPreview, true);
 	ApplyValuesAndRuntime(Preview);
 	// A preview changed back to the committed values leaves the runtime on them: nothing for Cancel to restore.
@@ -1043,14 +1058,7 @@ void UMattekarSettingsSubsystem::ApplyRuntimeValues()
 				SettingsModel ? SettingsModel->GetCommitted().Season : PlayerSettings->GetSeasonSetting());
 		}
 	}
-	ApplyUpscalerPolicy();
-	// Dungeon MegaLights and the runtime ray tracing it needs follow the applied shadow quality
-	// (#3816). The engine values are applied before this runs, so this is the quality in effect.
-	if (const UMattekarGameUserSettings* EngineSettings = GetEngineSettings(); EngineSettings && GIsRHIInitialized)
-	{
-		AcMegaLightsPolicy::Apply(AcMegaLightsPolicy::ShouldUse(
-			EngineSettings->GetShadowQuality(), AcMegaLightsPolicy::Query()));
-	}
+	ReapplyGraphicsPolicies();
 	if (!EnsureAudioRouting())
 	{
 		ApplyAudioMixValues();
@@ -1064,6 +1072,18 @@ void UMattekarSettingsSubsystem::ApplyRuntimeValues()
 		}
 	}
 	ApplyInputRuntimeValues(Input);
+}
+
+void UMattekarSettingsSubsystem::ReapplyGraphicsPolicies()
+{
+	ApplyUpscalerPolicy();
+	// Dungeon MegaLights and the runtime ray tracing it needs follow the applied shadow quality
+	// (#3816). The engine values are applied before this runs, so this is the quality in effect.
+	if (const UMattekarGameUserSettings* EngineSettings = GetEngineSettings(); EngineSettings && GIsRHIInitialized)
+	{
+		AcMegaLightsPolicy::Apply(AcMegaLightsPolicy::ShouldUse(
+			EngineSettings->GetShadowQuality(), AcMegaLightsPolicy::Query()));
+	}
 }
 
 void UMattekarSettingsSubsystem::ApplyUpscalerPolicy()
@@ -1179,6 +1199,7 @@ void UMattekarSettingsSubsystem::ApplyInputRuntimeValues(UAcBridgeInput* Input)
 		PlayerSettings->GetLookHorizontalSensitivity(),
 		PlayerSettings->GetLookVerticalSensitivity(),
 		PlayerSettings->GetInvertVerticalLook());
+	Input->SetDefaultFollowDistanceCm(PlayerSettings->GetDefaultCameraDistance() * 100.0f);
 	if (SettingsModel != nullptr && !bBindingsCurrent)
 	{
 		Input->ApplyCommittedBindings(SettingsModel->GetCommittedBindings());

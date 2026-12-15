@@ -219,6 +219,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	void SetCameraDissolve(uint32 ObjectId, float Dissolve);
 	// bOutdoor selects ac.LightIntensityScaleOutdoor (outdoor landcell objects and landscape

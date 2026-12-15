@@ -135,13 +135,80 @@ bool FAcRestingPropSettleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("and the mobility it streamed with"), Cup->Mobility == EComponentMobility::Static);
 
 	// A stack: the plate floats 1 cm over the table, the cup 1.5 cm over the plate. Settling the plate has the
-	// cup measure again, and the cup then closes the larger gap down to the plate's new top.
+	// cup measure again, and the cup then closes the larger gap down to the plate's new top. Moving the cup
+	// on top does not wake the plate beneath it (#8426).
 	TestNearlyEqual(TEXT("The plate's gap to the table"), PlateSettle->MeasureGapCm().Get(-1.0), 1.0, 0.05);
 	TestNearlyEqual(TEXT("The cup's gap to the plate"), PlateCupSettle->MeasureGapCm().Get(-1.0), 1.5, 0.05);
 	PlateCupSettle->SettleUntilSeconds = -1.0;
 	PlateSettle->Apply(-1.0);
 	TestTrue(TEXT("A settled plate has the cup on it measure again"), PlateCupSettle->SettleUntilSeconds > World->GetTimeSeconds());
 	TestNearlyEqual(TEXT("The cup follows the plate down"), PlateCupSettle->MeasureGapCm().Get(-1.0), 2.5, 0.05);
+	PlateSettle->SettleUntilSeconds = -1.0;
+	PlateCupSettle->Apply(-2.5);
+	TestTrue(TEXT("Moving the cup on top does not wake the plate underneath"), PlateSettle->SettleUntilSeconds < 0.0);
+
+	// #8426: two side-by-side overlapping props on the same table (including a center-pivoted peer whose
+	// NativeLocation.Z differs while its native base rests on the same surface) ignore each other when
+	// measuring the tabletop and never extend each other's settle window.
+	UStaticMesh* LumpMesh = CreateSettleTestBox(FVector3f(-8, -8, 0), FVector3f(8, 8, 12));
+	UStaticMesh* CenteredLumpMesh = CreateSettleTestBox(FVector3f(-8, -8, -6), FVector3f(8, 8, 6));
+	if (TestNotNull(TEXT("Overlapping peer meshes build"), LumpMesh) && CenteredLumpMesh)
+	{
+		Top->SetVisibility(true);
+		UStaticMeshComponent* PeerA = SpawnSettleTestMesh(*World, *LumpMesh, FVector(-20, -30, 75));
+		UStaticMeshComponent* PeerB = SpawnSettleTestMesh(*World, *CenteredLumpMesh, FVector(-12, -30, 81));
+		const TArray<TWeakObjectPtr<AActor>> PeerActors{PeerA->GetOwner(), PeerB->GetOwner()};
+		UAcRestingPropSettleComponent::AttachCell(*Shell, PeerActors);
+		UAcRestingPropSettleComponent* PeerASettle = PeerA->GetOwner()->FindComponentByClass<UAcRestingPropSettleComponent>();
+		UAcRestingPropSettleComponent* PeerBSettle = PeerB->GetOwner()->FindComponentByClass<UAcRestingPropSettleComponent>();
+		if (TestNotNull(TEXT("First overlapping peer is watched"), PeerASettle) &&
+			TestNotNull(TEXT("Second overlapping peer is watched"), PeerBSettle))
+		{
+			TestNearlyEqual(TEXT("First peer measures the tabletop, not its neighbor"),
+				PeerASettle->MeasureGapCm().Get(99.0), -3.5, 0.05);
+			TestNearlyEqual(TEXT("Second peer measures the tabletop despite different pivot Z"),
+				PeerBSettle->MeasureGapCm().Get(99.0), -3.5, 0.05);
+			PeerBSettle->SettleUntilSeconds = -1.0;
+			PeerASettle->Apply(3.5);
+			TestTrue(TEXT("Lifting a side-by-side peer does not wake its overlapping neighbor"),
+				PeerBSettle->SettleUntilSeconds < 0.0);
+			TestNearlyEqual(TEXT("Neighbor still measures the tabletop after the first peer lifts"),
+				PeerBSettle->MeasureGapCm().Get(99.0), -3.5, 0.05);
+			PeerASettle->SettleUntilSeconds = -1.0;
+			PeerBSettle->Apply(3.5);
+			TestTrue(TEXT("Lifting the second peer does not wake the first"),
+				PeerASettle->SettleUntilSeconds < 0.0);
+			TestNearlyEqual(TEXT("First peer stays stable on the tabletop after both lift"),
+				PeerASettle->MeasureGapCm().Get(99.0), -3.5, 0.05);
+		}
+		PeerA->SetVisibility(false);
+		PeerB->SetVisibility(false);
+
+		// A dense cluster of 14 overlapping peers sharing a column (matching the 14 copies in 0x57680262):
+		// rejecting 13 peers must still stay within MaxRejectedHits and reach the tabletop underneath.
+		TArray<UStaticMeshComponent*> ClusterMeshes;
+		TArray<TWeakObjectPtr<AActor>> ClusterActors;
+		for (int32 Index = 0; Index < 14; ++Index)
+		{
+			UStaticMeshComponent* ClusterPeer = SpawnSettleTestMesh(*World, *LumpMesh,
+				FVector(15.0 + 0.1 * Index, -30.0, 75.0));
+			ClusterMeshes.Add(ClusterPeer);
+			ClusterActors.Add(ClusterPeer->GetOwner());
+		}
+		UAcRestingPropSettleComponent::AttachCell(*Shell, ClusterActors);
+		if (const UAcRestingPropSettleComponent* ClusterSettle =
+			ClusterMeshes[0]->GetOwner()->FindComponentByClass<UAcRestingPropSettleComponent>();
+			TestNotNull(TEXT("Dense cluster peer is watched"), ClusterSettle))
+		{
+			TestNearlyEqual(TEXT("A 14-prop overlapping cluster still reaches the tabletop past 13 peers"),
+				ClusterSettle->MeasureGapCm().Get(99.0), -3.5, 0.05);
+		}
+		for (UStaticMeshComponent* ClusterPeer : ClusterMeshes)
+		{
+			ClusterPeer->SetVisibility(false);
+		}
+		Top->SetVisibility(false);
+	}
 
 	// A cup 20 cm above the table is past the drop limit: measured, so the report can name it.
 	TestNearlyEqual(TEXT("A wide gap is measured for the report"), HighCupSettle->MeasureGapCm().Get(-1.0), 20.0, 0.05);

@@ -126,6 +126,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 	void SetSurfaceDetailEnabled(bool bEnabled);
 	/**
 	 * Frame-pump freshness fence for a still-mapped reader whose seqlock copy could not settle.
@@ -398,6 +399,9 @@ private:
 		float DepthM = 0.0f;
 		float Published = -1.0f;
 		uint8 PublishedMode = 255;
+		bool bPublishedSheltered = false;
+		bool bPublishedCoverageHeight = true;
+		TWeakObjectPtr<AActor> PublishedActor;
 		double TotalIntegral = 0.0;
 		double FallIntegral = 0.0;
 		double DryIntegral = 0.0;

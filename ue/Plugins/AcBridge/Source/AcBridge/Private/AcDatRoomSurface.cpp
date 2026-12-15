@@ -22,7 +22,8 @@ bool AcDatRoom::ReadPortalRecord(const std::filesystem::path& Portal, uint32 Id,
 }
 
 static bool DecodeIndexed(const std::filesystem::path& Portal, AcCore::FByteReader& Image, const uint8* Pixels,
-	uint32 ByteCount, int32 PixelCount, bool bWide, uint32 PaletteId, bool bClipMap, TArray<FColor>& OutPixels)
+	uint32 ByteCount, int32 PixelCount, bool bWide, uint32 PaletteId, TConstArrayView<uint32> ObjectPalette,
+	bool bClipMap, TArray<FColor>& OutPixels)
 {
 	uint32 DefaultPalette = 0;
 	if (ByteCount != static_cast<uint32>(PixelCount * (bWide ? 2 : 1)) ||
@@ -30,26 +31,32 @@ static bool DecodeIndexed(const std::filesystem::path& Portal, AcCore::FByteRead
 	{
 		return false;
 	}
-	const uint32 Selected = PaletteId ? PaletteId : DefaultPalette;
-	std::vector<uint8> Bytes;
-	if ((Selected >> 24) != 0x04 || !AcDatRoom::ReadPortalRecord(Portal, Selected, Bytes))
+	TArray<uint32> DatColors;
+	if (ObjectPalette.IsEmpty())
 	{
-		return false;
+		const uint32 Selected = PaletteId ? PaletteId : DefaultPalette;
+		std::vector<uint8> Bytes;
+		if ((Selected >> 24) != 0x04 || !AcDatRoom::ReadPortalRecord(Portal, Selected, Bytes))
+		{
+			return false;
+		}
+		AcCore::FByteReader Palette(Bytes.data(), Bytes.size());
+		uint32 Id = 0, PaletteCount = 0;
+		Palette.ReadU32(Id);
+		Palette.ReadU32(PaletteCount);
+		if (Id != Selected || PaletteCount == 0 || PaletteCount > 65536 || Palette.GetRemaining() != PaletteCount * 4)
+		{
+			return false;
+		}
+		DatColors.SetNumUninitialized(PaletteCount);
+		for (uint32& Color : DatColors)
+		{
+			Palette.ReadU32(Color);
+		}
 	}
-	AcCore::FByteReader Palette(Bytes.data(), Bytes.size());
-	uint32 Id = 0, Count = 0;
-	Palette.ReadU32(Id);
-	Palette.ReadU32(Count);
-	if (Id != Selected || Count == 0 || Count > 65536 || Palette.GetRemaining() != Count * 4)
-	{
-		return false;
-	}
-	TArray<uint32> Colors;
-	Colors.SetNumUninitialized(Count);
-	for (uint32& Color : Colors)
-	{
-		Palette.ReadU32(Color);
-	}
+	// The object's composed palette replaces the surface's own, as retail draws a palette-shifted object.
+	const TConstArrayView<uint32> Colors = ObjectPalette.IsEmpty() ? TConstArrayView<uint32>(DatColors) : ObjectPalette;
+	const uint32 Count = static_cast<uint32>(Colors.Num());
 	OutPixels.Reserve(PixelCount);
 	AcCore::FByteReader Indices(Pixels, ByteCount);
 	for (int32 Index = 0; Index < PixelCount; ++Index)
@@ -127,7 +134,7 @@ static bool DecodeBlocks(uint32 Format, int32 Width, int32 Height, const uint8* 
 }
 
 static bool DecodeRoomTexture(const std::filesystem::path& Portal, uint32 ImageId,
-	const FAcRuntimeMaterialBindingData& Binding, FAcRuntimeTextureData& Out)
+	const FAcRuntimeMaterialBindingData& Binding, TConstArrayView<uint32> ObjectPalette, FAcRuntimeTextureData& Out)
 {
 	std::vector<uint8> Bytes;
 	if (!AcDatRoom::ReadPortalRecord(Portal, ImageId, Bytes))
@@ -176,7 +183,7 @@ static bool DecodeRoomTexture(const std::filesystem::path& Portal, uint32 ImageI
 	else if (Format == 41 || Format == 101)
 	{
 		if (!DecodeIndexed(Portal, Reader, Payload, ByteCount, Width * Height, Format == 101,
-			Binding.PaletteId, (Binding.SurfaceType & 4) != 0, Pixels))
+			Binding.PaletteId, ObjectPalette, (Binding.SurfaceType & 4) != 0, Pixels))
 		{
 			return false;
 		}
@@ -257,12 +264,12 @@ static bool DecodeRoomTexture(const std::filesystem::path& Portal, uint32 ImageI
 }
 
 static bool LoadRoomTexture(const std::filesystem::path& Portal, const FAcRuntimeMaterialBindingData& Binding,
-	FAcRuntimeTextureData& OutTexture)
+	TConstArrayView<uint32> ObjectPalette, FAcRuntimeTextureData& OutTexture)
 {
 	const uint32 TextureId = Binding.TextureSourceId;
 	if (TextureId >> 24 == 0x06)
 	{
-		return DecodeRoomTexture(Portal, TextureId, Binding, OutTexture);
+		return DecodeRoomTexture(Portal, TextureId, Binding, ObjectPalette, OutTexture);
 	}
 	std::vector<uint8> Bytes;
 	if (!AcDatRoom::ReadPortalRecord(Portal, TextureId, Bytes))
@@ -285,7 +292,7 @@ static bool LoadRoomTexture(const std::filesystem::path& Portal, const FAcRuntim
 	{
 		uint32 ImageId = 0;
 		Reader.ReadU32(ImageId);
-		if ((ImageId >> 24) == 0x06 && DecodeRoomTexture(Portal, ImageId, Binding, OutTexture))
+		if ((ImageId >> 24) == 0x06 && DecodeRoomTexture(Portal, ImageId, Binding, ObjectPalette, OutTexture))
 		{
 			return true;
 		}
@@ -294,7 +301,7 @@ static bool LoadRoomTexture(const std::filesystem::path& Portal, const FAcRuntim
 }
 
 bool AcDatRoom::LoadSurface(const std::filesystem::path& Portal, uint32 Id, FAcRuntimeMaterialBindingData& OutBinding,
-	FAcRuntimeTextureData& OutTexture)
+	FAcRuntimeTextureData& OutTexture, const FAcDatSurfaceLook* Look)
 {
 	std::vector<uint8> Bytes;
 	if ((Id >> 24) != 0x08 || !ReadPortalRecord(Portal, Id, Bytes) ||
@@ -302,5 +309,17 @@ bool AcDatRoom::LoadSurface(const std::filesystem::path& Portal, uint32 Id, FAcR
 	{
 		return false;
 	}
-	return OutBinding.TextureSourceId == 0 || LoadRoomTexture(Portal, OutBinding, OutTexture);
+	if (!Look)
+	{
+		return OutBinding.TextureSourceId == 0 || LoadRoomTexture(Portal, OutBinding, {}, OutTexture);
+	}
+	// The object's texture changes name SurfaceTextures; its palette then recolours whichever image is drawn.
+	if (const uint32* Target = Look->TextureRemap ? Look->TextureRemap->Find(OutBinding.TextureSourceId) : nullptr)
+	{
+		OutBinding.TextureSourceId = *Target;
+	}
+	// An image the object's palette cannot index keeps the surface's own palette.
+	return OutBinding.TextureSourceId == 0 ||
+		(!Look->Palette.IsEmpty() && LoadRoomTexture(Portal, OutBinding, Look->Palette, OutTexture)) ||
+		LoadRoomTexture(Portal, OutBinding, {}, OutTexture);
 }

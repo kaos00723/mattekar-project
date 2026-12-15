@@ -577,6 +577,62 @@ void UAcBridgeInput::ApplyLookCaptureMode(APlayerController& PC)
 	}
 }
 
+void UAcBridgeInput::UpdateTextEntryInputBlock(bool bTextEntryFocused)
+{
+	if (bTextEntryFocused && !bTextEntryInputBlocked)
+	{
+		bTextEntryInputBlocked = true;
+		// The edge that says why world clicks and keys go nowhere (#7462): a text field holds the keyboard.
+		UE_LOG(LogAcBridgeInput, Log, TEXT("Gameplay input paused: a text field has the keyboard"));
+		ReleaseHeldInput();
+	}
+	else if (!bTextEntryFocused && bTextEntryInputBlocked)
+	{
+		bTextEntryInputBlocked = false;
+		UE_LOG(LogAcBridgeInput, Log, TEXT("Gameplay input resumed: no text field has the keyboard"));
+		BeginPhysicalReleaseGate(CommittedBindings);
+		// #8412: focusing a text field (the chat entry) sets a Game and UI input mode, which leaves the viewport
+		// capturing on every button press. However the field lets go (Escape, a world click, a selection key), the
+		// mouse gestures need their own capture mode back, or a right drag no longer looks.
+		bGameplayCaptureRestorePending = true;
+	}
+	RestorePendingGameplayCapture();
+}
+
+void UAcBridgeInput::RestorePendingGameplayCapture()
+{
+	// A modal, review, cinematic, Original View or ejected viewport owns the capture mode while it runs; the field may
+	// let go under one of them (chat closed in free camera), and not every one puts ours back when it ends, so the
+	// restore waits until none is left.
+	if (!bGameplayCaptureRestorePending || bTextEntryInputBlocked || bModalInputBlocked || bReviewInputBlocked ||
+		bCinematicInputBlocked || bLegacyViewInputBlocked || bEjectedInputBlocked)
+	{
+		return;
+	}
+	// Out of the world the pre-world screens own the viewport's capture (a UI-only mode): a field there letting go
+	// must not hand them the gameplay gestures, so the restore waits for the world, where it is due on entry.
+	APlayerController* PC = BoundPC.Get();
+	if (!PC || !IsCaptureRestoreInWorld(*PC))
+	{
+		return;
+	}
+	bGameplayCaptureRestorePending = false;
+	ApplyLookCaptureMode(*PC);
+}
+
+bool UAcBridgeInput::IsCaptureRestoreInWorld(const APlayerController& PC) const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (InWorldOverrideForTest.IsSet())
+	{
+		return InWorldOverrideForTest.GetValue();
+	}
+#endif
+	const UWorld* PCWorld = PC.GetWorld();
+	const UAcBridgeSubsystem* Bridge = PCWorld ? PCWorld->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+	return Bridge && Bridge->WasLastFrameInWorld();
+}
+
 EMouseCaptureMode UAcBridgeInput::GetGameplayMouseCaptureMode() const
 {
 	return IsMouseLookButton(EKeys::RightMouseButton)
@@ -838,20 +894,7 @@ void UAcBridgeInput::Tick()
 	{
 		NotifyApplicationActivationChanged(true);
 	}
-	const bool bTextEntryFocused = IsGameTextEntryFocused();
-	if (bTextEntryFocused && !bTextEntryInputBlocked)
-	{
-		bTextEntryInputBlocked = true;
-		// The edge that says why world clicks and keys go nowhere (#7462): a text field holds the keyboard.
-		UE_LOG(LogAcBridgeInput, Log, TEXT("Gameplay input paused: a text field has the keyboard"));
-		ReleaseHeldInput();
-	}
-	else if (!bTextEntryFocused && bTextEntryInputBlocked)
-	{
-		bTextEntryInputBlocked = false;
-		UE_LOG(LogAcBridgeInput, Log, TEXT("Gameplay input resumed: no text field has the keyboard"));
-		BeginPhysicalReleaseGate(CommittedBindings);
-	}
+	UpdateTextEntryInputBlock(IsGameTextEntryFocused());
 	ReconcilePhysicalReleaseGate();
 	// Player-controller input callbacks for this tick have run. Resolve shared chords before the domains consume presses.
 	DispatchDeferredStanceBindings();

@@ -66,6 +66,13 @@ public:
 	void HandleChatActionKeyUp(const FKeyEvent& Event);
 	/** Select the first attached tab that shows tells (else one that shows chat) and prefill a tell. */
 	bool BeginTellRecipient(const FString& Recipient, bool bFromRetailLog = false);
+	/**
+	 * #8433: prefill a tell to a chat line's speaker. A nearby speaker that is not a player (an NPC) is selected too,
+	 * as a tell to an NPC goes to the selected object by IID: ACE hears a tell by name only for a player.
+	 */
+	bool BeginTellSpeaker(const FString& Name, uint32 Iid);
+	/** #8433: the selected object's name, for the Chat menu's "Tell <name>"; empty with nothing or the player selected. */
+	FString GetTellSelectionName() const;
 	/** A tab on the Chat window's strip shows chat, so BeginTellRecipient has an entry to fill. */
 	bool CanBeginTell() const { return !FindTellTab().IsEmpty(); }
 	/**

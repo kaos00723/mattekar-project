@@ -1,5 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcBridgeSubsystem.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcWinterFestiveDomain.h"
 #include "Util/AcWinterWindows.h"
 #include "Components/PointLightComponent.h"
@@ -160,6 +162,35 @@ bool FAcWinterFestiveHostedTest::RunTest(const FString&)
 	TWeakObjectPtr<AActor> HostWeak = Host;
 	TestTrue(TEXT("a mesh part of the project's art is a host"), UAcWinterFestiveDomain::IsAnchorShown(*Part));
 	TestFalse(TEXT("a bare pivot is no host"), UAcWinterFestiveDomain::IsAnchorShown(*HostRoot));
+
+	// #8443: hosted pieces take the prop ambient channel set so ac.RemasteredPropWorldAmbientScale scales them,
+	// while keeping channel 0 so festive point lights still light their fittings and host walls.
+	{
+		Domain->Subsystem = NewObject<UAcBridgeSubsystem>(World);
+		ON_SCOPE_EXIT { Domain->Subsystem = nullptr; };
+		AcWinterFestive::FPlacement SpawnRow = Row;
+		SpawnRow.Meshes = {TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/SM_iron.SM_iron")};
+		AActor* Spawned = Domain->SpawnHosted(SpawnRow, *Part);
+		if (TestNotNull(TEXT("SpawnHosted builds a hosted piece"), Spawned))
+		{
+			ON_SCOPE_EXIT { Spawned->Destroy(); };
+			const UStaticMeshComponent* SpawnedMesh = Spawned->FindComponentByClass<UStaticMeshComponent>();
+			const UPointLightComponent* SpawnedLight = Spawned->FindComponentByClass<UPointLightComponent>();
+			if (TestNotNull(TEXT("hosted piece has a mesh"), SpawnedMesh))
+			{
+				TestTrue(TEXT("hosted piece takes the props' ambient"),
+					AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(SpawnedMesh->LightingChannels)) ==
+					AcDungeonAmbientChannels::EReceiver::Prop);
+				TestTrue(TEXT("hosted piece stays on channel 0 for normal lights"),
+					SpawnedMesh->LightingChannels.bChannel0 != 0);
+			}
+			if (TestNotNull(TEXT("hosted piece spawns its point light"), SpawnedLight))
+			{
+				TestTrue(TEXT("festive point light stays on channel 0 for fittings and host walls"),
+					SpawnedLight->LightingChannels.bChannel0 != 0);
+			}
+		}
+	}
 
 	// A part that draws nothing real is no host: no mesh, or the mirror's engine cube for a missing model.
 	UStaticMeshComponent* Placeholder = NewObject<UStaticMeshComponent>(Host, TEXT("Placeholder"));

@@ -236,6 +236,9 @@ public:
 	void SetDraftCursorSizePercent(int32 Value);
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Settings")
 	void SetDraftHighContrastUi(bool bValue);
+	/** #8413: the accessibility terrain highlights. */
+	void SetDraftHighlightUnclimbableSlopes(bool bValue);
+	void SetDraftHighlightImpassableWater(bool bValue);
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Settings")
 	void SetDraftMattekarEffectsVolume(float Value);
 	void SetDraftWorldVolume(float Value);
@@ -262,6 +265,10 @@ public:
 	void SetDraftLookHorizontalSensitivity(float Value);
 	void SetDraftLookVerticalSensitivity(float Value);
 	void SetDraftInvertVerticalLook(bool bValue);
+	/** #8415: the follow camera's default distance (metres), snapped to its 0.2 m steps; applied with Apply. */
+	void SetDraftDefaultCameraDistance(float Metres);
+	/** #8415: the Remastered follow camera's distance now (metres); false with no camera, in first person or map mode, or in Original View. */
+	bool GetCurrentCameraDistance(float& OutMetres) const;
 	// Sets the size and previews it, for Original View's Options page; the Settings page's choice row steps it and
 	// waits for Apply.
 	void SetDraftOriginalViewChatFontSize(EAcChatFontSize Value);
@@ -309,6 +316,8 @@ public:
 	const AcUpscalerPolicy::FResolved& GetEffectivePolicy() const { return EffectivePolicy; }
 	/** The upscaler the last runtime apply left active. */
 	EAcUpscaler GetEffectiveUpscaler() const { return EffectivePolicy.Upscaler; }
+	/** Re-apply the upscaler and MegaLights policies from committed settings (e.g. after hibernation, #8437). */
+	void ReapplyGraphicsPolicies();
 
 #if WITH_DEV_AUTOMATION_TESTS
 	using FBeforeRenditionRequestForProof = TFunction<void(
@@ -346,6 +355,7 @@ private:
 	bool bOriginalViewSelectedForSession = false;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FMattekarSettingsUntouchedProfileTest;
+	friend class FMattekarSettingsDefaultCameraDistanceKeyTest;
 	friend struct FAcSettingsWidgetTestAccess;
 #endif
 	/** ADR 0046 section 5: convert [Mattekar.HudLayout] into the layout-profile seed, once. */

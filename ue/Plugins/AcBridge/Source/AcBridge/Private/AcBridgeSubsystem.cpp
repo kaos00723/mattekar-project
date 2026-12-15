@@ -12,6 +12,7 @@
 #include "AcCharacterLodDomain.h"
 #include "AcEffectsDomain.h"
 #include "AcFarTerrainDomain.h"
+#include "AcTerrainHighlightDomain.h"
 #include "AcWeaponElementDomain.h"
 #include "AcSpellEffectDomain.h"
 #include "AcSpellGroundDomain.h"
@@ -102,6 +103,7 @@
 #include "AcFrameContext.h"
 #include "AcDomainProfile.h"
 #include "AcWorldTeardownHelpers.h"
+#include "AcWorldHibernateRenderer.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcPresentationAssetLoad.h"
 
@@ -186,6 +188,7 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Lobby = NewObject<UAcLobbyDomain>(this);
 	const bool bNative = UAcLobbyDomain::IsNativeBackendRequested();
 	Reader = new FAcBridgeReader(bNative ? Lobby.Get() : nullptr);
+	HibernateRenderer = new FAcWorldHibernateRenderer();
 	Input = NewObject<UAcBridgeInput>(this);
 	Input->Init(bNative ? Lobby.Get() : nullptr);
 	// Zeroed once: ReadFrame copies only the published prefix of each array (issue #1268), so
@@ -283,6 +286,8 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Domains.Add(NewObject<UAcWinterFestiveDomain>(this));
 	// #4719: the far terrain reads the streamer's terrain record and draws past its window.
 	Domains.Add(NewObject<UAcFarTerrainDomain>(this));
+	// #8413: the accessibility terrain highlights read the streamer's terrain record and its origin rebase.
+	Domains.Add(NewObject<UAcTerrainHighlightDomain>(this));
 	// #2892 P2: the character autopilot steers from this frame's player pose (after the streamer's
 	// origin rebase); its movement goes out with the next input publish.
 	Domains.Add(NewObject<UAcAutopilotDomain>(this));
@@ -542,6 +547,10 @@ void UAcBridgeSubsystem::HandlePrePieEnded(bool /*bIsSimulating*/)
 
 void UAcBridgeSubsystem::Deinitialize()
 {
+	if (bWorldPresentationHibernated)
+	{
+		SetWorldPresentationHibernated(false);
+	}
 	SetSyncLoadLogging(false);
 #if WITH_EDITOR
 	if (PrePieEndedHandle.IsValid())
@@ -588,6 +597,8 @@ void UAcBridgeSubsystem::Deinitialize()
 	}
 	delete Reader;
 	Reader = nullptr;
+	delete HibernateRenderer;
+	HibernateRenderer = nullptr;
 	RuntimeContentCache = nullptr;
 	AssetLibrary = nullptr;
 	Lobby = nullptr;
@@ -704,6 +715,10 @@ void UAcBridgeSubsystem::DispatchDomains(const AcBridgeFrame* Frame, UWorld* Wor
 			D == RuntimeEnvCellCache || D == RuntimeParticleCache ||
 			D == RuntimeSpellIconCache || D == RuntimeItemIconCache ||
 			D == RuntimeCelestialArtCache || D == AssetLibrary || D == Lobby)
+		{
+			continue;
+		}
+		if (bWorldPresentationHibernated && D->IsWorldPresentationDomain())
 		{
 			continue;
 		}
@@ -890,6 +905,10 @@ void UAcBridgeSubsystem::HandleStalledWriter(AcBridgeFrame* Frame, UWorld* World
 	bWriterQuarantined = true;
 	Reader->Close();
 	bLastFrameInWorld = false;
+	if (bWorldPresentationHibernated)
+	{
+		SetWorldPresentationHibernated(false);
+	}
 	DestroyAllMirrored();
 }
 
@@ -991,6 +1010,7 @@ void UAcBridgeSubsystem::Tick(float DeltaTime)
 	// Without it, that transient collapses the anchor to landblock (0,0)+~0, which (once the origin
 	// has rebased far out) exceeds the threshold and fires a spurious SetNewWorldOrigin(0,0,0),
 	// yanking the whole world ~32km for a frame. Skipping simply holds the origin until the next read.
+	if (!bWorldPresentationHibernated)
 	{
 		AcDomainProfile::FScopedMs Scope(bTickProfile, TickProfile.RebaseMs);
 		RebaseForFrame(*Frame);
@@ -1010,10 +1030,17 @@ void UAcBridgeSubsystem::Tick(float DeltaTime)
 		AcDomainProfile::FScopedMs Scope(bTickProfile, TickProfile.DispatchMs);
 		DispatchDomains(Frame, World, DeltaTime, /*bInWorld=*/true);
 	}
+	if (bWorldPresentationHibernated && HibernateRenderer)
+	{
+		HibernateRenderer->Tick(World);
+	}
 	bOutOfWorldTornDown = false;
 	AcDomainProfile::FScopedMs PostScope(bTickProfile, TickProfile.PostMs);
 	LogPeriodicStatus(Frame);
-	PublishLatchedObjectCommands(Frame);
+	if (!bWorldPresentationHibernated)
+	{
+		PublishLatchedObjectCommands(Frame);
+	}
 	TickDevScreenshot(Now);
 }
 
@@ -1209,6 +1236,10 @@ bool UAcBridgeSubsystem::TryReadFrame(AcBridgeFrame* Frame, bool bTickProfile, d
 		if (!Reader->IsConnected())
 		{
 			bLastFrameInWorld = false;
+			if (bWorldPresentationHibernated)
+			{
+				SetWorldPresentationHibernated(false);
+			}
 			if (Input) Input->SynchronizeBridgeEpoch(0u);
 			if (SurfaceResponse) SurfaceResponse->OnBridgeDisconnected();
 			DestroyAllMirrored();
@@ -1229,6 +1260,10 @@ bool UAcBridgeSubsystem::TryReadFrame(AcBridgeFrame* Frame, bool bTickProfile, d
 void UAcBridgeSubsystem::HandleOutOfWorldFrame(AcBridgeFrame* Frame, UWorld* World, float DeltaTime,
 	bool bTickProfile, double& DispatchMsAccum)
 {
+	if (bWorldPresentationHibernated)
+	{
+		SetWorldPresentationHibernated(false);
+	}
 	{
 		AcDomainProfile::FScopedMs Scope(bTickProfile, DispatchMsAccum);
 		DispatchDomains(Frame, World, DeltaTime, /*bInWorld=*/false);
@@ -1279,6 +1314,10 @@ void UAcBridgeSubsystem::PublishLatchedObjectCommands(const AcBridgeFrame* Frame
 				if (bUse) { Verbs.Add(TEXT("use")); }
 				if (bExamine) { Verbs.Add(TEXT("examine")); }
 				PickDebug->NoteCommandPick(PickReport, FString::Join(Verbs, TEXT("+")));
+			}
+			if (TargetId == 0 && (bSelect || bUse))
+			{
+				LogEmptyClickPick(Frame->header.player_object_id, PickDebug ? &PickReport : nullptr);
 			}
 			const UAcLegacyViewDomain* View = GetDomain<UAcLegacyViewDomain>();
 			if (bSelect && (TargetId || !View || !View->UsesEmulatedWorldPicking()))

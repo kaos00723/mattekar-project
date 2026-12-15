@@ -53,6 +53,26 @@ void UAcContextualMeshResolver::Reset()
 	FailedEnvCellRuntimeShapes.Reset();
 }
 
+void UAcContextualMeshResolver::FlushForHibernation()
+{
+	ContextualMeshCache.Reset();
+	ContextualMeshCandidateIdentities.Reset();
+	ContextualMeshCatalogEpochs.Reset();
+	ContextualMeshHandles.Reset();
+	ContextualMeshPending.Reset();
+	ContextualMeshResidentKeys.Reset();
+	TouchedContextualMeshResidentKeys.Reset();
+	for (const TPair<uint64, uint32>& Pin : RuntimeEnvCellPins)
+	{
+		if (Owner && Owner->RuntimeEnvCellCache)
+		{
+			Owner->RuntimeEnvCellCache->ReleaseBoundStaticMesh(Pin.Value);
+		}
+	}
+	RuntimeEnvCellPins.Reset();
+	++ContextualMeshGeneration;
+}
+
 void UAcContextualMeshResolver::Tick(uint64 CatalogEpoch, uint64& ReleasedStaleLoads)
 {
 	// On the catalog-epoch change, bump the contextual generation and drop the contextual

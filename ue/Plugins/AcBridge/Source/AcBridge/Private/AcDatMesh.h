@@ -6,13 +6,14 @@
 #include <filesystem>
 
 class UTexture2D;
+struct FAcDatSurfaceLook;
 struct FAcRuntimeStaticMeshData;
 
 class FAcDatMesh
 {
 public:
 	void Build(const UObject& Owner, const std::filesystem::path& Portal, const FAcRuntimeStaticMeshData& Geometry,
-		uint32 RecordId);
+		uint32 RecordId, const FAcDatSurfaceLook* Look = nullptr);
 	UStaticMesh* GetMesh() const { return Mesh.Get(); }
 	bool FindSurface(int32 Slot, FAcRuntimeMaterialBindingData& OutBinding, UTexture2D*& OutTexture) const;
 

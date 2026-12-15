@@ -215,6 +215,11 @@ public:
 	void SetTabEnabled(int32 Index, bool bEnabled, const FText& DisabledReason = FText::GetEmpty());
 	/** Whether tab Index takes a click (SetTabEnabled); false for an index off the strip. */
 	bool IsTabEnabled(int32 Index) const;
+	/**
+	 * Set an optional tooltip shown while tab Index is enabled (empty clears it). While the tab is disabled
+	 * (SetTabEnabled), its disabled reason still takes precedence. Safe from an OnTabSelected handler. C++ only.
+	 */
+	void SetTabTooltip(int32 Index, const FText& Tooltip);
 
 	int32 GetTabCount() const { return Labels.Num(); }
 	/** The button of one tab, once the strip has built its widget; null otherwise. */
@@ -287,6 +292,10 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<FText> DisabledReasons;
+
+	/** Optional tooltip for each enabled tab (SetTabTooltip), by index; follows Labels. */
+	UPROPERTY(Transient)
+	TArray<FText> TabTooltips;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAcUiKitButton>> TabButtons;

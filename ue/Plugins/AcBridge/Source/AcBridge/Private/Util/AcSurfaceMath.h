@@ -133,6 +133,156 @@ namespace AcSurfaceMath
 	constexpr float AccumPerSec = 0.02f;  // m/s at full snowfall
 	constexpr float MeltPerSec = 0.004f;  // m/s while not settling
 	constexpr float MaxDepth = 0.30f;     // m
+	// Dynamic actors (characters, NPCs, creatures) normalize snow cover against 0.22 m.
+	// Capping dynamic depth at that full-cover depth avoids a flat plateau before a carried
+	// dusting begins to fade indoors; indoor/sheltered melt clears a full storm dusting over
+	// roughly 29 seconds (#8432).
+	constexpr float DynamicSnowFullDepthM = 0.22f;
+	constexpr float DynamicIndoorMeltPerSec = 0.0075f;
+	constexpr float DynamicShelterExposureThreshold = 0.5f;
+
+	constexpr float SmoothStep01(float Edge0, float Edge1, float Value)
+	{
+		if (Edge1 <= Edge0)
+		{
+			return Value < Edge0 ? 0.0f : 1.0f;
+		}
+		const float T = Clamp01((Value - Edge0) / (Edge1 - Edge0));
+		return T * T * (3.0f - 2.0f * T);
+	}
+
+	// AC cell ids: low 16 bits < 0x0100 are exterior landblock cells (0x0001..0x0040);
+	// >= 0x0100 are interior EnvCells (surface buildings and dungeons).
+	constexpr bool IsInteriorEnvCell(unsigned int CellId)
+	{
+		return CellId != 0u && (CellId & 0xFFFFu) >= 0x0100u;
+	}
+
+	// Matches surface_weather_graph.py build_sky_open: ACCV v3 stores two independent
+	// roof SDF/height layers (R/G lower, B/A upper). Any layer covering above SurfaceM
+	// shelters the point; standing above both roofs stays open to the sky.
+	constexpr float CoverageSkyExposure(float LayerR, float LayerG, float LayerB, float LayerA,
+		float RoofBaseM, float RoofRangeM, float SurfaceM, bool bHasHeight)
+	{
+		if (!bHasHeight)
+		{
+			return 1.0f;
+		}
+		const float LowerInside = SmoothStep01(0.35f, 0.65f, LayerR);
+		const float UpperInside = SmoothStep01(0.35f, 0.65f, LayerB);
+		const float LowerZ = RoofBaseM + LayerG * RoofRangeM;
+		const float UpperZ = RoofBaseM + LayerA * RoofRangeM;
+		const float LowerCovers = LowerInside * (LowerZ >= SurfaceM + 0.05f ? 1.0f : 0.0f);
+		const float UpperCovers = UpperInside * (UpperZ >= SurfaceM + 0.05f ? 1.0f : 0.0f);
+		const float MaxCover = LowerCovers > UpperCovers ? LowerCovers : UpperCovers;
+		return 1.0f - Clamp01(MaxCover);
+	}
+
+	// Per-actor shelter decision (#8432): enclosed dungeons, interior EnvCells (surface
+	// buildings), and roof-covered exterior spots (porches/awnings) shelter an actor from
+	// snowfall independent of the viewer's own shelter.
+	constexpr bool IsDynamicActorSheltered(bool bSuppressOverworld, unsigned int CellId,
+		float SkyExposure)
+	{
+		return bSuppressOverworld || IsInteriorEnvCell(CellId) ||
+			Clamp01(SkyExposure) < DynamicShelterExposureThreshold;
+	}
+
+	constexpr float DynamicActorSnowGate(bool bSuppressOverworld, unsigned int CellId,
+		float SkyExposure, float SampledSettlementGate)
+	{
+		if (IsDynamicActorSheltered(bSuppressOverworld, CellId, SkyExposure))
+		{
+			return 0.0f;
+		}
+		const float Gate = Clamp01(SampledSettlementGate);
+		const float Open = Clamp01(SkyExposure);
+		return Gate < Open ? Gate : Open;
+	}
+
+	// When a dynamic actor is first observed, seed its snow depth from the local terrain only
+	// when exposed to settling snow right there. An NPC standing indoors or under a roof starts
+	// dry (0) and never inherits a coarse landblock depth.
+	constexpr float InitialDynamicSnowDepth(bool bSuppressOverworld, unsigned int CellId,
+		float SkyExposure, float SampledSettlementGate, float TerrainSnowDepthM)
+	{
+		const float Gate = DynamicActorSnowGate(
+			bSuppressOverworld, CellId, SkyExposure, SampledSettlementGate);
+		if (Gate <= 0.0f || TerrainSnowDepthM <= 0.0f)
+		{
+			return 0.0f;
+		}
+		const float Seed = TerrainSnowDepthM * Gate;
+		return Seed > DynamicSnowFullDepthM ? DynamicSnowFullDepthM : Seed;
+	}
+
+	constexpr float AdvanceDynamicSnowDepth(float DepthM, float SettlementGate, bool bSheltered,
+		bool bMoving, float TotalSeconds, float FallIntegral, float DrySeconds)
+	{
+		const float Gate = bSheltered ? 0.0f : Clamp01(SettlementGate);
+		const float SafeTotal = TotalSeconds > 0.0f ? TotalSeconds : 0.0f;
+		const float SafeFall = FallIntegral > 0.0f ? FallIntegral : 0.0f;
+		const float SafeDry = DrySeconds > 0.0f ? DrySeconds : 0.0f;
+		float Next = DepthM;
+		if (Gate > 0.0f)
+		{
+			const float MotionRetention = bMoving ? 0.20f : 1.0f;
+			Next += AccumPerSec * SafeFall * Gate * MotionRetention;
+			Next -= MeltPerSec * SafeDry;
+		}
+		else
+		{
+			const float MeltRate = bSheltered ? DynamicIndoorMeltPerSec : MeltPerSec;
+			Next -= MeltRate * SafeTotal;
+		}
+		if (Next < 0.0f)
+		{
+			return 0.0f;
+		}
+		return Next > DynamicSnowFullDepthM ? DynamicSnowFullDepthM : Next;
+	}
+
+	struct DynamicActorWeatherPresentation
+	{
+		float ResponseStrength;
+		float SnowHistory;
+		int SnowMode;
+		bool bUseCoverageHeight;
+	};
+
+	// Resolve per-actor surface-weather parameters (#8432):
+	// - Weather disabled (dungeon or surface detail off): dry and snow-free.
+	// - Sheltered actor with no carried snow: dry and mode 0 (never reads global SnowCover).
+	// - Sheltered actor carrying snow walked in from a storm: dry (ResponseStrength = 0 keeps
+	//   wetness off indoors), mode 2 reading the fading SnowHistory, and per-pixel roof coverage
+	//   suspended while the carried dusting melts so it fades over tens of seconds instead of
+	//   snapping off at the doorway.
+	// - Exposed outdoor actor: keeps its outdoor response and landblock coverage height.
+	constexpr DynamicActorWeatherPresentation ResolveDynamicActorWeather(bool bWeatherEnabled,
+		bool bActorSheltered, float NormalizedSnowHistory, int OutdoorSnowMode,
+		float OutdoorResponse, bool bLandblockHasCoverageHeight)
+	{
+		if (!bWeatherEnabled)
+		{
+			return DynamicActorWeatherPresentation{0.0f, 0.0f, 0, bLandblockHasCoverageHeight};
+		}
+		const float History = Clamp01(NormalizedSnowHistory);
+		if (bActorSheltered)
+		{
+			const bool bHasCarriedDusting = History > (1.0f / 255.0f);
+			return DynamicActorWeatherPresentation{
+				0.0f,
+				bHasCarriedDusting ? History : 0.0f,
+				bHasCarriedDusting ? 2 : 0,
+				!bHasCarriedDusting && bLandblockHasCoverageHeight};
+		}
+		const int Mode = OutdoorSnowMode < 0 ? 0 : (OutdoorSnowMode > 2 ? 2 : OutdoorSnowMode);
+		return DynamicActorWeatherPresentation{
+			Clamp01(OutdoorResponse),
+			History,
+			Mode,
+			bLandblockHasCoverageHeight};
+	}
 
 	constexpr float AdvanceSnowDepthWeighted(float Depth, float SnowfallRateValue,
 		float SettlementGate, float Dt)
@@ -394,4 +544,42 @@ namespace AcSurfaceMath
 		"fully faded compaction cannot be replayed after a re-anchor");
 	static_assert(TrailStrength(160.0, 100.0, 100.0, 900.0, 60.0) == 0.0f,
 		"capacity pressure completes the same visible minute fade");
+	static_assert(!IsInteriorEnvCell(0u) && !IsInteriorEnvCell(0xCE950032u) &&
+		IsInteriorEnvCell(0xCE950100u) && IsInteriorEnvCell(0xCE950142u),
+		"only non-zero cell ids with local index >= 0x0100 are interior EnvCells (#8432)");
+	static_assert(CoverageSkyExposure(1.0f, 0.5f, 0.0f, 0.0f, 19.5f, 13.0f, 20.5f, true) == 0.0f,
+		"an actor standing below a covering roof layer is sheltered");
+	static_assert(CoverageSkyExposure(1.0f, 0.5f, 0.0f, 0.0f, 19.5f, 13.0f, 27.0f, true) == 1.0f,
+		"an actor standing above the roof layer stays open to the sky");
+	static_assert(CoverageSkyExposure(0.0f, 0.0f, 1.0f, 0.8f, 19.5f, 13.0f, 20.5f, true) == 0.0f,
+		"the upper roof layer also shelters actors below it");
+	static_assert(CoverageSkyExposure(1.0f, 0.5f, 0.0f, 0.0f, 19.5f, 13.0f, 20.5f, false) == 1.0f,
+		"coverage without height metadata stays open as in the shader");
+	static_assert(IsDynamicActorSheltered(false, 0xCE950142u, 1.0f) &&
+		IsDynamicActorSheltered(true, 0xCE950032u, 1.0f) &&
+		IsDynamicActorSheltered(false, 0xCE950032u, 0.0f) &&
+		!IsDynamicActorSheltered(false, 0xCE950032u, 1.0f),
+		"interior EnvCells, enclosed dungeons, and roof-covered exterior spots shelter dynamic actors (#8432)");
+	static_assert(InitialDynamicSnowDepth(false, 0xCE950142u, 1.0f, 1.0f, 0.22f) == 0.0f &&
+		InitialDynamicSnowDepth(false, 0xCE950032u, 0.0f, 1.0f, 0.22f) == 0.0f &&
+		InitialDynamicSnowDepth(false, 0xCE950032u, 1.0f, 1.0f, 0.22f) == DynamicSnowFullDepthM,
+		"sheltered actors start dry instead of inheriting terrain snow depth, while exposed actors seed normally");
+	static_assert(AdvanceDynamicSnowDepth(0.0f, 1.0f, true, false, 10.0f, 10.0f, 0.0f) == 0.0f,
+		"a sheltered NPC standing indoors never accrues snow during snowfall");
+	static_assert(AdvanceDynamicSnowDepth(DynamicSnowFullDepthM, 0.0f, true, false, 10.0f, 10.0f, 0.0f) > 0.10f &&
+		AdvanceDynamicSnowDepth(DynamicSnowFullDepthM, 0.0f, true, false, 10.0f, 10.0f, 0.0f) < DynamicSnowFullDepthM &&
+		AdvanceDynamicSnowDepth(DynamicSnowFullDepthM, 0.0f, true, false, 35.0f, 35.0f, 0.0f) == 0.0f,
+		"snow carried indoors from a storm starts fading immediately and clears over tens of seconds");
+	static_assert(ResolveDynamicActorWeather(true, true, 0.0f, 1, 0.65f, true).SnowMode == 0 &&
+		ResolveDynamicActorWeather(true, true, 0.0f, 1, 0.65f, true).ResponseStrength == 0.0f &&
+		ResolveDynamicActorWeather(true, true, 0.0f, 1, 0.65f, true).bUseCoverageHeight,
+		"a dry indoor actor forces mode 0 and dry response, never falling back to global SnowCover");
+	static_assert(ResolveDynamicActorWeather(true, true, 0.6f, 2, 0.65f, true).SnowMode == 2 &&
+		ResolveDynamicActorWeather(true, true, 0.6f, 2, 0.65f, true).ResponseStrength == 0.0f &&
+		!ResolveDynamicActorWeather(true, true, 0.6f, 2, 0.65f, true).bUseCoverageHeight,
+		"a sheltered actor carrying storm snow stays dry and lets the carried dusting fade visibly indoors");
+	static_assert(ResolveDynamicActorWeather(true, false, 0.8f, 2, 0.65f, true).SnowMode == 2 &&
+		ResolveDynamicActorWeather(true, false, 0.8f, 2, 0.65f, true).ResponseStrength == 0.65f &&
+		ResolveDynamicActorWeather(true, false, 0.8f, 2, 0.65f, true).bUseCoverageHeight,
+		"an exposed outdoor actor keeps its full outdoor response and landblock coverage");
 }

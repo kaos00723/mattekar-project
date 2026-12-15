@@ -75,6 +75,30 @@ void UAcSetupMeshResolver::Reset()
 	ObservedSetupMeshCatalogEpoch = 0;
 }
 
+void UAcSetupMeshResolver::FlushForHibernation()
+{
+	for (const TPair<FString, uint64>& Pin : RuntimeSetupMeshPins)
+	{
+		if (Owner && Owner->RuntimeContentCache)
+		{
+			Owner->RuntimeContentCache->ReleaseBoundStaticMesh(
+				static_cast<uint32>(Pin.Value >> 32), static_cast<uint32>(Pin.Value));
+		}
+	}
+	RuntimeSetupMeshPins.Reset();
+	MirroredSetupMeshPending.Reset();
+	MirroredSetupMeshCache.Reset();
+	MirroredSetupMeshChargeBytes.Reset();
+	MirroredSetupMeshCandidateIdentities.Reset();
+	MirroredSetupMeshCatalogEpochs.Reset();
+	MirroredSetupMeshResidentKeys.Reset();
+	TouchedMirroredSetupMeshResidentKeys.Reset();
+	StreamedSetupMeshResidentKeys.Reset();
+	TouchedStreamedSetupMeshResidentKeys.Reset();
+	ActiveSetupMeshResidentKeys.Reset();
+	++SetupMeshGeneration;
+}
+
 void UAcSetupMeshResolver::Tick(uint64 CatalogEpoch, uint64& ReleasedStaleLoads)
 {
 	if (StaticMeshRenditionParticipant.IsValid())

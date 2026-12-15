@@ -56,6 +56,9 @@ public:
 	// Release the session mesh pins and drop the runtime particle state (called from Deinitialize,
 	// BEFORE the owning library nulls its cache handles), reproducing the pre-extraction teardown.
 	void Reset();
+	// Status-only hibernation (#8437): release runtime particle pins and cached meshes/MIDs while
+	// keeping manifests and the mounted runtime archive intact for refocus.
+	void FlushForHibernation();
 
 	// Authored particle lookups (the library's same-named methods delegate here; each awaits any
 	// in-flight async manifest load before reading).

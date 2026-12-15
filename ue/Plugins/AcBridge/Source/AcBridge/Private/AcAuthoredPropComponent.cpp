@@ -488,6 +488,10 @@ bool UAcAuthoredPropComponent::PrepareAssets()
 		{
 			Paths.Add(AcTownDecorationAssets::ObjectPath(Slot.Value));
 		}
+		if (const FString OverridePath = AcAuthoredPropCatalog::RoleMaterialOverridePath(Role); !OverridePath.IsEmpty())
+		{
+			Paths.Add(AcTownDecorationAssets::ObjectPath(OverridePath));
+		}
 		if (Role == AcAuthoredProp::ERole::RoadArrowSign)
 		{
 			Paths.Add(AcTownDecorationAssets::ObjectPath(AcAuthoredPropCatalog::RoadSignMaterialPath(SignWeenieClassId)));
@@ -646,6 +650,16 @@ FTransform UAcAuthoredPropComponent::PartMount() const
 bool UAcAuthoredPropComponent::LoadParts()
 {
 	const auto Role = AcAuthoredProp::Role(Identity);
+	UMaterialInterface* RoleMaterial = nullptr;
+	if (const FString OverridePath = AcAuthoredPropCatalog::RoleMaterialOverridePath(Role); !OverridePath.IsEmpty())
+	{
+		RoleMaterial = AcTownDecorationAssets::Resolve<UMaterialInterface>(OverridePath);
+		if (!RoleMaterial)
+		{
+			UE_LOG(LogAcWorldStream, Warning, TEXT("Missing authored prop material %s; retaining source visuals"), *OverridePath);
+			return false;
+		}
+	}
 	UMaterialInterface* SignMaterial = nullptr;
 	if (Role == AcAuthoredProp::ERole::RoadArrowSign)
 	{
@@ -759,6 +773,7 @@ bool UAcAuthoredPropComponent::LoadParts()
 		{
 			Part->SetCustomPrimitiveDataFloat(18, Role == AcAuthoredProp::ERole::ChestLid ? 1.f : 0.f);
 		}
+		if (RoleMaterial) { Part->SetMaterial(0, RoleMaterial); }
 		if (SignMaterial) { Part->SetMaterial(0, SignMaterial); }
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetCollisionResponseToAllChannels(ECR_Ignore);

@@ -13,6 +13,7 @@
 #include "AcInputActionCatalog.h"
 #include "AcNotificationsDomain.h"
 #include "AcObjectMirror.h"
+#include "AcSocialModel.h"
 #include "AcFrameContext.h" // FAcFrameContextV2 -- Ctx.bInWorld; own the include (unity-blob independence)
 #include "Engine/Console.h"
 #include "Engine/GameViewportClient.h"
@@ -1022,6 +1023,34 @@ bool UAcChatDomain::BeginTellRecipient(const FString& Recipient, bool bFromRetai
 		SelectTab(Target);
 	}
 	return MainChatWidget->BeginTellRecipient(Recipient, bFromRetailLog);
+}
+
+bool UAcChatDomain::BeginTellSpeaker(const FString& Name, uint32 Iid)
+{
+	constexpr uint32 FirstPlayerId = 0x50000001u;
+	constexpr uint32 LastPlayerId = 0x6FFFFFFFu;
+	if (Iid != 0 && (Iid < FirstPlayerId || Iid > LastPlayerId) && IsSpeakerNearby(Iid) && UiModel != nullptr &&
+		UiModel->GetSelection().SelectedIid != Iid)
+	{
+		SelectSpeaker(Iid);
+	}
+	return BeginTellRecipient(Name);
+}
+
+FString UAcChatDomain::GetTellSelectionName() const
+{
+	if (UiModel == nullptr)
+	{
+		return {};
+	}
+	const FAcUiSelection& Selection = UiModel->GetSelection();
+	const UAcSocialModel* Social = Subsystem != nullptr ? Subsystem->GetSocialModel() : nullptr;
+	if (!Selection.bValid || !Selection.bHasTarget || Selection.SelectedIid == 0 ||
+		(Social != nullptr && Selection.SelectedIid == Social->GetPlayerObjectId()))
+	{
+		return {};
+	}
+	return Selection.Name.TrimStartAndEnd();
 }
 
 FString UAcChatDomain::FindTellTab() const

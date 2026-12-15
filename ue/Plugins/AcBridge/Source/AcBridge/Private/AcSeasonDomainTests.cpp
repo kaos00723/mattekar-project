@@ -612,6 +612,13 @@ bool FAcSeasonChoiceProfileTest::RunTest(const FString&)
 	TestTrue(TEXT("Choose Spring survives a restart"), Resolve(SpringSaved).Setting == Chose(EAcCalendarSeason::Spring));
 	TestEqual(TEXT("as Manual"), Token(SpringSaved, TEXT("SeasonSchedule")), FString(TEXT("Manual")));
 	TestFalse(TEXT("an older build reads Spring as its checkbox off"), LegacyWinter(SpringSaved));
+	const FConfigFile SummerSaved = SaveAndReread(*this, SeasonProfile({TEXT("bWinterEnabled=True")}),
+		Chose(EAcCalendarSeason::Summer));
+	TestTrue(TEXT("Choose Summer survives a restart"), Resolve(SummerSaved).Setting == Chose(EAcCalendarSeason::Summer));
+	TestEqual(TEXT("Summer saves as Manual"), Token(SummerSaved, TEXT("SeasonSchedule")), FString(TEXT("Manual")));
+	TestEqual(TEXT("Summer writes SeasonChoice=Summer"), Token(SummerSaved, TEXT("SeasonChoice")),
+		FString(TEXT("Summer")));
+	TestFalse(TEXT("an older build reads Summer as its checkbox off"), LegacyWinter(SummerSaved));
 	const FConfigFile AutumnSaved = SaveAndReread(*this, SeasonProfile({TEXT("bWinterEnabled=True")}),
 		Chose(EAcCalendarSeason::Autumn));
 	TestTrue(TEXT("Choose Autumn survives a restart"), Resolve(AutumnSaved).Setting == Chose(EAcCalendarSeason::Autumn));

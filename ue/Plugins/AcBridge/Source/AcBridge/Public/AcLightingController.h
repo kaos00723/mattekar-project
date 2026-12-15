@@ -34,6 +34,8 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
+	void OnWorldPresentationHibernated() override;
 
 	/** Day/night anchor blend published each tick by UpdateAcSun from the client sun scale
 	 *  (0 = day anchor, 1 = authored night; the same [ac.SunScaleNight .. ac.SkyDayScale]

@@ -78,6 +78,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 	int32 GetMarkerActorCount() const { return MarkerActors.Num(); }
 	void VisitVisibleWorldText(TFunctionRef<void(const UTextRenderComponent&)> Visit) const;
 	void VisitVisibleWorldShapes(TFunctionRef<void(uint32, const FTransform&, FColor)> Visit) const;

@@ -197,6 +197,24 @@ bool FAcNativeGameplayRouteTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("retail tell aliases accept either prefix and mixed case"),
 		AcParseNativeChatCommand(TEXT("@Whisper A Friend, Other words"), Tell) == EAcNativeGameplayResult::Queued &&
 		AcEncodeNativeChatCommand(4, Tell) == AcCore::EncodeTalkDirectByName(4, "Other words", "A Friend"));
+	// #8433: a tell naming the selected NPC goes to its IID; a player, or a name that is not the selection, by name.
+	constexpr uint32 PlayerId = 0x50000002u;
+	constexpr uint32 NpcId = 0x7A9B4012u;
+	FAcNativeChatCommand NpcTell;
+	AcParseNativeChatCommand(TEXT("/tell arwic, level one"), NpcTell);
+	AcResolveNativeSelectedTell(NpcTell, NpcId, PlayerId, TEXT("Arwic"));
+	TestTrue(TEXT("a tell naming the selected NPC is TalkDirect to its IID"),
+		AcEncodeNativeChatCommand(5, NpcTell) == AcCore::EncodeTalkDirect(5, "level one", NpcId));
+	FAcNativeChatCommand OtherTell;
+	AcParseNativeChatCommand(TEXT("/tell A Friend, hi"), OtherTell);
+	AcResolveNativeSelectedTell(OtherTell, NpcId, PlayerId, TEXT("Arwic"));
+	TestTrue(TEXT("a tell naming someone other than the selection stays by name"),
+		AcEncodeNativeChatCommand(6, OtherTell) == AcCore::EncodeTalkDirectByName(6, "hi", "A Friend"));
+	FAcNativeChatCommand PlayerTell;
+	AcParseNativeChatCommand(TEXT("/tell A Friend, hi"), PlayerTell);
+	AcResolveNativeSelectedTell(PlayerTell, 0x50000009u, PlayerId, TEXT("A Friend"));
+	TestTrue(TEXT("a tell to a selected player stays by name"),
+		AcEncodeNativeChatCommand(7, PlayerTell) == AcCore::EncodeTalkDirectByName(7, "hi", "A Friend"));
 
 	for (const TCHAR* Input : {TEXT("@create   7"), TEXT("/create   7")})
 	{

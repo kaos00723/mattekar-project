@@ -139,6 +139,12 @@ public:
 	 * otherwise evicts unpinned entries as needed and succeeds.
 	 */
 	bool SetBudgetBytes(uint64 InBudgetBytes);
+	/**
+	 * Status-only hibernation (#8437): cancel in-flight work and evict every unpinned resident
+	 * motion (releasing unreferenced SetupAssets) while keeping the mounted archive and budget
+	 * intact for refocus. Returns the number of evicted resident entries.
+	 */
+	int32 FlushForHibernation();
 	/** Drive queued work and bounded game-thread commits. Exposed for commandlet proof. */
 	void Pump(float DeltaSeconds = 0.0f);
 	FAcRuntimeContentCacheStats GetStats() const;

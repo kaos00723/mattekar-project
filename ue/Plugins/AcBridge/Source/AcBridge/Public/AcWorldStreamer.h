@@ -74,14 +74,14 @@ public:
 	virtual void Initialize(UAcBridgeSubsystem& Owner) override;
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
-	// Retire distant scenery in a frame slice. False postpones the origin shift
-	// until obsolete collision bodies are detached; destination streaming continues.
+	// Retire distant scenery in a frame slice; false postpones the origin shift while streaming continues.
 	bool PrepareForWorldOriginShift(const AcBridgeFrame& Frame);
-	virtual void OnBridgeLost() override;
+	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
+	void OnWorldPresentationHibernated() override;
 	void ReloadLocalWorldData();
 	/** Cancels pending async asset handles and terrain mesh-rep tasks before PIE FlushAsyncLoading (#7359). */
 	void CancelPendingLoadsForTeardown();
-
 	float SampleTownWear(uint32 Word, double Xcm, double Ycm) const;
 	FAcBiomeDigest GetTownWearIdentity() const;
 	/** The immutable ACBW artifact, shared with the biome planner's worker; null when absent. */
@@ -450,18 +450,15 @@ public:
 	/** True when the control manifest contains this landblock. Distinguishes a nonexistent
 	 *  world-edge word from a present tile whose data is temporarily unreadable. */
 	bool HasSnowGateLandblock(uint32 LandblockWord) const;
-	/** Build the same authored snow-climate blend without baked roof coverage. Static-object
-	 *  history uses this once per landblock because its material applies ACCV coverage per pixel;
-	 *  applying coverage again at the placement origin lets a building's own roof starve its
-	 *  exposed roof surfaces. */
-	bool BuildSnowClimateGate(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock,
-		float ClimateOverride, TArray<uint8>& OutGate);
-	/** Resolve one landblock-local semantic sample from the authoritative control/coverage bytes.
-	 *  Missing control or an expected-but-unreadable coverage record fails closed.
-	 *  OutTerrainType is the dominant RegionDesc terrain-type byte (base or overlay). The snow outputs: see FAcEnvironmentSpatialSampleV1. */
-	bool TrySampleEnvironmentSurface(uint32 LandblockWord, const FVector& AcLocalOrigin,
-		float ClimateOverride, float& OutSnowClimate, float& OutVisibleSnowCover, float& OutSkyExposure,
-		float& OutRoadWeight, uint8& OutTerrainType);
+	/** Build the same authored snow-climate blend without baked roof coverage (static-object history). */
+	bool BuildSnowClimateGate(uint32 CenterWord, int32 Radius, int32 TexelsPerBlock, float ClimateOverride, TArray<uint8>& OutGate);
+	/** Resolve one landblock-local semantic sample from the control/coverage bytes (fails closed). */
+	bool TrySampleEnvironmentSurface(uint32 LandblockWord, const FVector& AcLocalOrigin, float ClimateOverride,
+		float& OutSnowClimate, float& OutVisibleSnowCover, float& OutSkyExposure, float& OutRoadWeight, uint8& OutTerrainType);
+	/** Height-aware ACCV v3 sky exposure for a dynamic actor (#8432); fails closed if unreadable. */
+	bool TrySampleActorSkyExposure(uint32 LandblockWord, const FVector& AcLocalOrigin, float& OutSkyExposure);
+	/** True when LandblockWord carries height-enabled ACCV coverage and DebugOpenObjects is off. */
+	bool HasSurfaceCoverageHeight(uint32 LandblockWord) const;
 	/** Copy the primary type and road weight for the off-thread flower pass. */
 	int32 CopyFlowerTerrain(uint32 LandblockWord, TArray<uint8>& OutTerrain);
 	bool IsCoverageWorldValid() const;
@@ -517,6 +514,8 @@ public:
 	/** Rebase a component already carrying weather wrappers to the active shader generation using
 	 *  the exact stable-source metadata captured when each wrapper was created. */
 	void RefreshSurfaceWeatherMaterialsForTier(UMeshComponent* Mesh);
+	bool IsRefreshingAuthoredTierFamilies() const { return ActiveTierRefresh != nullptr; }
+	void RefreshAuthoredSurfaceTierFamilies(const TSet<const UMaterialInterface*>& LoadedBases);
 	/** Release weather wrappers owned by one mirrored object when it despawns. */
 	void ReleaseSurfaceWeatherInstance(uint32 InstanceKey);
 
@@ -629,22 +628,20 @@ private:
 	friend class FAcStaticSnowBindingDeltaTest;
 	friend class FAcSmithExteriorTest;
 	friend class FAcAuthoredSurfaceTierTest;
+	friend class FAcAuthoredSurfaceTierAsyncTest;
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcActorWeatherOwnershipTest;
+	friend class FAcActorSnowShelterTest;
 	friend class FAcTerrainTierRefreshTest;
 	void RegisterWaterRenditionParticipant();
 	void UnregisterWaterRenditionParticipant();
-	bool PublishWaterLifecycle(
-		EAcWaterLandblockLifecycleV1 Kind, uint32 Landblock, uint64 StreamGeneration);
-	static bool BuildWaterOwnershipBinding(
-		const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
+	bool PublishWaterLifecycle(EAcWaterLandblockLifecycleV1 Kind, uint32 Landblock, uint64 StreamGeneration);
+	static bool BuildWaterOwnershipBinding(const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 		uint64 CandidateGeneration, uint64 StreamGeneration, uint64 OwnerEpoch,
 		FAcWaterTerrainOwnershipBindingV1& OutBinding, FString& OutError);
-	static bool BuildWaterOwnershipResourcePlanes(
-		const FAcWaterTerrainOwnershipBindingV1& Binding,
-		TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary,
-		TArray<uint8>& OutShoreBand, FString& OutError);
+	static bool BuildWaterOwnershipResourcePlanes(const FAcWaterTerrainOwnershipBindingV1& Binding,
+		TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary, TArray<uint8>& OutShoreBand, FString& OutError);
 	// Issue #1102: (GridSide + 2G)^2 planes = the exact block planes plus a G-texel gutter
 	// (WaterOwnershipGutter) copied from the eight neighbour ACWM regions, so bilinear and blurred
 	// reads agree across landblock joints and the #1118 trough-floor scan sees a full cell of
@@ -1495,6 +1492,7 @@ private:
 	 *  this tick while the protocol portal hold was active. Zero everywhere else (fail-closed). */
 	uint32 PortalBulkCompleteLandblock = 0;
 
+	struct FAcAuthoredTierRefreshScope* ActiveTierRefresh = nullptr;
 	/** Cold-stream profiler cumulative totals, indexed by PROF_* (ac.stream.Profile). */
 	FAcStreamProf Prof[PROF_COUNT];
 };

@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from content_pipeline_contract import EDITOR_RECONCILE_DEFERRED, REQUIRED_DATS
+import engine_pin  # noqa: E402
 import install_hooks  # noqa: E402
 import run_ubt  # noqa: E402
 import ue_engine  # noqa: E402
@@ -708,6 +709,10 @@ def check_prereqs(auto_fix, config="Development"):
     # Verify and warn only; do not require a redundant machine-local engine file or auto-write.
     warnings.extend(check_build_configuration(os.path.join(
         REPO, "ue", "Saved", "UnrealBuildTool", "BuildConfiguration.xml")))
+    if not auto_fix:  # a full run syncs the engine first and reports what is left after it
+        engine_behind = engine_pin.engine_behind_message(REPO)
+        if engine_behind:
+            warnings.append(engine_behind)
     return blocking, warnings
 
 
@@ -1038,6 +1043,9 @@ def refresh(args):
 
     # --- phase 1: sync to main (advisory) ---
     engine_refresh_needed = sync_checkouts(nightly=args.nightly_log, watched=watched)
+    engine_behind = engine_pin.engine_behind_message(REPO)
+    if engine_behind:  # the sync left it behind: a feature branch, local work, or offline
+        log("WARNING: " + engine_behind)
     fetch_music_bank()   # not counted as a failure: needs a credential, only music depends on it
     fetch_item_icons()   # likewise: without them the inventory shows retail icons
     fetch_item_payloads()  # likewise: without them items draw their retail meshes

@@ -7,7 +7,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 
 void FAcDatMesh::Build(const UObject& Owner, const std::filesystem::path& Portal,
-	const FAcRuntimeStaticMeshData& Geometry, uint32 RecordId)
+	const FAcRuntimeStaticMeshData& Geometry, uint32 RecordId, const FAcDatSurfaceLook* Look)
 {
 	if (Geometry.Sections.IsEmpty())
 	{
@@ -20,7 +20,7 @@ void FAcDatMesh::Build(const UObject& Owner, const std::filesystem::path& Portal
 	{
 		FSurface& Surface = Surfaces.AddDefaulted_GetRef();
 		FAcRuntimeTextureData Texture;
-		if (!AcDatRoom::LoadSurface(Portal, Section.SurfaceId, Surface.Binding, Texture))
+		if (!AcDatRoom::LoadSurface(Portal, Section.SurfaceId, Surface.Binding, Texture, Look))
 		{
 			UE_LOG(LogAcWorldStream, Verbose, TEXT("DAT mesh 0x%08X: unavailable surface 0x%08X"),
 				RecordId, Section.SurfaceId);

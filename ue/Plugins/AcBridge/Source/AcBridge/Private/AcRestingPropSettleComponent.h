@@ -2,7 +2,9 @@
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
+#include "Containers/Array.h"
 #include "Containers/ArrayView.h"
+#include "Math/Box.h"
 #include "Math/Vector.h"
 #include "Misc/Optional.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -53,6 +55,15 @@ private:
 	 * stands proud of the base. Unset when no drawn surface lies within reach below (a hanging lamp).
 	 */
 	TOptional<double> MeasureGapCm() const;
+	/** The prop's drawn geometry bounds at its native placement (and optionally its drawn mesh parts). */
+	bool ComputeNativeDrawnBounds(FBox& OutNativeBox,
+		TArray<UStaticMeshComponent*, TInlineAllocator<4>>* OutDrawn = nullptr) const;
+	/** Lowest Z of the prop's drawn geometry at its native placement; unset when nothing is drawn. */
+	TOptional<double> GetNativeBaseZ() const;
+	/** The top of the first drawn, opaque surface on From -> To, skipping Owner and any peer resting prop
+	 *  whose native base is not strictly below OwnerNativeBaseZ; whether that surface is the terrain. */
+	static TOptional<double> TraceSurfaceTop(const UWorld& World, const AActor& Owner, double OwnerNativeBaseZ,
+		const FVector& From, const FVector& To, bool& bOutTerrain);
 	/** Present the prop LiftCm above its native place (negative lowers it). */
 	void Apply(double LiftCm);
 	UStaticMeshComponent* GetMesh() const;

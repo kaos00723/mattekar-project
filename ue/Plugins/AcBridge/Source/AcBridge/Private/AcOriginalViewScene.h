@@ -31,6 +31,7 @@ struct FAcViewSwitchReadiness;
 struct FAcParticleProgramLibrary;
 struct FAcSkyParticleRoot;
 class UAcMarkerMirror;
+class UAcTerrainHighlightDomain;
 
 namespace AcOriginalViewScenePrivate { struct FObjectDrawReport; }
 
@@ -59,6 +60,12 @@ namespace AcOriginalView
 	void AppendWorldTextMarkers(const UAcMarkerMirror& Markers, const FVector& Camera,
 		FFrame& Frame, FFrameTexturePins& TexturePins);
 	void AppendWorldShapeMarkers(const UAcMarkerMirror& Markers, const FVector& Camera, FFrame& Frame);
+	/**
+	 * #8413: the terrain highlights UAcTerrainHighlightDomain draws now, unlit and see-through over the ground, on the
+	 * blocks at most MaxBlockDistance from the player's: those the terrain draws at full detail, which they follow.
+	 */
+	void AppendTerrainHighlights(const UAcTerrainHighlightDomain& Highlights, int32 MaxBlockDistance,
+		const FVector& Camera, FFrame& Frame);
 
 	/**
 	 * Appends one entity part (a draw of Entities, posed by Draw.Transform) with its appearance: the applied mesh,

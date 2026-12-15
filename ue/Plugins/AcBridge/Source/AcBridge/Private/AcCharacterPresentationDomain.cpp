@@ -16,6 +16,7 @@
 #include "AcRuntimeSkeletalCacheDomain.h"
 #include "AcRuntimeAnimSequence.h"
 #include "Util/AcManifest.h"
+#include "Util/AcSurfaceMath.h"
 #include "Engine/SkeletalMesh.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -270,6 +271,18 @@ void UAcCharacterPresentationDomain::OnBridgeLost()
 	}
 }
 
+void UAcCharacterPresentationDomain::OnWorldPresentationHibernated()
+{
+	OnBridgeLost();
+	ClearCreatureReplacements();
+	ResetRestoredCharacters();
+	RuntimeComposeMIDCache.Reset();
+	RuntimeComposeTextureCache.Reset();
+	RuntimeComposeOverrideMIDCache.Reset();
+	WornGarmentMaterials.Reset();
+	StaticItemRecolors.Reset();
+}
+
 void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	check(IsInGameThread());
@@ -385,6 +398,26 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 			State.ItemMaterialType = Object.item_material_type;
 			State.ItemMaterialFlags = Object.material_flags;
 			State.AppliedSurfaceWeatherBlock.Reset();
+		}
+		const bool bInteriorCell = AcSurfaceMath::IsInteriorEnvCell(Object.cell_id);
+		if (State.bInInteriorCell != bInteriorCell)
+		{
+			State.bInInteriorCell = bInteriorCell;
+			if (!State.bHasSurfaceSnowHistory)
+			{
+				State.AppliedSurfaceWeatherBlock.Reset();
+			}
+			else if (bInteriorCell && !State.bSurfaceSnowSheltered)
+			{
+				// Stepping into an interior EnvCell from outdoors: apply shelter on this exact
+				// frame so carried snow starts fading indoors without a doorway flicker (#8432).
+				State.bSurfaceSnowSheltered = true;
+				if (ApplyDynamicSurfaceWeatherState(*Actor, State.SurfaceSnowHistoryMode, true,
+					State.SurfaceSnowHistory, State.bSurfaceSnowUseCoverageHeight))
+				{
+					State.AppliedSurfaceWeatherBlock.Reset();
+				}
+			}
 		}
 		const bool bNoDraw = (Object.flags & AC_OBJ_NODRAW) != 0;
 		const TConstArrayView<AcCore::FTextureMapChange> PartTextureChanges = Ctx.Reader

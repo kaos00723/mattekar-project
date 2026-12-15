@@ -59,6 +59,8 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.TextScale = Settings.GetTextScale();
 	Values.CursorSizePercent = Settings.GetCursorSizePercent();
 	Values.bHighContrastUi = Settings.GetHighContrastUi();
+	Values.bHighlightUnclimbableSlopes = Settings.GetHighlightUnclimbableSlopes();
+	Values.bHighlightImpassableWater = Settings.GetHighlightImpassableWater();
 	Values.UiStyle = Settings.GetUiStyle();
 	Values.MattekarEffectsVolume = Settings.GetMattekarEffectsVolume();
 	Values.WorldVolume = Settings.GetWorldVolume();
@@ -74,6 +76,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.LookHorizontalSensitivity = Settings.GetLookHorizontalSensitivity();
 	Values.LookVerticalSensitivity = Settings.GetLookVerticalSensitivity();
 	Values.bInvertVerticalLook = Settings.GetInvertVerticalLook();
+	Values.DefaultCameraDistance = Settings.GetDefaultCameraDistance();
 	for (const FMattekarModernBehaviour& Behaviour : MattekarModernBehaviours::Registered())
 	{
 		Values.ModernSettings.Add(Behaviour.Id,
@@ -131,6 +134,8 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetTextScale(TextScale);
 	Settings.SetCursorSizePercent(CursorSizePercent);
 	Settings.SetHighContrastUi(bHighContrastUi);
+	Settings.SetHighlightUnclimbableSlopes(bHighlightUnclimbableSlopes);
+	Settings.SetHighlightImpassableWater(bHighlightImpassableWater);
 	Settings.SetUiStyle(UiStyle);
 	Settings.SetMattekarEffectsVolume(MattekarEffectsVolume);
 	Settings.SetWorldVolume(WorldVolume);
@@ -146,6 +151,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetLookHorizontalSensitivity(LookHorizontalSensitivity);
 	Settings.SetLookVerticalSensitivity(LookVerticalSensitivity);
 	Settings.SetInvertVerticalLook(bInvertVerticalLook);
+	Settings.SetDefaultCameraDistance(DefaultCameraDistance);
 	Settings.SetModernSettings(ModernSettings);
 }
 
@@ -288,6 +294,9 @@ void FMattekarLocalSettingsValues::Validate()
 		? FMath::Clamp(LookHorizontalSensitivity, 0.10f, 3.00f) : 1.0f;
 	LookVerticalSensitivity = FMath::IsFinite(LookVerticalSensitivity)
 		? FMath::Clamp(LookVerticalSensitivity, 0.10f, 3.00f) : 1.0f;
+	DefaultCameraDistance = FMath::IsFinite(DefaultCameraDistance)
+		? FMath::Clamp(DefaultCameraDistance, MinDefaultCameraDistance, MaxDefaultCameraDistance)
+		: DefaultDefaultCameraDistance;
 }
 
 bool FMattekarLocalSettingsValues::Equals(
@@ -340,6 +349,8 @@ bool FMattekarLocalSettingsValues::Equals(
 		FMath::IsNearlyEqual(TextScale, Other.TextScale) &&
 		CursorSizePercent == Other.CursorSizePercent &&
 		bHighContrastUi == Other.bHighContrastUi &&
+		bHighlightUnclimbableSlopes == Other.bHighlightUnclimbableSlopes &&
+		bHighlightImpassableWater == Other.bHighlightImpassableWater &&
 		UiStyle == Other.UiStyle &&
 		FMath::IsNearlyEqual(MattekarEffectsVolume, Other.MattekarEffectsVolume) &&
 		FMath::IsNearlyEqual(WorldVolume, Other.WorldVolume) &&
@@ -355,6 +366,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		FMath::IsNearlyEqual(LookHorizontalSensitivity, Other.LookHorizontalSensitivity) &&
 		FMath::IsNearlyEqual(LookVerticalSensitivity, Other.LookVerticalSensitivity) &&
 		bInvertVerticalLook == Other.bInvertVerticalLook &&
+		FMath::IsNearlyEqual(DefaultCameraDistance, Other.DefaultCameraDistance) &&
 		MattekarModernBehaviours::SettingsEqual(ModernSettings, Other.ModernSettings);
 }
 

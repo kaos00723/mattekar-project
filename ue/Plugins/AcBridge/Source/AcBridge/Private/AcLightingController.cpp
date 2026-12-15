@@ -466,6 +466,19 @@ void UAcLightingController::OnBridgeLost()
 	}
 }
 
+void UAcLightingController::OnWorldPresentationHibernated()
+{
+	OnBridgeLost();
+	MoonAuthoredAlbedo.Reset();
+	MoonAuthoredSurface.Reset();
+	MoonAuthoredStorm.Reset();
+	MoonAuthoredResolved.Reset();
+	MoonAuthoredApplied.Reset();
+	MoonStormApplied.Reset();
+	MoonTextured.Reset();
+	MoonGlowTextured.Reset();
+}
+
 // Whether the picture is inside a building (#4256): the player's cell, unless a cinematic path or the
 // free camera drives the view, which is then classified by the cell holding the camera. A dungeon
 // suppresses the overworld, so no camera there looks out at a street; it stays the player's.

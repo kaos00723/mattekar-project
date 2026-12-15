@@ -99,6 +99,8 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
+	void OnWorldPresentationHibernated() override;
 	/** Cancels pending async asset handles and block plans before PIE FlushAsyncLoading (#7359). */
 	void CancelPendingLoadsForTeardown();
 

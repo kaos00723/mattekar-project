@@ -26,6 +26,7 @@ public:
 	void Deinitialize() override;
 	void OnBridgeLost() override;
 	void TickDomain(const FAcFrameContextV2& Context, float DeltaSeconds) override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 private:
 	void Redraw(UWorld& World);

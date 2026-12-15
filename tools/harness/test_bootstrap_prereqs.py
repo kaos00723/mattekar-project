@@ -16,6 +16,7 @@ class BootstrapPrerequisiteTests(unittest.TestCase):
                 mock.patch.object(bootstrap.p, "has_vc_toolset", return_value=True), \
                 mock.patch.object(bootstrap, "_has_dotnet10", return_value=True), \
                 mock.patch.object(bootstrap.third_party_plugins, "print_status"), \
+                mock.patch.object(bootstrap.engine_pin, "engine_behind_message", return_value=None), \
                 mock.patch.object(bootstrap.p, "log"), \
                 mock.patch.object(bootstrap.p, "warn") as warn:
             for value in (0, 1, FileNotFoundError(), PermissionError()):

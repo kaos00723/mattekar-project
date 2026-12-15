@@ -415,6 +415,48 @@ bool UAcWorldStreamer::TrySampleEnvironmentSurface(uint32 LandblockWord,
 	return true;
 }
 
+bool UAcWorldStreamer::TrySampleActorSkyExposure(uint32 LandblockWord, const FVector& AcLocalOrigin,
+	float& OutSkyExposure)
+{
+	OutSkyExposure = 0.0f;
+	if (!BakedTerrain || !BakedTerrain->IsCoverageWorldValid() ||
+		AcLocalOrigin.X < 0.0f || AcLocalOrigin.X >= AcUtil::AcLandblockMeters ||
+		AcLocalOrigin.Y < 0.0f || AcLocalOrigin.Y >= AcUtil::AcLandblockMeters)
+	{
+		return false;
+	}
+	if (!BakedTerrain->HasCoverageRecord(LandblockWord))
+	{
+		OutSkyExposure = 1.0f;
+		return true;
+	}
+	const FAcEnvironmentSurfaceSemanticTile* Tile = ResolveEnvironmentSurfaceSemanticTile(LandblockWord);
+	const FAcBakedTerrainReader::FAcCoverageEntry* Entry = BakedTerrain->FindCoverage(LandblockWord);
+	const int32 CoverageRes = BakedTerrain->GetCoverageResolution();
+	if (!Tile || !Tile->bValid || !Tile->bCoverageRecordPresent || !Entry || CoverageRes <= 0)
+	{
+		return false;
+	}
+	const int32 CoverageX = FMath::Clamp(FMath::FloorToInt(
+		AcLocalOrigin.X / AcUtil::AcLandblockMeters * CoverageRes), 0, CoverageRes - 1);
+	const int32 CoverageY = FMath::Clamp(FMath::FloorToInt(
+		AcLocalOrigin.Y / AcUtil::AcLandblockMeters * CoverageRes), 0, CoverageRes - 1);
+	const int64 CoverageIndex = (static_cast<int64>(CoverageY) * CoverageRes + CoverageX) * 4;
+	if (!Tile->CoveragePlane.IsValidIndex(CoverageIndex + 3))
+	{
+		return false;
+	}
+	const float LayerR = static_cast<float>(Tile->CoveragePlane[CoverageIndex]) / 255.0f;
+	const float LayerG = static_cast<float>(Tile->CoveragePlane[CoverageIndex + 1]) / 255.0f;
+	const float LayerB = static_cast<float>(Tile->CoveragePlane[CoverageIndex + 2]) / 255.0f;
+	const float LayerA = static_cast<float>(Tile->CoveragePlane[CoverageIndex + 3]) / 255.0f;
+	// Probe at torso/shoulder height (+0.5 m above feet) so low thresholds do not falsely shelter.
+	OutSkyExposure = AcSurfaceMath::CoverageSkyExposure(
+		LayerR, LayerG, LayerB, LayerA, Entry->RoofBaseM, Entry->RoofRangeM,
+		static_cast<float>(AcLocalOrigin.Z) + 0.5f, Entry->bHasHeight);
+	return true;
+}
+
 const FAcEnvironmentSurfaceSemanticTile*
 UAcWorldStreamer::ResolveEnvironmentSurfaceSemanticTile(uint32 LandblockWord)
 {

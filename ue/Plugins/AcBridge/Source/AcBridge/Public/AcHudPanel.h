@@ -580,6 +580,8 @@ public:
 	static void FindPointerBlockersAt(const FVector2D& ScreenPosition, TArray<UWidget*>& OutBlockers);
 	/** The panel a pointer blocker belongs to: the blocker itself, or the panel it is built in. */
 	static const UAcHudPanel* FindBlockerOwner(const UWidget& Blocker);
+	/** #8422: the panels (or retail windows) IsPointerOverHud counts at ScreenPosition, named for a log line. */
+	static FString DescribePointerBlockersAt(const FVector2D& ScreenPosition);
 
 	//~ Window follow (ADR 0046 P3-27c, #2590; AcHudPanelFollow.cpp). Opt-in: a tab group's window following a
 	//~ tab's drag (AcUiTabGroupDrag), placed once its geometry allows. A panel that uses it calls TickWindowFollow

@@ -42,6 +42,7 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 	FString DescribeRetailFigure() const;
 
 	/**

@@ -681,7 +681,8 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 	if (CategoryId == TEXT("Controls"))
 	{
 		if (SettingId.IsNone() || SettingId == TEXT("LookHorizontal") ||
-			SettingId == TEXT("LookVertical") || SettingId == TEXT("InvertVerticalLook"))
+			SettingId == TEXT("LookVertical") || SettingId == TEXT("InvertVerticalLook") ||
+			SettingId == TEXT("DefaultCameraDistance"))
 		{
 			return true;
 		}
@@ -692,7 +693,8 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 		static const TSet<FName> Settings = {NAME_None, TEXT("ReduceLightningFlashes"),
 			TEXT("ReduceEnvironmentalMotion"), TEXT("TextScale"), TEXT("CursorSize"),
 			TEXT("accessibility.reduce_environmental_motion"), TEXT("HighContrastUi"),
-			TEXT("MonoDownmix"), TEXT("ReducedDynamics")};
+			TEXT("MonoDownmix"), TEXT("ReducedDynamics"), TEXT("HighlightUnclimbableSlopes"),
+			TEXT("HighlightImpassableWater")};
 		return Settings.Contains(SettingId);
 	}
 	if (CategoryId == TEXT("Audio"))

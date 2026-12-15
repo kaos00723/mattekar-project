@@ -934,6 +934,9 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 				FText::Format(NSLOCTEXT("MattekarInput", "FloatingChatToggle", "Toggle Chat Window {0}"), FText::AsNumber(Index)),
 				EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
 		}
+		// #8413: hides and shows Settings > Accessibility's terrain highlights for the session (UAcTerrainHighlightDomain).
+		// Unbound by default in every preset.
+		Add(Result, TEXT("view.terrain_highlights"), NSLOCTEXT("MattekarInput", "TerrainHighlightsToggle", "Toggle Terrain Highlights"), EAcInputCategory::Interface, EAcInputContext::Gameplay, EAcInputValueType::Digital);
 		return Result;
 	}();
 	return Catalog;

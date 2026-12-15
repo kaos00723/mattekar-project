@@ -33,7 +33,7 @@ enum class ERole
 	// Tombs, seats and cave fungi with no placed prop before batch-05.
 	Sarcophagus, CoffinLid, StoneBench, Throne, OrnateChair, Bedroll, PurpleMushrooms, ParasolMushroom, GiantParasolMushroom, ShortParasolMushroom,
 	// Town market goods and fixtures with no placed prop before batch-06.
-	Scroll, RolledScroll, Sack, TiedSack, Bucket, OilLamp, PotionBottle, PurpleBook, GoldRing, JewelRing, PlainRing, Necklace, RoastFowl, CakeSlice, Ham, Fish,
+	Scroll, RolledScroll, Sack, CrimsonSack, BlackSack, TiedSack, Bucket, OilLamp, PotionBottle, PurpleBook, GoldRing, JewelRing, PlainRing, Necklace, RoastFowl, CakeSlice, Ham, Fish,
 	// The wall fountain (a carved face on the wall pouring into a stone basin), drawn retail before batch-07.
 	WallFountain,
 	// The standard town fountain (a square basin round a jetting column), drawn retail before batch-08.
@@ -98,7 +98,13 @@ enum class ERole
 	FalatacotSarcophagus, RecluseSarcophagus, OfferingTable, FontGuardian,
 	FalatacotStatueBroken, FalatacotStatueWorn,
 	EmpyreanTable, EmpyreanBed, DarkEmpyreanTable, DarkEmpyreanLectern, DarkEmpyreanThrone, StonePedestal,
-	CreepyStatue, Wheelbarrow, BrewVat, Pillory, IronMaiden, IronCage, ArcheryTarget, TumerokChair
+	CreepyStatue, Wheelbarrow, BrewVat, Pillory, IronMaiden, IronCage, ArcheryTarget, TumerokChair,
+	// Dungeon sewers, Empyrean/Falatacot monuments, workshop tools and camp props (batch-26).
+	SewerGrate, SewerPipeOutlet, SewerWallGrate, ViamontianChair, DarkEmpyreanLowTable,
+	EmpyreanOrnateAltar, EmpyreanSmallPedestal, StoneCairn, FalatacotObelisk, FalatacotBustMonolith,
+	FalatacotSoulTrap, Gravestone, TumerokHideRackDark, TumerokHideRackTan, StewCauldronGreen,
+	StewCauldronBrown, HeavyGrinder, MetalPress, TreasureHoard, TallCoinStack, GardenDrudge,
+	NannersBunch, RabbitCarcass, LogStool, SandbagStack, FurRug
 };
 
 inline bool IsFortFixture(ERole Role)
@@ -381,6 +387,9 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x0200018A, ERole::Scroll},
 	{0x02000158, ERole::RolledScroll}, {0x010006D1, ERole::RolledScroll},
 	{0x02000181, ERole::Sack}, {0x0100029A, ERole::Sack},
+	// Colour-variant static sacks sharing 0x02000181's exact geometry and placement frames (#8402).
+	{0x02000F82, ERole::CrimsonSack}, {0x01002EE8, ERole::CrimsonSack},
+	{0x02000F7E, ERole::BlackSack}, {0x01002EE4, ERole::BlackSack},
 	{0x02000606, ERole::TiedSack}, {0x010017E9, ERole::TiedSack},
 	{0x020000AD, ERole::Bucket}, {0x010005C0, ERole::Bucket},
 	{0x0200010B, ERole::OilLamp}, {0x01000697, ERole::OilLamp},
@@ -570,6 +579,33 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02001277, ERole::IronCage},
 	{0x02000F31, ERole::ArcheryTarget}, {0x01002E41, ERole::ArcheryTarget},
 	{0x02000ABB, ERole::TumerokChair},
+	// Dungeon sewers, Empyrean/Falatacot monuments, workshop tools and camp props (batch-26), with bare parts.
+	{0x02000469, ERole::SewerGrate},
+	{0x0200046B, ERole::SewerPipeOutlet}, {0x01001316, ERole::SewerPipeOutlet},
+	{0x0200046A, ERole::SewerWallGrate}, {0x01001315, ERole::SewerWallGrate},
+	{0x02001267, ERole::ViamontianChair},
+	{0x02000935, ERole::DarkEmpyreanLowTable},
+	{0x02000968, ERole::EmpyreanOrnateAltar},
+	{0x0200164C, ERole::EmpyreanSmallPedestal}, {0x01003F3F, ERole::EmpyreanSmallPedestal},
+	{0x02000418, ERole::StoneCairn},
+	{0x020011A9, ERole::FalatacotObelisk}, {0x020011A1, ERole::FalatacotObelisk}, {0x020011A5, ERole::FalatacotObelisk},
+	{0x020011A7, ERole::FalatacotBustMonolith}, {0x01003526, ERole::FalatacotBustMonolith}, {0x0200119F, ERole::FalatacotBustMonolith}, {0x020011A3, ERole::FalatacotBustMonolith},
+	{0x020015E0, ERole::FalatacotSoulTrap},
+	{0x020016B4, ERole::Gravestone},
+	{0x0200107C, ERole::TumerokHideRackDark},
+	{0x02000ABA, ERole::TumerokHideRackTan},
+	{0x02000A3F, ERole::StewCauldronGreen},
+	{0x02000ADE, ERole::StewCauldronBrown},
+	{0x020008C7, ERole::HeavyGrinder},
+	{0x020008C9, ERole::MetalPress},
+	{0x02000EC4, ERole::TreasureHoard},
+	{0x020000E2, ERole::TallCoinStack},
+	{0x02000A98, ERole::GardenDrudge},
+	{0x02000E5A, ERole::NannersBunch}, {0x01002C73, ERole::NannersBunch},
+	{0x020006F2, ERole::RabbitCarcass}, {0x010019C3, ERole::RabbitCarcass},
+	{0x02000E86, ERole::LogStool}, {0x01002D06, ERole::LogStool},
+	{0x02000DE9, ERole::SandbagStack},
+	{0x02001279, ERole::FurRug}, {0x010036C8, ERole::FurRug},
 	{0x02000396, ERole::LargeStair},
 	{0x02000A4A, ERole::SmallStair},
 	{0x01002DE6, ERole::FishingRod},
@@ -717,6 +753,8 @@ inline uint32_t EffectsSetup(uint32_t ModelId)
 	case 0x01000622: return 0x02000081; // Chandelier
 	case 0x01000621: return 0x020001BD; // WallLantern, its most placed setup
 	case 0x0200010C: return 0x020001BD; // WallLantern, the unlit hanging twin (#4283)
+	case 0x01001316: return 0x0200046B; // SewerPipeOutlet bare part
+	case 0x01001315: return 0x0200046A; // SewerWallGrate bare part
 	default: return ModelId;
 	}
 }
@@ -815,7 +853,8 @@ inline bool HasSkeletalSource(uint32_t Id)
 		Value == ERole::SandstoneAltar || Value == ERole::DarkCrystalSpire || Value == ERole::StoneSign ||
 		Value == ERole::GauntletArena || Value == ERole::FlowerWreath ||
 		Value == ERole::FalatacotSarcophagus || Value == ERole::RecluseSarcophagus || Value == ERole::OfferingTable ||
-		Value == ERole::FontGuardian || Value == ERole::CreepyStatue || Value == ERole::ArcheryTarget;
+		Value == ERole::FontGuardian || Value == ERole::CreepyStatue || Value == ERole::ArcheryTarget ||
+		Value == ERole::TreasureHoard;
 }
 
 inline bool IsTable(ERole Value)
@@ -825,6 +864,8 @@ inline bool IsTable(ERole Value)
 		Value == ERole::LowTable || Value == ERole::LogTable || Value == ERole::SandstoneTable ||
 		Value == ERole::InlaidTable || Value == ERole::LongInlaidTable || Value == ERole::RoundInlaidTable ||
 		Value == ERole::EmpyreanTable || Value == ERole::DarkEmpyreanTable ||
+		Value == ERole::DarkEmpyreanLowTable || Value == ERole::EmpyreanOrnateAltar ||
+		Value == ERole::TumerokHideRackDark || Value == ERole::TumerokHideRackTan ||
 		Value == ERole::DockLanding || Value == ERole::DockSection || Value == ERole::DockEnd;
 }
 
@@ -859,7 +900,9 @@ inline bool IsTableware(ERole Value)
 		Value == ERole::SilkSpool || Value == ERole::GildedSkull || Value == ERole::ScrollCase ||
 		Value == ERole::BeerStein || Value == ERole::HoneyJar || Value == ERole::RennetJar ||
 		Value == ERole::BakingPan || Value == ERole::Steak || Value == ERole::FishFilet || Value == ERole::Carrot ||
-		Value == ERole::Pie || Value == ERole::StuddedTankard || IsBatch15Food(Value) || Value == ERole::ManaOil;
+		Value == ERole::Pie || Value == ERole::StuddedTankard || IsBatch15Food(Value) || Value == ERole::ManaOil ||
+		Value == ERole::HeavyGrinder || Value == ERole::MetalPress || Value == ERole::TallCoinStack ||
+		Value == ERole::NannersBunch || Value == ERole::RabbitCarcass;
 }
 
 inline double Noise(double Time, double Seed)

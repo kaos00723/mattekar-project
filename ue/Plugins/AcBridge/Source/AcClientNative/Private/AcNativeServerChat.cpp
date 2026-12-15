@@ -4,6 +4,8 @@
 #include "AcCore/AcCommunicationEvents.h"
 #include "Misc/ScopeLock.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogAcNativeServerChat, Log, All);
+
 void FAcNativeSessionWorker::HandleGameplayText(const uint8* Data, size_t Size)
 {
 	FAcNativeGameplayText Text;
@@ -194,6 +196,8 @@ void FAcNativeSessionWorker::ReleaseServerChatOffers(double Now)
 {
 	FScopeLock Lock(&UpdateMutex);
 	bool bEarlierHeld = false;
+	int32 Expired = 0;
+	const double Window = GetChatPickupSeconds();
 	for (FServerChatOffer& Offer : PendingServerChatOffers)
 	{
 		if (Offer.State != EChatOfferState::Open)
@@ -214,9 +218,16 @@ void FAcNativeSessionWorker::ReleaseServerChatOffers(double Now)
 		{
 			Offer.State = EChatOfferState::Release;
 			ChatHostAnsweringGeneration = 0;
+			++Expired;
 			continue;
 		}
 		bEarlierHeld |= Offer.bAcknowledged;
+	}
+	if (Expired)
+	{
+		// A line a plugin would have eaten shows (#8419). The count only: the log never carries chat text.
+		UE_LOG(LogAcNativeServerChat, Log, TEXT("%d server chat line(s) were not picked up by the Decal plugin host "
+			"within %.1f s and show unfiltered"), Expired, Window);
 	}
 	int32 Resolved = 0;
 	while (Resolved < PendingServerChatOffers.Num() && PendingServerChatOffers[Resolved].State != EChatOfferState::Open)

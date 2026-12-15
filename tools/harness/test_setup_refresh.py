@@ -96,6 +96,7 @@ class BuildConfigurationTests(unittest.TestCase):
                 mock.patch.object(setup_and_refresh.shutil, "which", return_value="dotnet"), \
                 mock.patch.object(setup_and_refresh, "find_msbuild", return_value="MSBuild.exe"), \
                 mock.patch.object(setup_and_refresh, "missing_required_dats", return_value=[]), \
+                mock.patch.object(setup_and_refresh.engine_pin, "engine_behind_message", return_value=None), \
                 mock.patch.object(setup_and_refresh, "stale_git_hooks", return_value=[]):
             self.assertEqual(([], []), setup_and_refresh.check_prereqs(auto_fix=False))
 
@@ -106,6 +107,7 @@ class BuildConfigurationTests(unittest.TestCase):
                 mock.patch.object(setup_and_refresh, "find_msbuild", return_value="MSBuild.exe"), \
                 mock.patch.object(setup_and_refresh, "missing_required_dats", return_value=[]), \
                 mock.patch.object(setup_and_refresh, "check_build_configuration", return_value=[]), \
+                mock.patch.object(setup_and_refresh.engine_pin, "engine_behind_message", return_value=None), \
                 mock.patch.object(setup_and_refresh, "stale_git_hooks", return_value=["pre-push"]), \
                 mock.patch.object(setup_and_refresh, "log"), \
                 mock.patch.object(setup_and_refresh, "run_step", return_value=0) as run:

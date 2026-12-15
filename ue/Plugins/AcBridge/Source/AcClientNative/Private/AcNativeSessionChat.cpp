@@ -5,6 +5,7 @@
 
 #include "AcCore/AcCommunicationEvents.h"
 #include "AcCore/AcDatContainer.h"
+#include "AcCore/AcItemNames.h"
 #include "AcCore/AcPlayerStateActions.h"
 #include "AcCore/AcPrivateQualities.h"
 #include "AcCore/AcServerSound.h"
@@ -117,6 +118,7 @@ EAcNativeGameplayResult FAcNativeSessionWorker::SubmitParsedChat(FAcNativeChatCo
 	const bool bHouseNotice = Command.House.IsSet() && Command.House->Notice != AcCore::EHouseCommandNotice::None;
 	if (Command.TellShortcut == EAcNativeTellShortcut::None && !bEmptyGroupMessage && !bDirectoryNotice && !bHouseNotice)
 	{
+		ResolveSelectedTellLocked(Command);
 		// Retail remembers the explicit name on submit, even if the server refuses delivery.
 		FString NamedRecipient = Command.Recipient;
 		const EAcNativeGameplayResult Result = GameplayCommands.Enqueue(MoveTemp(Command));
@@ -208,6 +210,22 @@ EAcNativeGameplayResult FAcNativeSessionWorker::SubmitParsedChat(FAcNativeChatCo
 		AppendUiEvent({MoveTemp(Notice)});
 	}
 	return EAcNativeGameplayResult::Queued;
+}
+
+void FAcNativeSessionWorker::ResolveSelectedTellLocked(FAcNativeChatCommand& InOutCommand) const
+{
+	if (InOutCommand.Recipient.IsEmpty() || !SelectedObjectId)
+	{
+		return;
+	}
+	FString SelectedName;
+	if (const AcCore::FPublicWeenieDesc* Description = FindSelectionDescriptionLocked(SelectedObjectId))
+	{
+		const std::string Name = AcCore::FormatItemDisplayName(*Description);
+		const auto Converted = StringCast<TCHAR>(Name.data(), static_cast<int32>(Name.size()));
+		SelectedName = FString(Converted.Length(), Converted.Get());
+	}
+	AcResolveNativeSelectedTell(InOutCommand, SelectedObjectId, PlayerId, SelectedName);
 }
 
 void FAcNativeSessionWorker::ObserveTellLocked(const FAcNativeGameplayText& Text)

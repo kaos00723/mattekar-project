@@ -77,6 +77,27 @@ struct FAcBridgeInputTestAccess
 		Input.BeginPhysicalReleaseGate(Input.CommittedBindings);
 	}
 
+	static void SetCommittedBindings(UAcBridgeInput& Input, const FAcInputBindingSet& Bindings)
+	{
+		Input.CommittedBindings = Bindings;
+	}
+
+	/** A game text field taking or letting go of the keyboard, as Tick notices it. */
+	static void SetTextEntryFocused(UAcBridgeInput& Input, bool bFocused)
+	{
+		Input.UpdateTextEntryInputBlock(bFocused);
+	}
+
+	static void SetInWorld(UAcBridgeInput& Input, bool bInWorld)
+	{
+		Input.InWorldOverrideForTest = bInWorld;
+	}
+
+	static void RestorePendingGameplayCapture(UAcBridgeInput& Input)
+	{
+		Input.RestorePendingGameplayCapture();
+	}
+
 	/** The per-tick release check. */
 	static void ReconcileReleaseGate(UAcBridgeInput& Input)
 	{

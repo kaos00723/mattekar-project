@@ -35,6 +35,7 @@ from xml.etree import ElementTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _provision as p  # noqa: E402
 import build_engine  # noqa: E402
+import engine_pin  # noqa: E402
 import third_party_plugins  # noqa: E402
 sys.path.insert(0, os.path.join(p.REPO, "re", "tools"))
 import copy_dats  # noqa: E402
@@ -141,6 +142,9 @@ def report_prereqs():
     for ok, name, fix in checks:
         p.log(f"  [{'OK  ' if ok else 'MISS'}] {name}" + ("" if ok else f"  ->  {fix}"))
     report_windows_long_paths()
+    engine_behind = engine_pin.engine_behind_message(p.REPO)
+    if engine_behind:
+        p.warn(engine_behind)
     # Third-party rendering plugins (ADR 0042). The AMD DLLs and the Intel SDK are provisioned
     # automatically; the NVIDIA package is licence-gated, so a MISS here prints the exact
     # download + command a developer (or their coding agent) needs -- it is optional and never

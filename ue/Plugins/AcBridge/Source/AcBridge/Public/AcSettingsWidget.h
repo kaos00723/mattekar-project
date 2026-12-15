@@ -313,6 +313,11 @@ private:
 	void ClearLowHealthWarningRowWidgets();
 	void RefreshLowHealthWarningRows(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
+	/** #8415: Controls' default camera distance rows (AcSettingsWidgetCameraDistance.cpp). */
+	void AddDefaultCameraDistanceRows();
+	void ClearDefaultCameraDistanceRowWidgets();
+	void RefreshDefaultCameraDistanceRows(const FMattekarLocalSettingsValues& Draft,
+		const FMattekarLocalSettingsValues& Committed);
 	/** #7636: Interface's theme rows, the current theme and Choose Theme (AcSettingsWidgetThemePicker.cpp). */
 	void AddThemeRows();
 	/** The item tooltip's comparison row in Interface (AcSettingsWidgetItemTooltip.cpp). */
@@ -674,12 +679,18 @@ private:
 	UFUNCTION() void HandleLowHealthWarningThresholdChanged(float Value);
 	UFUNCTION() void HandleLowHealthWarningThresholdDown();
 	UFUNCTION() void HandleLowHealthWarningThresholdUp();
+	UFUNCTION() void HandleDefaultCameraDistanceChanged(float Value);
+	UFUNCTION() void HandleDefaultCameraDistanceDown();
+	UFUNCTION() void HandleDefaultCameraDistanceUp();
+	UFUNCTION() void HandleUseCurrentCameraDistance();
 	UFUNCTION() void HandleReduceEnvironmentalMotionChanged(bool bChecked);
 	UFUNCTION() void HandleHighContrastChanged(bool bChecked);
 	UFUNCTION() void HandleHeadphones3DChanged(bool bChecked);
 	UFUNCTION() void HandleNormalizeEffectsChanged(bool bChecked);
 	UFUNCTION() void HandleMonoDownmixChanged(bool bChecked);
 	UFUNCTION() void HandleReducedDynamicsChanged(bool bChecked);
+	UFUNCTION() void HandleHighlightSlopesChanged(bool bChecked);
+	UFUNCTION() void HandleHighlightWaterChanged(bool bChecked);
 	UFUNCTION() void HandleVSyncChanged(bool bChecked);
 	UFUNCTION() void HandleSurfaceDetailChanged(bool bChecked);
 	UFUNCTION() void HandleAutoExposureChanged(bool bChecked);
@@ -884,6 +895,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> NormalizeEffectsCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> MonoDownmixCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ReducedDynamicsCheckBox;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> HighlightSlopesCheckBox;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> HighlightWaterCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> VSyncCheckBox;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> SurfaceDetailCheckBox;
 	/**
@@ -928,6 +941,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> NormalizeEffectsValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> MonoDownmixValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReducedDynamicsValue;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighlightSlopesValue;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighlightWaterValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReduceFlashesValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextMissesValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideSelfEvadesCheckBox = nullptr;
@@ -965,6 +980,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowHealthWarningValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> LowHealthWarningThresholdSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowHealthWarningThresholdValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> DefaultCameraDistanceSlider = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> DefaultCameraDistanceValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> UseCurrentCameraDistanceButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReduceEnvironmentalMotionValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighContrastValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> VSyncValue;

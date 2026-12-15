@@ -59,9 +59,16 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 	TestEqual(TEXT("1 Jun is Summer"), *CalendarAt(Real, FDateTime(2027, 6, 1)).Calendar, EAcCalendarSeason::Summer);
 	TestEqual(TEXT("1 Sep is Autumn"), *CalendarAt(Real, FDateTime(2027, 9, 1)).Calendar, EAcCalendarSeason::Autumn);
 
-	// The built-season map: Winter, Spring and Autumn present themselves; Summer presents as Default until built.
+	// The built-season map: Winter, Spring and Autumn present themselves; Summer uses the standard world look (Default)
+	// and is choosable without being marked built.
 	TestEqual(TEXT("Winter presents Winter"), Midwinter.Presented, EAcSeason::Winter);
 	TestEqual(TEXT("Summer presents Default"), CalendarAt(Real, FDateTime(2027, 7, 1)).Presented, EAcSeason::Default);
+	TestTrue(TEXT("Summer uses the default look and is choosable while remaining unbuilt"),
+		!IsBuilt(EAcCalendarSeason::Summer) && UsesDefaultLook(EAcCalendarSeason::Summer) &&
+		IsChoosable(EAcCalendarSeason::Summer));
+	TestFalse(TEXT("built seasons do not use the default look"),
+		UsesDefaultLook(EAcCalendarSeason::Winter) || UsesDefaultLook(EAcCalendarSeason::Spring) ||
+		UsesDefaultLook(EAcCalendarSeason::Autumn));
 	TestEqual(TEXT("1 Sep presents Autumn"), CalendarAt(Real, FDateTime(2027, 9, 1)).Presented, EAcSeason::Autumn);
 	TestEqual(TEXT("1 Oct presents Autumn"), CalendarAt(Real, FDateTime(2027, 10, 1)).Presented, EAcSeason::Autumn);
 	TestEqual(TEXT("30 Nov presents Autumn"), CalendarAt(Real, FDateTime(2026, 11, 30, 23, 59)).Presented,

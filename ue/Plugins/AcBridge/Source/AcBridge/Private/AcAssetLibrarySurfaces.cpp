@@ -7,8 +7,11 @@
 #include "AcBridgeLog.h"
 
 #include "Dom/JsonObject.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -23,6 +26,9 @@
 
 static constexpr int32 SurfaceShaderFamilyCount = 10;
 static constexpr int32 SurfaceShaderTierCount = 4;
+static TAutoConsoleVariable<int32> CVarAsyncAuthoredSurfaceTiers(
+	TEXT("ac.surfaces.AsyncTierLoads"), 1,
+	TEXT("Load authored surface tier sets asynchronously on first resolve instead of stalling the game thread (1=async, 0=sync)."));
 static const TCHAR* const SurfaceShaderFamilyNames[SurfaceShaderFamilyCount] = {TEXT("terrain"), TEXT("opaque"), TEXT("mask"), TEXT("blend"),
 	TEXT("override"), TEXT("palette"), TEXT("palette_dissolve"), TEXT("body_dissolve"),
 	TEXT("runtime_surface"), TEXT("runtime_opaque")};
@@ -131,6 +137,7 @@ void UAcAssetLibrary::LoadSurfaceShaderVariants()
 	SurfaceShaderMaterials.Reset();
 	NonVolcanicTerrainVariants.Reset();
 	PendingAuthoredSurfaceTiers.Reset();
+	ResetAsyncAuthoredSurfaceTiers();
 	const FString Path = AcUtil::AcAuthoredManifestPath(TEXT("surface_shader_variants.json"));
 	FString Text;
 	TSharedPtr<FJsonObject> Root;
@@ -252,6 +259,44 @@ static FAuthoredSurfaceTierManifestCache& AuthoredSurfaceTierManifestCache()
 	return Cache;
 }
 
+static int32 RegisterValidatedAuthoredTierFamily(
+	UMaterialInterface* Base,
+	const FString& SourcePath,
+	TConstArrayView<UMaterialInstanceConstant*> LoadedVariants,
+	TArray<TObjectPtr<UMaterialInterface>>& SurfaceShaderFamilyBases,
+	TMap<TWeakObjectPtr<UMaterialInterface>, int32>& SurfaceShaderFamilyByBase,
+	TArray<TObjectPtr<UMaterialInterface>>& SurfaceShaderVariants)
+{
+	if (!Base || SurfaceShaderFamilyByBase.Contains(Base))
+	{
+		UE_LOG(LogAcAssets, Warning, TEXT("authored surface tiers: %s missing or already a family"), *SourcePath);
+		return INDEX_NONE;
+	}
+	TArray<UMaterialInterface*, TFixedAllocator<SurfaceShaderTierCount>> Variants;
+	if (LoadedVariants.Num() == SurfaceShaderTierCount)
+	{
+		for (int32 Tier = 0; Tier < SurfaceShaderTierCount; ++Tier)
+		{
+			UMaterialInstanceConstant* Variant = LoadedVariants[Tier];
+			if (!Variant || Variant->Parent != Base || !HasExpectedSurfaceTierSwitches(Variant, Tier))
+			{
+				break;
+			}
+			Variants.Add(Variant);
+		}
+	}
+	if (Variants.Num() != SurfaceShaderTierCount)
+	{
+		UE_LOG(LogAcAssets, Warning, TEXT("authored surface tiers: %s has no valid tier set; keeps its full tier"),
+			*SourcePath);
+		return INDEX_NONE;
+	}
+	const int32 FamilyIndex = SurfaceShaderFamilyBases.Add(Base);
+	SurfaceShaderFamilyByBase.Add(Base, FamilyIndex);
+	SurfaceShaderVariants.Append(Variants);
+	return FamilyIndex;
+}
+
 static int32 LoadValidatedAuthoredTierFamily(
 	UMaterialInterface* Base,
 	const FString& SourcePath,
@@ -265,7 +310,7 @@ static int32 LoadValidatedAuthoredTierFamily(
 		UE_LOG(LogAcAssets, Warning, TEXT("authored surface tiers: %s missing or already a family"), *SourcePath);
 		return INDEX_NONE;
 	}
-	TArray<UMaterialInterface*, TFixedAllocator<SurfaceShaderTierCount>> Variants;
+	TArray<UMaterialInstanceConstant*, TFixedAllocator<SurfaceShaderTierCount>> LoadedVariants;
 	for (int32 Tier = 0; Tier < SurfaceShaderTierCount; ++Tier)
 	{
 		UMaterialInstanceConstant* Variant =
@@ -274,18 +319,11 @@ static int32 LoadValidatedAuthoredTierFamily(
 		{
 			break;
 		}
-		Variants.Add(Variant);
+		LoadedVariants.Add(Variant);
 	}
-	if (Variants.Num() != SurfaceShaderTierCount)
-	{
-		UE_LOG(LogAcAssets, Warning, TEXT("authored surface tiers: %s has no valid tier set; keeps its full tier"),
-			*SourcePath);
-		return INDEX_NONE;
-	}
-	const int32 FamilyIndex = SurfaceShaderFamilyBases.Add(Base);
-	SurfaceShaderFamilyByBase.Add(Base, FamilyIndex);
-	SurfaceShaderVariants.Append(Variants);
-	return FamilyIndex;
+	return RegisterValidatedAuthoredTierFamily(
+		Base, SourcePath, LoadedVariants,
+		SurfaceShaderFamilyBases, SurfaceShaderFamilyByBase, SurfaceShaderVariants);
 }
 
 void UAcAssetLibrary::LoadAuthoredSurfaceTierVariants()
@@ -395,6 +433,110 @@ void UAcAssetLibrary::LoadAuthoredSurfaceTierVariants()
 		PendingAuthoredSurfaceTiers.Num(), TotalRows, bCacheHit ? TEXT(", cached") : TEXT(""));
 }
 
+void UAcAssetLibrary::ResetAsyncAuthoredSurfaceTiers()
+{
+	for (TPair<FTopLevelAssetPath, FAsyncAuthoredSurfaceTierLoad>& Pair : LoadingAuthoredSurfaceTiers)
+	{
+		if (Pair.Value.Handle)
+		{
+			Pair.Value.Handle->CancelHandle();
+		}
+	}
+	LoadingAuthoredSurfaceTiers.Reset();
+	ReadyAsyncAuthoredTierBases.Reset();
+}
+
+bool UAcAssetLibrary::IsAuthoredSurfaceTierLoading(const UMaterialInterface* Source) const
+{
+	if (!Source || LoadingAuthoredSurfaceTiers.IsEmpty())
+	{
+		return false;
+	}
+	const UMaterialInterface* Cursor = Source;
+	for (int32 Depth = 0; Cursor && Depth < 16; ++Depth)
+	{
+		if (Cursor->GetOuter() == Cursor->GetOutermost())
+		{
+			const FTopLevelAssetPath Key(Cursor->GetOutermost()->GetFName(), Cursor->GetFName());
+			if (LoadingAuthoredSurfaceTiers.Contains(Key))
+			{
+				return true;
+			}
+		}
+		const UMaterialInstance* Instance = Cast<UMaterialInstance>(Cursor);
+		Cursor = Instance ? Instance->Parent : nullptr;
+	}
+	return false;
+}
+
+void UAcAssetLibrary::CompleteAsyncAuthoredSurfaceTierFamily(FTopLevelAssetPath Key)
+{
+	FAsyncAuthoredSurfaceTierLoad Load;
+	if (!LoadingAuthoredSurfaceTiers.RemoveAndCopyValue(Key, Load))
+	{
+		return;
+	}
+	UMaterialInterface* Base = Load.Base.Get();
+	if (!Base)
+	{
+		// Base was collected while its variants were in flight; keep it indexed in case it loads again.
+		PendingAuthoredSurfaceTiers.FindOrAdd(Key) = MoveTemp(Load.Spec);
+		return;
+	}
+	if (SurfaceShaderFamilyByBase.Contains(Base))
+	{
+		return;
+	}
+	TArray<UMaterialInstanceConstant*, TFixedAllocator<SurfaceShaderTierCount>> LoadedVariants;
+	for (int32 Tier = 0; Tier < SurfaceShaderTierCount; ++Tier)
+	{
+		UMaterialInstanceConstant* Variant =
+			Cast<UMaterialInstanceConstant>(FSoftObjectPath(Load.Spec.VariantPaths[Tier]).ResolveObject());
+		if (!Variant)
+		{
+			break;
+		}
+		LoadedVariants.Add(Variant);
+	}
+	if (RegisterValidatedAuthoredTierFamily(
+			Base, Load.Spec.SourcePath, LoadedVariants,
+			SurfaceShaderFamilyBases, SurfaceShaderFamilyByBase, SurfaceShaderVariants) != INDEX_NONE)
+	{
+		ReadyAsyncAuthoredTierBases.Add(Base);
+	}
+}
+
+void UAcAssetLibrary::FlushReadyAsyncAuthoredSurfaceTiers(bool bForce)
+{
+	if (ReadyAsyncAuthoredTierBases.IsEmpty())
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (!bForce && !LoadingAuthoredSurfaceTiers.IsEmpty() && (Now - LastAsyncTierRefreshSeconds) < 0.25)
+	{
+		return;
+	}
+	TSet<const UMaterialInterface*> LoadedBases;
+	LoadedBases.Reserve(ReadyAsyncAuthoredTierBases.Num());
+	for (const TWeakObjectPtr<UMaterialInterface>& Weak : ReadyAsyncAuthoredTierBases)
+	{
+		if (const UMaterialInterface* Base = Weak.Get())
+		{
+			LoadedBases.Add(Base);
+		}
+	}
+	ReadyAsyncAuthoredTierBases.Reset();
+	if (LoadedBases.IsEmpty())
+	{
+		return;
+	}
+	LastAsyncTierRefreshSeconds = Now;
+	SurfaceShaderMaterials.Reset();
+	++AuthoredSurfaceTierGeneration;
+	OnAuthoredSurfaceTierFamiliesReady.Broadcast(LoadedBases);
+}
+
 int32 UAcAssetLibrary::TryLoadAuthoredSurfaceTierFamily(UMaterialInterface* Base)
 {
 	if (!Base || PendingAuthoredSurfaceTiers.IsEmpty() || Base->GetOuter() != Base->GetOutermost())
@@ -402,9 +544,55 @@ int32 UAcAssetLibrary::TryLoadAuthoredSurfaceTierFamily(UMaterialInterface* Base
 		return INDEX_NONE;
 	}
 	const FTopLevelAssetPath Key(Base->GetOutermost()->GetFName(), Base->GetFName());
+	if (LoadingAuthoredSurfaceTiers.Contains(Key))
+	{
+		return INDEX_NONE;
+	}
 	FAuthoredSurfaceTierSpec Spec;
 	if (!PendingAuthoredSurfaceTiers.RemoveAndCopyValue(Key, Spec))
 	{
+		return INDEX_NONE;
+	}
+	if (bAsyncAuthoredSurfaceTiers && CVarAsyncAuthoredSurfaceTiers.GetValueOnGameThread() != 0 &&
+		UAssetManager::IsInitialized())
+	{
+		// Fast path: if all four tier MICs are already resident (e.g. preloaded by AcWorldEntryAssets),
+		// bind immediately with no disk load and no async round-trip.
+		TArray<UMaterialInstanceConstant*, TFixedAllocator<SurfaceShaderTierCount>> ResidentVariants;
+		TArray<FSoftObjectPath> VariantPaths;
+		VariantPaths.Reserve(SurfaceShaderTierCount);
+		for (int32 Tier = 0; Tier < SurfaceShaderTierCount; ++Tier)
+		{
+			const FSoftObjectPath SoftPath(Spec.VariantPaths[Tier]);
+			VariantPaths.Add(SoftPath);
+			if (UMaterialInstanceConstant* Variant = Cast<UMaterialInstanceConstant>(SoftPath.ResolveObject()))
+			{
+				ResidentVariants.Add(Variant);
+			}
+		}
+		if (ResidentVariants.Num() == SurfaceShaderTierCount)
+		{
+			return RegisterValidatedAuthoredTierFamily(
+				Base, Spec.SourcePath, ResidentVariants,
+				SurfaceShaderFamilyBases, SurfaceShaderFamilyByBase, SurfaceShaderVariants);
+		}
+		FAsyncAuthoredSurfaceTierLoad& Active = LoadingAuthoredSurfaceTiers.Add(Key);
+		Active.Base = Base;
+		Active.Spec = MoveTemp(Spec);
+		const TSharedPtr<FStreamableHandle> Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(
+			MoveTemp(VariantPaths),
+			FStreamableDelegate::CreateWeakLambda(this, [this, Key]()
+			{
+				CompleteAsyncAuthoredSurfaceTierFamily(Key);
+			}));
+		if (FAsyncAuthoredSurfaceTierLoad* StillLoading = LoadingAuthoredSurfaceTiers.Find(Key))
+		{
+			StillLoading->Handle = Handle;
+		}
+		if (const int32* Registered = SurfaceShaderFamilyByBase.Find(Base))
+		{
+			return *Registered;
+		}
 		return INDEX_NONE;
 	}
 	return LoadValidatedAuthoredTierFamily(
@@ -416,6 +604,16 @@ void UAcAssetLibrary::PreloadAllAuthoredSurfaceTierVariants()
 {
 	TMap<FTopLevelAssetPath, FAuthoredSurfaceTierSpec> Pending = MoveTemp(PendingAuthoredSurfaceTiers);
 	PendingAuthoredSurfaceTiers.Reset();
+	for (TPair<FTopLevelAssetPath, FAsyncAuthoredSurfaceTierLoad>& Pair : LoadingAuthoredSurfaceTiers)
+	{
+		if (Pair.Value.Handle)
+		{
+			Pair.Value.Handle->CancelHandle();
+		}
+		Pending.FindOrAdd(Pair.Key) = MoveTemp(Pair.Value.Spec);
+	}
+	LoadingAuthoredSurfaceTiers.Reset();
+	ReadyAsyncAuthoredTierBases.Reset();
 	int32 Loaded = 0;
 	for (const TPair<FTopLevelAssetPath, FAuthoredSurfaceTierSpec>& Entry : Pending)
 	{
@@ -465,7 +663,10 @@ UMaterialInterface* UAcAssetLibrary::ResolveSurfaceShaderMaterial(UMaterialInter
 			Result = Shared;
 		}
 	}
-	SurfaceShaderMaterials.Add(Authored, Result);
+	if (Result != Authored || !IsAuthoredSurfaceTierLoading(Authored))
+	{
+		SurfaceShaderMaterials.Add(Authored, Result);
+	}
 	return Result;
 }
 

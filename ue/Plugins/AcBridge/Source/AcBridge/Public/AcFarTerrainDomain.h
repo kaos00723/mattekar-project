@@ -31,6 +31,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Tiles holding drawn ground now. */
 	int32 GetTileCount() const { return TileMeshes.Num(); }

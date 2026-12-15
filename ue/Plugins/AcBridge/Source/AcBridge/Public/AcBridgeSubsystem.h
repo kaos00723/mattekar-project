@@ -7,6 +7,8 @@
 
 class FAcBridgeInputWriter;
 class FAcBridgeReader;
+class FAcWorldHibernateRenderer;
+enum class EAcWorldHibernateRendererPhase : uint8;
 class UAcAssetLibrary;
 class UAcLobbyDomain;
 class UAcCharacterPresentationDomain;
@@ -125,6 +127,11 @@ public:
 	uint32 GetLastPublishedObjectCount() const { return LastPublishedObjectCount; }
 	uint32 GetLastPublishedPlayerId() const { return LastPublishedPlayerId; }
 	bool WasLastFrameInWorld() const { return bLastFrameInWorld; }
+
+	/** Hibernate or restore 3D world presentation while keeping sim, network, UI and Decal/VTank alive (#8437). */
+	void SetWorldPresentationHibernated(bool bHibernated);
+	bool IsWorldPresentationHibernated() const { return bWorldPresentationHibernated; }
+	EAcWorldHibernateRendererPhase GetWorldHibernateRendererPhase() const;
 
 	/** Publish a verified one-shot animation-emote KEY motion id. No key binding is added. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Input")
@@ -353,6 +360,9 @@ private:
 		bool bTickProfile, double& DispatchMsAccum);
 	/** Post-dispatch: publish the latched select/use/examine object commands for this tick. */
 	void PublishLatchedObjectCommands(const struct AcBridgeFrame* Frame);
+	/** #8422: throttled log of why a world select/use click picked no object (cursor, viewport,
+	 *  mouse-look/orbit state, nearest candidates). Reuses DebugReport when the pick already made one. */
+	void LogEmptyClickPick(uint32 PlayerObjectId, const FAcWorldPickReport* DebugReport) const;
 	/** Post-dispatch diagnostics (AcBridgeSubsystemDiagnostics.cpp): the throttled 2 s status
 	 *  line, and the dev-only AC_SCREENSHOT one-shot. */
 	void LogPeriodicStatus(const struct AcBridgeFrame* Frame);
@@ -370,6 +380,9 @@ private:
 
 	/** Plain (non-UObject) backend reader. */
 	FAcBridgeReader* Reader = nullptr;
+	/** Ordered renderer CVar / world-rendering hibernation controller (#8437). */
+	FAcWorldHibernateRenderer* HibernateRenderer = nullptr;
+	bool bWorldPresentationHibernated = false;
 
 	/** UE-side input source: Enhanced Input -> AcInput in shared memory (write-back). */
 	UPROPERTY(Transient)

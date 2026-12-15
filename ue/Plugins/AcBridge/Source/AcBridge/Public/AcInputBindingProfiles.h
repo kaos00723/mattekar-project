@@ -11,6 +11,8 @@ public:
 
 	int32 Num() const { return Profiles.Num(); }
 	int32 GetActiveIndex() const { return ActiveIndex; }
+	/** #8427: the active profile is Modern or Classic, not one the player saved. */
+	bool IsActiveBuiltIn() const { return ActiveIndex < 2; }
 	FText GetDisplayName(int32 Index) const;
 	const FAcInputBindingSet& GetActive() const { return Profiles[ActiveIndex].Bindings; }
 	FAcInputBindingSet& EditActive() { return Profiles[ActiveIndex].Bindings; }

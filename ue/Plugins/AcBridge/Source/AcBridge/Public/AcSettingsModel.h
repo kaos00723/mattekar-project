@@ -35,6 +35,14 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	static constexpr float MinLowHealthWarningThreshold = 25.0f;
 	static constexpr float MaxLowHealthWarningThreshold = 75.0f;
 	static constexpr float DefaultLowHealthWarningThreshold = 50.0f;
+	/**
+	 * #8415: the follow camera's default distance in metres (the view-default key returns to it), the camera's zoom
+	 * range (UAcBridgeInput::MinArmLengthCm..MaxArmLengthCm) in 0.2 m steps; 6 m is the distance it always had.
+	 */
+	static constexpr float MinDefaultCameraDistance = 1.2f;
+	static constexpr float MaxDefaultCameraDistance = 12.0f;
+	static constexpr float DefaultDefaultCameraDistance = 6.0f;
+	static constexpr float DefaultCameraDistanceStep = 0.2f;
 	/** The Brightness range in exposure stops (#1961): Validate's clamp and the Settings slider. */
 	static constexpr float MinBrightnessEV = -1.0f;
 	static constexpr float MaxBrightnessEV = 1.0f;
@@ -135,6 +143,9 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	int32 CursorSizePercent = 100;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bHighContrastUi = false;
+	/** #8413: the accessibility terrain highlights. C++ only. */
+	bool bHighlightUnclimbableSlopes = false;
+	bool bHighlightImpassableWater = false;
 	/** #7636: the interface theme (value-initialized: Mattekar). C++ only. */
 	EAcUiStyle UiStyle{};
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
@@ -165,6 +176,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	float LookVerticalSensitivity = 1.0f;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bInvertVerticalLook = false;
+	/** #8415: metres, MinDefaultCameraDistance to MaxDefaultCameraDistance. Takes effect on Apply. */
+	float DefaultCameraDistance = DefaultDefaultCameraDistance;
 	/** ADR 0060: each registered behaviour's switch. Takes effect on Apply; never previewed. */
 	FMattekarModernSettings ModernSettings;
 

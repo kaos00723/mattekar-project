@@ -8,9 +8,7 @@ from snow_glint_graph import SNOW_SHADING_INCLUDE
 # The road map is a continuous region texture. A small ring finds the long
 # axis, then the imbalance across it locates the middle of the travelled lane.
 # The ruts follow bends without needing a road spline or another baked map.
-SLUSH_HLSL = """
-[branch] if (Road > 0.0)
-{
+TRACKS_HLSL = """
     float Slush = AcWorldValueNoise2(LWCAbsXY, 43.0, 217.0);
     float Crust = AcWorldValueNoise2(LWCAbsXY, 11.0, 219.0);
     float Rut = 0.0;
@@ -65,6 +63,12 @@ SLUSH_HLSL = """
     }
     float Churn = 0.37 * N + 0.35 * Slush + 0.28 * Crust;
     float Fleck = (AcWorldValueNoise2(LWCAbsXY, 3.0, 229.0) - 0.5) * (1.0 - smoothstep(900.0, 3000.0, PixelDepth));
+""".strip("\n")
+
+SLUSH_HLSL = """
+[branch] if (Road > 0.0)
+{
+""" + TRACKS_HLSL + """
     float Deposit = saturate(0.32 + (Churn - 0.5) * 1.14 + Fleck * 0.24 + Lip * 0.52);
     Deposit *= lerp(1.0, 0.36, Tread);
     float3 Packed = lerp(Ground * (0.74 - 0.32 * Tread), Snow, Deposit);
@@ -79,6 +83,7 @@ SLUSH_HLSL = """
 # same lane in world space so the gaps between stones continue each rut.
 PAVING_HLSL = """
 Roughness = 0.9;
+Fill = 0.0;
 // #8155: the terrain MID's Winter shelter corners (copied with its other uniforms), read as the splat reads them.
 float2 ShelterUV = saturate(float2(AbsXY.x, -AbsXY.y) * (1.0 / 19200.0) - ShelterOrigin.xy);
 float W = Winter * (1.0 - saturate(lerp(lerp(WinterShelter.x, WinterShelter.y, ShelterUV.x),
@@ -110,27 +115,35 @@ float Affinity = 0.0;
 // Match the splat's packed fraction. Only XY is rebased, so the stones' Z is already absolute.
 float HeightM = WSDemote(GetWorldPosition(Parameters)).z * 0.01;
 float SiteCover = AcSeasonSiteCover(Affinity, -AbsXY.y * 0.01, HeightM);
+// Placement aligns the instance Z axis with the road. Testing the stone's
+// own vertex normal here would clear the joints before the worn crowns.
+float3 Bed = normalize(BedNormal);
 float WinterSite = AcSeasonCoverPotential(W, saturate(SiteCover), 1.0,
-    AcSeasonSlopeRetention(NormalWS.z), SkyOpen, CoverageValid);
-float Road = 1.0;
-float Cover = 0.0;
-float SnowRoughness = 0.0;
-float N = AcWorldValueNoise2(LWCAbsXY, 370.0, 43.0);
-float3 Snow = AcSnowShadeAlbedo(AcSnowAlbedo, NormalWS, 1.0, Parameters.CameraVector);
-// The paving payload darkens the low bevels. Pack snow against them and
-// expose the mineral grain on high faces, even inside a churned patch.
-float Bevel = 1.0 - smoothstep(0.11, 0.158, max(Tint.r, max(Tint.g, Tint.b)));
-float Crest = 1.0 - Bevel;
-""" + SLUSH_HLSL + """
-Snow = lerp(Snow, Ground * 0.80, Crest * 0.43);
-Snow = lerp(Snow, AcSnowAlbedo * 0.78, Bevel * 0.54);
-Roughness = lerp(Roughness, SnowRoughness, Cover);
-return lerp(Ground, Snow, Cover);
+    AcSeasonSlopeRetention(Bed.z), SkyOpen, CoverageValid);
+[branch] if (WinterSite > 0.0)
+{
+    float N = AcSeasonWindField(LWCAbsXY);
+    float3 Snow = AcSnowShadeAlbedo(AcSnowAlbedo, Bed, 1.0, Parameters.CameraVector);
+""" + TRACKS_HLSL + """
+    // Loose patches span many stones. First fill the low edges in the
+    // authored tint, then let the same tracks cut through the whole layer.
+    float Joint = 1.0 - smoothstep(0.12, 0.173, max(Tint.r, max(Tint.g, Tint.b)));
+    float Load = 0.65 + (Churn - 0.5) * 1.25 + Fleck * 0.24 + Lip * 0.40;
+    float Powder = smoothstep(0.20, 0.96, Load + Joint * 0.29);
+    float Traffic = saturate(0.34 * Tread + 0.78 * Rut);
+    float Deposit = lerp(0.04, 0.92, Powder) * (1.0 - (0.91 - 0.17 * Joint) * Traffic);
+    float3 Stone = Ground * (0.94 - 0.23 * Traffic);
+    Snow *= 0.94 + 0.12 * Crust + 0.10 * Fleck;
+    Fill = WinterSite * smoothstep(0.06, 0.64, Deposit);
+    Roughness = lerp(Roughness, lerp(0.87, 0.64, Traffic), WinterSite);
+    return lerp(Ground, lerp(Stone, Snow, Deposit), WinterSite);
+}
+return Ground;
 """
 
 
 def compose_paving(mat, color, tint, world_mpc, coverage_default):
-    """Layer winter under the existing weather response. Return colour and dry roughness."""
+    """Settle snow across the road bed, sharing its orientation with the normal output."""
     mel = unreal.MaterialEditingLibrary
 
     def make(cls, x=-800, y=0):
@@ -152,10 +165,19 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
     winter = make(unreal.MaterialExpressionCollectionParameter)
     winter.set_editor_property("collection", unreal.load_asset(world_mpc))
     winter.set_editor_property("parameter_name", "SeasonWinter")
+    up = make(unreal.MaterialExpressionConstant3Vector)
+    up.set_editor_property("constant", unreal.LinearColor(0, 0, 1, 1))
+    transform = make(unreal.MaterialExpressionTransform)
+    transform.set_editor_property("transform_source_type",
+                                  unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE)
+    transform.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    bed = make(unreal.MaterialExpressionVertexInterpolator)
+    mel.connect_material_expressions(up, "", transform, "")
+    mel.connect_material_expressions(transform, "", bed, "")
     default = unreal.load_asset(coverage_default)
     bindings = {
         "Ground": color, "Tint": tint, "Winter": winter, "AbsXY": xy,
-        "NormalWS": make(unreal.MaterialExpressionVertexNormalWS),
+        "BedNormal": bed,
         "PixelDepth": make(unreal.MaterialExpressionPixelDepth),
         "Scale": parameter(unreal.MaterialExpressionVectorParameter, "ControlScale"),
         "OffsetUV": parameter(unreal.MaterialExpressionVectorParameter, "ControlOffset"),
@@ -170,7 +192,7 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
     node = make(unreal.MaterialExpressionCustom, -500, 0)
     node.set_editor_property("description", "Winter road slush on paving")
     node.set_editor_property("include_file_paths", [
-        precision_field.INCLUDE, "/Plugin/AcBridge/Private/AcSeasonCover.ush", SNOW_SHADING_INCLUDE])
+        precision_field.INCLUDE, "/Plugin/AcBridge/Private/AcSeasonThaw.ush", SNOW_SHADING_INCLUDE])
     node.set_editor_property("code", PAVING_HLSL)
     node.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     pins = []
@@ -179,13 +201,16 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
         pin.set_editor_property("input_name", name)
         pins.append(pin)
     node.set_editor_property("inputs", pins)
-    rough = unreal.CustomOutput()
-    rough.set_editor_property("output_name", "Roughness")
-    rough.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    node.set_editor_property("additional_outputs", [rough])
+    outputs = []
+    for name in ("Roughness", "Fill"):
+        output = unreal.CustomOutput()
+        output.set_editor_property("output_name", name)
+        output.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        outputs.append(output)
+    node.set_editor_property("additional_outputs", outputs)
     for name, source in bindings.items():
         # The shelter corners need all four channels; a vector parameter's default output is RGB.
         output = "RGBA" if name == "WinterShelter" else ""
         if not mel.connect_material_expressions(source, output, node, name):
             raise RuntimeError(f"Winter paving: cannot connect {name}")
-    return node, swg.pinned(mat, node, "Roughness")
+    return node, swg.pinned(mat, node, "Roughness"), winter, bed

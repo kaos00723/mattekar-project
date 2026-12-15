@@ -185,6 +185,10 @@ void UMattekarPlayerSettings::ValidateValues()
 		? FMath::Clamp(LookHorizontalSensitivity, 0.10f, 3.00f) : 1.0f;
 	LookVerticalSensitivity = FMath::IsFinite(LookVerticalSensitivity)
 		? FMath::Clamp(LookVerticalSensitivity, 0.10f, 3.00f) : 1.0f;
+	DefaultCameraDistance = FMath::IsFinite(DefaultCameraDistance)
+		? FMath::Clamp(DefaultCameraDistance, FMattekarLocalSettingsValues::MinDefaultCameraDistance,
+			FMattekarLocalSettingsValues::MaxDefaultCameraDistance)
+		: FMattekarLocalSettingsValues::DefaultDefaultCameraDistance;
 	const auto ValidRendition = [](EMattekarRendition& Value)
 	{
 		if (!StaticEnum<EMattekarRendition>()->IsValidEnumValue(
@@ -293,6 +297,8 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	TextScale = 1.0f;
 	CursorSizePercent = 100;
 	bHighContrastUi = false;
+	bHighlightUnclimbableSlopes = false;
+	bHighlightImpassableWater = false;
 	UiStyle = 0;
 	MattekarEffectsVolume = 1.0f;
 	WorldVolume = 1.0f;
@@ -308,6 +314,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	LookHorizontalSensitivity = 1.0f;
 	LookVerticalSensitivity = 1.0f;
 	bInvertVerticalLook = false;
+	DefaultCameraDistance = FMattekarLocalSettingsValues::DefaultDefaultCameraDistance;
 	SetRenditionSelection(FMattekarRenditionSelection::Uniform(
 		MattekarFreshProfileRendition));
 	bReduceEnvironmentalMotion = false;

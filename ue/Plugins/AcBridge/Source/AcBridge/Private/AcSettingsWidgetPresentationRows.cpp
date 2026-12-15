@@ -479,6 +479,22 @@ void UAcSettingsWidget::RefreshAccessibleText()
 			OnOffText(Draft.bReducedDynamics),
 			ChangedText(Draft.bReducedDynamics != Committed.bReducedDynamics)));
 	}
+	if (HighlightSlopesCheckBox)
+	{
+		SetSettingsAccessibleText(HighlightSlopesCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "HighlightSlopesAccessible",
+				"Highlight Unclimbable Slopes, current {0}{1}, default off. Tints ground too steep to climb in red."),
+			OnOffText(Draft.bHighlightUnclimbableSlopes),
+			ChangedText(Draft.bHighlightUnclimbableSlopes != Committed.bHighlightUnclimbableSlopes)));
+	}
+	if (HighlightWaterCheckBox)
+	{
+		SetSettingsAccessibleText(HighlightWaterCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "HighlightWaterAccessible",
+				"Highlight Impassable Water, current {0}{1}, default off. Tints open water too deep to cross in magenta."),
+			OnOffText(Draft.bHighlightImpassableWater),
+			ChangedText(Draft.bHighlightImpassableWater != Committed.bHighlightImpassableWater)));
+	}
 	if (VSyncCheckBox)
 	{
 		SetSettingsAccessibleText(VSyncCheckBox, FText::Format(

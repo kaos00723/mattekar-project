@@ -12,6 +12,9 @@
 #include "GameFramework/Actor.h"
 #include "Util/AcMeshCollision.h"
 
+static constexpr uint32 SingleThreePartDoorSetup = 0x020019FF;
+static constexpr uint32 SingleHingedRightDoorSetup = 0x0200027C;
+static constexpr uint32 SingleHingedLeftDoorSetup = 0x02000311;
 static const FName DoorSockets[] = {TEXT("Part00"), TEXT("Part01"), TEXT("Part02")};
 static const FName DoubleLeafSlots[] = {TEXT("surface_0x0800010B"), TEXT("surface_0x080002D1")};
 
@@ -23,7 +26,8 @@ UAcHoltburgDoorComponent::UAcHoltburgDoorComponent()
 
 bool UAcHoltburgDoorComponent::Supports(uint32 SetupId)
 {
-	return SetupId == 0x020019FF || SetupId == AcDrudgeDoorHeader::DoubleDoorSetup;
+	return SetupId == SingleThreePartDoorSetup || SetupId == SingleHingedRightDoorSetup ||
+		SetupId == SingleHingedLeftDoorSetup || SetupId == AcDrudgeDoorHeader::DoubleDoorSetup;
 }
 
 void UAcHoltburgDoorComponent::AttachIfSupported(AActor& Actor, uint32 SetupId)
@@ -34,13 +38,60 @@ void UAcHoltburgDoorComponent::AttachIfSupported(AActor& Actor, uint32 SetupId)
 	}
 	UAcHoltburgDoorComponent* Component = NewObject<UAcHoltburgDoorComponent>(&Actor);
 	Actor.AddInstanceComponent(Component);
-	Component->bDoubleDoor = SetupId == AcDrudgeDoorHeader::DoubleDoorSetup;
+	if (SetupId == AcDrudgeDoorHeader::DoubleDoorSetup)
+	{
+		Component->Variant = EVariant::Double;
+	}
+	else if (SetupId == SingleHingedRightDoorSetup)
+	{
+		Component->Variant = EVariant::SingleHingedRight;
+	}
+	else if (SetupId == SingleHingedLeftDoorSetup)
+	{
+		Component->Variant = EVariant::SingleHingedLeft;
+	}
+	else
+	{
+		Component->Variant = EVariant::SingleThreePart;
+	}
 	Component->Source = Actor.FindComponentByClass<USkeletalMeshComponent>();
 	Component->RegisterComponent();
 	if (Component->Source)
 	{
 		Component->AddTickPrerequisiteComponent(Component->Source);
 	}
+}
+
+bool UAcHoltburgDoorComponent::IsSinglePartHinged() const
+{
+	return Variant == EVariant::SingleHingedRight || Variant == EVariant::SingleHingedLeft;
+}
+
+FTransform UAcHoltburgDoorComponent::PieceRelativeTransform(int32 Index) const
+{
+	if (!IsSinglePartHinged())
+	{
+		return FTransform::Identity;
+	}
+	// 0x0200027C (anim 0x0300055F) and 0x02000311 (anim 0x030005C5) carry one Part00 bone hinged
+	// at (-95, 0, 124.5) cm with a closed-pose yaw of -2.62 deg / +2.62 deg from their wedge leaf
+	// (0x01000A46). Seat SM_OakLeaf at 0x020019FF's closed doorway pose (0, +/-13, 118) cm at 0 deg
+	// yaw, and mount both pulls in SM_OakLeaf's local frame (common-oak-door/build.py SOCKETS).
+	const bool bLeftSwing = Variant == EVariant::SingleHingedLeft;
+	const double ClosedPartYawDeg = bLeftSwing ? 2.62 : -2.62;
+	const double ClosedLeafYCm = bLeftSwing ? 13.0 : -13.0;
+	const FTransform Part00Closed(FRotator(0.0, ClosedPartYawDeg, 0.0), FVector(-95.0, 0.0, 124.5));
+	const FTransform DesiredLeaf(FQuat::Identity, FVector(0.0, ClosedLeafYCm, 118.0));
+	const FTransform LeafOnPart00 = DesiredLeaf.GetRelativeTransform(Part00Closed);
+	if (Index == 1)
+	{
+		return FTransform(FQuat::Identity, FVector(70.0, 13.14, 0.0)) * LeafOnPart00;
+	}
+	if (Index == 2)
+	{
+		return FTransform(FRotator(0.0, 180.0, 0.0), FVector(70.0, -11.58, 0.0)) * LeafOnPart00;
+	}
+	return LeafOnPart00;
 }
 
 void UAcHoltburgDoorComponent::RequestPieces()
@@ -51,7 +102,8 @@ void UAcHoltburgDoorComponent::RequestPieces()
 	TArray<FSoftObjectPath> Unique;
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(DoorSockets); ++Index)
 	{
-		const FSoftObjectPath Path = AcTownDecorationAssets::ObjectPath(Root + (bDoubleDoor ? Paired[Index] : Single[Index]));
+		const FSoftObjectPath Path = AcTownDecorationAssets::ObjectPath(
+			Root + (Variant == EVariant::Double ? Paired[Index] : Single[Index]));
 		MeshPaths.Add(Path);
 		Unique.AddUnique(Path);
 	}
@@ -74,7 +126,9 @@ void UAcHoltburgDoorComponent::CreatePieces()
 	{
 		UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(GetOwner());
 		GetOwner()->AddInstanceComponent(Piece);
-		Piece->SetupAttachment(Source, DoorSockets[Index]);
+		const FName Socket = IsSinglePartHinged() ? DoorSockets[0] : DoorSockets[Index];
+		Piece->SetupAttachment(Source, Socket);
+		Piece->SetRelativeTransform(PieceRelativeTransform(Index));
 		Piece->SetMobility(EComponentMobility::Movable);
 		Piece->SetStaticMesh(Shapes[Index]);
 		AcDungeonAmbientChannels::SelectProp(*Piece);
@@ -120,15 +174,16 @@ bool UAcHoltburgDoorComponent::HideLeafSections()
 	{
 		return true;
 	}
-	for (const FName Socket : DoorSockets)
+	const int32 RequiredSockets = IsSinglePartHinged() ? 1 : UE_ARRAY_COUNT(DoorSockets);
+	for (int32 Index = 0; Index < RequiredSockets; ++Index)
 	{
-		if (!Source->DoesSocketExist(Socket))
+		if (!Source->DoesSocketExist(DoorSockets[Index]))
 		{
 			return false;
 		}
 	}
 	TArray<int32, TInlineAllocator<4>> Slots;
-	if (bDoubleDoor)
+	if (Variant == EVariant::Double)
 	{
 		// The stationary native arch can have its own room-specific replacement. Each leaf carries
 		// its own copy of the leaf surfaces, so hide every slot of that name, not just the first.

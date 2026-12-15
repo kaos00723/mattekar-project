@@ -238,6 +238,18 @@
       "size": 13362176,
       "install_dir": "dist/third_party/sentry-cli",
       "notes": "Uploads release symbols (tools/release_symbols.py); fetched on first upload, release machines only."
+    },
+    {
+      "id": "artifact-signing-client",
+      "kind": "fetched",
+      "version": "1.0.151",
+      "upstream": "https://www.nuget.org/packages/Microsoft.ArtifactSigning.Client/1.0.151",
+      "asset": "microsoft.artifactsigning.client.1.0.151.nupkg",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg",
+      "sha256": "35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a",
+      "size": 14740357,
+      "install_dir": "dist/third_party/artifact-signing",
+      "notes": "Microsoft's Artifact Signing dlib for signtool (tools/release_codesign.py): Authenticode-signs the release's own binaries (#8405). Fetched on first signing and unpacked beside the package, release machines only; needs the .NET 10 runtime. Never committed or shipped."
     }
   ],
   "binaries": [

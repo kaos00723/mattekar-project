@@ -312,6 +312,35 @@ void UAcPortalAssetResolver::Reset()
 	bRemasteredProviderAvailable = false;
 }
 
+void UAcPortalAssetResolver::FlushForHibernation()
+{
+	if (RuntimeCache != nullptr)
+	{
+		for (const TPair<uint32, TObjectPtr<UStaticMesh>>& Entry : DatTunnelMeshes)
+		{
+			RuntimeCache->ReleaseBoundStaticMesh(Entry.Key);
+		}
+	}
+	DatTunnelMeshes.Reset();
+	for (FAcPortalEffectsResidentAssets& Assets : Resident)
+	{
+		Assets = {};
+	}
+	PortalTunnelMesh = nullptr;
+	PortalBackdropMaster = nullptr;
+	PortalCompositeMaster = nullptr;
+	PortalWarpMaster = nullptr;
+	PortalDissolveMaster = nullptr;
+	BackdropMesh = nullptr;
+	ShardMesh = nullptr;
+	SkyMaster = nullptr;
+	CompanionLoad.Reset();
+	bCompanionsRequested = false;
+	ActiveRenditionIndex = INDEX_NONE;
+	LastRequestedRenditionIndex = INDEX_NONE;
+	ActiveSetupDid = 0;
+}
+
 UStaticMesh* UAcPortalAssetResolver::GetTunnelMesh(
 	uint8 RequestedRendition, bool& bOutUsingAuthored)
 {

@@ -13,6 +13,19 @@
 class UAcWorldStreamer;
 struct FAcNativeOriginalViewFrame;
 
+// A part-swapped item's ObjDesc look this frame (#8396): its SurfaceTexture changes and the composed palette its
+// shifts agree on (empty when it has none or its parts disagree). Palette views the frame's palette channel.
+struct FAcSwappedItemLook
+{
+	TMap<uint32, uint32> TextureRemap;
+	TConstArrayView<uint32> Palette;
+};
+
+// The looks of the items PartSwaps names, from the frame's override and palette channels. A truncated channel
+// contributes nothing and reports itself incomplete, so the item keeps the look it already has.
+void AcCollectSwappedItemLooks(const AcBridgeFrame& Frame, const TMap<uint32, TArray<uint32>>& PartSwaps,
+	TMap<uint32, FAcSwappedItemLook>& OutLooks, bool& bOutTextureRemapsComplete, bool& bOutPalettesComplete);
+
 // TickDomain's per-tick object-pass inputs and accumulators, built right before the object loop and
 // handed to TickMirroredObject and its phases. Every reference aliases a TickDomain local, which
 // keeps owning (and, after the loop, publishing) the accumulated state.
@@ -42,6 +55,9 @@ struct UAcObjectMirror::FObjectTickPass
 	const TSet<uint32>& RecoloredObjects;
 	const TMap<uint32, TArray<uint32>>& PartSwaps;
 	bool bPartSwapsComplete = true;
+	const TMap<uint32, FAcSwappedItemLook>& SwappedLooks;
+	bool bTextureRemapsComplete = true;
+	bool bPalettesComplete = true;
 	uint64 PortalDatGeneration = 0;
 	int32& MirrorSpawns;
 	double& MsTouch;

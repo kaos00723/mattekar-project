@@ -46,6 +46,7 @@ public:
 	void Initialize(UAcBridgeSubsystem& Owner) override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** The flights that ended this frame, oldest first; empty while spell wakes are off. */
 	TConstArrayView<FAcSpellImpact> GetImpacts() const { return Impacts; }

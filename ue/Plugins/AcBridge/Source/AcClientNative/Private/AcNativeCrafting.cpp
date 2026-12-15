@@ -553,7 +553,7 @@ bool FAcNativeSessionWorker::PlanTargetedInventoryUse(const AcCore::FInventoryIn
 	const AcCore::FPublicWeenieDesc* Source = FindDescription(WorldState, Intent.ItemId);
 	const AcCore::FPublicWeenieDesc* Target = FindDescription(WorldState, Intent.TargetId);
 	// Rynth's use (sent inside RunRynthActions) is answered at once and never waits on a local question: Accepted means
-	// sent (re/wire/native-rynthlink.md). A Decal plugin's use asks the player as retail does (#8319).
+	// sent (re/wire/native-rynthlink.md).
 	const bool bRynthUse = RynthSend.bActive;
 	AcCore::FCraftTargetDecision Decision;
 	{
@@ -578,6 +578,14 @@ bool FAcNativeSessionWorker::PlanTargetedInventoryUse(const AcCore::FInventoryIn
 		return false;
 	}
 	AcCore::FLocalCraftConfirmation* Prompt = std::get_if<AcCore::FLocalCraftConfirmation>(&Decision);
+	if (DecalInventoryTicket)
+	{
+		// Retail asks before draining a mana stone or applying salvage only when the player picks the target with the
+		// cursor (ItemHolder::TargetAcquired). A plugin's ApplyItem or UseItem(item, 1) is ItemHolder::UseObject on the
+		// selected target, which sends at once: VTank drains its loot into empty mana stones unattended, and a question
+		// nobody answered stopped it (#8420).
+		Prompt = nullptr;
+	}
 	if (Prompt && bRynthUse)
 	{
 		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NOT_IMPLEMENTED, 0);
@@ -586,14 +594,6 @@ bool FAcNativeSessionWorker::PlanTargetedInventoryUse(const AcCore::FInventoryIn
 	PostInventoryUseNotice(Intent.ItemId, Intent.TargetId);
 	if (Prompt)
 	{
-		if (DecalInventoryTicket)
-		{
-			// Retail asks the player before draining a mana stone or applying salvage (ItemHolder::TargetAcquired),
-			// whoever started the use. A plugin's ApplyItem returns once the question is up, as for a use it sends;
-			// "not implemented" threw in the plugin (#8319).
-			Decal->Reply(DecalInventoryTicket, AcDecal::EResult::Succeeded);
-			DecalInventoryTicket = 0;
-		}
 		PendingInventory = {};
 		LocalCraftConfirmation = std::move(*Prompt);
 		FScopeLock Lock(&UpdateMutex);

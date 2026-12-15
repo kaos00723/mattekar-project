@@ -85,6 +85,7 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Append active brief impact tuft presses into spare biome resting-press slots (never evicting live contacts). */
 	void AddGrassPresses(TArray<FAcBiomeRestingPressV1::FStamp>& OutPresses) const;

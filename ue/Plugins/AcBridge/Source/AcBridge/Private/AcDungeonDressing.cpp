@@ -277,6 +277,29 @@ void UAcDungeonDressing::Reset()
 	++RegionGeneration;
 }
 
+void UAcDungeonDressing::Hibernate()
+{
+	PassageFits.Reset();
+	for (UAcDungeonGenerationService* Family : GeneratedFamilies) { Family->Reset(); }
+	RecipeKitLoad.Reset();
+	bRecipeKitsHibernated = true;
+	PendingSanctuary.Reset();
+	PendingMoss.Reset();
+	MossMeshes.Reset();
+	MossMaterials.Reset();
+	MossFern = nullptr;
+	bMossRead = false;
+	SanctuaryMeshes.Reset();
+	SanctuaryMaterials.Reset();
+	SanctuaryHidden = nullptr;
+	bSanctuaryRead = false;
+	PendingDrudgeHall.Reset();
+	DrudgeHallMeshes.Reset();
+	DrudgeHallDonor = nullptr;
+	bDrudgeHallRead = false;
+	++RegionGeneration;
+}
+
 bool UAcDungeonDressing::EnsurePassageFit(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell)
 {
 	TArray<FString> Names = AcDrudgeArmory::Meshes(Cell, FindCell);
@@ -405,6 +428,11 @@ void UAcDungeonDressing::DressCell(UStaticMeshComponent& Shell, const FAcEnvCell
 
 void UAcDungeonDressing::Maintain()
 {
+	if (bRecipeKitsHibernated)
+	{
+		bRecipeKitsHibernated = false;
+		LoadRecipeKits();
+	}
 #if WITH_EDITOR
 	// The recipe script sets several fields at once: one regeneration for all of them.
 	for (const FString& Name : EditedRecipes) { ReloadGenerated(Name); }

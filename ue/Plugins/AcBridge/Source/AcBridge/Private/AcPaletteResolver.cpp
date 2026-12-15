@@ -88,3 +88,10 @@ UMaterialInstanceDynamic* UAcPaletteResolver::ResolvePalMID(uint32 TexId, const 
 	PalMIDCache.Add(Key, MID); // cache even null (don't retry a missing index map)
 	return MID;
 }
+
+void UAcPaletteResolver::FlushForHibernation()
+{
+	LutCache.Reset();
+	PalMIDCache.Reset();
+	PalIndexTexCache.Reset();
+}

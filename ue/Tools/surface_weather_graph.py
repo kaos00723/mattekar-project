@@ -324,7 +324,7 @@ return lerp(1.0, Exposure, saturate(HasHeight));
 def compose_wet_only(mat, base_color, base_pin, mf_obj, world_mpc_obj, coverage_default_obj,
                      x=-200, y=0, allow_snow=True, dry_roughness_source=None,
                      dry_specular_source=None, world_normal_source=None,
-                     coverage_height_bias_m=0.0):
+                     coverage_height_bias_m=0.0, snow_override_weight=None):
     """Compose the coverage-aware non-terrain damp and settled-snow response.
 
     Terrain keeps the richer MF_AcSurfaceWeather path. Live verification showed that function-call
@@ -956,6 +956,15 @@ return saturate(lerp(Fallback, History, UseHistory) * Enabled);
     snow_gate_a = _expr(mat, unreal.MaterialExpressionMultiply, x + 3060, y + 620)
     mel.connect_material_expressions(snow_resolve, "", snow_gate_a, "A")
     mel.connect_material_expressions(sky_open, "", snow_gate_a, "B")
+    # A seasonal layer can already own the snow on this surface (paving).
+    # Fade out the object coat on both tiers as that layer takes over.
+    if snow_override_weight is not None:
+        remaining = _expr(mat, unreal.MaterialExpressionOneMinus, x + 3060, y + 1020)
+        mel.connect_material_expressions(snow_override_weight, "", remaining, "")
+        scaled = _expr(mat, unreal.MaterialExpressionMultiply, x + 3220, y + 1020)
+        mel.connect_material_expressions(snow_gate_a, "", scaled, "A")
+        mel.connect_material_expressions(remaining, "", scaled, "B")
+        snow_gate_a = scaled
     snow_gate_b = _expr(mat, unreal.MaterialExpressionMultiply, x + 3220, y + 620)
     mel.connect_material_expressions(snow_gate_a, "", snow_gate_b, "A")
     mel.connect_material_expressions(snow_orientation, "", snow_gate_b, "B")

@@ -43,10 +43,23 @@ def build(*, rebuild_meshes=True):
     mel.connect_material_expressions(uv, '', color, 'UV')
     mel.connect_material_expressions(tint, '', color, 'Tint')
     mel.connect_material_expressions(edge, '', color, 'Edge')
-    color, rough = compose_paving(mat, color, tint, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
+    color, rough, winter, bed = compose_paving(mat, color, tint, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
     swg.compose_wet_only(mat, color, '', ROOT + '/MF_AcSurfaceWeather',
                         ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault',
-                        dry_roughness_source=rough)
+                        dry_roughness_source=rough, snow_override_weight=winter)
+    # Soften the bevel lighting only where the snow lies. Keep the ordinary
+    # damp stone normal in worn tracks and let standing water cover both.
+    normal = unreal.MaterialProperty.MP_NORMAL
+    original = mel.get_material_property_input_node(mat, normal)
+    level = expr(unreal.MaterialExpressionTransform)
+    level.set_editor_property('transform_source_type', unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+    level.set_editor_property('transform_type', unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    mel.connect_material_expressions(bed, '', level, '')
+    settled = expr(unreal.MaterialExpressionLinearInterpolate)
+    mel.connect_material_expressions(original, '', settled, 'A')
+    mel.connect_material_expressions(level, '', settled, 'B')
+    mel.connect_material_expressions(color, 'Fill', settled, 'Alpha')
+    mel.connect_material_property(settled, '', normal)
     paving_pools.compose(mat, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
     mat.set_editor_property('used_with_instanced_static_meshes', True)
     mel.recompile_material(mat)

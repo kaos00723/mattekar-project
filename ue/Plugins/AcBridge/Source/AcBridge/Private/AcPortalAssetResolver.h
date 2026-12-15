@@ -64,6 +64,8 @@ public:
 	void Prepare(uint8 RequestedRendition);
 	// Release the session pin before the shared runtime cache is torn down.
 	void Reset();
+	// Release pins and resident assets while world presentation is hibernated, preserving definitions for resume.
+	void FlushForHibernation();
 
 	// The selected tunnel mesh, or null while unavailable/pending.
 	UStaticMesh* GetTunnelMesh(uint8 RequestedRendition, bool& bOutUsingAuthored);

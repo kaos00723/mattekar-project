@@ -1095,6 +1095,18 @@ bool FAcUiKitTabStripDisabledTabTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a click selects it"), Strip->GetSelectedIndex(), 2);
 	TestEqual(TEXT("with the selected label"), Off->GetLabelText()->GetColorAndOpacity().GetSpecifiedColor(),
 		Paint.SelectedLabel);
+
+	// An enabled tab may carry its own tooltip; disabling overrides it with the reason, and re-enabling restores it.
+	const FText EnabledTip = FText::FromString(TEXT("The standard world look, the same as Off."));
+	Strip->SetTabTooltip(2, EnabledTip);
+	TestEqual(TEXT("an enabled tab shows its tooltip"), UAcTooltipWidget::GetText(Off).ToString(),
+		EnabledTip.ToString());
+	Strip->SetTabEnabled(2, false, Reason);
+	TestEqual(TEXT("disabling overrides the tooltip with the reason"), UAcTooltipWidget::GetText(Off).ToString(),
+		Reason.ToString());
+	Strip->SetTabEnabled(2, true);
+	TestEqual(TEXT("re-enabling restores the tab's tooltip"), UAcTooltipWidget::GetText(Off).ToString(),
+		EnabledTip.ToString());
 	return true;
 }
 

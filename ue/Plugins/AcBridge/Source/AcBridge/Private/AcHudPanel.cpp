@@ -667,6 +667,21 @@ void UAcHudPanel::FindPointerBlockersAt(const FVector2D& ScreenPosition, TArray<
 	}
 }
 
+FString UAcHudPanel::DescribePointerBlockersAt(const FVector2D& ScreenPosition)
+{
+	TArray<UWidget*> Blockers;
+	FindPointerBlockersAt(ScreenPosition, Blockers);
+	TArray<FString> Names;
+	for (const UWidget* Blocker : Blockers)
+	{
+		const UAcHudPanel* Owner = FindBlockerOwner(*Blocker);
+		const FName PanelId = Owner ? Owner->GetHudPanelId() : NAME_None;
+		Names.AddUnique(!PanelId.IsNone() ? PanelId.ToString()
+			: Owner ? Owner->GetClass()->GetName() : Blocker->GetName());
+	}
+	return FString::Join(Names, TEXT(", "));
+}
+
 bool UAcHudPanel::IsPointerOverHud(const FVector2D& ScreenPosition)
 {
 	// On every unheld mouse move: no allocation, and no test once one blocker is found.

@@ -92,6 +92,7 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	FEnvironmentContactDemandLeaseV1 AcquireDemand(
 		FName OwnerId, const FEnvironmentContactDemandV1& Demand);

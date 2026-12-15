@@ -29,6 +29,7 @@ public:
 	virtual void Initialize(UAcBridgeSubsystem& Owner) override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Place Pilot under the budget from the next tick on; it leaves when destroyed. */
 	void Register(UAcCreaturePilotComponent& Pilot);

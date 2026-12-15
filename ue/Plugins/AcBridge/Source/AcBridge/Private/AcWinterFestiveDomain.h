@@ -2,8 +2,11 @@
 
 #include "AcDomain.h"
 #include "Util/AcWinterFestive.h"
+#include "UObject/SoftObjectPath.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 #include "AcWinterFestiveDomain.generated.h"
+
+struct FStreamableHandle;
 
 class AActor;
 class UAcAssetLibrary;
@@ -42,9 +45,12 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Only outdoor placements offer panes. Room shells using the same glass keep their own finish. */
 	void RegisterExteriorGlass(UStaticMeshComponent& Mesh);
+	/** Rebase standing festive actors onto the active surface shader tier. */
+	void RefreshSurfaceShaderMaterials(UAcWorldStreamer& InStreamer);
 	float GetWindowWeight() const { return WindowWeight; }
 
 	/** Reads the festive data again; what stood is taken down and stands anew on the next tick. */
@@ -98,6 +104,8 @@ private:
 	TArray<TWeakObjectPtr<AActor>> Standing;
 	/** Each hosted placement's host component while its piece stands (parallel to Placements). */
 	TArray<TWeakObjectPtr<USceneComponent>> Anchors;
+	/** Async mesh loads for hosted festive pieces so world entry never stalls on LoadObject (#8357). */
+	TMap<FSoftObjectPath, TSharedPtr<FStreamableHandle>> HostedMeshLoads;
 	struct FPane
 	{
 		TWeakObjectPtr<UStaticMeshComponent> Mesh;

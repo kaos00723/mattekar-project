@@ -270,6 +270,28 @@ void UAcIconResolver::Reset()
 	bProvenanceLocalSet = false;
 }
 
+void UAcIconResolver::FlushForHibernation()
+{
+	for (uint32 IconDid : RuntimePins)
+	{
+		if (RuntimeCache)
+		{
+			RuntimeCache->ReleaseRuntimeTexture(IconDid);
+		}
+	}
+	for (uint64 Key : VariantPins)
+	{
+		if (RuntimeCache)
+		{
+			RuntimeCache->ReleaseRuntimeTexture(static_cast<uint32>(Key), static_cast<uint32>(Key >> 32));
+		}
+	}
+	VariantPins.Reset();
+	VariantTextureCache.Reset();
+	RuntimePins.Reset();
+	TextureCache.Reset();
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 void UAcIconResolver::ResolveForProof(uint32 IconDid, bool& bOutRuntime, bool& bOutPending,
 	bool& bOutBudgetFailure, UTexture2D*& OutRuntimeTexture)

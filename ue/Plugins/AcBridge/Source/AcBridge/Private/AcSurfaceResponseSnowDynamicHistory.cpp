@@ -114,6 +114,27 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 	for (const TPair<uint32, const AcObject*>& Pair : MirroredObjects)
 	{
 		const AcObject& Obj = *Pair.Value;
+		AActor* Actor = Mirror->FindMirroredActor(Obj.object_id);
+		if (!Actor) { continue; }
+		const uint32 LandblockWord = Obj.cell_id >> 16;
+		const FVector LocalOrigin(Obj.origin.x, Obj.origin.y, Obj.origin.z);
+		const bool bSuppressOverworld = Ctx.WorldPresentation().bSuppressOverworld;
+		float SkyExposure = 0.0f;
+		if (!bSuppressOverworld && !AcSurfaceMath::IsInteriorEnvCell(Obj.cell_id))
+		{
+			// Height-aware ACCV roof test; fails closed (sheltered) if coverage is unreadable.
+			if (!Streamer->TrySampleActorSkyExposure(LandblockWord, LocalOrigin, SkyExposure))
+			{
+				SkyExposure = 0.0f;
+			}
+		}
+		const bool bSheltered = AcSurfaceMath::IsDynamicActorSheltered(
+			bSuppressOverworld, Obj.cell_id, SkyExposure);
+		const float RawGate = bSheltered ? 0.0f : SampleSnowGate(LandblockWord, LocalOrigin);
+		const float SettlementGate = AcSurfaceMath::DynamicActorSnowGate(
+			bSuppressOverworld, Obj.cell_id, SkyExposure, RawGate);
+		const bool bHasCoverageHeight = Streamer->HasSurfaceCoverageHeight(LandblockWord);
+
 		const uint64 Key = AcSurfaceMath::DynamicHistoryKey(Ctx.BridgeEpoch, Obj.object_id);
 		FAcDynamicSnowHistory* Record = DynamicSnowHistory.Find(Key);
 		if (!Record)
@@ -127,10 +148,9 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 			}
 			if (DynamicSnowHistory.Num() >= MaxDynamicRecords) { continue; }
 			FAcDynamicSnowHistory NewRecord;
-			const uint32 LandblockWord = Obj.cell_id >> 16;
-			const FVector LocalOrigin(Obj.origin.x, Obj.origin.y, Obj.origin.z);
-			NewRecord.DepthM = Ctx.WorldPresentation().bSuppressOverworld
-				? 0.0f : SampleTerrainSnowHistory(LandblockWord, LocalOrigin);
+			NewRecord.DepthM = AcSurfaceMath::InitialDynamicSnowDepth(
+				bSuppressOverworld, Obj.cell_id, SkyExposure, RawGate,
+				SampleTerrainSnowHistory(LandblockWord, LocalOrigin));
 			NewRecord.TotalIntegral = TerrainSnowTotalIntegral;
 			NewRecord.FallIntegral = TerrainSnowFallIntegral;
 			NewRecord.DryIntegral = TerrainSnowDryIntegral;
@@ -139,7 +159,7 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 			Record = &DynamicSnowHistory.Add(Key, NewRecord);
 		}
 
-		if (Ctx.WorldPresentation().bSuppressOverworld)
+		if (bSuppressOverworld)
 		{
 			// Preserve snow carried into the dungeon, but rebase the integrals so exterior
 			// snowfall/melt cannot accrue while this listener-local actor is enclosed. Mode 0
@@ -149,16 +169,22 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 			Record->DryIntegral = TerrainSnowDryIntegral;
 			Record->LastSeenIntegral = TerrainSnowTotalIntegral;
 			Record->bActive = true;
-			const float Normalized = AcSurfaceMath::Clamp01(Record->DepthM / 0.22f);
+			const float Normalized = AcSurfaceMath::Clamp01(Record->DepthM / AcSurfaceMath::DynamicSnowFullDepthM);
 			constexpr uint8 IndoorCanonicalMode = 2;
-			if (Record->PublishedMode != IndoorCanonicalMode ||
+			if (Record->PublishedActor.Get() != Actor ||
+				Record->PublishedMode != IndoorCanonicalMode ||
+				Record->bPublishedSheltered != true ||
+				Record->bPublishedCoverageHeight != bHasCoverageHeight ||
 				!FMath::IsNearlyEqual(Record->Published, Normalized, 1.0f / 255.0f))
 			{
 				if (CharacterPresentation->SetDynamicSurfaceSnowHistory(
-					Obj.object_id, Normalized, IndoorCanonicalMode))
+					Obj.object_id, Normalized, IndoorCanonicalMode, true, bHasCoverageHeight))
 				{
 					Record->Published = Normalized;
 					Record->PublishedMode = IndoorCanonicalMode;
+					Record->bPublishedSheltered = true;
+					Record->bPublishedCoverageHeight = bHasCoverageHeight;
+					Record->PublishedActor = Actor;
 				}
 			}
 			Record->bEstablished = true;
@@ -168,40 +194,34 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 		const double TotalDelta = FMath::Max(0.0, TerrainSnowTotalIntegral - Record->TotalIntegral);
 		const double FallDelta = FMath::Max(0.0, TerrainSnowFallIntegral - Record->FallIntegral);
 		const double DryDelta = FMath::Max(0.0, TerrainSnowDryIntegral - Record->DryIntegral);
-		const uint32 LandblockWord = Obj.cell_id >> 16;
-		// Resolve both climate and baked roof coverage at this object's position. A player-local
-		// shelter scalar makes every NPC's history jump when the player crosses a roof boundary;
-		// the same spatial gate used by terrain and statics keeps each dynamic record independent.
-		const float SettlementGate = SampleSnowGate(
-			LandblockWord, FVector(Obj.origin.x, Obj.origin.y, Obj.origin.z));
 		const bool bMoving = AcSurfaceMath::IsMovingMotionState(Obj.anim_state, Obj.aux_cmds);
-		if (SettlementGate > 0.0f)
-		{
-			const float MotionRetention = bMoving ? 0.20f : 1.0f;
-			Record->DepthM += AcSurfaceMath::AccumPerSec * static_cast<float>(FallDelta) *
-				SettlementGate * MotionRetention;
-			Record->DepthM -= AcSurfaceMath::MeltPerSec * static_cast<float>(DryDelta);
-		}
-		else
-		{
-			Record->DepthM -= AcSurfaceMath::MeltPerSec * static_cast<float>(TotalDelta);
-		}
-		Record->DepthM = FMath::Clamp(Record->DepthM, 0.0f, AcSurfaceMath::MaxDepth);
+		Record->DepthM = AcSurfaceMath::AdvanceDynamicSnowDepth(
+			Record->DepthM, SettlementGate, bSheltered, bMoving,
+			static_cast<float>(TotalDelta), static_cast<float>(FallDelta),
+			static_cast<float>(DryDelta));
 		Record->TotalIntegral = TerrainSnowTotalIntegral;
 		Record->FallIntegral = TerrainSnowFallIntegral;
 		Record->DryIntegral = TerrainSnowDryIntegral;
 		Record->LastSeenIntegral = TerrainSnowTotalIntegral;
 		Record->bActive = true;
-		const float Normalized = AcSurfaceMath::Clamp01(Record->DepthM / 0.22f);
-		const uint8 Mode = Record->bEstablished ? 2 : 1;
-		if (Record->PublishedMode != Mode ||
+		const float Normalized = AcSurfaceMath::Clamp01(Record->DepthM / AcSurfaceMath::DynamicSnowFullDepthM);
+		// Always publish Mode 2 once tracked so sheltered or respawned actors never fall back to
+		// the global SnowCover MPC (#8432).
+		constexpr uint8 Mode = 2;
+		if (Record->PublishedActor.Get() != Actor ||
+			Record->PublishedMode != Mode ||
+			Record->bPublishedSheltered != bSheltered ||
+			Record->bPublishedCoverageHeight != bHasCoverageHeight ||
 			!FMath::IsNearlyEqual(Record->Published, Normalized, 1.0f / 255.0f))
 		{
 			if (CharacterPresentation->SetDynamicSurfaceSnowHistory(
-				Obj.object_id, Normalized, Mode))
+				Obj.object_id, Normalized, Mode, bSheltered, bHasCoverageHeight))
 			{
 				Record->Published = Normalized;
 				Record->PublishedMode = Mode;
+				Record->bPublishedSheltered = bSheltered;
+				Record->bPublishedCoverageHeight = bHasCoverageHeight;
+				Record->PublishedActor = Actor;
 			}
 		}
 		Record->bEstablished = true;

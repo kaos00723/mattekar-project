@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AcInputActionCatalog.h"
 #include "AcCameraOrbit.h"
+#include "AcHeldKeyReport.h"
 #include "AcRetailUserPreferences.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Containers/Ticker.h"
@@ -63,6 +64,10 @@ public:
 	bool IsDecalKeyHeld(uint32 VirtualKey, uint32 LParam) const;
 	bool HasDecalBinding(uint32 VirtualKey, uint32 LParam);
 	bool IsGameTextEntryFocused() const;
+	/** #8410: every bound key and modifier some layer holds down now, the engine's state beside the OS's. */
+	TArray<FAcHeldKeyState> CollectHeldKeyStates() const;
+	/** The run key's binding is held now (the hold-run state before Run As Default turns it around). */
+	bool IsRunKeyHeld() const;
 	void ReleaseDecalKeys();
 	/** Rebind the RW mapping when the reader observes a different bridge instance. */
 	void SynchronizeBridgeEpoch(uint32 BridgeEpoch);
@@ -79,6 +84,18 @@ public:
 	/** UE-owned camera pitch (degrees) during mouse-look. */
 	static constexpr float DefaultPitchDeg = -15.0f;
 	static constexpr float DefaultArmLengthCm = 600.0f;
+	/** The follow camera's zoom limits (cm): the closest view behind and the farthest. */
+	static constexpr float MinArmLengthCm = 120.0f;
+	static constexpr float MaxArmLengthCm = 1200.0f;
+	/**
+	 * #8415: the player's default follow distance (Settings > Controls), which the view-default key returns to. A
+	 * camera still at the old default moves to the new one; one the player zoomed stays. Original View's retail
+	 * camera keeps retail's default.
+	 */
+	void SetDefaultFollowDistanceCm(float ArmCm);
+	float GetDefaultFollowDistanceCm() const { return PreferredArmLengthCm; }
+	/** #8415: the Remastered follow camera's distance (cm); false in first person, map mode or Original View. */
+	bool GetRemasteredFollowDistanceCm(float& OutArmCm) const;
 	float GetCameraPitchDeg() const;
 	/** UE-owned camera arm length (cm); scroll-wheel zoom (stays third-person). */
 	float GetCameraArmLengthCm() const;
@@ -504,6 +521,11 @@ private:
 	/** #3699: the viewport captures on the right button only while it is mouse-look. */
 	void ApplyLookCaptureMode(APlayerController& PC);
 	EMouseCaptureMode GetGameplayMouseCaptureMode() const;
+	/** The edges of a game text field holding the keyboard: pause gameplay input, then resume it (#7462, #8412). */
+	void UpdateTextEntryInputBlock(bool bTextEntryFocused);
+	/** #8412: put the gameplay capture mode back after a text field let go, once no other owner holds it. */
+	void RestorePendingGameplayCapture();
+	bool IsCaptureRestoreInWorld(const APlayerController& PC) const;
 	/** #3699: mouse-look on a button other than the right one, from the preprocessor's press and release. */
 	void BeginButtonLook(const FPointerEvent& Event);
 	void EndButtonLook(const FKey& Button);
@@ -645,8 +667,16 @@ private:
 	bool bReleaseOnlyHeldControls = false;
 	bool bApplicationInactive = false;
 	bool bTextEntryInputBlocked = false;
-	/** When a world click dropped for suppression was last logged (rate limit, #7462). */
-	double LastDroppedWorldClickLogSeconds = -1.0e9;
+	/** A text field let go while another owner held the viewport's capture mode (#8412). */
+	bool bGameplayCaptureRestorePending = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	/** Stands in for the bridge's in-world frame flag in a test world, which has no bridge frames. */
+	TOptional<bool> InWorldOverrideForTest;
+#endif
+	/** Rate limit for "World click dropped" (#7462, #8422). */
+	FAcRepeatLogThrottle DroppedWorldClickLog{2.0, 30.0};
+	/** The last left press began the click gesture; a later cancel leaves this set until the release (#8422). */
+	bool bClickPressAccepted = false;
 	bool bWheelOverHud = false;
 	uint64 WheelEventSerial = 0;
 #if WITH_EDITOR
@@ -673,6 +703,7 @@ private:
 	float HeadingDeg = 0.0f;
 	float PitchDeg = DefaultPitchDeg;
 	float ArmLengthCm = DefaultArmLengthCm; // wider third-person composition; scroll wheel remains authoritative
+	float PreferredArmLengthCm = DefaultArmLengthCm; // #8415: the player's default distance, the view-default key's
 	bool bCameraRecenterRequested = false;
 	EAcCameraView CameraView = EAcCameraView::Follow;
 	float FollowPitchDeg = DefaultPitchDeg; // the follow view's tilt while first person or map mode shows

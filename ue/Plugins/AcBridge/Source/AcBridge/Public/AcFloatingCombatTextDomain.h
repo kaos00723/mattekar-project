@@ -48,6 +48,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Paint the live numbers into the overlay's geometry (the overlay calls it at paint time). */
 	int32 PaintNumbers(const FGeometry& Geometry, FSlateWindowElementList& OutDrawElements, int32 LayerId,

@@ -60,6 +60,9 @@ void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
 		Assets->OnSurfaceShaderTierChanged.RemoveAll(this);
 		Assets->OnSurfaceShaderTierChanged.AddUObject(
 			this, &UAcWorldStreamer::RefreshSurfaceShaderTier);
+		Assets->OnAuthoredSurfaceTierFamiliesReady.RemoveAll(this);
+		Assets->OnAuthoredSurfaceTierFamiliesReady.AddUObject(
+			this, &UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies);
 	}
 	// ...and the object mirror (registered right after the assets, before the streamer): the
 	// spawn paths attach setup lights / particle emitters through its mirror services.
@@ -222,6 +225,7 @@ void UAcWorldStreamer::Deinitialize()
 	{
 		Assets->OnTerrainSplatArrayChanged.RemoveAll(this);
 		Assets->OnSurfaceShaderTierChanged.RemoveAll(this);
+		Assets->OnAuthoredSurfaceTierFamiliesReady.RemoveAll(this);
 	}
 	Assets = nullptr;
 	Subsystem = nullptr;
@@ -357,6 +361,38 @@ void UAcWorldStreamer::OnBridgeLost()
 	SurfaceWeatherMIDRoots.Empty();
 	SurfaceWeatherSourceRoots.Empty();
 	bSurfaceWeatherSourceRootsDirty = false;
+}
+
+void UAcWorldStreamer::OnWorldPresentationHibernated()
+{
+	OnBridgeLost();
+	if (TerrainMeshRepCancellation.IsValid())
+	{
+		TerrainMeshRepCancellation->Store(true);
+	}
+	PrunePendingTerrainBuilds(nullptr);
+	AcRuntimeContentCachePrivate::DetachMeshRepresentationBuilds(MoveTemp(TerrainMeshRepTasks));
+	TerrainMeshRepTasks.Reset();
+	TerrainMeshRepCompleted = MakeShared<
+		TQueue<TUniquePtr<FAcTerrainMeshRepResult>, EQueueMode::Mpsc>, ESPMode::ThreadSafe>();
+	TerrainMeshRepCancellation = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
+	PendingTerrainTextures.Reset();
+	ResetHoltburgDetail(/*bKeepCache*/ false);
+	ResetTownDecorationAssets();
+	if (DungeonDressing)
+	{
+		DungeonDressing->Hibernate();
+	}
+	if (RoadPaving)
+	{
+		RoadPaving->ResetForHibernation();
+	}
+	CoverageTextureCache.Reset();
+	CoverageSeasonPending.Reset();
+	CoverageTextureRoots.Reset();
+	TownWearTextures.Reset();
+	TownWearTextureRoots.Reset();
+	VolcanicAshClutterMeshes.Reset();
 }
 
 const UAcPrefabLightService* UAcWorldStreamer::GetPrefabLightService() const

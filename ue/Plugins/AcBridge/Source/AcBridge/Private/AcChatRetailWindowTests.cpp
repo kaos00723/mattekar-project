@@ -49,6 +49,7 @@ struct FAcChatRetailTestAccess
 	}
 	static void BindModel(UAcChatWidget& Chat, UAcUiModel& Model) { Chat.BoundModel = &Model; }
 	static void ChooseTalkFocus(UAcChatWidget& Chat, int32 Row) { Chat.ChooseRetailTalkFocus(Row); }
+	static bool IsTalkFocusEnabled(const UAcChatWidget& Chat, int32 Row) { return Chat.IsRetailTalkFocusEnabled(Row); }
 	static FString MakeSubmission(const UAcChatWidget& Chat, const FString& Draft) { return Chat.MakeChatSubmission(Draft); }
 	static bool Submit(UAcChatWidget& Chat, UEditableTextBox& Entry, const FString& Draft)
 	{
@@ -1049,6 +1050,14 @@ bool FAcChatRetailTalkLimitTest::RunTest(const FString& Parameters)
 	Edit(Draft.LeftChop(5));
 	TestTrue(TEXT("The shortened draft fits the new target"),
 		FAcChatRetailTestAccess::MakeSubmission(*Chat, Entry->GetText().ToString()) == TEXT("/tell Longer, ") + Draft.LeftChop(5));
+
+	// #8433: a selected NPC is a tell target too (the native session sends it by IID).
+	Target.SelectedIid = 0x7A9B4012u;
+	Target.Name = TEXT("Arwic");
+	FAcUiModelTestAccess::SetSelection(*Fixture.Model, Target);
+	TestTrue(TEXT("Tell to Selected is enabled for a selected NPC"), FAcChatRetailTestAccess::IsTalkFocusEnabled(*Chat, 2));
+	TestEqual(TEXT("A selected NPC takes the selected tell"),
+		FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("level one")), FString(TEXT("/tell Arwic, level one")));
 	return true;
 }
 

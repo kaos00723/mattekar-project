@@ -92,10 +92,12 @@ directory (owned objects only) after each inbound message:
 | Player physics projection | 0x12C | The player's weenie |
 | Weenie | 0x08 | Object ID |
 | Weenie | 0x50 | Inventory, or null for an object that holds no items |
+| Weenie | 0xA4 | Weenie class ID (UtilityBelt's `getinventorycountbytemplatetype`) |
 | Weenie | 0xB4, 0xB8 | Container and wielder IDs |
 | Weenie | 0xC4 | Wielded location mask |
 | Weenie | 0xC8, 0xCC | Item and container capacity (the player's and each pack's), signed: -1 is unlimited |
 | Weenie | 0xF8 | Stack size, zero when the server gave none |
+| Weenie | 0xFC | Maximum stack size: UtilityBelt's inventory counts take an item whose maximum is one or less as one, whatever its stack (#8407) |
 | Inventory | 0x10, 0x1C | Item list in slot order, and its count |
 | Inventory | 0x28, 0x34 | Pack and focus list in slot order, and its count |
 | Inventory | 0x40 | Wielded list |

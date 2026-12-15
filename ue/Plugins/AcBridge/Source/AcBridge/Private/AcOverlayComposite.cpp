@@ -96,6 +96,10 @@ void UAcOverlayComposite::UpdateOverlay()
 		UpdateNativeOverlay(*Lobby);
 		return;
 	}
+	if (Subsystem->IsWorldPresentationHibernated())
+	{
+		return;
+	}
 	FAcBridgeReader* Reader = Subsystem->GetReader();
 	if (Reader == nullptr)
 	{
@@ -238,6 +242,10 @@ void UAcOverlayComposite::UpdateNativeOverlay(UAcLobbyDomain& Lobby)
 			});
 		}
 	}
+	if (Subsystem->IsWorldPresentationHibernated())
+	{
+		return;
+	}
 	// The sidecar draws at the viewport's size, so Decal's own placement maps one to one.
 	FVector2D ViewportSize(0.0, 0.0);
 	if (GEngine && GEngine->GameViewport)
@@ -267,6 +275,25 @@ void UAcOverlayComposite::HideOverlay()
 	}
 	// A still pointer over a vanished window would keep its hover when the overlay returns (#6997).
 	EndDecalHover();
+}
+
+void UAcOverlayComposite::SuspendOverlayTexture()
+{
+	HideOverlay();
+	if (OverlayBrush.IsValid())
+	{
+		OverlayBrush->SetResourceObject(nullptr);
+	}
+	if (OverlayTex != nullptr)
+	{
+		FlushRenderingCommands();
+		OverlayTex = nullptr;
+	}
+	OverlayLastSeq = 0;
+	if (DecalOverlay != nullptr)
+	{
+		DecalOverlay->ResetImageReadState();
+	}
 }
 
 static void ApplyDecalUiEdit(UAcRetailUiDomain& RetailUi, const AcDecal::FOverlayUiEdit& Edit,

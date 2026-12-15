@@ -108,17 +108,25 @@ bool FAcNativeDecalServerChatTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a responsive host's line waits out a stall"), Access::ServerLines(*Worker).Last(), FString(TEXT("B")));
 	Access::TickServerText(*Worker, 13.01);
 	TestEqual(TEXT("missing pickup releases"), Access::ServerLines(*Worker).Last(), FString(TEXT("C")));
-	TestEqual(TEXT("late answer is stale"), Access::Exchange(*Worker, EAction::ServerChatResult,
-		Access::Player, Missing, 1, 13.02), EResult::StaleConfirmation);
-	// After a timeout the next line gets the short window until the host answers again.
-	Access::QueueServerText(*Worker, 'F', 15.0);
-	Access::TickServerText(*Worker, 15.31);
+	// After a timeout the next line gets the short window until the host is heard from again.
+	Access::QueueServerText(*Worker, 'F', 13.01);
+	Access::TickServerText(*Worker, 13.32);
 	TestEqual(TEXT("a timed-out host gets the short window"), Access::ServerLines(*Worker).Last(), FString(TEXT("F")));
+	TestEqual(TEXT("late answer is stale"), Access::Exchange(*Worker, EAction::ServerChatResult,
+		Access::Player, Missing, 1, 13.4), EResult::StaleConfirmation);
+	// #8419: any request shows the host's pump is running, even one that answers no offer. UtilityBelt types
+	// /myquests at login before the host has answered a chat line, and the reply must wait out its busy start.
+	Access::QueueServerText(*Worker, 'G', 15.0);
+	Access::TickServerText(*Worker, 15.31);
+	TestEqual(TEXT("a host heard from again gets the stall window"), Access::ServerLines(*Worker).Last(),
+		FString(TEXT("F")));
+	Access::TickServerText(*Worker, 18.01);
+	TestEqual(TEXT("then an unanswered line shows"), Access::ServerLines(*Worker).Last(), FString(TEXT("G")));
 	const uint32 Stalled = Access::QueueServerText(*Worker, 'D', 20.0);
 	TestEqual(TEXT("slow callback pickup"), Access::Exchange(*Worker, EAction::ServerChatResult,
 		Access::Player, Stalled, AcDecal::ChatCommandHandling, 20.0), EResult::Succeeded);
 	Access::TickServerText(*Worker, 21.0);
-	TestEqual(TEXT("acknowledged callback waits"), Access::ServerLines(*Worker).Last(), FString(TEXT("F")));
+	TestEqual(TEXT("acknowledged callback waits"), Access::ServerLines(*Worker).Last(), FString(TEXT("G")));
 	Access::TickServerText(*Worker, 37.01);
 	TestEqual(TEXT("stalled callback eventually releases"), Access::ServerLines(*Worker).Last(), FString(TEXT("D")));
 	Worker->SetDecalHostActive(false);
@@ -135,7 +143,7 @@ bool FAcNativeDecalServerChatTest::RunTest(const FString& Parameters)
 		Access::Exchange(*Worker, EAction::ServerChatResult, Access::Player, AllowedEntry), EResult::Succeeded);
 	Access::EnterWorld(*Worker);
 	TestTrue(TEXT("entry replay contains only its allowed line"),
-		Access::ServerLines(*Worker) == TArray<FString>{TEXT("B"), TEXT("C"), TEXT("F"), TEXT("D"), TEXT("E"), TEXT("N")});
+		Access::ServerLines(*Worker) == TArray<FString>{TEXT("B"), TEXT("C"), TEXT("F"), TEXT("G"), TEXT("D"), TEXT("E"), TEXT("N")});
 	return true;
 }
 
@@ -798,32 +806,41 @@ bool FAcNativeDecalUseHeldCasterTest::RunTest(const FString&)
 	return true;
 }
 
-// #8319: a plugin's ApplyItem that retail asks the player about first (an empty mana stone on a weapon) puts the same
-// question to the player and returns, where it used to answer Unsupported, which threw "not implemented" in VTank.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalApplyItemQuestionTest,
-	"Mattekar.NativeCore.Gameplay.DecalApplyItemQuestion", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+// #8420: a plugin's ApplyItem of an empty mana stone on a weapon is retail's ItemHolder::UseObject on a selected
+// target, which sends the use at once. Only the player's cursor pick (TargetAcquired) asks before the drain: VTank
+// drains its loot into empty stones unattended, and the question it could not answer stopped its mana stones.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalApplyItemDrainTest,
+	"Mattekar.NativeCore.Gameplay.DecalApplyItemDrain", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FAcNativeDecalApplyItemQuestionTest::RunTest(const FString&)
+bool FAcNativeDecalApplyItemDrainTest::RunTest(const FString&)
 {
 	using Access = FAcNativeDecalSessionTestAccess;
 	constexpr uint32 Stone = 0x80001234;
 	constexpr uint32 Sword = 0x80002345;
-	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeCharacterListWorker();
-	if (!TestNotNull(TEXT("the sidecar pipe opens"), Worker.Get()))
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
 	{
 		return false;
 	}
-	Access::EnterWorld(*Worker);
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
 	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x0226, 0});
 	// An uncharged mana stone that targets weapons, and a sword.
 	Access::SalvageInbound(*Worker, {AcCore::CreateObjectMessageType, Stone, 0x11, 0, 0, 0, 0, 0, 0, 0,
 		0x00080010, 0x74530005, 0x00656E6F, 1, 0x00080000, 0, 0x00100010, 1});
 	Access::SalvageInbound(*Worker, {AcCore::CreateObjectMessageType, Sword, 0x11, 0, 0, 0, 0, 0, 0, 0,
 		0, 0x77530005, 0x0064726F, 1, 1, 0});
-	TestTrue(TEXT("the plugin's ApplyItem returns as retail Decal does"),
+	TestTrue(TEXT("the plugin's ApplyItem returns once the use is sent"),
 		Access::Exchange(*Worker, AcDecal::EAction::ApplyItem, Access::Player, Stone, Sword) == AcDecal::EResult::Succeeded);
-	TestTrue(TEXT("the player is asked before the sword is drained"),
-		Access::LocalCraftQuestion(*Worker).Contains(TEXT("drain its mana")));
+	uint8 Datagram[512]{};
+	int32 Read = 0;
+	const uint32 Expected[] = {0xF7B1, 1, 0x0035, Stone, Sword};
+	TestTrue(TEXT("the drain goes to the server as UseWithTarget"),
+		Peer->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromSeconds(1))
+		&& Peer->Recv(Datagram, sizeof(Datagram), Read) && Read >= static_cast<int32>(sizeof(Expected))
+		&& FMemory::Memcmp(Datagram + Read - sizeof(Expected), Expected, sizeof(Expected)) == 0);
+	TestTrue(TEXT("nobody is asked first"), Access::LocalCraftQuestion(*Worker).IsEmpty());
 	return true;
 }
 

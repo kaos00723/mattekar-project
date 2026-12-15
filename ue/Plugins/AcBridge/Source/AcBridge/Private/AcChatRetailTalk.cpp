@@ -79,6 +79,22 @@ static FString FindAcRetailSpeakableName(const UAcUiModel* Model, const UAcSocia
 	return {};
 }
 
+// Tell to <selected> takes any selected object but the player (re/wire/ui-chat.md): an NPC too, such as a Professor of
+// Magic, which the native session then tells by IID (#8433).
+static FString FindAcRetailTellTargetName(const UAcUiModel* Model, const UAcSocialModel* Social)
+{
+	if (Model)
+	{
+		const FAcUiSelection& Selection = Model->GetSelection();
+		if (Selection.bValid && Selection.bHasTarget && Selection.SelectedIid != 0 &&
+			(!Social || Selection.SelectedIid != Social->GetPlayerObjectId()))
+		{
+			return Selection.Name;
+		}
+	}
+	return {};
+}
+
 static EAcNativeChatRoom FindRetailTalkRoom(ETalkFocus Focus)
 {
 	switch (Focus)
@@ -119,7 +135,7 @@ bool UAcChatWidget::IsRetailTalkFocusEnabled(int32 Index) const
 	case ETalkFocus::Squelch:
 		return Social && Social->CanSquelchName(FindAcRetailSpeakableName(BoundModel, Social));
 	case ETalkFocus::Selected:
-		return !FindAcRetailSpeakableName(BoundModel, Social).IsEmpty();
+		return !FindAcRetailTellTargetName(BoundModel, Social).IsEmpty();
 	case ETalkFocus::Monarch:
 		return Social && Social->GetMonarchObjectId() != 0;
 	case ETalkFocus::Patron:
@@ -290,7 +306,7 @@ FString UAcChatWidget::MakeRetailTalkCommand(const FString& Text) const
 	const FTalkFocusRow& Row = GAcRetailTalkRows[RetailTalkChoice];
 	if (Row.Focus == ETalkFocus::Selected)
 	{
-		const FString Target = FindAcRetailSpeakableName(BoundModel, FindAcRetailChatSocialModel(GetWorld()));
+		const FString Target = FindAcRetailTellTargetName(BoundModel, FindAcRetailChatSocialModel(GetWorld()));
 		return Target.IsEmpty() ? FString{} : FString::Printf(TEXT("/tell %s, %s"), *Target, *Trimmed);
 	}
 	return Row.Verb ? FString::Printf(TEXT("/%s %s"), Row.Verb, *Trimmed) : Text;

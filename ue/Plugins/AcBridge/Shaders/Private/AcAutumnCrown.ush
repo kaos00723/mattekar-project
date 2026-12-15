@@ -27,7 +27,33 @@ bool AcAutumnIsGold(float Turn)
 
 #ifndef __cplusplus
 #include "/Plugin/AcBridge/Private/AcAutumnLight.ush"
+#include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
 #include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+
+// Smooth isotropic 3D simplex value noise in [-1, 1] using four hash lookups.
+float AcAutumnPatch3(float3 P)
+{
+	const float K1 = 1.0 / 3.0;
+	const float K2 = 1.0 / 6.0;
+	float3 I = floor(P + dot(P, K1));
+	float3 D0 = P - (I - dot(I, K2));
+	float3 G = float3(D0.x >= D0.y ? 1.0 : 0.0, D0.y >= D0.z ? 1.0 : 0.0, D0.z > D0.x ? 1.0 : 0.0);
+	float3 L = 1.0 - G;
+	float3 I1 = min(G, L.zxy);
+	float3 I2 = max(G, L.zxy);
+	float3 D1 = D0 - I1 + K2;
+	float3 D2 = D0 - I2 + 2.0 * K2;
+	float3 D3 = D0 - 1.0 + 3.0 * K2;
+	float4 W = max(0.5 - float4(dot(D0, D0), dot(D1, D1), dot(D2, D2), dot(D3, D3)), 0.0);
+	W = W * W;
+	W = W * W;
+	float4 H = float4(
+		AcHash13(I),
+		AcHash13(I + I1),
+		AcHash13(I + I2),
+		AcHash13(I + 1.0));
+	return dot(W, H * 2.0 - 1.0) / max(dot(W, 1.0), 1e-5);
+}
 
 // The stage belongs to the root. A toggle fades toward that stage once, so a
 // southern orchard never passes through the full northern palette on the way.
@@ -68,23 +94,24 @@ float3 AcAutumnLeaf(float3 Surface, float3 Crown, float3 LocalCm, float Leaf, fl
 	// Break the turn across sprays in rest space. Preserve the texture's veins
 	// and shade on both sides of the card, even under transmitted sunlight.
 	float Top = smoothstep(115.0, 610.0, LocalCm.z);
-	float Spray = sin(dot(LocalCm, float3(0.014, -0.009, 0.018)) + 8.0 * Crown.y);
-	float Turn = saturate(Crown.y + 0.23 * Top + 0.11 * Spray);
+	float3 Seed = float3(17.3, 31.7, 11.1) + Crown.y * float3(13.7, -9.3, 7.1);
+	float Spray = AcAutumnPatch3(LocalCm * (1.0 / 160.0) + Seed);
+	float Turn = saturate(Crown.y + 0.23 * Top + 0.14 * Spray);
 	float Light = saturate(dot(Surface, float3(0.2126, 0.7152, 0.0722)));
 	float3 Olive = float3(1.04, 1.14, 0.21);
 	float3 Honey = lerp(float3(2.28, 1.05, 0.12), float3(2.18, 1.48, 0.10), smoothstep(0.66, 0.80, Turn));
 	float3 Copper = lerp(float3(2.42, 0.67, 0.10), float3(2.04, 0.34, 0.075), smoothstep(0.78, 1.0, Turn));
 	float3 Colour = lerp(Olive, Honey, smoothstep(0.19, 0.60, Turn));
 	float Russet = max(0.0, Crown.z) * smoothstep(0.32, 0.72, Turn);
-	float Tips = smoothstep(0.45, 1.25, Top + 0.50 * Spray);
+	float Tips = smoothstep(0.45, 1.25, Top + 0.60 * Spray);
 	Colour = lerp(Colour, Copper, Russet * (1.0 - 0.46 * Tips));
 	float Brightness = lerp(Light, sqrt(Light), 0.16 + 0.21 * Top + 0.22 * Russet);
 	[branch] if (Crown.z < 0.0)
 	{
 		// Break the gold with smaller copper sprays and a russet skirt.
 		// Keep the original leaf shadows and the late turn in the south.
-		float Fleck = sin(dot(LocalCm, float3(-0.047, 0.063, 0.041)));
-		float Sun = smoothstep(0.14, 1.03, Top + 0.38 * Spray + 0.41 * Fleck);
+		float Fleck = AcAutumnPatch3(LocalCm * (1.0 / 70.0) + Seed * 2.13);
+		float Sun = smoothstep(0.14, 1.03, Top + 0.48 * Spray + 0.54 * Fleck);
 		float Gold = -Crown.z * smoothstep(0.39, 0.73, Turn);
 		Colour = lerp(Colour, lerp(Copper, float3(3.90, 1.91, 0.12), Sun), Gold);
 		Brightness = lerp(Brightness, lerp(Light, sqrt(Light), 0.31 + 0.62 * Sun), Gold);

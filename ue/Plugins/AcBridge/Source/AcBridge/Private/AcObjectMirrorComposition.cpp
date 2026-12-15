@@ -90,7 +90,11 @@ static uint32 SurfaceWeatherComponents(const AActor& Actor)
 
 static int32 OutdoorSnowMode(const FAcActorMirrorState& State)
 {
-	return State.bHasSurfaceSnowHistory ? State.SurfaceSnowHistoryMode : 1;
+	if (State.bHasSurfaceSnowHistory)
+	{
+		return State.SurfaceSnowHistoryMode;
+	}
+	return State.bInInteriorCell ? 0 : 1;
 }
 
 void UAcCharacterPresentationDomain::RefreshSurfaceWeatherMaterials(UAcWorldStreamer& Streamer)
@@ -110,9 +114,15 @@ void UAcCharacterPresentationDomain::RefreshSurfaceWeatherMaterials(UAcWorldStre
 			{
 				continue;
 			}
+			const bool bHasCoverageHeight = Streamer.HasSurfaceCoverageHeight(Word);
+			State->bSurfaceSnowUseCoverageHeight = bHasCoverageHeight;
 			WrapMirroredSurfaceWeather(Streamer, *Actor, Pair.Key, Word,
-				State->ItemMaterialType, State->ItemMaterialFlags, State);
-			ApplyDynamicSurfaceWeatherState(*Actor, OutdoorSnowMode(*State));
+				State->ItemMaterialType, State->ItemMaterialFlags);
+			const bool bSheltered = State->bHasSurfaceSnowHistory
+				? State->bSurfaceSnowSheltered : State->bInInteriorCell;
+			const float History = State->bHasSurfaceSnowHistory ? State->SurfaceSnowHistory : 0.0f;
+			ApplyDynamicSurfaceWeatherState(*Actor, OutdoorSnowMode(*State),
+				bSheltered, History, bHasCoverageHeight);
 			State->AppliedSurfaceWeatherBlock = Word;
 			State->AppliedSurfaceWeatherComponents = Components;
 		}
@@ -127,9 +137,12 @@ void UAcCharacterPresentationDomain::RefreshSurfaceWeatherMaterials(UAcWorldStre
 			{
 				continue;
 			}
+			const bool bHasCoverageHeight = Streamer.HasSurfaceCoverageHeight(Word);
+			Static->bHasCoverageHeight = bHasCoverageHeight;
 			WrapMirroredSurfaceWeather(Streamer, *Actor, Pair.Key, Word,
-				Static->ItemMaterialType, Static->ItemMaterialFlags, nullptr);
-			ApplyDynamicSurfaceWeatherState(*Actor, 1);
+				Static->ItemMaterialType, Static->ItemMaterialFlags);
+			ApplyDynamicSurfaceWeatherState(*Actor, Static->bInInteriorCell ? 0 : 1,
+				Static->bInInteriorCell, 0.0f, bHasCoverageHeight);
 			Static->AppliedBlock = Word;
 			Static->AppliedComponents = Components;
 		}
@@ -137,7 +150,7 @@ void UAcCharacterPresentationDomain::RefreshSurfaceWeatherMaterials(UAcWorldStre
 }
 
 void UAcCharacterPresentationDomain::WrapMirroredSurfaceWeather(UAcWorldStreamer& Streamer, AActor& Actor,
-	uint32 ObjectId, uint32 Word, uint32 MaterialType, uint32 MaterialFlags, const FAcActorMirrorState* SnowState)
+	uint32 ObjectId, uint32 Word, uint32 MaterialType, uint32 MaterialFlags)
 {
 	for (UActorComponent* Component : Actor.GetComponents().Array())
 	{
@@ -151,17 +164,6 @@ void UAcCharacterPresentationDomain::WrapMirroredSurfaceWeather(UAcWorldStreamer
 		// What the streamer could not wrap (a follower's cached runtime material) is still the cache's shared
 		// instance: this actor's weather goes on a copy of its own (#7384).
 		Streamer.OwnSharedSurfaceWeatherMaterials(*Mesh, Actor);
-		if (!SnowState || !SnowState->bHasSurfaceSnowHistory) { continue; }
-		for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
-		{
-			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
-			if (MID && UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*MID, Actor))
-			{
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), SnowState->SurfaceSnowHistory);
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"),
-					static_cast<float>(SnowState->SurfaceSnowHistoryMode));
-			}
-		}
 	}
 }
 
@@ -175,14 +177,15 @@ static bool IsSharedWeatherMaterial(const UMaterialInstanceDynamic& Material, co
 		Material.GetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), Mode);
 }
 
-bool UAcCharacterPresentationDomain::ApplyDynamicSurfaceWeatherState(AActor& Actor, int32 OutdoorSnowMode)
+bool UAcCharacterPresentationDomain::ApplyDynamicSurfaceWeatherState(AActor& Actor, int32 OutdoorSnowMode,
+	bool bActorSheltered, float SnowHistory, bool bLandblockHasCoverageHeight, bool* bOutWroteAny)
 {
 	bool bSharedLeft = false;
-	const bool bIndoors = !bDynamicSurfaceWeatherEnabled;
-	const float Response = AcSurfaceMath::LocalActorSurfaceResponse(
-		bIndoors, DynamicSurfaceResponseStrength);
-	const float SnowMode = static_cast<float>(
-		AcSurfaceMath::LocalActorSnowMode(bIndoors, OutdoorSnowMode));
+	bool bWroteAny = false;
+	const AcSurfaceMath::DynamicActorWeatherPresentation Presentation =
+		AcSurfaceMath::ResolveDynamicActorWeather(
+			bDynamicSurfaceWeatherEnabled, bActorSheltered, SnowHistory,
+			OutdoorSnowMode, DynamicSurfaceResponseStrength, bLandblockHasCoverageHeight);
 	for (UActorComponent* Component : Actor.GetComponents().Array())
 	{
 		UMeshComponent* Mesh = Cast<UMeshComponent>(Component);
@@ -194,14 +197,23 @@ bool UAcCharacterPresentationDomain::ApplyDynamicSurfaceWeatherState(AActor& Act
 			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
 			if (MID && UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*MID, Actor))
 			{
-				MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"), Response);
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), SnowMode);
+				MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"), Presentation.ResponseStrength);
+				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), Presentation.SnowHistory);
+				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"),
+					static_cast<float>(Presentation.SnowMode));
+				MID->SetScalarParameterValue(TEXT("CoverageHasHeight"),
+					Presentation.bUseCoverageHeight ? 1.0f : 0.0f);
+				bWroteAny = true;
 			}
 			else if (MID && IsSharedWeatherMaterial(*MID, Actor))
 			{
 				bSharedLeft = true;
 			}
 		}
+	}
+	if (bOutWroteAny)
+	{
+		*bOutWroteAny = bWroteAny;
 	}
 	return bSharedLeft;
 }
@@ -219,10 +231,14 @@ void UAcCharacterPresentationDomain::TrackStaticSurfaceWeather(const FAcCoherent
 		}
 		Seen.Add(Object.object_id);
 		FStaticSurfaceWeatherState& State = StaticSurfaceWeatherStates.FindOrAdd(Object.object_id);
-		if (State.ItemMaterialType != Object.item_material_type || State.ItemMaterialFlags != Object.material_flags)
+		const bool bInterior = AcSurfaceMath::IsInteriorEnvCell(Object.cell_id);
+		if (State.ItemMaterialType != Object.item_material_type ||
+			State.ItemMaterialFlags != Object.material_flags ||
+			State.bInInteriorCell != bInterior)
 		{
 			State.ItemMaterialType = Object.item_material_type;
 			State.ItemMaterialFlags = Object.material_flags;
+			State.bInInteriorCell = bInterior;
 			State.AppliedBlock.Reset();
 		}
 	}
@@ -244,14 +260,19 @@ void UAcCharacterPresentationDomain::SetDynamicSurfaceWeatherEnabled(bool bEnabl
 		// A shared instance left on an actor sends it through its wrap again, which gives it a copy of its own.
 		if (FAcActorMirrorState* State = PresentationStates.Find(Pair.Key))
 		{
-			if (ApplyDynamicSurfaceWeatherState(*Actor, OutdoorSnowMode(*State)))
+			const bool bSheltered = State->bHasSurfaceSnowHistory
+				? State->bSurfaceSnowSheltered : State->bInInteriorCell;
+			const float History = State->bHasSurfaceSnowHistory ? State->SurfaceSnowHistory : 0.0f;
+			if (ApplyDynamicSurfaceWeatherState(*Actor, OutdoorSnowMode(*State),
+				bSheltered, History, State->bSurfaceSnowUseCoverageHeight))
 			{
 				State->AppliedSurfaceWeatherBlock.Reset();
 			}
 		}
 		else if (FStaticSurfaceWeatherState* Static = StaticSurfaceWeatherStates.Find(Pair.Key))
 		{
-			if (ApplyDynamicSurfaceWeatherState(*Actor, 1))
+			if (ApplyDynamicSurfaceWeatherState(*Actor, Static->bInInteriorCell ? 0 : 1,
+				Static->bInInteriorCell, 0.0f, Static->bHasCoverageHeight))
 			{
 				Static->AppliedBlock.Reset();
 			}
@@ -259,7 +280,8 @@ void UAcCharacterPresentationDomain::SetDynamicSurfaceWeatherEnabled(bool bEnabl
 	}
 }
 
-bool UAcCharacterPresentationDomain::SetDynamicSurfaceSnowHistory(uint32 ObjectId, float History, uint8 Mode)
+bool UAcCharacterPresentationDomain::SetDynamicSurfaceSnowHistory(uint32 ObjectId, float History, uint8 Mode,
+	bool bSheltered, bool bLandblockHasCoverageHeight)
 {
 	AActor* Actor = Mirror ? Mirror->FindMirroredActor(ObjectId) : nullptr;
 	if (!Actor) { return false; }
@@ -267,36 +289,17 @@ bool UAcCharacterPresentationDomain::SetDynamicSurfaceSnowHistory(uint32 ObjectI
 	const uint8 ClampedMode = static_cast<uint8>(FMath::Clamp<int32>(Mode, 0, 2));
 	FAcActorMirrorState* State = PresentationStates.Find(ObjectId);
 	if (!State) { return false; }
-	if (State->bHasSurfaceSnowHistory && State->SurfaceSnowHistoryMode == ClampedMode &&
-		FMath::IsNearlyEqual(State->SurfaceSnowHistory, ClampedHistory, 1.0f / 255.0f))
-	{
-		return true;
-	}
 	State->SurfaceSnowHistory = ClampedHistory;
 	State->SurfaceSnowHistoryMode = ClampedMode;
+	State->bSurfaceSnowSheltered = bSheltered;
+	State->bSurfaceSnowUseCoverageHeight = bLandblockHasCoverageHeight;
 	State->bHasSurfaceSnowHistory = true;
-	const float PresentedMode = bDynamicSurfaceWeatherEnabled
-		? static_cast<float>(ClampedMode) : 0.0f;
 	bool bWrote = false;
-	for (UActorComponent* Component : Actor->GetComponents().Array())
+	if (ApplyDynamicSurfaceWeatherState(*Actor, ClampedMode, bSheltered, ClampedHistory,
+		bLandblockHasCoverageHeight, &bWrote))
 	{
-		UMeshComponent* Mesh = Cast<UMeshComponent>(Component);
-		if (!Mesh || Mesh->IsA<UAcParticlePrimitive>()) { continue; }
-		for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
-		{
-			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
-			if (MID && UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*MID, *Actor))
-			{
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), ClampedHistory);
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), PresentedMode);
-				bWrote = true;
-			}
-			else if (MID && IsSharedWeatherMaterial(*MID, *Actor))
-			{
-				// Its wrap gives it a copy of its own and writes the history kept above on it.
-				State->AppliedSurfaceWeatherBlock.Reset();
-			}
-		}
+		// Its wrap gives it a copy of its own and writes the history kept above on it.
+		State->AppliedSurfaceWeatherBlock.Reset();
 	}
 	return bWrote;
 }
@@ -308,6 +311,7 @@ void UAcCharacterPresentationDomain::ClearDynamicSurfaceSnowHistory()
 		Pair.Value.bHasSurfaceSnowHistory = false;
 		Pair.Value.SurfaceSnowHistory = 0.0f;
 		Pair.Value.SurfaceSnowHistoryMode = 1;
+		Pair.Value.bSurfaceSnowSheltered = false;
 	}
 }
 

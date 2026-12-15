@@ -76,6 +76,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Tooling: hold Pose until ClearPose (or the world is left). */
 	void SetPose(const FAcWorldTooltipPose& Pose);

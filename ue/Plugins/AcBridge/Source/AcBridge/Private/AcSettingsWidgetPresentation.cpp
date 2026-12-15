@@ -131,6 +131,7 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ClearNameplateRowWidgets();
 	ClearFloatingCombatTextFilterRowWidgets();
 	ClearLowHealthWarningRowWidgets();
+	ClearDefaultCameraDistanceRowWidgets();
 	ClearItemTooltipComparisonRowWidgets();
 	ClearModernBehaviourRowWidgets();
 	ClearDungeonMapRevealAllRowWidgets();
@@ -143,6 +144,8 @@ void UAcSettingsWidget::ClearSettingsRows()
 	NormalizeEffectsValue = nullptr;
 	MonoDownmixCheckBox = nullptr;
 	ReducedDynamicsCheckBox = nullptr;
+	HighlightSlopesCheckBox = nullptr;
+	HighlightWaterCheckBox = nullptr;
 	VSyncCheckBox = nullptr;
 	SurfaceDetailCheckBox = nullptr;
 	ClearSeasonRowWidgets();
@@ -380,6 +383,7 @@ void UAcSettingsWidget::RebuildControlsRows()
 		InvertVerticalCheckBox), FMargin(0.0f, 6.0f));
 	InvertVerticalValue = MakeBody(WidgetTree, TEXT("InvertVerticalLookValue"), FText::GetEmpty());
 	AddVertical(SettingsRows, InvertVerticalValue);
+	AddDefaultCameraDistanceRows();
 	AddVertical(SettingsRows, AcTextStyle::MakeText(WidgetTree,
 		TEXT("BindingsHeading"),
 		NSLOCTEXT("MattekarSettings", "BindingsTitle", "ACTION BINDINGS"),
@@ -631,6 +635,21 @@ void UAcSettingsWidget::RebuildAccessibilityRows()
 	ReducedDynamicsValue = MakeBody(
 		WidgetTree, TEXT("ReducedDynamicsValue"), FText::GetEmpty());
 	AddVertical(SettingsRows, ReducedDynamicsValue);
+	// #8413: terrain highlights (UAcTerrainHighlightDomain); the Toggle Terrain Highlights key hides and shows them.
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("HighlightUnclimbableSlopes"),
+		NSLOCTEXT("MattekarSettings", "HighlightSlopes", "Highlight Unclimbable Slopes"),
+		NSLOCTEXT("MattekarSettings", "HighlightSlopesDescription",
+			"Tints ground too steep to climb in red, in both views."),
+		HighlightSlopesCheckBox), FMargin(0.0f, 8.0f));
+	HighlightSlopesValue = MakeBody(WidgetTree, TEXT("HighlightSlopesValue"), FText::GetEmpty());
+	AddVertical(SettingsRows, HighlightSlopesValue);
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("HighlightImpassableWater"),
+		NSLOCTEXT("MattekarSettings", "HighlightWater", "Highlight Impassable Water"),
+		NSLOCTEXT("MattekarSettings", "HighlightWaterDescription",
+			"Tints open water too deep to cross in magenta, in both views."),
+		HighlightWaterCheckBox), FMargin(0.0f, 8.0f));
+	HighlightWaterValue = MakeBody(WidgetTree, TEXT("HighlightWaterValue"), FText::GetEmpty());
+	AddVertical(SettingsRows, HighlightWaterValue);
 }
 
 void UAcSettingsWidget::RebuildAudioRows()
@@ -855,6 +874,8 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	if (NormalizeEffectsCheckBox) { NormalizeEffectsCheckBox->SetIsChecked(Draft.bNormalizeEffects); }
 	if (MonoDownmixCheckBox) { MonoDownmixCheckBox->SetIsChecked(Draft.bMonoDownmix); }
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->SetIsChecked(Draft.bReducedDynamics); }
+	if (HighlightSlopesCheckBox) { HighlightSlopesCheckBox->SetIsChecked(Draft.bHighlightUnclimbableSlopes); }
+	if (HighlightWaterCheckBox) { HighlightWaterCheckBox->SetIsChecked(Draft.bHighlightImpassableWater); }
 	if (VSyncCheckBox) { VSyncCheckBox->SetIsChecked(DraftEngine.bVSync); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->SetIsChecked(Draft.bSurfaceDetailEnabled); }
 	RefreshSeasonRows(Draft, Committed);
@@ -969,6 +990,10 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 		Draft.bMonoDownmix != Committed.bMonoDownmix);
 	SetRowValue(ReducedDynamicsValue, OnOffText(Draft.bReducedDynamics),
 		Draft.bReducedDynamics != Committed.bReducedDynamics);
+	SetRowValue(HighlightSlopesValue, OnOffText(Draft.bHighlightUnclimbableSlopes),
+		Draft.bHighlightUnclimbableSlopes != Committed.bHighlightUnclimbableSlopes);
+	SetRowValue(HighlightWaterValue, OnOffText(Draft.bHighlightImpassableWater),
+		Draft.bHighlightImpassableWater != Committed.bHighlightImpassableWater);
 	if (FrameRateValue)
 	{
 		const FText FrameRate = DraftEngine.FrameRateLimit <= 0.0f
@@ -1030,6 +1055,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	RefreshExperimentalRows(Draft, Committed);
 	RefreshFloatingCombatTextFilterRows(Draft, Committed);
 	RefreshLowHealthWarningRows(Draft, Committed);
+	RefreshDefaultCameraDistanceRows(Draft, Committed);
 	RefreshItemTooltipComparisonRow(Draft, Committed);
 	RefreshDungeonMapRevealAllRow(Draft, Committed);
 	RefreshWindowDockingRow(Draft, Committed);

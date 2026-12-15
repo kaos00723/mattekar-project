@@ -203,6 +203,76 @@ static void test_puddle_slope_feather_geometry()
 		"opposite-split adjacent cells share one continuous vertex response");
 }
 
+// #8413: the unclimbable-slope and impassable-water highlights on a synthetic 9x9 block.
+static void test_block_highlights()
+{
+	constexpr int Side = AcTerrainMath::AcBlockVertexSide;
+	constexpr float CellSize = 24.0f;
+	float Heights[Side * Side];
+	unsigned char Types[Side * Side];
+	bool Steep[AcTerrainMath::AcBlockTriangles];
+	// A ramp along x: each cell rises Rise metres. A plane's two triangles share its gradient, Rise / CellSize.
+	const auto Ramp = [&](float Rise)
+	{
+		for (int X = 0; X < Side; ++X)
+		{
+			for (int Y = 0; Y < Side; ++Y)
+			{
+				Heights[X * Side + Y] = Rise * static_cast<float>(X);
+				Types[X * Side + Y] = 1;
+			}
+		}
+	};
+	const auto CountSteep = [&]
+	{
+		int Count = 0;
+		for (bool bSteep : Steep) { Count += bSteep ? 1 : 0; }
+		return Count;
+	};
+	// The limit is a gradient of 1.125 (1.125^2 = 1.265625): 27 m per 24 m cell.
+	Ramp(26.9f);
+	CHECK(!AcTerrainMath::AcClassifyBlockHighlights(12, 34, Heights, Types, CellSize, Steep), "a dry block is not water");
+	CHECK(CountSteep() == 0, "a slope just under the walkable limit is climbable");
+	Ramp(27.1f);
+	AcTerrainMath::AcClassifyBlockHighlights(12, 34, Heights, Types, CellSize, Steep);
+	CHECK(CountSteep() == AcTerrainMath::AcBlockTriangles, "a slope just over the walkable limit is not");
+	// One raised vertex in a flat block: only triangles touching it tilt, each split deciding which ones.
+	Ramp(0.0f);
+	Heights[4 * Side + 4] = 40.0f;
+	AcTerrainMath::AcClassifyBlockHighlights(12, 34, Heights, Types, CellSize, Steep);
+	int Touching = 0;
+	bool bOnlyTouching = true;
+	for (int X = 0; X < AcTerrainMath::AcBlockCellSide; ++X)
+	{
+		for (int Y = 0; Y < AcTerrainMath::AcBlockCellSide; ++Y)
+		{
+			const int LL = X * Side + Y;
+			int Cell[6];
+			AcTerrainMath::AcCellTriangles(AcTerrainMath::AcSplitDir(12, 34, X, Y), LL, LL + Side, LL + 1, LL + Side + 1, Cell);
+			for (int T = 0; T < 2; ++T)
+			{
+				const bool bTouches = Cell[T * 3] == 40 || Cell[T * 3 + 1] == 40 || Cell[T * 3 + 2] == 40;
+				Touching += bTouches ? 1 : 0;
+				bOnlyTouching = bOnlyTouching && Steep[(X * AcTerrainMath::AcBlockCellSide + Y) * 2 + T] == bTouches;
+			}
+		}
+	}
+	CHECK(Touching >= 4 && bOnlyTouching, "a spike marks exactly the triangles that use its vertex");
+	// Water: only a block whose every vertex is a water type (16 to 20) is impassable.
+	for (unsigned char& Type : Types) { Type = 18; }
+	CHECK(AcTerrainMath::AcClassifyBlockHighlights(12, 34, Heights, Types, CellSize, Steep), "an all-water block is impassable");
+	Types[Side * Side - 1] = 21;
+	CHECK(!AcTerrainMath::AcClassifyBlockHighlights(12, 34, Heights, Types, CellSize, Steep),
+		"one non-water vertex makes the block passable");
+	Types[Side * Side - 1] = 16;
+	Types[0] = 20;
+	CHECK(AcTerrainMath::AcClassifyBlockHighlights(12, 34, Heights, Types, CellSize, Steep), "16 and 20 are water");
+	const AcTerrainMath::AcFloat3 Wall[3] = {{0, 0, 0}, {0, 0, 5}, {1, 0, 0}};
+	CHECK(AcTerrainMath::AcIsUnwalkableTriangle(Wall[0], Wall[1], Wall[2]), "a vertical face is unclimbable");
+	const AcTerrainMath::AcFloat3 Point[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+	CHECK(!AcTerrainMath::AcIsUnwalkableTriangle(Point[0], Point[1], Point[2]), "a degenerate face is not marked");
+}
+
 int main(int argc, char** argv)
 {
 	const char* golden = (argc > 1) ? argv[1] : "ac_split_golden.txt";
@@ -211,6 +281,7 @@ int main(int argc, char** argv)
 	test_neighbor_vertex();
 	test_triangle_interpolation();
 	test_puddle_slope_feather_geometry();
+	test_block_highlights();
 	if (g_fail == 0) { std::printf("AcTerrainMath: ALL PASS\n"); return 0; }
 	std::printf("AcTerrainMath: %d FAILURE(S)\n", g_fail);
 	return 1;

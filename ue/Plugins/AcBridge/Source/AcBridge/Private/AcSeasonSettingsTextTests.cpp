@@ -47,10 +47,10 @@ bool FAcSeasonSettingsStatusTextTest::RunTest(const FString&)
 		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Choose, EAcSeasonPace::Real, EAcCalendarSeason::Autumn),
 			MidDecember),
 		FString(TEXT("Now: Autumn -- stays until you change it")));
-	TestEqual(TEXT("a chosen season not built yet shows the usual look"),
+	TestEqual(TEXT("a chosen Summer shows the standard world look"),
 		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Choose, EAcSeasonPace::Real, EAcCalendarSeason::Summer),
 			MidDecember),
-		FString(TEXT("Now: Summer -- shown as the usual look until it is ready")));
+		FString(TEXT("Now: Summer (standard world look) -- stays until you change it")));
 	TestEqual(TEXT("a world's pin names the world"), SeasonStatusAt(Automatic, MidDecember, EAcCalendarSeason::Spring),
 		FString(TEXT("Set by this world: Spring")));
 	TestEqual(TEXT("Off is off under a world's pin too"),
@@ -72,8 +72,9 @@ bool FAcSeasonSettingsStatusTextTest::RunTest(const FString&)
 	TestEqual(TEXT("built Autumn, then the next change"), SeasonStatusAt(Automatic, FDateTime(2026, 11, 19, 12)),
 		FString::Printf(TEXT("Now: Autumn -- Winter arrives %s (in 12 days)"),
 			*AcSeasonSettingsText::ChangeDate(FDateTime(2026, 12, 1)).ToString()));
-	TestEqual(TEXT("a season not built yet, then the next change"), SeasonStatusAt(Automatic, FDateTime(2026, 8, 20, 12)),
-		FString::Printf(TEXT("Now: Summer -- shown as the usual look until it is ready; Autumn arrives %s (in 12 days)"),
+	TestEqual(TEXT("Summer on the schedule shows the standard world look, then the next change"),
+		SeasonStatusAt(Automatic, FDateTime(2026, 8, 20, 12)),
+		FString::Printf(TEXT("Now: Summer (standard world look) -- Autumn arrives %s (in 12 days)"),
 			*AcSeasonSettingsText::ChangeDate(FDateTime(2026, 9, 1)).ToString()));
 
 	// Every 6 hours from the Winter epoch: under two days the change is counted in hours, then under an hour.

@@ -185,6 +185,7 @@ void UAcTeleportGate::ResetState()
 	DestCellId = 0;
 	bDestIndoors = false;
 	bSeqInit = false;
+	LastHibernatedAckCellId = 0;
 	bHaveLastLandblock = false;
 	bPortalActive = false;
 	bPortalReplacementPending = false;
@@ -396,6 +397,14 @@ void UAcTeleportGate::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 	TrackWorldExit(Ctx, T);
 	PublishFastPortal(bHaveT, T, FPlatformTime::Seconds());
+
+	if (Subsystem->IsWorldPresentationHibernated())
+	{
+		bool bIgnoredJump = false;
+		TrackPlayerLandblock(Ctx, bIgnoredJump);
+		TickHibernatedTeleport(Ctx, bHaveT, T);
+		return;
+	}
 
 	// A lapped read leaves T default (inactive). Keep the current hold if we can't read this
 	// tick rather than flapping the fade; only act on a confirmed read.
@@ -1018,6 +1027,138 @@ void UAcTeleportGate::OnBridgeLost()
 	}
 	DespawnPortal();
 	ResetState();
+}
+
+void UAcTeleportGate::OnWorldPresentationHibernated()
+{
+	if (bHolding && !bWorldExitHold)
+	{
+		if (bSawActive && !bReadySent && Subsystem != nullptr)
+		{
+			FAcBridgeReader* Reader = Subsystem->GetReader();
+			FAcTeleportState T;
+			if (Reader != nullptr && Reader->ReadTeleport(T) && T.bActive)
+			{
+				const uint32 AckCellId = T.DestCellId != 0u ? T.DestCellId : DestCellId;
+				const uint32 AckLandblock = T.DestLandblock != 0u ? T.DestLandblock : DestLandblock;
+				bool bAcked = false;
+				if (T.NativeEpoch != 0u)
+				{
+					if (UAcLobbyDomain* Lobby = Subsystem->GetDomain<UAcLobbyDomain>())
+					{
+						bAcked = AckCellId != 0u
+							&& Lobby->RequestNativeTeleportReady(T.NativeEpoch, T.TeleportSeq, AckCellId);
+					}
+				}
+				else
+				{
+					Subsystem->PublishStreamReady(AckLandblock);
+					bAcked = true;
+				}
+				if (bAcked)
+				{
+					bReadySent = true;
+					LastTeleportSeq = T.TeleportSeq;
+					LastHibernatedAckCellId = AckCellId;
+					UE_LOG(LogAcTeleport, Log,
+						TEXT("[teleport] hibernated mid-hold -> immediate ue_ready seq=%u cell=0x%08X"),
+						T.TeleportSeq, AckCellId);
+				}
+			}
+		}
+		if (Subsystem != nullptr)
+		{
+			if (APlayerCameraManager* Cm = AcTeleportGatePrivate::CameraManager(Subsystem->GetWorld()))
+			{
+				Cm->SetManualCameraFade(0.0f, FLinearColor::Black, false);
+			}
+		}
+		DespawnPortal();
+		bHolding = false;
+		bDestinationReady = false;
+		bWorldEntryHold = false;
+		bInboundExitRequested = false;
+		bInboundExitPlaying = false;
+		bRevealing = false;
+		bVisualCompleteAwaitingRelease = false;
+		AcCameraArrival::Clear(Subsystem ? Subsystem->GetWorld() : nullptr);
+	}
+}
+
+void UAcTeleportGate::TickHibernatedTeleport(const FAcFrameContextV2& Ctx, bool bHaveT, const FAcTeleportState& T)
+{
+	if (!bHaveT || Subsystem == nullptr)
+	{
+		return;
+	}
+	if (!bSeqInit)
+	{
+		LastTeleportSeq = T.NativeEpoch && T.bActive ? T.TeleportSeq - 1u : T.TeleportSeq;
+		bSeqInit = true;
+	}
+	if (T.NativeEpoch != 0u && Ctx.bInWorld && T.NativeEpoch != LastNativeWorldEntryEpoch)
+	{
+		LastNativeWorldEntryEpoch = T.NativeEpoch;
+		bObservedOutOfWorld = false;
+	}
+	if (T.NativeEpoch != 0u && T.bNativeLogoffRequested)
+	{
+		if (UAcLobbyDomain* Lobby = Subsystem->GetDomain<UAcLobbyDomain>())
+		{
+			Lobby->RequestNativeLogoffCovered(T.NativeEpoch);
+		}
+	}
+	if (!T.bActive)
+	{
+		bReadySent = false;
+		LastHibernatedAckCellId = 0;
+		return;
+	}
+
+	const uint32 AckCellId = T.DestCellId != 0u ? T.DestCellId : Ctx.PresentationFrame().PlayerCellId;
+	const uint32 AckLandblock = T.DestLandblock != 0u ? T.DestLandblock : (AckCellId >> 16);
+	const bool bNeedAck = (T.TeleportSeq != LastTeleportSeq) || !bReadySent
+		|| (AckCellId != 0u && AckCellId != LastHibernatedAckCellId);
+	if (!bNeedAck)
+	{
+		return;
+	}
+
+	bool bAcked = false;
+	if (T.NativeEpoch != 0u)
+	{
+		if (AckCellId == 0u)
+		{
+			return;
+		}
+		if (UAcLobbyDomain* Lobby = Subsystem->GetDomain<UAcLobbyDomain>())
+		{
+			bAcked = Lobby->RequestNativeTeleportReady(T.NativeEpoch, T.TeleportSeq, AckCellId);
+		}
+	}
+	else
+	{
+		Subsystem->PublishStreamReady(AckLandblock);
+		bAcked = true;
+	}
+
+	if (!bAcked)
+	{
+		return;
+	}
+	bReadySent = true;
+	LastTeleportSeq = T.TeleportSeq;
+	LastHibernatedAckCellId = AckCellId;
+	if (const TSharedPtr<FAcNativePresentationAudit, ESPMode::ThreadSafe> Audit =
+		Ctx.Reader ? Ctx.Reader->GetNativePresentationAudit() : nullptr)
+	{
+		Audit->CompleteDelivery(EAcNativePresentationKind::Teleport, T.TeleportSeq,
+			EAcNativePresentationResult::Skipped, FPlatformTime::Seconds(),
+			TEXT("world presentation hibernated"));
+	}
+	UE_LOG(LogAcTeleport, Log,
+		TEXT("[teleport] hibernated -> immediate ue_ready seq=%u lb=0x%04X cell=0x%08X"),
+		T.TeleportSeq, AckLandblock, AckCellId);
 }
 
 // Scripted capture (mcp/shot_director.py) waits on this after a teleport: the client has arrived well before the

@@ -51,6 +51,16 @@ bool AcSeasonSchedule::IsBuilt(EAcCalendarSeason Season)
 		Season == EAcCalendarSeason::Autumn;
 }
 
+bool AcSeasonSchedule::UsesDefaultLook(EAcCalendarSeason Season)
+{
+	return Season == EAcCalendarSeason::Summer;
+}
+
+bool AcSeasonSchedule::IsChoosable(EAcCalendarSeason Season)
+{
+	return IsBuilt(Season) || UsesDefaultLook(Season);
+}
+
 EAcSeason AcSeasonSchedule::Present(EAcCalendarSeason Season)
 {
 	if (!IsBuilt(Season))

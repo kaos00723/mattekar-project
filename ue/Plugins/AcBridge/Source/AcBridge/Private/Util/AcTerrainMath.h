@@ -89,6 +89,73 @@ namespace AcTerrainMath
 		return LengthSq > 1.0e-8f ? std::fabs(Nz) / std::sqrt(LengthSq) : 0.0f;
 	}
 
+	// #8413: a terrain face too steep to climb. Its gradient squared, (dz/dx)^2 + (dz/dy)^2, is over 1.265625 (a
+	// slope over about 48.4 deg, an up component under about 0.664): the retail walkable limit (physics' FloorZ is
+	// 0.66417), as the old SkunkVision plugin tested it. A vertical face is too steep; a degenerate one is not.
+	inline constexpr float AcUnwalkableGradientSquared = 1.265625f;
+
+	inline bool AcIsUnwalkableTriangle(const AcFloat3& A, const AcFloat3& B, const AcFloat3& C)
+	{
+		const float ABx = B.X - A.X, ABy = B.Y - A.Y, ABz = B.Z - A.Z;
+		const float ACx = C.X - A.X, ACy = C.Y - A.Y, ACz = C.Z - A.Z;
+		const float Nx = ABy * ACz - ABz * ACy;
+		const float Ny = ABz * ACx - ABx * ACz;
+		const float Nz = ABx * ACy - ABy * ACx;
+		const float Across = Nx * Nx + Ny * Ny;
+		if (Across + Nz * Nz <= 1.0e-8f)
+		{
+			return false;
+		}
+		return Across > AcUnwalkableGradientSquared * Nz * Nz;
+	}
+
+	// AC's water terrain types (16 to 20), as physics reads them from a landblock's terrain words.
+	inline bool AcIsWaterTerrainType(int Type)
+	{
+		return Type >= 16 && Type <= 20;
+	}
+
+	inline constexpr int AcBlockVertexSide = 9;
+	inline constexpr int AcBlockCellSide = AcBlockVertexSide - 1;
+	inline constexpr int AcBlockTriangles = AcBlockCellSide * AcBlockCellSide * 2;
+
+	// #8413: one landblock's terrain highlights. Heights and Types are its 9x9 vertices (index X * 9 + Y, AC's grid with
+	// y north), CellSize the cell's width in the heights' unit. OutSteep[(X * 8 + Y) * 2 + T] is whether the cell's
+	// triangle T (in AcCellTriangles' order) is too steep to climb. Returns whether the whole block is water: physics
+	// collides a walker with every cell of such a block (it allows only a missile), so the block is impassable.
+	inline bool AcClassifyBlockHighlights(int LbX, int LbY, const float* Heights, const unsigned char* Types,
+		float CellSize, bool* OutSteep)
+	{
+		bool bWholeWater = true;
+		for (int Vertex = 0; Vertex < AcBlockVertexSide * AcBlockVertexSide; ++Vertex)
+		{
+			bWholeWater = bWholeWater && AcIsWaterTerrainType(Types[Vertex]);
+		}
+		for (int X = 0; X < AcBlockCellSide; ++X)
+		{
+			for (int Y = 0; Y < AcBlockCellSide; ++Y)
+			{
+				const int LL = AcVertexIndex(X, Y, AcBlockVertexSide);
+				const int LR = AcVertexIndex(X + 1, Y, AcBlockVertexSide);
+				int Cell[6];
+				AcCellTriangles(AcSplitDir(LbX, LbY, X, Y), LL, LR, LL + 1, LR + 1, Cell);
+				for (int Triangle = 0; Triangle < 2; ++Triangle)
+				{
+					AcFloat3 Corners[3];
+					for (int Corner = 0; Corner < 3; ++Corner)
+					{
+						const int Index = Cell[Triangle * 3 + Corner];
+						Corners[Corner] = {static_cast<float>(Index / AcBlockVertexSide) * CellSize,
+							static_cast<float>(Index % AcBlockVertexSide) * CellSize, Heights[Index]};
+					}
+					OutSteep[(X * AcBlockCellSide + Y) * 2 + Triangle] =
+						AcIsUnwalkableTriangle(Corners[0], Corners[1], Corners[2]);
+				}
+			}
+		}
+		return bWholeWater;
+	}
+
 	// Match the material's geometric flatness gate on the CPU. Storing this eligibility at vertices,
 	// rather than raw upness, gives a full one-triangle 1-to-0 fade beside an eligible flat face.
 	inline float AcPuddleSlopeGate(float Up)

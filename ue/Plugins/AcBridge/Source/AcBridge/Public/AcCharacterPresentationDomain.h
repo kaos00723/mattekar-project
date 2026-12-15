@@ -95,6 +95,8 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
+	void OnWorldPresentationHibernated() override;
 	bool HasCreatureReplacement(uint32 SetupId) const;
 	bool IsCreatureReplacementRemastered() const { return bCreatureReplacementRemastered; }
 	/** Last complete client appearance of a corpse on a registered setup (#1526), or null. */
@@ -194,7 +196,8 @@ public:
 		return true;
 	}
 	void RefreshSurfaceWeatherMaterials(UAcWorldStreamer& Streamer);
-	bool SetDynamicSurfaceSnowHistory(uint32 ObjectId, float History, uint8 Mode);
+	bool SetDynamicSurfaceSnowHistory(uint32 ObjectId, float History, uint8 Mode,
+		bool bSheltered = false, bool bLandblockHasCoverageHeight = true);
 	void ClearDynamicSurfaceSnowHistory();
 	void SetDynamicSurfaceWeatherEnabled(bool bEnabled);
 	bool ApplyPreviewComposition(
@@ -272,6 +275,7 @@ private:
 	friend class FAcCharacterAttachmentTest;
 	friend class FAcRuntimeSkeletalObservedDemandTest;
 	friend class FAcMirroredStaticWeatherTest;
+	friend class FAcActorSnowShelterTest;
 	void SeatAttachments(const FAcCoherentPresentationFrameV1& Presentation);
 	void PrepareObservedRuntimeAnimation(const AcObject& Object, bool bLocalPlayer);
 	void LoadCreatureReplacements();
@@ -415,10 +419,13 @@ private:
 	void TrackStaticSurfaceWeather(const FAcCoherentPresentationFrameV1& Presentation);
 	/** Wrap one mirrored actor's lit mesh slots in its landblock's coverage. */
 	void WrapMirroredSurfaceWeather(UAcWorldStreamer& Streamer, AActor& Actor, uint32 ObjectId, uint32 Word,
-		uint32 MaterialType, uint32 MaterialFlags, const FAcActorMirrorState* SnowState);
-	/** Writes the actor's response and snow mode on its own weather materials. True when a shared cached one was
-	 *  left unwritten: the actor's wrap must run again to give it a copy of its own (#7384). */
-	bool ApplyDynamicSurfaceWeatherState(AActor& Actor, int32 OutdoorSnowMode);
+		uint32 MaterialType, uint32 MaterialFlags);
+	/** Writes the actor's response, snow history/mode and coverage-height gate on its own weather
+	 *  materials. True when a shared cached one was left unwritten: the actor's wrap must run again
+	 *  to give it a copy of its own (#7384, #8432). */
+	bool ApplyDynamicSurfaceWeatherState(AActor& Actor, int32 OutdoorSnowMode,
+		bool bActorSheltered = false, float SnowHistory = 0.0f,
+		bool bLandblockHasCoverageHeight = true, bool* bOutWroteAny = nullptr);
 	/**
 	 * A2b-2b: apply live composition (palette shifts, texture overrides, part swaps) onto the RUNTIME
 	 * skeletal rig via per-instance component material overrides. Resolves the resident rig's per-slot compose metadata (owning part,
@@ -532,6 +539,8 @@ private:
 		/** Unset when the item's material identity or a recolor replaced its materials. */
 		TOptional<uint32> AppliedBlock;
 		uint32 AppliedComponents = 0;
+		bool bInInteriorCell = false;
+		bool bHasCoverageHeight = true;
 	};
 	TMap<uint32, FStaticSurfaceWeatherState> StaticSurfaceWeatherStates;
 

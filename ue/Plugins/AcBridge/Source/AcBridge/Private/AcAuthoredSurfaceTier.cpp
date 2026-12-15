@@ -16,8 +16,8 @@ UAcAssetLibrary* FAcAuthoredSurfaceTier::BeginRefresh(const UObject& WorldContex
 		Assets = Bridge ? Bridge->GetDomain<UAcAssetLibrary>() : nullptr;
 		Library = Assets;
 	}
-	if (!Assets || Assets->GetSurfaceShaderGeneration() == Generation) { return nullptr; }
-	Generation = Assets->GetSurfaceShaderGeneration();
+	if (!Assets || Assets->GetAuthoredSurfaceMaterialGeneration() == Generation) { return nullptr; }
+	Generation = Assets->GetAuthoredSurfaceMaterialGeneration();
 	return Assets;
 }
 

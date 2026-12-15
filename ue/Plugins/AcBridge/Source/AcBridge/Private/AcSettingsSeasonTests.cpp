@@ -24,7 +24,7 @@
 #include "Misc/ScopeExit.h"
 
 // ADR 0062 section 11: Settings > Presentation's two-level Season rows -- the mode strip, Automatic's pace, Choose's
-// seasons (the unbuilt ones off) and the status line -- driven as the player drives them, on a test-owned settings
+// seasons (Summer using the standard world look) and the status line -- driven as the player drives them, on a test-owned settings
 // subsystem and model, with ac.Seasons.Available on and the schedule's clock moved to a fixed date.
 
 namespace AcSettingsSeasonTests
@@ -200,12 +200,15 @@ bool FAcSettingsSeasonModeTest::RunTest(const FString&)
 	TestTrue(TEXT("Automatic again keeps its pace and the chosen season"), IsShown(Shell.PaceRow) &&
 		Shell.Draft().Pace == EAcSeasonPace::Dereth && Shell.Draft().Chosen == EAcCalendarSeason::Spring);
 
-	// Summer under the real seasons is not built: Choose starts on Winter.
+	// Summer under the real seasons uses the standard world look and is choosable: Choose starts on Summer.
 	SetClock(Clock, FDateTime(2027, 7, 15, 12));
 	Shell.StepPace(-10);
 	Shell.Press(*Shell.Mode, 1);
-	TestEqual(TEXT("Choose over a season not built yet starts on Winter"), Shell.Draft().Chosen,
-		EAcCalendarSeason::Winter);
+	TestEqual(TEXT("Choose during Summer starts on Summer"), Shell.Draft().Chosen, EAcCalendarSeason::Summer);
+	TestEqual(TEXT("the wear strip selects Summer"), Shell.Wear->GetSelectedIndex(),
+		static_cast<int32>(EAcCalendarSeason::Summer));
+	TestEqual(TEXT("and the status line says Summer uses the standard world look"), Shell.Status->GetText().ToString(),
+		FString(TEXT("Now: Summer (standard world look) -- stays until you change it")));
 
 	// Autumn under the real seasons is built: Choose starts on Autumn, and Autumn can be picked directly.
 	Shell.Press(*Shell.Mode, 0);
@@ -229,13 +232,13 @@ bool FAcSettingsSeasonModeTest::RunTest(const FString&)
 	return true;
 }
 
-// Choose's seasons that are not built yet (Summer today) are off: a click changes nothing, their tooltip
-// says why, and the keyboard passes them by; the built ones are choices.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsSeasonUnbuiltTest,
-	"Mattekar.UI.Settings.Season.UnbuiltSeasonsDisabled",
+// Choose's seasons: all four calendar seasons are choosable, Winter/Spring/Autumn are built, and Summer uses the
+// standard world look (presents Default, same as Off) with a tooltip explaining that.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsSeasonChooseSegmentsTest,
+	"Mattekar.UI.Settings.Season.ChooseSegments",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FAcSettingsSeasonUnbuiltTest::RunTest(const FString&)
+bool FAcSettingsSeasonChooseSegmentsTest::RunTest(const FString&)
 {
 	using namespace AcSettingsSeasonTests;
 	AddExpectedMessage(TEXT("is not a valid local player"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains,
@@ -262,45 +265,51 @@ bool FAcSettingsSeasonUnbuiltTest::RunTest(const FString&)
 	for (int32 Index = 0; Index < Shell.Wear->GetTabCount(); ++Index)
 	{
 		const EAcCalendarSeason Season = static_cast<EAcCalendarSeason>(Index);
-		const bool bBuilt = AcSeasonSchedule::IsBuilt(Season);
+		const bool bChoosable = AcSeasonSchedule::IsChoosable(Season);
+		const bool bDefaultLook = AcSeasonSchedule::UsesDefaultLook(Season);
 		const UButton* Tab = Shell.Wear->GetTabButton(Index);
 		const FString What = AcSeasonSchedule::LexToString(Season);
 		if (!TestNotNull(*(What + TEXT(" has a segment")), Tab))
 		{
 			return false;
 		}
-		TestEqual(*(What + TEXT(": on exactly when built")), Shell.Wear->IsTabEnabled(Index), bBuilt);
-		TestEqual(*(What + TEXT(": the keyboard reaches it exactly when built")), Tab->GetIsEnabled() &&
-			Tab->GetCachedWidget().IsValid() && Tab->GetCachedWidget()->IsEnabled(), bBuilt);
-		TestEqual(*(What + TEXT(": its tooltip")), UAcTooltipWidget::GetText(Tab).ToString(),
-			bBuilt ? FString() : FString(TEXT("Not built yet.")));
-		if (!bBuilt)
-		{
-			Shell.Press(*Shell.Wear, Index);
-			TestEqual(*(What + TEXT(": a click changes nothing")), Shell.Draft().Chosen, EAcCalendarSeason::Winter);
-			TestEqual(*(What + TEXT(": and the strip keeps Winter")), Shell.Wear->GetSelectedIndex(), 0);
-		}
+		TestEqual(*(What + TEXT(": on exactly when choosable")), Shell.Wear->IsTabEnabled(Index), bChoosable);
+		TestEqual(*(What + TEXT(": the keyboard reaches it exactly when choosable")), Tab->GetIsEnabled() &&
+			Tab->GetCachedWidget().IsValid() && Tab->GetCachedWidget()->IsEnabled(), bChoosable);
+		const FString ExpectedTooltip = !bChoosable ? FString(TEXT("Not built yet."))
+			: bDefaultLook ? FString(TEXT("The standard world look, the same as Off.")) : FString();
+		TestEqual(*(What + TEXT(": its tooltip")), UAcTooltipWidget::GetText(Tab).ToString(), ExpectedTooltip);
 	}
-	TestTrue(TEXT("only Summer is unbuilt today"), !AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Summer) &&
+	TestTrue(TEXT("Summer uses the default look without being marked built; the other three are built"),
+		!AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Summer) &&
+		AcSeasonSchedule::UsesDefaultLook(EAcCalendarSeason::Summer) &&
+		AcSeasonSchedule::IsChoosable(EAcCalendarSeason::Summer) &&
+		AcSeasonSchedule::Present(EAcCalendarSeason::Summer) == EAcSeason::Default &&
 		AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Winter) &&
 		AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Spring) &&
 		AcSeasonSchedule::IsBuilt(EAcCalendarSeason::Autumn));
 	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Spring));
-	TestEqual(TEXT("a built season is a choice"), Shell.Draft().Chosen, EAcCalendarSeason::Spring);
+	TestEqual(TEXT("Spring is a choice"), Shell.Draft().Chosen, EAcCalendarSeason::Spring);
+	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Summer));
+	TestEqual(TEXT("Summer is a choice"), Shell.Draft().Chosen, EAcCalendarSeason::Summer);
+	TestEqual(TEXT("and the strip selects Summer"), Shell.Wear->GetSelectedIndex(),
+		static_cast<int32>(EAcCalendarSeason::Summer));
+	TestEqual(TEXT("and the status line explains Summer's standard world look"), Shell.Status->GetText().ToString(),
+		FString(TEXT("Now: Summer (standard world look) -- stays until you change it")));
 	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Autumn));
 	TestEqual(TEXT("Autumn is a choice"), Shell.Draft().Chosen, EAcCalendarSeason::Autumn);
 	TestEqual(TEXT("and the strip selects Autumn"), Shell.Wear->GetSelectedIndex(),
 		static_cast<int32>(EAcCalendarSeason::Autumn));
 
-	// A saved choice of a season not built here (a newer build's) shows no segment selected rather than an off one.
+	// A saved choice of Summer refreshes as selected on the strip.
 	FAcSeasonSetting Saved = Shell.Draft();
 	Saved.Chosen = EAcCalendarSeason::Summer;
 	Shell.Settings->SetDraftSeason(Saved);
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Shell.Widget);
-	TestEqual(TEXT("an unbuilt saved season shows no segment selected"), Shell.Wear->GetSelectedIndex(),
-		static_cast<int32>(INDEX_NONE));
+	TestEqual(TEXT("a saved Summer shows Summer selected"), Shell.Wear->GetSelectedIndex(),
+		static_cast<int32>(EAcCalendarSeason::Summer));
 	Shell.Press(*Shell.Wear, static_cast<int32>(EAcCalendarSeason::Winter));
-	TestEqual(TEXT("and a built season picked then shows"), Shell.Wear->GetSelectedIndex(), 0);
+	TestEqual(TEXT("and another season picked then shows"), Shell.Wear->GetSelectedIndex(), 0);
 	return true;
 }
 

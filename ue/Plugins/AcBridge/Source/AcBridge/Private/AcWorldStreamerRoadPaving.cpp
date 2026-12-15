@@ -435,3 +435,16 @@ void UAcRoadPavingStreamer::TickRoadPaving(UAcWorldStreamer& Streamer, bool bHav
 		RoadPavingBlocks.Add(Best).Owner = Streamer.TerrainActors.FindRef(Best);
 	}
 }
+
+void UAcRoadPavingStreamer::ResetForHibernation()
+{
+	RoadPavingBlocks.Reset();
+	RoadPavingLoadHandle.Reset();
+	RoadPavingMeshes.Reset();
+	RoadPavingSizes.Reset();
+	RoadPavingTops.Reset();
+	RoadPavingMaterial = nullptr;
+	bRoadPavingAssetsRequested = false;
+	bRoadPavingAssetsResolved = false;
+	bRoadPavingAssetsValid = false;
+}

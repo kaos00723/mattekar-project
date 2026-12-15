@@ -51,6 +51,7 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** True while anything may be replaced: ac.SpellEffects or ac.CreatureEffects on, Effects requested Remastered,
 	 *  and the Remastered (not Original) view. */

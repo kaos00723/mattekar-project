@@ -85,7 +85,7 @@ FText AcSeasonSettingsText::Status(const FAcSeasonSetting& Setting, const AcSeas
 			SeasonName(Season));
 	}
 	const bool bNext = Schedule.Source == ESource::Schedule && Schedule.NextChange.IsSet();
-	if (!AcSeasonSchedule::IsBuilt(Season))
+	if (!AcSeasonSchedule::IsChoosable(Season))
 	{
 		if (bNext)
 		{
@@ -95,6 +95,22 @@ FText AcSeasonSettingsText::Status(const FAcSeasonSetting& Setting, const AcSeas
 		}
 		return FText::Format(NSLOCTEXT("MattekarSettings", "SeasonStatusUnbuilt",
 			"Now: {0} -- shown as the usual look until it is ready"), SeasonName(Season));
+	}
+	if (AcSeasonSchedule::UsesDefaultLook(Season))
+	{
+		if (Schedule.Source == ESource::Chosen)
+		{
+			return FText::Format(NSLOCTEXT("MattekarSettings", "SeasonStatusDefaultChosen",
+				"Now: {0} (standard world look) -- stays until you change it"), SeasonName(Season));
+		}
+		if (bNext)
+		{
+			return FText::Format(NSLOCTEXT("MattekarSettings", "SeasonStatusDefaultNext",
+				"Now: {0} (standard world look) -- {1}"), SeasonName(Season),
+				SeasonArrivalText(Schedule.NextSeason, *Schedule.NextChange, Now));
+		}
+		return FText::Format(NSLOCTEXT("MattekarSettings", "SeasonStatusDefault",
+			"Now: {0} (standard world look)"), SeasonName(Season));
 	}
 	if (Schedule.Source == ESource::Chosen)
 	{

@@ -144,7 +144,7 @@ static FString PropName(AcAuthoredProp::ERole Role)
 	case ERole::ShortParasolMushroom: return TEXT("short_umbrella_mushroom");
 	case ERole::Scroll: return TEXT("scroll");
 	case ERole::RolledScroll: return TEXT("rolled_scroll");
-	case ERole::Sack: return TEXT("sack");
+	case ERole::Sack: case ERole::CrimsonSack: case ERole::BlackSack: return TEXT("sack");
 	case ERole::TiedSack: return TEXT("tied_sack");
 	case ERole::Bucket: return TEXT("bucket");
 	case ERole::OilLamp: return TEXT("oil_lamp");
@@ -288,6 +288,32 @@ static FString PropName(AcAuthoredProp::ERole Role)
 	case ERole::IronCage: return TEXT("iron_cage");
 	case ERole::ArcheryTarget: return TEXT("archery_target");
 	case ERole::TumerokChair: return TEXT("tumerok_chair");
+	case ERole::SewerGrate: return TEXT("sewer_grate");
+	case ERole::SewerPipeOutlet: return TEXT("sewer_pipe_outlet");
+	case ERole::SewerWallGrate: return TEXT("sewer_wall_grate");
+	case ERole::ViamontianChair: return TEXT("viamontian_chair");
+	case ERole::DarkEmpyreanLowTable: return TEXT("dark_empyrean_low_table");
+	case ERole::EmpyreanOrnateAltar: return TEXT("empyrean_ornate_altar");
+	case ERole::EmpyreanSmallPedestal: return TEXT("empyrean_small_pedestal");
+	case ERole::StoneCairn: return TEXT("stone_cairn");
+	case ERole::FalatacotObelisk: return TEXT("falatacot_obelisk");
+	case ERole::FalatacotBustMonolith: return TEXT("falatacot_bust_monolith");
+	case ERole::FalatacotSoulTrap: return TEXT("falatacot_soul_trap");
+	case ERole::Gravestone: return TEXT("gravestone");
+	case ERole::TumerokHideRackDark: return TEXT("tumerok_hide_rack_dark");
+	case ERole::TumerokHideRackTan: return TEXT("tumerok_hide_rack_tan");
+	case ERole::StewCauldronGreen: return TEXT("stew_cauldron_green");
+	case ERole::StewCauldronBrown: return TEXT("stew_cauldron_brown");
+	case ERole::HeavyGrinder: return TEXT("heavy_grinder");
+	case ERole::MetalPress: return TEXT("metal_press");
+	case ERole::TreasureHoard: return TEXT("treasure_hoard");
+	case ERole::TallCoinStack: return TEXT("tall_coin_stack");
+	case ERole::GardenDrudge: return TEXT("garden_drudge");
+	case ERole::NannersBunch: return TEXT("nanners_bunch");
+	case ERole::RabbitCarcass: return TEXT("rabbit_carcass");
+	case ERole::LogStool: return TEXT("log_stool");
+	case ERole::SandbagStack: return TEXT("sandbag_stack");
+	case ERole::FurRug: return TEXT("fur_rug");
 	case ERole::LargeStair: return TEXT("large_stair");
 	case ERole::SmallStair: return TEXT("small_stair");
 	case ERole::FishingRod: return TEXT("fishing_rod");
@@ -501,7 +527,7 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	// contained-water kit's (UAcContainedWaterComponent, #4180).
 	case ERole::Scroll: return {TEXT("scroll")};
 	case ERole::RolledScroll: return {TEXT("rolled_scroll")};
-	case ERole::Sack: return {TEXT("sack")};
+	case ERole::Sack: case ERole::CrimsonSack: case ERole::BlackSack: return {TEXT("sack")};
 	case ERole::TiedSack: return {TEXT("tied_sack")};
 	case ERole::Bucket: return {TEXT("bucket")};
 	case ERole::OilLamp: return {TEXT("oil_lamp")};
@@ -660,6 +686,32 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	case ERole::IronCage: return {TEXT("iron_cage")};
 	case ERole::ArcheryTarget: return {TEXT("archery_target")};
 	case ERole::TumerokChair: return {TEXT("tumerok_chair")};
+	case ERole::SewerGrate: return {TEXT("sewer_grate")};
+	case ERole::SewerPipeOutlet: return {TEXT("sewer_pipe_outlet")};
+	case ERole::SewerWallGrate: return {TEXT("sewer_wall_grate")};
+	case ERole::ViamontianChair: return {TEXT("viamontian_chair")};
+	case ERole::DarkEmpyreanLowTable: return {TEXT("dark_empyrean_low_table")};
+	case ERole::EmpyreanOrnateAltar: return {TEXT("empyrean_ornate_altar")};
+	case ERole::EmpyreanSmallPedestal: return {TEXT("empyrean_small_pedestal")};
+	case ERole::StoneCairn: return {TEXT("stone_cairn")};
+	case ERole::FalatacotObelisk: return {TEXT("falatacot_obelisk")};
+	case ERole::FalatacotBustMonolith: return {TEXT("falatacot_bust_monolith")};
+	case ERole::FalatacotSoulTrap: return {TEXT("falatacot_soul_trap")};
+	case ERole::Gravestone: return {TEXT("gravestone")};
+	case ERole::TumerokHideRackDark: return {TEXT("tumerok_hide_rack_dark")};
+	case ERole::TumerokHideRackTan: return {TEXT("tumerok_hide_rack_tan")};
+	case ERole::StewCauldronGreen: return {TEXT("stew_cauldron_green")};
+	case ERole::StewCauldronBrown: return {TEXT("stew_cauldron_brown")};
+	case ERole::HeavyGrinder: return {TEXT("heavy_grinder")};
+	case ERole::MetalPress: return {TEXT("metal_press")};
+	case ERole::TreasureHoard: return {TEXT("treasure_hoard")};
+	case ERole::TallCoinStack: return {TEXT("tall_coin_stack")};
+	case ERole::GardenDrudge: return {TEXT("garden_drudge")};
+	case ERole::NannersBunch: return {TEXT("nanners_bunch")};
+	case ERole::RabbitCarcass: return {TEXT("rabbit_carcass")};
+	case ERole::LogStool: return {TEXT("log_stool")};
+	case ERole::SandbagStack: return {TEXT("sandbag_stack")};
+	case ERole::FurRug: return {TEXT("fur_rug")};
 	case ERole::WaterTub: return {TEXT("water_tub")};
 	case ERole::OpenWell: return {TEXT("open_well")};
 	// The basin is first: its water stands in the first part's frame. The face is the block up the wall.
@@ -861,6 +913,19 @@ FString PropAsset(AcAuthoredProp::ERole Role, const FString& Part)
 	}
 	return FString(TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/SM_")) +
 		PropName(Role) + TEXT("_") + Part.Replace(TEXT("-"), TEXT("_"));
+}
+
+FString RoleMaterialOverridePath(AcAuthoredProp::ERole Role)
+{
+	switch (Role)
+	{
+	case AcAuthoredProp::ERole::CrimsonSack:
+		return TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/M_baked_crimson_sack");
+	case AcAuthoredProp::ERole::BlackSack:
+		return TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/M_baked_black_sack");
+	default:
+		return FString();
+	}
 }
 
 FString RoadSignMaterialPath(uint32 WeenieClassId)

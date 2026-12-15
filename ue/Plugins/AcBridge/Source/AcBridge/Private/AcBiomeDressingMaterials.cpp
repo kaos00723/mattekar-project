@@ -11,7 +11,10 @@ void UAcBiomeDressingDomain::RefreshSurfaceShaderMaterials(UAcWorldStreamer& InS
 		if (!Component) { return; }
 		if (AcVolcanicWall::IsComponent(*Component) || Component->ComponentHasTag(TEXT("terrain-outcrop")))
 		{
-			AcVolcanicWall::BindTerrain(InStreamer, Word, *Component);
+			if (!InStreamer.IsRefreshingAuthoredTierFamilies())
+			{
+				AcVolcanicWall::BindTerrain(InStreamer, Word, *Component);
+			}
 			return;
 		}
 		// The tier refresh may swap or rewrite the MID; night-dimmed grass keeps its authored tint.
@@ -20,7 +23,7 @@ void UAcBiomeDressingDomain::RefreshSurfaceShaderMaterials(UAcWorldStreamer& InS
 		const FLinearColor AuthoredTint = Base ? *Base : FLinearColor::White;
 		InStreamer.RefreshSurfaceWeatherMaterialsForTier(Component);
 		UMaterialInstanceDynamic* After = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
-		if (Base && After)
+		if (Base && After && After != Before)
 		{
 			After->SetVectorParameterValue(TEXT("BiomeColorTint"), AuthoredTint);
 			RegisterNightGrassMaterial(*After);

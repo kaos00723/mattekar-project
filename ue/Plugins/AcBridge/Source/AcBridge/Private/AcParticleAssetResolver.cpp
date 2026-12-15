@@ -215,6 +215,20 @@ void UAcParticleAssetResolver::Reset()
 	ManifestData.Reset();
 }
 
+void UAcParticleAssetResolver::FlushForHibernation()
+{
+	for (uint64 Key : RuntimeParticlePins)
+	{
+		if (RuntimeParticleCache)
+		{
+			RuntimeParticleCache->ReleaseBoundStaticMesh(static_cast<uint32>(Key), static_cast<uint32>(Key >> 32));
+		}
+	}
+	RuntimeParticlePins.Reset();
+	ParticleMeshCache.Reset();
+	ParticleVisualCache.Reset();
+}
+
 const FAcParticleDrawPolicy& UAcParticleAssetResolver::GetParticleDrawPolicy(uint32 GfxId) const
 {
 	EnsureManifestsLoaded();

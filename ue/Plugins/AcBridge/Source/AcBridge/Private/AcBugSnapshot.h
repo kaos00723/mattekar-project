@@ -11,7 +11,7 @@ struct FAcOriginalViewViewpoint;
 /**
  * #6065: the bug snapshot key (ui.bug_snapshot, Ctrl+Shift+F12) writes Saved/BugSnapshots/<timestamp>/ with a
  * screenshot of the game viewport, snapshot.json and snapshot.md: build, backend, view, key preset, key settings
- * (Invert Vertical Look, Original View mouse turning, the Original View frame), the player's
+ * (Invert Vertical Look, Original View mouse turning, the Original View frame), held keys (engine beside OS), the player's
  * place as a ready @teleloc line, player motion, native attack and move-to state, the camera pose, the selection,
  * the nearest objects, quality, resolution, Decal and the tail of the game log.
  * ac.BugSnapshot.Restore reads a snapshot back: it teleports there (admin) and sets

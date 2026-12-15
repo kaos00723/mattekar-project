@@ -574,6 +574,72 @@ void UAcBridgeInput::ReconcilePhysicalReleaseGate()
 		AnalogAxesRequiringNeutral.Num() > 0;
 }
 
+TArray<FAcHeldKeyState> UAcBridgeInput::CollectHeldKeyStates() const
+{
+	struct FModifier
+	{
+		FKey Key;
+		bool bSlateDown = false;
+	};
+	const FModifier Modifiers[] = {
+		{EKeys::LeftShift, CurrentModifierKeys.IsLeftShiftDown()},
+		{EKeys::RightShift, CurrentModifierKeys.IsRightShiftDown()},
+		{EKeys::LeftControl, CurrentModifierKeys.IsLeftControlDown()},
+		{EKeys::RightControl, CurrentModifierKeys.IsRightControlDown()},
+		{EKeys::LeftAlt, CurrentModifierKeys.IsLeftAltDown()},
+		{EKeys::RightAlt, CurrentModifierKeys.IsRightAltDown()},
+	};
+	TArray<FKey> Keys;
+	for (const FModifier& Modifier : Modifiers)
+	{
+		Keys.Add(Modifier.Key);
+	}
+	for (const FRuntimeBinding& Binding : RuntimeBindings)
+	{
+		const FKey& Key = Binding.Chord.Key;
+		if (Key.IsValid() && !Key.IsAnalog() && !Key.IsGamepadKey() && !Key.IsTouch())
+		{
+			Keys.AddUnique(Key);
+		}
+	}
+	const APlayerController* PC = BoundPC.Get();
+	TArray<FAcHeldKeyState> States;
+	for (const FKey& Key : Keys)
+	{
+		FAcHeldKeyState State;
+		State.Key = Key.GetFName().ToString();
+		State.bEngineDown = PC && PC->IsInputKeyDown(Key);
+		for (const FModifier& Modifier : Modifiers)
+		{
+			if (Modifier.Key == Key)
+			{
+				State.SlateModifierDown = Modifier.bSlateDown;
+			}
+		}
+		State.OsDown = ReadPhysicalKeyDown(Key);
+		State.bAwaitingRelease = KeysRequiringRelease.Contains(Key);
+		for (const int32 Index : ActiveRuntimeBindings)
+		{
+			if (RuntimeBindings.IsValidIndex(Index) && RuntimeBindings[Index].Chord.Key == Key)
+			{
+				State.bBindingActive = true;
+				break;
+			}
+		}
+		if (State.bEngineDown || State.SlateModifierDown.Get(false) || State.OsDown.Get(false) || State.bAwaitingRelease ||
+			State.bBindingActive)
+		{
+			States.Add(MoveTemp(State));
+		}
+	}
+	return States;
+}
+
+bool UAcBridgeInput::IsRunKeyHeld() const
+{
+	return (ButtonMask & AC_IN_RUN) != 0;
+}
+
 FString UAcBridgeInput::DescribeGameplayInputSuppression() const
 {
 	TArray<FString> Reasons;

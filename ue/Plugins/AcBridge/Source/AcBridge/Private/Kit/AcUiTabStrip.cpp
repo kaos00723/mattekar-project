@@ -368,17 +368,38 @@ void UAcUiKitButton::SetAlert(bool bInAlert)
 	}
 }
 
+void UAcUiKitButton::RefreshTooltip()
+{
+	const FText Desired = GetIsEnabled() ? TabTooltip : DisabledReason;
+	if (ShownTooltip.EqualTo(Desired))
+	{
+		return;
+	}
+	ShownTooltip = Desired;
+	UAcTooltipWidget::ApplyFitToText(this, Desired);
+}
+
 void UAcUiKitButton::SetTabEnabled(bool bInEnabled, const FText& Reason)
 {
-	const FText Shown = bInEnabled ? FText::GetEmpty() : Reason;
-	if (GetIsEnabled() == bInEnabled && ShownDisabledReason.EqualTo(Shown))
+	const FText NewDisabledReason = bInEnabled ? FText::GetEmpty() : Reason;
+	if (GetIsEnabled() == bInEnabled && DisabledReason.EqualTo(NewDisabledReason))
 	{
 		return;
 	}
 	// Disabled, Slate's button takes no click or key and its keyboard navigation skips it; the strip repaints it.
 	SetIsEnabled(bInEnabled);
-	ShownDisabledReason = Shown;
-	UAcTooltipWidget::ApplyFitToText(this, Shown);
+	DisabledReason = NewDisabledReason;
+	RefreshTooltip();
+}
+
+void UAcUiKitButton::SetTabTooltip(const FText& Tooltip)
+{
+	if (TabTooltip.EqualTo(Tooltip))
+	{
+		return;
+	}
+	TabTooltip = Tooltip;
+	RefreshTooltip();
 }
 
 void UAcUiKitButton::DetachFromStrip()
@@ -552,6 +573,7 @@ void UAcUiTabStrip::SetLabels(const TArray<FText>& InLabels)
 	// A new tab is on.
 	Disabled.SetNum(Labels.Num());
 	DisabledReasons.SetNum(Labels.Num());
+	TabTooltips.SetNum(Labels.Num());
 	SyncTabs();
 }
 
@@ -665,6 +687,20 @@ void UAcUiTabStrip::SetTabEnabled(int32 Index, bool bEnabled, const FText& Disab
 bool UAcUiTabStrip::IsTabEnabled(int32 Index) const
 {
 	return Labels.IsValidIndex(Index) && !(Disabled.IsValidIndex(Index) && Disabled[Index]);
+}
+
+void UAcUiTabStrip::SetTabTooltip(int32 Index, const FText& Tooltip)
+{
+	if (!Labels.IsValidIndex(Index))
+	{
+		return;
+	}
+	TabTooltips.SetNum(Labels.Num());
+	TabTooltips[Index] = Tooltip;
+	if (UAcUiKitButton* Button = TabButtons.IsValidIndex(Index) ? TabButtons[Index].Get() : nullptr)
+	{
+		Button->SetTabTooltip(Tooltip);
+	}
 }
 
 void UAcUiTabStrip::SetStyle(EAcUiTabStripStyle InStyle)
@@ -928,6 +964,7 @@ void UAcUiTabStrip::SyncTabs()
 	{
 		Button.SetCount(Counts.IsValidIndex(Index) ? Counts[Index] : -1);
 		Button.SetAlert(Alerts.IsValidIndex(Index) && Alerts[Index]);
+		Button.SetTabTooltip(TabTooltips.IsValidIndex(Index) ? TabTooltips[Index] : FText::GetEmpty());
 		Button.SetTabEnabled(IsTabEnabled(Index), DisabledReasons.IsValidIndex(Index) ? DisabledReasons[Index]
 			: FText::GetEmpty());
 	};

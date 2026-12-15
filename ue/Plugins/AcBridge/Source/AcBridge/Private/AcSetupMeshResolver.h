@@ -34,6 +34,9 @@ public:
 
 	// Drop all per-session setup-mesh state, releasing runtime pins first (called from Deinitialize).
 	void Reset();
+	// Status-only hibernation (#8437): release runtime pins, pending loads, and cached meshes while
+	// keeping the rendition participant and catalog epoch intact for refocus.
+	void FlushForHibernation();
 
 	// Per-tick setup-mesh maintenance (called from UAcAssetLibrary::TickDomain with the subsystem's
 	// current catalog epoch): polls the runtime participant, repairs the failed-representation cache

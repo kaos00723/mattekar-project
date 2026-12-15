@@ -14,6 +14,7 @@
 #include "AcCharacterPresentationDomain.h"       // HasRuntimeRig -> zero-cook runtime skeletal dispatch
 #include "AcCore/AcDatOverlay.h"
 #include "AcDatMesh.h"
+#include "AcDatRoomSurface.h"
 #include "AcDatStaticModel.h"
 #include "AcHoltburgCommonPropComponent.h"       // AttachIfSupported when an anchor's mesh resolves late
 #include "AcNativeDatDirectory.h"
@@ -351,6 +352,67 @@ bool UAcObjectMirror::HasSwappedStaticMesh(uint32 ObjectId) const
 	return State && State->SwappedStaticMesh.IsValid();
 }
 
+void AcCollectSwappedItemLooks(const AcBridgeFrame& Frame, const TMap<uint32, TArray<uint32>>& PartSwaps,
+	TMap<uint32, FAcSwappedItemLook>& OutLooks, bool& bOutTextureRemapsComplete, bool& bOutPalettesComplete)
+{
+	OutLooks.Reset();
+	bOutTextureRemapsComplete = (Frame.header.flags & AC_FRAME_OVERRIDES_TRUNCATED) == 0;
+	bOutPalettesComplete = (Frame.header.flags & AC_FRAME_PALETTES_TRUNCATED) == 0;
+	if (bOutTextureRemapsComplete)
+	{
+		const uint32 Count = FMath::Min<uint32>(Frame.header.override_count, AC_BRIDGE_MAX_OVERRIDES);
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			const AcTextureOverride& Override = Frame.overrides[Index];
+			if (Override.old_tex != 0 && Override.new_tex != 0 && PartSwaps.Contains(Override.object_id))
+			{
+				OutLooks.FindOrAdd(Override.object_id).TextureRemap.Add(Override.old_tex, Override.new_tex);
+			}
+		}
+	}
+	if (!bOutPalettesComplete)
+	{
+		return;
+	}
+	// One palette for the whole mesh: the swapped geometry merges its parts, so parts that disagree keep their own.
+	const uint32 PaletteCount = FMath::Min<uint32>(Frame.header.palette_count, AC_BRIDGE_MAX_PALETTES);
+	const uint32 ShiftCount = FMath::Min<uint32>(Frame.header.pal_shift_count, AC_BRIDGE_MAX_PAL_SHIFTS);
+	TMap<uint32, uint32> PaletteByObject;
+	TSet<uint32> Disagreeing;
+	for (uint32 Index = 0; Index < ShiftCount; ++Index)
+	{
+		const AcPalShift& Shift = Frame.pal_shifts[Index];
+		if (Shift.palette_index >= PaletteCount || !PartSwaps.Contains(Shift.object_id) ||
+			Disagreeing.Contains(Shift.object_id))
+		{
+			continue;
+		}
+		const uint32* Chosen = PaletteByObject.Find(Shift.object_id);
+		if (!Chosen)
+		{
+			PaletteByObject.Add(Shift.object_id, Shift.palette_index);
+			continue;
+		}
+		const AcPalette& Left = Frame.palettes[*Chosen];
+		const AcPalette& Right = Frame.palettes[Shift.palette_index];
+		if (*Chosen != Shift.palette_index && (Left.num_colors != Right.num_colors ||
+			FMemory::Memcmp(Left.colors, Right.colors,
+				FMath::Min<uint32>(Left.num_colors, AC_PALETTE_MAX_COLORS) * sizeof(uint32)) != 0))
+		{
+			Disagreeing.Add(Shift.object_id);
+		}
+	}
+	for (const TPair<uint32, uint32>& Entry : PaletteByObject)
+	{
+		const AcPalette& Palette = Frame.palettes[Entry.Value];
+		const uint32 ColorCount = FMath::Min<uint32>(Palette.num_colors, AC_PALETTE_MAX_COLORS);
+		if (!Disagreeing.Contains(Entry.Key) && ColorCount > 0)
+		{
+			OutLooks.FindOrAdd(Entry.Key).Palette = MakeArrayView(Palette.colors, static_cast<int32>(ColorCount));
+		}
+	}
+}
+
 bool UAcObjectMirror::ApplySwappedStaticMesh(AActor& Actor, const AcObject& Obj, FAcActorMirrorState& State,
 	const FObjectTickPass& Pass, bool bStaticPlacement)
 {
@@ -368,7 +430,19 @@ bool UAcObjectMirror::ApplySwappedStaticMesh(AActor& Actor, const AcObject& Obj,
 	const bool bRetainSwaps = !Pass.bPartSwapsComplete && State.StaticPartSwapSetupId == Obj.setup_id &&
 		(Obj.flags & AC_OBJ_IS_ITEM);
 	const bool bSwapsChanged = PartSwaps ? *PartSwaps != State.StaticPartSwaps : !bRetainSwaps;
-	if (!bSwapsChanged && State.StaticPartSwapSetupId == Obj.setup_id &&
+	// The look follows the swaps' channel rules: a truncated override or palette channel keeps the last one.
+	const FAcSwappedItemLook* Look = PartSwaps ? Pass.SwappedLooks.Find(Obj.object_id) : nullptr;
+	const TMap<uint32, uint32> NoRemap;
+	const TMap<uint32, uint32>& FrameRemap = Look ? Look->TextureRemap : NoRemap;
+	const TConstArrayView<uint32> FramePalette = Look ? Look->Palette : TConstArrayView<uint32>();
+	const bool bRemapKnown = PartSwaps && Pass.bTextureRemapsComplete;
+	const bool bPaletteKnown = PartSwaps && Pass.bPalettesComplete;
+	const bool bLookChanged =
+		(bRemapKnown && !FrameRemap.OrderIndependentCompareEqual(State.StaticPartSwapTextureRemap)) ||
+		(bPaletteKnown && (FramePalette.Num() != State.StaticPartSwapPalette.Num() ||
+			FMemory::Memcmp(FramePalette.GetData(), State.StaticPartSwapPalette.GetData(),
+				FramePalette.Num() * sizeof(uint32)) != 0));
+	if (!bSwapsChanged && !bLookChanged && State.StaticPartSwapSetupId == Obj.setup_id &&
 		State.StaticPartSwapPlacementId == Obj.placement_id &&
 		State.StaticPartSwapDatGeneration == Pass.PortalDatGeneration)
 	{
@@ -391,6 +465,16 @@ bool UAcObjectMirror::ApplySwappedStaticMesh(AActor& Actor, const AcObject& Obj,
 	else if (!bRetainSwaps)
 	{
 		State.StaticPartSwaps.Reset();
+		State.StaticPartSwapTextureRemap.Reset();
+		State.StaticPartSwapPalette.Reset();
+	}
+	if (bRemapKnown)
+	{
+		State.StaticPartSwapTextureRemap = FrameRemap;
+	}
+	if (bPaletteKnown)
+	{
+		State.StaticPartSwapPalette = FramePalette;
 	}
 	// Native publishes effective swaps. Keep Setup art off until its geometry can be verified.
 	State.bHasSwappedStaticGeometry = !State.StaticPartSwaps.IsEmpty();
@@ -411,7 +495,8 @@ bool UAcObjectMirror::ApplySwappedStaticMesh(AActor& Actor, const AcObject& Obj,
 		return false;
 	}
 	FAcDatMesh Mesh;
-	Mesh.Build(*this, Portal, Geometry, Obj.setup_id);
+	const FAcDatSurfaceLook SurfaceLook{&State.StaticPartSwapTextureRemap, State.StaticPartSwapPalette};
+	Mesh.Build(*this, Portal, Geometry, Obj.setup_id, &SurfaceLook);
 	UStaticMeshComponent* Component = StaticActor->GetStaticMeshComponent();
 	if (!Mesh.GetMesh() || !Component)
 	{
@@ -667,6 +752,14 @@ void UAcObjectMirror::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 			}
 		}
 	}
+	// A swapped item's mesh is built from the DATs, so it carries the item's texture changes and palette (#8396).
+	TMap<uint32, FAcSwappedItemLook> SwappedLooks;
+	bool bTextureRemapsComplete = true;
+	bool bPalettesComplete = true;
+	if (Ctx.Frame && !PartSwaps.IsEmpty())
+	{
+		AcCollectSwappedItemLooks(*Ctx.Frame, PartSwaps, SwappedLooks, bTextureRemapsComplete, bPalettesComplete);
+	}
 
 	// Interpolation tuning read once per tick (not per object). See the CVar declarations above.
 	const float MirrorLocInterpSpeed = CVarMirrorLocInterpSpeed.GetValueOnGameThread();
@@ -752,6 +845,9 @@ void UAcObjectMirror::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		.RecoloredObjects = RecoloredObjects,
 		.PartSwaps = PartSwaps,
 		.bPartSwapsComplete = bPartSwapsComplete,
+		.SwappedLooks = SwappedLooks,
+		.bTextureRemapsComplete = bTextureRemapsComplete,
+		.bPalettesComplete = bPalettesComplete,
 		.PortalDatGeneration = Presentation.bNativeSource ?
 			AcCore::GetDatOverlayGeneration(AcCore::EDatOverlayFile::Portal) : 0,
 		.MirrorSpawns = MirrorSpawns,

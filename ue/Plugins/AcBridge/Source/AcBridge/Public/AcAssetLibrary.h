@@ -102,6 +102,7 @@ struct FAcSurfaceSlotIdentity
 };
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FAcSurfaceShaderTierChanged, uint8, uint64);
+DECLARE_MULTICAST_DELEGATE_OneParam(FAcAuthoredSurfaceTierFamiliesReady, const TSet<const UMaterialInterface*>&);
 
 /** LIGHTINFO.type from acclient: the key stored beside each SetupModel.Lights descriptor. */
 enum class EAcSetupLightType : uint8
@@ -191,6 +192,11 @@ public:
 	//~ UAcDomain: load every manifest once (same order the monolithic subsystem used).
 	virtual void Initialize(UAcBridgeSubsystem& Owner) override;
 	void Deinitialize() override;
+	/** Status-only hibernation (#8437): drop strong GPU asset caches, runtime pins, and the
+	 *  Restored terrain array while keeping manifests and mounted archives intact for refocus. */
+	void FlushWorldPresentationCaches();
+	/** Restart deferred world asset loads dropped by FlushWorldPresentationCaches(). */
+	void ResumeWorldPresentationCaches();
 
 	// --- Cold-stream load profiler (ac.stream.Profile; ADR 0012 "no measured stream time") ---
 	// Every Resolve* funnels its blocking LoadObject through TimedLoad, which accumulates the
@@ -438,6 +444,8 @@ public:
 	bool IsSurfaceShaderTierReady() const { return bSurfaceShaderTierReady; }
 	uint8 GetSurfaceShaderTier() const { return SurfaceShaderTier; }
 	uint64 GetSurfaceShaderGeneration() const { return SurfaceShaderGeneration; }
+	/** Advances on every surface shader tier change and whenever async-loaded authored tier families flush. */
+	uint64 GetAuthoredSurfaceMaterialGeneration() const { return SurfaceShaderGeneration + AuthoredSurfaceTierGeneration; }
 	/** Publish only an effective tier change. Invalid metadata forces tier zero and never loads here. */
 	bool SetSurfaceShaderTier(uint8 Tier);
 	/** Resolve an eligible stable source to its already-preloaded tier MIC; ineligible sources pass through. */
@@ -447,6 +455,13 @@ public:
 	 *  carrying a child instance's parameters over its tier MIC, or Authored itself. Cached per tier. */
 	UMaterialInterface* ResolveSurfaceShaderMaterial(UMaterialInterface* Authored);
 	FAcSurfaceShaderTierChanged OnSurfaceShaderTierChanged;
+	FAcAuthoredSurfaceTierFamiliesReady OnAuthoredSurfaceTierFamiliesReady;
+	bool HasPendingAsyncAuthoredSurfaceTiers() const
+	{
+		return !LoadingAuthoredSurfaceTiers.IsEmpty() || !ReadyAsyncAuthoredTierBases.IsEmpty();
+	}
+	void SetAsyncAuthoredSurfaceTiersEnabled(bool bEnable) { bAsyncAuthoredSurfaceTiers = bEnable; }
+	void FlushReadyAsyncAuthoredSurfaceTiers(bool bForce = false);
 
 	/** ADR 0027 P3-A: fired after ApplyWorldArtRenditionToTerrain swaps the active terrain array
 	 *  (a World Art rendition commit). The world streamer subscribes to rebind TerrainArray on
@@ -593,6 +608,8 @@ public:
 	TSharedPtr<FAcRestoredTerrainArrayLoad> RestoredTerrainArrayLoad;
 	/** The Restored archive was missing or malformed: do not retry this session. */
 	bool bRestoredTerrainArrayFailed = false;
+	/** RestoredSplatArray was flushed for Status-only hibernation and should reload on resume. */
+	bool bRestoredSplatArrayFlushed = false;
 	/** Latest committed World Art effective, so a Restored array that finishes loading after the
 	 *  commit is applied then. */
 	uint8 CommittedWorldArtEffective = 0;
@@ -633,9 +650,11 @@ private:
 	friend class FAcStaticMeshRenditionParticipantStateTest;
 	friend class FAcRestoredTerrainArraySelectionTest;
 	friend class FAcAuthoredSurfaceTierTest;
+	friend class FAcAuthoredSurfaceTierAsyncTest;
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcActorWeatherOwnershipTest;
+	friend class FAcActorSnowShelterTest;
 	friend class FAcTerrainTierRefreshTest;
 	friend class FAcWorldMaterialWeatherSweepTest;
 	friend class FAcPresentationSurfaceTierTest;
@@ -774,9 +793,24 @@ private:
 		FString SourcePath;
 		FString VariantPaths[4];
 	};
+	struct FAsyncAuthoredSurfaceTierLoad
+	{
+		TWeakObjectPtr<UMaterialInterface> Base;
+		FAuthoredSurfaceTierSpec Spec;
+		TSharedPtr<FStreamableHandle> Handle;
+	};
 	TMap<FTopLevelAssetPath, FAuthoredSurfaceTierSpec> PendingAuthoredSurfaceTiers;
+	TMap<FTopLevelAssetPath, FAsyncAuthoredSurfaceTierLoad> LoadingAuthoredSurfaceTiers;
+	TSet<TWeakObjectPtr<UMaterialInterface>> ReadyAsyncAuthoredTierBases;
+	uint64 AuthoredSurfaceTierGeneration = 0;
+	double LastAsyncTierRefreshSeconds = 0.0;
+	bool bAsyncAuthoredSurfaceTiers = false;
+	void CompleteAsyncAuthoredSurfaceTierFamily(FTopLevelAssetPath Key);
+	bool IsAuthoredSurfaceTierLoading(const UMaterialInterface* Source) const;
+	void ResetAsyncAuthoredSurfaceTiers();
 	TMap<uint32, TSet<int32>> EnvCellWrappedTextureSlots;
 	mutable TSharedPtr<const AcAssetLibraryPrivate::FAcSurfaceIdentityRegistry, ESPMode::ThreadSafe> SurfaceIdentityRegistry;
 	mutable TSharedFuture<TSharedPtr<const AcAssetLibraryPrivate::FAcSurfaceIdentityRegistry, ESPMode::ThreadSafe>> SurfaceIdentityLoadFuture;
 	void PollAsyncManifestLoads(bool bRequireReady);
+	bool bWorldPresentationHibernated = false;
 };

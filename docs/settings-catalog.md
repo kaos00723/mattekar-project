@@ -79,6 +79,7 @@ legacy-section migration, or repairs; an untouched profile retains its exact byt
 | `controls.look_horizontal` | Horizontal Look Sensitivity | Mattekar, `MattekarUser.ini` | Machine | 1.0; 0.10-3.00 | Preview; live multiplier |
 | `controls.look_vertical` | Vertical Look Sensitivity | Mattekar, `MattekarUser.ini` | Machine | 1.0; 0.10-3.00 | Preview; live multiplier |
 | `controls.invert_vertical` | Invert Vertical Look | Mattekar, `MattekarUser.ini` | Machine | Off; boolean | Preview; live multiplier sign |
+| `controls.default_camera_distance` | Default Camera Distance | Mattekar, `MattekarUser.ini` (`DefaultCameraDistance`) | Machine | 6.0 m; 1.2-12 m (the zoom's range) in 0.2 m steps (#8415). A profile written before the key existed reads 6 m. "Use Current Distance" takes the Remastered camera's distance now (off out of world, in first person or map mode, and in Original View) | Apply; `camera.view_default` returns the Remastered follow camera to it, and a camera still at its old default moves to it (so a new session starts there); a distance the player zoomed to stays. Original View's retail camera keeps retail's default |
 | `controls.bindings` | Action Bindings | Mattekar account section in `MattekarUser.ini` | Account | Action defaults below; valid non-reserved keys, no conflicts | Apply; input-quiescence sequence then atomic mapping rebuild |
 | `interface.ui_scale` | UI Scale | Mattekar, `MattekarUser.ini` | Machine | 1.0; 0.75-1.50 | Preview; reconstruct native layout |
 | `interface.hud_layout_locked` | (none; retired) | Mattekar, `MattekarUser.ini` (`bHudLayoutLocked`) | Machine | Kept and saved so a profile round-trips; ignored since ADR 0046 P5-1 (#2304, the user's Q3(a)) | None: the HUD unlocks only in Edit HUD mode (a session state, never saved); `ac.HudLayoutUnlocked` stays as a diagnostic |
@@ -116,6 +117,8 @@ legacy-section migration, or repairs; an untouched profile retains its exact byt
 | `accessibility.high_contrast` | High-Contrast UI | Mattekar, `MattekarUser.ini` | Machine | Off; boolean | Preview; reconstruct shared style brushes |
 | `accessibility.mono_audio` | Mono Audio | Mattekar, `MattekarUser.ini` (`bMonoDownmix`) | Machine | Off; boolean | Preview; folds every Mattekar audio bus to mono, output kept on all speakers, Original View included |
 | `accessibility.reduced_audio_dynamics` | Reduced Audio Dynamics | Mattekar, `MattekarUser.ini` (`bReducedDynamics`) | Machine | Off; boolean | Preview; narrows the level difference between quiet cues and loud peaks on every bus |
+| `accessibility.highlight_unclimbable_slopes` | Highlight Unclimbable Slopes | Mattekar, `MattekarUser.ini` (`bHighlightUnclimbableSlopes`) | Machine | Off; boolean | Preview; tints red the outdoor ground within three landblocks too steep to walk up (the retail FloorZ rule), unlit and see-through, in Remastered and Original View (#8413); Original View tints only the 3x3 landblocks it draws at full detail, and neither tints during portal space. The Toggle Terrain Highlights key (`view.terrain_highlights`, unbound) hides and shows both highlights for the session |
+| `accessibility.highlight_impassable_water` | Highlight Impassable Water | Mattekar, `MattekarUser.ini` (`bHighlightImpassableWater`) | Machine | Off; boolean | Preview; tints magenta the landblocks that are all deep water, which players cannot enter, the same way (#8413) |
 | `audio.mattekar_effects` | Master Volume | Mattekar, `MattekarUser.ini` (`MattekarEffectsVolume`) | Machine | 1.0; 0.0-1.0; the parent of every bus, Music and Original View included | Preview; live sound-mix override |
 | `audio.world` | World Volume | Mattekar, `MattekarUser.ini` (`WorldVolume`) | Machine | 1.0; 0.0-1.0 in 0.05 steps, a child of Master Volume | Preview; live sound-mix override |
 | `audio.ambience` | Ambience Volume | Mattekar, `MattekarUser.ini` (`AmbienceVolume`) | Machine | 0.25; 0.0-1.0 in 0.05 steps, a child of Master Volume | Preview; live sound-mix override |
@@ -237,6 +240,7 @@ it, and in which mode.
 | `camera.zoom` | Gameplay/axis 1D | Mouse Wheel | None | Yes |
 | `camera.shoulder` | Gameplay/digital | V | None | Yes |
 | `original_view.toggle` | Gameplay/digital | G, F7 | None | Yes |
+| `view.terrain_highlights` | Gameplay/digital | None (unbound) | None | Yes |
 | `ui.inventory` | UI/digital | B | None | Yes |
 | `ui.character_sheet` | UI/digital | K | None | Yes |
 | `ui.social` | UI/digital | O | None | Yes |
@@ -416,7 +420,8 @@ alone stops PIE in the editor) writes `Saved/BugSnapshots/<timestamp>/`:
 - the game-view screenshot;
 - `snapshot.json` and `snapshot.md` with the build, backend, view, key preset, key settings (Invert
   Vertical Look, Original View mouse turning and invert mouse look, the Original View frame's size and
-  place), what an Original View entry that has not shown yet is waiting for, the player's place as an
+  place), the held keys with the engine's state beside the OS's (a key held in one and not the
+  other is marked `MISMATCH`), what an Original View entry that has not shown yet is waiting for, the player's place as an
   `@teleloc` line, the camera pose, the selection, the nearest objects,
   quality, resolution, Decal and the log's last lines (never an account name, password or token).
 
@@ -424,7 +429,8 @@ It shows the folder centre-screen and copies it to the clipboard. `ac.BugSnapsho
 `ac.BugSnapshot.Restore <folder>` teleports there (admin) and sets the saved camera pose. A screenshot of
 Original View shows retail art, so it stays local. The held camera keys turn the camera around the character (as
 a left-button drag does; it swings back behind a moving character), tilt it and move it in or out;
-`camera.view_default` puts it back behind the character at its default distance and tilt, and
+`camera.view_default` puts it back behind the character at its default distance (Default Camera Distance, #8415) and
+tilt, and
 `camera.look_down` tilts it as far down as it goes. `camera.first_person` (#3713) puts the camera at
 the character's eyes, the character hidden, looking where it faces; mouse-look and the turn keys work
 as behind it, it tilts further up (40 deg), and the wheel or Move Camera Out leaves it at the closest

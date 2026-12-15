@@ -3,6 +3,7 @@
 #include "AcMarkerGeometry.h"
 #include "AcMarkerMirror.h"
 #include "AcOriginalViewRaster.h"
+#include "AcTerrainHighlightDomain.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Math/Box.h"
@@ -46,7 +47,80 @@ void AcOriginalView::AppendWorldShapeMarkers(const UAcMarkerMirror& Markers, con
 	});
 }
 
+/**
+ * The highlights' depth bias: each corner moves this share of the way toward the camera, along its own view ray, so it
+ * draws where it did but in front of the ground it lies on, which the raster's depth could not tell it from at range.
+ */
+static constexpr double TerrainHighlightDepthPull = 0.003;
+
+static void AppendTerrainHighlight(TConstArrayView<FVector> Corners, const FColor& Color, const FVector& Camera,
+	AcOriginalView::FFrame& Frame)
+{
+	const int32 Triangles = Corners.Num() / 3;
+	if (Triangles == 0 || Color.A == 0)
+	{
+		return;
+	}
+	AcOriginalView::FDraw& Draw = Frame.Draws.AddDefaulted_GetRef();
+	Draw.FirstVertex = Frame.Vertices.Num();
+	// Both windings: the terrain grid's handedness flips in UE's frame.
+	Draw.TriangleCount = Triangles * 2;
+	Draw.Color = FVector3f(Color.R, Color.G, Color.B) / 255.0f;
+	Draw.Opacity = Color.A / 255.0f;
+	Draw.Diffuse = 0.0f;
+	Draw.Emissive = 1.0f;
+	Draw.Fog = AcOriginalView::EFogSource::Disabled;
+	Draw.Blend = AcOriginalView::EBlend::Alpha;
+	Draw.bWriteDepth = false;
+	Frame.Vertices.Reserve(Frame.Vertices.Num() + Triangles * 6);
+	for (int32 First = 0; First < Triangles * 3; First += 3)
+	{
+		for (const int32 Corner : {0, 1, 2, 0, 2, 1})
+		{
+			Frame.Vertices.AddDefaulted_GetRef().CameraRelativePosition =
+				FVector3f((Corners[First + Corner] - Camera) * (1.0 - TerrainHighlightDepthPull));
+		}
+	}
+}
+
+void AcOriginalView::AppendTerrainHighlights(const UAcTerrainHighlightDomain& Highlights, int32 MaxBlockDistance,
+	const FVector& Camera, FFrame& Frame)
+{
+	Highlights.VisitTriangles(MaxBlockDistance, [&](TConstArrayView<FVector> Corners, const FColor& Color)
+	{
+		AppendTerrainHighlight(Corners, Color, Camera, Frame);
+	});
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOriginalViewTerrainHighlightTest, "Mattekar.OriginalView.TerrainHighlights",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcOriginalViewTerrainHighlightTest::RunTest(const FString& Parameters)
+{
+	AcOriginalView::FFrame Frame;
+	const FVector Camera(100.0, 200.0, 300.0);
+	const TArray<FVector> Corners = {FVector(100.0, 200.0, 310.0), FVector(2500.0, 200.0, 310.0),
+		FVector(100.0, -2200.0, 310.0)};
+	AppendTerrainHighlight(Corners, FColor(255, 0, 255, 120), Camera, Frame);
+	AppendTerrainHighlight(Corners, FColor(255, 24, 24, 0), Camera, Frame);
+	if (!TestEqual(TEXT("one draw per visible kind"), Frame.Draws.Num(), 1))
+	{
+		return false;
+	}
+	const AcOriginalView::FDraw& Draw = Frame.Draws[0];
+	TestEqual(TEXT("each triangle draws in both windings"), Draw.TriangleCount, 2u);
+	TestTrue(TEXT("unlit, unfogged, see-through, under later depth"), Draw.Diffuse == 0.0f && Draw.Emissive == 1.0f
+		&& Draw.Fog == AcOriginalView::EFogSource::Disabled && Draw.Blend == AcOriginalView::EBlend::Alpha
+		&& !Draw.bWriteDepth && FMath::IsNearlyEqual(Draw.Opacity, 120.0f / 255.0f));
+	constexpr float Pull = 1.0f - static_cast<float>(TerrainHighlightDepthPull);
+	TestTrue(TEXT("corners are camera-relative, pulled toward the camera, the second winding reversed"),
+		Frame.Vertices[0].CameraRelativePosition.Equals(FVector3f(0.0f, 0.0f, 10.0f) * Pull)
+		&& Frame.Vertices[4].CameraRelativePosition.Equals(FVector3f(0.0f, -2400.0f, 10.0f) * Pull)
+		&& Frame.Vertices[5].CameraRelativePosition.Equals(FVector3f(2400.0f, 0.0f, 10.0f) * Pull));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOriginalViewMarkerShapeTest, "Mattekar.NativeCore.DecalMarkers.OriginalViewShape",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

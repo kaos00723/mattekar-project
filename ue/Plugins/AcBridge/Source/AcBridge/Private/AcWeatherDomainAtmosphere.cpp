@@ -167,7 +167,10 @@ void UAcWeatherDomain::SetupAtmosphere()
 			Fog->SetFogMaxOpacity(0.85f);
 		}
 	}
-	HorizonFill = NewObject<UAcHorizonFill>(this);
+	if (!HorizonFill)
+	{
+		HorizonFill = NewObject<UAcHorizonFill>(this);
+	}
 	UE_LOG(LogAcWeather, Log, TEXT("AC weather: atmosphere presentation rig ready"));
 }
 

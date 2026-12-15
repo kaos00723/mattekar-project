@@ -55,6 +55,9 @@ public:
 	 * its preprocessor while the complete client frame is visible. */
 	void SetLegacyViewActive(bool bActive);
 	bool IsLegacyViewActive() const { return bLegacyViewActive; }
+	/** Release the overlay texture and hide the composite while world presentation is hibernated.
+	 *  Decal/VTank key and plugin input draining stays active; resuming world presentation re-uploads on demand. */
+	void SuspendOverlayTexture();
 
 	//~ Called by FAcOverlayMousePreprocessor (game thread). All overlay-input plumbing.
 	/** Map a screen-space point to a client overlay pixel via the inner SImage geometry. Returns

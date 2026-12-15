@@ -103,6 +103,8 @@ void UAcSettingsWidget::HandleHeadphones3DChanged(bool bChecked) { if (!Shell.bR
 void UAcSettingsWidget::HandleNormalizeEffectsChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftNormalizeEffects(bChecked); } }
 void UAcSettingsWidget::HandleMonoDownmixChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftMonoDownmix(bChecked); } }
 void UAcSettingsWidget::HandleReducedDynamicsChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftReducedDynamics(bChecked); } }
+void UAcSettingsWidget::HandleHighlightSlopesChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftHighlightUnclimbableSlopes(bChecked); } }
+void UAcSettingsWidget::HandleHighlightWaterChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftHighlightImpassableWater(bChecked); } }
 void UAcSettingsWidget::HandleVSyncChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftVSync(bChecked); } }
 void UAcSettingsWidget::HandleSurfaceDetailChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftSurfaceDetailEnabled(bChecked); } }
 void UAcSettingsWidget::HandleAutoExposureChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftAutoExposureEnabled(bChecked); } }

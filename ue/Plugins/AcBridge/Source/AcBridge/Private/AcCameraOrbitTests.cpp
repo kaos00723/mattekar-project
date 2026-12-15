@@ -287,4 +287,54 @@ bool FAcCameraProximityFadeTest::RunTest(const FString&)
 		FAcCameraProximityFade::Dissolve(99.0f, 60.0f, 40.0f, 0.9f) < 0.05f);
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldClickDiagnosticsTest,
+	"Mattekar.Camera.WorldClickDiagnostics",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWorldClickDiagnosticsTest::RunTest(const FString&)
+{
+	// #8422: a world click that selects nothing names why, so a player's log tells the cause apart.
+	FAcWorldClickRelease Release;
+	Release.bPressAccepted = true;
+	Release.bPressHeld = true;
+	Release.bViewportHovered = true;
+	TestTrue(TEXT("A latched click needs no reason"), Release.DescribeDroppedClick(1).IsEmpty());
+	Release.bDragged = true;
+	TestTrue(TEXT("A drag is not a dropped click"), Release.DescribeDroppedClick(0).IsEmpty());
+	Release.bDragged = false;
+	Release.HudAtRelease = TEXT("Chat");
+	TestEqual(TEXT("A release on a HUD panel names it"), Release.DescribeDroppedClick(0),
+		FString(TEXT("released on a HUD panel (Chat)")));
+	Release.bViewportHovered = false;
+	TestEqual(TEXT("Off the viewport outranks the HUD"), Release.DescribeDroppedClick(0),
+		FString(TEXT("released off the game viewport")));
+	Release.bMouseLook = true;
+	TestEqual(TEXT("A held mouse-look is named"), Release.DescribeDroppedClick(0), FString(TEXT("mouse-look held")));
+	Release.Suppression = TEXT("text entry");
+	TestEqual(TEXT("Suppression is named first among release causes"), Release.DescribeDroppedClick(0),
+		FString(TEXT("input held back by text entry")));
+	Release.bPressHeld = false;
+	TestEqual(TEXT("An accepted press cancelled mid-press names the cause it saw at release"),
+		Release.DescribeDroppedClick(0), FString(TEXT("the click was cancelled before its release (input held back by text entry)")));
+	Release.Suppression.Reset();
+	Release.bMouseLook = false;
+	Release.bViewportHovered = true;
+	Release.HudAtRelease.Reset();
+	TestEqual(TEXT("A cancelled click with no cause at release still says it was cancelled"),
+		Release.DescribeDroppedClick(0), FString(TEXT("the click was cancelled before its release")));
+	Release.bPressAccepted = false;
+	TestEqual(TEXT("A press that never reached the game says so"), Release.DescribeDroppedClick(0),
+		FString(TEXT("the press never reached the game")));
+	Release.PressRefusal = TEXT("pressed on a Decal window");
+	TestEqual(TEXT("A refused press carries its refusal"), Release.DescribeDroppedClick(0),
+		FString(TEXT("the press was refused: pressed on a Decal window")));
+
+	FAcRepeatLogThrottle Throttle(2.0, 30.0);
+	TestTrue(TEXT("The first reason logs"), Throttle.ShouldLog(TEXT("A"), 100.0));
+	TestFalse(TEXT("A new reason inside the floor waits"), Throttle.ShouldLog(TEXT("B"), 101.0));
+	TestTrue(TEXT("A new reason after the floor logs"), Throttle.ShouldLog(TEXT("B"), 103.0));
+	TestFalse(TEXT("The same reason waits for the repeat window"), Throttle.ShouldLog(TEXT("B"), 120.0));
+	TestTrue(TEXT("A stuck reason shows up again after the repeat window"), Throttle.ShouldLog(TEXT("B"), 134.0));
+	return true;
+}
 #endif

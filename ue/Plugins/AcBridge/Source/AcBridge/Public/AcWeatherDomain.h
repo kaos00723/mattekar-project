@@ -87,6 +87,8 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
+	void OnWorldPresentationHibernated() override;
 
 	// Stable surface-response seam for the follow-up wetness/accumulation ADR.
 	float GetSurfaceRainIntensity() const { return SurfaceRainIntensity; }

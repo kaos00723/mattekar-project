@@ -114,6 +114,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	void OnWorldPresentationHibernated() override;
 
 private:
 	bool AreDestinationAssetsReady();
@@ -134,6 +135,8 @@ private:
 	friend class FAcPortalRenditionSwitchTest;
 	friend class FAcLoginLobbyEntryScenarioTest;
 	friend class FAcPortalAuthoredTunnelKeyLightTest;
+	friend class FAcWorldHibernationTeleportGateTest;
+	void TickHibernatedTeleport(const FAcFrameContextV2& Ctx, bool bHaveT, const FAcTeleportState& T);
 	void TrackWorldExit(const FAcFrameContextV2& Ctx, const FAcTeleportState& Teleport);
 	bool IsNativeReturningToRoster() const;
 	bool IsWorldExitSnapshot(const FAcPreWorldSnapshotState& Snapshot);
@@ -329,6 +332,7 @@ private:
 	// only records the seq so an in-progress transition present at attach never starts a
 	// phantom hold; a later change begins a real one.
 	uint32 LastTeleportSeq = 0;
+	uint32 LastHibernatedAckCellId = 0;
 	bool   bSeqInit = false;
 
 	// Frame-to-frame landblock tracking, so the fade can start on the reposition jump (before

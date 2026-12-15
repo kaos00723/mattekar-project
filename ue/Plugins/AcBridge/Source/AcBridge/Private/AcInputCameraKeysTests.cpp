@@ -81,6 +81,76 @@ bool FAcInputCameraKeysTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8415: the player's default camera distance (Settings > Controls). A camera still at the old default takes the new
+// one (a new session starts there), one the player zoomed stays, the view-default key returns to it, its range is the
+// zoom's, and Original View's retail camera keeps retail's default.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInputDefaultCameraDistanceTest,
+	"Mattekar.Input.DefaultCameraDistance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInputDefaultCameraDistanceTest::RunTest(const FString&)
+{
+	using Access = FAcBridgeInputTestAccess;
+	UAcBridgeInput* Input = NewObject<UAcBridgeInput>(GetTransientPackage());
+	const int32 Default = Access::AddBinding(*Input, TEXT("camera.view_default"), EKeys::NumPadZero);
+	const int32 WheelAxis = Access::AddZoomBinding(*Input);
+	const int32 Away = Access::AddBinding(*Input, TEXT("camera.move_away"), EKeys::Add);
+	const int32 FirstPerson = Access::AddBinding(*Input, TEXT("camera.first_person"), EKeys::Decimal);
+	const int32 MapView = Access::AddBinding(*Input, TEXT("camera.map_view"), EKeys::Enter);
+	TestEqual(TEXT("the default distance starts at 6 m"), Input->GetDefaultFollowDistanceCm(),
+		UAcBridgeInput::DefaultArmLengthCm);
+
+	Input->SetDefaultFollowDistanceCm(360.0f);
+	TestEqual(TEXT("a camera at the old default takes the new one"), Input->GetCameraArmLengthCm(), 360.0f);
+
+	Access::Trigger(*Input, WheelAxis, -1.0f);
+	Access::Trigger(*Input, WheelAxis, -1.0f);
+	Access::Trigger(*Input, WheelAxis, -1.0f);
+	const float Zoomed = Input->GetCameraArmLengthCm();
+	TestTrue(TEXT("the wheel zooms out from it"), Zoomed > 360.0f);
+	Input->SetDefaultFollowDistanceCm(280.0f);
+	TestEqual(TEXT("a distance the player zoomed to stays"), Input->GetCameraArmLengthCm(), Zoomed);
+
+	Access::Press(*Input, Default);
+	Access::Release(*Input, Default);
+	TestEqual(TEXT("the view-default key returns to the player's default"), Input->GetCameraArmLengthCm(), 280.0f);
+	float Remastered = 0.0f;
+	TestTrue(TEXT("the Remastered camera reports its distance"),
+		Input->GetRemasteredFollowDistanceCm(Remastered) && Remastered == 280.0f);
+	Access::Press(*Input, FirstPerson);
+	Access::Release(*Input, FirstPerson);
+	TestFalse(TEXT("first person has no follow distance to use"), Input->GetRemasteredFollowDistanceCm(Remastered));
+	Access::Press(*Input, MapView);
+	Access::Release(*Input, MapView);
+	TestFalse(TEXT("nor has map mode"), Input->GetRemasteredFollowDistanceCm(Remastered));
+	Access::Press(*Input, MapView);
+	Access::Release(*Input, MapView);
+	TestTrue(TEXT("back behind the character it has"), Input->GetCameraView() == EAcCameraView::Follow &&
+		Input->GetRemasteredFollowDistanceCm(Remastered));
+
+	Input->SetDefaultFollowDistanceCm(5000.0f);
+	TestEqual(TEXT("a default past the zoom's range is held to it"), Input->GetDefaultFollowDistanceCm(),
+		UAcBridgeInput::MaxArmLengthCm);
+	Input->SetDefaultFollowDistanceCm(10.0f);
+	TestEqual(TEXT("and short of it too"), Input->GetDefaultFollowDistanceCm(), UAcBridgeInput::MinArmLengthCm);
+
+	Input->SetOriginalViewBindingsActive(true, true);
+	const FVector RetailDefault = Input->GetOriginalViewCamera().GetOffset();
+	TestFalse(TEXT("Original View has no Remastered distance to use"), Input->GetRemasteredFollowDistanceCm(Remastered));
+	const double PreviousDeltaTime = FApp::GetDeltaTime();
+	FApp::SetDeltaTime(1.0 / 60.0);
+	ON_SCOPE_EXIT { FApp::SetDeltaTime(PreviousDeltaTime); };
+	Access::Press(*Input, Away);
+	Access::Release(*Input, Away);
+	TestTrue(TEXT("Original View's camera moves away"),
+		Input->GetOriginalViewCamera().GetOffset().Size() > RetailDefault.Size());
+	Access::Press(*Input, Default);
+	Access::Release(*Input, Default);
+	TestEqual(TEXT("Original View's reset keeps retail's default"), Input->GetOriginalViewCamera().GetOffset(),
+		RetailDefault);
+	return true;
+}
+
 // #7159: the Remastered mouse-look pitch sign. Mouse2D Y is positive up; the invert reverses it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInputRemasteredLookPitchSignTest,
 	"Mattekar.Input.RemasteredLookPitchSign",

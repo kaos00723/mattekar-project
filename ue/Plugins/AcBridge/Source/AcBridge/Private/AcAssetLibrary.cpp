@@ -25,6 +25,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "MattekarRenditionSubsystem.h"
 #include "MattekarRenditionCatalog.h"
@@ -58,6 +59,7 @@ void UAcAssetLibrary::Initialize(UAcBridgeSubsystem& Owner)
 	LoadWeatherProfiles();
 	LoadTerrainSplatManifest();
 	LoadSurfaceResponseAssets();
+	bAsyncAuthoredSurfaceTiers = FApp::CanEverRender();
 	LoadSurfaceShaderVariants();
 	PaletteResolver = NewObject<UAcPaletteResolver>(this);
 	PaletteResolver->Load(*this);
@@ -225,8 +227,51 @@ void UAcAssetLibrary::Deinitialize()
 	RestoredTerrainArrayLoad.Reset();
 	RestoredSplatArray = nullptr;
 	bRestoredTerrainArrayFailed = false;
+	bRestoredSplatArrayFlushed = false;
+	bWorldPresentationHibernated = false;
 	SurfaceIdentityLoadFuture = {};
 	SurfaceIdentityRegistry.Reset();
+	ResetAsyncAuthoredSurfaceTiers();
+	bAsyncAuthoredSurfaceTiers = false;
+}
+
+void UAcAssetLibrary::FlushWorldPresentationCaches()
+{
+	bWorldPresentationHibernated = true;
+	if (SetupMeshResolver) { SetupMeshResolver->FlushForHibernation(); }
+	if (ContextualMeshResolver) { ContextualMeshResolver->FlushForHibernation(); }
+	if (PortalResolver) { PortalResolver->FlushForHibernation(); }
+	if (ParticleResolver) { ParticleResolver->FlushForHibernation(); }
+	if (PaletteResolver) { PaletteResolver->FlushForHibernation(); }
+	if (CelestialResolver) { CelestialResolver->FlushForHibernation(); }
+	if (RestoredTextureResolver) { RestoredTextureResolver->FlushForHibernation(); }
+	if (RestoredTextureCache) { RestoredTextureCache->FlushForHibernation(); }
+	SurfaceShaderMaterials.Reset();
+	if (RestoredSplatArray != nullptr || RestoredTerrainArrayLoad.IsValid())
+	{
+		RestoredTerrainArrayLoad.Reset();
+		RestoredSplatArray = nullptr;
+		SplatArray = ClassicSplatArray;
+		AppliedTerrainRendition = 0;
+		bRestoredSplatArrayFlushed = true;
+	}
+}
+
+void UAcAssetLibrary::ResumeWorldPresentationCaches()
+{
+	bWorldPresentationHibernated = false;
+	if (bRestoredSplatArrayFlushed)
+	{
+		bRestoredSplatArrayFlushed = false;
+		ApplyWorldArtRenditionToTerrain(CommittedWorldArtEffective, RequestedTerrainRendition);
+	}
+	if (RestoredTextureResolver)
+	{
+		for (uint32 GfxId : { 0x01000FC4u, 0x010010F2u, 0x01001101u })
+		{
+			RestoredTextureResolver->ResolveTexture(GfxId, /*bForUI*/ false);
+		}
+	}
 }
 
 void UAcAssetLibrary::LoadWeatherProfiles()
@@ -910,6 +955,7 @@ UMaterialInterface* UAcAssetLibrary::GetPaletteDissolveMaster() const
 
 void UAcAssetLibrary::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
+	FlushReadyAsyncAuthoredSurfaceTiers();
 	PollAsyncManifestLoads(Ctx.bInWorld);
 	if (RestoredTextureCache) { RestoredTextureCache->Pump(Dt); }
 	const uint64 CatalogEpoch = RenditionSubsystem
@@ -926,7 +972,7 @@ void UAcAssetLibrary::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// stale-eviction budget. The combined total is logged once below -- exactly as the pre-extraction
 	// single-counter/single-log pair of loops behaved.
 	if (ContextualMeshResolver) { ContextualMeshResolver->Tick(CatalogEpoch, ReleasedStaleLoads); }
-	if (PortalResolver) { PortalResolver->Prepare(GetPortalEffectsRendition()); }
+	if (PortalResolver && !bWorldPresentationHibernated) { PortalResolver->Prepare(GetPortalEffectsRendition()); }
 	if (ParticleResolver) { ParticleResolver->Tick(); }
 	PollRestoredTerrainArray();
 	if (ReleasedStaleLoads > 0)

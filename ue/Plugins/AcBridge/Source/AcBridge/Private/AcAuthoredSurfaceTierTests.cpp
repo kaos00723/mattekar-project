@@ -414,4 +414,147 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 		Unowned->GetMaterial(0), static_cast<UMaterialInterface*>(UnownedMaterial));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAuthoredSurfaceTierAsyncTest,
+	"Mattekar.SurfaceResponse.AuthoredSurfaceTiersAsync",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcAuthoredSurfaceTierAsyncTest::RunTest(const FString&)
+{
+	UAcAssetLibrary* Assets = NewObject<UAcAssetLibrary>();
+	Assets->SetAsyncAuthoredSurfaceTiersEnabled(true);
+	Assets->LoadSurfaceShaderVariants();
+	if (!TestTrue(TEXT("curated surface shader product loads"), Assets->IsSurfaceShaderTierReady())) { return false; }
+	Assets->SetSurfaceShaderTier(1);
+
+	const TCHAR* const Wedding = AcCanvasPavilion::WeddingAssetRoot;
+	UMaterialInterface* Canvas = LoadObject<UMaterialInterface>(nullptr,
+		*FString::Printf(TEXT("%sM_Canvas.M_Canvas"), Wedding));
+	UMaterialInterface* Unrelated = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentOpaque.M_RuntimeContentOpaque"));
+	if (!TestNotNull(TEXT("wedding canvas master"), Canvas) || !TestNotNull(TEXT("unrelated master"), Unrelated))
+	{
+		return false;
+	}
+
+	// Simulate an async tier load by exercising the Resolve -> fallback -> flush -> selective-refresh flow.
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	if (!TestNotNull(TEXT("preview world"), World)) { return false; }
+	UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
+	Streamer->Assets = Assets;
+	Assets->OnAuthoredSurfaceTierFamiliesReady.AddUObject(
+		Streamer, &UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies);
+
+	AActor* Actor = World->SpawnActor<AActor>();
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(Actor);
+	Mesh->GetStaticMaterials().Add(FStaticMaterial(Canvas));
+	Mesh->GetStaticMaterials().Add(FStaticMaterial(Unrelated));
+	UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Actor);
+	Actor->SetRootComponent(Component);
+	Component->SetStaticMesh(Mesh);
+	Component->RegisterComponent();
+	Streamer->SceneActors.FindOrAdd(0x49B8).Add(Actor);
+
+	const uint64 GenBefore = Assets->GetAuthoredSurfaceMaterialGeneration();
+	// First resolve kicks the async load (or binds immediately if the 4 tier MICs were already resident in this process).
+	Streamer->ApplySurfaceWeatherMaterials(Component, 0x49B8);
+	UMaterialInstanceDynamic* UnrelatedBefore = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(1));
+	if (!TestNotNull(TEXT("unrelated slot has a weather wrapper"), UnrelatedBefore))
+	{
+		World->DestroyWorld(false);
+		return false;
+	}
+
+	// Drain any in-flight async load and flush ready families.
+	const double Deadline = FPlatformTime::Seconds() + 10.0;
+	while (Assets->HasPendingAsyncAuthoredSurfaceTiers() && FPlatformTime::Seconds() < Deadline)
+	{
+		ProcessAsyncLoading(true, false, 0.05);
+		Assets->FlushReadyAsyncAuthoredSurfaceTiers(true);
+	}
+	TestFalse(TEXT("async authored tier loads drain cleanly"), Assets->HasPendingAsyncAuthoredSurfaceTiers());
+
+	UMaterialInterface* ExpectedLow = TierVariant(Wedding, TEXT("Canvas"), TEXT("Low"));
+	TestEqual(TEXT("canvas resolves to its Low tier MIC after async load"),
+		Assets->ResolveSurfaceShaderVariant(Canvas), ExpectedLow);
+	TestEqual(TEXT("ResolveSurfaceShaderMaterial returns Low tier MIC after async load"),
+		Assets->ResolveSurfaceShaderMaterial(Canvas), ExpectedLow);
+	const UMaterialInstanceDynamic* CanvasAfter = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
+	if (TestNotNull(TEXT("canvas slot keeps a weather wrapper"), CanvasAfter))
+	{
+		TestEqual(TEXT("canvas weather wrapper upgrades to its Low tier MIC"), CanvasAfter->Parent.Get(), ExpectedLow);
+	}
+	TestEqual(TEXT("unrelated wrapper is untouched by selective refresh"),
+		Component->GetMaterial(1), static_cast<UMaterialInterface*>(UnrelatedBefore));
+	TestTrue(TEXT("authored material generation never goes backwards"),
+		Assets->GetAuthoredSurfaceMaterialGeneration() >= GenBefore);
+
+	// A per-placement snow wrapper built directly over an unkeyed authored finish (AddStaticSnowMaterials)
+	// carries a source mapping without a weather key. Selective authored refresh and later tier changes
+	// must both rebuild it onto the resolved tier MIC, preserve snow history, update the snow binding,
+	// and keep its source mapping intact.
+	AActor* SnowActor = World->SpawnActor<AActor>();
+	UStaticMesh* SnowMesh = NewObject<UStaticMesh>(SnowActor);
+	SnowMesh->GetStaticMaterials().Add(FStaticMaterial(Canvas));
+	UStaticMeshComponent* SnowComponent = NewObject<UStaticMeshComponent>(SnowActor);
+	SnowActor->SetRootComponent(SnowComponent);
+	SnowComponent->SetStaticMesh(SnowMesh);
+	SnowComponent->RegisterComponent();
+	Streamer->SceneActors.FindOrAdd(0x49B8).Add(SnowActor);
+
+	constexpr uint64 SnowBindingKey = (static_cast<uint64>(0x49B8) << 32) | 1ULL;
+	UAcWorldStreamer::FAcStaticSnowBinding& SnowBinding = Streamer->StaticSnowBindings.Add(SnowBindingKey);
+	SnowBinding.Component = SnowComponent;
+	SnowBinding.History = 0.75f;
+	SnowBinding.Mode = 1;
+	Streamer->AddStaticSnowMaterials(*SnowComponent, SnowBinding);
+	UMaterialInstanceDynamic* SnowBefore = Cast<UMaterialInstanceDynamic>(SnowComponent->GetMaterial(0));
+	if (TestNotNull(TEXT("keyless per-placement snow wrapper is created"), SnowBefore))
+	{
+		TestEqual(TEXT("keyless snow wrapper initially parents the raw base"), SnowBefore->Parent.Get(), Canvas);
+		TestEqual(TEXT("keyless snow wrapper records its source"),
+			Streamer->GetSurfaceWeatherSource(SnowBefore), Canvas);
+		TestFalse(TEXT("keyless snow wrapper has no weather key"),
+			Streamer->SurfaceWeatherKeyByWrapper.Contains(SnowBefore));
+
+		TSet<const UMaterialInterface*> LoadedCanvas;
+		LoadedCanvas.Add(Canvas);
+		Streamer->RefreshAuthoredSurfaceTierFamilies(LoadedCanvas);
+
+		const UMaterialInstanceDynamic* SnowAfter = Cast<UMaterialInstanceDynamic>(SnowComponent->GetMaterial(0));
+		if (TestNotNull(TEXT("keyless snow wrapper remains dynamic after selective refresh"), SnowAfter))
+		{
+			TestTrue(TEXT("selective refresh replaces the keyless snow wrapper"), SnowAfter != SnowBefore);
+			TestEqual(TEXT("keyless snow wrapper upgrades to Low tier MIC"), SnowAfter->Parent.Get(), ExpectedLow);
+			TestTrue(TEXT("keyless snow wrapper preserves snow history"),
+				FMath::IsNearlyEqual(ScalarOf(SnowAfter, TEXT("SurfaceSnowHistory")), 0.75f, 1e-4f));
+			TestEqual(TEXT("keyless snow wrapper preserves snow history mode"),
+				ScalarOf(SnowAfter, TEXT("SurfaceSnowHistoryMode")), 1.0f);
+			TestEqual(TEXT("keyless snow wrapper keeps its source mapping"),
+				Streamer->GetSurfaceWeatherSource(SnowAfter), Canvas);
+			TestNull(TEXT("stale keyless wrapper source mapping is removed"),
+				Streamer->GetSurfaceWeatherSource(SnowBefore));
+			TestTrue(TEXT("snow binding references the rebuilt MID"),
+				SnowBinding.MaterialInstances.Num() == 1 && SnowBinding.MaterialInstances[0].Get() == SnowAfter);
+		}
+
+		// Subsequent full tier change also reaches the rebuilt keyless snow wrapper and keeps its source.
+		Assets->SetSurfaceShaderTier(0);
+		Streamer->RefreshSurfaceShaderTier(0, Assets->GetSurfaceShaderGeneration());
+		const UMaterialInstanceDynamic* SnowOff = Cast<UMaterialInstanceDynamic>(SnowComponent->GetMaterial(0));
+		UMaterialInterface* ExpectedOff = TierVariant(Wedding, TEXT("Canvas"), TEXT("Off"));
+		if (TestNotNull(TEXT("keyless snow wrapper survives a subsequent full tier change"), SnowOff))
+		{
+			TestEqual(TEXT("keyless snow wrapper follows Off tier"), SnowOff->Parent.Get(), ExpectedOff);
+			TestTrue(TEXT("keyless snow wrapper preserves snow history across full tier change"),
+				FMath::IsNearlyEqual(ScalarOf(SnowOff, TEXT("SurfaceSnowHistory")), 0.75f, 1e-4f));
+			TestEqual(TEXT("keyless snow wrapper retains its source after purge"),
+				Streamer->GetSurfaceWeatherSource(SnowOff), Canvas);
+		}
+	}
+
+	Assets->OnAuthoredSurfaceTierFamiliesReady.RemoveAll(Streamer);
+	World->DestroyWorld(false);
+	return true;
+}
 #endif

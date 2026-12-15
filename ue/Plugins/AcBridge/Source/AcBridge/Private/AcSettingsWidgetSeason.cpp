@@ -25,7 +25,7 @@ using AcSettingsWidgetPrivate::MakeRowLabel;
 using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
 
 // ADR 0062 section 11: Presentation's Season rows. The mode is a segmented Automatic / Choose / Off; under it, indented,
-// Automatic's pace (a choice row) or Choose's season (a segmented strip whose unbuilt seasons are off), and a status
+// Automatic's pace (a choice row) or Choose's season (a segmented strip; Summer uses the standard world look), and a status
 // line saying what the draft would put on the world and when it next turns. Offered on the test channel and in the
 // editor only while seasons are in development: every part is collapsed (no space, no keyboard stop) while
 // ac.Seasons.Available is off, and RefreshSeasonRows keeps them current.
@@ -134,7 +134,8 @@ void UAcSettingsWidget::AddSeasonRows()
 	SeasonPaceRow->SetVisibility(ESlateVisibility::Collapsed);
 	AddVertical(SettingsRows, SeasonPaceRow, SubRow);
 
-	// The segments follow EAcCalendarSeason's order; a season not built yet is off, saying so.
+	// The segments follow EAcCalendarSeason's order; an unchoosable season is off, saying so, and a season using the
+	// standard world look (Summer) is choosable with a tooltip explaining that.
 	SeasonChosenStrip = MakeSeasonStrip(*WidgetTree, TEXT("SeasonChosen"), {
 		AcSeasonSettingsText::SeasonName(EAcCalendarSeason::Winter),
 		AcSeasonSettingsText::SeasonName(EAcCalendarSeason::Spring),
@@ -142,8 +143,15 @@ void UAcSettingsWidget::AddSeasonRows()
 		AcSeasonSettingsText::SeasonName(EAcCalendarSeason::Autumn)});
 	for (int32 Index = 0; Index < SeasonChosenStrip->GetTabCount(); ++Index)
 	{
-		const bool bBuilt = AcSeasonSchedule::IsBuilt(static_cast<EAcCalendarSeason>(Index));
-		SeasonChosenStrip->SetTabEnabled(Index, bBuilt, NSLOCTEXT("MattekarSettings", "SeasonNotBuilt", "Not built yet."));
+		const EAcCalendarSeason Season = static_cast<EAcCalendarSeason>(Index);
+		const bool bChoosable = AcSeasonSchedule::IsChoosable(Season);
+		SeasonChosenStrip->SetTabEnabled(Index, bChoosable,
+			NSLOCTEXT("MattekarSettings", "SeasonNotBuilt", "Not built yet."));
+		if (AcSeasonSchedule::UsesDefaultLook(Season))
+		{
+			SeasonChosenStrip->SetTabTooltip(Index, NSLOCTEXT("MattekarSettings", "SeasonStandardLookTooltip",
+				"The standard world look, the same as Off."));
+		}
 	}
 	SeasonChosenStrip->OnTabSelected.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSeasonChosenSelected);
 	SeasonChosenRow = MakeSeasonStripRow(TEXT("SeasonWear"), SeasonWearLabel(), SeasonWearDescription(),
@@ -191,8 +199,8 @@ void UAcSettingsWidget::RefreshSeasonRows(const FMattekarLocalSettingsValues& Dr
 		return;
 	}
 	SeasonModeStrip->SetSelectedIndex(static_cast<int32>(Season.Mode));
-	// A season not built yet (a saved choice from a newer build) is not one the strip offers: none shows selected.
-	if (AcSeasonSchedule::IsBuilt(Season.Chosen))
+	// A season not choosable in this build (a saved choice from a newer build) is not one the strip offers: none shows selected.
+	if (AcSeasonSchedule::IsChoosable(Season.Chosen))
 	{
 		SeasonChosenStrip->SetSelectedIndex(static_cast<int32>(Season.Chosen));
 	}
@@ -228,9 +236,16 @@ void UAcSettingsWidget::RefreshSeasonRows(const FMattekarLocalSettingsValues& Dr
 	for (int32 Index = 0; Index < SeasonChosenStrip->GetTabCount(); ++Index)
 	{
 		const EAcCalendarSeason Segment = static_cast<EAcCalendarSeason>(Index);
-		const FText Name = AcSeasonSchedule::IsBuilt(Segment) ? AcSeasonSettingsText::SeasonName(Segment)
-			: FText::Format(NSLOCTEXT("MattekarSettings", "SeasonSegmentNotBuilt", "{0}, not built yet"),
-				AcSeasonSettingsText::SeasonName(Segment));
+		FText Name = AcSeasonSettingsText::SeasonName(Segment);
+		if (!AcSeasonSchedule::IsChoosable(Segment))
+		{
+			Name = FText::Format(NSLOCTEXT("MattekarSettings", "SeasonSegmentNotBuilt", "{0}, not built yet"), Name);
+		}
+		else if (AcSeasonSchedule::UsesDefaultLook(Segment))
+		{
+			Name = FText::Format(NSLOCTEXT("MattekarSettings", "SeasonSegmentStandardLook",
+				"{0}, the standard world look"), Name);
+		}
 		SetSettingsAccessibleText(SeasonChosenStrip->GetTabButton(Index), FText::Format(NSLOCTEXT("MattekarSettings",
 			"SeasonSegmentAccessible", "{0}. {1}"), Name, WearState));
 	}
@@ -257,9 +272,9 @@ void UAcSettingsWidget::HandleSeasonModeSelected(int32 TabIndex)
 	if (Next.Mode == EAcSeasonMode::Choose && Current.Mode != EAcSeasonMode::Choose)
 	{
 		// Choose starts on the season the world wears now, so picking it changes nothing until a season is picked
-		// (Winter when that season is not built yet, or nothing is worn).
+		// (Winter when that season is not choosable, or nothing is worn).
 		const AcSeasonSchedule::FResult Worn = PreviewSeasonSchedule(GetWorld(), Current, AcSeason::ScheduleNow());
-		Next.Chosen = Worn.Calendar.IsSet() && AcSeasonSchedule::IsBuilt(*Worn.Calendar) ? *Worn.Calendar
+		Next.Chosen = Worn.Calendar.IsSet() && AcSeasonSchedule::IsChoosable(*Worn.Calendar) ? *Worn.Calendar
 			: EAcCalendarSeason::Winter;
 	}
 	if (Next != Current)
@@ -277,7 +292,7 @@ void UAcSettingsWidget::HandleSeasonChosenSelected(int32 TabIndex)
 		return;
 	}
 	const EAcCalendarSeason Season = static_cast<EAcCalendarSeason>(TabIndex);
-	if (!AcSeasonSchedule::IsBuilt(Season))
+	if (!AcSeasonSchedule::IsChoosable(Season))
 	{
 		return;
 	}

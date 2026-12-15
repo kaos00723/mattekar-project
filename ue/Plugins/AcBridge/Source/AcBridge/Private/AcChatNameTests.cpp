@@ -5,6 +5,7 @@
 #include "AcBridgeReaderHelpers.h"
 #include "AcChatTestFixture.h"
 #include "AcUiCommandPointer.h"
+#include "AcUiModelTestAccess.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiButton.h"
 
@@ -459,6 +460,27 @@ bool FAcChatNameClicksTest::RunTest(const FString& Parameters)
 	// Right off the name: the log's menu, as before.
 	TestTrue(TEXT("a right click off the name"), Click(*Chat, OffAnn, EKeys::RightMouseButton));
 	TestTrue(TEXT("opens the log's menu"), LogMenu->IsOpen() && !NameMenu->IsOpen());
+	TestNull(TEXT("with nothing selected it offers no tell"), FindItem(*LogMenu, TEXT("TellSelected")));
+	LogMenu->Close();
+
+	// #8433: with an NPC selected, the log's menu leads with "Tell <name>", which starts a tell to it.
+	FAcUiSelection Npc;
+	Npc.bValid = true;
+	Npc.bHasTarget = true;
+	Npc.SelectedIid = 0x7A9B4012u;
+	Npc.Name = TEXT("Arwic");
+	FAcUiModelTestAccess::SetSelection(*Fixture.Model, Npc);
+	ClearEntry(*Chat);
+	Click(*Chat, OffAnn, EKeys::RightMouseButton);
+	const FAcUiMenuItem* TellSelected = FindItem(*LogMenu, TEXT("TellSelected"));
+	if (!TestTrue(TEXT("the log's menu leads with Tell Arwic"), TellSelected != nullptr &&
+		TellSelected == &LogMenu->GetItems()[0] && TellSelected->bEnabled &&
+		TellSelected->Label.ToString() == TEXT("Tell Arwic")))
+	{
+		return false;
+	}
+	LogMenu->OnItemChosen().Broadcast(*LogMenu, TellSelected->Payload);
+	TestEqual(TEXT("which starts a tell to the selection"), EntryText(*Chat), FString(TEXT("/tell Arwic, ")));
 	LogMenu->Close();
 	return true;
 }

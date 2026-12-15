@@ -190,6 +190,15 @@ TOptional<EAcNativeClientQuestionAction> AcParseNativeClientQuestion(const FStri
 EAcNativeGameplayResult AcParseNativeChatCommand(const FString& Command, FAcNativeChatCommand& Out);
 bool AcParseNativeSocialCommand(const FString& Command, FAcNativeSocialCommand& Out);
 bool AcParseNativeSquelchCommand(const FString& Verb, const FString& Arguments, FAcNativeSquelchCommand& Out);
+/**
+ * #8433: a by-name tell that names the selected object, when that object is not a player, goes to its IID (TalkDirect),
+ * as retail's "Tell to <selected>" does: ACE resolves a tell by name only to an online player, so an NPC such as a
+ * Professor of Magic never hears one. A player keeps the tell by name, which reaches them anywhere (#8222).
+ * Matching by name is deliberate: both views and a typed line reach here as "/tell <name>, <text>". A player who shares
+ * the selected NPC's exact name is reached by deselecting it first; a tell meant for them reaches the NPC selected.
+ */
+void AcResolveNativeSelectedTell(FAcNativeChatCommand& InOutCommand, uint32 SelectedId, uint32 PlayerId,
+	const FString& SelectedName);
 std::vector<uint8_t> AcEncodeNativeChatCommand(uint32 Sequence, const FAcNativeChatCommand& Command);
 bool AcDecodeNativeGameplayText(const uint8* Data, size_t Size, FAcNativeGameplayText& Out);
 bool AcProjectNativeTradeCloseNotice(const AcCore::FInboundMessage& Message, uint32 PlayerId,

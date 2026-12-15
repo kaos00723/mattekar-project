@@ -795,6 +795,45 @@ uint32 UAcBridgeSubsystem::PickTargetUnderCursor(uint32 PlayerObjectId, AcWorldP
 	return ChosenId;
 }
 
+void UAcBridgeSubsystem::LogEmptyClickPick(uint32 PlayerObjectId, const FAcWorldPickReport* DebugReport) const
+{
+	// #8422: a click whose pick found no object says what the pick saw (the ray's source, the objects in range, the
+	// blocker and the nearest candidates), so a player's log tells a stuck cursor ray from a real miss. Clearing the
+	// selection by clicking empty ground is ordinary, hence the rate limit.
+	static FAcRepeatLogThrottle Throttle(5.0, 5.0);
+	if (!Throttle.ShouldLog(FString(), FPlatformTime::Seconds()))
+	{
+		return;
+	}
+	FAcWorldPickReport Report;
+	if (DebugReport)
+	{
+		Report = *DebugReport;
+	}
+	else
+	{
+		PickUseTargetUnderCursor(PlayerObjectId, &Report);
+	}
+	FVector2D Cursor = FVector2D::ZeroVector;
+	FIntPoint ViewportSize = FIntPoint::ZeroValue;
+	const UWorld* World = GetWorld();
+	if (UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr)
+	{
+		Viewport->GetMousePosition(Cursor);
+		ViewportSize = Viewport->Viewport ? Viewport->Viewport->GetSizeXY() : FIntPoint::ZeroValue;
+	}
+	TArray<FString> Lines;
+	Report.Describe(Lines);
+	UE_LOG(LogAcBridge, Log, TEXT("World select/use picked no object: cursor (%.0f, %.0f) in %dx%d, mouse-look %d, orbit %d"),
+		Cursor.X, Cursor.Y, ViewportSize.X, ViewportSize.Y, Input && Input->IsMouseLook() ? 1 : 0,
+		Input && Input->IsCameraOrbitDragging() ? 1 : 0);
+	// The summary and the three nearest candidates: enough to name the cause without the full dump.
+	for (int32 Index = 0; Index < FMath::Min(Lines.Num(), 4); ++Index)
+	{
+		UE_LOG(LogAcBridge, Log, TEXT("%s"), *Lines[Index]);
+	}
+}
+
 uint32 UAcBridgeSubsystem::PickInventoryGiveTargetUnderCursor(
 	uint32 PlayerObjectId, const FVector2D& ScreenPosition) const
 {

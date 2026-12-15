@@ -165,6 +165,12 @@ struct FAcSettingsWidgetTestAccess
 		}
 		return Rects;
 	}
+
+	/** The model a settings subsystem drafts in, without the game instance's startup load. */
+	static void SetSettingsModel(UMattekarSettingsSubsystem& Settings, UAcSettingsModel* Model)
+	{
+		Settings.SettingsModel = Model;
+	}
 };
 
 #endif // WITH_DEV_AUTOMATION_TESTS

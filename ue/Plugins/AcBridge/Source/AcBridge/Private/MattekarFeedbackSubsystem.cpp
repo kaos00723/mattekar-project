@@ -1,6 +1,8 @@
 #include "MattekarFeedbackSubsystem.h"
 
+#include "AcBridgeInput.h"
 #include "AcBridgeLog.h"
+#include "AcHeldKeyReport.h"
 #include "AcBridgeSubsystem.h"
 #include "AcBugSnapshot.h"
 #include "AcCharacterPresentationDomain.h"
@@ -37,6 +39,7 @@
 #include "MattekarIntelXe.h"
 #include "MattekarRenditionSubsystem.h"
 #include "MattekarSettingsSubsystem.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "RHI.h"
@@ -225,6 +228,18 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 		const UAcCharacterPresentationDomain* Characters = Bridge ? Bridge->GetDomain<UAcCharacterPresentationDomain>() : nullptr;
 		AcFeedback::AddPresentation(Rendition->GetStatusSnapshotRef(),
 			Characters ? TOptional<bool>(Characters->IsCreatureReplacementRemastered()) : TOptional<bool>(), Report);
+	}
+	// #8410: a key the engine holds while the OS says it is up lost its release somewhere, and its next press does
+	// nothing. The tag names each such key; the log line has every held key's layers and the hold-run state.
+	if (const UAcBridgeInput* Input = Bridge ? Bridge->GetInputSource() : nullptr)
+	{
+		const TArray<FAcHeldKeyState> HeldKeys = Input->CollectHeldKeyStates();
+		Report.Tags.Emplace(TEXT("held_key_mismatch"), AcHeldKeyReport::SummarizeMismatches(HeldKeys));
+		Report.Tags.Emplace(TEXT("run_key"), Input->IsRunKeyHeld() ? TEXT("held") : TEXT("up"));
+		UE_LOG(LogAcUi, Log, TEXT("Feedback: held keys at report: %s"),
+			*AcHeldKeyReport::DescribeAll(HeldKeys, Input->IsRunKeyHeld()));
+		// The attached log is read from the file next: put this line in it.
+		GLog->Flush();
 	}
 	// Where the player stood: a landblock and cell are places in the game world, not the player's.
 	const UAcPresentationFrameDomain* Frames = Bridge ? Bridge->GetDomain<UAcPresentationFrameDomain>() : nullptr;

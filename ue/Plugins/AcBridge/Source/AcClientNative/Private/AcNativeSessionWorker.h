@@ -350,6 +350,8 @@ private:
 	AcDecal::EResult EnterDecalCharacter(const AcDecal::FRequest& Request);
 	// Typed lines go to the Decal plugins first; an uneaten line then takes the normal path.
 	EAcNativeGameplayResult SubmitChatCommand(const FString& Command);
+	// #8433: a tell naming the selected non-player object goes to its IID (UpdateMutex).
+	void ResolveSelectedTellLocked(FAcNativeChatCommand& InOutCommand) const;
 	bool IsRangedSpeechHeardLocked(const FAcNativeGameplayText& Text) const;
 	EAcNativeGameplayResult SubmitParsedChat(FAcNativeChatCommand Command);
 	EAcNativeGameplayResult SubmitRoomOption(const FAcNativeRoomOption& Option);

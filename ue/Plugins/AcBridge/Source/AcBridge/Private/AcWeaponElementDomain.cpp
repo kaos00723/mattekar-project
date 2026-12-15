@@ -30,6 +30,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
+#include "Misc/App.h"
 #include "Misc/ScopeExit.h"
 #include "NiagaraComponent.h"
 #include "Util/AcWindGust.h"
@@ -440,6 +441,21 @@ bool UAcWeaponElementDomain::ReplacesEmitter(uint32 ObjectId, const AcParticleEm
 	const int32 Element = static_cast<int32>(Claimed.Element);
 	if (Element != 0 && ElementLoaded.IsValidIndex(Element) && !ElementLoaded[Element])
 	{
+		if (FApp::CanEverRender() && UAssetManager::IsInitialized())
+		{
+			UAcWeaponElementDomain* MutableThis = const_cast<UAcWeaponElementDomain*>(this);
+			if (!MutableThis->bElementPrewarmRequested)
+			{
+				MutableThis->StartAsyncElementAssetPrewarm();
+			}
+			// While the async prewarm is in flight, let retail particles stand instead of stalling
+			// the game thread on a ~300 ms Niagara sync load; FinalizePrewarmedElementAssets
+			// invalidates native presentation as soon as the systems land (#8357).
+			if (!ElementLoaded[Element] && ElementPrewarmHandle.IsValid())
+			{
+				return false;
+			}
+		}
 		const_cast<UAcWeaponElementDomain*>(this)->EnsureElementLoaded(Element);
 	}
 	// Creatures run some of the same emitters on their bodies; only a static item actor holds a weapon. A part
@@ -453,6 +469,12 @@ bool UAcWeaponElementDomain::ReplacesEmitter(uint32 ObjectId, const AcParticleEm
 
 void UAcWeaponElementDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
+	// Prewarm the Remastered weapon element Niagara systems asynchronously while the roster is up,
+	// so world entry finds them resident instead of stalling the first in-world frames (#8357).
+	if (IsActive() && !bElementPrewarmRequested && FApp::CanEverRender())
+	{
+		StartAsyncElementAssetPrewarm();
+	}
 	if (!Ctx.bInWorld || !Ctx.Frame || !Ctx.World || !Effects || !Mirror)
 	{
 		ReleaseAll();

@@ -171,6 +171,10 @@ written.
   A product change that only depends on engine code declares `engine` too, with `engine/` on
   `release` and nothing ahead of `origin/release`. After a patch's PR merges, switch `engine/`
   back to `release`: its squash-merged branch still counts as ahead.
+  When product content or code starts to need a new patch, raise `MINIMUM_ENGINE_COMMIT` in
+  `tools/engine_pin.py` in the same PR. An older engine renders such content wrong with no
+  error (#8431). `setup.bat --check`, `setup_and_refresh.py` and the unreal-mcp `build_editor` /
+  `launch_editor` results (`engineBehind`) warn when `engine/` lacks the commit.
   `git -C engine diff --stat <tag> origin/release` (the tag `release` last merged) lists
   every patched file and is the source of truth; this list says why each exists:
   - `fix/ban-msvc-14-52-empty-base-layout` -- `Windows_SDK.json` bans MSVC 14.52 (VS2026

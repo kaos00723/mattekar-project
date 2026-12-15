@@ -5,6 +5,7 @@
 #include "AcAuthoredPropComponent.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcEffectsDomain.h"
 #include "AcLightingController.h"
 #include "AcObjectMirror.h"
@@ -20,12 +21,15 @@
 
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -313,15 +317,49 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 		return nullptr;
 	}
 	TArray<UStaticMesh*> Meshes;
+	Meshes.Reserve(Placement.Meshes.Num());
+	const bool bAsyncMeshLoad = FApp::CanEverRender() && UAssetManager::IsInitialized();
+	bool bPendingMeshes = false;
 	for (const FString& Path : Placement.Meshes)
 	{
-		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *Path);
+		const FSoftObjectPath SoftPath(Path);
+		UStaticMesh* Mesh = Cast<UStaticMesh>(SoftPath.ResolveObject());
 		if (!Mesh)
 		{
-			// Missing art stands nothing: the host keeps its plain look.
-			return nullptr;
+			if (bAsyncMeshLoad && SoftPath.IsValid())
+			{
+				TSharedPtr<FStreamableHandle>& Handle = HostedMeshLoads.FindOrAdd(SoftPath);
+				if (!Handle)
+				{
+					Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(SoftPath);
+					Mesh = Cast<UStaticMesh>(SoftPath.ResolveObject());
+				}
+				if (!Mesh)
+				{
+					if (Handle && Handle->HasLoadCompleted())
+					{
+						// Load finished and the asset is missing; let the host keep its plain look.
+						return nullptr;
+					}
+					bPendingMeshes = true;
+					continue;
+				}
+			}
+			else
+			{
+				Mesh = LoadObject<UStaticMesh>(nullptr, *Path);
+				if (!Mesh)
+				{
+					// Missing art stands nothing: the host keeps its plain look.
+					return nullptr;
+				}
+			}
 		}
 		Meshes.Add(Mesh);
+	}
+	if (bPendingMeshes)
+	{
+		return nullptr;
 	}
 	FActorSpawnParameters Params;
 	Params.ObjectFlags |= RF_Transient;
@@ -361,6 +399,7 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 		{
 			Component->SetCustomPrimitiveDataFloat(0, SwingPhase);
 		}
+		AcDungeonAmbientChannels::SelectProp(*Component);
 		Component->RegisterComponent();
 		if (Streamer && Placement.Season == EAcSeason::Winter)
 		{
@@ -581,8 +620,33 @@ AActor* UAcWinterFestiveDomain::Spawn(const AcWinterFestive::FPlacement& Placeme
 	return Actor;
 }
 
+void UAcWinterFestiveDomain::RefreshSurfaceShaderMaterials(UAcWorldStreamer& InStreamer)
+{
+	for (const TWeakObjectPtr<AActor>& Weak : Standing)
+	{
+		AActor* Actor = Weak.Get();
+		if (!Actor)
+		{
+			continue;
+		}
+		TInlineComponentArray<UMeshComponent*> Meshes(Actor);
+		for (UMeshComponent* Mesh : Meshes)
+		{
+			InStreamer.RefreshSurfaceWeatherMaterialsForTier(Mesh);
+		}
+	}
+}
+
 void UAcWinterFestiveDomain::DestroyAll()
 {
+	for (TPair<FSoftObjectPath, TSharedPtr<FStreamableHandle>>& Pair : HostedMeshLoads)
+	{
+		if (Pair.Value)
+		{
+			Pair.Value->CancelHandle();
+		}
+	}
+	HostedMeshLoads.Reset();
 	for (TWeakObjectPtr<AActor>& Weak : Standing)
 	{
 		if (AActor* Actor = Weak.Get())

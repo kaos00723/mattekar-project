@@ -39,6 +39,7 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** How many characters breathe and how many puffs are alive (ac.Seasons.Status-style diagnostics). */
 	int32 GetBreatherCount() const { return Breathers.Num(); }

@@ -49,8 +49,12 @@ namespace AcSeasonSchedule
 	/** The fixed UTC epoch the timed paces count from; it is Winter. */
 	FDateTime Epoch();
 
-	/** Whether Mattekar has built Season's look; an unbuilt season presents as Default. */
+	/** Whether Mattekar has built Season's seasonal look; Summer uses the standard world look instead. */
 	bool IsBuilt(EAcCalendarSeason Season);
+	/** Whether Season intentionally presents the standard world look (EAcSeason::Default), the same as Off. */
+	bool UsesDefaultLook(EAcCalendarSeason Season);
+	/** Whether the player can pick Season in Settings > Season > Choose (built or using the standard world look). */
+	bool IsChoosable(EAcCalendarSeason Season);
 	/** The built-season map. */
 	EAcSeason Present(EAcCalendarSeason Season);
 

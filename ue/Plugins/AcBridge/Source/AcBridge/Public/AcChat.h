@@ -379,6 +379,8 @@ private:
 	uint64 LinkPressedSerial = 0;
 	int32 LinkPressedIndex = INDEX_NONE;
 	/** The speaker the name menu is open for. */
+	/** The selected object's name the log menu's "Tell <name>" was built for (#8433). */
+	FString MenuSelectionName;
 	FString MenuSpeakerName;
 	uint32 MenuSpeakerIid = 0;
 	/** The line the open log or name menu was opened on, as shown then (empty: none; Copy line copies it). */

@@ -996,6 +996,20 @@ void UAcBiomeDressingDomain::OnBridgeLost()
 	}
 }
 
+void UAcBiomeDressingDomain::OnWorldPresentationHibernated()
+{
+	OnBridgeLost();
+	if (UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr)
+	{
+		if (UAcRegionalScenerySubsystem* Regional = World->GetSubsystem<UAcRegionalScenerySubsystem>())
+		{
+			Regional->ClearVisible();
+		}
+	}
+	FlowerMeshes.Reset();
+	WantedLandblocks.Reset();
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 int32 UAcBiomeDressingDomain::GetCertifiedMotionMeshCountForTesting() const
 {

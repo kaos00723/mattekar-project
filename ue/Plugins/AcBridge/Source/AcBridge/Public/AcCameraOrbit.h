@@ -121,6 +121,9 @@ public:
 
 	void Clear() { Reason.Reset(); }
 
+	/** Why the current left press was refused; empty when it was not, or once its drag was reported. */
+	const FString& GetReason() const { return Reason; }
+
 	/** A move while the refused press may still be held: its reason once the press has been dragged past the
 	 *  orbit's threshold, at most once per press and once per MinReportSeconds; else empty. */
 	FString TakeDragReason(const FVector2D& Delta, bool bLeftHeld, double Now)
@@ -162,6 +165,100 @@ private:
 	FString Reason;
 	FVector2D Travel = FVector2D::ZeroVector;
 	double LastReportSeconds = -1.0;
+};
+
+/** #8422: what a left release saw, for saying why it latched no select. */
+struct FAcWorldClickRelease final
+{
+	/** The press reached the click gesture (it was not refused before it). */
+	bool bPressAccepted = false;
+	/** The click gesture was still held at the release: an accepted press not cancelled since. */
+	bool bPressHeld = false;
+	/** The press was dragged past the click threshold: a drag, not a click. */
+	bool bDragged = false;
+	/** Why the press was refused, as the press gates noted it. */
+	FString PressRefusal;
+	/** What holds gameplay input back at the release; empty when nothing does. */
+	FString Suppression;
+	bool bMouseLook = false;
+	bool bViewportHovered = false;
+	/** The HUD panels under the release; empty when none is. */
+	FString HudAtRelease;
+
+	/** Why a left release latched no select, or empty when it latched one or was a drag (#8422). */
+	FString DescribeDroppedClick(int32 ClickCount) const
+	{
+		if (ClickCount > 0 || bDragged)
+		{
+			return FString();
+		}
+		if (!bPressAccepted)
+		{
+			return PressRefusal.IsEmpty() ? FString(TEXT("the press never reached the game"))
+				: FString::Printf(TEXT("the press was refused: %s"), *PressRefusal);
+		}
+		const FString Cause = DescribeReleaseCause();
+		if (!bPressHeld)
+		{
+			// An accepted press cancelled while held: input held back mid-press, mouse-look, a right press, an item drag.
+			return Cause.IsEmpty() ? FString(TEXT("the click was cancelled before its release"))
+				: FString::Printf(TEXT("the click was cancelled before its release (%s)"), *Cause);
+		}
+		return Cause.IsEmpty() ? FString(TEXT("no reason recorded")) : Cause;
+	}
+
+private:
+	FString DescribeReleaseCause() const
+	{
+		if (!Suppression.IsEmpty())
+		{
+			return FString::Printf(TEXT("input held back by %s"), *Suppression);
+		}
+		if (bMouseLook)
+		{
+			return TEXT("mouse-look held");
+		}
+		if (!bViewportHovered)
+		{
+			return TEXT("released off the game viewport");
+		}
+		if (!HudAtRelease.IsEmpty())
+		{
+			return FString::Printf(TEXT("released on a HUD panel (%s)"), *HudAtRelease);
+		}
+		return FString();
+	}
+};
+
+/**
+ * #8422: rate limit for a diagnostic that repeats: a new reason logs after MinSeconds, the same reason only after
+ * RepeatSeconds, so a stuck state still shows up and an ordinary click on a window does not fill the log.
+ */
+class FAcRepeatLogThrottle final
+{
+public:
+	FAcRepeatLogThrottle(double InMinSeconds, double InRepeatSeconds)
+		: MinSeconds(InMinSeconds), RepeatSeconds(InRepeatSeconds)
+	{
+	}
+
+	bool ShouldLog(const FString& Reason, double Now)
+	{
+		const double Since = Now - LastSeconds;
+		if (LastSeconds >= 0.0 && (Since < MinSeconds || (Reason == LastReason && Since < RepeatSeconds)))
+		{
+			return false;
+		}
+		LastSeconds = Now;
+		LastReason = Reason;
+		return true;
+	}
+
+private:
+	double MinSeconds = 0.0;
+	double RepeatSeconds = 0.0;
+	double LastSeconds = -1.0;
+	FString LastReason;
 };
 
 /** Presentation-only world yaw. Never feeds the client's character heading. */

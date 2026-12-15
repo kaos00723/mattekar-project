@@ -32,12 +32,17 @@ static TAutoConsoleVariable<float> CVarPropSettleMaxSizeCm(TEXT("ac.PropSettle.M
 static constexpr double ReportDepthCm = 30.0;
 /** A gap this small is already resting: no move. */
 static constexpr double RestingToleranceCm = 0.2;
+/** Another resting prop only counts as a support underneath this one when its native drawn base sits
+ *  strictly below this prop's native base by more than this margin; side-by-side neighbors at the same
+ *  level (or props above) are ignored so overlapping footprints cannot lift onto each other (#8426). */
+static constexpr double PeerSupportMinDeltaCm = 0.5;
 /** Columns across the footprint (a 3 x 3 grid, inset from its edges): enough to find a rim or a foot, and
  *  cheap enough to repeat for every prop of a room that streams in. */
 static constexpr int32 RayGrid = 3;
 static constexpr double GridInset = 0.15;
-/** Walk past this many rejected hits (portal sections, hidden sources) before giving up on a column. */
-static constexpr int32 MaxRejectedHits = 8;
+/** Walk past this many rejected hits (portal sections, hidden sources, side-by-side peers) before giving up
+ *  on a column. */
+static constexpr int32 MaxRejectedHits = 16;
 /** Surfaces become traceable when their owner draws them, a tick or two after the rendition changes; a
  *  freshly streamed room keeps building for a little longer. */
 static constexpr double SettleSeconds = 2.0;
@@ -120,23 +125,40 @@ void UAcRestingPropSettleComponent::NotifySurfaceChanged(const UPrimitiveCompone
 	{
 		return;
 	}
+	const AActor* SurfaceOwner = Surface.GetOwner();
+	const UAcRestingPropSettleComponent* Mover =
+		SurfaceOwner ? SurfaceOwner->FindComponentByClass<UAcRestingPropSettleComponent>() : nullptr;
+	const TOptional<double> MoverBaseZ = Mover ? Mover->GetNativeBaseZ() : TOptional<double>();
 	// A prop it could carry sits on top of it, its base no farther above than the report depth.
 	FBox Reach = Surface.Bounds.GetBox();
 	Reach.Max.Z += ReportDepthCm;
 	for (TObjectIterator<UAcRestingPropSettleComponent> It; It; ++It)
 	{
-		const UStaticMeshComponent* Mesh = It->GetMesh();
-		if (It->GetWorld() == World && Mesh && Mesh != &Surface && Reach.Intersect(Mesh->Bounds.GetBox()))
+		if (!IsValid(*It) || !It->IsRegistered() || It->GetWorld() != World)
 		{
-			It->SettleUntilSeconds = FMath::Max(It->SettleUntilSeconds, World->GetTimeSeconds() + SettleSeconds);
+			continue;
 		}
+		const UStaticMeshComponent* Mesh = It->GetMesh();
+		if (!Mesh || Mesh == &Surface || !Reach.Intersect(Mesh->Bounds.GetBox()))
+		{
+			continue;
+		}
+		if (Mover)
+		{
+			// A moved resting prop can only support props strictly above its own native base (#8426).
+			const TOptional<double> TargetBaseZ = It->GetNativeBaseZ();
+			if (!MoverBaseZ.IsSet() || !TargetBaseZ.IsSet() ||
+				TargetBaseZ.GetValue() <= MoverBaseZ.GetValue() + PeerSupportMinDeltaCm)
+			{
+				continue;
+			}
+		}
+		It->SettleUntilSeconds = FMath::Max(It->SettleUntilSeconds, World->GetTimeSeconds() + SettleSeconds);
 	}
 }
 
-/** The top of the first drawn, opaque surface on the vertical segment From -> To, skipping Owner; whether
- *  that surface is the terrain. */
-static TOptional<double> AcTraceSurfaceTop(const UWorld& World, const AActor& Owner, const FVector& From, const FVector& To,
-	bool& bOutTerrain)
+TOptional<double> UAcRestingPropSettleComponent::TraceSurfaceTop(const UWorld& World, const AActor& Owner,
+	double OwnerNativeBaseZ, const FVector& From, const FVector& To, bool& bOutTerrain)
 {
 	bOutTerrain = false;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(AcPropSettleSurface), true, &Owner);
@@ -153,12 +175,65 @@ static TOptional<double> AcTraceSurfaceTop(const UWorld& World, const AActor& Ow
 		if (Component && Component->IsVisible() && AcUtil::IsOpaqueCameraBlocker(Hit))
 		{
 			const AActor* Surface = Component->GetOwner();
+			if (const UAcRestingPropSettleComponent* Peer =
+				Surface ? Surface->FindComponentByClass<UAcRestingPropSettleComponent>() : nullptr)
+			{
+				if (IsValid(Peer) && Peer->IsRegistered())
+				{
+					const TOptional<double> PeerBaseZ = Peer->GetNativeBaseZ();
+					if (!PeerBaseZ.IsSet() || PeerBaseZ.GetValue() >= OwnerNativeBaseZ - PeerSupportMinDeltaCm)
+					{
+						Query.AddIgnoredActor(Surface);
+						continue;
+					}
+				}
+			}
 			bOutTerrain = Surface && Surface->ActorHasTag(TerrainSurfaceTag);
 			return Hit.ImpactPoint.Z;
 		}
 		Query.AddIgnoredComponent(Component);
 	}
 	return {};
+}
+
+bool UAcRestingPropSettleComponent::ComputeNativeDrawnBounds(FBox& OutNativeBox,
+	TArray<UStaticMeshComponent*, TInlineAllocator<4>>* OutDrawn) const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		return false;
+	}
+	// The prop as drawn: its own mesh, or the authored parts presenting it. An effect riding on the prop (the
+	// Snow Pie's falling snow and its glow spheres, metres across, #4328) casts no shadow and is not its body:
+	// counted, it stretched the footprint far past the prop, and the columns measured whatever lay under that.
+	const UStaticMeshComponent* Root = GetMesh();
+	FBox Box(ForceInit);
+	TInlineComponentArray<UStaticMeshComponent*> Meshes(Owner);
+	for (UStaticMeshComponent* Part : Meshes)
+	{
+		if (Part->IsVisible() && Part->GetStaticMesh() && (Part == Root || Part->CastShadow))
+		{
+			if (OutDrawn)
+			{
+				OutDrawn->Add(Part);
+			}
+			Box += AcUtil::DrawnGeometryBox(*Part);
+		}
+	}
+	if (!Box.IsValid)
+	{
+		return false;
+	}
+	// Measure from the client's placement, whatever this component already applied.
+	OutNativeBox = Box.ShiftBy(FVector(0.0, 0.0, -AppliedLiftCm));
+	return true;
+}
+
+TOptional<double> UAcRestingPropSettleComponent::GetNativeBaseZ() const
+{
+	FBox NativeBox(ForceInit);
+	return ComputeNativeDrawnBounds(NativeBox) ? TOptional<double>(NativeBox.Min.Z) : TOptional<double>();
 }
 
 TOptional<double> UAcRestingPropSettleComponent::MeasureGapCm() const
@@ -169,28 +244,14 @@ TOptional<double> UAcRestingPropSettleComponent::MeasureGapCm() const
 	{
 		return {};
 	}
-	// The prop as drawn: its own mesh, or the authored parts presenting it. An effect riding on the prop (the
-	// Snow Pie's falling snow and its glow spheres, metres across, #4328) casts no shadow and is not its body:
-	// counted, it stretched the footprint far past the prop, and the columns measured whatever lay under that.
-	const UStaticMeshComponent* Root = GetMesh();
 	TArray<UStaticMeshComponent*, TInlineAllocator<4>> Drawn;
 	FBox Box(ForceInit);
-	TInlineComponentArray<UStaticMeshComponent*> Meshes(Owner);
-	for (UStaticMeshComponent* Part : Meshes)
-	{
-		if (Part->IsVisible() && Part->GetStaticMesh() && (Part == Root || Part->CastShadow))
-		{
-			Drawn.Add(Part);
-			Box += AcUtil::DrawnGeometryBox(*Part);
-		}
-	}
-	if (Drawn.IsEmpty() || !Box.IsValid)
+	if (!ComputeNativeDrawnBounds(Box, &Drawn) || Drawn.IsEmpty())
 	{
 		return {};
 	}
-	// Measure from the client's placement, whatever this component already applied.
 	const FVector Lift(0.0, 0.0, AppliedLiftCm);
-	Box = Box.ShiftBy(-Lift);
+	const double NativeBaseZ = Box.Min.Z;
 	FCollisionQueryParams ItemQuery(SCENE_QUERY_STAT(AcPropSettleItem), true);
 	// Over columns that cross the prop, the gap under its own base there; an untraceable prop (no query
 	// body) is measured by its box.
@@ -227,7 +288,7 @@ TOptional<double> UAcRestingPropSettleComponent::MeasureGapCm() const
 			// plate) is above that top, not under it.
 			const double Start = FMath::Max(Base + 0.1, ItemTop.Get(Box.Max.Z) - 0.1);
 			bool bTerrain = false;
-			const TOptional<double> Top = AcTraceSurfaceTop(*World, *Owner,
+			const TOptional<double> Top = TraceSurfaceTop(*World, *Owner, NativeBaseZ,
 				FVector(X, Y, Start), FVector(X, Y, Base - ReportDepthCm), bTerrain);
 			if (!Top.IsSet())
 			{
@@ -371,6 +432,10 @@ struct FAcRestingPropSettleReport
 		const double MaxRaise = CVarPropSettleMaxRaiseCm.GetValueOnGameThread();
 		for (TObjectIterator<UAcRestingPropSettleComponent> It; It; ++It)
 		{
+			if (!IsValid(*It) || !It->IsRegistered())
+			{
+				continue;
+			}
 			const UAcRestingPropSettleComponent& Settle = **It;
 			if (Settle.GetWorld() != World)
 			{

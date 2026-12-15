@@ -3,9 +3,13 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcInputActionCatalog.h"
+#include "AcInputBindingProfiles.h"
 #include "AcSettingsModel.h"
+#include "AcSettingsWidgetTestAccess.h"
+#include "Engine/GameInstance.h"
 #include "InputCoreTypes.h"
 #include "MattekarPlayerSettings.h"
+#include "MattekarSettingsSubsystem.h"
 #include "Misc/AutomationTest.h"
 
 // #3699: the Modern and Classic binding presets and the first-run keybind prompt's rules. Every settings object here
@@ -223,6 +227,49 @@ bool FAcKeybindPromptAnswerTest::RunTest(const FString& Parameters)
 		AcKeybindPresetPrompt::StageAnswer(*BusyModel, *Busy, AcKeybindPresetPrompt::EAnswer::Classic, {}));
 	TestFalse(TEXT("leaving it unanswered"), Busy->IsKeybindPresetChosen());
 	TestTrue(TEXT("and the preset as it was"), Busy->GetDefaultKeybindPreset() == EAcInputPreset::Modern);
+	return true;
+}
+
+// #8427: Settings' Reset to Classic once wrote Classic's keys into whichever profile was active, so the Modern profile
+// could hold Mouse Look on the middle button. A reset on a built-in profile now moves to the profile named for its
+// keys and leaves the other built-in as it was; a profile the player saved keeps its name and takes the keys.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInputPresetResetSelectsProfileTest,
+	"Mattekar.Input.Presets.ResetSelectsProfile",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInputPresetResetSelectsProfileTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcKeybindPresetTests;
+	UMattekarPlayerSettings* Player = MakeSettings();
+	UAcSettingsModel* Model = MakeModel(*Player, EAcInputPreset::Modern);
+	UMattekarSettingsSubsystem* Settings = NewObject<UMattekarSettingsSubsystem>(NewObject<UGameInstance>());
+	FAcSettingsWidgetTestAccess::SetSettingsModel(*Settings, Model);
+	// Mouse Look moved off the right button in the Modern profile: a reset elsewhere must not undo it.
+	Model->EditDraftBindings([](FAcInputBindingSet& Bindings)
+	{
+		Bindings.ReplaceConflictAndAssign(TEXT("camera.look"), EAcInputBindingDevice::KeyboardMouse,
+			EAcInputBindingSlot::Primary, FAcInputChord{EKeys::ThumbMouseButton});
+	});
+	const FAcInputBindingSet ModernEdited = Model->GetDraftBindings();
+
+	Settings->ResetDraftBindingsToPreset(EAcInputPreset::Classic);
+	const FAcInputBindingProfiles& Profiles = Model->GetDraftBindingProfiles();
+	TestEqual(TEXT("Reset to Classic moves to the Classic profile"), Profiles.GetActiveIndex(), 1);
+	TestTrue(TEXT("which holds Classic's keys"), IsBoundTo(Model->GetDraftBindings(), TEXT("camera.look"), EKeys::MiddleMouseButton));
+	FAcInputBindingProfiles ModernOnly = Profiles;
+	ModernOnly.Select(0);
+	TestTrue(TEXT("the Modern profile keeps its own keys"), ModernOnly.GetActive().Equals(ModernEdited));
+
+	Settings->ResetDraftBindingsToPreset(EAcInputPreset::Modern);
+	TestEqual(TEXT("Reset to Modern moves back to the Modern profile"), Model->GetDraftBindingProfiles().GetActiveIndex(), 0);
+	TestTrue(TEXT("and resets it"), IsBoundTo(Model->GetDraftBindings(), TEXT("camera.look"), EKeys::RightMouseButton));
+
+	TestTrue(TEXT("a profile the player saves"), Model->SaveDraftBindingProfile(TEXT("Mine")));
+	const int32 Mine = Model->GetDraftBindingProfiles().GetActiveIndex();
+	Settings->ResetDraftBindingsToPreset(EAcInputPreset::Classic);
+	TestEqual(TEXT("stays active through Reset to Classic"), Model->GetDraftBindingProfiles().GetActiveIndex(), Mine);
+	TestTrue(TEXT("and takes Classic's keys"), IsBoundTo(Model->GetDraftBindings(), TEXT("camera.look"), EKeys::MiddleMouseButton));
 	return true;
 }
 

@@ -691,6 +691,11 @@ UHorizontalBox* UAcSettingsWidget::MakeSliderRow(
 		Down->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleLowHealthWarningThresholdDown);
 		Up->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleLowHealthWarningThresholdUp);
 	}
+	else if (Name == TEXT("DefaultCameraDistance"))
+	{
+		Down->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleDefaultCameraDistanceDown);
+		Up->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleDefaultCameraDistanceUp);
+	}
 	else if (Name == TEXT("MusicVolume"))
 	{
 		Down->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleMusicVolumeDown);

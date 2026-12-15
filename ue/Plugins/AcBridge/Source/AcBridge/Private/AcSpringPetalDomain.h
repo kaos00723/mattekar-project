@@ -45,6 +45,7 @@ public:
 	void Deinitialize() override;
 	void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** The ac.Seasons.Petals.Status line: whether petals shed, the crowns shedding and the petals held. */
 	FString DescribeStatus() const;

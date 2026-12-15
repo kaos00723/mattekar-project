@@ -148,6 +148,7 @@ bool FMattekarSettingsUntouchedProfileTest::RunTest(const FString&)
 			Trimmed.StartsWith(TEXT("NameplateDistance=")) ||
 			Trimmed.StartsWith(TEXT("bLowHealthWarning=")) ||
 			Trimmed.StartsWith(TEXT("LowHealthWarningThreshold=")) ||
+			Trimmed.StartsWith(TEXT("DefaultCameraDistance=")) ||
 			// ADR 0060: a missing switch reads ticked, while one of the old three-way values migrates and saves.
 			Trimmed.StartsWith(TEXT("Modern."));
 	});
@@ -194,6 +195,7 @@ bool FMattekarSettingsUntouchedProfileTest::RunTest(const FString&)
 		Settings->GetNameplateVisibility(), EAcNameplateVisibility::LineOfSightAndHurt);
 	TestTrue(TEXT("missing low-health warning inherits On"), Settings->GetLowHealthWarning());
 	TestEqual(TEXT("missing low-health threshold inherits 50%"), Settings->GetLowHealthWarningThreshold(), 50.0f);
+	TestEqual(TEXT("missing default camera distance inherits 6 m"), Settings->GetDefaultCameraDistance(), 6.0f);
 
 	UGameInstance* GameInstance = NewObject<UGameInstance>();
 	UMattekarSettingsSubsystem* Subsystem = NewObject<UMattekarSettingsSubsystem>(GameInstance);
@@ -687,6 +689,60 @@ bool FMattekarSettingsLowHealthWarningKeysTest::RunTest(const FString&)
 	Model->SetDefaultsDraft();
 	TestTrue(TEXT("Reset to defaults restores On"), Model->GetDraft().bLowHealthWarning);
 	TestEqual(TEXT("Reset to defaults restores 50%"), Model->GetDraft().LowHealthWarningThreshold, 50.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarSettingsDefaultCameraDistanceKeyTest,
+	"Mattekar.Settings.Startup.DefaultCameraDistanceKey",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMattekarSettingsDefaultCameraDistanceKeyTest::RunTest(const FString&)
+{
+	// #8415: the follow camera's default distance, 6 m (the distance it always had), saved with the player's settings.
+	UMattekarPlayerSettings* Settings = NewObject<UMattekarPlayerSettings>();
+	Settings->ResetPlayerFacingDefaults();
+	TestEqual(TEXT("the distance defaults to 6 m"), Settings->GetDefaultCameraDistance(), 6.0f);
+
+	FConfigCacheIni Cache(EConfigCacheType::Temporary);
+	const FString Filename(TEXT("DefaultCameraDistanceKeyTest.ini"));
+	FConfigFile Empty;
+	Cache.SetFile(Filename, &Empty);
+	Settings->SetDefaultCameraDistance(3.6f);
+	Settings->SaveConfig(CPF_Config, *Filename, &Cache, false);
+	UObject::FLoadConfigParams Load;
+	Load.ConfigSystem = &Cache;
+	Load.Filename = Filename;
+	Settings->ResetPlayerFacingDefaults();
+	Settings->LoadConfig(Load);
+	TestEqual(TEXT("the distance round-trips (a relog keeps it)"), Settings->GetDefaultCameraDistance(), 3.6f);
+
+	FMattekarLocalSettingsValues Broken = FMattekarLocalSettingsValues::FromSettings(*Settings);
+	TestEqual(TEXT("the settings page reads it"), Broken.DefaultCameraDistance, 3.6f);
+	Broken.DefaultCameraDistance = 40.0f;
+	Broken.Validate();
+	TestEqual(TEXT("a distance past the zoom clamps to 12 m"), Broken.DefaultCameraDistance, 12.0f);
+	Broken.DefaultCameraDistance = std::numeric_limits<float>::quiet_NaN();
+	Broken.Validate();
+	TestEqual(TEXT("a broken distance repairs to 6 m"), Broken.DefaultCameraDistance, 6.0f);
+
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UMattekarSettingsSubsystem* Subsystem = NewObject<UMattekarSettingsSubsystem>(GameInstance);
+	Subsystem->SettingsModel = NewObject<UAcSettingsModel>(Subsystem);
+	Subsystem->SettingsModel->SetCommitted(FMattekarLocalSettingsValues::FromSettings(*Settings));
+	ON_SCOPE_EXIT { Subsystem->Deinitialize(); };
+	Subsystem->SetDraftDefaultCameraDistance(4.47f);
+	TestEqual(TEXT("a drag lands on a 0.2 m step"), Subsystem->SettingsModel->GetDraft().DefaultCameraDistance, 4.4f,
+		0.001f);
+	TestTrue(TEXT("a change marks the draft dirty"), Subsystem->SettingsModel->IsDirty());
+	Subsystem->SetDraftDefaultCameraDistance(0.5f);
+	TestEqual(TEXT("and never under the closest view"), Subsystem->SettingsModel->GetDraft().DefaultCameraDistance,
+		1.2f, 0.001f);
+	float Current = 0.0f;
+	TestFalse(TEXT("with no camera there is no current distance to use"), Subsystem->GetCurrentCameraDistance(Current));
+	Subsystem->SettingsModel->GetDraft().ApplyTo(*Settings);
+	TestEqual(TEXT("apply reaches the saved setting"), Settings->GetDefaultCameraDistance(), 1.2f, 0.001f);
+	Subsystem->SettingsModel->SetDefaultsDraft();
+	TestEqual(TEXT("Reset to defaults restores 6 m"), Subsystem->SettingsModel->GetDraft().DefaultCameraDistance, 6.0f);
 	return true;
 }
 

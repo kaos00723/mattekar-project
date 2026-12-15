@@ -52,6 +52,10 @@ struct FAcActorMirrorState
 	 *  re-resolves the mesh even when the shared cache generation has not moved. */
 	uint32 AppliedStaticMeshPlacementVariant = 0;
 	TArray<uint32> StaticPartSwaps;
+	/** The swapped mesh's ObjDesc look (#8396): SurfaceTexture changes and the composed palette, kept across a
+	 *  truncated channel like the swaps themselves. */
+	TMap<uint32, uint32> StaticPartSwapTextureRemap;
+	TArray<uint32> StaticPartSwapPalette;
 	TWeakObjectPtr<UStaticMesh> SwappedStaticMesh;
 	uint32 StaticPartSwapSetupId = 0;
 	uint32 StaticPartSwapPlacementId = 0;
@@ -208,6 +212,10 @@ struct FAcActorMirrorState
 	float SurfaceSnowHistory = 0.0f;
 	uint8 SurfaceSnowHistoryMode = 1;
 	bool bHasSurfaceSnowHistory = false;
+	/** Per-actor shelter state and landblock coverage-height flag (#8432). */
+	bool bSurfaceSnowSheltered = false;
+	bool bSurfaceSnowUseCoverageHeight = true;
+	bool bInInteriorCell = false;
 
 
 	/** Protocol v39 authoritative raw-node state. DID + generation identify the current CSequence
@@ -272,6 +280,7 @@ public:
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	//~ Read-only introspection for the AcBridgeEditor MCP toolset (answers "what did
 	//~ the mirror actually spawn?" -- which ac-bridge/shared-memory can't see) and the
@@ -463,6 +472,7 @@ private:
 	void RebuildHeldObjects(const FAcFrameContextV2& Ctx);
 	friend class FAcCharacterAttachmentTest;
 	friend class FAcMirroredStaticWeatherTest;
+	friend class FAcActorSnowShelterTest;
 	friend class FAcWorldTeardownSkipsRedundantDestroyTest;
 	void BeginActorRetire(uint32 ObjectId, uint64 SourceFrameIndex);
 	// bOutMeshPending (anchor-first, ADR 0014 P2a/P2b amendments): set true when the actor was spawned as

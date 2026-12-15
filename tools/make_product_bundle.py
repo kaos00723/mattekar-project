@@ -782,10 +782,11 @@ def source_record(commit: str, rehearsal: bool = False) -> str:
 
 
 def build(out: str | None = None, python_version: str = DEFAULT_PYTHON_VERSION,
-          python_cache: str | None = None, rehearsal: bool = False) -> str:
+          python_cache: str | None = None, rehearsal: bool = False, unsigned: bool = False) -> str:
     """Assemble the player bundle. `rehearsal` measures a commit that has no published
     source snapshot yet: it skips the public-repository proof and marks the bundle so
-    player_release.py refuses to publish it anywhere but a local folder."""
+    player_release.py refuses to publish it anywhere but a local folder. `unsigned` skips
+    Authenticode signing (a dev build); player_release.py refuses to publish such a bundle."""
     repo = p.REPO
     out = os.path.abspath(out or os.path.join(p.DIST, "product-bundle"))
     python_cache = python_cache or os.path.join(p.DIST, "python-embed")
@@ -893,14 +894,39 @@ def build(out: str | None = None, python_version: str = DEFAULT_PYTHON_VERSION,
     shutil.copy2(os.path.join(repo, "bridge", "Release", FRONT_DOOR_PROJECT[1]),
                  os.path.join(out, "wizard", FRONT_DOOR_PROJECT[1]))
     _attribute_splash(repo, out, _write_notices(repo, out))
+    # Before the inventory and before anything hashes the bundle: signing rewrites the files.
+    _sign_binaries(out, unsigned)
     _write_inventory(out, rehearsal, private_source_revision=mattekar_commit)
     p.log(f"product done: {'REHEARSAL ' if rehearsal else ''}player bundle at {out}")
     return out
 
 
+def _sign_binaries(out: str, unsigned: bool) -> None:
+    """Authenticode-sign the bundle's own binaries (tools/release_codesign.py, #8405). It fails
+    the build when it cannot sign: only an explicit --unsigned skips it."""
+    if unsigned:
+        p.log("product: UNSIGNED binaries (--unsigned): player_release.py will not publish this "
+              "bundle to the release host")
+        return
+    if not (Path(TOOLS_DIR) / "release_codesign.py").is_file():
+        # The public source snapshot carries the builder without the maintainer release tools.
+        p.log("product: no signing tool in this checkout; the binaries stay unsigned")
+        return
+    import release_codesign
+    try:
+        signed = release_codesign.sign_bundle(Path(out), log=p.log)
+    except release_codesign.SigningError as exc:
+        p.die(f"product: code signing failed: {exc}\n"
+              "  (a dev or rehearsal build that will never be published may pass --unsigned)")
+    p.log(f"product: signed {len(signed)} of {len(release_codesign.BUNDLE_BINARIES)} binaries")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Assemble the shippable Mattekar player bundle.")
     parser.add_argument("--out", default=None)
+    parser.add_argument("--unsigned", action="store_true",
+                        help="skip Authenticode signing (dev and rehearsal builds without the Azure "
+                             "login); the bundle cannot then be published to the release host")
     parser.add_argument("--python-version", default=None)
     parser.add_argument("--python-cache", default=None)
     mode = parser.add_mutually_exclusive_group()
@@ -926,8 +952,8 @@ def main() -> None:
 
 def _build_requested_bundle(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.from_rehearsal is not None:
-        if args.python_version or args.python_cache:
-            parser.error("--from-rehearsal copies the rehearsed Python runtime as built")
+        if args.python_version or args.python_cache or args.unsigned:
+            parser.error("--from-rehearsal copies the rehearsed bundle as built (Python runtime and signatures)")
         import release_reuse
         from player_release_format import ReleaseError
         try:
@@ -935,7 +961,8 @@ def _build_requested_bundle(parser: argparse.ArgumentParser, args: argparse.Name
         except (ReleaseError, OSError, ValueError, subprocess.CalledProcessError) as exc:
             p.die(f"cannot reuse the rehearsal: {exc}")
     else:
-        build(args.out, args.python_version or DEFAULT_PYTHON_VERSION, args.python_cache, args.rehearsal)
+        build(args.out, args.python_version or DEFAULT_PYTHON_VERSION, args.python_cache, args.rehearsal,
+              args.unsigned)
 
 
 if __name__ == "__main__":

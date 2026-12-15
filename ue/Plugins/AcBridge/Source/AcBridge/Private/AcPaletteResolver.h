@@ -25,6 +25,8 @@ public:
 	// its cold-stream profiler (TimedLoad) wraps the on-demand index-texture load. Called from
 	// UAcAssetLibrary::Initialize.
 	void Load(UAcAssetLibrary& InOwner);
+	// Status-only hibernation (#8437): drop cached LUT textures, index textures, and MIDs.
+	void FlushForHibernation();
 
 	// One MID per (index-map texture, composed palette): M_AcPaletteLUT with IndexTex + LUT bound.
 	// Null (and cached as null, so a missing index map is not retried) when the index map or the

@@ -793,6 +793,21 @@ const AcCore::FDatChatPose* AcTakeNativeChatPose(const AcCore::FDatChatPoseTable
 	return Pose;
 }
 
+void AcResolveNativeSelectedTell(FAcNativeChatCommand& InOutCommand, uint32 SelectedId, uint32 PlayerId,
+	const FString& SelectedName)
+{
+	constexpr uint32 FirstPlayerId = 0x50000001u;
+	constexpr uint32 LastPlayerId = 0x6FFFFFFFu;
+	if (InOutCommand.Recipient.IsEmpty() || InOutCommand.RecipientId || !SelectedId || SelectedId == PlayerId ||
+		(SelectedId >= FirstPlayerId && SelectedId <= LastPlayerId) || SelectedName.IsEmpty() ||
+		!InOutCommand.Recipient.TrimStartAndEnd().Equals(SelectedName, ESearchCase::IgnoreCase))
+	{
+		return;
+	}
+	InOutCommand.RecipientId = SelectedId;
+	InOutCommand.Recipient.Reset();
+}
+
 std::vector<uint8_t> AcEncodeNativeChatCommand(uint32 Sequence, const FAcNativeChatCommand& Command)
 {
 	if (Command.Usage != EAcNativeChatUsage::None)

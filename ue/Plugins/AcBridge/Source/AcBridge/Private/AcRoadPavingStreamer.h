@@ -44,6 +44,7 @@ private:
 	bool PrepareRoadPaving(UAcWorldStreamer& Streamer, uint32 Word);
 	void AdvanceRoadPaving(UAcWorldStreamer& Streamer, uint32 Word, FAcRoadPavingBlock& Block, double Deadline);
 	void RemoveRoadPaving(UAcWorldStreamer& Streamer, uint32 Word);
+	void ResetForHibernation();
 	void RememberRoadPavingLayout(uint32 Word, const TSharedPtr<AcRoadPaving::FLayout>& Layout);
 	bool EnsureRoadPavingAssets();
 

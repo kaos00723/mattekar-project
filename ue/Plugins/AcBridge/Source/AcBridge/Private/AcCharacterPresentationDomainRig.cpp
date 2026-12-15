@@ -570,6 +570,8 @@ void UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
 		const bool bComplete = ApplyRuntimeRigComposition(Actor, SetupId, RuntimeMotionKey,
 			SwapIndices, OverrideIndices, ShiftIndices, Frame, PalHashes, PartTextureChanges);
 		ActiveComposeAwait = nullptr;
+		// Recomposition clears and replaces component/follower material overrides; re-wrap them this frame (#8432).
+		State.AppliedSurfaceWeatherBlock.Reset();
 		State.AppliedRuntimeComposeSig = ComposeSig;
 		State.bRuntimeComposeIncomplete = !bComplete;
 		// An incomplete apply that named no content key (a compose not yet resident, a refusal) waits

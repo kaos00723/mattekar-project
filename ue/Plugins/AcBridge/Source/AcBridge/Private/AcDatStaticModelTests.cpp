@@ -4,7 +4,11 @@
 
 #include "AcCore/AcDatOverlay.h"
 #include "AcCore/AcShadowState.h"
+#include "AcDatRoomSurface.h"
+#include "AcObjectMirrorInternal.h"
+#include "AcRuntimeMaterialBinding.h"
 #include "AcRuntimeStaticMesh.h"
+#include "AcRuntimeTexture.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
@@ -226,6 +230,171 @@ bool FAcDatStaticItemPartSwapTest::RunTest(const FString&)
 			TestTrue(TEXT("a published swap still blocks the authored replacement when the Setup is missing"), bSwapped);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDatSurfaceObjectLookTest, "AcBridge.Native.DatStaticModel.SurfaceObjectLook",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcDatSurfaceObjectLookTest::RunTest(const FString&)
+{
+	// #8396: a part-swapped item's DAT-built mesh draws the item's ObjDesc texture changes and composed palette.
+	if (!TestFalse(TEXT("the test has exclusive use of the overlay"), AcCore::IsDatOverlayActive()))
+	{
+		return false;
+	}
+	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectIntermediateDir()) /
+		TEXT("Automation") / FGuid::NewGuid().ToString();
+	ON_SCOPE_EXIT
+	{
+		AcCore::DeactivateDatOverlay();
+		IFileManager::Get().DeleteDirectory(*Root, false, true);
+	};
+	if (!TestTrue(TEXT("activate the test world"), AcCore::ActivateDatOverlay(
+		std::filesystem::path(*(Root / TEXT("Overlay"))), "surface-look-fixture", std::filesystem::path(*Root))))
+	{
+		return false;
+	}
+	const std::filesystem::path Portal(*(Root / TEXT("client_portal.dat")));
+	constexpr uint32 SurfaceId = 0x08F78396;
+	constexpr uint32 StockTexture = 0x05F78396;
+	constexpr uint32 ChangedTexture = 0x05F78397;
+	constexpr uint32 StockImage = 0x06F78396;
+	constexpr uint32 ChangedImage = 0x06F78397;
+	constexpr uint32 PaletteId = 0x04F78396;
+	const auto Store = [](uint32 Id, const TArray<uint8>& Bytes)
+	{
+		return AcCore::StoreDatOverlayRecord(AcCore::EDatOverlayFile::Portal, Id, 1, false, Bytes.GetData(), Bytes.Num());
+	};
+	// A 2x2 palette-indexed (P8) image filled with one index.
+	const auto MakeImage = [](uint32 Id, uint8 Index)
+	{
+		TArray<uint8> Bytes;
+		FMemoryWriter Writer(Bytes);
+		WriteFields<uint32>(Writer, {Id, 0, 2, 2, 41, 4});
+		WriteFields<uint8>(Writer, {Index, Index, Index, Index});
+		WriteFields<uint32>(Writer, {PaletteId});
+		return Bytes;
+	};
+	const auto MakeSurfaceTexture = [](uint32 Id, uint32 Image)
+	{
+		TArray<uint8> Bytes;
+		FMemoryWriter Writer(Bytes);
+		WriteFields<uint32>(Writer, {Id, 0});
+		WriteFields<uint8>(Writer, {2});
+		WriteFields<uint32>(Writer, {1, Image});
+		return Bytes;
+	};
+	TArray<uint8> Palette;
+	{
+		FMemoryWriter Writer(Palette);
+		WriteFields<uint32>(Writer, {PaletteId, 3, 0xFF000000, 0xFFFF0000, 0xFF00FF00});
+	}
+	TArray<uint8> Surface;
+	{
+		FMemoryWriter Writer(Surface);
+		WriteFields<uint32>(Writer, {2, StockTexture, 0}); // An Image surface on the stock texture.
+		WriteFields<float>(Writer, {0, 0, 1});
+	}
+	if (!TestTrue(TEXT("store the surface, textures, images and palette in the overlay"),
+		Store(SurfaceId, Surface) && Store(PaletteId, Palette) &&
+		Store(StockTexture, MakeSurfaceTexture(StockTexture, StockImage)) &&
+		Store(ChangedTexture, MakeSurfaceTexture(ChangedTexture, ChangedImage)) &&
+		Store(StockImage, MakeImage(StockImage, 1)) && Store(ChangedImage, MakeImage(ChangedImage, 2))))
+	{
+		return false;
+	}
+	const auto FirstTexel = [](const FAcRuntimeTextureData& Texture)
+	{
+		FColor Texel(ForceInit);
+		if (!Texture.Mips.IsEmpty() && Texture.Mips[0].Bytes.Num() >= static_cast<int32>(sizeof(FColor)))
+		{
+			FMemory::Memcpy(&Texel, Texture.Mips[0].Bytes.GetData(), sizeof(FColor));
+		}
+		return Texel;
+	};
+	const auto Load = [&Portal](const FAcDatSurfaceLook* Look, FAcRuntimeMaterialBindingData& OutBinding,
+		FAcRuntimeTextureData& OutTexture)
+	{
+		return AcDatRoom::LoadSurface(Portal, SurfaceId, OutBinding, OutTexture, Look);
+	};
+
+	FAcRuntimeMaterialBindingData Binding;
+	FAcRuntimeTextureData Texture;
+	if (TestTrue(TEXT("the stock surface loads"), Load(nullptr, Binding, Texture)))
+	{
+		TestEqual(TEXT("the stock surface draws its own texture"), Binding.TextureSourceId, StockTexture);
+		TestEqual(TEXT("the stock image decodes with the surface's palette"), FirstTexel(Texture), FColor(255, 0, 0));
+	}
+
+	const TMap<uint32, uint32> Remap{{StockTexture, ChangedTexture}};
+	const FAcDatSurfaceLook Retextured{&Remap, {}};
+	if (TestTrue(TEXT("the retextured surface loads"), Load(&Retextured, Binding, Texture)))
+	{
+		TestEqual(TEXT("the texture change picks the changed SurfaceTexture"), Binding.TextureSourceId, ChangedTexture);
+		TestEqual(TEXT("the changed image is drawn"), FirstTexel(Texture), FColor(0, 255, 0));
+	}
+
+	const uint32 ObjectColors[] = {0xFF101010, 0xFF202020, 0xFF303030};
+	const FAcDatSurfaceLook Recolored{&Remap, MakeArrayView(ObjectColors)};
+	if (TestTrue(TEXT("the recoloured surface loads"), Load(&Recolored, Binding, Texture)))
+	{
+		TestEqual(TEXT("the object palette recolours the changed image's indices"), FirstTexel(Texture),
+			FColor(0x30, 0x30, 0x30));
+	}
+
+	const uint32 ShortColors[] = {0xFF101010};
+	const FAcDatSurfaceLook ShortPalette{nullptr, MakeArrayView(ShortColors)};
+	if (TestTrue(TEXT("a palette the image overruns still loads"), Load(&ShortPalette, Binding, Texture)))
+	{
+		TestEqual(TEXT("the surface's own palette draws an index the object palette lacks"), FirstTexel(Texture),
+			FColor(255, 0, 0));
+	}
+
+	// The frame's look for a swapped item: its overrides, and the palette its shifts agree on.
+	AcBridgeFrame* Frame = static_cast<AcBridgeFrame*>(FMemory::MallocZeroed(sizeof(AcBridgeFrame)));
+	ON_SCOPE_EXIT
+	{
+		FMemory::Free(Frame);
+	};
+	constexpr uint32 Swapped = 0x80000001;
+	constexpr uint32 Disagreeing = 0x80000002;
+	constexpr uint32 Unswapped = 0x80000003;
+	TMap<uint32, TArray<uint32>> PartSwaps;
+	PartSwaps.Add(Swapped, {0x010027C4});
+	PartSwaps.Add(Disagreeing, {0x010027C4});
+	Frame->header.override_count = 2;
+	Frame->overrides[0] = {Swapped, StockTexture, ChangedTexture};
+	Frame->overrides[1] = {Unswapped, StockTexture, ChangedTexture};
+	Frame->header.palette_count = 2;
+	Frame->palettes[0].num_colors = 3;
+	FMemory::Memcpy(Frame->palettes[0].colors, ObjectColors, sizeof(ObjectColors));
+	Frame->palettes[1].num_colors = 1;
+	FMemory::Memcpy(Frame->palettes[1].colors, ShortColors, sizeof(ShortColors));
+	Frame->header.pal_shift_count = 4;
+	Frame->pal_shifts[0] = {Swapped, 0, 0};
+	Frame->pal_shifts[1] = {Swapped, 1, 0};
+	Frame->pal_shifts[2] = {Disagreeing, 0, 0};
+	Frame->pal_shifts[3] = {Disagreeing, 1, 1};
+	TMap<uint32, FAcSwappedItemLook> Looks;
+	bool bRemapsComplete = false;
+	bool bPalettesComplete = false;
+	AcCollectSwappedItemLooks(*Frame, PartSwaps, Looks, bRemapsComplete, bPalettesComplete);
+	TestTrue(TEXT("complete channels say so"), bRemapsComplete && bPalettesComplete);
+	TestFalse(TEXT("an item without swaps gets no look"), Looks.Contains(Unswapped));
+	if (const FAcSwappedItemLook* Look = Looks.Find(Swapped); TestNotNull(TEXT("the swapped item has a look"), Look))
+	{
+		TestEqual(TEXT("its texture change"), Look->TextureRemap.FindRef(StockTexture), ChangedTexture);
+		TestEqual(TEXT("its uniform palette"), Look->Palette.Num(), 3);
+	}
+	const FAcSwappedItemLook* Mixed = Looks.Find(Disagreeing);
+	TestTrue(TEXT("parts that disagree on a palette keep their own"), !Mixed || Mixed->Palette.IsEmpty());
+
+	Frame->header.flags = AC_FRAME_OVERRIDES_TRUNCATED | AC_FRAME_PALETTES_TRUNCATED;
+	AcCollectSwappedItemLooks(*Frame, PartSwaps, Looks, bRemapsComplete, bPalettesComplete);
+	TestFalse(TEXT("a truncated override channel is reported"), bRemapsComplete);
+	TestFalse(TEXT("a truncated palette channel is reported"), bPalettesComplete);
+	TestTrue(TEXT("truncated channels contribute no look"), Looks.IsEmpty());
 	return true;
 }
 

@@ -417,9 +417,11 @@ bool FAcGameInputPreprocessor::IsPressKeptFromWorld(const FPointerEvent& Event) 
 	// decides whether the hit goes to that HUD or to a raised Decal window.
 	if (UAcHudPanel::IsPointerOverHud(Event.GetScreenSpacePosition()))
 	{
-		if (In != nullptr)
+		if (In != nullptr && Event.GetEffectingButton() == EKeys::LeftMouseButton)
 		{
-			In->NoteLeftPressRefused(Event, TEXT("pressed on a HUD panel"));
+			// #8422: name the panel, so a panel that keeps taking world clicks shows in a player's log.
+			In->NoteLeftPressRefused(Event, FString::Printf(TEXT("pressed on a HUD panel (%s)"),
+				*UAcHudPanel::DescribePointerBlockersAt(Event.GetScreenSpacePosition())));
 		}
 		return true;
 	}

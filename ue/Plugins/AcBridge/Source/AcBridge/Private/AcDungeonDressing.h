@@ -74,6 +74,9 @@ public:
 
 	/** Drop the cache and pending work (streamer teardown). */
 	void Reset();
+	/** Status-only hibernation (#8437): drop cached meshes, materials, and streamable handles while
+	 *  keeping editor delegates intact so Maintain/DressCell reloads recipe kits on refocus. */
+	void Hibernate();
 
 	/**
 	 * Authoring preview (#4449 phase 4): regenerate the generated family logged as Name ("all": every one) from
@@ -134,6 +137,7 @@ private:
 	TArray<FSoftObjectPath> RecipePaths;
 	TArray<FAcDungeonRecipeKit> RecipeKits;
 	TSharedPtr<FStreamableHandle> RecipeKitLoad;
+	bool bRecipeKitsHibernated = false;
 	uint32 RegionGeneration = 0;
 	UPROPERTY(Transient)
 	TMap<uint64, TObjectPtr<UStaticMesh>> SanctuaryMeshes;

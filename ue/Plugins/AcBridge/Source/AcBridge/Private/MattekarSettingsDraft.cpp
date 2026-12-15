@@ -1,5 +1,6 @@
 #include "MattekarSettingsSubsystem.h"
 #include "MattekarSettingsSubsystemInternal.h"
+#include "AcBridgeInput.h"
 #include "AcBridgeLog.h"
 #include "AcInputActionCatalog.h"
 #include "AcBridgeSubsystem.h"
@@ -331,6 +332,22 @@ void UMattekarSettingsSubsystem::SetDraftHighContrastUi(bool bValue)
 	ApplyPreviewValues();
 }
 
+void UMattekarSettingsSubsystem::SetDraftHighlightUnclimbableSlopes(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bHighlightUnclimbableSlopes = bValue;
+	SettingsModel->RefreshDirty();
+	ApplyPreviewValues();
+}
+
+void UMattekarSettingsSubsystem::SetDraftHighlightImpassableWater(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bHighlightImpassableWater = bValue;
+	SettingsModel->RefreshDirty();
+	ApplyPreviewValues();
+}
+
 void UMattekarSettingsSubsystem::SetDraftUiStyle(EAcUiStyle Value)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
@@ -491,6 +508,28 @@ void UMattekarSettingsSubsystem::SetDraftInvertVerticalLook(bool bValue)
 	SettingsModel->EditDraft().bInvertVerticalLook = bValue;
 	SettingsModel->RefreshDirty();
 	ApplyPreviewValues();
+}
+
+void UMattekarSettingsSubsystem::SetDraftDefaultCameraDistance(float Metres)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending || !FMath::IsFinite(Metres)) { return; }
+	// #8415: whole 0.2 m steps, so a drag, the -/+ buttons and the camera's own distance land on the same values.
+	constexpr float Step = FMattekarLocalSettingsValues::DefaultCameraDistanceStep;
+	SettingsModel->EditDraft().DefaultCameraDistance = FMath::Clamp(FMath::RoundToFloat(Metres / Step) * Step,
+		FMattekarLocalSettingsValues::MinDefaultCameraDistance, FMattekarLocalSettingsValues::MaxDefaultCameraDistance);
+	SettingsModel->RefreshDirty();
+}
+
+bool UMattekarSettingsSubsystem::GetCurrentCameraDistance(float& OutMetres) const
+{
+	const UAcBridgeInput* Input = AppliedInputSource.Get();
+	float ArmCm = 0.0f;
+	if (!Input || !Input->GetRemasteredFollowDistanceCm(ArmCm))
+	{
+		return false;
+	}
+	OutMetres = ArmCm / 100.0f;
+	return true;
 }
 
 void UMattekarSettingsSubsystem::SetDraftOriginalViewChatFontSize(EAcChatFontSize Value)

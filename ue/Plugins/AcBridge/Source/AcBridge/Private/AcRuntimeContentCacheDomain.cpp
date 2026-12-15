@@ -692,6 +692,42 @@ bool UAcRuntimeContentCacheDomain::SetBudgetBytes(uint64 InBudgetBytes)
 	return true;
 }
 
+int32 UAcRuntimeContentCacheDomain::FlushForHibernation()
+{
+	check(IsInGameThread());
+	if (bShuttingDown)
+	{
+		return 0;
+	}
+	CancelAndWait();
+	AsyncState = MakeShared<FAsyncState, ESPMode::ThreadSafe>();
+	AsyncState->LateMeshRepDropped = LateMeshRepDropped;
+	Cancellation = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
+	PreparedBudget = MakeShared<TAtomic<uint64>, ESPMode::ThreadSafe>(BudgetBytes);
+
+	int32 EvictedCount = 0;
+	for (auto It = Resident.CreateIterator(); It; ++It)
+	{
+		if (It.Value().PinCount == 0)
+		{
+			ResidentBytes = ResidentBytes >= It.Value().ChargeBytes
+				? ResidentBytes - It.Value().ChargeBytes : 0;
+			It.RemoveCurrent();
+			++Evictions;
+			++EvictedCount;
+		}
+	}
+	SurfaceMaterialCache.Reset();
+	OverrideIndexMapCache.Reset();
+	DefaultPaletteCache.Reset();
+	FailedRequests.Reset();
+	FailureRing.Reset();
+	NextFailureSlot = 0;
+	++BudgetGeneration;
+	++ResidentRevision;
+	return EvictedCount;
+}
+
 void UAcRuntimeContentCacheDomain::Pump(float)
 {
 	check(IsInGameThread());

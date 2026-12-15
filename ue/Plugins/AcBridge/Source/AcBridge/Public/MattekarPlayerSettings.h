@@ -389,6 +389,8 @@ public:
 	float GetTextScale() const { return TextScale; }
 	int32 GetCursorSizePercent() const { return CursorSizePercent; }
 	bool GetHighContrastUi() const { return bHighContrastUi; }
+	bool GetHighlightUnclimbableSlopes() const { return bHighlightUnclimbableSlopes; }
+	bool GetHighlightImpassableWater() const { return bHighlightImpassableWater; }
 	float GetMattekarEffectsVolume() const { return MattekarEffectsVolume; }
 	float GetWorldVolume() const { return WorldVolume; }
 	float GetAmbienceVolume() const { return AmbienceVolume; }
@@ -403,6 +405,7 @@ public:
 	float GetLookHorizontalSensitivity() const { return LookHorizontalSensitivity; }
 	float GetLookVerticalSensitivity() const { return LookVerticalSensitivity; }
 	bool GetInvertVerticalLook() const { return bInvertVerticalLook; }
+	float GetDefaultCameraDistance() const { return DefaultCameraDistance; }
 	EMattekarRendition GetWorldArtRendition() const { return WorldArtRendition; }
 	EMattekarRendition GetCharactersRendition() const { return CharactersRendition; }
 	EMattekarRendition GetAnimationRendition() const { return AnimationRendition; }
@@ -469,6 +472,8 @@ public:
 	void SetTextScale(float Value) { TextScale = Value; }
 	void SetCursorSizePercent(int32 Value) { CursorSizePercent = Value; }
 	void SetHighContrastUi(bool bValue) { bHighContrastUi = bValue; }
+	void SetHighlightUnclimbableSlopes(bool bValue) { bHighlightUnclimbableSlopes = bValue; }
+	void SetHighlightImpassableWater(bool bValue) { bHighlightImpassableWater = bValue; }
 	void SetMattekarEffectsVolume(float Value) { MattekarEffectsVolume = Value; }
 	void SetWorldVolume(float Value) { WorldVolume = Value; }
 	void SetAmbienceVolume(float Value) { AmbienceVolume = Value; }
@@ -483,6 +488,7 @@ public:
 	void SetLookHorizontalSensitivity(float Value) { LookHorizontalSensitivity = Value; }
 	void SetLookVerticalSensitivity(float Value) { LookVerticalSensitivity = Value; }
 	void SetInvertVerticalLook(bool bValue) { bInvertVerticalLook = bValue; }
+	void SetDefaultCameraDistance(float Value) { DefaultCameraDistance = Value; }
 	void SetWorldArtRendition(EMattekarRendition Value) { WorldArtRendition = Value; }
 	void SetCharactersRendition(EMattekarRendition Value) { CharactersRendition = Value; }
 	void SetAnimationRendition(EMattekarRendition Value) { AnimationRendition = Value; }
@@ -712,6 +718,14 @@ private:
 	UPROPERTY(Config)
 	bool bHighContrastUi = false;
 
+	/** #8413: tint terrain too steep to climb (UAcTerrainHighlightDomain). */
+	UPROPERTY(Config)
+	bool bHighlightUnclimbableSlopes = false;
+
+	/** #8413: tint water too deep to cross. */
+	UPROPERTY(Config)
+	bool bHighlightImpassableWater = false;
+
 	UPROPERTY(Config)
 	float MattekarEffectsVolume = 1.0f;
 
@@ -758,6 +772,10 @@ private:
 
 	UPROPERTY(Config)
 	bool bInvertVerticalLook = false;
+
+	/** #8415: the follow camera's default distance in metres, FMattekarLocalSettingsValues' range. */
+	UPROPERTY(Config)
+	float DefaultCameraDistance = 6.0f;
 
 	UPROPERTY(Config)
 	EMattekarRendition WorldArtRendition = MattekarFreshProfileRendition;

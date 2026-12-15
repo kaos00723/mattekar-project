@@ -42,6 +42,8 @@ public:
 	void PublishUiGeometry(AcDecal::FOverlayUiElements Elements, FIntPoint ViewportSize);
 	/** Copies what changed since the last read into Out, which keeps the whole frame. */
 	EAcDecalOverlayRead Read(FAcOverlayFrame& Out, FIntRect& OutDirty);
+	/** Forgets the last read image sequence so the next Read performs a full re-upload without touching key cursors. */
+	void ResetImageReadState();
 	/** The live producer's input window, else 0. */
 	uint64 GetInputWindow();
 	/** The live producer's process, else 0: the input window must belong to it. */

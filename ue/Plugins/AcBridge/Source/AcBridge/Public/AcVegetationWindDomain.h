@@ -55,6 +55,7 @@ public:
 	virtual void Initialize(UAcBridgeSubsystem& Owner) override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;
 	virtual void OnBridgeLost() override;
+	bool IsWorldPresentationDomain() const override { return true; }
 
 	/** Tracks authored temperate trees and ground cover by mesh path; ignores anything else. A
 	 *  sheltered placement (an env cell's static: a potted plant in a shop) never sways, since

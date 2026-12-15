@@ -20,6 +20,7 @@
 #include "AcRetailUiDomain.h"
 #include "AcSettingsDomain.h"
 #include "AcRuntimeContentCacheDomain.h"
+#include "AcTerrainHighlightDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcViewSwitchTiming.h"
 #include "Algo/Count.h"
@@ -334,6 +335,13 @@ bool AcOriginalView::FScene::Update(const FAcFrameContextV2& Context, const FInt
 	{
 		// Outdoor entrances share the landscape's deferred-alpha flush.
 		AcOriginalViewScenePrivate::SortOriginalViewDraws(Frame.Draws);
+	}
+	if (const UAcTerrainHighlightDomain* Highlights = Owner.GetDomain<UAcTerrainHighlightDomain>(); Highlights && !ViewerCell)
+	{
+		// After the terrain and its sort: the tint reads the ground's depth and writes none. Coarse blocks draw other
+		// triangles than the tint's, so it stays on the full-detail ones.
+		AppendTerrainHighlights(*Highlights, Dat->Terrain.HasCoarseTiles() ? LandscapeFullDetailRadius
+			: UAcTerrainHighlightDomain::BlockRadius, Camera, Frame);
 	}
 	if (const UAcMarkerMirror* Markers = Owner.GetDomain<UAcMarkerMirror>())
 	{

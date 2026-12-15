@@ -106,6 +106,8 @@ void UAcSettingsWidget::BuildPageWidgets(FName Category)
 	if (NormalizeEffectsCheckBox) { NormalizeEffectsCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleNormalizeEffectsChanged); }
 	if (MonoDownmixCheckBox) { MonoDownmixCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleMonoDownmixChanged); }
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleReducedDynamicsChanged); }
+	if (HighlightSlopesCheckBox) { HighlightSlopesCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleHighlightSlopesChanged); }
+	if (HighlightWaterCheckBox) { HighlightWaterCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleHighlightWaterChanged); }
 	if (VSyncCheckBox) { VSyncCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleVSyncChanged); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSurfaceDetailChanged); }
 	if (AutoExposureCheckBox) { AutoExposureCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleAutoExposureChanged); }
