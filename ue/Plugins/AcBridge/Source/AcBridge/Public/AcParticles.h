@@ -137,17 +137,6 @@ public:
 	static bool SampleViewCamera(const UWorld* World, FVector& OutCamPos);
 	/** The live ac.ParticleCullDistanceM value (0 = no extra cap); a change re-evaluates distance sleepers. */
 	static float ParticleCullDistanceM();
-	/** Expected overlapping quads for the additive gamma-space add: 1 + (alive - 1) * Overlap * share,
-	 *  where alive is a per-second emitter's steady population (lifespan / birth interval, capped at
-	 *  MaxParticles) or the up-front InitialParticles burst, whichever is larger. Per-meter
-	 *  emitters otherwise lay quads along a path, so they count as one. share is how much of that
-	 *  population can cover one quad: 1 when quads are born at one point (a flame), falling as
-	 *  (r / (r + MaxOffset))^2 when births scatter wider than a quad, with QuadRadiusM = r the
-	 *  quad's half-size where its opacity peaks (see PeakOpacityScale). */
-	static float AdditiveStackDepth(const FAcEmitterSpec& InSpec, float Overlap, float QuadRadiusM);
-	/** The scale a particle has where it is most opaque: its start scale when it fades out, its
-	 *  final scale when it fades in, their mean when its translucency is constant. */
-	static float PeakOpacityScale(float StartScale, float FinalScale, float StartTrans, float FinalTrans);
 	void InvalidateVisual();
 	/** A private viewer (a character preview stage's scene capture): an emitter seen only through it faces,
 	 *  culls and picks its detail against that view, at full detail, never against the world's camera,

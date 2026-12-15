@@ -268,7 +268,7 @@ void UAcRetailCreationScreen::ApplyHeldMove()
 	if (DraggedAttribute >= 0 && Window->FindElementRect(0x100003E6u + DraggedAttribute, Rect))
 	{
 		const int32 Wanted = FMath::Clamp(10 + FMath::RoundToInt32((Pixel.X - Rect.Min.X - 166.5f) / 254.0f * 90.0f), 10, 100);
-		Domain->DragCreationAttribute(DraggedAttribute, Wanted);
+		Domain->DragCreationAttribute(DraggedAttribute, Wanted, true);
 	}
 	else if (DraggedAttribute == -2 && Window->FindElementRect(0x10000321, Rect))
 	{

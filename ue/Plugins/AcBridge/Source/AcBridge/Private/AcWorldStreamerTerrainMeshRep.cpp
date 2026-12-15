@@ -517,6 +517,30 @@ namespace AcTerrainMeshRep
 		return true;
 	}
 
+	bool PopulateTerrainMeshDescriptions(
+		const TArray<FVector>& Positions,
+		const TArray<FVector>& Normals,
+		const TArray<FVector2D>& UVs,
+		const TArray<FLinearColor>& Colors,
+		const TArray<int32>& Triangles,
+		const FTerrainLandblockGeometry* CoarseLod1,
+		float Lod1ScreenSize,
+		FTerrainMeshDescriptions& Out)
+	{
+		Out.Error.Reset();
+		Out.bHasLod1 = false;
+		Out.Lod1ScreenSize = Lod1ScreenSize;
+		if (!PopulateTerrainMeshDescription(Positions, Normals, UVs, Colors, Triangles, Out.Lod0, Out.Error))
+		{
+			return false;
+		}
+		Out.bHasLod1 = CoarseLod1 != nullptr && Lod1ScreenSize > 0.0f &&
+			PopulateTerrainMeshDescription(
+				CoarseLod1->Positions, CoarseLod1->Normals, CoarseLod1->UVs,
+				CoarseLod1->Colors, CoarseLod1->Triangles, Out.Lod1, Out.Error);
+		return true;
+	}
+
 	UStaticMesh* BuildTerrainStaticMesh(
 		const UObject* Owner,
 		const TArray<FVector>& Positions,
@@ -529,19 +553,26 @@ namespace AcTerrainMeshRep
 		const FTerrainLandblockGeometry* CoarseLod1,
 		float Lod1ScreenSize)
 	{
-		OutError.Reset();
-		FMeshDescription Description;
-		if (!PopulateTerrainMeshDescription(Positions, Normals, UVs, Colors, Triangles, Description, OutError))
+		FTerrainMeshDescriptions Descriptions;
+		if (!PopulateTerrainMeshDescriptions(Positions, Normals, UVs, Colors, Triangles, CoarseLod1, Lod1ScreenSize,
+				Descriptions))
 		{
+			OutError = Descriptions.Error;
 			return nullptr;
 		}
+		return BuildTerrainStaticMeshFromDescriptions(Owner, Descriptions, ProjectedRepeatCentimeters, OutError);
+	}
 
-		FMeshDescription Lod1Description;
-		const bool bHasLod1 = CoarseLod1 != nullptr && Lod1ScreenSize > 0.0f &&
-			PopulateTerrainMeshDescription(
-				CoarseLod1->Positions, CoarseLod1->Normals, CoarseLod1->UVs,
-				CoarseLod1->Colors, CoarseLod1->Triangles, Lod1Description, OutError);
-
+	UStaticMesh* BuildTerrainStaticMeshFromDescriptions(
+		const UObject* Owner,
+		const FTerrainMeshDescriptions& In,
+		float ProjectedRepeatCentimeters,
+		FString& OutError)
+	{
+		OutError.Reset();
+		const FMeshDescription& Description = In.Lod0;
+		const bool bHasLod1 = In.bHasLod1;
+		const float Lod1ScreenSize = In.Lod1ScreenSize;
 		// Outer = the owner's game world (FAcRuntimeStaticMesh::RuntimeMeshOuter): a
 		// transient-package mesh never runtime-cooks its trimesh in a cooked build, so the
 		// packaged player would have no terrain collision (issue #1155).
@@ -586,7 +617,7 @@ namespace AcTerrainMeshRep
 		Descriptions.Add(&Description);
 		if (bHasLod1)
 		{
-			Descriptions.Add(&Lod1Description);
+			Descriptions.Add(&In.Lod1);
 		}
 		if (!Mesh->BuildFromMeshDescriptions(Descriptions, Params) ||
 			Mesh->GetRenderData() == nullptr || Mesh->GetRenderData()->LODResources.IsEmpty())

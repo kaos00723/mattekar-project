@@ -122,6 +122,19 @@ int wmain() {
             std::vector<std::wstring>{L"C:\\Users\\p q\\Mattekar-test\\versions\\2026.09.26.3\\setup\\MattekarSetup.exe",
                                       L"--game-data-folders", L"--root", setupRoot}));
 
+    // #8405: a start Windows Security refused reads calmly and says how to allow it; any other
+    // failure keeps its code.
+    for (DWORD blocked : {static_cast<DWORD>(ERROR_VIRUS_INFECTED), static_cast<DWORD>(ERROR_VIRUS_DELETED)}) {
+        assert(IsWindowsSecurityBlock(blocked));
+        const std::wstring message = StartFailureMessage(L"start its host", blocked);
+        assert(message.find(L"Protection history") != std::wstring::npos);
+        assert(message.find(L"virus") == std::wstring::npos && message.find(L"unwanted") == std::wstring::npos);
+    }
+    assert(!IsWindowsSecurityBlock(ERROR_FILE_NOT_FOUND));
+    assert(!IsWindowsSecurityBlock(ERROR_ACCESS_DENIED));
+    assert(StartFailureMessage(L"open Setup", ERROR_FILE_NOT_FOUND) ==
+           L"Mattekar could not open Setup (error 2).\n\nRun MattekarSetup to repair it.");
+
     std::puts("front_door_test: ok");
     return 0;
 }

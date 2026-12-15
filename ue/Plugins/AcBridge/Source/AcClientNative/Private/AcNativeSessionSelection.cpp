@@ -17,7 +17,7 @@ const AcCore::FPublicWeenieDesc* FAcNativeSessionWorker::FindSelectionDescriptio
 	{
 		for (const AcCore::FItemProfile& Item : Stock->Items)
 		{
-			if (Item.ItemId == ObjectId && Item.Amount && Item.Description)
+			if (Item.ItemId == ObjectId && Item.Description)
 			{
 				return &*Item.Description;
 			}

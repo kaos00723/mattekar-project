@@ -16,11 +16,13 @@ MATERIALS = (
     ("M_RuntimeContentOpaque", unreal.BlendMode.BLEND_OPAQUE),
     ("M_RuntimeContentTranslucent", unreal.BlendMode.BLEND_TRANSLUCENT),
     ("M_RuntimeContentAdditive", unreal.BlendMode.BLEND_ADDITIVE),
+    ("M_RuntimeContentAdditiveLit", unreal.BlendMode.BLEND_ADDITIVE),
     ("M_RuntimeParticleOpaque", unreal.BlendMode.BLEND_OPAQUE),
     ("M_RuntimeParticleMasked", unreal.BlendMode.BLEND_MASKED),
     ("M_RuntimeParticleTranslucent", unreal.BlendMode.BLEND_TRANSLUCENT),
     ("M_RuntimeParticleAdditive", unreal.BlendMode.BLEND_ADDITIVE),
-    ("M_RuntimeParticleClip", unreal.BlendMode.BLEND_ALPHA_COMPOSITE),
+    ("M_RuntimeParticleAdditiveLit", unreal.BlendMode.BLEND_ADDITIVE),
+    ("M_RuntimeParticleClip",unreal.BlendMode.BLEND_ALPHA_COMPOSITE),
     ("M_RuntimeParticleClipAlpha", unreal.BlendMode.BLEND_TRANSLUCENT),
     ("M_RuntimeParticleClipAdditive", unreal.BlendMode.BLEND_ADDITIVE),
     ("M_RuntimeParticleClipFading", unreal.BlendMode.BLEND_TRANSLUCENT),
@@ -96,61 +98,43 @@ def compose_surface_weather(material, diffuse):
     connect_property(editing, facing_normal, "", unreal.MaterialProperty.MP_NORMAL)
 
 
-def gamma_space_add(material, editing, source, stack, x, y):
-    """Retail's additive blend, as a contribution in display-linear units (#4097, #4881).
+def one_over_pre_exposure(material, x, y):
+    """1 / View.PreExposure: an emissive scaled by it reaches the colour buffer unexposed."""
+    node = expression(material, unreal.MaterialExpressionCustom, x, y)
+    node.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    node.set_editor_property("inputs", [])
+    node.set_editor_property("code", "return View.OneOverPreExposure;")
+    return node
 
-    Retail adds SRCALPHA * texel into an sRGB-encoded (gamma-space) framebuffer, so a surface's
-    visible contribution depends on the pixel behind it. This approximates that add against the
-    opaque scene behind: with D the exposed (display-linear, pre-tonemap) scene colour and s the
-    encoded, coverage-weighted source, the contribution is (D^(1/2.2) + s)^2.2 - D; the caller
-    returns it to scene units with an EyeAdaptationInverse. A dim warm glow therefore stays as dim
-    and as warm as retail over a dark wall instead of being lifted into a grey veil, and a dark
-    texel meant to glow over a lit floor stays visible instead of vanishing. Retail also clamps its
-    framebuffer at 1; here the film tone curve runs AFTER this add, so nothing is clamped and the
-    tonemapper's shoulder saturates bright cores instead (a clamp on pre-tonemap D would zero the
-    contribution over bright HDR pixels the curve still shows below white).
 
-    Every surface only sees the OPAQUE scene, so K equal surfaces stacked over a pixel (a flame's
-    quads, a portal swirl) would sum per-surface increments far smaller than retail's add of the
-    summed sources. stack is K (at least 1): each contributes ((D^(1/2.2) + K*s)^2.2 - D) / K, the
-    same add for a lone surface (K = 1) and for K equal overlapping ones."""
-    behind = expression(material, unreal.MaterialExpressionSceneColor, x, y)
-    exposure = expression(material, unreal.MaterialExpressionEyeAdaptation, x, y + 100)
-    behind_rgb = expression(material, unreal.MaterialExpressionComponentMask, x + 150, y)
-    for channel, keep in (("r", True), ("g", True), ("b", True), ("a", False)):
-        behind_rgb.set_editor_property(channel, keep)
-    connect(editing, behind, "", behind_rgb, "")
-    behind_exposed = expression(material, unreal.MaterialExpressionMultiply, x + 300, y)
-    connect(editing, behind_rgb, "", behind_exposed, "A")
-    connect(editing, exposure, "", behind_exposed, "B")
-    behind_display = expression(material, unreal.MaterialExpressionMax, x + 450, y)
-    behind_display.set_editor_property("const_b", 0.0)
-    connect(editing, behind_exposed, "", behind_display, "A")
-    behind_encoded = expression(material, unreal.MaterialExpressionPower, x + 600, y)
-    behind_encoded.set_editor_property("const_exponent", 1.0 / 2.2)
-    connect(editing, behind_display, "", behind_encoded, "Base")
-    stacked_source = expression(material, unreal.MaterialExpressionMultiply, x + 450, y - 100)
-    connect(editing, source, "", stacked_source, "A")
-    connect(editing, stack, "", stacked_source, "B")
-    composed = expression(material, unreal.MaterialExpressionAdd, x + 750, y - 200)
-    connect(editing, behind_encoded, "", composed, "A")
-    connect(editing, stacked_source, "", composed, "B")
-    composed_linear = expression(material, unreal.MaterialExpressionPower, x + 900, y - 200)
-    composed_linear.set_editor_property("const_exponent", 2.2)
-    connect(editing, composed, "", composed_linear, "Base")
-    stack_added = expression(material, unreal.MaterialExpressionSubtract, x + 1050, y - 200)
-    connect(editing, composed_linear, "", stack_added, "A")
-    connect(editing, behind_display, "", stack_added, "B")
-    gamma_added = expression(material, unreal.MaterialExpressionDivide, x + 1200, y - 200)
-    connect(editing, stack_added, "", gamma_added, "A")
-    connect(editing, stack, "", gamma_added, "B")
-    return gamma_added
+def srgb_encode(material, editing, linear, x, y):
+    """The exact sRGB encode, the inverse of the sRGB sampler's decode, so a sampled texel comes
+    back as its stored code. A plain pow(1/2.2) misses the curve's linear toe below about 10/255:
+    a 5/255 texel came back as 13/255, which lifted the dim rims of retail's additive gradients
+    into a flat disc with a hard edge (#8349)."""
+    node = expression(material, unreal.MaterialExpressionCustom, x, y)
+    node.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    item = unreal.CustomInput()
+    item.set_editor_property("input_name", "Linear")
+    node.set_editor_property("inputs", [item])
+    node.set_editor_property("code", (
+        "float3 C = max(Linear, 0.0);"
+        " float3 Toe = C * 12.92;"
+        " float3 Curve = 1.055 * pow(C, 1.0 / 2.4) - 0.055;"
+        " return lerp(Curve, Toe, step(C, 0.0031308));"))
+    connect(editing, linear, "", node, "Linear")
+    return node
 
 
 def build_material(name, blend_mode, dissolve=False):
     particle = name.startswith("M_RuntimeParticle")
     clip_bucket = name.startswith("M_RuntimeParticleClip")
     clip_test = clip_bucket and name != "M_RuntimeParticleClipFading"
+    # The fully luminous additive particle master is composed after the tone curve (#8349). A
+    # surface below luminosity 1 also takes light, which only the pre-tonemap pass can expose
+    # and tone map, so those bind the Lit twin (AcParticleMaterials), drawn in the scene's pass.
+    # A retail model's additive surface (M_RuntimeContentAdditive) takes the same split (#8361).
+    display_referred = name in ("M_RuntimeParticleAdditive", "M_RuntimeContentAdditive")
     path = f"{MATERIAL_DIR}/{name}.{name}"
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     material = unreal.load_asset(path)
@@ -352,10 +336,12 @@ def build_material(name, blend_mode, dissolve=False):
                 connect(editing, coverage, "", tested, "Coverage")
                 connect_property(editing, tested, "", prop.MP_OPACITY)
             if blend_mode == unreal.BlendMode.BLEND_ADDITIVE and not clip_bucket:
-                # Retail's gamma-space add (gamma_space_add). StackDepth K (custom primitive data
-                # 5, from the emitter's expected overlap) stands for the quads stacked over a pixel.
-                # Every additive binding takes this add: a plain linear sum matches retail only over
-                # black and hid dim puffs over lit scenes (#4097).
+                # Retail's add into its gamma-space framebuffer, done by the blender itself: this master
+                # draws in the after-motion-blur pass, which r.Translucency.AfterMotionBlur.Display
+                # composes onto the tonemapped, display-encoded image (#8349). The emissive is the
+                # encoded, coverage-weighted texel, divided by the exposure the base pass multiplies
+                # back in, so it lands in the display buffer as retail's SRCALPHA * texel: no tone
+                # curve to lift it, and overlapping quads sum in display space exactly, as retail's did.
                 ramp_power = expression(material, unreal.MaterialExpressionPower, 180, 520)
                 ramp_power.set_editor_property("const_exponent", 2.2)
                 connect(editing, life, "", ramp_power, "Base")
@@ -365,29 +351,19 @@ def build_material(name, blend_mode, dissolve=False):
                 ramped = expression(material, unreal.MaterialExpressionMultiply, 500, 420)
                 connect(editing, textured, "", ramped, "A")
                 connect(editing, ramp_power, "", ramped, "B")
-                encoded = expression(material, unreal.MaterialExpressionPower, 350, 900)
-                encoded.set_editor_property("const_exponent", 1.0 / 2.2)
-                connect(editing, surface, "", encoded, "Base")
+                encoded = srgb_encode(material, editing, surface, 350, 900)
                 source = expression(material, unreal.MaterialExpressionMultiply, 500, 900)
                 connect(editing, encoded, "", source, "A")
                 connect(editing, faded, "", source, "B")
-                stack_depth = scalar(material, "StackDepth", 1.0, 350, 1300)
-                stack_depth.set_editor_property("use_custom_primitive_data", True)
-                stack_depth.set_editor_property("primitive_data_index", 5)
-                stack = expression(material, unreal.MaterialExpressionMax, 500, 1300)
-                stack.set_editor_property("const_b", 1.0)
-                connect(editing, stack_depth, "", stack, "A")
-                gamma_added = gamma_space_add(material, editing, source, stack, 200, 1100)
                 boost = scalar(material, "Boost", 1.0, 500, 680)
                 boosted = expression(material, unreal.MaterialExpressionMultiply, 1250, 420)
-                connect(editing, gamma_added, "", boosted, "A")
+                connect(editing, source, "", boosted, "A")
                 connect(editing, boost, "", boosted, "B")
                 # InvAlpha is (1 - texture_alpha * material_alpha), not a faded
-                # pre-inverted texture. Keep the existing ordinary-additive HDR
-                # calibration untouched; inverse surfaces use the native equation.
+                # pre-inverted texture: the same encoded texel, weighted by the inverse.
                 inverse_color = expression(material, unreal.MaterialExpressionMultiply, 800, 760)
                 additive_color = expression(material, unreal.MaterialExpressionLinearInterpolate, 960, 760)
-                connect(editing, surface, "", inverse_color, "A")
+                connect(editing, encoded, "", inverse_color, "A")
                 connect(editing, inverse_faded, "", inverse_color, "B")
                 connect(editing, boosted, "", additive_color, "A")
                 connect(editing, inverse_color, "", additive_color, "B")
@@ -398,18 +374,49 @@ def build_material(name, blend_mode, dissolve=False):
                 lit_linear = expression(material, unreal.MaterialExpressionMultiply, 800, 600)
                 connect(editing, ramped, "", lit_linear, "A")
                 connect(editing, boost, "", lit_linear, "B")
+                inverse_linear = expression(material, unreal.MaterialExpressionMultiply, 800, 680)
+                connect(editing, surface, "", inverse_linear, "A")
+                connect(editing, inverse_faded, "", inverse_linear, "B")
                 lit_color = expression(material, unreal.MaterialExpressionLinearInterpolate, 960, 620)
                 connect(editing, lit_linear, "", lit_color, "A")
-                connect(editing, inverse_color, "", lit_color, "B")
+                connect(editing, inverse_linear, "", lit_color, "B")
                 connect(editing, inverse_blend, "", lit_color, "Alpha")
                 lit = expression(material, unreal.MaterialExpressionMultiply, 1100, 540)
                 connect(editing, lit_color, "", lit, "A")
                 connect(editing, diffuse_scale, "", lit, "B")
-                connect_property(editing, lit, "", prop.MP_BASE_COLOR)
+                # Retail draws texel * min(1, light + luminosity): light only shows below full
+                # luminosity, which every retail glow has, so a luminous sprite is not lit twice.
+                glow_share = expression(material, unreal.MaterialExpressionSaturate, 1100, 460)
+                connect(editing, emissive_total, "", glow_share, "")
+                light_share = expression(material, unreal.MaterialExpressionOneMinus, 1200, 460)
+                connect(editing, glow_share, "", light_share, "")
+                lit_share = expression(material, unreal.MaterialExpressionMultiply, 1300, 540)
+                connect(editing, lit, "", lit_share, "A")
+                connect(editing, light_share, "", lit_share, "B")
+                if display_referred:
+                    # Bound only at luminosity >= 1, where the light share is zero. Lighting here
+                    # would land pre-exposed and untonemapped on the display image, so none is drawn.
+                    unlit = expression(material, unreal.MaterialExpressionConstant, 1300, 620)
+                    unlit.set_editor_property("r", 0.0)
+                    connect_property(editing, unlit, "", prop.MP_BASE_COLOR)
+                else:
+                    connect_property(editing, lit_share, "", prop.MP_BASE_COLOR)
+                # Retail clamps light + luminosity at 1, so the glow takes the saturated share.
                 luminous = expression(material, unreal.MaterialExpressionMultiply, 960, 420)
-                connect(editing, additive_color, "", luminous, "A")
-                connect(editing, emissive_total, "", luminous, "B")
-                connect(editing, luminous, "", exposed, "A")
+                connect(editing, glow_share, "", luminous, "B")
+                if display_referred:
+                    connect(editing, additive_color, "", luminous, "A")
+                    connect(editing, luminous, "", exposed, "A")
+                    # The base pass multiplies by View.PreExposure; divide exactly that out (the adapted
+                    # exposure EyeAdaptationInverse reads can differ from it), so the display value lands
+                    # as is.
+                    connect(editing, one_over_pre_exposure(material, 300, 420), "", exposed, "B")
+                else:
+                    # The Lit twin draws in the scene-linear pass before the tonemapper, so its glow
+                    # share is ordinary pre-exposed emission of the linear texel, like its light share.
+                    connect(editing, lit_color, "", luminous, "A")
+                    connect(editing, luminous, "", exposed, "A")
+                    connect(editing, one, "", exposed, "B")
                 # Opacity was baked into emissive above; do not multiply it again in blending.
                 connect_property(editing, one, "", prop.MP_OPACITY)
         elif dissolve:
@@ -431,38 +438,64 @@ def build_material(name, blend_mode, dissolve=False):
             connect_property(editing, dither, "", prop.MP_OPACITY_MASK)
         elif blend_mode == unreal.BlendMode.BLEND_ADDITIVE:
             # A retail model's additive surface (#4881: the glowing skeleton remains, the Bak'tshay's
-            # glow, ...) takes the same gamma-space add as an additive particle; added linearly, a
-            # dark texel meant to glow over the floor all but vanished. Retail draws it as texel *
-            # min(1, light + luminosity), and nearly every one is luminous (luminosity 1): the unlit
-            # texel, which light cannot raise further. So it is drawn unlit, all of it through the
-            # gamma-space add, scaled like a particle's by its EmissiveScale (the binding gives every
-            # additive surface at least 1, so the one Setup at luminosity 0 is drawn this way too, an
-            # approximation) and the fixture boost. Interior cell ambient is light, which a luminous
-            # surface does not take, so it stays out.
-            encoded = expression(material, unreal.MaterialExpressionPower, 360, 700)
-            encoded.set_editor_property("const_exponent", 1.0 / 2.2)
-            connect(editing, surface, "", encoded, "Base")
-            source = expression(material, unreal.MaterialExpressionMultiply, 500, 700)
-            connect(editing, encoded, "", source, "A")
-            connect(editing, opacity, "", source, "B")
+            # glow, the South Gate). Retail draws it as texel * min(1, light + luminosity), added into
+            # its sRGB-encoded framebuffer. The glow share is saturate(EmissiveScale) plus the fixture
+            # boost; the light share is what luminosity leaves.
             one = expression(material, unreal.MaterialExpressionConstant, 500, 1300)
             one.set_editor_property("r", 1.0)
-            gamma_added = gamma_space_add(material, editing, source, one, 200, 1100)
-            additive_scale = expression(material, unreal.MaterialExpressionAdd, 1250, 760)
-            connect(editing, emissive_scale, "", additive_scale, "A")
-            connect(editing, fixture_boost, "", additive_scale, "B")
-            scaled = expression(material, unreal.MaterialExpressionMultiply, 1400, 860)
-            connect(editing, gamma_added, "", scaled, "A")
-            connect(editing, additive_scale, "", scaled, "B")
-            exposure = expression(material, unreal.MaterialExpressionEyeAdaptationInverse, 1400, 1000)
-            exposed = expression(material, unreal.MaterialExpressionMultiply, 1550, 900)
-            connect(editing, scaled, "", exposed, "A")
-            connect(editing, exposure, "", exposed, "B")
-            connect_property(editing, exposed, "", prop.MP_EMISSIVE_COLOR)
-            unlit = expression(material, unreal.MaterialExpressionConstant, 650, 540)
-            unlit.set_editor_property("r", 0.0)
-            connect_property(editing, unlit, "", prop.MP_BASE_COLOR)
-            # Coverage is in both halves already; the additive blend must not apply it again.
+            glow_share = expression(material, unreal.MaterialExpressionSaturate, 1100, 760)
+            connect(editing, emissive_scale, "", glow_share, "")
+            glow = expression(material, unreal.MaterialExpressionAdd, 1250, 760)
+            connect(editing, glow_share, "", glow, "A")
+            connect(editing, fixture_boost, "", glow, "B")
+            if display_referred:
+                # Every one at luminosity >= 1 (all but one Setup) is the unlit texel, composed after
+                # the tone curve like M_RuntimeParticleAdditive (#8361): the encoded, coverage-weighted
+                # texel over the exposure the base pass multiplies back in lands in the display buffer
+                # as retail's SRCALPHA * texel. No scene read, exposure or tone curve, so it is the
+                # same by day and by night. Interior cell ambient is light, which it does not take.
+                encoded = srgb_encode(material, editing, surface, 360, 700)
+                source = expression(material, unreal.MaterialExpressionMultiply, 500, 700)
+                connect(editing, encoded, "", source, "A")
+                connect(editing, opacity, "", source, "B")
+                scaled = expression(material, unreal.MaterialExpressionMultiply, 1400, 860)
+                connect(editing, source, "", scaled, "A")
+                connect(editing, glow, "", scaled, "B")
+                exposed = expression(material, unreal.MaterialExpressionMultiply, 1550, 900)
+                connect(editing, scaled, "", exposed, "A")
+                connect(editing, one_over_pre_exposure(material, 1400, 1000), "", exposed, "B")
+                connect_property(editing, exposed, "", prop.MP_EMISSIVE_COLOR)
+                unlit = expression(material, unreal.MaterialExpressionConstant, 650, 540)
+                unlit.set_editor_property("r", 0.0)
+                connect_property(editing, unlit, "", prop.MP_BASE_COLOR)
+            else:
+                # The Lit twin, for a surface below luminosity 1 (the spire crown beam 0x020006B2 is
+                # luminosity 0): its light share needs the scene's lighting, exposure and tone curve,
+                # so it draws in the scene pass. Albedo takes the light, interior cell ambient is the
+                # cell's light, and the glow share is ordinary emission of the linear texel.
+                covered = expression(material, unreal.MaterialExpressionMultiply, 500, 700)
+                connect(editing, surface, "", covered, "A")
+                connect(editing, opacity, "", covered, "B")
+                light_share = expression(material, unreal.MaterialExpressionOneMinus, 1250, 640)
+                connect(editing, glow_share, "", light_share, "")
+                lit_covered = expression(material, unreal.MaterialExpressionMultiply, 1400, 600)
+                connect(editing, covered, "", lit_covered, "A")
+                connect(editing, light_share, "", lit_covered, "B")
+                albedo = expression(material, unreal.MaterialExpressionMultiply, 1550, 540)
+                connect(editing, lit_covered, "", albedo, "A")
+                connect(editing, diffuse_scale, "", albedo, "B")
+                connect_property(editing, albedo, "", prop.MP_BASE_COLOR)
+                ambient = expression(material, unreal.MaterialExpressionMultiply, 1550, 700)
+                connect(editing, lit_covered, "", ambient, "A")
+                connect(editing, interior_ambient, "", ambient, "B")
+                glowing = expression(material, unreal.MaterialExpressionMultiply, 1400, 860)
+                connect(editing, covered, "", glowing, "A")
+                connect(editing, glow, "", glowing, "B")
+                lit_emissive = expression(material, unreal.MaterialExpressionAdd, 1700, 800)
+                connect(editing, glowing, "", lit_emissive, "A")
+                connect(editing, ambient, "", lit_emissive, "B")
+                connect_property(editing, lit_emissive, "", prop.MP_EMISSIVE_COLOR)
+            # Coverage is in the colour already; the additive blend must not apply it again.
             connect_property(editing, one, "", prop.MP_OPACITY)
         else:
             connect_property(editing, opacity, "", prop.MP_OPACITY)
@@ -509,6 +542,9 @@ def build_material(name, blend_mode, dissolve=False):
             winter_ground_flowers.apply(material, authored=False)
         if clip_bucket:
             quiet(material, "translucency_pass", unreal.MaterialTranslucencyPass.MTP_BEFORE_STANDARD)
+        elif display_referred:
+            # Composed after the tone curve (r.Translucency.AfterMotionBlur.Display): see the emissive above.
+            quiet(material, "translucency_pass", unreal.MaterialTranslucencyPass.MTP_AFTER_MOTION_BLUR)
             quiet(material, "write_translucent_depth", clip_test)
         if dissolve:
             # Keep the same raster policy as the opaque character, just dithered out.

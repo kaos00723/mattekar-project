@@ -171,6 +171,12 @@ void UAcCharacterSheetWidget::ApplyModel()
 	{
 		Page.bStale = true;
 	}
+	// #8357: a closed sheet builds nothing; SetCharacterSheetOpen applies the model as it opens. Rebuilding the
+	// hidden page on each model change cost ~35 ms on the world-entry frame.
+	if (!bCharacterSheetOpen)
+	{
+		return;
+	}
 	ApplyStatus();
 	RefreshHeader();
 	RefreshTabs();

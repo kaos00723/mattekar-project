@@ -627,6 +627,7 @@ namespace AcCore
 
 		// Text logs (AcUiPanelText.cpp).
 		const FUiFont* FindNodeFont(const FNode& Node, const FUiPanelResources& Resources) const;
+		bool IsOneLine(const FNode& Node) const;
 		bool SetWrappedTextAt(size_t Node, std::u16string_view Text, const FUiPanelResources& Resources);
 		void FitListText(size_t Node, const FUiPanelResources& Resources);
 		std::u16string FindTruncationTooltip(const FNode& Node, const FUiPanelResources& Resources) const;
@@ -661,6 +662,11 @@ namespace AcCore
 		void UpdateButton(size_t Node);
 		void Fire(size_t Node);
 		size_t FindListScrollbar(size_t List, bool bHorizontal) const;
+		// Retail's search by element id from an element: its subtree, then its ancestors' (NoNode for none).
+		size_t FindChildRecursive(size_t Node, uint32_t ElementId) const;
+		size_t FindRelative(size_t Node, uint32_t ElementId) const;
+		// UIElement_Scrollable::PostInit: every element that names a bar sets it up empty once it is built.
+		void PlaceInitialScrollbars();
 		size_t FindScrolledList(size_t Scrollbar) const;
 		// A scrolled list's view and content along the way it scrolls (across or down).
 		int32_t GetScrollView(size_t List) const;

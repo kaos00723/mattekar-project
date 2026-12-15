@@ -338,6 +338,10 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 	Root->SetupAttachment(&Anchor);
 	Root->SetRelativeTransform(AcWinterFestive::MountTransform(Placement));
 	Root->RegisterComponent();
+	// The frame and its glowing paper are separate components. Give both the
+	// same phase even across an origin shift, without a third MPC on the wick.
+	const FVector Mount = Root->GetComponentLocation() + FVector(World->OriginLocation);
+	const float SwingPhase = static_cast<float>(FMath::Fmod(0.014 * Mount.X + 0.022 * Mount.Y, UE_TWO_PI));
 	for (UStaticMesh* Mesh : Meshes)
 	{
 		UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Piece);
@@ -353,7 +357,17 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 		Component->bVisibleInRayTracing = false;
 		Component->ComponentTags.Add(FestivePieceTag);
 		Component->SetupAttachment(Root);
+		if (Placement.Season == EAcSeason::Winter)
+		{
+			Component->SetCustomPrimitiveDataFloat(0, SwingPhase);
+		}
 		Component->RegisterComponent();
+		if (Streamer && Placement.Season == EAcSeason::Winter)
+		{
+			// These transient actors arrive after the host's placement weather pass.
+			Streamer->ApplySurfaceWeatherMaterials(Component, Placement.Landblock);
+			Streamer->BindWinterCapAffinity(*Component);
+		}
 	}
 	// A host that carries its own light (a lamp post) lights its dressing: the row's light is for a dark host.
 	TInlineComponentArray<ULightComponent*> HostLights(Anchor.GetOwner());

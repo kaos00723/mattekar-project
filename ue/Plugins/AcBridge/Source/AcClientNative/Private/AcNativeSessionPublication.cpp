@@ -8,6 +8,7 @@
 #include "AcCore/AcPlayerStateActions.h"
 #include "AcCore/AcRetailRenderPreferences.h"
 #include "AcCore/AcSphereTransition.h"
+#include "AcCore/AcVendorTradeGameplay.h"
 #include "AcCoreInventoryProjection.h"
 #include "AcNativeOriginalViewFrame.h"
 #include "AcNativeSpellbook.h"
@@ -546,8 +547,8 @@ bool FAcNativeSessionWorker::QueryWorldName(uint32 ObjectId, FAcNativeWorldName&
 			if (Stock.ItemId == ObjectId)
 			{
 				const uint32 StackLimit = FMath::Max(1u, static_cast<uint32>(Description.MaxStackSize));
-				Out.StackSize = Stock.Amount < 0 ? StackLimit
-					: FMath::Min(StackLimit, static_cast<uint32>(FMath::Max(Stock.Amount, 0)));
+				Out.StackSize = AcCore::IsUnlimitedVendorStock(Stock) ? StackLimit
+					: FMath::Min(StackLimit, static_cast<uint32>(Stock.Amount));
 				break;
 			}
 		}

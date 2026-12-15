@@ -7,6 +7,7 @@
 #include "MattekarMeshRepresentation.h"
 #include "Math/Vector.h"
 #include "Math/Vector2D.h"
+#include "MeshDescription.h"
 #include "Templates/UniquePtr.h"
 
 class FAcRuntimeContentArchive;
@@ -84,6 +85,36 @@ namespace AcTerrainMeshRep
 		TConstArrayView<MattekarMeshRepresentation::FCarveBox> CarveBoxes,
 		float DistanceFieldResolutionScale, bool bWantDistanceField, bool bWantCards,
 		FTerrainRepresentationBuild& Out);
+
+	// A block's mesh descriptions, filled off the game thread (#8357): the subdivided lava LOD0 of a
+	// volcanic block took ~160 ms to fill on the game thread. The static mesh is then built from
+	// them on the game thread.
+	struct FTerrainMeshDescriptions
+	{
+		FMeshDescription Lod0;
+		FMeshDescription Lod1;
+		bool bHasLod1 = false;
+		float Lod1ScreenSize = 0.0f;
+		FString Error;
+	};
+
+	// Thread-safe: touches no UObject. CoarseLod1 and Lod1ScreenSize as BuildTerrainStaticMesh.
+	bool PopulateTerrainMeshDescriptions(
+		const TArray<FVector>& Positions,
+		const TArray<FVector>& Normals,
+		const TArray<FVector2D>& UVs,
+		const TArray<FLinearColor>& Colors,
+		const TArray<int32>& Triangles,
+		const FTerrainLandblockGeometry* CoarseLod1,
+		float Lod1ScreenSize,
+		FTerrainMeshDescriptions& Out);
+
+	// Game thread: the static mesh BuildTerrainStaticMesh makes, from descriptions already filled.
+	UStaticMesh* BuildTerrainStaticMeshFromDescriptions(
+		const UObject* Owner,
+		const FTerrainMeshDescriptions& In,
+		float ProjectedRepeatCentimeters,
+		FString& OutError);
 
 	// Owner: the world streamer (or any object whose outer chain reaches the owning world); the
 	// mesh is outered to that world so Chaos runtime-cooks its collision in cooked builds.

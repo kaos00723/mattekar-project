@@ -6,6 +6,7 @@
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
+#include "Async/Future.h"
 #include "Misc/Optional.h"
 #include "Templates/SharedPointer.h"
 
@@ -20,8 +21,11 @@ namespace AcRetailContracts
 {
 	using FContractTable = std::map<uint32, AcCore::FContract>;
 
-	/** The portal's contract table from the player's DATs, read once; null when it cannot be read. */
+	/** The portal's contract table from the player's DATs, read once; null when it cannot be read. Thread-safe. */
 	TSharedPtr<const FContractTable> FindTable();
+	/** Reads the table on a worker if no read has started (#8357: ~45 ms on the world-entry frame); the caller
+	 *  waits for the returned future before it shuts down. Invalid when a read already started. Game thread. */
+	TFuture<void> PrewarmTable();
 	/** Row's catalog text and flags from Contract into Row, as the bridge's journal capture copies them. */
 	void ApplyCatalog(const AcCore::FContract& Contract, FAcJournalContractState& Row);
 

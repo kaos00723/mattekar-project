@@ -1,4 +1,5 @@
 #include "AcCharacterDomain.h"
+#include "AcEntryWidgetBuilds.h"
 #include "AcFrameContext.h"
 #include "AcBridgeSubsystem.h"
 #include "AcUiWindowManager.h"
@@ -273,7 +274,10 @@ void UAcCharacterDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	(void)Dt;
 	if (Ctx.bInWorld)
 	{
-		EnsureCharacterSheet();
+		if (AcEntryWidgetBuilds::MayBuild(CharacterSheetWidget == nullptr))
+		{
+			EnsureCharacterSheet();
+		}
 		EnsureExperienceBar();
 		HandleToggleKey();
 	}
@@ -682,6 +686,11 @@ void UAcCharacterDomain::SetCharacterSheetVisible(bool bVisible)
 		// Closing the sheet is the player's no: silent.
 		OperationController->CancelTrainProposal(FString(), false);
 	}
+	if (bVisible)
+	{
+		// The entry tick builds the sheet in its turn (AcEntryWidgetBuilds); an open before then builds it now.
+		EnsureCharacterSheet();
+	}
 	if (CharacterSheetWidget != nullptr)
 	{
 		CharacterSheetWidget->SetCharacterSheetOpen(bVisible);
@@ -695,10 +704,7 @@ void UAcCharacterDomain::ToggleCharacterSheet()
 		RetailPages->ToggleStats();
 		return;
 	}
-	if (CharacterSheetWidget != nullptr)
-	{
-		SetCharacterSheetVisible(!IsCharacterSheetVisible());
-	}
+	SetCharacterSheetVisible(!IsCharacterSheetVisible());
 }
 
 bool UAcCharacterDomain::ShowCharacterSheetTab(int32 Tab)
@@ -708,12 +714,15 @@ bool UAcCharacterDomain::ShowCharacterSheetTab(int32 Tab)
 		return Tab >= 0 && Tab <= static_cast<int32>(EAcCharacterSheetTab::Property) &&
 			RetailPages->Open(static_cast<EAcCharacterSheetTab>(Tab));
 	}
-	if (CharacterSheetWidget == nullptr || Tab < 0 ||
-		Tab > static_cast<int32>(EAcCharacterSheetTab::Property))
+	if (Tab < 0 || Tab > static_cast<int32>(EAcCharacterSheetTab::Property))
 	{
 		return false;
 	}
 	SetCharacterSheetVisible(true);
+	if (CharacterSheetWidget == nullptr)
+	{
+		return false;
+	}
 	CharacterSheetWidget->SelectTab(static_cast<EAcCharacterSheetTab>(Tab));
 	return true;
 }
@@ -848,7 +857,8 @@ void UAcCharacterDomain::TeardownExperienceBar()
 
 void UAcCharacterDomain::HandleToggleKey()
 {
-	if (Subsystem == nullptr || CharacterSheetWidget == nullptr)
+	// A missing sheet is built by the open it asks for (the entry tick may not have reached it yet).
+	if (Subsystem == nullptr)
 	{
 		return;
 	}

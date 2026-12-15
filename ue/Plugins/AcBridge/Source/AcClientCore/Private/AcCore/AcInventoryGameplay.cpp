@@ -142,6 +142,17 @@ namespace AcCore
 		return BestId;
 	}
 
+	uint32_t FitMergeQuantity(const FShadowState& State, uint32_t TargetId, uint32_t Quantity)
+	{
+		const FPublicWeenieDesc* Target = FindDescription(State, TargetId);
+		if (!Target)
+		{
+			return Quantity;
+		}
+		const uint32_t Count = StackCount(State, TargetId, *Target);
+		return Count < Target->MaxStackSize ? std::min<uint32_t>(Quantity, Target->MaxStackSize - Count) : Quantity;
+	}
+
 	static EInventoryRefusal CheckPlacement(const FShadowState& State, uint32_t ItemId,
 		const FPublicWeenieDesc& Item, uint32_t DestinationId, uint32_t ExternalContainerId, bool bSplit)
 	{

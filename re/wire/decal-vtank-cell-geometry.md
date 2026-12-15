@@ -324,6 +324,14 @@ Reset drops the cell and its membership. This projection covers live objects
 with positions in the cell. Adjacent-cell overlaps and anonymous static-list
 membership need separate observations.
 
+An interior cell carries the same two arrays, and the visible-cell lookup
+refreshes them the same way. VTank's attack check with "Don't shoot at walls"
+on looks up the player's cell and its neighbours each tick and makes no
+polygon call before deciding; with empty interior lists it skipped every
+dungeon target, even one in the player's own cell, so
+mage combat stalled in dungeons while it worked outdoors (#8363, observed on
+native in landblock 0x0104 with the option on and off).
+
 The same cell's pointer at 0xF8 addressed an anonymous physics object with
 its position in 0xC6A90009. This object has a distinct virtual table from the
 anonymous entries in the positioned-object array. The geometry consumer
@@ -389,8 +397,19 @@ retail data) is left out, so the count is always the number of valid pointers. N
 leaf layout; a split node's leaf fields are zero. A node's first word points
 to one host-owned, read-only table of two zero words shared by every projected
 node in every tree: it satisfies the room initializer's read and offers nothing
-callable. The bytes between it and the plane (0x04-0x13, the bounding sphere)
-are not yet qualified and stay zero.
+callable. The bytes between it and the plane (0x04-0x13) are the node's
+bounding sphere, centre then radius, as in the retail `BSPNODE` layout. The
+retail sphere tests (`BSPNODE::sphere_intersects_poly`, `BSPLEAF::...`) reject
+a node whose sphere the test sphere misses before reading its plane or
+polygons, and VTank's wall sweep behaves the same way: with zero spheres it
+never reached a polygon, so every dungeon wall was invisible to it (#8363).
+Native copies the authored sphere of every physics-tree node. A cell tree
+authors none and its nodes keep a zero sphere.
+
+The leaf polygons a physics tree lists are receivers of the polygon ray and
+sphere entries, like the drawing polygons: a room's physics polygons are
+registered with its cell, and a building model's with the outdoor cell that
+owns the building (#8363).
 
 ### Building entrances
 

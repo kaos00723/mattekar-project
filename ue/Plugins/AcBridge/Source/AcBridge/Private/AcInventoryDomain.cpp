@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "AcInventoryDomain.h"
+#include "AcEntryWidgetBuilds.h"
 #include "AcNativeCommerceCommands.h"
 
 #include "AcNotificationsDomain.h"
@@ -335,13 +336,18 @@ void UAcInventoryDomain::TickPlayerDeath(const FAcFrameContextV2& Ctx)
 
 void UAcInventoryDomain::TickInventoryLifecycle(const FAcFrameContextV2& Ctx)
 {
+	bInventoryWindowsWanted = CVarInventory.GetValueOnGameThread() != 0 && Ctx.bInWorld;
 	if (CVarInventory.GetValueOnGameThread() == 0)
 	{
 		TeardownInventory();
 	}
 	else if (Ctx.bInWorld)
 	{
-		EnsureInventory();
+		if (AcEntryWidgetBuilds::MayBuild(
+				InventoryWidget == nullptr || ExternalContainerWidget == nullptr || VendorWidget == nullptr))
+		{
+			EnsureInventory(/*bOneWindow*/ true);
+		}
 		if (InventoryWidget)
 		{
 			const UAcLegacyViewDomain* LegacyView = Subsystem ? Subsystem->GetDomain<UAcLegacyViewDomain>() : nullptr;

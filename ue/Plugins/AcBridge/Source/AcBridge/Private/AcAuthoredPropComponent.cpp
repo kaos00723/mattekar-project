@@ -721,8 +721,26 @@ bool UAcAuthoredPropComponent::LoadParts()
 	// actor each. Re-scan landblock_scenery.bin before building per-instance fixture handling
 	// (#3563, #3606 were closed as unreachable).
 	const auto* Instances = Cast<UInstancedStaticMeshComponent>(Source);
-	const bool bArenaRig = Role == AcAuthoredProp::ERole::GauntletArena && Source->IsA<USkeletalMeshComponent>();
-	const FName ArenaSocket(TEXT("Part00"));
+	// Skeletal NPCs for single-part props pose bone Part00 directly (e.g. 0x030008E9 rotates creepy-statue 25985
+	// and font-guardian 29730 180 deg about Z; 0x03000921 seats archery-target 24140 at origin rather than its
+	// 72.7 cm default placement offset). Attach to Part00 and undo the fitted Setup's Part00 bind transform so
+	// skeletal copies follow the live animation while static placements keep the baked Setup frame.
+	const bool bPart00Rig = (Role == AcAuthoredProp::ERole::GauntletArena ||
+		Role == AcAuthoredProp::ERole::CreepyStatue || Role == AcAuthoredProp::ERole::FontGuardian ||
+		Role == AcAuthoredProp::ERole::ArcheryTarget) &&
+		Source->IsA<USkeletalMeshComponent>();
+	const FName Part00Socket(TEXT("Part00"));
+	const bool bAttachPart00 = bPart00Rig && Source->DoesSocketExist(Part00Socket);
+	FTransform PartRelativeMount = Mount;
+	if (bAttachPart00 && Role != AcAuthoredProp::ERole::GauntletArena)
+	{
+		const uint32 Fitted = AcAuthoredProp::FittedSetup(Identity);
+		if (const FAcRuntimeRigidRigData* FittedParts = Fitted != 0 ? AcSetupPartTable::Find(Fitted) : nullptr;
+			FittedParts && FittedParts->Parts.Num() == 1)
+		{
+			PartRelativeMount = AcSetupPartTable::PartTransform(FittedParts->Parts[0]).Inverse();
+		}
+	}
 	TArray<UStaticMeshComponent*> Weathered;
 	for (int32 Index = 0; Index < Meshes.Num(); ++Index)
 	{
@@ -730,7 +748,7 @@ bool UAcAuthoredPropComponent::LoadParts()
 			? NewObject<UInstancedStaticMeshComponent>(GetOwner())
 			: NewObject<UStaticMeshComponent>(GetOwner());
 		GetOwner()->AddInstanceComponent(Part);
-		Part->SetupAttachment(Source, bArenaRig && Source->DoesSocketExist(ArenaSocket) ? ArenaSocket : PartSocket(*Source, Names[Index]));
+		Part->SetupAttachment(Source, bAttachPart00 ? Part00Socket : PartSocket(*Source, Names[Index]));
 		Part->SetMobility(EComponentMobility::Movable);
 		Part->SetStaticMesh(Meshes[Index]);
 		for (const TPair<FName, UMaterialInterface*>& Slot : ChestSlots)
@@ -746,7 +764,7 @@ bool UAcAuthoredPropComponent::LoadParts()
 		Part->SetCollisionResponseToAllChannels(ECR_Ignore);
 		if (!Instances)
 		{
-			Part->SetRelativeTransform(Mount);
+			Part->SetRelativeTransform(PartRelativeMount);
 			Part->AddWorldOffset(FVector(0.0, 0.0, FloorLiftCm));
 		}
 		if (AcAuthoredProp::IsFortFixture(Role))

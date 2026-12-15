@@ -140,8 +140,8 @@ int OpenSetup(const std::wstring& root, const std::wstring& version) {
     DWORD error = ERROR_SUCCESS;
     HANDLE process = StartSetup(front_door::SetupPath(root, version), root, L"--game-data-folders", error);
     if (process == nullptr) {
-        return Fail(L"Mattekar could not open Setup (error " + std::to_wstring(error) +
-                    L").\n\nRun MattekarSetup to repair it.");
+        Log("[front door] Setup did not start (error %lu)", error);
+        return Fail(front_door::StartFailureMessage(L"open Setup", error));
     }
     CloseHandle(process);
     return 0;
@@ -328,8 +328,9 @@ int wmain(int argc, wchar_t** argv) {
     if (!CreateProcessW(host.c_str(), command.data(), nullptr, nullptr, FALSE,
                         HostCreationFlags(bShowConsole), nullptr, directory.c_str(), &startup,
                         &process)) {
-        return Fail(L"Mattekar could not start its host (error " + std::to_wstring(GetLastError()) +
-                    L").\n\nRun MattekarSetup to repair it.");
+        const DWORD error = GetLastError();
+        Log("[front door] host did not start (error %lu)", error);
+        return Fail(front_door::StartFailureMessage(L"start its host", error));
     }
     CloseHandle(process.hThread);
     Log("[front door] host pid %lu", process.dwProcessId);

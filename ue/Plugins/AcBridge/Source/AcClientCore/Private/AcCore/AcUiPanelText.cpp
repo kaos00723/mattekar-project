@@ -1,6 +1,7 @@
 #include "AcCore/AcUiPanel.h"
 
 #include <algorithm>
+#include <optional>
 
 // Static labels, text logs and the editable caret. Logs wrap colored runs with GlyphList's rules;
 // labels keep their authored margins, justification and truncation when code colors a range.
@@ -15,6 +16,7 @@ namespace AcCore
 	static constexpr uint32_t PropertyFonts = 0x1A;
 	static constexpr uint32_t PropertyFontColors = 0x1B;
 	static constexpr uint32_t PropertyTagColors = 0x1D;
+	static constexpr uint32_t PropertyOneLine = 0x20;
 	static constexpr uint32_t PropertyOutline = 0x21;
 	static constexpr uint32_t PropertyOutlineColor = 0x22;
 	static constexpr uint32_t PropertyLeftMargin = 0x23;
@@ -192,6 +194,78 @@ namespace AcCore
 		return Font ? Font : Resources.FindFont(DefaultFont);
 	}
 
+	// Retail's one-line flag (property 0x20; re/wire/ui-panels.md): such text is laid out as a single line,
+	// breaking neither at the width nor after a line feed.
+	bool FUiPanel::IsOneLine(const FNode& Node) const
+	{
+		const FUiLayoutProperty* OneLine = FindProperty(Node, PropertyOneLine);
+		return OneLine && OneLine->Word != 0;
+	}
+
+	// One laid-out line: its first code unit, the end before a break's trimmed white space or line feed, its width.
+	struct FTextLineSpan
+	{
+		size_t Start = 0;
+		size_t End = 0;
+		int32_t Width = 0;
+	};
+
+	// GlyphList::Recalculate's breaks over Count code units at Available pixels (re/wire/ui-chat.md "Wrapping"). A
+	// one-line element takes no break at all; a final line feed still ends with an empty line, as in retail.
+	template<typename UnitAtType>
+	static void BreakTextLines(const FUiFont& Font, size_t Count, const UnitAtType& UnitAt, int32_t Available,
+		bool bOneLine, std::vector<FTextLineSpan>& OutLines)
+	{
+		OutLines.clear();
+		size_t LineStart = 0;
+		int32_t LineWidth = 0;
+		int32_t WordWidth = 0;
+		size_t BreakAt = 0;
+		bool bHasBreak = false;
+		for (size_t Current = 0; Current < Count; ++Current)
+		{
+			const char16_t Unit = UnitAt(Current);
+			const int32_t Advance = LogAdvance(Font, Unit);
+			const bool bBlank = IsLogWhitespace(Unit) || Unit == u'\n';
+			bool bForce = false;
+			if (!bOneLine && Current > LineStart && CanBreakBefore(UnitAt(Current - 1), Unit))
+			{
+				BreakAt = Current;
+				bHasBreak = true;
+				WordWidth = 0;
+				bForce = UnitAt(Current - 1) == u'\n';
+			}
+			else if (!bOneLine && !bBlank && WordWidth + Advance > Available && Current > LineStart)
+			{
+				// A word wider than the line splits at the first character that overflows.
+				BreakAt = Current;
+				bHasBreak = true;
+				WordWidth = 0;
+			}
+			LineWidth += Advance;
+			WordWidth += Advance;
+			const int32_t Visible = LineWidth - (bBlank ? Advance : 0);
+			if (bHasBreak && (bForce || Visible > Available))
+			{
+				const char16_t Before = UnitAt(BreakAt - 1);
+				const bool bTrim = IsLogWhitespace(Before) || Before == u'\n';
+				const int32_t Trimmed = bTrim ? LogAdvance(Font, Before) : 0;
+				OutLines.push_back({LineStart, bTrim ? BreakAt - 1 : BreakAt, LineWidth - WordWidth - Trimmed});
+				LineStart = BreakAt;
+				LineWidth = WordWidth;
+				bHasBreak = false;
+			}
+		}
+		if (Count > 0)
+		{
+			OutLines.push_back({LineStart, Count, LineWidth});
+			if (UnitAt(Count - 1) == u'\n')
+			{
+				OutLines.push_back({Count, Count, 0});
+			}
+		}
+	}
+
 	// GlyphList::Recalculate over the log at the element's width less its margins, then the scrollable height.
 	void FUiPanel::WrapLog(size_t Node)
 	{
@@ -205,64 +279,15 @@ namespace AcCore
 		const int32_t Available = Width - Word(PropertyLeftMargin) - Word(PropertyRightMargin);
 		const int32_t GlyphHeight = static_cast<int32_t>(Log.LogFont->GetMetrics().MaxCharHeight);
 		const std::vector<FLogGlyph>& Glyphs = Log.LogGlyphs;
+		std::vector<FTextLineSpan> Lines;
+		BreakTextLines(*Log.LogFont, Glyphs.size(), [&Glyphs](size_t Index) { return Glyphs[Index].CodeUnit; },
+			Available, IsOneLine(Log), Lines);
 		Log.LogLines.clear();
 		int32_t Top = 0;
-		const auto Emit = [&](size_t Start, int32_t LineWidth, int32_t LineHeight)
+		for (const FTextLineSpan& Line : Lines)
 		{
-			Log.LogLines.push_back({Start, LineWidth, LineHeight, Top});
-			Top += LineHeight;
-		};
-		size_t LineStart = 0;
-		int32_t LineWidth = 0;
-		int32_t WordWidth = 0;
-		int32_t LineHeight = 0;
-		size_t BreakAt = 0;
-		bool bHasBreak = false;
-		int32_t BreakHeight = 0;
-		for (size_t Current = 0; Current < Glyphs.size(); ++Current)
-		{
-			const char16_t Unit = Glyphs[Current].CodeUnit;
-			const int32_t Advance = LogAdvance(*Log.LogFont, Unit);
-			const bool bBlank = IsLogWhitespace(Unit) || Unit == u'\n';
-			bool bForce = false;
-			if (Current > LineStart && CanBreakBefore(Glyphs[Current - 1].CodeUnit, Unit))
-			{
-				BreakAt = Current;
-				bHasBreak = true;
-				BreakHeight = LineHeight;
-				WordWidth = 0;
-				bForce = Glyphs[Current - 1].CodeUnit == u'\n';
-			}
-			else if (!bBlank && WordWidth + Advance > Available && Current > LineStart)
-			{
-				// A word wider than the line splits at the first character that overflows.
-				BreakAt = Current;
-				bHasBreak = true;
-				BreakHeight = LineHeight;
-				WordWidth = 0;
-			}
-			LineWidth += Advance;
-			WordWidth += Advance;
-			const int32_t Visible = LineWidth - (bBlank ? Advance : 0);
-			if (bHasBreak && (bForce || Visible > Available))
-			{
-				const char16_t Before = Glyphs[BreakAt - 1].CodeUnit;
-				const int32_t Trimmed = IsLogWhitespace(Before) || Before == u'\n' ? LogAdvance(*Log.LogFont, Before) : 0;
-				Emit(LineStart, LineWidth - WordWidth - Trimmed, BreakHeight);
-				LineStart = BreakAt;
-				LineWidth = WordWidth;
-				LineHeight = 0;
-				bHasBreak = false;
-			}
-			LineHeight = std::max(LineHeight, GlyphHeight);
-		}
-		if (!Glyphs.empty())
-		{
-			Emit(LineStart, LineWidth, LineHeight);
-			if (Glyphs.back().CodeUnit == u'\n')
-			{
-				Emit(Glyphs.size(), 0, GlyphHeight);
-			}
+			Log.LogLines.push_back({Line.Start, Line.Width, GlyphHeight, Top});
+			Top += GlyphHeight;
 		}
 		Log.ContentHeight = Top + Word(PropertyTopMargin) + Word(PropertyBottomMargin);
 	}
@@ -1041,6 +1066,31 @@ namespace AcCore
 			static_cast<uint8_t>(Glyph->BearingAfter) + Glyph->Width) : 0u;
 	}
 
+	// The width DrawText gives Text's units [Start, End): line feeds and units the font lacks lay out as nothing.
+	static uint32_t MeasureLabelLine(const FUiFont& Font, const std::u16string& Text, size_t Start, size_t End)
+	{
+		uint32_t Width = 0;
+		for (size_t Index = Start; Index < End; ++Index)
+		{
+			if (Text[Index] != u'\n' && Font.ContainsCodeUnit(Text[Index]))
+			{
+				Width += LabelGlyphAdvance(Font, Text[Index]);
+			}
+		}
+		return Width;
+	}
+
+	// A label's lines as GlyphList::Recalculate breaks them at Available pixels; returns their height, the font's
+	// tallest glyph when any unit draws, else 0.
+	static int32_t LayoutLabelLines(const FUiFont& Font, const std::u16string& Text, int32_t Available, bool bOneLine,
+		std::vector<FTextLineSpan>& OutLines)
+	{
+		BreakTextLines(Font, Text.size(), [&Text](size_t Index) { return Text[Index]; }, Available, bOneLine, OutLines);
+		const bool bDraws = std::any_of(Text.begin(), Text.end(),
+			[&Font](char16_t Unit) { return Unit != u'\n' && Font.ContainsCodeUnit(Unit); });
+		return bDraws ? static_cast<int32_t>(Font.GetMetrics().MaxCharHeight) : 0;
+	}
+
 	std::u16string FUiPanel::FindTruncationTooltip(const FNode& Node, const FUiPanelResources& Resources) const
 	{
 		const FUiLayoutProperty* Tooltip = FindProperty(Node, PropertyTruncationTooltip);
@@ -1058,25 +1108,29 @@ namespace AcCore
 			const FUiLayoutProperty* Property = FindProperty(Node, Name);
 			return Property ? Property->Word : 0u;
 		};
-		const int64_t Available = int64_t{Node.Box.X1} - Node.Box.X0 + 1 -
-			int64_t{Margin(PropertyLeftMargin)} - Margin(PropertyRightMargin);
+		// The margins clamp to the box as DrawText's do, so both lay the text out at the same width.
+		const int64_t Width = int64_t{Node.Box.X1} - Node.Box.X0 + 1;
+		const int64_t Height = int64_t{Node.Box.Y1} - Node.Box.Y0 + 1;
+		const int64_t MarginLeft = std::min<int64_t>(Margin(PropertyLeftMargin), Width);
+		const int64_t MarginRight = std::min<int64_t>(Margin(PropertyRightMargin), Width - MarginLeft);
+		const int64_t MarginTop = std::min<int64_t>(Margin(PropertyTopMargin), Height);
+		const int64_t MarginBottom = std::min<int64_t>(Margin(PropertyBottomMargin), Height - MarginTop);
+		const int64_t Available = Width - MarginLeft - MarginRight;
 		std::u16string Text = Node.bHasText ? Node.Text : ResolveLabelString(FindProperty(Node, PropertyText), Resources);
-		// The widest line, as DrawText breaks and truncates each line on its own.
-		uint32_t Width = 0;
-		uint32_t LineWidth = 0;
-		for (char16_t Unit : Text)
+		// RecalculateTruncation: a one-line element compares its text's width with its own, any other the height of
+		// its wrapped lines (margins added) with its own.
+		bool bTruncated = false;
+		if (IsOneLine(Node))
 		{
-			if (Unit == u'\n')
-			{
-				LineWidth = 0;
-			}
-			else if (Font->ContainsCodeUnit(Unit))
-			{
-				LineWidth += LabelGlyphAdvance(*Font, Unit);
-				Width = std::max(Width, LineWidth);
-			}
+			bTruncated = MeasureLabelLine(*Font, Text, 0, Text.size()) > Available;
 		}
-		return Width > std::max<int64_t>(0, Available) ? std::move(Text) : std::u16string();
+		else
+		{
+			std::vector<FTextLineSpan> Lines;
+			const int64_t LineHeight = LayoutLabelLines(*Font, Text, static_cast<int32_t>(Available), false, Lines);
+			bTruncated = LineHeight * static_cast<int64_t>(Lines.size()) + MarginTop + MarginBottom > Height;
+		}
+		return bTruncated ? std::move(Text) : std::u16string();
 	}
 
 	void FUiPanel::DrawText(FUiCanvas& Canvas, const FNode& Node, const FUiRect& Box, const FUiRect& Clip,
@@ -1112,69 +1166,95 @@ namespace AcCore
 		const int32_t MarginRight = static_cast<int32_t>(
 			std::min<int64_t>(Word(PropertyRightMargin, 0), Width - MarginLeft));
 
-		// The lines: a newline starts the next one (a text element's own line break, as the map's "Date: ...\nTime: ..."
-		// label has); an edit field is one line. Each line's width is its glyphs' layout widths (bearings added
-		// unsigned, kept to a byte); the height is the tallest glyph font's. Units the font lacks lay out and draw as
-		// nothing.
+		// The lines, as GlyphList::Recalculate lays out a text element (#8387): a label wraps at its width less its
+		// margins and starts a line after a line feed (the map's "Date: ...\nTime: ..." label). An edit field and an
+		// element with retail's one-line flag are one line, a line feed in them laid out as nothing (retail draws
+		// none either); a final one still ends with an empty line, except in an edit field. Each line's width is its
+		// glyphs' layout widths (bearings added unsigned, kept to a byte); the height is the tallest glyph font's.
+		// Units the font lacks lay out and draw as nothing.
 		struct FLine
 		{
 			std::u16string Drawn;
 			std::vector<uint32_t> Colors;
 			uint32_t Width = 0;
 		};
-		// The first line is kept in place: one-line text (nearly every label) allocates no line storage.
-		FLine FirstLine;
-		std::vector<FLine> MoreLines;
-		const auto LineAt = [&](uint32_t LineIndex) -> FLine&
+		const uint32_t TextWidth = static_cast<uint32_t>(Width - MarginLeft - MarginRight);
+		const bool bOneLine = Node.Caret || IsOneLine(Node);
+		std::vector<FTextLineSpan> Spans;
+		const int32_t LineHeight = LayoutLabelLines(*Font, Text, static_cast<int32_t>(TextWidth), bOneLine, Spans);
+		if (Spans.empty() || Node.Caret)
 		{
-			return LineIndex == 0 ? FirstLine : MoreLines[LineIndex - 1];
-		};
-		int32_t LineHeight = 0;
+			Spans.resize(1, FTextLineSpan{0, Text.size(), 0});
+		}
+		const FUiLayoutProperty* Trailer = Node.Caret ? nullptr : FindProperty(Node, PropertyTruncationTrailer);
+		// RecalculateTruncation: a one-line element truncates when its text is wider than the element; any other
+		// when its lines and margins are taller, on the last line that fits whole (GlyphList::FindCompleteLineFromY,
+		// at least the first), whose later lines are not drawn.
+		std::optional<size_t> TruncatedLine;
+		if (Trailer && bOneLine)
+		{
+			if (MeasureLabelLine(*Font, Text, Spans[0].Start, Spans[0].End) > TextWidth)
+			{
+				TruncatedLine = 0;
+			}
+		}
+		else if (Trailer && static_cast<int64_t>(LineHeight) * static_cast<int64_t>(Spans.size()) + MarginTop +
+			MarginBottom > Height)
+		{
+			size_t Complete = 0;
+			int64_t Bottom = LineHeight;
+			while (Complete + 1 < Spans.size() && Bottom + LineHeight <= Height)
+			{
+				Bottom += LineHeight;
+				++Complete;
+			}
+			TruncatedLine = Complete;
+			Spans.resize(Complete + 1);
+		}
+		std::vector<FLine> Lines(Spans.size());
 		// The caret's place along the line: the advances of the characters before it.
 		uint32_t CaretAdvance = 0;
-		for (size_t Index = 0; Index < Text.size(); ++Index)
+		for (size_t LineIndex = 0; LineIndex < Spans.size(); ++LineIndex)
 		{
-			const char16_t CodeUnit = Text[Index];
-			if (CodeUnit == u'\n' && !Node.Caret)
+			FLine& Current = Lines[LineIndex];
+			for (size_t Index = Spans[LineIndex].Start; Index < Spans[LineIndex].End; ++Index)
 			{
-				MoreLines.emplace_back();
-				continue;
-			}
-			if (!Font->ContainsCodeUnit(CodeUnit))
-			{
-				continue;
-			}
-			FLine& Current = MoreLines.empty() ? FirstLine : MoreLines.back();
-			Current.Drawn.push_back(CodeUnit);
-			if (!Node.TextColors.empty())
-			{
-				uint32_t Color = TextColor;
-				for (const FUiTextColorRange& Range : Node.TextColors)
+				const char16_t CodeUnit = Text[Index];
+				if (CodeUnit == u'\n' || !Font->ContainsCodeUnit(CodeUnit))
 				{
-					if (Index >= Range.Start && Index - Range.Start < Range.Count)
-					{
-						Color = Range.Color;
-					}
+					continue;
 				}
-				Current.Colors.push_back(Color);
+				Current.Drawn.push_back(CodeUnit);
+				if (!Node.TextColors.empty())
+				{
+					uint32_t Color = TextColor;
+					for (const FUiTextColorRange& Range : Node.TextColors)
+					{
+						if (Index >= Range.Start && Index - Range.Start < Range.Count)
+						{
+							Color = Range.Color;
+						}
+					}
+					Current.Colors.push_back(Color);
+				}
+				const uint32_t Advance = LabelGlyphAdvance(*Font, CodeUnit);
+				Current.Width += Advance;
+				if (Node.Caret && Index < *Node.Caret)
+				{
+					CaretAdvance += Advance;
+				}
 			}
-			const uint32_t Advance = LabelGlyphAdvance(*Font, CodeUnit);
-			Current.Width += Advance;
-			if (Node.Caret && Index < *Node.Caret)
-			{
-				CaretAdvance += Advance;
-			}
-			LineHeight = std::max(LineHeight, static_cast<int32_t>(Font->GetMetrics().MaxCharHeight));
 		}
-		const uint32_t TextWidth = static_cast<uint32_t>(Width - MarginLeft - MarginRight);
-		const FUiLayoutProperty* Trailer = Node.Caret ? nullptr : FindProperty(Node, PropertyTruncationTrailer);
-		const uint32_t LineCount = static_cast<uint32_t>(MoreLines.size()) + 1u;
+		const uint32_t LineCount = static_cast<uint32_t>(Lines.size());
+		FLine& FirstLine = Lines[0];
 		uint32_t LineWidth = 0;
 		for (uint32_t LineIndex = 0; LineIndex < LineCount; ++LineIndex)
 		{
-			FLine& Line = LineAt(LineIndex);
-			if (Trailer && Line.Width > TextWidth)
+			FLine& Line = Lines[LineIndex];
+			if (TruncatedLine == LineIndex)
 			{
+				// GlyphList::FindPosFromLineAndPixels at the width less the trailer's: the line keeps what fits
+				// before the trailer, which follows it.
 				const std::u16string Suffix = ResolveLabelString(Trailer, Resources);
 				uint32_t SuffixWidth = 0;
 				for (char16_t CodeUnit : Suffix)
@@ -1229,7 +1309,7 @@ namespace AcCore
 		const bool bOutline = Word(PropertyOutline, 0) != 0;
 		for (uint32_t LineIndex = 0; LineIndex < LineCount; ++LineIndex)
 		{
-			const FLine& Line = LineAt(LineIndex);
+			const FLine& Line = Lines[LineIndex];
 			// Each line justifies across the box on its own; the lines stack a font height apart.
 			const int32_t LinePenX = LineIndex == 0 ? PenX : Box.Left + Justify(Line.Width, true);
 			const int32_t LinePenY = PenY + static_cast<int32_t>(FontHeight * LineIndex);

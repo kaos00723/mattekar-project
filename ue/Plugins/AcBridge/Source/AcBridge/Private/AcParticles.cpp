@@ -39,13 +39,6 @@ static TAutoConsoleVariable<float> CVarParticleCullDistanceM(TEXT("ac.ParticleCu
 static TAutoConsoleVariable<int32> CVarParticleMaxAlive(TEXT("ac.ParticleMaxAlive"), 0,
 	TEXT("Debug: cap alive particles per emitter (0 = no cap; 1 = isolate one quad)."));
 
-// Additive quads only see the opaque scene, so the material scales retail's gamma-space add by
-// the emitter's expected overlap: the fraction of the steady population that counts as stacked.
-// 1 (the whole population) matched retail's brazier and wall-torch flames side by side; 0.5 left
-// them visibly pale. Live-tunable for effects that spread their quads further apart.
-static TAutoConsoleVariable<float> CVarParticleAdditiveStackOverlap(TEXT("ac.ParticleAdditiveStackOverlap"), 1.0f,
-	TEXT("Fraction of an additive emitter's live population treated as overlapping (0 = every quad alone)."));
-
 namespace AcParticlePrivate
 {
 	// Keep particle-specific helpers isolated when unity builds combine translation units.
@@ -207,43 +200,6 @@ void UAcParticleComponent::AdvanceForView(float DeltaTime, bool bCellEligible, b
 float UAcParticleComponent::ParticleCullDistanceM()
 {
 	return CVarParticleCullDistanceM.GetValueOnGameThread();
-}
-
-float UAcParticleComponent::PeakOpacityScale(float StartScale, float FinalScale, float StartTrans, float FinalTrans)
-{
-	return StartTrans < FinalTrans ? StartScale
-		: StartTrans > FinalTrans ? FinalScale
-		: 0.5f * (StartScale + FinalScale);
-}
-
-float UAcParticleComponent::AdditiveStackDepth(const FAcEmitterSpec& InSpec, float Overlap, float QuadRadiusM)
-{
-	if (InSpec.MaxParticles <= 1 || !FMath::IsFinite(Overlap))
-	{
-		return 1.0f;
-	}
-	// Quads born scattered over a region wider than themselves rarely cover one another (the
-	// 5 m purple dungeon haze 0x32000406), and counting them stacked lifts each lone quad K^1.2 over
-	// a dark wall. The caller sizes the quad where it is brightest: a haze card that grows while
-	// it fades out only stacks while it is still small.
-	float Share = 1.0f;
-	if (InSpec.MaxOffset > 0.0f)
-	{
-		const float Radius = FMath::Abs(QuadRadiusM);
-		Share = Radius > 0.0f && FMath::IsFinite(Radius) ? FMath::Square(Radius / (Radius + InSpec.MaxOffset)) : 0.0f;
-	}
-	const double Burst = FMath::Min(InSpec.InitialParticles, InSpec.MaxParticles);
-	double Alive = 1.0;
-	if ((InSpec.EmitterType & 1) != 0)
-	{
-		// Birthrate is the interval between births; a zero interval fills every slot at once.
-		Alive = InSpec.Birthrate > 0.0
-			? FMath::Min(static_cast<double>(InSpec.MaxParticles), FMath::Max(InSpec.Lifespan, 0.0) / InSpec.Birthrate)
-			: static_cast<double>(InSpec.MaxParticles);
-	}
-	// An up-front burst is born in one place at once, whatever the emitter type.
-	Alive = FMath::Max(Alive, Burst);
-	return 1.0f + static_cast<float>(FMath::Max(Alive - 1.0, 0.0)) * FMath::Clamp(Overlap, 0.0f, 1.0f) * Share;
 }
 
 float UAcParticleComponent::MaximumViewDistanceM() const
@@ -653,20 +609,13 @@ void UAcParticleComponent::UpdateInstance(int32 Index, const FParticle& P, const
 	Primitives[Index]->Present(World, DrawPolicy.AcSortCenter, Facing,
 		bCamValid ? &CamPos : nullptr, LifeOpacity * (bGeyser ? GeyserViewOpacity : 1.0f),
 		bCamValid ? &ViewCenter : nullptr);
-	// Change-detected by the engine, so a steady value writes nothing; read live for tuning.
-	// The quad is sized by this particle's own rolled endpoints (scale_rand / trans_rand).
-	const float MeshHalfSizeM = static_cast<float>(SelectedVisual->Mesh->GetBounds().BoxExtent.GetMax()) /
-		AcParticlePrivate::AcParticleMetersToCm;
-	Primitives[Index]->SetCustomPrimitiveDataFloat(UAcParticlePrimitive::StackDepthDataIndex,
-		AdditiveStackDepth(Spec, CVarParticleAdditiveStackOverlap.GetValueOnGameThread(),
-			MeshHalfSizeM * PeakOpacityScale(P.StartScale, P.FinalScale, P.StartTrans, P.FinalTrans)));
 	if (bGeyser)
 	{
 		// Birth seeds stay stable while the procedural wisps advect through the card.
 		Primitives[Index]->SetCustomPrimitiveDataFloat(3, FMath::Frac(static_cast<float>(P.Birth * 0.61803398875)));
 		// The steam's base mist, or how far through its life a burst puff is (it cools as it ages).
 		Primitives[Index]->SetCustomPrimitiveDataFloat(4, GeyserRole == FireBurstRole ? Interval : GeyserRole == 2 ? 1.0f : 0.0f);
-		// A dungeon vent's burst rather than a chimney's (M_AcFireBurst's BurstVent; 5 is the stack depth).
+		// A dungeon vent's burst rather than a chimney's (M_AcFireBurst's BurstVent).
 		Primitives[Index]->SetCustomPrimitiveDataFloat(6, GeyserRole == FireBurstRole && bVentBurst ? 1.0f : 0.0f);
 	}
 }

@@ -161,4 +161,22 @@ inline std::wstring SetupCommandLine(const std::wstring& setup, const std::wstri
     return command;
 }
 
+// Windows Security (Defender, or another antivirus) refused to start a file it blocked or
+// removed: ERROR_VIRUS_INFECTED (225) or ERROR_VIRUS_DELETED (226). The OS text for those alarms a
+// player (#8405), so the box says what happened and how to allow it; the code goes to the log.
+inline bool IsWindowsSecurityBlock(DWORD error) {
+    return error == ERROR_VIRUS_INFECTED || error == ERROR_VIRUS_DELETED;
+}
+
+// The box shown when CreateProcess for what (L"open Setup", L"start its host") failed with error.
+inline std::wstring StartFailureMessage(const wchar_t* what, DWORD error) {
+    if (IsWindowsSecurityBlock(error)) {
+        return L"Windows Security stopped a Mattekar file from being started.\n\n"
+               L"To allow it, open Windows Security, go to Protection history, select the blocked "
+               L"Mattekar item and choose Allow (or Restore). Then start Mattekar again.";
+    }
+    return std::wstring(L"Mattekar could not ") + what + L" (error " + std::to_wstring(error) +
+           L").\n\nRun MattekarSetup to repair it.";
+}
+
 }  // namespace front_door

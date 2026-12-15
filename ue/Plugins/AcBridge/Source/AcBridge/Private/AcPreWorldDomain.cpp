@@ -5,6 +5,8 @@
 #include "AcTeleportGate.h"
 #include "AcUiZBands.h"
 #include "AcWorldEntryAssets.h"
+#include "AcRemasteredSky.h"
+#include "AcRetailContracts.h"
 
 #include "AcBridgeInputWriter.h"
 #include "AcBridgeLog.h"
@@ -70,6 +72,11 @@ void UAcPreWorldDomain::Deinitialize()
 	{
 		RequestShutdown();
 	}
+	for (const TFuture<void>& Prewarm : EntryDataPrewarms)
+	{
+		Prewarm.Wait();
+	}
+	EntryDataPrewarms.Reset();
 	TeardownPreview();
 	TeardownRetailRosterScreen();
 	TeardownScreen();
@@ -104,6 +111,14 @@ void UAcPreWorldDomain::TickDomain(
 	if (!Ctx.bInWorld && !WorldEntryAssets.IsRequested() && FApp::CanEverRender())
 	{
 		WorldEntryAssets.Request(AcWorldEntryAssets::Gather());
+		TFuture<void> Prewarms[] = {AcRetailContracts::PrewarmTable(), UAcRemasteredSky::PrewarmCatalogue()};
+		for (TFuture<void>& Prewarm : Prewarms)
+		{
+			if (Prewarm.IsValid())
+			{
+				EntryDataPrewarms.Add(MoveTemp(Prewarm));
+			}
+		}
 	}
 	ForgetStaleCreationAttributeLocks();
 	if (Lobby && Lobby->IsNativeBackend())

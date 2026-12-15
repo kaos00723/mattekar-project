@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcAssetLibrary.h"
 #include "Misc/AutomationTest.h"
 
 // #7944: who breathes in Winter, where their head is, and how a puff grows and fades.
@@ -68,6 +69,118 @@ bool FAcWinterBreathRulesTest::RunTest(const FString&)
 		AcWinterBreath::PuffGrowth(0.0f) < AcWinterBreath::PuffGrowth(0.5f * Life) &&
 		AcWinterBreath::PuffGrowth(0.5f * Life) < AcWinterBreath::PuffGrowth(Life));
 	TestEqual(TEXT("to its full size"), AcWinterBreath::PuffGrowth(Life), 1.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterBreathClimateGateTest,
+	"Mattekar.Seasons.Breath.ClimateGate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterBreathClimateGateTest::RunTest(const FString&)
+{
+	auto MakeBlock = [](uint8 FillType) -> TArray<uint8>
+	{
+		TArray<uint8> Types;
+		Types.Init(FillType, 64);
+		return Types;
+	};
+	auto AuthoredClimate = [](uint8 Type) -> EAcTerrainClimate
+	{
+		switch (Type)
+		{
+		case 2:
+		case 15:
+		case 27:
+			return EAcTerrainClimate::Snow;
+		case 10:
+			return EAcTerrainClimate::Dust;
+		case 25:
+		case 26:
+			return EAcTerrainClimate::Ash;
+		default:
+			return EAcTerrainClimate::None;
+		}
+	};
+
+	// Unprotected snowy ridge (authored snow/ice) and temperate grassland town (Holtburg) both qualify.
+	TestTrue(TEXT("authored snow ridge qualifies"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(15), false, AuthoredClimate));
+	TestTrue(TEXT("authored ice qualifies"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(2), false, AuthoredClimate));
+	TestTrue(TEXT("temperate grassland qualifies"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(1), false, AuthoredClimate));
+	TestTrue(TEXT("packed dirt town qualifies"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(7), false, AuthoredClimate));
+
+	// Coastal snowy town: water vertices are excluded from the land share.
+	TArray<uint8> Coastal = MakeBlock(18); // WaterShallowSea
+	for (int32 Index = 0; Index < 16; ++Index)
+	{
+		Coastal[Index] = 1; // Grassland shore
+	}
+	TestTrue(TEXT("coastal snowy shore qualifies even when mostly sea"),
+		AcWinterBreath::IsSnowClimateLandblock(Coastal, false, AuthoredClimate));
+
+	// Protected regions (desert, volcanic, warm islands, palm groves) never qualify, regardless of terrain.
+	TestFalse(TEXT("protected grassland does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(1), true, AuthoredClimate));
+	TestFalse(TEXT("protected snow does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(15), true, AuthoredClimate));
+
+	// #8379 desert hillside 0x227E mix: 40 BarrenRock (0) + 24 SedimentaryRock (13).
+	TArray<uint8> DesertHill = MakeBlock(0);
+	for (int32 Index = 0; Index < 24; ++Index)
+	{
+		DesertHill[Index] = 13;
+	}
+	TestFalse(TEXT("protected desert hillside (0x227E) does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(DesertHill, true, AuthoredClimate));
+	TestFalse(TEXT("bare desert hillside below half snow cover does not qualify even unprotected"),
+		AcWinterBreath::IsSnowClimateLandblock(DesertHill, false, AuthoredClimate));
+
+	// Unprotected non-snow biomes and pure open sea do not qualify.
+	TestFalse(TEXT("yellow sand desert does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(10), false, AuthoredClimate));
+	TestFalse(TEXT("volcanic ash does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(25), false, AuthoredClimate));
+	TestFalse(TEXT("obsidian plain does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(6), false, AuthoredClimate));
+	TestFalse(TEXT("barren rock does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(0), false, AuthoredClimate));
+	TestFalse(TEXT("olthoi land does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(30), false, AuthoredClimate));
+	TestFalse(TEXT("open sea does not qualify"),
+		AcWinterBreath::IsSnowClimateLandblock(MakeBlock(20), false, AuthoredClimate));
+
+	// Half-land threshold boundary: 32/64 qualifies, 31/64 does not.
+	TArray<uint8> HalfSnow = MakeBlock(0);
+	for (int32 Index = 0; Index < 32; ++Index)
+	{
+		HalfSnow[Index] = 1;
+	}
+	TestTrue(TEXT("half snowy land meets threshold"),
+		AcWinterBreath::IsSnowClimateLandblock(HalfSnow, false, AuthoredClimate));
+	HalfSnow[31] = 0; // 31/64
+	TestFalse(TEXT("just under half snowy land fails threshold"),
+		AcWinterBreath::IsSnowClimateLandblock(HalfSnow, false, AuthoredClimate));
+
+	// Empty sample list fails closed.
+	TestFalse(TEXT("empty terrain list fails closed"),
+		AcWinterBreath::IsSnowClimateLandblock({}, false, AuthoredClimate));
+
+	// Per-breather emission gate: Winter + outdoor cell + snow-climate landblock.
+	TestTrue(TEXT("outdoor snowy ridge in Winter emits breath"),
+		AcWinterBreath::ShouldEmitBreath(true, 0x78DF001Bu, true));
+	TestFalse(TEXT("non-Winter never emits breath"),
+		AcWinterBreath::ShouldEmitBreath(false, 0x78DF001Bu, true));
+	TestFalse(TEXT("outdoor warm desert in Winter emits no breath"),
+		AcWinterBreath::ShouldEmitBreath(true, 0x227E001Bu, false));
+	TestFalse(TEXT("interior EnvCell in snowy town emits no breath"),
+		AcWinterBreath::ShouldEmitBreath(true, 0x78DF0100u, true));
+	TestFalse(TEXT("deeper interior EnvCell emits no breath"),
+		AcWinterBreath::ShouldEmitBreath(true, 0xA9B40105u, true));
+	TestFalse(TEXT("zero cell id emits no breath"),
+		AcWinterBreath::ShouldEmitBreath(true, 0u, true));
 	return true;
 }
 

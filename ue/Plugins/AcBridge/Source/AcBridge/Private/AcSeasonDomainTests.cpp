@@ -18,6 +18,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
@@ -246,6 +247,16 @@ bool FAcSeasonDomainPublishTest::RunTest(const FString&)
 	TestEqual(TEXT("winter grade is active"), Overlay.GradeStrength, 1.0f);
 	TestTrue(TEXT("winter bounce is cool and stronger by day"), Overlay.AmbientTint.B > Overlay.AmbientTint.R &&
 		Overlay.AmbientScale > Overlay.AmbientScaleNight && Overlay.AmbientScaleNight >= 1.0f);
+	TestTrue(TEXT("winter night sky-light tint lifts green over day to cancel purple night ambient"),
+		Overlay.AmbientTintNight.G > Overlay.AmbientTint.G &&
+		Overlay.AmbientTintNight.B >= Overlay.AmbientTintNight.G &&
+		Overlay.AmbientTintNight.G > Overlay.AmbientTintNight.R);
+	// Representative retail clear-night ambient (sRGB 170, 136, 189 -> purple) becomes neutral moonlit blue (#8395).
+	const FLinearColor RetailNightAmbient(0.402f, 0.246f, 0.509f);
+	const FLinearColor TintedNightAmbient = RetailNightAmbient * Overlay.AmbientTintNight;
+	TestTrue(TEXT("winter night ambient tint balances purple retail night ambient without turning green"),
+		FMath::Abs(TintedNightAmbient.R - TintedNightAmbient.G) < 0.02f &&
+		TintedNightAmbient.B > TintedNightAmbient.G);
 	Grade.Set(TEXT("0"));
 	TestTrue(TEXT("zero strength restores the entire lighting baseline"), Domain->GetLightingOverlay().IsIdentity());
 	Grade.Set(TEXT("1"));
@@ -866,6 +877,32 @@ bool FAcSeasonLightingInteriorScaleTest::RunTest(const FString&)
 		TestTrue(TEXT("halfway night scale is midpoint"),
 			FMath::IsNearlyEqual(Half.AmbientScaleNight, 0.5f * (1.0f + Full.AmbientScaleNight), 1.0e-4f));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonWinterNightGradeNeutralTest,
+	"Mattekar.Seasons.Lighting.WinterNightGradeNeutral",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSeasonWinterNightGradeNeutralTest::RunTest(const FString&)
+{
+	UMaterialInterface* Grade = LoadObject<UMaterialInterface>(nullptr, AcSeasonAssets::WinterGradeMaterial);
+	if (!TestNotNull(TEXT("M_AcWinterGrade loads"), Grade))
+	{
+		return false;
+	}
+	FLinearColor NightCool = FLinearColor::Black;
+	if (!TestTrue(TEXT("M_AcWinterGrade exposes NightCool"),
+		Grade->GetVectorParameterValue(FMaterialParameterInfo(TEXT("NightCool")), NightCool)))
+	{
+		return false;
+	}
+	// NightCool stays neutral (1, 1, 1) so the post-process grade does not shift unlit snowflakes, moonlight or
+	// town lamps green (#8395). Purple night ambient cancellation belongs on the SkyLight tint instead.
+	TestTrue(TEXT("NightCool is neutral white (1, 1, 1)"),
+		FMath::IsNearlyEqual(NightCool.R, 1.0f, 1.0e-4f) &&
+		FMath::IsNearlyEqual(NightCool.G, 1.0f, 1.0e-4f) &&
+		FMath::IsNearlyEqual(NightCool.B, 1.0f, 1.0e-4f));
 	return true;
 }
 

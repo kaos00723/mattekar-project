@@ -93,6 +93,22 @@ void FAcRetailWindow::SetTableText(uint32 ElementId, uint32 TableId, uint32 Stri
 
 void FAcRetailWindow::SetTextDocument(uint32 ElementId, const TArray<FString>& Lines)
 {
+	// The same document again (a page presented each frame of a slider drag) leaves the log as it is.
+	if (const TArray<TArray<FAcOriginalViewTextRun>>* Shown = Logs.Find(ElementId); Shown && Shown->Num() == Lines.Num())
+	{
+		bool bSame = true;
+		for (int32 Index = 0; bSame && Index < Lines.Num(); ++Index)
+		{
+			const TArray<FAcOriginalViewTextRun>& Runs = (*Shown)[Index];
+			// A plain run only: a tag or a click payload on the shown one would otherwise stay live.
+			bSame = Runs.Num() == 1 && Runs[0].Text == Lines[Index] && Runs[0].Color == FAcOriginalViewTextRun{}.Color &&
+				!Runs[0].bTag && Runs[0].PluginTag.Text.IsEmpty() && !Runs[0].PluginTag.PluginId.IsSet();
+		}
+		if (bSame)
+		{
+			return;
+		}
+	}
 	const int32 Scroll = bBuilt ? Panel.GetItemListScroll(ElementId) : 0;
 	ClearLog(ElementId);
 	for (const FString& Line : Lines)

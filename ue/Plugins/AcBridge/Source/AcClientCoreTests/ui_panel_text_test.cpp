@@ -222,6 +222,67 @@ static void ScrollsOptionsPagesIndependently()
 	assert(Panel.GetItemListScroll(10) == 0);
 }
 
+// #8377: a text box's bar is the nearest element of its id (UIElement::FindRelative), here in a frame beside the box,
+// not the first bar of that id in the window (another page's, earlier in the tree). Retail's UpdateScrollbarSize then
+// places it: the up arrow at its top, the down arrow at its bottom, the thumb between them.
+static void FindsTheNearestBarOfItsId()
+{
+	FResources Data;
+	MakeLogFont(Data);
+	const FUiPanelResources Resources = Data.Get();
+	FUiLayoutElement Bar = MakeElement(99, 0x0B, 0, 0, 4, 24);
+	Bar.BaseState.Properties = {Word(0x77, 21), Word(0x78, 22)};
+	// As a template draws them: the down arrow on top, the up arrow at the bottom, the thumb over the top one.
+	Bar.Children = {MakeElement(21, 1, 0, 20, 4, 4), MakeElement(22, 1, 0, 0, 4, 4), MakeElement(1, 1, 0, 0, 4, 4)};
+	FUiLayoutElement Frame = MakeElement(50, 3, 10, 0, 4, 24);
+	Frame.Children = {Bar};
+	const auto Page = [&](uint32_t PageId, uint32_t LogId)
+	{
+		FUiLayoutElement Log = MakeElement(LogId, 0x0C, 0, 0, 10, 8);
+		Log.BaseState.Properties = {Word(0x72, 99)};
+		FUiLayoutElement Result = MakeElement(PageId, 3, 0, 0, 16, 24);
+		Result.Children = {Log, Frame};
+		return Result;
+	};
+	FUiLayoutElement Root = MakeElement(1, 3, 0, 0, 16, 24);
+	Root.Children = {Page(2, 40), Page(3, 41)};
+
+	FUiPanel Panel;
+	assert(Panel.Build(Root, 16, 24, 16, 24));
+	bool bPinned = false;
+	assert(Panel.AppendLogLine(41, {{u"AA AA AA AA AA AA", White, false}}, Resources, bPinned));
+	const AcCore::FUiPanelInspection Inspection = Panel.InspectElements();
+	const auto Find = [&](size_t Parent, uint32_t Id)
+	{
+		for (size_t Index = 0; Index < Inspection.Elements.size(); ++Index)
+		{
+			if (Inspection.Elements[Index].Parent == Parent && Inspection.Elements[Index].Id == Id)
+			{
+				return Index;
+			}
+		}
+		return static_cast<size_t>(-1);
+	};
+	const auto BarOf = [&](uint32_t PageId)
+	{
+		return Find(Find(Find(Find(static_cast<size_t>(-1), 1), PageId), 50), 99);
+	};
+	const auto& Elements = Inspection.Elements;
+	// Each page's bar is laid out as the window is built (UIElement_Scrollable::PostInit), page 2's for its empty log.
+	for (const uint32_t PageId : {2u, 3u})
+	{
+		const size_t Laid = BarOf(PageId);
+		assert(Laid < Elements.size());
+		const FUiRect& Up = Elements[Find(Laid, 21)].Box;
+		const FUiRect& Down = Elements[Find(Laid, 22)].Box;
+		const FUiRect& Thumb = Elements[Find(Laid, 1)].Box;
+		assert(Up.Top == Elements[Laid].Box.Top && Down.Bottom == Elements[Laid].Box.Bottom);
+		assert(Thumb.Top >= Up.Bottom && Thumb.Bottom <= Down.Top);
+		// Page 3's log follows its last line, so its own bar's thumb is at the track's end; page 2's has not moved.
+		assert(PageId == 3u ? Thumb.Bottom == Down.Top : Thumb.Top == Up.Bottom);
+	}
+}
+
 static void KeepsChatLogsLikeRetail()
 {
 	FResources Data;
@@ -419,10 +480,134 @@ static void MovesAWrappedTextCaretByLines()
 	assert(!Panel.MoveWrappedTextCaret(9, 0, 1));
 }
 
+// #8367: retail's one-line flag (property 0x20, UIElement_Text::SetOneLine) lays text out as one line. A wrapped text
+// breaks neither at the width nor after a line feed; a label truncates its whole text on line 0 with the trailer, and
+// its truncation tooltip compares the whole width with the element's. Without the flag the same text wraps.
+static void KeepsOneLineTextOnOneLine()
+{
+	FResources Data;
+	MakeLogFont(Data);
+	const FUiPanelResources Resources = Data.Get();
+	FUiLayoutProperty Trailer;
+	Trailer.Name = 0xC7;
+	Trailer.Type = EUiPropertyType::String;
+	Trailer.InlineText = u"A";
+	for (const bool bOneLine : {false, true})
+	{
+		// An 8 x 8 label: four A's to a line, two lines high.
+		FUiLayoutElement Label = MakeElement(1, 0x0C, 0, 0, 8, 8);
+		Label.BaseState.Properties = {Trailer, Word(0xD0, 1)};
+		if (bOneLine)
+		{
+			Label.BaseState.Properties.push_back(Word(0x20, 1));
+		}
+		FUiPanel Panel;
+		assert(Panel.Build(Label, 8, 8, 8, 8));
+		assert(Panel.SetText(1, u"AAA\nAAA"));
+		FUiCanvas Target = Canvas(8, 8);
+		Panel.Draw(Target, 0, 0, Resources);
+		// One line: twelve pixels cut to "AAA" and the trailer, nothing on the second line. Two lines: each fits.
+		assert(At(Target, 6, 0) == (bOneLine ? White : 0u));
+		assert(At(Target, 0, 4) == (bOneLine ? 0u : White));
+		Panel.MovePointer(1, 1);
+		AcCore::FUiTooltip Tooltip;
+		assert(Panel.FindPointerTooltip(Resources, Tooltip) == bOneLine);
+
+		FUiPanel Wrapped;
+		assert(Wrapped.Build(Label, 8, 8, 8, 8));
+		assert(Wrapped.SetWrappedText(1, u"AAAAAA", Resources));
+		assert(Wrapped.GetTextScrollHeight(1) == (bOneLine ? 4 : 8));
+		assert(Wrapped.SetWrappedText(1, u"A\nA", Resources));
+		assert(Wrapped.GetTextScrollHeight(1) == (bOneLine ? 4 : 8));
+
+		// A final line feed still ends with an empty line, so a bottom-justified "A\n" sits a line above the bottom;
+		// an interior one does not, so "A\nA" stays one line at the bottom.
+		FUiLayoutElement Bottom = MakeElement(1, 0x0C, 0, 0, 8, 8);
+		Bottom.BaseState.Properties = {Word(0x15, 5)};
+		if (bOneLine)
+		{
+			Bottom.BaseState.Properties.push_back(Word(0x20, 1));
+		}
+		FUiPanel Final;
+		assert(Final.Build(Bottom, 8, 8, 8, 8));
+		assert(Final.SetText(1, u"A\n"));
+		FUiCanvas FinalTarget = Canvas(8, 8);
+		Final.Draw(FinalTarget, 0, 0, Resources);
+		assert(At(FinalTarget, 0, 0) == White);
+		assert(At(FinalTarget, 0, 4) == 0u);
+		assert(Final.SetText(1, u"A\nA"));
+		FUiCanvas InteriorTarget = Canvas(8, 8);
+		Final.Draw(InteriorTarget, 0, 0, Resources);
+		assert(At(InteriorTarget, 0, 0) == (bOneLine ? 0u : White));
+		assert(At(InteriorTarget, 0, 4) == White);
+	}
+}
+
+// #8387: a label without the one-line flag wraps at its width as retail's GlyphList::Recalculate does, and with a
+// trailer truncates only when its lines are taller than it, on the last line that fits whole.
+static void WrapsLabelsWiderThanTheirBox()
+{
+	FResources Data;
+	MakeLogFont(Data);
+	const FUiPanelResources Resources = Data.Get();
+	FUiLayoutProperty Trailer;
+	Trailer.Name = 0xC7;
+	Trailer.Type = EUiPropertyType::String;
+	Trailer.InlineText = u"A";
+	for (const bool bOneLine : {false, true})
+	{
+		// An 8 x 8 label: four A's to a line, two lines high.
+		FUiLayoutElement Plain = MakeElement(1, 0x0C, 0, 0, 8, 8);
+		FUiLayoutElement Truncating = MakeElement(1, 0x0C, 0, 0, 8, 8);
+		Truncating.BaseState.Properties = {Trailer, Word(0xD0, 1)};
+		if (bOneLine)
+		{
+			Plain.BaseState.Properties.push_back(Word(0x20, 1));
+			Truncating.BaseState.Properties.push_back(Word(0x20, 1));
+		}
+
+		// "AAA AAA" is fourteen pixels: it wraps after the space, or stays one line cut by the box.
+		FUiPanel Wrapping;
+		assert(Wrapping.Build(Plain, 8, 8, 8, 8));
+		assert(Wrapping.SetText(1, u"AAA AAA"));
+		FUiCanvas WrappingTarget = Canvas(8, 8);
+		Wrapping.Draw(WrappingTarget, 0, 0, Resources);
+		assert(At(WrappingTarget, 0, 0) == White);
+		assert(At(WrappingTarget, 0, 4) == (bOneLine ? 0u : White));
+
+		// Three wrapped lines in two lines' height: the second keeps "AA" and takes the trailer, the third is not
+		// drawn, and the label gives its tooltip. One-line, the first line keeps "AA " and takes the trailer.
+		FUiPanel Truncated;
+		assert(Truncated.Build(Truncating, 8, 8, 8, 8));
+		assert(Truncated.SetText(1, u"AA AA AA"));
+		FUiCanvas TruncatedTarget = Canvas(8, 8);
+		Truncated.Draw(TruncatedTarget, 0, 0, Resources);
+		assert(At(TruncatedTarget, 4, 4) == (bOneLine ? 0u : White));
+		assert(At(TruncatedTarget, 6, 0) == (bOneLine ? White : 0u));
+		Truncated.MovePointer(1, 1);
+		AcCore::FUiTooltip Tooltip;
+		assert(Truncated.FindPointerTooltip(Resources, Tooltip));
+
+		// Two wrapped lines fit: no trailer and no tooltip. One-line, ten pixels do not.
+		FUiPanel Fitting;
+		assert(Fitting.Build(Truncating, 8, 8, 8, 8));
+		assert(Fitting.SetText(1, u"AA AA"));
+		FUiCanvas FittingTarget = Canvas(8, 8);
+		Fitting.Draw(FittingTarget, 0, 0, Resources);
+		assert(At(FittingTarget, 4, 4) == 0u);
+		assert(At(FittingTarget, 0, 4) == (bOneLine ? 0u : White));
+		Fitting.MovePointer(1, 1);
+		assert(Fitting.FindPointerTooltip(Resources, Tooltip) == bOneLine);
+	}
+}
+
 int main()
 {
+	WrapsLabelsWiderThanTheirBox();
+	KeepsOneLineTextOnOneLine();
 	FitsAndUpdatesLayoutListLabels();
 	ScrollsOptionsPagesIndependently();
+	FindsTheNearestBarOfItsId();
 	KeepsChatLogsLikeRetail();
 	CompositesChatLogOverItsWindowChrome();
 	FitsTooltipToText();

@@ -169,6 +169,43 @@ static void CheckPyrealVendorCurrency()
 	assert(CheckVendorOrder(World, Order, Price, false) == AcCore::EVendorRefusal::InsufficientCurrency);
 }
 
+// #8362: an ACE shop row authored with a stack size of 0 arrives as amount 0, and ACE sells it without limit. Native
+// read it as a supply of none: the buy was refused and Original View listed nothing.
+static void CheckZeroAmountStockIsUnlimited()
+{
+	constexpr uint32_t Player = 0x50001234;
+	constexpr uint32_t Vendor = 0x70001234;
+	constexpr uint32_t Tokens = 0x80000001;
+	constexpr uint32_t Stock = 0x80000002;
+	constexpr uint32_t TokenClass = 12345;
+	constexpr uint32_t Price = 2;
+	AcCore::FShadowState World;
+	ApplyMessage(World, {0xF7B0, Player, 1, 0x13, 0, 1, 0, Player, 0, 0, 0, 0, 0});
+	ApplyMessage(World, {0xF745, Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 4});
+	ApplyMessage(World, {0xF745, Vendor, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0});
+	ApplyMessage(World, {0xF745, Tokens, 0x11, 0, 0, 0, 0, 0, 0, 0, 0x3008, 0, TokenClass, 1, 0, 10, (10u << 16) | 10});
+	ApplyMessage(World, {0xF7B0, Player, 2, 0x22, Tokens, Player, 0, 0});
+	ApplyMessage(World, {0xF7B0, Player, 3, 0x62, Vendor, 1, 0, 25000, 1, 0x3F800000, 0x3F800000, TokenClass, 10, 0, 1,
+		0xFF000000, Stock, 8, 0, 308, 1, 0, Price});
+	assert(World.GetVendor() && World.GetVendor()->Items.size() == 1);
+	assert(AcCore::IsUnlimitedVendorStock(World.GetVendor()->Items[0]));
+
+	AcCore::FVendorOrder Order;
+	Order.VendorId = Vendor;
+	Order.CurrencyDataId = TokenClass;
+	Order.Items.emplace_back().ItemId = Stock;
+	Order.Items.back().Amount = 3;
+	assert(CheckVendorOrder(World, Order, 3 * Price, false) == AcCore::EVendorRefusal::None);
+	Order.Items.back().Amount = 6;
+	assert(CheckVendorOrder(World, Order, 6 * Price, false) == AcCore::EVendorRefusal::InsufficientCurrency);
+
+	AcCore::FItemProfile Finite;
+	Finite.Amount = 1;
+	assert(!AcCore::IsUnlimitedVendorStock(Finite));
+	Finite.Amount = -1;
+	assert(AcCore::IsUnlimitedVendorStock(Finite));
+}
+
 static void CheckWieldedVendorSale()
 {
 	constexpr uint32_t Player = 0x50001234;
@@ -318,6 +355,7 @@ int main()
 	CheckTradeOffer();
 	CheckLiveVendorCurrency();
 	CheckPyrealVendorCurrency();
+	CheckZeroAmountStockIsUnlimited();
 	CheckWieldedVendorSale();
 	AcCore::FVendorInfo Vendor;
 	Vendor.VendorId = 10021;

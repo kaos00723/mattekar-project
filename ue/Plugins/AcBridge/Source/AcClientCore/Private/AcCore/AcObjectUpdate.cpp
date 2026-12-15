@@ -326,6 +326,8 @@ namespace AcCore
 		if (State.bParented || !State.bCellResolved || (State.PhysicsFlags & SkipObjectUpdate))
 		{
 			State.bActive = false;
+			Result.Gate = State.bParented ? EMotionStepGate::Parented
+				: (!State.bCellResolved ? EMotionStepGate::CellUnresolved : EMotionStepGate::Frozen);
 			return Result;
 		}
 		if (Input.Player)
@@ -345,6 +347,7 @@ namespace AcCore
 		if (!std::isfinite(Remaining) || Remaining < ObjectFrame::Epsilon || Remaining > 2.0)
 		{
 			State.UpdateTime = Now;
+			Result.Gate = EMotionStepGate::TimeGap;
 			return Result;
 		}
 		const auto AdvanceStep = [&](double Step)
@@ -352,9 +355,11 @@ namespace AcCore
 			State.UpdateTime += Step;
 			if (!State.bActive)
 			{
+				Result.Gate = EMotionStepGate::Inactive;
 				return;
 			}
 			++Result.Substeps;
+			Result.Gate = (State.PhysicsFlags & DisableMotionIntegration) ? EMotionStepGate::Hidden : EMotionStepGate::Stepped;
 			const float Seconds = static_cast<float>(Step);
 			FDatFrame Local = ObjectFrame::Identity;
 			if (Input.Motion && (State.PhysicsFlags & DisableMotionIntegration) == 0)

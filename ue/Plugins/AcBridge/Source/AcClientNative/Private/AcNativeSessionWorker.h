@@ -28,6 +28,7 @@
 #include "AcCore/AcSelectionCycle.h"
 #include "AcNativeServerDialogSnapshot.h"
 #include "AcNativeHiddenWatch.h"
+#include "AcNativeMotionStallWatch.h"
 #include "AcNativeSessionTypes.h"
 #include "AcNativeStartupDiagnostics.h"
 #include "AcNativeTeleportHold.h"
@@ -807,6 +808,7 @@ private:
 	AcCore::FPlayerMovement PlayerMovement{true}; // Transport thread, including its resident physics data.
 	FAcNativeTeleportHold TeleportHold; // UpdateMutex
 	FAcNativeHiddenWatch HiddenWatch; // UpdateMutex
+	FAcNativeMotionStallWatch MotionStallWatch; // UpdateMutex
 	AcCore::FRemoteMovement RemoteMovement;
 	struct FQueuedSmartBoxMessage
 	{

@@ -15,7 +15,7 @@ namespace
 	// ACMB v2 carries a per-binding policy word at offset 52 (v1 kept those bytes reserved-zero).
 	// Bit 0 is retired: it kept fractional-border additive art on a plain linear sum (#1226), which
 	// hid dim additive art over lit scenes (#4097). Local sets written before then may still carry
-	// it, so it is accepted and ignored; every additive binding takes the gamma-space add. Bytes
+	// it, so it is accepted and ignored; every additive binding takes retail's add. Bytes
 	// 56..63 stay reserved (zero). See datpipe RuntimeMaterialBindingCodec.cs.
 	constexpr int32 AcmbPolicyFlagsOffset = 52;
 	constexpr uint32 AcmbRetiredLinearAdditivePolicy = 0x1;
@@ -89,7 +89,7 @@ namespace
 		return EAcRuntimeMaterialBlendMode::Opaque;
 	}
 
-	const TCHAR* AcmbMasterPath(EAcRuntimeMaterialBlendMode BlendMode)
+	const TCHAR* AcmbMasterPath(EAcRuntimeMaterialBlendMode BlendMode, float EmissiveScale)
 	{
 		switch (BlendMode)
 		{
@@ -100,7 +100,13 @@ namespace
 		case EAcRuntimeMaterialBlendMode::Translucent:
 			return TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentTranslucent.M_RuntimeContentTranslucent");
 		case EAcRuntimeMaterialBlendMode::Additive:
-			return TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentAdditive.M_RuntimeContentAdditive");
+			// Retail draws texel * min(1, light + luminosity). At full luminosity no light shows, and the
+			// add is composed after the tone curve as retail's display-space add (#8361). Below it (the
+			// spire crown beam is luminosity 0) the light share needs the scene's lighting, exposure and
+			// tone curve, so the Lit twin draws in the pre-tonemap pass.
+			return EmissiveScale >= 1.0f
+				? TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentAdditive.M_RuntimeContentAdditive")
+				: TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentAdditiveLit.M_RuntimeContentAdditiveLit");
 		default:
 			return nullptr;
 		}
@@ -296,7 +302,12 @@ bool FAcRuntimeMaterialBinding::CreateTransientWithTexture(
 		return AcmbFail(OutError, TEXT("runtime material texture object disagrees with binding"));
 	}
 	Out.Texture = Texture;
-	const TCHAR* MasterPath = AcmbMasterPath(Data.BlendMode);
+	float EmissiveScale = FMath::Clamp(Data.Luminosity, 0.0f, 16.0f);
+	if ((Data.SurfaceType & AcmbLuminous) != 0 && EmissiveScale == 0.0f)
+	{
+		EmissiveScale = 1.0f;
+	}
+	const TCHAR* MasterPath = AcmbMasterPath(Data.BlendMode, EmissiveScale);
 	UMaterialInterface* Master = MasterPath == nullptr
 		? nullptr : LoadObject<UMaterialInterface>(nullptr, MasterPath);
 	if (Master == nullptr)
@@ -318,15 +329,6 @@ bool FAcRuntimeMaterialBinding::CreateTransientWithTexture(
 		? FLinearColor::White : FLinearColor::FromSRGBColor(SourceColor);
 	const float DiffuseScale = (Data.SurfaceType & AcmbDiffuse) != 0
 		? FMath::Clamp(Data.Diffuse, 0.0f, 1.0f) : 1.0f;
-	float EmissiveScale = FMath::Clamp(Data.Luminosity, 0.0f, 16.0f);
-	if ((Data.SurfaceType & AcmbLuminous) != 0 && EmissiveScale == 0.0f)
-	{
-		EmissiveScale = 1.0f;
-	}
-	if (Data.BlendMode == EAcRuntimeMaterialBlendMode::Additive && EmissiveScale == 0.0f)
-	{
-		EmissiveScale = 1.0f;
-	}
 	Out.Material->SetVectorParameterValue(TEXT("BaseColorFactor"), BaseColorFactor);
 	Out.Material->SetScalarParameterValue(TEXT("BaseAlphaFactor"), BaseColorFactor.A);
 	Out.Material->SetScalarParameterValue(TEXT("HasTexture"), bTextured ? 1.0f : 0.0f);

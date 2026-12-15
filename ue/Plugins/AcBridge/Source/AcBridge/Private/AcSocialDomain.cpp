@@ -1,5 +1,6 @@
 #include "AcSocialDomain.h"
 
+#include "AcEntryWidgetBuilds.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeReader.h"
 #include "AcBridgeInputWriter.h"
@@ -346,7 +347,10 @@ void UAcSocialDomain::TickDomain(
 	}
 	if (Ctx.bInWorld)
 	{
-		EnsureSocialWidget();
+		if (AcEntryWidgetBuilds::MayBuild(SocialWidget == nullptr))
+		{
+			EnsureSocialWidget();
+		}
 		EnsureFellowshipHud();
 		HandleToggleKey();
 	}

@@ -89,7 +89,7 @@ bool FAcNativeSessionWorker::CanSetVendorBuyLineLocked(uint32 ItemId, int64 Quan
 	const AcCore::FItemProfile* Stock = FindVendorStock(*WorldState.GetVendor(), ItemId);
 	constexpr int64 MaximumBuyLineQuantity = 5000; // Stock vendor-list cap.
 	return Stock && Quantity > 0 && Quantity <= MaximumBuyLineQuantity &&
-		(Stock->Amount < 0 || Quantity <= Stock->Amount);
+		(AcCore::IsUnlimitedVendorStock(*Stock) || Quantity <= Stock->Amount);
 }
 
 bool FAcNativeSessionWorker::SetVendorBuyLineLocked(uint32 ItemId, int64 Quantity)

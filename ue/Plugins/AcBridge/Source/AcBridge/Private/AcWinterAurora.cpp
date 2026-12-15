@@ -97,7 +97,7 @@ FAcWinterAurora FAcWinterAurora::Resolve(const FAcFrameContextV2& Context, const
 		Weather->GetCloudCoverage(), FMath::Max(Weather->GetPrecipitationIntensity(), Weather->GetSnowfallRate()),
 		static_cast<float>(Weather->GetSurfaceWind().Size()));
 	const float Strength = Visibility > 0.0f ? ResolveAuroraNight(Context) : 0.0f;
-	return { Winter * Visibility * Strength, 1.0f + FMath::Max(0.0f, Strength - 1.0f) };
+	return { Winter * Visibility * Strength, Strength };
 }
 
 static UProceduralMeshComponent* CreateAuroraCurtain(UWorld& World)
@@ -114,39 +114,49 @@ static UProceduralMeshComponent* CreateAuroraCurtain(UWorld& World)
 	Mesh->SetCastShadow(false);
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Mesh->bReceivesDecals = false;
-	Mesh->SetTranslucentSortPriority(-1);
+	Mesh->SetTranslucentSortPriority(AcSkySort::Aurora);
 
-	// Two overlapping lengths of curtain on a cylinder facing AC north (UE -Y).
-	// Fade both ends of each length. Doubling a single strip back on itself
-	// would leave a hard vertical seam where it turns edge-on.
+	// Hang the sheets above a common plane. Pulling a fold closer raises its hem
+	// and fans its rays out across the sky. Separate tapered ends at the returns
+	// avoid an edge-on seam, while all three sheets share one additive draw.
 	TArray<FVector> Positions;
 	TArray<FVector2D> Coordinates;
+	TArray<FVector2D> Layers;
 	TArray<int32> Triangles;
-	constexpr int32 Segments = 96;
-	for (const bool bReturn : { false, true })
+	constexpr int32 Segments = 144;
+	const auto AddSheet = [&](int32 Layer, float StartAngle, float EndAngle, float Radius,
+		float Bend, float Curl, float Phase)
 	{
 		for (int32 Index = 0; Index <= Segments; ++Index)
 		{
 			const float Along = static_cast<float>(Index) / Segments;
-			const float Angle = bReturn ? 0.08f + 0.62f * Along : -0.72f + 1.07f * Along;
-			const float Crest = FMath::Exp(-FMath::Square((Angle - 0.19f) / 0.145f));
-			const float Hem = bReturn ? 0.122f + 0.031f * FMath::Sin(Along * 7.0f - 1.7f)
-				: 0.124f + 0.035f * FMath::Sin(Angle * 6.5f + 0.4f) + 0.055f * Crest;
-			const FVector Base(FMath::Sin(Angle), -FMath::Cos(Angle), Hem);
+			const float Angle = FMath::Lerp(StartAngle, EndAngle, Along);
+			const float PhaseAngle = Angle * 5.0f + Phase;
+			const float Fold = FMath::Sin(PhaseAngle + 0.65f * FMath::Sin(PhaseAngle * 1.7f));
+			const float Crest = FMath::Exp(-FMath::Square((Angle - Curl) / 0.23f));
+			const float Depth = Radius * (1.0f + Bend * Fold - 0.41f * Crest);
+			// Sweep the leading edge into the bend, easing out on the far side.
+			const float Azimuth = Angle + (Layer == 1 ? -0.14f : 0.12f) * Crest;
+			const FVector Direction(FMath::Sin(Azimuth), -FMath::Cos(Azimuth), 0.0);
 			const int32 Start = Positions.Num();
-			for (const float Vertical : { -0.16f, 1.0f })
+			for (const float Vertical : { 0.0f, 1.0f })
 			{
-				Positions.Add(Base + FVector::UpVector * (Vertical * (0.18f + 0.085f * Crest)));
+				Positions.Add(Depth * Direction + FVector::UpVector * (0.15f + Vertical * 0.49f));
 				Coordinates.Emplace(Along, Vertical);
+				Layers.Emplace(Layer, Depth);
 			}
 			if (Index > 0)
 			{
 				Triangles.Append({ Start - 2, Start - 1, Start, Start, Start - 1, Start + 1 });
 			}
 		}
-	}
+	};
+	// Azimuth in radians from AC north (UE -Y), distance in sky radii.
+	AddSheet(0, -1.24f, 1.18f, 1.25f, 0.23f, 0.12f, 3.45f);
+	AddSheet(1, -1.11f, 0.23f, 0.77f, 0.27f, -0.32f, -1.26f);
+	AddSheet(2, -0.22f, 1.47f, 0.51f, 0.29f, 0.56f, 2.25f);
 	Mesh->CreateMeshSection_LinearColor(0, Positions, Triangles, TArray<FVector>(), Coordinates,
-		TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
+		Layers, TArray<FVector2D>(), TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 	Mesh->RegisterComponent();
 	return Mesh;
 }
@@ -186,10 +196,13 @@ void UAcSkyStars::UpdateAurora(UWorld& World, const FVector& CameraLocation, flo
 	}
 	const float Distance = FMath::Max(1.0f, AcLightingMoon::CVarMoonSkyDistance.GetValueOnGameThread());
 	AuroraMaterial->SetScalarParameterValue(TEXT("Brightness"), Brightness);
+	AuroraMaterial->SetScalarParameterValue(TEXT("Strength"), Aurora.Strength);
 	AuroraMaterial->SetScalarParameterValue(TEXT("Drift"), AuroraSeconds);
 	AuroraMaterial->SetScalarParameterValue(TEXT("SkyDistance"), Distance);
+	// Only rare strong nights lift the near folds overhead.
+	const float Height = FMath::Lerp(0.65f, 1.35f, FMath::SmoothStep(1.0f, 1.35f, Aurora.Strength));
 	AuroraCurtain->SetWorldTransform(FTransform(FQuat::Identity, CameraLocation,
-		FVector(Distance, Distance, Distance * Aurora.Height)));
+		FVector(Distance, Distance, Distance * Height)));
 	AuroraCurtain->SetVisibility(true);
 }
 

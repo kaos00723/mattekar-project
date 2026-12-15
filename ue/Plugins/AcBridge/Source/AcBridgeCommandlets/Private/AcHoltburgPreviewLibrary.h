@@ -89,6 +89,11 @@ public:
 	static class UStaticMesh* BuildAppleBlossom(const TArray<FAcPreviewMeshLod>& Levels,
 		const TArray<FAcBlossomShoot>& Shoots, class UMaterialInterface* Material);
 
+	/** A fitting with per-vertex local suspension points (cm) in UV1.xy and UV2.x, and phase in UV2.y. */
+	UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Import")
+	static class UStaticMesh* CreateSuspendedMesh(const FAcPreviewMeshLod& Level,
+		class UMaterialInterface* Material, const FString& AssetPath);
+
     UFUNCTION(BlueprintCallable, Category = "Mattekar|Art Import")
     static class UMaterial* PromoteHoltburgMaterial(class UMaterial* Source, const FString& AssetPath);
 

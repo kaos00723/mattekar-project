@@ -45,7 +45,6 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 		UAcParticlePrimitive* Particle = NewObject<UAcParticlePrimitive>(Actor);
 		Actor->AddInstanceComponent(Particle);
 		Particle->SetCustomPrimitiveDataFloat(UAcParticlePrimitive::OpacityDataIndex, 0.4f);
-		Particle->SetCustomPrimitiveDataFloat(UAcParticlePrimitive::StackDepthDataIndex, 3.0f);
 		Particles.Add(Particle);
 		UStaticMeshComponent* Glow = AcGlowSphere::Create(*Actor, *Mesh);
 		if (!TestNotNull(TEXT("glow sphere"), Glow)) { return false; }
@@ -76,7 +75,7 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 			}
 			TestTrue(TEXT("room geometry responds to each ambient change"),
 				Setting > 0.0f ? Data[1] > PreviousGeometryAmbient : Data[1] == 0.0f);
-			TestTrue(TEXT("ambient refresh preserves particle emission, opacity and overlap"),
+			TestTrue(TEXT("ambient refresh preserves particle emission and opacity"),
 				Particles[Index]->GetCustomPrimitiveData().Data == ParticleData);
 			TestTrue(TEXT("ambient refresh preserves a glow sphere's colour and shape"),
 				Glows[Index]->GetCustomPrimitiveData().Data == GlowData);

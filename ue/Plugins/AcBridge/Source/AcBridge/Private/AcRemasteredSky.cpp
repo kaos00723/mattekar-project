@@ -14,6 +14,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Async/Async.h"
 #include "Misc/FileHelper.h"
 #include "ProceduralMeshComponent.h"
 
@@ -60,46 +61,70 @@ namespace AcRemasteredSkyPrivate
 	FVector AcToUe(double East, double North, double Up) { return FVector(East, -North, Up); }
 }
 
+const TArray<UAcRemasteredSky::FAcAuthoredStar>& UAcRemasteredSky::Catalogue()
+{
+	// A function-local static is initialised once, and a caller that arrives during the parse waits for it. Once per
+	// process: a catalogue imported while the editor runs is picked up after a restart.
+	static const TArray<FAcAuthoredStar> Parsed = []()
+	{
+		using namespace AcRemasteredSkyPrivate;
+		TArray<FAcAuthoredStar> Read;
+		const FString Path = AcUtil::AcAuthoredManifestPath(StarCatalogueName);
+		FString Text;
+		if (!FFileHelper::LoadFileToString(Text, *Path))
+		{
+			return Read;
+		}
+		TSharedPtr<FJsonObject> Root;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
+		const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid() ||
+			Root->GetStringField(TEXT("schema")) != TEXT("mattekar.remastered-sky-stars.v1") ||
+			!Root->TryGetArrayField(TEXT("stars"), Rows) || !Rows)
+		{
+			UE_LOG(LogAcLighting, Warning, TEXT("AC remastered sky: '%s' is not a star catalogue"), *Path);
+			return Read;
+		}
+		Read.Reset(Rows->Num());
+		for (const TSharedPtr<FJsonValue>& Row : *Rows)
+		{
+			const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+			if (!Row.IsValid() || !Row->TryGetArray(Values) || !Values || Values->Num() != 8)
+			{
+				continue;
+			}
+			auto Number = [Values](int32 Index) { return (*Values)[Index]->AsNumber(); };
+			FAcAuthoredStar Star;
+			Star.Direction = AcToUe(Number(0), Number(1), Number(2)).GetSafeNormal();
+			Star.Flux = static_cast<float>(Number(3));
+			Star.Color = FLinearColor(static_cast<float>(Number(4)), static_cast<float>(Number(5)),
+				static_cast<float>(Number(6)));
+			Star.Seed = static_cast<float>(Number(7));
+			if (!Star.Direction.IsZero() && Star.Flux > 0.0f)
+			{
+				Read.Add(Star);
+			}
+		}
+		UE_LOG(LogAcLighting, Log, TEXT("AC remastered sky: %d authored stars from %s"), Read.Num(), *Path);
+		return Read;
+	}();
+	return Parsed;
+}
+
+TFuture<void> UAcRemasteredSky::PrewarmCatalogue()
+{
+	static bool bStarted = false;
+	if (bStarted)
+	{
+		return TFuture<void>();
+	}
+	bStarted = true;
+	return Async(EAsyncExecution::ThreadPool, []() { Catalogue(); });
+}
+
 bool UAcRemasteredSky::LoadCatalogue()
 {
-	using namespace AcRemasteredSkyPrivate;
-	const FString Path = AcUtil::AcAuthoredManifestPath(StarCatalogueName);
-	FString Text;
-	if (!FFileHelper::LoadFileToString(Text, *Path))
-	{
-		return false;
-	}
-	TSharedPtr<FJsonObject> Root;
-	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
-	const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
-	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid() ||
-		Root->GetStringField(TEXT("schema")) != TEXT("mattekar.remastered-sky-stars.v1") ||
-		!Root->TryGetArrayField(TEXT("stars"), Rows) || !Rows)
-	{
-		UE_LOG(LogAcLighting, Warning, TEXT("AC remastered sky: '%s' is not a star catalogue"), *Path);
-		return false;
-	}
-	Stars.Reset(Rows->Num());
-	for (const TSharedPtr<FJsonValue>& Row : *Rows)
-	{
-		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
-		if (!Row.IsValid() || !Row->TryGetArray(Values) || !Values || Values->Num() != 8)
-		{
-			continue;
-		}
-		auto Number = [Values](int32 Index) { return (*Values)[Index]->AsNumber(); };
-		FAcAuthoredStar Star;
-		Star.Direction = AcToUe(Number(0), Number(1), Number(2)).GetSafeNormal();
-		Star.Flux = static_cast<float>(Number(3));
-		Star.Color = FLinearColor(static_cast<float>(Number(4)), static_cast<float>(Number(5)),
-			static_cast<float>(Number(6)));
-		Star.Seed = static_cast<float>(Number(7));
-		if (!Star.Direction.IsZero() && Star.Flux > 0.0f)
-		{
-			Stars.Add(Star);
-		}
-	}
-	UE_LOG(LogAcLighting, Log, TEXT("AC remastered sky: %d authored stars from %s"), Stars.Num(), *Path);
+	Stars = Catalogue();
 	return Stars.Num() > 0;
 }
 
@@ -148,7 +173,7 @@ bool UAcRemasteredSky::EnsureRig(UWorld& World)
 		Mesh->bReceivesDecals = false;
 		Mesh->bUseAsyncCooking = false;
 		// Drawn before the moon discs, like the retail layer (the bounds centre is the viewer).
-		Mesh->SetTranslucentSortPriority(-1);
+		Mesh->SetTranslucentSortPriority(AcSkySort::Stars);
 		Mesh->AttachToComponent(Root, FAttachmentTransformRules::KeepWorldTransform);
 		Mesh->RegisterComponent();
 		Mesh->SetVisibility(false);

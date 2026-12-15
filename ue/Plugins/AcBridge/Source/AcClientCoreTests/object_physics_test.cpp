@@ -358,6 +358,38 @@ static void CheckCollisionPush(const FSphereTransitionWorld& OpenWorld, const FO
 	assert(Pushed.CollisionObjectId == Drudge.ObjectId);
 }
 
+// #8100: each update names the gate it met, so a player whose motion stops can say why.
+static void CheckStepGates(const FSphereTransitionWorld& World)
+{
+	using AcCore::EMotionStepGate;
+	const auto GateAt = [&World](FObjectUpdateState State, double Now)
+	{
+		return AdvanceObject(State, {}, World, Now).Gate;
+	};
+	FObjectUpdateState State = MakeObject();
+	assert(GateAt(State, 0.1) == EMotionStepGate::Stepped);
+	assert(GateAt(State, 0.0) == EMotionStepGate::TimeGap);
+	assert(GateAt(State, 3.0) == EMotionStepGate::TimeGap);
+
+	FObjectUpdateState Hidden = MakeObject();
+	Hidden.PhysicsFlags = 0x4000;
+	const AcCore::FObjectUpdateResult Skipped = AdvanceObject(Hidden, {}, World, 0.1);
+	assert(Skipped.Gate == EMotionStepGate::Hidden && Skipped.Substeps == 1);
+
+	FObjectUpdateState Frozen = MakeObject();
+	Frozen.PhysicsFlags = 0x1000000;
+	assert(GateAt(Frozen, 0.1) == EMotionStepGate::Frozen);
+	FObjectUpdateState Parented = MakeObject();
+	Parented.bParented = true;
+	assert(GateAt(Parented, 0.1) == EMotionStepGate::Parented);
+	FObjectUpdateState Unloaded = MakeObject();
+	Unloaded.bCellResolved = false;
+	assert(GateAt(Unloaded, 0.1) == EMotionStepGate::CellUnresolved);
+	FObjectUpdateState Asleep = MakeObject();
+	Asleep.bActive = false;
+	assert(GateAt(Asleep, 0.1) == EMotionStepGate::Inactive);
+}
+
 int main()
 {
 	FSphereTransitionWorld World({});
@@ -372,6 +404,7 @@ int main()
 	Body.StepUpHeight = 0.3f;
 	Body.StepDownHeight = 0.4f;
 	CheckClock(World);
+	CheckStepGates(World);
 	CheckInertia(World, Body);
 	CheckNativeFallClock(World, Body);
 	CheckContact(World, Body);

@@ -38,7 +38,6 @@ UAcParticlePrimitive::UAcParticlePrimitive()
 	SetAbsolute(true, true, true);
 	SetVisibility(false);
 	SetCustomPrimitiveDataFloat(OpacityDataIndex, 0.0f);
-	SetCustomPrimitiveDataFloat(StackDepthDataIndex, 1.0f);
 }
 
 void UAcParticlePrimitive::SetVisual(const FAcParticleVisual& InVisual)

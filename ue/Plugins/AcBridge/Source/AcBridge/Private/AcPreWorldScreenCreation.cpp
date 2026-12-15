@@ -452,7 +452,8 @@ void UAcPreWorldScreen::HandleAppearanceStep(EAcPreWorldCreationField Field, int
 	// While a heritage, gender or profession edit settles, its refit decides the attributes (a profession sets them), so
 	// no change is taken: the draft would keep it as a difference from a value about to move, not as the number asked.
 	const bool bAccepted = Target != Current && !Domain->IsCreationIdentityPending() &&
-		Domain->DragCreationAttribute(Index, Target);
+		// The kit shows no locks, so it moves every other attribute: an Original View lock holds none here.
+		Domain->DragCreationAttribute(Index, Target, false);
 	if (AppearanceEditor && !bAccepted)
 	{
 		// Nothing moved (every other attribute at 10, a refit settling, or the draft refused the edit): show the value

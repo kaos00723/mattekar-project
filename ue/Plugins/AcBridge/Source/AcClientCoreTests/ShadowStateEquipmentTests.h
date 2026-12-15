@@ -193,6 +193,11 @@ namespace AcCore::Tests
 		assert(GroundDropMerge.SourceId == Fragment && GroundDropMerge.DestinationId == MainStack && GroundDropMerge.Amount == 7);
 		GroundDrop.Quantity = 39;
 		assert(PlanInventoryAction(State, GroundDrop, 0).Refusal == EInventoryRefusal::InvalidQuantity);
+		// A Decal merge of more than the 212-of-250 stack holds sends only its 38 free places, as retail does.
+		assert(FitMergeQuantity(State, MainStack, 39) == 38 && FitMergeQuantity(State, MainStack, 7) == 7);
+		assert(FitMergeQuantity(State, 0x80001999, 39) == 39);
+		GroundDrop.Quantity = FitMergeQuantity(State, MainStack, GroundDrop.Quantity);
+		assert(PlanInventoryAction(State, GroundDrop, 0).Refusal == EInventoryRefusal::None);
 		GroundDrop.Quantity = 7;
 		Apply({0xF7B0, Player, 4, 0x22, Fragment, Pack, 0, 0});
 		assert(PlanInventoryAction(State, GroundDrop, 0).Refusal == EInventoryRefusal::InvalidTarget);

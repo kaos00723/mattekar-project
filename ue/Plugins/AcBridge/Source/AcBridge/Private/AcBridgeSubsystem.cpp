@@ -296,7 +296,8 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// cinematic camera owns the view, so it reads that domain's actor after its tick.
 	Domains.Add(NewObject<UAcRetailCameraDomain>(this));
 	Domains.Add(NewObject<UAcWeatherDomain>(this));
-	// #7944: winter breath reads the mirrored actors, the season, this frame's camera and the weather's wind.
+	// #7944 / #8379: winter breath reads the mirrored actors, the season, the streamer's snow climate,
+	// this frame's camera and the weather's wind.
 	Domains.Add(NewObject<UAcWinterBreathDomain>(this));
 	// #8031: spring petals read the season, the streamer's host trees and terrain, this frame's camera and the wind.
 	Domains.Add(NewObject<UAcSpringPetalDomain>(this));

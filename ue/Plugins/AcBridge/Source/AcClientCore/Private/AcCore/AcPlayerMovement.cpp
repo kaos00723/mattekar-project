@@ -358,6 +358,7 @@ namespace AcCore
 		Snapshot.ViewerResetPosition = ViewerResetPosition;
 		Snapshot.ViewerResetSequence = ViewerResetSequence;
 		Snapshot.PhysicsState = Object.PhysicsFlags;
+		Snapshot.StepGate = StepGate;
 		return Snapshot;
 	}
 
@@ -968,6 +969,7 @@ namespace AcCore
 		}
 		if (!Object.bCellResolved || WaitingForTeleport)
 		{
+			StepGate = WaitingForTeleport ? EMotionStepGate::WaitingForTeleport : EMotionStepGate::CellUnresolved;
 			return;
 		}
 		if (!bRecordedDrive && bServerControlled && !IsDead() && !MoveTo.IsActive() && !Sequence.GetPendingActionCount() &&
@@ -1124,6 +1126,7 @@ namespace AcCore
 			bStandingJump = false;
 		};
 		const FObjectUpdateResult Result = AdvanceObject(Object, Body, Dat.GetWorld(), Now, Input);
+		StepGate = Result.Gate;
 		CollectHookSounds(ObjectId, Result.MotionEvents, HookSounds);
 		if (const auto Found = World.GetObjects().find(ObjectId); Found != World.GetObjects().end())
 		{

@@ -217,6 +217,14 @@ written.
     `BasePassRendering.cpp` the pass's distortion-stencil exemption lives in a static
     `bBeforeStandard` overload of `TranslucentRenderStateNeedsStencilMask`; the exported
     two-argument form forwards `false`.
+  - `feature/after-motion-blur-display-composite` -- `r.Translucency.AfterMotionBlur.Display`
+    (read-only, default 0; the project sets 1 in `DefaultEngine.ini`) composites the
+    `MTP_AfterMotionBlur` pass after the tonemapper, onto the display-encoded image, and
+    depth-tests it. Its draws bypass exposure, the tone curve, grading and bloom, as
+    retail's framebuffer adds do: `M_RuntimeParticleAdditive` (#8349, fully luminous
+    surfaces) and `M_RynthShape` (#8335) use it. Desktop only: the mobile renderer's
+    separate translucency never draws this pass. A view whose tonemapper outputs HDR keeps upstream's pre-tonemap
+    composite. `engine/AfterMotionBlurDisplayComposite.md` has the detail.
   - `feature/raytracing-static-mesh-min-lod` -- `r.RayTracing.Geometry.StaticMeshes.MinLOD`
     (default 0; the project sets 2 in `DefaultEngine.ini`): a static mesh's LODs finer than
     it never get ray tracing geometry, so the geometry manager neither builds nor budgets

@@ -278,11 +278,30 @@ UMaterial* UAcHoltburgPreviewLibrary::PromoteHoltburgMaterial(UMaterial* Source,
     return Material;
 }
 
+static void WritePivotChannels(FMeshDescription& Description, const TArray<FVector4>& PivotPhase,
+	const TArray<float>* Opening = nullptr)
+{
+	FStaticMeshAttributes Attributes(Description);
+	TVertexInstanceAttributesRef<FVector2f> Coordinates = Attributes.GetVertexInstanceUVs();
+	Coordinates.SetNumChannels(Opening ? 4 : 3);
+	for (const FVertexInstanceID Corner : Description.VertexInstances().GetElementIDs())
+	{
+		const int32 Vertex = Description.GetVertexInstanceVertex(Corner).GetValue();
+		const FVector4& Pivot = PivotPhase[Vertex];
+		Coordinates.Set(Corner, 1, FVector2f(Pivot.X, Pivot.Y));
+		Coordinates.Set(Corner, 2, FVector2f(Pivot.Z, Pivot.W));
+		if (Opening)
+		{
+			Coordinates.Set(Corner, 3, FVector2f((*Opening)[Vertex], 0.f));
+		}
+	}
+}
+
 static UStaticMesh* CreatePreviewMesh(
 	const TArray<FVector>& Vertices, const TArray<int32>& Triangles,
 	const TArray<FLinearColor>& Colors, const TArray<FVector2D>& UVs, const TArray<FVector>* Normals,
 	UMaterialInterface* Material, const FString& AssetPath, float ProjectedRepeatCentimeters,
-	EAcPreviewVertexColorEncoding VertexColorEncoding)
+	EAcPreviewVertexColorEncoding VertexColorEncoding, const TArray<FVector4>* PivotPhase = nullptr)
 {
 	const bool bCragstoneAsset = AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CragstoneStructures/")) ||
 		AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/SanctuaryDropWatchtower/"));
@@ -333,6 +352,14 @@ static UStaticMesh* CreatePreviewMesh(
 		Description); !Problem.IsEmpty())
 	{
 		return RefusePreviewMesh(Where + TEXT(": ") + Problem);
+	}
+	if (PivotPhase)
+	{
+		if (PivotPhase->Num() != Vertices.Num())
+		{
+			return RefusePreviewMesh(Where + TEXT(": expected a pivot and phase for each vertex"));
+		}
+		WritePivotChannels(Description, *PivotPhase);
 	}
 	const bool bAsset = !AssetPath.IsEmpty();
 	if (bAsset && ((!AssetPath.StartsWith(TEXT("/Game/Mattekar/RuntimeContent/HoltburgRoads/")) &&
@@ -405,6 +432,10 @@ static UStaticMesh* CreatePreviewMesh(
 	{
 		Mesh->SetNumSourceModels(1);
 		FMeshBuildSettings& BuildSettings = Mesh->GetSourceModel(0).BuildSettings;
+		if (PivotPhase)
+		{
+			BuildSettings.bGenerateLightmapUVs = false;
+		}
 		if (Normals)
 		{
 			// The saved asset's full build (and its cook) would otherwise recompute the normals just kept.
@@ -430,6 +461,13 @@ static UStaticMesh* CreatePreviewMesh(
 	}
 	if (bAsset) { FAssetRegistryModule::AssetCreated(Mesh); }
 	return Mesh;
+}
+
+UStaticMesh* UAcHoltburgPreviewLibrary::CreateSuspendedMesh(const FAcPreviewMeshLod& Level,
+	UMaterialInterface* Material, const FString& AssetPath)
+{
+	return CreatePreviewMesh(Level.Vertices, Level.Triangles, Level.Colors, Level.UVs, nullptr, Material,
+		AssetPath, 0.0f, EAcPreviewVertexColorEncoding::Authored, &Level.PivotPhase);
 }
 
 UStaticMesh* UAcHoltburgPreviewLibrary::CreateGrassMesh(
@@ -480,17 +518,7 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildAppleBlossom(const TArray<FAcPrevie
 		{
 			return RefusePreviewMesh(Problem);
 		}
-		FStaticMeshAttributes Attributes(Description);
-		TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
-		UVs.SetNumChannels(4);
-		for (const FVertexInstanceID Corner : Description.VertexInstances().GetElementIDs())
-		{
-			const int32 Vertex = Description.GetVertexInstanceVertex(Corner).GetValue();
-			const FVector4& Pivot = Level.PivotPhase[Vertex];
-			UVs.Set(Corner, 3, FVector2f(Level.Opening[Vertex], 0.f));
-			UVs.Set(Corner, 1, FVector2f(Pivot.X, Pivot.Y));
-			UVs.Set(Corner, 2, FVector2f(Pivot.Z, Pivot.W));
-		}
+		WritePivotChannels(Description, Level.PivotPhase, &Level.Opening);
 		Descriptions.Add(&Description);
 	}
 	UPackage* Package = CreateLoadedAssetPackage(TEXT("/Game/Mattekar/Rendition/Biome/P2/Spring/SM_AppleBlossom"));

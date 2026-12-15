@@ -1,7 +1,42 @@
 #include "AcWinterBreath.h"
 
+#include "AcAssetLibrary.h"
 #include "AcCore/AcBarberAppearance.h"
 #include "Math/UnrealMathUtility.h"
+#include "Util/AcSeasonTerrainCover.h"
+#include "Util/AcSpringAridity.h"
+
+bool AcWinterBreath::IsSnowClimateLandblock(TConstArrayView<uint8> TerrainTypes, bool bProtectedLandblock,
+	TFunctionRef<EAcTerrainClimate(uint8 TerrainType)> FindAuthoredClimate)
+{
+	if (bProtectedLandblock || TerrainTypes.IsEmpty())
+	{
+		return false;
+	}
+	int32 Land = 0;
+	int32 Snow = 0;
+	for (const uint8 Type : TerrainTypes)
+	{
+		if (AcSpringAridity::IsWaterType(Type))
+		{
+			continue;
+		}
+		++Land;
+		const EAcTerrainClimate Authored = FindAuthoredClimate(Type);
+		const float Cover = Authored == EAcTerrainClimate::None ? AcSeasonTerrainCover::Winter(Type) : 0.0f;
+		if (AcSeasonTerrainCover::IsSeasonalSnowClimate(Authored == EAcTerrainClimate::Snow, Cover, false))
+		{
+			++Snow;
+		}
+	}
+	return Land > 0 && Snow * 2 >= Land;
+}
+
+bool AcWinterBreath::ShouldEmitBreath(bool bWinter, uint32 CellId, bool bSnowClimateLandblock)
+{
+	const bool bOutdoorCell = CellId != 0u && (CellId & 0xFFFFu) < 0x0100u;
+	return bWinter && bOutdoorCell && bSnowClimateLandblock;
+}
 
 bool AcWinterBreath::CanBreathe(int32 CreatureType, uint32 SetupId)
 {

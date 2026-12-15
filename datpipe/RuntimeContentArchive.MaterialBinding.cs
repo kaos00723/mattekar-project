@@ -231,6 +231,33 @@ internal static partial class RuntimeContentArchive
         return new RuntimeContentRecord(RuntimeContentKind.DefaultPalette, paletteId, 0, payload);
     }
 
+    // Texture keys bound by any Additive surface, per loaded portal DAT. Retail adds these texels
+    // straight into its framebuffer, and its additive art is mostly dim gradients on black (the
+    // strange device's halo peaks at 23/32/49 and ramps to 0). BC1's 5:6:5 endpoints cannot hold
+    // the near-black rim (blue steps by 8), so the rim is lifted or cut in 4x4 blocks and reads as
+    // a hard-edged disc (#8360). The key does not carry the blend mode, so a texture shared with a
+    // non-additive binding stays uncompressed too; additive art is small (mostly 32x32 to 64x64).
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DatContainer, HashSet<(uint, uint)>>
+        AdditiveTextureKeysByPortal = new();
+
+    internal static bool IsAdditiveBoundTexture(uint textureSourceId, uint textureVariant) =>
+        AdditiveTextureKeysByPortal.GetValue(Dats.Portal, CollectAdditiveTextureKeys)
+            .Contains((textureSourceId, textureVariant));
+
+    private static HashSet<(uint, uint)> CollectAdditiveTextureKeys(DatContainer portal)
+    {
+        var keys = new HashSet<(uint, uint)>();
+        foreach (var surfaceId in portal.Ids.Where(id => (id >> 24) == 0x08))
+        {
+            RuntimeMaterialBindingDefinition binding = RuntimeMaterialBindingCodec.Build(surfaceId);
+            if (binding.TextureSourceId != 0 && binding.SurfaceFlags.HasFlag(SurfaceFlags.Additive))
+            {
+                keys.Add((binding.TextureSourceId, binding.TextureVariant));
+            }
+        }
+        return keys;
+    }
+
     private static RuntimeContentRecord EncodeBoundTexture(
         RuntimeMaterialBindingDefinition binding, bool forceBgra8 = false)
     {
@@ -245,7 +272,8 @@ internal static partial class RuntimeContentArchive
                   bitmap, decoded.Srgb,
                   invertAlpha: (binding.TextureFlags &
                       RuntimeMaterialBindingCodec.InvertedAlphaTextureFlag) != 0,
-                    forceBgra8: forceBgra8 || binding.SurfaceFlags.HasFlag(SurfaceFlags.Base1ClipMap),
+                    forceBgra8: forceBgra8 || binding.SurfaceFlags.HasFlag(SurfaceFlags.Base1ClipMap) ||
+                        IsAdditiveBoundTexture(binding.TextureSourceId, binding.TextureVariant),
                   flipVertical: true);
         }
         catch (InvalidDataException error)

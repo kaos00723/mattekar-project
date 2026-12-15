@@ -630,6 +630,7 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 	{
 		if (!Tick.DesiredTerrain.Contains(*It)) { It.RemoveCurrent(); }
 	}
+	PrunePendingTerrainBuilds(&Tick.DesiredTerrain);
 	RefreshVolcanicThermalLights(
 		Tick.Presentation->PlayerUeLocation, Tick.Presentation->bHavePlayerPose && !Tick.bIndoors);
 	const double TerrainPruneStart = Tick.bProfile ? FPlatformTime::Seconds() : 0.0;

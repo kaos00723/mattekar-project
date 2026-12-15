@@ -120,7 +120,7 @@ bool UAcSkyStars::EnsureRig(UWorld& World)
 	Box->bUseAsyncCooking = false;
 	// Drawn first among the sky layers: the box's bounds centre is the viewer, so distance
 	// sorting alone would draw it last, over the moon discs.
-	Box->SetTranslucentSortPriority(-1);
+	Box->SetTranslucentSortPriority(AcSkySort::Stars);
 	TArray<FVector> Verts;
 	TArray<FVector> Normals;
 	TArray<FVector2D> UVs;

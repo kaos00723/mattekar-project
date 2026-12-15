@@ -46,6 +46,40 @@ bool FAcSpellProjectileStrikeTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpellProjectileStoppedTest, "Mattekar.SpellEffects.Projectile.StoppedWithoutStrike",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSpellProjectileStoppedTest::RunTest(const FString&)
+{
+	// #8393: the client stopped an Acid Stream where it struck a player whose server-side bolt had not struck yet; its
+	// flight emitter ran on and the look's orb hung there, lit, for seconds.
+	FAcSpellProjectileRules Rules;
+	const double Frame = 1.0 / 30.0;
+	double Now = 10.0;
+	FVector Location{FVector::ZeroVector};
+	for (int32 Step = 0; Step < 10; ++Step, Now += Frame)
+	{
+		Location.X += 60.0;
+		TestTrue(TEXT("a bolt in flight flies"), Rules.Track(Location, Now));
+		AcSightFrame(Rules, true, true, false);
+	}
+	TestTrue(TEXT("a frame or two at one place is not a stop"), Rules.Track(Location, Now));
+	TestTrue(TEXT("nor a slow editor's held frame"), Rules.Track(Location + FVector(0.4, 0.0, 0.0), Now + 0.2));
+	TestFalse(TEXT("held still a quarter of a second, it has stopped"), Rules.Track(Location, Now + 0.3));
+	TestFalse(TEXT("so its flight is not drawn, though its emitter runs"),
+		Rules.Sight(AcTestOwnerSerial, true, Rules.Track(Location, Now + 0.4)));
+	Rules.Flew(false);
+	Rules.SetBodyHidden(Rules.WantsBodyHidden());
+	TestTrue(TEXT("its body stays hidden while it stands there"), Rules.IsBodyHidden());
+	TestTrue(TEXT("and its own light dark"), Rules.ReplacesLights());
+	TestTrue(TEXT("the server's strike still plays when it comes"), Rules.WantsImpact(AcTestImpactSerial));
+	TestTrue(TEXT("moved on again, it flies again"), Rules.Track(Location + FVector(50.0, 0.0, 0.0), Now + 0.5));
+	FAcSpellProjectileRules Launched;
+	TestTrue(TEXT("a bolt is flying when first seen"), Launched.Track(Location, 0.0));
+	TestFalse(TEXT("one that never moves from where it appeared stops too"), Launched.Track(Location, 0.3));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSpellProjectileExpiryTest, "Mattekar.SpellEffects.Projectile.ExpiresInTheAir",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

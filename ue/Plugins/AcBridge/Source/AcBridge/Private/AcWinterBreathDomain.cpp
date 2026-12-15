@@ -1,13 +1,16 @@
 #include "AcWinterBreathDomain.h"
 
 #include "AcSeasonAssets.h"
+#include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcCore/AcDatOverlay.h"
 #include "AcMusicWorldState.h"
 #include "AcObjectMirror.h"
 #include "AcPresentationFrame.h"
 #include "AcSeasonDomain.h"
 #include "AcWinterBreath.h"
+#include "AcWorldStreamer.h"
 #include "Util/AcParticleWind.h"
 #include "ac_bridge_protocol.h"
 
@@ -41,8 +44,10 @@ static constexpr double MouthReach = 0.06;
 
 void UAcWinterBreathDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
+	Assets = Owner.GetDomain<UAcAssetLibrary>();
 	Mirror = Owner.GetDomain<UAcObjectMirror>();
 	Season = Owner.GetDomain<UAcSeasonDomain>();
+	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 	FString Error;
 	TSharedRef<FAcMusicCreatureTable> Table = MakeShared<FAcMusicCreatureTable>();
 	if (!Table->LoadShipped(Error))
@@ -66,10 +71,20 @@ void UAcWinterBreathDomain::OnBridgeLost()
 void UAcWinterBreathDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	const bool bWinter = Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
-	if (!Ctx.bInWorld || !Ctx.World || !Ctx.Frame || !Mirror || !bWinter || CVarSeasonsBreath.GetValueOnGameThread() == 0)
+	if (!Ctx.bInWorld || !Ctx.World || !Ctx.Frame || !Assets || !Mirror || !Streamer || !bWinter ||
+		CVarSeasonsBreath.GetValueOnGameThread() == 0)
 	{
 		Clear();
 		return;
+	}
+	const uint64 OverlayGeneration = AcCore::AreWorldDatRequestsEnabled()
+		? AcCore::GetDatOverlayGeneration(AcCore::EDatOverlayFile::Cell) : 0u;
+	const uint64 ResidencyRevision = Streamer->GetResidencyRevision();
+	if (OverlayGeneration != CachedOverlayGeneration || ResidencyRevision != CachedResidencyRevision)
+	{
+		LandblockSnowClimate.Reset();
+		CachedOverlayGeneration = OverlayGeneration;
+		CachedResidencyRevision = ResidencyRevision;
 	}
 	if (!EnsureRig(*Ctx.World))
 	{
@@ -133,6 +148,9 @@ bool UAcWinterBreathDomain::EnsureRig(UWorld& World)
 
 void UAcWinterBreathDomain::Clear()
 {
+	LandblockSnowClimate.Reset();
+	CachedOverlayGeneration = 0;
+	CachedResidencyRevision = 0;
 	Breathers.Reset();
 	if (Puffs.Num() > 0)
 	{
@@ -143,6 +161,9 @@ void UAcWinterBreathDomain::Clear()
 
 void UAcWinterBreathDomain::DestroyRig()
 {
+	LandblockSnowClimate.Reset();
+	CachedOverlayGeneration = 0;
+	CachedResidencyRevision = 0;
 	Breathers.Reset();
 	Puffs.Reset();
 	if (Rig)
@@ -153,10 +174,59 @@ void UAcWinterBreathDomain::DestroyRig()
 	Instances = nullptr;
 }
 
-bool UAcWinterBreathDomain::Breathes(const AcObject& Object) const
+bool UAcWinterBreathDomain::IsSnowClimateLandblock(uint32 LandblockWord)
+{
+	if (const bool* Cached = LandblockSnowClimate.Find(LandblockWord))
+	{
+		return *Cached;
+	}
+	if (!Streamer || !Assets || LandblockWord > 0xFFFFu)
+	{
+		return false;
+	}
+	// Do not cache before this landblock's terrain is resident, so late-loading terrain retries cleanly.
+	uint8 ProbeType = 0;
+	if (!Streamer->SampleTerrainType(LandblockWord, FVector::ZeroVector, ProbeType))
+	{
+		return false;
+	}
+	if (Streamer->IsWinterClimateProtected(LandblockWord))
+	{
+		LandblockSnowClimate.Add(LandblockWord, false);
+		return false;
+	}
+	// Sample the landblock's 8x8 own vertices (24 m spacing, matching AcSpringAridity::CountBlock).
+	constexpr int32 CellsPerSide = 8;
+	constexpr double CellMeters = 24.0;
+	TArray<uint8, TInlineAllocator<CellsPerSide * CellsPerSide>> Types;
+	for (int32 X = 0; X < CellsPerSide; ++X)
+	{
+		for (int32 Y = 0; Y < CellsPerSide; ++Y)
+		{
+			uint8 Type = 0;
+			if (!Streamer->SampleTerrainType(LandblockWord, FVector(X * CellMeters, Y * CellMeters, 0.0), Type))
+			{
+				return false;
+			}
+			Types.Add(Type);
+		}
+	}
+	const bool bSnow = AcWinterBreath::IsSnowClimateLandblock(Types, false,
+		[this](uint8 Type) { return Assets->FindTerrainClimate(Type); });
+	LandblockSnowClimate.Add(LandblockWord, bSnow);
+	return bSnow;
+}
+
+bool UAcWinterBreathDomain::Breathes(const AcObject& Object)
 {
 	if ((Object.flags & (AC_OBJ_IS_PLAYER | AC_OBJ_IS_CREATURE)) == 0u || (Object.flags & AC_OBJ_NODRAW) != 0u ||
-		(Object.flags & AC_OBJ_VISIBLE) == 0u || !AcUtil::IsOutdoorParticleCell(Object.cell_id))
+		(Object.flags & AC_OBJ_VISIBLE) == 0u || Object.cell_id == 0u || !AcUtil::IsOutdoorParticleCell(Object.cell_id))
+	{
+		return false;
+	}
+	const bool bWinter = Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
+	const bool bSnowClimate = IsSnowClimateLandblock(Object.cell_id >> 16);
+	if (!AcWinterBreath::ShouldEmitBreath(bWinter, Object.cell_id, bSnowClimate))
 	{
 		return false;
 	}
@@ -235,23 +305,26 @@ void UAcWinterBreathDomain::Breathe(const FAcFrameContextV2& Ctx, const FVector&
 		AActor* Actor = nullptr;
 	};
 	TArray<FCandidate> Candidates;
-	const uint32 Count = FMath::Min<uint32>(Ctx.Frame->header.object_count, AC_BRIDGE_MAX_OBJECTS);
-	for (uint32 Index = 0; Index < Count; ++Index)
+	if (!Ctx.WorldPresentation().bSuppressOverworld)
 	{
-		const AcObject& Object = Ctx.Frame->objects[Index];
-		if (!Breathes(Object))
+		const uint32 Count = FMath::Min<uint32>(Ctx.Frame->header.object_count, AC_BRIDGE_MAX_OBJECTS);
+		for (uint32 Index = 0; Index < Count; ++Index)
 		{
-			continue;
-		}
-		AActor* Actor = Mirror->FindMirroredActor(Object.object_id);
-		if (!Actor || Actor->IsHidden())
-		{
-			continue;
-		}
-		const double DistanceSquared = FVector::DistSquared(Actor->GetActorLocation(), Camera);
-		if (DistanceSquared <= FMath::Square(AcWinterBreath::MaxDistanceCm))
-		{
-			Candidates.Add({DistanceSquared, Object.object_id, Actor});
+			const AcObject& Object = Ctx.Frame->objects[Index];
+			if (!Breathes(Object))
+			{
+				continue;
+			}
+			AActor* Actor = Mirror->FindMirroredActor(Object.object_id);
+			if (!Actor || Actor->IsHidden())
+			{
+				continue;
+			}
+			const double DistanceSquared = FVector::DistSquared(Actor->GetActorLocation(), Camera);
+			if (DistanceSquared <= FMath::Square(AcWinterBreath::MaxDistanceCm))
+			{
+				Candidates.Add({DistanceSquared, Object.object_id, Actor});
+			}
 		}
 	}
 	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.DistanceSquared < B.DistanceSquared; });
@@ -365,11 +438,15 @@ void UAcWinterBreathDomain::Draw()
 	{
 		return;
 	}
-	Instances->ClearInstances();
 	if (Puffs.Num() == 0)
 	{
+		if (Instances->GetInstanceCount() > 0)
+		{
+			Instances->ClearInstances();
+		}
 		return;
 	}
+	Instances->ClearInstances();
 	TArray<FTransform> Transforms;
 	Transforms.Reserve(Puffs.Num());
 	for (const FPuff& Puff : Puffs)

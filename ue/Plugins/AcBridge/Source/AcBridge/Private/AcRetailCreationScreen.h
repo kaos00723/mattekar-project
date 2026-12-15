@@ -37,13 +37,17 @@ private:
 	friend class FAcRetailCreationSliderDragTest;
 	friend class FAcRetailCreationSkillThumbTest;
 	friend class FAcRetailCreationSkillResortScrollTest;
+	friend class FAcRetailCreationSkillsHelpTest;
 	friend class FAcRetailCreationSummaryHowToTest;
+	friend class FAcRetailCreationScrollbarsTest;
 	enum class EQuestion : uint8 { None, Exit, Randomize, UnusedAttributes, Message };
 	void SetPage(int32 Page);
 	void Activate(uint32 ElementId);
 	void PresentHeritage();
 	void PresentProfession();
 	void PresentSkills();
+	/** The shown page's help box: its layout text, wrapped as retail's (#8351). */
+	void PresentPageHelp(int32 ShownPage);
 	void PresentAppearance();
 	void PresentTown();
 	void PresentSummary();

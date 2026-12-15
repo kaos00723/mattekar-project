@@ -673,6 +673,7 @@ void UAcLightingController::DrawAcMoonBody(const AcCelestialBody& Body, const FA
 	if (Sprite == nullptr)
 	{
 		Sprite = AcLightingMoon::AcMakeMoonQuad(MoonRig, Quad, Quad.Corners);
+		Sprite->SetTranslucentSortPriority(AcSkySort::MoonDisc);
 		MoonSprites.Add(Body.gfx_id, Sprite);
 	}
 	UProceduralMeshComponent* Glow = MoonGlowSprites.FindRef(Body.gfx_id);
@@ -682,7 +683,7 @@ void UAcLightingController::DrawAcMoonBody(const AcCelestialBody& Body, const FA
 		// Same plane as the disc, so the translucent sort between them would be arbitrary and
 		// the opaque disc usually won, leaving only the halo. Retail draws the disc first and
 		// the additive glow over it: a higher sort priority draws the glow after the disc.
-		Glow->SetTranslucentSortPriority(1);
+		Glow->SetTranslucentSortPriority(AcSkySort::MoonGlow);
 		MoonGlowSprites.Add(Body.gfx_id, Glow);
 	}
 	UProceduralMeshComponent* Halo = MoonHaloSprites.FindRef(Body.gfx_id);
@@ -699,7 +700,7 @@ void UAcLightingController::DrawAcMoonBody(const AcCelestialBody& Body, const FA
 			HaloCorners[Corner] = CenterAc + (Quad.Corners[Corner] - CenterAc) * HaloScale;
 		}
 		Halo = AcLightingMoon::AcMakeMoonQuad(MoonRig, Quad, HaloCorners);
-		Halo->SetTranslucentSortPriority(1);
+		Halo->SetTranslucentSortPriority(AcSkySort::MoonGlow);
 		MoonHaloSprites.Add(Body.gfx_id, Halo);
 	}
 	UProceduralMeshComponent* Atmo = MoonAtmosphereSprites.FindRef(Body.gfx_id);
@@ -708,7 +709,7 @@ void UAcLightingController::DrawAcMoonBody(const AcCelestialBody& Body, const FA
 	{
 		// Disc-sized, over the disc (sort priority above the halo so the rim reads on top).
 		Atmo = AcLightingMoon::AcMakeMoonQuad(MoonRig, Quad, Quad.Corners);
-		Atmo->SetTranslucentSortPriority(2);
+		Atmo->SetTranslucentSortPriority(AcSkySort::MoonAtmosphere);
 		MoonAtmosphereSprites.Add(Body.gfx_id, Atmo);
 	}
 	UMaterialInstanceDynamic* Mid = nullptr;

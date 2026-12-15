@@ -69,6 +69,7 @@ public partial class MainWindow : Window
     private UpdateOffer? _updating;      // the launch-time update being installed (else a setup run)
     private StreamWriter? _checkLog;     // update-check.log while a launch-time check runs
     private string? _refusal;            // why the last run could not install here, for the player
+    private bool _securityBlocked;       // the last run failed because Windows Security stopped a file
     private string? _datRefusal;         // a DAT validation failure after the release download
     private int _modsReturn = WelcomeStep;   // the page Back leaves the Mods page for
     private bool _showingMods;           // filling the Mods page: its toggle is not the player's change
@@ -328,97 +329,8 @@ public partial class MainWindow : Window
             return UpdateCheck.UpdatedExitCode;
         }
         await ReportUpdateNotAppliedAsync(offer, installed == -1 ? "it was cancelled."
-                                                 : _refusal ?? $"it did not finish (code {installed}).");
-        return UpdateCheck.PlayCurrentExitCode;
-    }
-
-    /// <summary>Stage the offered release's setup\ (UpdateHandoff) and let it apply the update; this
-    /// setup's own code then never reads the new release's format. The staged setup takes the
-    /// install lock and reports its own failures; only a hand-off that never ran is reported here.</summary>
-    private async Task<int> HandOffAsync(string root, UpdateOffer offer, FileStream held, Action<string> note)
-    {
-        string version = offer.Pointer.Version;
-        _updating = offer;
-        if (!Headless)
-        {
-            ShowUpdating(version);
-            base.Show();
-        }
-        _running = true;
-        _cts = new CancellationTokenSource();
-        string entry;
-        try
-        {
-            using HttpClient http = ChannelInstaller.CreateHttpClient();
-            ChannelInstaller installer = new(http);
-            installer.Progress += (done, total, label) =>
-                Dispatcher.InvokeAsync(() => OnDownloadProgress(done, total, label));
-            installer.Note += line => Dispatcher.InvokeAsync(() => note(line));
-            (entry, DownloadSummary summary) = await UpdateHandoff.StageAsync(
-                installer, offer.BaseUri, offer.Pointer, root, ChannelInstaller.LoadSeed(root, offer.Current), _cts.Token);
-            note($"staged {version}'s setup: {summary.Kept:N0} kept, {summary.Linked:N0} linked from "
-                 + $"{offer.Current}, {summary.Fetched:N0} downloaded ({summary.FetchedBytes / 1e6:N1} MB)");
-        }
-        catch (NewerSetupNeededException exception)
-        {
-            note($"cannot update to {version}: {exception.Message}");
-            if (!Headless)
-            {
-                NewerSetupNeededDialog(offer.Current, exception.Message).ShowOver(this);
-            }
-            return UpdateCheck.PlayCurrentExitCode;
-        }
-        catch (Exception exception)
-        {
-            note($"cannot stage {version}'s setup: {exception.Message}");
-            await ReportUpdateNotAppliedAsync(offer, _cts.IsCancellationRequested ? "it was cancelled."
-                                                     : $"its setup could not be downloaded ({exception.Message}).");
-            return UpdateCheck.PlayCurrentExitCode;
-        }
-        finally
-        {
-            _running = false;
-        }
-
-        note($"handing the update to {entry}");
-        held.Dispose();
-        CloseCheckLog();
-        Hide();
-        int code;
-        string? failure = null;
-        try
-        {
-            using Process process = Process.Start(UpdateHandoff.StartInfo(entry, root, version, _opts.Auto))
-                                    ?? throw new InvalidOperationException("it did not start");
-            await process.WaitForExitAsync();
-            code = process.ExitCode;
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception
-                                                   or InvalidOperationException or IOException)
-        {
-            code = -1;
-            failure = exception.Message;
-        }
-        OpenCheckLog(root, append: true);
-        string? now = PlayerLayout.CurrentVersion(root);
-        note($"{version}'s setup exited {code}{(failure is null ? "" : $" ({failure})")}; current is {now}");
-        // Under the lock: another launch's hand-off may be staging or running by now.
-        using (FileStream? relocked = PlayerLayout.TryLock(root))
-        {
-            if (relocked is not null)
-            {
-                UpdateHandoff.RemoveStaged(root);
-            }
-        }
-        if (now is not null && now != offer.Current)
-        {
-            return UpdateCheck.UpdatedExitCode;
-        }
-        if (code is not (UpdateCheck.PlayCurrentExitCode or UpdateCheck.UpdatedExitCode))
-        {
-            await ReportUpdateNotAppliedAsync(offer, failure is null ? $"its setup stopped (code {code})."
-                                                                     : $"its setup did not start ({failure}).");
-        }
+                                                 : _refusal ?? $"it did not finish (code {installed}).",
+                                          securityBlocked: installed != -1 && _securityBlocked);
         return UpdateCheck.PlayCurrentExitCode;
     }
 
@@ -457,24 +369,7 @@ public partial class MainWindow : Window
         Show(RunStep);
     }
 
-    private async Task ReportUpdateNotAppliedAsync(UpdateOffer offer, string why)
-    {
-        if (!Headless)
-        {
-            if (UpdateNotFinishedDialog(offer.Pointer.Version, offer.Current, why).ShowOver(this) == "yes")
-            {
-                await SupportLogs.SaveAndShowAsync(Root, offer.Pointer.Channel, this);
-            }
-        }
-    }
-
     // ---- setup's own dialogs (the renderer in wizard/tests draws these too) ----
-
-    internal static CodexDialog UpdateNotFinishedDialog(string version, string current, string why) =>
-        CodexDialog.Question("Mattekar update", "The update did not finish",
-                            $"Mattekar could not update to {version}: {why} Mattekar {current} starts now, and "
-                            + "the update is offered again next time.",
-                            SupportLogs.ActionText, "Close");
 
     internal static CodexDialog NewerSetupNeededDialog(string current, string why) =>
         CodexDialog.Message("Mattekar update", "A newer setup is needed",
@@ -595,9 +490,13 @@ public partial class MainWindow : Window
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception
                                                      or InvalidOperationException or IOException)
         {
+            Log($"[wizard] {frontDoor.FileName} did not start: {exception.Message}");
             CodexDialog.Message("Mattekar Setup", "Mattekar did not start",
-                                $"{frontDoor.FileName}: {exception.Message} Start it from the Start menu "
-                                + "instead.").ShowOver(this);
+                                WindowsSecurityBlock.Caused(exception)
+                                    ? $"{WindowsSecurityBlock.Stopped}\n\n{WindowsSecurityBlock.HowToAllow} "
+                                      + "Then start Mattekar again."
+                                    : $"{frontDoor.FileName}: {exception.Message} Start it from the Start menu "
+                                      + "instead.").ShowOver(this);
             return;
         }
         Close();
@@ -776,6 +675,7 @@ public partial class MainWindow : Window
         {
             // Same async-void escape hatch as RunAuto: show the error step, never crash.
             Log($"[wizard] {ex.Message}");
+            _securityBlocked = WindowsSecurityBlock.Caused(ex);
             rc = 1;
         }
         _running = false;
@@ -788,6 +688,7 @@ public partial class MainWindow : Window
     private async Task<int> InstallAsync(CancellationToken ct, FileStream? heldLock = null)
     {
         _refusal = null;
+        _securityBlocked = false;
         _datRefusal = null;
         try
         {
@@ -806,6 +707,7 @@ public partial class MainWindow : Window
         {
             Log($"[wizard] install failed: {exception.Message}");
             _refusal = exception is SetupRefusalException ? exception.Message : null;
+            _securityBlocked = !ct.IsCancellationRequested && WindowsSecurityBlock.Caused(exception);
             return MapStageFailurePolicy.ExitCode(exception, ct.IsCancellationRequested);
         }
         finally
@@ -1245,6 +1147,13 @@ public partial class MainWindow : Window
             DoneTitle.Text = "Setup cannot install here";
             DoneText.Text = refusal;
             DoneNote.Text = "Nothing was downloaded. If you contact support, send them the saved logs.";
+        }
+        else if (_securityBlocked)
+        {
+            DoneTitle.Text = "Windows Security stopped setup";
+            DoneText.Text = $"{WindowsSecurityBlock.Stopped} {WindowsSecurityBlock.HowToAllow} Then run setup "
+                          + "again: the work already done is reused.";
+            DoneNote.Text = "If you contact support, send them the saved logs.";
         }
         else
         {

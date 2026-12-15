@@ -38,8 +38,6 @@ class ACBRIDGE_API UAcParticlePrimitive final : public UStaticMeshComponent
 public:
 	// Runtime base materials already reserve 0/1 for fixture emission/interior ambient.
 	static constexpr int32 OpacityDataIndex = 2;
-	/** Expected overlapping quads for the additive gamma-space add (3/4 are the geyser's). */
-	static constexpr int32 StackDepthDataIndex = 5;
 	UAcParticlePrimitive();
 	void SetVisual(const FAcParticleVisual& InVisual);
 	/** Fixture-owned presentation only. Clearing restores the current native fade material. */

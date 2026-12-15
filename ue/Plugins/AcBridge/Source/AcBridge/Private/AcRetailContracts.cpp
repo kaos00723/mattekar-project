@@ -7,6 +7,7 @@
 #include "AcRetailJournal.h"
 #include "AcRetailJournalLayout.h"
 #include "AcUiCellLocation.h"
+#include "Async/Async.h"
 #include "Misc/Paths.h"
 #include "ac_bridge_protocol.h"
 #include "ac_journal_policy.h"
@@ -28,28 +29,37 @@ namespace AcRetailContracts
 		return static_cast<uint32>(FMath::Min(Seconds, static_cast<double>(std::numeric_limits<int32>::max())));
 	}
 
+	static TSharedPtr<const FContractTable> ReadTable()
+	{
+		const FString Directory = FindOriginalViewDatDirectory(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()));
+		AcCore::FDatContainer Portal;
+		TSharedRef<FContractTable> Read = MakeShared<FContractTable>();
+		if (!Directory.IsEmpty() && Portal.Open(std::filesystem::path(*Directory) / "client_portal.dat") &&
+			AcCore::ReadContractTable(Portal, *Read))
+		{
+			return Read;
+		}
+		UE_LOG(LogAcUi, Warning, TEXT("Contracts: no contract table in the portal DAT in '%s'; contracts show unnamed."),
+			*Directory);
+		return nullptr;
+	}
+
 	TSharedPtr<const FContractTable> FindTable()
 	{
-		static TSharedPtr<const FContractTable> Table;
-		static bool bReadAttempted = false;
-		if (!bReadAttempted)
-		{
-			bReadAttempted = true;
-			const FString Directory = FindOriginalViewDatDirectory(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()));
-			AcCore::FDatContainer Portal;
-			TSharedRef<FContractTable> Read = MakeShared<FContractTable>();
-			if (!Directory.IsEmpty() && Portal.Open(std::filesystem::path(*Directory) / "client_portal.dat") &&
-				AcCore::ReadContractTable(Portal, *Read))
-			{
-				Table = Read;
-			}
-			else
-			{
-				UE_LOG(LogAcUi, Warning, TEXT("Contracts: no contract table in the portal DAT in '%s'; contracts show unnamed."),
-					*Directory);
-			}
-		}
+		// A function-local static is initialised once, and a caller that arrives during the read waits for it.
+		static const TSharedPtr<const FContractTable> Table = ReadTable();
 		return Table;
+	}
+
+	TFuture<void> PrewarmTable()
+	{
+		static bool bStarted = false;
+		if (bStarted)
+		{
+			return TFuture<void>();
+		}
+		bStarted = true;
+		return Async(EAsyncExecution::ThreadPool, []() { FindTable(); });
 	}
 
 	void ApplyCatalog(const AcCore::FContract& Contract, FAcJournalContractState& Row)

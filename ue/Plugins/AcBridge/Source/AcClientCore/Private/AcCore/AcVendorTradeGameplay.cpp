@@ -32,6 +32,11 @@ namespace AcCore
 		return Placement == World.GetItems().end() ? Count : Placement->second.StackSize.value_or(Count);
 	}
 
+	bool IsUnlimitedVendorStock(const FItemProfile& Stock)
+	{
+		return Stock.Amount <= 0;
+	}
+
 	uint32_t GetVendorCurrency(const FShadowState& World, const FVendorInfo& Vendor)
 	{
 		const uint32_t CurrencyClass = Vendor.CurrencyDataId ? Vendor.CurrencyDataId : PyrealClass;
@@ -212,7 +217,7 @@ namespace AcCore
 				{
 					return EVendorRefusal::InvalidItem;
 				}
-				if (Stock->Amount >= 0 && Request.Amount > Stock->Amount)
+				if (!IsUnlimitedVendorStock(*Stock) && Request.Amount > Stock->Amount)
 				{
 					return EVendorRefusal::InvalidQuantity;
 				}

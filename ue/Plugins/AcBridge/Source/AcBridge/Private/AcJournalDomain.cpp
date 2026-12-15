@@ -1,5 +1,6 @@
 #include "AcJournalDomain.h"
 
+#include "AcEntryWidgetBuilds.h"
 #include "AcBridgeInput.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeInputWriter.h"
@@ -337,7 +338,10 @@ void UAcJournalDomain::TickDomain(const FAcFrameContextV2& Ctx, float)
 			CurrentEastWest = Location.CoordinateEastWest;
 			CurrentNorthSouth = Location.CoordinateNorthSouth;
 		}
-		EnsureJournalWidget();
+		if (AcEntryWidgetBuilds::MayBuild(JournalWidget == nullptr))
+		{
+			EnsureJournalWidget();
+		}
 		HandleToggleKey();
 	}
 	else

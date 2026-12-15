@@ -135,6 +135,11 @@ def build():
         shader(prop.MP_WORLD_POSITION_OFFSET, PRESS, Depth=depth, Winter=winter, Retention=retention, Compaction=contact)
         if not edit.connect_material_property(snow, 'Roughness', prop.MP_ROUGHNESS):
             raise RuntimeError('Cannot connect snow roughness')
+        # Match dry terrain specular (0.0) so drift edges never catch a glossy sky seam against
+        # M_AcTerrainSplat under moonlight (#8380); apply_glints still lifts daytime sparkles.
+        dry_specular = make(unreal.MaterialExpressionConstant, r=0.0)
+        if not edit.connect_material_property(dry_specular, '', prop.MP_SPECULAR):
+            raise RuntimeError('Cannot connect snow specular')
         apply_glints(material, snow)
         edit.layout_material_expressions(material)
         exempt(material, 'snow-shell')

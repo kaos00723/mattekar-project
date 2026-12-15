@@ -82,11 +82,14 @@ static const FName SeasonAutumnParameter(TEXT("SeasonAutumn"));
 
 // Winter's light at full grade: the sky ambient turned to the blue of a clear winter sky and lifted for the light
 // snow throws back, so snow in a cast shadow reads blue and bright rather than grey. Far less at night, when moonlit
-// snow throws back little. The tint's largest channel is 1 (the sky light's colour clamps); the lift is the scale.
+// snow throws back little; the night tint also cancels retail's purple night ambient on the sky light itself so
+// M_AcWinterGrade's NightCool can stay neutral (1, 1, 1) without tinting falling snow, moonlight or town lamps green
+// (#8395). The tint's largest channel is 1 (the sky light's colour clamps); the lift is the scale.
 // Tuned by eye at Holtburg against season-holtburg-winter-v1 (#7939).
 static const FLinearColor WinterAmbientTint(0.55f, 0.69f, 1.0f);
+static const FLinearColor WinterAmbientTintNight(0.60f, 0.98f, 1.0f);
 static constexpr float WinterAmbientScale = 2.2f;
-static constexpr float WinterAmbientScaleNight = 1.3f;
+static constexpr float WinterAmbientScaleNight = 1.13f;
 
 // Cool light in the shade of the new canopy. Preserve the warm sun, sky and moon.
 static const FLinearColor SpringAmbientTint(0.54f, 0.73f, 1.0f);
@@ -267,7 +270,7 @@ FAcSeasonLightingOverlay UAcSeasonDomain::GetLightingOverlay(float RainIntensity
 	}
 	Overlay.GradeStrength = Grade;
 	Overlay.AmbientTint = FMath::Lerp(FLinearColor::White, WinterAmbientTint, Grade);
-	Overlay.AmbientTintNight = Overlay.AmbientTint;
+	Overlay.AmbientTintNight = FMath::Lerp(FLinearColor::White, WinterAmbientTintNight, Grade);
 	Overlay.AmbientScale = FMath::Lerp(1.0f, WinterAmbientScale, Grade);
 	Overlay.AmbientScaleNight = FMath::Lerp(1.0f, WinterAmbientScaleNight, Grade);
 	return Overlay;

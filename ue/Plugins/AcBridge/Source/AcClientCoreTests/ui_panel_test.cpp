@@ -314,7 +314,8 @@ static void PlacesTextByRetailJustification()
 	assert(At(Target, 4, 0) == White && At(Target, 3, 0) == 0 && At(Target, 3, 4) == White && At(Target, 2, 4) == 0);
 
 	// A label with a truncation trailer (0xC7) and the truncation tooltip flag (0xD0) shows its whole text as a
-	// tooltip only when a line does not fit: lines that each fit (4 of 10) are not truncated, however long together.
+	// tooltip only when its wrapped lines are taller than it (retail's RecalculateTruncation; #8387): two 4-high
+	// lines fit the 8-high label, three do not, and a word wider than the label wraps rather than truncates.
 	const auto TruncationTooltip = [&](const std::u16string& Words)
 	{
 		FUiLayoutElement Copy = Text;
@@ -331,8 +332,10 @@ static void PlacesTextByRetailJustification()
 		AcCore::FUiTooltip Tooltip;
 		return Panel.FindPointerTooltip(Data.Get(), Tooltip) ? Tooltip.Text : std::u16string();
 	};
-	assert(TruncationTooltip(u"AA\nAA\nAA").empty());
-	assert(TruncationTooltip(u"AAAAAA") == u"AAAAAA");
+	assert(TruncationTooltip(u"AA\nAA").empty());
+	assert(TruncationTooltip(u"AA\nAA\nAA") == u"AA\nAA\nAA");
+	assert(TruncationTooltip(u"AAAAAA").empty());
+	assert(TruncationTooltip(u"AAAAAAAAAAAA") == u"AAAAAAAAAAAA");
 
 	// Without SetText the element draws its own string-table text (property 0x17).
 	FUiLayoutElement Own = Text;

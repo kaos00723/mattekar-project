@@ -3,6 +3,7 @@
 #include "AcCore/AcCommunicationEvents.h"
 #include "AcCore/AcItemNames.h"
 #include "AcCore/AcShadowState.h"
+#include "AcCore/AcVendorTradeGameplay.h"
 #include "AcCoreCommerceProjection.h"
 #include "AcCoreInventoryProjection.h"
 #include "Containers/Set.h"
@@ -183,9 +184,10 @@ static void AppendVendorStock(const AcCore::FVendorInfo& Vendor, AcVendorSnapsho
 		AcVendorItem& Item = Out.items[Header.item_count++];
 		CopyVendorItem(Stock.ItemId, Description, Header.currency_wcid, Item);
 		Item.stock_ordinal = Header.item_count - 1;
-		Item.quantity = Stock.Amount < 0 ? MAX_uint32 : static_cast<uint32>(Stock.Amount);
+		const bool bUnlimited = AcCore::IsUnlimitedVendorStock(Stock);
+		Item.quantity = bUnlimited ? MAX_uint32 : static_cast<uint32>(Stock.Amount);
 		Item.maximum_quantity = Item.quantity;
-		if (Stock.Amount < 0)
+		if (bUnlimited)
 		{
 			Item.flags = AC_VENDOR_ITEM_STOCK | AC_VENDOR_ITEM_UNLIMITED;
 			++Header.stock_count;

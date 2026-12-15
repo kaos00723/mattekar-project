@@ -609,30 +609,83 @@ static bool BuildWinterAurora()
 	return BuildSkyMaterial(TEXT("M_AcWinterAurora"), BLEND_Additive, MTP_AfterDOF, [](const FAcSkyMaterialGraph& Graph)
 	{
 		UMaterialExpressionTextureCoordinate* Coordinates = Graph.TexCoord(0);
+		UMaterialExpressionTextureCoordinate* Layer = Graph.TexCoord(1);
 		UMaterialExpressionScalarParameter* Drift = Graph.Scalar(TEXT("Drift"), 0.0f);
 		UMaterialExpressionCustom* Offset = Graph.Custom(TEXT("Winter aurora folds"), CMOT_Float3, TEXT(R"HLSL(
-float t = Drift * 0.16;
-float wave = sin(UV.x * 10.0 - t);
-float lift = 0.015 * sin(UV.x * 13.0 + t) + 0.005 * sin(UV.x * 26.0 - 1.6 * t);
-return SkyDistance * float3(0.032 * wave + UV.y * 0.024 * sin(t + UV.x * 7.0), 0, lift);
-)HLSL"), { { TEXT("UV"), Coordinates }, { TEXT("Drift"), Drift },
+float t = Drift * 0.14;
+float p = UV.x * 15.0 + Layer.x * 3.6;
+float sway = 0.035 * sin(p - t) + 0.008 * sin(p * 2.3 + t);
+float lift = 0.014 * sin(p + t) + 0.009 * sin(p * 2.6 - 1.3 * t);
+// Depth scales the lateral motion. Lean towards a common point near the zenith.
+return SkyDistance * float3(Layer.y * sway - UV.y * 0.051, UV.y * 0.025, lift);
+)HLSL"), { { TEXT("UV"), Coordinates }, { TEXT("Layer"), Layer }, { TEXT("Drift"), Drift },
 			{ TEXT("SkyDistance"), Graph.Scalar(TEXT("SkyDistance"), 0.0f) } });
 		UMaterialExpressionCustom* Curtain = Graph.Custom(TEXT("Winter aurora rays"), CMOT_Float3, TEXT(R"HLSL(
 float u = UV.x;
 float v = UV.y;
-float x = u - 0.034 * v + Drift * 0.0028;
-float swathe = 0.70 + 0.19 * sin(x * 32.0) + 0.11 * sin(x * 73.0 - Drift * 0.13);
-float rays = 0.78 + 0.12 * sin(x * 187.0) + 0.10 * sin(x * 356.0) + 0.07 * sin(x * 580.0);
-float edge = smoothstep(0.0, 0.31, min(u, 1.0 - u));
-float h = max(0.0, v) / (0.50 + 0.50 * swathe * rays);
-float base = smoothstep(-0.085, 0.012, v) * (1.0 - smoothstep(0.55, 1.0, h));
-float3 green = float3(0.19, 1.0, 0.72) * exp2(-7.6 * h);
-float3 violet = float3(0.092, 0.024, 0.136) * smoothstep(0.25, 0.72, h);
-return (green + violet) * (12.0 * Brightness * edge * (0.56 + 0.77 * smoothstep(0.42, 0.76, u)) * base * swathe * rays);
-)HLSL"), { { TEXT("UV"), Coordinates }, { TEXT("Drift"), Drift },
+float x = u + Layer.x * 0.71 + Drift * 0.0023;
+float edge = smoothstep(0.0, 0.24, min(u, 1.0 - u));
+float pulse = 0.54 + 0.28 * sin(24.0 * x - Drift * 0.17) + 0.18 * sin(51.0 * x + Drift * 0.09);
+float fold = 0.085 + 1.5 * pulse * pulse;
+float strand = x + 0.006 * v * sin(37.0 * x - Drift * 0.08) + 0.003 * sin(94.0 * x + Drift * 0.11);
+float rays = 0.74 + 0.15 * sin(183.0 * strand) + 0.11 * sin(447.0 * strand)
+    + 0.10 * sin(769.0 * strand + Drift * 0.19) + 0.085 * sin(1251.0 * strand);
+float activity = smoothstep(0.45, 1.0, Strength);
+float reach = lerp(0.76, 1.0, smoothstep(1.0, 1.35, Strength));
+float h = v / (reach * (0.28 + 0.24 * pulse + 0.40 * rays));
+float veil = smoothstep(0.0, max(fwidth(v), 0.003), v) * (1.0 - smoothstep(0.55, 1.0, h));
+float3 hem = float3(0.24, 1.0, 0.026);
+float3 green = lerp(hem, float3(0.002, 1.0, 0.13), smoothstep(0.0, 0.055, h));
+float3 fringe = lerp(float3(0.49, 0.055, 0.92), float3(0.92, 0.025, 0.59), smoothstep(0.9, 1.35, Strength));
+// A narrow continuous lower edge breaks up into rays as it climbs.
+float rim = activity * exp2(-65.0 * h);
+float3 light = green * exp2(-7.8 * h) + fringe * (0.17 * smoothstep(0.19, 0.58, h));
+float3 glow = float3(0.001, 0.046, 0.021) * (1.0 - smoothstep(0.0, 0.56, h));
+float weight = lerp(0.76, 0.48, Layer.x * 0.5);
+weight *= lerp(0.32, 1.0, activity) * lerp(1.0, activity, saturate(Layer.x));
+return (light * rays + hem * rim + glow) * (veil * 73.0 * Brightness * Strength * edge * fold * weight);
+)HLSL"), { { TEXT("UV"), Coordinates }, { TEXT("Layer"), Layer }, { TEXT("Drift"), Drift },
+			{ TEXT("Strength"), Graph.Scalar(TEXT("Strength"), 1.0f) },
 			{ TEXT("Brightness"), Graph.Scalar(TEXT("Brightness"), 0.0f) } });
 		Graph.Material.GetEditorOnlyData()->WorldPositionOffset.Connect(0, Offset);
 		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Curtain);
+	});
+}
+
+static bool BuildWinterGrade()
+{
+	return BuildPostProcessMaterial(TEXT("M_AcWinterGrade"), BL_SceneColorAfterDOF, [](const FAcSkyMaterialGraph& Graph)
+	{
+		UMaterialExpressionSceneTexture* Scene = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
+		Scene->SceneTextureId = PPI_PostProcessInput0;
+		UMaterialExpressionSceneTexture* Depth = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
+		Depth->SceneTextureId = PPI_SceneDepth;
+		UMaterialExpressionCustom* Grade = Graph.Custom(
+			TEXT("Winter grade: muted greens, cool shadows, a pale cool horizon"), CMOT_Float3, WinterGradeCode(),
+			{ { TEXT("Scene"), Scene }, { TEXT("Depth"), Depth },
+			  { TEXT("CameraVector"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(Graph.Material) },
+			  { TEXT("Strength"), Graph.Scalar(TEXT("Strength"), 0.0f) },
+			  { TEXT("Day"), Graph.Scalar(TEXT("Day"), 1.0f) },
+			  { TEXT("SunHeight"), Graph.Scalar(TEXT("SunHeight"), 1.0f) },
+			  { TEXT("ShadowLift"), Graph.Scalar(TEXT("ShadowLift"), 10.0f) },
+			  { TEXT("LowSunTint"), Graph.Vector(TEXT("LowSunTint"), FLinearColor(1.62f, 1.07f, 0.60f)) },
+			  { TEXT("SunGlowTint"), Graph.Vector(TEXT("SunGlowTint"), FLinearColor(1.95f, 1.32f, 0.82f)) },
+			  { TEXT("GreenDesaturation"), Graph.Scalar(TEXT("GreenDesaturation"), 0.6f) },
+			  { TEXT("ShadowLow"), Graph.Scalar(TEXT("ShadowLow"), 0.0f) },
+			  { TEXT("ShadowHigh"), Graph.Scalar(TEXT("ShadowHigh"), 12.0f) },
+			  { TEXT("ShadowTint"), Graph.Vector(TEXT("ShadowTint"), FLinearColor(0.92f, 0.965f, 1.09f)) },
+			  { TEXT("HighlightLow"), Graph.Scalar(TEXT("HighlightLow"), 9.0f) },
+			  { TEXT("HighlightHigh"), Graph.Scalar(TEXT("HighlightHigh"), 40.0f) },
+			  { TEXT("HighlightTint"), Graph.Vector(TEXT("HighlightTint"), FLinearColor(0.81f, 0.76f, 0.72f)) },
+			  { TEXT("SkyDepth"), Graph.Scalar(TEXT("SkyDepth"), 1000000.0f) },
+			  { TEXT("HorizonHeight"), Graph.Scalar(TEXT("HorizonHeight"), 0.85f) },
+			  { TEXT("HorizonAmount"), Graph.Scalar(TEXT("HorizonAmount"), 0.88f) },
+			  { TEXT("HorizonTint"), Graph.Vector(TEXT("HorizonTint"), FLinearColor(1.8f, 2.36f, 3.72f)) },
+			  // Stay neutral at night (#8395): UAcSeasonDomain::WinterAmbientTintNight cancels AC's purple night
+			  // ambient on the SkyLight itself so unlit falling snow, moonlight and lamps do not turn green.
+			  { TEXT("NightCool"), Graph.Vector(TEXT("NightCool"), FLinearColor(1.0f, 1.0f, 1.0f)) },
+			  { TEXT("Cool"), Graph.Vector(TEXT("Cool"), FLinearColor(0.97f, 0.99f, 1.03f)) } });
+		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Grade);
 	});
 }
 
@@ -645,6 +698,10 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 	if (FParse::Param(*Params, TEXT("FarTerrainOnly")))
 	{
 		return BuildFarTerrainMaterial() ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("WinterGradeOnly")))
+	{
+		return BuildWinterGrade() ? 0 : 1;
 	}
 	bool bOk = true;
 	bOk &= BuildFarTerrainMaterial();
@@ -686,37 +743,7 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 			  { TEXT("SkyDepth"), Graph.Scalar(TEXT("SkyDepth"), 1000000.0f) } });
 		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Rays);
 	});
-	bOk &= BuildPostProcessMaterial(TEXT("M_AcWinterGrade"), BL_SceneColorAfterDOF, [](const FAcSkyMaterialGraph& Graph)
-	{
-		UMaterialExpressionSceneTexture* Scene = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
-		Scene->SceneTextureId = PPI_PostProcessInput0;
-		UMaterialExpressionSceneTexture* Depth = AddSkyExpression<UMaterialExpressionSceneTexture>(Graph.Material);
-		Depth->SceneTextureId = PPI_SceneDepth;
-		UMaterialExpressionCustom* Grade = Graph.Custom(
-			TEXT("Winter grade: muted greens, cool shadows, a pale cool horizon"), CMOT_Float3, WinterGradeCode(),
-			{ { TEXT("Scene"), Scene }, { TEXT("Depth"), Depth },
-			  { TEXT("CameraVector"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(Graph.Material) },
-			  { TEXT("Strength"), Graph.Scalar(TEXT("Strength"), 0.0f) },
-			  { TEXT("Day"), Graph.Scalar(TEXT("Day"), 1.0f) },
-			  { TEXT("SunHeight"), Graph.Scalar(TEXT("SunHeight"), 1.0f) },
-			  { TEXT("ShadowLift"), Graph.Scalar(TEXT("ShadowLift"), 10.0f) },
-			  { TEXT("LowSunTint"), Graph.Vector(TEXT("LowSunTint"), FLinearColor(1.62f, 1.07f, 0.60f)) },
-			  { TEXT("SunGlowTint"), Graph.Vector(TEXT("SunGlowTint"), FLinearColor(1.95f, 1.32f, 0.82f)) },
-			  { TEXT("GreenDesaturation"), Graph.Scalar(TEXT("GreenDesaturation"), 0.6f) },
-			  { TEXT("ShadowLow"), Graph.Scalar(TEXT("ShadowLow"), 0.0f) },
-			  { TEXT("ShadowHigh"), Graph.Scalar(TEXT("ShadowHigh"), 12.0f) },
-			  { TEXT("ShadowTint"), Graph.Vector(TEXT("ShadowTint"), FLinearColor(0.92f, 0.965f, 1.09f)) },
-			  { TEXT("HighlightLow"), Graph.Scalar(TEXT("HighlightLow"), 9.0f) },
-			  { TEXT("HighlightHigh"), Graph.Scalar(TEXT("HighlightHigh"), 40.0f) },
-			  { TEXT("HighlightTint"), Graph.Vector(TEXT("HighlightTint"), FLinearColor(0.81f, 0.76f, 0.72f)) },
-			  { TEXT("SkyDepth"), Graph.Scalar(TEXT("SkyDepth"), 1000000.0f) },
-			  { TEXT("HorizonHeight"), Graph.Scalar(TEXT("HorizonHeight"), 0.85f) },
-			  { TEXT("HorizonAmount"), Graph.Scalar(TEXT("HorizonAmount"), 0.88f) },
-			  { TEXT("HorizonTint"), Graph.Vector(TEXT("HorizonTint"), FLinearColor(1.8f, 2.36f, 3.72f)) },
-			  { TEXT("NightCool"), Graph.Vector(TEXT("NightCool"), FLinearColor(0.95f, 1.23f, 0.87f)) },
-			  { TEXT("Cool"), Graph.Vector(TEXT("Cool"), FLinearColor(0.97f, 0.99f, 1.03f)) } });
-		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Grade);
-	});
+	bOk &= BuildWinterGrade();
 	bOk &= BuildSkyMaterial(TEXT("M_AcStars"), BLEND_Additive, MTP_AfterDOF, [](const FAcSkyMaterialGraph& Graph)
 	{
 		UMaterialExpressionCustom* Stars = Graph.Custom(

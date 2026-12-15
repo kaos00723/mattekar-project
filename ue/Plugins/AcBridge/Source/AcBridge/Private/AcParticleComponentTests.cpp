@@ -338,6 +338,35 @@ bool FAcParticleSurfacePolicyTest::RunTest(const FString&)
 	FAcParticleSurfaceMaterials Materials;
 	FString Error;
 	TestFalse(TEXT("Required texture cannot silently become a solid surface"), AcParticleMaterials::Create(Binding, nullptr, Materials, Error));
+	// Retail draws texel * min(1, light + luminosity): a fully luminous additive surface takes no
+	// light and is composed after the tone curve; one that takes light (the blue portal swirl is
+	// luminosity 0) stays in the scene's pre-tonemap pass, where its light is exposed.
+	Binding.SurfaceType = 0x10101;
+	Binding.BlendMode = Blend::Additive;
+	Binding.TextureSourceId = 0;
+	const auto AdditivePass = [&](float Luminosity, EMaterialTranslucencyPass& OutPass)
+	{
+		Binding.Luminosity = Luminosity;
+		FAcParticleSurfaceMaterials Surface;
+		FString SurfaceError;
+		const UMaterial* Master = AcParticleMaterials::Create(Binding, nullptr, Surface, SurfaceError) && Surface.FullOpacity
+			? Surface.FullOpacity->GetMaterial() : nullptr;
+		if (Master)
+		{
+			OutPass = Master->TranslucencyPass;
+		}
+		return Master != nullptr;
+	};
+	EMaterialTranslucencyPass LuminousPass = MTP_BeforeDOF;
+	EMaterialTranslucencyPass LitPass = MTP_AfterMotionBlur;
+	if (TestTrue(TEXT("Luminous additive particle binds a master"), AdditivePass(1.0f, LuminousPass)))
+	{
+		TestTrue(TEXT("Luminous additive particle composes after the tone curve"), LuminousPass == MTP_AfterMotionBlur);
+	}
+	if (TestTrue(TEXT("Lit additive particle binds a master"), AdditivePass(0.0f, LitPass)))
+	{
+		TestTrue(TEXT("Lit additive particle stays in a pre-tonemap pass"), LitPass != MTP_AfterMotionBlur);
+	}
 	UAcAssetLibrary* Assets = NewObject<UAcAssetLibrary>();
 	UStaticMesh* UnboundMesh = NewObject<UStaticMesh>();
 	TestNull(TEXT("Imported or unbound meshes cannot supply particle surface materials"),
@@ -1383,68 +1412,4 @@ bool FAcStaticParticleProgramTest::RunTest(const FString&)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcParticleAdditiveStackDepthTest,
-	"Mattekar.Particles.Presentation.AdditiveStackDepth",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FAcParticleAdditiveStackDepthTest::RunTest(const FString&)
-{
-	// The candle glow (0x32000829): one quad reborn each second -- its gamma-space add must stay exact.
-	FAcEmitterSpec Glow;
-	Glow.EmitterType = 1;
-	Glow.MaxParticles = 1;
-	Glow.Birthrate = 1.0 / 30.0;
-	Glow.Lifespan = 1.0;
-	constexpr float CardHalfM = 1.0f;
-	TestEqual(TEXT("A lone quad is its own stack"), UAcParticleComponent::AdditiveStackDepth(Glow, 1.0f, CardHalfM), 1.0f);
-	// The torch flame (0x3200002F): a birth every 0.2 s living 2 s keeps ten quads alive.
-	FAcEmitterSpec Flame = Glow;
-	Flame.MaxParticles = 20;
-	Flame.Birthrate = 0.2;
-	Flame.Lifespan = 2.0;
-	TestEqual(TEXT("Steady population is lifespan over interval"),
-		UAcParticleComponent::AdditiveStackDepth(Flame, 1.0f, CardHalfM), 10.0f, 1.0e-4f);
-	TestEqual(TEXT("Overlap scales the stacked share"),
-		UAcParticleComponent::AdditiveStackDepth(Flame, 0.5f, CardHalfM), 5.5f, 1.0e-4f);
-	TestEqual(TEXT("Zero overlap treats every quad alone"),
-		UAcParticleComponent::AdditiveStackDepth(Flame, 0.0f, CardHalfM), 1.0f);
-	TestEqual(TEXT("Quads born at one point stack whatever their size"),
-		UAcParticleComponent::AdditiveStackDepth(Flame, 1.0f, 0.0f), 10.0f, 1.0e-4f);
-	// A quad is sized where it is most opaque: born when it fades out, grown when it fades in.
-	TestEqual(TEXT("Fading out peaks at the start scale"), UAcParticleComponent::PeakOpacityScale(0.1f, 6.0f, 0.0f, 1.0f), 0.1f);
-	TestEqual(TEXT("Fading in peaks at the final scale"), UAcParticleComponent::PeakOpacityScale(0.1f, 6.0f, 1.0f, 0.0f), 6.0f);
-	TestEqual(TEXT("Constant opacity takes the mean scale"),
-		UAcParticleComponent::PeakOpacityScale(0.1f, 6.0f, 0.5f, 0.5f), 3.05f, 1.0e-4f);
-	// The dungeon haze (0x32000406): 25 cards born up to 5 m apart, each growing 0.1 -> 6 while
-	// it fades out. Counted as one stack it lit a dark room 25^1.2 over retail.
-	FAcEmitterSpec Haze = Glow;
-	Haze.MaxParticles = 25;
-	Haze.Birthrate = 0.2;
-	Haze.Lifespan = 5.0;
-	Haze.MaxOffset = 5.0f;
-	const float HazeDepth = UAcParticleComponent::AdditiveStackDepth(Haze, 1.0f, CardHalfM * 0.1f);
-	TestTrue(TEXT("Cards scattered wider than themselves barely stack"), HazeDepth > 1.0f && HazeDepth < 1.05f);
-	const float FadeInDepth = UAcParticleComponent::AdditiveStackDepth(Haze, 1.0f, CardHalfM * 6.0f);
-	TestTrue(TEXT("A card brightest at full size stacks more than one brightest while small"), FadeInDepth > HazeDepth * 4.0f);
-	TestTrue(TEXT("Scattered cards never stack more than cards born together"), FadeInDepth < 25.0f);
-	Haze.MaxOffset = 0.0f;
-	TestEqual(TEXT("Without scatter the whole population stacks"),
-		UAcParticleComponent::AdditiveStackDepth(Haze, 1.0f, CardHalfM * 0.1f), 25.0f, 1.0e-4f);
-	Flame.Lifespan = 100.0;
-	TestEqual(TEXT("Population is capped by the slot count"),
-		UAcParticleComponent::AdditiveStackDepth(Flame, 1.0f, CardHalfM), 20.0f, 1.0e-4f);
-	Flame.Birthrate = 0.0;
-	TestEqual(TEXT("A zero interval fills every slot"),
-		UAcParticleComponent::AdditiveStackDepth(Flame, 1.0f, CardHalfM), 20.0f, 1.0e-4f);
-	FAcEmitterSpec Trail = Flame;
-	Trail.EmitterType = 2;
-	TestEqual(TEXT("Per-meter trails lay quads along a path"),
-		UAcParticleComponent::AdditiveStackDepth(Trail, 1.0f, CardHalfM), 1.0f);
-	Trail.InitialParticles = 6;
-	TestEqual(TEXT("An up-front burst is born stacked"),
-		UAcParticleComponent::AdditiveStackDepth(Trail, 1.0f, CardHalfM), 6.0f, 1.0e-4f);
-	Trail.InitialParticles = 50;
-	TestEqual(TEXT("A burst is capped by the slot count"),
-		UAcParticleComponent::AdditiveStackDepth(Trail, 1.0f, CardHalfM), 20.0f, 1.0e-4f);
-	return true;
-}
 #endif // WITH_DEV_AUTOMATION_TESTS

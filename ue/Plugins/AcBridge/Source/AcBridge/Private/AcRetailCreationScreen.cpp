@@ -175,6 +175,7 @@ void UAcRetailCreationScreen::PresentCreation()
 	Window->SetGhosted(CreationHelp, !CanEdit());
 	if (Domain->GetModel()->HasCreationState())
 	{
+		PresentPageHelp(Page);
 		switch (Page)
 		{
 		case 0: PresentHeritage(); break;

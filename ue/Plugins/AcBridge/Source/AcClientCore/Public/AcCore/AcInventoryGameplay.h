@@ -104,6 +104,9 @@ namespace AcCore
 	AC_CORE_API uint32_t FindEquippedWeaponBlockingOffHand(const FShadowState& State);
 	AC_CORE_API uint32_t FindStackForAutoMerge(const FShadowState& State, uint32_t ItemId,
 		uint32_t ContainerId, uint32_t Quantity, const FSalvagePanel* Salvage = nullptr);
+	// Retail's ItemHolder::AttemptMerge: a merge moves no more than the target stack has room for, so a whole
+	// stack dropped on a partial one fills it and the rest stays. Quantity unchanged for an unknown or full target.
+	AC_CORE_API uint32_t FitMergeQuantity(const FShadowState& State, uint32_t TargetId, uint32_t Quantity);
 
 	// Retail's target-cursor question (ItemHolder::TargetCompatibleWithObject asked quietly) for a source
 	// already in target mode over Target; nullopt when either object is unknown, as the retail check

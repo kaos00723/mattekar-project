@@ -162,12 +162,31 @@ ones keep the constructor's defaults:
 | `0x14`, `0x15` | horizontal, vertical justification: 1 centre, 2 left, 3 right, 4 top, 5 bottom | 2, 4 |
 | `0x1A` | fonts, an array whose first element is the font | `0x40000002` |
 | `0x1B` | colours, an array whose first element is the text colour | `0xFFFFFFFF` |
+| `0x20` | one line (`SetOneLine`, VA `0x468400`: bit `0x2` of `m_bitField`) | off |
 | `0x21` | outline | off |
 | `0x22` | outline colour | `0xFF000000` |
 | `0x23` to `0x26` | left, right, top, bottom margins | 0 |
 
+A one-line element (`0x20`) is laid out by `GlyphList::Recalculate` (VA `0x473BC0`) with no break
+at all: neither at the width nor after a line feed, which draws nothing. Only a final line feed
+still adds an empty line. `UIElement_Text::RecalculateTruncation` then compares the text's width, not its height, with the element's, and
+truncates line 0 with the trailer (`0xC7`); the truncation tooltip (`0xD0`) follows the same
+test. The flag is per state (the toolbar's selected name sets it only in states `0x1000000C` and
+`0x1000000D`). The core honours it in its static labels, wrapped text and fit-to-text rows. Every
+Original View editor that types a line feed on Enter edits an element without the flag, as
+retail's `CharacterHandler` drops Enter in a one-line field.
+
+Any other text element wraps at its width less its margins, with the breaks of
+[ui-chat.md](ui-chat.md) "Wrapping", and starts a line after each line feed. With a trailer,
+`RecalculateTruncation` compares the wrapped lines' height plus the margins with the element's
+height. When they are taller, `GlyphList::FindCompleteLineFromY` (VA `0x472BB0`) picks the last
+line whose running height (line heights only, from the first line) does not exceed the element's
+height, and never less than line 0. That line keeps what fits in the width less the margins and
+the trailer's width (`FindPosFromLineAndPixels`), then the trailer. Later lines are not drawn. A
+wrapped label is never truncated for width.
+
 Margins are clamped: top to the height, bottom to the height less the top margin, and the
-same horizontally. A label that fits its width lays out as one line. The line's width is
+same horizontally. The line's width is
 the sum of each glyph's layout width, which `Font::GetCharWidth` (VA `0x443550`) forms as
 leading bearing + trailing bearing + width added as unsigned bytes and kept to 8 bits. The
 line's height is the font's maximum character height. A unit the font does not cover
@@ -223,7 +242,15 @@ The same cue occurs on mouse-down on the Yes and No buttons in the `/die` questi
 
 ## Scrollbars
 
-A scrollbar (type 0xB) is a button whose image is its track. The list it serves sets it
+A scrollbar (type 0xB) is a button whose image is its track. A list or text names its bars by
+element id (properties `0x71` across, `0x72` down) and finds each with `UIElement::FindRelative`
+(VA `0x464690`; `GetScrollbarPointer`, VA `0x474280`): its own subtree first (children before
+grandchildren), then up through its ancestors: each ancestor's other children's subtrees, and
+only then (the loop's next step) the ancestor itself, so a nearer level wins over a farther one. Many bars share an id (every text box made from a
+template holds its own), so the nearest is the one; it must be a scrollbar whose own `FindRelative`
+of the list's id is the list. `PostInit` (VA `0x474870`) runs `UpdateScrollbarSize` across and down
+once the window is built, so every bar stands laid out and disabled before any content arrives.
+The list it serves sets it
 (`UIElement_Scrollable::UpdateScrollbarSize`, VA `0x474560`): with content extent `E` and view
 `V`, `E <= V` disables the bar and resets the position, and the thumb fraction is
 `min(V / E, 1)` (1 when `E` is 0). `UIElement_Scrollbar::UpdateLayout` (VA `0x471490`) then:

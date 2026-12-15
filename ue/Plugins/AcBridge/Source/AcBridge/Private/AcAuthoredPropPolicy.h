@@ -93,7 +93,12 @@ enum class ERole
 	// The square dungeon coal pit, the pedestal's bowl standing alone (batch-21, #4687).
 	SquareCoalPit,
 	// The drudges' burning log A-frame, drawn retail before batch-22 (#4777).
-	DrudgeBonfire
+	DrudgeBonfire,
+	// Dungeon ruins, Falatacot tomb monuments, Empyrean furniture and stronghold fixtures (batch-25).
+	FalatacotSarcophagus, RecluseSarcophagus, OfferingTable, FontGuardian,
+	FalatacotStatueBroken, FalatacotStatueWorn,
+	EmpyreanTable, EmpyreanBed, DarkEmpyreanTable, DarkEmpyreanLectern, DarkEmpyreanThrone, StonePedestal,
+	CreepyStatue, Wheelbarrow, BrewVat, Pillory, IronMaiden, IronCage, ArcheryTarget, TumerokChair
 };
 
 inline bool IsFortFixture(ERole Role)
@@ -140,7 +145,7 @@ inline bool IsThinLightHousing(ERole Role)
 	case ERole::ShoLantern: case ERole::ShoLanternVariant:
 	case ERole::BareCupSconce: case ERole::Candlestick: case ERole::Chandelier:
 	case ERole::FortTorch: case ERole::BareWallTorch:
-	case ERole::BlueWallTorch: case ERole::BracketCandle:
+	case ERole::BlueWallTorch: case ERole::BracketCandle: case ERole::IronCage:
 		return true;
 	default:
 		return false;
@@ -544,6 +549,27 @@ inline constexpr FRoleEntry RoleEntries[] =
 	// The drudges' log A-frame (#4777): placed in the burning tent and in dungeons, where the kit's fire burns on it
 	// (AcBurning::FrameSetup), and the Drudge Bonfire server object (wcid 35464).
 	{0x020006FA, ERole::DrudgeBonfire},
+	// Dungeon ruins, Falatacot monuments, Empyrean furniture and stronghold fixtures (batch-25), with single-part twins.
+	{0x02001051, ERole::FalatacotSarcophagus}, {0x0200117E, ERole::FalatacotSarcophagus},
+	{0x020011BF, ERole::RecluseSarcophagus}, {0x020011BE, ERole::RecluseSarcophagus},
+	{0x0200104F, ERole::OfferingTable},
+	{0x020011AA, ERole::FontGuardian}, {0x01003528, ERole::FontGuardian}, {0x020011A2, ERole::FontGuardian},
+	{0x02001053, ERole::FalatacotStatueBroken}, {0x02001178, ERole::FalatacotStatueBroken}, {0x0200117C, ERole::FalatacotStatueBroken},
+	{0x02001052, ERole::FalatacotStatueWorn}, {0x02001176, ERole::FalatacotStatueWorn}, {0x0200117A, ERole::FalatacotStatueWorn},
+	{0x02000955, ERole::EmpyreanTable},
+	{0x0200097F, ERole::EmpyreanBed},
+	{0x02000936, ERole::DarkEmpyreanTable},
+	{0x02000933, ERole::DarkEmpyreanLectern},
+	{0x02000931, ERole::DarkEmpyreanThrone},
+	{0x02000C81, ERole::StonePedestal},
+	{0x0200042B, ERole::CreepyStatue}, {0x010011D5, ERole::CreepyStatue},
+	{0x02000710, ERole::Wheelbarrow}, {0x01000E5F, ERole::Wheelbarrow},
+	{0x02001077, ERole::BrewVat},
+	{0x02001281, ERole::Pillory},
+	{0x0200126E, ERole::IronMaiden},
+	{0x02001277, ERole::IronCage},
+	{0x02000F31, ERole::ArcheryTarget}, {0x01002E41, ERole::ArcheryTarget},
+	{0x02000ABB, ERole::TumerokChair},
 	{0x02000396, ERole::LargeStair},
 	{0x02000A4A, ERole::SmallStair},
 	{0x01002DE6, ERole::FishingRod},
@@ -787,7 +813,9 @@ inline bool HasSkeletalSource(uint32_t Id)
 		Value == ERole::BracketCandle || Value == ERole::FortTorch || Value == ERole::DrudgeBonfire ||
 		Value == ERole::JojiiShrine || Value == ERole::RobedStatue || Value == ERole::Gatestone ||
 		Value == ERole::SandstoneAltar || Value == ERole::DarkCrystalSpire || Value == ERole::StoneSign ||
-		Value == ERole::GauntletArena || Value == ERole::FlowerWreath;
+		Value == ERole::GauntletArena || Value == ERole::FlowerWreath ||
+		Value == ERole::FalatacotSarcophagus || Value == ERole::RecluseSarcophagus || Value == ERole::OfferingTable ||
+		Value == ERole::FontGuardian || Value == ERole::CreepyStatue || Value == ERole::ArcheryTarget;
 }
 
 inline bool IsTable(ERole Value)
@@ -796,6 +824,7 @@ inline bool IsTable(ERole Value)
 		Value == ERole::LargeTable || Value == ERole::SmallTable || Value == ERole::Desk ||
 		Value == ERole::LowTable || Value == ERole::LogTable || Value == ERole::SandstoneTable ||
 		Value == ERole::InlaidTable || Value == ERole::LongInlaidTable || Value == ERole::RoundInlaidTable ||
+		Value == ERole::EmpyreanTable || Value == ERole::DarkEmpyreanTable ||
 		Value == ERole::DockLanding || Value == ERole::DockSection || Value == ERole::DockEnd;
 }
 

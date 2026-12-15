@@ -177,6 +177,7 @@ namespace AcCore
 		std::vector<FHookParticle> HookParticles;
 		uint32_t MoveOriginCell = 0;
 		uint32_t PlaybackGeneration = 0;
+		EMotionStepGate StepGate = EMotionStepGate::NotUpdated;
 		uint32_t ForceCorrections = 0;
 		FObjectPosition ViewerResetPosition;
 		uint32_t ViewerResetSequence = 0;

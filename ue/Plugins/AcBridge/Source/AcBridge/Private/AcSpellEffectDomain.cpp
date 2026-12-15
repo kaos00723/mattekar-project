@@ -1306,10 +1306,12 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		Seen.Add(OwnerPair.Key);
 		FProjectile& Projectile = Projectiles.FindOrAdd(OwnerPair.Key);
-		const bool bDrawFlight = Projectile.Rules.Sight(OwnerPair.Value.Serial, bClaimed, FlightEmitter != nullptr,
-			bRetailImpact);
 		FTransform Transform;
-		if (bDrawFlight && GetProjectileTransform(OwnerPair.Key, *FlightEmitter, Ctx, Transform))
+		const bool bPlaced = FlightEmitter && GetProjectileTransform(OwnerPair.Key, *FlightEmitter, Ctx, Transform);
+		// A bolt that holds still has stopped where it struck on the client, its flight emitter still running (#8393).
+		const bool bMoving = bPlaced && Projectile.Rules.Track(Transform.GetLocation(), Ctx.World->GetTimeSeconds());
+		const bool bDrawFlight = Projectile.Rules.Sight(OwnerPair.Value.Serial, bClaimed, bMoving, bRetailImpact);
+		if (bDrawFlight)
 		{
 			const bool bFlying = Projectile.Flight.Component.IsValid();
 			PresentFlight(Projectile.Flight, FlightClaim.Look, GetProjectileLevel(OwnerPair.Key, FlightClaim.Level),
@@ -1322,8 +1324,8 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		else
 		{
-			// No flight running, the bolt has struck, or nowhere to place it this frame: never leave it at a stale
-			// place.
+			// No flight running, the bolt has struck or stopped, or nowhere to place it this frame: never leave it at a
+			// stale place.
 			RetireFlight(Projectile.Flight);
 		}
 		Projectile.Rules.Flew(Projectile.Flight.Component.IsValid());

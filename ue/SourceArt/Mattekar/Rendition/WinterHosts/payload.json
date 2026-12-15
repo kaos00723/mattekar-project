@@ -1,15 +1,15 @@
 {
   "source": "source/assets/winter-hosts/fittings.py",
   "spdx_license": "MIT",
-  "revision": 2,
+  "revision": 3,
   "files": {
-    "TinLantern.mesh.json": "b0a6d91151f5dd874ed5cd8f2bcc2ac1d83c00343a69113c4138252e71964d77",
-    "SillCandles.mesh.json": "a6aa138e069e4ccbd94a389b769d2fa58f3a5ece1d8b455557330e4ca8192ecc",
-    "FirSwag.mesh.json": "4367ce53be63aa781786a2e77de63499c8647d0bce59c9593748c7ab7187f81a",
-    "HollyWreath.mesh.json": "3b2692ee28a4bd0e9e4569168b80493653eb888baab935bea962d5f236e754ad",
-    "PaperShade.mesh.json": "d8f1234f6a9ce5437d996e144a75ad816813f442835d091d7c73e4454844eec3",
-    "VigilString.mesh.json": "52157663a22b5be1db1ea8f71fcc088a9025ead2ca3db79d4a854baca5d4864a",
-    "WovenTie.mesh.json": "ca918147539dfe79b991873bb45585d3a621b63a59e591193c98ac32794a19b1",
-    "ClayLights.mesh.json": "1007fc2860656a07ae2a9029f03484af166e64588ccde7c24d073c63d8394bae"
+    "TinLantern.mesh.json": "f459f212aa2922f126a406b1b3dabea7de4aa157c847b8695b8407762a68e107",
+    "SillCandles.mesh.json": "84d5192b64a58f3017f1315f03bf76580a027e0b7e79d59752b5e305cd04f0e4",
+    "FirSwag.mesh.json": "2f428495ebe554403de1f916c2c07d0271dd2d09fdb232e89e0a3b3175ccc709",
+    "HollyWreath.mesh.json": "abb7c0f3d4a8ae40f635a4617a4f91900a9ef3d4043af12e8e5b5550cae78485",
+    "PaperShade.mesh.json": "0a05610ae7ee91976c2d5c222c43ab2d9069ed9b56dd202e648dad47b864ff92",
+    "VigilString.mesh.json": "38152185514a3e1bf3da9b5fe31df3b6b67be2cf874adcdc7d78c636b6703e7c",
+    "WovenTie.mesh.json": "cc6c97a41d512d00663e331dd647ce5ce719f1a8ff4c492f1795b398e919c849",
+    "ClayLights.mesh.json": "93244ea9837d3f2ae3a3af036c461c91ffa0ec1083b66f04dd2b2d8011618102"
   }
 }

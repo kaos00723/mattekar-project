@@ -242,14 +242,14 @@ void UAcPreWorldDomain::ToggleCreationAttributeLock(int32 Attribute)
 	CreationAttributeLocks = static_cast<uint8>(CreationAttributeLocks ^ (1u << Attribute));
 }
 
-bool UAcPreWorldDomain::DragCreationAttribute(int32 Attribute, int32 Wanted)
+bool UAcPreWorldDomain::DragCreationAttribute(int32 Attribute, int32 Wanted, bool bHonorLocks)
 {
 	if (!Model)
 	{
 		return false;
 	}
 	ForgetStaleCreationAttributeLocks();
-	const uint8 Locks = CreationAttributeLocks;
+	const uint8 Locks = bHonorLocks ? CreationAttributeLocks : 0u;
 	AcPreWorldCreationProposal Draft = GetPresentedCreation();
 	int32 Next = CreationBalanceNext;
 	if (!AcPreWorldCreationCredits::DragAttribute(Draft, GetPresentedTotalAttributeCredits(), Attribute, Wanted, Locks,
@@ -264,7 +264,7 @@ bool UAcPreWorldDomain::DragCreationAttribute(int32 Attribute, int32 Wanted)
 int32 UAcPreWorldDomain::GetCreationAttributeCeiling(int32 Attribute) const
 {
 	return Model ? AcPreWorldCreationCredits::AttributeCeiling(GetPresentedCreation(),
-		GetPresentedTotalAttributeCredits(), Attribute, GetCreationAttributeLocks()) : 0;
+		GetPresentedTotalAttributeCredits(), Attribute, 0u) : 0;
 }
 
 int32 UAcPreWorldDomain::GetPresentedTotalAttributeCredits() const

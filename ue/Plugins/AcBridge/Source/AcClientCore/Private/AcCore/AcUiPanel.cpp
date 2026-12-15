@@ -456,6 +456,7 @@ namespace AcCore
 			Root.reset();
 			return false;
 		}
+		PlaceInitialScrollbars();
 		return true;
 	}
 

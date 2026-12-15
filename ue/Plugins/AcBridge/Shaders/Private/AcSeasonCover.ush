@@ -399,6 +399,25 @@ AC_SEASON_INLINE float AcSnowShade(float NdotL, float Direct)
 	return Direct * Away + (1.0f - Direct) * 0.5f;
 }
 
+// Outer-space key illuminance (lux) separating moonlight (~15-25 lux) from daylight (>= 135 lux).
+// Measured before atmospheric scattering so low sunlight and deep daytime shadows keep daytime albedo.
+AC_SEASON_INLINE float AcSnowDaylightFactor(float KeyMaxLux)
+{
+	return AcSeasonSmoothStep(28.0f, 135.0f, KeyMaxLux);
+}
+
+// Moonlight and winter sky already tint snow blue. At night, neutralize the extra blue bias
+// while keeping snow's bright reflectance (~0.50 linear albedo, matching retail tundra snow
+// under moonlight) so snow reads clearly white against bare ground (#8268, #8380).
+AC_SEASON_TABLE AcSnowNightTintR = 0.76f;
+AC_SEASON_TABLE AcSnowNightTintG = 0.75f;
+AC_SEASON_TABLE AcSnowNightTintB = 0.59f;
+
+AC_SEASON_INLINE float AcSnowTintChannel(float DayTint, float NightTint, float Daylight)
+{
+	return NightTint + (DayTint - NightTint) * AcSeasonClamp01(Daylight);
+}
+
 // Glints: a sparse share of world-locked facets (cells of GlintCellCm) lie tilted and smooth, so the sun's own
 // specular catches a few of them from any view and they twinkle as the camera moves. They fade out with distance
 // before a cell is smaller than a pixel, where they would only shimmer.

@@ -9,9 +9,14 @@
 #include "AcEnvironmentPresentationState.h"
 #include "AcEnvironmentSpatialService.h"
 #include "AcSurfaceResponseDomain.h"
+#include "Util/AcMeshCollision.h"
 
 #include "Camera/PlayerCameraManager.h"
+#include "CollisionQueryParams.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 
@@ -33,10 +38,16 @@ namespace
 	constexpr float StructureClearanceCm = 45.0f;
 	constexpr float BelowTerrainCm = 60.0f;
 	constexpr float SnowPuffDepthM = 0.02f;
-	// The planted source foot bone rides the rendered surface (measured 2-4 cm above open
-	// terrain), including floors and plazas that sit above the heightfield, so bursts spawn at
-	// the foot rather than at terrain height (raised onto displaced snow), lifted just clear.
+	// Bursts sit on the drawn surface under the foot (terrain, floor, plaza or bridge), lifted just clear.
 	constexpr float GroundLiftCm = 1.0f;
+	// #8391: the ground under a contact (held no higher than the body's feet, so a swinging foot does not
+	// lift it) is traced from a little above it -- a foot, or the lagging body uphill, sits up to ~50 cm
+	// into the drawn ground on a slope, yet a table top or overhang stays out of reach -- down to where a
+	// cellar floor would be; a missed step keeps its own height.
+	constexpr double GroundTraceAboveCm = 55.0;
+	constexpr double GroundTraceBelowCm = 120.0;
+	constexpr int32 MaxHiddenGroundHits = 4;
+	const FName TerrainSurfaceTag(TEXT("AcTerrainSurface"));
 
 	// Fallback cadence while plant detection finds no step (nominal feet, an unfamiliar rig):
 	// one step per stride of travel, bounded to a plausible walk/run cadence, starting once
@@ -300,6 +311,67 @@ FAcFootstepEffectV1 UAcEffectsDomain::ClassifyEnvironmentalContact(
 		? Make(EClass::Dust, DirtTint) : None;
 }
 
+FVector UAcEffectsDomain::HoldFootfallAtBodyFeet(const FVector& StepAbsoluteCm, const TOptional<double>& BodyAbsoluteZ)
+{
+	// A mid-swing foot (a cadence step) is up to ~45 cm off the ground; the ground trace starts from the
+	// body's feet so it cannot settle on a table the foot swung past.
+	if (!BodyAbsoluteZ.IsSet())
+	{
+		return StepAbsoluteCm;
+	}
+	return FVector(StepAbsoluteCm.X, StepAbsoluteCm.Y, FMath::Min(StepAbsoluteCm.Z, BodyAbsoluteZ.GetValue()));
+}
+
+TOptional<double> UAcEffectsDomain::TraceEnvironmentalContactGround(const UWorld& World,
+	const FVector& ContactAbsoluteCm, bool& bOutTerrain)
+{
+	bOutTerrain = false;
+	// Terrain, floors and bridges are world-static; the walker, creatures and effects are not. A hidden
+	// collision stand-in (its component or its actor hidden), and a see-through face, are not the surface
+	// the player sees.
+	const FVector Local = ContactAbsoluteCm - FVector(World.OriginLocation);
+	const FVector From = Local + FVector(0.0, 0.0, GroundTraceAboveCm);
+	const FVector To = Local - FVector(0.0, 0.0, GroundTraceBelowCm);
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(AcFootfallGround), true);
+	Query.bReturnFaceIndex = true; // IsOpaqueCameraBlocker reads the hit section's material
+	for (int32 Hidden = 0; Hidden <= MaxHiddenGroundHits; ++Hidden)
+	{
+		FHitResult Hit;
+		if (!World.LineTraceSingleByObjectType(Hit, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Query))
+		{
+			return {};
+		}
+		const UPrimitiveComponent* Component = Hit.GetComponent();
+		if (!Component)
+		{
+			return {};
+		}
+		const AActor* Surface = Component->GetOwner();
+		if (Component->IsVisible() && !(Surface && Surface->IsHidden()) && AcUtil::IsOpaqueCameraBlocker(Hit))
+		{
+			bOutTerrain = Surface && Surface->ActorHasTag(TerrainSurfaceTag);
+			return Hit.ImpactPoint.Z + World.OriginLocation.Z;
+		}
+		Query.AddIgnoredComponent(Component);
+	}
+	return {};
+}
+
+FVector UAcEffectsDomain::SettleEnvironmentalContactOnGround(const FVector& ContactAbsoluteCm,
+	const TOptional<double>& GroundAbsoluteZ, bool bTerrain, FAcEnvironmentSpatialSampleV1& InOutSpatial)
+{
+	if (!GroundAbsoluteZ.IsSet())
+	{
+		return ContactAbsoluteCm;
+	}
+	if (bTerrain)
+	{
+		InOutSpatial.bTerrainHeightValid = true;
+		InOutSpatial.TerrainHeightAbsoluteCm = static_cast<float>(GroundAbsoluteZ.GetValue());
+	}
+	return FVector(ContactAbsoluteCm.X, ContactAbsoluteCm.Y, GroundAbsoluteZ.GetValue());
+}
+
 FVector UAcEffectsDomain::ResolveEnvironmentalContactSpawnPoint(
 	const FAcEnvironmentPresentationState& Environment,
 	const FAcEnvironmentSpatialSampleV1& Spatial, const FVector& ContactAbsoluteCm) const
@@ -356,18 +428,25 @@ bool UAcEffectsDomain::EmitEnvironmentalContactAt(
 	}
 	const EAcTerrainFootingV1 Footing = Assets
 		? Assets->FindTerrainFooting(Spatial.TerrainType) : EAcTerrainFootingV1::Unknown;
+	// The burst belongs on the drawn surface under the foot, not at a foot bone caught mid-swing (#8391).
+	bool bTerrainGround = false;
+	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	const TOptional<double> GroundZ = World
+		? TraceEnvironmentalContactGround(*World, AbsoluteCm, bTerrainGround) : TOptional<double>();
+	const FVector Contact = SettleEnvironmentalContactOnGround(AbsoluteCm, GroundZ, bTerrainGround, Spatial);
 	const FAcFootstepEffectV1 Effect = ClassifyEnvironmentalContact(
-		Environment, Spatial, Footing, static_cast<float>(AbsoluteCm.Z));
+		Environment, Spatial, Footing, static_cast<float>(Contact.Z));
 	if (CVarFootstepDebug.GetValueOnGameThread() > 0)
 	{
 		UE_LOG(LogAcObjectMirror, Log,
-			TEXT("AC_FOOTSTEP classify track=0x%016llX terrain=%u footing=%d class=%d sky=%.2f road=%.2f wet=%.2f/%d driver=%.2f snow=%.3f clearance=%.1f indoors=%d"),
+			TEXT("AC_FOOTSTEP classify track=0x%016llX terrain=%u footing=%d class=%d sky=%.2f road=%.2f wet=%.2f/%d driver=%.2f snow=%.3f clearance=%.1f ground=%s foot_above_ground=%.1f indoors=%d"),
 			static_cast<unsigned long long>(TrackKey), Spatial.TerrainType,
 			static_cast<int32>(Footing), static_cast<int32>(Effect.Class), Spatial.SkyExposure,
 			Spatial.RoadWeight, Environment.Wetness, Environment.bWetnessValid ? 1 : 0,
 			Spatial.WetnessDriver, Spatial.TerrainSnowDepthM,
-			Spatial.bTerrainHeightValid ? AbsoluteCm.Z - Spatial.TerrainHeightAbsoluteCm : -9999.0,
-			Environment.bIndoors ? 1 : 0);
+			Spatial.bTerrainHeightValid ? Contact.Z - Spatial.TerrainHeightAbsoluteCm : -9999.0,
+			!GroundZ.IsSet() ? TEXT("none") : bTerrainGround ? TEXT("terrain") : TEXT("structure"),
+			AbsoluteCm.Z - Contact.Z, Environment.bIndoors ? 1 : 0);
 	}
 	if (Effect.Class == EAcEnvironmentalContactParticleClassV1::None)
 	{
@@ -391,11 +470,11 @@ bool UAcEffectsDomain::EmitEnvironmentalContactAt(
 			static_cast<float>(VelocityCmPerSecond.Y), static_cast<float>(VelocityCmPerSecond.X)))
 		: 0.0f;
 	const bool bSpawned = SpawnEnvironmentalContactParticle(Effect,
-		ResolveEnvironmentalContactSpawnPoint(Environment, Spatial, AbsoluteCm), YawDegrees,
+		ResolveEnvironmentalContactSpawnPoint(Environment, Spatial, Contact), YawDegrees,
 		ContactWindExposure(Effect.Class, Spatial.SkyExposure),
 		ContactParticleWind(Effect.Class, Spatial.SkyExposure,
 			EnvironmentalContactParticleStats.LastResolvedWindVelocityCmPerSecond),
-		ResolveEnvironmentalContactGroundNormal(Environment, Spatial, AbsoluteCm));
+		ResolveEnvironmentalContactGroundNormal(Environment, Spatial, Contact));
 	// Per-contact-sweep spawn telemetry; one per environmental contact event. Verbose.
 	UE_LOG(LogAcObjectMirror, Verbose,
 		TEXT("AC_P3C_CONTACT_INTENT track=0x%016llX class=%d generation=%llu sweep_cm=%.1f spawned=%d"),
@@ -530,10 +609,14 @@ bool UAcEffectsDomain::UpdatePlayerFootfalls(
 			}
 		}
 		FAcEnvironmentSpatialSampleV1 Spatial;
-		const FVector Point = FeetMid + Ahead * PreviewAheadCm;
+		const FVector Beside = FeetMid + Ahead * PreviewAheadCm;
 		if (SurfaceResponse && SurfaceResponse->QueryEnvironmentSpatialSample(FootstepContactOwner,
-			Environment.EnvironmentStateGeneration, Point, Spatial))
+			Environment.EnvironmentStateGeneration, Beside, Spatial))
 		{
+			bool bTerrainGround = false;
+			const TOptional<double> GroundZ = World
+				? TraceEnvironmentalContactGround(*World, Beside, bTerrainGround) : TOptional<double>();
+			const FVector Point = SettleEnvironmentalContactOnGround(Beside, GroundZ, bTerrainGround, Spatial);
 			const FVector SpawnPoint =
 				ResolveEnvironmentalContactSpawnPoint(Environment, Spatial, Point);
 			const bool bSpawned = SpawnEnvironmentalContactParticle(Effect, SpawnPoint, 0.0f,
@@ -542,7 +625,7 @@ bool UAcEffectsDomain::UpdatePlayerFootfalls(
 					EnvironmentalContactParticleStats.LastResolvedWindVelocityCmPerSecond),
 				ResolveEnvironmentalContactGroundNormal(Environment, Spatial, Point));
 			UE_LOG(LogAcObjectMirror, Log, TEXT("AC_FOOTSTEP preview class=%d at=%s lift=%.1f spawned=%d"),
-				Preview, *SpawnPoint.ToCompactString(), SpawnPoint.Z - Point.Z, bSpawned ? 1 : 0);
+				Preview, *SpawnPoint.ToCompactString(), SpawnPoint.Z - Beside.Z, bSpawned ? 1 : 0);
 		}
 	}
 	if (!bMoving)
@@ -573,8 +656,8 @@ bool UAcEffectsDomain::UpdatePlayerFootfalls(
 			Lead.Z = 0.0;
 			Point += Lead;
 		}
-		const bool bSpawned = EmitEnvironmentalContactAt(Environment, TrackKey,
-			Contacts.ContactGeneration, Point, Velocity, 0.0f);
+		const bool bSpawned = EmitEnvironmentalContactAt(Environment, TrackKey, Contacts.ContactGeneration,
+			HoldFootfallAtBodyFeet(Point, Body ? TOptional<double>(BodyZ) : TOptional<double>()), Velocity, 0.0f);
 		if (Debug >= 1)
 		{
 			UE_LOG(LogAcObjectMirror, Log, TEXT("AC_FOOTSTEP step t=%.3f side=%d fallback=%d spawned=%d"),

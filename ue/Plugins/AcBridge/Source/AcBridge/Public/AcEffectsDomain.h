@@ -615,7 +615,19 @@ private:
 	bool UpdatePlayerFootfalls(const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentContactFrame& Contacts, float NowSeconds, int32& InOutEmissions,
 		int32 MaxEmissions);
-	/** The planted foot, lifted onto the water surface when the foot is under it (a splash
+	/** #8391: a player step's contact, held no higher than the body's feet (when the body is known) so a
+	 *  foot caught mid-swing does not lift the ground trace onto a table top it swung past. */
+	static FVector HoldFootfallAtBodyFeet(const FVector& StepAbsoluteCm, const TOptional<double>& BodyAbsoluteZ);
+	/** #8391: the top of the first drawn world-static surface under a contact, traced from a step above it;
+	 *  bOutTerrain when that surface is the terrain. Unset when nothing is under it. */
+	static TOptional<double> TraceEnvironmentalContactGround(const UWorld& World,
+		const FVector& ContactAbsoluteCm, bool& bOutTerrain);
+	/** #8391: the contact on the drawn ground under it rather than at the foot bone, which swings tens of
+	 *  centimetres up mid-stride. Traced terrain also replaces the sample's bilinear heightfield, which
+	 *  stands off the drawn terrain on a slope (#8214); without a trace the contact stays where it was. */
+	static FVector SettleEnvironmentalContactOnGround(const FVector& ContactAbsoluteCm,
+		const TOptional<double>& GroundAbsoluteZ, bool bTerrain, FAcEnvironmentSpatialSampleV1& InOutSpatial);
+	/** The contact on the ground, lifted onto the water surface when it is under it (a splash
 	 *  belongs to the waterline, not the riverbed). */
 	FVector ResolveEnvironmentalContactSpawnPoint(const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentSpatialSampleV1& Spatial, const FVector& ContactAbsoluteCm) const;
@@ -859,6 +871,20 @@ public:
 	}
 	static FVector ResolveEnvironmentalParticleWindVelocityForTesting(
 		const FAcEnvironmentPresentationState& Environment, bool bReducedMotion);
+	static FVector SettleEnvironmentalContactOnGroundForTesting(const FVector& ContactAbsoluteCm,
+		const TOptional<double>& GroundAbsoluteZ, bool bTerrain, FAcEnvironmentSpatialSampleV1& InOutSpatial)
+	{
+		return SettleEnvironmentalContactOnGround(ContactAbsoluteCm, GroundAbsoluteZ, bTerrain, InOutSpatial);
+	}
+	static FVector HoldFootfallAtBodyFeetForTesting(const FVector& StepAbsoluteCm, const TOptional<double>& BodyAbsoluteZ)
+	{
+		return HoldFootfallAtBodyFeet(StepAbsoluteCm, BodyAbsoluteZ);
+	}
+	static TOptional<double> TraceEnvironmentalContactGroundForTesting(const UWorld& World,
+		const FVector& ContactAbsoluteCm, bool& bOutTerrain)
+	{
+		return TraceEnvironmentalContactGround(World, ContactAbsoluteCm, bOutTerrain);
+	}
 	FVector ResolveEnvironmentalContactSpawnPointForTesting(
 		const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentSpatialSampleV1& Spatial, const FVector& ContactAbsoluteCm) const

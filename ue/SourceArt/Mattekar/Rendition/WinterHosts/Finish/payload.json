@@ -1,0 +1,10 @@
+{
+  "source": "source/assets/winter-hosts/atlas.py",
+  "spdx_license": "MIT",
+  "revision": 1,
+  "files": {
+    "WinterDye.png": "aa215ab74b8efc1df2c85e227a062bfc19caf131843a6ec72d76b71637dac664",
+    "WinterNormal.png": "cd493b89541517b9f9a0fa273eee6c566299165834d36d170f889fa809b03818",
+    "WinterMasks.png": "c64459a7b91c0d810db2b49f31eeeb1f433b30ea2cf8858ac84a079dd72236a3"
+  }
+}

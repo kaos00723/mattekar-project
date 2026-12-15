@@ -8,6 +8,7 @@
 #include "AcInputActionCatalog.h"
 #include "AcPreWorldCreationDraft.h"
 #include "AcPreWorldModel.h"
+#include "Async/Future.h"
 #include "Engine/EngineTypes.h"
 #include "Util/AcPresentationAssetLoad.h"
 THIRD_PARTY_INCLUDES_START
@@ -212,9 +213,12 @@ private:
 	friend class FAcRetailCreationSkillThumbTest;
 	friend class FAcRetailCreationSkillResortScrollTest;
 	friend class FAcRetailCreationSummaryHowToTest;
+	friend class FAcRetailCreationScrollbarsTest;
+	friend class FAcRetailCreationSkillsHelpTest;
 	friend class FAcPreWorldCoveredWorldTest;
 	friend class FAcPreWorldNativeTemplateRefreshTest;
 	friend class FAcPreWorldCreationLockLifetimeTest;
+	friend class FAcPreWorldKitIgnoresLocksTest;
 	friend class FAcLoginLobbyOptionsScenarioTest;
 	void TickNative(const struct FAcNativeSessionUpdate* Update, float Dt);
 	void ApplyNativeRoster(const struct FAcNativeSessionUpdate& Update, uint32 DesiredId, bool bCreating = false);
@@ -230,9 +234,13 @@ private:
 	void ClearCreationAttributeLocks();
 	/** Clear the locks and the balancing position once the presented heritage or profession changes (each tick). */
 	void ForgetStaleCreationAttributeLocks();
-	/** Drag one attribute toward Wanted, balancing the unlocked others (AcPreWorldCreationCredits::DragAttribute). */
-	bool DragCreationAttribute(int32 Attribute, int32 Wanted);
-	/** How high DragCreationAttribute can take Attribute (AcPreWorldCreationCredits::AttributeCeiling). */
+	/**
+	 * Drag one attribute toward Wanted, balancing the others (AcPreWorldCreationCredits::DragAttribute): the unlocked
+	 * ones with bHonorLocks (Original View, which shows its locks), else all of them (the kit creator, which shows
+	 * none: a lock set in Original View must not hold an attribute there unseen).
+	 */
+	bool DragCreationAttribute(int32 Attribute, int32 Wanted, bool bHonorLocks);
+	/** How high the kit creator's DragCreationAttribute can take Attribute, locks aside (AttributeCeiling). */
 	int32 GetCreationAttributeCeiling(int32 Attribute) const;
 	/** The presented attributes plus the attribute credits left: the pool a drag balances within. */
 	int32 GetPresentedTotalAttributeCredits() const;
@@ -301,6 +309,9 @@ private:
 	bool bPreferRetailRoster = false;
 	/** The world-entry assets (AcWorldEntryAssets), loaded asynchronously from the first roster tick. */
 	FAcPresentationAssetLoad WorldEntryAssets;
+	/** Entry data parsed on workers from the first roster tick (#8357: the portal contract table, the star
+	 *  catalogue); waited out at teardown. */
+	TArray<TFuture<void>> EntryDataPrewarms;
 	/**
 	 * The creation preview: the dressed figure on its stage, its camera and its capture (#2903: the stage a barber
 	 * reuses in world). A default subobject, so a domain exercised without Initialize (tests) frames it too.

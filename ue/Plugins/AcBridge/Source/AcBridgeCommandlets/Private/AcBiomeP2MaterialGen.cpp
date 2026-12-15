@@ -69,7 +69,18 @@ namespace AcBiomeP2AssetGenPrivate
 		return UMaterialEditingLibrary::ConnectMaterialProperty(Select, FString(), MP_ShadingModel);
 	}
 
-	static bool ConnectGrassSurface(UMaterial& Material, UMaterialExpressionVertexColor& VertexColor)
+	struct FWinterFrostBindings
+	{
+		UMaterialExpression* Season = nullptr;
+		UMaterialExpression* Cover = nullptr;
+		UMaterialExpression* Role = nullptr;
+		UMaterialExpression* Position = nullptr;
+		UMaterialExpression* Origin = nullptr;
+		UMaterialExpression* UpPoint = nullptr;
+	};
+
+	static bool ConnectGrassSurface(UMaterial& Material, UMaterialExpressionVertexColor& VertexColor,
+		UMaterialExpression*& OutGrass)
 	{
 		UMaterialExpression* ExistingColor = UMaterialEditingLibrary::GetMaterialPropertyInputNode(&Material, MP_BaseColor);
 		UMaterialExpression* ExistingNormal = UMaterialEditingLibrary::GetMaterialPropertyInputNode(&Material, MP_Normal);
@@ -102,6 +113,7 @@ namespace AcBiomeP2AssetGenPrivate
 		NormalOutput.OutputName = TEXT("BladeNormal");
 		NormalOutput.OutputType = CMOT_Float3;
 		Surface->RebuildOutputs();
+		OutGrass = Grass;
 		return UMaterialEditingLibrary::ConnectMaterialExpressions(ExistingColor, ColorPin, Surface, TEXT("ExistingColor")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(ExistingNormal, NormalPin, Surface, TEXT("ExistingNormal")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Coordinates, FString(), Surface, TEXT("UV")) &&
@@ -109,6 +121,88 @@ namespace AcBiomeP2AssetGenPrivate
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Grass, FString(), Surface, TEXT("Grass")) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Surface, FString(), MP_BaseColor) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Surface, TEXT("BladeNormal"), MP_Normal);
+	}
+
+	/**
+	 * Layer Winter hoar frost on grass and herb tips after AcBiomeGrassSurface so the blade's 0.42
+	 * organic pigment darkener does not crush the snow albedo on short grass (#8380). Uses the
+	 * shared AcSnowShadeAlbedo so frosted tips match ground snow by day and under moonlight, and
+	 * carries soft two-sided subsurface scattering on frosted tips so backlit blades stay legible.
+	 */
+	static bool ConnectWinterFrost(UMaterial& Material, UMaterialExpressionVertexColor& VertexColor,
+		UMaterialExpression& GrassSurface, const FWinterFrostBindings& Bindings)
+	{
+		UMaterialExpression* ExistingColor = UMaterialEditingLibrary::GetMaterialPropertyInputNode(&Material, MP_BaseColor);
+		const FString ColorPin = UMaterialEditingLibrary::GetMaterialPropertyInputNodeOutputName(&Material, MP_BaseColor);
+		UMaterialExpression* ExistingSubsurface = UMaterialEditingLibrary::GetMaterialPropertyInputNode(&Material, MP_SubsurfaceColor);
+		const FString SubsurfacePin = UMaterialEditingLibrary::GetMaterialPropertyInputNodeOutputName(&Material, MP_SubsurfaceColor);
+		UMaterialExpressionCustom* Frost = Cast<UMaterialExpressionCustom>(
+			UMaterialEditingLibrary::CreateMaterialExpression(&Material, UMaterialExpressionCustom::StaticClass(), 1600, 1500));
+		if (!ExistingColor || !Frost || !Bindings.Season || !Bindings.Cover || !Bindings.Role ||
+			!Bindings.Position || !Bindings.Origin || !Bindings.UpPoint)
+		{
+			return false;
+		}
+		if (!ExistingSubsurface)
+		{
+			auto* Black = Cast<UMaterialExpressionConstant3Vector>(
+				UMaterialEditingLibrary::CreateMaterialExpression(&Material, UMaterialExpressionConstant3Vector::StaticClass(), 1380, 1620));
+			if (!Black) { return false; }
+			Black->Constant = FLinearColor::Black;
+			ExistingSubsurface = Black;
+		}
+		Frost->Description = TEXT("Winter hoar frost on grass and herb tips");
+		Frost->OutputType = CMOT_Float3;
+		Frost->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
+		for (const TCHAR* Name : {TEXT("Surface"), TEXT("ExistingSubsurface"), TEXT("Season"), TEXT("Cover"),
+			TEXT("Role"), TEXT("Position"), TEXT("Origin"), TEXT("UpPoint"), TEXT("Tip"), TEXT("GrassSurface")})
+		{
+			Frost->Inputs.AddDefaulted_GetRef().InputName = Name;
+		}
+		FCustomOutput& SubsurfaceOutput = Frost->AdditionalOutputs.AddDefaulted_GetRef();
+		SubsurfaceOutput.OutputName = TEXT("FrostSubsurface");
+		SubsurfaceOutput.OutputType = CMOT_Float3;
+		Frost->RebuildOutputs();
+		Frost->Code = TEXT(R"(
+FrostSubsurface = ExistingSubsurface;
+float Winter = saturate(Season) * saturate(Cover);
+[branch] if (Winter <= 0.0)
+{
+	return Surface;
+}
+float R = round(Role);
+float Eligible = (R == 1.0 || R == 4.0 || R == 5.0) ? 1.0 : 0.0;
+if (Eligible <= 0.0)
+{
+	return Surface;
+}
+float3 Axis = normalize(UpPoint - Origin);
+float Height = dot(Position - Origin, Axis);
+float Rime = frac(sin(dot(floor(Position.xy / 37.0), float2(12.9898, 78.233))) * 43758.5453);
+float HeightMask = smoothstep(6.0, 32.0, Height);
+float TipMask = GrassSurface >= 0.5 ? max(HeightMask, smoothstep(0.52, 0.94, saturate(Tip))) : HeightMask;
+float Amount = Winter * Eligible * TipMask * lerp(0.45, 0.80, Rime);
+if (Amount <= 0.0)
+{
+	return Surface;
+}
+float3 Snow = AcSnowShadeAlbedo(AcSnowAlbedo, Axis, 1.0, Parameters.CameraVector);
+FrostSubsurface = lerp(ExistingSubsurface, Snow * 0.35, Amount);
+return lerp(Surface, Snow, Amount);
+)");
+		const bool bWired = UMaterialEditingLibrary::ConnectMaterialExpressions(ExistingColor, ColorPin, Frost, TEXT("Surface")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(ExistingSubsurface, SubsurfacePin, Frost, TEXT("ExistingSubsurface")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Season, FString(), Frost, TEXT("Season")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Cover, FString(), Frost, TEXT("Cover")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Role, FString(), Frost, TEXT("Role")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Position, FString(), Frost, TEXT("Position")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Origin, FString(), Frost, TEXT("Origin")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.UpPoint, FString(), Frost, TEXT("UpPoint")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(&VertexColor, TEXT("A"), Frost, TEXT("Tip")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(&GrassSurface, FString(), Frost, TEXT("GrassSurface")) &&
+			UMaterialEditingLibrary::ConnectMaterialProperty(Frost, FString(), MP_BaseColor) &&
+			UMaterialEditingLibrary::ConnectMaterialProperty(Frost, TEXT("FrostSubsurface"), MP_SubsurfaceColor);
+		return bWired;
 	}
 
 	static UMaterialExpressionCustom* AddWinterCustom(UMaterial& Material, const TCHAR* Description,
@@ -151,7 +245,8 @@ namespace AcBiomeP2AssetGenPrivate
 	 */
 	static bool AddWinterGroundCover(UMaterial& Material, UMaterialParameterCollection& WorldCollection,
 		UMaterialExpressionLinearInterpolate& DustedColor, UMaterialExpression& Variation,
-		UMaterialExpression& Motion, UMaterialExpression& Rebase, UMaterialExpression*& OutOffset)
+		UMaterialExpression& Motion, UMaterialExpression& Rebase, UMaterialExpression*& OutOffset,
+		FWinterFrostBindings& OutFrostBindings)
 	{
 		auto Create = [&Material](UClass* Class, int32 Y)
 		{
@@ -223,14 +318,9 @@ if(R==7.0) { return lerp(Surface,Straw,Winter); }
 float3 Dried=lerp(Straw,float3(0.20,0.16,0.10),0.5);
 float3 Muted=L*float3(1.30,1.08,0.78);
 float3 Target=Straw*Grass+Dried*Herb+Muted*Woody;
-float3 Dormant=lerp(Surface,Target,Winter*(Grass*0.92+Herb*0.9+Woody*0.6));
-float3 Axis=normalize(UpPoint-Origin);
-float Height=dot(Position-Origin,Axis);
-float Rime=frac(sin(dot(floor(Position.xy/37.0),float2(12.9898,78.233)))*43758.5453);
-float Frost=Winter*(Grass+Herb)*smoothstep(6.0,32.0,Height)*lerp(0.45,0.8,Rime);
-return lerp(Dormant,float3(0.74,0.77,0.82),Frost);
+return lerp(Surface,Target,Winter*(Grass*0.92+Herb*0.9+Woody*0.6));
 )"), {{TEXT("Surface"), DustedColor.A.Expression}, {TEXT("Season"), Season}, {TEXT("Cover"), Cover},
-			{TEXT("Role"), Role}, {TEXT("Position"), Position}, {TEXT("Origin"), Origin}, {TEXT("UpPoint"), UpPoint}}, 1500);
+			{TEXT("Role"), Role}}, 1500);
 		UMaterialExpressionCustom* Settle = AddWinterCustom(Material, TEXT("Winter ground cover settle and flower cull"),
 			TEXT(R"(
 float Winter=saturate(Season)*saturate(Cover);
@@ -269,6 +359,7 @@ return lerp(Settled,Origin-Position,Cull);
 		Settle->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSeasonGroundPlants.ush"));
 		DustedColor.A.Connect(0, Color);
 		OutOffset = Settle;
+		OutFrostBindings = {Season, Cover, Role, Position, Origin, UpPoint};
 		return true;
 	}
 
@@ -734,7 +825,9 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 		MaximumOffset->ParameterName = TEXT("BiomeMaximumOffsetCm");
 		MaximumOffset->DefaultValue = 0.0f;
 		UMaterialExpression* WinterOffset = nullptr;
-		if (!AddWinterGroundCover(*Material, *WorldCollection, *DustedColor, *StableVariation, *Motion, *Origin, WinterOffset))
+		FWinterFrostBindings WinterFrostBindings;
+		if (!AddWinterGroundCover(*Material, *WorldCollection, *DustedColor, *StableVariation, *Motion, *Origin,
+			WinterOffset, WinterFrostBindings))
 		{
 			return nullptr;
 		}
@@ -775,7 +868,9 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 		Material->bUsedWithInstancedStaticMeshes = true;
 		if (!UAcSurfaceMaterialGeneratorLibrary::ComposeVegetationWeather(
 			Material, /*bTree=*/false, /*bGrassFoliage=*/true)) { return nullptr; }
-		if (!ConnectGrassSurface(*Material, *Color)) { return nullptr; }
+		UMaterialExpression* GrassSurface = nullptr;
+		if (!ConnectGrassSurface(*Material, *Color, GrassSurface)) { return nullptr; }
+		if (!ConnectWinterFrost(*Material, *Color, *GrassSurface, WinterFrostBindings)) { return nullptr; }
 		UMaterialEditingLibrary::RecompileMaterial(Material);
 		Material->PostEditChange();
 		if (bCreated) { FAssetRegistryModule::AssetCreated(Material); }

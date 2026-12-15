@@ -230,9 +230,8 @@ slots -- a consequence of the animated part frame, not of any emitter spin.
 runs it backwards. The AC-to-UE quaternion conversion already accounts for the
 reflected Y basis, so the client's rotation vector is used unchanged.
 
-**Material** (UE side): the additive master performs retail's gamma-space add
-against the scene behind each quad, scaled by the emitter's expected overlap
-(`docs/particle-fidelity.md`). The portal source
+**Material** (UE side): the additive master draws after the tone curve, so
+retail's gamma-space add happens in the blender (`docs/particle-fidelity.md`). The portal source
 texture is 64x64 native with raw AC UVs `[0,1]`, and the mesh is the native GfxObj
 at 1:1 scale.
 

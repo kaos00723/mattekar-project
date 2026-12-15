@@ -4,6 +4,7 @@
 #include "AcCore/AcAnimationParticles.h"
 #include "AcCore/AcMotionInterpreter.h"
 #include "AcCore/AcMotionSequence.h"
+#include "AcCore/AcObjectUpdate.h"
 #include "AcCore/AcPartPoses.h"
 #include "AcCore/AcServerSound.h"
 #include "AcCore/AcSphereTransition.h"
@@ -71,6 +72,8 @@ namespace AcCore
 		uint32_t ViewerResetSequence = 0;
 		// #8100: the physics state the player's update runs with (Hidden 0x4000 skips its motion, as retail's does).
 		uint32_t PhysicsState = 0;
+		// #8100: the gate the last update met; anything but Stepped is why the player's motion did not advance.
+		EMotionStepGate StepGate = EMotionStepGate::NotUpdated;
 	};
 
 	struct FPlayerTeleportState

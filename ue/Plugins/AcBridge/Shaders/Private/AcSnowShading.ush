@@ -45,12 +45,16 @@ float3 AcSnowShadeAlbedo(float3 Snow, float3 Normal, float Strength, float3 ToEy
 	float Forward = saturate(dot(-ToEye, Sun));
 	float Sheen = Grazing * Grazing * Forward * Forward * smoothstep(0.0, 0.25, Facing) * Direct;
 	Tint += float3(0.30, 0.23, 0.16) * Sheen;
-	// The moon and winter sky already light snow blue. Subdue its bright
-	// daytime albedo under moonlight. Measure before atmospheric scattering
-	// so low sunlight and deep daytime shadows keep their existing colour.
+	// The moon and winter sky already light snow blue. Neutralize the extra cool
+	// shade cast under moonlight while preserving snow's bright reflectance
+	// (#8268, #8380). Measure before atmospheric scattering so low sunlight
+	// and deep daytime shadows keep their existing colour.
 	float3 Key = View.AtmosphereLightIlluminanceOuterSpace[0].rgb;
-	float Daylight = smoothstep(28.0, 135.0, max(Key.r, max(Key.g, Key.b)));
-	Tint = lerp(Tint, float3(0.18, 0.14, 0.075), 1.0 - Daylight);
+	float Daylight = AcSnowDaylightFactor(max(Key.r, max(Key.g, Key.b)));
+	Tint = float3(
+		AcSnowTintChannel(Tint.r, AcSnowNightTintR, Daylight),
+		AcSnowTintChannel(Tint.g, AcSnowNightTintG, Daylight),
+		AcSnowTintChannel(Tint.b, AcSnowNightTintB, Daylight));
 	return Snow * lerp(float3(1.0, 1.0, 1.0), Tint, saturate(Strength));
 }
 

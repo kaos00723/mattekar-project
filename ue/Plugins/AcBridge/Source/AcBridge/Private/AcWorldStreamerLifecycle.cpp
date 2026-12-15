@@ -161,6 +161,8 @@ void UAcWorldStreamer::Deinitialize()
 	{
 		TerrainMeshRepCancellation->Store(true);
 	}
+	// Pending terrain fills join the tasks first: the terrain entries clear only after this.
+	PrunePendingTerrainBuilds(nullptr);
 	AcRuntimeContentCachePrivate::DetachMeshRepresentationBuilds(MoveTemp(TerrainMeshRepTasks));
 	TerrainMeshRepTasks.Reset();
 	TerrainMeshRepCancellation.Reset();

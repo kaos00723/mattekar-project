@@ -1018,7 +1018,10 @@ private:
 	bool StageNativeVendorItem(int64 Iid, bool bSell, int64 Quantity);
 	/** After a sale, the purchase once the model holds the vendor and inventory the sale left. */
 	void TickVendorFollowUp();
-	void EnsureInventory();
+	// bOneWindow: build at most one missing window (the entry tick's turn, AcEntryWidgetBuilds); else every one.
+	void EnsureInventory(bool bOneWindow = false);
+	// An open or toggle that arrives before the entry tick built the windows builds them now (#8357).
+	void EnsureInventoryOnDemand();
 	void TeardownInventory();
 	void HandleToggleKey();
 	/** Player's requested Interface Art rendition (drives per-icon Restored resolution). */
@@ -1161,6 +1164,8 @@ private:
 	/** Each view keeps its own open Inventory (#5387): the other view's, kept while this one shows. */
 	bool bInventoryRetailHosted = false;
 	bool bMattekarInventoryOpen = false;
+	/** In world with the inventory enabled: the windows belong to this session, built by the tick or on demand. */
+	bool bInventoryWindowsWanted = false;
 	bool bRetailInventoryOpen = false;
 	uint32 VitalsPlayerGuid = 0u;
 	bool bPlayerWasAlive = false;

@@ -185,6 +185,7 @@ internal static partial class Program
             ("a version's setup finds its root", VersionSetupFindsItsRoot),
             ("a newer release links from the installed one", NewerReleaseLinksFromTheInstalledOne),
             ("the hand-off stages the offered setup", HandoffStagesTheOfferedSetup),
+            ("a Windows Security block is recognised", WindowsSecurityBlockIsRecognised),
             ("the launch-time update works under a linked install root", LaunchUpdateWorksUnderALinkedInstallRoot),
             ("replacing a read-only linked file keeps its other name", ReplacingAReadOnlyLinkedFileKeepsItsOtherName),
             ("the updater document is checked against the pointer", UpdaterDocumentIsCheckedAgainstThePointer),

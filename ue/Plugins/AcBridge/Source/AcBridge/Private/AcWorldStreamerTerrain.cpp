@@ -35,6 +35,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Async/Async.h"
 #include "Misc/App.h"
 #include "Misc/Compression.h"
 #include "Misc/FileHelper.h"
@@ -546,12 +547,80 @@ bool UAcWorldStreamer::GatherTerrainCarveCells(uint32 LandblockWord,
 	return true;
 }
 
+// SpawnTerrainGenerated's bOutPending (#8357): non-null lets a volcanic block fill its subdivided
+// mesh descriptions on a worker; it returns null with *bOutPending set until they are ready, then
+// spawns the actor on a later call. Null builds synchronously (the debug neighbourhood spawn).
+// One generated block between its game-thread preparation and its actor: the geometry, control
+// planes and (volcanic) subdivided mesh, and the mesh descriptions filled from them. A volcanic
+// block's subdivided LOD0 took ~160 ms to fill (#8357), so a streamed one fills on a worker and
+// the block spawns on a later tick; the worker reads and writes only this struct.
+struct FAcPendingTerrainBuild
+{
+	AcTerrainMeshRep::FTerrainLandblockGeometry Geometry;
+	TArray<FVector> SubPos;
+	TArray<FVector> SubNrm;
+	TArray<FVector2D> SubUV;
+	TArray<FLinearColor> SubCol;
+	TArray<int32> SubTris;
+	bool bSubdividedLava = false;
+	bool bHasSplatControl = false;
+	bool bPadded = false;
+	int32 ControlPadding = 1;
+	TArray<uint8> ThermalIdx;
+	TArray<uint8> ThermalWt;
+	int32 ThermalControlRes = 0;
+	// Held alive by UAcWorldStreamer::PendingTerrainTextures while the build is pending.
+	TObjectPtr<UTexture2D> IdxTex = nullptr;
+	TObjectPtr<UTexture2D> WtTex = nullptr;
+	AcTerrainMeshRep::FTerrainMeshDescriptions Descriptions;
+	bool bDescriptionsFilled = false;
+	TFuture<void> Fill;
+
+	void FillDescriptions()
+	{
+		bDescriptionsFilled = AcTerrainMeshRep::PopulateTerrainMeshDescriptions(
+			bSubdividedLava ? SubPos : Geometry.Positions,
+			bSubdividedLava ? SubNrm : Geometry.Normals,
+			bSubdividedLava ? SubUV : Geometry.UVs,
+			bSubdividedLava ? SubCol : Geometry.Colors,
+			bSubdividedLava ? SubTris : Geometry.Triangles,
+			bSubdividedLava ? &Geometry : nullptr,
+			bSubdividedLava ? 1.65f : 0.0f,
+			Descriptions);
+	}
+};
+
+// Drops the pending builds of blocks Keep no longer holds (null: every one, as terrain resets).
+// A fill still running is handed to TerrainMeshRepTasks so teardown accounts for it; it writes
+// only its own shared struct, which frees with the last reference.
+void UAcWorldStreamer::PrunePendingTerrainBuilds(const TSet<uint32>* Keep)
+{
+	for (auto It = PendingTerrainBuilds.CreateIterator(); It; ++It)
+	{
+		if (Keep && Keep->Contains(It.Key()))
+		{
+			continue;
+		}
+		if (FAcPendingTerrainBuild* Build = It.Value().Get())
+		{
+			PendingTerrainTextures.Remove(Build->IdxTex);
+			PendingTerrainTextures.Remove(Build->WtTex);
+			if (Build->Fill.IsValid() && !Build->Fill.IsReady())
+			{
+				TerrainMeshRepTasks.Add(MoveTemp(Build->Fill));
+			}
+		}
+		It.RemoveCurrent();
+	}
+}
+
 // Generate one landblock's terrain actor from the streamed blob: a transient UStaticMesh heightmesh
 // (9x9 grid in the C=(x,-y,z)*100 frame, AC's per-cell diagonal split; issue #1015 -- a real static
 // mesh so runtime DF/Lumen-card generation can cover terrain) + per-landblock idx/wt control
 // textures + a per-landblock M_AcTerrainSplat MID -- parity with the imported-region path, world-wide.
-AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord)
+AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOutPending)
 {
+	if (bOutPending) { *bOutPending = false; }
 	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
 	const FAcLandblockTerrain* T = FindRenderTerrain(LandblockWord);
 	const bool bDat = UsesDatOutdoorTerrain(LandblockWord);
@@ -578,71 +647,107 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord)
 		return Actor;
 	}
 
-	// Issue #1015: the landblock is a transient UStaticMesh (fast build, CPU-accessible buffers),
-	// not a UProceduralMeshComponent, so the runtime distance-field / Lumen-card generation can
-	// cover terrain. Same geometry, same vertex-color signals, same collision profile.
-	AcTerrainMeshRep::FTerrainLandblockGeometry Geometry;
-	if (!BuildTerrainLandblockGeometry(LandblockWord, Geometry))
+	TSharedPtr<FAcPendingTerrainBuild> Build;
+	if (bOutPending)
 	{
-		return nullptr;
+		if (const TSharedPtr<FAcPendingTerrainBuild>* Pending = PendingTerrainBuilds.Find(LandblockWord))
+		{
+			if (!(*Pending)->Fill.IsReady())
+			{
+				*bOutPending = true;
+				return nullptr;
+			}
+			Build = *Pending;
+			// Its textures stay reachable through Build until the MID binds them (no GC runs here).
+			PendingTerrainBuilds.Remove(LandblockWord);
+			PendingTerrainTextures.Remove(Build->IdxTex);
+			PendingTerrainTextures.Remove(Build->WtTex);
+		}
 	}
-
-	// Build control textures before the static mesh so volcanic lava subdivision can read the
-	// exact baked control texels (including clipped landblocks and neighbor-blended lava cells).
-	const bool bHasSplatControl = !bDat && Assets->SplatMaterial && BakedTerrain->HasReadableControl();
-	UTexture2D* IdxTex = nullptr;
-	UTexture2D* WtTex = nullptr;
-	bool bPadded = false;
-	const FAcVolcanicGroundEnvelope* VolcanicEnvelopeForSubdiv = bDat ? nullptr : FindVolcanicGroundEnvelope(LandblockWord);
-	// #8264: settled winter snow blurs terrain-type affinity across ~4-6 m (up to ~3.6 control
-	// texels including wind meander) so snow fades organically across terrain-type seams instead
-	// of stopping on straight cell lines. Keep a 4-texel neighbor gutter on every non-uniform
-	// landblock so those taps never clamp at a landblock border.
-	constexpr int32 DefaultControlPadding = 4;
-	const int32 ControlPadding = (bHasSplatControl && VolcanicEnvelopeForSubdiv)
-		? FMath::Clamp(FMath::CeilToInt(BakedTerrain->GetControlResolution() * (60.0f / 192.0f)) + 2, DefaultControlPadding, BakedTerrain->GetControlResolution())
-		: (bHasSplatControl ? FMath::Min(DefaultControlPadding, BakedTerrain->GetControlResolution()) : 1);
-	TArray<uint8> ThermalIdx;
-	TArray<uint8> ThermalWt;
-	TArray<uint8> PaddedIdx;
-	int32 ThermalControlRes = 0;
-	if (bHasSplatControl)
+	const bool bPrepared = Build.IsValid();
+	if (!bPrepared)
 	{
-		BuildGeneratedTerrainControlTextures(LandblockWord, LbX, LbY, ControlPadding, IdxTex, WtTex, bPadded,
-			ThermalIdx, ThermalWt, ThermalControlRes, VolcanicEnvelopeForSubdiv ? &PaddedIdx : nullptr);
+		Build = MakeShared<FAcPendingTerrainBuild>();
 	}
+	AcTerrainMeshRep::FTerrainLandblockGeometry& Geometry = Build->Geometry;
+	bool& bHasSplatControl = Build->bHasSplatControl;
+	bool& bPadded = Build->bPadded;
+	int32& ControlPadding = Build->ControlPadding;
+	TArray<uint8>& ThermalIdx = Build->ThermalIdx;
+	TArray<uint8>& ThermalWt = Build->ThermalWt;
+	int32& ThermalControlRes = Build->ThermalControlRes;
+	bool& bSubdividedLava = Build->bSubdividedLava;
 
-	TArray<FVector> SubPos;
-	TArray<FVector> SubNrm;
-	TArray<FVector2D> SubUV;
-	TArray<FLinearColor> SubCol;
-	TArray<int32> SubTris;
-	const bool bUsePaddedIdx = bPadded && !PaddedIdx.IsEmpty();
-	const bool bSubdividedLava = VolcanicEnvelopeForSubdiv != nullptr &&
-		AcVolcanicLavaSubdivision::Build(
-			LbX, LbY, WorldVertexDim, T->Terrain,
-			bUsePaddedIdx ? PaddedIdx : ThermalIdx, ThermalControlRes,
-			bUsePaddedIdx ? ControlPadding : 0,
-			BakedTerrain ? BakedTerrain->GetControlBytesPerTexel() : 0,
-			Geometry, SubPos, SubNrm, SubUV, SubCol, SubTris);
+	if (!bPrepared)
+	{
+		// Issue #1015: the landblock is a transient UStaticMesh (fast build, CPU-accessible buffers),
+		// not a UProceduralMeshComponent, so the runtime distance-field / Lumen-card generation can
+		// cover terrain. Same geometry, same vertex-color signals, same collision profile.
+		if (!BuildTerrainLandblockGeometry(LandblockWord, Geometry))
+		{
+			return nullptr;
+		}
 
-	FString MeshError;
-	UStaticMesh* TerrainMesh = AcTerrainMeshRep::BuildTerrainStaticMesh(
-		this,
-		bSubdividedLava ? SubPos : Geometry.Positions,
-		bSubdividedLava ? SubNrm : Geometry.Normals,
-		bSubdividedLava ? SubUV : Geometry.UVs,
-		bSubdividedLava ? SubCol : Geometry.Colors,
-		bSubdividedLava ? SubTris : Geometry.Triangles,
-		Assets ? Assets->GetTerrainRepeatCentimeters() : 0.0f, MeshError,
-		bSubdividedLava ? &Geometry : nullptr,
-		bSubdividedLava ? 1.65f : 0.0f);
+		// Build control textures before the static mesh so volcanic lava subdivision can read the
+		// exact baked control texels (including clipped landblocks and neighbor-blended lava cells).
+		bHasSplatControl = !bDat && Assets->SplatMaterial && BakedTerrain->HasReadableControl();
+		UTexture2D* IdxTex = nullptr;
+		UTexture2D* WtTex = nullptr;
+		const FAcVolcanicGroundEnvelope* VolcanicEnvelopeForSubdiv = bDat ? nullptr : FindVolcanicGroundEnvelope(LandblockWord);
+		// #8264: settled winter snow blurs terrain-type affinity across ~4-6 m (up to ~3.6 control
+		// texels including wind meander) so snow fades organically across terrain-type seams instead
+		// of stopping on straight cell lines. Keep a 4-texel neighbor gutter on every non-uniform
+		// landblock so those taps never clamp at a landblock border.
+		constexpr int32 DefaultControlPadding = 4;
+		ControlPadding = (bHasSplatControl && VolcanicEnvelopeForSubdiv)
+			? FMath::Clamp(FMath::CeilToInt(BakedTerrain->GetControlResolution() * (60.0f / 192.0f)) + 2, DefaultControlPadding, BakedTerrain->GetControlResolution())
+			: (bHasSplatControl ? FMath::Min(DefaultControlPadding, BakedTerrain->GetControlResolution()) : 1);
+		TArray<uint8> PaddedIdx;
+		if (bHasSplatControl)
+		{
+			BuildGeneratedTerrainControlTextures(LandblockWord, LbX, LbY, ControlPadding, IdxTex, WtTex, bPadded,
+				ThermalIdx, ThermalWt, ThermalControlRes, VolcanicEnvelopeForSubdiv ? &PaddedIdx : nullptr);
+		}
+
+		Build->IdxTex = IdxTex;
+		Build->WtTex = WtTex;
+		const bool bUsePaddedIdx = bPadded && !PaddedIdx.IsEmpty();
+		bSubdividedLava = VolcanicEnvelopeForSubdiv != nullptr &&
+			AcVolcanicLavaSubdivision::Build(
+				LbX, LbY, WorldVertexDim, T->Terrain,
+				bUsePaddedIdx ? PaddedIdx : ThermalIdx, ThermalControlRes,
+				bUsePaddedIdx ? ControlPadding : 0,
+				BakedTerrain ? BakedTerrain->GetControlBytesPerTexel() : 0,
+				Geometry, Build->SubPos, Build->SubNrm, Build->SubUV, Build->SubCol, Build->SubTris);
+
+		if (bSubdividedLava && bOutPending)
+		{
+			// The fill touches no UObject; the shared struct outlives a drop or teardown.
+			Build->Fill = Async(EAsyncExecution::ThreadPool, [Build]() { Build->FillDescriptions(); });
+			if (Build->IdxTex) { PendingTerrainTextures.Add(Build->IdxTex); }
+			if (Build->WtTex) { PendingTerrainTextures.Add(Build->WtTex); }
+			PendingTerrainBuilds.Add(LandblockWord, Build);
+			*bOutPending = true;
+			return nullptr;
+		}
+		Build->FillDescriptions();
+	}
+	UTexture2D* IdxTex = Build->IdxTex;
+	UTexture2D* WtTex = Build->WtTex;
+
+	FString MeshError = Build->Descriptions.Error;
+	UStaticMesh* TerrainMesh = Build->bDescriptionsFilled
+		? AcTerrainMeshRep::BuildTerrainStaticMeshFromDescriptions(
+			this, Build->Descriptions, Assets ? Assets->GetTerrainRepeatCentimeters() : 0.0f, MeshError)
+		: nullptr;
 	if (TerrainMesh == nullptr)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("terrain landblock 0x%04X static mesh build failed: %s"),
 			LandblockWord, *MeshError);
 		return nullptr;
 	}
+	// The render data owns the geometry now.
+	Build->Descriptions = AcTerrainMeshRep::FTerrainMeshDescriptions();
 
 	const FVector Location = AcUtil::AcWorldToUe(FVector(LbX * AcLandblockMeters, LbY * AcLandblockMeters, 0.0f), World);
 	FActorSpawnParameters Params; Params.ObjectFlags |= RF_Transient;
@@ -1299,10 +1404,15 @@ AActor* UAcWorldStreamer::SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiv
 	const bool bHasGeneratedTerrain = FindRenderTerrain(LandblockWord) != nullptr;
 	if (bHasGeneratedTerrain)
 	{
-		if (AActor* Gen = SpawnTerrainGenerated(LandblockWord))
+		bool bPending = false;
+		if (AActor* Gen = SpawnTerrainGenerated(LandblockWord, &bPending))
 		{
 			Gen->Tags.AddUnique(TEXT("AcTerrainSurface"));
 			return Gen;
+		}
+		if (bPending)
+		{
+			return nullptr;
 		}
 	}
 	if (UsesDatOutdoorTerrain(LandblockWord))

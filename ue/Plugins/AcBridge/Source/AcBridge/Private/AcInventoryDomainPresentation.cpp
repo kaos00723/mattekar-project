@@ -42,6 +42,10 @@ bool UAcInventoryDomain::IsInventoryVisible() const
 
 void UAcInventoryDomain::SetInventoryVisible(bool bVisible)
 {
+	if (bVisible)
+	{
+		EnsureInventoryOnDemand();
+	}
 	if (InventoryWidget != nullptr)
 	{
 		InventoryWidget->SetInventoryOpen(bVisible);
@@ -139,6 +143,7 @@ void UAcInventoryDomain::BindLayoutWindowManagerForTesting(UAcUiWindowManager* W
 
 void UAcInventoryDomain::ToggleInventory()
 {
+	EnsureInventoryOnDemand();
 	if (InventoryWidget != nullptr)
 	{
 		SetInventoryVisible(!InventoryWidget->IsInventoryOpen());
@@ -150,7 +155,15 @@ FString UAcInventoryDomain::GetResolvedInventoryClassPath() const
 	return ResolvedInventoryClass ? ResolvedInventoryClass->GetPathName() : FString();
 }
 
-void UAcInventoryDomain::EnsureInventory()
+void UAcInventoryDomain::EnsureInventoryOnDemand()
+{
+	if (bInventoryWindowsWanted)
+	{
+		EnsureInventory();
+	}
+}
+
+void UAcInventoryDomain::EnsureInventory(bool bOneWindow)
 {
 	if (InventoryWidget != nullptr && ExternalContainerWidget != nullptr &&
 		VendorWidget != nullptr)
@@ -171,6 +184,10 @@ void UAcInventoryDomain::EnsureInventory()
 			UAcUiWindowManager::PresentIn(Subsystem, InventoryWidget);
 			InventoryWidget->SetInventoryOpen(false);
 		}
+		if (bOneWindow)
+		{
+			return;
+		}
 	}
 	if (ExternalContainerWidget == nullptr)
 	{
@@ -180,6 +197,10 @@ void UAcInventoryDomain::EnsureInventory()
 		{
 			ExternalContainerWidget->SetInventoryDomain(this);
 			UAcUiWindowManager::PresentIn(Subsystem, ExternalContainerWidget);
+		}
+		if (bOneWindow)
+		{
+			return;
 		}
 	}
 	if (VendorWidget == nullptr)
@@ -196,7 +217,8 @@ void UAcInventoryDomain::EnsureInventory()
 
 void UAcInventoryDomain::HandleToggleKey()
 {
-	if (Subsystem == nullptr || InventoryWidget == nullptr)
+	// A missing window is built by ToggleInventory (the entry tick may not have reached it yet).
+	if (Subsystem == nullptr)
 	{
 		return;
 	}

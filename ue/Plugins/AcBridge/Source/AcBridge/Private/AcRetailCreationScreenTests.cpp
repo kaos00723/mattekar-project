@@ -360,6 +360,92 @@ bool FAcRetailCreationSkillResortScrollTest::RunTest(const FString&)
 	return true;
 }
 
+// #8351: the Profession, Skills and Appearance pages' help boxes wrap their text, as retail's: every paragraph reads to
+// its end inside the box, scrolled there where the box is short (they were drawn as one-line labels cut off at the
+// box's edge).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationSkillsHelpTest,
+	"Mattekar.UI.PreWorld.RetailCreatorHelpWraps",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRetailCreationSkillsHelpTest::RunTest(const FString&)
+{
+	if (&IAcOriginalViewUiAppearance::GetRetail().Get() == &IAcOriginalViewUiAppearance::GetDefault().Get())
+	{
+		AddWarning(TEXT("No player DATs: the hosted creator is unavailable"));
+		return true;
+	}
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	OpenCreation(*Domain->GetModel());
+	Domain->NativeCreation = MakeShared<FAcPreWorldNativeCreation>();
+	FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+	UAcRetailCreationScreen* Retail = CreateWidget<UAcRetailCreationScreen>(Viewport.World,
+		UAcRetailCreationScreen::StaticClass());
+	if (!TestTrue(TEXT("installed creator master opens"), Retail && Retail->Prepare(*Domain))) { return false; }
+	ON_SCOPE_EXIT { Retail->RemoveFromParent(); };
+	const TSharedRef<SVirtualWindow> Host = SNew(SVirtualWindow).Size(FVector2D(1280.0, 720.0));
+	Host->SetContent(Retail->TakeWidget());
+	ON_SCOPE_EXIT { Host->SetContent(SNullWidget::NullWidget); };
+	Host->SlatePrepass(1.0f);
+	// Spaces and line breaks aside, as a wrap may break a line at any space.
+	const auto Squeeze = [](const FString& Text)
+	{
+		FString Out;
+		for (const TCHAR Character : Text)
+		{
+			if (!FChar::IsWhitespace(Character)) { Out.AppendChar(Character); }
+		}
+		return Out;
+	};
+	struct FCase
+	{
+		int32 Page;
+		uint32 Box;
+		uint32 Row;
+		const TCHAR* Start;
+	};
+	for (const FCase& Case : {FCase{1, 0x100003EC, 0x0236C7EF, TEXT("From this screen")},
+		FCase{2, 0x100003FD, 0x01706653, TEXT("Use this screen to select")},
+		FCase{3, 0x100003AB, 0x029124C3, TEXT("You can customize the look")}})
+	{
+		Retail->SetPage(Case.Page);
+		const FString Expected = IAcOriginalViewUiAppearance::GetRetail()->FormatRetailText(0x23000002, Case.Row, {});
+		TestTrue(FString::Printf(TEXT("page %d: its help is in the string table"), Case.Page), Expected.StartsWith(Case.Start));
+		FIntRect Box;
+		if (!TestTrue(FString::Printf(TEXT("page %d: its help box is shown"), Case.Page),
+			Retail->Window->FindElementRect(Case.Box, Box)))
+		{
+			continue;
+		}
+		// Read the box back as a reader would copy it: a selection from its first line to past its last, which
+		// scrolls a short box down to its end.
+		Retail->Window->SelectLogAt(Case.Box, Box.Min + FIntPoint(1, 1), false);
+		for (int32 Drag = 0; Drag < 40; ++Drag)
+		{
+			Retail->Window->SelectLogAt(Case.Box, FIntPoint(Box.Max.X - 2, Box.Max.Y + 40), true);
+		}
+		const FString Selected = Retail->Window->GetLogSelectionText(Case.Box);
+		const FString Help = Squeeze(Selected);
+		// Presented again (as each frame of a slider drag presents the page), the same help leaves the box as it is:
+		// the reader's selection stays.
+		Retail->PresentPageHelp(Case.Page);
+		TestEqual(FString::Printf(TEXT("page %d: presenting the same help again keeps the box"), Case.Page),
+			Retail->Window->GetLogSelectionText(Case.Box), Selected);
+		TArray<FString> Paragraphs;
+		Expected.ParseIntoArrayLines(Paragraphs);
+		for (const FString& Paragraph : Paragraphs)
+		{
+			// Each paragraph's end shows: a line cut off at the box's edge never reaches it.
+			const FString End = Squeeze(Paragraph).Right(16);
+			TestTrue(FString::Printf(TEXT("page %d: the box reads '...%s'"), Case.Page, *End),
+				!End.IsEmpty() && Help.Contains(End));
+		}
+	}
+	return true;
+}
+
 // #8333: the Summary page's middle box shows retail's how-to text (gmCGSummaryPage::SetHowToText): how to name the
 // character, sample names for its heritage and gender, and the closing advice. It was blank.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationSummaryHowToTest,
@@ -438,6 +524,89 @@ bool FAcRetailCreationSummaryHowToTest::RunTest(const FString&)
 	TestTrue(TEXT("the how-to box starts with it"), !Expected.IsEmpty() && HowTo.StartsWith(Expected.Left(20)));
 	TestTrue(TEXT("and names an Aluvian man's sample names"), HowTo.Contains(
 		IAcOriginalViewUiAppearance::GetRetail()->FormatRetailText(0x23000002, "ID_CharGen_AluMaleNames", {}).Left(10)));
+	return true;
+}
+
+// #8377: every scroll bar the creator shows, on every page, stands as retail's UpdateScrollbarSize places it once its
+// box finds it (UIElement::FindRelative, nearest first): the up arrow at its top, the down arrow at its bottom, the
+// thumb between them. A bar its box never found keeps the template's drawing (the down arrow on top, the up arrow at
+// the bottom, the thumb over the top arrow), as the Appearance help box's did on 2026.12.14.3.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailCreationScrollbarsTest,
+	"Mattekar.UI.PreWorld.RetailCreatorScrollbars",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRetailCreationScrollbarsTest::RunTest(const FString&)
+{
+	if (&IAcOriginalViewUiAppearance::GetRetail().Get() == &IAcOriginalViewUiAppearance::GetDefault().Get())
+	{
+		AddWarning(TEXT("No player DATs: the hosted creator is unavailable"));
+		return true;
+	}
+	using namespace AcPreWorldScreenTests;
+	ExpectNoPlayerFocus(*this);
+	FHudLayoutTestViewport Viewport;
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	OpenCreation(*Domain->GetModel());
+	Domain->NativeCreation = MakeShared<FAcPreWorldNativeCreation>();
+	FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+	UAcRetailCreationScreen* Retail = CreateWidget<UAcRetailCreationScreen>(Viewport.World,
+		UAcRetailCreationScreen::StaticClass());
+	if (!TestTrue(TEXT("installed creator master opens"), Retail && Retail->Prepare(*Domain))) { return false; }
+	ON_SCOPE_EXIT { Retail->RemoveFromParent(); };
+	const TSharedRef<SVirtualWindow> Host = SNew(SVirtualWindow).Size(FVector2D(1280.0, 720.0));
+	Host->SetContent(Retail->TakeWidget());
+	ON_SCOPE_EXIT { Host->SetContent(SNullWidget::NullWidget); };
+	Host->SlatePrepass(1.0f);
+	static constexpr uint32 ScrollbarType = 0x0B;
+	static constexpr uint32 UpArrow = 0x10000071;
+	static constexpr uint32 DownArrow = 0x10000072;
+	static constexpr uint32 Thumb = 1;
+	int32 Checked = 0;
+	// Each page in turn, then two again: a page shown after another must not take its bars.
+	for (const int32 Page : {0, 1, 2, 3, 4, 5, 3, 2})
+	{
+		Retail->SetPage(Page);
+		AcCore::FUiPanelInspection Inspection;
+		if (!TestTrue(FString::Printf(TEXT("page %d can be inspected"), Page), Retail->Window->InspectPanel(Inspection)))
+		{
+			continue;
+		}
+		const auto ChildOf = [&Inspection](size_t Parent, uint32 Id)
+		{
+			for (size_t Index = 0; Index < Inspection.Elements.size(); ++Index)
+			{
+				if (Inspection.Elements[Index].Parent == Parent && Inspection.Elements[Index].Id == Id)
+				{
+					return Index;
+				}
+			}
+			return static_cast<size_t>(-1);
+		};
+		for (size_t Bar = 0; Bar < Inspection.Elements.size(); ++Bar)
+		{
+			const AcCore::FUiElementInspection& Element = Inspection.Elements[Bar];
+			const size_t Up = ChildOf(Bar, UpArrow);
+			const size_t Down = ChildOf(Bar, DownArrow);
+			const size_t ThumbNode = ChildOf(Bar, Thumb);
+			if (Element.Type != ScrollbarType || !Element.bShown || Up >= Inspection.Elements.size() ||
+				Down >= Inspection.Elements.size() || ThumbNode >= Inspection.Elements.size())
+			{
+				continue;
+			}
+			const uint32 Parent = Element.Parent < Inspection.Elements.size() ? Inspection.Elements[Element.Parent].Id : 0u;
+			const FString Name = FString::Printf(TEXT("page %d: the bar 0x%08X under 0x%08X"), Page, Element.Id, Parent);
+			const AcCore::FUiRect& UpBox = Inspection.Elements[Up].Box;
+			const AcCore::FUiRect& DownBox = Inspection.Elements[Down].Box;
+			const AcCore::FUiRect& ThumbBox = Inspection.Elements[ThumbNode].Box;
+			TestEqual(Name + TEXT(" has its up arrow at its top"), UpBox.Top, Element.Box.Top);
+			TestEqual(Name + TEXT(" has its down arrow at its bottom"), DownBox.Bottom, Element.Box.Bottom);
+			TestTrue(Name + TEXT(" has its thumb between them"), ThumbBox.Top >= UpBox.Bottom && ThumbBox.Bottom <= DownBox.Top);
+			++Checked;
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d shown bars checked"), Checked));
+	// At least the Skills list and help, the Appearance help, and the Summary list and how-to.
+	TestTrue(TEXT("the pages show their scroll bars"), Checked >= 5);
 	return true;
 }
 

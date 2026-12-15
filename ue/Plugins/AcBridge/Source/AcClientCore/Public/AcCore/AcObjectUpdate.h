@@ -52,8 +52,26 @@ namespace AcCore
 		uint32_t DescriptionFlags = 0;
 	};
 
+	/**
+	 * #8100: what the last update did with the object's motion, so a motion that stops advancing names the gate that
+	 * skipped it. Stepped is the normal case; the rest are the retail gates in update_object and UpdatePositionInternal.
+	 */
+	enum class EMotionStepGate : uint8_t
+	{
+		Stepped,            // the motion sequence and physics advanced
+		NotUpdated,         // no update has run yet
+		WaitingForTeleport, // the player is in portal space
+		CellUnresolved,     // the object's cell is not loaded
+		Parented,           // held by another object
+		Frozen,             // physics state 0x1000000
+		TimeGap,            // no time, or more than the huge quantum, passed since the last update
+		Inactive,           // the object is asleep
+		Hidden,             // physics state 0x4000: physics ran, the motion and integration were skipped
+	};
+
 	struct FObjectUpdateResult
 	{
+		EMotionStepGate Gate = EMotionStepGate::Stepped;
 		uint32_t Substeps = 0;
 		std::vector<FMotionAdvanceEvent> MotionEvents;
 		/**

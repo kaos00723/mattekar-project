@@ -33,7 +33,13 @@ static const TCHAR* ParticleMasterPath(const FAcRuntimeMaterialBindingData& Bind
 	case EAcRuntimeMaterialBlendMode::Translucent:
 		return TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleTranslucent.M_RuntimeParticleTranslucent");
 	case EAcRuntimeMaterialBlendMode::Additive:
-		return TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleAdditive.M_RuntimeParticleAdditive");
+		// Retail draws texel * min(1, light + luminosity). At full luminosity no light shows, and the
+		// add is composed after the tone curve as retail's display-space add (#8349). Below it (the
+		// blue portal swirl is luminosity 0) the light share needs the scene's exposure and tone
+		// curve, so the Lit twin draws in the pre-tonemap pass.
+		return Binding.Luminosity >= 1.0f
+			? TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleAdditive.M_RuntimeParticleAdditive")
+			: TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeParticleAdditiveLit.M_RuntimeParticleAdditiveLit");
 	default:
 		return nullptr;
 	}

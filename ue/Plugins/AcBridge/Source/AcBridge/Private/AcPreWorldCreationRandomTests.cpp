@@ -114,6 +114,40 @@ bool FAcPreWorldCreationLockLifetimeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The kit creator shows no attribute locks, so a lock set in Original View holds nothing there: the kit's drag balances
+// from every other attribute, and its ceiling counts them all. Original View's drag still keeps a locked one.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreWorldKitIgnoresLocksTest,
+	"Mattekar.UI.PreWorld.KitCreatorIgnoresAttributeLocks",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPreWorldKitIgnoresLocksTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcPreWorldScreenTests;
+	// OpenCreation's attributes run 10, 30, ... 110; Self (5) is locked, then Strength (0) is raised by 50.
+	const auto DragWithSelfLocked = [this](bool bHonorLocks, int32& OutCeiling, int32& OutUnlockedCeiling)
+	{
+		UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+		OpenCreation(*Domain->GetModel());
+		FAcUiModelTestAccess::SetPreWorldOperationSender(*Domain, [](uint32) { return true; });
+		Domain->ToggleCreationAttributeLock(5);
+		TestTrue(TEXT("Self is locked"), Domain->IsCreationAttributeLocked(5));
+		OutCeiling = Domain->GetCreationAttributeCeiling(0);
+		OutUnlockedCeiling = AcPreWorldCreationCredits::AttributeCeiling(Domain->GetPresentedCreation(),
+			Domain->GetPresentedTotalAttributeCredits(), 0, 0u);
+		const uint32 SelfBefore = Domain->GetPresentedCreation().attributes[5];
+		TestTrue(TEXT("the drag applies"), Domain->DragCreationAttribute(0, 60, bHonorLocks));
+		TestEqual(TEXT("Strength rises"), Domain->GetPresentedCreation().attributes[0], 60u);
+		return Domain->GetPresentedCreation().attributes[5] != SelfBefore;
+	};
+	int32 Ceiling = 0;
+	int32 Unlocked = 0;
+	TestFalse(TEXT("Original View's drag keeps its locked Self"), DragWithSelfLocked(true, Ceiling, Unlocked));
+	TestTrue(TEXT("the kit's drag balances from Self too"), DragWithSelfLocked(false, Ceiling, Unlocked));
+	TestEqual(TEXT("the kit's ceiling counts the locked attribute as free"), Ceiling, Unlocked);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreWorldNativeRandomScopeTest,
 	"Mattekar.UI.PreWorld.NativeRandomScope",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

@@ -20,7 +20,13 @@ plugin dispatch until a GPU frame completes is not.
 
 - Keep three standalone lockable render targets. Draw only into a free slot.
 - After drawing, issue the slot's event query and submit it once with
-  `GetData(D3DGETDATA_FLUSH)`. The offscreen device has no `Present` loop.
+  `GetData(D3DGETDATA_FLUSH)`, then `Present` the hidden device window. Without that
+  frame boundary the NVIDIA D3D9 driver (RTX 3080 Ti, 32.0.16.2147) held the device's
+  readback copies: `DONOTWAIT` seldom completed, and a blocking lock, a
+  `GetRenderTargetData`, or a plugin's own texture lock (UtilityBelt.Service rebuilding its
+  ImGui fonts) waited 2 to 26 s inside the driver on the pump thread (#8370). The
+  device presents immediately (no retrace wait). A failed `Present` fails the frame;
+  a lost device goes through the resize path's reset at the same size.
 - On a later pump pass, check the oldest event with `GetData(0)`. Try
   `LockRect(READONLY | DONOTWAIT)` when the event is ready. A busy slot
   remains pending until the next attempt.

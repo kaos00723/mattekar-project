@@ -508,6 +508,20 @@ void FAcNativeSessionWorker::PumpMovement(double Now)
 				TEXT("not cleared its teleport Hidden state, so the player cannot move (#8100)"),
 				Movement.PhysicsState, HiddenWatch.GetHiddenSeconds(Now));
 		}
+		const bool bTeleportPending = PlayerMovement.GetPendingTeleport().has_value();
+		if (Movement.ObjectId && MotionStallWatch.Observe(Movement.Cursor, Movement.PlaybackGeneration, Movement.StepGate,
+				bTeleportPending, Now))
+		{
+			// #8100: names the update gate that held the player's animation still. A feedback report carries this line.
+			const AcCore::FDatMotionClip& Clip = Movement.Cursor->Clip;
+			UE_LOG(LogAcNativeSession, Warning,
+				TEXT("Native player motion stalled: clip 0x%08X frame %.2f at %.1f fps unchanged for %.0f s; gate=%s ")
+				TEXT("physics state 0x%08X cell 0x%08X forward 0x%08X queued=%u (#8100)"),
+				Clip.AnimationId, Movement.Cursor->Frame, static_cast<double>(Clip.FrameRate),
+				MotionStallWatch.GetStalledSeconds(Now), FAcNativeMotionStallWatch::GetGateName(Movement.StepGate),
+				Movement.PhysicsState, Movement.Position.CellId, Movement.Movement.Forward.Command,
+				static_cast<uint32>(PlayerMovement.CopyQueuedClips().size()));
+		}
 		MovementSnapshot = MoveTemp(Movement);
 		MovementSnapshotSeconds = Now;
 		PublishedViewer = MoveTemp(Viewer);

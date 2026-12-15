@@ -36,8 +36,8 @@ namespace AcParticleMaterials
 	bool Create(const FAcRuntimeMaterialBindingData& Binding, UTexture2D* Texture,
 		FAcParticleSurfaceMaterials& OutMaterials, FString& OutError);
 
-	/** Scale one particle MID's additive contribution (retail's gamma-space add against the scene
-	 * behind the quad) by Boost; a no-op unless the MID is additive. Shared by the initial resolve
+	/** Scale one particle MID's additive contribution (retail's add, composited after the tone
+	 * curve) by Boost; a no-op unless the MID is additive. Shared by the initial resolve
 	 * and the per-frame boost refresh. */
 	void ApplyAdditiveBoost(class UMaterialInterface* Material, float Boost);
 }

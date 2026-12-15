@@ -325,6 +325,29 @@ bool FAcSnowShadeTest::RunTest(const FString&)
 		AcSnowShade(0.9f, 0.5f) < AcSnowShade(0.9f, 0.0f));
 	TestEqual(TEXT("near snow glints"), AcSnowGlintFade(300.0f), 1.0f);
 	TestEqual(TEXT("far snow does not"), AcSnowGlintFade(5000.0f), 0.0f);
+
+	// #8380 / #8268: moonlight keeps snow bright enough to read as white snow against bare ground
+	// while trimming the excess blue cast that stacks on blue moonlight, and daytime stays untouched.
+	TestEqual(TEXT("moonlight outer-space illuminance resolves as night"), AcSnowDaylightFactor(15.0f), 0.0f);
+	TestEqual(TEXT("clear sun outer-space illuminance resolves as day"), AcSnowDaylightFactor(250.0f), 1.0f);
+	const float Twilight = AcSnowDaylightFactor(80.0f);
+	TestTrue(TEXT("twilight transitions smoothly between night and day"), Twilight > 0.0f && Twilight < 1.0f);
+	TestEqual(TEXT("daytime snow tint passes through unchanged"),
+		AcSnowTintChannel(0.83f, AcSnowNightTintG, 1.0f), 0.83f);
+	const float NightR = 0.66f * AcSnowTintChannel(1.0f, AcSnowNightTintR, 0.0f);
+	const float NightG = 0.70f * AcSnowTintChannel(1.0f, AcSnowNightTintG, 0.0f);
+	const float NightB = 0.76f * AcSnowTintChannel(1.0f, AcSnowNightTintB, 0.0f);
+	const float NightLuma = 0.2126f * NightR + 0.7152f * NightG + 0.0722f * NightB;
+	TestTrue(TEXT("moonlit snow preserves high white-snow reflectance instead of crushing to dark ground"),
+		NightLuma >= 0.45f && NightLuma <= 0.65f);
+	TestTrue(TEXT("moonlit snow trims blue bias so blue moonlight does not turn it neon blue"),
+		NightB < NightR && NightB >= 0.35f);
+
+	// Settled snow cover mask is determined solely by season, terrain, road, slope, sky and breakup
+	// and never changes with time of day.
+	const float Potential = AcSeasonCoverPotential(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+	TestEqual(TEXT("full winter potential yields full settled snow cover"),
+		AcSeasonCoverFromBreakup(Potential, 0.25f), 1.0f);
 	return true;
 }
 

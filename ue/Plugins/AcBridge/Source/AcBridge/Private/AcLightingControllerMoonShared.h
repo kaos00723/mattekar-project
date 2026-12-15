@@ -3,6 +3,17 @@
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 
+// Camera-centred sky meshes cannot sort by bounds distance. Draw the sky back
+// to front before ordinary world translucency (priority zero).
+namespace AcSkySort
+{
+	constexpr int32 Stars = -5;
+	constexpr int32 MoonDisc = -4;
+	constexpr int32 MoonGlow = -3;
+	constexpr int32 MoonAtmosphere = -2;
+	constexpr int32 Aurora = -1;
+}
+
 // Moon-rig knobs defined in AcLightingControllerMoons.cpp. AcLightingController.cpp reads them
 // for the moon-driven night directionals, and AcLightingControllerSun.cpp uses them for sun-disk
 // retirement. Private to the lighting domain.

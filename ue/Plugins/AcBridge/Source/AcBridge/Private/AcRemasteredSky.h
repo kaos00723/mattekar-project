@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Async/Future.h"
 #include "UObject/Object.h"
 #include "Math/RandomStream.h"
 #include "Util/AcSkyMath.h"
@@ -44,6 +45,9 @@ public:
 	void Update(UWorld& World, const FVector& CameraLocation, float Envelope, float DayFraction,
 		const FAcSkyMoonGlare& Moons);
 	void Hide();
+	/** Parses the star catalogue on a worker if no parse has started (#8357: ~30 ms on the world-entry frame);
+	 *  the caller waits for the returned future before it shuts down. Invalid when a parse already started. */
+	static TFuture<void> PrewarmCatalogue();
 
 private:
 	bool LoadCatalogue();
@@ -64,6 +68,8 @@ private:
 		float Seed = 0.0f;
 	};
 	TArray<FAcAuthoredStar> Stars;
+	/** The parsed catalogue, read once per process (thread-safe); empty when absent or malformed. */
+	static const TArray<FAcAuthoredStar>& Catalogue();
 
 	struct FAcActiveMeteor
 	{

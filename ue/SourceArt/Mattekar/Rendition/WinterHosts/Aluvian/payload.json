@@ -1,12 +1,12 @@
 {
   "source": "source/assets/winter-hosts/aluvian.py",
   "spdx_license": "MIT",
-  "revision": 1,
+  "revision": 3,
   "files": {
-    "SmithSwag.mesh.json": "eda9be5c8f61f0fb85da3e8d2c4f11cf5712b45c71cedf05ba11acb5eb146fba",
-    "SmithWreath.mesh.json": "e4dc74259123191a83ad22305afe1cc39472ca56f1eedd9557c3e99b31571229",
-    "VelvetBow.mesh.json": "1ed4d261c44b5e53fa0d21a29ff5cdbee6bd4feb62ed1c68b9e583cdabc1e047",
-    "SmithLamp.mesh.json": "71815e020d7fa8a8baa65f0945c3b1fd6dff23d4f73d2caab837c0d3e9ff8097",
-    "InnBracket.mesh.json": "62d18174f3338f7fc0f2ea83af2082192fab977f04183d3ab4f22696cdc3d725"
+    "SmithSwag.mesh.json": "a2a162ca71c463bb8c82feff7d0121674810818c0bfb32d367e7e03000f479bb",
+    "SmithWreath.mesh.json": "d6f320332a2079f99475828f8b422ff97e2f23304171accc6dc523ea39d73e7e",
+    "VelvetBow.mesh.json": "d19bd3a462755044b27b4fe910d2f5c2522fcba0fb9e32695369d4d4dab4bb93",
+    "SmithLamp.mesh.json": "4533e364ae40d50921ebeaea7c61e17808780a964e1ca7065a4e2d16e151c4de",
+    "InnBracket.mesh.json": "9dbd94852795440ff6a87ed9c78f35c6688aa8b38d6df586833a256d919b40d6"
   }
 }

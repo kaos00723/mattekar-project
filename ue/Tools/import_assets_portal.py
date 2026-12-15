@@ -142,7 +142,7 @@ def build_particle_material(tools, mat_path=RUNTIME_CONTENT_ROOT, mat_name="M_Ac
         # localized and individual streaks separated. The former 3/30 calibration produced a
         # harsh color-burn response; the interim 1/3 calibration overexposed the whole stack.
         # This legacy master is no longer driven at runtime; classic particles render through
-        # M_RuntimeParticleAdditive's gamma-space add (build_runtime_content_base.py).
+        # M_RuntimeParticleAdditive (display-referred, after the tone curve) (build_runtime_content_base.py).
         amul = _expr(mat, unreal.MaterialExpressionMultiply, -400, 0)
         MEL.connect_material_expressions(tex, "RGB", amul, "A")
         MEL.connect_material_expressions(tex, "A", amul, "B")

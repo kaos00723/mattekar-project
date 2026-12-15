@@ -216,33 +216,103 @@ namespace AcCore
 		{
 			return NoNode;
 		}
-		const auto Matches = [Id = Bar->Word](const FNode& Node)
+		// UIElement_Scrollable::GetScrollbarPointer: the nearest element of the bar's id, which must be a
+		// scrollbar whose own nearest element of the list's id is the list. A text box made from a template holds its
+		// own bar, with the same id in every box made from it (the creator's help and how-to texts), and pages such as
+		// Chat and Config each have a bar of the same id beside their list: the nearest one is the list's (#8333,
+		// #8377).
+		const size_t Found = FindRelative(List, Bar->Word);
+		if (Found == NoNode || Nodes[Found].Element->Type != TypeScrollbar ||
+			FindRelative(Found, Nodes[List].Element->Id) != List)
 		{
-			return Node.Element->Type == TypeScrollbar && Node.Element->Id == Id;
-		};
-		// A text box made from a template holds its own bar, with the same ID in every box made from it (the
-		// creator's lore and how-to texts): its own comes first, or it would drive another's (#8333).
-		for (size_t Child : Nodes[List].Children)
+			return NoNode;
+		}
+		return Found;
+	}
+
+	// UIElement_Scrollable::PostInit: once the window is built, each element naming a bar runs
+	// UpdateScrollbarSize across and then down with no content yet, so its bar stands laid out (arrows at its ends, the
+	// thumb at the track's start) and disabled (hidden where it hides when disabled) before any text or rows arrive.
+	// A bar no element finds keeps its template drawing.
+	void FUiPanel::PlaceInitialScrollbars()
+	{
+		for (size_t Node = 0; Node < Nodes.size(); ++Node)
 		{
-			if (Matches(Nodes[Child]))
+			if (Nodes[Node].Element->Type == TypeScrollbar)
+			{
+				continue;
+			}
+			for (const bool bHorizontal : {true, false})
+			{
+				const size_t Bar = FindListScrollbar(Node, bHorizontal);
+				if (Bar != NoNode)
+				{
+					const FBox& Box = Nodes[Node].Box;
+					SetNodeScrollRange(Bar, bHorizontal ? Box.X1 - Box.X0 + 1 : Box.Y1 - Box.Y0 + 1, 0, 0.0f);
+				}
+			}
+		}
+	}
+
+	// UIElement::GetChildRecursive: a child of the id, else the first found under each child in turn.
+	size_t FUiPanel::FindChildRecursive(size_t Node, uint32_t ElementId) const
+	{
+		for (size_t Child : Nodes[Node].Children)
+		{
+			if (Nodes[Child].Element->Id == ElementId)
 			{
 				return Child;
 			}
 		}
-		// Pages such as Chat and Config can each have a scrollbar of the same ID next to their list.
-		const size_t Parent = Nodes[List].Parent;
-		if (Parent != NoNode)
+		for (size_t Child : Nodes[Node].Children)
 		{
-			for (size_t Child : Nodes[Parent].Children)
+			const size_t Found = FindChildRecursive(Child, ElementId);
+			if (Found != NoNode)
 			{
-				if (Matches(Nodes[Child]))
-				{
-					return Child;
-				}
+				return Found;
 			}
 		}
-		const auto Found = std::find_if(Nodes.begin(), Nodes.end(), Matches);
-		return Found == Nodes.end() ? NoNode : static_cast<size_t>(Found - Nodes.begin());
+		return NoNode;
+	}
+
+	// UIElement::FindRelative: the element itself and its own subtree first, then up through its ancestors: each
+	// ancestor's other children (a child of the id, else that child's subtree), and only then, on the next step up, the
+	// ancestor itself. Retail's loop checks an ancestor's own id after its children, so a child subtree's match wins
+	// over the ancestor; nearer levels always win over farther ones.
+	size_t FUiPanel::FindRelative(size_t Node, uint32_t ElementId) const
+	{
+		size_t Found = FindChildRecursive(Node, ElementId);
+		size_t Previous = Node;
+		while (Found == NoNode)
+		{
+			if (Nodes[Previous].Element->Id == ElementId)
+			{
+				return Previous;
+			}
+			const size_t Ancestor = Nodes[Previous].Parent;
+			if (Ancestor == NoNode)
+			{
+				return NoNode;
+			}
+			for (size_t Child : Nodes[Ancestor].Children)
+			{
+				if (Nodes[Child].Element->Id == ElementId)
+				{
+					Found = Child;
+					break;
+				}
+				if (Child != Previous)
+				{
+					Found = FindChildRecursive(Child, ElementId);
+					if (Found != NoNode)
+					{
+						break;
+					}
+				}
+			}
+			Previous = Ancestor;
+		}
+		return Found;
 	}
 
 	size_t FUiPanel::FindScrolledList(size_t Scrollbar) const

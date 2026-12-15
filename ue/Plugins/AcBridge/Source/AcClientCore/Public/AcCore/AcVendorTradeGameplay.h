@@ -33,6 +33,9 @@ namespace AcCore
 	AC_CORE_API uint32_t GetVendorCurrency(const FShadowState& World, const FVendorInfo& Vendor);
 	AC_CORE_API uint32_t CountOwnedVendorCurrency(const FShadowState& World, uint32_t CurrencyClass);
 	AC_CORE_API uint32_t GetVendorStackCount(const FShadowState& World, uint32_t ItemId, const FPublicWeenieDesc& Item);
+	// A shop row's amount is its supply: -1 is unlimited, and so is 0, which an ACE shop row authored with a stack
+	// size of 0 sends for an item the server never runs out of (#8362).
+	AC_CORE_API bool IsUnlimitedVendorStock(const FItemProfile& Stock);
 	AC_CORE_API EVendorSellAcceptance CheckVendorSellAcceptance(const FVendorInfo& Vendor,
 		const FPublicWeenieDesc& Item, uint32_t UnitValue);
 	AC_CORE_API uint32_t QuoteVendorItem(const FVendorInfo& Vendor, const FPublicWeenieDesc& Item,

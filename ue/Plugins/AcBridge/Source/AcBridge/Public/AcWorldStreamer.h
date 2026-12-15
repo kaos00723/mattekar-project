@@ -742,7 +742,8 @@ private:
 	// per-landblock "sky openness" texture to the terrain MID, gating the weather surface response (wet /
 	// puddles) so ground under a roof/overhang stays dry. Absent blob -> empty map -> everything fully open.
 	void LoadCoverageWorld();
-	AActor* SpawnTerrainGenerated(uint32 LandblockWord);
+	AActor* SpawnTerrainGenerated(uint32 LandblockWord, bool* bOutPending = nullptr); // #8357: see the .cpp
+	void PrunePendingTerrainBuilds(const TSet<uint32>* Keep); // null drops every pending build
 	// SpawnTerrainGenerated phases, called only from it in this order: the control-plane textures
 	// (uniform fast path or the neighbour-padded plane), the per-landblock splat MID, and the volcanic
 	// thermal-light nomination from the unpadded planes (AcWorldStreamerVolcanicGround.cpp).
@@ -1017,6 +1018,7 @@ private:
 	void ClearTerrainActorEntries()
 	{
 		TerrainActors.Reset();
+		PrunePendingTerrainBuilds(nullptr);
 		MarkResidencyChanged();
 	}
 	template <typename TIterator>
@@ -1058,13 +1060,13 @@ private:
 	// dead member. Null until Initialize.
 	TSharedPtr<TQueue<TUniquePtr<FAcTerrainMeshRepResult>, EQueueMode::Mpsc>, ESPMode::ThreadSafe>
 		TerrainMeshRepCompleted;
-	// Issue #1181: the builds run on the shared representation pool, which abandons (and so
-	// leaks) queued work when it is destroyed at module shutdown. The streamer therefore owns
-	// its tasks the way the content cache does: a cancellation flag every task checks before it
-	// builds, and the futures, pruned each drain and waited out in Deinitialize (queued tasks
-	// return at once; only the builds already running finish).
+	// Issue #1181: the shared pool abandons queued work at module shutdown, so the streamer owns
+	// its tasks (and pending terrain fills it dropped): a cancellation flag every build checks, and
+	// the futures, pruned each drain and handed to the module in Deinitialize (#7307).
 	TSharedPtr<TAtomic<bool>, ESPMode::ThreadSafe> TerrainMeshRepCancellation;
 	TArray<TFuture<void>> TerrainMeshRepTasks;
+	TMap<uint32, TSharedPtr<struct FAcPendingTerrainBuild>> PendingTerrainBuilds;
+	UPROPERTY(Transient) TSet<TObjectPtr<UTexture2D>> PendingTerrainTextures; // pending builds' control textures
 	TMap<uint32, uint64> TerrainContextualMeshGenerations;
 	TMap<uint32, uint64> TerrainStreamGenerations;
 	uint64 NextTerrainStreamGeneration = 1;

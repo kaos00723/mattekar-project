@@ -55,8 +55,11 @@ AcDecal::EResult FAcNativeSessionWorker::MakeDecalInventoryIntent(const AcDecal:
 	}
 	if (Request.Action == EAction::MergeStack)
 	{
+		// Decal's MoveItemEx asks for the whole source stack; the client sends only what the target takes
+		// (VTank's auto-stack otherwise retries a refused merge until it gives the pack up as bugged).
 		OutIntent.Kind = AcCore::EInventoryIntent::Merge;
 		OutIntent.TargetId = Request.Second;
+		OutIntent.Quantity = AcCore::FitMergeQuantity(WorldState, Request.Second, Request.Quantity);
 		return EResult::Succeeded;
 	}
 	OutIntent.Kind = AcCore::EInventoryIntent::SplitToContainer;

@@ -2,6 +2,7 @@
 
 #include "Containers/Set.h"
 #include "HAL/Platform.h"
+#include "Math/Vector.h"
 
 /**
  * One Remastered spell projectile's rules (#4890), apart from the systems and actors that carry them out: when its
@@ -38,6 +39,22 @@ public:
 		bClaimedNow = bClaimed;
 		bSpent |= bRetailImpact;
 		return bFlightRunning && !bSpent;
+	}
+
+	/** Where the projectile is this frame (world cm, at world time NowSeconds): whether it is still flying. One that
+	 *  has held still for StillSeconds has stopped: the client stopped it where it struck something while the server's
+	 *  strike (its Explode) has not come, or never will (a moving player the server's bolt missed, #8393). Its flight
+	 *  emitter still runs, but retail's flight emits by distance moved and draws nothing then, so the look's flight
+	 *  is not drawn either while it holds still; one that moves again flies again. */
+	bool Track(const FVector& Location, double NowSeconds)
+	{
+		if (!bTracked || FVector::DistSquared(Location, StillAt) > StillCm * StillCm)
+		{
+			bTracked = true;
+			StillAt = Location;
+			StillSinceSeconds = NowSeconds;
+		}
+		return NowSeconds - StillSinceSeconds < StillSeconds;
 	}
 
 	/** Whether the flight drew this frame (it was placed and its system runs), or was retired. */
@@ -112,4 +129,12 @@ private:
 	bool bFlying = false;
 	/** Its mirrored actor is hidden. */
 	bool bBodyHidden = false;
+	/** A move shorter than this from where it last held still is no move (cm): a bolt flies tens of cm a frame. */
+	static constexpr double StillCm = 1.0;
+	/** How long it holds still before it has stopped (seconds): longer than a frame or two of a slow editor. */
+	static constexpr double StillSeconds = 0.25;
+	/** Track has seen it, where it last held still, and since when (world seconds). */
+	bool bTracked = false;
+	FVector StillAt{FVector::ZeroVector};
+	double StillSinceSeconds = 0.0;
 };

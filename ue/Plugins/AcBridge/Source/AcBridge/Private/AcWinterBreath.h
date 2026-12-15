@@ -1,12 +1,16 @@
 #pragma once
 
 #include "Containers/ArrayView.h"
+#include "HAL/Platform.h"
 #include "Math/Vector.h"
+#include "Templates/Function.h"
+
+enum class EAcTerrainClimate : uint8;
 
 /**
  * Winter breath (#7944, ADR 0062): the small puffs players, NPCs and creatures breathe out of doors while Winter
- * stands. The pure rules the domain (UAcWinterBreathDomain) applies: who breathes, where the head is, how often a
- * breath comes and how a puff grows and fades.
+ * stands. The pure rules the domain (UAcWinterBreathDomain) applies: who breathes, where the climate permits it,
+ * where the head is, how often a breath comes and how a puff grows and fades.
  */
 namespace AcWinterBreath
 {
@@ -21,6 +25,21 @@ namespace AcWinterBreath
 
 	/** AC's local +Y forward becomes -Y in a mirrored UE rig. */
 	inline const FVector RigForward(0.0, -1.0, 0.0);
+
+	/**
+	 * Whether a landblock's ground is a Winter snow climate (#8379): false when the landblock is protected
+	 * (desert, volcanic, warm region or palm shelter) or holds no land vertices; otherwise true when at least
+	 * half of its non-water vertices take snow in Winter (authored snow/ice or Winter seasonal cover).
+	 */
+	bool IsSnowClimateLandblock(TConstArrayView<uint8> TerrainTypes, bool bProtectedLandblock,
+		TFunctionRef<EAcTerrainClimate(uint8 TerrainType)> FindAuthoredClimate);
+
+	/**
+	 * Whether a character in CellId should emit new Winter breath puffs (#8379).
+	 * Interiors (CellId == 0 or EnvCell >= 0x0100) and non-snow/protected landblocks get no breath; puffs
+	 * already in the air finish their life naturally when this turns false.
+	 */
+	bool ShouldEmitBreath(bool bWinter, uint32 CellId, bool bSnowClimateLandblock);
 
 	/**
 	 * Unknown types (players, custom content) breathe unless wearing an undead player body.

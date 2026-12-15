@@ -68,6 +68,31 @@ static FString SummaryHowToText(uint32 Heritage, uint32 Gender)
 	return Text + Row("ID_CharGen_SummaryHowToEnd");
 }
 
+void UAcRetailCreationScreen::PresentPageHelp(int32 ShownPage)
+{
+	// A page's help box and its text, the layout's own entry in the character generation strings (0x23000002). Retail
+	// wraps it, as a text element that is not one line (UICore_Text_one_line 0); the panel draws a layout's text as
+	// one-line labels cut off at the box's edge, so it goes in as a wrapped document, with its box's scroll bar (#8351).
+	struct FPageHelp
+	{
+		int32 Page;
+		uint32 ElementId;
+		uint32 Row;
+	};
+	static constexpr FPageHelp PageHelps[] = {
+		{1, 0x100003EC, 0x0236C7EF}, // Profession: HowToBackground
+		{2, 0x100003FD, 0x01706653}, // Skills: SkillDescBox
+		{3, 0x100003AB, 0x029124C3}}; // Appearance: AppearanceTextBox
+	for (const FPageHelp& Help : PageHelps)
+	{
+		if (Help.Page == ShownPage)
+		{
+			Window->SetTextDocument(Help.ElementId,
+				{IAcOriginalViewUiAppearance::GetRetail()->FormatRetailText(0x23000002, Help.Row, {})});
+		}
+	}
+}
+
 void UAcRetailCreationScreen::PresentHeritage()
 {
 	const uint32 Heritage = Domain->GetPresentedCreation().heritage_key;
