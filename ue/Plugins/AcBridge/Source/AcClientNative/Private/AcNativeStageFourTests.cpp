@@ -450,6 +450,17 @@ bool FAcNativeDecalChatOfferTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the window runs from the answer, not from when it was sent"), Access::GameplayCommandCount(*Worker), 1);
 	Access::PumpOffers(*Worker, 44.1);
 	TestEqual(TEXT("and releases once it passes unanswered"), Access::GameplayCommandCount(*Worker), 2);
+	Access::NextSpeech(*Worker);
+	Access::NextSpeech(*Worker);
+
+	constexpr uint32 SelectedRecipient = 0x50000042u;
+	TestTrue(TEXT("A tell to Selected is offered to Decal"), Worker->RequestChatCommand(
+		TEXT("/tell Selected Player, Hello"), SelectedRecipient) == EAcNativeGameplayResult::Queued);
+	Access::PumpOffers(*Worker, 45.0);
+	TestEqual(TEXT("The tell waits on Decal"), Access::PendingOffers(*Worker), 1);
+	Access::AnswerOffer(*Worker, 14, false, 45.1);
+	TestTrue(TEXT("The released tell goes to the captured IID even without a current selection"),
+		Access::NextChatAction(*Worker) == AcCore::EncodeTalkDirect(9, "Hello", SelectedRecipient));
 	return true;
 }
 

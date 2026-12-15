@@ -34,6 +34,11 @@ class WinterCoverageTests(unittest.TestCase):
         self.assertEqual(winter.render(result, self.rows, added), result)
         self.assertEqual(json.loads(result)["placements"][:2], self.rows)
 
+    def test_default_fitting_does_not_extend_winter_district(self):
+        district = winter.district(self.rows)
+        self.rows.append(dict(self.rows[0], season="default", landblock="0x4140"))
+        self.assertEqual(winter.district(self.rows), district)
+
     def test_rotated_sign_door_and_cap_keep_group_together(self):
         sign = Instance("sign", 1, 1100, 7500, 1400, False, "Inn")
         self.assertEqual(self.generate([sign]), [])

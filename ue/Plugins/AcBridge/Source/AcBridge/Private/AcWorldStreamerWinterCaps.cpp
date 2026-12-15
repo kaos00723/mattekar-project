@@ -7,6 +7,7 @@
 #include "AcWorldStreamer.h"
 #include "AcBakedTerrainReader.h"
 #include "AcBridgeSubsystem.h"
+#include "AcDefaultAnimatedSceneryComponent.h"
 #include "AcPresentationFrameDomain.h"
 #include "AcSeasonDomain.h"
 #include "AcSetupLightService.h"
@@ -338,4 +339,48 @@ bool UAcWorldStreamer::FindBuildingInteriorAt(const FVector& CameraLocation, boo
 	}
 	OutBuildingOrigin = MatchedOrigin;
 	return !OutRooms.IsEmpty();
+}
+
+void UAcWorldStreamer::WakeAnimatedScenery()
+{
+	const float WinterWeight = UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(
+		Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
+	// Smooth eases update inside the bounded slice below; only a snap (Original View, Classic,
+	// EaseSeconds 0, or the final frame reaching 0.0) sweeps every resident rig on that frame.
+	const bool bSnapped = LastAnimatedSceneryWinterWeight >= 0.0f &&
+		((WinterWeight == 0.0f && LastAnimatedSceneryWinterWeight > 0.0f) ||
+		 FMath::Abs(WinterWeight - LastAnimatedSceneryWinterWeight) >= 0.5f);
+	LastAnimatedSceneryWinterWeight = WinterWeight;
+
+	// Slices: each sleeping rig is looked at about every this many ticks (about a quarter second),
+	// the same wake latency as the tick interval it replaces (#3816).
+	constexpr int32 WakeSlices = 8;
+	const int32 Budget = bSnapped
+		? AnimatedScenery.Num()
+		: FMath::DivideAndRoundUp(AnimatedScenery.Num(), WakeSlices);
+	for (int32 Checked = 0; Checked < Budget && AnimatedScenery.Num() > 0; )
+	{
+		if (AnimatedSceneryWakeCursor >= AnimatedScenery.Num())
+		{
+			AnimatedSceneryWakeCursor = 0;
+		}
+		UAcDefaultAnimatedSceneryComponent* Rig = AnimatedScenery[AnimatedSceneryWakeCursor].Get();
+		if (!Rig)
+		{
+			AnimatedScenery.RemoveAtSwap(AnimatedSceneryWakeCursor);  // destroyed with its block
+			if (!bSnapped)
+			{
+				++Checked;
+			}
+			continue;
+		}
+		Rig->ApplyWinterWeight(WinterWeight);
+		if (!Rig->IsWinterHidden() && !Rig->IsComponentTickEnabled() &&
+			Rig->IsRegistered() && Rig->WasDrawnRecently())
+		{
+			Rig->SetComponentTickEnabled(true);
+		}
+		++AnimatedSceneryWakeCursor;
+		++Checked;
+	}
 }

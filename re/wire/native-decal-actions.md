@@ -84,6 +84,7 @@ dispatch and closes the endpoint when the session closes.
 | Private `AutoWield` callback | Send v23 `AutoWield` (44), with the item in `First` and the slot side (0, or 1 for the off hand) in `Second`, other words zero. The ordinary inventory planner owns the wield, including a swap's displacement; the callback answers true once the first inventory action is sent, as stock does. See [the stock cases and native route](decal-vtank-auto-wield.md). |
 | Private fellowship create (string ctor and `Event_Create`) | Send v24 `FellowshipCreate` (45), with the share flag in `First` and the name following the request as UTF-16LE. The session sends the ordinary CreateFellowship with the name as given. The sidecar's strings are host-owned buffers VTank releases through their own vtable. See [the declared calls and native route](decal-vtank-fellowship-create.md). |
 | UtilityBelt `setmotion` / `clearmotions` (`ACCmdInterp::SetMotion`) | Send v25 `SetMotion` (46), with the held set in `First` (`AcInputButtons` directions, plus run unless the plugin asked to walk; zero releases) and other words zero. The session holds the directions as keys alongside the player's own and releases them when the sidecar process ends. See [the movement tool's client calls](decal-physics-projection.md#player-motion-state). |
+| UtilityBelt jump | Send v27 `Jump` (47) with the f32 heading, extent, forward rate and sidestep rate in `First`, `Second`, `Third` and `Quantity`. The session launches through its ordinary jump physics and sends the autonomous Jump action. The v11 pose snapshot supplies the current run rate and ground contact for the helper's launch and landing callbacks. See [the helper's jump calls](../offsets/utilitybelt-compatibility.md#jump). |
 | Vendor sell list | Send v15 `VendorSellListAdd` (23), `VendorSellListClear` (24) or `VendorSellAll` (25). The native worker stages unique whole items, splitting a selected partial quantity through ordinary inventory first. Submit uses normal vendor validation and sends empty lists too. See [the measured public sell contract](decal-vendor-sell.md). |
 | Vendor buy list | Send v16 `VendorBuyListAdd` (26), `VendorBuyListClear` (27) or `VendorBuyAll` (28). Add carries the stock object IID in `First` and the signed amount in `Second`. Submit uses normal buy validation and sends empty lists too. See [the measured public buy contract](decal-vendor-buy-list.md). |
 | Character select clicks (`EnterCharacter`) | Before login a filter may pick a character by posting clicks to Decal's window, as ThwargFilter does for a launcher (see below). The sidecar sends a fixed-size v7 action request of kind 13 with `PlayerId` 0, the character ID in `First` and the other arguments zero. The session answers it only at the character list, and only for a listed character that is neither deleted nor greyed out (Refused otherwise). It enters through the roster's own Enter path (`RequestEnter`): Busy while another entry or character change is pending. Any other request before a character is in the world, and this one while entering or in world, is StaleSession. Every request before login is answered at once, also while a character change is pending, never left to the 17 s action timeout. |
@@ -208,7 +209,7 @@ Render the inner label once and deliver its ID and bare payload on click.
 Recognize the wrapper only when both complete inner tags are identical and
 use the outer tag's ID. Other nested text keeps the existing recovery path.
 
-The native `Mattekar.Decal.Messages.v10` mapping holds a 64 MiB ring (`NativeMessageDataBytes`;
+The native `Mattekar.Decal.Messages.v11` mapping holds a 64 MiB ring (`NativeMessageDataBytes`;
 the retail bridge's is 4 MiB), so a sidecar started mid-session still finds the login records to
 replay. Measured native rates are about 50 B/s idle in town, about 0.55 KB/s in steady combat and
 about 30 KB per landblock load, so a normal session does not wrap it. A sidecar that attaches
@@ -219,11 +220,11 @@ including when the selected object leaves the world. The sidecar reads the field
 even after the ring wraps, and refreshes its projection as it pumps the ring. Changes between
 transport passes can coalesce. Version 8 appends the synchronized [game clock](game-time.md#decal-clock)
 after the replay log. Version 9 appends the [busy state](decal-busy-state.md) after the clock.
-Version 10 appends a seqlocked local player pose. The transport writes the player ID, cell,
-origin and quaternion from each completed simulation frame and clears the pose on character
-reset. After draining its attach backlog and replay, the sidecar takes this snapshot before
-frame callbacks and applies it to the matching local player. Each version changes only the
-message mapping.
+Version 10 appends a seqlocked local player pose containing the player ID, cell, origin and
+quaternion. Version 11 adds ground contact and run rate to the pose. The transport writes the
+snapshot from each completed simulation frame and clears it on character reset. After draining
+its attach backlog and replay, the sidecar takes the snapshot before frame callbacks and applies
+it to the matching local player. Each version changes only the message mapping.
 Retail's ring and its format are unchanged. Transport authentication datagrams stay within the
 native connection. Keep raw action captures local.
 

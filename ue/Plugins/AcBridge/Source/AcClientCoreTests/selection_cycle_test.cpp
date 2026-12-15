@@ -191,6 +191,10 @@ int main()
 	constexpr uint32_t Wielded = 0x8000000Au;
 	constexpr uint32_t Portal = 0x8000000Bu;
 	constexpr uint32_t Rival = 0x50000003u;
+	constexpr uint32_t NearCorpse = 0x8000000Cu;
+	constexpr uint32_t MidCorpse = 0x8000000Du;
+	constexpr uint32_t FarCorpse = 0x8000000Eu;
+	constexpr uint32_t CorpseFlags = 0x2001u; // Openable + Corpse
 
 	FScene Scene;
 	{
@@ -222,6 +226,9 @@ int main()
 	Scene.Place(Item, 6.0f, 1, 0, 0);
 	Scene.Place(Wielded, 3.0f, 1, 0, 0, OtherPlayer);
 	Scene.Place(Portal, 35.0f, 0x10000, 0x40000, 0);
+	Scene.Place(NearCorpse, 8.0f, 0x200, CorpseFlags, 0);
+	Scene.Place(MidCorpse, 15.0f, 0x200, CorpseFlags, 0);
+	Scene.Place(FarCorpse, 28.0f, 0x200, CorpseFlags, 0);
 
 	FSelectionKeyContext Context;
 	Context.Player.CellId = Cell;
@@ -257,9 +264,28 @@ int main()
 	assert(Key(ESelectionKey::NextPlayer, OtherPlayer) == Rival);
 	assert(Key(ESelectionKey::NextPlayer, Rival) == OtherPlayer);
 
-	// Items: radar-less objects nobody wields, and the portal.
+	// Items: radar-less objects nobody wields, and the portal (corpses are also radar-less containers).
 	assert(Key(ESelectionKey::ClosestItem, 0) == Item);
-	assert(Key(ESelectionKey::NextItem, Item) == Portal);
+	assert(Key(ESelectionKey::NextItem, Item) == NearCorpse);
+	assert(Key(ESelectionKey::NextItem, FarCorpse) == Portal);
+
+	// Unopened corpses: only objects with the corpse bit, skipping those already opened this session.
+	assert(Key(ESelectionKey::ClosestUnopenedCorpse, 0) == NearCorpse);
+	assert(Key(ESelectionKey::UseClosestUnopenedCorpse, FarCorpse) == NearCorpse);
+	assert(Key(ESelectionKey::NextUnopenedCorpse, NearCorpse) == MidCorpse);
+	assert(Key(ESelectionKey::UseNextUnopenedCorpse, MidCorpse) == FarCorpse);
+	assert(Key(ESelectionKey::NextUnopenedCorpse, FarCorpse) == NearCorpse); // wraps to closest
+	assert(Key(ESelectionKey::NextUnopenedCorpse, 0) == FarCorpse); // nothing selected starts at far end
+	Context.IsCorpseOpened = [=](uint32_t Id) { return Id == NearCorpse; };
+	assert(Key(ESelectionKey::ClosestUnopenedCorpse, 0) == MidCorpse);
+	assert(Key(ESelectionKey::NextUnopenedCorpse, MidCorpse) == FarCorpse);
+	assert(Key(ESelectionKey::NextUnopenedCorpse, FarCorpse) == MidCorpse);
+	Context.IsCorpseOpened = [=](uint32_t Id) { return Id == NearCorpse || Id == MidCorpse || Id == FarCorpse; };
+	assert(!Key(ESelectionKey::ClosestUnopenedCorpse, 0));
+	assert(!Key(ESelectionKey::NextUnopenedCorpse, NearCorpse));
+	assert(!Key(ESelectionKey::UseClosestUnopenedCorpse, 0));
+	assert(!Key(ESelectionKey::UseNextUnopenedCorpse, 0));
+	Context.IsCorpseOpened = {};
 
 	// The compass outside combat takes anything the radar shows: the townsfolk is nearest.
 	assert(Key(ESelectionKey::ClosestCompassItem, 0) == Townsfolk);
@@ -307,6 +333,12 @@ int main()
 	assert(!Key(ESelectionKey::PreviousSelection, 0));
 	Scene.World.UpdateObjectVisibility(Cell, 0, 2.0);
 	assert(AcCore::FindCombatAutoTarget(Scene.World, Context, true) == Middle);
-	assert(AcCore::IsSelectionKey(0x10000035u) && !AcCore::IsSelectionKey(0x1000003Eu));
+	assert(AcCore::IsSelectionKey(0x10000035u) && AcCore::IsSelectionKey(0x1000003Eu) &&
+		AcCore::IsSelectionKey(0x1000003Fu) && AcCore::IsSelectionKey(0x10000121u) &&
+		AcCore::IsSelectionKey(0x10000122u) && !AcCore::IsSelectionKey(0x10000040u));
+	assert(AcCore::IsCorpseUseSelectionKey(ESelectionKey::UseClosestUnopenedCorpse) &&
+		AcCore::IsCorpseUseSelectionKey(ESelectionKey::UseNextUnopenedCorpse) &&
+		!AcCore::IsCorpseUseSelectionKey(ESelectionKey::ClosestUnopenedCorpse) &&
+		!AcCore::IsCorpseUseSelectionKey(ESelectionKey::NextUnopenedCorpse));
 	return 0;
 }

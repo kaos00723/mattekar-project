@@ -150,6 +150,18 @@ FVector UAcEffectsDomain::ResolveEnvironmentalParticleWindVelocity(
 		(EnvironmentalParticleWindScaleCmPerSecond * Exposure * QualityScale * MotionScale);
 }
 
+FVector UAcEffectsDomain::ResolveEnvironmentalContactLocalWindScale(
+	const FVector& WorldWindDriftCm, float YawDegrees)
+{
+	if (WorldWindDriftCm.ContainsNaN() || !FMath::IsFinite(YawDegrees))
+	{
+		return FVector(0.0, 0.0, 1.0);
+	}
+	const FVector HorizontalDrift(WorldWindDriftCm.X, WorldWindDriftCm.Y, 0.0);
+	const FVector LocalDrift = FRotator(0.0f, YawDegrees, 0.0f).UnrotateVector(HorizontalDrift);
+	return FVector(LocalDrift.X, LocalDrift.Y, 1.0);
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 FVector UAcEffectsDomain::ResolveEnvironmentalParticleWindVelocityForTesting(
 	const FAcEnvironmentPresentationState& Environment, bool bReducedMotion)
@@ -505,7 +517,7 @@ bool UAcEffectsDomain::EnsureEnvironmentalContactParticlePool()
 
 bool UAcEffectsDomain::SpawnEnvironmentalContactParticle(const FAcFootstepEffectV1& Effect,
 	const FVector& AbsoluteWorldCm, float YawDegrees, float WindExposure,
-	const FVector& ParticleWindCmPerSecond2, const FVector& GroundNormal)
+	const FVector& ParticleWindDriftCm, const FVector& GroundNormal)
 {
 	const int32 SystemIndex = static_cast<int32>(Effect.Class) - 1;
 	if (SystemIndex < 0 || !EnsureEnvironmentalContactParticlePool() ||
@@ -541,8 +553,10 @@ bool UAcEffectsDomain::SpawnEnvironmentalContactParticle(const FAcFootstepEffect
 	Slot->SetWorldLocationAndRotation(AbsoluteWorldCm - FVector(World->OriginLocation),
 		FRotator(0.0f, YawDegrees, 0.0f));
 	Slot->SetVariableLinearColor(TEXT("User.ContactTint"), Effect.Tint);
-	Slot->SetVariableVec3(TEXT("User.ContactWind"), ParticleWindCmPerSecond2);
-	// Stateless emitters simulate in component space, so the ground normal goes in unyawed.
+	// Stateless emitters simulate in component space, so the wind drift and ground normal go in
+	// unyawed. Z = 1 preserves each airborne emitter's SpawnLiftCm through TransformOffsetScale.
+	Slot->SetVariableVec3(TEXT("User.ContactWind"),
+		ResolveEnvironmentalContactLocalWindScale(ParticleWindDriftCm, YawDegrees));
 	const FVector Normal = GroundNormal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 	Slot->SetVariableVec3(TEXT("User.ContactNormal"),
 		FRotator(0.0f, YawDegrees, 0.0f).UnrotateVector(Normal));

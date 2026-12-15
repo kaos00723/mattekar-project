@@ -567,7 +567,18 @@ void UAcLightingController::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		? Season->GetLightingOverlay(Weather ? Weather->GetSurfaceRainIntensity() : 0.0f,
 			Ctx.Frame->header.lighting.sun_direction.z).Scaled(OutdoorShadowGradeWeight)
 		: FAcSeasonLightingOverlay{};
-	UpdateAcSun(Ctx.Frame->header.lighting, bSuppressOverworld, WeatherOverlay, SeasonOverlay, Dt);
+	float ClearAfternoonWeight = 0.0f;
+	const AcSky& Sky = Ctx.Frame->sky;
+	if (!bSuppressOverworld && Season && Weather && Season->GetInputs().bRemasteredWorldArt &&
+		!Season->GetInputs().bOriginalView && (Sky.flags & AC_SKY_DAY_FRACTION_VALID) != 0)
+	{
+		// Off and calendar Summer both use Default. Only one season has weight at a time.
+		const float DefaultWeight = 1.0f - Season->GetWinterWeight() -
+			Season->GetSpringWeight() - Season->GetAutumnWeight();
+		ClearAfternoonWeight = DefaultWeight * OutdoorShadowGradeWeight *
+			AcLightingMath::ClearAfternoon(Sky.day_fraction, Weather->GetCloudCoverage());
+	}
+	UpdateAcSun(Ctx.Frame->header.lighting, bSuppressOverworld, WeatherOverlay, SeasonOverlay, ClearAfternoonWeight, Dt);
 	ApplyWeatherOverlay(WeatherOverlay, bSuppressOverworld);
 	ApplySeasonGrade(SeasonOverlay.GradeStrength);
 	UpdateLightShafts();        // volumetric god rays: which of the suns UpdateAcSun just placed light the fog
@@ -921,7 +932,7 @@ void UAcLightingController::UpdateSkyRigCVars(float Dt)
 
 void UAcLightingController::UpdateAcSun(
 	const AcLighting& Lighting, bool bIndoors, const FAcWeatherLightingOverlay& WeatherOverlay,
-	const FAcSeasonLightingOverlay& SeasonOverlay, float Dt)
+	const FAcSeasonLightingOverlay& SeasonOverlay, float ClearAfternoonWeight, float Dt)
 {
 	// Drive the geometry sun + atmosphere sun from the client's live lighting state
 	// (protocol v36+). Snapshot validity is independent of LightParms.m_bSunlightValid:
@@ -1011,6 +1022,16 @@ void UAcLightingController::UpdateAcSun(
 	}
 	GAcNightBlend = NightBlend;
 
+	// Warm only the light on geometry. Pay back the lost luminance with intensity
+	// so red need not exceed the light's packed colour range. The sky sun, exposure
+	// and moon keep the original colour and clock.
+	const float LastSun = ClearAfternoonWeight * AcLightingMath::LastSun(GAcSunHeight, NightBlend);
+	const FLinearColor Direct = WeatherSunColor *
+		FMath::Lerp(FLinearColor::White, FLinearColor(1.0f, 0.62f, 0.28f), LastSun);
+	// Luminance alone leaves the green ground darker under amber light.
+	const float DirectScale = Direct.GetLuminance() > SMALL_NUMBER
+		? WeatherSunColor.GetLuminance() / Direct.GetLuminance() * FMath::Lerp(1.0f, 1.18f, LastSun) : 1.0f;
+
 	// The primary sky light's night-time elevation normalisation (#1476), 1 by day and
 	// indoors; composed into the atmosphere intensity below the outdoor block.
 	float PrimarySkyScale = 1.0f;
@@ -1069,13 +1090,19 @@ void UAcLightingController::UpdateAcSun(
 		{
 			EnsureSecondMoonAtmosphereLight();
 		}
-		ApplyGeometrySunLights(GeomToLight, MoonTint, SunRot, WeatherSunColor, SunScale, MoonLux, MoonBlend,
+		ApplyGeometrySunLights(GeomToLight, MoonTint, SunRot, Direct, SunScale * DirectScale, MoonLux, MoonBlend,
 			bHasSunDirection, WeatherOverlay);
 		ApplyAtmosphereSunLight(GeomToLight, bHasSunDirection ? &ToSunAc : nullptr, AmbSourceColor, SunColor, DayBlend,
 			bSecondMoonLit);
 	}
 
-	UpdateWorldAmbientSkyLight(AmbColor, NightBlend, bIndoors, WeatherOverlay, SeasonOverlay);
+	// Cool the shade against the warm indirect bounce. Split the blue lift
+	// between tint and intensity to leave headroom in the packed sky colour.
+	// Keep the client ambient baseline intact for relog and weather restoration.
+	FAcSeasonLightingOverlay Fill = SeasonOverlay;
+	Fill.AmbientTint *= FMath::Lerp(FLinearColor::White, FLinearColor(0.24f, 1.07f, 1.55f), LastSun);
+	Fill.AmbientScale *= FMath::Lerp(1.0f, 1.5f, LastSun);
+	UpdateWorldAmbientSkyLight(AmbColor, NightBlend, bIndoors, WeatherOverlay, Fill);
 
 	const float SkyFactor = UpdateDayNightSkyLevel(DayBlend, NightBlend, PrimarySkyScale, bIndoors, WeatherOverlay);
 

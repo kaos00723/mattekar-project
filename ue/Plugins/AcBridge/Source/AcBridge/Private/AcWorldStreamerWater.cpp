@@ -659,6 +659,66 @@ bool UAcWorldStreamer::BuildPaddedWaterOwnershipPlanes(
 			DerivedMask[Index] = 1;
 		}
 	}
+	// Issue #8445: M_AcWaterSurface samples WaterShoreDistance.B (TypeWeight) bilinearly. Leaving
+	// dry derived texels at 0 makes the 1-texel sea-to-dry seam interpolate from sea (102..255)
+	// through the freshwater window (0.26..0.32) in AcShoreIceBandImpl, unmasking hard white
+	// bank-frost ribbons along ocean coastlines in Winter. Dilate water-bearing type weights
+	// outward into zero-valued derived texels across the shoreline blur + bilinear footprint so
+	// sea edges stay >= 102 and freshwater edges stay 77, while dry non-derived neighbours never
+	// bleed their ACWM 255 fill into derived blocks.
+	TArray<uint8> SeedTypeWeight;
+	SeedTypeWeight.SetNumUninitialized(M * M);
+	for (int64 Index = 0; Index < static_cast<int64>(M) * M; ++Index)
+	{
+		const bool bIsWaterSeed = DerivedMask[Index] != 0
+			? OutTypeWeight[Index] > 0
+			: OutCoverageValidity[Index * 2] > 0 && OutTypeWeight[Index] > 0;
+		SeedTypeWeight[Index] = bIsWaterSeed ? OutTypeWeight[Index] : 0;
+	}
+	TArray<uint8> NextTypeWeight;
+	NextTypeWeight.SetNumUninitialized(M * M);
+	constexpr int32 TypeWeightDilationPasses = 4;
+	for (int32 Pass = 0; Pass < TypeWeightDilationPasses; ++Pass)
+	{
+		bool bAnyFilled = false;
+		for (int32 Row = 0; Row < M; ++Row)
+		{
+			const int32 RowMin = FMath::Max(0, Row - 1);
+			const int32 RowMax = FMath::Min(M - 1, Row + 1);
+			for (int32 Col = 0; Col < M; ++Col)
+			{
+				const int64 Index = static_cast<int64>(Row) * M + Col;
+				const uint8 Current = SeedTypeWeight[Index];
+				if (Current > 0 || DerivedMask[Index] == 0)
+				{
+					NextTypeWeight[Index] = Current;
+					continue;
+				}
+				uint8 Best = 0;
+				const int32 ColMin = FMath::Max(0, Col - 1);
+				const int32 ColMax = FMath::Min(M - 1, Col + 1);
+				for (int32 NeighborRow = RowMin; NeighborRow <= RowMax; ++NeighborRow)
+				{
+					const int64 NeighborRowOffset = static_cast<int64>(NeighborRow) * M;
+					for (int32 NeighborCol = ColMin; NeighborCol <= ColMax; ++NeighborCol)
+					{
+						Best = FMath::Max(Best, SeedTypeWeight[NeighborRowOffset + NeighborCol]);
+					}
+				}
+				NextTypeWeight[Index] = Best;
+				if (Best > 0)
+				{
+					OutTypeWeight[Index] = Best;
+					bAnyFilled = true;
+				}
+			}
+		}
+		if (!bAnyFilled)
+		{
+			break;
+		}
+		Swap(SeedTypeWeight, NextTypeWeight);
+	}
 	// Chamfer (3x3, 1 / sqrt2) distance to land in texels, two passes. Texels beyond the padded
 	// plane are unknown, so a distance near the outer gutter edge is an over-estimate; the
 	// consumers only read the gutter's inner texels.

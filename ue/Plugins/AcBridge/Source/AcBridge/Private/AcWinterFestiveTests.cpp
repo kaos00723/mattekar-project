@@ -2,7 +2,9 @@
 
 #include "AcBridgeSubsystem.h"
 #include "AcDungeonAmbientChannels.h"
+#include "AcExteriorLightSchedule.h"
 #include "AcWinterFestiveDomain.h"
+#include "Util/AcConsoleVariableOverride.h"
 #include "Util/AcWinterWindows.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -62,7 +64,7 @@ bool FAcWinterFestiveLifecycleTest::RunTest(const FString&)
 	TestFalse(TEXT("old block actor destroyed"), First.IsValid());
 	TWeakObjectPtr<AActor> Second = Domain->Standing[1];
 	TestTrue(TEXT("new block stands"), Second.IsValid());
-	Domain->TickPlacements(EAcSeason::Default, 0.0f);
+	Domain->TickPlacements(EAcSeason::Default, 0.0f, false);
 	TestFalse(TEXT("Winter Off destroys resident prop"), Second.IsValid());
 	Tick();
 	Second = Domain->Standing[1];
@@ -200,11 +202,21 @@ bool FAcWinterFestiveHostedTest::RunTest(const FString&)
 	Placeholder->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
 	TestFalse(TEXT("a placeholder cube is no host"), UAcWinterFestiveDomain::IsAnchorShown(*Placeholder));
 
+	FAcConsoleVariableOverride FlickerOff;
+	FAcConsoleVariableOverride ScheduleOff;
+	ON_SCOPE_EXIT
+	{
+		FlickerOff.Restore();
+		ScheduleOff.Restore();
+	};
+	FlickerOff.Apply(TEXT("ac.LightFlicker"), TEXT("0"));
+	ScheduleOff.Apply(TEXT("ac.ExteriorLightsByNight"), TEXT("0"));
+
 	bool bWanted = true;
 	int32 Spawns = 0;
-	auto Tick = [&](float Weight, EAcSeason Active = EAcSeason::Winter)
+	auto Tick = [&](float Weight, EAcSeason Active = EAcSeason::Winter, bool bAllowDefault = true)
 	{
-		Domain->ReconcileHosted(Active, Weight, [&](uint32) { return bWanted; },
+		Domain->ReconcileHosted(Active, Weight, bAllowDefault, [&](uint32) { return bWanted; },
 			[&](const AcWinterFestive::FPlacement&) -> USceneComponent*
 			{
 				return HostWeak.IsValid() ? static_cast<USceneComponent*>(Part) : nullptr;
@@ -324,6 +336,309 @@ bool FAcWinterFestiveHostedTest::RunTest(const FString&)
 	TestTrue(TEXT("the sheaf appears in Autumn"), PieceMesh() && PieceMesh()->IsVisible());
 	Tick(1.0f, EAcSeason::Winter);
 	TestNull(TEXT("Winter removes the sheaf"), PieceMesh());
+
+	const FString Garland = TEXT(R"({"schema":"mattekar.seasons.festive.v1","placements":[
+		{"season":"spring","dissolve":true,"landblock":"0xA9B4",
+		 "host":{"model":"0x02000180","at":[90,157,66],"part":"Part"},
+		 "mount":[0,0,3],"meshes":["/Game/StandIn/SM_Garland"]}]})");
+	Errors.Reset();
+	if (!AcWinterFestive::Parse(Garland, Domain->Placements, Errors) ||
+		!TestEqual(TEXT("one Spring garland"), Domain->Placements.Num(), 1))
+	{
+		return false;
+	}
+	for (const float Weight : {0.25f, 0.75f, 1.0f, 0.5f})
+	{
+		Tick(Weight, EAcSeason::Spring);
+		const UStaticMeshComponent* Fitting = PieceMesh();
+		const float ExpectedFade = FMath::Min(1.0f, 2.0f * (1.0f - Weight));
+		TestTrue(TEXT("the garland fades in and back out after the Default half of the ease"), Fitting &&
+			Fitting->GetCustomPrimitiveData().Data.IsValidIndex(0) &&
+			Fitting->GetCustomPrimitiveData().Data[0] == ExpectedFade);
+	}
+	Tick(1.0f, EAcSeason::Autumn);
+	TestNull(TEXT("Autumn removes the garland"), PieceMesh());
+
+	Errors.Reset();
+	if (!AcWinterFestive::Parse(Harvest.Replace(TEXT("autumn"), TEXT("default")), Domain->Placements, Errors) ||
+		!TestEqual(TEXT("Default also requires an unlit host fitting"), Domain->Placements.Num(), 1))
+	{
+		return false;
+	}
+	Tick(0.0f, EAcSeason::Default);
+	TestTrue(TEXT("the shade stands in Default"), PieceMesh() && PieceMesh()->IsVisible());
+	Tick(0.0f, EAcSeason::Default, false);
+	TestNull(TEXT("no shade in fallback Default"), PieceMesh());
+	for (const EAcSeason Active : {EAcSeason::Winter, EAcSeason::Spring, EAcSeason::Autumn})
+	{
+		Tick(0.25f, Active);
+		const UStaticMeshComponent* Shade = PieceMesh();
+		TestTrue(TEXT("shade half dissolved during the ease"), Shade && Shade->IsVisible() &&
+			Shade->GetCustomPrimitiveData().Data.IsValidIndex(0) && Shade->GetCustomPrimitiveData().Data[0] == 0.5f);
+		Tick(AcWinterFestive::PieceShowWeight, Active);
+		TestNull(TEXT("shade gone when the seasonal fitting appears"), PieceMesh());
+	}
+	const FString Shared = TEXT(R"({"schema":"mattekar.seasons.festive.v1","placements":[
+		{"landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66],"part":"Part"},
+		 "mount":[0,0,1],"meshes":["/Game/StandIn/SM_Lamp"]},
+		{"season":"default","landblock":"0xA9B4","host":{"model":"0x02000180","at":[90,157,66],"part":"Part"},
+		 "mount":[0,0,2],"meshes":["/Game/StandIn/SM_Shade"]}]})");
+	Errors.Reset();
+	if (!AcWinterFestive::Parse(Shared, Domain->Placements, Errors) ||
+		!TestEqual(TEXT("two dressings on one host"), Domain->Placements.Num(), 2))
+	{
+		return false;
+	}
+	Domain->Standing.SetNum(2);
+	Domain->Anchors.SetNum(2);
+	Tick(0.25f);
+	TestTrue(TEXT("no lamp during the shade fade"), !PieceLight() && Domain->Standing[1].IsValid());
+	Tick(AcWinterFestive::PieceShowWeight);
+	TestTrue(TEXT("lamp takes over without the shade"), PieceLight() && !Domain->Standing[1].IsValid());
+	Domain->OnBridgeLost();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterFestiveLanternLightTest,
+	"Mattekar.Seasons.Festive.LanternLight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterFestiveLanternLightTest::RunTest(const FString&)
+{
+	UStaticMesh* PartArt = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/SM_iron.SM_iron"));
+	UStaticMesh* LampBody = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SmithLamp.SM_SmithLamp"));
+	UStaticMesh* LampGlow = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SmithLamp_Glow.SM_SmithLamp_Glow"));
+	if (!TestNotNull(TEXT("stand-in host mesh"), PartArt) ||
+		!TestNotNull(TEXT("smith lamp body"), LampBody) ||
+		!TestNotNull(TEXT("smith lamp glow"), LampGlow))
+	{
+		return false;
+	}
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("test world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+
+	FAcConsoleVariableOverride ScheduleMode;
+	FAcConsoleVariableOverride DuskStart;
+	FAcConsoleVariableOverride DuskEnd;
+	FAcConsoleVariableOverride Flicker;
+	ON_SCOPE_EXIT
+	{
+		Flicker.Restore();
+		DuskEnd.Restore();
+		DuskStart.Restore();
+		ScheduleMode.Restore();
+	};
+	ScheduleMode.Apply(TEXT("ac.ExteriorLightsByNight"), TEXT("1"));
+	Flicker.Apply(TEXT("ac.LightFlicker"), TEXT("0"));
+
+	auto MakeHost = [&](bool bWithHostLight, USceneComponent*& OutPart) -> AActor*
+	{
+		AActor* Host = World->SpawnActor<AActor>();
+		USceneComponent* Root = NewObject<USceneComponent>(Host);
+		Host->SetRootComponent(Root);
+		Root->RegisterComponent();
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Host, TEXT("Part"));
+		Part->SetStaticMesh(PartArt);
+		Part->SetupAttachment(Root);
+		Part->RegisterComponent();
+		if (bWithHostLight)
+		{
+			UPointLightComponent* HostLight = NewObject<UPointLightComponent>(Host, TEXT("HostLamp"));
+			HostLight->ComponentTags.Add(AcExteriorLightSchedule::LightTag);
+			HostLight->SetupAttachment(Root);
+			HostLight->RegisterComponent();
+		}
+		OutPart = Part;
+		return Host;
+	};
+
+	USceneComponent* DarkPart = nullptr;
+	AActor* DarkHost = MakeHost(false, DarkPart);
+	USceneComponent* LitPart = nullptr;
+	AActor* LitHost = MakeHost(true, LitPart);
+	if (!TestNotNull(TEXT("dark host"), DarkHost) || !TestNotNull(TEXT("lit host"), LitHost))
+	{
+		return false;
+	}
+
+	UAcWinterFestiveDomain* Domain = NewObject<UAcWinterFestiveDomain>();
+	Domain->Subsystem = NewObject<UAcBridgeSubsystem>(World);
+	ON_SCOPE_EXIT { Domain->Subsystem = nullptr; };
+
+	AcWinterFestive::FPlacement LanternRow;
+	LanternRow.Season = EAcSeason::Winter;
+	LanternRow.Landblock = 0xA9B4;
+	LanternRow.bHosted = true;
+	LanternRow.Host.ModelId = 0x02000180;
+	LanternRow.Host.Part = FName(TEXT("Part"));
+	LanternRow.Meshes = {
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SmithLamp.SM_SmithLamp"),
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SmithLamp_Glow.SM_SmithLamp_Glow")
+	};
+
+	// Non-glow Winter piece and Spring piece spawn no derived light.
+	{
+		AcWinterFestive::FPlacement PlainRow = LanternRow;
+		PlainRow.Meshes = {TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/SM_SmithLamp.SM_SmithLamp")};
+		AActor* PlainPiece = Domain->SpawnHosted(PlainRow, *DarkPart);
+		if (TestNotNull(TEXT("plain Winter piece spawns"), PlainPiece))
+		{
+			ON_SCOPE_EXIT { PlainPiece->Destroy(); };
+			TestNull(TEXT("non-glow piece spawns no point light"), PlainPiece->FindComponentByClass<UPointLightComponent>());
+		}
+		AcWinterFestive::FPlacement SpringRow = LanternRow;
+		SpringRow.Season = EAcSeason::Spring;
+		AActor* SpringPiece = Domain->SpawnHosted(SpringRow, *DarkPart);
+		if (TestNotNull(TEXT("Spring piece spawns"), SpringPiece))
+		{
+			ON_SCOPE_EXIT { SpringPiece->Destroy(); };
+			TestNull(TEXT("Spring piece spawns no point light"), SpringPiece->FindComponentByClass<UPointLightComponent>());
+		}
+	}
+
+	// Row 0: hung Winter lantern on a dark host -> derived cheap shadowless point light + glow CPD 1.
+	// Row 1: same meshes on a host that already carries a lamp -> no extra point light, glow CPD 1 still driven.
+	Domain->Placements = {LanternRow, LanternRow};
+	Domain->Standing.SetNum(2);
+	Domain->Anchors.SetNum(2);
+	Domain->HostedPieces.SetNum(2);
+
+	int32 AnchorCalls = 0;
+	auto TickHosted = [&](float Weight)
+	{
+		AnchorCalls = 0;
+		Domain->ReconcileHosted(EAcSeason::Winter, Weight, true,
+			[](uint32) { return true; },
+			[&](const AcWinterFestive::FPlacement&) -> USceneComponent*
+			{
+				return AnchorCalls++ == 0 ? DarkPart : LitPart;
+			},
+			[&](const AcWinterFestive::FPlacement& Placement, USceneComponent& Anchor) -> AActor*
+			{
+				return Domain->SpawnHosted(Placement, Anchor);
+			});
+	};
+
+	auto FindGlowMesh = [](const AActor* Piece) -> const UStaticMeshComponent*
+	{
+		if (!Piece)
+		{
+			return nullptr;
+		}
+		const UStaticMeshComponent* Found = nullptr;
+		Piece->ForEachComponent<UStaticMeshComponent>(false, [&](const UStaticMeshComponent* Mesh)
+		{
+			if (!Found && Mesh->GetStaticMesh() && AcWinterFestive::IsGlowMeshName(Mesh->GetStaticMesh()->GetName()))
+			{
+				Found = Mesh;
+			}
+		});
+		return Found;
+	};
+	auto ReadGlowCpd = [](const UStaticMeshComponent* Mesh) -> float
+	{
+		if (!Mesh)
+		{
+			return -1.0f;
+		}
+		const TArray<float>& Data = Mesh->GetCustomPrimitiveData().Data;
+		return Data.IsValidIndex(1) ? Data[1] : -1.0f;
+	};
+
+	// Daytime: dusk threshold above NightBlend (0) -> light hidden and 0 cd, glow mesh stays visible with CPD 1 == 0.
+	DuskStart.Apply(TEXT("ac.ExteriorLightsDuskStart"), TEXT("0.5"));
+	DuskEnd.Apply(TEXT("ac.ExteriorLightsDuskEnd"), TEXT("0.8"));
+	TickHosted(1.0f);
+
+	const AActor* DarkPiece = Domain->Standing[0].Get();
+	const AActor* LitPiece = Domain->Standing[1].Get();
+	if (!TestNotNull(TEXT("dark-host lantern spawned"), DarkPiece) ||
+		!TestNotNull(TEXT("lit-host lantern spawned"), LitPiece))
+	{
+		return false;
+	}
+	const UPointLightComponent* LanternLight = DarkPiece->FindComponentByClass<UPointLightComponent>();
+	const UStaticMeshComponent* DarkGlow = FindGlowMesh(DarkPiece);
+	const UStaticMeshComponent* LitGlow = FindGlowMesh(LitPiece);
+	if (!TestNotNull(TEXT("hung lantern spawns derived point light"), LanternLight) ||
+		!TestNotNull(TEXT("dark-host glow mesh"), DarkGlow) ||
+		!TestNotNull(TEXT("lit-host glow mesh"), LitGlow))
+	{
+		return false;
+	}
+	TestNull(TEXT("host with its own light does not get a second point light"),
+		LitPiece->FindComponentByClass<UPointLightComponent>());
+	TestFalse(TEXT("lantern light casts no shadows"), LanternLight->CastShadows != 0);
+	TestFalse(TEXT("lantern light skips translucent lighting"), LanternLight->bAffectTranslucentLighting != 0);
+	TestEqual(TEXT("lantern light skips volumetric scattering"), LanternLight->VolumetricScatteringIntensity, 0.0f);
+	TestEqual(TEXT("lantern light draw distance"), LanternLight->MaxDrawDistance,
+		AcWinterFestive::LanternLightMaxDrawDistanceCm);
+	TestEqual(TEXT("lantern light fade range"), LanternLight->MaxDistanceFadeRange,
+		AcWinterFestive::LanternLightFadeRangeCm);
+	TestTrue(TEXT("lantern light small radius (1.5..2.5 m)"),
+		LanternLight->AttenuationRadius >= 150.0f && LanternLight->AttenuationRadius <= 250.0f);
+	TestEqual(TEXT("lantern light uses candelas"), LanternLight->IntensityUnits, ELightUnits::Candelas);
+	TestTrue(TEXT("lantern light sits at the glow mesh center"),
+		LanternLight->GetRelativeLocation().Equals(LampGlow->GetBoundingBox().GetCenter(), 0.5));
+
+	TestFalse(TEXT("daytime hides lantern light"), LanternLight->IsVisible());
+	TestEqual(TEXT("daytime intensity is zero"), LanternLight->Intensity, 0.0f);
+	TestTrue(TEXT("daytime keeps glow panes visible"), DarkGlow->IsVisible());
+	TestEqual(TEXT("daytime dark-host glow CPD 1 is zero"), ReadGlowCpd(DarkGlow), 0.0f);
+	TestEqual(TEXT("daytime lit-host glow CPD 1 is zero"), ReadGlowCpd(LitGlow), 0.0f);
+
+	// Night: dusk threshold below NightBlend -> light visible at base candelas and both glow meshes lit via CPD 1.
+	DuskStart.Set(TEXT("-1.0"));
+	DuskEnd.Set(TEXT("-0.5"));
+	TickHosted(1.0f);
+	TestTrue(TEXT("night shows lantern light"), LanternLight->IsVisible());
+	TestEqual(TEXT("night steady intensity"), LanternLight->Intensity, AcWinterFestive::DefaultLanternIntensityCd);
+	TestTrue(TEXT("night dark-host glow CPD 1 is lit"), ReadGlowCpd(DarkGlow) > 0.0f);
+	TestTrue(TEXT("night lit-host glow CPD 1 is lit"), ReadGlowCpd(LitGlow) > 0.0f);
+
+	// Flame flicker: with ac.LightFlicker > 0, intensity and glow CPD 1 vary together over time.
+	Flicker.Set(TEXT("0.25"));
+	float MinIntensity = MAX_flt;
+	float MaxIntensity = 0.0f;
+	float FirstRatio = -1.0f;
+	for (const double Time : {0.1, 0.45, 0.9, 1.4, 2.1, 2.8})
+	{
+		World->TimeSeconds = Time;
+		TickHosted(1.0f);
+		const float Intensity = LanternLight->Intensity;
+		const float GlowDrive = ReadGlowCpd(DarkGlow);
+		MinIntensity = FMath::Min(MinIntensity, Intensity);
+		MaxIntensity = FMath::Max(MaxIntensity, Intensity);
+		if (Intensity > 0.0f)
+		{
+			const float Ratio = GlowDrive / Intensity;
+			if (FirstRatio < 0.0f)
+			{
+				FirstRatio = Ratio;
+			}
+			else
+			{
+				TestTrue(TEXT("glow CPD 1 flickers in lockstep with light intensity"),
+					FMath::IsNearlyEqual(Ratio, FirstRatio, 1e-2f));
+			}
+		}
+	}
+	TestTrue(TEXT("flicker modulates lantern intensity over time"), MaxIntensity - MinIntensity > 0.1f);
+
+	// Restoring ac.LightFlicker to 0 returns to steady base intensity.
+	Flicker.Set(TEXT("0"));
+	TickHosted(1.0f);
+	TestEqual(TEXT("zero flicker restores steady base intensity"), LanternLight->Intensity,
+		AcWinterFestive::DefaultLanternIntensityCd);
+
+	Domain->DestroyAll();
 	return true;
 }
 

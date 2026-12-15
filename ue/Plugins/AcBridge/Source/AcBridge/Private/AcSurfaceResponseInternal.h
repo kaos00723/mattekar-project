@@ -46,6 +46,29 @@ namespace AcSurfaceResponsePrivate
 		return bSnowfallActive || FreshDepthUpperBound > 0.0f || bWinterTracks;
 	}
 
+	/** Terrain snow depth currently drawn at a landblock (#8454). Durable per-landblock history tiles
+	 *  stay resident across teleports, portals and dormancy so a later snowfall can seed from them;
+	 *  live ground queries must match the drawn buffer (or Tier-1 scalar cover), never a dormant,
+	 *  unanchored or out-of-window tile. */
+	inline float ResolveDrawnTerrainSnowDepth(bool bGroundBufferTier, bool bHasSnowBuffer,
+		bool bSnowSimulationAwake, bool bInAnchoredWindow, float SnowDepthUpperBound,
+		float DirectSnowCoverDepth, float HistoryDepthM)
+	{
+		if (SnowDepthUpperBound <= 0.0f)
+		{
+			return 0.0f;
+		}
+		if (bGroundBufferTier)
+		{
+			if (!bHasSnowBuffer || !bSnowSimulationAwake || !bInAnchoredWindow)
+			{
+				return 0.0f;
+			}
+			return FMath::Clamp(HistoryDepthM, 0.0f, SnowDepthUpperBound);
+		}
+		return FMath::Clamp(DirectSnowCoverDepth, 0.0f, SnowDepthUpperBound);
+	}
+
 	inline bool IsShaderFrameContextValid(bool bInWorld, bool bFramePresent,
 		bool bWorldPresent, bool bPresentationCoherent, bool bWorldCoherent,
 		bool bSourceEpochValid, bool bSourceEpochMatches, bool bWeatherValid,

@@ -108,6 +108,10 @@ void UAcSettingsWidget::BuildPageWidgets(FName Category)
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleReducedDynamicsChanged); }
 	if (HighlightSlopesCheckBox) { HighlightSlopesCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleHighlightSlopesChanged); }
 	if (HighlightWaterCheckBox) { HighlightWaterCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleHighlightWaterChanged); }
+	if (TerrainHighlightDistanceSlider)
+	{
+		TerrainHighlightDistanceSlider->OnValueChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleTerrainHighlightDistanceChanged);
+	}
 	if (VSyncCheckBox) { VSyncCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleVSyncChanged); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSurfaceDetailChanged); }
 	if (AutoExposureCheckBox) { AutoExposureCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleAutoExposureChanged); }

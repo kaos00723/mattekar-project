@@ -150,7 +150,7 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 			FAcDynamicSnowHistory NewRecord;
 			NewRecord.DepthM = AcSurfaceMath::InitialDynamicSnowDepth(
 				bSuppressOverworld, Obj.cell_id, SkyExposure, RawGate,
-				SampleTerrainSnowHistory(LandblockWord, LocalOrigin));
+				SampleDrawnTerrainSnowDepth(LandblockWord, LocalOrigin));
 			NewRecord.TotalIntegral = TerrainSnowTotalIntegral;
 			NewRecord.FallIntegral = TerrainSnowFallIntegral;
 			NewRecord.DryIntegral = TerrainSnowDryIntegral;

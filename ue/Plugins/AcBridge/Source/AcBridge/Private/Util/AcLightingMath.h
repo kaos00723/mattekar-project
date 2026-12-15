@@ -9,6 +9,28 @@ namespace AcLightingMath
 		return Value < Min ? Min : (Value > Max ? Max : Value);
 	}
 
+	constexpr float SmoothUnit(float Value)
+	{
+		const float T = Clamp(Value, 0.0f, 1.0f);
+		return T * T * (3.0f - 2.0f * T);
+	}
+
+	// The same low sun rises in the morning. Use the clock only to select the
+	// afternoon, then let the actual elevation (sine) and night blend time dusk.
+	constexpr float ClearAfternoon(float DayFraction, float CloudCoverage)
+	{
+		return SmoothUnit((DayFraction - 0.5625f) / 0.12f) * SmoothUnit((0.56f - CloudCoverage) / 0.4f);
+	}
+
+	constexpr float LastSun(float SunHeight, float NightBlend)
+	{
+		return SmoothUnit((0.72f - SunHeight) / 0.36f) * (1.0f - NightBlend);
+	}
+	static_assert(ClearAfternoon(0.32f, 0.05f) == 0.0f); // dawn
+	static_assert(ClearAfternoon(0.84f, 0.05f) == 1.0f && ClearAfternoon(0.84f, 0.58f) == 0.0f);
+	static_assert(LastSun(0.8f, 0.0f) == 0.0f && LastSun(0.52f, 0.0f) > 0.0f);
+	static_assert(LastSun(0.28f, 0.0f) == 1.0f && LastSun(0.0f, 1.0f) == 0.0f);
+
 	// GameSky::UseTime's Transparent rule for a realized sky object (re/offsets/weather.md):
 	// -1 is the DAT's "leave opaque" sentinel, [0, 99) a translucency percentage, and anything
 	// else (99..100, other negatives) is not drawn. Returns the draw opacity; 0 = hidden.

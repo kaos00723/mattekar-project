@@ -373,4 +373,188 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWaterTerrainDerivedTypeWeightDilationTest,
+	"Mattekar.Water.Issue8445.TypeWeightDilation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
+{
+	// Issue #8445: terrain-derived TypeWeight dilates outward into adjacent dry derived texels so
+	// bilinear filtering across a sea-to-dry cell edge never crosses the freshwater shore-ice band
+	// (0.26..0.32), while freshwater banks keep 77 and dry non-derived neighbours never bleed 255.
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TestNotNull(TEXT("editor world is available"), World);
+	if (!World) { return false; }
+	UMaterialInterface* TerrainMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Game/Mattekar/RuntimeContent/M_AcTerrainSplat.M_AcTerrainSplat"));
+	TestNotNull(TEXT("terrain material was authored"), TerrainMaterial);
+	if (!TerrainMaterial) { return false; }
+
+	const FString FixtureDirectory = FPaths::ConvertRelativePathToFull(FPaths::Combine(
+		FPaths::ProjectDir(), TEXT(".."), TEXT("tests"), TEXT("water"), TEXT("p0"),
+		TEXT("contracts_v1")));
+	TArray<uint8> Acwr, Acwb, Acwt, Acwm;
+	FFileHelper::LoadFileToArray(Acwr, *FPaths::Combine(FixtureDirectory, TEXT("water_surface_registry.acwr")));
+	FFileHelper::LoadFileToArray(Acwb, *FPaths::Combine(FixtureDirectory, TEXT("water_index.acwb")));
+	FFileHelper::LoadFileToArray(Acwt, *FPaths::Combine(FixtureDirectory, TEXT("water_tiles.acwt")));
+	FFileHelper::LoadFileToArray(Acwm, *FPaths::Combine(FixtureDirectory, TEXT("water_masks.acwm")));
+	FString Error;
+	const TSharedPtr<const FAcWaterArtifactGroup, ESPMode::ThreadSafe> Group =
+		FAcWaterArtifactGroup::Parse(Acwr, Acwb, Acwt, Acwm, Error);
+	TestTrue(TEXT("fixture group validates"), Group.IsValid());
+	if (!Group) { return false; }
+
+	uint32 SeaBlock = 0x7965u;
+	while (Group->GetMask().FindRegionByLandblock(SeaBlock))
+	{
+		SeaBlock += 0x100u;
+	}
+	uint32 FreshBlock = SeaBlock + 0x200u;
+	while (Group->GetMask().FindRegionByLandblock(FreshBlock) ||
+		Group->GetMask().FindRegionByLandblock(FreshBlock - 0x100u))
+	{
+		FreshBlock += 0x100u;
+	}
+
+	constexpr int32 VertexDim = 9;
+	TStrongObjectPtr<UAcWorldStreamer> Streamer(NewObject<UAcWorldStreamer>());
+	Streamer->SetTerrainWorldForWaterTesting(VertexDim, 24.0f, {0.0f, 1.0f});
+
+	// Sea coast: X < 4 dry desert sand (0x0A), X >= 4 shallow still sea (0x13, TypeWeight 0.40 -> 102).
+	// Waterline cell is X = 3..4 (texels 48..63 of 128); dry sand cells are X = 0..2 (texels 0..47).
+	TArray<uint8> Heights;
+	TArray<uint8> SeaTypes;
+	TArray<uint8> FreshTypes;
+	Heights.Init(0, VertexDim * VertexDim);
+	SeaTypes.SetNumZeroed(VertexDim * VertexDim);
+	FreshTypes.SetNumZeroed(VertexDim * VertexDim);
+	for (int32 X = 0; X < VertexDim; ++X)
+	{
+		for (int32 Y = 0; Y < VertexDim; ++Y)
+		{
+			SeaTypes[X * VertexDim + Y] = X < 4 ? 0x0A : 0x13;
+			FreshTypes[X * VertexDim + Y] = X < 4 ? 0x01 : 0x11;
+		}
+	}
+	Streamer->SetTerrainRecordForWaterTesting(SeaBlock, Heights, SeaTypes);
+	Streamer->SetTerrainRecordForWaterTesting(FreshBlock, Heights, FreshTypes);
+
+	AActor* SeaTerrain = SpawnDerivedWaterTerrainActorForTesting(World, TerrainMaterial);
+	AActor* FreshTerrain = SpawnDerivedWaterTerrainActorForTesting(World, TerrainMaterial);
+	auto DestroyTerrains = [&]()
+	{
+		if (SeaTerrain)
+		{
+			SeaTerrain->Destroy();
+			SeaTerrain = nullptr;
+		}
+		if (FreshTerrain)
+		{
+			FreshTerrain->Destroy();
+			FreshTerrain = nullptr;
+		}
+	};
+	TestNotNull(TEXT("sea terrain actor allocates"), SeaTerrain);
+	TestNotNull(TEXT("fresh terrain actor allocates"), FreshTerrain);
+	if (!SeaTerrain || !FreshTerrain)
+	{
+		DestroyTerrains();
+		return false;
+	}
+	Streamer->SetTerrainActorForWaterTesting(SeaBlock, SeaTerrain, 11);
+	Streamer->SetTerrainActorForWaterTesting(FreshBlock, FreshTerrain, 11);
+
+	const uint8 ExpectedSea = static_cast<uint8>(
+		FMath::RoundToInt(255.0f * UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x13)));
+	const uint8 ExpectedFresh = static_cast<uint8>(
+		FMath::RoundToInt(255.0f * UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x11)));
+
+	// 1) Sea coastline: 4 dry texels outside the cell boundary inherit sea weight (102); further dry
+	//    texels remain 0.
+	{
+		FAcWaterTerrainOwnershipBindingV1 Binding;
+		const bool bPrepared =
+			Streamer->PrepareTerrainDerivedWaterBinding(*Group, SeaBlock, 1, Binding, Error);
+		TestTrue(TEXT("sea binding prepares"), bPrepared);
+		if (!bPrepared)
+		{
+			DestroyTerrains();
+			return false;
+		}
+		TArray<uint8> CoverageValidity;
+		TArray<uint8> RouteBoundary;
+		TArray<uint8> ShoreBand;
+		TArray<uint8> TypeWeight;
+		const bool bBuilt = Streamer->BuildPaddedWaterOwnershipPlanesForTesting(
+			Binding, *Group, CoverageValidity, RouteBoundary, ShoreBand, Error, &TypeWeight);
+		TestTrue(TEXT("sea padded planes build"), bBuilt);
+		const int32 GridSide = static_cast<int32>(Binding.GridSide);
+		const int32 Gutter = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+		const int32 PaddedSide = GridSide + 2 * Gutter;
+		const bool bExpectedSize = bBuilt && TypeWeight.Num() == PaddedSide * PaddedSide;
+		TestTrue(TEXT("sea TypeWeight plane matches padded dimensions"), bExpectedSize);
+		if (!bExpectedSize)
+		{
+			DestroyTerrains();
+			return false;
+		}
+		const int32 MidRow = Gutter + GridSide / 2;
+		const int32 WaterEdgeCol = Gutter + (GridSide * 3) / 8; // first texel of cell X = 3..4
+		TestEqual(TEXT("waterline edge carries shallow sea weight"),
+			TypeWeight[MidRow * PaddedSide + WaterEdgeCol], ExpectedSea);
+		for (int32 Offset = 1; Offset <= 4; ++Offset)
+		{
+			TestEqual(FString::Printf(TEXT("dry texel -%d from sea cell edge inherits sea weight"), Offset),
+				TypeWeight[MidRow * PaddedSide + (WaterEdgeCol - Offset)], ExpectedSea);
+		}
+		TestEqual(TEXT("far dry desert texel stays zero"),
+			TypeWeight[MidRow * PaddedSide + (WaterEdgeCol - 6)], static_cast<uint8>(0));
+	}
+
+	// 2) Freshwater bank: 4 dry texels outside the cell boundary inherit freshwater weight (77), and
+	//    the empty non-derived west neighbour (TypeWeight 255, coverage 0) does not bleed 255 in.
+	{
+		FAcWaterTerrainOwnershipBindingV1 Binding;
+		const bool bPrepared =
+			Streamer->PrepareTerrainDerivedWaterBinding(*Group, FreshBlock, 1, Binding, Error);
+		TestTrue(TEXT("freshwater binding prepares"), bPrepared);
+		if (!bPrepared)
+		{
+			DestroyTerrains();
+			return false;
+		}
+		TArray<uint8> CoverageValidity;
+		TArray<uint8> RouteBoundary;
+		TArray<uint8> ShoreBand;
+		TArray<uint8> TypeWeight;
+		const bool bBuilt = Streamer->BuildPaddedWaterOwnershipPlanesForTesting(
+			Binding, *Group, CoverageValidity, RouteBoundary, ShoreBand, Error, &TypeWeight);
+		TestTrue(TEXT("freshwater padded planes build"), bBuilt);
+		const int32 GridSide = static_cast<int32>(Binding.GridSide);
+		const int32 Gutter = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+		const int32 PaddedSide = GridSide + 2 * Gutter;
+		const bool bExpectedSize = bBuilt && TypeWeight.Num() == PaddedSide * PaddedSide;
+		TestTrue(TEXT("freshwater TypeWeight plane matches padded dimensions"), bExpectedSize);
+		if (!bExpectedSize)
+		{
+			DestroyTerrains();
+			return false;
+		}
+		const int32 MidRow = Gutter + GridSide / 2;
+		const int32 WaterEdgeCol = Gutter + (GridSide * 3) / 8;
+		TestEqual(TEXT("freshwater edge carries freshwater weight"),
+			TypeWeight[MidRow * PaddedSide + WaterEdgeCol], ExpectedFresh);
+		for (int32 Offset = 1; Offset <= 4; ++Offset)
+		{
+			TestEqual(FString::Printf(TEXT("dry texel -%d from freshwater edge keeps freshwater weight"), Offset),
+				TypeWeight[MidRow * PaddedSide + (WaterEdgeCol - Offset)], ExpectedFresh);
+		}
+		TestEqual(TEXT("derived dry texel beside empty non-derived neighbour stays zero (no 255 bleed)"),
+			TypeWeight[MidRow * PaddedSide + Gutter], static_cast<uint8>(0));
+	}
+
+	DestroyTerrains();
+	return true;
+}
+
 #endif

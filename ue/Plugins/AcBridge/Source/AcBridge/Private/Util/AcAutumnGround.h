@@ -105,6 +105,25 @@ namespace AcAutumnGround
 		return Interpolate(Corners, U, V);
 	}
 
+	// A broken stand of fronds and coarse blades. Stretch the field along
+	// the hillside and nibble its edges at clump scale. Sample once at the
+	// absolute root so the patch crosses block borders and survives wind.
+	inline float RustStand(uint32 Landblock, const FVector& RootMeters, float Exposure, float Woodland)
+	{
+		const float Open = Exposure * (1.0f - AcSeasonSmoothStep(0.24f, 0.86f, Woodland));
+		if (Open <= 0.0f)
+		{
+			return 0.0f;
+		}
+		const double East = (Landblock >> 8) * AcSpringAridity::BlockMeters + RootMeters.X;
+		const double North = (Landblock & 255) * AcSpringAridity::BlockMeters + RootMeters.Y;
+		const FVector2D Field((East * 0.82 - North * 0.57) / 5.8, (North * 0.82 + East * 0.57) / 2.4);
+		const float Stand = FMath::PerlinNoise2D(Field);
+		const float Edge = FMath::PerlinNoise2D(FVector2D(East, North) / 1.3);
+		const float Stage = AcAutumnStage(static_cast<float>(North), static_cast<float>(RootMeters.Z));
+		return Open * AcSeasonSmoothStep(0.10f, 0.30f, Stand + 0.32f * Edge + 0.10f * Stage);
+	}
+
 	// Cache both sets of terrain corners once per grass batch. Apply the
 	// shelter curve after interpolation, as the splat does at each pixel.
 	class FGrassField final

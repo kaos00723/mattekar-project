@@ -42,6 +42,10 @@ UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedCom
 	UAcWinterSpindrift::TagCrown(*Hism, PresentationModelId);
 	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(PresentationModelId) ||
 		AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId) ? 3 : 2;
+	if (PresentationModelId == AcSeasonVegetation::WorldFern)
+	{
+		Hism->NumCustomDataFloats = AcSeasonVegetation::SceneryFernStandCustomData + 1;
+	}
 	Hism->PreAllocateInstancesMemory(PlacementCount);
 	AcInstancedLod::DeferTreeBuild(*Hism);
 	AcWorldStreamerPrivate::TagSourceModel(*Hism, ModelId);

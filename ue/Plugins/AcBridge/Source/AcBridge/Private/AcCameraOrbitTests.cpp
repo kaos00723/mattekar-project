@@ -2,8 +2,16 @@
 #include "AcBridgeInput.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcViewportPointerRouting.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 #include "HAL/IConsoleManager.h"
+#include "Layout/WidgetPath.h"
 #include "Misc/AutomationTest.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SVirtualWindow.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCameraFramingDefaultsTest,
 	"Mattekar.Camera.FramingDefaults",
@@ -297,7 +305,6 @@ bool FAcWorldClickDiagnosticsTest::RunTest(const FString&)
 	FAcWorldClickRelease Release;
 	Release.bPressAccepted = true;
 	Release.bPressHeld = true;
-	Release.bViewportHovered = true;
 	TestTrue(TEXT("A latched click needs no reason"), Release.DescribeDroppedClick(1).IsEmpty());
 	Release.bDragged = true;
 	TestTrue(TEXT("A drag is not a dropped click"), Release.DescribeDroppedClick(0).IsEmpty());
@@ -305,9 +312,9 @@ bool FAcWorldClickDiagnosticsTest::RunTest(const FString&)
 	Release.HudAtRelease = TEXT("Chat");
 	TestEqual(TEXT("A release on a HUD panel names it"), Release.DescribeDroppedClick(0),
 		FString(TEXT("released on a HUD panel (Chat)")));
-	Release.bViewportHovered = false;
-	TestEqual(TEXT("Off the viewport outranks the HUD"), Release.DescribeDroppedClick(0),
-		FString(TEXT("released off the game viewport")));
+	Release.ViewportBlocker = TEXT("Slate hit SButton outside the game viewport");
+	TestEqual(TEXT("The release names the widget that took the hit"), Release.DescribeDroppedClick(0),
+		Release.ViewportBlocker);
 	Release.bMouseLook = true;
 	TestEqual(TEXT("A held mouse-look is named"), Release.DescribeDroppedClick(0), FString(TEXT("mouse-look held")));
 	Release.Suppression = TEXT("text entry");
@@ -318,7 +325,7 @@ bool FAcWorldClickDiagnosticsTest::RunTest(const FString&)
 		Release.DescribeDroppedClick(0), FString(TEXT("the click was cancelled before its release (input held back by text entry)")));
 	Release.Suppression.Reset();
 	Release.bMouseLook = false;
-	Release.bViewportHovered = true;
+	Release.ViewportBlocker.Reset();
 	Release.HudAtRelease.Reset();
 	TestEqual(TEXT("A cancelled click with no cause at release still says it was cancelled"),
 		Release.DescribeDroppedClick(0), FString(TEXT("the click was cancelled before its release")));
@@ -335,6 +342,54 @@ bool FAcWorldClickDiagnosticsTest::RunTest(const FString&)
 	TestTrue(TEXT("A new reason after the floor logs"), Throttle.ShouldLog(TEXT("B"), 103.0));
 	TestFalse(TEXT("The same reason waits for the repeat window"), Throttle.ShouldLog(TEXT("B"), 120.0));
 	TestTrue(TEXT("A stuck reason shows up again after the repeat window"), Throttle.ShouldLog(TEXT("B"), 134.0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldClickSlateRoutingTest,
+	"Mattekar.Camera.WorldClickSlateRouting",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWorldClickSlateRoutingTest::RunTest(const FString&)
+{
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const TSharedRef<FSlateVirtualUserHandle> Handle = Slate.FindOrCreateVirtualUser(8422);
+	const TSharedPtr<FSlateUser> User = Slate.GetUser(Handle->GetUserIndex());
+	if (!TestTrue(TEXT("The test has a virtual Slate user"), User.IsValid()))
+	{
+		return false;
+	}
+	const TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow);
+	const TSharedRef<SViewport> Viewport = SNew(SViewport);
+	const TSharedRef<SButton> Button = SNew(SButton);
+	const TSharedRef<SOverlay> Overlay = SNew(SOverlay)
+		+ SOverlay::Slot()[Viewport]
+		+ SOverlay::Slot()[Button];
+	Window->SetContent(Overlay);
+	const auto MakeHitPath = [&Window, &Overlay](const TSharedRef<SWidget>& Hit)
+	{
+		FArrangedChildren Arranged(EVisibility::All);
+		Arranged.AddWidget(FArrangedWidget(Window, FGeometry()));
+		Arranged.AddWidget(FArrangedWidget(Overlay, FGeometry()));
+		Arranged.AddWidget(FArrangedWidget(Hit, FGeometry()));
+		return FWidgetPath(Window, Arranged);
+	};
+	const FWidgetPath ButtonHit = MakeHitPath(Button);
+	const FWidgetPath WorldHit = MakeHitPath(Viewport);
+	constexpr uint32 PointerIndex = 0;
+	if (!TestTrue(TEXT("A UI button can capture the pointer"), User->SetPointerCaptor(PointerIndex, Button, ButtonHit)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The button keeps its capture even when the pointer hits the world"),
+		AcViewportPointerRouting::DescribeBlocker(WorldHit, *Viewport, User.Get(), PointerIndex),
+		FString(TEXT("pointer captured by SButton")));
+	User->ReleaseCapture(PointerIndex);
+	TestFalse(TEXT("Slate has yet to deliver mouse enter to the viewport"), Viewport->IsHovered());
+	TestTrue(TEXT("The first press after UI capture can start selection or orbit before mouse enter"),
+		AcViewportPointerRouting::DescribeBlocker(WorldHit, *Viewport, User.Get(), PointerIndex).IsEmpty());
+	TestEqual(TEXT("An actual hit on UI still refuses the world press"),
+		AcViewportPointerRouting::DescribeBlocker(ButtonHit, *Viewport, User.Get(), PointerIndex),
+		FString(TEXT("Slate hit SButton outside the game viewport")));
 	return true;
 }
 #endif

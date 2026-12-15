@@ -537,9 +537,21 @@ FAcChatLogLine FAcChatLogLine::WithBracketedSpeaker() const
 	{
 		return Shown;
 	}
+	const int32 SpeakerEnd = SpeakerStart + SpeakerLength;
 	Shown.Line = Line.Left(SpeakerStart) + TEXT("[") + Line.Mid(SpeakerStart, SpeakerLength) + TEXT("]") +
-		Line.Mid(SpeakerStart + SpeakerLength);
+		Line.Mid(SpeakerEnd);
 	Shown.SpeakerLength = SpeakerLength + 2;
+	for (FAcChatLink& Link : Shown.Links)
+	{
+		if (Link.Start >= SpeakerEnd)
+		{
+			Link.Start += 2;
+		}
+		else if (Link.Start >= SpeakerStart)
+		{
+			Link.Start += 1;
+		}
+	}
 	return Shown;
 }
 
@@ -593,20 +605,22 @@ bool FAcChatLog::AddChat(const FAcUiChatMessage& Message)
 	{
 		Add(EAcChatKind::Tell, FString::Printf(TEXT("You think, \"%s\""), *Message.Text), Message.ChatType);
 		Lines.Last().RetailText = Lines.Last().Line;
+		AcChatLinks::AppendCoordinates(Lines.Last().Line, Lines.Last().Links);
 		return true;
 	}
 	Add(AcChatTabs::KindFor(Message, Self), FormatChat(Message), Message.ChatType);
-	SetRetailChatText(Message, Self, Lines.Last());
+	FAcChatLogLine& Added = Lines.Last();
+	SetRetailChatText(Message, Self, Added);
 	// "Name: text" (FormatChat): the name is the line's first SenderName.Len() characters. A line with no
 	// sender shows "Unknown", which names no one (P4-8).
 	if (!Message.SenderName.IsEmpty())
 	{
-		FAcChatLogLine& Added = Lines.Last();
 		Added.SpeakerStart = 0;
 		Added.SpeakerLength = Message.SenderName.Len();
 		Added.SpeakerIid = Message.SenderIid > 0 && Message.SenderIid <= MAX_uint32 ? static_cast<uint32>(Message.SenderIid) : 0u;
 		Added.SpeakerName = Message.SenderName;
 	}
+	AcChatLinks::AppendCoordinates(Added.Line, Added.Links, Added.SpeakerStart, Added.SpeakerLength);
 	return true;
 }
 
@@ -683,15 +697,17 @@ bool FAcChatLog::AddSystem(const FAcUiSystemMessage& Message)
 	if (!bSpeaker && Message.ChatType != AcChatType::OutgoingTell && AcChatLinks::Parse(Message.Text, Shown, Links))
 	{
 		Add(Kind, MoveTemp(Shown), Message.ChatType);
-		Lines.Last().Links = MoveTemp(Links);
-		Lines.Last().ColorKind = ColorKind;
+		FAcChatLogLine& Added = Lines.Last();
+		Added.Links = MoveTemp(Links);
+		AcChatLinks::AppendCoordinates(Added.Line, Added.Links);
+		Added.ColorKind = ColorKind;
 		return true;
 	}
 	Add(Kind, Message.Text, Message.ChatType);
-	Lines.Last().ColorKind = ColorKind;
+	FAcChatLogLine& Added = Lines.Last();
+	Added.ColorKind = ColorKind;
 	if (bSpeaker)
 	{
-		FAcChatLogLine& Added = Lines.Last();
 		Added.SpeakerStart = Message.SpeakerStart;
 		Added.SpeakerLength = Message.SpeakerLength;
 		Added.SpeakerIid = Message.SpeakerIid > 0 && Message.SpeakerIid <= MAX_uint32 ? static_cast<uint32>(Message.SpeakerIid) : 0u;
@@ -703,13 +719,13 @@ bool FAcChatLog::AddSystem(const FAcUiSystemMessage& Message)
 		int32 Length = 0;
 		if (FindSentTellRecipient(Message.Text, Start, Length))
 		{
-			FAcChatLogLine& Added = Lines.Last();
 			Added.SpeakerStart = Start;
 			Added.SpeakerLength = Length;
 			Added.SpeakerIid = 0u;
 			Added.SpeakerName = Message.Text.Mid(Start, Length);
 		}
 	}
+	AcChatLinks::AppendCoordinates(Added.Line, Added.Links, Added.SpeakerStart, Added.SpeakerLength);
 	return true;
 }
 

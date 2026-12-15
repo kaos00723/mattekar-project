@@ -3,6 +3,7 @@
 #include "AcAutumnCrown.ush"
 #include "AcTerrainGroundCoverage.h"
 #include "AcTownWearArtifact.h"
+#include "Containers/Map.h"
 #include "Math/RandomStream.h"
 #include "ProceduralMeshComponent.h"
 
@@ -20,6 +21,7 @@ namespace AcAutumnLeafMesh
 		float Turn;
 		int32 Seed;
 		bool bBed;
+		float Rim = 0.0f;
 	};
 
 	static FSample Sample(const FPatch& Patch, FVector2f Point)
@@ -45,7 +47,7 @@ namespace AcAutumnLeafMesh
 		return FVector2f(FMath::Cos(Angle), FMath::Sin(Angle));
 	}
 
-	static FColor Pigment(float Turn, const FRandomStream& Random)
+	static FLinearColor Pigment(float Turn, const FRandomStream& Random)
 	{
 		const float Mix = Random.FRand();
 		const FLinearColor Russet(0.235f, 0.044f, 0.012f);
@@ -55,7 +57,7 @@ namespace AcAutumnLeafMesh
 		const FLinearColor Color = Mix < Amber ? Gold : Mix < Amber + 0.43f ? Copper : Russet;
 		const float Grey = Color.GetLuminance();
 		const FLinearColor Faded = FMath::Lerp(Color, FLinearColor(Grey, Grey, Grey), 0.20f);
-		return (Faded * Random.FRandRange(0.32f, 0.86f)).ToFColor(false);
+		return Faded * Random.FRandRange(0.32f, 0.86f);
 	}
 
 	// Two folded halves. Every corner rests on the correct terrain triangle.
@@ -67,12 +69,27 @@ namespace AcAutumnLeafMesh
 		const FVector2f Across(-Along.Y, Along.X);
 		// A broken bed of compressed leaves hugs the ground. Separate folded
 		// leaves ride just above it. UV1.x above one selects the bed silhouette.
-		const float Length = Card.bBed ? Random.FRandRange(45.0f, 74.0f) : Random.FRandRange(8.5f, 17.5f);
+		const bool bMat = Card.Rim > 0.0f;
+		const float Length = Card.bBed ?
+			(bMat ? Random.FRandRange(95.0f, 148.0f) : Random.FRandRange(45.0f, 74.0f)) :
+			(bMat ? Random.FRandRange(14.0f, 24.0f) : Random.FRandRange(8.5f, 17.5f));
 		const float Width = Length * (Card.bBed ? Random.FRandRange(0.62f, 0.90f) : Random.FRandRange(0.45f, 0.78f));
 		const float Height = Card.bBed ? Random.FRandRange(0.26f, 0.67f) : Random.FRandRange(0.86f, 1.8f);
 		const float Curl = Card.bBed ? 0.14f : Random.FRandRange(0.44f, 1.7f);
-		const FColor Color = Card.bBed ? FMath::Lerp(FLinearColor(0.078f, 0.031f, 0.012f),
-			FLinearColor(0.202f, 0.060f, 0.018f), Random.FRand()).ToFColor(false) : Pigment(Card.Turn, Random);
+		// Wet, pressed leaves at the root give way to dry folds that
+		// catch the light at the rim. Reuse the standing crown's gold band.
+		FLinearColor Color = Card.bBed ? FMath::Lerp(FLinearColor(0.078f, 0.031f, 0.012f),
+			FLinearColor(0.202f, 0.060f, 0.018f), Random.FRand()) : Pigment(Card.Turn, Random);
+		if (bMat)
+		{
+			const float Honey = AcAutumnIsGold(Card.Turn) ? 0.65f : Card.Turn < 0.48f ? 0.32f : 0.12f;
+			const float Mix = Random.FRand();
+			const FLinearColor Dry = Mix < Honey ? FLinearColor(1.0f, 0.46f, 0.041f) :
+				Mix < Honey + 0.52f ? FLinearColor(0.91f, 0.245f, 0.024f) : FLinearColor(0.65f, 0.095f, 0.014f);
+			const float Value = Card.bBed ? Random.FRandRange(0.49f, 0.86f) : Random.FRandRange(0.63f, 1.0f);
+			Color = FMath::Lerp(Color, Dry * Value, Card.Rim);
+		}
+		const FColor Tint = Color.ToFColor(false);
 		const double Lobes = Random.FRand() + (Card.bBed ? 2.0f : 0.0f);
 		const FVector2D Shape(Lobes, Random.FRandRange(0.02f, 0.98f));
 		const uint32 Base = Mesh.ProcVertexBuffer.Num();
@@ -84,7 +101,7 @@ namespace AcAutumnLeafMesh
 				const float Z = Patch.Ground(Corner.X / Size, Corner.Y / Size) + Height + (Column == 1 ? 0.0f : Curl);
 				FProcMeshVertex& Vertex = Mesh.ProcVertexBuffer.AddDefaulted_GetRef();
 				Vertex.Position = FVector(Corner.X, -Corner.Y, Z);
-				Vertex.Color = Color;
+				Vertex.Color = Tint;
 				Vertex.UV0 = FVector2D(Column * 0.5, Row);
 				Vertex.UV1 = Shape;
 				const FVector Tangent(Across.X, -Across.Y, 0.0);
@@ -97,13 +114,61 @@ namespace AcAutumnLeafMesh
 		{
 			Mesh.ProcIndexBuffer.Add(Base + Index);
 		}
+		// The bed mask covers about two thirds of the card's width.
+		// Keep the scuff and spell contacts inside the visible leaf bed.
 		const float Ground = Patch.Ground(Card.Point.X / Size, Card.Point.Y / Size);
-		return {FVector3f(Card.Point.X, -Card.Point.Y, Ground), Width * 0.5f, static_cast<float>(Shape.Y), Card.Turn};
+		return {FVector3f(Card.Point.X, -Card.Point.Y, Ground), Width * (bMat && Card.bBed ? 0.34f : 0.5f),
+			static_cast<float>(Shape.Y), Card.Turn};
 	}
 
 	static float CrownTurn(FVector2f Absolute)
 	{
 		return AcAutumnRootTurn(FMath::RoundToInt(Absolute.X * 0.01f), FMath::RoundToInt(Absolute.Y * 0.01f));
+	}
+
+	FCrownSeason FCrownSeason::ForTree(FName Asset)
+	{
+		// Mirror AUTUMN_COLOURS in seasonal_vegetation_material.py. The six
+		// wetland meshes all use the same M_SwampYellowLeaves leaf master.
+		static constexpr FCrownSeason Wetland{-0.23f, 0.08f};
+		static const TMap<FName, FCrownSeason> Seasons = {
+			{TEXT("temperate-wind-broadleaf"), {0.04f, 0.84f}},
+			{TEXT("temperate-round-broadleaf-tree"), {0.08f, 0.96f}},
+			{TEXT("temperate-open-broadleaf-tree"), {0.05f, 0.28f}},
+			{TEXT("temperate-twin-trunk-broadleaf"), {0.00f, 0.67f}},
+			{TEXT("temperate-small-twin-broadleaf"), {0.07f, 0.92f}},
+			{TEXT("temperate-green-birch"), {0.08f, 0.06f}},
+			{TEXT("temperate-autumn-birch"), {0.12f, 0.45f}},
+			{TEXT("temperate-forked-weeping-tree"), {-0.18f, 0.12f}},
+			{TEXT("yaraq-apple-tree"), {-0.04f, 0.08f}},
+			{TEXT("temperate-swamp-large-green-tree"), Wetland},
+			{TEXT("temperate-swamp-yellow-tree"), Wetland},
+			{TEXT("temperate-short-green-wetland"), Wetland},
+			{TEXT("temperate-compact-yellow-wetland"), Wetland},
+			{TEXT("temperate-low-green-wetland"), Wetland},
+			{TEXT("forked-water-tree"), Wetland},
+		};
+		return Seasons.FindRef(Asset);
+	}
+
+	bool FCrownSeason::UsesInstanceVariation() const
+	{
+		return AcAutumnTurnRange(Copper) < 1.0f;
+	}
+
+	float FCrownSeason::LeafSupply(FVector2f Absolute, float HeightCm, float Variation) const
+	{
+		const float Site = AcSeasonSiteScale(Absolute.Y * 0.01f, HeightCm * 0.01f);
+		const float Stage = AcAutumnCrownStage(Site, CrownTurn(Absolute), Variation, Timing, AcAutumnTurnRange(Copper));
+		return AcSeasonSmoothStep(0.10f, 0.36f, Stage);
+	}
+
+	bool FCrown::CanReachCell() const
+	{
+		// Furthest tip plus the scatter around it. More distant crowns
+		// can supply the verge, but need no slope samples or mat.
+		const float Reach = Radius * 2.3f + 24.0f;
+		return Root.X >= -Reach && Root.Y >= -Reach && Root.X <= Size + Reach && Root.Y <= Size + Reach;
 	}
 
 	// UV1.x bands in autumn_leaf_material.py. Loose leaves use the original
@@ -128,7 +193,7 @@ namespace AcAutumnLeafMesh
 		const FVector2D Variation(Shape, Random.FRandRange(0.04f, 0.96f));
 		const FLinearColor Straw(0.43f, 0.265f, 0.078f);
 		const FLinearColor Bark(0.145f, 0.066f, 0.024f);
-		const FColor Color = Kind == EDetail::Leaf ? Pigment(Turn, Random) :
+		const FColor Color = Kind == EDetail::Leaf ? Pigment(Turn, Random).ToFColor(false) :
 			((bSpray ? Straw : Bark) * Random.FRandRange(0.48f, 0.95f)).ToFColor(false);
 		const uint32 Base = Mesh.ProcVertexBuffer.Num();
 		for (int32 Index = 0; Index < 4; ++Index)
@@ -197,7 +262,8 @@ namespace AcAutumnLeafMesh
 			}
 			float Distance = 0.0f;
 			const FCrown* Source = NearestCrown(Patch, Point, Distance);
-			if (!Source || Distance < 75.0f || Random.FRand() < FMath::SmoothStep(900.0f, 1800.0f, Distance))
+			const float Reach = 1.0f - FMath::SmoothStep(900.0f, 1800.0f, Distance);
+			if (!Source || Distance < 75.0f || Random.FRand() < 1.0f - Source->Supply * Reach)
 			{
 				continue;
 			}
@@ -289,51 +355,77 @@ namespace AcAutumnLeafMesh
 		FRandomStream Random(HashCombine(GetTypeHash(Patch.Origin.X), GetTypeHash(Patch.Origin.Y)));
 		FRandomStream Selection(Random.GetUnsignedInt());
 		int32 Candidates = 0;
-		auto Offer = [&](FVector2f Point, float Turn, int32 Seed, bool bBed)
+		auto PathAt = [&](FVector2f Point, const FSample& Ground)
 		{
-			if (Point.X < 0 || Point.Y < 0 || Point.X >= Size || Point.Y >= Size || !Sample(Patch, Point).bLand ||
+			const float Wear = bWear ? Patch.WearStrength * Patch.Wear->Sample(Patch.Word,
+				Local.X + Point.X, Local.Y + Point.Y) : 0.0f;
+			return FMath::Clamp(FMath::Max(Ground.Path, Wear), 0.0f, 1.0f);
+		};
+		auto Offer = [&](FVector2f Point, float Turn, int32 Seed, bool bBed, float Rim = 0.0f)
+		{
+			if (Point.X < 0 || Point.Y < 0 || Point.X >= Size || Point.Y >= Size ||
 				(Patch.GroundCuts && !Patch.GroundCuts->Contains(Local.X + Point.X, Local.Y + Point.Y)))
+			{
+				return;
+			}
+			const FSample Ground = Sample(Patch, Point);
+			if (!Ground.bLand || (Rim > 0.0f && PathAt(Point, Ground) > 0.45f))
 			{
 				return;
 			}
 			++Candidates;
 			if (Candidates <= DriftLimit)
 			{
-				Cards.Add({Point, Turn, Seed, bBed});
+				Cards.Add({Point, Turn, Seed, bBed, Rim});
 			}
 			else if (const int32 Pick = Selection.RandRange(0, Candidates - 1); Pick < DriftLimit)
 			{
-				Cards[Pick] = {Point, Turn, Seed, bBed};
+				Cards[Pick] = {Point, Turn, Seed, bBed, Rim};
 			}
 		};
 		// Each patch sees the same tree seed across shared edges. Generate
 		// its clumps first and clip only the finished leaf centres to the cell.
 		for (const FCrown& Tree : Patch.Trees)
 		{
-			const float Reach = Tree.Radius * 2.0f + 100.0f;
-			if (Tree.Root.X < -Reach || Tree.Root.Y < -Reach || Tree.Root.X > Size + Reach || Tree.Root.Y > Size + Reach)
+			if (!Tree.CanReachCell())
 			{
 				continue;
 			}
 			const float Turn = CrownTurn(Patch.Origin + Tree.Root);
 			FRandomStream Scatter(FMath::RoundToInt(Turn * 65536.0f));
-			const int32 Count = FMath::RoundToInt(0.78f * Tree.Radius);
+			// A dark skirt, with most of the loose leaves banked along a broken
+			// arc. The prevailing wind wins on level ground. On a slope the
+			// same tongue reaches downhill, with one longer tip per tree.
+			const FVector2f Fall = Tree.Downhill + Lee * 0.045f;
+			const FVector2f Along = Fall.IsNearlyZero() ? Lee : Fall.GetSafeNormal();
+			const float Hand = Scatter.FRand() < 0.5f ? -1.0f : 1.0f;
+			const FVector2f Across(-Along.Y * Hand, Along.X * Hand);
+			const int32 Count = FMath::RoundToInt(0.94f * Tree.Radius * Tree.Supply);
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
-				const FVector2f Radial = Direction(Scatter);
-				const float Radius = Scatter.FRandRange(23.0f, Tree.Radius * 1.26f);
-				const FVector2f Center = Tree.Root + Radial * Radius + Lee * (Radius * Scatter.FRandRange(0.0f, 0.80f));
+				const bool bCore = Scatter.FRand() < 0.27f;
+				const float Angle = Scatter.FRandRange(-2.42f, 2.42f);
+				const FVector2f Arc = Along * FMath::Cos(Angle) + Across * FMath::Sin(Angle);
+				const float Tip = FMath::SmoothStep(-0.30f, 1.25f, Angle);
+				const float Radius = bCore ? Scatter.FRandRange(25.0f, 0.76f * Tree.Radius) :
+					Tree.Radius * (Scatter.FRandRange(0.48f, 1.11f) + 0.26f * Tip);
+				const FVector2f Center = Tree.Root + (bCore ? Direction(Scatter) : Arc + Along * 0.25f) * Radius;
 				FRandomStream Clump(Scatter.GetUnsignedInt());
 				const int32 ClusterSize = Scatter.RandRange(2, 6);
-				const float ScatterCm = 21.0f + 0.15f * Radius;
+				const float ScatterCm = 24.0f + 0.24f * Radius;
 				for (int32 Leaf = 0; Leaf < ClusterSize; ++Leaf)
 				{
 					const FVector2f Axis = Direction(Scatter);
 					const FVector2f Point = Center + Axis * Scatter.FRandRange(0.0f, ScatterCm);
-					if ((Point - Tree.Root).SizeSquared() > FMath::Square(23.0f))
+					const float Distance = (Point - Tree.Root).Size();
+					if (Distance > 23.0f)
 					{
-						const bool bBed = Leaf < 2 && (Point - Tree.Root).SizeSquared() < FMath::Square(Tree.Radius);
-						Offer(Point, Turn, Clump.GetUnsignedInt(), bBed);
+						// Overlapping compressed leaves tint the turf up to the
+						// drip line. Only loose folds escape the ragged outer edge.
+						const float Fraction = Distance / Tree.Radius;
+						const bool bBed = Leaf < 2 && Fraction < 1.37f;
+						const float Rim = 0.38f + 0.62f * FMath::SmoothStep(0.12f, 0.83f, Fraction);
+						Offer(Point, Turn, Clump.GetUnsignedInt(), bBed, Rim);
 					}
 				}
 			}
@@ -350,9 +442,7 @@ namespace AcAutumnLeafMesh
 			{
 				continue;
 			}
-			const float Wear = bWear ? Patch.WearStrength * Patch.Wear->Sample(Patch.Word,
-				Local.X + Point.X, Local.Y + Point.Y) : 0.0f;
-			const float Path = FMath::Clamp(FMath::Max(Ground.Path, Wear), 0.0f, 1.0f);
+			const float Path = PathAt(Point, Ground);
 			if (Path <= 0.0f)
 			{
 				continue;
@@ -360,8 +450,9 @@ namespace AcAutumnLeafMesh
 			float Distance = 0.0f;
 			const FCrown* Source = NearestCrown(Patch, Point - Lee * 180.0f, Distance);
 			const float Edge = 4.0f * Path * (1.0f - Path);
-			const float Supply = 1.0f - FMath::SmoothStep(650.0f, 1800.0f, Distance);
-			if (Source && Random.FRand() < Supply * (0.79f * Edge + 0.018f * Path) * (1.0f + 0.45f * Ground.Shelter))
+			const float Reach = 1.0f - FMath::SmoothStep(650.0f, 1800.0f, Distance);
+			const float Chance = Reach * (0.79f * Edge + 0.018f * Path) * (1.0f + 0.45f * Ground.Shelter);
+			if (Source && Random.FRand() < Source->Supply * FMath::Min(1.0f, Chance))
 			{
 				const float Turn = CrownTurn(Patch.Origin + Source->Root);
 				Offer(Point, Turn, Random.GetUnsignedInt(), Edge > 0.64f);

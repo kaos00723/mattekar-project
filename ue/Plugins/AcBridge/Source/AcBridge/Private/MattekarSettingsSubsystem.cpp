@@ -12,6 +12,9 @@
 #include "AcLobbyDomain.h"
 #include "AcOverlayComposite.h"
 #include "AcPreWorldDomain.h"
+#include "AcRynthPanelsDomain.h"
+#include "AcStatusOnlyDomain.h"
+#include "AcWorldHibernateRenderer.h"
 #include "AcPreWorldModel.h"
 #include "AcTextStyle.h"
 #include "AcPlayerOptionCatalog.h"
@@ -44,6 +47,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
 #include "DynamicRHI.h"
+#include "RHIGlobals.h"
 #include "Sound/SoundClass.h"
 #include "Sound/SoundMix.h"
 #include "Sound/SoundSubmix.h"
@@ -409,6 +413,25 @@ TOptional<float> UMattekarSettingsSubsystem::GetPreWorldRefreshRate()
 	return CachedPreWorldRefreshRate;
 }
 
+TOptional<float> UMattekarSettingsSubsystem::GetUnfocusedFrameRateLimit(bool bHasFocus) const
+{
+	if (GUsingNullRHI || IsRunningCommandlet())
+	{
+		return {};
+	}
+	const UWorld* World = GetWorld();
+	const UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+	if (Bridge && Bridge->GetWorldHibernateRendererPhase() == EAcWorldHibernateRendererPhase::Hibernated)
+	{
+		return UAcStatusOnlyDomain::GetMaxFps();
+	}
+	if (!bHasFocus && SettingsModel && SettingsModel->GetCommitted().UnfocusedMode == EAcUnfocusedMode::Reduced)
+	{
+		return MattekarFrameRate::ReducedUnfocusedLimit;
+	}
+	return {};
+}
+
 bool UMattekarSettingsSubsystem::TickCore(float)
 {
 	ReconcileWorldBindings();
@@ -455,7 +478,9 @@ bool UMattekarSettingsSubsystem::TickCore(float)
 	{
 		if (UMattekarGameUserSettings* EngineSettings = GetEngineSettings())
 		{
-			EngineSettings->UpdateRuntimeFrameRateLimit(AcAppFocus::HasInputFocus(), GetPreWorldRefreshRate());
+			const bool bHasFocus = AcAppFocus::HasInputFocus();
+			EngineSettings->UpdateRuntimeFrameRateLimit(bHasFocus, GetPreWorldRefreshRate(),
+				GetUnfocusedFrameRateLimit(bHasFocus));
 			FString PersistenceError;
 			if (EngineSettings->ConsumeMattekarPersistenceError(PersistenceError))
 			{
@@ -652,7 +677,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 	{
 		static const TSet<FName> Settings = {
 			NAME_None, TEXT("DisplayMode"), TEXT("Resolution"), TEXT("VSync"),
-			TEXT("FrameRateLimit"), TEXT("BackgroundFrameRateLimit"), TEXT("ResolutionScale"), TEXT("Upscaler"),
+			TEXT("FrameRateLimit"), TEXT("BackgroundFrameRateLimit"), TEXT("UnfocusedMode"), TEXT("ResolutionScale"), TEXT("Upscaler"),
 			TEXT("FrameGeneration"), TEXT("LowLatency"), TEXT("OverallQuality"),
 			TEXT("DetectRecommendedGraphics"), TEXT("WeatherQuality"), TEXT("SurfaceDetail"), TEXT("BiomeDressingQuality"),
 			TEXT("CharacterDetail"), TEXT("AutoExposure"), TEXT("DepthOfField"), TEXT("Brightness"), TEXT("NightMode"), TEXT("DungeonMode"), TEXT("ViewDistanceQuality"),
@@ -694,7 +719,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 			TEXT("ReduceEnvironmentalMotion"), TEXT("TextScale"), TEXT("CursorSize"),
 			TEXT("accessibility.reduce_environmental_motion"), TEXT("HighContrastUi"),
 			TEXT("MonoDownmix"), TEXT("ReducedDynamics"), TEXT("HighlightUnclimbableSlopes"),
-			TEXT("HighlightImpassableWater")};
+			TEXT("HighlightImpassableWater"), TEXT("TerrainHighlightDistance")};
 		return Settings.Contains(SettingId);
 	}
 	if (CategoryId == TEXT("Audio"))
@@ -944,6 +969,10 @@ void UMattekarSettingsSubsystem::SetShellInputBlockedForWorld(
 			{
 				Overlay->SetShellModalActive(bBlocked);
 			}
+			if (UAcRynthPanelsDomain* RynthPanels = Bridge->GetDomain<UAcRynthPanelsDomain>())
+			{
+				RynthPanels->SetShellModalActive(bBlocked);
+			}
 			if (UAcBridgeInput* Input = Bridge->GetInputSource())
 			{
 				Input->SetModalInputBlocked(bBlocked);
@@ -963,8 +992,10 @@ void UMattekarSettingsSubsystem::ReconcileShellInputOwnership(UWorld* World)
 	}
 	const bool bOwned = SettingsWidget != nullptr && ShellWorld.Get() == World;
 	const UAcOverlayComposite* Overlay = Bridge->GetDomain<UAcOverlayComposite>();
+	const UAcRynthPanelsDomain* RynthPanels = Bridge->GetDomain<UAcRynthPanelsDomain>();
 	const UAcBridgeInput* Input = Bridge->GetInputSource();
 	if ((Overlay != nullptr && Overlay->IsShellModalActive() != bOwned) ||
+		(RynthPanels != nullptr && RynthPanels->IsShellModalActive() != bOwned) ||
 		(Input != nullptr && Input->IsModalInputBlocked() != bOwned))
 	{
 		SetShellInputBlockedForWorld(World, bOwned);

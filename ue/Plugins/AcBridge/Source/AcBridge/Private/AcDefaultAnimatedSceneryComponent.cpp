@@ -2,6 +2,7 @@
 
 #include "AcCharacterPresentationDomain.h"
 #include "AcRuntimeAnimSequence.h"
+#include "AcSeasonDomain.h"
 #include "AcWorldStreamerHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -17,6 +18,12 @@
 // A rig large enough to read further out keeps a proportionally longer distance.
 static constexpr float AmbientMinimumDrawDistanceCm = 45000.0f;
 static constexpr float AmbientDrawDistancePerBoundsRadius = 40.0f;
+// Retail ambient orbiters split cleanly by local elevation: even after animation bounds
+// expansion, airborne birds and butterflies keep local Min.Z >= 41 cm (0x02000493/0x02000494),
+// while the ground/water crawler (0x020004B0) sits at Min.Z ~ -0.6 cm, Max.Z ~ 9.5 cm.
+static constexpr double AirborneOrbiterMinimumLocalZCm = 25.0;
+static constexpr float WinterHideThresholdMin = 0.05f;
+static constexpr float WinterHideThresholdMax = 0.95f;
 
 UAcDefaultAnimatedSceneryComponent::UAcDefaultAnimatedSceneryComponent()
 {
@@ -113,13 +120,91 @@ void UAcDefaultAnimatedSceneryComponent::OptOutOfSkinCache()
 
 bool UAcDefaultAnimatedSceneryComponent::WasDrawnRecently() const
 {
-	return WasRecentlyRendered(1.0f) || WasAttachedChildRecentlyRendered(1.0f);
+	return !bWinterHidden && (WasRecentlyRendered(1.0f) || WasAttachedChildRecentlyRendered(1.0f));
+}
+
+bool UAcDefaultAnimatedSceneryComponent::IsAirborneOrbiter() const
+{
+	if (StaticAngularVelocity.IsNearlyZero())
+	{
+		return false;
+	}
+	const USkinnedAsset* Asset = GetSkinnedAsset();
+	if (!Asset)
+	{
+		return false;
+	}
+	const FBox LocalBounds = Asset->GetBounds().GetBox();
+	return LocalBounds.IsValid && LocalBounds.Min.Z >= AirborneOrbiterMinimumLocalZCm;
+}
+
+float UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(const UAcSeasonDomain* Season)
+{
+	return Season ? Season->GetWinterWeight() : 0.0f;
+}
+
+float UAcDefaultAnimatedSceneryComponent::ComputeWinterHideThreshold(uint32 Seed)
+{
+	uint32 Hash = Seed;
+	Hash ^= Hash >> 16;
+	Hash *= 0x7feb352du;
+	Hash ^= Hash >> 15;
+	Hash *= 0x846ca68bu;
+	Hash ^= Hash >> 16;
+	const float Unit = static_cast<float>(Hash & 0x00ffffffu) / 16777215.0f;
+	return FMath::Lerp(WinterHideThresholdMin, WinterHideThresholdMax, Unit);
+}
+
+void UAcDefaultAnimatedSceneryComponent::ConfigureWinterHide(float Threshold, float InitialWinterWeight)
+{
+	bHidesInWinter = true;
+	WinterHideThreshold = FMath::Clamp(Threshold, WinterHideThresholdMin, WinterHideThresholdMax);
+	ApplyWinterWeight(InitialWinterWeight);
+}
+
+void UAcDefaultAnimatedSceneryComponent::ConfigureWinterHideForPlacement(
+	uint32 LandblockWord, uint32 ModelId, uint32 PlacementId,
+	const FVector& AcPos, float InitialWinterWeight)
+{
+	uint32 Seed = HashCombineFast(LandblockWord, ModelId);
+	if (PlacementId != 0)
+	{
+		Seed = HashCombineFast(Seed, PlacementId);
+	}
+	else
+	{
+		Seed = HashCombineFast(Seed, GetTypeHash(FIntVector(
+			FMath::RoundToInt(AcPos.X * 10.0),
+			FMath::RoundToInt(AcPos.Y * 10.0),
+			FMath::RoundToInt(AcPos.Z * 10.0))));
+	}
+	ConfigureWinterHide(ComputeWinterHideThreshold(Seed), InitialWinterWeight);
+}
+
+void UAcDefaultAnimatedSceneryComponent::ApplyWinterWeight(float WinterWeight)
+{
+	if (!bHidesInWinter)
+	{
+		return;
+	}
+	const bool bShouldHide = WinterWeight >= WinterHideThreshold;
+	if (bShouldHide == bWinterHidden)
+	{
+		return;
+	}
+	bWinterHidden = bShouldHide;
+	SetVisibility(!bWinterHidden, true);
+	if (!IsRegistered())
+	{
+		PrimaryComponentTick.bStartWithTickEnabled = !bWinterHidden;
+	}
+	SetComponentTickEnabled(!bWinterHidden);
 }
 
 void UAcDefaultAnimatedSceneryComponent::SetPoseNeededByLights(bool bNeeded)
 {
 	bPoseNeededByLights = bNeeded;
-	if (bNeeded)
+	if (bNeeded && !bWinterHidden)
 	{
 		SetComponentTickEnabled(true);
 	}
@@ -138,9 +223,33 @@ bool UAcDefaultAnimatedSceneryComponent::WasAttachedChildRecentlyRendered(float 
 	return false;
 }
 
+void UAcDefaultAnimatedSceneryComponent::OnRegister()
+{
+	Super::OnRegister();
+	if (bWinterHidden)
+	{
+		SetVisibility(false, true);
+		SetComponentTickEnabled(false);
+	}
+}
+
+void UAcDefaultAnimatedSceneryComponent::RegisterComponentTickFunctions(bool bRegister)
+{
+	Super::RegisterComponentTickFunctions(bRegister);
+	if (bRegister && bWinterHidden)
+	{
+		SetComponentTickEnabled(false);
+	}
+}
+
 void UAcDefaultAnimatedSceneryComponent::TickComponent(
 	float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
+	if (bWinterHidden)
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
 	// Skip the entire skeletal tick once the instance has been offscreen long enough that the
 	// superclass would itself stop advancing the pose. With OnlyTickPoseWhenRendered the pose is
 	// only ticked while USkinnedMeshComponent considers the mesh recently rendered, which it does

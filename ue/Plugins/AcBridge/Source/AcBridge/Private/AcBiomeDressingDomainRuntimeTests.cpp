@@ -120,6 +120,12 @@ void CheckBuildAndCull(
 			Test.TestTrue(TEXT("Meso species is stable"),
 				MesoComponent && MesoComponent->ComponentHasTag(
 					FName(TEXT("species=species/fern-clump"))));
+			if (MesoComponent && Test.TestEqual(TEXT("fern carries the pasture sample"),
+				MesoComponent->NumCustomDataFloats, PastureCustomDataFloats))
+			{
+				Test.TestEqual(TEXT("a fern without a streamer stays green"),
+					MesoComponent->PerInstanceSMCustomData[AutumnStandCustomData], 0.0f);
+			}
 			if (MicroComponent)
 			{
 				Test.TestEqual(TEXT("grass carries its Autumn exposure"),

@@ -66,6 +66,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcDungeonMode DungeonMode = EAcDungeonMode::Moody;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
+	EAcUnfocusedMode UnfocusedMode = EAcUnfocusedMode::Full;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcBiomeDressingQuality BiomeDressingQuality = EAcBiomeDressingQuality::High;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcWaterQuality WaterQuality = EAcWaterQuality::High;
@@ -146,6 +148,7 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	/** #8413: the accessibility terrain highlights. C++ only. */
 	bool bHighlightUnclimbableSlopes = false;
 	bool bHighlightImpassableWater = false;
+	float TerrainHighlightDistance = UMattekarPlayerSettings::DefaultTerrainHighlightDistance;
 	/** #7636: the interface theme (value-initialized: Mattekar). C++ only. */
 	EAcUiStyle UiStyle{};
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")

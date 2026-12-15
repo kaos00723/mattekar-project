@@ -45,6 +45,8 @@ namespace AcDecal
 		uint32_t CellId = 0;
 		float Origin[3]{};
 		float Rotation[4]{1.0f, 0.0f, 0.0f, 0.0f}; // W, X, Y, Z
+		uint32_t Grounded = 0;
+		float RunRate = 1.0f;
 	};
 
 	struct FPlayerPoseSnapshot
@@ -79,10 +81,10 @@ namespace AcDecal
 	static_assert(offsetof(FNativeMessageSection, GameClockBits) == offsetof(FNativeMessageSection, ReplayLog) +
 		32u + NativeReplayLogBytes);
 	static_assert(offsetof(FNativeMessageSection, BusyStateBits) == offsetof(FNativeMessageSection, GameClockBits) + 8u);
-	static_assert(sizeof(FPlayerPose) == 36u);
-	static_assert(sizeof(FPlayerPoseSnapshot) == 40u);
+	static_assert(sizeof(FPlayerPose) == 44u);
+	static_assert(sizeof(FPlayerPoseSnapshot) == 48u);
 	static_assert(offsetof(FNativeMessageSection, PlayerPose) == offsetof(FNativeMessageSection, BusyStateBits) + 8u);
-	static_assert(sizeof(FNativeMessageSection) == offsetof(FNativeMessageSection, PlayerPose) + 40u);
+	static_assert(sizeof(FNativeMessageSection) == offsetof(FNativeMessageSection, PlayerPose) + 48u);
 	static_assert(sizeof(double) == 8u);
 
 	inline void WritePlayerPose(FPlayerPoseSnapshot& Snapshot, const FPlayerPose& Pose)

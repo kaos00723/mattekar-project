@@ -428,6 +428,7 @@ STATES = {
     "Chat": [
         ("lines", {"character": {}}, None),
         ("name_menu", {"character": {}}, None),
+        ("talk_focus_menu", {"character": {}}, None),
         ("selection", {"character": {}}, None),
     ],
     "ChatSettings": [

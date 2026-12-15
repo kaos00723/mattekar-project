@@ -8,18 +8,19 @@ import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import authored_roof_weather
-from glow_gain_graph import LIGHTING_MPC
 from import_cottage_props import set_reduced_lods
 from import_shared_town_art import save_material
 from material_graph_edit import batch, require_no_play_session
 import material_weather_intent
 import precision_field
+from surface_weather_graph import build_dissolve_dither
 from seasonal_vegetation_material import instance_position
 from volcanic_conifer_material import custom
 from winter_cap_graph import compose_winter_cap
 
 SOURCE = Path(__file__).resolve().parents[1] / "SourceArt/Mattekar/Rendition/WinterHosts"
 DEST = "/Game/Mattekar/Rendition/Holtburg/Fixtures/Winter/"
+TOWN = "/Game/Mattekar/Rendition/Holtburg/Fixtures/TownDressing/"
 
 
 def import_maps():
@@ -57,6 +58,7 @@ FINISHES = ("M_WinterDetail", "M_WinterWick", "M_WinterSprigs", "M_WinterGlass")
 
 
 def finish(textures, name):
+    dressing = name == "M_TownDressing"
     glass = name == "M_WinterGlass"
     luminous = glass or name == "M_WinterWick"
     foliage = name == "M_WinterSprigs"
@@ -93,9 +95,16 @@ def finish(textures, name):
                        [("XY", xy, ""), ("ZT", drop, "")])
         hook = instance_position(mat, pivot, True, -630, 1000)
         phase = node(u.MaterialExpressionScalarParameter)
-        phase.set_editor_property("parameter_name", "WinterSwingPhase")
+        phase.set_editor_property("parameter_name", "DressingFade" if dressing else "WinterSwingPhase")
         phase.set_editor_property("use_custom_primitive_data", True)
-        phase.set_editor_property("primitive_data_index", 0)  # UAcWinterFestiveDomain::SpawnHosted
+        phase.set_editor_property("primitive_data_index", 0)
+        if dressing:
+            # Spring and Autumn use the flex range only. Slot 0 is their fade, never a pendulum phase.
+            mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+            coverage = node(u.MaterialExpressionOneMinus)
+            if not edit.connect_material_expressions(phase, "", coverage, ""):
+                raise RuntimeError("Cannot wire dressing fade")
+            output(build_dissolve_dither(mat, coverage), prop.MP_OPACITY_MASK)
         bindings = [("Hook", hook, ""), ("Swing", drop, ""),
                     ("MountPhase", phase, ""), ("PivotXY", xy, ""),
                     ("Vertex", node(u.MaterialExpressionWorldPosition), ""),
@@ -104,8 +113,7 @@ def finish(textures, name):
                     ("Reduced", parameter(weather, "BiomeReducedMotion"), "")]
         code = Path(__file__).with_name("winter_fitting_wind.hlsl").read_text(encoding="ascii")
         if luminous:
-            # Supply zero for the unused flex inputs. The paper needs the
-            # lighting collection in place of the world collection.
+            # Supply zero for the unused flex inputs; glowing faces only swing as pendulums.
             code = ("float3 Position=0, PhaseOffset=0; float SnowWind=0;\n"
                     "float Weight = Swing.y > 0 ? 1 : 0;\n" + code)
         else:
@@ -136,9 +144,13 @@ def finish(textures, name):
                 output(samples["Masks"], channel, pin)
         output(dye, prop.MP_BASE_COLOR)
         if luminous:
-            dusk = parameter(LIGHTING_MPC, "WinterWindowGlow")
+            glow_drive = node(u.MaterialExpressionScalarParameter)
+            glow_drive.set_editor_property("parameter_name", "WinterLanternGlow")
+            glow_drive.set_editor_property("default_value", 0.0)
+            glow_drive.set_editor_property("use_custom_primitive_data", True)
+            glow_drive.set_editor_property("primitive_data_index", 1)  # UAcWinterFestiveDomain::ApplyHostedWeight
             glow = custom(mat, "Paper light", "return Dye*(8*Gain)*Dusk;",
-                          [("Dye", dye, ""), ("Gain", color, "A"), ("Dusk", dusk, "")])
+                          [("Dye", dye, ""), ("Gain", color, "A"), ("Dusk", glow_drive, "")])
             output(glow, prop.MP_EMISSIVE_COLOR)
             material_weather_intent.exempt(mat, "emissive")
         else:
@@ -148,13 +160,14 @@ def finish(textures, name):
                                   [("Dye", dye, ""), ("UV", uv, "")])
                 output(transmit, prop.MP_SUBSURFACE_COLOR)
             material_weather_intent.exterior(mat, authored_roof_weather.OAK)
-            compose_winter_cap(mat, "ledge")
+            if not dressing:
+                compose_winter_cap(mat, "ledge")
     if graph.errors:
         raise RuntimeError(str(graph.errors))
-    return save_material(mat, DEST + name, two_sided=True)
+    return save_material(mat, (TOWN if dressing else DEST) + name, two_sided=True)
 
 
-def import_part(name, geo, luminous, material):
+def import_part(name, geo, luminous, material, destination=DEST):
     indices = geo["triangles"]
     gains = {int(index): gain for index, gain in geo["gains"].items()}
     if any(not 0 < gain <= 8 for gain in gains.values()):
@@ -169,7 +182,7 @@ def import_part(name, geo, luminous, material):
         return
     if luminous:
         name += "_Glow"
-    path = DEST + "SM_" + name
+    path = destination + "SM_" + name
     if u.EditorAssetLibrary.does_asset_exist(path):
         u.load_asset(path)
 
@@ -241,6 +254,47 @@ def build_kit(name):
     if not all(finishes.values()):
         raise RuntimeError("Missing Winter fitting finishes")
     import_collection(SOURCE / name, finishes)
+
+
+def saved_textures():
+    textures = {
+        role: u.load_asset(DEST + "T_Winter" + role)
+        for role in ("Dye", "Normal", "Masks")
+    }
+    if not all(textures.values()):
+        raise RuntimeError("Missing Winter finish textures")
+    return textures
+
+
+def build_town_dressing(season="Spring", rebuild_material=False):
+    """Import one seasonal kit. Reuse the town finish and the authored fitting atlas."""
+    require_no_play_session("Importing town dressing")
+    if season not in ("Spring", "Autumn"):
+        raise ValueError(season)
+    source = SOURCE.with_name(season + "Dressing")
+    files = checked_files(source)
+    path = TOWN + "M_TownDressing"
+    if rebuild_material or not u.EditorAssetLibrary.does_asset_exist(path):
+        material = finish(saved_textures(), "M_TownDressing")
+    else:
+        material = u.load_asset(path)
+    if not material:
+        raise RuntimeError("Missing town finish")
+    for filename in files:
+        name = filename.removesuffix(".mesh.json")
+        if not name.isalnum() or filename != name + ".mesh.json":
+            raise ValueError(filename)
+        geo = json.loads((source / filename).read_bytes())
+        if geo["gains"] or geo["suspensions"] or any(c[3] >= .5 for c in geo["colors"]):
+            raise ValueError(f"{name} needs non-emissive flex paint")
+        import_part(name, geo, False, material, TOWN + season + "/")
+
+
+def build_luminous_finishes():
+    require_no_play_session("Rebuilding luminous Winter fitting finishes")
+    textures = saved_textures()
+    for asset in ("M_WinterWick", "M_WinterGlass"):
+        finish(textures, asset)
 
 
 def build():

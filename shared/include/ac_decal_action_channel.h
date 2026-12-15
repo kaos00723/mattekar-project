@@ -7,17 +7,17 @@
 // Requests carry typed arguments only. The native session creates all outgoing game messages.
 namespace AcDecal
 {
-	// v26 adds the ServerChatLine notice. Request and message-ring layouts stay unchanged.
-	inline constexpr uint32_t ActionVersion = 26;
+	// v27 adds the UtilityBelt jump request without growing the request.
+	inline constexpr uint32_t ActionVersion = 27;
 	inline constexpr uint64_t ActionTimeoutMilliseconds = 17000;
-	inline constexpr wchar_t ActionsPrefix[] = L"\\\\.\\pipe\\Mattekar.Decal.Actions.v26.";
+	inline constexpr wchar_t ActionsPrefix[] = L"\\\\.\\pipe\\Mattekar.Decal.Actions.v27.";
 	// The native session's command endpoint (re/wire/native-command-endpoint.md): the same request and
 	// reply messages, RunCommand only, open in every native session without Decal. It carries ActionVersion.
-	inline constexpr wchar_t CommandsPrefix[] = L"\\\\.\\pipe\\Mattekar.Commands.v26.";
+	inline constexpr wchar_t CommandsPrefix[] = L"\\\\.\\pipe\\Mattekar.Commands.v27.";
 	// v5 adds a selection snapshot after the ring data (ac_decal_message_ring.h). v6 grows the ring
 	// data to NativeMessageDataBytes. v7 adds the replay log. v8 appends the game clock. v9 appends the busy state.
-	// v10 appends the local player's simulated pose.
-	inline constexpr wchar_t MessagesPrefix[] = L"Local\\Mattekar.Decal.Messages.v10.";
+	// v10 appends the simulated player pose. v11 adds ground contact and run rate to that snapshot.
+	inline constexpr wchar_t MessagesPrefix[] = L"Local\\Mattekar.Decal.Messages.v11.";
 	// An automatic host's independent, manual-reset lifecycle event. Signaling requests normal cleanup.
 	inline constexpr wchar_t StopPrefix[] = L"Local\\Mattekar.Decal.Stop.v1.";
 	// Private records on the native ring. They never enter Decal's network filters.
@@ -171,6 +171,9 @@ namespace AcDecal
 		// re/wire/decal-physics-projection.md). First is a mask of PluginMotionButtons: the directions held, with
 		// PluginMotionRun unless the plugin asked to walk. Zero releases them. The remaining argument words are zero.
 		SetMotion,
+		// The f32 heading, extent, forward rate and sidestep rate in First, Second, Third and Quantity.
+		// Positive forward means RunForward, negative means backward WalkForward. Positive sidestep means right.
+		Jump,
 	};
 	// AcInputButtons' movement bits (ac_bridge_protocol.h): forward, backward, turn left/right, strafe left/right, run.
 	inline constexpr uint32_t PluginMotionRun = 1u << 6;
@@ -251,6 +254,7 @@ namespace AcDecal
 	static_assert(static_cast<uint32_t>(EAction::AutoWield) == 44, "Decal action numbers are append-only");
 	static_assert(static_cast<uint32_t>(EAction::FellowshipCreate) == 45, "Decal action numbers are append-only");
 	static_assert(static_cast<uint32_t>(EAction::SetMotion) == 46, "Decal action numbers are append-only");
+	static_assert(static_cast<uint32_t>(EAction::Jump) == 47, "Decal action numbers are append-only");
 	// The largest request message: a ChatText request and its longest line.
 	inline constexpr uint32_t MaxRequestBytes = sizeof(FRequest) + ChatTextMaxChars * 2;
 	static_assert(MaxRequestBytes == 2096, "Decal request message size must agree across x86 and x64");

@@ -95,6 +95,7 @@ private:
 	bool CreateLeafRig(UWorld& World);
 	void DrawLeaves();
 	void GatherFloatingLeaves(const UWorld& World, const FVector& Camera);
+	bool TryGatherRiverSnag(const FVector2D& Root, const FVector2D& View, int32 First);
 	struct FFloatingLeaf
 	{
 		FVector Centre = FVector::ZeroVector;

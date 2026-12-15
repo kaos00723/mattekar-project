@@ -135,7 +135,13 @@ bool FAcRetailKeymapImportTest::RunTest(const FString& Parameters)
 		"  MovementStrafeLeft [ \"\" [ 0 DIK_LEFT ] 0x00000004 ]\n"
 		"  MovementJump [ \"\" [ 3 DIK_SPACE ] ]\n"
 		"]\n"
-		"ItemSelectionCommands [ SelectionSplitStack [ \"\" [ 0 DIK_T ] 0x00000002 ] ]\n"
+		"ItemSelectionCommands [\n"
+		"  SelectionSplitStack [ \"\" [ 0 DIK_T ] 0x00000002 ]\n"
+		"  SelectionClosestUnopenedCorpse [ \"\" [ 0 DIK_F1 ] ]\n"
+		"  SelectionNextUnopenedCorpse [ \"\" [ 0 DIK_F2 ] ]\n"
+		"  SelectionUseClosestUnopenedCorpse [ \"\" [ 0 DIK_F3 ] ]\n"
+		"  SelectionUseNextUnopenedCorpse [ \"\" [ 0 DIK_F4 ] ]\n"
+		"]\n"
 		"MeleeCombat [ CombatLowAttack [ \"\" [ 0 DIK_DELETE ] ] ]\n"
 		"MissileCombat [ CombatAimLow [ \"\" [ 0 DIK_DELETE ] ] ]\n"
 		"MagicCombat [ UseSpellSlot_1 [ \"\" [ 0 DIK_1 ] ] ]\n"
@@ -180,6 +186,11 @@ bool FAcRetailKeymapImportTest::RunTest(const FString& Parameters)
 		IsBoundTo(Bindings, TEXT("selected.examine"), EAcInputBindingSlot::Primary, EKeys::E));
 	TestTrue(TEXT("a custom split-stack key imports"),
 		IsBoundTo(Bindings, TEXT("selected.split_stack"), EAcInputBindingSlot::Primary, EKeys::T, false, true));
+	TestTrue(TEXT("the four unopened-corpse actions import from ItemSelectionCommands"),
+		IsBoundTo(Bindings, TEXT("select.closest_unopened_corpse"), EAcInputBindingSlot::Primary, EKeys::F1) &&
+		IsBoundTo(Bindings, TEXT("select.next_unopened_corpse"), EAcInputBindingSlot::Primary, EKeys::F2) &&
+		IsBoundTo(Bindings, TEXT("select.use_closest_unopened_corpse"), EAcInputBindingSlot::Primary, EKeys::F3) &&
+		IsBoundTo(Bindings, TEXT("select.use_next_unopened_corpse"), EAcInputBindingSlot::Primary, EKeys::F4));
 	TestEqual(TEXT("a joystick's binding is skipped"), SkippedFor(Result, ESkipReason::OtherDevice), 1);
 	TestTrue(TEXT("melee's and missile's low attack are one action, once"),
 		IsBoundTo(Bindings, TEXT("combat.attack_low"), EAcInputBindingSlot::Primary, EKeys::Delete) &&

@@ -234,7 +234,8 @@ public:
 	bool HasSeaWater(uint32 LandblockWord) const;
 	/** Ocean swell reaching a global terrain vertex, independent of streamed neighbours. */
 	float GetSeaExposure(int32 GridX, int32 GridY) const;
-	/** Speed from the rendered downstream flow field at a global terrain vertex, zero outside running water. */
+	/** Global terrain vertex flow in UE axes (XY direction, Z speed), zero off the river. */
+	FVector3f GetRiverFlow(int32 GridX, int32 GridY) const;
 	float GetRiverSpeed(int32 GridX, int32 GridY) const;
 	void BindSeaExposure(UMaterialInstanceDynamic& Material) const;
 	/** Bind the remembered snow-depth window (SetSnowAccumulationBuffer) to one terrain material. Every
@@ -353,7 +354,7 @@ public:
 	bool BuildPaddedWaterOwnershipPlanesForTesting(
 		const FAcWaterTerrainOwnershipBindingV1& Binding, const FAcWaterArtifactGroup& Artifacts,
 		TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary,
-		TArray<uint8>& OutShoreBand, FString& OutError);
+		TArray<uint8>& OutShoreBand, FString& OutError, TArray<uint8>* OutTypeWeight = nullptr);
 	/** Issue #1164: install a synthetic terrain world (height table + one 9x9 record per call) so
 	 *  the terrain-derived water planes and sheet can be exercised without terrain_world.bin. */
 	void SetTerrainWorldForWaterTesting(int32 VertexDim, float CellSizeM,
@@ -812,6 +813,7 @@ private:
 	/** Every default-animated rig this streamer created (scenery and placed objects), for the wake sweep. */
 	TArray<TWeakObjectPtr<UAcDefaultAnimatedSceneryComponent>> AnimatedScenery;
 	int32 AnimatedSceneryWakeCursor = 0;
+	float LastAnimatedSceneryWinterWeight = -1.0f;
 	// True if this landblock has any scene objects / scenery to spawn (the JSON manifest or the
 	// bin offset table is the authority). Shared by TickDomain's Desired* sets AND
 	// IsLandblockRealized so the readiness gate can never drift from what actually gets spawned.

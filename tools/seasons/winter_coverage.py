@@ -110,7 +110,7 @@ def district(rows):
     # A village farther down the road must not inherit a town's decorations.
     result = {}
     for row in rows:
-        if not row.get("town"):
+        if not row.get("town") or row.get("season", "winter") != "winter":
             continue
         center = int(row["landblock"], 16)
         for dx in (-1, 0, 1):

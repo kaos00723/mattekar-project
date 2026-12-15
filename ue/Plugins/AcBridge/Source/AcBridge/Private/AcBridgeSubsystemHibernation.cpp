@@ -8,6 +8,7 @@
 #include "AcTeleportGate.h"
 #include "AcVideoMemory.h"
 #include "AcWorldHibernateRenderer.h"
+#include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
@@ -19,6 +20,8 @@ static const TCHAR* DescribeHibernatePhase(EAcWorldHibernateRendererPhase Phase)
 		return TEXT("active");
 	case EAcWorldHibernateRendererPhase::FlushingRenderer:
 		return TEXT("flushing_renderer");
+	case EAcWorldHibernateRendererPhase::DrainingPools:
+		return TEXT("draining_pools");
 	case EAcWorldHibernateRendererPhase::Hibernated:
 		return TEXT("hibernated");
 	default:
@@ -37,20 +40,44 @@ static void RunStatusOnlyHibernateCommand(const TArray<FString>& Arguments, UWor
 	if (Arguments.Num() > 0)
 	{
 		const FString& Arg = Arguments[0];
+		TOptional<bool> RequestedState;
 		if (Arg == TEXT("1") || Arg.Equals(TEXT("on"), ESearchCase::IgnoreCase)
 			|| Arg.Equals(TEXT("true"), ESearchCase::IgnoreCase))
 		{
-			Bridge->SetWorldPresentationHibernated(true);
+			RequestedState = true;
 		}
 		else if (Arg == TEXT("0") || Arg.Equals(TEXT("off"), ESearchCase::IgnoreCase)
 			|| Arg.Equals(TEXT("false"), ESearchCase::IgnoreCase))
 		{
-			Bridge->SetWorldPresentationHibernated(false);
+			RequestedState = false;
 		}
 		else if (!Arg.Equals(TEXT("status"), ESearchCase::IgnoreCase))
 		{
-			Output.Log(ELogVerbosity::Warning, TEXT("Usage: ac.StatusOnly.Hibernate [0|1|status]"));
+			Output.Log(ELogVerbosity::Warning, TEXT("Usage: ac.StatusOnly.Hibernate [0|1|status] [delay_seconds]"));
 			return;
+		}
+
+		if (RequestedState.IsSet())
+		{
+			const float DelaySeconds = Arguments.Num() > 1 ? FMath::Clamp(FCString::Atof(*Arguments[1]), 0.0f, 600.0f) : 0.0f;
+			if (DelaySeconds > 0.0f)
+			{
+				const bool bTargetState = *RequestedState;
+				const TWeakObjectPtr<UAcBridgeSubsystem> WeakBridge(Bridge);
+				FTSTicker::GetCoreTicker().AddTicker(
+					FTickerDelegate::CreateLambda([WeakBridge, bTargetState](float)
+					{
+						if (UAcBridgeSubsystem* LiveBridge = WeakBridge.Get())
+						{
+							LiveBridge->SetWorldPresentationHibernated(bTargetState);
+						}
+						return false;
+					}),
+					DelaySeconds);
+				Output.Logf(TEXT("AC_STATUS_ONLY scheduled hibernated=%d delay_s=%.1f"), bTargetState ? 1 : 0, DelaySeconds);
+				return;
+			}
+			Bridge->SetWorldPresentationHibernated(*RequestedState);
 		}
 	}
 	const FAcVideoMemoryReading Vram = AcVideoMemory::Read();
@@ -64,7 +91,7 @@ static void RunStatusOnlyHibernateCommand(const TArray<FString>& Arguments, UWor
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GStatusOnlyHibernateCommand(
 	TEXT("ac.StatusOnly.Hibernate"),
-	TEXT("Hibernate or restore 3D world presentation while keeping sim, network, UI and Decal alive: ac.StatusOnly.Hibernate [0|1|status]."),
+	TEXT("Hibernate or restore 3D world presentation while keeping sim, network, UI and Decal alive: ac.StatusOnly.Hibernate [0|1|status] [delay_seconds]."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateStatic(&RunStatusOnlyHibernateCommand));
 
 void UAcBridgeSubsystem::SetWorldPresentationHibernated(bool bHibernated)

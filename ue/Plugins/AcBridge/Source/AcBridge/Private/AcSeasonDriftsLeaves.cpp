@@ -7,6 +7,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
+#include "Math/RandomStream.h"
 #include "Util/AcSeasonVegetation.h"
 
 // The 20 m source window is narrower than a 24 m cell. Even at a
@@ -80,6 +81,42 @@ void UAcWorldStreamer::VisitAutumnCrowns(uint32 Word, const FBox& Search,
 	}
 }
 
+// Compare heights at the root in absolute AC space. Neighbouring cells
+// must agree on the fall line even when they have different diagonals.
+static FVector2f LeafDownhill(const UAcWorldStreamer& Streamer, FVector2f Root)
+{
+	float West = 0.0f;
+	float East = 0.0f;
+	float South = 0.0f;
+	float North = 0.0f;
+	if (Streamer.GetTerrainHeightAtAcCm(Root.X - 100.0f, Root.Y, West) &&
+		Streamer.GetTerrainHeightAtAcCm(Root.X + 100.0f, Root.Y, East) &&
+		Streamer.GetTerrainHeightAtAcCm(Root.X, Root.Y - 100.0f, South) &&
+		Streamer.GetTerrainHeightAtAcCm(Root.X, Root.Y + 100.0f, North))
+	{
+		return FVector2f(West - East, South - North) / 200.0f;
+	}
+	return FVector2f::ZeroVector;
+}
+
+// Match PerInstanceRandom in the crown material. VisitAutumnCrowns visits
+// one component at a time, but the overlap indices can arrive in any order.
+static void GatherCrownVariation(const UInstancedStaticMeshComponent& Trees, TArray<float>& OutVariation)
+{
+	FRandomStream Random(Trees.InstancingRandomSeed);
+	int32 NextSeed = 0;
+	OutVariation.Reset(Trees.GetInstanceCount());
+	for (int32 Index = 0; Index < Trees.GetInstanceCount(); ++Index)
+	{
+		if (Trees.AdditionalRandomSeeds.IsValidIndex(NextSeed) &&
+			Trees.AdditionalRandomSeeds[NextSeed].StartInstanceIndex == Index)
+		{
+			Random.Initialize(Trees.AdditionalRandomSeeds[NextSeed++].RandomSeed);
+		}
+		OutVariation.Add(Random.GetFraction());
+	}
+}
+
 void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word,
 	const FVector& Origin, const FAcDriftGround& Ground)
 {
@@ -91,12 +128,44 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 	// Include roots across the cell and block borders. The eligibility flag
 	// belongs to the actual outdoor tree, including standalone orchard trees.
 	const FBox Search(Origin + FVector(-2000, -Size - 2000, -100000), Origin + FVector(Size + 2000, 2000, 100000));
-	auto Add = [&](const UStaticMeshComponent& Mesh, const FTransform& Transform, int32)
+	const UStaticMeshComponent* VariationSource = nullptr;
+	TArray<float> Variation;
+	auto Add = [&](const UStaticMeshComponent& Mesh, const FTransform& Transform, int32 Instance)
 	{
+		const UStaticMesh& Tree = *Mesh.GetStaticMesh();
+		const FCrownSeason Season = FCrownSeason::ForTree(Tree.GetFName());
+		float InstanceVariation = 0.0f;
+		if (Instance != INDEX_NONE && Season.UsesInstanceVariation())
+		{
+			if (VariationSource != &Mesh)
+			{
+				GatherCrownVariation(*CastChecked<UInstancedStaticMeshComponent>(&Mesh), Variation);
+				VariationSource = &Mesh;
+			}
+			InstanceVariation = Variation[Instance];
+		}
 		const FVector Local = Transform.GetTranslation() - Origin;
-		const FVector Extent = Mesh.GetStaticMesh()->GetBoundingBox().GetExtent() * Transform.GetScale3D().GetAbs();
-		const float Radius = FMath::Clamp(static_cast<float>((Extent.X + Extent.Y) * 0.5), 100.0f, 360.0f);
-		Patch.Trees.Add({FVector2f(Local.X, -Local.Y), Radius});
+		const FVector2f Root(Local.X, -Local.Y);
+		const FVector2f Absolute = Patch.Origin + Root;
+		const float Supply = Season.LeafSupply(Absolute, static_cast<float>(Local.Z), InstanceVariation);
+		if (Supply <= 0.0f)
+		{
+			return;
+		}
+		// As for falling leaves, strip the wind clearance before sizing the crown.
+		FBox Bounds = Tree.GetBoundingBox();
+		Bounds.Min += Tree.GetNegativeBoundsExtension();
+		Bounds.Max -= Tree.GetPositiveBoundsExtension();
+		const FVector Extent = Bounds.GetExtent() * Transform.GetScale3D().GetAbs();
+		const float Radius = FMath::Clamp(static_cast<float>((Extent.X + Extent.Y) * 0.5), 90.0f, 410.0f);
+		FCrown& Crown = Patch.Trees.AddDefaulted_GetRef();
+		Crown.Root = Root;
+		Crown.Radius = Radius;
+		Crown.Supply = Supply;
+		if (Crown.CanReachCell())
+		{
+			Crown.Downhill = LeafDownhill(Streamer, Absolute);
+		}
 	};
 	const int32 X = Key.X % 8;
 	const int32 Y = Key.Y % 8;

@@ -40,7 +40,6 @@ static constexpr uint32 TintableDisk = 0x06004D45;
 static constexpr uint32 IdleSpot = 0x06005DA5;
 static constexpr uint32 IdleDisk = 0x06005DA6;
 static constexpr uint32 UiStringTable = 0x23000001;
-static constexpr uint32 CharacterGenerationStringTable = 0x23000002;
 static constexpr float RotationDegreesPerSecond = 120.0f;
 static constexpr EAcPreWorldCreationField Features[] = {
 	EAcPreWorldCreationField::HairStyle, EAcPreWorldCreationField::Eyes, EAcPreWorldCreationField::Nose,
@@ -179,6 +178,7 @@ void UAcRetailBarberSurface::RefreshControls(const IAcOriginalViewUiAppearance& 
 		Window->SetChildGhosted(FirstFeatureRow + 1, NextArrow, bCompact);
 		if (bCompact)
 		{
+			static constexpr uint32 CharacterGenerationStringTable = 0x23000002;
 			Window->SetTableText(FirstFeatureRow, CharacterGenerationStringTable, bTumerok ? 0x0830BE4E : 0x04B1531E);
 			Window->SetTableText(FirstFeatureRow + 1, CharacterGenerationStringTable, bTumerok ? 0x0930958E : 0x05B176DE);
 			Window->SetTableText(FirstFeatureRow + 4, CharacterGenerationStringTable, bTumerok ? 0x0C373BAE : 0x00B61C9E);

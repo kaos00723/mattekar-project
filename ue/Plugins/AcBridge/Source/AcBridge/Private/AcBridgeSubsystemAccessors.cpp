@@ -108,14 +108,19 @@ void UAcBridgeSubsystem::SetCombatAttackHeld(int32 Height, bool bHeld)
 	}
 }
 
-bool UAcBridgeSubsystem::RequestChatCommand(const FString& Command)
+bool UAcBridgeSubsystem::RequestChatCommand(const FString& Command, uint32 RecipientId)
 {
-	return Input != nullptr && Input->RequestChatCommand(Command);
+	return Input != nullptr && Input->RequestChatCommand(Command, RecipientId);
 }
 
 bool UAcBridgeSubsystem::RequestChatLinkClick(uint32 Id, const FString& Text)
 {
 	return Input != nullptr && Input->RequestChatLinkClick(Id, Text);
+}
+
+bool UAcBridgeSubsystem::RequestChatCoordinateClick(double NorthSouth, double EastWest)
+{
+	return Input != nullptr && Input->RequestChatCoordinateClick(NorthSouth, EastWest);
 }
 
 void UAcBridgeSubsystem::SendObjectCommand(uint32 Verb, uint32 ObjectId)

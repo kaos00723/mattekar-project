@@ -10,12 +10,12 @@
 bool UAcWorldStreamer::BuildPaddedWaterOwnershipPlanesForTesting(
 	const FAcWaterTerrainOwnershipBindingV1& Binding, const FAcWaterArtifactGroup& Artifacts,
 	TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary,
-	TArray<uint8>& OutShoreBand, FString& OutError)
+	TArray<uint8>& OutShoreBand, FString& OutError, TArray<uint8>* OutTypeWeight)
 {
-	TArray<uint8> TypeWeight;
+	TArray<uint8> ScratchTypeWeight;
 	return BuildPaddedWaterOwnershipPlanes(
-		Binding, Artifacts, OutCoverageValidity, OutRouteBoundary, OutShoreBand, TypeWeight,
-		OutError);
+		Binding, Artifacts, OutCoverageValidity, OutRouteBoundary, OutShoreBand,
+		OutTypeWeight ? *OutTypeWeight : ScratchTypeWeight, OutError);
 }
 
 void UAcWorldStreamer::SetTerrainWorldForWaterTesting(int32 VertexDim, float CellSizeM,

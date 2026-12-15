@@ -24,6 +24,8 @@ struct FAcRynthLinkHello
 	TArray<FString> Capabilities;
 	// The optional plugins to run (RynthLink 0.5); empty leaves "plugins" out, for only the ones Rynth always runs.
 	TArray<FString> Plugins;
+	// Distance unit preference ("metric"); empty leaves "units" out.
+	FString Units = TEXT("metric");
 };
 
 // A chat line Rynth asked the client to show (PRINT).
@@ -99,6 +101,7 @@ public:
 	// A message the session sent the server: kept in the history only (its rules read EnterWorld and the like).
 	void RecordSent(uint16 Queue, const uint8* Bytes, size_t Size);
 	void SendPose(const AcCore::FObjectPosition& Position, bool bOnGround);
+	// SERVER_TIME, once Rynth accepted the hello.
 	void SendServerTime(double Seconds);
 	// A typed line whose first word is one of GetCommandPrefixes(): it goes to Rynth and never to the server.
 	void SendCommand(const FString& Line);
@@ -110,6 +113,8 @@ public:
 	void SendUiInput(const std::vector<uint8_t>& Events);
 	// CAMERA (the shapes in the world), once Rynth accepted the hello.
 	void SendCamera(const FAcNativeRynthCamera& Camera);
+	// COORDINATE_CLICK: a clicked chat coordinate (NS then EW, S and W negative), once Rynth accepted the hello.
+	void SendCoordinateClick(double NorthSouth, double EastWest);
 	// ACTION_RESULT for a SEND_ACTION_TRACKED: what became of the action on this side.
 	void SendActionResult(uint32 Id, AcCore::RynthLink::EActionStatus Status, uint32 Code);
 

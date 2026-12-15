@@ -197,13 +197,22 @@ void UAcChatWidget::BuildChatTree()
 	}
 
 	UAcUiTextField* Entry = WidgetTree->ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("ChatEntry"));
-	Entry->SetPlaceholder(LOCTEXT("EntryPlaceholder", "Press Enter to chat"));
+	Entry->SetPlaceholder(LOCTEXT("EntryPlaceholder", "Enter to chat"));
 	ChatEntry = Entry;
-	if (UVerticalBoxSlot* EntrySlot = BodyStack->AddChildToVerticalBox(Entry))
+	if (IsPrimaryWindow())
 	{
-		EntrySlot->SetHorizontalAlignment(HAlign_Fill);
-		EntrySlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
+		ChatEntryRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ChatEntryRow"));
+		ChatEntryRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		BuildTalkFocusControls(*ChatEntryRow);
+		// Original View moves the field to retail's surface and returns it to this holder.
+		USizeBox* EntryHolder = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChatEntryHolder"));
+		EntryHolder->SetContent(Entry);
+		ChatEntryRow->AddChildToHorizontalBox(EntryHolder)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
+	UWidget* EntryContent = ChatEntryRow ? static_cast<UWidget*>(ChatEntryRow.Get()) : Entry;
+	UVerticalBoxSlot* EntrySlot = BodyStack->AddChildToVerticalBox(EntryContent);
+	EntrySlot->SetHorizontalAlignment(HAlign_Fill);
+	EntrySlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
 	ApplyPanelInset();
 	BuildChatMenus(*Canvas);
 }
@@ -348,6 +357,10 @@ void UAcChatWidget::BuildChatMenus(UCanvasPanel& Canvas)
 			MenuSlot->SetAutoSize(false);
 			MenuSlot->SetSize(FVector2D::ZeroVector);
 		}
+	}
+	if (TalkFocusMenu)
+	{
+		Canvas.AddChildToCanvas(TalkFocusMenu)->SetSize(FVector2D::ZeroVector);
 	}
 }
 
@@ -922,6 +935,10 @@ void UAcChatWidget::CloseMenus()
 		}
 	}
 	MenuTabId.Reset();
+	if (TalkFocusMenu)
+	{
+		TalkFocusMenu->Close();
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

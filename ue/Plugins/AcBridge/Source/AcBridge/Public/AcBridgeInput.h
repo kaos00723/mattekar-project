@@ -181,9 +181,11 @@ public:
 	bool RequestAttackPower(float Power);
 	/** Set/clear the held retail attack-height button intent (height 1/2/3); the attack keys hold it too. */
 	void SetCombatAttackHeld(int32 Height, bool bHeld);
-	bool RequestChatCommand(const FString& Command);
+	bool RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	/** A click on a chat link (<Tell:IIDString:id:text>) for the Decal plugins; native sessions only. */
 	bool RequestChatLinkClick(uint32 Id, const FString& Text);
+	/** A click on a chat coordinate (NS then EW, S and W negative) for RynthLink plugins; native sessions only. */
+	bool RequestChatCoordinateClick(double NorthSouth, double EastWest);
 
 	/**
 	 * Return the character to the pre-world character-select screen (Shift+Esc, v54).
@@ -223,6 +225,8 @@ public:
 	bool IsMouseOverGameViewport() const;
 	/** #6683: this press belongs to a Decal window, so world input leaves it alone (as over a native HUD). */
 	bool IsPressOverDecalWindow(const struct FPointerEvent& Event) const;
+	/** #8491: this press belongs to a RynthLink plugin window under the current viewport order. */
+	bool IsPressOverRynthWindow(const struct FPointerEvent& Event) const;
 	/** LMB selects on release unless the gesture crosses the camera-orbit threshold. */
 	void NotifyViewportPointerDown(const struct FPointerEvent& Event);
 	bool NotifyViewportPointerMove(const struct FPointerEvent& Event);
@@ -431,6 +435,7 @@ private:
 	void ReconcilePhysicalReleaseGate();
 	/** What holds gameplay input back right now (the flags and the keys awaiting release), for the log. */
 	FString DescribeGameplayInputSuppression() const;
+	FString DescribeViewportPointerBlocker(const struct FPointerEvent& Event) const;
 	void ReconcileActivePhysicalState();
 	bool IsRuntimeBindingSuppressed(int32 BindingIndex) const;
 	void RecordSuppressedRuntimeControl(int32 BindingIndex);

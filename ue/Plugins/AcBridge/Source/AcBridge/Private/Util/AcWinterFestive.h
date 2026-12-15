@@ -50,7 +50,7 @@ namespace AcWinterFestive
 
 	struct FPlacement
 	{
-		/** Only hosted dressing can opt into Spring or Autumn. Untagged rows keep their Winter behaviour. */
+		/** Only unlit hosted dressing can opt out of Winter. Untagged rows keep their Winter behaviour. */
 		EAcSeason Season = EAcSeason::Winter;
 		/** The landblock word (0xXXYY) the spot is in; the prop stands while that landblock's scene is built. */
 		uint32 Landblock = 0;
@@ -65,10 +65,15 @@ namespace AcWinterFestive
 		/** Hosted (#7982): Position is the mount point in the host's frame (AC metres, Z always given) and
 		 *  HeadingDegrees turns the piece from the host's own heading. */
 		bool bHosted = false;
+		/** Defer other pieces (including lantern lights) until the building loses its Default dressing. */
+		bool bSharesDefaultHost = false;
+		/** Unlit fittings with a masked finish dissolve via primitive data slot 0. */
+		bool bDissolve = false;
 		FHost Host;
 		/** The piece as remastered mesh assets (object paths), drawn together in the piece's frame. A hosted
-		 *  piece is always meshes, lit by its host's own light when the host carries one, else by Light, never by
-		 *  a retail light of its own; a free-standing one is ModelId's remastered prop. */
+		 *  piece is always meshes, lit by its host's own light when the host carries one, else by Light (or by a
+		 *  derived warm lantern light for a Winter _Glow mesh), never by a retail light of its own; a
+		 *  free-standing one is ModelId's remastered prop. */
 		TArray<FString> Meshes;
 		FLight Light;
 	};
@@ -76,6 +81,18 @@ namespace AcWinterFestive
 	/** The mesh visibility threshold of a fading piece: its light follows the eased Winter weight, and the piece
 	 *  itself stands from the middle of the ease, since the remastered props are opaque. */
 	inline constexpr float PieceShowWeight = 0.5f;
+
+	/** Default small warm light for Winter hosted lanterns carrying a _Glow mesh without an explicit light (#8449). */
+	inline const FLinearColor DefaultLanternColor{1.0f, 0.445f, 0.15f, 1.0f};
+	inline constexpr float DefaultLanternIntensityCd = 100.0f;
+	inline constexpr float DefaultLanternRadiusM = 2.25f;
+	inline constexpr float DefaultLanternSourceRadiusCm = 6.0f;
+	/** Distance culling for hosted festive lantern lights (shadowless, small radius, fade 35..45 m). */
+	inline constexpr float LanternLightMaxDrawDistanceCm = 4500.0f;
+	inline constexpr float LanternLightFadeRangeCm = 1000.0f;
+
+	/** True when a static mesh asset name identifies a festive piece's luminous companion mesh. */
+	inline bool IsGlowMeshName(const FString& Name) { return Name.EndsWith(TEXT("_Glow")); }
 
 	/** The candidate a hosted row binds to: the nearest to Host.At within Host.WithinM (both landblock-local AC
 	 *  metres), else INDEX_NONE. */

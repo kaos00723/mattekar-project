@@ -130,6 +130,7 @@ void UAcChatWidget::ShowRetailWindow()
 	RebuildRetailLog(*RetailWindow, INDEX_NONE);
 	RetailWindow->SetState(AcChatRetail::NewTextIndicator, AcChatRetail::NewTextHidden);
 	RetailWindow->SetState(AcChatRetail::MaximizeButton, AcChatRetail::Restored);
+	RefreshRetailTalkFocus();
 	RetailSurface->Present();
 	if (bHosted)
 	{
@@ -173,7 +174,6 @@ void UAcChatWidget::HideRetailWindow()
 	HideRetailFloatingWindows();
 	CloseRetailTalkFocus();
 	RetailTalkPopup.Reset();
-	RetailTalkChoice = INDEX_NONE;
 	if (RetailHostedOn && RetailSurface)
 	{
 		RetailHostedOn->ReleaseWindow(*RetailSurface);
@@ -193,7 +193,11 @@ void UAcChatWidget::HideRetailWindow()
 	{
 		ChatEntry->SetRenderOpacity(1.0f);
 		// Back in its place under the log, as the native tree builds it.
-		if (UVerticalBox* Home = Cast<UVerticalBox>(EntryHome))
+		if (USizeBox* Holder = Cast<USizeBox>(EntryHome))
+		{
+			Holder->SetContent(ChatEntry);
+		}
+		else if (UVerticalBox* Home = Cast<UVerticalBox>(EntryHome))
 		{
 			if (UVerticalBoxSlot* EntrySlot = Cast<UVerticalBoxSlot>(Home->InsertChildAt(
 				FMath::Max(EntryHomeIndex, 0), ChatEntry)))
@@ -303,11 +307,18 @@ void AcChatRetail::AppendLine(IAcOriginalViewRetailWindow& Window, const FAcChat
 			Runs.Add({Shown.Mid(NameStart + NameLength), Color, false});
 		}
 	}
-	else if (!bOwnSentence && !Line.Links.IsEmpty())
+	else if (!bOwnSentence && Line.Links.ContainsByPredicate([](const FAcChatLink& Link)
+		{
+			return Link.Kind == EAcChatLinkKind::Plugin;
+		}))
 	{
 		int32 Cursor = 0;
 		for (const FAcChatLink& Link : Line.Links)
 		{
+			if (Link.Kind != EAcChatLinkKind::Plugin)
+			{
+				continue;
+			}
 			const int32 Start = FMath::Clamp(Link.Start - First, Cursor, Shown.Len());
 			const int32 End = FMath::Clamp(Link.Start + Link.Length - First, Start, Shown.Len());
 			if (Start == End)

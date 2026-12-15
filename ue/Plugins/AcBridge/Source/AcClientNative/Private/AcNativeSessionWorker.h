@@ -213,9 +213,11 @@ public:
 		SeparationTolerance.store(Tuning.Tolerance);
 	}
 	void SetArrivalSlideScale(float Scale) { ArrivalSlideScale.store(Scale); }
-	EAcNativeGameplayResult RequestChatCommand(const FString& Command);
+	void SetEarlyAutoTarget(bool bEnabled) { bEarlyAutoTarget.store(bEnabled); }
+	EAcNativeGameplayResult RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	bool CanSendRoomChat(EAcNativeChatRoom Room) const;
 	bool RequestChatLinkClick(uint32 Id, const FString& Text);
+	bool RequestChatCoordinateClick(double NorthSouth, double EastWest);
 	FAcNativeGameplayStatus GetGameplayStatus() const;
 	void SetMovementInput(const FAcNativeMovementInput& Input);
 	EAcNativeGameplayResult RequestMovementAction(EAcNativeMovementAction Action);
@@ -349,7 +351,7 @@ private:
 	void PumpDecalPreWorld();
 	AcDecal::EResult EnterDecalCharacter(const AcDecal::FRequest& Request);
 	// Typed lines go to the Decal plugins first; an uneaten line then takes the normal path.
-	EAcNativeGameplayResult SubmitChatCommand(const FString& Command);
+	EAcNativeGameplayResult SubmitChatCommand(const FString& Command, uint32 RecipientId = 0);
 	// #8433: a tell naming the selected non-player object goes to its IID (UpdateMutex).
 	void ResolveSelectedTellLocked(FAcNativeChatCommand& InOutCommand) const;
 	bool IsRangedSpeechHeardLocked(const FAcNativeGameplayText& Text) const;
@@ -512,6 +514,7 @@ private:
 	void LoseSelectionLocked();
 	void PumpSelectionRangeLocked(double Now, bool bInPortal);
 	void ObserveCombatAutoTargetLocked(const AcCore::FInboundMessage& Message, double Now);
+	void ConfirmCombatTargetDeathLocked(uint32 ObjectId, const TCHAR* Source);
 	void PumpCombatAutoTargetLocked(double Now, bool bInPortal);
 	void TrackStackSelectionLocked(uint32 SourceId, double ResponseDeadline);
 	bool ObserveStackSelectionLocked(const AcCore::FInboundMessage& Message, double Now);
@@ -519,7 +522,7 @@ private:
 	void ObserveSplitPlacementLocked(const AcCore::FInboundMessage& Message, double Now);
 	void ObserveInventorySelectionLocked(const AcCore::FInboundMessage& Message, uint32 OwnedSelection,
 		uint32 OwnedPreviousSelection, double Now);
-	void ApplySelectionKey(uint32 RetailAction);
+	void ApplySelectionKey(uint32 RetailAction, double Now);
 	void ObserveSelectionQueriesLocked(const AcCore::FInboundMessage& Message);
 	void PumpRequests(double Now);
 	void PumpCharacterEntry(double Now);
@@ -614,6 +617,12 @@ private:
 	TUniquePtr<FAcNativeRynthLink> RynthLink;
 	std::vector<std::string> RynthCommandPrefixes; // UpdateMutex, empty while Rynth is not ready
 	TArray<FString> QueuedRynthCommands; // UpdateMutex
+	struct FRynthCoordinateClick
+	{
+		double NorthSouth = 0.0;
+		double EastWest = 0.0;
+	};
+	TArray<FRynthCoordinateClick> QueuedRynthCoordinateClicks; // UpdateMutex
 	bool bRynthWasConnected = false;
 	bool bRynthInvalidActionLogged = false;
 	// Set while RunRynthActions runs one action, whose game actions go out synchronously: whether it sent one and, for
@@ -682,11 +691,12 @@ private:
 	{
 		uint32 Sequence = 0;
 		FString Line;
+		uint32 RecipientId = 0;
 		double Deadline = 0.0;
 		EChatOfferState State = EChatOfferState::Open;
 		bool bAcknowledged = false; // the sidecar has it and its plugins are running
 	};
-	TArray<FString> QueuedChatOffers; // UpdateMutex
+	TArray<FChatOffer> QueuedChatOffers; // UpdateMutex
 	TArray<FChatOffer> PendingChatOffers; // transport thread, in typed order
 	struct FServerChatOffer
 	{
@@ -921,6 +931,9 @@ private:
 	AcCore::ECombatMode AutoTargetMode = AcCore::ECombatMode::Unknown; // UpdateMutex
 	TOptional<double> LastDefendedAttackTime; // UpdateMutex
 	bool bCombatAutoTargetPending = false; // UpdateMutex
+	std::atomic<bool> bEarlyAutoTarget{false};
+	bool bEarlyAutoTargetPending = false; // UpdateMutex
+	TSet<uint32> ConfirmedCombatDeaths; // UpdateMutex, for the current object instances
 	struct FStackSelection
 	{
 		uint32 SourceId = 0;

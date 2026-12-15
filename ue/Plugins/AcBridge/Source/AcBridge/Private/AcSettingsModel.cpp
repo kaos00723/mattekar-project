@@ -20,6 +20,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.BrightnessEV = Settings.GetBrightnessEV();
 	Values.NightMode = Settings.GetNightMode();
 	Values.DungeonMode = Settings.GetDungeonMode();
+	Values.UnfocusedMode = Settings.GetUnfocusedMode();
 	Values.BiomeDressingQuality = Settings.GetBiomeDressingQuality();
 	Values.WaterQuality = Settings.GetWaterQuality();
 	Values.CharacterDetail = Settings.GetCharacterDetail();
@@ -61,6 +62,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.bHighContrastUi = Settings.GetHighContrastUi();
 	Values.bHighlightUnclimbableSlopes = Settings.GetHighlightUnclimbableSlopes();
 	Values.bHighlightImpassableWater = Settings.GetHighlightImpassableWater();
+	Values.TerrainHighlightDistance = Settings.GetTerrainHighlightDistance();
 	Values.UiStyle = Settings.GetUiStyle();
 	Values.MattekarEffectsVolume = Settings.GetMattekarEffectsVolume();
 	Values.WorldVolume = Settings.GetWorldVolume();
@@ -95,6 +97,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetBrightnessEV(BrightnessEV);
 	Settings.SetNightMode(NightMode);
 	Settings.SetDungeonMode(DungeonMode);
+	Settings.SetUnfocusedMode(UnfocusedMode);
 	Settings.SetBiomeDressingQuality(BiomeDressingQuality);
 	Settings.SetWaterQuality(WaterQuality);
 	Settings.SetCharacterDetail(CharacterDetail);
@@ -136,6 +139,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetHighContrastUi(bHighContrastUi);
 	Settings.SetHighlightUnclimbableSlopes(bHighlightUnclimbableSlopes);
 	Settings.SetHighlightImpassableWater(bHighlightImpassableWater);
+	Settings.SetTerrainHighlightDistance(TerrainHighlightDistance);
 	Settings.SetUiStyle(UiStyle);
 	Settings.SetMattekarEffectsVolume(MattekarEffectsVolume);
 	Settings.SetWorldVolume(WorldVolume);
@@ -228,6 +232,10 @@ void FMattekarLocalSettingsValues::Validate()
 	{
 		DungeonMode = EAcDungeonMode::Moody;
 	}
+	if (!StaticEnum<EAcUnfocusedMode>()->IsValidEnumValue(static_cast<int64>(UnfocusedMode)))
+	{
+		UnfocusedMode = EAcUnfocusedMode::Full;
+	}
 	if (UiStyle != EAcUiStyle::Classic)
 	{
 		UiStyle = EAcUiStyle::Mattekar;
@@ -264,6 +272,10 @@ void FMattekarLocalSettingsValues::Validate()
 	LowHealthWarningThreshold = FMath::IsFinite(LowHealthWarningThreshold)
 		? FMath::Clamp(LowHealthWarningThreshold, MinLowHealthWarningThreshold, MaxLowHealthWarningThreshold)
 		: DefaultLowHealthWarningThreshold;
+	TerrainHighlightDistance = FMath::IsFinite(TerrainHighlightDistance)
+		? FMath::Clamp(TerrainHighlightDistance, UMattekarPlayerSettings::MinTerrainHighlightDistance,
+			UMattekarPlayerSettings::MaxTerrainHighlightDistance)
+		: UMattekarPlayerSettings::DefaultTerrainHighlightDistance;
 	const int32 CursorBuckets[] = {100, 125, 150, 200};
 	int32 NearestCursorSize = CursorBuckets[0];
 	for (int32 Bucket : CursorBuckets)
@@ -310,6 +322,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		FMath::IsNearlyEqual(BrightnessEV, Other.BrightnessEV) &&
 		NightMode == Other.NightMode &&
 		DungeonMode == Other.DungeonMode &&
+		UnfocusedMode == Other.UnfocusedMode &&
 		BiomeDressingQuality == Other.BiomeDressingQuality &&
 		WaterQuality == Other.WaterQuality &&
 		CharacterDetail == Other.CharacterDetail &&
@@ -351,6 +364,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		bHighContrastUi == Other.bHighContrastUi &&
 		bHighlightUnclimbableSlopes == Other.bHighlightUnclimbableSlopes &&
 		bHighlightImpassableWater == Other.bHighlightImpassableWater &&
+		FMath::IsNearlyEqual(TerrainHighlightDistance, Other.TerrainHighlightDistance) &&
 		UiStyle == Other.UiStyle &&
 		FMath::IsNearlyEqual(MattekarEffectsVolume, Other.MattekarEffectsVolume) &&
 		FMath::IsNearlyEqual(WorldVolume, Other.WorldVolume) &&

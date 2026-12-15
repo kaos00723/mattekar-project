@@ -287,6 +287,8 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	AutoTargetMode = AcCore::ECombatMode::Unknown;
 	LastDefendedAttackTime.Reset();
 	bCombatAutoTargetPending = false;
+	bEarlyAutoTargetPending = false;
+	ConfirmedCombatDeaths.Reset();
 	StackSelection = {};
 	UnresolvedGroundSplit = {};
 	PendingSplitPlacement = {};
@@ -311,6 +313,7 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	QueuedChatOffers.Reset();
 	PendingChatOffers.Reset();
 	QueuedChatLinkClicks.Reset();
+	QueuedRynthCoordinateClicks.Reset();
 	ChatRooms = {};
 	PendingChatReceipts.Reset();
 	LastNamedTellRecipient.Reset();

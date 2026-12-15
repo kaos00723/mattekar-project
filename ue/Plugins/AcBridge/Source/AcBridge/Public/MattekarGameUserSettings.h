@@ -30,15 +30,18 @@ namespace MattekarFrameRate
 {
 	inline constexpr float Min = 10.0f;
 	inline constexpr float Max = 240.0f;
+	/** Default unfocused FPS cap for EAcUnfocusedMode::Reduced (keeps 3D rendering alive at low GPU load). */
+	inline constexpr float ReducedUnfocusedLimit = 15.0f;
 
 	ACBRIDGE_API bool IsValid(float Limit);
 
 	/** Resolve a raw limit into the player-facing whole values; anything not finite and positive is no limit. */
 	ACBRIDGE_API float Normalize(float Limit);
 
-	/** An unset refresh rate means no pre-world screen. Zero means its refresh rate is unknown. */
+	/** An unset refresh rate means no pre-world screen. Zero means its refresh rate is unknown.
+	 *  An optional UnfocusedOverrideLimit caps the effective rate further (Reduced / Status-only hibernation). */
 	ACBRIDGE_API float ResolveEffective(float Limit, float BackgroundLimit, bool bHasFocus,
-		TOptional<float> PreWorldRefreshRate = {});
+		TOptional<float> PreWorldRefreshRate = {}, TOptional<float> UnfocusedOverrideLimit = {});
 }
 
 /** Engine-owned video/scalability settings and the sole display recovery record. */
@@ -81,7 +84,8 @@ public:
 	 * Republish the frame rate limit when the active caps change. Poll focus because
 	 * an activation event does not always arrive (#3381).
 	 */
-	void UpdateRuntimeFrameRateLimit(bool bHasFocus, TOptional<float> PreWorldRefreshRate);
+	void UpdateRuntimeFrameRateLimit(bool bHasFocus, TOptional<float> PreWorldRefreshRate,
+		TOptional<float> UnfocusedOverrideLimit = {});
 	/**
 	 * Publish the player's limit for the owner's teardown: t.MaxFPS outlives a play session,
 	 * and an apply may have published a background limit since the last poll.
@@ -101,6 +105,7 @@ private:
 
 	bool bBackgroundFrameRateLimitActive = false;
 	TOptional<float> PreWorldRefreshRate;
+	TOptional<float> UnfocusedOverrideLimit;
 	bool bDisplayPreviewPending = false;
 	bool bRecoveredSafeMode = false;
 	bool bValidationRepairsPending = false;

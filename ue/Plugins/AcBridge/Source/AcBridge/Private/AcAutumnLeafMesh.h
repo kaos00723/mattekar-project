@@ -13,10 +13,24 @@ namespace AcAutumnLeafMesh
 {
 	inline const FName ComponentTag(TEXT("MattekarAutumnLeaves"));
 
+	struct FCrownSeason
+	{
+		float Timing = 0.0f;
+		float Copper = 0.52f;
+
+		static FCrownSeason ForTree(FName Asset);
+		bool UsesInstanceVariation() const;
+		float LeafSupply(FVector2f Absolute, float HeightCm, float Variation) const;
+	};
+
 	struct FCrown
 	{
 		FVector2f Root{ForceInit};
 		float Radius = 0.0f;
+		FVector2f Downhill{ForceInit};
+		float Supply = 1.0f;
+
+		bool CanReachCell() const;
 	};
 
 	struct FSample

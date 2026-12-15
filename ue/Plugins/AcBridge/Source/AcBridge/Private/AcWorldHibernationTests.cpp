@@ -44,25 +44,40 @@ bool FAcWorldHibernateRendererOrderTest::RunTest(const FString&)
 
 	IConsoleVariable* PoolVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize"));
 	IConsoleVariable* VsmVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable"));
+	IConsoleVariable* DefragVar = IConsoleManager::Get().FindConsoleVariable(TEXT("RHIPoolAllocator.DefragMaxPoolsToClear"));
+	IConsoleVariable* EvictBgVar = IConsoleManager::Get().FindConsoleVariable(TEXT("D3D12.EvictAllResidentResourcesInBackground"));
+	IConsoleVariable* ResidencyBudgetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("D3D12.ResidencyDebugBudgetMB"));
 	const int32 InitialPool = PoolVar ? PoolVar->GetInt() : -1;
 	const int32 InitialVsm = VsmVar ? VsmVar->GetInt() : -1;
+	const int32 InitialDefrag = DefragVar ? DefragVar->GetInt() : -1;
+	const int32 InitialEvictBg = EvictBgVar ? EvictBgVar->GetInt() : -1;
+	const int32 InitialResidencyBudget = ResidencyBudgetVar ? ResidencyBudgetVar->GetInt() : -1;
 
 	FAcWorldHibernateRenderer Renderer;
 	TestEqual(TEXT("starts Active"), static_cast<uint8>(Renderer.GetPhase()),
 		static_cast<uint8>(EAcWorldHibernateRendererPhase::Active));
 	TestFalse(TEXT("world rendering enabled initially"), GameViewport->bDisableWorldRendering);
 
-	Renderer.BeginHibernate(Viewport.World, /*FlushFrames=*/2);
+	Renderer.BeginHibernate(Viewport.World, /*FlushFrames=*/2, /*DrainFrames=*/2);
 	TestEqual(TEXT("Frame N enters FlushingRenderer"), static_cast<uint8>(Renderer.GetPhase()),
 		static_cast<uint8>(EAcWorldHibernateRendererPhase::FlushingRenderer));
 	TestFalse(TEXT("bDisableWorldRendering stays false during Frame N flush"), GameViewport->bDisableWorldRendering);
 	if (PoolVar)
 	{
-		TestEqual(TEXT("r.Streaming.PoolSize reduced to 1 on enter"), PoolVar->GetInt(), 1);
+		TestEqual(TEXT("r.Streaming.PoolSize reduced to 16 on enter"), PoolVar->GetInt(), 16);
 	}
 	if (VsmVar)
 	{
 		TestEqual(TEXT("r.Shadow.Virtual.Enable disabled on enter"), VsmVar->GetInt(), 0);
+	}
+	if (DefragVar)
+	{
+		TestEqual(TEXT("RHIPoolAllocator.DefragMaxPoolsToClear uncapped on enter"), DefragVar->GetInt(), -1);
+	}
+	if (EvictBgVar)
+	{
+		TestEqual(TEXT("D3D12.EvictAllResidentResourcesInBackground unchanged during FlushingRenderer"),
+			EvictBgVar->GetInt(), InitialEvictBg);
 	}
 
 	// Frame N+1: still settling before disabling world rendering.
@@ -71,11 +86,32 @@ bool FAcWorldHibernateRendererOrderTest::RunTest(const FString&)
 		static_cast<uint8>(EAcWorldHibernateRendererPhase::FlushingRenderer));
 	TestFalse(TEXT("bDisableWorldRendering stays false on Frame N+1"), GameViewport->bDisableWorldRendering);
 
-	// Frame N+2: settles into Hibernated and disables world rendering.
+	// Frame N+2: disables world rendering and enters DrainingPools before the low FPS cap engages.
 	Renderer.Tick(Viewport.World);
-	TestEqual(TEXT("Frame N+2 enters Hibernated"), static_cast<uint8>(Renderer.GetPhase()),
+	TestEqual(TEXT("Frame N+2 enters DrainingPools"), static_cast<uint8>(Renderer.GetPhase()),
+		static_cast<uint8>(EAcWorldHibernateRendererPhase::DrainingPools));
+	TestTrue(TEXT("bDisableWorldRendering enabled once DrainingPools starts"), GameViewport->bDisableWorldRendering);
+	if (EvictBgVar)
+	{
+		TestEqual(TEXT("D3D12.EvictAllResidentResourcesInBackground enabled post-disable"),
+			EvictBgVar->GetInt(), 1);
+	}
+	if (ResidencyBudgetVar)
+	{
+		TestEqual(TEXT("D3D12.ResidencyDebugBudgetMB set to 0 post-disable"),
+			ResidencyBudgetVar->GetInt(), 0);
+	}
+
+	// Frame N+3: still draining RHI pools.
+	Renderer.Tick(Viewport.World);
+	TestEqual(TEXT("Frame N+3 remains DrainingPools"), static_cast<uint8>(Renderer.GetPhase()),
+		static_cast<uint8>(EAcWorldHibernateRendererPhase::DrainingPools));
+
+	// Frame N+4: drain complete -> Hibernated.
+	Renderer.Tick(Viewport.World);
+	TestEqual(TEXT("Frame N+4 enters Hibernated"), static_cast<uint8>(Renderer.GetPhase()),
 		static_cast<uint8>(EAcWorldHibernateRendererPhase::Hibernated));
-	TestTrue(TEXT("bDisableWorldRendering enabled after flush frames"), GameViewport->bDisableWorldRendering);
+	TestTrue(TEXT("bDisableWorldRendering stays enabled in Hibernated"), GameViewport->bDisableWorldRendering);
 
 	// Restoring returns to Active, lifts bDisableWorldRendering, and unsets CVar overrides.
 	Renderer.EndHibernate(Viewport.World);
@@ -89,6 +125,20 @@ bool FAcWorldHibernateRendererOrderTest::RunTest(const FString&)
 	if (VsmVar)
 	{
 		TestEqual(TEXT("r.Shadow.Virtual.Enable restored"), VsmVar->GetInt(), InitialVsm);
+	}
+	if (DefragVar)
+	{
+		TestEqual(TEXT("RHIPoolAllocator.DefragMaxPoolsToClear restored"), DefragVar->GetInt(), InitialDefrag);
+	}
+	if (EvictBgVar)
+	{
+		TestEqual(TEXT("D3D12.EvictAllResidentResourcesInBackground restored"),
+			EvictBgVar->GetInt(), InitialEvictBg);
+	}
+	if (ResidencyBudgetVar)
+	{
+		TestEqual(TEXT("D3D12.ResidencyDebugBudgetMB restored"),
+			ResidencyBudgetVar->GetInt(), InitialResidencyBudget);
 	}
 
 	// Idempotent EndHibernate is safe.

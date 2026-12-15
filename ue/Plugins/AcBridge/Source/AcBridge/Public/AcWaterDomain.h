@@ -168,6 +168,8 @@ public:
 	bool TryGetFlatWaterHeight(uint32 Landblock, const FVector2D& AbsoluteUeCm, float& OutHeightCm) const;
 	/** Seasonal leaves and mist share the same sheltered, unprotected parts of the committed sheet. */
 	bool TryGetShelteredWaterHeight(const FVector2D& Point, float& OutHeightCm) const;
+	/** A confirmed bank on the committed coverage mask. An absent or invalid tile is unknown. */
+	bool IsShoreBank(const FVector2D& Point) const;
 	/** Apply the schema-v6 graphics.water_quality value to current and future dedicated MIDs. */
 	void SetWaterQuality(EAcWaterQuality InQuality);
 	/** Issue #1581: the player's wading wake (depth, churn, heading), shaded into the dedicated

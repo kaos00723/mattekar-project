@@ -70,6 +70,15 @@ enum class EAcCharacterDetail : uint8
 	Ultra
 };
 
+/** #8437: what Mattekar does when another window has focus. Values are serialized; default is Full. */
+UENUM(BlueprintType)
+enum class EAcUnfocusedMode : uint8
+{
+	Full = 0,
+	Reduced = 1,
+	StatusOnly = 2
+};
+
 UENUM(BlueprintType)
 enum class EAcAudioFidelity : uint8
 {
@@ -343,6 +352,7 @@ public:
 	float GetBrightnessEV() const { return BrightnessEV; }
 	EAcNightMode GetNightMode() const { return NightMode; }
 	EAcDungeonMode GetDungeonMode() const { return DungeonMode; }
+	EAcUnfocusedMode GetUnfocusedMode() const { return UnfocusedMode; }
 	bool IsBrightnessCalibrated() const { return bBrightnessCalibrated; }
 	bool IsKeybindPresetChosen() const { return bKeybindPresetChosen; }
 	/** #3699: the preset an account with no saved bindings starts from (an unknown value is Modern). */
@@ -391,6 +401,12 @@ public:
 	bool GetHighContrastUi() const { return bHighContrastUi; }
 	bool GetHighlightUnclimbableSlopes() const { return bHighlightUnclimbableSlopes; }
 	bool GetHighlightImpassableWater() const { return bHighlightImpassableWater; }
+	float GetTerrainHighlightDistance() const { return TerrainHighlightDistance; }
+	/** Horizontal radius of both terrain highlights, in metres. */
+	static constexpr float MinTerrainHighlightDistance = 20.0f;
+	static constexpr float MaxTerrainHighlightDistance = 150.0f;
+	static constexpr float DefaultTerrainHighlightDistance = 60.0f;
+	static constexpr float TerrainHighlightDistanceStep = 5.0f;
 	float GetMattekarEffectsVolume() const { return MattekarEffectsVolume; }
 	float GetWorldVolume() const { return WorldVolume; }
 	float GetAmbienceVolume() const { return AmbienceVolume; }
@@ -428,6 +444,7 @@ public:
 	void SetBrightnessEV(float Value) { BrightnessEV = Value; }
 	void SetNightMode(EAcNightMode Value) { NightMode = Value; }
 	void SetDungeonMode(EAcDungeonMode Value) { DungeonMode = Value; }
+	void SetUnfocusedMode(EAcUnfocusedMode Value) { UnfocusedMode = Value; }
 	void SetBrightnessCalibrated(bool bValue) { bBrightnessCalibrated = bValue; }
 	void SetKeybindPresetChosen(bool bValue) { bKeybindPresetChosen = bValue; }
 	void SetDefaultKeybindPreset(EAcInputPreset Value);
@@ -474,6 +491,7 @@ public:
 	void SetHighContrastUi(bool bValue) { bHighContrastUi = bValue; }
 	void SetHighlightUnclimbableSlopes(bool bValue) { bHighlightUnclimbableSlopes = bValue; }
 	void SetHighlightImpassableWater(bool bValue) { bHighlightImpassableWater = bValue; }
+	void SetTerrainHighlightDistance(float Value);
 	void SetMattekarEffectsVolume(float Value) { MattekarEffectsVolume = Value; }
 	void SetWorldVolume(float Value) { WorldVolume = Value; }
 	void SetAmbienceVolume(float Value) { AmbienceVolume = Value; }
@@ -545,6 +563,9 @@ private:
 	// #7753, additive to schema v7 like NightMode: picks which tuned dungeon lighting is in effect.
 	UPROPERTY(Config)
 	EAcDungeonMode DungeonMode = EAcDungeonMode::Moody;
+	// #8437, additive to schema v7: behavior while another window has focus (Full / Reduced / StatusOnly).
+	UPROPERTY(Config)
+	EAcUnfocusedMode UnfocusedMode = EAcUnfocusedMode::Full;
 	// #1961 part 2, additive to schema v7: set once the player answers the first-run brightness
 	// calibration at character select (Continue or Skip). Not a player-facing value, so it is not
 	// in FMattekarLocalSettingsValues and ResetPlayerFacingDefaults keeps it.
@@ -725,6 +746,9 @@ private:
 	/** #8413: tint water too deep to cross. */
 	UPROPERTY(Config)
 	bool bHighlightImpassableWater = false;
+
+	UPROPERTY(Config)
+	float TerrainHighlightDistance = DefaultTerrainHighlightDistance;
 
 	UPROPERTY(Config)
 	float MattekarEffectsVolume = 1.0f;

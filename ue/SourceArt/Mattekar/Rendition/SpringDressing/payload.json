@@ -1,0 +1,15 @@
+{
+  "source": "source/assets/winter-hosts/spring.py",
+  "spdx_license": "MIT",
+  "revision": 3,
+  "files": {
+    "Greenwood.mesh.json": "5c2ba1de44624c118cc83ae8ad64b7397793a7e70bd8cc36ba24fece0d128d56",
+    "Hawthorn.mesh.json": "6320f7143639ca08b03c1aa7650148965f80d3ec8c93ed30eca5fe3d02459b03",
+    "CourtBloom.mesh.json": "458ffd096b3ee004ed634dfa6262ba23198be2d5ad274a8feb4095d34f90e92b",
+    "FlowerBox.mesh.json": "e1a635e37ed51f4d6a2fc21fc065ed6ae05f703d432d64c307fd7813d3434380",
+    "WillowFan.mesh.json": "48439062f068886df7cc106077903c5a40a5c3f2507a0fc2f0e6d8d995385122",
+    "WillowSpray.mesh.json": "cb439a66c288c3e9d835850fdd45f561bf0b27df1081ffac38ce2cbe3333aeef",
+    "PoppyBundle.mesh.json": "9b89dc10099effbaa062f1030f4c6a3c1bf1c93beff50dfcb35d956bfdafad64",
+    "PoppySpray.mesh.json": "1c2f586e4600521fc0beaac024959264bb775f2decd92e810646983b4aea7429"
+  }
+}

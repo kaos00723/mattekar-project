@@ -1014,6 +1014,7 @@ void UAcAudioDomain::UpdateWeatherAudio(const FAcFrameContextV2& Ctx)
 
 void UAcAudioDomain::StopExteriorAudio()
 {
+	StopCrickets();
 	if (ShoGateBellAudio)
 	{
 		ShoGateBellAudio->Stop();
@@ -1055,6 +1056,7 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 	}
 
 	static const FName Ambience(TEXT("Ambience"));
+	UpdateCrickets(*World, Weather ? Weather->GetMeadowActivity() : 0.0f);
 	if (SpringDawnAudio)
 	{
 		SpringDawnAudio->Update(Ctx, GetBusClass(Ambience), Season, Weather, WorldStreamer, Assets);

@@ -27,6 +27,7 @@ static double TableSurfaceDrop(AcAuthoredProp::ERole TableRole, const FVector& L
 void UAcAuthoredPropComponent::SettleOnTable()
 {
 	// Small presentation-only corrections. Never move authoritative source geometry.
+	bSupportSettled = false;
 	using namespace AcAuthoredProp;
 	const ERole Value = Role(Identity);
 	if (Cast<UInstancedStaticMeshComponent>(Source)) { return; }
@@ -48,6 +49,7 @@ void UAcAuthoredPropComponent::SettleOnTable()
 			const FVector LocalOffset = Source->GetComponentTransform().InverseTransformVector(
 				Table + FVector(0, 0, 91.78) - Position);
 			for (UStaticMeshComponent* Part : Parts) { Part->SetRelativeLocation(Mount.GetLocation() + LocalOffset); }
+			bSupportSettled = true;
 			return;
 		}
 	}
@@ -59,6 +61,7 @@ void UAcAuthoredPropComponent::SettleOnTable()
 		Absolute.Equals(FVector(3099955.45, -3157142.25, 5600.0), 1.0))
 	{
 		Offset = -29.f - static_cast<float>(Mount.GetLocation().Z);
+		bSupportSettled = true;
 	}
 	// The candelabra stands on remastered daises, tables and bookcase tops that sit up to 3 cm lower than retail's
 	// (the stone dais in 0x01D20104): it lands on the drawn surface under its foot.
@@ -101,7 +104,11 @@ void UAcAuthoredPropComponent::SettleOnTable()
 		if (bHit && !Hit.bStartPenetrating && Hit.ImpactNormal.Z >= (bVase || bCandelabra ? .9 : .75))
 		{
 			const double Gap = Hit.ImpactPoint.Z + (bVase || bCandelabra ? .03 : .2) - Bottom.Z;
-			if (Gap >= -Reach && Gap <= 0) { Offset = static_cast<float>(Gap); }
+			if (Gap >= -Reach && Gap <= 0)
+			{
+				Offset = static_cast<float>(Gap);
+				bSupportSettled = true;
+			}
 		}
 	}
 	else if (IsTableware(Value))
@@ -125,7 +132,8 @@ void UAcAuthoredPropComponent::SettleOnTable()
 		for (TObjectIterator<UAcAuthoredPropComponent> It; It && bKitchenGoods && !bOnPlate; ++It)
 		{
 			const ERole Dish = Role(It->Identity);
-			if (It->GetWorld() != GetWorld() || !IsValid(It->Source) || It->Parts.IsEmpty() ||
+			if (!IsValid(*It) || It->GetWorld() != GetWorld() || !IsValid(It->Source) || It->Parts.IsEmpty() ||
+				!IsValid(It->Parts[0]) || !It->Parts[0]->IsVisible() || (It->GetOwner() && It->GetOwner()->IsHidden()) ||
 				(Dish != ERole::PewterPlate && Dish != ERole::Platter)) { continue; }
 			const FBox Plate = AcUtil::DrawnGeometryBox(*It->Parts[0]);
 			bOnPlate = Plate.IsInsideXY(Position) && Position.Z > Plate.Min.Z - 2 && Position.Z < Plate.Max.Z + 5;
@@ -133,8 +141,10 @@ void UAcAuthoredPropComponent::SettleOnTable()
 		bool bFoundSupport = false;
 		for (TObjectIterator<UAcAuthoredPropComponent> It; It && !bOnPlate; ++It)
 		{
-			if (It->GetWorld() != GetWorld() || !IsValid(It->Source) ||
-				!IsTable(Role(It->Identity)) || It->Parts.IsEmpty() || !It->bRestingPose) { continue; }
+			if (!IsValid(*It) || It->GetWorld() != GetWorld() || !IsValid(It->Source) ||
+				!IsTable(Role(It->Identity)) || It->Parts.IsEmpty() || !IsValid(It->Parts[0]) ||
+				!It->Parts[0]->IsVisible() || (It->GetOwner() && It->GetOwner()->IsHidden()) ||
+				!It->bRestingPose) { continue; }
 			const FTransform Transform = It->Source->GetComponentTransform();
 			const FVector Local = Transform.InverseTransformPosition(Position);
 			const FBox Box = AcUtil::Lod0GeometryBox(*It->Parts[0]->GetStaticMesh()).TransformBy(It->PartMount());
@@ -169,6 +179,7 @@ void UAcAuthoredPropComponent::SettleOnTable()
 			const float Candidate = static_cast<float>(-Gap + (bVessel ? .03 : 0.));
 			if (!bFoundSupport || Candidate > Offset) { Offset = Candidate; bFoundSupport = true; }
 		}
+		bSupportSettled = bFoundSupport;
 	}
 	else { return; }
 	const FVector LocalOffset = Source->GetComponentTransform().InverseTransformVector(FVector(0, 0, Offset));

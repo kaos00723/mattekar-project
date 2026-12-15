@@ -25,6 +25,7 @@ namespace AcCore
 		bool PlayAnimationEmote(uint32_t Command, double Now);
 		// Without bRunRate the turn follows the player's run state; with it the turn has its own hold key.
 		bool TurnToHeading(float Degrees, double Now, bool bRelative, std::optional<bool> bRunRate = {});
+		bool JumpToHeading(float Heading, float Extent, float ForwardRate, float SidestepRate, double Now);
 		void CancelRelativeTurn(double Now);
 		EPlayerMovementInputResult ApplyInput(FPlayerMovementInput Input, double Now, std::optional<bool> RunOnTakeover = {},
 			bool bHoldRunEvent = false);
@@ -117,6 +118,7 @@ namespace AcCore
 		void UpdateQualities(const FShadowState& World);
 		EPlayerMovementInputResult PressJump(double Now);
 		void ReleaseJump(double Now);
+		bool LaunchJump(const FMotionMovement& Ground, float Extent, double Now, std::optional<float> Heading = {});
 		void PublishMotion(double Now);
 
 		FObjectPosition GetPosition() const;

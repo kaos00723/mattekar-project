@@ -74,6 +74,7 @@ namespace AcCore
 		uint32_t PhysicsState = 0;
 		// #8100: the gate the last update met; anything but Stepped is why the player's motion did not advance.
 		EMotionStepGate StepGate = EMotionStepGate::NotUpdated;
+		float RunRate = 1.0f;
 	};
 
 	struct FPlayerTeleportState
@@ -96,6 +97,7 @@ namespace AcCore
 		void UpdateCollisionObject(uint32_t ObjectId, const FCreateObject* Description,
 			const FObjectPosition* Pose = nullptr, const FMotionCursor* Cursor = nullptr);
 		AC_CORE_API EPlayerMovementInputResult ApplyInput(const FPlayerMovementInput& Input, double Now);
+		AC_CORE_API bool JumpToHeading(float Heading, float Extent, float ForwardRate, float SidestepRate, double Now);
 		AC_CORE_API void TurnToRelativeHeading(float Degrees, double Now);
 		/** Turn on the local movement lane toward a compass heading in degrees clockwise from north. bRunRate turns at
 		 *  the run rate (1.5x, the Run hold key), else at the walk rate, whatever the player's own run state (#6901). */

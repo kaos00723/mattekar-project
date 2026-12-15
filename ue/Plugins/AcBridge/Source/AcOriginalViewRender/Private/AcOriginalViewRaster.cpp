@@ -59,6 +59,7 @@ public:
 		SHADER_PARAMETER(uint32, CoverageOutput)
 		SHADER_PARAMETER(uint32, DistanceFieldText)
 		SHADER_PARAMETER(uint32, DistanceFieldTextFromRed)
+		SHADER_PARAMETER(uint32, TerrainHighlight)
 	END_SHADER_PARAMETER_STRUCT()
 };
 
@@ -382,6 +383,7 @@ uint32 AcOriginalView::Draw(FRHICommandListImmediate& Commands, FRHITexture* Tar
 				Pixel.CoverageOutput = !Frame.bCaptureCoverage ? 0u
 					: Draw.Blend == EBlend::Opaque ? 1u : Draw.Blend == EBlend::InverseAlpha ? 2u : 0u;
 				Pixel.DistanceFieldText = Draw.bDistanceFieldText ? 1u : 0u;
+				Pixel.TerrainHighlight = Draw.bTerrainHighlight ? 1u : 0u;
 				// The standard distance-field font atlas is G8. Its raw SRV puts coverage in red.
 				Pixel.DistanceFieldTextFromRed = Draw.bDistanceFieldText && Surface->GetFormat() == PF_G8 ? 1u : 0u;
 				SetShaderParameters(List, PixelShader, PixelShader.GetPixelShader(), Pixel);

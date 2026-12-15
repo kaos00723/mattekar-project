@@ -10,6 +10,22 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAutumnLeafDriftTest, "Mattekar.Seasons.Drift
 bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 {
 	using namespace AcAutumnLeafMesh;
+	// Neighbouring green and copper crowns at the broadleaf forest edge.
+	const FCrownSeason Wind = FCrownSeason::ForTree(TEXT("temperate-wind-broadleaf"));
+	TestEqual(TEXT("a late green crown holds its leaves"),
+		Wind.LeafSupply(FVector2f(3872900.0f, 2750100.0f), 400.0f, 0.5f), 0.0f);
+	TestTrue(TEXT("a turned crown nearby supplies a full mat"),
+		Wind.LeafSupply(FVector2f(3874400.0f, 2747400.0f), 418.0f, 0.5f) > 0.9f);
+
+	const FCrownSeason Wetland = FCrownSeason::ForTree(TEXT("temperate-short-green-wetland"));
+	const FVector2f South(1900.0f, 1200.0f);
+	TestTrue(TEXT("the mixed stand turns before the wetland at the same southern site"),
+		Wind.LeafSupply(South, 400.0f, 0.5f) > 0.9f && Wetland.LeafSupply(South, 400.0f, 0.5f) == 0.0f);
+	TestTrue(TEXT("early wetland instances start shedding first"),
+		Wetland.UsesInstanceVariation() && Wetland.LeafSupply(South, 400.0f, 0.98f) > 0.0f);
+	TestTrue(TEXT("northern wetland trees can shed a full mat"),
+		Wetland.LeafSupply(FVector2f(1900.0f, 4100000.0f), 400.0f, 0.5f) > 0.9f);
+
 	FPatch Patch;
 	Patch.Heights[1] = 140.0f;
 	Patch.Heights[2] = -40.0f;
@@ -89,11 +105,24 @@ bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("seed heads rise above dry twigs on turf"), bSeedHeads && bTwigs);
 	TestTrue(TEXT("seed heads and twigs skip the worn path"), bClearPath);
-	// Each of these crowns can fill a patch on its own. Both sides must
-	// still have litter after the worker applies its per-cell budget.
+
+	// A tree beyond the cell can reach its turf and verge but cannot drop
+	// a mat here. Both kinds of distant litter should start sparse.
+	Patch.Trees[0] = {FVector2f(1500.0f, 2700.0f), 90.0f};
+	FProcMeshSection Full;
+	const int32 FullVerge = Build(Patch, Full).Num();
+	const int32 FullTurf = Full.ProcVertexBuffer.Num() - FullVerge * 6;
+	Patch.Trees[0].Supply = 0.05f;
+	FProcMeshSection Early;
+	const int32 EarlyVerge = Build(Patch, Early).Num();
+	const int32 EarlyTurf = Early.ProcVertexBuffer.Num() - EarlyVerge * 6;
+	TestTrue(TEXT("a barely turning tree contributes few verge leaves"), EarlyVerge * 4 < FullVerge);
+	TestTrue(TEXT("a barely turning tree contributes little turf litter"), EarlyTurf * 4 < FullTurf);
+
+	// Reverse the grade under the same crown. The exposed edge should move
+	// with the fall line, leaving a gap of bare turf on the high side.
 	Patch.Trees.Reset();
-	Patch.Trees.Add({FVector2f(500.0f, 1200.0f), 360.0f});
-	Patch.Trees.Add({FVector2f(1900.0f, 1200.0f), 360.0f});
+	Patch.Trees.Add({FVector2f(1200.0f, 1200.0f), 185.0f});
 	for (auto& Column : Patch.Samples)
 	{
 		for (FSample& Ground : Column)
@@ -101,6 +130,26 @@ bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 			Ground.Path = 0.0f;
 		}
 	}
+	for (float Direction : {-1.0f, 1.0f})
+	{
+		Patch.Trees[0].Downhill = FVector2f(Direction * 0.2f, 0.0f);
+		FProcMeshSection Slope;
+		const TArray<FContact> Leaves = Build(Patch, Slope);
+		int32 Downhill = 0;
+		int32 Uphill = 0;
+		for (const FContact& Leaf : Leaves)
+		{
+			const float Run = (Leaf.Centre.X - Patch.Trees[0].Root.X) * Direction;
+			Downhill += Run > Patch.Trees[0].Radius;
+			Uphill += Run < -Patch.Trees[0].Radius;
+		}
+		TestTrue(TEXT("the litter extends past the crown mainly downhill"), Downhill > 4 * Uphill);
+	}
+	// Each of these crowns can fill a patch on its own. Both sides must
+	// still have litter after the worker applies its per-cell budget.
+	Patch.Trees.Reset();
+	Patch.Trees.Add({FVector2f(500.0f, 1200.0f), 360.0f});
+	Patch.Trees.Add({FVector2f(1900.0f, 1200.0f), 360.0f});
 	FProcMeshSection Dense;
 	Build(Patch, Dense);
 	bool bFirstBed = false;

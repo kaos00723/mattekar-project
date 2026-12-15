@@ -52,6 +52,24 @@ static void TestServerTimeAndSelection()
 	Out.clear();
 	AppendSelection(Out, 0x80001234);
 	assert(U32At(Out, 0) == 5 && Out[4] == Selection && U32At(Out, 5) == 0x80001234);
+
+	Out.clear();
+	AppendCoordinateClick(Out, -61.4, 82.5);
+	assert(Out.size() == 5 + 16 && U32At(Out, 0) == 17 && Out[4] == CoordinateClick);
+	double NorthSouth = 0.0;
+	double EastWest = 0.0;
+	std::memcpy(&NorthSouth, Out.data() + 5, 8);
+	std::memcpy(&EastWest, Out.data() + 13, 8);
+	assert(NorthSouth == -61.4 && EastWest == 82.5);
+
+	// Negative zero is normalized to positive zero on the wire.
+	Out.clear();
+	AppendCoordinateClick(Out, -0.0, -0.0);
+	uint64_t NsBits = 1;
+	uint64_t EwBits = 1;
+	std::memcpy(&NsBits, Out.data() + 5, 8);
+	std::memcpy(&EwBits, Out.data() + 13, 8);
+	assert(NsBits == 0 && EwBits == 0);
 }
 
 static void TestGameActionSplit()

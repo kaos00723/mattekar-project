@@ -348,6 +348,20 @@ void UMattekarSettingsSubsystem::SetDraftHighlightImpassableWater(bool bValue)
 	ApplyPreviewValues();
 }
 
+void UMattekarSettingsSubsystem::SetDraftTerrainHighlightDistance(float Value)
+{
+	if (!SettingsModel || bDisplayConfirmationPending || !FMath::IsFinite(Value))
+	{
+		return;
+	}
+	constexpr float Step = UMattekarPlayerSettings::TerrainHighlightDistanceStep;
+	const float Stepped = FMath::RoundToFloat(Value / Step) * Step;
+	SettingsModel->EditDraft().TerrainHighlightDistance = FMath::Clamp(Stepped,
+		UMattekarPlayerSettings::MinTerrainHighlightDistance, UMattekarPlayerSettings::MaxTerrainHighlightDistance);
+	SettingsModel->RefreshDirty();
+	ApplyPreviewValues();
+}
+
 void UMattekarSettingsSubsystem::SetDraftUiStyle(EAcUiStyle Value)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
@@ -758,6 +772,11 @@ void UMattekarSettingsSubsystem::AdjustDraftChoice(FName SettingId, int32 Delta)
 		SettingsModel->RefreshDirty();
 		ApplyPreviewValues();
 		return;
+	}
+	else if (SettingId == TEXT("UnfocusedMode"))
+	{
+		const int32 Current = static_cast<int32>(SettingsModel->GetDraft().UnfocusedMode);
+		SettingsModel->EditDraft().UnfocusedMode = static_cast<EAcUnfocusedMode>(FMath::Clamp(Current + Delta, 0, 2));
 	}
 	else if (SettingId == TEXT("BiomeDressingQuality"))
 	{

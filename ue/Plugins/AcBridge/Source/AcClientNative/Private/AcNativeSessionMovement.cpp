@@ -440,6 +440,7 @@ void FAcNativeSessionWorker::UpdateObjectVisibilityLocked(uint32 PlayerCell, dou
 	}
 	for (const uint32 Id : Changes.Expired)
 	{
+		ConfirmedCombatDeaths.Remove(Id);
 		// A corpse can still match its death pose if it returns during the reentry grace.
 		CreatureDeath.ForgetObject(Id);
 		if (const FAcNativeAppraisalRef* Appraisal = RetainedAppraisals.Find(Id))
@@ -470,7 +471,7 @@ void FAcNativeSessionWorker::PumpMovement(double Now)
 	AcCore::FPlayerMovementSnapshot Movement = PlayerMovement.GetSnapshot();
 	if (Decal)
 	{
-		Decal->PublishPlayerPose(Movement.ObjectId, Movement.Position);
+		Decal->PublishPlayerPose(Movement.ObjectId, Movement.Position, Movement.bGrounded, Movement.RunRate);
 	}
 	{
 		FScopeLock Lock(&UpdateMutex);

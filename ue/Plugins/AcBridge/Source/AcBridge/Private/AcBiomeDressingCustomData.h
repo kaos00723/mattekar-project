@@ -27,11 +27,14 @@ static constexpr int32 WinterCoverCustomData = 4;
 // short grass's Spring flush keeps only AcSeasonSpringAridMeadow of its green-up there.
 static constexpr int32 SpringAridityCustomData = 5;
 static constexpr int32 DressingCustomDataFloats = 6;
-// Grass alone appends the Autumn exposure and woodland blend at its root. The live MPC weight
+// Grass and herbs append the Autumn exposure and woodland blend at the root. The live MPC weight
 // drives the change without rebuilding the instances.
 static constexpr int32 AutumnExposureCustomData = 6;
 static constexpr int32 AutumnWoodlandCustomData = 7;
 static constexpr int32 GrassCustomDataFloats = 8;
+// Only coarse pasture plants and fern clumps carry a stand sample.
+static constexpr int32 AutumnStandCustomData = 8;
+static constexpr int32 PastureCustomDataFloats = AutumnStandCustomData + 1;
 
 // M_BiomeFoliage's custom primitive float 1: how a dressing component responds to winter. 0 (the default, and every
 // component that never sets it) is no response. Float 0 stays BiomeGrassSurface.

@@ -110,7 +110,8 @@ bool AcWinterFestive::Parse(const FString& Text, TArray<FPlacement>& OutPlacemen
 		if (Row->HasField(TEXT("season")))
 		{
 			if (!Row->TryGetStringField(TEXT("season"), Season) ||
-				(Season != TEXT("winter") && Season != TEXT("spring") && Season != TEXT("autumn")))
+				(Season != TEXT("winter") && Season != TEXT("spring") && Season != TEXT("autumn") &&
+				 Season != TEXT("default")))
 			{
 				OutErrors.Add(FString::Printf(TEXT("placement %d: unknown season"), Index));
 				continue;
@@ -122,7 +123,11 @@ bool AcWinterFestive::Parse(const FString& Text, TArray<FPlacement>& OutPlacemen
 					OutErrors.Add(FString::Printf(TEXT("placement %d: %s needs a host and no light"), Index, *Season));
 					continue;
 				}
-				Placement.Season = Season == TEXT("spring") ? EAcSeason::Spring : EAcSeason::Autumn;
+				Placement.Season = Season == TEXT("default") ? EAcSeason::Default :
+					Season == TEXT("spring") ? EAcSeason::Spring : EAcSeason::Autumn;
+				bool bDissolve = false;
+				Row->TryGetBoolField(TEXT("dissolve"), bDissolve);
+				Placement.bDissolve = Placement.Season == EAcSeason::Default || bDissolve;
 			}
 		}
 		if (Placement.bHosted)
@@ -204,6 +209,21 @@ bool AcWinterFestive::Parse(const FString& Text, TArray<FPlacement>& OutPlacemen
 			Placement.Scale = static_cast<float>(FMath::Clamp(Scale, 0.25, 4.0));
 		}
 		OutPlacements.Add(Placement);
+	}
+	// Keep each shared building exclusive during the handoff, including early Winter lamp light.
+	for (const FPlacement& Shade : OutPlacements)
+	{
+		if (Shade.Season == EAcSeason::Default)
+		{
+			for (FPlacement& Row : OutPlacements)
+			{
+				if (Row.bHosted && Row.Season != EAcSeason::Default && Row.Landblock == Shade.Landblock &&
+					Row.Host.ModelId == Shade.Host.ModelId && Row.Host.At.Equals(Shade.Host.At))
+				{
+					Row.bSharesDefaultHost = true;
+				}
+			}
+		}
 	}
 	return true;
 }

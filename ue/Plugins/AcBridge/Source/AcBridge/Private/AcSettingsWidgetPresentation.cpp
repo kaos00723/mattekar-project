@@ -146,6 +146,8 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ReducedDynamicsCheckBox = nullptr;
 	HighlightSlopesCheckBox = nullptr;
 	HighlightWaterCheckBox = nullptr;
+	TerrainHighlightDistanceSlider = nullptr;
+	TerrainHighlightDistanceValue = nullptr;
 	VSyncCheckBox = nullptr;
 	SurfaceDetailCheckBox = nullptr;
 	ClearSeasonRowWidgets();
@@ -292,6 +294,11 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 		NSLOCTEXT("MattekarSettings", "BackgroundFrameRateLimit", "Background Frame Rate Limit"),
 		NSLOCTEXT("MattekarSettings", "BackgroundFrameRateLimitDescription", "While another window is active: off, or 10 to 240 frames per second."),
 		BackgroundFrameRateSlider, BackgroundFrameRateValue, 0.0f, MattekarFrameRate::Max, 1.0f), FMargin(0.0f, 6.0f));
+	AddVertical(SettingsRows, MakeChoiceRow(TEXT("UnfocusedMode"), TEXT("UnfocusedMode"),
+		NSLOCTEXT("MattekarSettings", "UnfocusedMode", "When Unfocused"),
+		NSLOCTEXT("MattekarSettings", "UnfocusedModeDescription",
+			"Full keeps normal rendering. Reduced caps frame rate to 15 FPS. Status Only pauses 3D rendering to free VRAM while keeping gameplay and Decal running.")),
+		FMargin(0.0f, 6.0f));
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("ResolutionScale"),
 		NSLOCTEXT("MattekarSettings", "ResolutionScale", "Resolution Scale"),
 		NSLOCTEXT("MattekarSettings", "ResolutionScaleDescription", "Internal renderer resolution from 25 to 100 percent."),
@@ -650,6 +657,13 @@ void UAcSettingsWidget::RebuildAccessibilityRows()
 		HighlightWaterCheckBox), FMargin(0.0f, 8.0f));
 	HighlightWaterValue = MakeBody(WidgetTree, TEXT("HighlightWaterValue"), FText::GetEmpty());
 	AddVertical(SettingsRows, HighlightWaterValue);
+	AddVertical(SettingsRows, MakeSliderRow(TEXT("TerrainHighlightDistance"),
+		NSLOCTEXT("MattekarSettings", "TerrainHighlightDistance", "Terrain Highlight Distance"),
+		NSLOCTEXT("MattekarSettings", "TerrainHighlightDistanceDescription",
+			"Sets how far from your character slope and water highlights reach."),
+		TerrainHighlightDistanceSlider, TerrainHighlightDistanceValue,
+		UMattekarPlayerSettings::MinTerrainHighlightDistance, UMattekarPlayerSettings::MaxTerrainHighlightDistance,
+		UMattekarPlayerSettings::TerrainHighlightDistanceStep), FMargin(0.0f, 8.0f));
 }
 
 void UAcSettingsWidget::RebuildAudioRows()
@@ -876,6 +890,10 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	if (ReducedDynamicsCheckBox) { ReducedDynamicsCheckBox->SetIsChecked(Draft.bReducedDynamics); }
 	if (HighlightSlopesCheckBox) { HighlightSlopesCheckBox->SetIsChecked(Draft.bHighlightUnclimbableSlopes); }
 	if (HighlightWaterCheckBox) { HighlightWaterCheckBox->SetIsChecked(Draft.bHighlightImpassableWater); }
+	if (TerrainHighlightDistanceSlider)
+	{
+		TerrainHighlightDistanceSlider->SetValue(Draft.TerrainHighlightDistance);
+	}
 	if (VSyncCheckBox) { VSyncCheckBox->SetIsChecked(DraftEngine.bVSync); }
 	if (SurfaceDetailCheckBox) { SurfaceDetailCheckBox->SetIsChecked(Draft.bSurfaceDetailEnabled); }
 	RefreshSeasonRows(Draft, Committed);
@@ -994,6 +1012,10 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 		Draft.bHighlightUnclimbableSlopes != Committed.bHighlightUnclimbableSlopes);
 	SetRowValue(HighlightWaterValue, OnOffText(Draft.bHighlightImpassableWater),
 		Draft.bHighlightImpassableWater != Committed.bHighlightImpassableWater);
+	SetRowValue(TerrainHighlightDistanceValue, FText::Format(
+		NSLOCTEXT("MattekarSettings", "TerrainHighlightDistanceValue", "{0} m"),
+		FText::AsNumber(Draft.TerrainHighlightDistance, &WholeNumberFormat)),
+		!FMath::IsNearlyEqual(Draft.TerrainHighlightDistance, Committed.TerrainHighlightDistance));
 	if (FrameRateValue)
 	{
 		const FText FrameRate = DraftEngine.FrameRateLimit <= 0.0f

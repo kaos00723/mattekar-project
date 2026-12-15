@@ -614,11 +614,11 @@ void UAcBridgeInput::SetCombatMode(EAcInputCombatModes Mode)
 	}
 }
 
-bool UAcBridgeInput::RequestChatCommand(const FString& Command)
+bool UAcBridgeInput::RequestChatCommand(const FString& Command, uint32 RecipientId)
 {
 	if (UAcLobbyDomain* Lobby = NativeLobby.Get())
 	{
-		switch (Lobby->RequestNativeChatCommand(Command))
+		switch (Lobby->RequestNativeChatCommand(Command, RecipientId))
 		{
 		case EAcNativeGameplayResult::Queued:
 			return true;
@@ -653,6 +653,12 @@ bool UAcBridgeInput::RequestChatLinkClick(uint32 Id, const FString& Text)
 	// The retail backend's links are the retail client's own; only the native sidecar takes a click from here.
 	UAcLobbyDomain* Lobby = NativeLobby.Get();
 	return Lobby && Lobby->RequestNativeChatLinkClick(Id, Text);
+}
+
+bool UAcBridgeInput::RequestChatCoordinateClick(double NorthSouth, double EastWest)
+{
+	UAcLobbyDomain* Lobby = NativeLobby.Get();
+	return Lobby && Lobby->RequestNativeChatCoordinateClick(NorthSouth, EastWest);
 }
 
 bool UAcBridgeInput::RefuseUnsupportedNativeGameplay()

@@ -19,7 +19,6 @@
 #include "NiagaraSpriteRendererProperties.h"
 #include "NiagaraSystem.h"
 #include "Stateless/NiagaraStatelessEmitter.h"
-#include "Stateless/Modules/NiagaraStatelessModule_AccelerationForce.h"
 #include "Stateless/Modules/NiagaraStatelessModule_AddVelocity.h"
 #include "Stateless/Modules/NiagaraStatelessModule_CurlNoiseForce.h"
 #include "Stateless/Modules/NiagaraStatelessModule_Drag.h"
@@ -45,8 +44,9 @@ namespace
 	constexpr const TCHAR* SourceSystemPath =
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherPrecipitation.NS_AcWeatherPrecipitation");
 	const FName ContactTintParameter(TEXT("User.ContactTint"));
-	// World-space wind acceleration for airborne particles of bursts whose component must not
-	// drift (a ripple is pinned to its impact); zero for bursts that drift as a whole.
+	// Component-local wind offset (XY drift in cm over particle life, Z = 1 to preserve
+	// SpawnLiftCm) for airborne particles of bursts whose component must stay planted so ripples
+	// remain pinned; unused by bursts that drift as a whole.
 	const FName ContactWindParameter(TEXT("User.ContactWind"));
 	// Ground normal in component space; ground-aligned sprites (ripples) face along it.
 	const FName ContactNormalParameter(TEXT("User.ContactNormal"));
@@ -66,6 +66,8 @@ namespace
 		WetGrit,
 		MudWater,
 		Ember,
+		Firefly,
+		FireflyPulse,
 	};
 
 	/**
@@ -125,6 +127,9 @@ namespace
 		const TCHAR* AssetName;
 		TArray<FContactEmitterSpec> Emitters;
 		bool bSurfaceRelease = false;
+		// Ground-bound bursts keep their component anchored for ripples, so airborne emitters
+		// take per-particle wind via ShapeLocation's age-sampled TransformOffset * User.ContactWind.
+		bool bPerParticleWind = false;
 	};
 
 	const FName ReleaseExtent(TEXT("User.ReleaseExtent"));
@@ -204,7 +209,7 @@ namespace
 					12.0f, 16.0f, 1.0f, 3.0f, 0.55f, 0.75f, 0.18f, 0.05f, 0.25f, 0.0f, 0.0f, 0.0f, 0.0f },
 				{ TEXT("SplashMist"), S::Puff, 2, 3, 6.0f, 2.0f, Upward, 70.0f, 20.0f, 45.0f,
 					8.0f, 14.0f, 1.0f, 2.0f, 0.35f, 0.55f, 0.1f, 0.1f, 0.3f, 0.0f, 3.0f, 0.0f, 20.0f },
-			} },
+			}, false, true },
 			{ TEXT("NS_AcContactSnow"), {
 				// Kicked snow is granular: a thin speckled spray that settles quickly (not a
 				// hanging billow), clumps flung in an arc, and a few crystal glints.
@@ -230,7 +235,7 @@ namespace
 					7.0f },
 				{ TEXT("MudRipple"), S::Ripple, 1, 1, 0.0f, 3.0f, Upward, 0.0f, 0.0f, 0.0f,
 					10.0f, 14.0f, 1.0f, 2.4f, 0.5f, 0.7f, 0.14f, 0.05f, 0.25f, 0.0f, 0.0f, 0.0f, 0.0f },
-			} },
+			}, false, true },
 			{ TEXT("NS_AcContactWater"), {
 				// Wading: a taller crown, a double ripple, heavier spray.
 				{ TEXT("WadeCrown"), S::Droplet, 16, 22, 7.0f, 1.0f, Upward, 0.0f, 170.0f, 300.0f,
@@ -245,7 +250,7 @@ namespace
 					0.0f, 0.22f },
 				{ TEXT("WadeMist"), S::Puff, 3, 4, 8.0f, 2.0f, Upward, 70.0f, 30.0f, 70.0f,
 					12.0f, 20.0f, 1.0f, 2.2f, 0.5f, 0.8f, 0.12f, 0.1f, 0.3f, 0.0f, 3.0f, 0.0f, 20.0f },
-			} },
+			}, false, true },
 			{ TEXT("NS_AcContactGrass"), {
 				// Living turf has no loose dust; a step just flicks up a few small dark clumps,
 				// kept subtle because grass is most of the world.
@@ -399,7 +404,7 @@ namespace
 	}
 
 	bool ConfigureContactEmitter(UNiagaraStatelessEmitter& Emitter, const FContactEmitterSpec& Spec,
-		UMaterialInterface& Material, bool bSurfaceRelease)
+		UMaterialInterface& Material, bool bSurfaceRelease, bool bPerParticleWind)
 	{
 		Emitter.SetUniqueEmitterName(Spec.Name);
 		FStructProperty* StateProperty = FindFProperty<FStructProperty>(
@@ -511,12 +516,17 @@ namespace
 		}
 
 		const bool bRadial = Spec.RadialOriginDepthCm > 0.0f;
+		const bool bAirborneParticleWind =
+			bPerParticleWind && !bSurfaceRelease && Spec.Shape != EContactShape::Ripple;
 		auto* Shape = FindOrAddModule<UNiagaraStatelessModule_ShapeLocation>(Emitter);
 		if (bRadial)
 		{
-			// Exactly on the ring (no disc coverage), all the way around.
+			// Exactly on the ring (no disc coverage), all the way around. When wind-drifted crowns
+			// launch via a hollow upward cone instead of FromPoint, keep the spawn ring tight near
+			// the impact centre so droplets still fan out cleanly from the footfall.
 			Shape->ShapePrimitive = ENSM_ShapePrimitive::Ring;
-			Shape->RingRadius.InitConstant(Spec.SpawnRadiusCm);
+			Shape->RingRadius.InitConstant(
+				bAirborneParticleWind ? FMath::Min(Spec.SpawnRadiusCm, 2.5f) : Spec.SpawnRadiusCm);
 			Shape->DiscCoverage.InitConstant(0.0f);
 			Shape->RingUDistribution.InitConstant(0.0f);
 			Shape->ShapeScale.InitConstant(FVector3f(1.0f, 1.0f, 1.0f));
@@ -556,11 +566,43 @@ namespace
 			Shape->TransformOffsetScale.Mode = ENiagaraDistributionMode::Binding;
 			Shape->TransformOffsetScale.ParameterBinding = FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), ReleaseTravel);
 		}
+		else if (bAirborneParticleWind)
+		{
+			// Issue #8167: stateless AccelerationForce bakes a constant range and drops runtime
+			// parameter bindings. Carry horizontal wind drift on ShapeLocation's age-sampled
+			// TransformOffset scaled by User.ContactWind in component-local simulation space: X/Y
+			// follow u^2 (constant acceleration over life, starting from rest at impact) while Z
+			// holds SpawnLiftCm scaled by User.ContactWind.Z = 1. Ripples take the else branch and
+			// remain pinned to the impact.
+			checkf(FMath::IsNearlyZero(Spec.SpawnForwardCm),
+				TEXT("%s cannot combine per-particle wind curve with SpawnForwardCm"), Spec.Name);
+			Shape->TransformOffset.Mode = ENiagaraDistributionMode::NonUniformCurve;
+			Shape->TransformOffset.ChannelCurves.SetNum(3);
+			for (int32 Axis = 0; Axis < 2; ++Axis)
+			{
+				FRichCurve& Curve = Shape->TransformOffset.ChannelCurves[Axis];
+				Curve.Reset();
+				Curve.AddKey(0.0f, 0.0f);
+				Curve.AddKey(0.15f, 0.0225f);
+				Curve.AddKey(0.35f, 0.1225f);
+				Curve.AddKey(0.55f, 0.3025f);
+				Curve.AddKey(0.75f, 0.5625f);
+				Curve.AddKey(1.0f, 1.0f);
+			}
+			SetConstantCurve(Shape->TransformOffset.ChannelCurves[2], Spec.SpawnLiftCm);
+			Shape->TransformOffset.UpdateValuesFromDistribution();
+			Shape->TransformOffsetScale.InitConstant(FVector3f(0.0f, 0.0f, 1.0f));
+			Shape->TransformOffsetScale.Mode = ENiagaraDistributionMode::Binding;
+			Shape->TransformOffsetScale.ParameterBinding =
+				FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), ContactWindParameter);
+		}
 		else
 		{
 			Shape->TransformOffset.InitConstant(FVector3f(Spec.SpawnForwardCm, 0.0f, Spec.SpawnLiftCm));
+			Shape->TransformOffsetScale.InitConstant(FVector3f::OneVector);
 		}
-		Shape->CoordinateSpace = bSurfaceRelease ? ENiagaraCoordinateSpace::Local : ENiagaraCoordinateSpace::Simulation;
+		Shape->CoordinateSpace = (bSurfaceRelease || bAirborneParticleWind)
+			? ENiagaraCoordinateSpace::Local : ENiagaraCoordinateSpace::Simulation;
 
 		auto* Initialize = FindOrAddModule<UNiagaraStatelessModule_InitializeParticle>(Emitter);
 		Initialize->LifetimeDistribution.Mode = ENiagaraDistributionMode::UniformRange;
@@ -633,6 +675,27 @@ namespace
 			Velocity->CoordinateSpace = ENiagaraCoordinateSpace::World;
 			Velocity->SetIsModuleEnabled(true);
 		}
+		else if (Spec.SpeedMax > 0.0f && bRadial && bAirborneParticleWind)
+		{
+			// FromPoint reads Particle.Position after ShapeLocation adds its age-varying wind
+			// offset, which would bend launch directions as the particle ages. Launch along a
+			// hollow upward cone matching atan2(SpawnRadiusCm, RadialOriginDepthCm) instead so the
+			// crown keeps its radial elevation angle in any wind.
+			const float FullConeDegrees = 2.0f * FMath::RadiansToDegrees(
+				FMath::Atan2(Spec.SpawnRadiusCm, Spec.RadialOriginDepthCm));
+			auto* Velocity = FindOrAddModule<UNiagaraStatelessModule_AddVelocity>(Emitter);
+			Velocity->VelocityType = ENSM_VelocityType::InCone;
+			Velocity->ConeVelocityDistribution.Mode = ENiagaraDistributionMode::UniformRange;
+			Velocity->ConeVelocityDistribution.Min = Spec.SpeedMin;
+			Velocity->ConeVelocityDistribution.Max = Spec.SpeedMax;
+			Velocity->ConeVelocityScale.InitConstant(1.0f);
+			Velocity->ConeRotationType = ENSM_ConeRotationType::Direction;
+			Velocity->ConeDirection.InitConstant(FVector3f::UpVector);
+			Velocity->ConeAngle = FMath::Min(175.0f, FullConeDegrees + 4.0f);
+			Velocity->InnerCone = FMath::Max(0.0f, FullConeDegrees - 4.0f);
+			Velocity->CoordinateSpace = ENiagaraCoordinateSpace::Local;
+			Velocity->SetIsModuleEnabled(true);
+		}
 		else if (Spec.SpeedMax > 0.0f && bRadial)
 		{
 			auto* Velocity = FindOrAddModule<UNiagaraStatelessModule_AddVelocity>(Emitter);
@@ -659,15 +722,6 @@ namespace
 			Velocity->InnerCone = 0.0f;
 			Velocity->CoordinateSpace = ENiagaraCoordinateSpace::Local;
 			Velocity->SetIsModuleEnabled(true);
-		}
-		if (!bSurfaceRelease && Spec.Shape != EContactShape::Ripple)
-		{
-			auto* Wind = FindOrAddModule<UNiagaraStatelessModule_AccelerationForce>(Emitter);
-			Wind->AccelerationDistribution.Mode = ENiagaraDistributionMode::Binding;
-			Wind->AccelerationDistribution.ParameterBinding =
-				FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), ContactWindParameter);
-			Wind->CoordinateSpace = ENiagaraCoordinateSpace::World;
-			Wind->SetIsModuleEnabled(true);
 		}
 		if (Spec.GravityZ != 0.0f)
 		{
@@ -775,7 +829,9 @@ namespace
 		else
 		{
 			System->GetExposedParameters().AddParameter(WindParameter);
-			System->GetExposedParameters().SetParameterValue(FVector3f::ZeroVector, WindParameter);
+			System->GetExposedParameters().SetParameterValue(
+				Spec.bPerParticleWind ? FVector3f(0.0f, 0.0f, 1.0f) : FVector3f::ZeroVector,
+				WindParameter);
 		}
 		const FNiagaraVariable NormalParameter(FNiagaraTypeDefinition::GetVec3Def(), ContactNormalParameter);
 		System->GetExposedParameters().AddParameter(NormalParameter);
@@ -832,7 +888,8 @@ namespace
 				return false;
 			}
 			Handle.SetName(FName(Spec.Emitters[Index].Name), *System);
-			if (!ConfigureContactEmitter(*Handle.GetStatelessEmitter(), Spec.Emitters[Index], Material, Spec.bSurfaceRelease))
+			if (!ConfigureContactEmitter(*Handle.GetStatelessEmitter(), Spec.Emitters[Index], Material,
+				Spec.bSurfaceRelease, Spec.bPerParticleWind))
 			{
 				return false;
 			}
@@ -865,6 +922,27 @@ int32 AcContactNiagaraGenerator::GenerateSpindrift()
 			0.0f, 0.0f, FVector3f(1.65f, 1.55f, 1.38f) },
 	}, true};
 	return Source && Material && GenerateSystem(*Source, Spec, *Material) ? 0 : 1;
+}
+
+int32 AcContactNiagaraGenerator::GenerateFireflies()
+{
+	const FString Path = FString::Printf(TEXT("%s.%s"), ContactMaterialPackage, ContactMaterialName);
+	UMaterial* Material = LoadObject<UMaterial>(nullptr, *Path);
+	UNiagaraSystem* Source = LoadObject<UNiagaraSystem>(nullptr, SourceSystemPath);
+	// A shallow 3 m patch. Each insect drifts a little downwind through several
+	// flashes. The age curve eases the whole life in and out around those flashes.
+	const FContactSystemSpec Spec{TEXT("NS_AcFireflies"), {
+		{ TEXT("Fireflies"), EContactShape::Firefly, 0, 0, 150.0f, 0.0f, FVector3f(1, 0, 0), 45.0f, 6.0f, 14.0f,
+			26.0f, 38.0f, 1.0f, 1.0f, 4.5f, 6.0f, 1.0f, 0.12f, 0.78f, 0.0f, 0.2f, 5.0f, 0.0f,
+			0.0f, 0.0f, FVector3f::OneVector, TEXT("User.FireflyRate") }
+	}};
+	// One stationary flash, timed to its pooled ground light in UpdateMeadow.
+	const FContactSystemSpec Pulse{TEXT("NS_AcFireflyPulse"), {
+		{ TEXT("FireflyPulse"), EContactShape::FireflyPulse, 1, 1, 0.0f, 0.0f, FVector3f(1, 0, 0), 0.0f, 0.0f, 0.0f,
+			52.0f, 52.0f, 1.0f, 1.0f, 2.6f, 2.6f, 1.0f, 0.28f, 0.58f, 0.0f, 0.0f, 0.0f, 0.0f }
+	}};
+	return Source && Material && GenerateSystem(*Source, Spec, *Material) &&
+		GenerateSystem(*Source, Pulse, *Material) ? 0 : 1;
 }
 
 int32 AcContactNiagaraGenerator::Generate()

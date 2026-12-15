@@ -9,6 +9,8 @@
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 
+#include <cmath>
+
 // #5489: retail's <Tell:IIDString:id:text>label<\Tell> links in a plugin's chat line. The log shows the label,
 // underlined; a click on it hands the id and text to the plugins, as the retail client's link click does.
 
@@ -196,6 +198,197 @@ bool FAcChatLinksClickTest::RunTest(const FString& Parameters)
 	Request.WidgetName = TEXT("ChatLogLineLast");
 	const TCHAR* Refusal = AcUiPointer::PlanRequest(*Chat, Request, Plan);
 	TestEqual(TEXT("and refuses a line with none"), FString(Refusal ? Refusal : TEXT("")), FString(TEXT("not_clickable")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcChatLinksCoordinatesParseTest,
+	"Mattekar.UI.Chat.Links.Coordinates.Parse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcChatLinksCoordinatesParseTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	TArray<FAcChatLink> Links;
+
+	// All four quadrants and sign conventions (N/E positive, S/W negative).
+	TestTrue(TEXT("S and E"), AcChatLinks::FindCoordinates(TEXT("61.4S, 82.5E"), Links) && Links.Num() == 1);
+	if (Links.Num() == 1)
+	{
+		TestEqual(TEXT("kind is Coordinate"), Links[0].Kind, EAcChatLinkKind::Coordinate);
+		TestEqual(TEXT("span covers coordinate"), FString(TEXT("61.4S, 82.5E")).Mid(Links[0].Start, Links[0].Length),
+			FString(TEXT("61.4S, 82.5E")));
+		TestEqual(TEXT("NS is -61.4"), Links[0].NorthSouth, -61.4);
+		TestEqual(TEXT("EW is 82.5"), Links[0].EastWest, 82.5);
+	}
+
+	TestTrue(TEXT("N and W"), AcChatLinks::FindCoordinates(TEXT("12.34N, 56.78W"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == 12.34 && Links[0].EastWest == -56.78);
+	TestTrue(TEXT("N and E"), AcChatLinks::FindCoordinates(TEXT("10.5N, 20.25E"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == 10.5 && Links[0].EastWest == 20.25);
+	TestTrue(TEXT("S and W"), AcChatLinks::FindCoordinates(TEXT("33.6S, 42.2W"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == -33.6 && Links[0].EastWest == -42.2);
+
+	// Case-insensitivity, spacing variants, integers, zeros, and world-extent bounds.
+	TestTrue(TEXT("lowercase letters"), AcChatLinks::FindCoordinates(TEXT("61.4s, 82.5e"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == -61.4 && Links[0].EastWest == 82.5);
+	TestTrue(TEXT("no space after comma"), AcChatLinks::FindCoordinates(TEXT("61.4S,82.5E"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == -61.4 && Links[0].EastWest == 82.5);
+	TestTrue(TEXT("space without comma"), AcChatLinks::FindCoordinates(TEXT("61.4S 82.5E"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == -61.4 && Links[0].EastWest == 82.5);
+	TestTrue(TEXT("optional space before compass letter"), AcChatLinks::FindCoordinates(TEXT("61.4 S, 82.5 E"), Links)
+		&& Links.Num() == 1 && Links[0].NorthSouth == -61.4 && Links[0].EastWest == 82.5);
+	TestTrue(TEXT("integer coordinates"), AcChatLinks::FindCoordinates(TEXT("42N, 33E"), Links) && Links.Num() == 1
+		&& Links[0].NorthSouth == 42.0 && Links[0].EastWest == 33.0);
+	TestTrue(TEXT("zero coordinates normalize -0.0 to 0.0"), AcChatLinks::FindCoordinates(TEXT("0.0S, 0.0W"), Links)
+		&& Links.Num() == 1 && Links[0].NorthSouth == 0.0 && !std::signbit(Links[0].NorthSouth)
+		&& Links[0].EastWest == 0.0 && !std::signbit(Links[0].EastWest));
+	TestTrue(TEXT("world boundary coordinates"), AcChatLinks::FindCoordinates(TEXT("101.9S, 102.0E"), Links)
+		&& Links.Num() == 1 && Links[0].NorthSouth == -101.9 && Links[0].EastWest == 102.0);
+	TestTrue(TEXT("spaced dash after coordinate still matches"),
+		AcChatLinks::FindCoordinates(TEXT("61.4S, 82.5E - Holtburg"), Links)
+		&& Links.Num() == 1 && Links[0].NorthSouth == -61.4 && Links[0].EastWest == 82.5);
+
+	// Surrounding punctuation and multiple coordinates in one line.
+	const FString Multi(TEXT("Run from (10.5N, 20.2E) to 61.4S, 82.5W."));
+	TestTrue(TEXT("two coordinates on one line without punctuation"), AcChatLinks::FindCoordinates(Multi, Links)
+		&& Links.Num() == 2);
+	if (Links.Num() == 2)
+	{
+		TestEqual(TEXT("first span"), Multi.Mid(Links[0].Start, Links[0].Length), FString(TEXT("10.5N, 20.2E")));
+		TestEqual(TEXT("first NS"), Links[0].NorthSouth, 10.5);
+		TestEqual(TEXT("first EW"), Links[0].EastWest, 20.2);
+		TestEqual(TEXT("second span"), Multi.Mid(Links[1].Start, Links[1].Length), FString(TEXT("61.4S, 82.5W")));
+		TestEqual(TEXT("second NS"), Links[1].NorthSouth, -61.4);
+		TestEqual(TEXT("second EW"), Links[1].EastWest, -82.5);
+	}
+
+	// False-positive rejection on ordinary text and malformed coordinates.
+	const TCHAR* NonCoordinates[] = {
+		TEXT("Hello there."),
+		TEXT("You hit Drudge Skulker for 61 points of slashing damage."),
+		TEXT("Level 50, 2000 XP, 10s cooldown"),
+		TEXT("In 10 s, everyone move west."),
+		TEXT("Wait 5s, 2e5 damage"),
+		TEXT("Wait 5s, 2e-5 damage"),
+		TEXT("Wait 5s, 2e+5 damage"),
+		TEXT("61.4S, 82.5E-3"),
+		TEXT("61.4S, 82.5E+3"),
+		TEXT("82.5E, 61.4S"),
+		TEXT("10.0N, 20.0S"),
+		TEXT("10.0E, 20.0W"),
+		TEXT("150.0S, 82.5E"),
+		TEXT("61.4S, 200.0E"),
+		TEXT("-61.4S, 82.5E"),
+		TEXT("61.4S, -82.5E"),
+		TEXT("61.S, 82.5E"),
+		TEXT("1.2.3S, 4.5E"),
+		TEXT("foo61.4S, 82.5E"),
+		TEXT("61.4S, 82.5East"),
+		TEXT("61.4S, 82.5E2"),
+		TEXT("61.4S, 82.5E.com"),
+		TEXT("61.4S,, 82.5E"),
+		TEXT("61.4S,\n82.5E"),
+		TEXT("61.4S"),
+		TEXT("61.4S82.5E"),
+	};
+	for (const TCHAR* Sample : NonCoordinates)
+	{
+		TestFalse(FString::Printf(TEXT("no false positive on \"%s\""), Sample),
+			AcChatLinks::FindCoordinates(Sample, Links));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcChatLinksCoordinatesLogAndClickTest,
+	"Mattekar.UI.Chat.Links.Coordinates.Click",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcChatLinksCoordinatesLogAndClickTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	// Log integration: system line, speaker line with bracketing + timestamp, and no duplication on plugin link.
+	FAcChatLog Log;
+	FAcUiChatMessage Speech;
+	Speech.SenderName = TEXT("Ann");
+	Speech.SenderIid = 0x50000001;
+	Speech.Text = TEXT("Meet at 61.4S, 82.5E!");
+	Log.AddChat(Speech);
+	Log.SetNewestArrivalTimestamp(FDateTime(2026, 12, 15, 5, 6, 7));
+	const FAcChatLogLine Decorated = Log.GetLines().Last().WithTimestamp().WithBracketedSpeaker();
+	TestEqual(TEXT("speaker line keeps its coordinate link"), Decorated.Links.Num(), 1);
+	if (Decorated.Links.Num() == 1)
+	{
+		TestEqual(TEXT("timestamp and speaker brackets shift the span accurately"),
+			Decorated.Line.Mid(Decorated.Links[0].Start, Decorated.Links[0].Length),
+			FString(TEXT("61.4S, 82.5E")));
+		TestEqual(TEXT("NS is -61.4"), Decorated.Links[0].NorthSouth, -61.4);
+		TestEqual(TEXT("EW is 82.5"), Decorated.Links[0].EastWest, 82.5);
+	}
+
+	FAcUiSystemMessage GoArrowLine;
+	GoArrowLine.Text = TEXT("<Tell:IIDString:110011:12.34N, 56.78E>12.34N, 56.78E<\\Tell> near 61.4S, 82.5E");
+	Log.AddSystem(GoArrowLine);
+	const FAcChatLogLine& Mixed = Log.GetLines().Last();
+	TestEqual(TEXT("plugin coordinate link is not duplicated while plain coordinate beside it is added"), Mixed.Links.Num(), 2);
+	if (Mixed.Links.Num() == 2)
+	{
+		TestEqual(TEXT("first is plugin link"), Mixed.Links[0].Kind, EAcChatLinkKind::Plugin);
+		TestEqual(TEXT("second is coordinate link"), Mixed.Links[1].Kind, EAcChatLinkKind::Coordinate);
+		TestEqual(TEXT("second NS"), Mixed.Links[1].NorthSouth, -61.4);
+		TestEqual(TEXT("second EW"), Mixed.Links[1].EastWest, 82.5);
+	}
+
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the coordinate click widget checks are skipped"));
+		return true;
+	}
+	AcChatDragTests::FDragFixture Fixture;
+	UAcChatWidget* Chat = Fixture.Chat();
+	if (!TestNotNull(TEXT("Chat"), Chat))
+	{
+		return false;
+	}
+	TArray<FAcChatLink> Clicked;
+	Fixture.Domain->SetLinkClickForTests([&Clicked](const FAcChatLink& Link)
+	{
+		Clicked.Add(Link);
+		return true;
+	});
+	FAcUiSystemMessage Notice;
+	Notice.Text = TEXT("Portal is at 61.4S, 82.5E.");
+	Fixture.Model->OnSystemMessage.Broadcast(Notice);
+	Fixture.Settle(Chat);
+
+	UAcChatLineText* Line = Cast<UAcChatLineText>(Chat->FindLogLine(TEXT("ChatLogLineLast")));
+	if (!TestTrue(TEXT("the coordinate line has a link"), Line != nullptr && Line->HasLinks()))
+	{
+		return false;
+	}
+	const FGeometry& Geometry = Line->GetCachedGeometry();
+	TArray<FSlateRect> Rects;
+	Line->GetLinkRects(Geometry, Rects);
+	if (!TestEqual(TEXT("coordinate link laid out on one row"), Rects.Num(), 1))
+	{
+		return false;
+	}
+	const FVector2D OnLink(Geometry.LocalToAbsolute(FVector2D(Rects[0].GetCenter())));
+	const auto Press = [Chat](const FVector2D& At, bool bDown)
+	{
+		TSet<FKey> Held;
+		if (bDown)
+		{
+			Held.Add(EKeys::LeftMouseButton);
+		}
+		const FPointerEvent Event(0, At, At, Held, EKeys::LeftMouseButton, 0.0f, FModifierKeysState());
+		return bDown ? Chat->NativeOnMouseButtonDown(Chat->GetCachedGeometry(), Event)
+			: Chat->NativeOnMouseButtonUp(Chat->GetCachedGeometry(), Event);
+	};
+	Press(OnLink, true);
+	Press(OnLink, false);
+	TestTrue(TEXT("clicking the coordinate delivers (-61.4, 82.5)"), Clicked.Num() == 1
+		&& Clicked[0].Kind == EAcChatLinkKind::Coordinate
+		&& Clicked[0].NorthSouth == -61.4 && Clicked[0].EastWest == 82.5);
 	return true;
 }
 

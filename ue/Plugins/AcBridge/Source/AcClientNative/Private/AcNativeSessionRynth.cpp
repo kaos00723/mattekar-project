@@ -3,6 +3,7 @@
 #include "AcNativeRynthLink.h"
 #include "AcCore/AcRynthLink.h"
 #include "Containers/StringConv.h"
+#include "Math/UnrealMathUtility.h"
 #include "Misc/ScopeLock.h"
 
 #include <atomic>
@@ -41,9 +42,11 @@ void FAcNativeSessionWorker::OpenRynthLink()
 	// keys, faces and jumps for the player (RunRynthMoves). "ui": Rynth's panels, which the game thread draws
 	// (TakeRynthUi) and sends the player's input to (SendRynthUiInput). "draw3d": Rynth's shapes in the world, which
 	// the game thread draws (TakeRynthShapes), and the camera it puts labels with (SetRynthCamera).
+	// "coordinate_click": clicked map coordinates in chat (COORDINATE_CLICK).
 	Hello.Capabilities = {TEXT("select"), TEXT("own_actions"), TEXT("action_results"), TEXT("replay"), TEXT("move"),
-		TEXT("jump"), TEXT("ui"), TEXT("draw3d")};
+		TEXT("jump"), TEXT("ui"), TEXT("draw3d"), TEXT("coordinate_click")};
 	Hello.Plugins = RynthPlugins;
+	Hello.Units = TEXT("metric");
 	RynthLink = MakeUnique<FAcNativeRynthLink>(Sockets, MoveTemp(Hello));
 	UE_LOG(LogAcNativeRynth, Log, TEXT("RynthLink is on: the session connects to a RynthHost when one runs."));
 }
@@ -61,6 +64,7 @@ void FAcNativeSessionWorker::ObserveRynthPhase(EAcNativeSessionPhase InPhase, EA
 		FScopeLock Lock(&UpdateMutex);
 		RynthCommandPrefixes.clear();
 		QueuedRynthCommands.Reset();
+		QueuedRynthCoordinateClicks.Reset();
 		ResetRynthUiLocked();
 		return;
 	}
@@ -112,6 +116,18 @@ bool FAcNativeSessionWorker::QueueRynthCommandLocked(const FString& Line)
 	return true;
 }
 
+bool FAcNativeSessionWorker::RequestChatCoordinateClick(double NorthSouth, double EastWest)
+{
+	FScopeLock Lock(&UpdateMutex);
+	if (!RynthUi.bReady || bCloseRequested.load() || !FMath::IsFinite(NorthSouth) || !FMath::IsFinite(EastWest)
+		|| QueuedRynthCoordinateClicks.Num() >= MaxQueuedRynthCommands)
+	{
+		return false;
+	}
+	QueuedRynthCoordinateClicks.Add({NorthSouth, EastWest});
+	return true;
+}
+
 void FAcNativeSessionWorker::PumpRynthLink(double Now)
 {
 	FAcRynthLinkRequests Requests;
@@ -133,6 +149,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 	}
 
 	TArray<FString> RynthLines;
+	TArray<FRynthCoordinateClick> RynthCoordinateClicks;
 	TOptional<FAcNativeRynthUiView> UiView;
 	TOptional<FAcNativeRynthCamera> Camera;
 	std::vector<uint8_t> UiInput;
@@ -184,6 +201,8 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 		RynthUi.Input.clear();
 		RynthLines = MoveTemp(QueuedRynthCommands);
 		QueuedRynthCommands.Reset();
+		RynthCoordinateClicks = MoveTemp(QueuedRynthCoordinateClicks);
+		QueuedRynthCoordinateClicks.Reset();
 		if (ServerClockOffset)
 		{
 			ClockOffset = *ServerClockOffset;
@@ -214,6 +233,11 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 		}
 	}
 
+	if (Requests.bReadyChanged && RynthLink->IsReady())
+	{
+		// Send the server clock as soon as Rynth accepts HELLO rather than waiting for the 1 s cadence.
+		RynthClockTime = 0.0;
+	}
 	if (UiView)
 	{
 		RynthLink->SendUiView(*UiView);
@@ -222,6 +246,13 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 	if (Camera)
 	{
 		RynthLink->SendCamera(*Camera);
+	}
+	for (const FRynthCoordinateClick& Click : RynthCoordinateClicks)
+	{
+		if (RynthLink->IsReady())
+		{
+			RynthLink->SendCoordinateClick(Click.NorthSouth, Click.EastWest);
+		}
 	}
 	for (const FString& Command : RynthLines)
 	{
@@ -249,7 +280,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 	{
 		return;
 	}
-	if (ClockOffset && Now >= RynthClockTime)
+	if (RynthLink->IsReady() && ClockOffset && Now >= RynthClockTime)
 	{
 		RynthLink->SendServerTime(Now + *ClockOffset);
 		RynthClockTime = Now + RynthClockSeconds;

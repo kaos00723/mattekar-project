@@ -9,7 +9,7 @@
 #include "MattekarSettingsSubsystem.h"
 #include "Components/HorizontalBox.h"
 
-// Settings > Gameplay > Modern Behaviour (ADR 0060): one check box per registered behaviour, ticked by default.
+// Settings > Gameplay > Modern Behaviour (ADR 0060): one check box per registered behaviour.
 // The switches are local, machine scope, and take effect on Apply. With none registered the group is not shown.
 
 using AcSettingsWidgetPrivate::AddSectionHeading;
@@ -67,9 +67,9 @@ void UAcSettingsWidget::RefreshModernBehaviourRows(const FMattekarLocalSettingsV
 		{
 			(*CheckBox)->SetIsChecked(bTicked);
 			SetSettingsAccessibleText(*CheckBox, FText::Format(
-				NSLOCTEXT("MattekarSettings", "ModernBehaviourAccessible", "{0}, current {1}{2}, default on. {3}"),
+				NSLOCTEXT("MattekarSettings", "ModernBehaviourAccessibleWithDefault", "{0}, current {1}{2}, default {3}. {4}"),
 				Behaviour.Label, OnOffText(bTicked), ChangedText(bChanged, Presentation.bChangedMarkersSuppressed),
-				Behaviour.Description));
+				OnOffText(Behaviour.bDefaultTicked), Behaviour.Description));
 		}
 		if (const TObjectPtr<UTextBlock>* Value = ModernBehaviourValues.Find(Behaviour.Id))
 		{

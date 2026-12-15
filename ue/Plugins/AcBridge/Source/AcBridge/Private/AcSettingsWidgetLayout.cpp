@@ -676,6 +676,11 @@ UHorizontalBox* UAcSettingsWidget::MakeSliderRow(
 		Down->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleInterfaceVolumeDown);
 		Up->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleInterfaceVolumeUp);
 	}
+	else if (Name == TEXT("TerrainHighlightDistance"))
+	{
+		Down->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleTerrainHighlightDistanceDown);
+		Up->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleTerrainHighlightDistanceUp);
+	}
 	else if (Name == TEXT("NameplateDistance"))
 	{
 		Down->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleNameplateDistanceDown);

@@ -239,6 +239,7 @@ public:
 	/** #8413: the accessibility terrain highlights. */
 	void SetDraftHighlightUnclimbableSlopes(bool bValue);
 	void SetDraftHighlightImpassableWater(bool bValue);
+	void SetDraftTerrainHighlightDistance(float Value);
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Settings")
 	void SetDraftMattekarEffectsVolume(float Value);
 	void SetDraftWorldVolume(float Value);
@@ -395,6 +396,7 @@ private:
 	void RunDetectBenchmark();
 	class UMattekarGameUserSettings* GetEngineSettings() const;
 	TOptional<float> GetPreWorldRefreshRate();
+	TOptional<float> GetUnfocusedFrameRateLimit(bool bHasFocus) const;
 	void RefreshAvailableResolutions();
 	bool CommitDraftValues(
 		const FMattekarLocalSettingsValues& DesiredLocal,

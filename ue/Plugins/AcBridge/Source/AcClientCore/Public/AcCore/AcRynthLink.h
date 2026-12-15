@@ -37,6 +37,8 @@ namespace AcCore::RynthLink
 	inline constexpr uint8_t ActionResult = 0x0C;
 	// The client's camera (the "draw3d" capability, draft 0.5).
 	inline constexpr uint8_t Camera = 0x0D;
+	// Clicked map coordinate in chat (the "coordinate_click" capability): f64 ns, f64 ew (S and W negative).
+	inline constexpr uint8_t CoordinateClick = 0x0F;
 
 	// Rynth to client.
 	inline constexpr uint8_t HelloAck = 0x81;
@@ -307,6 +309,8 @@ namespace AcCore::RynthLink
 	// frame (clip = [x y z 1] x M, row by row, clip depth 0 to w), and the view's size in pixels.
 	AC_CORE_API void AppendCamera(std::vector<uint8_t>& Out, uint32_t Landblock, const float (&ViewProjection)[16],
 		float Width, float Height);
+	// COORDINATE_CLICK: f64 north-south, f64 east-west (16 bytes; N/E positive, S/W negative).
+	AC_CORE_API void AppendCoordinateClick(std::vector<uint8_t>& Out, double NorthSouth, double EastWest);
 
 	// Splits the bytes Rynth sends into frames.
 	class FFrameReader final

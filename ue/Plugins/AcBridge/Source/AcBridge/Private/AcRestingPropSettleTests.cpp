@@ -1,6 +1,7 @@
 #include "AcRestingPropSettleComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcAuthoredPropComponent.h"
 #include "AcRuntimeStaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -9,6 +10,7 @@
 #include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
 #include "Util/AcMeshCollision.h"
+#include "Util/AcMeshGeometry.h"
 
 // #3966 in miniature: a table top at Z = 75, and props the client placed a little above it.
 
@@ -216,6 +218,121 @@ bool FAcRestingPropSettleTest::RunTest(const FString& Parameters)
 	Table->SetVisibility(false);
 	TestFalse(TEXT("No drawn surface below, no gap"), CupSettle->MeasureGapCm().IsSet());
 	Table->SetVisibility(true);
+
+	// #8444: a resting prop over a Remastered authored furniture table (0x0200094D, LongInlaidTable)
+	// must measure against the drawn Remastered tabletop instead of skipping a NoCollision replacement
+	// over a hidden CameraProxy source, and wake whenever the table swaps in or out.
+	{
+		UStaticMeshComponent* RetailTable = SpawnSettleTestMesh(*World, *TableMesh, FVector(0, 400, 0));
+		UAcAuthoredPropComponent::Attach(*RetailTable, 0x0200094Du);
+		UAcAuthoredPropComponent* TableOverlay = RetailTable->GetOwner()->FindComponentByClass<UAcAuthoredPropComponent>();
+		if (TestNotNull(TEXT("LongInlaidTable attaches an authored prop overlay"), TableOverlay))
+		{
+			TableOverlay->PrepareAssets();
+			FlushAsyncLoading();
+			// First present loads the saved LongInlaidTable mesh so we can place the prop above its drawn top.
+			TableOverlay->Present(0.25f, true, false);
+			if (TestTrue(TEXT("LongInlaidTable loads its Remastered replacement"),
+				TableOverlay->bApplied && !TableOverlay->Parts.IsEmpty() && TableOverlay->Parts[0] != nullptr))
+			{
+				UStaticMeshComponent* ReplacementTable = TableOverlay->Parts[0];
+				const FBox RemasteredBox = AcUtil::DrawnGeometryBox(*ReplacementTable);
+				const FVector CenterXY(RemasteredBox.GetCenter().X, RemasteredBox.GetCenter().Y, 0.0);
+				// Place a cup 2 cm above the Remastered tabletop (and reset the table to Classic first).
+				TableOverlay->Present(0.25f, false, false);
+				UStaticMeshComponent* TableCup = SpawnSettleTestMesh(*World, *CupMesh,
+					FVector(CenterXY.X, CenterXY.Y, RemasteredBox.Max.Z + 2.0));
+				const TArray<TWeakObjectPtr<AActor>> AuthoredCellActors{RetailTable->GetOwner(), TableCup->GetOwner()};
+				UAcRestingPropSettleComponent::AttachCell(*Shell, AuthoredCellActors);
+				UAcRestingPropSettleComponent* TableCupSettle =
+					TableCup->GetOwner()->FindComponentByClass<UAcRestingPropSettleComponent>();
+				if (TestNotNull(TEXT("Cup over authored table is watched"), TableCupSettle))
+				{
+					// Restored/Classic: retail source table at Z = 75 answers the trace.
+					TestNearlyEqual(TEXT("Before Remastered swap, cup measures to the retail table top"),
+						TableCupSettle->MeasureGapCm().Get(-99.0), (RemasteredBox.Max.Z + 2.0) - 75.0, 0.1);
+					// Swap into Remastered: replacement owns ECC_Camera query, source releases it, and
+					// NotifySurfaceChanged wakes the cup to re-measure onto the Remastered tabletop.
+					TableCupSettle->SettleUntilSeconds = -1.0;
+					TableOverlay->Present(0.25f, true, false);
+					TestFalse(TEXT("Remastered hides retail table source"), RetailTable->IsVisible());
+					TestFalse(TEXT("Support-surface source drops CameraProxyTag"),
+						RetailTable->ComponentHasTag(AcUtil::CameraProxyTag));
+					TestEqual(TEXT("Support-surface source releases ECC_Camera"),
+						RetailTable->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+					TestEqual(TEXT("Support-surface source keeps weather shelter"),
+						RetailTable->GetCollisionResponseToChannel(ECC_GameTraceChannel1), ECR_Block);
+					TestTrue(TEXT("Remastered table replacement is visible"), ReplacementTable->IsVisible());
+					TestEqual(TEXT("Remastered table carries QueryOnly collision"),
+						ReplacementTable->GetCollisionEnabled(), ECollisionEnabled::QueryOnly);
+					TestEqual(TEXT("Remastered table blocks ECC_Camera"),
+						ReplacementTable->GetCollisionResponseToChannel(ECC_Camera), ECR_Block);
+					TestEqual(TEXT("Remastered table adds no pawn collision"),
+						ReplacementTable->GetCollisionResponseToChannel(ECC_Pawn), ECR_Ignore);
+					TestTrue(TEXT("Swapping table into Remastered wakes resting props above it"),
+						TableCupSettle->SettleUntilSeconds > World->GetTimeSeconds());
+					const TOptional<double> RemasteredGap = TableCupSettle->MeasureGapCm();
+					TestTrue(TEXT("Cup finds a drawn surface on the Remastered table"), RemasteredGap.IsSet());
+					if (RemasteredGap.IsSet())
+					{
+						TestTrue(FString::Printf(TEXT("Cup gap %.2f cm settles onto the Remastered tabletop"), RemasteredGap.GetValue()),
+							RemasteredGap.GetValue() >= 1.5 && RemasteredGap.GetValue() <= 4.0);
+					}
+					// Swap back to Classic: replacement drops its query body, source restores ECC_Camera,
+					// and NotifySurfaceChanged wakes the cup again.
+					TableCupSettle->SettleUntilSeconds = -1.0;
+					TableOverlay->Present(0.25f, false, false);
+					TestTrue(TEXT("Classic restores retail table visibility"), RetailTable->IsVisible());
+					TestEqual(TEXT("Classic restores retail table ECC_Camera"),
+						RetailTable->GetCollisionResponseToChannel(ECC_Camera), ECR_Block);
+					TestEqual(TEXT("Classic disables replacement table query body"),
+						ReplacementTable->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+					TestTrue(TEXT("Swapping table back to Classic wakes resting props above it"),
+						TableCupSettle->SettleUntilSeconds > World->GetTimeSeconds());
+					TestNearlyEqual(TEXT("After Classic swap, cup measures back to the retail table top"),
+						TableCupSettle->MeasureGapCm().Get(-99.0), (RemasteredBox.Max.Z + 2.0) - 75.0, 0.1);
+				}
+
+				// Review follow-up (#8444): an authored tableware prop settled onto the Remastered table
+				// must clear its cached support offset and HasSettledSupport when the table later hides
+				// or streams out, even after SupportRetrySeconds has expired.
+				TableOverlay->Present(0.25f, true, false);
+				UStaticMeshComponent* BookMesh = SpawnSettleTestMesh(*World, *CupMesh,
+					FVector(CenterXY.X, CenterXY.Y, RemasteredBox.Max.Z + 3.0));
+				UAcAuthoredPropComponent::Attach(*BookMesh, 0x02000153u);
+				UAcAuthoredPropComponent* BookOverlay = BookMesh->GetOwner()->FindComponentByClass<UAcAuthoredPropComponent>();
+				const TArray<TWeakObjectPtr<AActor>> BookCellActors{BookMesh->GetOwner()};
+				UAcRestingPropSettleComponent::AttachCell(*Shell, BookCellActors);
+				UAcRestingPropSettleComponent* BookSettle =
+					BookMesh->GetOwner()->FindComponentByClass<UAcRestingPropSettleComponent>();
+				if (TestNotNull(TEXT("Tableware book overlay attaches"), BookOverlay) &&
+					TestNotNull(TEXT("Tableware book settle component attaches"), BookSettle))
+				{
+					BookOverlay->PrepareAssets();
+					FlushAsyncLoading();
+					BookOverlay->Present(0.25f, true, false);
+					if (TestTrue(TEXT("Tableware book loads and settles onto the Remastered table"),
+						BookOverlay->bApplied && !BookOverlay->Parts.IsEmpty() &&
+						UAcAuthoredPropComponent::HasSettledSupport(*BookMesh->GetOwner())))
+					{
+						const FVector MountLocation = BookOverlay->PartMount().GetLocation();
+						TestFalse(TEXT("Tableware book has a non-zero table offset while settled"),
+							BookOverlay->Parts[0]->GetRelativeLocation().Equals(MountLocation, 0.1));
+						// Expire the retry window, then hide/restore the table.
+						BookOverlay->SupportRetrySeconds = 0.0f;
+						BookSettle->SettleUntilSeconds = -1.0;
+						TableOverlay->Present(0.25f, false, false);
+						TestFalse(TEXT("Removing the Remastered table clears HasSettledSupport"),
+							UAcAuthoredPropComponent::HasSettledSupport(*BookMesh->GetOwner()));
+						TestTrue(TEXT("Removing the Remastered table clears the tableware offset"),
+							BookOverlay->Parts[0]->GetRelativeLocation().Equals(MountLocation, 0.01));
+						TestTrue(TEXT("Removing the Remastered table wakes the generic settler"),
+							BookSettle->SettleUntilSeconds > World->GetTimeSeconds());
+					}
+				}
+			}
+		}
+	}
 
 	// #4426 outdoors: a bronze gear 42 cm across and 6 thick floats 2 cm over the ground, and its twin is set 3 cm
 	// into it. The floating one comes down; the set one is touching, not lifted out of the ground.

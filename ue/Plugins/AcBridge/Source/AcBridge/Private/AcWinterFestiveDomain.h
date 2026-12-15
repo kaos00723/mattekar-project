@@ -16,6 +16,7 @@ struct AcBridgeFrame;
 class UAcSeasonDomain;
 class UAcWorldStreamer;
 class UMaterialInterface;
+class UPointLightComponent;
 class USceneComponent;
 class UStaticMeshComponent;
 
@@ -25,14 +26,14 @@ class UStaticMeshComponent;
  * remastered props with their own lights, cosmetic and local, with no collision, so they never block the camera
  * and nothing can pick them. And it lights the towns' windows: each surface building room carries a dark winter
  * lamp (UAcWinterWindowLightComponent), which this brings up from late afternoon through the night, and holds
- * dark while the player is indoors. Default, Original View and Classic/Restored World Art
+ * dark while the player is indoors. Original View and Classic/Restored World Art
  * stand nothing and light nothing. Registered after the streamer, whose built landblocks it reads.
  *
  * A hosted row (#7982) dresses a live retail placement in place: its piece hangs at a mount point in the host's
  * frame, stands only while that host is streamed and drawn (and the named remastered part of it, where the row
  * names one), and comes down with it, so a missing or unloaded host leaves nothing floating. Its light follows the
- * eased Winter weight. Spring and Autumn rows are hosted and unlit. Each piece stands from the middle of its season's
- * ease. It never collides and nothing picks it.
+ * eased Winter weight. The same mounts serve unlit Spring, Autumn and Default dressing. Default fades out
+ * before the seasonal meshes appear at the midpoint of the ease. It never collides and nothing picks it.
  */
 UCLASS()
 class UAcWinterFestiveDomain final : public UAcDomain
@@ -62,13 +63,13 @@ public:
 	FString DescribeStatus() const;
 
 private:
-	void TickPlacements(EAcSeason Active, float Weight);
+	void TickPlacements(EAcSeason Active, float Weight, bool bAllowDefault);
 	void TickWindows(const FAcFrameContextV2& Ctx, bool bWinter, float Dt);
 	void ApplyWindows(float Weight);
 	AActor* Spawn(const AcWinterFestive::FPlacement& Placement);
 	void Reconcile(TFunctionRef<bool(uint32)> IsWanted,
 		TFunctionRef<AActor*(const AcWinterFestive::FPlacement&)> SpawnActor);
-	void ReconcileHosted(EAcSeason Active, float Weight, TFunctionRef<bool(uint32)> IsWanted,
+	void ReconcileHosted(EAcSeason Active, float Weight, bool bAllowDefault, TFunctionRef<bool(uint32)> IsWanted,
 		TFunctionRef<USceneComponent*(const AcWinterFestive::FPlacement&)> FindAnchor,
 		TFunctionRef<AActor*(const AcWinterFestive::FPlacement&, USceneComponent&)> SpawnActor);
 	/** The live host component a hosted row hangs on (its named part; the root only for an authoring probe that
@@ -78,9 +79,30 @@ private:
 	AActor* SpawnHosted(const AcWinterFestive::FPlacement& Placement, USceneComponent& Anchor);
 	FString DescribeMount(const AcWinterFestive::FPlacement& Probe) const;
 	static bool IsAnchorShown(const USceneComponent& Anchor);
-	static void ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement, float Weight);
+	struct FHostedPieceState
+	{
+		bool bInitialized = false;
+		bool bShownApplied = false;
+		bool bShown = false;
+		bool bLitApplied = false;
+		float BaseIntensityCd = 0.0f;
+		float DuskFraction = 0.0f;
+		float FlickerPhase = 0.0f;
+		uint32 FlickerSlot = 0;
+		float LastEffective = -1.0f;
+		float LastFlickerStrength = -1.0f;
+		float LastGlowComp = -1.0f;
+		TWeakObjectPtr<UPointLightComponent> Light;
+		TArray<TWeakObjectPtr<UStaticMeshComponent>, TInlineAllocator<2>> GlowMeshes;
+		TArray<TWeakObjectPtr<USceneComponent>, TInlineAllocator<4>> Meshes;
+	};
+	void InitHostedPieceState(AActor& Piece, const AcWinterFestive::FPlacement& Placement,
+		const USceneComponent* Anchor, FHostedPieceState& OutState);
+	static void ApplyHostedWeight(AActor& Piece, FHostedPieceState& State, float Weight, float LitFraction,
+		float FlickerStrength, uint32 FlickerStride, uint32 CurrentFlickerSlot, float GlowExposureComp);
 	void DestroyAll();
 	friend class FAcWinterFestiveHostedTest;
+	friend class FAcWinterFestiveLanternLightTest;
 	friend class FAcWinterFestiveLifecycleTest;
 
 	UPROPERTY(Transient)
@@ -104,6 +126,10 @@ private:
 	TArray<TWeakObjectPtr<AActor>> Standing;
 	/** Each hosted placement's host component while its piece stands (parallel to Placements). */
 	TArray<TWeakObjectPtr<USceneComponent>> Anchors;
+	/** Each hosted placement's cached light, glow meshes, schedule and flicker state (parallel to Placements). */
+	TArray<FHostedPieceState> HostedPieces;
+	uint32 FlickerTick = 0;
+	uint32 NextFlickerSlot = 0;
 	/** Async mesh loads for hosted festive pieces so world entry never stalls on LoadObject (#8357). */
 	TMap<FSoftObjectPath, TSharedPtr<FStreamableHandle>> HostedMeshLoads;
 	struct FPane

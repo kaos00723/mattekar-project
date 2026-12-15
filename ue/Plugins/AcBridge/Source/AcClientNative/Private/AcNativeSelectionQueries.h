@@ -2,6 +2,7 @@
 
 #include "HAL/Platform.h"
 
+#include <optional>
 #include <vector>
 
 namespace AcCore
@@ -24,14 +25,14 @@ class FAcNativeSelectionQueries final
 {
 public:
 	bool Refresh(const AcCore::FShadowState& World, uint32 Selection);
-	bool Observe(const AcCore::FInboundMessage& Message, uint32 PlayerId);
+	bool Observe(const AcCore::FInboundMessage& Message, uint32 PlayerId, std::optional<float>& OutHealth);
 	std::vector<uint8> TakeAction(uint32 Sequence);
 	const FAcNativeSelectionVitalState& GetState() const { return State; }
 
 private:
 	enum class EQueryKind : uint8 { None, Health, Mana };
 	EQueryKind Classify(const AcCore::FShadowState& World, uint32 Selection) const;
-	bool ApplyHealth(uint32 ObjectId, float Fraction);
+	bool ApplyHealth(uint32 ObjectId, float Fraction, std::optional<float>& OutHealth);
 	bool ApplyMana(uint32 ObjectId, float Fraction, bool bSucceeded);
 
 	FAcNativeSelectionVitalState State;

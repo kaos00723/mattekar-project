@@ -58,6 +58,19 @@ static FText DungeonModeText(EAcDungeonMode Value)
 		: NSLOCTEXT("MattekarSettings", "DungeonModeMoody", "Moody");
 }
 
+static FText UnfocusedModeText(EAcUnfocusedMode Value)
+{
+	switch (Value)
+	{
+	case EAcUnfocusedMode::Reduced:
+		return NSLOCTEXT("MattekarSettings", "UnfocusedModeReduced", "Reduced");
+	case EAcUnfocusedMode::StatusOnly:
+		return NSLOCTEXT("MattekarSettings", "UnfocusedModeStatusOnly", "Status Only");
+	default:
+		return NSLOCTEXT("MattekarSettings", "UnfocusedModeFull", "Full");
+	}
+}
+
 static FText BiomeQualityText(EAcBiomeDressingQuality Value)
 {
 	return Value == EAcBiomeDressingQuality::Off
@@ -288,6 +301,13 @@ void UAcSettingsWidget::RefreshEnvironmentAndUpscalerChoices(
 		NSLOCTEXT("MattekarSettings", "DungeonModeAccessibleDescription",
 			"Moody keeps dungeons dark and atmospheric. Bright makes dungeons easier to see without changing the outdoors."),
 		Draft.DungeonMode != Committed.DungeonMode);
+	SetChoiceRow(TEXT("UnfocusedMode"),
+		NSLOCTEXT("MattekarSettings", "UnfocusedModeLabel", "When Unfocused"),
+		UnfocusedModeText(Draft.UnfocusedMode),
+		NSLOCTEXT("MattekarSettings", "UnfocusedModeDefault", "Full"),
+		NSLOCTEXT("MattekarSettings", "UnfocusedModeAccessibleDescription",
+			"Full keeps normal rendering. Reduced caps frame rate to 15 FPS. Status Only pauses 3D rendering to free VRAM while keeping gameplay and Decal running."),
+		Draft.UnfocusedMode != Committed.UnfocusedMode);
 	SetChoiceRow(TEXT("WeatherQuality"),
 		NSLOCTEXT("MattekarSettings", "WeatherEffectsLabel", "Weather Effects"),
 		WeatherText(Draft.WeatherQuality),
@@ -494,6 +514,15 @@ void UAcSettingsWidget::RefreshAccessibleText()
 				"Highlight Impassable Water, current {0}{1}, default off. Tints open water too deep to cross in magenta."),
 			OnOffText(Draft.bHighlightImpassableWater),
 			ChangedText(Draft.bHighlightImpassableWater != Committed.bHighlightImpassableWater)));
+	}
+	if (TerrainHighlightDistanceSlider)
+	{
+		SetSettingsAccessibleText(TerrainHighlightDistanceSlider, FText::Format(
+			NSLOCTEXT("MattekarSettings", "TerrainHighlightDistanceAccessible",
+				"Terrain Highlight Distance, current {0} metres{1}, default {2} metres. Applies to slope and water highlights."),
+			FText::AsNumber(Draft.TerrainHighlightDistance, &WholeNumberFormat),
+			ChangedText(!FMath::IsNearlyEqual(Draft.TerrainHighlightDistance, Committed.TerrainHighlightDistance)),
+			FText::AsNumber(UMattekarPlayerSettings::DefaultTerrainHighlightDistance, &WholeNumberFormat)));
 	}
 	if (VSyncCheckBox)
 	{

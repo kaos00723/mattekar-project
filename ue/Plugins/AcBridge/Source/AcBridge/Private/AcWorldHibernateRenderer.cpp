@@ -7,6 +7,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "RHI.h"
@@ -41,9 +42,23 @@ static const FGeneralRendererReduction GeneralRendererReductions[] = {
 	{TEXT("r.VolumetricFog"), 0},
 	{TEXT("r.VolumetricCloud"), 0},
 	{TEXT("r.DistanceFieldAO"), 0},
-	{TEXT("r.Streaming.PoolSize"), 1},
+	// Keep the streaming pool above the ~5 MB floor of minimum resident mips so Development
+	// builds do not paint an over-budget banner over the status panel while DropMips still
+	// evicts all higher mips.
+	{TEXT("r.Streaming.PoolSize"), 16},
 	{TEXT("r.Streaming.DropMips"), 2},
 	{TEXT("r.RenderTargetPoolMin"), 0},
+	// Disable 1-pool-per-frame timeslicing on RHI pool defragmentation so freed D3D12 buffer
+	// and texture pools compact and release during the drain window instead of over minutes.
+	{TEXT("RHIPoolAllocator.DefragMaxPoolsToClear"), -1},
+};
+
+// Applied only AFTER bDisableWorldRendering is active (and restored BEFORE lifting it) so
+// D3D12's residency manager evicts unused view/scene/material heaps out of VRAM without
+// MakeResident/Evict churn during active 3D rendering.
+static const FGeneralRendererReduction PostDisableRendererReductions[] = {
+	{TEXT("D3D12.EvictAllResidentResourcesInBackground"), 1},
+	{TEXT("D3D12.ResidencyDebugBudgetMB"), 0},
 };
 
 // Frame generators disable BEFORE upscalers (matching AcUpscalerPolicy::Apply).
@@ -115,6 +130,44 @@ void FAcWorldHibernateRenderer::ApplyGeneralOverrideInt(const TCHAR* Name, int32
 	}
 }
 
+void FAcWorldHibernateRenderer::ApplyPostDisableOverrideInt(const TCHAR* Name, int32 TargetValue)
+{
+	IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name);
+	if (!Var)
+	{
+		return;
+	}
+	const EConsoleVariableFlags PrevSetBy = static_cast<EConsoleVariableFlags>(Var->GetFlags() & ECVF_SetByMask);
+	if (PrevSetBy > HibernateCVarPriority)
+	{
+		return;
+	}
+	const int32 Current = Var->GetInt();
+	if (Current != TargetValue)
+	{
+		SavedPostDisableCVars.Add({Name, Current, PrevSetBy == HibernateCVarPriority});
+		Var->Set(TargetValue, HibernateCVarPriority);
+	}
+}
+
+void FAcWorldHibernateRenderer::RestoreGeneralOverrides(const TArray<FSavedCVar>& Saved)
+{
+	for (const FSavedCVar& Entry : Saved)
+	{
+		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Entry.Name))
+		{
+			if (Entry.bWasSetByCode)
+			{
+				Var->Set(Entry.PreviousValue, HibernateCVarPriority);
+			}
+			else
+			{
+				Var->Unset(HibernateCVarPriority);
+			}
+		}
+	}
+}
+
 void FAcWorldHibernateRenderer::RestorePolicyOverrides(
 	const TArray<FSavedCVar>& Saved, bool bRestorePreviousValue)
 {
@@ -138,13 +191,14 @@ void FAcWorldHibernateRenderer::RestorePolicyOverrides(
 	}
 }
 
-void FAcWorldHibernateRenderer::BeginHibernate(UWorld* World, int32 FlushFrames)
+void FAcWorldHibernateRenderer::BeginHibernate(UWorld* World, int32 FlushFrames, int32 DrainFrames)
 {
 	if (Phase != EAcWorldHibernateRendererPhase::Active)
 	{
 		return;
 	}
 	SavedGeneralCVars.Reset();
+	SavedPostDisableCVars.Reset();
 	SavedFrameGenCVars.Reset();
 	SavedUpscalerCVars.Reset();
 	SavedRayTracingCVars.Reset();
@@ -167,12 +221,13 @@ void FAcWorldHibernateRenderer::BeginHibernate(UWorld* World, int32 FlushFrames)
 	}
 
 	FlushFramesRemaining = FMath::Max(0, FlushFrames);
+	DrainFramesRemaining = FMath::Max(0, DrainFrames);
 	Phase = EAcWorldHibernateRendererPhase::FlushingRenderer;
 
 	const FAcVideoMemoryReading Vram = AcVideoMemory::Read();
 	UE_LOG(LogAcBridge, Log,
-		TEXT("[status-only] renderer hibernate flush started (frames=%d, general=%d, upscaler=%d, fg=%d, rt=%d, vram=%.1f MB)"),
-		FlushFramesRemaining, SavedGeneralCVars.Num(), SavedUpscalerCVars.Num(),
+		TEXT("[status-only] renderer hibernate flush started (flush_frames=%d, drain_frames=%d, general=%d, upscaler=%d, fg=%d, rt=%d, vram=%.1f MB)"),
+		FlushFramesRemaining, DrainFramesRemaining, SavedGeneralCVars.Num(), SavedUpscalerCVars.Num(),
 		SavedFrameGenCVars.Num(), SavedRayTracingCVars.Num(),
 		Vram.IsValid() ? static_cast<double>(Vram.UsageBytes) / (1024.0 * 1024.0) : -1.0);
 
@@ -182,8 +237,40 @@ void FAcWorldHibernateRenderer::BeginHibernate(UWorld* World, int32 FlushFrames)
 	}
 }
 
+void FAcWorldHibernateRenderer::FinishHibernation()
+{
+	if (GIsRHIInitialized && !GUsingNullRHI)
+	{
+		ENQUEUE_RENDER_COMMAND(AcWorldHibernatePostDrainFlush)(
+			[](FRHICommandListImmediate& RHICmdList)
+			{
+				GRenderTargetPool.FreeUnusedResources();
+				RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+			});
+		FlushRenderingCommands();
+	}
+
+	DrainFramesRemaining = 0;
+	Phase = EAcWorldHibernateRendererPhase::Hibernated;
+
+	const FAcVideoMemoryReading Vram = AcVideoMemory::Read();
+	UE_LOG(LogAcBridge, Log,
+		TEXT("[status-only] renderer hibernated (world rendering disabled; vram=%.1f / %.1f MB)"),
+		Vram.IsValid() ? static_cast<double>(Vram.UsageBytes) / (1024.0 * 1024.0) : -1.0,
+		Vram.IsValid() ? static_cast<double>(Vram.BudgetBytes) / (1024.0 * 1024.0) : -1.0);
+}
+
 void FAcWorldHibernateRenderer::Tick(UWorld* World)
 {
+	if (Phase == EAcWorldHibernateRendererPhase::DrainingPools)
+	{
+		if (DrainFramesRemaining > 0 && --DrainFramesRemaining > 0)
+		{
+			return;
+		}
+		FinishHibernation();
+		return;
+	}
 	if (Phase != EAcWorldHibernateRendererPhase::FlushingRenderer)
 	{
 		return;
@@ -195,12 +282,24 @@ void FAcWorldHibernateRenderer::Tick(UWorld* World)
 
 	CoveredWorldRendering.SetViewport(World ? World->GetGameViewport() : nullptr);
 
+	for (const FGeneralRendererReduction& Reduction : PostDisableRendererReductions)
+	{
+		ApplyPostDisableOverrideInt(Reduction.Name, Reduction.Value);
+	}
+
+	if (UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr)
+	{
+		for (ULocalPlayer* LocalPlayer : GameInstance->GetLocalPlayers())
+		{
+			if (LocalPlayer)
+			{
+				LocalPlayer->CleanupViewState();
+			}
+		}
+	}
+
 	if (GIsRHIInitialized && !GUsingNullRHI)
 	{
-		if (GEngine && World)
-		{
-			GEngine->Exec(World, TEXT("r.ResetViewState"));
-		}
 		ENQUEUE_RENDER_COMMAND(AcWorldHibernateFlushPools)(
 			[](FRHICommandListImmediate& RHICmdList)
 			{
@@ -232,13 +331,18 @@ void FAcWorldHibernateRenderer::Tick(UWorld* World)
 		FlushRenderingCommands();
 	}
 
-	Phase = EAcWorldHibernateRendererPhase::Hibernated;
+	if (DrainFramesRemaining > 0)
+	{
+		Phase = EAcWorldHibernateRendererPhase::DrainingPools;
+		const FAcVideoMemoryReading Vram = AcVideoMemory::Read();
+		UE_LOG(LogAcBridge, Log,
+			TEXT("[status-only] world rendering disabled; draining RHI pools (drain_frames=%d, vram=%.1f MB)"),
+			DrainFramesRemaining,
+			Vram.IsValid() ? static_cast<double>(Vram.UsageBytes) / (1024.0 * 1024.0) : -1.0);
+		return;
+	}
 
-	const FAcVideoMemoryReading Vram = AcVideoMemory::Read();
-	UE_LOG(LogAcBridge, Log,
-		TEXT("[status-only] renderer hibernated (world rendering disabled; vram=%.1f / %.1f MB)"),
-		Vram.IsValid() ? static_cast<double>(Vram.UsageBytes) / (1024.0 * 1024.0) : -1.0,
-		Vram.IsValid() ? static_cast<double>(Vram.BudgetBytes) / (1024.0 * 1024.0) : -1.0);
+	FinishHibernation();
 }
 
 void FAcWorldHibernateRenderer::EndHibernate(UWorld* World)
@@ -248,23 +352,15 @@ void FAcWorldHibernateRenderer::EndHibernate(UWorld* World)
 		return;
 	}
 
-	// Lift world-rendering suppression first so the restored renderer CVars take effect immediately.
+	// Restore D3D12 residency budget BEFORE re-enabling 3D world rendering so the first resumed
+	// frame does not submit against a zero-MB residency limit.
+	RestoreGeneralOverrides(SavedPostDisableCVars);
+	SavedPostDisableCVars.Reset();
+
+	// Lift world-rendering suppression so the restored renderer CVars take effect immediately.
 	CoveredWorldRendering.SetViewport(nullptr);
 
-	for (const FSavedCVar& Entry : SavedGeneralCVars)
-	{
-		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Entry.Name))
-		{
-			if (Entry.bWasSetByCode)
-			{
-				Var->Set(Entry.PreviousValue, HibernateCVarPriority);
-			}
-			else
-			{
-				Var->Unset(HibernateCVarPriority);
-			}
-		}
-	}
+	RestoreGeneralOverrides(SavedGeneralCVars);
 	SavedGeneralCVars.Reset();
 
 	UMattekarSettingsSubsystem* Settings = nullptr;
@@ -288,6 +384,7 @@ void FAcWorldHibernateRenderer::EndHibernate(UWorld* World)
 	SavedFrameGenCVars.Reset();
 	SavedRayTracingCVars.Reset();
 	FlushFramesRemaining = 0;
+	DrainFramesRemaining = 0;
 	Phase = EAcWorldHibernateRendererPhase::Active;
 
 	UE_LOG(LogAcBridge, Log, TEXT("[status-only] renderer restored"));

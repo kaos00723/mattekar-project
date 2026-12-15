@@ -29,4 +29,8 @@ public:
 	/** Winter powder shed by roofs and crowns. */
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Mattekar|Weather")
 	static int32 GenerateSpindrift();
+
+	/** Generate just the meadow firefly system using the existing contact sprite. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Mattekar|Environment")
+	static int32 GenerateFireflies();
 };

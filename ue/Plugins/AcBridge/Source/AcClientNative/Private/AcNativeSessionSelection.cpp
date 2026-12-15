@@ -38,6 +38,7 @@ void FAcNativeSessionWorker::SetSelection(uint32 ObjectId)
 		ObjectId = 0;
 	}
 	bCombatAutoTargetPending = false;
+	bEarlyAutoTargetPending = false;
 	if (ChangeSelectionLocked(ObjectId))
 	{
 		GameplayCommands.NotePlayerCommand();
@@ -52,6 +53,7 @@ bool FAcNativeSessionWorker::ChangeSelectionLocked(uint32 ObjectId)
 		return false;
 	}
 	bCombatAutoTargetPending = false;
+	bEarlyAutoTargetPending = false;
 	StackSelection = {};
 	PreviousSelectedObjectId = SelectedObjectId;
 	SelectedObjectId = ObjectId;
@@ -202,24 +204,67 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestSelectionKey(uint32 Retai
 }
 
 // Transport thread: the world and the player's movement are this thread's; the selection is UpdateMutex's.
-void FAcNativeSessionWorker::ApplySelectionKey(uint32 RetailAction)
+void FAcNativeSessionWorker::ApplySelectionKey(uint32 RetailAction, double Now)
 {
-	AcCore::FSelectionKeyContext Context;
-	Context.Player = PlayerMovement.GetSnapshot().Position;
-	FScopeLock Lock(&UpdateMutex);
-	Context.Selection = SelectedObjectId;
-	Context.PreviousSelection = PreviousSelectedObjectId;
-	if (const std::optional<uint32> Target = AcCore::FindSelectionKeyTarget(WorldState,
-		static_cast<AcCore::ESelectionKey>(RetailAction), Context))
+	const AcCore::ESelectionKey Key = static_cast<AcCore::ESelectionKey>(RetailAction);
+	uint32 UseCorpseId = 0;
 	{
-		ChangeSelectionLocked(*Target && FindSelectionDescriptionLocked(*Target) ? *Target : 0u);
+		AcCore::FSelectionKeyContext Context;
+		Context.Player = PlayerMovement.GetSnapshot().Position;
+		FScopeLock Lock(&UpdateMutex);
+		if (!Context.Player.CellId)
+		{
+			if (const auto PlayerObject = WorldState.GetObjects().find(PlayerId);
+				PlayerObject != WorldState.GetObjects().end())
+			{
+				Context.Player = PlayerObject->second.Description.Physics.Position;
+			}
+		}
+		Context.Selection = SelectedObjectId;
+		Context.PreviousSelection = PreviousSelectedObjectId;
+		Context.IsCorpseOpened = [this](uint32 ObjectId)
+		{
+			return ExternalContainer.HasCorpseBeenOpened(ObjectId);
+		};
+		if (const std::optional<uint32> Target = AcCore::FindSelectionKeyTarget(WorldState, Key, Context))
+		{
+			ChangeSelectionLocked(*Target && FindSelectionDescriptionLocked(*Target) ? *Target : 0u);
+		}
+		// Retail's CPlayerSystem::OnAction (0x562BFD / 0x562C4C): after selecting, if the selected object is a
+		// corpse, invoke UseObject on it.
+		if (AcCore::IsCorpseUseSelectionKey(Key) && SelectedObjectId && !IsInventoryBusyLocked())
+		{
+			constexpr uint32 CorpseDescriptionFlag = 0x2000u;
+			if (const AcCore::FPublicWeenieDesc* Description = FindSelectionDescriptionLocked(SelectedObjectId);
+				Description && (Description->DescriptionFlags & CorpseDescriptionFlag) != 0)
+			{
+				HoldInventoryLocked();
+				UseCorpseId = SelectedObjectId;
+			}
+		}
+	}
+	if (UseCorpseId)
+	{
+		SendInventory(FAcNativeInventoryCommand{AcCore::FInventoryIntent{AcCore::EInventoryIntent::Use, UseCorpseId}, 0}, Now);
 	}
 }
 
 void FAcNativeSessionWorker::ObserveSelectionQueriesLocked(const AcCore::FInboundMessage& Message)
 {
 	const bool bSelectionChanged = SelectionQueries.Refresh(WorldState, SelectedObjectId);
-	const bool bResponseChanged = SelectionQueries.Observe(Message, PlayerId);
+	std::optional<float> Health;
+	const bool bResponseChanged = SelectionQueries.Observe(Message, PlayerId, Health);
+	if (Health)
+	{
+		if (*Health == 0.0f)
+		{
+			ConfirmCombatTargetDeathLocked(SelectedObjectId, TEXT("health"));
+		}
+		else if (ConfirmedCombatDeaths.Remove(SelectedObjectId))
+		{
+			bEarlyAutoTargetPending = false;
+		}
+	}
 	const auto* Inventory = std::get_if<AcCore::FInventoryEvent>(&Message.Payload);
 	const auto* Stack = Inventory ? std::get_if<AcCore::FStackSizeUpdate>(&Inventory->Payload) : nullptr;
 	const bool bTargetChanged = SelectedObjectId && ((Stack && Stack->ItemId == SelectedObjectId) ||

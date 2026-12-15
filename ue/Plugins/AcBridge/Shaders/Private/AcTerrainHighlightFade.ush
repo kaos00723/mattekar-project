@@ -1,0 +1,7 @@
+#pragma once
+
+// A horizontal offset from the character, in units of the chosen highlight radius.
+float AcTerrainHighlightFade(float2 OffsetInRadii)
+{
+	return 1.0 - smoothstep(0.75, 1.0, length(OffsetInRadii));
+}

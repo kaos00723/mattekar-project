@@ -84,7 +84,7 @@ std::vector<uint8> FAcNativeSelectionQueries::TakeAction(uint32 Sequence)
 	return {Message.begin(), Message.end()};
 }
 
-bool FAcNativeSelectionQueries::ApplyHealth(uint32 ObjectId, float Fraction)
+bool FAcNativeSelectionQueries::ApplyHealth(uint32 ObjectId, float Fraction, std::optional<float>& OutHealth)
 {
 	if (!HealthTarget || bHealthStopPending || ObjectId != State.ObjectId || HealthTarget != ObjectId ||
 		HealthInstance != State.Instance || Desired != EQueryKind::Health)
@@ -92,6 +92,10 @@ bool FAcNativeSelectionQueries::ApplyHealth(uint32 ObjectId, float Fraction)
 		return false;
 	}
 	const bool bValid = std::isfinite(Fraction);
+	if (bValid && Fraction >= 0.0f && Fraction <= 1.0f)
+	{
+		OutHealth = Fraction;
+	}
 	const float Value = bValid ? std::clamp(Fraction, 0.0f, 1.0f) : 0.0f;
 	const bool bChanged = State.bHealthValid != bValid || State.HealthFraction != Value;
 	State.bHealthValid = bValid;
@@ -116,8 +120,10 @@ bool FAcNativeSelectionQueries::ApplyMana(uint32 ObjectId, float Fraction, bool 
 	return bChanged;
 }
 
-bool FAcNativeSelectionQueries::Observe(const AcCore::FInboundMessage& Message, uint32 PlayerId)
+bool FAcNativeSelectionQueries::Observe(const AcCore::FInboundMessage& Message, uint32 PlayerId,
+	std::optional<float>& OutHealth)
 {
+	OutHealth.reset();
 	if (const AcCore::FMagicCombatEvent* Event = std::get_if<AcCore::FMagicCombatEvent>(&Message.Payload))
 	{
 		if (Event->Envelope && Event->Envelope->ObjectId != PlayerId)
@@ -126,7 +132,7 @@ bool FAcNativeSelectionQueries::Observe(const AcCore::FInboundMessage& Message, 
 		}
 		if (const AcCore::FQueryHealthResponse* Health = std::get_if<AcCore::FQueryHealthResponse>(&Event->Payload))
 		{
-			return ApplyHealth(Health->TargetId, Health->HealthFraction);
+			return ApplyHealth(Health->TargetId, Health->HealthFraction, OutHealth);
 		}
 	}
 	if (const AcCore::FItemManaResponse* Mana = std::get_if<AcCore::FItemManaResponse>(&Message.Payload))

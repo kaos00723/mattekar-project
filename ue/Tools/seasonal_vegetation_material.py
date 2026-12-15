@@ -339,9 +339,14 @@ return lerp(Surface,L*float3(1.20,0.98,0.66),Winter*Leaf*0.6);
 FERN_WEIGHT_CODE = 'return saturate(Season*(Role>0.5?Clump:Scenery));'
 FERN_COLOR_CODE = '''
 float W=saturate(Winter);
+float Height=dot(Position-Origin,normalize(UpPoint-Origin));
+float Rust=Autumn*(Role>0.5?ClumpStand:WorldStand);
+[branch] if(Rust>0.0)
+{
+    Surface=AcAutumnPasture(Surface,Rust,Height,0.0);
+}
 float L=dot(Surface,float3(0.2126,0.7152,0.0722));
 float3 Dead=lerp(L*float3(1.55,1.18,0.70),float3(0.20,0.15,0.09),0.45);
-float Height=dot(Position-Origin,normalize(UpPoint-Origin));
 float Frost=smoothstep(5.0,26.0,Height)*0.72;
 return lerp(Surface,lerp(Dead,float3(0.74,0.77,0.82),Frost),W*0.92);
 '''
@@ -422,11 +427,22 @@ def winter_fern(material):
     up_point = instance_position(material, up, True, 2600, 2180)
     up_point.set_editor_property('desc', FERN_HELPER)
     random = helper(unreal.MaterialExpressionPerInstanceRandom, 2600, 2260)
+    autumn = helper(unreal.MaterialExpressionCollectionParameter, 2600, 2340)
+    autumn.set_editor_property('collection', unreal.load_asset(WORLD_MPC))
+    autumn.set_editor_property('parameter_name', 'SeasonAutumn')
+    stand = helper(unreal.MaterialExpressionPerInstanceCustomData, 2600, 2420)
+    stand.set_editor_property('data_index', 8)  # AutumnStandCustomData
+    stand.set_editor_property('const_default_value', 0.0)
+    world = helper(unreal.MaterialExpressionPerInstanceCustomData, 2600, 2500)
+    world.set_editor_property('data_index', 3)  # SceneryFernStandCustomData
+    world.set_editor_property('const_default_value', 0.0)
     source, output = root_input(material, unreal.MaterialProperty.MP_BASE_COLOR)
     color = custom_node(material, FERN_DIEBACK, FERN_COLOR_CODE,
                         [('Surface', source, output), ('Winter', weight, ''), ('Position', position, ''),
-                         ('Origin', origin, ''), ('UpPoint', up_point, '')],
+                         ('Origin', origin, ''), ('UpPoint', up_point, ''), ('Autumn', autumn, ''),
+                         ('Role', role, ''), ('ClumpStand', stand, ''), ('WorldStand', world, '')],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1500)
+    color.set_editor_property('include_file_paths', ['/Plugin/AcBridge/Private/AcAutumnPasture.ush'])
     assert mel.connect_material_property(color, '', unreal.MaterialProperty.MP_BASE_COLOR)
     source, output = root_input(material, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     offset = custom_node(material, FERN_DIEBACK + ' offset', FERN_OFFSET_CODE,

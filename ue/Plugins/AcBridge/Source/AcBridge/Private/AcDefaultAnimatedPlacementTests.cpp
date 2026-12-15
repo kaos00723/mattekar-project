@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcDefaultAnimatedSceneryComponent.h"
+#include "AcSeasonDomain.h"
 #include "AcRuntimeAnimCodec.h"
 #include "AcRuntimeAnimSequence.h"
 #include "AcRuntimeSkeletalCacheDomain.h"
@@ -172,6 +173,179 @@ bool FAcDefaultAnimatedPlacementTest::RunTest(const FString& Parameters)
 	Animated->DestroyComponent();
 	Domain->ReconcileRuntimeSkeletalBindings();
 	TestEqual(TEXT("stream-out releases the rig's pin"), Cache->Resident.FindChecked(Key).PinCount, uint32(0));
+	return true;
+}
+
+static USkeletalMesh* BuildAnimatedSceneryFixtureMesh(float MinZCm, FString& OutError)
+{
+	FAcRuntimeSkeletalMeshData MeshData;
+	FAcRuntimeSkeletalBone Root;
+	Root.Name = TEXT("Root");
+	MeshData.Bones.Add(Root);
+	FAcRuntimeSkeletalBone Wing;
+	Wing.Name = TEXT("Part00");
+	Wing.ParentIndex = 0;
+	Wing.Pose = FTransform(FVector(0.0, -560.0, MinZCm));
+	MeshData.Bones.Add(Wing);
+	for (const FVector3f& Position : {
+		FVector3f(0.0f, -560.0f, MinZCm),
+		FVector3f(25.0f, -560.0f, MinZCm + 10.0f),
+		FVector3f(0.0f, -535.0f, MinZCm + 15.0f)})
+	{
+		FAcRuntimeSkinnedVertex Vertex;
+		Vertex.Position = Position;
+		MeshData.Vertices.Add(Vertex);
+	}
+	MeshData.Indices = {0, 1, 2};
+	USkeleton* Skeleton = nullptr;
+	return FAcRuntimeSkeletalMesh::Build(MeshData, Skeleton, OutError);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAirborneSceneryWinterHideTest,
+	"Mattekar.WorldStream.AirborneSceneryWinterHide",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// Issue #8466: airborne ambient orbiters hide as the presented Winter weight rises, pay no draw or
+// tick/pose cost while hidden, return when Winter fades, and leave Classic / Original View alone.
+bool FAcAirborneSceneryWinterHideTest::RunTest(const FString& Parameters)
+{
+	FString Error;
+	TStrongObjectPtr<USkeletalMesh> BirdMesh(BuildAnimatedSceneryFixtureMesh(41.2f, Error));
+	TStrongObjectPtr<USkeletalMesh> CrawlerMesh(BuildAnimatedSceneryFixtureMesh(1.5f, Error));
+	TStrongObjectPtr<USkeletalMesh> BannerMesh(BuildAnimatedSceneryFixtureMesh(154.0f, Error));
+	if (!TestNotNull(TEXT("airborne fixture builds"), BirdMesh.Get()) ||
+		!TestNotNull(TEXT("ground crawler fixture builds"), CrawlerMesh.Get()) ||
+		!TestNotNull(TEXT("grounded banner fixture builds"), BannerMesh.Get()))
+	{
+		AddError(Error);
+		return false;
+	}
+
+	UWorld::InitializationValues Initialization;
+	Initialization.AllowAudioPlayback(false).RequiresHitProxies(false).CreatePhysicsScene(false)
+		.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false)
+		.SetTransactional(false).CreateFXSystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false, NAME_None, nullptr,
+		true, ERHIFeatureLevel::Num, &Initialization);
+	if (!TestNotNull(TEXT("isolated preview world"), World))
+	{
+		return false;
+	}
+	GEngine->CreateNewWorldContext(EWorldType::EditorPreview).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	};
+
+	AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity);
+	USceneComponent* Root = NewObject<USceneComponent>(Actor);
+	Actor->SetRootComponent(Root);
+	Root->RegisterComponent();
+
+	const FVector OrbitOmega(0.0, 0.0, 0.8);
+	UAcDefaultAnimatedSceneryComponent* Bird = NewObject<UAcDefaultAnimatedSceneryComponent>(Actor);
+	Bird->SetSkeletalMeshAsset(BirdMesh.Get());
+	Bird->SetStaticAngularVelocityForTesting(OrbitOmega);
+
+	UAcDefaultAnimatedSceneryComponent* Crawler = NewObject<UAcDefaultAnimatedSceneryComponent>(Actor);
+	Crawler->SetSkeletalMeshAsset(CrawlerMesh.Get());
+	Crawler->SetStaticAngularVelocityForTesting(FVector(0.0, 0.0, -0.28));
+
+	UAcDefaultAnimatedSceneryComponent* Banner = NewObject<UAcDefaultAnimatedSceneryComponent>(Actor);
+	Banner->SetSkeletalMeshAsset(BannerMesh.Get());
+
+	TestTrue(TEXT("elevated SetOmega orbiter is classified airborne"), Bird->IsAirborneOrbiter());
+	TestFalse(TEXT("ground-level SetOmega crawler is not airborne"), Crawler->IsAirborneOrbiter());
+	TestFalse(TEXT("non-orbiting elevated prop is not airborne"), Banner->IsAirborneOrbiter());
+
+	const float GateA = UAcDefaultAnimatedSceneryComponent::ComputeWinterHideThreshold(1u);
+	const float GateB = UAcDefaultAnimatedSceneryComponent::ComputeWinterHideThreshold(2u);
+	TestTrue(TEXT("per-instance hide thresholds lie inside (0, 1)"),
+		GateA >= 0.05f && GateA <= 0.95f && GateB >= 0.05f && GateB <= 0.95f);
+	TestNotEqual(TEXT("distinct placements get distinct ease thresholds"), GateA, GateB);
+
+	Bird->SetupAttachment(Root);
+	Bird->ConfigureWinterHide(0.5f, 0.0f);
+	Bird->RegisterComponent();
+	TestTrue(TEXT("bird starts visible in Default"), Bird->IsVisible());
+	TestFalse(TEXT("bird is not winter-hidden in Default"), Bird->IsWinterHidden());
+	TestTrue(TEXT("bird starts ticking in Default"), Bird->IsComponentTickEnabled());
+
+	Bird->ApplyWinterWeight(0.25f);
+	TestTrue(TEXT("bird stays visible below its threshold"), Bird->IsVisible());
+	Bird->ApplyWinterWeight(0.5f);
+	TestFalse(TEXT("bird hides once Winter weight reaches its threshold"), Bird->IsVisible());
+	TestTrue(TEXT("bird records winter-hidden state"), Bird->IsWinterHidden());
+	TestFalse(TEXT("hidden bird disables its tick"), Bird->IsComponentTickEnabled());
+	TestFalse(TEXT("hidden bird is never considered recently drawn"), Bird->WasDrawnRecently());
+
+	// Even if a caller requests ticking while hidden, TickComponent refuses and does not spin.
+	const FQuat RotationBefore = Bird->GetComponentQuat();
+	Bird->SetPoseNeededByLights(true);
+	TestFalse(TEXT("light pose request does not wake a winter-hidden bird"), Bird->IsComponentTickEnabled());
+	Bird->SetComponentTickEnabled(true);
+	Bird->TickComponent(0.1f, LEVELTICK_All, nullptr);
+	TestFalse(TEXT("TickComponent immediately re-disables a winter-hidden bird"), Bird->IsComponentTickEnabled());
+	TestTrue(TEXT("hidden bird does not spin"), Bird->GetComponentQuat().Equals(RotationBefore));
+
+	Bird->ApplyWinterWeight(0.0f);
+	TestTrue(TEXT("bird returns when Winter fades"), Bird->IsVisible());
+	TestFalse(TEXT("winter-hidden state clears when Winter fades"), Bird->IsWinterHidden());
+	TestTrue(TEXT("returning bird re-enables tick"), Bird->IsComponentTickEnabled());
+
+	// Streaming into a landblock already in Winter must register hidden and non-ticking from frame 0.
+	UAcDefaultAnimatedSceneryComponent* LateBird = NewObject<UAcDefaultAnimatedSceneryComponent>(Actor);
+	LateBird->SetSkeletalMeshAsset(BirdMesh.Get());
+	LateBird->SetStaticAngularVelocityForTesting(OrbitOmega);
+	LateBird->SetupAttachment(Root);
+	LateBird->ConfigureWinterHide(0.5f, 1.0f);
+	LateBird->RegisterComponent();
+	TestFalse(TEXT("bird streamed during Winter registers hidden"), LateBird->IsVisible());
+	TestTrue(TEXT("bird streamed during Winter registers winter-hidden"), LateBird->IsWinterHidden());
+	TestFalse(TEXT("bird streamed during Winter never starts ticking"), LateBird->IsComponentTickEnabled());
+	LateBird->ApplyWinterWeight(0.0f);
+	TestTrue(TEXT("late bird appears when Winter ends"), LateBird->IsVisible());
+
+	// Season presentation gate: follows presented Winter weight only in Remastered, never Classic or Original View.
+	TStrongObjectPtr<UAcSeasonDomain> Season(NewObject<UAcSeasonDomain>());
+	FAcSeasonInputs Inputs;
+	Inputs.bAvailable = true;
+	Inputs.bRemasteredWorldArt = true;
+	Inputs.bOriginalView = false;
+	Inputs.Setting = EAcSeason::Winter;
+	Season->PublishInputsForTesting(Inputs);
+	TestEqual(TEXT("Remastered Winter presents full weight"),
+		UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(Season.Get()), 1.0f);
+
+	Inputs.Setting = EAcSeason::Spring;
+	Season->PublishInputsForTesting(Inputs);
+	TestEqual(TEXT("Remastered Spring presents zero winter weight"),
+		UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(Season.Get()), 0.0f);
+
+	Inputs.Setting = EAcSeason::Autumn;
+	Season->PublishInputsForTesting(Inputs);
+	TestEqual(TEXT("Remastered Autumn presents zero winter weight"),
+		UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(Season.Get()), 0.0f);
+
+	Inputs.Setting = EAcSeason::Winter;
+	Inputs.ForceWinter = -1;
+	Inputs.bRemasteredWorldArt = false;
+	Season->PublishInputsForTesting(Inputs);
+	TestEqual(TEXT("Classic never hides airborne scenery when Winter is scheduled"),
+		UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(Season.Get()), 0.0f);
+
+	Inputs.ForceWinter = 1;
+	Inputs.bOriginalView = true;
+	Season->PublishInputsForTesting(Inputs);
+	TestEqual(TEXT("Original View never hides airborne scenery even if ForceWinter is set"),
+		UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(Season.Get()), 0.0f);
+
+	Inputs.bOriginalView = false;
+	Season->PublishInputsForTesting(Inputs);
+	TestEqual(TEXT("ForceWinter lookdev override presents Winter weight"),
+		UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(Season.Get()), 1.0f);
+
 	return true;
 }
 

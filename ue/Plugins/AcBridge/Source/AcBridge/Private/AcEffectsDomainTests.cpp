@@ -541,6 +541,61 @@ bool FAcEffectsEnvironmentalParticleWindTest::RunTest(const FString&)
 	Mist.bParentLocal = false;
 	Mist.ParticleType = static_cast<int32>(EAcParticleType::Still);
 	TestFalse(TEXT("a stationary card stays fixed"), AcUtil::IsAirborneEmitter(Mist));
+
+	// Issue #8167: ground-bound bursts (Wet, Water, Mud) keep their component planted for ripples
+	// and drive airborne particles via component-local TransformOffsetScale (XY drift, Z = 1).
+	using EContactClass = EAcEnvironmentalContactParticleClassV1;
+	const FVector WetDrift =
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Wet, 1.0f, Exposed);
+	const FVector WaterDrift =
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Water, 1.0f, Exposed);
+	const FVector MudDrift =
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Mud, 1.0f, Exposed);
+	TestTrue(TEXT("exposed wet splash takes bounded horizontal downwind drift"),
+		!WetDrift.IsNearlyZero() && FMath::IsNearlyZero(WetDrift.Z) &&
+		WetDrift.GetSafeNormal().Equals(Exposed.GetSafeNormal(), KINDA_SMALL_NUMBER));
+	TestTrue(TEXT("water and mud splashes match wet drift under the same wind"),
+		WaterDrift.Equals(WetDrift, 1.0e-4) && MudDrift.Equals(WetDrift, 1.0e-4));
+	TestTrue(TEXT("opposite wind reverses airborne splash drift"),
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Wet, 1.0f, -Exposed).Equals(-WetDrift, 1.0e-4));
+	TestTrue(TEXT("sheltered splash receives no per-particle drift"),
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Wet, 0.0f, Exposed).IsNearlyZero());
+	TestTrue(TEXT("calm wind produces zero splash drift"),
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Mud, 1.0f, FVector::ZeroVector).IsNearlyZero());
+	TestTrue(TEXT("partial sky exposure scales splash drift linearly"),
+		UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+			EContactClass::Water, 0.5f, Exposed).Equals(WetDrift * 0.5, 1.0e-4));
+	TestTrue(TEXT("extreme wind splash drift stays bounded to the 150 cm cap"),
+		FMath::IsNearlyEqual(
+			UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+				EContactClass::Wet, 1.0f, FVector(2000.0, 0.0, 0.0)).Size(), 150.0, 1.0e-3));
+	// Non-ground-bound classes drift as a whole component, so their per-particle wind must stay
+	// zero to avoid double drift.
+	for (const EContactClass WholeDriftClass : { EContactClass::Dust, EContactClass::Ash,
+		EContactClass::Leaves, EContactClass::Snow, EContactClass::Grass })
+	{
+		TestTrue(TEXT("non-ground-bound contact keeps zero per-particle wind"),
+			UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffsetForTesting(
+				WholeDriftClass, 1.0f, Exposed).IsNearlyZero());
+	}
+	// Component-local User.ContactWind unrotates XY by component yaw and holds Z = 1 so
+	// SpawnLiftCm is preserved in calm, sheltered and windy states alike.
+	const FVector LocalZero =
+		UAcEffectsDomain::ResolveEnvironmentalContactLocalWindScaleForTesting(
+			FVector::ZeroVector, 90.0f);
+	TestTrue(TEXT("calm local wind scale keeps Z = 1 for spawn lift"),
+		LocalZero.Equals(FVector(0.0, 0.0, 1.0), 1.0e-4));
+	const FVector LocalUnyawed =
+		UAcEffectsDomain::ResolveEnvironmentalContactLocalWindScaleForTesting(
+			FVector(100.0, 0.0, 0.0), 90.0f);
+	TestTrue(TEXT("local wind scale unrotates world +X into local -Y at 90 deg yaw and keeps Z = 1"),
+		LocalUnyawed.Equals(FVector(0.0, -100.0, 1.0), 1.0e-3));
 	return true;
 }
 

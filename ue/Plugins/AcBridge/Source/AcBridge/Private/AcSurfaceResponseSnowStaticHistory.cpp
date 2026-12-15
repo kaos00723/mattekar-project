@@ -84,7 +84,7 @@ void UAcSurfaceResponseDomain::UpdateStaticSnowHistory()
 			}
 			if (StaticSnowHistory.Num() >= MaxStaticRecords) { continue; }
 			FAcStaticSnowHistory NewRecord;
-			NewRecord.DepthM = SampleTerrainSnowHistory(
+			NewRecord.DepthM = SampleDrawnTerrainSnowDepth(
 				Placement.LandblockWord, Placement.AcLocalOrigin) *
 				Placement.OrientationRetention * Placement.ResponseRetention;
 			NewRecord.TotalIntegral = TerrainSnowTotalIntegral;

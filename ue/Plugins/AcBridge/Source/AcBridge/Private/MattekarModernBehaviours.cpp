@@ -32,6 +32,10 @@ static const TArray<FMattekarModernBehaviour>& ShippedBehaviours()
 			NSLOCTEXT("MattekarSettings", "ModernFirmMeleeStops", "Firm Melee Stops"),
 			NSLOCTEXT("MattekarSettings", "ModernFirmMeleeStopsDescription",
 				"Your character stops where it reaches a melee target instead of sliding past it.")},
+		{TEXT("gameplay.modern.early_auto_target"), TEXT("EarlyAutoTarget"),
+			NSLOCTEXT("MattekarSettings", "ModernEarlyAutoTarget", "Early Auto Target"),
+			NSLOCTEXT("MattekarSettings", "ModernEarlyAutoTargetDescription",
+				"Auto Target picks your next target as soon as your current one dies."), false},
 		{TEXT("gameplay.modern.remote_motion"), TEXT("RemoteMotion"),
 			NSLOCTEXT("MattekarSettings", "ModernRemoteMotion", "Smooth Creature Movement"),
 			NSLOCTEXT("MattekarSettings", "ModernRemoteMotionDescription",
@@ -78,8 +82,12 @@ EMattekarModernMode MattekarModernBehaviours::Resolve(bool bTicked, bool bOrigin
 
 bool MattekarModernBehaviours::IsTicked(const FMattekarModernSettings& Settings, FName Id)
 {
-	const bool* bTicked = Settings.Find(Id);
-	return !bTicked || *bTicked;
+	if (const bool* bTicked = Settings.Find(Id))
+	{
+		return *bTicked;
+	}
+	const FMattekarModernBehaviour* Behaviour = Find(Id);
+	return !Behaviour || Behaviour->bDefaultTicked;
 }
 
 EMattekarModernMode MattekarModernBehaviours::GetMode(FName Id, const UWorld* World)
@@ -116,7 +124,7 @@ FString MattekarModernBehaviours::ConfigKey(const FMattekarModernBehaviour& Beha
 }
 
 /** A stored value: True or False, or one of the three-way values the switches stored before they were boxes. */
-static bool ParseStored(const FString& Value, bool& bOutTicked, bool& bOutCurrent)
+static void ParseStored(const FString& Value, bool& bOutTicked, bool& bOutCurrent)
 {
 	const FString Trimmed = Value.TrimStartAndEnd();
 	struct FStoredValue
@@ -133,10 +141,9 @@ static bool ParseStored(const FString& Value, bool& bOutTicked, bool& bOutCurren
 		{
 			bOutTicked = Stored.bTicked;
 			bOutCurrent = Stored.bCurrent;
-			return true;
+			return;
 		}
 	}
-	return false;
 }
 
 FMattekarModernSettings MattekarModernBehaviours::ReadFromConfig(const FConfigFile& Config, const TCHAR* Section,
@@ -146,15 +153,12 @@ FMattekarModernSettings MattekarModernBehaviours::ReadFromConfig(const FConfigFi
 	FMattekarModernSettings Settings;
 	for (const FMattekarModernBehaviour& Behaviour : Behaviours)
 	{
-		bool bTicked = true;
+		bool bTicked = Behaviour.bDefaultTicked;
 		FString Value;
 		if (Config.GetString(Section, *ConfigKey(Behaviour), Value))
 		{
 			bool bCurrent = false;
-			if (!ParseStored(Value, bTicked, bCurrent))
-			{
-				bTicked = true;
-			}
+			ParseStored(Value, bTicked, bCurrent);
 			bOutRepaired |= !bCurrent;
 		}
 		Settings.Add(Behaviour.Id, bTicked);
@@ -167,7 +171,9 @@ void MattekarModernBehaviours::WriteToConfig(FConfigFile& Config, const TCHAR* S
 {
 	for (const FMattekarModernBehaviour& Behaviour : Behaviours)
 	{
-		Config.SetString(Section, *ConfigKey(Behaviour), IsTicked(Settings, Behaviour.Id) ? TEXT("True") : TEXT("False"));
+		const bool* bTicked = Settings.Find(Behaviour.Id);
+		Config.SetString(Section, *ConfigKey(Behaviour), (bTicked ? *bTicked : Behaviour.bDefaultTicked)
+			? TEXT("True") : TEXT("False"));
 	}
 }
 

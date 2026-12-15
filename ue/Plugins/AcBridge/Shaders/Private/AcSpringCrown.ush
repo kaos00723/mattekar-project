@@ -32,9 +32,24 @@ float3 AcSpringLeaf(float3 Surface, float3 Growth, float3 LocalCm, float Leaf, f
 	float3 Pigment = lerp(float3(0.99, 1.20, 0.43), Shoot, smoothstep(0.07, 0.42, Growth.y));
 	Pigment = lerp(Pigment, float3(0.54, 1.25, 0.30), 0.76 * smoothstep(0.50, 1.0, Growth.y));
 	float Flush = smoothstep(0.1, 0.46, Growth.y) * (1.0 - smoothstep(0.55, 0.89, Growth.y));
-	float Reflectance = lerp(Light, sqrt(saturate(Light)), 0.22 + 0.16 * Top + 0.38 * Top * Flush);
-	float3 Young = Reflectance * Pigment * lerp(1.0, 1.75, Transmission);
-	return lerp(Surface, saturate(Young), Growth.x * 0.88);
+	float Pale = sqrt(saturate(Light));
+	float Reflectance = lerp(Light, Pale, 0.22 + 0.16 * Top + 0.38 * Top * Flush);
+
+	// Group the new leaves into fans near the ends of spreading limbs
+	// and the leader. Rest space keeps the colour attached as they sway.
+	float Reach = smoothstep(150.0, 430.0, length(LocalCm.xy));
+	float Leader = smoothstep(680.0, 1100.0, LocalCm.z);
+	float Bend = sin(dot(LocalCm, float3(-0.012, 0.018, 0.014)));
+	float Fan = sin(dot(LocalCm, float3(0.015, 0.009, -0.016)) + 1.6 * Bend);
+	float Open = smoothstep(0.10, 0.60, Growth.y);
+	// In the tallest trees even the inner branches clear both thresholds.
+	// Keep pockets of mature green between the fans there.
+	float Outer = max(Reach, Leader) - 0.38 * smoothstep(1150.0, 1900.0, LocalCm.z);
+	float Tips = smoothstep(0.43, 1.07, Outer + 0.32 * Fan);
+	float3 Mature = Reflectance * Pigment * (1.0 - 0.22 * Open);
+	float3 Young = Pale * float3(1.66, 2.32, 0.44);
+	float3 Colour = lerp(Mature, Young, Tips * Open) * lerp(1.0, 1.75, Transmission);
+	return lerp(Surface, saturate(Colour), Growth.x * 0.88);
 }
 
 // A species can also wear its spring colours year round. This is pigment

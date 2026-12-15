@@ -155,10 +155,13 @@ public:
 	 * ac.Crowd.Melee.ArrivalSlide, when set to 0..1, overrides it.
 	 */
 	void SetArrivalSlideScale(float Scale);
-	EAcNativeGameplayResult RequestChatCommand(const FString& Command);
+	void SetEarlyAutoTarget(bool bEnabled);
+	EAcNativeGameplayResult RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	bool CanSendRoomChat(EAcNativeChatRoom Room) const;
 	/** A click on a chat link a Decal plugin wrote, for the plugins; false without a Decal sidecar. */
 	bool RequestChatLinkClick(uint32 Id, const FString& Text);
+	/** A click on a chat coordinate (NS then EW, S and W negative), for RynthLink plugins; false without a ready link. */
+	bool RequestChatCoordinateClick(double NorthSouth, double EastWest);
 	void SetMovementInput(const FAcNativeMovementInput& Input);
 	FAcNativeGameplayStatus GetGameplayStatus() const;
 	/** Copy new session text using the same cursor convention as the retail UI event reader. */

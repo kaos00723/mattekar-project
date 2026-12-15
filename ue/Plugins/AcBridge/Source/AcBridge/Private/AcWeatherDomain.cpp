@@ -274,6 +274,11 @@ void UAcWeatherDomain::Initialize(UAcBridgeSubsystem& Owner)
 
 void UAcWeatherDomain::Deinitialize()
 {
+	ClearFireflies();
+	MeadowActivity = 0.0f;
+	FireflySystem = nullptr;
+	FireflyPulseSystem = nullptr;
+	ResetDesertHeat();
 	ResetVolcanicSteam();
 	bWeatherFrameValid = false;
 	Subsystem = nullptr;
@@ -317,6 +322,9 @@ void UAcWeatherDomain::Deinitialize()
 
 void UAcWeatherDomain::OnBridgeLost()
 {
+	ClearFireflies();
+	MeadowActivity = 0.0f;
+	ResetDesertHeat();
 	ResetVolcanicSteam();
 	bWeatherFrameValid = false;
 	ApplyClouds(0.0f, false);
@@ -440,6 +448,9 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 	if (!bValid)
 	{
+		ClearFireflies();
+		MeadowActivity = 0.0f;
+		ResetDesertHeat();
 		ResetVolcanicSteam();
 		ApplyClouds(0.0f, false);
 		FAcWeatherProfile Clear;
@@ -620,6 +631,10 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		UpdateLightingOverlay(Profile, bMaster, bVolcanicAtmosphere, Dt);
 	}
 	UpdateTransitionResidual(Dt, Speed);
+	const bool bClearWeather = bMaster && EffectiveQuality() > 0 &&
+		Profile.Kind == EAcWeatherKind::Clear && Profile.RainIntensity <= 0.0f;
+	UpdateMeadow(Ctx, bClearWeather, Dt);
+	UpdateDesertHeat(Ctx, bClearWeather, Dt);
 	UpdateCaptureMotionFrames(Dt);
 	if (bProfile)
 	{
@@ -731,12 +746,12 @@ static void RunWeatherStatus(const TArray<FString>&, UWorld* World, FOutputDevic
 		return;
 	}
 	Output.Logf(TEXT("AC_WEATHER connected=1 valid=%d settled=%d epoch=%u residual=%.3f samples=%u ")
-		TEXT("terrain=%u climate=%d snow_climate=%d snowfall=%.2f rain=%.2f"),
+		TEXT("terrain=%u climate=%d snow_climate=%d snowfall=%.2f rain=%.2f meadow=%.2f"),
 		Weather->IsWeatherFrameValid() ? 1 : 0, Weather->IsTransitionSettled() ? 1 : 0,
 		Weather->GetWeatherEpoch(), Weather->GetTransitionResidual(), Weather->GetTransitionSamples(),
 		Weather->GetPlayerTerrainType(), static_cast<int32>(Weather->GetTerrainClimate()),
 		Weather->IsPlayerRegionSnowClimate() ? 1 : 0, Weather->GetSnowfallRate(),
-		Weather->GetSurfaceRainIntensity());
+		Weather->GetSurfaceRainIntensity(), Weather->GetMeadowActivity());
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcWeatherStatusCommand(
@@ -854,6 +869,10 @@ void UAcWeatherDomain::SetupEffects()
 	}
 	RainImpactSystem = LoadObject<UNiagaraSystem>(nullptr,
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherRainCollision.NS_AcWeatherRainCollision"));
+	FireflySystem = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/Game/Mattekar/Weather/NS_AcFireflies.NS_AcFireflies"));
+	FireflyPulseSystem = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/Game/Mattekar/Weather/NS_AcFireflyPulse.NS_AcFireflyPulse"));
 	auto MakeLayerComponent = [this, WeatherMaterial, RainOrSharedMaterial, SnowOrSharedMaterial](UNiagaraSystem* System, int32 FamilyIndex, int32 LayerIndex, int32 Slot)
 	{
 		UNiagaraComponent* Layer = NewObject<UNiagaraComponent>(EffectsActor,

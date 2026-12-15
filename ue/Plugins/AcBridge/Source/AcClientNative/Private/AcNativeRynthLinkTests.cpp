@@ -21,6 +21,8 @@
 #include "SocketSubsystem.h"
 #include "Sockets.h"
 
+#include <limits>
+
 // RynthLink (re/wire/native-rynthlink.md): the native session's connection to a RynthHost, tested against a fake
 // Rynth listening on loopback, with its own discovery file.
 
@@ -208,6 +210,7 @@ bool FAcNativeRynthLinkConnectionTest::RunTest(const FString& Parameters)
 		TArray<FString> AskedPlugins;
 		HelloJson->TryGetStringArrayField(TEXT("plugins"), AskedPlugins);
 		TestEqual(TEXT("the optional plugins it asks for, by name"), AskedPlugins, Hello.Plugins);
+		TestEqual(TEXT("the distance units"), HelloJson->GetStringField(TEXT("units")), FString(TEXT("metric")));
 	}
 	TestEqual(TEXT("the kept login follows"), Rynth.ReadType(Link, Now, Requests, Frame), static_cast<int32>(RynthFrames::ServerMessage));
 	TestTrue(TEXT("byte for byte"), Frame.Body == CharacterList);
@@ -507,6 +510,21 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeRynthChatTestAccessTag>
 	{
 		FScopeLock Lock(&Worker.UpdateMutex);
 		Worker.SelectedObjectId = ObjectId;
+	}
+
+	static void PumpRynth(FAcNativeSessionWorker& Worker, double Now)
+	{
+		Worker.PumpRynthLink(Now);
+	}
+
+	static void ApplyTimeSync(FAcNativeSessionWorker& Worker, double ClockOffset, double Now)
+	{
+		AcCore::FTransportStep Step;
+		Step.bAccepted = true;
+		Step.State = AcCore::ETransportState::Connected;
+		Step.Deadline = Now + 60.0;
+		Step.ServerClockOffset = ClockOffset;
+		Worker.Apply(std::move(Step));
 	}
 
 	static TArray<FAcNativeChatCommand> DrainChat(FAcNativeSessionWorker& Worker)
@@ -929,6 +947,159 @@ bool FAcNativeRynthDraw3DTest::RunTest(const FString& Parameters)
 	Expected.F32(1920.0f).F32(1080.0f);
 	TestTrue(TEXT("the camera goes to Rynth once it is ready"), Rynth.ReadType(Link, 1.0, Clear, Frame) == RynthFrames::Camera
 		&& Frame.Body == Expected.Bytes);
+	return true;
+}
+
+static bool ReadServerTimeValue(const RynthFrames::FFrame& Frame, double& OutSeconds)
+{
+	if (Frame.Type != RynthFrames::ServerTime || Frame.Body.size() != sizeof(double))
+	{
+		return false;
+	}
+	FMemory::Memcpy(&OutSeconds, Frame.Body.data(), sizeof(double));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthServerTimeTest,
+	"Mattekar.NativeCore.RynthLink.ServerTime", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeRynthServerTimeTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeRynthChatTestAccess;
+	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+
+	// Link level: SERVER_TIME is dropped before HELLO_ACK and sent once ready.
+	{
+		FFakeRynth Rynth(Sockets);
+		FAcNativeRynthLink Link(Sockets, FAcRynthLinkHello{}, Rynth.DiscoveryPath);
+		FAcRynthLinkRequests Requests;
+		RynthFrames::FFrame Frame;
+		if (!TestTrue(TEXT("link test accepts"), Rynth.IsListening() && Rynth.Accept(Link, 1.0, Requests))
+			|| !TestEqual(TEXT("hears hello"), Rynth.ReadType(Link, 1.0, Requests, Frame), static_cast<int32>(RynthFrames::Hello)))
+		{
+			return false;
+		}
+		Link.SendServerTime(1000.0);
+		Link.SendSelection(0x80000001u);
+		TestEqual(TEXT("SERVER_TIME does not go before HELLO_ACK"), Rynth.ReadType(Link, 1.0, Requests, Frame),
+			static_cast<int32>(RynthFrames::Selection));
+		Rynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[],\"features\":[]}"));
+		const double AckDeadline = FPlatformTime::Seconds() + 3.0;
+		while (!Link.IsReady() && FPlatformTime::Seconds() < AckDeadline)
+		{
+			Link.Pump(1.0, Requests);
+			FPlatformProcess::Sleep(0.005f);
+		}
+		TestTrue(TEXT("link becomes ready"), Link.IsReady());
+		Link.SendServerTime(310000123.5);
+		double Seconds = 0.0;
+		TestTrue(TEXT("SERVER_TIME goes once ready"), Rynth.Read(Link, 1.0, Requests, Frame)
+			&& ReadServerTimeValue(Frame, Seconds) && FMath::IsNearlyEqual(Seconds, 310000123.5, 1e-6));
+	}
+
+	// Session level: waits for HELLO_ACK, sends immediately on ready, keeps 1 s cadence, and sends immediately on TimeSync re-sync.
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	FFakeRynth Rynth(Sockets);
+	FAcNativeRynthLink& Link = Access::AttachRynth(*Worker, Sockets, Rynth.DiscoveryPath);
+	double Now = 100.0;
+	Access::ApplyTimeSync(*Worker, 300000000.0, Now);
+	FAcRynthLinkRequests Requests;
+	RynthFrames::FFrame Frame;
+	if (!TestTrue(TEXT("session test accepts"), Rynth.IsListening() && Rynth.Accept(Link, Now, Requests))
+		|| !TestEqual(TEXT("hears hello"), Rynth.ReadType(Link, Now, Requests, Frame), static_cast<int32>(RynthFrames::Hello)))
+	{
+		return false;
+	}
+	Access::PumpRynth(*Worker, Now);
+	TestEqual(TEXT("session sends no SERVER_TIME before HELLO_ACK"), Rynth.ReadType(Link, Now, Requests, Frame),
+		static_cast<int32>(RynthFrames::Selection));
+
+	Rynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[],\"features\":[]}"));
+	const double ReadyDeadline = FPlatformTime::Seconds() + 3.0;
+	while (!Link.IsReady() && FPlatformTime::Seconds() < ReadyDeadline)
+	{
+		Access::PumpRynth(*Worker, Now);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	TestTrue(TEXT("session link is ready"), Link.IsReady());
+	TestEqual(TEXT("UI_VIEW precedes SERVER_TIME when becoming ready"), Rynth.ReadType(Link, Now, Requests, Frame),
+		static_cast<int32>(RynthFrames::UiView));
+	double Seconds = 0.0;
+	TestTrue(TEXT("sends SERVER_TIME immediately when ready"), Rynth.Read(Link, Now, Requests, Frame)
+		&& ReadServerTimeValue(Frame, Seconds) && FMath::IsNearlyEqual(Seconds, 300000100.0, 1e-6));
+
+	// Half a second later: still inside the 1 s cadence, so only a sentinel selection goes.
+	Access::Select(*Worker, 0x80000010u);
+	Access::PumpRynth(*Worker, Now + 0.5);
+	TestEqual(TEXT("no extra SERVER_TIME before 1 s cadence"), Rynth.ReadType(Link, Now + 0.5, Requests, Frame),
+		static_cast<int32>(RynthFrames::Selection));
+
+	// One second later: periodic SERVER_TIME goes.
+	Access::PumpRynth(*Worker, Now + 1.0);
+	TestTrue(TEXT("sends periodic SERVER_TIME at 1 s cadence"), Rynth.Read(Link, Now + 1.0, Requests, Frame)
+		&& ReadServerTimeValue(Frame, Seconds) && FMath::IsNearlyEqual(Seconds, 300000101.0, 1e-6));
+
+	// 0.2 s later, a TimeSync re-sync advances the server clock: SERVER_TIME goes immediately.
+	Access::ApplyTimeSync(*Worker, 300000005.0, Now + 1.2);
+	Access::PumpRynth(*Worker, Now + 1.2);
+	TestTrue(TEXT("sends SERVER_TIME immediately on TimeSync re-sync"), Rynth.Read(Link, Now + 1.2, Requests, Frame)
+		&& ReadServerTimeValue(Frame, Seconds) && FMath::IsNearlyEqual(Seconds, 300000106.2, 1e-6));
+
+	// Cadence restarts from the re-sync: quiet at +0.5 s, periodic send at +1.0 s.
+	Access::Select(*Worker, 0x80000011u);
+	Access::PumpRynth(*Worker, Now + 1.7);
+	TestEqual(TEXT("cadence holds after re-sync"), Rynth.ReadType(Link, Now + 1.7, Requests, Frame),
+		static_cast<int32>(RynthFrames::Selection));
+	Access::PumpRynth(*Worker, Now + 2.2);
+	TestTrue(TEXT("1 s cadence resumes after re-sync"), Rynth.Read(Link, Now + 2.2, Requests, Frame)
+		&& ReadServerTimeValue(Frame, Seconds) && FMath::IsNearlyEqual(Seconds, 300000107.2, 1e-6));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthCoordinateClickTest,
+	"Mattekar.NativeCore.RynthLink.CoordinateClick", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeRynthCoordinateClickTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	FFakeRynth Rynth(Sockets);
+	FAcNativeRynthLink Link(Sockets, FAcRynthLinkHello{}, Rynth.DiscoveryPath);
+	FAcRynthLinkRequests Requests;
+	RynthFrames::FFrame Frame;
+	if (!TestTrue(TEXT("the fake Rynth accepts"), Rynth.IsListening() && Rynth.Accept(Link, 1.0, Requests))
+		|| !TestEqual(TEXT("and hears hello"), Rynth.ReadType(Link, 1.0, Requests, Frame), static_cast<int32>(RynthFrames::Hello)))
+	{
+		return false;
+	}
+	// Before HELLO_ACK, coordinate clicks are dropped.
+	Link.SendCoordinateClick(-61.4, 82.5);
+	Rynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[],\"features\":[\"coordinate_click\"]}"));
+	double Deadline = FPlatformTime::Seconds() + 3.0;
+	while (!Link.IsReady() && FPlatformTime::Seconds() < Deadline)
+	{
+		Link.Pump(1.0, Requests);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	if (!TestTrue(TEXT("link becomes ready"), Link.IsReady()))
+	{
+		return false;
+	}
+	// Non-finite values are ignored; a valid click delivers NS then EW as two IEEE 754 doubles.
+	Link.SendCoordinateClick(std::numeric_limits<double>::quiet_NaN(), 82.5);
+	Link.SendCoordinateClick(-61.4, 82.5);
+	if (!TestEqual(TEXT("Rynth receives COORDINATE_CLICK"), Rynth.ReadType(Link, 1.0, Requests, Frame),
+		static_cast<int32>(RynthFrames::CoordinateClick))
+		|| !TestEqual(TEXT("body is 16 bytes"), static_cast<int32>(Frame.Body.size()), 16))
+	{
+		return false;
+	}
+	double NorthSouth = 0.0;
+	double EastWest = 0.0;
+	FMemory::Memcpy(&NorthSouth, Frame.Body.data(), sizeof(double));
+	FMemory::Memcpy(&EastWest, Frame.Body.data() + sizeof(double), sizeof(double));
+	TestEqual(TEXT("NS is -61.4"), NorthSouth, -61.4);
+	TestEqual(TEXT("EW is 82.5"), EastWest, 82.5);
 	return true;
 }
 

@@ -741,6 +741,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|UI")
 	bool SendChat(const FString& Text);
 
+	/** A focus-menu tell carries its recipient IID through native chat dispatch. Zero uses the command's normal route. */
+	bool SendChatWithRecipient(const FString& Text, uint32 RecipientId);
+
 	/** The command SendChat sends for an entry's text (trimmed; "/say " ahead of plain text); empty
 	 * when there is nothing to send. */
 	static FString MakeChatCommand(const FString& Text);

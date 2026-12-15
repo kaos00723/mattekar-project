@@ -7,8 +7,8 @@ tests) include: the terrain blend's site cover x road clearance x slope retentio
 where that coverage is valid), shaped by world-stable breakup noise so scoured patches and straw show through partial
 cover. On cleared roads the same exposure and site weight allow packed snow and wet wheel ruts (#7944).
 Spring leaves a wet fringe at the natural snowline. Autumn warms open turf before water and weather.
-UAcSeasonDomain writes the weights to MPC_AcWorld. All are 0 in Default, where the node returns the ground unchanged and every hookup of its Cover
-output reduces to today's value (x * 1, lerp(x, y, 0), max(x, 0)).
+UAcSeasonDomain writes the weights to MPC_AcWorld. All are 0 in Default, where dry Remastered roads
+and worn paths take mineral dust. The snow outputs stay neutral.
 
 The streamed splat (M_AcTerrainSplat) and every regional copy of it (the wetland, tundra, desert coast, barren
 mountain and Direlands masters, which duplicate the splat once and then compose over their own copy) take the same
@@ -28,7 +28,7 @@ from holtburg_ground_material import DESCRIPTION as TOWN_GROUND_DESCRIPTION
 from material_graph_edit import batch, quiet, require_no_play_session
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints
 from terrain_splat_water import SHORE_ICE_INCLUDE, shallow_water_code
-from winter_road import SLUSH_HLSL
+from winter_road import DRY_ROAD_INCLUDE, SLUSH_HLSL, WEATHER_MPC
 
 SEASON_COVER_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonCover.ush"
 SEASON_THAW_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
@@ -46,6 +46,17 @@ Cover = 0.0;
 SnowRoughness = AC_SNOW_ROUGHNESS;
 Glint = float3(0.0, 0.0, 0.0);
 ShelteredWinter = 0.0;
+// The town pass's Strength follows the requested World Art rendition. A zero
+// season weight alone would also select Classic, Restored and Original View.
+float Dry = Remastered * AcDryRoadWeight(Winter, Spring, Autumn, Rain, Wetness, SkyOpen);
+[branch] if (Dry > 0.0 && max(RoadCov, TownWear) > 0.0)
+{
+    float Patch = AcRoadDustPatch(LWCAbsXY, PixelDepth);
+    float Lane = smoothstep(0.015, 0.40 - 0.26 * Patch, RoadCov);
+    float Path = smoothstep(0.035, 0.72 - 0.29 * Patch, TownWear);
+    float Shoulder = 1.0 - smoothstep(0.25, 0.88, max(RoadCov, TownWear));
+    Ground = AcDustRoad(Ground, Dry * max(Lane, Path), Patch, Shoulder, 0.0);
+}
 // AbsXY is origin-restored UE cm (north is -Y). The streamer only rebases horizontally.
 float HeightM = WSDemote(GetWorldPosition(Parameters)).z * 0.01;
 // The block's four corners of the aridity (#8111) and the Winter shelter (#8155), read bilinearly in landblock units.
@@ -310,7 +321,7 @@ def _configure(node):
     quiet(node, "description", SNOW_DESCRIPTION)
     quiet(node, "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     quiet(node, "include_file_paths", [precision_field.INCLUDE, SEASON_COVER_INCLUDE, SEASON_THAW_INCLUDE,
-                                       SNOW_SHADING_INCLUDE, MEADOW_INCLUDE])
+                                       SNOW_SHADING_INCLUDE, MEADOW_INCLUDE, DRY_ROAD_INCLUDE])
     quiet(node, "code", SETTLED_SNOW_HLSL)
     outputs = [str(pin.get_editor_property("output_name")) for pin in node.get_editor_property("additional_outputs")]
     if outputs != ["Cover", "Glint", "SnowRoughness", "ShelteredWinter"]:
@@ -335,11 +346,23 @@ def _ground_bindings(material, nodes):
     bindings = {"Types": _source(material, gather, "IdxTex"),
                 "RoadMap": _source(material, gather, "WtTex"), "RoadUV": _source(material, gather, "UV"),
                 "TownWear": _source(material, town, "GeneratedWear"),
+                "Remastered": _source(material, town, "Strength"),
                 "Hollow": _source(material, _weather_node(nodes), "CollectionMask")}
     # #8111: the block's Spring aridity corners (SW, SE, NW, NE) and its landblock x, y. UAcWorldStreamer binds both;
     # unbound reads 0, the full green-up.
     x = gather.get_editor_property("material_expression_editor_x") - 400
     y = gather.get_editor_property("material_expression_editor_y") + 300
+    weather = unreal.load_asset(WEATHER_MPC)
+    for offset, (pin, name) in enumerate((("Rain", "RainIntensity"), ("Wetness", "Wetness"))):
+        source = next((node for node in nodes if isinstance(node, unreal.MaterialExpressionCollectionParameter)
+                       and node.get_editor_property("collection") == weather
+                       and str(node.get_editor_property("parameter_name")) == name), None)
+        if not source:
+            source = EDIT.create_material_expression(material, unreal.MaterialExpressionCollectionParameter,
+                                                     x, y - 120 * (offset + 1))
+            source.set_editor_property("collection", weather)
+            source.set_editor_property("parameter_name", name)
+        bindings[pin] = (source, "")
     # #8155: the block's Winter shelter corners, in the same order, read with the same origin.
     for offset, name in enumerate(("SpringArid", "SpringAridOrigin", "WinterShelter", "AutumnOpen",
                                    "WoodlandWest", "WoodlandCenter", "WoodlandEast")):

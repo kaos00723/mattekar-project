@@ -7,6 +7,19 @@
 #include "AcVolcanicSteam.h"
 #include "AcWeatherDomain.generated.h"
 
+USTRUCT()
+struct FAcFireflyPulse
+{
+	GENERATED_BODY()
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UNiagaraComponent> Sprite = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UPointLightComponent> Light = nullptr;
+	FIntPoint Cell = FIntPoint::ZeroValue;
+	float AgeSeconds = 0.0f;
+};
+
 /** Weather's only cross-domain presentation contract (ADR 0015 P7). */
 struct ACBRIDGE_API FAcWeatherLightingOverlay
 {
@@ -97,6 +110,8 @@ public:
 	/** The settled exterior climate around the player is Snow (the season's included, #7913). */
 	bool IsPlayerRegionSnowClimate() const { return bPlayerRegionSnowClimate; }
 	float GetCloudCoverage() const { return CurrentCloudCoverage; }
+	/** Local clear-night meadow activity, shared by the fireflies and the Ambience bus. */
+	float GetMeadowActivity() const { return MeadowActivity; }
 	float GetPrecipitationIntensity() const { return CurrentPrecipitationIntensity; }
 	/** The terrain type under the player and the settled area climate (ac.weather.Status). */
 	uint8 GetPlayerTerrainType() const { return CurrentTerrainType; }
@@ -170,6 +185,30 @@ private:
 		bool bVolcanicAtmosphere, float Dt);
 	void UpdateVolcanicSteam(const FAcFrameContextV2& Ctx, bool bEnabled, float Dt);
 	void ResetVolcanicSteam();
+	void UpdateMeadow(const FAcFrameContextV2& Context, bool bClear, float DeltaSeconds);
+	void ClearFireflies();
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UNiagaraSystem> FireflySystem = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UNiagaraSystem> FireflyPulseSystem = nullptr;
+	UPROPERTY(Transient)
+	TArray<FAcFireflyPulse> FireflyPulses;
+	float NextFireflyPulse = 0.0f;
+	UPROPERTY(Transient)
+	TMap<FIntPoint, TObjectPtr<class UNiagaraComponent>> Fireflies;
+	float MeadowActivity = 0.0f;
+	float FireflyScanSeconds = 0.0f;
+
+	void UpdateDesertHeat(const FAcFrameContextV2& Context, bool bClear, float DeltaSeconds);
+	void ResetDesertHeat();
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UProceduralMeshComponent> DesertHeat = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> DesertHeatMaterial = nullptr;
+	FVector LastHeatScan = FVector::ZeroVector;
+	float HeatScanSeconds = 0.0f;
 	void UpdateShelter(const FAcFrameContextV2& Ctx, float Dt);
 	void UpdateWind(const FAcFrameContextV2& Ctx, const FAcWeatherProfile& Profile, bool bEnabled, bool bBreezeAllowed, float Dt);
 	void UpdateRoofHeightMask(const FAcFrameContextV2& Ctx, bool bRain);

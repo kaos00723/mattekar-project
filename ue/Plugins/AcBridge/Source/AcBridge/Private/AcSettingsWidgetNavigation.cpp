@@ -322,6 +322,7 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("ReducedDynamics")) { Target = ReducedDynamicsCheckBox; }
 	else if (SettingId == TEXT("HighlightUnclimbableSlopes")) { Target = HighlightSlopesCheckBox; }
 	else if (SettingId == TEXT("HighlightImpassableWater")) { Target = HighlightWaterCheckBox; }
+	else if (SettingId == TEXT("TerrainHighlightDistance")) { Target = TerrainHighlightDistanceSlider; }
 	else if (SettingId == TEXT("MattekarEffectsVolume")) { Target = EffectsVolumeSlider; }
 	else if (SettingId == TEXT("WorldVolume")) { Target = WorldVolumeSlider; }
 	else if (SettingId == TEXT("AmbienceVolume")) { Target = AmbienceVolumeSlider; }

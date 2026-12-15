@@ -1,9 +1,12 @@
-"""Seasonal slush shared by the textured road bed and the close instanced paving (#7944)."""
+"""Seasonal finishes shared by the textured road bed and the close instanced paving."""
 import unreal
 
 import precision_field
 import surface_weather_graph as swg
 from snow_glint_graph import SNOW_SHADING_INCLUDE
+
+DRY_ROAD_INCLUDE = "/Plugin/AcBridge/Private/AcDryRoad.ush"
+WEATHER_MPC = "/Game/Mattekar/RuntimeContent/MPC_AcWeather"
 
 # The road map is a continuous region texture. A small ring finds the long
 # axis, then the imbalance across it locates the middle of the travelled lane.
@@ -84,6 +87,14 @@ SLUSH_HLSL = """
 PAVING_HLSL = """
 Roughness = 0.9;
 Fill = 0.0;
+float Dry = AcDryRoadWeight(Winter, Spring, Autumn, Rain, Wetness, SkyOpen);
+[branch] if (Dry > 0.0)
+{
+    float Patch = AcRoadDustPatch(LWCAbsXY, PixelDepth);
+    float Recess = 1.0 - smoothstep(0.12, 0.173, max(Tint.r, max(Tint.g, Tint.b)));
+    Ground = AcDustRoad(Ground, Dry, Patch, Edge, Recess);
+    Roughness += 0.07 * Dry * Patch;
+}
 // #8155: the terrain MID's Winter shelter corners (copied with its other uniforms), read as the splat reads them.
 float2 ShelterUV = saturate(float2(AbsXY.x, -AbsXY.y) * (1.0 / 19200.0) - ShelterOrigin.xy);
 float W = Winter * (1.0 - saturate(lerp(lerp(WinterShelter.x, WinterShelter.y, ShelterUV.x),
@@ -142,8 +153,8 @@ return Ground;
 """
 
 
-def compose_paving(mat, color, tint, world_mpc, coverage_default):
-    """Settle snow across the road bed, sharing its orientation with the normal output."""
+def compose_paving(mat, color, tint, edge, world_mpc, coverage_default):
+    """Dry the paving or settle snow across the road bed before the wet response."""
     mel = unreal.MaterialEditingLibrary
 
     def make(cls, x=-800, y=0):
@@ -156,15 +167,19 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
             node.set_editor_property(prop, value)
         return node
 
+    def driver(collection, name):
+        node = make(unreal.MaterialExpressionCollectionParameter)
+        node.set_editor_property("collection", unreal.load_asset(collection))
+        node.set_editor_property("parameter_name", name)
+        return node
+
     world = precision_field.add_world_position_cm(make, world_mpc, -1200, 0)
     xy = make(unreal.MaterialExpressionComponentMask)
     xy.set_editor_property("r", True)
     xy.set_editor_property("g", True)
     xy.set_editor_property("b", False)
     mel.connect_material_expressions(world, "", xy, "")
-    winter = make(unreal.MaterialExpressionCollectionParameter)
-    winter.set_editor_property("collection", unreal.load_asset(world_mpc))
-    winter.set_editor_property("parameter_name", "SeasonWinter")
+    winter = driver(world_mpc, "SeasonWinter")
     up = make(unreal.MaterialExpressionConstant3Vector)
     up.set_editor_property("constant", unreal.LinearColor(0, 0, 1, 1))
     transform = make(unreal.MaterialExpressionTransform)
@@ -177,6 +192,8 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
     default = unreal.load_asset(coverage_default)
     bindings = {
         "Ground": color, "Tint": tint, "Winter": winter, "AbsXY": xy,
+        "Edge": edge, "Spring": driver(world_mpc, "SeasonSpring"), "Autumn": driver(world_mpc, "SeasonAutumn"),
+        "Rain": driver(WEATHER_MPC, "RainIntensity"), "Wetness": driver(WEATHER_MPC, "Wetness"),
         "BedNormal": bed,
         "PixelDepth": make(unreal.MaterialExpressionPixelDepth),
         "Scale": parameter(unreal.MaterialExpressionVectorParameter, "ControlScale"),
@@ -190,9 +207,9 @@ def compose_paving(mat, color, tint, world_mpc, coverage_default):
         "SkyOpen": swg.build_sky_open(mat, world_mpc, coverage_default),
     }
     node = make(unreal.MaterialExpressionCustom, -500, 0)
-    node.set_editor_property("description", "Winter road slush on paving")
+    node.set_editor_property("description", "Dry mineral dust and winter slush on paving")
     node.set_editor_property("include_file_paths", [
-        precision_field.INCLUDE, "/Plugin/AcBridge/Private/AcSeasonThaw.ush", SNOW_SHADING_INCLUDE])
+        precision_field.INCLUDE, "/Plugin/AcBridge/Private/AcSeasonThaw.ush", SNOW_SHADING_INCLUDE, DRY_ROAD_INCLUDE])
     node.set_editor_property("code", PAVING_HLSL)
     node.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     pins = []

@@ -53,7 +53,7 @@ bool FAcNativeSessionWorker::CanSendRoomChat(EAcNativeChatRoom Room) const
 	return Update.Phase == EAcNativeSessionPhase::InWorld && !bCloseRequested.load() && ResolveRoomChatLocked(Room);
 }
 
-EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString& Command)
+EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString& Command, uint32 RecipientId)
 {
 	if (const TOptional<EAcNativeClientQuestionAction> Question = AcParseNativeClientQuestion(Command))
 	{
@@ -74,6 +74,17 @@ EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString&
 	if (Result != EAcNativeGameplayResult::Queued)
 	{
 		return Result;
+	}
+	if (RecipientId)
+	{
+		if (Parsed.Recipient.IsEmpty() || Parsed.Text.IsEmpty())
+		{
+			return EAcNativeGameplayResult::InvalidText;
+		}
+		// The focus menu captured the selected IID when the player pressed Enter. Decal may hold
+		// the line while the selection changes, so keep that IID through the offer and send by ID.
+		Parsed.Recipient.Reset();
+		Parsed.RecipientId = RecipientId;
 	}
 	return SubmitParsedChat(MoveTemp(Parsed));
 }

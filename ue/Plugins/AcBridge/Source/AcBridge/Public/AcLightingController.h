@@ -103,7 +103,8 @@ private:
 	/** Drive the geometry sun, the atmosphere sun and the second-moon lights from the client's
 	 *  live lighting state. Dt is the real frame time for the night-light crossfade (#1477). */
 	void UpdateAcSun(const struct AcLighting& Lighting, bool bIndoors,
-		const FAcWeatherLightingOverlay& WeatherOverlay, const FAcSeasonLightingOverlay& SeasonOverlay, float Dt);
+		const FAcWeatherLightingOverlay& WeatherOverlay, const FAcSeasonLightingOverlay& SeasonOverlay,
+		float ClearAfternoonWeight, float Dt);
 	/** UpdateAcSun's phases, in call order: the outdoor geometry directionals (the map suns), the
 	 *  outdoor atmosphere-only sky lights, the flat world-ambient SkyLight, and the day/night sky +
 	 *  cloud level (returns the weather-composed sky factor). */

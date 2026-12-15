@@ -382,8 +382,12 @@ void FAcNativeSessionWorker::Apply(AcCore::FTransportStep Step)
 	LinkStatus.Observe(Step, FPlatformTime::Seconds());
 	if (Step.ServerClockOffset)
 	{
-		FScopeLock Lock(&UpdateMutex);
-		ServerClockOffset = Step.ServerClockOffset;
+		{
+			FScopeLock Lock(&UpdateMutex);
+			ServerClockOffset = Step.ServerClockOffset;
+		}
+		// Send the newly synced clock to Rynth on the next pump rather than waiting for the 1 s cadence.
+		RynthClockTime = 0.0;
 	}
 	const AcCore::FTransportNetError* NetError = Step.NetError ? &*Step.NetError : nullptr;
 	if (NetError && (NetError->StringId || NetError->TableId))

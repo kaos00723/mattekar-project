@@ -2,6 +2,7 @@
 
 #include "AcCore/AcCombatGameplay.h"
 #include "AcCore/AcMagicCombatEvents.h"
+#include "AcCore/AcMotionInterpreter.h"
 #include "AcCore/AcSelectionCycle.h"
 #include "AcNativeCasting.h"
 #include "AcNativeCombat.h"
@@ -9,6 +10,9 @@
 #include "HAL/PlatformTime.h"
 #include "HAL/UnrealMemory.h"
 #include "Misc/ScopeLock.h"
+
+#include <algorithm>
+#include <string_view>
 
 EAcNativeGameplayResult FAcNativeSessionWorker::RequestCombat(const FAcNativeCombatInput& Input)
 {
@@ -134,8 +138,111 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	return AcDecal::EResult::Unavailable;
 }
 
+static constexpr uint32 CombatCreatureItemType = 0x10u;
+
+static bool HasServerDeathMotion(const AcCore::FPhysicsDesc& Physics)
+{
+	if (!Physics.DecodedMovement || Physics.AutonomousMovement)
+	{
+		return false;
+	}
+	const auto* Motion = std::get_if<AcCore::FInterpretedMotionState>(&Physics.DecodedMovement->Motion);
+	constexpr uint16 DeathIndex = static_cast<uint16>(AcCore::MotionCommand::Dead);
+	return Motion && (Motion->ForwardCommandIndex == DeathIndex ||
+		std::any_of(Motion->Actions.begin(), Motion->Actions.end(),
+			[](const AcCore::FMotionAction& Action) { return Action.CommandIndex == DeathIndex && !Action.bAutonomous; }));
+}
+
+static std::string_view ReadKillVictimName(std::string_view Line)
+{
+	// KillerNotification has several sentence forms (re/wire/decal-server-chat.md). Names in other
+	// positions may be incidental. The id-bearing death motion still handles unknown wording.
+	constexpr std::string_view SendingPrefix = "Your assault sends ";
+	if (Line.starts_with(SendingPrefix) && Line.ends_with(" death!"))
+	{
+		const std::string_view Remainder = Line.substr(SendingPrefix.size());
+		const size_t End = Remainder.rfind(" to ");
+		return End == std::string_view::npos ? std::string_view{} : Remainder.substr(0, End);
+	}
+	if (Line.starts_with("You ") && Line.ends_with("!"))
+	{
+		const size_t VerbEnd = Line.find(' ', 4);
+		return VerbEnd == std::string_view::npos ? std::string_view{} : Line.substr(VerbEnd + 1, Line.size() - VerbEnd - 2);
+	}
+	if (const size_t End = Line.find(" is "); End != std::string_view::npos && Line.ends_with("by your assault!"))
+	{
+		return Line.substr(0, End);
+	}
+	if (const size_t End = Line.rfind("'s "); End != std::string_view::npos && Line.ends_with(" corpse smolders before you!"))
+	{
+		return Line.substr(0, End);
+	}
+	return {};
+}
+
+static uint32 FindNamedCombatVictim(const AcCore::FShadowState& World, std::string_view Name)
+{
+	// The event envelope identifies the recipient. Kill prose and weapon-hit feedback carry only a name.
+	// If the name fits multiple objects, their id-bearing health or motion update will identify the victim.
+	uint32 Victim = 0;
+	for (const auto& [Id, Object] : World.GetObjects())
+	{
+		const AcCore::FPublicWeenieDesc& Description = Object.Description.Weenie;
+		if (!(Description.ItemType & CombatCreatureItemType) || Description.Name.Text != Name)
+		{
+			continue;
+		}
+		if (Victim)
+		{
+			return 0;
+		}
+		Victim = Id;
+	}
+	return Victim;
+}
+
+void FAcNativeSessionWorker::ConfirmCombatTargetDeathLocked(uint32 ObjectId, const TCHAR* Source)
+{
+	if (!bEarlyAutoTarget.load() || !ObjectId || ObjectId == PlayerId || ConfirmedCombatDeaths.Contains(ObjectId))
+	{
+		return;
+	}
+	const auto Object = WorldState.GetObjects().find(ObjectId);
+	if (Object != WorldState.GetObjects().end() && (Object->second.Description.Weenie.ItemType & CombatCreatureItemType))
+	{
+		ConfirmedCombatDeaths.Add(ObjectId);
+		if (SelectedObjectId == ObjectId)
+		{
+			bEarlyAutoTargetPending = true;
+			UE_LOG(LogAcNativeSession, Verbose, TEXT("Native auto-target: selected 0x%08X died (%s)"), ObjectId, Source);
+		}
+	}
+}
+
 void FAcNativeSessionWorker::ObserveCombatAutoTargetLocked(const AcCore::FInboundMessage& Message, double Now)
 {
+	if (Message.bCreatedObjectInstance || Message.DeletedObject)
+	{
+		if (ConfirmedCombatDeaths.Remove(Message.ObjectId) && Message.ObjectId == SelectedObjectId)
+		{
+			bEarlyAutoTargetPending = false;
+		}
+	}
+	else if (std::holds_alternative<AcCore::FPlayerTeleport>(Message.Payload))
+	{
+		bEarlyAutoTargetPending = false;
+	}
+	else if (bEarlyAutoTarget.load() && (std::holds_alternative<AcCore::FUpdateMotion>(Message.Payload) ||
+		std::holds_alternative<AcCore::FUpdatePositionAndMovement>(Message.Payload)))
+	{
+		// Read the reduced wire state. The shadow already checked the instance and movement stamps.
+		const auto Object = WorldState.GetObjects().find(Message.ObjectId);
+		if (Object != WorldState.GetObjects().end() && HasServerDeathMotion(Object->second.Description.Physics))
+		{
+			ConfirmCombatTargetDeathLocked(Message.ObjectId, TEXT("death motion"));
+		}
+	}
+
 	const auto* Event = std::get_if<AcCore::FMagicCombatEvent>(&Message.Payload);
 	using AcCore::EMagicCombatEventType;
 	if (!Event || (Event->Envelope && Event->Envelope->ObjectId != PlayerId))
@@ -153,6 +260,29 @@ void FAcNativeSessionWorker::ObserveCombatAutoTargetLocked(const AcCore::FInboun
 		LastDefendedAttackTime.Reset();
 		bCombatAutoTargetPending = false;
 	}
+	if (bEarlyAutoTarget.load())
+	{
+		if (Event->Type == EMagicCombatEventType::AttackerNotification)
+		{
+			const auto* Hit = std::get_if<AcCore::FCombatHit>(&Event->Payload);
+			if (Hit && Hit->HealthFraction == 0.0 && !Hit->OtherName.empty())
+			{
+				ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Hit->OtherName), TEXT("weapon hit"));
+			}
+		}
+		else if (Event->Type == EMagicCombatEventType::KillerNotification)
+		{
+			const auto* Line = std::get_if<std::string>(&Event->Payload);
+			if (Line)
+			{
+				const std::string_view Name = ReadKillVictimName(*Line);
+				if (!Name.empty())
+				{
+					ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Name), TEXT("kill notification"));
+				}
+			}
+		}
+	}
 }
 
 void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPortal)
@@ -166,12 +296,17 @@ void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPort
 	const bool bModeChanged = Mode != AutoTargetMode;
 	AutoTargetMode = Mode;
 	const bool bSelectionTrigger = bCombatAutoTargetPending && !SelectedObjectId;
+	const bool bHasAutoTarget = IsPlayerOptionEnabled(AC_PLAYER_OPTION_AUTO_TARGET);
+	const bool bModern = bEarlyAutoTarget.load();
+	const bool bEarlySelectionTrigger = bEarlyAutoTargetPending && bModern && bHasAutoTarget;
 	bCombatAutoTargetPending = false;
-	if ((!bModeChanged && !bSelectionTrigger) || (Mode != ECombatMode::Melee && Mode != ECombatMode::Missile))
+	bEarlyAutoTargetPending = false;
+	if ((!bModeChanged && !bSelectionTrigger && !bEarlySelectionTrigger) ||
+		(Mode != ECombatMode::Melee && Mode != ECombatMode::Missile))
 	{
 		return;
 	}
-	if (bModeChanged)
+	if (bModeChanged && !bEarlySelectionTrigger)
 	{
 		const uint32 AttackTarget = AcCore::ResolveCombatTarget(WorldState, SelectedObjectId);
 		if (SelectedObjectId != PlayerId)
@@ -183,7 +318,7 @@ void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPort
 			return;
 		}
 	}
-	if (!IsPlayerOptionEnabled(AC_PLAYER_OPTION_AUTO_TARGET))
+	if (!bHasAutoTarget)
 	{
 		return;
 	}
@@ -200,9 +335,18 @@ void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPort
 	constexpr double RecentAttackerSeconds = 15.0;
 	const bool bRecentAttack = LastDefendedAttackTime.IsSet() &&
 		Now - LastDefendedAttackTime.GetValue() < RecentAttackerSeconds;
-	if (const std::optional<uint32> Target = AcCore::FindCombatAutoTarget(WorldState, Context, bRecentAttack))
+	std::function<bool(uint32)> IsExcluded;
+	if (bModern && !ConfirmedCombatDeaths.IsEmpty())
+	{
+		IsExcluded = [this](uint32 Id) { return ConfirmedCombatDeaths.Contains(Id); };
+	}
+	if (const std::optional<uint32> Target = AcCore::FindCombatAutoTarget(WorldState, Context, bRecentAttack, IsExcluded))
 	{
 		ChangeSelectionLocked(*Target);
+	}
+	else if (bEarlySelectionTrigger)
+	{
+		ChangeSelectionLocked(0);
 	}
 }
 

@@ -1,6 +1,7 @@
 #include "AcSurfaceResponseInternal.h"
 #include "AcSurfaceResponseDomain.h"
 #include "AcAssetLibrary.h"
+#include "AcEffectsDomain.h"
 #include "AcWorldStreamer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -245,6 +246,116 @@ bool FAcSurfaceResponseSnowResizeTest::RunTest(const FString& Parameters)
 	Domain->ReleaseSurfaceResources();
 	TestTrue(TEXT("recreating snow buffer after Low succeeds"), Domain->EnsureSnowResources(World, true));
 	TestEqual(TEXT("recreated buffer skips one-time editor startup scrub"), Domain->SnowStartupScrubRemaining, 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSurfaceResponseDrawnSnowDepthTest,
+	"Mattekar.Environment.SurfaceResponse.DrawnSnowDepth",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSurfaceResponseDrawnSnowDepthTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	constexpr uint32 ShoushiBlock = 0xD954;
+	constexpr uint32 HoltburgBlock = 0xA9B4;
+	constexpr int32 TileSize = AcSurfaceResponsePrivate::SnowHistoryTexelsPerBlock;
+	const FVector Local(152.27, 91.31, 20.0);
+
+	// Pure policy boundary checks (#8454).
+	TestEqual(TEXT("dormant buffer reports no drawn terrain snow"),
+		AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(true, true, false, true, 0.30f, 0.0f, 0.30f), 0.0f);
+	TestEqual(TEXT("zero upper bound reports no drawn terrain snow"),
+		AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(true, true, true, true, 0.0f, 0.0f, 0.30f), 0.0f);
+	TestEqual(TEXT("out-of-window block reports no drawn terrain snow"),
+		AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(true, true, true, false, 0.30f, 0.0f, 0.30f), 0.0f);
+	TestEqual(TEXT("missing ground buffer on High/Ultra reports no drawn terrain snow"),
+		AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(true, false, true, true, 0.30f, 0.25f, 0.30f), 0.0f);
+	TestEqual(TEXT("active in-window tile clamps to upper bound"),
+		AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(true, true, true, true, 0.20f, 0.0f, 0.30f), 0.20f);
+	TestEqual(TEXT("Low tier follows direct snow cover depth"),
+		AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(false, false, false, false, 0.20f, 0.12f, 0.30f), 0.12f);
+
+	// Domain state regression: stale Winter tile at Shoushi must not produce snow depth or snow
+	// footstep puffs once the ground buffer is dormant, unanchored, or anchored elsewhere.
+	TStrongObjectPtr<UAcSurfaceResponseDomain> Domain(NewObject<UAcSurfaceResponseDomain>());
+	Domain->TerrainSnowDepthHistory.Init(0.0f, 65536);
+	Domain->TerrainSnowDepthHistory[ShoushiBlock] = 0.30f;
+	UAcSurfaceResponseDomain::FAcTerrainSnowTile StaleTile;
+	StaleTile.Depth.Init(255, TileSize * TileSize);
+	Domain->TerrainSnowTiles.Add(ShoushiBlock, MoveTemp(StaleTile));
+	Domain->SnowDepthA = NewObject<UTextureRenderTarget2D>(Domain.Get());
+	Domain->bSnowGroundBufferTier = true;
+
+	// 1. Dormant / post-ResetSnow (e.g. returned to Shoushi in Autumn after Winter snowfall).
+	Domain->bSnowSimulationAwake = false;
+	Domain->bHaveSnowAnchor = false;
+	Domain->SnowDepthUpperBound = 0.0f;
+	const float DormantDepth = Domain->SampleDrawnTerrainSnowDepth(ShoushiBlock, Local);
+	TestEqual(TEXT("dormant Shoushi returns zero drawn snow despite stale 0.30 m Winter tile"),
+		DormantDepth, 0.0f);
+
+	FAcEnvironmentPresentationState Environment;
+	Environment.EnvironmentStateGeneration = 5;
+	Environment.bValid = true;
+	Environment.bWeatherValid = true;
+	Environment.bSpatialServicesValid = true;
+	FAcEnvironmentSpatialSampleV1 Spatial;
+	Spatial.EnvironmentStateGeneration = Environment.EnvironmentStateGeneration;
+	Spatial.SkyExposure = 1.0f;
+	Spatial.TerrainHeightAbsoluteCm = 2000.0f;
+	Spatial.bTerrainHeightValid = true;
+	Spatial.bValid = true;
+	Spatial.VisibleSnowCover = 0.0f;
+	Spatial.TerrainSnowDepthM = DormantDepth;
+	TestEqual(TEXT("Autumn grass footsteps classify as Grass, not Snow"),
+		UAcEffectsDomain::ClassifyEnvironmentalContactForTesting(
+			Environment, Spatial, EAcTerrainFootingV1::Grass, 2005.0f).Class,
+		EAcEnvironmentalContactParticleClassV1::Grass);
+
+	// 2. Awake on another 3x3 window (Holtburg) must not leak Shoushi's stale tile.
+	Domain->bSnowSimulationAwake = true;
+	Domain->bHaveSnowAnchor = true;
+	Domain->SnowMinBlockX = static_cast<int32>((HoltburgBlock >> 8) & 0xff) - 1;
+	Domain->SnowMinBlockY = static_cast<int32>(HoltburgBlock & 0xff) - 1;
+	Domain->SnowDepthUpperBound = 0.25f;
+	TestEqual(TEXT("out-of-window Shoushi returns zero drawn snow"),
+		Domain->SampleDrawnTerrainSnowDepth(ShoushiBlock, Local), 0.0f);
+
+	// 3. Clear Winter on Ultra (tracks awake, fresh upper bound zero): drawn fresh depth is zero,
+	// while Winter's visible cover still produces Snow puffs.
+	Domain->SnowMinBlockX = static_cast<int32>((ShoushiBlock >> 8) & 0xff) - 1;
+	Domain->SnowMinBlockY = static_cast<int32>(ShoushiBlock & 0xff) - 1;
+	Domain->SnowDepthUpperBound = 0.0f;
+	TestEqual(TEXT("tracks-only awake buffer with zero fresh bound returns zero depth"),
+		Domain->SampleDrawnTerrainSnowDepth(ShoushiBlock, Local), 0.0f);
+	Spatial.TerrainSnowDepthM = 0.0f;
+	Spatial.VisibleSnowCover = 0.85f;
+	TestEqual(TEXT("Winter settled cover still produces Snow footstep puffs"),
+		UAcEffectsDomain::ClassifyEnvironmentalContactForTesting(
+			Environment, Spatial, EAcTerrainFootingV1::Grass, 2005.0f).Class,
+		EAcEnvironmentalContactParticleClassV1::Snow);
+
+	// 4. Active snowfall/melt inside the anchored window reports drawn depth clamped to upper bound.
+	Domain->SnowDepthUpperBound = 0.20f;
+	const float ActiveDepth = Domain->SampleDrawnTerrainSnowDepth(ShoushiBlock, Local);
+	TestEqual(TEXT("active in-window snow depth clamps to upper bound"), ActiveDepth, 0.20f);
+	Spatial.VisibleSnowCover = 0.0f;
+	Spatial.TerrainSnowDepthM = ActiveDepth;
+	TestEqual(TEXT("drawn fresh snow depth still produces Snow puffs"),
+		UAcEffectsDomain::ClassifyEnvironmentalContactForTesting(
+			Environment, Spatial, EAcTerrainFootingV1::Grass, 2005.0f).Class,
+		EAcEnvironmentalContactParticleClassV1::Snow);
+
+	// 5. Low tier ignores stale ground-buffer tiles and tracks scalar SnowCoverDepth.
+	Domain->bSnowGroundBufferTier = false;
+	Domain->SnowDepthA = nullptr;
+	Domain->SnowCoverDepth = 0.0f;
+	TestEqual(TEXT("Low tier with zero scalar cover returns zero despite stale tile"),
+		Domain->SampleDrawnTerrainSnowDepth(ShoushiBlock, Local), 0.0f);
+	Domain->SnowCoverDepth = 0.12f;
+	TestEqual(TEXT("Low tier with active scalar cover returns SnowCoverDepth"),
+		Domain->SampleDrawnTerrainSnowDepth(ShoushiBlock, Local), 0.12f);
+
 	return true;
 }
 

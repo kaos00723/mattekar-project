@@ -37,7 +37,7 @@ public:
 	void PublishSelection(uint32 ObjectId);
 	void PublishGameClock(double Seconds);
 	void PublishBusyState(AcDecal::EBusyState State, uint32 ItemId);
-	void PublishPlayerPose(uint32 ObjectId, const AcCore::FObjectPosition& Position);
+	void PublishPlayerPose(uint32 ObjectId, const AcCore::FObjectPosition& Position, bool bGrounded, float RunRate);
 	void ResetCharacter();
 	// Answers a late-attaching sidecar's request for the replay log (#5578), between messages so the log
 	// and the ring cursor describe the same point. True when it answered one: the log's size and whether it fit.

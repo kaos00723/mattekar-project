@@ -1,0 +1,15 @@
+#ifndef AC_AUTUMN_PASTURE_INCLUDED
+#define AC_AUTUMN_PASTURE_INCLUDED
+
+// Only the coarse blades rise above the fine sward. Keep the stems dark
+// and carry the brighter copper on the arch of a frond or blade.
+float3 AcAutumnPasture(float3 Surface, float Amount, float Height, float Grass)
+{
+	float Tip = smoothstep(4.0, 36.0, Height);
+	float Coarse = Grass > 0.5 ? smoothstep(9.0, 24.0, Height) : lerp(0.62, 1.0, Tip);
+	float Light = saturate(dot(Surface, float3(0.2126, 0.7152, 0.0722)));
+	float3 Sienna = lerp(float3(1.16, 0.28, 0.12), float3(1.64, 0.55, 0.25), Tip);
+	return lerp(Surface, saturate(Light * Sienna), Amount * Coarse * 0.96);
+}
+
+#endif

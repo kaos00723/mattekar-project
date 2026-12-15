@@ -11,6 +11,7 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -156,7 +157,18 @@ bool UAcChatWidget::NativeSettleMeasure()
 		return false;
 	}
 	LogColumnWidth = static_cast<float>(Lines.GetLocalSize().X);
-	return GiveLogLinesColumnWidth();
+	bool bChanged = GiveLogLinesColumnWidth();
+	if (TalkFocusWidth && ChatEntry->IsVisible() && !RetailWindow)
+	{
+		// The input row shares the scroll box's width. Leave the entry most of it, even with a long tell target.
+		const float Maximum = FMath::Min(MaximumTalkFocusWidth, static_cast<float>(Scroll.GetLocalSize().X) * 0.42f);
+		if (!FMath::IsNearlyEqual(Maximum, TalkFocusWidth->GetMaxDesiredWidth()))
+		{
+			TalkFocusWidth->SetMaxDesiredWidth(Maximum);
+			bChanged = true;
+		}
+	}
+	return bChanged;
 }
 
 bool UAcChatWidget::GiveLogLinesColumnWidth()

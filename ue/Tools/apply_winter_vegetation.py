@@ -4,6 +4,7 @@ Run in a running editor outside PIE (the save hook then refreshes each master's 
     py <repo>/ue/Tools/apply_winter_vegetation.py
 Append --trees to refresh Spring crowns and Winter tree responses without saving bushes or ferns.
 Append --broadleaf to limit the refresh to deciduous masters.
+Append --ferns to refresh only the shared fern master.
 It patches the saved graphs in place, so everything else in them is unchanged; a full re-import through each
 master's importer adds the same response.
 """
@@ -59,6 +60,8 @@ def main():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
         raise RuntimeError('Stop PIE before editing tree masters')
     for path, asset in MASTERS:
+        if '--ferns' in sys.argv and asset not in winter.FERNS:
+            continue
         if '--broadleaf' in sys.argv and asset not in (
                 winter.VERTEX_LEAF_BROADLEAF + winter.UV_LEAF_BROADLEAF + winter.LEAF_ONLY_BROADLEAF):
             continue

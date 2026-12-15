@@ -105,6 +105,14 @@ void UAcSettingsWidget::HandleMonoDownmixChanged(bool bChecked) { if (!Shell.bRe
 void UAcSettingsWidget::HandleReducedDynamicsChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftReducedDynamics(bChecked); } }
 void UAcSettingsWidget::HandleHighlightSlopesChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftHighlightUnclimbableSlopes(bChecked); } }
 void UAcSettingsWidget::HandleHighlightWaterChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftHighlightImpassableWater(bChecked); } }
+void UAcSettingsWidget::HandleTerrainHighlightDistanceChanged(float Value)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftTerrainHighlightDistance(Value);
+	}
+}
+
 void UAcSettingsWidget::HandleVSyncChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftVSync(bChecked); } }
 void UAcSettingsWidget::HandleSurfaceDetailChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftSurfaceDetailEnabled(bChecked); } }
 void UAcSettingsWidget::HandleAutoExposureChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftAutoExposureEnabled(bChecked); } }
@@ -166,6 +174,24 @@ void UAcSettingsWidget::HandleUiScaleDown() { if (SettingsSubsystem) { SettingsS
 void UAcSettingsWidget::HandleUiScaleUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftUiScale(SettingsSubsystem->GetSettingsModel()->GetDraft().UiScale + 0.05f); } }
 void UAcSettingsWidget::HandleTextScaleDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftTextScale(SettingsSubsystem->GetSettingsModel()->GetDraft().TextScale - 0.05f); } }
 void UAcSettingsWidget::HandleTextScaleUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftTextScale(SettingsSubsystem->GetSettingsModel()->GetDraft().TextScale + 0.05f); } }
+void UAcSettingsWidget::HandleTerrainHighlightDistanceDown()
+{
+	if (SettingsSubsystem)
+	{
+		const float Distance = SettingsSubsystem->GetSettingsModel()->GetDraft().TerrainHighlightDistance;
+		SettingsSubsystem->SetDraftTerrainHighlightDistance(Distance - UMattekarPlayerSettings::TerrainHighlightDistanceStep);
+	}
+}
+
+void UAcSettingsWidget::HandleTerrainHighlightDistanceUp()
+{
+	if (SettingsSubsystem)
+	{
+		const float Distance = SettingsSubsystem->GetSettingsModel()->GetDraft().TerrainHighlightDistance;
+		SettingsSubsystem->SetDraftTerrainHighlightDistance(Distance + UMattekarPlayerSettings::TerrainHighlightDistanceStep);
+	}
+}
+
 void UAcSettingsWidget::HandleEffectsVolumeDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftMattekarEffectsVolume(SettingsSubsystem->GetSettingsModel()->GetDraft().MattekarEffectsVolume - 0.01f); } }
 void UAcSettingsWidget::HandleEffectsVolumeUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftMattekarEffectsVolume(SettingsSubsystem->GetSettingsModel()->GetDraft().MattekarEffectsVolume + 0.01f); } }
 void UAcSettingsWidget::HandleWorldVolumeDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftWorldVolume(SettingsSubsystem->GetSettingsModel()->GetDraft().WorldVolume - 0.01f); } }

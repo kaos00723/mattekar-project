@@ -814,6 +814,8 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 		// ADR 0046 P5-1 (#2304, the user's Q1(a)): enters Edit HUD mode, and pressed again is Done. Ctrl+H, which
 		// no other action binds; cataloged after the older actions so a repaired conflict keeps the player's binding.
 		Add(Result, TEXT("ui.edit_hud"), NSLOCTEXT("MattekarInput", "EditHud", "Edit HUD"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital, Chord(EKeys::H, false, true));
+		Add(Result, TEXT("ui.enter_status_only"), NSLOCTEXT("MattekarInput", "EnterStatusOnly", "Enter Status Only"),
+			EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
 		Add(Result, TEXT("shell.system_menu"), NSLOCTEXT("MattekarInput", "SystemMenu", "System Menu"), EAcInputCategory::Interface, EAcInputContext::Shell, EAcInputValueType::Digital, Chord(EKeys::Escape), {}, 0, false, false);
 		AddGamepadDefault(Result, TEXT("shell.system_menu"),
 			EKeys::Gamepad_Special_Right);
@@ -888,6 +890,11 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 		AddRetail(Result, TEXT("select.closest_compass"), NSLOCTEXT("MattekarInput", "ClosestCompassItem", "Closest Compass Item"), EAcInputCategory::Selection, 0x1000002Fu, ItemSelectionCommands, Chord(EKeys::BackSpace));
 		AddRetail(Result, TEXT("select.previous_compass"), NSLOCTEXT("MattekarInput", "PreviousCompassItem", "Previous Compass Item"), EAcInputCategory::Selection, 0x10000030u, ItemSelectionCommands, Chord(EKeys::Hyphen));
 		AddRetail(Result, TEXT("select.next_compass"), NSLOCTEXT("MattekarInput", "NextCompassItem", "Next Compass Item"), EAcInputCategory::Selection, 0x10000031u, ItemSelectionCommands, Chord(EKeys::Equals));
+		// #8489: retail's four unopened-corpse actions (no factory default keys in client_portal.dat).
+		AddRetail(Result, TEXT("select.closest_unopened_corpse"), NSLOCTEXT("MattekarInput", "SelectClosestUnopenedCorpse", "Select Closest Unopened Corpse"), EAcInputCategory::Selection, 0x10000121u, ItemSelectionCommands);
+		AddRetail(Result, TEXT("select.next_unopened_corpse"), NSLOCTEXT("MattekarInput", "SelectNextUnopenedCorpse", "Select Next Unopened Corpse"), EAcInputCategory::Selection, 0x10000122u, ItemSelectionCommands);
+		AddRetail(Result, TEXT("select.use_closest_unopened_corpse"), NSLOCTEXT("MattekarInput", "UseClosestUnopenedCorpse", "Use Closest Unopened Corpse"), EAcInputCategory::Selection, 0x1000003Eu, ItemSelectionCommands);
+		AddRetail(Result, TEXT("select.use_next_unopened_corpse"), NSLOCTEXT("MattekarInput", "UseNextUnopenedCorpse", "Use Next Unopened Corpse"), EAcInputCategory::Selection, 0x1000003Fu, ItemSelectionCommands);
 		// #3698: retail's emote and posture keys (sitting is combat.sit), on their retail keys where Modern left them free.
 		using AcRetailInputMap::Emotes;
 		AddRetail(Result, TEXT("emote.cheer"), NSLOCTEXT("MattekarInput", "EmoteCheer", "Cheer"), EAcInputCategory::Emotes, 0x100000A2u, Emotes);

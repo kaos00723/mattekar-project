@@ -264,7 +264,9 @@ private:
 	void AdvanceTerrainSnowTile(uint32 LandblockWord, int32 WindowBlockX, int32 WindowBlockY);
 	void UploadTerrainSnowHistorySeed();
 	float RestoreTerrainSnowHistory(uint32 LandblockWord);
+	bool IsLandblockInAnchoredSnowWindow(uint32 LandblockWord) const;
 	float SampleTerrainSnowHistory(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
+	float SampleDrawnTerrainSnowDepth(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 	void JournalTrailSegment(uint64 SourceKey, const FVector2D& StartCm,
 		const FVector2D& EndCm, float RadiusCm);
 	void MaintainTrailHistory();
@@ -310,6 +312,7 @@ private:
 	friend class FAcSeasonSnowFenceTest;
 	friend class FAcSeasonSpringWeatherIsolationTest;
 	friend class FAcSeasonAutumnHandoffTest;
+	friend class FAcSurfaceResponseDrawnSnowDepthTest;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
@@ -515,6 +518,7 @@ private:
 	int32 SnowBufferResolution = 0;
 	bool bHaveSnowAnchor = false;
 	bool bSnowUltra = false;
+	bool bSnowGroundBufferTier = false;
 	bool bSnowSimulationAwake = false;
 	// Warn at most once when the MPC is absent, so a missing manifest is not spammed per frame.
 	bool bWarnedNoMpc = false;

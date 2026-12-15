@@ -74,6 +74,11 @@ namespace AcCore
 		return State ? State->ApplyInput(Input, Now) : EPlayerMovementInputResult::None;
 	}
 
+	bool FPlayerMovement::JumpToHeading(float Heading, float Extent, float ForwardRate, float SidestepRate, double Now)
+	{
+		return State && State->JumpToHeading(Heading, Extent, ForwardRate, SidestepRate, Now);
+	}
+
 	void FPlayerMovement::TurnToRelativeHeading(float Degrees, double Now)
 	{
 		if (State)
@@ -359,6 +364,7 @@ namespace AcCore
 		Snapshot.ViewerResetSequence = ViewerResetSequence;
 		Snapshot.PhysicsState = Object.PhysicsFlags;
 		Snapshot.StepGate = StepGate;
+		Snapshot.RunRate = RunRate;
 		return Snapshot;
 	}
 
@@ -843,15 +849,47 @@ namespace AcCore
 		{
 			return;
 		}
-		const float Extent = *Charge;
 		JumpStarted.reset();
 		bStandingJump = false;
+		const FMotionMovement Ground = Interpreter.InterpretRawMovement(LocalMotion, FMotionWeenie{true, RunRate});
+		LaunchJump(Ground, *Charge, Now);
+	}
+
+	bool FPlayerMovement::FState::JumpToHeading(float Heading, float Extent, float ForwardRate, float SidestepRate,
+		double Now)
+	{
+		if (!std::isfinite(Heading) || !std::isfinite(Extent) || Extent < 0.0f || Extent > 1.0f ||
+			!std::isfinite(ForwardRate) || std::abs(ForwardRate) > 4.5f ||
+			!std::isfinite(SidestepRate) || std::abs(SidestepRate) > 3.0f)
+		{
+			return false;
+		}
+		FMotionMovement Ground{};
+		Ground.Forward = {ForwardRate < 0.0f ? MotionCommand::WalkForward : MotionCommand::RunForward, ForwardRate};
+		Ground.Sidestep = {MotionCommand::SidestepRight, SidestepRate};
+		return LaunchJump(Ground, std::max(0.001f, Extent), Now, Heading);
+	}
+
+	bool FPlayerMovement::FState::LaunchJump(const FMotionMovement& Ground, float Extent, double Now,
+		std::optional<float> Heading)
+	{
+		if (Heading && (!Object.bCellResolved || WaitingForTeleport || IsDead() || JumpStarted))
+		{
+			return false;
+		}
 		if (!bCanJump || !IsGrounded() || Constraints.IsFullyConstrained() || Sequence.GetPendingActionCount())
 		{
 			SelectMotion();
-			return;
+			return false;
 		}
-		const FMotionMovement Ground = Interpreter.InterpretRawMovement(LocalMotion, FMotionWeenie{true, RunRate});
+		if (Heading)
+		{
+			ArrivalSettleUntil = 0.0;
+			Stance = MotionCommand::Ready;
+			CancelRelativeTurn(Now);
+			TakeLocalControl(Now);
+			SetHeading(*Heading);
+		}
 		const FVector3 GroundVelocity = GetGroundMotionVelocity(Ground, RunRate);
 		FDatVector Launch{GroundVelocity.X, GroundVelocity.Y, 0};
 		const double Skill = JumpSkill;
@@ -866,6 +904,7 @@ namespace AcCore
 		Sequence.CancelLinks();
 		SelectMotion();
 		Reports.Jump(Extent, ToWire(Launch), GetPosition(), Timestamps);
+		return true;
 	}
 
 	bool FPlayerMovement::FState::SeedSettledStartupMotion(uint32_t MotionState, uint32_t AuxiliaryMotion,

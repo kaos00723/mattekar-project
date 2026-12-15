@@ -139,14 +139,27 @@ void FAcNativeSession::SetArrivalSlideScale(float Scale)
 	}
 }
 
+void FAcNativeSession::SetEarlyAutoTarget(bool bEnabled)
+{
+	if (Worker)
+	{
+		Worker->SetEarlyAutoTarget(bEnabled);
+	}
+}
+
 bool FAcNativeSession::RequestChatLinkClick(uint32 Id, const FString& Text)
 {
 	return Worker->RequestChatLinkClick(Id, Text);
 }
 
-EAcNativeGameplayResult FAcNativeSession::RequestChatCommand(const FString& Command)
+bool FAcNativeSession::RequestChatCoordinateClick(double NorthSouth, double EastWest)
 {
-	return Worker->RequestChatCommand(Command);
+	return Worker && Worker->RequestChatCoordinateClick(NorthSouth, EastWest);
+}
+
+EAcNativeGameplayResult FAcNativeSession::RequestChatCommand(const FString& Command, uint32 RecipientId)
+{
+	return Worker->RequestChatCommand(Command, RecipientId);
 }
 
 void FAcNativeSession::SetMovementInput(const FAcNativeMovementInput& Input)

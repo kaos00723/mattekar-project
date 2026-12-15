@@ -4,6 +4,7 @@
 #include "AcCore/AcMotionMessages.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace AcCore
@@ -29,9 +30,14 @@ namespace AcCore
 		NextPlayer = 0x1000003Bu,
 		PreviousFellow = 0x1000003Cu,
 		NextFellow = 0x1000003Du,
+		UseClosestUnopenedCorpse = 0x1000003Eu,
+		UseNextUnopenedCorpse = 0x1000003Fu,
+		ClosestUnopenedCorpse = 0x10000121u,
+		NextUnopenedCorpse = 0x10000122u,
 	};
 
 	AC_CORE_API bool IsSelectionKey(uint32_t RetailAction);
+	AC_CORE_API bool IsCorpseUseSelectionKey(ESelectionKey Key);
 
 	struct FSelectionKeyContext
 	{
@@ -40,6 +46,8 @@ namespace AcCore
 		uint32_t Selection = 0;
 		/** Retail's one-slot history (SetSelectedObject keeps the object it replaces). */
 		uint32_t PreviousSelection = 0;
+		/** Retail's ACCWeenieObject::HasCorpseBeenOpened: true for corpses already opened this session. */
+		std::function<bool(uint32_t)> IsCorpseOpened;
 	};
 
 	/** What a selection key selects (#5765): the object, 0 to clear the selection, or nothing to leave it (retail
@@ -50,9 +58,9 @@ namespace AcCore
 	AC_CORE_API std::optional<uint32_t> FindSelectionKeyTarget(const FShadowState& World, ESelectionKey Key,
 		const FSelectionKeyContext& Context);
 
-	/** A recent, still-present attacker takes precedence over the Closest Monster search. */
+	/** A recent, still-present attacker takes precedence over the Closest Monster search. Both skip excluded ids. */
 	AC_CORE_API std::optional<uint32_t> FindCombatAutoTarget(const FShadowState& World,
-		const FSelectionKeyContext& Context, bool bRecentAttack);
+		const FSelectionKeyContext& Context, bool bRecentAttack, const std::function<bool(uint32_t)>& IsExcluded = {});
 
 	/** Timer for a selected world object's range registration. The owner supplies the current draw latch. */
 	class AC_CORE_API FSelectionRangeCheck final

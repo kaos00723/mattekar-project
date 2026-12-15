@@ -11,6 +11,7 @@
 
 static constexpr uint32 ContainerItemType = 0x200u;
 static constexpr uint32 OpenableDescriptionFlag = 0x1u;
+static constexpr uint32 CorpseDescriptionFlag = 0x2000u;
 
 static const AcCore::FPublicWeenieDesc* FindExternalDescription(const AcCore::FShadowState& World, uint32 Id)
 {
@@ -63,6 +64,10 @@ void FAcNativeExternalContainer::BeginUse(const AcCore::FShadowState& World, uin
 		(Item != World.GetItems().end() ? Item->second.ParentId != 0 : Description->ContainerId != 0 || Description->WielderId != 0))
 	{
 		return;
+	}
+	if (Description->DescriptionFlags & CorpseDescriptionFlag)
+	{
+		OpenedCorpses.Add(ItemId);
 	}
 	if (!OpenId && OpeningId != ItemId)
 	{
@@ -125,6 +130,11 @@ void FAcNativeExternalContainer::Observe(const AcCore::FShadowState& World, cons
 				++SessionGeneration;
 			}
 			OpenId = OpeningId;
+			if (const AcCore::FPublicWeenieDesc* Description = FindExternalDescription(World, OpenId);
+				Description && (Description->DescriptionFlags & CorpseDescriptionFlag))
+			{
+				OpenedCorpses.Add(OpenId);
+			}
 			OpeningId = 0;
 			ExplicitCloseId = 0;
 			++SessionRevision;
@@ -143,6 +153,7 @@ void FAcNativeExternalContainer::Observe(const AcCore::FShadowState& World, cons
 			Close(AC_EXTERNAL_CLOSE_RANGE);
 		}
 		FailUse(Deleted->ObjectId, false);
+		OpenedCorpses.Remove(Deleted->ObjectId);
 	}
 }
 

@@ -18,6 +18,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/EditableTextBox.h"
+#include "Components/HorizontalBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -274,6 +275,10 @@ void UAcChatWidget::NativeConstruct()
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	// Chat is sent through the model; what the view shows is the domain's log and tabs (ADR 0046 P3).
 	BoundModel = GetUiModel();
+	if (BoundModel && TalkFocusButton)
+	{
+		BoundModel->OnSelectionChanged.AddUniqueDynamic(this, &UAcChatWidget::HandleTalkSelectionChanged);
+	}
 	if (OwnerDomain != nullptr)
 	{
 		OwnerDomain->OnChatLine().RemoveAll(this);
@@ -358,6 +363,10 @@ void UAcChatWidget::NativeDestruct()
 		OwnerDomain->OnChatLine().RemoveAll(this);
 		OwnerDomain->OnTabsChanged().RemoveAll(this);
 		OwnerDomain->OnChatColorsChanged().RemoveAll(this);
+	}
+	if (BoundModel && TalkFocusButton)
+	{
+		BoundModel->OnSelectionChanged.RemoveDynamic(this, &UAcChatWidget::HandleTalkSelectionChanged);
 	}
 	BoundModel = nullptr;
 	if (ChatEntry != nullptr)
@@ -694,10 +703,11 @@ bool UAcChatWidget::SubmitChatEntry(UEditableTextBox& Entry, const FText& Text)
 	const FString Draft = Text.ToString();
 	const bool bMainEntry = &Entry == ChatEntry.Get();
 	// Floating entries use local speech for plain drafts independently of the main talk focus (re/wire/ui-chat.md).
-	const FString Command = bMainEntry ? MakeChatSubmission(Draft) : Draft;
+	uint32 RecipientId = 0;
+	const FString Command = bMainEntry ? MakeChatSubmission(Draft, RecipientId) : Draft;
 	const bool bLayoutCommand = RetailHostedOn && RetailHostedOn->HandleLayoutCommand(Draft);
 	const bool bSubmitted = HandleLocalChatCommand(Entry, Draft) || bLayoutCommand ||
-		(BoundModel && BoundModel->SendChat(Command));
+		(BoundModel && BoundModel->SendChatWithRecipient(Command, RecipientId));
 	if (bSubmitted)
 	{
 		if (bMainEntry && OwnerDomain)
@@ -755,10 +765,15 @@ void UAcChatWidget::RestoreChatEntryFocusToGameplay()
 	}
 }
 
-FString UAcChatWidget::MakeChatSubmission(const FString& Draft) const
+FString UAcChatWidget::MakeChatSubmission(const FString& Draft, uint32& OutRecipientId) const
 {
-	FString Command = MakeRetailTalkCommand(Draft);
-	return UAcUiModel::ChatCommandFits(Command) ? MoveTemp(Command) : FString{};
+	FString Command = MakeTalkCommand(Draft, OutRecipientId);
+	if (!UAcUiModel::ChatCommandFits(Command))
+	{
+		OutRecipientId = 0;
+		return {};
+	}
+	return Command;
 }
 
 void UAcChatWidget::UpdateCursorVisibilityLease(bool bVisible)
@@ -811,6 +826,19 @@ void UAcChatWidget::UpdateChrome()
 		const bool bShowsEntry = Role == EAcChatWindowRole::Primary && (RetailWindow.IsValid() || !OwnerDomain ||
 			AcChatShowsAnyChatKind(GetShownFilters()));
 		ChatEntry->SetVisibility(bShowsEntry ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (ChatEntryRow)
+		{
+			const bool bShowsRow = bShowsEntry && !RetailWindow;
+			ChatEntryRow->SetVisibility(bShowsRow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+			if (bShowsRow)
+			{
+				RefreshTalkFocusButton();
+			}
+			else
+			{
+				TalkFocusMenu->Close();
+			}
+		}
 	}
 	if (DetachedCloseButton != nullptr)
 	{

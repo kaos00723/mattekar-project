@@ -5,6 +5,7 @@
 #include "AcDefaultAnimatedSceneryComponent.generated.h"
 
 class UAcCharacterPresentationDomain;
+class UAcSeasonDomain;
 class UStaticMeshComponent;
 
 /**
@@ -55,9 +56,39 @@ public:
 	 *  tick is wanted. An offscreen rig turns its own tick off; its owner wakes it on this. */
 	bool WasDrawnRecently() const;
 
+	/** True when this component is an airborne ambient orbiter (nonzero SetOmega spin whose
+	 *  mesh rests above ground level), distinct from ground crawlers and grounded animated props. */
+	bool IsAirborneOrbiter() const;
+
+	/** Effective Winter weight for airborne ambient scenery (0 in Original View, Classic and Restored). */
+	static float ResolveWinterWeight(const UAcSeasonDomain* Season);
+
+	/** Deterministic per-instance Winter hide gate in [0.05, 0.95] so airborne orbiters thin
+	 *  out across the Winter ease and return as it fades (ADR 0062 section 8). */
+	static float ComputeWinterHideThreshold(uint32 Seed);
+
+	/** Opt this component into Winter hiding at Threshold and apply InitialWinterWeight now. */
+	void ConfigureWinterHide(float Threshold, float InitialWinterWeight);
+
+	/** Derive a deterministic placement threshold and apply InitialWinterWeight now. */
+	void ConfigureWinterHideForPlacement(uint32 LandblockWord, uint32 ModelId, uint32 PlacementId,
+		const FVector& AcPos, float InitialWinterWeight);
+
+	/** Update visibility and tick state for the presented Winter weight (0..1). */
+	void ApplyWinterWeight(float WinterWeight);
+
+	bool IsWinterHidden() const { return bWinterHidden; }
+	bool IsWinterHideEnabled() const { return bHidesInWinter; }
+
+#if WITH_DEV_AUTOMATION_TESTS
+	void SetStaticAngularVelocityForTesting(const FVector& Omega) { StaticAngularVelocity = Omega; }
+#endif
+
 	/** A light on a bone can be visible even while this mesh is offscreen. */
 	void SetPoseNeededByLights(bool bNeeded);
 
+	void OnRegister() override;
+	void RegisterComponentTickFunctions(bool bRegister) override;
 	void TickComponent(float DeltaTime, ELevelTick TickType,
 		FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -65,5 +96,8 @@ private:
 	bool WasAttachedChildRecentlyRendered(float Seconds) const;
 
 	FVector StaticAngularVelocity = FVector::ZeroVector;
+	float WinterHideThreshold = 1.0f;
 	bool bPoseNeededByLights = false;
+	bool bHidesInWinter = false;
+	bool bWinterHidden = false;
 };

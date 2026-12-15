@@ -152,8 +152,9 @@ public:
 	/** Client-authoritative combat-bar intents (v35). */
 	bool RequestAttackPower(float Power);
 	void SetCombatAttackHeld(int32 Height, bool bHeld);
-	bool RequestChatCommand(const FString& Command);
+	bool RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	bool RequestChatLinkClick(uint32 Id, const FString& Text);
+	bool RequestChatCoordinateClick(double NorthSouth, double EastWest);
 
 	/** Publish that UE finished streaming a teleport destination landblock (v27, ADR 0012):
 	 *  the bridge releases the withheld load-complete ack. Called by the teleport-gate domain,

@@ -79,7 +79,7 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 	}
 	else if (const FAcNativeSelectionKeyCommand* SelectionKey = std::get_if<FAcNativeSelectionKeyCommand>(&Command))
 	{
-		ApplySelectionKey(SelectionKey->RetailAction);
+		ApplySelectionKey(SelectionKey->RetailAction, Now);
 	}
 	else if (const FAcNativeAnimationEmoteCommand* Emote = std::get_if<FAcNativeAnimationEmoteCommand>(&Command))
 	{

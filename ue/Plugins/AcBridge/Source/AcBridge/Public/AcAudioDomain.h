@@ -632,6 +632,10 @@ private:
 	// ground (the region's terrain ambience is mode-scoped away while it plays).
 	UPROPERTY(Transient) TObjectPtr<UAcWinterAudio> WinterAudio = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcSpringDawnAudio> SpringDawnAudio = nullptr;
+	TWeakObjectPtr<UAudioComponent> CricketVoice;
+	float CricketPauseSeconds = 1.0f;
+	void UpdateCrickets(UWorld& World, float Activity);
+	void StopCrickets();
 	bool bWinterBedOwnsAmbience = false;
 	void UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind);
 	void UpdateExteriorAudio(const FAcFrameContextV2& Ctx);

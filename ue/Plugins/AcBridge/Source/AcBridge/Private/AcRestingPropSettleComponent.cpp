@@ -1,5 +1,6 @@
 #include "AcRestingPropSettleComponent.h"
 
+#include "AcAuthoredPropComponent.h"
 #include "AcBridgeLog.h"
 #include "AcDefaultAnimatedSceneryComponent.h"
 #include "AcWallMountClearanceComponent.h"
@@ -152,6 +153,10 @@ void UAcRestingPropSettleComponent::NotifySurfaceChanged(const UPrimitiveCompone
 			{
 				continue;
 			}
+		}
+		if (AActor* TargetOwner = It->GetOwner())
+		{
+			UAcAuthoredPropComponent::RefreshSettledSupport(*TargetOwner);
 		}
 		It->SettleUntilSeconds = FMath::Max(It->SettleUntilSeconds, World->GetTimeSeconds() + SettleSeconds);
 	}
@@ -365,7 +370,8 @@ void UAcRestingPropSettleComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	{
 		return;
 	}
-	if (WorldArt == static_cast<uint8>(EMattekarRenditionChoiceV1::Classic))
+	if (WorldArt == static_cast<uint8>(EMattekarRenditionChoiceV1::Classic) ||
+		(GetOwner() && UAcAuthoredPropComponent::HasSettledSupport(*GetOwner())))
 	{
 		LastGapCm.Reset();
 		Apply(0.0);

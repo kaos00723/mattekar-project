@@ -34,6 +34,24 @@ bool FAcAutumnGrassTest::RunTest(const FString&)
 	Terrain[2] = 3 << 2;
 	const float Lush = WoodlandAt(Terrain, FVector2D(0, 0.25));
 	TestTrue(TEXT("lush ground greens even without trees"), Lush > 0.0f && Lush < Edge);
+	TestTrue(TEXT("fern, herb and coarse blades share stands"),
+		IsAutumnPasturePlant(TEXT("species/holtburg-hill-fern")) && IsAutumnPasturePlant(TEXT("species/herb-yarrow")) &&
+		IsAutumnPasturePlant(TEXT("species/short-grass-dense")));
+	TestFalse(TEXT("fine lawn stays out"), IsAutumnPasturePlant(TEXT("species/holtburg-fine-grass")));
+	int32 Rust = 0;
+	int32 Clear = 0;
+	for (int32 Row = 0; Row < 96; ++Row)
+	{
+		const FVector Root(192, Row, 110);
+		const float Weight = AcAutumnGround::RustStand(0xAAB2, Root, 1.0f, 0.0f);
+		Rust += Weight > 0.7f;
+		Clear += Weight == 0.0f;
+		TestEqual(TEXT("stand crosses the block edge"), Weight,
+			AcAutumnGround::RustStand(0xABB2, FVector(0, Row, 110), 1.0f, 0.0f));
+		TestEqual(TEXT("protected ground stays clear"), AcAutumnGround::RustStand(0xAAB2, Root, 0.0f, 0.0f), 0.0f);
+		TestEqual(TEXT("wet ground stays green"), AcAutumnGround::RustStand(0xAAB2, Root, 1.0f, 1.0f), 0.0f);
+	}
+	TestTrue(TEXT("strong fans separated by unchanged turf"), Rust > 0 && Clear > Rust);
 	return true;
 }
 

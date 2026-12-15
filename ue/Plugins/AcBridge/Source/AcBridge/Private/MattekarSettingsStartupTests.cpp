@@ -692,6 +692,38 @@ bool FMattekarSettingsLowHealthWarningKeysTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarSettingsTerrainHighlightDistanceTest,
+	"Mattekar.Settings.Startup.TerrainHighlightDistance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMattekarSettingsTerrainHighlightDistanceTest::RunTest(const FString&)
+{
+	UMattekarPlayerSettings* Settings = NewObject<UMattekarPlayerSettings>();
+	FConfigCacheIni Cache(EConfigCacheType::Temporary);
+	const FString Filename(TEXT("TerrainHighlightDistanceTest.ini"));
+	FConfigFile Empty;
+	Cache.SetFile(Filename, &Empty);
+	UObject::FLoadConfigParams Load;
+	Load.ConfigSystem = &Cache;
+	Load.Filename = Filename;
+	Settings->ResetPlayerFacingDefaults();
+	Settings->LoadConfig(Load);
+	TestEqual(TEXT("profiles without a distance use 60 m"), Settings->GetTerrainHighlightDistance(), 60.0f);
+
+	UAcSettingsModel* Model = NewObject<UAcSettingsModel>();
+	Model->SetCommitted(FMattekarLocalSettingsValues::FromSettings(*Settings));
+	Model->EditDraft().TerrainHighlightDistance = 95.0f;
+	Model->RefreshDirty();
+	TestTrue(TEXT("changing the radius marks the draft dirty"), Model->IsDirty());
+	Model->GetDraft().ApplyTo(*Settings);
+	Settings->SaveConfig(CPF_Config, *Filename, &Cache, false);
+	Settings->ResetPlayerFacingDefaults();
+	Settings->LoadConfig(Load);
+	const FMattekarLocalSettingsValues Reloaded = FMattekarLocalSettingsValues::FromSettings(*Settings);
+	TestEqual(TEXT("the saved radius loads into Settings"), Reloaded.TerrainHighlightDistance, 95.0f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarSettingsDefaultCameraDistanceKeyTest,
 	"Mattekar.Settings.Startup.DefaultCameraDistanceKey",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

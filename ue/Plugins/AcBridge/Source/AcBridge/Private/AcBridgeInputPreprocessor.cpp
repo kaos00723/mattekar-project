@@ -431,6 +431,12 @@ bool FAcGameInputPreprocessor::IsPressKeptFromWorld(const FPointerEvent& Event) 
 		In->NoteLeftPressRefused(Event, TEXT("pressed on a Decal window"));
 		return true;
 	}
+	// #8491: nor over a RynthLink plugin window under the current viewport order.
+	if (In != nullptr && In->IsPressOverRynthWindow(Event))
+	{
+		In->NoteLeftPressRefused(Event, TEXT("pressed on a RynthLink window"));
+		return true;
+	}
 	return false;
 }
 

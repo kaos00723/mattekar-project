@@ -41,7 +41,8 @@ public:
 			reinterpret_cast<const uint8*>(Words.begin()), Words.size() * sizeof(uint32), Message) ==
 			AcCore::EInboundDecode::Decoded);
 		Queries.Refresh(World, Selection);
-		Queries.Observe(Message, World.GetPlayerId());
+		std::optional<float> Health;
+		Queries.Observe(Message, World.GetPlayerId(), Health);
 	}
 
 	bool TakesAction(uint32 Sequence, uint32 Type, uint32 Target)

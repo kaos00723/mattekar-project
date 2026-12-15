@@ -15,6 +15,7 @@
 #include "AcRetailUiDomain.h"
 #include "AcUiModelTestAccess.h"
 #include "AcUiSlateTestHost.h"
+#include "Kit/AcUiButton.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/EditableTextBox.h"
 #include "Components/Image.h"
@@ -49,8 +50,19 @@ struct FAcChatRetailTestAccess
 	}
 	static void BindModel(UAcChatWidget& Chat, UAcUiModel& Model) { Chat.BoundModel = &Model; }
 	static void ChooseTalkFocus(UAcChatWidget& Chat, int32 Row) { Chat.ChooseRetailTalkFocus(Row); }
-	static bool IsTalkFocusEnabled(const UAcChatWidget& Chat, int32 Row) { return Chat.IsRetailTalkFocusEnabled(Row); }
-	static FString MakeSubmission(const UAcChatWidget& Chat, const FString& Draft) { return Chat.MakeChatSubmission(Draft); }
+	static bool IsTalkFocusEnabled(const UAcChatWidget& Chat, int32 Row, const UAcSocialModel* Social = nullptr)
+	{
+		return Chat.IsTalkFocusEnabled(Row, Social);
+	}
+	static bool ChooseTalkFocus(UAcChatWidget& Chat, int32 Row, UAcSocialModel& Social)
+	{
+		return Chat.ChooseTalkFocus(Row, &Social);
+	}
+	static FString MakeSubmission(const UAcChatWidget& Chat, const FString& Draft, uint32* Recipient = nullptr)
+	{
+		uint32 Ignored = 0;
+		return Chat.MakeChatSubmission(Draft, Recipient ? *Recipient : Ignored);
+	}
 	static bool Submit(UAcChatWidget& Chat, UEditableTextBox& Entry, const FString& Draft)
 	{
 		return Chat.SubmitChatEntry(Entry, FText::FromString(Draft));
@@ -1058,6 +1070,101 @@ bool FAcChatRetailTalkLimitTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Tell to Selected is enabled for a selected NPC"), FAcChatRetailTestAccess::IsTalkFocusEnabled(*Chat, 2));
 	TestEqual(TEXT("A selected NPC takes the selected tell"),
 		FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("level one")), FString(TEXT("/tell Arwic, level one")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcChatTalkFocusTest, "Mattekar.UI.Chat.TalkFocus",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcChatTalkFocusTest::RunTest(const FString&)
+{
+	AcChatDragTests::FDragFixture Fixture;
+	UAcChatWidget* Chat = Fixture.Chat();
+	if (!TestNotNull(TEXT("Chat is open"), Chat))
+	{
+		return false;
+	}
+	FAcChatRetailTestAccess::BindModel(*Chat, *Fixture.Model);
+	UAcUiButton* Focus = Cast<UAcUiButton>(Chat->WidgetTree->FindWidget(TEXT("ChatTalkFocus")));
+	UAcUiButton* Selected = FindObject<UAcUiButton>(Chat->WidgetTree, TEXT("ChatTalkSelected"));
+	UAcUiButton* Trade = FindObject<UAcUiButton>(Chat->WidgetTree, TEXT("ChatTalkTrade"));
+	UAcUiButton* Fellows = FindObject<UAcUiButton>(Chat->WidgetTree, TEXT("ChatTalkFellows"));
+	if (!TestNotNull(TEXT("The talk focus button"), Focus) || !TestNotNull(TEXT("The Selected row"), Selected) ||
+		!TestNotNull(TEXT("The Trade row"), Trade) || !TestNotNull(TEXT("The Fellows row"), Fellows))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("Chat starts in local speech"), Focus->GetLabel().ToString(), FString(TEXT("All")));
+	Focus->OnClicked.Broadcast();
+	TestNotNull(TEXT("The button opens the kit menu"), UAcUiContextMenu::GetOpenMenu());
+	TestFalse(TEXT("Selected is disabled with no target"), Selected->GetIsEnabled());
+	TestFalse(TEXT("Fellows is disabled without a fellowship"), Fellows->GetIsEnabled());
+	TestTrue(TEXT("Trade is available"), Trade->GetIsEnabled());
+	Trade->OnClicked.Broadcast();
+	TestNull(TEXT("Choosing an available row closes the menu"), UAcUiContextMenu::GetOpenMenu());
+	TestEqual(TEXT("The button shows the chosen route"), Focus->GetLabel().ToString(), FString(TEXT("Trade")));
+	TestEqual(TEXT("Plain text uses that route"), FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("Test line")),
+		FString(TEXT("/trade Test line")));
+	TestEqual(TEXT("An explicit command keeps its route"), FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("/say Test line")),
+		FString(TEXT("/say Test line")));
+
+	FAcUiSelection Target;
+	Target.bValid = true;
+	Target.bHasTarget = true;
+	Target.SelectedIid = 0x7A9B4012u;
+	Target.Name = TEXT("Professor of Life Magic");
+	FAcUiModelTestAccess::SetSelection(*Fixture.Model, Target);
+	Focus->OnClicked.Broadcast();
+	TestTrue(TEXT("An NPC enables Tell to Selected"), Selected->GetIsEnabled());
+	Selected->OnClicked.Broadcast();
+	TestEqual(TEXT("The selected target is named on the button"), Focus->GetLabel().ToString(),
+		FString(TEXT("Tell: Professor of Life Magic")));
+	uint32 Recipient = 0;
+	TestEqual(TEXT("The tell goes through chat dispatch"), FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("level one"), &Recipient),
+		FString(TEXT("/tell Professor of Life Magic, level one")));
+	TestEqual(TEXT("The tell captures its recipient IID"), Recipient, static_cast<uint32>(Target.SelectedIid));
+
+	FAcUiModelTestAccess::SetSelection(*Fixture.Model, FAcUiSelection{});
+	TestTrue(TEXT("Losing a selected tell target never sends the draft to All"),
+		FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("private message"), &Recipient).IsEmpty());
+	TestEqual(TEXT("Losing the target clears the recipient"), Recipient, 0u);
+
+	UAcSocialDomain* SocialDomain = FAcUiModelTestAccess::MakeSocialDomain();
+	UAcSocialModel& Social = *SocialDomain->GetModel();
+	struct FAllegianceRoute
+	{
+		const TCHAR* Widget;
+		const TCHAR* Command;
+	};
+	const FAllegianceRoute AllegianceRoutes[] = {
+		{TEXT("ChatTalkMonarch"), TEXT("/monarch Test line")},
+		{TEXT("ChatTalkPatron"), TEXT("/patron Test line")},
+		{TEXT("ChatTalkVassals"), TEXT("/vassals Test line")},
+		{TEXT("ChatTalkAllegiance"), TEXT("/a Test line")},
+	};
+	for (const FAllegianceRoute& Route : AllegianceRoutes)
+	{
+		const UAcUiButton* Button = FindObject<UAcUiButton>(Chat->WidgetTree, Route.Widget);
+		if (!TestNotNull(Route.Widget, Button))
+		{
+			return false;
+		}
+		TestFalse(Route.Widget, FAcChatRetailTestAccess::IsTalkFocusEnabled(*Chat, Button->GetPayload().Aux, &Social));
+	}
+	FAcAllegianceMemberValue Monarch;
+	Monarch.ObjectId = 0x50000027u;
+	FAcAllegianceMemberValue Patron;
+	Patron.ObjectId = 0x50000028u;
+	FAcAllegianceMemberValue Vassal;
+	Vassal.ObjectId = 0x50000029u;
+	FAcUiModelTestAccess::SetSocialAllegiance(Social, 0x50000030u, TEXT("Test allegiance"), Monarch, Patron, {Vassal});
+	for (const FAllegianceRoute& Route : AllegianceRoutes)
+	{
+		const UAcUiButton* Button = FindObject<UAcUiButton>(Chat->WidgetTree, Route.Widget);
+		TestTrue(Route.Widget, FAcChatRetailTestAccess::ChooseTalkFocus(*Chat, Button->GetPayload().Aux, Social));
+		TestEqual(Route.Widget, FAcChatRetailTestAccess::MakeSubmission(*Chat, TEXT("Test line")), FString(Route.Command));
+	}
 	return true;
 }
 

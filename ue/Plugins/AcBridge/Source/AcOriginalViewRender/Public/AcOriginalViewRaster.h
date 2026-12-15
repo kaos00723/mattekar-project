@@ -102,6 +102,8 @@ namespace AcOriginalView
 		bool bRetailObjectMipLimit = false;
 		bool bEnvironmentTexture = false;
 		bool bDistanceFieldText = false;
+		/** Texture coordinates carry horizontal offsets from the player in highlight radii. */
+		bool bTerrainHighlight = false;
 	};
 
 	struct FFrame

@@ -21,8 +21,9 @@ saved choice is not applied.
   `%LOCALAPPDATA%\RynthCore\link.json` (`{"port":N,"token":"..."}`) at each attempt and connects to
   `127.0.0.1:port` without blocking (a stale file costs at most a 2 s connect timeout, never a
   stall). It sends `HELLO`: protocol 1, the token, `client` `Mattekar`, the account name, the DAT
-  folder, the capabilities `select`, `own_actions`, `action_results`, `replay`, `move`, `jump`, `ui` and `draw3d`,
-  and `plugins`: the optional plugins to run (below).
+  folder, the capabilities `select`, `own_actions`, `action_results`, `replay`, `move`, `jump`, `ui`, `draw3d` and `coordinate_click`,
+  `plugins` (the optional plugins to run, below), and `units` (`"metric"`, additive to draft 0.5: Mattekar
+  always uses metric distances).
 - `HELLO_ACK` makes it ready and carries the command prefixes, Rynth's `features`, and (0.5) `plugins`,
   what runs for this client, and `optionalPlugins`, what it could also ask for; the log lists both. A
   different protocol number closes the connection.
@@ -51,9 +52,10 @@ plugin's words (`/rsort`, `/lua`, `/ro`, ...) arrive in `commandPrefixes`, so ty
 | `SERVER_MESSAGE` | Every inbound game message, opcode first, before the session handles it (beside the Decal ring's record). |
 | `OWN_ACTION` | Every game action (`0xF7B1`) the session sends, as action type and payload, except a use or cast sent inside one of Rynth's actions (Rynth counts its own busy). |
 | `POSE` | The player's position and ground flag: every 0.1 s while it changes, every 1 s while it does not. In the world only. |
-| `SERVER_TIME` | Local time plus the transport's server clock offset, once a second. |
+| `SERVER_TIME` | Local time plus the transport's server clock offset, once Rynth accepted the hello: at once when ready, at once on each server time re-sync, and once a second between syncs. |
 | `SELECTION` | The selected object when it changes, and at each new connection. In the world only. |
 | `CAMERA` | The view-projection Rynth puts its labels with, as it changes (at most 30 a second), and to each new connection. In the world only. |
+| `COORDINATE_CLICK` | Frame `0x0F`, 16 bytes (`<2d`: IEEE 754 little-endian `f64` NS then EW, with S and W negative, e.g. `61.4S, 82.5E` -> `-61.4, 82.5`). Sent when the player clicks a map coordinate link in native chat. |
 | `COMMAND` | A typed line whose first word is one of Rynth's prefixes (ASCII case-insensitive, then the end or a space). When the Decal sidecar runs, its plugins are offered the line first and Rynth gets it only if none ate it; without the sidecar it goes straight to Rynth. Never to the server. |
 
 **Late attach.** The link keeps the session's history in the compacted replay log Decal's late
@@ -71,8 +73,9 @@ CharacterList.
   live traffic. Server messages that arrive before the ack go into the history and reach Rynth in
   the replay, so nothing is sent twice or out of order. Without the feature, or with an overflowed
   history, Rynth gets live traffic only and asks for a relog.
-- Pose, server time, selection and own actions are not held for the replay: Rynth keeps a pose that
-  comes before the player's object.
+- Pose, selection and own actions are not held for the replay: Rynth keeps a pose that
+  comes before the player's object. Server time waits for `HELLO_ACK` and goes out once ready
+  (after the replay on a late attach).
 
 ## What Rynth asks for
 
@@ -145,16 +148,23 @@ sends the player's input back.
   but never a reconnect or a new session.
 - **Game thread.** `UAcRynthPanelsDomain` (after the link status domain) turns textures into
   transient `UTexture2D`s and paints each draw command as Slate custom vertices, clipped to its
-  rectangle, in an overlay at Z band `AcUiZBands::RynthPanels` (470). It sends `UI_VIEW` (the
-  game viewport's pixels and DPI scale, visible or not) when it changes.
-- **Input.** A Slate input preprocessor sends the pointer's position always (and never takes it
-  from the game). A press or wheel inside the area goes to Rynth, and not the game, only while the
-  last frame says a Rynth window is under the pointer; its release goes to Rynth wherever the
-  pointer is then. Keys go to Rynth while it has the keyboard, and their releases follow. While
-  Rynth wants text, a zero-size widget holds keyboard focus so typed characters (surrogate pairs
-  joined) reach it; when it stops, the keyboard goes back to what had it (a click into chat meanwhile
-  keeps it there). Leaving the application lets go of everything (`FocusLost`); leaving the world
-  does too, sent by the transport thread, since the connection outlives a character switch.
+  rectangle, in an overlay ordered with Mattekar's windows: resting at `AcUiZBands::RynthPanelsResting`
+  (below Mattekar HUD and kit windows), raised to `AcUiZBands::RynthPanels` (above Mattekar HUD and kit
+  windows, below notifications, Edit HUD, menus and shells) on a press over an exposed Rynth panel, and
+  lowered again on a press over a Mattekar HUD panel or kit window. It sends `UI_VIEW` (the game
+  viewport's pixels and DPI scale, visible or not) when it changes.
+- **Input.** A Slate input preprocessor routes mouse events according to window order: while a higher
+  Mattekar surface covers the pointer (Settings/System Menu, a kit menu, Edit HUD, a popup window, or a
+  HUD/kit window above resting panels), Rynth receives a hover-leave move once and never takes the press
+  or wheel. An uncovered press or wheel inside the area goes to Rynth, and not the game, while the last
+  frame says a Rynth window is under the pointer; its release goes to Rynth wherever the pointer is then.
+  Shell modals (`UMattekarSettingsSubsystem`) call `SetShellModalActive`, releasing held input and text
+  focus until closed. Keys go to Rynth while it has the keyboard, and their releases follow; clicking
+  outside Rynth releases its keyboard and text focus. While Rynth wants text, a zero-size widget holds
+  keyboard focus so typed characters (surrogate pairs joined) reach it; when it stops, the keyboard goes
+  back to what had it (a click into chat meanwhile keeps it there). Leaving the application lets go of
+  everything (`FocusLost`); leaving the world does too, sent by the transport thread, since the
+  connection outlives a character switch.
 - **Showing them.** On while the link is ready; `/rui` or `ac.Rynth.TogglePanels` hides and
   shows them, `ac.Rynth.Panels 0` keeps them off.
 - **Checking them live.** `ac.Rynth.Pointer X Y` and `ac.Rynth.Click X Y` (development builds)
@@ -203,6 +213,6 @@ rings, and RynthVision's unclimbable slopes and water.
 `py tools/rynthlink/stand_in_host.py` writes the discovery file and answers as a minimal Rynth
 with the prefixes `/ra` and `/rynth`, and the plugin lists a RynthHost 0.5 answers (it runs no plugin
 code; `/rynth` lists and switches them): `/ra status` reports what it has received (message kinds, pose, selection,
-server time, own actions, cameras), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra say <text>` and `/ra use <hex id>` send tracked actions
+server time, own actions, cameras, coordinate clicks), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra panel [x y w h|off]` (or `--panel`) draws a clickable test panel and logs clicks, `/ra say <text>` and `/ra use <hex id>` send tracked actions
 (their results show in chat), `/ra action` sends one Mattekar refuses, `/ra bye`
-drops the connection to exercise the retry.
+drops the connection to exercise the retry. A `COORDINATE_CLICK` is logged and echoed to chat.

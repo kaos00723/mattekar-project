@@ -43,7 +43,8 @@ def build(*, rebuild_meshes=True):
     mel.connect_material_expressions(uv, '', color, 'UV')
     mel.connect_material_expressions(tint, '', color, 'Tint')
     mel.connect_material_expressions(edge, '', color, 'Edge')
-    color, rough, winter, bed = compose_paving(mat, color, tint, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
+    color, rough, winter, bed = compose_paving(
+        mat, color, tint, edge, ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault')
     swg.compose_wet_only(mat, color, '', ROOT + '/MF_AcSurfaceWeather',
                         ROOT + '/MPC_AcWorld', ROOT + '/T_AcCoverageDefault',
                         dry_roughness_source=rough, snow_override_weight=winter)

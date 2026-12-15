@@ -16,6 +16,7 @@ class UAcChatDomain;
 class UAcChatRetailSurface;
 class UAcRetailUiDomain;
 class UAcRetailWindowSurface;
+class UAcSocialModel;
 class UPanelWidget;
 class UAcChatLineText;
 class UAcUiButton;
@@ -26,12 +27,14 @@ class UAcUiTextField;
 class UBorder;
 class UButton;
 class UEditableTextBox;
+class UHorizontalBox;
 class UScrollBox;
 class UTextBlock;
 class USizeBox;
 class UVerticalBox;
 class UWidget;
 struct FAcUiPayload;
+struct FAcUiSelection;
 namespace AcChatNameHit { struct FExtent; }
 
 /**
@@ -330,6 +333,11 @@ private:
 	/** The log's column width the last settle pass laid it out at, in layout units (0: not measured yet). */
 	float LogColumnWidth = 0.0f;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UEditableTextBox> ChatEntry;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> ChatEntryRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> TalkFocusWidth = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiButton> TalkFocusButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiContextMenu> TalkFocusMenu = nullptr;
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiButton>> TalkFocusRows;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UScrollBox> ChatScroll;
 	/** The tabs (ADR 0046 P3; replaces the ChatTab and CombatTab buttons). */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAcUiTabStrip> ChatTabs;
@@ -427,14 +435,24 @@ private:
 	bool IsStayInChatModeOn() const;
 	bool HandleLocalChatCommand(UEditableTextBox& Entry, const FString& Draft);
 	void RestoreChatEntryFocusToGameplay();
+	void BuildTalkFocusControls(UHorizontalBox& EntryRow);
+	void ToggleTalkFocusMenu(UAcUiButton& Button, const FAcUiPayload& Payload);
+	void HandleTalkFocusChosen(UAcUiButton& Button, const FAcUiPayload& Payload);
+	UFUNCTION() void HandleTalkSelectionChanged(const FAcUiSelection& Selection);
+	void RefreshTalkFocusButton();
+	void RefreshTalkFocusMenu();
+	bool ChooseTalkFocus(int32 Index, UAcSocialModel* Social);
+	bool IsTalkFocusEnabled(int32 Index, const UAcSocialModel* Social) const;
+	static constexpr float MaximumTalkFocusWidth = 184.0f;
+	FString MakeTalkCommand(const FString& Text, uint32& OutRecipientId) const;
+	FString MakeChatSubmission(const FString& Draft, uint32& OutRecipientId) const;
+	int32 TalkFocusChoice = INDEX_NONE;
 	void ToggleRetailMaximize();
 	void ToggleRetailTalkFocus();
 	void CloseRetailTalkFocus();
 	void DismissRetailTalkFocusOutside(const FVector2D& ScreenPosition);
 	void ChooseRetailTalkFocus(int32 Index);
-	bool IsRetailTalkFocusEnabled(int32 Index) const;
-	FString MakeRetailTalkCommand(const FString& Text) const;
-	FString MakeChatSubmission(const FString& Draft) const;
+	void RefreshRetailTalkFocus();
 	/** Adds a log line to retail's log in retail's words and colour; a Mattekar line retail never prints is left out. */
 	void AppendRetailLine(const FAcChatLogLine& Line);
 	TSharedPtr<const IAcOriginalViewUiAppearance> OriginalViewAppearance;
@@ -443,7 +461,6 @@ private:
 	uint32 RetailLogFontId = 0;
 	TSharedPtr<IAcOriginalViewRetailWindow> RetailTalkPopup;
 	UPROPERTY(Transient) TObjectPtr<UAcRetailWindowSurface> RetailTalkPopupSurface = nullptr;
-	int32 RetailTalkChoice = INDEX_NONE;
 	UPROPERTY(Transient) TObjectPtr<UAcChatRetailSurface> RetailSurface = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcChatRetailSurface>> RetailFloatingSurfaces;
 	TArray<uint32> RetailFloatingSeenLoads;

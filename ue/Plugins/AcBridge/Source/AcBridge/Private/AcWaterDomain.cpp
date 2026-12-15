@@ -918,7 +918,7 @@ bool UAcWaterDomain::UsesTerrainDerivedWater(uint32 Landblock) const
 	return Candidate && Candidate->Artifacts && !Candidate->Artifacts->GetMask().FindRegionByLandblock(Landblock);
 }
 
-bool UAcWaterDomain::TryGetShelteredWaterHeight(const FVector2D& Point, float& OutHeightCm) const
+static bool TryGetShoreLandblock(const FVector2D& Point, uint32& OutWord)
 {
 	constexpr double Block = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
 	const int32 East = FMath::FloorToInt32(Point.X / Block);
@@ -927,17 +927,47 @@ bool UAcWaterDomain::TryGetShelteredWaterHeight(const FVector2D& Point, float& O
 	{
 		return false;
 	}
+	OutWord = (East << 8) | North;
+	return true;
+}
+
+bool UAcWaterDomain::TryGetShelteredWaterHeight(const FVector2D& Point, float& OutHeightCm) const
+{
 	// Read the last committed surface only. The water domain stages the next
 	// one later in the frame.
-	const uint32 Word = (East << 8) | North;
-	if (!TryGetFlatWaterHeight(Word, Point, OutHeightCm) ||
+	uint32 Word = 0;
+	if (!TryGetShoreLandblock(Point, Word) || !TryGetFlatWaterHeight(Word, Point, OutHeightCm) ||
 		Streamer->UsesDatOutdoors(Word) || Streamer->IsWinterClimateProtected(Word))
 	{
 		return false;
 	}
-	constexpr double Cell = Block / 8.0;
+	constexpr double Cell = AcUtil::AcLandblockMeters * AcUtil::AcToUe / 8.0;
 	return Streamer->GetSeaExposure(FMath::RoundToInt32(Point.X / Cell),
 		FMath::RoundToInt32(-Point.Y / Cell)) < 0.1f;
+}
+
+static bool TryGetShoreCoverage(const FAcWaterTerrainOwnershipBindingV1& Sheet, const FVector2D& Point, uint8& OutCoverage)
+{
+	const double X = Point.X;
+	const double Y = -Point.Y;
+	if (X < Sheet.MinimumXcm || X >= Sheet.MaximumXcm || Y < Sheet.MinimumYcm || Y >= Sheet.MaximumYcm)
+	{
+		return false;
+	}
+	const int32 Column = FMath::FloorToInt32((X - Sheet.MinimumXcm) * Sheet.GridSide / (Sheet.MaximumXcm - Sheet.MinimumXcm));
+	const int32 Row = FMath::FloorToInt32((Y - Sheet.MinimumYcm) * Sheet.GridSide / (Sheet.MaximumYcm - Sheet.MinimumYcm));
+	const int32 Index = Row * Sheet.GridSide + Column;
+	OutCoverage = Sheet.Coverage[Index];
+	return Sheet.Validity[Index] != 0;
+}
+
+bool UAcWaterDomain::IsShoreBank(const FVector2D& Point) const
+{
+	uint32 Word = 0;
+	uint8 Coverage = 0;
+	return !bOvSuppressed && TryGetShoreLandblock(Point, Word) && HasDedicatedLandblock(Word) &&
+		TryGetShoreCoverage(StagedLandblocks.FindChecked(Word)->OwnershipBinding, Point, Coverage) &&
+		Coverage < 100;
 }
 
 bool UAcWaterDomain::TryGetFlatWaterHeight(uint32 Landblock, const FVector2D& AbsoluteUeCm, float& OutHeightCm) const
@@ -950,20 +980,13 @@ bool UAcWaterDomain::TryGetFlatWaterHeight(uint32 Landblock, const FVector2D& Ab
 	// Include the flat shallows drawn by the terrain. Their water blend is
 	// complete at 0.34. Keep a margin for the shore noise and a small orbit.
 	const FStagedLandblock& Staged = *StagedLandblocks.FindChecked(Landblock);
-	const FAcWaterTerrainOwnershipBindingV1& Sheet = Staged.OwnershipBinding;
+	uint8 Coverage = 0;
+	if (!TryGetShoreCoverage(Staged.OwnershipBinding, AbsoluteUeCm, Coverage) || Coverage < 120)
+	{
+		return false;
+	}
 	const double X = AbsoluteUeCm.X;
 	const double Y = -AbsoluteUeCm.Y;
-	if (X < Sheet.MinimumXcm || X >= Sheet.MaximumXcm || Y < Sheet.MinimumYcm || Y >= Sheet.MaximumYcm)
-	{
-		return false;
-	}
-	const int32 Column = FMath::FloorToInt32((X - Sheet.MinimumXcm) * Sheet.GridSide / (Sheet.MaximumXcm - Sheet.MinimumXcm));
-	const int32 Row = FMath::FloorToInt32((Y - Sheet.MinimumYcm) * Sheet.GridSide / (Sheet.MaximumYcm - Sheet.MinimumYcm));
-	const int32 Index = Row * Sheet.GridSide + Column;
-	if (!Sheet.Validity[Index] || Sheet.Coverage[Index] < 120)
-	{
-		return false;
-	}
 	float Ground = 0.0f;
 	const bool bHasGround = Streamer->GetTerrainHeightAtAcCm(X, Y, Ground);
 	// A level tiled pond can be authored over terrain with no water corners.

@@ -181,7 +181,8 @@ struct FAcWorldClickRelease final
 	/** What holds gameplay input back at the release; empty when nothing does. */
 	FString Suppression;
 	bool bMouseLook = false;
-	bool bViewportHovered = false;
+	/** What kept the release from reaching the game viewport in Slate. */
+	FString ViewportBlocker;
 	/** The HUD panels under the release; empty when none is. */
 	FString HudAtRelease;
 
@@ -218,9 +219,9 @@ private:
 		{
 			return TEXT("mouse-look held");
 		}
-		if (!bViewportHovered)
+		if (!ViewportBlocker.IsEmpty())
 		{
-			return TEXT("released off the game viewport");
+			return ViewportBlocker;
 		}
 		if (!HudAtRelease.IsEmpty())
 		{

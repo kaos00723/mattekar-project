@@ -8,6 +8,7 @@
 #include "AcUiModel.h"
 #include "AcWorldStreamer.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "MattekarPlayerSettings.h"
 #include "ProceduralMeshComponent.h"
@@ -19,6 +20,9 @@ static const TCHAR* HighlightMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/
 static constexpr float SlopeLiftCentimeters = 8.0f;
 static constexpr float WaterLiftCentimeters = 25.0f;
 static constexpr int32 TranslucentSortPriority = 10;
+static const FName HighlightRangeParameter(TEXT("HighlightRange"));
+
+static_assert(UMattekarPlayerSettings::MaxTerrainHighlightDistance < AcUtil::AcLandblockMeters);
 
 void UAcTerrainHighlightDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
@@ -35,6 +39,7 @@ void UAcTerrainHighlightDomain::Deinitialize()
 		Mesh->DestroyComponent();
 		Mesh = nullptr;
 	}
+	Material = nullptr;
 	TeleportGate = nullptr;
 	Streamer = nullptr;
 	Subsystem = nullptr;
@@ -43,16 +48,6 @@ void UAcTerrainHighlightDomain::Deinitialize()
 void UAcTerrainHighlightDomain::OnBridgeLost()
 {
 	Clear();
-}
-
-bool UAcTerrainHighlightDomain::ShowsSlopes() const
-{
-	return !bHiddenByKey && UMattekarPlayerSettings::Get()->GetHighlightUnclimbableSlopes();
-}
-
-bool UAcTerrainHighlightDomain::ShowsWater() const
-{
-	return !bHiddenByKey && UMattekarPlayerSettings::Get()->GetHighlightImpassableWater();
 }
 
 void UAcTerrainHighlightDomain::TickDomain(const FAcFrameContextV2& Context, float)
@@ -64,12 +59,13 @@ void UAcTerrainHighlightDomain::TickDomain(const FAcFrameContextV2& Context, flo
 	}
 	HandleToggleKey();
 	const FAcCoherentPresentationFrameV1& Presentation = Context.PresentationFrame();
-	const bool bSlopes = ShowsSlopes();
-	const bool bWater = ShowsWater();
+	const UMattekarPlayerSettings& Settings = *UMattekarPlayerSettings::Get();
+	const bool bSlopes = !bHiddenByKey && Settings.GetHighlightUnclimbableSlopes();
+	const bool bWater = !bHiddenByKey && Settings.GetHighlightImpassableWater();
 	// Portal space draws its own tunnel over the world: no tint over it.
 	const bool bInPortalSpace = TeleportGate && TeleportGate->IsHolding();
-	if ((!bSlopes && !bWater) || !Presentation.bHavePlayerLandblock || Context.WorldPresentation().bSuppressOverworld ||
-		bInPortalSpace)
+	if ((!bSlopes && !bWater) || !Presentation.bHavePlayerLandblock || !Presentation.bHavePlayerPose ||
+		Context.WorldPresentation().bSuppressOverworld || bInPortalSpace)
 	{
 		Clear();
 		return;
@@ -80,6 +76,14 @@ void UAcTerrainHighlightDomain::TickDomain(const FAcFrameContextV2& Context, flo
 		(Mesh && Mesh->GetWorld() != Context.World))
 	{
 		Rebuild(*Context.World, Landblock, bSlopes, bWater);
+	}
+	HighlightRange.Center = FVector2D(Presentation.PlayerUeLocation.X, Presentation.PlayerUeLocation.Y);
+	HighlightRange.InverseRadius = 1.0f / (Settings.GetTerrainHighlightDistance() * AcUtil::AcToUe);
+	if (Material)
+	{
+		Material->SetVectorParameterValue(HighlightRangeParameter, FLinearColor(
+			static_cast<float>(HighlightRange.Center.X), static_cast<float>(HighlightRange.Center.Y),
+			HighlightRange.InverseRadius, 0.0f));
 	}
 }
 
@@ -113,6 +117,7 @@ void UAcTerrainHighlightDomain::Rebuild(UWorld& World, uint32 PlayerLandblock, b
 	{
 		Mesh->DestroyComponent();
 		Mesh = nullptr;
+		Material = nullptr;
 	}
 	if (!Mesh)
 	{
@@ -184,7 +189,14 @@ void UAcTerrainHighlightDomain::Rebuild(UWorld& World, uint32 PlayerLandblock, b
 	if (!Positions.IsEmpty())
 	{
 		Mesh->CreateMeshSection(0, Positions, Indices, {}, {}, Colors, {}, false);
-		Mesh->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, HighlightMaterialPath));
+		if (!Material)
+		{
+			if (UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, HighlightMaterialPath))
+			{
+				Material = UMaterialInstanceDynamic::Create(Master, Mesh);
+			}
+		}
+		Mesh->SetMaterial(0, Material);
 	}
 	bDrawn = true;
 	bDrawnSlopes = bSlopes;
@@ -205,7 +217,7 @@ void UAcTerrainHighlightDomain::Clear()
 }
 
 void UAcTerrainHighlightDomain::VisitTriangles(int32 MaxBlockDistance,
-	TFunctionRef<void(TConstArrayView<FVector> Corners, const FColor& Color)> Visitor) const
+	TFunctionRef<void(TConstArrayView<FVector> Corners, const FColor& Color, const FRange& Range)> Visitor) const
 {
 	if (!bDrawn)
 	{
@@ -219,11 +231,11 @@ void UAcTerrainHighlightDomain::VisitTriangles(int32 MaxBlockDistance,
 		}
 		if (!Drawn.SlopeCorners.IsEmpty())
 		{
-			Visitor(Drawn.SlopeCorners, AcTerrainHighlights::SlopeColor);
+			Visitor(Drawn.SlopeCorners, AcTerrainHighlights::SlopeColor, HighlightRange);
 		}
 		if (!Drawn.WaterCorners.IsEmpty())
 		{
-			Visitor(Drawn.WaterCorners, AcTerrainHighlights::WaterColor);
+			Visitor(Drawn.WaterCorners, AcTerrainHighlights::WaterColor, HighlightRange);
 		}
 	}
 }

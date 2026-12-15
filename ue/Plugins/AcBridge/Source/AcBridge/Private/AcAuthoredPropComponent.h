@@ -37,6 +37,12 @@ public:
 	/** True while an authored prop holds this source at rest: a placed prop owns a resting object, and a
 	 *  Remastered item (the same model, AcItemReplacementComponent) draws it only once it is held. */
 	static bool ClaimsRestingSource(const UMeshComponent& Source);
+	/** True while an applied authored prop on Owner settled its own parts onto a support (SettleOnTable),
+	 *  so UAcRestingPropSettleComponent leaves it to that owner instead of double-moving (#8444). */
+	static bool HasSettledSupport(const AActor& Owner);
+	/** Recompute authored support settling on Owner after a nearby surface changed, clearing stale
+	 *  table offsets and HasSettledSupport if the previous table hid or streamed out (#8444). */
+	static void RefreshSettledSupport(AActor& Owner);
 	/** Hands a source back to a room-scoped remaster that draws its own model for it (the Gharu'ndim rooms' bench
 	 *  and amphora): the global placed prop restores the source and leaves, so the two never draw together. */
 	static void Release(UMeshComponent& Source);
@@ -121,6 +127,7 @@ private:
 	friend class FAcFireplaceFireTest;
 	friend class FAcHearthVatShadowTest;
 	friend class FAcContainedWaterVesselTest;
+	friend class FAcRestingPropSettleTest;
 	friend struct FAcFireKitTestFixture;
 	/**
 	 * A part named like a source socket follows it. On a default-animated source the runtime rig's
@@ -198,6 +205,8 @@ private:
 	double FloorLiftCm = 0.0;
 	bool bSourceVisible = true;
 	bool bSourceHidden = false;
+	bool bSourceBlockedCamera = false;
+	bool bSupportSettled = false;
 	bool bHideShoLanternHousing = false;
 	bool bApplied = false;
 	/** The cooking tripod's kettle is off its straight hang (UpdateHangingKettle). */

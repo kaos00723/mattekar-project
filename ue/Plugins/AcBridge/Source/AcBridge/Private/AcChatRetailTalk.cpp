@@ -10,9 +10,17 @@
 #include "AcRetailWindowSurface.h"
 #include "AcSocialModel.h"
 #include "AcUiModel.h"
+#include "Kit/AcUiButton.h"
+#include "Kit/AcUiContextMenu.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
 #include "Engine/World.h"
 #include "Styling/SlateBrush.h"
+
+#define LOCTEXT_NAMESPACE "MattekarChatTalkFocus"
 
 namespace
 {
@@ -24,30 +32,62 @@ namespace
 	struct FTalkFocusRow
 	{
 		ETalkFocus Focus;
-		uint32 Text;
-		uint32 Caption;
+		uint32 RetailText;
+		uint32 RetailCaption;
 		const TCHAR* Verb;
+		const TCHAR* WidgetName;
+		FText Label;
+		FText Caption;
+		FText DisabledReason;
 	};
 }
 
-// The menu's order and separate caption strings come from gmMainChatUI (re/wire/ui-chat.md).
-static constexpr FTalkFocusRow GAcRetailTalkRows[] = {
-	{ETalkFocus::Squelch,    0x0FACDE34u, 0u,          nullptr},
-	{ETalkFocus::Monarch,    0x0B796878u, 0x0AC83FD8u, TEXT("monarch")},
-	{ETalkFocus::Selected,   0x0996BD9Eu, 0x06E0DA84u, TEXT("tell")},
-	{ETalkFocus::Patron,     0x0AFB675Eu, 0x00C6742Eu, TEXT("patron")},
-	{ETalkFocus::All,        0x0DE0DF1Cu, 0x0AAECB75u, nullptr},
-	{ETalkFocus::Vassals,    0x05B77893u, 0x06662133u, TEXT("vassals")},
-	{ETalkFocus::Fellows,    0x05A0D633u, 0x066FA1D3u, TEXT("fellowship")},
-	{ETalkFocus::Allegiance, 0x05D29665u, 0x00ACA975u, TEXT("a")},
-	{ETalkFocus::General,    0x049928ACu, 0x07687F4Cu, TEXT("general")},
-	{ETalkFocus::Trade,      0x00A2BA45u, 0x07016B15u, TEXT("trade")},
-	{ETalkFocus::Lfg,        0x0DE0E997u, 0x0CB74A47u, TEXT("lfg")},
-	{ETalkFocus::Roleplay,   0x07F278A9u, 0x0CE722B9u, TEXT("roleplay")},
-	{ETalkFocus::Society,    0x01641C19u, 0x04B54BB9u, TEXT("society")},
-	{ETalkFocus::Olthoi,     0x0ED07159u, 0x050D6629u, TEXT("olthoi")},
+// Both views use retail's order, filling across two columns (re/wire/ui-chat.md).
+static const FTalkFocusRow GAcTalkFocusRows[] = {
+	{ETalkFocus::Squelch, 0x0FACDE34u, 0u, nullptr, TEXT("ChatTalkSquelch"),
+		LOCTEXT("MenuSquelch", "Squelch (ignore)"), FText::GetEmpty(),
+		LOCTEXT("UnavailableSquelch", "Select a player you can ignore.")},
+	{ETalkFocus::Monarch, 0x0B796878u, 0x0AC83FD8u, TEXT("monarch"), TEXT("ChatTalkMonarch"),
+		LOCTEXT("MenuMonarch", "Tell to Monarch"), LOCTEXT("FocusMonarch", "Monarch"),
+		LOCTEXT("UnavailableMonarch", "You have no monarch.")},
+	{ETalkFocus::Selected, 0x0996BD9Eu, 0x06E0DA84u, TEXT("tell"), TEXT("ChatTalkSelected"),
+		LOCTEXT("MenuSelected", "Tell to Selected"), LOCTEXT("FocusSelected", "Selected"),
+		LOCTEXT("UnavailableSelected", "Select someone to tell.")},
+	{ETalkFocus::Patron, 0x0AFB675Eu, 0x00C6742Eu, TEXT("patron"), TEXT("ChatTalkPatron"),
+		LOCTEXT("MenuPatron", "Tell to Patron"), LOCTEXT("FocusPatron", "Patron"),
+		LOCTEXT("UnavailablePatron", "You have no patron.")},
+	{ETalkFocus::All, 0x0DE0DF1Cu, 0x0AAECB75u, nullptr, TEXT("ChatTalkAll"),
+		LOCTEXT("MenuAll", "Chat to All"), LOCTEXT("FocusAll", "All"),
+		FText::GetEmpty()},
+	{ETalkFocus::Vassals, 0x05B77893u, 0x06662133u, TEXT("vassals"), TEXT("ChatTalkVassals"),
+		LOCTEXT("MenuVassals", "Tell to Vassals"), LOCTEXT("FocusVassals", "Vassals"),
+		LOCTEXT("UnavailableVassals", "You have no vassals.")},
+	{ETalkFocus::Fellows, 0x05A0D633u, 0x066FA1D3u, TEXT("fellowship"), TEXT("ChatTalkFellows"),
+		LOCTEXT("MenuFellows", "Tell to Fellows"), LOCTEXT("FocusFellows", "Fellows"),
+		LOCTEXT("UnavailableFellows", "You are not in a fellowship.")},
+	{ETalkFocus::Allegiance, 0x05D29665u, 0x00ACA975u, TEXT("a"), TEXT("ChatTalkAllegiance"),
+		LOCTEXT("MenuAllegiance", "Tell to Allegiance"), LOCTEXT("FocusAllegiance", "Allegiance"),
+		LOCTEXT("UnavailableAllegiance", "Allegiance chat is unavailable.")},
+	{ETalkFocus::General, 0x049928ACu, 0x07687F4Cu, TEXT("general"), TEXT("ChatTalkGeneral"),
+		LOCTEXT("MenuGeneral", "Tell to General Chat"), LOCTEXT("FocusGeneral", "General"),
+		LOCTEXT("UnavailableGeneral", "General chat is unavailable.")},
+	{ETalkFocus::Trade, 0x00A2BA45u, 0x07016B15u, TEXT("trade"), TEXT("ChatTalkTrade"),
+		LOCTEXT("MenuTrade", "Tell to Trade Chat"), LOCTEXT("FocusTrade", "Trade"),
+		LOCTEXT("UnavailableTrade", "Trade chat is unavailable.")},
+	{ETalkFocus::Lfg, 0x0DE0E997u, 0x0CB74A47u, TEXT("lfg"), TEXT("ChatTalkLfg"),
+		LOCTEXT("MenuLfg", "Tell to LFG Chat"), LOCTEXT("FocusLfg", "LFG"),
+		LOCTEXT("UnavailableLfg", "LFG chat is unavailable.")},
+	{ETalkFocus::Roleplay, 0x07F278A9u, 0x0CE722B9u, TEXT("roleplay"), TEXT("ChatTalkRoleplay"),
+		LOCTEXT("MenuRoleplay", "Tell to Roleplay Chat"), LOCTEXT("FocusRoleplay", "Roleplay"),
+		LOCTEXT("UnavailableRoleplay", "Roleplay chat is unavailable.")},
+	{ETalkFocus::Society, 0x01641C19u, 0x04B54BB9u, TEXT("society"), TEXT("ChatTalkSociety"),
+		LOCTEXT("MenuSociety", "Tell to Society Chat"), LOCTEXT("FocusSociety", "Society"),
+		LOCTEXT("UnavailableSociety", "Society chat is unavailable.")},
+	{ETalkFocus::Olthoi, 0x0ED07159u, 0x050D6629u, TEXT("olthoi"), TEXT("ChatTalkOlthoi"),
+		LOCTEXT("MenuOlthoi", "Tell to Olthoi Chat"), LOCTEXT("FocusOlthoi", "Olthoi"),
+		LOCTEXT("UnavailableOlthoi", "Olthoi chat is only available to Olthoi characters.")},
 };
-static constexpr int32 GAcRetailTalkRowCount = UE_ARRAY_COUNT(GAcRetailTalkRows);
+static constexpr int32 GAcTalkFocusRowCount = UE_ARRAY_COUNT(GAcTalkFocusRows);
 static constexpr uint32 GAcRetailTalkTable = 0x23000001u;
 static constexpr uint32 GAcRetailTalkLabel = 0x10000015u;
 static constexpr uint32 GAcRetailTalkLayout = 0x21000006u;
@@ -56,7 +96,7 @@ static constexpr uint32 GAcRetailTalkList = 0x1000001Du;
 static constexpr uint32 GAcRetailTalkEntryKey = 0x1000001Eu;
 static constexpr uint32 GAcRetailTalkDisabled = 0x0Du;
 static constexpr uint32 GAcRetailTalkChecked = 0x10000001u;
-static constexpr int32 GAcRetailTalkListHeight = ((GAcRetailTalkRowCount + 1) / 2) * 17 + 2;
+static constexpr int32 GAcRetailTalkListHeight = ((GAcTalkFocusRowCount + 1) / 2) * 17 + 2;
 
 static UAcSocialModel* FindAcRetailChatSocialModel(const UWorld* World)
 {
@@ -64,33 +104,28 @@ static UAcSocialModel* FindAcRetailChatSocialModel(const UWorld* World)
 	return Bridge ? Bridge->GetSocialModel() : nullptr;
 }
 
-static FString FindAcRetailSpeakableName(const UAcUiModel* Model, const UAcSocialModel* Social)
+// Tell to Selected also takes non-player objects, including Professors of Magic (#8433).
+static const FAcUiSelection* FindTalkSelection(const UAcUiModel* Model, const UAcSocialModel* Social)
 {
 	if (Model)
 	{
 		const FAcUiSelection& Selection = Model->GetSelection();
-		if (Selection.bValid && Selection.bHasTarget &&
-			(!Social || Selection.SelectedIid != Social->GetPlayerObjectId()) &&
-			Selection.SelectedIid >= 0x50000001 && Selection.SelectedIid <= 0x6FFFFFFF)
-		{
-			return Selection.Name;
-		}
-	}
-	return {};
-}
-
-// Tell to <selected> takes any selected object but the player (re/wire/ui-chat.md): an NPC too, such as a Professor of
-// Magic, which the native session then tells by IID (#8433).
-static FString FindAcRetailTellTargetName(const UAcUiModel* Model, const UAcSocialModel* Social)
-{
-	if (Model)
-	{
-		const FAcUiSelection& Selection = Model->GetSelection();
-		if (Selection.bValid && Selection.bHasTarget && Selection.SelectedIid != 0 &&
+		if (Selection.bValid && Selection.bHasTarget && Selection.SelectedIid > 0 &&
+			Selection.SelectedIid <= MAX_uint32 && !Selection.Name.IsEmpty() &&
 			(!Social || Selection.SelectedIid != Social->GetPlayerObjectId()))
 		{
-			return Selection.Name;
+			return &Selection;
 		}
+	}
+	return nullptr;
+}
+
+static FString FindSquelchTargetName(const UAcUiModel* Model, const UAcSocialModel* Social)
+{
+	if (const FAcUiSelection* Selection = FindTalkSelection(Model, Social);
+		Selection && Selection->SelectedIid >= 0x50000001u && Selection->SelectedIid <= 0x6FFFFFFFu)
+	{
+		return Selection->Name;
 	}
 	return {};
 }
@@ -110,13 +145,13 @@ static EAcNativeChatRoom FindRetailTalkRoom(ETalkFocus Focus)
 	}
 }
 
-bool UAcChatWidget::IsRetailTalkFocusEnabled(int32 Index) const
+bool UAcChatWidget::IsTalkFocusEnabled(int32 Index, const UAcSocialModel* Social) const
 {
-	if (Index < 0 || Index >= GAcRetailTalkRowCount)
+	if (Index < 0 || Index >= GAcTalkFocusRowCount)
 	{
 		return false;
 	}
-	const ETalkFocus Focus = GAcRetailTalkRows[Index].Focus;
+	const ETalkFocus Focus = GAcTalkFocusRows[Index].Focus;
 	const EAcNativeChatRoom Room = FindRetailTalkRoom(Focus);
 	const UWorld* World = GetWorld();
 	if (const UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr)
@@ -129,13 +164,12 @@ bool UAcChatWidget::IsRetailTalkFocusEnabled(int32 Index) const
 			}
 		}
 	}
-	const UAcSocialModel* Social = FindAcRetailChatSocialModel(World);
 	switch (Focus)
 	{
 	case ETalkFocus::Squelch:
-		return Social && Social->CanSquelchName(FindAcRetailSpeakableName(BoundModel, Social));
+		return Social && Social->CanSquelchName(FindSquelchTargetName(BoundModel, Social));
 	case ETalkFocus::Selected:
-		return !FindAcRetailTellTargetName(BoundModel, Social).IsEmpty();
+		return FindTalkSelection(BoundModel, Social) != nullptr;
 	case ETalkFocus::Monarch:
 		return Social && Social->GetMonarchObjectId() != 0;
 	case ETalkFocus::Patron:
@@ -158,6 +192,110 @@ bool UAcChatWidget::IsRetailTalkFocusEnabled(int32 Index) const
 		return false;
 	}
 	return false;
+}
+
+void UAcChatWidget::BuildTalkFocusControls(UHorizontalBox& EntryRow)
+{
+	TalkFocusButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("ChatTalkFocus"));
+	TalkFocusButton->SetRole(EAcUiButtonRole::Secondary);
+	TalkFocusButton->OnPayloadClicked().AddUObject(this, &UAcChatWidget::ToggleTalkFocusMenu);
+	RefreshTalkFocusButton();
+
+	TalkFocusWidth = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChatTalkFocusWidth"));
+	TalkFocusWidth->SetMaxDesiredWidth(MaximumTalkFocusWidth);
+	TalkFocusWidth->SetContent(TalkFocusButton);
+	EntryRow.AddChildToHorizontalBox(TalkFocusWidth)->SetPadding(FMargin(0.0f, 0.0f, 6.0f, 0.0f));
+
+	UHorizontalBox* Content = WidgetTree->ConstructWidget<UHorizontalBox>(
+		UHorizontalBox::StaticClass(), TEXT("ChatTalkFocusColumns"));
+	UVerticalBox* Columns[] = {
+		WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatTalkFocusLeft")),
+		WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatTalkFocusRight")),
+	};
+	Content->AddChildToHorizontalBox(Columns[0])->SetPadding(FMargin(0.0f, 0.0f, 8.0f, 0.0f));
+	Content->AddChildToHorizontalBox(Columns[1]);
+	TalkFocusRows.Reserve(GAcTalkFocusRowCount);
+	for (int32 Index = 0; Index < GAcTalkFocusRowCount; ++Index)
+	{
+		const FTalkFocusRow& Row = GAcTalkFocusRows[Index];
+		UAcUiButton* Button = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), FName(Row.WidgetName));
+		Button->SetRole(EAcUiButtonRole::Ghost);
+		Button->SetLabel(Row.Label);
+		FAcUiPayload Payload;
+		Payload.Aux = Index;
+		Button->SetPayload(Payload);
+		Button->OnPayloadClicked().AddUObject(this, &UAcChatWidget::HandleTalkFocusChosen);
+		Columns[Index % UE_ARRAY_COUNT(Columns)]->AddChildToVerticalBox(Button);
+		TalkFocusRows.Add(Button);
+	}
+	TalkFocusMenu = WidgetTree->ConstructWidget<UAcUiContextMenu>(UAcUiContextMenu::StaticClass(), TEXT("ChatTalkFocusMenu"));
+	TalkFocusMenu->SetContent(Content);
+}
+
+void UAcChatWidget::ToggleTalkFocusMenu(UAcUiButton& Button, const FAcUiPayload&)
+{
+	if (TalkFocusMenu->IsOpen())
+	{
+		TalkFocusMenu->Close();
+		return;
+	}
+	RefreshTalkFocusMenu();
+	TalkFocusMenu->OpenBelow(Button, false);
+}
+
+void UAcChatWidget::HandleTalkFocusChosen(UAcUiButton&, const FAcUiPayload& Payload)
+{
+	if (ChooseTalkFocus(Payload.Aux, FindAcRetailChatSocialModel(GetWorld())))
+	{
+		TalkFocusMenu->Close();
+	}
+	else
+	{
+		RefreshTalkFocusMenu();
+	}
+}
+
+void UAcChatWidget::HandleTalkSelectionChanged(const FAcUiSelection&)
+{
+	RefreshTalkFocusButton();
+	if (TalkFocusMenu->IsOpen())
+	{
+		RefreshTalkFocusMenu();
+	}
+}
+
+void UAcChatWidget::RefreshTalkFocusButton()
+{
+	FText Caption = LOCTEXT("FocusAll", "All");
+	if (TalkFocusChoice != INDEX_NONE)
+	{
+		const FTalkFocusRow& Row = GAcTalkFocusRows[TalkFocusChoice];
+		Caption = Row.Caption;
+		if (Row.Focus == ETalkFocus::Selected)
+		{
+			const FAcUiSelection* Selection = FindTalkSelection(BoundModel, FindAcRetailChatSocialModel(GetWorld()));
+			Caption = FText::Format(LOCTEXT("TellCaption", "Tell: {0}"),
+				Selection ? FText::FromString(Selection->Name) : Caption);
+		}
+	}
+	if (!TalkFocusButton->GetLabel().EqualTo(Caption))
+	{
+		TalkFocusButton->SetLabel(Caption);
+		TalkFocusButton->SetAccessibleLabel(FText::Format(LOCTEXT("ChooseTalkFocus", "Choose chat recipient. Current: {0}"), Caption));
+	}
+}
+
+void UAcChatWidget::RefreshTalkFocusMenu()
+{
+	const UAcSocialModel* Social = FindAcRetailChatSocialModel(GetWorld());
+	for (int32 Index = 0; Index < TalkFocusRows.Num(); ++Index)
+	{
+		UAcUiButton* Button = TalkFocusRows[Index];
+		const FTalkFocusRow& Row = GAcTalkFocusRows[Index];
+		const bool bEnabled = IsTalkFocusEnabled(Index, Social);
+		Button->SetIsEnabled(bEnabled);
+		Button->SetTooltip(bEnabled ? FText::GetEmpty() : Row.DisabledReason, true);
+	}
 }
 
 void UAcChatWidget::ToggleRetailTalkFocus()
@@ -202,14 +340,15 @@ void UAcChatWidget::ToggleRetailTalkFocus()
 	}
 
 	TArray<FAcRetailListRow> Entries;
-	Entries.Reserve(GAcRetailTalkRowCount);
-	for (int32 Index = 0; Index < GAcRetailTalkRowCount; ++Index)
+	Entries.Reserve(GAcTalkFocusRowCount);
+	const UAcSocialModel* Social = FindAcRetailChatSocialModel(GetWorld());
+	for (int32 Index = 0; Index < GAcTalkFocusRowCount; ++Index)
 	{
-		const FTalkFocusRow& Row = GAcRetailTalkRows[Index];
-		FString Label = RetailTalkPopup->ResolveTableText(GAcRetailTalkTable, Row.Text);
+		const FTalkFocusRow& Row = GAcTalkFocusRows[Index];
+		FString Label = RetailTalkPopup->ResolveTableText(GAcRetailTalkTable, Row.RetailText);
 		if (Row.Focus == ETalkFocus::Squelch)
 		{
-			Label += FindAcRetailSpeakableName(BoundModel, FindAcRetailChatSocialModel(GetWorld()));
+			Label += FindSquelchTargetName(BoundModel, Social);
 		}
 		FAcRetailListRow& Entry = Entries.AddDefaulted_GetRef();
 		Entry.TemplateKey = GAcRetailTalkEntryKey;
@@ -217,11 +356,11 @@ void UAcChatWidget::ToggleRetailTalkFocus()
 		Field.ElementId = GAcRetailTalkEntryKey;
 		Field.Text = MoveTemp(Label);
 		Entry.State = 1u;
-		if (!IsRetailTalkFocusEnabled(Index))
+		if (!IsTalkFocusEnabled(Index, Social))
 		{
 			Entry.State = GAcRetailTalkDisabled;
 		}
-		else if (Index == RetailTalkChoice)
+		else if (Index == TalkFocusChoice)
 		{
 			Entry.State = GAcRetailTalkChecked;
 		}
@@ -271,29 +410,47 @@ void UAcChatWidget::DismissRetailTalkFocusOutside(const FVector2D& ScreenPositio
 
 void UAcChatWidget::ChooseRetailTalkFocus(int32 Index)
 {
-	if (!RetailWindow || !IsRetailTalkFocusEnabled(Index))
+	if (RetailWindow && ChooseTalkFocus(Index, FindAcRetailChatSocialModel(GetWorld())))
 	{
-		return;
+		CloseRetailTalkFocus();
 	}
-	const FTalkFocusRow& Row = GAcRetailTalkRows[Index];
+}
+
+bool UAcChatWidget::ChooseTalkFocus(int32 Index, UAcSocialModel* Social)
+{
+	if (!IsTalkFocusEnabled(Index, Social))
+	{
+		return false;
+	}
+	const FTalkFocusRow& Row = GAcTalkFocusRows[Index];
 	if (Row.Focus == ETalkFocus::Squelch)
 	{
-		if (UAcSocialModel* Social = FindAcRetailChatSocialModel(GetWorld()))
-		{
-			Social->SquelchCharacter(FindAcRetailSpeakableName(BoundModel, Social));
-		}
+		Social->SquelchCharacter(FindSquelchTargetName(BoundModel, Social));
 	}
 	else
 	{
-		RetailTalkChoice = Index;
-		RetailWindow->SetTableText(GAcRetailTalkLabel, GAcRetailTalkTable, Row.Caption);
+		TalkFocusChoice = Index;
+		RefreshRetailTalkFocus();
+		if (TalkFocusButton)
+		{
+			RefreshTalkFocusButton();
+		}
 	}
-	CloseRetailTalkFocus();
+	return true;
 }
 
-FString UAcChatWidget::MakeRetailTalkCommand(const FString& Text) const
+void UAcChatWidget::RefreshRetailTalkFocus()
 {
-	if (!RetailWindow || RetailTalkChoice == INDEX_NONE)
+	if (RetailWindow && TalkFocusChoice != INDEX_NONE)
+	{
+		RetailWindow->SetTableText(GAcRetailTalkLabel, GAcRetailTalkTable, GAcTalkFocusRows[TalkFocusChoice].RetailCaption);
+	}
+}
+
+FString UAcChatWidget::MakeTalkCommand(const FString& Text, uint32& OutRecipientId) const
+{
+	OutRecipientId = 0;
+	if (TalkFocusChoice == INDEX_NONE)
 	{
 		return Text;
 	}
@@ -303,11 +460,18 @@ FString UAcChatWidget::MakeRetailTalkCommand(const FString& Text) const
 	{
 		return Text;
 	}
-	const FTalkFocusRow& Row = GAcRetailTalkRows[RetailTalkChoice];
+	const FTalkFocusRow& Row = GAcTalkFocusRows[TalkFocusChoice];
 	if (Row.Focus == ETalkFocus::Selected)
 	{
-		const FString Target = FindAcRetailTellTargetName(BoundModel, FindAcRetailChatSocialModel(GetWorld()));
-		return Target.IsEmpty() ? FString{} : FString::Printf(TEXT("/tell %s, %s"), *Target, *Trimmed);
+		const FAcUiSelection* Selection = FindTalkSelection(BoundModel, FindAcRetailChatSocialModel(GetWorld()));
+		if (!Selection)
+		{
+			return {};
+		}
+		OutRecipientId = static_cast<uint32>(Selection->SelectedIid);
+		return FString::Printf(TEXT("/tell %s, %s"), *Selection->Name, *Trimmed);
 	}
 	return Row.Verb ? FString::Printf(TEXT("/%s %s"), Row.Verb, *Trimmed) : Text;
 }
+
+#undef LOCTEXT_NAMESPACE

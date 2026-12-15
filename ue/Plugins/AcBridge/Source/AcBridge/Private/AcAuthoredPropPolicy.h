@@ -104,7 +104,12 @@ enum class ERole
 	EmpyreanOrnateAltar, EmpyreanSmallPedestal, StoneCairn, FalatacotObelisk, FalatacotBustMonolith,
 	FalatacotSoulTrap, Gravestone, TumerokHideRackDark, TumerokHideRackTan, StewCauldronGreen,
 	StewCauldronBrown, HeavyGrinder, MetalPress, TreasureHoard, TallCoinStack, GardenDrudge,
-	NannersBunch, RabbitCarcass, LogStool, SandbagStack, FurRug
+	NannersBunch, RabbitCarcass, LogStool, SandbagStack, FurRug,
+	// Cemetery monuments, Falatacot tomes, Olthoi hive props, furniture and rock piles (batch-27).
+	StoneBaseLectern, FalatacotTomeRed, FalatacotJournalGreen, WoodenPlankShelf, TreasureHoardWeapons,
+	SacrificialBones, AncientSkull, OlthoiJellyVat, OlthoiIncubator, NestMound, DarkEmpyreanStool,
+	LogChair, WickerBasket, GravestoneCarved, GravestoneArched, GravestoneSquare, TombCairnLarge,
+	TombCairnSmall, RockPileLight, DarkRockPile, CaveInBoulder, StackedCobblePile
 };
 
 inline bool IsFortFixture(ERole Role)
@@ -301,7 +306,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x020001E5, ERole::FortTorch},
 	{0x0200034C, ERole::FortBrazier}, {0x02000346, ERole::FortBrazier}, {0x0200034B, ERole::FortBrazier},
 	{0x0200071A, ERole::StandingLantern},
-	{0x02000AE1, ERole::OlthoiHiveEgg},
+	{0x02000AE1, ERole::OlthoiHiveEgg}, {0x02001706, ERole::OlthoiHiveEgg},
 	{0x02000F36, ERole::OlthoiGroundClaws},
 	// Every lit setup on the Academy brazier's model (0x01000687, #4029): the same part, frame and
 	// light point, each with its own fire program, colour and light falloff. Each keeps its native
@@ -606,6 +611,28 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02000E86, ERole::LogStool}, {0x01002D06, ERole::LogStool},
 	{0x02000DE9, ERole::SandbagStack},
 	{0x02001279, ERole::FurRug}, {0x010036C8, ERole::FurRug},
+	{0x02000C5A, ERole::StoneBaseLectern},
+	{0x0200105C, ERole::FalatacotTomeRed},
+	{0x020011C4, ERole::FalatacotJournalGreen},
+	{0x02000EEB, ERole::WoodenPlankShelf}, {0x01002D8D, ERole::WoodenPlankShelf},
+	{0x02000F79, ERole::TreasureHoardWeapons},
+	{0x0200105B, ERole::SacrificialBones},
+	{0x02000959, ERole::AncientSkull}, {0x01001E5F, ERole::AncientSkull},
+	{0x02000452, ERole::OlthoiJellyVat},
+	{0x02000F42, ERole::OlthoiIncubator},
+	{0x02000E5D, ERole::NestMound}, {0x02000E5C, ERole::NestMound},
+	{0x02000934, ERole::DarkEmpyreanStool},
+	{0x02000E7E, ERole::LogChair},
+	{0x020001EF, ERole::WickerBasket}, {0x01000610, ERole::WickerBasket},
+	{0x020016B5, ERole::GravestoneCarved},
+	{0x020016B6, ERole::GravestoneArched},
+	{0x020016B8, ERole::GravestoneSquare},
+	{0x020016BB, ERole::TombCairnLarge},
+	{0x020016BC, ERole::TombCairnSmall},
+	{0x02000FA2, ERole::RockPileLight},
+	{0x02001024, ERole::DarkRockPile},
+	{0x02000597, ERole::CaveInBoulder},
+	{0x02000916, ERole::StackedCobblePile},
 	{0x02000396, ERole::LargeStair},
 	{0x02000A4A, ERole::SmallStair},
 	{0x01002DE6, ERole::FishingRod},
@@ -854,7 +881,8 @@ inline bool HasSkeletalSource(uint32_t Id)
 		Value == ERole::GauntletArena || Value == ERole::FlowerWreath ||
 		Value == ERole::FalatacotSarcophagus || Value == ERole::RecluseSarcophagus || Value == ERole::OfferingTable ||
 		Value == ERole::FontGuardian || Value == ERole::CreepyStatue || Value == ERole::ArcheryTarget ||
-		Value == ERole::TreasureHoard;
+		Value == ERole::TreasureHoard || Value == ERole::StoneBaseLectern || Value == ERole::OlthoiJellyVat ||
+		Value == ERole::RockPileLight || Value == ERole::DarkRockPile || Value == ERole::CaveInBoulder;
 }
 
 inline bool IsTable(ERole Value)
@@ -866,7 +894,73 @@ inline bool IsTable(ERole Value)
 		Value == ERole::EmpyreanTable || Value == ERole::DarkEmpyreanTable ||
 		Value == ERole::DarkEmpyreanLowTable || Value == ERole::EmpyreanOrnateAltar ||
 		Value == ERole::TumerokHideRackDark || Value == ERole::TumerokHideRackTan ||
+		Value == ERole::DarkEmpyreanStool || Value == ERole::WoodenPlankShelf ||
 		Value == ERole::DockLanding || Value == ERole::DockSection || Value == ERole::DockEnd;
+}
+
+/** Supporting furniture and flat surfaces that carry resting props (#8444): their visible replacement parts
+ *  carry a query-only ECC_Camera body (PrepareCameraBody / SetDrawnWithCameraBody) and release the hidden
+ *  retail source from camera queries, so UAcRestingPropSettleComponent traces the Remastered tabletop or
+ *  shelf directly instead of skipping a NoCollision replacement over a hidden CameraProxy. */
+inline bool IsSupportSurface(ERole Value)
+{
+	if (IsTable(Value) || IsPlankDock(Value))
+	{
+		return true;
+	}
+	switch (Value)
+	{
+	case ERole::OfferingTable:
+	case ERole::BrokenTable:
+	case ERole::Bookcase:
+	case ERole::Lectern:
+	case ERole::DarkEmpyreanLectern:
+	case ERole::StoneDais:
+	case ERole::CultistAltar:
+	case ERole::SandstoneAltar:
+	case ERole::StonePedestal:
+	case ERole::EmpyreanSmallPedestal:
+	case ERole::Crate:
+	case ERole::StackedCrates:
+	case ERole::TripleCrates:
+	case ERole::ClosedBarrel:
+	case ERole::Bench:
+	case ERole::StoneBench:
+	case ERole::PlankBench:
+	case ERole::SandstoneBench:
+	case ERole::SandstoneSofa:
+	case ERole::Stool:
+	case ERole::LogStool:
+	case ERole::Chair:
+	case ERole::OrnateChair:
+	case ERole::TumerokChair:
+	case ERole::ViamontianChair:
+	case ERole::Couch:
+	case ERole::Bed:
+	case ERole::EmpyreanBed:
+	case ERole::Sarcophagus:
+	case ERole::FalatacotSarcophagus:
+	case ERole::RecluseSarcophagus:
+	case ERole::CoffinLid:
+	case ERole::MemorialTomb:
+	case ERole::FlatRock:
+	case ERole::TreeStump:
+	case ERole::SmallTreeStump:
+	case ERole::FloorGrating:
+	case ERole::LargeStair:
+	case ERole::SmallStair:
+	case ERole::BracedTimberStairs:
+	case ERole::TimberBridgeStandalone:
+	case ERole::TimberBridgeEnd:
+	case ERole::TimberBridgeMiddle:
+	case ERole::TimberBridgeLongMiddle:
+	case ERole::TimberBridgeLongEnd:
+	case ERole::TimberBridgeInfill:
+	case ERole::TimberBridgeJunction:
+		return true;
+	default:
+		return false;
+	}
 }
 
 /** The batch-15 food and drink that rest on tables (everything but the giant mucor and the sack). */
@@ -902,7 +996,9 @@ inline bool IsTableware(ERole Value)
 		Value == ERole::BakingPan || Value == ERole::Steak || Value == ERole::FishFilet || Value == ERole::Carrot ||
 		Value == ERole::Pie || Value == ERole::StuddedTankard || IsBatch15Food(Value) || Value == ERole::ManaOil ||
 		Value == ERole::HeavyGrinder || Value == ERole::MetalPress || Value == ERole::TallCoinStack ||
-		Value == ERole::NannersBunch || Value == ERole::RabbitCarcass;
+		Value == ERole::NannersBunch || Value == ERole::RabbitCarcass ||
+		Value == ERole::FalatacotTomeRed || Value == ERole::FalatacotJournalGreen ||
+		Value == ERole::AncientSkull || Value == ERole::WickerBasket;
 }
 
 inline double Noise(double Time, double Seed)

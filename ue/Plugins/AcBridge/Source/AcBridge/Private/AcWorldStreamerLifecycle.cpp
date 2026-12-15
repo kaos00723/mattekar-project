@@ -221,6 +221,9 @@ void UAcWorldStreamer::Deinitialize()
 	CharacterPresentation = nullptr;
 	Effects = nullptr;
 	PresentationFrame = nullptr;
+	AnimatedScenery.Reset();
+	AnimatedSceneryWakeCursor = 0;
+	LastAnimatedSceneryWinterWeight = -1.0f;
 	if (Assets)
 	{
 		Assets->OnTerrainSplatArrayChanged.RemoveAll(this);

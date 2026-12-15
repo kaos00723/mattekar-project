@@ -691,6 +691,9 @@ private:
 	UFUNCTION() void HandleReducedDynamicsChanged(bool bChecked);
 	UFUNCTION() void HandleHighlightSlopesChanged(bool bChecked);
 	UFUNCTION() void HandleHighlightWaterChanged(bool bChecked);
+	UFUNCTION() void HandleTerrainHighlightDistanceChanged(float Value);
+	UFUNCTION() void HandleTerrainHighlightDistanceDown();
+	UFUNCTION() void HandleTerrainHighlightDistanceUp();
 	UFUNCTION() void HandleVSyncChanged(bool bChecked);
 	UFUNCTION() void HandleSurfaceDetailChanged(bool bChecked);
 	UFUNCTION() void HandleAutoExposureChanged(bool bChecked);
@@ -943,6 +946,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReducedDynamicsValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighlightSlopesValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighlightWaterValue;
+	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> TerrainHighlightDistanceSlider = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> TerrainHighlightDistanceValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReduceFlashesValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextMissesValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideSelfEvadesCheckBox = nullptr;

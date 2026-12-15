@@ -5,6 +5,7 @@
 #include "Math/Color.h"
 #include "Math/IntVector.h"
 #include "Math/Vector.h"
+#include "Math/Vector2D.h"
 #include "Templates/Function.h"
 
 #include "AcTerrainHighlightDomain.generated.h"
@@ -12,6 +13,7 @@
 class UAcBridgeSubsystem;
 class UAcTeleportGate;
 class UAcWorldStreamer;
+class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
 class UWorld;
 
@@ -34,20 +36,22 @@ public:
 	void TickDomain(const FAcFrameContextV2& Context, float DeltaSeconds) override;
 	bool IsWorldPresentationDomain() const override { return true; }
 
-	/** Whether each highlight draws now: the player's setting, unless the key has hidden them this session. */
-	bool ShowsSlopes() const;
-	bool ShowsWater() const;
+	/** One block out from the player's covers the largest selectable distance. */
+	static constexpr int32 BlockRadius = 1;
 
-	/** Blocks drawn around the player's: a 7x7 window, past which the tint is too small to read. */
-	static constexpr int32 BlockRadius = 3;
+	struct FRange
+	{
+		FVector2D Center = FVector2D::ZeroVector;
+		float InverseRadius = 0.0f;
+	};
 
 	/**
 	 * Calls Visitor once per block and highlight kind drawn now, for the blocks at most MaxBlockDistance from the
 	 * player's (in either axis), with the triangles' corners in UE world space (three per triangle, the world origin as
-	 * of this frame's tick) and the kind's colour. Nothing while the highlights are off.
+	 * of this frame's tick), the kind's colour and the current fade range. Nothing while the highlights are off.
 	 */
 	void VisitTriangles(int32 MaxBlockDistance,
-		TFunctionRef<void(TConstArrayView<FVector> Corners, const FColor& Color)> Visitor) const;
+		TFunctionRef<void(TConstArrayView<FVector> Corners, const FColor& Color, const FRange& Range)> Visitor) const;
 
 private:
 	void HandleToggleKey();
@@ -62,6 +66,10 @@ private:
 	TObjectPtr<UAcTeleportGate> TeleportGate = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UProceduralMeshComponent> Mesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> Material = nullptr;
+
+	FRange HighlightRange;
 
 	bool bHiddenByKey = false;
 	/** What the drawn mesh was built for; a change in any rebuilds it. */

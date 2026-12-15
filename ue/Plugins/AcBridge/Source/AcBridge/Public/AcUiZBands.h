@@ -34,6 +34,8 @@ namespace AcUiZBands
 	constexpr int32 FloatingCombatText = 8;
 	constexpr int32 TeleportPortal = 9;
 	constexpr int32 OverlayComposite = 10;
+	/** Resting Rynth panels (raw Slate, UAcRynthPanelsDomain): below Mattekar HUD and kit windows. */
+	constexpr int32 RynthPanelsResting = OverlayComposite;
 
 	// The inventory's world drop target (UMG): strictly above the composite it drops through.
 	constexpr int32 WorldDropTarget = 1;
@@ -54,6 +56,8 @@ namespace AcUiZBands
 	constexpr int32 DraggedPanel = 399;
 	/** Raised native Decal composite (raw Slate), over even a lifted Mattekar window. */
 	constexpr int32 DecalRaised = 410;
+	/** Raised Rynth panels (raw Slate, UAcRynthPanelsDomain): over Mattekar HUD and windows, below notifications, Edit HUD, menus and shells. */
+	constexpr int32 RynthPanels = DecalRaised;
 
 	// F6b: the game's messages centre-screen (UAcNotificationsWidget, UMG), above every window so
 	// a result shows over the Inventory that asked for it, under the kit menus and tooltips.
@@ -69,9 +73,6 @@ namespace AcUiZBands
 	constexpr int32 ModHudEdit = 460;
 	constexpr int32 EditHudToolbar = 469;
 	constexpr int32 EditHudLast = 469;
-
-	/** Rynth's panels (raw Slate, UAcRynthPanelsDomain): over every window and the edited HUD, under the kit menus. */
-	constexpr int32 RynthPanels = 470;
 
 	// An open kit context menu (raw Slate, UAcUiContextMenu): over every window, under the raw tools.
 	constexpr int32 KitMenu = 480;
@@ -93,6 +94,8 @@ namespace AcUiZBands
 	constexpr int32 DecalOverOriginalView = 1130;
 	/** Screen Brightness maps the composed Original View inside the game viewport. */
 	constexpr int32 OriginalViewBrightness = 1140;
+	/** #8437: Status-only unfocused hibernation panel (raw Slate), covering the disabled 3D viewport and HUD under shells. */
+	constexpr int32 StatusOnlyPanel = 5000;
 
 	// Shells (UMG).
 	constexpr int32 PreWorld = 10000;
@@ -175,6 +178,8 @@ namespace AcUiZBands
 	static_assert(SelectionIndicator < FloatingCombatText, "combat numbers over the selection markers");
 	static_assert(FloatingCombatText < TeleportPortal, "the portal over every world overlay");
 	static_assert(TeleportPortal < OverlayComposite, "every player UI surface over the portal");
+	static_assert(TeleportPortal < RynthPanelsResting && RynthPanelsResting < HostedUmg(WorldDropTarget),
+		"resting Rynth panels over the portal and below the drop target, HUD and windows");
 	static_assert(OverlayComposite < HostedUmg(WorldDropTarget), "drop target above the composite");
 	static_assert(HostedUmg(WorldDropTarget) < HostedUmg(HudFirst), "HUD above the drop target");
 	static_assert(HostedUmg(HudLast) < HostedUmg(ModHud), "unframed mods above the HUD");
@@ -182,6 +187,8 @@ namespace AcUiZBands
 	static_assert(HostedUmg(WindowLast) < HostedUmg(DraggedPanel), "a dragged panel above windows");
 	static_assert(HostedUmg(DraggedPanel) < DecalRaised && DecalRaised < HostedUmg(Notifications),
 		"raised Decal above Mattekar windows and below notifications");
+	static_assert(HostedUmg(DraggedPanel) < RynthPanels && RynthPanels < HostedUmg(Notifications),
+		"raised Rynth panels above Mattekar windows and below notifications");
 	static_assert(HostedUmg(Notifications) < HostedUmg(HudEditFirst), "the edited HUD above notifications");
 	static_assert(HostedUmg(HudEditLast) < HostedUmg(ModHudEdit), "edited mods above the edited HUD");
 	static_assert(HostedUmg(ModHudEdit) < HostedUmg(EditHudToolbar), "the Edit HUD toolbar above the edited HUD");
@@ -194,6 +201,8 @@ namespace AcUiZBands
 		"the entry hint over retail's UI, under Decal");
 	static_assert(HostedUmg(RetailUi) < DecalOverOriginalView &&DecalOverOriginalView < HostedUmg(PreWorld),
 		"Decal over retail's UI, under the shells");
+	static_assert(OriginalViewBrightness < StatusOnlyPanel && StatusOnlyPanel < HostedUmg(PreWorld),
+		"status-only panel over HUD/windows/Original View and under shells");
 	static_assert(HostedUmg(PreWorld) < HostedUmg(Lobby), "the lobby above the pre-world");
 	static_assert(HostedUmg(Lobby) < HostedUmg(SystemMenu), "System Menu above the lobby");
 	static_assert(HostedUmg(SystemMenu) < HostedUmg(Tooltip), "tooltips above the System Menu");

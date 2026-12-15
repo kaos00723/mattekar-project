@@ -31,7 +31,7 @@ float MattekarFrameRate::Normalize(float Limit)
 }
 
 float MattekarFrameRate::ResolveEffective(float Limit, float BackgroundLimit, bool bHasFocus,
-	TOptional<float> PreWorldRefreshRate)
+	TOptional<float> PreWorldRefreshRate, TOptional<float> UnfocusedOverrideLimit)
 {
 	if (PreWorldRefreshRate.IsSet())
 	{
@@ -45,6 +45,14 @@ float MattekarFrameRate::ResolveEffective(float Limit, float BackgroundLimit, bo
 	{
 		Limit = Limit > 0.0f ? FMath::Min(Limit, BackgroundLimit) : BackgroundLimit;
 	}
+	if (UnfocusedOverrideLimit.IsSet())
+	{
+		const float Override = UnfocusedOverrideLimit.GetValue();
+		if (FMath::IsFinite(Override) && Override > 0.0f)
+		{
+			Limit = Limit > 0.0f ? FMath::Min(Limit, Override) : Override;
+		}
+	}
 	return Limit;
 }
 
@@ -57,27 +65,32 @@ void UMattekarGameUserSettings::SetToDefaults()
 float UMattekarGameUserSettings::GetEffectiveFrameRateLimit()
 {
 	return MattekarFrameRate::ResolveEffective(Super::GetEffectiveFrameRateLimit(),
-		BackgroundFrameRateLimit, AcAppFocus::HasInputFocus(), PreWorldRefreshRate);
+		BackgroundFrameRateLimit, AcAppFocus::HasInputFocus(), PreWorldRefreshRate, UnfocusedOverrideLimit);
 }
 
-void UMattekarGameUserSettings::UpdateRuntimeFrameRateLimit(bool bHasFocus, TOptional<float> InPreWorldRefreshRate)
+void UMattekarGameUserSettings::UpdateRuntimeFrameRateLimit(bool bHasFocus,
+	TOptional<float> InPreWorldRefreshRate, TOptional<float> InUnfocusedOverrideLimit)
 {
 	const bool bBackgroundActive = BackgroundFrameRateLimit > 0.0f && !bHasFocus;
-	if (bBackgroundActive != bBackgroundFrameRateLimitActive || InPreWorldRefreshRate != PreWorldRefreshRate)
+	if (bBackgroundActive != bBackgroundFrameRateLimitActive || InPreWorldRefreshRate != PreWorldRefreshRate
+		|| InUnfocusedOverrideLimit != UnfocusedOverrideLimit)
 	{
 		bBackgroundFrameRateLimitActive = bBackgroundActive;
 		PreWorldRefreshRate = InPreWorldRefreshRate;
+		UnfocusedOverrideLimit = InUnfocusedOverrideLimit;
 		SetFrameRateLimitCVar(MattekarFrameRate::ResolveEffective(
-			Super::GetEffectiveFrameRateLimit(), BackgroundFrameRateLimit, bHasFocus, PreWorldRefreshRate));
+			Super::GetEffectiveFrameRateLimit(), BackgroundFrameRateLimit, bHasFocus, PreWorldRefreshRate,
+			UnfocusedOverrideLimit));
 	}
 }
 
 void UMattekarGameUserSettings::EndRuntimeFrameRateLimit()
 {
-	const bool bHadRuntimeLimit = PreWorldRefreshRate.IsSet() || bBackgroundFrameRateLimitActive ||
-		BackgroundFrameRateLimit > 0.0f;
+	const bool bHadRuntimeLimit = PreWorldRefreshRate.IsSet() || UnfocusedOverrideLimit.IsSet()
+		|| bBackgroundFrameRateLimitActive || BackgroundFrameRateLimit > 0.0f;
 	bBackgroundFrameRateLimitActive = false;
 	PreWorldRefreshRate.Reset();
+	UnfocusedOverrideLimit.Reset();
 	if (bHadRuntimeLimit)
 	{
 		SetFrameRateLimitCVar(Super::GetEffectiveFrameRateLimit());

@@ -306,6 +306,10 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 			TEXT("species=%s"), *Group.Binding->SpeciesKey)));
 		Component->NumCustomDataFloats = WinterRole == EAcBiomeWinterRole::Grass ?
 			GrassCustomDataFloats : DressingCustomDataFloats;
+		if (!ClumpMesh && IsAutumnPasturePlant(Group.Binding->SpeciesKey))
+		{
+			Component->NumCustomDataFloats = PastureCustomDataFloats;
+		}
 		const bool bWall = AcVolcanicWall::IsSpecies(Group.Binding->SpeciesKey);
 		const bool bTerrainOutcrop = Group.Binding->SpeciesKey.StartsWith(TEXT("species/terrain-outcrop-"));
 		if (bTerrainOutcrop) { Component->ComponentTags.Add(TEXT("terrain-outcrop")); }
@@ -408,8 +412,9 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 			VisibleTransforms.Reserve(BatchCount);
 			CustomData.Reserve(BatchCount * Component->NumCustomDataFloats);
 			const bool bWallGroup = AcVolcanicWall::IsSpecies(Group.Binding->SpeciesKey);
-			const bool bGrass = WinterRole == EAcBiomeWinterRole::Grass;
-			const AcAutumnGround::FGrassField Autumn(PendingBlock->Landblock, bGrass ? Streamer.Get() : nullptr);
+			const bool bPasture = !bWallGroup && Component->NumCustomDataFloats == PastureCustomDataFloats;
+			const bool bMeadow = WinterRole == EAcBiomeWinterRole::Grass || bPasture;
+			const AcAutumnGround::FGrassField Autumn(PendingBlock->Landblock, bMeadow ? Streamer.Get() : nullptr);
 			for (int32 Offset = 0; Offset < BatchCount; ++Offset)
 			{
 				const FAcBiomeDressingPlacement& Placement =
@@ -427,7 +432,7 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 				{
 					CustomData.Add(Placement.FieldTint);
 					// WinterCoverCustomData: keep the load above one for grass burial (ADR 0062).
-					const FVector RootMeters(Placement.LocalXcm * 0.01, Placement.LocalYcm * 0.01, 0.0);
+					const FVector RootMeters(Placement.LocalXcm * 0.01, Placement.LocalYcm * 0.01, Placement.LocalZcm * 0.01);
 					const float Load = Streamer ? Streamer->SampleWinterLoad(PendingBlock->Landblock, RootMeters) : 0.0f;
 					CustomData.Add(BiomePathWinterLoad(WinterRole, Load, Placement.FieldWear));
 					// SpringAridityCustomData (#8111).
@@ -435,10 +440,16 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 						(PendingBlock->Landblock >> 8) * AcSpringAridity::BlockMeters + Placement.LocalXcm * 0.01,
 						(PendingBlock->Landblock & 0xff) * AcSpringAridity::BlockMeters + Placement.LocalYcm * 0.01)
 						: 0.0f);
-					if (bGrass)
+					if (bMeadow)
 					{
-						CustomData.Add(Autumn.Exposure(RootMeters.X, RootMeters.Y));
-						CustomData.Add(Streamer ? Streamer->SampleAutumnWoodland(PendingBlock->Landblock, RootMeters) : 0.0f);
+						const float Exposure = Autumn.Exposure(RootMeters.X, RootMeters.Y);
+						const float Woodland = Streamer ? Streamer->SampleAutumnWoodland(PendingBlock->Landblock, RootMeters) : 0.0f;
+						CustomData.Add(Exposure);
+						CustomData.Add(Woodland);
+						if (bPasture)
+						{
+							CustomData.Add(AcAutumnGround::RustStand(PendingBlock->Landblock, RootMeters, Exposure, Woodland));
+						}
 					}
 				}
 			}

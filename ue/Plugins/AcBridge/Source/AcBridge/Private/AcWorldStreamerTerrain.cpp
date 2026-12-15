@@ -73,8 +73,13 @@ void UAcWorldStreamer::LoadTerrainWorld()
 
 float UAcWorldStreamer::GetRiverSpeed(int32 GridX, int32 GridY) const
 {
+	return GetRiverFlow(GridX, GridY).Z;
+}
+
+FVector3f UAcWorldStreamer::GetRiverFlow(int32 GridX, int32 GridY) const
+{
 	const FVector3f* Flow = RiverFlowField.Find(AcWorldStreamerWaterFlow::PackGlobalVertexKey(GridX, GridY));
-	return Flow ? Flow->Z : 0.0f;
+	return Flow ? *Flow : FVector3f::ZeroVector;
 }
 
 const FAcVolcanicGroundEnvelope* UAcWorldStreamer::FindVolcanicGroundEnvelope(uint32 LandblockWord) const

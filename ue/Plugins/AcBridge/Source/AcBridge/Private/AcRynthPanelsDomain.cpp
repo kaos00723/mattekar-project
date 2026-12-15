@@ -1,10 +1,12 @@
 #include "AcRynthPanelsDomain.h"
 
 #include "AcBridgeSubsystem.h"
+#include "AcHudPanel.h"
 #include "AcLobbyDomain.h"
 #include "AcNativeSession.h"
 #include "AcPresentationFrame.h"
 #include "AcUiZBands.h"
+#include "AcViewportOverlayOrder.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
@@ -23,6 +25,9 @@
 DEFINE_LOG_CATEGORY_STATIC(LogAcRynthPanels, Log, All);
 
 namespace RynthFrames = AcCore::RynthLink;
+
+// A finite off-area pixel coordinate that moves Dear ImGui's pointer outside every window without dropping keyboard focus.
+static constexpr float RynthHoverLeaveCoordinate = -10000.0f;
 
 static TAutoConsoleVariable<bool> CVarRynthPanels(
 	TEXT("ac.Rynth.Panels"),
@@ -315,6 +320,8 @@ void UAcRynthPanelsDomain::Deinitialize()
 	ClearTextures();
 	Frame.Reset();
 	SessionEpoch = 0;
+	bRaisedOverMattekar = false;
+	bShellModalActive = false;
 	Lobby = nullptr;
 }
 
@@ -376,7 +383,7 @@ void UAcRynthPanelsDomain::TickDomain(const FAcFrameContextV2& Context, float)
 		Session->SendRynthUiInput(PendingInput);
 		PendingInput.clear();
 	}
-	UpdateTextFocus(bShowing && (GetCaptureFlags() & RynthFrames::Ui::TextWanted));
+	UpdateTextFocus(bShowing && !bShellModalActive && (GetCaptureFlags() & RynthFrames::Ui::TextWanted));
 }
 
 void UAcRynthPanelsDomain::TakeUpdates(FAcNativeSession& Session)
@@ -392,6 +399,8 @@ void UAcRynthPanelsDomain::TakeUpdates(FAcNativeSession& Session)
 		// its textures again.
 		ClearTextures();
 		ReleaseInput();
+		bRaisedOverMattekar = false;
+		PlaceOverlayWidget();
 		Generation = Ui.Generation;
 	}
 	for (const RynthFrames::FUiTexture& Texture : Ui.Textures)
@@ -455,13 +464,34 @@ void UAcRynthPanelsDomain::EnsureOverlay(UGameViewportClient& Viewport)
 		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top)[NewSink];
 	Canvas = NewCanvas;
 	TextSink = NewSink;
-	Viewport.AddViewportWidgetContent(Overlay.ToSharedRef(), AcUiZBands::RynthPanels);
 	OverlayViewport = &Viewport;
+	OverlayZOrder = 0;
+	PlaceOverlayWidget();
 	if (!Input && FSlateApplication::IsInitialized())
 	{
 		Input = MakeShared<FAcRynthPanelsInput>(*this);
 		FSlateApplication::Get().RegisterInputPreProcessor(Input, 0);
 	}
+}
+
+void UAcRynthPanelsDomain::PlaceOverlayWidget()
+{
+	UGameViewportClient* Viewport = OverlayViewport.Get();
+	if (!Overlay || !Viewport)
+	{
+		return;
+	}
+	const int32 TargetZOrder = bRaisedOverMattekar ? AcUiZBands::RynthPanels : AcUiZBands::RynthPanelsResting;
+	if (TargetZOrder == OverlayZOrder)
+	{
+		return;
+	}
+	if (OverlayZOrder != 0)
+	{
+		Viewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
+	}
+	Viewport->AddViewportWidgetContent(Overlay.ToSharedRef(), TargetZOrder);
+	OverlayZOrder = TargetZOrder;
 }
 
 void UAcRynthPanelsDomain::RemoveOverlay()
@@ -471,17 +501,88 @@ void UAcRynthPanelsDomain::RemoveOverlay()
 		FSlateApplication::Get().UnregisterInputPreProcessor(Input);
 	}
 	Input.Reset();
-	if (Overlay)
+	if (Overlay && OverlayZOrder != 0)
 	{
 		if (UGameViewportClient* Viewport = OverlayViewport.Get())
 		{
 			Viewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
 		}
 	}
+	OverlayZOrder = 0;
 	Overlay.Reset();
 	Canvas.Reset();
 	TextSink.Reset();
 	OverlayViewport.Reset();
+}
+
+void UAcRynthPanelsDomain::SetShellModalActive(bool bActive)
+{
+	if (bShellModalActive == bActive)
+	{
+		return;
+	}
+	bShellModalActive = bActive;
+	if (bActive)
+	{
+		ReleaseInput();
+		UpdateTextFocus(false);
+	}
+}
+
+void UAcRynthPanelsDomain::NotePointerPress(bool bRynthTarget)
+{
+	if (bRaisedOverMattekar != bRynthTarget)
+	{
+		bRaisedOverMattekar = bRynthTarget;
+		PlaceOverlayWidget();
+	}
+}
+
+bool UAcRynthPanelsDomain::IsHitAboveOverlay(const FWidgetPath& Path) const
+{
+	return Overlay && OverlayZOrder != 0 && AcViewportOverlayOrder::IsHitAboveOverlay(*Overlay, OverlayZOrder, Path);
+}
+
+bool UAcRynthPanelsDomain::IsHigherViewportLayerAt(const FVector2D& ScreenPosition, int32 UserIndex) const
+{
+	if (!Overlay || OverlayZOrder == 0)
+	{
+		return false;
+	}
+#if WITH_DEV_AUTOMATION_TESTS
+	if (TestLocatePath)
+	{
+		return IsHitAboveOverlay(TestLocatePath(ScreenPosition, UserIndex));
+	}
+#endif
+	return AcViewportOverlayOrder::IsHigherLayerAt(*Overlay, OverlayZOrder, ScreenPosition, UserIndex);
+}
+
+bool UAcRynthPanelsDomain::IsCoveredAt(const FVector2D& ScreenPosition, int32 UserIndex) const
+{
+	if (bShellModalActive)
+	{
+		return true;
+	}
+	if (IsHigherViewportLayerAt(ScreenPosition, UserIndex))
+	{
+		return true;
+	}
+	return !bRaisedOverMattekar && UAcHudPanel::IsPointerOverHud(ScreenPosition);
+}
+
+void UAcRynthPanelsDomain::EndPointerHover()
+{
+	if (OwnedButtons != 0 || !LastPointer.IsSet())
+	{
+		return;
+	}
+	const FVector2f Leave(RynthHoverLeaveCoordinate, RynthHoverLeaveCoordinate);
+	if (*LastPointer != Leave)
+	{
+		RynthFrames::AppendUiMousePosition(PendingInput, Leave.X, Leave.Y);
+		LastPointer = Leave;
+	}
 }
 
 void UAcRynthPanelsDomain::Hide()
@@ -497,7 +598,20 @@ void UAcRynthPanelsDomain::Hide()
 
 bool UAcRynthPanelsDomain::ToAreaPixel(const FVector2D& ScreenPosition, FVector2f& OutPixel) const
 {
-	if (!bShowing || !Canvas)
+	if (!bShowing)
+	{
+		return false;
+	}
+#if WITH_DEV_AUTOMATION_TESTS
+	if (TestAreaOrigin.IsSet() && TestAreaSize.IsSet())
+	{
+		const FVector2D Pixel = ScreenPosition - *TestAreaOrigin;
+		const FVector2D Size = *TestAreaSize;
+		OutPixel = FVector2f(Pixel);
+		return Pixel.X >= 0.0 && Pixel.Y >= 0.0 && Pixel.X < Size.X && Pixel.Y < Size.Y;
+	}
+#endif
+	if (!Canvas)
 	{
 		return false;
 	}
@@ -525,8 +639,32 @@ uint8 UAcRynthPanelsDomain::GetCaptureFlags() const
 
 bool UAcRynthPanelsDomain::HandlePointerMove(const FPointerEvent& Event)
 {
+	if (bShellModalActive)
+	{
+		return false;
+	}
+	const FVector2D ScreenPosition = Event.GetScreenSpacePosition();
 	FVector2f Pixel;
-	if (ToAreaPixel(Event.GetScreenSpacePosition(), Pixel) && (!LastPointer || *LastPointer != Pixel))
+	const bool bInside = ToAreaPixel(ScreenPosition, Pixel);
+	// During an active drag keep feeding moves so a dragged Rynth window follows;
+	// otherwise a Mattekar window on top keeps the pointer from reaching Rynth.
+	if (OwnedButtons == 0)
+	{
+		if (!bInside || IsCoveredAt(ScreenPosition, Event.GetUserIndex()))
+		{
+			EndPointerHover();
+			return false;
+		}
+	}
+	else if (!bShowing || (!Canvas
+#if WITH_DEV_AUTOMATION_TESTS
+		&& (!TestAreaOrigin.IsSet() || !TestAreaSize.IsSet())
+#endif
+		))
+	{
+		return false;
+	}
+	if (!LastPointer || *LastPointer != Pixel)
 	{
 		RynthFrames::AppendUiMousePosition(PendingInput, Pixel.X, Pixel.Y);
 		LastPointer = Pixel;
@@ -552,14 +690,26 @@ static int32 ToImGuiButton(const FKey& Key)
 	return INDEX_NONE;
 }
 
+bool UAcRynthPanelsDomain::TakesPointerPressAt(const FVector2D& ScreenPosition, const FKey& Button, int32 UserIndex) const
+{
+	FVector2f Pixel;
+	return !bShellModalActive && ToImGuiButton(Button) != INDEX_NONE && ToAreaPixel(ScreenPosition, Pixel)
+		&& !IsCoveredAt(ScreenPosition, UserIndex) && (GetCaptureFlags() & RynthFrames::Ui::PointerCaptured) != 0;
+}
+
 bool UAcRynthPanelsDomain::HandleMouseButton(const FPointerEvent& Event, bool bDown)
 {
+	if (bShellModalActive)
+	{
+		return false;
+	}
 	const int32 Button = ToImGuiButton(Event.GetEffectingButton());
 	if (Button == INDEX_NONE)
 	{
 		return false;
 	}
 	const uint8 Bit = static_cast<uint8>(1u << Button);
+	const FVector2D ScreenPosition = Event.GetScreenSpacePosition();
 	if (!bDown)
 	{
 		// A press that went to Rynth sends its release there too, wherever the pointer is now.
@@ -570,13 +720,41 @@ bool UAcRynthPanelsDomain::HandleMouseButton(const FPointerEvent& Event, bool bD
 		HandlePointerMove(Event);
 		RynthFrames::AppendUiMouseButton(PendingInput, static_cast<uint8>(Button), false);
 		OwnedButtons &= ~Bit;
+		if (OwnedButtons == 0 && IsCoveredAt(ScreenPosition, Event.GetUserIndex()))
+		{
+			EndPointerHover();
+		}
 		return true;
 	}
 	FVector2f Pixel;
-	if (!ToAreaPixel(Event.GetScreenSpacePosition(), Pixel) || !(GetCaptureFlags() & RynthFrames::Ui::PointerCaptured))
+	const bool bInside = ToAreaPixel(ScreenPosition, Pixel);
+	const bool bCovered = !bInside || IsCoveredAt(ScreenPosition, Event.GetUserIndex());
+	const bool bRynthTarget = !bCovered && (GetCaptureFlags() & RynthFrames::Ui::PointerCaptured) != 0;
+	if (!bRynthTarget)
 	{
+		if (bCovered)
+		{
+			EndPointerHover();
+		}
+		// A press on an ordinary Mattekar HUD/window (not a higher layer like a menu or Edit HUD)
+		// lowers Rynth below Mattekar windows, matching native Decal's window order.
+		if (bInside && bRaisedOverMattekar && !IsHigherViewportLayerAt(ScreenPosition, Event.GetUserIndex())
+			&& UAcHudPanel::IsPointerOverHud(ScreenPosition))
+		{
+			NotePointerPress(false);
+		}
+		// A press outside Rynth ends Rynth's keyboard/text capture so the clicked Mattekar
+		// window or chat gets the keyboard.
+		if (OwnedButtons == 0
+			&& (!OwnedKeys.IsEmpty() || bTextWanted
+				|| (GetCaptureFlags() & (RynthFrames::Ui::KeyboardCaptured | RynthFrames::Ui::TextWanted)) != 0))
+		{
+			ReleaseInput();
+			UpdateTextFocus(false);
+		}
 		return false;
 	}
+	NotePointerPress(true);
 	HandlePointerMove(Event);
 	RynthFrames::AppendUiMouseButton(PendingInput, static_cast<uint8>(Button), true);
 	OwnedButtons |= Bit;
@@ -585,8 +763,15 @@ bool UAcRynthPanelsDomain::HandleMouseButton(const FPointerEvent& Event, bool bD
 
 bool UAcRynthPanelsDomain::HandleWheel(const FPointerEvent& Event)
 {
+	if (bShellModalActive)
+	{
+		return false;
+	}
+	const FVector2D ScreenPosition = Event.GetScreenSpacePosition();
 	FVector2f Pixel;
-	if (!ToAreaPixel(Event.GetScreenSpacePosition(), Pixel) || !(GetCaptureFlags() & RynthFrames::Ui::PointerCaptured))
+	if (!ToAreaPixel(ScreenPosition, Pixel)
+		|| (OwnedButtons == 0 && IsCoveredAt(ScreenPosition, Event.GetUserIndex()))
+		|| !(GetCaptureFlags() & RynthFrames::Ui::PointerCaptured))
 	{
 		return false;
 	}
@@ -596,6 +781,10 @@ bool UAcRynthPanelsDomain::HandleWheel(const FPointerEvent& Event)
 
 bool UAcRynthPanelsDomain::HandleKey(const FKeyEvent& Event, bool bDown)
 {
+	if (bShellModalActive)
+	{
+		return false;
+	}
 	const uint32 VirtualKey = Event.GetKeyCode();
 	if (!VirtualKey || VirtualKey > MAX_uint16)
 	{
@@ -621,7 +810,7 @@ bool UAcRynthPanelsDomain::HandleKey(const FKeyEvent& Event, bool bDown)
 
 void UAcRynthPanelsDomain::HandleCharacter(const FCharacterEvent& Event)
 {
-	if (!(GetCaptureFlags() & RynthFrames::Ui::TextWanted))
+	if (bShellModalActive || !(GetCaptureFlags() & RynthFrames::Ui::TextWanted))
 	{
 		return;
 	}

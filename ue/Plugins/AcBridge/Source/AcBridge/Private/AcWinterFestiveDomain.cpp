@@ -7,6 +7,8 @@
 #include "AcBridgeSubsystem.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcEffectsDomain.h"
+#include "AcExteriorLightSchedule.h"
+#include "AcFlameFlicker.h"
 #include "AcLightingController.h"
 #include "AcObjectMirror.h"
 #include "AcParticleCells.h"
@@ -21,6 +23,7 @@
 
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "CoreGlobals.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
@@ -89,6 +92,7 @@ void UAcWinterFestiveDomain::LoadPlacements()
 	}
 	Standing.SetNum(Placements.Num());
 	Anchors.SetNum(Placements.Num());
+	HostedPieces.SetNum(Placements.Num());
 }
 
 void UAcWinterFestiveDomain::Deinitialize()
@@ -134,17 +138,20 @@ void UAcWinterFestiveDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		Weight = Season->GetAutumnWeight();
 	}
-	TickPlacements(Active, Weight);
+	// Default also names the fallback in Original View and outside the world. Neither can host shades.
+	const bool bAllowDefault = Ctx.bInWorld && Season && Season->GetInputs().bRemasteredWorldArt &&
+		!Season->GetInputs().bOriginalView;
+	TickPlacements(Active, Weight, bAllowDefault);
 	TickFrame = nullptr;
 	TickWindows(Ctx, bWinter, Dt);
 }
 
-void UAcWinterFestiveDomain::TickPlacements(EAcSeason Active, float Weight)
+void UAcWinterFestiveDomain::TickPlacements(EAcSeason Active, float Weight, bool bAllowDefault)
 {
 	auto IsBuilt = [this](uint32 Block) { return Streamer && Streamer->IsLandblockSceneBuilt(Block); };
 	Reconcile([&](uint32 Block) { return Active == EAcSeason::Winter && IsBuilt(Block); },
 		[this](const AcWinterFestive::FPlacement& Row) { return Spawn(Row); });
-	ReconcileHosted(Active, Weight, IsBuilt,
+	ReconcileHosted(Active, Weight, bAllowDefault, IsBuilt,
 		[this](const AcWinterFestive::FPlacement& Row) { return FindHostAnchor(Row); },
 		[this](const AcWinterFestive::FPlacement& Row, USceneComponent& Anchor) { return SpawnHosted(Row, Anchor); });
 }
@@ -174,10 +181,20 @@ void UAcWinterFestiveDomain::Reconcile(TFunctionRef<bool(uint32)> IsWanted,
 	}
 }
 
-void UAcWinterFestiveDomain::ReconcileHosted(EAcSeason Active, float Weight, TFunctionRef<bool(uint32)> IsWanted,
+void UAcWinterFestiveDomain::ReconcileHosted(EAcSeason Active, float Weight, bool bAllowDefault,
+	TFunctionRef<bool(uint32)> IsWanted,
 	TFunctionRef<USceneComponent*(const AcWinterFestive::FPlacement&)> FindAnchor,
 	TFunctionRef<AActor*(const AcWinterFestive::FPlacement&, USceneComponent&)> SpawnActor)
 {
+	if (HostedPieces.Num() != Placements.Num())
+	{
+		HostedPieces.SetNum(Placements.Num());
+	}
+	const uint8 EffectsRendition = Assets ? Assets->GetRequestedEffectsRendition() : 0;
+	const float FlickerStrength = AcFlameFlicker::Strength();
+	const uint32 FlickerStride = AcFlameFlicker::Stride();
+	const uint32 CurrentFlickerSlot = FlickerTick++ % FlickerStride;
+	const float GlowExposureComp = UAcLightingController::GetGlowExposureCompensation();
 	for (int32 Index = 0; Index < Placements.Num(); ++Index)
 	{
 		const AcWinterFestive::FPlacement& Row = Placements[Index];
@@ -185,7 +202,10 @@ void UAcWinterFestiveDomain::ReconcileHosted(EAcSeason Active, float Weight, TFu
 		{
 			continue;
 		}
-		const bool bWanted = Row.Season == Active && IsWanted(Row.Landblock);
+		const bool bDefaultPhase = bAllowDefault && Weight < AcWinterFestive::PieceShowWeight;
+		const bool bInSeason = Row.Season == EAcSeason::Default ? bDefaultPhase :
+			Row.Season == Active && !(bDefaultPhase && Row.bSharesDefaultHost);
+		const bool bWanted = bInSeason && IsWanted(Row.Landblock);
 		AActor* Piece = Standing[Index].Get();
 		const USceneComponent* Anchor = Anchors[Index].Get();
 		// The piece comes down with its host: unstreamed, hidden, or its remastered part gone.
@@ -199,6 +219,7 @@ void UAcWinterFestiveDomain::ReconcileHosted(EAcSeason Active, float Weight, TFu
 		{
 			Standing[Index].Reset();
 			Anchors[Index].Reset();
+			HostedPieces[Index] = FHostedPieceState{};
 			USceneComponent* Found = bWanted ? FindAnchor(Row) : nullptr;
 			if (Found && IsAnchorShown(*Found))
 			{
@@ -209,7 +230,34 @@ void UAcWinterFestiveDomain::ReconcileHosted(EAcSeason Active, float Weight, TFu
 		}
 		if (Piece)
 		{
-			ApplyHostedWeight(*Piece, Row, Weight);
+			FHostedPieceState& State = HostedPieces[Index];
+			if (!State.bInitialized)
+			{
+				InitHostedPieceState(*Piece, Row, Anchors[Index].Get(), State);
+			}
+			if (Row.bDissolve)
+			{
+				// Dissolve the shades before the midpoint, then reveal the incoming dressing.
+				const float Fade = Row.Season == EAcSeason::Default ? Weight / AcWinterFestive::PieceShowWeight :
+					FMath::Min(1.0f, (1.0f - Weight) / (1.0f - AcWinterFestive::PieceShowWeight));
+				if (State.LastEffective != Fade)
+				{
+					for (const TWeakObjectPtr<USceneComponent>& WeakMesh : State.Meshes)
+					{
+						if (UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(WeakMesh.Get()))
+						{
+							Mesh->SetCustomPrimitiveDataFloat(0, Fade);
+						}
+					}
+					State.LastEffective = Fade;
+				}
+				continue;
+			}
+			const float LitFraction = (State.Light.IsValid() || !State.GlowMeshes.IsEmpty())
+				? AcExteriorLightSchedule::CurrentLitFraction(State.DuskFraction, EffectsRendition)
+				: 0.0f;
+			ApplyHostedWeight(*Piece, State, Weight, LitFraction, FlickerStrength, FlickerStride,
+				CurrentFlickerSlot, GlowExposureComp);
 		}
 	}
 }
@@ -229,11 +277,13 @@ bool UAcWinterFestiveDomain::IsAnchorShown(const USceneComponent& Anchor)
 }
 
 static const FName FestivePieceTag(TEXT("MattekarFestivePiece"));
+static const FName FestiveGlowTag(TEXT("MattekarFestiveGlow"));
 
-void UAcWinterFestiveDomain::ApplyHostedWeight(AActor& Piece, const AcWinterFestive::FPlacement& Placement,
-	float Weight)
+void UAcWinterFestiveDomain::InitHostedPieceState(AActor& Piece, const AcWinterFestive::FPlacement& Placement,
+	const USceneComponent* Anchor, FHostedPieceState& OutState)
 {
-	const bool bShow = Weight >= AcWinterFestive::PieceShowWeight;
+	OutState = FHostedPieceState{};
+	OutState.bInitialized = true;
 	Piece.ForEachComponent<USceneComponent>(false, [&](USceneComponent* Component)
 	{
 		if (!Component->ComponentHasTag(FestivePieceTag))
@@ -242,14 +292,134 @@ void UAcWinterFestiveDomain::ApplyHostedWeight(AActor& Piece, const AcWinterFest
 		}
 		if (UPointLightComponent* Light = Cast<UPointLightComponent>(Component))
 		{
-			Light->SetIntensity(Placement.Light.IntensityCd * Weight);
-			Light->SetVisibility(Weight > 0.0f);
+			OutState.Light = Light;
+			return;
 		}
-		else
+		OutState.Meshes.Add(Component);
+		if (UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(Component))
 		{
-			Component->SetVisibility(bShow);
+			const UStaticMesh* StaticMesh = MeshComponent->GetStaticMesh();
+			if (MeshComponent->ComponentHasTag(FestiveGlowTag) ||
+				(StaticMesh && AcWinterFestive::IsGlowMeshName(StaticMesh->GetName())))
+			{
+				OutState.GlowMeshes.Add(MeshComponent);
+			}
 		}
 	});
+	if (OutState.Light.IsValid())
+	{
+		OutState.BaseIntensityCd = Placement.Light.bPresent
+			? Placement.Light.IntensityCd
+			: AcWinterFestive::DefaultLanternIntensityCd;
+	}
+	const AActor* Host = Anchor ? Anchor->GetOwner() : nullptr;
+	uint32 PhaseSeed = OutState.Light.IsValid() ? OutState.Light->GetUniqueID() : Piece.GetUniqueID();
+	if (Host && AcExteriorLightSchedule::OwnsScheduledLight(*Host))
+	{
+		// A shade mounted on a street lamp shares the lamp's dusk timing and flicker phase.
+		OutState.DuskFraction = AcExteriorLightSchedule::DuskFraction(*Host);
+		TInlineComponentArray<ULightComponent*> HostLights(Host);
+		for (const ULightComponent* HostLight : HostLights)
+		{
+			if (HostLight->ComponentHasTag(AcExteriorLightSchedule::LightTag))
+			{
+				PhaseSeed = HostLight->GetUniqueID();
+				break;
+			}
+		}
+	}
+	else
+	{
+		const UWorld* World = Piece.GetWorld();
+		const FVector Absolute = Piece.GetActorLocation() + (World ? FVector(World->OriginLocation) : FVector::ZeroVector);
+		OutState.DuskFraction = AcExteriorLightSchedule::DuskFraction(Absolute);
+	}
+	OutState.FlickerPhase = static_cast<float>(PhaseSeed % 628u) * 0.01f;
+	OutState.FlickerSlot = NextFlickerSlot++;
+}
+
+void UAcWinterFestiveDomain::ApplyHostedWeight(AActor& Piece, FHostedPieceState& State, float Weight,
+	float LitFraction, float FlickerStrength, uint32 FlickerStride, uint32 CurrentFlickerSlot, float GlowExposureComp)
+{
+	const bool bShow = Weight >= AcWinterFestive::PieceShowWeight;
+	if (!State.bShownApplied || bShow != State.bShown)
+	{
+		for (const TWeakObjectPtr<USceneComponent>& WeakMesh : State.Meshes)
+		{
+			if (USceneComponent* Mesh = WeakMesh.Get())
+			{
+				Mesh->SetVisibility(bShow);
+			}
+		}
+		State.bShown = bShow;
+		State.bShownApplied = true;
+	}
+	UPointLightComponent* Light = State.Light.Get();
+	if (!Light && State.GlowMeshes.IsEmpty())
+	{
+		return;
+	}
+	const float Effective = FMath::Max(0.0f, Weight * LitFraction);
+	if (Effective <= 0.0f)
+	{
+		if (!State.bLitApplied || State.LastEffective > 0.0f)
+		{
+			if (Light)
+			{
+				Light->SetIntensity(0.0f);
+				Light->SetVisibility(false);
+			}
+			for (const TWeakObjectPtr<UStaticMeshComponent>& WeakGlow : State.GlowMeshes)
+			{
+				if (UStaticMeshComponent* Glow = WeakGlow.Get())
+				{
+					Glow->SetCustomPrimitiveDataFloat(1, 0.0f);
+				}
+			}
+			State.bLitApplied = true;
+			State.LastEffective = 0.0f;
+			State.LastFlickerStrength = FlickerStrength;
+			State.LastGlowComp = GlowExposureComp;
+		}
+		return;
+	}
+	const bool bForce = !State.bLitApplied || State.LastEffective <= 0.0f ||
+		!FMath::IsNearlyEqual(Effective, State.LastEffective, 1e-4f) ||
+		!FMath::IsNearlyEqual(FlickerStrength, State.LastFlickerStrength, 1e-4f) ||
+		(!State.GlowMeshes.IsEmpty() && !FMath::IsNearlyEqual(GlowExposureComp, State.LastGlowComp, 1e-4f));
+	const bool bFlickerDue = FlickerStrength > 0.0f &&
+		(GIsAutomationTesting || (State.FlickerSlot % FlickerStride == CurrentFlickerSlot));
+	if (!bForce && !bFlickerDue)
+	{
+		return;
+	}
+	float FlickerFactor = 1.0f;
+	if (FlickerStrength > 0.0f)
+	{
+		const UWorld* World = Piece.GetWorld();
+		const double TimeSeconds = World ? World->GetTimeSeconds() : 0.0;
+		FlickerFactor = FMath::Max(0.0f, 1.0f + FlickerStrength * AcFlameFlicker::Wave(TimeSeconds, State.FlickerPhase));
+	}
+	if (Light)
+	{
+		Light->SetVisibility(true);
+		Light->SetIntensity(State.BaseIntensityCd * Effective * FlickerFactor);
+	}
+	if (!State.GlowMeshes.IsEmpty())
+	{
+		const float GlowDrive = Effective * FlickerFactor * GlowExposureComp * 100.0f;
+		for (const TWeakObjectPtr<UStaticMeshComponent>& WeakGlow : State.GlowMeshes)
+		{
+			if (UStaticMeshComponent* Glow = WeakGlow.Get())
+			{
+				Glow->SetCustomPrimitiveDataFloat(1, GlowDrive);
+			}
+		}
+	}
+	State.bLitApplied = true;
+	State.LastEffective = Effective;
+	State.LastFlickerStrength = FlickerStrength;
+	State.LastGlowComp = GlowExposureComp;
 }
 
 USceneComponent* UAcWinterFestiveDomain::FindHostAnchor(const AcWinterFestive::FPlacement& Placement) const
@@ -380,8 +550,14 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 	// same phase even across an origin shift, without a third MPC on the wick.
 	const FVector Mount = Root->GetComponentLocation() + FVector(World->OriginLocation);
 	const float SwingPhase = static_cast<float>(FMath::Fmod(0.014 * Mount.X + 0.022 * Mount.Y, UE_TWO_PI));
+	UStaticMesh* FirstGlowMesh = nullptr;
 	for (UStaticMesh* Mesh : Meshes)
 	{
+		const bool bGlowMesh = AcWinterFestive::IsGlowMeshName(Mesh->GetName());
+		if (bGlowMesh && !FirstGlowMesh)
+		{
+			FirstGlowMesh = Mesh;
+		}
 		UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Piece);
 		Component->SetMobility(Anchor.Mobility);
 		Component->SetStaticMesh(Mesh);
@@ -398,32 +574,64 @@ AActor* UAcWinterFestiveDomain::SpawnHosted(const AcWinterFestive::FPlacement& P
 		if (Placement.Season == EAcSeason::Winter)
 		{
 			Component->SetCustomPrimitiveDataFloat(0, SwingPhase);
+			if (bGlowMesh)
+			{
+				// Index 1 drives M_WinterWick / M_WinterGlass emissive in step with the lamp schedule and flicker.
+				Component->SetCustomPrimitiveDataFloat(1, 0.0f);
+				Component->ComponentTags.Add(FestiveGlowTag);
+			}
 		}
 		AcDungeonAmbientChannels::SelectProp(*Component);
 		Component->RegisterComponent();
-		if (Streamer && Placement.Season == EAcSeason::Winter)
+		if (Streamer && (Placement.Season == EAcSeason::Winter || Placement.bDissolve))
 		{
 			// These transient actors arrive after the host's placement weather pass.
 			Streamer->ApplySurfaceWeatherMaterials(Component, Placement.Landblock);
-			Streamer->BindWinterCapAffinity(*Component);
+			if (Placement.Season == EAcSeason::Winter)
+			{
+				Streamer->BindWinterCapAffinity(*Component);
+			}
 		}
 	}
-	// A host that carries its own light (a lamp post) lights its dressing: the row's light is for a dark host.
+	// A host that carries its own light (a lamp post) lights its dressing: the piece's light is for a dark host.
 	TInlineComponentArray<ULightComponent*> HostLights(Anchor.GetOwner());
 	const bool bHostLit = HostLights.ContainsByPredicate([](const ULightComponent* Light)
 	{
 		return Light->IsRegistered() && Light->IsVisible();
 	});
-	if (Placement.Light.bPresent && !bHostLit)
+	const bool bDerivedLanternLight = Placement.Season == EAcSeason::Winter && FirstGlowMesh != nullptr;
+	if ((Placement.Light.bPresent || bDerivedLanternLight) && !bHostLit)
 	{
+		const FLinearColor Color = Placement.Light.bPresent ? Placement.Light.Color : AcWinterFestive::DefaultLanternColor;
+		const float RadiusM = Placement.Light.bPresent ? Placement.Light.RadiusM : AcWinterFestive::DefaultLanternRadiusM;
+		FVector LocalOffset = FVector::ZeroVector;
+		if (Placement.Light.bPresent)
+		{
+			LocalOffset = FVector(Placement.Light.Offset.X, -Placement.Light.Offset.Y,
+				Placement.Light.Offset.Z) * AcUtil::AcToUe;
+		}
+		else if (FirstGlowMesh)
+		{
+			const FBox GlowBounds = FirstGlowMesh->GetBoundingBox();
+			if (GlowBounds.IsValid)
+			{
+				LocalOffset = GlowBounds.GetCenter();
+			}
+		}
 		UPointLightComponent* Light = NewObject<UPointLightComponent>(Piece);
 		Light->SetMobility(EComponentMobility::Movable);
 		Light->SetIntensityUnits(ELightUnits::Candelas);
-		Light->SetLightColor(Placement.Light.Color);
-		Light->SetAttenuationRadius(Placement.Light.RadiusM * AcUtil::AcToUe);
+		Light->SetLightColor(Color);
+		Light->SetAttenuationRadius(RadiusM * AcUtil::AcToUe);
+		Light->SetSourceRadius(AcWinterFestive::DefaultLanternSourceRadiusCm);
 		Light->SetCastShadows(false);
-		Light->SetRelativeLocation(FVector(Placement.Light.Offset.X, -Placement.Light.Offset.Y,
-			Placement.Light.Offset.Z) * AcUtil::AcToUe);
+		Light->SetVolumetricScatteringIntensity(0.0f);
+		Light->bAffectTranslucentLighting = false;
+		Light->MaxDrawDistance = AcWinterFestive::LanternLightMaxDrawDistanceCm;
+		Light->MaxDistanceFadeRange = AcWinterFestive::LanternLightFadeRangeCm;
+		Light->SetIntensity(0.0f);
+		Light->SetVisibility(false);
+		Light->SetRelativeLocation(LocalOffset);
 		Light->ComponentTags.Add(FestivePieceTag);
 		Light->SetupAttachment(Root);
 		Light->RegisterComponent();
@@ -659,16 +867,30 @@ void UAcWinterFestiveDomain::DestroyAll()
 	{
 		Weak.Reset();
 	}
+	for (FHostedPieceState& State : HostedPieces)
+	{
+		State = FHostedPieceState{};
+	}
 }
 
 FString UAcWinterFestiveDomain::DescribeStatus() const
 {
 	int32 Stand = 0;
 	int32 Hosted = 0;
+	int32 LanternLights = 0;
+	int32 LitLanternLights = 0;
 	for (int32 Index = 0; Index < Standing.Num(); ++Index)
 	{
 		Stand += Standing[Index].IsValid() ? 1 : 0;
 		Hosted += Anchors.IsValidIndex(Index) && Anchors[Index].IsValid() ? 1 : 0;
+		if (HostedPieces.IsValidIndex(Index))
+		{
+			if (const UPointLightComponent* Light = HostedPieces[Index].Light.Get())
+			{
+				++LanternLights;
+				LitLanternLights += Light->IsVisible() && Light->Intensity > 0.0f ? 1 : 0;
+			}
+		}
 	}
 	// Each hosted piece: where it hangs, and whether its meshes are drawn.
 	FString Pieces;
@@ -691,8 +913,8 @@ FString UAcWinterFestiveDomain::DescribeStatus() const
 			*Piece->GetComponentsBoundingBox(true).GetExtent().ToCompactString());
 	}
 	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
-	return FString::Printf(TEXT("festive placements=%d standing=%d hosted=%d panes=%d window_lamps=%d lit=%d window_weight=%.2f sun_height=%.3f"),
-		Placements.Num(), Stand, Hosted, Panes.Num(), World ? UAcWinterWindowLightComponent::CountInWorld(*World) : 0, LitWindows,
+	return FString::Printf(TEXT("festive placements=%d standing=%d hosted=%d lantern_lights=%d/%d panes=%d window_lamps=%d lit=%d window_weight=%.2f sun_height=%.3f"),
+		Placements.Num(), Stand, Hosted, LitLanternLights, LanternLights, Panes.Num(), World ? UAcWinterWindowLightComponent::CountInWorld(*World) : 0, LitWindows,
 		WindowWeight, UAcLightingController::GetSunHeight()) + Pieces;
 }
 

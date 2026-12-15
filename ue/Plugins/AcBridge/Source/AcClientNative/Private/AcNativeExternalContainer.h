@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/Set.h"
 #include "HAL/Platform.h"
 #include "Templates/UniquePtr.h"
 #include "ac_bridge_protocol.h"
@@ -13,6 +14,7 @@ public:
 	static uint32 ReadHouseStorageClassId(AcCore::FDatContainer& Portal);
 	void SetHouseStorageClassId(uint32 ClassId);
 	uint32 GetOpenId() const { return OpenId; }
+	bool HasCorpseBeenOpened(uint32 ObjectId) const { return OpenedCorpses.Contains(ObjectId); }
 	void BeginUse(const AcCore::FShadowState& World, uint32 ItemId, bool bExplicitClose, double Deadline);
 	void FailUse(uint32 ItemId, bool bExplicitClose);
 	void ExpireOpen(double Now);
@@ -43,6 +45,8 @@ private:
 	uint32 SessionGeneration = 0;
 	uint32 SessionRevision = 1;
 	double OpeningDeadline = 0.0;
+	// Retail's ACCWeenieObject opened-corpse set: recorded on open attempt, cleared on object delete.
+	TSet<uint32> OpenedCorpses;
 
 	mutable uint32 ProjectedSessionRevision = 0;
 	mutable uint32 ProjectedInventoryRevision = 0;

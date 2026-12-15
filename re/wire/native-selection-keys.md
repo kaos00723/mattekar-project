@@ -1,10 +1,12 @@
 # Native keyboard selection keys
 
-Retail's selection keys (input actions `0x1000002E` to `0x1000003D`) reach
+Retail's selection keys (input actions `0x1000002E` to `0x1000003F`, plus
+`0x10000121` and `0x10000122` for unopened corpses) reach
 `CPlayerSystem::OnAction` (`0x562600`). Under the native backend the input layer
-sends them to the session's gameplay queue (#5765). The worker runs
+sends them to the session's gameplay queue (#5765, #8489). The worker runs
 `AcCore::FindSelectionKeyTarget` over its own world and changes the selection the
-same way a click does.
+same way a click does; the two Use Unopened Corpse keys also invoke `Use` on the
+selected object when it is a corpse.
 
 ## Dispatch
 
@@ -17,7 +19,8 @@ same way a click does.
 | Previous X | `SelectNext(1, 0, X, 0)` | `SelectNext(0, 1, X, 0)`: the farthest |
 
 The kinds are item (`0x32`-`0x34`), compass item (`0x2F`-`0x31`), monster
-(`0x35`-`0x37`) and player (`0x39`-`0x3B`). Previous Selection (`0x2E`), Last
+(`0x35`-`0x37`), player (`0x39`-`0x3B`) and unopened corpse (`0x121`/`0x122`
+select, `0x3E`/`0x3F` select and use). Previous Selection (`0x2E`), Last
 Attacker (`0x38`) and the fellow keys (`0x3C`, `0x3D`) have their own paths. A
 key that finds nothing says nothing.
 
@@ -36,6 +39,13 @@ test:
   `0x56B340`), not a vendor, shown on the radar, and not a fellow. An
   attackable player-killer counts as a monster.
 - **Player:** a player shown on the radar.
+- **Unopened corpse:** a corpse (`DescriptionFlags & 0x2000`, `ACCWeenieObject::IsCorpse`)
+  that has not been opened this session (`ACCWeenieObject::HasCorpseBeenOpened`).
+  Retail records a corpse as opened in `ClientUISystem::SetGroundObject` (`0x5652B0`,
+  called when opening a ground container) and removes it on `DeleteObject`
+  (`ACCWeenieObject::SetCorpseDeleted`, `0x58F4F0`). The two Use variants run the
+  same `SelectNext` cycle and then call `UseObject` when the resulting selection is
+  a corpse.
 
 Every candidate must also pass these tests:
 

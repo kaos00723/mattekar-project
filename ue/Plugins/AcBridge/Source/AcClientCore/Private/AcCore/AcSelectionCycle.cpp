@@ -16,6 +16,7 @@ namespace AcCore
 	static constexpr uint32_t PlayerKillerFlag = 0x20;
 	static constexpr uint32_t HiddenFlag = 0x80;
 	static constexpr uint32_t VendorFlag = 0x200;
+	static constexpr uint32_t CorpseFlag = 0x2000;
 	static constexpr uint32_t FreePlayerKillerFlag = 0x200000;
 	static constexpr uint32_t PlayerKillerLiteFlag = 0x2000000;
 	// Lifestone, portal and bindstone: always on the compass.
@@ -28,7 +29,7 @@ namespace AcCore
 	// SelectNext's sentinel score: farther than anything the radar shows.
 	static constexpr float FarScore = 73728.0f;
 
-	enum class ECandidateKind : uint8_t { Item, Compass, Monster, Player };
+	enum class ECandidateKind : uint8_t { Item, Compass, Monster, Player, UnopenedCorpse };
 
 	struct FSelectionKey
 	{
@@ -156,7 +157,7 @@ namespace AcCore
 
 	// SelectNext's per-kind test.
 	static bool IsOfKind(const FShadowState& World, const FPublicWeenieDesc& Player, uint32_t Id,
-		const FShadowObject& Object, ECandidateKind Kind)
+		const FShadowObject& Object, ECandidateKind Kind, const std::function<bool(uint32_t)>& IsCorpseOpened)
 	{
 		const FPublicWeenieDesc& Description = Object.Description.Weenie;
 		switch (Kind)
@@ -179,6 +180,9 @@ namespace AcCore
 				IsShowableOnRadar(Description) && !IsFellow(World, Id);
 		case ECandidateKind::Player:
 			return (Description.DescriptionFlags & PlayerFlag) && IsShowableOnRadar(Description);
+		case ECandidateKind::UnopenedCorpse:
+			return (Description.DescriptionFlags & CorpseFlag) != 0 &&
+				(!IsCorpseOpened || !IsCorpseOpened(Id));
 		}
 		return false;
 	}
@@ -186,7 +190,7 @@ namespace AcCore
 	// CPlayerSystem::SelectNext. bBackward steps nearer, else farther; bFromEnds starts from the nearest
 	// or farthest end rather than from the selection; bSkipOwn leaves out what the player wields.
 	static uint32_t SelectNext(const FShadowState& World, const FSelectionKeyContext& Context, bool bBackward,
-		bool bFromEnds, ECandidateKind Kind, bool bSkipOwn)
+		bool bFromEnds, ECandidateKind Kind, bool bSkipOwn, const std::function<bool(uint32_t)>& IsExcluded = {})
 	{
 		const uint32_t PlayerId = World.GetPlayerId();
 		const auto PlayerObject = World.GetObjects().find(PlayerId);
@@ -216,7 +220,7 @@ namespace AcCore
 				(bSkipOwn && Description.WielderId == PlayerId) || !FindPlaced(World, Id) ||
 				(Object.Description.Physics.State & CloakedState) ||
 				Distance2D(Context.Player, Object.Description.Physics.Position) > Radius ||
-				!IsOfKind(World, Player, Id, Object, Kind))
+				!IsOfKind(World, Player, Id, Object, Kind, Context.IsCorpseOpened) || (IsExcluded && IsExcluded(Id)))
 			{
 				continue;
 			}
@@ -233,12 +237,13 @@ namespace AcCore
 	// OnAction's cycling keys: Closest from the near end; Next and Previous from the selection, wrapping to the end
 	// they run toward when nothing lies past the selection.
 	static std::optional<uint32_t> Cycle(const FShadowState& World, const FSelectionKeyContext& Context,
-		ECandidateKind Kind, int32_t Step, bool bSkipOwn = false)
+		ECandidateKind Kind, int32_t Step, bool bSkipOwn = false,
+		const std::function<bool(uint32_t)>& IsExcluded = {})
 	{
 		uint32_t Found = 0;
 		if (Step == 0)
 		{
-			Found = SelectNext(World, Context, true, true, Kind, bSkipOwn);
+			Found = SelectNext(World, Context, true, true, Kind, bSkipOwn, IsExcluded);
 		}
 		else if (Step > 0)
 		{
@@ -310,23 +315,30 @@ namespace AcCore
 	}
 
 	std::optional<uint32_t> FindCombatAutoTarget(const FShadowState& World, const FSelectionKeyContext& Context,
-		bool bRecentAttack)
+		bool bRecentAttack, const std::function<bool(uint32_t)>& IsExcluded)
 	{
 		if (bRecentAttack)
 		{
 			const uint32_t Attacker = GetCurrentAttacker(World);
-			if (Attacker && FindVisibleObject(World, Attacker))
+			if (Attacker && FindVisibleObject(World, Attacker) && (!IsExcluded || !IsExcluded(Attacker)))
 			{
 				return Attacker;
 			}
 		}
-		return Cycle(World, Context, ECandidateKind::Monster, 0);
+		return Cycle(World, Context, ECandidateKind::Monster, 0, false, IsExcluded);
 	}
 
 	bool IsSelectionKey(uint32_t RetailAction)
 	{
-		return RetailAction >= static_cast<uint32_t>(ESelectionKey::PreviousSelection) &&
-			RetailAction <= static_cast<uint32_t>(ESelectionKey::NextFellow);
+		return (RetailAction >= static_cast<uint32_t>(ESelectionKey::PreviousSelection) &&
+				RetailAction <= static_cast<uint32_t>(ESelectionKey::UseNextUnopenedCorpse)) ||
+			RetailAction == static_cast<uint32_t>(ESelectionKey::ClosestUnopenedCorpse) ||
+			RetailAction == static_cast<uint32_t>(ESelectionKey::NextUnopenedCorpse);
+	}
+
+	bool IsCorpseUseSelectionKey(ESelectionKey Key)
+	{
+		return Key == ESelectionKey::UseClosestUnopenedCorpse || Key == ESelectionKey::UseNextUnopenedCorpse;
 	}
 
 	std::optional<uint32_t> FindSelectionKeyTarget(const FShadowState& World, ESelectionKey Key,
@@ -368,6 +380,12 @@ namespace AcCore
 			return CycleFellow(World, Context.Selection, false);
 		case ESelectionKey::NextFellow:
 			return CycleFellow(World, Context.Selection, true);
+		case ESelectionKey::ClosestUnopenedCorpse:
+		case ESelectionKey::UseClosestUnopenedCorpse:
+			return Cycle(World, Context, ECandidateKind::UnopenedCorpse, 0);
+		case ESelectionKey::NextUnopenedCorpse:
+		case ESelectionKey::UseNextUnopenedCorpse:
+			return Cycle(World, Context, ECandidateKind::UnopenedCorpse, 1);
 		}
 		return std::nullopt;
 	}

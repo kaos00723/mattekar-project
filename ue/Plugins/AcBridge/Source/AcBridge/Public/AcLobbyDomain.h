@@ -188,11 +188,12 @@ public:
 	bool CopyNativeLinkStatus(uint32& InOutRevision, struct AcLinkStatusSnapshot& Out) const;
 	bool ReadNativeSelection(uint32& InOutRevision, uint32& OutObjectId, FString& OutName, AcSelectionUse& OutUse,
 		bool& bOutHealthValid, float& OutHealthFraction, AcSelectionMana& OutMana, uint32& OutCastFlags) const;
-	EAcNativeGameplayResult RequestNativeChatCommand(const FString& Command);
+	EAcNativeGameplayResult RequestNativeChatCommand(const FString& Command, uint32 RecipientId = 0);
 	double GetLastNativePlayerCommandSeconds() const;
 	double GetLastNativeAdminTargetSeconds() const;
 	TOptional<bool> GetNativeRoomChatEligibility(EAcNativeChatRoom Room) const;
 	bool RequestNativeChatLinkClick(uint32 Id, const FString& Text);
+	bool RequestNativeChatCoordinateClick(double NorthSouth, double EastWest);
 	FAcNativeGameplayStatus GetNativeGameplayStatus() const;
 	void SetNativeMovementInput(const struct FAcNativeMovementInput& Input);
 	void ReadNativeUiEvents(uint32& InOutLastSeq, TArray<FAcNativeUiEvent>& Out, uint32& OutDropped) const;

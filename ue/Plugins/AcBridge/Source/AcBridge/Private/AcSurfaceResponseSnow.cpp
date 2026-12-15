@@ -1000,6 +1000,18 @@ float UAcSurfaceResponseDomain::RestoreTerrainSnowHistory(uint32 LandblockWord)
 		? TerrainSnowDepthHistory[LandblockWord] : 0.0f;
 }
 
+bool UAcSurfaceResponseDomain::IsLandblockInAnchoredSnowWindow(uint32 LandblockWord) const
+{
+	if (!bHaveSnowAnchor)
+	{
+		return false;
+	}
+	const int32 LbX = static_cast<int32>((LandblockWord >> 8) & 0xff);
+	const int32 LbY = static_cast<int32>(LandblockWord & 0xff);
+	return LbX >= SnowMinBlockX && LbX < SnowMinBlockX + AcSurfaceResponsePrivate::SnowWindowBlocks &&
+		LbY >= SnowMinBlockY && LbY < SnowMinBlockY + AcSurfaceResponsePrivate::SnowWindowBlocks;
+}
+
 float UAcSurfaceResponseDomain::SampleTerrainSnowHistory(uint32 LandblockWord,
 	const FVector& AcLocalOrigin) const
 {
@@ -1017,6 +1029,17 @@ float UAcSurfaceResponseDomain::SampleTerrainSnowHistory(uint32 LandblockWord,
 	}
 	return TerrainSnowDepthHistory.IsValidIndex(static_cast<int32>(LandblockWord))
 		? TerrainSnowDepthHistory[LandblockWord] : 0.0f;
+}
+
+float UAcSurfaceResponseDomain::SampleDrawnTerrainSnowDepth(uint32 LandblockWord,
+	const FVector& AcLocalOrigin) const
+{
+	const bool bInWindow = IsLandblockInAnchoredSnowWindow(LandblockWord);
+	const float HistoryDepthM = (bSnowGroundBufferTier && bInWindow)
+		? SampleTerrainSnowHistory(LandblockWord, AcLocalOrigin) : 0.0f;
+	return AcSurfaceResponsePrivate::ResolveDrawnTerrainSnowDepth(
+		bSnowGroundBufferTier, static_cast<bool>(SnowDepthA), bSnowSimulationAwake,
+		bInWindow, SnowDepthUpperBound, SnowCoverDepth, HistoryDepthM);
 }
 
 void UAcSurfaceResponseDomain::ResetSnow()

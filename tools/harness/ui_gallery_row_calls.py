@@ -156,6 +156,10 @@ ROW_CALLS = {
         "ac_ui", {"action": "click", "id": "Chat", "widget": "ChatLogLineLast", "button": "right"}, "clicked",
         ({"action": "escape"},), "Menus(dismissed)",
         setup=({"action": "focus", "id": "Chat"},)),
+    ("Chat", "talk_focus_menu"): RowCall(
+        "ac_ui", {"action": "click", "id": "Chat", "widget": "ChatTalkFocus"}, "clicked",
+        ({"action": "escape"},), "Menus(dismissed)",
+        setup=({"action": "focus", "id": "Chat"},)),
     # P4-7 (#2225): a window open through its owner (the button lights), and the System Menu open (the
     # gate disables the others); each closed again after the capture. The bar reads the registry five
     # times a second, so the then call (already open: nothing changes) gives it frames to repaint.

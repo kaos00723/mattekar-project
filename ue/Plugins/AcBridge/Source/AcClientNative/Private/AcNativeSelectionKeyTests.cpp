@@ -47,7 +47,7 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSelectionKeyTestAccessTag>
 
 	/** A key press as the input layer sends it, then taken off the gameplay queue as PumpGameplay takes it (the pump
 	 *  itself would send on the fixture's unconnected transport, which closes the session). */
-	static EAcNativeGameplayResult Press(FAcNativeSessionWorker& Worker, uint32 RetailAction)
+	static EAcNativeGameplayResult Press(FAcNativeSessionWorker& Worker, uint32 RetailAction, double Now = 0.0)
 	{
 		const EAcNativeGameplayResult Result = Worker.RequestSelectionKey(RetailAction);
 		FAcNativeGameplayCommand Command;
@@ -55,10 +55,63 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSelectionKeyTestAccessTag>
 		{
 			if (const FAcNativeSelectionKeyCommand* Key = std::get_if<FAcNativeSelectionKeyCommand>(&Command))
 			{
-				Worker.ApplySelectionKey(Key->RetailAction);
+				Worker.ApplySelectionKey(Key->RetailAction, Now);
 			}
 		}
 		return Result;
+	}
+
+	static void PlaceCorpse(FAcNativeSessionWorker& Worker, uint32 Id, float East, uint16 Instance = 0)
+	{
+		uint32 EastWord = 0;
+		FMemory::Memcpy(&EastWord, &East, sizeof(EastWord));
+		constexpr uint32 HasPosition = 1u << 15;
+		constexpr uint32 HasUseability = 1u << 4;
+		constexpr uint32 Ten = 0x41200000u;
+		constexpr uint32 One = 0x3F800000u;
+		constexpr uint32 ContainerType = 0x200u;
+		constexpr uint32 OpenableStuckCorpse = 0x2005u;
+		constexpr uint32 UsableRemote = 0x20u;
+		Deliver(Worker, {0xF745, Id, 0x11, HasPosition, 0, 0xDA55001D, EastWord, Ten, 0, One, 0, 0, 0,
+			0, 0, 0, 0, Instance, HasUseability, 0, 0x03450321, ContainerType, OpenableStuckCorpse, UsableRemote});
+	}
+
+	static bool ConnectLoopback(FAcNativeSessionWorker& Worker, FUniqueSocket& OutPeer,
+		TSharedRef<FInternetAddr>& OutDestination)
+	{
+		ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+		OutPeer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Selection corpse peer"), FNetworkProtocolTypes::IPv4);
+		const TSharedRef<FInternetAddr> PeerAddress = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+		PeerAddress->SetIp(0x7F000001u);
+		PeerAddress->SetPort(0);
+		Worker.Socket = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Selection corpse client"), FNetworkProtocolTypes::IPv4);
+		Worker.SendAddress = &OutDestination.Get();
+		if (!OutPeer || !OutPeer->Bind(*PeerAddress) || !Worker.Socket)
+		{
+			return false;
+		}
+		PeerAddress->SetPort(OutPeer->GetPortNo());
+		constexpr uint8 Challenge[] = {
+			0, 0, 0, 0, 0, 0, 4, 0, 0x80, 0x96, 0xEC, 0x22, 11, 0, 5, 0, 32, 0, 7, 0,
+			0, 0, 0, 0, 0, 0, 0x50, 0x40, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
+			0x33, 0x22, 0xBB, 0xAA, 0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 1, 2, 3, 4
+		};
+		constexpr uint8 Confirm[] = {1, 0, 0, 0, 0, 0, 0, 0, 0xE9, 0x70, 0xFD, 0xBA, 11, 0, 5, 0, 0, 0, 7, 0};
+		const AcCore::FTransportEndpoint Endpoint{{127, 0, 0, 1}, static_cast<uint16>(PeerAddress->GetPort())};
+		const double Now = FPlatformTime::Seconds();
+		Worker.Connection.BeginLogin(Endpoint, {}, Now);
+		Worker.Connection.Receive(Endpoint, Challenge, sizeof(Challenge), Now);
+		return Worker.Connection.Receive(Endpoint, Confirm, sizeof(Confirm), Now).State == AcCore::ETransportState::Connected;
+	}
+
+	static uint32 ActionSequence(const FAcNativeSessionWorker& Worker)
+	{
+		return Worker.LastActionSequence.load();
+	}
+
+	static bool HasCorpseBeenOpened(const FAcNativeSessionWorker& Worker, uint32 ObjectId)
+	{
+		return Worker.ExternalContainer.HasCorpseBeenOpened(ObjectId);
 	}
 
 	static uint32 Selection(const FAcNativeSessionWorker& Worker)
@@ -71,7 +124,8 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSelectionKeyTestAccessTag>
 		Worker.HandleMessage(reinterpret_cast<const uint8*>(Words.begin()), Words.size() * sizeof(uint32), 0, Now);
 	}
 
-	static void PlaceCreature(FAcNativeSessionWorker& Worker, uint32 Id, float East, uint32 Flags)
+	static void PlaceCreature(FAcNativeSessionWorker& Worker, uint32 Id, float East, uint32 Flags,
+		uint32 PackedName = 0, uint16 Instance = 0)
 	{
 		uint32 EastWord = 0;
 		FMemory::Memcpy(&EastWord, &East, sizeof(EastWord));
@@ -80,7 +134,22 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSelectionKeyTestAccessTag>
 		constexpr uint32 Ten = 0x41200000u;
 		constexpr uint32 One = 0x3F800000u;
 		Deliver(Worker, {0xF745, Id, 0x11, HasPosition, 0, 0xDA55001D, EastWord, Ten, 0, One, 0, 0, 0,
-			0, 0, 0, 0, 0, HasRadar, 0, 0x03450321, 0x10, Flags, 4});
+			0, 0, 0, 0, Instance, HasRadar, PackedName, 0x03450321, 0x10, Flags, 4});
+	}
+
+	static bool QuerySelectionHealth(FAcNativeSessionWorker& Worker)
+	{
+		return !Worker.SelectionQueries.TakeAction(1).empty();
+	}
+
+	static void NotifyCombatKill(FAcNativeSessionWorker& Worker, std::string Text)
+	{
+		AcCore::FMagicCombatEvent Event{};
+		Event.Type = AcCore::EMagicCombatEventType::KillerNotification;
+		Event.Payload = MoveTemp(Text);
+		AcCore::FInboundMessage Message{};
+		Message.Payload = MoveTemp(Event);
+		Worker.ObserveCombatAutoTargetLocked(Message, 0.0);
 	}
 
 	static bool SetOption(FAcNativeSessionWorker& Worker, uint32 Option, bool bEnabled)
@@ -357,6 +426,77 @@ bool FAcNativeCombatAutoTargetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeEarlyAutoTargetTest,
+	"Mattekar.NativeCore.Selection.EarlyAutoTarget", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeEarlyAutoTargetTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeSelectionKeyTestAccess;
+	constexpr uint32 First = 0x80001001;
+	constexpr uint32 Second = 0x80001002;
+	constexpr uint32 Third = 0x80001003;
+	constexpr uint32 Attackable = 0x10;
+	constexpr uint32 PackedBo = 0x6F420002;
+	constexpr uint32 PackedJo = 0x6F4A0002;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	Access::SetPhase(*Worker, EAcNativeSessionPhase::InWorld);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 1, 0x13, 0, 1, 0, Access::Player, 0, 0, 0, 0, 0});
+	Access::PlaceCreature(*Worker, Access::Player, 10.0f, 0x8);
+	Access::PlaceCreature(*Worker, First, 12.0f, Attackable, PackedBo);
+	Access::PlaceCreature(*Worker, Second, 14.0f, Attackable, PackedJo);
+	Access::PlaceCreature(*Worker, Third, 16.0f, Attackable, PackedJo);
+	Access::SetCombatMode(*Worker, AcCore::ECombatMode::Melee, 1);
+	TestTrue(TEXT("Auto Target is enabled"), Access::SetAutoTarget(*Worker, true));
+	Access::PumpCombatAutoTarget(*Worker, 1.0);
+	TestEqual(TEXT("starts with the closest target"), Access::Selection(*Worker), First);
+	TestTrue(TEXT("the native health query is sent"), Access::QuerySelectionHealth(*Worker));
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 2, 0x1C0, First, 0});
+	Access::PumpCombatAutoTarget(*Worker, 2.0);
+	TestEqual(TEXT("off by default waits for the original loss of selection"), Access::Selection(*Worker), First);
+
+	Worker->SetEarlyAutoTarget(true);
+	Access::SetCurrentAttacker(*Worker, First);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 3, 0x01B4, 0}, 3.0);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 4, 0x1C0, Second, 0});
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 5, 0x1C0, First, 0xBF800000});
+	Access::PumpCombatAutoTarget(*Worker, 3.0);
+	TestEqual(TEXT("unrelated and invalid health cannot retarget"), Access::Selection(*Worker), First);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 6, 0x1C0, First, 0});
+	Access::PumpCombatAutoTarget(*Worker, 4.0);
+	TestEqual(TEXT("zero health skips the dead recent attacker before any removal"), Access::Selection(*Worker), Second);
+	TestTrue(TEXT("retargeting alone queues no attack"), Access::AdvanceCombat(*Worker, 1, 4.0).Bytes.empty());
+
+	Access::NotifyCombatKill(*Worker, "Joseph is incinerated by your assault!");
+	Access::NotifyCombatKill(*Worker, "Jo is incinerated by your assault!");
+	Access::PumpCombatAutoTarget(*Worker, 5.0);
+	TestEqual(TEXT("a partial or ambiguous victim name keeps the selection"), Access::Selection(*Worker), Second);
+
+	// A server-controlled F74C interpreted motion with a Dead forward command, first for a different instance.
+	Access::Deliver(*Worker, {0xF74C, Second, 0x00010001, 0, 0x003D0000, 2, 0x11});
+	Access::PumpCombatAutoTarget(*Worker, 6.0);
+	TestEqual(TEXT("death motion for a different instance keeps the selection"), Access::Selection(*Worker), Second);
+	Access::Deliver(*Worker, {0xF74C, Second, 0x00010000, 0, 0x003D0000, 2, 0x11});
+	Access::PumpCombatAutoTarget(*Worker, 7.0);
+	TestEqual(TEXT("server death motion selects the next living monster"), Access::Selection(*Worker), Third);
+
+	Access::Deliver(*Worker, {0xF747, Second, 0});
+	Access::PlaceCreature(*Worker, First, 12.0f, Attackable, PackedBo, 1);
+	TestTrue(TEXT("the character disabled Auto Target"), Access::SetAutoTarget(*Worker, false));
+	Access::NotifyCombatKill(*Worker, "Jo is incinerated by your assault!");
+	Access::PumpCombatAutoTarget(*Worker, 8.0);
+	TestEqual(TEXT("Modern respects the character option"), Access::Selection(*Worker), Third);
+	TestTrue(TEXT("the character enabled Auto Target"), Access::SetAutoTarget(*Worker, true));
+	Worker->SetSelection(First);
+	Access::NotifyCombatKill(*Worker, "Bo is incinerated by your assault!");
+	Access::PumpCombatAutoTarget(*Worker, 9.0);
+	TestEqual(TEXT("a unique kill with no eligible target clears the selection"), Access::Selection(*Worker), 0u);
+	Access::PlaceCreature(*Worker, First, 12.0f, Attackable, PackedBo, 2);
+	Access::SetCombatMode(*Worker, AcCore::ECombatMode::Missile, 2);
+	Access::PumpCombatAutoTarget(*Worker, 10.0);
+	TestEqual(TEXT("a new instance is eligible in missile stance"), Access::Selection(*Worker), First);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeCombatRetargetTest,
 	"Mattekar.NativeCore.Selection.CombatRetarget", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -617,6 +757,90 @@ bool FAcNativeVendorSelectionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("closing clears the active vendor selection"), Access::Selection(*Worker), 0u);
 	Worker->SetSelection(Unlimited);
 	TestEqual(TEXT("stock cannot be selected after close"), Access::Selection(*Worker), 0u);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeUnopenedCorpseSelectionTest,
+	"Mattekar.NativeCore.Selection.UnopenedCorpses", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeUnopenedCorpseSelectionTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using Access = FAcNativeSelectionKeyTestAccess;
+	constexpr uint32 ClosestCorpseKey = 0x10000121u;
+	constexpr uint32 NextCorpseKey = 0x10000122u;
+	constexpr uint32 UseClosestCorpseKey = 0x1000003Eu;
+	constexpr uint32 UseNextCorpseKey = 0x1000003Fu;
+	constexpr uint32 Monster = 0x80002001u;
+	constexpr uint32 NearCorpse = 0x80002002u;
+	constexpr uint32 MidCorpse = 0x80002003u;
+	constexpr uint32 FarCorpse = 0x80002004u;
+
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	FUniqueSocket Peer;
+	TSharedRef<FInternetAddr> Destination = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+	if (!TestTrue(TEXT("loopback transport connects"), Access::ConnectLoopback(*Worker, Peer, Destination)))
+	{
+		return false;
+	}
+	Access::SetPhase(*Worker, EAcNativeSessionPhase::InWorld);
+	Access::Deliver(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 1, 0x13, 0, 1, 0, Access::Player, 0, 0, 0, 0, 0});
+	Access::PlaceCreature(*Worker, Access::Player, 10.0f, 0x8u);
+	Access::PlaceCreature(*Worker, Monster, 12.0f, 0x10u);
+	Access::PlaceCorpse(*Worker, NearCorpse, 15.0f);
+	Access::PlaceCorpse(*Worker, MidCorpse, 22.0f);
+	Access::PlaceCorpse(*Worker, FarCorpse, 30.0f);
+
+	// Select Closest/Next Unopened Corpse ignores the closer monster and cycles all three unopened corpses.
+	TestTrue(TEXT("Select Closest queues"), Access::Press(*Worker, ClosestCorpseKey, 1.0) == EAcNativeGameplayResult::Queued);
+	TestEqual(TEXT("Select Closest picks nearest unopened corpse"), Access::Selection(*Worker), NearCorpse);
+	TestEqual(TEXT("Select Closest does not use the corpse"), Access::ActionSequence(*Worker), 0u);
+	TestFalse(TEXT("Select Closest does not mark the corpse opened"), Access::HasCorpseBeenOpened(*Worker, NearCorpse));
+
+	Access::Press(*Worker, NextCorpseKey, 1.5);
+	TestEqual(TEXT("Select Next steps to middle corpse"), Access::Selection(*Worker), MidCorpse);
+	Access::Press(*Worker, NextCorpseKey, 2.0);
+	TestEqual(TEXT("Select Next steps to far corpse"), Access::Selection(*Worker), FarCorpse);
+	Access::Press(*Worker, NextCorpseKey, 2.5);
+	TestEqual(TEXT("Select Next wraps to nearest corpse"), Access::Selection(*Worker), NearCorpse);
+
+	// Use Closest Unopened Corpse selects and sends Use, marking the corpse opened.
+	Worker->SetSelection(Monster);
+	Access::Press(*Worker, UseClosestCorpseKey, 3.0);
+	TestEqual(TEXT("Use Closest selects nearest unopened corpse"), Access::Selection(*Worker), NearCorpse);
+	TestEqual(TEXT("Use Closest sends Use action"), Access::ActionSequence(*Worker), 1u);
+	TestTrue(TEXT("Use Closest records corpse as opened"), Access::HasCorpseBeenOpened(*Worker, NearCorpse));
+
+	// Subsequent Select/Next cycles skip the opened corpse.
+	Access::Press(*Worker, ClosestCorpseKey, 3.5);
+	TestEqual(TEXT("Select Closest skips opened near corpse"), Access::Selection(*Worker), MidCorpse);
+	Access::Press(*Worker, NextCorpseKey, 4.0);
+	TestEqual(TEXT("Select Next steps to far corpse"), Access::Selection(*Worker), FarCorpse);
+	Access::Press(*Worker, NextCorpseKey, 4.5);
+	TestEqual(TEXT("Select Next wraps past opened near corpse to middle"), Access::Selection(*Worker), MidCorpse);
+
+	// Use Next Unopened Corpse steps from middle to far, opens it, and marks it opened.
+	Access::Press(*Worker, UseNextCorpseKey, 5.0);
+	TestEqual(TEXT("Use Next selects far corpse"), Access::Selection(*Worker), FarCorpse);
+	TestEqual(TEXT("Use Next sends Use action"), Access::ActionSequence(*Worker), 2u);
+	TestTrue(TEXT("Use Next records far corpse as opened"), Access::HasCorpseBeenOpened(*Worker, FarCorpse));
+
+	// Use Closest opens the last remaining unopened corpse (middle).
+	Access::Press(*Worker, UseClosestCorpseKey, 6.0);
+	TestEqual(TEXT("Use Closest selects last unopened corpse"), Access::Selection(*Worker), MidCorpse);
+	TestEqual(TEXT("Use Closest sends Use action"), Access::ActionSequence(*Worker), 3u);
+	TestTrue(TEXT("Use Closest records middle corpse as opened"), Access::HasCorpseBeenOpened(*Worker, MidCorpse));
+
+	// With all corpses opened and a non-corpse selected, Use Closest neither changes selection nor sends Use.
+	Worker->SetSelection(Monster);
+	Access::Press(*Worker, UseClosestCorpseKey, 7.0);
+	TestEqual(TEXT("no unopened corpse leaves non-corpse selection alone"), Access::Selection(*Worker), Monster);
+	TestEqual(TEXT("and sends no Use on the non-corpse"), Access::ActionSequence(*Worker), 3u);
+
+	// Deleting a corpse clears its opened record (retail SetCorpseDeleted).
+	Access::Deliver(*Worker, {0xF747u, NearCorpse, 0u}, 8.0);
+	TestFalse(TEXT("DeleteObject removes corpse from opened set"), Access::HasCorpseBeenOpened(*Worker, NearCorpse));
 	return true;
 }
 

@@ -314,6 +314,28 @@ static FString PropName(AcAuthoredProp::ERole Role)
 	case ERole::LogStool: return TEXT("log_stool");
 	case ERole::SandbagStack: return TEXT("sandbag_stack");
 	case ERole::FurRug: return TEXT("fur_rug");
+	case ERole::StoneBaseLectern: return TEXT("stone_base_lectern");
+	case ERole::FalatacotTomeRed: return TEXT("falatacot_tome_red");
+	case ERole::FalatacotJournalGreen: return TEXT("falatacot_journal_green");
+	case ERole::WoodenPlankShelf: return TEXT("wooden_plank_shelf");
+	case ERole::TreasureHoardWeapons: return TEXT("treasure_hoard_weapons");
+	case ERole::SacrificialBones: return TEXT("sacrificial_bones");
+	case ERole::AncientSkull: return TEXT("ancient_skull");
+	case ERole::OlthoiJellyVat: return TEXT("olthoi_jelly_vat");
+	case ERole::OlthoiIncubator: return TEXT("olthoi_incubator");
+	case ERole::NestMound: return TEXT("nest_mound");
+	case ERole::DarkEmpyreanStool: return TEXT("dark_empyrean_stool");
+	case ERole::LogChair: return TEXT("log_chair");
+	case ERole::WickerBasket: return TEXT("wicker_basket");
+	case ERole::GravestoneCarved: return TEXT("gravestone_carved");
+	case ERole::GravestoneArched: return TEXT("gravestone_arched");
+	case ERole::GravestoneSquare: return TEXT("gravestone_square");
+	case ERole::TombCairnLarge: return TEXT("tomb_cairn_large");
+	case ERole::TombCairnSmall: return TEXT("tomb_cairn_small");
+	case ERole::RockPileLight: return TEXT("rock_pile_light");
+	case ERole::DarkRockPile: return TEXT("dark_rock_pile");
+	case ERole::CaveInBoulder: return TEXT("cave_in_boulder");
+	case ERole::StackedCobblePile: return TEXT("stacked_cobble_pile");
 	case ERole::LargeStair: return TEXT("large_stair");
 	case ERole::SmallStair: return TEXT("small_stair");
 	case ERole::FishingRod: return TEXT("fishing_rod");
@@ -370,9 +392,90 @@ uint32 FarmedPineVariation(const UMeshComponent& Source)
 	return GetTypeHash(FIntVector(Absolute.GridSnap(1.0))) % 6;
 }
 
+static const TCHAR* SingleBakedPropPart(AcAuthoredProp::ERole Role)
+{
+	using AcAuthoredProp::ERole;
+	switch (Role)
+	{
+	case ERole::FalatacotSarcophagus: return TEXT("falatacot_sarcophagus");
+	case ERole::RecluseSarcophagus: return TEXT("recluse_sarcophagus");
+	case ERole::OfferingTable: return TEXT("offering_table");
+	case ERole::FontGuardian: return TEXT("font_guardian");
+	case ERole::FalatacotStatueBroken: return TEXT("falatacot_statue_broken");
+	case ERole::FalatacotStatueWorn: return TEXT("falatacot_statue_worn");
+	case ERole::EmpyreanTable: return TEXT("empyrean_table");
+	case ERole::EmpyreanBed: return TEXT("empyrean_bed");
+	case ERole::DarkEmpyreanTable: return TEXT("dark_empyrean_table");
+	case ERole::DarkEmpyreanLectern: return TEXT("dark_empyrean_lectern");
+	case ERole::DarkEmpyreanThrone: return TEXT("dark_empyrean_throne");
+	case ERole::StonePedestal: return TEXT("stone_pedestal");
+	case ERole::CreepyStatue: return TEXT("creepy_statue");
+	case ERole::Wheelbarrow: return TEXT("wheelbarrow");
+	case ERole::BrewVat: return TEXT("brew_vat");
+	case ERole::Pillory: return TEXT("pillory");
+	case ERole::IronMaiden: return TEXT("iron_maiden");
+	case ERole::IronCage: return TEXT("iron_cage");
+	case ERole::ArcheryTarget: return TEXT("archery_target");
+	case ERole::TumerokChair: return TEXT("tumerok_chair");
+	case ERole::SewerGrate: return TEXT("sewer_grate");
+	case ERole::SewerPipeOutlet: return TEXT("sewer_pipe_outlet");
+	case ERole::SewerWallGrate: return TEXT("sewer_wall_grate");
+	case ERole::ViamontianChair: return TEXT("viamontian_chair");
+	case ERole::DarkEmpyreanLowTable: return TEXT("dark_empyrean_low_table");
+	case ERole::EmpyreanOrnateAltar: return TEXT("empyrean_ornate_altar");
+	case ERole::EmpyreanSmallPedestal: return TEXT("empyrean_small_pedestal");
+	case ERole::StoneCairn: return TEXT("stone_cairn");
+	case ERole::FalatacotObelisk: return TEXT("falatacot_obelisk");
+	case ERole::FalatacotBustMonolith: return TEXT("falatacot_bust_monolith");
+	case ERole::FalatacotSoulTrap: return TEXT("falatacot_soul_trap");
+	case ERole::Gravestone: return TEXT("gravestone");
+	case ERole::TumerokHideRackDark: return TEXT("tumerok_hide_rack_dark");
+	case ERole::TumerokHideRackTan: return TEXT("tumerok_hide_rack_tan");
+	case ERole::StewCauldronGreen: return TEXT("stew_cauldron_green");
+	case ERole::StewCauldronBrown: return TEXT("stew_cauldron_brown");
+	case ERole::HeavyGrinder: return TEXT("heavy_grinder");
+	case ERole::MetalPress: return TEXT("metal_press");
+	case ERole::TreasureHoard: return TEXT("treasure_hoard");
+	case ERole::TallCoinStack: return TEXT("tall_coin_stack");
+	case ERole::GardenDrudge: return TEXT("garden_drudge");
+	case ERole::NannersBunch: return TEXT("nanners_bunch");
+	case ERole::RabbitCarcass: return TEXT("rabbit_carcass");
+	case ERole::LogStool: return TEXT("log_stool");
+	case ERole::SandbagStack: return TEXT("sandbag_stack");
+	case ERole::FurRug: return TEXT("fur_rug");
+	case ERole::StoneBaseLectern: return TEXT("stone_base_lectern");
+	case ERole::FalatacotTomeRed: return TEXT("falatacot_tome_red");
+	case ERole::FalatacotJournalGreen: return TEXT("falatacot_journal_green");
+	case ERole::WoodenPlankShelf: return TEXT("wooden_plank_shelf");
+	case ERole::TreasureHoardWeapons: return TEXT("treasure_hoard_weapons");
+	case ERole::SacrificialBones: return TEXT("sacrificial_bones");
+	case ERole::AncientSkull: return TEXT("ancient_skull");
+	case ERole::OlthoiJellyVat: return TEXT("olthoi_jelly_vat");
+	case ERole::OlthoiIncubator: return TEXT("olthoi_incubator");
+	case ERole::NestMound: return TEXT("nest_mound");
+	case ERole::DarkEmpyreanStool: return TEXT("dark_empyrean_stool");
+	case ERole::LogChair: return TEXT("log_chair");
+	case ERole::WickerBasket: return TEXT("wicker_basket");
+	case ERole::GravestoneCarved: return TEXT("gravestone_carved");
+	case ERole::GravestoneArched: return TEXT("gravestone_arched");
+	case ERole::GravestoneSquare: return TEXT("gravestone_square");
+	case ERole::TombCairnLarge: return TEXT("tomb_cairn_large");
+	case ERole::TombCairnSmall: return TEXT("tomb_cairn_small");
+	case ERole::RockPileLight: return TEXT("rock_pile_light");
+	case ERole::DarkRockPile: return TEXT("dark_rock_pile");
+	case ERole::CaveInBoulder: return TEXT("cave_in_boulder");
+	case ERole::StackedCobblePile: return TEXT("stacked_cobble_pile");
+	default: return nullptr;
+	}
+}
+
 TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* RoomShell, const UMeshComponent& Source)
 {
 	using AcAuthoredProp::ERole;
+	if (const TCHAR* SinglePart = SingleBakedPropPart(Role))
+	{
+		return {SinglePart};
+	}
 	if (Role == ERole::FarmedSnowPine)
 	{
 		return {(FarmedPineVariation(Source) % 2) == 0 ? TEXT("woodsman-farmed-pine-a") : TEXT("woodsman-farmed-pine-b")};
@@ -666,52 +769,6 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	// pedestal's own materials and maps, so its coals breathe too.
 	case ERole::SquareCoalPit: return {TEXT("coal_pedestal__pit"), TEXT("coal_pedestal_embers__pit")};
 	case ERole::DrudgeBonfire: return {TEXT("drudge_bonfire")};
-	case ERole::FalatacotSarcophagus: return {TEXT("falatacot_sarcophagus")};
-	case ERole::RecluseSarcophagus: return {TEXT("recluse_sarcophagus")};
-	case ERole::OfferingTable: return {TEXT("offering_table")};
-	case ERole::FontGuardian: return {TEXT("font_guardian")};
-	case ERole::FalatacotStatueBroken: return {TEXT("falatacot_statue_broken")};
-	case ERole::FalatacotStatueWorn: return {TEXT("falatacot_statue_worn")};
-	case ERole::EmpyreanTable: return {TEXT("empyrean_table")};
-	case ERole::EmpyreanBed: return {TEXT("empyrean_bed")};
-	case ERole::DarkEmpyreanTable: return {TEXT("dark_empyrean_table")};
-	case ERole::DarkEmpyreanLectern: return {TEXT("dark_empyrean_lectern")};
-	case ERole::DarkEmpyreanThrone: return {TEXT("dark_empyrean_throne")};
-	case ERole::StonePedestal: return {TEXT("stone_pedestal")};
-	case ERole::CreepyStatue: return {TEXT("creepy_statue")};
-	case ERole::Wheelbarrow: return {TEXT("wheelbarrow")};
-	case ERole::BrewVat: return {TEXT("brew_vat")};
-	case ERole::Pillory: return {TEXT("pillory")};
-	case ERole::IronMaiden: return {TEXT("iron_maiden")};
-	case ERole::IronCage: return {TEXT("iron_cage")};
-	case ERole::ArcheryTarget: return {TEXT("archery_target")};
-	case ERole::TumerokChair: return {TEXT("tumerok_chair")};
-	case ERole::SewerGrate: return {TEXT("sewer_grate")};
-	case ERole::SewerPipeOutlet: return {TEXT("sewer_pipe_outlet")};
-	case ERole::SewerWallGrate: return {TEXT("sewer_wall_grate")};
-	case ERole::ViamontianChair: return {TEXT("viamontian_chair")};
-	case ERole::DarkEmpyreanLowTable: return {TEXT("dark_empyrean_low_table")};
-	case ERole::EmpyreanOrnateAltar: return {TEXT("empyrean_ornate_altar")};
-	case ERole::EmpyreanSmallPedestal: return {TEXT("empyrean_small_pedestal")};
-	case ERole::StoneCairn: return {TEXT("stone_cairn")};
-	case ERole::FalatacotObelisk: return {TEXT("falatacot_obelisk")};
-	case ERole::FalatacotBustMonolith: return {TEXT("falatacot_bust_monolith")};
-	case ERole::FalatacotSoulTrap: return {TEXT("falatacot_soul_trap")};
-	case ERole::Gravestone: return {TEXT("gravestone")};
-	case ERole::TumerokHideRackDark: return {TEXT("tumerok_hide_rack_dark")};
-	case ERole::TumerokHideRackTan: return {TEXT("tumerok_hide_rack_tan")};
-	case ERole::StewCauldronGreen: return {TEXT("stew_cauldron_green")};
-	case ERole::StewCauldronBrown: return {TEXT("stew_cauldron_brown")};
-	case ERole::HeavyGrinder: return {TEXT("heavy_grinder")};
-	case ERole::MetalPress: return {TEXT("metal_press")};
-	case ERole::TreasureHoard: return {TEXT("treasure_hoard")};
-	case ERole::TallCoinStack: return {TEXT("tall_coin_stack")};
-	case ERole::GardenDrudge: return {TEXT("garden_drudge")};
-	case ERole::NannersBunch: return {TEXT("nanners_bunch")};
-	case ERole::RabbitCarcass: return {TEXT("rabbit_carcass")};
-	case ERole::LogStool: return {TEXT("log_stool")};
-	case ERole::SandbagStack: return {TEXT("sandbag_stack")};
-	case ERole::FurRug: return {TEXT("fur_rug")};
 	case ERole::WaterTub: return {TEXT("water_tub")};
 	case ERole::OpenWell: return {TEXT("open_well")};
 	// The basin is first: its water stands in the first part's frame. The face is the block up the wall.

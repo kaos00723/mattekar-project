@@ -800,3 +800,8 @@ int32 UAcWeatherNiagaraGeneratorLibrary::GenerateSpindrift()
 {
 	return AcContactNiagaraGenerator::GenerateSpindrift();
 }
+
+int32 UAcWeatherNiagaraGeneratorLibrary::GenerateFireflies()
+{
+	return AcContactNiagaraGenerator::GenerateFireflies();
+}

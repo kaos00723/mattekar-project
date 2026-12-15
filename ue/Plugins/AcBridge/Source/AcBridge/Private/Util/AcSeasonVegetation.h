@@ -20,6 +20,9 @@ namespace AcSeasonVegetation
 	 * mode. The snow-laden firs already carry resting snow and stay out.
 	 */
 	inline constexpr int32 SceneryWinterCoverCustomData = 2;
+	// M_ForestTallFern also draws the world's standalone scenery batches.
+	inline constexpr uint32 WorldFern = 0x02001064;
+	inline constexpr int32 SceneryFernStandCustomData = 3;
 
 	/** Primitive data, shared by all placements of a Setup. Mirrors seasonal_vegetation_material.SPRING_PALETTE_INDEX. */
 	inline constexpr int32 SpringPaletteIndex = 13;
@@ -102,7 +105,7 @@ namespace AcSeasonVegetation
 		case 0x020007A2: case 0x020007A3: case 0x020007A4:
 		// The world fern (dieback, M_ForestTallFern). The fern beside the boulder (0x02001065) stays out: its
 		// stone section is M_BiomeStone, which reads float 2 as the dressing's variation seed.
-		case 0x02001064:
+		case WorldFern:
 			return true;
 		default:
 			return IsWinterBroadleaf(ModelId) || IsDustedWetlandTree(ModelId) || IsDustedConifer(ModelId) ||

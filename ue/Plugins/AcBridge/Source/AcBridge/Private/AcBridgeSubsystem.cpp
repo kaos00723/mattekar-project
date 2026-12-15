@@ -98,6 +98,7 @@
 #include "AcMenuBarDomain.h"
 #include "AcTeleportGate.h"
 #include "AcLowHealthWarningDomain.h"
+#include "AcStatusOnlyDomain.h"
 #include "AcMessageShadowDomain.h"
 #include "AcWriterStartToken.h"
 #include "AcFrameContext.h"
@@ -501,6 +502,10 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// #2400: the low-health warning reads the UI model's vitals, the legacy view's mode and the teleport
 	// gate's hold this frame, so it follows the gate; it only draws (its own band, under the world overlays).
 	Domains.Add(NewObject<UAcLowHealthWarningDomain>(this));
+	// #8437: Status-only unfocused hibernation registers last (ADR 0010) so every domain it reads
+	// (lobby, legacy view, teleport gate, character, UI model, presentation frame, link status, chat)
+	// has already ticked this frame.
+	Domains.Add(NewObject<UAcStatusOnlyDomain>(this));
 	PresentationFrame = GetDomain<UAcPresentationFrameDomain>();
 	Mirror = GetDomain<UAcObjectMirror>();
 	CharacterPresentation = GetDomain<UAcCharacterPresentationDomain>();

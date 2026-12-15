@@ -15,6 +15,7 @@
 //   7 wet grit - a mud clod that reflects the sky, so wet mud reads on dark ground
 //   8 mud water - a droplet of silty water, lighter than the mud it comes off
 //   9 ember    - a flickering live ember (self-lit; the emitter supplies the hot colour)
+//  10 firefly  - a brief yellow-green flash with a soft halo
 
 float AcContactHash(float2 P)
 {
@@ -263,9 +264,27 @@ float4 AcContactSprite(float2 UV, float Shape, float Seed, float Time, float4 Ti
 	{
 		Result = AcContactMudWater(Q, Tint.rgb);
 	}
-	else
+	else if (Shape < 9.5)
 	{
 		Result = AcContactEmber(Q, Seed, Time, Tint.rgb);
+	}
+	else
+	{
+		// Independent 2.4-4 s cycles, mostly dark. The small hot centre and
+		// broad faint halo share one depth-tested sprite, without a point light.
+		float Phase = frac(Time * lerp(0.25, 0.42, Seed) + Seed * 17.0);
+		float Flash = smoothstep(0.0, 0.12, Phase) * (1.0 - smoothstep(0.16, 0.37, Phase));
+		float R2 = dot(Q, Q);
+		float Core = exp(-R2 * 85.0);
+		float Halo = exp(-R2 * 5.5);
+		float3 Light = lerp(float3(1.0, 0.52, 0.025), float3(0.70, 1.0, 0.07), Seed);
+		// The occasional larger pulse follows the emitter's age envelope alone.
+		if (Shape > 10.5)
+		{
+			Flash = 1.0;
+			Light = float3(1.0, 0.83, 0.08);
+		}
+		Result = float4(Tint.rgb * Light * (0.56 + 3.5 * Core), Flash * (Core + 0.26 * Halo));
 	}
 	return float4(Result.rgb, saturate(Result.a * Tint.a * IntersectionFade));
 }

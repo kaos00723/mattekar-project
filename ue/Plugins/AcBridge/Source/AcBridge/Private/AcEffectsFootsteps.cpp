@@ -97,9 +97,10 @@ namespace
 	// Splashes, ripples and mud belong to the ground they hit. P3D wind drift translates a
 	// whole burst component, which would slide a ripple away from its impact point, so these
 	// classes do not drift as a whole; instead their airborne droplets and spray take the same
-	// exposure-scaled wind as a per-particle acceleration while the ripple ignores it.
+	// exposure-scaled wind as a per-particle age-offset drift while the ripple ignores it (#8167).
 	// Airborne-only dust, ash, snow powder, leaves and grass turf keep the whole-burst drift.
-	constexpr float ParticleWindResponsePerSecond = 4.0f;
+	constexpr float ContactParticleWindDriftSeconds = 0.55f;
+	constexpr float MaxContactParticleWindDriftCm = 150.0f;
 
 	bool IsGroundBoundContact(EAcEnvironmentalContactParticleClassV1 Class)
 	{
@@ -110,17 +111,6 @@ namespace
 	float ContactWindExposure(EAcEnvironmentalContactParticleClassV1 Class, float SkyExposure)
 	{
 		return IsGroundBoundContact(Class) ? 0.0f : SkyExposure;
-	}
-
-	FVector ContactParticleWind(EAcEnvironmentalContactParticleClassV1 Class, float SkyExposure,
-		const FVector& ResolvedWindCmPerSecond)
-	{
-		if (!IsGroundBoundContact(Class) || !FMath::IsFinite(SkyExposure))
-		{
-			return FVector::ZeroVector;
-		}
-		return ResolvedWindCmPerSecond * (FMath::Clamp(SkyExposure, 0.0f, 1.0f) *
-			ParticleWindResponsePerSecond);
 	}
 
 	FLinearColor PreviewTint(EAcEnvironmentalContactParticleClassV1 Class)
@@ -391,6 +381,25 @@ FVector UAcEffectsDomain::ResolveEnvironmentalContactSpawnPoint(
 	return Point;
 }
 
+FVector UAcEffectsDomain::ResolveEnvironmentalContactParticleWindOffset(
+	EAcEnvironmentalContactParticleClassV1 Class, float SkyExposure,
+	const FVector& ResolvedWindCmPerSecond)
+{
+	if (!IsGroundBoundContact(Class) || !FMath::IsFinite(SkyExposure) ||
+		ResolvedWindCmPerSecond.ContainsNaN())
+	{
+		return FVector::ZeroVector;
+	}
+	const float Exposure = FMath::Clamp(SkyExposure, 0.0f, 1.0f);
+	if (Exposure <= KINDA_SMALL_NUMBER)
+	{
+		return FVector::ZeroVector;
+	}
+	const FVector HorizontalWind(ResolvedWindCmPerSecond.X, ResolvedWindCmPerSecond.Y, 0.0);
+	return (HorizontalWind * (Exposure * ContactParticleWindDriftSeconds))
+		.GetClampedToMaxSize(MaxContactParticleWindDriftCm);
+}
+
 FVector UAcEffectsDomain::ResolveEnvironmentalContactGroundNormal(
 	const FAcEnvironmentPresentationState& Environment,
 	const FAcEnvironmentSpatialSampleV1& Spatial, const FVector& ContactAbsoluteCm)
@@ -472,7 +481,7 @@ bool UAcEffectsDomain::EmitEnvironmentalContactAt(
 	const bool bSpawned = SpawnEnvironmentalContactParticle(Effect,
 		ResolveEnvironmentalContactSpawnPoint(Environment, Spatial, Contact), YawDegrees,
 		ContactWindExposure(Effect.Class, Spatial.SkyExposure),
-		ContactParticleWind(Effect.Class, Spatial.SkyExposure,
+		ResolveEnvironmentalContactParticleWindOffset(Effect.Class, Spatial.SkyExposure,
 			EnvironmentalContactParticleStats.LastResolvedWindVelocityCmPerSecond),
 		ResolveEnvironmentalContactGroundNormal(Environment, Spatial, Contact));
 	// Per-contact-sweep spawn telemetry; one per environmental contact event. Verbose.
@@ -621,7 +630,7 @@ bool UAcEffectsDomain::UpdatePlayerFootfalls(
 				ResolveEnvironmentalContactSpawnPoint(Environment, Spatial, Point);
 			const bool bSpawned = SpawnEnvironmentalContactParticle(Effect, SpawnPoint, 0.0f,
 				ContactWindExposure(Effect.Class, Spatial.SkyExposure),
-				ContactParticleWind(Effect.Class, Spatial.SkyExposure,
+				ResolveEnvironmentalContactParticleWindOffset(Effect.Class, Spatial.SkyExposure,
 					EnvironmentalContactParticleStats.LastResolvedWindVelocityCmPerSecond),
 				ResolveEnvironmentalContactGroundNormal(Environment, Spatial, Point));
 			UE_LOG(LogAcObjectMirror, Log, TEXT("AC_FOOTSTEP preview class=%d at=%s lift=%.1f spawned=%d"),

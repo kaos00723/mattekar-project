@@ -1,0 +1,34 @@
+#ifndef AC_DRY_ROAD_INCLUDED
+#define AC_DRY_ROAD_INCLUDED
+
+#include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
+
+// Off and Summer share the ordinary Remastered ground. Use the raw season
+// weights here, even where the local climate leaves a winter road bare.
+float AcDryRoadWeight(float Winter, float Spring, float Autumn, float Rain, float Wetness, float SkyOpen)
+{
+	return saturate(1.0 - Winter - Spring - Autumn) * saturate(SkyOpen) *
+		(1.0 - smoothstep(0.0, 0.10, max(Rain, Wetness)));
+}
+
+// The same metre-wide breaks cross the bed, the joints and the instanced
+// stones. Fade fine grit at distance without changing the mean coverage.
+float AcRoadDustPatch(FWSVector2 Position, float Depth)
+{
+	float Drift = AcWorldValueNoise2(Position, 153.0, 241.0);
+	float Clump = AcWorldValueNoise2(Position, 32.0, 243.0);
+	float Grit = AcWorldValueNoise2(Position, 5.5, 245.0) - 0.5;
+	return smoothstep(0.29, 0.73, Drift * 0.62 + Clump * 0.38 +
+		Grit * 0.32 * (1.0 - smoothstep(1100.0, 2900.0, Depth)));
+}
+
+float3 AcDustRoad(float3 Ground, float Weight, float Patch, float Shoulder, float Joint)
+{
+	// Keep local mineral variation and the dark occlusion in the deepest cuts.
+	float3 Bleached = Ground * lerp(float3(1.11, 1.06, 1.01), float3(1.57, 1.38, 1.18), Patch);
+	float3 Silt = Ground * 0.73 + float3(0.22, 0.143, 0.072);
+	float Deposit = saturate(0.10 + Shoulder * 0.75 + Joint * 0.51) * (0.26 + 0.74 * Patch);
+	return lerp(Ground, lerp(Bleached, Silt, Deposit), Weight);
+}
+
+#endif

@@ -5,6 +5,7 @@
 #include "AcHoltburgFixtureComponent.h"
 
 #include "AcWorldStreamer.h"
+#include "AcSeasonDomain.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcWinterRoofSnow.h"
 #include "AcWinterSpindrift.h"
@@ -51,6 +52,7 @@
 #include "AcEffectsDomain.h"
 #include "AcParticlePrograms.h"
 #include "AcStaticParticles.h"
+#include "Util/AcAutumnGround.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
 #include "Util/AcMeshCollision.h"
@@ -787,32 +789,6 @@ UAcDefaultAnimatedSceneryComponent* UAcWorldStreamer::PresentDefaultAnimation(
 	return Animated;
 }
 
-void UAcWorldStreamer::WakeAnimatedScenery()
-{
-	// Slices: each sleeping rig is looked at about every this many ticks (about a quarter second),
-	// the same wake latency as the tick interval it replaces (#3816).
-	constexpr int32 WakeSlices = 8;
-	const int32 Budget = FMath::DivideAndRoundUp(AnimatedScenery.Num(), WakeSlices);
-	for (int32 Checked = 0; Checked < Budget && AnimatedScenery.Num() > 0; ++Checked)
-	{
-		if (AnimatedSceneryWakeCursor >= AnimatedScenery.Num())
-		{
-			AnimatedSceneryWakeCursor = 0;
-		}
-		UAcDefaultAnimatedSceneryComponent* Rig = AnimatedScenery[AnimatedSceneryWakeCursor].Get();
-		if (Rig == nullptr)
-		{
-			AnimatedScenery.RemoveAtSwap(AnimatedSceneryWakeCursor);  // destroyed with its block
-			continue;
-		}
-		if (!Rig->IsComponentTickEnabled() && Rig->IsRegistered() && Rig->WasDrawnRecently())
-		{
-			Rig->SetComponentTickEnabled(true);
-		}
-		++AnimatedSceneryWakeCursor;
-	}
-}
-
 bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredScene,
 	const TArray<uint32>& OrderedDesiredScenery, const TSet<uint32>& DesiredEnvCells)
 {
@@ -1061,7 +1037,17 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		UMeshComponent& Presented = Animated != nullptr
 			? static_cast<UMeshComponent&>(*Animated) : static_cast<UMeshComponent&>(*Mesh);
 		if (!bOutdoor) { Presented.SetReceivesDecals(false); }
-		ApplySurfaceWeatherMaterials(&Presented, LandblockWord);
+		const bool bAirborneOrbiter = Animated != nullptr && Animated->IsAirborneOrbiter();
+		// Airborne ambient orbiters never wear settled snow in any season (#8466).
+		ApplySurfaceWeatherMaterials(&Presented, LandblockWord,
+			DefaultObjectWeatherResponseStrength, bAirborneOrbiter ? /*SnowBindingClass=*/2 : 0);
+		if (bOutdoor && bAirborneOrbiter && !IsWinterClimateProtected(LandblockWord))
+		{
+			const float WinterWeight = UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(
+				Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
+			Animated->ConfigureWinterHideForPlacement(
+				LandblockWord, P.ModelId, P.PlacementId, P.AcPos, WinterWeight);
+		}
 		if (Animated == nullptr)
 		{
 			// Animated placements match animated scenery: no static snow binding on a moving rig.
@@ -1069,7 +1055,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		}
 		// Before the presentation owners below copy the shell's primitive data onto their pieces.
 		const float ShoreLoad = DockRamp && bOutdoor ? SampleWinterCover(LandblockWord, DockRamp->AcPos) : 0.0f;
-		const float WinterAffinity = bOutdoor ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
+		const float WinterAffinity = bOutdoor && !bAirborneOrbiter ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
 		if (bOutdoor)
 		{
 			BindAutumnCrown(*Mesh, *this, LandblockWord, PresentationModelId);
@@ -1310,8 +1296,18 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 					Component->SetupAttachment(Root);
 					Component->SetWorldTransform(AcUtil::PlacementWorldTransform(
 						LandblockWord, Placement, World->OriginLocation));
-					ApplySurfaceWeatherMaterials(Component, LandblockWord);
+					const bool bAirborneOrbiter = Component->IsAirborneOrbiter();
+					// Airborne ambient orbiters never wear settled snow in any season (#8466).
+					ApplySurfaceWeatherMaterials(Component, LandblockWord,
+						DefaultObjectWeatherResponseStrength, bAirborneOrbiter ? /*SnowBindingClass=*/2 : 0);
 					Component->OptOutOfSkinCache(); // before its render state exists
+					if (bAirborneOrbiter && !IsWinterClimateProtected(LandblockWord))
+					{
+						const float WinterWeight = UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(
+							Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
+						Component->ConfigureWinterHideForPlacement(
+							LandblockWord, Placement.ModelId, Placement.PlacementId, Placement.AcPos, WinterWeight);
+					}
 					Component->RegisterComponent();
 					Component->LimitAmbientDrawDistance();
 					AnimatedScenery.Add(Component);
@@ -1387,6 +1383,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		TArray<float> CustomData;
 		Transforms.Reserve(BatchCount);
 		CustomData.Reserve(BatchCount * Hism->NumCustomDataFloats);
+		const bool bFern = PresentationModelId == AcSeasonVegetation::WorldFern;
+		const AcAutumnGround::FGrassField Autumn(LandblockWord, bFern ? this : nullptr);
 		for (int32 Offset = 0; Offset < BatchCount; ++Offset)
 		{
 			const FAcScenePlacement& Placement =
@@ -1410,6 +1408,11 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 					CustomData.Add(AcSeasonVegetation::IsDustedConifer(PresentationModelId)
 						? SampleWinterLoad(LandblockWord, Placement.AcPos)
 						: SampleWinterCover(LandblockWord, Placement.AcPos));
+					if (bFern)
+					{
+						CustomData.Add(AcAutumnGround::RustStand(LandblockWord, Placement.AcPos,
+							Autumn.Exposure(Placement.AcPos.X, Placement.AcPos.Y), SampleAutumnWoodland(LandblockWord, Placement.AcPos)));
+					}
 				}
 			}
 		}

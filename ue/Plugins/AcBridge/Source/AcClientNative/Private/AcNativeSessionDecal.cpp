@@ -16,7 +16,7 @@ FString FAcNativeSessionWorker::GetDecalEndpoint() const
 	return DecalEndpoint;
 }
 
-EAcNativeGameplayResult FAcNativeSessionWorker::RequestChatCommand(const FString& Command)
+EAcNativeGameplayResult FAcNativeSessionWorker::RequestChatCommand(const FString& Command, uint32 RecipientId)
 {
 	{
 		// Both chat views submit here. With a Decal sidecar the plugins see the line first, as
@@ -29,7 +29,9 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestChatCommand(const FString
 			{
 				return EAcNativeGameplayResult::Busy;
 			}
-			QueuedChatOffers.Add(Command.TrimStartAndEnd());
+			FChatOffer& Offer = QueuedChatOffers.AddDefaulted_GetRef();
+			Offer.Line = Command.TrimStartAndEnd();
+			Offer.RecipientId = RecipientId;
 			GameplayCommands.NotePlayerCommand();
 			return EAcNativeGameplayResult::Queued;
 		}
@@ -40,7 +42,7 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestChatCommand(const FString
 			return EAcNativeGameplayResult::Queued;
 		}
 	}
-	const EAcNativeGameplayResult Result = SubmitChatCommand(Command);
+	const EAcNativeGameplayResult Result = SubmitChatCommand(Command, RecipientId);
 	if (Result == EAcNativeGameplayResult::Queued)
 	{
 		FScopeLock Lock(&UpdateMutex);
@@ -99,22 +101,21 @@ void FAcNativeSessionWorker::SendChatLinkClicks()
 
 void FAcNativeSessionWorker::SendChatOffers(double Now)
 {
-	TArray<FString> Lines;
+	TArray<FChatOffer> Offers;
 	{
 		FScopeLock Lock(&UpdateMutex);
 		// Publish selection in the same snapshot as the lines the player queued.
 		Decal->PublishSelection(SelectedObjectId);
-		Lines = MoveTemp(QueuedChatOffers);
+		Offers = MoveTemp(QueuedChatOffers);
 		QueuedChatOffers.Reset();
 	}
-	for (FString& Line : Lines)
+	for (FChatOffer& Offer : Offers)
 	{
 		NextChatOfferSequence = NextChatOfferSequence + 1 ? NextChatOfferSequence + 1 : 1;
-		Decal->RecordChatCommand(NextChatOfferSequence, Line);
-		FChatOffer& Offer = PendingChatOffers.AddDefaulted_GetRef();
+		Decal->RecordChatCommand(NextChatOfferSequence, Offer.Line);
 		Offer.Sequence = NextChatOfferSequence;
-		Offer.Line = MoveTemp(Line);
 		Offer.Deadline = Now + GetChatPickupSeconds();
+		PendingChatOffers.Add(MoveTemp(Offer));
 	}
 }
 
@@ -221,7 +222,7 @@ void FAcNativeSessionWorker::ReleaseChatOffers(double Now)
 				continue;
 			}
 		}
-		switch (SubmitChatCommand(Offer.Line))
+		switch (SubmitChatCommand(Offer.Line, Offer.RecipientId))
 		{
 		case EAcNativeGameplayResult::Queued:
 			break;
@@ -520,6 +521,33 @@ void FAcNativeSessionWorker::HandleDecalRequest(double Now)
 		Result = !Request.Second && !Request.Third && !Request.ConfirmationRecord && !Request.Quantity && !Request.AutoStack
 			? Decal->SetPluginMotion(Request.First) : EResult::InvalidArgument;
 		break;
+	case EAction::Jump:
+	{
+		float Heading = 0.0f;
+		float Extent = 0.0f;
+		float ForwardRate = 0.0f;
+		float SidestepRate = 0.0f;
+		FMemory::Memcpy(&Heading, &Request.First, sizeof(Heading));
+		FMemory::Memcpy(&Extent, &Request.Second, sizeof(Extent));
+		FMemory::Memcpy(&ForwardRate, &Request.Third, sizeof(ForwardRate));
+		FMemory::Memcpy(&SidestepRate, &Request.Quantity, sizeof(SidestepRate));
+		if (Request.ConfirmationRecord || Request.AutoStack)
+		{
+			Result = EResult::InvalidArgument;
+			break;
+		}
+		if (!PlayerMovement.JumpToHeading(Heading, Extent, ForwardRate, SidestepRate, Now))
+		{
+			Result = EResult::Refused;
+			break;
+		}
+		// Publish the launch before replying. The helper's next ground-contact callback can then
+		// use the first snapshot it reads, even if its frame pump missed the airborne frames.
+		const AcCore::FPlayerMovementSnapshot Movement = PlayerMovement.GetSnapshot();
+		Decal->PublishPlayerPose(Movement.ObjectId, Movement.Position, Movement.bGrounded, Movement.RunRate);
+		Result = FlushMovementActions() ? EResult::Succeeded : EResult::Unavailable;
+		break;
+	}
 	case EAction::SetCombatMode:
 		Result = SetDecalCombatMode(Request, Now);
 		break;

@@ -1102,7 +1102,15 @@ bool UAcChatDomain::ClickLink(const FAcChatLink& Link)
 	{
 		return LinkClickForTests(Link);
 	}
-	return Subsystem != nullptr && Subsystem->RequestChatLinkClick(Link.Id, Link.Text);
+	if (!Subsystem)
+	{
+		return false;
+	}
+	if (Link.Kind == EAcChatLinkKind::Coordinate)
+	{
+		return Subsystem->RequestChatCoordinateClick(Link.NorthSouth, Link.EastWest);
+	}
+	return Subsystem->RequestChatLinkClick(Link.Id, Link.Text);
 }
 
 //~ Windows

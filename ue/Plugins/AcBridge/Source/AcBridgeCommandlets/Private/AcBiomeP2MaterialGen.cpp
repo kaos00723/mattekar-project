@@ -130,7 +130,7 @@ namespace AcBiomeP2AssetGenPrivate
 	 * carries soft two-sided subsurface scattering on frosted tips so backlit blades stay legible.
 	 */
 	static bool ConnectWinterFrost(UMaterial& Material, UMaterialExpressionVertexColor& VertexColor,
-		UMaterialExpression& GrassSurface, const FWinterFrostBindings& Bindings)
+		UMaterialExpression& GrassSurface, const FWinterFrostBindings& Bindings, UMaterialParameterCollection& WorldCollection)
 	{
 		UMaterialExpression* ExistingColor = UMaterialEditingLibrary::GetMaterialPropertyInputNode(&Material, MP_BaseColor);
 		const FString ColorPin = UMaterialEditingLibrary::GetMaterialPropertyInputNodeOutputName(&Material, MP_BaseColor);
@@ -138,7 +138,11 @@ namespace AcBiomeP2AssetGenPrivate
 		const FString SubsurfacePin = UMaterialEditingLibrary::GetMaterialPropertyInputNodeOutputName(&Material, MP_SubsurfaceColor);
 		UMaterialExpressionCustom* Frost = Cast<UMaterialExpressionCustom>(
 			UMaterialEditingLibrary::CreateMaterialExpression(&Material, UMaterialExpressionCustom::StaticClass(), 1600, 1500));
-		if (!ExistingColor || !Frost || !Bindings.Season || !Bindings.Cover || !Bindings.Role ||
+		auto* Autumn = Cast<UMaterialExpressionCollectionParameter>(UMaterialEditingLibrary::CreateMaterialExpression(
+			&Material, UMaterialExpressionCollectionParameter::StaticClass(), 1380, 1740));
+		auto* Stand = Cast<UMaterialExpressionPerInstanceCustomData>(UMaterialEditingLibrary::CreateMaterialExpression(
+			&Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), 1380, 1860));
+		if (!ExistingColor || !Frost || !Autumn || !Stand || !Bindings.Season || !Bindings.Cover || !Bindings.Role ||
 			!Bindings.Position || !Bindings.Origin || !Bindings.UpPoint)
 		{
 			return false;
@@ -151,11 +155,18 @@ namespace AcBiomeP2AssetGenPrivate
 			Black->Constant = FLinearColor::Black;
 			ExistingSubsurface = Black;
 		}
-		Frost->Description = TEXT("Winter hoar frost on grass and herb tips");
+		Autumn->Collection = &WorldCollection;
+		Autumn->ParameterName = TEXT("SeasonAutumn");
+		Autumn->ParameterId = WorldCollection.GetParameterId(Autumn->ParameterName);
+		Stand->DataIndex = 8; // AutumnStandCustomData
+		Stand->ConstDefaultValue = 0.0f;
+		Frost->Description = TEXT("Autumn pasture and Winter hoar frost on grass and herbs");
 		Frost->OutputType = CMOT_Float3;
+		Frost->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcAutumnPasture.ush"));
 		Frost->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
 		for (const TCHAR* Name : {TEXT("Surface"), TEXT("ExistingSubsurface"), TEXT("Season"), TEXT("Cover"),
-			TEXT("Role"), TEXT("Position"), TEXT("Origin"), TEXT("UpPoint"), TEXT("Tip"), TEXT("GrassSurface")})
+			TEXT("Role"), TEXT("Position"), TEXT("Origin"), TEXT("UpPoint"), TEXT("Tip"), TEXT("GrassSurface"),
+			TEXT("Autumn"), TEXT("Stand")})
 		{
 			Frost->Inputs.AddDefaulted_GetRef().InputName = Name;
 		}
@@ -165,6 +176,11 @@ namespace AcBiomeP2AssetGenPrivate
 		Frost->RebuildOutputs();
 		Frost->Code = TEXT(R"(
 FrostSubsurface = ExistingSubsurface;
+[branch] if (Autumn * Stand > 0.0)
+{
+	float Height = dot(Position - Origin, normalize(UpPoint - Origin));
+	Surface = AcAutumnPasture(Surface, Autumn * Stand, Height, GrassSurface);
+}
 float Winter = saturate(Season) * saturate(Cover);
 [branch] if (Winter <= 0.0)
 {
@@ -193,6 +209,8 @@ return lerp(Surface, Snow, Amount);
 		const bool bWired = UMaterialEditingLibrary::ConnectMaterialExpressions(ExistingColor, ColorPin, Frost, TEXT("Surface")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(ExistingSubsurface, SubsurfacePin, Frost, TEXT("ExistingSubsurface")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Season, FString(), Frost, TEXT("Season")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Autumn, FString(), Frost, TEXT("Autumn")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Stand, FString(), Frost, TEXT("Stand")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Cover, FString(), Frost, TEXT("Cover")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Role, FString(), Frost, TEXT("Role")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Position, FString(), Frost, TEXT("Position")) &&
@@ -870,7 +888,7 @@ return saturate(Amount) * Facing * lerp(0.30, 1.0, Coverage);
 			Material, /*bTree=*/false, /*bGrassFoliage=*/true)) { return nullptr; }
 		UMaterialExpression* GrassSurface = nullptr;
 		if (!ConnectGrassSurface(*Material, *Color, GrassSurface)) { return nullptr; }
-		if (!ConnectWinterFrost(*Material, *Color, *GrassSurface, WinterFrostBindings)) { return nullptr; }
+		if (!ConnectWinterFrost(*Material, *Color, *GrassSurface, WinterFrostBindings, *WorldCollection)) { return nullptr; }
 		UMaterialEditingLibrary::RecompileMaterial(Material);
 		Material->PostEditChange();
 		if (bCreated) { FAssetRegistryModule::AssetCreated(Material); }

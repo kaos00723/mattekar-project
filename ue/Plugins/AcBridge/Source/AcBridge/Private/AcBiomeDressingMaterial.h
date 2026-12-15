@@ -53,6 +53,14 @@ inline EAcBiomeWinterRole ResolveBiomeWinterRole(const FString& Species)
 	return EAcBiomeWinterRole::None;
 }
 
+// The forest grass kit includes the pasture's tall, broad blades. The
+// material keeps their low growth green. Fine lawns and reeds stay out.
+inline bool IsAutumnPasturePlant(const FString& Species)
+{
+	return Species.StartsWith(TEXT("species/short-grass")) || Species == TEXT("species/holtburg-dry-grass") ||
+		Species.Contains(TEXT("fern")) || Species.StartsWith(TEXT("species/herb-"));
+}
+
 // The grass shader uses load above one solely for Winter burial, fully
 // pressing the surviving tufts at 1.22. Never raise the site's cover fraction.
 inline float BiomePathWinterLoad(EAcBiomeWinterRole Role, float Load, float FieldWear)

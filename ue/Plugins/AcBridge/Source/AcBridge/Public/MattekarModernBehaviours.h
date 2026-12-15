@@ -11,7 +11,7 @@ class UWorld;
 
 /**
  * ADR 0060: the modern behaviour switches. Each retail quirk with a modern fix gets one check box on Settings >
- * Gameplay > Modern Behaviour; ticked (the default) modernizes it. Original View always behaves as the original,
+ * Gameplay > Modern Behaviour; ticking it modernizes it. Original View always behaves as the original,
  * whatever the box says. The switches act only on the native backend. Most change only presentation; one may change
  * the client simulation, the local player's own movement included, when that makes the game feel better to play, as
  * long as the server stays authoritative, it causes no new server corrections and gives no advantage beyond feel,
@@ -36,11 +36,12 @@ struct FMattekarModernBehaviour
 	const TCHAR* Key = nullptr;
 	FText Label;
 	FText Description;
+	bool bDefaultTicked = true;
 };
 
 /**
  * Each switch's stored state, true when ticked. Persisted by name (MattekarUser.ini `Modern.<Key>=True|False`); a
- * behaviour missing from the map is ticked.
+ * behaviour missing from the map uses its registered default.
  */
 using FMattekarModernSettings = TMap<FName, bool>;
 
@@ -52,7 +53,7 @@ namespace MattekarModernBehaviours
 
 	/** Original View is always Faithful (ADR 0027 section 7); elsewhere a ticked box is Modern. */
 	ACBRIDGE_API EMattekarModernMode Resolve(bool bTicked, bool bOriginalView);
-	/** Whether a behaviour's box is ticked in a switch set, a missing one counting as ticked. */
+	/** Whether a behaviour's box is ticked in a switch set, using registered defaults for absent entries. */
 	ACBRIDGE_API bool IsTicked(const FMattekarModernSettings& Settings, FName Id);
 
 	/**
@@ -64,19 +65,19 @@ namespace MattekarModernBehaviours
 
 	/** Broadcast after an Apply that changed a switch has saved; never for a preview or a failed save. */
 	ACBRIDGE_API FSimpleMulticastDelegate& OnSettingsChanged();
-	/** Whether two switch sets agree on every registered behaviour, a missing one counting as ticked. */
+	/** Whether two switch sets agree on every registered behaviour, using registered defaults for absent entries. */
 	ACBRIDGE_API bool SettingsEqual(const FMattekarModernSettings& Left, const FMattekarModernSettings& Right);
 
 	ACBRIDGE_API FString ConfigKey(const FMattekarModernBehaviour& Behaviour);
 
 	/**
-	 * Read each behaviour's box from the settings section. A missing key reads ticked. The three-way values the
-	 * switches once stored migrate once (Auto and Modern tick, Faithful clears) and an unknown value reads ticked;
+	 * Read each behaviour's box from the settings section. A missing or unknown value uses the registered default.
+	 * The three-way values the switches once stored migrate once (Auto and Modern tick, Faithful clears);
 	 * either sets bOutRepaired so the owner publishes the new value. Keys of unregistered behaviours are ignored.
 	 */
 	ACBRIDGE_API FMattekarModernSettings ReadFromConfig(const FConfigFile& Config, const TCHAR* Section,
 		TConstArrayView<FMattekarModernBehaviour> Behaviours, bool& bOutRepaired);
-	/** Write each behaviour's box (ticked when absent) into the settings section; other keys are untouched. */
+	/** Write each behaviour's box (registered default when absent) into the settings section; other keys are untouched. */
 	ACBRIDGE_API void WriteToConfig(FConfigFile& Config, const TCHAR* Section, TConstArrayView<FMattekarModernBehaviour> Behaviours,
 		const FMattekarModernSettings& Settings);
 

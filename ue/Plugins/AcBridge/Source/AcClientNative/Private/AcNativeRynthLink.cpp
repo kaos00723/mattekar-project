@@ -505,7 +505,7 @@ void FAcNativeRynthLink::SendPose(const AcCore::FObjectPosition& Position, bool 
 
 void FAcNativeRynthLink::SendServerTime(double Seconds)
 {
-	if (IsConnected())
+	if (IsReady())
 	{
 		std::vector<uint8_t> Frame;
 		RynthFrames::AppendServerTime(Frame, Seconds);
@@ -577,6 +577,16 @@ void FAcNativeRynthLink::SendCamera(const FAcNativeRynthCamera& Camera)
 	}
 }
 
+void FAcNativeRynthLink::SendCoordinateClick(double NorthSouth, double EastWest)
+{
+	if (IsReady() && FMath::IsFinite(NorthSouth) && FMath::IsFinite(EastWest))
+	{
+		std::vector<uint8_t> Frame;
+		RynthFrames::AppendCoordinateClick(Frame, NorthSouth, EastWest);
+		Enqueue(Frame);
+	}
+}
+
 void FAcNativeRynthLink::SetInWorld(bool bNowInWorld)
 {
 	bInWorld = bNowInWorld;
@@ -607,6 +617,10 @@ std::string FAcNativeRynthLink::MakeHello(const FString& Token) const
 			Writer->WriteValue(Plugin);
 		}
 		Writer->WriteArrayEnd();
+	}
+	if (!Hello.Units.IsEmpty())
+	{
+		Writer->WriteValue(TEXT("units"), Hello.Units);
 	}
 	Writer->WriteObjectEnd();
 	Writer->Close();

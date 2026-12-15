@@ -1,0 +1,10 @@
+{
+  "spdx_license": "MIT",
+  "files": {
+    "ReedShade.mesh.json": "817a72aebca5f87d88cbadce0ad1b56f385dc42ae7db69b75bffb46fd5ad9dc5",
+    "ReedShadeRolled.mesh.json": "39794b6de36e6906926c0e690254d2a69f6f2bfc2a1d95f7ff270110107278e3",
+    "ReedShadeShort.mesh.json": "aef9af9f5aebdc73f7d452341bc8341f8b092afe337a39878345148ec274cbac",
+    "reed_weave.hlsl": "b308e997d42654610ce22d62dba3ff20b72796a4ed3c6a82b76078997916411d",
+    "reed_wind.hlsl": "f8b3fb15079f339c624e364f6335eefa1367194472d4abe7b8f8c0139aeb5208"
+  }
+}

@@ -5,7 +5,7 @@ trees and buildings in front of a tinted face must hide it. The master is unlit 
 ordinary translucency pass, which the scene's depth occludes (M_RynthShape's after-motion-blur pass
 draws over it). The emissive is the vertex colour divided by View.PreExposure, so the tint reads the
 same at any exposure; the tone curve and fog apply as to the rest of the scene. Opacity is the vertex
-alpha.
+alpha multiplied by the same distance fade as Original View.
 
 Run inside the editor: py ue/Tools/build_terrain_highlight_material.py (or through the editor's Python).
 """
@@ -50,7 +50,26 @@ def build():
                 raise RuntimeError(f"could not connect to {target_input}")
         if not editing.connect_material_property(emissive, "", prop.MP_EMISSIVE_COLOR):
             raise RuntimeError("could not connect the emissive colour")
-        if not editing.connect_material_property(color, "A", prop.MP_OPACITY):
+
+        position = editing.create_material_expression(material, unreal.MaterialExpressionWorldPosition, -600, 450)
+        highlight_range = editing.create_material_expression(material, unreal.MaterialExpressionVectorParameter, -600, 650)
+        highlight_range.set_editor_property("parameter_name", "HighlightRange")
+        highlight_range.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+        opacity = editing.create_material_expression(material, unreal.MaterialExpressionCustom, -300, 450)
+        opacity.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        opacity.set_editor_property("include_file_paths", ["/Plugin/AcOriginalView/Private/AcTerrainHighlightFade.ush"])
+        opacity.set_editor_property("code", "return Alpha * AcTerrainHighlightFade((Position.xy - Range.xy) * Range.z);")
+        inputs = []
+        for name in ("Alpha", "Position", "Range"):
+            pin = unreal.CustomInput()
+            pin.set_editor_property("input_name", name)
+            inputs.append(pin)
+        opacity.set_editor_property("inputs", inputs)
+        for source, output, name in ((color, "A", "Alpha"), (position, "", "Position"),
+                                     (highlight_range, "", "Range")):
+            if not editing.connect_material_expressions(source, output, opacity, name):
+                raise RuntimeError(f"could not connect the {name} opacity input")
+        if not editing.connect_material_property(opacity, "", prop.MP_OPACITY):
             raise RuntimeError("could not connect the opacity")
         quiet(material, "blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
         quiet(material, "shading_model", unreal.MaterialShadingModel.MSM_UNLIT)

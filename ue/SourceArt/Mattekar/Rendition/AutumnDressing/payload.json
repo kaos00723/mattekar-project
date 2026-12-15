@@ -1,0 +1,17 @@
+{
+  "source": "source/assets/winter-hosts/autumn.py",
+  "spdx_license": "MIT",
+  "revision": 3,
+  "files": {
+    "HarvestBraid.mesh.json": "79eee67eb8a8d34db70143ebd4627ff4b665584961c4f3518c238d0a5e4db3bf",
+    "MarketBraid.mesh.json": "7781ee3525ccac4ead5e6ab990459335c7415cd24d4d4c04f138888ca5c445ee",
+    "CourtStores.mesh.json": "4b02ae7d4beb4ef6d466ee7f0c22eed5325a867f0d673ab6f8ce12b692c2888a",
+    "WheatBundle.mesh.json": "fa858497d670c299e4783b245f500b23dde51cf16dfecfb29649fdd29f440d04",
+    "RiceRail.mesh.json": "b61bf96ca86cafe8babd37da73ef3d1b40f49ee48d678c4d9d95ed5bd910d449",
+    "RicePair.mesh.json": "26e61b6e7c75abc617f11b478fa7d45d78d178418277db5db98de79f73181c19",
+    "RiceEave.mesh.json": "e8b57b1b3af7bc09e4f7a03152e305c15a2d0fb119e692fb8f9da44aea7d5fa8",
+    "AwningDates.mesh.json": "479a302a64b9aef5bc65749c5fbb3fe43f417f3f3bde7ea25d387c16e26c260e",
+    "AmberDates.mesh.json": "8796bc1e961c9c09aa5a67994e63d73445732ca2726fe0a4c9c2f58db547aa1d",
+    "MadderDates.mesh.json": "7595dbd8ec9be94218fa357356ddf57d37460fcd113af9068266ad478f3512d3"
+  }
+}

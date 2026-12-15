@@ -40,9 +40,9 @@ bool FAcLightingAmbientRelogTest::RunTest(const FString&)
 	const FAcSeasonLightingOverlay DefaultSeason;
 	const AcLighting Missing{};
 	Lighting->UpdateAcLighting(true);
-	Lighting->UpdateAcSun(Missing, true, Clear, DefaultSeason, 0.0f);
+	Lighting->UpdateAcSun(Missing, true, Clear, DefaultSeason, 0.0f, 0.0f);
 	Lighting->OnBridgeLost();
-	Lighting->UpdateAcSun(Missing, true, Clear, DefaultSeason, 0.0f);
+	Lighting->UpdateAcSun(Missing, true, Clear, DefaultSeason, 0.0f, 0.0f);
 	TestTrue(TEXT("teardown with no client lighting keeps the existing SkyLight color"),
 		Sky->GetLightColor().Equals(FallbackColor));
 	TestEqual(TEXT("re-entry with no client lighting keeps the existing SkyLight intensity"), Sky->Intensity, 0.25f);

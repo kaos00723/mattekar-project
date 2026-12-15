@@ -1,4 +1,5 @@
 #include "/Engine/Public/Platform.ush"
+#include "AcTerrainHighlightFade.ush"
 
 struct FOriginalVertex
 {
@@ -35,6 +36,7 @@ uint QuantizeAlpha;
 uint CoverageOutput;
 uint DistanceFieldText;
 uint DistanceFieldTextFromRed;
+uint TerrainHighlight;
 StructuredBuffer<uint2> PortalWindows;
 StructuredBuffer<float4> PortalEdges;
 float2 InverseViewportSize;
@@ -112,6 +114,10 @@ bool IsInsidePortalWindows(float2 Pixel)
 float4 MainPS(FOriginalVaryings Input) : SV_Target0
 {
 	clip(IsInsidePortalWindows(Input.Position.xy) ? 1 : -1);
+	if (TerrainHighlight != 0)
+	{
+		return float4(MaterialColor, MaterialOpacity * AcTerrainHighlightFade(Input.TextureCoordinate));
+	}
 	float4 Surface = SurfaceTexture.SampleBias(SurfaceSampler, Input.TextureCoordinate * TextureScale, TextureMipBias);
 	if (DistanceFieldText != 0)
 	{

@@ -349,14 +349,16 @@ AcDecal::EBusyState AcNativeDecalBusyState(AcCore::EInventoryActionType Type, bo
 	return State;
 }
 
-void FAcNativeDecalChannel::PublishPlayerPose(uint32 ObjectId, const AcCore::FObjectPosition& Position)
+void FAcNativeDecalChannel::PublishPlayerPose(uint32 ObjectId, const AcCore::FObjectPosition& Position,
+	bool bGrounded, float RunRate)
 {
 #if PLATFORM_WINDOWS
 	if (Ring)
 	{
 		AcDecal::WritePlayerPose(Ring->PlayerPose, {ObjectId, Position.CellId,
 			{Position.Origin.X, Position.Origin.Y, Position.Origin.Z},
-			{Position.Rotation.W, Position.Rotation.X, Position.Rotation.Y, Position.Rotation.Z}});
+			{Position.Rotation.W, Position.Rotation.X, Position.Rotation.Y, Position.Rotation.Z},
+			bGrounded ? 1u : 0u, RunRate});
 	}
 #endif
 }
@@ -365,7 +367,7 @@ void FAcNativeDecalChannel::ResetCharacter()
 {
 	PublishSelection(0);
 	PublishBusyState(AcDecal::EBusyState::Idle, 0);
-	PublishPlayerPose(0, {});
+	PublishPlayerPose(0, {}, false, 1.0f);
 	Confirmations.Reset();
 	ReleaseAutorun();
 	ReleasePluginMotion();

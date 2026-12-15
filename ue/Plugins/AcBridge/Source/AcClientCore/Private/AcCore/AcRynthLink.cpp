@@ -585,6 +585,23 @@ namespace AcCore::RynthLink
 		AppendFrame(Out, Camera, Body.data(), Body.size());
 	}
 
+	static void AppendF64(std::vector<uint8_t>& Out, double Value)
+	{
+		const double Normalized = Value == 0.0 ? 0.0 : Value;
+		uint8_t Bytes[sizeof(double)] = {};
+		std::memcpy(Bytes, &Normalized, sizeof(Bytes));
+		AppendRaw(Out, Bytes, sizeof(Bytes));
+	}
+
+	void AppendCoordinateClick(std::vector<uint8_t>& Out, double NorthSouth, double EastWest)
+	{
+		std::vector<uint8_t> Body;
+		Body.reserve(sizeof(double) * 2);
+		AppendF64(Body, NorthSouth);
+		AppendF64(Body, EastWest);
+		AppendFrame(Out, CoordinateClick, Body.data(), Body.size());
+	}
+
 	bool MatchesCommandPrefix(std::string_view Line, const std::vector<std::string>& Prefixes)
 	{
 		for (const std::string& Prefix : Prefixes)

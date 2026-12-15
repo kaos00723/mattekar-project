@@ -5,6 +5,7 @@
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Styling/SlateBrush.h"
+#include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 
 #include <vector>
@@ -12,12 +13,14 @@
 #include "AcRynthPanelsDomain.generated.h"
 
 class FAcRynthPanelsInput;
+class FWidgetPath;
 class SAcRynthTextSink;
 class SWidget;
 class UAcLobbyDomain;
 class UGameViewportClient;
 class UTexture2D;
 struct FCharacterEvent;
+struct FKey;
 struct FKeyEvent;
 struct FPointerEvent;
 
@@ -44,6 +47,12 @@ public:
 	/** The brush for one of Rynth's textures; null for an id Rynth has not set. */
 	const FSlateBrush* FindBrush(uint64 TextureId) const { return Brushes.Find(TextureId); }
 	bool IsShowing() const { return bShowing; }
+	bool IsRaisedOverMattekar() const { return bRaisedOverMattekar; }
+	/** Give a higher-priority Mattekar shell modal (e.g. System Menu / Settings) exclusive input ownership. */
+	void SetShellModalActive(bool bActive);
+	bool IsShellModalActive() const { return bShellModalActive; }
+	/** Whether a Rynth panel takes this button's press under the current viewport window order. */
+	bool TakesPointerPressAt(const FVector2D& ScreenPosition, const FKey& Button, int32 UserIndex = 0) const;
 	/** A pixel of Rynth's area to a screen position; false while the panels are not showing. */
 	bool AreaToScreen(FVector2D& InOutPosition) const;
 
@@ -59,12 +68,22 @@ public:
 	static void TogglePanels();
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FAcRynthPanelsWindowOrderTest;
+#endif
 	void TakeUpdates(class FAcNativeSession& Session);
 	void ApplyTexture(const AcCore::RynthLink::FUiTexture& Texture);
 	void ClearTextures();
 	void EnsureOverlay(UGameViewportClient& Viewport);
+	void PlaceOverlayWidget();
 	void RemoveOverlay();
 	void Hide();
+	void NotePointerPress(bool bRynthTarget);
+	bool IsHitAboveOverlay(const FWidgetPath& Path) const;
+	bool IsHigherViewportLayerAt(const FVector2D& ScreenPosition, int32 UserIndex) const;
+	bool IsCoveredAt(const FVector2D& ScreenPosition, int32 UserIndex) const;
+	/** Tell Rynth the pointer left its area while covered by a Mattekar window; a no-op mid-drag. */
+	void EndPointerHover();
 	/** The pixel in Rynth's area under a screen point; false outside it. */
 	bool ToAreaPixel(const FVector2D& ScreenPosition, FVector2f& OutPixel) const;
 	uint8 GetCaptureFlags() const;
@@ -88,7 +107,10 @@ private:
 	uint32 SessionEpoch = 0;
 	uint32 Revision = 0;
 	uint32 Generation = 0;
+	int32 OverlayZOrder = 0;
 	bool bShowing = false;
+	bool bRaisedOverMattekar = false;
+	bool bShellModalActive = false;
 	bool bApplicationActive = true;
 	/** Rynth wanted text at the last tick; the sink took the keyboard from FocusBeforeText then. */
 	bool bTextWanted = false;
@@ -101,4 +123,9 @@ private:
 	TSet<uint32> OwnedKeys;
 	/** A typed character's high surrogate, waiting for its low one. */
 	TCHAR PendingHighSurrogate = 0;
+#if WITH_DEV_AUTOMATION_TESTS
+	TFunction<FWidgetPath(const FVector2D&, int32)> TestLocatePath;
+	TOptional<FVector2D> TestAreaOrigin;
+	TOptional<FVector2D> TestAreaSize;
+#endif
 };

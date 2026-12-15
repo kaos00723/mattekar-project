@@ -25,10 +25,37 @@ bool AcAutumnIsGold(float Turn)
 	return Turn >= 0.62f && Turn < 0.80f;
 }
 
+#ifdef __cplusplus
+#include "AcSeasonCover.ush"
+#else
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+#endif
+
+// Mixed stands turn by root. Orchard and wetland crowns keep a narrower
+// range driven by the material's per-instance variation.
+#ifdef __cplusplus
+inline
+#endif
+float AcAutumnTurnRange(float Copper)
+{
+	return AcSeasonSmoothStep(0.10f, 0.45f, Copper);
+}
+
+#ifdef __cplusplus
+inline
+#endif
+float AcAutumnCrownStage(float Site, float Turn, float Variation, float Timing, float Range)
+{
+	float Base = 0.29f + 0.78f * (Site - AcSeasonSouthLoad) + Timing;
+	float Late = 1.0f - AcSeasonSmoothStep(0.12f, 0.30f, Turn);
+	float RootShift = 0.20f * (Turn - 0.5f) - 0.41f * Late;
+	float InstanceShift = 0.24f * (Variation - 0.5f);
+	return Base + (InstanceShift + Range * (RootShift - InstanceShift));
+}
+
 #ifndef __cplusplus
 #include "/Plugin/AcBridge/Private/AcAutumnLight.ush"
 #include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
-#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
 
 // Smooth isotropic 3D simplex value noise in [-1, 1] using four hash lookups.
 float AcAutumnPatch3(float3 P)
@@ -65,18 +92,13 @@ float3 AcAutumnCrown(float Autumn, float Eligible, float3 RootCm, float Variatio
 		return 0.0;
 	}
 	float Site = AcSeasonSiteScale(-RootCm.y * 0.01, RootCm.z * 0.01);
-	float Stage = 0.29 + 0.78 * (Site - AcSeasonSouthLoad) + Timing;
-	// Amber orchard and wetland families keep their narrower range. A mixed
-	// stand needs a spread even when every tree is the same round broadleaf.
-	float Range = smoothstep(0.10, 0.45, Copper);
+	float Range = AcAutumnTurnRange(Copper);
 	float Hue = saturate(Copper + 0.65 * (Variation - 0.5));
 	// Hash the restored root, never the draw order or a moving leaf. Integer
 	// metres keep the pattern fixed across streaming and origin changes.
 	uint2 RootM = uint2(floor(abs(RootCm.xy) * 0.01 + 0.5));
 	float Turn = AcAutumnRootTurn(RootM.x, RootM.y);
-	float Late = 1.0 - smoothstep(0.12, 0.30, Turn);
-	float Shift = 0.20 * (Turn - 0.5) - 0.41 * Late;
-	Stage += lerp(0.24 * (Variation - 0.5), Shift, Range);
+	float Stage = AcAutumnCrownStage(Site, Turn, Variation, Timing, Range);
 	float Rank = Turn + 0.24 * (Copper - 0.65) + 0.31 * (Site - 1.0);
 	// On mixed broadleaves let about one in six turn bright yellow. Signed
 	// pigment runs from gold through honey to copper. Keep orchard hues.

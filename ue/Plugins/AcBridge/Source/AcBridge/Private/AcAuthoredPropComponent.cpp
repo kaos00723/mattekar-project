@@ -23,6 +23,7 @@
 #include "AcTownDecorationAssets.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcRestingPropSettleComponent.h"
 #include "AcWorldTeardownHelpers.h"
 #include "AcWorldStreamer.h"
 #include "Camera/PlayerCameraManager.h"
@@ -331,6 +332,35 @@ bool UAcAuthoredPropComponent::ClaimsRestingSource(const UMeshComponent& Source)
 	return false;
 }
 
+bool UAcAuthoredPropComponent::HasSettledSupport(const AActor& Owner)
+{
+	TInlineComponentArray<const UAcAuthoredPropComponent*> Replacements;
+	Owner.GetComponents(Replacements);
+	for (const UAcAuthoredPropComponent* Replacement : Replacements)
+	{
+		if (Replacement->bApplied && Replacement->bSupportSettled)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UAcAuthoredPropComponent::RefreshSettledSupport(AActor& Owner)
+{
+	TInlineComponentArray<UAcAuthoredPropComponent*> Replacements;
+	Owner.GetComponents(Replacements);
+	for (UAcAuthoredPropComponent* Replacement : Replacements)
+	{
+		if (IsValid(Replacement) && Replacement->bApplied && IsValid(Replacement->Source) && !Replacement->Parts.IsEmpty())
+		{
+			Replacement->SupportRetrySeconds = FMath::Max(Replacement->SupportRetrySeconds, 2.f);
+			Replacement->SupportCountdown = 0.f;
+			Replacement->SettleOnTable();
+		}
+	}
+}
+
 bool UAcAuthoredPropComponent::LiftResting(const UMeshComponent& Source, double Cm)
 {
 	const AActor* Owner = Source.GetOwner();
@@ -388,10 +418,16 @@ static void SetPartFollowersHidden(const USceneComponent& Source, bool bHidden)
 
 void UAcAuthoredPropComponent::Restore()
 {
+	const bool bWasApplied = bApplied;
+	const bool bSupportSurface = AcAuthoredProp::IsSupportSurface(AcAuthoredProp::Role(Identity));
 	UpdateFlowerFrost(false);
 	if (AcidMotion) { AcidMotion->Update(false, false, 0.f); }
 	if (GeyserMotion) { GeyserMotion->Update(false, false, 0.f); }
-	if (IsValid(Source)) { Source->ComponentTags.Remove(AcUtil::CameraProxyTag); }
+	if (IsValid(Source))
+	{
+		Source->ComponentTags.Remove(AcUtil::CameraProxyTag);
+		AcUtil::RestoreSourceCamera(*Source, bSourceBlockedCamera);
+	}
 	if (bApplied && IsValid(Source))
 	{
 		Source->SetVisibility(bSourceVisible);
@@ -400,7 +436,20 @@ void UAcAuthoredPropComponent::Restore()
 	}
 	for (UStaticMeshComponent* Part : Parts)
 	{
-		if (IsValid(Part)) { Part->SetVisibility(false); Part->SetCollisionEnabled(ECollisionEnabled::NoCollision); }
+		if (IsValid(Part))
+		{
+			const bool bWasQueryable = Part->IsVisible() && CollisionEnabledHasQuery(Part->GetCollisionEnabled());
+			Part->SetVisibility(false);
+			Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			if (bSupportSurface && bWasQueryable)
+			{
+				UAcRestingPropSettleComponent::NotifySurfaceChanged(*Part);
+			}
+		}
+	}
+	if (bWasApplied && bSupportSurface && IsValid(Source))
+	{
+		UAcRestingPropSettleComponent::NotifySurfaceChanged(*Source);
 	}
 	// The retail lantern lights from its own light point again.
 	for (const TPair<TWeakObjectPtr<UPointLightComponent>, FVector>& Native : NativeLightLocations)
@@ -416,6 +465,7 @@ void UAcAuthoredPropComponent::Restore()
 	UpdateHangingLantern(false);
 	UpdateFlamePillar(false);
 	UpdateChandelierSway(false, false);
+	bSupportSettled = false;
 	bApplied = false;
 }
 
@@ -454,10 +504,17 @@ void UAcAuthoredPropComponent::ClearParts()
 	}
 	bChandelierSwaying = false;
 	for (UPointLightComponent* Light : Lights) { if (IsValid(Light)) { Light->DestroyComponent(); } }
+	const bool bSupportSurface = AcAuthoredProp::IsSupportSurface(AcAuthoredProp::Role(Identity));
 	for (UStaticMeshComponent* Part : Parts)
 	{
 		if (IsValid(Part))
 		{
+			if (bSupportSurface && Part->IsVisible() && CollisionEnabledHasQuery(Part->GetCollisionEnabled()))
+			{
+				Part->SetVisibility(false);
+				Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				UAcRestingPropSettleComponent::NotifySurfaceChanged(*Part);
+			}
 			UAcFireComponent::Retire(*Part);
 			Part->DestroyComponent();
 		}
@@ -777,6 +834,10 @@ bool UAcAuthoredPropComponent::LoadParts()
 		if (SignMaterial) { Part->SetMaterial(0, SignMaterial); }
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetCollisionResponseToAllChannels(ECR_Ignore);
+		if (AcAuthoredProp::IsSupportSurface(Role))
+		{
+			AcUtil::PrepareCameraBody(*Part);
+		}
 		if (!Instances)
 		{
 			Part->SetRelativeTransform(PartRelativeMount);
@@ -1151,6 +1212,9 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 		MarkerMotion = UAcSettlementMarkerMotionComponent::Attach(*Source, *Parts[1],
 			AcUtil::Lod0GeometryBox(*Parts[1]->GetStaticMesh()).Min.Z);
 	}
+	const AcAuthoredProp::ERole CurrentRole = AcAuthoredProp::Role(Identity);
+	const bool bSupportSurface = AcAuthoredProp::IsSupportSurface(CurrentRole);
+	const bool bWasApplied = bApplied;
 	if (!bApplied)
 	{
 		bSourceVisible = Source->IsVisible();
@@ -1162,32 +1226,55 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 	// leaving the retained smoke primitives and attached replacement independent.
 	// Composition can rebuild followers on any frame, so hide them every tick.
 	if (Skeletal) { Source->SetHiddenInGame(true, false); SetPartFollowersHidden(*Source, true); }
-	// Camera and audio occlusion still query the hidden original geometry.
-	if (bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden())
-	{ Source->ComponentTags.AddUnique(AcUtil::CameraProxyTag); }
+	if (bSupportSurface)
+	{
+		// Supporting furniture answers ECC_Camera through its drawn replacement parts so resting props
+		// settle onto the Remastered tabletop or shelf (#8444).
+		Source->ComponentTags.Remove(AcUtil::CameraProxyTag);
+		AcUtil::ReleaseSourceCamera(*Source, bSourceBlockedCamera);
+	}
+	else if (bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden())
+	{
+		// Camera and audio occlusion still query the hidden original geometry.
+		Source->ComponentTags.AddUnique(AcUtil::CameraProxyTag);
+	}
 	else { Source->ComponentTags.Remove(AcUtil::CameraProxyTag); }
 	const TArray<float>& PrimitiveData = Source->GetCustomPrimitiveData().Data;
 	const bool bDataChanged = PrimitiveData != LastPrimitiveData;
-	const bool bFortFixture = AcAuthoredProp::IsFortFixture(AcAuthoredProp::Role(Identity));
-	const bool bStoneBrazier = AcAuthoredProp::Role(Identity) == AcAuthoredProp::ERole::StoneBrazier;
-	const bool bAcidBasin = AcAuthoredProp::Role(Identity) == AcAuthoredProp::ERole::OlthoiAcidBasin;
+	const bool bFortFixture = AcAuthoredProp::IsFortFixture(CurrentRole);
+	const bool bStoneBrazier = CurrentRole == AcAuthoredProp::ERole::StoneBrazier;
+	const bool bAcidBasin = CurrentRole == AcAuthoredProp::ERole::OlthoiAcidBasin;
 	for (int32 PartIndex = 0; PartIndex < Parts.Num(); ++PartIndex)
 	{
 		UStaticMeshComponent* Part = Parts[PartIndex];
+		const bool bWasQueryable = Part->IsVisible() && CollisionEnabledHasQuery(Part->GetCollisionEnabled());
 		// The light/Effects gate below owns fort flame visibility. Do not briefly
 		// enable an unlit flame and rebuild its render state twice every tick.
 		if ((!bFortFixture || !Parts.IsValidIndex(3) || Part != Parts[3]) &&
-			(AcAuthoredProp::Role(Identity) != AcAuthoredProp::ERole::StandingLantern || Parts.Num() != 3 || Part != Parts[2]) &&
+			(CurrentRole != AcAuthoredProp::ERole::StandingLantern || Parts.Num() != 3 || Part != Parts[2]) &&
 			(!bStoneBrazier || PartIndex < 2) && (!bAcidBasin || PartIndex < 3 || PartIndex >= 5))
 		{
 			const bool bShowPart = bEffects || !Part->ComponentHasTag(EggMucusTag);
 			Part->SetVisibility(bSourceVisible && !bSourceHidden && !bHideShoLanternHousing && bShowPart);
 		}
-		if (bFortFixture)
+		if (bFortFixture || bSupportSurface)
 		{
-			Part->SetCollisionEnabled(bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden() &&
-				Part->GetCollisionResponseToChannel(ECC_Camera) == ECR_Block
-				? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+			const bool bEnableQuery = Part->IsVisible() && !GetOwner()->IsHidden() &&
+				Part->GetCollisionResponseToChannel(ECC_Camera) == ECR_Block;
+			const ECollisionEnabled::Type Wanted = bEnableQuery
+				? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision;
+			if (Part->GetCollisionEnabled() != Wanted)
+			{
+				Part->SetCollisionEnabled(Wanted);
+			}
+		}
+		if (bSupportSurface)
+		{
+			const bool bIsQueryable = Part->IsVisible() && CollisionEnabledHasQuery(Part->GetCollisionEnabled());
+			if (bWasQueryable != bIsQueryable)
+			{
+				UAcRestingPropSettleComponent::NotifySurfaceChanged(*Part);
+			}
 		}
 		if (bDataChanged)
 		{
@@ -1203,6 +1290,10 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 	}
 	LastPrimitiveData = PrimitiveData;
 	bApplied = true;
+	if (!bWasApplied && bSupportSurface)
+	{
+		UAcRestingPropSettleComponent::NotifySurfaceChanged(*Source);
+	}
 	if (!LastSupportTransform.Equals(Source->GetComponentTransform()))
 	{
 		LastSupportTransform = Source->GetComponentTransform();

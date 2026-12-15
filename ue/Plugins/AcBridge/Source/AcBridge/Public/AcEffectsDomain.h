@@ -600,13 +600,24 @@ private:
 		float Dt, bool bReducedMotion);
 	void StopEnvironmentalContactParticles(bool bDestroyPool);
 	bool EnsureEnvironmentalContactParticlePool();
-	/** WindExposure drifts the whole burst (P3D); ParticleWindCmPerSecond2 instead accelerates
-	 *  only its airborne particles, for bursts pinned to the ground. GroundNormal (absolute UE
-	 *  axes) lays ground-aligned sprites such as ripples on sloped ground. */
+	/** WindExposure drifts the whole burst (P3D); ParticleWindDriftCm instead shifts only its
+	 *  airborne particles in world space over their lifetime, for bursts pinned to the ground
+	 *  (#8167). GroundNormal (absolute UE axes) lays ground-aligned sprites such as ripples on
+	 *  sloped ground. */
 	bool SpawnEnvironmentalContactParticle(const FAcFootstepEffectV1& Effect,
 		const FVector& AbsoluteWorldCm, float YawDegrees, float WindExposure,
-		const FVector& ParticleWindCmPerSecond2 = FVector::ZeroVector,
+		const FVector& ParticleWindDriftCm = FVector::ZeroVector,
 		const FVector& GroundNormal = FVector::UpVector);
+	/** Bounded world-space horizontal drift (cm over particle life) for airborne particles of
+	 *  ground-bound bursts (Wet, Water, Mud); zero for bursts that drift as a whole or sheltered
+	 *  contacts. */
+	static FVector ResolveEnvironmentalContactParticleWindOffset(
+		EAcEnvironmentalContactParticleClassV1 Class, float SkyExposure,
+		const FVector& ResolvedWindCmPerSecond);
+	/** Component-local User.ContactWind scale: unyawed horizontal drift in XY, Z = 1 to preserve
+	 *  each emitter's SpawnLiftCm through ShapeLocation's TransformOffsetScale. */
+	static FVector ResolveEnvironmentalContactLocalWindScale(
+		const FVector& WorldWindDriftCm, float YawDegrees);
 	/** Emit one footfall at a contact point; false when nothing spawned (see stats). */
 	bool EmitEnvironmentalContactAt(const FAcEnvironmentPresentationState& Environment,
 		uint64 TrackKey, uint64 ContactGeneration, const FVector& AbsoluteCm,
@@ -872,6 +883,17 @@ public:
 	}
 	static FVector ResolveEnvironmentalParticleWindVelocityForTesting(
 		const FAcEnvironmentPresentationState& Environment, bool bReducedMotion);
+	static FVector ResolveEnvironmentalContactParticleWindOffsetForTesting(
+		EAcEnvironmentalContactParticleClassV1 Class, float SkyExposure,
+		const FVector& ResolvedWindCmPerSecond)
+	{
+		return ResolveEnvironmentalContactParticleWindOffset(Class, SkyExposure, ResolvedWindCmPerSecond);
+	}
+	static FVector ResolveEnvironmentalContactLocalWindScaleForTesting(
+		const FVector& WorldWindDriftCm, float YawDegrees)
+	{
+		return ResolveEnvironmentalContactLocalWindScale(WorldWindDriftCm, YawDegrees);
+	}
 	static FVector SettleEnvironmentalContactOnGroundForTesting(const FVector& ContactAbsoluteCm,
 		const TOptional<double>& GroundAbsoluteZ, bool bTerrain, FAcEnvironmentSpatialSampleV1& InOutSpatial)
 	{

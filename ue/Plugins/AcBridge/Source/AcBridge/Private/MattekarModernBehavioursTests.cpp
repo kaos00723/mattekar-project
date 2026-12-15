@@ -22,12 +22,15 @@ namespace MattekarModernBehavioursTests
 			{TEXT("gameplay.modern.test_beta"), TEXT("TestBeta"), FText::FromString(TEXT("Beta")),
 				FText::FromString(TEXT("Beta."))},
 			{TEXT("gameplay.modern.test_gamma"), TEXT("TestGamma"), FText::FromString(TEXT("Gamma")),
-				FText::FromString(TEXT("Gamma."))}};
+				FText::FromString(TEXT("Gamma."))},
+			{TEXT("gameplay.modern.test_opt_in"), TEXT("TestOptIn"), FText::FromString(TEXT("Opt In")),
+				FText::FromString(TEXT("Opt In.")), false}};
 	}
 
 	static const FName Alpha(TEXT("gameplay.modern.test_alpha"));
 	static const FName Beta(TEXT("gameplay.modern.test_beta"));
 	static const FName Gamma(TEXT("gameplay.modern.test_gamma"));
+	static const FName OptIn(TEXT("gameplay.modern.test_opt_in"));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarModernBehavioursResolveTest,
@@ -63,7 +66,7 @@ bool FMattekarModernBehavioursConfigTest::RunTest(const FString& Parameters)
 	WithDelta.Add({Delta, TEXT("TestDelta"), FText::FromString(TEXT("Delta")), FText::FromString(TEXT("Delta."))});
 
 	// The three-way values the switches stored before they were boxes migrate once: Auto and Modern tick, Faithful
-	// clears; an unknown value ticks.
+	// clears. An unknown value uses the switch's registered default.
 	FConfigFile Loaded;
 	Loaded.ProcessInputFileContents(TEXT(R"INI(
 [/Script/AcBridge.MattekarPlayerSettings]
@@ -71,6 +74,7 @@ SettingsSchemaVersion=7
 Modern.TestAlpha=faithful
 Modern.TestBeta=Auto
 Modern.TestGamma=Sideways
+Modern.TestOptIn=Sideways
 Modern.TestDelta=Modern
 Modern.Retired=Modern
 	)INI"), TEXT("MattekarUser.ini"));
@@ -79,6 +83,7 @@ Modern.Retired=Modern
 	TestFalse(TEXT("Faithful migrates to a clear box, in any case"), Read.FindRef(Alpha));
 	TestTrue(TEXT("Auto migrates to a ticked box"), Read.FindRef(Beta));
 	TestTrue(TEXT("an unknown value reads ticked"), Read.FindRef(Gamma));
+	TestFalse(TEXT("an unknown opt-in value reads clear"), Read.FindRef(OptIn));
 	TestTrue(TEXT("Modern migrates to a ticked box"), Read.FindRef(Delta));
 	TestTrue(TEXT("an old or unknown value is reported for publication"), bRepaired);
 	TestFalse(TEXT("an unregistered key is not read"), Read.Contains(TEXT("Retired")));
@@ -88,8 +93,10 @@ Modern.Retired=Modern
 	const FMattekarModernSettings Missing = MattekarModernBehaviours::ReadFromConfig(Empty, Section, Behaviours,
 		bCleanRepaired);
 	TestTrue(TEXT("a missing key reads ticked"), Missing.Contains(Gamma) && Missing.FindRef(Gamma));
+	TestTrue(TEXT("a missing opt-in key reads clear"), Missing.Contains(OptIn) && !Missing.FindRef(OptIn));
 	TestFalse(TEXT("missing keys are not a repair"), bCleanRepaired);
 
+	Read.Add(OptIn, true);
 	MattekarModernBehaviours::WriteToConfig(Loaded, Section, WithDelta, Read);
 	FString Text;
 	Loaded.WriteToString(Text, TEXT("MattekarUser.ini"));
@@ -129,8 +136,10 @@ bool FMattekarModernBehavioursSettingsTest::RunTest(const FString& Parameters)
 	});
 
 	TestTrue(TEXT("a fresh owner reads ticked"), IsTicked(Settings->GetModernSettings(), Alpha));
+	TestFalse(TEXT("a fresh owner reads an opt-in box clear"), IsTicked(Settings->GetModernSettings(), OptIn));
 	FMattekarLocalSettingsValues Values = FMattekarLocalSettingsValues::FromSettings(*Settings);
 	Values.ModernSettings.Add(Alpha, false);
+	Values.ModernSettings.Add(OptIn, true);
 	TestFalse(TEXT("a changed switch makes the draft differ"),
 		Values.Equals(FMattekarLocalSettingsValues::FromSettings(*Settings)));
 	Values.ApplyTo(*Settings);
@@ -142,6 +151,7 @@ bool FMattekarModernBehavioursSettingsTest::RunTest(const FString& Parameters)
 
 	Settings->ResetPlayerFacingDefaults();
 	TestTrue(TEXT("Reset to Defaults ticks a switch again"), IsTicked(Settings->GetModernSettings(), Alpha));
+	TestFalse(TEXT("Reset to Defaults clears an opt-in switch"), IsTicked(Settings->GetModernSettings(), OptIn));
 	FMattekarModernSettings Sparse;
 	FMattekarModernSettings Full = {{Alpha, true}, {Beta, true}, {TEXT("gameplay.modern.unregistered"), false}};
 	TestTrue(TEXT("a missing switch equals ticked, and unregistered ones do not count"),

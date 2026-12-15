@@ -6,8 +6,14 @@
 #include "AcTerrainHighlightDomain.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/TextureRenderTarget2D.h"
 #include "Math/Box.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "RenderingThread.h"
+#include "RHIGlobals.h"
+#include "TextureResource.h"
+#include "UObject/StrongObjectPtrTemplates.h"
 #include "ac_bridge_protocol.h"
 #endif
 
@@ -53,8 +59,8 @@ void AcOriginalView::AppendWorldShapeMarkers(const UAcMarkerMirror& Markers, con
  */
 static constexpr double TerrainHighlightDepthPull = 0.003;
 
-static void AppendTerrainHighlight(TConstArrayView<FVector> Corners, const FColor& Color, const FVector& Camera,
-	AcOriginalView::FFrame& Frame)
+static void AppendTerrainHighlight(TConstArrayView<FVector> Corners, const FColor& Color,
+	const UAcTerrainHighlightDomain::FRange& Range, const FVector& Camera, AcOriginalView::FFrame& Frame)
 {
 	const int32 Triangles = Corners.Num() / 3;
 	if (Triangles == 0 || Color.A == 0)
@@ -72,13 +78,17 @@ static void AppendTerrainHighlight(TConstArrayView<FVector> Corners, const FColo
 	Draw.Fog = AcOriginalView::EFogSource::Disabled;
 	Draw.Blend = AcOriginalView::EBlend::Alpha;
 	Draw.bWriteDepth = false;
+	Draw.bTerrainHighlight = true;
 	Frame.Vertices.Reserve(Frame.Vertices.Num() + Triangles * 6);
 	for (int32 First = 0; First < Triangles * 3; First += 3)
 	{
 		for (const int32 Corner : {0, 1, 2, 0, 2, 1})
 		{
-			Frame.Vertices.AddDefaulted_GetRef().CameraRelativePosition =
-				FVector3f((Corners[First + Corner] - Camera) * (1.0 - TerrainHighlightDepthPull));
+			const FVector& Position = Corners[First + Corner];
+			AcOriginalView::FVertex& Vertex = Frame.Vertices.AddDefaulted_GetRef();
+			Vertex.CameraRelativePosition = FVector3f((Position - Camera) * (1.0 - TerrainHighlightDepthPull));
+			// The fade uses the surface's horizontal distance from the player before the depth bias.
+			Vertex.TextureCoordinate = FVector2f((FVector2D(Position.X, Position.Y) - Range.Center) * Range.InverseRadius);
 		}
 	}
 }
@@ -86,9 +96,10 @@ static void AppendTerrainHighlight(TConstArrayView<FVector> Corners, const FColo
 void AcOriginalView::AppendTerrainHighlights(const UAcTerrainHighlightDomain& Highlights, int32 MaxBlockDistance,
 	const FVector& Camera, FFrame& Frame)
 {
-	Highlights.VisitTriangles(MaxBlockDistance, [&](TConstArrayView<FVector> Corners, const FColor& Color)
+	Highlights.VisitTriangles(MaxBlockDistance, [&](TConstArrayView<FVector> Corners, const FColor& Color,
+		const UAcTerrainHighlightDomain::FRange& Range)
 	{
-		AppendTerrainHighlight(Corners, Color, Camera, Frame);
+		AppendTerrainHighlight(Corners, Color, Range, Camera, Frame);
 	});
 }
 
@@ -102,8 +113,9 @@ bool FAcOriginalViewTerrainHighlightTest::RunTest(const FString& Parameters)
 	const FVector Camera(100.0, 200.0, 300.0);
 	const TArray<FVector> Corners = {FVector(100.0, 200.0, 310.0), FVector(2500.0, 200.0, 310.0),
 		FVector(100.0, -2200.0, 310.0)};
-	AppendTerrainHighlight(Corners, FColor(255, 0, 255, 120), Camera, Frame);
-	AppendTerrainHighlight(Corners, FColor(255, 24, 24, 0), Camera, Frame);
+	const UAcTerrainHighlightDomain::FRange Range{FVector2D(1600.0, 200.0), 1.0f / 3000.0f};
+	AppendTerrainHighlight(Corners, FColor(255, 0, 255, 120), Range, Camera, Frame);
+	AppendTerrainHighlight(Corners, FColor(255, 24, 24, 0), Range, Camera, Frame);
 	if (!TestEqual(TEXT("one draw per visible kind"), Frame.Draws.Num(), 1))
 	{
 		return false;
@@ -118,6 +130,66 @@ bool FAcOriginalViewTerrainHighlightTest::RunTest(const FString& Parameters)
 		Frame.Vertices[0].CameraRelativePosition.Equals(FVector3f(0.0f, 0.0f, 10.0f) * Pull)
 		&& Frame.Vertices[4].CameraRelativePosition.Equals(FVector3f(0.0f, -2400.0f, 10.0f) * Pull)
 		&& Frame.Vertices[5].CameraRelativePosition.Equals(FVector3f(2400.0f, 0.0f, 10.0f) * Pull));
+	TestTrue(TEXT("the fade interpolates horizontal offsets from the player in radius units"), Draw.bTerrainHighlight
+		&& Frame.Vertices[0].TextureCoordinate.Equals(FVector2f(-0.5f, 0.0f))
+		&& Frame.Vertices[4].TextureCoordinate.Equals(FVector2f(-0.5f, -0.8f))
+		&& Frame.Vertices[5].TextureCoordinate.Equals(FVector2f(0.3f, 0.0f)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOriginalViewTerrainHighlightFadeTest,
+	"Mattekar.OriginalView.TerrainHighlightFade",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcOriginalViewTerrainHighlightFadeTest::RunTest(const FString&)
+{
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("Terrain highlight fade requires a rendering RHI."));
+		return true;
+	}
+
+	AcOriginalView::FFrame Frame;
+	const FIntPoint Size(64, 16);
+	Frame.Size = Size;
+	// Look down on a flat strip starting at the player and extending past the 120 m radius.
+	Frame.ViewProjection = FMatrix44f(FPlane4f(1.0f / 8000.0f, 0, 0, 0), FPlane4f(0, 1.0f / 1000.0f, 0, 0),
+		FPlane4f(0, 0, 0, 0), FPlane4f(-1, 0, 0.5f, 1));
+	const TArray<FVector> Corners = {
+		FVector(0, -1000, 0), FVector(16000, -1000, 0), FVector(16000, 1000, 0),
+		FVector(0, -1000, 0), FVector(16000, 1000, 0), FVector(0, 1000, 0)
+	};
+	const UAcTerrainHighlightDomain::FRange Range{FVector2D::ZeroVector, 1.0f / 12000.0f};
+	AppendTerrainHighlight(Corners, FColor(255, 24, 24, 150), Range, FVector::ZeroVector, Frame);
+
+	TStrongObjectPtr<UTextureRenderTarget2D> Target(NewObject<UTextureRenderTarget2D>());
+	Target->InitCustomFormat(Size.X, Size.Y, PF_B8G8R8A8, true);
+	Target->UpdateResourceImmediate(false);
+	FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
+	if (!TestNotNull(TEXT("fade fixture has a render target"), Resource))
+	{
+		return false;
+	}
+	ENQUEUE_RENDER_COMMAND(AcTerrainHighlightFadePixels)(
+		[Resource, Frame = MoveTemp(Frame)](FRHICommandListImmediate& Commands)
+		{
+			AcOriginalView::Draw(Commands, Resource->GetRenderTargetTexture(), Frame);
+		});
+	TArray<FColor> Pixels;
+	FReadSurfaceDataFlags Flags(RCM_UNorm);
+	Flags.SetLinearToGamma(false);
+	if (!TestTrue(TEXT("fade fixture pixels can be read back"),
+		Resource->ReadPixels(Pixels, Flags) && Pixels.Num() == Size.X * Size.Y))
+	{
+		return false;
+	}
+	const int32 Row = (Size.Y / 2) * Size.X;
+	// Original View submits both windings with culling off, so the near pixel composites two full tints.
+	constexpr int32 NearRed = 212;
+	TestTrue(FString::Printf(TEXT("near terrain gets the full highlight (red %d)"), static_cast<int32>(Pixels[Row + 8].R)),
+		FMath::Abs(Pixels[Row + 8].R - NearRed) <= 1);
+	TestTrue(TEXT("terrain inside the fade band gets partial alpha"), Pixels[Row + 42].R > 10 && Pixels[Row + 42].R < NearRed);
+	TestEqual(TEXT("terrain beyond the radius has no tint"), Pixels[Row + 56].R, uint8{0});
 	return true;
 }
 

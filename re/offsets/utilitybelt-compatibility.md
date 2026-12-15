@@ -128,6 +128,43 @@ thiscall, the motion and on/off on the stack) on the interpreter at
 whose `+0xB8` names a host-owned token, and redirects both entries
 ([decal-physics-projection.md](../wire/decal-physics-projection.md#player-motion-state)).
 
+## Jump
+
+The installed UtilityBelt 0.2.7 embeds `UBHelper` in `UBLoader.dll`.
+`UBHelper.Core.TurnToHeading` calls the command interpreter before the
+plugin starts charging. `UBHelper.Jumper` then hooks the jump power bar, calls
+the combat system to start charging, and waits for mode 3 to reach the
+requested power. It retries CommenceJump from RadarUpdate while pending.
+
+| Retail call site | Length | Original entry | Jump-time use |
+| --- | --- | --- | --- |
+| 0x0056B5DC | 5 | 0x006A36D0 | SetPowerbarLevel notice (cdecl, mode and float level) |
+| 0x00524F29 | 5 | 0x00529710 | LeaveGround (thiscall, no stack arguments) |
+| 0x00524F09 | 5 | 0x005296D0 | HitGround (thiscall, no stack arguments) |
+
+| Direct entry | Calling convention | Arguments |
+| --- | --- | --- |
+| 0x006B54B0 `CommandInterpreter::TurnToHeading` | thiscall | Interpreter, float heading, run flag |
+| 0x0056BCD0 `ClientCombatSystem::CommenceJump` | thiscall | Combat system |
+| 0x005288C0 `CMotionInterp::get_max_speed` | thiscall | Motion interpreter, returns run rate times four on the x87 stack |
+| 0x00514C60 `CPhysicsObj::set_heading` | thiscall | Player physics, float heading, unused int |
+| 0x0056BE50 `ClientCombatSystem::DoJump` | thiscall | Combat system, autonomy flag |
+
+The sidecar supplies a combat-system receiver at `0x0087166C` and reuses the
+player's projected movement manager and motion interpreter. At the power
+threshold the helper writes the interpreted forward, sidestep and turn
+lanes at `+0x4C` through `+0x5C`, sets heading on the player, and calls
+`DoJump` with autonomy enabled. The stand-in sends the heading, sampled
+power and the helper's launch rates in one native movement request. The
+session applies its regular local jump physics and sends the autonomous
+`0xF61B` Jump with the resulting velocity and position. Retail's
+non-autonomous `0xF7C9` branch is outside this helper's jump path.
+
+The sidecar raises the helper's leave-ground detour once the session accepts
+the jump, and its hit-ground detour on native ground contact. The helper
+uses those callbacks to raise `JumpStarted` and `JumpComplete` and release
+its navigation pause. The retail instruction pages remain data-only.
+
 ## Game state
 
 The helper keeps a game state that its client hooks advance, and UtilityBelt's

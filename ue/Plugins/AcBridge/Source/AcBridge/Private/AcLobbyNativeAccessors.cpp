@@ -407,10 +407,10 @@ bool UAcLobbyDomain::ReadNativeSelection(uint32& InOutRevision, uint32& OutObjec
 	return false;
 }
 
-EAcNativeGameplayResult UAcLobbyDomain::RequestNativeChatCommand(const FString& Command)
+EAcNativeGameplayResult UAcLobbyDomain::RequestNativeChatCommand(const FString& Command, uint32 RecipientId)
 {
 	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld
-		? Native->Session->RequestChatCommand(Command) : EAcNativeGameplayResult::Unavailable;
+		? Native->Session->RequestChatCommand(Command, RecipientId) : EAcNativeGameplayResult::Unavailable;
 }
 
 double UAcLobbyDomain::GetLastNativePlayerCommandSeconds() const
@@ -436,6 +436,12 @@ bool UAcLobbyDomain::RequestNativeChatLinkClick(uint32 Id, const FString& Text)
 {
 	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld
 		&& Native->Session->RequestChatLinkClick(Id, Text);
+}
+
+bool UAcLobbyDomain::RequestNativeChatCoordinateClick(double NorthSouth, double EastWest)
+{
+	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld
+		&& Native->Session->RequestChatCoordinateClick(NorthSouth, EastWest);
 }
 
 FAcNativeGameplayStatus UAcLobbyDomain::GetNativeGameplayStatus() const

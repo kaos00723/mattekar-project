@@ -801,10 +801,15 @@ void UAcUiModel::ShowLocalNotice(const FString& Text)
 
 bool UAcUiModel::SendChat(const FString& Text)
 {
+	return SendChatWithRecipient(Text, 0);
+}
+
+bool UAcUiModel::SendChatWithRecipient(const FString& Text, uint32 RecipientId)
+{
 	const FString Command = MakeChatCommand(Text);
 	if (Command.IsEmpty() || Command.Contains(TEXT("\n")) || Command.Contains(TEXT("\r")))
 	{
 		return false;
 	}
-	return Subsystem != nullptr && Subsystem->RequestChatCommand(Command);
+	return Subsystem != nullptr && Subsystem->RequestChatCommand(Command, RecipientId);
 }

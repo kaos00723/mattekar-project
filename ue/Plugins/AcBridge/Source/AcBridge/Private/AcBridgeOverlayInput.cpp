@@ -28,6 +28,7 @@
 #include "AcClientWindowInput.h"
 #include "AcUiFocusPolicy.h"
 #include "AcUiZBands.h"
+#include "AcViewportOverlayOrder.h"
 
 #include "Widgets/Images/SImage.h"
 #include "Widgets/SOverlay.h"
@@ -853,46 +854,17 @@ bool UAcOverlayComposite::CanMirrorKeysToDecal() const
 
 bool UAcOverlayComposite::IsHigherViewportLayerAt(const FVector2D& ScreenPosition, int32 UserIndex) const
 {
-	if (!bNativeSource || bLegacyViewActive || !OverlayWidget || !FSlateApplication::IsInitialized())
+	if (!OverlayWidget || OverlayZOrder == 0)
 	{
 		return false;
 	}
-	FSlateApplication& Slate = FSlateApplication::Get();
-	const FWidgetPath Path = Slate.LocateWindowUnderMouse(ScreenPosition, Slate.GetInteractiveTopLevelWindows(),
-		true, UserIndex);
-	return Path.IsValid() && IsHitAboveOverlay(Path);
+	return AcViewportOverlayOrder::IsHigherLayerAt(*OverlayWidget, OverlayZOrder, ScreenPosition, UserIndex);
 }
 
 bool UAcOverlayComposite::IsHitAboveOverlay(const FWidgetPath& Path) const
 {
-	const TSharedPtr<SWidget> ViewportOverlay = OverlayWidget->GetParentWidget();
-	if (!ViewportOverlay || ViewportOverlay->GetType() != FName(TEXT("SOverlay")))
-	{
-		return false;
-	}
-	for (int32 Index = 0; Index + 1 < Path.Widgets.Num(); ++Index)
-	{
-		if (&Path.Widgets[Index].Widget.Get() != ViewportOverlay.Get())
-		{
-			continue;
-		}
-		// The Decal image is hit-test invisible, so this is the real Slate target beneath
-		// or above that image. Read its hosted z, including in-place window restacks.
-		const SWidget& Hit = Path.Widgets[Index + 1].Widget.Get();
-		const FChildren* Slots = ViewportOverlay->GetChildren();
-		for (int32 SlotIndex = 0; SlotIndex < Slots->Num(); ++SlotIndex)
-		{
-			if (&Slots->GetChildAt(SlotIndex).Get() == &Hit)
-			{
-				return static_cast<const SOverlay::FOverlaySlot&>(Slots->GetSlotAt(SlotIndex)).GetZOrder()
-					> OverlayZOrder;
-			}
-		}
-		return false;
-	}
-	// A separate Slate popup window can cover the viewport without being its child.
-	const TSharedPtr<SWindow> OverlayWindow = FSlateApplication::Get().FindWidgetWindow(OverlayWidget.ToSharedRef());
-	return OverlayWindow && &Path.GetWindow().Get() != OverlayWindow.Get();
+	return OverlayWidget && OverlayZOrder != 0
+		&& AcViewportOverlayOrder::IsHitAboveOverlay(*OverlayWidget, OverlayZOrder, Path);
 }
 
 bool UAcOverlayComposite::TakesPointerPressAt(const FVector2D& ScreenPosition, const FKey& Button,

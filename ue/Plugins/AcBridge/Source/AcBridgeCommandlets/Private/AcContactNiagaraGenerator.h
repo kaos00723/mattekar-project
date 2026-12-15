@@ -9,4 +9,5 @@ namespace AcContactNiagaraGenerator
 	int32 Generate();
 	/** Reuse the shared contact sprite without re-saving the footstep systems. */
 	int32 GenerateSpindrift();
+	int32 GenerateFireflies();
 }

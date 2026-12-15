@@ -13,7 +13,9 @@
 #include "AcOriginalViewCamera.h"
 #include "AcOriginalViewKeymap.h"
 #include "AcOverlayComposite.h"
+#include "AcRynthPanelsDomain.h"
 #include "AcTargetHud.h"
+#include "AcViewportPointerRouting.h"
 #include "CoreGlobals.h"
 #include "MattekarCursorSubsystem.h"
 #include "GameFramework/PlayerController.h"
@@ -23,6 +25,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 #include "Layout/WidgetPath.h"
 #include "Widgets/SViewport.h"
 #include "InputCoreTypes.h"
@@ -85,6 +88,50 @@ bool UAcBridgeInput::IsMouseOverGameViewport() const
 	return Widget.IsValid() && Widget->IsHovered();
 }
 
+FString AcViewportPointerRouting::DescribeBlocker(const FWidgetPath& HitPath, const SWidget& Viewport,
+	const FSlateUser* User, uint32 PointerIndex)
+{
+	if (User && User->IsDragDropping())
+	{
+		return TEXT("Slate drag and drop is active");
+	}
+	const TSharedPtr<SWidget> Captor = User ? User->GetPointerCaptor(PointerIndex) : nullptr;
+	if (Captor && Captor.Get() != &Viewport)
+	{
+		return FString::Printf(TEXT("pointer captured by %s"), *Captor->GetTypeAsString());
+	}
+	if (!HitPath.IsValid())
+	{
+		return TEXT("no Slate widget at the pointer");
+	}
+	if (!HitPath.ContainsWidget(&Viewport))
+	{
+		return FString::Printf(TEXT("Slate hit %s outside the game viewport"),
+			*HitPath.GetLastWidget()->GetTypeAsString());
+	}
+	return FString();
+}
+
+FString UAcBridgeInput::DescribeViewportPointerBlocker(const FPointerEvent& Event) const
+{
+	const APlayerController* Controller = BoundPC.Get();
+	const UWorld* PlayerWorld = Controller ? Controller->GetWorld() : nullptr;
+	const UGameViewportClient* Viewport = PlayerWorld ? PlayerWorld->GetGameViewport() : nullptr;
+	const TSharedPtr<SViewport> Widget = Viewport ? Viewport->GetGameViewportWidget() : nullptr;
+	if (!Widget || !FSlateApplication::IsInitialized())
+	{
+		return TEXT("game viewport unavailable");
+	}
+
+	// Preprocessors run before Slate routes the event. Mouse enter/leave records can lag or be
+	// skipped during capture. Hit-test this event, using the same windows and user as Slate.
+	FSlateApplication& Slate = FSlateApplication::Get();
+	const FWidgetPath HitPath = Slate.LocateWindowUnderMouse(Event.GetScreenSpacePosition(),
+		Slate.GetInteractiveTopLevelWindows(), false, Event.GetUserIndex());
+	const TSharedPtr<FSlateUser> User = Slate.GetUser(Event.GetUserIndex());
+	return AcViewportPointerRouting::DescribeBlocker(HitPath, *Widget, User.Get(), Event.GetPointerIndex());
+}
+
 bool UAcBridgeInput::IsPressOverDecalWindow(const FPointerEvent& Event) const
 {
 	// Slate runs the overlay's preprocessor first only while nothing else took index 0 after it, and other
@@ -92,6 +139,14 @@ bool UAcBridgeInput::IsPressOverDecalWindow(const FPointerEvent& Event) const
 	const UAcBridgeSubsystem* Bridge = Cast<UAcBridgeSubsystem>(GetOuter());
 	const UAcOverlayComposite* Overlay = Bridge ? Bridge->GetDomain<UAcOverlayComposite>() : nullptr;
 	return Overlay && Overlay->TakesPointerPressAt(Event.GetScreenSpacePosition(), Event.GetEffectingButton(),
+		Event.GetUserIndex());
+}
+
+bool UAcBridgeInput::IsPressOverRynthWindow(const FPointerEvent& Event) const
+{
+	const UAcBridgeSubsystem* Bridge = Cast<UAcBridgeSubsystem>(GetOuter());
+	const UAcRynthPanelsDomain* RynthPanels = Bridge ? Bridge->GetDomain<UAcRynthPanelsDomain>() : nullptr;
+	return RynthPanels && RynthPanels->TakesPointerPressAt(Event.GetScreenSpacePosition(), Event.GetEffectingButton(),
 		Event.GetUserIndex());
 }
 
@@ -292,14 +347,16 @@ void UAcBridgeInput::OnShoulderPressed(const FInputActionValue& /*Value*/)
 
 void UAcBridgeInput::NotifyViewportPointerDown(const FPointerEvent& Event)
 {
-	if (IsGameplayInputSuppressed() || bMouseLook ||
-		Event.IsMouseButtonDown(EKeys::RightMouseButton) || !IsMouseOverGameViewport())
+	const bool bSuppressed = IsGameplayInputSuppressed();
+	const bool bRightButtonHeld = Event.IsMouseButtonDown(EKeys::RightMouseButton);
+	const FString Refusal = bSuppressed
+		? FString::Printf(TEXT("input held back by %s"), *DescribeGameplayInputSuppression())
+		: bMouseLook ? FString(TEXT("mouse-look held"))
+		: bRightButtonHeld ? FString(TEXT("right button held"))
+		: DescribeViewportPointerBlocker(Event);
+	if (!Refusal.IsEmpty())
 	{
-		NoteLeftPressRefused(Event, IsGameplayInputSuppressed()
-			? FString::Printf(TEXT("input held back by %s"), *DescribeGameplayInputSuppression())
-			: bMouseLook ? FString(TEXT("mouse-look held"))
-			: Event.IsMouseButtonDown(EKeys::RightMouseButton) ? FString(TEXT("right button held"))
-			: FString(TEXT("game viewport not hovered")));
+		NoteLeftPressRefused(Event, Refusal);
 		CancelCameraOrbitGesture();
 		bClickPressAccepted = false;
 		return;
@@ -412,11 +469,11 @@ bool UAcBridgeInput::NotifyViewportPointerUp(const FPointerEvent& Event)
 {
 	const bool bWasDragging = OrbitGesture.IsDragging();
 	const FVector2D ReleasePosition = Event.GetScreenSpacePosition();
-	const bool bViewportHovered = IsMouseOverGameViewport();
-	const bool bOverHud = UAcHudPanel::IsPointerOverHud(ReleasePosition);
-	const bool bPointerOnWorld = bViewportHovered && !bOverHud;
-	const bool bOverWorld = !IsGameplayInputSuppressed() && !bMouseLook && bPointerOnWorld;
 	FAcWorldClickRelease Release;
+	Release.ViewportBlocker = DescribeViewportPointerBlocker(Event);
+	const bool bOverHud = UAcHudPanel::IsPointerOverHud(ReleasePosition);
+	const bool bSuppressed = IsGameplayInputSuppressed();
+	const bool bOverWorld = !bSuppressed && !bMouseLook && Release.ViewportBlocker.IsEmpty() && !bOverHud;
 	Release.bPressAccepted = bClickPressAccepted;
 	Release.bPressHeld = OrbitGesture.IsHeld();
 	Release.bDragged = bWasDragging;
@@ -429,9 +486,8 @@ bool UAcBridgeInput::NotifyViewportPointerUp(const FPointerEvent& Event)
 	if (Event.GetEffectingButton() == EKeys::LeftMouseButton && ClickCount == 0 && !bWasDragging)
 	{
 		// #7462, #8422: a left click that latches no select says why, so a player's log names a stuck gate.
-		Release.Suppression = IsGameplayInputSuppressed() ? DescribeGameplayInputSuppression() : FString();
+		Release.Suppression = bSuppressed ? DescribeGameplayInputSuppression() : FString();
 		Release.bMouseLook = bMouseLook;
-		Release.bViewportHovered = bViewportHovered;
 		Release.HudAtRelease = bOverHud ? UAcHudPanel::DescribePointerBlockersAt(ReleasePosition) : FString();
 		const FString Reason = Release.DescribeDroppedClick(ClickCount);
 		if (!Reason.IsEmpty() && DroppedWorldClickLog.ShouldLog(Reason, FPlatformTime::Seconds()))

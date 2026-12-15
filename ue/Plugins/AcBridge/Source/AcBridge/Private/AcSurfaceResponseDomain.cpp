@@ -260,6 +260,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 		AcSurfaceResponsePrivate::FQualityPolicy::Resolve(bSurfaceDetailEnabled && bShaderTierReady,
 			CVarSurfaceEnabled.GetValueOnGameThread() != 0,
 			Weather ? Weather->GetEffectiveQuality() : 0);
+	bSnowGroundBufferTier = QualityPolicy.bGroundBuffer;
 	TickWaterRainRoutes();
 	if (CVarResetSnowHistory.GetValueOnGameThread() != 0)
 	{
@@ -973,7 +974,7 @@ bool UAcSurfaceResponseDomain::QueryEnvironmentSpatialSample(FName OwnerId,
 	OutSample.SkyExposure = AcSurfaceMath::Clamp01(SkyExposure);
 	OutSample.RoadWeight = AcSurfaceMath::Clamp01(RoadWeight);
 	OutSample.WetnessDriver = AcSurfaceMath::Clamp01(Wetness);
-	OutSample.TerrainSnowDepthM = SampleTerrainSnowHistory(LandblockWord, AcLocalOrigin);
+	OutSample.TerrainSnowDepthM = SampleDrawnTerrainSnowDepth(LandblockWord, AcLocalOrigin);
 	OutSample.bValid = true;
 	return true;
 }

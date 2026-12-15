@@ -81,6 +81,10 @@ void UMattekarPlayerSettings::ValidateValues()
 	{
 		DungeonMode = EAcDungeonMode::Moody;
 	}
+	if (!StaticEnum<EAcUnfocusedMode>()->IsValidEnumValue(static_cast<int64>(UnfocusedMode)))
+	{
+		UnfocusedMode = EAcUnfocusedMode::Full;
+	}
 	if (!StaticEnum<EAcWaterQuality>()->IsValidEnumValue(
 		static_cast<int64>(WaterQuality)))
 	{
@@ -151,6 +155,7 @@ void UMattekarPlayerSettings::ValidateValues()
 		? FMath::Clamp(LowHealthWarningThreshold, FMattekarLocalSettingsValues::MinLowHealthWarningThreshold,
 			FMattekarLocalSettingsValues::MaxLowHealthWarningThreshold)
 		: FMattekarLocalSettingsValues::DefaultLowHealthWarningThreshold;
+	SetTerrainHighlightDistance(TerrainHighlightDistance);
 	UiScale = FMath::Clamp(UiScale, FMattekarLocalSettingsValues::MinUiScale,
 		FMattekarLocalSettingsValues::MaxUiScale);
 	TextScale = FMath::Clamp(TextScale, FMattekarLocalSettingsValues::MinTextScale,
@@ -250,6 +255,13 @@ void UMattekarPlayerSettings::SetSeasonSetting(const FAcSeasonSetting& Value, co
 	bWinterEnabled = Value.Mode == EAcSeasonMode::Choose && Value.Chosen == EAcCalendarSeason::Winter;
 }
 
+void UMattekarPlayerSettings::SetTerrainHighlightDistance(float Value)
+{
+	TerrainHighlightDistance = FMath::IsFinite(Value)
+		? FMath::Clamp(Value, MinTerrainHighlightDistance, MaxTerrainHighlightDistance)
+		: DefaultTerrainHighlightDistance;
+}
+
 void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 {
 	WeatherQuality = EAcWeatherQuality::High;
@@ -260,6 +272,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	BrightnessEV = 0.0f;
 	NightMode = EAcNightMode::Moody;
 	DungeonMode = EAcDungeonMode::Moody;
+	UnfocusedMode = EAcUnfocusedMode::Full;
 	BiomeDressingQuality = EAcBiomeDressingQuality::High;
 	WaterQuality = EAcWaterQuality::High;
 	CharacterDetail = EAcCharacterDetail::High;
@@ -299,6 +312,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	bHighContrastUi = false;
 	bHighlightUnclimbableSlopes = false;
 	bHighlightImpassableWater = false;
+	TerrainHighlightDistance = DefaultTerrainHighlightDistance;
 	UiStyle = 0;
 	MattekarEffectsVolume = 1.0f;
 	WorldVolume = 1.0f;
