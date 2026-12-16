@@ -341,6 +341,194 @@ static void PruneDetachedWinterWood(const FMeshDescription& Wood, const TArray<T
 	}
 }
 
+static float HlslFrac(float Value)
+{
+	return Value - FMath::FloorToFloat(Value);
+}
+
+// Bake LIFT_CODE (seasonal_vegetation_material.py) at settled Winter (Loss = 1, fixed seed)
+// directly into SM_Bare_temperate-wind-broadleaf so WPO runs only for wind sway inside the sway
+// radius (#8514). Pruned spokes (Retain < 0.5) are deleted rather than collapsed, and retained
+// boughs carry their bent pivot in UV1/UV2 so wind rotates around the bent trunk attachment.
+static void BakeWinterWindBroadleafPose(FMeshDescription& Wood)
+{
+	FStaticMeshAttributes Attributes(Wood);
+	TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+	TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+	TVertexInstanceAttributesRef<FVector3f> Tangents = Attributes.GetVertexInstanceTangents();
+	TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+	if (UVs.GetNumChannels() < 3)
+	{
+		return;
+	}
+
+	auto ReadFrame = [&UVs](FVertexInstanceID Corner, FVector3f& OutPivot, FVector3f& OutEnd, float& OutAzimuthUv)
+	{
+		const FVector2f UV1 = UVs.Get(Corner, 1);
+		const FVector2f UV2 = UVs.Get(Corner, 2);
+		OutPivot = FVector3f(UV1.X * 100.0f, UV1.Y * 100.0f, UV2.X * 100.0f);
+		OutAzimuthUv = UV2.Y;
+		const float Azimuth = UV2.Y * 6.2831853f;
+		OutEnd = OutPivot + FVector3f(FMath::Cos(Azimuth), FMath::Sin(Azimuth), 0.0f) * 100.0f;
+	};
+
+	auto ComputeBoughHash = [](const FVector3f& End)
+	{
+		const float Seed = FMath::FloorToFloat(End.X * 0.5f) * 12.9898f
+			+ FMath::FloorToFloat(End.Y * 0.5f) * 78.233f
+			+ FMath::FloorToFloat(End.Z * 0.5f) * 37.719f;
+		return HlslFrac(FMath::Sin(Seed) * 43758.5453f);
+	};
+
+	TArray<FTriangleID> Pruned;
+	for (const FTriangleID Face : Wood.Triangles().GetElementIDs())
+	{
+		bool bPruneFace = false;
+		for (const FVertexInstanceID Corner : Wood.GetTriangleVertexInstances(Face))
+		{
+			FVector3f Pivot;
+			FVector3f End;
+			float AzimuthUv = 0.0f;
+			ReadFrame(Corner, Pivot, End, AzimuthUv);
+			const FVector3f Axis(End.X - Pivot.X, End.Y - Pivot.Y, 0.0f);
+			const bool bTrunk = Pivot.Z < 30.0f || Axis.SizeSquared() < 1e-4f;
+			if (!bTrunk && HlslFrac(ComputeBoughHash(End) * 41.0f) < 0.52f)
+			{
+				bPruneFace = true;
+				break;
+			}
+		}
+		if (bPruneFace)
+		{
+			Pruned.Add(Face);
+		}
+	}
+	if (!Pruned.IsEmpty() && Pruned.Num() < Wood.Triangles().Num())
+	{
+		Wood.DeleteTriangles(Pruned);
+	}
+
+	for (const FVertexID Vertex : Wood.Vertices().GetElementIDs())
+	{
+		FVertexInstanceID FirstCorner = FVertexInstanceID::Invalid;
+		for (const FVertexInstanceID Corner : Wood.GetVertexVertexInstances(Vertex))
+		{
+			FirstCorner = Corner;
+			break;
+		}
+		if (FirstCorner == FVertexInstanceID::Invalid)
+		{
+			continue;
+		}
+		FVector3f Pivot;
+		FVector3f End;
+		float AzimuthUv = 0.0f;
+		ReadFrame(FirstCorner, Pivot, End, AzimuthUv);
+		const FVector3f Local = Positions[Vertex];
+		const FVector3f Axis(End.X - Pivot.X, End.Y - Pivot.Y, 0.0f);
+		const bool bTrunk = Pivot.Z < 30.0f || Axis.SizeSquared() < 1e-4f;
+		const FVector3f Root = bTrunk ? Local : Pivot;
+		const float Height = FMath::Clamp((Root.Z - 175.0f) / 530.0f, 0.0f, 1.0f);
+		const float Fork = FMath::SmoothStep(0.0f, 0.65f, Height);
+		const FVector3f Bend(
+			85.0f * Fork - 36.0f * Height,
+			38.0f * FMath::Sin(Height * 5.0f) * Fork,
+			-150.0f * Height);
+		FVector3f Target = Root + Bend;
+		if (!bTrunk)
+		{
+			const float H = ComputeBoughHash(End);
+			const float Reach = HlslFrac(H * 23.0f);
+			const float Angle = FMath::Lerp(0.40f, 0.98f, H) - 0.24f * Height;
+			const FVector3f K = FVector3f::CrossProduct(Axis, FVector3f(0.0f, 0.0f, 1.0f)).GetSafeNormal();
+			const FVector3f V = Local - Pivot;
+			const float Side = FVector3f::DotProduct(V, K);
+			const float CosA = FMath::Cos(Angle);
+			const float SinA = FMath::Sin(Angle);
+			FVector3f Raised = V * CosA + FVector3f::CrossProduct(K, V) * SinA
+				+ K * FVector3f::DotProduct(K, V) * (1.0f - CosA);
+			const float Span = FMath::Clamp(FVector2f(V.X, V.Y).Size() / 180.0f, 0.0f, 1.0f);
+			const float Spread = FMath::Lerp(1.45f, 1.95f, Reach);
+			Raised.X *= Spread;
+			Raised.Y *= Spread;
+			Raised += K * (Span * Span * FMath::Lerp(-52.0f, 52.0f, HlslFrac(H * 7.0f)));
+			Raised.Z = Raised.Z * FMath::Lerp(1.42f, 1.0f, Height) + Span * Span * 48.0f;
+			const float Shoot = FMath::Clamp(FMath::Abs(Side) / 65.0f, 0.0f, 1.0f);
+			Raised.Z += Shoot * Shoot * FMath::Lerp(9.0f, 16.0f, Reach);
+			Target += Raised;
+
+			const FVector3f NewPivot = Pivot + Bend;
+			for (const FVertexInstanceID Corner : Wood.GetVertexVertexInstances(Vertex))
+			{
+				const FVector3f N = Normals[Corner];
+				Normals[Corner] = (N * CosA + FVector3f::CrossProduct(K, N) * SinA
+					+ K * FVector3f::DotProduct(K, N) * (1.0f - CosA)).GetSafeNormal();
+				const FVector3f T = Tangents[Corner];
+				Tangents[Corner] = (T * CosA + FVector3f::CrossProduct(K, T) * SinA
+					+ K * FVector3f::DotProduct(K, T) * (1.0f - CosA)).GetSafeNormal();
+				const FVector2f CornerUV2 = UVs.Get(Corner, 2);
+				UVs.Set(Corner, 1, FVector2f(NewPivot.X * 0.01f, NewPivot.Y * 0.01f));
+				UVs.Set(Corner, 2, FVector2f(NewPivot.Z * 0.01f, CornerUV2.Y));
+			}
+		}
+		Positions[Vertex] = Target;
+	}
+}
+
+// Bake ORCHARD_CODE (seasonal_vegetation_material.py) at settled Winter (Winter = 1) directly
+// into SM_Bare_yaraq-apple-tree so WPO runs only for wind sway inside the sway radius (#8514).
+static void BakeWinterOrchardPose(FMeshDescription& Wood)
+{
+	FStaticMeshAttributes Attributes(Wood);
+	TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+	const TVertexInstanceAttributesConstRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+	if (UVs.GetNumChannels() < 3)
+	{
+		return;
+	}
+	for (const FVertexID Vertex : Wood.Vertices().GetElementIDs())
+	{
+		FVertexInstanceID FirstCorner = FVertexInstanceID::Invalid;
+		for (const FVertexInstanceID Corner : Wood.GetVertexVertexInstances(Vertex))
+		{
+			FirstCorner = Corner;
+			break;
+		}
+		if (FirstCorner == FVertexInstanceID::Invalid)
+		{
+			continue;
+		}
+		const FVector2f UV1 = UVs.Get(FirstCorner, 1);
+		const FVector2f UV2 = UVs.Get(FirstCorner, 2);
+		const FVector3f Pivot(UV1.X * 100.0f, UV1.Y * 100.0f, UV2.X * 100.0f);
+		const float Azimuth = UV2.Y * 6.2831853f;
+		const FVector2f A(FMath::Cos(Azimuth), FMath::Sin(Azimuth));
+		const FVector3f Local = Positions[Vertex];
+		const float T = FMath::Clamp((Local.Z - 260.0f) / 420.0f, 0.0f, 1.0f);
+		FVector3f Bend(90.0f * T * T, 48.0f * FMath::Sin(5.0f * T) * T, -136.0f * T);
+		if (Pivot.Z > 30.0f)
+		{
+			const FVector3f Tip = A.X > 0.0f
+				? (A.Y < 0.0f ? FVector3f(89.5f, -221.5f, 313.5f)
+					: A.Y < 0.5f ? FVector3f(258.6f, 48.7f, 274.7f)
+					: FVector3f(146.5f, 223.5f, 349.2f))
+				: (A.Y < 0.0f ? FVector3f(-99.4f, -260.0f, 383.8f)
+					: A.Y < 0.5f ? FVector3f(-256.7f, 28.0f, 304.2f)
+					: FVector3f(-168.0f, 205.6f, 385.7f));
+			const FVector3f V = Local - Pivot;
+			const float U = FVector3f::DotProduct(V, Tip) / FVector3f::DotProduct(Tip, Tip);
+			const FVector3f Radial = V - U * Tip;
+			const float Root = (U > 0.34f && U < 0.92f && Radial.SizeSquared() < 36.0f) ? 1.0f : 0.0f;
+			const FVector3f Seat = FVector3f(A.Y * 17.5f, -A.X * 17.5f, -24.0f) * (4.0f * U * (1.0f - U) * Root);
+			Bend = Seat + FVector3f(V.X + Seat.X, V.Y + Seat.Y, 0.0f) * 0.18f
+				* FMath::Clamp((Local.Z + Seat.Z - 260.0f) / 420.0f, 0.0f, 1.0f);
+			const float Shoot = FMath::Clamp((Radial.Size() - 35.0f) / 80.0f, 0.0f, 1.0f);
+			Bend += FVector3f(-A.Y * 9.0f, A.X * 9.0f, 16.0f) * Shoot * Shoot;
+		}
+		Positions[Vertex] = Local + Bend;
+	}
+}
+
 // Winter shows the timber behind the leaf canopy. Build once from the tree's
 // existing wood, so no seasonal LOD ever has to infer branches from a leaf card.
 UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32 Level, bool bUvLeaves, bool bLeafSection, float Thickening, float AttachmentToleranceCm)
@@ -462,6 +650,14 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32
 	{
 		ForkWinterTwin(Wood);
 	}
+	if (Source->GetName() == TEXT("temperate-wind-broadleaf"))
+	{
+		BakeWinterWindBroadleafPose(Wood);
+	}
+	else if (Source->GetName() == TEXT("yaraq-apple-tree"))
+	{
+		BakeWinterOrchardPose(Wood);
+	}
 	FElementIDRemappings Remap;
 	Wood.Compact(Remap);
 	const FString Name = TEXT("SM_Bare_") + Source->GetName();
@@ -487,19 +683,37 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32
 	Base.BuildSettings = Source->GetSourceModel(Level).BuildSettings;
 	Base.BuildSettings.bGenerateLightmapUVs = false;
 	Base.BuildSettings.bUseFullPrecisionUVs = true;
-	Mesh->CreateMeshDescription(0, MoveTemp(Wood));
+	const int32 BaseTriangles = Wood.Triangles().Num();
+	const bool bLargeCrown = !bSmallCrown && BaseTriangles >= 5000;
+	const int32 LodCount = bLargeCrown ? 5 : 4;
+	// Provisional screen sizes; build_winter_trees.py computes the final per-mesh thresholds from
+	// lod_budget.surface_move and each mesh's actual bounds radius (#8512).
+	constexpr float DefaultScreens[5] = {1.0f, 0.25f, 0.12f, 0.065f, 0.04f};
+	constexpr float LargeFractions[5] = {1.0f, 0.46f, 0.21f, 0.098f, 0.048f};
+	constexpr float MediumFractions[4] = {1.0f, 0.45f, 0.20f, 0.082f};
+	constexpr float SmallFractions[4] = {1.0f, 0.50f, 0.25f, 0.12f};
+
+	Mesh->SetNumSourceModels(LodCount);
+	Mesh->CreateMeshDescription(0, Wood);
 	Mesh->CommitMeshDescription(0);
 	Mesh->bAutoComputeLODScreenSize = false;
-	constexpr float Screens[] = {1.0f, 0.30f, 0.13f, 0.055f};
-	constexpr float Fractions[] = {1.0f, 0.60f, 0.32f, 0.16f};
-	Mesh->SetNumSourceModels(UE_ARRAY_COUNT(Screens));
-	for (int32 Index = 0; Index < Mesh->GetNumSourceModels(); ++Index)
+	for (int32 Index = 0; Index < LodCount; ++Index)
 	{
 		FStaticMeshSourceModel& Model = Mesh->GetSourceModel(Index);
-		Model.ScreenSize.Default = Screens[Index];
+		Model.ScreenSize.Default = DefaultScreens[Index];
 		Model.BuildSettings = Mesh->GetSourceModel(0).BuildSettings;
-		Model.ReductionSettings.PercentTriangles = bSmallCrown ? FMath::Sqrt(Fractions[Index]) : Fractions[Index];
+		const float* Fractions = bLargeCrown ? LargeFractions : (bSmallCrown ? SmallFractions : MediumFractions);
+		Model.ReductionSettings.PercentTriangles = Fractions[Index];
 		Model.ReductionSettings.BaseLODModel = 0;
+		if (Index > 0)
+		{
+			Model.ReductionSettings.SilhouetteImportance = EMeshFeatureImportance::Highest;
+			Model.ReductionSettings.TextureImportance = EMeshFeatureImportance::Low;
+			Model.ReductionSettings.ShadingImportance = EMeshFeatureImportance::Low;
+			Model.ReductionSettings.VertexColorImportance = EMeshFeatureImportance::Off;
+			Model.ReductionSettings.WeldingThreshold = 0.0f;
+			Model.ReductionSettings.bRecalculateNormals = true;
+		}
 	}
 	Mesh->Build(false);
 	Mesh->MarkPackageDirty();
@@ -579,6 +793,81 @@ bool FAcWinterTreeBuilderAttachmentTest::RunTest(const FString&)
 	TArray<FTriangleID> DisabledRemoved;
 	PruneDetachedWinterWood(Wood, Groups, 0.0f, DisabledRemoved);
 	TestEqual(TEXT("zero tolerance keeps all groups"), DisabledRemoved.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterTreeBuilderBakedPoseTest,
+	"Mattekar.Seasons.WinterTreeBuilder.BakedPose",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterTreeBuilderBakedPoseTest::RunTest(const FString&)
+{
+	auto BuildTestMesh = [](const FVector3f& LocalPos, const FVector3f& PivotCm, float AzimuthUv)
+	{
+		FMeshDescription Mesh;
+		FStaticMeshAttributes Attrs(Mesh);
+		Attrs.Register();
+		TVertexInstanceAttributesRef<FVector2f> UVs = Attrs.GetVertexInstanceUVs();
+		UVs.SetNumChannels(3);
+		const FPolygonGroupID Slot = Mesh.CreatePolygonGroup();
+		TVertexAttributesRef<FVector3f> Pos = Attrs.GetVertexPositions();
+		FVertexInstanceID Tri[3];
+		const FVector3f Offsets[3] = {FVector3f::ZeroVector, FVector3f(5.0f, 0.0f, 0.0f), FVector3f(0.0f, 5.0f, 0.0f)};
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			const FVertexID V = Mesh.CreateVertex();
+			Pos[V] = LocalPos + Offsets[Index];
+			const FVertexInstanceID I = Mesh.CreateVertexInstance(V);
+			Attrs.GetVertexInstanceNormals()[I] = FVector3f::UpVector;
+			Attrs.GetVertexInstanceTangents()[I] = FVector3f(1.0f, 0.0f, 0.0f);
+			Attrs.GetVertexInstanceBinormalSigns()[I] = 1.0f;
+			UVs.Set(I, 0, FVector2f::ZeroVector);
+			UVs.Set(I, 1, FVector2f(PivotCm.X * 0.01f, PivotCm.Y * 0.01f));
+			UVs.Set(I, 2, FVector2f(PivotCm.Z * 0.01f, AzimuthUv));
+			Tri[Index] = I;
+		}
+		Mesh.CreateTriangle(Slot, Tri);
+		return Mesh;
+	};
+
+	// Trunk bend on temperate-wind-broadleaf lowers the upper leader and shifts it off centre.
+	FMeshDescription WindTrunk = BuildTestMesh(FVector3f(0.0f, 0.0f, 705.0f), FVector3f::ZeroVector, 0.0f);
+	BakeWinterWindBroadleafPose(WindTrunk);
+	const FVector3f BentTrunk = FStaticMeshAttributes(WindTrunk).GetVertexPositions()[FVertexID(0)];
+	TestTrue(TEXT("wind broadleaf trunk bends +X and drops Z"), BentTrunk.X > 40.0f && BentTrunk.Z < 560.0f);
+
+	// Retained wind-broadleaf bough updates its pivot UV to Pivot + Bend and lifts upward.
+	float RetainedAzimuth = -1.0f;
+	for (int32 Step = 0; Step < 64; ++Step)
+	{
+		const float Candidate = Step / 64.0f;
+		const float Az = Candidate * 6.2831853f;
+		const FVector3f End = FVector3f(0.0f, 0.0f, 440.0f) + FVector3f(FMath::Cos(Az), FMath::Sin(Az), 0.0f) * 100.0f;
+		const float Seed = FMath::FloorToFloat(End.X * 0.5f) * 12.9898f
+			+ FMath::FloorToFloat(End.Y * 0.5f) * 78.233f
+			+ FMath::FloorToFloat(End.Z * 0.5f) * 37.719f;
+		if (HlslFrac(HlslFrac(FMath::Sin(Seed) * 43758.5453f) * 41.0f) >= 0.52f)
+		{
+			RetainedAzimuth = Candidate;
+			break;
+		}
+	}
+	TestTrue(TEXT("found a retained bough azimuth"), RetainedAzimuth >= 0.0f);
+	FMeshDescription WindBough = BuildTestMesh(FVector3f(100.0f, 0.0f, 440.0f), FVector3f(0.0f, 0.0f, 440.0f), RetainedAzimuth);
+	BakeWinterWindBroadleafPose(WindBough);
+	TestEqual(TEXT("retained bough triangle stays"), WindBough.Triangles().Num(), 1);
+	const FVector2f UpdatedUV1 = FStaticMeshAttributes(WindBough).GetVertexInstanceUVs().Get(FVertexInstanceID(0), 1);
+	TestTrue(TEXT("retained bough pivot UV shifts with trunk bend"), UpdatedUV1.X > 0.4f);
+
+	// Orchard leader bends at Z > 260 and leaves low trunk below 260 unchanged.
+	FMeshDescription OrchardLow = BuildTestMesh(FVector3f(0.0f, 0.0f, 100.0f), FVector3f::ZeroVector, 0.0f);
+	BakeWinterOrchardPose(OrchardLow);
+	TestTrue(TEXT("orchard base stays fixed"),
+		FStaticMeshAttributes(OrchardLow).GetVertexPositions()[FVertexID(0)].Equals(FVector3f(0.0f, 0.0f, 100.0f), 0.01f));
+	FMeshDescription OrchardHigh = BuildTestMesh(FVector3f(0.0f, 0.0f, 680.0f), FVector3f::ZeroVector, 0.0f);
+	BakeWinterOrchardPose(OrchardHigh);
+	const FVector3f BentOrchard = FStaticMeshAttributes(OrchardHigh).GetVertexPositions()[FVertexID(0)];
+	TestTrue(TEXT("orchard leader bends +X and drops Z"), BentOrchard.X > 85.0f && BentOrchard.Z < 550.0f);
 	return true;
 }
 #endif

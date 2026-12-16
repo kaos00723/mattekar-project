@@ -105,9 +105,9 @@ static const FVector2D GAcZoneWorldTooltipSize(309.0, 148.0);
 /**
  * #2624: the experience bar, centred at the very bottom, two thirds of the viewport's width (#2660: or the share its
  * grip set, FAcUiHudZoneOptions) and 8 tall, 4 above the bottom edge: under everything else's bottom (the chat's 16
- * in, the menu bar's 24 margin, the cluster's 28), so it clears them at every width.
+ * in, the menu bar's 24 margin, the cluster's 28), so it clears them at every width. #8324: split (XP and luminance),
+ * 12 tall, its top at the chat's bottom.
  */
-static constexpr double GAcZoneExperienceHeight = 8.0;
 static constexpr double GAcZoneExperienceBottom = 4.0;
 
 static const FName GAcZonedIds[] = {GAcZoneVitals, GAcZoneEffects, GAcZoneEffectPins, GAcZoneFellowship, GAcZoneRadar, GAcZoneLinkStatus, GAcZoneTarget,
@@ -291,7 +291,7 @@ bool AcUiHudZones::FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZo
 	{
 		const double Width = GetExperienceWidth(Options.ExperienceWidthShare, ViewportUnits.X);
 		return Set(BottomCentre, FVector2D(0.0, -GAcZoneExperienceBottom), BottomCentre,
-			FVector2D(Width, GAcZoneExperienceHeight));
+			FVector2D(Width, Options.bExperienceSplit ? GExperienceSplitHeight : GExperienceHeight));
 	}
 	return false;
 }

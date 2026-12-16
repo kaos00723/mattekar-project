@@ -26,8 +26,8 @@ using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
 
 // ADR 0062 section 11: Presentation's Season rows. The mode is a segmented Automatic / Choose / Off; under it, indented,
 // Automatic's pace (a choice row) or Choose's season (a segmented strip; Summer uses the standard world look), and a status
-// line saying what the draft would put on the world and when it next turns. Offered on the test channel and in the
-// editor only while seasons are in development: every part is collapsed (no space, no keyboard stop) while
+// line saying what the draft would put on the world and when it next turns. Offered on the test and beta channels and
+// in the editor while seasons are in beta: every part is collapsed (no space, no keyboard stop) while
 // ac.Seasons.Available is off, and RefreshSeasonRows keeps them current.
 
 /** How far in a mode's own row (Automatic's pace, Choose's season) sits under the Season row, at Text Scale 1.0. */

@@ -8,7 +8,8 @@ It finds the masters that hold the film node by scanning Content for the node's 
 (scratch auditions under _LocalArtAuditions are skipped), keeps the film each already has (tree
 or grass, and for grass the glossy dressing lobe or the foliage lobe), with the biome stone and bark
 masters always on the dressing lobe (#3816) and the bark-less tree masters in ALL_LEAF always on the
-leaf film, then saves the masters whose code changed. Review the
+leaf film, then saves the masters whose code changed or whose tier gate it moved off stale dry shading
+(#8229). Review the
 result with git; composing also touches the graph, so there is no in-session dry run.
 """
 
@@ -57,13 +58,17 @@ def main():
             failed.append("%s (%d film nodes)" % (path, len(nodes)))
             continue
         before = nodes[0].get_editor_property("code")
+        # A stale tier gate (#8229) is repaired by composing without changing the film's code.
+        weather = unreal.AcWorldMaterialWeatherLibrary
+        stale = weather.has_stale_vegetation_off_tier(material)
         tree = "BarkWet" in before
         foliage = not tree and material.get_name() not in DRESSING and DRESSING_LOBE not in before
         all_leaf = tree and (material.get_name() in ALL_LEAF or ALL_LEAF_LINE in before)
         if not library.compose_vegetation_weather(material, tree, foliage, all_leaf):
             failed.append(path)
             continue
-        if film_nodes(material)[0].get_editor_property("code") == before:
+        repaired = stale and not weather.has_stale_vegetation_off_tier(material)
+        if not repaired and film_nodes(material)[0].get_editor_property("code") == before:
             unchanged.append(path)
             continue
         changed.append("%s (%s)" % (path, ("leaf tree" if all_leaf else "tree") if tree else "foliage" if foliage else "dressing"))

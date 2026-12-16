@@ -498,6 +498,7 @@ void UAcItemShortcutSlotWidget::ApplyPresentation()
 			AcTargetedUse::IsIncompleteSalvage(Item) ? EAcUiTone::Warning : EAcUiTone::Positive);
 		// Unavailable now (retail greys the shortcut): its art faded, still draggable and removable.
 		Tile->SetDimmed(!bAvailable);
+		Tile->SetLootTier(Inventory->GetLootTier(Item));
 		Tooltip = FText::FromString(Item.Name);
 	}
 	else

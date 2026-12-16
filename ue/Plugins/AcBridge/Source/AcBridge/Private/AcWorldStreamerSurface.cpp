@@ -291,6 +291,12 @@ bool UAcWorldStreamer::BuildSnowGateInternal(uint32 CenterWord, int32 Radius,
 int32 UAcWorldStreamer::CopyFlowerTerrain(uint32 LandblockWord, TArray<uint8>& OutTerrain)
 {
 	OutTerrain.Reset();
+	const EAcMusicNamedRegion Region = AcWinterShelter::RegionAt(LandblockWord);
+	const bool bMarae = Region == EAcMusicNamedRegion::MaraeLassel;
+	if (AcWinterShelter::IsTropicalIsland(Region))
+	{
+		return 0;
+	}
 	if (!BakedTerrain->IsCoverageWorldValid())
 	{
 		return 0;
@@ -303,10 +309,15 @@ int32 UAcWorldStreamer::CopyFlowerTerrain(uint32 LandblockWord, TArray<uint8>& O
 	{
 		return 0;
 	}
+	const FLinearColor Shelter = bMarae ? AcWinterShelter::ShelterCorners(*this, LandblockWord) : FLinearColor::Transparent;
 	OutTerrain.Reserve(2 * Side * Side);
 	for (int32 Index = 0; Index < Side * Side; ++Index)
 	{
-		OutTerrain.Add(Tile->IndexPlane[Index * Stride]);
+		// Only the flower planner reads this copy. It still requires a
+		// surviving grass root and keeps the road and wear exclusions.
+		const uint8 Type = Tile->IndexPlane[Index * Stride];
+		OutTerrain.Add(bMarae ? AcWinterShelter::MaraeDressingType(Type, Shelter,
+			(Index % Side + 0.5f) / Side, (Index / Side + 0.5f) / Side) : Type);
 		OutTerrain.Add(Tile->WeightPlane[Index * Stride + 1]);
 	}
 	return Side;

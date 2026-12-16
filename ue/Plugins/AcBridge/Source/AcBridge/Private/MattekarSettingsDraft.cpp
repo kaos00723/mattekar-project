@@ -176,6 +176,20 @@ void UMattekarSettingsSubsystem::SetDraftItemTooltipComparison(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
+void UMattekarSettingsSubsystem::SetDraftColorItemsByCantrip(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bColorItemsByCantrip = bValue;
+	SettingsModel->RefreshDirty();
+}
+
+void UMattekarSettingsSubsystem::SetDraftRecklessnessOnMissile(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bRecklessnessOnMissile = bValue;
+	SettingsModel->RefreshDirty();
+}
+
 void UMattekarSettingsSubsystem::SetDraftDungeonMapRevealAll(bool bValue)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }

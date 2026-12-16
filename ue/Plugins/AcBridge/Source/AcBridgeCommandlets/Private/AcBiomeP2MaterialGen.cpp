@@ -39,6 +39,8 @@ namespace AcBiomeP2AssetGenPrivate
 {
 	constexpr const TCHAR* BiomeMotionFunctionPath =
 		TEXT("/Game/Mattekar/RuntimeContent/MF_AcBiomeMotion.MF_AcBiomeMotion");
+	constexpr const TCHAR* SpellScourFunctionPath =
+		TEXT("/Game/Mattekar/RuntimeContent/MF_AcSpellScour.MF_AcSpellScour");
 
 	static bool ConnectGrassShading(UMaterial* Material, UMaterialExpression* ShortGrass)
 	{
@@ -142,7 +144,12 @@ namespace AcBiomeP2AssetGenPrivate
 			&Material, UMaterialExpressionCollectionParameter::StaticClass(), 1380, 1740));
 		auto* Stand = Cast<UMaterialExpressionPerInstanceCustomData>(UMaterialEditingLibrary::CreateMaterialExpression(
 			&Material, UMaterialExpressionPerInstanceCustomData::StaticClass(), 1380, 1860));
-		if (!ExistingColor || !Frost || !Autumn || !Stand || !Bindings.Season || !Bindings.Cover || !Bindings.Role ||
+		UMaterialFunctionInterface* ScourFunction = LoadObject<UMaterialFunctionInterface>(
+			nullptr, SpellScourFunctionPath);
+		auto* ScourCall = Cast<UMaterialExpressionMaterialFunctionCall>(UMaterialEditingLibrary::CreateMaterialExpression(
+			&Material, UMaterialExpressionMaterialFunctionCall::StaticClass(), 1380, 1980));
+		if (!ExistingColor || !Frost || !Autumn || !Stand || !ScourFunction || !ScourCall ||
+			!ScourCall->SetMaterialFunction(ScourFunction) || !Bindings.Season || !Bindings.Cover || !Bindings.Role ||
 			!Bindings.Position || !Bindings.Origin || !Bindings.UpPoint)
 		{
 			return false;
@@ -166,7 +173,7 @@ namespace AcBiomeP2AssetGenPrivate
 		Frost->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
 		for (const TCHAR* Name : {TEXT("Surface"), TEXT("ExistingSubsurface"), TEXT("Season"), TEXT("Cover"),
 			TEXT("Role"), TEXT("Position"), TEXT("Origin"), TEXT("UpPoint"), TEXT("Tip"), TEXT("GrassSurface"),
-			TEXT("Autumn"), TEXT("Stand")})
+			TEXT("Autumn"), TEXT("Stand"), TEXT("Scour")})
 		{
 			Frost->Inputs.AddDefaulted_GetRef().InputName = Name;
 		}
@@ -197,7 +204,7 @@ float Height = dot(Position - Origin, Axis);
 float Rime = frac(sin(dot(floor(Position.xy / 37.0), float2(12.9898, 78.233))) * 43758.5453);
 float HeightMask = smoothstep(6.0, 32.0, Height);
 float TipMask = GrassSurface >= 0.5 ? max(HeightMask, smoothstep(0.52, 0.94, saturate(Tip))) : HeightMask;
-float Amount = Winter * Eligible * TipMask * lerp(0.45, 0.80, Rime);
+float Amount = Winter * Eligible * TipMask * lerp(0.45, 0.80, Rime) * (1.0 - saturate(Scour));
 if (Amount <= 0.0)
 {
 	return Surface;
@@ -218,6 +225,8 @@ return lerp(Surface, Snow, Amount);
 			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.UpPoint, FString(), Frost, TEXT("UpPoint")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(&VertexColor, TEXT("A"), Frost, TEXT("Tip")) &&
 			UMaterialEditingLibrary::ConnectMaterialExpressions(&GrassSurface, FString(), Frost, TEXT("GrassSurface")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Bindings.Position, FString(), ScourCall, TEXT("Position")) &&
+			UMaterialEditingLibrary::ConnectMaterialExpressions(ScourCall, FString(), Frost, TEXT("Scour")) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Frost, FString(), MP_BaseColor) &&
 			UMaterialEditingLibrary::ConnectMaterialProperty(Frost, TEXT("FrostSubsurface"), MP_SubsurfaceColor);
 		return bWired;
@@ -290,8 +299,10 @@ return lerp(Surface, Snow, Amount);
 			Create(UMaterialExpressionScalarParameter::StaticClass(), 2260));
 		auto* LawnCoordinates = Cast<UMaterialExpressionTextureCoordinate>(
 			Create(UMaterialExpressionTextureCoordinate::StaticClass(), 2340));
+		auto* PoseBaked = Cast<UMaterialExpressionScalarParameter>(
+			Create(UMaterialExpressionScalarParameter::StaticClass(), 2420));
 		if (!Season || !Cover || !Role || !Position || !Zero || !Up || !Origin || !UpPoint ||
-			!LawnFlowers || !LawnCoordinates || !DustedColor.A.Expression)
+			!LawnFlowers || !LawnCoordinates || !PoseBaked || !DustedColor.A.Expression)
 		{
 			return false;
 		}
@@ -313,6 +324,10 @@ return lerp(Surface, Snow, Amount);
 		LawnFlowers->DefaultValue = 0.0f;
 		LawnFlowers->bUseCustomPrimitiveData = true;
 		LawnFlowers->PrimitiveDataIndex = 3;
+		PoseBaked->ParameterName = TEXT("BiomeWinterPoseBaked");
+		PoseBaked->DefaultValue = 0.0f;
+		PoseBaked->bUseCustomPrimitiveData = true;
+		PoseBaked->PrimitiveDataIndex = 4;
 		Position->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
 		Zero->Constant = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
 		Up->Constant = FLinearColor(0.0f, 0.0f, 100.0f, 0.0f);
@@ -341,6 +356,14 @@ return lerp(Surface,Target,Winter*(Grass*0.92+Herb*0.9+Woody*0.6));
 			{TEXT("Role"), Role}}, 1500);
 		UMaterialExpressionCustom* Settle = AddWinterCustom(Material, TEXT("Winter ground cover settle and flower cull"),
 			TEXT(R"(
+[branch] if (Baked > 0.5)
+{
+    if (LawnFlowers > 0.5 && abs(LawnUV.x - 0.5) < 0.001 && Cover > 0.0 && Season > 0.0 && Season >= Variation)
+    {
+        return Origin - Position;
+    }
+    return Offset;
+}
 float Winter=saturate(Season)*saturate(Cover);
 float R=round(Role);
 float Deep=smoothstep(1.0,1.22,Cover);
@@ -372,6 +395,7 @@ return lerp(Settled,Origin-Position,Cull);
 			{TEXT("UpPoint"), UpPoint}, {TEXT("Variation"), &Variation}, {TEXT("Season"), Season},
 			{TEXT("Cover"), Cover}, {TEXT("Role"), Role}, {TEXT("Rebase"), &Rebase},
 			{TEXT("LawnFlowers"), LawnFlowers}, {TEXT("LawnUV"), LawnCoordinates},
+			{TEXT("Baked"), PoseBaked},
 			{TEXT("Camera"), Create(UMaterialExpressionCameraPositionWS::StaticClass(), 2180)}}, 1700);
 		if (!Color || !Settle) { return false; }
 		Settle->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSeasonGroundPlants.ush"));

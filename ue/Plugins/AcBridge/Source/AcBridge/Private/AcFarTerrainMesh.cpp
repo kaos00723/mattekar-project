@@ -143,14 +143,17 @@ namespace AcFarTerrainMesh
 				const float Turf = AcSpringMeadowType(Type);
 				float Meadow = Turf * AcSpringMeadowSlope(static_cast<float>(Normal.Z));
 				const float Shelter = Affinity > 0.0f || Meadow > 0.0f ? WinterShelter(EastM, NorthM) : 0.0f;
-				const float SiteCover = AcSeasonSiteCover(AcWinterShelter::Apply(Affinity, Shelter), NorthM, HeightM);
+				const float Arid = Turf > 0.0f ? SpringArid(EastM, NorthM) : 0.0f;
+				const float Open = Turf > 0.0f ? AcAutumnGround::OpenAt(EastM, NorthM) : 0.0f;
+				const float Oasis = AcOasisGrass(Arid, Turf) * Open;
+				const float SiteCover = AcSeasonSiteCover(Affinity * AcOasisWinter(1.0f - Shelter, Oasis), NorthM, HeightM);
 				Out.Colors.Add(SeasonalTypeColor(Type, SiteCover, static_cast<float>(Normal.Z)));
 				float Autumn = 0.0f;
 				if (Meadow > 0.0f)
 				{
-					Autumn = Meadow * AcSeasonSmoothStep(0.0f, 0.65f, Turf) * AcAutumnExposure(Shelter) *
-						AcAutumnGround::OpenAt(EastM, NorthM);
-					Meadow *= AcSeasonSpringAridMeadow(SpringArid(EastM, NorthM), 0.0f);
+					Autumn = Meadow * AcSeasonSmoothStep(0.0f, 0.65f, Turf) * Open *
+						AcOasisAutumn(AcAutumnExposure(Shelter), Oasis);
+					Meadow *= AcSeasonSpringAridMeadow(Arid * (1.0f - Oasis), 0.0f);
 				}
 				Out.SpringMeadow.Emplace(Meadow, AcSeasonSpringStage(NorthM, HeightM));
 				Out.AutumnMeadow.Emplace(Autumn, AcAutumnStage(NorthM, HeightM));

@@ -32,6 +32,8 @@ public:
 
 	/** WeenieClassId's wake, or null for a weenie that leaves none (anything but a spell projectile). */
 	const FAcSpellWake* Find(uint32 WeenieClassId) const { return Projectiles.Find(WeenieClassId); }
+	/** Default element wake for an unmapped spell projectile (e.g. custom or untyped spell weenies). */
+	const FAcSpellWake& GetFallbackWake() const { return FallbackWake; }
 	int32 Num() const { return Projectiles.Num(); }
 
 	/** The shipped table, read on first use; empty (no projectile stirs the wind) when it is missing or malformed. */
@@ -42,4 +44,5 @@ public:
 
 private:
 	TMap<uint32, FAcSpellWake> Projectiles;
+	FAcSpellWake FallbackWake{1.5f, 210.0f, 0.35f, FName(TEXT("magic"))};
 };

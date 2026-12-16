@@ -203,7 +203,7 @@ static uint32 FindNamedCombatVictim(const AcCore::FShadowState& World, std::stri
 
 void FAcNativeSessionWorker::ConfirmCombatTargetDeathLocked(uint32 ObjectId, const TCHAR* Source)
 {
-	if (!bEarlyAutoTarget.load() || !ObjectId || ObjectId == PlayerId || ConfirmedCombatDeaths.Contains(ObjectId))
+	if (!ObjectId || ObjectId == PlayerId || ConfirmedCombatDeaths.Contains(ObjectId))
 	{
 		return;
 	}
@@ -211,7 +211,7 @@ void FAcNativeSessionWorker::ConfirmCombatTargetDeathLocked(uint32 ObjectId, con
 	if (Object != WorldState.GetObjects().end() && (Object->second.Description.Weenie.ItemType & CombatCreatureItemType))
 	{
 		ConfirmedCombatDeaths.Add(ObjectId);
-		if (SelectedObjectId == ObjectId)
+		if (SelectedObjectId == ObjectId && bEarlyAutoTarget.load())
 		{
 			bEarlyAutoTargetPending = true;
 			UE_LOG(LogAcNativeSession, Verbose, TEXT("Native auto-target: selected 0x%08X died (%s)"), ObjectId, Source);
@@ -232,8 +232,8 @@ void FAcNativeSessionWorker::ObserveCombatAutoTargetLocked(const AcCore::FInboun
 	{
 		bEarlyAutoTargetPending = false;
 	}
-	else if (bEarlyAutoTarget.load() && (std::holds_alternative<AcCore::FUpdateMotion>(Message.Payload) ||
-		std::holds_alternative<AcCore::FUpdatePositionAndMovement>(Message.Payload)))
+	else if (std::holds_alternative<AcCore::FUpdateMotion>(Message.Payload) ||
+		std::holds_alternative<AcCore::FUpdatePositionAndMovement>(Message.Payload))
 	{
 		// Read the reduced wire state. The shadow already checked the instance and movement stamps.
 		const auto Object = WorldState.GetObjects().find(Message.ObjectId);
@@ -260,26 +260,23 @@ void FAcNativeSessionWorker::ObserveCombatAutoTargetLocked(const AcCore::FInboun
 		LastDefendedAttackTime.Reset();
 		bCombatAutoTargetPending = false;
 	}
-	if (bEarlyAutoTarget.load())
+	else if (Event->Type == EMagicCombatEventType::AttackerNotification)
 	{
-		if (Event->Type == EMagicCombatEventType::AttackerNotification)
+		const auto* Hit = std::get_if<AcCore::FCombatHit>(&Event->Payload);
+		if (Hit && Hit->HealthFraction == 0.0 && !Hit->OtherName.empty())
 		{
-			const auto* Hit = std::get_if<AcCore::FCombatHit>(&Event->Payload);
-			if (Hit && Hit->HealthFraction == 0.0 && !Hit->OtherName.empty())
-			{
-				ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Hit->OtherName), TEXT("weapon hit"));
-			}
+			ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Hit->OtherName), TEXT("weapon hit"));
 		}
-		else if (Event->Type == EMagicCombatEventType::KillerNotification)
+	}
+	else if (Event->Type == EMagicCombatEventType::KillerNotification)
+	{
+		const auto* Line = std::get_if<std::string>(&Event->Payload);
+		if (Line)
 		{
-			const auto* Line = std::get_if<std::string>(&Event->Payload);
-			if (Line)
+			const std::string_view Name = ReadKillVictimName(*Line);
+			if (!Name.empty())
 			{
-				const std::string_view Name = ReadKillVictimName(*Line);
-				if (!Name.empty())
-				{
-					ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Name), TEXT("kill notification"));
-				}
+				ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Name), TEXT("kill notification"));
 			}
 		}
 	}
@@ -297,8 +294,8 @@ void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPort
 	AutoTargetMode = Mode;
 	const bool bSelectionTrigger = bCombatAutoTargetPending && !SelectedObjectId;
 	const bool bHasAutoTarget = IsPlayerOptionEnabled(AC_PLAYER_OPTION_AUTO_TARGET);
-	const bool bModern = bEarlyAutoTarget.load();
-	const bool bEarlySelectionTrigger = bEarlyAutoTargetPending && bModern && bHasAutoTarget;
+	const bool bEarly = bEarlyAutoTarget.load();
+	const bool bEarlySelectionTrigger = bEarlyAutoTargetPending && bEarly && bHasAutoTarget;
 	bCombatAutoTargetPending = false;
 	bEarlyAutoTargetPending = false;
 	if ((!bModeChanged && !bSelectionTrigger && !bEarlySelectionTrigger) ||
@@ -322,8 +319,9 @@ void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPort
 	{
 		return;
 	}
+	const AcCore::FPlayerMovementSnapshot Movement = PlayerMovement.GetSnapshot();
 	AcCore::FSelectionKeyContext Context;
-	Context.Player = PlayerMovement.GetSnapshot().Position;
+	Context.Player = Movement.Position;
 	if (!Context.Player.CellId)
 	{
 		const auto& Objects = WorldState.GetObjects();
@@ -332,16 +330,35 @@ void FAcNativeSessionWorker::PumpCombatAutoTargetLocked(double Now, bool bInPort
 			Context.Player = Player->second.Description.Physics.Position;
 		}
 	}
+	const bool bPreferReach = Mode == ECombatMode::Melee && bNearestMeleeTarget.load();
+	const bool bClosest = bPreferReach || (Mode == ECombatMode::Missile && bClosestMissileTarget.load());
 	constexpr double RecentAttackerSeconds = 15.0;
-	const bool bRecentAttack = LastDefendedAttackTime.IsSet() &&
+	const bool bPreferAttacker = !bClosest && LastDefendedAttackTime.IsSet() &&
 		Now - LastDefendedAttackTime.GetValue() < RecentAttackerSeconds;
 	std::function<bool(uint32)> IsExcluded;
-	if (bModern && !ConfirmedCombatDeaths.IsEmpty())
+	if ((bEarly || bClosest) && !ConfirmedCombatDeaths.IsEmpty())
 	{
 		IsExcluded = [this](uint32 Id) { return ConfirmedCombatDeaths.Contains(Id); };
 	}
-	if (const std::optional<uint32> Target = AcCore::FindCombatAutoTarget(WorldState, Context, bRecentAttack, IsExcluded))
+	std::optional<uint32> Target;
+	if (bPreferReach)
 	{
+		// Estimate contact using the gap between the scaled bodies. The server still decides whether to move.
+		Target = AcCore::FindCombatAutoTarget(WorldState, Context, false, [this, &Movement](uint32 Id)
+		{
+			constexpr double MeleeGapMeters = 1.0;
+			return ConfirmedCombatDeaths.Contains(Id) ||
+				!PlayerMovement.IsWithinObjectRange(WorldState, Movement, Id, MeleeGapMeters);
+		});
+	}
+	if (!Target)
+	{
+		Target = AcCore::FindCombatAutoTarget(WorldState, Context, bPreferAttacker, IsExcluded);
+	}
+	if (Target)
+	{
+		UE_LOG(LogAcNativeSession, Verbose, TEXT("Native auto-target mode %u closest %d early death %d -> 0x%08X"),
+			static_cast<uint32>(Mode), bClosest, bEarlySelectionTrigger, *Target);
 		ChangeSelectionLocked(*Target);
 	}
 	else if (bEarlySelectionTrigger)

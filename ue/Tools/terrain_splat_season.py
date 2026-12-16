@@ -27,6 +27,7 @@ import precision_field
 from holtburg_ground_material import DESCRIPTION as TOWN_GROUND_DESCRIPTION
 from material_graph_edit import batch, quiet, require_no_play_session
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints
+from spell_scour_material import MF_OBJ as SPELL_SCOUR_MF, build_spell_scour_mf
 from terrain_splat_water import SHORE_ICE_INCLUDE, shallow_water_code
 from winter_road import DRY_ROAD_INCLUDE, SLUSH_HLSL, WEATHER_MPC
 
@@ -35,6 +36,8 @@ SEASON_THAW_INCLUDE = "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
 MEADOW_INCLUDE = "/Plugin/AcBridge/Private/AcAutumnMeadow.ush"
 WORLD_MPC = "/Game/Mattekar/RuntimeContent/MPC_AcWorld.MPC_AcWorld"
 SNOW_DESCRIPTION = "ADR 0062 settled winter snow (AcSeasonCover.ush)"
+LIVE_SCOUR_DESCRIPTION = "Spell scour clears live terrain snow (#8503)"
+LOW_DETAIL_DESCRIPTION = "Low tier settled snow (#8554)"
 WATER_DESCRIPTION_KEY = "wet bank rim"
 PUDDLE_DESCRIPTION = "DAT-authored terrain puddle affinity"
 
@@ -67,6 +70,14 @@ float WarmShelter = saturate(lerp(lerp(WinterShelter.x, WinterShelter.y, AridUV.
 float W = saturate(Winter) * (1.0 - WarmShelter);
 // Classic water's shallows freeze with the same sheltered weight.
 ShelteredWinter = W;
+// Grass in an arid neighbourhood can carry light seasonal cover. Leave
+// water, worn town ground and the road shoulder on the original climate.
+float Arid = lerp(lerp(SpringArid.x, SpringArid.y, AridUV.x), lerp(SpringArid.z, SpringArid.w, AridUV.x), AridUV.y);
+float OpenLand = lerp(lerp(AutumnOpen.x, AutumnOpen.y, AridUV.x), lerp(AutumnOpen.z, AutumnOpen.w, AridUV.x), AridUV.y);
+float Meadow = lerp(AcSpringMeadowType(BaseType), AcSpringMeadowType(OverType), saturate(OverWeight));
+float Unworn = 1.0 - smoothstep(0.025, 0.55, TownWear);
+float Oasis = AcOasisGrass(Arid, Meadow) * OpenLand * Unworn * (1.0 - smoothstep(0.02, 0.22, RoadCov));
+W = saturate(Winter) * AcOasisWinter(1.0 - WarmShelter, Oasis);
 [branch] if (W <= 0.0 && Spring <= 0.0 && Autumn <= 0.0)
 {
     return Ground;
@@ -75,11 +86,9 @@ ShelteredWinter = W;
 float Affinity = AcSeasonTypeAffinity(BaseType, OverType, OverWeight);
 // The town pass has already laid packed earth over the turf. Keep it clear
 // of meadow colour and the dry grass under a Winter roof.
-float Unworn = 1.0 - smoothstep(0.025, 0.55, TownWear);
 [branch] if (Autumn > 0.0)
 {
-    float Open = lerp(lerp(AutumnOpen.x, AutumnOpen.y, AridUV.x), lerp(AutumnOpen.z, AutumnOpen.w, AridUV.x), AridUV.y);
-    float Strength = Autumn * Unworn * Open * AcAutumnExposure(WarmShelter);
+    float Strength = Autumn * Unworn * OpenLand * AcOasisAutumn(AcAutumnExposure(WarmShelter), Oasis);
     float2 Field = AcMeadowField(Strength, LWCAbsXY, PixelDepth,
         BaseType, OverType, OverWeight, RoadWeight, RoadCov, NormalWS.z);
     [branch] if (Field.x <= 0.0)
@@ -96,8 +105,7 @@ float Unworn = 1.0 - smoothstep(0.025, 0.55, TownWear);
 {
     float Stage = AcSeasonSpringStage(-AbsXY.y * 0.01, HeightM);
     // Arid ground keeps its straw (#8111).
-    float Arid = lerp(lerp(SpringArid.x, SpringArid.y, AridUV.x), lerp(SpringArid.z, SpringArid.w, AridUV.x), AridUV.y);
-    Unworn *= AcSeasonSpringAridMeadow(Arid, 0.0);
+    Unworn *= AcSeasonSpringAridMeadow(Arid * (1.0 - Oasis), 0.0);
     float3 Turf = AcSpringTurf(Ground, Spring * Unworn, Stage, LWCAbsXY, PixelDepth,
         BaseType, OverType, OverWeight, RoadWeight, RoadCov, NormalWS.z);
     // Resolve melt only across a visible snow edge. Fade it out before the
@@ -168,7 +176,6 @@ float3 Straw = GroundLum * lerp(float3(1.30, 1.08, 0.70), float3(1.55, 1.04, 0.6
 float StrawStrength = lerp(0.75, 1.0, Verge);
 // Roofs stop snow, but the turf still goes dormant. Compress the bright flower
 // flecks baked into the grass texture into the same range as the dry fibres.
-float Meadow = lerp(AcSpringMeadowType(BaseType), AcSpringMeadowType(OverType), saturate(OverWeight));
 float Turf = smoothstep(0.24, 0.68, Meadow);
 // The released crowns of leafless trees keep 0.75 sky exposure (#7962).
 // Limit both the shade tint and the soft margin to stronger shelter.
@@ -183,9 +190,20 @@ float StrawPotential = AcSeasonStrawPotential(W, Affinity, WinterRoadWeight, Slo
 {
     return lerp(Ground, Straw, AcSeasonStraw(StrawPotential, 0.0) * StrawStrength);
 }
-float N = AcSeasonWindField(LWCAbsXY);
+// #8554: LowDetail is a literal per surface tier (1 at Low), so the compiler drops the unused path. Low keeps the
+// broad breakup, thaw islands and drip margin, and skips the sub-metre grain, the 640 cm tone and the glint.
+float N;
+float FineGrain = 0.0;
+if (LowDetail > 0.5)
+{
+    N = AcSeasonWindFieldLow(LWCAbsXY);
+}
+else
+{
+    N = AcSeasonWindField(LWCAbsXY);
+    FineGrain = AcSeasonFineGrain(LWCAbsXY);
+}
 float Breakup = saturate((N - 0.5) * 2.2 + 0.5);
-float FineGrain = AcSeasonFineGrain(LWCAbsXY);
 float Near = 1.0 - saturate(PixelDepth / 6000.0);
 // Fade the cover at the lip into the shelter over roughly 45 cm of the
 // baked edge. Both ends stay fixed while the wind frays the margin.
@@ -197,8 +215,13 @@ Cover = AcSeasonCoverFromBreakup(OpenPotential * max(0.75, SkyOpen), Breakup);
     Cover *= smoothstep(0.0, 1.0, Edge);
 }
 Cover *= AcSeasonThawRetention(LWCAbsXY, SiteScale, PixelDepth);
+// #8503: powerful spells blast snow outward with a thin raised/brighter rim ahead of the clearing front.
+float Scour = saturate(SpellScour);
+float ScourRim = saturate(SpellScourRim) * Cover;
+Cover = saturate(Cover * (1.0 - Scour) + ScourRim * 0.45);
 
 float3 Exposed = lerp(Ground, Straw, AcSeasonStraw(StrawPotential, Cover) * StrawStrength);
+Exposed *= lerp(1.0, 0.78, Scour * 0.65);
 
 // Frozen silt between the snow patches. Follow the actual marsh slice
 // through the bank blend, leaving the water and road responses separate.
@@ -215,12 +238,21 @@ if (Marsh > 0.0)
 // that fades out before it can shimmer, a broad wind-packed tone, a trace of the ground's own relief, and the
 // sky's blue where the ground turns from the sun. Dirt mixes into the broken cover on partial (dirt) land. (A
 // master patched before #7939 still binds a SnowColor pin; the shared albedo replaces it.)
-float Grain = FineGrain * Near +
-    (AcWorldValueNoise2(LWCAbsXY, 640.0, 59.0) - 0.5) * 0.9;
+float Grain = FineGrain * Near;
+if (LowDetail <= 0.5)
+{
+    Grain += (AcWorldValueNoise2(LWCAbsXY, 640.0, 59.0) - 0.5) * 0.9;
+}
 float3 Snow = AcSnowAlbedo * (1.0 + 0.21 * Grain);
 Snow *= lerp(0.90, 1.04, saturate(GroundLum * 4.0));
 Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
 Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - WinterAffinity));
+// The same ridge lifts drift vertices. Shade its packed foot blue-grey and
+// catch the light on its loose crest, even over already white, flat terrain.
+float Crest = smoothstep(0.40, 0.93, ScourRim);
+float Bank = smoothstep(0.02, 0.37, ScourRim) * (1.0 - Crest);
+Snow *= 1.0 + Crest * 0.76 - float3(0.49, 0.42, 0.28) * Bank;
+SnowRoughness = lerp(SnowRoughness, 0.28, ScourRim * 0.55);
 """ + SLUSH_HLSL + """
 // Use the town ground's filtered 75 cm wear map. The narrow spurs to doors
 // peak near 0.5, while traffic around destinations reaches 1. Break up the
@@ -241,7 +273,11 @@ float Footpath = 0.0;
     SnowRoughness = lerp(SnowRoughness, lerp(0.61, 0.40, Slush), Footpath);
 }
 // Near, fully covered snow glitters; the facets lie on the ground plane's cells.
-float3 Facet = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
+float3 Facet = float3(0.0, 0.0, 0.0);
+if (LowDetail <= 0.5)
+{
+    Facet = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
+}
 Glint = float3(Facet.x * Cover * saturate(WinterAffinity * 2.0 - 1.0) * (1.0 - Road) * (1.0 - Footpath), Facet.yz);
 return lerp(Exposed, Snow, Cover);
 """
@@ -367,7 +403,82 @@ def _ground_bindings(material, nodes):
     for offset, name in enumerate(("SpringArid", "SpringAridOrigin", "WinterShelter", "AutumnOpen",
                                    "WoodlandWest", "WoodlandCenter", "WoodlandEast")):
         bindings[name] = (_vector_parameter(material, nodes, name, x, y + 120 * offset), "RGBA")
+    scour_node = _spell_scour_node(material, nodes, x, y - 360)
+    bindings["SpellScour"] = (scour_node, "Scour")
+    bindings["SpellScourRim"] = (scour_node, "Rim")
+    bindings["LowDetail"] = (_low_detail_node(material, nodes, x, y - 520), "")
     return bindings
+
+
+def _low_detail_node(material, nodes, x, y):
+    """1 on the Low and Off surface tiers (SurfaceTierHigh off), 0 above: a literal the snow branch folds (#8554)."""
+    for node in nodes:
+        if isinstance(node, unreal.MaterialExpressionStaticSwitchParameter) and \
+                str(node.get_editor_property("desc") or "") == LOW_DETAIL_DESCRIPTION:
+            return node
+    full = EDIT.create_material_expression(material, unreal.MaterialExpressionConstant, x - 160, y)
+    reduced = EDIT.create_material_expression(material, unreal.MaterialExpressionConstant, x - 160, y + 60)
+    quiet(reduced, "r", 1.0)
+    switch = EDIT.create_material_expression(material, unreal.MaterialExpressionStaticSwitchParameter, x, y)
+    switch.set_editor_property("parameter_name", "SurfaceTierHigh")
+    switch.set_editor_property("default_value", True)
+    quiet(switch, "desc", LOW_DETAIL_DESCRIPTION)
+    if not EDIT.connect_material_expressions(full, "", switch, "True") or \
+            not EDIT.connect_material_expressions(reduced, "", switch, "False"):
+        raise RuntimeError("settled snow: cannot wire the Low tier switch")
+    return switch
+
+
+def _spell_scour_node(material, nodes, x, y):
+    scour_mf = unreal.load_asset(SPELL_SCOUR_MF)
+    if scour_mf is None:
+        build_spell_scour_mf()
+        scour_mf = unreal.load_asset(SPELL_SCOUR_MF)
+    if scour_mf is None:
+        raise RuntimeError("settled snow: missing MF_AcSpellScour")
+    for node in nodes:
+        if isinstance(node, unreal.MaterialExpressionMaterialFunctionCall):
+            fn = node.get_editor_property("material_function")
+            if fn and fn.get_name() == "MF_AcSpellScour":
+                node.set_material_function(scour_mf)
+                return node
+    call = EDIT.create_material_expression(material, unreal.MaterialExpressionMaterialFunctionCall, x, y)
+    if not call.set_material_function(scour_mf):
+        raise RuntimeError("settled snow: cannot bind MF_AcSpellScour")
+    return call
+
+
+def _apply_live_snow_scour(material, nodes):
+    """Gate MF_AcSurfaceWeather.SnowDepth by (1 - SpellScour) so active snowfall clears too."""
+    weather = _weather_node(nodes)
+    snow_source, snow_pin = _source(material, weather, "SnowDepth")
+    if isinstance(snow_source, unreal.MaterialExpressionCustom) and \
+            str(snow_source.get_editor_property("description") or "") == LIVE_SCOUR_DESCRIPTION:
+        scour = _spell_scour_node(material, nodes,
+                                  weather.get_editor_property("material_expression_editor_x") - 420,
+                                  weather.get_editor_property("material_expression_editor_y") + 200)
+        if not EDIT.connect_material_expressions(scour, "Scour", snow_source, "Scour"):
+            raise RuntimeError("settled snow: cannot refresh live snow scour gate")
+        return
+    scour = _spell_scour_node(material, nodes,
+                              weather.get_editor_property("material_expression_editor_x") - 420,
+                              weather.get_editor_property("material_expression_editor_y") + 200)
+    gate = EDIT.create_material_expression(material, unreal.MaterialExpressionCustom,
+                                           weather.get_editor_property("material_expression_editor_x") - 220,
+                                           weather.get_editor_property("material_expression_editor_y") + 160)
+    quiet(gate, "description", LIVE_SCOUR_DESCRIPTION)
+    quiet(gate, "output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    inputs = []
+    for name in ("Depth", "Scour"):
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        inputs.append(entry)
+    quiet(gate, "inputs", inputs)
+    quiet(gate, "code", "return Depth * (1.0 - saturate(Scour));")
+    if not EDIT.connect_material_expressions(snow_source, snow_pin, gate, "Depth") or \
+            not EDIT.connect_material_expressions(scour, "Scour", gate, "Scour") or \
+            not EDIT.connect_material_expressions(gate, "", weather, "SnowDepth"):
+        raise RuntimeError("settled snow: cannot wire live snow scour gate")
 
 
 def _vector_parameter(material, nodes, name, x, y):
@@ -531,6 +642,7 @@ def apply_settled_snow(material):
                             existing.get_editor_property("material_expression_editor_x"),
                             existing.get_editor_property("material_expression_editor_y"))
             _refresh_sheen(material, existing)
+            _apply_live_snow_scour(material, list(EDIT.get_material_expressions(material)))
             apply_glints(material, existing)
         if build.errors:
             raise RuntimeError(f"{material.get_name()}: settled snow does not compile: {build.errors}")
@@ -626,6 +738,7 @@ def apply_settled_snow(material):
         connect(depth, "", deeper, "B")
         connect(deeper, "", normal_stack, "Snow")
         _add_tracks(material, snow, water, x, y)
+        _apply_live_snow_scour(material, list(EDIT.get_material_expressions(material)))
         apply_glints(material, snow)
     if build.errors:
         raise RuntimeError(f"{material.get_name()}: settled snow does not compile: {build.errors}")

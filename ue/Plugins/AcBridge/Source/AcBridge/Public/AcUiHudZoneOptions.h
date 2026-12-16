@@ -21,11 +21,13 @@ struct FAcUiHudZoneOptions
 	 * to what fits (AcUiHudZones::ClampExperienceWidthShare).
 	 */
 	double ExperienceWidthShare = 2.0 / 3.0;
+	/** #8324: the experience bar shows XP and luminance as two stacked bars, so its zone is taller. */
+	bool bExperienceSplit = false;
 
 	bool operator==(const FAcUiHudZoneOptions& Other) const
 	{
 		return bVitalsHorizontal == Other.bVitalsHorizontal && bVitalsCompact == Other.bVitalsCompact &&
-			ExperienceWidthShare == Other.ExperienceWidthShare;
+			ExperienceWidthShare == Other.ExperienceWidthShare && bExperienceSplit == Other.bExperienceSplit;
 	}
 	bool operator!=(const FAcUiHudZoneOptions& Other) const { return !(*this == Other); }
 };

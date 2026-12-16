@@ -118,20 +118,19 @@ void UAcPreWorldScreen::RefreshSeasons()
 	const bool bCreating = Model && Model->GetMode() == EAcPreWorldPresentationMode::Creating;
 	const bool bRosterPage = Model && !bCreating && !IsWaitingState(Model);
 
-	// Winter's touches: on the character list and the waiting states, not in the creator (its preview is the
-	// focus there). Reduce Environmental Motion keeps the snow still by leaving it out.
-	const bool bWinter = Season && Season->GetEffectiveSeason() == EAcSeason::Winter && !bCreating;
+	// For the holiday period, show the winter decorations regardless of the Season setting or availability.
+	const bool bShowWinterDecorations = !bCreating;
 	const UMattekarPlayerSettings* PlayerSettings = GetDefault<UMattekarPlayerSettings>();
+	const bool bAnimateWinterDecorations = bShowWinterDecorations && !PlayerSettings->GetReduceEnvironmentalMotion();
 	if (Snowfall)
 	{
-		const bool bSnow = bWinter && !PlayerSettings->GetReduceEnvironmentalMotion();
-		Snowfall->SetVisibility(bSnow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		Snowfall->SetVisibility(bAnimateWinterDecorations ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	if (WinterHat)
 	{
-		WinterHat->SetVisibility(bWinter ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		WinterHat->SetVisibility(bShowWinterDecorations ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		// A little silly: the hat wobbles about its brim, and holds still under Reduce Environmental Motion.
-		const float Wobble = bWinter && World && !PlayerSettings->GetReduceEnvironmentalMotion()
+		const float Wobble = bAnimateWinterDecorations && World
 			? AcPreWorldSeasons::HatWobbleDegrees(World->GetRealTimeSeconds()) : 0.0f;
 		WinterHat->SetRenderTransformAngle(AcPreWorldSeasons::HatSocket().RotationDegrees + Wobble);
 	}
@@ -170,7 +169,6 @@ void UAcPreWorldScreen::RefreshSeasons()
 
 void UAcPreWorldScreen::HandleSeasonsNoticeOptions()
 {
-	HandleSeasonsNoticeDismiss();
 	UGameInstance* GameInstance = GetGameInstance();
 	UMattekarSettingsSubsystem* Settings =
 		GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
@@ -191,6 +189,7 @@ void UAcPreWorldScreen::HandleSeasonsNoticeDismiss()
 		const UMattekarSettingsSubsystem* SettingsSubsystem =
 			GameInstance ? GameInstance->GetSubsystem<UMattekarSettingsSubsystem>() : nullptr;
 		AcPreWorldSeasons::FNoticeAnswerGate AnswerGate;
+		AnswerGate.bAcknowledged = true;
 		AnswerGate.bShowing = bSeasonsNoticeShowing;
 		AnswerGate.bSeen = PlayerSettings->IsSeasonsNoticeSeen();
 		// As the first-run prompts: the editor's settings are the developer's, and automation runs unattended.
@@ -199,8 +198,7 @@ void UAcPreWorldScreen::HandleSeasonsNoticeDismiss()
 		AnswerGate.Override = AcPreWorldSeasons::NoticeOverride();
 		if (AcPreWorldSeasons::ShouldRecordNoticeAnswer(AnswerGate))
 		{
-			// #8231: recorded only once the player answers ("Got it" or "Season options"), so switching servers or
-			// relaunching before answering keeps the notice.
+			// #8231: only "Got it" records the notice as seen, so it returns across sessions until acknowledged.
 			PlayerSettings->SetSeasonsNoticeSeen(true);
 			FString Error;
 			if (!PlayerSettings->SaveValidated(Error))

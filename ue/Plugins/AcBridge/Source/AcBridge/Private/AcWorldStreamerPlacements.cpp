@@ -54,6 +54,7 @@
 #include "AcParticlePrograms.h"
 #include "AcStaticParticles.h"
 #include "Util/AcAutumnGround.h"
+#include "Util/AcWinterCap.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
 #include "Util/AcMeshCollision.h"
@@ -89,18 +90,6 @@ using AcUtil::AcLandblockMeters;  // a landblock is 8x8 cells of 24m
 // Bound the indivisible AddInstances/custom-data slice. A dense single-model batch can contain
 // thousands of trees, so model-level yielding alone still produces a visible game-thread spike.
 static constexpr int32 MaxSceneryInstancesPerStep = 256;
-
-// Each scenery component belongs to one landblock. Use its climate veto, not the
-// snow load under a tree (which can vanish on a towpath or an orchard's paving).
-static void BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWorldStreamer& Streamer,
-	uint32 LandblockWord, uint32 ModelId)
-{
-	if ((AcSeasonVegetation::IsWinterBroadleaf(ModelId) || AcSeasonVegetation::IsDustedWetlandTree(ModelId)) &&
-		!Streamer.IsWinterClimateProtected(LandblockWord))
-	{
-		Mesh.SetCustomPrimitiveDataFloat(AcSeasonVegetation::AutumnCrownIndex, 1.0f);
-	}
-}
 
 namespace
 {
@@ -1056,10 +1045,16 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		}
 		// Before the presentation owners below copy the shell's primitive data onto their pieces.
 		const float ShoreLoad = DockRamp && bOutdoor ? SampleWinterCover(LandblockWord, DockRamp->AcPos) : 0.0f;
-		const float WinterAffinity = bOutdoor && !bAirborneOrbiter ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
+		float WinterAffinity = bOutdoor && !bAirborneOrbiter ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
 		if (bOutdoor)
 		{
-			BindAutumnCrown(*Mesh, *this, LandblockWord, PresentationModelId);
+			const float Orchard = AcSeasonVegetation::OrchardWinterCover(*this, LandblockWord, PresentationModelId, P.AcPos, WinterAffinity);
+			if (Orchard != WinterAffinity)
+			{
+				WinterAffinity = Orchard;
+				Mesh->SetCustomPrimitiveDataFloat(AcWinterCap::AffinityDataIndex, Orchard);
+			}
+			AcSeasonVegetation::BindAutumnCrown(*Mesh, *this, LandblockWord, PresentationModelId);
 		}
 		if (WinterAffinity > 0.0f)
 		{
@@ -1351,7 +1346,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				/*SnowBindingClass=*/1, 0, 0, 0,
 				/*InstanceKey=*/bVolcanicDeadTree ? PresentationModelId : 0);
 			ApplyVolcanicDeadTreeMaterial(Hism, LandblockWord, PresentationModelId);
-			BindAutumnCrown(*Hism, *this, LandblockWord, PresentationModelId);
+			AcSeasonVegetation::BindAutumnCrown(*Hism, *this, LandblockWord, PresentationModelId);
 			if (AcSeasonVegetation::IsGroundFlower(PresentationModelId))
 			{
 				Hism->SetCustomPrimitiveDataFloat(AcSeasonVegetation::GroundFlowerPrimitiveData, 1.0f);
@@ -1405,7 +1400,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				{
 					CustomData.Add(AcSeasonVegetation::IsDustedConifer(PresentationModelId)
 						? SampleWinterLoad(LandblockWord, Placement.AcPos)
-						: SampleWinterCover(LandblockWord, Placement.AcPos));
+						: AcSeasonVegetation::OrchardWinterCover(*this, LandblockWord, PresentationModelId, Placement.AcPos,
+							SampleWinterCover(LandblockWord, Placement.AcPos)));
 					if (bFern)
 					{
 						CustomData.Add(AcAutumnGround::RustStand(LandblockWord, Placement.AcPos,

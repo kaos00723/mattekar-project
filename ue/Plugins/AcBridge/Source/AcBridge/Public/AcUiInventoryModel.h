@@ -598,6 +598,10 @@ public:
 	/** My order, rearranged: the owned items Iids take slots 0, 1, 2, ... in turn (one change, one broadcast). */
 	bool SetManualOrder(const TArray<int64>& Iids);
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Inventory") bool GetItemDetail(int64 Iid, FAcUiInventoryDetail& OutDetail) const;
+	/** #8221: Iid's detail without a copy, or null. Points into the model: valid until its details next change. */
+	const FAcUiInventoryDetail* FindItemDetail(int64 Iid) const { return DetailsByIid.Find(Iid); }
+	/** #8221: rises whenever the details change (one taken, pruned or reset), for a reader that polls them. */
+	uint64 GetDetailRevision() const { return DetailRevision; }
 	/** ADR 0017 P9b1 diagnostic: how much of the detail channel actually reached the
 	 *  model. Reported through the ADR 0011 mirror so "the UE reader ingests it" is an
 	 *  assertion rather than something a human once watched happen. OutValueBits is the
@@ -840,6 +844,7 @@ private:
 	FSimpleMulticastDelegate TradeChanged;
 	UPROPERTY(Transient) TArray<FAcUiInventoryOperationResult> RecentResults;
 	UPROPERTY(Transient) TMap<int64, FAcUiInventoryDetail> DetailsByIid;
+	uint64 DetailRevision = 0;
 	/**
 	 * #2321: the vendor's goods that left its list during the session (a purchase may keep its iid),
 	 * whose appraisals stay until the next inventory snapshot says whether the player owns them.

@@ -2,7 +2,7 @@ import json
 import unittest
 
 from tools.biome.town_index_v1 import Instance
-from tools.seasons import winter_coverage as winter
+from tools.seasons import town_dressing, winter_coverage as winter
 
 
 class WinterCoverageTests(unittest.TestCase):
@@ -38,6 +38,35 @@ class WinterCoverageTests(unittest.TestCase):
         district = winter.district(self.rows)
         self.rows.append(dict(self.rows[0], season="default", landblock="0x4140"))
         self.assertEqual(winter.district(self.rows), district)
+
+    def test_dressing_checks_drop_and_span_on_rotated_host(self):
+        # The pin clears the lintel. Only the short spray fits above the
+        # rotated door, which intersects the outer edge of the corn.
+        self.next["portals"] = [dict(center=[11.5, 75, 12.25], outward=[0, 1],
+                                     bottom_z_m=11, height_m=2.5, width_m=.8)]
+        row = dict(self.rows[0], mount=[-2, -4, 3.25], season="autumn",
+                   meshes=["/Game/Trim.SM_HangingCorn"])
+        self.assertTrue(winter.clear(self.next, row, ()))
+        self.assertFalse(town_dressing.fits_doorways(self.next, row))
+        row.update(season="spring", meshes=["/Game/Trim.SM_EaveSprig"])
+        self.assertTrue(town_dressing.fits_doorways(self.next, row))
+
+    def test_second_pass_spreads_hosts_and_respects_hand_fit(self):
+        rows = []
+        for block, data in self.blocks.items():
+            building = data["buildings"][0]
+            building["model"] = "0x01000830"
+            host = dict(model=building["model"], at=building["pos"], part="StaticMeshComponent_1")
+            for x in (-2.64, 2.64):
+                rows.append(dict(town="Village", landblock=block, host=host, mount=[x, -5.94, 3.32],
+                                 meshes=["/Game/Trim.SM_VelvetBow"]))
+        rows.append(dict(rows[0], season="spring", dissolve=True, meshes=["/Game/Trim.SM_DoorPosy"]))
+        added = town_dressing.generate(rows, self.blocks, {})
+        self.assertEqual(len(added), 3)
+        self.assertEqual({r["landblock"] for r in added if r["season"] == "autumn"}, set(self.blocks))
+        self.assertFalse(any(r["season"] == "spring" and r["landblock"] == "0x4040"
+                             and r["mount"] == rows[0]["mount"] for r in added))
+        self.assertTrue(all(r["dissolve"] and "light" not in r for r in added))
 
     def test_rotated_sign_door_and_cap_keep_group_together(self):
         sign = Instance("sign", 1, 1100, 7500, 1400, False, "Inn")

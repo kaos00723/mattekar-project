@@ -259,6 +259,16 @@ namespace AcUiKitMetrics
 	/** The kit's staged mark (no sell-state art): a corner wedge this share of the art's side. */
 	inline constexpr float ItemSlotStagedWedgeShare = 0.34f;
 	/**
+	 * #8221: the cantrip marks. An unexamined item's dashed edge (its width, dash and gap), and a tier's glow: its reach
+	 * up the art and its opacity at the art's foot, holding most of it through the lower half and gone at the top, so
+	 * the tier's colour takes over the type backdrop (an armour's blue would otherwise read as Major).
+	 */
+	inline constexpr float ItemSlotLootEdgeWidth = 1.0f;
+	inline constexpr float ItemSlotLootDash = 3.0f;
+	inline constexpr float ItemSlotLootGap = 2.0f;
+	inline constexpr float ItemSlotLootGlowReach = 1.0f;
+	inline constexpr float ItemSlotLootGlowAlpha = 0.9f;
+	/**
 	 * The throbber over art still loading: ItemSlotThrobberDots dots on a ring this share of the art's side across,
 	 * the lit one stepping on every ItemSlotThrobberStepSeconds with a fading tail behind it.
 	 */

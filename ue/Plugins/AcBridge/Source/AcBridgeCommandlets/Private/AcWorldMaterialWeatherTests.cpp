@@ -4,11 +4,13 @@
 
 #include "AcWorldMaterialWeather.h"
 #include "AcAssetLibrary.h"
+#include "AcSurfaceMaterialGeneratorLibrary.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionStaticSwitchParameter.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -117,6 +119,70 @@ bool FAcWorldMaterialWeatherSweepTest::RunTest(const FString&)
 	TestTrue(TEXT("the sweep found world masters"), InScope > 0 && Gated > 0);
 	AddInfo(FString::Printf(TEXT("%d lit world masters, %d tier-gated, %d still pending-backfill"),
 		InScope, Gated, Pending));
+	return true;
+}
+
+// Issue #8229: the fern importer rewired the composed film's dry colour to its leaf tissue, and the
+// Off tier kept drawing the vertex colour the gate was made over (white fronds).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcVegetationOffTierDryShadingTest,
+	"Mattekar.SurfaceResponse.VegetationOffTierDryShading",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcVegetationOffTierDryShadingTest::RunTest(const FString&)
+{
+	const TCHAR* const WorldPath = TEXT("/Game/Mattekar/Rendition/Probe/M_Fern");
+	UMaterial* Fern = NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
+	auto Constant = [Fern](float Value) {
+		auto* Node = CastChecked<UMaterialExpressionConstant>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Fern, UMaterialExpressionConstant::StaticClass()));
+		Node->R = Value;
+		return Node;
+	};
+	UMaterialEditorOnlyData* Data = Fern->GetEditorOnlyData();
+	Data->BaseColor.Connect(0, Constant(1.0f));
+	Data->Roughness.Connect(0, Constant(0.5f));
+	Data->Specular.Connect(0, Constant(0.5f));
+	if (!TestTrue(TEXT("the film composes"), UAcSurfaceMaterialGeneratorLibrary::ComposeVegetationWeather(Fern, true,
+		false, true)))
+	{
+		return false;
+	}
+	auto Recheck = [&]() {
+		Fern->UpdateCachedExpressionData();
+		return AcWorldMaterialWeather::Check(*Fern, WorldPath);
+	};
+	TestTrue(TEXT("a freshly composed film passes"), Recheck().IsEmpty());
+
+	UMaterialExpressionCustom* Film = nullptr;
+	for (UMaterialExpression* Expression : Fern->GetExpressions())
+	{
+		auto* Custom = Cast<UMaterialExpressionCustom>(Expression);
+		Film = Custom && Custom->Description == TEXT("Vegetation moving water film") ? Custom : Film;
+	}
+	if (!TestNotNull(TEXT("the film node"), Film)) { return false; }
+	UMaterialExpression* Tissue = Constant(0.2f);
+	Film->Inputs.FindByPredicate([](const FCustomInput& Pin) { return Pin.InputName == TEXT("DryColor"); })
+		->Input.Connect(0, Tissue);
+	TestTrue(TEXT("a dry colour rewired after composing is refused"), Recheck().Contains(TEXT("DryColor")));
+
+	TestTrue(TEXT("composing again"), UAcSurfaceMaterialGeneratorLibrary::AddVegetationTierGates(Fern));
+	TestTrue(TEXT("composing again points the Off tier at the new dry colour"), Recheck().IsEmpty());
+	bool bOffReadsTissue = false;
+	for (UMaterialExpression* Expression : Fern->GetExpressions())
+	{
+		const auto* Gate = Cast<UMaterialExpressionStaticSwitchParameter>(Expression);
+		bOffReadsTissue |= Gate && Gate->ParameterName == TEXT("SurfaceTierEnabled") && Gate->B.Expression == Tissue;
+	}
+	TestTrue(TEXT("the Off pin reads the tissue"), bOffReadsTissue);
+
+	// The same source read through a different channel mask shades differently too.
+	FExpressionInput& DryRoughness = Film->Inputs.FindByPredicate([](const FCustomInput& Pin) {
+		return Pin.InputName == TEXT("DryRoughness");
+	})->Input;
+	DryRoughness.SetMask(1, 0, 1, 0, 0);
+	TestTrue(TEXT("a dry input remasked after composing is refused"), Recheck().Contains(TEXT("DryRoughness")));
+	TestTrue(TEXT("composing again after the remask"), UAcSurfaceMaterialGeneratorLibrary::AddVegetationTierGates(Fern));
+	TestTrue(TEXT("composing again follows the new mask"), Recheck().IsEmpty());
 	return true;
 }
 

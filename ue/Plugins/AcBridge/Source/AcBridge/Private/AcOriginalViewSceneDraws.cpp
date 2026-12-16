@@ -515,9 +515,22 @@ void AppendOriginalViewMesh(UAcRuntimeContentCacheDomain& Cache,
 	{
 		return;
 	}
+	if (Room && Room->bAdmitWhole)
+	{
+		const FBoxSphereBounds Bounds = Mesh->GetBounds().TransformBy(Placement.Transform);
+		if (!AcOriginalView::IntersectsPortalWindows(OutFrame, Room->Windows, FVector3f(Bounds.Origin - Camera),
+			static_cast<float>(Bounds.SphereRadius)))
+		{
+			return;
+		}
+	}
 	TArray<AcOriginalView::FLocalLight, TInlineAllocator<AcOriginalView::MaxIndoorDeviceLights>> Nearby;
-	const FOriginalViewRoomLighting Lighting = Room
+	FOriginalViewRoomLighting Lighting = Room
 		? SelectOriginalViewMeshLights(*Mesh, Placement.Transform, Camera, *Room, Nearby) : FOriginalViewRoomLighting{};
+	if (Room && Room->bAdmitWhole)
+	{
+		Lighting.Windows = {};
+	}
 #if WITH_DEV_AUTOMATION_TESTS
 	const int32 DrawCountBefore = OutFrame.Draws.Num();
 #endif

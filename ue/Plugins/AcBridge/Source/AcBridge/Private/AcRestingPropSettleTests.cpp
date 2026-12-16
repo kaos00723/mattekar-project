@@ -334,6 +334,39 @@ bool FAcRestingPropSettleTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	// A mirrored rig supplies posed bounds instead of a static item mesh. The scaled Academy
+	// books exceed the generic prop-size limit but are known tabletop items.
+	{
+		const FVector TableOrigin(1500, 0, 0);
+		UStaticMeshComponent* RetailTable = SpawnSettleTestMesh(*World, *TableMesh, TableOrigin);
+		AActor* TableOwner = RetailTable->GetOwner();
+		UAcAuthoredPropComponent::Attach(*RetailTable, 0x0200129Du);
+		UAcAuthoredPropComponent* Overlay = TableOwner->FindComponentByClass<UAcAuthoredPropComponent>();
+		UStaticMeshComponent* DrawnTop = NewObject<UStaticMeshComponent>(TableOwner);
+		DrawnTop->SetupAttachment(RetailTable);
+		DrawnTop->SetRelativeLocation(FVector(0, 0, 69.0));
+		DrawnTop->SetStaticMesh(TopMesh);
+		AcUtil::PrepareCameraBody(*DrawnTop);
+		DrawnTop->RegisterComponent();
+		Overlay->Parts.Add(DrawnTop);
+		Overlay->bLoadAttempted = true;
+		Overlay->Present(0.25f, true, false);
+
+		AActor* MirroredBook = World->SpawnActor<AActor>();
+		const FBox BookPose(FVector(-29, -18, 0), FVector(29, 18, 4));
+		const FBox NativeBounds = BookPose.TransformBy(FTransform(FRotator(0, 45, 0), TableOrigin + FVector(0, 0, 79.5)));
+		const auto Measure = [&](const FBox& Box)
+		{
+			return UAcRestingPropSettleComponent::MeasureMirroredSupportLift(*MirroredBook, Box, BookPose.GetSize(), true);
+		};
+		TestNearlyEqual(TEXT("A rotated mirrored book lowers onto the drawn tabletop"), Measure(NativeBounds), -7.0, 0.05);
+		TestEqual(TEXT("A large generic prop stays at its placed height"),
+			UAcRestingPropSettleComponent::MeasureMirroredSupportLift(*MirroredBook, NativeBounds, BookPose.GetSize(), false), 0.0);
+		TestEqual(TEXT("A distant prop stays at its placed height"), Measure(NativeBounds.ShiftBy(FVector(0, 0, 30))), 0.0);
+		Overlay->Present(0.25f, false, false);
+		TestEqual(TEXT("Removing the Remastered support clears the mirrored book lift"), Measure(NativeBounds), 0.0);
+	}
+
 	// #4426 outdoors: a bronze gear 42 cm across and 6 thick floats 2 cm over the ground, and its twin is set 3 cm
 	// into it. The floating one comes down; the set one is touching, not lifted out of the ground.
 	UStaticMesh* GroundMesh = CreateSettleTestBox(FVector3f(-200, -200, -10), FVector3f(200, 200, 0));

@@ -127,7 +127,7 @@ static constexpr float GlowStrength = .054f;
 // tint is as bright as magenta, the tint 02DF was tuned in (Rec. 709 luminance of the linear tint).
 // At full light Incunabula Vault's pale green cards, two and a half times as bright, bleached its
 // walls (#4410). A lightless fixture's halo, which is that fixture's only light, and a volcano's
-// stand-ins keep their own tuning.
+// stand-ins keep their own tuning; outdoors, with no light, a fixture's halo takes the cards' air share.
 static constexpr float CardLightShare = .1f;
 static constexpr float CardGlowShare = 3.f;
 static constexpr float ReferenceTintLuminance = .2126f * 1.f + .7152f * .1f + .0722f * .75f;
@@ -219,6 +219,23 @@ void UAcGlowCardLightComponent::Attach(UAcStaticParticleComponent& Program)
 	});
 }
 
+void UAcGlowCardLightComponent::ReattachForMove(UAcStaticParticleComponent& Program, uint32 PreviousCellId)
+{
+	const auto IsInterior = [](uint32 CellId) { return (CellId & 0xFFFF) >= 0x100; };
+	const bool bInterior = IsInterior(Program.ParentCellId);
+	if (bInterior == IsInterior(PreviousCellId) && (bInterior || (Program.ParentCellId >> 16) == (PreviousCellId >> 16)))
+	{
+		return;
+	}
+	AActor* Actor = Program.GetOwner();
+	UAcGlowCardLightComponent* Existing = Actor ? Actor->FindComponentByClass<UAcGlowCardLightComponent>() : nullptr;
+	if (Existing && Existing->Source == &Program)
+	{
+		Existing->DestroyComponent();
+	}
+	Attach(Program);
+}
+
 void UAcGlowCardLightComponent::AttachWithSites(UAcStaticParticleComponent& Program,
 	TFunctionRef<const FAcVolcanicGroundEnvelope*(uint32 LandblockWord)> FindSite)
 {
@@ -230,18 +247,29 @@ void UAcGlowCardLightComponent::AttachWithSites(UAcStaticParticleComponent& Prog
 		if (Existing->Source == &Program) { return; }
 		Existing->DestroyComponent();
 	}
-	// Every card, indoors or out; a lightless fixture's halo only indoors (outdoors a fixture's own
-	// remaster carries its glow). Outdoors a card off a volcano is its air alone (#3724).
+	// Every card, indoors or out. A placed lightless fixture's halo only indoors: outdoors its own
+	// remaster carries its glow. A server object's halo (a Virindi cache's, #8555) has no remaster to
+	// carry it, so it stands in outdoors too (not a stationary creature's: it is no fixture). Outdoors a
+	// card off a volcano, and any fixture's halo, is its air alone (#3724), which daylight washes out as
+	// it did retail's additive sprite.
 	const bool bInterior = (Program.ParentCellId & 0xFFFF) >= 0x100;
-	if (!Program.bGlowCard && !(Program.bGlowFixture && bInterior)) { return; }
+	const bool bServerFixture = Program.bPlacedObject && !Program.bPlacedCreature;
+	if (!Program.bGlowCard && !(Program.bGlowFixture && (bInterior || bServerFixture))) { return; }
 	const uint32 LandblockWord = Program.ParentCellId >> 16;
-	const FAcVolcanicGroundEnvelope* Site = (!bInterior && !AcWorldStreamerPrivate::IsVolcanicStudyLandblock(LandblockWord))
-		? FindSite(LandblockWord) : nullptr;
+	// Only a card on a volcano's ground fakes the crater's heat.
+	const FAcVolcanicGroundEnvelope* Site = (Program.bGlowCard && !bInterior &&
+		!AcWorldStreamerPrivate::IsVolcanicStudyLandblock(LandblockWord)) ? FindSite(LandblockWord) : nullptr;
 	UAcGlowCardLightComponent* Component = NewObject<UAcGlowCardLightComponent>(Actor);
 	Component->Source = &Program;
 	Component->bFixture = Program.bGlowFixture;
 	Component->bOutdoor = !bInterior;
 	Component->bAirOnly = !bInterior && !Site;
+	// Outdoors a fixture's halo has no light to carry its glow, so its air carries it as a card's does
+	// (matched live to retail's halo on a Virindi cache by night, #8555).
+	if (Program.bGlowFixture && !bInterior)
+	{
+		Component->GlowShare = CardGlowShare;
+	}
 	if (Site)
 	{
 		Component->Scale = VolcanicSiteScale;
@@ -252,6 +280,11 @@ void UAcGlowCardLightComponent::AttachWithSites(UAcStaticParticleComponent& Prog
 	}
 	Actor->AddInstanceComponent(Component);
 	Component->RegisterComponent();
+}
+
+bool UAcGlowCardLightComponent::IsSourcePresented(const UAcStaticParticleComponent& Source)
+{
+	return !Source.bPlacedObject || (Source.bPlacedVisible && Source.bPlacedDrawPrimitives);
 }
 
 bool UAcGlowCardLightComponent::ReadCard()
@@ -539,6 +572,7 @@ void UAcGlowCardLightComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	// frame, a brazier), needs no stand-in while it does.
 	const bool bShown = Distance < AirDrawCm && Assets &&
 		!AcGlowCard::AreShown(Assets->GetRequestedEffectsRendition()) && Source->IsCellEligible() &&
+		IsSourcePresented(*Source) &&
 		!(bFixture && (FAcFixtureOwnLight::IsLighting(*GetOwner()) || UAcFireComponent::IsBurning(*GetOwner())));
 	// A card on a lit fixture (over a candle, round a torch) was that fixture's glow: its own light
 	// stands in for it. A room places its statics over several frames, so the card asks again

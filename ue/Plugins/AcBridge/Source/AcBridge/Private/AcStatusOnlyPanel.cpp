@@ -11,6 +11,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SGridPanel.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
@@ -147,15 +148,10 @@ FText FAcStatusOnlyPanelSnapshot::FormatRendererPhase() const
 		: NSLOCTEXT("AcStatusOnly", "PhasePausing", "Pausing 3D rendering...");
 }
 
-FText FAcStatusOnlyPanelSnapshot::FormatHint() const
-{
-	return bManualMode
-		? FText::GetEmpty()
-		: NSLOCTEXT("AcStatusOnly", "FocusHint", "Focus this window to resume 3D rendering.");
-}
 
 void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 {
+	bCompact = InArgs._Compact;
 	if (const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
 	{
 		SolidWhiteBrush = *WhiteBrush;
@@ -225,12 +221,12 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 	[
 		SAssignNew(BackdropBorder, SBorder)
 		.BorderImage(&SolidWhiteBrush)
-		.HAlign(HAlign_Center)
-		.VAlign(VAlign_Center)
-		.Padding(FMargin(24.0f))
+		.HAlign(bCompact ? HAlign_Fill : HAlign_Center)
+		.VAlign(bCompact ? VAlign_Fill : VAlign_Center)
+		.Padding(FMargin(bCompact ? 0.0f : 24.0f))
 		[
 			SNew(SBox)
-			.MinDesiredWidth(460.0f)
+			.MinDesiredWidth(bCompact ? 0.0f : 460.0f)
 			.MaxDesiredWidth(640.0f)
 			[
 				SAssignNew(CardOutlineBorder, SBorder)
@@ -254,6 +250,7 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 							[
 								SAssignNew(CharacterNameText, STextBlock)
 								.Text(LastSnapshot.FormatCharacterName())
+								.OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 							]
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
@@ -287,50 +284,49 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 							]
 						]
 
-						// Vitals bars
 						+ SVerticalBox::Slot()
-						.AutoHeight()
-						.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
+						.FillHeight(1.0f)
+						.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 						[
-							VitalsGrid
-						]
-
-						// Compact status grid
-						+ SVerticalBox::Slot()
-						.AutoHeight()
-						.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
-						[
-							SAssignNew(DetailsBoxBorder, SBorder)
-							.BorderImage(&SolidWhiteBrush)
-							.Padding(FMargin(12.0f, 10.0f))
+							SNew(SScrollBox)
+							+ SScrollBox::Slot()
 							[
-								DetailsGrid
-							]
-						]
+								SNew(SVerticalBox)
 
-						// Recent chat / VTank activity
-						+ SVerticalBox::Slot()
-						.AutoHeight()
-						.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
-						[
-							SAssignNew(ActivityBoxBorder, SBorder)
-							.BorderImage(&SolidWhiteBrush)
-							.Padding(FMargin(12.0f, 10.0f))
-							[
-								ActivityList
-							]
-						]
+								// Vitals bars
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
+								[
+									VitalsGrid
+								]
 
-						// Resume hint
-						+ SVerticalBox::Slot()
-						.AutoHeight()
-						.HAlign(HAlign_Center)
-						.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
-						[
-							SAssignNew(HintText, STextBlock)
-							.Justification(ETextJustify::Center)
-							.AutoWrapText(true)
-							.Text(LastSnapshot.FormatHint())
+								// Compact status grid
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
+								[
+									SAssignNew(DetailsBoxBorder, SBorder)
+									.BorderImage(&SolidWhiteBrush)
+									.Padding(FMargin(12.0f, 10.0f))
+									[
+										DetailsGrid
+									]
+								]
+
+								// Recent chat / VTank activity
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
+								[
+									SAssignNew(ActivityBoxBorder, SBorder)
+									.BorderImage(&SolidWhiteBrush)
+									.Padding(FMargin(12.0f, 10.0f))
+									[
+										ActivityList
+									]
+								]
+							]
 						]
 						+ SVerticalBox::Slot()
 						.AutoHeight()
@@ -339,6 +335,7 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 							SAssignNew(RestoreButton, SButton)
 							.Tag(FName(TEXT("StatusOnlyRestore")))
 							.IsFocusable(false)
+							.ContentPadding(FMargin(22.0f, 6.0f))
 							.OnClicked_Lambda([OnRestore = InArgs._OnRestore]()
 							{
 								OnRestore.ExecuteIfBound();
@@ -465,13 +462,13 @@ void SAcStatusOnlyPanel::RefreshTheme()
 	}
 
 	const FSlateFontInfo IdentityFont = AcTextStyle::Font(AcTextStyle::EAcTextRole::Identity,
-		AcTextStyle::EAcTextSurface::Hud, 18);
+		AcTextStyle::EAcTextSurface::Hud, bCompact ? 27 : 18);
 	const FSlateFontInfo TitleFont = AcTextStyle::Font(AcTextStyle::EAcTextRole::WindowTitle,
-		AcTextStyle::EAcTextSurface::Hud, 13);
+		AcTextStyle::EAcTextSurface::Hud, bCompact ? 20 : 13);
 	const FSlateFontInfo BodyFont = AcTextStyle::Font(AcTextStyle::EAcTextRole::Body,
-		AcTextStyle::EAcTextSurface::Hud);
+		AcTextStyle::EAcTextSurface::Hud, bCompact ? 19 : 0);
 	const FSlateFontInfo CaptionFont = AcTextStyle::Font(AcTextStyle::EAcTextRole::Caption,
-		AcTextStyle::EAcTextSurface::Hud);
+		AcTextStyle::EAcTextSurface::Hud, bCompact ? 17 : 0);
 	RestoreButtonLabel->SetFont(BodyFont);
 
 	if (CharacterNameText)
@@ -493,13 +490,13 @@ void SAcStatusOnlyPanel::RefreshTheme()
 	const TSharedPtr<STextBlock> MutedLabels[] = {
 		HealthLabelText, StaminaLabelText, ManaLabelText,
 		TargetLabelText, StanceLabelText, LocationLabelText, LinkLabelText, VramLabelText,
-		ActivityHeadingText, ActivityEmptyText, HintText,
+		ActivityHeadingText, ActivityEmptyText,
 	};
 	for (const TSharedPtr<STextBlock>& Label : MutedLabels)
 	{
 		if (Label)
 		{
-			Label->SetFont(Label == ActivityHeadingText || Label == ActivityEmptyText || Label == HintText
+			Label->SetFont(Label == ActivityHeadingText || Label == ActivityEmptyText
 				? CaptionFont : BodyFont);
 			Label->SetColorAndOpacity(TextMuted);
 		}
@@ -648,12 +645,6 @@ void SAcStatusOnlyPanel::UpdateSnapshot(const FAcStatusOnlyPanelSnapshot& InSnap
 			LineWidget->SetVisibility(EVisibility::Collapsed);
 		}
 	}
-
-	if (HintText)
-	{
-		HintText->SetText(LastSnapshot.FormatHint());
-		HintText->SetVisibility(LastSnapshot.bManualMode ? EVisibility::Collapsed : EVisibility::HitTestInvisible);
-	}
 }
 
 FText SAcStatusOnlyPanel::GetCharacterNameText() const
@@ -679,9 +670,4 @@ FText SAcStatusOnlyPanel::GetLinkText() const
 FText SAcStatusOnlyPanel::GetVramText() const
 {
 	return VramValueText ? VramValueText->GetText() : FText::GetEmpty();
-}
-
-FText SAcStatusOnlyPanel::GetHintText() const
-{
-	return HintText ? HintText->GetText() : FText::GetEmpty();
 }

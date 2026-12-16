@@ -59,7 +59,6 @@ struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 	float VramUsedMb = 0.0f;
 	float VramBudgetMb = 0.0f;
 	bool bRendererHibernated = false;
-	bool bManualMode = false;
 
 	TArray<FAcStatusOnlyChatEntry> RecentChat;
 
@@ -73,7 +72,6 @@ struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 	FText FormatLink() const;
 	FText FormatVram() const;
 	FText FormatRendererPhase() const;
-	FText FormatHint() const;
 };
 
 /**
@@ -84,7 +82,10 @@ struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 class ACBRIDGE_API SAcStatusOnlyPanel final : public SCompoundWidget
 {
 public:
-	SLATE_BEGIN_ARGS(SAcStatusOnlyPanel) {}
+	SLATE_BEGIN_ARGS(SAcStatusOnlyPanel)
+		: _Compact(false)
+	{}
+		SLATE_ARGUMENT(bool, Compact)
 		SLATE_EVENT(FSimpleDelegate, OnRestore)
 	SLATE_END_ARGS()
 
@@ -99,7 +100,6 @@ public:
 	FText GetLocationText() const;
 	FText GetLinkText() const;
 	FText GetVramText() const;
-	FText GetHintText() const;
 
 private:
 	void AddVitalRow(SGridPanel& Grid, int32 Row, const FText& Label, TSharedPtr<STextBlock>& OutLabel,
@@ -109,6 +109,7 @@ private:
 
 	FAcStatusOnlyPanelSnapshot LastSnapshot;
 	FDelegateHandle PresentationRefreshHandle;
+	bool bCompact = false;
 
 	FSlateBrush SolidWhiteBrush;
 	FButtonStyle RestoreButtonStyle;
@@ -151,7 +152,6 @@ private:
 	TSharedPtr<STextBlock> ActivityHeadingText;
 	TSharedPtr<STextBlock> ActivityEmptyText;
 	TArray<TSharedPtr<STextBlock>> ActivityLineTexts;
-	TSharedPtr<STextBlock> HintText;
 	TSharedPtr<SButton> RestoreButton;
 	TSharedPtr<STextBlock> RestoreButtonLabel;
 };

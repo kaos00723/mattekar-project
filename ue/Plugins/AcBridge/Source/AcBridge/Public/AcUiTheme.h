@@ -441,6 +441,29 @@ struct ACBRIDGE_API FAcUiThemeWindows
 	UPROPERTY() FAcUiThemeColor Map{TEXT("#7fd0c8"), TEXT("#a0e4dc")};
 };
 
+/**
+ * (13) `loot`: an item's best cantrip tier (#8221, Interface > Experimental's Color Items by Cantrip): Mattekar's own
+ * take on the classic loot colours, green, teal, blue, purple and orange for Minor, Moderate, Major, Epic and
+ * Legendary (an item with no cantrip stays plain, color.text). Drawn as a glow under an item slot's art and as an item
+ * tooltip's name, so each reads at 4.5:1 on the panel.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeLoot
+{
+	GENERATED_BODY()
+
+	/** (13) Minor cantrips (loot.minor). */
+	UPROPERTY() FAcUiThemeColor Minor{TEXT("#62d26f"), TEXT("#8ff59a")};
+	/** (13) Moderate cantrips, retail's old tier between Minor and Major (loot.moderate; the user's call: its own teal). */
+	UPROPERTY() FAcUiThemeColor Moderate{TEXT("#2fc7c0"), TEXT("#6fe6df")};
+	/** (13) Major cantrips (loot.major). */
+	UPROPERTY() FAcUiThemeColor Major{TEXT("#4f9dff"), TEXT("#86bcff")};
+	/** (13) Epic cantrips (loot.epic). */
+	UPROPERTY() FAcUiThemeColor Epic{TEXT("#c088ff"), TEXT("#cfa4ff")};
+	/** (13) Legendary cantrips (loot.legendary). */
+	UPROPERTY() FAcUiThemeColor Legendary{TEXT("#ff9330"), TEXT("#ffb066")};
+};
+
 /** The whole file below its `schema`/`version` header. */
 USTRUCT()
 struct ACBRIDGE_API FAcUiThemeSchema
@@ -457,6 +480,7 @@ struct ACBRIDGE_API FAcUiThemeSchema
 	UPROPERTY() FAcUiThemeChat Chat;
 	UPROPERTY() FAcUiThemeDamage Damage;
 	UPROPERTY() FAcUiThemeWindows Window;
+	UPROPERTY() FAcUiThemeLoot Loot;
 };
 
 /** Both contrast variants of one token, in linear space. */
@@ -530,7 +554,7 @@ namespace AcUiTheme
 	/** The theme file's `schema` string. */
 	inline constexpr const TCHAR* SchemaName = TEXT("mattekar.ui.theme");
 	/** The schema version this build reads; mods gate on it (UAcUiThemeLibrary). */
-	inline constexpr int32 SchemaVersion = 12;
+	inline constexpr int32 SchemaVersion = 13;
 
 	/** Every colour token this build knows, in schema order (the `face` group is Refs.Face). */
 	ACBRIDGE_API const TArray<FName>& GetTokens();

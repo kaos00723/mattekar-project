@@ -42,7 +42,10 @@ namespace AcWorldMaterialWeather
 		TMultiMap<const UMaterialExpression*, FLink> Links;
 	};
 
-	/** A world master the rule governs: a lit opaque/masked surface material under a content root. */
+	/** Whether two inputs read the same output of the same expression. */
+	bool IsSameSource(const FExpressionInput& First, const FExpressionInput& Second);
+
+	/** A world master the rule governs:a lit opaque/masked surface material under a content root. */
 	bool IsInScope(const UMaterial& Material, FStringView PackagePath);
 	/** Whether the graph holds a weather stage at all: the SurfaceResponseStrength parameter that
 	 *  compose_wet_only and ComposeVegetationWeather add, or a call to MF_AcSurfaceWeather. */
@@ -78,4 +81,9 @@ public:
 	/** Empty when Material, saved at AssetPath, satisfies the world-material weather rule. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Weather")
 	static FString CheckWorldMaterialWeather(UMaterial* Material, const FString& AssetPath);
+
+	/** Whether a vegetation film's SurfaceTierEnabled gate passes something other than the film's
+	 *  current dry input when the tier is Off (#8229), whatever else Check would report first. */
+	UFUNCTION(BlueprintCallable, Category = "Mattekar|Weather")
+	static bool HasStaleVegetationOffTier(UMaterial* Material);
 };

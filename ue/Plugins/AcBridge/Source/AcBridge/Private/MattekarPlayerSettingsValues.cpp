@@ -289,6 +289,8 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	FloatingCombatText = EAcFloatingCombatText::Both;
 	bFloatingCombatTextMisses = true;
 	bItemTooltipComparison = false;
+	bColorItemsByCantrip = false;
+	bRecklessnessOnMissile = false;
 	ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
 	bDungeonMapRevealAll = false;
 	bWindowDocking = false;

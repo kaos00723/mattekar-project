@@ -66,6 +66,8 @@ static constexpr float TerrainHistoryCommitSeconds = 0.5f;
 
 static TAutoConsoleVariable<int32> CVarSurfaceEnabled(TEXT("ac.weather.surface.Enabled"), 1,
 	TEXT("Master weather surface-response gate (0 = surfaces stay dry; ADR 0016)."));
+static TAutoConsoleVariable<int32> CVarWinterPrints(TEXT("ac.weather.surface.WinterPrints"), 1,
+	TEXT("Winter footprints and resting straw press (Low/High/Ultra). Zero disables footprint decals."));
 // Developer override, not the durable player setting (ADR 0016 section 7).
 static TAutoConsoleVariable<float> CVarForceWetness(TEXT("ac.weather.surface.ForceWetness"), -1.0f,
 	TEXT("Force surface wetness for testing (-1 = authored, otherwise 0..1)."));
@@ -290,7 +292,12 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 		Assets->SetSurfaceShaderTier(
 			AcSurfaceResponsePrivate::SelectShaderTier(QualityPolicy, bFrameContextValid));
 	}
-	UpdateContactDemand(QualityPolicy.ShouldHoldContactDemand(bFrameContextValid));
+	const bool bWinterSeason = Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
+	const bool bWinterPrintsActive = QualityPolicy.bWinterFootprints && bWinterSeason &&
+		CVarWinterPrints.GetValueOnGameThread() != 0;
+	UpdateContactDemand(
+		bFrameContextValid && QualityPolicy.bTracksAndDisplacement,
+		bFrameContextValid && bWinterPrintsActive);
 	if (!QualityPolicy.bEnabled)
 	{
 		ClearDrivers();
@@ -319,7 +326,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 	const bool bUltra = QualityPolicy.bTracksAndDisplacement;
 	constexpr float SnowActivityEpsilon = 0.0001f;
 	const bool bSnowfallActive = SnowfallRate >= SnowActivityEpsilon;
-	const bool bWinterTracks = bUltra && Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
+	const bool bWinterTracks = bUltra && bWinterSeason;
 	const bool bSnowSimulationActive = AcSurfaceResponsePrivate::KeepsSnowBufferAwake(bSnowfallActive,
 		SnowDepthUpperBound, bWinterTracks);
 	if (bSnowSimulationActive && !bSnowSimulationAwake)
@@ -330,9 +337,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 	UpdatePlayerSnowContacts(Ctx, bUltra, bSnowSimulationActive);
 	const FAcEnvironmentContactFrame* Contacts = EnvironmentInteraction
 		? &EnvironmentInteraction->GetContactFrame() : nullptr;
-	static TAutoConsoleVariable<int32> WinterPrints(TEXT("ac.weather.surface.WinterPrints"), 1,
-		TEXT("Ultra Winter footprints and resting straw press. Zero keeps only coarse tracks."));
-	if (bWinterTracks && WinterPrints.GetValueOnGameThread() &&
+	if (bWinterPrintsActive &&
 		!WorldPresentation.bSuppressOverworld && Presentation.bHavePlayerPose &&
 		Contacts && Contacts->bValid && Contacts->SourceFrameIndex == Presentation.SourceFrameIndex)
 	{

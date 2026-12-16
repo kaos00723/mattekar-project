@@ -177,6 +177,31 @@ namespace AcUiItemSlotPaintDetail
 		Lines(Out, Layer + 1, Geometry, {FVector2f(CornerX + Sign * Side, At.Y), FVector2f(CornerX, At.Y + Side)}, Edge, 1.0f);
 	}
 
+	/** #8221: a dashed ring Width wide just inside the rectangle at Position of Size, on whole pixels. */
+	void DashedRing(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const FVector2f& Position,
+		const FVector2f& Size, float Width, float Dash, float Gap, const FLinearColor& Color)
+	{
+		FVector2f At = Position;
+		FVector2f Extent = Size;
+		FVector2f Pixel(1.0f, 1.0f);
+		SnapToPixels(Geometry, At, Extent, Pixel);
+		const float Edge = FMath::Max(1.0f, FMath::RoundToFloat(Width / Pixel.X)) * Pixel.X;
+		const float Step = Dash + Gap;
+		// Each side's dashes start from its corners so the four corners always read as drawn.
+		for (float Along = 0.0f; Along < Extent.X; Along += Step)
+		{
+			const float Length = FMath::Min(Dash, Extent.X - Along);
+			Fill(Out, Layer, Geometry, At + FVector2f(Along, 0.0f), FVector2f(Length, Edge), Color);
+			Fill(Out, Layer, Geometry, At + FVector2f(Extent.X - Along - Length, Extent.Y - Edge), FVector2f(Length, Edge), Color);
+		}
+		for (float Along = 0.0f; Along < Extent.Y; Along += Step)
+		{
+			const float Length = FMath::Min(Dash, Extent.Y - Along);
+			Fill(Out, Layer, Geometry, At + FVector2f(0.0f, Extent.Y - Along - Length), FVector2f(Edge, Length), Color);
+			Fill(Out, Layer, Geometry, At + FVector2f(Extent.X - Edge, Along), FVector2f(Edge, Length), Color);
+		}
+	}
+
 	static FVector2f MeasureText(const FText& Text, const FSlateFontInfo& Font, float LayoutScale = 1.0f)
 	{
 		if (!FSlateApplication::IsInitialized() || !FSlateApplication::Get().GetRenderer())
@@ -340,6 +365,22 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 		const float EffectMargin = 0.5f * ArtSize.X * (FMath::Max(1.0f, Paint.EffectScale) - 1.0f);
 		const FVector2f EffectAt = ArtAt - FVector2f(EffectMargin, EffectMargin);
 		const FVector2f EffectSize = ArtSize + FVector2f(2.0f * EffectMargin, 2.0f * EffectMargin);
+		// #8221: a cantrip tier's underlay, a glow rising from the art's foot over the backdrop and under the item.
+		const bool bLootUnderlay = Paint.bLootGlow;
+		const auto DrawLootUnderlay = [&]()
+		{
+			constexpr int32 Bands = 12;
+			const float Reach = ArtSize.Y * AcUiKitMetrics::ItemSlotLootGlowReach;
+			const float Band = Reach / static_cast<float>(Bands);
+			for (int32 Step = 0; Step < Bands; ++Step)
+			{
+				const float Up = (static_cast<float>(Step) + 0.5f) / static_cast<float>(Bands);
+				const FLinearColor Glow = Paint.LootColor.CopyWithNewOpacity(AcUiKitMetrics::ItemSlotLootGlowAlpha * (1.0f - Up * Up));
+				Fill(OutDrawElements, Layer, AllottedGeometry, ArtAt + FVector2f(0.0f, ArtSize.Y - Band * (Step + 1)),
+					FVector2f(ArtSize.X, Band), Glow * ArtTint);
+			}
+			++Layer;
+		};
 		const auto DrawArt = [&](const FSlateBrush (&Brushes)[5], const FLinearColor& BackdropColor)
 		{
 			if (Brushes[0].DrawAs == ESlateBrushDrawType::NoDrawType && BackdropColor.A > 0.0f)
@@ -349,6 +390,10 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			}
 			for (int32 Index = 0; Index < UE_ARRAY_COUNT(Brushes); ++Index)
 			{
+				if (Index == 1 && bLootUnderlay)
+				{
+					DrawLootUnderlay();
+				}
 				const FSlateBrush& LayerBrush = Brushes[Index];
 				if (LayerBrush.DrawAs != ESlateBrushDrawType::NoDrawType)
 				{
@@ -468,6 +513,14 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 	}
 	// The button's own content: a row's label.
 	Layer = SButton::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, Layer + 1, InWidgetStyle, bParentEnabled) + 1;
+
+	// #8221: a magic item not yet examined: a dashed edge (under the state's ring, so a selection still shows).
+	if (!Paint.bEmpty && Paint.bLootUnexamined)
+	{
+		DashedRing(OutDrawElements, Layer, AllottedGeometry, TileAt, TileSize, ItemSlotLootEdgeWidth, ItemSlotLootDash,
+			ItemSlotLootGap, Paint.LootColor * Tint);
+	}
+	++Layer;
 
 	// The state: one wash over the whole slot, then one ring inside its edge with its keyline.
 	Fill(OutDrawElements, Layer, AllottedGeometry, FVector2f::ZeroVector, Size, Colors.Wash * Tint);

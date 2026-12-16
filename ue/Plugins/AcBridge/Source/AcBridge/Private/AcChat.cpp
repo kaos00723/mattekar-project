@@ -154,7 +154,9 @@ bool UAcChatWidget::BeginTellRecipient(const FString& Recipient, bool bFromRetai
 	ChatEntry->SetText(LastFittingEntry);
 	if (bFromRetailLog)
 	{
+		RevealForCompose();
 		ChatEntry->SetKeyboardFocus();
+		NoteComposeFocus();
 		if (UAcUiTextField* Field = Cast<UAcUiTextField>(ChatEntry))
 		{
 			Field->MoveCaretToEnd();
@@ -184,7 +186,9 @@ bool UAcChatWidget::FocusEntry()
 	// Keyboard focus alone: the key's input mode change (FocusEntryUnchecked) releases the mouse
 	// lock, a ::ClipCursor(nullptr) on the next tick that would free another application's clip.
 	// Focus off the game viewport is all the pointer ops need: its cursor query shows the cursor.
+	RevealForCompose();
 	ChatEntry->SetKeyboardFocus();
+	NoteComposeFocus();
 	return true;
 }
 
@@ -209,14 +213,23 @@ bool UAcChatWidget::IsChatEntryFocused() const
 	return false;
 }
 
-bool UAcChatWidget::OpenEntryForStartKey()
+bool UAcChatWidget::CanOpenEntryForStartKey() const
 {
-	if (Role != EAcChatWindowRole::Primary || ChatEntry == nullptr || !ChatEntry->IsVisible() || !(IsEffectivelyShown() || IsRetailWindowHosted()) ||
-		ChatEntry->HasKeyboardFocus() || IsOtherTextEntryFocused())
+	return Role == EAcChatWindowRole::Primary && ChatEntry != nullptr && ChatEntry->IsVisible() &&
+		(IsEffectivelyShown() || IsRetailWindowHosted()) && !ChatEntry->HasKeyboardFocus() && !IsOtherTextEntryFocused();
+}
+
+bool UAcChatWidget::OpenEntryForStartKey(TCHAR Character)
+{
+	if (!CanOpenEntryForStartKey())
 	{
 		return false;
 	}
 	// The draft stays (the user's call, C9-3): the key's character is typed after it.
+	if (Character != 0)
+	{
+		ChatEntry->SetText(FText::FromString(ChatEntry->GetText().ToString() + Character));
+	}
 	FocusEntryUnchecked();
 	if (UAcUiTextField* Field = Cast<UAcUiTextField>(ChatEntry))
 	{
@@ -227,6 +240,7 @@ bool UAcChatWidget::OpenEntryForStartKey()
 
 void UAcChatWidget::FocusEntryUnchecked()
 {
+	RevealForCompose();
 	if (APlayerController* Controller = GetOwningPlayer())
 	{
 		FInputModeGameAndUI InputMode;
@@ -235,6 +249,7 @@ void UAcChatWidget::FocusEntryUnchecked()
 		Controller->SetInputMode(InputMode);
 	}
 	ChatEntry->SetKeyboardFocus();
+	NoteComposeFocus();
 }
 
 bool UAcChatWidget::GetCursorCertTextFixture(
@@ -439,6 +454,7 @@ void UAcChatWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 	TickWindowFollow();
 	TickChatKeyActions();
+	TickComposeReveal();
 	if (bAwaitEnterRelease)
 	{
 		bAwaitEnterRelease = false;

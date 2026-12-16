@@ -3,8 +3,7 @@
 #include "Math/Vector2D.h"
 
 // #8196: character select's Seasons touches. A one-time notice says seasons are here and opens Settings on the
-// Season control, and while it is Winter the screen snows and the emblem's mattekar wears a hat. The rules are
-// pure, so the tests read them without a screen.
+// Season control. For the holiday period the screen snows and the emblem's mattekar wears a winter hat.
 namespace AcPreWorldSeasons
 {
 	/** ac.Seasons.Notice: -1 automatic, 0 never, 1 always (tooling and review; it records nothing). */
@@ -23,7 +22,7 @@ namespace AcPreWorldSeasons
 		bool bOriginalView = false;
 		/** The notice has been answered once by this player (MattekarUser.ini). */
 		bool bSeen = false;
-		/** This screen has the notice up already: it stays until the player answers it. */
+		/** This screen has the notice up already: it stays until the player clicks "Got it". */
 		bool bShowing = false;
 		/** A player's game, not the editor or an unattended run (the first-run prompts' rule). */
 		bool bAutoShowAllowed = false;
@@ -36,9 +35,11 @@ namespace AcPreWorldSeasons
 	/** Whether the notice shows now. */
 	bool ShouldShowNotice(const FNoticeGate& Gate);
 
-	/** Inputs for deciding whether answering the notice ("Got it" or "Season options") records it as seen. */
+	/** Inputs for deciding whether to record the notice as seen. */
 	struct FNoticeAnswerGate
 	{
+		/** The player explicitly acknowledged the notice with "Got it". */
+		bool bAcknowledged = false;
 		/** This screen had the notice up when the player answered it. */
 		bool bShowing = false;
 		/** The notice has already been recorded as seen (MattekarUser.ini). */
@@ -53,7 +54,7 @@ namespace AcPreWorldSeasons
 		int32 Override = -1;
 	};
 
-	/** Whether answering the notice now records it as seen (never for a forced one, in the editor, or mid-draft). */
+	/** Whether "Got it" records the notice as seen (never for a forced one, in the editor, or mid-draft). */
 	bool ShouldRecordNoticeAnswer(const FNoticeAnswerGate& Gate);
 
 	/**

@@ -11,8 +11,10 @@
 #include "AcRestingPropSettleComponent.generated.h"
 
 class AActor;
+struct FHitResult;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
+class UWorld;
 
 /**
  * Issue #3966: small props (cups, bowls, bottles, books) often sit a little above the table or shelf they
@@ -40,6 +42,10 @@ public:
 	/** A surface began or stopped drawing, or moved (a late addition, a settled prop under another): the
 	 *  props resting within reach above it measure again. */
 	static void NotifySurfaceChanged(const UPrimitiveComponent& Surface);
+	/** Visual correction for a small mirrored prop above a drawn Remastered support. */
+	static double MeasureMirroredSupportLift(const AActor& Owner, const FBox& NativeBox, const FVector& PosedSize,
+		bool bTableware);
+	static bool IsMirroredSupportSettleEnabled(const UWorld& World);
 	void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 	void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
@@ -61,9 +67,9 @@ private:
 	/** Lowest Z of the prop's drawn geometry at its native placement; unset when nothing is drawn. */
 	TOptional<double> GetNativeBaseZ() const;
 	/** The top of the first drawn, opaque surface on From -> To, skipping Owner and any peer resting prop
-	 *  whose native base is not strictly below OwnerNativeBaseZ; whether that surface is the terrain. */
-	static TOptional<double> TraceSurfaceTop(const UWorld& World, const AActor& Owner, double OwnerNativeBaseZ,
-		const FVector& From, const FVector& To, bool& bOutTerrain);
+	 *  whose native base is not strictly below OwnerNativeBaseZ. */
+	static FHitResult TraceSurfaceTop(const UWorld& World, const AActor& Owner, double OwnerNativeBaseZ,
+		const FVector& From, const FVector& To);
 	/** Present the prop LiftCm above its native place (negative lowers it). */
 	void Apply(double LiftCm);
 	UStaticMeshComponent* GetMesh() const;

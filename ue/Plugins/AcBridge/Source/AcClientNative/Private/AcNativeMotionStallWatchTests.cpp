@@ -46,14 +46,21 @@ bool FAcNativeMotionStallWatchTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("A new stall starts its own clock"), Watch.Observe(MakeStallCursor(Link, 1.2, 63.0f), 47, Skip, false, 205.0));
 	TestTrue(TEXT("A second stall warns again"), Watch.Observe(MakeStallCursor(Link, 1.2, 63.0f), 47, Skip, false, 211.5));
 
-	// A stepped update is never a stall: a short loop that wraps to its initial frame in step with the pump samples
+	// A stepped cycle is never a stall: a short loop that wraps to its initial frame in step with the pump samples
 	// the same frame every time while it plays.
+	AcCore::FMotionCursor Cycle = Held;
+	Cycle.bCyclic = true;
 	FAcNativeMotionStallWatch Looping;
 	for (int32 Sample = 0; Sample < 400; ++Sample)
 	{
 		TestFalse(TEXT("A stepped loop that aliases to one frame is quiet"),
-			Looping.Observe(Held, 47, Step, false, Sample * 0.05));
+			Looping.Observe(Cycle, 47, Step, false, Sample * 0.05));
 	}
+
+	// A link plays once: stepped updates that keep it on one frame are putting it back there, which is a stall.
+	FAcNativeMotionStallWatch Replayed;
+	TestFalse(TEXT("A stepped link held still starts the clock"), Replayed.Observe(Held, 47, Step, false, 0.0));
+	TestTrue(TEXT("A stepped link held still past the threshold warns"), Replayed.Observe(Held, 47, Step, false, 10.5));
 
 	// What is not a stall: portal space, a clip with no frame rate, and no cursor.
 	FAcNativeMotionStallWatch Portal;

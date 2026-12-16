@@ -48,12 +48,15 @@ def build_world_origin_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_A
         return None
     changed = False
     vectors = list(mpc.get_editor_property("vector_parameters") or [])
-    if "WorldOriginCm" not in {str(p.get_editor_property("parameter_name")) for p in vectors}:
-        p = unreal.CollectionVectorParameter()
-        p.set_editor_property("parameter_name", "WorldOriginCm")
-        p.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
-        vectors.append(p)
-        changed = True
+    have_v = {str(p.get_editor_property("parameter_name")) for p in vectors}
+    from spell_scour_material import scour_parameters
+    for name in (["WorldOriginCm"] + scour_parameters()):
+        if name not in have_v:
+            p = unreal.CollectionVectorParameter()
+            p.set_editor_property("parameter_name", name)
+            p.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+            vectors.append(p)
+            changed = True
     scalars = list(mpc.get_editor_property("scalar_parameters") or [])
     for name in ("SeasonWinter", "SeasonSpring", "SeasonAutumn"):
         if name not in {str(p.get_editor_property("parameter_name")) for p in scalars}:

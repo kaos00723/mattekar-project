@@ -67,5 +67,8 @@ float3 Transmission=Tissue*.50*Leaf;
         assert editing.connect_material_expressions(outputs['DryRoughness'], '', wet, 'DryRoughness')
         assert editing.connect_material_expressions(outputs['DryNormal'], '', normal_add, 'A')
         assert editing.connect_material_property(outputs['Transmission'], '', unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+        # The film's surface tier gates still pass the old dry inputs through when the tier is Off,
+        # which drew the fronds in bare vertex colour (#8229); point them at the tissue.
+        assert unreal.AcSurfaceMaterialGeneratorLibrary.add_vegetation_tier_gates(material)
     if build.errors:
         raise RuntimeError('Fern material failed to compile: '+str(build.errors))

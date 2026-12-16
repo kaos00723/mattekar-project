@@ -89,6 +89,7 @@ void UAcItemShortcutDomain::ConnectInventory(UAcInventoryDomain* InInventory)
 	{
 		InventoryDomain->OnItemIconsChanged().RemoveAll(this);
 		InventoryDomain->OnItemCooldownsChanged().RemoveAll(this);
+		InventoryDomain->OnLootTiersChanged().RemoveAll(this);
 	}
 	if (InventoryModel != nullptr)
 	{
@@ -102,6 +103,8 @@ void UAcItemShortcutDomain::ConnectInventory(UAcInventoryDomain* InInventory)
 		InventoryDomain->OnItemIconsChanged().AddUObject(this, &UAcItemShortcutDomain::RefreshWidget);
 		// #2679: a slot's cooldown is its item group's, read with every other item tile's.
 		InventoryDomain->OnItemCooldownsChanged().AddUObject(this, &UAcItemShortcutDomain::RefreshWidget);
+		// #8221: a slot's cantrip tier, as the item's pack slot shows it.
+		InventoryDomain->OnLootTiersChanged().AddUObject(this, &UAcItemShortcutDomain::RefreshWidget);
 		// #2687: a slot's item fades while a request on it is out (the bar's own Use too), as its grid slot does.
 		InventoryModel = InventoryDomain->GetModel();
 		if (InventoryModel != nullptr)

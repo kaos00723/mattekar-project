@@ -142,18 +142,18 @@ bool FAcUiThemePartialFileTest::RunTest(const FString& Parameters)
 
 	// A header from a newer schema loads the keys this build knows, says so, and only notes
 	// the keys it predates.
-	AddExpectedMessage(TEXT("Theme: newer.json is schema version 13"),
+	AddExpectedMessage(TEXT("Theme: newer.json is schema version 14"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: newer.json unknown key 'color.later' ignored"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: newer.json unknown group 'metric' ignored"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	const TSharedRef<const FAcUiResolvedTheme> Newer = AcUiTheme::Resolve(
-		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":13,"
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":14,"
 			"\"color\":{\"text\":\"#010203\",\"later\":\"#ffffff\"},\"metric\":{\"gap\":4}}"),
 		FString(), TEXT("newer.json"));
 	TestTrue(TEXT("a newer version loads"), Newer->bFileLoaded);
-	TestEqual(TEXT("its file version is reported"), Newer->FileVersion, 13);
+	TestEqual(TEXT("its file version is reported"), Newer->FileVersion, 14);
 	TestEqual(TEXT("its known keys apply"), Newer->Get(TEXT("color.text"), false),
 		FLinearColor(FColor(1, 2, 3)));
 	return true;
@@ -173,10 +173,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemeVersionsTest,
 bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	TestEqual(TEXT("this build reads schema version 12"), AcUiTheme::SchemaVersion, 12);
+	TestEqual(TEXT("this build reads schema version 13"), AcUiTheme::SchemaVersion, 13);
 	const TSharedRef<const FAcUiResolvedTheme> Shipped = AcUiTheme::LoadFromDisk();
 	TestTrue(TEXT("the shipped theme loads"), Shipped->bFileLoaded);
-	TestEqual(TEXT("as version 12"), Shipped->FileVersion, 12);
+	TestEqual(TEXT("as version 13"), Shipped->FileVersion, 13);
 	TestEqual(TEXT("rejecting nothing"), Shipped->Rejected.Num(), 0);
 	const TSharedRef<const FAcUiResolvedTheme> Defaults = AcUiTheme::Resolve(FString(), FString(), TEXT("defaults"));
 	const TCHAR* const Version3Tokens[] = {TEXT("control.placeholder"), TEXT("control.fieldEdge")};
@@ -348,6 +348,34 @@ bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("in each variant"), Version11->Get(TEXT("color.lifestone"), true),
 		FLinearColor(FColor(0xc9, 0xa8, 0x6a)));
 	TestEqual(TEXT("a version 11 file rejects nothing"), Version11->Rejected.Num(), 0);
+	// Version 13 (#8221): the loot group, one colour per cantrip tier. A version 12 file keeps their built-in values.
+	TArray<FString> LootTokenNames;
+	for (const FName Token : AcUiTheme::GetTokens())
+	{
+		if (Token.ToString().StartsWith(TEXT("loot.")))
+		{
+			LootTokenNames.Add(Token.ToString());
+		}
+	}
+	TestEqual(TEXT("version 13 adds the loot group's 5 tokens"), LootTokenNames.Num(), 5);
+	const TSharedRef<const FAcUiResolvedTheme> Version12 = AcUiTheme::Resolve(FString(
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":12,\"color\":{\"text\":\"#010203\"}}")), TestPalette,
+		TEXT("v12.json"));
+	TestEqual(TEXT("a version 12 file rejects nothing"), Version12->Rejected.Num(), 0);
+	for (const FString& Token : LootTokenNames)
+	{
+		for (const bool bHighContrast : {false, true})
+		{
+			TestEqual(FString::Printf(TEXT("version 12: %s keeps its built-in value"), *Token),
+				Version12->Get(FName(*Token), bHighContrast), Defaults->Get(FName(*Token), bHighContrast));
+		}
+	}
+	const TSharedRef<const FAcUiResolvedTheme> Version13 = AcUiTheme::Resolve(ThemeDocument(
+		TEXT("\"loot\":{\"epic\":{\"normal\":\"#405060\",\"highContrast\":\"horn\"}}")), TestPalette, TEXT("v13.json"));
+	TestEqual(TEXT("a version 13 key sets its token"), Version13->Get(TEXT("loot.epic"), false),
+		FLinearColor(FColor(0x40, 0x50, 0x60)));
+	TestEqual(TEXT("in each variant"), Version13->Get(TEXT("loot.epic"), true), FLinearColor(FColor(0xc9, 0xa8, 0x6a)));
+	TestEqual(TEXT("a version 13 file rejects nothing"), Version13->Rejected.Num(), 0);
 	return true;
 }
 
@@ -582,7 +610,7 @@ bool FAcUiThemeLibraryTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	const FLinearColor Magenta(1.0f, 0.0f, 1.0f, 1.0f);
-	TestEqual(TEXT("schema version"), UAcUiThemeLibrary::GetThemeSchemaVersion(), 12);
+	TestEqual(TEXT("schema version"), UAcUiThemeLibrary::GetThemeSchemaVersion(), 13);
 	TestEqual(TEXT("a token resolves as AcTextStyle paints it"),
 		UAcUiThemeLibrary::GetThemeColor(TEXT("color.text"), Magenta), AcTextStyle::Text());
 	TestEqual(TEXT("a meter token resolves"),

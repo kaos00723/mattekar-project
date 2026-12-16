@@ -112,10 +112,12 @@ public:
 	static UAcEditHudDomain* FindEditing(const UWorld* World);
 	/**
 	 * ADR 0046 P5-3 (AcHudPanelAppearance.cpp): the player may hide the element with this id: every HUD element
-	 * but Chat and its tab windows (the user's Q8(a) on #2304). Notifications, the world tooltip and the Edit HUD
-	 * toolbar never: they take no HUD layout and keep their own settings.
+	 * (the user's Q8(a) on #2304; Chat and its tab windows too since #8565). Notifications, the world tooltip and the
+	 * Edit HUD toolbar never: they take no HUD layout and keep their own settings.
 	 */
 	static bool CanHideElementId(FName Id);
+	/** #8565: the element menu asks before hiding this one: Chat and its tab windows. */
+	static bool AsksBeforeHidingElementId(FName Id);
 	/**
 	 * P5-3: open the element menu for Panel (its settings button, #2316, or a right-click on its handle) under its frame, so
 	 * the element stays in view (at ScreenPosition, the press, before the frame is laid out). False when not editing

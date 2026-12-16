@@ -82,6 +82,15 @@ namespace AcUiHudZones
 	inline constexpr double GExperienceDefaultWidthShare = 2.0 / 3.0;
 	/** #2660: the narrowest share its width grip leaves it at. */
 	inline constexpr double GExperienceMinimumWidthShare = 0.2;
+	/** #2624: one experience bar's height. */
+	inline constexpr double GExperienceHeight = 8.0;
+	/**
+	 * #8324: split, two bars of GExperienceSplitBarHeight a GExperienceSplitGap apart (luminance over XP): 12 tall, so
+	 * its top, 4 above the bottom edge, stays at the chat's bottom (16 in) and under every other zone.
+	 */
+	inline constexpr double GExperienceSplitBarHeight = 5.0;
+	inline constexpr double GExperienceSplitGap = 2.0;
+	inline constexpr double GExperienceSplitHeight = 2.0 * GExperienceSplitBarHeight + GExperienceSplitGap;
 	/**
 	 * #2660: Share kept to what a viewport ViewportWidth units wide takes: at least the minimum share, and at most the
 	 * width less the zone margin at either end (never under the minimum). A share that is not finite or not above 0

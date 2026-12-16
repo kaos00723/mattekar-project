@@ -207,6 +207,10 @@ public:
 	void SetDraftFloatingCombatTextMisses(bool bValue);
 	/** The item tooltip's "Compared with" section (off by default). It waits for Apply too. */
 	void SetDraftItemTooltipComparison(bool bValue);
+	/** #8221: Interface > Experimental's Color Items by Cantrip (off by default). It waits for Apply too. */
+	void SetDraftColorItemsByCantrip(bool bValue);
+	/** #8553: Interface > Experimental's Show Recklessness on Missile (off by default). It waits for Apply too. */
+	void SetDraftRecklessnessOnMissile(bool bValue);
 	/** ADR 0060: tick or clear a registered Modern Behaviour box in the draft. */
 	void SetDraftModernBehaviour(FName Id, bool bTicked);
 	void SetDraftDungeonMapRevealAll(bool bValue);

@@ -44,6 +44,7 @@ MASTERS = (
     ('TemperateCorner/M_AcademyUprightBroadleafTree', 'academy-upright-broadleaf-tree'),
     ('TemperateCorner/M_temperate_twin_trunk_broadleaf', 'temperate-twin-trunk-broadleaf'),
     ('TemperateCorner/M_temperate_small_twin_broadleaf', 'temperate-small-twin-broadleaf'),
+    ('TemperateCorner/M_temperate_marae_broadleaf', 'temperate-marae-broadleaf'),
     ('TemperateCorner/M_temperate_forked_weeping_tree', 'temperate-forked-weeping-tree'),
     ('TemperateCorner/M_temperate_green_birch', 'temperate-green-birch'),
     ('TemperateCorner/M_temperate_autumn_birch', 'temperate-autumn-birch'),

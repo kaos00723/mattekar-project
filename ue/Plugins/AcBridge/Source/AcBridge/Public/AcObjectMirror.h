@@ -67,10 +67,16 @@ struct FAcActorMirrorState
 	 *  load lands; the reconcile assigns it then and clears this. The object is held OUT of visual
 	 *  realization (LandblocksWithPendingObjects -> the portal gate) while this is set. */
 	bool bStaticMeshPending = false;
+	/** Spawned static although its Setup has a rig, because the item had no playback yet (WantsRuntimeRig, #8556):
+	 *  the mirror respawns it on the rig if valid playback appears later. */
+	bool bRigAwaitsPlayback = false;
 	/** The Setup the object was last seen recoloured on (a palette or texture change), 0 for none: a
 	 *  recoloured object keeps no placed prop (#4292; LatchRecolor in AcObjectMirrorInternal.h). */
 	uint32 RecoloredSetupId = 0;
 	FName ChestFinish = NAME_None;
+	uint32 PaletteTintSetupId = 0;
+	float PaletteCosDelta = 0.0f;
+	float PaletteSinFactor = 0.0f;
 	/** Anchor-first mirroring, skeletal path (ADR 0014 P2a amendment): the skeletal actor was spawned as
 	 *  an ANCHOR before its runtime rig/idle mesh was resident, so per-object presentation (audio
 	 *  emitters, particles, decals sourced from a creature) can attach from the object's first frame --
@@ -115,6 +121,9 @@ struct FAcActorMirrorState
 
 	/** Last target used by the legacy low-latency smoother for non-character movers. */
 	TOptional<FVector> InterpLastTargetLoc;
+	/** The visual offset applied by the non-character chaser to a resting rig. */
+	double RestingSupportLiftCm = 0.0;
+	double NextRestingSupportCheckSeconds = 0.0;
 
 	/** Whether the actor is currently hidden because the client stopped drawing the object
 	 *  (AC_OBJ_NODRAW: a collided projectile before its server delete). Tracked so we toggle
@@ -318,6 +327,8 @@ public:
 	 * effect placed at the client's position would lead a moving one. Identity for an object drawn at its newest pose.
 	 */
 	FTransform GetNewestToDrawn(uint32 ObjectId) const;
+	/** Vertical presentation offset to carry into the rig's retained world-space parts. */
+	double GetRestingSupportLift(uint32 ObjectId) const;
 	/**
 	 * The newest client pose of a character drawn behind it (CharacterMotion): the frame a client-placed effect on it
 	 * is expressed in before it is carried onto the drawn actor. False for anything drawn at its newest pose (a static
@@ -346,6 +357,23 @@ public:
 		return (ObjectFlags & AC_OBJ_IS_ITEM) != 0u &&
 			(ObjectFlags & (AC_OBJ_IS_PLAYER | AC_OBJ_IS_CREATURE | AC_OBJ_IS_DOOR | AC_OBJ_SOLID |
 				AC_OBJ_HOUSE_HOOK | AC_OBJ_IS_MISSILE)) == 0u;
+	}
+	/** Whether a published object spawns on its Setup's runtime rig rather than as a static mesh. The rig corpus
+	 *  takes a Setup when any weenie pairs it with a motion table, so a few ACE quest packs put the plain sack
+	 *  (0x02000181) in it, and every sack then drew as a rig: no placed prop, no item payload (#8556). An item the
+	 *  client gives no animation (no valid playback: no motion table) and whose Setup has no default loop never
+	 *  moves, so it takes the static path like any other item. Creatures, doors, chests and corpses are not items, and
+	 *  a missile keeps its rig. Native can publish an object a frame before its first cursor, so an item sent static
+	 *  here respawns on its rig once valid playback appears (FAcActorMirrorState::bRigAwaitsPlayback). */
+	static bool WantsRuntimeRig(const AcObject& Object, bool bSetupHasRig, bool bSetupHasDefaultAnimation)
+	{
+		if (!bSetupHasRig)
+		{
+			return false;
+		}
+		const bool bItem = (Object.flags & AC_OBJ_IS_ITEM) != 0u &&
+			(Object.flags & (AC_OBJ_IS_PLAYER | AC_OBJ_IS_CREATURE | AC_OBJ_IS_MISSILE)) == 0u;
+		return !bItem || bSetupHasDefaultAnimation || (Object.playback_flags & AC_PLAYBACK_VALID) != 0u;
 	}
 	/** Whether an animated fixture's camera proxies block (AcAnimatedFixtureCamera, #2807): a door while SOLID and
 	 *  drawn, or a default-only fixture (no motion table, bDefaultOnlySetup) while SOLID once it has been drawn
@@ -539,6 +567,8 @@ private:
 	void MoveMirroredActor(AActor* Actor, const AcObject& Obj, FAcActorMirrorState& State,
 		const FTransform& TargetTransform, const FVector& Location, const FQuat& Rotation, float ObjScale,
 		bool bStaticPlacement, bool bCharacterMover, bool bJustSpawned, FObjectTickPass& Pass);
+	void UpdateRestingSupport(AActor& Actor, const AcObject& Object, const FVector& NativeLocation,
+		FAcActorMirrorState& State, bool bTargetChanged) const;
 	void ReconcileMirroredFixture(AActor* Actor, const AcObject& Obj, FAcActorMirrorState& State,
 		FObjectTickPass& Pass);
 	void ReconcileAnimatedFixtureCamera(AActor& Actor, const AcObject& Obj, FAcActorMirrorState& State,

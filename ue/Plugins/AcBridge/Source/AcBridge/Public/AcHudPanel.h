@@ -453,7 +453,7 @@ public:
 	 * frame that takes HUD layout and is not a window or the Edit HUD toolbar).
 	 */
 	bool TakesElementAppearance() const;
-	/** The player may hide it: every HUD element but Chat and its tab windows (the user's Q8(a) on #2304). */
+	/** The player may hide it: every HUD element (Chat and its tab windows too since #8565, behind a question). */
 	bool CanHideElement() const;
 	/**
 	 * It may be scaled: a HUD element without a free resize (the user's Q6(a): Chat keeps its resize), or one whose
@@ -465,8 +465,14 @@ public:
 	/** The scale and opacity applied (clamped; 1 where they do not apply). */
 	double GetElementScale() const;
 	double GetElementOpacity() const;
-	/** The profile hides it and Edit HUD is not showing its placeholder: its frame is collapsed. */
+	/** The profile hides it, it is not revealed for now, and Edit HUD is not showing its placeholder: its frame is collapsed. */
 	bool IsElementCollapsed() const;
+	/**
+	 * #8565: show a hidden element for now, at its own look, without touching its saved entry (hidden Chat while the
+	 * player composes a line). Applied at once, so a field inside can take the keyboard on this frame.
+	 */
+	void SetElementRevealed(bool bRevealed);
+	bool IsElementRevealed() const { return bElementRevealed; }
 	/** The scale the frame is painted at now (1 until ApplyElementAppearance scaled it). */
 	double GetAppliedElementScale() const { return AppliedElementScale; }
 	/**
@@ -1062,6 +1068,9 @@ private:
 	bool bEditHudOverlap = false;
 	/** ADR 0046 P5-3: the look the profile entry applied last (ApplyLayoutEntry), as read. */
 	bool bElementHidden = false;
+	/** #8565: SetElementRevealed; and the canvas size the last tick placed the frame on, to apply it at once. */
+	bool bElementRevealed = false;
+	FVector2D ElementCanvasSize = FVector2D::ZeroVector;
 	double ElementScale = 1.0;
 	double ElementOpacity = 1.0;
 	/** #2402: the entry's option values as read (its string members of `options`), by key. */

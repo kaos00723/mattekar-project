@@ -356,6 +356,29 @@ void UAcObjectMirror::TickMirroredObject(const FAcAnimatedObjectPresentationFram
 	// per-object maps carried, erased in a single Remove at despawn. Created here on first
 	// sight, exactly where the old maps got their first Add/FindOrAdd.
 	FAcActorMirrorState& State = MirrorState.FindOrAdd(Obj.object_id);
+	if (bJustSpawned || State.bRigAwaitsPlayback)
+	{
+		// #8556: an item sent static for want of playback respawns on its rig once playback appears (native can
+		// publish an object a frame before its first cursor). Only this flag retires it, so no other static actor
+		// of a rigged Setup (a stranded rig's fallback) can loop.
+		const UAcCharacterPresentationDomain* CharPres = Subsystem->GetDomain<UAcCharacterPresentationDomain>();
+		const bool bSetupHasRig = CharPres != nullptr && CharPres->HasRuntimeRig(Obj.setup_id);
+		const bool bWantsRig = bSetupHasRig &&
+			WantsRuntimeRig(Obj, true, CharPres->HasRuntimeDefaultAnimation(Obj.setup_id));
+		if (bJustSpawned)
+		{
+			State.bRigAwaitsPlayback = bSetupHasRig && !bWantsRig && Actor->IsA<AStaticMeshActor>();
+		}
+		else if (bWantsRig)
+		{
+			if (Pass.WeatherStreamer)
+			{
+				Pass.WeatherStreamer->ReleaseSurfaceWeatherInstance(Obj.object_id);
+			}
+			BeginActorRetire(Obj.object_id, Pass.Presentation.SourceFrameIndex);
+			return; // respawns on its rig next tick
+		}
+	}
 	bool bStaticPlacement = false;
 	if (!ReconcileMirroredActorState(Obj, Actor, State, bJustSpawned, bSpawnedMeshPending,
 		bWantsStaticPlacement, Pass, bStaticPlacement))
@@ -402,11 +425,11 @@ bool UAcObjectMirror::SpawnMirroredActor(const AcObject& Obj, uint64 PublishedOb
 		Pass.PendingLandblocks.Add((Obj.cell_id >> 16) & 0xFFFFu); // not spawned yet -> hold the portal
 		return false; // retried next tick
 	}
-	// Animated mirrors use the accepted cookless rig corpus.
+	// Animated mirrors use the accepted cookless rig corpus; an item that never animates stays static (#8556).
 	UAcCharacterPresentationDomain* CharPres =
 		Subsystem->GetDomain<UAcCharacterPresentationDomain>();
 	const bool bWantsSkeletal = CharPres != nullptr &&
-		CharPres->HasRuntimeRig(Obj.setup_id);
+		WantsRuntimeRig(Obj, CharPres->HasRuntimeRig(Obj.setup_id), CharPres->HasRuntimeDefaultAnimation(Obj.setup_id));
 	OutActor = bWantsSkeletal
 		? SpawnSkeletal(Obj.object_id, Obj.setup_id, Obj.placement_id, TargetTransform, bWantsStaticPlacement, &bOutSpawnedMeshPending)
 		: SpawnPlaceholder(Obj.object_id, Obj.setup_id, Obj.placement_id, TargetTransform, bWantsStaticPlacement, &bOutSpawnedMeshPending);
@@ -511,6 +534,8 @@ void UAcObjectMirror::MoveMirroredActor(AActor* Actor, const AcObject& Obj, FAcA
 	{
 		// Rendered transform substituted by its owner; nothing else to move.
 		RemoteRunningJumps.Remove(Obj.object_id);
+		State.RestingSupportLiftCm = 0.0;
+		State.NextRestingSupportCheckSeconds = 0.0;
 	}
 	else if (bStaticPlacement)
 	{
@@ -654,6 +679,9 @@ void UAcObjectMirror::MoveMirroredActor(AActor* Actor, const AcObject& Obj, FAcA
 		const bool bTargetJumped = State.InterpLastTargetLoc.IsSet()
 			&& FVector::DistSquared(State.InterpLastTargetLoc.GetValue(), Location) > Pass.MirrorSnapStepSq;
 		const bool bSnapTransform = bJustSpawned || !State.InterpLastTargetLoc.IsSet() || bTargetJumped;
+		const bool bTargetChanged = !State.InterpLastTargetLoc.IsSet() || !State.InterpLastTargetLoc->Equals(Location);
+		const FVector PreviousLift(0.0, 0.0, State.RestingSupportLiftCm);
+		UpdateRestingSupport(*Actor, Obj, Location, State, bTargetChanged);
 		State.InterpLastTargetLoc = Location;
 
 		FVector NewLoc;
@@ -665,9 +693,10 @@ void UAcObjectMirror::MoveMirroredActor(AActor* Actor, const AcObject& Obj, FAcA
 		}
 		else
 		{
-			NewLoc = FMath::VInterpTo(Actor->GetActorLocation(), Location, Pass.Dt, Pass.MirrorLocInterpSpeed);
+			NewLoc = FMath::VInterpTo(Actor->GetActorLocation() - PreviousLift, Location, Pass.Dt, Pass.MirrorLocInterpSpeed);
 			NewRot = FMath::QInterpTo(Actor->GetActorQuat(), Rotation, Pass.Dt, Pass.MirrorRotInterpSpeed);
 		}
+		NewLoc.Z += State.RestingSupportLiftCm;
 		// A converged chaser returns its exact current pose; do not re-dirty the actor's
 		// transform (and its render/physics state) for a write that changes nothing.
 		if (bSnapTransform || !Actor->GetActorLocation().Equals(NewLoc, KINDA_SMALL_NUMBER) ||
@@ -678,6 +707,12 @@ void UAcObjectMirror::MoveMirroredActor(AActor* Actor, const AcObject& Obj, FAcA
 		}
 	}
 	if (Pass.bDomainProfile) { Pass.MsMove += (FPlatformTime::Seconds() - MoveStart) * 1000.0; }
+}
+
+double UAcObjectMirror::GetRestingSupportLift(uint32 ObjectId) const
+{
+	const FAcActorMirrorState* State = MirrorState.Find(ObjectId);
+	return State ? State->RestingSupportLiftCm : 0.0;
 }
 
 TOptional<FAcAnimationCursorSampler::FSample> UAcObjectMirror::GetRemoteLandingRunPose(uint32 ObjectId) const

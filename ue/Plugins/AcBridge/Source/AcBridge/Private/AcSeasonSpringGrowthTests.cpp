@@ -6,6 +6,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcSeasonCover.ush"
+#include "AcSpringMeadow.ush"
+#include "Util/AcAutumnGround.h"
+#include "Util/AcSeasonVegetation.h"
 #include "Util/AcSpringAridity.h"
 
 #include "Misc/AutomationTest.h"
@@ -160,6 +163,28 @@ bool FAcSeasonSpringAridTest::RunTest(const FString&)
 	};
 	const auto Block = [&Ground](int32 X, int32 Y) { return BlockValue(X, Y, Ground); };
 	TestEqual(TEXT("a grass town inside the desert is arid"), Block(10, 10), 1.0f);
+	// Aphus Lassel has grassy shores with enough sand to look arid.
+	// Check the shared near/far/placement mask at the strongest overlap.
+	TestEqual(TEXT("Aphus coast stays tropical"), AcAutumnGround::OpenAt(243.5 * BlockMeters, 113.5 * BlockMeters), 0.0f);
+	TestEqual(TEXT("Vesayen stays tropical"), AcAutumnGround::OpenAt(246.5 * BlockMeters, 30.5 * BlockMeters), 0.0f);
+	TestEqual(TEXT("Yaraq permits oasis grass"), AcAutumnGround::OpenAt(125.5 * BlockMeters, 99.5 * BlockMeters), 1.0f);
+	const auto Oasis = [&](double East)
+	{
+		const float Meadow = AcSeasonVegetation::RootValue(Terrain, 9, 24.0f, East, 48.0, AcSpringMeadowType);
+		return AcOasisGrass(Block(10, 10), Meadow);
+	};
+	TestEqual(TEXT("sand stays dry inside the same block"), Oasis(0), 0.0f);
+	TestEqual(TEXT("water keeps the sheltered climate"), Oasis(24), 0.0f);
+	TestEqual(TEXT("grass recovers the full spring flush"), Oasis(48), 1.0f);
+	TestTrue(TEXT("roots blend across the margin"), Oasis(36) > 0.0f && Oasis(36) < 1.0f);
+	TestEqual(TEXT("packed earth stays clear"), AcOasisGrass(1.0f, AcSpringMeadowType(7)), 0.0f);
+	TestEqual(TEXT("a tropical meadow without desert is unchanged"), AcOasisGrass(0.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("the oasis floor never reduces existing snow"), AcOasisWinter(0.6f, Oasis(48)), 0.6f);
+	const float Load = AcOasisWinter(0.0f, Oasis(48));
+	TestTrue(TEXT("oasis snow settles in pockets but leaves exposed grass"),
+		AcSeasonCoverFromBreakup(Load, 0.0f) > 0.5f && AcSeasonCoverFromBreakup(Load, 0.6f) == 0.0f);
+	TestTrue(TEXT("only a partial autumn turn"), AcOasisAutumn(0.0f, Oasis(48)) > 0.0f &&
+		AcOasisAutumn(0.0f, Oasis(48)) < 1.0f);
 	TestEqual(TEXT("temperate grass is not"), Block(30, 10), 0.0f);
 	TestEqual(TEXT("the meadow two blocks behind a beach strip keeps its full green-up"),
 		Sample(32.5 * BlockMeters, 42.5 * BlockMeters, Block), 0.0f);

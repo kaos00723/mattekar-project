@@ -9,6 +9,7 @@
 #include "AcAuthoredPropComponent.generated.h"
 
 class UStaticMeshComponent;
+class UPrimitiveComponent;
 class UMeshComponent;
 class UPointLightComponent;
 class UMaterialInstanceDynamic;
@@ -40,6 +41,8 @@ public:
 	/** True while an applied authored prop on Owner settled its own parts onto a support (SettleOnTable),
 	 *  so UAcRestingPropSettleComponent leaves it to that owner instead of double-moving (#8444). */
 	static bool HasSettledSupport(const AActor& Owner);
+	/** Whether this is a replacement part of furniture or another surface that carries props. */
+	static bool IsSupportPart(const UPrimitiveComponent& Part);
 	/** Recompute authored support settling on Owner after a nearby surface changed, clearing stale
 	 *  table offsets and HasSettledSupport if the previous table hid or streamed out (#8444). */
 	static void RefreshSettledSupport(AActor& Owner);
@@ -69,6 +72,9 @@ public:
 	/** Hang the chandelier drawn for Source this many sections of drop chain below its ceiling plate (#4281;
 	 *  AcChandelierChain). Call after Attach; 0, the default, is retail's short chain. */
 	static void SetChainSections(const UMeshComponent& Source, int32 Sections);
+	/** Drive live AC palette hue rotation (CustomPrimitiveData 19 = cos*sat - 1, 20 = sin*sat) on a
+	 *  palette-tinted baked prop (AcAuthoredProp::PaletteTintBase). */
+	static void SetPaletteTint(const UMeshComponent& Source, float CosDelta, float SinFactor);
 	/** Where the fitted setup's origin stands on a placement of Identity (its fitted Setup's bake against this
 	 *  placement's own, from the corpus's part tables, or AcAuthoredProp::RestingPartFrameOverride's inverse), in UE
 	 *  space: identity for a setup placed in its fitted frame. A kit mounts through it, and a bare
@@ -196,6 +202,9 @@ private:
 	uint32 Identity = 0;
 	uint32 SignWeenieClassId = 0;
 	FName ChestFinish = NAME_None;
+	bool bHasPaletteTint = false;
+	float PaletteCosDelta = 0.0f;
+	float PaletteSinFactor = 0.0f;
 	/** The env cell shell holding the source, for a fixture drawn only in its shown whole-room remaster. */
 	TWeakObjectPtr<const UMeshComponent> RoomShell;
 	bool IsRoomAllowed() const;

@@ -700,7 +700,8 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 			TEXT("FloatingCombatTextHideTargetResists"), TEXT("NameplateHostiles"), TEXT("NameplatePlayers"),
 			TEXT("NameplateNpcs"), TEXT("NameplateVisibility"), TEXT("NameplateDistance"), TEXT("LowHealthWarning"),
 			TEXT("LowHealthWarningThreshold"), TEXT("ResetHudLayout"), TEXT("NameplateEstimatedEffects"),
-			TEXT("NameplateEffectIconSize")};
+			TEXT("NameplateEffectIconSize"), TEXT("ColorItemsByCantrip"),
+			TEXT("RecklessnessOnMissile")};
 		return Settings.Contains(SettingId);
 	}
 	if (CategoryId == TEXT("Controls"))
@@ -780,6 +781,14 @@ bool UMattekarSettingsSubsystem::OpenSystemMenu()
 	if (AcHudVisibility::IsOriginalViewPresented(World))
 	{
 		return false;
+	}
+	if (const UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr)
+	{
+		const UAcStatusOnlyDomain* StatusOnly = Bridge->GetDomain<UAcStatusOnlyDomain>();
+		if (StatusOnly && StatusOnly->IsStatusWindowActive())
+		{
+			return false;
+		}
 	}
 	if (SettingsWidget != nullptr)
 	{

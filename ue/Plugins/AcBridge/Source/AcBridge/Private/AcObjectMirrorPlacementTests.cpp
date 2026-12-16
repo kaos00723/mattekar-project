@@ -74,6 +74,38 @@ bool FAcObjectMirrorLooseObjectFlagsTest::RunTest(const FString&)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcObjectMirrorRuntimeRigTest,
+	"Mattekar.Rendition.P2.ObjectMirrorRuntimeRig",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcObjectMirrorRuntimeRigTest::RunTest(const FString&)
+{
+	// #8556: a dropped sack's Setup has a rig (a few quest packs pair it with a motion table), but the sack
+	// itself never animates, so it mirrors static and can take its placed prop or item payload.
+	AcObject Sack{};
+	Sack.flags = AC_OBJ_VISIBLE | AC_OBJ_IS_ITEM | AC_OBJ_STATIC_PLACEMENT;
+	TestFalse(TEXT("an item with no playback stays static"),
+		UAcObjectMirror::WantsRuntimeRig(Sack, /*bSetupHasRig=*/true, /*bSetupHasDefaultAnimation=*/false));
+	TestTrue(TEXT("an item on a default loop keeps its rig"),
+		UAcObjectMirror::WantsRuntimeRig(Sack, true, /*bSetupHasDefaultAnimation=*/true));
+	AcObject Pack = Sack;
+	Pack.playback_flags = AC_PLAYBACK_VALID;
+	TestTrue(TEXT("an item the client animates keeps its rig"), UAcObjectMirror::WantsRuntimeRig(Pack, true, false));
+	TestFalse(TEXT("no Setup rig, no rig"), UAcObjectMirror::WantsRuntimeRig(Pack, /*bSetupHasRig=*/false, true));
+	AcObject Missile = Sack;
+	Missile.flags |= AC_OBJ_IS_MISSILE;
+	TestTrue(TEXT("a missile keeps its rig before its first playback"), UAcObjectMirror::WantsRuntimeRig(Missile, true, false));
+	AcObject Chest{};
+	Chest.flags = AC_OBJ_VISIBLE | AC_OBJ_SOLID;
+	TestTrue(TEXT("a chest (not an item) keeps its rig before its first playback"),
+		UAcObjectMirror::WantsRuntimeRig(Chest, true, false));
+	AcObject Creature{};
+	Creature.flags = AC_OBJ_VISIBLE | AC_OBJ_IS_CREATURE;
+	TestTrue(TEXT("so does a creature"), UAcObjectMirror::WantsRuntimeRig(Creature, true, false));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAcObjectMirrorAnimatedFixtureCameraTest,
 	"Mattekar.Rendition.P2.ObjectMirrorAnimatedFixtureCamera",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

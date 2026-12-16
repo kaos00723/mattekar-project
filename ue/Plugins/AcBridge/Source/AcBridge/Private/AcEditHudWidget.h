@@ -29,6 +29,10 @@ struct FAcEditHudElementMenuState
 	FText Name;
 	bool bCanHide = false;
 	bool bHidden = false;
+	/** #8565: hiding it asks first (Chat and its tab windows). */
+	bool bAsksBeforeHide = false;
+	/** #8565: hidden, it still shows while the player types (Chat itself, not a tab window). */
+	bool bShowsWhileTyping = false;
 	bool bCanScale = false;
 	double Scale = 1.0;
 	double Opacity = 1.0;
@@ -79,6 +83,7 @@ public:
 	UAcUiConfirmation* GetResetPrompt() const { return ResetPrompt; }
 	UAcUiConfirmation* GetCancelPrompt() const { return CancelPrompt; }
 	UAcUiConfirmation* GetElementResetPrompt() const { return ElementResetPrompt; }
+	UAcUiConfirmation* GetElementHidePrompt() const { return ElementHidePrompt; }
 	UAcUiTabStrip* GetGridStrip() const { return GridStrip; }
 
 	/** #2316: ask Cancel's question at the Cancel button (already asking: it stays). False with no toolbar built. */
@@ -120,9 +125,13 @@ private:
 	void HandleOpacityStep(UAcUiStepper& Stepper, int32 Direction);
 	void HandleOptionStep(UAcUiStepper& Stepper, int32 Direction);
 	/** A confirmation wrapping Asker, whose no reads KeepLabel; its yes runs the action (HandlePromptConfirmed). */
-	UAcUiConfirmation* MakePrompt(FName Name, UAcUiButton& Asker, const FText& KeepLabel);
+	UAcUiConfirmation* MakePrompt(FName Name, UWidget& Asker, const FText& KeepLabel);
 	bool AskReset();
+	/** #8565: ask before hiding the menu's element, in place of its "Show on the HUD" check box. */
+	bool AskHideElement();
 	bool AskResetElement();
+	/** The element menu closed (any way, an outside click too): its pending questions go with it. */
+	void HandleElementMenuClosed(UAcUiContextMenu& Menu);
 	void HandlePromptConfirmed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload);
 	/** Show the domain's grid size on the Grid control. */
 	void SyncGridStrip();
@@ -163,9 +172,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiConfirmation> ElementResetPrompt = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<UAcUiConfirmation> ElementHidePrompt = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UAcUiTabStrip> GridStrip = nullptr;
 	/** The element the menu shows, and what its Reset goes back to: Reset element's question names both. */
 	FText ElementMenuName;
 	bool bElementResetsToAccount = false;
+	bool bElementAsksBeforeHide = false;
+	bool bElementShowsWhileTyping = false;
 	bool bBlockerRegistered = false;
 };

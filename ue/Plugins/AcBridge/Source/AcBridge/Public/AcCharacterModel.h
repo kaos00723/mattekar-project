@@ -175,6 +175,14 @@ public:
 
 	/** The vitae penalty (bPresent false without one); changes broadcast OnCharacterChanged. */
 	const FAcCharacterVitae& GetVitae() const { return Vitae; }
+	/**
+	 * #8324: the luminance banked (the player's Int64 6) and the bank's cap (Int64 7, the server's own: zero until the
+	 * character can earn luminance, as after Nalicana's test, and again after an Enlightenment).
+	 */
+	int64 GetAvailableLuminance() const { return AvailableLuminance; }
+	int64 GetMaximumLuminance() const { return MaximumLuminance; }
+	/** #8324: the character can earn luminance (the server set a cap for its bank). */
+	bool HasLuminance() const { return MaximumLuminance > 0; }
 
 	UPROPERTY(BlueprintAssignable, Category = "Mattekar|Character")
 	FOnAcCharacterChanged OnCharacterChanged;
@@ -202,6 +210,8 @@ private:
 		const TArray<int64>& InLevelThresholds,
 		const FAcCharacterVitae& InVitae);
 	void SetUnavailable(bool bInStaticCatalogValid, const TArray<int64>& InLevelThresholds);
+	/** #8324: the next ReplaceSnapshot's luminance (set before it, so the snapshot broadcasts once). */
+	void SetLuminance(int64 InAvailableLuminance, int64 InMaximumLuminance);
 	/**
 	 * Attach (or clear) each stat's helpful/harmful split: it applies only when its player and
 	 * generation match the snapshot this model holds; otherwise every stat's split is unknown.
@@ -218,6 +228,8 @@ private:
 	UPROPERTY(Transient) int64 Generation = 0;
 	UPROPERTY(Transient) int64 TotalXp = 0;
 	UPROPERTY(Transient) int64 AvailableXp = 0;
+	UPROPERTY(Transient) int64 AvailableLuminance = 0;
+	UPROPERTY(Transient) int64 MaximumLuminance = 0;
 	UPROPERTY(Transient) int32 Level = 0;
 	UPROPERTY(Transient) int32 AvailableSkillCredits = 0;
 	UPROPERTY(Transient) TArray<FAcCharacterStatValue> Primaries;

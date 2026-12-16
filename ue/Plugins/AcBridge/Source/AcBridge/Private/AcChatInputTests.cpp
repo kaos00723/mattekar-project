@@ -5,6 +5,7 @@
 #include "AcChatHistory.h"
 #include "AcChatStartKeys.h"
 #include "AcChatTestFixture.h"
+#include "AcInputActionCatalog.h"
 #include "Kit/AcUiButton.h"
 
 #include "HAL/FileManager.h"
@@ -111,6 +112,66 @@ bool FAcChatStartKeysTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("nor one needing a shift state beyond Shift, Ctrl and Alt"), AcChatStartKeys::DecodeScan(0x0851).IsValid());
 	FModifierKeysState Command(false, false, false, false, false, false, true, false, false);
 	TestFalse(TEXT("a command key held is never a start key"), AcChatStartKeys::Matches(UsSlash, 0xBF, Command));
+
+	// #8569: each character is a catalogued action bound to its layout key in every preset and in Original View, so a
+	// player sees no change until they edit it; the layout key is that action's alone, and it saves and loads.
+	constexpr EAcInputBindingDevice Keyboard = EAcInputBindingDevice::KeyboardMouse;
+	constexpr EAcInputBindingSlot Primary = EAcInputBindingSlot::Primary;
+	const auto BoundToLayoutKey = [](const FAcInputBindingSet& Bindings, TCHAR Character)
+	{
+		const FAcInputChord* Chord = Bindings.Find(AcChatStartKeys::ActionOf(Character), EAcInputBindingDevice::KeyboardMouse,
+			EAcInputBindingSlot::Primary);
+		return Chord && Chord->Key == AcChatStartKeys::LayoutKeyOf(Character) && !Chord->bShift && !Chord->bControl &&
+			!Chord->bAlt;
+	};
+	FAcInputBindingSet Modern;
+	Modern.ResetToDefaults();
+	FAcInputBindingSet Classic;
+	Classic.ResetToPreset(EAcInputPreset::Classic);
+	FAcInputBindingSet OriginalView;
+	OriginalView.ResetToOriginalView(Modern);
+	for (const TCHAR Character : AcChatStartKeys::Characters)
+	{
+		const FName Action = AcChatStartKeys::ActionOf(Character);
+		const FAcInputActionDefinition* Definition = AcInputActionCatalog::Find(Action);
+		TestTrue(*FString::Printf(TEXT("%s is a rebindable Interface action"), *Action.ToString()), Definition &&
+			Definition->bRebindable && Definition->Context == EAcInputContext::Ui &&
+			Definition->Category == EAcInputCategory::Interface);
+		TestTrue(*FString::Printf(TEXT("Modern binds %c to its layout key"), Character), BoundToLayoutKey(Modern, Character));
+		TestTrue(*FString::Printf(TEXT("so does Classic (%c)"), Character), BoundToLayoutKey(Classic, Character));
+		TestTrue(*FString::Printf(TEXT("and Original View (%c)"), Character), BoundToLayoutKey(OriginalView, Character));
+		FAcInputChord Layout;
+		Layout.Key = AcChatStartKeys::LayoutKeyOf(Character);
+		TestEqual(*FString::Printf(TEXT("its key reads as the character (%c)"), Character), Layout.ToDisplayString(),
+			FString(1, &Character));
+		FAcInputChord Loaded;
+		TestTrue(*FString::Printf(TEXT("the layout key saves and loads (%c)"), Character),
+			FAcInputChord::FromConfigString(Layout.ToConfigString(), Loaded) && Loaded.Equals(Layout));
+		TestFalse(TEXT("no other action takes a layout key"), AcInputActionCatalog::IsChordAllowed(TEXT("ui.map"), Layout));
+		Layout.bShift = true;
+		TestFalse(TEXT("nor with a modifier (the layout holds those)"), AcInputActionCatalog::IsChordAllowed(Action, Layout));
+	}
+	FAcInputChord Swapped;
+	Swapped.Key = AcChatStartKeys::LayoutKeyOf(TEXT('@'));
+	TestFalse(TEXT("nor the other start action"), AcInputActionCatalog::IsChordAllowed(AcInputActionCatalog::ChatStartSlashAction, Swapped));
+
+	// Unbound by the player, Original View leaves it unbound; rebound, Original View keeps the layout key.
+	FAcInputBindingSet Player = Modern;
+	FName Conflict;
+	EAcInputBindingDevice ConflictDevice = Keyboard;
+	EAcInputBindingSlot ConflictSlot = Primary;
+	TestTrue(TEXT("/ unbinds"), Player.TryAssign(AcInputActionCatalog::ChatStartSlashAction, Keyboard, Primary, FAcInputChord(),
+		Conflict, ConflictDevice, ConflictSlot));
+	FAcInputChord F6;
+	F6.Key = EKeys::F6;
+	TestTrue(TEXT("@ rebinds to F6"), Player.TryAssign(AcInputActionCatalog::ChatStartAtAction, Keyboard, Primary, F6, Conflict,
+		ConflictDevice, ConflictSlot));
+	FAcInputBindingSet Loaded = Player;
+	Loaded.ValidateAndRepair();
+	TestFalse(TEXT("a saved unbind survives repair"), Loaded.HasKeyboardBinding(AcInputActionCatalog::ChatStartSlashAction));
+	OriginalView.ResetToOriginalView(Player);
+	TestFalse(TEXT("Original View keeps / unbound"), OriginalView.HasKeyboardBinding(AcInputActionCatalog::ChatStartSlashAction));
+	TestTrue(TEXT("and @ on the layout key"), BoundToLayoutKey(OriginalView, TEXT('@')));
 	return true;
 }
 

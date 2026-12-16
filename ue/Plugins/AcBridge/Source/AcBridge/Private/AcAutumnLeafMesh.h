@@ -46,6 +46,8 @@ namespace AcAutumnLeafMesh
 	{
 		FSample Samples[ControlSide + 1][ControlSide + 1]{};
 		TArray<FCrown> Trees;
+		bool bOrchard = false;
+		TArray<FTransform> OrchardTrees;
 		TSharedPtr<const FAcTerrainGroundCoverage> GroundCuts;
 		TSharedPtr<const FAcTownWearArtifact> Wear;
 		float WearStrength = 0.0f;

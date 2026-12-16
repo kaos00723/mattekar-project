@@ -1,4 +1,4 @@
-"""Extend the hand-fitted winter streets to matching outdoor building shells.
+"""Extend the hand-fitted Winter, Spring and Autumn streets to matching hosts.
 
 Run from the repo root with python -m tools.seasons.winter_coverage. Only the
 author needs the DATs and dotnet. The game reads the ordinary placements array.
@@ -273,6 +273,8 @@ def render(original, authored, added):
 
 
 def main():
+    from tools.seasons import town_dressing
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dat", type=Path, default=Path("dat"))
     parser.add_argument("--out", type=Path, default=Path("out/winter-coverage"))
@@ -288,7 +290,9 @@ def main():
     document = json.loads((args.out / "building_portals.json").read_bytes())
     if set(document["words"]) != set(towns):
         raise ValueError("incomplete town export")
-    added = generate(authored, towns, document["blocks"], town_index_v1.load().blocks)
+    index = town_index_v1.load().blocks
+    added = generate(authored, towns, document["blocks"], index)
+    added.extend(town_dressing.generate(authored + added, document["blocks"], index))
     # The file is also the input for future runs. Publish only a complete file.
     result = render(original, authored, added)
     with tempfile.TemporaryDirectory(dir=RESOURCE.parent) as staging:
@@ -296,7 +300,7 @@ def main():
         staged.write_text(result, encoding="ascii", newline="\n")
         staged.replace(RESOURCE)
     print(f"Added {len(added)} pieces on {len({(r['landblock'], tuple(r['host']['at'])) for r in added})} "
-          f"buildings in {len({r['landblock'] for r in added})} landblocks.")
+          f"hosts in {len({r['landblock'] for r in added})} landblocks.")
 
 
 if __name__ == "__main__":

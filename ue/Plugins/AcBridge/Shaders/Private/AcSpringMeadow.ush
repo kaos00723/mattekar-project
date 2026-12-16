@@ -33,6 +33,36 @@ float AcSpringMeadowType(float TerrainType)
 	return Type == 9 ? 0.68f : (Type == 21 ? 0.24f : 0.0f);
 }
 
+// Aridity describes the neighbourhood. Only a grassy surface within it
+// gets the oasis response. Forest floor scores 0.24, patchy grass 0.68.
+#ifdef __cplusplus
+inline
+#endif
+float AcOasisGrass(float Arid, float Meadow)
+{
+	return AcSeasonSmoothStep(0.28f, 0.68f, Arid) * AcSeasonSmoothStep(0.24f, 0.68f, Meadow);
+}
+
+// Keep the existing cover wherever it is stronger. At the desert edge
+// the same wind field breaks this light load into scattered patches.
+#ifdef __cplusplus
+inline
+#endif
+float AcOasisWinter(float Exposure, float Oasis)
+{
+	float Minimum = 0.32f * Oasis;
+	return Exposure > Minimum ? Exposure : Minimum;
+}
+
+#ifdef __cplusplus
+inline
+#endif
+float AcOasisAutumn(float Exposure, float Oasis)
+{
+	float Minimum = 0.45f * Oasis;
+	return Exposure > Minimum ? Exposure : Minimum;
+}
+
 #ifndef __cplusplus
 #include "/Plugin/AcBridge/Private/AcSeasonThaw.ush"
 

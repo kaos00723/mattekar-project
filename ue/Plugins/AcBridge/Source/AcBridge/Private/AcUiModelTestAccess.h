@@ -525,6 +525,12 @@ struct FAcUiModelTestAccess
 			MoveTemp(Augmentations), LevelThresholds, Vitae);
 	}
 
+	/** #8324: the luminance the next SetCharacter carries (the domain sets it before each snapshot). */
+	static void SetLuminance(UAcCharacterModel& Model, int64 Available, int64 Maximum)
+	{
+		Model.SetLuminance(Available, Maximum);
+	}
+
 	/**
 	 * Attach a v107 helpful/harmful split (#1926), as the domain does each tick: it applies only when
 	 * Split's player and generation match the snapshot the model holds.

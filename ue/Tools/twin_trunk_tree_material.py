@@ -8,6 +8,8 @@ def build(material, asset):
     from autumn_birch_material import build as build_base
     editing=unreal.MaterialEditingLibrary
     with batch(material) as graph:
+        # build_base replaces the wind import graph, including its seasonal mask.
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
         build_base(material)
         expressions=editing.get_material_expressions(material)
         vertex=next(n for n in expressions if isinstance(n,unreal.MaterialExpressionVertexColor))

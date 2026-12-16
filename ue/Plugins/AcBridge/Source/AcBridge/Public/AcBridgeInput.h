@@ -311,6 +311,11 @@ public:
 	bool HasActionPressed(FName ActionId) const;
 	/** Some action's committed keyboard binding is exactly Chord (its key and every modifier). */
 	bool HasExactCommittedChord(const FAcInputChord& Chord) const;
+	/** #8569: one of ActionId's committed keyboard bindings is Key with no modifiers (a chat start action's layout key). */
+	bool HasCommittedKey(FName ActionId, const FKey& Key) const
+	{
+		return CommittedBindings.MatchesKeyboardPress(ActionId, Key, FModifierKeysState());
+	}
 	/**
 	 * The keyboard is another owner's: a modal shell (Settings, a rebind capture), the review panel, the
 	 * cinematic free camera or the legacy view or the ejected editor camera holds it, or the application is

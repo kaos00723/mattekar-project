@@ -417,6 +417,9 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     the row). States: `SetSelected` (a 2 px `color.selectionEdge` ring inside the edge with a 1 px
     `slot.keyline` inside it), `SetOpen` (a container whose contents show: the gold ring alone),
     `SetCheckMark` (`EAcUiItemSlotCheck`: selection mode's corner mark, hollow or checked),
+    `SetLootTier` (C++ only, `EAcUiLootTier`: an item's best cantrip, a glow in its `loot.*` colour rising from the
+    art's foot behind the art, under every other state; `Unexamined`, a magic item not yet appraised, a dashed 1 px
+    `color.textMuted` edge; `None` and `Plain` draw nothing, nor does an empty slot; `ClearArt` clears it),
     `SetPending` (its art faded while a request runs), `SetDimmed` (its art faded by the window's own rule, as salvaging dims another material; the pointer still reaches it), `SetStagedMark(bStaged, Art)` (the item set aside for a trade, as on the vendor's sell list: `Art`, retail's sell-state overlay, over the item's art at full strength even while dimmed, else the kit's `color.positive` wedge in the art's leading top corner; never on an empty slot, cleared by `ClearArt`; `IsStagedMarked`, `GetStagedMarkArt`), `SetDesaturated` (the item not in effect now, as an inactive effect pin: its art in greys and lightly darkened at full opacity, through the kit's `M_ItemDesaturate` material, faded as `SetDimmed` where that is missing; the pointer still reaches it), `SetDropFeedback(Drop, DropArt)` (`EAcUiItemSlotDrop`:
     `Accept`, the gold ring over `slot.acceptWash`; `Into`, the same with an arrow; `Reject`, a
     `color.negative` ring over `slot.rejectScrim` -- or, for these three, `DropArt` drawn over the
@@ -574,7 +577,9 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     an optional small icon before the label: `AddRow(Label, Value, Tone, Texture)`, a spell's
     icon), wrapping notes (a note may set words apart in the accent, as a key's name is on an item
   slot: the line's `Emphasis`, `AddNote(Text, Tone, Emphasis)`, "Ctrl" in "Hold Ctrl for more
-  detail.") and rules (`AddTitle(...).AddRow(Label, Value)`). A line of badges stands in for
+  detail.") and rules (`AddTitle(...).AddRow(Label, Value)`). A title may take a theme colour in place of
+  `color.text` (the line's `ColorToken`, `AddTitle(Text, ColorToken)`: an item's name in its cantrip's `loot.*`
+  colour; a token the theme lacks draws `color.text`). A line of badges stands in for
   words (`AddBadges`, line kind `Badges`), at the line's end: each `FAcUiRichTooltipBadge` is `Layers` of
   white textures drawn over each other, each tinted with its `ColorToken`'s theme colour (none: `color.text`),
   at 20 units (`AcUiKitMetrics::RichTooltipBadgeSize`). Its `Label` is never drawn, but screen readers and
@@ -759,6 +764,9 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
     (Classic keeps its gold title and has no icon): `inventory` (with the loot, Salvage and trade windows docked beside it),
     `character`, `magic`, `social`, `vendor`, `journal`, `map`. The shipped theme gives each its own; Classic
     sets every one to its gold. At least 4.5:1 against the panel, as a title is set in it.
+  - `loot.` (13): an item's best cantrip tier, for Interface > Experimental's Color Items by Cantrip (the item
+    slot's `SetLootTier` glow, and the item tooltip's name): `minor` (green), `moderate` (teal), `major` (blue),
+    `epic` (purple), `legendary` (orange). At least 4.5:1 against the panel, as a tooltip's name is set in it.
 - **Theme changes:** the engine subsystem `UAcUiThemeEvents`
   ([AcUiThemeEvents.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/AcUiThemeEvents.h);
   Blueprint: **Get Engine Subsystem**, then bind `OnThemeChanged`) fires after every

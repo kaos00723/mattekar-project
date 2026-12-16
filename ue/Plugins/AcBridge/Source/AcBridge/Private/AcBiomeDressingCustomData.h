@@ -41,6 +41,8 @@ static constexpr int32 PastureCustomDataFloats = AutumnStandCustomData + 1;
 static constexpr int32 BiomeWinterRolePrimitiveData = 1;
 // M_BiomeFoliage: slot 2 is the sway radius. Only lawn clumps B/C use the flower head UV convention.
 static constexpr int32 BiomeLawnFlowersPrimitiveData = 3;
+// M_BiomeFoliage: slot 4 is 1 once settled Winter settle/cull has been baked into HISM instance transforms (#8514).
+static constexpr int32 BiomeWinterPoseBakedPrimitiveData = 4;
 enum class EAcBiomeWinterRole : uint8
 {
 	/** Stones, mushrooms and anything unclassified keep their look. */

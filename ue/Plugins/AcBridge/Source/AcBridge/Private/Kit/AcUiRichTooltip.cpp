@@ -22,9 +22,10 @@
 
 #define LOCTEXT_NAMESPACE "MattekarKit"
 
-FAcUiRichTooltipContent& FAcUiRichTooltipContent::AddTitle(const FText& Text)
+FAcUiRichTooltipContent& FAcUiRichTooltipContent::AddTitle(const FText& Text, FName ColorToken)
 {
-	Lines.Add({EAcUiRichTooltipLineKind::Title, Text, FText::GetEmpty(), EAcUiTone::Normal});
+	FAcUiRichTooltipLine& Line = Lines.Add_GetRef({EAcUiRichTooltipLineKind::Title, Text, FText::GetEmpty(), EAcUiTone::Normal});
+	Line.ColorToken = ColorToken;
 	return *this;
 }
 
@@ -401,9 +402,14 @@ void UAcUiRichTooltip::RebuildLines()
 		switch (Line.Kind)
 		{
 		case EAcUiRichTooltipLineKind::Title:
+		{
+			const TSharedRef<const FAcUiResolvedTheme> Theme = AcUiTheme::GetShared();
+			const FLinearColor TitleColor = Line.ColorToken.IsNone() || !Theme->Find(Line.ColorToken, bHighContrast)
+				? Palette(EAcPaletteRole::Text) : Theme->Get(Line.ColorToken, bHighContrast);
 			Built = SNew(STextBlock).Text(Line.Text).Font(TitleFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
-				.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::Text)));
+				.ColorAndOpacity(FSlateColor(TitleColor));
 			break;
+		}
 		case EAcUiRichTooltipLineKind::Subtitle:
 			Built = SNew(STextBlock).Text(Line.Text).Font(CaptionFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
 				.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::TextMuted)));

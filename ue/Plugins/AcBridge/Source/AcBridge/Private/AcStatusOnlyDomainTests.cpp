@@ -68,19 +68,16 @@ bool FAcStatusOnlyFocusStateMachineTest::RunTest(const FString&)
 	// Stays hibernated while still unfocused.
 	TestTrue(TEXT("stays hibernated on subsequent unfocused tick"), Machine.Step(Input));
 
-	// Refocus wakes immediately.
+	// Once parked, later focus and graphics setting changes leave the session parked.
 	Input.bHasFocus = true;
-	TestFalse(TEXT("refocus wakes immediately"), Machine.Step(Input));
-	TestEqual(TEXT("state returns to Active on refocus"), static_cast<uint8>(Machine.GetState()),
-		static_cast<uint8>(EAcStatusOnlyState::Active));
+	TestTrue(TEXT("refocusing the automatic tile stays hibernated"), Machine.Step(Input));
+	Input.bHasFocus = false;
+	TestTrue(TEXT("losing focus again stays hibernated"), Machine.Step(Input));
+	Input.UnfocusedMode = EAcUnfocusedMode::Reduced;
+	TestTrue(TEXT("a settings change stays hibernated until Restore"), Machine.Step(Input));
+	Input.UnfocusedMode = EAcUnfocusedMode::StatusOnly;
 
 	// Manual resume override wakes an automatically hibernated unfocused session and keeps it active while unfocused.
-	Input.bHasFocus = false;
-	Input.DeltaSeconds = 0.5f;
-	for (int32 StepIndex = 0; StepIndex < 8; ++StepIndex)
-	{
-		Machine.Step(Input);
-	}
 	TestEqual(TEXT("auto-hibernated before manual resume"), static_cast<uint8>(Machine.GetState()),
 		static_cast<uint8>(EAcStatusOnlyState::Hibernated));
 	Input.ManualOverride = EAcStatusOnlyManualOverride::ForceResume;
@@ -168,7 +165,9 @@ bool FAcStatusOnlyManualStateMachineTest::RunTest(const FString&)
 	Input.DeltaSeconds = 0.5f;
 	TestTrue(TEXT("a later focus loss can still hibernate automatically"), Machine.Step(Input));
 	Input.bHasFocus = true;
-	TestFalse(TEXT("refocus wakes automatic hibernation"), Machine.Step(Input));
+	TestTrue(TEXT("refocus keeps automatic hibernation parked"), Machine.Step(Input));
+	Input.ManualOverride = EAcStatusOnlyManualOverride::ForceResume;
+	TestFalse(TEXT("explicit restore wakes the focused automatic tile"), Machine.Step(Input));
 	return true;
 }
 

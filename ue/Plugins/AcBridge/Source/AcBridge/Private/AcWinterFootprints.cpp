@@ -1,5 +1,6 @@
 #include "AcWinterFootprints.h"
 
+#include "AcEffectsDomain.h"
 #include "AcSeasonAssets.h"
 #include "AcWorldStreamer.h"
 #include "Components/DecalComponent.h"
@@ -14,8 +15,42 @@ static constexpr float GridCellCm = 20.0f;
 static constexpr float GridSpanCm = GridCells * GridCellCm;
 static constexpr double PrintLifeSeconds = 45.0;
 static constexpr double PrintRangeCm = 1150.0;
+static constexpr double LateralSoleOffsetCm = 11.0;
+// Match AcEffectsFootsteps::StructureClearanceCm so downhill body lag on slopes passes while jumps stay rejected.
+static constexpr double MaxPrintAirborneClearanceCm = 45.0;
+static constexpr double FallbackBilinearToleranceCm = 32.0;
 // Leave two cells around every centre, including the lateral step and anchor snap.
-static_assert(PrintRangeCm + 11.0 + 3 * GridCellCm < GridSpanCm / 2);
+static_assert(PrintRangeCm + LateralSoleOffsetCm + 3 * GridCellCm < GridSpanCm / 2);
+
+bool UAcWinterFootprints::ResolvePrintGround(const UWorld& World, const FVector& SoleAbsoluteCm,
+	TFunctionRef<bool(float&)> BilinearFallbackFn, float& OutGroundZ)
+{
+	bool bTerrain = false;
+	if (const TOptional<double> TracedGround =
+			UAcEffectsDomain::TraceEnvironmentalContactGround(World, SoleAbsoluteCm, bTerrain);
+		TracedGround.IsSet())
+	{
+		if (!bTerrain)
+		{
+			return false; // Bridge deck, porch, stairs or building floor, not open snow terrain.
+		}
+		const double GroundZ = TracedGround.GetValue();
+		if (SoleAbsoluteCm.Z - GroundZ > MaxPrintAirborneClearanceCm)
+		{
+			return false; // Airborne jump/fall above the drawn terrain.
+		}
+		OutGroundZ = static_cast<float>(GroundZ);
+		return true;
+	}
+	float BilinearGround = 0.0f;
+	if (!BilinearFallbackFn(BilinearGround) ||
+		FMath::Abs(SoleAbsoluteCm.Z - BilinearGround) > FallbackBilinearToleranceCm)
+	{
+		return false;
+	}
+	OutGroundZ = BilinearGround;
+	return true;
+}
 
 void FAcWinterStride::Advance(const FVector& Start, const FVector& End, float SpeedCmPerSecond,
 	TFunctionRef<void(const FVector&, const FVector2D&, bool)> Emit)
@@ -99,21 +134,26 @@ void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
 		Stride.Advance(Mover.StartAbsoluteCm, Mover.EndAbsoluteCm, Mover.VelocityCmPerSecond.Size2D(),
 			[&](const FVector& Center, const FVector2D& Forward, bool bRight)
 			{
-				if (Streamer.IsInAnyEnvCell(Center - FVector(World.OriginLocation)))
+				const float Side = bRight ? 1.0f : -1.0f;
+				const FVector SoleCenter = Center + FVector(-Forward.Y, Forward.X, 0.0) * (LateralSoleOffsetCm * Side);
+				if (Streamer.IsInAnyEnvCell(SoleCenter - FVector(World.OriginLocation)))
 				{
 					return; // Never lay snow footprints inside any building or EnvCell (#8228).
 				}
 				float Ground = 0.0f;
-				if (!Streamer.GetTerrainHeightAtAcCm(Center.X, -Center.Y, Ground) ||
-					FMath::Abs(Center.Z - Ground) > 32.0)
+				if (!ResolvePrintGround(World, SoleCenter,
+					[&Streamer, &SoleCenter](float& OutBilinear)
+					{
+						return Streamer.GetTerrainHeightAtAcCm(SoleCenter.X, -SoleCenter.Y, OutBilinear);
+					}, Ground))
 				{
 					return; // No airborne, bridge or elevated floor contacts.
 				}
 				constexpr double Block = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
-				const int32 X = FMath::FloorToInt(Center.X / Block);
-				const int32 Y = FMath::FloorToInt(-Center.Y / Block);
-				const FVector Local((Center.X - X * Block) / AcUtil::AcToUe,
-					(-Center.Y - Y * Block) / AcUtil::AcToUe, Ground / AcUtil::AcToUe);
+				const int32 X = FMath::FloorToInt(SoleCenter.X / Block);
+				const int32 Y = FMath::FloorToInt(-SoleCenter.Y / Block);
+				const FVector Local((SoleCenter.X - X * Block) / AcUtil::AcToUe,
+					(-SoleCenter.Y - Y * Block) / AcUtil::AcToUe, Ground / AcUtil::AcToUe);
 				const float Cover = Streamer.SampleWinterCover(X * 256 + Y, Local);
 				if (Cover <= 0.05f)
 				{
@@ -191,7 +231,7 @@ void UAcWinterFootprints::Upload(UWorld& World, const FVector& Player, double Se
 			FMath::Clamp((PrintRangeCm - Distance) / 180.0, 0.0, 1.0);
 		const FVector2D& Forward = Print.Forward;
 		const float Side = Print.bRight ? 1.0f : -1.0f;
-		const FVector Position = Print.Center - Origin + FVector(-Forward.Y, Forward.X, 0) * (11.0 * Side);
+		const FVector Position = Print.Center - Origin + FVector(-Forward.Y, Forward.X, 0) * (LateralSoleOffsetCm * Side);
 		const int32 X = GridCells / 2 + FMath::FloorToInt(Position.X / GridCellCm);
 		const int32 Y = GridCells / 2 + FMath::FloorToInt(Position.Y / GridCellCm);
 		const bool bCreature = Index >= LocalCount + PlayerCount;

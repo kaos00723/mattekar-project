@@ -43,6 +43,28 @@ bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 	TestTrue(TEXT("a path through open grass stays clear"), Empty.ProcIndexBuffer.IsEmpty());
 
 	Patch.Trees.Add({FVector2f(900.0f, 1200.0f), 185.0f});
+	FPatch Orchard = Patch;
+	Orchard.bOrchard = true;
+	Orchard.OrchardTrees.Add(FTransform(FVector(900.0, -1200.0, 0.0)));
+	Orchard.Trees[0].Supply = 0.035f;
+	FProcMeshSection Harvest;
+	Build(Orchard, Harvest);
+	const auto IsWindfall = [](const FProcMeshVertex& Vertex)
+	{
+		return Vertex.UV1.X > 7.5 && Vertex.Position.Z < 200.0;
+	};
+	TestTrue(TEXT("fruit on the lower branches and windfalls below"),
+		Harvest.SectionLocalBox.Max.Z > 400.0 && Harvest.ProcVertexBuffer.ContainsByPredicate(IsWindfall));
+	for (auto& Column : Orchard.Samples)
+	{
+		for (FSample& Ground : Column)
+		{
+			Ground.Path = 1.0f;
+		}
+	}
+	FProcMeshSection Paved;
+	Build(Orchard, Paved);
+	TestFalse(TEXT("no apples on the paving"), Paved.ProcVertexBuffer.ContainsByPredicate(IsWindfall));
 	FProcMeshSection Mesh;
 	const TArray<FContact> Contacts = Build(Patch, Mesh);
 	if (TestTrue(TEXT("Drifts retain their own footstep contacts"), !Contacts.IsEmpty()))
@@ -164,6 +186,77 @@ bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("both crowns retain their litter beds alongside ground detail"), bFirstBed && bLastBed);
 	TestTrue(TEXT("crowded patches respect the triangle limit"), Dense.ProcIndexBuffer.Num() <= 4000 * 3);
+
+	// Small crowns drop a smaller, sparser bed than mature broadleaves (#8537).
+	for (auto& Column : Patch.Samples)
+	{
+		for (FSample& Ground : Column)
+		{
+			Ground.bLand = true;
+			Ground.bTurf = false;
+			Ground.Path = 0.0f;
+		}
+	}
+	const FVector2f CrownRoot(1200.0f, 1200.0f);
+	auto MeasureBed = [&](float CrownRadius, float& OutBedReach, float& OutMaxBedLength,
+		int32& OutBedCards, float& OutAreaDensity, float& OutBedDensity)
+	{
+		Patch.Trees.Reset();
+		Patch.Trees.Add({CrownRoot, CrownRadius});
+		FProcMeshSection Section;
+		const TArray<FContact> Leaves = Build(Patch, Section);
+		OutBedReach = 0.0f;
+		OutMaxBedLength = 0.0f;
+		OutBedCards = 0;
+		const TArray<FProcMeshVertex>& Vertices = Section.ProcVertexBuffer;
+		for (int32 Base = 0; Base + 5 < Vertices.Num(); Base += 6)
+		{
+			if (Vertices[Base].UV1.X < 2.0 || Vertices[Base].UV1.X > 3.0)
+			{
+				continue;
+			}
+			++OutBedCards;
+			const float CardLength = static_cast<float>((Vertices[Base + 3].Position - Vertices[Base].Position).Size2D());
+			OutMaxBedLength = FMath::Max(OutMaxBedLength, CardLength);
+			for (int32 Corner = 0; Corner < 6; ++Corner)
+			{
+				const FVector& Point = Vertices[Base + Corner].Position;
+				const float Distance = FVector2f(static_cast<float>(Point.X) - CrownRoot.X,
+					static_cast<float>(-Point.Y) - CrownRoot.Y).Size();
+				OutBedReach = FMath::Max(OutBedReach, Distance);
+			}
+		}
+		const float AreaSqM = UE_PI * FMath::Square(CrownRadius * 0.01f);
+		OutAreaDensity = AreaSqM > 0.0f ? static_cast<float>(Leaves.Num()) / AreaSqM : 0.0f;
+		OutBedDensity = AreaSqM > 0.0f ? static_cast<float>(OutBedCards) / AreaSqM : 0.0f;
+		return Leaves.Num();
+	};
+	float SaplingBedReach = 0.0f;
+	float SaplingMaxBedLength = 0.0f;
+	int32 SaplingBeds = 0;
+	float SaplingDensity = 0.0f;
+	float SaplingBedDensity = 0.0f;
+	const int32 SaplingCards = MeasureBed(140.0f, SaplingBedReach, SaplingMaxBedLength,
+		SaplingBeds, SaplingDensity, SaplingBedDensity);
+	float MatureBedReach = 0.0f;
+	float MatureMaxBedLength = 0.0f;
+	int32 MatureBeds = 0;
+	float MatureDensity = 0.0f;
+	float MatureBedDensity = 0.0f;
+	const int32 MatureCards = MeasureBed(320.0f, MatureBedReach, MatureMaxBedLength,
+		MatureBeds, MatureDensity, MatureBedDensity);
+	TestTrue(TEXT("a small crown keeps a visible scatter and light bed"), SaplingCards > 0 && SaplingBeds > 0);
+	TestTrue(TEXT("a small crown produces a smaller bed footprint than a mature broadleaf"),
+		SaplingBedReach < MatureBedReach * 0.55f);
+	TestTrue(TEXT("a small crown shrinks its compressed bed cards"),
+		SaplingMaxBedLength < MatureMaxBedLength * 0.85f);
+	TestTrue(TEXT("a small crown produces far fewer bed cards than a mature broadleaf"),
+		SaplingBeds * 4 < MatureBeds);
+	TestTrue(TEXT("a small crown drops a sparser scatter per area than a mature broadleaf"),
+		SaplingDensity < MatureDensity * 0.75f);
+	TestTrue(TEXT("a small crown drops a sparser compressed bed per area than a mature broadleaf"),
+		SaplingBedDensity < MatureBedDensity * 0.5f);
+
 	for (int32 X = 0; X <= FPatch::ControlSide; ++X)
 	{
 		for (FSample& Ground : Patch.Samples[X])

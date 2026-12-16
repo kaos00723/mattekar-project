@@ -34,7 +34,10 @@ bool AcApplyRetainedPartPresentation(USkeletalMeshComponent& Component, FAcActor
 				Sample.Poses.Num() * sizeof(AcAnimationPartPose)) != 0);
 		Applied = Sample;
 	}
-	const FTransform& ComponentWorld = Component.GetComponentTransform();
+	// Retained parts arrive in client world space. Convert through the component frame
+	// before tabletop settling, so those parts follow the same visual lift as the clip.
+	FTransform ComponentWorld = Component.GetComponentTransform();
+	ComponentWorld.AddToTranslation(FVector(0.0, 0.0, -State.RestingSupportLiftCm));
 	const FIntVector WorldOrigin = Component.GetWorld() ? Component.GetWorld()->OriginLocation : FIntVector::ZeroValue;
 	if (!bPoseChanged && State.RetainedPartInstance == Instance &&
 		State.RetainedPartComponentTransform.IsSet() &&
@@ -54,7 +57,7 @@ bool AcApplyRetainedPartPresentation(USkeletalMeshComponent& Component, FAcActor
 			const FVector Location = AcUtil::AcWorldToUe(AcWorld, Component.GetWorld());
 			const FQuat Rotation(Pose.rotation.x, -Pose.rotation.y, Pose.rotation.z, -Pose.rotation.w);
 			// Retail already applied owner translation/rotation/scale to each part's origin.
-			// Preserve the clip's bone scale; only undo the displayed component for position/rotation.
+			// Preserve the clip's bone scale; undo the client-aligned component for position/rotation.
 			LocalParts.Emplace(ComponentWorld.GetRotation().Inverse() * Rotation.GetNormalized(),
 				ComponentWorld.InverseTransformPosition(Location), FVector::OneVector);
 		}

@@ -225,6 +225,110 @@ bool FAcGlowCardLightTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Outdoors, even on the volcano, a halo is left to its fixture's own remaster"),
 		OutdoorTorch->FindComponentByClass<UAcGlowCardLightComponent>());
 
+	// A server-spawned lightless fixture's halo (a Virindi cache, #8555) stands in indoors like a placed
+	// one's, shown only while the server draws it in the Remastered scene, and goes with its program.
+	AActor* Cache = World->SpawnActor<AActor>();
+	UAcStaticParticleComponent* CacheProgram = NewObject<UAcStaticParticleComponent>(Cache);
+	Cache->SetRootComponent(CacheProgram);
+	CacheProgram->RegisterComponent();
+	CacheProgram->bGlowFixture = true;
+	CacheProgram->bPlacedObject = true;
+	CacheProgram->ParentCellId = 0x3FB10124;
+	UAcGlowCardLightComponent::Attach(*CacheProgram);
+	UAcGlowCardLightComponent* CacheStandIn = Cache->FindComponentByClass<UAcGlowCardLightComponent>();
+	if (TestNotNull(TEXT("A server object's lightless halo gets a stand-in indoors"), CacheStandIn))
+	{
+		TestTrue(TEXT("Shown while the server draws it"), UAcGlowCardLightComponent::IsSourcePresented(*CacheProgram));
+		CacheProgram->bPlacedVisible = false;
+		TestFalse(TEXT("Hidden while it is NODRAW"), UAcGlowCardLightComponent::IsSourcePresented(*CacheProgram));
+		CacheProgram->bPlacedVisible = true;
+		CacheProgram->bPlacedDrawPrimitives = false;
+		TestFalse(TEXT("Hidden while Original View draws it"), UAcGlowCardLightComponent::IsSourcePresented(*CacheProgram));
+		CacheProgram->DestroyComponent();
+		CacheStandIn->TickComponent(0.f, LEVELTICK_All, nullptr);
+		TestFalse(TEXT("Gone with its program when the object is removed"), IsValid(CacheStandIn));
+	}
+	// A server object that moves keeps the stand-in its new cell gives it: its air alone once it is
+	// outdoors, its light again back indoors. A session program (a mobile creature's) gets none as it moves.
+	AActor* Moving = World->SpawnActor<AActor>();
+	UAcStaticParticleComponent* MovingProgram = NewObject<UAcStaticParticleComponent>(Moving);
+	Moving->SetRootComponent(MovingProgram);
+	MovingProgram->RegisterComponent();
+	MovingProgram->bGlowFixture = true;
+	MovingProgram->bPlacedObject = true;
+	MovingProgram->ParentCellId = 0x3FB10124;
+	UAcGlowCardLightComponent::Attach(*MovingProgram);
+	const auto LiveStandIn = [Moving]() -> UAcGlowCardLightComponent*
+	{
+		UAcGlowCardLightComponent* Found = Moving->FindComponentByClass<UAcGlowCardLightComponent>();
+		return IsValid(Found) ? Found : nullptr;
+	};
+	TestNotNull(TEXT("A server object's halo indoors"), LiveStandIn());
+	MovingProgram->SetPlacedState(0x3FB10125, true, true, false);
+	TestNotNull(TEXT("Kept moving between interior cells"), LiveStandIn());
+	MovingProgram->SetPlacedState(0xA9B4003C, true, true, false);
+	if (TestNotNull(TEXT("One outdoors too"), LiveStandIn()))
+	{
+		TestTrue(TEXT("Its air alone outdoors"), LiveStandIn()->bAirOnly);
+		TestTrue(TEXT("Drawn outdoors as far as retail drew it"), LiveStandIn()->bOutdoor);
+	}
+	MovingProgram->SetPlacedState(0x3FB10124, true, true, false);
+	if (TestNotNull(TEXT("One again back indoors"), LiveStandIn()))
+	{
+		TestFalse(TEXT("With its light again indoors"), LiveStandIn()->bAirOnly);
+	}
+	AActor* Walker = World->SpawnActor<AActor>();
+	UAcStaticParticleComponent* WalkerProgram = NewObject<UAcStaticParticleComponent>(Walker);
+	Walker->SetRootComponent(WalkerProgram);
+	WalkerProgram->RegisterComponent();
+	WalkerProgram->bGlowFixture = true;
+	WalkerProgram->bPlacedObject = true;
+	WalkerProgram->bSessionDriven = true;
+	WalkerProgram->ParentCellId = 0xA9B4003C;
+	WalkerProgram->SetPlacedState(0x3FB10124, true, false, false);
+	TestNull(TEXT("A session program gets none as it moves indoors"),
+		Walker->FindComponentByClass<UAcGlowCardLightComponent>());
+	// Scenery's program is drawn wherever its cell is.
+	UAcStaticParticleComponent* Scenery = Make(0x02DF0192);
+	Scenery->bPlacedVisible = false;
+	TestTrue(TEXT("Scenery is not gated on a server object's state"), UAcGlowCardLightComponent::IsSourcePresented(*Scenery));
+	AActor* OutdoorCache = World->SpawnActor<AActor>();
+	UAcStaticParticleComponent* OutdoorCacheProgram = NewObject<UAcStaticParticleComponent>(OutdoorCache);
+	OutdoorCacheProgram->bGlowFixture = true;
+	OutdoorCacheProgram->bPlacedObject = true;
+	OutdoorCacheProgram->ParentCellId = 0xA9B4003C;
+	UAcGlowCardLightComponent::Attach(*OutdoorCacheProgram);
+	UAcGlowCardLightComponent* OutdoorCacheStandIn = OutdoorCache->FindComponentByClass<UAcGlowCardLightComponent>();
+	if (TestNotNull(TEXT("Outdoors a server object's halo, which no remaster carries, gets one"), OutdoorCacheStandIn))
+	{
+		TestTrue(TEXT("Its air alone, as an outdoor card's"), OutdoorCacheStandIn->bAirOnly);
+		TestTrue(TEXT("As a fixture's"), OutdoorCacheStandIn->bFixture);
+		TestTrue(TEXT("Its air carries the glow no light carries outdoors"), OutdoorCacheStandIn->GlowShare > 1.f);
+	}
+	// A stationary creature's halo is no fixture's: none outdoors.
+	AActor* Standing = World->SpawnActor<AActor>();
+	UAcStaticParticleComponent* StandingProgram = NewObject<UAcStaticParticleComponent>(Standing);
+	StandingProgram->bGlowFixture = true;
+	StandingProgram->bPlacedObject = true;
+	StandingProgram->bPlacedCreature = true;
+	StandingProgram->ParentCellId = 0xA9B4003C;
+	UAcGlowCardLightComponent::Attach(*StandingProgram);
+	TestNull(TEXT("A stationary creature's halo gets none outdoors"),
+		Standing->FindComponentByClass<UAcGlowCardLightComponent>());
+	// On a volcano's ground it is still the cache's halo, not the crater's heat.
+	AActor* VolcanoCache = World->SpawnActor<AActor>();
+	UAcStaticParticleComponent* VolcanoCacheProgram = NewObject<UAcStaticParticleComponent>(VolcanoCache);
+	VolcanoCacheProgram->bGlowFixture = true;
+	VolcanoCacheProgram->bPlacedObject = true;
+	VolcanoCacheProgram->ParentCellId = 0x15540005;
+	UAcGlowCardLightComponent::AttachWithSites(*VolcanoCacheProgram, VolcanoAt(0x1554));
+	UAcGlowCardLightComponent* VolcanoCacheStandIn = VolcanoCache->FindComponentByClass<UAcGlowCardLightComponent>();
+	if (TestNotNull(TEXT("A server object's halo on a volcano gets one"), VolcanoCacheStandIn))
+	{
+		TestFalse(TEXT("Not scaled up as a rim card"), VolcanoCacheStandIn->bTowardCrater);
+		TestTrue(TEXT("Its air alone"), VolcanoCacheStandIn->bAirOnly);
+	}
+
 	// A fixture's own light marks the card beside it as that fixture's glow.
 	UAcSetupLightService* Lights = NewObject<UAcSetupLightService>();
 	AActor* Fixture = World->SpawnActor<AActor>();

@@ -104,14 +104,14 @@ bool FAcWinterShelterRegionsTest::RunTest(const FString&)
 		AddError(Error);
 		return false;
 	}
-	const auto IsWarm = [&Table](uint32 Landblock) { return AcWinterShelter::IsWarmRegion(Table.Find(Landblock)); };
+	const auto IsWarm = [&Table](uint32 Landblock) { return AcWinterShelter::IsTropicalIsland(Table.Find(Landblock)); };
 	// The two places from the Winter review (#8155), and Freebooter Isle in the Vesayen chain.
 	TestTrue(TEXT("Aphus Lassel, 0xEA77, is warm"), IsWarm(0xEA77));
 	TestTrue(TEXT("the Vesayen Isles, 0xF61E, are warm"), IsWarm(0xF61E));
 	TestTrue(TEXT("Freebooter Isle, 0xF732, is warm"), IsWarm(0xF732));
 	TestFalse(TEXT("Holtburg, 0xA9B4, keeps its Winter"), IsWarm(0xA9B4));
 	TestFalse(TEXT("the Halaetan Isles keep their snow"),
-		AcWinterShelter::IsWarmRegion(EAcMusicNamedRegion::HalaetanIsles));
+		AcWinterShelter::IsTropicalIsland(EAcMusicNamedRegion::HalaetanIsles));
 	return true;
 }
 
@@ -126,6 +126,27 @@ bool FAcWinterShelterPalmBiomeTest::RunTest(const FString&)
 	{
 		return static_cast<uint16>((static_cast<uint16>(Slot) << 11) | (static_cast<uint16>(Type) << 2));
 	};
+
+	// The same ground code under an upland broadleaf and a swamp tree.
+	TArray<uint16> Island;
+	Island.Init(MakeWord(14, 2), 81);
+	constexpr EAcMusicNamedRegion Marae = EAcMusicNamedRegion::MaraeLassel;
+	TestEqual(TEXT("Marae meadow takes seasons"), CountBlock(Island, 9, Marae).WarmLand, 0.0f);
+	TestEqual(TEXT("the same ground on Aphus stays sheltered"),
+		CountBlock(Island, 9, EAcMusicNamedRegion::AphusLassel).WarmLand, 1.0f);
+	Island[0] = MakeWord(14, 30);
+	Island[1] = MakeWord(28, 3);
+	Island[2] = MakeWord(29, 12);
+	TestEqual(TEXT("swamp and jungle count as warm, firs stay temperate"),
+		CountBlock(Island, 9, Marae).GroveLand, 2.0f / 64.0f);
+	TestEqual(TEXT("the island rule stays local"), CountBlock(Island, 9, EAcMusicNamedRegion::None).WarmLand, 0.0f);
+
+	const FLinearColor Boundary(0.25f, 0.85f, 0.35f, 0.95f);
+	TestEqual(TEXT("west meadow takes flowers and leaf beds despite a sheltered centre"),
+		MaraeDressingType(14, Boundary, 0.125f, 0.5f), uint8(1));
+	TestEqual(TEXT("east swamp in the same block rejects meadow dressing"),
+		MaraeDressingType(14, Boundary, 0.875f, 0.5f), uint8(0xff));
+	TestEqual(TEXT("sheltered grass is excluded too"), MaraeDressingType(1, Boundary, 0.875f, 0.5f), uint8(0xff));
 
 	// Palm scene slots (SceneTypes 31..38 in Region 0x13000000).
 	TestTrue(TEXT("LushGrass slot 28 (Ariake) is a palm scene"), IsPalmScene(MakeWord(3, 28)));
@@ -146,9 +167,9 @@ bool FAcWinterShelterPalmBiomeTest::RunTest(const FString&)
 	// CountBlock separates warm/palm land from non-palm sand and water cleanly on an 8x8 own-vertex grid (Dimension = 9).
 	TArray<uint16> AriakeGrid;
 	AriakeGrid.Init(MakeWord(3, 28), 81);
-	const FBlockClimate Ariake = CountBlock(AriakeGrid, 9, /*bWarmRegion=*/false);
+	const FBlockClimate Ariake = CountBlock(AriakeGrid, 9, EAcMusicNamedRegion::None);
 	TestEqual(TEXT("all-palm block has full warm land"), Ariake.WarmLand, 1.0f);
-	TestEqual(TEXT("all-palm block has full palm land"), Ariake.PalmLand, 1.0f);
+	TestEqual(TEXT("all-palm block has full palm land"), Ariake.GroveLand, 1.0f);
 	TestEqual(TEXT("all-palm block has full land"), Ariake.Land, 1.0f);
 
 	TArray<uint16> MixedGrid;
@@ -174,9 +195,9 @@ bool FAcWinterShelterPalmBiomeTest::RunTest(const FString&)
 			MixedGrid[X * 9 + Y] = MakeWord(18, 0); // shallow sea -> excluded from Land
 		}
 	}
-	const FBlockClimate Mixed = CountBlock(MixedGrid, 9, /*bWarmRegion=*/false);
+	const FBlockClimate Mixed = CountBlock(MixedGrid, 9, EAcMusicNamedRegion::None);
 	TestTrue(TEXT("mixed block counts half palm warm"), FMath::IsNearlyEqual(Mixed.WarmLand, 0.5f, 1.0e-4f));
-	TestTrue(TEXT("mixed block counts half palm"), FMath::IsNearlyEqual(Mixed.PalmLand, 0.5f, 1.0e-4f));
+	TestTrue(TEXT("mixed block counts half palm"), FMath::IsNearlyEqual(Mixed.GroveLand, 0.5f, 1.0e-4f));
 	TestTrue(TEXT("mixed block excludes quarter water from land"), FMath::IsNearlyEqual(Mixed.Land, 0.75f, 1.0e-4f));
 
 	// Bare sandy shoreline without palms stays 0 in AcWinterShelter::BlockValue (left to AcSpringAridity's land-share gate).
@@ -189,9 +210,9 @@ bool FAcWinterShelterPalmBiomeTest::RunTest(const FString&)
 			ColdSandCoastGrid[X * 9 + Y] = MakeWord(10, 0);
 		}
 	}
-	const FBlockClimate ColdSandCoast = CountBlock(ColdSandCoastGrid, 9, /*bWarmRegion=*/false);
+	const FBlockClimate ColdSandCoast = CountBlock(ColdSandCoastGrid, 9, EAcMusicNamedRegion::None);
 	TestEqual(TEXT("bare sandy shore has no warm land"), ColdSandCoast.WarmLand, 0.0f);
-	TestEqual(TEXT("bare sandy shore has no palm land"), ColdSandCoast.PalmLand, 0.0f);
+	TestEqual(TEXT("bare sandy shore has no palm land"), ColdSandCoast.GroveLand, 0.0f);
 	const auto SandyShore = [&ColdSandCoast](int32, int32) { return ColdSandCoast; };
 	TestEqual(TEXT("bare sandy coastline does not trigger warm shelter"), BlockValue(20, 20, SandyShore), 0.0f);
 

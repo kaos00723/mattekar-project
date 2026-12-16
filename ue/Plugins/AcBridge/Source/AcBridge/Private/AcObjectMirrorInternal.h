@@ -5,6 +5,7 @@
 // those phases can live in their own TUs (#4019). Behavior is unchanged.
 #pragma once
 
+#include "AcAuthoredPropPolicy.h"
 #include "AcObjectMirror.h"
 #include "AcPresentationFrame.h"
 #include "Containers/Set.h"
@@ -74,7 +75,8 @@ struct UAcObjectMirror::FObjectTickPass
 // show the recolour (#4292). Cell statics carry no recolour and keep their prop.
 inline bool CanPresentAuthoredFixture(const AcObject& Object, bool bHeld, bool bMeshPending, bool bRecolored)
 {
-	return !bMeshPending && !bRecolored && (UAcObjectMirror::IsHookPlacement(Object.placement_id) ||
+	return !bMeshPending && (!bRecolored || AcAuthoredProp::AdmitsRecolored(Object.setup_id)) &&
+		(UAcObjectMirror::IsHookPlacement(Object.placement_id) ||
 		!UAcObjectMirror::WieldPlacementVariant(Object.placement_id, bHeld).IsSet());
 }
 
@@ -104,6 +106,59 @@ inline bool LatchRecolor(uint32& RecoloredSetupId, const AcObject& Object, bool 
 		RecoloredSetupId = Object.setup_id;
 	}
 	return RecoloredSetupId != 0 && RecoloredSetupId == Object.setup_id;
+}
+
+// Compute linear-RGB Rodrigues hue-rotation coefficients (CustomPrimitiveData 19 = cos*sat - 1, 20 = sin*sat)
+// from ObjectId's live AC palette shift in Frame (sampling the 256-entry ramp at RampStart).
+inline bool ResolvePaletteHueShift(const AcBridgeFrame& Frame, uint32 ObjectId, float BaseHueDeg, float BaseSat,
+	uint32 RampStart, float& OutCosDelta, float& OutSinFactor)
+{
+	const uint32 ShiftCount = FMath::Min<uint32>(Frame.header.pal_shift_count, AC_BRIDGE_MAX_PAL_SHIFTS);
+	const uint32 PaletteCount = FMath::Min<uint32>(Frame.header.palette_count, AC_BRIDGE_MAX_PALETTES);
+	for (uint32 Index = 0; Index < ShiftCount; ++Index)
+	{
+		const AcPalShift& Shift = Frame.pal_shifts[Index];
+		if (Shift.object_id != ObjectId || Shift.palette_index >= PaletteCount)
+		{
+			continue;
+		}
+		const AcPalette& Palette = Frame.palettes[Shift.palette_index];
+		const uint32 NumColors = FMath::Min<uint32>(Palette.num_colors, AC_PALETTE_MAX_COLORS);
+		const uint32 Start = RampStart < NumColors ? RampStart : 0u;
+		const uint32 End = FMath::Min<uint32>(Start + 256u, NumColors);
+		double SumR = 0.0;
+		double SumG = 0.0;
+		double SumB = 0.0;
+		int32 Count = 0;
+		for (uint32 ColorIndex = Start; ColorIndex < End; ++ColorIndex)
+		{
+			const uint32 Argb = Palette.colors[ColorIndex];
+			const uint32 Red = (Argb >> 16) & 0xFFu;
+			const uint32 Green = (Argb >> 8) & 0xFFu;
+			const uint32 Blue = Argb & 0xFFu;
+			if (Red + Green + Blue > 20u)
+			{
+				SumR += static_cast<double>(Red);
+				SumG += static_cast<double>(Green);
+				SumB += static_cast<double>(Blue);
+				++Count;
+			}
+		}
+		if (Count == 0)
+		{
+			return false;
+		}
+		const float MeanR = static_cast<float>(SumR / (Count * 255.0));
+		const float MeanG = static_cast<float>(SumG / (Count * 255.0));
+		const float MeanB = static_cast<float>(SumB / (Count * 255.0));
+		const FLinearColor Hsv = FLinearColor(MeanR, MeanG, MeanB, 1.0f).LinearRGBToHSV();
+		const float AngleRad = FMath::DegreesToRadians(Hsv.R - BaseHueDeg);
+		const float SatScale = FMath::Clamp(Hsv.G / FMath::Max(BaseSat, 0.05f), 0.75f, 1.5f);
+		OutCosDelta = FMath::Cos(AngleRad) * SatScale - 1.0f;
+		OutSinFactor = FMath::Sin(AngleRad) * SatScale;
+		return true;
+	}
+	return false;
 }
 
 // The authored shell of an animated (skeletal) fixture: a roleless Setup with kit parts (a server chest) draws

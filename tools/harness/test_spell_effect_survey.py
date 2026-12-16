@@ -312,13 +312,15 @@ class SpellEffectSurveyTest(unittest.TestCase):
     def test_the_wake_table_names_every_projectile_and_keeps_tuned_wakes(self):
         inputs = survey.Inputs(spells=[], programs={}, motions={}, weenies={},
                                projectiles={64: {'wcid': 1634, 'damage_type': 4}, 97: {'wcid': 1636, 'damage_type': 1},
-                                            27: {'wcid': 1499, 'damage_type': 16}})
+                                            27: {'wcid': 1499, 'damage_type': 16},
+                                            999: {'wcid': 72682, 'damage_type': 0}})
         tuned = {'elements': {'blunt': {'strength': 1.6, 'reach_cm': 500, 'spread': 0.8}}}
         table = survey.wake_table(inputs, tuned)
-        self.assertEqual(table['projectiles'], {'1499': 'fire', '1634': 'blunt', '1636': 'slash'})
+        self.assertEqual(table['projectiles'], {'1499': 'fire', '1634': 'blunt', '1636': 'slash', '72682': 'magic'})
         self.assertEqual(table['elements']['blunt'], tuned['elements']['blunt'])
         self.assertEqual(table['elements']['slash'], survey.WAKE_ELEMENTS['slash'])
-        self.assertEqual(sorted(table['elements']), ['blunt', 'fire', 'slash'])
+        self.assertEqual(table['elements']['magic'], survey.WAKE_ELEMENTS['magic'])
+        self.assertEqual(sorted(table['elements']), ['blunt', 'fire', 'magic', 'slash'])
 
 
 if __name__ == '__main__':

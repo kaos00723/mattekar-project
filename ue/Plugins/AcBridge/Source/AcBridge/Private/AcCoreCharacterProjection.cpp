@@ -89,6 +89,13 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 	const auto& LongIntegers = Wire.Properties.LongIntegers.Entries;
 	Character.TotalXp = AcReadCharacterInteger(LongIntegers, 1);
 	Character.AvailableXp = AcReadCharacterInteger(LongIntegers, 2);
+	Character.AvailableLuminance = AcReadCharacterInteger(LongIntegers, 6);
+	Character.MaximumLuminance = AcReadCharacterInteger(LongIntegers, 7);
+	Character.LevelThresholds.Reset(static_cast<int32>(Tables.Qualities.CharacterLevelExperience.size()));
+	for (const uint64 Threshold : Tables.Qualities.CharacterLevelExperience)
+	{
+		Character.LevelThresholds.Add(static_cast<int64>(FMath::Min<uint64>(Threshold, MAX_int64)));
+	}
 	Character.AvailableSkillCredits = AcReadCharacterInteger(Integers, 24);
 	Character.Level = AcReadCharacterInteger(Integers, 25);
 	const FAcCharacterVitae SeedVitae = Character.Vitae;

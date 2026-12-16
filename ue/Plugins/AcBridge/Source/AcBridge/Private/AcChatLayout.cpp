@@ -28,7 +28,7 @@
 
 // ADR 0046 P3: the Chat window's tree (its tab strip, log and entry) and its menus: the tab menu, the
 // filter menu (a check box per kind), the rename menu, the log's right-click menu (Copy selection, Copy line,
-// Copy all lines, Chat Settings, and Tell <selected> while something is selected), and a speaker's name menu (P4-8: Tell, Select, Copy selection, Copy line).
+// Copy all lines, Chat Settings), and a speaker's name menu (P4-8: Tell, Select, Copy selection, Copy line).
 
 #define LOCTEXT_NAMESPACE "MattekarChat"
 
@@ -47,8 +47,6 @@ static const FName GAcChatMenuTimestamps(TEXT("Timestamps"));
 /** The name menu's entries (P4-8). */
 static const FName GAcChatMenuTell(TEXT("Tell"));
 static const FName GAcChatMenuSelect(TEXT("Select"));
-/** The log menu's tell to the selected object (#8433). */
-static const FName GAcChatMenuTellSelected(TEXT("TellSelected"));
 /** The log's and the name menu's copies. */
 static const FName GAcChatMenuCopyLine(TEXT("CopyLine"));
 static const FName GAcChatMenuCopyAll(TEXT("CopyAll"));
@@ -608,21 +606,6 @@ void UAcChatWidget::OpenLogMenu(const FVector2D& ScreenPosition)
 	MenuLineText.Reset();
 	GetShownLine(FindLineAt(ScreenPosition), MenuLineText, Color);
 	TArray<FAcUiMenuItem> Items;
-	// Retail's "Tell to <selected>" (#8433): the way to talk to an NPC such as a Professor of Magic.
-	MenuSelectionName = OwnerDomain->GetTellSelectionName();
-	if (!MenuSelectionName.IsEmpty())
-	{
-		FAcUiMenuItem TellSelected;
-		TellSelected.Label = FText::Format(LOCTEXT("MenuTellSelected", "Tell {0}"), FText::FromString(MenuSelectionName));
-		TellSelected.Payload.Key = GAcChatMenuTellSelected;
-		TellSelected.bEnabled = OwnerDomain->CanBeginTell();
-		if (!TellSelected.bEnabled)
-		{
-			TellSelected.DisabledReason = LOCTEXT("TellSelectedNoChatTab",
-				"A tab on the Chat window must show chat to start a tell.");
-		}
-		Items.Add(TellSelected);
-	}
 	if (HasLogSelection())
 	{
 		Items.Add(AcChatCopySelectionItem());
@@ -643,11 +626,6 @@ void UAcChatWidget::OpenLogMenu(const FVector2D& ScreenPosition)
 		CopyAll.DisabledReason = LOCTEXT("CopyAllEmpty", "This tab has no lines to copy.");
 	}
 	Items.Add(CopyAll);
-	if (!MenuSelectionName.IsEmpty())
-	{
-		// The tell stands apart from the copies below it.
-		Items[1].bSeparatorBefore = true;
-	}
 	FAcUiMenuItem Settings;
 	Settings.Label = LOCTEXT("MenuChatSettings", "Chat Settings...");
 	Settings.Payload.Key = GAcChatMenuSettings;
@@ -671,10 +649,6 @@ void UAcChatWidget::HandleLogMenuChosen(UAcUiContextMenu& Menu, const FAcUiPaylo
 	else if (Payload.Key == GAcChatMenuCopyAll)
 	{
 		CopyToClipboard(GetCopyableLogText());
-	}
-	else if (OwnerDomain != nullptr && Payload.Key == GAcChatMenuTellSelected && !MenuSelectionName.IsEmpty())
-	{
-		OwnerDomain->BeginTellRecipient(MenuSelectionName);
 	}
 	else if (OwnerDomain != nullptr && Payload.Key == GAcChatMenuSettings)
 	{

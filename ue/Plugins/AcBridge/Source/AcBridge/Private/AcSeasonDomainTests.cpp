@@ -29,7 +29,7 @@
 // table and the persisted Winter setting.
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonAvailabilityTest,
-	"Mattekar.Seasons.Availability.TestChannelAndEditor",
+	"Mattekar.Seasons.Availability.TestBetaAndEditor",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcSeasonAvailabilityTest::RunTest(const FString&)
@@ -51,7 +51,8 @@ bool FAcSeasonAvailabilityTest::RunTest(const FString&)
 	};
 	const FCase Cases[] = {
 		{TEXT("test"), false, true},
-		{TEXT("beta"), false, false},
+		{TEXT("beta"), false, true},
+		{TEXT("Beta"), false, false},
 		{TEXT("stable"), false, false},
 		{TEXT(""), false, false},
 		{TEXT("Test"), false, false},
@@ -97,6 +98,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonResolveTest,
 
 bool FAcSeasonResolveTest::RunTest(const FString&)
 {
+	FAcSeasonInputs Island;
+	Island.bAvailable = true;
+	Island.bRemasteredWorldArt = true;
+	Island.bTropicalIsland = true;
+	Island.Setting = EAcSeason::Winter;
+	TestEqual(TEXT("tropical island suppresses the chosen season"), AcSeason::Resolve(Island), EAcSeason::Default);
+	Island.ForceSpring = 1;
+	TestEqual(TEXT("island stays green under overrides"), AcSeason::Resolve(Island), EAcSeason::Default);
+	Island.bTropicalIsland = false;
+	TestEqual(TEXT("leaving restores the request"), AcSeason::Resolve(Island), EAcSeason::Spring);
+
 	for (int32 Bits = 0; Bits < 16; ++Bits)
 	{
 		FAcSeasonInputs Inputs;

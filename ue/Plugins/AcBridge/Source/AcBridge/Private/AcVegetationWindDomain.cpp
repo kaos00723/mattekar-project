@@ -1,5 +1,6 @@
 #include "AcVegetationWindDomain.h"
 #include "AcAssetLibrary.h"
+#include "AcBiomeDressingCustomData.h"
 #include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
 #include "AcInstancedLod.h"
@@ -92,15 +93,40 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// Winter and Spring ease through zero. Opposite signs make a direct snap
 	// from one to the other visible even when both are at full strength.
 	const float SeasonPhase = Season ? Season->GetWinterWeight() - Season->GetSpringWeight() : 0.0f;
+	const bool bSettledWinter = ShouldUseBareTree(SeasonPhase);
 	const bool bRefreshShadows = ShadowRefresh.Advance(SeasonPhase);
+	if (bSettledWinter && (!bLastPassSettledWinter || bFullPass))
+	{
+		bGroundCoverBakePending = true;
+	}
+	else if (!bSettledWinter)
+	{
+		bGroundCoverBakePending = false;
+	}
+	bLastPassSettledWinter = bSettledWinter;
+	const bool bNeedGroundCoverRestore = !bSettledWinter && !BakedGroundCoverPoses.IsEmpty();
+	// Only near shadow-casting ground cover invalidates VSM pages during Winter; cap per-tick
+	// instance transform updates so entering or leaving Winter never hitches the game thread.
+	constexpr int32 GroundCoverBakeBudgetPerTick = 2048;
+	constexpr double GroundCoverBakeMarginCm = 2000.0;
+	int32 GroundCoverBudget = GroundCoverBakeBudgetPerTick;
+	bool bGroundCoverBudgetExhausted = false;
 	for (auto It = Tracked.CreateIterator(); It; ++It)
 	{
 		const bool bInSlice = It.Value().Slice == Slice;
-		// Spread the swap over the existing shadow sweep. A snap out of Winter
-		// (including Original View) must restore all remaining trees immediately.
-		const bool bRestore = It.Value().bBare && SeasonPhase <= 0.0f;
-		const bool bInPass = bFullPass || bInSlice || bRestore;
-		if (!bInPass && !bWakes && WakeRaised.IsEmpty())
+		// Spread bare-tree swaps over the existing shadow sweep. A snap out of Winter
+		// (including Original View) restores all remaining bare trees immediately.
+		const bool bRestoreTree = It.Value().bBare && SeasonPhase <= 0.0f;
+		const bool bWantGroundCoverRestore = bNeedGroundCoverRestore && It.Value().bBakedGroundCover;
+		const bool bWantGroundCoverBake = bSettledWinter && It.Value().bGroundCoverWinterBake &&
+			!It.Value().bBakedGroundCover && (bGroundCoverBakePending || bInSlice);
+		const bool bCheckGroundCover = GroundCoverBudget > 0 && (bWantGroundCoverRestore || bWantGroundCoverBake);
+		if (GroundCoverBudget <= 0 && bWantGroundCoverBake)
+		{
+			bGroundCoverBudgetExhausted = true;
+		}
+		const bool bInPass = bFullPass || bInSlice || bRestoreTree;
+		if (!bInPass && !bCheckGroundCover && !bWakes && WakeRaised.IsEmpty())
 		{
 			continue;
 		}
@@ -108,6 +134,7 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		if (!Mesh)
 		{
 			WakeRaised.Remove(It.Key());
+			BakedGroundCoverPoses.Remove(It.Key());
 			It.RemoveCurrent();
 			continue;
 		}
@@ -115,9 +142,38 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		{
 			continue;
 		}
-		if ((bInSlice || bRestore) && !It.Value().LeafyTree.IsNone())
+		if ((bInSlice || bRestoreTree) && !It.Value().LeafyTree.IsNone())
 		{
-			UpdateTree(*Mesh, It.Value(), ShouldUseBareTree(SeasonPhase), false);
+			UpdateTree(*Mesh, It.Value(), bSettledWinter, false);
+		}
+		bool bGroundCoverChanged = false;
+		if (bCheckGroundCover)
+		{
+			bool bDeferred = false;
+			if (bWantGroundCoverRestore)
+			{
+				bGroundCoverChanged = UpdateGroundCover(*Mesh, It.Value(), false,
+					GroundCoverBudget, GroundCoverBakeBudgetPerTick, bDeferred);
+			}
+			else if (bWantGroundCoverBake && Mesh->CastShadow && Mesh->bCastDynamicShadow)
+			{
+				const float SwayRadiusCm = It.Value().RegionalCutoffCm > 0
+					? static_cast<float>(It.Value().RegionalCutoffCm) * EngineScale
+					: (It.Value().bVisibleMotion && GroundCoverRadius > 0.0f ? GroundCoverRadius : 0.0f);
+				if (SwayRadiusCm > 0.0f)
+				{
+					const double DistanceSq = Mesh->Bounds.GetBox().ComputeSquaredDistanceToPoint(Camera);
+					if (DistanceSq <= FMath::Square(static_cast<double>(SwayRadiusCm) + GroundCoverBakeMarginCm))
+					{
+						bGroundCoverChanged = UpdateGroundCover(*Mesh, It.Value(), true,
+							GroundCoverBudget, GroundCoverBakeBudgetPerTick, bDeferred);
+					}
+				}
+			}
+			if (bDeferred)
+			{
+				bGroundCoverBudgetExhausted = true;
+			}
 		}
 		if (bRefreshShadows && bInSlice &&
 			Mesh->CastShadow && Mesh->bCastDynamicShadow)
@@ -135,22 +191,29 @@ void UAcVegetationWindDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		{
 			WakeRaised.Remove(It.Key());
 		}
-		else if (!bInPass)
+		else if (!bInPass && !bGroundCoverChanged)
 		{
 			continue;
 		}
 		Apply(*Mesh, It.Value(), Camera, FMath::Max(GroundCoverRadius, WakeRadius),
 			TreeRadius > 0.0f ? FMath::Max(TreeRadius, WakeRadius) : TreeRadius);
 	}
+	if (bGroundCoverBakePending && !bGroundCoverBudgetExhausted)
+	{
+		bGroundCoverBakePending = false;
+	}
 }
 
 void UAcVegetationWindDomain::OnBridgeLost()
 {
 	Tracked.Reset();
+	BakedGroundCoverPoses.Reset();
 	LeafyTrees.Reset();
 	WakeRaised.Reset();
 	LastPassTreeRadius = -1.0f;
 	bLastPassWinterPose = false;
+	bLastPassSettledWinter = false;
+	bGroundCoverBakePending = false;
 }
 
 static int32 FindWinterWindIndex(const UStaticMeshComponent& Mesh)
@@ -158,6 +221,42 @@ static int32 FindWinterWindIndex(const UStaticMeshComponent& Mesh)
 	// Only masters with the separate sway input can keep a Winter pose beyond the wind radius.
 	static const FName WinterWindParameter(TEXT("BiomeWinterWindRadiusCm"));
 	return Mesh.GetCustomPrimitiveDataIndexForScalarParameter(WinterWindParameter);
+}
+
+static int32 FindWinterBakedIndex(const UStaticMeshComponent& Mesh, bool bTree)
+{
+	static const FName TreeBakedParameter(TEXT("WinterPoseBaked"));
+	static const FName BiomeBakedParameter(TEXT("BiomeWinterPoseBaked"));
+	return Mesh.GetCustomPrimitiveDataIndexForScalarParameter(bTree ? TreeBakedParameter : BiomeBakedParameter);
+}
+
+// Compute the settled Winter (Season = 1) scale multiplier matching AcBiomeP2MaterialGen's
+// Settle shader for roles 1..4 (Grass, DormantLeaf, Flower, Herb). Returns false for roles
+// that need per-vertex burial (CreepingHerb/Litter) or no Winter response.
+static bool ComputeSettledGroundCoverScale(int32 Role, float Cover, float Variation,
+	bool& bOutCull, float& OutScaleZ)
+{
+	const EAcBiomeWinterRole WinterRole = static_cast<EAcBiomeWinterRole>(Role);
+	if (WinterRole != EAcBiomeWinterRole::Grass &&
+		WinterRole != EAcBiomeWinterRole::DormantLeaf &&
+		WinterRole != EAcBiomeWinterRole::Flower &&
+		WinterRole != EAcBiomeWinterRole::Herb)
+	{
+		return false;
+	}
+	const float Winter = FMath::Clamp(Cover, 0.0f, 1.0f);
+	const float Deep = FMath::SmoothStep(1.0f, 1.22f, Cover);
+	const float Keep = WinterRole == EAcBiomeWinterRole::Grass ? FMath::Lerp(0.5f, 0.15f, Deep)
+		: WinterRole == EAcBiomeWinterRole::DormantLeaf ? 0.9f
+		: WinterRole == EAcBiomeWinterRole::Flower ? 0.6f
+		: 0.85f;
+	const float Share = WinterRole == EAcBiomeWinterRole::Grass ? 0.78f * Deep
+		: WinterRole == EAcBiomeWinterRole::Flower ? 0.82f
+		: WinterRole == EAcBiomeWinterRole::Herb ? 0.7f
+		: 0.0f;
+	bOutCull = Variation < Share && Cover > 0.5f;
+	OutScaleZ = bOutCull ? 0.0f : FMath::Max(0.001f, 1.0f - (1.0f - Keep) * Winter);
+	return true;
 }
 
 void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bSheltered)
@@ -179,8 +278,9 @@ void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bShel
 	// Keep the apple on the same ground-cover wind budget as its fitted blossom.
 	const bool bLiftBranches = Asset->GetFName() == TEXT("temperate-wind-broadleaf") ||
 		Asset->GetFName() == TEXT("yaraq-apple-tree");
-	Track(Mesh, FTracked{Class == AcVegetationWind::EClass::Tree, true,
-		bLiftBranches ? FindWinterWindIndex(Mesh) : INDEX_NONE});
+	const int32 WinterWindIndex = bLiftBranches ? FindWinterWindIndex(Mesh) : INDEX_NONE;
+	const int32 WinterBakedIndex = WinterWindIndex != INDEX_NONE ? FindWinterBakedIndex(Mesh, true) : INDEX_NONE;
+	Track(Mesh, FTracked{Class == AcVegetationWind::EClass::Tree, true, WinterWindIndex, WinterBakedIndex});
 }
 
 void UAcVegetationWindDomain::AddEnclosedWorldArt(UStaticMeshComponent& Mesh)
@@ -197,7 +297,11 @@ void UAcVegetationWindDomain::AddEnclosedWorldArt(UStaticMeshComponent& Mesh)
 
 void UAcVegetationWindDomain::AddGroundCover(UStaticMeshComponent& Mesh, bool bVisibleMotion, bool bWinterBurial)
 {
-	Track(Mesh, FTracked{false, bVisibleMotion, bWinterBurial ? FindWinterWindIndex(Mesh) : INDEX_NONE});
+	const int32 WinterWindIndex = bWinterBurial ? FindWinterWindIndex(Mesh) : INDEX_NONE;
+	const int32 WinterBakedIndex = WinterWindIndex != INDEX_NONE ? FindWinterBakedIndex(Mesh, false) : INDEX_NONE;
+	FTracked Entry{false, bVisibleMotion, WinterWindIndex, WinterBakedIndex};
+	Entry.bGroundCoverWinterBake = WinterBakedIndex != INDEX_NONE;
+	Track(Mesh, Entry);
 }
 
 void UAcVegetationWindDomain::AddRegionalGroundCover(UStaticMeshComponent& Mesh)
@@ -206,7 +310,10 @@ void UAcVegetationWindDomain::AddRegionalGroundCover(UStaticMeshComponent& Mesh)
 	if (WinterWindIndex != INDEX_NONE && Mesh.WorldPositionOffsetDisableDistance > 0)
 	{
 		// Regional pages keep their fixed wind budget and do not participate in wake expansion.
-		Track(Mesh, FTracked{false, false, WinterWindIndex, Mesh.WorldPositionOffsetDisableDistance});
+		const int32 WinterBakedIndex = FindWinterBakedIndex(Mesh, false);
+		FTracked Entry{false, false, WinterWindIndex, WinterBakedIndex, Mesh.WorldPositionOffsetDisableDistance};
+		Entry.bGroundCoverWinterBake = WinterBakedIndex != INDEX_NONE;
+		Track(Mesh, Entry);
 	}
 }
 
@@ -249,6 +356,14 @@ void UAcVegetationWindDomain::BindWinterTree(UStaticMeshComponent& Mesh, float S
 	Entry->LeafyTree = Tree->GetFName();
 	LeafyTrees.Add(Entry->LeafyTree, Tree);
 	UpdateTree(Mesh, *Entry, Season && ShouldUseBareTree(Season->GetWinterWeight()), true);
+	if (Entry->bBare)
+	{
+		FVector Camera{FVector::ZeroVector};
+		if (FindCameraLocation(Mesh.GetWorld(), Camera))
+		{
+			Apply(Mesh, *Entry, Camera, AcVegetationWind::GroundCoverRadiusCm(), AcVegetationWind::TreeRadiusCm());
+		}
+	}
 }
 
 void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBare, bool bStaging)
@@ -275,6 +390,10 @@ void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& E
 	if (Mesh.SetStaticMesh(Target))
 	{
 		Entry.bBare = bBare;
+		if (Entry.WinterBakedIndex != INDEX_NONE)
+		{
+			Mesh.SetCustomPrimitiveDataFloat(Entry.WinterBakedIndex, bBare ? 1.0f : 0.0f);
+		}
 	}
 	if (bRegistered)
 	{
@@ -290,6 +409,168 @@ void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& E
 		AcInstancedLod::MatchComponentSwaps(*Instances);
 		AcInstancedLod::BuildTree(*Instances);
 	}
+}
+
+bool UAcVegetationWindDomain::ConsumeBakedGroundCover(UStaticMeshComponent& Mesh,
+	TArray<FQuat>& OutRotations, TArray<FVector>& OutScales)
+{
+	OutRotations.Reset();
+	OutScales.Reset();
+	FTracked* Entry = Tracked.Find(&Mesh);
+	if (!Entry || !Entry->bBakedGroundCover)
+	{
+		return false;
+	}
+	if (TArray<FGroundCoverInstancePose>* Saved = BakedGroundCoverPoses.Find(&Mesh))
+	{
+		OutRotations.SetNumUninitialized(Saved->Num());
+		OutScales.SetNumUninitialized(Saved->Num());
+		for (int32 Index = 0; Index < Saved->Num(); ++Index)
+		{
+			OutRotations[Index] = FQuat((*Saved)[Index].Rotation);
+			OutScales[Index] = FVector((*Saved)[Index].Scale);
+		}
+		BakedGroundCoverPoses.Remove(&Mesh);
+	}
+	Entry->bBakedGroundCover = false;
+	if (Entry->WinterBakedIndex != INDEX_NONE)
+	{
+		Mesh.SetCustomPrimitiveDataFloat(Entry->WinterBakedIndex, 0.0f);
+	}
+	FVector Camera{FVector::ZeroVector};
+	if (FindCameraLocation(Mesh.GetWorld(), Camera))
+	{
+		Apply(Mesh, *Entry, Camera, AcVegetationWind::GroundCoverRadiusCm(), AcVegetationWind::TreeRadiusCm());
+	}
+	return !OutScales.IsEmpty();
+}
+
+bool UAcVegetationWindDomain::UpdateGroundCover(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBaked,
+	int32& InOutBudget, int32 MaxBudget, bool& bOutDeferred)
+{
+	bOutDeferred = false;
+	if (Entry.bBakedGroundCover == bBaked)
+	{
+		return false;
+	}
+	UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(&Mesh);
+	if (!Instances)
+	{
+		return false;
+	}
+	const int32 Count = Instances->GetInstanceCount();
+	if (!bBaked)
+	{
+		TArray<FGroundCoverInstancePose>* Saved = BakedGroundCoverPoses.Find(&Mesh);
+		if (!Saved || Saved->Num() != Count || Count <= 0)
+		{
+			BakedGroundCoverPoses.Remove(&Mesh);
+			Entry.bBakedGroundCover = false;
+			if (Entry.WinterBakedIndex != INDEX_NONE)
+			{
+				Mesh.SetCustomPrimitiveDataFloat(Entry.WinterBakedIndex, 0.0f);
+			}
+			return true;
+		}
+		// Only components within MaxBudget are ever baked, so each restore fits atomically
+		// inside one tick once enough budget remains.
+		if (Count > InOutBudget)
+		{
+			bOutDeferred = true;
+			return false;
+		}
+		TArray<FTransform> Restored;
+		Restored.SetNumUninitialized(Count);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			FTransform Current;
+			Instances->GetInstanceTransform(Index, Current, false);
+			const FGroundCoverInstancePose& Pose = (*Saved)[Index];
+			Restored[Index] = FTransform(FQuat(Pose.Rotation), Current.GetLocation(), FVector(Pose.Scale));
+		}
+		Instances->BatchUpdateInstancesTransforms(0, Restored, false, false, true);
+		Instances->MarkRenderStateDirty();
+		InOutBudget -= Count;
+		BakedGroundCoverPoses.Remove(&Mesh);
+		Entry.bBakedGroundCover = false;
+		if (Entry.WinterBakedIndex != INDEX_NONE)
+		{
+			Mesh.SetCustomPrimitiveDataFloat(Entry.WinterBakedIndex, 0.0f);
+		}
+		return true;
+	}
+	// Wait until async block staging finishes adding instances and reveals the actor.
+	// Skip any single HISM larger than MaxBudget so it stays on the shader path rather than
+	// exceeding the per-tick cap or partially double-settling across ticks.
+	if (Count <= 0 || Count > MaxBudget || !Instances->IsVisible())
+	{
+		return false;
+	}
+	if (const AActor* Owner = Instances->GetOwner())
+	{
+		if (Owner->IsHidden())
+		{
+			return false;
+		}
+	}
+	const TArray<float>& Cpd = Instances->GetCustomPrimitiveData().Data;
+	const int32 Role = Cpd.IsValidIndex(BiomeWinterRolePrimitiveData)
+		? FMath::RoundToInt32(Cpd[BiomeWinterRolePrimitiveData]) : 0;
+	bool bProbeCull = false;
+	float ProbeScaleZ = 1.0f;
+	if (!ComputeSettledGroundCoverScale(Role, 1.0f, 0.5f, bProbeCull, ProbeScaleZ))
+	{
+		return false;
+	}
+	if (Count > InOutBudget)
+	{
+		bOutDeferred = true;
+		return false;
+	}
+	const int32 Stride = Instances->NumCustomDataFloats;
+	const bool bHasCover = Stride > WinterCoverCustomData &&
+		Instances->PerInstanceSMCustomData.Num() >= Count * Stride;
+	const bool bHasVariation = Stride > VariationCustomData &&
+		Instances->PerInstanceSMCustomData.Num() >= Count * Stride;
+	TArray<FGroundCoverInstancePose> Saved;
+	Saved.SetNumUninitialized(Count);
+	TArray<FTransform> Updated;
+	Updated.SetNumUninitialized(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		FTransform Current;
+		Instances->GetInstanceTransform(Index, Current, false);
+		Saved[Index] = FGroundCoverInstancePose{
+			FQuat4f(Current.GetRotation()), FVector3f(Current.GetScale3D())};
+		const float Cover = bHasCover
+			? Instances->PerInstanceSMCustomData[Index * Stride + WinterCoverCustomData] : 1.0f;
+		const float Variation = bHasVariation
+			? Instances->PerInstanceSMCustomData[Index * Stride + VariationCustomData] : 0.5f;
+		bool bCull = false;
+		float ScaleZ = 1.0f;
+		ComputeSettledGroundCoverScale(Role, Cover, Variation, bCull, ScaleZ);
+		if (bCull)
+		{
+			Current.SetScale3D(FVector::ZeroVector);
+		}
+		else
+		{
+			FVector Scale = Current.GetScale3D();
+			Scale.Z *= ScaleZ;
+			Current.SetScale3D(Scale);
+		}
+		Updated[Index] = Current;
+	}
+	Instances->BatchUpdateInstancesTransforms(0, Updated, false, false, true);
+	Instances->MarkRenderStateDirty();
+	InOutBudget -= Count;
+	BakedGroundCoverPoses.Add(&Mesh, MoveTemp(Saved));
+	Entry.bBakedGroundCover = true;
+	if (Entry.WinterBakedIndex != INDEX_NONE)
+	{
+		Mesh.SetCustomPrimitiveDataFloat(Entry.WinterBakedIndex, 1.0f);
+	}
+	return true;
 }
 
 void UAcVegetationWindDomain::Track(UStaticMeshComponent& Mesh, const FTracked& Entry)
@@ -309,7 +590,12 @@ void UAcVegetationWindDomain::Track(UStaticMeshComponent& Mesh, const FTracked& 
 void UAcVegetationWindDomain::Apply(UStaticMeshComponent& Mesh, const FTracked& Entry,
 	const FVector& Camera, float GroundCoverRadius, float TreeRadius) const
 {
-	const bool bWinterPose = Entry.WinterWindIndex != INDEX_NONE && Season && Season->GetWinterWeight() > 0.0f;
+	// Once a bare tree or ground-cover HISM has its settled Winter pose baked into geometry or
+	// instance transforms, WPO carries only wind sway and regains the per-instance disable distance
+	// so far VSM clipmap levels cache as static while near shadows keep swaying live (#8514).
+	const bool bPoseBaked = (Entry.bBare && Entry.WinterBakedIndex != INDEX_NONE) || Entry.bBakedGroundCover;
+	const bool bWinterPose = Entry.WinterWindIndex != INDEX_NONE && !bPoseBaked
+		&& Season && Season->GetWinterWeight() > 0.0f;
 	const double DistanceCm = FMath::Sqrt(Mesh.Bounds.GetBox().ComputeSquaredDistanceToPoint(Camera));
 	const bool bSwaying = Mesh.bEvaluateWorldPositionOffset && Mesh.bWorldPositionOffsetWritesVelocity;
 	const auto ApplyStaticPoseState = [&Mesh, &Entry](const AcVegetationWind::FSetting& Setting)
@@ -406,6 +692,153 @@ bool FAcWinterTreeRootsTest::RunTest(const FString&)
 	TestFalse(TEXT("Mixed roots need per-instance leaf masks"), HasWinterRoots(*Trees, 0.0f));
 	Trees->SetCustomDataValue(1, AcSeasonVegetation::SceneryWinterCoverCustomData, 0.19f);
 	TestTrue(TEXT("Both riverbank trees can use reduced wood"), HasWinterRoots(*Trees, 0.0f));
+
+	// Settled ground-cover Winter pose math (#8514).
+	bool bCull = false;
+	float ScaleZ = 1.0f;
+	TestTrue(TEXT("Grass role bakes settle/cull"),
+		ComputeSettledGroundCoverScale(static_cast<int32>(EAcBiomeWinterRole::Grass), 1.0f, 0.5f, bCull, ScaleZ));
+	TestFalse(TEXT("Grass at cover 1.0 is not culled (Deep = 0)"), bCull);
+	TestTrue(TEXT("Grass at cover 1.0 settles to 0.5 height"), FMath::IsNearlyEqual(ScaleZ, 0.5f, 0.001f));
+
+	TestTrue(TEXT("Deep grass with low variation culls"),
+		ComputeSettledGroundCoverScale(static_cast<int32>(EAcBiomeWinterRole::Grass), 1.22f, 0.2f, bCull, ScaleZ));
+	TestTrue(TEXT("Deep grass variation < 0.78 is culled"), bCull);
+	TestEqual(TEXT("Culled scale Z is zero"), ScaleZ, 0.0f);
+
+	TestTrue(TEXT("Deep grass with high variation stays at 0.15 height"),
+		ComputeSettledGroundCoverScale(static_cast<int32>(EAcBiomeWinterRole::Grass), 1.22f, 0.9f, bCull, ScaleZ));
+	TestFalse(TEXT("High variation grass survives"), bCull);
+	TestTrue(TEXT("Surviving deep grass settles to 0.15 height"), FMath::IsNearlyEqual(ScaleZ, 0.15f, 0.001f));
+
+	TestFalse(TEXT("CreepingHerb keeps per-vertex shader burial"),
+		ComputeSettledGroundCoverScale(static_cast<int32>(EAcBiomeWinterRole::CreepingHerb), 1.0f, 0.5f, bCull, ScaleZ));
+	TestFalse(TEXT("Sedge has no Winter WPO burial"),
+		ComputeSettledGroundCoverScale(static_cast<int32>(EAcBiomeWinterRole::Sedge), 1.0f, 0.5f, bCull, ScaleZ));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcGroundCoverWinterBakeTest, "Mattekar.Seasons.GroundCoverWinterBake",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcGroundCoverWinterBakeTest::RunTest(const FString&)
+{
+	UAcVegetationWindDomain* Domain = NewObject<UAcVegetationWindDomain>();
+	constexpr int32 MaxBudget = 2048;
+	const auto MakeGrass = [](int32 Count, float Cover, float Variation)
+	{
+		UInstancedStaticMeshComponent* Comp = NewObject<UInstancedStaticMeshComponent>();
+		Comp->SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData, static_cast<float>(EAcBiomeWinterRole::Grass));
+		Comp->SetCustomPrimitiveDataFloat(BiomeWinterPoseBakedPrimitiveData, 0.0f);
+		Comp->SetNumCustomDataFloats(WinterCoverCustomData + 1);
+		const FQuat Yaw(FVector::UpVector, FMath::DegreesToRadians(45.0));
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			Comp->AddInstance(FTransform(Yaw, FVector(Index * 10.0, 0.0, 0.0), FVector(1.0, 1.0, 2.0)));
+			Comp->SetCustomDataValue(Index, VariationCustomData, Variation);
+			Comp->SetCustomDataValue(Index, WinterCoverCustomData, Cover);
+		}
+		return Comp;
+	};
+	const auto TrackGrass = [Domain](UInstancedStaticMeshComponent* Comp) -> UAcVegetationWindDomain::FTracked&
+	{
+		UAcVegetationWindDomain::FTracked Entry;
+		Entry.bVisibleMotion = true;
+		Entry.WinterWindIndex = 1;
+		Entry.WinterBakedIndex = BiomeWinterPoseBakedPrimitiveData;
+		Entry.bGroundCoverWinterBake = true;
+		return Domain->Tracked.Add(Comp, Entry);
+	};
+
+	// 1. Oversized HISM (>MaxBudget) is skipped cleanly (stays on shader path, never double-settled).
+	UInstancedStaticMeshComponent* Oversized = MakeGrass(3000, 1.0f, 0.5f);
+	UAcVegetationWindDomain::FTracked& OversizedEntry = TrackGrass(Oversized);
+	int32 Budget = MaxBudget;
+	bool bDeferred = false;
+	TestFalse(TEXT("Oversized HISM is skipped instead of exceeding budget or double-settling"),
+		Domain->UpdateGroundCover(*Oversized, OversizedEntry, true, Budget, MaxBudget, bDeferred));
+	TestFalse(TEXT("Oversized HISM does not stall the pending queue"), bDeferred);
+	TestEqual(TEXT("Oversized HISM consumes zero budget"), Budget, MaxBudget);
+	TestFalse(TEXT("Oversized HISM stays unbaked"), OversizedEntry.bBakedGroundCover);
+	TestEqual(TEXT("Oversized HISM keeps shader settle active"),
+		Oversized->GetCustomPrimitiveData().Data[BiomeWinterPoseBakedPrimitiveData], 0.0f);
+
+	// 2. Two normal HISMs (1200 + 1200) strictly enforce the 2048 per-tick cap without splitting.
+	UInstancedStaticMeshComponent* First = MakeGrass(1200, 1.22f, 0.2f);
+	UInstancedStaticMeshComponent* Second = MakeGrass(1200, 1.0f, 0.5f);
+	UAcVegetationWindDomain::FTracked& FirstEntry = TrackGrass(First);
+	UAcVegetationWindDomain::FTracked& SecondEntry = TrackGrass(Second);
+	Budget = MaxBudget;
+	bDeferred = false;
+	TestTrue(TEXT("First HISM bakes atomically within budget"),
+		Domain->UpdateGroundCover(*First, FirstEntry, true, Budget, MaxBudget, bDeferred));
+	TestFalse(TEXT("First HISM does not defer"), bDeferred);
+	TestEqual(TEXT("Budget drops by exact instance count"), Budget, MaxBudget - 1200);
+	TestTrue(TEXT("First HISM is marked baked"), FirstEntry.bBakedGroundCover);
+	TestEqual(TEXT("First HISM CPD flips to 1"),
+		First->GetCustomPrimitiveData().Data[BiomeWinterPoseBakedPrimitiveData], 1.0f);
+
+	bDeferred = false;
+	TestFalse(TEXT("Second HISM defers rather than spilling past remaining 848 budget"),
+		Domain->UpdateGroundCover(*Second, SecondEntry, true, Budget, MaxBudget, bDeferred));
+	TestTrue(TEXT("Second HISM reports deferred"), bDeferred);
+	TestEqual(TEXT("Deferred HISM consumes zero budget"), Budget, MaxBudget - 1200);
+	TestFalse(TEXT("Deferred HISM keeps bBakedGroundCover false"), SecondEntry.bBakedGroundCover);
+
+	// Next tick with fresh budget completes Second atomically.
+	Budget = MaxBudget;
+	bDeferred = false;
+	TestTrue(TEXT("Second HISM bakes atomically on next tick"),
+		Domain->UpdateGroundCover(*Second, SecondEntry, true, Budget, MaxBudget, bDeferred));
+	TestEqual(TEXT("Next tick budget drops by 1200"), Budget, MaxBudget - 1200);
+
+	// 3. Spring flower handoff reconciles pre-Winter rotations & scales in memory (no HISM write,
+	// no budget bypass), even for deep-snow zero-scale culled instances, and stops delayed restore.
+	FTransform CulledSample;
+	First->GetInstanceTransform(0, CulledSample, false);
+	TestTrue(TEXT("Deep-snow grass instance was culled to zero scale"), CulledSample.GetScale3D().IsNearlyZero());
+	TArray<FQuat> SavedRotations;
+	TArray<FVector> SavedScales;
+	TestTrue(TEXT("ConsumeBakedGroundCover returns saved poses"),
+		Domain->ConsumeBakedGroundCover(*First, SavedRotations, SavedScales));
+	TestEqual(TEXT("Saved rotations match instance count"), SavedRotations.Num(), 1200);
+	TestEqual(TEXT("Saved scales match instance count"), SavedScales.Num(), 1200);
+	TestTrue(TEXT("Pre-Winter rotation survived zero-scale culling"),
+		SavedRotations[0].Equals(FQuat(FVector::UpVector, FMath::DegreesToRadians(45.0)), 0.01));
+	TestTrue(TEXT("Pre-Winter grass scale is 2.0 (not Winter-baked 0.0)"),
+		FMath::IsNearlyEqual(SavedScales[0].Z, 2.0, 0.01));
+	TestFalse(TEXT("Consumed HISM clears bBakedGroundCover"), FirstEntry.bBakedGroundCover);
+	TestEqual(TEXT("Consumed HISM clears CPD WinterPoseBaked"),
+		First->GetCustomPrimitiveData().Data[BiomeWinterPoseBakedPrimitiveData], 0.0f);
+
+	// Writing Spring flower transforms is never overwritten by a later restore tick.
+	TArray<FTransform> SpringScales;
+	SpringScales.Add(FTransform(SavedRotations[0], FVector::ZeroVector, FVector(1.5, 1.5, 1.8)));
+	First->BatchUpdateInstancesTransforms(0, SpringScales, false, false, true);
+	Budget = MaxBudget;
+	bDeferred = false;
+	TestFalse(TEXT("Delayed Winter restore is a no-op after handoff"),
+		Domain->UpdateGroundCover(*First, FirstEntry, false, Budget, MaxBudget, bDeferred));
+	FTransform SpringSample;
+	First->GetInstanceTransform(0, SpringSample, false);
+	TestTrue(TEXT("Spring flower scale is preserved"),
+		FMath::IsNearlyEqual(SpringSample.GetScale3D().Z, 1.8, 0.01));
+
+	// 4. Budgeted restore on Second also honors the hard cap atomically.
+	Budget = 500;
+	bDeferred = false;
+	TestFalse(TEXT("Restore defers when remaining budget is below instance count"),
+		Domain->UpdateGroundCover(*Second, SecondEntry, false, Budget, MaxBudget, bDeferred));
+	TestTrue(TEXT("Restore reports deferred"), bDeferred);
+	Budget = MaxBudget;
+	bDeferred = false;
+	TestTrue(TEXT("Restore completes atomically with sufficient budget"),
+		Domain->UpdateGroundCover(*Second, SecondEntry, false, Budget, MaxBudget, bDeferred));
+	TestTrue(TEXT("All saved poses are cleared once done"), Domain->BakedGroundCoverPoses.IsEmpty());
+	FTransform RestoredSample;
+	Second->GetInstanceTransform(0, RestoredSample, false);
+	TestTrue(TEXT("Restored scale matches original 2.0"),
+		FMath::IsNearlyEqual(RestoredSample.GetScale3D().Z, 2.0, 0.01));
 	return true;
 }
 #endif

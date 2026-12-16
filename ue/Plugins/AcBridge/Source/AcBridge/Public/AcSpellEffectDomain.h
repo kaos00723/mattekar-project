@@ -2,8 +2,19 @@
 
 #include "AcDomain.h"
 #include "AcSpellProjectileRules.h"
+#include "Containers/ArrayView.h"
 #include "Math/Vector2D.h"
 #include "AcSpellEffectDomain.generated.h"
+
+/** One projectile strike whose impact effect started this tick (#8503): shared with UAcSpellWakeDomain so seasonal
+ *  ground scour fires on the exact visible impact frame at the impact position. */
+struct FAcSpellEffectStrike
+{
+	uint32 ObjectId = 0;
+	/** Particle census owner incarnation so reused object IDs never collide in strike dedup. */
+	uint32 OwnerSerial = 0;
+	FVector AbsoluteCm{FVector::ZeroVector};
+};
 
 struct AcObject;
 struct AcParticleEmitterState;
@@ -75,6 +86,9 @@ public:
 	/** Load every look's systems again and retire what is drawn, so the next frame places each projectile anew: after
 	 *  the table is reloaded (ac.SpellEffectsTableReload). */
 	void ReloadLooks();
+
+	/** Projectile strikes whose impact FX started this frame (absolute world cm), for same-frame ground scour (#8503). */
+	TConstArrayView<FAcSpellEffectStrike> GetProjectileStrikes() const { return ProjectileStrikes; }
 
 private:
 	/** A projectile in flight: its look's system, placed on the projectile every frame. */
@@ -332,4 +346,6 @@ private:
 	/** Impacts playing, and when each started (world seconds): each is destroyed AcSpellImpactSeconds after, as an
 	 *  impact system need not finish on its own. */
 	TArray<TPair<TWeakObjectPtr<UNiagaraComponent>, double>> Impacts;
+	/** Strikes whose visible impact FX fired this tick (cleared every tick and on ReleaseAll). */
+	TArray<FAcSpellEffectStrike> ProjectileStrikes;
 };

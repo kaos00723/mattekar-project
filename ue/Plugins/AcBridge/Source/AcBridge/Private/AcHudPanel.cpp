@@ -370,6 +370,7 @@ void UAcHudPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 	// ADR 0046 P5-3: the element's look, on its frame, once it is placed for this canvas.
 	const bool bWasElementCollapsed = bElementFrameCollapsed;
+	ElementCanvasSize = CanvasSize;
 	ApplyElementAppearance(CanvasSize);
 	if (bWasElementCollapsed && !bElementFrameCollapsed && !bDockPlaced)
 	{

@@ -78,6 +78,15 @@ float AcSeasonWindField(FWSVector2 PositionCm)
 	return 0.5 + 0.32 * Broad + 0.21 * Medium + 0.13 * Small + 0.07 * Fine;
 }
 
+// #8554: the Low surface tier's breakup. The same knolls and patches without the bent 110 cm and 34 cm octaves,
+// rescaled to about the full field's spread so the cover keeps its solid interiors and bare pockets.
+float AcSeasonWindFieldLow(FWSVector2 PositionCm)
+{
+	float Broad = AcThawNoise(PositionCm, 1100.0, float2(0.945519, 0.325568), float2(3.1, -6.2));
+	float Medium = AcThawNoise(PositionCm, 370.0, float2(0.559193, 0.829038), float2(-4.7, 12.9));
+	return 0.5 + 0.36 * Broad + 0.24 * Medium;
+}
+
 // #8264: smooth world-space meander (in control texels, +-1.35 texels = +-2.0 m) to break up
 // straight 24 m AC terrain-cell boundaries when sampling winter snow affinity.
 float2 AcSeasonSeamWarpTexels(FWSVector2 PositionCm)

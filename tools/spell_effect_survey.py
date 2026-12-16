@@ -688,6 +688,7 @@ WAKE_ELEMENTS = {
     'health': {'strength': 1.2, 'reach_cm': 180, 'spread': 0.3},
     'stamina': {'strength': 1.2, 'reach_cm': 180, 'spread': 0.3},
     'mana': {'strength': 1.2, 'reach_cm': 180, 'spread': 0.3},
+    'magic': {'strength': 1.5, 'reach_cm': 210, 'spread': 0.35},
 }
 
 
@@ -696,8 +697,8 @@ def wake_table(inputs: Inputs, existing: dict | None = None) -> dict:
     existing (the table as tuned) where it has one."""
     tuned = (existing or {}).get('elements', {})
     projectiles = {str(wcid): projectile_element(rows) for wcid, rows in sorted(projectile_weenies(inputs).items())}
-    projectiles = {wcid: element for wcid, element in projectiles.items() if element in WAKE_ELEMENTS}
-    used = sorted(set(projectiles.values()))
+    projectiles = {wcid: (element if element in WAKE_ELEMENTS else 'magic') for wcid, element in projectiles.items()}
+    used = sorted(set(projectiles.values()) | {'magic'})
     return {'schema': WAKE_SCHEMA,
             'elements': {element: tuned.get(element, WAKE_ELEMENTS[element]) for element in used},
             'projectiles': projectiles}

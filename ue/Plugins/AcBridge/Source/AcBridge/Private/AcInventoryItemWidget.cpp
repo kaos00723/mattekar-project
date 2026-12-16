@@ -772,6 +772,7 @@ void UAcInventoryItemWidget::ApplyDollSlot()
 	Tile->SetDimmed(bDimmed);
 	ApplyStructureMeter();
 	ApplyCooldown();
+	ApplyLootTier();
 	Tile->SetDragProvider(Owner != nullptr
 		? FAcUiItemSlotDragProvider::CreateUObject(this, &UAcInventoryItemWidget::HandleTileDrag)
 		: FAcUiItemSlotDragProvider());
@@ -803,11 +804,13 @@ void UAcInventoryItemWidget::ApplyCooldown()
 		if (UAcInventoryDomain* Previous = WatchedCooldownDomain.Get())
 		{
 			Previous->OnItemCooldownsChanged().RemoveAll(this);
+			Previous->OnLootTiersChanged().RemoveAll(this);
 		}
 		WatchedCooldownDomain = Domain;
 		if (Domain != nullptr)
 		{
 			Domain->OnItemCooldownsChanged().AddUObject(this, &UAcInventoryItemWidget::HandleItemCooldownsChanged);
+			Domain->OnLootTiersChanged().AddUObject(this, &UAcInventoryItemWidget::HandleLootTiersChanged);
 		}
 	}
 	if (Tile == nullptr)
@@ -831,6 +834,21 @@ void UAcInventoryItemWidget::HandleItemCooldownsChanged()
 	{
 		ApplyCooldown();
 	}
+}
+
+void UAcInventoryItemWidget::ApplyLootTier()
+{
+	// An empty doll place has none (ClearArt cleared it); ApplyCooldown subscribed to the domain's changes.
+	const UAcInventoryDomain* Domain = GetCooldownDomain();
+	if (Tile && Item.Iid != 0)
+	{
+		Tile->SetLootTier(Domain ? Domain->GetLootTier(Item) : EAcUiLootTier::None);
+	}
+}
+
+void UAcInventoryItemWidget::HandleLootTiersChanged()
+{
+	ApplyLootTier();
 }
 
 void UAcInventoryItemWidget::ApplyItem()
@@ -865,6 +883,7 @@ void UAcInventoryItemWidget::ApplyItem()
 	Tile->SetMarks(Item.bFavorite, Item.bProtected);
 	ApplyStructureMeter();
 	ApplyCooldown();
+	ApplyLootTier();
 	Tile->SetLabel(bListStyle ? FText::FromString(Item.Name) : FText::GetEmpty());
 	// ADR 0017 P9a: re-target the drag and the drop on every apply, not only at construction. A
 	// pooled slot can be re-initialized as a different item -- and in principle with a different

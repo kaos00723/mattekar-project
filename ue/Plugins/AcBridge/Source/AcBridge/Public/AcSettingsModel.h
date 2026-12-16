@@ -104,6 +104,10 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	bool bFloatingCombatTextMisses = true;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bItemTooltipComparison = false;
+	/** #8221: Interface > Experimental's Color Items by Cantrip (off by default). */
+	bool bColorItemsByCantrip = false;
+	/** #8553: Interface > Experimental's Show Recklessness on Missile (off by default). */
+	bool bRecklessnessOnMissile = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcExamineSpellDescriptions ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
 	bool bDungeonMapRevealAll = false;

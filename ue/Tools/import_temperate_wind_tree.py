@@ -48,6 +48,9 @@ if material is None:
     material=tools.create_asset(name,root,unreal.Material,unreal.MaterialFactoryNew())
 clear_expressions(material)
 assert not mel.get_material_expressions(material), 'Tree material graph did not clear'
+# Clearing the graph removes the old seasonal mask but keeps its blend mode.
+# Rebuild from opaque before adding the cutout or seasonal response below.
+material.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
 material.set_editor_property('two_sided',True)
 mel.set_material_usage(material,unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
 if globals().get('TREE_NANITE',False):

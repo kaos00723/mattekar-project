@@ -16,6 +16,7 @@
 #include "AcLobbyDomain.h"
 #include "AcMapRetailLayout.h"
 #include "AcStatusOnlyPanel.h"
+#include "AcStatusOnlyWindow.h"
 #include "AcTeleportGate.h"
 #include "AcTextStyle.h"
 #include "AcUiModel.h"
@@ -83,14 +84,14 @@ bool FAcStatusOnlyStateMachine::Step(const FAcStatusOnlyInput& Input)
 		Reset();
 		return false;
 	}
+	if (State == EAcStatusOnlyState::Hibernated)
+	{
+		return true;
+	}
 	if (Input.UnfocusedMode != EAcUnfocusedMode::StatusOnly || Input.bHasFocus)
 	{
 		Reset();
 		return false;
-	}
-	if (State == EAcStatusOnlyState::Hibernated)
-	{
-		return true;
 	}
 
 	const float ClampedDt = FMath::Clamp(Input.DeltaSeconds, 0.0f, MaxStepDeltaSeconds);
@@ -151,6 +152,7 @@ void UAcStatusOnlyDomain::Deinitialize()
 
 void UAcStatusOnlyDomain::OnBridgeLost()
 {
+	RestoreStatusWindow();
 	RemoveStatusPanel();
 	ManualOverride = EAcStatusOnlyManualOverride::None;
 	StateMachine.Reset();
@@ -189,6 +191,15 @@ void UAcStatusOnlyDomain::RestorePresentation()
 	UE_LOG(LogAcBridge, Log, TEXT("[status-only] manual override -> resume"));
 }
 
+void UAcStatusOnlyDomain::RestoreStatusWindow()
+{
+	if (StatusWindow)
+	{
+		StatusWindow->Restore();
+		StatusWindow.Reset();
+	}
+}
+
 void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	if (!Subsystem || GUsingNullRHI || IsRunningCommandlet())
@@ -204,6 +215,7 @@ void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// and suppress automatic re-hibernation until focus returns.
 	if (bOwnedHibernation && !Subsystem->IsWorldPresentationHibernated())
 	{
+		RestoreStatusWindow();
 		bOwnedHibernation = false;
 		StateMachine.Reset();
 		ManualOverride = EAcStatusOnlyManualOverride::ForceResume;
@@ -213,12 +225,6 @@ void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		Ctx.bInWorld && InputSource && InputSource->ConsumeActionPressed(TEXT("ui.enter_status_only")))
 	{
 		ToggleManualHibernate();
-	}
-
-	if (ManualOverride == EAcStatusOnlyManualOverride::ForceResume
-		&& (bHasFocus || UnfocusedMode != EAcUnfocusedMode::StatusOnly))
-	{
-		ManualOverride = EAcStatusOnlyManualOverride::None;
 	}
 
 	FAcStatusOnlyInput Input;
@@ -239,6 +245,16 @@ void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 
 	const bool bWantHibernated = StateMachine.Step(Input);
+	if (ManualOverride == EAcStatusOnlyManualOverride::ForceResume
+		&& (bHasFocus || UnfocusedMode != EAcUnfocusedMode::StatusOnly))
+	{
+		ManualOverride = EAcStatusOnlyManualOverride::None;
+	}
+	UGameViewportClient* Viewport = Ctx.World ? Ctx.World->GetGameViewport() : nullptr;
+	if (bWantHibernated && Viewport && !StatusWindow)
+	{
+		StatusWindow = FAcStatusOnlyWindow::Park(*Viewport);
+	}
 	if (bWantHibernated && !bOwnedHibernation)
 	{
 		bOwnedHibernation = true;
@@ -246,14 +262,19 @@ void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 	else if (!bWantHibernated && bOwnedHibernation)
 	{
+		RestoreStatusWindow();
 		bOwnedHibernation = false;
 		Subsystem->SetWorldPresentationHibernated(false);
 	}
 
 	if (Subsystem->IsWorldPresentationHibernated() && Ctx.bInWorld)
 	{
-		if (UGameViewportClient* Viewport = Ctx.World ? Ctx.World->GetGameViewport() : nullptr)
+		if (Viewport)
 		{
+			if (StatusWindow)
+			{
+				StatusWindow->RememberTile();
+			}
 			EnsureStatusPanel(*Viewport);
 			if (StatusPanel)
 			{
@@ -262,6 +283,7 @@ void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		else
 		{
+			RestoreStatusWindow();
 			RemoveStatusPanel();
 		}
 	}
@@ -273,12 +295,14 @@ void UAcStatusOnlyDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 
 void UAcStatusOnlyDomain::EnsureStatusPanel(UGameViewportClient& Viewport)
 {
-	if (StatusPanel && PanelViewport.Get() == &Viewport)
+	if (StatusPanel && PanelViewport.Get() == &Viewport && bCompactPanel == StatusWindow.IsValid())
 	{
 		return;
 	}
 	RemoveStatusPanel();
+	bCompactPanel = StatusWindow.IsValid();
 	StatusPanel = SNew(SAcStatusOnlyPanel)
+		.Compact(bCompactPanel)
 		.OnRestore(FSimpleDelegate::CreateUObject(this, &UAcStatusOnlyDomain::RestorePresentation));
 	Viewport.AddViewportWidgetContent(StatusPanel.ToSharedRef(), AcUiZBands::StatusOnlyPanel);
 	PanelViewport = &Viewport;
@@ -366,11 +390,6 @@ FAcStatusOnlyPanelSnapshot UAcStatusOnlyDomain::BuildPanelSnapshot(const FAcFram
 
 	Snapshot.bRendererHibernated = Subsystem
 		&& Subsystem->GetWorldHibernateRendererPhase() == EAcWorldHibernateRendererPhase::Hibernated;
-	// Focusing only resumes hibernation that this domain owns in automatic unfocused mode;
-	// both ForceHibernate and direct ac.StatusOnly.Hibernate 1 require a manual toggle/resume.
-	Snapshot.bManualMode = !bOwnedHibernation
-		|| ManualOverride == EAcStatusOnlyManualOverride::ForceHibernate;
-
 	if (ChatDomain)
 	{
 		const TArray<FAcChatLogLine>& Lines = ChatDomain->GetChatLog().GetLines();

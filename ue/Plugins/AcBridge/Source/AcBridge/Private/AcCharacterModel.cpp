@@ -207,6 +207,12 @@ void UAcCharacterModel::ApplyBuffSplit(const FAcCharacterBuffSplitState& Split)
 	}
 }
 
+void UAcCharacterModel::SetLuminance(int64 InAvailableLuminance, int64 InMaximumLuminance)
+{
+	AvailableLuminance = FMath::Max<int64>(0, InAvailableLuminance);
+	MaximumLuminance = FMath::Max<int64>(0, InMaximumLuminance);
+}
+
 void UAcCharacterModel::SetUnavailable(
 	bool bInStaticCatalogValid, const TArray<int64>& InLevelThresholds)
 {
@@ -223,6 +229,8 @@ void UAcCharacterModel::SetUnavailable(
 	Generation = 0;
 	TotalXp = 0;
 	AvailableXp = 0;
+	AvailableLuminance = 0;
+	MaximumLuminance = 0;
 	Level = 0;
 	AvailableSkillCredits = 0;
 	Primaries.Reset();

@@ -334,9 +334,33 @@ static void RunActionBarPreviewCommand(const TArray<FString>& Args, UWorld* Worl
 			*Bar->GetGridShape().ToString(), Bar->IsVerticalScroll() ? 1 : 0, Bar->IsCompactTabStepper() ? 1 : 0);
 		return;
 	}
+	if (Op == TEXT("combat") && Args.Num() > 1)
+	{
+		// #8553: combat <desired> [charge=<0..1>] [band] [release] [reckless] -- the attack bar's meter in a pose.
+		UAcActionBarWidget::FCombatMeterPreview Preview;
+		Preview.Combat.DesiredPower = FMath::Clamp(FCString::Atof(*Args[1]), 0.0f, 1.0f);
+		for (int32 Index = 2; Index < Args.Num(); ++Index)
+		{
+			const FString Arg = Args[Index].ToLower();
+			if (Arg.StartsWith(TEXT("charge=")))
+			{
+				Preview.Combat.bBuilding = true;
+				Preview.Combat.ChargePower = FMath::Clamp(FCString::Atof(*Arg.Mid(7)), 0.0f, 1.0f);
+			}
+			Preview.bBand |= Arg == TEXT("band");
+			Preview.bReleaseFlash |= Arg == TEXT("release");
+			Preview.bRecklessFlash |= Arg == TEXT("reckless");
+		}
+		Bar->PreviewCombatMeterForTooling(Preview);
+		UE_LOG(LogAcUi, Display, TEXT("ac.ActionBar.Preview combat desired=%.2f building=%d charge=%.2f band=%d"),
+			Preview.Combat.DesiredPower, Preview.Combat.bBuilding ? 1 : 0, Preview.Combat.ChargePower,
+			Preview.bBand ? 1 : 0);
+		return;
+	}
 	if (Op == TEXT("clear"))
 	{
 		Bar->ClearGridPreview();
+		Bar->ClearCombatMeterPreview();
 		UE_LOG(LogAcUi, Display, TEXT("ac.ActionBar.Preview clear shape=%s"), *Bar->GetGridShape().ToString());
 		return;
 	}
@@ -345,8 +369,9 @@ static void RunActionBarPreviewCommand(const TArray<FString>& Args, UWorld* Worl
 
 static FAutoConsoleCommandWithWorldAndArgs GActionBarPreviewCommand(
 	TEXT("ac.ActionBar.Preview"),
-	TEXT("ac.ActionBar.Preview shape <columns> <rows> [horizontal|vertical] | clear -- show the spell bar at a shape and ")
-	TEXT("scroll for this session, never recorded; clear puts both back."),
+	TEXT("ac.ActionBar.Preview shape <columns> <rows> [horizontal|vertical] | combat <desired> [charge=<0..1>] [band] ")
+	TEXT("[release] [reckless] | clear -- show the spell bar at a shape and scroll, or the attack bar's meter in a pose, ")
+	TEXT("for this session, never recorded or sent; clear puts them back."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunActionBarPreviewCommand));
 
 static FAutoConsoleCommandWithWorldAndArgs GActionBarInputCommand(

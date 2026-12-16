@@ -59,6 +59,26 @@ enum class EAcUiItemSlotCooldownEdge : uint8
 };
 
 /**
+ * #8221: an item's best cantrip tier as its slot marks it (UAcUiItemSlot::SetLootTier; Interface > Experimental's
+ * Color Items by Cantrip). C++ only while the option is experimental.
+ */
+enum class EAcUiLootTier : uint8
+{
+	/** Not marked (the option is off, or the window marks nothing). */
+	None,
+	/** Magical, but its spells are not known until it is appraised. */
+	Unexamined,
+	/** Known to carry no cantrip: no mark. */
+	Plain,
+	Minor,
+	/** Retail's old tier between Minor and Major. */
+	Moderate,
+	Major,
+	Epic,
+	Legendary,
+};
+
+/**
  * An item's art, in retail's layer order: the item type's backdrop tile, then the magical effect
  * (a rim traced around the base art when EffectMaterial is set, else the flat Effect texture), then
  * the underlay, the base and the overlay. A missing layer is null. bMissingBase marks art that should
@@ -329,6 +349,14 @@ public:
 	bool IsDesaturated() const { return bDesaturated; }
 
 	/**
+	 * #8221: mark the item by its best cantrip tier (EAcUiLootTier): a glow in the tier's loot.* colour rising from
+	 * the art's foot, over the backdrop and under the item; Unexamined is a dashed color.textMuted edge; None and Plain
+	 * mark nothing. ClearArt clears it.
+	 */
+	void SetLootTier(EAcUiLootTier InTier);
+	EAcUiLootTier GetLootTier() const { return LootTier; }
+
+	/**
 	 * A place that is not open to items (a locked aetheria sigil slot): empty, a dimmed well with a
 	 * padlock; filled, its art in a color.warning ring (the item is there, the place is not open to it).
 	 */
@@ -423,6 +451,7 @@ protected:
 
 private:
 	friend struct FAcUiItemSlotTestAccess;
+	friend struct FAcUiItemSlotLootTestAccess;
 
 	/** Resolve the paint for the slot's state and hand it to the Slate slot (a repaint). */
 	void Repaint();
@@ -510,6 +539,7 @@ private:
 	EAcUiTone FullnessTone = EAcUiTone::Positive;
 	EAcUiItemSlotCheck Check = EAcUiItemSlotCheck::None;
 	EAcUiItemSlotDrop Drop = EAcUiItemSlotDrop::None;
+	EAcUiLootTier LootTier = EAcUiLootTier::None;
 	bool bEmpty = true;
 	bool bFavorite = false;
 	bool bProtected = false;

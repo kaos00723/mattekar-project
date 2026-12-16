@@ -256,7 +256,7 @@ private:
 	float SampleSnowGate(uint32 LandblockWord, const FVector& AcLocalOrigin);
 	float SampleHistorySnowGate(uint32 LandblockWord, const FVector& AcLocalOrigin);
 	void CollectTrackSamples(const FAcFrameContextV2& Ctx, TArray<FLinearColor>& OutTracks);
-	void UpdateContactDemand(bool bUltra);
+	void UpdateContactDemand(bool bUltra, bool bWinterFootprints = false);
 	void ResetSnow();
 	void PublishSnowBuffer();
 	void CommitTerrainSnowWindowHistory();

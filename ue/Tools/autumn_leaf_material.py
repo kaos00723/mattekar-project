@@ -6,20 +6,29 @@ import unreal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from material_graph_edit import batch, clear_expressions, quiet, require_no_play_session
+from spell_scour_material import MF_OBJ as SPELL_SCOUR_MF, build_spell_scour_mf
 from surface_weather_graph import compose_wet_only
 
 RUNTIME = '/Game/Mattekar/RuntimeContent'
 FOLDER = RUNTIME + '/Seasons'
 NAME = 'M_AutumnLeaves'
 
-# UV1.x bands match AcAutumnLeafMesh. The small details share the leaf
-# pass and fade early, before the fine stems break up in the distance.
+# UV1.x bands match AcAutumnLeafMesh. Vertex alpha (Pigment.a) is 1.0 on ground litter/beds,
+# 0.0 on airborne blown leaves (immune to ground scour), and 0.12..0.96 on floating river-bend snags
+# (carrying their per-card scour reveal gate without rebuilding UV1 each frame).
+# The small details share the leaf pass and fade early, before the fine stems break up in the distance.
 MASK = """
+float GroundScour = PigmentA < 0.02 ? 0.0 : saturate(Scour);
+float RevealGate = (PigmentA >= 0.02 && PigmentA < 0.98) ? PigmentA : Shape.y;
 float Show = Autumn * (1.0 - smoothstep(1850.0, 3200.0, Depth));
+// UV1 band 8 is solid orchard fruit. Stagger the harvest with the
+// seasonal ease, independently of leaf scour and the twig silhouettes.
+if (Shape.x > 7.5) return step(Shape.y, Autumn * (1.0 - smoothstep(3500.0, 4700.0, Depth)));
 float X = UV.x * 2.0 - 1.0;
 [branch] if (Shape.x > 3.5)
 {
-    float Visible = step(Shape.y, Autumn * (1.0 - smoothstep(1250.0, 2250.0, Depth)));
+    float TwigClear = Shape.x > 5.5 ? GroundScour * 0.45 : 0.0;
+    float Visible = step(Shape.y, Autumn * (1.0 - smoothstep(1250.0, 2250.0, Depth)) * (1.0 - TwigClear));
     float Y = UV.y;
     float S = frac(Shape.x);
     [branch] if (Shape.x > 5.5)
@@ -54,18 +63,25 @@ float X = UV.x * 2.0 - 1.0;
     float2 Rough = sin(P.xy * 17.0 + Shape.x * 27.0) * cos(P.yx * 11.0);
     float2 Bits = sin(P.xy * 51.0 + Rough.yx * 2.3) * cos(P.yx * 39.0);
     float Ragged = dot(Rough, float2(0.33, 0.29)) + dot(Bits, float2(0.25, 0.24));
-    return step(Shape.y, Show) * step(dot(P, P), min(0.97, 0.42 + Ragged));
+    float BedShow = Show * (1.0 - GroundScour * 0.92);
+    float BedRadius = min(0.97, 0.42 + Ragged) * (1.0 - GroundScour * 0.96);
+    return step(Shape.y, BedShow) * step(dot(P, P), BedRadius);
 }
+// Loose ground leaves gather in broken piles outside the blast. Keep river snags
+// and airborne cards on their own reveal gates.
+float Deposit = PigmentA >= 0.98 ? saturate(ScourRim) * Autumn : 0.0;
 float T = saturate((UV.y - 0.115) * 1.13);
 float Blade = 4.0 * T * (1.0 - T);
 float Edge = sqrt(Blade) * (1.0 - 0.6 * T * T);
 float Lobes = 0.77 + 0.22 * cos(19.0 * T + X * Shape.x) + 0.035 * sin(79.0 * T);
 Edge *= lerp(0.88, Lobes, Shape.x);
 float Stem = 0.034 * (1.0 - step(0.23, UV.y));
-return step(Shape.y, Show) * step(abs(X), max(Stem, Edge));
+return step(RevealGate, Show * (1.0 - GroundScour * 0.98 + 0.6 * Deposit))
+    * step(abs(X), max(Stem, Edge) * (1.0 + 0.45 * Deposit));
 """
 
 COLOUR = """
+if (Shape.x > 7.5) return Pigment.rgb;
 [branch] if (Shape.x > 3.5)
 {
     [branch] if (Shape.x > 5.5)
@@ -141,7 +157,8 @@ def build():
             pins.append(pin)
         node.set_editor_property('inputs', pins)
         for name, source in inputs.items():
-            if not edit.connect_material_expressions(source, '', node, name):
+            pin = {'PigmentA': 'A', 'Scour': 'Scour', 'ScourRim': 'Rim'}.get(name, '')
+            if not edit.connect_material_expressions(source, pin, node, name):
                 raise RuntimeError('Cannot connect ' + name)
         return node
 
@@ -155,13 +172,27 @@ def build():
         season.set_editor_property('parameter_name', 'SeasonAutumn')
         uv = make(unreal.MaterialExpressionTextureCoordinate)
         shape = make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
+        scour_mf = unreal.load_asset(SPELL_SCOUR_MF)
+        if scour_mf is None:
+            build_spell_scour_mf()
+            scour_mf = unreal.load_asset(SPELL_SCOUR_MF)
+        if scour_mf is None:
+            raise RuntimeError('Cannot load MF_AcSpellScour')
+        scour = make(unreal.MaterialExpressionMaterialFunctionCall)
+        if not scour.set_material_function(scour_mf):
+            raise RuntimeError('Cannot bind MF_AcSpellScour')
+        pigment = make(unreal.MaterialExpressionVertexColor)
         outputs = unreal.CustomMaterialOutputType
         mask = shader(MASK, outputs.CMOT_FLOAT1, UV=uv, Shape=shape, Autumn=season,
-                      Depth=make(unreal.MaterialExpressionPixelDepth))
+                      Depth=make(unreal.MaterialExpressionPixelDepth), Scour=scour, ScourRim=scour, PigmentA=pigment)
         if not edit.connect_material_property(mask, '', unreal.MaterialProperty.MP_OPACITY_MASK):
             raise RuntimeError('Cannot connect leaf silhouette')
-        colour = shader(COLOUR, outputs.CMOT_FLOAT3, UV=uv, Shape=shape,
-                        Pigment=make(unreal.MaterialExpressionVertexColor))
+        lift = shader('return float3(0, 0, Shape.x < 1.5 && PigmentA >= 0.98 ? '
+                      'ScourRim * (3.0 + 8.0 * Shape.y + 4.0 * UV.y) : 0.0);',
+                      outputs.CMOT_FLOAT3, Shape=shape, UV=uv, PigmentA=pigment, ScourRim=scour)
+        if not edit.connect_material_property(lift, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
+            raise RuntimeError('Cannot connect displaced leaves')
+        colour = shader(COLOUR, outputs.CMOT_FLOAT3, UV=uv, Shape=shape, Pigment=pigment)
         compose_wet_only(material, colour, '', RUNTIME + '/MF_AcSurfaceWeather',
                          RUNTIME + '/MPC_AcWorld', RUNTIME + '/T_AcCoverageDefault', allow_snow=False)
         # A seed spray represents a round tuft. Keep its authored upward tilt

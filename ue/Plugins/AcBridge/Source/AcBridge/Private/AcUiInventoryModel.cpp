@@ -804,6 +804,7 @@ void UAcUiInventoryModel::PruneItemDetails()
 		if (!KeepsItemDetail(It.Key()) && !It.Value().Extras.Use.Has(AC_ITEM_USE_PORTAL))
 		{
 			It.RemoveCurrent();
+			++DetailRevision;
 		}
 	}
 }
@@ -866,6 +867,7 @@ void UAcUiInventoryModel::ReplaceSnapshot(bool bInValid, bool bInComplete,
 	if (bIdentityChanged)
 	{
 		DetailsByIid.Reset();
+		++DetailRevision;
 		GoodsAwaitingOwnership.Reset();
 		HoldingIids.Reset();
 		PendingRequestId = 0;
@@ -1007,6 +1009,7 @@ void UAcUiInventoryModel::SetItemDetail(const FAcUiInventoryDetail& Detail)
 		return;
 	}
 	DetailsByIid.Add(Detail.Iid, Detail);
+	++DetailRevision;
 	OnDetailChanged.Broadcast(Detail);
 	// An appraisal that says the item cannot be sold refuses it on the open vendor's list.
 	if (Vendor.bActive && ApplyServerSellRefusals())

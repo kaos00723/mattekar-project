@@ -9,8 +9,10 @@
 
 #include "AcSeasonCover.ush"
 
-// #8155: Winter's climate shelter, the one local signal every Winter cue follows: 0 takes Winter as today, 1 takes no
-// Winter snow at all (no ground or roof cover, dusted crowns, drifts, prints, crunch or snowfall). Each landblock's
+class UAcWorldStreamer;
+
+// #8155: Winter's climate shelter. Zero takes Winter in full. One suppresses Winter except for the local
+// grass and orchard response on watered desert ground (AcSpringMeadow.ush). Each landblock's
 // value comes from the warm regions the world data names (the named-region table, Resources/Music/named_regions_v1.json,
 // built from the cell DAT) and the tropical palm scenery encoded in the terrain words (#8266): the share of warm land
 // among all land in a Gaussian window of its neighbours, so the sea between islands is neutral and a warm island's
@@ -25,15 +27,36 @@ namespace AcWinterShelter
 	/** Where an on-or-off Winter decision (the weather's snow climate, the snow gates, footstep crunch) turns. */
 	inline constexpr float ShelteredAt = 0.5f;
 
-	/**
-	 * The named regions whose climate is warm in Winter (ac-wiki): Aphus Lassel and the Vesayen Isles (Freebooter
-	 * Isle included) are tropical, and Marae Lassel is jungle, swamp and savanna. The Halaetan Isles keep their snow:
-	 * the wiki gives them a harsh wintry climate with fringes of ice.
-	 */
-	inline bool IsWarmRegion(EAcMusicNamedRegion Region)
+	// Only Aphus Lassel and the Vesayen Isles are tropical throughout.
+	EAcMusicNamedRegion RegionAt(uint32 LandblockWord);
+
+	FLinearColor ShelterCorners(const UAcWorldStreamer& Streamer, uint32 Word);
+
+	// The flower planner and leaf beds share a local ground classification.
+	// One Marae block can span the boundary between meadow and swamp.
+	inline uint8 MaraeDressingType(uint8 Type, const FLinearColor& Corners, float U, float V)
 	{
-		return Region == EAcMusicNamedRegion::AphusLassel || Region == EAcMusicNamedRegion::VesayenIsles ||
-			Region == EAcMusicNamedRegion::MaraeLassel;
+		if (FMath::BiLerp(Corners.R, Corners.G, Corners.B, Corners.A, U, V) >= ShelteredAt)
+		{
+			return 0xff;
+		}
+		return Type == 14 ? 1 : Type;
+	}
+
+	inline bool IsTropicalIsland(EAcMusicNamedRegion Region)
+	{
+		return Region == EAcMusicNamedRegion::AphusLassel || Region == EAcMusicNamedRegion::VesayenIsles;
+	}
+
+	// Marae Lassel uses SemiBarrenRock (14) even in the upland meadow.
+	// The Region's scenery slots distinguish broadleaves (2), firs (10)
+	// and ferns (19) from lowland scrub (22/23) and swamp trees (30).
+	// On moss and dark moss, keep the mixed fir scenes temperate.
+	inline bool IsMaraeGrove(uint8 Type, uint8 Slot)
+	{
+		return Type == 4 || Type == 5 || (Type == 8 && Slot == 0) ||
+			(Type == 14 && (Slot == 22 || Slot == 23 || Slot == 30)) ||
+			(Type == 28 && Slot != 18) || (Type == 29 && Slot != 12 && Slot != 20);
 	}
 
 	/**
@@ -58,17 +81,17 @@ namespace AcWinterShelter
 
 	/**
 	 * A landblock's ground as fractions of its own vertices: land (not water), warm land (in a warm region or carrying
-	 * a palm scene), and palm-scene land alone. Arid desert shelter stays exclusively in AcSpringAridity.
+	 * a tropical grove), and grove land alone. Arid desert shelter stays exclusively in AcSpringAridity.
 	 */
 	struct FBlockClimate
 	{
 		float WarmLand = 0.0f;
 		float Land = 0.0f;
-		float PalmLand = 0.0f;
+		float GroveLand = 0.0f;
 	};
 
 	/** Count a landblock's own vertices from its raw terrain words, indexed X * Dimension + Y. */
-	inline FBlockClimate CountBlock(TConstArrayView<uint16> Terrain, int32 Dimension, bool bWarmRegion)
+	inline FBlockClimate CountBlock(TConstArrayView<uint16> Terrain, int32 Dimension, EAcMusicNamedRegion Region)
 	{
 		FBlockClimate Climate;
 		const int32 Own = Dimension - 1;
@@ -77,7 +100,7 @@ namespace AcWinterShelter
 			return Climate;
 		}
 		int32 Warm = 0;
-		int32 Palm = 0;
+		int32 Grove = 0;
 		int32 Land = 0;
 		for (int32 X = 0; X < Own; ++X)
 		{
@@ -90,12 +113,13 @@ namespace AcWinterShelter
 					continue;
 				}
 				++Land;
-				const bool bPalm = IsPalmScene(Word);
-				if (bPalm)
+				const bool bGrove = IsPalmScene(Word) || (Region == EAcMusicNamedRegion::MaraeLassel &&
+					IsMaraeGrove(Type, static_cast<uint8>(Word >> 11)));
+				if (bGrove)
 				{
-					++Palm;
+					++Grove;
 				}
-				if (bWarmRegion || bPalm)
+				if (IsTropicalIsland(Region) || bGrove)
 				{
 					++Warm;
 				}
@@ -104,7 +128,7 @@ namespace AcWinterShelter
 		const float Count = static_cast<float>(Own * Own);
 		Climate.WarmLand = Warm / Count;
 		Climate.Land = Land / Count;
-		Climate.PalmLand = Palm / Count;
+		Climate.GroveLand = Grove / Count;
 		return Climate;
 	}
 
@@ -115,7 +139,7 @@ namespace AcWinterShelter
 	inline float BlockValue(int32 BlockX, int32 BlockY, FClimateLookup Ground)
 	{
 		float WarmLand = 0.0f;
-		float PalmLand = 0.0f;
+		float GroveLand = 0.0f;
 		float Land = 0.0f;
 		for (int32 DX = -Radius; DX <= Radius; ++DX)
 		{
@@ -124,7 +148,7 @@ namespace AcWinterShelter
 				const float W = FMath::Exp(-static_cast<float>(DX * DX + DY * DY) / (2.0f * Sigma * Sigma));
 				const FBlockClimate Block = Ground(BlockX + DX, BlockY + DY);
 				WarmLand += W * Block.WarmLand;
-				PalmLand += W * Block.PalmLand;
+				GroveLand += W * Block.GroveLand;
 				Land += W * Block.Land;
 			}
 		}
@@ -133,16 +157,15 @@ namespace AcWinterShelter
 			return 0.0f;
 		}
 		const float WarmShelter = AcSeasonSmoothStep(0.15f, 0.85f, WarmLand / Land);
-		// Narrow mainland palm groves (2-3 landblocks wide) reach full shelter where palms stand while
+		// Narrow palm groves and Marae's jungle and swamp reach full shelter in their interiors while
 		// still easing smoothly across several landblocks (steepest single-block step < 0.6).
-		const float PalmShelter = AcSeasonSmoothStep(0.05f, 0.55f, PalmLand / Land);
-		return FMath::Max(WarmShelter, PalmShelter);
+		const float GroveShelter = AcSeasonSmoothStep(0.05f, 0.55f, GroveLand / Land);
+		return FMath::Max(WarmShelter, GroveShelter);
 	}
 
 	/**
 	 * #8138: a block's shelter from its warm-region value and its Spring aridity (AcSpringAridity::BlockValue). A desert,
-	 * and the grass towns inside it, keep no Winter snow, like the sand around them; its edge eases into the temperate
-	 * snow as the aridity does. Either term alone shelters a place.
+	 * including its grass towns, retains the sheltered weather climate. Either term alone shelters a place.
 	 */
 	inline float Combine(float Warm, float Arid)
 	{

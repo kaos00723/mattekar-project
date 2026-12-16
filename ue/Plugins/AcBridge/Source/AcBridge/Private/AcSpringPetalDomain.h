@@ -57,9 +57,14 @@ public:
 	/** Shake loose a few petals (Spring) or leaves (Autumn) from visible crowns near AbsoluteCm (#8207). */
 	int32 ShakeCrowns(UWorld& World, const FVector& AbsoluteCm, const FVector& Direction, float RangeCm, bool bStrong);
 
-	/** Scatter folded Autumn leaves up from ground litter at GroundAbsoluteCm (#8207). */
+	/** Scatter folded Autumn leaves up from ground litter at GroundAbsoluteCm (#8207, #8503). */
 	int32 ScatterAutumnLeaves(UWorld& World, const FVector& GroundAbsoluteCm, const FVector& Direction,
-		float LitterDensity, bool bForceWind, float Turn);
+		float LitterDensity, bool bForceWind, float Turn, bool bTrail = false,
+		float RadiusOverrideCm = 0.0f, int32 MaxBurstOverride = 0);
+
+	/** Lift buttercup and stitchwort petals from a Spring meadow at GroundAbsoluteCm (#8503). */
+	int32 ScatterSpringMeadowPetals(UWorld& World, const FVector& GroundAbsoluteCm, const FVector& Direction,
+		float RadiusCm, int32 MaxBurst, bool bStrong, bool bTrail);
 
 private:
 	friend class FAcSpringPetalShootsTest;
@@ -83,7 +88,7 @@ private:
 	void Clear();
 	void DestroyRig();
 	void UpdateBlossom(const FAcFrameContextV2& Ctx);
-	void FitBlossom(UStaticMeshComponent* Host, uint32 Word, const FVector& Origin);
+	void FitBlossom(UStaticMeshComponent& Host, int32 Instance, const FTransform& Tree, uint32 Word, const FVector& Origin);
 	void ClearBlossom();
 
 	struct FLeafHost
@@ -123,7 +128,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAcWeatherDomain> WeatherDomain = nullptr;
 
-	TMap<TObjectKey<UStaticMeshComponent>, TWeakObjectPtr<UStaticMeshComponent>> Blossoms;
+	using FCrownKey = TTuple<TObjectKey<UStaticMeshComponent>, int32>;
+	TMap<FCrownKey, TWeakObjectPtr<UStaticMeshComponent>> Blossoms;
+	double NextBlossomSearch = 0.0;
+	FVector LastBlossomSearch = FVector::ZeroVector;
 	bool bTriedBlossom = false;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> BlossomMesh = nullptr;
@@ -136,6 +144,10 @@ private:
 	TObjectPtr<AActor> Rig = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> Instances = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> ButtercupInstances = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> StitchwortInstances = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialParameterCollection> Weather = nullptr;
 

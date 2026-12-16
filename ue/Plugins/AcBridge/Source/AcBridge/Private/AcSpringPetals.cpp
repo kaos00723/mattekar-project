@@ -250,7 +250,7 @@ int32 AcSpringPetals::FSimulation::ShakeCrown(double Now, const FCrown& Crown, i
 }
 
 int32 AcSpringPetals::FSimulation::ScatterGroundLeaves(const FVector& OriginUe, const FVector& Direction,
-	float RadiusCm, int32 MaxBurst, bool bForceWind, float Turn, FGroundQuery Ground)
+	float RadiusCm, int32 MaxBurst, bool bForceWind, float Turn, FGroundQuery Ground, bool bTrail)
 {
 	if (MaxBurst <= 0)
 	{
@@ -272,15 +272,27 @@ int32 AcSpringPetals::FSimulation::ScatterGroundLeaves(const FVector& OriginUe, 
 		return 0;
 	}
 	const FVector2D Flight = FVector2D(Direction.X, Direction.Y).GetSafeNormal();
-	const float ScatterRadius = FMath::Clamp(RadiusCm, 40.0f, 220.0f);
+	const FVector2D Right(-Flight.Y, Flight.X);
+	const float ScatterRadius = FMath::Clamp(RadiusCm, 40.0f, 260.0f);
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		const float Angle = (UE_TWO_PI * (Index + Random.FRand())) / Count;
 		const FVector2D Radial(FMath::Cos(Angle), FMath::Sin(Angle));
-		const float Distance = ScatterRadius * FMath::Sqrt(Random.FRandRange(0.08f, 0.72f));
-		const FVector2D Outward = (Radial + Flight * (bForceWind ? 0.65f : 0.35f)).GetSafeNormal();
-		const float Speed = bForceWind ? Random.FRandRange(180.0f, 360.0f) : Random.FRandRange(90.0f, 200.0f);
-		const float Lift = bForceWind ? Random.FRandRange(220.0f, 360.0f) : Random.FRandRange(130.0f, 230.0f);
+		const float Distance = ScatterRadius * FMath::Sqrt(Random.FRandRange(0.08f, 0.78f));
+		FVector2D Outward;
+		if (bTrail && !Flight.IsNearlyZero())
+		{
+			// Along a flight path: blow out to the sides and slightly behind the bolt.
+			const float SideSign = (Index & 1) == 0 ? 1.0f : -1.0f;
+			Outward = (Right * (SideSign * Random.FRandRange(0.75f, 1.15f))
+				- Flight * Random.FRandRange(0.20f, 0.60f) + Radial * 0.25f).GetSafeNormal();
+		}
+		else
+		{
+			Outward = (Radial + Flight * (bForceWind ? 0.65f : 0.35f)).GetSafeNormal();
+		}
+		const float Speed = bForceWind ? Random.FRandRange(180.0f, 360.0f) : Random.FRandRange(100.0f, 220.0f);
+		const float Lift = bForceWind ? Random.FRandRange(220.0f, 360.0f) : Random.FRandRange(130.0f, 240.0f);
 
 		FPetal& Leaf = Petals.AddDefaulted_GetRef();
 		Leaf.CrownId = GroundScatterCrownId;
@@ -296,6 +308,67 @@ int32 AcSpringPetals::FSimulation::ScatterGroundLeaves(const FVector& OriginUe, 
 		const FVector Probe = Leaf.Location + FVector(0.0, 0.0, 80.0);
 		Leaf.bHasGround = Ground(Probe, GroundZ) && GroundZ < Probe.Z;
 		Leaf.GroundZ = GroundZ;
+	}
+	return Count;
+}
+
+int32 AcSpringPetals::FSimulation::ScatterGroundPetals(const FVector& OriginUe, const FVector& Direction,
+	float RadiusCm, int32 MaxBurst, bool bStrong, bool bTrail, FGroundQuery Ground)
+{
+	if (MaxBurst <= 0)
+	{
+		return 0;
+	}
+	int32 Falling = 0;
+	int32 GroundFalling = 0;
+	for (const FPetal& Petal : Petals)
+	{
+		if (!Petal.bResting)
+		{
+			++Falling;
+			GroundFalling += Petal.CrownId == GroundScatterCrownId ? 1 : 0;
+		}
+	}
+	const int32 Count = FMath::Min3(MaxBurst, MaxGroundScatterPetals - GroundFalling, MaxFalling - Falling);
+	if (Count <= 0)
+	{
+		return 0;
+	}
+	const FVector2D Flight = FVector2D(Direction.X, Direction.Y).GetSafeNormal();
+	const FVector2D Right(-Flight.Y, Flight.X);
+	const float ScatterRadius = FMath::Clamp(RadiusCm, 40.0f, 260.0f);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		const float Angle = (UE_TWO_PI * (Index + Random.FRand())) / Count;
+		const FVector2D Radial(FMath::Cos(Angle), FMath::Sin(Angle));
+		const float Distance = ScatterRadius * FMath::Sqrt(Random.FRandRange(0.10f, 0.85f));
+		FVector2D Outward;
+		if (bTrail && !Flight.IsNearlyZero())
+		{
+			const float SideSign = (Index & 1) == 0 ? 1.0f : -1.0f;
+			Outward = (Right * (SideSign * Random.FRandRange(0.75f, 1.15f))
+				- Flight * Random.FRandRange(0.15f, 0.55f) + Radial * 0.25f).GetSafeNormal();
+		}
+		else
+		{
+			Outward = (Radial + Flight * (bStrong ? 0.55f : 0.30f)).GetSafeNormal();
+		}
+		const float Speed = bStrong ? Random.FRandRange(150.0f, 300.0f) : Random.FRandRange(85.0f, 190.0f);
+		const float Lift = bStrong ? Random.FRandRange(170.0f, 290.0f) : Random.FRandRange(110.0f, 210.0f);
+
+		FPetal& Petal = Petals.AddDefaulted_GetRef();
+		Petal.CrownId = GroundScatterCrownId;
+		// Mix golden buttercup and white stitchwort petals from the meadow islands.
+		Petal.PetalKind = Random.FRand() < 0.62f ? 1u : 2u;
+		Petal.Location = OriginUe + FVector(Radial.X * Distance, Radial.Y * Distance, Random.FRandRange(12.0f, 36.0f));
+		Petal.Drift = FVector(Outward.X, Outward.Y, 0.0) * Speed;
+		Petal.Velocity = Petal.Drift * 0.72 + FVector(0.0, 0.0, Lift);
+		Petal.Phase = Random.FRand() * UE_TWO_PI;
+		Petal.SpinRate = Random.FRandRange(2.8f, 5.8f) * (Random.RandHelper(2) == 0 ? -1.0f : 1.0f);
+		float GroundZ = 0.0f;
+		const FVector Probe = Petal.Location + FVector(0.0, 0.0, 80.0);
+		Petal.bHasGround = Ground(Probe, GroundZ) && GroundZ < Probe.Z;
+		Petal.GroundZ = GroundZ;
 	}
 	return Count;
 }

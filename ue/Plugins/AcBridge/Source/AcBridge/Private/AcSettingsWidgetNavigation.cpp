@@ -343,6 +343,8 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("NameplateEffectIconSize")) { Target = NameplateEffectIconSizeSlider; }
 	else if (SettingId == TEXT("LowHealthWarning")) { Target = LowHealthWarningCheckBox; }
 	else if (SettingId == TEXT("ItemTooltipComparison")) { Target = ItemTooltipComparisonCheckBox; }
+	else if (SettingId == TEXT("ColorItemsByCantrip")) { Target = ColorItemsByCantripCheckBox; }
+	else if (SettingId == TEXT("RecklessnessOnMissile")) { Target = RecklessnessOnMissileCheckBox; }
 	else if (SettingId == TEXT("DungeonMapRevealAll")) { Target = DungeonMapRevealAllCheckBox; }
 	else if (SettingId == TEXT("WindowDocking")) { Target = WindowDockingCheckBox; }
 	else if (SettingId == TEXT("LowHealthWarningThreshold")) { Target = LowHealthWarningThresholdSlider; }

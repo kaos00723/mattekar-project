@@ -11,6 +11,7 @@
 // fit shortens its spell descriptions, then leaves them out.
 
 #include "AcInventoryWidget.h"
+#include "AcCantripTier.h"
 #include "AcCharacterModel.h"
 #include "AcInventoryDomain.h"
 #include "AcInventoryHelpers.h"
@@ -208,7 +209,9 @@ namespace AcInventoryItemTooltip
 	static void AppendHeader(const FContext& Context, FAcUiRichTooltipContent& Out)
 	{
 		const FAcUiInventoryItem& Item = Context.Item;
-		Out.AddTitle(Item.Name.IsEmpty() ? LOCTEXT("UnknownItem", "Unknown item") : FText::FromString(Item.Name));
+		// #8221: Color Items by Cantrip names the item in its best cantrip's colour, as its slots glow.
+		const FName TitleColor = Context.Domain ? AcCantripTier::TitleColorToken(Context.Domain->GetLootTier(Item)) : NAME_None;
+		Out.AddTitle(Item.Name.IsEmpty() ? LOCTEXT("UnknownItem", "Unknown item") : FText::FromString(Item.Name), TitleColor);
 		if (Item.bWielded)
 		{
 			const FText Where = AcInventoryHelpers::EquipmentSlotLabel(Item.CurrentWieldLocation);

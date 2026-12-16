@@ -296,6 +296,10 @@ public:
 	{
 		return EnvironmentalContactParticleStats;
 	}
+	/** #8391 / #8504: the top of the first drawn world-static surface under a contact, traced from a step above it;
+	 *  bOutTerrain when that surface is the terrain. Unset when nothing is under it. */
+	static TOptional<double> TraceEnvironmentalContactGround(const UWorld& World,
+		const FVector& ContactAbsoluteCm, bool& bOutTerrain);
 	/** Unwrap a bound material that is one of OUR transient dissolve overrides back to the material
 	 *  it replaced. Anything that CACHES what a mesh slot is wearing must key from the real material,
 	 *  or it bakes a frozen fade (and its unbound albedo) into a lasting binding.
@@ -630,10 +634,6 @@ private:
 	/** #8391: a player step's contact, held no higher than the body's feet (when the body is known) so a
 	 *  foot caught mid-swing does not lift the ground trace onto a table top it swung past. */
 	static FVector HoldFootfallAtBodyFeet(const FVector& StepAbsoluteCm, const TOptional<double>& BodyAbsoluteZ);
-	/** #8391: the top of the first drawn world-static surface under a contact, traced from a step above it;
-	 *  bOutTerrain when that surface is the terrain. Unset when nothing is under it. */
-	static TOptional<double> TraceEnvironmentalContactGround(const UWorld& World,
-		const FVector& ContactAbsoluteCm, bool& bOutTerrain);
 	/** #8391: the contact on the drawn ground under it rather than at the foot bone, which swings tens of
 	 *  centimetres up mid-stride. Traced terrain also replaces the sample's bilinear heightfield, which
 	 *  stands off the drawn terrain on a slope (#8214); without a trace the contact stays where it was. */

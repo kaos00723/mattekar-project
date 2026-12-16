@@ -16,6 +16,7 @@
 #include "AcInventoryDomain.generated.h"
 
 enum class EAcUiItemSlotDrop : uint8;
+enum class EAcUiLootTier : uint8;
 enum class EAcNativeVendorStageEdit : uint8;
 
 class UAcBridgeInput;
@@ -629,6 +630,18 @@ public:
 	const FAcItemCooldownsState& GetItemCooldowns() const { return ItemCooldowns; }
 	/** The item cooldowns changed (every tick while one runs, as its time falls): each item tile repaints its own. */
 	FSimpleMulticastDelegate& OnItemCooldownsChanged() { return ItemCooldownsChanged; }
+	/**
+	 * #8221: the tier Interface > Experimental's Color Items by Cantrip marks Item's slots and tooltip name with
+	 * (AcCantripTier::Resolve: its best cantrip, Plain, or Unexamined before an appraisal says); None while the option
+	 * is off and for a container. The one answer every item slot reads.
+	 */
+	EAcUiLootTier GetLootTier(const FAcUiInventoryItem& Item) const;
+	/** The same for an item known by its parts (a vendor's goods, which carry no capacities). */
+	EAcUiLootTier GetLootTier(int64 Iid, int64 UiEffects, bool bContainer) const;
+	/** An item's tier may have changed (the option, an appraisal, a spell's name learned): at most once a tick. */
+	FSimpleMulticastDelegate& OnLootTiersChanged() { return LootTiersChanged; }
+	/** #8221: Color Items by Cantrip is on (the player's setting, or ac.UI.CantripColors for a capture). */
+	static bool IsColorItemsByCantripOn();
 	// ADR 0017 P9a: tab/grid rebuilds performed by the inventory widget. Exposed for
 	// the ADR 0011 mirror status so the harness can assert it stays flat while idle.
 	uint64 GetInventoryContentRebuildCount() const;
@@ -1195,6 +1208,22 @@ private:
 	FAcItemCooldownsState ItemCooldowns;
 	uint32 LastItemCooldownsSeq = ~0u;
 	FSimpleMulticastDelegate ItemCooldownsChanged;
+	/** #8221: what GetLootTier answered for an item, and what it answered from, so a change can be told apart. */
+	struct FLootTierEntry
+	{
+		int64 UiEffects = 0;
+		bool bContainer = false;
+		EAcUiLootTier Tier{};
+	};
+	/** Re-resolves the answered tiers when the option, the details or the spell catalog changed; says so if any moved. */
+	void TickLootTiers();
+	mutable TMap<int64, FLootTierEntry> LootTiers;
+	static constexpr int32 MaxLootTierEntries = 4096;
+	bool bLootTiersOn = false;
+	uint64 LootTiersDetailRevision = 0;
+	int64 LootTiersMagicGeneration = -1;
+	int32 LootTiersMagicSpellCount = -1;
+	FSimpleMulticastDelegate LootTiersChanged;
 	/** ADR 0033 P3 Interface Art: last-observed runtime item-icon residency generation; a change means
 	 *  a runtime icon build committed, so the icon widgets re-resolve to pick it up. */
 	uint64 LastRuntimeItemIconGeneration = 0u;

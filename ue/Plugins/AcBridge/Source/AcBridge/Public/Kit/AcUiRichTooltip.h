@@ -123,9 +123,17 @@ struct FAcUiRichTooltipLine
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mattekar|Kit")
 	TObjectPtr<UMaterialInterface> IconRim = nullptr;
 
+	/**
+	 * A Title's colour, a theme colour token (#8221: loot.epic for an item's best cantrip); None, or a token the
+	 * theme lacks, draws it in color.text. Other kinds ignore it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mattekar|Kit")
+	FName ColorToken;
+
 	bool operator==(const FAcUiRichTooltipLine& Other) const
 	{
 		return Kind == Other.Kind && Tone == Other.Tone && Icon == Other.Icon && IconRim == Other.IconRim &&
+			ColorToken == Other.ColorToken &&
 			Text.EqualTo(Other.Text) &&
 			Value.EqualTo(Other.Value) && Emphasis.EqualTo(Other.Emphasis) && Badges == Other.Badges;
 	}
@@ -150,7 +158,8 @@ struct ACBRIDGE_API FAcUiRichTooltipContent
 	 */
 	float ColumnMeasure = 0.0f;
 
-	FAcUiRichTooltipContent& AddTitle(const FText& Text);
+	/** ColorToken: the title's theme colour (FAcUiRichTooltipLine::ColorToken); None is color.text. */
+	FAcUiRichTooltipContent& AddTitle(const FText& Text, FName ColorToken = NAME_None);
 	FAcUiRichTooltipContent& AddSubtitle(const FText& Text);
 	FAcUiRichTooltipContent& AddSection(const FText& Text);
 	FAcUiRichTooltipContent& AddRow(const FText& Label, const FText& Value, EAcUiTone Tone = EAcUiTone::Normal,

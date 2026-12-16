@@ -31,6 +31,11 @@
       "reach_cm": 180,
       "spread": 0.3
     },
+    "magic": {
+      "strength": 1.5,
+      "reach_cm": 210,
+      "spread": 0.35
+    },
     "mana": {
       "strength": 1.2,
       "reach_cm": 180,
@@ -185,6 +190,7 @@
     "72679": "blunt",
     "72680": "slash",
     "72681": "pierce",
+    "72682": "magic",
     "72735": "pierce",
     "73267": "fire",
     "88381": "frost"

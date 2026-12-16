@@ -376,6 +376,8 @@ public:
 	EAcWorldTooltipAnchor GetWorldTooltipAnchor() const { return WorldTooltipAnchor; }
 	EAcChatFontSize GetOriginalViewChatFontSize() const { return OriginalViewChatFontSize; }
 	bool GetItemTooltipComparison() const { return bItemTooltipComparison; }
+	bool GetColorItemsByCantrip() const { return bColorItemsByCantrip; }
+	bool GetRecklessnessOnMissile() const { return bRecklessnessOnMissile; }
 	EAcExamineSpellDescriptions GetExamineSpellDescriptions() const { return ExamineSpellDescriptions; }
 	bool GetDungeonMapRevealAll() const { return bDungeonMapRevealAll; }
 	bool GetWindowDocking() const { return bWindowDocking; }
@@ -466,6 +468,8 @@ public:
 	void SetWorldTooltipAnchor(EAcWorldTooltipAnchor Value) { WorldTooltipAnchor = Value; }
 	void SetOriginalViewChatFontSize(EAcChatFontSize Value) { OriginalViewChatFontSize = Value; }
 	void SetItemTooltipComparison(bool bValue) { bItemTooltipComparison = bValue; }
+	void SetColorItemsByCantrip(bool bValue) { bColorItemsByCantrip = bValue; }
+	void SetRecklessnessOnMissile(bool bValue) { bRecklessnessOnMissile = bValue; }
 	void SetExamineSpellDescriptions(EAcExamineSpellDescriptions Value) { ExamineSpellDescriptions = Value; }
 	void SetDungeonMapRevealAll(bool bValue) { bDungeonMapRevealAll = bValue; }
 	void SetWindowDocking(bool bValue) { bWindowDocking = bValue; }
@@ -651,6 +655,16 @@ private:
 	// off by default, so a profile written before the key shows none.
 	UPROPERTY(Config)
 	bool bItemTooltipComparison = false;
+
+	// #8221, additive: Interface > Experimental's Color Items by Cantrip, off by default, so a profile written before
+	// the key marks nothing.
+	UPROPERTY(Config)
+	bool bColorItemsByCantrip = false;
+
+	// #8553, additive: Interface > Experimental's Show Recklessness on Missile, off by default (retail draws the
+	// attack bar's Recklessness band in melee only).
+	UPROPERTY(Config)
+	bool bRecklessnessOnMissile = false;
 
 	// #7751, additive: a profile written before the key puts Examine's spell descriptions at the end.
 	UPROPERTY(Config)

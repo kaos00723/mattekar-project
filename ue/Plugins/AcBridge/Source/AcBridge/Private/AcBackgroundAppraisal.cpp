@@ -208,6 +208,25 @@ int64 FAcBackgroundAppraisalQueue::PickRest(const UAcUiInventoryModel& Model, in
 	return 0;
 }
 
+int64 FAcBackgroundAppraisalQueue::PickOpenContainerMagic(const UAcUiInventoryModel& Model, double Now) const
+{
+	// The Magical UI effect (retail's UI_EFFECT_MAGICAL): only an item with spells can have a cantrip to show.
+	constexpr int64 MagicalUiEffect = 0x1;
+	for (const FAcUiInventoryItem& Item : Model.GetExternalItems())
+	{
+		if ((Item.UiEffects & MagicalUiEffect) == 0 || Item.ItemCapacity > 0 || Item.ContainerCapacity > 0 ||
+			Item.Iid <= 0 || IsInFlight(Item.Iid) || IsGivenUp(Item.Iid, Now) || !Model.IsOpenExternalItem(Item.Iid))
+		{
+			continue;
+		}
+		if (NeedsAppraisal(Model.FindItemDetail(Item.Iid)))
+		{
+			return Item.Iid;
+		}
+	}
+	return 0;
+}
+
 EAcBackgroundAppraisalHold FAcBackgroundAppraisalQueue::Next(const UAcUiInventoryModel& Model,
 	const FAcBackgroundAppraisalGate& Gate, const FAcBackgroundAppraisalFocus& Focus, double Now, int64& OutIid)
 {
@@ -259,6 +278,10 @@ EAcBackgroundAppraisalHold FAcBackgroundAppraisalQueue::Next(const UAcUiInventor
 	if (Focus.bItemWindowShown)
 	{
 		OutIid = PickFocused(Model, Focus.SelectedIid, false, Now);
+		if (OutIid == 0 && Focus.bSweepOpenContainer)
+		{
+			OutIid = PickOpenContainerMagic(Model, Now);
+		}
 		if (OutIid == 0)
 		{
 			OutIid = PickRest(Model, Focus.OpenPackIid, Now);

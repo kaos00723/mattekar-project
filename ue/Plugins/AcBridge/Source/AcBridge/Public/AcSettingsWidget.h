@@ -325,6 +325,14 @@ private:
 	void ClearItemTooltipComparisonRowWidgets();
 	void RefreshItemTooltipComparisonRow(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
+	/** #8221: Experimental's Color Items by Cantrip row (AcSettingsWidgetItemTooltip.cpp); cleared with the comparison row. */
+	void AddColorItemsByCantripRow();
+	void RefreshColorItemsByCantripRow(const FMattekarLocalSettingsValues& Draft,
+		const FMattekarLocalSettingsValues& Committed);
+	/** #8553: Experimental's Show Recklessness on Missile row (AcSettingsWidgetItemTooltip.cpp); cleared with the comparison row. */
+	void AddRecklessnessOnMissileRow();
+	void RefreshRecklessnessOnMissileRow(const FMattekarLocalSettingsValues& Draft,
+		const FMattekarLocalSettingsValues& Committed);
 	/** #7751: the Examine spell descriptions choice row in Interface (AcSettingsWidgetItemTooltip.cpp). */
 	void AddExamineSpellDescriptionsRow();
 	/** ADR 0058: the dungeon map reveal row in Interface (AcSettingsWidgetDungeonMap.cpp). */
@@ -673,6 +681,8 @@ private:
 	UFUNCTION() void HandleNameplateEffectIconSizeUp();
 	UFUNCTION() void HandleLowHealthWarningChanged(bool bChecked);
 	UFUNCTION() void HandleItemTooltipComparisonChanged(bool bChecked);
+	UFUNCTION() void HandleColorItemsByCantripChanged(bool bChecked);
+	UFUNCTION() void HandleRecklessnessOnMissileChanged(bool bChecked);
 	void HandleModernBehaviourChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
 	UFUNCTION() void HandleDungeonMapRevealAllChanged(bool bChecked);
 	UFUNCTION() void HandleWindowDockingChanged(bool bChecked);
@@ -975,6 +985,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> LowHealthWarningCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ItemTooltipComparisonCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ItemTooltipComparisonValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ColorItemsByCantripCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> ColorItemsByCantripValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> RecklessnessOnMissileCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> RecklessnessOnMissileValue = nullptr;
 	/** ADR 0060: each Modern Behaviour row's box and value line, by behaviour id. */
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UAcUiCheckBox>> ModernBehaviourCheckBoxes;
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UTextBlock>> ModernBehaviourValues;

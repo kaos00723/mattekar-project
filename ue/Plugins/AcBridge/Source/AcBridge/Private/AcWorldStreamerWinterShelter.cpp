@@ -11,27 +11,35 @@
 // Block values are computed on first use and reset with the Spring aridity's (LoadTerrainWorld, the DAT outdoor cache,
 // a changed DAT overlay block).
 
-float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
+// The shipped table is immutable. Both the blended shelter and the hard
+// tropical boundary need it, including far tiles without a streamer.
+EAcMusicNamedRegion AcWinterShelter::RegionAt(uint32 LandblockWord)
 {
-	using namespace AcSpringAridity;
-	if (WarmRegionBlocks.Num() != BlocksPerSide * BlocksPerSide)
+	static const TArray<EAcMusicNamedRegion> Regions = []
 	{
-		WarmRegionBlocks.Init(false, BlocksPerSide * BlocksPerSide);
-		FAcMusicNamedRegionTable Regions;
+		TArray<EAcMusicNamedRegion> Result;
+		FAcMusicNamedRegionTable Table;
 		FString Error;
-		if (Regions.LoadShipped(Error))
+		if (Table.LoadShipped(Error))
 		{
-			for (int32 Index = 0; Index < WarmRegionBlocks.Num(); ++Index)
+			Result.Reserve(65536);
+			for (uint32 Word = 0; Word < 65536; ++Word)
 			{
-				const uint32 Word = static_cast<uint32>((Index / BlocksPerSide) << 8 | (Index % BlocksPerSide));
-				WarmRegionBlocks[Index] = AcWinterShelter::IsWarmRegion(Regions.Find(Word));
+				Result.Add(Table.Find(Word));
 			}
 		}
 		else
 		{
 			UE_LOG(LogAcWorldStream, Warning, TEXT("winter shelter: %s; no region is sheltered"), *Error);
 		}
-	}
+		return Result;
+	}();
+	return Regions.IsValidIndex(LandblockWord) ? Regions[LandblockWord] : EAcMusicNamedRegion::None;
+}
+
+float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
+{
+	using namespace AcSpringAridity;
 	if (WinterShelterBlocks.Num() != BlocksPerSide * BlocksPerSide)
 	{
 		WinterShelterBlocks.Init(-1.0f, BlocksPerSide * BlocksPerSide);
@@ -43,9 +51,10 @@ float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
 		{
 			return AcWinterShelter::FBlockClimate{};
 		}
-		const FAcLandblockTerrain* Terrain = FindRenderTerrain(static_cast<uint32>(X << 8 | Y));
+		const uint32 Word = static_cast<uint32>(X << 8 | Y);
+		const FAcLandblockTerrain* Terrain = FindRenderTerrain(Word);
 		return Terrain
-			? AcWinterShelter::CountBlock(Terrain->Terrain, Dimension, WarmRegionBlocks[X * BlocksPerSide + Y])
+			? AcWinterShelter::CountBlock(Terrain->Terrain, Dimension, AcWinterShelter::RegionAt(Word))
 			: AcWinterShelter::FBlockClimate{};
 	};
 	// #8138: the desert's ground, the same window the Spring aridity reads.
@@ -87,13 +96,18 @@ AcAutumnGround::FGrassField::FGrassField(uint32 Landblock, const UAcWorldStreame
 	{
 		return;
 	}
-	const int32 X = (Landblock >> 8) & 0xff;
-	const int32 Y = Landblock & 0xff;
-	Open = OpenCorners(X, Y);
+	Open = OpenCorners((Landblock >> 8) & 0xff, Landblock & 0xff);
+	Shelter = AcWinterShelter::ShelterCorners(*Streamer, Landblock);
+}
+
+FLinearColor AcWinterShelter::ShelterCorners(const UAcWorldStreamer& Streamer, uint32 Word)
+{
+	const int32 X = (Word >> 8) & 0xff;
+	const int32 Y = Word & 0xff;
 	const double Size = AcSpringAridity::BlockMeters;
-	Shelter = FLinearColor(
-		Streamer->SampleWinterShelter(X * Size, Y * Size),
-		Streamer->SampleWinterShelter((X + 1) * Size, Y * Size),
-		Streamer->SampleWinterShelter(X * Size, (Y + 1) * Size),
-		Streamer->SampleWinterShelter((X + 1) * Size, (Y + 1) * Size));
+	return FLinearColor(
+		Streamer.SampleWinterShelter(X * Size, Y * Size),
+		Streamer.SampleWinterShelter((X + 1) * Size, Y * Size),
+		Streamer.SampleWinterShelter(X * Size, (Y + 1) * Size),
+		Streamer.SampleWinterShelter((X + 1) * Size, (Y + 1) * Size));
 }

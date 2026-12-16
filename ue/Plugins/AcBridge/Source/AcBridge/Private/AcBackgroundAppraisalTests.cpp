@@ -722,6 +722,65 @@ bool FAcBackgroundAppraisalContainerItemTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8221: with Color Items by Cantrip on and the loot window up, the open container's magical items are swept (so each
+// shows its tier without a hover), one at a time and only once; a plain item or a pack in it never is, nor is any while
+// the option is off.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBackgroundAppraisalContainerSweepTest,
+	"Mattekar.Inventory.BackgroundAppraisal.ContainerMagicSweep",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcBackgroundAppraisalContainerSweepTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcBackgroundAppraisalTest;
+	constexpr int64 Corpse = 0x7A9B4003;
+	constexpr int64 Ring = 0x80001501;
+	constexpr int64 Coins = 0x80001502;
+	constexpr int64 Pouch = 0x80001503;
+	constexpr int64 Amulet = 0x80001504;
+	UAcUiInventoryModel* Model = MakeModel();
+	for (const int64 Owned : {Sword, Wand, Axe, Sack, Bread, Gem})
+	{
+		MarkAppraised(*Model, Owned, 1.0f);
+	}
+	FAcUiExternalContainer Container;
+	Container.bValid = true;
+	Container.bComplete = true;
+	Container.bActive = true;
+	Container.RootIid = Corpse;
+	Container.SessionGeneration = 1;
+	FAcUiInventoryItem RingItem = MakeItem(Ring, Corpse, 0);
+	RingItem.UiEffects = 0x1;
+	FAcUiInventoryItem PouchItem = MakeItem(Pouch, Corpse, 2);
+	PouchItem.UiEffects = 0x1;
+	PouchItem.ItemCapacity = 24;
+	FAcUiInventoryItem AmuletItem = MakeItem(Amulet, Pouch, 0);
+	AmuletItem.UiEffects = 0x1;
+	Model->ReplaceExternalSnapshot(Container, {RingItem, MakeItem(Coins, Corpse, 1), PouchItem, AmuletItem});
+
+	FAcBackgroundAppraisalQueue Queue;
+	FAcBackgroundAppraisalFocus Focus = ShownFocus();
+	int64 Iid = 0;
+	Queue.Next(*Model, OpenGate(), Focus, 5.0, Iid);
+	TestEqual(TEXT("with the option off the container is not swept"), Iid, static_cast<int64>(0));
+
+	Focus.bSweepOpenContainer = true;
+	double Now = 10.0;
+	TArray<int64> Asked;
+	for (uint32 Seq = 1; Seq <= 4; ++Seq)
+	{
+		const int64 Taken = Cycle(Queue, *Model, Focus, Now, Seq);
+		if (Taken != 0)
+		{
+			Asked.Add(Taken);
+		}
+		Now += FAcBackgroundAppraisalQueue::SpacingSeconds + 0.1;
+	}
+	TestEqual(TEXT("its magical items are appraised, the one in its pack too, each once"), Asked,
+		TArray<int64>({Ring, Amulet}));
+	return true;
+}
+
 // A creature the player looks at in the world goes after a hovered item and before the selected one, waiting out
 // the spacing; unanswered, it is given up (an answer goes into the level cache, which keeps it from being asked).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBackgroundAppraisalWorldCreatureTest,

@@ -8,17 +8,104 @@
 #include "AcBridgeLog.h"
 #include "AcBridgeInputWriter.h"
 #include "AcBridgeSubsystem.h"
+#include "AcCantripTier.h"
 #include "AcExternalContainerWidget.h"
 #include "AcFrameContext.h"
 #include "AcInventoryWidget.h"
 #include "AcLobbyDomain.h"
+#include "AcMagicModel.h"
 #include "AcNativeSessionTypes.h"
 #include "AcTradeDomain.h"
 #include "AcUiInventoryModel.h"
 #include "AcVendorWidget.h"
 #include "AcWorldTooltipDomain.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
+#include "Kit/AcUiItemSlot.h"
+#include "MattekarPlayerSettings.h"
+
+/** #8221: a capture's override of Color Items by Cantrip, never saved: -1 the player's setting, 0 off, 1 on. */
+static TAutoConsoleVariable<int32> CVarAcUiCantripColors(TEXT("ac.UI.CantripColors"), -1,
+	TEXT("Color Items by Cantrip for this session: -1 the player's setting (default), 0 off, 1 on. Not saved."));
+
+bool UAcInventoryDomain::IsColorItemsByCantripOn()
+{
+	if (const int32 Override = CVarAcUiCantripColors.GetValueOnGameThread(); Override >= 0)
+	{
+		return Override != 0;
+	}
+	const UMattekarPlayerSettings* Settings = UMattekarPlayerSettings::Get();
+	return Settings && Settings->GetColorItemsByCantrip();
+}
+
+EAcUiLootTier UAcInventoryDomain::GetLootTier(const FAcUiInventoryItem& Item) const
+{
+	return GetLootTier(Item.Iid, Item.UiEffects, AcCantripTier::IsContainer(Item));
+}
+
+EAcUiLootTier UAcInventoryDomain::GetLootTier(int64 Iid, int64 UiEffects, bool bContainer) const
+{
+	if (Iid <= 0 || !IsColorItemsByCantripOn())
+	{
+		return EAcUiLootTier::None;
+	}
+	FLootTierEntry Entry;
+	Entry.UiEffects = UiEffects;
+	Entry.bContainer = bContainer;
+	Entry.Tier = AcCantripTier::Resolve(UiEffects, bContainer, Model ? Model->FindItemDetail(Iid) : nullptr,
+		GetMagicModel());
+	LootTiers.Add(Iid, Entry);
+	return Entry.Tier;
+}
+
+void UAcInventoryDomain::TickLootTiers()
+{
+	const bool bOn = IsColorItemsByCantripOn();
+	if (bOn != bLootTiersOn)
+	{
+		bLootTiersOn = bOn;
+		LootTiers.Reset();
+		LootTiersChanged.Broadcast();
+		return;
+	}
+	if (!bOn || !Model)
+	{
+		return;
+	}
+	if (LootTiers.Num() > MaxLootTierEntries)
+	{
+		// A long session's worth of items no slot may show again: every slot asks again for its own.
+		LootTiers.Reset();
+		LootTiersChanged.Broadcast();
+		return;
+	}
+	const UAcMagicModel* Magic = GetMagicModel();
+	const uint64 DetailRevision = Model->GetDetailRevision();
+	const int64 MagicGeneration = Magic ? Magic->GetGeneration() : -1;
+	const int32 MagicSpellCount = Magic ? Magic->GetSpellValues().Num() : -1;
+	if (DetailRevision == LootTiersDetailRevision && MagicGeneration == LootTiersMagicGeneration &&
+		MagicSpellCount == LootTiersMagicSpellCount)
+	{
+		return;
+	}
+	LootTiersDetailRevision = DetailRevision;
+	LootTiersMagicGeneration = MagicGeneration;
+	LootTiersMagicSpellCount = MagicSpellCount;
+	// Only the items some slot asked about: a slot asks again when it shows another.
+	bool bChanged = false;
+	for (TPair<int64, FLootTierEntry>& Pair : LootTiers)
+	{
+		const EAcUiLootTier Tier = AcCantripTier::Resolve(Pair.Value.UiEffects, Pair.Value.bContainer,
+			Model->FindItemDetail(Pair.Key), Magic);
+		bChanged |= Tier != Pair.Value.Tier;
+		Pair.Value.Tier = Tier;
+	}
+	if (bChanged)
+	{
+		LootTiersChanged.Broadcast();
+	}
+}
 
 double UAcInventoryDomain::GetWorldSeconds() const
 {
@@ -182,6 +269,7 @@ void UAcInventoryDomain::TickBackgroundAppraisal(FAcBridgeInputWriter* Writer, c
 	Focus.SelectedIid = InventoryWidget->GetSelectedItemIid();
 	Focus.OpenPackIid = InventoryWidget->GetSelectedContainerIid();
 	Focus.bItemWindowShown = bItemWindowShown;
+	Focus.bSweepOpenContainer = bLootTiersOn && ExternalContainerWidget && ExternalContainerWidget->IsEffectivelyShown();
 	// The creature the player looks at in the world, for the level the target frame and world tooltip frame, or a
 	// portal, for the restrictions the world tooltip shows (v163).
 	if (const UAcWorldTooltipDomain* WorldTooltip = Subsystem != nullptr ? Subsystem->GetDomain<UAcWorldTooltipDomain>() : nullptr)

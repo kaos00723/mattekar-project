@@ -43,6 +43,8 @@ bool FAcUiThemeLegibilityTest::RunTest(const FString& Parameters)
 		TEXT("color.accent"), TEXT("color.accentStrong"), TEXT("color.text"), TEXT("color.textMuted"),
 		TEXT("color.lore"), TEXT("color.warning"), TEXT("color.positive"), TEXT("color.negative"),
 		TEXT("color.info"),
+		// #8221: an item tooltip's name in its best cantrip's colour (the slot's glow is the same colour, as an indicator).
+		TEXT("loot.minor"), TEXT("loot.moderate"), TEXT("loot.major"), TEXT("loot.epic"), TEXT("loot.legendary"),
 	};
 	// Plates that carry body text (labels, rows, tabs), each over the panel.
 	const TCHAR* const TextPlates[] = {

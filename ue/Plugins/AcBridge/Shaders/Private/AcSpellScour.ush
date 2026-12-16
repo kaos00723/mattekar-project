@@ -1,0 +1,231 @@
+#ifndef AC_SPELL_SCOUR_INCLUDED
+#define AC_SPELL_SCOUR_INCLUDED
+
+// Shared by seasonal ground shaders (MF_AcSpellScour: terrain snow, Winter drifts, grass frost tips,
+// Autumn leaf beds and river-bend snags) and CPU tests/queries (#8503). Coordinates are rebased world cm;
+// AbsX/AbsY are origin-restored absolute world cm so edge breakup stays world-locked across rebases.
+#ifdef __cplusplus
+#define AC_SCOUR_INLINE inline
+#define AC_SCOUR_OUT(Type) Type&
+AC_SCOUR_INLINE float AcSpellScourSin(float X) { return std::sin(X); }
+AC_SCOUR_INLINE float AcSpellScourCos(float X) { return std::cos(X); }
+AC_SCOUR_INLINE float AcSpellScourSqrt(float X) { return std::sqrt(X); }
+AC_SCOUR_INLINE float AcSpellScourFloor(float X) { return std::floor(X); }
+#else
+#define AC_SCOUR_INLINE
+#define AC_SCOUR_OUT(Type) out Type
+float AcSpellScourSin(float X) { return sin(X); }
+float AcSpellScourCos(float X) { return cos(X); }
+float AcSpellScourSqrt(float X) { return sqrt(X); }
+float AcSpellScourFloor(float X) { return floor(X); }
+#endif
+
+// Pooled capsule/disc/ring scour stamps carried in MPC_AcWorld. Mirrored by AcSpellScour::MaxSlots
+// and ue/Tools/spell_scour_material.py's SCOUR_SLOTS (High uses up to 16, Low caps active slots at 8).
+#define AC_SPELL_SCOUR_MAX_SLOTS 16
+// Vertical margin above/below the stamped ground height, cm: covers slopes while keeping bridges/roofs clear.
+#define AC_SPELL_SCOUR_HEIGHT_TOLERANCE_CM 140.0f
+// Outer reach multiplier for the displaced snow rim pushed ahead of the clearing front.
+#define AC_SPELL_SCOUR_RIM_REACH 1.55f
+// SlotB.w: negative for swept tracks, [0,256) for ordinary stamps, >=256 for
+// oriented discs (SlotA.zw carries a unit direction instead of an endpoint).
+#define AC_SPELL_SCOUR_DIRECTED 256.0f
+
+AC_SCOUR_INLINE float AcSpellScourClamp01(float Value)
+{
+	return Value < 0.0f ? 0.0f : (Value > 1.0f ? 1.0f : Value);
+}
+
+AC_SCOUR_INLINE float AcSpellScourSmoothStep(float Low, float High, float Value)
+{
+	float T = AcSpellScourClamp01((Value - Low) / (High - Low));
+	return T * T * (3.0f - 2.0f * T);
+}
+
+/**
+ * Compute CPU-side effective radius (cm) so snow and leaves refill organically from the outer rim inward
+ * without evaluating SmoothStep per slot per pixel on the GPU.
+ */
+AC_SCOUR_INLINE float AcSpellScourEffectiveRadius(float RadiusCm, float Strength)
+{
+	return RadiusCm * (0.58f + 0.42f * AcSpellScourSmoothStep(0.0f, 0.55f, Strength));
+}
+
+/** Pack RingInnerRatio (0..0.85) and RimStrength (0..1) into SlotB.w with no extra MPC vector. */
+AC_SCOUR_INLINE float AcSpellScourPackW(float RingInnerRatio, float RimStrength)
+{
+	float Inner = RingInnerRatio < 0.0f ? 0.0f : (RingInnerRatio > 0.85f ? 0.85f : RingInnerRatio);
+	float RimByte = AcSpellScourFloor(AcSpellScourClamp01(RimStrength) * 255.0f + 0.5f);
+	return RimByte + Inner;
+}
+
+AC_SCOUR_INLINE float AcSpellScourUnpackInner(float PackedW)
+{
+	float Whole = AcSpellScourFloor(PackedW);
+	float Inner = PackedW - Whole;
+	return Inner < 0.0f ? 0.0f : (Inner > 0.85f ? 0.85f : Inner);
+}
+
+AC_SCOUR_INLINE float AcSpellScourUnpackRim(float PackedW)
+{
+	return AcSpellScourClamp01(AcSpellScourFloor(PackedW) * (1.0f / 255.0f));
+}
+
+// World-locked lobes, with finer torn edges and isolated pockets of cover.
+// Only evaluated after the union, once per covered pixel regardless of volley size.
+AC_SCOUR_INLINE float AcSpellScourNoise(float X, float Y)
+{
+	float Warp = AcSpellScourSin(0.027f * X + 0.042f * Y);
+	float Lobes = AcSpellScourSin(0.031f * X - 0.017f * Y + 1.6f * Warp)
+		+ AcSpellScourCos(0.012f * X + 0.026f * Y);
+	float Tears = AcSpellScourSin(0.095f * X + 0.076f * Y + 2.3f * Lobes)
+		+ AcSpellScourCos(0.121f * Y - 0.058f * X + 2.7f * Warp);
+	float Flecks = AcSpellScourSin(0.23f * X - 0.33f * Y + 2.4f * Tears)
+		+ AcSpellScourCos(0.39f * X + 0.14f * Y + 2.8f * Lobes);
+	return 0.105f * Lobes + 0.095f * Tears + 0.055f * Flecks;
+}
+
+/**
+ * Evaluate one pooled stamp at Spot (rebased world cm), accumulating raw scour and displaced snow rim.
+ * EffRadiusCm is precomputed on CPU via AcSpellScourEffectiveRadius.
+ * End is the second capsule point, or the blast axis when marked as directed.
+ * The fractional profile holds the ring eye ratio or half the track's starting pressure.
+ */
+AC_SCOUR_INLINE void AcSpellScourStampEx(
+	float SpotX, float SpotY, float SpotZ,
+	float StartX, float StartY, float EndX, float EndY,
+	float GroundZ, float EffRadiusCm, float Strength, float PackedW,
+	AC_SCOUR_OUT(float) OutScour, AC_SCOUR_OUT(float) OutRim)
+{
+	OutScour = 0.0f;
+	OutRim = 0.0f;
+	if (!(Strength > 0.0f) || !(EffRadiusCm > 1.0f))
+	{
+		return;
+	}
+	float Dz = SpotZ - GroundZ;
+	if (Dz < 0.0f)
+	{
+		Dz = -Dz;
+	}
+	float MaxDz = AC_SPELL_SCOUR_HEIGHT_TOLERANCE_CM + EffRadiusCm * 0.75f;
+	if (Dz >= MaxDz)
+	{
+		return;
+	}
+	float OuterLimit = EffRadiusCm * AC_SPELL_SCOUR_RIM_REACH;
+	bool Directed = PackedW >= AC_SPELL_SCOUR_DIRECTED;
+	float SegX = Directed ? 0.0f : EndX - StartX;
+	float SegY = Directed ? 0.0f : EndY - StartY;
+	float FromX = SpotX - StartX;
+	float FromY = SpotY - StartY;
+	float SegLenSq = SegX * SegX + SegY * SegY;
+	float Along = SegLenSq > 1.0f ? AcSpellScourClamp01((FromX * SegX + FromY * SegY) / SegLenSq) : 0.0f;
+	float Dx = FromX - SegX * Along;
+	float Dy = FromY - SegY * Along;
+	float DistSq = Dx * Dx + Dy * Dy;
+	if (DistSq >= OuterLimit * OuterLimit)
+	{
+		return;
+	}
+	float Dist = AcSpellScourSqrt(DistSq);
+	float Norm = Dist / EffRadiusCm;
+	float Vertical = 1.0f - AcSpellScourSmoothStep(MaxDz - 45.0f, MaxDz, Dz);
+	float Profile = PackedW < 0.0f ? -1.0f - PackedW : (Directed ? PackedW - AC_SPELL_SCOUR_DIRECTED : PackedW);
+	float Inner = AcSpellScourUnpackInner(Profile);
+	float RimWeight = AcSpellScourUnpackRim(Profile);
+	float Reach = 1.0f;
+	float Eye = 1.0f;
+	if (PackedW < 0.0f)
+	{
+		// Interpolate flight height response along the segment, including launch overpressure.
+		float Power = 2.0f * Inner + (Strength - 2.0f * Inner) * Along;
+		Reach = 0.67f + 0.43f * Power;
+		Strength = AcSpellScourClamp01(Power);
+	}
+	else if (Directed || Inner > 0.001f)
+	{
+		float InvDist = 1.0f / (Dist + 0.01f);
+		float X = Dx * InvDist;
+		float Y = Dy * InvDist;
+		float Forward = Directed ? X * EndX + Y * EndY : 0.0f;
+		if (Inner > 0.001f)
+		{
+			// Angular ridges run radially from the eye. War launches stretch them downrange.
+			float Lobe = AcSpellScourSin(X * 5.0f - Y * 3.0f);
+			// Bend and narrow the streaks as they fan out. Vary the bend and
+			// length independently so adjacent streaks do not end in a wheel.
+			float Bend = AcSpellScourSin(7.0f * Y + 4.0f * X);
+			float Ray = AcSpellScourCos(14.0f * Y - 8.0f * X + 2.2f * Lobe + Norm * 1.7f * Bend);
+			float Streak = AcSpellScourClamp01(Ray * Ray * (1.28f - 0.46f * Norm) + 0.16f * Bend);
+			Reach = 0.81f + 0.21f * Forward + 0.15f * Lobe + 0.28f * Streak;
+			Eye = AcSpellScourSmoothStep(0.42f, 1.18f, Norm * (1.0f + 0.28f * Ray) / Inner);
+			Eye *= 0.67f + 0.33f * Streak;
+			RimWeight *= 1.0f - 0.75f * AcSpellScourSmoothStep(0.60f, 1.20f, Norm);
+		}
+		else
+		{
+			Reach += 0.17f * Forward;
+			RimWeight *= 0.85f + 0.65f * Forward;
+		}
+	}
+	float Radius = Norm / Reach;
+	// Leave headroom outside the nominal clearing for torn spurs. The shared
+	// shape function thresholds this pressure against local cover resistance.
+	OutScour = AcSpellScourClamp01(1.05f - 0.79f * Radius) * Strength * Vertical * Eye;
+	float Ridge = (Radius - 0.87f) * 2.8f;
+	OutRim = AcSpellScourClamp01(1.0f - Ridge * Ridge) * Vertical * Strength * RimWeight;
+	float Fade = 1.0f - AcSpellScourSmoothStep(1.34f, AC_SPELL_SCOUR_RIM_REACH, Norm);
+	OutRim *= Fade;
+	OutScour *= Fade;
+}
+
+/** Backwards-compatible scalar helper returning only raw scour (0..1). */
+AC_SCOUR_INLINE float AcSpellScourStamp(
+	float SpotX, float SpotY, float SpotZ,
+	float StartX, float StartY, float EndX, float EndY,
+	float GroundZ, float EffRadiusCm, float Strength, float PackedW)
+{
+	float Scour = 0.0f;
+	float Rim = 0.0f;
+	AcSpellScourStampEx(SpotX, SpotY, SpotZ, StartX, StartY, EndX, EndY,
+		GroundZ, EffRadiusCm, Strength, PackedW, Scour, Rim);
+	return Scour;
+}
+
+/**
+ * Shape raw scour with rebase-stable organic wind breakup so rings, tracks and craters show
+ * frayed wind-blown rims rather than geometric circles, while keeping scoured cores clean.
+ */
+AC_SCOUR_INLINE float AcSpellScourShape(float RawScour, float AbsX, float AbsY)
+{
+	if (RawScour <= 0.001f)
+	{
+		return 0.0f;
+	}
+	float Noise = AcSpellScourNoise(AbsX, AbsY);
+	float Resistance = AcSpellScourSmoothStep(0.0f, 0.24f, RawScour)
+		* (1.0f - AcSpellScourSmoothStep(0.60f, 0.91f, RawScour));
+	// Dense pockets hold together after the powder around them has blown out.
+	float Clump = AcSpellScourSmoothStep(0.07f, 0.28f, -Noise);
+	return AcSpellScourSmoothStep(0.29f, 0.58f, RawScour + (Noise - 0.34f * Clump) * Resistance);
+}
+
+/**
+ * Shape the displaced snow rim with the same wind breakup, keeping it hugging the outside
+ * of the cleared core so overlapping stamps never leave a bright seam inside cleared ground.
+ */
+AC_SCOUR_INLINE float AcSpellScourShapeRim(float RawRim, float ShapedScour, float AbsX, float AbsY)
+{
+	if (RawRim <= 0.001f)
+	{
+		return 0.0f;
+	}
+	float Noise = AcSpellScourNoise(AbsX, AbsY);
+	float Deposit = AcSpellScourSmoothStep(0.06f, 0.41f, RawRim + Noise);
+	return AcSpellScourClamp01(RawRim * Deposit * (1.65f + Noise) * (1.0f - ShapedScour));
+}
+
+#undef AC_SCOUR_INLINE
+#undef AC_SCOUR_OUT
+#endif

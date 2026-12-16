@@ -57,6 +57,21 @@ static FLinearColor AcItemSlotDesaturateColor(const FLinearColor& Color)
 	return FLinearColor(Grey.R * Shade, Grey.G * Shade, Grey.B * Shade, Color.A);
 }
 
+/** #8221: the colour token a cantrip mark draws in, or null for none (None, Plain). */
+static const TCHAR* AcUiItemSlotLootToken(EAcUiLootTier Tier)
+{
+	switch (Tier)
+	{
+	case EAcUiLootTier::Unexamined: return TEXT("color.textMuted");
+	case EAcUiLootTier::Minor: return TEXT("loot.minor");
+	case EAcUiLootTier::Moderate: return TEXT("loot.moderate");
+	case EAcUiLootTier::Major: return TEXT("loot.major");
+	case EAcUiLootTier::Epic: return TEXT("loot.epic");
+	case EAcUiLootTier::Legendary: return TEXT("loot.legendary");
+	default: return nullptr;
+	}
+}
+
 /** Above a hovered world object's action cursor; below a drag's (ADR 0023). */
 static constexpr int32 AcUiItemSlotCursorPriority = 500;
 
@@ -141,8 +156,18 @@ void UAcUiItemSlot::ClearArt()
 	bProtected = false;
 	bStagedMark = false;
 	StagedMarkArt = nullptr;
+	LootTier = EAcUiLootTier::None;
 	ReleaseCursorLease();
 	Repaint();
+}
+
+void UAcUiItemSlot::SetLootTier(EAcUiLootTier InTier)
+{
+	if (LootTier != InTier)
+	{
+		LootTier = InTier;
+		Repaint();
+	}
 }
 
 void UAcUiItemSlot::SetKeyLabel(const FText& InKeyLabel)
@@ -505,6 +530,12 @@ void UAcUiItemSlot::Repaint()
 		Paint.DropArt.SetResourceObject(DropArt);
 		Paint.DropArt.ImageSize = FVector2D(TileSize, TileSize);
 		Paint.DropArt.DrawAs = ESlateBrushDrawType::Image;
+	}
+	if (const TCHAR* const LootToken = bEmpty ? nullptr : AcUiItemSlotLootToken(LootTier))
+	{
+		Paint.bLootUnexamined = LootTier == EAcUiLootTier::Unexamined;
+		Paint.bLootGlow = !Paint.bLootUnexamined;
+		Paint.LootColor = AcUiTheme::Get().Get(LootToken, bHighContrast);
 	}
 	Paint.bStagedMark = bStagedMark && !bEmpty;
 	Paint.StagedMarkArt.DrawAs = ESlateBrushDrawType::NoDrawType;

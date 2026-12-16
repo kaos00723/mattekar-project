@@ -170,6 +170,7 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 		// P5-3: the element menu, a zero-size anchor in the tree (shown above every window while open).
 		ElementMenu = WidgetTree->ConstructWidget<UAcUiContextMenu>(UAcUiContextMenu::StaticClass(), TEXT("EditHudElementMenu"));
 		ElementMenu->SetContent(BuildElementMenu());
+		ElementMenu->OnClosed().AddUObject(this, &UAcEditHudWidget::HandleElementMenuClosed);
 		if (UCanvasPanelSlot* MenuSlot = Canvas->AddChildToCanvas(ElementMenu))
 		{
 			MenuSlot->SetAutoSize(false);
@@ -192,9 +193,12 @@ UWidget* UAcEditHudWidget::BuildElementMenu()
 	ElementShownCheck = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("EditHudElementShown"));
 	ElementShownCheck->SetLabel(LOCTEXT("ShownLabel", "Show on the HUD"));
 	ElementShownCheck->OnPayloadCheckChanged().AddUObject(this, &UAcEditHudWidget::HandleShownChanged);
-	if (UVerticalBoxSlot* CheckSlot = Items->AddChildToVerticalBox(ElementShownCheck))
+	// #8565: hiding Chat asks first, in place of the check box (hiding chat by accident is easy to miss).
+	ElementHidePrompt = MakePrompt(TEXT("EditHudElementHidePrompt"), *ElementShownCheck, LOCTEXT("KeepShown", "Keep"));
+	if (UVerticalBoxSlot* CheckSlot = Items->AddChildToVerticalBox(ElementHidePrompt))
 	{
 		CheckSlot->SetPadding(FMargin(0.0f, 2.0f));
+		CheckSlot->SetHorizontalAlignment(HAlign_Fill);
 	}
 	// Size and Opacity: a caption over a choice stepper each ("<" 125% ">"), steps of 5%.
 	const auto AddStepper = [this, Items](const TCHAR* Name, const TCHAR* CaptionName, const FText& Caption,
@@ -274,6 +278,13 @@ void UAcEditHudWidget::ShowElementMenuState(const FAcEditHudElementMenuState& St
 		// Nothing left to reset (the element came back to its default meanwhile): the question goes.
 		ElementResetPrompt->Dismiss();
 	}
+	bElementAsksBeforeHide = State.bAsksBeforeHide;
+	bElementShowsWhileTyping = State.bShowsWhileTyping;
+	if (ElementHidePrompt && ElementHidePrompt->IsPending() && (State.bHidden || !State.bCanHide || !State.bAsksBeforeHide))
+	{
+		// Hidden meanwhile, or another element's menu: the question goes.
+		ElementHidePrompt->Dismiss();
+	}
 	ElementShownCheck->SetIsChecked(!State.bHidden);
 	ElementShownCheck->SetIsEnabled(State.bCanHide);
 	ElementShownCheck->SetToolTipText(State.bCanHide ? FText::GetEmpty()
@@ -329,13 +340,25 @@ void UAcEditHudWidget::OpenElementMenu(const FAcEditHudElementMenuState& State, 
 
 void UAcEditHudWidget::CloseElementMenu()
 {
-	if (ElementResetPrompt && ElementResetPrompt->IsPending())
-	{
-		ElementResetPrompt->Dismiss();
-	}
-	if (ElementMenu)
+	if (ElementMenu && ElementMenu->IsOpen())
 	{
 		ElementMenu->Close();
+	}
+	else if (ElementMenu)
+	{
+		HandleElementMenuClosed(*ElementMenu);
+	}
+}
+
+void UAcEditHudWidget::HandleElementMenuClosed(UAcUiContextMenu& Menu)
+{
+	// #8565 review: a question left pending would otherwise answer for the next element the menu opens on.
+	for (UAcUiConfirmation* Prompt : {ElementResetPrompt.Get(), ElementHidePrompt.Get()})
+	{
+		if (Prompt && Prompt->IsPending())
+		{
+			Prompt->Dismiss();
+		}
 	}
 }
 
@@ -346,12 +369,32 @@ bool UAcEditHudWidget::IsElementMenuOpen() const
 
 void UAcEditHudWidget::HandleShownChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload)
 {
-	(void)CheckBox;
 	(void)Payload;
-	if (Domain)
+	if (!Domain)
 	{
-		Domain->SetMenuElementVisible(bChecked);
+		return;
 	}
+	if (!bChecked && bElementAsksBeforeHide && ElementHidePrompt)
+	{
+		// #8565: still shown until the player says yes.
+		CheckBox.SetIsChecked(true);
+		AskHideElement();
+		return;
+	}
+	Domain->SetMenuElementVisible(bChecked);
+}
+
+bool UAcEditHudWidget::AskHideElement()
+{
+	if (!ElementHidePrompt || !Domain)
+	{
+		return false;
+	}
+	ElementHidePrompt->Ask(FText::Format(bElementShowsWhileTyping
+		? LOCTEXT("HideChatQuestion", "Hide {0}? Messages still arrive, and Enter shows it while you type.")
+		: LOCTEXT("HideChatTabQuestion", "Hide {0}? Its messages still arrive."), ElementMenuName),
+		LOCTEXT("HideElementConfirm", "Hide"), EAcUiButtonRole::Destructive);
+	return true;
 }
 
 void UAcEditHudWidget::HandleScaleStep(UAcUiStepper& Stepper, int32 Direction)
@@ -467,7 +510,7 @@ void UAcEditHudWidget::HandleButtonClicked(UAcUiButton& Button, const FAcUiPaylo
 	}
 }
 
-UAcUiConfirmation* UAcEditHudWidget::MakePrompt(FName Name, UAcUiButton& Asker, const FText& KeepLabel)
+UAcUiConfirmation* UAcEditHudWidget::MakePrompt(FName Name, UWidget& Asker, const FText& KeepLabel)
 {
 	UAcUiConfirmation* Prompt = WidgetTree->ConstructWidget<UAcUiConfirmation>(UAcUiConfirmation::StaticClass(), Name);
 	Prompt->SetContent(&Asker);
@@ -518,7 +561,7 @@ bool UAcEditHudWidget::AskResetElement()
 bool UAcEditHudWidget::DismissPrompts()
 {
 	bool bDismissed = false;
-	for (UAcUiConfirmation* Prompt : {ResetPrompt.Get(), CancelPrompt.Get(), ElementResetPrompt.Get()})
+	for (UAcUiConfirmation* Prompt : {ResetPrompt.Get(), CancelPrompt.Get(), ElementResetPrompt.Get(), ElementHidePrompt.Get()})
 	{
 		if (Prompt && Prompt->IsPending())
 		{
@@ -548,6 +591,10 @@ void UAcEditHudWidget::HandlePromptConfirmed(UAcUiConfirmation& Prompt, const FA
 	else if (&Prompt == ElementResetPrompt)
 	{
 		Domain->ResetMenuElement();
+	}
+	else if (&Prompt == ElementHidePrompt)
+	{
+		Domain->SetMenuElementVisible(false);
 	}
 }
 

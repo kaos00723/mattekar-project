@@ -1158,6 +1158,7 @@ void UAcSpellEffectDomain::ReleaseAll()
 	}
 	Windups.Reset();
 	RetireImpacts(0.0, /*bAll=*/true);
+	ProjectileStrikes.Reset();
 	for (TPair<uint32, FProjectile>& Projectile : Projectiles)
 	{
 		HideBody(Projectile.Key, Projectile.Value, /*bHide=*/false);
@@ -1206,6 +1207,7 @@ float UAcSpellEffectDomain::GetProjectileLevel(uint32 ObjectId, float Fallback) 
 
 void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
+	ProjectileStrikes.Reset();
 	if (!Ctx.bInWorld || !Ctx.Frame || !Ctx.World || !Effects || !Mirror || !IsActive())
 	{
 		ReleaseAll();
@@ -1255,6 +1257,7 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		const AcParticleEmitterState* FlightEmitter = nullptr;
 		FAcSpellProjectileClaim FlightClaim;
 		TArray<TPair<const AcParticleEmitterState*, FAcSpellProjectileClaim>, TInlineAllocator<4>> NewImpacts;
+		TArray<const AcParticleEmitterState*, TInlineAllocator<4>> RetailImpacts;
 		FProjectile* Known = Projectiles.Find(OwnerPair.Key);
 		if (Known && Known->Rules.IsNewIncarnation(OwnerPair.Value.Serial))
 		{
@@ -1280,6 +1283,10 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 				{
 					EnsureProjectileLookLoaded(Claim.Look, false);
 					bRetailImpact |= FlightSystems.IsValidIndex(Claim.Look) && FlightSystems[Claim.Look];
+					if (!Known || Known->Rules.WantsImpact(Census.instance_serial))
+					{
+						RetailImpacts.Add(&Census);
+					}
 				}
 				continue;
 			}
@@ -1300,7 +1307,7 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 			}
 		}
 		// A projectile no emitter claims now is kept while it is in the census, for the impacts it played.
-		if (!bClaimed && !Known && !bRetailImpact)
+		if (!bClaimed && !Known && !bRetailImpact && RetailImpacts.IsEmpty())
 		{
 			continue;
 		}
@@ -1329,6 +1336,7 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 			RetireFlight(Projectile.Flight);
 		}
 		Projectile.Rules.Flew(Projectile.Flight.Component.IsValid());
+		const FVector WorldOriginCm(Ctx.World->OriginLocation);
 		for (const TPair<const AcParticleEmitterState*, FAcSpellProjectileClaim>& Impact : NewImpacts)
 		{
 			// Played once it is placed; until then it is tried again each frame.
@@ -1337,6 +1345,15 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 					Projectile.Flight, Ctx))
 			{
 				Projectile.Rules.Struck(Impact.Key->instance_serial);
+				ProjectileStrikes.Add({OwnerPair.Key, OwnerPair.Value.Serial, Transform.GetLocation() + WorldOriginCm});
+			}
+		}
+		for (const AcParticleEmitterState* RetailImpact : RetailImpacts)
+		{
+			if (GetProjectileTransform(OwnerPair.Key, *RetailImpact, Ctx, Transform))
+			{
+				Projectile.Rules.Struck(RetailImpact->instance_serial);
+				ProjectileStrikes.Add({OwnerPair.Key, OwnerPair.Value.Serial, Transform.GetLocation() + WorldOriginCm});
 			}
 		}
 		HideBody(OwnerPair.Key, Projectile, Projectile.Rules.WantsBodyHidden());

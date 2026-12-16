@@ -1,7 +1,11 @@
 #include "AcChatStartKeys.h"
 
 #include "AcBridgeLog.h"
+#include "AcBridgeInput.h"
+#include "AcBridgeSubsystem.h"
 #include "AcChatDomain.h"
+#include "AcInputActionCatalog.h"
+#include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -37,22 +41,46 @@ bool AcChatStartKeys::Matches(const FScan& Scan, uint32 KeyCode, const FModifier
 		Modifiers.IsControlDown() == Scan.bControl && Modifiers.IsAltDown() == Scan.bAlt && !Modifiers.IsCommandDown();
 }
 
+FName AcChatStartKeys::ActionOf(TCHAR Character)
+{
+	return Character == TEXT('/') ? AcInputActionCatalog::ChatStartSlashAction
+		: Character == TEXT('@') ? AcInputActionCatalog::ChatStartAtAction : NAME_None;
+}
+
+const FKey& AcChatStartKeys::LayoutKeyOf(TCHAR Character)
+{
+	return Character == TEXT('/') ? AcInputKeys::TypedSlash : Character == TEXT('@') ? AcInputKeys::TypedAt : EKeys::Invalid;
+}
+
+/** Tests' keyboard layout (SetLayoutForTesting); empty, the OS's. */
+static TFunction<int16(TCHAR)> GAcChatTestLayout;
+
+void AcChatStartKeys::SetLayoutForTesting(TFunction<int16(TCHAR)> Scan)
+{
+	GAcChatTestLayout = MoveTemp(Scan);
+}
+
 TCHAR AcChatStartKeys::FindTypedCharacter(const FKeyEvent& Event)
 {
-#if PLATFORM_WINDOWS
-	// The layout of the thread that reads the keyboard (the game thread pumps the messages).
-	const HKL Layout = ::GetKeyboardLayout(0);
 	for (const TCHAR Character : Characters)
 	{
-		if (Matches(DecodeScan(static_cast<int16>(::VkKeyScanExW(Character, Layout))), Event.GetKeyCode(),
-			Event.GetModifierKeys()))
+		int16 Scan = -1;
+		if (GAcChatTestLayout)
+		{
+			Scan = GAcChatTestLayout(Character);
+		}
+#if PLATFORM_WINDOWS
+		else
+		{
+			// The layout of the thread that reads the keyboard (the game thread pumps the messages).
+			Scan = static_cast<int16>(::VkKeyScanExW(Character, ::GetKeyboardLayout(0)));
+		}
+#endif
+		if (Matches(DecodeScan(Scan), Event.GetKeyCode(), Event.GetModifierKeys()))
 		{
 			return Character;
 		}
 	}
-#else
-	(void)Event;
-#endif
 	return 0;
 }
 
@@ -90,6 +118,41 @@ static FAutoConsoleCommand GAcChatPressStartKeyCommand(
 		UE_LOG(LogAcUi, Display, TEXT("ac.Chat.PressStartKey '%c': key %s, shift %d ctrl %d alt %d, key down handled %d"),
 			Character, *Key.ToString(), Scan.bShift ? 1 : 0, Scan.bControl ? 1 : 0, Scan.bAlt ? 1 : 0,
 			bClaimed ? 1 : 0);
+	}));
+#endif
+
+#if !UE_BUILD_SHIPPING
+/**
+ * Live check (#8569): bind a chat start action to its layout key, or unbind it, in the live bindings only. Nothing is
+ * saved: the next Settings apply or world puts the player's own bindings back.
+ */
+static FAutoConsoleCommandWithWorldAndArgs GAcChatStartKeyBindingCommand(
+	TEXT("ac.Chat.StartKeyBinding"),
+	TEXT("ac.Chat.StartKeyBinding </|@> <layout|none>: bind the chat start action to its layout key, or unbind it, for this session only (nothing is saved)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		UAcBridgeSubsystem* Bridge = World != nullptr ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+		UAcBridgeInput* Input = Bridge != nullptr ? Bridge->GetInputSource() : nullptr;
+		const TCHAR Character = Args.Num() == 2 && !Args[0].IsEmpty() ? Args[0][0] : 0;
+		const FName Action = AcChatStartKeys::ActionOf(Character);
+		if (Input == nullptr || Action.IsNone() || (Args[1] != TEXT("layout") && Args[1] != TEXT("none")))
+		{
+			UE_LOG(LogAcUi, Warning, TEXT("ac.Chat.StartKeyBinding: needs a game world and </|@> <layout|none>"));
+			return;
+		}
+		FAcInputChord Chord;
+		if (Args[1] == TEXT("layout"))
+		{
+			Chord.Key = AcChatStartKeys::LayoutKeyOf(Character);
+		}
+		FAcInputBindingSet Bindings = Input->GetCommittedBindingsForDiagnostics();
+		FName Conflict;
+		EAcInputBindingDevice ConflictDevice = EAcInputBindingDevice::KeyboardMouse;
+		EAcInputBindingSlot ConflictSlot = EAcInputBindingSlot::Primary;
+		const bool bAssigned = Bindings.TryAssign(Action, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Primary,
+			Chord, Conflict, ConflictDevice, ConflictSlot) && Input->ApplyCommittedBindings(Bindings);
+		UE_LOG(LogAcUi, Display, TEXT("ac.Chat.StartKeyBinding %s -> %s: %s (session only)"), *Action.ToString(),
+			*Chord.ToDisplayString(), bAssigned ? TEXT("applied") : TEXT("refused"));
 	}));
 #endif
 
@@ -135,6 +198,7 @@ public:
 		if (UAcChatDomain* Chat = Domain.Get())
 		{
 			Chat->HandleChatActionKeyUp(Event);
+			Chat->HandleStartKeyUp(Event);
 		}
 		return false;
 	}

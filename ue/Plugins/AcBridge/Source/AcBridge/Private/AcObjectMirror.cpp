@@ -1119,8 +1119,13 @@ bool FAcObjectMirrorStaticMeshRefreshPolicyTest::RunTest(const FString&)
 	Sign.placement_id = 101;
 	TestTrue(TEXT("ordinary resting props remain admitted"), CanPresentAuthoredFixture(Sign, false, false, false));
 
-	// #4292: a recoloured object (a potion, a gromnie eye) keeps no placed prop, which would paint it one colour.
+	// #4292: a recoloured object (a potion, a gromnie eye) keeps no placed prop, which would paint it one colour,
+	// unless its role explicitly admits its uniform server remap (e.g. Chorizite Pillar's single green crystal texture).
 	TestFalse(TEXT("a recoloured resting item is not admitted"), CanPresentAuthoredFixture(Sign, false, false, true));
+	AcObject Pillar{};
+	Pillar.setup_id = 0x02000B83;
+	TestTrue(TEXT("a role admitting its uniform server remap presents when recoloured"),
+		CanPresentAuthoredFixture(Pillar, false, false, true));
 	TUniquePtr<AcBridgeFrame> Frame = MakeUnique<AcBridgeFrame>();
 	FMemory::Memzero(Frame.Get(), sizeof(AcBridgeFrame));
 	Frame->header.override_count = 1;
@@ -1142,6 +1147,28 @@ bool FAcObjectMirrorStaticMeshRefreshPolicyTest::RunTest(const FString&)
 		LatchRecolor(RecoloredSetupId, Potion, false));
 	Potion.setup_id = 0x020000AA;
 	TestFalse(TEXT("a new Setup starts unrecoloured"), LatchRecolor(RecoloredSetupId, Potion, false));
+
+	// Live palette hue shift for recoloured baked props (e.g. Virindi caches, chunk 7 [1792..2048)).
+	Frame->header.palette_count = 2;
+	Frame->palettes[0].num_colors = 2048;
+	Frame->palettes[1].num_colors = 2048;
+	for (uint32 ColorIndex = 1792; ColorIndex < 2048; ++ColorIndex)
+	{
+		Frame->palettes[0].colors[ColorIndex] = 0xFF385A38u; // forest green (~120 deg)
+		Frame->palettes[1].colors[ColorIndex] = 0xFF5A3431u; // crimson (~4 deg)
+	}
+	Frame->pal_shifts[0].palette_index = 0;
+	Frame->pal_shifts[1].object_id = 0x80000004;
+	Frame->pal_shifts[1].palette_index = 1;
+	float CosA = 0.0f, SinA = 0.0f, CosB = 0.0f, SinB = 0.0f;
+	TestFalse(TEXT("unshifted object reports no palette hue shift"),
+		ResolvePaletteHueShift(*Frame, 0x80000003, 265.2f, 0.41f, 1792u, CosA, SinA));
+	TestTrue(TEXT("green palette shift resolves"),
+		ResolvePaletteHueShift(*Frame, 0x80000002, 265.2f, 0.41f, 1792u, CosA, SinA));
+	TestTrue(TEXT("crimson palette shift resolves"),
+		ResolvePaletteHueShift(*Frame, 0x80000004, 265.2f, 0.41f, 1792u, CosB, SinB));
+	TestTrue(TEXT("distinct palettes produce distinct hue rotations"),
+		FMath::Abs(CosA - CosB) > 0.5f || FMath::Abs(SinA - SinB) > 0.5f);
 	return true;
 }
 

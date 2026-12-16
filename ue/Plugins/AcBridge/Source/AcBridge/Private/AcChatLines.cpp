@@ -10,6 +10,7 @@
 #include "Kit/AcUiTextWrap.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Components/EditableTextBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"

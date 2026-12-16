@@ -139,11 +139,11 @@ void FAcNativeSession::SetArrivalSlideScale(float Scale)
 	}
 }
 
-void FAcNativeSession::SetEarlyAutoTarget(bool bEnabled)
+void FAcNativeSession::SetAutoTargetOptions(bool bEarly, bool bNearestMelee, bool bClosestMissile)
 {
 	if (Worker)
 	{
-		Worker->SetEarlyAutoTarget(bEnabled);
+		Worker->SetAutoTargetOptions(bEarly, bNearestMelee, bClosestMissile);
 	}
 }
 

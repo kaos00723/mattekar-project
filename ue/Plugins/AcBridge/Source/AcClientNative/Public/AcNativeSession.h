@@ -155,7 +155,7 @@ public:
 	 * ac.Crowd.Melee.ArrivalSlide, when set to 0..1, overrides it.
 	 */
 	void SetArrivalSlideScale(float Scale);
-	void SetEarlyAutoTarget(bool bEnabled);
+	void SetAutoTargetOptions(bool bEarly, bool bNearestMelee, bool bClosestMissile);
 	EAcNativeGameplayResult RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	bool CanSendRoomChat(EAcNativeChatRoom Room) const;
 	/** A click on a chat link a Decal plugin wrote, for the plugins; false without a Decal sidecar. */

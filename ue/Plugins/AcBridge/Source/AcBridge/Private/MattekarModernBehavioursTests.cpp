@@ -44,6 +44,11 @@ bool FMattekarModernBehavioursResolveTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Original View is Faithful with the box clear"), Resolve(false, true) == EMattekarModernMode::Faithful);
 	TestTrue(TEXT("a ticked box is Modern outside Original View"), Resolve(true, false) == EMattekarModernMode::Modern);
 	TestTrue(TEXT("a clear box is Faithful outside Original View"), Resolve(false, false) == EMattekarModernMode::Faithful);
+	const FMattekarModernSettings Defaults;
+	TestTrue(TEXT("melee defaults to nearest"),
+		MattekarModernBehaviours::IsTicked(Defaults, TEXT("gameplay.modern.nearest_melee_target")));
+	TestFalse(TEXT("missile defaults to recent attacker"),
+		MattekarModernBehaviours::IsTicked(Defaults, TEXT("gameplay.modern.closest_missile_target")));
 
 	const MattekarModernBehaviours::FScopedRegistryForTest Registry(MattekarModernBehavioursTests::TestBehaviours());
 	TestTrue(TEXT("an unregistered behaviour is Faithful"),

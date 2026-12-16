@@ -76,6 +76,12 @@ void UAcVendorWidget::NativeConstruct()
 		BoundModel->OnVendorChanged.AddUniqueDynamic(this, &UAcVendorWidget::HandleVendorChanged);
 		BoundModel->OnOperationResult.AddUniqueDynamic(this, &UAcVendorWidget::HandleOperationResult);
 	}
+	if (Domain)
+	{
+		// #8221: the goods' and the trade list's cantrip tiers, as an appraisal or the option changes them.
+		Domain->OnLootTiersChanged().RemoveAll(this);
+		Domain->OnLootTiersChanged().AddWeakLambda(this, [this]() { ApplyVendor(); });
+	}
 	ApplyVendor();
 	// The trade list's columns follow Text Scale (ArrangePlainRow); the kit controls repaint themselves.
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
@@ -89,6 +95,10 @@ void UAcVendorWidget::NativeDestruct()
 	{
 		BoundModel->OnVendorChanged.RemoveDynamic(this, &UAcVendorWidget::HandleVendorChanged);
 		BoundModel->OnOperationResult.RemoveDynamic(this, &UAcVendorWidget::HandleOperationResult);
+	}
+	if (Domain)
+	{
+		Domain->OnLootTiersChanged().RemoveAll(this);
 	}
 	BoundModel = nullptr;
 	Domain = nullptr;

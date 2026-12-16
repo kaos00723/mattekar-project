@@ -48,6 +48,46 @@ def source_frames(path):
     return {xy+za for xy,za in zip(*coordinates)}
 
 
+def source_leaf_up(path):
+    """Mean glTF +Y (UE +Z) component of leaf triangle face normals in the source GLB."""
+    data=path.read_bytes()
+    size=struct.unpack_from('<I',data,12)[0]
+    document=json.loads(data[20:20+size])
+    binary=20+size+8
+    primitive=document['meshes'][0]['primitives'][0]
+    def read_accessor(index, fmt):
+        accessor=document['accessors'][index]
+        view=document['bufferViews'][accessor['bufferView']]
+        offset=binary+view.get('byteOffset',0)+accessor.get('byteOffset',0)
+        step=struct.calcsize(fmt)
+        stride=view.get('byteStride',step)
+        return [struct.unpack_from(fmt,data,offset+i*stride) for i in range(accessor['count'])]
+    positions=read_accessor(primitive['attributes']['POSITION'],'<fff')
+    uvs=read_accessor(primitive['attributes']['TEXCOORD_0'],'<ff')
+    idx_acc=document['accessors'][primitive['indices']]
+    idx_fmt='<H' if idx_acc['componentType']==5123 else '<I'
+    indices=[v[0] for v in read_accessor(primitive['indices'],idx_fmt)]
+    total_y,count=0.0,0
+    for i in range(0,len(indices),3):
+        a,b,c=indices[i],indices[i+1],indices[i+2]
+        u,v=uvs[a]
+        if not (u<1.5 and 0.0<=v<=1.01):
+            continue
+        pa,pb,pc=positions[a],positions[b],positions[c]
+        e1=(pb[0]-pa[0],pb[1]-pa[1],pb[2]-pa[2])
+        e2=(pc[0]-pa[0],pc[1]-pa[1],pc[2]-pa[2])
+        nx=e1[1]*e2[2]-e1[2]*e2[1]
+        ny=e1[2]*e2[0]-e1[0]*e2[2]
+        nz=e1[0]*e2[1]-e1[1]*e2[0]
+        length=math.sqrt(nx*nx+ny*ny+nz*nz)
+        if length>1e-12:
+            total_y+=ny/length
+            count+=1
+    if not count:
+        raise RuntimeError('No leaf triangles in '+path.name)
+    return total_y/count
+
+
 def verify(asset=ASSET, material_name='M_temperate_twin_trunk_broadleaf',
            stem_x=(-160,145), stem_height=200, minimum_depth=175):
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
@@ -70,6 +110,7 @@ def verify(asset=ASSET, material_name='M_temperate_twin_trunk_broadleaf',
         if min(extent.x,extent.y,extent.z)<padding:
             raise RuntimeError('Twin-trunk tree wind bounds are too small')
     counts=[]
+    lod0_leaf_up=None
     for level in range(levels):
         name=asset+('-lod'+str(level) if level else '')
         record=json.loads((source/(name+'.provenance.json')).read_text())
@@ -77,6 +118,12 @@ def verify(asset=ASSET, material_name='M_temperate_twin_trunk_broadleaf',
         if count!=record['geometry']['triangles'] or (counts and count>=counts[-1]):
             raise RuntimeError('Twin-trunk tree LOD budget mismatch')
         counts.append(count)
+        leaf_up=source_leaf_up(source/(name+'.glb'))
+        if level==0:
+            lod0_leaf_up=leaf_up
+        elif lod0_leaf_up*leaf_up<=0.0 or abs(leaf_up)<0.3:
+            raise RuntimeError('Twin-trunk LOD%d leaf winding flipped relative to LOD0: %.3f vs %.3f'%(
+                level,leaf_up,lod0_leaf_up))
         settings=editor.get_lod_build_settings(mesh,level)
         if not settings.use_full_precision_u_vs or settings.generate_lightmap_u_vs or editor.get_num_uv_channels(mesh,level)!=3:
             raise RuntimeError('Twin-trunk tree semantic UV settings changed')

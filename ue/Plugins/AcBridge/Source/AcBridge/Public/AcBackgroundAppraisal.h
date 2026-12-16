@@ -55,6 +55,12 @@ struct FAcBackgroundAppraisalFocus
 	 */
 	bool bItemWindowShown = false;
 	/**
+	 * #8221: Color Items by Cantrip is on and the loot window is up: its magical items are swept too (after the
+	 * selected item, before the rest), so each shows its tier without a hover. Only those: a plain item has no tier to
+	 * learn, and a vendor's stock and a trade stay appraised on hover only.
+	 */
+	bool bSweepOpenContainer = false;
+	/**
 	 * A creature the player looks at in the world (hovered, else selected) whose level no appraisal has given
 	 * yet: the target frame and the world tooltip frame it; or (v163) a portal no appraisal has described, whose
 	 * restrictions the world tooltip shows. Appraised once, after the hovered item.
@@ -75,7 +81,8 @@ struct FAcBackgroundAppraisalFocus
  * ManaRefreshSeconds is appraised again; nor is an enchantment wearing off, so a hovered item listing
  * one is appraised again once its detail is EnchantmentRefreshSeconds old. A hovered row of the open
  * vendor's goods is appraised too (#2321), and a hovered slot of the open external container's
- * (#2325), but only while hovered: the queue never sweeps a vendor's stock or a container. Plain logic on an explicit clock (world seconds), so
+ * (#2325), but only while hovered: the queue never sweeps a vendor's stock, nor a container's but its magical items
+ * while Color Items by Cantrip asks (#8221, bSweepOpenContainer). Plain logic on an explicit clock (world seconds), so
  * tests drive it directly; UAcInventoryDomain owns one and feeds it.
  */
 class ACBRIDGE_API FAcBackgroundAppraisalQueue
@@ -195,6 +202,8 @@ private:
 	bool IsWanted(const UAcUiInventoryModel& Model, int64 Iid, bool bHovered, bool bAllowRefresh, double Now) const;
 	int64 PickFocused(const UAcUiInventoryModel& Model, int64 Iid, bool bHovered, double Now) const;
 	int64 PickRest(const UAcUiInventoryModel& Model, int64 OpenPackIid, double Now) const;
+	/** #8221: the open external container's first magical item with no appraisal yet (never a pack), else 0. */
+	int64 PickOpenContainerMagic(const UAcUiInventoryModel& Model, double Now) const;
 	void Finish(EOutcome Outcome, double Now);
 
 	EStage Stage = EStage::Idle;

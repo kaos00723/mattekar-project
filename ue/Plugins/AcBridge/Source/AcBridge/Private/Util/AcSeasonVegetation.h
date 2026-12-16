@@ -6,6 +6,9 @@
 #include "Math/Vector.h"
 #include "Util/AcSeasonTerrainCover.h"
 
+class UAcWorldStreamer;
+class UStaticMeshComponent;
+
 // ADR 0062 / #7915: winter vegetation. A plant's winter response is a material response, never a second
 // placement set. Each eligible instance carries the site cover at its root, computed once when it streams.
 // Conifers keep loads above one for heavier dusting. Materials multiply the capped fraction by
@@ -22,6 +25,10 @@ namespace AcSeasonVegetation
 	inline constexpr int32 SceneryWinterCoverCustomData = 2;
 	/** Minimum root winter cover for a broadleaf batch to swap to its reduced bare mesh in settled Winter. */
 	inline constexpr float BareTreeRootCoverThreshold = 0.16f;
+	float OrchardWinterCover(const UAcWorldStreamer& Streamer, uint32 Word, uint32 Model,
+		const FVector& Root, float Cover);
+	void BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWorldStreamer& Streamer,
+		uint32 LandblockWord, uint32 ModelId);
 	// M_ForestTallFern also draws the world's standalone scenery batches.
 	inline constexpr uint32 WorldFern = 0x02001064;
 	inline constexpr int32 SceneryFernStandCustomData = 3;
@@ -87,11 +94,11 @@ namespace AcSeasonVegetation
 		switch (ModelId)
 		{
 		// Broadleaf trees (bare crowns): the wind broadleaf, the leaf-atlas small broadleaf family,
-		// the twin-trunk, weeping and birch family (0x020002DC is the small twin's alias), and
+		// the Marae, twin-trunk, weeping and birch family (0x020002DC is the small twin's alias), and
 		// the Sho apple tree (a static placement in Shoushi, which reads WinterCap affinity instead).
 		case 0x02000246: case 0x02000240: case 0x020002F1: case 0x020002F2: case 0x020002F3:
 		case 0x020002F4: case 0x020002F5: case 0x02000251: case 0x020002D7: case 0x020002DC:
-		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x02000322:
+		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x02000322: case 0x02000A35:
 			return true;
 		default:
 			return false;
@@ -153,13 +160,14 @@ namespace AcSeasonVegetation
 	}
 
 	/**
-	 * The winter cover at an AC landblock-local point (metres): the bilinear blend of AcSeasonTerrainCover::Winter
+	 * The root value at an AC landblock-local point (metres): the bilinear blend of the terrain response
 	 * over the four terrain vertices of its cell, so a plant on a cover edge takes a fractional weight. TerrainWords
 	 * is the landblock's Dimension x Dimension vertex grid, indexed [X * Dimension + Y] as the streamer stores it.
 	 * Fails dry (0) on a malformed grid.
 	 */
-	inline float RootCover(TConstArrayView<uint16> TerrainWords, int32 Dimension, float CellSizeM,
-		double LocalXM, double LocalYM)
+	template <typename TerrainResponse>
+	inline float RootValue(TConstArrayView<uint16> TerrainWords, int32 Dimension, float CellSizeM,
+		double LocalXM, double LocalYM, TerrainResponse Response)
 	{
 		if (Dimension < 2 || CellSizeM <= 0.0f || TerrainWords.Num() != Dimension * Dimension)
 		{
@@ -172,12 +180,18 @@ namespace AcSeasonVegetation
 		const int32 Y0 = FMath::Min(FMath::FloorToInt32(GridY), Dimension - 2);
 		const float TX = static_cast<float>(GridX - X0);
 		const float TY = static_cast<float>(GridY - Y0);
-		auto Cover = [&TerrainWords, Dimension](int32 X, int32 Y)
+		const auto Cover = [&TerrainWords, Dimension, Response](int32 X, int32 Y)
 		{
-			return AcSeasonTerrainCover::Winter(static_cast<uint8>((TerrainWords[X * Dimension + Y] >> 2) & 0x1f));
+			return Response(static_cast<uint8>((TerrainWords[X * Dimension + Y] >> 2) & 0x1f));
 		};
 		const float Low = FMath::Lerp(Cover(X0, Y0), Cover(X0, Y0 + 1), TY);
 		const float High = FMath::Lerp(Cover(X0 + 1, Y0), Cover(X0 + 1, Y0 + 1), TY);
 		return FMath::Clamp(FMath::Lerp(Low, High, TX), 0.0f, 1.0f);
+	}
+
+	inline float RootCover(TConstArrayView<uint16> TerrainWords, int32 Dimension, float CellSizeM,
+		double LocalXM, double LocalYM)
+	{
+		return RootValue(TerrainWords, Dimension, CellSizeM, LocalXM, LocalYM, AcSeasonTerrainCover::Winter);
 	}
 }

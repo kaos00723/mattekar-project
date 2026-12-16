@@ -145,6 +145,9 @@ private:
 	 *  per-program stand-ins, so a haze card there keeps retail's sprites. */
 	bool bSharedPlacement = false;
 	bool bPlacedObject = false;
+	/** A server object's program owned by a stationary creature (an NPC), not a fixture: its halo gets no
+	 *  outdoor glow stand-in (#8555). */
+	bool bPlacedCreature = false;
 	/** A Mattekar-only fixture's flame (a generated light slot): retail has no such object, so Original View
 	 *  never draws it. */
 	bool bRemasteredOnly = false;

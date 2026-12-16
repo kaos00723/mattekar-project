@@ -22,6 +22,7 @@ namespace AcAutumnLeafMesh
 		int32 Seed;
 		bool bBed;
 		float Rim = 0.0f;
+		float BedScale = 1.0f;
 	};
 
 	static FSample Sample(const FPatch& Patch, FVector2f Point)
@@ -71,7 +72,7 @@ namespace AcAutumnLeafMesh
 		// leaves ride just above it. UV1.x above one selects the bed silhouette.
 		const bool bMat = Card.Rim > 0.0f;
 		const float Length = Card.bBed ?
-			(bMat ? Random.FRandRange(95.0f, 148.0f) : Random.FRandRange(45.0f, 74.0f)) :
+			(bMat ? Random.FRandRange(95.0f, 148.0f) * Card.BedScale : Random.FRandRange(45.0f, 74.0f)) :
 			(bMat ? Random.FRandRange(14.0f, 24.0f) : Random.FRandRange(8.5f, 17.5f));
 		const float Width = Length * (Card.bBed ? Random.FRandRange(0.62f, 0.90f) : Random.FRandRange(0.45f, 0.78f));
 		const float Height = Card.bBed ? Random.FRandRange(0.26f, 0.67f) : Random.FRandRange(0.86f, 1.8f);
@@ -137,6 +138,7 @@ namespace AcAutumnLeafMesh
 			{TEXT("temperate-open-broadleaf-tree"), {0.05f, 0.28f}},
 			{TEXT("temperate-twin-trunk-broadleaf"), {0.00f, 0.67f}},
 			{TEXT("temperate-small-twin-broadleaf"), {0.07f, 0.92f}},
+			{TEXT("temperate-marae-broadleaf"), {0.04f, 0.72f}},
 			{TEXT("temperate-green-birch"), {0.08f, 0.06f}},
 			{TEXT("temperate-autumn-birch"), {0.12f, 0.45f}},
 			{TEXT("temperate-forked-weeping-tree"), {-0.18f, 0.12f}},
@@ -336,6 +338,42 @@ namespace AcAutumnLeafMesh
 		return FMath::Min(1.0f, Level);
 	}
 
+	// Solid fruit in the same seasonal draw as the loose leaves. Three
+	// rings give a broad shoulder and a narrower base at 36 triangles.
+	static void AddApple(FProcMeshSection& Mesh, const FVector& Centre, float Radius, float Gate)
+	{
+		const uint32 Base = Mesh.ProcVertexBuffer.Num();
+		constexpr uint32 Sides = 6;
+		const auto Vertex = [&](const FVector& Offset, const FVector& Normal)
+		{
+			FProcMeshVertex& Fruit = Mesh.ProcVertexBuffer.AddDefaulted_GetRef();
+			Fruit.Position = Centre + Radius * Offset;
+			Fruit.Normal = Normal;
+			Fruit.Tangent = FProcMeshTangent(FVector(-Normal.Y, Normal.X, 0.0).GetSafeNormal(UE_SMALL_NUMBER,
+				FVector::ForwardVector), false);
+			// Deeper red below the shoulder, where the canopy cuts the skylight.
+			const float Light = 0.77f + 0.22f * static_cast<float>(Normal.Z);
+			Fruit.Color = FLinearColor((0.64f + 0.25f * Gate) * Light,
+				(0.018f + 0.025f * Gate) * Light, 0.008f * Light).ToFColor(false);
+			Fruit.UV1 = FVector2D(8.0, Gate);
+			Mesh.SectionLocalBox += Fruit.Position;
+		};
+		Vertex(FVector(0, 0, -0.88), -FVector::UpVector);
+		Vertex(FVector(0, 0, 0.80), FVector::UpVector);
+		for (uint32 Segment = 0; Segment < Sides; ++Segment)
+		{
+			const float Angle = 2.0f * UE_PI * Segment / Sides;
+			const FVector Radial(FMath::Cos(Angle), FMath::Sin(Angle), 0);
+			Vertex(Radial * 0.70 - FVector::UpVector * 0.65, (Radial - FVector::UpVector).GetSafeNormal());
+			Vertex(Radial, Radial);
+			Vertex(Radial * 0.82 + FVector::UpVector * 0.64, (Radial + FVector::UpVector).GetSafeNormal());
+			const uint32 A = Base + 2 + Segment * 3;
+			const uint32 B = Base + 2 + ((Segment + 1) % Sides) * 3;
+			Mesh.ProcIndexBuffer.Append({Base, A, B, A, A + 1, B, B, A + 1, B + 1,
+				A + 1, A + 2, B + 1, B + 1, A + 2, B + 2, Base + 1, B + 2, A + 2});
+		}
+	}
+
 	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh)
 	{
 		if (Patch.Trees.IsEmpty())
@@ -349,7 +387,7 @@ namespace AcAutumnLeafMesh
 		const FAcTownWearArtifact::FBlock* Block = Patch.Wear ? Patch.Wear->Find(Patch.Word) : nullptr;
 		const bool bWear = Block && !Block->Pixels.IsEmpty() && Patch.WearStrength > 0.0f;
 		// Two flat details cost the same four triangles as one folded leaf.
-		const int32 Details = AddGroundDetails(Patch, Local, bWear, OutMesh);
+		const int32 Details = Patch.bOrchard ? 0 : AddGroundDetails(Patch, Local, bWear, OutMesh);
 		const int32 DriftLimit = MaxFoldedCards - (Details + 1) / 2;
 		Cards.Reserve(DriftLimit);
 		FRandomStream Random(HashCombine(GetTypeHash(Patch.Origin.X), GetTypeHash(Patch.Origin.Y)));
@@ -361,7 +399,46 @@ namespace AcAutumnLeafMesh
 				Local.X + Point.X, Local.Y + Point.Y) : 0.0f;
 			return FMath::Clamp(FMath::Max(Ground.Path, Wear), 0.0f, 1.0f);
 		};
-		auto Offer = [&](FVector2f Point, float Turn, int32 Seed, bool bBed, float Rim = 0.0f)
+		// Lower fruit centres on the authored yaraq-apple-tree, in local UE
+		// centimetres. Fill out those same clusters, even on rotated trees.
+		static const FVector FruitSites[] = {
+			{-181,-53,400}, {-243,109,424}, {296,-84,432}, {226,130,434}, {378,40,435},
+			{-368,30,440}, {65,207,455}, {233,233,459}, {-14,-293,465}, {-148,-216,470},
+			{50,-363,487}, {272,154,496}, {57,270,501}, {-380,51,515}, {-168,276,518},
+			{225,-218,518}, {-362,-73,543}, {205,-324,550}
+		};
+		for (const FTransform& Tree : Patch.OrchardTrees)
+		{
+			const FVector Root = Tree.GetLocation();
+			if (Root.X >= 0 && Root.X < Size && -Root.Y >= 0 && -Root.Y < Size)
+			{
+				for (const FVector& Site : FruitSites)
+				{
+					AddApple(OutMesh, Tree.TransformPosition(Site), Random.FRandRange(10.0f, 13.0f) *
+						static_cast<float>(Tree.GetMaximumAxisScale()), Random.FRandRange(0.08f, 0.95f));
+				}
+			}
+			// Neighbour patches agree on drop sites, each owning only its own ground.
+			const FVector2f Centre(Root.X, -Root.Y);
+			FRandomStream Drops(FMath::RoundToInt(CrownTurn(Centre + Patch.Origin) * 65536.0f));
+			for (int32 Index = 0; Index < 6; ++Index)
+			{
+				const FVector2f Point = Centre + Direction(Drops) * Drops.FRandRange(95.0f, 370.0f);
+				if (Point.X < 0 || Point.X >= Size || Point.Y < 0 || Point.Y >= Size ||
+					(Patch.GroundCuts && !Patch.GroundCuts->Contains(Local.X + Point.X, Local.Y + Point.Y)))
+				{
+					continue;
+				}
+				const FSample Ground = Sample(Patch, Point);
+				if (Ground.bLand && PathAt(Point, Ground) < 0.08f)
+				{
+					const float Radius = Random.FRandRange(8.0f, 10.0f);
+					AddApple(OutMesh, FVector(Point.X, -Point.Y, Patch.Ground(Point.X / Size, Point.Y / Size) +
+						Radius * 0.83f), Radius, Random.FRandRange(0.28f, 0.95f));
+				}
+			}
+		}
+		auto Offer = [&](FVector2f Point, float Turn, int32 Seed, bool bBed, float Rim = 0.0f, float BedScale = 1.0f)
 		{
 			if (Point.X < 0 || Point.Y < 0 || Point.X >= Size || Point.Y >= Size ||
 				(Patch.GroundCuts && !Patch.GroundCuts->Contains(Local.X + Point.X, Local.Y + Point.Y)))
@@ -376,11 +453,11 @@ namespace AcAutumnLeafMesh
 			++Candidates;
 			if (Candidates <= DriftLimit)
 			{
-				Cards.Add({Point, Turn, Seed, bBed, Rim});
+				Cards.Add({Point, Turn, Seed, bBed, Rim, BedScale});
 			}
 			else if (const int32 Pick = Selection.RandRange(0, Candidates - 1); Pick < DriftLimit)
 			{
-				Cards[Pick] = {Point, Turn, Seed, bBed, Rim};
+				Cards[Pick] = {Point, Turn, Seed, bBed, Rim, BedScale};
 			}
 		};
 		// Each patch sees the same tree seed across shared edges. Generate
@@ -400,32 +477,45 @@ namespace AcAutumnLeafMesh
 			const FVector2f Along = Fall.IsNearlyZero() ? Lee : Fall.GetSafeNormal();
 			const float Hand = Scatter.FRand() < 0.5f ? -1.0f : 1.0f;
 			const FVector2f Across(-Along.Y * Hand, Along.X * Hand);
-			const int32 Count = FMath::RoundToInt(0.94f * Tree.Radius * Tree.Supply);
+			// Mature broadleaves (>= 280 cm radius) keep their full bed unchanged.
+			// Smaller crowns scale clump count with crown volume (R * Scale^2, so
+			// areal density falls with R instead of rising as 1/R) and shrink and
+			// thin their compressed bed cards into a light scatter of loose leaves.
+			const float CrownScale = FMath::Clamp(Tree.Radius / 280.0f, 0.0f, 1.0f);
+			const float BedScale = FMath::Lerp(0.42f, 1.0f, CrownScale);
+			const float BedReach = FMath::Lerp(0.95f, 1.37f, CrownScale);
+			const float BedChance = FMath::SmoothStep(0.20f, 0.90f, CrownScale);
+			const float CoreInnerCm = FMath::Lerp(10.0f, 25.0f, CrownScale);
+			const float TrunkClearCm = FMath::Lerp(8.0f, 23.0f, CrownScale);
+			const int32 Count = FMath::RoundToInt(0.94f * Tree.Radius * CrownScale * CrownScale * Tree.Supply);
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
 				const bool bCore = Scatter.FRand() < 0.27f;
 				const float Angle = Scatter.FRandRange(-2.42f, 2.42f);
 				const FVector2f Arc = Along * FMath::Cos(Angle) + Across * FMath::Sin(Angle);
 				const float Tip = FMath::SmoothStep(-0.30f, 1.25f, Angle);
-				const float Radius = bCore ? Scatter.FRandRange(25.0f, 0.76f * Tree.Radius) :
+				const float Radius = bCore ? Scatter.FRandRange(CoreInnerCm, FMath::Max(CoreInnerCm, 0.76f * Tree.Radius)) :
 					Tree.Radius * (Scatter.FRandRange(0.48f, 1.11f) + 0.26f * Tip);
 				const FVector2f Center = Tree.Root + (bCore ? Direction(Scatter) : Arc + Along * 0.25f) * Radius;
 				FRandomStream Clump(Scatter.GetUnsignedInt());
 				const int32 ClusterSize = Scatter.RandRange(2, 6);
-				const float ScatterCm = 24.0f + 0.24f * Radius;
+				const float ScatterCm = 24.0f * CrownScale + 0.24f * Radius;
 				for (int32 Leaf = 0; Leaf < ClusterSize; ++Leaf)
 				{
 					const FVector2f Axis = Direction(Scatter);
 					const FVector2f Point = Center + Axis * Scatter.FRandRange(0.0f, ScatterCm);
 					const float Distance = (Point - Tree.Root).Size();
-					if (Distance > 23.0f)
+					if (Distance > TrunkClearCm)
 					{
 						// Overlapping compressed leaves tint the turf up to the
 						// drip line. Only loose folds escape the ragged outer edge.
 						const float Fraction = Distance / Tree.Radius;
-						const bool bBed = Leaf < 2 && Fraction < 1.37f;
+						const int32 Seed = Clump.GetUnsignedInt();
+						const float BedRoll = CrownScale >= 1.0f ? 0.0f : FRandomStream(Seed ^ 0x5EED1234).FRand();
+						const bool bAllowBed = Leaf == 0 ? BedRoll < BedChance : Leaf == 1 && BedRoll < BedChance * BedChance;
+						const bool bBed = !Patch.bOrchard && bAllowBed && Fraction < BedReach;
 						const float Rim = 0.38f + 0.62f * FMath::SmoothStep(0.12f, 0.83f, Fraction);
-						Offer(Point, Turn, Clump.GetUnsignedInt(), bBed, Rim);
+						Offer(Point, Patch.bOrchard ? 0.70f : Turn, Seed, bBed, Rim, BedScale);
 					}
 				}
 			}
@@ -433,7 +523,7 @@ namespace AcAutumnLeafMesh
 
 		// A broken ribbon of leaves along the verge. Give the centre of a
 		// path just a few strays. Beyond the last stand the meadow stays open.
-		for (int32 Index = 0; Index < 8400; ++Index)
+		for (int32 Index = 0; !Patch.bOrchard && Index < 8400; ++Index)
 		{
 			const float East = Random.FRand() * Size;
 			const FVector2f Point(East, Random.FRand() * Size);

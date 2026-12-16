@@ -36,7 +36,7 @@
 // ADR 0046 P5-3 (#2304): a HUD element's look in Edit HUD -- shown or hidden, its scale and opacity -- and Reset
 // element. The store's typed fields (round trip, copy-on-write, clamping, the reset's two defaults), and live
 // panels: a hidden element blocks no pointer and is a faint placeholder in Edit HUD; a scaled one stays on screen
-// and the layout check measures it scaled; Chat, the notifications and the world tooltip can't be hidden; and
+// and the layout check measures it scaled; the notifications and the world tooltip can't be hidden; and
 // #2308: a fresh layout in Edit HUD has no overlap warning between the radar and the target frame. Profiles live
 // under the automation transient folder.
 
@@ -313,18 +313,18 @@ bool FAcEditHudElementResetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// Q8(a): every HUD element but Chat can be hidden; the notifications and the world tooltip keep their own
-// settings, and the toolbar is Edit HUD itself. The domain refuses a hide for an element it can't hide.
+// Q8(a): every HUD element can be hidden, Chat and its tab windows too since #8565 (after a question: they alone ask);
+// the notifications and the world tooltip keep their own settings, and the toolbar is Edit HUD itself. The domain
+// refuses a hide for an element it can't hide.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcEditHudElementNotHideableTest,
-	"Mattekar.UI.EditHud.Elements.ChatNotificationsTooltipNotHideable",
+	"Mattekar.UI.EditHud.Elements.NotificationsTooltipNotHideable",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcEditHudElementNotHideableTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	using namespace AcEditHudElementTests;
-	for (const TCHAR* Id : {TEXT("Chat"), TEXT("Chat.Combat"), TEXT("Chat.t3f9a0c21"), TEXT("Notifications"),
-		TEXT("WorldTooltip"), TEXT("EditHud")})
+	for (const TCHAR* Id : {TEXT("Notifications"), TEXT("WorldTooltip"), TEXT("EditHud")})
 	{
 		TestFalse(FString::Printf(TEXT("%s can't be hidden"), Id), UAcEditHudDomain::CanHideElementId(Id));
 	}
@@ -332,13 +332,18 @@ bool FAcEditHudElementNotHideableTest::RunTest(const FString& Parameters)
 		TEXT("ActionBar"), TEXT("ItemShortcuts"), TEXT("JumpBar"), TEXT("LinkStatus")})
 	{
 		TestTrue(FString::Printf(TEXT("%s can"), Id), UAcEditHudDomain::CanHideElementId(Id));
+		TestFalse(FString::Printf(TEXT("%s hides without a question"), Id), UAcEditHudDomain::AsksBeforeHidingElementId(Id));
+	}
+	for (const TCHAR* Id : {TEXT("Chat"), TEXT("Chat.Combat"), TEXT("Chat.t3f9a0c21")})
+	{
+		TestTrue(FString::Printf(TEXT("%s can"), Id), UAcEditHudDomain::CanHideElementId(Id));
+		TestTrue(FString::Printf(TEXT("%s asks first"), Id), UAcEditHudDomain::AsksBeforeHidingElementId(Id));
 	}
 	FElementMode Mode;
 	Mode.Tick();
 	TestTrue(TEXT("Edit HUD opens"), Mode.Domain->Begin());
-	TestFalse(TEXT("the domain refuses to hide Chat"), Mode.Domain->SetElementVisible(TEXT("Chat"), false));
-	TestFalse(TEXT("and the notifications"), Mode.Domain->SetElementVisible(TEXT("Notifications"), false));
-	TestNull(TEXT("nothing was recorded"), Mode.Store().Find(TEXT("Chat")));
+	TestFalse(TEXT("the domain refuses to hide the notifications"), Mode.Domain->SetElementVisible(TEXT("Notifications"), false));
+	TestNull(TEXT("nothing was recorded"), Mode.Store().Find(TEXT("Notifications")));
 	return true;
 }
 

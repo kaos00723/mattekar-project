@@ -72,6 +72,11 @@ namespace AcOriginalViewScenePrivate
 		FVector3f Ambient{FVector3f::ZeroVector};
 		TConstArrayView<AcOriginalView::FLocalLight> DeviceLights;
 		TConstArrayView<AcOriginalView::FLocalLight> StaticLights;
+		/**
+		 * Admit a placed mesh by its bounding sphere against Windows and then draw it whole, as retail's DrawMesh
+		 * does after its view-cone check, instead of clipping its pixels to Windows.
+		 */
+		bool bAdmitWhole = false;
 	};
 
 	struct FOriginalViewPlacedTextures

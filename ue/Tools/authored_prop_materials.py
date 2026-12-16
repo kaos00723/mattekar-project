@@ -62,6 +62,10 @@ TWO_SIDED_BAKED = frozenset({'haystack'})
 # Baked parts with a lower specular than the engine's 0.5: weathered timber caught the sky at grazing angles as a
 # white sheen over its grain, which retail's unlit-specular wood never shows (the batch-18 wreckage).
 SPECULAR_BAKED = {'wreckage': 0.15, 'tumerok_torch': 0.15, 'tiki_torch': 0.15, 'orb_staff': 0.15}
+# Baked parts tinted at run time from the object's live AC palette shift (CustomPrimitiveData 19 = cos*sat - 1,
+# 20 = sin*sat): Rodrigues RGB rotation about (1,1,1)/sqrt(3) leaves neutral metal dark while recolouring the
+# chromatic arcane energy to match each retail palette tier (Virindi caches).
+HUE_SHIFT_BAKED = frozenset({'directives_cache'})
 # Baked parts that glow by their own paint (the batch-17 hanging braziers' coals, split off as '<part>_embers'): the base
 # colour squared and scaled drives emission, so the orange heat between the lumps glows and the black charcoal does not.
 GLOW_SUFFIX = '_embers'
@@ -153,7 +157,8 @@ def material(family, part, directory, textures):
                     textures[key].set_editor_property('flip_green_channel', True)
                     unreal.EditorAssetLibrary.save_loaded_asset(textures[key])
         candidate = baked_material({c: textures[part + '-' + c] for c in BAKED_MAPS}, part in TWO_SIDED_BAKED,
-                                   part.endswith(GLOW_SUFFIX), SPECULAR_BAKED.get(part), BREATHING_BAKED.get(part))
+                                   part.endswith(GLOW_SUFFIX), SPECULAR_BAKED.get(part), BREATHING_BAKED.get(part),
+                                   part in HUE_SHIFT_BAKED)
     elif family == 'cooperage' and part == 'oak':
         candidate = cooperage_finish.dark_oak()
     elif family == 'store' and part in store.SAVED:
@@ -208,7 +213,58 @@ def breathing(mat, period, depth):
     return factor
 
 
-def baked_material(textures, two_sided=False, glow=False, specular=None, breathe=None):
+def palette_hue_shift(mat, base_node):
+    """Rodrigues RGB rotation about k=(1,1,1)/sqrt(3) driven by CustomPrimitiveData 19 (cos*sat - 1) and 20 (sin*sat).
+    Defaults (0, 0) leave the authored base colour bit-for-bit untouched."""
+    mel = unreal.MaterialEditingLibrary
+    axis = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector)
+    axis.set_editor_property('constant', unreal.LinearColor(0.57735027, 0.57735027, 0.57735027, 0.0))
+    dot = mel.create_material_expression(mat, unreal.MaterialExpressionDotProduct)
+    mel.connect_material_expressions(base_node, 'RGB', dot, 'A')
+    mel.connect_material_expressions(axis, '', dot, 'B')
+    lum = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply)
+    mel.connect_material_expressions(axis, '', lum, 'A')
+    mel.connect_material_expressions(dot, '', lum, 'B')
+    chroma = mel.create_material_expression(mat, unreal.MaterialExpressionSubtract)
+    mel.connect_material_expressions(base_node, 'RGB', chroma, 'A')
+    mel.connect_material_expressions(lum, '', chroma, 'B')
+    cross = mel.create_material_expression(mat, unreal.MaterialExpressionCrossProduct)
+    mel.connect_material_expressions(axis, '', cross, 'A')
+    mel.connect_material_expressions(base_node, 'RGB', cross, 'B')
+    cos_delta = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter)
+    cos_delta.set_editor_property('parameter_name', 'PaletteCosDelta')
+    cos_delta.set_editor_property('use_custom_primitive_data', True)
+    cos_delta.set_editor_property('primitive_data_index', 19)
+    cos_delta.set_editor_property('default_value', 0.0)
+    cos_factor = mel.create_material_expression(mat, unreal.MaterialExpressionAdd)
+    cos_factor.set_editor_property('const_b', 1.0)
+    mel.connect_material_expressions(cos_delta, '', cos_factor, 'A')
+    sin_factor = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter)
+    sin_factor.set_editor_property('parameter_name', 'PaletteSinFactor')
+    sin_factor.set_editor_property('use_custom_primitive_data', True)
+    sin_factor.set_editor_property('primitive_data_index', 20)
+    sin_factor.set_editor_property('default_value', 0.0)
+    term_a = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply)
+    mel.connect_material_expressions(chroma, '', term_a, 'A')
+    mel.connect_material_expressions(cos_factor, '', term_a, 'B')
+    term_b = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply)
+    mel.connect_material_expressions(cross, '', term_b, 'A')
+    mel.connect_material_expressions(sin_factor, '', term_b, 'B')
+    sum_a = mel.create_material_expression(mat, unreal.MaterialExpressionAdd)
+    mel.connect_material_expressions(lum, '', sum_a, 'A')
+    mel.connect_material_expressions(term_a, '', sum_a, 'B')
+    sum_b = mel.create_material_expression(mat, unreal.MaterialExpressionAdd)
+    mel.connect_material_expressions(sum_a, '', sum_b, 'A')
+    mel.connect_material_expressions(term_b, '', sum_b, 'B')
+    zero = mel.create_material_expression(mat, unreal.MaterialExpressionConstant)
+    zero.set_editor_property('r', 0.0)
+    clamped = mel.create_material_expression(mat, unreal.MaterialExpressionMax)
+    mel.connect_material_expressions(sum_b, '', clamped, 'A')
+    mel.connect_material_expressions(zero, '', clamped, 'B')
+    return clamped
+
+
+def baked_material(textures, two_sided=False, glow=False, specular=None, breathe=None, hue_shift=False):
     """A generated model's own maps, drawn as they are: base colour, normal, metallic-roughness; a glowing part's
     base colour also drives its emission (GLOW_SUFFIX), breathing when breathe (period, depth) is given
     (BREATHING_BAKED); specular, when given, replaces the engine's 0.5 (SPECULAR_BAKED)."""
@@ -225,7 +281,8 @@ def baked_material(textures, two_sided=False, glow=False, specular=None, breathe
         node.set_editor_property('texture', textures[channel])
         node.set_editor_property('sampler_type', sampler)
         nodes[channel] = node
-    for node, pin, prop in ((nodes['base'], 'RGB', unreal.MaterialProperty.MP_BASE_COLOR),
+    base_out, base_pin = (palette_hue_shift(mat, nodes['base']), '') if hue_shift else (nodes['base'], 'RGB')
+    for node, pin, prop in ((base_out, base_pin, unreal.MaterialProperty.MP_BASE_COLOR),
                             (nodes['normal'], 'RGB', unreal.MaterialProperty.MP_NORMAL),
                             (nodes['mr'], 'G', unreal.MaterialProperty.MP_ROUGHNESS),
                             (nodes['mr'], 'B', unreal.MaterialProperty.MP_METALLIC)):

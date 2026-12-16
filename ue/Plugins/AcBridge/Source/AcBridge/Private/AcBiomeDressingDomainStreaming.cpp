@@ -434,15 +434,23 @@ void UAcBiomeDressingDomain::AdvancePendingBlock()
 					// WinterCoverCustomData: keep the load above one for grass burial (ADR 0062).
 					const FVector RootMeters(Placement.LocalXcm * 0.01, Placement.LocalYcm * 0.01, Placement.LocalZcm * 0.01);
 					const float Load = Streamer ? Streamer->SampleWinterLoad(PendingBlock->Landblock, RootMeters) : 0.0f;
-					CustomData.Add(BiomePathWinterLoad(WinterRole, Load, Placement.FieldWear));
-					// SpringAridityCustomData (#8111).
-					CustomData.Add(Streamer ? Streamer->SampleSpringAridity(
+					const float Arid = Streamer ? Streamer->SampleSpringAridity(
 						(PendingBlock->Landblock >> 8) * AcSpringAridity::BlockMeters + Placement.LocalXcm * 0.01,
 						(PendingBlock->Landblock & 0xff) * AcSpringAridity::BlockMeters + Placement.LocalYcm * 0.01)
-						: 0.0f);
+						: 0.0f;
+					// Tufts can survive on the edge of packed town paths. Fade the
+					// oasis response with the same wear curve as the terrain splat.
+					const float Unworn = 1.0f - AcSeasonSmoothStep(0.025f, 0.55f, Placement.FieldWear);
+					const float Oasis = bMeadow && Streamer && Unworn > 0.0f ?
+						Streamer->SampleOasisGrass(PendingBlock->Landblock, RootMeters, Arid) * Unworn : 0.0f;
+					const float North = (PendingBlock->Landblock & 255) * 192.0f + static_cast<float>(RootMeters.Y);
+					const float MeadowLoad = FMath::Max(Load, AcSeasonSiteCover(AcOasisWinter(0.0f, Oasis),
+						North, static_cast<float>(RootMeters.Z)));
+					CustomData.Add(BiomePathWinterLoad(WinterRole, MeadowLoad, Placement.FieldWear));
+					CustomData.Add(Arid * (1.0f - Oasis));
 					if (bMeadow)
 					{
-						const float Exposure = Autumn.Exposure(RootMeters.X, RootMeters.Y);
+						const float Exposure = AcOasisAutumn(Autumn.Exposure(RootMeters.X, RootMeters.Y), Oasis);
 						const float Woodland = Streamer ? Streamer->SampleAutumnWoodland(PendingBlock->Landblock, RootMeters) : 0.0f;
 						CustomData.Add(Exposure);
 						CustomData.Add(Woodland);

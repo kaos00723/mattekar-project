@@ -24,7 +24,10 @@ struct FAcVolcanicGroundEnvelope;
  * into crystals, which a light inside blows out, and a card's faint light adds nothing out there), drawn
  * as far as retail drew the card (#3724); a volcano's cards (the world streamer's volcanic ground
  * envelopes, outside the Aerlinthe island study) keep a light over
- * the crater and are scaled up into a broad haze round its rim. An outdoor fixture's halo gets none.
+ * the crater and are scaled up into a broad haze round its rim. An outdoor scenery fixture's halo gets
+ * none: its own remaster carries the glow. A server-spawned object's lightless halo (a Virindi cache,
+ * #8555) has no remaster, so it gets one indoors and out (outdoors its air alone, as a card's), shown
+ * only while the server draws the object; it goes with the program when the object is removed.
  * While ac.GlowCards shows the retail cards (F6), this gives way.
  */
 UCLASS()
@@ -33,12 +36,19 @@ class UAcGlowCardLightComponent final : public UActorComponent
 	GENERATED_BODY()
 public:
 	UAcGlowCardLightComponent();
-	/** Stands in for Program's card, indoors or out, or for its lightless fixture's halo in an interior cell. */
+	/** Stands in for Program's card, indoors or out, or for its lightless fixture's halo (in an interior cell,
+	 *  or anywhere for a server object's). */
 	static void Attach(class UAcStaticParticleComponent& Program);
+	/** A server object's program moved from PreviousCellId: stands in afresh when its new cell stands in
+	 *  differently (indoors or out, or another outdoor landblock and so another volcanic site). */
+	static void ReattachForMove(class UAcStaticParticleComponent& Program, uint32 PreviousCellId);
 	void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 private:
 	friend class FAcGlowCardLightTest;
+	/** Whether Source draws in the scene: a server object's program only while the server draws the
+	 *  object (not NODRAW) and the Remastered scene presents its effects (Original View draws its own). */
+	static bool IsSourcePresented(const class UAcStaticParticleComponent& Source);
 	/** Attach, with each outdoor landblock's volcanic site (or null) from FindSite. */
 	static void AttachWithSites(class UAcStaticParticleComponent& Program,
 		TFunctionRef<const FAcVolcanicGroundEnvelope*(uint32 LandblockWord)> FindSite);

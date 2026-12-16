@@ -81,10 +81,13 @@ public:
 	/**
 	 * "/" or "@" was pressed over the world (review C9-3; the chat domain's start-key watcher): the Chat
 	 * window's entry takes the keyboard, its draft kept and the caret at its end, so the character the
-	 * key types lands there. False (nothing changes) when the entry is hidden or another text field has
-	 * the keyboard.
+	 * key types lands there. #8569: a key the player bound to a start action types no character of its own
+	 * there, so Character (when not 0) is added after the draft instead. False (nothing changes) when the
+	 * entry is hidden or another text field has the keyboard.
 	 */
-	bool OpenEntryForStartKey();
+	bool OpenEntryForStartKey(TCHAR Character = 0);
+	/** Whether OpenEntryForStartKey would open the entry now. */
+	bool CanOpenEntryForStartKey() const;
 	/** Read-only ADR 0024 fixture: visible chat-entry center in desktop coordinates. */
 	bool GetCursorCertTextFixture(FVector2D& OutScreenPosition,
 		bool& bOutHovered, bool& bOutLeaseActive) const;
@@ -221,6 +224,8 @@ private:
 	friend class FAcRetailUiCrawl;
 	friend class FAcRetailUiCrawlCustomSurfacesTest;
 	friend class FAcChatEntryToggleTest;
+	friend class FAcChatStartKeyActionsTest;
+	friend class FAcChatHiddenComposeTest;
 	/** Build the window's tree (AcChatLayout.cpp). */
 	void BuildChatTree();
 	/** The return control's drawn glyph: a tray with an arrow down into it (AcChatLayout.cpp). */
@@ -308,6 +313,15 @@ private:
 	void FocusEntryUnchecked();
 	bool ToggleEntryForKey();
 	void TickChatKeyActions();
+	/**
+	 * #8565: Chat hidden in Edit HUD still takes a line: the entry taking the keyboard shows the window for now
+	 * (UAcHudPanel::SetElementRevealed), and once the entry has let the keyboard go it hides again
+	 * (TickComposeReveal). The saved entry stays hidden throughout.
+	 */
+	void RevealForCompose();
+	/** After the entry was handed the keyboard: a reveal ends as soon as the entry lets it go. */
+	void NoteComposeFocus();
+	void TickComposeReveal();
 	void UpdateCursorVisibilityLease(bool bVisible);
 	/** The shown tab's filters (empty without an owner or a tab). */
 	TArray<FString> GetShownFilters() const;
@@ -387,8 +401,6 @@ private:
 	uint64 LinkPressedSerial = 0;
 	int32 LinkPressedIndex = INDEX_NONE;
 	/** The speaker the name menu is open for. */
-	/** The selected object's name the log menu's "Tell <name>" was built for (#8433). */
-	FString MenuSelectionName;
 	FString MenuSpeakerName;
 	uint32 MenuSpeakerIid = 0;
 	/** The line the open log or name menu was opened on, as shown then (empty: none; Copy line copies it). */
@@ -406,6 +418,9 @@ private:
 	/** The drag's pointer, for the scroll past the log's ends. */
 	FVector2D LogSelectPointer = FVector2D::ZeroVector;
 	bool bCursorVisibilityLeaseActive = false;
+	/** #8565: when RevealForCompose showed the hidden window, and whether the entry has held the keyboard since. */
+	double ComposeRevealSeconds = 0.0;
+	bool bComposeRevealHeldKeyboard = false;
 	/** The return control's render opacity now (UpdateReturnFade). */
 	float ReturnOpacity = ReturnFadedOpacity;
 	/** The entry's last draft whose command fit the chat channel (#2096); an over-long edit restores it. */

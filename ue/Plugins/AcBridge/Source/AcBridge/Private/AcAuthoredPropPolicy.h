@@ -109,7 +109,17 @@ enum class ERole
 	StoneBaseLectern, FalatacotTomeRed, FalatacotJournalGreen, WoodenPlankShelf, TreasureHoardWeapons,
 	SacrificialBones, AncientSkull, OlthoiJellyVat, OlthoiIncubator, NestMound, DarkEmpyreanStool,
 	LogChair, WickerBasket, GravestoneCarved, GravestoneArched, GravestoneSquare, TombCairnLarge,
-	TombCairnSmall, RockPileLight, DarkRockPile, CaveInBoulder, StackedCobblePile
+	TombCairnSmall, RockPileLight, DarkRockPile, CaveInBoulder, StackedCobblePile,
+	// Relics, idols, tavern fixtures, food and seasonal props (batch-28).
+	BurialUrn, ChoriziteOre, LockedTome, ArcanePedestal, Ribcage, AncientBone, ZombieHead, KingVaricci,
+	BurunIdol, TotemTanae, GharuJug, AleKeg, DyePot, Shovel, Chisel, Skewer, Sausage, SideOfBeef,
+	HotPepper, Pumpkin, JackOLantern, Snowman, SandstoneSlab,
+	// Dungeon monuments, statues, lecterns, vaults, logs and stepping stones (batch-29).
+	WailingStatue, GuardianSacrificialUrns, JudgmentStatue, StatueOfAurlanna, LairOfHolcha,
+	ChorizitePillar, PillarOfTheHeart, DirectivesCache, ColosseumVault, TimberRoofedCrypt,
+	CollegiumConveyance, DocumentsDesk, IndecipherableLectern, LivingTomeLectern, FletchingTable,
+	StonePedestalBrazier, PlainWoodenKeg, HolidayGiftBox, LargeGoldenCoin, MossyHollowLogs,
+	PileOfSticks, SteppingStoneMed, SteppingStoneSmall, DarkBasaltSlab
 };
 
 inline bool IsFortFixture(ERole Role)
@@ -286,7 +296,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	// twins do (EffectsSetup), so it lights the room the slot table would otherwise light with a wall lantern.
 	{0x0200010C, ERole::WallLantern},
 	{0x020000ED, ERole::Lettuce}, {0x0100066E, ERole::Lettuce},
-	{0x020000F5, ERole::MeatSlab},
+	{0x020000F5, ERole::MeatSlab}, {0x020000F7, ERole::MeatSlab},
 	{0x0200022C, ERole::RailingPost}, {0x010007CE, ERole::RailingPost},
 	// Its twin Setup (0x020003B3: 436 copies, the pit in 0x0137) lifts the part 0.5 m in its own frame (#4283).
 	{0x010007C4, ERole::RailingOpen}, {0x020003B3, ERole::RailingOpen},
@@ -359,6 +369,8 @@ inline constexpr FRoleEntry RoleEntries[] =
 	// The same lit lantern in the same frame under three more Setups (#4882): FitShoLantern moves only the curated
 	// lanterns of the remastered buildings, so these stay where retail sets them.
 	{0x02000334, ERole::ShoLanternVariant}, {0x02000336, ERole::ShoLanternVariant}, {0x02000339, ERole::ShoLanternVariant},
+	// Standing Sho Lantern Setup and its bare part: same geometry as 0x0100063F in an upright Resting frame (batch-28).
+	{0x0200018D, ERole::ShoLanternVariant}, {0x01000A20, ERole::ShoLanternVariant},
 	{0x02000227, ERole::Bonsai}, {0x01000A22, ERole::Bonsai},
 	{0x02000275, ERole::StoneDais}, {0x01000C19, ERole::StoneDais},
 	{0x020001F0, ERole::PewterPlate}, {0x01000618, ERole::PewterPlate},
@@ -389,7 +401,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x020010C9, ERole::ParasolMushroom},
 	{0x02001135, ERole::GiantParasolMushroom},
 	{0x020010CF, ERole::ShortParasolMushroom},
-	{0x0200018A, ERole::Scroll},
+	{0x0200018A, ERole::Scroll}, {0x02000B55, ERole::Scroll},
 	{0x02000158, ERole::RolledScroll}, {0x010006D1, ERole::RolledScroll},
 	{0x02000181, ERole::Sack}, {0x0100029A, ERole::Sack},
 	// Colour-variant static sacks sharing 0x02000181's exact geometry and placement frames (#8402).
@@ -617,7 +629,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02000EEB, ERole::WoodenPlankShelf}, {0x01002D8D, ERole::WoodenPlankShelf},
 	{0x02000F79, ERole::TreasureHoardWeapons},
 	{0x0200105B, ERole::SacrificialBones},
-	{0x02000959, ERole::AncientSkull}, {0x01001E5F, ERole::AncientSkull},
+	{0x02000959, ERole::AncientSkull}, {0x020009BC, ERole::AncientSkull}, {0x01001E5F, ERole::AncientSkull},
 	{0x02000452, ERole::OlthoiJellyVat},
 	{0x02000F42, ERole::OlthoiIncubator},
 	{0x02000E5D, ERole::NestMound}, {0x02000E5C, ERole::NestMound},
@@ -633,6 +645,54 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02001024, ERole::DarkRockPile},
 	{0x02000597, ERole::CaveInBoulder},
 	{0x02000916, ERole::StackedCobblePile},
+	{0x020011C0, ERole::BurialUrn},
+	{0x020006CC, ERole::ChoriziteOre},
+	{0x02001517, ERole::LockedTome},
+	{0x02000AAE, ERole::ArcanePedestal},
+	{0x02000CD6, ERole::Ribcage}, {0x01000AA2, ERole::Ribcage},
+	{0x02001621, ERole::AncientBone}, {0x01002F10, ERole::AncientBone},
+	{0x02000B73, ERole::ZombieHead}, {0x010027B9, ERole::ZombieHead},
+	{0x02001236, ERole::KingVaricci},
+	{0x020010AB, ERole::BurunIdol},
+	{0x02000B16, ERole::TotemTanae},
+	{0x0200100B, ERole::GharuJug}, {0x01000EBD, ERole::GharuJug},
+	{0x02001270, ERole::AleKeg}, {0x010036C2, ERole::AleKeg},
+	{0x02000911, ERole::DyePot},
+	{0x0200142F, ERole::Shovel}, {0x010007AA, ERole::Shovel},
+	{0x02000B86, ERole::Chisel},
+	{0x0200060C, ERole::Skewer},
+	{0x020008CA, ERole::Sausage},
+	{0x02000709, ERole::SideOfBeef},
+	{0x0200070A, ERole::HotPepper},
+	{0x020014E0, ERole::Pumpkin},
+	{0x0200094C, ERole::JackOLantern}, {0x02000949, ERole::JackOLantern},
+	{0x020006FD, ERole::Snowman}, {0x020006FE, ERole::Snowman},
+	{0x02001A45, ERole::SandstoneSlab},
+	// Dungeon monuments, statues, lecterns, vaults, logs and stepping stones (batch-29), with bare parts and twins.
+	{0x0200104E, ERole::WailingStatue},
+	{0x02001054, ERole::GuardianSacrificialUrns}, {0x02001177, ERole::GuardianSacrificialUrns}, {0x0200117B, ERole::GuardianSacrificialUrns},
+	{0x02000E6C, ERole::JudgmentStatue}, {0x01002CC1, ERole::JudgmentStatue}, {0x02001718, ERole::JudgmentStatue},
+	{0x020011CD, ERole::StatueOfAurlanna},
+	{0x0200099B, ERole::LairOfHolcha},
+	{0x02000B83, ERole::ChorizitePillar},
+	{0x0200175B, ERole::PillarOfTheHeart},
+	{0x02000A09, ERole::DirectivesCache},
+	{0x020016A2, ERole::ColosseumVault},
+	{0x02000C58, ERole::TimberRoofedCrypt},
+	{0x02000EFC, ERole::CollegiumConveyance}, {0x01002DCA, ERole::CollegiumConveyance},
+	{0x0200126A, ERole::DocumentsDesk}, {0x010036E5, ERole::DocumentsDesk},
+	{0x020011C2, ERole::IndecipherableLectern},
+	{0x02000FAB, ERole::LivingTomeLectern},
+	{0x02001000, ERole::FletchingTable},
+	{0x020017D0, ERole::StonePedestalBrazier}, {0x02001025, ERole::StonePedestalBrazier},
+	{0x0200188D, ERole::PlainWoodenKeg}, {0x010036C1, ERole::PlainWoodenKeg},
+	{0x02000E74, ERole::HolidayGiftBox},
+	{0x02000172, ERole::LargeGoldenCoin},
+	{0x02000BBD, ERole::MossyHollowLogs},
+	{0x020007B9, ERole::PileOfSticks},
+	{0x02001A44, ERole::SteppingStoneMed}, {0x01004628, ERole::SteppingStoneMed},
+	{0x02001A43, ERole::SteppingStoneSmall},
+	{0x02001AC8, ERole::DarkBasaltSlab},
 	{0x02000396, ERole::LargeStair},
 	{0x02000A4A, ERole::SmallStair},
 	{0x01002DE6, ERole::FishingRod},
@@ -734,6 +794,8 @@ inline uint32_t OriginalPart(uint32_t GfxId)
 	case 0x01002ED8: return 0x0100058F; // Filigree chest body
 	case 0x01002ED9:
 	case 0x01003F7C: return 0x01000592; // Filigree and reliquary lids
+	case 0x0100275F: return 0x010007B5; // Scroll (Magic Scroll, 0x02000B55)
+	case 0x01000A20: return 0x0100063F; // ShoLanternVariant (standing Sho Lantern, 0x0200018D)
 	default: return GfxId;
 	}
 }
@@ -882,7 +944,36 @@ inline bool HasSkeletalSource(uint32_t Id)
 		Value == ERole::FalatacotSarcophagus || Value == ERole::RecluseSarcophagus || Value == ERole::OfferingTable ||
 		Value == ERole::FontGuardian || Value == ERole::CreepyStatue || Value == ERole::ArcheryTarget ||
 		Value == ERole::TreasureHoard || Value == ERole::StoneBaseLectern || Value == ERole::OlthoiJellyVat ||
-		Value == ERole::RockPileLight || Value == ERole::DarkRockPile || Value == ERole::CaveInBoulder;
+		Value == ERole::RockPileLight || Value == ERole::DarkRockPile || Value == ERole::CaveInBoulder ||
+		Value == ERole::BurialUrn || Value == ERole::Pumpkin || Value == ERole::Snowman ||
+		Value == ERole::WailingStatue || Value == ERole::GuardianSacrificialUrns ||
+		Value == ERole::JudgmentStatue || Value == ERole::StatueOfAurlanna ||
+		Value == ERole::LairOfHolcha || Value == ERole::PillarOfTheHeart ||
+		Value == ERole::DirectivesCache || Value == ERole::DocumentsDesk ||
+		Value == ERole::IndecipherableLectern || Value == ERole::LivingTomeLectern ||
+		Value == ERole::StonePedestalBrazier || Value == ERole::PlainWoodenKeg ||
+		Value == ERole::HolidayGiftBox || Value == ERole::DarkBasaltSlab;
+}
+
+/** Roles whose authored mesh already carries their server texture or palette remap (no recolored item fallback). */
+inline bool AdmitsRecolored(uint32_t Id)
+{
+	const auto Value = Role(Id);
+	return Value == ERole::ChorizitePillar || Value == ERole::DirectivesCache || Value == ERole::LairOfHolcha;
+}
+
+/** Base chromatic hue (degrees), saturation, and retail palette ramp offset of a baked prop whose material
+ *  rotates hue at run time from live AC palette shifts via CustomPrimitiveData 19 (cos*sat - 1) and 20 (sin*sat). */
+inline bool PaletteTintBase(ERole Value, float& OutBaseHueDeg, float& OutBaseSat, uint32_t& OutRampStart)
+{
+	if (Value == ERole::DirectivesCache)
+	{
+		OutBaseHueDeg = 265.2f;
+		OutBaseSat = 0.41f;
+		OutRampStart = 1792u; // 0x08000DD6 draws from chunk 7 [1792..2048) of 0x040009B2
+		return true;
+	}
+	return false;
 }
 
 inline bool IsTable(ERole Value)
@@ -895,6 +986,7 @@ inline bool IsTable(ERole Value)
 		Value == ERole::DarkEmpyreanLowTable || Value == ERole::EmpyreanOrnateAltar ||
 		Value == ERole::TumerokHideRackDark || Value == ERole::TumerokHideRackTan ||
 		Value == ERole::DarkEmpyreanStool || Value == ERole::WoodenPlankShelf ||
+		Value == ERole::FletchingTable ||
 		Value == ERole::DockLanding || Value == ERole::DockSection || Value == ERole::DockEnd;
 }
 
@@ -943,7 +1035,13 @@ inline bool IsSupportSurface(ERole Value)
 	case ERole::RecluseSarcophagus:
 	case ERole::CoffinLid:
 	case ERole::MemorialTomb:
+	case ERole::TimberRoofedCrypt:
+	case ERole::DocumentsDesk:
 	case ERole::FlatRock:
+	case ERole::SandstoneSlab:
+	case ERole::SteppingStoneMed:
+	case ERole::SteppingStoneSmall:
+	case ERole::DarkBasaltSlab:
 	case ERole::TreeStump:
 	case ERole::SmallTreeStump:
 	case ERole::FloorGrating:
@@ -998,7 +1096,14 @@ inline bool IsTableware(ERole Value)
 		Value == ERole::HeavyGrinder || Value == ERole::MetalPress || Value == ERole::TallCoinStack ||
 		Value == ERole::NannersBunch || Value == ERole::RabbitCarcass ||
 		Value == ERole::FalatacotTomeRed || Value == ERole::FalatacotJournalGreen ||
-		Value == ERole::AncientSkull || Value == ERole::WickerBasket;
+		Value == ERole::AncientSkull || Value == ERole::WickerBasket ||
+		Value == ERole::LockedTome || Value == ERole::Ribcage || Value == ERole::AncientBone ||
+		Value == ERole::ZombieHead || Value == ERole::BurunIdol || Value == ERole::TotemTanae ||
+		Value == ERole::GharuJug || Value == ERole::AleKeg || Value == ERole::DyePot ||
+		Value == ERole::Shovel || Value == ERole::Chisel || Value == ERole::Skewer ||
+		Value == ERole::Sausage || Value == ERole::SideOfBeef || Value == ERole::HotPepper ||
+		Value == ERole::Pumpkin || Value == ERole::JackOLantern ||
+		Value == ERole::PlainWoodenKeg || Value == ERole::LargeGoldenCoin;
 }
 
 inline double Noise(double Time, double Seed)

@@ -18,6 +18,7 @@ namespace AcSurfaceResponsePrivate
 		bool bRainImpacts = false;
 		bool bGroundBuffer = false;
 		bool bTracksAndDisplacement = false;
+		bool bWinterFootprints = false;
 
 		static FQualityPolicy Resolve(bool bPlayerEnabled, bool bDiagnosticEnabled,
 			int32 WeatherQuality)
@@ -29,12 +30,13 @@ namespace AcSurfaceResponsePrivate
 			Result.bRainImpacts = Result.Tier >= 2;
 			Result.bGroundBuffer = Result.Tier >= 2;
 			Result.bTracksAndDisplacement = Result.Tier >= 3;
+			Result.bWinterFootprints = Result.Tier >= 1;
 			return Result;
 		}
 
-		bool ShouldHoldContactDemand(bool bFrameContextValid) const
+		bool ShouldHoldContactDemand(bool bFrameContextValid, bool bWinterFootprintsActive = false) const
 		{
-			return bFrameContextValid && bTracksAndDisplacement;
+			return bFrameContextValid && (bTracksAndDisplacement || (bWinterFootprints && bWinterFootprintsActive));
 		}
 	};
 

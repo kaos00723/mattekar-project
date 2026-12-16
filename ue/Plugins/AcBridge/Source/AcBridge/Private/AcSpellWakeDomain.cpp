@@ -2,6 +2,7 @@
 
 #include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
+#include "AcBridgeReader.h"
 #include "AcBridgeSubsystem.h"
 #include "AcEffectsDomain.h"
 #include "AcFrameContext.h"
@@ -9,6 +10,7 @@
 #include "AcObjectMirror.h"
 #include "AcPresentationFrame.h"
 #include "AcSpellCastingTable.h"
+#include "AcSpellEffectDomain.h"
 #include "AcSpellWakeFlights.h"
 #include "AcSpellWakeTable.h"
 #include "Engine/World.h"
@@ -51,14 +53,89 @@ static constexpr float AcWindupBurstFirstStrength = 0.5f;
 static constexpr float AcWindupBurstLastStrength = 1.5f;
 static constexpr float AcWindupBurstFirstReachCm = 300.0f;
 static constexpr float AcWindupBurstLastReachCm = 600.0f;
+// Retail PScriptType::Launch / Explode / ProjectileCollision: played on spell projectile launch and hit.
+static constexpr uint32 AcSpellWakeLaunchScriptType = 4u;
+static constexpr uint32 AcSpellWakeExplodeScriptType = 5u;
+static constexpr uint32 AcSpellWakeCollisionScriptType = 90u;
+
+bool UAcSpellWakeDomain::IsSpellAuraScriptType(uint32 ScriptType, bool& bOutHarmful)
+{
+	bOutHarmful = false;
+	if (ScriptType >= 6u && ScriptType <= 29u)
+	{
+		// AttribUp/Down (6..17), SkillUp/Down (18..29): even is Up, odd is Down.
+		bOutHarmful = (ScriptType & 1u) != 0u;
+		return true;
+	}
+	if (ScriptType == 30u)
+	{
+		// SkillDownBlack.
+		bOutHarmful = true;
+		return true;
+	}
+	if (ScriptType >= 31u && ScriptType <= 72u)
+	{
+		// Health/Regen (31..42), Shield (43..56), Enchant (57..68), Vitae/Vision (69..72): odd is Up, even is Down.
+		bOutHarmful = (ScriptType & 1u) == 0u;
+		return true;
+	}
+	if (ScriptType >= 73u && ScriptType <= 78u)
+	{
+		// SwapHealth_*.
+		return true;
+	}
+	if (ScriptType == 79u || ScriptType == 80u)
+	{
+		// TransUpWhite (79), TransDownBlack (80).
+		bOutHarmful = ScriptType == 80u;
+		return true;
+	}
+	if (ScriptType == 82u || ScriptType == 83u)
+	{
+		// PortalEntry / PortalExit.
+		return true;
+	}
+	if (ScriptType >= 84u && ScriptType <= 87u)
+	{
+		// BreatheFlame / BreatheFrost / BreatheAcid / BreatheLightning.
+		bOutHarmful = true;
+		return true;
+	}
+	if (ScriptType == 139u || ScriptType == 140u || ScriptType == 142u || ScriptType == 143u)
+	{
+		// EnchantUpGrey/DownGrey, EnchantUpWhite/DownWhite.
+		bOutHarmful = (ScriptType == 140u || ScriptType == 143u);
+		return true;
+	}
+	if (ScriptType >= 146u && ScriptType <= 150u)
+	{
+		// DispelLife / DispelCreature / DispelAll / BunnySmite / BaelZharonSmite.
+		bOutHarmful = true;
+		return true;
+	}
+	if (ScriptType == 155u)
+	{
+		// LayingofHands.
+		return true;
+	}
+	if (ScriptType >= 162u && ScriptType <= 169u)
+	{
+		// AetheriaSurge* (162..166), HealthDownVoid / RegenDownVoid / SkillDownVoid (167..169).
+		bOutHarmful = ScriptType == 162u || ScriptType >= 165u;
+		return true;
+	}
+	return false;
+}
 
 void UAcSpellWakeDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Assets = Owner.GetDomain<UAcAssetLibrary>();
 	Mirror = Owner.GetDomain<UAcObjectMirror>();
 	Effects = Owner.GetDomain<UAcEffectsDomain>();
+	SpellEffects = Owner.GetDomain<UAcSpellEffectDomain>();
 	Flights = MakeShared<FAcSpellWakeFlights>();
 	WindupBursts = MakeShared<FAcSpellWindupBursts>();
+	ProjectileTracker = MakeShared<FAcSpellWakeProjectileTracker>();
 }
 
 void UAcSpellWakeDomain::ObserveWindups(const FAcFrameContextV2& Ctx, double Now)
@@ -117,7 +194,8 @@ void UAcSpellWakeDomain::ObserveWindups(const FAcFrameContextV2& Ctx, double Now
 		const bool bWindupAnimation = !Animated || !(Animated->Object.playback_flags & AC_PLAYBACK_VALID) ||
 			Table.GetWindupFrames(Animated->Object.playback_anim_id) > 0.0f;
 		float Stage = 0.0f;
-		if (!WindupBursts->Observe(FAcSpellWindupBursts::CasterKey(Owner.Key, Owner.Value.Serial), Stages, bWindupAnimation,
+		const uint64 Caster = FAcSpellWindupBursts::CasterKey(Owner.Key, Owner.Value.Serial);
+		if (!WindupBursts->Observe(Caster, Stages, bWindupAnimation,
 			Now, Stage))
 		{
 			continue;
@@ -128,14 +206,69 @@ void UAcSpellWakeDomain::ObserveWindups(const FAcFrameContextV2& Ctx, double Now
 		Burst.Strength = FMath::Lerp(AcWindupBurstFirstStrength, AcWindupBurstLastStrength, Stage);
 		Burst.ReachCm = FMath::Lerp(AcWindupBurstFirstReachCm, AcWindupBurstLastReachCm, Stage);
 		Burst.Spread = 1.0f;
-		Flights->Burst(Drawn + Origin, Now, Burst);
+		const FVector AbsoluteOrb = Drawn + Origin;
+		Flights->Burst(AbsoluteOrb, Now, Burst);
+		CastBursts.Add({Caster, AbsoluteOrb, Stage, Burst.Strength, Burst.ReachCm});
 	}
 	WindupBursts->Forget(Now);
+}
+
+void UAcSpellWakeDomain::ReadScriptEvents(const FAcFrameContextV2& Ctx, double Now, const FVector& Origin,
+	TArray<uint32, TInlineAllocator<8>>& OutFallbackExplodes)
+{
+	if (!Ctx.Reader)
+	{
+		return;
+	}
+	const FAcNativeParticleState* Census = Effects ? &Effects->GetNativeParticles() : nullptr;
+	TArray<AcScriptTypeEvent> Events;
+	uint32 Dropped = 0;
+	Ctx.Reader->ReadScriptTypeEvents(ScriptTypeLastSeq, Events, Dropped);
+	for (const AcScriptTypeEvent& Event : Events)
+	{
+		if (Event.object_id == 0u)
+		{
+			continue;
+		}
+		if (Event.script_type == AcSpellWakeLaunchScriptType)
+		{
+			if (ProjectileTracker)
+			{
+				const FAcNativeParticleOwner* Owner = Census ? Census->GetOwners().Find(Event.object_id) : nullptr;
+				ProjectileTracker->MarkLaunched(Event.object_id, (Owner && Owner->bPresent) ? Owner->Serial : 0u, Now);
+			}
+			continue;
+		}
+		if (Event.script_type == AcSpellWakeExplodeScriptType || Event.script_type == AcSpellWakeCollisionScriptType)
+		{
+			// Deferred until after UAcSpellEffectDomain::GetProjectileStrikes() so authoritative emitter-root strikes
+			// always win when both signals arrive on the same tick.
+			OutFallbackExplodes.AddUnique(Event.object_id);
+			continue;
+		}
+		bool bHarmful = false;
+		if (Mirror && IsSpellAuraScriptType(Event.script_type, bHarmful))
+		{
+			if (const AActor* Actor = Mirror->FindMirroredActor(Event.object_id))
+			{
+				const float Level = FMath::IsFinite(Event.speed) ? FMath::Clamp(Event.speed, 0.0f, 1.0f) : 0.5f;
+				AuraBursts.Add({Event.object_id, Actor->GetActorLocation() + Origin, Level, bHarmful});
+			}
+		}
+	}
 }
 
 void UAcSpellWakeDomain::Clear(UWorld* World)
 {
 	Impacts.Reset();
+	CastBursts.Reset();
+	FlightSteps.Reset();
+	AuraBursts.Reset();
+	ScriptTypeLastSeq = ~0u;
+	if (ProjectileTracker)
+	{
+		ProjectileTracker->Reset();
+	}
 	if (Flights)
 	{
 		Flights->Reset();
@@ -163,31 +296,159 @@ void UAcSpellWakeDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		return;
 	}
 	Impacts.Reset();
+	CastBursts.Reset();
+	FlightSteps.Reset();
+	AuraBursts.Reset();
 	const double Now = Ctx.World->GetTimeSeconds();
 	const FVector Origin(Ctx.World->OriginLocation);
+	const FAcNativeParticleState* Census = Effects ? &Effects->GetNativeParticles() : nullptr;
+	if (Census)
+	{
+		if (Census->GetBridgeEpoch() != WindupCensusBridgeEpoch || Census->GetParticleEpoch() != WindupCensusParticleEpoch)
+		{
+			if (ProjectileTracker)
+			{
+				ProjectileTracker->Reset();
+			}
+			ScriptTypeLastSeq = ~0u;
+		}
+	}
+	auto OwnerSerialOf = [Census](uint32 ObjectId) -> uint32
+	{
+		const FAcNativeParticleOwner* Owner = Census ? Census->GetOwners().Find(ObjectId) : nullptr;
+		return (Owner && Owner->bPresent) ? Owner->Serial : 0u;
+	};
+	TArray<uint32, TInlineAllocator<8>> FallbackExplodes;
+	ReadScriptEvents(Ctx, Now, Origin, FallbackExplodes);
 	const FAcSpellWakeTable& Table = FAcSpellWakeTable::Shipped();
 	const uint32 Count = FMath::Min<uint32>(Ctx.Frame->header.object_count, AC_BRIDGE_MAX_OBJECTS);
+
+	// 1. Primary strike signal (#8503): share the exact impact frame, incarnation and position UAcSpellEffectDomain
+	// already detected (including tree/obstacle hits), ahead of script/flag/flight-end fallbacks.
+	if (SpellEffects && ProjectileTracker)
+	{
+		for (const FAcSpellEffectStrike& Strike : SpellEffects->GetProjectileStrikes())
+		{
+			if (Strike.ObjectId == 0u || ProjectileTracker->IsImpacted(Strike.ObjectId, Strike.OwnerSerial))
+			{
+				continue;
+			}
+			FAcSpellWakeFlights::FEnded Ended;
+			if (Flights->EndFlight(Strike.ObjectId, &Strike.AbsoluteCm, Ended, /*bRequireFlew=*/false))
+			{
+				Impacts.Add({Ended.AbsoluteCm, Ended.Direction, Ended.Wake.Element,
+					Ended.Wake.Strength, Ended.Wake.ReachCm, Ended.Wake.Spread});
+				ProjectileTracker->MarkImpacted(Strike.ObjectId, Strike.OwnerSerial, Now);
+				continue;
+			}
+			// Point-blank hit before Observe tracked a flight: look up the projectile's element from the frame.
+			const FAcSpellWake* Wake = &Table.GetFallbackWake();
+			for (uint32 Index = 0; Index < Count; ++Index)
+			{
+				const AcObject& Object = Ctx.Frame->objects[Index];
+				if (Object.object_id == Strike.ObjectId)
+				{
+					if (const FAcSpellWake* Mapped = Table.Find(Object.weenie_class_id))
+					{
+						Wake = Mapped;
+					}
+					break;
+				}
+			}
+			Impacts.Add({Strike.AbsoluteCm, FVector::ZeroVector, Wake->Element,
+				Wake->Strength, Wake->ReachCm, Wake->Spread});
+			ProjectileTracker->MarkImpacted(Strike.ObjectId, Strike.OwnerSerial, Now);
+		}
+	}
+	// 2. Fallback script strikes (Explode / ProjectileCollision) for flights UAcSpellEffectDomain did not report.
+	if (ProjectileTracker)
+	{
+		for (const uint32 ExplodedId : FallbackExplodes)
+		{
+			const uint32 Serial = OwnerSerialOf(ExplodedId);
+			if (ProjectileTracker->IsImpacted(ExplodedId, Serial))
+			{
+				continue;
+			}
+			const AActor* Actor = Mirror->FindMirroredActor(ExplodedId);
+			const FVector ActorAbs = Actor ? Actor->GetActorLocation() + Origin : FVector::ZeroVector;
+			FAcSpellWakeFlights::FEnded Ended;
+			if (Flights->EndFlight(ExplodedId, Actor ? &ActorAbs : nullptr, Ended, /*bRequireFlew=*/false))
+			{
+				Impacts.Add({Ended.AbsoluteCm, Ended.Direction, Ended.Wake.Element,
+					Ended.Wake.Strength, Ended.Wake.ReachCm, Ended.Wake.Spread});
+				ProjectileTracker->MarkImpacted(ExplodedId, Serial, Now);
+			}
+		}
+	}
+
+	TSet<uint32> PresentMissiles;
 	for (uint32 Index = 0; Index < Count; ++Index)
 	{
 		const AcObject& Object = Ctx.Frame->objects[Index];
-		// A spent missile the client holds still (static placement: blades and bolts lying where they struck) stirs
-		// nothing; its flight, if any, ends there.
-		if (!(Object.flags & AC_OBJ_IS_MISSILE) || (Object.flags & AC_OBJ_STATIC_PLACEMENT) ||
-			Object.weenie_class_id == 0)
+		if (!(Object.flags & AC_OBJ_IS_MISSILE) || Object.weenie_class_id == 0)
 		{
 			continue;
 		}
+		PresentMissiles.Add(Object.object_id);
+		const uint32 Serial = OwnerSerialOf(Object.object_id);
+		if (ProjectileTracker)
+		{
+			ProjectileTracker->ObserveFrameMissile(Object.object_id, Serial);
+			if (ProjectileTracker->IsImpacted(Object.object_id, Serial))
+			{
+				continue;
+			}
+		}
+		// 3. Fallback collision flags: on collision a projectile gets NODRAW immediately and lingers ~1s before delete.
+		if (Object.flags & (AC_OBJ_STATIC_PLACEMENT | AC_OBJ_NODRAW))
+		{
+			const AActor* Actor = Mirror->FindMirroredActor(Object.object_id);
+			const FVector ActorAbs = Actor ? Actor->GetActorLocation() + Origin : FVector::ZeroVector;
+			FAcSpellWakeFlights::FEnded Ended;
+			if (Flights->EndFlight(Object.object_id, Actor ? &ActorAbs : nullptr, Ended, /*bRequireFlew=*/true))
+			{
+				Impacts.Add({Ended.AbsoluteCm, Ended.Direction, Ended.Wake.Element,
+					Ended.Wake.Strength, Ended.Wake.ReachCm, Ended.Wake.Spread});
+				if (ProjectileTracker)
+				{
+					ProjectileTracker->MarkImpacted(Object.object_id, Serial, Now);
+				}
+			}
+			continue;
+		}
 		const FAcSpellWake* Wake = Table.Find(Object.weenie_class_id);
+		if (!Wake)
+		{
+			// Unknown spell projectile: fall back to a default magic wake when Launch played for this incarnation or
+			// spell emitters ride it, while keeping mundane arrows and thrown weapons silent.
+			const FAcNativeParticleOwner* ParticleOwner = Census ? Census->GetOwners().Find(Object.object_id) : nullptr;
+			const bool bHasSpellEmitters = ParticleOwner && ParticleOwner->bPresent && !ParticleOwner->Emitters.IsEmpty();
+			const bool bSpellLaunched = ProjectileTracker && ProjectileTracker->IsLaunched(Object.object_id, Serial);
+			if (bSpellLaunched || bHasSpellEmitters)
+			{
+				Wake = &Table.GetFallbackWake();
+			}
+		}
 		// The mirrored actor is where the projectile is drawn (hidden or not: a Remastered look draws in its place).
 		const AActor* Actor = Wake ? Mirror->FindMirroredActor(Object.object_id) : nullptr;
 		if (Actor)
 		{
-			Flights->Observe(Object.object_id, Actor->GetActorLocation() + Origin, Now, *Wake);
+			FAcSpellWakeFlights::FStep Step;
+			if (Flights->Observe(Object.object_id, Actor->GetActorLocation() + Origin, Now, *Wake, &Step))
+			{
+				FlightSteps.Add({Object.object_id, Step.StartAbsoluteCm, Step.EndAbsoluteCm, Step.Direction,
+					Step.Wake.Element, Step.Wake.Strength, Step.Wake.ReachCm, Step.Wake.Spread});
+			}
 		}
 	}
 	ObserveWindups(Ctx, Now);
 	if (Flights->IsEmpty() && !bPublished)
 	{
+		if (ProjectileTracker)
+		{
+			ProjectileTracker->Prune(Now, PresentMissiles);
+		}
 		return;
 	}
 	AcWindWake::FState State;
@@ -195,7 +456,20 @@ void UAcSpellWakeDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	Flights->Build(Now, Origin, CVarSpellWakeScale.GetValueOnGameThread(), State, &Ended);
 	for (const FAcSpellWakeFlights::FEnded& Flight : Ended)
 	{
-		Impacts.Add({Flight.AbsoluteCm, Flight.Direction, Flight.Wake.Element});
+		const uint32 Serial = OwnerSerialOf(Flight.ObjectId);
+		if (!ProjectileTracker || !ProjectileTracker->IsImpacted(Flight.ObjectId, Serial))
+		{
+			Impacts.Add({Flight.AbsoluteCm, Flight.Direction, Flight.Wake.Element,
+				Flight.Wake.Strength, Flight.Wake.ReachCm, Flight.Wake.Spread});
+			if (ProjectileTracker)
+			{
+				ProjectileTracker->MarkImpacted(Flight.ObjectId, Serial, Now);
+			}
+		}
+	}
+	if (ProjectileTracker)
+	{
+		ProjectileTracker->Prune(Now, PresentMissiles);
 	}
 	if (!Assets || !Assets->BiomeMotionMPC)
 	{

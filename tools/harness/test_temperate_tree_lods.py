@@ -13,6 +13,7 @@ class ConiferLodTests(unittest.TestCase):
         install = Mock()
         for name in ('temperate-autumn-birch', 'temperate-green-birch', 'temperate-forked-weeping-tree',
                      'temperate-twin-trunk-broadleaf', 'temperate-small-twin-broadleaf',
+                     'temperate-marae-broadleaf',
                      'temperate-wind-broadleaf', 'temperate-shrub-stones'):
             with self.subTest(name=name):
                 mesh = Mock()

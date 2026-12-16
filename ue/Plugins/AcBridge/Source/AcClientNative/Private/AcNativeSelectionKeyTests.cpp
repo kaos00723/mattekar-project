@@ -125,15 +125,17 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSelectionKeyTestAccessTag>
 	}
 
 	static void PlaceCreature(FAcNativeSessionWorker& Worker, uint32 Id, float East, uint32 Flags,
-		uint32 PackedName = 0, uint16 Instance = 0)
+		uint32 PackedName = 0, uint16 Instance = 0, float Height = 0.0f)
 	{
 		uint32 EastWord = 0;
 		FMemory::Memcpy(&EastWord, &East, sizeof(EastWord));
+		uint32 HeightWord = 0;
+		FMemory::Memcpy(&HeightWord, &Height, sizeof(HeightWord));
 		constexpr uint32 HasPosition = 1u << 15;
 		constexpr uint32 HasRadar = 1u << 23;
 		constexpr uint32 Ten = 0x41200000u;
 		constexpr uint32 One = 0x3F800000u;
-		Deliver(Worker, {0xF745, Id, 0x11, HasPosition, 0, 0xDA55001D, EastWord, Ten, 0, One, 0, 0, 0,
+		Deliver(Worker, {0xF745, Id, 0x11, HasPosition, 0, 0xDA55001D, EastWord, Ten, HeightWord, One, 0, 0, 0,
 			0, 0, 0, 0, Instance, HasRadar, PackedName, 0x03450321, 0x10, Flags, 4});
 	}
 
@@ -426,6 +428,66 @@ bool FAcNativeCombatAutoTargetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeStanceAutoTargetTest,
+	"Mattekar.NativeCore.Selection.StanceAutoTarget", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeStanceAutoTargetTest::RunTest(const FString&)
+{
+	using Access = FAcNativeSelectionKeyTestAccess;
+	using AcCore::ECombatMode;
+	constexpr uint32 Attacker = 0x80002001;
+	constexpr uint32 Adjacent = 0x80002002;
+	constexpr uint32 Survivor = 0x80002003;
+	constexpr uint32 Elevated = 0x80002004;
+	constexpr uint32 Attackable = 0x10;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	Access::SetPhase(*Worker, EAcNativeSessionPhase::InWorld);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 1, 0x13, 0, 1, 0, Access::Player, 0, 0, 0, 0, 0});
+	Access::PlaceCreature(*Worker, Access::Player, 10.0f, 0x8);
+	Access::PlaceCreature(*Worker, Attacker, 30.0f, Attackable);
+	Access::PlaceCreature(*Worker, Adjacent, 10.5f, Attackable);
+	Access::PlaceCreature(*Worker, Survivor, 11.0f, Attackable);
+	// Without setup data the fixture has zero-radius bodies. The elevated creature scores 0.96 on radar,
+	// but its vertical gap puts it outside reach. The survivor is just inside at the 1 m boundary.
+	Access::PlaceCreature(*Worker, Elevated, 10.0f, Attackable, 0, 0, 0.8f);
+	Access::SetCurrentAttacker(*Worker, Attacker);
+	Access::SetAutoTarget(*Worker, true);
+	Worker->SetAutoTargetOptions(false, false, true);
+	Access::SetCombatMode(*Worker, ECombatMode::Melee, 1);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 2, 0x01B4, 0}, 1.0);
+	Access::PumpCombatAutoTarget(*Worker, 1.0);
+	TestEqual(TEXT("faithful melee prefers the distant attacker"), Access::Selection(*Worker), Attacker);
+	Worker->SetAutoTargetOptions(false, true, false);
+	Access::PumpCombatAutoTarget(*Worker, 2.0);
+	TestEqual(TEXT("applying a ranking preserves selection"), Access::Selection(*Worker), Attacker);
+	Worker->SetSelection(0);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 3, 0x01B4, 0}, 3.0);
+	Access::PumpCombatAutoTarget(*Worker, 3.0);
+	TestEqual(TEXT("modern melee picks the nearest in reach"), Access::Selection(*Worker), Adjacent);
+	Access::Deliver(*Worker, {0xF747, Adjacent, 0}, 4.0);
+	Access::PumpCombatAutoTarget(*Worker, 4.0);
+	TestEqual(TEXT("removal prefers reach over radar score"), Access::Selection(*Worker), Survivor);
+	Worker->SetAutoTargetOptions(true, true, false);
+	Access::Deliver(*Worker, {0xF74C, Survivor, 0x00010000, 0, 0x003D0000, 2, 0x11});
+	Access::PumpCombatAutoTarget(*Worker, 5.0);
+	TestEqual(TEXT("early death falls back to the nearest living monster"), Access::Selection(*Worker), Elevated);
+	Worker->SetSelection(0);
+	Access::SetCombatMode(*Worker, ECombatMode::Missile, 2);
+	Access::PumpCombatAutoTarget(*Worker, 6.0);
+	TestEqual(TEXT("faithful missile prefers the attacker"), Access::Selection(*Worker), Attacker);
+	Worker->SetAutoTargetOptions(false, true, true);
+	Worker->SetSelection(0);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 4, 0x01B4, 0}, 7.0);
+	Access::PumpCombatAutoTarget(*Worker, 7.0);
+	TestEqual(TEXT("modern missile picks the closest on radar"), Access::Selection(*Worker), Elevated);
+	Worker->SetSelection(0);
+	Access::SetCombatMode(*Worker, ECombatMode::Magic, 3);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 5, 0x01B4, 0}, 8.0);
+	Access::PumpCombatAutoTarget(*Worker, 8.0);
+	TestEqual(TEXT("magic ignores both switches"), Access::Selection(*Worker), 0u);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeEarlyAutoTargetTest,
 	"Mattekar.NativeCore.Selection.EarlyAutoTarget", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -454,7 +516,9 @@ bool FAcNativeEarlyAutoTargetTest::RunTest(const FString& Parameters)
 	Access::PumpCombatAutoTarget(*Worker, 2.0);
 	TestEqual(TEXT("off by default waits for the original loss of selection"), Access::Selection(*Worker), First);
 
-	Worker->SetEarlyAutoTarget(true);
+	// A positive response revives the fixture's target before the next death.
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 2, 0x1C0, First, 0x3F800000});
+	Worker->SetAutoTargetOptions(true, false, false);
 	Access::SetCurrentAttacker(*Worker, First);
 	Access::Deliver(*Worker, {0xF7B0, Access::Player, 3, 0x01B4, 0}, 3.0);
 	Access::Deliver(*Worker, {0xF7B0, Access::Player, 4, 0x1C0, Second, 0});

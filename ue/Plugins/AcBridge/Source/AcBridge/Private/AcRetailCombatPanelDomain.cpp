@@ -4,6 +4,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcCharacterDomain.h"
 #include "AcCharacterModel.h"
+#include "AcCombatBand.h"
 #include "AcCombatPanelRetailLayout.h"
 #include "AcCore/AcClientRuleProfile.h"
 #include "AcCore/AcSpellRules.h"
@@ -599,21 +600,7 @@ void UAcRetailCombatPanelDomain::SyncPowerBar(const FAcUiActionBarState& Bar, bo
 
 bool UAcRetailCombatPanelDomain::ShouldShowCombatBand(uint32 PlayerId) const
 {
-	const UAcLobbyDomain* Lobby = Subsystem->GetDomain<UAcLobbyDomain>();
-	const AcCore::FClientRuleProfile& Rules = Lobby ? Lobby->GetNativeClientRules() : AcCore::RetailClientRules;
-	if (Rules.CombatBand.SkillId != AcCore::RetailClientRules.CombatBand.SkillId ||
-		Rules.CombatBand.MinimumAdvancementClass != AcCore::RetailClientRules.CombatBand.MinimumAdvancementClass)
-	{
-		// The character model normalizes wire advancement classes to the retail range.
-		const UAcMessageShadowDomain* Shadow = Subsystem->GetDomain<UAcMessageShadowDomain>();
-		const AcCore::FPlayerDescriptionQualities* Qualities = Shadow ? Shadow->FindPlayerQualities(PlayerId) : nullptr;
-		return Qualities && Rules.CombatBand.IsVisible(*Qualities);
-	}
-	const UAcCharacterDomain* Character = Subsystem->GetDomain<UAcCharacterDomain>();
-	const UAcCharacterModel* Model = Character ? Character->GetModel() : nullptr;
-	FAcCharacterSkillValue Skill;
-	return Model && Model->FindSkill(Retail::RecklessnessSkill, Skill) &&
-		Skill.AdvancementClass >= EAcCharacterAdvancementClass::Trained;
+	return Subsystem && AcCombatBand::IsSkillShown(*Subsystem, PlayerId);
 }
 
 void UAcRetailCombatPanelDomain::HandleButtonClicked(uint32 ElementId)

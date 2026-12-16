@@ -32,8 +32,6 @@ bool FAcStatusOnlySnapshotFormattingTest::RunTest(const FString&)
 		Empty.FormatLink().ToString(), FString(TEXT("Unavailable")));
 	TestEqual(TEXT("invalid VRAM reads Unavailable"),
 		Empty.FormatVram().ToString(), FString(TEXT("Unavailable")));
-	TestTrue(TEXT("unfocused hint directs player to focus window"),
-		Empty.FormatHint().ToString().Contains(TEXT("Focus this window")));
 
 	FAcStatusOnlyPanelSnapshot Live;
 	Live.CharacterName = TEXT("Asheron");
@@ -55,7 +53,6 @@ bool FAcStatusOnlySnapshotFormattingTest::RunTest(const FString&)
 	Live.VramUsedMb = 640.4f;
 	Live.VramBudgetMb = 15420.0f;
 	Live.bRendererHibernated = true;
-	Live.bManualMode = true;
 
 	TestEqual(TEXT("character name preserved"), Live.FormatCharacterName().ToString(), FString(TEXT("Asheron")));
 	TestTrue(TEXT("vital fraction computes half"),
@@ -70,7 +67,6 @@ bool FAcStatusOnlySnapshotFormattingTest::RunTest(const FString&)
 		Live.FormatVram().ToString().Contains(TEXT("640 MB")) && Live.FormatVram().ToString().Contains(TEXT("MB")));
 	TestEqual(TEXT("hibernated phase label"),
 		Live.FormatRendererPhase().ToString(), FString(TEXT("3D rendering paused")));
-	TestTrue(TEXT("manual mode uses the Restore button without a focus hint"), Live.FormatHint().IsEmpty());
 	TestFalse(TEXT("location never leaks hex prefix"), Live.FormatLocation().ToString().Contains(TEXT("0x")));
 
 	Live.bInPortalSpace = true;
@@ -141,7 +137,6 @@ bool FAcStatusOnlyPanelWidgetTest::RunTest(const FString&)
 	TestEqual(TEXT("panel reflects coordinates"), Panel->GetLocationText().ToString(), FString(TEXT("33.6S, 72.8E")));
 	TestEqual(TEXT("panel reflects link"), Panel->GetLinkText().ToString(), FString(TEXT("Connected (15 ms)")));
 	TestTrue(TEXT("panel reflects VRAM"), Panel->GetVramText().ToString().Contains(TEXT("580 MB")));
-	TestTrue(TEXT("panel reflects focus hint"), Panel->GetHintText().ToString().Contains(TEXT("Focus this window")));
 
 	// Exercise live High Contrast refresh path cleanly and restore prior override.
 	const TOptional<bool> PriorHighContrast = AcUiPresentation::GetHighContrastOverride();
@@ -158,7 +153,7 @@ bool FAcStatusOnlyPanelWidgetTest::RunTest(const FString&)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcStatusOnlyDirectHibernateResumeTest,
-	"Mattekar.UI.StatusOnly.DirectHibernateManualHintAndToggle",
+	"Mattekar.UI.StatusOnly.DirectHibernateManualToggle",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcStatusOnlyDirectHibernateResumeTest::RunTest(const FString&)
@@ -175,18 +170,9 @@ bool FAcStatusOnlyDirectHibernateResumeTest::RunTest(const FString&)
 		}
 	};
 
-	FAcFrameContextV2 Ctx;
-	Ctx.bInWorld = true;
-
-	// Direct ac.StatusOnly.Hibernate 1 bypasses domain ownership; panel must report manual mode
-	// instead of promising focus-to-resume, and ToggleManualHibernate must actually resume it.
+	// The toggle also resumes direct ac.StatusOnly.Hibernate 1, which bypasses domain ownership.
 	Subsystem->SetWorldPresentationHibernated(true);
 	TestTrue(TEXT("direct hibernation activates subsystem state"), Subsystem->IsWorldPresentationHibernated());
-
-	const FAcStatusOnlyPanelSnapshot DirectSnapshot = Domain->BuildPanelSnapshot(Ctx);
-	TestTrue(TEXT("direct hibernation reports manual mode on panel"), DirectSnapshot.bManualMode);
-	TestTrue(TEXT("direct hibernation uses the Restore button without a focus hint"),
-		DirectSnapshot.FormatHint().IsEmpty());
 
 	Domain->ToggleManualHibernate();
 	TestFalse(TEXT("ToggleManualHibernate resumes direct hibernation immediately"),
@@ -194,19 +180,6 @@ bool FAcStatusOnlyDirectHibernateResumeTest::RunTest(const FString&)
 	TestEqual(TEXT("ToggleManualHibernate sets ForceResume override"),
 		static_cast<uint8>(Domain->GetManualOverride()),
 		static_cast<uint8>(EAcStatusOnlyManualOverride::ForceResume));
-
-	// Domain-owned automatic unfocused hibernation promises focus-to-resume; ForceHibernate reports manual mode.
-	Domain->bOwnedHibernation = true;
-	Domain->ManualOverride = EAcStatusOnlyManualOverride::None;
-	const FAcStatusOnlyPanelSnapshot AutoSnapshot = Domain->BuildPanelSnapshot(Ctx);
-	TestFalse(TEXT("domain-owned auto hibernation is not manual mode"), AutoSnapshot.bManualMode);
-	TestTrue(TEXT("domain-owned auto hibernation promises focus-to-resume"),
-		AutoSnapshot.FormatHint().ToString().Contains(TEXT("Focus this window")));
-
-	Domain->ManualOverride = EAcStatusOnlyManualOverride::ForceHibernate;
-	const FAcStatusOnlyPanelSnapshot ForcedSnapshot = Domain->BuildPanelSnapshot(Ctx);
-	TestTrue(TEXT("ForceHibernate reports manual mode"), ForcedSnapshot.bManualMode);
-	TestTrue(TEXT("ForceHibernate uses the Restore button without a focus hint"), ForcedSnapshot.FormatHint().IsEmpty());
 
 	return true;
 }

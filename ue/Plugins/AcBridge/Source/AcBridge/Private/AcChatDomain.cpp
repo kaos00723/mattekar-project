@@ -13,8 +13,8 @@
 #include "AcInputActionCatalog.h"
 #include "AcNotificationsDomain.h"
 #include "AcObjectMirror.h"
-#include "AcSocialModel.h"
 #include "AcFrameContext.h" // FAcFrameContextV2 -- Ctx.bInWorld; own the include (unity-blob independence)
+#include "Algo/Find.h"
 #include "Engine/Console.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
@@ -868,10 +868,44 @@ void UAcChatDomain::DismissRetailTalkFocusOutside(const FVector2D& ScreenPositio
 
 bool UAcChatDomain::HandleStartKeyDown(const FKeyEvent& Event)
 {
-	if (Event.IsRepeat() || MainChatWidget == nullptr || Subsystem == nullptr || !FSlateApplication::IsInitialized() ||
-		AcChatStartKeys::FindTypedCharacter(Event) == 0)
+	if (Event.IsRepeat())
+	{
+		// A held bound start key's repeats stay claimed until its release opens the entry.
+		return PendingStartCharacter != 0 && PendingStartKey == Event.GetKey();
+	}
+	// A new press of the held key ends one whose release never came here (the keyboard went elsewhere). Another key
+	// pressed while it is held leaves it pending: its release still opens the entry, the gates checked again then.
+	if (PendingStartKey == Event.GetKey())
+	{
+		PendingStartCharacter = 0;
+		PendingStartKey = FKey();
+	}
+	const UAcBridgeInput* Input = Subsystem != nullptr ? Subsystem->GetInputSource() : nullptr;
+	if (MainChatWidget == nullptr || Input == nullptr || !FSlateApplication::IsInitialized())
 	{
 		return false;
+	}
+	// #8569: a key the player bound to a start action, else the key that types "/" or "@" on the player's layout
+	// while its action keeps the layout key. Neither: the key is the game's. A binding comes first, so a start action
+	// rebound to the other character's layout key (slash on Shift+2) is not masked by that layout key.
+	TCHAR Character = 0;
+	const TCHAR* Bound = Algo::FindByPredicate(AcChatStartKeys::Characters, [Input, &Event](const TCHAR Candidate)
+	{
+		return Input->MatchesCommittedAction(AcChatStartKeys::ActionOf(Candidate), Event);
+	});
+	const bool bLayoutKey = Bound == nullptr;
+	if (Bound != nullptr)
+	{
+		Character = *Bound;
+	}
+	else
+	{
+		Character = AcChatStartKeys::FindTypedCharacter(Event);
+		if (Character == 0 ||
+			!Input->HasCommittedKey(AcChatStartKeys::ActionOf(Character), AcChatStartKeys::LayoutKeyOf(Character)))
+		{
+			return false;
+		}
 	}
 	// Why a start key stays the game's (Verbose: the key was one, so the line is rare).
 	const auto Decline = [&Event](const TCHAR* Reason)
@@ -879,34 +913,84 @@ bool UAcChatDomain::HandleStartKeyDown(const FKeyEvent& Event)
 		UE_LOG(LogAcUi, Verbose, TEXT("Chat start key %s not taken: %s"), *Event.GetKey().ToString(), Reason);
 		return false;
 	};
-	const UAcBridgeInput* Input = Subsystem->GetInputSource();
+	if (const TCHAR* Reason = FindStartKeyDeclineReason(*Input))
+	{
+		return Decline(Reason);
+	}
+	if (bLayoutKey)
+	{
+		// A key the player bound to an action, modifiers and all, is that action's.
+		FAcInputChord Chord;
+		if (!AcInputActionCatalog::TryBuildCaptureChord(Event, Chord) || Input->HasExactCommittedChord(Chord))
+		{
+			return Decline(TEXT("bound exactly to an action"));
+		}
+		return OpenEntryForStart(0) || Decline(TEXT("the entry is hidden, cannot take the keyboard or no tab shows chat"));
+	}
+	if (!MainChatWidget->CanOpenEntryForStartKey())
+	{
+		return Decline(TEXT("the entry is hidden or cannot take the keyboard"));
+	}
+	// A bound key may type a character of its own: the entry opens at its release, so that one reaches the world.
+	PendingStartKey = Event.GetKey();
+	PendingStartCharacter = Character;
+	return true;
+}
+
+const TCHAR* UAcChatDomain::FindStartKeyDeclineReason(const UAcBridgeInput& Input) const
+{
 	const UWorld* World = GetWidgetWorld();
 	const UGameViewportClient* Viewport = World != nullptr ? World->GetGameViewport() : nullptr;
-	if (Input == nullptr || Viewport == nullptr)
+	if (Viewport == nullptr)
 	{
-		return Decline(TEXT("no input or viewport"));
+		return TEXT("no viewport");
 	}
-	if (Input->IsKeyboardOwnedElsewhere())
+	if (Input.IsKeyboardOwnedElsewhere())
 	{
-		return Decline(TEXT("a modal, the review panel, the legacy view, the ejected editor camera or another application has the keyboard"));
+		return TEXT("a modal, the review panel, the legacy view, the ejected editor camera or another application has the keyboard");
 	}
 	if (Viewport->ViewportConsole != nullptr && Viewport->ViewportConsole->ConsoleActive())
 	{
-		return Decline(TEXT("the console is open"));
+		return TEXT("the console is open");
 	}
 	// Only a key pressed over the world: a text field, or any other widget, with the keyboard keeps it.
 	const TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetKeyboardFocusedWidget();
 	const TSharedPtr<SViewport> GameViewport = Viewport->GetGameViewportWidget();
 	if (!Focused.IsValid() || Focused != GameViewport)
 	{
-		return Decline(TEXT("the game viewport does not have the keyboard"));
+		return TEXT("the game viewport does not have the keyboard");
 	}
-	// A key the player bound to an action, modifiers and all, is that action's.
-	FAcInputChord Chord;
-	if (!AcInputActionCatalog::TryBuildCaptureChord(Event, Chord) || Input->HasExactCommittedChord(Chord))
+	return nullptr;
+}
+
+void UAcChatDomain::HandleStartKeyUp(const FKeyEvent& Event)
+{
+	if (PendingStartCharacter == 0 || PendingStartKey != Event.GetKey())
 	{
-		return Decline(TEXT("bound exactly to an action"));
+		return;
 	}
+	const TCHAR Character = PendingStartCharacter;
+	PendingStartCharacter = 0;
+	PendingStartKey = FKey();
+	// The keyboard may have gone elsewhere (a modal, another widget, the console) while the key was held: it keeps it.
+	const UAcBridgeInput* Input = Subsystem != nullptr ? Subsystem->GetInputSource() : nullptr;
+	if (MainChatWidget == nullptr || Input == nullptr || !FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+	if (const TCHAR* Reason = FindStartKeyDeclineReason(*Input))
+	{
+		UE_LOG(LogAcUi, Verbose, TEXT("Chat start key %s released, not opened: %s"), *Event.GetKey().ToString(), Reason);
+		return;
+	}
+	if (!OpenEntryForStart(Character))
+	{
+		UE_LOG(LogAcUi, Verbose, TEXT("Chat start key %s released: the entry cannot open"), *Event.GetKey().ToString());
+	}
+}
+
+bool UAcChatDomain::OpenEntryForStart(TCHAR Character)
+{
 	// A Chat window on a tab that shows no chat (Combat) has no entry: its first tab that shows chat comes
 	// forward, as for a tell.
 	const FAcLayoutChatTab* Shown = FindTab(GetSelectedTabId());
@@ -919,11 +1003,11 @@ bool UAcChatDomain::HandleStartKeyDown(const FKeyEvent& Event)
 		});
 		if (ChatTab == nullptr)
 		{
-			return Decline(TEXT("no tab on the Chat window shows chat"));
+			return false;
 		}
 		SelectTab(*ChatTab);
 	}
-	return MainChatWidget->OpenEntryForStartKey() || Decline(TEXT("the entry is hidden or cannot take the keyboard"));
+	return MainChatWidget->OpenEntryForStartKey(Character);
 }
 
 UAcChatWidget* UAcChatDomain::FindLogSelectionWindow() const
@@ -1035,22 +1119,6 @@ bool UAcChatDomain::BeginTellSpeaker(const FString& Name, uint32 Iid)
 		SelectSpeaker(Iid);
 	}
 	return BeginTellRecipient(Name);
-}
-
-FString UAcChatDomain::GetTellSelectionName() const
-{
-	if (UiModel == nullptr)
-	{
-		return {};
-	}
-	const FAcUiSelection& Selection = UiModel->GetSelection();
-	const UAcSocialModel* Social = Subsystem != nullptr ? Subsystem->GetSocialModel() : nullptr;
-	if (!Selection.bValid || !Selection.bHasTarget || Selection.SelectedIid == 0 ||
-		(Social != nullptr && Selection.SelectedIid == Social->GetPlayerObjectId()))
-	{
-		return {};
-	}
-	return Selection.Name.TrimStartAndEnd();
 }
 
 FString UAcChatDomain::FindTellTab() const

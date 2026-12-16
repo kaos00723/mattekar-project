@@ -19,6 +19,7 @@
 #include "AcTitleModel.h"
 #include "AcRetailCharacterPages.h"
 #include "AcUiInventoryModel.h"
+#include "AcUiModel.h"
 #include "AcWorldTooltipDomain.h"
 
 #include "Dom/JsonObject.h"
@@ -289,6 +290,16 @@ void UAcCharacterDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// never said, and one answered on the first frame out of world waits for the world (#2559).
 	ON_SCOPE_EXIT
 	{
+		// #8324: the session's gains, after this tick's snapshot (in either view: Original View keeps the session).
+		const double Now = FPlatformTime::Seconds();
+		if (Ctx.bInWorld && Model && Model->IsValid())
+		{
+			ProgressTracker.Observe(Now, Model->PlayerIid, Model->GetTotalXp(), Model->GetAvailableLuminance());
+		}
+		else
+		{
+			ProgressTracker.Pause(Now);
+		}
 		OperationController->TickNotices(Ctx.bInWorld);
 		if (RetailPages)
 		{
@@ -548,6 +559,7 @@ void UAcCharacterDomain::ApplySnapshot(
 		}
 	}
 
+	Model->SetLuminance(Snapshot.AvailableLuminance, Snapshot.MaximumLuminance);
 	Model->ReplaceSnapshot(
 		bCatalogValid,
 		Snapshot.BridgeEpoch,
@@ -562,7 +574,9 @@ void UAcCharacterDomain::ApplySnapshot(
 		MoveTemp(Vitals),
 		MoveTemp(Skills),
 		MoveTemp(Augmentations),
-		LevelThresholds,
+		// #8324: the session's own DAT table where the projection read one (a server's DATs set its highest level), else
+		// the installed export's (retail's).
+		Snapshot.LevelThresholds.Num() > 1 ? Snapshot.LevelThresholds : LevelThresholds,
 		Snapshot.Vitae);
 	// Validate an open quote against the replacement model, not the preceding snapshot.
 	OperationController->OnSnapshotApplied(bDifferentIdentity);
@@ -841,8 +855,34 @@ void UAcCharacterDomain::EnsureExperienceBar()
 	if (ExperienceBar != nullptr)
 	{
 		UAcUiWindowManager::PresentIn(Subsystem, ExperienceBar);
+		ExperienceBar->SetCharacterDomain(this);
 		ExperienceBar->SetCharacterModel(Model);
 	}
+}
+
+FAcProgressRates UAcCharacterDomain::GetProgressRates() const
+{
+	return ProgressTracker.GetRates(FPlatformTime::Seconds());
+}
+
+void UAcCharacterDomain::ResetProgressTracking()
+{
+	ProgressTracker.Reset(FPlatformTime::Seconds());
+}
+
+bool UAcCharacterDomain::ReportProgress(bool bFellowship)
+{
+	UAcUiModel* UiModel = Subsystem ? Subsystem->GetUiModel() : nullptr;
+	if (!UiModel || !Model || !Model->IsValid() || !ProgressTracker.HasSession())
+	{
+		return false;
+	}
+	const FAcExperienceProgress Xp = AcExperienceProgress::Compute(Model->GetLevel(), Model->GetTotalXp(),
+		Model->GetAvailableXp(), Model->GetLevelThresholds());
+	const FAcLuminanceProgress Luminance = AcExperienceProgress::ComputeLuminance(Model->GetAvailableLuminance(),
+		Model->GetMaximumLuminance());
+	const FString Report = AcExperienceProgress::BuildReport(Xp, Luminance, GetProgressRates());
+	return !Report.IsEmpty() && UiModel->SendChat((bFellowship ? TEXT("/f ") : TEXT("/a ")) + Report);
 }
 
 void UAcCharacterDomain::TeardownExperienceBar()
@@ -851,6 +891,7 @@ void UAcCharacterDomain::TeardownExperienceBar()
 	{
 		ExperienceBar->RemoveFromParent();
 		ExperienceBar->SetCharacterModel(nullptr);
+		ExperienceBar->SetCharacterDomain(nullptr);
 		ExperienceBar = nullptr;
 	}
 }

@@ -12,6 +12,11 @@
     "RiceEave.mesh.json": "e8b57b1b3af7bc09e4f7a03152e305c15a2d0fb119e692fb8f9da44aea7d5fa8",
     "AwningDates.mesh.json": "479a302a64b9aef5bc65749c5fbb3fe43f417f3f3bde7ea25d387c16e26c260e",
     "AmberDates.mesh.json": "8796bc1e961c9c09aa5a67994e63d73445732ca2726fe0a4c9c2f58db547aa1d",
-    "MadderDates.mesh.json": "7595dbd8ec9be94218fa357356ddf57d37460fcd113af9068266ad478f3512d3"
+    "MadderDates.mesh.json": "7595dbd8ec9be94218fa357356ddf57d37460fcd113af9068266ad478f3512d3",
+    "DoorSheaf.mesh.json": "b6a2ec934e3cbf235caadfffa19bffbf776fef0acb27b9551c44543c6905ce80",
+    "CourtSheaf.mesh.json": "6db8382a735da90eccbcc778026f7e2f2a8b31f115619a62be4d25daa5d75b29",
+    "HangingCorn.mesh.json": "33222ddf4f4df1077b09896bdedbc584cfa4fb23d9624162943ad4734b51a0cd",
+    "SillGourds.mesh.json": "da2fbc3d30d7144f1f437f08f4774829537f785edafa95499b52953ddbb122c5",
+    "RiceFrieze.mesh.json": "ec620dc00eebf6edee708da63dde0ae76238fd320e567209ac5b1f44349fb7e3"
   }
 }

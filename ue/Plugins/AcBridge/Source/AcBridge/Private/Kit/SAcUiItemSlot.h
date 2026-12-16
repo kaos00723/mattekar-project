@@ -65,6 +65,13 @@ struct FAcUiItemSlotSlatePaint
 	float MarkSize = 10.0f;
 	/** The discs under the favourite and protected marks. */
 	FSlateBrush MarkDisc;
+	/**
+	 * #8221: the item's cantrip mark (UAcUiItemSlot::SetLootTier) in LootColor: an unexamined item's dashed edge, or a
+	 * tier's glow under the art. Neither while both are off.
+	 */
+	bool bLootUnexamined = false;
+	bool bLootGlow = false;
+	FLinearColor LootColor = FLinearColor::Transparent;
 };
 
 /**

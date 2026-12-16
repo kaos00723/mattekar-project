@@ -41,6 +41,12 @@ static constexpr double PeerSupportMinDeltaCm = 0.5;
  *  cheap enough to repeat for every prop of a room that streams in. */
 static constexpr int32 RayGrid = 3;
 static constexpr double GridInset = 0.15;
+
+static double PropSettleGridCoordinate(double Minimum, double Maximum, int32 Index)
+{
+	return FMath::Lerp(Minimum, Maximum, FMath::Lerp(GridInset, 1.0 - GridInset, Index / double(RayGrid - 1)));
+}
+
 /** Walk past this many rejected hits (portal sections, hidden sources, side-by-side peers) before giving up
  *  on a column. */
 static constexpr int32 MaxRejectedHits = 16;
@@ -162,10 +168,9 @@ void UAcRestingPropSettleComponent::NotifySurfaceChanged(const UPrimitiveCompone
 	}
 }
 
-TOptional<double> UAcRestingPropSettleComponent::TraceSurfaceTop(const UWorld& World, const AActor& Owner,
-	double OwnerNativeBaseZ, const FVector& From, const FVector& To, bool& bOutTerrain)
+FHitResult UAcRestingPropSettleComponent::TraceSurfaceTop(const UWorld& World, const AActor& Owner,
+	double OwnerNativeBaseZ, const FVector& From, const FVector& To)
 {
-	bOutTerrain = false;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(AcPropSettleSurface), true, &Owner);
 	Query.bReturnFaceIndex = true;
 	for (int32 Rejected = 0; Rejected <= MaxRejectedHits; ++Rejected)
@@ -193,12 +198,51 @@ TOptional<double> UAcRestingPropSettleComponent::TraceSurfaceTop(const UWorld& W
 					}
 				}
 			}
-			bOutTerrain = Surface && Surface->ActorHasTag(TerrainSurfaceTag);
-			return Hit.ImpactPoint.Z;
+			return Hit;
 		}
 		Query.AddIgnoredComponent(Component);
 	}
 	return {};
+}
+
+bool UAcRestingPropSettleComponent::IsMirroredSupportSettleEnabled(const UWorld& World)
+{
+	return CVarPropSettleEnable.GetValueOnGameThread() &&
+		AcEffectiveWorldArt(&World) == static_cast<uint8>(EMattekarRenditionChoiceV1::Remastered);
+}
+
+double UAcRestingPropSettleComponent::MeasureMirroredSupportLift(const AActor& Owner, const FBox& NativeBox,
+	const FVector& PosedSize, bool bTableware)
+{
+	const UWorld* World = Owner.GetWorld();
+	if (!World || !NativeBox.IsValid || PosedSize.GetMin() <= 0.0 ||
+		(!bTableware && PosedSize.GetMax() > CVarPropSettleMaxSizeCm.GetValueOnGameThread()))
+	{
+		return 0.0;
+	}
+	const double Base = NativeBox.Min.Z;
+	const double MaxRaise = CVarPropSettleMaxRaiseCm.GetValueOnGameThread();
+	const double MaxDrop = CVarPropSettleMaxDropCm.GetValueOnGameThread();
+	TOptional<double> Highest;
+	for (int32 Row = 0; Row < RayGrid; ++Row)
+	{
+		for (int32 Column = 0; Column < RayGrid; ++Column)
+		{
+			const double X = PropSettleGridCoordinate(NativeBox.Min.X, NativeBox.Max.X, Column);
+			const double Y = PropSettleGridCoordinate(NativeBox.Min.Y, NativeBox.Max.Y, Row);
+			const FHitResult Hit = TraceSurfaceTop(*World, Owner, Base,
+				FVector(X, Y, FMath::Max(NativeBox.Max.Z - 0.1, Base + MaxRaise)), FVector(X, Y, Base - MaxDrop));
+			const UPrimitiveComponent* Surface = Hit.GetComponent();
+			const AActor* SupportOwner = Surface ? Surface->GetOwner() : nullptr;
+			if (SupportOwner && !SupportOwner->IsHidden() && !Surface->bHiddenInGame && Hit.ImpactNormal.Z >= 0.75 &&
+				UAcAuthoredPropComponent::IsSupportPart(*Surface))
+			{
+				Highest = FMath::Max(Highest.Get(-UE_BIG_NUMBER), Hit.ImpactPoint.Z);
+			}
+		}
+	}
+	const double Lift = Highest.Get(Base) - Base;
+	return FMath::Abs(Lift) > RestingToleranceCm && Lift <= MaxRaise ? Lift : 0.0;
 }
 
 bool UAcRestingPropSettleComponent::ComputeNativeDrawnBounds(FBox& OutNativeBox,
@@ -266,10 +310,8 @@ TOptional<double> UAcRestingPropSettleComponent::MeasureGapCm() const
 	{
 		for (int32 Column = 0; Column < RayGrid; ++Column)
 		{
-			const double X = FMath::Lerp(Box.Min.X, Box.Max.X,
-				FMath::Lerp(GridInset, 1.0 - GridInset, Column / double(RayGrid - 1)));
-			const double Y = FMath::Lerp(Box.Min.Y, Box.Max.Y,
-				FMath::Lerp(GridInset, 1.0 - GridInset, Row / double(RayGrid - 1)));
+			const double X = PropSettleGridCoordinate(Box.Min.X, Box.Max.X, Column);
+			const double Y = PropSettleGridCoordinate(Box.Min.Y, Box.Max.Y, Row);
 			const FVector Below(X, Y, Box.Min.Z - 1.0);
 			const FVector Above(X, Y, Box.Max.Z + 1.0);
 			TOptional<double> ItemBase;
@@ -292,18 +334,20 @@ TOptional<double> UAcRestingPropSettleComponent::MeasureGapCm() const
 			// found by its upper face, not its underside); whatever rests on a thin prop (the cup on a
 			// plate) is above that top, not under it.
 			const double Start = FMath::Max(Base + 0.1, ItemTop.Get(Box.Max.Z) - 0.1);
-			bool bTerrain = false;
-			const TOptional<double> Top = TraceSurfaceTop(*World, *Owner, NativeBaseZ,
-				FVector(X, Y, Start), FVector(X, Y, Base - ReportDepthCm), bTerrain);
-			if (!Top.IsSet())
+			const FHitResult Surface = TraceSurfaceTop(*World, *Owner, NativeBaseZ,
+				FVector(X, Y, Start), FVector(X, Y, Base - ReportDepthCm));
+			if (!Surface.bBlockingHit)
 			{
 				continue;
 			}
 			// Ground crossing the base is where retail set the prop into it (a stone half buried, a chip
 			// on a slope): it touches there, and is not lifted out (#4426).
-			const double Gap = bTerrain ? FMath::Max(Base - Top.GetValue(), 0.0) : Base - Top.GetValue();
+			const double Gap = Base - Surface.ImpactPoint.Z;
+			const UPrimitiveComponent* SurfaceComponent = Surface.GetComponent();
+			const AActor* SurfaceOwner = SurfaceComponent ? SurfaceComponent->GetOwner() : nullptr;
 			TOptional<double>& Smallest = ItemBase.IsSet() ? SmallestOverItem : SmallestOverBox;
-			Smallest = FMath::Min(Smallest.Get(UE_BIG_NUMBER), Gap);
+			Smallest = FMath::Min(Smallest.Get(UE_BIG_NUMBER),
+				SurfaceOwner && SurfaceOwner->ActorHasTag(TerrainSurfaceTag) ? FMath::Max(Gap, 0.0) : Gap);
 		}
 	}
 	return SmallestOverItem.IsSet() ? SmallestOverItem : SmallestOverBox;

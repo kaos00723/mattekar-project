@@ -20,14 +20,20 @@ static constexpr float GAcHiddenElementPlaceholderOpacity = 0.35f;
 
 bool UAcEditHudDomain::CanHideElementId(FName Id)
 {
-	// The user's Q8(a) on #2304: every HUD element but Chat (and its tab windows). Notifications and the world
-	// tooltip (and the fellowship invitation, #2414, and the server's dialogs, #2902) take no HUD layout and keep their own settings; the toolbar
-	// is Edit HUD itself.
-	const FString Key = Id.ToString();
+	// The user's Q8(a) on #2304: every HUD element; Chat and its tab windows too since #8565 (a player drawing their own
+	// chat over RynthLink), behind a question (AsksBeforeHidingElementId). Notifications and the world tooltip (and the
+	// fellowship invitation, #2414, and the server's dialogs, #2902) take no HUD layout and keep their own settings; the
+	// toolbar is Edit HUD itself.
 	return !Id.IsNone() && Id != AcUiPanels::EditHudPanelId && Id != TEXT("Notifications") && Id != TEXT("WorldTooltip") &&
-		Id != TEXT("FellowshipInvite") && Id != TEXT("AllegianceRequest") && Id != TEXT("ServerDialog") &&
-		!Key.Equals(AcLayoutProfileFormat::ChatPanelKey, ESearchCase::IgnoreCase) &&
-		!Key.StartsWith(FString(AcLayoutProfileFormat::ChatPanelKey) + TEXT("."), ESearchCase::IgnoreCase);
+		Id != TEXT("FellowshipInvite") && Id != TEXT("AllegianceRequest") && Id != TEXT("ServerDialog");
+}
+
+bool UAcEditHudDomain::AsksBeforeHidingElementId(FName Id)
+{
+	// #8565: hiding chat by accident is easy to miss, so Edit HUD asks first for Chat and its tab windows.
+	const FString Key = Id.ToString();
+	return Key.Equals(AcLayoutProfileFormat::ChatPanelKey, ESearchCase::IgnoreCase) ||
+		Key.StartsWith(FString(AcLayoutProfileFormat::ChatPanelKey) + TEXT("."), ESearchCase::IgnoreCase);
 }
 
 bool UAcHudPanel::TakesElementAppearance() const
@@ -57,7 +63,25 @@ double UAcHudPanel::GetElementOpacity() const
 
 bool UAcHudPanel::IsElementCollapsed() const
 {
-	return IsElementHidden() && !UAcEditHudDomain::IsEditingIn(GetWorld());
+	return IsElementHidden() && !bElementRevealed && !UAcEditHudDomain::IsEditingIn(GetWorld());
+}
+
+void UAcHudPanel::SetElementRevealed(bool bRevealed)
+{
+	if (bElementRevealed == bRevealed)
+	{
+		return;
+	}
+	bElementRevealed = bRevealed;
+	// At once, not on the next tick: the caller may hand a field inside the frame the keyboard on this frame, and a
+	// collapsed frame's field takes none. Shown again, it is placed as a tick places it (#2535).
+	const bool bWasCollapsed = bElementFrameCollapsed;
+	ApplyElementAppearance(ElementCanvasSize);
+	if (bWasCollapsed && !bElementFrameCollapsed && !bDockPlaced && ElementCanvasSize.X > 1.0 && ElementCanvasSize.Y > 1.0)
+	{
+		ApplyViewportRelativeLayout(ElementCanvasSize);
+		ApplyElementAppearance(ElementCanvasSize);
+	}
 }
 
 void UAcHudPanel::ApplyElementAppearance(const FVector2D& CanvasSize)
@@ -84,7 +108,7 @@ void UAcHudPanel::ApplyElementAppearance(const FVector2D& CanvasSize)
 		bElementFrameCollapsed = bCollapse;
 	}
 	// Opacity over everything the frame draws, so a panel fill ends at ac.Ui.PanelOpacity times it.
-	const float Opacity = IsElementHidden() ? GAcHiddenElementPlaceholderOpacity : static_cast<float>(GetElementOpacity());
+	const float Opacity = IsElementHidden() && !bElementRevealed ? GAcHiddenElementPlaceholderOpacity : static_cast<float>(GetElementOpacity());
 	if (!FMath::IsNearlyEqual(Opacity, AppliedElementOpacity, 0.001f))
 	{
 		HudLayoutRoot->SetRenderOpacity(Opacity);

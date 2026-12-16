@@ -33,6 +33,7 @@ from import_assets_water import (
 )
 from import_assets_weather import build_snow_accumulation_material, build_surface_weather_mf
 from manifest_io import write_json_atomic
+from spell_scour_material import build_spell_scour_mf
 from tundra_ground_manifest import preserve_tundra_ground
 from volcanic_ground_manifest import preserve_volcanic_ground
 
@@ -46,6 +47,7 @@ def build_authored_runtime_content(tools):
     coverage = _coverage_default_texture(tools)
     coverage_texture = unreal.load_asset(coverage)
     world_mpc = build_world_origin_mpc(tools)
+    build_spell_scour_mf(tools, world_mpc)
     weather_mpc = build_weather_mpc(tools)
     surface_mf = build_surface_weather_mf(
         tools, weather_mpc, world_mpc_obj=world_mpc)

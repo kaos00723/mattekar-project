@@ -10,10 +10,50 @@ import sys
 import unreal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lod_audit_dump
+import lod_budget
 import seasonal_vegetation_material as seasonal
 
 # Wetland trees (M_SwampYellowLeaves) stay out (#8230): the marsh/swamp trees carry decimated fine wood
 # and petioles hidden under their leaf canopy, so the family keeps snow-dusted leaves instead of bare wood.
+
+# Minimum swap distances (cm) at High (foliage.LODDistanceScale = 1.0); lod_budget pushes any
+# swap farther out when its surface move exceeds WINTER_TREE_BUDGET_PX (leaving margin under the
+# 2.0 px audit bar). AcInstancedLod remaps bare trees to 0.88x at Medium and 0.82x at Low, so the
+# 45 m first-swap floor and 50 m minimum gap keep High swaps near while guaranteeing Low swaps
+# stay >= 36.9 m out and >= 41.0 m apart between consecutive levels (#8512).
+WINTER_TREE_MIN_SWAP_CM = (4500.0, 9500.0, 15500.0, 22500.0)
+WINTER_TREE_MIN_GAP_CM = 5000.0
+WINTER_TREE_BUDGET_PX = 1.9
+AUDIT_SAMPLES = 800
+
+
+def _as_triangle_list(flat_corners):
+    """Convert lod_audit_dump's flat float array (9 floats/tri) to lod_budget's nested triples."""
+    return [((flat_corners[i], flat_corners[i + 1], flat_corners[i + 2]),
+             (flat_corners[i + 3], flat_corners[i + 4], flat_corners[i + 5]),
+             (flat_corners[i + 6], flat_corners[i + 7], flat_corners[i + 8]))
+            for i in range(0, len(flat_corners), 9)]
+
+
+def apply_audit_screen_sizes(bare):
+    """Set per-LOD screen sizes from lod_budget.surface_move and the saved bounds radius (#8512)."""
+    count = bare.get_num_lods()
+    levels = [_as_triangle_list(lod_audit_dump.read_level(bare, i)) for i in range(count)]
+    # Measure at both lod_budget's default and tools/lod/metrics.py's AUDIT_SAMPLES so the saved
+    # thresholds stay within budget under either sample count.
+    moves_cm = [max(lod_budget.surface_move(fine, coarse),
+                    lod_budget.surface_move(fine, coarse, samples=AUDIT_SAMPLES))
+                for fine, coarse in zip(levels, levels[1:])]
+    distances_cm = lod_budget.swap_distances(moves_cm, WINTER_TREE_MIN_SWAP_CM, WINTER_TREE_BUDGET_PX)
+    for index in range(1, len(distances_cm)):
+        distances_cm[index] = max(distances_cm[index], distances_cm[index - 1] + WINTER_TREE_MIN_GAP_CM)
+    radius_cm = bare.get_bounds().sphere_radius
+    sizes = lod_budget.screen_sizes(radius_cm, distances_cm)
+    editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+    if not editor.set_lod_screen_sizes(bare, sizes):
+        raise RuntimeError('Failed to set audit LOD screen sizes on ' + bare.get_name())
+    return moves_cm, [round(d / 100.0, 1) for d in distances_cm], [round(s, 4) for s in sizes]
 
 
 def build(name):
@@ -27,6 +67,7 @@ def build(name):
     if (name in seasonal.UV_LEAF_BROADLEAF and name != 'temperate-forked-weeping-tree') or (
             name == 'temperate-wind-broadleaf'):
         level = 1
+    # Keep the twin family's fine shoots legible once their leaf clusters fall.
     radius_cm = 2.5 if '-twin-' in name else 0.85
     # The orchard shader (ORCHARD_CODE) seats its chord-rooted twigs at runtime; every other bare crown
     # prunes wood shells that do not meet the trunk within 8 cm (#8230).
@@ -38,9 +79,11 @@ def build(name):
     counts = [bare.get_num_triangles(i) for i in range(bare.get_num_lods())]
     if not counts or min(counts) <= 0 or max(counts) >= source.get_num_triangles(0):
         raise RuntimeError(f'Check Winter LODs for {name}: {counts}')
+    moves_cm, distances_m, sizes = apply_audit_screen_sizes(bare)
     if not unreal.EditorAssetLibrary.save_loaded_asset(bare, only_if_is_dirty=False):
         raise RuntimeError('Save failed for ' + name)
-    unreal.log(f'WINTER_TREE {name} {source.get_num_triangles(0)} -> {counts}')
+    unreal.log(f'WINTER_TREE {name} {source.get_num_triangles(0)} -> {counts} '
+               f'moves_cm={[round(m, 1) for m in moves_cm]} dist_m={distances_m} screens={sizes}')
 
 
 def main():

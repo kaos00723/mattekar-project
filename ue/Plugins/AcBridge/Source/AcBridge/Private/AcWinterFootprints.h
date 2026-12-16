@@ -31,6 +31,9 @@ public:
 		const FVector& Player, double Seconds, float Winter, bool bPlayerInEnvCell = false);
 	void Clear();
 	void AddGrassPresses(TArray<FAcBiomeRestingPressV1::FStamp>& Presses) const;
+	/** Trace the drawn terrain surface under a sole, falling back to the bilinear heightfield only when collision is absent. */
+	static bool ResolvePrintGround(const UWorld& World, const FVector& SoleAbsoluteCm,
+		TFunctionRef<bool(float&)> BilinearFallbackFn, float& OutGroundZ);
 
 private:
 	friend class FAcWinterPressBudgetTest;

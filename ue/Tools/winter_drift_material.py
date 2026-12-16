@@ -10,6 +10,7 @@ from material_weather_intent import exempt  # noqa: E402
 import precision_field  # noqa: E402
 from import_assets_materials import _coverage_default_texture  # noqa: E402
 from snow_glint_graph import SNOW_SHADING_INCLUDE, apply_glints  # noqa: E402
+from spell_scour_material import MF_OBJ as SPELL_SCOUR_MF, build_spell_scour_mf  # noqa: E402
 from terrain_splat_season import SEASON_THAW_INCLUDE, WORLD_MPC, TRACKS_HLSL  # noqa: E402
 
 ROOT = '/Game/Mattekar/RuntimeContent/Seasons'
@@ -30,14 +31,17 @@ return 0;
 # exposed ground smaller than a 40 cm triangle. UV2.x is bare terrain height.
 THAW = """
 float SiteScale = AcSeasonSiteScale(-AbsXY.y * 0.01, GroundHeight.x);
-return AcSeasonThawRetention(LWCAbsXY, SiteScale, PixelDepth);
+return AcSeasonThawRetention(LWCAbsXY, SiteScale, PixelDepth) * (1.0 - smoothstep(0.28, 0.72, saturate(Scour)));
 """
 
 PRESS = """
-// Leave a thin packed layer where the loose bank reached over bare ground.
-float Remaining = Winter * Retention;
+// Leave a thin packed layer where the loose bank reached over bare ground; spell scour flattens drifts down
+// and piles a thin raised lip of displaced snow ahead of the outward-moving blast front.
+float Scoured = saturate(Scour);
+float RimLift = saturate(ScourRim) * Winter * Retention * 6.5;
+float Remaining = Winter * Retention * (1.0 - Scoured);
 float Drop = (1 - Remaining) * (Depth.x + 3) + Remaining * Compaction * max(Depth.x - 0.8, 0.0);
-return float3(0, 0, -Drop);
+return float3(0, 0, RimLift - Drop);
 """
 
 # Use the same grain and facets at the same world coordinates as the ground.
@@ -56,7 +60,10 @@ Snow *= lerp(0.90, 1.0, smoothstep(0.0, 11.0, Depth.x));
 Glint = AcSnowGlint(float3(AcWorldCell2(LWCAbsXY, AC_SNOW_GLINT_CELL_CM), 0.0), PixelDepth);
 Glint.x *= Winter * saturate(Depth.y * 2.0 - 1.0);
 Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
-float Cover = saturate(Winter);
+float RimBoost = saturate(ScourRim) * Winter;
+Snow *= 1.0 + RimBoost * 0.20;
+Roughness = lerp(Roughness, 0.28, RimBoost * 0.50);
+float Cover = saturate(Winter) * (1.0 - saturate(Scour) * 0.85);
 Snow = lerp(Snow, Underlay, 0.35 * saturate(1.0 - Depth.y));
 float3 Color = lerp(Underlay, Snow, Cover);
 """ + TRACKS_HLSL
@@ -100,7 +107,11 @@ def build():
             pins.append(pin)
         node.set_editor_property('inputs', pins)
         for name, source in inputs.items():
-            if not edit.connect_material_expressions(source, '', node, name):
+            if isinstance(source, tuple):
+                src_node, src_pin = source
+            else:
+                src_node, src_pin = source, ''
+            if not edit.connect_material_expressions(src_node, src_pin, node, name):
                 raise RuntimeError('Cannot connect ' + name)
         if channel is not None and not edit.connect_material_property(node, '', channel):
             raise RuntimeError('Cannot connect ' + str(channel))
@@ -121,8 +132,18 @@ def build():
         edit.connect_material_expressions(absolute, '', xy, '')
         depth = make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
         view_depth = make(unreal.MaterialExpressionPixelDepth)
+        scour_mf = unreal.load_asset(SPELL_SCOUR_MF)
+        if scour_mf is None:
+            build_spell_scour_mf()
+            scour_mf = unreal.load_asset(SPELL_SCOUR_MF)
+        if scour_mf is None:
+            raise RuntimeError('Cannot load MF_AcSpellScour')
+        scour = make(unreal.MaterialExpressionMaterialFunctionCall)
+        if not scour.set_material_function(scour_mf):
+            raise RuntimeError('Cannot bind MF_AcSpellScour')
         retention = shader(prop.MP_OPACITY_MASK, THAW, AbsXY=xy, PixelDepth=view_depth,
-                           GroundHeight=make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=2))
+                           GroundHeight=make(unreal.MaterialExpressionTextureCoordinate, coordinate_index=2),
+                           Scour=(scour, 'Scour'))
         window = make(unreal.MaterialExpressionTextureObjectParameter, parameter_name='SnowDepthBuffer',
                       texture=unreal.load_asset(_coverage_default_texture(unreal.AssetToolsHelpers.get_asset_tools())),
                       sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
@@ -131,8 +152,10 @@ def build():
                          WindowOffset=make(unreal.MaterialExpressionVectorParameter, parameter_name='SnowBufferOffset'))
         snow = shader(prop.MP_BASE_COLOR, COLOUR, AbsXY=xy, Winter=winter, PixelDepth=view_depth,
                       Ground=make(unreal.MaterialExpressionVertexColor), Depth=depth, Compaction=contact,
-                      NormalWS=make(unreal.MaterialExpressionVertexNormalWS))
-        shader(prop.MP_WORLD_POSITION_OFFSET, PRESS, Depth=depth, Winter=winter, Retention=retention, Compaction=contact)
+                      NormalWS=make(unreal.MaterialExpressionVertexNormalWS), Scour=(scour, 'Scour'),
+                      ScourRim=(scour, 'Rim'))
+        shader(prop.MP_WORLD_POSITION_OFFSET, PRESS, Depth=depth, Winter=winter, Retention=retention,
+               Compaction=contact, Scour=(scour, 'Scour'), ScourRim=(scour, 'Rim'))
         if not edit.connect_material_property(snow, 'Roughness', prop.MP_ROUGHNESS):
             raise RuntimeError('Cannot connect snow roughness')
         # Match dry terrain specular (0.0) so drift edges never catch a glossy sky seam against

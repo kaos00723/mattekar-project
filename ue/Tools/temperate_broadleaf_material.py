@@ -98,4 +98,6 @@ def apply(material):
                        if n.get_editor_property('code')=='return Color.rgb*step(MaskColor.r,MaskColor.g);'),None)
     assert transmission is not None, 'Shared leaf transmission changed; review broadleaf override'
     assert mel.connect_material_expressions(palette,'',transmission,'Color')
+    # Crossfade LOD swaps like the other broadleaf masters so bare winter crowns do not hard-pop (#8512).
+    material.set_editor_property('dithered_lod_transition',True)
     mel.recompile_material(material)

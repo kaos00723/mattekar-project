@@ -204,6 +204,14 @@ bool FAcRetainedPartComponentTest::RunTest(const FString&)
 	Components[0]->RefreshBoneTransforms();
 	TestTrue(TEXT("retained world position survives owner rotation translation scale"),
 		Components[0]->GetBoneTransform(2).GetTranslation().Equals(FVector(100, -200, 300), 0.001));
+	States[0].RestingSupportLiftCm = -8.0;
+	Components[0]->SetWorldLocation(FVector(1000, 500, 92));
+	AcApplyRetainedPartPresentation(*Components[0], States[0]);
+	Components[0]->TickAnimation(0, false);
+	Components[0]->RefreshBoneTransforms();
+	TestTrue(TEXT("a retained world-space part follows the tabletop lift"),
+		Components[0]->GetBoneTransform(2).GetTranslation().Equals(FVector(100, -200, 292), 0.001));
+	States[0].RestingSupportLiftCm = 0.0;
 	TestTrue(TEXT("other component remains isolated"),
 		Components[1]->GetBoneTransform(2).GetTranslation().Equals(FVector(200, -200, 300), 0.001));
 	States[0].DisplayRetainedParts.bComplete = false;

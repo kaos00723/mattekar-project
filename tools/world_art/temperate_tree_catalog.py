@@ -58,6 +58,7 @@ CORNER_FOLIAGE = {
     0x020004BE: 'temperate-forked-weeping-tree',
     0x02000251: 'temperate-twin-trunk-broadleaf',
     0x020002D7: 'temperate-small-twin-broadleaf',
+    0x02000A35: 'temperate-marae-broadleaf',
     0x02000B38: 'giant-mushroom-parasol',
     0x02000B39: 'giant-mushroom-flatcap',
     0x02000B3A: 'giant-mushroom-bellcap',

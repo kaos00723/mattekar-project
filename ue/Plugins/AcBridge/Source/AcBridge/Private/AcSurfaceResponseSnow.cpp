@@ -591,10 +591,10 @@ float UAcSurfaceResponseDomain::SampleHistorySnowGate(uint32 LandblockWord,
 		AcSurfaceMath::HistoryTileIndex(X, Y, TerrainHistoryTileSize)]) / 255.0f;
 }
 
-void UAcSurfaceResponseDomain::UpdateContactDemand(bool bUltra)
+void UAcSurfaceResponseDomain::UpdateContactDemand(bool bUltra, bool bWinterFootprints)
 {
-	if (EnvironmentInteraction == nullptr) { return; }
-	if (!bUltra)
+	if (!EnvironmentInteraction) { return; }
+	if (!bUltra && !bWinterFootprints)
 	{
 		if (ContactDemandLease.IsValid())
 		{
@@ -606,8 +606,18 @@ void UAcSurfaceResponseDomain::UpdateContactDemand(bool bUltra)
 	FEnvironmentContactDemandV1 Demand;
 	Demand.bPrecisePlayerFeetKnees = true;
 	Demand.bCreatureBodySweeps = true;
-	Demand.CreatureRadiusCm = 54400.0f;
-	Demand.CreatureCount = 24;
+	if (bUltra)
+	{
+		Demand.CreatureRadiusCm = 54400.0f;
+		Demand.CreatureCount = 24;
+	}
+	else
+	{
+		// Footprint decals only cover movers within PrintRangeCm (11.5 m), capped at 4 remote players + 2 creatures.
+		Demand.bPlayerBodySweep = true;
+		Demand.CreatureRadiusCm = 1150.0f;
+		Demand.CreatureCount = 8;
+	}
 	if (!ContactDemandLease.IsValid())
 	{
 		ContactDemandLease = EnvironmentInteraction->AcquireDemand(

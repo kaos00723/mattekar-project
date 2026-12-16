@@ -9,14 +9,34 @@ THIRD_PARTY_INCLUDES_START
 THIRD_PARTY_INCLUDES_END
 
 const FKey AcInputKeys::NumPadEnter(TEXT("Mattekar_NumPadEnter"));
+const FKey AcInputKeys::TypedSlash(TEXT("Mattekar_TypedSlash"));
+const FKey AcInputKeys::TypedAt(TEXT("Mattekar_TypedAt"));
 
 void AcInputKeys::Register()
 {
-	if (!EKeys::GetKeyDetails(NumPadEnter).IsValid())
+	const auto AddKeyboardKey = [](const FKey& Key, const FText& Name)
 	{
-		EKeys::AddKey(FKeyDetails(NumPadEnter, NSLOCTEXT("MattekarInput", "KeyNumPadEnter", "Num Enter"),
-			FKeyDetails::NoFlags, EKeys::NAME_KeyboardCategory));
+		if (!EKeys::GetKeyDetails(Key).IsValid())
+		{
+			EKeys::AddKey(FKeyDetails(Key, Name, FKeyDetails::NoFlags, EKeys::NAME_KeyboardCategory));
+		}
+	};
+	AddKeyboardKey(NumPadEnter, NSLOCTEXT("MattekarInput", "KeyNumPadEnter", "Num Enter"));
+	AddKeyboardKey(TypedSlash, NSLOCTEXT("MattekarInput", "KeyTypedSlash", "/"));
+	AddKeyboardKey(TypedAt, NSLOCTEXT("MattekarInput", "KeyTypedAt", "@"));
+}
+
+FName AcInputKeys::TypedCharacterAction(const FKey& Key)
+{
+	if (Key == TypedSlash)
+	{
+		return AcInputActionCatalog::ChatStartSlashAction;
 	}
+	if (Key == TypedAt)
+	{
+		return AcInputActionCatalog::ChatStartAtAction;
+	}
+	return NAME_None;
 }
 
 namespace
@@ -569,6 +589,12 @@ void FAcInputBindingSet::ResetToOriginalView(const FAcInputBindingSet& PlayerBin
 		{
 			Entry.Chord = {};
 		}
+		else if ((Entry.ActionId == AcInputActionCatalog::ChatStartSlashAction ||
+			Entry.ActionId == AcInputActionCatalog::ChatStartAtAction) && !PlayerBindings.HasKeyboardBinding(Entry.ActionId))
+		{
+			// #8569: a chat start key the player unbound stays unbound here too (chat drawn over by another program).
+			Entry.Chord = {};
+		}
 		else if (Entry.Chord.IsValid())
 		{
 			OccupiedKeys.Add(Entry.Chord.Key);
@@ -935,6 +961,9 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 		// default; Original View's retail keys bind it.
 		Add(Result, TEXT("camera.alternate_mode"), NSLOCTEXT("MattekarInput", "CameraAlternateMode", "Arrow Keys Turn Camera (Hold)"), EAcInputCategory::Camera, EAcInputContext::Gameplay, EAcInputValueType::Digital);
 		Add(Result, TEXT("ui.chat_entry_toggle"), NSLOCTEXT("MattekarInput", "ChatEntryToggle", "Toggle Chat Entry"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
+		// #8565: hides and shows the Chat window, saved as Edit HUD's "Show on the HUD" (UAcChatDomain). Unbound by
+		// default in every preset.
+		Add(Result, TEXT("ui.chat_window_toggle"), NSLOCTEXT("MattekarInput", "ChatWindowToggle", "Toggle Chat Window"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
 		for (int32 Index = 1; Index <= 4; ++Index)
 		{
 			Add(Result, *FString::Printf(TEXT("ui.floating_chat.%d"), Index),
@@ -944,6 +973,11 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 		// #8413: hides and shows Settings > Accessibility's terrain highlights for the session (UAcTerrainHighlightDomain).
 		// Unbound by default in every preset.
 		Add(Result, TEXT("view.terrain_highlights"), NSLOCTEXT("MattekarInput", "TerrainHighlightsToggle", "Toggle Terrain Highlights"), EAcInputCategory::Interface, EAcInputContext::Gameplay, EAcInputValueType::Digital);
+		// #8569 (review C9-3): "/" and "@" open the chat entry typed with their character. Bound by default to the key
+		// that types it on the player's keyboard layout (US Shift+2 for "@", German AltGr+Q), in every preset; a
+		// player may unbind them (the key then reaches the game) or bind another key (UAcChatDomain::HandleStartKeyDown).
+		Add(Result, *AcInputActionCatalog::ChatStartSlashAction.ToString(), NSLOCTEXT("MattekarInput", "ChatStartSlash", "Start Chat Command (/)"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital, Chord(AcInputKeys::TypedSlash));
+		Add(Result, *AcInputActionCatalog::ChatStartAtAction.ToString(), NSLOCTEXT("MattekarInput", "ChatStartAt", "Start Chat Tell (@)"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital, Chord(AcInputKeys::TypedAt));
 		return Result;
 	}();
 	return Catalog;
@@ -1076,6 +1110,13 @@ bool AcInputActionCatalog::IsChordAllowed(FName ActionId, const FAcInputChord& C
 	if (!ChordValue.IsValid())
 	{
 		return true;
+	}
+	// #8569: a typed character's key is its chat start action's alone, with no modifiers (the layout holds them).
+	const FName TypedOwner = AcInputKeys::TypedCharacterAction(ChordValue.Key);
+	if (!TypedOwner.IsNone())
+	{
+		return ActionId == TypedOwner && !ChordValue.bShift && !ChordValue.bControl && !ChordValue.bAlt &&
+			!ChordValue.bCommand;
 	}
 	static const FName Look(TEXT("camera.look"));
 	const bool bLookButton = IsMouseLookButton(ChordValue.Key);

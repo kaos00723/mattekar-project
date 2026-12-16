@@ -8,12 +8,14 @@
 #include "AcSpellWakeDomain.generated.h"
 
 class FAcSpellWakeFlights;
+class FAcSpellWakeProjectileTracker;
 class FAcSpellWindupBursts;
 class UAcAssetLibrary;
 class UAcEffectsDomain;
 class UAcObjectMirror;
+class UAcSpellEffectDomain;
 
-/** Where a spell projectile that flew ended this frame (#8207): its strike, as the seasonal ground answers it. */
+/** Where a spell projectile that flew ended this frame (#8207, #8503): its strike, as the seasonal ground answers it. */
 struct FAcSpellImpact
 {
 	/** Absolute world cm (world plus the origin rebase). */
@@ -22,6 +24,46 @@ struct FAcSpellImpact
 	FVector Direction{FVector::ZeroVector};
 	/** The wake table's element (fire, frost, ...). */
 	FName Element = NAME_None;
+	/** Wake table strength, reach (cm) and outward spread (0..1) so ground craters and puffs scale with the spell. */
+	float Strength = 1.6f;
+	float ReachCm = 220.0f;
+	float Spread = 0.4f;
+};
+
+/** A casting windup stage burst observed this frame (#5002, #8503). */
+struct FAcSpellCastBurst
+{
+	/** Caster incarnation key so stages of the same windup coalesce into one growing cast ring. */
+	uint64 CasterKey = 0;
+	/** Orb position in absolute world cm. */
+	FVector AbsoluteCm{FVector::ZeroVector};
+	/** Charge stage in 0..1. */
+	float Stage = 0.0f;
+	/** Burst wake strength and reach (cm). */
+	float Strength = 0.0f;
+	float ReachCm = 0.0f;
+};
+
+/** One straight flight step a spell projectile moved this frame (#8503). */
+struct FAcSpellFlightStep
+{
+	uint32 ObjectId = 0;
+	FVector StartAbsoluteCm{FVector::ZeroVector};
+	FVector EndAbsoluteCm{FVector::ZeroVector};
+	FVector Direction{FVector::ZeroVector};
+	FName Element = NAME_None;
+	float Strength = 1.6f;
+	float ReachCm = 220.0f;
+	float Spread = 0.4f;
+};
+
+/** A non-projectile spell aura / buff / heal / debuff script landing on an actor this frame (#8503). */
+struct FAcSpellAuraBurst
+{
+	uint32 ObjectId = 0;
+	FVector AbsoluteCm{FVector::ZeroVector};
+	float Level = 0.5f;
+	bool bHarmful = false;
 };
 
 /**
@@ -50,10 +92,22 @@ public:
 
 	/** The flights that ended this frame, oldest first; empty while spell wakes are off. */
 	TConstArrayView<FAcSpellImpact> GetImpacts() const { return Impacts; }
+	/** Casting windup bursts observed this frame; empty while spell wakes are off. */
+	TConstArrayView<FAcSpellCastBurst> GetCastBursts() const { return CastBursts; }
+	/** Active projectile flight steps observed this frame; empty while spell wakes are off. */
+	TConstArrayView<FAcSpellFlightStep> GetFlightSteps() const { return FlightSteps; }
+	/** Non-projectile spell aura / buff / heal / debuff bursts observed this frame; empty while spell wakes are off. */
+	TConstArrayView<FAcSpellAuraBurst> GetAuraBursts() const { return AuraBursts; }
+
+	/** Whether a retail PScriptType is a non-projectile spell aura (buff, heal, debuff, dispel, portal, breath). */
+	static bool IsSpellAuraScriptType(uint32 ScriptType, bool& bOutHarmful);
 
 private:
 	/** Clear MPC_AcWeather's wakes, once, when it carries any. */
 	void Clear(UWorld* World);
+	/** Read new script-type events to tag spell-launched projectiles, queue fallback explode IDs and emit aura bursts. */
+	void ReadScriptEvents(const FAcFrameContextV2& Ctx, double Now, const FVector& Origin,
+		TArray<uint32, TInlineAllocator<8>>& OutFallbackExplodes);
 	/** Send a burst out from each casting windup's orb that charged a stage this frame. */
 	void ObserveWindups(const FAcFrameContextV2& Ctx, double Now);
 
@@ -63,12 +117,20 @@ private:
 	TObjectPtr<UAcObjectMirror> Mirror = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcEffectsDomain> Effects = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcSpellEffectDomain> SpellEffects = nullptr;
 	TSharedPtr<FAcSpellWakeFlights> Flights;
 	TSharedPtr<FAcSpellWindupBursts> WindupBursts;
+	TSharedPtr<FAcSpellWakeProjectileTracker> ProjectileTracker;
 	/** The census epoch WindupBursts tracks; a new one resets it. */
 	uint32 WindupCensusBridgeEpoch = 0;
 	uint32 WindupCensusParticleEpoch = 0;
+	/** Cursor into the bridge's script-type event ring (~0u baselines on the first read without replaying retained events). */
+	uint32 ScriptTypeLastSeq = ~0u;
 	TArray<FAcSpellImpact> Impacts;
+	TArray<FAcSpellCastBurst> CastBursts;
+	TArray<FAcSpellFlightStep> FlightSteps;
+	TArray<FAcSpellAuraBurst> AuraBursts;
 	/** MPC_AcWeather carries a wake: the next frame without one clears it. */
 	bool bPublished = false;
 };

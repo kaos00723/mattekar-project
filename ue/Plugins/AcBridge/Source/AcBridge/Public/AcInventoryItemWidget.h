@@ -141,6 +141,9 @@ private:
 	/** Paint the item's running cooldown from the domain's item cooldowns, and follow them (Tile must be set). */
 	void ApplyCooldown();
 	void HandleItemCooldownsChanged();
+	/** #8221: mark the tile with the item's cantrip tier (Color Items by Cantrip; Tile must be set or nothing happens). */
+	void ApplyLootTier();
+	void HandleLootTiersChanged();
 	/** The item's art for the tile: its layers, with the magical effect traced round the base art. */
 	FAcUiItemArt ResolveArt();
 	UTexture2D* ResolveIcon(int64 Did, bool bRequired) const;

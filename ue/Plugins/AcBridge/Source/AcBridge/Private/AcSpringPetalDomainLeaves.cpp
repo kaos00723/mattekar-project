@@ -71,7 +71,7 @@ void UAcSpringPetalDomain::GatherLeafHosts(const UWorld& World, const FVector& C
 			const uint32 Word = (X << 8) | Y;
 			if (!Streamer->UsesDatOutdoors(Word) && !Streamer->IsWinterClimateProtected(Word))
 			{
-				Streamer->VisitAutumnCrowns(Word, Search,
+				Streamer->VisitSeasonCrowns(Word, Search, false,
 					[this, &Search](UStaticMeshComponent& Tree, const FTransform& Transform, int32 Instance)
 					{
 						if (Search.IsInside(Transform.GetLocation()))
@@ -182,7 +182,10 @@ void UAcSpringPetalDomain::DrawLeaves()
 		const float Curl = Width * (Leaf.bResting ? 0.08f : 0.18f);
 		const bool bGold = AcAutumnIsGold(Leaf.LeafTurn.GetValue());
 		const FLinearColor Color = bGold ? FLinearColor(0.82f, 0.39f, 0.034f) : FLinearColor(0.59f, 0.13f, 0.024f);
-		const FColor Pigment = (Color * (0.77f + 0.21f * FMath::Sin(Leaf.Phase))).ToFColor(false);
+		FColor Pigment = (Color * (0.77f + 0.21f * FMath::Sin(Leaf.Phase))).ToFColor(false);
+		// Alpha 0 marks airborne blown/falling leaves so M_AutumnLeaves ground scour never clips them;
+		// resting leaves keep alpha 255 so they scour with the ground litter (#8503).
+		Pigment.A = Leaf.bResting ? 255 : 0;
 		AddCard(Leaf.Location - Origin, Rotation, Length, Curl, 0.28f, Pigment);
 	}
 	const double Time = LeafMesh->GetWorld()->GetTimeSeconds();
@@ -198,8 +201,12 @@ void UAcSpringPetalDomain::DrawLeaves()
 		const double Turn = Leaf.Heading + 0.35 * FMath::Sin(Phase + Leaf.Heading);
 		const FVector Drift(26.0 * FMath::Cos(Phase), 17.0 * FMath::Sin(Phase), 0.0);
 		const float Length = Leaf.Length * FMath::SmoothStep(0.05f, 0.36f, Season->GetAutumnWeight());
+		FColor Pigment = Leaf.Pigment;
+		// Staggered per-card scour gate (0.12..0.96) so river-bend snag edges thin under the shared scour mask (#8503).
+		const float Gate = FMath::Frac(FMath::Abs(Leaf.Phase * 1.6180339f + Leaf.Heading * 0.7548777f));
+		Pigment.A = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Lerp(30.0f, 245.0f, Gate)), 30, 245));
 		AddCard(Leaf.Centre - AbsoluteOrigin + Drift, FQuat(FVector::UpVector, Turn), Length,
-			Length * 0.046f, 0.15f, Leaf.Pigment);
+			Length * 0.046f, 0.15f, Pigment);
 	}
 	if (bBuild)
 	{

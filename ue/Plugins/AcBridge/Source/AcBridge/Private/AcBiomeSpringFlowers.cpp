@@ -4,6 +4,7 @@
 #include "AcSeasonAssets.h"
 #include "AcSeasonCover.ush"
 #include "AcSeasonDomain.h"
+#include "AcVegetationWindDomain.h"
 #include "AcWorldStreamer.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -299,6 +300,13 @@ void UAcBiomeDressingDomain::UpdateFlowers(uint32 Landblock, FCommittedBlock& Bl
 				continue;
 			}
 		}
+		// Reconcile any queued Winter transform bake in memory before reading GrassScales or
+		// writing Spring transforms: no extra HISM update, no budget bypass, and no delayed
+		// Winter restore can overwrite the swapped transforms (#8514).
+		TArray<FQuat> PreWinterRotations;
+		TArray<FVector> PreWinterScales;
+		const bool bHadWinterBake = VegetationWind &&
+			VegetationWind->ConsumeBakedGroundCover(*Component, PreWinterRotations, PreWinterScales);
 		// Same instance indices, slope, yaw, height sample and contact history both ways.
 		TArray<FTransform> Transforms;
 		Transforms.Reserve(Component->GetInstanceCount());
@@ -309,9 +317,14 @@ void UAcBiomeDressingDomain::UpdateFlowers(uint32 Landblock, FCommittedBlock& Bl
 		{
 			FTransform& Transform = Transforms.Add_GetRef(FTransform::Identity);
 			Component->GetInstanceTransform(Index, Transform);
+			if (bHadWinterBake && PreWinterRotations.IsValidIndex(Index))
+			{
+				Transform.SetRotation(PreWinterRotations[Index]);
+			}
 			if (bSpring)
 			{
-				Group.GrassScales.Add(Transform.GetScale3D());
+				Group.GrassScales.Add(bHadWinterBake && PreWinterScales.IsValidIndex(Index)
+					? PreWinterScales[Index] : Transform.GetScale3D());
 				const int32 X = FMath::RoundToInt(Transform.GetLocation().X);
 				const int32 Y = FMath::RoundToInt(-Transform.GetLocation().Y);
 				const bool bCore = Group.Slot < 12 && Group.Slot % 3 == 0;

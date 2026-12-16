@@ -1,4 +1,6 @@
 #include "AcWorldStreamer.h"
+#include "Util/AcAutumnGround.h"
+#include "Util/AcSeasonVegetation.h"
 #include "Util/AcSpringAridity.h"
 
 // #8111: the Spring aridity field from the render terrain (AcSpringAridity.h). Block values are computed on first use
@@ -31,4 +33,29 @@ float UAcWorldStreamer::SampleSpringAridity(double AcXM, double AcYM) const
 		}
 		return Value;
 	});
+}
+
+float UAcWorldStreamer::SampleOasisGrass(uint32 LandblockWord, const FVector& AcLocalOrigin, float Aridity) const
+{
+	if (Aridity <= 0.0f)
+	{
+		return 0.0f;
+	}
+	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);
+	if (!Terrain)
+	{
+		return 0.0f;
+	}
+	const float Meadow = AcSeasonVegetation::RootValue(Terrain->Terrain, WorldVertexDim > 1 ? WorldVertexDim : 9,
+		WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y, AcSpringMeadowType);
+	return AcOasisGrass(Aridity, Meadow) * AcAutumnGround::OpenAt(
+		(LandblockWord >> 8) * AcSpringAridity::BlockMeters + AcLocalOrigin.X,
+		(LandblockWord & 255) * AcSpringAridity::BlockMeters + AcLocalOrigin.Y);
+}
+
+bool UAcWorldStreamer::IsOasisRoot(uint32 LandblockWord, const FVector& AcLocalOrigin) const
+{
+	const float Arid = SampleSpringAridity((LandblockWord >> 8) * AcSpringAridity::BlockMeters + AcLocalOrigin.X,
+		(LandblockWord & 255) * AcSpringAridity::BlockMeters + AcLocalOrigin.Y);
+	return SampleOasisGrass(LandblockWord, AcLocalOrigin, Arid) > 0.5f;
 }

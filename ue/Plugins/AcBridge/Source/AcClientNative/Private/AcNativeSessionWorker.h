@@ -213,7 +213,12 @@ public:
 		SeparationTolerance.store(Tuning.Tolerance);
 	}
 	void SetArrivalSlideScale(float Scale) { ArrivalSlideScale.store(Scale); }
-	void SetEarlyAutoTarget(bool bEnabled) { bEarlyAutoTarget.store(bEnabled); }
+	void SetAutoTargetOptions(bool bEarly, bool bNearestMelee, bool bClosestMissile)
+	{
+		bEarlyAutoTarget.store(bEarly);
+		bNearestMeleeTarget.store(bNearestMelee);
+		bClosestMissileTarget.store(bClosestMissile);
+	}
 	EAcNativeGameplayResult RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	bool CanSendRoomChat(EAcNativeChatRoom Room) const;
 	bool RequestChatLinkClick(uint32 Id, const FString& Text);
@@ -932,6 +937,8 @@ private:
 	TOptional<double> LastDefendedAttackTime; // UpdateMutex
 	bool bCombatAutoTargetPending = false; // UpdateMutex
 	std::atomic<bool> bEarlyAutoTarget{false};
+	std::atomic<bool> bNearestMeleeTarget{false};
+	std::atomic<bool> bClosestMissileTarget{false};
 	bool bEarlyAutoTargetPending = false; // UpdateMutex
 	TSet<uint32> ConfirmedCombatDeaths; // UpdateMutex, for the current object instances
 	struct FStackSelection

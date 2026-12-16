@@ -1,6 +1,7 @@
 #include "AcWorldMaterialWeather.h"
 
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionStaticSwitchParameter.h"
@@ -188,6 +189,42 @@ static EStageRouting RouteStage(UMaterial& Material)
 		EStageRouting::Gated : EStageRouting::GatedWithoutHigh;
 }
 
+bool AcWorldMaterialWeather::IsSameSource(const FExpressionInput& First, const FExpressionInput& Second)
+{
+	if (First.Expression != Second.Expression) { return false; }
+	return !First.Expression || (First.OutputIndex == Second.OutputIndex && First.Mask == Second.Mask &&
+		First.MaskR == Second.MaskR && First.MaskG == Second.MaskG && First.MaskB == Second.MaskB &&
+		First.MaskA == Second.MaskA);
+}
+
+// The vegetation film's SurfaceTierEnabled gates must pass its current dry shading through when the
+// tier is Off. An edit that rewires the film's dry inputs after composing left the Off pin on the
+// old shading: the ferns' bare vertex colour, drawn white (#8229). Returns the first stale input.
+static const TCHAR* StaleOffTierInput(UMaterial& Material)
+{
+	static const TCHAR* const DryInputs[] = {TEXT("DryColor"), TEXT("DryRoughness"), TEXT("DrySpecular")};
+	const AcWorldMaterialWeather::FConsumers Consumers(Material);
+	for (UMaterialExpression* Expression : Material.GetExpressions())
+	{
+		const auto* Film = Cast<UMaterialExpressionCustom>(Expression);
+		if (!Film || Film->Description != TEXT("Vegetation moving water film")) { continue; }
+		for (const AcWorldMaterialWeather::FConsumers::FLink& Link : Consumers.Find(*Film))
+		{
+			const int32 Output = Link.Input->OutputIndex;
+			if (!EntersEnabledGate(Link) || Output < 0 || Output >= UE_ARRAY_COUNT(DryInputs)) { continue; }
+			const FCustomInput* Dry = Film->Inputs.FindByPredicate([Name = DryInputs[Output]](const FCustomInput& Pin) {
+				return Pin.InputName == Name;
+			});
+			const auto* Gate = CastChecked<UMaterialExpressionStaticSwitchParameter>(Link.Owner);
+			if (Dry && !AcWorldMaterialWeather::IsSameSource(Gate->B, Dry->Input))
+			{
+				return DryInputs[Output];
+			}
+		}
+	}
+	return nullptr;
+}
+
 bool AcWorldMaterialWeather::IsInScope(const UMaterial& Material, FStringView PackagePath)
 {
 	if (!PackagePath.StartsWith(TEXT("/Game/Mattekar/Rendition/")) &&
@@ -277,6 +314,12 @@ FString AcWorldMaterialWeather::Check(UMaterial& Material, FStringView PackagePa
 	case EStageRouting::Gated:
 		break;
 	}
+	if (const TCHAR* Stale = StaleOffTierInput(Material))
+	{
+		return FString::Printf(TEXT("%s has a SurfaceTierEnabled gate that does not pass the vegetation film's "
+			"current %s through when the surface tier is Off, so Off draws different shading from High. Compose it "
+			"again (ComposeVegetationWeather, or ue/Tools/recompose_vegetation_weather.py)."), *Path, Stale);
+	}
 	return FString();
 }
 
@@ -316,4 +359,9 @@ FString UAcWorldMaterialWeatherLibrary::CheckWorldMaterialWeather(UMaterial* Mat
 	}
 	Material->UpdateCachedExpressionData();
 	return AcWorldMaterialWeather::Check(*Material, AssetPath);
+}
+
+bool UAcWorldMaterialWeatherLibrary::HasStaleVegetationOffTier(UMaterial* Material)
+{
+	return Material && StaleOffTierInput(*Material);
 }

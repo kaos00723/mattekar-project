@@ -67,7 +67,7 @@ legacy-section migration, or repairs; an untouched profile retains its exact byt
 | `controls.keybind_preset_chosen` | (none; the first-run keybind prompt, #3699) | Mattekar, `MattekarUser.ini` (`bKeybindPresetChosen`) | Machine | False; set by any answer to the keybind prompt at character select (Modern, Classic, Keep current, or Escape). Offered after the brightness calibration. Kept by Reset to defaults | Saved with the answer through Apply |
 | `controls.default_keybind_preset` | (none; the first-run keybind prompt, #3699) | Mattekar, `MattekarUser.ini` (`DefaultKeybindPreset`: 0 Modern, 1 Classic) | Machine | Modern; the prompt's Modern or Classic sets it. An account with no bindings saved starts from it, and Reset to defaults puts the bindings back on it. Kept by Reset to defaults | Saved with the answer through Apply |
 | `presentation.profile` | Presentation Profile | Derived batch action over the rendition children below; never persisted | Machine action | Remastered; Classic/Restored/Remastered, with Custom derived from mixed children | Apply; named values atomically replace all eight requested children |
-| `presentation.season` | Season | Mattekar, `MattekarUser.ini` (`SeasonSchedule` Auto/Manual/Off, `SeasonPace` Real/Dereth/Month/Day/SixHours, `SeasonChoice` Auto/Off/Winter/Spring/Summer/Autumn, `bWinterEnabled` mirrored true only for a chosen Winter) | Machine | Defaults to Automatic at the real seasons' pace (ADR 0062 section 11). Offered when `ac.Seasons.Available` is on (test channel and editor by default, hidden on Beta and Stable). `SeasonChoice` decides the mode; with none the old checkbox decides (true is a chosen Winter, else Automatic). Unknown tokens present their part's fallback and are kept until that part is changed or reset. Loading never rewrites the file. Two levels: the Season row's segments pick Automatic, Choose or Off; under it Automatic shows Changes (the pace: With the real seasons, With Dereth's calendar, Every month, Every day, Every 6 hours) and Choose shows Wear (Winter, Spring, Summer, Autumn; a season not built yet is off, "Not built yet."), and Off shows neither. Choose starts on the season the world wears (Winter when that one is not built or nothing is worn); a mode keeps the other parts. A status line says what the world wears and why: off, chosen, set by the world, or when the schedule next turns it (its date and days, in hours under two days). The editor toolset's `AdjustDraftChoice("Season")` still steps Off, Automatic, Winter, Spring, Summer, Autumn. Independent of Weather Effects, Surface Detail and the presets | Apply uses the committed setting only, so a failed save leaves the world alone. `UAcSeasonDomain` evaluates the schedule and resolves the effective season (ADR 0062). Requires Remastered World Art outside Original View |
+| `presentation.season` | Season | Mattekar, `MattekarUser.ini` (`SeasonSchedule` Auto/Manual/Off, `SeasonPace` Real/Dereth/Month/Day/SixHours, `SeasonChoice` Auto/Off/Winter/Spring/Summer/Autumn, `bWinterEnabled` mirrored true only for a chosen Winter) | Machine | Defaults to Automatic at the real seasons' pace (ADR 0062 section 11). Offered when `ac.Seasons.Available` is on (test and beta channels and editor by default, hidden on Stable). `SeasonChoice` decides the mode; with none the old checkbox decides (true is a chosen Winter, else Automatic). Unknown tokens present their part's fallback and are kept until that part is changed or reset. Loading never rewrites the file. Two levels: the Season row's segments pick Automatic, Choose or Off; under it Automatic shows Changes (the pace: With the real seasons, With Dereth's calendar, Every month, Every day, Every 6 hours) and Choose shows Wear (Winter, Spring, Summer, Autumn; a season not built yet is off, "Not built yet."), and Off shows neither. Choose starts on the season the world wears (Winter when that one is not built or nothing is worn); a mode keeps the other parts. A status line says what the world wears and why: off, chosen, set by the world, or when the schedule next turns it (its date and days, in hours under two days). The editor toolset's `AdjustDraftChoice("Season")` still steps Off, Automatic, Winter, Spring, Summer, Autumn. Independent of Weather Effects, Surface Detail and the presets | Apply uses the committed setting only, so a failed save leaves the world alone. `UAcSeasonDomain` evaluates the schedule and resolves the effective season (ADR 0062). Requires Remastered World Art outside Original View |
 | `presentation.world_art` | World Art | Mattekar, `MattekarUser.ini` | Machine | Remastered; Classic/Restored/Remastered | Apply; retained intent, resolved by rendition owners |
 | `presentation.characters` | Characters | Mattekar, `MattekarUser.ini` | Machine | Remastered; Classic/Restored/Remastered | Apply; retained intent, resolved by rendition owners |
 | `presentation.animation` | Animation | Mattekar, `MattekarUser.ini` | Machine | Remastered; Classic/Restored/Remastered | Apply; retained intent, resolved by rendition owners |
@@ -137,6 +137,8 @@ legacy-section migration, or repairs; an untouched profile retains its exact byt
 | `gameplay.modern.creature_separation` | Creatures Crowd Softly | Mattekar, `MattekarUser.ini` (`Modern.CreatureSeparation`) | Machine | On; check box (ADR 0060), Faithful in Original View. Native backend only | Apply; live, pushed to the native worker each frame. Ticked changes how remote creatures that are not players collide with each other in the client simulation (#7283; players, terrain and buildings still block); clear blocks as retail. Client simulation only: nothing sent changes. The soft variants ease only creatures moving under their own power and leave 0.15 m of overlap alone, so a resting pack settles. Prototype: `ac.Crowd.Separation.Variant` picks the ticked variant, and `ac.Crowd.Separation.Gain`, `MaxMPerS` and `ToleranceM` tune the soft ease, all live |
 | `gameplay.modern.remote_running_jump` | Smooth Other Players' Running Jumps | Mattekar, `MattekarUser.ini` (`Modern.RemoteRunningJump`) | Machine | On; check box (ADR 0060), Faithful in Original View. Native backend only | Apply; live. Retail leaves another player standing in Ready after a running jump and moves them only by the server's grounded positions, about one a second: they stand, then slide with idle legs, until their motion changes. Ticked draws them running on from each grounded position at their pre-jump speed (at most 1.6 s or 20 m past it, on the terrain's height outdoors) in their pre-jump run cycle, at their run motion's own speed, eases each correction out no faster than half their run speed, keeps them running if their run motion resumes until the simulation catches up, and hands back to the simulation when they stop, turn or positions stop arriving. Clicking a player picks the body where it is drawn; the simulation and everything sent stay retail's (#7283) |
 | `gameplay.modern.early_auto_target` | Early Auto Target | Mattekar, `MattekarUser.ini` (`Modern.EarlyAutoTarget`) | Machine | Off; check box (ADR 0060), Faithful in Original View. Native backend only | Apply; live. When Auto Target is enabled in melee or missile stance, picks the next eligible target once the server confirms the current target's death (#7283) |
+| `gameplay.modern.nearest_melee_target` | Auto-target nearest in melee | Mattekar, `MattekarUser.ini` (`Modern.NearestMeleeTarget`) | Machine | On (ADR 0060), Faithful in Original View. Native only | Apply live. Melee Auto Target prefers the nearest living enemy within reach, then the closest on radar (#8529) |
+| `gameplay.modern.closest_missile_target` | Auto-target closest (missile) | Mattekar, `MattekarUser.ini` (`Modern.ClosestMissileTarget`) | Machine | Off (ADR 0060), Faithful in Original View. Native only | Apply live. Missile Auto Target picks the closest living enemy on radar (#8529) |
 
 The `gameplay.modern.*` rows sit under Settings > Gameplay > Modern Behaviour, whose intro reads "Options to
 modernize the way the game feels outside Original View. Original View behavior doesn't change." Each row is a check
@@ -250,6 +252,8 @@ it, and in which mode.
 | `ui.journal` | UI/digital | L | None | Yes |
 | `ui.map` | UI/digital | M | None | Yes |
 | `ui.chat_focus` | UI/digital | Enter | None | Yes |
+| `ui.chat_start_slash` | UI/digital | The key that types "/" on the keyboard layout | None | Yes |
+| `ui.chat_start_at` | UI/digital | The key that types "@" on the keyboard layout | None | Yes |
 | `ui.window_search` | UI/digital | Ctrl+F | None | Yes |
 | `ui.edit_hud` | UI/digital | Ctrl+H | None | Yes |
 | `spell_tab.previous` | Gameplay/digital, magic mode | Insert | None | Yes |
@@ -336,17 +340,24 @@ re/offsets/action-bar.md "Selecting a tab"). They work only while the spell bar 
 from the first to the eighth. Cataloged after `ui.window_search`, so a profile that
 already binds one of their keys keeps that binding.
 
-Beside `ui.chat_focus`, "/" and "@" also open the chat entry, typed there as its first character
-(after any draft the entry holds; review C9-3). They are fixed characters, not bindable actions:
-the key is whichever types the character on the player's keyboard layout (Shift+2 for "@" on a US
-layout, AltGr+Q on a German one), and only while the game has the keyboard. A key the player binds
-to an action with exactly those modifiers stays that action's. While the entry has the keyboard, Up
-and Down recall the lines sent before (review C9-5).
+Beside `ui.chat_focus`, `ui.chat_start_slash` ("Start Chat Command (/)") and `ui.chat_start_at`
+("Start Chat Tell (@)") open the chat entry with "/" or "@" typed there as its first character (after
+any draft the entry holds; review C9-3, #8569), only while the game has the keyboard. Every preset binds
+each to its layout key (shown as "/" and "@"): whichever key types the character on the player's
+keyboard layout (Shift+2 for "@" on a US layout, AltGr+Q on a German one). A key the player binds to
+another action with exactly those modifiers stays that action's. Unbound, the key reaches the game (a
+player who draws their own chat over RynthLink), in Original View too; bound to another key, that key's
+release opens the entry with the character. The layout key binds to its own action only, with no
+modifiers. While the entry has the keyboard, Up and Down recall the lines sent before (review C9-5).
 
 `ui.chat_entry_toggle` switches the keyboard between the main chat entry and the world,
 retaining the draft. Classic and Original View bind it to Tab. `ui.floating_chat.1` through
 `.4` toggle Original View's four floating chat windows and their numbered buttons, on
 Alt+1 through Alt+4 in those sets. Modern leaves these five actions unbound.
+
+`ui.chat_window_toggle` (unbound in every preset; #8565) hides the Chat window, or shows it again,
+saved in the layout profile as Edit HUD's "Show on the HUD" is. Hidden Chat still receives every line
+(the log and RynthLink subscribers), and Enter or a start key shows it while the entry has the keyboard.
 
 #### Binding presets (#3699)
 

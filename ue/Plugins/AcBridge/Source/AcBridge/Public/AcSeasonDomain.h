@@ -33,6 +33,8 @@ struct FAcSeasonInputs
 	int32 ForceSpring = -1;
 	/** ac.Seasons.ForceAutumn: the same for Autumn; 1 takes precedence over ForceSpring and ForceWinter. */
 	int32 ForceAutumn = -1;
+	/** Entirely tropical islands always show Default, including during look development. */
+	bool bTropicalIsland = false;
 
 	bool HasSameOverrides(const FAcSeasonInputs& Other) const
 	{
@@ -44,7 +46,7 @@ struct FAcSeasonInputs
 	{
 		return Setting == Other.Setting && bAvailable == Other.bAvailable &&
 			bOriginalView == Other.bOriginalView && bRemasteredWorldArt == Other.bRemasteredWorldArt &&
-			HasSameOverrides(Other);
+			bTropicalIsland == Other.bTropicalIsland && HasSameOverrides(Other);
 	}
 	bool operator!=(const FAcSeasonInputs& Other) const { return !(*this == Other); }
 };
@@ -110,7 +112,7 @@ namespace AcSeason
 	 */
 	bool ShouldPreloadAssets(const FAcSeasonInputs& Inputs);
 	/**
-	 * ac.Seasons.Available's startup default: on for the test channel and in the editor, unless something (the
+	 * ac.Seasons.Available's startup default: on for the test and beta channels and in the editor, unless something (the
 	 * player's ini, command line or console) has already set it; their setting also wins when read later. Returns
 	 * whether it turned Variable on.
 	 */
@@ -177,7 +179,7 @@ public:
 	 * this only adds Snow over None.
 	 */
 	bool IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockWord) const;
-	/** The desert basin and the volcanic study keep their dust and ash in every season. */
+	/** The desert basin, volcanic study and tropical islands keep their own climate in every season. */
 	static bool IsClimateProtectedLandblock(uint32 LandblockWord);
 	/** Rain and low sun soften Spring's fill. VerticalSun is the client's unnormalised sunlight Z. */
 	FAcSeasonLightingOverlay GetLightingOverlay(float RainIntensity = 0.0f, float VerticalSun = 1.0f) const;
@@ -288,6 +290,7 @@ private:
 	bool bEaseArmed = false;
 	/** The Winter shelter at the player (#8155), eased: a sheltered region keeps only a gentle cool grade. */
 	float PlayerWinterShelter = 0.0f;
+	bool bPlayerOnTropicalIsland = false;
 	uint32 SeasonRevision = 0;
 	FAcSeasonChanged SeasonChanged;
 

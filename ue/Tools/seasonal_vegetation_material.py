@@ -51,7 +51,7 @@ VERTEX_LEAF_BROADLEAF = (
 # the texels that transmit light (autumn_birch_material).
 UV_LEAF_BROADLEAF = (
     'temperate-twin-trunk-broadleaf', 'temperate-small-twin-broadleaf', 'temperate-forked-weeping-tree',
-    'temperate-green-birch', 'temperate-autumn-birch')
+    'temperate-marae-broadleaf', 'temperate-green-birch', 'temperate-autumn-birch')
 # Leaf-only wetland master (M_SwampYellowLeaves): keeps its canopy in Winter with sky-exposed snow dusting
 # instead of shedding to decimated fine wood and petioles (#8230), while retaining Spring and Autumn colour.
 DUSTED_WETLAND_LEAVES = ('temperate-wetland-leaves',)
@@ -116,6 +116,8 @@ SPRING_PALETTE_INDEX = 13
 WINTER_WIND_INDEX = 14
 # BindAutumnCrown enables outdoor deciduous components outside protected climates.
 AUTUMN_CROWN_INDEX = 15
+# Set to 1 once settled Winter has swapped onto the pose-baked SM_Bare_* mesh (#8514).
+WINTER_POSE_BAKED_INDEX = 16
 # Timing offset and copper fraction. Later turners hold olive in low, wet ground.
 AUTUMN_COLOURS = {
     'temperate-wind-broadleaf': (0.04, 0.84),
@@ -123,6 +125,7 @@ AUTUMN_COLOURS = {
     'temperate-open-broadleaf-tree': (0.05, 0.28),
     'temperate-twin-trunk-broadleaf': (0.00, 0.67),
     'temperate-small-twin-broadleaf': (0.07, 0.92),
+    'temperate-marae-broadleaf': (0.04, 0.72),
     'temperate-green-birch': (0.08, 0.06),
     'temperate-autumn-birch': (0.12, 0.45),
     'temperate-forked-weeping-tree': (-0.18, 0.12),
@@ -190,6 +193,7 @@ return Loss>Gate*Gate ? 0.0 : Surface;
 # and spread the higher ones out into a rounded crown. All vertices on a limb share its authored frame.
 LIFT_CODE = '''
 Scale=1.0;
+[branch] if (Baked>0.5) return Local;
 float Lift=saturate(Loss);
 float3 A=End-Pivot; A.z=0.0;
 bool Trunk=Pivot.z<30.0||dot(A,A)<1e-4;
@@ -200,7 +204,7 @@ float3 Bend=float3(85.0*Fork-36.0*Height,38.0*sin(Height*5.0)*Fork,-150.0*Height
 float3 Target=Root+Bend;
 [branch] if (!Trunk)
 {
-    float H=frac(sin(dot(floor(End*0.5),float3(12.9898,78.233,37.719))+Random*97.0)*43758.5453);
+    float H=frac(sin(dot(floor(End*0.5),float3(12.9898,78.233,37.719)))*43758.5453);
     float Reach=frac(H*23.0);
     float Angle=lerp(0.40,0.98,H)-0.24*Height;
     float3 K=normalize(cross(A,float3(0.0,0.0,1.0)));
@@ -228,6 +232,7 @@ return lerp(Local,Target,Lift);
 # crown and open the outer shoots above the crotch. The lowest 260 cm stay at their rest positions.
 ORCHARD_CODE = '''
 Scale=1.0;
+[branch] if (Baked>0.5) return Local;
 float T=saturate((Local.z-260.0)/420.0);
 float3 Bend=float3(90.0*T*T,48.0*sin(5.0*T)*T,-136.0*T);
 [branch] if (Pivot.z>30.0)
@@ -253,11 +258,22 @@ return Local+Bend*saturate(Winter);
 '''
 BOUGH_LIFT_TARGET = 'Winter bough lift'
 LIFTED_BROADLEAF = ('temperate-wind-broadleaf',)
-BARE_OFFSET_CODE = 'return Winter>0.0?Target-Position+Offset*Scale:Offset;'
+BARE_OFFSET_CODE = 'return (Baked<0.5 && Winter>0.0)?Target-Position+Offset*Scale:Offset;'
 AUTUMN_COLOUR = '''
 [branch] if (Autumn.x>0.0)
 {
     return AcAutumnLeaf(Surface,Autumn,Local,LEAF,TRANSMISSION);
+}
+'''
+# Push the Marae tree's copper end toward russet. Autumn.z is the
+# family's stable root pigment (negative for gold). Keep late trees
+# olive until they turn and preserve the same variation through LODs.
+MARAE_AUTUMN_COLOUR = '''
+[branch] if (Autumn.x>0.0)
+{
+    float3 Tint=AcAutumnLeaf(Surface,Autumn,Local,LEAF,TRANSMISSION);
+    float Russet=smoothstep(0.28,0.85,Autumn.z)*smoothstep(0.42,0.75,Autumn.y);
+    return Tint*lerp(float3(1,1,1),float3(1.13,0.37,0.62),Russet*Autumn.x*LEAF);
 }
 '''
 SPRING_COLOUR = '''
@@ -811,7 +827,7 @@ def bare_broadleaf(material, asset, leaf, lift=False, orchard=False, palette=Non
         colours = ','.join(f'float3{colour}' for colour in palette)
         pigment = ('Surface=AcSpringPalette(Surface,Growth,Local,LEAF,TRANSMISSION,Variant,Variation,'
                    f'{colours});\n')
-    pigment += AUTUMN_COLOUR
+    pigment += MARAE_AUTUMN_COLOUR if asset == 'temperate-marae-broadleaf' else AUTUMN_COLOUR
     for prop, description, code, transmission, y in (
             (unreal.MaterialProperty.MP_BASE_COLOR, BARE_CROWN, BARE_CODE, '0.0', 1500),
             (unreal.MaterialProperty.MP_SUBSURFACE_COLOR, BARE_CROWN + ' transmission',
@@ -864,10 +880,15 @@ def bare_broadleaf(material, asset, leaf, lift=False, orchard=False, palette=Non
     radius.set_editor_property('primitive_data_index', WINTER_WIND_INDEX)
     if not mel.connect_material_expressions(radius, '', motion, 'WinterWindRadiusCm'):
         raise RuntimeError(material.get_name() + ' cannot set the Winter sway radius')
+    baked = helper(unreal.MaterialExpressionScalarParameter, 2600, 2260)
+    baked.set_editor_property('parameter_name', 'WinterPoseBaked')
+    baked.set_editor_property('default_value', 0.0)
+    baked.set_editor_property('use_custom_primitive_data', True)
+    baked.set_editor_property('primitive_data_index', WINTER_POSE_BAKED_INDEX)
     pivot, end = bough_frame(material)
     target_code = ORCHARD_CODE if orchard else LIFT_CODE
     inputs = [('Mask', mask, ''), ('Local', local, ''), ('Loss' if lift else 'Winter', weight, ''),
-              ('Random', random, ''), ('Pivot', pivot, ''), ('End', end, '')]
+              ('Random', random, ''), ('Pivot', pivot, ''), ('End', end, ''), ('Baked', baked, '')]
     twig = custom_node(material, BOUGH_LIFT_TARGET if lift else TWIG_TARGET, fill(target_code),
                        inputs, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 2100)
     scale = unreal.CustomOutput()
@@ -879,7 +900,7 @@ def bare_broadleaf(material, asset, leaf, lift=False, orchard=False, palette=Non
     offset, output = root_input(material, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     crown = custom_node(material, BARE_OFFSET, BARE_OFFSET_CODE,
                         [('Offset', offset, output), ('Position', position, ''), ('Target', target, ''),
-                         ('Scale', twig, 'Scale'), ('Winter', weight, '')],
+                         ('Scale', twig, 'Scale'), ('Winter', weight, ''), ('Baked', baked, '')],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1900)
     assert mel.connect_material_property(crown, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 

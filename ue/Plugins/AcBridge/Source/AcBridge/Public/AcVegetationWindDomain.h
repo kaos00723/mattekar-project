@@ -70,6 +70,12 @@ public:
 	void AddRegionalGroundCover(UStaticMeshComponent& Mesh);
 	/** Bind after the root affinity is known and the scenery batch is complete. */
 	void BindWinterTree(UStaticMeshComponent& Mesh, float StaticAffinity = 0.0f);
+	/**
+	 * Consume any Winter-baked ground-cover state for Mesh before another domain rewrites its
+	 * instance transforms (e.g. Spring flowers). Fills OutRotations and OutScales with the saved
+	 * pre-Winter poses without issuing an extra HISM update; returns true if Mesh had baked state.
+	 */
+	bool ConsumeBakedGroundCover(UStaticMeshComponent& Mesh, TArray<FQuat>& OutRotations, TArray<FVector>& OutScales);
 
 private:
 	struct FTracked
@@ -77,16 +83,27 @@ private:
 		bool bTree = false;
 		bool bVisibleMotion = false;
 		int32 WinterWindIndex = INDEX_NONE;
+		int32 WinterBakedIndex = INDEX_NONE;
 		int32 RegionalCutoffCm = 0;
 		/** Fixed at tracking (#8049), so removals and additions never move a caster past a sweep's slice. */
 		uint32 Slice = 0;
 		FName LeafyTree = NAME_None;
 		bool bBare = false;
+		bool bGroundCoverWinterBake = false;
+		bool bBakedGroundCover = false;
 		/** Preserves caller-assigned Rigid shadow caching (e.g. enclosed world art). */
 		bool bKeepRigidShadows = false;
 	};
 
+	struct FGroundCoverInstancePose
+	{
+		FQuat4f Rotation = FQuat4f::Identity;
+		FVector3f Scale = FVector3f::OneVector;
+	};
+
 	void UpdateTree(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBare, bool bStaging);
+	bool UpdateGroundCover(UStaticMeshComponent& Mesh, FTracked& Entry, bool bBaked,
+		int32& InOutBudget, int32 MaxBudget, bool& bOutDeferred);
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<class UStaticMesh>> LeafyTrees;
 
@@ -95,6 +112,7 @@ private:
 		float GroundCoverRadius, float TreeRadius) const;
 
 	TMap<TWeakObjectPtr<UStaticMeshComponent>, FTracked> Tracked;
+	TMap<TWeakObjectPtr<UStaticMeshComponent>, TArray<FGroundCoverInstancePose>> BakedGroundCoverPoses;
 	/** Components whose wind radius a spell's wake raised (#4951; AcVegetationWind::WakeRadiusCm): each is set
 	 *  every tick while a wake reaches it, and back to the budget's radius the first tick after. */
 	TSet<TWeakObjectPtr<UStaticMeshComponent>> WakeRaised;
@@ -108,6 +126,8 @@ private:
 	float LastPassTreeRadius = -1.0f;
 	float LastPassGroundCoverRadius = -1.0f;
 	bool bLastPassWinterPose = false;
+	bool bLastPassSettledWinter = false;
+	bool bGroundCoverBakePending = false;
 	uint32 SliceTick = 0;
 	uint32 NextSlice = 0;
 
@@ -118,4 +138,8 @@ private:
 	/** Owns MPC_AcWeather (BiomeMotionMPC), where the wind fade reads the main camera. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcAssetLibrary> Assets = nullptr;
+
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FAcGroundCoverWinterBakeTest;
+#endif
 };

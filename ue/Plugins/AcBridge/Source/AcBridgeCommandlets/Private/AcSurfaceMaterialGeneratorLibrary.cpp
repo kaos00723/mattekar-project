@@ -152,6 +152,20 @@ static bool ConnectVegetationTierGates(UMaterial* Material, UMaterialExpressionC
 	const AcWorldMaterialWeather::FConsumers Consumers(*Material);
 	const TArray<AcWorldMaterialWeather::FConsumers::FLink> Readers = Consumers.Find(Wet);
 	if (Readers.IsEmpty()) { return false; }
+	// An existing gate keeps its Off pin on the shading the film wrapped when the gate was made. A
+	// later edit that rewires the film's dry inputs (the fern tissue, #8229) would leave the Off tier
+	// drawing the old shading, so composing again points each Off pin at the film's current dry input.
+	for (const AcWorldMaterialWeather::FConsumers::FLink& Link : Readers)
+	{
+		auto* Existing = Cast<UMaterialExpressionStaticSwitchParameter>(Link.Owner);
+		const int32 Output = Link.Input ? Link.Input->OutputIndex : INDEX_NONE;
+		if (Existing && Existing->ParameterName == TEXT("SurfaceTierEnabled") && Link.Input == &Existing->A &&
+			Output >= 0 && Output < 3 && !AcWorldMaterialWeather::IsSameSource(Existing->B, *Dry[Output]))
+		{
+			Existing->Modify();
+			Existing->B = *Dry[Output];
+		}
+	}
 	// Only links the tier cannot yet switch off are rerouted, so composing again adds nothing: a
 	// tier gate, or a later stage that already feeds one (the weathered fir's film relief), stays.
 	TArray<FExpressionInput*> Links;

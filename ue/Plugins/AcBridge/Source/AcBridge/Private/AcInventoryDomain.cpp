@@ -176,6 +176,11 @@ void UAcInventoryDomain::Deinitialize()
 	Subsystem = nullptr;
 	LastItemCooldownsSeq = ~0u;
 	ItemCooldowns = FAcItemCooldownsState();
+	LootTiers.Reset();
+	bLootTiersOn = false;
+	LootTiersDetailRevision = 0;
+	LootTiersMagicGeneration = -1;
+	LootTiersMagicSpellCount = -1;
 	LastInventorySeq = ~0u;
 	LastExternalSeq = ~0u;
 	LastVendorSeq = ~0u;
@@ -280,6 +285,8 @@ void UAcInventoryDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	TickDeferredExternalClose();
 	TickVendorClose();
 	TickBackgroundAppraisal(Writer, Ctx);
+	// After the details came in this tick.
+	TickLootTiers();
 }
 
 void UAcInventoryDomain::TickPresentationScope(const FAcFrameContextV2& Ctx)

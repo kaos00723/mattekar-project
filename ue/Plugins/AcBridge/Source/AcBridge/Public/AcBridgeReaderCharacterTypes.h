@@ -91,6 +91,14 @@ struct FAcCharacterSnapshotState
 	uint64 Generation = 0;
 	uint64 TotalXp = 0;
 	uint64 AvailableXp = 0;
+	/** #8324: the player's Int64 6 and 7 (the core projection only; the bridge's snapshot has neither). */
+	int64 AvailableLuminance = 0;
+	int64 MaximumLuminance = 0;
+	/**
+	 * #8324: the session's own level table (the total XP each level begins at), from its portal DAT's XpTable (the core
+	 * projection only): a server's DATs set its highest level (Dark Destiny's ends at 126). Empty: not known here.
+	 */
+	TArray<int64> LevelThresholds;
 	uint32 Level = 0;
 	uint32 AvailableSkillCredits = 0;
 	uint32 InvalidReason = AC_CHARACTER_INVALID_NONE;

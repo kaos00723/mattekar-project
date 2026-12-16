@@ -17,7 +17,6 @@
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
-#include "Components/ProgressBar.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
@@ -75,6 +74,7 @@ void UAcActionBarWidget::NativeConstruct()
 	{
 		ApplyActionBar(FAcUiActionBarState());
 	}
+	BindCombatHits();
 	if (SpellScroll != nullptr)
 	{
 		RegisterHudPointerBlocker(SpellScroll);
@@ -137,8 +137,7 @@ void UAcActionBarWidget::NativeConstruct()
 	{
 		if (PowerSlider != nullptr)
 		{
-			PowerSlider->SetSliderBarColor(
-				AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PowerTrack, 1.0f));
+			PowerSlider->SetSliderBarColor(FLinearColor::Transparent);
 			PowerSlider->SetSliderHandleColor(AcTextStyle::Accent());
 		}
 		if (SpellScroll != nullptr)
@@ -158,6 +157,7 @@ void UAcActionBarWidget::NativeDestruct()
 {
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	SetAttackHeld(HeldAttackHeight, false);
+	UnbindCombatHits();
 	if (SpellScroll != nullptr)
 	{
 		UnregisterHudPointerBlocker(SpellScroll);
@@ -293,7 +293,8 @@ void UAcActionBarWidget::SetAttackHeld(int32 Height, bool bHeld)
 
 void UAcActionBarWidget::HandlePowerChanged(float Power)
 {
-	if (!bApplyingCombatState && ActionBarDomain != nullptr)
+	// #8553: a tooling pose (ac.ActionBar.Preview combat) sends nothing, even when the slider is dragged under it.
+	if (!bApplyingCombatState && !CombatMeterPreview.IsSet() && ActionBarDomain != nullptr)
 	{
 		ActionBarDomain->RequestAttackPower(FMath::Clamp(Power, 0.0f, 1.0f));
 	}
@@ -387,14 +388,7 @@ void UAcActionBarWidget::ApplyActionBarView(const FAcUiActionBarState& ActionBar
 			PowerSlider->SetValue(ActionBar.Combat.DesiredPower);
 		}
 		bApplyingCombatState = false;
-		const bool bShowCharge = ActionBar.Combat.bBuilding || ActionBar.Combat.bRequestHeld ||
-			ActionBar.Combat.bAutomatic;
-		if (ChargeMeter != nullptr)
-		{
-			ChargeMeter->SetPercent(ActionBar.Combat.ChargePower);
-			ChargeMeter->SetVisibility(bShowCharge ? ESlateVisibility::HitTestInvisible
-				: ESlateVisibility::Hidden);
-		}
+		ApplyCombatMeter(ActionBar);
 		const FLinearColor Selected = AcTextStyle::Color(AcTextStyle::EAcPaletteRole::AccentStrong, 1.0f);
 		const FLinearColor Idle = AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PanelRaised, 1.0f);
 		if (HighButton != nullptr)
@@ -781,22 +775,15 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 		UOverlay* TrackOverlay = WidgetTree->ConstructWidget<UOverlay>(
 			UOverlay::StaticClass(), TEXT("PowerTrackOverlay"));
 		PowerTrack->AddChild(TrackOverlay);
-		ChargeMeter = WidgetTree->ConstructWidget<UProgressBar>(
-			UProgressBar::StaticClass(), TEXT("ChargeMeter"));
-		AcTextStyle::RegisterFill(ChargeMeter, AcTextStyle::EAcPaletteRole::AccentStrong, 0.72f);
-		ChargeMeter->SetVisibility(ESlateVisibility::Hidden);
-		if (UOverlaySlot* ChargeSlot = TrackOverlay->AddChildToOverlay(ChargeMeter))
-		{
-			ChargeSlot->SetHorizontalAlignment(HAlign_Fill);
-			ChargeSlot->SetVerticalAlignment(VAlign_Fill);
-		}
+		BuildCombatMeter(*TrackOverlay);
 		PowerSlider = WidgetTree->ConstructWidget<USlider>(
 			USlider::StaticClass(), TEXT("PowerSlider"));
 		PowerSlider->SetMinValue(0.0f);
 		PowerSlider->SetMaxValue(1.0f);
 		PowerSlider->SetStepSize(0.01f);
 		PowerSlider->SetIndentHandle(false);
-		PowerSlider->SetSliderBarColor(AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PowerTrack, 1.0f));
+		// #8553: the meter under it is the bar; the slider keeps only its thumb.
+		PowerSlider->SetSliderBarColor(FLinearColor::Transparent);
 		PowerSlider->SetSliderHandleColor(AcTextStyle::Accent());
 		if (UOverlaySlot* SliderSlot = TrackOverlay->AddChildToOverlay(PowerSlider))
 		{
@@ -807,6 +794,7 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 			FText::FromString(TEXT("STRENGTH")), 9,
 			AcTextStyle::Accent());
 		PowerRow->AddChildToHorizontalBox(PowerRightLabel);
+		BuildCombatReadout(*PowerColumn);
 
 		UVerticalBox* HeightStack = WidgetTree->ConstructWidget<UVerticalBox>(
 			UVerticalBox::StaticClass(), TEXT("HeightStack"));

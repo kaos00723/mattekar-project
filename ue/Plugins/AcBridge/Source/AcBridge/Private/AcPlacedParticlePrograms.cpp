@@ -3,6 +3,7 @@
 #include "AcAssetLibrary.h"
 #include "AcBridgeReader.h"
 #include "AcFrameContext.h"
+#include "AcGlowCardLightComponent.h"
 #include "AcObjectMirror.h"
 #include "AcStaticParticles.h"
 #include "AcWorldPortalComponent.h"
@@ -179,6 +180,10 @@ void UAcEffectsDomain::UpdatePlacedParticlePrograms(const FAcFrameContextV2& Con
 				/*bExamination*/ false, /*PlacementTransform*/ nullptr, /*bPlacedObject*/ true, Object.object_id);
 			if (Program)
 			{
+				// A lightless glow fixture's halo gives way under Remastered like a placed fixture's, so it gets the
+				// same glow stand-in (#8555); a stationary creature's only indoors.
+				Program->bPlacedCreature = (Object.flags & AC_OBJ_IS_CREATURE) != 0;
+				UAcGlowCardLightComponent::Attach(*Program);
 				PlacedParticleOwners.Add(Object.object_id, {Program, Entry.ObjectEpoch, HostGeneration});
 			}
 		}

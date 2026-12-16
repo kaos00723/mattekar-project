@@ -1,5 +1,6 @@
 #include "AcExperienceBarWidget.h"
 
+#include "AcCharacterDomain.h"
 #include "AcCharacterModel.h"
 #include "AcEditHudDomain.h"
 #include "AcTextStyle.h"
@@ -8,6 +9,7 @@
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
+#include "Kit/AcUiContextMenu.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
 
@@ -16,9 +18,23 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "InputCoreTypes.h"
+
+#define LOCTEXT_NAMESPACE "MattekarExperienceBar"
 
 /** How fast the fill eases to a new share (FInterpTo's speed: most of the way in about half a second). */
 static constexpr float GAcExperienceEaseSpeed = 6.0f;
+/** #8324: the Mode option (the layout profile entry's `options`), its values in choice order. */
+static const TCHAR* const GAcExperienceModeKey = TEXT("mode");
+static const TCHAR* const GAcExperienceModeAuto = TEXT("auto");
+static const TCHAR* const GAcExperienceModeXp = TEXT("xp");
+static const TCHAR* const GAcExperienceModeLuminance = TEXT("luminance");
+/** #8324: the bar menu's entries. */
+static const FName GAcExperienceResetKey(TEXT("ResetTracking"));
+static const FName GAcExperienceReportFellowshipKey(TEXT("ReportFellowship"));
+static const FName GAcExperienceReportAllegianceKey(TEXT("ReportAllegiance"));
 
 UAcExperienceBarWidget::UAcExperienceBarWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -41,10 +57,15 @@ void UAcExperienceBarWidget::SetCharacterModel(UAcCharacterModel* InModel)
 	Refresh();
 }
 
+void UAcExperienceBarWidget::SetCharacterDomain(UAcCharacterDomain* InDomain)
+{
+	Domain = InDomain;
+}
+
 void UAcExperienceBarWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	// The viewport-sized root passes the pointer through; only the bar takes a hover (its tooltip).
+	// The viewport-sized root passes the pointer through; only the bars take a hover (the tooltip) and a right-click.
 	if (!PresentationRefreshHandle.IsValid())
 	{
 		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { ApplyTheme(); });
@@ -57,6 +78,10 @@ void UAcExperienceBarWidget::NativeConstruct()
 			(void)bEditing;
 			if (World == GetWorld())
 			{
+				if (Menu)
+				{
+					Menu->Close();
+				}
 				Refresh();
 			}
 		});
@@ -76,7 +101,25 @@ void UAcExperienceBarWidget::NativeDestruct()
 		UAcEditHudDomain::OnEditHudChanged().Remove(EditHudChangedHandle);
 		EditHudChangedHandle.Reset();
 	}
+	if (Menu)
+	{
+		Menu->Close();
+	}
 	Super::NativeDestruct();
+}
+
+/** Ease Shown toward Target on Meter (snapping when within a thousandth). */
+static void AcEaseMeter(UProgressBar* Meter, float& Shown, float Target, float DeltaTime)
+{
+	if (Meter && Shown != Target)
+	{
+		Shown = FMath::FInterpTo(Shown, Target, DeltaTime, GAcExperienceEaseSpeed);
+		if (FMath::IsNearlyEqual(Shown, Target, 0.001f))
+		{
+			Shown = Target;
+		}
+		Meter->SetPercent(Shown);
+	}
 }
 
 void UAcExperienceBarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -84,16 +127,17 @@ void UAcExperienceBarWidget::NativeTick(const FGeometry& MyGeometry, float InDel
 	// The width first, so the frame is placed at the size it paints.
 	SyncWidth(FVector2D(MyGeometry.GetLocalSize()));
 	Super::NativeTick(MyGeometry, InDeltaTime);
-	const float Target = static_cast<float>(Progress.Fraction);
-	if (Bar && ShownFraction != Target)
-	{
-		ShownFraction = FMath::FInterpTo(ShownFraction, Target, InDeltaTime, GAcExperienceEaseSpeed);
-		if (FMath::IsNearlyEqual(ShownFraction, Target, 0.001f))
-		{
-			ShownFraction = Target;
-		}
-		Bar->SetPercent(ShownFraction);
-	}
+	AcEaseMeter(Bar, ShownFraction, static_cast<float>(Progress.Fraction), InDeltaTime);
+	AcEaseMeter(LuminanceBar, ShownLuminanceFraction, static_cast<float>(Luminance.Fraction), InDeltaTime);
+}
+
+/** One kit meter: it takes the hover that shows the bar's tooltip and the right-click that opens its menu. */
+static UProgressBar* AcMakeExperienceMeter(UWidgetTree& Tree, const TCHAR* Name)
+{
+	UProgressBar* Meter = Tree.ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), Name);
+	Meter->SetVisibility(ESlateVisibility::Visible);
+	Meter->SetPercent(0.0f);
+	return Meter;
 }
 
 TSharedRef<SWidget> UAcExperienceBarWidget::RebuildWidget()
@@ -120,30 +164,89 @@ TSharedRef<SWidget> UAcExperienceBarWidget::RebuildWidget()
 		// #2660: the frame is its own resizable root; SnapResizeSize keeps the width's bounds and the height.
 		SetHudResizableRoot(Frame, FVector2D(1.0, Zone.Reserved.Y));
 
-		Bar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("ExperienceMeter"));
-		// The bar takes the hover that shows its tooltip; it takes no click.
-		Bar->SetVisibility(ESlateVisibility::Visible);
-		Bar->SetPercent(ShownFraction);
-		Frame->AddChild(Bar);
-		UAcTooltipWidget::ApplyRich(Bar, FAcUiRichTooltipProvider::CreateWeakLambda(this, [this]()
+		// #8324: luminance over XP, each filling its share of the frame's height (ApplyShape shows one or both).
+		Bars = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ExperienceBars"));
+		Bars->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		Frame->AddChild(Bars);
+		LuminanceBar = AcMakeExperienceMeter(*WidgetTree, TEXT("LuminanceMeter"));
+		Bar = AcMakeExperienceMeter(*WidgetTree, TEXT("ExperienceMeter"));
+		for (UProgressBar* Meter : {LuminanceBar.Get(), Bar.Get()})
 		{
-			return GetTooltipContent();
-		}));
+			if (UVerticalBoxSlot* MeterSlot = Bars->AddChildToVerticalBox(Meter))
+			{
+				MeterSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			}
+			UAcTooltipWidget::ApplyRich(Meter, FAcUiRichTooltipProvider::CreateWeakLambda(this, [this]()
+			{
+				return GetTooltipContent();
+			}));
+		}
+		Bar->SetPercent(ShownFraction);
+		LuminanceBar->SetPercent(ShownLuminanceFraction);
+
+		Menu = WidgetTree->ConstructWidget<UAcUiContextMenu>(UAcUiContextMenu::StaticClass(), TEXT("ExperienceMenu"));
+		Menu->OnItemChosen().AddUObject(this, &UAcExperienceBarWidget::HandleMenuChosen);
+		if (UCanvasPanelSlot* MenuSlot = Canvas->AddChildToCanvas(Menu))
+		{
+			MenuSlot->SetAutoSize(false);
+			MenuSlot->SetSize(FVector2D::ZeroVector);
+		}
 	}
 	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	ApplyShape();
 	ApplyTheme();
 	return Built;
 }
 
+void UAcExperienceBarWidget::GetElementOptions(TArray<FAcHudElementOption>& OutOptions) const
+{
+	FAcHudElementOption& Mode = OutOptions.AddDefaulted_GetRef();
+	Mode.Key = GAcExperienceModeKey;
+	Mode.Caption = LOCTEXT("ModeCaption", "Mode");
+	Mode.Choices.Add({GAcExperienceModeAuto, LOCTEXT("ModeAuto", "Auto")});
+	Mode.Choices.Add({GAcExperienceModeXp, LOCTEXT("ModeXp", "XP")});
+	Mode.Choices.Add({GAcExperienceModeLuminance, LOCTEXT("ModeLuminance", "Luminance")});
+}
+
+EAcExperienceBarMode UAcExperienceBarWidget::GetMode() const
+{
+	switch (GetElementOptionChoice(GAcExperienceModeKey))
+	{
+	case 1:
+		return EAcExperienceBarMode::Experience;
+	case 2:
+		return EAcExperienceBarMode::Luminance;
+	default:
+		return EAcExperienceBarMode::Auto;
+	}
+}
+
+void UAcExperienceBarWidget::OnElementOptionsChanged()
+{
+	Refresh();
+}
+
 FAcUiRichTooltipContent UAcExperienceBarWidget::GetTooltipContent() const
 {
-	return Model && Model->IsValid() ? AcExperienceProgress::BuildTooltip(Progress) : FAcUiRichTooltipContent();
+	if (!Model || !Model->IsValid())
+	{
+		return FAcUiRichTooltipContent();
+	}
+	const FAcProgressRates Rates = Domain ? Domain->GetProgressRates() : FAcProgressRates();
+	return AcExperienceProgress::BuildBarTooltip(Progress, Luminance, Domain ? &Rates : nullptr,
+		UAcTooltipWidget::IsFullDetailHeld());
 }
 
 FLinearColor UAcExperienceBarWidget::GetFillColorForDiagnostics() const
 {
 	return AcUiTheme::Get().Get(Progress.State == EAcExperienceState::HighestLevel ? TEXT("color.positive")
 		: TEXT("color.accent"), AcUiPresentation::IsHighContrast());
+}
+
+FLinearColor UAcExperienceBarWidget::GetLuminanceFillColorForDiagnostics() const
+{
+	return AcUiTheme::Get().Get(Luminance.IsFull() ? TEXT("color.warning") : TEXT("color.info"),
+		AcUiPresentation::IsHighContrast());
 }
 
 void UAcExperienceBarWidget::HandleCharacterChanged()
@@ -155,8 +258,11 @@ void UAcExperienceBarWidget::Refresh()
 {
 	const bool bValid = Model && Model->IsValid();
 	const FAcExperienceProgress Previous = Progress;
+	const FAcLuminanceProgress PreviousLuminance = Luminance;
 	Progress = bValid ? AcExperienceProgress::Compute(Model->GetLevel(), Model->GetTotalXp(), Model->GetAvailableXp(),
 		Model->GetLevelThresholds()) : FAcExperienceProgress();
+	Luminance = bValid ? AcExperienceProgress::ComputeLuminance(Model->GetAvailableLuminance(),
+		Model->GetMaximumLuminance()) : FAcLuminanceProgress();
 	// No character: hidden, except as Edit HUD's placeholder (its empty track).
 	SetVisibility(bValid || IsHudLayoutUnlocked() ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	// A first paint, a level gained or lost, or a new state shows at once; more XP in the same level eases there.
@@ -168,26 +274,141 @@ void UAcExperienceBarWidget::Refresh()
 			Bar->SetPercent(ShownFraction);
 		}
 	}
+	// The bank shows at once on a first paint or when it unlocks or locks; a gain or a spend eases.
+	if (!bValid || !bHasShown || PreviousLuminance.bUnlocked != Luminance.bUnlocked)
+	{
+		ShownLuminanceFraction = static_cast<float>(Luminance.Fraction);
+		if (LuminanceBar)
+		{
+			LuminanceBar->SetPercent(ShownLuminanceFraction);
+		}
+	}
 	bHasShown = bValid;
-	if (Previous.State != Progress.State)
+	ApplyShape();
+	if (Previous.State != Progress.State || PreviousLuminance.IsFull() != Luminance.IsFull())
 	{
 		ApplyTheme();
 	}
 }
 
+double UAcExperienceBarWidget::GetFrameHeight() const
+{
+	return Shape.IsSplit() ? AcUiHudZones::GExperienceSplitHeight : AcUiHudZones::GExperienceHeight;
+}
+
+void UAcExperienceBarWidget::ApplyShape()
+{
+	Shape = AcExperienceProgress::ResolveShape(GetMode(), Progress, Luminance);
+	if (Bar && LuminanceBar)
+	{
+		Bar->SetVisibility(Shape.bShowXp ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		LuminanceBar->SetVisibility(Shape.bShowLuminance ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (UVerticalBoxSlot* XpSlot = Cast<UVerticalBoxSlot>(Bar->Slot))
+		{
+			XpSlot->SetPadding(FMargin(0.0f, Shape.IsSplit() ? static_cast<float>(AcUiHudZones::GExperienceSplitGap) : 0.0f,
+				0.0f, 0.0f));
+		}
+	}
+	const float Height = static_cast<float>(GetFrameHeight());
+	if (Frame && !FMath::IsNearlyEqual(Frame->GetHeightOverride(), Height, 0.01f))
+	{
+		Frame->SetHeightOverride(Height);
+	}
+	UAcUiWindowManager* WindowManager = GetPresentingWindowManager();
+	if (!WindowManager)
+	{
+		WindowManager = UAcUiWindowManager::Get(GetWorld());
+	}
+	if (WindowManager && WindowManager->GetHudZoneOptions().bExperienceSplit != Shape.IsSplit())
+	{
+		FAcUiHudZoneOptions Options = WindowManager->GetHudZoneOptions();
+		Options.bExperienceSplit = Shape.IsSplit();
+		WindowManager->SetHudZoneOptions(Options);
+	}
+}
+
 void UAcExperienceBarWidget::ApplyTheme()
 {
-	if (!Bar)
+	if (!Bar || !LuminanceBar)
 	{
 		return;
 	}
-	// The kit meter's track and edge (as a vital meter's); the fill in horn, or positive at the highest level.
+	// The kit meter's track and edge (as a vital meter's); XP in horn, or positive at the highest level; the bank in
+	// the info tone, or the warning tone while it is full.
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
-	AcUiKitStyle::FVitalMeterPaint Paint = AcUiKitStyle::ResolveVitalMeter(EAcUiVital::Health, bHighContrast);
-	Paint.Fill = GetFillColorForDiagnostics();
-	Bar->SetWidgetStyle(AcUiKitStyle::MakeVitalMeterStyle(Paint));
-	Bar->SetFillColorAndOpacity(FLinearColor::White);
-	Bar->SetBorderPadding(FVector2D(AcUiKitMetrics::VitalMeterEdgeWidth, AcUiKitMetrics::VitalMeterEdgeWidth));
+	const auto Paint = [bHighContrast](UProgressBar& Meter, const FLinearColor& Fill)
+	{
+		AcUiKitStyle::FVitalMeterPaint MeterPaint = AcUiKitStyle::ResolveVitalMeter(EAcUiVital::Health, bHighContrast);
+		MeterPaint.Fill = Fill;
+		Meter.SetWidgetStyle(AcUiKitStyle::MakeVitalMeterStyle(MeterPaint));
+		Meter.SetFillColorAndOpacity(FLinearColor::White);
+		Meter.SetBorderPadding(FVector2D(AcUiKitMetrics::VitalMeterEdgeWidth, AcUiKitMetrics::VitalMeterEdgeWidth));
+	};
+	Paint(*Bar, GetFillColorForDiagnostics());
+	Paint(*LuminanceBar, GetLuminanceFillColorForDiagnostics());
+}
+
+FReply UAcExperienceBarWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// The right button on a bar is the bar's: its press is taken here, so it never reaches the game (Mouse Look).
+	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && !IsHudLayoutUnlocked())
+	{
+		const FVector2D Point = InMouseEvent.GetScreenSpacePosition();
+		for (const UProgressBar* Meter : {Bar.Get(), LuminanceBar.Get()})
+		{
+			if (Meter && Meter->IsVisible() && Meter->GetCachedGeometry().IsUnderLocation(Point))
+			{
+				OpenBarMenu(Point);
+				return FReply::Handled();
+			}
+		}
+	}
+	return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+}
+
+bool UAcExperienceBarWidget::OpenBarMenu(const FVector2D& ScreenPosition)
+{
+	if (!Menu || IsHudLayoutUnlocked() || !Model || !Model->IsValid())
+	{
+		return false;
+	}
+	const FText NoSession = LOCTEXT("NoSession", "Tracking isn't available right now.");
+	FAcUiMenuItem Reset;
+	Reset.Label = LOCTEXT("ResetTracking", "Reset tracking");
+	Reset.Payload.Key = GAcExperienceResetKey;
+	Reset.bEnabled = Domain != nullptr;
+	Reset.DisabledReason = Domain ? FText::GetEmpty() : NoSession;
+	FAcUiMenuItem Fellowship;
+	Fellowship.Label = LOCTEXT("ReportFellowship", "Report to fellowship");
+	Fellowship.Payload.Key = GAcExperienceReportFellowshipKey;
+	Fellowship.bEnabled = Domain != nullptr;
+	Fellowship.DisabledReason = Reset.DisabledReason;
+	Fellowship.bSeparatorBefore = true;
+	FAcUiMenuItem Allegiance;
+	Allegiance.Label = LOCTEXT("ReportAllegiance", "Report to allegiance");
+	Allegiance.Payload.Key = GAcExperienceReportAllegianceKey;
+	Allegiance.bEnabled = Domain != nullptr;
+	Allegiance.DisabledReason = Reset.DisabledReason;
+	Menu->SetItems({Reset, Fellowship, Allegiance});
+	Menu->OpenAt(ScreenPosition);
+	return true;
+}
+
+void UAcExperienceBarWidget::HandleMenuChosen(UAcUiContextMenu& ChosenMenu, const FAcUiPayload& Payload)
+{
+	ChosenMenu.Close();
+	if (!Domain)
+	{
+		return;
+	}
+	if (Payload.Key == GAcExperienceResetKey)
+	{
+		Domain->ResetProgressTracking();
+	}
+	else if (Payload.Key == GAcExperienceReportFellowshipKey || Payload.Key == GAcExperienceReportAllegianceKey)
+	{
+		Domain->ReportProgress(Payload.Key == GAcExperienceReportFellowshipKey);
+	}
 }
 
 /** #2660: Width's share of CanvasWidth in whole percents, as the profile keeps it (two decimals). */
@@ -243,12 +464,16 @@ void UAcExperienceBarWidget::ApplyWidthShare(const FVector2D& Canvas)
 	{
 		Frame->SetWidthOverride(Width);
 	}
+	// #8324: the height is the shape's whatever a resize or a reset left (they keep the size they captured).
+	const float Height = static_cast<float>(GetFrameHeight());
+	if (!FMath::IsNearlyEqual(Frame->GetHeightOverride(), Height, 0.01f))
+	{
+		Frame->SetHeightOverride(Height);
+	}
 }
 
 FVector2D UAcExperienceBarWidget::SnapResizeSize(const FVector2D& Desired, const FVector2D& Maximum) const
 {
-	FAcUiHudZoneSlot Zone;
-	AcUiHudZones::FindSlot(GetHudPanelId(), LastCanvas, Zone);
 	const double CanvasWidth = FMath::Max(1.0, LastCanvas.X);
 	// Whole percents of the width, from the least share to the most that fits the canvas as painted (Size % scales it:
 	// a margin clear at either end) and the room the press has.
@@ -268,7 +493,7 @@ FVector2D UAcExperienceBarWidget::SnapResizeSize(const FVector2D& Desired, const
 		FMath::FloorToInt32(Maximum.X / CanvasWidth * 100.0 + 0.001));
 	const int32 Percent = FMath::Clamp(FMath::RoundToInt32(Desired.X / CanvasWidth * 100.0), Least, FMath::Max(Least, Most));
 	const double Width = FMath::Min(AcUiHudZones::GetExperienceWidth(Percent / 100.0, CanvasWidth), Maximum.X);
-	return FVector2D(Width, Zone.Reserved.Y);
+	return FVector2D(Width, GetFrameHeight());
 }
 
 FVector2D UAcExperienceBarWidget::ToProfileResizableSize(const FVector2D& Size, const FVector2D& Canvas) const
@@ -280,7 +505,8 @@ FVector2D UAcExperienceBarWidget::ToProfileResizableSize(const FVector2D& Size, 
 	{
 		return FVector2D::ZeroVector;
 	}
-	return FVector2D(AcExperienceShareForWidth(Size.X, CanvasWidth), Size.Y);
+	// The height is the shape's (8, or 12 split: #8324), never the player's, so the saved one is always the single bar's.
+	return FVector2D(AcExperienceShareForWidth(Size.X, CanvasWidth), AcUiHudZones::GExperienceHeight);
 }
 
 bool UAcExperienceBarWidget::TakeProfileResizableSize(const FVector2D& Saved)
@@ -300,3 +526,5 @@ void UAcExperienceBarWidget::OnHudLayoutPointerCaptureChanged(bool bActive)
 		bLayoutCaptureEnded = true;
 	}
 }
+
+#undef LOCTEXT_NAMESPACE

@@ -6,9 +6,11 @@
 #include "AcWorldStreamer.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Math/RandomStream.h"
 #include "Util/AcSeasonVegetation.h"
+#include "Util/AcWinterShelter.h"
 
 // The 20 m source window is narrower than a 24 m cell. Even at a
 // block corner only four blocks can contribute.
@@ -45,18 +47,36 @@ static bool HasAutumnCrown(const UStaticMeshComponent& Mesh)
 	return Data.Data.IsValidIndex(Index) && Data.Data[Index] > 0.0f && Mesh.GetStaticMesh();
 }
 
-void UAcWorldStreamer::VisitAutumnCrowns(uint32 Word, const FBox& Search,
+void UAcWorldStreamer::VisitSeasonCrowns(uint32 Word, const FBox& Search, bool bOasisOrchard,
 	TFunctionRef<void(UStaticMeshComponent&, const FTransform&, int32)> Visit) const
 {
+	const auto Eligible = [bOasisOrchard](const UStaticMeshComponent& Trees)
+	{
+		return bOasisOrchard ? Trees.GetStaticMesh() && Trees.GetStaticMesh()->GetFName() == TEXT("yaraq-apple-tree")
+			: HasAutumnCrown(Trees);
+	};
+	const auto Consider = [&](UStaticMeshComponent& Trees, const FTransform& Transform, int32 Index)
+	{
+		if (bOasisOrchard)
+		{
+			const FVector Absolute = Transform.GetLocation() + FVector(Trees.GetWorld()->OriginLocation);
+			const FVector Root(Absolute.X * 0.01 - (Word >> 8) * 192.0, -Absolute.Y * 0.01 - (Word & 255) * 192.0, 0.0);
+			if (!Trees.IsVisible() || Trees.GetOwner()->IsHidden() || !IsOasisRoot(Word, Root))
+			{
+				return;
+			}
+		}
+		Visit(Trees, Transform, Index);
+	};
 	if (const TArray<TWeakObjectPtr<AActor>>* Actors = SceneActors.Find(Word))
 	{
 		for (const TWeakObjectPtr<AActor>& Weak : *Actors)
 		{
 			const AActor* Owner = Weak.Get();
 			UStaticMeshComponent* Mesh = Owner ? Cast<UStaticMeshComponent>(Owner->GetRootComponent()) : nullptr;
-			if (Mesh && HasAutumnCrown(*Mesh) && Search.IsInside(Mesh->GetComponentLocation()))
+			if (Mesh && Eligible(*Mesh) && Search.IsInside(Mesh->GetComponentLocation()))
 			{
-				Visit(*Mesh, Mesh->GetComponentTransform(), INDEX_NONE);
+				Consider(*Mesh, Mesh->GetComponentTransform(), INDEX_NONE);
 			}
 		}
 	}
@@ -65,7 +85,7 @@ void UAcWorldStreamer::VisitAutumnCrowns(uint32 Word, const FBox& Search,
 		Scenery->ForEachComponent<UInstancedStaticMeshComponent>(false,
 			[&](UInstancedStaticMeshComponent* Trees)
 			{
-				if (!HasAutumnCrown(*Trees))
+				if (!Eligible(*Trees))
 				{
 					return;
 				}
@@ -74,7 +94,7 @@ void UAcWorldStreamer::VisitAutumnCrowns(uint32 Word, const FBox& Search,
 					FTransform Transform = FTransform::Identity;
 					if (Trees->GetInstanceTransform(Index, Transform, true))
 					{
-						Visit(*Trees, Transform, Index);
+						Consider(*Trees, Transform, Index);
 					}
 				}
 			});
@@ -99,7 +119,7 @@ static FVector2f LeafDownhill(const UAcWorldStreamer& Streamer, FVector2f Root)
 	return FVector2f::ZeroVector;
 }
 
-// Match PerInstanceRandom in the crown material. VisitAutumnCrowns visits
+// Match PerInstanceRandom in the crown material. VisitSeasonCrowns visits
 // one component at a time, but the overlap indices can arrive in any order.
 static void GatherCrownVariation(const UInstancedStaticMeshComponent& Trees, TArray<float>& OutVariation)
 {
@@ -124,6 +144,8 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 	FPatch Patch;
 	static_cast<FAcDriftGround&>(Patch) = Ground;
 	Patch.Word = Word;
+	const bool bMarae = AcWinterShelter::RegionAt(Word) == EAcMusicNamedRegion::MaraeLassel;
+	Patch.bOrchard = !bMarae && Streamer.IsWinterClimateProtected(Word);
 	constexpr float Size = FPatch::CellCm;
 	// Include roots across the cell and block borders. The eligibility flag
 	// belongs to the actual outdoor tree, including standalone orchard trees.
@@ -146,18 +168,27 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 		}
 		const FVector Local = Transform.GetTranslation() - Origin;
 		const FVector2f Root(Local.X, -Local.Y);
+		if (Patch.bOrchard)
+		{
+			FTransform LocalTree = Transform;
+			LocalTree.SetTranslation(Local);
+			Patch.OrchardTrees.Add(LocalTree);
+		}
 		const FVector2f Absolute = Patch.Origin + Root;
-		const float Supply = Season.LeafSupply(Absolute, static_cast<float>(Local.Z), InstanceVariation);
+		const float Supply = Patch.bOrchard ? 0.035f : Season.LeafSupply(Absolute, static_cast<float>(Local.Z), InstanceVariation);
 		if (Supply <= 0.0f)
 		{
 			return;
 		}
 		// As for falling leaves, strip the wind clearance before sizing the crown.
+		// Coarse billboard LODs on small broadleaves inflate XY bounds past LOD0;
+		// capping by height keeps short saplings from sizing like tall crowns.
 		FBox Bounds = Tree.GetBoundingBox();
 		Bounds.Min += Tree.GetNegativeBoundsExtension();
 		Bounds.Max -= Tree.GetPositiveBoundsExtension();
 		const FVector Extent = Bounds.GetExtent() * Transform.GetScale3D().GetAbs();
-		const float Radius = FMath::Clamp(static_cast<float>((Extent.X + Extent.Y) * 0.5), 90.0f, 410.0f);
+		const float Horizontal = static_cast<float>((Extent.X + Extent.Y) * 0.5);
+		const float Radius = FMath::Clamp(FMath::Min(Horizontal, static_cast<float>(Extent.Z * 0.87)), 40.0f, 410.0f);
 		FCrown& Crown = Patch.Trees.AddDefaulted_GetRef();
 		Crown.Root = Root;
 		Crown.Radius = Radius;
@@ -171,12 +202,13 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 	const int32 Y = Key.Y % 8;
 	for (uint32 Block : LeafSourceBlocks(Key))
 	{
-		Streamer.VisitAutumnCrowns(Block, Search, Add);
+		Streamer.VisitSeasonCrowns(Block, Search, Patch.bOrchard, Add);
 	}
 	if (Patch.Trees.IsEmpty())
 	{
 		return;
 	}
+	const FLinearColor Shelter = bMarae ? AcWinterShelter::ShelterCorners(Streamer, Word) : FLinearColor::Transparent;
 	constexpr int32 Side = FPatch::ControlSide;
 	for (int32 I = 0; I <= Side; ++I)
 	{
@@ -196,8 +228,16 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 				// A bare verge can be the boundary of grass with mud or
 				// marsh, even where there is no painted road.
 				FSample& Sample = Patch.Samples[I][J];
+				if (bMarae)
+				{
+					Type = AcWinterShelter::MaraeDressingType(Type, Shelter, (X + U) / 8.0f, (Y + V) / 8.0f);
+				}
 				Sample.bTurf = Type == 1 || Type == 3 || Type == 9 || Type == 21;
 				Sample.bLand = Sample.bTurf || Type == 4 || Type == 5 || Type == 7 || Type == 8;
+				if (Patch.bOrchard)
+				{
+					Sample.bLand = Type == 1 || Type == 3 || Type == 9;
+				}
 				Sample.Path = Type == 4 || Type == 5 || Type == 7 ? 1.0f : Road;
 				Sample.Shelter = 1.0f - Exposure;
 			}

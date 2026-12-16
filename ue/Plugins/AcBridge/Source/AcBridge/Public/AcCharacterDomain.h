@@ -4,6 +4,7 @@
 #include "AcDomain.h"
 #include "AcBridgeReaderTypes.h"
 #include "AcCharacterModel.h"
+#include "AcProgressRateTracker.h"
 #include "AcCharacterDomain.generated.h"
 
 class UAcBridgeSubsystem;
@@ -145,6 +146,15 @@ public:
 	FVector2D GetCharacterSheetFrameSize() const;
 	bool ConfigureCharacterSheetDiagnostic(
 		bool bVisible, int32 Tab, const FString& SearchText);
+	/** #8324: what the character earned this session and how fast (the experience bar's tooltip). */
+	FAcProgressRates GetProgressRates() const;
+	/** #8324: the bar's "Reset tracking": the session starts over now. */
+	void ResetProgressTracking();
+	/**
+	 * #8324: post the session's summary (AcExperienceProgress::BuildReport) to the fellowship's channel (else the
+	 * allegiance's), as the plugin trackers' report did. False when nothing could be sent (no character or no chat).
+	 */
+	bool ReportProgress(bool bFellowship);
 	/** A skill's catalog definition (ADR 0018), or null when the catalog did not load or has no such skill. */
 	const FAcCharacterCatalogEntry* FindSkillDefinition(uint32 SkillId) const
 	{
@@ -196,6 +206,8 @@ private:
 	TMap<uint32, FAcCharacterCatalogEntry> AugmentationDefinitions;
 	TArray<uint32> AugmentationOrder;
 	TArray<int64> LevelThresholds;
+	/** #8324: the session's XP and luminance gains, observed each tick (also in Original View, which has no bar). */
+	FAcProgressRateTracker ProgressTracker;
 	uint32 LastCharacterSeq = 0;
 	/** v107 (#1926): the last buff-split tail read, attached to the model when it matches. */
 	uint32 LastBuffSplitSeq = 0;

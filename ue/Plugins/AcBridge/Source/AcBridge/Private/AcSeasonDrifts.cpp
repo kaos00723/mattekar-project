@@ -471,10 +471,7 @@ void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 	}
 	if (bAutumn)
 	{
-		if (!Streamer.IsWinterClimateProtected(Word))
-		{
-			StartLeaves(Streamer, Key, Word, Origin, Patch);
-		}
+		StartLeaves(Streamer, Key, Word, Origin, Patch);
 		return;
 	}
 	// Sample the same terrain control grid used for surface weather (roads, coverage and regional

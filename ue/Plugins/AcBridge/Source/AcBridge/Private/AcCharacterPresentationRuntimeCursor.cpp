@@ -7,6 +7,7 @@ FAcActorMirrorState& UAcCharacterPresentationDomain::UpdateRuntimeAnimationCurso
 {
 	const AcObject& Object = Published.Object;
 	FAcActorMirrorState& State = PresentationStates.FindOrAdd(Object.object_id);
+	State.RestingSupportLiftCm = Mirror && !bDyingCreature ? Mirror->GetRestingSupportLift(Object.object_id) : 0.0;
 	if (State.AnimationCursorSetupId != Object.setup_id)
 	{
 		State.AnimationCursor.Reset();

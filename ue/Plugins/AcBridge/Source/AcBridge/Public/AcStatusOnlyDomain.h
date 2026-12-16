@@ -18,6 +18,7 @@ class UAcTeleportGate;
 class UAcUiModel;
 class UGameViewportClient;
 struct FAcStatusOnlyPanelSnapshot;
+class FAcStatusOnlyWindow;
 
 /** Focus/hibernation state tracked by UAcStatusOnlyDomain (#8437). */
 enum class EAcStatusOnlyState : uint8
@@ -79,8 +80,8 @@ private:
  *
  * Registered last in UAcBridgeSubsystem::Domains (ADR 0010) so every domain its status presentation
  * reads (character, vitals, target, radar/position, link status, chat, lobby, legacy view, teleport gate)
- * has already ticked this frame. IsWorldPresentationDomain() stays false so it continues polling focus
- * while hibernated and wakes presentation immediately on refocus.
+ * has already ticked this frame. Focus loss can start hibernation. Restore or the bound action
+ * ends it, without needing the world presentation domains to run while parked.
  */
 UCLASS()
 class ACBRIDGE_API UAcStatusOnlyDomain final : public UAcDomain
@@ -101,6 +102,7 @@ public:
 	EAcStatusOnlyState GetState() const { return StateMachine.GetState(); }
 	float GetUnfocusedElapsedSeconds() const { return StateMachine.GetUnfocusedElapsedSeconds(); }
 	bool IsStatusPanelMounted() const { return StatusPanel.IsValid(); }
+	bool IsStatusWindowActive() const { return StatusWindow.IsValid(); }
 
 	static float GetDebounceSeconds();
 	static float GetMaxFps();
@@ -109,6 +111,7 @@ private:
 	friend class FAcStatusOnlyDirectHibernateResumeTest;
 
 	void RestorePresentation();
+	void RestoreStatusWindow();
 	void EnsureStatusPanel(UGameViewportClient& Viewport);
 	void RemoveStatusPanel();
 	FAcStatusOnlyPanelSnapshot BuildPanelSnapshot(const FAcFrameContextV2& Ctx) const;
@@ -131,9 +134,11 @@ private:
 	TObjectPtr<UAcUiModel> UiModel = nullptr;
 
 	TSharedPtr<SAcStatusOnlyPanel> StatusPanel;
+	TSharedPtr<FAcStatusOnlyWindow> StatusWindow;
 	TWeakObjectPtr<UGameViewportClient> PanelViewport;
 
 	FAcStatusOnlyStateMachine StateMachine;
 	EAcStatusOnlyManualOverride ManualOverride = EAcStatusOnlyManualOverride::None;
 	bool bOwnedHibernation = false;
+	bool bCompactPanel = false;
 };

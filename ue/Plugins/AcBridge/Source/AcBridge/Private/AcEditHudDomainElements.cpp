@@ -77,6 +77,8 @@ void UAcEditHudDomain::RefreshElementMenu()
 	State.Name = AcUiPanels::GetDisplayName(MenuElementId);
 	State.bCanHide = Panel->CanHideElement();
 	State.bHidden = Panel->IsElementHidden();
+	State.bAsksBeforeHide = UAcEditHudDomain::AsksBeforeHidingElementId(MenuElementId);
+	State.bShowsWhileTyping = MenuElementId == FName(AcLayoutProfileFormat::ChatPanelKey);
 	State.bCanScale = Panel->CanScaleElement();
 	State.Scale = Panel->GetElementScale();
 	State.Opacity = Panel->GetElementOpacity();

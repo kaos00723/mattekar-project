@@ -12,11 +12,13 @@
 #include "AcRetailUserPreferences.h"
 #include "AcUiModel.h"
 #include "Kit/AcUiTabGroupDrag.h"
+#include "InputCoreTypes.h"
 #include "AcChatDomain.generated.h"
 
 class FConfigFile;
 class IInputProcessor;
 struct FKeyEvent;
+class UAcBridgeInput;
 class UAcBridgeSubsystem;
 class UAcChatSettingsWidget;
 class UAcChatWidget;
@@ -64,6 +66,12 @@ public:
 	bool HandleChatActionKeyDown(const FKeyEvent& Event);
 	/** End a catalog key press, so only repeats of a claimed down are consumed. */
 	void HandleChatActionKeyUp(const FKeyEvent& Event);
+	/**
+	 * #8565: `ui.chat_window_toggle` (unbound by default): hide the Chat window, or show it again, as Edit HUD's "Show on
+	 * the HUD" does, saved in the layout profile. Refused while Edit HUD is open (its session holds Chat's look until
+	 * Done). Incoming lines still reach the log and RynthLink; Enter still opens the entry (UAcChatWidget::RevealForCompose).
+	 */
+	bool ToggleChatWindowShown();
 	/** Select the first attached tab that shows tells (else one that shows chat) and prefill a tell. */
 	bool BeginTellRecipient(const FString& Recipient, bool bFromRetailLog = false);
 	/**
@@ -71,8 +79,6 @@ public:
 	 * as a tell to an NPC goes to the selected object by IID: ACE hears a tell by name only for a player.
 	 */
 	bool BeginTellSpeaker(const FString& Name, uint32 Iid);
-	/** #8433: the selected object's name, for the Chat menu's "Tell <name>"; empty with nothing or the player selected. */
-	FString GetTellSelectionName() const;
 	/** A tab on the Chat window's strip shows chat, so BeginTellRecipient has an entry to fill. */
 	bool CanBeginTell() const { return !FindTellTab().IsEmpty(); }
 	/**
@@ -101,13 +107,19 @@ public:
 	void BindNotifications(UAcNotificationsDomain* Notifications);
 
 	/**
-	 * A key-down no other preprocessor claimed (the start-key watcher, review C9-3). "/" or "@" on the
-	 * player's keyboard layout, pressed while the game viewport has the keyboard (no text field, the
-	 * console closed, no modal, review panel or legacy view owning the keys) and bound exactly to no
-	 * action, opens the Chat window's entry for the character it types (a Chat window showing a tab with
-	 * no chat, Combat, shows its first tab that has chat first). True: claimed, the game never sees it.
+	 * A key-down no other preprocessor claimed (the start-key watcher, review C9-3), pressed while the game viewport
+	 * has the keyboard (no text field, the console closed, no modal, review panel or legacy view owning the keys),
+	 * opens the Chat window's entry for a start action (#8569: ui.chat_start_slash, ui.chat_start_at; a Chat window
+	 * showing a tab with no chat, Combat, shows its first tab that has chat first):
+	 * - the key that types "/" or "@" on the player's keyboard layout, while that action is bound to its layout key
+	 *   and the chord is bound exactly to no other action: the entry opens now and the key types the character there;
+	 * - a key bound to the action: the entry opens when the key is released (HandleStartKeyUp), with the character
+	 *   added, so a character the key itself types never lands there.
+	 * Unbound, a start key reaches the game. True: claimed, the game never sees it (nor a held key's repeats).
 	 */
 	bool HandleStartKeyDown(const FKeyEvent& Event);
+	/** The release of a bound start key (HandleStartKeyDown) opens the entry with its character. */
+	void HandleStartKeyUp(const FKeyEvent& Event);
 	/**
 	 * Ctrl+C while a chat window has a log selection copies it (the start-key watcher sees it first), unless a
 	 * text field with selected text has the keyboard (its own copy), a modal or the console owns the keys, or the
@@ -331,6 +343,7 @@ public:
 private:
 	friend class UAcChatWidget;
 	friend class FAcChatEntryToggleTest;
+	friend class FAcChatStartKeyActionsTest;
 	friend struct FAcChatRetailTestAccess;
 	const TArray<FAcOriginalViewTextRun>* FindRetailHistory(int32 FloatingIndex) const;
 	bool IsRetailLineAfterHistory(const FAcChatLogLine& Line) const;
@@ -480,6 +493,13 @@ private:
 	/** "/" and "@" open the entry (AcChatStartKeys), registered while the domain is. */
 	TSharedPtr<IInputProcessor> StartKeyWatcher;
 	TSet<FName> ClaimedChatActionKeys;
+	/** #8569: a bound start key held down (HandleStartKeyDown), and the character its release types into the entry. */
+	FKey PendingStartKey;
+	TCHAR PendingStartCharacter = 0;
+	/** Bring a tab that shows chat forward and open the entry for a start key, Character added when not 0. */
+	bool OpenEntryForStart(TCHAR Character);
+	/** Why a start key, pressed or released now, stays the game's (the keyboard is elsewhere); nullptr when chat may take it. */
+	const TCHAR* FindStartKeyDeclineReason(const UAcBridgeInput& Input) const;
 	FAcChatHistory ChatHistory;
 	FString ChatHistoryPath;
 	/** Lines sent while saving was blocked are in ChatHistory: the next save reads the file again first. */

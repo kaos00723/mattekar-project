@@ -10,23 +10,25 @@
 // #8100: the player's animation cursor stops where its update skips the motion step, and retail's gates for that
 // (portal space, an unloaded cell, parenting, the Frozen and Hidden states, an asleep object) leave nothing else in
 // the log. A clip with a frame rate held at one frame while every update skips its step for WarnAfterSeconds is a
-// stall: this names it once, with that gate. A stepped update is never a stall even when the sampled frame repeats:
+// stall: this names it once, with that gate. A stepped cycle is never a stall even when the sampled frame repeats:
 // a short loop wraps back to its initial frame exactly, so a pump in step with it samples the same frame each time.
+// A stepped link is: it plays once and hands over to the next clip, so a link that stepped updates hold on one frame
+// for WarnAfterSeconds is being put back on that frame every update, and that is named too (gate=stepped).
 class FAcNativeMotionStallWatch final
 {
 public:
 	static constexpr double WarnAfterSeconds = 10.0;
 
-	/** Returns true once when the cursor has not moved for WarnAfterSeconds while its updates skipped the step. */
+	/** Returns true once when the cursor has not moved for WarnAfterSeconds while it should have. */
 	bool Observe(const std::optional<AcCore::FMotionCursor>& Cursor, uint32 PlaybackGeneration,
 		AcCore::EMotionStepGate Gate, bool bTeleportPending, double Now)
 	{
-		const bool bMoving =
-			Cursor && std::abs(Cursor->Clip.FrameRate) > 0.0f && Gate != AcCore::EMotionStepGate::Stepped;
-		if (!bMoving || bTeleportPending || !IsSameCursor(*Cursor, PlaybackGeneration))
+		const bool bCanStall = Cursor && std::abs(Cursor->Clip.FrameRate) > 0.0f &&
+			(Gate != AcCore::EMotionStepGate::Stepped || !Cursor->bCyclic);
+		if (!bCanStall || bTeleportPending || !IsSameCursor(*Cursor, PlaybackGeneration))
 		{
 			Reset();
-			if (bMoving && !bTeleportPending)
+			if (bCanStall && !bTeleportPending)
 			{
 				Last = Cursor;
 				LastGeneration = PlaybackGeneration;

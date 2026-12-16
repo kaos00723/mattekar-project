@@ -121,7 +121,12 @@ bool AcOriginalView::FScene::AppendRooms(const FRoomViews& Views, const FAcFrame
 			FAcScenePlacement{0, 0, Data->AcPos, Data->AcRot, 1.0f}, Origin);
 		const FPortalWindowRange Windows = Room.CellId == Views.ViewerCell
 			? FPortalWindowRange{} : AddPortalWindows(OutFrame, Room.Windows);
-		const AcOriginalViewScenePrivate::FOriginalViewRoomLighting Lighting{Windows, Ambient, ShellDeviceLights, StaticLights};
+		// Retail's DrawEnvCell submits a visible cell's whole built mesh: the portal walk only chose the cell, and
+		// the depth buffer sorts its shell against the others. A shell can reach past its own portals (a staircase
+		// whose foot stands in the next room), so clipping it to its window cut the steps off behind the nearer
+		// floor. Building rooms seen from outside keep their entrance window.
+		const FPortalWindowRange ShellWindows = Views.ViewerCell ? FPortalWindowRange{} : Windows;
+		const AcOriginalViewScenePrivate::FOriginalViewRoomLighting Lighting{ShellWindows, Ambient, ShellDeviceLights, StaticLights};
 		const int32 Before = OutFrame.Draws.Num();
 		AcOriginalViewScenePrivate::AppendOriginalViewGeometry(*Mesh, Transform, Camera, OutFrame, MissingDraws,
 			[&](int32 Slot, FAcRuntimeMaterialBindingData& OutBinding, UTexture2D*& OutTexture, FDraw& OutDraw)
@@ -180,7 +185,10 @@ bool AcOriginalView::FScene::AppendRooms(const FRoomViews& Views, const FAcFrame
 	TSet<const AcOriginalViewEntityPart*> AdmittedParts;
 	for (const FRoomGeometry& Room : Geometry)
 	{
-		const AcOriginalViewScenePrivate::FOriginalViewRoomLighting Lighting{Room.Windows, Ambient, DeviceLights, StaticLights};
+		// Retail admits a cell's static by its drawing sphere against the cell's views and draws it whole, as the
+		// shell above; it can stand across a portal just as a staircase does.
+		const AcOriginalViewScenePrivate::FOriginalViewRoomLighting Lighting{Room.Windows, Ambient, DeviceLights,
+			StaticLights, Views.ViewerCell != 0};
 		const int32 Before = OutFrame.Draws.Num();
 		for (const FAcScenePlacement& Static : Room.Cell->Statics)
 		{

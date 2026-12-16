@@ -20,8 +20,7 @@ bool FAcPreWorldSeasonsNoticeGateTest::RunTest(const FString& Parameters)
 	Player.bSettingsIdle = true;
 	TestTrue(TEXT("A player's first character list shows it"), AcPreWorldSeasons::ShouldShowNotice(Player));
 
-	// #8231: showing the notice does not mark it seen; leaving character select unanswered (server swap or relaunch)
-	// shows it again until the player answers it.
+	// #8231: leaving character select without acknowledging the notice shows it again next time.
 	AcPreWorldSeasons::FNoticeGate Showing = Player;
 	Showing.bShowing = true;
 	TestTrue(TEXT("While shown and unanswered it stays up"), AcPreWorldSeasons::ShouldShowNotice(Showing));
@@ -32,7 +31,10 @@ bool FAcPreWorldSeasonsNoticeGateTest::RunTest(const FString& Parameters)
 	Answer.bShowing = true;
 	Answer.bAutoShowAllowed = true;
 	Answer.bSettingsIdle = true;
-	TestTrue(TEXT("Answering a showing automatic notice records it as seen"),
+	TestFalse(TEXT("Without Got it, showing the notice, opening Season options and pressing Escape record nothing"),
+		AcPreWorldSeasons::ShouldRecordNoticeAnswer(Answer));
+	Answer.bAcknowledged = true;
+	TestTrue(TEXT("Got it on a showing automatic notice records it as seen"),
 		AcPreWorldSeasons::ShouldRecordNoticeAnswer(Answer));
 
 	AcPreWorldSeasons::FNoticeAnswerGate NotShowingAnswer = Answer;

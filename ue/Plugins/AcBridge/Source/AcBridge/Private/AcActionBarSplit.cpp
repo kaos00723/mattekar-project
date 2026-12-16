@@ -350,7 +350,10 @@ void UAcActionBarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 	// #7443: the combat ticks follow the options screen, and Repeat Attacks pulses while a repeat runs.
 	if (CombatPane && CombatPane->IsVisible())
 	{
-		RefreshCombatOptions(FPlatformTime::Seconds());
+		const double NowSeconds = FPlatformTime::Seconds();
+		RefreshCombatOptions(NowSeconds);
+		// #8553: the band follows the character's skill and the option, and the flashes fade.
+		RefreshCombatMeter(NowSeconds);
 	}
 }
 

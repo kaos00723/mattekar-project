@@ -572,10 +572,17 @@ void UAcStaticParticleComponent::VisitPlacedCards(const FVector& Camera,
 void UAcStaticParticleComponent::SetPlacedState(uint32 CellId, bool bOwnerVisible, bool bDrawPrimitives, bool bReplaced)
 {
 	const bool bPlacementChanged = ParentCellId != CellId || bPlacedVisible != bOwnerVisible;
+	const uint32 PreviousCellId = ParentCellId;
 	ParentCellId = CellId;
 	bPlacedVisible = bOwnerVisible;
 	bPlacedDrawPrimitives = bDrawPrimitives;
 	bPlacedReplaced = bReplaced;
+	// A server object's glow stand-in was chosen for the cell it stood in (#8555). A session program (a
+	// mobile creature's, a player's, a missile's) never has one.
+	if (PreviousCellId != CellId && bPlacedObject && !bSessionDriven && !bExamination)
+	{
+		UAcGlowCardLightComponent::ReattachForMove(*this, PreviousCellId);
+	}
 	if (bPlacementChanged && bDormant && IsCellEligible())
 	{
 		SetComponentTickIntervalAndCooldown(0.0f);
@@ -640,6 +647,9 @@ UAcStaticParticleComponent* UAcEffectsDomain::AttachStaticParticleProgram(AActor
 		StaticParticleProgramPruneAt = FMath::Max(64, StaticParticlePrograms.Num() * 2);
 	}
 	StaticParticlePrograms.Add(Program);
+	// A server object's program keeps the other fixture stand-ins to the world's scenery. Its glow stand-in
+	// (a Virindi cache's halo, #8555) is attached by the placed-program owner, which knows whether the object
+	// is a stationary creature (UAcEffectsDomain::UpdatePlacedParticlePrograms).
 	if (bPlacedObject) { return Program; }
 	if (!bExamination) { UAcFixtureSmokeComponent::AttachProgram(*Program); }
 	if (!PlacementTransform && !bExamination)

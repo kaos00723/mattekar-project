@@ -12,7 +12,8 @@ class UAcActionBarDomain;
 class UAcActionBarSlotWidget;
 class UCanvasPanel;
 class UHorizontalBox;
-class UProgressBar;
+class UAcAttackPowerMeter;
+class UOverlay;
 class UScrollBox;
 class USlider;
 class UTextBlock;
@@ -221,6 +222,18 @@ public:
 	void PreviewGridForTooling(const FIntPoint& Shape, bool bVertical);
 	/** Put back the size and scroll the bar had before the first PreviewGridForTooling (nothing without one). */
 	void ClearGridPreview();
+	/** #8553 tooling (ac.ActionBar.Preview combat): a combat pose drawn over the live snapshot, never sent. */
+	struct FCombatMeterPreview
+	{
+		FAcUiCombatBarState Combat;
+		/** Draw the band whatever the character's skill (the gallery's synthetic character has none). */
+		bool bBand = false;
+		/** Hold the release flash, and the reckless-hit flash, at full strength. */
+		bool bReleaseFlash = false;
+		bool bRecklessFlash = false;
+	};
+	void PreviewCombatMeterForTooling(const FCombatMeterPreview& Preview);
+	void ClearCombatMeterPreview();
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -392,6 +405,19 @@ private:
 	void RefreshCombatOptions(double NowSeconds);
 	void HandleCombatOptionChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
 
+	/**
+	 * #8553 (AcActionBarCombatMeter.cpp): the attack bar's painted meter under the power slider (the Recklessness band,
+	 * the charge toward the asked-for notch, a release flash), and the line under it: "55% power" and the RECKLESS tag,
+	 * dim outside the band, lit inside it, flashing when the server says a hit was reckless.
+	 */
+	void BuildCombatMeter(UOverlay& TrackOverlay);
+	void BuildCombatReadout(UVerticalBox& PowerColumn);
+	void ApplyCombatMeter(const FAcUiActionBarState& ActionBar);
+	void RefreshCombatMeter(double NowSeconds);
+	void BindCombatHits();
+	void UnbindCombatHits();
+	UFUNCTION() void HandleCombatHitForMeter(const FAcUiCombatHit& Hit);
+
 	/** The frame: as wide as the spell pane, or the combat pane's 720 in melee and missile stance (#2528 S2). */
 	UPROPERTY(Transient) TObjectPtr<USizeBox> ActionBarFrame = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> SpellPane;
@@ -425,7 +451,16 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CombatModeText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PowerRightLabel;
 	UPROPERTY(Transient) TObjectPtr<USlider> PowerSlider;
-	UPROPERTY(Transient) TObjectPtr<UProgressBar> ChargeMeter;
+	UPROPERTY(Transient) TObjectPtr<UAcAttackPowerMeter> PowerMeter = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> PowerReadout = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UBorder> RecklessChip = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> RecklessChipText = nullptr;
+	/** The combat snapshot the meter shows, its stance, and the starts of the release and reckless-hit flashes. */
+	FAcUiCombatBarState MeterCombat;
+	bool bMeterMelee = true;
+	double MeterFlashStartSeconds = -1.0;
+	double ChipFlashStartSeconds = -1.0;
+	TOptional<FCombatMeterPreview> CombatMeterPreview;
 	UPROPERTY(Transient) TObjectPtr<UButton> HighButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> MediumButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> LowButton;

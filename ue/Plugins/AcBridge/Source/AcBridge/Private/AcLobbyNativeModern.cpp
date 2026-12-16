@@ -20,6 +20,8 @@ void UAcLobbyDomain::ApplyNativeModernBehaviours(const UWorld* World)
 	static const FName CreatureSeparation(TEXT("gameplay.modern.creature_separation"));
 	static const FName FirmMeleeStops(TEXT("gameplay.modern.firm_melee_stops"));
 	static const FName EarlyAutoTarget(TEXT("gameplay.modern.early_auto_target"));
+	static const FName NearestMeleeTarget(TEXT("gameplay.modern.nearest_melee_target"));
+	static const FName ClosestMissileTarget(TEXT("gameplay.modern.closest_missile_target"));
 	FAcNativeSession* Session = FindNativeInWorldSession();
 	if (!Session)
 	{
@@ -34,5 +36,7 @@ void UAcLobbyDomain::ApplyNativeModernBehaviours(const UWorld* World)
 		MattekarModernBehaviours::IsModern(CreatureSeparation, World) ? static_cast<uint8>(Variant) : 0, Tuning);
 	// ADR 0060 Firm Melee Stops (#7283): ticked, the player stops dead where a run-in reaches its target.
 	Session->SetArrivalSlideScale(MattekarModernBehaviours::IsModern(FirmMeleeStops, World) ? 0.0f : 1.0f);
-	Session->SetEarlyAutoTarget(MattekarModernBehaviours::IsModern(EarlyAutoTarget, World));
+	Session->SetAutoTargetOptions(MattekarModernBehaviours::IsModern(EarlyAutoTarget, World),
+		MattekarModernBehaviours::IsModern(NearestMeleeTarget, World),
+		MattekarModernBehaviours::IsModern(ClosestMissileTarget, World));
 }

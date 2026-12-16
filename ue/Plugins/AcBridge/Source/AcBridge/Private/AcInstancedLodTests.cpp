@@ -70,6 +70,63 @@ bool FAcInstancedLodMatchTest::RunTest(const FString&)
 	}
 	Gpu->MarkAsGarbage();
 
+	// Bare Winter trees keep wider swap spacing at Low (0.25 -> 0.82) and Medium (0.50 -> 0.88)
+	// across both GPU-scene and hierarchical copies so open sightlines do not cluster swaps (#8512).
+	if (UStaticMesh* BareTree = LoadObject<UStaticMesh>(nullptr, TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/WinterTrees/SM_Bare_temperate-wind-broadleaf.SM_Bare_temperate-wind-broadleaf")))
+	{
+		BareTree->WaitForPendingInitOrStreaming();
+		UInstancedStaticMeshComponent* BareGpu = NewObject<UInstancedStaticMeshComponent>(GetTransientPackage());
+		BareGpu->SetStaticMesh(BareTree);
+		AcInstancedLod::MatchComponentSwaps(*BareGpu);
+		UHierarchicalInstancedStaticMeshComponent* BareHism =
+			NewObject<UHierarchicalInstancedStaticMeshComponent>(GetTransientPackage());
+		BareHism->SetStaticMesh(BareTree);
+		AcInstancedLod::MatchComponentSwaps(*BareHism);
+
+		const float GpuBase = AcInstancedLod::MatchScale(*BareGpu);
+		const float HismBase = AcInstancedLod::MatchScale(*BareHism);
+		{
+			FAcConsoleVariableOverride Foliage;
+			Foliage.Apply(TEXT("foliage.LODDistanceScale"), TEXT("0.25"));
+			IConsoleManager::Get().CallAllConsoleVariableSinks();
+			TestEqual(TEXT("bare tree GPU-scene copy floors Low scale to 0.82"),
+				BareGpu->GetLODDistanceScale(), GpuBase * 0.82f, 1.0e-4f);
+			TestEqual(TEXT("bare tree HISM counter-scales Low to effective 0.82"),
+				BareHism->GetLODDistanceScale() * 0.25f, HismBase * 0.82f, 1.0e-4f);
+
+			Foliage.Apply(TEXT("foliage.LODDistanceScale"), TEXT("0.5"));
+			IConsoleManager::Get().CallAllConsoleVariableSinks();
+			TestEqual(TEXT("bare tree GPU-scene copy remaps Medium scale to 0.88"),
+				BareGpu->GetLODDistanceScale(), GpuBase * 0.88f, 1.0e-4f);
+			TestEqual(TEXT("bare tree HISM counter-scales Medium to effective 0.88"),
+				BareHism->GetLODDistanceScale() * 0.50f, HismBase * 0.88f, 1.0e-4f);
+
+			Foliage.Apply(TEXT("foliage.LODDistanceScale"), TEXT("1.0"));
+			IConsoleManager::Get().CallAllConsoleVariableSinks();
+			TestEqual(TEXT("bare tree GPU-scene copy keeps 1.0 at High"),
+				BareGpu->GetLODDistanceScale(), GpuBase, 1.0e-4f);
+			TestEqual(TEXT("bare tree HISM keeps 1.0 at High"),
+				BareHism->GetLODDistanceScale(), HismBase, 1.0e-4f);
+
+			Foliage.Apply(TEXT("foliage.LODDistanceScale"), TEXT("0"));
+			IConsoleManager::Get().CallAllConsoleVariableSinks();
+			TestEqual(TEXT("bare tree GPU-scene copy skips remap at zero foliage scale"),
+				BareGpu->GetLODDistanceScale(), 0.0f, 1.0e-4f);
+			TestEqual(TEXT("bare tree HISM skips counter-scale at zero foliage scale"),
+				BareHism->GetLODDistanceScale(), HismBase, 1.0e-4f);
+
+			Foliage.Restore();
+			IConsoleManager::Get().CallAllConsoleVariableSinks();
+		}
+		BareGpu->MarkAsGarbage();
+		BareHism->MarkAsGarbage();
+	}
+	else
+	{
+		AddError(TEXT("bare winter tree mesh missing"));
+	}
+
 	// The proxy scales its sphere by the instances' average scale (the middle of the per-axis
 	// range) before adding the material's WPO allowance; a plain component scales the asset
 	// bounds alone. Banner cloth carries a 40 cm allowance.

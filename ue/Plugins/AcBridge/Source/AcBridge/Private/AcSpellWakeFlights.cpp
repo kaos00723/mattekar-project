@@ -4,9 +4,9 @@
 
 // A projectile has moved when it went further than this between frames, cm.
 static constexpr double AcWakeStillCm = 1.0;
-// Slower than this is not a flight (a spent missile settling, its drawn place drifting), cm/s: a spell's bolt flies at
-// over ten metres a second.
-static constexpr double AcWakeFlyingCmPerSecond = 300.0;
+// Slower than this is not a flight (a spent missile settling, its drawn place drifting), cm/s: a Ring spell expands
+// around 195 cm/s while bolts fly over ten metres a second; settling drift stays below 120 cm/s.
+static constexpr double AcWakeFlyingCmPerSecond = 150.0;
 // Further than this between two frames is a jump (a rebase the origin did not explain, a reused id), not a flight: the
 // wake starts again where it landed, cm.
 static constexpr double AcWakeJumpCm = 2000.0;
@@ -23,11 +23,12 @@ void FAcSpellWakeFlights::Finish(const FStretch& Stretch)
 	}
 }
 
-void FAcSpellWakeFlights::Observe(uint32 ObjectId, const FVector& AbsoluteCm, double Now, const FAcSpellWake& Wake)
+bool FAcSpellWakeFlights::Observe(uint32 ObjectId, const FVector& AbsoluteCm, double Now, const FAcSpellWake& Wake,
+	FStep* OutStep)
 {
 	if (AbsoluteCm.ContainsNaN() || !(Wake.Strength > 0.0f))
 	{
-		return;
+		return false;
 	}
 	FFlight* Flight = Flights.Find(ObjectId);
 	if (!Flight)
@@ -35,7 +36,7 @@ void FAcSpellWakeFlights::Observe(uint32 ObjectId, const FVector& AbsoluteCm, do
 		FFlight& Started = Flights.Add(ObjectId);
 		Started.Current = FStretch{AbsoluteCm, AbsoluteCm, Now, Now, Wake};
 		Started.bSeen = true;
-		return;
+		return false;
 	}
 	Flight->bSeen = true;
 	FStretch& Current = Flight->Current;
@@ -46,15 +47,16 @@ void FAcSpellWakeFlights::Observe(uint32 ObjectId, const FVector& AbsoluteCm, do
 	{
 		// Holding still, or settling slower than anything flies (spent where it struck): its stretch's end ages, and
 		// the wake behind it rings down.
-		return;
+		return false;
 	}
 	if (StepCm > AcWakeJumpCm)
 	{
 		Finish(Current);
 		Current = FStretch{AbsoluteCm, AbsoluteCm, Now, Now, Wake};
 		Flight->bFlew = false;
-		return;
+		return false;
 	}
+	const FVector PreviousEnd = Current.End;
 	Flight->bFlew = true;
 	const FVector Laid = Current.End - Current.Start;
 	const double LaidCm = Laid.Size();
@@ -62,11 +64,18 @@ void FAcSpellWakeFlights::Observe(uint32 ObjectId, const FVector& AbsoluteCm, do
 	{
 		Finish(Current);
 		Current = FStretch{Current.End, AbsoluteCm, Current.EndSeconds, Now, Wake};
-		return;
 	}
-	Current.End = AbsoluteCm;
-	Current.EndSeconds = Now;
-	Current.Wake = Wake;
+	else
+	{
+		Current.End = AbsoluteCm;
+		Current.EndSeconds = Now;
+		Current.Wake = Wake;
+	}
+	if (OutStep)
+	{
+		*OutStep = FStep{PreviousEnd, AbsoluteCm, Step / StepCm, Wake};
+	}
+	return true;
 }
 
 void FAcSpellWakeFlights::Burst(const FVector& AbsoluteCm, double Now, const FAcSpellWake& Wake)
@@ -78,17 +87,44 @@ void FAcSpellWakeFlights::Burst(const FVector& AbsoluteCm, double Now, const FAc
 	}
 }
 
+bool FAcSpellWakeFlights::EndFlight(uint32 ObjectId, const FVector* ImpactAbsoluteCm, FEnded& OutEnded,
+	bool bRequireFlew)
+{
+	FFlight* Flight = Flights.Find(ObjectId);
+	if (!Flight)
+	{
+		return false;
+	}
+	FStretch Last = Flight->Current;
+	const bool bHadFlight = Flight->bFlew;
+	if (ImpactAbsoluteCm && !ImpactAbsoluteCm->ContainsNaN() &&
+		FVector::DistSquared(Last.End, *ImpactAbsoluteCm) <= AcWakeJumpCm * AcWakeJumpCm)
+	{
+		Last.End = *ImpactAbsoluteCm;
+	}
+	Finish(Last);
+	Flights.Remove(ObjectId);
+	if (bRequireFlew && !bHadFlight)
+	{
+		return false;
+	}
+	OutEnded = FEnded{ObjectId, Last.End, (Last.End - Last.Start).GetSafeNormal(), Last.Wake};
+	return true;
+}
+
 void FAcSpellWakeFlights::Build(double Now, const FVector& OriginCm, float Scale, AcWindWake::FState& OutState,
 	TArray<FEnded>* OutEnded)
 {
 	for (auto It = Flights.CreateIterator(); It; ++It)
 	{
-		if (!It.Value().bSeen)
+		const bool bStalledAfterFlight = It.Value().bFlew &&
+			(Now - It.Value().Current.EndSeconds) >= StallImpactSeconds;
+		if (!It.Value().bSeen || bStalledAfterFlight)
 		{
 			const FStretch& Last = It.Value().Current;
 			if (OutEnded && It.Value().bFlew)
 			{
-				OutEnded->Add({Last.End, (Last.End - Last.Start).GetSafeNormal(), Last.Wake});
+				OutEnded->Add({It.Key(), Last.End, (Last.End - Last.Start).GetSafeNormal(), Last.Wake});
 			}
 			Finish(Last);
 			It.RemoveCurrent();
@@ -208,4 +244,108 @@ void FAcSpellWindupBursts::Forget(double Now)
 			It.RemoveCurrent();
 		}
 	}
+}
+
+void FAcSpellWakeProjectileTracker::MarkLaunched(uint32 ObjectId, uint32 OwnerSerial, double Now)
+{
+	if (ObjectId == 0u)
+	{
+		return;
+	}
+	// A fresh Launch means a new projectile incarnation on ObjectId; drop any stale impact suppression.
+	Impacted.Remove(ObjectId);
+	Launched.Add(ObjectId, FEntry{OwnerSerial, Now, false});
+}
+
+void FAcSpellWakeProjectileTracker::MarkImpacted(uint32 ObjectId, uint32 OwnerSerial, double Now)
+{
+	if (ObjectId == 0u)
+	{
+		return;
+	}
+	uint32 EffectiveSerial = OwnerSerial;
+	if (EffectiveSerial == 0u)
+	{
+		if (const FEntry* LaunchEntry = Launched.Find(ObjectId))
+		{
+			EffectiveSerial = LaunchEntry->OwnerSerial;
+		}
+	}
+	Impacted.Add(ObjectId, FEntry{EffectiveSerial, Now, true});
+}
+
+void FAcSpellWakeProjectileTracker::ObserveFrameMissile(uint32 ObjectId, uint32 OwnerSerial)
+{
+	if (FEntry* LaunchEntry = Launched.Find(ObjectId))
+	{
+		if (SerialConflicts(LaunchEntry->OwnerSerial, OwnerSerial))
+		{
+			Launched.Remove(ObjectId);
+		}
+		else
+		{
+			if (LaunchEntry->OwnerSerial == 0u && OwnerSerial != 0u)
+			{
+				LaunchEntry->OwnerSerial = OwnerSerial;
+			}
+			LaunchEntry->bSeenInFrame = true;
+		}
+	}
+	if (FEntry* ImpactEntry = Impacted.Find(ObjectId))
+	{
+		if (SerialConflicts(ImpactEntry->OwnerSerial, OwnerSerial))
+		{
+			Impacted.Remove(ObjectId);
+		}
+		else
+		{
+			if (ImpactEntry->OwnerSerial == 0u && OwnerSerial != 0u)
+			{
+				ImpactEntry->OwnerSerial = OwnerSerial;
+			}
+			ImpactEntry->bSeenInFrame = true;
+		}
+	}
+}
+
+bool FAcSpellWakeProjectileTracker::IsLaunched(uint32 ObjectId, uint32 OwnerSerial) const
+{
+	const FEntry* Entry = Launched.Find(ObjectId);
+	return Entry && !SerialConflicts(Entry->OwnerSerial, OwnerSerial);
+}
+
+bool FAcSpellWakeProjectileTracker::IsImpacted(uint32 ObjectId, uint32 OwnerSerial) const
+{
+	const FEntry* Entry = Impacted.Find(ObjectId);
+	return Entry && !SerialConflicts(Entry->OwnerSerial, OwnerSerial);
+}
+
+void FAcSpellWakeProjectileTracker::Prune(double Now, const TSet<uint32>& PresentMissiles)
+{
+	for (auto It = Launched.CreateIterator(); It; ++It)
+	{
+		const bool bPresent = PresentMissiles.Contains(It.Key());
+		const double Age = Now - It.Value().TimeSeconds;
+		const bool bLeftAfterSeen = It.Value().bSeenInFrame && !bPresent;
+		const bool bUnseenExpired = !It.Value().bSeenInFrame && Age > LaunchUnseenKeepSeconds;
+		if (bLeftAfterSeen || bUnseenExpired || Age > LaunchKeepSeconds || Age < 0.0)
+		{
+			It.RemoveCurrent();
+		}
+	}
+	for (auto It = Impacted.CreateIterator(); It; ++It)
+	{
+		const bool bPresent = PresentMissiles.Contains(It.Key());
+		const double Age = Now - It.Value().TimeSeconds;
+		if (!bPresent || Age > ImpactKeepSeconds || Age < 0.0)
+		{
+			It.RemoveCurrent();
+		}
+	}
+}
+
+void FAcSpellWakeProjectileTracker::Reset()
+{
+	Launched.Reset();
+	Impacted.Reset();
 }

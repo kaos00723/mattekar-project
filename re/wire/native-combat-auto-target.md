@@ -27,7 +27,7 @@ combat mode and attack paths, with no weapon-specific range in Auto Target.
 The native worker waits until portal travel completes before consuming a
 combat mode change or acquisition trigger, so selection uses the landed scene.
 
-## Candidate order
+## Retail candidate order
 
 The player's CurrentAttacker instance ID (private quality 0x0B) comes first
 if an incoming attack was recorded strictly less than 15 seconds ago and the
@@ -46,3 +46,17 @@ A target moving out of attack range is not an acquisition trigger by
 itself. When the selection owner clears a target due to object loss, the
 selection-change rule applies. The separate rules that retain or clear a
 target as it leaves the view belong to selection, rather than this ranking.
+
+## Native options
+
+Outside Original View, ADR 0060
+adds two independent ranking choices. Melee defaults to the Closest Monster
+search among creatures within an estimated 1 m gap between scaled bodies
+(`FPlayerMovement::IsWithinObjectRange`), then all eligible monsters. Missile
+can opt into Closest Monster directly. Both searches exclude confirmed deaths.
+Clearing either box restores the recent-attacker shortcut for that stance.
+
+Early Auto Target can independently advance selection at confirmed death
+before removal, using the active stance ranking. Only this timing option
+triggers acquisition on a death signal. The character option and mode gates
+apply to all three switches.

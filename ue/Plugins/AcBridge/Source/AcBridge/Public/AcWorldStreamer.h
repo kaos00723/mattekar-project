@@ -198,20 +198,17 @@ public:
 	 *  (issue #1269). */
 	const TSet<uint32>& GetRealizedExteriorLandblocksCached() const;
 	void PublishParticleCellAdmission(const FWorldPresentationContextV1& World, FAcParticleCells& OutCells) const;
-	/** Bumped on every mutation of TerrainActors / SceneActors / SceneryActors; consumers that
-	 *  derive state from realized residency (the water staging pump) key their change detection
-	 *  on it. */
+	/** Changes whenever streamed terrain, scene or scenery actors change residency. */
 	uint64 GetResidencyRevision() const { return ResidencyRevision; }
 	uint64 GetWaterOwnershipRevision() const { return WaterOwnershipRevision; }
 	AActor* GetTerrainActorForBiome(uint32 LandblockWord) const;
 	const FAcVolcanicGroundEnvelope* FindVolcanicGroundEnvelope(uint32 LandblockWord) const;
 	/** Whether every static object of the landblock has spawned (an outdoor fire's kit would have). */
 	bool IsLandblockSceneBuilt(uint32 LandblockWord) const { return SceneActors.Contains(LandblockWord); }
-	/** The landblock's realized static placements of one model (each its own actor; an instanced batch is not
-	 *  one), found by the model each build stamped on it; none while the scene is not built. */
+	/** Realized standalone placements of one source model in this block. Excludes instanced scenery. */
 	void FindSceneActors(uint32 LandblockWord, uint32 ModelId, TArray<AActor*>& OutActors) const;
-	/** Broadleaf sources for seasonal litter and leaf fall. Standalone trees use INDEX_NONE. */
-	void VisitAutumnCrowns(uint32 Word, const FBox& Search,
+	/** Broadleaves eligible for autumn colour, or just the oasis orchard. Standalone trees use INDEX_NONE. */
+	void VisitSeasonCrowns(uint32 Word, const FBox& Search, bool bOasisOrchard,
 		TFunctionRef<void(UStaticMeshComponent&, const FTransform&, int32)> Visit) const;
 	/** Visible Autumn leaf drift strength (scuff at feet, or radius litter density + turn) in rebased UE space. */
 	float LeafScuffLevel(const FVector& Feet, float Visible) const;
@@ -432,6 +429,9 @@ public:
 	bool SampleTerrainWord(uint32 LandblockWord, const FVector& AcLocalOrigin, uint16& OutWord) const;
 	/** Autumn grass uses the same woodland and wetland neighbourhood as the terrain, in local AC metres. */
 	float SampleAutumnWoodland(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
+	/** Grass within arid land, at a plant root in local AC metres. Never opens the weather climate. */
+	float SampleOasisGrass(uint32 LandblockWord, const FVector& AcLocalOrigin, float Aridity) const;
+	bool IsOasisRoot(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 	/** Site load at an AC landblock-local position, before season weight. Can exceed one. Zero on unknown terrain. */
 	float SampleWinterLoad(uint32 LandblockWord, const FVector& AcLocalOrigin) const;
 	float SampleWinterCover(uint32 LandblockWord, const FVector& AcLocalOrigin) const; // The load capped at full cover.
@@ -1199,7 +1199,6 @@ private:
 	void PruneTownWear(const TSet<uint32>& KeepWords);
 	mutable TArray<float> SpringAridityBlocks; // #8111: lazy per-block values, negative until computed.
 	mutable TArray<float> WinterShelterBlocks; // #8155: the same, for the Winter shelter.
-	mutable TArray<bool> WarmRegionBlocks; // #8155: landblocks in a warm named region, loaded on first use.
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SurfaceWeatherMIDRoots;
 	/** Preserve dynamic palette/override sources while a live weather wrapper refers back to them.

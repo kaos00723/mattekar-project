@@ -158,6 +158,15 @@ namespace AcInputKeys
 	 * (AcBridgeInputPreprocessor.cpp) and sends this key instead, so it binds like any other.
 	 */
 	ACBRIDGE_API extern const FKey NumPadEnter;
+	/**
+	 * #8569: "the key that types / (or @) on the player's keyboard layout", the chat start actions' default chords. No
+	 * device sends them: the chat domain finds the layout's key for the character (AcChatStartKeys) and runs the action
+	 * while it is bound to this key. Only that action may hold one (IsChordAllowed).
+	 */
+	ACBRIDGE_API extern const FKey TypedSlash;
+	ACBRIDGE_API extern const FKey TypedAt;
+	/** The chat start action a typed character's key belongs to; NAME_None for any other key. */
+	ACBRIDGE_API FName TypedCharacterAction(const FKey& Key);
 	/** Add the keys above to EKeys: module startup, before any binding is read. */
 	void Register();
 }
@@ -292,4 +301,8 @@ namespace AcInputActionCatalog
 
 	/** #3698: retail's 18 item shortcut slots, `item_shortcut.1` to `item_shortcut.18`. */
 	inline constexpr int32 ItemShortcutKeyCount = 18;
+
+	/** #8569: the chat start actions, "/" and "@" (bound to AcInputKeys::TypedSlash / TypedAt by default). */
+	inline const FName ChatStartSlashAction{TEXT("ui.chat_start_slash")};
+	inline const FName ChatStartAtAction{TEXT("ui.chat_start_at")};
 }

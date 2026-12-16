@@ -43,10 +43,95 @@ void UAcSettingsWidget::AddExamineSpellDescriptionsRow()
 		FMargin(0.0f, 8.0f));
 }
 
+void UAcSettingsWidget::AddColorItemsByCantripRow()
+{
+	// #8221 (the user's calls of 15 December): an experimental option, off by default.
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("ColorItemsByCantrip"),
+		NSLOCTEXT("MattekarSettings", "ColorItemsByCantrip", "Color Items by Cantrip"),
+		NSLOCTEXT("MattekarSettings", "ColorItemsByCantripDescription",
+			"Items glow by their best cantrip: green Minor, teal Moderate, blue Major, purple Epic, orange Legendary. A dashed edge marks a magic item not yet examined; open containers are examined for you."),
+		ColorItemsByCantripCheckBox), FMargin(0.0f, 8.0f));
+	ColorItemsByCantripValue = MakeBody(WidgetTree, TEXT("ColorItemsByCantripValue"), FText::GetEmpty());
+	AddVertical(SettingsRows, ColorItemsByCantripValue);
+	if (ColorItemsByCantripCheckBox)
+	{
+		ColorItemsByCantripCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
+			&UAcSettingsWidget::HandleColorItemsByCantripChanged);
+	}
+}
+
+void UAcSettingsWidget::RefreshColorItemsByCantripRow(const FMattekarLocalSettingsValues& Draft,
+	const FMattekarLocalSettingsValues& Committed)
+{
+	using AcSettingsWidgetPrivate::OnOffText;
+	using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
+	const bool bChanged = Draft.bColorItemsByCantrip != Committed.bColorItemsByCantrip;
+	if (ColorItemsByCantripCheckBox)
+	{
+		ColorItemsByCantripCheckBox->SetIsChecked(Draft.bColorItemsByCantrip);
+		SetSettingsAccessibleText(ColorItemsByCantripCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "ColorItemsByCantripAccessible",
+				"Color Items by Cantrip, current {0}{1}, default off. Items glow in their best cantrip's color. Apply to commit."),
+			OnOffText(Draft.bColorItemsByCantrip),
+			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
+	}
+	SetRowValue(ColorItemsByCantripValue, OnOffText(Draft.bColorItemsByCantrip), bChanged);
+}
+
+void UAcSettingsWidget::HandleColorItemsByCantripChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftColorItemsByCantrip(bChecked); }
+}
+
+void UAcSettingsWidget::AddRecklessnessOnMissileRow()
+{
+	// #8553 (the user's call of 15 December): retail draws the band in melee only; ACE applies Recklessness to missile
+	// attacks too, so this experimental option, off by default, draws it there as well.
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("RecklessnessOnMissile"),
+		NSLOCTEXT("MattekarSettings", "RecklessnessOnMissile", "Show Recklessness on Missile"),
+		NSLOCTEXT("MattekarSettings", "RecklessnessOnMissileDescription",
+			"Draw the Recklessness band on the attack bar in missile combat too. The original game shows it for melee only; whether it counts for missile attacks depends on the server."),
+		RecklessnessOnMissileCheckBox), FMargin(0.0f, 8.0f));
+	RecklessnessOnMissileValue = MakeBody(WidgetTree, TEXT("RecklessnessOnMissileValue"), FText::GetEmpty());
+	AddVertical(SettingsRows, RecklessnessOnMissileValue);
+	if (RecklessnessOnMissileCheckBox)
+	{
+		RecklessnessOnMissileCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
+			&UAcSettingsWidget::HandleRecklessnessOnMissileChanged);
+	}
+}
+
+void UAcSettingsWidget::RefreshRecklessnessOnMissileRow(const FMattekarLocalSettingsValues& Draft,
+	const FMattekarLocalSettingsValues& Committed)
+{
+	using AcSettingsWidgetPrivate::OnOffText;
+	using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
+	const bool bChanged = Draft.bRecklessnessOnMissile != Committed.bRecklessnessOnMissile;
+	if (RecklessnessOnMissileCheckBox)
+	{
+		RecklessnessOnMissileCheckBox->SetIsChecked(Draft.bRecklessnessOnMissile);
+		SetSettingsAccessibleText(RecklessnessOnMissileCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "RecklessnessOnMissileAccessible",
+				"Show Recklessness on Missile, current {0}{1}, default off. Draws the Recklessness band in missile combat too. Apply to commit."),
+			OnOffText(Draft.bRecklessnessOnMissile),
+			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
+	}
+	SetRowValue(RecklessnessOnMissileValue, OnOffText(Draft.bRecklessnessOnMissile), bChanged);
+}
+
+void UAcSettingsWidget::HandleRecklessnessOnMissileChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftRecklessnessOnMissile(bChecked); }
+}
+
 void UAcSettingsWidget::ClearItemTooltipComparisonRowWidgets()
 {
 	ItemTooltipComparisonCheckBox = nullptr;
 	ItemTooltipComparisonValue = nullptr;
+	ColorItemsByCantripCheckBox = nullptr;
+	ColorItemsByCantripValue = nullptr;
+	RecklessnessOnMissileCheckBox = nullptr;
+	RecklessnessOnMissileValue = nullptr;
 }
 
 void UAcSettingsWidget::RefreshItemTooltipComparisonRow(const FMattekarLocalSettingsValues& Draft,

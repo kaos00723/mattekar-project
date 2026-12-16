@@ -14,6 +14,7 @@ static constexpr const TCHAR* AcSpellWakeSchema = TEXT("mattekar.spell-wakes.v1"
 bool FAcSpellWakeTable::LoadFromString(const FString& Json, FString& OutError)
 {
 	Projectiles.Reset();
+	FallbackWake = FAcSpellWake{1.5f, 210.0f, 0.35f, FName(TEXT("magic"))};
 	TSharedPtr<FJsonObject> Root;
 	FString Schema;
 	const TSharedPtr<FJsonObject>* Elements = nullptr;
@@ -42,6 +43,10 @@ bool FAcSpellWakeTable::LoadFromString(const FString& Json, FString& OutError)
 		}
 		Wakes.Add(Element.Key, FAcSpellWake{static_cast<float>(Strength), static_cast<float>(Reach),
 			static_cast<float>(Spread), FName(*Element.Key)});
+	}
+	if (const FAcSpellWake* Magic = Wakes.Find(TEXT("magic")))
+	{
+		FallbackWake = *Magic;
 	}
 	for (const TPair<FString, TSharedPtr<FJsonValue>>& Weenie : (*Weenies)->Values)
 	{

@@ -30,11 +30,14 @@
 #include "AcDrudgeSecretDoor.h"
 #include "AcRuntimeContentCacheDomain.h"
 #include "AcRuntimeSkeletalCacheDomain.h"
+#include "AcRuntimeSkeletalMesh.h"
+#include "AcRestingPropSettleComponent.h"
 #include "AcDomainProfile.h"
 #include "Util/AcMeshCollision.h"
 
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/SkeletalMeshActor.h"
@@ -82,7 +85,7 @@ void AttachAnimatedFixture(AActor& Actor, const AcObject& Object, bool bMeshPend
 	// Keep the native skeletal fixture and its interaction; replace its visible shell. A character's parts
 	// are its body and gear, never props.
 	const uint32 SetupId = Object.setup_id;
-	const bool bResting = !bMeshPending && (!bRecolored || !Finish.IsNone());
+	const bool bResting = !bMeshPending && (!bRecolored || !Finish.IsNone() || AcAuthoredProp::AdmitsRecolored(SetupId));
 	const bool bNoDraw = (Object.flags & AC_OBJ_NODRAW) != 0;
 	const bool bCharacter = (Object.flags & (AC_OBJ_IS_PLAYER | AC_OBJ_IS_CREATURE)) != 0;
 	const bool bComposite = !bCharacter && AcAuthoredProp::Role(SetupId) == AcAuthoredProp::ERole::None;
@@ -105,6 +108,27 @@ void UAcObjectMirror::ReconcileMirroredFixture(AActor* Actor, const AcObject& Ob
 	UAcFixtureSmokeComponent::ReconcileMirror(*Actor, Obj, State.FixtureSmoke);
 	// Only surveyed strongbox recolors have an authored palette. Scope its retained match to this Setup.
 	if (State.RecoloredSetupId != Obj.setup_id) { State.ChestFinish = NAME_None; }
+	if (State.PaletteTintSetupId != Obj.setup_id)
+	{
+		State.PaletteTintSetupId = 0;
+		State.PaletteCosDelta = 0.0f;
+		State.PaletteSinFactor = 0.0f;
+	}
+	float BaseHueDeg = 0.0f;
+	float BaseSat = 0.0f;
+	uint32 RampStart = 0u;
+	if (Pass.Ctx.Frame &&
+		AcAuthoredProp::PaletteTintBase(AcAuthoredProp::Role(Obj.setup_id), BaseHueDeg, BaseSat, RampStart))
+	{
+		float CosDelta = 0.0f;
+		float SinFactor = 0.0f;
+		if (ResolvePaletteHueShift(*Pass.Ctx.Frame, Obj.object_id, BaseHueDeg, BaseSat, RampStart, CosDelta, SinFactor))
+		{
+			State.PaletteTintSetupId = Obj.setup_id;
+			State.PaletteCosDelta = CosDelta;
+			State.PaletteSinFactor = SinFactor;
+		}
+	}
 	const bool bRecolored = LatchRecolor(State.RecoloredSetupId, Obj, Pass.RecoloredObjects.Contains(Obj.object_id));
 	// Camera collision for static world fixtures (walls, Lifestones, scenery) so the orbit
 	// camera can't pass through them. The bridge sets SOLID only for non-ethereal objects
@@ -122,6 +146,10 @@ void UAcObjectMirror::ReconcileMirroredFixture(AActor* Actor, const AcObject& Ob
 				CanPresentAuthoredFixture(Obj, IsHeld(Obj.object_id), State.bStaticMeshPending, bRecolored);
 			UAcAuthoredPropComponent::Attach(*SMC, Obj.setup_id, bResting, (Obj.flags & AC_OBJ_NODRAW) != 0,
 				Obj.weenie_class_id, nullptr, NAME_None, Obj.object_id);
+			if (State.PaletteTintSetupId == Obj.setup_id)
+			{
+				UAcAuthoredPropComponent::SetPaletteTint(*SMC, State.PaletteCosDelta, State.PaletteSinFactor);
+			}
 			// A server Torch on its wall burns the wall torch kit, as a placed one does (#4615).
 			UAcWallTorchComponent::ReconcileMirror(*SMC, Obj, bResting, Assets.Get());
 			// So does a Gharu'ndim Lamp hung in a house, on the terrace's lantern (#4660).
@@ -155,6 +183,11 @@ void UAcObjectMirror::ReconcileMirroredFixture(AActor* Actor, const AcObject& Ob
 		// A server Drudge Bonfire, mirrored on a rig, burns the A-frame's fire as a placed one does (#4777).
 		if (ASkeletalMeshActor* Skeletal = Cast<ASkeletalMeshActor>(Actor))
 		{
+			if (State.PaletteTintSetupId == Obj.setup_id)
+			{
+				UAcAuthoredPropComponent::SetPaletteTint(*Skeletal->GetSkeletalMeshComponent(),
+					State.PaletteCosDelta, State.PaletteSinFactor);
+			}
 			UAcFireplaceFireComponent::ReconcileMirror(*Skeletal->GetSkeletalMeshComponent(), Obj,
 				CanPresentAuthoredFixture(Obj, IsHeld(Obj.object_id), State.bSkeletalMeshPending, bRecolored), Assets.Get());
 		}
@@ -211,4 +244,46 @@ void UAcObjectMirror::ReconcileAnimatedFixtureCamera(AActor& Actor, const AcObje
 		State.bCameraProxyBlocking = bBlocks;
 		State.CameraProxyRigMesh = RigMesh;
 	}
+}
+
+void UAcObjectMirror::UpdateRestingSupport(AActor& Actor, const AcObject& Object, const FVector& NativeLocation,
+	FAcActorMirrorState& State, bool bTargetChanged) const
+{
+	const UWorld* World = Actor.GetWorld();
+	const ASkeletalMeshActor* Skeletal = Cast<ASkeletalMeshActor>(&Actor);
+	const bool bTableware = AcAuthoredProp::IsTableware(AcAuthoredProp::Role(Object.setup_id));
+	constexpr uint32 RestingPlacement = 101;
+	const bool bRestingPose = Object.placement_id == RestingPlacement || Object.placement_id == 0;
+	if (!Skeletal || !World || State.bSkeletalMeshPending || State.bEverMissile || !bRestingPose ||
+		(Object.flags & (AC_OBJ_NODRAW | AC_OBJ_IS_MISSILE | AC_OBJ_HOUSE_HOOK | AC_OBJ_IS_DOOR)) != 0 ||
+		(!bTableware && !IsLooseObjectFlags(Object.flags)) || !WantsStaticPlacement(Object.flags, IsHeld(Object.object_id)) ||
+		!UAcRestingPropSettleComponent::IsMirroredSupportSettleEnabled(*World))
+	{
+		State.RestingSupportLiftCm = 0.0;
+		State.NextRestingSupportCheckSeconds = 0.0;
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	if (!bTargetChanged && Now < State.NextRestingSupportCheckSeconds)
+	{
+		return;
+	}
+	State.NextRestingSupportCheckSeconds = Now + 0.5;
+	const USkeletalMeshComponent* Rig = Skeletal->GetSkeletalMeshComponent();
+	const USkeletalMesh* Mesh = Rig->GetSkeletalMeshAsset();
+	const UAcRuntimeSkeletalCacheDomain* Rigs = Subsystem->GetDomain<UAcRuntimeSkeletalCacheDomain>();
+	const FAcRuntimeSkeletalBoundsBasis* Basis = Mesh && Rigs && Rig->ShouldRender() ? Rigs->FindBoundsBasis(*Mesh) : nullptr;
+	if (!Basis)
+	{
+		State.RestingSupportLiftCm = 0.0;
+		return;
+	}
+	// Authored tableware is eligible at its placed scale. Other loose props must be small in
+	// their posed frame. Anchor the probe at the client placement, before the visual offset.
+	const FBox Posed = FAcRuntimeSkeletalMesh::MeasureComponentPose(*Basis, Rig->GetComponentSpaceTransforms());
+	FTransform NativeTransform = Rig->GetComponentTransform();
+	NativeTransform.SetLocation(NativeLocation);
+	State.RestingSupportLiftCm = Posed.IsValid ? UAcRestingPropSettleComponent::MeasureMirroredSupportLift(
+		Actor, Posed.TransformBy(NativeTransform), Posed.GetSize() * NativeTransform.GetScale3D().GetAbs(), bTableware) : 0.0;
 }

@@ -136,6 +136,7 @@ void UAcVendorWidget::ApplyListRows(const FAcUiVendor& Vendor, const TArray<FAcU
 		if (UAcUiItemSlot* ItemSlot = Row->GetCellItemSlot(ListItem))
 		{
 			ItemSlot->SetCount(SlotCount(Item));
+			ItemSlot->SetLootTier(Domain ? Domain->GetLootTier(Item.Iid, Item.UiEffects, false) : EAcUiLootTier::None);
 		}
 		Row->SetCellText(ListName, ItemName(Item.Name));
 		Row->SetCellCurrency(ListPrice, Item.UnitPrice, PriceIcon);
@@ -331,6 +332,7 @@ void UAcVendorWidget::ApplyStagedRows(const FAcUiVendor& Vendor, const TArray<FA
 		if (Item != nullptr)
 		{
 			Line.Item->SetArt(ResolveArt(*Item, Line.Rim));
+			Line.Item->SetLootTier(Domain ? Domain->GetLootTier(Item->Iid, Item->UiEffects, false) : EAcUiLootTier::None);
 		}
 		else
 		{

@@ -256,6 +256,23 @@ bool FAcExperienceZoneTest::RunTest(const FString& Parameters)
 			}
 		}
 		TestTrue(Case + TEXT(": under the combat cluster"), Bar.Min.Y >= Reserved(TEXT("ActionBar"), View).Max.Y);
+
+		// #8324: split (luminance over XP), 12 tall on the same bottom edge, still clear of every other zone.
+		FAcUiHudZoneOptions Split;
+		Split.bExperienceSplit = true;
+		FBox2D SplitBar(ForceInit);
+		AcUiHudZones::FindReservedRect(TEXT("Experience"), View, SplitBar, Split);
+		TestTrue(Case + TEXT(": split, 12 tall on the same bottom edge"),
+			FMath::IsNearlyEqual(SplitBar.GetSize().Y, 12.0, 0.01) && FMath::IsNearlyEqual(SplitBar.Max.Y, View.Y - 4.0, 0.01));
+		for (const FName Id : AcUiHudZones::GetZonedIds())
+		{
+			if (Id != FName(TEXT("Experience")))
+			{
+				FBox2D Other(ForceInit);
+				AcUiHudZones::FindReservedRect(Id, View, Other, Split);
+				TestFalse(FString::Printf(TEXT("%s: split, clear of %s"), *Case, *Id.ToString()), Overlaps(SplitBar, Other));
+			}
+		}
 	}
 	return true;
 }
@@ -548,6 +565,101 @@ bool FAcExperienceWidthGripTest::RunTest(const FString& Parameters)
 			Frame.Min.X >= 24.0 - 0.5 && Frame.Max.X <= Canvas.X - 24.0 + 0.5 && Frame.GetSize().X > Canvas.X * 0.6);
 		TestTrue(TEXT("Cancel"), Mode.EditHud->Cancel());
 	}
+	return true;
+}
+
+// #8324: the bar by the character and its Mode: XP alone until luminance unlocks, then luminance over XP, 12 tall with
+// the zone following, then luminance alone at the table's highest level; its colours; a forced Mode kept in the profile;
+// the right-click menu outside Edit HUD only.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcExperienceSplitTest,
+	"Mattekar.UI.Experience.Split",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcExperienceSplitTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcExperienceBarTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the painted experience bar is not measured"));
+		return true;
+	}
+	FWidthMode Mode;
+	if (!TestNotNull(TEXT("the bar is created"), Mode.Bar))
+	{
+		return false;
+	}
+	UAcExperienceBarWidget& Bar = *Mode.Bar;
+	const AcUiPointerTests::FUiPointerTestWindow Window(Mode.Viewport.Layer, FIntPoint(1920, 1080));
+	Window.Paint();
+	Window.Paint();
+	FBox2D Frame(ForceInit);
+	FVector2D Canvas = FVector2D::ZeroVector;
+	TestTrue(TEXT("no luminance: XP alone"), Bar.GetShape() == FAcExperienceBarShape{true, false});
+	TestTrue(TEXT("laid out"), Mode.Measure(Frame, Canvas));
+	TestEqual(TEXT("one bar, 8 tall"), Frame.GetSize().Y, 8.0, 0.01);
+
+	// Nalicana's test done: the server sets a cap, and the bar splits.
+	FAcUiModelTestAccess::SetLuminance(*Mode.Model, 250000, 1000000);
+	SetCharacter(*Mode.Model, 2, 1444, 50);
+	Window.Paint();
+	Window.Paint();
+	TestTrue(TEXT("luminance: split"), Bar.GetShape().IsSplit());
+	TestEqual(TEXT("the bank's share at once"), Bar.GetShownLuminanceFraction(), 0.25f, 0.0001f);
+	Mode.Measure(Frame, Canvas);
+	TestEqual(TEXT("two bars, 12 tall"), Frame.GetSize().Y, 12.0, 0.01);
+	TestTrue(TEXT("the zone follows"), Mode.WindowManager->GetHudZoneOptions().bExperienceSplit);
+	const bool bHighContrast = AcUiPresentation::IsHighContrast();
+	TestTrue(TEXT("the bank in the info tone"),
+		Bar.GetLuminanceFillColorForDiagnostics().Equals(AcUiTheme::Get().Get(TEXT("color.info"), bHighContrast)));
+	TestTrue(TEXT("the tooltip shows the bank"), Bar.GetTooltipContent().ToText().ToString().Contains(
+		TEXT("Luminance: 250,000 of 1,000,000 (25.0%)")));
+	TestTrue(TEXT("the menu opens on a right-click"), Bar.OpenBarMenu(Canvas * 0.5));
+
+	// A resize while split saves the single bar's height, never the split's.
+	if (!TestTrue(TEXT("Edit HUD opens split"), Mode.EditHud->Begin()))
+	{
+		return false;
+	}
+	Window.Paint();
+	Window.Paint();
+	TestTrue(TEXT("the grip drags while split"), Mode.DragGrip(FVector2D(Canvas.X * 0.05, 0.0)));
+	Window.Paint();
+	Window.Paint();
+	TestTrue(TEXT("Done"), Mode.EditHud->Done());
+	const FAcLayoutEntry* Resized = Mode.WindowManager->GetLayoutProfiles().Find(TEXT("Experience"));
+	TestTrue(TEXT("the saved height is the single bar's"), Resized && Resized->bHasSize &&
+		FMath::IsNearlyEqual(Resized->Size.Y, 8.0, 1e-9));
+	Mode.Measure(Frame, Canvas);
+	TestEqual(TEXT("still split, 12 tall"), Frame.GetSize().Y, 12.0, 0.01);
+
+	// The table's highest level: luminance alone, full and warning.
+	FAcUiModelTestAccess::SetLuminance(*Mode.Model, 1000000, 1000000);
+	SetCharacter(*Mode.Model, 4, 6000, 0);
+	Window.Paint();
+	Window.Paint();
+	TestTrue(TEXT("the highest level: luminance alone"), Bar.GetShape() == FAcExperienceBarShape{false, true});
+	Mode.Measure(Frame, Canvas);
+	TestEqual(TEXT("one bar again"), Frame.GetSize().Y, 8.0, 0.01);
+	TestFalse(TEXT("the zone with it"), Mode.WindowManager->GetHudZoneOptions().bExperienceSplit);
+	TestTrue(TEXT("a full bank in the warning tone"),
+		Bar.GetLuminanceFillColorForDiagnostics().Equals(AcUiTheme::Get().Get(TEXT("color.warning"), bHighContrast)));
+
+	// Mode XP forces XP alone; Done keeps it.
+	if (!TestTrue(TEXT("Edit HUD opens"), Mode.EditHud->Begin()))
+	{
+		return false;
+	}
+	TestFalse(TEXT("no menu in Edit HUD"), Bar.OpenBarMenu(Canvas * 0.5));
+	TestTrue(TEXT("Mode XP"), Mode.EditHud->SetElementOption(TEXT("Experience"), TEXT("mode"), 1));
+	TestTrue(TEXT("XP alone"), Bar.GetShape() == FAcExperienceBarShape{true, false});
+	TestTrue(TEXT("Done"), Mode.EditHud->Done());
+	TestTrue(TEXT("the file keeps it"), Mode.CharacterFileText().Contains(TEXT("\"xp\"")));
+	TestTrue(TEXT("Edit HUD again"), Mode.EditHud->Begin());
+	TestTrue(TEXT("Mode Auto"), Mode.EditHud->SetElementOption(TEXT("Experience"), TEXT("mode"), 0));
+	TestTrue(TEXT("Auto: luminance alone again"), Bar.GetShape() == FAcExperienceBarShape{false, true});
+	TestTrue(TEXT("Cancel"), Mode.EditHud->Cancel());
+	TestTrue(TEXT("Cancel puts XP back"), Bar.GetShape() == FAcExperienceBarShape{true, false});
 	return true;
 }
 

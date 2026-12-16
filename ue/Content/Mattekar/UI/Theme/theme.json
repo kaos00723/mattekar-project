@@ -1,6 +1,6 @@
 {
   "schema": "mattekar.ui.theme",
-  "version": 12,
+  "version": 13,
   "color": {
     "backdrop": {"normal": "#1a140e", "highContrast": "#000000"},
     "scrim": {"normal": "#1a140e@0.35", "highContrast": "#000000@0.55"},
@@ -120,5 +120,12 @@
     "vendor": {"normal": "#e0c860", "highContrast": "#f4dc80"},
     "journal": {"normal": "#d8c4a0", "highContrast": "#ecdcbc"},
     "map": {"normal": "#7fd0c8", "highContrast": "#a0e4dc"}
+  },
+  "loot": {
+    "minor": {"normal": "#62d26f", "highContrast": "#8ff59a"},
+    "moderate": {"normal": "#2fc7c0", "highContrast": "#6fe6df"},
+    "major": {"normal": "#4f9dff", "highContrast": "#86bcff"},
+    "epic": {"normal": "#c088ff", "highContrast": "#cfa4ff"},
+    "legendary": {"normal": "#ff9330", "highContrast": "#ffb066"}
   }
 }

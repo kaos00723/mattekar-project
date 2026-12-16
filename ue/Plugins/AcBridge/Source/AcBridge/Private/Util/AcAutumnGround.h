@@ -9,7 +9,7 @@ class UAcWorldStreamer;
 
 namespace AcAutumnGround
 {
-	// The volcanic study and desert basin are hard boundaries, independent
+	// The volcanic study, desert basin and tropical islands are hard boundaries, independent
 	// of aridity. Keep every shared corner clear if any owner is protected.
 	// The neighbouring turf then fades out toward that edge at both distances.
 	inline FLinearColor OpenCorners(int32 BlockX, int32 BlockY)

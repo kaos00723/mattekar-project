@@ -411,7 +411,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonTerrainMastersTest,
 
 bool FAcSeasonTerrainMastersTest::RunTest(const FString&)
 {
-	// Every terrain master -- the streamed splat and each regional copy of it, found as the materials that sample
+	// Every shipping terrain master -- the streamed splat and each regional copy of it, found as the materials that sample
 	// the terrain array -- carries the settled-snow node (ue/Tools/terrain_splat_season.py), reading
 	// both season weights and feeding Classic water through the tracks stage. A regional rebuild or a new copy
 	// without it would leave its region bare in Winter and at the high passes in Spring.
@@ -426,10 +426,27 @@ bool FAcSeasonTerrainMastersTest::RunTest(const FString&)
 	TArray<FName> Referencers;
 	Registry.GetReferencers(FName(TEXT("/Game/Mattekar/RuntimeContent/T_AcTerrainArrayDefault")), Referencers,
 		UE::AssetRegistry::EDependencyCategory::Package, UE::AssetRegistry::EDependencyQuery::Hard);
+	// Match ue/Tools/public_closure.py. Local art auditions and developer
+	// materials can sample the same array without shipping in the game.
+	const auto IsShippingTerrainPackage = [](const FString& Path)
+	{
+		return Path.StartsWith(TEXT("/Game/Mattekar/RuntimeContent/")) ||
+			(Path.StartsWith(TEXT("/Game/Mattekar/Rendition/")) &&
+				!Path.StartsWith(TEXT("/Game/Mattekar/Rendition/BaseProof/")) &&
+				!Path.StartsWith(TEXT("/Game/Mattekar/Rendition/Local/")));
+	};
+	TestFalse(TEXT("local auditions stay out"),
+		IsShippingTerrainPackage(TEXT("/Game/_LocalArtAuditions/Blackmire/M_Wetland")));
+	TestTrue(TEXT("regional terrain stays in"),
+		IsShippingTerrainPackage(TEXT("/Game/Mattekar/Rendition/WorldArt/Wetland/Shared/M_WetlandGrass")));
 	int32 Masters = 0;
 	bool bSplat = false;
 	for (const FName Package : Referencers)
 	{
+		if (!IsShippingTerrainPackage(Package.ToString()))
+		{
+			continue;
+		}
 		TArray<FAssetData> Assets;
 		Registry.GetAssetsByPackageName(Package, Assets);
 		for (const FAssetData& Asset : Assets)

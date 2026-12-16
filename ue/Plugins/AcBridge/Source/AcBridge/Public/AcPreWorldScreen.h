@@ -238,9 +238,9 @@ private:
 	 * (PreWorldSeasonsNoticeDismiss).
 	 */
 	void BuildSeasonsNotice(UVerticalBox* ControlsColumn);
-	/** The emblem with the hat it wears in Winter over it (AcPreWorldSeasons::HatSocket). */
+	/** The emblem with its winter hat overlay (AcPreWorldSeasons::HatSocket). */
 	UWidget* BuildEmblemWithHat(UImage& Emblem, float EmblemSize);
-	/** Each frame: the notice by its gate, and Winter's snowfall and hat by the effective season. */
+	/** Refresh the notice and holiday decorations each frame. */
 	void RefreshSeasons();
 	UFUNCTION()
 	void HandleSeasonsNoticeOptions();

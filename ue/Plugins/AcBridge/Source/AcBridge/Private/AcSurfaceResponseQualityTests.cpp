@@ -37,14 +37,22 @@ bool FAcSurfaceResponseQualityPolicyTest::RunTest(const FString& Parameters)
 
 	const FQualityPolicy WeatherOff = FQualityPolicy::Resolve(true, true, 0);
 	TestFalse(TEXT("Weather Effects off disables surface response"), WeatherOff.bEnabled);
+	TestFalse(TEXT("Weather Off disables winter footprints"), WeatherOff.bWinterFootprints);
 	TestFalse(TEXT("Weather Off releases Ultra contact demand"),
 		WeatherOff.ShouldHoldContactDemand(true));
+	TestFalse(TEXT("Weather Off releases Winter footprint contact demand"),
+		WeatherOff.ShouldHoldContactDemand(true, true));
 
 	const FQualityPolicy Low = FQualityPolicy::Resolve(true, true, 1);
 	TestTrue(TEXT("Low keeps basic surface response"), Low.bEnabled);
 	TestFalse(TEXT("Low has no rain impacts"), Low.bRainImpacts);
 	TestFalse(TEXT("Low has no ground buffer"), Low.bGroundBuffer);
 	TestFalse(TEXT("Low has no tracks or displacement"), Low.bTracksAndDisplacement);
+	TestTrue(TEXT("Low enables winter footprints"), Low.bWinterFootprints);
+	TestFalse(TEXT("Low holds no contact demand outside Winter"),
+		Low.ShouldHoldContactDemand(true, false));
+	TestTrue(TEXT("Low holds contact demand when Winter footprints are active"),
+		Low.ShouldHoldContactDemand(true, true));
 	TestEqual(TEXT("Low resolves shader tier one"), Low.Tier, 1);
 	TestEqual(TEXT("Low uses the flat history gate without an active buffer"),
 		AcSurfaceResponsePrivate::SelectSnowSettlementGate(false, 0.0f, 0.75f), 0.75f);
@@ -53,6 +61,11 @@ bool FAcSurfaceResponseQualityPolicyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("High enables rain impacts"), High.bRainImpacts);
 	TestTrue(TEXT("High enables the standard ground buffer"), High.bGroundBuffer);
 	TestFalse(TEXT("High excludes tracks and displacement"), High.bTracksAndDisplacement);
+	TestTrue(TEXT("High enables winter footprints without waking Ultra tracks"), High.bWinterFootprints);
+	TestFalse(TEXT("High holds no contact demand outside Winter"),
+		High.ShouldHoldContactDemand(true, false));
+	TestTrue(TEXT("High holds contact demand when Winter footprints are active"),
+		High.ShouldHoldContactDemand(true, true));
 	TestEqual(TEXT("High resolves shader tier two"), High.Tier, 2);
 
 	const FQualityPolicy Ultra = FQualityPolicy::Resolve(true, true, 3);
@@ -60,6 +73,7 @@ bool FAcSurfaceResponseQualityPolicyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Ultra enables the ground buffer"), Ultra.bGroundBuffer);
 	TestTrue(TEXT("Ultra enables tracks and displacement"),
 		Ultra.bTracksAndDisplacement);
+	TestTrue(TEXT("Ultra enables winter footprints"), Ultra.bWinterFootprints);
 	TestEqual(TEXT("Ultra resolves shader tier three"), Ultra.Tier, 3);
 	TestTrue(TEXT("Ultra holds contact demand only with a valid frame context"),
 		Ultra.ShouldHoldContactDemand(true));

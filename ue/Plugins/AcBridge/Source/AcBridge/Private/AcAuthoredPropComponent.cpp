@@ -101,13 +101,20 @@ void UAcAuthoredPropComponent::Attach(UMeshComponent& Mesh, uint32 ModelId, bool
 		const bool bFanMovedRooms = Role == AcAuthoredProp::ERole::OlthoiCeilingFan &&
 			RoomShell && RoomShell != Component->RoomShell.Get();
 		if (RoomShell || Component->Identity != ModelId) { Component->RoomShell = RoomShell; }
-		if (Component->Identity != ModelId || Component->SignWeenieClassId != SignClassId || Component->ChestFinish != Finish || bFanMovedRooms)
+		const bool bIdentityChanged = Component->Identity != ModelId;
+		if (bIdentityChanged || Component->SignWeenieClassId != SignClassId || Component->ChestFinish != Finish || bFanMovedRooms)
 		{
 			Component->Restore();
 			Component->ClearParts();
 			Component->Identity = ModelId;
 			Component->ChestFinish = Finish;
 			Component->SignWeenieClassId = SignClassId;
+			if (bIdentityChanged)
+			{
+				Component->bHasPaletteTint = false;
+				Component->PaletteCosDelta = 0.f;
+				Component->PaletteSinFactor = 0.f;
+			}
 			Component->SetComponentTickInterval((Role == AcAuthoredProp::ERole::WallLantern || Role == AcAuthoredProp::ERole::StandingLantern || Role == AcAuthoredProp::ERole::StoneBrazier || Role == AcAuthoredProp::ERole::GharundimHangingLantern || AcAuthoredProp::IsFortFixture(Role)) ? 0.f :
 				(AcAuthoredProp::IsHearth(Role) ||
 				AcAuthoredProp::HasForgeHeat(Role) || Role == AcAuthoredProp::ERole::FlamePillar ||
@@ -160,6 +167,41 @@ void UAcAuthoredPropComponent::Attach(UMeshComponent& Mesh, uint32 ModelId, bool
 	Component->Phase = static_cast<float>(GetTypeHash(Mesh.GetPathName()) % 20000) / 100.f;
 	Mesh.GetOwner()->AddInstanceComponent(Component);
 	Component->RegisterComponent();
+}
+
+void UAcAuthoredPropComponent::SetPaletteTint(const UMeshComponent& Source, float CosDelta, float SinFactor)
+{
+	const AActor* Owner = Source.GetOwner();
+	if (!Owner)
+	{
+		return;
+	}
+	TInlineComponentArray<UAcAuthoredPropComponent*> Existing(Owner);
+	for (UAcAuthoredPropComponent* Component : Existing)
+	{
+		if (Component->Source != &Source)
+		{
+			continue;
+		}
+		if (Component->bHasPaletteTint &&
+			FMath::IsNearlyEqual(Component->PaletteCosDelta, CosDelta, 1e-4f) &&
+			FMath::IsNearlyEqual(Component->PaletteSinFactor, SinFactor, 1e-4f))
+		{
+			return;
+		}
+		Component->bHasPaletteTint = true;
+		Component->PaletteCosDelta = CosDelta;
+		Component->PaletteSinFactor = SinFactor;
+		for (UStaticMeshComponent* Part : Component->Parts)
+		{
+			if (IsValid(Part))
+			{
+				Part->SetCustomPrimitiveDataFloat(19, CosDelta);
+				Part->SetCustomPrimitiveDataFloat(20, SinFactor);
+			}
+		}
+		return;
+	}
 }
 
 UMeshComponent* UAcAuthoredPropComponent::FindFireplaceNear(const USceneComponent& Fire)
@@ -339,6 +381,25 @@ bool UAcAuthoredPropComponent::HasSettledSupport(const AActor& Owner)
 	for (const UAcAuthoredPropComponent* Replacement : Replacements)
 	{
 		if (Replacement->bApplied && Replacement->bSupportSettled)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UAcAuthoredPropComponent::IsSupportPart(const UPrimitiveComponent& Part)
+{
+	const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(&Part);
+	if (!Mesh || !Mesh->GetOwner())
+	{
+		return false;
+	}
+	const TInlineComponentArray<UAcAuthoredPropComponent*> Replacements(Mesh->GetOwner());
+	for (const UAcAuthoredPropComponent* Replacement : Replacements)
+	{
+		if (AcAuthoredProp::IsSupportSurface(AcAuthoredProp::Role(Replacement->Identity)) &&
+			Replacement->Parts.Contains(Mesh))
 		{
 			return true;
 		}
@@ -798,7 +859,7 @@ bool UAcAuthoredPropComponent::LoadParts()
 	// skeletal copies follow the live animation while static placements keep the baked Setup frame.
 	const bool bPart00Rig = (Role == AcAuthoredProp::ERole::GauntletArena ||
 		Role == AcAuthoredProp::ERole::CreepyStatue || Role == AcAuthoredProp::ERole::FontGuardian ||
-		Role == AcAuthoredProp::ERole::ArcheryTarget) &&
+		Role == AcAuthoredProp::ERole::ArcheryTarget || Role == AcAuthoredProp::ERole::DirectivesCache) &&
 		Source->IsA<USkeletalMeshComponent>();
 	const FName Part00Socket(TEXT("Part00"));
 	const bool bAttachPart00 = bPart00Rig && Source->DoesSocketExist(Part00Socket);
@@ -829,6 +890,11 @@ bool UAcAuthoredPropComponent::LoadParts()
 		if (AcChestFinish::HasStainedSlots(ChestFinish))
 		{
 			Part->SetCustomPrimitiveDataFloat(18, Role == AcAuthoredProp::ERole::ChestLid ? 1.f : 0.f);
+		}
+		if (bHasPaletteTint)
+		{
+			Part->SetCustomPrimitiveDataFloat(19, PaletteCosDelta);
+			Part->SetCustomPrimitiveDataFloat(20, PaletteSinFactor);
 		}
 		if (RoleMaterial) { Part->SetMaterial(0, RoleMaterial); }
 		if (SignMaterial) { Part->SetMaterial(0, SignMaterial); }
@@ -1280,11 +1346,13 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 		{
 			for (int32 Index = 0; Index < FMath::Max(PrimitiveData.Num(), LastPrimitiveData.Num()); ++Index)
 			{
-				// The stained wood reserves this channel for strap contact in the hinge frame.
-				if (Index != 18 || !AcChestFinish::HasStainedSlots(ChestFinish))
+				// The stained wood reserves 18 for strap contact; palette-tinted props reserve 19-20 for live hue shift.
+				if ((Index == 18 && AcChestFinish::HasStainedSlots(ChestFinish)) ||
+					((Index == 19 || Index == 20) && bHasPaletteTint))
 				{
-					Part->SetCustomPrimitiveDataFloat(Index, PrimitiveData.IsValidIndex(Index) ? PrimitiveData[Index] : 0.f);
+					continue;
 				}
+				Part->SetCustomPrimitiveDataFloat(Index, PrimitiveData.IsValidIndex(Index) ? PrimitiveData[Index] : 0.f);
 			}
 		}
 	}

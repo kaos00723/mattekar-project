@@ -31,13 +31,34 @@ static TAutoConsoleVariable<int32> CVarGpuInstancing(
 static float FoliageLodDistanceScale()
 {
 	static IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("foliage.LODDistanceScale"));
-	return Variable ? FMath::Max(.01f, Variable->GetFloat()) : 1.0f;
+	return Variable ? Variable->GetFloat() : 1.0f;
+}
+
+// Bare Winter trees sit on open snowy sightlines where Low's raw foliage.LODDistanceScale (0.25)
+// crushes every swap into ~55 m. Remap positive foliage scales below 1.0 onto [0.82, 1.0] for bare
+// trees so Low swaps stay >= 36.9 m out and >= 41 m apart while High keeps nearer 45 m first swaps (#8512).
+static float EffectiveFoliageLodDistanceScale(const UInstancedStaticMeshComponent& Component, float Raw)
+{
+	const UStaticMesh* Mesh = Component.GetStaticMesh();
+	if (Raw > UE_KINDA_SMALL_NUMBER && Raw < 1.0f && Mesh && Mesh->GetName().StartsWith(TEXT("SM_Bare_")))
+	{
+		return FMath::Clamp(0.76f + 0.24f * Raw, 0.82f, 1.0f);
+	}
+	return Raw;
 }
 
 static float ScaleFor(const UInstancedStaticMeshComponent& Component)
 {
 	const float Match = CVarMatchInstancedLods.GetValueOnGameThread() != 0 ? AcInstancedLod::MatchScale(Component) : 1.0f;
-	return Cast<UHierarchicalInstancedStaticMeshComponent>(&Component) ? Match : Match * FoliageLodDistanceScale();
+	const float Raw = FoliageLodDistanceScale();
+	const float Effective = EffectiveFoliageLodDistanceScale(Component, Raw);
+	if (Cast<UHierarchicalInstancedStaticMeshComponent>(&Component))
+	{
+		// Engine multiplies HISM LODDistanceScale by raw foliage.LODDistanceScale; counter-scale only
+		// when a positive scale was remapped so nonpositive values match both rendering paths.
+		return Raw > UE_KINDA_SMALL_NUMBER && Effective != Raw ? Match * (Effective / Raw) : Match;
+	}
+	return Match * Effective;
 }
 
 static void OnMatchChanged(IConsoleVariable*)
@@ -54,10 +75,12 @@ static void OnMatchChanged(IConsoleVariable*)
 // A quality change sets foliage.LODDistanceScale live; re-apply once when it moves.
 static void OnConsoleVariablesChanged()
 {
-	static float Applied = -1.0f;
+	static bool bHasApplied = false;
+	static float Applied = 1.0f;
 	const float Scale = FoliageLodDistanceScale();
-	if (Scale != Applied)
+	if (!bHasApplied || Scale != Applied)
 	{
+		bHasApplied = true;
 		Applied = Scale;
 		OnMatchChanged(nullptr);
 	}

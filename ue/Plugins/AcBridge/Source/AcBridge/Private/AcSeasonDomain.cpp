@@ -15,6 +15,7 @@
 #include "MattekarPlayerSettings.h"
 #include "Util/AcClimateWeather.h"
 #include "Util/AcSeasonTerrainCover.h"
+#include "Util/AcWinterShelter.h"
 
 #include "CoreGlobals.h"
 #include "Engine/World.h"
@@ -24,13 +25,13 @@
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/DateTime.h"
 
-// ADR 0062 / release-runbook "Risky features behind a switch": seasons are in development, so they are offered on
-// the test channel and in the editor only. AcSeason::ApplyAvailabilityStartupDefault turns this on there at startup;
-// a player's own setting (ini, command line, console) always wins.
+// ADR 0062 / release-runbook "Risky features behind a switch": seasons are in beta, so they are offered on the test
+// and beta channels and in the editor, not on stable. AcSeason::ApplyAvailabilityStartupDefault turns this on there
+// at startup; a player's own setting (ini, command line, console) always wins.
 static TAutoConsoleVariable<int32> CVarSeasonsAvailable(
 	TEXT("ac.Seasons.Available"), 0,
 	TEXT("Offer seasons (ADR 0062): 1 shows the Season setting, 0 hides it and presents Default ")
-	TEXT("whatever is saved. On by default for the test channel and in the editor."),
+	TEXT("whatever is saved. On by default for the test and beta channels and in the editor."),
 	ECVF_Default);
 
 static TAutoConsoleVariable<int32> CVarSeasonsForceWinter(
@@ -107,7 +108,7 @@ FDateTime AcSeason::ScheduleNow()
 
 EAcSeason AcSeason::Resolve(const FAcSeasonInputs& Inputs)
 {
-	if (Inputs.bOriginalView || !Inputs.bAvailable)
+	if (Inputs.bOriginalView || !Inputs.bAvailable || Inputs.bTropicalIsland)
 	{
 		return EAcSeason::Default;
 	}
@@ -139,9 +140,10 @@ bool AcSeason::ShouldPreloadAssets(const FAcSeasonInputs& Inputs)
 
 bool AcSeason::ApplyAvailabilityDefault(IConsoleVariable& Variable, const FString& Channel, bool bIsEditor)
 {
-	// The editor is a development surface, so it takes the test channel's default.
-	return MattekarGpuCrashDiagnostics::ApplyTestChannelDefault(
-		Variable, bIsEditor ? FString(TEXT("test")) : Channel);
+	// The editor is a development surface and beta carries seasons to its testers, so both take the test channel's
+	// default. Stable (and an install with no channel) stays off.
+	const bool bOffered = bIsEditor || Channel.Equals(TEXT("beta"), ESearchCase::CaseSensitive);
+	return MattekarGpuCrashDiagnostics::ApplyTestChannelDefault(Variable, bOffered ? FString(TEXT("test")) : Channel);
 }
 
 void AcSeason::ApplyAvailabilityStartupDefault()
@@ -152,7 +154,7 @@ void AcSeason::ApplyAvailabilityStartupDefault()
 	if (ApplyAvailabilityDefault(*CVarSeasonsAvailable.AsVariable(), Channel, GIsEditor))
 	{
 		UE_LOG(LogAcBridge, Log, TEXT("Seasons are available (%s; ADR 0062)"),
-			GIsEditor ? TEXT("editor") : TEXT("test channel"));
+			GIsEditor ? TEXT("editor") : *FString::Printf(TEXT("%s channel"), *Channel));
 	}
 }
 
@@ -213,6 +215,11 @@ void UAcSeasonDomain::UpdatePreloads()
 void UAcSeasonDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	bEaseArmed = Ctx.bInWorld;
+	// These islands have no seasonal presentation, including the lighting,
+	// spring flowers and town dressing that do not read terrain shelter.
+	const FAcCoherentPresentationFrameV1& Frame = Ctx.PresentationFrame();
+	bPlayerOnTropicalIsland = Ctx.bInWorld && Frame.bHavePlayerLandblock &&
+		AcWinterShelter::IsTropicalIsland(AcWinterShelter::RegionAt(Frame.PlayerLandblock));
 	if (const TOptional<double> Time = AcRegionCalendarSource::ReadGameTime(Ctx))
 	{
 		GameTime = Time;
@@ -291,7 +298,8 @@ bool UAcSeasonDomain::IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockW
 bool UAcSeasonDomain::IsClimateProtectedLandblock(uint32 LandblockWord)
 {
 	return AcWorldStreamerPrivate::IsVolcanicStudyLandblock(LandblockWord) ||
-		AcClimateWeather::IsDesertWeatherArea(LandblockWord);
+		AcClimateWeather::IsDesertWeatherArea(LandblockWord) ||
+		AcWinterShelter::IsTropicalIsland(AcWinterShelter::RegionAt(LandblockWord));
 }
 
 void UAcSeasonDomain::SetSeasonSetting(const FAcSeasonSetting& Setting)
@@ -352,7 +360,7 @@ FString UAcSeasonDomain::DescribeStatus() const
 		: FString(TEXT("none"));
 	return FString::Printf(
 		TEXT("seasons mode=%s pace=%s chosen=%s calendar=%s source=%s next=%s presented=%s available=%d ")
-		TEXT("original_view=%d remastered_world_art=%d force_winter=%d force_spring=%d force_autumn=%d ")
+		TEXT("original_view=%d tropical_island=%d remastered_world_art=%d force_winter=%d force_spring=%d force_autumn=%d ")
 		TEXT("target=%s effective=%s winter_weight=%.3f spring_weight=%.3f autumn_weight=%.3f revision=%u mpc=%s"),
 		AcSeasonSchedule::LexToString(SeasonSetting.Mode), AcSeasonSchedule::LexToString(SeasonSetting.Pace),
 		AcSeasonSchedule::LexToString(SeasonSetting.Chosen),
@@ -362,6 +370,7 @@ FString UAcSeasonDomain::DescribeStatus() const
 			: Schedule.Source == AcSeasonSchedule::ESource::Schedule ? TEXT("schedule") : TEXT("off"),
 		*Next,
 		AcSeason::LexToString(Current.Setting), Current.bAvailable ? 1 : 0, Current.bOriginalView ? 1 : 0,
+		Current.bTropicalIsland ? 1 : 0,
 		Current.bRemasteredWorldArt ? 1 : 0, Current.ForceWinter, Current.ForceSpring, Current.ForceAutumn,
 		AcSeason::LexToString(TargetSeason), AcSeason::LexToString(EffectiveSeason), GetWinterWeight(),
 		GetSpringWeight(), GetAutumnWeight(), SeasonRevision,
@@ -373,6 +382,7 @@ FAcSeasonInputs UAcSeasonDomain::GatherInputs() const
 {
 	FAcSeasonInputs Gathered;
 	Gathered.Setting = Schedule.Presented;
+	Gathered.bTropicalIsland = bPlayerOnTropicalIsland;
 	Gathered.bAvailable = AcSeason::IsAvailable();
 	Gathered.bOriginalView = LegacyView && LegacyView->GetNativePresentationMode() != EAcLegacyViewMode::Remastered;
 	Gathered.bRemasteredWorldArt = AssetLibrary && AssetLibrary->GetRequestedWorldArtTerrainRendition() == 2;
@@ -395,6 +405,7 @@ void UAcSeasonDomain::Publish(const FAcSeasonInputs& Gathered)
 	const float EaseSeconds = bScheduled ? CVarSeasonsScheduleEaseSeconds.GetValueOnGameThread()
 		: CVarSeasonsEaseSeconds.GetValueOnGameThread();
 	const bool bSnap = !bEaseArmed || EaseSeconds <= 0.0f ||
+		Gathered.bTropicalIsland != LastInputs.bTropicalIsland ||
 		Gathered.bOriginalView != LastInputs.bOriginalView || Gathered.bAvailable != LastInputs.bAvailable ||
 		Gathered.bRemasteredWorldArt != LastInputs.bRemasteredWorldArt;
 	const EAcSeason PreviousTarget = TargetSeason;

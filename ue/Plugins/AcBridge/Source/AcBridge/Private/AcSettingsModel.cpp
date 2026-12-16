@@ -39,6 +39,8 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.FloatingCombatText = Settings.GetFloatingCombatText();
 	Values.bFloatingCombatTextMisses = Settings.GetFloatingCombatTextMisses();
 	Values.bItemTooltipComparison = Settings.GetItemTooltipComparison();
+	Values.bColorItemsByCantrip = Settings.GetColorItemsByCantrip();
+	Values.bRecklessnessOnMissile = Settings.GetRecklessnessOnMissile();
 	Values.ExamineSpellDescriptions = Settings.GetExamineSpellDescriptions();
 	Values.bDungeonMapRevealAll = Settings.GetDungeonMapRevealAll();
 	Values.bWindowDocking = Settings.GetWindowDocking();
@@ -116,6 +118,8 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetFloatingCombatText(FloatingCombatText);
 	Settings.SetFloatingCombatTextMisses(bFloatingCombatTextMisses);
 	Settings.SetItemTooltipComparison(bItemTooltipComparison);
+	Settings.SetColorItemsByCantrip(bColorItemsByCantrip);
+	Settings.SetRecklessnessOnMissile(bRecklessnessOnMissile);
 	Settings.SetExamineSpellDescriptions(ExamineSpellDescriptions);
 	Settings.SetDungeonMapRevealAll(bDungeonMapRevealAll);
 	Settings.SetWindowDocking(bWindowDocking);
@@ -341,6 +345,8 @@ bool FMattekarLocalSettingsValues::Equals(
 		FloatingCombatText == Other.FloatingCombatText &&
 		bFloatingCombatTextMisses == Other.bFloatingCombatTextMisses &&
 		bItemTooltipComparison == Other.bItemTooltipComparison &&
+		bColorItemsByCantrip == Other.bColorItemsByCantrip &&
+		bRecklessnessOnMissile == Other.bRecklessnessOnMissile &&
 		ExamineSpellDescriptions == Other.ExamineSpellDescriptions &&
 		bDungeonMapRevealAll == Other.bDungeonMapRevealAll &&
 		bWindowDocking == Other.bWindowDocking &&
