@@ -1,13 +1,14 @@
 // ============================================================================
-// Water-terrain ownership: ADR 0031 exact TerrainClassic inverse, staging,
-// commit/restore, neighbor bits, lifecycle sink, and the rendition participant.
+// Water-terrain ownership: ADR 0031 exact TerrainClassic inverse and the terrain-side
+// binding, plane and staging work. The ownership resources, revision, lifecycle sink and
+// rendition participant live in UAcWaterOwnershipService (AcWaterOwnershipService.cpp).
 // ============================================================================
 
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcWorldStreamerWaterFlow.h"
 #include "AcGroundWindow.h"
-#include "AcWorldStreamerWaterParticipants.h"
+#include "AcWaterOwnershipService.h"
 #include "AcBridgeSubsystem.h"
 #include "AcAssetLibrary.h"
 #include "AcObjectMirror.h"
@@ -15,15 +16,11 @@
 #include "AcEffectsDomain.h"
 #include "AcPresentationFrameDomain.h"
 #include "AcFrameContext.h"
-#include "MattekarRenditionSubsystem.h"
 
 #include "Engine/World.h"
-#include "Engine/GameInstance.h"
-#include "Components/MeshComponent.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
-#include "Materials/MaterialInstanceDynamic.h"
 
 #include "AcBridgeLog.h"
 
@@ -49,52 +46,31 @@ bool FAcWaterTerrainOwnershipBindingV1::IsPreparedTerrainClassic() const
 		RouteBoundary.Num() == SampleCount;
 }
 
-void UAcWorldStreamer::RegisterWaterRenditionParticipant()
-{
-	if (!RenditionSubsystem || WaterRenditionParticipant.IsValid()) { return; }
-	TSharedRef<FAcTerrainWaterRenditionParticipant> Participant =
-		MakeShared<FAcTerrainWaterRenditionParticipant>(*this);
-	FString Error;
-	if (!RenditionSubsystem->RegisterParticipant(Participant, Error))
-	{
-		UE_LOG(LogAcWorldStream, Error,
-			TEXT("Terrain-water rendition participant registration failed: %s"), *Error);
-		return;
-	}
-	WaterRenditionParticipant = Participant;
-}
-
-void UAcWorldStreamer::UnregisterWaterRenditionParticipant()
-{
-	if (!RenditionSubsystem || !WaterRenditionParticipant.IsValid()) { return; }
-	FString Error;
-	if (!RenditionSubsystem->UnregisterParticipant(
-			WaterRenditionParticipant->GetParticipantId(), Error))
-	{
-		UE_LOG(LogAcWorldStream, Warning,
-			TEXT("Terrain-water rendition participant unregistration failed: %s"), *Error);
-	}
-	WaterRenditionParticipant.Reset();
-}
-
 void UAcWorldStreamer::SetWaterLifecycleSink(
 	TFunction<bool(const FAcWaterLandblockLifecycleEventV1&)> InSink)
 {
-	check(IsInGameThread());
-	WaterLifecycleSink = MoveTemp(InSink);
+	WaterOwnership->SetLifecycleSink(MoveTemp(InSink));
 }
 
 void UAcWorldStreamer::ClearWaterLifecycleSink()
 {
-	check(IsInGameThread());
-	WaterLifecycleSink = {};
+	WaterOwnership->ClearLifecycleSink();
 }
 
 bool UAcWorldStreamer::PublishWaterLifecycle(
 	EAcWaterLandblockLifecycleV1 Kind, uint32 Landblock, uint64 StreamGeneration)
 {
-	if (!WaterLifecycleSink) { return true; }
-	return WaterLifecycleSink({Kind, Landblock, StreamGeneration});
+	return WaterOwnership->PublishLifecycle(Kind, Landblock, StreamGeneration);
+}
+
+uint64 UAcWorldStreamer::GetWaterOwnershipRevision() const
+{
+	return WaterOwnership->GetRevision();
+}
+
+int32 UAcWorldStreamer::GetWaterOwnershipResourceCount() const
+{
+	return WaterOwnership->GetResourceCount();
 }
 
 bool UAcWorldStreamer::BuildWaterOwnershipBinding(
@@ -177,9 +153,7 @@ bool UAcWorldStreamer::BuildWaterOwnershipBinding(
 
 uint64 UAcWorldStreamer::AllocateWaterOwnerEpoch()
 {
-	const uint64 Result = NextWaterOwnerEpoch++;
-	if (NextWaterOwnerEpoch == 0) { NextWaterOwnerEpoch = 1; }
-	return Result != 0 ? Result : AllocateWaterOwnerEpoch();
+	return WaterOwnership->AllocateOwnerEpoch();
 }
 
 bool UAcWorldStreamer::PrepareWaterOwnershipBinding(
@@ -217,45 +191,12 @@ bool UAcWorldStreamer::IsWaterOwnershipBindingCurrent(
 bool UAcWorldStreamer::HasWaterOwnershipResources(
 	const FAcWaterTerrainOwnershipBindingV1& Binding) const
 {
-	const FAcWaterOwnershipResourceState* State =
-		WaterOwnershipResourceStates.Find(Binding.BoundLandblock);
-	const TObjectPtr<UTexture2D>* Coverage =
-		WaterCoverageValidityTextures.Find(Binding.BoundLandblock);
-	const TObjectPtr<UTexture2D>* Boundary =
-		WaterRouteBoundaryTextures.Find(Binding.BoundLandblock);
-	const TObjectPtr<UTexture2D>* Shore =
-		WaterShoreDistanceTextures.Find(Binding.BoundLandblock);
-	return State != nullptr && Coverage != nullptr && Coverage->Get() != nullptr &&
-		Boundary != nullptr && Boundary->Get() != nullptr &&
-		Shore != nullptr && Shore->Get() != nullptr &&
-		State->AcwmArtifactIdentity == Binding.AcwmArtifactIdentity &&
-		State->CandidateGeneration == Binding.CandidateGeneration &&
-		State->StreamGeneration == Binding.StreamGeneration &&
-		State->OwnerEpoch == Binding.OwnerEpoch;
+	return WaterOwnership->HasResources(Binding);
 }
 
 void UAcWorldStreamer::RemoveWaterOwnershipResources(uint32 BoundLandblock)
 {
-	const bool bHadResources = WaterOwnershipResourceStates.Contains(BoundLandblock);
-	if (FAcWaterOwnershipResourceState* State = WaterOwnershipResourceStates.Find(BoundLandblock))
-	{
-		if (State->TerrainSurface.IsValid())
-		{
-			if (UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(State->TerrainSurface->GetMaterial(0)))
-			{
-				Material->SetScalarParameterValue(TEXT("WaterWakeOwner"), 0.0f);
-				if (State->bDedicated)
-				{
-					Material->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), 0.0f);
-				}
-			}
-		}
-	}
-	WaterOwnershipResourceStates.Remove(BoundLandblock);
-	WaterCoverageValidityTextures.Remove(BoundLandblock);
-	WaterRouteBoundaryTextures.Remove(BoundLandblock);
-	WaterShoreDistanceTextures.Remove(BoundLandblock);
-	if (bHadResources && ++WaterOwnershipRevision == 0) { WaterOwnershipRevision = 1; }
+	WaterOwnership->RemoveResources(BoundLandblock);
 }
 
 bool UAcWorldStreamer::BuildWaterOwnershipResourcePlanes(
@@ -317,8 +258,8 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 		return true;
 	}
 	constexpr int32 MaximumWaterOwnershipResourceLandblocks = AcGroundWindow::MaxLandblocks;
-	if (!WaterOwnershipResourceStates.Contains(Binding.BoundLandblock) &&
-		WaterOwnershipResourceStates.Num() >= MaximumWaterOwnershipResourceLandblocks)
+	if (!WaterOwnership->HasLandblockState(Binding.BoundLandblock) &&
+		WaterOwnership->GetResourceCount() >= MaximumWaterOwnershipResourceLandblocks)
 	{
 		OutError = TEXT("water ownership resource landblock bound exceeded");
 		return false;
@@ -340,7 +281,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	// the block through ComputeWaterOwnershipUv, so bilinear and blurred reads agree across
 	// landblock joints instead of each tile clamping to its own edge texel.
 	const int32 PaddedSide = static_cast<int32>(Binding.GridSide) +
-		2 * WaterOwnershipGutter(Binding.GridSide);
+		2 * AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 	// Issue #7686: per-texel 3x3-continuous marsh/mud tint (0 = clear water, 255 = full swamp)
 	// and running-water flow mask (0 = standing/sea, 255 = 0x10/0x16 river current). Packed into
 	// WaterCoverageValidity.B/A (shared by M_AcTerrainSplat and M_AcWaterSurface with zero extra
@@ -376,7 +317,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	TArray<uint8> FlowSpeed;
 	AcWorldStreamerWaterFlow::SampleFlowPlanes(
 		Binding, PaddedSide, WorldVertexDim, WorldCellSizeM * 100.0f,
-		WaterOwnershipGutter(Binding.GridSide), RiverFlowField,
+		AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide), RiverFlowField,
 		FlowDirX, FlowDirY, FlowSpeed);
 	TArray<uint8> BoundaryRgba;
 	BoundaryRgba.SetNumUninitialized(static_cast<int64>(PaddedSide) * PaddedSide * 4);
@@ -395,7 +336,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	TArray<FVector2f> ShorelineTexels;
 	CollectWaterShorelineTexels(Binding, ShorelineTexels);
 	TArray<uint8> LandProximity;
-	BuildWaterLandProximityPlane(PaddedSide, ShorelineTexels, LandProximity);
+	AcWaterTerrainGrid::BuildWaterLandProximityPlane(PaddedSide, ShorelineTexels, LandProximity);
 	// Issue #1164 / #7686 / #7768: the shore texture is RGBA8 -- R the shore band, G the shore
 	// proximity, B the per-texel wave/foam TYPE WEIGHT (sampled from the live terrain record on
 	// ACWM and terrain-derived landblocks alike so 0x10 inland rivers connected to the ocean stay
@@ -405,7 +346,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	if (!Binding.bTerrainDerived && FindRenderTerrain(Binding.BoundLandblock) != nullptr)
 	{
 		const int32 N = static_cast<int32>(FMath::Max<uint32>(1u, Binding.GridSide));
-		const int32 G = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+		const int32 G = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 		const double Width = FMath::Max(1.0, static_cast<double>(Binding.MaximumXcm - Binding.MinimumXcm));
 		const double Height = FMath::Max(1.0, static_cast<double>(Binding.MaximumYcm - Binding.MinimumYcm));
 		const double TexelXcm = Width / N;
@@ -431,7 +372,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	TArray<uint8> ImpassableDropOff;
 	AcWorldStreamerWaterFlow::SampleImpassableWaterDropOffPlane(
 		Binding, PaddedSide, WorldVertexDim, WorldCellSizeM * 100.0f,
-		WaterOwnershipGutter(Binding.GridSide), WorldTerrain, ImpassableDropOff);
+		AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide), WorldTerrain, ImpassableDropOff);
 	TArray<uint8> ShorePlane;
 	ShorePlane.SetNumUninitialized(static_cast<int64>(PaddedSide) * PaddedSide * 4);
 	for (int32 Index = 0; Index < PaddedSide * PaddedSide; ++Index)
@@ -467,28 +408,14 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 		OutError = TEXT("water ownership resource texture allocation failed");
 		return false;
 	}
-	RemoveWaterOwnershipResources(Binding.BoundLandblock);
-	FAcWaterOwnershipResourceState& State =
-		WaterOwnershipResourceStates.Add(Binding.BoundLandblock);
-	State.AcwmArtifactIdentity = Binding.AcwmArtifactIdentity;
-	State.CandidateGeneration = Binding.CandidateGeneration;
-	State.StreamGeneration = Binding.StreamGeneration;
-	State.OwnerEpoch = Binding.OwnerEpoch;
 	// Reuse the shader's exact distance field for coastal tessellation. Open water needs none.
-	if (!ShorelineTexels.IsEmpty() && IsWaterTroughScanCompatible(Binding.GridSide))
+	TArray<uint8> SurfProximity;
+	if (!ShorelineTexels.IsEmpty() && AcWaterTerrainGrid::IsWaterTroughScanCompatible(Binding.GridSide))
 	{
-		State.SurfProximity = MoveTemp(LandProximity);
+		SurfProximity = MoveTemp(LandProximity);
 	}
-	WaterCoverageValidityTextures.Add(Binding.BoundLandblock, CoverageTexture);
-	WaterRouteBoundaryTextures.Add(Binding.BoundLandblock, BoundaryTexture);
-	WaterShoreDistanceTextures.Add(Binding.BoundLandblock, ShoreTexture);
-	if (!WriteWaterOwnershipMaterialState(Binding, State, false, OutError))
-	{
-		RemoveWaterOwnershipResources(Binding.BoundLandblock);
-		return false;
-	}
-	if (++WaterOwnershipRevision == 0) { WaterOwnershipRevision = 1; }
-	return true;
+	return WaterOwnership->InstallResources(Binding, *CoverageTexture, *BoundaryTexture,
+		*ShoreTexture, MoveTemp(SurfProximity), OutError);
 }
 
 namespace
@@ -538,7 +465,7 @@ bool UAcWorldStreamer::BuildPaddedWaterOwnershipPlanes(
 		return false;
 	}
 	const int32 N = static_cast<int32>(Binding.GridSide);
-	const int32 G = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+	const int32 G = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 	const int32 M = N + 2 * G;
 	OutCoverageValidity.SetNumZeroed(M * M * 2);
 	OutRouteBoundary.SetNumZeroed(M * M);
@@ -775,13 +702,13 @@ bool UAcWorldStreamer::BuildPaddedWaterOwnershipPlanes(
 		}
 		const float DistanceCm = Distance[Index] * TexelCm;
 		OutShoreBand[Index] = static_cast<uint8>(FMath::Clamp(
-			FMath::RoundToInt(DistanceCm * 255.0f / static_cast<float>(TerrainDerivedShoreBandCm)),
+			FMath::RoundToInt(DistanceCm * 255.0f / static_cast<float>(AcWaterTerrainGrid::TerrainDerivedShoreBandCm)),
 			0, 255));
 	}
 	return true;
 }
 
-void UAcWorldStreamer::BuildWaterLandProximityPlane(
+void AcWaterTerrainGrid::BuildWaterLandProximityPlane(
 	int32 PaddedSide, const TArray<FVector2f>& ShorelineTexels, TArray<uint8>& OutPlane)
 {
 	const int32 M = FMath::Max(0, PaddedSide);
@@ -792,7 +719,7 @@ void UAcWorldStreamer::BuildWaterLandProximityPlane(
 		return;
 	}
 	OutPlane.SetNumUninitialized(Count);
-	const float Reach = static_cast<float>(WaterLandProximityReachTexels);
+	const float Reach = static_cast<float>(AcWaterTerrainGrid::WaterLandProximityReachTexels);
 	const float ReachSq = Reach * Reach;
 	// Scatter, not gather: a shoreline sample can only lower the distance of texels inside its
 	// reach window, so each sample touches at most (2 * Reach + 1)^2 texels (~2.4k) instead of
@@ -872,7 +799,7 @@ void UAcWorldStreamer::CollectWaterShorelineTexels(
 					const uint8 Type = static_cast<uint8>((T->Terrain[Vx * Dim + Vy] >> 2) & 0x1f);
 					const int32 Lx = (Dx + 1) * Cells + Vx;
 					const int32 Ly = (Dy + 1) * Cells + Vy;
-					Land[Ly * LatticeSide + Lx] = IsWaterTerrainType(Type) ? 0.0f : 1.0f;
+					Land[Ly * LatticeSide + Lx] = AcWaterTerrainGrid::IsWaterTerrainType(Type) ? 0.0f : 1.0f;
 				}
 			}
 		}
@@ -885,7 +812,7 @@ void UAcWorldStreamer::CollectWaterShorelineTexels(
 	const float Height = FMath::Max(1.0f, static_cast<float>(Binding.MaximumYcm - Binding.MinimumYcm));
 	const float BlockCm = static_cast<float>(Cells) * CellCm;
 	const int32 N = static_cast<int32>(FMath::Max<uint32>(1u, Binding.GridSide));
-	const int32 G = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+	const int32 G = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 	const int32 M = N + 2 * G;
 	const float BlockOriginXcm = static_cast<float>(LbX) * BlockCm;
 	const float BlockOriginYcm = static_cast<float>(LbY) * BlockCm;
@@ -932,7 +859,7 @@ void UAcWorldStreamer::CollectWaterShorelineTexels(
 	}
 }
 
-float UAcWorldStreamer::WaterMarshWeightForTerrainType(uint8 TerrainType)
+float AcWaterTerrainGrid::WaterMarshWeightForTerrainType(uint8 TerrainType)
 {
 	switch (TerrainType)
 	{
@@ -1001,7 +928,7 @@ static bool BuildWaterMarshAndFlowPlanes(
 					const int32 Lx = (Dx + 1) * Cells + Vx;
 					const int32 Ly = (Dy + 1) * Cells + Vy;
 					const int32 Index = Ly * LatticeSide + Lx;
-					if (UAcWorldStreamer::IsWaterTerrainType(Type))
+					if (AcWaterTerrainGrid::IsWaterTerrainType(Type))
 					{
 						Marsh[Index] = 0.0f;
 						if (Type == 0x10 || Type == 0x16)
@@ -1023,7 +950,7 @@ static bool BuildWaterMarshAndFlowPlanes(
 					}
 					else
 					{
-						const float Weight = UAcWorldStreamer::WaterMarshWeightForTerrainType(Type);
+						const float Weight = AcWaterTerrainGrid::WaterMarshWeightForTerrainType(Type);
 						WaterKind[Index] = 0;
 						Marsh[Index] = Weight;
 						Flow[Index] = 0.0f;
@@ -1076,7 +1003,7 @@ static bool BuildWaterMarshAndFlowPlanes(
 	const float Height = FMath::Max(1.0f, static_cast<float>(Binding.MaximumYcm - Binding.MinimumYcm));
 	const float BlockCm = static_cast<float>(Cells) * CellCm;
 	const int32 N = static_cast<int32>(FMath::Max<uint32>(1u, Binding.GridSide));
-	const int32 G = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+	const int32 G = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 	const float BlockOriginXcm = static_cast<float>(LbX) * BlockCm;
 	const float BlockOriginYcm = static_cast<float>(LbY) * BlockCm;
 	for (int32 Row = 0; Row < PaddedSide; ++Row)
@@ -1119,7 +1046,7 @@ static bool BuildWaterMarshAndFlowPlanes(
 	return true;
 }
 
-void UAcWorldStreamer::ComputeWaterOwnershipUv(
+void AcWaterTerrainGrid::ComputeWaterOwnershipUv(
 	const FAcWaterTerrainOwnershipBindingV1& Binding,
 	FLinearColor& OutScale, FLinearColor& OutOffset)
 {
@@ -1128,101 +1055,13 @@ void UAcWorldStreamer::ComputeWaterOwnershipUv(
 	// Block box -> [0,1] (the y axis is negated: UE y = -AC y), then into the padded interior:
 	// uv' = uv * N/(N+2G) + G/(N+2G), applied per axis to the affine scale/offset pair.
 	const float N = static_cast<float>(FMath::Max<uint32>(1u, Binding.GridSide));
-	const float G = static_cast<float>(WaterOwnershipGutter(Binding.GridSide));
+	const float G = static_cast<float>(AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide));
 	const float K = N / (N + 2.0f * G);
 	const float B = G / (N + 2.0f * G);
 	OutScale = FLinearColor(K / Width, -K / Height, 0.0f, 0.0f);
 	OutOffset = FLinearColor(
 		-static_cast<float>(Binding.MinimumXcm) / Width * K + B,
 		-static_cast<float>(Binding.MinimumYcm) / Height * K + B, 0.0f, 0.0f);
-}
-
-UMaterialInstanceDynamic* UAcWorldStreamer::ResolveWaterTerrainMid(uint32 BoundLandblock, FAcWaterOwnershipResourceState& State)
-{
-	AActor* Actor = GetTerrainActorForBiome(BoundLandblock);
-	// Regional dressing and shader tier changes can replace slot zero while this binding is live.
-	UMeshComponent* Mesh = State.TerrainSurface.Get();
-	if (Actor && (!Mesh || Mesh->GetOwner() != Actor))
-	{
-		Mesh = Actor->FindComponentByClass<UMeshComponent>();
-		State.TerrainSurface = Mesh;
-	}
-	if (!Mesh)
-	{
-		return nullptr;
-	}
-	if (UMaterialInstanceDynamic* Existing = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)))
-	{
-		return Existing;
-	}
-	UMaterialInterface* Parent = Mesh->GetMaterial(0);
-	if (!Parent)
-	{
-		return nullptr;
-	}
-	UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(Parent, Mesh);
-	if (Mid)
-	{
-		Mesh->SetMaterial(0, Mid);
-	}
-	return Mid;
-}
-
-bool UAcWorldStreamer::WriteWaterOwnershipMaterialState(
-	const FAcWaterTerrainOwnershipBindingV1& Binding,
-	FAcWaterOwnershipResourceState& State, bool bDedicated, FString& OutError)
-{
-	OutError.Reset();
-	UMaterialInstanceDynamic* Mid = ResolveWaterTerrainMid(Binding.BoundLandblock, State);
-	const TObjectPtr<UTexture2D>* Coverage =
-		WaterCoverageValidityTextures.Find(Binding.BoundLandblock);
-	const TObjectPtr<UTexture2D>* Boundary =
-		WaterRouteBoundaryTextures.Find(Binding.BoundLandblock);
-	const TObjectPtr<UTexture2D>* Shore =
-		WaterShoreDistanceTextures.Find(Binding.BoundLandblock);
-	if (!Mid || !Coverage || !Coverage->Get() || !Boundary || !Boundary->Get() || !Shore || !Shore->Get())
-	{
-		OutError = TEXT("water ownership material binding requires terrain MID and exact textures");
-		return false;
-	}
-	float ExistingOwner = 0.0f;
-	if (!Mid->GetScalarParameterValue(
-			FMaterialParameterInfo(TEXT("WaterDedicatedOwner")), ExistingOwner))
-	{
-		OutError = TEXT("terrain material lacks the ADR 0031 WaterDedicatedOwner parameter");
-		return false;
-	}
-	const float Width = static_cast<float>(Binding.MaximumXcm - Binding.MinimumXcm);
-	const float Height = static_cast<float>(Binding.MaximumYcm - Binding.MinimumYcm);
-	if (Width <= 0.0f || Height <= 0.0f)
-	{
-		OutError = TEXT("water ownership material transform is empty");
-		return false;
-	}
-	Mid->SetTextureParameterValue(TEXT("WaterCoverageValidity"), Coverage->Get());
-	Mid->SetTextureParameterValue(TEXT("WaterRouteBoundary"), Boundary->Get());
-	Mid->SetTextureParameterValue(TEXT("WaterShoreDistance"), Shore->Get());
-	FLinearColor OwnershipScale;
-	FLinearColor OwnershipOffset;
-	ComputeWaterOwnershipUv(Binding, OwnershipScale, OwnershipOffset);
-	Mid->SetVectorParameterValue(TEXT("WaterOwnershipScaleOffset"), FLinearColor(
-		OwnershipScale.R, OwnershipScale.G, OwnershipOffset.R, OwnershipOffset.G));
-	Mid->SetVectorParameterValue(TEXT("WaterOwnershipScale"), OwnershipScale);
-	Mid->SetVectorParameterValue(TEXT("WaterOwnershipOffset"), OwnershipOffset);
-	Mid->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), bDedicated ? 1.0f : 0.0f);
-	Mid->SetScalarParameterValue(TEXT("WaterWakeOwner"), static_cast<float>(Binding.WakeOwner));
-	Mid->SetScalarParameterValue(TEXT("WaterFlowMapValid"), 1.0f);
-	State.bDedicated = bDedicated;
-	// Ownership-cut diagnostic (the #1009 invisible-water regression was silent end to end):
-	// which terrain MID received the owner write and the mapping constants the splat shader uses.
-	UE_LOG(LogAcWorldStream, Verbose,
-		TEXT("water ownership diag landblock=0x%08X dedicated=%d mid=%s parent=%s ")
-		TEXT("scale=(%.6f,%.6f) offset=(%.6f,%.6f) grid=%u gutter=%d"),
-		Binding.BoundLandblock, bDedicated ? 1 : 0, *Mid->GetName(),
-		Mid->Parent ? *Mid->Parent->GetName() : TEXT("null"),
-		OwnershipScale.R, OwnershipScale.G, OwnershipOffset.R, OwnershipOffset.G,
-		Binding.GridSide, WaterOwnershipGutter(Binding.GridSide));
-	return true;
 }
 
 bool UAcWorldStreamer::CommitWaterOwnershipBinding(
@@ -1232,64 +1071,30 @@ bool UAcWorldStreamer::CommitWaterOwnershipBinding(
 {
 	check(IsInGameThread());
 	if (!IsWaterOwnershipBindingCurrent(Binding, Artifacts, CandidateGeneration) ||
-		!HasWaterOwnershipResources(Binding))
+		!WaterOwnership->HasResources(Binding))
 	{
 		OutError = TEXT("dedicated water commit requires current staged terrain ownership");
 		return false;
 	}
-	FAcWaterOwnershipResourceState& State =
-		WaterOwnershipResourceStates.FindChecked(Binding.BoundLandblock);
-	const bool bWasDedicated = State.bDedicated;
-	if (!WriteWaterOwnershipMaterialState(Binding, State, true, OutError))
-	{
-		return false;
-	}
-	if (!bWasDedicated && ++WaterOwnershipRevision == 0) { WaterOwnershipRevision = 1; }
-	return true;
+	return WaterOwnership->CommitDedicated(Binding, OutError);
 }
 
 bool UAcWorldStreamer::RestoreWaterOwnershipBinding(
 	const FAcWaterTerrainOwnershipBindingV1& Binding, FString& OutError)
 {
-	check(IsInGameThread());
-	OutError.Reset();
-	FAcWaterOwnershipResourceState* State =
-		WaterOwnershipResourceStates.Find(Binding.BoundLandblock);
-	if (!State || !HasWaterOwnershipResources(Binding))
-	{
-		return true;
-	}
-	const bool bWasDedicated = State->bDedicated;
-	if (!WriteWaterOwnershipMaterialState(Binding, *State, false, OutError))
-	{
-		return false;
-	}
-	if (bWasDedicated && ++WaterOwnershipRevision == 0) { WaterOwnershipRevision = 1; }
-	return true;
+	return WaterOwnership->Restore(Binding, OutError);
 }
 
 bool UAcWorldStreamer::CanRestoreWaterOwnershipBinding(
 	const FAcWaterTerrainOwnershipBindingV1& Binding)
 {
-	check(IsInGameThread());
-	FAcWaterOwnershipResourceState* State =
-		WaterOwnershipResourceStates.Find(Binding.BoundLandblock);
-	if (!State || !HasWaterOwnershipResources(Binding))
-	{
-		return true;
-	}
-	UMaterialInstanceDynamic* Mid = ResolveWaterTerrainMid(Binding.BoundLandblock, *State);
-	float Owner = 0.0f;
-	return Mid && Mid->GetScalarParameterValue(
-		FMaterialParameterInfo(TEXT("WaterDedicatedOwner")), Owner);
+	return WaterOwnership->CanRestore(Binding);
 }
 
 bool UAcWorldStreamer::IsWaterOwnershipDedicated(
 	const FAcWaterTerrainOwnershipBindingV1& Binding) const
 {
-	const FAcWaterOwnershipResourceState* State =
-		WaterOwnershipResourceStates.Find(Binding.BoundLandblock);
-	return State && HasWaterOwnershipResources(Binding) && State->bDedicated;
+	return WaterOwnership->IsDedicated(Binding);
 }
 
 bool UAcWorldStreamer::GetWaterOwnershipTextures(
@@ -1297,53 +1102,17 @@ bool UAcWorldStreamer::GetWaterOwnershipTextures(
 	UTexture2D*& OutCoverageValidity, UTexture2D*& OutRouteBoundary,
 	UTexture2D*& OutShoreDistance, TConstArrayView<uint8>& OutSurfProximity) const
 {
-	OutSurfProximity = {};
-	OutCoverageValidity = nullptr;
-	OutRouteBoundary = nullptr;
-	OutShoreDistance = nullptr;
-	if (!HasWaterOwnershipResources(Binding))
-	{
-		return false;
-	}
-	OutCoverageValidity = WaterCoverageValidityTextures.FindChecked(Binding.BoundLandblock).Get();
-	OutRouteBoundary = WaterRouteBoundaryTextures.FindChecked(Binding.BoundLandblock).Get();
-	OutShoreDistance = WaterShoreDistanceTextures.FindChecked(Binding.BoundLandblock).Get();
-	OutSurfProximity = WaterOwnershipResourceStates.FindChecked(Binding.BoundLandblock).SurfProximity;
-	return OutCoverageValidity != nullptr && OutRouteBoundary != nullptr &&
-		OutShoreDistance != nullptr;
+	return WaterOwnership->GetTextures(
+		Binding, OutCoverageValidity, OutRouteBoundary, OutShoreDistance, OutSurfProximity);
 }
 
 FLinearColor UAcWorldStreamer::GetWaterNeighborOwners(uint32 BoundLandblock) const
 {
-	auto IsDedicated = [this](int32 X, int32 Y)
-	{
-		if (X < 0 || X > 0xff || Y < 0 || Y > 0xff)
-		{
-			return 0.0f;
-		}
-		const uint32 Word = (static_cast<uint32>(X) << 8) | static_cast<uint32>(Y);
-		const FAcWaterOwnershipResourceState* Neighbor = WaterOwnershipResourceStates.Find(Word);
-		return Neighbor && Neighbor->bDedicated ? 1.0f : 0.0f;
-	};
-	const int32 X = static_cast<int32>((BoundLandblock >> 8) & 0xff);
-	const int32 Y = static_cast<int32>(BoundLandblock & 0xff);
-	return FLinearColor(
-		IsDedicated(X - 1, Y), IsDedicated(X + 1, Y),
-		IsDedicated(X, Y - 1), IsDedicated(X, Y + 1));
+	return WaterOwnership->GetNeighborOwners(BoundLandblock);
 }
 
 bool UAcWorldStreamer::ReleaseWaterOwnershipResources(
 	const FAcWaterTerrainOwnershipBindingV1& Binding)
 {
-	check(IsInGameThread());
-	if (HasWaterOwnershipResources(Binding))
-	{
-		FString RestoreError;
-		if (!RestoreWaterOwnershipBinding(Binding, RestoreError))
-		{
-			return false;
-		}
-		RemoveWaterOwnershipResources(Binding.BoundLandblock);
-	}
-	return true;
+	return WaterOwnership->Release(Binding);
 }

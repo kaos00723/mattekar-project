@@ -6,7 +6,7 @@
 // state by reference without leaking these types into the public API. The public header only
 // forward-declares FAcWorldStreamerTickState.
 
-#include "AcWorldStreamer.h"          // UAcWorldStreamer::PROF_COUNT, UAcWorldStreamer::FAcStreamProf
+#include "AcWorldStreamer.h"          // UAcWorldStreamer::PROF_COUNT, FAcStreamProf
 #include "AcAssetLibrary.h"           // UAcAssetLibrary::ProfLoadSeconds / ProfLoadCount (profiler deltas)
 #include "AcWorldStreamerHelpers.h"   // AcWorldStreamerPrivate::ShouldYieldIncrementalBuild
 #include "HAL/PlatformTime.h"
@@ -73,7 +73,7 @@ struct FAcWorldStreamerTickState
 		SceneSpawn, SceneCleanup, SceneryPrepare, ScenerySpawn, SceneryCleanup, EnvPrepare, EnvSpawn,
 		EnvCleanup, Finish, StageCount };
 	double StageMs[StageCount]{};
-	UAcWorldStreamer::FAcStreamProf TickProf[UAcWorldStreamer::PROF_COUNT]{};
+	FAcStreamProf TickProf[UAcWorldStreamer::PROF_COUNT]{};
 	UAcAssetLibrary* Assets = nullptr;
 
 	// Snapshot (wall clock, LoadObject seconds, LoadObject count, realized N0) at a spawn loop's
@@ -95,7 +95,7 @@ struct FAcWorldStreamerTickState
 	void ProfEnd(int32 Sys, const FProfSnap& S, int32 N1)
 	{
 		if (!bProfile) { return; }
-		UAcWorldStreamer::FAcStreamProf& P = TickProf[Sys];
+		FAcStreamProf& P = TickProf[Sys];
 		P.SpawnSeconds += FPlatformTime::Seconds() - S.T0;
 		P.LoadSeconds  += Assets->ProfLoadSeconds - S.L0;
 		P.Loads        += Assets->ProfLoadCount - S.C0;

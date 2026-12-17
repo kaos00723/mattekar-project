@@ -693,6 +693,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 		static const TSet<FName> Settings = {
 			NAME_None, TEXT("UiScale"), TEXT("UiStyle"), TEXT("WorldTooltipAnchor"), TEXT("ItemTooltipComparison"),
 			TEXT("ExamineSpellDescriptions"), TEXT("DungeonMapRevealAll"), TEXT("WindowDocking"),
+			TEXT("OpenInventoryWhenLooting"),
 			TEXT("OriginalViewChatFontSize"), TEXT("FloatingCombatText"),
 			TEXT("FloatingCombatTextMisses"), TEXT("FloatingCombatTextHideSelfEvades"),
 			TEXT("FloatingCombatTextHideNoDamageTaken"), TEXT("FloatingCombatTextHideSelfResists"),

@@ -432,7 +432,7 @@ namespace AcWaterDomainInternal
 			// Deep-water swell: the coastal recipe's band family with longer wavelengths, so the
 			// sea reads as rolling swell rather than the channel's chop, and a slightly larger
 			// crest bound. Every derived texel multiplies amplitude by its type weight (deep 1.0
-			// .. standing fresh 0.3, UAcWorldStreamer::TerrainDerivedWaterTypeWeight); swell and
+			// .. standing fresh 0.3, AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight); swell and
 			// shore foam additionally gate on sea types (> 0.35) in M_AcWaterSurface so standing
 			// fresh ponds (0x11) get calm ripples and zero ocean surf (#7686).
 			Recipe.Bands[0] = {44.0f, 1800.0f, 0.30f};

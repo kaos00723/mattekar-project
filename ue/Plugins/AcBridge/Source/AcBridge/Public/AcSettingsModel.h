@@ -112,6 +112,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	EAcExamineSpellDescriptions ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
 	bool bDungeonMapRevealAll = false;
 	bool bWindowDocking = false;
+	/** #8672: Interface's Open Inventory When Looting (on by default). */
+	bool bOpenInventoryWhenLooting = true;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bFloatingCombatTextHideSelfEvades = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")

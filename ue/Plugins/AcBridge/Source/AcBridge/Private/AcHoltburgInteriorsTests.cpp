@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldSet.h"
 #include "Components/StaticMeshComponent.h"
@@ -22,10 +23,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSmithUpperRoomTest,
 
 bool FAcSmithUpperRoomTest::RunTest(const FString&)
 {
-    const auto Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), FStreamableDelegate());
-    if (!TestTrue(TEXT("Town dependencies requested"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.0f);
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), TEXT("Holtburg town assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     // Deliberately swap representative slot identities: the cell's tileset is
@@ -99,10 +99,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSmithExteriorTest,
 bool FAcSmithExteriorTest::RunTest(const FString&)
 {
 	const AcWorldSet::FScopedRetailWorldForTest RetailWorld;
-    const auto Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), FStreamableDelegate());
-    if (!TestTrue(TEXT("Town dependencies requested"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.0f);
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), TEXT("Holtburg town assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     auto* Streamer = NewObject<UAcWorldStreamer>(World);
@@ -173,10 +172,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFletcherUpperRoomTest,
 
 bool FAcFletcherUpperRoomTest::RunTest(const FString&)
 {
-    const auto Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), FStreamableDelegate());
-    if (!TestTrue(TEXT("Town dependencies requested"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.0f);
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), TEXT("Holtburg town assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     for (uint32 Shape : {0x02FB0004u, 0x02FB0003u, 0x02FC0004u})
@@ -245,10 +243,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTailorRoomsTest,
 
 bool FAcTailorRoomsTest::RunTest(const FString&)
 {
-    const auto Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), FStreamableDelegate());
-    if (!TestTrue(TEXT("Town dependencies requested"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.0f);
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), TEXT("Holtburg town assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     // Room, stairwell connector, unrelated shape: material coordinates must
@@ -324,10 +321,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMageRoomsTest,
 
 bool FAcMageRoomsTest::RunTest(const FString&)
 {
-    const auto Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), FStreamableDelegate());
-    if (!TestTrue(TEXT("Town dependencies requested"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.0f);
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+        AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Holtburg), TEXT("Holtburg town assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     // Room, stairwell connector, unrelated shape: material coordinates must

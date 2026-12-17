@@ -341,6 +341,11 @@ private:
 	void AddWindowDockingRow();
 	void ClearWindowDockingRowWidgets();
 	void RefreshWindowDockingRow(const FMattekarLocalSettingsValues& Draft, const FMattekarLocalSettingsValues& Committed);
+	/** Interface's Open Inventory When Looting row (AcSettingsWidgetWindowDocking.cpp, #8672). */
+	void AddOpenInventoryWhenLootingRow();
+	void ClearOpenInventoryWhenLootingRowWidgets();
+	void RefreshOpenInventoryWhenLootingRow(const FMattekarLocalSettingsValues& Draft,
+		const FMattekarLocalSettingsValues& Committed);
 	void ClearDungeonMapRevealAllRowWidgets();
 	void RefreshDungeonMapRevealAllRow(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
@@ -686,6 +691,7 @@ private:
 	void HandleModernBehaviourChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
 	UFUNCTION() void HandleDungeonMapRevealAllChanged(bool bChecked);
 	UFUNCTION() void HandleWindowDockingChanged(bool bChecked);
+	UFUNCTION() void HandleOpenInventoryWhenLootingChanged(bool bChecked);
 	UFUNCTION() void HandleLowHealthWarningThresholdChanged(float Value);
 	UFUNCTION() void HandleLowHealthWarningThresholdDown();
 	UFUNCTION() void HandleLowHealthWarningThresholdUp();
@@ -996,6 +1002,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> DungeonMapRevealAllValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WindowDockingCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> WindowDockingValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> OpenInventoryWhenLootingCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> OpenInventoryWhenLootingValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowHealthWarningValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> LowHealthWarningThresholdSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowHealthWarningThresholdValue = nullptr;

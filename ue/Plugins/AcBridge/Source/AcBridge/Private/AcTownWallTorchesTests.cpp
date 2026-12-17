@@ -6,6 +6,7 @@
 #include "AcHoltburgPresentationComponent.h"
 #include "AcPrefabLightSlots.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -21,10 +22,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTownWallTorchesTest,
 bool FAcTownWallTorchesTest::RunTest(const FString& Parameters)
 {
 	TestFalse(TEXT("An unrelated room receives no torch"), AcTownWallTorches::Supports(0x034F0005));
-	const TSharedPtr<FStreamableHandle> Load = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::WallTorch));
-	if (!TestTrue(TEXT("Torch assets requested"), Load.IsValid())) { return false; }
-	Load->WaitUntilComplete(10.f);
+	const TSharedPtr<FStreamableHandle> Load = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::WallTorch), TEXT("Torch assets"));
+	if (!Load) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
 	const uint32 Shapes[] = {0x04C70005, 0x033D0009, 0x034E0003, 0x034F0004, 0x04C60005};
@@ -103,10 +103,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTownWallTorchRemoveTest,
 bool FAcTownWallTorchRemoveTest::RunTest(const FString& Parameters)
 {
 	// A slot table edit takes one torch off a room (#2928); another torch on the same shell stays.
-	const TSharedPtr<FStreamableHandle> Load = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::WallTorch));
-	if (!TestTrue(TEXT("Torch assets requested"), Load.IsValid())) { return false; }
-	Load->WaitUntilComplete(10.f);
+	const TSharedPtr<FStreamableHandle> Load = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::WallTorch), TEXT("Torch assets"));
+	if (!Load) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
 	AActor* Actor = World->SpawnActor<AActor>();

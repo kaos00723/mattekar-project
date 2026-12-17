@@ -37,8 +37,8 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshResources.h"
 
-UAcWorldStreamer::FAcTerrainMeshRepResult::FAcTerrainMeshRepResult() = default;
-UAcWorldStreamer::FAcTerrainMeshRepResult::~FAcTerrainMeshRepResult() = default;
+FAcTerrainMeshRepResult::FAcTerrainMeshRepResult() = default;
+FAcTerrainMeshRepResult::~FAcTerrainMeshRepResult() = default;
 AcTerrainMeshRep::FTerrainRepresentationBuild::FTerrainRepresentationBuild() = default;
 AcTerrainMeshRep::FTerrainRepresentationBuild::~FTerrainRepresentationBuild() = default;
 

@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcSurfaceWeatherService.h"
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamerTurfDials.h"
 #include "AcRoadPaving.h"
@@ -45,28 +46,6 @@ using AcUtil::AcToUe;             // AC meters -> UE centimeters (Util/AcFrameMa
 using AcUtil::AcLandblockMeters;  // a landblock is 8x8 cells of 24m
 using AcWorldStreamerPrivate::SurfaceDebugOpenObjects;
 using AcWorldStreamerPrivate::IsVolcanicStudyLandblock;
-
-namespace
-{
-	constexpr float MovingNeutralWetDarkening = 0.78f;
-	constexpr float MovingNeutralWetRoughness = 0.76f;
-	constexpr float MovingNeutralWetSpecular = 0.16f;
-	constexpr float MovingNeutralSnowRetention = 0.72f;
-
-	FLinearColor SurfaceDebugColorForFamily(const FName Family)
-	{
-		if (Family == TEXT("Fabric")) { return FLinearColor(1.0f, 0.0f, 1.0f, 1.0f); }
-		if (Family == TEXT("Metal")) { return FLinearColor(0.0f, 1.0f, 1.0f, 1.0f); }
-		if (Family == TEXT("Neutral")) { return FLinearColor(1.0f, 1.0f, 0.0f, 1.0f); }
-		if (Family == TEXT("Leather")) { return FLinearColor(1.0f, 0.25f, 0.0f, 1.0f); }
-		if (Family == TEXT("Stone")) { return FLinearColor(0.5f, 0.5f, 0.5f, 1.0f); }
-		if (Family == TEXT("Wood")) { return FLinearColor(0.55f, 0.2f, 0.05f, 1.0f); }
-		if (Family == TEXT("Ceramic")) { return FLinearColor(0.2f, 0.35f, 1.0f, 1.0f); }
-		if (Family == TEXT("Gem")) { return FLinearColor(0.0f, 1.0f, 0.2f, 1.0f); }
-		if (Family == TEXT("Organic")) { return FLinearColor(0.45f, 1.0f, 0.0f, 1.0f); }
-		return FLinearColor::White;
-	}
-}
 
 void UAcWorldStreamer::SetSnowAccumulationBuffer(UTexture* Texture, const FLinearColor& Scale,
 	const FLinearColor& Offset)
@@ -264,7 +243,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FPendingSceneBuild>& Pair : PendingSceneBuilds)
+	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : PendingSceneBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
@@ -272,7 +251,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 	{
 		RefreshActor(Pair.Value.Get());
 	}
-	for (const TPair<uint32, FPendingSceneryBuild>& Pair : PendingSceneryBuilds)
+	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : PendingSceneryBuilds)
 	{
 		RefreshActor(Pair.Value.Actor.Get());
 	}
@@ -280,7 +259,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
@@ -309,31 +288,6 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 	RefreshStaticSnowBindingMaterialInstances();
 }
 
-struct FAcAuthoredTierRefreshScope
-{
-	const TSet<const UMaterialInterface*>& LoadedBases;
-	const TSet<const UMaterialInterface*>& StaleWrappers;
-	const TSet<const UMaterialInterface*>& StaleSharedWrappers;
-	TSet<const UMaterialInterface*> ReplacedKeylessWrappers;
-	bool bReplacedAny = false;
-};
-
-static bool MaterialChainMatchesBases(const UMaterialInterface* Material,
-	const TSet<const UMaterialInterface*>& Bases)
-{
-	const UMaterialInterface* Cursor = Material;
-	for (int32 Depth = 0; Cursor && Depth < 16; ++Depth)
-	{
-		if (Bases.Contains(Cursor))
-		{
-			return true;
-		}
-		const UMaterialInstance* Instance = Cast<UMaterialInstance>(Cursor);
-		Cursor = Instance ? Instance->Parent : nullptr;
-	}
-	return false;
-}
-
 void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMaterialInterface*>& LoadedBases)
 {
 	if (!Assets || LoadedBases.IsEmpty())
@@ -342,33 +296,13 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 	}
 	TSet<const UMaterialInterface*> StaleWrappers;
 	TSet<const UMaterialInterface*> StaleSharedWrappers;
-	for (auto It = SurfaceWeatherMIDCache.CreateIterator(); It; ++It)
-	{
-		UMaterialInstanceDynamic* MID = It.Value();
-		if (MID && MaterialChainMatchesBases(It.Key().Source, LoadedBases))
-		{
-			StaleSharedWrappers.Add(MID);
-			StaleWrappers.Add(MID);
-			SurfaceWeatherMIDRoots.RemoveSingleSwap(MID);
-			It.RemoveCurrent();
-		}
-	}
-	for (const TPair<TWeakObjectPtr<UMaterialInterface>, TWeakObjectPtr<UMaterialInterface>>& Pair :
-		SurfaceWeatherSourceByWrapper)
-	{
-		const UMaterialInterface* Wrapper = Pair.Key.Get();
-		const UMaterialInterface* Source = Pair.Value.Get();
-		if (Wrapper && Source && !StaleWrappers.Contains(Wrapper) && MaterialChainMatchesBases(Source, LoadedBases))
-		{
-			StaleWrappers.Add(Wrapper);
-		}
-	}
+	SurfaceWeather->CollectStaleAuthoredWrappers(LoadedBases, StaleWrappers, StaleSharedWrappers);
 
 	FAcAuthoredTierRefreshScope Scope{LoadedBases, StaleWrappers, StaleSharedWrappers, {}, false};
-	ActiveTierRefresh = &Scope;
+	SurfaceWeather->SetActiveTierRefresh(&Scope);
 	ON_SCOPE_EXIT
 	{
-		ActiveTierRefresh = nullptr;
+		SurfaceWeather->SetActiveTierRefresh(nullptr);
 	};
 
 	auto RefreshActor = [this](AActor* Actor)
@@ -395,7 +329,7 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FPendingSceneBuild>& Pair : PendingSceneBuilds)
+	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : PendingSceneBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
@@ -403,7 +337,7 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 	{
 		RefreshActor(Pair.Value.Get());
 	}
-	for (const TPair<uint32, FPendingSceneryBuild>& Pair : PendingSceneryBuilds)
+	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : PendingSceneryBuilds)
 	{
 		RefreshActor(Pair.Value.Actor.Get());
 	}
@@ -411,7 +345,7 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
@@ -447,15 +381,12 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 	{
 		RefreshStaticSnowBindingMaterialInstances();
 	}
-	for (const UMaterialInterface* OldWrapper : StaleWrappers)
-	{
-		UMaterialInterface* MutableWrapper = const_cast<UMaterialInterface*>(OldWrapper);
-		if (SurfaceWeatherKeyByWrapper.Remove(MutableWrapper) > 0 ||
-			Scope.ReplacedKeylessWrappers.Contains(OldWrapper))
-		{
-			SurfaceWeatherSourceByWrapper.Remove(MutableWrapper);
-		}
-	}
+	SurfaceWeather->ForgetStaleAuthoredWrappers(Scope);
+}
+
+bool UAcWorldStreamer::IsRefreshingAuthoredTierFamilies() const
+{
+	return SurfaceWeather->IsRefreshingAuthoredTierFamilies();
 }
 
 void UAcWorldStreamer::RefreshSurfaceShaderTier(uint8 Tier, uint64 Generation)
@@ -481,106 +412,6 @@ UMaterialInterface* UAcWorldStreamer::ResolveStableSurfaceSource(UMaterialInterf
 	// slot untouched: a wrapper built from it would carry the frozen fade AND not be one of the
 	// domain's own materials, so the reform could never reclaim it.
 	return Effects != nullptr ? Effects->ResolveDissolveOriginal(Bound) : Bound;
-}
-
-// authored_roof_weather.EXTERIOR_GATE: an authored exterior finish stays dry until its owner binds
-// it and enables the gate. Finishes without the gate (glass, interiors) carry no weather stage.
-static bool CarriesExteriorGate(const UMaterialInterface* Finish)
-{
-	float Gate = 0.0f;
-	return Finish && Finish->GetScalarParameterValue(TEXT("AuthoredExterior"), Gate);
-}
-
-UMaterialInstanceDynamic* UAcWorldStreamer::ResolveSurfaceWeatherMID(
-	UMaterialInterface* Source, uint32 Word, float ResponseStrength, uint8 SnowBindingClass,
-	const FAcSurfaceWeatherProfile& Profile, uint32 InstanceKey,
-	float BiomeMotionStrength, float BiomeMotionArchetype)
-{
-	if (Source == nullptr) { return nullptr; }
-	// A component already carrying one of our wrappers must key the next block from its stable source,
-	// not wrap a wrapper every time it crosses a landblock.
-	if (const TWeakObjectPtr<UMaterialInterface>* Original = SurfaceWeatherSourceByWrapper.Find(Source);
-		Original && Original->IsValid())
-	{
-		Source = Original->Get();
-	}
-	Source = ResolveStableSurfaceSource(Source);
-	if (Source == nullptr) { return nullptr; }
-	if (!BakedTerrain->IsCoverageWorldValid() || (BakedTerrain->HasCoverageRecord(Word) && ResolveCoverageTexture(Word) == nullptr))
-	{
-		ResponseStrength = 0.0f;
-	}
-	const uint8 ResponseClass = static_cast<uint8>(FMath::Clamp(
-		FMath::RoundToInt(ResponseStrength * 255.0f), 0, 255));
-	const uint8 BiomeMotionClass = static_cast<uint8>(FMath::Clamp(
-		FMath::RoundToInt(BiomeMotionStrength * 255.0f), 0, 255));
-	const uint8 BiomeMotionArchetypeClass = static_cast<uint8>(FMath::Clamp(
-		FMath::RoundToInt(BiomeMotionArchetype * 255.0f), 0, 255));
-	const FAcWeatherMaterialKey Key{
-		Word, Source, ResponseClass, SnowBindingClass, BiomeMotionClass,
-		BiomeMotionArchetypeClass, InstanceKey, Profile.Name,
-		Assets ? Assets->GetSurfaceShaderGeneration() : 0};
-	if (UMaterialInstanceDynamic** Cached = SurfaceWeatherMIDCache.Find(Key))
-	{
-		return *Cached;
-	}
-	UMaterialInterface* Parent = Assets
-		? Assets->ResolveSurfaceShaderVariant(Source, IsVolcanicStudyLandblock(Word),
-			false) : Source;
-	// Defense in depth (same rule as BindStaticSurfaceSnow): UE cannot build a MID from a dynamic
-	// parent, and a parentless (malformed) MID has no base to resolve to. Creating from either
-	// yields a parentless MID that renders as the default material, so leave the slot untouched.
-	if (Parent == nullptr || Cast<UMaterialInstanceDynamic>(Parent)) { return nullptr; }
-	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Parent, this);
-	if (MID == nullptr) { return nullptr; }
-	// Copies the complete effective uniform contract from either a MIC or MID. CopyParameterOverrides
-	// only handled MIDs and silently lost Surface-DID constants when the stable source was a MIC.
-	MID->CopyMaterialUniformParameters(Source);
-	MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"), ResponseClass / 255.0f);
-	MID->SetScalarParameterValue(TEXT("SurfacePorosity"), Profile.Porosity);
-	MID->SetScalarParameterValue(TEXT("SurfaceWetDarkeningTarget"), Profile.WetDarkening);
-	MID->SetScalarParameterValue(TEXT("SurfaceWetRoughnessTarget"), Profile.WetRoughness);
-	MID->SetScalarParameterValue(TEXT("SurfaceWetSpecularTarget"), Profile.WetSpecular);
-	MID->SetScalarParameterValue(TEXT("SurfaceSnowRetention"), Profile.SnowRetention);
-	MID->SetVectorParameterValue(TEXT("SurfaceDebugColor"),
-		SurfaceDebugColorForFamily(Profile.PhysicalFamily));
-	const bool bMovingSurface = ResponseStrength < 0.8f;
-	if (bMovingSurface && Profile.PhysicalFamily == FName(TEXT("Neutral")))
-	{
-		// Neutral is also the audited world fallback, so keep its established wet contrast for
-		// buildings/statics. Only unprovenanced mirrored dynamic surfaces receive the restrained
-		// skin/hair response accepted by the character pass.
-		MID->SetScalarParameterValue(TEXT("SurfaceWetDarkeningTarget"), MovingNeutralWetDarkening);
-		MID->SetScalarParameterValue(TEXT("SurfaceWetRoughnessTarget"), MovingNeutralWetRoughness);
-		MID->SetScalarParameterValue(TEXT("SurfaceWetSpecularTarget"), MovingNeutralWetSpecular);
-		MID->SetScalarParameterValue(TEXT("SurfaceSnowRetention"), MovingNeutralSnowRetention);
-	}
-	MID->SetScalarParameterValue(TEXT("SurfaceVerticalResponse"), bMovingSurface ? 0.85f : 0.35f);
-	MID->SetScalarParameterValue(TEXT("SurfaceExteriorWallResponse"), bMovingSurface ? 0.0f : 0.20f);
-	MID->SetScalarParameterValue(TEXT("SurfaceWallRainProbeCm"), bMovingSurface ? 0.0f : 100.0f);
-	MID->SetScalarParameterValue(TEXT("SurfaceSnowVerticalResponse"), bMovingSurface ? 0.03f : 0.0f);
-	MID->SetScalarParameterValue(TEXT("SurfaceSnowPresentationScale"), bMovingSurface ? 1.5f : 1.0f);
-	MID->SetScalarParameterValue(TEXT("SurfaceSnowWorldProjection"), bMovingSurface ? 0.0f : 1.0f);
-	MID->SetScalarParameterValue(TEXT("SurfaceRunoffStrength"), bMovingSurface ? 0.0f : 1.0f);
-	// Preserve the Surface-DID-authored wet targets inherited from the source MIC. Moving-object
-	// wrappers suppress roof runoff, but must not flatten glass, foliage, and impermeable surfaces
-	// back to one generic roughness value.
-	MID->SetScalarParameterValue(TEXT("SurfaceSnowUseInstanceData"), SnowBindingClass == 1 ? 1.0f : 0.0f);
-	MID->SetScalarParameterValue(TEXT("BiomeMotionStrength"), BiomeMotionClass / 255.0f);
-	MID->SetScalarParameterValue(TEXT("BiomeMotionArchetype"),
-		FMath::Clamp(BiomeMotionArchetype, 0.0f, 1.0f));
-	if (SnowBindingClass == 2)
-	{
-		MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), 0.0f);
-		MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), 0.0f);
-	}
-	BindSurfaceCoverage(*MID, Word);
-	// The exterior gate waits for landblock coverage, which this wrapper carries. An authored part
-	// re-wrapped here (a mirrored object's parts on a landblock change) keeps the response its
-	// owner enabled; an env cell's wrapper still scales it to nothing.
-	if (CarriesExteriorGate(Source)) { MID->SetScalarParameterValue(TEXT("AuthoredExterior"), 1.0f); }
-	RegisterSurfaceWeatherWrapper(Key, *MID, *Source);
-	return MID;
 }
 
 bool UAcWorldStreamer::HasSurfaceCoverageHeight(uint32 LandblockWord) const
@@ -616,114 +447,25 @@ void UAcWorldStreamer::BindSurfaceCoverage(UMaterialInstanceDynamic& MID, uint32
 	}
 }
 
-void UAcWorldStreamer::RegisterSurfaceWeatherWrapper(const FAcWeatherMaterialKey& Key,
-	UMaterialInstanceDynamic& MID, UMaterialInterface& Source)
-{
-	SurfaceWeatherMIDRoots.Add(&MID);
-	SurfaceWeatherMIDCache.Add(Key, &MID);
-	SurfaceWeatherSourceByWrapper.Add(&MID, &Source);
-	SurfaceWeatherKeyByWrapper.Add(&MID, Key);
-	SurfaceWeatherSourceRoots.AddUnique(&Source);
-}
-
-UMaterialInstanceDynamic* UAcWorldStreamer::BindAuthoredSurfaceWeather(UMeshComponent& Visual, int32 Slot,
-	UMaterialInterface* NativeWrapper, FName Identity, bool bExposedSurface)
-{
-	UMaterialInterface* Authored = Visual.GetMaterial(Slot);
-	if (const TWeakObjectPtr<UMaterialInterface>* Original = SurfaceWeatherSourceByWrapper.Find(Authored);
-		Original && Original->IsValid())
-	{
-		Authored = Original->Get();
-	}
-	// A streaming-in shell can still wear the effects domain's transient fade over its wrapper.
-	NativeWrapper = NativeWrapper ? ResolveStableSurfaceSource(NativeWrapper) : nullptr;
-	const FAcWeatherMaterialKey* Native = NativeWrapper ? SurfaceWeatherKeyByWrapper.Find(NativeWrapper) : nullptr;
-	if (!Assets || !Authored || !Native) { return nullptr; }
-	// Match an ordinary exposed scene object's gate, including its quantization,
-	// so the ramp and its separately owned bank darken by the same amount.
-	const uint8 ResponseClass = bExposedSurface
-		? static_cast<uint8>(FMath::RoundToInt(DefaultObjectWeatherResponseStrength * 255.0f)) : Native->ResponseClass;
-	const FAcWeatherMaterialKey Key{
-		Native->LandblockWord, Authored, ResponseClass, Native->SnowBindingClass, 0, 0,
-		Native->InstanceKey, Identity, Assets->GetSurfaceShaderGeneration()};
-	UMaterialInstanceDynamic* MID = SurfaceWeatherMIDCache.FindRef(Key);
-	if (!MID)
-	{
-		UMaterialInterface* Parent = Assets->ResolveSurfaceShaderVariant(Authored,
-			IsVolcanicStudyLandblock(Key.LandblockWord),
-			false);
-		// See ResolveSurfaceWeatherMID: never build a wrapper from a dynamic/parentless parent.
-		if (!Parent || Cast<UMaterialInstanceDynamic>(Parent)) { return nullptr; }
-		MID = UMaterialInstanceDynamic::Create(Parent, this);
-		if (!MID) { return nullptr; }
-		// Keep every authored weather target; only the native gate scales the authored strength.
-		MID->CopyMaterialUniformParameters(Authored);
-		float AuthoredStrength = 0.0f;
-		Authored->GetScalarParameterValue(TEXT("SurfaceResponseStrength"), AuthoredStrength);
-		MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"),
-			Key.ResponseClass / 255.0f * AuthoredStrength);
-		BindSurfaceCoverage(*MID, Key.LandblockWord);
-		if (CarriesExteriorGate(Authored))
-		{
-			MID->SetScalarParameterValue(TEXT("AuthoredExterior"), 1.0f);
-		}
-		RegisterSurfaceWeatherWrapper(Key, *MID, *Authored);
-	}
-	Visual.SetMaterial(Slot, MID);
-	return MID;
-}
-
 bool UAcWorldStreamer::BindOwnedExteriorWeather(UMaterialInstanceDynamic& Owned, UMaterialInterface* NativeWrapper)
 {
-	NativeWrapper = NativeWrapper ? ResolveStableSurfaceSource(NativeWrapper) : nullptr;
-	const FAcWeatherMaterialKey* Native = NativeWrapper ? SurfaceWeatherKeyByWrapper.Find(NativeWrapper) : nullptr;
-	if (!Native || !Owned.Parent || !CarriesExteriorGate(&Owned)) { return false; }
-	// The parent's value is the authored strength; the MID may already carry a scaled one.
-	float AuthoredStrength = 0.0f;
-	Owned.Parent->GetScalarParameterValue(TEXT("SurfaceResponseStrength"), AuthoredStrength);
-	Owned.SetScalarParameterValue(TEXT("SurfaceResponseStrength"), Native->ResponseClass / 255.0f * AuthoredStrength);
-	BindSurfaceCoverage(Owned, Native->LandblockWord);
-	Owned.SetScalarParameterValue(TEXT("AuthoredExterior"), 1.0f);
-	return true;
+	return SurfaceWeather->BindOwnedExteriorWeather(Owned, NativeWrapper);
 }
 
 UMaterialInterface* UAcWorldStreamer::GetSurfaceWeatherSource(const UMaterialInterface* Material) const
 {
-	const TWeakObjectPtr<UMaterialInterface>* Source =
-		Material ? SurfaceWeatherSourceByWrapper.Find(const_cast<UMaterialInterface*>(Material)) : nullptr;
-	return Source ? Source->Get() : nullptr;
+	return SurfaceWeather->GetSurfaceWeatherSource(Material);
 }
 
 bool UAcWorldStreamer::IsCurrentSurfaceWeather(const UMaterialInterface* Material) const
 {
-	const FAcWeatherMaterialKey* Key =
-		Material ? SurfaceWeatherKeyByWrapper.Find(const_cast<UMaterialInterface*>(Material)) : nullptr;
-	return Key && Assets && Key->ShaderGeneration == Assets->GetSurfaceShaderGeneration();
+	return SurfaceWeather->IsCurrentSurfaceWeather(Material);
 }
 
 UMaterialInstanceDynamic* UAcWorldStreamer::BindPresentationSurfaceWeather(UMeshComponent& Visual, int32 Slot,
 	UMaterialInterface* Original)
 {
-	if (!CarriesExteriorGate(Visual.GetMaterial(Slot))) { return nullptr; }
-	UMaterialInterface* Native = Original && SurfaceWeatherKeyByWrapper.Contains(Original) ? Original : nullptr;
-	if (!Native && Visual.GetOwner())
-	{
-		TInlineComponentArray<UStaticMeshComponent*> Meshes(Visual.GetOwner());
-		for (UStaticMeshComponent* Mesh : Meshes)
-		{
-			UMaterialInterface* Shell = Mesh->ComponentHasTag(TEXT("HoltburgBuildingShell")) && Mesh->GetNumMaterials() > 0
-				? Mesh->GetMaterial(0) : nullptr;
-			if (Shell && SurfaceWeatherKeyByWrapper.Contains(Shell))
-			{
-				Native = Shell;
-				break;
-			}
-		}
-	}
-	UMaterialInstanceDynamic* Weather = BindAuthoredSurfaceWeather(Visual, Slot, Native, TEXT("PresentationExterior"),
-		Visual.ComponentHasTag(TEXT("MattekarSandEntranceExposedRamp")));
-	if (Weather) { Weather->SetScalarParameterValue(TEXT("AuthoredExterior"), 1.0f); }
-	return Weather;
+	return SurfaceWeather->BindPresentationSurfaceWeather(Visual, Slot, Original);
 }
 
 void UAcWorldStreamer::BindPlacedPartsWeather(const UMeshComponent& Source,
@@ -741,30 +483,7 @@ void UAcWorldStreamer::BindPlacedPartsWeather(const UMeshComponent& Source,
 void UAcWorldStreamer::BindAuthoredExteriorWeather(TConstArrayView<UStaticMeshComponent*> Parts,
 	UMaterialInterface* NativeWrapper, FName Identity)
 {
-	int32 Gated = 0;
-	int32 Bound = 0;
-	const AActor* Owner = nullptr;
-	for (UStaticMeshComponent* Part : Parts)
-	{
-		if (!Part) { continue; }
-		for (int32 Slot = 0; Slot < Part->GetNumMaterials(); ++Slot)
-		{
-			if (!CarriesExteriorGate(Part->GetMaterial(Slot))) { continue; }
-			++Gated;
-			Owner = Part->GetOwner();
-			if (UMaterialInstanceDynamic* Weather = BindAuthoredSurfaceWeather(*Part, Slot, NativeWrapper, Identity))
-			{
-				Weather->SetScalarParameterValue(TEXT("AuthoredExterior"), 1.0f);
-				++Bound;
-			}
-		}
-	}
-	if (Gated > 0 && Bound == 0)
-	{
-		UE_LOG(LogAcWorldStream, Warning, TEXT("%s on %s stays dry: native slot wears %s, not a weather wrapper"),
-			*Identity.ToString(), Owner ? *Owner->GetName() : TEXT("nothing"),
-			NativeWrapper ? *NativeWrapper->GetName() : TEXT("nothing"));
-	}
+	SurfaceWeather->BindAuthoredExteriorWeather(Parts, NativeWrapper, Identity);
 }
 
 void UAcWorldStreamer::ShareStaticSurfaceWeather(const UMeshComponent& Source, UMeshComponent& Part)
@@ -773,7 +492,7 @@ void UAcWorldStreamer::ShareStaticSurfaceWeather(const UMeshComponent& Source, U
 	for (int32 Slot = 0; Slot < Source.GetNumMaterials() && !Key.IsSet(); ++Slot)
 	{
 		UMaterialInterface* Wrapper = ResolveStableSurfaceSource(Source.GetMaterial(Slot));
-		if (const FAcWeatherMaterialKey* Found = Wrapper ? SurfaceWeatherKeyByWrapper.Find(Wrapper) : nullptr)
+		if (const FAcWeatherMaterialKey* Found = SurfaceWeather->FindSurfaceWeatherKey(Wrapper))
 		{
 			Key = *Found; // ApplySurfaceWeatherMaterials may reallocate the map Found points into
 		}
@@ -794,61 +513,16 @@ void UAcWorldStreamer::ShareStaticSurfaceWeather(const UMeshComponent& Source, U
 	}
 }
 
-void UAcWorldStreamer::RefreshSurfaceWeatherDebugOverrides()
-{
-	const bool bIgnoreCoverage = SurfaceDebugOpenObjects() != 0;
-	// Every live wrapper, not only the shared cache: per-placement snow and authored wrappers too.
-	for (const TPair<TWeakObjectPtr<UMaterialInterface>, FAcWeatherMaterialKey>& Pair : SurfaceWeatherKeyByWrapper)
-	{
-		UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Pair.Key.Get());
-		if (!MID) { continue; }
-		const FAcBakedTerrainReader::FAcCoverageEntry* Entry = BakedTerrain->FindCoverage(Pair.Value.LandblockWord);
-		MID->SetScalarParameterValue(TEXT("CoverageHasHeight"),
-			Entry && Entry->bHasHeight && !bIgnoreCoverage ? 1.0f : 0.0f);
-	}
-}
-
 void UAcWorldStreamer::ReleaseSurfaceWeatherInstance(uint32 InstanceKey)
 {
-	if (InstanceKey == 0) { return; }
-	// A wrapper can outlive its reusable cache entry while its actor drains.
-	TSet<TWeakObjectPtr<UMaterialInterface>> ReleasedWrappers;
-	for (auto It = SurfaceWeatherKeyByWrapper.CreateIterator(); It; ++It)
-	{
-		if (It.Value().InstanceKey == InstanceKey)
-		{
-			ReleasedWrappers.Add(It.Key());
-			SurfaceWeatherMIDCache.Remove(It.Value());
-			SurfaceWeatherSourceByWrapper.Remove(It.Key());
-			It.RemoveCurrent();
-		}
-	}
-	if (ReleasedWrappers.IsEmpty()) { return; }
-
-	SurfaceWeatherMIDRoots.RemoveAllSwap(
-		[&ReleasedWrappers](const TObjectPtr<UMaterialInstanceDynamic>& MID)
-		{
-			return ReleasedWrappers.Contains(MID.Get());
-		});
-	// Several mirrored objects can retire together. Rebuild once on the next
-	// stream tick, retaining sources that still back another live wrapper.
-	bSurfaceWeatherSourceRootsDirty = true;
+	SurfaceWeather->ReleaseSurfaceWeatherInstance(InstanceKey);
 }
 
 void UAcWorldStreamer::PruneSurfaceWeatherCaches(const TSet<uint32>& KeepWords)
 {
 	// Every coherent frame: the resident coverage textures follow the season in place (#7962).
 	SyncCoverageSeason();
-	bool bSameWindow = SurfaceWeatherKeepWords.Num() == KeepWords.Num();
-	if (bSameWindow)
-	{
-		for (const uint32 Word : KeepWords)
-		{
-			if (!SurfaceWeatherKeepWords.Contains(Word)) { bSameWindow = false; break; }
-		}
-	}
-	if (bSameWindow) { return; }
-	SurfaceWeatherKeepWords = KeepWords;
+	if (!SurfaceWeather->SetKeepWindow(KeepWords)) { return; }
 	PruneTownWear(KeepWords);
 
 	for (auto It = CoverageTextureCache.CreateIterator(); It; ++It)
@@ -861,212 +535,30 @@ void UAcWorldStreamer::PruneSurfaceWeatherCaches(const TSet<uint32>& KeepWords)
 		if (Pair.Value) { CoverageTextureRoots.Add(Pair.Value); }
 	}
 
-	for (auto It = SurfaceWeatherMIDCache.CreateIterator(); It; ++It)
-	{
-		if (!KeepWords.Contains(It.Key().LandblockWord)) { It.RemoveCurrent(); }
-	}
-	SurfaceWeatherMIDRoots.Empty(SurfaceWeatherMIDCache.Num());
-	for (const TPair<FAcWeatherMaterialKey, UMaterialInstanceDynamic*>& Pair : SurfaceWeatherMIDCache)
-	{
-		if (Pair.Value) { SurfaceWeatherMIDRoots.Add(Pair.Value); }
-	}
-	RebuildSurfaceWeatherSourceRoots();
-}
-
-void UAcWorldStreamer::RebuildSurfaceWeatherSourceRoots()
-{
-	bSurfaceWeatherSourceRootsDirty = false;
-	for (auto It = SurfaceWeatherSourceByWrapper.CreateIterator(); It; ++It)
-	{
-		if (!It.Key().IsValid() || !It.Value().IsValid()) { It.RemoveCurrent(); }
-	}
-	for (auto It = SurfaceWeatherKeyByWrapper.CreateIterator(); It; ++It)
-	{
-		if (!It.Key().IsValid()) { It.RemoveCurrent(); }
-	}
-	SurfaceWeatherSourceRoots.Empty(SurfaceWeatherSourceByWrapper.Num());
-	// A window can contain thousands of per-placement wrappers. AddUnique on the root
-	// array scans every preceding source for each wrapper (quadratic at landblock crossings).
-	TSet<UMaterialInterface*> UniqueSources;
-	UniqueSources.Reserve(SurfaceWeatherSourceByWrapper.Num());
-	for (const TPair<TWeakObjectPtr<UMaterialInterface>, TWeakObjectPtr<UMaterialInterface>>& Pair :
-		SurfaceWeatherSourceByWrapper)
-	{
-		if (UMaterialInterface* Source = Pair.Value.Get())
-		{
-			bool bAlreadyPresent = false;
-			UniqueSources.Add(Source, &bAlreadyPresent);
-			if (!bAlreadyPresent) { SurfaceWeatherSourceRoots.Add(Source); }
-		}
-	}
+	SurfaceWeather->PruneToWindow(KeepWords);
 }
 
 void UAcWorldStreamer::RefreshSurfaceWeatherMaterialsForTier(UMeshComponent* Mesh)
 {
-	if (!Mesh || !Assets) { return; }
-	const bool bOwnsTierMaterials = Mesh->ComponentHasTag(AcSurfaceTier::OwnedMaterialsTag);
-	for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
-	{
-		UMaterialInterface* Current = Mesh->GetMaterial(Slot);
-		const TWeakObjectPtr<UMaterialInterface>* SourceWeak =
-			SurfaceWeatherSourceByWrapper.Find(Current);
-		const FAcWeatherMaterialKey* OldKey = SurfaceWeatherKeyByWrapper.Find(Current);
-		UMaterialInterface* Source = SourceWeak ? SourceWeak->Get() : nullptr;
-		if (Source && !OldKey)
-		{
-			if (ActiveTierRefresh && !ActiveTierRefresh->StaleWrappers.Contains(Current))
-			{
-				continue;
-			}
-			// A per-placement snow wrapper built directly over an unkeyed authored finish
-			// (AddStaticSnowMaterials) has a source mapping but no weather key. Rebuild it
-			// onto the resolved tier variant, carry its snow parameters across, and keep
-			// its source mapping alive for subsequent tier changes.
-			UMaterialInterface* Variant = Assets->ResolveSurfaceShaderMaterial(Source);
-			if (Variant && !Cast<UMaterialInstanceDynamic>(Variant))
-			{
-				const UMaterialInstanceDynamic* CurrentDynamic = Cast<UMaterialInstanceDynamic>(Current);
-				if (!CurrentDynamic || CurrentDynamic->Parent != Variant)
-				{
-					if (UMaterialInstanceDynamic* Replacement = UMaterialInstanceDynamic::Create(Variant, this))
-					{
-						Replacement->CopyMaterialUniformParameters(Current);
-						SurfaceWeatherSourceByWrapper.Add(Replacement, Source);
-						SurfaceWeatherSourceRoots.AddUnique(Source);
-						Mesh->SetMaterial(Slot, Replacement);
-						if (ActiveTierRefresh)
-						{
-							ActiveTierRefresh->bReplacedAny = true;
-							ActiveTierRefresh->ReplacedKeylessWrappers.Add(Current);
-						}
-					}
-				}
-			}
-			continue;
-		}
-		if (!Source || !OldKey)
-		{
-			// A mirrored actor's own copy of a shared runtime material (OwnSharedSurfaceWeatherMaterials) follows
-			// the tier as a tagged owner's MIDs do.
-			const bool bActorCopy = Current && Mesh->GetOwner() && Current->GetOuter() == Mesh->GetOwner();
-			if ((bOwnsTierMaterials || bActorCopy) &&
-				(!ActiveTierRefresh || MaterialChainMatchesBases(Current, ActiveTierRefresh->LoadedBases)))
-			{
-				RebaseOwnedSurfaceTier(*Mesh, Slot);
-			}
-			continue;
-		}
-		if (ActiveTierRefresh && !ActiveTierRefresh->StaleWrappers.Contains(Current))
-		{
-			continue;
-		}
-		// A per-placement wrapper (static snow binding) carries its own snow history, so it is
-		// rebuilt alone rather than swapped for the shared wrapper of the same key.
-		const bool bShared = ActiveTierRefresh
-			? ActiveTierRefresh->StaleSharedWrappers.Contains(Current)
-			: (SurfaceWeatherMIDCache.FindRef(*OldKey) == Current);
-		UMaterialInstanceDynamic* Replacement = RebuildSurfaceWeatherWrapper(*Current, *Source, *OldKey, bShared);
-		if (Replacement && Replacement != Current)
-		{
-			Mesh->SetMaterial(Slot, Replacement);
-			if (ActiveTierRefresh) { ActiveTierRefresh->bReplacedAny = true; }
-		}
-	}
-}
-
-UMaterialInstanceDynamic* UAcWorldStreamer::RebuildSurfaceWeatherWrapper(UMaterialInterface& Current,
-	UMaterialInterface& Source, const FAcWeatherMaterialKey& OldKey, bool bShared)
-{
-	FAcWeatherMaterialKey NewKey = OldKey;
-	NewKey.Source = &Source;
-	NewKey.ShaderGeneration = Assets->GetSurfaceShaderGeneration();
-	if (UMaterialInstanceDynamic** Cached = bShared ? SurfaceWeatherMIDCache.Find(NewKey) : nullptr)
-	{
-		return *Cached;
-	}
-	UMaterialInterface* Variant = Assets->ResolveSurfaceShaderVariant(
-		&Source, IsVolcanicStudyLandblock(NewKey.LandblockWord),
-		false);
-	// See ResolveSurfaceWeatherMID: never build a wrapper from a dynamic/parentless parent.
-	if (Variant == nullptr || Cast<UMaterialInstanceDynamic>(Variant)) { return nullptr; }
-	UMaterialInstanceDynamic* Replacement = UMaterialInstanceDynamic::Create(Variant, this);
-	if (!Replacement) { return nullptr; }
-	Replacement->CopyMaterialUniformParameters(&Current);
-	if (bShared)
-	{
-		RegisterSurfaceWeatherWrapper(NewKey, *Replacement, Source);
-	}
-	else
-	{
-		SurfaceWeatherSourceByWrapper.Add(Replacement, &Source);
-		SurfaceWeatherKeyByWrapper.Add(Replacement, NewKey);
-	}
-	return Replacement;
+	SurfaceWeather->RefreshSurfaceWeatherMaterialsForTier(Mesh);
 }
 
 bool UAcWorldStreamer::GetSurfaceWeatherKey(const UMaterialInterface* Wrapper, FAcWeatherMaterialKey& OutKey) const
 {
-	const FAcWeatherMaterialKey* Key =
-		Wrapper ? SurfaceWeatherKeyByWrapper.Find(const_cast<UMaterialInterface*>(Wrapper)) : nullptr;
-	if (!Key || !Key->Source) { return false; }
-	OutKey = *Key;
-	return true;
+	return SurfaceWeather->GetSurfaceWeatherKey(Wrapper, OutKey);
 }
 
 UMaterialInstanceDynamic* UAcWorldStreamer::RefreshSetAsideSurfaceWeather(UMaterialInterface& Wrapper,
 	const FAcWeatherMaterialKey& Key)
 {
-	if (!Assets || !Key.Source) { return nullptr; }
-	if (Key.ShaderGeneration == Assets->GetSurfaceShaderGeneration() && IsCurrentSurfaceWeather(&Wrapper))
-	{
-		return nullptr;
-	}
-	// The set-aside wrapper is no longer in the cache, so it is rebuilt as its own wrapper.
-	return RebuildSurfaceWeatherWrapper(Wrapper, *Key.Source, Key, false);
-}
-
-void UAcWorldStreamer::RebaseOwnedSurfaceTier(UMeshComponent& Mesh, int32 Slot)
-{
-	// Only the owner's own MIDs: a raw slot is a shared asset, and a transient dissolve override
-	// belongs to the effects domain, which re-applies it over whatever is bound.
-	UMaterialInstanceDynamic* Current = Cast<UMaterialInstanceDynamic>(Mesh.GetMaterial(Slot));
-	if (!Current || !Current->Parent || ResolveStableSurfaceSource(Current) != Current) { return; }
-	UMaterialInterface* Variant = Assets->ResolveSurfaceShaderVariant(Current);
-	if (!Variant || Variant == Current->Parent || Cast<UMaterialInstanceDynamic>(Variant)) { return; }
-	if (UMaterialInstanceDynamic* Replacement = UMaterialInstanceDynamic::Create(Variant, Current->GetOuter()))
-	{
-		Replacement->CopyMaterialUniformParameters(Current);
-		Mesh.SetMaterial(Slot, Replacement);
-	}
+	return SurfaceWeather->RefreshSetAsideSurfaceWeather(Wrapper, Key);
 }
 
 void UAcWorldStreamer::PurgeStaleSurfaceWeatherGenerations(uint64 KeepGeneration)
 {
-	for (auto It = SurfaceWeatherMIDCache.CreateIterator(); It; ++It)
-	{
-		if (It.Key().ShaderGeneration != KeepGeneration) { It.RemoveCurrent(); }
-	}
-	TSet<UMaterialInstanceDynamic*> Kept;
-	SurfaceWeatherMIDRoots.Reset(SurfaceWeatherMIDCache.Num());
-	for (const TPair<FAcWeatherMaterialKey, UMaterialInstanceDynamic*>& Pair : SurfaceWeatherMIDCache)
-	{
-		if (Pair.Value)
-		{
-			Kept.Add(Pair.Value);
-			SurfaceWeatherMIDRoots.Add(Pair.Value);
-		}
-	}
-	// Per-placement wrappers live outside the cache (their component holds them); keep the ones
-	// already rebuilt for this generation.
-	for (const TPair<TWeakObjectPtr<UMaterialInterface>, FAcWeatherMaterialKey>& Pair : SurfaceWeatherKeyByWrapper)
-	{
-		if (Pair.Value.ShaderGeneration == KeepGeneration)
-		{
-			if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Pair.Key.Get())) { Kept.Add(MID); }
-		}
-	}
 	// Live per-placement snow bindings built over unkeyed finishes have no weather key, so keep
-	// their active MIDs in SurfaceWeatherSourceByWrapper across tier purges.
+	// their active MIDs in the source map across tier purges.
+	TSet<UMaterialInstanceDynamic*> Kept;
 	for (const TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
 	{
 		for (const TWeakObjectPtr<UMaterialInstanceDynamic>& MID : Pair.Value.MaterialInstances)
@@ -1074,26 +566,7 @@ void UAcWorldStreamer::PurgeStaleSurfaceWeatherGenerations(uint64 KeepGeneration
 			if (UMaterialInstanceDynamic* Valid = MID.Get()) { Kept.Add(Valid); }
 		}
 	}
-	for (auto It = SurfaceWeatherSourceByWrapper.CreateIterator(); It; ++It)
-	{
-		if (!It.Key().IsValid() || !Kept.Contains(Cast<UMaterialInstanceDynamic>(It.Key().Get())))
-		{
-			It.RemoveCurrent();
-		}
-	}
-	for (auto It = SurfaceWeatherKeyByWrapper.CreateIterator(); It; ++It)
-	{
-		if (!It.Key().IsValid() || !Kept.Contains(Cast<UMaterialInstanceDynamic>(It.Key().Get())))
-		{
-			It.RemoveCurrent();
-		}
-	}
-	SurfaceWeatherSourceRoots.Reset();
-	for (const TPair<TWeakObjectPtr<UMaterialInterface>, TWeakObjectPtr<UMaterialInterface>>& Pair :
-		SurfaceWeatherSourceByWrapper)
-	{
-		if (Pair.Value.IsValid()) { SurfaceWeatherSourceRoots.AddUnique(Pair.Value.Get()); }
-	}
+	SurfaceWeather->PurgeStaleSurfaceWeatherGenerations(KeepGeneration, MoveTemp(Kept));
 }
 
 bool UAcWorldStreamer::IsComponentOwnedMaterial(const UMaterialInterface* Material)
@@ -1218,7 +691,7 @@ void UAcWorldStreamer::ApplySurfaceWeatherMaterials(
 			Profile.Name = TEXT("TundraEmbeddedStone");
 			Profile.SnowRetention = 0.0f;
 		}
-		if (UMaterialInstanceDynamic* Weather = ResolveSurfaceWeatherMID(
+		if (UMaterialInstanceDynamic* Weather = SurfaceWeather->ResolveSurfaceWeatherMID(
 			Current, LandblockWord, ResponseStrength, SnowBindingClass, Profile, InstanceKey,
 			BiomeMotionStrength, BiomeMotionArchetype))
 		{

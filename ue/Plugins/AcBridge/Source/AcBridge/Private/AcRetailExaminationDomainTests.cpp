@@ -355,6 +355,22 @@ bool FAcRetailExaminationWindowTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A creature without misc rows lists none"), Window->Lists.Contains(Retail::MiscInfoList) &&
 		Window->RowText(Retail::MiscInfoList).IsEmpty());
 
+	// #8650: the creature page's object is the one the background appraisal queue keeps current in a fight
+	// (gmExaminationUI::UseTime), selected or not, and the fresh answer moves the page's vitals.
+	Domain->PublishLiveAppraisal();
+	TestEqual(TEXT("The creature page's object is kept current"), UiModel->GetExaminationLiveAppraisalIid(), Drudge);
+	FAcUiAppraisalEvent Hurt = Creature;
+	Hurt.CreatureHealth = 10;
+	Receive(Hurt);
+	Domain->SyncPage();
+	TestTrue(TEXT("A fresh appraisal of the creature shown moves its health"),
+		Window->RowText(Retail::AttributeList).Contains(TEXT("Health | 10/42 (24 %)")));
+	Domain->HandleButtonClicked(Retail::CloseButton);
+	TestEqual(TEXT("A hidden window keeps nothing current"), UiModel->GetExaminationLiveAppraisalIid(), int64{0});
+	Examine(Drudge);
+	Receive(Creature);
+	Domain->SyncPage();
+
 	const TSharedPtr<AcOriginalView::FPaperDoll> HeldPortrait = MakeShared<AcOriginalView::FPaperDoll>();
 	Domain->Portrait = HeldPortrait;
 	Receive(Creature);

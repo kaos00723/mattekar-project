@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -23,11 +24,9 @@ bool FAcTowerHouseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Cellar loads outside Holtburg"), AcTownDecorationAssets::RequiredSets(0x3DC7,
 		0x04C70005).Contains(AcTownDecorationAssets::ESet::TowerHouse));
 	TestFalse(TEXT("Another shape does not inherit the house"), AcTowerHouse::IsRoom(0x04C70007));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::TowerHouse));
-	if (!TestTrue(TEXT("House asset request starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
-	if (!TestTrue(TEXT("House assets prepared"), Prepared->HasLoadCompleted())) { return false; }
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::TowerHouse), TEXT("House assets"));
+	if (!Prepared) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
 	UStaticMesh* Original = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));

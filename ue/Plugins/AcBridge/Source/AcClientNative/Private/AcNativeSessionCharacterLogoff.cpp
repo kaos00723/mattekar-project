@@ -300,6 +300,9 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	bSelectionProbeAwaitingFrame = false;
 	PublishedSelectionIndicator = {};
 	Combat = {};
+	HeldSpellCast.Reset();
+	HeldSpellCastSelection = 0;
+	CastAwaitingDone = 0;
 	if (Decal)
 	{
 		// The next character's plugins read its default power, not the last character's slider (MATTEKAR-2G).

@@ -48,10 +48,11 @@ To enable the link for a manually started host even when the lobby choice is hid
 
 RynthHost always runs the bot (RynthAi and RynthNav); every other plugin of the suite runs only for a
 client that names it in HELLO's `plugins` (SPEC.md "Optional plugins"). `ac.Native.RynthPlugins` is the
-list the next login asks for, comma-separated: by default RynthDefective, RynthInventory, RynthLua,
-RynthNet, RynthOracle, RynthSort, RynthTracker and RynthVision (which needs `draw3d`). RynthChat is left out, since it feeds the engine's own
-chat window, which RynthHost does not have; empty asks for the bot alone (and leaves `plugins` out). A
-name this RynthHost lacks is ignored. The player takes one away with `/rynth off NAME` (`/rynth` lists
+list the next login asks for, comma-separated: by default EhRadar, RynthChat, RynthDefective,
+RynthInventory, RynthLua, RynthNet, RynthOracle, RynthRadar, RynthSort, RynthTracker and RynthVision
+(which needs `draw3d`); empty asks for the bot alone (and leaves `plugins` out). A name this RynthHost
+lacks is ignored, so the radar is named both as EhRadar (RynthCore 2026.12.16.3) and as RynthRadar (its
+name from the next release). The player takes one away with `/rynth off NAME` (`/rynth` lists
 them, `/rynth on NAME` brings one back): RynthHost keeps that per account, and `/rynth` and each running
 plugin's words (`/rsort`, `/lua`, `/ro`, ...) arrive in `commandPrefixes`, so typed lines reach it as
 `COMMAND`s like `/ra`.

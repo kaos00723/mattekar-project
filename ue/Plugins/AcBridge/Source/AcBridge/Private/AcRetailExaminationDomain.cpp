@@ -219,8 +219,23 @@ void UAcRetailExaminationDomain::Release()
 	ShownSpellLines.Reset();
 }
 
+void UAcRetailExaminationDomain::PublishLiveAppraisal()
+{
+	// #8650: gmExaminationUI::UseTime appraises the creature or character page's object again every 0.75 s in a combat
+	// stance. The Inventory's background appraisal queue does the asking (the combat stance and the cadence are its),
+	// and the answer fills the page again through HandleAppraisal.
+	if (UiModel)
+	{
+		UiModel->SetExaminationLiveAppraisalIid(bOpen && ShownSpellId == 0u && Shown.bHasCreature ? Shown.Iid : 0);
+	}
+}
+
 void UAcRetailExaminationDomain::HideWindow()
 {
+	if (UiModel)
+	{
+		UiModel->SetExaminationLiveAppraisalIid(0);
+	}
 	ClearPortrait();
 	UAcRetailUiDomain* Host = Subsystem ? Subsystem->GetDomain<UAcRetailUiDomain>() : nullptr;
 	if (Host && Surface && Host->IsHosted(*Surface))
@@ -433,6 +448,7 @@ void UAcRetailExaminationDomain::TickDomain(const FAcFrameContextV2& Ctx, float 
 	SyncPage();
 	UpdatePortrait(Ctx);
 	WindowSurface->Present();
+	PublishLiveAppraisal();
 	if (!Host->IsHosted(*WindowSurface))
 	{
 		Host->HostWindow(AcRetailUiWindow::Examination, *WindowSurface, Window);

@@ -5,6 +5,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -53,9 +54,9 @@ bool FAcSharedFortificationsTest::RunTest(const FString&)
 	TestTrue(TEXT("Common floor panel prepares its small bundle"),
 		AcTownDecorationAssets::RequiredSets(0xC88C, 0x01000E2A).Contains(ESet::FortDetails));
 	const TArray<FSoftObjectPath> Paths = AcSharedFortifications::AssetPaths(false);
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(30.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		Paths, TEXT("Fortification assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Gate = AcTownDecorationAssets::Resolve<UStaticMesh>(FString(AcSharedFortifications::AssetRoot) + TEXT("SM_01001130"));
 	if (!TestNotNull(TEXT("Gate saved asset"), Gate)) { return false; }
 	UStaticMesh* ReverseCorner = AcTownDecorationAssets::Resolve<UStaticMesh>(FString(AcSharedFortifications::AssetRoot) + TEXT("SM_01001201"));

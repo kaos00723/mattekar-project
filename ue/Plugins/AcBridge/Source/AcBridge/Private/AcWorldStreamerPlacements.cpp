@@ -828,7 +828,7 @@ void UAcWorldStreamer::TouchSceneryMeshResidency(uint32 LandblockWord,
 
 void UAcWorldStreamer::CancelPendingSceneObjects(uint32 LandblockWord)
 {
-	FPendingSceneBuild Pending;
+	FAcPendingSceneBuild Pending;
 	if (!PendingSceneBuilds.RemoveAndCopyValue(LandblockWord, Pending))
 	{
 		return;
@@ -867,15 +867,15 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		return true;
 	}
 	const uint64 SetupGeneration = Assets->GetSetupMeshGeneration();
-	if (FPendingSceneBuild* Existing = PendingSceneBuilds.Find(LandblockWord);
+	if (FAcPendingSceneBuild* Existing = PendingSceneBuilds.Find(LandblockWord);
 		Existing && Existing->SetupMeshGeneration != SetupGeneration)
 	{
 		CancelPendingSceneObjects(LandblockWord);
 	}
-	FPendingSceneBuild* Pending = PendingSceneBuilds.Find(LandblockWord);
+	FAcPendingSceneBuild* Pending = PendingSceneBuilds.Find(LandblockWord);
 	if (Pending == nullptr)
 	{
-		FPendingSceneBuild& Added = PendingSceneBuilds.Add(LandblockWord);
+		FAcPendingSceneBuild& Added = PendingSceneBuilds.Add(LandblockWord);
 		Added.SetupMeshGeneration = SetupGeneration;
 		Added.Actors.Reserve(Placements->Num());
 		Pending = &Added;
@@ -1148,7 +1148,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		}
 		Pending->Actors.Add(Actor);
 	}
-	FPendingSceneBuild Completed;
+	FAcPendingSceneBuild Completed;
 	PendingSceneBuilds.RemoveAndCopyValue(LandblockWord, Completed);
 	TArray<TWeakObjectPtr<AActor>>& Spawned =
 		SceneActors.Add(LandblockWord, MoveTemp(Completed.Actors));
@@ -1168,7 +1168,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 
 void UAcWorldStreamer::CancelPendingScenery(uint32 LandblockWord)
 {
-	FPendingSceneryBuild Pending;
+	FAcPendingSceneryBuild Pending;
 	if (!PendingSceneryBuilds.RemoveAndCopyValue(LandblockWord, Pending)) { return; }
 	RemoveStaticSnowBindings(LandblockWord, EAcStaticSnowSpatialKindV1::HismGroup);
 	if (AActor* Actor = Pending.Actor.Get())
@@ -1205,7 +1205,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		return true;
 	}
 	const uint64 SetupGeneration = Assets->GetSetupMeshGeneration();
-	if (const FPendingSceneryBuild* Existing = PendingSceneryBuilds.Find(LandblockWord);
+	if (const FAcPendingSceneryBuild* Existing = PendingSceneryBuilds.Find(LandblockWord);
 		Existing && (Existing->SetupMeshGeneration != SetupGeneration || !Existing->Actor.IsValid()))
 	{
 		CancelPendingScenery(LandblockWord);
@@ -1220,7 +1220,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 	// One actor per landblock holding per-model HISM components. Scenery is high-count (thousands per
 	// region), so it's instanced rather than one actor each. Lifecycle matches TerrainActors: this
 	// whole actor (and its HISMs) is destroyed when the block leaves range.
-	FPendingSceneryBuild* Pending = PendingSceneryBuilds.Find(LandblockWord);
+	FAcPendingSceneryBuild* Pending = PendingSceneryBuilds.Find(LandblockWord);
 	if (!Pending)
 	{
 		FActorSpawnParameters Params;
@@ -1251,7 +1251,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		Pending->Batches.Reserve(Groups.Num());
 		for (AcWorldStreamerPrivate::FSceneryBatchGroup& Group : Groups)
 		{
-			FPendingSceneryBatch& Batch = Pending->Batches.AddDefaulted_GetRef();
+			FAcPendingSceneryBatch& Batch = Pending->Batches.AddDefaulted_GetRef();
 			Batch.ModelId = Group.ModelId;
 			Batch.bDefaultAnimated = Group.bDefaultAnimated;
 			Batch.bLeafySplitBatch = Group.bLeafySplitBatch;
@@ -1267,7 +1267,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 	{
 		if (AcWorldStreamerPrivate::ShouldYieldIncrementalBuild(
 			DeadlineSeconds, FPlatformTime::Seconds(), Advanced)) { return false; }
-		FPendingSceneryBatch& Batch = Pending->Batches[Pending->NextModelIndex];
+		FAcPendingSceneryBatch& Batch = Pending->Batches[Pending->NextModelIndex];
 		if (Batch.bDefaultAnimated)
 		{
 			bool bPending = false;
@@ -1484,7 +1484,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			++Pending->NextModelIndex;
 		}
 	}
-	FPendingSceneryBuild Completed;
+	FAcPendingSceneryBuild Completed;
 	PendingSceneryBuilds.RemoveAndCopyValue(LandblockWord, Completed);
 	CommitStaticSnowBindings(Completed.StaticSnowBindings);
 	Actor->SetActorHiddenInGame(false);

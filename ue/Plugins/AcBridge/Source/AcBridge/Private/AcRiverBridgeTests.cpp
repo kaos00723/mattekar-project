@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -46,9 +47,8 @@ bool FAcRiverBridgeTest::RunTest(const FString&)
 		AcTownDecorationAssets::RequiredSets(0xC88C, 0x01000D72).Contains(ESet::SharedFortifications));
 	TestFalse(TEXT("Neighbour identity stays native"), AcRiverBridge::IsSupported(0x01000D73));
 	const TArray<FSoftObjectPath> Paths = AcRiverBridge::AssetPaths();
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Bridge async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(30.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Bridge assets"));
+	if (!Prepared) { return false; }
 	TArray<UStaticMesh*> Meshes;
 	for (const FSoftObjectPath& Path : Paths)
 	{

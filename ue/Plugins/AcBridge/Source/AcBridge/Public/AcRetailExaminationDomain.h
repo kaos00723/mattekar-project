@@ -65,6 +65,8 @@ private:
 	void Close();
 	void Release();
 	void HideWindow();
+	/** #8650: names the creature or character page's object to the UI model to keep current in a fight, else 0. */
+	void PublishLiveAppraisal();
 	void ClearPortrait();
 	/** Builds the window from Appearance when it is new; false while it does not build. */
 	bool EnsureWindow(const TSharedPtr<const IAcOriginalViewUiAppearance>& Appearance);

@@ -947,4 +947,65 @@ bool FAcNativeFirstBuildLeavesReadyTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeServerStanceRefusalTest, "Mattekar.NativeCore.Combat.ServerStanceRefusal",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeServerStanceRefusalTest::RunTest(const FString&)
+{
+	// #8665: the sent mode confirms the stance at once, and ACE refuses one it will not take (magic without a caster) by
+	// putting the player back in peace with no words. The session must say so rather than change stance silently.
+	using AcCore::ECombatMode;
+	using EInput = EAcNativeCombatInputKind;
+	const auto EnterMelee = [this](FStanceAttackFixture& Fixture, double Now)
+	{
+		if (!Fixture.Initialize())
+		{
+			return false;
+		}
+		Fixture.Input(EInput::Toggle, Now);
+		const FAcNativeCombatStep Sent = Fixture.Advance(Now);
+		return TestTrue(TEXT("the stance request is sent"), Sent.SentMode == ECombatMode::Melee) &&
+			AcCore::SetSentPlayerCombatMode(Fixture.World, Sent.SentMode) &&
+			TestNull(TEXT("the sent mode confirms the stance quietly"), Fixture.Advance(Now + 0.1).Notice);
+	};
+
+	FStanceAttackFixture Refused;
+	if (!EnterMelee(Refused, 10.0) || !TestTrue(TEXT("the server answers with peace"), Refused.Confirm(ECombatMode::NonCombat)))
+	{
+		return false;
+	}
+	const TCHAR* Notice = Refused.Advance(10.5).Notice;
+	TestEqual(TEXT("the server's refusal reaches chat"), FString(Notice),
+		FString(TEXT("You cannot enter that combat mode with the items you are holding.")));
+	TestNull(TEXT("the refusal is said once"), Refused.Advance(10.6).Notice);
+
+	FStanceAttackFixture Left;
+	if (!EnterMelee(Left, 10.0))
+	{
+		return false;
+	}
+	TestNull(TEXT("the player's own toggle back to peace is accepted"), Left.Input(EInput::Toggle, 11.0));
+	const FAcNativeCombatStep Peace = Left.Advance(11.0);
+	TestTrue(TEXT("the peace request is sent"), Peace.SentMode == ECombatMode::NonCombat &&
+		AcCore::SetSentPlayerCombatMode(Left.World, Peace.SentMode));
+	TestNull(TEXT("leaving combat by choice is not a refusal"), Left.Advance(11.1).Notice);
+
+	FStanceAttackFixture Later;
+	if (!EnterMelee(Later, 10.0) || !Later.Confirm(ECombatMode::NonCombat))
+	{
+		return false;
+	}
+	TestNull(TEXT("a server peace long after the stance settled is not a refusal"), Later.Advance(30.0).Notice);
+
+	FStanceAttackFixture Died;
+	if (!EnterMelee(Died, 10.0) ||
+		!TestTrue(TEXT("the player dies"), Died.ObserveCombatEvent({0xF7B0, Died.Player, 2, 0x019E, 0})) ||
+		!Died.Confirm(ECombatMode::NonCombat))
+	{
+		return false;
+	}
+	TestNull(TEXT("the peace a death brings is not a refusal"), Died.Advance(10.5).Notice);
+	return true;
+}
+
 #endif

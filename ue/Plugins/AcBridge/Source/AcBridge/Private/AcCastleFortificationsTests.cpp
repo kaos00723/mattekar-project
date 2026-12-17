@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -69,9 +70,8 @@ bool FAcCastleFortificationsTest::RunTest(const FString&)
 	{
 		Paths.Append(AcCastleFortifications::AssetPaths(Set));
 	}
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(30.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Castle assets"));
+	if (!Prepared) { return false; }
 	for (const TCHAR* Name : {TEXT("01002CDE"), TEXT("01002D1B"), TEXT("054F0000"), TEXT("01002D1C"), TEXT("01002D1E"),
 		TEXT("01002D20"), TEXT("01002D21"), TEXT("01002D22"), TEXT("01002D23"), TEXT("01002D24"), TEXT("01002D25"),
 		TEXT("05520000"), TEXT("01002EEC"), TEXT("01002EED"), TEXT("01002EEE"), TEXT("01002EEF"),

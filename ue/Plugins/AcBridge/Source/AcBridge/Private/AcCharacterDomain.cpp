@@ -308,6 +308,7 @@ void UAcCharacterDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	};
 	// Expire an open train confirmation (runs unconditionally, before the bridge null-guard).
 	OperationController->TickExpireProposal();
+	OperationController->TickExpireQuarantine();
 	if (Subsystem == nullptr || Model == nullptr ||
 		Subsystem->GetReader() == nullptr)
 	{

@@ -44,6 +44,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.ExamineSpellDescriptions = Settings.GetExamineSpellDescriptions();
 	Values.bDungeonMapRevealAll = Settings.GetDungeonMapRevealAll();
 	Values.bWindowDocking = Settings.GetWindowDocking();
+	Values.bOpenInventoryWhenLooting = Settings.GetOpenInventoryWhenLooting();
 	Values.bFloatingCombatTextHideSelfEvades = Settings.GetFloatingCombatTextHideSelfEvades();
 	Values.bFloatingCombatTextHideNoDamageTaken = Settings.GetFloatingCombatTextHideNoDamageTaken();
 	Values.bFloatingCombatTextHideSelfResists = Settings.GetFloatingCombatTextHideSelfResists();
@@ -123,6 +124,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetExamineSpellDescriptions(ExamineSpellDescriptions);
 	Settings.SetDungeonMapRevealAll(bDungeonMapRevealAll);
 	Settings.SetWindowDocking(bWindowDocking);
+	Settings.SetOpenInventoryWhenLooting(bOpenInventoryWhenLooting);
 	Settings.SetFloatingCombatTextHideSelfEvades(bFloatingCombatTextHideSelfEvades);
 	Settings.SetFloatingCombatTextHideNoDamageTaken(bFloatingCombatTextHideNoDamageTaken);
 	Settings.SetFloatingCombatTextHideSelfResists(bFloatingCombatTextHideSelfResists);
@@ -350,6 +352,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		ExamineSpellDescriptions == Other.ExamineSpellDescriptions &&
 		bDungeonMapRevealAll == Other.bDungeonMapRevealAll &&
 		bWindowDocking == Other.bWindowDocking &&
+		bOpenInventoryWhenLooting == Other.bOpenInventoryWhenLooting &&
 		bFloatingCombatTextHideSelfEvades == Other.bFloatingCombatTextHideSelfEvades &&
 		bFloatingCombatTextHideNoDamageTaken == Other.bFloatingCombatTextHideNoDamageTaken &&
 		bFloatingCombatTextHideSelfResists == Other.bFloatingCombatTextHideSelfResists &&

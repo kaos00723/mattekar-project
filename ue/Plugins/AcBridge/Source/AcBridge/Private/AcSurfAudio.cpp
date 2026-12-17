@@ -122,7 +122,7 @@ void UAcSurfAudio::FindCoast(const UAcWorldStreamer& Terrain, const FVector& Lis
 		for (int32 Y = CentreY - 6; Y <= CentreY + 6; ++Y)
 		{
 			uint8 Type = 0;
-			if (!ReadVertex(Terrain, X, Y, Type) || UAcWorldStreamer::TerrainDerivedWaterTypeWeight(Type) <= 0.32f)
+			if (!ReadVertex(Terrain, X, Y, Type) || AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(Type) <= 0.32f)
 			{
 				continue;
 			}
@@ -135,7 +135,7 @@ void UAcSurfAudio::FindCoast(const UAcWorldStreamer& Terrain, const FVector& Lis
 			for (const FIntPoint& Side : Sides)
 			{
 				uint8 Neighbor = 0;
-				if (!ReadVertex(Terrain, X + Side.X, Y + Side.Y, Neighbor) || UAcWorldStreamer::IsWaterTerrainType(Neighbor))
+				if (!ReadVertex(Terrain, X + Side.X, Y + Side.Y, Neighbor) || AcWaterTerrainGrid::IsWaterTerrainType(Neighbor))
 				{
 					continue;
 				}

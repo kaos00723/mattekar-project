@@ -52,9 +52,11 @@ static TAutoConsoleVariable<bool> CVarRynthLink(TEXT("ac.Native.RynthLink"), fal
 	TEXT("-MattekarRynthLink on the command line turns it on too."));
 
 // RynthLink 0.5: RynthHost always runs the bot (RynthAi, RynthNav); the rest of the suite runs only when the client
-// names it. RynthChat is left out: it feeds the engine's chat window, which RynthHost does not have.
+// names it, and ignores a name it does not have. The radar is asked for under its current name (EhRadar) and its
+// name from the next RynthCore release (RynthRadar), so it loads with either host.
 static TAutoConsoleVariable<FString> CVarRynthPlugins(TEXT("ac.Native.RynthPlugins"),
-	TEXT("RynthDefective,RynthInventory,RynthLua,RynthNet,RynthOracle,RynthSort,RynthTracker,RynthVision"),
+	TEXT("EhRadar,RynthChat,RynthDefective,RynthInventory,RynthLua,RynthNet,RynthOracle,RynthRadar,RynthSort,")
+	TEXT("RynthTracker,RynthVision"),
 	TEXT("The optional RynthCore plugins the next native login asks its RynthHost for, comma-separated (empty for ")
 	TEXT("only the bot). In game, /rynth off NAME turns one off for the account."));
 

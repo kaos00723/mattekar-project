@@ -88,7 +88,7 @@ void UAcWorldStreamer::ReleaseBareCrownShelter(uint32 Word, TArray<uint8>& Plane
 	// it never adds a block to the scene window's cache.
 	const TArray<FAcScenePlacement>* Placements = nullptr;
 	TMap<uint32, TArray<FAcScenePlacement>> Scratch;
-	if (const FDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word))
+	if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word))
 	{
 		Placements = &Block->Placements;
 	}

@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcCragstoneStructures.h"
 #include "AcRuntimeStaticMesh.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/AssetManager.h"
@@ -166,11 +167,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCragstoneHallCameraTest,
 bool FAcCragstoneHallCameraTest::RunTest(const FString& Parameters)
 {
 	// #2804: the hilltop hall's remastered pillars, ceiling and walls must stop the camera.
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcCragstoneStructures::AssetPaths(AcCragstoneStructures::EFamily::Hilltop));
-	if (!TestTrue(TEXT("Hilltop asset request starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
-	if (!TestTrue(TEXT("Hilltop assets prepared"), Prepared->HasLoadCompleted())) { return false; }
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcCragstoneStructures::AssetPaths(AcCragstoneStructures::EFamily::Hilltop), TEXT("Hilltop assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Wall = CreatePresentationCameraWall();
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Transient wall mesh builds"), Wall) || !TestNotNull(TEXT("Preview world"), World)) { return false; }

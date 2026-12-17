@@ -420,8 +420,50 @@ struct FAcUiModelTestAccess
 		Operation.Target = Target;
 		Operation.TargetId = static_cast<uint32>(TargetId);
 		Operation.MaximumRaise = 1u;
+		// The quote RequestRaise records: the target's value and investment, and its +1 cost.
+		if (Target == EAcCharacterAdvancementTarget::Skill)
+		{
+			FAcCharacterSkillValue Value;
+			if (Model.FindSkill(TargetId, Value))
+			{
+				Operation.AdvancementClass = static_cast<uint32>(Value.AdvancementClass);
+				Operation.BeforeValue = static_cast<uint32>(Value.BaseValue);
+				Operation.BeforeInvestedXp = static_cast<uint64>(Value.InvestedXp);
+				Operation.ExactCost = static_cast<uint64>(Value.CostToRaise1);
+			}
+		}
+		else
+		{
+			FAcCharacterStatValue Value;
+			if (Target == EAcCharacterAdvancementTarget::Vital ? Model.FindVital(TargetId, Value)
+				: Model.FindPrimary(TargetId, Value))
+			{
+				Operation.BeforeValue = static_cast<uint32>(Value.BaseValue);
+				Operation.BeforeInvestedXp = static_cast<uint64>(Value.InvestedXp);
+				Operation.ExactCost = static_cast<uint64>(Value.CostToRaise1);
+			}
+		}
 		Domain.OperationController->BeginPendingOperation(Operation);
 		return Operation.Operation;
+	}
+
+	/** Fold the model's current values into a pending or paused raise, as a newly applied snapshot does. */
+	static void ReconcileCharacterOperation(UAcCharacterDomain& Domain)
+	{
+		Domain.OperationController->ReconcileLocalOperation();
+	}
+
+	/** A frame once a paused raise's bounded pause has run out (the expiry is moved to now). */
+	static void TickPastCharacterQuarantine(UAcCharacterDomain& Domain)
+	{
+		Domain.OperationController->QuarantinedOperation.QuarantineExpiresAtSeconds = 0.0;
+		Domain.OperationController->TickExpireQuarantine();
+	}
+
+	/** A frame before a paused raise's bounded pause has run out. */
+	static void TickCharacterQuarantine(UAcCharacterDomain& Domain)
+	{
+		Domain.OperationController->TickExpireQuarantine();
 	}
 
 	/** The game's answer to the raise BeginCharacterRaise put in flight (Terminal and Error: AC_CHARACTER_*). */

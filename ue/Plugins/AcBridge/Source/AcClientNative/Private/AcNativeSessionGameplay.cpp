@@ -30,6 +30,7 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 	ResumeConfirmedCraftUse(Now);
 	ExpireSpellCast(Now);
 	ExpireInventory(Now);
+	PumpHeldSpellCast();
 	FAcNativeGameplayCommand Command;
 	uint32 Selection = 0;
 	const TCHAR* CombatNotice = nullptr;
@@ -101,10 +102,7 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 	}
 	else if (const FAcNativeCastCommand* Cast = std::get_if<FAcNativeCastCommand>(&Command))
 	{
-		if (SendSpellCast(Cast->SpellId, Selection) == AcDecal::EResult::Busy)
-		{
-			PostGameplayNotice(TEXT("You're too busy!"));
-		}
+		DispatchSpellCast(*Cast, Selection);
 	}
 	else if (const FAcNativeVendorCommand* VendorCommand = std::get_if<FAcNativeVendorCommand>(&Command))
 	{

@@ -6,6 +6,7 @@
 #include "AcCragstoneStructures.h"
 #include "AcPresentationFrame.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldStreamerTypes.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -116,13 +117,12 @@ bool FAcPrefabLightKitTorchesTest::RunTest(const FString&)
 	// A kit shows its torches, and the service counts them, only with its content prepared.
 	TArray<FSoftObjectPath> Paths = AcCastleFortifications::AssetPaths(AcCastleFortifications::RequiredSet(CastleBeam).GetValue());
 	Paths.Append(AcCragstoneStructures::AssetPaths(AcCragstoneStructures::FamilyFor(CragstoneRoom)));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Kit content loads"), Prepared.IsValid()))
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Kit content"));
+	if (!Prepared)
 	{
 		World->DestroyWorld(false);
 		return false;
 	}
-	Prepared->WaitUntilComplete(30.0f);
 	TestTrue(TEXT("A castle wall shows no torch"), AcCastleFortifications::ShownTorchMounts(0x01002CDE).IsEmpty());
 
 	FAcEnvCell Cell;

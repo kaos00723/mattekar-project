@@ -8,6 +8,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcSurfaceWeatherService.h"
 #include "AcWorldSet.h"
 #include "AcDatRoomSurface.h"
 #include "AcRetailBuildingShells.h"
@@ -197,7 +198,7 @@ void UAcWorldStreamer::FinishHoltburgBuilding(UStaticMeshComponent& Source, uint
 		UMaterialInterface* NativeWeather = Source.GetMaterial(0);
 		if (UStaticMeshComponent* Visual = AcGharundimTent::Attach(Source, ModelId))
 		{
-			if (UMaterialInstanceDynamic* Weather = BindAuthoredSurfaceWeather(
+			if (UMaterialInstanceDynamic* Weather = SurfaceWeather->BindAuthoredSurfaceWeather(
 				*Visual, 0, NativeWeather, TEXT("GharundimTentExterior")))
 			{
 				Weather->SetScalarParameterValue(TEXT("CanvasExterior"), 1.0f);
@@ -257,7 +258,7 @@ void UAcWorldStreamer::FinishHoltburgBuilding(UStaticMeshComponent& Source, uint
 		{
 			// The outer canvas keeps its authored cloth targets and exterior-only mask; the native
 			// shell's wrapper supplies its coverage and response gate (no wrapper: stays dry).
-			if (UMaterialInstanceDynamic* Weather = BindAuthoredSurfaceWeather(
+			if (UMaterialInstanceDynamic* Weather = SurfaceWeather->BindAuthoredSurfaceWeather(
 				*Visual, 0, NativeWeather, AcCanvasPavilion::WeddingExteriorWeather))
 			{
 				Weather->SetScalarParameterValue(TEXT("CanvasExterior"), 1.0f);
@@ -527,7 +528,7 @@ void UAcWorldStreamer::FinishCragstoneStructure(UMeshComponent& Source, uint32 I
 	{
 		for (UStaticMeshComponent* Visual : Visuals)
 		{
-			BindAuthoredSurfaceWeather(*Visual, 0, NativeWeather, TEXT("CragstoneStructure"));
+			SurfaceWeather->BindAuthoredSurfaceWeather(*Visual, 0, NativeWeather, TEXT("CragstoneStructure"));
 		}
 	}
 }

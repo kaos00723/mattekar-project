@@ -21,7 +21,7 @@ bool UAcWorldStreamer::HasTerrainDerivedWater(uint32 LandblockWord) const
 	}
 	for (const uint16 Word : T->Terrain)
 	{
-		if (IsWaterTerrainType(static_cast<uint8>((Word >> 2) & 0x1f)))
+		if (AcWaterTerrainGrid::IsWaterTerrainType(static_cast<uint8>((Word >> 2) & 0x1f)))
 		{
 			return true;
 		}
@@ -64,7 +64,7 @@ bool UAcWorldStreamer::HasSeaWater(uint32 LandblockWord) const
 	return false;
 }
 
-float UAcWorldStreamer::TerrainDerivedWaterTypeWeight(uint8 TerrainType)
+float AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(uint8 TerrainType)
 {
 	// Depth / body-kind signalling authored into the type (issue #1118 retail read: a dark deep
 	// channel inside a lighter shallow body). This is the local depth response.
@@ -120,10 +120,10 @@ void UAcWorldStreamer::SampleTerrainDerivedWater(double AcXcm, double AcYcm,
 	{
 		const uint16 Word = T->Terrain[Corners[Corner][0] * WorldVertexDim + Corners[Corner][1]];
 		const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1f);
-		if (IsWaterTerrainType(Type))
+		if (AcWaterTerrainGrid::IsWaterTerrainType(Type))
 		{
 			WaterBlend += Blend[Corner];
-			WeightedType += Blend[Corner] * TerrainDerivedWaterTypeWeight(Type);
+			WeightedType += Blend[Corner] * AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(Type);
 		}
 		else
 		{
@@ -211,7 +211,7 @@ bool UAcWorldStreamer::PrepareTerrainDerivedWaterBinding(
 	OutBinding.OwnerEpoch = AllocateWaterOwnerEpoch();
 	OutBinding.SourceLandblock = BoundLandblock;
 	OutBinding.BoundLandblock = BoundLandblock;
-	OutBinding.GridSide = WaterTroughScanGridSide;
+	OutBinding.GridSide = AcWaterTerrainGrid::WaterTroughScanGridSide;
 	OutBinding.MinimumXcm = static_cast<int32>(FMath::RoundToDouble(LbX * BlockCm));
 	OutBinding.MinimumYcm = static_cast<int32>(FMath::RoundToDouble(LbY * BlockCm));
 	OutBinding.MaximumXcm = static_cast<int32>(FMath::RoundToDouble((LbX + 1) * BlockCm));
@@ -289,7 +289,7 @@ bool UAcWorldStreamer::ResolveWaterSheetVertexZ(int32 LbX, int32 LbY, int32 GX, 
 		int32 Index = 0;
 		Resolve(X, Y, R, Index);
 		return R != nullptr &&
-			IsWaterTerrainType(static_cast<uint8>((R->Terrain[Index] >> 2) & 0x1f));
+			AcWaterTerrainGrid::IsWaterTerrainType(static_cast<uint8>((R->Terrain[Index] >> 2) & 0x1f));
 	};
 	auto HeightAt = [&](int32 X, int32 Y)
 	{

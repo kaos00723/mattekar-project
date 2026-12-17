@@ -5,6 +5,7 @@
 
 #include "AcWorldStreamer.h"
 #include "AcBakedTerrainReader.h"
+#include "AcWaterOwnershipService.h"
 #include "AcRegionalScenery.h"
 #include "AcTerrainControlPadding.h"
 #include "AcWorldStreamerHelpers.h"
@@ -1331,9 +1332,7 @@ void UAcWorldStreamer::DebugClearGeneratedTerrain()
 	}
 	ClearTerrainActorEntries();
 	TerrainStreamGenerations.Empty();
-	WaterOwnershipResourceStates.Empty();
-	WaterCoverageValidityTextures.Empty();
-	WaterRouteBoundaryTextures.Empty();
+	WaterOwnership->ResetResources();
 	UE_LOG(LogAcWorldStream, Log, TEXT("TerrainProofClear: generated terrain destroyed"));
 }
 

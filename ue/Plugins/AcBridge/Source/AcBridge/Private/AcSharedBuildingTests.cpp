@@ -6,6 +6,7 @@
 #include "AcHoltburgDoorComponent.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldStreamerTypes.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -33,9 +34,9 @@ bool FAcSharedBuildingTest::RunTest(const FString&)
 	TestFalse(TEXT("Unknown shape in a known family is excluded"), AcHoltburgInteriors::IsSharedRoom(0x02F90011));
 	TArray<FSoftObjectPath> Paths = AcTownDecorationAssets::Paths(ESet::SharedBuildings);
 	Paths.Append(AcTownDecorationAssets::Paths(ESet::Mage));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Shared building load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		Paths, TEXT("Shared building assets"));
+	if (!Prepared) { return false; }
 	for (const FSoftObjectPath& Path : Paths)
 	{
 		TestNotNull(*Path.ToString(), Path.ResolveObject());

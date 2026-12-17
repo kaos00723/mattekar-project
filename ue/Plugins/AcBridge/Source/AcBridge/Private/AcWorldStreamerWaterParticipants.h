@@ -5,9 +5,8 @@
 
 class UAcWorldStreamer;
 
-// Water terrain-ownership rendition participant, extracted from AcWorldStreamerWater.cpp.
-// Kept at global scope so AcWorldStreamer.h's `friend class FAcTerrainWaterRenditionParticipant;`
-// names it (the Prepare/Commit path reads the streamer's private WaterOwnershipRevision).
+// Water terrain-ownership rendition participant, registered by UAcWaterOwnershipService.
+// Its continuity is the streamer's water ownership revision.
 class FAcTerrainWaterRenditionParticipant final : public IMattekarRenditionParticipant
 {
 public:

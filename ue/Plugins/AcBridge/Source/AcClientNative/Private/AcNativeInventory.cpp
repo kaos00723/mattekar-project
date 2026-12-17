@@ -724,6 +724,13 @@ void FAcNativeSessionWorker::ObserveInventory(const AcCore::FInboundMessage& Mes
 	const bool bUseDone = Event && Event->Type == EInventoryEventType::UseDone && Event->Envelope.ObjectId == PlayerId;
 	if (bUseDone)
 	{
+		// UseDone is uncorrelated: with an item action also waiting, this one may be the item's.
+		if (CastAwaitingDone && PendingInventory.Type == AcCore::EInventoryActionType::None && !bUseDoneUncertain)
+		{
+			const uint32* Code = std::get_if<uint32>(&Event->Payload);
+			UE_LOG(LogAcNativeInventory, Log, TEXT("Spell cast spell=%u done error=0x%04X"), CastAwaitingDone, Code ? *Code : 0u);
+			CastAwaitingDone = 0;
+		}
 		if (const uint32* ErrorCode = std::get_if<uint32>(&Event->Payload); ErrorCode && *ErrorCode)
 		{
 			FAcNativeGameplayText Notice;

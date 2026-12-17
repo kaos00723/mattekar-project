@@ -7,6 +7,7 @@
 #include "AcHoltburgTradeProps.h"
 #include "AcHoltburgSurrounds.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldSet.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -26,10 +27,8 @@ bool FAcSharedTownArtTest::RunTest(const FString& Parameters)
 	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Necklace));
 	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Mage));
 	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::SharedBuildings));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Shared assets request starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
-	if (!TestTrue(TEXT("Shared assets prepared"), Prepared->HasLoadCompleted())) { return false; }
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Shared town assets"));
+	if (!Prepared) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
 	UStaticMesh* Original = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));

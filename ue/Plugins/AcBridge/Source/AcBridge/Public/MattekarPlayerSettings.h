@@ -381,6 +381,7 @@ public:
 	EAcExamineSpellDescriptions GetExamineSpellDescriptions() const { return ExamineSpellDescriptions; }
 	bool GetDungeonMapRevealAll() const { return bDungeonMapRevealAll; }
 	bool GetWindowDocking() const { return bWindowDocking; }
+	bool GetOpenInventoryWhenLooting() const { return bOpenInventoryWhenLooting; }
 	EAcFloatingCombatText GetFloatingCombatText() const { return FloatingCombatText; }
 	bool GetFloatingCombatTextMisses() const { return bFloatingCombatTextMisses; }
 	bool GetFloatingCombatTextHideSelfEvades() const { return bFloatingCombatTextHideSelfEvades; }
@@ -473,6 +474,7 @@ public:
 	void SetExamineSpellDescriptions(EAcExamineSpellDescriptions Value) { ExamineSpellDescriptions = Value; }
 	void SetDungeonMapRevealAll(bool bValue) { bDungeonMapRevealAll = bValue; }
 	void SetWindowDocking(bool bValue) { bWindowDocking = bValue; }
+	void SetOpenInventoryWhenLooting(bool bValue) { bOpenInventoryWhenLooting = bValue; }
 	void SetFloatingCombatText(EAcFloatingCombatText Value) { FloatingCombatText = Value; }
 	void SetFloatingCombatTextMisses(bool bValue) { bFloatingCombatTextMisses = bValue; }
 	void SetFloatingCombatTextHideSelfEvades(bool bValue) { bFloatingCombatTextHideSelfEvades = bValue; }
@@ -679,6 +681,11 @@ private:
 	// default (docking confused players), so a profile written before the key moves windows freely.
 	UPROPERTY(Config)
 	bool bWindowDocking = false;
+
+	// #8672, additive: opening a corpse or chest opens the Inventory beside the loot window (Remastered), on by
+	// default, so a profile written before the key keeps that.
+	UPROPERTY(Config)
+	bool bOpenInventoryWhenLooting = true;
 
 	// #2341 S2, additive: a profile written before these keys shows both directions and misses.
 	UPROPERTY(Config)

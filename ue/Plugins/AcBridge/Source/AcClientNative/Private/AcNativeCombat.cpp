@@ -11,6 +11,10 @@ using AcCore::ECombatMode;
 DEFINE_LOG_CATEGORY_STATIC(LogAcNativeCombat, Log, All);
 
 static constexpr double ModeWaitSeconds = 8.0;
+// ACE answers a stance it refuses at once, or after the stance animation under way.
+static constexpr double StanceRefusalWatchSeconds = 5.0;
+static const TCHAR* const IncompatibleStanceNotice =
+	TEXT("You cannot enter that combat mode with the items you are holding.");
 static constexpr double AttackWaitSeconds = 15.0;
 static constexpr uint64 AutoRepeatAttackOptionMask = uint64{1} << AC_PLAYER_OPTION_AUTO_REPEAT_ATTACK;
 static constexpr uint64 AdvancedCombatOptionMask = uint64{1} << AcCore::AdvancedCombatInterfaceOptionId;
@@ -57,7 +61,7 @@ const TCHAR* FAcNativeCombat::ApplyInput(const FAcNativeCombatInput& Input, cons
 		case EAcNativeStanceRequest::InPortal:
 			return TEXT("You cannot change combat mode in portal space.");
 		case EAcNativeStanceRequest::Incompatible:
-			return TEXT("You cannot enter that combat mode with the items you are holding.");
+			return IncompatibleStanceNotice;
 		default:
 			return nullptr;
 		}
@@ -220,6 +224,7 @@ EAcNativeStanceRequest FAcNativeCombat::RequestMode(ECombatMode Target, const Ac
 		return EAcNativeStanceRequest::Incompatible;
 	}
 	RequestedMode = Target;
+	RefusalWatchMode = ECombatMode::Unknown;
 	bModeSent = false;
 	ModeDeadline = Now + ModeWaitSeconds;
 	UE_LOG(LogAcNativeCombat, Display,
@@ -264,11 +269,32 @@ FAcNativeCombatStep FAcNativeCombat::Advance(const AcCore::FShadowState& World,
 	{
 		ClearSentAttack();
 	}
+	if (RefusalWatchMode != ECombatMode::Unknown)
+	{
+		if (Now >= RefusalWatchDeadline || Motion.bInPortal)
+		{
+			RefusalWatchMode = ECombatMode::Unknown;
+		}
+		else if (Mode == ECombatMode::NonCombat && RequestedMode == ECombatMode::Unknown)
+		{
+			// Our sent mode confirmed the stance; the server's own CombatMode quality has now undone it.
+			UE_LOG(LogAcNativeCombat, Warning, TEXT("Stance refused by the server target=%u"),
+				static_cast<uint32>(RefusalWatchMode));
+			RefusalWatchMode = ECombatMode::Unknown;
+			ClearAttackInput();
+			return {{}, IncompatibleStanceNotice};
+		}
+	}
 	if (RequestedMode != ECombatMode::Unknown)
 	{
 		if (Mode == RequestedMode)
 		{
 			UE_LOG(LogAcNativeCombat, Display, TEXT("Stance confirmed mode=%u"), static_cast<uint32>(Mode));
+			if (bModeSent && (Mode == ECombatMode::Magic || Mode == ECombatMode::Melee))
+			{
+				RefusalWatchMode = Mode;
+				RefusalWatchDeadline = Now + StanceRefusalWatchSeconds;
+			}
 			RequestedMode = ECombatMode::Unknown;
 		}
 		else if (Now >= ModeDeadline || Motion.bInPortal ||
@@ -560,6 +586,8 @@ void FAcNativeCombat::Observe(const AcCore::FInboundMessage& Message, uint32 Pla
 		ClearRepeatAttack();
 		// The server puts the dead player in peace; a stance change still waiting has nothing left to wait for.
 		RequestedMode = ECombatMode::Unknown;
+		// ...and that peace is not a refusal of the stance the player just entered.
+		RefusalWatchMode = ECombatMode::Unknown;
 		break;
 	default:
 		break;

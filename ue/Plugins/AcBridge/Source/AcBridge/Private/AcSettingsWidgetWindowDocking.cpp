@@ -62,3 +62,56 @@ void UAcSettingsWidget::HandleWindowDockingChanged(bool bChecked)
 		SettingsSubsystem->SetDraftWindowDocking(bChecked);
 	}
 }
+
+// #8672: Settings > Interface's Open Inventory When Looting row, beside Window Docking. On by default (the Inventory
+// opens beside a corpse's or chest's loot window, as before); off, only the loot window opens. Remastered only:
+// Original View already leaves the Inventory as the player has it. Machine scope, applied with Apply; the window
+// manager reads it when the loot window opens.
+
+void UAcSettingsWidget::AddOpenInventoryWhenLootingRow()
+{
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("OpenInventoryWhenLooting"),
+		NSLOCTEXT("MattekarSettings", "OpenInventoryWhenLooting", "Open Inventory When Looting"),
+		NSLOCTEXT("MattekarSettings", "OpenInventoryWhenLootingDescription",
+			"Opening a corpse or chest also opens your Inventory. Off, only the loot window opens."),
+		OpenInventoryWhenLootingCheckBox), FMargin(0.0f, 8.0f));
+	OpenInventoryWhenLootingValue = MakeBody(WidgetTree, TEXT("OpenInventoryWhenLootingValue"), FText::GetEmpty());
+	AddVertical(SettingsRows, OpenInventoryWhenLootingValue);
+	if (OpenInventoryWhenLootingCheckBox)
+	{
+		OpenInventoryWhenLootingCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
+			&UAcSettingsWidget::HandleOpenInventoryWhenLootingChanged);
+	}
+}
+
+void UAcSettingsWidget::ClearOpenInventoryWhenLootingRowWidgets()
+{
+	OpenInventoryWhenLootingCheckBox = nullptr;
+	OpenInventoryWhenLootingValue = nullptr;
+}
+
+void UAcSettingsWidget::RefreshOpenInventoryWhenLootingRow(const FMattekarLocalSettingsValues& Draft,
+	const FMattekarLocalSettingsValues& Committed)
+{
+	using AcSettingsWidgetPrivate::OnOffText;
+	using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
+	const bool bChanged = Draft.bOpenInventoryWhenLooting != Committed.bOpenInventoryWhenLooting;
+	if (OpenInventoryWhenLootingCheckBox)
+	{
+		OpenInventoryWhenLootingCheckBox->SetIsChecked(Draft.bOpenInventoryWhenLooting);
+		SetSettingsAccessibleText(OpenInventoryWhenLootingCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "OpenInventoryWhenLootingAccessible",
+				"Open Inventory When Looting, current {0}{1}, default on. Opening a corpse or chest also opens your Inventory. Off, only the loot window opens. Apply to commit."),
+			OnOffText(Draft.bOpenInventoryWhenLooting),
+			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
+	}
+	SetRowValue(OpenInventoryWhenLootingValue, OnOffText(Draft.bOpenInventoryWhenLooting), bChanged);
+}
+
+void UAcSettingsWidget::HandleOpenInventoryWhenLootingChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftOpenInventoryWhenLooting(bChecked);
+	}
+}

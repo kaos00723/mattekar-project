@@ -44,8 +44,10 @@ if TOOLS_DIR not in sys.path:
 # each run re-imports their CURRENT source instead of a stale cached copy -- before the split this
 # file was one module, so re-running it re-ran all of it. Harmless on a cold start (no-op pop).
 for _stale_import_assets_module in (
-        "import_assets_materials", "import_assets_water", "import_assets_terrain",
-        "import_assets_weather", "import_assets_portal", "import_assets_authored",
+        "import_assets_materials", "import_assets_water", "import_assets_water_hlsl",
+        "import_assets_water_effects", "import_assets_terrain",
+        "import_assets_weather", "import_assets_portal", "import_assets_portal_effects",
+        "import_assets_marker_materials", "import_assets_authored",
         "import_assets_inputs", "import_assets_manifests", "import_assets_ui",
         "import_assets_sky", "import_assets_loose", "import_assets_world",
         "import_assets_audio", "import_assets_particles", "import_assets_portal_passes",
@@ -159,7 +161,8 @@ from import_assets_weather import (
     build_surface_weather_mf,
     build_snow_accumulation_material,
 )
-# --- portal/particle/marker material cluster now lives in import_assets_portal.py; re-imported
+# --- portal/particle/marker material cluster now lives in import_assets_portal.py (and its
+# import_assets_portal_effects / import_assets_marker_materials siblings); re-imported
 # so this module's remaining code and callers resolve import_assets.<name> unchanged. ---
 from import_assets_portal import (
     PORTAL_PROTOTYPE_ROOT,
@@ -176,6 +179,8 @@ from import_assets_portal import (
     _build_portal_flow_instance,
     _configure_portal_tunnel_mesh,
     build_portal_backdrop_material,
+)
+from import_assets_portal_effects import (
     _portal_radial_warp_graph,
     build_portal_composite_material,
     build_portal_warp_material,

@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -26,9 +27,8 @@ bool FAcTraderShackTest::RunTest(const FString&)
 	TestFalse(TEXT("Adjacent room identity stays native"),
 		AcTownDecorationAssets::RequiredSets(0xC88C, AcTraderShack::RoomId + 1).Contains(ESet::TraderShack));
 	const TArray<FSoftObjectPath> Paths = AcTownDecorationAssets::Paths(ESet::TraderShack);
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Shack async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Shack assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Interior = nullptr;
 	for (const FSoftObjectPath& Path : Paths)
 	{

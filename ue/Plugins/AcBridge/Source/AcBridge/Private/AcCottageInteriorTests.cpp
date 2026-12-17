@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcTownDecorationAssets.h"
 #include "AcHoltburgPresentationComponent.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -25,10 +26,8 @@ bool FAcCottagePrefabTest::RunTest(const FString&)
     TestTrue(TEXT("Global cottage request includes the fitted-shell master"),
         AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::CottageExterior).Contains(
             AcTownDecorationAssets::ObjectPath(AcTownDecorationAssets::BuildingMasterPath)));
-    auto Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate());
-    if (!TestTrue(TEXT("Cottage assets requested"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.f);
-    if (!TestTrue(TEXT("Cottage assets ready"), Prepared->HasLoadCompleted())) { return false; }
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Cottage assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     auto Spawn = [&](const TArray<FName>& Slots)

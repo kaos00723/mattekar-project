@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcPrefabLightSlots.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
@@ -26,11 +27,9 @@ bool FAcGeneralStoreTest::RunTest(const FString&)
 {
     TArray<FSoftObjectPath> Dependencies = AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::GeneralStore);
     Dependencies.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Stairs));
-    const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-        Dependencies, FStreamableDelegate());
-    if (!TestTrue(TEXT("Decoration request starts"), Prepared.IsValid())) { return false; }
-    Prepared->WaitUntilComplete(10.0f);
-    if (!TestTrue(TEXT("Decoration is prepared before attachment"), Prepared->HasLoadCompleted())) { return false; }
+    const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+        Dependencies, TEXT("General store and stairs assets"));
+    if (!Prepared) { return false; }
     UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
     if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
     auto Spawn = [&](const TArray<FName>& Slots)

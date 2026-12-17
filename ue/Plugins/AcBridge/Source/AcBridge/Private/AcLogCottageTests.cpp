@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -25,9 +26,8 @@ bool FAcLogCottageTest::RunTest(const FString&)
 		AcTownDecorationAssets::RequiredSets(0x9CC6, AcLogCottage::LastRoomId).Contains(ESet::LogCottage));
 	TestFalse(TEXT("Adjacent shape remains native"), AcLogCottage::IsSupported(AcLogCottage::LastRoomId + 1));
 	const TArray<FSoftObjectPath> Paths = AcLogCottage::AssetPaths();
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Cottage async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Cottage assets"));
+	if (!Prepared) { return false; }
 	TArray<UStaticMesh*> Meshes;
 	for (const FSoftObjectPath& Path : Paths)
 	{

@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <string_view>
 
+static const TCHAR* const NotInMagicModeNotice = TEXT("Enter magic combat mode before casting a spell.");
+
 EAcNativeGameplayResult FAcNativeSessionWorker::RequestCombat(const FAcNativeCombatInput& Input)
 {
 	FScopeLock Lock(&UpdateMutex);
@@ -81,6 +83,64 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestSpellCast(uint32 SpellId)
 	return GameplayCommands.Enqueue(FAcNativeCastCommand{SpellId});
 }
 
+bool FAcNativeSessionWorker::IsMagicStancePending() const
+{
+	return Combat.GetRequestedMode() == AcCore::ECombatMode::Magic &&
+		AcCore::GetPlayerCombatMode(WorldState) != AcCore::ECombatMode::Magic;
+}
+
+void FAcNativeSessionWorker::DispatchSpellCast(const FAcNativeCastCommand& Cast, uint32 Selection)
+{
+	if (IsMagicStancePending())
+	{
+		if (HeldSpellCast)
+		{
+			// One cast waits for the stance; a second one is the player casting faster than the stance comes up.
+			UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast spell=%u refused: spell=%u already waits for the stance"),
+				Cast.SpellId, HeldSpellCast->SpellId);
+			PostGameplayNotice(TEXT("You're too busy!"));
+			return;
+		}
+		// The gameplay pump runs before the combat pump sends the stance: wait for it rather than reach the server first.
+		HeldSpellCast = Cast;
+		HeldSpellCastSelection = Selection;
+		return;
+	}
+	if (SendSpellCast(Cast.SpellId, Selection) == AcDecal::EResult::Busy)
+	{
+		PostGameplayNotice(TEXT("You're too busy!"));
+	}
+}
+
+void FAcNativeSessionWorker::PumpHeldSpellCast()
+{
+	if (!HeldSpellCast)
+	{
+		return;
+	}
+	bool bInPortal = false;
+	{
+		FScopeLock Lock(&UpdateMutex);
+		bInPortal = PlayerMovement.GetPendingTeleport().has_value();
+	}
+	if (bInPortal)
+	{
+		// A portal ends the moment the cast was meant for.
+		UE_LOG(LogAcNativeSession, Log, TEXT("Held spell cast spell=%u dropped: the player entered portal space"),
+			HeldSpellCast->SpellId);
+		HeldSpellCast.Reset();
+		return;
+	}
+	if (IsMagicStancePending())
+	{
+		return;
+	}
+	const FAcNativeCastCommand Cast = *HeldSpellCast;
+	HeldSpellCast.Reset();
+	// Sent, the stance is the player's mode and the cast goes; a stance change that ended otherwise refuses it.
+	DispatchSpellCast(Cast, HeldSpellCastSelection);
+}
+
 AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget)
 {
 	if (OutTarget)
@@ -100,7 +160,25 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	}
 	if (const TCHAR* Refusal = AcNativeCastRefusal(Cast.Outcome))
 	{
+		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u selection=0x%08X outcome=%u"), SpellId, Selection,
+			static_cast<uint32>(Cast.Outcome));
 		PostGameplayNotice(Refusal);
+		return AcDecal::EResult::Refused;
+	}
+	// ACE answers a cast outside magic mode with a bare UseDone and no words (#8665). The sent stance is the player's
+	// mode at once, so a magic stance still waiting to be sent makes the cast wait too: busy for a plugin, which asks
+	// again, and held by the gameplay pump for the player (PumpHeldSpellCast).
+	const AcCore::ECombatMode Mode = AcCore::GetPlayerCombatMode(WorldState);
+	if (IsMagicStancePending())
+	{
+		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast spell=%u waits for the magic stance to be sent"), SpellId);
+		return AcDecal::EResult::Busy;
+	}
+	if (Mode != AcCore::ECombatMode::Magic)
+	{
+		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u: combat mode %u is not magic"), SpellId,
+			static_cast<uint32>(Mode));
+		PostGameplayNotice(NotInMagicModeNotice);
 		return AcDecal::EResult::Refused;
 	}
 	if (Decal)
@@ -120,6 +198,9 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		: AcCore::EncodeCastUntargetedSpell(Sequence, SpellId);
 	if (SendGameAction(Sequence, std::move(Bytes)))
 	{
+		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast sent spell=%u target=0x%08X sequence=%u"), SpellId,
+			Cast.Outcome == AcCore::ESpellCastOutcome::SendTargeted ? Cast.TargetId : 0u, Sequence);
+		CastAwaitingDone = SpellId;
 		if (Cast.bShowCastingNotice)
 		{
 			const auto Spell = SpellDat.Spells.find(SpellId);
@@ -131,6 +212,7 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		}
 		return AcDecal::EResult::Succeeded;
 	}
+	UE_LOG(LogAcNativeSession, Warning, TEXT("Spell cast spell=%u was not sent"), SpellId);
 	if (SpellDeadline)
 	{
 		FinishSpellCast();
@@ -259,6 +341,8 @@ void FAcNativeSessionWorker::ObserveCombatAutoTargetLocked(const AcCore::FInboun
 	{
 		LastDefendedAttackTime.Reset();
 		bCombatAutoTargetPending = false;
+		// The dead cast nothing: a cast still waiting for its stance goes with the stance.
+		HeldSpellCast.Reset();
 	}
 	else if (Event->Type == EMagicCombatEventType::AttackerNotification)
 	{

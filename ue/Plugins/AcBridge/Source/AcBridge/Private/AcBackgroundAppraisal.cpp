@@ -241,11 +241,19 @@ EAcBackgroundAppraisalHold FAcBackgroundAppraisalQueue::Next(const UAcUiInventor
 	// would replace as the server's last-appraised object.
 	// The admin deadline is read on its own: GateHold names an earlier reason first, and an admin command is also a
 	// player command.
-	if (Focus.LiveIid > 0 && Gate.bSnapshotComplete && Gate.SecondsSinceAdminTargetUse >= AdminTargetHoldSeconds &&
-		Now >= NextSubmissionSeconds && Now >= NextLiveSeconds && !IsGivenUp(Focus.LiveIid, Now))
+	// #8650: the target's Details and Original View's examination window may each show a different creature; they take
+	// turns on the one clock, the one not asked last first.
+	const bool bDetailsLive = Focus.LiveIid > 0 && !IsGivenUp(Focus.LiveIid, Now);
+	const bool bExaminedLive = Focus.ExaminedLiveIid > 0 && !IsGivenUp(Focus.ExaminedLiveIid, Now);
+	const int64 LiveIid = bDetailsLive && bExaminedLive
+		? (Focus.LiveIid == LastLiveIid ? Focus.ExaminedLiveIid : Focus.LiveIid)
+		: (bDetailsLive ? Focus.LiveIid : (bExaminedLive ? Focus.ExaminedLiveIid : 0));
+	if (LiveIid > 0 && Gate.bSnapshotComplete && Gate.SecondsSinceAdminTargetUse >= AdminTargetHoldSeconds &&
+		Now >= NextSubmissionSeconds && Now >= NextLiveSeconds)
 	{
 		NextLiveSeconds = Now + LiveRefreshSeconds;
-		OutIid = Focus.LiveIid;
+		LastLiveIid = LiveIid;
+		OutIid = LiveIid;
 		return EAcBackgroundAppraisalHold::None;
 	}
 	if (Hold != EAcBackgroundAppraisalHold::None && Hold != EAcBackgroundAppraisalHold::AdminTarget)

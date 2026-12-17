@@ -34,7 +34,7 @@ from import_assets_materials import (
     import_texture,
 )
 from import_assets_meshes import SHARED_ROOT
-from import_assets_portal import build_body_dissolve_material
+from import_assets_portal_effects import build_body_dissolve_material
 from import_assets_surface_variants import build_surface_shader_variants
 from import_assets_terrain import build_splat_array_material, build_terrain_array
 from import_assets_water import (

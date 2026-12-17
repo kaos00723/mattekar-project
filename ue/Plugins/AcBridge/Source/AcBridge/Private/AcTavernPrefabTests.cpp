@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcCameraBodyTestHelpers.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldSet.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -20,10 +21,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTavernPrefabTest,
 bool FAcTavernPrefabTest::RunTest(const FString&)
 {
 	const AcWorldSet::FScopedRetailWorldForTest RetailWorld;
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Tavern));
-	if (!TestTrue(TEXT("Tavern dependencies requested"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Tavern), TEXT("Tavern assets"));
+	if (!Prepared) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
 	const auto Spawn = [&](int32 Slots, const FVector& BoundsCenter = FVector::ZeroVector)

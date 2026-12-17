@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -32,9 +33,8 @@ bool FAcCanvasPavilionTest::RunTest(const FString&)
 	TestFalse(TEXT("Adjacent wedding shape stays native"), AcCanvasPavilion::IsSupported(AcCanvasPavilion::WeddingEntryId + 1));
 	TArray<FSoftObjectPath> Paths = AcTownDecorationAssets::Paths(ESet::CanvasPavilion);
 	Paths.Append(AcTownDecorationAssets::Paths(ESet::WeddingPavilion));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Pavilion async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Pavilion assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Interior = nullptr;
 	UStaticMesh* WeddingLeft = nullptr;
 	for (const FSoftObjectPath& Path : Paths)

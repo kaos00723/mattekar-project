@@ -135,18 +135,30 @@ void FAcNativeSessionWorker::FinishCharacterAdvanceLocked(uint32 TerminalState, 
 	PendingCharacterAdvance.Reset();
 }
 
+// The target shows the quoted change: trained, or raised by exactly the quoted ranks and XP.
+static bool HasCharacterAdvanceTargetApplied(const AcCore::FCharacterAdvanceProgress& After,
+	const AcCore::FCharacterAdvanceQuote& Quote, ECharacterAdvanceAction Action)
+{
+	if (Action == ECharacterAdvanceAction::TrainSkill)
+	{
+		return After.AdvancementClass == AC_CHARACTER_CLASS_TRAINED && After.InvestedXp == Quote.Before.InvestedXp;
+	}
+	return After.AdvancementClass == Quote.Before.AdvancementClass && After.Ranks == Quote.Before.Ranks + Quote.RankGain &&
+		After.InvestedXp == Quote.Before.InvestedXp + Quote.Cost;
+}
+
+// Both of the server's updates are in: the target's, and the balance it was paid from. The balance need not drop by
+// exactly the cost (#8679): XP earned meanwhile, or another raise (a Decal plugin's) spending at the same time, moves
+// it too, and demanding the exact figure left such a raise unconfirmed until it timed out into a pause.
 static bool HasCharacterAdvanceApplied(const AcCore::FCharacterAdvanceProgress& After,
 	const AcCore::FCharacterAdvanceQuote& Quote, ECharacterAdvanceAction Action, uint64 Xp, uint64 BeforeXp,
 	uint32 Credits, uint32 BeforeCredits)
 {
-	if (Action == ECharacterAdvanceAction::TrainSkill)
+	if (!HasCharacterAdvanceTargetApplied(After, Quote, Action))
 	{
-		return After.AdvancementClass == AC_CHARACTER_CLASS_TRAINED && After.InvestedXp == Quote.Before.InvestedXp &&
-			Xp == BeforeXp && Credits == BeforeCredits - Quote.Cost;
+		return false;
 	}
-	return After.AdvancementClass == Quote.Before.AdvancementClass && After.Ranks == Quote.Before.Ranks + Quote.RankGain &&
-		After.InvestedXp == Quote.Before.InvestedXp + Quote.Cost && Xp == BeforeXp - Quote.Cost &&
-		Credits == BeforeCredits;
+	return Action == ECharacterAdvanceAction::TrainSkill ? Credits != BeforeCredits : Xp != BeforeXp;
 }
 
 void FAcNativeSessionWorker::PumpCharacterAdvance(double Now)
@@ -181,7 +193,17 @@ void FAcNativeSessionWorker::PumpCharacterAdvance(double Now)
 			}
 			else if (Now >= Pending.Deadline)
 			{
-				FinishCharacterAdvanceLocked(AC_CHARACTER_TERMINAL_INDETERMINATE, AC_CHARACTER_ERROR_TIMEOUT);
+				// At the deadline a target showing the quoted change has landed, though the balance never moved. Any
+				// other state, an unchanged target included, is unresolved: the action may still be on its way, so
+				// the sheet holds it until its values or its bounded pause settle it.
+				if (After && HasCharacterAdvanceTargetApplied(*After, *Pending.SentQuote, Action))
+				{
+					FinishCharacterAdvanceLocked(AC_CHARACTER_TERMINAL_SUCCEEDED, AC_CHARACTER_ERROR_NONE);
+				}
+				else
+				{
+					FinishCharacterAdvanceLocked(AC_CHARACTER_TERMINAL_INDETERMINATE, AC_CHARACTER_ERROR_TIMEOUT);
+				}
 			}
 			return;
 		}

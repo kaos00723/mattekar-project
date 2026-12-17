@@ -723,10 +723,10 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		Streamer->BindSeaExposure(*Mid);
 		Mid->SetScalarParameterValue(TEXT("WaterFoamClassGate"), WaveRecipe.FoamStrength01);
 		// Issue #1102: the ownership textures carry a neighbour gutter; the mapping must be the
-		// exact one the terrain cut uses (UAcWorldStreamer::ComputeWaterOwnershipUv).
+		// exact one the terrain cut uses (AcWaterTerrainGrid::ComputeWaterOwnershipUv).
 		FLinearColor OwnershipScale;
 		FLinearColor OwnershipOffset;
-		UAcWorldStreamer::ComputeWaterOwnershipUv(Binding, OwnershipScale, OwnershipOffset);
+		AcWaterTerrainGrid::ComputeWaterOwnershipUv(Binding, OwnershipScale, OwnershipOffset);
 		Mid->SetVectorParameterValue(TEXT("WaterOwnershipScale"), OwnershipScale);
 		Mid->SetVectorParameterValue(TEXT("WaterOwnershipOffset"), OwnershipOffset);
 		Mid->SetScalarParameterValue(TEXT("WaterDedicatedOwner"), 1.0f);
@@ -734,7 +734,7 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		// Issue #1118: the wave-trough floor's interior scan is only meaningful on the shipped
 		// grid/gutter; the material default is 0 (floor everywhere), so enable it explicitly.
 		Mid->SetScalarParameterValue(TEXT("WaterTroughScanValid"),
-			UAcWorldStreamer::IsWaterTroughScanCompatible(Binding.GridSide) ? 1.0f : 0.0f);
+			AcWaterTerrainGrid::IsWaterTroughScanCompatible(Binding.GridSide) ? 1.0f : 0.0f);
 		// Issue #1164: read the per-texel type weight (shore texture B). ACWM texels carry 255, so
 		// an offline body is unchanged; only a terrain-derived texel scales its waves and foam.
 		Mid->SetScalarParameterValue(TEXT("WaterTypeWeightEnabled"), 1.0f);

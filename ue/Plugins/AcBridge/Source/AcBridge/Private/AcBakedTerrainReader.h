@@ -18,6 +18,7 @@ public:
 
 private:
 	friend class UAcWorldStreamer;
+	friend class UAcSurfaceWeatherService; // the streamer's surface-weather wrappers read coverage
 	friend class FAcAuthoredSurfaceTierTest;
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcMirroredStaticWeatherTest;

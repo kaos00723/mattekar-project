@@ -107,10 +107,14 @@ private:
 	// The stance the advanced combat interface was last latched in: retail reads player option 12 only when the
 	// combat mode changes (ClientCombatSystem::SetCombatMode), so a change made in a stance applies at the next one.
 	AcCore::ECombatMode LatchedMode = AcCore::ECombatMode::Unknown;
+	// A magic or melee stance confirmed by our own sent mode, watched for the server putting the player back in peace:
+	// ACE refuses magic without a caster, and melee with a caster or missile weapon, that way and says nothing (#8665).
+	AcCore::ECombatMode RefusalWatchMode = AcCore::ECombatMode::Unknown;
 	std::optional<FWaitingAttack> WaitingAttack;
 	// Why the pending cancel goes, for the log.
 	const TCHAR* CancelReason = TEXT("");
 	double ModeDeadline = 0.0;
+	double RefusalWatchDeadline = 0.0;
 	double AttackDeadline = 0.0;
 	double ResponseDeadline = 0.0;
 	// The player's power slider: only the player's own power input moves it.

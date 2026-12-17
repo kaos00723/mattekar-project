@@ -14,16 +14,18 @@ from import_assets_portal import (
     PORTAL_PROTOTYPE_ROOT,
     _build_portal_flow_instance,
     _configure_portal_tunnel_mesh,
-    _portal_radial_warp_graph,
     _validate_portal_prototype_source,
-    build_body_dissolve_material,
     build_portal_backdrop_material,
+    build_portal_flow_material,
+    portal_remastered_asset_row,
+)
+from import_assets_portal_effects import (
+    _portal_radial_warp_graph,
+    build_body_dissolve_material,
     build_portal_composite_material,
     build_portal_dissolve_material,
-    build_portal_flow_material,
     build_portal_nebula_cloud_material,
     build_portal_warp_material,
-    portal_remastered_asset_row,
 )
 from manifest_io import write_json_atomic
 

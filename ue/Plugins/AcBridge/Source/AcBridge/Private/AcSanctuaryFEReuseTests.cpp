@@ -2,6 +2,7 @@
 #include "AcHoltburgPresentationComponent.h"
 #include "AcPrefabLightSlots.h"
 #include "AcSetupLightService.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -23,10 +24,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSanctuaryFEReuseTest, "Mattekar.Cragstone.Sa
 bool FAcSanctuaryFEReuseTest::RunTest(const FString&)
 {
 	using AcCragstoneStructures::EFamily;
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcCragstoneStructures::AssetPaths(EFamily::Hilltop));
-	if (!TestTrue(TEXT("Shared saved bundle prepares"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(30.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcCragstoneStructures::AssetPaths(EFamily::Hilltop), TEXT("Hilltop assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Exterior = LoadObject<UStaticMesh>(nullptr,
 		TEXT("/Game/Mattekar/Rendition/WorldArt/CragstoneStructures/Hilltop/SM_exterior.SM_exterior"));
 	UStaticMesh* Upper = LoadObject<UStaticMesh>(nullptr,

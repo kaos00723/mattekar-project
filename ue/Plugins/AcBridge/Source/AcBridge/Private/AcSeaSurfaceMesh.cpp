@@ -11,8 +11,8 @@
 // within the matching 17-texel gutter (25.5 m). The distance field also drives the material.
 static bool ShouldSplitSurfEdge(const FVector2D& UV, TConstArrayView<uint8> Proximity, int32 Subdivisions)
 {
-	constexpr int32 Grid = UAcWorldStreamer::WaterTroughScanGridSide;
-	constexpr int32 Gutter = UAcWorldStreamer::WaterOwnershipGutterTexels;
+	constexpr int32 Grid = AcWaterTerrainGrid::WaterTroughScanGridSide;
+	constexpr int32 Gutter = AcWaterTerrainGrid::WaterOwnershipGutterTexels;
 	constexpr int32 Side = Grid + 2 * Gutter;
 	checkSlow(Proximity.Num() == Side * Side);
 	const int32 X = FMath::Clamp(FMath::RoundToInt(UV.X * Grid + Gutter - 0.5), 0, Side - 1);
@@ -109,8 +109,8 @@ void AcSeaSurfaceMesh::BuildSpraySection(const FProcMeshSection& Water, TConstAr
 	FProcMeshSection& OutSection)
 {
 	OutSection.Reset();
-	constexpr int32 Grid = UAcWorldStreamer::WaterTroughScanGridSide;
-	constexpr int32 Gutter = UAcWorldStreamer::WaterOwnershipGutterTexels;
+	constexpr int32 Grid = AcWaterTerrainGrid::WaterTroughScanGridSide;
+	constexpr int32 Gutter = AcWaterTerrainGrid::WaterOwnershipGutterTexels;
 	constexpr int32 Side = Grid + 2 * Gutter;
 	if (SurfProximity.Num() != Side * Side)
 	{

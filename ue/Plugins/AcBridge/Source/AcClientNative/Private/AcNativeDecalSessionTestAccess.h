@@ -5,6 +5,7 @@
 
 #include "AcNativeSessionWorker.h"
 
+#include "AcCore/AcCombatGameplay.h"
 #include "AcNativeDecalChannel.h"
 #include "AcNativeServerDialogSnapshot.h"
 #include "HAL/PlatformTime.h"
@@ -183,6 +184,40 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeDecalSessionTestAccessTag>
 		Worker.SpellDat.Spells[SpellId].Formula.front() = 1;
 		Worker.SpellDat.ComponentClasses[1] = 123;
 		Worker.bSpellDatReady = true;
+	}
+	/** The player's combat mode, as a sent stance change or the server's CombatMode quality leaves it. */
+	static bool SetCombatMode(FAcNativeSessionWorker& Worker, AcCore::ECombatMode Mode)
+	{
+		return AcCore::SetSentPlayerCombatMode(Worker.WorldState, Mode);
+	}
+	/** The stance key, applied by the gameplay pump: the request waits there for the combat pump to send it. */
+	static bool ToggleStance(FAcNativeSessionWorker& Worker)
+	{
+		if (Worker.RequestCombat({EAcNativeCombatInputKind::Toggle}) != EAcNativeGameplayResult::Queued)
+		{
+			return false;
+		}
+		Worker.PumpGameplay(5.0);
+		return true;
+	}
+	/** The player's cast as the spell bar queues it, through the gameplay pump. */
+	static bool QueueSpellCast(FAcNativeSessionWorker& Worker, uint32 SpellId)
+	{
+		if (Worker.RequestSpellCast(SpellId) != EAcNativeGameplayResult::Queued)
+		{
+			return false;
+		}
+		Worker.PumpGameplay(5.0);
+		return true;
+	}
+	/** The spell the session last sent and has not yet seen a UseDone for, 0 for none. */
+	static uint32 CastAwaitingDone(const FAcNativeSessionWorker& Worker) { return Worker.CastAwaitingDone; }
+	/** The newest gameplay notice in the UI ring, empty for none. */
+	static FString LastNotice(const FAcNativeSessionWorker& Worker)
+	{
+		const FAcNativeGameplayText* Text = Worker.UiEvents.IsEmpty() ? nullptr :
+			std::get_if<FAcNativeGameplayText>(&Worker.UiEvents.Last().Payload);
+		return Text ? Text->Text : FString();
 	}
 
 	/** One request through the endpoint's pipe, as the plugin host sends it, and the session's answer. */

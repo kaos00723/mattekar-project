@@ -4,6 +4,7 @@
 #include "AcCameraBodyTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldSet.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -35,9 +36,8 @@ bool FAcBronzeMonumentTest::RunTest(const FString&)
 	TestFalse(TEXT("Remote monument does not load local town dressing"),
 		AcTownDecorationAssets::RequiredSets(0xCE95, AcHoltburgBronze::ExteriorId).Contains(ESet::Holtburg));
 	const TArray<FSoftObjectPath> Paths = AcTownDecorationAssets::Paths(ESet::BronzeMonument);
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Monument async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Monument assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Pedestal = AcTownDecorationAssets::Resolve<UStaticMesh>(TEXT("/Game/Mattekar/Rendition/Holtburg/Town/SM_pedestal"));
 	UStaticMesh* Basement = AcTownDecorationAssets::Resolve<UStaticMesh>(TEXT("/Game/Mattekar/Rendition/Holtburg/Town/SM_basement"));
 	if (!TestNotNull(TEXT("Pedestal prepared"), Pedestal) || !TestNotNull(TEXT("Basement prepared"), Basement)) { return false; }
@@ -149,10 +149,9 @@ bool FAcAdvocateMemorialTest::RunTest(const FString&)
 	}
 	TestFalse(TEXT("Neighbouring model stays native"), AcHoltburgBronze::IsSupported(0x0100213E));
 	TestFalse(TEXT("Statue setup stays native"), AcHoltburgBronze::IsSupported(0x02000A1B));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(ESet::AdvocateMemorial));
-	if (!TestTrue(TEXT("Memorial async load starts"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(ESet::AdvocateMemorial), TEXT("Memorial assets"));
+	if (!Prepared) { return false; }
 	UStaticMesh* Memorial = AcTownDecorationAssets::Resolve<UStaticMesh>(AcHoltburgBronze::MemorialMeshPath);
 	if (!TestNotNull(TEXT("Saved memorial prepared"), Memorial)) { return false; }
 	const FStaticMeshRenderData* Render = Memorial->GetRenderData();

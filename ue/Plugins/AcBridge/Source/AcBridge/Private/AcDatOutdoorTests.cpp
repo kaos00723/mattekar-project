@@ -26,7 +26,7 @@ bool FAcDatOutdoorTerrainTest::RunTest(const FString& Parameters)
 	Streamer->WorldHeightTable[2] = 12.0f;
 	Installed.Height.Init(2, Dimension * Dimension);
 	Streamer->WorldTerrain.Add(East, Installed);
-	UAcWorldStreamer::FDatOutdoorBlock& Block = Streamer->DatOutdoorBlocks.Add(East);
+	FAcDatOutdoorBlock& Block = Streamer->DatOutdoorBlocks.Add(East);
 	Block.Placements.AddDefaulted_GetRef().ModelId = 0x01000001;
 	float Height = 0.0f;
 	uint8 Type = 0;

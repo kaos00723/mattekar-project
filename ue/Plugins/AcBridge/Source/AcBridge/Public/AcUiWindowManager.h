@@ -600,6 +600,8 @@ public:
 #if WITH_DEV_AUTOMATION_TESTS
 	/** Tests: Window Docking as given rather than the player's setting. */
 	void SetDockingEnabledForTesting(bool bEnabled) { DockingEnabledForTesting = bEnabled; }
+	/** Tests: Open Inventory When Looting as given rather than the player's setting (#8672). */
+	void SetOpenInventoryWhenLootingForTesting(bool bOpen) { OpenInventoryWhenLootingForTesting = bOpen; }
 #endif
 	/**
 	 * Docking off: HostId's player drag or resize began, so each guest docking places now stays where it is, at its
@@ -967,9 +969,15 @@ private:
 	bool bDockDrivingHost = false;
 	/** Original View is presented: docking neither opens nor closes a host (#6481). */
 	bool IsOriginalViewPresented() const;
+	/**
+	 * #8672: whether these openers may open their host. With Open Inventory When Looting off the loot window
+	 * (ExternalContainer) opens no Inventory; another opener among them (a Vendor, a Trade) still does.
+	 */
+	bool DoGuestsOpenHost(const TArray<FName>& Openers) const;
 #if WITH_DEV_AUTOMATION_TESTS
 	bool bOriginalViewPresentedForTesting = false;
 	TOptional<bool> DockingEnabledForTesting;
+	TOptional<bool> OpenInventoryWhenLootingForTesting;
 #endif
 	/** The host frame showing the re-dock edge for a dragged guest (UpdateDockSnapTarget), and that guest. */
 	TWeakObjectPtr<UAcUiWindowFrame> DockSnapFrame;

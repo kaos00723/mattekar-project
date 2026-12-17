@@ -263,7 +263,7 @@ bool FAcStaticSnowBindingDeltaTest::RunTest(const FString& Parameters)
 	auto Add = [&](uint32 Word, uint32 PlacementId, uint64 GroupKey,
 		uint64 StreamGeneration, uint32 GroupPlacementCount)
 	{
-		UAcWorldStreamer::FAcStaticSnowBinding Binding;
+		FAcStaticSnowBinding Binding;
 		Binding.Component = Component;
 		Binding.StableGroupKey = GroupKey;
 		Binding.StreamGeneration = StreamGeneration;

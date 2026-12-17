@@ -198,6 +198,24 @@ int32 UAcUiWindowManager::ApplyDocking()
 	return Applied;
 }
 
+bool UAcUiWindowManager::DoGuestsOpenHost(const TArray<FName>& Openers) const
+{
+	bool bOpenWhenLooting = true;
+#if WITH_DEV_AUTOMATION_TESTS
+	if (OpenInventoryWhenLootingForTesting.IsSet())
+	{
+		bOpenWhenLooting = OpenInventoryWhenLootingForTesting.GetValue();
+	}
+	else
+#endif
+	if (const UMattekarPlayerSettings* Settings = UMattekarPlayerSettings::Get())
+	{
+		bOpenWhenLooting = Settings->GetOpenInventoryWhenLooting();
+	}
+	static const FName LootWindowId(TEXT("ExternalContainer"));
+	return bOpenWhenLooting || Openers.ContainsByPredicate([](FName Opener) { return Opener != LootWindowId; });
+}
+
 bool UAcUiWindowManager::IsOriginalViewPresented() const
 {
 #if WITH_DEV_AUTOMATION_TESTS
@@ -266,10 +284,25 @@ int32 UAcUiWindowManager::ApplyDockHost(FName HostId, FAcUiDockRuntime& Dock)
 	// #6481: docking is a Remastered convenience. While Original View is presented its windows are retail's, and the
 	// host's open state is the player's own there: a guest neither opens nor closes it.
 	const bool bPlayerOwnsHost = IsOriginalViewPresented();
-	if (bPlayerOwnsHost && bDockingOpens && Dock.State.bHostOpen && !IsOpen(Host))
+	// #8672: with Open Inventory When Looting off, a loot window opening alone leaves the Inventory closed too.
+	const bool bOpenRefused = bDockingOpens && !DoGuestsOpenHost(Dock.State.OpenedBy);
+	if ((bPlayerOwnsHost || bOpenRefused) && bDockingOpens && Dock.State.bHostOpen && !IsOpen(Host))
 	{
 		// Left closed: its guests stay undocked until it opens, as after the player's close.
 		Dock.State.HostClosedByPlayer();
+		if (bOpenRefused && !bPlayerOwnsHost)
+		{
+			// Their open took no cascade step (docking was to place them): one with no place yet this session
+			// takes a free step, as any window does, rather than its authored corner over the chat.
+			for (const FName Guest : Dock.State.Guests)
+			{
+				UAcHudPanel* Panel = FindPresentedPanel(Guest);
+				if (IsOpen(Panel) && !Panel->HasSessionPlacement())
+				{
+					Panel->RequestDefaultPlacement(FindFreeCascadeStep(Panel));
+				}
+			}
+		}
 	}
 	else if (bPlayerOwnsHost && bDockingCloses && !Dock.State.bHostOpen && IsOpen(Host))
 	{

@@ -55,7 +55,7 @@ bool UAcWorldStreamer::UsesDatOutdoors(uint32 Word) const
 
 bool UAcWorldStreamer::UsesDatOutdoorTerrain(uint32 Word) const
 {
-	const FDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word);
+	const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word);
 	return Block && Block->Terrain.IsSet();
 }
 
@@ -111,7 +111,7 @@ void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 			DatOutdoorHeightTable.Append(Heights.data(), static_cast<int32>(Heights.size()));
 		}
 	}
-	FDatOutdoorBlock Block;
+	FAcDatOutdoorBlock Block;
 	if (bHasHeights && DatOutdoorHeightTable.Num() == 256)
 	{
 		FAcLandblockTerrain& Terrain = Block.Terrain.Emplace();
@@ -211,7 +211,7 @@ void UAcWorldStreamer::RetireDatOutdoorPlacements(uint32 Word)
 
 void UAcWorldStreamer::ResetDatOutdoors()
 {
-	for (const TPair<uint32, FDatOutdoorBlock>& Block : DatOutdoorBlocks)
+	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : DatOutdoorBlocks)
 	{
 		RetireDatOutdoorBlock(Block.Key);
 	}
@@ -220,7 +220,7 @@ void UAcWorldStreamer::ResetDatOutdoors()
 
 void UAcWorldStreamer::ClearDatOutdoorCache()
 {
-	for (const TPair<uint32, FDatOutdoorBlock>& Block : DatOutdoorBlocks)
+	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : DatOutdoorBlocks)
 	{
 		SceneDistinctModels.Remove(Block.Key);
 	}
@@ -262,7 +262,7 @@ void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges
 
 const TArray<FAcScenePlacement>* UAcWorldStreamer::ResolveScenePlacements(uint32 Word)
 {
-	if (const FDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word))
+	if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word))
 	{
 		return &Block->Placements;
 	}
@@ -271,7 +271,7 @@ const TArray<FAcScenePlacement>* UAcWorldStreamer::ResolveScenePlacements(uint32
 
 const FAcLandblockTerrain* UAcWorldStreamer::FindRenderTerrain(uint32 Word) const
 {
-	if (const FDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word); Block && Block->Terrain.IsSet())
+	if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word); Block && Block->Terrain.IsSet())
 	{
 		return &Block->Terrain.GetValue();
 	}
@@ -295,7 +295,7 @@ float UAcWorldStreamer::RenderTerrainHeight(uint32 Word, int32 X, int32 Y, const
 		{
 			for (int32 BlockY = MinBlockY; BlockY <= MaxBlockY; ++BlockY)
 			{
-				if (const FDatOutdoorBlock* Block = DatOutdoorBlocks.Find((BlockX << 8) | BlockY);
+				if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find((BlockX << 8) | BlockY);
 					Block && Block->Terrain.IsSet())
 				{
 					const int32 Vertex = (GlobalX - BlockX * Cells) * DatTerrainVertices + GlobalY - BlockY * Cells;

@@ -20,6 +20,12 @@
 #include "HAL/PlatformTime.h"
 
 static const double GAcTrainProposalTimeoutSeconds = 30.0;
+// How long raising stays paused after a request the game couldn't confirm, when the server's values never show
+// what came of it (#8679). Three times the native worker's own 10 s wait: a server answers a raise in well under a
+// second, so an action still unseen after this is almost surely lost. If it did land later anyway, the worst case is
+// one raise more than the player meant, paid for in full from their XP; a pause that never ends (the bug) blocked
+// all spending until relog.
+static const double GAcQuarantineTimeoutSeconds = 30.0;
 
 // The words the footer shows (ADR 0046 section 9): what happened, in the game's terms.
 static const TCHAR* const GAcCharacterChangedText = TEXT("Your character changed, so nothing was trained. Try again.");
@@ -331,8 +337,6 @@ bool UAcCharacterOperationController::RequestRaise(
 	Operation.MaximumRaise = bRaise10 ? 10u : 1u;
 	Operation.ExactCost = ExactCost;
 	Operation.BeforeInvestedXp = BeforeInvestedXp;
-	Operation.BeforeAvailableXp = static_cast<uint64>(Model->AvailableXp);
-	Operation.BeforeAvailableSkillCredits = static_cast<uint32>(Model->AvailableSkillCredits);
 	BeginPendingOperation(Operation);
 	return true;
 }
@@ -665,8 +669,6 @@ bool UAcCharacterOperationController::ConfirmTrainProposal()
 	{
 		Operation.BeforeInvestedXp = static_cast<uint64>(Skill.InvestedXp);
 	}
-	Operation.BeforeAvailableXp = static_cast<uint64>(Model->AvailableXp);
-	Operation.BeforeAvailableSkillCredits = Proposal.AvailableSkillCredits;
 	BeginPendingOperation(Operation);
 	return true;
 }
@@ -708,6 +710,28 @@ void UAcCharacterOperationController::TickExpireProposal()
 		FPlatformTime::Seconds() >= TrainProposal.ExpiresAtSeconds)
 	{
 		CancelTrainProposal(TEXT("The question timed out, so nothing was trained."));
+	}
+}
+
+void UAcCharacterOperationController::QuarantineOperation(const FAcCharacterPendingOperation& Operation)
+{
+	QuarantinedOperation = Operation;
+	QuarantinedOperation.bActive = true;
+	QuarantinedOperation.QuarantineExpiresAtSeconds = FPlatformTime::Seconds() + GAcQuarantineTimeoutSeconds;
+}
+
+void UAcCharacterOperationController::TickExpireQuarantine()
+{
+	if (!QuarantinedOperation.bActive ||
+		FPlatformTime::Seconds() < QuarantinedOperation.QuarantineExpiresAtSeconds)
+	{
+		return;
+	}
+	QuarantinedOperation = FAcCharacterPendingOperation{};
+	// Silent, like a success: the sheet already shows whatever the server last said.
+	if (Owner->Model && Owner->Model->bAdvancementQuarantined)
+	{
+		SetOperationState(EAcCharacterOperationStatus::Idle, FString(), false);
 	}
 }
 
@@ -782,7 +806,7 @@ void UAcCharacterOperationController::OnBridgeLost()
 	DiagnosticAfterValue = 0;
 	if (PendingOperation.bActive)
 	{
-		QuarantinedOperation = PendingOperation;
+		QuarantineOperation(PendingOperation);
 		PendingOperation = FAcCharacterPendingOperation{};
 		if (Owner->Model)
 		{
@@ -892,8 +916,7 @@ void UAcCharacterOperationController::ProcessOperationResult(
 		break;
 	case AC_CHARACTER_TERMINAL_INDETERMINATE:
 	default:
-		QuarantinedOperation = Completed;
-		QuarantinedOperation.bActive = true;
+		QuarantineOperation(Completed);
 		SetOperationState(
 			EAcCharacterOperationStatus::Indeterminate,
 			ErrorMessage + TEXT(" ") + GAcRaisingPausedText,
@@ -951,21 +974,13 @@ void UAcCharacterOperationController::ReconcileLocalOperation()
 		FAcCharacterSkillValue Skill;
 		const bool bFound = Model->FindSkill(
 			static_cast<int32>(QuarantinedOperation.TargetId), Skill);
-		const bool bExactCredits =
-			QuarantinedOperation.ExactCost <=
-				QuarantinedOperation.BeforeAvailableSkillCredits &&
-			static_cast<uint32>(Model->AvailableSkillCredits) ==
-				QuarantinedOperation.BeforeAvailableSkillCredits -
-					static_cast<uint32>(
-						QuarantinedOperation.ExactCost);
+		// The skill itself says it was trained. The balances are not compared (#8679): XP earned or credits gained
+		// meanwhile move them too, which left a trained skill paused for good.
 		const bool bExactTrain = bFound &&
 			Skill.AdvancementClass ==
 				EAcCharacterAdvancementClass::Trained &&
 			static_cast<uint64>(Skill.InvestedXp) ==
-				QuarantinedOperation.BeforeInvestedXp &&
-			static_cast<uint64>(Model->AvailableXp) ==
-				QuarantinedOperation.BeforeAvailableXp &&
-			bExactCredits;
+				QuarantinedOperation.BeforeInvestedXp;
 		if (bExactTrain)
 		{
 			QuarantinedOperation =
@@ -1012,12 +1027,8 @@ void UAcCharacterOperationController::ReconcileLocalOperation()
 	const uint32 Delta = bFound &&
 		CurrentValue > QuarantinedOperation.BeforeValue
 			? CurrentValue - QuarantinedOperation.BeforeValue : 0u;
-	const bool bExactXp =
-		QuarantinedOperation.BeforeAvailableXp >=
-			QuarantinedOperation.ExactCost &&
-		static_cast<uint64>(Model->AvailableXp) ==
-			QuarantinedOperation.BeforeAvailableXp -
-				QuarantinedOperation.ExactCost;
+	// The target's own investment says the raise landed. The XP balance is not compared (#8679): XP earned, or a
+	// Decal plugin's raise spending at the same time, moves it too, which left a landed raise paused for good.
 	const bool bExactInvestment =
 		QuarantinedOperation.BeforeInvestedXp <=
 			MAX_uint64 - QuarantinedOperation.ExactCost &&
@@ -1026,7 +1037,7 @@ void UAcCharacterOperationController::ReconcileLocalOperation()
 				QuarantinedOperation.ExactCost;
 	if (Delta >= 1u &&
 		Delta <= QuarantinedOperation.MaximumRaise &&
-		bExactXp && bExactInvestment)
+		bExactInvestment)
 	{
 		QuarantinedOperation = FAcCharacterPendingOperation{};
 		SetOperationState(

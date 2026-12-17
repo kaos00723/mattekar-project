@@ -282,6 +282,8 @@ void UAcInventoryDomain::TickBackgroundAppraisal(FAcBridgeInputWriter* Writer, c
 	if (UiModel != nullptr && Input != nullptr && Input->GetCombatMode() != EAcInputCombatModes::Peace)
 	{
 		Focus.LiveIid = UiModel->GetLiveAppraisalIid();
+		// #8650: and Original View's examination window, the same way.
+		Focus.ExaminedLiveIid = UiModel->GetExaminationLiveAppraisalIid();
 	}
 
 	int64 Iid = 0;

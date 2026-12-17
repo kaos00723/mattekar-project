@@ -2,6 +2,8 @@
 // moved verbatim out of AcWorldStreamer.cpp (pure code motion; behavior unchanged).
 
 #include "AcWorldStreamer.h"
+#include "AcSurfaceWeatherService.h"
+#include "AcWaterOwnershipService.h"
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcWorldTeardownHelpers.h"
@@ -39,6 +41,8 @@ using AcWorldStreamerPrivate::SurfaceDebugOpenObjects;
 UAcWorldStreamer::UAcWorldStreamer()
 	: BakedTerrain(MakePimpl<FAcBakedTerrainReader>())
 {
+	SurfaceWeather = CreateDefaultSubobject<UAcSurfaceWeatherService>(TEXT("SurfaceWeather"));
+	WaterOwnership = CreateDefaultSubobject<UAcWaterOwnershipService>(TEXT("WaterOwnership"));
 }
 
 void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
@@ -82,10 +86,10 @@ void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
 	RoadPaving = NewObject<UAcRoadPavingStreamer>(this);
 	SeasonDrifts = NewObject<UAcSeasonDrifts>(this);
 	WinterSpindrift = NewObject<UAcWinterSpindrift>(this);
-	RenditionSubsystem = Owner.GetWorld() && Owner.GetWorld()->GetGameInstance()
-		? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
-		: nullptr;
-	RegisterWaterRenditionParticipant();
+	WaterOwnership->RegisterRenditionParticipant(
+		Owner.GetWorld() && Owner.GetWorld()->GetGameInstance()
+			? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
+			: nullptr);
 	ReloadLocalWorldData();
 	SurfaceDebugOpenObjectsValue = SurfaceDebugOpenObjects();
 	TerrainMeshRepCompleted = MakeShared<
@@ -171,8 +175,8 @@ void UAcWorldStreamer::Deinitialize()
 	TerrainMeshRepCancellation.Reset();
 	TerrainMeshRepCompleted.Reset();
 	ResetHoltburgDetail(/*bKeepCache*/ false);
-	UnregisterWaterRenditionParticipant();
-	ClearWaterLifecycleSink();
+	WaterOwnership->UnregisterRenditionParticipant();
+	WaterOwnership->ClearLifecycleSink();
 	if (Assets)
 	{
 		Assets->ClearStreamedSetupMeshResidency();
@@ -191,14 +195,8 @@ void UAcWorldStreamer::Deinitialize()
 	TownWearZeroTexture = nullptr;
 	EnvironmentSurfaceSemanticTiles.Empty();
 	EnvironmentSurfaceSemanticUseSerial = 1;
-	SurfaceWeatherMIDCache.Empty();
-	SurfaceWeatherSourceByWrapper.Empty();
-	SurfaceWeatherKeyByWrapper.Empty();
-	SurfaceWeatherKeepWords.Empty();
+	SurfaceWeather->Reset();
 	CoverageTextureRoots.Empty();
-	SurfaceWeatherMIDRoots.Empty();
-	SurfaceWeatherSourceRoots.Empty();
-	bSurfaceWeatherSourceRootsDirty = false;
 	VolcanicPillarMaterial = nullptr;
 	StaticSnowBindings.Empty();
 	PublishStaticSnowBindingsChange();
@@ -206,11 +204,7 @@ void UAcWorldStreamer::Deinitialize()
 	StaticSnowRemovedKeys.Reset();
 	StaticSnowDeltaBaseRevision = MAX_uint64;
 	TerrainStreamGenerations.Empty();
-	WaterOwnershipResourceStates.Empty();
-	WaterCoverageValidityTextures.Empty();
-	WaterRouteBoundaryTextures.Empty();
-	WaterShoreDistanceTextures.Empty();
-	RenditionSubsystem = nullptr;
+	WaterOwnership->Reset();
 	if (PrefabLights) { PrefabLights->Reset(); }
 	PrefabLights = nullptr;
 	if (DungeonDressing) { DungeonDressing->Reset(); }
@@ -281,10 +275,7 @@ void UAcWorldStreamer::OnBridgeLost()
 	VolcanicThermalPoolKeys.Reset();
 	TerrainContextualMeshGenerations.Reset();
 	TerrainStreamGenerations.Reset();
-	WaterOwnershipResourceStates.Reset();
-	WaterCoverageValidityTextures.Reset();
-	WaterRouteBoundaryTextures.Reset();
-	WaterShoreDistanceTextures.Reset();
+	WaterOwnership->ResetResources();
 	SceneSetupMeshGenerations.Reset();
 	ScenerySetupMeshGenerations.Reset();
 	EnvCellSetupMeshGenerations.Reset();
@@ -358,12 +349,7 @@ void UAcWorldStreamer::OnBridgeLost()
 	// Every actor using these wrappers was destroyed above or by the earlier mirror-domain
 	// teardown. Drop the complete session cache so reconnecting into the same resident window
 	// cannot retain per-object wrappers from the disconnected session.
-	SurfaceWeatherMIDCache.Empty();
-	SurfaceWeatherSourceByWrapper.Empty();
-	SurfaceWeatherKeepWords.Empty();
-	SurfaceWeatherMIDRoots.Empty();
-	SurfaceWeatherSourceRoots.Empty();
-	bSurfaceWeatherSourceRootsDirty = false;
+	SurfaceWeather->ResetSession();
 }
 
 void UAcWorldStreamer::OnWorldPresentationHibernated()

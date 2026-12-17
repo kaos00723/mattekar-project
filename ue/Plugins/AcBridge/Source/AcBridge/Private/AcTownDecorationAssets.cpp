@@ -637,7 +637,7 @@ void UAcWorldStreamer::ReleaseUnusedTownDecorationSets(double NowSeconds)
 		if (!bEnvCellLandblocksGathered)
 		{
 			for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : EnvCellActors) { EnvCellLandblocks.Add(Pair.Key >> 16); }
-			for (const TPair<uint32, FPendingEnvCellBuild>& Pair : PendingEnvCellBuilds) { EnvCellLandblocks.Add(Pair.Key >> 16); }
+			for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds) { EnvCellLandblocks.Add(Pair.Key >> 16); }
 			bEnvCellLandblocksGathered = true;
 		}
 		for (auto Landblock = Load.Landblocks.CreateIterator(); Landblock; ++Landblock)

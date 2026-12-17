@@ -470,7 +470,7 @@ static void DressMeshlessHolder(AActor& Holder, uint32 FullCellId, const FAcScen
 
 void UAcWorldStreamer::CancelPendingEnvCell(uint32 FullCellId)
 {
-	FPendingEnvCellBuild Pending;
+	FAcPendingEnvCellBuild Pending;
 	if (!PendingEnvCellBuilds.RemoveAndCopyValue(FullCellId, Pending))
 	{
 		return;
@@ -553,7 +553,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 	}
 	// #4507: per-phase cost of the build, logged per tick as [envcell-prof].
 	const bool bProfile = AcWorldStreamerPrivate::StreamProfileEnabled();
-	FEnvCellBuildProfile& Profile = EnvCellBuildProfile;
+	FAcEnvCellBuildProfile& Profile = EnvCellBuildProfile;
 	const double CallStart = bProfile ? FPlatformTime::Seconds() : 0.0;
 	if (bProfile) { ++Profile.Calls; }
 	ON_SCOPE_EXIT
@@ -570,16 +570,16 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 	};
 	const uint64 SetupGeneration = Assets->GetSetupMeshGeneration();
 	const uint64 ContextualGeneration = Assets->GetContextualMeshGeneration();
-	if (FPendingEnvCellBuild* Existing = PendingEnvCellBuilds.Find(FullCellId);
+	if (FAcPendingEnvCellBuild* Existing = PendingEnvCellBuilds.Find(FullCellId);
 		Existing && (Existing->SetupMeshGeneration != SetupGeneration ||
 			Existing->ContextualMeshGeneration != ContextualGeneration))
 	{
 		CancelPendingEnvCell(FullCellId);
 	}
-	FPendingEnvCellBuild* Pending = PendingEnvCellBuilds.Find(FullCellId);
+	FAcPendingEnvCellBuild* Pending = PendingEnvCellBuilds.Find(FullCellId);
 	if (Pending == nullptr)
 	{
-		FPendingEnvCellBuild& Added = PendingEnvCellBuilds.Add(FullCellId);
+		FAcPendingEnvCellBuild& Added = PendingEnvCellBuilds.Add(FullCellId);
 		Added.SetupMeshGeneration = SetupGeneration;
 		Added.ContextualMeshGeneration = ContextualGeneration;
 		Added.Actors.Reserve(1 + C->Statics.Num());
@@ -1022,7 +1022,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 		}
 	}
 	const double FinishStart = bProfile ? FPlatformTime::Seconds() : 0.0;
-	FPendingEnvCellBuild Completed;
+	FAcPendingEnvCellBuild Completed;
 	PendingEnvCellBuilds.RemoveAndCopyValue(FullCellId, Completed);
 	FinishEnvCell(FullCellId, *C, MoveTemp(Completed));
 	if (bProfile)
@@ -1035,7 +1035,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 
 void UAcWorldStreamer::LogEnvCellBuildProfile(int32 DesiredCells)
 {
-	FEnvCellBuildProfile& P = EnvCellBuildProfile;
+	FAcEnvCellBuildProfile& P = EnvCellBuildProfile;
 	if (P.Calls == 0)
 	{
 		return;
@@ -1050,10 +1050,10 @@ void UAcWorldStreamer::LogEnvCellBuildProfile(int32 DesiredCells)
 		P.Shells, Ms(P.ShellSeconds), Ms(P.ShellPlaceSeconds),
 		P.Statics, P.MeshlessStatics, Ms(P.StaticSeconds), Ms(P.StaticPlaceSeconds),
 		Ms(P.FinishSeconds), P.WorstCell, Ms(P.WorstCallSeconds));
-	P = FEnvCellBuildProfile{};
+	P = FAcEnvCellBuildProfile{};
 }
 
-void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, FPendingEnvCellBuild&& Completed)
+void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, FAcPendingEnvCellBuild&& Completed)
 {
 	EnvCellActors.Add(FullCellId, MoveTemp(Completed.Actors));
 	++EnvCellBuildCount;
@@ -1393,7 +1393,7 @@ void UAcWorldStreamer::ReapplyEnvCellInteriorAmbient()
 	// re-fires for them, leaving stale glow values (review rv-40816-2 f3). Later spawns in
 	// the same pending build read the cvar live at PlaceMesh, so covering the already-spawned
 	// prefix here makes the whole cell consistent.
-	for (const TPair<uint32, FPendingEnvCellBuild>& Pending : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pending : PendingEnvCellBuilds)
 	{
 		ApplyToCellActors(Pending.Key, Pending.Value.Actors);
 	}

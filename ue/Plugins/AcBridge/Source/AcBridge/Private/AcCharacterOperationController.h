@@ -55,6 +55,9 @@ public:
 	// Expire an open train confirmation once its deadline passes (runs every tick, before the bridge
 	// null-guard, exactly as the pre-extraction TickDomain did).
 	void TickExpireProposal();
+	// End a quarantine whose bounded pause has passed (#8679): the sheet then shows the server's values, and a new
+	// request is quoted from them. The trade-off (an unseen action landing after this) is at GAcQuarantineTimeoutSeconds.
+	void TickExpireQuarantine();
 	// Consume the next authoritative operation-result record and acknowledge it (runs after the bridge
 	// null-guard). Reads the reader/writer through Owner.
 	void ProcessPendingResults();
@@ -86,6 +89,8 @@ private:
 	// Set the model's operation state; a message other than a pending one is also posted centre-screen.
 	void SetOperationState(EAcCharacterOperationStatus Status, const FString& Message, bool bQuarantined);
 	void ProcessOperationResult(const FAcCharacterOperationResultState& Result);
+	// Hold Operation, which the game couldn't confirm, until its values reconcile or its bounded pause ends.
+	void QuarantineOperation(const FAcCharacterPendingOperation& Operation);
 	void ClearLocalOperationForPlayerChange();
 
 	uint32 LastCharacterResultSeq = 0;

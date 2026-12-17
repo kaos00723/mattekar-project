@@ -348,6 +348,11 @@ private:
 	void PostGameplayNotice(const TCHAR* Text, bool bScreen = true);
 	/** OutTarget, when given, receives the target the cast went to: 0 for an untargeted or refused cast. */
 	AcDecal::EResult SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget = nullptr);
+	/** Worker thread: a magic stance is requested and not yet sent, so the player is not in magic mode yet. */
+	bool IsMagicStancePending() const;
+	/** The player's queued cast: sent now, or held until a pending magic stance is sent. */
+	void DispatchSpellCast(const FAcNativeCastCommand& Cast, uint32 Selection);
+	void PumpHeldSpellCast();
 	void LogDecalCast(uint32 SpellId, uint32 Target, AcDecal::EResult Result);
 	void PumpDecalAction(double Now);
 	void PublishServerChatLocked(FAcNativeUiEvent Event, const uint8* Data, size_t Size, double Now);
@@ -1056,6 +1061,11 @@ private:
 	uint64 DecalInventoryTicket = 0;
 	double InventoryDeadline = 0.0;
 	double SpellDeadline = 0.0;
+	// Worker thread: the last spell sent, until a UseDone ends it, so the log pairs each cast with its outcome.
+	uint32 CastAwaitingDone = 0;
+	// Worker thread: the player's cast waiting for its magic stance to be sent, and the selection it was queued at.
+	TOptional<FAcNativeCastCommand> HeldSpellCast;
+	uint32 HeldSpellCastSelection = 0;
 	bool bUseDoneUncertain = false;
 	double UseDoneUncertainDeadline = 0.0;
 	double LastItemUse = -ItemUseInterval;

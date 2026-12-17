@@ -5,6 +5,7 @@
 #include "AcHoltburgInteriors.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
@@ -23,9 +24,9 @@ bool FAcAluvianPlasterTest::RunTest(const FString&)
 	using AcTownDecorationAssets::ESet;
 	TArray<FSoftObjectPath> Paths = AcTownDecorationAssets::Paths(ESet::SharedBuildings);
 	Paths.Append(AcTownDecorationAssets::Paths(ESet::Arcanum));
-	const TSharedPtr<FStreamableHandle> Prepared = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
-	if (!TestTrue(TEXT("Plaster and control-family assets load"), Prepared.IsValid())) { return false; }
-	Prepared->WaitUntilComplete(30.0f);
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		Paths, TEXT("Plaster and control-family assets"));
+	if (!Prepared) { return false; }
 	for (const FSoftObjectPath& Path : AcAluvianPlaster::AssetPaths())
 	{
 		TestNotNull(*Path.ToString(), Path.ResolveObject());

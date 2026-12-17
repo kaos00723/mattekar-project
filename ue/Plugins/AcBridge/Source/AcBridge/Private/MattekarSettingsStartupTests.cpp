@@ -132,6 +132,7 @@ bool FMattekarSettingsUntouchedProfileTest::RunTest(const FString&)
 			Trimmed.StartsWith(TEXT("ExamineSpellDescriptions=")) ||
 			Trimmed.StartsWith(TEXT("bDungeonMapRevealAll=")) ||
 			Trimmed.StartsWith(TEXT("bWindowDocking=")) ||
+			Trimmed.StartsWith(TEXT("bOpenInventoryWhenLooting=")) ||
 			Trimmed.StartsWith(TEXT("bHudLayoutLocked=")) ||
 			Trimmed.StartsWith(TEXT("FloatingCombatText=")) ||
 			Trimmed.StartsWith(TEXT("bFloatingCombatTextMisses=")) ||
@@ -181,6 +182,7 @@ bool FMattekarSettingsUntouchedProfileTest::RunTest(const FString&)
 		Settings->GetExamineSpellDescriptions(), EAcExamineSpellDescriptions::AtEnd);
 	TestFalse(TEXT("missing dungeon map reveal inherits Off"), Settings->GetDungeonMapRevealAll());
 	TestFalse(TEXT("missing window docking inherits Off"), Settings->GetWindowDocking());
+	TestTrue(TEXT("missing open-inventory-when-looting inherits On"), Settings->GetOpenInventoryWhenLooting());
 	TestTrue(TEXT("older additive HUD lock still inherits its default"), Settings->GetHudLayoutLocked());
 	TestEqual(TEXT("missing floating combat text inherits Both"),
 		Settings->GetFloatingCombatText(), EAcFloatingCombatText::Both);

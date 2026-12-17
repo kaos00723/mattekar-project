@@ -700,7 +700,14 @@ public:
 	 * background appraisal queue keeps current during a fight as retail's examination panel does.
 	 */
 	void SetLiveAppraisalIid(int64 Iid) { LiveAppraisalIid = Iid; }
-	/** The live appraisal's object while it is still the selection's, else 0. */
+	/**
+	 * #8650: the creature or character Original View's examination window shows on its creature or character page (0
+	 * for none), kept current the same way (gmExaminationUI::UseTime re-appraises current_appraisal_ID). The window
+	 * clears it when it hides; it need not be the selection.
+	 */
+	void SetExaminationLiveAppraisalIid(int64 Iid) { ExaminationLiveAppraisalIid = Iid; }
+	int64 GetExaminationLiveAppraisalIid() const { return ExaminationLiveAppraisalIid; }
+	/** The target Details' live appraisal object while it is still the selection's, else 0. */
 	int64 GetLiveAppraisalIid() const
 	{
 		return LiveAppraisalIid != 0 && Selection.bValid && Selection.bHasTarget && Selection.SelectedIid == LiveAppraisalIid
@@ -867,6 +874,7 @@ private:
 	/** Last structured appraisal, cleared whenever selection identity changes or the bridge is lost. */
 	FAcUiAppraisal LastAppraisal;
 	int64 LiveAppraisalIid = 0;
+	int64 ExaminationLiveAppraisalIid = 0;
 	/** Each appraised creature's level (0: its appraisal had none or failed), whoever asked; cleared with the session. */
 	TMap<int64, int32> KnownCreatureLevels;
 	/** v163: each portal an appraisal answered for (its item type says portal), so it is asked about once. */

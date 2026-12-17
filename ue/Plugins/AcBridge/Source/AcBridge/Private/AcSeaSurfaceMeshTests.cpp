@@ -14,7 +14,7 @@ bool FAcSeaSurfaceMeshTest::RunTest(const FString&)
 {
 	// One 24 m cell crossing the breaking band. The two triangles traverse the diagonal in
 	// opposite directions. A missed midpoint on either side leaves a one-sided interior edge.
-	constexpr int32 Side = UAcWorldStreamer::WaterTroughScanGridSide + 2 * UAcWorldStreamer::WaterOwnershipGutterTexels;
+	constexpr int32 Side = AcWaterTerrainGrid::WaterTroughScanGridSide + 2 * AcWaterTerrainGrid::WaterOwnershipGutterTexels;
 	TArray<uint8> Shore;
 	Shore.SetNumZeroed(Side * Side);
 	for (int32 Index = 0; Index < Shore.Num(); ++Index)
@@ -69,7 +69,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBreakerSprayTest,
 
 bool FAcBreakerSprayTest::RunTest(const FString&)
 {
-	constexpr int32 Side = UAcWorldStreamer::WaterTroughScanGridSide + 2 * UAcWorldStreamer::WaterOwnershipGutterTexels;
+	constexpr int32 Side = AcWaterTerrainGrid::WaterTroughScanGridSide + 2 * AcWaterTerrainGrid::WaterOwnershipGutterTexels;
 	FProcMeshSection Water;
 	for (const FVector2D& UV : {FVector2D(0.5, 0.5), FVector2D(0.5, 0.75), FVector2D(1.0, 0.5)})
 	{

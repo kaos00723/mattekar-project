@@ -3,6 +3,7 @@
 // refresh and the coverage debug override reach it), and tagged owner MIDs rebase on a tier change.
 
 #include "AcAssetLibrary.h"
+#include "AcSurfaceWeatherService.h"
 #include "AcCanvasPavilion.h"
 #include "AcTownDecorationAssets.h"
 #include "AcTowerHouse.h"
@@ -27,6 +28,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAuthoredSurfaceTierTest,
@@ -109,14 +111,14 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	NativeKey.Source = Building;
 	NativeKey.ResponseClass = 178;
 	NativeKey.ShaderGeneration = Assets->GetSurfaceShaderGeneration();
-	Streamer->RegisterSurfaceWeatherWrapper(NativeKey, *NativeWrapper, *Building);
+	Streamer->SurfaceWeather->RegisterSurfaceWeatherWrapper(NativeKey, *NativeWrapper, *Building);
 	// A static placement wears its own per-placement (snow binding) wrapper: keyed like the shared
 	// one, kept out of the cache. The native shell the canvas replaces is one of these.
 	UMaterialInstanceDynamic* Placement = UMaterialInstanceDynamic::Create(NativeWrapper->Parent, Streamer);
 	Placement->CopyMaterialUniformParameters(NativeWrapper);
 	Placement->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), 1.0f);
-	Streamer->SurfaceWeatherSourceByWrapper.Add(Placement, Building);
-	Streamer->SurfaceWeatherKeyByWrapper.Add(Placement, NativeKey);
+	Streamer->SurfaceWeather->SourceByWrapper.Add(Placement, Building);
+	Streamer->SurfaceWeather->KeyByWrapper.Add(Placement, NativeKey);
 	UStaticMesh* ShellMesh = NewObject<UStaticMesh>(Streamer);
 	ShellMesh->GetStaticMaterials().Add(FStaticMaterial(Building));
 	UStaticMeshComponent* Shell = NewObject<UStaticMeshComponent>(Streamer);
@@ -128,8 +130,8 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	UStaticMeshComponent* Visual = NewObject<UStaticMeshComponent>(Streamer);
 	Visual->SetStaticMesh(Mesh);
 	TestNull(TEXT("no native wrapper leaves the canvas as authored (dry)"),
-		Streamer->BindAuthoredSurfaceWeather(*Visual, 0, Canvas, AcCanvasPavilion::WeddingExteriorWeather));
-	UMaterialInstanceDynamic* Weather = Streamer->BindAuthoredSurfaceWeather(
+		Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(*Visual, 0, Canvas, AcCanvasPavilion::WeddingExteriorWeather));
+	UMaterialInstanceDynamic* Weather = Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(
 		*Visual, 0, Placement, AcCanvasPavilion::WeddingExteriorWeather);
 	if (!TestNotNull(TEXT("exterior canvas wrapper"), Weather)) { return false; }
 	Weather->SetScalarParameterValue(TEXT("CanvasExterior"), 1.0f);
@@ -142,17 +144,15 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 		ScalarOf(Weather, TEXT("SurfaceWetDarkeningTarget")), ScalarOf(Canvas, TEXT("SurfaceWetDarkeningTarget")));
 	TestEqual(TEXT("landblock roof height bound"), ScalarOf(Weather, TEXT("CoverageRoofBaseM")), 237.0f);
 	TestEqual(TEXT("a second exterior in the block shares the wrapper"),
-		Streamer->BindAuthoredSurfaceWeather(*Visual, 0, NativeWrapper, AcCanvasPavilion::WeddingExteriorWeather),
+		Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(*Visual, 0, NativeWrapper, AcCanvasPavilion::WeddingExteriorWeather),
 		Weather);
 
 	// An authored building kit (#2770): every exterior part binds to the native shell's wrapper and
 	// enables its response there; the raw finish stays dry, so unbound interior reuse is dry.
-	const TSharedPtr<FStreamableHandle> TowerAssets = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::TowerHouse));
-	// AttachExterior only resolves an already-loaded set and quietly attaches nothing without it, so wait for the
-	// whole set: in a long batch (shader compiles, other tests' loads) 10 s was not always enough (#8599).
-	if (TowerAssets.IsValid()) { TowerAssets->WaitUntilComplete(120.0f); }
-	if (!TestTrue(TEXT("the tower house set loads"), TowerAssets.IsValid() && TowerAssets->HasLoadCompleted()))
+	// AttachExterior only resolves an already-loaded set and quietly attaches nothing without it (#8599).
+	const TSharedPtr<FStreamableHandle> TowerAssets = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::TowerHouse), TEXT("the tower house set"));
+	if (!TowerAssets)
 	{
 		return false;
 	}
@@ -169,19 +169,19 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 		UStaticMeshComponent* ReboundPart = NewObject<UStaticMeshComponent>(Streamer);
 		ReboundPart->SetStaticMesh(ReboundMesh);
 		TestNull(TEXT("an unbound gated part has no weather wrapper"),
-			Streamer->BindAuthoredSurfaceWeather(*ReboundPart, 0, Building, TEXT("CragstoneStructure")));
+			Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(*ReboundPart, 0, Building, TEXT("CragstoneStructure")));
 		TestEqual(TEXT("the unbound part stays dry"), ScalarOf(ReboundPart->GetMaterial(0), TEXT("AuthoredExterior")), 0.0f);
 		Streamer->BindAuthoredExteriorWeather(MakeArrayView(&ReboundPart, 1), Placement, TEXT("PresentationAddition"));
 		TestEqual(TEXT("the addition initially enables its exterior"),
 			ScalarOf(ReboundPart->GetMaterial(0), TEXT("AuthoredExterior")), 1.0f);
-		UMaterialInstanceDynamic* Rebound = Streamer->BindAuthoredSurfaceWeather(
+		UMaterialInstanceDynamic* Rebound = Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(
 			*ReboundPart, 0, Placement, TEXT("CragstoneStructure"));
 		if (TestNotNull(TEXT("the second owner binds a weather wrapper"), Rebound))
 		{
 			TestEqual(TEXT("rebinding preserves the exterior enable switch"), ScalarOf(Rebound, TEXT("AuthoredExterior")), 1.0f);
 			TestEqual(TEXT("rebinding keeps the native coverage"), ScalarOf(Rebound, TEXT("CoverageRoofBaseM")), 237.0f);
 			TestEqual(TEXT("the second owner reuses its cached wrapper"),
-				Streamer->BindAuthoredSurfaceWeather(*ReboundPart, 0, Placement, TEXT("CragstoneStructure")), Rebound);
+				Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(*ReboundPart, 0, Placement, TEXT("CragstoneStructure")), Rebound);
 			TestEqual(TEXT("the cached wrapper remains enabled"),
 				ScalarOf(ReboundPart->GetMaterial(0), TEXT("AuthoredExterior")), 1.0f);
 		}
@@ -288,7 +288,7 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 			FAcWeatherMaterialKey DryKey = NativeKey;
 			DryKey.ResponseClass = 0;
 			UMaterialInstanceDynamic* DryNative = UMaterialInstanceDynamic::Create(Building, Streamer);
-			Streamer->RegisterSurfaceWeatherWrapper(DryKey, *DryNative, *Building);
+			Streamer->SurfaceWeather->RegisterSurfaceWeatherWrapper(DryKey, *DryNative, *Building);
 			DetailSlot->SetMaterial(0, TowerStone);
 			DetailSlot->ComponentTags.Add(TEXT("MattekarSandEntranceExposedRamp"));
 			UMaterialInstanceDynamic* Ramp = Streamer->BindPresentationSurfaceWeather(*DetailSlot, 0, DryNative);
@@ -299,7 +299,7 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 				FAcWeatherMaterialKey RampKey;
 				TestTrue(TEXT("ramp response is represented in the rebuildable cache key"), Streamer->GetSurfaceWeatherKey(Ramp, RampKey) && RampKey.ResponseClass == SceneResponse);
 			}
-			TestEqual(TEXT("native response stays dry for Classic"), Streamer->SurfaceWeatherKeyByWrapper.FindChecked(DryNative).ResponseClass, static_cast<uint8>(0));
+			TestEqual(TEXT("native response stays dry for Classic"), Streamer->SurfaceWeather->KeyByWrapper.FindChecked(DryNative).ResponseClass, static_cast<uint8>(0));
 			DetailSlot->ComponentTags.Remove(TEXT("MattekarSandEntranceExposedRamp"));
 			DetailSlot->SetMaterial(0, Building);
 			TestNull(TEXT("a finish without the exterior gate is never wrapped here"),
@@ -324,8 +324,8 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 				TestTrue(TEXT("the owner installs its finish inside a weather wrapper"),
 					Installed != TavernWall && Streamer->GetSurfaceWeatherSource(Installed) == TavernWall);
 				TestTrue(TEXT("the installed wrapper is current"), Streamer->IsCurrentSurfaceWeather(Installed));
-				Streamer->SurfaceWeatherSourceByWrapper.Remove(Installed);
-				Streamer->SurfaceWeatherKeyByWrapper.Remove(Installed);
+				Streamer->SurfaceWeather->SourceByWrapper.Remove(Installed);
+				Streamer->SurfaceWeather->KeyByWrapper.Remove(Installed);
 				TestTrue(TEXT("a retired wrapper is still the owner's surface"), Owner->IsOwnWeather(0, Installed));
 				TestEqual(TEXT("the owner holds its wrapper itself, not only the streamer"),
 					Owner->InstalledWeather[0].Get(), Installed);
@@ -343,13 +343,13 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	{
 		const int32 Previous = OpenObjects->GetInt();
 		OpenObjects->Set(1, ECVF_SetByConsole);
-		Streamer->RefreshSurfaceWeatherDebugOverrides();
+		Streamer->SurfaceWeather->RefreshSurfaceWeatherDebugOverrides(*Streamer->BakedTerrain);
 		TestEqual(TEXT("debug override reaches the resident canvas"),
 			ScalarOf(Visual->GetMaterial(0), TEXT("CoverageHasHeight")), 0.0f);
 		TestEqual(TEXT("debug override reaches a per-placement wrapper"),
 			ScalarOf(Shell->GetMaterial(0), TEXT("CoverageHasHeight")), 0.0f);
 		OpenObjects->Set(0, ECVF_SetByConsole);
-		Streamer->RefreshSurfaceWeatherDebugOverrides();
+		Streamer->SurfaceWeather->RefreshSurfaceWeatherDebugOverrides(*Streamer->BakedTerrain);
 		TestEqual(TEXT("clearing it restores the coverage gate"),
 			ScalarOf(Visual->GetMaterial(0), TEXT("CoverageHasHeight")), 1.0f);
 		OpenObjects->Set(Previous, ECVF_SetByConsole);
@@ -394,12 +394,12 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("placement stays a wrapper after a tier change"), PlacementOff))
 	{
 		TestTrue(TEXT("placement is rebuilt alone, not swapped for the shared wrapper"),
-			PlacementOff != Placement && !Streamer->SurfaceWeatherMIDCache.FindKey(PlacementOff));
+			PlacementOff != Placement && !Streamer->SurfaceWeather->MIDCache.FindKey(PlacementOff));
 		TestEqual(TEXT("placement follows the Off tier"), PlacementOff->Parent.Get(),
 			TierVariant(TEXT("/Game/Mattekar/RuntimeContent/"), TEXT("AcHoltburgBuilding"), TEXT("Off")));
 		TestEqual(TEXT("placement keeps its snow history mode"), ScalarOf(PlacementOff, TEXT("SurfaceSnowHistoryMode")), 1.0f);
 		TestTrue(TEXT("the purge keeps the rebuilt placement keyed"),
-			Streamer->SurfaceWeatherKeyByWrapper.Contains(PlacementOff));
+			Streamer->SurfaceWeather->KeyByWrapper.Contains(PlacementOff));
 	}
 	const UMaterialInstanceDynamic* CanvasOff = Cast<UMaterialInstanceDynamic>(Visual->GetMaterial(0));
 	if (TestNotNull(TEXT("canvas stays a wrapper after a tier change"), CanvasOff))
@@ -509,7 +509,7 @@ bool FAcAuthoredSurfaceTierAsyncTest::RunTest(const FString&)
 	Streamer->SceneActors.FindOrAdd(0x49B8).Add(SnowActor);
 
 	constexpr uint64 SnowBindingKey = (static_cast<uint64>(0x49B8) << 32) | 1ULL;
-	UAcWorldStreamer::FAcStaticSnowBinding& SnowBinding = Streamer->StaticSnowBindings.Add(SnowBindingKey);
+	FAcStaticSnowBinding& SnowBinding = Streamer->StaticSnowBindings.Add(SnowBindingKey);
 	SnowBinding.Component = SnowComponent;
 	SnowBinding.History = 0.75f;
 	SnowBinding.Mode = 1;
@@ -521,7 +521,7 @@ bool FAcAuthoredSurfaceTierAsyncTest::RunTest(const FString&)
 		TestEqual(TEXT("keyless snow wrapper records its source"),
 			Streamer->GetSurfaceWeatherSource(SnowBefore), Canvas);
 		TestFalse(TEXT("keyless snow wrapper has no weather key"),
-			Streamer->SurfaceWeatherKeyByWrapper.Contains(SnowBefore));
+			Streamer->SurfaceWeather->KeyByWrapper.Contains(SnowBefore));
 
 		TSet<const UMaterialInterface*> LoadedCanvas;
 		LoadedCanvas.Add(Canvas);

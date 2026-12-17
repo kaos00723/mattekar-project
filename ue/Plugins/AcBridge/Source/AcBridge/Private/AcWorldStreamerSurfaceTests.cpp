@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcPresentationFrame.h"
+#include "AcSurfaceWeatherService.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerSurfaceUtilities.h"
 #include "Util/AcSurfaceMath.h"
@@ -88,27 +89,27 @@ bool FAcWorldStreamerWeatherPruningTest::RunTest(const FString&)
 	KeptKey.Source = Source;
 	FAcWeatherMaterialKey RetiredKey = KeptKey;
 	RetiredKey.LandblockWord = 0xA9B3;
-	Streamer->SurfaceWeatherMIDCache.Add(KeptKey, Kept);
-	Streamer->SurfaceWeatherMIDCache.Add(RetiredKey, Retired);
-	Streamer->SurfaceWeatherMIDRoots.Add(Kept);
-	Streamer->SurfaceWeatherMIDRoots.Add(Retired);
-	Streamer->SurfaceWeatherSourceByWrapper.Add(Kept, Source);
-	Streamer->SurfaceWeatherSourceByWrapper.Add(Retired, Source);
-	Streamer->SurfaceWeatherSourceByWrapper.Add(TWeakObjectPtr<UMaterialInterface>(), Source);
-	Streamer->SurfaceWeatherKeyByWrapper.Add(Kept, KeptKey);
-	Streamer->SurfaceWeatherKeyByWrapper.Add(Retired, RetiredKey);
+	Streamer->SurfaceWeather->MIDCache.Add(KeptKey, Kept);
+	Streamer->SurfaceWeather->MIDCache.Add(RetiredKey, Retired);
+	Streamer->SurfaceWeather->MIDRoots.Add(Kept);
+	Streamer->SurfaceWeather->MIDRoots.Add(Retired);
+	Streamer->SurfaceWeather->SourceByWrapper.Add(Kept, Source);
+	Streamer->SurfaceWeather->SourceByWrapper.Add(Retired, Source);
+	Streamer->SurfaceWeather->SourceByWrapper.Add(TWeakObjectPtr<UMaterialInterface>(), Source);
+	Streamer->SurfaceWeather->KeyByWrapper.Add(Kept, KeptKey);
+	Streamer->SurfaceWeather->KeyByWrapper.Add(Retired, RetiredKey);
 	const TSet<uint32> KeepWords{0xA9B4};
 	Streamer->PruneSurfaceWeatherCaches(KeepWords);
-	TestEqual(TEXT("out-of-window reusable wrapper is evicted"), Streamer->SurfaceWeatherMIDCache.Num(), 1);
-	TestTrue(TEXT("in-window wrapper retains its GC root"), Streamer->SurfaceWeatherMIDRoots.Contains(Kept));
-	TestFalse(TEXT("out-of-window wrapper loses its cache root"), Streamer->SurfaceWeatherMIDRoots.Contains(Retired));
-	TestEqual(TEXT("shared sources are rooted once"), Streamer->SurfaceWeatherSourceRoots.Num(), 1);
-	TestTrue(TEXT("the original dynamic source remains rooted"), Streamer->SurfaceWeatherSourceRoots.Contains(Source));
-	TestEqual(TEXT("invalid reverse-map entries are removed"), Streamer->SurfaceWeatherSourceByWrapper.Num(), 2);
+	TestEqual(TEXT("out-of-window reusable wrapper is evicted"), Streamer->SurfaceWeather->MIDCache.Num(), 1);
+	TestTrue(TEXT("in-window wrapper retains its GC root"), Streamer->SurfaceWeather->MIDRoots.Contains(Kept));
+	TestFalse(TEXT("out-of-window wrapper loses its cache root"), Streamer->SurfaceWeather->MIDRoots.Contains(Retired));
+	TestEqual(TEXT("shared sources are rooted once"), Streamer->SurfaceWeather->SourceRoots.Num(), 1);
+	TestTrue(TEXT("the original dynamic source remains rooted"), Streamer->SurfaceWeather->SourceRoots.Contains(Source));
+	TestEqual(TEXT("invalid reverse-map entries are removed"), Streamer->SurfaceWeather->SourceByWrapper.Num(), 2);
 	TestTrue(TEXT("a still-live retired wrapper can unwrap while its actor drains"),
-		Streamer->SurfaceWeatherSourceByWrapper.Contains(Retired));
+		Streamer->SurfaceWeather->SourceByWrapper.Contains(Retired));
 	Streamer->PruneSurfaceWeatherCaches(KeepWords);
-	TestEqual(TEXT("unchanged windows do not duplicate roots"), Streamer->SurfaceWeatherSourceRoots.Num(), 1);
+	TestEqual(TEXT("unchanged windows do not duplicate roots"), Streamer->SurfaceWeather->SourceRoots.Num(), 1);
 
 	struct FIncoherentFrameProvider final : IAcPresentationFrameProvider
 	{
@@ -128,29 +129,29 @@ bool FAcWorldStreamerWeatherPruningTest::RunTest(const FString&)
 	FAcWeatherMaterialKey InstanceKey = KeptKey;
 	InstanceKey.Source = DynamicSource;
 	InstanceKey.InstanceKey = 1;
-	Streamer->RegisterSurfaceWeatherWrapper(InstanceKey,
+	Streamer->SurfaceWeather->RegisterSurfaceWeatherWrapper(InstanceKey,
 		*NewObject<UMaterialInstanceDynamic>(Streamer), *DynamicSource);
 	InstanceKey.InstanceKey = 2;
 	InstanceKey.LandblockWord = 0xA9B5;
 	UMaterialInstanceDynamic* Evicted = NewObject<UMaterialInstanceDynamic>(Streamer);
-	Streamer->RegisterSurfaceWeatherWrapper(InstanceKey, *Evicted, *DynamicSource);
+	Streamer->SurfaceWeather->RegisterSurfaceWeatherWrapper(InstanceKey, *Evicted, *DynamicSource);
 	const TSet<uint32> BothWords{0xA9B4, 0xA9B5};
 	Streamer->PruneSurfaceWeatherCaches(BothWords);
 	Streamer->PruneSurfaceWeatherCaches(KeepWords);
 	TestFalse(TEXT("the departing instance leaves the reusable cache"),
-		Streamer->SurfaceWeatherMIDCache.Contains(InstanceKey));
+		Streamer->SurfaceWeather->MIDCache.Contains(InstanceKey));
 	Streamer->ReleaseSurfaceWeatherInstance(1);
 	Streamer->TickDomain(Context, 0.0f);
 	TestTrue(TEXT("a live wrapper keeps the shared source rooted after cache eviction"),
-		Streamer->SurfaceWeatherSourceRoots.Contains(DynamicSource));
+		Streamer->SurfaceWeather->SourceRoots.Contains(DynamicSource));
 	Streamer->ReleaseSurfaceWeatherInstance(2);
 	Streamer->TickDomain(Context, 0.0f);
 	TestFalse(TEXT("despawn clears the previously evicted wrapper's reverse lookup"),
-		Streamer->SurfaceWeatherSourceByWrapper.Contains(Evicted));
+		Streamer->SurfaceWeather->SourceByWrapper.Contains(Evicted));
 	TestFalse(TEXT("the last despawn drops the source root without changing windows"),
-		Streamer->SurfaceWeatherSourceRoots.Contains(DynamicSource));
+		Streamer->SurfaceWeather->SourceRoots.Contains(DynamicSource));
 	TestTrue(TEXT("other live wrappers keep their source rooted"),
-		Streamer->SurfaceWeatherSourceRoots.Contains(Source));
+		Streamer->SurfaceWeather->SourceRoots.Contains(Source));
 	return true;
 }
 
@@ -166,7 +167,7 @@ bool FAcWorldStreamerBindingRetirementTest::RunTest(const FString&)
 	using Kind = EAcStaticSnowSpatialKindV1;
 	auto Add = [&](uint32 Word, uint32 Placement, Kind SpatialKind)
 	{
-		UAcWorldStreamer::FAcStaticSnowBinding Binding;
+		FAcStaticSnowBinding Binding;
 		Binding.Component = TestComponent;
 		Binding.SpatialKind = SpatialKind;
 		Streamer->AddStaticSnowBinding(Word, Placement, MoveTemp(Binding));

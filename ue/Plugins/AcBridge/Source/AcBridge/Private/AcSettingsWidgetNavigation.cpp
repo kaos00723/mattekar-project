@@ -347,6 +347,7 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("RecklessnessOnMissile")) { Target = RecklessnessOnMissileCheckBox; }
 	else if (SettingId == TEXT("DungeonMapRevealAll")) { Target = DungeonMapRevealAllCheckBox; }
 	else if (SettingId == TEXT("WindowDocking")) { Target = WindowDockingCheckBox; }
+	else if (SettingId == TEXT("OpenInventoryWhenLooting")) { Target = OpenInventoryWhenLootingCheckBox; }
 	else if (SettingId == TEXT("LowHealthWarningThreshold")) { Target = LowHealthWarningThresholdSlider; }
 	else if (SettingId == TEXT("AudioFidelity") || SettingId == TEXT("WorldTooltipAnchor") ||
 		SettingId == TEXT("ExamineSpellDescriptions") || SettingId == TEXT("FloatingCombatText") ||

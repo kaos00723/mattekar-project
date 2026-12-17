@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcSurfaceWeatherService.h"
 #include "AcWinterSpindrift.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcWorldSet.h"
@@ -274,10 +275,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		RetiredTerrainDistanceFieldBytes += QueuedTerrainDistanceFieldBytes;
 		QueuedTerrainDistanceFieldBytes = 0;
 	}
-	if (bSurfaceWeatherSourceRootsDirty)
-	{
-		RebuildSurfaceWeatherSourceRoots();
-	}
+	SurfaceWeather->RebuildSurfaceWeatherSourceRootsIfDirty();
 	Tick.EndStage(EStg::Retirement);
 	if (Tick.bProfile && RetiredCount > 0)
 	{
@@ -315,7 +313,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (SurfaceDebugOpenObjectsValue != DebugOpenObjects)
 	{
 		SurfaceDebugOpenObjectsValue = DebugOpenObjects;
-		RefreshSurfaceWeatherDebugOverrides();
+		SurfaceWeather->RefreshSurfaceWeatherDebugOverrides(*BakedTerrain);
 	}
 	// The object mirror ticks immediately before the streamer. Material composition/overrides are now
 	// final for this frame, so re-wrap only newly changed or landblock-crossing live objects here.
@@ -370,14 +368,14 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	Tick.SpawnBudget = &SpawnBudget;
 
 	// Steady state: the last full pass realized every key it desired and left nothing pending, and
-	// every input the pass reads repeats (see FStreamSteadyKey). Re-deriving the four desired
+	// every input the pass reads repeats (see FAcStreamSteadyKey). Re-deriving the four desired
 	// windows, walking the residency maps and re-checking every generation would leave the world
 	// exactly as it is, so the pass is skipped. The keep-alive is implicitly retained: neither
 	// residency frame is opened, so the resolvers keep last pass's keys, and the retention counter
 	// still advances so the periodic full pass runs on schedule. Everything before this point
 	// (retirement drain, mesh-representation attach, the world context other domains read, the
 	// surface-weather re-wrap, the teleport read) still runs every tick.
-	const FStreamSteadyKey SteadyKey = MakeStreamSteadyKey(Tick.PlayerLandblock, Tick.PlayerCellId,
+	const FAcStreamSteadyKey SteadyKey = MakeStreamSteadyKey(Tick.PlayerLandblock, Tick.PlayerCellId,
 		Tick.bIndoors, Tick.bInEnvCell, Tick.bPortalBulk, bHaveTeleport && Teleport.bActive);
 	if (Tick.bHavePlayerLandblock && StreamSteadyKey.Matches(SteadyKey) &&
 		StreamedTouchRetainedFrames < StreamedTouchRetainLimit)
@@ -727,7 +725,7 @@ void UAcWorldStreamer::TickSceneSystem(FAcWorldStreamerTickState& Tick)
 	// One map sweep for the outgoing window, not one full binding scan per outgoing block.
 	RemoveStaticSnowBindings(RetiredSceneBlocks, EAcStaticSnowSpatialKindV1::StaticComponent);
 	TArray<uint32> PendingSceneCancels;
-	for (const TPair<uint32, FPendingSceneBuild>& Pair : PendingSceneBuilds)
+	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : PendingSceneBuilds)
 	{
 		if (!Tick.DesiredScene.Contains(Pair.Key) ||
 			Pair.Value.SetupMeshGeneration != SceneMeshGeneration)
@@ -825,7 +823,7 @@ void UAcWorldStreamer::TickScenerySystem(FAcWorldStreamerTickState& Tick)
 	bSceneryRetirementComplete = RetireSceneryOutside(Tick.DesiredScenery,
 		Tick.bIndoors && Tick.bHavePlayerLandblock ? Tick.PlayerLandblock : 0);
 	TArray<uint32> PendingSceneryCancels;
-	for (const TPair<uint32, FPendingSceneryBuild>& Pair : PendingSceneryBuilds)
+	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : PendingSceneryBuilds)
 	{
 		if (!Tick.DesiredScenery.Contains(Pair.Key) || Pair.Value.SetupMeshGeneration != SceneryMeshGeneration)
 		{
@@ -1122,7 +1120,7 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 		Tick.bHavePlayerLandblock ? Tick.PlayerLandblock : 0,
 		FPlatformTime::Seconds() + AcHoldPacing::ScaleSeconds(0.002, HoldBudgetScale));
 	TArray<uint32> PendingEnvCellCancels;
-	for (const TPair<uint32, FPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
 	{
 		if (!Tick.DesiredEnvCells.Contains(Pair.Key) ||
 			Pair.Value.SetupMeshGeneration != EnvCellMeshGeneration ||
@@ -1227,7 +1225,7 @@ bool FAcWorldStreamerSteadyStateTest::RunTest(const FString&)
 	TestTrue(TEXT("blocks at the current generation"), AreStreamedGenerationsCurrent(Applied, 7));
 	Applied[0xA9B5u] = 6;
 	TestFalse(TEXT("one stale block leaves a refresh due"), AreStreamedGenerationsCurrent(Applied, 7));
-	UAcWorldStreamer::FStreamSteadyKey A;
+	FAcStreamSteadyKey A;
 	A.bValid = true;
 	A.PlayerLandblock = 0xA9B4u;
 	A.PlayerCellId = 0xA9B40004u;
@@ -1235,7 +1233,7 @@ bool FAcWorldStreamerSteadyStateTest::RunTest(const FString&)
 	A.ContextualMeshGeneration = 5;
 	A.ResidencyRevision = 11;
 	A.TerrainNum = 225;
-	UAcWorldStreamer::FStreamSteadyKey B = A;
+	FAcStreamSteadyKey B = A;
 	TestTrue(TEXT("identical inputs match"), A.Matches(B));
 	B.bValid = false;
 	TestFalse(TEXT("an unsettled pass never matches"), A.Matches(B));
@@ -1256,9 +1254,9 @@ bool FAcWorldStreamerSteadyStateTest::RunTest(const FString&)
 		// #4714: a Landscape change while standing still must re-derive every window.
 		FAcConsoleVariableOverride Radius;
 		Radius.Apply(TEXT("ac.TerrainRadius"), TEXT("5"));
-		const UAcWorldStreamer::FStreamSteadyKey Smaller = Streamer->MakeStreamSteadyKey(0xA9B4u, 0xA9B40004u, false, false, false, false);
+		const FAcStreamSteadyKey Smaller = Streamer->MakeStreamSteadyKey(0xA9B4u, 0xA9B40004u, false, false, false, false);
 		Radius.Set(TEXT("8"));
-		const UAcWorldStreamer::FStreamSteadyKey Larger = Streamer->MakeStreamSteadyKey(0xA9B4u, 0xA9B40004u, false, false, false, false);
+		const FAcStreamSteadyKey Larger = Streamer->MakeStreamSteadyKey(0xA9B4u, 0xA9B40004u, false, false, false, false);
 		Radius.Restore();
 		TestFalse(TEXT("a ground window change is never steady"), Smaller.Matches(Larger));
 	}
@@ -1426,11 +1424,11 @@ bool FAcWorldStreamerSceneryLifecycleTest::RunTest(const FString&)
 		World->DestroyWorld(false);
 		return false;
 	}
-	UAcWorldStreamer::FPendingSceneryBuild& Pending = Streamer->PendingSceneryBuilds.Add(0xA9B3);
+	FAcPendingSceneryBuild& Pending = Streamer->PendingSceneryBuilds.Add(0xA9B3);
 	Pending.Actor = Actor;
 	Pending.NextModelIndex = 1;
 	Pending.SetupMeshGeneration = 7;
-	UAcWorldStreamer::FAcStaticSnowBinding Binding;
+	FAcStaticSnowBinding Binding;
 	Binding.SpatialKind = EAcStaticSnowSpatialKindV1::HismGroup;
 	Pending.StaticSnowBindings.Add(Streamer->StaticSnowKey(0xA9B3, 1), Binding);
 	TestEqual(TEXT("partial scenery is not counted as realized"), Streamer->GetSceneryActorCount(), 0);

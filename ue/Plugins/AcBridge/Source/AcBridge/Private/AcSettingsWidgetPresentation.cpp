@@ -136,6 +136,7 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ClearModernBehaviourRowWidgets();
 	ClearDungeonMapRevealAllRowWidgets();
 	ClearWindowDockingRowWidgets();
+	ClearOpenInventoryWhenLootingRowWidgets();
 	VideoMemoryValue = nullptr;
 	ReduceEnvironmentalMotionCheckBox = nullptr;
 	HighContrastCheckBox = nullptr;
@@ -565,6 +566,8 @@ void UAcSettingsWidget::RebuildInterfaceRows()
 	AddDungeonMapRevealAllRow();
 	// Off by default: contextual windows move freely; on, they dock to the Inventory (ADR 0046 P3).
 	AddWindowDockingRow();
+	// #8672: on by default, opening a corpse or chest opens the Inventory beside the loot window.
+	AddOpenInventoryWhenLootingRow();
 	// #2400: the screen-edge warning under a chosen share of health.
 	AddLowHealthWarningRows();
 	// #2340: who gets a nameplate, when it shows and how far.
@@ -1081,6 +1084,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	RefreshItemTooltipComparisonRow(Draft, Committed);
 	RefreshDungeonMapRevealAllRow(Draft, Committed);
 	RefreshWindowDockingRow(Draft, Committed);
+	RefreshOpenInventoryWhenLootingRow(Draft, Committed);
 	RefreshModernBehaviourRows(Draft, Committed);
 	RefreshVideoMemoryRow(Model);
 	RefreshChoiceRows();

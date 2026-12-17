@@ -185,10 +185,10 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 			Streamer->BuildTerrainDerivedWaterSheet(Pool, PoolSheet, PoolTriangles));
 		TestEqual(TEXT("the pool sheet covers every cell"), PoolTriangles.Num(), 64 * 6);
 		TestTrue(TEXT("faux water carries a fresh-water type weight"),
-			UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x16) > 0.0f &&
-			UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x16) <
-				UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x12) &&
-			UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x17) == 0.0f);
+			AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x16) > 0.0f &&
+			AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x16) <
+				AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x12) &&
+			AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x17) == 0.0f);
 	}
 	// Issue #7686: inland freshwater (0x11) keeps gentle bank corners coplanar with the terrain
 	// (0 < TerrainZ - WaterZ <= 400 cm) so sloped shore triangles never z-fight or crease, while
@@ -227,7 +227,7 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 	Streamer->SampleTerrainDerivedWater(BX + 6.5 * 2400.0, BY + 4.5 * 2400.0, Land, Weight);
 	TestTrue(TEXT("open shallow sea is water"), FMath::IsNearlyZero(Land));
 	TestTrue(TEXT("shallow sea carries the shallow type weight"),
-		FMath::IsNearlyEqual(Weight, UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x12), 0.001f));
+		FMath::IsNearlyEqual(Weight, AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x12), 0.001f));
 	Streamer->SampleTerrainDerivedWater(BX + 1.5 * 2400.0, BY + 4.5 * 2400.0, Land, Weight);
 	TestTrue(TEXT("the bank is land"), FMath::IsNearlyEqual(Land, 1.0f));
 	Streamer->SampleTerrainDerivedWater(BX + 3.5 * 2400.0, BY + 4.5 * 2400.0, Land, Weight);
@@ -253,11 +253,11 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 	TestFalse(TEXT("a landblock without a record has no water surface"),
 		Streamer->GetWaterSurfaceHeightAtAcCm(AX + 4.5 * 2400.0, AY - 0.5 * 2400.0, SurfaceCm));
 	TestTrue(TEXT("deep sea outranks the shallows in the type weight"),
-		UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x14) >
-		UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x12) &&
-		UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x12) >
-		UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x11) &&
-		UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x01) == 0.0f);
+		AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x14) >
+		AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x12) &&
+		AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x12) >
+		AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x11) &&
+		AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x01) == 0.0f);
 
 	// The visible handoff, end to end, on both blocks.
 	AActor* TerrainA = SpawnDerivedWaterTerrainActorForTesting(World, TerrainMaterial);
@@ -535,9 +535,9 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 	Streamer->SetTerrainActorForWaterTesting(FreshBlock, FreshTerrain, 11);
 
 	const uint8 ExpectedSea = static_cast<uint8>(
-		FMath::RoundToInt(255.0f * UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x13)));
+		FMath::RoundToInt(255.0f * AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x13)));
 	const uint8 ExpectedFresh = static_cast<uint8>(
-		FMath::RoundToInt(255.0f * UAcWorldStreamer::TerrainDerivedWaterTypeWeight(0x11)));
+		FMath::RoundToInt(255.0f * AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x11)));
 
 	// 1) Sea coastline: 4 dry texels outside the cell boundary inherit sea weight (102); further dry
 	//    texels remain 0.
@@ -559,7 +559,7 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 			Binding, *Group, CoverageValidity, RouteBoundary, ShoreBand, Error, &TypeWeight);
 		TestTrue(TEXT("sea padded planes build"), bBuilt);
 		const int32 GridSide = static_cast<int32>(Binding.GridSide);
-		const int32 Gutter = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+		const int32 Gutter = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 		const int32 PaddedSide = GridSide + 2 * Gutter;
 		const bool bExpectedSize = bBuilt && TypeWeight.Num() == PaddedSide * PaddedSide;
 		TestTrue(TEXT("sea TypeWeight plane matches padded dimensions"), bExpectedSize);
@@ -601,7 +601,7 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 			Binding, *Group, CoverageValidity, RouteBoundary, ShoreBand, Error, &TypeWeight);
 		TestTrue(TEXT("freshwater padded planes build"), bBuilt);
 		const int32 GridSide = static_cast<int32>(Binding.GridSide);
-		const int32 Gutter = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+		const int32 Gutter = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 		const int32 PaddedSide = GridSide + 2 * Gutter;
 		const bool bExpectedSize = bBuilt && TypeWeight.Num() == PaddedSide * PaddedSide;
 		TestTrue(TEXT("freshwater TypeWeight plane matches padded dimensions"), bExpectedSize);

@@ -216,6 +216,7 @@ public:
 	void SetDraftDungeonMapRevealAll(bool bValue);
 	/** Window Docking (Settings > Interface): contextual windows dock to the Inventory. Waits for Apply. */
 	void SetDraftWindowDocking(bool bValue);
+	void SetDraftOpenInventoryWhenLooting(bool bValue);
 	/** The Map's settings menu changed Reveal Whole Dungeon Maps: Settings takes it as committed (UAcSettingsModel). */
 	void AdoptDungeonMapRevealAll(bool bValue);
 	/** #2409: the three filters for numbers on you (evades, hits for nothing, resists). They wait for Apply. */

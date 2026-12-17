@@ -8,7 +8,9 @@
 #include "AcWaterArtifacts.h"
 #include "AcTownWearArtifact.h"
 #include "AcWeatherExemptionAudit.h"
+#include "AcWorldStreamerRecords.h"
 #include "AcWorldStreamerTypes.h"
+#include "AcWaterTerrainGrid.h"
 #include "Async/Future.h"
 #include "Containers/Queue.h"
 #include "Templates/Atomic.h"
@@ -28,9 +30,6 @@ class UAcSeasonDrifts;
 class UAcWinterSpindrift;
 namespace AcWinterDriftMesh { struct FPatch; }
 class UAcPresentationFrameDomain;
-class UMattekarRenditionSubsystem;
-class IMattekarRenditionParticipant;
-class FAcTerrainWaterRenditionParticipant;
 struct FWorldPresentationContextV1;
 struct FAcCoherentPresentationFrameV1;
 struct FAcParticleCells;
@@ -199,7 +198,7 @@ public:
 	void PublishParticleCellAdmission(const FWorldPresentationContextV1& World, FAcParticleCells& OutCells) const;
 	/** Changes whenever streamed terrain, scene or scenery actors change residency. */
 	uint64 GetResidencyRevision() const { return ResidencyRevision; }
-	uint64 GetWaterOwnershipRevision() const { return WaterOwnershipRevision; }
+	uint64 GetWaterOwnershipRevision() const;
 	AActor* GetTerrainActorForBiome(uint32 LandblockWord) const;
 	const FAcVolcanicGroundEnvelope* FindVolcanicGroundEnvelope(uint32 LandblockWord) const;
 	/** Whether every static object of the landblock has spawned (an outdoor fire's kit would have). */
@@ -270,11 +269,6 @@ public:
 	 *  region id. Both are tagged synthetic digests, never a content hash. */
 	static FAcWaterDigest TerrainDerivedWaterBodyId();
 	static FAcWaterDigest TerrainDerivedWaterRegionId(uint32 LandblockWord);
-	/** Authored depth and water class in shore B (0 on land). Exposure scales the waves separately. */
-	static float TerrainDerivedWaterTypeWeight(uint8 TerrainType);
-	/** Issue #1164: the derived shore band quantizes distance-to-land over this range, the same
-	 *  800 cm the ACWM reader uses (AcWaterArtifacts.cpp), so a derived edge fades like an ACWM one. */
-	static constexpr int32 TerrainDerivedShoreBandCm = 800;
 	/** One vertex of the terrain-derived sheet (grid coordinates may run one past the block edge
 	 *  into the neighbour). False when the vertex is land with no water neighbour. */
 	bool ResolveWaterSheetVertexZ(int32 LbX, int32 LbY, int32 GX, int32 GY,
@@ -308,7 +302,7 @@ public:
 	/** Generation-tagged release of TerrainClassic resources. Returns false and retains state if the MID cannot be restored. */
 	bool ReleaseWaterOwnershipResources(const FAcWaterTerrainOwnershipBindingV1& Binding);
 	bool HasWaterOwnershipResources(const FAcWaterTerrainOwnershipBindingV1& Binding) const;
-	int32 GetWaterOwnershipResourceCount() const { return WaterOwnershipResourceStates.Num(); }
+	int32 GetWaterOwnershipResourceCount() const;
 	/** Runtime cardinal neighbor ownership for a bound landblock as (-X, +X, -Y, +Y), each
 	 *  1.0 if that neighbor is a dedicated water owner and 0.0 otherwise (Classic/absent).
 	 *  ADR 0031 P3A drives the water wave route-motion taper from these flags. */
@@ -358,63 +352,6 @@ public:
 	void SetTerrainRecordForWaterTesting(uint32 LandblockWord,
 		const TArray<uint8>& HeightIndices, const TArray<uint8>& TerrainTypes);
 #endif
-
-	/** Issue #1102 / #1118: the ownership textures carry a neighbour gutter of this many texels on
-	 *  every side (side GridSide + 2 * gutter). One mesh cell (16 texels at grid 128) plus one, so
-	 *  the dedicated surface's trough-floor scan (+-1 cell, bilinear taps on texel boundaries) reads
-	 *  real neighbour data at a tile border and both tiles classify a shared vertex identically. */
-	static constexpr int32 WaterOwnershipGutterTexels = 17;
-	static int32 WaterOwnershipGutter(uint32 GridSide)
-	{
-		return FMath::Min(WaterOwnershipGutterTexels,
-			static_cast<int32>(FMath::Max<uint32>(1u, GridSide)));
-	}
-	/** Issue #1118: the dedicated surface's trough-floor scan assumes the shipped ownership grid
-	 *  (128 texels per block = 16 per mesh cell, taps two texels apart, a full 17-texel gutter).
-	 *  The parser accepts any grid up to 128, so the scan is enabled per binding through the
-	 *  WaterTroughScanValid material scalar only when the grid matches; any other grid floors
-	 *  every vertex (safe, troughs clipped). */
-	static constexpr uint32 WaterTroughScanGridSide = 128u;
-	static bool IsWaterTroughScanCompatible(uint32 GridSide)
-	{
-		return GridSide == WaterTroughScanGridSide &&
-			WaterOwnershipGutter(GridSide) == WaterOwnershipGutterTexels;
-	}
-
-	/** Issue #1119: the shore texture is RGBA8 (R8G8 before #1164) -- R is the ACWM ShoreBand (0 =
-	 *  shoreline, 255 = far), B the per-type wave/foam weight, A the impassable depth ramp, and
-	 *  G is a runtime SHORE-PROXIMITY plane built from the terrain types: 255 on the terrain
-	 *  waterline (the 0.5 contour of the bilinear land weight over the 9x9 vertex types), falling
-	 *  linearly to 0 WaterLandProximityReachTexels away (1.5 mesh cells = 36 m at grid 128). It is
-	 *  the distance the dedicated shore foam runs its wash along and the gate that keeps foam off an
-	 *  edge of the dedicated mesh that ends inside a body (classic water beyond it: the #1102
-	 *  fringe, a 0x10 channel inside 0x12 shallows -- no terrain waterline nearby, so G ~ 0). The
-	 *  offline ShoreBand cannot serve either role: the ACWM mask is 0x10-only, so every 0x10/0x12
-	 *  boundary reads as a shoreline there, and its distances saturate within a metre or two.
-	 *  Authored water is the contiguous terrain type range 0x10 WaterRunning .. 0x14 WaterDeepSea
-	 *  (issue #1118, M_AcTerrainSplat) plus 0x16 FauxWaterRunning, the waterfall pools (issue #1164
-	 *  live inspection; 0x15 between them is forestfloor). 0x17 SeaSlime is a rock texture, not water. */
-	static constexpr int32 WaterLandProximityReachTexels = 24;
-	static constexpr uint8 WaterTerrainTypeFirst = 0x10;
-	static constexpr uint8 WaterTerrainTypeLast = 0x14;
-	static constexpr uint8 FauxWaterTerrainType = 0x16;
-	static bool IsWaterTerrainType(uint8 TerrainType)
-	{
-		return (TerrainType >= WaterTerrainTypeFirst && TerrainType <= WaterTerrainTypeLast) ||
-			TerrainType == FauxWaterTerrainType;
-	}
-	/** Pure: the padded (PaddedSide^2) proximity plane from shoreline sample positions given in
-	 *  padded texel coordinates. Texel centres are sampled; 255 at distance 0, 0 at the reach. */
-	static void BuildWaterLandProximityPlane(
-		int32 PaddedSide, const TArray<FVector2f>& ShorelineTexels, TArray<uint8>& OutPlane);
-	/** Issue #7686: marsh/mud water-tint affinity (0..1) for a non-water AC terrain type. */
-	static float WaterMarshWeightForTerrainType(uint8 TerrainType);
-	/** Issue #1102: block box -> ownership texture UV. The textures carry a WaterOwnershipGutter
-	 *  neighbour gutter G (side M = GridSide + 2G), so the block maps to the padded interior
-	 *  [G/M, 1 - G/M]; both the terrain cut and the dedicated surface must use this exact mapping. */
-	static void ComputeWaterOwnershipUv(
-		const FAcWaterTerrainOwnershipBindingV1& Binding,
-		FLinearColor& OutScale, FLinearColor& OutOffset);
 
 	/** Resolve the explicitly authored SeenOutside flag without treating missing data as enclosed. */
 	bool TryGetCellSeenOutside(uint32 FullCellId, bool& bOutSeenOutside);
@@ -514,7 +451,7 @@ public:
 	/** Rebase a component already carrying weather wrappers to the active shader generation using
 	 *  the exact stable-source metadata captured when each wrapper was created. */
 	void RefreshSurfaceWeatherMaterialsForTier(UMeshComponent* Mesh);
-	bool IsRefreshingAuthoredTierFamilies() const { return ActiveTierRefresh != nullptr; }
+	bool IsRefreshingAuthoredTierFamilies() const;
 	void RefreshAuthoredSurfaceTierFamilies(const TSet<const UMaterialInterface*>& LoadedBases);
 	/** Release weather wrappers owned by one mirrored object when it despawns. */
 	void ReleaseSurfaceWeatherInstance(uint32 InstanceKey);
@@ -559,13 +496,6 @@ public:
 	// counters), and the actor/block count realized. TickDomain accumulates these when the CVar is
 	// set; DumpStreamProfile logs the running totals (and optionally resets them).
 	enum { PROF_TERRAIN = 0, PROF_SCENE, PROF_SCENERY, PROF_ENVCELL, PROF_COUNT };
-	struct FAcStreamProf
-	{
-		double SpawnSeconds = 0.0; // wall time in this system's spawn loop (INCLUDES nested LoadObject)
-		double LoadSeconds = 0.0;  // of which, blocking LoadObject (UAcAssetLibrary::ProfLoadSeconds delta)
-		int32  Spawns = 0;         // actors (terrain/envcell) or blocks (scene/scenery) realized
-		int32  Loads = 0;          // blocking LoadObject calls attributed to this system
-	};
 	/** Log cumulative per-system stream cost; reset the totals when bReset (console command does). */
 	void DumpStreamProfile(bool bReset);
 
@@ -610,8 +540,9 @@ public:
 
 private:
 	static constexpr float DefaultObjectWeatherResponseStrength = 0.95f;
+	friend class UAcSurfaceWeatherService;
+	friend class UAcWaterOwnershipService;
 	friend class FAcSandEntrance;
-	friend class FAcTerrainWaterRenditionParticipant;
 	friend class FAcWorldStreamerBindingRetirementTest;
 	friend class FAcWorldStreamerWeatherPruningTest;
 	friend class FAcWorldStreamerSceneryLifecycleTest;
@@ -634,8 +565,6 @@ private:
 	friend class FAcActorWeatherOwnershipTest;
 	friend class FAcActorSnowShelterTest;
 	friend class FAcTerrainTierRefreshTest;
-	void RegisterWaterRenditionParticipant();
-	void UnregisterWaterRenditionParticipant();
 	bool PublishWaterLifecycle(EAcWaterLandblockLifecycleV1 Kind, uint32 Landblock, uint64 StreamGeneration);
 	static bool BuildWaterOwnershipBinding(const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 		uint64 CandidateGeneration, uint64 StreamGeneration, uint64 OwnerEpoch,
@@ -656,17 +585,6 @@ private:
 	uint64 AllocateTerrainStreamGeneration();
 	uint64 AllocateWaterOwnerEpoch();
 	void RemoveWaterOwnershipResources(uint32 BoundLandblock);
-	struct FAcWaterOwnershipResourceState
-	{
-		FAcWaterDigest AcwmArtifactIdentity;
-		uint64 CandidateGeneration = 0;
-		uint64 StreamGeneration = 0;
-		uint64 OwnerEpoch = 0;
-		bool bDedicated = false;
-		TArray<uint8> SurfProximity;
-		TWeakObjectPtr<UMeshComponent> TerrainSurface;
-	};
-	UMaterialInstanceDynamic* ResolveWaterTerrainMid(uint32 BoundLandblock, FAcWaterOwnershipResourceState& State);
 	/** Issue #1119: the terrain waterline of the bound landblock and its eight neighbours as
 	 *  padded ownership-texel centres: every texel where the bilinear land weight (1 at a
 	 *  land-typed vertex, 0 at a water-typed one) crosses 0.5 against its right or lower
@@ -674,9 +592,6 @@ private:
 	 *  missing neighbour counts as land so the boundary still forms a waterline. */
 	void CollectWaterShorelineTexels(
 		const FAcWaterTerrainOwnershipBindingV1& Binding, TArray<FVector2f>& OutTexels) const;
-	bool WriteWaterOwnershipMaterialState(
-		const FAcWaterTerrainOwnershipBindingV1& Binding,
-		FAcWaterOwnershipResourceState& State, bool bDedicated, FString& OutError);
 	AActor* SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiveAssetFailure = nullptr);
 
 	// --- Terrain runtime mesh representation (issue #1015 / ADR 0041) ---
@@ -686,22 +601,6 @@ private:
 	// representation is attached on the game thread and the component's render state recreated so
 	// the new proxy registers it with the Lumen scene. Inert while the default-off generation cvars
 	// are off: no task is ever kicked and terrain behaves exactly as before.
-	struct FAcTerrainMeshRepResult
-	{
-		// Out-of-line special members (AcWorldStreamerTerrainMeshRep.cpp): the TUniquePtr members
-		// hold forward-declared engine types, so the destructor must be instantiated where those
-		// types are complete.
-		FAcTerrainMeshRepResult();
-		~FAcTerrainMeshRepResult();
-		uint32 LandblockWord = 0;
-		TWeakObjectPtr<class UStaticMeshComponent> Component;
-		TWeakObjectPtr<UStaticMesh> Mesh;
-		TUniquePtr<class FDistanceFieldVolumeData> DistanceField;
-		TUniquePtr<class FCardRepresentationData> Cards;
-		double BuildSeconds = 0.0;
-		bool bDistanceFieldFromDisk = false;
-		bool bCardsFromDisk = false;
-	};
 	void KickTerrainMeshRepresentation(uint32 LandblockWord, class UStaticMeshComponent* Component,
 		UStaticMesh* Mesh, TArray<FVector3f>&& Positions, TArray<uint32>&& Indices,
 		TArray<AcTerrainMeshRep::FTerrainCarveCell>&& CarveCells);
@@ -818,7 +717,7 @@ private:
 	// IsLandblockRealized so the readiness gate can never drift from what actually gets spawned.
 	bool BlockHasSceneObjects(uint32 LandblockWord) const
 	{
-		if (const FDatOutdoorBlock* Block = DatOutdoorBlocks.Find(LandblockWord))
+		if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(LandblockWord))
 		{
 			return !Block->Placements.IsEmpty();
 		}
@@ -1068,21 +967,9 @@ private:
 	TMap<uint32, uint64> TerrainContextualMeshGenerations;
 	TMap<uint32, uint64> TerrainStreamGenerations;
 	uint64 NextTerrainStreamGeneration = 1;
-	uint64 NextWaterOwnerEpoch = 1;
-	uint64 WaterOwnershipRevision = 1;
-	TFunction<bool(const FAcWaterLandblockLifecycleEventV1&)> WaterLifecycleSink;
+	// Terrain-water ownership resources, revision, lifecycle sink and rendition participant.
 	UPROPERTY(Transient)
-	TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem = nullptr;
-	TSharedPtr<IMattekarRenditionParticipant> WaterRenditionParticipant;
-	TMap<uint32, FAcWaterOwnershipResourceState> WaterOwnershipResourceStates;
-	UPROPERTY(Transient)
-	TMap<uint32, TObjectPtr<class UTexture2D>> WaterCoverageValidityTextures;
-	UPROPERTY(Transient)
-	TMap<uint32, TObjectPtr<class UTexture2D>> WaterRouteBoundaryTextures;
-	// ADR 0031 P4B: per-landblock shore texture (RGBA8: shore band, shore proximity, type weight)
-	// for the wave fade, the shore foam, and the #1164 depth ramp.
-	UPROPERTY(Transient)
-	TMap<uint32, TObjectPtr<class UTexture2D>> WaterShoreDistanceTextures;
+	TObjectPtr<class UAcWaterOwnershipService> WaterOwnership = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture> SnowAccumulationTexture;
 	FLinearColor SnowAccumulationScale = FLinearColor::Black;
@@ -1127,27 +1014,8 @@ private:
 	/** Resolve a bound slot material past any transient dissolve override, so nothing that caches
 	 *  or wraps what a mesh is wearing bakes a fade material into a lasting binding. */
 	UMaterialInterface* ResolveStableSurfaceSource(UMaterialInterface* Bound) const;
-	UMaterialInstanceDynamic* ResolveSurfaceWeatherMID(UMaterialInterface* Source, uint32 Word,
-		float ResponseStrength, uint8 SnowBindingClass,
-		const FAcSurfaceWeatherProfile& Profile, uint32 InstanceKey,
-		float BiomeMotionStrength, float BiomeMotionArchetype);
-	/** Wrap an authored replacement's slot in a cache-owned, tier-selected weather MID that keeps the
-	 *  authored material's own weather targets. The native wrapper it replaces supplies the landblock
-	 *  coverage and scales the authored response strength; without one the slot stays as authored
-	 *  (dry). Tier refresh and the coverage debug override then reach it like any wrapper. */
 	void FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr);
-	UMaterialInstanceDynamic* BindAuthoredSurfaceWeather(UMeshComponent& Visual, int32 Slot,
-		UMaterialInterface* NativeWrapper, FName Identity, bool bExposedSurface = false);
 	void BindSurfaceCoverage(UMaterialInstanceDynamic& MID, uint32 Word);
-	void RegisterSurfaceWeatherWrapper(const FAcWeatherMaterialKey& Key, UMaterialInstanceDynamic& MID,
-		UMaterialInterface& Source);
-	/** Rebase one AcSurfaceTier::OwnedMaterialsTag slot's own MID onto the current tier MIC. */
-	void RebaseOwnedSurfaceTier(UMeshComponent& Mesh, int32 Slot);
-	/** OldKey's wrapper (Current, standing for Source) at the current tier; a shared one comes from the
-	 *  cache. Null when the tier has no buildable parent. */
-	UMaterialInstanceDynamic* RebuildSurfaceWeatherWrapper(UMaterialInterface& Current, UMaterialInterface& Source,
-		const FAcWeatherMaterialKey& OldKey, bool bShared);
-	void RefreshSurfaceWeatherDebugOverrides();
 	void RefreshSurfaceShaderTier(uint8 Tier, uint64 Generation);
 	void RefreshResidentSurfaceShaderMaterials();
 	void PurgeStaleSurfaceWeatherGenerations(uint64 KeepGeneration);
@@ -1157,7 +1025,6 @@ private:
 	void ApplyVolcanicDeadTreeMaterial(UMeshComponent* Mesh, uint32 LandblockWord,
 		uint32 SetupId);
 	void PruneSurfaceWeatherCaches(const TSet<uint32>& KeepWords);
-	void RebuildSurfaceWeatherSourceRoots();
 	/** ReadCoveragePlane, with the canopy of the block's placed bare-crown trees released to light shelter
 	 *  when bWinter (#7962). Default reads the baked plane unchanged. */
 	bool ReadSeasonCoveragePlane(uint32 Word, bool bWinter, TArray<uint8>& Plane);
@@ -1177,13 +1044,13 @@ private:
 	static constexpr int32 MaxEnvironmentSurfaceSemanticTiles = 64;
 	TMap<uint32, FAcEnvironmentSurfaceSemanticTile> EnvironmentSurfaceSemanticTiles;
 	uint64 EnvironmentSurfaceSemanticUseSerial = 1;
-	TMap<FAcWeatherMaterialKey, UMaterialInstanceDynamic*> SurfaceWeatherMIDCache;
+	/** The surface-weather wrappers, their cache and roots (AcSurfaceWeatherService.h). A default subobject,
+	 *  so a bare streamer (tests, the meshrep commandlet) has one too. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcSurfaceWeatherService> SurfaceWeather = nullptr;
 	int32 SurfaceDebugOpenObjectsValue = 0;
-	TMap<TWeakObjectPtr<UMaterialInterface>, TWeakObjectPtr<UMaterialInterface>> SurfaceWeatherSourceByWrapper;
-	TMap<TWeakObjectPtr<UMaterialInterface>, FAcWeatherMaterialKey> SurfaceWeatherKeyByWrapper;
 	/** Editor-only: interior-exempt masters on any placement, and gated finishes left unbound outdoors (#4596). */
 	FAcWeatherExemptionAudit WeatherExemptionAudit;
-	TSet<uint32> SurfaceWeatherKeepWords;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTexture2D>> CoverageTextureRoots;
 	TSharedPtr<const FAcTownWearArtifact> TownWear;
@@ -1201,35 +1068,10 @@ private:
 	mutable TArray<FVector3f> SpringGroundBlocks; // #8576: each block's (sand, land, sedimentary) shares, X < 0 uncounted.
 	float SpringAridityBlock(int32 BlockX, int32 BlockY) const; // #8111: one block's value, cached in SpringAridityBlocks.
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UMaterialInstanceDynamic>> SurfaceWeatherMIDRoots;
-	/** Preserve dynamic palette/override sources while a live weather wrapper refers back to them.
-	 *  Without this root, GC can collect the source after Mesh->SetMaterial replaces it, preventing
-	 *  a later landblock crossing from unwrapping stale coverage parameters correctly. */
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UMaterialInterface>> SurfaceWeatherSourceRoots;
-	bool bSurfaceWeatherSourceRootsDirty = false;
-	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> VolcanicPillarMaterial;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> VolcanicAshClutterMeshes;
 	bool bVolcanicAshClutterLoaded = false;
-	struct FAcStaticSnowBinding
-	{
-		TWeakObjectPtr<UMeshComponent> Component;
-		/** Parts drawn in Component's place (a split composite) that wear the placement's snow too. */
-		TArray<TWeakObjectPtr<UMeshComponent>> Followers;
-		TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> MaterialInstances;
-		int32 InstanceIndex = INDEX_NONE;
-		float History = 0.0f;
-		uint8 Mode = 1;
-		FVector AcLocalOrigin = FVector::ZeroVector;
-		float OrientationRetention = 1.0f;
-		float ResponseRetention = 1.0f;
-		uint64 StableGroupKey = 0;
-		uint64 StreamGeneration = 0;
-		uint32 GroupPlacementCount = 0;
-		EAcStaticSnowSpatialKindV1 SpatialKind = EAcStaticSnowSpatialKindV1::StaticComponent;
-	};
 	TMap<uint64, FAcStaticSnowBinding> StaticSnowBindings;
 	uint64 StaticSnowBindingsRevision = 1;
 	TSet<uint64> StaticSnowChangedKeys;
@@ -1271,12 +1113,7 @@ private:
 	uint64 DatRoomGeometryRevision = 0;
 	uint64 PendingDungeonMapGeneration = 0;
 	uint32 PendingDungeonMapStart = 0;
-	struct FDatOutdoorBlock
-	{
-		TOptional<FAcLandblockTerrain> Terrain;
-		TArray<FAcScenePlacement> Placements;
-	};
-	TMap<uint32, FDatOutdoorBlock> DatOutdoorBlocks;
+	TMap<uint32, FAcDatOutdoorBlock> DatOutdoorBlocks;
 	TMap<uint32, TSharedPtr<FAcDatMesh>> DatOutdoorMeshes;
 	TSet<uint32> CheckedDatOutdoorBlocks;
 	TSet<uint32> LoggedDatOutdoorBlocks;
@@ -1316,56 +1153,12 @@ private:
 	 *  recomputing from it keeps repeated live tuning from compounding, and lets 0 restore exactly. */
 	TMap<TWeakObjectPtr<AActor>, FTransform> ShellSpawnTransforms;
 	FAcEnvCellRoomOverlap EnvCellRoomOverlap; // built surface rooms; another building's stay out of the player's (#7837)
-	struct FPendingEnvCellBuild
-	{
-		TArray<TWeakObjectPtr<AActor>> Actors;
-		/** A surface cell's landblock statics standing inside it: room furniture for the light
-		 *  slots, so their meshes join the readiness pass (#3088). */
-		TArray<FAcScenePlacement> ContainedStatics;
-		int32 NextStaticMeshCheckIndex = 0;
-		int32 NextStaticIndex = 0;
-		bool bShapeMeshChecked = false;
-		bool bMeshPassSawPending = false;
-		bool bMeshesReady = false;
-		bool bGeometryComplete = false;
-		/** The shell took the furnished-chamber kit, so its hearth may too (#3398). */
-		bool bFurnishedChamber = false;
-		uint64 SetupMeshGeneration = 0;
-		uint64 ContextualMeshGeneration = 0;
-	};
-	TMap<uint32, FPendingEnvCellBuild> PendingEnvCellBuilds;
-	/** One tick's EnvCell build cost by phase, filled only while ac.stream.Profile is on and
-	 *  logged as [envcell-prof] (#4507: where a cell's portal slice goes). */
-	struct FEnvCellBuildProfile
-	{
-		int32 Calls = 0;
-		int32 Completed = 0;
-		int32 Yields = 0;
-		int32 MeshPasses = 0;
-		int32 MeshPassesPending = 0;
-		int32 MeshChecks = 0;
-		int32 PendingShapeMesh = 0;
-		int32 PendingDungeonAssets = 0;
-		int32 PendingStaticMesh = 0;
-		int32 PendingAnimation = 0;
-		int32 PendingDecoration = 0;
-		int32 Shells = 0;
-		int32 Statics = 0;
-		int32 MeshlessStatics = 0;
-		double MeshPassSeconds = 0.0;
-		double ShellSeconds = 0.0;
-		double ShellPlaceSeconds = 0.0;
-		double StaticSeconds = 0.0;
-		double StaticPlaceSeconds = 0.0;
-		double FinishSeconds = 0.0;
-		double WorstCallSeconds = 0.0;
-		uint32 WorstCell = 0;
-	};
-	FEnvCellBuildProfile EnvCellBuildProfile;
+	TMap<uint32, FAcPendingEnvCellBuild> PendingEnvCellBuilds;
+	FAcEnvCellBuildProfile EnvCellBuildProfile;
 	/** Log and reset EnvCellBuildProfile when this tick advanced any cell. */
 	void LogEnvCellBuildProfile(int32 DesiredCells);
 	/** A cell's build is complete: keep its actors and tell the passes that read a finished room. */
-	void FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, FPendingEnvCellBuild&& Completed);
+	void FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, FAcPendingEnvCellBuild&& Completed);
 	/** A finished room's landblock statics that have spawned clear its Remastered relief (#3962) and
 	 *  settle onto its surfaces (#3966); run from whichever of the room and its landblock's statics
 	 *  finishes last. */
@@ -1400,35 +1193,15 @@ private:
 	 *  key it desired with nothing pending, in flight, retiring, unresolvable or due a refresh, the
 	 *  next tick skips the pass while those inputs repeat (the stationary case), up to the
 	 *  keep-alive retention bound, which forces a full pass and re-derives everything. */
-	struct FStreamSteadyKey
-	{
-		bool bValid = false;
-		uint32 PlayerLandblock = 0;
-		uint32 PlayerCellId = 0;
-		/** The ground window's radius (AcGroundWindow): a Landscape change re-derives every window. */
-		int32 GroundRadius = 0;
-		bool bIndoors = false;
-		bool bInEnvCell = false;
-		bool bPortalBulk = false;
-		bool bTeleportActive = false;
-		uint64 SetupMeshGeneration = 0;
-		uint64 ContextualMeshGeneration = 0;
-		uint64 ResidencyRevision = 0;
-		int32 TerrainNum = 0;
-		int32 SceneNum = 0;
-		int32 SceneryNum = 0;
-		int32 EnvCellNum = 0;
-		bool Matches(const FStreamSteadyKey& Other) const;
-	};
-	FStreamSteadyKey StreamSteadyKey;
+	FAcStreamSteadyKey StreamSteadyKey;
 	/** The pass inputs for this tick, with the residency maps as they stand now. */
-	FStreamSteadyKey MakeStreamSteadyKey(uint32 PlayerLandblock, uint32 PlayerCellId,
+	FAcStreamSteadyKey MakeStreamSteadyKey(uint32 PlayerLandblock, uint32 PlayerCellId,
 		bool bIndoors, bool bInEnvCell, bool bPortalBulk, bool bTeleportActive) const;
 	/** After a full pass: whether it left nothing to do, so the next tick may skip while the key
 	 *  repeats. Every desired key of every layer realized (an unresolvable terrain block keeps
 	 *  retrying, so none may be pending), no incremental build in flight, nothing retiring, every
 	 *  realized block at the current generations, and the keep-alive pass complete. */
-	bool IsStreamRealizationSettled(const FStreamSteadyKey& Key, bool bHavePlayerLandblock,
+	bool IsStreamRealizationSettled(const FAcStreamSteadyKey& Key, bool bHavePlayerLandblock,
 		const TSet<uint32>& DesiredTerrain, const TSet<uint32>& DesiredScene,
 		const TSet<uint32>& DesiredScenery, const TSet<uint32>& DesiredEnvCells) const;
 	/** The inputs the last volcanic thermal-light refresh ran with; an identical set leaves the
@@ -1448,16 +1221,7 @@ private:
 	/** Active landblock word (0xXXYY) -> the static scene actors spawned for it. Spawned when the
 	 *  block comes in range and destroyed when it leaves, mirroring TerrainActors. */
 	TMap<uint32, TArray<TWeakObjectPtr<AActor>>> SceneActors;
-	struct FPendingSceneBuild
-	{
-		TArray<TWeakObjectPtr<AActor>> Actors;
-		int32 NextMeshCheckIndex = 0;
-		int32 NextPlacementIndex = 0;
-		bool bMeshPassSawPending = false;
-		bool bMeshesReady = false;
-		uint64 SetupMeshGeneration = 0;
-	};
-	TMap<uint32, FPendingSceneBuild> PendingSceneBuilds;
+	TMap<uint32, FAcPendingSceneBuild> PendingSceneBuilds;
 	TMap<uint32, uint64> SceneSetupMeshGenerations;
 
 	/** landblock word (0xXXYY) -> its procedural scenery (trees/clutter), from
@@ -1468,33 +1232,13 @@ private:
 	/** Active landblock word (0xXXYY) -> one actor holding the block's HISM and default-animated
 	 *  skeletal components; same lifecycle as TerrainActors. */
 	TMap<uint32, TWeakObjectPtr<AActor>> SceneryActors;
-	struct FPendingSceneryBatch
-	{
-		uint32 ModelId = 0;
-		bool bDefaultAnimated = false;
-		bool bLeafySplitBatch = false;
-		TArray<FAcScenePlacement> Placements;
-		TWeakObjectPtr<class UInstancedStaticMeshComponent> Component;
-		int32 NextPlacementIndex = 0;
-		uint32 StablePlacementCount = 0;
-		uint64 StreamGeneration = 0;
-	};
-	struct FPendingSceneryBuild
-	{
-		TWeakObjectPtr<AActor> Actor;
-		TArray<FPendingSceneryBatch> Batches;
-		TMap<uint64, FAcStaticSnowBinding> StaticSnowBindings;
-		int32 NextModelIndex = 0;
-		uint64 SetupMeshGeneration = 0;
-	};
-	TMap<uint32, FPendingSceneryBuild> PendingSceneryBuilds;
+	TMap<uint32, FAcPendingSceneryBuild> PendingSceneryBuilds;
 	TMap<uint32, uint64> ScenerySetupMeshGenerations;
 	int32 NextTravelSpawnSystem = 0;
 	/** Destination whose complete desired terrain/scene/scenery/EnvCell window was observed realized
 	 *  this tick while the protocol portal hold was active. Zero everywhere else (fail-closed). */
 	uint32 PortalBulkCompleteLandblock = 0;
 
-	struct FAcAuthoredTierRefreshScope* ActiveTierRefresh = nullptr;
 	/** Cold-stream profiler cumulative totals, indexed by PROF_* (ac.stream.Profile). */
 	FAcStreamProf Prof[PROF_COUNT];
 };

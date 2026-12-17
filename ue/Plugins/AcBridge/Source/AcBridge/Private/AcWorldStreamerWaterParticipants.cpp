@@ -24,8 +24,8 @@ bool FAcTerrainWaterRenditionParticipant::CaptureContinuity(TArray<uint8>& OutBy
 	OutBytes.Reset();
 	const UAcWorldStreamer* Streamer = Owner.Get();
 	if (!Streamer) { return false; }
-	OutBytes.Append(reinterpret_cast<const uint8*>(&Streamer->WaterOwnershipRevision),
-		sizeof(Streamer->WaterOwnershipRevision));
+	const uint64 Revision = Streamer->GetWaterOwnershipRevision();
+	OutBytes.Append(reinterpret_cast<const uint8*>(&Revision), sizeof(Revision));
 	return true;
 }
 

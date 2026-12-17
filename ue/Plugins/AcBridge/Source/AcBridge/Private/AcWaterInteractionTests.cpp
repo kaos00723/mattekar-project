@@ -498,16 +498,16 @@ bool FAcWaterWaveRecipeAcceptDeferTest::RunTest(const FString&)
 	TestEqual(TEXT("Unknown has no shore foam"),
 		UAcWaterDomain::GetWaveRecipeFoamStrengthForTesting(255), 0.0f);
 	TestEqual(TEXT("MarshSparseSwamp yields full marsh water tint"),
-		UAcWorldStreamer::WaterMarshWeightForTerrainType(4), 1.0f);
+		AcWaterTerrainGrid::WaterMarshWeightForTerrainType(4), 1.0f);
 	TestEqual(TEXT("Swamp yields full marsh water tint"),
-		UAcWorldStreamer::WaterMarshWeightForTerrainType(24), 1.0f);
+		AcWaterTerrainGrid::WaterMarshWeightForTerrainType(24), 1.0f);
 	TestTrue(TEXT("MudRichDirt yields partial marsh water tint"),
-		UAcWorldStreamer::WaterMarshWeightForTerrainType(5) > 0.5f &&
-		UAcWorldStreamer::WaterMarshWeightForTerrainType(5) < 1.0f);
+		AcWaterTerrainGrid::WaterMarshWeightForTerrainType(5) > 0.5f &&
+		AcWaterTerrainGrid::WaterMarshWeightForTerrainType(5) < 1.0f);
 	TestEqual(TEXT("Grassland yields zero marsh water tint"),
-		UAcWorldStreamer::WaterMarshWeightForTerrainType(1), 0.0f);
+		AcWaterTerrainGrid::WaterMarshWeightForTerrainType(1), 0.0f);
 	TestEqual(TEXT("SandYellow yields zero marsh water tint"),
-		UAcWorldStreamer::WaterMarshWeightForTerrainType(10), 0.0f);
+		AcWaterTerrainGrid::WaterMarshWeightForTerrainType(10), 0.0f);
 	// Issue #1164: the runtime-only terrain-derived sea class (8) is an open-sea swell -- at least
 	// the coastal crest bound and the full foam band -- and stays outside the ACWB class space.
 	const float Sea = UAcWaterDomain::GetWaveRecipeCrestTroughForTesting(8);

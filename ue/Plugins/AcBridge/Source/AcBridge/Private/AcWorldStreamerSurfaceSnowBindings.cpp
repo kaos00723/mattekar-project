@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcSurfaceWeatherService.h"
 #include "AcBridgeSubsystem.h"
 #include "Util/AcFrameMath.h"
 
@@ -294,21 +295,7 @@ void UAcWorldStreamer::AddStaticSnowMaterials(UMeshComponent& Mesh, FAcStaticSno
 		MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), static_cast<float>(Binding.Mode));
 		Mesh.SetMaterial(Slot, MID);
 		Binding.MaterialInstances.Add(MID);
-		UMaterialInterface* OriginalSource = Current;
-		if (const TWeakObjectPtr<UMaterialInterface>* Original =
-			SurfaceWeatherSourceByWrapper.Find(Current); Original && Original->IsValid())
-		{
-			OriginalSource = Original->Get();
-		}
-		SurfaceWeatherSourceByWrapper.Add(MID, OriginalSource);
-		SurfaceWeatherSourceRoots.AddUnique(OriginalSource);
-		// The per-placement wrapper keeps the shared wrapper's key (but stays out of the shared
-		// cache), so shader tier changes and the coverage debug override reach it (issue #2701).
-		if (const FAcWeatherMaterialKey* Key = SurfaceWeatherKeyByWrapper.Find(Current))
-		{
-			const FAcWeatherMaterialKey SharedKey = *Key; // Add may reallocate the map Key points into
-			SurfaceWeatherKeyByWrapper.Add(MID, SharedKey);
-		}
+		SurfaceWeather->RegisterStaticSnowWrapper(*MID, *Current);
 	}
 }
 

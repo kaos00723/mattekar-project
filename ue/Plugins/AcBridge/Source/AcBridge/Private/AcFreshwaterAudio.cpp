@@ -112,7 +112,7 @@ namespace AcFreshwaterAudio
 						{
 							++StillNeighbors;
 						}
-						else if (!UAcWorldStreamer::IsWaterTerrainType(Neighbor))
+						else if (!AcWaterTerrainGrid::IsWaterTerrainType(Neighbor))
 						{
 							Edges.Add(Centre + FVector(Side.X ? Side.X * Cell * 0.5 : Closest.X,
 								Side.Y ? -Side.Y * Cell * 0.5 : Closest.Y, 0.0));

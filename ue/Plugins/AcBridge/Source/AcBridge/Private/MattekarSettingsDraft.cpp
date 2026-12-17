@@ -204,6 +204,13 @@ void UMattekarSettingsSubsystem::SetDraftWindowDocking(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
+void UMattekarSettingsSubsystem::SetDraftOpenInventoryWhenLooting(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bOpenInventoryWhenLooting = bValue;
+	SettingsModel->RefreshDirty();
+}
+
 void UMattekarSettingsSubsystem::AdoptDungeonMapRevealAll(bool bValue)
 {
 	if (SettingsModel)

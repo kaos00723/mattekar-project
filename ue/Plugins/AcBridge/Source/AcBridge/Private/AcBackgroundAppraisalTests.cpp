@@ -911,6 +911,26 @@ bool FAcBackgroundAppraisalLiveCreatureTest::RunTest(const FString& Parameters)
 	Queue.ClearHovered(Bread);
 	Queue.Next(*Model, OpenGate(), Focus, Now + 10.0, Iid);
 	TestNotEqual(TEXT("no refresh without a live creature"), Iid, Turkey);
+
+	// #8650: Original View's examination window keeps its creature current the same way; when the Details show another
+	// creature the two take turns, so neither page goes stale.
+	constexpr int64 Drudge = 0x80001237;
+	FAcBackgroundAppraisalQueue Shared;
+	FAcBackgroundAppraisalFocus Both;
+	Both.ExaminedLiveIid = Drudge;
+	Now = 100.0;
+	TestEqual(TEXT("the examined creature alone is kept current"), Cycle(Shared, *Model, Both, Now, 10u), Drudge);
+	Both.LiveIid = Turkey;
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("with the Details on another, that one next"), Cycle(Shared, *Model, Both, Now, 11u), Turkey);
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("then the examined one again"), Cycle(Shared, *Model, Both, Now, 12u), Drudge);
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("and back"), Cycle(Shared, *Model, Both, Now, 13u), Turkey);
+	Both.ExaminedLiveIid = Turkey;
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("one creature in both is asked about at the usual cadence"), Cycle(Shared, *Model, Both, Now, 14u),
+		Turkey);
 	return true;
 }
 

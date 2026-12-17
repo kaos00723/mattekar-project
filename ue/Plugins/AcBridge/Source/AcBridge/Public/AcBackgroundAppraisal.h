@@ -76,6 +76,11 @@ struct FAcBackgroundAppraisalFocus
 	 * refused (deferred) request waits out the queue's refusal backoff.
 	 */
 	int64 LiveIid = 0;
+	/**
+	 * #8650: the creature or character Original View's examination window shows, kept current the same way and under
+	 * the same holds. When it differs from LiveIid the two take turns on the one LiveRefreshSeconds clock.
+	 */
+	int64 ExaminedLiveIid = 0;
 };
 
 /**
@@ -227,6 +232,8 @@ private:
 	double NextSubmissionSeconds = 0.0;
 	/** #8646: when FAcBackgroundAppraisalFocus::LiveIid may be appraised again. */
 	double NextLiveSeconds = 0.0;
+	/** #8650: the live object asked for last, so the Details' and the examination window's take turns. */
+	int64 LastLiveIid = 0;
 	int64 HoveredIid = 0;
 	double HoverSinceSeconds = 0.0;
 	struct FUnanswered

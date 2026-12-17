@@ -37,7 +37,7 @@ void UAcWorldStreamer::InvalidateDatOutdoorMeshes()
 	{
 		return;
 	}
-	for (const TPair<uint32, FDatOutdoorBlock>& Block : DatOutdoorBlocks)
+	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : DatOutdoorBlocks)
 	{
 		if (Block.Value.Placements.ContainsByPredicate([this](const FAcScenePlacement& Placement)
 			{ return DatOutdoorMeshes.Contains(Placement.ModelId); }))

@@ -97,10 +97,10 @@ void CheckPaddedOwnershipPlanes(
 			BuildPaddedPlanesWithoutTerrain(
 				Binding, *Group, PaddedCoverage, PaddedRoute, PaddedShore, Error));
 		const int32 N = static_cast<int32>(Binding.GridSide);
-		const int32 G = UAcWorldStreamer::WaterOwnershipGutter(Binding.GridSide);
+		const int32 G = AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide);
 		const int32 M = N + 2 * G;
 		Test.TestEqual(TEXT("the gutter is one mesh cell plus one texel at the shipped grid"),
-			UAcWorldStreamer::WaterOwnershipGutter(128u), 17);
+			AcWaterTerrainGrid::WaterOwnershipGutter(128u), 17);
 		Test.TestEqual(TEXT("padded coverage/validity plane is (grid + 2G)^2 x 2"),
 			PaddedCoverage.Num(), M * M * 2);
 		Test.TestEqual(TEXT("padded route plane is (grid + 2G)^2"), PaddedRoute.Num(), M * M);
@@ -131,7 +131,7 @@ void CheckPaddedOwnershipPlanes(
 			int32& OutTexelsChecked, int32& OutNeighboursPresent) -> bool
 		{
 			const int32 CN = static_cast<int32>(Checked.GridSide);
-			const int32 CG = UAcWorldStreamer::WaterOwnershipGutter(Checked.GridSide);
+			const int32 CG = AcWaterTerrainGrid::WaterOwnershipGutter(Checked.GridSide);
 			const int32 CM = CN + 2 * CG;
 			OutTexelsChecked = 0;
 			OutNeighboursPresent = 0;
@@ -253,9 +253,9 @@ void CheckPaddedOwnershipPlanes(
 			}
 		}
 		Test.TestTrue(TEXT("the shipped grid enables the trough scan"),
-			UAcWorldStreamer::IsWaterTroughScanCompatible(128u));
+			AcWaterTerrainGrid::IsWaterTroughScanCompatible(128u));
 		Test.TestFalse(TEXT("a smaller grid keeps the trough scan disabled"),
-			UAcWorldStreamer::IsWaterTroughScanCompatible(64u));
+			AcWaterTerrainGrid::IsWaterTroughScanCompatible(64u));
 		// Issue #1119: the shore texture's G channel is the runtime land-proximity plane. One land
 		// vertex on the texel boundary at (8, 8): the texel under it reads ~255, the plane falls
 		// linearly with distance, and nothing beyond the reach is touched (0). No land at all is
@@ -265,9 +265,9 @@ void CheckPaddedOwnershipPlanes(
 			TArray<FVector2f> Land;
 			Land.Emplace(8.0f, 8.0f);
 			TArray<uint8> Proximity;
-			UAcWorldStreamer::BuildWaterLandProximityPlane(Side, Land, Proximity);
+			AcWaterTerrainGrid::BuildWaterLandProximityPlane(Side, Land, Proximity);
 			Test.TestEqual(TEXT("land proximity plane is padded-side squared"), Proximity.Num(), Side * Side);
-			const float Reach = static_cast<float>(UAcWorldStreamer::WaterLandProximityReachTexels);
+			const float Reach = static_cast<float>(AcWaterTerrainGrid::WaterLandProximityReachTexels);
 			auto At = [&](int32 Col, int32 Row) { return Proximity[Row * Side + Col]; };
 			// Texel (7, 7) has its centre 0.5 * sqrt(2) from the vertex.
 			const uint8 Expected77 = static_cast<uint8>(FMath::RoundToInt(
@@ -282,17 +282,17 @@ void CheckPaddedOwnershipPlanes(
 			Test.TestTrue(TEXT("proximity decreases monotonically away from land"),
 				At(8, 8) > At(12, 8) && At(12, 8) > At(20, 8) && At(20, 8) > At(30, 8));
 			TArray<uint8> NoLand;
-			UAcWorldStreamer::BuildWaterLandProximityPlane(Side, TArray<FVector2f>(), NoLand);
+			AcWaterTerrainGrid::BuildWaterLandProximityPlane(Side, TArray<FVector2f>(), NoLand);
 			int32 NonZero = 0;
 			for (uint8 Value : NoLand) { NonZero += (Value != 0) ? 1 : 0; }
 			Test.TestEqual(TEXT("no land vertices give an all-zero plane"), NonZero, 0);
 		}
 		Test.TestTrue(TEXT("the authored water terrain types are 0x10..0x14 plus 0x16 FauxWaterRunning"),
-			UAcWorldStreamer::IsWaterTerrainType(0x10) && UAcWorldStreamer::IsWaterTerrainType(0x14) && UAcWorldStreamer::IsWaterTerrainType(0x16) &&
-			!UAcWorldStreamer::IsWaterTerrainType(0x0f) && !UAcWorldStreamer::IsWaterTerrainType(0x15) && !UAcWorldStreamer::IsWaterTerrainType(0x17));
+			AcWaterTerrainGrid::IsWaterTerrainType(0x10) && AcWaterTerrainGrid::IsWaterTerrainType(0x14) && AcWaterTerrainGrid::IsWaterTerrainType(0x16) &&
+			!AcWaterTerrainGrid::IsWaterTerrainType(0x0f) && !AcWaterTerrainGrid::IsWaterTerrainType(0x15) && !AcWaterTerrainGrid::IsWaterTerrainType(0x17));
 		FLinearColor Scale;
 		FLinearColor Offset;
-		UAcWorldStreamer::ComputeWaterOwnershipUv(Binding, Scale, Offset);
+		AcWaterTerrainGrid::ComputeWaterOwnershipUv(Binding, Scale, Offset);
 		const float UMin = Scale.R * static_cast<float>(Binding.MinimumXcm) + Offset.R;
 		const float UMax = Scale.R * static_cast<float>(Binding.MaximumXcm) + Offset.R;
 		Test.TestTrue(TEXT("block minimum x maps to the first interior texel edge (G/M)"),

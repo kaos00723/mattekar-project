@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcCameraBodyTestHelpers.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcWorldSet.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -24,10 +25,9 @@ bool FAcCottageLanternTest::RunTest(const FString&)
 		AcTownDecorationAssets::RequiredSets(0xBA9F, 0x03480000).Contains(ESet::CottageLantern));
 	TestFalse(TEXT("Another room does not request it"),
 		AcTownDecorationAssets::RequiredSets(0xBA9E, 0x03480001).Contains(ESet::CottageLantern));
-	const TSharedPtr<FStreamableHandle> Load = UAssetManager::GetStreamableManager().RequestAsyncLoad(
-		AcTownDecorationAssets::Paths(ESet::CottageLantern));
-	if (!TestTrue(TEXT("Lantern assets requested"), Load.IsValid())) { return false; }
-	Load->WaitUntilComplete(10.0f);
+	const TSharedPtr<FStreamableHandle> Load = LoadTownDecorationForTest(*this,
+		AcTownDecorationAssets::Paths(ESet::CottageLantern), TEXT("Lantern assets"));
+	if (!Load) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
 	AActor* Actor = World->SpawnActor<AActor>();

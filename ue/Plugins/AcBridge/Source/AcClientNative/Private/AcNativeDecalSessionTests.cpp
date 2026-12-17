@@ -1202,11 +1202,40 @@ bool FAcNativeDecalCastAnswersOnSendTest::RunTest(const FString&)
 	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x13, 2, 1, 0x00010001, 0x44, 0, 0x100,
 		Access::Player, 0x00010001, SpellId, 0x40000000, 0, 0, 0, 0, 0});
 
+	// #8665: ACE drops a cast outside magic mode with a bare UseDone, so the session refuses it with words instead.
+	TestEqual(TEXT("a cast in peace is refused before it is sent"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Refused);
+	TestEqual(TEXT("the refusal says why in chat"), Access::LastNotice(*Worker),
+		FString(TEXT("Enter magic combat mode before casting a spell.")));
+	// A held caster makes the stance key ask for magic. Until the combat pump sends it the player is not in magic, and
+	// a cast that reached the server first would be dropped: a plugin's is busy, the player's waits.
+	constexpr uint32 Wand = 0x80004321u;
+	Access::SalvageInbound(*Worker, {0xF745, Wand, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8000, 0});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 3, 0x23, Wand, 1u << 24});
+	if (!TestTrue(TEXT("the stance key asks for magic"), Access::ToggleStance(*Worker)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("a plugin cast waits for the unsent magic stance"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Busy);
+	TestTrue(TEXT("the player's cast is queued"), Access::QueueSpellCast(*Worker, SpellId));
+	TestEqual(TEXT("the player's cast is held, not sent"), Access::CastAwaitingDone(*Worker), 0u);
+	TestTrue(TEXT("a second cast is queued"), Access::QueueSpellCast(*Worker, SpellId + 1));
+	TestEqual(TEXT("a second cast while one waits is too busy"), Access::LastNotice(*Worker),
+		FString(TEXT("You're too busy!")));
+	if (!TestTrue(TEXT("the sent stance puts the player in magic"), Access::SetCombatMode(*Worker, AcCore::ECombatMode::Magic)))
+	{
+		return false;
+	}
+	Access::PumpGameplay(*Worker);
+	TestEqual(TEXT("the held cast goes once the stance is sent"), Access::CastAwaitingDone(*Worker), SpellId);
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 4, 0x01C7, 0});
+	TestEqual(TEXT("its UseDone ends it"), Access::CastAwaitingDone(*Worker), 0u);
 	TestEqual(TEXT("the cast is answered in the same exchange it was sent"),
 		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
 	TestEqual(TEXT("a second cast before UseDone finds the use slot held"),
 		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Busy);
-	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 2, 0x01C7, 0});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 5, 0x01C7, 0});
 	TestEqual(TEXT("UseDone frees the slot for the next cast"),
 		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
 	return true;

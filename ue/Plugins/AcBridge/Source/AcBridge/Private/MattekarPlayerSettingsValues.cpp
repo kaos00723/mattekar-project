@@ -294,6 +294,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
 	bDungeonMapRevealAll = false;
 	bWindowDocking = false;
+	bOpenInventoryWhenLooting = true;
 	bFloatingCombatTextHideSelfEvades = false;
 	bFloatingCombatTextHideNoDamageTaken = false;
 	bFloatingCombatTextHideSelfResists = false;

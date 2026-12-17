@@ -967,6 +967,7 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.ExamineSpellDescriptions = Committed.ExamineSpellDescriptions;
 	Preview.bDungeonMapRevealAll = Committed.bDungeonMapRevealAll;
 	Preview.bWindowDocking = Committed.bWindowDocking;
+	Preview.bOpenInventoryWhenLooting = Committed.bOpenInventoryWhenLooting;
 	Preview.FloatingCombatText = Committed.FloatingCombatText;
 	Preview.bFloatingCombatTextMisses = Committed.bFloatingCombatTextMisses;
 	Preview.bFloatingCombatTextHideSelfEvades = Committed.bFloatingCombatTextHideSelfEvades;

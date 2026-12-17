@@ -17,7 +17,7 @@
 
 bool UAcWorldStreamer::IsStreamingSettled() const
 {
-	const FStreamSteadyKey& Key = StreamSteadyKey;
+	const FAcStreamSteadyKey& Key = StreamSteadyKey;
 	return Key.Matches(MakeStreamSteadyKey(Key.PlayerLandblock, Key.PlayerCellId,
 		Key.bIndoors, Key.bInEnvCell, Key.bPortalBulk, Key.bTeleportActive));
 }
@@ -52,10 +52,10 @@ void UAcWorldStreamer::ResetStreamedResidencyRetention()
 	StreamSteadyKey = {};
 }
 
-UAcWorldStreamer::FStreamSteadyKey UAcWorldStreamer::MakeStreamSteadyKey(uint32 PlayerLandblock,
+FAcStreamSteadyKey UAcWorldStreamer::MakeStreamSteadyKey(uint32 PlayerLandblock,
 	uint32 PlayerCellId, bool bIndoors, bool bInEnvCell, bool bPortalBulk, bool bTeleportActive) const
 {
-	FStreamSteadyKey Key;
+	FAcStreamSteadyKey Key;
 	Key.bValid = true;
 	Key.PlayerLandblock = PlayerLandblock;
 	Key.PlayerCellId = PlayerCellId;
@@ -74,7 +74,7 @@ UAcWorldStreamer::FStreamSteadyKey UAcWorldStreamer::MakeStreamSteadyKey(uint32 
 	return Key;
 }
 
-bool UAcWorldStreamer::IsStreamRealizationSettled(const FStreamSteadyKey& Key,
+bool UAcWorldStreamer::IsStreamRealizationSettled(const FAcStreamSteadyKey& Key,
 	bool bHavePlayerLandblock, const TSet<uint32>& DesiredTerrain, const TSet<uint32>& DesiredScene,
 	const TSet<uint32>& DesiredScenery, const TSet<uint32>& DesiredEnvCells) const
 {
@@ -96,7 +96,7 @@ bool UAcWorldStreamer::IsStreamRealizationSettled(const FStreamSteadyKey& Key,
 		AreStreamedGenerationsCurrent(EnvCellContextualMeshGenerations, Key.ContextualMeshGeneration);
 }
 
-bool UAcWorldStreamer::FStreamSteadyKey::Matches(const FStreamSteadyKey& Other) const
+bool FAcStreamSteadyKey::Matches(const FAcStreamSteadyKey& Other) const
 {
 	return bValid && Other.bValid && PlayerLandblock == Other.PlayerLandblock &&
 		PlayerCellId == Other.PlayerCellId && GroundRadius == Other.GroundRadius && bIndoors == Other.bIndoors &&
