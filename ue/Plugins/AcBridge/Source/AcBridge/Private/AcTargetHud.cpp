@@ -299,6 +299,7 @@ void UAcTargetHudWidget::NativeDestruct()
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	if (BoundModel != nullptr)
 	{
+		BoundModel->SetLiveAppraisalIid(0);
 		BoundModel->OnSelectionChanged.RemoveDynamic(this, &UAcTargetHudWidget::HandleSelectionChanged);
 		BoundModel->OnAppraisal.RemoveDynamic(this, &UAcTargetHudWidget::HandleAppraisal);
 		BoundModel = nullptr;
@@ -841,6 +842,12 @@ void UAcTargetHudWidget::ApplyAppraisal(const FAcUiAppraisal& Appraisal)
 	if (AppraisalDetailsText != nullptr)
 	{
 		AppraisalDetailsText->SetText(bShowDetails ? DetailsContent.ToText() : FText::GetEmpty());
+	}
+	// #8646: open Details on a creature or character keep its vitals current during a fight (the background appraisal
+	// queue re-appraises it in a combat stance, as retail's examination panel does).
+	if (BoundModel != nullptr)
+	{
+		BoundModel->SetLiveAppraisalIid(bShowDetails && bMatchesSelection && Appraisal.bHasCreature ? Appraisal.Iid : 0);
 	}
 	RefreshDetailsToggle();
 }

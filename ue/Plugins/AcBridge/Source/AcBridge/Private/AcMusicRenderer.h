@@ -204,8 +204,9 @@ private:
 	void AddHiveScore(uint64 Bar, int32 Eighth);
 	// The interiors' alternate tracks (Music card 105), one a piece in turn with the approved score:
 	// Stone below's "Sunken hall" and "Torchbearers", Resin dark's "Amber" and "Worker lines",
-	// Citadel's "Torchlit keep", "Watchman's vault" and "Iron battlements", and Cavern's "Crystal
-	// grotto", "Dank hollows" and "Deep chasm".
+	// Citadel's "Torchlit keep", "Watchman's vault" and "Iron battlements", Cavern's "Crystal
+	// grotto", "Dank hollows" and "Deep chasm", and Delve's "Vaulted archive", "Lantern prowl",
+	// "Sunken cloister" and "Torchlit descent".
 	void AddStoneSunkenHall(uint64 Bar, int32 Eighth);
 	void AddStoneTorchbearers(uint64 Bar, int32 Eighth);
 	void AddResinAmber(uint64 Bar, int32 Eighth);
@@ -216,6 +217,10 @@ private:
 	void AddCavernCrystalGrotto(uint64 Bar, int32 Eighth);
 	void AddCavernDankHollows(uint64 Bar, int32 Eighth);
 	void AddCavernDeepChasm(uint64 Bar, int32 Eighth);
+	void AddDelveVaultedArchive(uint64 Bar, int32 Unit);
+	void AddDelveLanternProwl(uint64 Bar, int32 Unit);
+	void AddDelveSunkenCloister(uint64 Bar, int32 Unit);
+	void AddDelveTorchlitDescent(uint64 Bar, int32 Unit);
 	void AddFriendlyScore(uint64 Bar, int32 Eighth);
 	void AddHighlandsScore(uint64 Bar, int32 Eighth);
 	// The biomes' alternate tracks (Music card 104), one a piece in turn with the approved score:

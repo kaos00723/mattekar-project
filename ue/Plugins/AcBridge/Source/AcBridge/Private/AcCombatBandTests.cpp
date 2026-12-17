@@ -87,6 +87,10 @@ bool FAcCombatBandMissileOptionTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	UMattekarPlayerSettings* Settings = NewObject<UMattekarPlayerSettings>(GetTransientPackage());
+	// A new object copies the class defaults, which hold this machine's MattekarUser.ini (#8566): start from the
+	// shipped defaults, with the option on first so the reset is what turns it off.
+	Settings->SetRecklessnessOnMissile(true);
+	Settings->ResetPlayerFacingDefaults();
 	TestFalse(TEXT("off by default"), Settings->GetRecklessnessOnMissile());
 	FMattekarLocalSettingsValues Values = FMattekarLocalSettingsValues::FromSettings(*Settings);
 	TestFalse(TEXT("the draft starts off"), Values.bRecklessnessOnMissile);

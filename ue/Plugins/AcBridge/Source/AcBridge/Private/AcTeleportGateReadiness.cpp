@@ -6,6 +6,8 @@
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
 
+#include "PipelineStateCache.h"
+
 // How long the ground cover alone may hold a destination that is otherwise ready. A background editor
 // at ~10 fps built the nine blocks around Holtburg about 8 s after the rest; this bounds a tier that
 // stalls or never builds.
@@ -41,6 +43,47 @@ bool UAcTeleportGate::ResolveBiomeReadiness(bool bBiomeReady, bool bOthersReady,
 	return true;
 }
 
+// How long background PSO compiles may hold a destination that is otherwise ready (#8607). The
+// player would rather wait in a smooth tunnel than reveal onto frames that stall on pipeline
+// creation; the bound keeps a driver that never finishes a compile from trapping them.
+static constexpr double PsoDrainGraceSeconds = 8.0;
+
+bool UAcTeleportGate::ResolvePsoReadiness(uint32 PendingPsoPrecaches, bool bOthersReady, double NowSeconds)
+{
+	const bool bDrained = PendingPsoPrecaches == 0;
+	if (bDrained && PsoWaitStartSeconds > 0.0 && PsoWaitHoldStart == HoldStartSeconds)
+	{
+		UE_LOG(LogAcTeleport, Log, TEXT("[teleport] PSO precache drained for lb=0x%04X after holding %.0f ms"),
+			DestLandblock, (NowSeconds - PsoWaitStartSeconds) * 1000.0);
+	}
+	if (bDrained || !bOthersReady || bFastHold || PsoWaitHoldStart != HoldStartSeconds)
+	{
+		PsoWaitHoldStart = HoldStartSeconds;
+		PsoWaitStartSeconds = 0.0;
+		bPsoGraceLogged = false;
+		if (bDrained || !bOthersReady || bFastHold)
+		{
+			return bDrained || bFastHold;
+		}
+	}
+	if (PsoWaitStartSeconds <= 0.0)
+	{
+		PsoWaitStartSeconds = NowSeconds;
+	}
+	if (NowSeconds - PsoWaitStartSeconds < PsoDrainGraceSeconds)
+	{
+		return false;
+	}
+	if (!bPsoGraceLogged)
+	{
+		UE_LOG(LogAcTeleport, Warning,
+			TEXT("[teleport] %u PSO precache request(s) still compiling for lb=0x%04X after %.1f s; revealing without them"),
+			PendingPsoPrecaches, DestLandblock, PsoDrainGraceSeconds);
+		bPsoGraceLogged = true;
+	}
+	return true;
+}
+
 bool UAcTeleportGate::AreDestinationAssetsReady()
 {
 	const bool bLandblockReady = Streamer && DestLandblock != 0 &&
@@ -63,20 +106,25 @@ bool UAcTeleportGate::AreDestinationAssetsReady()
 		BiomeDressing && BiomeDressing->IsLandblockRevealSafe(DestLandblock),
 		bLandblockReady && bWindowReady && bObjectsReady && bCharactersReady && bDungeonReady,
 		FPlatformTime::Seconds());
+	// Last, the pipelines those just-registered components asked to precache finish compiling.
+	const bool bPsosReady = ResolvePsoReadiness(PipelineStateCache::NumActivePrecacheRequests(),
+		bLandblockReady && bWindowReady && bObjectsReady && bCharactersReady && bDungeonReady && bBiomeReady,
+		FPlatformTime::Seconds());
 	if (AcDomainProfile::IsEnabled())
 	{
 		const uint8 Mask = uint8(bLandblockReady) | (uint8(bWindowReady) << 1) |
 			(uint8(bObjectsReady) << 2) | (uint8(bBiomeReady) << 3) | (uint8(bInboundExitRequested) << 4) |
-			(uint8(bCharactersReady) << 5) | (uint8(bDungeonReady) << 6);
+			(uint8(bCharactersReady) << 5) | (uint8(bDungeonReady) << 6) | (uint8(bPsosReady) << 7);
 		if (Mask != LastReadinessMask || HoldStartSeconds != LastReadinessHoldStart)
 		{
 			UE_LOG(LogAcTeleport, Log,
-				TEXT("[teleport-ready] +%.1fms landblock=%d window=%d objects=%d biome=%d characters=%d dungeon=%d exit_requested=%d"),
+				TEXT("[teleport-ready] +%.1fms landblock=%d window=%d objects=%d biome=%d characters=%d dungeon=%d psos=%d exit_requested=%d"),
 				(FPlatformTime::Seconds() - HoldStartSeconds) * 1000.0,
-				bLandblockReady, bWindowReady, bObjectsReady, bBiomeReady, bCharactersReady, bDungeonReady, bInboundExitRequested);
+				bLandblockReady, bWindowReady, bObjectsReady, bBiomeReady, bCharactersReady, bDungeonReady, bPsosReady, bInboundExitRequested);
 			LastReadinessMask = Mask;
 			LastReadinessHoldStart = HoldStartSeconds;
 		}
 	}
-	return bLandblockReady && bWindowReady && bObjectsReady && bBiomeReady && bCharactersReady && bDungeonReady;
+	return bLandblockReady && bWindowReady && bObjectsReady && bBiomeReady && bCharactersReady && bDungeonReady
+		&& bPsosReady;
 }

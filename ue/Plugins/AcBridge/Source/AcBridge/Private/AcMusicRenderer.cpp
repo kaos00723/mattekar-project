@@ -34,8 +34,8 @@ static int32 GetInteriorScore(const FAcMusicParameters& Score);
 
 // Which rotation (EAcMusicRotation) Score's pieces take turns in, or -1 when they don't: Grassland,
 // Highlands, Forest, Desert and Snow (Music card 104), the Northern Direlands canyon, Citadel,
-// Cavern, the generic dungeon and the hive (Music card 105), and the three town cultures (Music
-// card 109).
+// Cavern, Delve, the generic dungeon and the hive (Music card 105), and the three town cultures
+// (Music card 109).
 static int32 GetMusicRotation(const FAcMusicParameters& Score)
 {
 	const EAcMusicScoreSource Source = ResolveAcMusicScoreSource(Score);
@@ -52,6 +52,10 @@ static int32 GetMusicRotation(const FAcMusicParameters& Score)
 		if (Score.Interior == EAcMusicInterior::Cavern)
 		{
 			return static_cast<int32>(EAcMusicRotation::Cavern);
+		}
+		if (Score.Interior == EAcMusicInterior::Delve)
+		{
+			return static_cast<int32>(EAcMusicRotation::Delve);
 		}
 		const int32 Interior = GetInteriorScore(Score);
 		return Interior == 0 ? static_cast<int32>(EAcMusicRotation::StoneBelow)
@@ -490,7 +494,16 @@ void FAcMusicRenderer::AddAmbientScore(uint64 Bar, int32 Eighth)
 			default: AddCavernScore(Bar, Eighth); break;
 			}
 			return;
-		case EAcMusicInterior::Delve: AddDelveScore(Bar, Eighth); return;
+		case EAcMusicInterior::Delve:
+			switch (LandscapeTrack)
+			{
+			case 1: AddDelveVaultedArchive(Bar, Eighth); break;
+			case 2: AddDelveLanternProwl(Bar, Eighth); break;
+			case 3: AddDelveSunkenCloister(Bar, Eighth); break;
+			case 4: AddDelveTorchlitDescent(Bar, Eighth); break;
+			default: AddDelveScore(Bar, Eighth); break;
+			}
+			return;
 		case EAcMusicInterior::Ancient: AddAncientScore(Bar, Eighth); return;
 		case EAcMusicInterior::Sewer: AddSewerScore(Bar, Eighth); return;
 		case EAcMusicInterior::Forge: AddForgeScore(Bar, Eighth); return;

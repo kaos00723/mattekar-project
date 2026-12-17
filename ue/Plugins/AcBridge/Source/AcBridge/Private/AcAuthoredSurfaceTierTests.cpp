@@ -149,7 +149,13 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	// enables its response there; the raw finish stays dry, so unbound interior reuse is dry.
 	const TSharedPtr<FStreamableHandle> TowerAssets = UAssetManager::GetStreamableManager().RequestAsyncLoad(
 		AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::TowerHouse));
-	if (TowerAssets.IsValid()) { TowerAssets->WaitUntilComplete(10.0f); }
+	// AttachExterior only resolves an already-loaded set and quietly attaches nothing without it, so wait for the
+	// whole set: in a long batch (shader compiles, other tests' loads) 10 s was not always enough (#8599).
+	if (TowerAssets.IsValid()) { TowerAssets->WaitUntilComplete(120.0f); }
+	if (!TestTrue(TEXT("the tower house set loads"), TowerAssets.IsValid() && TowerAssets->HasLoadCompleted()))
+	{
+		return false;
+	}
 	UMaterialInterface* TowerStone = LoadObject<UMaterialInterface>(nullptr,
 		TEXT("/Game/Mattekar/Rendition/Holtburg/Town/TowerHouse/M_stone.M_stone"));
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);

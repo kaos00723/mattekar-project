@@ -278,6 +278,12 @@ void UAcInventoryDomain::TickBackgroundAppraisal(FAcBridgeInputWriter* Writer, c
 			[this, Now](uint32 Iid) { return BackgroundAppraisal.IsWorldWanted(static_cast<int64>(Iid), Now); }));
 	}
 
+	// #8646: retail's examination panel appraises its creature again in a combat stance (gmExaminationUI::UseTime).
+	if (UiModel != nullptr && Input != nullptr && Input->GetCombatMode() != EAcInputCombatModes::Peace)
+	{
+		Focus.LiveIid = UiModel->GetLiveAppraisalIid();
+	}
+
 	int64 Iid = 0;
 	const EAcBackgroundAppraisalHold Hold = BackgroundAppraisal.Next(*Model, Gate, Focus, Now, Iid);
 	NoteBackgroundAppraisalHold(Hold, Now);

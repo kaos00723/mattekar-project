@@ -8,6 +8,7 @@
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
 #include "AcCameraDomain.h"
+#include "AcCharacterPresentationDomain.h"
 #include "AcCore/AcMotionMessages.h"
 #include "AcLobbyDomain.h"
 #include "AcWeatherDomain.h"
@@ -141,6 +142,7 @@ void UAcAudioDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Water = Owner.GetDomain<UAcWaterDomain>();
 	Season = Owner.GetDomain<UAcSeasonDomain>();
 	LeafSources = Owner.GetDomain<UAcSpringPetalDomain>();
+	CharacterPresentation = Owner.GetDomain<UAcCharacterPresentationDomain>();
 	WorldStreamer = Owner.GetDomain<UAcWorldStreamer>();
 	Assets = Owner.GetDomain<UAcAssetLibrary>();
 	// PR-F: owned weather-audio renderer (rain bed + thunder). No dependencies of its own; driven each
@@ -349,6 +351,7 @@ void UAcAudioDomain::Deinitialize()
 	SurfaceResponse = nullptr;
 	Water = nullptr;
 	LeafSources = nullptr;
+	CharacterPresentation = nullptr;
 	WorldStreamer = nullptr;
 	Assets = nullptr;
 	EffectsSubmix = nullptr;
@@ -1086,6 +1089,17 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 		}
 	}
 
+	// #8649: the player's step sounds keep the time of the animation the player sees, and stop in the air.
+	FAcFootfall Footfall;
+	if (WinterAudio)
+	{
+		const FAcAnimatedObjectPresentationFrameV1* Player = Ctx.PresentationFrame().FindObject(Ctx.PlayerGuid);
+		const FAcActorMirrorState* PlayerState = CharacterPresentation
+			? CharacterPresentation->GetPresentationStates().Find(Ctx.PlayerGuid) : nullptr;
+		Footfall = WinterAudio->AdvanceFootfall(Ctx.Reader,
+			PlayerState ? PlayerState->DisplayAnimationCursor : FAcAnimationCursorSampler::FSample{},
+			Player ? Player->Object.anim_state : 0u, Ctx.PresentationNowSeconds);
+	}
 	const FName WorldBusName(TEXT("World"));
 	USoundClass* const WorldBus = GetBusClass(WorldBusName);
 	if (WadingAudio)
@@ -1094,7 +1108,7 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 		{
 			const FAcWaterWadingWakeV1& Wake = Water->GetPlayerWadingWake();
 			const FVector Location = Wake.GetSurfaceAbsoluteCm() - FVector(World->OriginLocation);
-			WadingAudio->Update(Wake, Location, World->GetDeltaSeconds(),
+			WadingAudio->Update(Wake, Location, World->GetDeltaSeconds(), Footfall,
 				[this, World, WorldBus, WorldBusName, &Location](USoundWave& Wave, float Volume)
 				{
 					UAudioComponent* Voice = nullptr;
@@ -1109,7 +1123,7 @@ void UAcAudioDomain::UpdateExteriorAudio(const FAcFrameContextV2& Ctx)
 		}
 	}
 	const AcShoGateBells::FWind Wind = UAcShoGateBellAudio::ReadWind(*World, Assets ? Assets->BiomeMotionMPC : nullptr);
-	UpdateSeasonAudio(Ctx, AcWindGust::FState{Wind.Wind, Wind.PhaseOffset, Wind.SnowBlend});
+	UpdateSeasonAudio(Ctx, AcWindGust::FState{Wind.Wind, Wind.PhaseOffset, Wind.SnowBlend}, Footfall);
 
 	if (!ShoGateBellAudio || !WorldBus)
 	{

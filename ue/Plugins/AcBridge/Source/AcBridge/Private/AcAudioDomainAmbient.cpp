@@ -287,7 +287,8 @@ static bool IsNearAutumnWater(const UAcWaterDomain* Water, const FVector& Absolu
 	return false;
 }
 
-void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind)
+void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind,
+	const FAcFootfall& Footfall)
 {
 	bWinterBedOwnsAmbience = false;
 	UWorld* const World = Ctx.World;
@@ -322,7 +323,7 @@ void UAcAudioDomain::UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWin
 	if (WorldBus && Frame.bHavePlayerPose)
 	{
 		const FVector Body = Frame.PlayerUeLocation;
-		WinterAudio->UpdateSteps(Body + FVector(World->OriginLocation), bOnSnow, Autumn > 0.0f, World->GetDeltaSeconds(),
+		WinterAudio->UpdateSteps(Body + FVector(World->OriginLocation), bOnSnow, Autumn > 0.0f, World->GetDeltaSeconds(), Footfall,
 			[this, &Body, Autumn]()
 			{
 				// Same per-card reveal and distance fade as the folded litter material.

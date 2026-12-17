@@ -66,12 +66,23 @@ struct FAcBackgroundAppraisalFocus
 	 * restrictions the world tooltip shows. Appraised once, after the hovered item.
 	 */
 	int64 WorldIid = 0;
+	/**
+	 * #8646: the creature or character whose appraisal the target's Details show while the player is in a combat stance.
+	 * It is appraised again every LiveRefreshSeconds, as retail's examination panel does (gmExaminationUI::UseTime), so
+	 * its Health, Stamina and Mana follow the fight. It goes first, one request at a time, and only an incomplete
+	 * snapshot or an admin command's target (the appraisal would replace it as the server's last-appraised object)
+	 * holds it: retail asks whatever else the player is doing, so neither a player command (every attack is one),
+	 * disabled input (chat entry, a modal, the window in the background) nor a pending inventory operation does. A
+	 * refused (deferred) request waits out the queue's refusal backoff.
+	 */
+	int64 LiveIid = 0;
 };
 
 /**
  * ADR 0046 P3-14b: the Inventory's slow background appraisal queue. It appraises owned items one
  * at a time without moving the player's selection, in the order the
- * player is likely to look: the hovered item (after the ADR 0017 section 11 hover delay), then a creature
+ * player is likely to look (#8646: ahead of all of it, the creature the target's Details show during a fight,
+ * LiveIid): the hovered item (after the ADR 0017 section 11 hover delay), then a creature
  * the player looks at in the world for its level, then the selected item, each with the equipped items it
  * would replace (the tooltip compares them), then, while a vendor is open, the items it would buy (#2552),
  * then the open pack, then the rest; that sweep (from the selected item on) runs only while a window that
@@ -90,6 +101,8 @@ class ACBRIDGE_API FAcBackgroundAppraisalQueue
 public:
 	static constexpr double HoverDelaySeconds = 0.35;
 	static constexpr double SpacingSeconds = 0.75;
+	/** #8646: retail's examination panel re-appraises its creature this often in a combat stance (gmExaminationUI::UseTime). */
+	static constexpr double LiveRefreshSeconds = 0.75;
 	static constexpr double AckTimeoutSeconds = 2.0;
 	static constexpr double AnswerTimeoutSeconds = 5.0;
 	static constexpr double PlayerCommandYieldSeconds = 1.5;
@@ -212,6 +225,8 @@ private:
 	double Deadline = 0.0;
 	double NextAllowedSeconds = 0.0;
 	double NextSubmissionSeconds = 0.0;
+	/** #8646: when FAcBackgroundAppraisalFocus::LiveIid may be appraised again. */
+	double NextLiveSeconds = 0.0;
 	int64 HoveredIid = 0;
 	double HoverSinceSeconds = 0.0;
 	struct FUnanswered

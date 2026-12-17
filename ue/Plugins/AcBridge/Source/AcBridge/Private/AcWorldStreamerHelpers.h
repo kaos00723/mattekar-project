@@ -164,6 +164,23 @@ namespace AcWorldStreamerPrivate
 	// plugin-owned cvar and free the old object (issue #1976).
 	bool StreamProfileEnabled();
 	float StreamBudgetMs();
+	/**
+	 * Per-layer spawn slice (ms) while the destination is held in portal space, HoldSeconds into
+	 * the hold: the smooth-tunnel slice, raised to the catch-up slice once a long load must still
+	 * finish well inside the bridge's fail-safe (#8607).
+	 */
+	inline float PortalSpawnBudgetMs(float SmoothBudgetMs, double HoldSeconds)
+	{
+		// Past this much hold, finishing the load matters more than the frame rate: the slice
+		// returns to the 2 ms that once was the default. 0 means unbounded and stays so.
+		constexpr double CatchUpHoldSeconds = 12.0;
+		constexpr float CatchUpBudgetMs = 2.0f;
+		if (SmoothBudgetMs <= 0.0f || HoldSeconds < CatchUpHoldSeconds)
+		{
+			return SmoothBudgetMs;
+		}
+		return FMath::Max(SmoothBudgetMs, CatchUpBudgetMs);
+	}
 
 	template <typename TDesired, typename TRealized>
 	bool ContainsEveryDesiredKey(const TDesired& Desired, const TRealized& Realized)

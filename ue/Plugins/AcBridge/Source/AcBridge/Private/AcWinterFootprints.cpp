@@ -2,6 +2,7 @@
 
 #include "AcEffectsDomain.h"
 #include "AcSeasonAssets.h"
+#include "AcWaterDomain.h"
 #include "AcWorldStreamer.h"
 #include "Components/DecalComponent.h"
 #include "Engine/Texture2D.h"
@@ -19,6 +20,8 @@ static constexpr double LateralSoleOffsetCm = 11.0;
 // Match AcEffectsFootsteps::StructureClearanceCm so downhill body lag on slopes passes while jumps stay rejected.
 static constexpr double MaxPrintAirborneClearanceCm = 45.0;
 static constexpr double FallbackBilinearToleranceCm = 32.0;
+// Shore ground must clear the waterline by this much, so the wet margin of a bank stays unprinted.
+static constexpr float WaterlineClearanceCm = 10.0f;
 // Leave two cells around every centre, including the lateral step and anchor snap.
 static_assert(PrintRangeCm + LateralSoleOffsetCm + 3 * GridCellCm < GridSpanCm / 2);
 
@@ -50,6 +53,12 @@ bool UAcWinterFootprints::ResolvePrintGround(const UWorld& World, const FVector&
 	}
 	OutGroundZ = BilinearGround;
 	return true;
+}
+
+bool UAcWinterFootprints::IsAboveWaterline(float GroundZ, TFunctionRef<bool(float&)> WaterSurfaceFn)
+{
+	float SurfaceZ = 0.0f;
+	return !WaterSurfaceFn(SurfaceZ) || GroundZ - SurfaceZ >= WaterlineClearanceCm;
 }
 
 void FAcWinterStride::Advance(const FVector& Start, const FVector& End, float SpeedCmPerSecond,
@@ -95,7 +104,7 @@ void UAcWinterFootprints::Clear()
 
 void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
 	const FAcEnvironmentContactFrame& Contacts, const FVector& Player, double Seconds, float Winter,
-	bool bPlayerInEnvCell)
+	bool bPlayerInEnvCell, const UAcWaterDomain* Water)
 {
 	if (Generation && !(Epoch == Contacts.SourceEpoch))
 	{
@@ -148,6 +157,16 @@ void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
 					}, Ground))
 				{
 					return; // No airborne, bridge or elevated floor contacts.
+				}
+				if (!IsAboveWaterline(Ground,
+					[&Streamer, Water, &SoleCenter](float& OutSurface)
+					{
+						// Terrain water corners first, then a dedicated pond tiled over dry terrain corners.
+						return Streamer.GetWaterSurfaceHeightAtAcCm(SoleCenter.X, -SoleCenter.Y, OutSurface) ||
+							(Water && Water->TryGetCoveredWaterHeight(FVector2D(SoleCenter), OutSurface));
+					}))
+				{
+					return; // Wading, swimming or the water surface itself.
 				}
 				constexpr double Block = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
 				const int32 X = FMath::FloorToInt(SoleCenter.X / Block);

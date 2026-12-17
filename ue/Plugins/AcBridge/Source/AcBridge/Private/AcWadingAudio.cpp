@@ -13,7 +13,7 @@
 static TAutoConsoleVariable<float> CVarWadingVolume(TEXT("ac.audio.WadingVolume"), 1.0f,
 	TEXT("Player wading on the World bus. Zero silences the strokes."));
 
-bool FAcWadingStride::Advance(const FAcWaterWadingWakeV1& Wake, float DeltaSeconds)
+bool FAcWadingStride::Advance(const FAcWaterWadingWakeV1& Wake, float DeltaSeconds, const FAcFootfall& Footfall)
 {
 	if (DeltaSeconds <= 0.0f)
 	{
@@ -52,10 +52,15 @@ bool FAcWadingStride::Advance(const FAcWaterWadingWakeV1& Wake, float DeltaSecon
 
 	// Let the recording carry its own natural strokes at waist depth.
 	Splash = Level * (1.0f - Submerged) * 0.55f;
-	if (!bMoving)
+	if (!bMoving || Footfall.bAirborne)
 	{
 		Phase = 0.0f;
 		return false;
+	}
+	if (Footfall.bClocked)
+	{
+		Phase = 0.0f;
+		return Footfall.bPlant && Splash > 0.01f;
 	}
 	const float StepsPerSecond = FMath::Min(Speed / 100.0f, FMath::Lerp(0.9f, 1.5f, Effort));
 	Phase = bWasMoving ? Phase + StepsPerSecond * Dt : 1.0f;
@@ -123,7 +128,7 @@ static UAudioComponent* PlayWadingTake(const TArray<TObjectPtr<UAcRuntimeSoundWa
 }
 
 void UAcWadingAudio::Update(const FAcWaterWadingWakeV1& Wake, const FVector& Location,
-	float DeltaSeconds, FSpawn Spawn)
+	float DeltaSeconds, const FAcFootfall& Footfall, FSpawn Spawn)
 {
 	if (Pending.IsValid() && Pending.IsReady())
 	{
@@ -136,7 +141,7 @@ void UAcWadingAudio::Update(const FAcWaterWadingWakeV1& Wake, const FVector& Loc
 		return;
 	}
 
-	const bool bSplash = Stride.Advance(Wake, DeltaSeconds);
+	const bool bSplash = Stride.Advance(Wake, DeltaSeconds, Footfall);
 	UAudioComponent* Push = PushVoice.Get();
 	if (Stride.GetPushGain() <= 0.0f)
 	{

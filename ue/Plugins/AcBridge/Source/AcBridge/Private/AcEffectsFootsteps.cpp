@@ -19,6 +19,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "AcFootfallClock.h"
 
 namespace
 {
@@ -715,4 +716,9 @@ bool UAcEffectsDomain::UpdatePlayerFootfalls(
 		Step(*Foot, true);
 	}
 	return true;
+}
+
+int32 AcFootstepDebugLevel()
+{
+	return CVarFootstepDebug.GetValueOnGameThread();
 }

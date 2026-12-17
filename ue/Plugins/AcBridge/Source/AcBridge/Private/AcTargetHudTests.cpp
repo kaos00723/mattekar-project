@@ -814,9 +814,15 @@ bool FAcTargetHudExamineOpensDetailsTest::RunTest(const FString& Parameters)
 	Drudge.CreatureHealthMax = 55;
 	FAcUiModelTestAccess::ReceiveAppraisal(*Model, Drudge);
 	TestFalse(TEXT("a background appraisal opens nothing"), Shown());
+	TestEqual(TEXT("#8646: folded Details keep no creature live"), Model->GetLiveAppraisalIid(), int64{0});
 	FAcTargetHudWidgetTestAccess::ClickExamine(*Hud);
 	TestTrue(TEXT("the click shows the Details"), Shown());
 	TestTrue(TEXT("with the known appraisal's lines"), Hud->GetDetailsContent().ToText().ToString().Contains(TEXT("42 / 55")));
+	TestEqual(TEXT("#8646: open Details keep their creature live"), Model->GetLiveAppraisalIid(), DrudgeIid);
+	// #8646: a fresh appraisal mid-fight moves the Health row with it.
+	Drudge.CreatureHealth = 30;
+	FAcUiModelTestAccess::ReceiveAppraisal(*Model, Drudge);
+	TestTrue(TEXT("#8646: the refreshed Health shows"), Hud->GetDetailsContent().ToText().ToString().Contains(TEXT("30 / 55")));
 	// #7487: a second Examine with them open never folds them (it refreshes them).
 	FAcTargetHudWidgetTestAccess::ClickExamine(*Hud);
 	TestTrue(TEXT("Examine again keeps them shown"), Shown());
@@ -824,6 +830,7 @@ bool FAcTargetHudExamineOpensDetailsTest::RunTest(const FString& Parameters)
 	// Nothing known yet: the click opens them waiting, and the answer fills them.
 	FAcTargetHudWidgetTestAccess::ClickCloseDetails(*Hud);
 	TestFalse(TEXT("the close glyph hides them"), Shown());
+	TestEqual(TEXT("#8646: folded, the creature is no longer live"), Model->GetLiveAppraisalIid(), int64{0});
 	FAcUiModelTestAccess::ReceiveAppraisal(*Model, Drudge);
 	TestFalse(TEXT("and an appraisal does not bring them back"), Shown());
 	FAcUiModelTestAccess::ChangeSelection(*Model, Selected(SwordIid));
@@ -859,6 +866,7 @@ bool FAcTargetHudExamineOpensDetailsTest::RunTest(const FString& Parameters)
 	Other.Value = 25;
 	FAcUiModelTestAccess::ReceiveAppraisal(*Model, Other);
 	TestTrue(TEXT("whose lines replace the wait"), Hud->GetDetailsContent().ToText().ToString().Contains(TEXT("Value")));
+	TestEqual(TEXT("#8646: an item's Details keep nothing live"), Model->GetLiveAppraisalIid(), int64{0});
 
 	// Closed, a new selection leaves them closed.
 	FAcTargetHudWidgetTestAccess::ClickCloseDetails(*Hud);

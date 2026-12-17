@@ -400,11 +400,27 @@ inline constexpr FAcLandscapeTrack AcCavernCrystalGrottoTrack{132, 2, 4, 4, 10, 
 inline constexpr FAcLandscapeTrack AcCavernDankHollowsTrack{148, 2, 4, 4, 12, 4, 3, 0, 8};
 // "Deep Chasm": 4/4 at quarter = 96, four sixteen-bar statements (160 s) and four rest bars (10 s).
 inline constexpr FAcLandscapeTrack AcCavernDeepChasmTrack{192, 2, 4, 4, 16, 4, 4, 0, 8};
+// Delve dungeon rotation: the approved 6/8 pizzicato-cello/bass-recorder track plus four
+// contrasting carved-dungeon tracks (five tracks total).
+// Approved Delve: 6/8 at dotted-quarter = 96, seven twenty-bar statements (175 s) and eight rest bars (10 s).
+inline constexpr FAcLandscapeTrack AcDelveApprovedTrack{288, 3, 6, 8, 20, 7, 8, 0, 6};
+// "Vaulted Archive": 3/4 at quarter = 68, D Dorian, five fourteen-bar statements (about 185 s)
+// and four rest bars (about 11 s).
+inline constexpr FAcLandscapeTrack AcDelveVaultedArchiveTrack{136, 2, 3, 4, 14, 5, 4, 0, 6};
+// "Lantern Prowl": 4/4 at quarter = 90, D Mixolydian, four sixteen-bar statements (about 171 s)
+// and four rest bars (about 11 s).
+inline constexpr FAcLandscapeTrack AcDelveLanternProwlTrack{180, 2, 4, 4, 16, 4, 4, 0, 8};
+// "Sunken Cloister": 4/4 at quarter = 64, G Dorian (a fourth above D), five ten-bar statements
+// (about 188 s) and three rest bars (about 11 s).
+inline constexpr FAcLandscapeTrack AcDelveSunkenCloisterTrack{128, 2, 4, 4, 10, 5, 3, 5, 8};
+// "Torchlit Descent": 4/4 at quarter = 106, D Dorian, five sixteen-bar statements (about 181 s)
+// and four rest bars (about 9 s).
+inline constexpr FAcLandscapeTrack AcDelveTorchlitDescentTrack{212, 2, 4, 4, 16, 5, 4, 0, 8};
 
 // The scores whose pieces take turns between tracks, each with its own place in its pieces.
 enum class EAcMusicRotation : int32
 {
-	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Desert, Snow, Count
+	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Desert, Snow, Delve, Count
 };
 inline constexpr int32 AcMusicRotations = static_cast<int32>(EAcMusicRotation::Count);
 
@@ -414,16 +430,17 @@ inline bool DoesAcRotationRestartOnEntry(EAcMusicRotation Rotation)
 {
 	return Rotation == EAcMusicRotation::StoneBelow || Rotation == EAcMusicRotation::ResinDark
 		|| Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
+		|| Rotation == EAcMusicRotation::Delve
 		|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
 		|| Rotation == EAcMusicRotation::Gharundim;
 }
 
-// How many tracks a rotation's pieces take turns between: five for Forest, Desert and Snow, four
-// for Citadel, Cavern and each town culture, else three.
+// How many tracks a rotation's pieces take turns between: five for Forest, Desert, Snow and Delve,
+// four for Citadel, Cavern and each town culture, else three.
 inline int32 GetAcRotationTrackCount(EAcMusicRotation Rotation)
 {
 	return (Rotation == EAcMusicRotation::Forest || Rotation == EAcMusicRotation::Desert
-		|| Rotation == EAcMusicRotation::Snow) ? 5
+		|| Rotation == EAcMusicRotation::Snow || Rotation == EAcMusicRotation::Delve) ? 5
 		: (Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
 			|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
 			|| Rotation == EAcMusicRotation::Gharundim)
@@ -449,6 +466,10 @@ inline const FAcLandscapeTrack& GetAcRotationTrack(EAcMusicRotation Rotation, in
 	case EAcMusicRotation::Cavern:
 		return Track == 1 ? AcCavernCrystalGrottoTrack : Track == 2 ? AcCavernDankHollowsTrack
 			: Track == 3 ? AcCavernDeepChasmTrack : AcCavernApprovedTrack;
+	case EAcMusicRotation::Delve:
+		return Track == 1 ? AcDelveVaultedArchiveTrack : Track == 2 ? AcDelveLanternProwlTrack
+			: Track == 3 ? AcDelveSunkenCloisterTrack : Track == 4 ? AcDelveTorchlitDescentTrack
+			: AcDelveApprovedTrack;
 	case EAcMusicRotation::Aluvian:
 		return Track == 1 ? AcAluvianLamplightTrack : Track == 2 ? AcAluvianFairDayTrack
 			: Track == 3 ? AcAluvianLuteWalkTrack : AcAluvianMarketTrack;

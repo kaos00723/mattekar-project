@@ -13,6 +13,7 @@
 #include "AcObjectMirror.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcSeasonDomain.h"
+#include "AcWaterDomain.h"
 #include "AcWeatherDomain.h"
 #include "AcWinterFootprints.h"
 #include "AcWorldStreamer.h"
@@ -149,6 +150,7 @@ void UAcSurfaceResponseDomain::Initialize(UAcBridgeSubsystem& Owner)
 	CharacterPresentation = Owner.GetDomain<UAcCharacterPresentationDomain>();
 	EnvironmentInteraction = Owner.GetDomain<UAcEnvironmentInteractionDomain>();
 	Season = Owner.GetDomain<UAcSeasonDomain>();
+	Water = Owner.GetDomain<UAcWaterDomain>();
 	SnowGateSeason = static_cast<uint8>(Season ? Season->GetSnowClimateSeason() : EAcSeason::Default);
 	SeasonFences.Reset();
 	TerrainSnowDepthHistory.Init(0.0f, 65536);
@@ -199,6 +201,7 @@ void UAcSurfaceResponseDomain::Deinitialize()
 	CharacterPresentation = nullptr;
 	EnvironmentInteraction = nullptr;
 	Season = nullptr;
+	Water = nullptr;
 	SeasonFences.Reset();
 	Wetness = 0.0f;
 	SnowDepthA = nullptr;
@@ -347,7 +350,7 @@ void UAcSurfaceResponseDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt
 		}
 		WinterFootprints->Update(*Ctx.World, *Streamer, *Contacts,
 			Presentation.PlayerUeLocation + FVector(Ctx.World->OriginLocation),
-			TerrainSnowTotalIntegral, Season->GetWinterWeight(), WorldPresentation.bInEnvCell);
+			TerrainSnowTotalIntegral, Season->GetWinterWeight(), WorldPresentation.bInEnvCell, Water);
 	}
 	else if (WinterFootprints)
 	{

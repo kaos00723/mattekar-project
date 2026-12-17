@@ -167,6 +167,9 @@ public:
 	bool UsesTerrainDerivedWater(uint32 Landblock) const;
 	/** Absolute Z for small floating details on the flat, covered part of the committed water sheet. */
 	bool TryGetFlatWaterHeight(uint32 Landblock, const FVector2D& AbsoluteUeCm, float& OutHeightCm) const;
+	/** The committed dedicated sheet's flat surface at an absolute UE point (TryGetFlatWaterHeight by its landblock),
+	 *  including a tiled pond authored over terrain with no water corners. */
+	bool TryGetCoveredWaterHeight(const FVector2D& AbsoluteUeCm, float& OutHeightCm) const;
 	/** Seasonal leaves and mist share the same sheltered, unprotected parts of the committed sheet. */
 	bool TryGetShelteredWaterHeight(const FVector2D& Point, float& OutHeightCm) const;
 	/** A confirmed bank on the committed coverage mask. An absent or invalid tile is unknown. */

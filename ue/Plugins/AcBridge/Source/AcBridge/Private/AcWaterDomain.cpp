@@ -947,6 +947,12 @@ static bool TryGetShoreLandblock(const FVector2D& Point, uint32& OutWord)
 	return true;
 }
 
+bool UAcWaterDomain::TryGetCoveredWaterHeight(const FVector2D& AbsoluteUeCm, float& OutHeightCm) const
+{
+	uint32 Word = 0;
+	return TryGetShoreLandblock(AbsoluteUeCm, Word) && TryGetFlatWaterHeight(Word, AbsoluteUeCm, OutHeightCm);
+}
+
 bool UAcWaterDomain::TryGetShelteredWaterHeight(const FVector2D& Point, float& OutHeightCm) const
 {
 	// Read the last committed surface only. The water domain stages the next

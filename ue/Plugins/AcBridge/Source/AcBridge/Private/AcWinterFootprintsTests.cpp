@@ -170,4 +170,24 @@ bool FAcWinterPrintGroundTraceTest::RunTest(const FString&)
 		UAcWinterFootprints::ResolvePrintGround(*World, FVector(3000.0, 0.0, 1050.0), FlatBilinear, Ground));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterPrintWaterlineTest, "Mattekar.Seasons.WinterFootprints.Waterline",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterPrintWaterlineTest::RunTest(const FString&)
+{
+	const auto NoWater = [](float&) { return false; };
+	const auto Lake = [](float& OutSurface)
+	{
+		OutSurface = 1000.0f;
+		return true;
+	};
+	TestTrue(TEXT("Dry ground away from water prints"), UAcWinterFootprints::IsAboveWaterline(1000.0f, NoWater));
+	TestFalse(TEXT("A flooded cell's terrain at the surface does not print"),
+		UAcWinterFootprints::IsAboveWaterline(1000.0f, Lake));
+	TestFalse(TEXT("A lakebed below the surface does not print"), UAcWinterFootprints::IsAboveWaterline(910.0f, Lake));
+	TestFalse(TEXT("The wet margin of a bank does not print"), UAcWinterFootprints::IsAboveWaterline(1005.0f, Lake));
+	TestTrue(TEXT("A bank above the waterline prints"), UAcWinterFootprints::IsAboveWaterline(1040.0f, Lake));
+	return true;
+}
 #endif

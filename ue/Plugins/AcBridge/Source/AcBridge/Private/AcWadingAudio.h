@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcFootfallClock.h"
 #include "AcPreparedSounds.h"
 #include "Async/Future.h"
 #include "Math/Vector.h"
@@ -15,8 +16,9 @@ class UAudioComponent;
 class FAcWadingStride final
 {
 public:
-	// Advances the swish envelope every frame. Returns true when a splash is due.
-	bool Advance(const FAcWaterWadingWakeV1& Wake, float DeltaSeconds);
+	// Advances the swish envelope every frame. Returns true when a splash is due: when the drawn animation puts a
+	// foot down (#8649), else on a stride timer, and never in the air.
+	bool Advance(const FAcWaterWadingWakeV1& Wake, float DeltaSeconds, const FAcFootfall& Footfall = {});
 	float GetSplashGain() const { return Splash; }
 	float GetPushGain() const { return Push; }
 	bool IsPushing() const { return bMoving && SinceTravel < TravelGraceSeconds; }
@@ -39,7 +41,8 @@ class UAcWadingAudio final : public UObject
 public:
 	using FSpawn = TFunctionRef<UAudioComponent*(USoundWave&, float)>;
 	void BeginLoad();
-	void Update(const FAcWaterWadingWakeV1& Wake, const FVector& Location, float DeltaSeconds, FSpawn Spawn);
+	void Update(const FAcWaterWadingWakeV1& Wake, const FVector& Location, float DeltaSeconds,
+		const FAcFootfall& Footfall, FSpawn Spawn);
 	void Stop();
 
 private:

@@ -28,7 +28,8 @@ static constexpr float CrunchLevel = 0.17782794f; // -15 dB on the Winter crunch
 static constexpr float LeafScuffTrim = 0.12589254f; // -18 dB on the softer, peak-limited leaf takes.
 static constexpr int32 MaxStepVoices = 3;
 
-bool FAcSeasonStride::Advance(const FVector& BodyAbsoluteCm, bool bEnabled, float DeltaSeconds)
+bool FAcSeasonStride::Advance(const FVector& BodyAbsoluteCm, bool bEnabled, float DeltaSeconds,
+	const FAcFootfall& Footfall)
 {
 	if (DeltaSeconds <= 0.0f)
 	{
@@ -45,6 +46,24 @@ bool FAcSeasonStride::Advance(const FVector& BodyAbsoluteCm, bool bEnabled, floa
 		return false;
 	}
 	Speed = FMath::Lerp(Speed, Travel / DeltaSeconds, FMath::Min(1.0f, DeltaSeconds * 8.0f));
+	// A longer stride as the pace rises, so a run is quicker than a walk but never a drum roll.
+	const float Effort = FMath::Min(Speed / 700.0f, 1.0f);
+	// Shape each stride by speed before the bank trim.
+	Gain = FMath::Lerp(1.4f, 2.2f, FMath::Sqrt(Effort));
+	if (Footfall.bAirborne)
+	{
+		// No feet on the ground: nothing crunches until one lands, and the fallback stride starts again after it.
+		Phase = 0.0f;
+		bMoving = false;
+		return false;
+	}
+	if (Footfall.bClocked)
+	{
+		// The drawn animation decides: a step exactly when a foot it shows comes down.
+		Phase = 0.0f;
+		bMoving = Footfall.bPlant;
+		return bEnabled && Footfall.bPlant;
+	}
 	if (!bEnabled || Speed <= (bMoving ? StopSpeedCmPerSecond : StartSpeedCmPerSecond))
 	{
 		// Standing still or stepping off the snow lets the last crunch finish; the next stride starts fresh.
@@ -52,11 +71,7 @@ bool FAcSeasonStride::Advance(const FVector& BodyAbsoluteCm, bool bEnabled, floa
 		bMoving = false;
 		return false;
 	}
-	// A longer stride as the pace rises, so a run is quicker than a walk but never a drum roll.
-	const float Effort = FMath::Min(Speed / 700.0f, 1.0f);
 	const float StepsPerSecond = FMath::Clamp(Speed / FMath::Lerp(130.0f, 200.0f, Effort), 0.8f, 3.0f);
-	// Shape each stride by speed before the bank trim.
-	Gain = FMath::Lerp(1.4f, 2.2f, FMath::Sqrt(Effort));
 	if (!bMoving)
 	{
 		bMoving = true;
@@ -135,13 +150,13 @@ void UAcWinterAudio::ConsumeBank()
 }
 
 void UAcWinterAudio::UpdateSteps(const FVector& BodyAbsoluteCm, bool bOnSnow, bool bAutumn, float DeltaSeconds,
-	TFunctionRef<float()> SampleLitter, FSpawn Spawn)
+	const FAcFootfall& Footfall, TFunctionRef<float()> SampleLitter, FSpawn Spawn)
 {
 	ConsumeBank();
 	const float Trim = bAutumn ? LeafScuffTrim * CVarLeafScuffVolume.GetValueOnGameThread() :
 		CrunchLevel * CVarSnowCrunchVolume.GetValueOnGameThread();
 	const TArray<TObjectPtr<UAcRuntimeSoundWave>>& Takes = bAutumn ? Scuffs : Crunches;
-	if (!Stride.Advance(BodyAbsoluteCm, (bAutumn || bOnSnow) && Trim > 0.0f, DeltaSeconds) || Takes.IsEmpty())
+	if (!Stride.Advance(BodyAbsoluteCm, (bAutumn || bOnSnow) && Trim > 0.0f, DeltaSeconds, Footfall) || Takes.IsEmpty())
 	{
 		return;
 	}
@@ -246,6 +261,7 @@ void UAcWinterAudio::Stop()
 	StopRustle();
 	StopBed();
 	Stride = FAcSeasonStride();
+	Footfalls.Reset();
 	for (const TWeakObjectPtr<UAudioComponent>& Weak : Voices)
 	{
 		if (UAudioComponent* Voice = Weak.Get())
@@ -300,7 +316,7 @@ bool FAcLeafScuffTest::RunTest(const FString&)
 		for (int32 Index = 0; Index < 150; ++Index)
 		{
 			Body.X += 5.0;
-			Audio->UpdateSteps(Body, false, bAutumn, 0.02f,
+			Audio->UpdateSteps(Body, false, bAutumn, 0.02f, FAcFootfall{},
 				[&]() { ++Samples; return Coverage; },
 				[&](USoundWave&, float Level) -> UAudioComponent*
 				{
@@ -361,6 +377,35 @@ bool FAcWinterAudioTest::RunTest(const FString& Parameters)
 	Body.X += 50000.0f;
 	TestFalse(TEXT("A teleport makes no crunch"), Stride.Advance(Body, true, Dt));
 	TestEqual(TEXT("Standing after a teleport is quiet"), CountSteps(0.0f, true, 1.0f), 0);
+
+	// #8649: a jump that carries the body sideways is not a stride, from the timer or the animation.
+	CountSteps(800.0f, true, 1.0f);
+	FAcFootfall Air;
+	Air.bAirborne = true;
+	int32 AirSteps = 0;
+	for (int32 Index = 0; Index < 50; ++Index)
+	{
+		Body.X += 800.0f * Dt;
+		AirSteps += Stride.Advance(Body, true, Dt, Air) ? 1 : 0;
+	}
+	TestEqual(TEXT("No crunch while airborne"), AirSteps, 0);
+	Air.bClocked = true;
+	Air.bPlant = true;
+	TestFalse(TEXT("No crunch for a plant in the air"), Stride.Advance(Body, true, Dt, Air));
+
+	// #8649: with the drawn animation's plants, a crunch is exactly a plant, whatever the pace.
+	FAcFootfall Clocked;
+	Clocked.bClocked = true;
+	int32 ClockedSteps = 0;
+	for (int32 Index = 0; Index < 100; ++Index)
+	{
+		Body.X += 1400.0f * Dt;
+		Clocked.bPlant = Index % 6 == 0;
+		ClockedSteps += Stride.Advance(Body, true, Dt, Clocked) ? 1 : 0;
+	}
+	TestEqual(TEXT("One crunch per plant"), ClockedSteps, 17);
+	Clocked.bPlant = true;
+	TestFalse(TEXT("A plant off the snow is quiet"), Stride.Advance(Body, false, Dt, Clocked));
 	return true;
 }
 #endif

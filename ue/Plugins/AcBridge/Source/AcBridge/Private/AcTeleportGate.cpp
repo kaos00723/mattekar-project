@@ -34,6 +34,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetRenderingLibrary.h"
+#include "PipelineStateCache.h"
 #include "Camera/PlayerCameraManager.h"
 #include "UnrealClient.h"
 #include "Widgets/Images/SImage.h"
@@ -209,15 +210,7 @@ void UAcTeleportGate::ResetState()
 	InboundExitStartSeconds = 0.0;
 	bExitCueDispatched = false;
 	DestinationReadyStartSeconds = 0.0;
-	TunnelFrameCount = 0;
-	TunnelFramesBelow30 = 0;
-	TunnelFramesBelow45 = 0;
-	TunnelFrameSeconds = 0.0;
-	TunnelWorstFrameSeconds = 0.0;
-	TunnelPerfStartSeconds = 0.0;
-	TunnelWallSeconds = 0.0;
-	bTunnelPerfFrozen = false;
-	bTunnelPerfLogged = false;
+	ResetTunnelPerf(0.0);
 	bWarpStateInit = false;
 	bFastHold = false;
 	FastCell = 0;
@@ -281,6 +274,23 @@ void UAcTeleportGate::RequestFastHold(uint32 DestinationCellId, uint32 StartCell
 	FastRequestSeconds = FPlatformTime::Seconds();
 }
 
+void UAcTeleportGate::ResetTunnelPerf(double StartSeconds)
+{
+	TunnelFrameCount = 0;
+	TunnelFramesBelow30 = 0;
+	TunnelFramesBelow45 = 0;
+	TunnelFrameSeconds = 0.0;
+	TunnelWorstFrameSeconds = 0.0;
+	TunnelWorldFrames = 0;
+	TunnelWorldFrameSeconds = 0.0;
+	const FPSORuntimeCreationStats Pso = PipelineStateCache::GetPSORuntimeCreationStats();
+	TunnelPsoHitchesAtStart = Pso.GraphicsPSOHitches + Pso.ComputePSOHitches;
+	TunnelPerfStartSeconds = StartSeconds;
+	TunnelWallSeconds = 0.0;
+	bTunnelPerfFrozen = false;
+	bTunnelPerfLogged = false;
+}
+
 void UAcTeleportGate::LogTunnelPerf(double NowSeconds, const TCHAR* Reason)
 {
 	if (bTunnelPerfLogged || bWorldExitHold || TunnelFrameCount == 0)
@@ -294,10 +304,13 @@ void UAcTeleportGate::LogTunnelPerf(double NowSeconds, const TCHAR* Reason)
 		? double(TunnelFrameCount) / TunnelFrameSeconds : 0.0;
 	const double WorstFps = TunnelWorstFrameSeconds > 0.0
 		? 1.0 / TunnelWorstFrameSeconds : 0.0;
+	const FPSORuntimeCreationStats Pso = PipelineStateCache::GetPSORuntimeCreationStats();
+	const uint32 PsoHitches = Pso.GraphicsPSOHitches + Pso.ComputePSOHitches;
 	UE_LOG(LogAcTeleport, Log,
-		TEXT("[teleport-perf] dest=0x%04X reason=%s wall_ms=%.1f sampled_ms=%.1f sampled_frames=%u avg_fps=%.1f worst_fps=%.1f below30=%u below45=%u"),
+		TEXT("[teleport-perf] dest=0x%04X reason=%s wall_ms=%.1f sampled_ms=%.1f sampled_frames=%u avg_fps=%.1f worst_fps=%.1f below30=%u below45=%u world_frames=%u world_ms=%.1f pso_hitches=%u"),
 		DestLandblock, Reason, WallSeconds * 1000.0, TunnelFrameSeconds * 1000.0,
-		TunnelFrameCount, AverageFps, WorstFps, TunnelFramesBelow30, TunnelFramesBelow45);
+		TunnelFrameCount, AverageFps, WorstFps, TunnelFramesBelow30, TunnelFramesBelow45,
+		TunnelWorldFrames, TunnelWorldFrameSeconds * 1000.0, PsoHitches - TunnelPsoHitchesAtStart);
 	bTunnelPerfLogged = true;
 }
 
@@ -645,15 +658,6 @@ void UAcTeleportGate::BeginTransitionHold(UWorld* World, const FAcFrameContextV2
 	InboundExitStartSeconds = 0.0;
 	bExitCueDispatched = false;
 	DestinationReadyStartSeconds = 0.0;
-	TunnelFrameCount = 0;
-	TunnelFramesBelow30 = 0;
-	TunnelFramesBelow45 = 0;
-	TunnelFrameSeconds = 0.0;
-	TunnelWorstFrameSeconds = 0.0;
-	TunnelPerfStartSeconds = 0.0;
-	TunnelWallSeconds = 0.0;
-	bTunnelPerfFrozen = false;
-	bTunnelPerfLogged = false;
 	if (bWorldEntry)
 	{
 		// Consume the entry edge only once a hold actually owns it. A lapped teleport read, DebugHold,
@@ -673,7 +677,7 @@ void UAcTeleportGate::BeginTransitionHold(UWorld* World, const FAcFrameContextV2
 	// reveal; the bActive falling edge still ends the transition safely.
 	bSawClientExited = T.bClientExited;
 	HoldStartSeconds = FPlatformTime::Seconds();
-	TunnelPerfStartSeconds = HoldStartSeconds;
+	ResetTunnelPerf(HoldStartSeconds);
 	// A fast request belongs to the next inbound teleport only; any hold takes it, so a stale one cannot linger.
 	bFastHold = bFastRequestPending && !bWorldEntry && !bWorldExitWarp
 		&& HoldStartSeconds - FastRequestSeconds <= kFastHoldRequestSeconds;
@@ -745,15 +749,7 @@ void UAcTeleportGate::RefineDestination(const FAcTeleportState& T, uint32 Native
 				bInboundExitPlaying = false;
 				AcCameraArrival::Clear(Subsystem ? Subsystem->GetWorld() : nullptr); // this world's queued landing pulse dies with the cancelled arrival
 				InboundExitStartSeconds = 0.0;
-				TunnelFrameCount = 0;
-				TunnelFramesBelow30 = 0;
-				TunnelFramesBelow45 = 0;
-				TunnelFrameSeconds = 0.0;
-				TunnelWorstFrameSeconds = 0.0;
-				TunnelPerfStartSeconds = FPlatformTime::Seconds();
-				TunnelWallSeconds = 0.0;
-				bTunnelPerfFrozen = false;
-				bTunnelPerfLogged = false;
+				ResetTunnelPerf(FPlatformTime::Seconds());
 				UE_LOG(LogAcTeleport, Log,
 					TEXT("[teleport] destination changed during fixed exit -> return to tunnel"));
 			}
@@ -814,6 +810,11 @@ void UAcTeleportGate::SampleTunnelFrame(float Dt)
 		TunnelWorstFrameSeconds = FMath::Max(TunnelWorstFrameSeconds, FrameSeconds);
 		TunnelFramesBelow30 += FrameSeconds > (1.0 / 30.0) ? 1u : 0u;
 		TunnelFramesBelow45 += FrameSeconds > (1.0 / 45.0) ? 1u : 0u;
+		if (bLastFrameRenderedWorld)
+		{
+			++TunnelWorldFrames;
+			TunnelWorldFrameSeconds += FrameSeconds;
+		}
 	}
 }
 

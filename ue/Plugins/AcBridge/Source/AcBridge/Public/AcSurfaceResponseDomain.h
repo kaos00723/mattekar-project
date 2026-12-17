@@ -319,6 +319,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcSeasonDomain> Season = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<class UAcWaterDomain> Water = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<class UAcWinterFootprints> WinterFootprints = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcAssetLibrary> Assets;

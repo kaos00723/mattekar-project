@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcFootfallClock.h"
 #include "AcPreparedSounds.h"
 #include "Async/Future.h"
 #include "Math/Vector.h"
@@ -27,12 +28,13 @@ struct FAcWinterWindMix
 	float Level() const;
 };
 
-// Seasonal footfalls follow ground speed. Keep the cadence between leaf patches so
-// crossing several small clumps in one stride can never trigger several sounds.
+// Seasonal footfalls land when the drawn animation puts a foot down (#8649); without one they follow ground speed.
+// Keep the cadence between leaf patches so crossing several small clumps in one stride can never trigger several
+// sounds, and never step in the air.
 class FAcSeasonStride final
 {
 public:
-	bool Advance(const FVector& BodyAbsoluteCm, bool bEnabled, float DeltaSeconds);
+	bool Advance(const FVector& BodyAbsoluteCm, bool bEnabled, float DeltaSeconds, const FAcFootfall& Footfall = {});
 	float GetGain() const { return Gain; }
 
 	// The speed a stride starts at and the speed it stops below (cm/s): small pose shifts stay quiet.
@@ -59,7 +61,7 @@ public:
 
 	void BeginLoad();
 	void UpdateSteps(const FVector& BodyAbsoluteCm, bool bOnSnow, bool bAutumn, float DeltaSeconds,
-		TFunctionRef<float()> SampleLitter, FSpawn Spawn);
+		const FAcFootfall& Footfall, TFunctionRef<float()> SampleLitter, FSpawn Spawn);
 	void UpdateRustle(UWorld& World, UAcSpringPetalDomain* Trees, const AcWindGust::FState& Wind,
 		const FVector& Listener, float Weight, TFunctionRef<UAudioComponent*(USoundWave&, const FVector&, float)> Spawn);
 	void UpdateGeese(float Weight, float DayFraction, float DeltaSeconds,
@@ -67,6 +69,12 @@ public:
 	// Fades the bed in on Winter ground and out off it; true while the bed owns the ambience.
 	bool UpdateBed(UWorld& World, USoundClass& Bus, bool bWinterGround, const FAcWinterWindMix& Mix);
 	bool IsBedActive() const { return bBedActive; }
+	/** This frame's footfall for the player's steps (#8649): call once a frame, before UpdateSteps. */
+	FAcFootfall AdvanceFootfall(const FAcBridgeReader* Reader, const FAcAnimationCursorSampler::FSample& Cursor,
+		uint32 AnimState, double NowSeconds)
+	{
+		return Footfalls.Advance(Reader, Cursor, AnimState, NowSeconds);
+	}
 	void Stop();
 
 private:
@@ -102,6 +110,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> BedVoice = nullptr;
 	TArray<TWeakObjectPtr<UAudioComponent>> Voices;
 	FAcSeasonStride Stride;
+	FAcFootfallClock Footfalls;
 	int32 LastCrunch = INDEX_NONE;
 	int32 LastScuff = INDEX_NONE;
 	bool bBedActive = false;

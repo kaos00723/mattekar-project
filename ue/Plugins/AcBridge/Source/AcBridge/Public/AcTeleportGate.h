@@ -54,6 +54,8 @@ class ACBRIDGE_API UAcTeleportGate : public UAcDomain
 public:
 	/** True while the transition surface owns presentation for a live load. */
 	bool IsHolding() const { return bHolding; }
+	/** Seconds the current hold has covered the world (0 when not holding). */
+	double GetHoldSeconds(double NowSeconds) const { return bHolding ? NowSeconds - HoldStartSeconds : 0.0; }
 #if WITH_DEV_AUTOMATION_TESTS
 	bool OwnsRetailPortalSurface(const SWidget& Widget) const;
 #endif
@@ -128,7 +130,16 @@ private:
 	double BiomeWaitStartSeconds = 0.0;
 	double BiomeWaitHoldStart = 0.0;
 	bool bBiomeGraceLogged = false;
+	/**
+	 * Background PSO precaching holds an otherwise ready destination until it drains, for at most a
+	 * grace period, so the first exposed frames do not wait on pipeline creation (#8607).
+	 */
+	bool ResolvePsoReadiness(uint32 PendingPsoPrecaches, bool bOthersReady, double NowSeconds);
+	double PsoWaitStartSeconds = 0.0;
+	double PsoWaitHoldStart = 0.0;
+	bool bPsoGraceLogged = false;
 	friend class FAcTeleportGateBiomeGraceTest;
+	friend class FAcTeleportGatePsoDrainTest;
 	friend class FAcPortalWorldRenderingTest;
 	friend class FAcPortalLogoutLifecycleTest;
 	friend class FAcNativeLogoutWorldSourceSyncTest;
@@ -142,9 +153,14 @@ private:
 	bool IsWorldExitSnapshot(const FAcPreWorldSnapshotState& Snapshot);
 	void ConfirmWorldExit(double Now);
 	bool AdvanceWorldExitVisual(class UWorld* World, double Now);
-	bool ShouldSuspendCoveredWorld(bool bEligible, double NowSeconds);
+	/** PendingPsoPrecaches defers a periodic covered render while background PSO compiles run. */
+	bool ShouldSuspendCoveredWorld(bool bEligible, double NowSeconds, uint32 PendingPsoPrecaches = 0);
 	double LastCoveredWorldRenderSeconds = 0.0;
 	void SetCoveredWorldRenderingSuspended(bool bSuspend);
+	/** Frame generation is held off while the covered world renders only periodically. */
+	void SetFrameGenerationSuspended(bool bSuspend);
+	bool bFrameGenerationSuspended = false;
+	bool bLastFrameRenderedWorld = true; // the decision for the frame whose time SampleTunnelFrame sees next
 	void StartHoldFade(class UWorld* World);
 	void RevealFade(class UWorld* World);
 	// Dispatch the portal exit interface cue at most once per transition. The cue leads the visible
@@ -323,10 +339,15 @@ private:
 	uint32 TunnelFramesBelow45 = 0;
 	double TunnelFrameSeconds = 0.0;
 	double TunnelWorstFrameSeconds = 0.0;
+	uint32 TunnelWorldFrames = 0;    // sampled frames that also rendered the covered world
+	double TunnelWorldFrameSeconds = 0.0;
+	uint32 TunnelPsoHitchesAtStart = 0; // the engine's running graphics + compute PSO hitch count
 	double TunnelPerfStartSeconds = 0.0;
 	double TunnelWallSeconds = 0.0;
 	bool   bTunnelPerfFrozen = false;
 	bool   bTunnelPerfLogged = false;
+	/** Restart the tunnel performance sample at StartSeconds. */
+	void ResetTunnelPerf(double StartSeconds);
 
 	// Teleport-seq edge latch (mirrors the bridge one-shot channels): the first observation
 	// only records the seq so an in-progress transition present at attach never starts a

@@ -831,6 +831,89 @@ bool FAcBackgroundAppraisalWorldCreatureTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8646: the creature the target's open Details show is appraised again every LiveRefreshSeconds during a fight (retail's
+// gmExaminationUI::UseTime), ahead of a hovered item, whatever else the player is doing, so its Health follows the bar.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBackgroundAppraisalLiveCreatureTest,
+	"Mattekar.Inventory.BackgroundAppraisal.LiveCreature",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcBackgroundAppraisalLiveCreatureTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcBackgroundAppraisalTest;
+	constexpr int64 Turkey = 0x80001236;
+	UAcUiInventoryModel* Model = MakeModel();
+	FAcBackgroundAppraisalQueue Queue;
+	FAcBackgroundAppraisalFocus Focus;
+	Focus.LiveIid = Turkey;
+	Queue.SetHovered(Bread, 10.0);
+
+	// The player is attacking: every swing is a player command, which holds the rest of the queue.
+	FAcBackgroundAppraisalGate Fighting = OpenGate();
+	Fighting.SecondsSincePlayerCommand = 0.1;
+	double Now = 11.0;
+	int64 Iid = 0;
+	TestEqual(TEXT("an attack does not hold it"), Queue.Next(*Model, Fighting, Focus, Now, Iid), EAcBackgroundAppraisalHold::None);
+	TestEqual(TEXT("the examined creature goes first"), Iid, Turkey);
+	Queue.NoteQueued(Iid, Now);
+	TestEqual(TEXT("one at a time"), Queue.Next(*Model, Fighting, Focus, Now + 0.1, Iid), EAcBackgroundAppraisalHold::InFlight);
+	Queue.NoteAppraisal(Turkey, Now + 0.1);
+
+	// Answered: not again before retail's interval, and the attacks still hold everything else.
+	TestEqual(TEXT("the rest stays held by the attacks"), Queue.Next(*Model, Fighting, Focus, Now + 0.2, Iid),
+		EAcBackgroundAppraisalHold::PlayerCommand);
+	TestEqual(TEXT("between refreshes the hovered item goes"), Cycle(Queue, *Model, Focus, Now + 0.3, 1u), Bread);
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("then the creature again"), Cycle(Queue, *Model, Focus, Now, 2u), Turkey);
+
+	// A deferring bridge (an MCP hold) is not asked again at the live cadence, only after the refusal backoff.
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("the creature again"), Queue.Next(*Model, Fighting, Focus, Now, Iid), EAcBackgroundAppraisalHold::None);
+	TestEqual(TEXT("the turkey"), Iid, Turkey);
+	Queue.NoteSent(Iid, 3u, Now);
+	Queue.NoteAck(3u, AC_APPRAISAL_ACK_DEFERRED, Now);
+	Queue.Next(*Model, Fighting, Focus, Now + FAcBackgroundAppraisalQueue::LiveRefreshSeconds + 0.1, Iid);
+	TestNotEqual(TEXT("a deferred request waits out the refusal backoff"), Iid, Turkey);
+	Now += FAcBackgroundAppraisalQueue::RefusedRetrySeconds;
+	TestEqual(TEXT("then asks again"), Cycle(Queue, *Model, Focus, Now, 4u), Turkey);
+
+	// An admin command's target holds it: the appraisal would replace it as the server's last-appraised object. The
+	// admin command is a player command too, and input may be disabled or an operation pending at the same time.
+	FAcBackgroundAppraisalGate Admin = OpenGate();
+	Admin.SecondsSinceAdminTargetUse = 1.0;
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	Queue.Next(*Model, Admin, Focus, Now, Iid);
+	TestNotEqual(TEXT("an admin target holds it"), Iid, Turkey);
+	Admin.SecondsSincePlayerCommand = 1.0;
+	Admin.bInputDisabled = true;
+	Admin.bOperationPending = true;
+	Queue.Next(*Model, Admin, Focus, Now, Iid);
+	TestNotEqual(TEXT("an admin target holds it behind the other reasons too"), Iid, Turkey);
+
+	// Retail asks whatever else the player is doing: chat entry or the window in the background (disabled input) and
+	// a pending inventory operation do not hold it. Only a world not yet complete does.
+	FAcBackgroundAppraisalGate Busy = OpenGate();
+	Busy.bInputDisabled = true;
+	Busy.bOperationPending = true;
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("nothing the player does holds it"), Queue.Next(*Model, Busy, Focus, Now, Iid),
+		EAcBackgroundAppraisalHold::None);
+	TestEqual(TEXT("the creature again"), Iid, Turkey);
+	Queue.NoteQueued(Iid, Now);
+	Queue.NoteAppraisal(Turkey, Now);
+	FAcBackgroundAppraisalGate Loading;
+	Now += FAcBackgroundAppraisalQueue::LiveRefreshSeconds;
+	TestEqual(TEXT("an incomplete world holds it"), Queue.Next(*Model, Loading, Focus, Now, Iid),
+		EAcBackgroundAppraisalHold::IncompleteSnapshot);
+
+	// Out of the fight (or the Details folded), the domain offers no live creature and nothing asks for it.
+	Focus.LiveIid = 0;
+	Queue.ClearHovered(Bread);
+	Queue.Next(*Model, OpenGate(), Focus, Now + 10.0, Iid);
+	TestNotEqual(TEXT("no refresh without a live creature"), Iid, Turkey);
+	return true;
+}
+
 // #4783: with no window that shows owned items up, the queue sweeps none of them -- not the selected item, not a
 // vendor's sell candidates, not the open pack, not the rest -- yet the hovered item and the world creature still go.
 // Each sweep appraisal is a server round trip and becomes the server's last-appraised object.

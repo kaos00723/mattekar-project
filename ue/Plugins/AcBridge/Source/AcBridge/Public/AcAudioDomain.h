@@ -67,6 +67,8 @@ class UAcWadingAudio;
 class UAcWinterAudio;
 class UAcSpringDawnAudio;
 class UAcSpringPetalDomain;
+class UAcCharacterPresentationDomain;
+struct FAcFootfall;
 namespace AcWindGust { struct FState; }
 class UAcSeasonDomain;
 class UAcWaterDomain;
@@ -276,6 +278,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcWaterDomain> Water = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcSeasonDomain> Season = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcSpringPetalDomain> LeafSources = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcCharacterPresentationDomain> CharacterPresentation = nullptr; // the drawn step clock (#8649)
 	UPROPERTY(Transient) TObjectPtr<UAcWorldStreamer> WorldStreamer;
 	UPROPERTY(Transient) TObjectPtr<UAcAssetLibrary> Assets; // MPC_AcWeather, the wind the Sho gate bells ring in
 	UPROPERTY(Transient) TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem;
@@ -637,7 +640,7 @@ private:
 	void UpdateCrickets(UWorld& World, float Activity);
 	void StopCrickets();
 	bool bWinterBedOwnsAmbience = false;
-	void UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind);
+	void UpdateSeasonAudio(const FAcFrameContextV2& Ctx, const AcWindGust::FState& Wind, const FAcFootfall& Footfall);
 	void UpdateExteriorAudio(const FAcFrameContextV2& Ctx);
 	void StopExteriorAudio();
 

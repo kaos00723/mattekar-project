@@ -237,6 +237,15 @@ namespace AcUpscalerPolicy
 	 */
 	FResolved Apply(const FRequest& Request, const FAvailability& Availability);
 
+	/**
+	 * Hold every frame generator off without changing the player's choice, and give it back.
+	 * Portal space renders its covered world only a few times a second; a running generator
+	 * sees the frames between without depth or motion vectors and switches itself off and on
+	 * each time, re-creating its resources (#8607). Apply honours the suspension and records
+	 * the choice; resuming switches on what the last Apply chose.
+	 */
+	void SetFrameGenerationSuspended(bool bSuspended);
+
 	/** Player-facing name of a resolved (never Auto) upscaler. */
 	FText UpscalerDisplayName(EAcUpscaler Upscaler);
 

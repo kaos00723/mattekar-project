@@ -428,6 +428,18 @@ bool FAcUpscalerPolicyApplyTest::RunTest(const FString&)
 					static_cast<uint32>(VSync->GetFlags() & ECVF_SetByMask),
 					static_cast<uint32>(ECVF_SetByGameOverride));
 			}
+			// Portal space suspends the generator without touching the choice: a settings apply
+			// during the suspension keeps it off, and resuming brings back the level last applied.
+			SetFrameGenerationSuspended(true);
+			TestEqual(TEXT("suspended DLSS-FG is off"), Dlssg->GetInt(), 0);
+			Apply(Request, DlssFg);
+			TestEqual(TEXT("an apply while suspended keeps DLSS-FG off"), Dlssg->GetInt(), 0);
+			SetFrameGenerationSuspended(false);
+			TestEqual(TEXT("resumed DLSS-FG is on"), Dlssg->GetInt(), 1);
+			if (Frames != nullptr)
+			{
+				TestEqual(TEXT("resumed at the applied level"), Frames->GetInt(), 1);
+			}
 			// ...and handed back as soon as frame generation stops, with the player's value at
 			// the engine's game-setting priority -- otherwise the VSync row would be locked out
 			// for the rest of the session. Whatever outranked the game setting before the hold

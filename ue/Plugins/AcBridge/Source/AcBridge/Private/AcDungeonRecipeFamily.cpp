@@ -10,6 +10,7 @@
 #include "AcWorldStreamerTypes.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonValue.h"
+#include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 #include "Util/AcPresentationAssetLoad.h"
@@ -425,6 +426,20 @@ void FAcDungeonRecipeFamily::WaitForSnapshot()
 	}
 }
 
+#if WITH_EDITOR
+static bool IsAnyArtCompiling(const UAcDungeonRecipe& Recipe)
+{
+	for (const FSoftObjectPath& Path : Recipe.ArtPaths())
+	{
+		if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Path.ResolveObject()); Mesh && Mesh->IsCompiling())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+#endif
+
 bool FAcDungeonRecipeFamily::HasSettled()
 {
 	if (bSettled) { return true; }
@@ -448,6 +463,11 @@ bool FAcDungeonRecipeFamily::HasSettled()
 		ArtLoad->Request(Recipe->ArtPaths());
 	}
 	if (!ArtLoad->IsComplete()) { return false; }
+#if WITH_EDITOR
+	// The editor compiles a freshly loaded mesh asynchronously, and the snapshot reads its render data and materials on a
+	// worker: wait for those meshes rather than race their build (#8654). A cooked game never compiles meshes.
+	if (!SnapshotTask.IsValid() && IsAnyArtCompiling(*Recipe)) { return false; }
+#endif
 	// The snapshot only reads the recipe and its loaded art, which both loads keep resident until it is done.
 	if (!SnapshotTask.IsValid())
 	{

@@ -67,8 +67,8 @@ namespace
 	// they hide assembly and must drain the destination window before releasing the client.
 	TAutoConsoleVariable<float> CVarStreamBudgetMs(TEXT("ac.stream.BudgetMs"), 3.0f,
 		TEXT("Shared per-tick travel budget (ms) for spawning world content. 0 = unbounded (spawn all)."));
-	TAutoConsoleVariable<float> CVarStreamPortalBudgetMs(TEXT("ac.stream.PortalBudgetMs"), 2.0f,
-		TEXT("Per-system per-tick budget (ms) while the destination is held in portal space. 0 = unbounded."));
+	TAutoConsoleVariable<float> CVarStreamPortalBudgetMs(TEXT("ac.stream.PortalBudgetMs"), 0.5f,
+		TEXT("Per-system per-tick budget (ms) while the destination is held in portal space; a long hold raises it to 2 ms. 0 = unbounded."));
 	// Portal exit requires scenery only in the immediately visible neighborhood. The full scenery
 	// window (AcGroundWindow) remains desired and continues under the ordinary travel budget after release.
 	constexpr int32 PortalSceneryReadyRadius = 3;
@@ -363,7 +363,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// blocks to finish) and outside the shared spawn budget.
 	TickRoadPaving(Tick.bHavePlayerLandblock, Tick.PlayerLandblock, Tick.bIndoors);
 	const float EffectiveBudgetMs = Tick.bPortalBulk
-		? CVarStreamPortalBudgetMs.GetValueOnGameThread()
+		? AcWorldStreamerPrivate::PortalSpawnBudgetMs(CVarStreamPortalBudgetMs.GetValueOnGameThread(), TeleportGate ? TeleportGate->GetHoldSeconds(FPlatformTime::Seconds()) : 0.0)
 		: CVarStreamBudgetMs.GetValueOnGameThread();
 	const double BudgetSec = AcHoldPacing::ScaleSeconds(FMath::Max(0.0f, EffectiveBudgetMs) / 1000.0, HoldBudgetScale);
 	FStreamSpawnBudget SpawnBudget(BudgetSec, Tick.bPortalBulk, NextTravelSpawnSystem, FPlatformTime::Seconds());

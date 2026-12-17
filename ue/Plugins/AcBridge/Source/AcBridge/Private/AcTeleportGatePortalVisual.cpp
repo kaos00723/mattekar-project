@@ -34,6 +34,7 @@
 #include "Materials/MaterialInterface.h"
 #include "AcCameraDomain.h"
 #include "Kismet/KismetRenderingLibrary.h"
+#include "PipelineStateCache.h"
 #include "UnrealClient.h"
 #include "Scalability.h"
 #include "Widgets/Images/SImage.h"
@@ -731,9 +732,16 @@ void UAcTeleportGate::UpdatePortal(UWorld* World, float Alpha, float Warp)
 	}
 	// Periodically render the covered destination during loading; every exit
 	// frame renders normally before the first exposed world pixel.
-	SetCoveredWorldRenderingSuspended(ShouldSuspendCoveredWorld(bOpaqueCover && !bDestinationReady
+	const bool bCoveredPhase = bOpaqueCover && !bDestinationReady
 		&& !bInboundExitPlaying && !bRevealing && !bWorldExitHold && !bDebugWarpActive
-		&& CVarPortalRenderCoveredWorld.GetValueOnGameThread() == 0, FPlatformTime::Seconds()));
+		&& CVarPortalRenderCoveredWorld.GetValueOnGameThread() == 0;
+	const bool bSuspendWorld = ShouldSuspendCoveredWorld(bCoveredPhase, FPlatformTime::Seconds(),
+		PipelineStateCache::NumActivePrecacheRequests());
+	SetCoveredWorldRenderingSuspended(bSuspendWorld);
+	bLastFrameRenderedWorld = !bSuspendWorld;
+	// A frame generator would switch itself off and on around every periodic render; hold it off
+	// until the world renders every frame again (the destination is ready, still under the cover).
+	SetFrameGenerationSuspended(bCoveredPhase);
 	if (CaptureComp)
 	{
 		// Deferred scene captures are serviced by the main view renderer, which is
@@ -1090,6 +1098,7 @@ void UAcTeleportGate::DespawnPortal()
 void UAcTeleportGate::ReleasePortalVisual()
 {
 	SetCoveredWorldRenderingSuspended(false);
+	SetFrameGenerationSuspended(false);
 	bDebugWarpActive = false;
 	// A queued landing pulse belongs to the released visual.
 	AcCameraArrival::Clear(Subsystem ? Subsystem->GetWorld() : nullptr);

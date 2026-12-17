@@ -236,6 +236,18 @@ EAcBackgroundAppraisalHold FAcBackgroundAppraisalQueue::Next(const UAcUiInventor
 		return EAcBackgroundAppraisalHold::InFlight;
 	}
 	const EAcBackgroundAppraisalHold Hold = GateHold(Gate);
+	// #8646: the examined creature in a fight, on retail's own clock (gmExaminationUI::UseTime asks whatever else the
+	// player is doing): only a world not yet complete holds it, and an admin command's target, which the appraisal
+	// would replace as the server's last-appraised object.
+	// The admin deadline is read on its own: GateHold names an earlier reason first, and an admin command is also a
+	// player command.
+	if (Focus.LiveIid > 0 && Gate.bSnapshotComplete && Gate.SecondsSinceAdminTargetUse >= AdminTargetHoldSeconds &&
+		Now >= NextSubmissionSeconds && Now >= NextLiveSeconds && !IsGivenUp(Focus.LiveIid, Now))
+	{
+		NextLiveSeconds = Now + LiveRefreshSeconds;
+		OutIid = Focus.LiveIid;
+		return EAcBackgroundAppraisalHold::None;
+	}
 	if (Hold != EAcBackgroundAppraisalHold::None && Hold != EAcBackgroundAppraisalHold::AdminTarget)
 	{
 		return Hold;
@@ -379,4 +391,9 @@ void FAcBackgroundAppraisalQueue::Finish(EOutcome Outcome, double Now)
 	InFlightSeq = 0u;
 	Deadline = 0.0;
 	NextAllowedSeconds = Now + (Outcome == EOutcome::Refused ? RefusedRetrySeconds : SpacingSeconds);
+	if (Outcome == EOutcome::Refused)
+	{
+		// #8646: a bridge that defers every request (an MCP hold) is not asked again at the live cadence either.
+		NextLiveSeconds = FMath::Max(NextLiveSeconds, NextAllowedSeconds);
+	}
 }

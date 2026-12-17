@@ -271,6 +271,54 @@ namespace
 	}
 }
 
+// The frame generators the last Apply chose, and whether a caller holds them off for now
+// (AcUpscalerPolicy::SetFrameGenerationSuspended). Zero frames means that generator is off.
+namespace
+{
+struct FFrameGenerators
+{
+	int32 DlssFrames = 0;
+	bool bFsr = false;
+	int32 XessFrames = 0;
+};
+}
+static FFrameGenerators ChosenFrameGenerators;
+static bool bFrameGenerationSuspended = false;
+
+static void DisableFrameGenerators(const FFrameGenerators& Keep)
+{
+	if (Keep.DlssFrames == 0)
+	{
+		SetCVarInt(CVarDlssgEnable, 0);
+	}
+	if (!Keep.bFsr)
+	{
+		SetCVarInt(CVarFsrFiEnabled, 0);
+	}
+	if (Keep.XessFrames == 0)
+	{
+		SetCVarInt(CVarXefgEnabled, 0);
+	}
+}
+
+static void EnableFrameGenerators(const FFrameGenerators& Generators)
+{
+	if (Generators.DlssFrames > 0)
+	{
+		SetCVarInt(CVarDlssgFramesToGenerate, Generators.DlssFrames);
+		SetCVarInt(CVarDlssgEnable, 1);
+	}
+	if (Generators.bFsr)
+	{
+		SetCVarInt(CVarFsrFiEnabled, 1);
+	}
+	if (Generators.XessFrames > 0)
+	{
+		SetCVarInt(CVarXefgMaxFrames, Generators.XessFrames);
+		SetCVarInt(CVarXefgEnabled, 1);
+	}
+}
+
 namespace AcUpscalerPolicy
 {
 	FAvailability Query()
@@ -679,20 +727,14 @@ namespace AcUpscalerPolicy
 		const bool bDlssFgActive = R.DlssFrameGeneration != EAcDlssFrameGeneration::Off;
 		const bool bFsrFgActive = R.FsrFrameGeneration != EAcFsrFrameGeneration::Off;
 		const bool bXessFgActive = R.XessFrameGeneration != EAcXessFrameGeneration::Off;
+		ChosenFrameGenerators.DlssFrames = bDlssFgActive ? DlssGeneratedFrames(R.DlssFrameGeneration) : 0;
+		ChosenFrameGenerators.bFsr = bFsrFgActive;
+		ChosenFrameGenerators.XessFrames = bXessFgActive ? XessGeneratedFrames(R.XessFrameGeneration) : 0;
+		// While suspended every generator stays off; the choice above comes back on resume.
+		const FFrameGenerators Running = bFrameGenerationSuspended ? FFrameGenerators{} : ChosenFrameGenerators;
 		// Frame generators off BEFORE the upscalers move, so no frame runs a generator whose
 		// reconstructor has just been switched away; the winner comes back on at the end.
-		if (!bDlssFgActive)
-		{
-			SetCVarInt(CVarDlssgEnable, 0);
-		}
-		if (!bFsrFgActive)
-		{
-			SetCVarInt(CVarFsrFiEnabled, 0);
-		}
-		if (!bXessFgActive)
-		{
-			SetCVarInt(CVarXefgEnabled, 0);
-		}
+		DisableFrameGenerators(Running);
 		// Exactly one temporal upscaler may be active: turn the others off before the winner
 		// on (the FSR plugin documents that two enabled third-party upscalers are unsafe).
 		if (R.Upscaler != EAcUpscaler::DLSS)
@@ -736,20 +778,7 @@ namespace AcUpscalerPolicy
 			// XeLL has no boost mode: On and On + Boost both turn it on.
 			SetCVarInt(CVarXellEnabled, R.LowLatency != EAcLowLatencyMode::Off ? 1 : 0);
 		}
-		if (bDlssFgActive)
-		{
-			SetCVarInt(CVarDlssgFramesToGenerate, DlssGeneratedFrames(R.DlssFrameGeneration));
-			SetCVarInt(CVarDlssgEnable, 1);
-		}
-		if (bFsrFgActive)
-		{
-			SetCVarInt(CVarFsrFiEnabled, 1);
-		}
-		if (bXessFgActive)
-		{
-			SetCVarInt(CVarXefgMaxFrames, XessGeneratedFrames(R.XessFrameGeneration));
-			SetCVarInt(CVarXefgEnabled, 1);
-		}
+		EnableFrameGenerators(Running);
 		if (R.bVSyncForcedOff)
 		{
 			HoldVSyncOff();
@@ -852,5 +881,25 @@ namespace AcUpscalerPolicy
 		static const TArray<EAcUpscaler> Order = {
 			EAcUpscaler::Auto, EAcUpscaler::DLSS, EAcUpscaler::FSR, EAcUpscaler::XeSS, EAcUpscaler::TSR};
 		return Order;
+	}
+
+	void SetFrameGenerationSuspended(bool bSuspended)
+	{
+		if (bFrameGenerationSuspended == bSuspended)
+		{
+			return;
+		}
+		bFrameGenerationSuspended = bSuspended;
+		if (bSuspended)
+		{
+			DisableFrameGenerators(FFrameGenerators{});
+		}
+		else
+		{
+			EnableFrameGenerators(ChosenFrameGenerators);
+		}
+		UE_LOG(LogAcCamera, Log, TEXT("Frame generation %s (DLSS %d, FSR %d, XeFG %d generated)"),
+			bSuspended ? TEXT("suspended") : TEXT("resumed"), ChosenFrameGenerators.DlssFrames,
+			ChosenFrameGenerators.bFsr ? 1 : 0, ChosenFrameGenerators.XessFrames);
 	}
 }

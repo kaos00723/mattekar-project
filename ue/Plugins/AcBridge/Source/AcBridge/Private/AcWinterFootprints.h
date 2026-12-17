@@ -5,6 +5,7 @@
 #include "UObject/Object.h"
 #include "AcWinterFootprints.generated.h"
 
+class UAcWaterDomain;
 class UAcWorldStreamer;
 class UDecalComponent;
 class UTexture2D;
@@ -28,12 +29,16 @@ class UAcWinterFootprints final : public UObject
 
 public:
 	void Update(UWorld& World, UAcWorldStreamer& Streamer, const FAcEnvironmentContactFrame& Contacts,
-		const FVector& Player, double Seconds, float Winter, bool bPlayerInEnvCell = false);
+		const FVector& Player, double Seconds, float Winter, bool bPlayerInEnvCell = false,
+		const UAcWaterDomain* Water = nullptr);
 	void Clear();
 	void AddGrassPresses(TArray<FAcBiomeRestingPressV1::FStamp>& Presses) const;
 	/** Trace the drawn terrain surface under a sole, falling back to the bilinear heightfield only when collision is absent. */
 	static bool ResolvePrintGround(const UWorld& World, const FVector& SoleAbsoluteCm,
 		TFunctionRef<bool(float&)> BilinearFallbackFn, float& OutGroundZ);
+	/** Whether print ground stands clear of the terrain waterline. A flooded cell's terrain sits at the water surface
+	 *  (the client sinks a wader below it), so a print there would draw on the water (#8652). */
+	static bool IsAboveWaterline(float GroundZ, TFunctionRef<bool(float&)> WaterSurfaceFn);
 
 private:
 	friend class FAcWinterPressBudgetTest;

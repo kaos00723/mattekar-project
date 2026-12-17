@@ -695,6 +695,17 @@ public:
 	/** Last appraisal received for the current selection; Iid 0 means no cached appraisal. */
 	UFUNCTION(BlueprintPure, Category = "Mattekar|UI")
 	const FAcUiAppraisal& GetLastAppraisal() const { return LastAppraisal; }
+	/**
+	 * #8646: the selected creature or character whose appraisal the target's open Details show (0 for none), which the
+	 * background appraisal queue keeps current during a fight as retail's examination panel does.
+	 */
+	void SetLiveAppraisalIid(int64 Iid) { LiveAppraisalIid = Iid; }
+	/** The live appraisal's object while it is still the selection's, else 0. */
+	int64 GetLiveAppraisalIid() const
+	{
+		return LiveAppraisalIid != 0 && Selection.bValid && Selection.bHasTarget && Selection.SelectedIid == LiveAppraisalIid
+			? LiveAppraisalIid : 0;
+	}
 	/** The level an appraisal gave this creature or player, 0 when none has (or it had none). */
 	int32 FindKnownLevel(int64 Iid) const;
 	/** A creature appraisal of Iid came in this session, with or without a level (a failed Assess has none). */
@@ -855,6 +866,7 @@ private:
 	FAcUiVitals Vitals;
 	/** Last structured appraisal, cleared whenever selection identity changes or the bridge is lost. */
 	FAcUiAppraisal LastAppraisal;
+	int64 LiveAppraisalIid = 0;
 	/** Each appraised creature's level (0: its appraisal had none or failed), whoever asked; cleared with the session. */
 	TMap<int64, int32> KnownCreatureLevels;
 	/** v163: each portal an appraisal answered for (its item type says portal), so it is asked about once. */
