@@ -197,9 +197,11 @@ bool FAcSeasonTerrainCoverTest::RunTest(const FString&)
 {
 	const TSet<int32> Full = {1, 3, 9, 14, 21};
 	const TSet<int32> Partial = {4, 5, 7, 8, 13};
+	const TSet<int32> BareRockAndClay = {0, 24}; // #8575
 	for (int32 Type = 0; Type < AcSeasonTerrainCover::TerrainTypeCount; ++Type)
 	{
-		const float Expected = Full.Contains(Type) ? 1.0f : Partial.Contains(Type) ? 0.5f : 0.0f;
+		const float Expected = Full.Contains(Type) ? 1.0f : Partial.Contains(Type) ? 0.5f :
+			BareRockAndClay.Contains(Type) ? 0.4f : 0.0f;
 		TestEqual(FString::Printf(TEXT("winter cover of terrain type %d"), Type),
 			AcSeasonTerrainCover::Winter(static_cast<uint8>(Type)), Expected);
 	}

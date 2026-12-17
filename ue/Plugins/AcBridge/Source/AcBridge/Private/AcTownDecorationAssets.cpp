@@ -680,6 +680,7 @@ void UAcWorldStreamer::ResetTownDecorationAssets()
 {
 	SandEntranceDressing = nullptr;
 	SandEntranceShell.Reset();
+	SandEntranceFit.Reset(); // waits out a worker still reading the shell
 	for (auto& Pair : TownDecorationLoads)
 	{
 		if (Pair.Value && Pair.Value->Handle) { Pair.Value->Handle->CancelHandle(); }

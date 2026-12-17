@@ -57,17 +57,7 @@ float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
 			? AcWinterShelter::CountBlock(Terrain->Terrain, Dimension, AcWinterShelter::RegionAt(Word))
 			: AcWinterShelter::FBlockClimate{};
 	};
-	// #8138: the desert's ground, the same window the Spring aridity reads.
-	const auto AridGround = [this, Dimension](int32 X, int32 Y)
-	{
-		if (X < 0 || Y < 0 || X >= BlocksPerSide || Y >= BlocksPerSide)
-		{
-			return FBlockGround{};
-		}
-		const FAcLandblockTerrain* Terrain = FindRenderTerrain(static_cast<uint32>(X << 8 | Y));
-		return Terrain ? CountBlock(Terrain->Terrain, Dimension) : FBlockGround{};
-	};
-	return Sample(AcXM, AcYM, [this, &Ground, &AridGround](int32 X, int32 Y)
+	return Sample(AcXM, AcYM, [this, &Ground](int32 X, int32 Y)
 	{
 		const int32 Clamped = BlocksPerSide - 1;
 		const int32 BlockX = FMath::Clamp(X, 0, Clamped);
@@ -75,8 +65,9 @@ float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
 		float& Value = WinterShelterBlocks[BlockX * BlocksPerSide + BlockY];
 		if (Value < 0.0f)
 		{
+			// #8138: joined with the desert's Spring aridity, block by block.
 			Value = AcWinterShelter::Combine(AcWinterShelter::BlockValue(BlockX, BlockY, Ground),
-				BlockValue(BlockX, BlockY, AridGround));
+				SpringAridityBlock(BlockX, BlockY));
 		}
 		return Value;
 	});
@@ -88,16 +79,6 @@ bool UAcWorldStreamer::IsWinterClimateProtected(uint32 LandblockWord) const
 	return UAcSeasonDomain::IsClimateProtectedLandblock(LandblockWord) ||
 		SampleWinterShelter(((LandblockWord >> 8) & 0xff) * BlockM + 0.5 * BlockM,
 			(LandblockWord & 0xff) * BlockM + 0.5 * BlockM) >= AcWinterShelter::ShelteredAt;
-}
-
-AcAutumnGround::FGrassField::FGrassField(uint32 Landblock, const UAcWorldStreamer* Streamer)
-{
-	if (!Streamer)
-	{
-		return;
-	}
-	Open = OpenCorners((Landblock >> 8) & 0xff, Landblock & 0xff);
-	Shelter = AcWinterShelter::ShelterCorners(*Streamer, Landblock);
 }
 
 FLinearColor AcWinterShelter::ShelterCorners(const UAcWorldStreamer& Streamer, uint32 Word)

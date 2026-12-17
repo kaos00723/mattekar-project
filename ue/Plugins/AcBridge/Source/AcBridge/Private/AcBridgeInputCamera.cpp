@@ -829,7 +829,9 @@ void UAcBridgeInput::RefreshOriginalViewAlternateArrows()
 	{
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(OriginalViewAlternateCameraKeys); ++Index)
 		{
-			if (IsArrowKeyHeld(OriginalViewAlternateCameraKeys[Index].Key))
+			// An arrow held through a transition turns the camera only after its release.
+			const FKey& Arrow = OriginalViewAlternateCameraKeys[Index].Key;
+			if (IsArrowKeyHeld(Arrow) && !IsKeyAwaitingRelease(Arrow))
 			{
 				OriginalViewAlternateArrowMask |= 1u << Index;
 			}

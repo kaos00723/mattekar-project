@@ -411,7 +411,19 @@ FAcDungeonRecipeFamily::FAcDungeonRecipeFamily(const FSoftObjectPath& InRecipe)
 	Session = MakeShared<AcDungeonRecipeGenerator::FSession, ESPMode::ThreadSafe>();
 }
 
-FAcDungeonRecipeFamily::~FAcDungeonRecipeFamily() = default;
+FAcDungeonRecipeFamily::~FAcDungeonRecipeFamily()
+{
+	WaitForSnapshot();
+}
+
+void FAcDungeonRecipeFamily::WaitForSnapshot()
+{
+	if (SnapshotTask.IsValid())
+	{
+		SnapshotTask.Wait();
+		SnapshotTask = {};
+	}
+}
 
 bool FAcDungeonRecipeFamily::HasSettled()
 {
@@ -436,11 +448,23 @@ bool FAcDungeonRecipeFamily::HasSettled()
 		ArtLoad->Request(Recipe->ArtPaths());
 	}
 	if (!ArtLoad->IsComplete()) { return false; }
-	FString Error;
-	Inputs = Recipe->Snapshot(Error);
+	// The snapshot only reads the recipe and its loaded art, which both loads keep resident until it is done.
+	if (!SnapshotTask.IsValid())
+	{
+		SnapshotTask = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Recipe]()
+		{
+			FString Error;
+			TSharedPtr<const FAcDungeonRecipeInputs, ESPMode::ThreadSafe> Snapshot = Recipe->Snapshot(Error);
+			return FSnapshotResult(MoveTemp(Snapshot), MoveTemp(Error));
+		});
+	}
+	if (!SnapshotTask.IsCompleted()) { return false; }
+	FSnapshotResult Result = MoveTemp(SnapshotTask.GetResult());
+	SnapshotTask = {};
+	Inputs = MoveTemp(Result.Key);
 	if (!Inputs)
 	{
-		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: %s; its cells stay native"), *LogName, *Error);
+		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: %s; its cells stay native"), *LogName, *Result.Value);
 	}
 	bSettled = true;
 	return true;
@@ -510,6 +534,7 @@ void FAcDungeonRecipeFamily::OnAttached(UStaticMeshComponent& Shell, const FJson
 
 void FAcDungeonRecipeFamily::Reload()
 {
+	WaitForSnapshot();
 	// HasSettled reads the recipe again, as it now is (an unsaved edit included), and loads any art it newly names.
 	Inputs.Reset();
 	Session = MakeShared<AcDungeonRecipeGenerator::FSession, ESPMode::ThreadSafe>();
@@ -519,8 +544,14 @@ void FAcDungeonRecipeFamily::Reload()
 	bSettled = false;
 }
 
+void FAcDungeonRecipeFamily::ForgetFits()
+{
+	if (Session) { Session = MakeShared<AcDungeonRecipeGenerator::FSession, ESPMode::ThreadSafe>(); }
+}
+
 void FAcDungeonRecipeFamily::Reset()
 {
+	WaitForSnapshot();
 	Inputs.Reset();
 	Session.Reset();
 	ShellSlots.Reset();

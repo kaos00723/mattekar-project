@@ -41,9 +41,9 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 {
 	using namespace AcSeasonSchedule;
 	auto CalendarAt = [](const FAcSeasonSetting& Setting, const FDateTime& Now,
-		const TOptional<FDerethClock>& Dereth = {}, const TOptional<EAcCalendarSeason>& Pin = {})
+		const TOptional<FDerethClock>& Dereth = {})
 	{
-		return Resolve(Setting, Now, Dereth, Pin);
+		return Resolve(Setting, Now, Dereth);
 	};
 	const FAcSeasonSetting Real = AutomaticAt(EAcSeasonPace::Real);
 
@@ -131,16 +131,13 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 	Short.Seasons.resize(4);
 	TestFalse(TEXT("a calendar without twelve months is not Dereth's"), ReadDerethClock(Short, 3.0e8).IsSet());
 
-	// A world pin replaces Automatic at every pace; Choose and Off still win.
-	const TOptional<EAcCalendarSeason> SpringPin = EAcCalendarSeason::Spring;
-	const FResult Pinned = CalendarAt(SixHours, FDateTime(2026, 12, 13), {}, SpringPin);
-	TestTrue(TEXT("a pinned world is Spring"), *Pinned.Calendar == EAcCalendarSeason::Spring &&
-		Pinned.Source == ESource::World && !Pinned.NextChange.IsSet());
+	// Choose holds its season whatever the date; Off presents the standard look.
 	FAcSeasonSetting Chosen;
 	Chosen.Mode = EAcSeasonMode::Choose;
 	Chosen.Chosen = EAcCalendarSeason::Winter;
-	TestEqual(TEXT("Choose wins over the pin"), CalendarAt(Chosen, FDateTime(2026, 7, 1), {}, SpringPin).Presented,
-		EAcSeason::Winter);
+	const FResult ChosenWinter = CalendarAt(Chosen, FDateTime(2026, 7, 1));
+	TestTrue(TEXT("Choose Winter in July is Winter and never turns"), ChosenWinter.Presented == EAcSeason::Winter &&
+		ChosenWinter.Source == ESource::Chosen && !ChosenWinter.NextChange.IsSet());
 	Chosen.Chosen = EAcCalendarSeason::Summer;
 	const FAcSeasonSetting SteppedToAutumn = StepSettingRow(Chosen, 1);
 	TestTrue(TEXT("StepSettingRow steps past Summer to Choose Autumn"),
@@ -150,14 +147,13 @@ bool FAcSeasonScheduleTest::RunTest(const FString&)
 	TestEqual(TEXT("Stepping back from Autumn reaches Summer"), StepSettingRow(SteppedToAutumn, -1).Chosen,
 		EAcCalendarSeason::Summer);
 	Chosen.Chosen = EAcCalendarSeason::Autumn;
-	TestEqual(TEXT("Choose Autumn presents Autumn and wins over a world pin"),
-		CalendarAt(Chosen, FDateTime(2026, 7, 1), {}, SpringPin).Presented, EAcSeason::Autumn);
+	TestEqual(TEXT("Choose Autumn presents Autumn"), CalendarAt(Chosen, FDateTime(2026, 7, 1)).Presented,
+		EAcSeason::Autumn);
 	FAcSeasonSetting Off;
 	Off.Mode = EAcSeasonMode::Off;
-	const FResult OffResult = CalendarAt(Off, FDateTime(2026, 12, 13), {}, SpringPin);
-	TestTrue(TEXT("Off wins over the pin"), OffResult.Presented == EAcSeason::Default && !OffResult.Calendar.IsSet());
-	TestTrue(TEXT("Dark Destiny pins Spring"), FindWorldPin(TEXT("10086-10009-10002")) == SpringPin);
-	TestFalse(TEXT("retail pins nothing"), FindWorldPin(TEXT("2072-982-994")).IsSet());
+	const FResult OffResult = CalendarAt(Off, FDateTime(2026, 12, 13));
+	TestTrue(TEXT("Off presents the standard look"), OffResult.Presented == EAcSeason::Default &&
+		!OffResult.Calendar.IsSet());
 	return true;
 }
 

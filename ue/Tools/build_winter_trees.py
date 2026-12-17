@@ -14,8 +14,12 @@ import lod_audit_dump
 import lod_budget
 import seasonal_vegetation_material as seasonal
 
-# Wetland trees (M_SwampYellowLeaves) stay out (#8230): the marsh/swamp trees carry decimated fine wood
-# and petioles hidden under their leaf canopy, so the family keeps snow-dusted leaves instead of bare wood.
+# The wetland family (M_SwampYellowLeaves, #8584). Their leaves are a material section of their own, and level zero
+# carries whole fine-wood rings (art-lab wetland_wood.py), so the crown stays joined once the leaves and their
+# lone petiole slivers are dropped. The forked water tree's twigs were always whole tubes.
+WETLAND_TREES = (
+    'temperate-swamp-yellow-tree', 'temperate-compact-yellow-wetland', 'temperate-swamp-large-green-tree',
+    'temperate-short-green-wetland', 'temperate-low-green-wetland', 'forked-water-tree')
 
 # Minimum swap distances (cm) at High (foliage.LODDistanceScale = 1.0); lod_budget pushes any
 # swap farther out when its surface move exceeds WINTER_TREE_BUDGET_PX (leaving margin under the
@@ -73,7 +77,7 @@ def build(name):
     # prunes wood shells that do not meet the trunk within 8 cm (#8230).
     attachment_cm = 0.0 if name == 'yaraq-apple-tree' else 8.0
     bare = unreal.AcHoltburgPreviewLibrary.build_bare_tree(
-        source, level, name in seasonal.UV_LEAF_BROADLEAF, False, radius_cm, attachment_cm)
+        source, level, name in seasonal.UV_LEAF_BROADLEAF, name in WETLAND_TREES, radius_cm, attachment_cm)
     if not bare:
         raise RuntimeError('No wood for ' + name)
     counts = [bare.get_num_triangles(i) for i in range(bare.get_num_lods())]
@@ -89,7 +93,7 @@ def build(name):
 def main():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
         raise RuntimeError('Stop PIE before rebuilding trees')
-    names = seasonal.VERTEX_LEAF_BROADLEAF + seasonal.UV_LEAF_BROADLEAF
+    names = seasonal.VERTEX_LEAF_BROADLEAF + seasonal.UV_LEAF_BROADLEAF + WETLAND_TREES
     for name in sys.argv[1:] or names:
         if name not in names:
             raise ValueError('Unknown tree ' + name)

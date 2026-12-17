@@ -98,14 +98,13 @@ float2 AcSeasonSeamWarpTexels(FWSVector2 PositionCm)
 	return clamp(float2(Wx, Wy) * 1.45, float2(-1.35, -1.35), float2(1.35, 1.35));
 }
 
-// #8264: spatially blurred and wind-warped Winter terrain affinity across ~4-6 m so snow drifts
-// organically across sand/grass, rock/grass, and olthoi/grass seams instead of stopping on
-// straight 24 m cell lines. Uniform blocks (1x1) return immediately, and WaterMask keeps snow
-// off water and underwater banks. AcWorldStreamerTerrain packs exact per-texel Winter affinity
-// into RoadMap.b and flags texels within +/-3 of any affinity change in RoadMap.a (covering the
-// +/-1.35-texel warp plus +/-1.42-texel 5-tap ring): constant plateaus return in 1 hardware
-// bilinear fetch, while seams evaluate the exact 5-tap ring with 5 hardware bilinear fetches
-// instead of 40 Texture2D.Load calls and 40 table lookups.
+// #8264 / #8579: blended and wind-warped Winter terrain affinity, so snow thins across sand/grass,
+// rock/grass and olthoi/grass seams over a few metres instead of stopping on straight 24 m cell
+// lines. AcTerrainControlPadding.h bakes the per-texel cover blended over land across seams into
+// RoadMap.b (water and snow types keep their own) and flags texels within +/-3 of any change in
+// RoadMap.a. Uniform blocks (1x1) and constant plateaus return in one bilinear fetch; the seam
+// band samples at a meandering offset so the falloff follows no cell line. WaterMask keeps snow
+// off water and underwater banks.
 float AcSeasonBlurredWinterAffinity(Texture2D Types, Texture2D RoadMap, float2 RoadUV,
 	FWSVector2 PositionCm, float FallbackAffinity, float WaterMask)
 {
@@ -124,16 +123,57 @@ float AcSeasonBlurredWinterAffinity(Texture2D Types, Texture2D RoadMap, float2 R
 	{
 		return Precomputed.x * WaterMask;
 	}
-	float2 InvSize = 1.0 / float2(SizeX, SizeY);
-	float2 WarpedUV = RoadUV + AcSeasonSeamWarpTexels(PositionCm) * InvSize;
-	float2 D0 = float2(1.42, 0.94) * InvSize;
-	float2 D1 = float2(-0.94, 1.42) * InvSize;
-	float Blurred = 0.28 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV), 0).b
-		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV + D0), 0).b
-		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV - D0), 0).b
-		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV + D1), 0).b
-		+ 0.18 * RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV - D1), 0).b;
-	return Blurred * WaterMask;
+	float2 WarpedUV = RoadUV + AcSeasonSeamWarpTexels(PositionCm) / float2(SizeX, SizeY);
+	return RoadMap.SampleLevel(View.SharedBilinearClampedSampler, saturate(WarpedUV), 0).b * WaterMask;
+}
+
+// #8579: a paved housing plaza's reach (x) and core (y), baked into the type map's B and A
+// (AcTerrainControlPadding.h). A uniform block's two-channel type map reads no plaza.
+float2 AcSeasonPlazaField(Texture2D Types, float2 RoadUV)
+{
+	float2 Field = Types.SampleLevel(View.SharedBilinearClampedSampler, saturate(RoadUV), 0).ba;
+	return float2(Field.x, Field.y * step(0.002, Field.x));
+}
+
+// #8589: where a steep face holds Winter snow (0..1, AcSeasonWinterSlope's Ledge). The terrain's normal is a smooth 24 m
+// facet, so the face's ledges are drawn: strata about every 3 m of height (unevenly spaced, so a broad face seen side-on
+// does not read as regular bands) that wander across the face, each holding snow on its shelf (the stratum's foot: a
+// frayed lip below and a soft fade up the riser above) in runs of a few metres that break along the face, some strata
+// none. Where the face eases (#8596) a shelf runs deeper up its riser and does not break, so the extra snow lies in the
+// strata rather than in round sheets across them. From ~60 m the detail settles to its mean, AC_SEASON_LEDGE_MEAN
+// (measured over the field), which the far terrain carries.
+float AcSeasonSteepLedges(FWSVector2 PositionCm, float HeightM, float ViewDepthCm)
+{
+	float Far = smoothstep(6000.0, 22000.0, ViewDepthCm);
+	[branch] if (Far >= 1.0)
+	{
+		return AC_SEASON_LEDGE_MEAN;
+	}
+	float Wander = AcThawNoise(PositionCm, 1300.0, float2(0.766044, 0.642788), float2(7.1, -3.3));
+	float Break = AcThawNoise(PositionCm, 430.0, float2(-0.258819, 0.965926), float2(-9.4, 5.2));
+	float Fray = (AcWorldValueNoise2(PositionCm, 60.0, 31.0) - 0.5) * (1.0 - smoothstep(2500.0, 6000.0, ViewDepthCm));
+	// Uneven spacing: a smooth 1D warp of the height, about 7 m per step.
+	float Course = HeightM * (1.0 / 7.0);
+	float CourseCell = floor(Course);
+	float CourseT = Course - CourseCell;
+	float Spacing = lerp(AcHash13(float3(CourseCell, 41.0, 7.0)), AcHash13(float3(CourseCell + 1.0, 41.0, 7.0)),
+		CourseT * CourseT * (3.0 - 2.0 * CourseT));
+	float Strata = HeightM * (1.0 / 3.0) + (Spacing - 0.5) * 1.4 + Wander * 1.6 + Break * 0.45 + Fray * 0.10;
+	float Stratum = floor(Strata);
+	float Rise = Strata - Stratum;
+	// Each stratum has its own shelf depth, and some none; a ledge runs a few metres along the face, then breaks.
+	float3 Shelf = AcHash33(float3(Stratum, 17.0, 5.0));
+	float Ease = smoothstep(0.0, 0.30, AcThawNoise(PositionCm, 300.0, float2(0.939693, -0.342020), float2(4.6, 13.2)) + Fray * 0.15);
+	// The snow's upper edge on the riser is torn at boot-to-metre scale, deepest where the shelf runs deep.
+	float Torn = (AcWorldValueNoise2(PositionCm, 150.0, 37.0) - 0.5) * (0.12 + 0.24 * Ease);
+	float Deep = 0.30 * Ease + Torn;
+	// The fade always ends inside the stratum, so the riser stays bare just below the next lip (no seam at its edge).
+	float ShelfTop = min(lerp(0.28, 0.58, Shelf.x) + Deep, 0.95);
+	float ShelfFade = min(lerp(0.18, 0.42, Shelf.x) + Deep, ShelfTop - 0.06);
+	float Lip = smoothstep(0.0, 0.05, Rise) * (1.0 - smoothstep(ShelfFade, ShelfTop, Rise));
+	float Run = AcThawNoise(PositionCm, 560.0, float2(0.342020, 0.939693), float2(Shelf.y * 9.0, -6.1)) + (Shelf.z - 0.40) * 0.6;
+	float Ledge = saturate(Lip * max(smoothstep(-0.12, 0.10, Run), Ease) * (0.85 + 0.6 * Break));
+	return lerp(Ledge, AC_SEASON_LEDGE_MEAN, Far);
 }
 
 // Shared multiplier for ground and raised snow after local shelter. All lengths

@@ -384,6 +384,51 @@ bool FAcNativeRynthLinkAbsentTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthLinkConnectGateTest,
+	"Mattekar.NativeCore.RynthLink.ConnectGate", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeRynthLinkConnectGateTest::RunTest(const FString& Parameters)
+{
+	// Load RynthCore off at login, ticked at character select: the link kept the login and connects only then.
+	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	FFakeRynth Rynth(Sockets);
+	if (!TestTrue(TEXT("the fake Rynth listens"), Rynth.IsListening()))
+	{
+		return false;
+	}
+	FAcNativeRynthLink Link(Sockets, FAcRynthLinkHello{}, Rynth.DiscoveryPath);
+	Link.SetConnectAllowed(false);
+	constexpr uint16 Queue = 9;
+	const std::vector<uint8_t> CharacterList = RynthTestWords({0xF658, 0, 1});
+	Link.SendServerMessage(Queue, CharacterList.data(), CharacterList.size());
+	FAcRynthLinkRequests Requests;
+	const double Deadline = FPlatformTime::Seconds() + 0.2;
+	while (FPlatformTime::Seconds() < Deadline)
+	{
+		Link.Pump(1.0, Requests);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	TestFalse(TEXT("off: no connection though a Rynth runs"), Link.IsConnected());
+
+	Link.SetConnectAllowed(true);
+	RynthFrames::FFrame Frame;
+	if (!TestTrue(TEXT("on: the link connects"), Rynth.Accept(Link, 1.0, Requests))
+		|| !TestEqual(TEXT("and says hello"), Rynth.ReadType(Link, 1.0, Requests, Frame), static_cast<int32>(RynthFrames::Hello)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the login kept while off follows"), Rynth.ReadType(Link, 1.0, Requests, Frame),
+		static_cast<int32>(RynthFrames::ServerMessage));
+	TestTrue(TEXT("byte for byte"), Frame.Body == CharacterList);
+
+	Link.SetConnectAllowed(false);
+	Link.Pump(2.0, Requests);
+	TestFalse(TEXT("off again: the connection closes"), Link.IsConnected());
+	Link.Pump(2.0 + FAcNativeRynthLink::RetrySeconds + 1.0, Requests);
+	TestFalse(TEXT("and stays closed past the retry delay"), Link.IsConnected());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthLinkHandshakeTest,
 	"Mattekar.NativeCore.RynthLink.Handshake", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

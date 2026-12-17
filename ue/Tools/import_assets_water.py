@@ -159,6 +159,12 @@ def build_water_surface_master(tools, world_mpc_obj, weather_mpc_obj,
                                      unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
         return node
 
+    rest_wp = rest_position_node(unreal.MaterialExpressionWorldPosition, -900, 180)
+    cam_pos = _expr(mat, unreal.MaterialExpressionCameraPositionWS, -900, 260)
+    cam_dist = _expr(mat, unreal.MaterialExpressionDistance, -720, 220)
+    MEL.connect_material_expressions(rest_wp, "", cam_dist, "A")
+    MEL.connect_material_expressions(cam_pos, "", cam_dist, "B")
+
     absolute_pos = precision_field.add_world_position_cm(rest_position_node, world_mpc_obj, -760, -260)
     absolute_xy = _expr(mat, unreal.MaterialExpressionComponentMask, -620, -120)
     absolute_xy.set_editor_property("r", True); absolute_xy.set_editor_property("g", True)
@@ -305,7 +311,7 @@ def build_water_surface_master(tools, world_mpc_obj, weather_mpc_obj,
     for input_name in ("Rendition", "TypeWeight", "TypeWeightEnabled", "ClassGate",
                        "ShoreProx", "MarshTint", "Flow", "Coverage", "HorizonScale",
                        "CamVec", "AbsXY", "Clock", "Reduced", "Wind", "Rain", "WakePush",
-                       "Crest01", "SurfShadow", "DropOff", "Winter"):
+                       "Crest01", "SurfShadow", "DropOff", "Winter", "CamDist"):
         ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
         palette_inputs.append(ci)
     water_palette.set_editor_property("inputs", palette_inputs)
@@ -317,15 +323,22 @@ float typeW = lerp(1.0, saturate(TypeWeight), saturate(TypeWeightEnabled));
 float seaGate = smoothstep(0.32, 0.42, typeW) * smoothstep(0.75, 0.95, saturate(ClassGate));
 float marsh = saturate(MarshTint) * (1.0 - seaGate);
 float flow = saturate(Flow) * (1.0 - seaGate);
-// Issue #7768: diegetic abyssal drop-off shelf packed in WaterShoreDistance.A (0 = passable,
-// 0.5 = exact bWholeBlockWet impassable landblock boundary, 1.0 = deep abyss). Subtle ~1.2 m
-// organic contour noise keeps the drop-off reading like a natural underwater shelf edge while
-// staying truthful to the real physics wall.
+// Issue #7768 / #8354: diegetic abyssal drop-off shelf packed in WaterShoreDistance.A (72 m
+// signed-distance ramp: 0 = >= 36 m passable, 0.5 = exact bWholeBlockWet impassable landblock
+// boundary, 1.0 = >= 36 m deep abyss). Close up the shelf stays crisp (~7 m) and truthful to
+// the physics wall; at distance/altitude it smoothly widens with low-frequency organic bathymetry
+// noise and restores sky reflection so 192 m landblock stairs soften into darker open ocean.
 float rawDrop = saturate(DropOff);
-float dropWarp = (AcWorldValueNoise2(LWCAbsXY, 900.0, 53.0) * 0.65 + AcWorldValueNoise2(LWCAbsXY, 320.0, 54.0) * 0.35 - 0.5) * 0.18;
-float dropField = rawDrop + dropWarp;
-float abyssMask = smoothstep(0.32, 0.60, dropField) * saturate(TypeWeightEnabled);
-float shelfEdge = smoothstep(0.34, 0.50, dropField) * (1.0 - smoothstep(0.50, 0.66, dropField)) * saturate(TypeWeightEnabled);
+float distSoft = smoothstep(14000.0, 52000.0, CamDist);
+float nearWarp = (AcWorldValueNoise2(LWCAbsXY, 900.0, 53.0) * 0.65 + AcWorldValueNoise2(LWCAbsXY, 320.0, 54.0) * 0.35 - 0.5) * 0.06;
+float farWarp = (AcWorldValueNoise2(LWCAbsXY, 4200.0, 55.0) * 0.62 + AcWorldValueNoise2(LWCAbsXY, 1800.0, 56.0) * 0.38 - 0.5) * 0.34;
+float dropField = rawDrop + lerp(nearWarp, farWarp, distSoft);
+float dropLo = lerp(0.455, 0.06, distSoft);
+float dropHi = lerp(0.555, 0.94, distSoft);
+float abyssMask = smoothstep(dropLo, dropHi, dropField) * saturate(TypeWeightEnabled);
+float shelfLo = lerp(0.46, 0.20, distSoft);
+float shelfHi = lerp(0.54, 0.80, distSoft);
+float shelfEdge = smoothstep(shelfLo, 0.50, dropField) * (1.0 - smoothstep(0.50, shelfHi, dropField)) * saturate(TypeWeightEnabled);
 float shallow = smoothstep(0.30, 0.96, saturate(ShoreProx));
 float shallowSeaType = 1.0 - smoothstep(0.55, 0.94, typeW);
 float motion = lerp(1.0, 0.35, saturate(Reduced));
@@ -348,7 +361,8 @@ float3 horizCol = lerp(lerp(freshHoriz, marshHoriz, marsh), seaHoriz, seaGate);
 // On inland freshwater (clear and marsh) M_AcTerrainSplat owns the shallow Beer-Lambert fringe
 // while M_AcWaterSurface owns the deep interior (Coverage >= 0.965); keep seaGate == 0 pure deep
 // here so the two owners match identically with zero tint step across the handoff.
-float shallowShare = saturate(max(shallow * 0.85, shallowSeaType * 0.42)) * seaGate * (1.0 - abyssMask * 0.92);
+float shallowTypeWeight = lerp(0.42, 0.14, distSoft);
+float shallowShare = saturate(max(shallow * 0.85, shallowSeaType * shallowTypeWeight)) * seaGate * (1.0 - abyssMask * 0.92);
 float3 bodyCol = lerp(deepCol, shallowCol, shallowShare);
 // Issue #7768: sculptural trough shading, steep front-curl shadow, and backlit crest SSS.
 float obliqueView = 1.0 - smoothstep(0.28, 0.78, saturate(abs(CamVec.z)));
@@ -359,15 +373,18 @@ float bedDepth = lerp(AcBeachDistance(Coverage), 36.0 * (1.0 - ShoreProx), smoot
 bodyCol = AcShoalColor(bodyCol, LWCAbsXY, bedDepth, seaGate, T, CamVec.z, HorizonScale);
 bodyCol *= lerp(1.0, 0.68, saturate(SurfShadow) * seaGate);
 bodyCol += seaCrestSss * crestGlow * (0.40 + 0.60 * saturate(HorizonScale));
-// Darken impassable all-water landblocks sharply into abyssal midnight-indigo trench water.
-float3 abyssCol = lerp(float3(0.0012, 0.0032, 0.0075), seaAbyss, seaGate);
-bodyCol = lerp(bodyCol, abyssCol, abyssMask * 0.95);
+// Darken impassable all-water landblocks into abyssal midnight-indigo trench water; keep it
+// visibly darker at distance while lifting out of flat near-black so far ocean reads naturally.
+float3 farSeaAbyss = lerp(seaAbyss, seaDeep * 0.55, distSoft * 0.55);
+float3 abyssCol = lerp(float3(0.0012, 0.0032, 0.0075), farSeaAbyss, seaGate);
+bodyCol = lerp(bodyCol, abyssCol, abyssMask * lerp(0.95, 0.88, distSoft));
 float windSpeed = saturate(length(Wind.xy));
 float2 windDrift = Wind.zw;
 float rainLevel = saturate(Rain);
 """ + WATER_BREEZE_FILM_HLSL + """
 bodyCol = lerp(bodyCol, marshShallow * 1.15, filmPatch * marsh * 0.32);
-float fresnel = lerp(0.03, 1.0, pow(1.0 - saturate(abs(CamVec.z)), 3.5)) * lerp(1.0, 0.72, marsh) * lerp(1.0, 0.46, abyssMask);
+float abyssFresnelScale = lerp(0.52, 0.90, distSoft);
+float fresnel = lerp(0.03, 1.0, pow(1.0 - saturate(abs(CamVec.z)), 3.5)) * lerp(1.0, 0.72, marsh) * lerp(1.0, abyssFresnelScale, abyssMask);
 float3 col = lerp(bodyCol, horizCol * saturate(HorizonScale), fresnel);
 float4 wakePush = WakePush;
 """ + WATER_SWAMP_MAT_HLSL + """
@@ -410,7 +427,7 @@ return col;
     rough_override.set_editor_property("parameter_name", "WaterRoughnessOverride")
     rough_override.set_editor_property("default_value", -1.0)
     refl_inputs = []
-    for input_name in ("Quality", "BoundaryRough", "SpecOverride", "RoughOverride", "FilmRoughAdd", "Marsh", "SwampMat", "ShoreFoam", "Abyss"):
+    for input_name in ("Quality", "BoundaryRough", "SpecOverride", "RoughOverride", "FilmRoughAdd", "Marsh", "SwampMat", "ShoreFoam", "Abyss", "CamDist"):
         ci = unreal.CustomInput(); ci.set_editor_property("input_name", input_name)
         refl_inputs.append(ci)
     reflection.set_editor_property("inputs", refl_inputs)
@@ -421,9 +438,10 @@ return col;
         "float swampMat = saturate(SwampMat);\n"
         "float foamR = saturate(ShoreFoam);\n"
         "float abyss = saturate(Abyss);\n"
+        "float distSoft = smoothstep(14000.0, 52000.0, CamDist);\n"
         "float baseSpec = (SpecOverride >= 0.0) ? lerp(clamp(SpecOverride, 0.0, 1.0), 0.16, marsh)\n"
         "    : ((q < 2.5) ? 0.01 : 0.015);\n"
-        "baseSpec = lerp(baseSpec, baseSpec * 0.65, abyss);\n"
+        "baseSpec = lerp(baseSpec, baseSpec * lerp(0.68, 0.94, distSoft), abyss);\n"
         "Specular = lerp(lerp(baseSpec, 0.10, foamR), 0.06, swampMat);\n"
         "float seam = saturate(BoundaryRough);\n"
         "float film = saturate(FilmRoughAdd);\n"
@@ -440,6 +458,7 @@ return col;
     MEL.connect_material_expressions(water_palette, "MarshOut", reflection, "Marsh")
     MEL.connect_material_expressions(water_palette, "SwampMatOut", reflection, "SwampMat")
     MEL.connect_material_expressions(water_palette, "AbyssOut", reflection, "Abyss")
+    MEL.connect_material_expressions(cam_dist, "", reflection, "CamDist")
 
     # --- ADR 0031 P3A: body-class analytic waves -------------------------------------------
     # One Custom HLSL node turns the per-MID recipe (fixed 3 chop bands + the issue #1632 swell),
@@ -472,6 +491,9 @@ return col;
     wind_param = _expr(mat, unreal.MaterialExpressionCollectionParameter, -300, 520)
     wind_param.set_editor_property("collection", unreal.load_asset(weather_mpc_obj))
     wind_param.set_editor_property("parameter_name", "WaterSurfaceWind")
+    far_sea_range = _expr(mat, unreal.MaterialExpressionCollectionParameter, -300, 550)
+    far_sea_range.set_editor_property("collection", unreal.load_asset(weather_mpc_obj))
+    far_sea_range.set_editor_property("parameter_name", "WaterFarSeaRangeCm")
     band0 = _wave_vector("WaterWaveBand0", 580)
     band1 = _wave_vector("WaterWaveBand1", 640)
     band2 = _wave_vector("WaterWaveBand2", 700)
@@ -596,6 +618,7 @@ return col;
         "Coverage", "ShoreNorm", "ShoreProx", "ShoreTex", "Validity", "SeaExposure",
         "CovTex", "RaiseCm", "ScanValid", "MeshSubdiv",
         "TypeWeight", "TypeWeightEnabled", "MarshTint", "Flow", "FlowField", "FlowOwner", "Rain", "DropOff", "Coast",
+        "WpoEnabled", "CamDist", "FarSeaRange",
     ]
     wave_inputs = []
     for input_name in wave_input_names:
@@ -738,7 +761,7 @@ return col;
         "// vertex is CONSERVATIVELY interior. Subdivided sea meshes (3 m spacing) only span +-1\n"
         "// two-texel tap per triangle instead of +-8 taps on the 24 m grid.\n"
         "float floorCm = -0.8 * RaiseCm;\n"
-        "[branch] if (geo < floorCm)\n"
+        "[branch] if (WpoEnabled > 0.5 && geo < floorCm)\n"
         "{\n"
         "  uint CW, CH;\n"
         "  CovTex.GetDimensions(CW, CH);\n"
@@ -759,7 +782,7 @@ return col;
         "  geo = max(geo, lerp(floorCm, -troughLimit, interior));\n"
         "}\n"
         "float ns = NormalStrength * motion * atten;\n"
-        "float seaAbyss = smoothstep(0.32, 0.60, saturate(DropOff)) * saturate(TypeWeightEnabled);\n"
+        "float seaAbyss = smoothstep(0.44, 0.56, saturate(DropOff)) * saturate(TypeWeightEnabled);\n"
         "float2 seaSlope = float2(-dhx * ns, -dhy * ns) * (1.0 + 0.18 * seaAbyss);\n"
         "float3 flowField = FlowField.gba;\n"
         "float flowOwner = saturate(FlowOwner);\n"
@@ -774,10 +797,15 @@ return col;
         "float2 oceanTan = (seaSlope + surfSlope) * swellWeight + freshTan * 0.72 + seaChopTan * lerp(0.35, 1.0, swellWeight);\n"
         "float2 finalSlope = lerp(freshTan, oceanTan, seaGate) + rainTan * lerp(1.0, 0.65, seaGate);\n"
         "WaveNormal = normalize(float3(finalSlope.x, finalSlope.y, 1.0));\n"
+        "// Issue #8567: taper geometric WPO displacement to 0 before the far-sea swap distance so\n"
+        "// near and coarse wave-free far tiles meet with zero vertical step or pop.\n"
+        "float wpoFade = (WpoEnabled > 0.5)\n"
+        "    ? (1.0 - smoothstep(FarSeaRange.x, max(FarSeaRange.y, FarSeaRange.x + 1.0), CamDist))\n"
+        "    : 0.0;\n"
         "// Level the last row of sea vertices with the terrain. Keep a small\n"
         "// positive clearance even at the lowest permitted wave trough.\n"
         "float lift = lerp(0.15, RaiseCm, seaGate * swellWeight);\n"
-        "return float3(geoXY + surfXY, geo + surfZ) * swellWeight + float3(0.0, 0.0, lift);")
+        "return float3(geoXY + surfXY, geo + surfZ) * (swellWeight * wpoFade) + float3(0.0, 0.0, lift);")
     MEL.connect_material_expressions(absolute_xy, "", waves, "AbsXY")
     MEL.connect_material_expressions(uv, "", waves, "UV")
     MEL.connect_material_expressions(wind_param, "", waves, "Wind")
@@ -816,7 +844,29 @@ return col;
     MEL.connect_material_expressions(owner, "", waves, "FlowOwner")
     MEL.connect_material_expressions(rain_intensity, "", waves, "Rain")
     MEL.connect_material_expressions(shore_vertex, "A", waves, "DropOff")
-    if not MEL.connect_material_property(waves, "", MP.MP_WORLD_POSITION_OFFSET):
+    # Issue #8567: static switch lets MI_AcWaterSurface_Far compile with zero WPO (so Static
+    # ProceduralMeshComponents skip both WPO vertex work and RenderVelocities completely) while
+    # keeping normal-map chop/swell sparkle, color, and reflections in the pixel shader.
+    wpo_one = _expr(mat, unreal.MaterialExpressionConstant, -160, 1340)
+    wpo_one.set_editor_property("r", 1.0)
+    wpo_zero = _expr(mat, unreal.MaterialExpressionConstant, -160, 1400)
+    wpo_zero.set_editor_property("r", 0.0)
+    wpo_flag_switch = _expr(mat, unreal.MaterialExpressionStaticSwitchParameter, 20, 1360)
+    wpo_flag_switch.set_editor_property("parameter_name", "WaterWaveWpoEnabled")
+    wpo_flag_switch.set_editor_property("default_value", True)
+    MEL.connect_material_expressions(wpo_one, "", wpo_flag_switch, "True")
+    MEL.connect_material_expressions(wpo_zero, "", wpo_flag_switch, "False")
+    MEL.connect_material_expressions(wpo_flag_switch, "", waves, "WpoEnabled")
+    MEL.connect_material_expressions(cam_dist, "", waves, "CamDist")
+    MEL.connect_material_expressions(far_sea_range, "", waves, "FarSeaRange")
+    zero_wpo_vec = _expr(mat, unreal.MaterialExpressionConstant3Vector, 260, 960)
+    zero_wpo_vec.set_editor_property("constant", unreal.LinearColor(0.0, 0.0, 0.0, 1.0))
+    wpo_output_switch = _expr(mat, unreal.MaterialExpressionStaticSwitchParameter, 420, 920)
+    wpo_output_switch.set_editor_property("parameter_name", "WaterWaveWpoEnabled")
+    wpo_output_switch.set_editor_property("default_value", True)
+    MEL.connect_material_expressions(waves, "", wpo_output_switch, "True")
+    MEL.connect_material_expressions(zero_wpo_vec, "", wpo_output_switch, "False")
+    if not MEL.connect_material_property(wpo_output_switch, "", MP.MP_WORLD_POSITION_OFFSET):
         raise RuntimeError("failed to connect dedicated water world-position offset")
 
     # --- ADR 0031 P3B: interaction field (rain rings, wakes, shore foam) -------------------
@@ -1021,7 +1071,8 @@ return 0.6 * (1.0 - saturate(W));
             (wading_wake, "WakePush", "WakePush"),
             (waves, "Crest01", "Crest01"),
             (waves, "SurfShadow", "SurfShadow"),
-            (shore, "A", "DropOff")):
+            (shore, "A", "DropOff"),
+            (cam_dist, "", "CamDist")):
         if not MEL.connect_material_expressions(src, pin, water_palette, dst):
             raise RuntimeError(f"failed to connect water palette input {dst}")
     if not MEL.connect_material_expressions(type_weight_enabled, "", water_keep, "TypeWeightEnabled"):
@@ -1157,10 +1208,42 @@ return lerp(col, wakeCol, saturate(WakeFoam));
     return obj
 
 
+def build_far_sea_water_instance(tools, master_obj,
+                                 mat_path=f"{RUNTIME_CONTENT_ROOT}/Water",
+                                 inst_name="MI_AcWaterSurface_Far"):
+    """Build the wave-free far-sea MaterialInstanceConstant (#8567).
+
+    Disables WaterWaveWpoEnabled so UE strips WorldPositionOffset and omits far sea tiles from
+    RenderVelocities while keeping normal-map chop/swell sparkle, reflections, and color.
+    """
+    parent = unreal.load_asset(master_obj)
+    if parent is None:
+        raise RuntimeError(f"failed to load water surface master {master_obj}")
+    inst_obj = f"{mat_path}/{inst_name}.{inst_name}"
+    inst = unreal.load_asset(inst_obj) if unreal.EditorAssetLibrary.does_asset_exist(inst_obj) else None
+    if inst is None:
+        inst = tools.create_asset(
+            inst_name, mat_path, unreal.MaterialInstanceConstant,
+            unreal.MaterialInstanceConstantFactoryNew())
+    if not isinstance(inst, unreal.MaterialInstanceConstant):
+        raise RuntimeError(f"failed to create far sea water material instance {inst_obj}")
+    mel = unreal.MaterialEditingLibrary
+    mel.set_material_instance_parent(inst, parent)
+    mel.set_material_instance_static_switch_parameter_value(inst, "WaterWaveWpoEnabled", False)
+    mel.update_material_instance(inst)
+    if mel.get_material_instance_static_switch_parameter_value(inst, "WaterWaveWpoEnabled"):
+        raise RuntimeError(f"failed to disable WaterWaveWpoEnabled on {inst_obj}")
+    if not unreal.EditorAssetLibrary.save_loaded_asset(inst):
+        raise RuntimeError(f"failed to save far sea water material instance {inst_obj}")
+    unreal.log(f"[import_assets] built wave-free far sea water instance -> {inst_obj}")
+    return inst_obj
+
+
 def build_water_surface_material(tools, world_mpc_obj, weather_mpc_obj,
                                  mat_path=f"{RUNTIME_CONTENT_ROOT}/Water",
                                  mat_name="M_AcWaterSurface"):
     obj = build_water_surface_master(tools, world_mpc_obj, weather_mpc_obj, mat_path, mat_name)
+    build_far_sea_water_instance(tools, obj, mat_path)
     for rendition in ("Restored", "Remastered"):
         route_name = f"DA_AcWaterRoute_{rendition}"
         route_obj = f"{mat_path}/{route_name}.{route_name}"

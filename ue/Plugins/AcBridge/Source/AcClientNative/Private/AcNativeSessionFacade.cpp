@@ -1,6 +1,9 @@
 #include "AcNativeSession.h"
 #include "AcNativeSessionWorker.h"
 
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
 bool FAcNativeSession::Poll(FAcNativeSessionUpdate& InOutUpdate) const
 {
 	return Worker->Poll(InOutUpdate);
@@ -120,6 +123,15 @@ void FAcNativeSession::SetDecalHostActive(bool bActive)
 	if (Worker)
 	{
 		Worker->SetDecalHostActive(bActive);
+	}
+}
+
+void FAcNativeSession::SetRynthLinkConnect(bool bConnect)
+{
+	if (Worker)
+	{
+		// -MattekarRynthLink keeps it on, as it does at login.
+		Worker->SetRynthLinkConnect(bConnect || FParse::Param(FCommandLine::Get(), TEXT("MattekarRynthLink")));
 	}
 }
 

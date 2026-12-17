@@ -37,6 +37,13 @@ public:
 	bool ReadLevels(const FJsonObject& Piece, TArray<FProcMeshSection>& OutLevels) const;
 	/** Game thread, once a record's meshes are built: drop its pieces' generated geometry (a session builds a record once). */
 	void ReleaseLevels(int32 Record);
+	/**
+	 * Game thread: forget a block (#8590). Its records no other block still binds (as owner or extra) are freed:
+	 * FindRecord answers null for them, and they are returned so the caller can drop what it built from them.
+	 */
+	TArray<int32> RemoveBlock(uint32 Word);
+	/** The records the block's cells bind, as owner or extra, each once. */
+	TArray<int32> BoundRecords(uint32 Word) const;
 
 private:
 	struct FBoundCell

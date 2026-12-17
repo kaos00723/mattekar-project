@@ -307,6 +307,22 @@ bool FAcAirborneSceneryWinterHideTest::RunTest(const FString& Parameters)
 	LateBird->ApplyWinterWeight(0.0f);
 	TestTrue(TEXT("late bird appears when Winter ends"), LateBird->IsVisible());
 
+	// #8621: a placement with retail collision never opts into the winter hide, at any weight.
+	for (const bool bCollides : {false, true})
+	{
+		UAcDefaultAnimatedSceneryComponent* Placed = NewObject<UAcDefaultAnimatedSceneryComponent>(Actor);
+		Placed->SetSkeletalMeshAsset(BirdMesh.Get());
+		Placed->SetStaticAngularVelocityForTesting(OrbitOmega);
+		Placed->SetupAttachment(Root);
+		Placed->ConfigureWinterHideForPlacement(0x1FB8u, 0x02000493u, 7u, FVector::ZeroVector, 1.0f, bCollides);
+		Placed->RegisterComponent();
+		Placed->ApplyWinterWeight(1.0f);
+		TestEqual(bCollides ? TEXT("a colliding orbiter stays drawn in full Winter")
+			: TEXT("a collision-free orbiter still hides in full Winter"), Placed->IsVisible(), bCollides);
+		TestEqual(TEXT("only a collision-free orbiter opts into the winter hide"),
+			Placed->IsWinterHideEnabled(), !bCollides);
+	}
+
 	// Season presentation gate: follows presented Winter weight only in Remastered, never Classic or Original View.
 	TStrongObjectPtr<UAcSeasonDomain> Season(NewObject<UAcSeasonDomain>());
 	FAcSeasonInputs Inputs;

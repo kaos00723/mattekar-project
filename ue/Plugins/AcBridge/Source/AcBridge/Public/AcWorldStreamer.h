@@ -46,8 +46,7 @@ class UMaterialInstanceDynamic;
 class UMeshComponent;
 class UStaticMeshComponent;
 class UAcDefaultAnimatedSceneryComponent;
-class UStaticMesh;
-class UHierarchicalInstancedStaticMeshComponent;
+class UStaticMesh; class UHierarchicalInstancedStaticMeshComponent;
 class UTexture2D;
 struct FAcSurfaceWeatherProfile;
 struct FAcShellRoom; // AcRuntimeContentCacheDomain.h -- a building's room for its shell's cards
@@ -929,10 +928,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcWinterRoofSnow> WinterRoofSnow = nullptr;
 	/** The generated dressing that finishes over later ticks: Holtburg building detail, then winter roof snow. */
 	void TickPlacementDressing(const FVector& PlayerLocation);
-	// World-owned, source-local fits survive placement stream-out without retaining actors.
-	UPROPERTY(Transient)
-	TObjectPtr<class UStaticMesh> SandEntranceDressing = nullptr;
+	// World-owned, source-local fits survive placement stream-out without retaining actors; SandEntranceFit is one a worker fits (#8623).
+	UPROPERTY(Transient) TObjectPtr<class UStaticMesh> SandEntranceDressing = nullptr;
 	TWeakObjectPtr<const class UStaticMesh> SandEntranceShell;
+	TSharedPtr<struct FAcSandEntranceFit> SandEntranceFit;
 	/** True when the detail arrives on a later tick; the caller then leaves the dressing that reads
 	 *  it to the completion. False installs a cached detail (or none) before returning. */
 	bool RequestHoltburgDetail(class UStaticMeshComponent& Source, uint32 ModelId, uint32 Landblock);
@@ -1199,6 +1198,8 @@ private:
 	void PruneTownWear(const TSet<uint32>& KeepWords);
 	mutable TArray<float> SpringAridityBlocks; // #8111: lazy per-block values, negative until computed.
 	mutable TArray<float> WinterShelterBlocks; // #8155: the same, for the Winter shelter.
+	mutable TArray<FVector3f> SpringGroundBlocks; // #8576: each block's (sand, land, sedimentary) shares, X < 0 uncounted.
+	float SpringAridityBlock(int32 BlockX, int32 BlockY) const; // #8111: one block's value, cached in SpringAridityBlocks.
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SurfaceWeatherMIDRoots;
 	/** Preserve dynamic palette/override sources while a live weather wrapper refers back to them.

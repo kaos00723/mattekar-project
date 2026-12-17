@@ -6,6 +6,7 @@
 #include "AcMossDungeon.h"
 #include "AcHoltburgDetailMesh.h"
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Math/IntVector.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
@@ -55,8 +56,12 @@ public:
 	void DressCell(UStaticMeshComponent& Shell, const FAcEnvCell& Cell, uint32 FullCellId, const TMap<FName, int32>& Slots,
 	TFunctionRef<const FAcEnvCell*(uint16)> FindCell);
 
-	/** Game thread, each streamer tick after cells retire: the generated families re-host what rode a retired cell. */
-	void Maintain();
+	/**
+	 * Game thread, each streamer tick after cells retire: the generated families re-host what rode a retired cell.
+	 * About once a second they also release the blocks no cell has used for a while (ReleaseUnused, #8590): a block
+	 * is in use while any of its cells is wanted (DesiredEnvCells, this tick's), building or built.
+	 */
+	void Maintain(const TSet<uint32>& DesiredEnvCells);
 
 	/** Game thread, idempotent: start generating the landblock's dressing. */
 	void Prefetch(uint32 LandblockWord);
@@ -110,6 +115,8 @@ private:
 	const FAcDungeonRecipeKit* FindRegionKit(const FAcEnvCell& Cell, const FAcEnvCellRegion& Region) const;
 	/** Re-read the recipes' kit data and request their art. */
 	void LoadRecipeKits();
+	/** Maintain's release pass, at most once a second. */
+	void ReleaseUnused(const TSet<uint32>& DesiredEnvCells);
 	/** A recipe's ceiling pieces on each complete ceiling region drawn with its CeilingSurfaces. */
 	void DressCeilings(UStaticMeshComponent& Shell, const FAcEnvCell& Cell, const TMap<FName, int32>& Slots);
 	void DressSanctuary(UStaticMeshComponent& Shell, const FAcEnvCell& Cell, const TMap<FName, int32>& Slots);
@@ -138,6 +145,8 @@ private:
 	TArray<FAcDungeonRecipeKit> RecipeKits;
 	TSharedPtr<FStreamableHandle> RecipeKitLoad;
 	bool bRecipeKitsHibernated = false;
+	/** When ReleaseUnused next looks at the generated blocks. */
+	double NextReleaseCheck = 0.0;
 	uint32 RegionGeneration = 0;
 	UPROPERTY(Transient)
 	TMap<uint64, TObjectPtr<UStaticMesh>> SanctuaryMeshes;

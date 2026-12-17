@@ -5,6 +5,7 @@
 #include "AcFarTerrainMesh.h"
 #include "AcFrameContext.h"
 #include "AcGroundWindow.h"
+#include "AcLightingController.h"
 #include "AcSeasonDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldTeardownHelpers.h"
@@ -242,7 +243,7 @@ void UAcFarTerrainDomain::BuildPendingTiles(UWorld& World)
 			Tile.Key.Y * TileBlocks * AcUtil::AcLandblockMeters, 0.0);
 		Component->SetWorldLocation(AcUtil::AcWorldToUe(TileOriginAc, &World));
 		Component->CreateMeshSection_LinearColor(0, Mesh.Positions, Mesh.Triangles, Mesh.Normals,
-			Mesh.SpringMeadow, Mesh.AutumnMeadow, {}, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
+			Mesh.SpringMeadow, Mesh.AutumnMeadow, Mesh.WaterMask, {}, Mesh.Colors, TArray<FProcMeshTangent>(), false);
 		Component->SetMaterial(0, Material);
 		TileSignatures.Add(Tile.Key, Tile.Signature);
 	}
@@ -267,6 +268,7 @@ void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
 	Tone.SeasonWinter = Season ? Season->GetWinterWeight() : 0.0f;
 	Tone.SeasonSpring = Season ? Season->GetSpringWeight() : 0.0f;
 	Tone.SeasonAutumn = Season ? Season->GetAutumnWeight() : 0.0f;
+	Tone.WaterHorizonTintScale = FMath::Lerp(1.0f, 0.1f, UAcLightingController::GetNightBlend());
 	if (Tone == AppliedTone)
 	{
 		return;
@@ -280,6 +282,7 @@ void UAcFarTerrainDomain::ApplyTone(int32 WindowRadius, int32 FarRadius)
 	Material->SetScalarParameterValue(TEXT("SeasonWinter"), Tone.SeasonWinter);
 	Material->SetScalarParameterValue(TEXT("SeasonSpring"), Tone.SeasonSpring);
 	Material->SetScalarParameterValue(TEXT("SeasonAutumn"), Tone.SeasonAutumn);
+	Material->SetScalarParameterValue(TEXT("WaterHorizonTintScale"), Tone.WaterHorizonTintScale);
 	Material->SetVectorParameterValue(TEXT("SettledSnowColor"), AcFarTerrainMesh::SettledSnowColor);
 	AppliedTone = Tone;
 }

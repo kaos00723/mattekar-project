@@ -166,12 +166,9 @@ bool FAcBareCrownShelterModelsTest::RunTest(const FString&)
 {
 	TestTrue(TEXT("the wind broadleaf goes bare"), AcBareCrownShelter::HasBareWinterCrown(0x02000246));
 	TestTrue(TEXT("a birch goes bare"), AcBareCrownShelter::HasBareWinterCrown(0x0200062B));
-	TestFalse(TEXT("the large green wetland tree keeps its snow-dusted canopy"),
-		AcBareCrownShelter::HasBareWinterCrown(0x020003EE));
-	TestFalse(TEXT("the yellow wetland tree keeps its snow-dusted canopy"),
-		AcBareCrownShelter::HasBareWinterCrown(0x020012FD));
-	TestFalse(TEXT("the forked water tree keeps its snow-dusted canopy"),
-		AcBareCrownShelter::HasBareWinterCrown(0x02000A38));
+	TestTrue(TEXT("the large green wetland tree goes bare"), AcBareCrownShelter::HasBareWinterCrown(0x020003EE));
+	TestTrue(TEXT("the yellow wetland tree goes bare"), AcBareCrownShelter::HasBareWinterCrown(0x020012FD));
+	TestTrue(TEXT("the forked water tree goes bare"), AcBareCrownShelter::HasBareWinterCrown(0x02000A38));
 	TestFalse(TEXT("a conifer keeps its needles"), AcBareCrownShelter::HasBareWinterCrown(0x020002DA));
 	TestFalse(TEXT("a flowering bush keeps its cover"), AcBareCrownShelter::HasBareWinterCrown(0x020007A3));
 	TestFalse(TEXT("a giant mushroom has no crown"), AcBareCrownShelter::HasBareWinterCrown(0x02000B38));

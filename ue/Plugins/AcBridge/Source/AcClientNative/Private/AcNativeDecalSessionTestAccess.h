@@ -51,6 +51,8 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeDecalSessionTestAccessTag>
 	{
 		return Worker.Combat.MakeBar(AcCore::ECombatMode::Melee, 0.0, 0, std::nullopt).desired_power;
 	}
+	static void PublishSliderPower(FAcNativeSessionWorker& Worker, float Power) { Worker.Decal->PublishRequestedAttackPower(Power); }
+	static void ResetCharacter(FAcNativeSessionWorker& Worker) { Worker.ResetCharacterLocked(); }
 	static int32 GameplayCommandCount(const FAcNativeSessionWorker& Worker) { return Worker.GameplayCommands.Num(); }
 	static AcDecal::EResult Fellowship(FAcNativeSessionWorker& Worker, const AcDecal::FRequest& Request)
 	{

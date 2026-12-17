@@ -76,7 +76,8 @@ static TAutoConsoleVariable<float> CVarRemasteredWorldAmbientScaleNight(
 	TEXT("ac.RemasteredWorldAmbientScale at full night; blended by the night blend. -1 = follow the day value."));
 static TAutoConsoleVariable<float> CVarRemasteredPropWorldAmbientScaleNight(
 	TEXT("ac.RemasteredPropWorldAmbientScaleNight"), -1.0f,
-	TEXT("ac.RemasteredPropWorldAmbientScale (authored props, trees and bushes) at full night; blended\n")
+	TEXT("ac.RemasteredPropWorldAmbientScale (authored props and landscape scenery: trees, bushes, rocks)\n")
+	TEXT("at full night; blended\n")
 	TEXT("by the night blend. -1 = follow the day value."));
 static TAutoConsoleVariable<float> CVarCharacterWorldAmbientScale(
 	TEXT("ac.CharacterWorldAmbientScale"), 0.35f,

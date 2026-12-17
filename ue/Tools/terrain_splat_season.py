@@ -88,7 +88,8 @@ float Affinity = AcSeasonTypeAffinity(BaseType, OverType, OverWeight);
 // of meadow colour and the dry grass under a Winter roof.
 [branch] if (Autumn > 0.0)
 {
-    float Strength = Autumn * Unworn * OpenLand * AcOasisAutumn(AcAutumnExposure(WarmShelter), Oasis);
+    // #8576: Autumn follows Spring's aridity; warm shelter holds back only Winter.
+    float Strength = Autumn * Unworn * OpenLand * AcOasisAutumn(AcAutumnExposure(Arid), Oasis);
     float2 Field = AcMeadowField(Strength, LWCAbsXY, PixelDepth,
         BaseType, OverType, OverWeight, RoadWeight, RoadCov, NormalWS.z);
     [branch] if (Field.x <= 0.0)
@@ -153,21 +154,31 @@ float Affinity = AcSeasonTypeAffinity(BaseType, OverType, OverWeight);
 }
 float SiteScale = AcSeasonSiteScale(-AbsXY.y * 0.01, HeightM);
 float Slope = AcSeasonSlopeRetention(NormalWS.z);
+// #8589: a steep face keeps broken snow on its ledges and in its pockets; cliffs stay rock.
+[branch] if (Slope < 1.0 && NormalWS.z > 0.34)
+{
+    Slope = AcSeasonWinterSlope(NormalWS.z, AcSeasonSteepLedges(LWCAbsXY, HeightM, PixelDepth));
+}
 // #8264: blur and wind-warp terrain-type affinity across ~4-6 m for Winter snow so snowlines
 // feather organically across sand/grass, rock/grass, and olthoi/grass seams instead of stopping
 // on straight 24 m cell boundaries. Keep raw Affinity for grass straw so bare sand/rock never tints.
 float WinterAffinity = AcSeasonBlurredWinterAffinity(Types, RoadMap, RoadUV, LWCAbsXY,
     Affinity, AcSeasonWaterMask(BaseType, OverType, OverWeight));
+// #8579: a paved housing plaza is not swept like a road. The surrounding snow runs onto its paving and thins out,
+// and the paving keeps a light dusting trodden clear in its core.
+float2 PlazaField = AcSeasonPlazaField(Types, RoadUV);
+float Plaza = AcSeasonPlazaShare(PlazaField.x);
 // The contrast blend can pick out individual dark road texels even where
 // the road map is empty. Only let it clear snow or lay slush inside the
 // mapped shoulder. Keep the original texture breakup on the lane itself.
 float WinterRoadWeight = RoadWeight * smoothstep(0.04, 0.32, RoadCov);
-float Road = smoothstep(0.04, 0.88, max(WinterRoadWeight, RoadCov));
+float Road = smoothstep(0.04, 0.88, max(WinterRoadWeight, RoadCov)) * (1.0 - Plaza);
 // Packed slush is a fraction on both the splat and the near stone paving. Loose snow
 // retains excess load for scour and thaws only after shelter.
 float WinterSite = AcSeasonCoverPotential(W, saturate(WinterAffinity * SiteScale), 1.0, Slope, SkyOpen, CoverageValid);
 float OpenPotential = AcSeasonCoverPotential(W, WinterAffinity * max(1.0, SiteScale),
-    AcSeasonRoadClearance(WinterRoadWeight, RoadCov), Slope, 1.0, CoverageValid);
+    AcSeasonPlazaClearance(AcSeasonRoadClearance(WinterRoadWeight, RoadCov), Plaza), Slope, 1.0, CoverageValid);
+float PlazaSite = Plaza * AcSeasonCoverPotential(W, saturate(SiteScale), 1.0, Slope, SkyOpen, CoverageValid);
 // Carry straw across the exposed shoulder. The blurred road coverage picks out the verge,
 // while the visible road weight keeps the paving clear.
 float GroundLum = dot(Ground, float3(0.2126, 0.7152, 0.0722));
@@ -184,9 +195,10 @@ float Sheltered = Turf * Unworn * (1.0 - smoothstep(0.0, 1.0, Drip));
 float DryLum = GroundLum / (1.0 + 5.0 * GroundLum);
 Straw = lerp(Straw, DryLum * float3(1.68, 1.15, 0.66), Sheltered);
 StrawStrength = lerp(StrawStrength, 1.0, Sheltered);
-float StrawPotential = AcSeasonStrawPotential(W, Affinity, WinterRoadWeight, Slope,
+// #8575: bare rock and clay take snow but no straw.
+float StrawPotential = AcSeasonStrawPotential(W, AcSeasonStrawAffinity(BaseType, OverType, OverWeight), WinterRoadWeight, Slope,
     lerp(SkyOpen, 1.0, Sheltered), CoverageValid);
-[branch] if (WinterSite <= 0.0)
+[branch] if (WinterSite <= 0.0 && PlazaSite <= 0.0)
 {
     return lerp(Ground, Straw, AcSeasonStraw(StrawPotential, 0.0) * StrawStrength);
 }
@@ -208,6 +220,14 @@ float Near = 1.0 - saturate(PixelDepth / 6000.0);
 // Fade the cover at the lip into the shelter over roughly 45 cm of the
 // baked edge. Both ends stay fixed while the wind frays the margin.
 Cover = AcSeasonCoverFromBreakup(OpenPotential * max(0.75, SkyOpen), Breakup);
+// #8575: partial-cover ground keeps a light dusting between its patches; slope, road and shelter thin it.
+float TypePotential = WinterAffinity * max(1.0, SiteScale);
+// #8579: across a seam the dusting lies in drifts rather than an even film.
+Cover = max(Cover, AcSeasonSeamDusting(AcSeasonPartialDusting(WinterAffinity,
+    TypePotential > 0.0 ? OpenPotential * SkyOpen / TypePotential : 0.0),
+    abs(WinterAffinity - Affinity) * 3.0, Breakup, FineGrain * 0.6));
+// #8579: the plaza's dusting; the wind field frays the edge of its trodden core.
+Cover = max(Cover, PlazaSite * AcSeasonPlazaDusting(1.0, PlazaField.y + (N - 0.5) * 0.35, Breakup));
 [branch] if (Drip < 1.0)
 {
     float Rim = AcThawNoise(LWCAbsXY, 47.0, float2(0.798636, 0.601815), float2(3.2, -5.1));
@@ -246,7 +266,7 @@ if (LowDetail <= 0.5)
 float3 Snow = AcSnowAlbedo * (1.0 + 0.21 * Grain);
 Snow *= lerp(0.90, 1.04, saturate(GroundLum * 4.0));
 Snow = AcSnowShadeAlbedo(Snow, NormalWS, 1.0, Parameters.CameraVector);
-Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - WinterAffinity));
+Snow = lerp(Snow, Ground, 0.35 * saturate(1.0 - max(WinterAffinity, Plaza)));
 // The same ridge lifts drift vertices. Shade its packed foot blue-grey and
 // catch the light on its loose crest, even over already white, flat terrain.
 float Crest = smoothstep(0.40, 0.93, ScourRim);

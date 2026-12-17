@@ -399,7 +399,8 @@ struct FAcUiSystemMessage
 	uint32 DecalChatTarget = 0;
 	/**
 	 * A Decal plugin wrote the line (AddChatText, AddChatTextRaw). Decal's color is a retail chat type used only
-	 * for its color: the line reads in chat whatever that type, as stock Decal shows it in the main window.
+	 * for its color: a broadcast (target 0) or a line for the main window (target 1) reads in chat whatever that
+	 * type; one for a floating window (2-5) reads only in a tab that selects that window.
 	 */
 	bool bDecalPlugin = false;
 };

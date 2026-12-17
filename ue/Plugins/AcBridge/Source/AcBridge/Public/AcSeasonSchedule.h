@@ -30,7 +30,6 @@ namespace AcSeasonSchedule
 	{
 		Off,
 		Chosen,
-		World,
 		Schedule,
 	};
 
@@ -41,7 +40,7 @@ namespace AcSeasonSchedule
 		/** The season of the year; unset for Off. */
 		TOptional<EAcCalendarSeason> Calendar;
 		ESource Source = ESource::Off;
-		/** When the schedule next turns, and to what; unset when nothing turns it (Off, Choose, a world pin). */
+		/** When the schedule next turns, and to what; unset when nothing turns it (Off, Choose). */
 		TOptional<FDateTime> NextChange;
 		EAcCalendarSeason NextSeason = EAcCalendarSeason::Winter;
 	};
@@ -64,12 +63,8 @@ namespace AcSeasonSchedule
 	/** The Dereth pace's reading of Calendar at GameTime; none for a calendar without twelve months or days. */
 	TOptional<FDerethClock> ReadDerethClock(const AcCore::FRegionCalendar& Calendar, double GameTime);
 
-	/** The calendar season a world pins (Dark Destiny: Spring), keyed by its DAT source identity. */
-	TOptional<EAcCalendarSeason> FindWorldPin(const FString& SourceIdentity);
-
 	/** The season Setting asks for at UtcNow; Dereth is the server's clock (unset until synchronized). */
-	FResult Resolve(const FAcSeasonSetting& Setting, const FDateTime& UtcNow, const TOptional<FDerethClock>& Dereth,
-		const TOptional<EAcCalendarSeason>& WorldPin);
+	FResult Resolve(const FAcSeasonSetting& Setting, const FDateTime& UtcNow, const TOptional<FDerethClock>& Dereth);
 
 	/**
 	 * One-dimensional season steps for AdjustDraftChoice("Season") (the editor toolset's): Off, Automatic (at the

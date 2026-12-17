@@ -18,12 +18,22 @@ namespace AcSpringAridity
 	inline constexpr int32 Radius = 3;
 	inline constexpr float Sigma = 1.5f;
 	inline constexpr double BlockMeters = 192.0;
+	/**
+	 * #8576: SedimentaryRock is the desert's rock around Al-Jalima, Khayyaban and Samsur, but also the conifer highlands
+	 * of the Direlands far from any sand. It counts as arid ground by the sand share of this wider window (DesertRock).
+	 */
+	// Wide enough that the great desert outweighs a beach's sand patches: Khayyaban reads 0.16, the Direlands under 0.04.
+	inline constexpr int32 DesertRockRadius = 14;
+	inline constexpr float DesertRockSigma = 6.0f;
+	/** The furthest block whose ground a block value reads, for forgetting cached values. */
+	inline constexpr int32 ReadRadius = DesertRockRadius > Radius ? DesertRockRadius : Radius;
 
-	/** A landblock's ground, as fractions of its own vertices: arid (sand, sedimentary rock) and land (not water). */
+	/** A landblock's ground, as fractions of its own vertices: sand, land (not water) and sedimentary rock. */
 	struct FBlockGround
 	{
-		float Arid = 0.0f;
+		float Sand = 0.0f;
 		float Land = 0.0f;
+		float Sedimentary = 0.0f;
 	};
 
 	inline bool IsAridType(uint8 Type)
@@ -49,19 +59,22 @@ namespace AcSpringAridity
 		{
 			return Ground;
 		}
-		int32 Arid = 0;
+		int32 Sand = 0;
+		int32 Sedimentary = 0;
 		int32 Land = 0;
 		for (int32 X = 0; X < Own; ++X)
 		{
 			for (int32 Y = 0; Y < Own; ++Y)
 			{
 				const uint8 Type = static_cast<uint8>((Terrain[X * Dimension + Y] >> 2) & 0x1f);
-				Arid += IsAridType(Type) ? 1 : 0;
+				Sand += Type >= 10 && Type <= 12 ? 1 : 0;
+				Sedimentary += Type == 13 ? 1 : 0;
 				Land += IsWaterType(Type) ? 0 : 1;
 			}
 		}
 		const float Count = static_cast<float>(Own * Own);
-		Ground.Arid = Arid / Count;
+		Ground.Sand = Sand / Count;
+		Ground.Sedimentary = Sedimentary / Count;
 		Ground.Land = Land / Count;
 		return Ground;
 	}
@@ -70,10 +83,34 @@ namespace AcSpringAridity
 	using FGroundLookup = TFunctionRef<FBlockGround(int32 BlockX, int32 BlockY)>;
 	using FBlockLookup = TFunctionRef<float(int32 BlockX, int32 BlockY)>;
 
+	/**
+	 * #8576: how much of block (BlockX, BlockY)'s sedimentary rock counts as arid, 0..1: none where the wide window
+	 * holds less than a twentieth of its land as sand (the Direlands, a beach), all of it from a tenth (the desert's
+	 * rocky rim).
+	 */
+	inline float DesertRock(int32 BlockX, int32 BlockY, FGroundLookup Ground)
+	{
+		float Sand = 0.0f;
+		float Land = 0.0f;
+		for (int32 DX = -DesertRockRadius; DX <= DesertRockRadius; ++DX)
+		{
+			for (int32 DY = -DesertRockRadius; DY <= DesertRockRadius; ++DY)
+			{
+				const float W = FMath::Exp(-static_cast<float>(DX * DX + DY * DY) /
+					(2.0f * DesertRockSigma * DesertRockSigma));
+				const FBlockGround Block = Ground(BlockX + DX, BlockY + DY);
+				Sand += W * Block.Sand;
+				Land += W * Block.Land;
+			}
+		}
+		return Land > 0.0f ? AcSeasonSmoothStep(0.05f, 0.10f, Sand / Land) : 0.0f;
+	}
+
 	inline float BlockValue(int32 BlockX, int32 BlockY, FGroundLookup Ground)
 	{
 		float Weight = 0.0f;
-		float Arid = 0.0f;
+		float Sand = 0.0f;
+		float Sedimentary = 0.0f;
 		float Land = 0.0f;
 		for (int32 DX = -Radius; DX <= Radius; ++DX)
 		{
@@ -82,16 +119,22 @@ namespace AcSpringAridity
 				const float W = FMath::Exp(-static_cast<float>(DX * DX + DY * DY) / (2.0f * Sigma * Sigma));
 				const FBlockGround Block = Ground(BlockX + DX, BlockY + DY);
 				Weight += W;
-				Arid += W * Block.Arid;
+				Sand += W * Block.Sand;
+				Sedimentary += W * Block.Sedimentary;
 				Land += W * Block.Land;
 			}
 		}
-		return Land > 0.0f ? AcSeasonSpringAridity(Arid / Land, Land / Weight) : 0.0f;
+		if (Land <= 0.0f)
+		{
+			return 0.0f;
+		}
+		const float Arid = Sand + (Sedimentary > 0.0f ? Sedimentary * DesertRock(BlockX, BlockY, Ground) : 0.0f);
+		return AcSeasonSpringAridity(Arid / Land, Land / Weight);
 	}
 
 	/**
 	 * Forget the cached block values (BlocksPerSide squared, negative = not computed) that read block (BlockX, BlockY)'s
-	 * ground, because that ground changed: every block within Radius of it.
+	 * ground, because that ground changed: every block within ReadRadius of it.
 	 */
 	inline void ForgetAround(TArray<float>& Blocks, int32 BlockX, int32 BlockY)
 	{
@@ -99,9 +142,9 @@ namespace AcSpringAridity
 		{
 			return;
 		}
-		for (int32 X = FMath::Max(0, BlockX - Radius); X <= FMath::Min(BlocksPerSide - 1, BlockX + Radius); ++X)
+		for (int32 X = FMath::Max(0, BlockX - ReadRadius); X <= FMath::Min(BlocksPerSide - 1, BlockX + ReadRadius); ++X)
 		{
-			for (int32 Y = FMath::Max(0, BlockY - Radius); Y <= FMath::Min(BlocksPerSide - 1, BlockY + Radius); ++Y)
+			for (int32 Y = FMath::Max(0, BlockY - ReadRadius); Y <= FMath::Min(BlocksPerSide - 1, BlockY + ReadRadius); ++Y)
 			{
 				Blocks[X * BlocksPerSide + Y] = -1.0f;
 			}

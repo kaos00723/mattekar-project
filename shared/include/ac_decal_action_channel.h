@@ -17,7 +17,7 @@ namespace AcDecal
 	// v5 adds a selection snapshot after the ring data (ac_decal_message_ring.h). v6 grows the ring
 	// data to NativeMessageDataBytes. v7 adds the replay log. v8 appends the game clock. v9 appends the busy state.
 	// v10 appends the simulated player pose. v11 adds ground contact and run rate to that snapshot.
-	inline constexpr wchar_t MessagesPrefix[] = L"Local\\Mattekar.Decal.Messages.v11.";
+	inline constexpr wchar_t MessagesPrefix[] = L"Local\\Mattekar.Decal.Messages.v12.";
 	// An automatic host's independent, manual-reset lifecycle event. Signaling requests normal cleanup.
 	inline constexpr wchar_t StopPrefix[] = L"Local\\Mattekar.Decal.Stop.v1.";
 	// Private records on the native ring. They never enter Decal's network filters.

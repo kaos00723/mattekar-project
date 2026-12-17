@@ -316,7 +316,7 @@ void UAcAudioDomain::TickResolveTestHook()
 	}
 }
 
-void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now)
+void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now, bool bReaderConnected)
 {
 	// Cookless deferred registry prewarm. The runtime sound route cannot be PLANNED until the rendition
 	// subsystem publishes its renderer capability + catalog, which happens AFTER this domain's
@@ -328,14 +328,15 @@ void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now)
 	// (a zero-container Local set): a cooked or hybrid build resolves its waves through the cooked path
 	// and never enters here. Independent of the rendition transition COMMITTING -- the runtime sound
 	// route needs only the published catalog/capability, not a committed generation (so a blocked
-	// cross-family commit does not gate audio). The deadline is armed as soon as we know the build is
-	// cookless and the registry is short, INDEPENDENT of subsystem readiness, so a missing rendition
-	// subsystem (no participant registered) still fails closed loudly instead of hanging idle forever.
+	// cross-family commit does not gate audio). The sweep runs from boot, so it is done before the first
+	// world entry needs ownership; the deadline is armed only once the reader first connects (a slow boot
+	// or a long stay at the menus never trips it), then INDEPENDENT of subsystem readiness, so a missing
+	// rendition subsystem (no participant registered) still fails closed loudly instead of hanging idle.
 	if (bOwnershipLatched && bRuntimeSoundCookless &&
 		bRegistryPrewarmRequested && !bRegistryPrewarmFailed && SoundRegistry != nullptr &&
 		CountResidentRegistryWaves() != SoundRegistry->Waves.Num())
 	{
-		if (RuntimeRegistryPrewarmDeadlineSeconds == 0.0)
+		if (RuntimeRegistryPrewarmDeadlineSeconds == 0.0 && bReaderConnected)
 		{
 			RuntimeRegistryPrewarmDeadlineSeconds = Now + 30.0;
 		}
@@ -400,7 +401,8 @@ void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now)
 					CountResidentRegistryWaves(), SoundRegistry->Waves.Num());
 			}
 		}
-		else if (RuntimeRegistryPrewarmCursor == 0 && Now >= RuntimeRegistryPrewarmDeadlineSeconds)
+		else if (RuntimeRegistryPrewarmCursor == 0 && RuntimeRegistryPrewarmDeadlineSeconds != 0.0 &&
+			Now >= RuntimeRegistryPrewarmDeadlineSeconds)
 		{
 			// Only until the first slice: once the route was ready, a sweep a rendition transition pauses
 			// resumes from its cursor when the transition ends instead of timing out.

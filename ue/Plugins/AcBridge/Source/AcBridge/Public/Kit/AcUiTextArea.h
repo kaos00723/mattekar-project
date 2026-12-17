@@ -34,6 +34,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Text Area")
 	EAcUiSurface GetSurface() const { return Surface; }
 
+	/**
+	 * Show InText while the player may be typing: the caret keeps its line and column (clamped to the new
+	 * text). The area hands its text back with Windows line ends, so text that differs only in those is
+	 * already shown and left alone. Returns whether the text changed. A handler of OnTextChanged that
+	 * filters what was typed puts the kept text back through this, never SetText, which moves the caret
+	 * to the end (MATTEKAR-2F).
+	 */
+	bool SetTextKeepingCursor(const FText& InText);
+
+	/**
+	 * Show InText as new text (another book page, say) with the caret at its end, even when the text is the same as
+	 * what is shown, since the caret's old place belonged to other text. Returns whether the text changed.
+	 */
+	bool SetTextCursorAtEnd(const FText& InText);
+
 	//~ UWidget
 	virtual void SynchronizeProperties() override;
 #if WITH_EDITOR

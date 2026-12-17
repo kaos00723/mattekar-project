@@ -9,7 +9,6 @@
 #include "AcRegionCalendarSource.h"
 #include "AcSeasonAssets.h"
 #include "AcWorldStreamer.h"
-#include "AcWorldSet.h"
 #include "AcWorldStreamerHelpers.h"
 #include "MattekarGpuCrashDiagnostics.h"
 #include "MattekarPlayerSettings.h"
@@ -326,8 +325,7 @@ AcSeasonSchedule::FResult UAcSeasonDomain::PreviewSchedule(const FAcSeasonSettin
 			Dereth = AcSeasonSchedule::ReadDerethClock(*Calendar, *GameTime);
 		}
 	}
-	return AcSeasonSchedule::Resolve(Setting, UtcNow, Dereth,
-		AcSeasonSchedule::FindWorldPin(AcWorldSet::GetSourceIdentity()));
+	return AcSeasonSchedule::Resolve(Setting, UtcNow, Dereth);
 }
 
 void UAcSeasonDomain::RefreshInputs()
@@ -365,8 +363,7 @@ FString UAcSeasonDomain::DescribeStatus() const
 		AcSeasonSchedule::LexToString(SeasonSetting.Mode), AcSeasonSchedule::LexToString(SeasonSetting.Pace),
 		AcSeasonSchedule::LexToString(SeasonSetting.Chosen),
 		Schedule.Calendar.IsSet() ? AcSeasonSchedule::LexToString(*Schedule.Calendar) : TEXT("none"),
-		Schedule.Source == AcSeasonSchedule::ESource::World ? TEXT("world")
-			: Schedule.Source == AcSeasonSchedule::ESource::Chosen ? TEXT("chosen")
+		Schedule.Source == AcSeasonSchedule::ESource::Chosen ? TEXT("chosen")
 			: Schedule.Source == AcSeasonSchedule::ESource::Schedule ? TEXT("schedule") : TEXT("off"),
 		*Next,
 		AcSeason::LexToString(Current.Setting), Current.bAvailable ? 1 : 0, Current.bOriginalView ? 1 : 0,
@@ -397,7 +394,7 @@ void UAcSeasonDomain::Publish(const FAcSeasonInputs& Gathered)
 	// Only the player's own toggle (the setting, or its lookdev stand-ins) eases, and only in a world. Original View,
 	// the availability switch and the World Art rendition swap the whole presentation, so the season snaps with them:
 	// Original View and Default stay exact from their first frame.
-	// A change the player did not ask for (the schedule turning, a world pin arriving) takes the slow ease (ADR 0062
+	// A change the player did not ask for (the schedule turning) takes the slow ease (ADR 0062
 	// section 11): only the season the setting asks for moved, and the player did not just change the setting.
 	const bool bScheduled = !bPlayerChangePending && Gathered.Setting != LastInputs.Setting &&
 		Gathered.bOriginalView == LastInputs.bOriginalView && Gathered.bAvailable == LastInputs.bAvailable &&

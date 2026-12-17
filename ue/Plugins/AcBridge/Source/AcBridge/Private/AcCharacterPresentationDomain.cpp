@@ -293,7 +293,8 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 		AcPollRestoredCharactersHotkey(GetWorld());
 		if (RestoredOutfits)
 		{
-			RestoredOutfits->SetBuildBudgetScale(TeleportGate ? TeleportGate->GetHoldBudgetScale() : 1.0);
+			RestoredOutfits->SetHoldBuildPacing(TeleportGate && TeleportGate->IsHolding(),
+				TeleportGate ? TeleportGate->GetHoldBudgetScale() : 1.0);
 		}
 		if (!bCreatureReplacementsLoaded) { LoadCreatureReplacements(); }
 		UpdateCreaturePayloads();
@@ -308,7 +309,11 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 	if (!Ctx.bInWorld || !Presentation.bCoherent || !Presentation.bObjectTableComplete ||
 		Mirror == nullptr || Assets == nullptr)
 	{
-		if (!Ctx.bInWorld) { CorpseAppearances.Reset(); }
+		if (!Ctx.bInWorld)
+		{
+			CorpseAppearances.Reset();
+			PrewarmWornGarments();
+		}
 		// Publish invalid/discontinuity ticks so downstream consumers never retain the last
 		// in-world source-pose sample merely because presentation returned early.
 		PublishLegacySnowBoneContactFrame(Ctx, Presentation);

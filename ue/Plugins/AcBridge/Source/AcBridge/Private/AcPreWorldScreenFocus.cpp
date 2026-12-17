@@ -117,6 +117,7 @@ FString UAcPreWorldScreen::GetFocusedControlName() const
 	}
 	for (const UWidget* Widget :
 		 {static_cast<const UWidget*>(LoadDecalCheck),
+		  static_cast<const UWidget*>(LoadRynthCoreCheck),
 		  static_cast<const UWidget*>(EnterButton),
 		  static_cast<const UWidget*>(CreateButton),
 		  static_cast<const UWidget*>(DeleteButton),
@@ -610,10 +611,17 @@ bool UAcPreWorldScreen::MoveRosterFocus(int32 Direction)
 		EnterButton, CreateButton, DeleteButton, SettingsButton, ServerListButton, QuitButton};
 	// The server list shows in lobby mode only (ADR 0054): a collapsed button takes no focus.
 	ActionButtons.RemoveAll([](const UButton* Button) { return Button != nullptr && !Button->IsVisible(); });
-	// The Load Decal tick (#5934) sits between the roster and the actions where it is offered.
-	const bool bDecalShown = LoadDecalCheck != nullptr && LoadDecalCheck->IsVisible() && LoadDecalCheck->GetIsEnabled();
-	const bool bDecalFocused = bDecalShown && LoadDecalCheck->HasKeyboardFocus();
-	if (bDecalFocused && Direction > 0)
+	// The plugin ticks (Load Decal, #5934, then Load RynthCore) sit between the roster and the actions where offered.
+	TArray<UAcUiCheckBox*> Ticks = {LoadDecalCheck, LoadRynthCoreCheck};
+	Ticks.RemoveAll([](const UAcUiCheckBox* Tick) { return Tick == nullptr || !Tick->IsVisible() || !Tick->GetIsEnabled(); });
+	const int32 FocusedTick = Ticks.IndexOfByPredicate([](const UAcUiCheckBox* Tick) { return Tick->HasKeyboardFocus(); });
+	const bool bTickFocused = FocusedTick != INDEX_NONE;
+	if (bTickFocused && Ticks.IsValidIndex(FocusedTick + Direction))
+	{
+		FocusControl(Ticks[FocusedTick + Direction]);
+		return true;
+	}
+	if (bTickFocused && Direction > 0)
 	{
 		for (UButton* ActionButton : ActionButtons)
 		{
@@ -627,12 +635,12 @@ bool UAcPreWorldScreen::MoveRosterFocus(int32 Direction)
 	}
 	for (UButton* ActionButton : ActionButtons)
 	{
-		if (bDecalFocused || (ActionButton != nullptr &&
+		if (bTickFocused || (ActionButton != nullptr &&
 			ActionButton->HasKeyboardFocus()))
 		{
-			if (Direction < 0 && bDecalShown && !bDecalFocused)
+			if (Direction < 0 && !Ticks.IsEmpty() && !bTickFocused)
 			{
-				FocusControl(LoadDecalCheck);
+				FocusControl(Ticks.Last());
 				return true;
 			}
 			if (Direction < 0)
@@ -718,9 +726,9 @@ bool UAcPreWorldScreen::MoveRosterFocus(int32 Direction)
 			return true;
 		}
 	}
-	if (Direction > 0 && bDecalShown)
+	if (Direction > 0 && !Ticks.IsEmpty())
 	{
-		FocusControl(LoadDecalCheck);
+		FocusControl(Ticks[0]);
 		return true;
 	}
 	if (Direction > 0)

@@ -51,11 +51,15 @@ namespace AcWorldStreamerPrivate
 	};
 
 	/** Group a landblock's scenery placements by model, splitting mixed bare-eligible broadleaf models so
-	 *  root-cover >= BareTreeRootCoverThreshold instances swap to SM_Bare_* in settled Winter. */
+	 *  root-cover >= BareTreeRootCoverThreshold instances swap to SM_Bare_* in settled Winter. The callbacks
+	 *  take the presentation model: SampleWinterCoverFn returns the root cover the batch's instances carry, and
+	 *  IsOasisCrownFn picks out the broadleaves that turn on a sheltered oasis. They get their own batch, first
+	 *  for their model, holding only them, so any one of its placements identifies it. */
 	void BuildSceneryBatchGroups(const TArray<FAcScenePlacement>& Placements,
 		const UAcCharacterPresentationDomain* CharacterPresentation,
 		TFunctionRef<bool(uint32)> HasBareTreeMeshFn,
-		TFunctionRef<float(const FVector&)> SampleWinterCoverFn, TArray<FSceneryBatchGroup>& OutGroups);
+		TFunctionRef<float(uint32, const FVector&)> SampleWinterCoverFn,
+		TFunctionRef<bool(uint32, const FVector&)> IsOasisCrownFn, TArray<FSceneryBatchGroup>& OutGroups);
 
 	/**
 	 * Retail markers: setups whose geometry is empty by design (no drawable triangles) and which

@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcAutumnLeafMesh.h"
+#include "Containers/Map.h"
 #include "Misc/AutomationTest.h"
 #include "ProceduralMeshComponent.h"
 
@@ -256,6 +257,74 @@ bool FAcAutumnLeafDriftTest::RunTest(const FString&)
 		SaplingDensity < MatureDensity * 0.75f);
 	TestTrue(TEXT("a small crown drops a sparser compressed bed per area than a mature broadleaf"),
 		SaplingBedDensity < MatureBedDensity * 0.5f);
+
+	// A stand of great broadleaves lays one even leaf floor (#8636): its overlapping crowns are never denser than a
+	// lone tree's bed, the ground between the trunks is covered, and the far ring's beds-only build keeps exactly the
+	// same beds. Bed cards per metre square, by card centre (the middle column of a card runs through it).
+	const auto BedsPerMetre = [](const FProcMeshSection& Section, TArray<FVector>* OutBeds)
+	{
+		TMap<FIntPoint, int32> Metres;
+		const TArray<FProcMeshVertex>& Vertices = Section.ProcVertexBuffer;
+		for (int32 Base = 0; Base + 5 < Vertices.Num(); Base += 6)
+		{
+			if (Vertices[Base].UV1.X < 2.0 || Vertices[Base].UV1.X >= 3.0)
+			{
+				continue;
+			}
+			for (int32 Corner = 0; OutBeds && Corner < 6; ++Corner)
+			{
+				OutBeds->Add(Vertices[Base + Corner].Position);
+			}
+			const FVector Centre = (Vertices[Base + 1].Position + Vertices[Base + 4].Position) * 0.5;
+			++Metres.FindOrAdd(FIntPoint(FMath::FloorToInt32(Centre.X / 100.0), FMath::FloorToInt32(-Centre.Y / 100.0)));
+		}
+		return Metres;
+	};
+	const auto Densest = [](const TMap<FIntPoint, int32>& Metres)
+	{
+		int32 Most = 0;
+		for (const TPair<FIntPoint, int32>& Metre : Metres)
+		{
+			Most = FMath::Max(Most, Metre.Value);
+		}
+		return Most;
+	};
+	Patch.Trees.Reset();
+	Patch.Trees.Add({FVector2f(1200, 1200), 560.0f});
+	FProcMeshSection Lone;
+	Build(Patch, Lone);
+	const int32 LoneDensest = Densest(BedsPerMetre(Lone, nullptr));
+	Patch.Trees.Reset();
+	for (const FVector2f Root : {FVector2f(800, 800), FVector2f(1600, 850), FVector2f(850, 1600), FVector2f(1650, 1650)})
+	{
+		Patch.Trees.Add({Root, 560.0f});
+	}
+	FProcMeshSection Stand;
+	Build(Patch, Stand);
+	TArray<FVector> StandBeds;
+	const TMap<FIntPoint, int32> StandMetres = BedsPerMetre(Stand, &StandBeds);
+	int32 Covered = 0;
+	for (int32 X = 9; X < 15; ++X)
+	{
+		for (int32 Y = 9; Y < 15; ++Y)
+		{
+			Covered += StandMetres.Contains(FIntPoint(X, Y));
+		}
+	}
+	TestTrue(TEXT("overlapping crowns never stack denser than a lone tree's bed"),
+		LoneDensest > 0 && Densest(StandMetres) <= LoneDensest);
+	// A bed card is about a metre long, so one in each metre square closes the floor.
+	TestTrue(TEXT("the ground between the trunks reads as a mostly continuous floor"), Covered >= 6 * 6 * 85 / 100);
+	TestTrue(TEXT("the stand's floor and leaves respect the triangle limit"), Stand.ProcIndexBuffer.Num() <= 4000 * 3);
+	FProcMeshSection BedsOnly;
+	const int32 BedsOnlyCards = Build(Patch, BedsOnly, true).Num();
+	TArray<FVector> FarBeds;
+	for (const FProcMeshVertex& Vertex : BedsOnly.ProcVertexBuffer)
+	{
+		FarBeds.Add(Vertex.Position);
+	}
+	TestTrue(TEXT("the beds-only build keeps exactly the full build's beds"),
+		BedsOnlyCards * 6 == FarBeds.Num() && FarBeds == StandBeds);
 
 	for (int32 X = 0; X <= FPatch::ControlSide; ++X)
 	{

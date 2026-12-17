@@ -209,8 +209,9 @@ public:
 	bool RequestNativeCharacterLogoff();
 	bool RequestNativeQuit();
 #if !UE_BUILD_SHIPPING
-	/** Developer login using the existing ADR 0019 resolution (or an explicit profile label). */
-	bool PlayDeveloperProfile(const FString& RequestedProfile = FString());
+	/** Developer login using the existing ADR 0019 resolution (or an explicit profile label); with
+	 *  bEnterCharacter, the profile's character is entered from the first roster. */
+	bool PlayDeveloperProfile(const FString& RequestedProfile = FString(), bool bEnterCharacter = false);
 #endif
 	/** Lobby mode or the dev preview: the lobby's screen and state exist. */
 	bool IsActive() const { return Phase != EAcLobbyPhase::Inactive; }
@@ -261,7 +262,12 @@ public:
 	bool IsLoadDecalChosen() const { return State.bLoadDecal; }
 	/** Save the Load Decal choice; false (nothing changed, the status line says why) when it could not be saved. */
 	bool SetLoadDecal(bool bLoad);
-	/** Save whether future native logins start and connect to an installed RynthHost. */
+	/** The player's Load RynthCore choice (lobby.json); a login acts on it only while RynthHost is installed. */
+	bool IsLoadRynthCoreChosen() const { return State.bLoadRynthCore; }
+	/**
+	 * Save whether native logins start and connect to an installed RynthHost. A native session already running (at
+	 * character select, as after a launcher's direct login) follows the change at once.
+	 */
 	bool SetLoadRynthCore(bool bLoad);
 	/** Whether the current user's RynthHost registration points to an existing file. */
 	static bool IsLoadRynthCoreOffered();
@@ -369,7 +375,10 @@ private:
 	/** ADR 0060 switches the native worker reads: pushed each frame, so a settings or Original View change is live. */
 	void ApplyNativeModernBehaviours(const UWorld* World);
 	void ApplyNativeDecalChoice();
-	void ApplyNativeRynthCoreChoice() const;
+	/** Starts RynthHost when chosen and sets ac.Native.RynthLink; returns whether the link should connect. */
+	bool ApplyNativeRynthCoreChoice() const;
+	/** Applies a changed choice to the running native session, if any. */
+	void ApplyRunningRynthCoreChoice() const;
 	/** The native login's Decal plugin host (null off the native backend); bOutManual when a developer attaches their own. */
 	const FAcNativeDecalSidecar* GetNativeDecalHost(bool& bOutManual) const;
 	/** bOpenDecalEndpoint: Decal is installed; the saved Load Decal choice decides the host at world entry. */

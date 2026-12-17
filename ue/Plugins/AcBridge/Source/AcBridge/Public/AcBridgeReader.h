@@ -8,6 +8,7 @@ THIRD_PARTY_INCLUDES_END
 
 #include "AcBridgeReaderTypes.h"
 #include "Containers/ArrayView.h"
+#include "Tasks/Task.h"
 
 class FAcMessageShadowComparison;
 class UAcMessageShadowDomain;
@@ -680,8 +681,14 @@ private:
 	uint32 NativeVitalsSequence = 0;
 	void RefreshNativeCharacter();
 	TUniquePtr<FAcNativeCharacterData> NativeCharacterData;
+	// The installed game's formula tables, read from its portal DAT once per DAT directory. The read (some 30 ms)
+	// starts on a worker while the session waits at character select, so entering the world does not pay for it
+	// on the frame portal space begins (#8623).
+	void PrefetchNativeCharacterTables(const FString& DatDirectory);
 	TSharedPtr<struct FAcCoreCharacterTables> NativeCharacterTables;
-	uint32 NativeCharacterTableEpoch = 0;
+	FString NativeCharacterTableDirectory;
+	UE::Tasks::TTask<TSharedPtr<struct FAcCoreCharacterTables>> NativeCharacterTableLoad;
+	FString NativeCharacterTableLoadDirectory;
 	uint32 NativeCharacterRevision = 0;
 	void RefreshNativeTitles();
 	uint32 NativeTitleRevision = 0;

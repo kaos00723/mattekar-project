@@ -158,14 +158,16 @@ TConstArrayView<FAcUiPanelDescriptor> AcUiPanels::GetDescriptors()
 		// used again (P3-24). The Vendor's minimum width (640) lets docking shrink it beside the
 		// Inventory inside the 1080p window zone (1239 wide beside the native target frame, ADR 0046 P4-2:
 		// 755 left of the Inventory) rather than spill the pair over the player column; the minimum still
-		// matters at a smaller layout (UI Scale 1.25 on 1280x720).
+		// matters at a smaller layout (UI Scale 1.25 on 1280x720). Salvage's minimum is one row of its slots under
+		// the hint, over its footer (the slots reflow and scroll): a player who salvages a few items at a time keeps
+		// it small.
 		{TEXT("Vendor"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
 			FVector2D(840.0, 620.0), FVector2D(640.0, 500.0), GAcUiInventoryId, {EAcUiDockEdge::Left}},
 		{TEXT("ExternalContainer"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
 			FVector2D(760.0, 190.0), FVector2D(560.0, 150.0), GAcUiInventoryId, {EAcUiDockEdge::Below, EAcUiDockEdge::Left},
 			true},
 		{TEXT("CraftingSalvage"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
-			FVector2D(520.0, 560.0), FVector2D(420.0, 460.0), GAcUiInventoryId, {EAcUiDockEdge::Left}},
+			FVector2D(520.0, 560.0), FVector2D(300.0, 230.0), GAcUiInventoryId, {EAcUiDockEdge::Left}},
 		{TEXT("HousingContext"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
 			FVector2D(500.0, 560.0), FVector2D(400.0, 360.0), GAcUiInventoryId, {EAcUiDockEdge::Left}},
 		// #3019: the trade window, opened by the game when a trade registers (no key) and closed by ending the trade.

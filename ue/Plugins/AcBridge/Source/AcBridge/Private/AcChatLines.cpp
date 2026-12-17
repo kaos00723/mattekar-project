@@ -41,6 +41,14 @@ static FText AcChatEmptyLogText(TConstArrayView<FString> Filters)
 			return LOCTEXT("NoCombat", "No combat events yet.");
 		}
 	}
+	// A kind in no group: centre-screen messages, a plugin's floating chat window.
+	for (const EAcChatKind Kind : AcChatTabs::AllKinds())
+	{
+		if (AcChatTabs::Selects(Filters, Kind))
+		{
+			return LOCTEXT("NoMessages", "No messages yet.");
+		}
+	}
 	return LOCTEXT("NoFilters", "This tab shows nothing. Right-click it to choose what it shows.");
 }
 

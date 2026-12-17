@@ -28,6 +28,7 @@ public:
 	FName GetPieceTag() const override;
 	FName GetBindingTag(const FJsonObject& Record, int32 Index) const override;
 	void OnAttached(UStaticMeshComponent& Shell, const FJsonObject& Record, const TArray<UStaticMeshComponent*>& Pieces) override;
+	void ForgetFits() override;
 	void Reset() override;
 	void Reload() override;
 

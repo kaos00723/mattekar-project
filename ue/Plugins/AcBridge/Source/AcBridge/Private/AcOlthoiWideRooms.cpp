@@ -52,6 +52,11 @@ IAcDungeonGenerationFamily::FJob FAcOlthoiWideRoomFamily::MakeJob(
 	};
 }
 
+void FAcOlthoiWideRoomFamily::ForgetFits()
+{
+	if (Session) { Session = MakeShared<AcOlthoiWideRoomGenerator::FGenerationCache, ESPMode::ThreadSafe>(); }
+}
+
 void FAcOlthoiWideRoomFamily::Reset()
 {
 	Recipe.Reset();

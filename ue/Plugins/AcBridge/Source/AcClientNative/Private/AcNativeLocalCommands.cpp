@@ -84,7 +84,7 @@ static constexpr FAcNativeHelpEntry HelpEntries[] = {
 	{TEXT("status"), TEXT("@endurance"), TEXT("Explains how Endurance affects recovery, stamina and resistances."), TEXT("/endurance")},
 	{TEXT("status"), TEXT("@loc"), TEXT("Shows where you are, for a bug report."), TEXT("/loc")},
 	{TEXT("status"), TEXT("@version"), TEXT("Shows which Mattekar client you are running."), TEXT("/version")},
-	{TEXT("status"), TEXT("@framerate"), TEXT("Shows or hides the presented frame rate."), TEXT("/framerate")},
+	{TEXT("status"), TEXT("@framerate"), TEXT("Shows or hides the presented frame rate; @fps does the same."), TEXT("/framerate")},
 };
 
 static FAcNativeGameplayText LocalLine(FString Text, uint32 ChatType = 0)
@@ -115,7 +115,8 @@ TOptional<FAcNativeLocalCommand> AcParseNativeLocalCommand(FStringView Verb, con
 	}
 	FAcNativeLocalCommand Command;
 	Command.bHasArguments = !Trimmed.IsEmpty();
-	if (Verb.Equals(TEXT("framerate"), ESearchCase::IgnoreCase))
+	// @fps is Mattekar's alias; retail has only @framerate.
+	if (Verb.Equals(TEXT("framerate"), ESearchCase::IgnoreCase) || Verb.Equals(TEXT("fps"), ESearchCase::IgnoreCase))
 	{
 		Command.Kind = EAcNativeLocalCommand::FrameRate;
 		return Command;
@@ -148,6 +149,10 @@ TOptional<FAcNativeLocalCommand> AcParseNativeLocalCommand(FStringView Verb, con
 		Command.Topic.RemoveFromStart(TEXT("@"));
 		Command.Topic.RemoveFromStart(TEXT("/"));
 		Command.Topic.ToLowerInline();
+		if (Command.Topic == TEXT("fps"))
+		{
+			Command.Topic = TEXT("framerate");
+		}
 		return Command;
 	}
 	return {};

@@ -300,6 +300,11 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	bSelectionProbeAwaitingFrame = false;
 	PublishedSelectionIndicator = {};
 	Combat = {};
+	if (Decal)
+	{
+		// The next character's plugins read its default power, not the last character's slider (MATTEKAR-2G).
+		Decal->PublishRequestedAttackPower(Combat.GetDesiredPower());
+	}
 	PublishedCombatSnapshot = {};
 	PublishedCombatBar = {};
 	PublishedCombatMode = 0;

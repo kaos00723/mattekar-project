@@ -2,6 +2,7 @@
 
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include "Tasks/Task.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -15,7 +16,8 @@ class FAcObsidianStream final
 {
 public:
 	bool Open();
-	UTexture2D* MakeSurface() const;
+	/** The surface texture, decoded by a worker Open started (#8607); null when it does not decode. */
+	UTexture2D* MakeSurface();
 	void Update(UAcRegionalScenerySubsystem& Owner, const TSet<uint32>& Resident);
 	void Clear(UAcRegionalScenerySubsystem& Owner);
 
@@ -29,6 +31,8 @@ private:
 	TMap<uint32, FPage> Pages;
 	TArray<uint8> Bytes;
 	uint32 SurfaceSize = 0;
+	/** The surface's mips, finest first (1024 down to 1), decoded and filtered off the game thread. */
+	UE::Tasks::TTask<TArray<TArray<uint8>>> SurfaceDecode;
 	TArray<int32> AtmosphereWords;
 	TWeakObjectPtr<UAcRegionalSceneryData> Atmosphere;
 	TArray<FSoftObjectPath> KitPaths;

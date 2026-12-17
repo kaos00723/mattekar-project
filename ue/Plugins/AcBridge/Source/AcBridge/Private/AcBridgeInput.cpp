@@ -187,7 +187,7 @@ void UAcBridgeInput::SynchronizeBridgeEpoch(uint32 BridgeEpoch)
 	// require physical release so reconnect cannot resurrect a held control.
 	ReleaseDecalKeys();
 	ReleaseHeldInput();
-	BeginPhysicalReleaseGate(CommittedBindings);
+	BeginPhysicalReleaseGate(TEXT("a bridge rebind"), CommittedBindings);
 	if (Writer)
 	{
 		Writer->Close();
@@ -493,11 +493,11 @@ bool UAcBridgeInput::RebuildMappings(const FAcInputBindingSet& Validated, bool b
 
 	if (bNativeViewSwitch && !IsGameplayInputSuppressed() && !IsGameTextEntryFocused())
 	{
-		BeginPhysicalReleaseGate(Validated, NewRuntimeBindings);
+		BeginPhysicalReleaseGate(TEXT("a view switch"), Validated, NewRuntimeBindings);
 	}
 	else
 	{
-		BeginPhysicalReleaseGate(Validated);
+		BeginPhysicalReleaseGate(TEXT("a bindings change"), Validated);
 	}
 	if (Writer != nullptr && Writer->IsConnected())
 	{
@@ -590,7 +590,7 @@ void UAcBridgeInput::UpdateTextEntryInputBlock(bool bTextEntryFocused)
 	{
 		bTextEntryInputBlocked = false;
 		UE_LOG(LogAcBridgeInput, Log, TEXT("Gameplay input resumed: no text field has the keyboard"));
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("a text field letting go"), CommittedBindings);
 		// #8412: focusing a text field (the chat entry) sets a Game and UI input mode, which leaves the viewport
 		// capturing on every button press. However the field lets go (Escape, a world click, a selection key), the
 		// mouse gestures need their own capture mode back, or a right drag no longer looks.
@@ -801,7 +801,7 @@ void UAcBridgeInput::HandleInputDeviceConnectionChanged(
 				ActiveGamepadKeys.Add(RuntimeBindings[Index].Chord.Key);
 			}
 		}
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("a controller disconnecting"), CommittedBindings);
 		for (const FKey& Key : ActiveGamepadKeys)
 		{
 			if (Key.IsAnalog()) { AnalogAxesRequiringNeutral.Add(Key); }
@@ -815,7 +815,7 @@ void UAcBridgeInput::HandleInputDeviceConnectionChanged(
 	else if (NewState == EInputDeviceConnectionState::Connected)
 	{
 		// A reconnecting stick may already be off-center. Require a neutral sample first.
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("an input device connecting"), CommittedBindings);
 	}
 }
 

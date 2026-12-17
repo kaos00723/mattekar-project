@@ -33,14 +33,122 @@ static void CopyTerrainControlSection(TArray<uint8>& Destination, const TArray<u
 	}
 }
 
+// #8579: settled snow feathers across a terrain-type seam over a few metres: the per-texel Winter cover is
+// blended over land with a Gaussian of SeasonSeamBlurSigma control texels (1.5 m each), cut at
+// SeasonSeamBlurRadius, so dirt, sand, olthoi ground or a sedimentary face beside snowing grass takes a thinning
+// margin instead of a ruler line. Each type keeps its own cover away from its edges.
+inline constexpr int32 SeasonSeamBlurRadius = 5;
+inline constexpr float SeasonSeamBlurSigma = 2.0f;
+// #8579: a paved housing plaza is a cell whose four corners are road; datpipe bakes it as this base type
+// (TerrainBaker.RoadType). Its reach spreads over the road fringe around the cell; its core is the paving at least
+// PlazaCoreRadius texels from the plaza's edge, the trodden centre.
+inline constexpr uint8 PlazaTerrainType = 32;
+inline constexpr int32 PlazaReachRadius = 3;
+inline constexpr int32 PlazaCoreRadius = 4;
+// The gutter a non-uniform block needs so every filter above is exact wherever the materials read it: the plaza
+// core's erosion and blur plus a bilinear tap (4 + 5 + 1), which also covers the seam blur plus the material's
+// meander and bilinear tap (5 + 1.35 + 1).
+inline constexpr int32 SeasonControlPadding = PlazaCoreRadius + SeasonSeamBlurRadius + 1;
+
+// Water and the types that are already snow (2 Ice, 15 Snow, 27 BlueIce) take no part in the seam blend: a shore
+// or a retail snowfield keeps the edge it has, rather than thinning the snow on the land beside it.
+static float SeasonSeamExcludedType(uint8 Type)
+{
+	return (AcSeasonIsWaterType(static_cast<float>(Type)) > 0.0f || Type == 2 || Type == 15 || Type == 27) ? 1.0f : 0.0f;
+}
+
+// Separable Gaussian (normalized, SeasonSeamBlurSigma) over a Size x Size plane; taps past the border repeat it.
+static void BlurTerrainControlPlane(TArray<float>& Plane, int32 Size)
+{
+	float Weights[SeasonSeamBlurRadius + 1];
+	float Sum = 0.0f;
+	for (int32 Offset = 0; Offset <= SeasonSeamBlurRadius; ++Offset)
+	{
+		Weights[Offset] = FMath::Exp(-static_cast<float>(Offset * Offset) / (2.0f * SeasonSeamBlurSigma * SeasonSeamBlurSigma));
+		Sum += Offset == 0 ? Weights[Offset] : 2.0f * Weights[Offset];
+	}
+	for (float& Weight : Weights)
+	{
+		Weight /= Sum;
+	}
+	const int32 MaxCoord = Size - 1;
+	TArray<float> Rows;
+	Rows.SetNumUninitialized(Plane.Num());
+	for (int32 Y = 0; Y < Size; ++Y)
+	{
+		const int64 Row = static_cast<int64>(Y) * Size;
+		for (int32 X = 0; X < Size; ++X)
+		{
+			float Value = 0.0f;
+			for (int32 Offset = -SeasonSeamBlurRadius; Offset <= SeasonSeamBlurRadius; ++Offset)
+			{
+				Value += Weights[FMath::Abs(Offset)] * Plane[Row + FMath::Clamp(X + Offset, 0, MaxCoord)];
+			}
+			Rows[Row + X] = Value;
+		}
+	}
+	for (int32 Y = 0; Y < Size; ++Y)
+	{
+		for (int32 X = 0; X < Size; ++X)
+		{
+			float Value = 0.0f;
+			for (int32 Offset = -SeasonSeamBlurRadius; Offset <= SeasonSeamBlurRadius; ++Offset)
+			{
+				Value += Weights[FMath::Abs(Offset)] * Rows[static_cast<int64>(FMath::Clamp(Y + Offset, 0, MaxCoord)) * Size + X];
+			}
+			Plane[static_cast<int64>(Y) * Size + X] = Value;
+		}
+	}
+}
+
+// Separable square min (erosion) or max (dilation) of the given radius over a Size x Size plane.
+static void RankFilterTerrainControlPlane(TArray<float>& Plane, int32 Size, int32 Radius, bool bMax)
+{
+	const int32 MaxCoord = Size - 1;
+	const auto Pick = [bMax](float A, float B) { return bMax ? FMath::Max(A, B) : FMath::Min(A, B); };
+	TArray<float> Rows;
+	Rows.SetNumUninitialized(Plane.Num());
+	for (int32 Y = 0; Y < Size; ++Y)
+	{
+		const int64 Row = static_cast<int64>(Y) * Size;
+		for (int32 X = 0; X < Size; ++X)
+		{
+			float Value = Plane[Row + X];
+			for (int32 Offset = -Radius; Offset <= Radius; ++Offset)
+			{
+				Value = Pick(Value, Plane[Row + FMath::Clamp(X + Offset, 0, MaxCoord)]);
+			}
+			Rows[Row + X] = Value;
+		}
+	}
+	for (int32 Y = 0; Y < Size; ++Y)
+	{
+		for (int32 X = 0; X < Size; ++X)
+		{
+			float Value = Rows[static_cast<int64>(Y) * Size + X];
+			for (int32 Offset = -Radius; Offset <= Radius; ++Offset)
+			{
+				Value = Pick(Value, Rows[static_cast<int64>(FMath::Clamp(Y + Offset, 0, MaxCoord)) * Size + X]);
+			}
+			Plane[static_cast<int64>(Y) * Size + X] = Value;
+		}
+	}
+}
+
+static uint8 QuantizeTerrainControl(float Value)
+{
+	return static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(FMath::Clamp(Value, 0.0f, 1.0f) * 255.0f), 0, 255));
+}
+
 // Pack a 4-channel ControlWt plane (PF_R8G8B8A8) from the padded ControlIdx and ControlWt planes
 // (both v2/v3 2-byte and legacy v1 4-byte formats) so AcSeasonBlurredWinterAffinity can evaluate
-// hardware-bilinear Winter terrain affinity without 40 manual Texture2D.Load calls per pixel:
+// hardware-bilinear Winter terrain affinity without manual Texture2D.Load calls per pixel:
 //   R = OverWeight (unchanged)
 //   G = RoadCov    (unchanged)
-//   B = per-texel Winter terrain affinity AcSeasonTypeAffinity(BaseType, OverType, OverWeight)
-//   A = 255 where B varies within +/-3 texels (seam band needing world-space warp + 5-tap ring),
-//       0 where B is constant across [x-3..x+3] x [y-3..y+3] (covering +/-1.35 warp + +/-1.42 ring).
+//   B = Winter terrain affinity AcSeasonTypeAffinity(BaseType, OverType, OverWeight), blended over land across
+//       seams (#8579: SeasonSeamBlurSigma); water and snow types keep their own value
+//   A = 255 where B varies within +/-3 texels (seam band needing the world-space meander),
+//       0 where B is constant across [x-3..x+3] x [y-3..y+3] (covering the +/-1.35 meander and its bilinear tap).
 static void BuildControlWeightRgbaPlane(const TArray<uint8>& PaddedIdx, const TArray<uint8>& PaddedWt,
 	int32 Size, int32 BytesPerTexel, TArray<uint8>& OutRgba)
 {
@@ -50,14 +158,17 @@ static void BuildControlWeightRgbaPlane(const TArray<uint8>& PaddedIdx, const TA
 		return;
 	}
 	const int64 TexelCount = static_cast<int64>(Size) * Size;
+	OutRgba.Reset();
 	OutRgba.SetNumZeroed(TexelCount * 4);
 	if (PaddedIdx.Num() < TexelCount * BytesPerTexel || PaddedWt.Num() < TexelCount * BytesPerTexel)
 	{
 		return;
 	}
 
-	TArray<uint8> RawAffinity;
-	RawAffinity.SetNumUninitialized(TexelCount);
+	TArray<float> Cover;
+	TArray<float> Land;
+	Cover.SetNumUninitialized(TexelCount);
+	Land.SetNumUninitialized(TexelCount);
 	uint8 RawMin = 255;
 	uint8 RawMax = 0;
 	for (int64 Index = 0; Index < TexelCount; ++Index)
@@ -69,12 +180,13 @@ static void BuildControlWeightRgbaPlane(const TArray<uint8>& PaddedIdx, const TA
 		const uint8 RoadCov = PaddedWt[SrcOffset + 1];
 		OutRgba[Index * 4] = OverWeight;
 		OutRgba[Index * 4 + 1] = RoadCov;
-		const float Affinity = AcSeasonTypeAffinity(
-			static_cast<float>(BaseType), static_cast<float>(OverType),
-			static_cast<float>(OverWeight) * (1.0f / 255.0f));
-		const uint8 Quantized = static_cast<uint8>(
-			FMath::Clamp(FMath::RoundToInt(FMath::Clamp(Affinity, 0.0f, 1.0f) * 255.0f), 0, 255));
-		RawAffinity[Index] = Quantized;
+		const float Weight = static_cast<float>(OverWeight) * (1.0f / 255.0f);
+		const float Affinity = AcSeasonTypeAffinity(static_cast<float>(BaseType), static_cast<float>(OverType), Weight);
+		const uint8 Quantized = QuantizeTerrainControl(Affinity);
+		// Excluded types have no cover, so the texel's affinity is all land cover: the land share's own cover
+		// is Affinity / Land.
+		Cover[Index] = Affinity;
+		Land[Index] = 1.0f - FMath::Lerp(SeasonSeamExcludedType(BaseType), SeasonSeamExcludedType(OverType), Weight);
 		OutRgba[Index * 4 + 2] = Quantized;
 		RawMin = FMath::Min(RawMin, Quantized);
 		RawMax = FMath::Max(RawMax, Quantized);
@@ -89,9 +201,24 @@ static void BuildControlWeightRgbaPlane(const TArray<uint8>& PaddedIdx, const TA
 		return;
 	}
 
+	// The land-weighted average of the land's cover around each texel, scaled by the texel's own land share.
+	TArray<float> LandBlurred = Land;
+	BlurTerrainControlPlane(Cover, Size);
+	BlurTerrainControlPlane(LandBlurred, Size);
+	TArray<uint8> RawAffinity;
+	RawAffinity.SetNumUninitialized(TexelCount);
+	for (int64 Index = 0; Index < TexelCount; ++Index)
+	{
+		if (Land[Index] > 0.0f && LandBlurred[Index] > 1.0e-4f)
+		{
+			OutRgba[Index * 4 + 2] = QuantizeTerrainControl(Land[Index] * Cover[Index] / LandBlurred[Index]);
+		}
+		RawAffinity[Index] = OutRgba[Index * 4 + 2];
+	}
+
 	// Separable +/-3-texel min/max filter: when all four corners of a pixel's unwarped bilinear cell
 	// have A == 0, B is strictly constant across [x-3..x+4] x [y-3..y+4], which contains the entire
-	// +/-1.35-texel seam warp plus +/-1.42-texel 5-tap ring footprint (max reach 2.77 texels).
+	// +/-1.35-texel seam meander and its bilinear tap.
 	constexpr int32 SeamRadius = 3;
 	const int32 MaxCoord = Size - 1;
 	TArray<uint8> RowMin;
@@ -142,6 +269,70 @@ static void PackUniformControlWeightRgba(const uint8 Uniform[4], uint8 OutRgba[4
 	OutRgba[1] = Uniform[3];
 	OutRgba[2] = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Affinity * 255.0f), 0, 255));
 	OutRgba[3] = 0;
+}
+
+// Pack a 4-channel ControlIdx plane (PF_R8G8B8A8, still point-sampled for the type indices) from the padded
+// planes (2- or 4-byte formats):
+//   R, G = the two strongest terrain types (unchanged)
+//   B = #8579 plaza reach: the plaza type's share, dilated over the road fringe around it and blurred
+//   A = #8579 plaza core: the plaza type's share, eroded to the paving well inside the plaza and blurred
+// The seasonal materials read B and A through a bilinear sampler.
+static void BuildControlIdxRgbaPlane(const TArray<uint8>& PaddedIdx, const TArray<uint8>& PaddedWt,
+	int32 Size, int32 BytesPerTexel, TArray<uint8>& OutRgba)
+{
+	if (Size <= 0 || (BytesPerTexel != 2 && BytesPerTexel != 4))
+	{
+		OutRgba.Reset();
+		return;
+	}
+	const int64 TexelCount = static_cast<int64>(Size) * Size;
+	OutRgba.Reset();
+	OutRgba.SetNumZeroed(TexelCount * 4);
+	if (PaddedIdx.Num() < TexelCount * BytesPerTexel || PaddedWt.Num() < TexelCount * BytesPerTexel)
+	{
+		return;
+	}
+	TArray<float> Reach;
+	Reach.SetNumUninitialized(TexelCount);
+	bool bAnyPlaza = false;
+	for (int64 Index = 0; Index < TexelCount; ++Index)
+	{
+		const int64 SrcOffset = Index * BytesPerTexel;
+		const uint8 BaseType = PaddedIdx[SrcOffset];
+		const uint8 OverType = PaddedIdx[SrcOffset + 1];
+		OutRgba[Index * 4] = BaseType;
+		OutRgba[Index * 4 + 1] = OverType;
+		const float Weight = static_cast<float>(PaddedWt[SrcOffset]) * (1.0f / 255.0f);
+		Reach[Index] = FMath::Lerp(BaseType == PlazaTerrainType ? 1.0f : 0.0f, OverType == PlazaTerrainType ? 1.0f : 0.0f, Weight);
+		bAnyPlaza |= Reach[Index] > 0.0f;
+	}
+	if (!bAnyPlaza)
+	{
+		return;
+	}
+	TArray<float> Core = Reach;
+	RankFilterTerrainControlPlane(Reach, Size, PlazaReachRadius, true);
+	BlurTerrainControlPlane(Reach, Size);
+	RankFilterTerrainControlPlane(Core, Size, PlazaCoreRadius, false);
+	BlurTerrainControlPlane(Core, Size);
+	for (int64 Index = 0; Index < TexelCount; ++Index)
+	{
+		OutRgba[Index * 4 + 2] = QuantizeTerrainControl(Reach[Index]);
+		OutRgba[Index * 4 + 3] = QuantizeTerrainControl(Core[Index]);
+	}
+}
+
+template <typename MakeTextureFn>
+static UTexture2D* MakePaddedControlIdxTexture(const TArray<uint8>& PaddedIdx, const TArray<uint8>& PaddedWt,
+	int32 Size, int32 BytesPerTexel, MakeTextureFn&& MakeTexture)
+{
+	if (BytesPerTexel == 2 || BytesPerTexel == 4)
+	{
+		TArray<uint8> Rgba;
+		BuildControlIdxRgbaPlane(PaddedIdx, PaddedWt, Size, BytesPerTexel, Rgba);
+		return MakeTexture(Size, Rgba.GetData(), 4, true);
+	}
+	return MakeTexture(Size, PaddedIdx.GetData(), BytesPerTexel, true);
 }
 
 template <typename MakeTextureFn>

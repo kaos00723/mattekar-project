@@ -28,7 +28,10 @@
 #include "Kit/SAcUiItemSlot.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/WrapBox.h"
 #include "Containers/Ticker.h"
 #include "Misc/App.h"
 #include "HAL/PlatformMisc.h"
@@ -590,6 +593,91 @@ bool FAcCraftingResizableAtRegistryMinimumTest::RunTest(const FString& Parameter
 	}
 	TestTrue(FString::Printf(TEXT("a resize stops at the registry minimum (%s)"), *Facts.MinimumSize.ToString()),
 		Facts.MinimumSize.Equals(Descriptor->MinSize, 0.5));
+	return true;
+}
+
+// Theague's report (Discord, December): the window resizes down to one row of slots under its hint, over its
+// footer. At the registry minimum the slots reflow into the narrower view, and the results list gives up its height
+// so the row stays whole however many earlier results are listed.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCraftingOneRowAtMinimumTest,
+	"Mattekar.UI.Crafting.OneSlotRowAtRegistryMinimum",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCraftingOneRowAtMinimumTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcCraftingWidgetTests;
+	const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(TEXT("CraftingSalvage"));
+	if (!TestNotNull(TEXT("Crafting has a registry row"), Descriptor))
+	{
+		return false;
+	}
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the painted layout checks are skipped"));
+		return true;
+	}
+	FCraftingWindow Window;
+	if (!Window.Open(*this))
+	{
+		return false;
+	}
+	Window.OpenSession();
+	USizeBox* Frame = Window.Find<USizeBox>(TEXT("CraftingFrame"));
+	const UWidget* Scroll = Window.Find<UWidget>(TEXT("CraftingSlotScroll"));
+	if (!TestNotNull(TEXT("the window has its frame"), Frame) || !TestNotNull(TEXT("and its slot list"), Scroll))
+	{
+		return false;
+	}
+	// As the frame's grip leaves it at the minimum.
+	Frame->SetWidthOverride(static_cast<float>(Descriptor->MinSize.X));
+	Frame->SetHeightOverride(static_cast<float>(Descriptor->MinSize.Y));
+	Window.Paint();
+	const float SlotSize = static_cast<float>(Window.InventoryDomain->GetItemIconSize());
+	const auto ViewHeight = [&]() { return static_cast<float>(Scroll->GetCachedGeometry().GetLocalSize().Y); };
+	TestTrue(FString::Printf(TEXT("empty, the list shows one whole row (%.1f of %.1f)"), ViewHeight(), SlotSize),
+		ViewHeight() >= SlotSize - 0.5f);
+	TestTrue(TEXT("and an empty slot to drop on"), FAcCraftingWidgetTestAccess::EmptySlots(*Window.Window) >= 1);
+
+	// Four results: the footer shows the newest, the list the three before it.
+	TArray<FAcUiInventoryItem> Bags;
+	const int64 BagIids[] = {NewBagIid, SecondNewBagIid, 0x80002020, 0x80002021};
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		const uint32 Units = static_cast<uint32>(2 + Index);
+		FAcUiModelTestAccess::SetCraftingSucceeded(*Window.Domain, 1, {SalvageRow(Units)});
+		Bags.Add(MakeBag(BagIids[Index], *FString::Printf(TEXT("Steel Salvage (%u)"), Units), 9 + Index,
+			static_cast<int32>(Units)));
+		PublishPack(Window, Bags);
+		FAcUiModelTestAccess::TickCraftingReconciliation(*Window.Domain);
+	}
+	TestFalse(TEXT("earlier results are listed"), History(Window).IsEmpty());
+	Window.SetSalvageMultiple(true);
+	TestTrue(TEXT("a pack drop stages its salvageable items"),
+		FAcCraftingWidgetTestAccess::DropOnWindow(*Window.Window, Window.PackDrag(PackIid)));
+	Window.Paint();
+	TestTrue(FString::Printf(TEXT("with results listed the row stays whole (%.1f of %.1f)"), ViewHeight(), SlotSize),
+		ViewHeight() >= SlotSize - 0.5f);
+	const int32 StagedCount = FAcCraftingWidgetTestAccess::Staged(*Window.Window).Num();
+	const UWrapBox* Grid = Window.Find<UWrapBox>(TEXT("CraftingSlots"));
+	const UScrollBox* ScrollBox = Cast<UScrollBox>(Scroll);
+	if (!TestNotNull(TEXT("the slots' grid"), Grid) || !TestNotNull(TEXT("in its scroll box"), ScrollBox))
+	{
+		return false;
+	}
+	const float ViewWidth = static_cast<float>(Scroll->GetCachedGeometry().GetLocalSize().X);
+	TestTrue(FString::Printf(TEXT("the slots wrap inside the narrow list (%.1f <= %.1f)"), Grid->GetWrapSize(), ViewWidth),
+		Grid->GetWrapSize() <= ViewWidth + 0.5f);
+	const int32 Columns = FMath::FloorToInt32((Grid->GetWrapSize() + 0.5f) / SlotSize);
+	TestTrue(FString::Printf(TEXT("more items (%d) than one row holds (%d)"), StagedCount, Columns), StagedCount > Columns);
+	TestTrue(FString::Printf(TEXT("so the list scrolls to the rest (%.1f)"), ScrollBox->GetScrollOffsetOfEnd()),
+		ScrollBox->GetScrollOffsetOfEnd() >= SlotSize - 0.5f);
+	// Grown back, the results list takes its height back.
+	Frame->SetHeightOverride(static_cast<float>(Descriptor->DefaultSize.Y));
+	Window.Paint();
+	const UWidget* HistoryFrame = Window.Find<UWidget>(TEXT("CraftingHistoryFrame"));
+	TestTrue(TEXT("at the default height the results list shows more than its one-line floor"),
+		HistoryFrame != nullptr && HistoryFrame->GetCachedGeometry().GetLocalSize().Y > 20.0);
 	return true;
 }
 

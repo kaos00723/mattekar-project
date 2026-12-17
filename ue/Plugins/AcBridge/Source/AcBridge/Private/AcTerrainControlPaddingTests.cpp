@@ -57,60 +57,66 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTerrainControlWinterAffinityTest,
 
 bool FAcTerrainControlWinterAffinityTest::RunTest(const FString& Parameters)
 {
-    constexpr int32 Size = 16;
+    constexpr int32 Size = 32;
     TArray<uint8> Idx;
     TArray<uint8> Wt;
     Idx.SetNumZeroed(Size * Size * 2);
     Wt.SetNumZeroed(Size * Size * 2);
-
-    // Uniform grassland block: raw affinity is 255 everywhere and seam mask is 0 everywhere.
-    for (int32 I = 0; I < Size * Size; ++I)
+    const auto Paint = [&Idx, &Wt](uint8 West, uint8 East)
     {
-        Idx[I * 2] = 1; // Grassland (affinity 1.0)
-        Idx[I * 2 + 1] = 1;
-        Wt[I * 2] = 64;  // OverWeight
-        Wt[I * 2 + 1] = 128; // RoadCov
-    }
+        for (int32 Y = 0; Y < Size; ++Y)
+        {
+            for (int32 X = 0; X < Size; ++X)
+            {
+                const int32 I = Y * Size + X;
+                Idx[I * 2] = X < 16 ? West : East;
+                Idx[I * 2 + 1] = Idx[I * 2];
+                Wt[I * 2] = 0;
+                Wt[I * 2 + 1] = static_cast<uint8>(X * 5);
+            }
+        }
+    };
+    const auto Row = [](const TArray<uint8>& Rgba, int32 X, int32 Channel) { return int32(Rgba[(16 * Size + X) * 4 + Channel]); };
+
+    // Uniform grassland block: affinity is 255 everywhere and the seam mask is 0 everywhere.
+    Paint(1, 1);
     TArray<uint8> UniformRgba;
     BuildControlWeightRgbaPlane(Idx, Wt, Size, 2, UniformRgba);
     TestEqual(TEXT("Uniform RGBA byte count"), UniformRgba.Num(), Size * Size * 4);
     for (int32 I = 0; I < Size * Size; ++I)
     {
-        TestEqual(TEXT("Uniform preserves OverWeight"), int32(UniformRgba[I * 4]), 64);
-        TestEqual(TEXT("Uniform preserves RoadCov"), int32(UniformRgba[I * 4 + 1]), 128);
-        TestEqual(TEXT("Uniform grassland raw affinity"), int32(UniformRgba[I * 4 + 2]), 255);
+        TestEqual(TEXT("Uniform grassland affinity"), int32(UniformRgba[I * 4 + 2]), 255);
         TestEqual(TEXT("Uniform grassland seam mask is zero"), int32(UniformRgba[I * 4 + 3]), 0);
     }
 
-    // Half sand (X < 8, affinity 0.0), half grassland (X >= 8, affinity 1.0).
-    for (int32 Y = 0; Y < Size; ++Y)
-    {
-        for (int32 X = 0; X < Size; ++X)
-        {
-            const int32 I = Y * Size + X;
-            const uint8 TerrainType = X < 8 ? 10 : 1; // sand-yellow vs Grassland
-            Idx[I * 2] = TerrainType;
-            Idx[I * 2 + 1] = TerrainType;
-            Wt[I * 2] = 0;
-            Wt[I * 2 + 1] = static_cast<uint8>(X * 10);
-        }
-    }
+    // #8579: sand (no cover) beside grassland feathers over a few metres; each keeps its cover away from the seam.
+    Paint(10, 1);
     TArray<uint8> SplitRgba;
     BuildControlWeightRgbaPlane(Idx, Wt, Size, 2, SplitRgba);
-    // Exact per-texel raw affinity in B (no CPU pre-blur, so runtime 5-tap bilinear matches original exactly).
-    TestEqual(TEXT("Sand side stores raw affinity 0"), int32(SplitRgba[(8 * Size + 7) * 4 + 2]), 0);
-    TestEqual(TEXT("Grass side stores raw affinity 255"), int32(SplitRgba[(8 * Size + 8) * 4 + 2]), 255);
-    // Seam mask flags X in [5..10] (+/-3 texels around the X=7|8 boundary) and clears outside.
-    TestEqual(TEXT("Outside seam band on sand side (X = 4) has seam mask 0"), int32(SplitRgba[(8 * Size + 4) * 4 + 3]), 0);
-    TestEqual(TEXT("Seam band start on sand side (X = 5) flags seam mask"), int32(SplitRgba[(8 * Size + 5) * 4 + 3]), 255);
-    TestEqual(TEXT("Left of seam (X = 7) flags seam mask"), int32(SplitRgba[(8 * Size + 7) * 4 + 3]), 255);
-    TestEqual(TEXT("Right of seam (X = 8) flags seam mask"), int32(SplitRgba[(8 * Size + 8) * 4 + 3]), 255);
-    TestEqual(TEXT("Seam band end on grass side (X = 10) flags seam mask"), int32(SplitRgba[(8 * Size + 10) * 4 + 3]), 255);
-    TestEqual(TEXT("Outside seam band on grass side (X = 11) has seam mask 0"), int32(SplitRgba[(8 * Size + 11) * 4 + 3]), 0);
-    // RoadCov in G is untouched.
-    TestEqual(TEXT("Split preserves RoadCov"), int32(SplitRgba[(8 * Size + 7) * 4 + 1]), 70);
+    TestEqual(TEXT("Sand away from the seam keeps no cover"), Row(SplitRgba, 10, 2), 0);
+    TestEqual(TEXT("Grass away from the seam keeps full cover"), Row(SplitRgba, 21, 2), 255);
+    TestTrue(TEXT("The sand edge takes some snow"), Row(SplitRgba, 15, 2) > 40 && Row(SplitRgba, 15, 2) < 128);
+    TestTrue(TEXT("The grass edge thins"), Row(SplitRgba, 16, 2) > 128 && Row(SplitRgba, 16, 2) < 215);
+    TestTrue(TEXT("The falloff spans more than two texels"), Row(SplitRgba, 13, 2) > 0 && Row(SplitRgba, 18, 2) < 255);
+    for (int32 X = 1; X < Size; ++X)
+    {
+        TestTrue(TEXT("The falloff never reverses"), Row(SplitRgba, X, 2) >= Row(SplitRgba, X - 1, 2));
+    }
+    TestEqual(TEXT("Outside the seam band on the sand side the mask is 0"), Row(SplitRgba, 7, 3), 0);
+    TestEqual(TEXT("The seam band starts within the meander of a changing texel"), Row(SplitRgba, 8, 3), 255);
+    TestEqual(TEXT("The seam band ends within the meander of a changing texel"), Row(SplitRgba, 23, 3), 255);
+    TestEqual(TEXT("Outside the seam band on the grass side the mask is 0"), Row(SplitRgba, 24, 3), 0);
+    TestEqual(TEXT("RoadCov in G is untouched"), Row(SplitRgba, 7, 1), 35);
+
+    // Water keeps its edge: grass on the bank keeps full cover and the water none.
+    Paint(20, 1);
+    TArray<uint8> ShoreRgba;
+    BuildControlWeightRgbaPlane(Idx, Wt, Size, 2, ShoreRgba);
+    TestEqual(TEXT("Water stays without cover"), Row(ShoreRgba, 15, 2), 0);
+    TestEqual(TEXT("The bank keeps full cover"), Row(ShoreRgba, 16, 2), 255);
 
     // Legacy v1 format (4 bytes per texel with constant legacy bytes 2..3) must produce identical RGBA output.
+    Paint(10, 1);
     TArray<uint8> IdxV1;
     TArray<uint8> WtV1;
     IdxV1.SetNumUninitialized(Size * Size * 4);
@@ -129,6 +135,60 @@ bool FAcTerrainControlWinterAffinityTest::RunTest(const FString& Parameters)
     TArray<uint8> SplitV1Rgba;
     BuildControlWeightRgbaPlane(IdxV1, WtV1, Size, 4, SplitV1Rgba);
     TestEqual(TEXT("v1 RGBA matches v2/v3 RGBA byte for byte"), SplitV1Rgba, SplitRgba);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTerrainControlPlazaTest,
+    "Mattekar.World.Terrain.ControlPlaza", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcTerrainControlPlazaTest::RunTest(const FString& Parameters)
+{
+    // #8579: a 16-texel (24 m) paved plaza, a cell whose four corners are road, in grassland.
+    constexpr int32 Size = 32;
+    TArray<uint8> Idx;
+    TArray<uint8> Wt;
+    Idx.SetNumZeroed(Size * Size * 2);
+    Wt.SetNumZeroed(Size * Size * 2);
+    for (int32 Y = 0; Y < Size; ++Y)
+    {
+        for (int32 X = 0; X < Size; ++X)
+        {
+            const int32 I = Y * Size + X;
+            const bool bPlaza = X >= 8 && X < 24 && Y >= 8 && Y < 24;
+            Idx[I * 2] = bPlaza ? PlazaTerrainType : 1;
+            Idx[I * 2 + 1] = Idx[I * 2];
+            Wt[I * 2 + 1] = bPlaza ? 255 : 0;
+        }
+    }
+    TArray<uint8> Rgba;
+    BuildControlIdxRgbaPlane(Idx, Wt, Size, 2, Rgba);
+    const auto At = [&Rgba](int32 X, int32 Y, int32 Channel) { return int32(Rgba[(Y * Size + X) * 4 + Channel]); };
+    TestEqual(TEXT("The type indices are kept"), At(16, 16, 0), int32(PlazaTerrainType));
+    TestEqual(TEXT("The grass type is kept"), At(2, 16, 1), 1);
+    TestEqual(TEXT("The plaza reaches its whole paving"), At(16, 16, 2), 255);
+    TestTrue(TEXT("The plaza reaches the paving edge"), At(8, 16, 2) > 230);
+    TestTrue(TEXT("The plaza reach fades into the grass"), At(0, 16, 2) < 16);
+    TestTrue(TEXT("The plaza's centre is its trodden core"), At(16, 16, 3) > 180);
+    TestTrue(TEXT("The paving edge is not core"), At(8, 16, 3) < 60);
+    TestEqual(TEXT("The grass is not core"), At(2, 16, 3), 0);
+
+    // Ordinary roads (road overlays on grass) are no plaza.
+    for (int32 I = 0; I < Size * Size; ++I)
+    {
+        Idx[I * 2] = 1;
+        Idx[I * 2 + 1] = 1;
+    }
+    BuildControlIdxRgbaPlane(Idx, Wt, Size, 2, Rgba);
+    TestEqual(TEXT("A road is no plaza"), At(16, 16, 2), 0);
+    TestEqual(TEXT("A road has no core"), At(16, 16, 3), 0);
+
+    // A uniform block that is all plaza (the 1x1 streaming fast path) is reach and core throughout.
+    const TArray<uint8> UniformIdx({PlazaTerrainType, PlazaTerrainType});
+    const TArray<uint8> UniformWt({0, 0});
+    BuildControlIdxRgbaPlane(UniformIdx, UniformWt, 1, 2, Rgba);
+    TestEqual(TEXT("A uniform plaza keeps its type"), int32(Rgba[0]), int32(PlazaTerrainType));
+    TestEqual(TEXT("A uniform plaza is all reach"), int32(Rgba[2]), 255);
+    TestEqual(TEXT("A uniform plaza is all core"), int32(Rgba[3]), 255);
     return true;
 }
 #endif

@@ -5,6 +5,7 @@ Run in a running editor outside PIE (the save hook then refreshes each master's 
 Append --trees to refresh Spring crowns and Winter tree responses without saving bushes or ferns.
 Append --broadleaf to limit the refresh to deciduous masters.
 Append --ferns to refresh only the shared fern master.
+Append --only=<asset>[,<asset>] to refresh just those masters by catalog key (temperate-wetland-leaves).
 It patches the saved graphs in place, so everything else in them is unchanged; a full re-import through each
 master's importer adds the same response.
 """
@@ -49,22 +50,32 @@ MASTERS = (
     ('TemperateCorner/M_temperate_green_birch', 'temperate-green-birch'),
     ('TemperateCorner/M_temperate_autumn_birch', 'temperate-autumn-birch'),
     ('TemperateCorner/M_SwampYellowLeaves', 'temperate-wetland-leaves'),
+    ('TemperateCorner/M_SwampYellowBark', 'temperate-wetland-bark'),
+    ('TemperateCorner/M_SwampLargeGreenBark', 'temperate-wetland-bark'),
     ('TemperateCorner/M_temperate_low_bush', 'temperate-low-bush'),
     ('TemperateCorner/M_temperate_violet_bush', 'temperate-violet-bush'),
     ('TemperateCorner/M_temperate_gold_bush', 'temperate-gold-bush'),
     ('TemperateCorner/M_YaraqAppleTree', 'yaraq-apple-tree'),
     ('ForestTallFern/M_ForestTallFern', 'forest-tall-fern'),
+    ('TemperateCorner/M_temperate_world_fern', 'temperate-world-fern'),
 )
 
 
 def main():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
         raise RuntimeError('Stop PIE before editing tree masters')
+    only = {key for arg in sys.argv if arg.startswith('--only=') for key in arg[len('--only='):].split(',')}
+    unknown = only - {asset for _path, asset in MASTERS}
+    if unknown:
+        raise RuntimeError('Unknown masters: ' + ', '.join(sorted(unknown)))
     for path, asset in MASTERS:
+        if only and asset not in only:
+            continue
         if '--ferns' in sys.argv and asset not in winter.FERNS:
             continue
         if '--broadleaf' in sys.argv and asset not in (
-                winter.VERTEX_LEAF_BROADLEAF + winter.UV_LEAF_BROADLEAF + winter.LEAF_ONLY_BROADLEAF):
+                winter.VERTEX_LEAF_BROADLEAF + winter.UV_LEAF_BROADLEAF + winter.LEAF_ONLY_BROADLEAF +
+                winter.WETLAND_BARK):
             continue
         if '--trees' in sys.argv and asset in winter.BLOOM_BUSHES + winter.FERNS:
             continue

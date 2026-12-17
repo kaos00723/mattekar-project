@@ -6,6 +6,7 @@
 
 #include "AcWorldStreamer.h"
 #include "AcSeasonAssets.h"
+#include "AcSeasonCollisionGuard.h"
 #include "AcSeasonDomain.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcWinterRoofSnow.h"
@@ -1033,10 +1034,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			DefaultObjectWeatherResponseStrength, bAirborneOrbiter ? /*SnowBindingClass=*/2 : 0);
 		if (bOutdoor && bAirborneOrbiter && !IsWinterClimateProtected(LandblockWord))
 		{
-			const float WinterWeight = UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(
-				Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
-			Animated->ConfigureWinterHideForPlacement(
-				LandblockWord, P.ModelId, P.PlacementId, P.AcPos, WinterWeight);
+			Animated->ConfigureWinterHideForPlacement(Subsystem, LandblockWord, P.ModelId, P.PlacementId, P.AcPos);
 		}
 		if (Animated == nullptr)
 		{
@@ -1048,13 +1046,14 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		float WinterAffinity = bOutdoor && !bAirborneOrbiter ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
 		if (bOutdoor)
 		{
-			const float Orchard = AcSeasonVegetation::OrchardWinterCover(*this, LandblockWord, PresentationModelId, P.AcPos, WinterAffinity);
-			if (Orchard != WinterAffinity)
+			const float Oasis = AcSeasonVegetation::OasisWinterCover(*this, LandblockWord, PresentationModelId, P.AcPos, WinterAffinity);
+			if (Oasis != WinterAffinity)
 			{
-				WinterAffinity = Orchard;
-				Mesh->SetCustomPrimitiveDataFloat(AcWinterCap::AffinityDataIndex, Orchard);
+				WinterAffinity = Oasis;
+				Mesh->SetCustomPrimitiveDataFloat(AcWinterCap::AffinityDataIndex, Oasis);
 			}
-			AcSeasonVegetation::BindAutumnCrown(*Mesh, *this, LandblockWord, PresentationModelId);
+			AcSeasonVegetation::BindAutumnCrown(*Mesh, *this, LandblockWord, PresentationModelId,
+				AcSeasonVegetation::IsOasisDeciduous(*this, LandblockWord, PresentationModelId, P.AcPos));
 		}
 		if (WinterAffinity > 0.0f)
 		{
@@ -1245,7 +1244,10 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				const UStaticMesh* MeshAsset = Assets ? Assets->ResolveStreamedMesh(ModelId) : nullptr;
 				return MeshAsset && AcSeasonAssets::BareTrees().Contains(MeshAsset->GetFName());
 			},
-			[this, LandblockWord](const FVector& AcPos) { return SampleWinterCover(LandblockWord, AcPos); }, Groups);
+			[this, LandblockWord](uint32 Model, const FVector& AcPos) { return AcSeasonVegetation::OasisWinterCover(
+				*this, LandblockWord, Model, AcPos, SampleWinterCover(LandblockWord, AcPos)); },
+			[this, LandblockWord](uint32 Model, const FVector& AcPos) { return IsWinterClimateProtected(LandblockWord) &&
+				AcSeasonVegetation::IsOasisDeciduous(*this, LandblockWord, Model, AcPos); }, Groups);
 		Pending->Batches.Reserve(Groups.Num());
 		for (AcWorldStreamerPrivate::FSceneryBatchGroup& Group : Groups)
 		{
@@ -1296,10 +1298,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 					Component->OptOutOfSkinCache(); // before its render state exists
 					if (bAirborneOrbiter && !IsWinterClimateProtected(LandblockWord))
 					{
-						const float WinterWeight = UAcDefaultAnimatedSceneryComponent::ResolveWinterWeight(
-							Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
 						Component->ConfigureWinterHideForPlacement(
-							LandblockWord, Placement.ModelId, Placement.PlacementId, Placement.AcPos, WinterWeight);
+							Subsystem, LandblockWord, Placement.ModelId, Placement.PlacementId, Placement.AcPos);
 					}
 					Component->RegisterComponent();
 					Component->LimitAmbientDrawDistance();
@@ -1325,6 +1325,9 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		}
 		// Dark Destiny's renumbered copy of a retail model takes that model's per-model presentation.
 		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(Batch.ModelId);
+		// #8578: a sheltered oasis batch holds only oasis trees, so its first placement names it (BuildSceneryBatchGroups).
+		const bool bOasisBatch = !Batch.Placements.IsEmpty() && IsWinterClimateProtected(LandblockWord) &&
+			AcSeasonVegetation::IsOasisDeciduous(*this, LandblockWord, PresentationModelId, Batch.Placements[0].AcPos);
 		UInstancedStaticMeshComponent* Hism = Batch.Component.Get();
 		if (Hism == nullptr)
 		{
@@ -1346,8 +1349,10 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				/*SnowBindingClass=*/1, 0, 0, 0,
 				/*InstanceKey=*/bVolcanicDeadTree ? PresentationModelId : 0);
 			ApplyVolcanicDeadTreeMaterial(Hism, LandblockWord, PresentationModelId);
-			AcSeasonVegetation::BindAutumnCrown(*Hism, *this, LandblockWord, PresentationModelId);
-			if (AcSeasonVegetation::IsGroundFlower(PresentationModelId))
+			AcSeasonVegetation::BindAutumnCrown(*Hism, *this, LandblockWord, PresentationModelId, bOasisBatch);
+			// A season retires a whole placement (fern dieback, lily retire) only without retail collision (#8621).
+			const bool bMayVanish = AcSeasonCollisionGuard::BindVanishPermission(*Hism, Subsystem, Batch.ModelId);
+			if (AcSeasonVegetation::IsGroundFlower(PresentationModelId) && bMayVanish)
 			{
 				Hism->SetCustomPrimitiveDataFloat(AcSeasonVegetation::GroundFlowerPrimitiveData, 1.0f);
 				// Authored plants already participate in seasonal shadow refresh. The
@@ -1400,7 +1405,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				{
 					CustomData.Add(AcSeasonVegetation::IsDustedConifer(PresentationModelId)
 						? SampleWinterLoad(LandblockWord, Placement.AcPos)
-						: AcSeasonVegetation::OrchardWinterCover(*this, LandblockWord, PresentationModelId, Placement.AcPos,
+						: AcSeasonVegetation::OasisWinterCover(*this, LandblockWord, PresentationModelId, Placement.AcPos,
 							SampleWinterCover(LandblockWord, Placement.AcPos)));
 					if (bFern)
 					{
@@ -1427,7 +1432,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			return false;
 		}
 		const uint64 StableGroupKey = (1ull << 63) |
-			(Batch.bLeafySplitBatch ? (1ull << 62) : 0ull) |
+			(Batch.bLeafySplitBatch ? (1ull << 62) : 0ull) | (bOasisBatch ? (1ull << 61) : 0ull) |
 			(static_cast<uint64>(LandblockWord) << 32) | Batch.ModelId;
 		for (int32 Offset = 0; Offset < BatchCount; ++Offset)
 		{

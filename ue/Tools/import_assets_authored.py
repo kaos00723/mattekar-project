@@ -161,6 +161,15 @@ def build_weather_mpc(tools, mpc_path=RUNTIME_CONTENT_ROOT, mpc_name="MPC_AcWeat
             v.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
             vectors.append(v)
             changed = True
+    # Issue #8567: near-to-far sea WPO taper range (FadeStartCm, FadeEndCm, 0, 0), updated by
+    # UAcWaterDomain from the active WaterQuality tier so near sea waves fade smoothly to 0 before
+    # the coarse wave-free far-sea swap distance.
+    if "WaterFarSeaRangeCm" not in have_v:
+        v = unreal.CollectionVectorParameter()
+        v.set_editor_property("parameter_name", "WaterFarSeaRangeCm")
+        v.set_editor_property("default_value", unreal.LinearColor(44000.0, 52000.0, 0.0, 0.0))
+        vectors.append(v)
+        changed = True
     if not changed:
         unreal.log(f"[import_assets] weather MPC unchanged (stable parameter GUIDs) -> {obj}")
         return obj

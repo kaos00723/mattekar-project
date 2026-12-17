@@ -79,11 +79,6 @@ FText AcSeasonSettingsText::Status(const FAcSeasonSetting& Setting, const AcSeas
 		return NSLOCTEXT("MattekarSettings", "SeasonStatusOff", "Seasons are off. The world keeps its usual look.");
 	}
 	const EAcCalendarSeason Season = *Schedule.Calendar;
-	if (Schedule.Source == ESource::World)
-	{
-		return FText::Format(NSLOCTEXT("MattekarSettings", "SeasonStatusWorld", "Set by this world: {0}"),
-			SeasonName(Season));
-	}
 	const bool bNext = Schedule.Source == ESource::Schedule && Schedule.NextChange.IsSet();
 	if (!AcSeasonSchedule::IsChoosable(Season))
 	{

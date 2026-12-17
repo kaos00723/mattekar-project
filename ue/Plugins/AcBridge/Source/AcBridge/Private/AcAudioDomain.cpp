@@ -462,7 +462,13 @@ void UAcAudioDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	UpdateWeatherAudio(Ctx);
 	UpdateExteriorAudio(Ctx);
 
+	// Cookless deferred registry prewarm (see TickCooklessRegistryPrewarm). It needs only the sound
+	// archive and the rendition route, not the bridge, so it runs from boot and character select.
+	// Gated on the connection, the sliced sweep started at world entry and held ownership unarmed
+	// for seconds, so the first entry's portal cue sounded late, well into portal space.
 	FAcBridgeReader* Reader = Subsystem->GetReader();
+	TickCooklessRegistryPrewarm(FPlatformTime::Seconds(), Reader != nullptr && Reader->IsConnected());
+
 	if (Reader == nullptr || !Reader->IsConnected())
 	{
 		// Not connected this tick. Withhold readiness, but do NOT reset the ring baseline here:
@@ -478,9 +484,6 @@ void UAcAudioDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 
 	const double Now = FPlatformTime::Seconds();
-
-	// Cookless deferred registry prewarm (see TickCooklessRegistryPrewarm).
-	TickCooklessRegistryPrewarm(Now);
 
 	// 1. Live AcAudioControl snapshot (every tick -- the domain needs current readiness/generation).
 	FAcAudioControlState Control;

@@ -2,6 +2,7 @@
 
 #include "AcBiomeAuthoredMotion.h"
 #include "AcBiomeDressingCustomData.h"
+#include "AcSeasonCollisionGuard.h"
 #include "Components/PrimitiveComponent.h"
 #include "Math/UnrealMathUtility.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -72,11 +73,15 @@ inline float BiomePathWinterLoad(EAcBiomeWinterRole Role, float Load, float Fiel
 	return FMath::Max(Load, 1.0f + 0.22f * FMath::SmoothStep(0.24f, 0.58f, FieldWear));
 }
 
-/** Select the component's winter response (M_BiomeFoliage custom primitive float 1). */
+/**
+ * Select the component's winter response (M_BiomeFoliage custom primitive float 1). Generated dressing has no
+ * collision, so a season may retire it whole (AcSeasonCollisionGuard).
+ */
 inline EAcBiomeWinterRole ConfigureBiomeWinterRole(UPrimitiveComponent& Component, const FString& Species)
 {
 	const EAcBiomeWinterRole Role = ResolveBiomeWinterRole(Species);
 	Component.SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData, static_cast<float>(Role));
+	AcSeasonCollisionGuard::BindVanishPermission(Component, /*bMayVanish=*/true);
 	return Role;
 }
 

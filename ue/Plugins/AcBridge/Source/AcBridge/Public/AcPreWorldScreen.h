@@ -181,8 +181,9 @@ private:
 	UFUNCTION()
 	void HandleServerList();
 	void HandleLoadDecalChanged(UAcUiCheckBox& CheckBox, bool bIsChecked, const FAcUiPayload& Payload);
-	/** Show the Load Decal tick where it is offered, on the roster page, with the saved choice. */
-	void RefreshLoadDecal(bool bRosterPage);
+	void HandleLoadRynthCoreChanged(UAcUiCheckBox& CheckBox, bool bIsChecked, const FAcUiPayload& Payload);
+	/** Show the Load Decal and Load RynthCore ticks where they are offered, on the roster page, with the saved choices. */
+	void RefreshPluginChoices(bool bRosterPage);
 	UFUNCTION()
 	void HandleSettings();
 	UFUNCTION()
@@ -451,6 +452,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ServerListButton = nullptr;
 	/** #5934: the saved Load Decal choice, on the roster page where it is offered (UAcPreWorldDomain::IsLoadDecalOffered). */
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> LoadDecalCheck = nullptr;
+	/** The saved Load RynthCore choice, below Load Decal where it is offered (UAcPreWorldDomain::IsLoadRynthCoreOffered). */
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> LoadRynthCoreCheck = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> SettingsButton = nullptr;
 	/** The delete prompt: the kit confirmation's plate around its title, detail, name and buttons. */
 	UPROPERTY(Transient) TObjectPtr<UBorder> DeleteConfirmationPanel;

@@ -508,6 +508,31 @@ bool FAcChatMagicOnlyEmptyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// A tab that shows only a plugin's floating chat window waits for its lines; it is not a tab with no filters.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcChatPluginWindowOnlyEmptyTest,
+	"Mattekar.UI.Chat.PluginWindowOnlyEmpty",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcChatPluginWindowOnlyEmptyTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcChatWindowTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the chat window checks are skipped"));
+		return true;
+	}
+	FChatFixture Fixture;
+	Fixture.Open(TEXT(R"("Chat":{"tabs":[{"id":"Main","name":"VTank","filters":["plugin.floating1"]}]})"));
+	UAcChatWidget* Chat = Fixture.Chat();
+	if (!TestNotNull(TEXT("the Chat window"), Chat))
+	{
+		return false;
+	}
+	TestEqual(TEXT("an empty floating-chat tab waits for messages"), Chat->GetShownLogText(), FString(TEXT("No messages yet.")));
+	return true;
+}
+
 // The player's edits are recorded (the tab list, a tab's detached entry, its removal); tooling's last the
 // session only; a removed tab's Chat.<id> leaves the character file; the strip keeps one tab and Chat
 // holds 8.

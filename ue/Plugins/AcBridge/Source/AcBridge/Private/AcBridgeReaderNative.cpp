@@ -172,6 +172,10 @@ void FAcBridgeReader::RefreshNativeFrame(bool bIncludeOriginalViewForEntry)
 	bNativeOriginalViewRequested = false;
 	if (!NativeEpoch)
 	{
+		if (const FString* DatDirectory = NativeLobby->FindNativeSessionDatDirectory())
+		{
+			PrefetchNativeCharacterTables(*DatDirectory);
+		}
 		NativeFrame->header = {};
 		NativeTeleportStamp = 0;
 		*NativeNameplates = {};
@@ -211,6 +215,11 @@ void FAcBridgeReader::RefreshNativeFrame(bool bIncludeOriginalViewForEntry)
 		NativeInventoryRevision = 0;
 		NativeCharacterRevision = 0;
 		NativeCharacterData.Reset();
+		if (!NativeCharacterTables)
+		{
+			// Tables that failed to load are read again for a new session.
+			NativeCharacterTableDirectory.Reset();
+		}
 		ClearCoreCharacter();
 		NativeTitleRevision = 0;
 		ClearCoreTitles();
@@ -237,6 +246,21 @@ void FAcBridgeReader::RefreshNativeFrame(bool bIncludeOriginalViewForEntry)
 	}
 }
 
+void FAcBridgeReader::PrefetchNativeCharacterTables(const FString& DatDirectory)
+{
+	if ((NativeCharacterTables && NativeCharacterTableDirectory == DatDirectory) ||
+		(NativeCharacterTableLoad.IsValid() && NativeCharacterTableLoadDirectory == DatDirectory))
+	{
+		return;
+	}
+	NativeCharacterTableLoadDirectory = DatDirectory;
+	NativeCharacterTableLoad = UE::Tasks::Launch(UE_SOURCE_LOCATION, [DatDirectory]()
+	{
+		TSharedPtr<FAcCoreCharacterTables> Tables = MakeShared<FAcCoreCharacterTables>();
+		return AcLoadCoreCharacterTables(*Tables, DatDirectory) ? Tables : TSharedPtr<FAcCoreCharacterTables>();
+	});
+}
+
 void FAcBridgeReader::RefreshNativeCharacter()
 {
 	FAcNativeCharacterData Data;
@@ -248,17 +272,17 @@ void FAcBridgeReader::RefreshNativeCharacter()
 	}
 	NativeCharacterRevision = Revision;
 	NativeCharacterData = MakeUnique<FAcNativeCharacterData>(MoveTemp(Data));
-	if (NativeCharacterTableEpoch != NativeEpoch)
+	const FString* DatDirectory = FindNativeDatDirectory();
+	if (DatDirectory && *DatDirectory != NativeCharacterTableDirectory)
 	{
-		NativeCharacterTableEpoch = NativeEpoch;
 		NativeCharacterTables.Reset();
-		TSharedPtr<FAcCoreCharacterTables> Tables = MakeShared<FAcCoreCharacterTables>();
-		const FString* DatDirectory = FindNativeDatDirectory();
-		if (DatDirectory && AcLoadCoreCharacterTables(*Tables, *DatDirectory))
-		{
-			NativeCharacterTables = MoveTemp(Tables);
-		}
-		else
+		PrefetchNativeCharacterTables(*DatDirectory);
+		NativeCharacterTableDirectory = *DatDirectory;
+		// Started at character select it is usually done; otherwise this waits as the synchronous read did.
+		NativeCharacterTables = NativeCharacterTableLoad.GetResult();
+		NativeCharacterTableLoad = {};
+		NativeCharacterTableLoadDirectory.Reset();
+		if (!NativeCharacterTables)
 		{
 			UE_LOG(LogAcBridge, Warning, TEXT("Native character formula tables unavailable."));
 		}

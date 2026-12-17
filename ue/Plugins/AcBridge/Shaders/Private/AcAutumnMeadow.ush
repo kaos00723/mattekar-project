@@ -8,14 +8,16 @@
 #include "/Plugin/AcBridge/Private/AcSpringMeadow.ush"
 #endif
 
-// Warm islands and the desert keep their colour. Reach zero by the
-// sheltered threshold, including the interpolated edges of both fields.
+// #8576: Autumn follows Spring's climate; the tropical islands are cut by the open-land mask. Warm shelter (palm
+// coasts, Marae's groves) holds back only Winter, so a place that greens in Spring also turns.
+// #8577: arid grass yellows as well (ADR 0062), so the desert's grass keeps half the turn rather than none. Only
+// meadow ground carries the turn, so the sand and rock around it keep their colour.
 #ifdef __cplusplus
 inline
 #endif
-float AcAutumnExposure(float Shelter)
+float AcAutumnExposure(float Aridity)
 {
-	return 1.0f - AcSeasonSmoothStep(0.02f, 0.50f, Shelter);
+	return 1.0f - 0.5f * AcSeasonSmoothStep(0.02f, 0.50f, Aridity);
 }
 
 #ifdef __cplusplus
@@ -57,18 +59,26 @@ float AcAutumnWoodland(float2 UV, float3 West, float3 Center, float3 East)
 	return lerp(Strip.x, Strip.y, Blend.x) / 3.0;
 }
 
-// Retain green under woodland and on moist ground, broken by occasional
-// dry clumps in the same places on the splat and on the standing grass.
-float AcAutumnGreenShare(float Woodland, float Patch)
+// #8577: under woodland, and a little on lush ground, the grass browns
+// rather than bleaching. Break it with the same dry clumps on the splat
+// and the standing grass.
+float AcAutumnWoodShare(float Woodland, float Patch)
 {
 	return smoothstep(0.04, 0.85, Woodland) * (1.0 - 0.92 * smoothstep(0.13, 0.30, Patch));
 }
 
+// A darker russet that keeps the ground's own detail at its luminance, so
+// shaded turf turns as visibly as the open meadow and never greener.
+float3 AcAutumnRusset(float3 Surface, float Amount)
+{
+	float Light = saturate(dot(Surface, float3(0.2126, 0.7152, 0.0722)));
+	return lerp(Surface, Light * float3(1.36, 0.94, 0.48), Amount);
+}
+
 float3 AcAutumnTurfColor(float3 Ground, float Stage, float Patch, float Woodland)
 {
-	float Light = saturate(dot(Ground, float3(0.2126, 0.7152, 0.0722)));
-	float3 Moss = lerp(Ground, Light * float3(0.63, 1.15, 0.37), 0.65);
-	return lerp(AcAutumnMeadowColor(Ground, Stage, Patch), Moss, AcAutumnGreenShare(Woodland, Patch));
+	return lerp(AcAutumnMeadowColor(Ground, Stage, Patch), AcAutumnRusset(Ground, 0.62),
+		AcAutumnWoodShare(Woodland, Patch));
 }
 
 // The same swales stay olive across the terrain and the standing grass.
@@ -82,9 +92,9 @@ float3 AcAutumnBladeColor(float3 Grass, float Stage, float Patch, float Tip, flo
 	Oat = lerp(Oat, Light * float3(1.42, 1.22, 0.94), 1.0 - AcAutumnDaylight());
 	float3 Blade = lerp(Grass, Body, smoothstep(0.02, 0.42, Tip) * lerp(0.28, 1.0, Dry));
 	float3 Meadow = lerp(Blade, Oat, smoothstep(0.49, 0.96, Tip) * lerp(0.04, 0.91, Dry));
-	float3 Wood = lerp(Grass, Light * float3(0.66, 1.16, 0.38), 0.32);
+	float3 Wood = AcAutumnRusset(Grass, 0.48);
 	Wood = lerp(Wood, Oat, smoothstep(0.70, 1.0, Tip) * lerp(0.17, 0.52, Dry));
-	return lerp(Meadow, Wood, AcAutumnGreenShare(Woodland, Patch));
+	return lerp(Meadow, Wood, AcAutumnWoodShare(Woodland, Patch));
 }
 
 #endif

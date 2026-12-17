@@ -669,6 +669,21 @@ bool UAcPreWorldDomain::SetLoadDecal(bool bLoad)
 	return IsLoadDecalOffered() && Lobby->SetLoadDecal(bLoad);
 }
 
+bool UAcPreWorldDomain::IsLoadRynthCoreOffered() const
+{
+	return Lobby && Lobby->IsNativeBackend() && UAcLobbyDomain::IsLoadRynthCoreOffered();
+}
+
+bool UAcPreWorldDomain::IsLoadRynthCoreChosen() const
+{
+	return Lobby && Lobby->IsLoadRynthCoreChosen();
+}
+
+bool UAcPreWorldDomain::SetLoadRynthCore(bool bLoad)
+{
+	return IsLoadRynthCoreOffered() && Lobby->SetLoadRynthCore(bLoad);
+}
+
 bool UAcPreWorldDomain::RequestBeginCreation()
 {
 	if (Model == nullptr || !Model->IsValid() ||

@@ -1007,6 +1007,35 @@ bool FAcNativeDecalAttackRequestTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a stale player cannot attack"),
 		Call(EAction::AttackRequestBegin, AC_ATK_HEIGHT_HIGH, 0.2f) == EResult::StaleSession);
 	TestEqual(TEXT("a stale request leaves the slider"), Access::DesiredAttackPower(*Worker), 0.5f);
+
+	// The player's slider reaches the plugin host's receiver through the ring, as retail's slider writes
+	// m_rUIRequestedPower that VTank's attack reads (MATTEKAR-2G).
+	const FString Name = FString(AcDecal::MessagesPrefix) + Access::Endpoint(*Worker);
+	HANDLE Mapping = OpenFileMappingW(FILE_MAP_READ, 0, *Name);
+	if (!TestNotNull(TEXT("the message section opens by name"), Mapping))
+	{
+		return false;
+	}
+	const auto* Section = static_cast<const AcDecal::FNativeMessageSection*>(
+		MapViewOfFile(Mapping, FILE_MAP_READ, 0, 0, sizeof(AcDecal::FNativeMessageSection)));
+	if (TestNotNull(TEXT("the message section maps"), Section))
+	{
+		float Published = 0.5f;
+		TestFalse(TEXT("nothing is published before the slider moves"), AcDecal::ReadRequestedAttackPower(*Section, Published));
+		Access::PublishSliderPower(*Worker, 1.0f);
+		TestTrue(TEXT("the player's full slider is published"),
+			AcDecal::ReadRequestedAttackPower(*Section, Published) && Published == 1.0f);
+		Access::PublishSliderPower(*Worker, 0.0f);
+		TestTrue(TEXT("zero reads back as a published zero"),
+			AcDecal::ReadRequestedAttackPower(*Section, Published) && Published == 0.0f);
+		// A character change publishes the next character's default, not the last one's slider.
+		Access::PublishSliderPower(*Worker, 1.0f);
+		Access::ResetCharacter(*Worker);
+		TestTrue(TEXT("a character change publishes the default power"),
+			AcDecal::ReadRequestedAttackPower(*Section, Published) && Published == 0.5f);
+		UnmapViewOfFile(Section);
+	}
+	CloseHandle(Mapping);
 	return true;
 }
 

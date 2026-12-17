@@ -104,36 +104,28 @@ float W = Winter * (1.0 - saturate(lerp(lerp(WinterShelter.x, WinterShelter.y, S
     return Ground;
 }
 float2 RoadUV = AbsXY * Scale.xy + OffsetUV.xy;
-float RoadCov = Texture2DSampleLevel(RoadMap, RoadMapSampler, saturate(RoadUV), 0).g;
-// Interpolate site weights, never terrain IDs. Each texel has two types
-// and its R channel gives the second type's share.
-uint SizeX, SizeY;
-Types.GetDimensions(SizeX, SizeY);
-float2 Pos = RoadUV * float2(SizeX, SizeY) - 0.5;
-float2 Part = frac(Pos);
-float Affinity = 0.0;
-[unroll] for (int Y = 0; Y < 2; ++Y)
-{
-    [unroll] for (int X = 0; X < 2; ++X)
-    {
-        int2 Cell = clamp(int2(floor(Pos)) + int2(X, Y), int2(0, 0), int2(SizeX, SizeY) - 1);
-        float2 Id = round(Types.Load(int3(Cell, 0)).rg * 255.0);
-        float Share = RoadMap.Load(int3(Cell, 0)).r;
-        Affinity += AcSeasonTypeAffinity(Id.x, Id.y, Share) *
-            (X ? Part.x : 1.0 - Part.x) * (Y ? Part.y : 1.0 - Part.y);
-    }
-}
+// The site weight the splat reads: the per-texel type cover blended across seams (#8579), never terrain IDs.
+float2 Control = Texture2DSampleLevel(RoadMap, RoadMapSampler, saturate(RoadUV), 0).gb;
+float RoadCov = Control.x;
+float Affinity = Control.y;
+// #8579: a paved housing plaza keeps a light dusting, trodden clear in its core, as on the splat.
+float2 PlazaField = AcSeasonPlazaField(Types, RoadUV);
+float Plaza = AcSeasonPlazaShare(PlazaField.x);
 // Match the splat's packed fraction. Only XY is rebased, so the stones' Z is already absolute.
 float HeightM = WSDemote(GetWorldPosition(Parameters)).z * 0.01;
+float SiteScale = AcSeasonSiteScale(-AbsXY.y * 0.01, HeightM);
 float SiteCover = AcSeasonSiteCover(Affinity, -AbsXY.y * 0.01, HeightM);
 // Placement aligns the instance Z axis with the road. Testing the stone's
 // own vertex normal here would clear the joints before the worn crowns.
 float3 Bed = normalize(BedNormal);
-float WinterSite = AcSeasonCoverPotential(W, saturate(SiteCover), 1.0,
-    AcSeasonSlopeRetention(Bed.z), SkyOpen, CoverageValid);
-[branch] if (WinterSite > 0.0)
+float BedSlope = AcSeasonSlopeRetention(Bed.z);
+float WinterSite = AcSeasonCoverPotential(W, saturate(SiteCover), 1.0, BedSlope, SkyOpen, CoverageValid);
+float PlazaSite = Plaza * AcSeasonCoverPotential(W, saturate(SiteScale), 1.0, BedSlope, SkyOpen, CoverageValid);
+[branch] if (WinterSite > 0.0 || PlazaSite > 0.0)
 {
     float N = AcSeasonWindField(LWCAbsXY);
+    float Breakup = saturate((N - 0.5) * 2.2 + 0.5);
+    WinterSite = max(WinterSite, PlazaSite * AcSeasonPlazaDusting(1.0, PlazaField.y + (N - 0.5) * 0.35, Breakup));
     float3 Snow = AcSnowShadeAlbedo(AcSnowAlbedo, Bed, 1.0, Parameters.CameraVector);
 """ + TRACKS_HLSL + """
     // Loose patches span many stones. First fill the low edges in the

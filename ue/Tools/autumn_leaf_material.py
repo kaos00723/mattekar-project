@@ -17,6 +17,7 @@ NAME = 'M_AutumnLeaves'
 # 0.0 on airborne blown leaves (immune to ground scour), and 0.12..0.96 on floating river-bend snags
 # (carrying their per-card scour reveal gate without rebuilding UV1 each frame).
 # The small details share the leaf pass and fade early, before the fine stems break up in the distance.
+# Loose leaves fade by 32 m; the compressed beds last to 80 m (#8636).
 MASK = """
 float GroundScour = PigmentA < 0.02 ? 0.0 : saturate(Scour);
 float RevealGate = (PigmentA >= 0.02 && PigmentA < 0.98) ? PigmentA : Shape.y;
@@ -63,7 +64,9 @@ float X = UV.x * 2.0 - 1.0;
     float2 Rough = sin(P.xy * 17.0 + Shape.x * 27.0) * cos(P.yx * 11.0);
     float2 Bits = sin(P.xy * 51.0 + Rough.yx * 2.3) * cos(P.yx * 39.0);
     float Ragged = dot(Rough, float2(0.33, 0.29)) + dot(Bits, float2(0.25, 0.24));
-    float BedShow = Show * (1.0 - GroundScour * 0.92);
+    // A crown's compressed bed reads from play distance (#8636): it outlasts the loose leaves and fades from
+    // 55 to 80 m, card by card on the staggered gate. AcSeasonDrifts keeps beds-only cells out to that range.
+    float BedShow = Autumn * (1.0 - smoothstep(5500.0, 8000.0, Depth)) * (1.0 - GroundScour * 0.92);
     float BedRadius = min(0.97, 0.42 + Ragged) * (1.0 - GroundScour * 0.96);
     return step(Shape.y, BedShow) * step(dot(P, P), BedRadius);
 }

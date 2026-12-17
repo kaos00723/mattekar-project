@@ -44,6 +44,20 @@ void FAcNativeRynthLink::Pump(double Now, FAcRynthLinkRequests& OutRequests)
 		bPendingClose = false;
 		Close(*PendingCloseReason, Now, OutRequests);
 	}
+	if (!bConnectAllowed)
+	{
+		if (State != EState::Idle)
+		{
+			static const TCHAR* const Reason = TEXT("RynthCore plugins were turned off");
+			if (State == EState::Connecting)
+			{
+				// Not yet connected: nothing to announce, and no retry to promise.
+				LastConnectProblem = Reason;
+			}
+			Close(Reason, Now, OutRequests);
+		}
+		return;
+	}
 	if (State == EState::Idle && Now >= NextAttempt)
 	{
 		BeginConnect(Now);
@@ -590,6 +604,17 @@ void FAcNativeRynthLink::SendCoordinateClick(double NorthSouth, double EastWest)
 void FAcNativeRynthLink::SetInWorld(bool bNowInWorld)
 {
 	bInWorld = bNowInWorld;
+}
+
+void FAcNativeRynthLink::SetConnectAllowed(bool bAllowed)
+{
+	if (bAllowed && !bConnectAllowed)
+	{
+		// Turned on: try at once rather than after the retry delay.
+		NextAttempt = 0.0;
+		LastConnectProblem.Reset();
+	}
+	bConnectAllowed = bAllowed;
 }
 
 std::string FAcNativeRynthLink::MakeHello(const FString& Token) const

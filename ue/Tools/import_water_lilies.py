@@ -15,6 +15,39 @@ from volcanic_conifer_material import custom
 ROOT = "/Game/Mattekar/Rendition/WorldArt/TemperateCorner"
 SOURCE = Path(unreal.Paths.project_dir()) / "SourceArt/Mattekar/Rendition/WorldArt/TemperateCorner"
 EDIT = unreal.MaterialEditingLibrary
+WORLD_MPC = "/Game/Mattekar/RuntimeContent/MPC_AcWorld"
+# Set to 1 on a lily component outside protected climates (AcSeasonVegetation::WaterLilyAutumnIndex).
+AUTUMN_INDEX = 17
+AUTUMN_FADE = "Autumn lily pad fade"
+# #8578: in Autumn the green pads fade to a straw olive, some further toward a brown edge, while the ivory
+# petals keep their colour. Default and the protected climates read 0 and keep the summer pad.
+AUTUMN_FADE_CODE = """
+float A=saturate(Season)*Eligible;
+[branch] if (A<=0.0) return Surface;
+float Pad=saturate((Surface.g-max(Surface.r,Surface.b))*24.0);
+float L=dot(Surface,float3(0.2126,0.7152,0.0722));
+float3 Faded=L*lerp(float3(1.42,1.22,0.56),float3(1.62,0.98,0.48),Random);
+return lerp(Surface,Faded,A*Pad*lerp(0.55,0.85,Random));
+"""
+
+# AcSeasonCollisionGuard::VanishPermissionPrimitiveData. The lilies carry retail collision (a flat cylinder), so the
+# guard leaves this 0 on them and Winter keeps every pad, dormant and frosted, instead of retiring it (#8621). Only a
+# lily the guard finds collision-free (a DAT that drops the cylinder) still retracts and retires.
+VANISH_PERMISSION_INDEX = 23
+RETIRE = "Winter lily retire mask"
+RETIRE_CODE = "return Allow > 0.5 && saturate(Winter) > 0.05 + 0.90 * Random ? 0.0 : 1.0;"
+RETIRE_WEIGHT = "Winter lily retire weight"
+RETIRE_WEIGHT_CODE = "return saturate(Winter) * step(0.5, Allow);"
+DORMANCY = "Winter lily dormancy"
+# A kept pad goes a dull olive-brown with a light frost, outside the protected climates (the Autumn eligibility).
+DORMANCY_CODE = """
+float W=saturate(Winter)*Eligible*(1.0-step(0.5,Allow));
+[branch] if (W<=0.0) return Surface;
+float L=dot(Surface,float3(0.2126,0.7152,0.0722));
+float3 Dead=L*lerp(float3(1.10,0.86,0.52),float3(0.86,0.62,0.38),Random);
+float3 Frosted=lerp(Dead,float3(0.64,0.68,0.74),0.30);
+return lerp(Surface,Frosted,W*0.85);
+"""
 
 
 def checked(filename, digest):
@@ -49,6 +82,116 @@ def world_point(material, height_cm):
     return transform
 
 
+def autumn_fade(material):
+    """Wrap the lily's base colour in AUTUMN_FADE_CODE, or refresh that code when it is already there."""
+    node = next((n for n in EDIT.get_material_expressions(material)
+                 if isinstance(n, unreal.MaterialExpressionCustom)
+                 and n.get_editor_property("description") == AUTUMN_FADE), None)
+    if node is not None:
+        node.set_editor_property("code", AUTUMN_FADE_CODE)
+        return
+    surface = EDIT.get_material_property_input_node(material, unreal.MaterialProperty.MP_BASE_COLOR)
+    output = EDIT.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_BASE_COLOR)
+    season = EDIT.create_material_expression(material, unreal.MaterialExpressionCollectionParameter)
+    season.set_editor_property("collection", unreal.load_asset(WORLD_MPC))
+    season.set_editor_property("parameter_name", "SeasonAutumn")
+    eligible = EDIT.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    quiet(eligible, "parameter_name", "LilyAutumn")
+    quiet(eligible, "default_value", 0.0)
+    quiet(eligible, "use_custom_primitive_data", True)
+    quiet(eligible, "primitive_data_index", AUTUMN_INDEX)
+    random = EDIT.create_material_expression(material, unreal.MaterialExpressionPerInstanceRandom)
+    fade = custom(material, AUTUMN_FADE, AUTUMN_FADE_CODE,
+                  [("Surface", surface, output or ""), ("Season", season, ""), ("Eligible", eligible, ""),
+                   ("Random", random, "")])
+    assert EDIT.connect_material_property(fade, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+
+def find_node(material, cls, test):
+    return next((n for n in EDIT.get_material_expressions(material) if isinstance(n, cls) and test(n)), None)
+
+
+def winter_guard(material):
+    """Gate the Winter retire and collapse on the collision guard's permission and give a kept pad its dormancy.
+
+    Idempotent: refreshes RETIRE's code and inputs, and adds or refreshes RETIRE_WEIGHT and DORMANCY by description.
+    """
+    custom_named = lambda label: find_node(material, unreal.MaterialExpressionCustom,
+                                           lambda n: n.get_editor_property("description") == label)
+    winter = find_node(material, unreal.MaterialExpressionCollectionParameter,
+                       lambda n: str(n.get_editor_property("parameter_name")) == "SeasonWinter")
+    random = find_node(material, unreal.MaterialExpressionPerInstanceRandom, lambda n: True)
+    eligible = find_node(material, unreal.MaterialExpressionScalarParameter,
+                         lambda n: str(n.get_editor_property("parameter_name")) == "LilyAutumn")
+    retire = custom_named(RETIRE)
+    if not (winter and random and eligible and retire):
+        raise RuntimeError(material.get_name() + " lacks its Winter retire or Autumn eligibility; rebuild it")
+    allow = find_node(material, unreal.MaterialExpressionScalarParameter,
+                      lambda n: str(n.get_editor_property("parameter_name")) == "SeasonVanishAllowed")
+    if allow is None:
+        allow = EDIT.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+        quiet(allow, "parameter_name", "SeasonVanishAllowed")
+        quiet(allow, "default_value", 0.0)
+        quiet(allow, "use_custom_primitive_data", True)
+    quiet(allow, "primitive_data_index", VANISH_PERMISSION_INDEX)
+    inputs = []
+    for name in ("Winter", "Random", "Allow"):
+        item = unreal.CustomInput()
+        item.set_editor_property("input_name", name)
+        inputs.append(item)
+    quiet(retire, "inputs", inputs)
+    quiet(retire, "code", RETIRE_CODE)
+    for source, name in ((winter, "Winter"), (random, "Random"), (allow, "Allow")):
+        assert EDIT.connect_material_expressions(source, "", retire, name)
+    assert EDIT.connect_material_property(retire, "", unreal.MaterialProperty.MP_OPACITY_MASK)
+    weight = custom_named(RETIRE_WEIGHT)
+    if weight is None:
+        weight = custom(material, RETIRE_WEIGHT, RETIRE_WEIGHT_CODE, [("Winter", winter, ""), ("Allow", allow, "")],
+                        unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    quiet(weight, "code", RETIRE_WEIGHT_CODE)
+    response = EDIT.get_material_property_input_node(material, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    if not isinstance(response, unreal.MaterialExpressionLinearInterpolate):
+        raise RuntimeError(material.get_name() + " has no Winter collapse on its offset; rebuild it")
+    assert EDIT.connect_material_expressions(weight, "", response, "Alpha")
+    dormancy = custom_named(DORMANCY)
+    if dormancy is None:
+        surface = EDIT.get_material_property_input_node(material, unreal.MaterialProperty.MP_BASE_COLOR)
+        output = EDIT.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_BASE_COLOR)
+        dormancy = custom(material, DORMANCY, DORMANCY_CODE,
+                          [("Surface", surface, output or ""), ("Winter", winter, ""), ("Eligible", eligible, ""),
+                           ("Allow", allow, ""), ("Random", random, "")])
+        assert EDIT.connect_material_property(dormancy, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    quiet(dormancy, "code", DORMANCY_CODE)
+
+
+def refresh_winter():
+    """Apply winter_guard to the saved lily masters without re-importing their sources."""
+    if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
+        raise RuntimeError("Stop PIE before editing the lily masters")
+    for form in ("plain", "flowering"):
+        material = unreal.load_asset(f"{ROOT}/M_WaterLily{form.title()}")
+        with batch(material) as graph:
+            winter_guard(material)
+        if graph.errors:
+            raise RuntimeError(str(graph.errors))
+        assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
+        print("LILY_WINTER", material.get_path_name())
+
+
+def refresh_autumn():
+    """Add or refresh the Autumn fade on the saved lily masters without re-importing their sources."""
+    if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
+        raise RuntimeError("Stop PIE before editing the lily masters")
+    for form in ("plain", "flowering"):
+        material = unreal.load_asset(f"{ROOT}/M_WaterLily{form.title()}")
+        with batch(material) as graph:
+            autumn_fade(material)
+        if graph.errors:
+            raise RuntimeError(str(graph.errors))
+        assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
+        print("LILY_AUTUMN", material.get_path_name())
+
+
 def lily_material(form, surface, texture):
     pigment = checked("water-lily-pigment.hlsl", surface["pigment_sha256"]).read_text("ascii")
     name = "M_WaterLily" + form.title()
@@ -74,15 +217,14 @@ def lily_material(form, surface, texture):
             constant = EDIT.create_material_expression(material, unreal.MaterialExpressionConstant)
             quiet(constant, "r", value)
             assert EDIT.connect_material_property(constant, "", prop)
-        # Water plants have no soil affinity. Retire them in the opacity mask so they
-        # vanish at every distance even beyond the ground-cover WPO cutoff (#8267),
+        # Water plants have no soil affinity. Where the collision guard allows it (winter_guard), retire them in
+        # the opacity mask so they vanish at every distance even beyond the ground-cover WPO cutoff (#8267),
         # while retracting nearby pads smoothly during the ease.
         winter = EDIT.create_material_expression(material, unreal.MaterialExpressionCollectionParameter)
         winter.set_editor_property("collection", unreal.load_asset("/Game/Mattekar/RuntimeContent/MPC_AcWorld"))
         winter.set_editor_property("parameter_name", "SeasonWinter")
         random = EDIT.create_material_expression(material, unreal.MaterialExpressionPerInstanceRandom)
-        retire = custom(material, "Winter lily retire mask",
-                        "return saturate(Winter) > 0.05 + 0.90 * Random ? 0.0 : 1.0;",
+        retire = custom(material, RETIRE, RETIRE_CODE,
                         [("Winter", winter, ""), ("Random", random, "")],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT1)
         assert EDIT.connect_material_property(retire, "", unreal.MaterialProperty.MP_OPACITY_MASK)
@@ -108,6 +250,10 @@ def lily_material(form, surface, texture):
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(
                 material, tree=False, grass_foliage=True):
             raise RuntimeError("Could not compose the lily weather response")
+        # Over the finished colour, the order refresh_autumn adds it to a saved master in.
+        autumn_fade(material)
+        # Then the guard's permission on the retire and collapse, and the kept pad's dormancy over the Autumn colour.
+        winter_guard(material)
     if graph.errors:
         raise RuntimeError(str(graph.errors))
     assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
@@ -157,4 +303,9 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    if "--autumn" in sys.argv:
+        refresh_autumn()
+    elif "--winter" in sys.argv:
+        refresh_winter()
+    else:
+        build()

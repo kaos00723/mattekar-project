@@ -78,15 +78,23 @@ bool FAcWinterShelterFieldTest::RunTest(const FString&)
 	const auto Full = [](double, double) { return 1.0f; };
 	FTileMesh Open;
 	FTileMesh Sheltered;
+	FTileMesh Arid;
 	BuildTile(10, 22, 1ull, FBlockRect{}, Grass, Cover, None, None, Open);
 	BuildTile(10, 22, 1ull, FBlockRect{}, Grass, Cover, None, Full, Sheltered);
-	if (TestTrue(TEXT("both tiles build"), !Open.Colors.IsEmpty() && Open.Colors.Num() == Sheltered.Colors.Num()))
+	BuildTile(10, 22, 1ull, FBlockRect{}, Grass, Cover, Full, None, Arid);
+	if (TestTrue(TEXT("the tiles build"), !Open.Colors.IsEmpty() && Open.Colors.Num() == Sheltered.Colors.Num() &&
+		Open.Colors.Num() == Arid.Colors.Num()))
 	{
 		TestTrue(TEXT("open grassland carries Winter cover"), Open.Colors[0].A > 0.0f);
 		TestEqual(TEXT("sheltered grassland carries none"), Sheltered.Colors[0].A, 0.0f);
-		TestEqual(TEXT("sheltered grassland skips the Autumn tint"), Sheltered.AutumnMeadow[0].X, 0.0);
-		TestEqual(TEXT("the Autumn shelter leaves Spring growth intact"),
-			Sheltered.SpringMeadow[0].X, Open.SpringMeadow[0].X);
+		TestTrue(TEXT("open grassland takes the Autumn tint"), Open.AutumnMeadow[0].X > 0.0);
+		// #8576: warm shelter (a palm coast such as Ariake) holds back only Winter. Autumn follows Spring's climate.
+		TestEqual(TEXT("a warm meadow turns in Autumn as it greens in Spring"),
+			Sheltered.AutumnMeadow[0].X, Open.AutumnMeadow[0].X);
+		TestEqual(TEXT("the shelter leaves Spring growth intact"), Sheltered.SpringMeadow[0].X, Open.SpringMeadow[0].X);
+		// #8577: desert grass yellows too (ADR 0062), less than a temperate meadow.
+		TestTrue(TEXT("desert grassland takes a partial Autumn turn"),
+			Arid.AutumnMeadow[0].X > 0.0 && Arid.AutumnMeadow[0].X < Open.AutumnMeadow[0].X);
 	}
 	return true;
 }

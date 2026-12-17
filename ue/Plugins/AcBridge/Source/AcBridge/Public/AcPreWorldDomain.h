@@ -87,6 +87,14 @@ public:
 	bool IsLoadDecalChosen() const;
 	/** Save the choice; false (nothing changed) when it could not be saved. */
 	bool SetLoadDecal(bool bLoad);
+	/**
+	 * The lobby's saved Load RynthCore choice, offered on the native backend where RynthHost is installed (a launcher
+	 * login never shows the lobby). Ticking it starts RynthHost and connects this login's link at once.
+	 */
+	bool IsLoadRynthCoreOffered() const;
+	bool IsLoadRynthCoreChosen() const;
+	/** Save the choice; false (nothing changed) when it could not be saved. */
+	bool SetLoadRynthCore(bool bLoad);
 	bool RequestBeginCreation();
 	/** Take a whole proposal as the creator's next draft (ADR 0020 optimistic draft): shown at once, sent when free. */
 	bool RequestApplyCreation(

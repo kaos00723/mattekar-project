@@ -37,6 +37,8 @@ public:
 	void PublishSelection(uint32 ObjectId);
 	void PublishGameClock(double Seconds);
 	void PublishBusyState(AcDecal::EBusyState State, uint32 ItemId);
+	// The player's combat-bar power, which a plugin reads as retail's requested attack power until it writes its own.
+	void PublishRequestedAttackPower(float Power);
 	void PublishPlayerPose(uint32 ObjectId, const AcCore::FObjectPosition& Position, bool bGrounded, float RunRate);
 	void ResetCharacter();
 	// Answers a late-attaching sidecar's request for the replay log (#5578), between messages so the log

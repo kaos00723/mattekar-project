@@ -7,15 +7,21 @@ The native session is such a client (ADR 0059 section 5; issue #7629). Mattekar 
 
 ## Turning it on
 
-The native lobby's Play page offers **Load RynthCore plugins** on Windows (including Wine)
-when the `Path` value at `HKCU\Software\RynthCore\RynthHost` points to an existing file.
-The choice is off by default and is saved. If the registration or file goes away, the choice
-is hidden and its saved value is inactive.
+The native lobby's Play page and character select both offer **Load RynthCore plugins** on
+Windows (including Wine) when the `Path` value at `HKCU\Software\RynthCore\RynthHost` points to
+an existing file. Character select is where a launcher login (ThwargLaunch), which skips the
+lobby, turns it on. Both show the one saved choice, off by default. If the registration or file
+goes away, the choice is hidden and its saved value is inactive.
 
 With the choice on, each native login starts the registered executable with `--ensure`, without
 a window or a wait. RynthHost keeps one instance per session and exits after its last client
 leaves. Mattekar logs the launch or failure and continues logging in. The link retries every
 5 s, so a manually started host can still connect.
+
+Wherever RynthHost is installed, the session opens its link at login even with the choice off:
+the link keeps the login history but does not connect. Ticking the choice at character select
+starts RynthHost and lets the link connect at once (it hears the login so far, as any pre-world
+connection does); unticking it closes the connection.
 
 To enable the link for a manually started host even when the lobby choice is hidden, launch with
 `-MattekarRynthLink` or set `ac.Native.RynthLink 1` in the console.
@@ -54,7 +60,7 @@ plugin's words (`/rsort`, `/lua`, `/ro`, ...) arrive in `commandPrefixes`, so ty
 
 | Frame | When |
 |---|---|
-| `SERVER_MESSAGE` | Every inbound game message, opcode first, before the session handles it (beside the Decal ring's record). |
+| `SERVER_MESSAGE` | Every inbound game message, opcode first, before the session handles it (beside the Decal ring's record). Also an `InventoryRemoveObject` (`0x0024`, the object's id) the session makes when it forgets an object that stayed out of sight for 31 s, as retail does after 25 s: the server forgot it too and sends no delete when it later decays (#8615). |
 | `OWN_ACTION` | Every game action (`0xF7B1`) the session sends, as action type and payload, except a use or cast sent inside one of Rynth's actions (Rynth counts its own busy). |
 | `POSE` | The player's position and ground flag: every 0.1 s while it changes, every 1 s while it does not. In the world only. |
 | `SERVER_TIME` | Local time plus the transport's server clock offset, once Rynth accepted the hello: at once when ready, at once on each server time re-sync, and once a second between syncs. |

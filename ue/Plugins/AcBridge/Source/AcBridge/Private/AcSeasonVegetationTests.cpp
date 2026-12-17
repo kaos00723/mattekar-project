@@ -111,9 +111,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonVegetationResponseTest,
 bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 {
 	// A conifer, the wind broadleaf, a leaf-atlas broadleaf, the small twin's alias, a wetland tree, a bush, the
-	// large green wetland tree and the Sho apple tree (#7943), the world fern.
+	// large green wetland tree and the Sho apple tree (#7943), the world fern, the shrub-stones brush (#8578).
 	for (const uint32 Model : {0x020002DAu, 0x02000246u, 0x02000240u, 0x020002DCu, 0x020012FDu, 0x020007A3u,
-		0x020003EEu, 0x02000322u, 0x02001064u, 0x020007A5u, 0x020007A6u})
+		0x020003EEu, 0x02000322u, 0x02001064u, 0x020007A5u, 0x020007A6u, 0x0200035Fu})
 	{
 		TestTrue(FString::Printf(TEXT("%08X responds to winter"), Model),
 			AcSeasonVegetation::IsWinterResponsiveScenery(Model));
@@ -134,9 +134,7 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 	TestFalse(TEXT("cattails are not water lilies"), AcSeasonVegetation::IsWaterLily(0x020003D3u));
 	for (const uint32 Wetland : {0x020003EDu, 0x020003EEu, 0x020003EFu, 0x02000A38u, 0x020012FCu, 0x020012FDu})
 	{
-		TestTrue(FString::Printf(TEXT("%08X is a dusted wetland tree"), Wetland),
-			AcSeasonVegetation::IsDustedWetlandTree(Wetland));
-		TestFalse(FString::Printf(TEXT("%08X does not swap to a bare crown"), Wetland),
+		TestTrue(FString::Printf(TEXT("%08X swaps to a bare crown"), Wetland),
 			AcSeasonVegetation::IsWinterBroadleaf(Wetland));
 		TestTrue(FString::Printf(TEXT("%08X still reads winter root cover"), Wetland),
 			AcSeasonVegetation::IsWinterResponsiveScenery(Wetland));

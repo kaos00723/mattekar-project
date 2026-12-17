@@ -347,6 +347,8 @@ private:
 	bool ResolvesToRestored(uint32 SetupId);
 	uint8 CurrentCharactersRequest() const;
 	void ResetRestoredCharacters();
+	/** Out of the world: start reading the worn garments' payloads off the game thread (Characters Remastered). */
+	void PrewarmWornGarments();
 	struct FRestoredResolution
 	{
 		uint64 PlanEpoch = 0;

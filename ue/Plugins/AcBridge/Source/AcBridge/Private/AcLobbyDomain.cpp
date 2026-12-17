@@ -779,6 +779,10 @@ bool UAcLobbyDomain::SetLoadRynthCore(bool bLoad)
 	{
 		SetStatus(Error, EAcUiTone::Negative);
 	}
+	else
+	{
+		ApplyRunningRynthCoreChoice();
+	}
 	Broadcast();
 	return bSaved;
 }
@@ -1240,12 +1244,15 @@ UAcLobbyDomain* AcFindLobbyDomain(UWorld* World)
 #if !UE_BUILD_SHIPPING
 static FAutoConsoleCommandWithWorldAndArgs GAcNativeLoginCommand(
 	TEXT("ac.Native.Login"),
-	TEXT("Log in from the native lobby with this checkout's developer credentials, or an explicit profile: ac.Native.Login [profile]."),
+	TEXT("Log in from the native lobby with this checkout's developer credentials, or an explicit profile: "
+		"ac.Native.Login [profile] [enter]. 'enter' also enters the profile's character from the roster."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
 	{
 		UAcLobbyDomain* Lobby = AcFindLobbyDomain(World);
-		const FString Profile = Args.Num() == 1 ? Args[0] : FString();
-		if (!Lobby || Args.Num() > 1 || !Lobby->PlayDeveloperProfile(Profile))
+		const bool bEnter = !Args.IsEmpty() && Args.Last() == TEXT("enter");
+		const int32 ProfileArgs = Args.Num() - (bEnter ? 1 : 0);
+		const FString Profile = ProfileArgs == 1 ? Args[0] : FString();
+		if (!Lobby || ProfileArgs > 1 || !Lobby->PlayDeveloperProfile(Profile, bEnter))
 		{
 			UE_LOG(LogAcUi, Warning, TEXT("Native login could not start; check the lobby status."));
 		}

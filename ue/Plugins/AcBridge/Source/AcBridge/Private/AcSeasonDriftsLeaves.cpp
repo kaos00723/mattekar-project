@@ -188,7 +188,9 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 		Bounds.Max -= Tree.GetPositiveBoundsExtension();
 		const FVector Extent = Bounds.GetExtent() * Transform.GetScale3D().GetAbs();
 		const float Horizontal = static_cast<float>((Extent.X + Extent.Y) * 0.5);
-		const float Radius = FMath::Clamp(FMath::Min(Horizontal, static_cast<float>(Extent.Z * 0.87)), 40.0f, 410.0f);
+		// A great broadleaf in a stand drops a bed as wide as its crown (#8636). Its furthest litter still lies
+		// inside the 20 m root search around the cell (FCrown::CanReachCell).
+		const float Radius = FMath::Clamp(FMath::Min(Horizontal, static_cast<float>(Extent.Z * 0.87)), 40.0f, 640.0f);
 		FCrown& Crown = Patch.Trees.AddDefaulted_GetRef();
 		Crown.Root = Root;
 		Crown.Radius = Radius;
@@ -246,9 +248,10 @@ void UAcSeasonDrifts::StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uin
 	Patch.GroundCuts = Streamer.FindTerrainGround(Word);
 	Patch.Wear = Streamer.GetTownWear();
 	Patch.WearStrength = WearStrength;
-	Dispatch(Key, [Patch = MoveTemp(Patch)](FProcMeshSection& Section, TArray<FContact>& OutContacts)
+	Dispatch(Key, [Patch = MoveTemp(Patch), bBedsOnly = Cells.FindChecked(Key).bBedsOnly]
+		(FProcMeshSection& Section, TArray<FContact>& OutContacts)
 	{
-		OutContacts = AcAutumnLeafMesh::Build(Patch, Section);
+		OutContacts = AcAutumnLeafMesh::Build(Patch, Section, bBedsOnly);
 	});
 }
 

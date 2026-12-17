@@ -94,14 +94,16 @@ bool UAcLobbyDomain::IsLoadRynthCoreOffered()
 	return !FindRynthHost(ReadRynthHostRegistration).IsEmpty();
 }
 
-void UAcLobbyDomain::ApplyNativeRynthCoreChoice() const
+bool UAcLobbyDomain::ApplyNativeRynthCoreChoice() const
 {
-	const bool bConnect = ApplyRynthHostChoice(State.bLoadRynthCore, ReadRynthHostRegistration, LaunchRynthHost);
+	bool bConnect = ApplyRynthHostChoice(State.bLoadRynthCore, ReadRynthHostRegistration, LaunchRynthHost);
 	// Clear a previous login's choice if the host has been removed. Explicit development overrides take priority.
 	if (IConsoleVariable* RynthLink = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Native.RynthLink")))
 	{
 		RynthLink->Set(bConnect ? 1 : 0, ECVF_SetByGameSetting);
+		bConnect = RynthLink->GetBool();
 	}
+	return bConnect;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

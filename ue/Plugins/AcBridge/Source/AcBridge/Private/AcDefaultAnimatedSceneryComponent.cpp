@@ -1,7 +1,9 @@
 #include "AcDefaultAnimatedSceneryComponent.h"
 
+#include "AcBridgeSubsystem.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcRuntimeAnimSequence.h"
+#include "AcSeasonCollisionGuard.h"
 #include "AcSeasonDomain.h"
 #include "AcWorldStreamerHelpers.h"
 #include "Components/StaticMeshComponent.h"
@@ -164,8 +166,12 @@ void UAcDefaultAnimatedSceneryComponent::ConfigureWinterHide(float Threshold, fl
 
 void UAcDefaultAnimatedSceneryComponent::ConfigureWinterHideForPlacement(
 	uint32 LandblockWord, uint32 ModelId, uint32 PlacementId,
-	const FVector& AcPos, float InitialWinterWeight)
+	const FVector& AcPos, float InitialWinterWeight, bool bCollides)
 {
+	if (!AcSeasonCollisionGuard::MayVanish(bCollides))
+	{
+		return;
+	}
 	uint32 Seed = HashCombineFast(LandblockWord, ModelId);
 	if (PlacementId != 0)
 	{
@@ -179,6 +185,14 @@ void UAcDefaultAnimatedSceneryComponent::ConfigureWinterHideForPlacement(
 			FMath::RoundToInt(AcPos.Z * 10.0))));
 	}
 	ConfigureWinterHide(ComputeWinterHideThreshold(Seed), InitialWinterWeight);
+}
+
+void UAcDefaultAnimatedSceneryComponent::ConfigureWinterHideForPlacement(const UAcBridgeSubsystem* Subsystem,
+	uint32 LandblockWord, uint32 ModelId, uint32 PlacementId, const FVector& AcPos)
+{
+	const float WinterWeight = ResolveWinterWeight(Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
+	ConfigureWinterHideForPlacement(LandblockWord, ModelId, PlacementId, AcPos, WinterWeight,
+		AcSeasonCollisionGuard::ModelCollides(Subsystem, ModelId));
 }
 
 void UAcDefaultAnimatedSceneryComponent::ApplyWinterWeight(float WinterWeight)

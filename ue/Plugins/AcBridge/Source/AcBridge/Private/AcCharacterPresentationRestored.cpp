@@ -13,6 +13,7 @@
 #include "AcRuntimeContentCacheDomain.h"
 #include "AcRuntimeSkeletalAssembly.h"
 #include "AcRuntimeSkeletalCacheDomain.h"
+#include "AcTeleportGate.h"
 #include "Algo/AllOf.h"
 #include "Engine/SkeletalMesh.h"
 #include "MattekarRenditionSubsystem.h"
@@ -156,6 +157,9 @@ USkeletalMesh* UAcCharacterPresentationDomain::PresentedRuntimeMesh(
 	if (!RestoredOutfits)
 	{
 		RestoredOutfits = NewObject<UAcRestoredOutfits>(this);
+		// TickDomain paces an existing instance; a new one takes this frame's hold pacing too (#8607).
+		RestoredOutfits->SetHoldBuildPacing(TeleportGate && TeleportGate->IsHolding(),
+			TeleportGate ? TeleportGate->GetHoldBudgetScale() : 1.0);
 	}
 	// Per-part outfits (#2722) for every character and creature with a joint table, whatever it
 	// wears, and for their corpses, which wear the same parts (#6057). The joint tables also cover
@@ -197,6 +201,22 @@ USkeletalMesh* UAcCharacterPresentationDomain::PresentedRuntimeMesh(
 		return Outfit != nullptr ? Outfit : RigidMesh;
 	}
 	return RigidMesh;
+}
+
+void UAcCharacterPresentationDomain::PrewarmWornGarments()
+{
+	// Out of the world (character select), so the first Enter World's outfits do not read the garments on the game
+	// thread in portal space (#8607). Only Characters Remastered wears them.
+	if (CurrentCharactersRequest() != static_cast<uint8>(EMattekarRenditionChoiceV1::Remastered) ||
+		AcRestoredCharactersReviewedOff())
+	{
+		return;
+	}
+	if (!RestoredOutfits)
+	{
+		RestoredOutfits = NewObject<UAcRestoredOutfits>(this);
+	}
+	RestoredOutfits->PrewarmWornGarments();
 }
 
 const FAcRuntimeSkeletalBoundsBasis* UAcCharacterPresentationDomain::FindRestoredBoundsBasis(

@@ -52,7 +52,9 @@ namespace AcAutumnGround
 				return Slot == 9 ? 2 : 3; // Mixed woods through dense fir.
 			}
 		}
-		return Type == 3 ? 2 : 0; // Lush grass stays green longer.
+		// #8577: lush grass without trees is still an open meadow. It takes a little of the
+		// woodland's darker russet among the straw rather than holding its summer colour.
+		return Type == 3 ? 1 : 0;
 	}
 
 	// Pack three columns per vector for the splat. Nine two-bit samples
@@ -125,7 +127,9 @@ namespace AcAutumnGround
 	}
 
 	// Cache both sets of terrain corners once per grass batch. Apply the
-	// shelter curve after interpolation, as the splat does at each pixel.
+	// exposure curve after interpolation, as the splat does at each pixel.
+	// #8576: Autumn reads Spring's aridity, not the Winter shelter, so a warm palm coast that greens in
+	// Spring also turns in Autumn; only the desert and the protected landblocks keep their colour.
 	class FGrassField final
 	{
 	public:
@@ -135,11 +139,11 @@ namespace AcAutumnGround
 		{
 			const float U = AcSeasonClamp01(static_cast<float>(LocalEastM / AcSpringAridity::BlockMeters));
 			const float V = AcSeasonClamp01(static_cast<float>(LocalNorthM / AcSpringAridity::BlockMeters));
-			return Interpolate(Open, U, V) * AcAutumnExposure(Interpolate(Shelter, U, V));
+			return Interpolate(Open, U, V) * AcAutumnExposure(Interpolate(Arid, U, V));
 		}
 
 	private:
 		FLinearColor Open = FLinearColor::Transparent;
-		FLinearColor Shelter = FLinearColor::Transparent;
+		FLinearColor Arid = FLinearColor::Transparent;
 	};
 }

@@ -24,10 +24,11 @@ static bool AcTestIsCombatKind(EAcChatKind Kind)
 		Kind == EAcChatKind::CombatSpells || Kind == EAcChatKind::Magic;
 }
 
-/** In the chat group: every kind but the combat group's and screen, which is in no group (review C9-2). */
+/** In the chat group: every kind but the combat group's, screen and the plugin floating windows, in no group. */
 static bool AcTestIsChatKind(EAcChatKind Kind)
 {
-	return !AcTestIsCombatKind(Kind) && Kind != EAcChatKind::Screen;
+	return !AcTestIsCombatKind(Kind) && Kind != EAcChatKind::Screen && Kind != EAcChatKind::PluginFloating1 &&
+		Kind != EAcChatKind::PluginFloating2 && Kind != EAcChatKind::PluginFloating3 && Kind != EAcChatKind::PluginFloating4;
 }
 
 static FAcUiChatMessage AcTestSpeech(const TCHAR* Sender, const TCHAR* Text, bool bDirect = false, int32 ChatType = 2)
@@ -78,7 +79,9 @@ bool FAcChatFiltersTest::RunTest(const FString& Parameters)
 		{EAcChatKind::Society, TEXT("chat.society")}, {EAcChatKind::Channel, TEXT("chat.channel")},
 		{EAcChatKind::Appraisal, TEXT("chat.appraisal")}, {EAcChatKind::Help, TEXT("chat.help")},
 		{EAcChatKind::Screen, TEXT("screen")}, {EAcChatKind::CombatSpells, TEXT("combat.spells")},
-		{EAcChatKind::SpellcastingMine, TEXT("chat.spellcasting.mine")}};
+		{EAcChatKind::SpellcastingMine, TEXT("chat.spellcasting.mine")},
+		{EAcChatKind::PluginFloating1, TEXT("plugin.floating1")}, {EAcChatKind::PluginFloating2, TEXT("plugin.floating2")},
+		{EAcChatKind::PluginFloating3, TEXT("plugin.floating3")}, {EAcChatKind::PluginFloating4, TEXT("plugin.floating4")}};
 	TestEqual(TEXT("every kind has a key here"), static_cast<int32>(UE_ARRAY_COUNT(Keys)), AcChatTabs::KindCount);
 	for (const TPair<EAcChatKind, const TCHAR*>& Key : Keys)
 	{
@@ -212,7 +215,7 @@ bool FAcChatFiltersTest::RunTest(const FString& Parameters)
 	// Decal shows the line in the main window, so it reads in the Main tab, not Combat (its /vt replies, its banner).
 	for (const int32 PluginColor : {6, 7})
 	{
-		for (const uint32 Target : {0u, 1u, 3u})
+		for (const uint32 Target : {0u, 1u, 8u})
 		{
 			FAcUiSystemMessage Plugin = AcTestSystem(TEXT("[VTank] Option EnableBuffing = True"), PluginColor);
 			Plugin.bDecalPlugin = true;
@@ -222,6 +225,54 @@ bool FAcChatFiltersTest::RunTest(const FString& Parameters)
 				Kind == EAcChatKind::System && AcChatTabs::Selects(DefaultTabs[0].Filters, Kind) &&
 				!AcChatTabs::Selects(DefaultTabs[1].Filters, Kind));
 		}
+	}
+	// A line for a floating chat window (Decal targets 2-5: VTank's /vt log, a meta-update category that Virindi
+	// Chat System routes there) shows only in that window on retail: no default tab shows it, and a tab
+	// that names the window's key shows that window's lines and no other's.
+	{
+		const EAcChatKind Floating[] = {EAcChatKind::PluginFloating1, EAcChatKind::PluginFloating2,
+			EAcChatKind::PluginFloating3, EAcChatKind::PluginFloating4};
+		for (uint32 Window = 0; Window < UE_ARRAY_COUNT(Floating); ++Window)
+		{
+			FAcUiSystemMessage Plugin = AcTestSystem(TEXT("[VTank] Meta transitioning to state: Monitor"), 7);
+			Plugin.bDecalPlugin = true;
+			Plugin.DecalChatTarget = Window + 2u;
+			const EAcChatKind Kind = AcChatTabs::KindFor(Plugin);
+			TestTrue(FString::Printf(TEXT("a plugin's line to target %u is floating chat %u's"), Window + 2u, Window + 1u),
+				Kind == Floating[Window]);
+			TestFalse(FString::Printf(TEXT("no default tab shows floating chat %u"), Window + 1u),
+				AcChatTabs::Selects(DefaultTabs[0].Filters, Kind) || AcChatTabs::Selects(DefaultTabs[1].Filters, Kind));
+			const TArray<FString> WithWindow = AcChatTabs::ToggleKind(DefaultTabs[0].Filters, Kind, true);
+			TestTrue(FString::Printf(TEXT("ticking floating chat %u shows its lines"), Window + 1u),
+				AcChatTabs::Selects(WithWindow, Kind) && WithWindow.Contains(FString::Printf(TEXT("plugin.floating%u"), Window + 1u)));
+			TestFalse(FString::Printf(TEXT("ticking floating chat %u shows no other window's"), Window + 1u),
+				AcChatTabs::Selects(WithWindow, Floating[(Window + 1u) % UE_ARRAY_COUNT(Floating)]));
+		}
+		// The window's line keeps its plugin's colour in the log.
+		FAcChatLog Log;
+		FAcUiSystemMessage Plugin = AcTestSystem(TEXT("[VTank] Meta executing action"), 7);
+		Plugin.bDecalPlugin = true;
+		Plugin.DecalChatTarget = 3u;
+		Log.AddSystem(Plugin);
+		const FAcChatLogLine& Added = Log.GetLines().Last();
+		TestTrue(TEXT("a floating chat line keeps its plugin's colour"), Added.Kind == EAcChatKind::PluginFloating2 &&
+			Added.ColorKind.IsSet() && Added.ColorKind.GetValue() == EAcChatKind::Magic);
+		// A tell Virindi Chat System moves to a floating window: the Decal host keeps the server's line (it is
+		// player chat), and the plugin's copy goes to the window, so the Chat tab shows the tell once.
+		FAcChatLog TellLog;
+		TellLog.AddSystem(AcTestSystem(TEXT("Example tells you, \"hi\""), 3));
+		FAcUiSystemMessage TellCopy = AcTestSystem(TEXT("Example tells you, \"hi\""), 3);
+		TellCopy.bDecalPlugin = true;
+		TellCopy.DecalChatTarget = 2u;
+		TellLog.AddSystem(TellCopy);
+		int32 ChatTabTells = 0;
+		for (const FAcChatLogLine& Line : TellLog.GetLines())
+		{
+			ChatTabTells += AcChatTabs::Selects(DefaultTabs[0].Filters, Line.Kind) ? 1 : 0;
+		}
+		TestEqual(TEXT("the Chat tab shows a tell a plugin moved to a floating window once"), ChatTabTells, 1);
+		TestTrue(TEXT("the tell reads as a tell"), TellLog.GetLines().Num() == 2 &&
+			TellLog.GetLines()[0].Kind == EAcChatKind::Tell);
 	}
 	{
 		// In the log, a plugin's line keeps its color's colour: 7 the magic kind's, 6 incoming combat's.
@@ -325,11 +376,11 @@ bool FAcChatFiltersTest::RunTest(const FString& Parameters)
 	for (const EAcChatKind Kind : AcChatTabs::AllKinds())
 	{
 		// The default Chat tab shows every chat kind, the Combat tab the combat ones; no default tab shows
-		// screen (retail's chat never repeated its centre-screen lines, review C9-2).
+		// screen (retail's chat never repeated its centre-screen lines, review C9-2) or a plugin's floating chat window.
 		TestEqual(FString::Printf(TEXT("default tabs showing %s"), AcChatTabs::KeyFor(Kind)),
 			static_cast<int32>(AcChatTabs::Selects(Defaults[0].Filters, Kind)) +
 				static_cast<int32>(AcChatTabs::Selects(Defaults[1].Filters, Kind)),
-			Kind == EAcChatKind::Screen ? 0 : 1);
+			AcTestIsChatKind(Kind) || AcTestIsCombatKind(Kind) ? 1 : 0);
 	}
 	TestTrue(TEXT("a General-only tab shows chat"), AcChatTabs::SelectsAnyChat({TEXT("chat.general")}));
 	TestFalse(TEXT("a combat tab does not"), AcChatTabs::SelectsAnyChat({TEXT("combat")}));

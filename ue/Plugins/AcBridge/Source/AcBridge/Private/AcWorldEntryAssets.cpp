@@ -16,7 +16,10 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherAsh.NS_AcWeatherAsh"),
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherRainCollision.NS_AcWeatherRainCollision"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcHorizonFill.M_AcHorizonFill"),
+		TEXT("/Game/Mattekar/Weather/NS_AcFireflies.NS_AcFireflies"),
+		TEXT("/Game/Mattekar/Weather/NS_AcFireflyPulse.NS_AcFireflyPulse"),
 		// UAcLightingController: moons, the Remastered sky and sun rays.
+		TEXT("/Game/Mattekar/RuntimeContent/MPC_AcLighting.MPC_AcLighting"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoon.M_AcMoon"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoonGlow.M_AcMoonGlow"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcMoonHalo.M_AcMoonHalo"),
@@ -69,6 +72,7 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicAshClutter/SM_VolcanicAshCrust1.SM_VolcanicAshCrust1"),
 		// UAcWaterDomain and UAcFarTerrainDomain.
 		TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcWaterSurface.M_AcWaterSurface"),
+		TEXT("/Game/Mattekar/RuntimeContent/Water/MI_AcWaterSurface_Far.MI_AcWaterSurface_Far"),
 		TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcBreakerSpray.M_AcBreakerSpray"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcFarTerrain.M_AcFarTerrain"),
 		// UAcBiomeDressingDomain: the foliage, fern and bark tier sets most outdoor blocks use.

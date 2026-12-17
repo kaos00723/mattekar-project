@@ -55,6 +55,12 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 				PlayerState ? AcCore::GetPlayerOptionBits(PlayerState->GetOptions()) : 0);
 			CombatNotice = Combat.ApplyInput(*Input, WorldState, PlayerMovement.GetCombatMotion(WorldState), Selection, Now);
 			PublishedRequestedCombatMode = Combat.GetRequestedMode();
+			if (Decal)
+			{
+				// VTank attacks at the requested power it reads in retail's combat system, the player's slider unless
+				// it wrote its own: the plugin host keeps its receiver's copy in step with this (MATTEKAR-2G).
+				Decal->PublishRequestedAttackPower(Combat.GetDesiredPower());
+			}
 		}
 	}
 	if (const FAcNativeChatCommand* Chat = std::get_if<FAcNativeChatCommand>(&Command))

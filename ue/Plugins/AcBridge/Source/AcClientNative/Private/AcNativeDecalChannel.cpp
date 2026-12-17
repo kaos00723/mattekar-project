@@ -309,6 +309,16 @@ void FAcNativeDecalChannel::PublishGameClock(double Seconds)
 #endif
 }
 
+void FAcNativeDecalChannel::PublishRequestedAttackPower(float Power)
+{
+#if PLATFORM_WINDOWS
+	if (Ring)
+	{
+		AcDecal::WriteRequestedAttackPower(Ring->RequestedAttackPowerBits, Power);
+	}
+#endif
+}
+
 void FAcNativeDecalChannel::PublishBusyState(AcDecal::EBusyState State, uint32 ItemId)
 {
 #if PLATFORM_WINDOWS

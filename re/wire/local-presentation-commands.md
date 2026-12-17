@@ -18,7 +18,8 @@ Fresh D3D9 backbuffer captures with the stock flag both off and on showed
 no numeric frame-rate text. The title stayed `Asheron's Call`, and toggling
 added no chat line. Original View therefore adds no display for this command.
 
-Native `/framerate` and `@framerate` toggle a Remastered HUD readout of the
+Native `/framerate` and `@framerate` (and Mattekar's alias `@fps`, which
+retail lacks) toggle a Remastered HUD readout of the
 UE presentation rate. The native session does not own renderer state. Its
 `FAcNativeFrameRateToggle` event projects to the internal
 `EAcUiEventKind::FrameRateToggle`, and `UAcFrameRateDomain` owns the toggle

@@ -181,10 +181,13 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 		FString(TEXT("PreWorldControlsColumn,PreWorldPreviewColumn,PreWorldRosterBrandColumn")));
 	TestEqual(TEXT("the controls column in order"), ChildNames(*Screen, TEXT("PreWorldControlsColumn")),
 		FString(TEXT("PreWorldCreationPageTip,CreationName,PreWorldRosterPanel,CreationSkillDetailUnder,PreWorldSeasonsNotice,PreWorldLoadDecal,")
-			TEXT("PreWorldActions,PreWorldDeleteConfirmation")));
+			TEXT("PreWorldLoadRynthCore,PreWorldActions,PreWorldDeleteConfirmation")));
 	const UWidget* LoadDecal = Screen->WidgetTree->FindWidget(TEXT("PreWorldLoadDecal"));
 	TestTrue(TEXT("Load Decal is offered only by a native lobby with Decal installed (#5934)"),
 		LoadDecal != nullptr && !LoadDecal->IsVisible());
+	const UWidget* LoadRynthCore = Screen->WidgetTree->FindWidget(TEXT("PreWorldLoadRynthCore"));
+	TestTrue(TEXT("Load RynthCore is offered only by a native lobby with RynthHost installed"),
+		LoadRynthCore != nullptr && !LoadRynthCore->IsVisible());
 	TestEqual(TEXT("the preview column: the summary over the context blocks"),
 		ChildNames(*Screen, TEXT("PreWorldPreviewColumn")),
 		FString(TEXT("PreWorldCreationSummary,PreWorldPreviewBlock,PreWorldIllustrationBlock,PreWorldMapBlock,")

@@ -48,6 +48,8 @@
 static constexpr float GAcCraftingScrollBarAllowance = 14.0f;
 /** The results list's tallest: past it the list scrolls and the slots keep their room. */
 static constexpr float GAcCraftingHistoryMaxHeight = 96.0f;
+/** The results list's shortest while it shows: a short window gives it up for the slots' one row. */
+static constexpr float GAcCraftingHistoryMinHeight = 18.0f;
 /** Wider than any footer: a pending question takes all the width the frame gives its actions. */
 static constexpr float GAcCraftingPromptMinWidth = 4096.0f;
 static const FName GAcCraftingSalvageMultipleId(TEXT("gameplay.salvage_multiple"));
@@ -168,6 +170,23 @@ bool UAcCraftingWidget::NativeSettleMeasure()
 		}
 	}
 	SlotViewHeight = static_cast<float>(Size.Y);
+	// A window resized down toward one row keeps that row: the results list above the footer gives up its height
+	// first (to one line, scrolling), and takes it back as the window grows. The list's new height, and so the
+	// slots' view, follow from its text's height, so this pass counts the rows the view will have.
+	FGeometry History;
+	if (HistoryFrame && HistoryText && HistoryFrame->IsVisible() && FindSettleGeometry(*HistoryFrame, History))
+	{
+		const float Shown = static_cast<float>(History.GetLocalSize().Y);
+		const float Cap = FMath::Clamp(Shown + SlotViewHeight - static_cast<float>(SlotSize),
+			GAcCraftingHistoryMinHeight, GAcCraftingHistoryMaxHeight);
+		if (FMath::Abs(Cap - HistoryFrame->GetMaxDesiredHeight()) > 0.5f)
+		{
+			HistoryFrame->SetMaxDesiredHeight(Cap);
+			const float Lines = static_cast<float>(HistoryText->GetDesiredSize().Y);
+			SlotViewHeight = FMath::Max(0.0f, SlotViewHeight + Shown - FMath::Min(Lines, Cap));
+			bChanged = true;
+		}
+	}
 	if (ViewColumns() != CountedColumns || ViewRows() != CountedRows || SlotSize != CountedSlotSize)
 	{
 		ApplyEmptySlots();

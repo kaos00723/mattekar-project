@@ -111,8 +111,9 @@ static FAutoConsoleCommand GAcSpellGroundStrikeCommand(
 static const FName AcSpellGroundOwner(TEXT("Seasons.SpellGround"));
 // A spell event further than this from the camera is not worth a scour stamp, puff, decal, shake or scatter, cm.
 static constexpr double AcSpellGroundCameraReachCm = 4500.0;
-// Hard per-frame caps so a crowded volley never blows the frame budget.
-static constexpr int32 AcSpellGroundStrikesPerFrame = 8;
+// Hard per-frame caps so a crowded volley never blows the frame budget; the nearest events are kept. A ring spell
+// lands nine strikes in one frame.
+static constexpr int32 AcSpellGroundStrikesPerFrame = 12;
 static constexpr int32 AcSpellGroundCastBurstsPerFrame = 4;
 static constexpr int32 AcSpellGroundFlightStepsPerFrame = 12;
 static constexpr int32 AcSpellGroundTrailEmitsPerFrame = 6;
@@ -358,6 +359,7 @@ void UAcSpellGroundDomain::ClearWinterRig()
 		Rig->Destroy();
 	}
 	Rig = nullptr;
+	bDecalMaterialsReady = false;
 	for (FRing& Ring : Rings)
 	{
 		Ring = FRing{};
@@ -375,6 +377,7 @@ void UAcSpellGroundDomain::ClearScour(UWorld* World)
 	{
 		Record = FScourRecord{};
 	}
+	PendingScours.Reset();
 	PublishedScour = AcSpellScour::FState{};
 	if (bScourPublished && World && Assets && Assets->WorldOriginMPC)
 	{
@@ -469,31 +472,46 @@ bool UAcSpellGroundDomain::EnsureRig(UWorld& World)
 	};
 	AddDecals(Melt, RingCount, AcMeltRingRadiusCm, RingDecals, RingMaterials);
 	AddDecals(Frost, FrostCount, AcFrostBloomRadiusCm, FrostDecals, FrostMaterials);
+	UMaterialInterface* const DecalParents[] = {Melt, Frost};
+	RequestDecalShaders(DecalParents);
 	return true;
 }
 
 bool UAcSpellGroundDomain::Puff(UWorld& World, const FVector& Ground, const FVector& Direction, float Cover,
-	float Scale, EPuffMode Mode, float SideSign)
+	float Scale, EPuffMode Mode, float SideSign, bool bMayRecycle)
 {
-	if (PuffsEmittedThisFrame >= MaxPuffsThisFrame || Puffs.IsEmpty())
+	// A strike's own puff never waits on the trail and cast-ring budget: the strike cap bounds it.
+	if ((!bMayRecycle && PuffsEmittedThisFrame >= MaxPuffsThisFrame) || Puffs.IsEmpty())
 	{
 		return false;
 	}
+	const double Now = World.GetTimeSeconds();
 	const int32 PoolLimit = FMath::Clamp(ActivePuffCap, 1, Puffs.Num());
 	int32 ChosenIndex = INDEX_NONE;
+	int32 FreeCount = 0;
 	for (int32 Offset = 0; Offset < PoolLimit; ++Offset)
 	{
 		const int32 Index = (NextPuff + Offset) % PoolLimit;
 		if (Puffs[Index] && !Puffs[Index]->IsActive())
 		{
-			ChosenIndex = Index;
-			break;
+			ChosenIndex = ChosenIndex == INDEX_NONE ? Index : ChosenIndex;
+			++FreeCount;
 		}
+	}
+	// Trail and cast-ring powder leave a few slots free for the strikes that follow them.
+	const int32 StrikeReserve = FMath::Max(1, PoolLimit / 6);
+	if (!bMayRecycle && Mode != EPuffMode::Impact && FreeCount <= StrikeReserve)
+	{
+		return false;
 	}
 	if (ChosenIndex == INDEX_NONE)
 	{
-		// All slots in the tier cap are active: recycle the oldest puff cleanly.
-		double OldestStart = TNumericLimits<double>::Max();
+		if (!bMayRecycle)
+		{
+			return false;
+		}
+		// Every slot is in the air: a strike restarts the oldest puff, never one thrown this frame.
+		double OldestStart = Now;
 		for (int32 Index = 0; Index < PoolLimit; ++Index)
 		{
 			if (Puffs[Index] && PuffStartSeconds[Index] < OldestStart)
@@ -508,9 +526,18 @@ bool UAcSpellGroundDomain::Puff(UWorld& World, const FVector& Ground, const FVec
 		return false;
 	}
 	UNiagaraComponent* Slot = Puffs[ChosenIndex];
+	if (Slot->IsActive())
+	{
+		// Activate(true) on a live puff resets it but keeps its bursts still in the air: two puffs' bursts then
+		// overflow the stateless emitters' eight spawn infos and particles flicker or go missing (#8622).
+		Slot->DeactivateImmediate();
+	}
 	NextPuff = (ChosenIndex + 1) % PoolLimit;
-	PuffStartSeconds[ChosenIndex] = World.GetTimeSeconds();
-	++PuffsEmittedThisFrame;
+	PuffStartSeconds[ChosenIndex] = Now;
+	if (!bMayRecycle)
+	{
+		++PuffsEmittedThisFrame;
+	}
 	const float ClampedScale = FMath::Clamp(Scale * PuffQualityScale, 0.45f, 1.85f);
 	const FVector2D Along = FVector2D(Direction.X, Direction.Y).GetSafeNormal();
 	const FVector2D Right(-Along.Y, Along.X);
@@ -570,60 +597,6 @@ bool UAcSpellGroundDomain::Puff(UWorld& World, const FVector& Ground, const FVec
 	Slot->SetVariableLinearColor(TEXT("User.ContactTint"), FLinearColor(0.82f, 0.89f, 0.98f, 0.98f * Cover));
 	Slot->Activate(true);
 	return true;
-}
-
-void UAcSpellGroundDomain::StampDecal(TArrayView<FRing> Pool, const FVector& Ground, float Cover,
-	float BaseRadiusCm, double Now)
-{
-	if (Pool.IsEmpty())
-	{
-		return;
-	}
-	int32 Oldest = 0;
-	for (int32 Index = 1; Index < Pool.Num(); ++Index)
-	{
-		if (Pool[Index].StartSeconds < Pool[Oldest].StartSeconds)
-		{
-			Oldest = Index;
-		}
-	}
-	// A little larger or smaller by where it falls, so a volley does not stamp identical marks.
-	const float Variation = FMath::Frac(static_cast<float>(FMath::Abs(Ground.X * 0.0137 + Ground.Y * 0.0291)));
-	Pool[Oldest] = FRing{Ground, Now, Cover, BaseRadiusCm * (0.85f + 0.3f * Variation)};
-}
-
-void UAcSpellGroundDomain::DrawDecalPool(const UWorld& World, double Now, TArrayView<FRing> Pool,
-	const TArray<TObjectPtr<UDecalComponent>>& Decals,
-	const TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials,
-	double LifeSeconds, float DepthCm, FName CenterParam, FName AgeParam, FName CoverParam)
-{
-	const FVector Origin(World.OriginLocation);
-	for (int32 Index = 0; Index < Pool.Num() && Index < Decals.Num() && Index < Materials.Num(); ++Index)
-	{
-		FRing& Mark = Pool[Index];
-		UDecalComponent* Decal = Decals[Index];
-		UMaterialInstanceDynamic* Material = Materials[Index];
-		const double Age = Now - Mark.StartSeconds;
-		if (!Decal || !Material || Mark.StartSeconds < 0.0 || Age >= LifeSeconds || Age < 0.0)
-		{
-			Mark = FRing{};
-			if (Decal && Decal->IsVisible())
-			{
-				Decal->SetVisibility(false);
-			}
-			continue;
-		}
-		Decal->SetWorldLocation(Mark.AbsoluteCm - Origin);
-		Decal->DecalSize = FVector(DepthCm, Mark.RadiusCm * 1.35, Mark.RadiusCm * 1.35);
-		Material->SetVectorParameterValue(CenterParam,
-			FLinearColor(Mark.AbsoluteCm.X, Mark.AbsoluteCm.Y, Mark.AbsoluteCm.Z, Mark.RadiusCm));
-		Material->SetScalarParameterValue(AgeParam, static_cast<float>(Age / LifeSeconds));
-		Material->SetScalarParameterValue(CoverParam, Mark.Cover);
-		if (!Decal->IsVisible())
-		{
-			Decal->SetVisibility(true);
-		}
-	}
 }
 
 void UAcSpellGroundDomain::PressGrass(const FVector& Ground, const FVector& Direction, float Strength, double Now)
@@ -922,19 +895,17 @@ void UAcSpellGroundDomain::ProcessCastBursts(UWorld& World, const FVector& Origi
 	uint64 EnvironmentGeneration, float SeasonWeight, bool bWinter, bool bSpring, bool bAutumn, bool bMotion,
 	bool bReport, TConstArrayView<FAcSpellCastBurst> CastBursts)
 {
-	const double CameraReachSq = FMath::Square(AcSpellGroundCameraReachCm);
-	int32 CastsLooked = 0;
+	TArray<FVector, TInlineAllocator<16>> Positions;
 	for (const FAcSpellCastBurst& Burst : CastBursts)
 	{
-		if (CastsLooked >= AcSpellGroundCastBurstsPerFrame)
-		{
-			break;
-		}
-		if (FVector::DistSquared(Burst.AbsoluteCm, Eye) > CameraReachSq)
-		{
-			continue;
-		}
-		++CastsLooked;
+		Positions.Add(Burst.AbsoluteCm);
+	}
+	TArray<int32> Selected;
+	AcSpellGround::SelectNearestEvents(Positions, Eye, AcSpellGroundCameraReachCm, AcSpellGroundCastBurstsPerFrame,
+		Selected);
+	for (const int32 BurstIndex : Selected)
+	{
+		const FAcSpellCastBurst& Burst = CastBursts[BurstIndex];
 		FAcEnvironmentSpatialSampleV1 Spatial;
 		double SampledZ = 0.0;
 		const bool bSampled = QueryTracedSpatial(World, Origin, EnvironmentGeneration, Burst.AbsoluteCm,
@@ -1025,20 +996,18 @@ void UAcSpellGroundDomain::ProcessFlightSteps(UWorld& World, const FVector& Orig
 	uint64 EnvironmentGeneration, float SeasonWeight, bool bWinter, bool bSpring, bool bAutumn, bool bMotion,
 	bool bReport, TConstArrayView<FAcSpellFlightStep> FlightSteps)
 {
-	const double CameraReachSq = FMath::Square(AcSpellGroundCameraReachCm);
-	int32 StepsLooked = 0;
-	int32 TrailEmits = 0;
+	TArray<FVector, TInlineAllocator<32>> Positions;
 	for (const FAcSpellFlightStep& Step : FlightSteps)
 	{
-		if (StepsLooked >= AcSpellGroundFlightStepsPerFrame)
-		{
-			break;
-		}
-		if (FVector::DistSquared(Step.EndAbsoluteCm, Eye) > CameraReachSq)
-		{
-			continue;
-		}
-		++StepsLooked;
+		Positions.Add(Step.EndAbsoluteCm);
+	}
+	TArray<int32> Selected;
+	AcSpellGround::SelectNearestEvents(Positions, Eye, AcSpellGroundCameraReachCm, AcSpellGroundFlightStepsPerFrame,
+		Selected);
+	int32 TrailEmits = 0;
+	for (const int32 StepIndex : Selected)
+	{
+		const FAcSpellFlightStep& Step = FlightSteps[StepIndex];
 		FAcEnvironmentSpatialSampleV1 Spatial;
 		double SampledZ = 0.0;
 		const bool bSampled = QueryTracedSpatial(World, Origin, EnvironmentGeneration, Step.EndAbsoluteCm,
@@ -1215,20 +1184,18 @@ void UAcSpellGroundDomain::ProcessImpacts(UWorld& World, const FVector& Origin, 
 	uint64 EnvironmentGeneration, float SeasonWeight, bool bWinter, bool bSpring, bool bAutumn, bool bMotion,
 	bool bReport, TConstArrayView<FAcSpellImpact> Impacts)
 {
-	const double CameraReachSq = FMath::Square(AcSpellGroundCameraReachCm);
 	const float TraceHeightCm = (bSpring || bAutumn) ? AcSpellGround::MaxSpringStrikeHeightCm : AcSpellGround::MaxStrikeHeightCm;
-	int32 Looked = 0;
+	TArray<FVector, TInlineAllocator<32>> Positions;
 	for (const FAcSpellImpact& Impact : Impacts)
 	{
-		if (Looked >= AcSpellGroundStrikesPerFrame)
-		{
-			break;
-		}
-		if (FVector::DistSquared(Impact.AbsoluteCm, Eye) > CameraReachSq)
-		{
-			continue;
-		}
-		++Looked;
+		Positions.Add(Impact.AbsoluteCm);
+	}
+	TArray<int32> Selected;
+	AcSpellGround::SelectNearestEvents(Positions, Eye, AcSpellGroundCameraReachCm, AcSpellGroundStrikesPerFrame,
+		Selected);
+	for (const int32 ImpactIndex : Selected)
+	{
+		const FAcSpellImpact& Impact = Impacts[ImpactIndex];
 		FAcEnvironmentSpatialSampleV1 Spatial;
 		double SampledZ = 0.0;
 		const bool bSampled = QueryTracedSpatial(World, Origin, EnvironmentGeneration, Impact.AbsoluteCm,
@@ -1260,11 +1227,12 @@ void UAcSpellGroundDomain::ProcessImpacts(UWorld& World, const FVector& Origin, 
 				const FVector Forward2D = FVector(Impact.Direction.X, Impact.Direction.Y, 0.0).GetSafeNormal();
 				const FVector Right2D = Forward2D.IsNearlyZero() ? FVector::RightVector : FVector(-Forward2D.Y, Forward2D.X, 0.0);
 				const FVector BaseDir = Forward2D.IsNearlyZero() ? FVector::ForwardVector : Forward2D;
+				// Every strike puffs: its first side may restart the oldest puff, its second takes a free slot if any.
 				for (const float Side : {1.0f, -1.0f})
 				{
 					const FVector OutDir = (BaseDir * 0.48 + Right2D * (Side * 0.88)).GetSafeNormal();
 					bPuffed |= Puff(World, Ground + OutDir * 50.0, OutDir, Mark.Cover, Crater.ParticleScale,
-						EPuffMode::Impact, Side);
+						EPuffMode::Impact, Side, Side > 0.0f);
 				}
 			}
 			bPressed = bMarked && bMotion;
@@ -1275,12 +1243,12 @@ void UAcSpellGroundDomain::ProcessImpacts(UWorld& World, const FVector& Origin, 
 			bMelted = bMarked && Impact.Element == TEXT("fire");
 			if (bMelted)
 			{
-				StampDecal(Rings, Ground, Mark.Cover, AcMeltRingRadiusCm, Now);
+				StampDecal(Rings, Ground, Mark.Cover, AcMeltRingRadiusCm, Now, AcMeltRingLifeSeconds);
 			}
 			bFrosted = bMarked && Impact.Element == TEXT("frost");
 			if (bFrosted)
 			{
-				StampDecal(Frosts, Ground, Mark.Cover, AcFrostBloomRadiusCm, Now);
+				StampDecal(Frosts, Ground, Mark.Cover, AcFrostBloomRadiusCm, Now, AcFrostBloomLifeSeconds);
 			}
 		}
 		else if (bSpring)
@@ -1454,6 +1422,8 @@ void UAcSpellGroundDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (Camera && Environment.bValid && Environment.Quality.WeatherEffects != EAcWeatherEffectsQualityV1::Off && bRigReady)
 	{
 		const FVector Eye = Camera->GetCameraLocation() + Origin;
+		ScourFocusAbsCm = Eye;
+		bHaveScourFocus = true;
 		ProcessCastBursts(World, Origin, Eye, Now, Environment.EnvironmentStateGeneration, SeasonWeight,
 			bWinter, bSpring, bAutumn, bMotion, bReport, CastBursts);
 		ProcessAuraBursts(World, Origin, Eye, Now, Environment.EnvironmentStateGeneration, SeasonWeight,
@@ -1476,10 +1446,17 @@ void UAcSpellGroundDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 
 	if (Rig)
 	{
-		DrawDecalPool(World, Now, Rings, RingDecals, RingMaterials, AcMeltRingLifeSeconds, AcGroundDecalDepthCm,
-			TEXT("MeltCenter"), TEXT("MeltAge"), TEXT("MeltCover"));
-		DrawDecalPool(World, Now, Frosts, FrostDecals, FrostMaterials, AcFrostBloomLifeSeconds, AcGroundDecalDepthCm,
-			TEXT("FrostCenter"), TEXT("FrostAge"), TEXT("FrostCover"));
+		const bool bRingsReady = IsDecalMaterialReady(RingMaterials.IsEmpty() ? nullptr : RingMaterials[0].Get());
+		const bool bFrostsReady = IsDecalMaterialReady(FrostMaterials.IsEmpty() ? nullptr : FrostMaterials[0].Get());
+		if (bRingsReady && bFrostsReady && !bDecalMaterialsReady)
+		{
+			bDecalMaterialsReady = true;
+			UE_LOG(LogAcBridge, Display, TEXT("SpellGround: Winter decal materials ready"));
+		}
+		DrawDecalPool(Origin, Now, bRingsReady, Rings, RingDecals, RingMaterials, AcMeltRingLifeSeconds,
+			AcGroundDecalDepthCm, TEXT("MeltCenter"), TEXT("MeltAge"), TEXT("MeltCover"));
+		DrawDecalPool(Origin, Now, bFrostsReady, Frosts, FrostDecals, FrostMaterials, AcFrostBloomLifeSeconds,
+			AcGroundDecalDepthCm, TEXT("FrostCenter"), TEXT("FrostAge"), TEXT("FrostCover"));
 	}
 	if (Camera)
 	{

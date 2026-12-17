@@ -7,7 +7,6 @@
 #include "AcSettingsModel.h"
 #include "AcSettingsWidgetHelpers.h"
 #include "AcTextStyle.h"
-#include "AcWorldSet.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Kit/AcUiTabStrip.h"
 #include "MattekarSettingsSubsystem.h"
@@ -64,8 +63,8 @@ static FText SeasonWearDescription()
 }
 
 /**
- * What the schedule asks for under Setting at Now: through this world's season domain (its Dereth clock and world
- * pin), else, out of a world, the schedule with no Dereth clock and the current source's pin.
+ * What the schedule asks for under Setting at Now: through this world's season domain (its Dereth clock), else, out
+ * of a world, the schedule with no Dereth clock.
  */
 static AcSeasonSchedule::FResult PreviewSeasonSchedule(const UWorld* World, const FAcSeasonSetting& Setting,
 	const FDateTime& Now)
@@ -75,8 +74,7 @@ static AcSeasonSchedule::FResult PreviewSeasonSchedule(const UWorld* World, cons
 	{
 		return Season->PreviewSchedule(Setting, Now);
 	}
-	return AcSeasonSchedule::Resolve(Setting, Now, TOptional<AcSeasonSchedule::FDerethClock>(),
-		AcSeasonSchedule::FindWorldPin(AcWorldSet::GetSourceIdentity()));
+	return AcSeasonSchedule::Resolve(Setting, Now, TOptional<AcSeasonSchedule::FDerethClock>());
 }
 
 /** A segmented strip for a Season row, shell-focusable at the Settings density as every Settings row control is. */

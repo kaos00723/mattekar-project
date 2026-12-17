@@ -74,7 +74,7 @@ namespace AcFarTerrainMesh
 	FLinearColor SeasonalTypeColor(uint8 Type, float SiteCover, float NormalZ)
 	{
 		FLinearColor Ground = TypeColor(Type);
-		Ground.A = AcSeasonClamp01(SiteCover) * AcSeasonSlopeRetention(NormalZ);
+		Ground.A = AcSeasonClamp01(SiteCover) * AcSeasonWinterSlopeMean(NormalZ);
 		return Ground;
 	}
 
@@ -123,6 +123,7 @@ namespace AcFarTerrainMesh
 		Out.Colors.Reserve(TileVerts * TileVerts);
 		Out.SpringMeadow.Reserve(TileVerts * TileVerts);
 		Out.AutumnMeadow.Reserve(TileVerts * TileVerts);
+		Out.WaterMask.Reserve(TileVerts * TileVerts);
 		for (int32 I = 0; I < TileVerts; ++I)
 		{
 			for (int32 J = 0; J < TileVerts; ++J)
@@ -152,11 +153,14 @@ namespace AcFarTerrainMesh
 				if (Meadow > 0.0f)
 				{
 					Autumn = Meadow * AcSeasonSmoothStep(0.0f, 0.65f, Turf) * Open *
-						AcOasisAutumn(AcAutumnExposure(Shelter), Oasis);
+						AcOasisAutumn(AcAutumnExposure(Arid), Oasis);
 					Meadow *= AcSeasonSpringAridMeadow(Arid * (1.0f - Oasis), 0.0f);
 				}
 				Out.SpringMeadow.Emplace(Meadow, AcSeasonSpringStage(NorthM, HeightM));
 				Out.AutumnMeadow.Emplace(Autumn, AcAutumnStage(NorthM, HeightM));
+				const bool bIsWater = (Type >= 16 && Type <= 20) || Type == 22;
+				const bool bIsSea = Type >= 18 && Type <= 20;
+				Out.WaterMask.Emplace(bIsWater ? 1.0 : 0.0, bIsSea ? 1.0 : 0.0);
 			}
 		}
 		const auto Vertex = [](int32 I, int32 J) { return I * TileVerts + J; };
@@ -180,16 +184,20 @@ namespace AcFarTerrainMesh
 			const FVector2D Meadow1 = Out.SpringMeadow[Top1];
 			const FVector2D Autumn0 = Out.AutumnMeadow[Top0];
 			const FVector2D Autumn1 = Out.AutumnMeadow[Top1];
+			const FVector2D Water0 = Out.WaterMask[Top0];
+			const FVector2D Water1 = Out.WaterMask[Top1];
 			const int32 Bottom0 = Out.Positions.Add(Position0 - Drop);
 			Out.Normals.Add(Normal0);
 			Out.Colors.Add(Color0);
 			Out.SpringMeadow.Add(Meadow0);
 			Out.AutumnMeadow.Add(Autumn0);
+			Out.WaterMask.Add(Water0);
 			const int32 Bottom1 = Out.Positions.Add(Position1 - Drop);
 			Out.Normals.Add(Normal1);
 			Out.Colors.Add(Color1);
 			Out.SpringMeadow.Add(Meadow1);
 			Out.AutumnMeadow.Add(Autumn1);
+			Out.WaterMask.Add(Water1);
 			// Both faces: the skirt is seen from the window on whichever side of the block it hangs.
 			Out.Triangles.Append({Top0, Top1, Bottom1, Top0, Bottom1, Bottom0});
 			Out.Triangles.Append({Top0, Bottom1, Top1, Top0, Bottom0, Bottom1});

@@ -42,8 +42,8 @@ namespace AcSeasonAssets
 		TEXT("/Game/Mattekar/RuntimeContent/M_WinterScreenGlow.M_WinterScreenGlow");
 	inline const TCHAR* const WinterGradeMaterial = TEXT("/Game/Mattekar/Rendition/Sky/M_AcWinterGrade.M_AcWinterGrade");
 
-	// Shared wood LODs built by build_winter_trees.py. Only broadleaf families with connected bare wood
-	// swap here; the wetland trees keep their snow-dusted canopies instead (#8230). No synchronous loads
+	// Shared wood LODs built by build_winter_trees.py, for every broadleaf family with connected bare wood,
+	// the wetland trees included since their wood was rebuilt whole (#8584). No synchronous loads
 	// from streaming or the wind tick, including on a cold Winter login.
 	inline const TMap<FName, FSoftObjectPath>& BareTrees()
 	{
@@ -52,6 +52,12 @@ namespace AcSeasonAssets
 			TMap<FName, FSoftObjectPath> Result;
 			const TCHAR* Names[] = {
 				TEXT("academy-upright-broadleaf-tree"),
+				TEXT("forked-water-tree"),
+				TEXT("temperate-compact-yellow-wetland"),
+				TEXT("temperate-low-green-wetland"),
+				TEXT("temperate-short-green-wetland"),
+				TEXT("temperate-swamp-large-green-tree"),
+				TEXT("temperate-swamp-yellow-tree"),
 				TEXT("temperate-autumn-birch"),
 				TEXT("temperate-columnar-broadleaf-tree"),
 				TEXT("temperate-forked-weeping-tree"),

@@ -65,6 +65,8 @@ public:
 	// An attack input waiting to be sent (for the stance, or the charge).
 	bool IsAttackPending() const { return WaitingAttack.has_value() || Charge.IsBuilding(); }
 	AcCore::ECombatMode GetRequestedMode() const { return RequestedMode; }
+	// The power the player's slider asks for (retail's m_rUIRequestedPower).
+	float GetDesiredPower() const { return DesiredPower; }
 	// Latches player option 12 when the combat mode has changed since the last call, as retail does at
 	// ClientCombatSystem::SetCombatMode. Advance calls it; call it before ApplyInput too, so input handled on the tick
 	// a mode change arrives reads the new stance's latch.

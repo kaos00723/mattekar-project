@@ -128,6 +128,70 @@ void FAcDungeonGeneratedCache::ReleaseLevels(int32 Record)
 	}
 }
 
+TArray<int32> FAcDungeonGeneratedCache::BoundRecords(uint32 Word) const
+{
+	TArray<int32> Result;
+	if (const TArray<uint32>* BlockCellIds = BlockCells.Find(Word))
+	{
+		for (const uint32 Cell : *BlockCellIds)
+		{
+			const FBoundCell& Bound = Cells[Cell];
+			Result.AddUnique(Bound.Record);
+			for (const int32 Extra : Bound.Extras) { Result.AddUnique(Extra); }
+		}
+	}
+	return Result;
+}
+
+TArray<int32> FAcDungeonGeneratedCache::RemoveBlock(uint32 Word)
+{
+	TArray<int32> Freed = BoundRecords(Word);
+	Blocks.Remove(Word);
+	TArray<uint32> BlockCellIds;
+	BlockCells.RemoveAndCopyValue(Word, BlockCellIds);
+	for (const uint32 Cell : BlockCellIds) { Cells.Remove(Cell); }
+	// A record another block still binds stays (a shared fit or an extra across blocks).
+	TSet<int32> Surviving;
+	for (const TPair<uint32, FBoundCell>& Pair : Cells)
+	{
+		Surviving.Add(Pair.Value.Record);
+		Surviving.Append(Pair.Value.Extras);
+	}
+	Freed.RemoveAll([&Surviving](int32 Record) { return Surviving.Contains(Record); });
+	// Distinct records can share piece objects (Olthoi route binds are shallow copies): keep the levels of a
+	// piece a surviving record still names.
+	TSet<const FJsonObject*> KeptPieces;
+	for (const int32 Record : Surviving)
+	{
+		if (const FJsonObject* Object = FindRecord(Record))
+		{
+			for (const TSharedPtr<FJsonValue>& Piece : Object->GetArrayField(TEXT("pieces"))) { KeptPieces.Add(Piece->AsObject().Get()); }
+		}
+	}
+	for (const int32 Record : Freed)
+	{
+		if (const FJsonObject* Object = FindRecord(Record))
+		{
+			FWriteScopeLock Guard(LevelsLock);
+			for (const TSharedPtr<FJsonValue>& Piece : Object->GetArrayField(TEXT("pieces")))
+			{
+				if (!KeptPieces.Contains(Piece->AsObject().Get()))
+				{
+					Levels.Remove(Piece->AsObject().Get());
+					Sections.Remove(Piece->AsObject().Get());
+				}
+			}
+		}
+		if (Records.IsValidIndex(Record) && Records[Record])
+		{
+			RecordIndex.Remove(Records[Record].Get());
+			// The index stays taken: a later block's records append after it.
+			Records[Record].Reset();
+		}
+	}
+	return Freed;
+}
+
 bool FAcDungeonGeneratedCache::ReadLevels(const FJsonObject& Piece, TArray<FProcMeshSection>& OutLevels) const
 {
 	{

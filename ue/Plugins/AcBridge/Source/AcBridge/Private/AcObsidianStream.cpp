@@ -15,6 +15,7 @@
 #include "TextureResource.h"
 
 static constexpr int32 ObsidianSurfaceOffset = 44;
+static TArray<TArray<uint8>> AcDecodeObsidianSurface(const TArray<uint8>& Png);
 static constexpr int32 ObsidianKitMeshes = 7;
 
 bool FAcObsidianStream::Open()
@@ -74,37 +75,38 @@ bool FAcObsidianStream::Open()
 			FString::Printf(TEXT("SM_ObsidianFlake_%d"), Index);
 		KitPaths.Emplace(FString::Printf(TEXT("/Game/Mattekar/Rendition/WorldArt/ObsidianPlains/%s.%s"), *Name, *Name));
 	}
+	// Every terrain material binds the surface, so the first world block wants it: decode it now, off the game
+	// thread, rather than in that block's frame (#8607).
+	TArray<uint8> Png(Bytes.GetData() + ObsidianSurfaceOffset, SurfaceSize);
+	SurfaceDecode = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Png = MoveTemp(Png)]()
+	{
+		return AcDecodeObsidianSurface(Png);
+	});
 	return true;
 }
 
-UTexture2D* FAcObsidianStream::MakeSurface() const
+// The 1024 surface and its box-filtered mips, finest first; empty when the PNG does not decode to 1024 BGRA.
+static TArray<TArray<uint8>> AcDecodeObsidianSurface(const TArray<uint8>& Png)
 {
+	TArray<TArray<uint8>> Mips;
 	FImage Image;
-	if (!FImageUtils::DecompressImage(Bytes.GetData()+ObsidianSurfaceOffset, SurfaceSize, Image) ||
+	if (!FImageUtils::DecompressImage(Png.GetData(), Png.Num(), Image) ||
 		Image.SizeX != 1024 || Image.SizeY != 1024 || Image.Format != ERawImageFormat::BGRA8)
 	{
-		return nullptr;
+		return Mips;
 	}
-	UTexture2D* Texture = UTexture2D::CreateTransient(1024, 1024, PF_B8G8R8A8, NAME_None, Image.RawData);
-	if (!Texture)
-	{
-		return nullptr;
-	}
-	Texture->SRGB = false;
-	Texture->NeverStream = true;
-	Texture->Filter = TF_Trilinear;
+	Mips.Emplace(Image.RawData);
 	// Alpha is roughness. Filter the four data channels independently, without premultiplication.
 	for (int32 Side = 512; Side > 0; Side /= 2)
 	{
-		FTexture2DMipMap* Mip = new FTexture2DMipMap(Side, Side, 1);
-		Texture->GetPlatformData()->Mips.Add(Mip);
-		Mip->BulkData.Lock(LOCK_READ_WRITE);
-		uint8* Out = static_cast<uint8*>(Mip->BulkData.Realloc(Side*Side*4));
+		const TArray<uint8>& Finer = Mips.Last();
+		TArray<uint8> Out;
+		Out.SetNumUninitialized(Side*Side*4);
 		for (int32 Y = 0; Y < Side; ++Y)
 		{
 			for (int32 X = 0; X < Side; ++X)
 			{
-				const uint8* Pixel = Image.RawData.GetData() + (Y*Side*4 + X*2)*4;
+				const uint8* Pixel = Finer.GetData() + (Y*Side*4 + X*2)*4;
 				for (int32 Channel = 0; Channel < 4; ++Channel)
 				{
 					Out[(Y*Side+X)*4+Channel] = (Pixel[Channel]+Pixel[4+Channel]+
@@ -112,7 +114,36 @@ UTexture2D* FAcObsidianStream::MakeSurface() const
 				}
 			}
 		}
-		FMemory::Memcpy(Image.RawData.GetData(), Out, Side*Side*4);
+		Mips.Add(MoveTemp(Out));
+	}
+	return Mips;
+}
+
+UTexture2D* FAcObsidianStream::MakeSurface()
+{
+	if (!SurfaceDecode.IsValid())
+	{
+		return nullptr;
+	}
+	const TArray<TArray<uint8>>& Mips = SurfaceDecode.GetResult();
+	if (Mips.IsEmpty())
+	{
+		return nullptr;
+	}
+	UTexture2D* Texture = UTexture2D::CreateTransient(1024, 1024, PF_B8G8R8A8, NAME_None, Mips[0]);
+	if (!Texture)
+	{
+		return nullptr;
+	}
+	Texture->SRGB = false;
+	Texture->NeverStream = true;
+	Texture->Filter = TF_Trilinear;
+	for (int32 Level = 1, Side = 512; Level < Mips.Num(); ++Level, Side /= 2)
+	{
+		FTexture2DMipMap* Mip = new FTexture2DMipMap(Side, Side, 1);
+		Texture->GetPlatformData()->Mips.Add(Mip);
+		Mip->BulkData.Lock(LOCK_READ_WRITE);
+		FMemory::Memcpy(Mip->BulkData.Realloc(Side*Side*4), Mips[Level].GetData(), Side*Side*4);
 		Mip->BulkData.Unlock();
 	}
 	FAcRuntimeTexture::FreeMipsOnUpload(*Texture->GetPlatformData());

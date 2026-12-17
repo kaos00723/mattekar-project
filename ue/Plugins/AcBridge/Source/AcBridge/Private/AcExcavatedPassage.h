@@ -18,6 +18,7 @@ class FAcExcavatedPassage final : public IAcDungeonGenerationFamily
 	FName GetPieceTag() const override { return TEXT("MattekarEarthTunnelJunction"); }
 	FName GetBindingTag(const FJsonObject&, int32) const override { return TEXT("MattekarEarthTunnelJunctionBound"); }
 	void OnAttached(UStaticMeshComponent& Shell, const FJsonObject&, const TArray<UStaticMeshComponent*>& Pieces) override;
+	void ForgetFits() override { Session = MakeShared<AcDungeonRecipeGenerator::FSession>(); }
 	void Reset() override
 	{
 		Session.Reset();

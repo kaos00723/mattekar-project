@@ -255,6 +255,7 @@ static bool BuildFarTerrainMaterial()
 	// Only Winter adds distant snow. A 96 m grid cannot resolve Spring's narrow
 	// melt fringe, which fades out on the splat before the far tiles take over.
 	UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(*Material);
+	UMaterialExpressionTextureCoordinate* WaterMaskUv = Graph.TexCoord(2);
 	UMaterialExpressionCustom* Albedo = Graph.Custom(TEXT("Far terrain: the type colour toned to the ground's, hazed"),
 		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter);\n")
 			TEXT("float3 Ground = Color.rgb;\n")
@@ -264,7 +265,18 @@ static bool BuildFarTerrainMaterial()
 			TEXT("float Grey = dot(Ground, float3(0.299, 0.587, 0.114));\n")
 			TEXT("float3 Toned = lerp(Grey.xxx, Ground, Saturation * (1.0 - HazeDesaturation * Fade)) * Albedo;\n")
 			TEXT("Toned = Settled > 0.0 ? AcSnowShadeAlbedo(Toned, Normal, Settled, Parameters.CameraVector) : Toned;\n")
-			TEXT("return Toned * (1.0 - Haze * Fade);"),
+			TEXT("float WaterShare = saturate(WaterMask.x);\n")
+			TEXT("if (WaterShare > 0.001)\n")
+			TEXT("{\n")
+			TEXT("  float SeaShare = saturate(WaterMask.y);\n")
+			TEXT("  float3 WaterBody = lerp(float3(0.005, 0.014, 0.016), float3(0.0022, 0.0098, 0.021), SeaShare);\n")
+			TEXT("  float3 WaterHoriz = lerp(float3(0.008, 0.014, 0.016), float3(0.020, 0.046, 0.068), SeaShare);\n")
+			TEXT("  float WaterFresnel = lerp(0.03, 1.0, pow(1.0 - saturate(abs(Parameters.CameraVector.z)), 3.5)) * 0.90;\n")
+			TEXT("  float3 WaterCol = lerp(WaterBody, WaterHoriz * saturate(WaterHorizonTintScale), WaterFresnel);\n")
+			TEXT("  Toned = lerp(Toned, WaterCol, WaterShare);\n")
+			TEXT("}\n")
+			TEXT("float HazeBlend = lerp(Haze, 1.0, WaterShare) * Fade;\n")
+			TEXT("return Toned * (1.0 - HazeBlend);"),
 		{ { TEXT("Color"), VertexColor }, { TEXT("Cover"), VertexColor },
 		  { TEXT("Normal"), AddSkyExpression<UMaterialExpressionVertexNormalWS>(*Material) },
 		  { TEXT("Snow"), Graph.Vector(TEXT("SettledSnowColor"), FLinearColor::White) },
@@ -273,6 +285,8 @@ static bool BuildFarTerrainMaterial()
 		  { TEXT("Meadow"), Graph.TexCoord(0) },
 		  { TEXT("Autumn"), Graph.Scalar(TEXT("SeasonAutumn"), 0.0f) },
 		  { TEXT("Dry"), Graph.TexCoord(1) },
+		  { TEXT("WaterMask"), WaterMaskUv },
+		  { TEXT("WaterHorizonTintScale"), Graph.Scalar(TEXT("WaterHorizonTintScale"), 1.0f) },
 		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
 		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
 		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },
@@ -292,13 +306,25 @@ static bool BuildFarTerrainMaterial()
 		WorldDirection->Connect(0, Direction);
 	}
 	UMaterialExpressionCustom* Distance = Graph.Custom(TEXT("Far terrain: the horizon taking over with distance"),
-		CMOT_Float3, TEXT("return Horizon * (Haze * Fade);"),
-		{ { TEXT("Horizon"), Horizon }, { TEXT("Haze"), Haze }, { TEXT("Fade"), Fade } });
+		CMOT_Float3, TEXT("return Horizon * (lerp(Haze, 1.0, saturate(WaterMask.x)) * Fade);"),
+		{ { TEXT("Horizon"), Horizon }, { TEXT("Haze"), Haze }, { TEXT("Fade"), Fade },
+		  { TEXT("WaterMask"), WaterMaskUv } });
+	UMaterialExpressionCustom* FarRoughness = Graph.Custom(
+		TEXT("Far terrain: matte land, reflective near water fading into horizon sky"), CMOT_Float1,
+		TEXT("float WaterFade = saturate(WaterMask.x) * (1.0 - Fade);\n")
+		TEXT("return lerp(LandRoughness, 0.16, WaterFade);"),
+		{ { TEXT("LandRoughness"), Graph.Scalar(TEXT("Roughness"), 1.0f) },
+		  { TEXT("WaterMask"), WaterMaskUv }, { TEXT("Fade"), Fade } });
+	UMaterialExpressionCustom* FarSpecular = Graph.Custom(
+		TEXT("Far terrain: fade distant water specular out at the horizon ring"), CMOT_Float1,
+		TEXT("return LandSpecular * (1.0 - saturate(WaterMask.x) * Fade);"),
+		{ { TEXT("LandSpecular"), Graph.Scalar(TEXT("Specular"), 0.25f) },
+		  { TEXT("WaterMask"), WaterMaskUv }, { TEXT("Fade"), Fade } });
 	UMaterialEditorOnlyData& Inputs = *Material->GetEditorOnlyData();
 	Inputs.BaseColor.Connect(0, Albedo);
 	Inputs.EmissiveColor.Connect(0, Distance);
-	Inputs.Roughness.Connect(0, Graph.Scalar(TEXT("Roughness"), 1.0f));
-	Inputs.Specular.Connect(0, Graph.Scalar(TEXT("Specular"), 0.25f));
+	Inputs.Roughness.Connect(0, FarRoughness);
+	Inputs.Specular.Connect(0, FarSpecular);
 	if (!UAcWorldMaterialWeatherLibrary::SetWeatherExemption(Material, TEXT("distant-terrain")))
 	{
 		return false;

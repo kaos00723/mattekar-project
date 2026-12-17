@@ -73,7 +73,7 @@ _STYLE = {
 _CHARMS = ". It may also carry a few charms hanging on short chains, in the item's own metals. No glowing effects."
 _NO_CHARMS = "; no chains, hanging charms, cords or thin wires. No glowing effects."
 
-VIEWS = ('front', 'back', 'left', 'right', 'threequarter')
+VIEWS = ('front', 'back', 'left', 'right', 'top', 'bottom', 'threequarter')
 
 _IDENTITY = {
     'common': (

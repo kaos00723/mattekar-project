@@ -59,6 +59,7 @@ void UAcWorldStreamer::LoadTerrainWorld()
 {
 	BakedTerrain->LoadTerrainWorld(*this);
 	SpringAridityBlocks.Reset();
+	SpringGroundBlocks.Reset();
 	WinterShelterBlocks.Reset();
 	AcWorldStreamerVolcanic::BuildVolcanicGroundEnvelopes(
 		WorldTerrain, WorldVertexDim, WorldCellSizeM, VolcanicGroundEnvelopes);
@@ -699,11 +700,10 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		UTexture2D* IdxTex = nullptr;
 		UTexture2D* WtTex = nullptr;
 		const FAcVolcanicGroundEnvelope* VolcanicEnvelopeForSubdiv = bDat ? nullptr : FindVolcanicGroundEnvelope(LandblockWord);
-		// #8264: settled winter snow blurs terrain-type affinity across ~4-6 m (up to ~3.6 control
-		// texels including wind meander) so snow fades organically across terrain-type seams instead
-		// of stopping on straight cell lines. Keep a 4-texel neighbor gutter on every non-uniform
-		// landblock so those taps never clamp at a landblock border.
-		constexpr int32 DefaultControlPadding = 4;
+		// #8264 / #8579: settled winter snow blends terrain-type cover across seams and finds paved plazas with
+		// filters over the control texels (AcTerrainControlPadding.h). Keep their neighbour gutter on every
+		// non-uniform landblock so neighbouring blocks compute the same values at their shared edge.
+		constexpr int32 DefaultControlPadding = SeasonControlPadding;
 		ControlPadding = (bHasSplatControl && VolcanicEnvelopeForSubdiv)
 			? FMath::Clamp(FMath::CeilToInt(BakedTerrain->GetControlResolution() * (60.0f / 192.0f)) + 2, DefaultControlPadding, BakedTerrain->GetControlResolution())
 			: (bHasSplatControl ? FMath::Min(DefaultControlPadding, BakedTerrain->GetControlResolution()) : 1);
@@ -892,7 +892,7 @@ void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord
 	{
 		uint8 UniformWtRgba[4];
 		PackUniformControlWeightRgba(Center->Uniform, UniformWtRgba);
-		OutIdxTex = MakeControlTexture(1, Center->Uniform, 2, /*nearest*/ true);
+		OutIdxTex = MakePaddedControlIdxTexture(TArray<uint8>(Center->Uniform, 2), TArray<uint8>(Center->Uniform + 2, 2), 1, 2, MakeControlTexture); // plaza channels too (#8579)
 		OutWtTex = MakeControlTexture(1, UniformWtRgba, 4, /*nearest*/ false);
 		OutThermalIdx.Append(Center->Uniform, 2);
 		OutThermalWt.Append(Center->Uniform + 2, 2);
@@ -934,7 +934,7 @@ void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord
 					CopyTerrainControlSection(PIdx, SIdx, N, Bpt, ControlPadding, Dx, Dy, bHaveNb);
 					CopyTerrainControlSection(PWt, SWt, N, Bpt, ControlPadding, Dx, Dy, bHaveNb);
 				}
-			OutIdxTex = MakeControlTexture(M, PIdx.GetData(), Bpt, /*nearest*/ true);
+			OutIdxTex = MakePaddedControlIdxTexture(PIdx, PWt, M, Bpt, MakeControlTexture);
 			OutWtTex = MakePaddedControlWeightTexture(PIdx, PWt, M, Bpt, MakeControlTexture);
 			if (OutPaddedIdx)
 			{

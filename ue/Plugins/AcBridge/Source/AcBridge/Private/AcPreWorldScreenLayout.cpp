@@ -647,6 +647,19 @@ void UAcPreWorldScreen::BuildRosterActions(UVerticalBox* ControlsColumn)
 	// In by its focus edge's outset: the edge is drawn outside the box, and the column clips at its own edge.
 	DecalSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, 0.0f, 0.0f, 10.0f));
 
+	// The lobby's saved Load RynthCore choice, likewise (ThwargLaunch's direct login skips the lobby).
+	LoadRynthCoreCheck =
+		WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("PreWorldLoadRynthCore"));
+	LoadRynthCoreCheck->SetShellFocusable(true);
+	LoadRynthCoreCheck->SetLabel(NSLOCTEXT("MattekarPreWorld", "LoadRynthCore", "Load RynthCore plugins"));
+	LoadRynthCoreCheck->SetVisibility(ESlateVisibility::Collapsed);
+	LoadRynthCoreCheck->OnPayloadCheckChanged().AddUObject(this, &UAcPreWorldScreen::HandleLoadRynthCoreChanged);
+	UAcTooltipWidget::Apply(LoadRynthCoreCheck, NSLOCTEXT("MattekarPreWorld", "LoadRynthCoreTooltip",
+		"Start RynthHost and run your RynthCore plugins. The choice is saved for later logins."));
+	UVerticalBoxSlot* RynthCoreSlot = ControlsColumn->AddChildToVerticalBox(LoadRynthCoreCheck);
+	RynthCoreSlot->SetHorizontalAlignment(HAlign_Left);
+	RynthCoreSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, 0.0f, 0.0f, 10.0f));
+
 	UHorizontalBox* Actions =
 		WidgetTree->ConstructWidget<UHorizontalBox>(
 			UHorizontalBox::StaticClass(), TEXT("PreWorldActions"));

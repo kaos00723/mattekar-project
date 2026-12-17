@@ -68,12 +68,14 @@ namespace AcWorldStreamerWaterFlow
 		int32 VertexDim);
 
 	/**
-	 * Issue #7768: Rasterize a world-continuous signed distance ramp to the nearest impassable
-	 * all-water landblock boundary onto a landblock's padded ownership grid (packed into
+	 * Issue #7768 / #8354: Rasterize a world-continuous signed distance ramp to the nearest
+	 * impassable all-water landblock boundary onto a landblock's padded ownership grid (packed into
 	 * WaterShoreDistance.A):
-	 *   0   = >= 900 cm inside passable water
+	 *   0   = >= 3600 cm inside passable water
 	 *   128 = exact bWholeBlockWet physics collision boundary
-	 *   255 = >= 900 cm inside an impassable all-water landblock
+	 *   255 = >= 3600 cm inside an impassable all-water landblock
+	 * The 72 m total band preserves sub-meter resolution around 128 for the crisp close-up shelf
+	 * while letting the shader smoothly broaden and organically warp the drop-off at long range.
 	 */
 	void SampleImpassableWaterDropOffPlane(
 		const FAcWaterTerrainOwnershipBindingV1& Binding,

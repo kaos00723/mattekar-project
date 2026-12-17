@@ -31,8 +31,11 @@ static constexpr float AcWornGarmentCoarseScreenSize = 0.3f;
 static constexpr int32 AcWornColorClusterCount = 6;
 // Built outfits kept before rigs that went away are pruned and the oldest are dropped.
 static constexpr int32 AcRestoredOutfitBudget = 256;
-// Outfit meshes built per frame; the rest wait a frame (presenting Classic meanwhile).
+// Outfit meshes built per frame; the rest wait a frame (presenting Classic meanwhile). Behind a loading hold
+// one a frame: the outfits are ready well before the destination's streaming window, so the tunnel's frame
+// rate matters more than their pace (#8607).
 static constexpr int32 AcRestoredOutfitBuildsPerFrame = 2;
+static constexpr int32 AcRestoredOutfitBuildsPerHoldFrame = 1;
 
 // A/B for the garment widening (#4892), development builds only: off draws garments fitted by their joints only. Run
 // ac.WornReload after a change so built outfits rebuild.
@@ -267,6 +270,15 @@ const FAcRuntimeStaticMeshData* UAcRestoredOutfits::FindPiece(uint32 Gfx, bool& 
 	return nullptr;
 }
 
+void UAcRestoredOutfits::PrewarmWornGarments()
+{
+	if (!WornGarments)
+	{
+		WornGarments = NewObject<UAcWornGarments>(this);
+	}
+	WornGarments->Prewarm();
+}
+
 bool UAcRestoredOutfits::CoversSetup(uint32 SetupId)
 {
 	return FindJoints(SetupId) != nullptr;
@@ -391,7 +403,8 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 		BuildFrame = GFrameCounter;
 		BuildsThisFrame = 0;
 	}
-	if (BuildsThisFrame >= AcHoldPacing::ScaleCount(AcRestoredOutfitBuildsPerFrame, BuildBudgetScale))
+	if (BuildsThisFrame >= AcHoldPacing::ScaleCount(
+			bHolding ? AcRestoredOutfitBuildsPerHoldFrame : AcRestoredOutfitBuildsPerFrame, BuildBudgetScale))
 	{
 		return EAcRestoredOutfitResult::Pending;
 	}

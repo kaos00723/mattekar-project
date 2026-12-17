@@ -1236,6 +1236,78 @@ void UAcWornGarments::EnsureCatalog()
 #endif
 }
 
+void UAcWornGarments::ReadPayload(const FString& Directory, FPayloadRead& Out)
+{
+	FString Json;
+	FPayload& Payload = Out.Payload;
+	if (!FFileHelper::LoadFileToString(Json, *FPaths::Combine(Directory, TEXT("mesh.json"))))
+	{
+		Out.Error = TEXT("cannot read mesh.json");
+		return;
+	}
+	if (!AcReadCreaturePilotPayload(Json, Payload.Mesh, Out.Error) ||
+		!AcReadCreaturePilotMaterialMaps(Directory, Out.Maps, Out.Error))
+	{
+		return;
+	}
+	Out.Error.Reset();
+	for (const FAcRuntimeSkeletalBone& Bone : Payload.Mesh.Bones)
+	{
+		Payload.Rest.Add(Bone.ParentIndex >= 0 ? Bone.Pose * Payload.Rest[Bone.ParentIndex] : Bone.Pose);
+	}
+	// An optional coarser level, drawn far away: the same bones, unwrap and maps with fewer triangles.
+	const FString CoarsePath = FPaths::Combine(Directory, TEXT("lod1"), TEXT("mesh.json"));
+	FAcRuntimeSkeletalMeshData Coarse;
+	FString Error;
+	if (FPaths::FileExists(CoarsePath))
+	{
+		const bool bRead = FFileHelper::LoadFileToString(Json, *CoarsePath) && AcReadCreaturePilotPayload(Json, Coarse, Error);
+		const bool bSameBones = bRead && Coarse.Bones.Num() == Payload.Mesh.Bones.Num() &&
+			Algo::Compare(Coarse.Bones, Payload.Mesh.Bones, [](const FAcRuntimeSkeletalBone& Left, const FAcRuntimeSkeletalBone& Right)
+			{
+				return Left.Name == Right.Name && Left.ParentIndex == Right.ParentIndex;
+			});
+		if (bSameBones)
+		{
+			Payload.Coarse = MoveTemp(Coarse);
+		}
+		else
+		{
+			Out.Warnings.Add(FString::Printf(TEXT("AC_WORN garment %s draws its detail level everywhere: lod1 %s"),
+				*Directory, bRead ? TEXT("has other bones") : *Error));
+		}
+	}
+	// Optional: the retail part widths of the body it was made on, which widening on other bodies compares to (#4892).
+	const FString WidthsPath = FPaths::Combine(Directory, TEXT("widths.json"));
+	Error = TEXT("cannot be read");
+	if (FPaths::FileExists(WidthsPath) &&
+		!(FFileHelper::LoadFileToString(Json, *WidthsPath) && AcWornGarments::ReadWidths(Json, Payload.ReferenceWidths, Error)))
+	{
+		Out.Warnings.Add(FString::Printf(TEXT("AC_WORN garment %s does not widen to other bodies: widths.json %s"),
+			*Directory, *Error));
+		Payload.ReferenceWidths.Reset();
+	}
+}
+
+void UAcWornGarments::Prewarm()
+{
+	EnsureCatalog();
+	for (const FAcWornGarmentRegistration& Garment : Garments)
+	{
+		const FString& Directory = Garment.Directory;
+		if (Payloads.Contains(Directory) || FailedPayloads.Contains(Directory) || PayloadReads.Contains(Directory))
+		{
+			continue;
+		}
+		TSharedPtr<FPayloadRead, ESPMode::ThreadSafe> Read = MakeShared<FPayloadRead, ESPMode::ThreadSafe>();
+		Read->Task = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Read, Directory]()
+		{
+			ReadPayload(Directory, *Read);
+		});
+		PayloadReads.Add(Directory, MoveTemp(Read));
+	}
+}
+
 const UAcWornGarments::FPayload* UAcWornGarments::FindPayload(const FString& Directory)
 {
 	if (const TUniquePtr<FPayload>* Found = Payloads.Find(Directory))
@@ -1246,58 +1318,29 @@ const UAcWornGarments::FPayload* UAcWornGarments::FindPayload(const FString& Dir
 	{
 		return nullptr;
 	}
-	TUniquePtr<FPayload> Payload = MakeUnique<FPayload>();
-	FString Json, Error;
-	UMaterialInstanceDynamic* Material = nullptr;
-	if (!FFileHelper::LoadFileToString(Json, *FPaths::Combine(Directory, TEXT("mesh.json"))))
+	// A read Prewarm started at character select has normally finished; one never started reads here.
+	TSharedPtr<FPayloadRead, ESPMode::ThreadSafe> Read;
+	if (PayloadReads.RemoveAndCopyValue(Directory, Read))
 	{
-		Error = TEXT("cannot read mesh.json");
+		Read->Task.Wait();
 	}
-	else if (AcReadCreaturePilotPayload(Json, Payload->Mesh, Error))
+	else
 	{
-		Material = AcLoadCreaturePilotMaterial(Directory, Error);
+		Read = MakeShared<FPayloadRead, ESPMode::ThreadSafe>();
+		ReadPayload(Directory, *Read);
 	}
+	UMaterialInstanceDynamic* Material = Read->Error.IsEmpty() ? AcCreateCreaturePilotMaterial(Read->Maps, Read->Error) : nullptr;
 	if (!Material)
 	{
-		UE_LOG(LogAcCharacter, Warning, TEXT("AC_WORN garment %s unavailable: %s"), *Directory, *Error);
+		UE_LOG(LogAcCharacter, Warning, TEXT("AC_WORN garment %s unavailable: %s"), *Directory, *Read->Error);
 		FailedPayloads.Add(Directory);
 		return nullptr;
 	}
-	for (const FAcRuntimeSkeletalBone& Bone : Payload->Mesh.Bones)
+	for (const FString& Warning : Read->Warnings)
 	{
-		Payload->Rest.Add(Bone.ParentIndex >= 0 ? Bone.Pose * Payload->Rest[Bone.ParentIndex] : Bone.Pose);
+		UE_LOG(LogAcCharacter, Warning, TEXT("%s"), *Warning);
 	}
-	// An optional coarser level, drawn far away: the same bones, unwrap and maps with fewer triangles.
-	const FString CoarsePath = FPaths::Combine(Directory, TEXT("lod1"), TEXT("mesh.json"));
-	FAcRuntimeSkeletalMeshData Coarse;
-	if (FPaths::FileExists(CoarsePath))
-	{
-		const bool bRead = FFileHelper::LoadFileToString(Json, *CoarsePath) && AcReadCreaturePilotPayload(Json, Coarse, Error);
-		const bool bSameBones = bRead && Coarse.Bones.Num() == Payload->Mesh.Bones.Num() &&
-			Algo::Compare(Coarse.Bones, Payload->Mesh.Bones, [](const FAcRuntimeSkeletalBone& Left, const FAcRuntimeSkeletalBone& Right)
-			{
-				return Left.Name == Right.Name && Left.ParentIndex == Right.ParentIndex;
-			});
-		if (bSameBones)
-		{
-			Payload->Coarse = MoveTemp(Coarse);
-		}
-		else
-		{
-			UE_LOG(LogAcCharacter, Warning, TEXT("AC_WORN garment %s draws its detail level everywhere: lod1 %s"),
-				*Directory, bRead ? TEXT("has other bones") : *Error);
-		}
-	}
-	// Optional: the retail part widths of the body it was made on, which widening on other bodies compares to (#4892).
-	const FString WidthsPath = FPaths::Combine(Directory, TEXT("widths.json"));
-	Error = TEXT("cannot be read");
-	if (FPaths::FileExists(WidthsPath) &&
-		!(FFileHelper::LoadFileToString(Json, *WidthsPath) && AcWornGarments::ReadWidths(Json, Payload->ReferenceWidths, Error)))
-	{
-		UE_LOG(LogAcCharacter, Warning, TEXT("AC_WORN garment %s does not widen to other bodies: widths.json %s"), *Directory,
-			*Error);
-		Payload->ReferenceWidths.Reset();
-	}
+	TUniquePtr<FPayload> Payload = MakeUnique<FPayload>(MoveTemp(Read->Payload));
 	Payload->Material = Material;
 	Materials.Add(Material);
 	return Payloads.Add(Directory, MoveTemp(Payload)).Get();
@@ -1447,6 +1490,7 @@ void UAcWornGarments::Reset()
 	PieceMeshes.Reset();
 	Payloads.Reset();
 	FailedPayloads.Reset();
+	PayloadReads.Reset();
 	Fits.Reset();
 	FailedFits.Reset();
 	Materials.Reset();

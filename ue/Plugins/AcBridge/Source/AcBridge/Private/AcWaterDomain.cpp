@@ -6,6 +6,7 @@
 #include "AcLegacyViewDomain.h"
 #include "AcLightingController.h"
 #include "AcSurfaceResponseDomain.h"
+#include "AcTeleportGate.h"
 #include "AcWaterUnderwaterReviewed.h"
 #include "AcWeatherDomain.h"
 
@@ -35,6 +36,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "MaterialShared.h"
+#if WITH_EDITOR
+#include "ShaderCompiler.h"
+#endif
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeLock.h"
@@ -70,6 +75,7 @@ void UAcWaterDomain::Initialize(UAcBridgeSubsystem& Owner)
 	RuntimeWorld = Owner.GetWorld();
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 	SurfaceResponse = Owner.GetDomain<UAcSurfaceResponseDomain>();
+	TeleportGate = Owner.GetDomain<UAcTeleportGate>();
 	AssetLibrary = Owner.GetDomain<UAcAssetLibrary>();
 	EnvironmentInteraction = Owner.GetDomain<UAcEnvironmentInteractionDomain>();
 	LegacyView = Owner.GetDomain<UAcLegacyViewDomain>();
@@ -125,6 +131,8 @@ void UAcWaterDomain::Deinitialize()
 	PlayerWadingWake.Reset();
 	LastMpcWakeCollection.Reset();
 	LastMpcWakeValues.Reset();
+	LastMpcFarSeaCollection.Reset();
+	LastMpcFarSeaRange = FLinearColor(-1.0f, -1.0f, 0.0f, 0.0f);
 	WaterWakeGate = 0.0f;
 	WaterRingGate = 0.0f;
 	ForceUnderwaterOff();
@@ -137,6 +145,7 @@ void UAcWaterDomain::Deinitialize()
 	EnvironmentInteraction = nullptr;
 	AssetLibrary = nullptr;
 	SurfaceResponse = nullptr;
+	TeleportGate = nullptr;
 	Streamer = nullptr;
 	Subsystem = nullptr;
 	RuntimeWorld = nullptr;
@@ -168,6 +177,7 @@ void UAcWaterDomain::SetWaterQuality(EAcWaterQuality InQuality)
 			}
 		}
 	}
+	UpdateSeaMeshLods();
 }
 
 bool UAcWaterDomain::CommitResolvedCandidate(
@@ -365,7 +375,11 @@ void UAcWaterDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 				CollectResidentLandblocks(Resident);
 			}
 			AcDomainProfile::FScopedMs Scope(bProfile, MsStaging);
-			PumpStaging(Resident);
+			// Behind the portal tunnel the water stages in thinner slices, nearest the arrival first (#8607).
+			const FAcCoherentPresentationFrameV1& Presentation = Ctx.PresentationFrame();
+			const bool bHolding = TeleportGate && TeleportGate->IsHolding();
+			PumpStaging(Resident, bHolding, bHolding && Presentation.bHavePlayerLandblock ? Presentation.PlayerLandblock : 0u);
+			UpdateSeaMeshLods();
 		}
 	}
 	// Stall and coherent out-of-world/character-select frames dispatch once before
@@ -548,6 +562,8 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 		PlayerWadingWake.Reset();
 	LastMpcWakeCollection.Reset();
 	LastMpcWakeValues.Reset();
+	LastMpcFarSeaCollection.Reset();
+	LastMpcFarSeaRange = FLinearColor(-1.0f, -1.0f, 0.0f, 0.0f);
 		return;
 	}
 	const FAcEnvironmentPresentationState& Environment =
@@ -1309,5 +1325,71 @@ bool UAcWaterDomain::GetUnderwaterProbeForTesting(
 		OutBodyClass = Region->BodyClass;
 	}
 	return true;
+}
+
+bool UAcWaterDomain::IsUsingFarSeaLodForTesting(uint32 Landblock) const
+{
+	const TSharedPtr<FStagedLandblock>* Found = StagedLandblocks.Find(Landblock);
+	return Found && Found->IsValid() && (*Found)->bUsingFarSeaLod;
+}
+
+int32 UAcWaterDomain::GetDedicatedSeaTriangleCountForTesting(uint32 Landblock, bool bFar) const
+{
+	const TSharedPtr<FStagedLandblock>* Found = StagedLandblocks.Find(Landblock);
+	if (!Found || !Found->IsValid())
+	{
+		return 0;
+	}
+	const TArray<TWeakObjectPtr<UProceduralMeshComponent>>& List =
+		bFar ? (*Found)->FarComponents : (*Found)->NearComponents;
+	int32 Total = 0;
+	for (const TWeakObjectPtr<UProceduralMeshComponent>& Weak : List)
+	{
+		if (UProceduralMeshComponent* Component = Weak.Get())
+		{
+			if (const FProcMeshSection* Section = Component->GetProcMeshSection(0))
+			{
+				Total += Section->ProcIndexBuffer.Num() / 3;
+			}
+		}
+	}
+	return Total;
+}
+
+bool UAcWaterDomain::DoesFarSeaMaterialUseWpoForTesting(uint32 Landblock) const
+{
+	const TSharedPtr<FStagedLandblock>* Found = StagedLandblocks.Find(Landblock);
+	if (!Found || !Found->IsValid() || (*Found)->FarComponents.IsEmpty())
+	{
+		return true;
+	}
+	UProceduralMeshComponent* Component = (*Found)->FarComponents[0].Get();
+	UMaterialInterface* Mat = Component ? Component->GetMaterial(0) : nullptr;
+	if (!Mat)
+	{
+		return true;
+	}
+#if WITH_EDITORONLY_DATA
+	// Static switch values are editor-only data (#8604): a Game target reads only the compiled resource below.
+	bool bWpoSwitch = true;
+	FGuid SwitchGuid;
+	if (!Mat->GetStaticSwitchParameterValue(
+		FHashedMaterialParameterInfo(TEXT("WaterWaveWpoEnabled")), bWpoSwitch, SwitchGuid) || bWpoSwitch)
+	{
+		return true;
+	}
+#endif
+	Mat->EnsureIsComplete();
+#if WITH_EDITOR
+	if (GShaderCompilingManager)
+	{
+		GShaderCompilingManager->FinishAllCompilation();
+	}
+#endif
+	if (const FMaterialResource* Resource = Mat->GetMaterialResource(GMaxRHIShaderPlatform))
+	{
+		return Resource->MaterialUsesWorldPositionOffset_GameThread();
+	}
+	return false;
 }
 #endif

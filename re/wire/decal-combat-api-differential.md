@@ -35,6 +35,18 @@ attack power through the same receiver, as a 32-bit float at receiver offset
 Begin and a stock attack comparison, #7018). That is the only receiver field
 this contract adds; everything else in the receiver stays opaque.
 
+The field is retail's `ClientCombatSystem::m_rUIRequestedPower` (at `0x4C`
+in the class layout), which the player's combat-bar slider sets
+and `EndAttackRequest` reads for a `-1.0` release. VTank's own
+`AutoAttackPower` option writes it for melee by damage type; otherwise, missile
+attacks included, VTank attacks at the player's slider. The native session
+publishes the player's slider in the message section's
+`RequestedAttackPowerBits` (the sign bit marks a published value), and the host
+writes it into the receiver whenever it changes, so a plugin's write lasts until
+the slider moves again, as in stock. Before this the receiver kept its initial
+`0.5` and every VTank missile attack went at half accuracy whatever the slider
+said (MATTEKAR-2G).
+
 ### Melee attack request
 
 VTank's melee loop resolves two more keys and calls them on the same receiver

@@ -123,6 +123,10 @@ public:
 	// once its HELLO_ACK lists "replay", and otherwise asks for a relog.
 	void SetInWorld(bool bInWorld);
 
+	// Whether the link may connect to a Rynth (the player's Load RynthCore choice, which can change at character
+	// select). While not, it keeps the history but never connects, and the next pump closes a connection it has.
+	void SetConnectAllowed(bool bAllowed);
+
 	static constexpr double RetrySeconds = 5.0;
 	static constexpr double ConnectTimeoutSeconds = 2.0;
 	static constexpr size_t MaxQueuedBytes = 32u * 1024u * 1024u;
@@ -166,6 +170,7 @@ private:
 	AcCore::FDecalReplayLog History{MaxHistoryBytes};
 	uint32 HistorySequence = 0;
 	bool bInWorld = false;
+	bool bConnectAllowed = true;
 	// This connection was made in the world: live server messages wait for the replay (they are in the history).
 	bool bLateAttach = false;
 	// What the log already said about the discovery file, so a missing Rynth is not logged every retry.

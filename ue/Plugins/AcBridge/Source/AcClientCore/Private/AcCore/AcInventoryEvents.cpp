@@ -470,6 +470,14 @@ namespace AcCore
 		return WriteTradeContents(Bytes, Trade.SelfItems) && WriteTradeContents(Bytes, Trade.PartnerItems);
 	}
 
+	std::array<uint8_t, 8> EncodeInventoryRemoveObject(uint32_t ObjectId)
+	{
+		const uint32_t Words[2] = {static_cast<uint32_t>(EInventoryEventType::Remove), ObjectId};
+		std::array<uint8_t, 8> Bytes{};
+		std::memcpy(Bytes.data(), Words, sizeof(Words));
+		return Bytes;
+	}
+
 	std::vector<uint8_t> EncodeInventoryAction(uint32_t Sequence, EInventoryActionType Type,
 		const FInventoryActionPayload& Payload)
 	{

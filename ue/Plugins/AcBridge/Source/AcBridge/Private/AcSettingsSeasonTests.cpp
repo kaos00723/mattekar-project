@@ -8,7 +8,6 @@
 #include "AcSettingsWidgetTestAccess.h"
 #include "AcTooltipWidget.h"
 #include "AcUiSlateTestHost.h"
-#include "AcWorldSet.h"
 #include "Kit/AcUiStepper.h"
 #include "Kit/AcUiTabStrip.h"
 #include "MattekarSettingsSubsystem.h"
@@ -126,11 +125,6 @@ bool FAcSettingsSeasonModeTest::RunTest(const FString&)
 	using namespace AcSettingsSeasonTests;
 	AddExpectedMessage(TEXT("is not a valid local player"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains,
 		-1, false);
-	if (AcSeasonSchedule::FindWorldPin(AcWorldSet::GetSourceIdentity()).IsSet())
-	{
-		AddWarning(TEXT("This editor's world pins a season, which Automatic would show: the test is skipped"));
-		return true;
-	}
 	FAcConsoleVariableOverride Available;
 	FAcConsoleVariableOverride Clock;
 	if (!TestTrue(TEXT("the switch exists"), Available.Apply(TEXT("ac.Seasons.Available"), TEXT("1"))) ||

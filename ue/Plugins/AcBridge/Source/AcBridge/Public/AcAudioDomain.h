@@ -428,7 +428,7 @@ private:
 	void TickResolveTestHook();        // ac.audio.ResolveTest edge-detected test resolve
 	void TickListenerAndEnvironment(const FAcFrameContextV2& Ctx, float Dt); // listener pose, reverb, occlusion
 	void TickPlayerFocus(const FAcFrameContextV2& Ctx); // cache the player's current target (#1498)
-	void TickCooklessRegistryPrewarm(double Now);       // deferred cookless registry prewarm + fail-closed deadline
+	void TickCooklessRegistryPrewarm(double Now, bool bReaderConnected); // deferred cookless registry prewarm + fail-closed deadline
 	void RecordAudioControlSnapshot(const FAcAudioControlState& Control); // change-gated log + cache the control read
 	void AccumulateRingLossCounters(const FAcSoundRingStats& Stats);      // fold the ring's cumulative loss counters
 	void ConsumeDrainedEvents(const TArray<AcSoundEvent>& Events, const FAcSoundRingStats& Stats,
@@ -667,7 +667,7 @@ private:
 	// runtime sound route is not plannable until the rendition subsystem publishes its capability/
 	// catalog after this domain's Initialize, so the boot prewarm cannot fill the registry; the tick
 	// retries until the route is ready, and fails closed (loud) if it never becomes ready by this time.
-	// 0.0 = unset; lazily set to Now + budget on the first eligible tick.
+	// 0.0 = unset; lazily set to Now + budget on the first eligible tick with the reader connected.
 	double RuntimeRegistryPrewarmDeadlineSeconds = 0.0;
 	// Cookless only: the registry entry the sliced prewarm resumes at next tick (#8327).
 	int32 RuntimeRegistryPrewarmCursor = 0;

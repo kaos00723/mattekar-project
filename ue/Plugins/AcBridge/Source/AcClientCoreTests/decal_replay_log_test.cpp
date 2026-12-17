@@ -1,11 +1,14 @@
 #include "AcCore/AcCreateObject.h"
 #include "AcCore/AcDecalReplayLog.h"
+#include "AcCore/AcInboundMessages.h"
+#include "AcCore/AcInventoryEvents.h"
 #include "AcCore/AcLoginMessages.h"
 #include "AcCore/AcMotionMessages.h"
 #include "AcCore/AcPhysicsMessages.h"
 
 #include <cassert>
 #include <cstring>
+#include <array>
 #include <initializer_list>
 #include <vector>
 
@@ -179,6 +182,40 @@ namespace
 		assert((Log.Sequences() == std::vector<uint32_t>{Contents, Deleted}));
 	}
 
+	// #8615: the session forgets an object 31 s out of sight and tells the plugin hosts with an InventoryRemoveObject,
+	// as the server's own. A late-attaching host must not get the forgotten object back from the replay.
+	void TestForgottenObjects()
+	{
+		constexpr uint32_t Corpse = 0x80000E8A;
+		constexpr uint32_t Loot = 0x80000E8B;
+		constexpr uint32_t Kept = 0x80000E8C;
+		const auto Forget = [](uint32_t Id)
+		{
+			const std::array<uint8_t, 8> Bytes = EncodeInventoryRemoveObject(Id);
+			return std::vector<uint8_t>(Bytes.begin(), Bytes.end());
+		};
+		FInboundMessage Message;
+		const std::vector<uint8_t> Remove = Forget(Corpse);
+		assert(DecodeInboundMessage(Remove.data(), Remove.size(), Message) == EInboundDecode::Decoded);
+		const FInventoryEvent* Event = std::get_if<FInventoryEvent>(&Message.Payload);
+		assert(Event && Event->Type == EInventoryEventType::Remove && !Event->Envelope.EventType);
+		assert(std::get<uint32_t>(Event->Payload) == Corpse);
+
+		FLog Log;
+		Log.Observe(In, Create(Corpse, 1));
+		Log.Observe(In, Position(Corpse, 1));
+		const uint32_t KeptCreate = Log.Observe(In, Create(Kept, 1));
+		const uint32_t Contents = Log.Observe(In, ViewContents(Corpse, {Loot}));
+		Log.Observe(In, Create(Loot, 1));
+		// The forgotten corpse leaves nothing behind; its listed loot leaves the record that removes it again.
+		Log.Observe(In, Forget(Corpse));
+		const uint32_t LootForgotten = Log.Observe(In, Forget(Loot));
+		assert((Log.Sequences() == std::vector<uint32_t>{KeptCreate, Contents, LootForgotten}));
+		// The server creates it again when the player comes back, at the same instance.
+		const uint32_t Back = Log.Observe(In, Create(Corpse, 1));
+		assert((Log.Sequences() == std::vector<uint32_t>{KeptCreate, Contents, LootForgotten, Back}));
+	}
+
 	void TestStates()
 	{
 		constexpr uint32_t Door = 0x80000001;
@@ -316,6 +353,7 @@ int main()
 {
 	AcCore::TestLoginAndObjects();
 	AcCore::TestInstances();
+	AcCore::TestForgottenObjects();
 	AcCore::TestStates();
 	AcCore::TestLists();
 	AcCore::TestStampsAndVendor();

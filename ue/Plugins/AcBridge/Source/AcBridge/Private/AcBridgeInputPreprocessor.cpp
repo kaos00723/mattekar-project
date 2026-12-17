@@ -413,6 +413,13 @@ bool FAcGameInputPreprocessor::IsPressKeptFromWorld(const FPointerEvent& Event) 
 			FString::Printf(TEXT("input held back by %s"), *In->DescribeGameplayInputSuppression()));
 		return true;
 	}
+	// A button down through a transition acts again only after its release.
+	if (In != nullptr && In->IsKeyAwaitingRelease(Event.GetEffectingButton()))
+	{
+		In->NoteLeftPressRefused(Event,
+			FString::Printf(TEXT("input held back by %s"), *In->DescribeGameplayInputSuppression()));
+		return true;
+	}
 	// A registered HUD blocker keeps the press out of the world. The overlay separately
 	// decides whether the hit goes to that HUD or to a raised Decal window.
 	if (UAcHudPanel::IsPointerOverHud(Event.GetScreenSpacePosition()))

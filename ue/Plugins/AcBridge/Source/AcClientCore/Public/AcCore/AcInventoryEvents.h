@@ -5,6 +5,7 @@
 #include "AcCore/AcCreateObject.h"
 #include "AcCore/AcGameEnvelopes.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -271,4 +272,7 @@ namespace AcCore
 	// Encode a use or item transfer. An unsupported type or mismatched payload yields no bytes.
 	AC_CORE_API std::vector<uint8_t> EncodeInventoryAction(uint32_t Sequence, EInventoryActionType Type,
 		const FInventoryActionPayload& Payload);
+	// The bare InventoryRemoveObject (0x0024) the server sends to make the client drop an object. The native session
+	// sends it to the plugin hosts, which follow only server messages, when it forgets an object itself (#8615).
+	AC_CORE_API std::array<uint8_t, 8> EncodeInventoryRemoveObject(uint32_t ObjectId);
 }

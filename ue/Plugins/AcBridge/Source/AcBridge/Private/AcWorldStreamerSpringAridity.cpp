@@ -5,34 +5,68 @@
 
 // #8111: the Spring aridity field from the render terrain (AcSpringAridity.h). Block values are computed on first use
 // and kept until LoadTerrainWorld or the DAT outdoor cache resets them, or a DAT overlay block changes the ground they read.
+// #8576: each block's counted ground is kept too (SpringGroundBlocks), so the wide desert-rock window reads every block's
+// vertices once rather than once per window that covers it. A block without terrain yet is not kept.
 
-float UAcWorldStreamer::SampleSpringAridity(double AcXM, double AcYM) const
+float UAcWorldStreamer::SpringAridityBlock(int32 BlockX, int32 BlockY) const
 {
 	using namespace AcSpringAridity;
 	if (SpringAridityBlocks.Num() != BlocksPerSide * BlocksPerSide)
 	{
 		SpringAridityBlocks.Init(-1.0f, BlocksPerSide * BlocksPerSide);
 	}
-	const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
-	const auto Ground = [this, Dimension](int32 X, int32 Y)
+	if (SpringGroundBlocks.Num() != BlocksPerSide * BlocksPerSide)
 	{
-		if (X < 0 || Y < 0 || X >= BlocksPerSide || Y >= BlocksPerSide)
-		{
-			return FBlockGround{};
-		}
-		const FAcLandblockTerrain* Terrain = FindRenderTerrain(static_cast<uint32>(X << 8 | Y));
-		return Terrain ? CountBlock(Terrain->Terrain, Dimension) : FBlockGround{};
-	};
-	return Sample(AcXM, AcYM, [this, &Ground](int32 X, int32 Y)
+		SpringGroundBlocks.Init(FVector3f(-1.0f), BlocksPerSide * BlocksPerSide);
+	}
+	const int32 Clamped = BlocksPerSide - 1;
+	const int32 X = FMath::Clamp(BlockX, 0, Clamped);
+	const int32 Y = FMath::Clamp(BlockY, 0, Clamped);
+	float& Value = SpringAridityBlocks[X * BlocksPerSide + Y];
+	if (Value < 0.0f)
 	{
-		const int32 Clamped = BlocksPerSide - 1;
-		float& Value = SpringAridityBlocks[FMath::Clamp(X, 0, Clamped) * BlocksPerSide + FMath::Clamp(Y, 0, Clamped)];
-		if (Value < 0.0f)
+		const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
+		Value = BlockValue(X, Y, [this, Dimension](int32 GroundX, int32 GroundY)
 		{
-			Value = BlockValue(FMath::Clamp(X, 0, Clamped), FMath::Clamp(Y, 0, Clamped), Ground);
-		}
-		return Value;
-	});
+			if (GroundX < 0 || GroundY < 0 || GroundX >= BlocksPerSide || GroundY >= BlocksPerSide)
+			{
+				return FBlockGround{};
+			}
+			FVector3f& Counted = SpringGroundBlocks[GroundX * BlocksPerSide + GroundY];
+			if (Counted.X < 0.0f)
+			{
+				const FAcLandblockTerrain* Terrain = FindRenderTerrain(static_cast<uint32>(GroundX << 8 | GroundY));
+				if (!Terrain)
+				{
+					return FBlockGround{};
+				}
+				const FBlockGround Ground = CountBlock(Terrain->Terrain, Dimension);
+				Counted = FVector3f(Ground.Sand, Ground.Land, Ground.Sedimentary);
+			}
+			return FBlockGround{Counted.X, Counted.Y, Counted.Z};
+		});
+	}
+	return Value;
+}
+
+float UAcWorldStreamer::SampleSpringAridity(double AcXM, double AcYM) const
+{
+	return AcSpringAridity::Sample(AcXM, AcYM, [this](int32 X, int32 Y) { return SpringAridityBlock(X, Y); });
+}
+
+AcAutumnGround::FGrassField::FGrassField(uint32 Landblock, const UAcWorldStreamer* Streamer)
+{
+	if (!Streamer)
+	{
+		return;
+	}
+	const int32 X = (Landblock >> 8) & 0xff;
+	const int32 Y = Landblock & 0xff;
+	const double Size = AcSpringAridity::BlockMeters;
+	Open = OpenCorners(X, Y);
+	Arid = FLinearColor(Streamer->SampleSpringAridity(X * Size, Y * Size),
+		Streamer->SampleSpringAridity((X + 1) * Size, Y * Size), Streamer->SampleSpringAridity(X * Size, (Y + 1) * Size),
+		Streamer->SampleSpringAridity((X + 1) * Size, (Y + 1) * Size));
 }
 
 float UAcWorldStreamer::SampleOasisGrass(uint32 LandblockWord, const FVector& AcLocalOrigin, float Aridity) const

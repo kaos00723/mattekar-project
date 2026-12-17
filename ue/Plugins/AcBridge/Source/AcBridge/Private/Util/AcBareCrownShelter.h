@@ -24,11 +24,11 @@ namespace AcBareCrownShelter
 		float Scale = 1.0f;
 	};
 
-	/** The winter-responsive models that keep their cover in Winter: the conifers' needles, the snow-dusted
-	 *  wetland trees (#8230), and the flowering bushes, which only lose their blooms. */
+	/** The winter-responsive models that keep their cover in Winter: the conifers' needles and the flowering
+	 *  bushes, which only lose their blooms. */
 	inline bool KeepsWinterCover(uint32 ModelId)
 	{
-		if (AcSeasonVegetation::IsDustedConifer(ModelId) || AcSeasonVegetation::IsDustedWetlandTree(ModelId))
+		if (AcSeasonVegetation::IsDustedConifer(ModelId))
 		{
 			return true;
 		}

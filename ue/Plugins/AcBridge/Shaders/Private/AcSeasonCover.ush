@@ -18,11 +18,13 @@
 // How much settled snow each AC terrain type takes in Winter, 0..1 (the Region's type numbering, datpipe's names).
 // Retail's winter DATs remapped the Region's type -> texture table; this is Mattekar's table for the same model,
 // tuned by eye. Full cover on grass, semi-barren rock and forest floor, broken cover on marsh flats, mud, dirt
-// and sedimentary hillsides (steep cliffs still shed via AcSeasonSlopeRetention and deserts stay bare via
-// AcWinterShelter), none on sand, bare rock, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow,
-// 27 BlueIce) are 0: they are already snowy and today's systems own them. Roads are cleared by the consumer.
+// and sedimentary hillsides, lighter broken cover on bare rock and clay (#8575: below SnowClimateCover, so their
+// weather keeps its climate). Steep faces shed by slope (AcSeasonWinterSlope), not by terrain type, and the
+// desert's rock stays bare through AcWinterShelter; the volcanic ground has none of these types. None on sand,
+// obsidian, volcanic, moss, olthoi or water. Snow and ice (2 Ice, 15 Snow, 27 BlueIce) are 0: they are already
+// snowy and today's systems own them. Roads are cleared by the consumer.
 AC_SEASON_TABLE AcSeasonWinterCoverTable[AC_SEASON_TERRAIN_TYPES] = {
-	0.0f, // 0 BarrenRock
+	0.4f, // 0 BarrenRock
 	1.0f, // 1 Grassland
 	0.0f, // 2 Ice (already snowy)
 	1.0f, // 3 LushGrass
@@ -46,7 +48,7 @@ AC_SEASON_TABLE AcSeasonWinterCoverTable[AC_SEASON_TERRAIN_TYPES] = {
 	1.0f, // 21 forestfloor
 	0.0f, // 22 FauxWaterRunning
 	0.0f, // 23 SeaSlime
-	0.0f, // 24 Argila
+	0.4f, // 24 Argila
 	0.0f, // 25 Volcano1
 	0.0f, // 26 Volcano2
 	0.0f, // 27 BlueIce (already snowy)
@@ -79,6 +81,20 @@ AC_SEASON_INLINE float AcSeasonTypeAffinity(float BaseType, float OverType, floa
 {
 	float Base = AcSeasonWinterCover(BaseType);
 	return Base + (AcSeasonWinterCover(OverType) - Base) * AcSeasonClamp01(OverWeight);
+}
+
+// #8575: how strongly a type's exposed winter ground turns to dry straw. Winter cover, except that bare rock (0)
+// and clay (24) take snow but have no turf to dry, so they keep their own colour between the patches.
+AC_SEASON_INLINE float AcSeasonStrawCover(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 0 || Index == 24) ? 0.0f : AcSeasonWinterCover(TerrainType);
+}
+
+AC_SEASON_INLINE float AcSeasonStrawAffinity(float BaseType, float OverType, float OverWeight)
+{
+	float Base = AcSeasonStrawCover(BaseType);
+	return Base + (AcSeasonStrawCover(OverType) - Base) * AcSeasonClamp01(OverWeight);
 }
 
 // Whether a terrain type is water (16..20, 22, matching AcSpringAridity::IsWaterType).
@@ -152,10 +168,53 @@ AC_SEASON_INLINE float AcSeasonRoadClearance(float RoadWeight, float RoadCoverag
 		(1.0f - 0.65f * AcSeasonSmoothStep(0.04f, 0.55f, RoadCoverage));
 }
 
+// #8579: paved housing plazas (cells whose four corners are road) are not swept like a road. Their share of a
+// pixel, from the plaza reach (AcSeasonPlazaField.x), whose blur gives the paving edge a soft margin.
+AC_SEASON_INLINE float AcSeasonPlazaShare(float Reach)
+{
+	return AcSeasonSmoothStep(0.10f, 0.60f, Reach);
+}
+
+// Over a plaza the road clearance gives way: the snow of the ground around it runs onto the paving and thins out
+// with the blended cover (the plaza's own type has none), instead of stopping on the paving's straight edge.
+AC_SEASON_INLINE float AcSeasonPlazaClearance(float RoadClearance, float PlazaShare)
+{
+	return RoadClearance + (1.0f - AcSeasonClamp01(RoadClearance)) * AcSeasonClamp01(PlazaShare);
+}
+
+// The light dusting the paving keeps, before the season and site weights: a thin, wind-varied cover (Breakup is the
+// settled cover's breakup field, high = scoured) that the foot traffic has trodden off the plaza's core.
+AC_SEASON_INLINE float AcSeasonPlazaDusting(float PlazaShare, float Core, float Breakup)
+{
+	float Trodden = AcSeasonSmoothStep(0.30f, 0.85f, Core);
+	float Dust = 0.26f + 0.22f * (1.0f - AcSeasonClamp01(Breakup));
+	return AcSeasonClamp01(PlazaShare) * Dust * (1.0f - 0.94f * Trodden);
+}
+
 // Snow sits on ground up to about 31 degrees and slides off past about 49: cliffs and steep banks stay bare.
 AC_SEASON_INLINE float AcSeasonSlopeRetention(float NormalZ)
 {
 	return AcSeasonSmoothStep(0.65f, 0.86f, NormalZ);
+}
+
+// #8589: the mean share of a steep face that its ledges and pockets hold (AcSeasonSteepLedges, AcSeasonThaw.ush). The
+// far terrain, which has no ledge detail, carries this mean.
+#define AC_SEASON_LEDGE_MEAN 0.26f
+
+// #8589: Winter snow on a slope. Ground to about 31 degrees holds it all, as AcSeasonSlopeRetention says. Past that the
+// even cover slides off, but a face to about 52 degrees still holds snow on its ledges and in its lower-angle pockets
+// (Ledge, 0..1), and that hold fades out by about 70 degrees, so cliffs and near-vertical faces stay rock.
+AC_SEASON_INLINE float AcSeasonWinterSlope(float NormalZ, float Ledge)
+{
+	float Even = AcSeasonSlopeRetention(NormalZ);
+	float Hold = AcSeasonSmoothStep(0.34f, 0.62f, NormalZ);
+	return Even + (1.0f - Even) * Hold * AcSeasonClamp01(Ledge);
+}
+
+// The same with the ledges' mean, for ground drawn without them (the far terrain).
+AC_SEASON_INLINE float AcSeasonWinterSlopeMean(float NormalZ)
+{
+	return AcSeasonWinterSlope(NormalZ, AC_SEASON_LEDGE_MEAN);
 }
 
 // Only the visible blend with retail Snow (15) can carry a wet rim. A type
@@ -208,6 +267,28 @@ AC_SEASON_INLINE float AcSeasonCoverFromBreakup(float Potential, float Breakup)
 	float Peak = AcSeasonSmoothStep(0.09f, 0.34f, Potential);
 	float Dusting = 0.5f * AcSeasonSmoothStep(0.85f, 1.0f, Potential);
 	return Dusting + (1.0f - Dusting) * Broken * Peak;
+}
+
+// #8575: ground that takes partial cover (dirt, marsh, sedimentary and bare rock, clay) keeps a light, even dusting
+// between its snow patches, so it reads as dusted rather than bare. Open is the share of the type's own potential
+// that the season, shelter, road, slope and roof masks leave (1 on open flat ground in full Winter). The dusting
+// thins with it and is gone below 0.45, so hillsides to about 37 degrees keep it while a face past about 42 degrees,
+// the road shoulder, half shelter or the desert stays as bare as before. Full-cover ground keeps its own dusting in
+// AcSeasonCoverFromBreakup.
+AC_SEASON_INLINE float AcSeasonPartialDusting(float Affinity, float Open)
+{
+	float Partial = AcSeasonSmoothStep(0.15f, 0.35f, Affinity) * (1.0f - AcSeasonSmoothStep(0.65f, 0.90f, Affinity));
+	return 0.32f * Partial * AcSeasonSmoothStep(0.45f, 0.85f, Open);
+}
+
+// #8579: where the seam blend has given the ground more or less cover than its own type (Seam, the blended affinity's
+// departure from the visible type's), its dusting lies in wind-shaped drifts rather than an even film: scoured spots
+// (high Breakup) go bare and sheltered ones hold more. Grain is a small signed fleck. Ground of one type (Seam 0)
+// keeps its even dusting.
+AC_SEASON_INLINE float AcSeasonSeamDusting(float Dusting, float Seam, float Breakup, float Grain)
+{
+	float Drift = AcSeasonSmoothStep(0.30f, 0.70f, 1.0f - AcSeasonClamp01(Breakup) + Grain);
+	return Dusting * (1.0f + (1.6f * Drift - 1.0f) * AcSeasonClamp01(Seam));
 }
 
 // Plant roots carry affinity times site scale. On warmer sites the terrain uses
@@ -388,6 +469,16 @@ AC_SEASON_INLINE float AcShoreIceBankFrost(float Coverage, float Bank, float Mar
 	}
 	float Floor = Bank + (0.002f - Bank) * Outside;
 	return AcSeasonSmoothStep(Floor, Floor + 0.033f + 0.025f * Flake, Coverage);
+}
+
+// #8634: how far up the bank from the waterline (Bank - Coverage) the bank frost is whole (AcShoreIceBankFrost is 1).
+// The sheet keeps a frost pixel from Frost 0.5 after its calm and Winter weights, so it keeps at least this much of
+// the bank whatever those weights are; the bank's snow must be whole by here, where the terrain's snow takes over.
+// Zero or less where the frost never reaches full strength.
+AC_SEASON_INLINE float AcShoreIceBankFrostReach(float Bank, float Marsh, float Flake)
+{
+	float Floor = Bank + (0.002f - Bank) * AcShoreIceOutsideMarsh(Marsh);
+	return Bank - Floor - (0.033f + 0.025f * Flake);
 }
 
 // ---- Snow shading (#7939): the scalar half of AcSnowShading.ush, shared by every settled-snow layer ----

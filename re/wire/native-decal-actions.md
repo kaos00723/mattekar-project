@@ -209,7 +209,7 @@ Render the inner label once and deliver its ID and bare payload on click.
 Recognize the wrapper only when both complete inner tags are identical and
 use the outer tag's ID. Other nested text keeps the existing recovery path.
 
-The native `Mattekar.Decal.Messages.v11` mapping holds a 64 MiB ring (`NativeMessageDataBytes`;
+The native `Mattekar.Decal.Messages.v12` mapping holds a 64 MiB ring (`NativeMessageDataBytes`;
 the retail bridge's is 4 MiB), so a sidecar started mid-session still finds the login records to
 replay. Measured native rates are about 50 B/s idle in town, about 0.55 KB/s in steady combat and
 about 30 KB per landblock load, so a normal session does not wrap it. A sidecar that attaches
@@ -250,6 +250,11 @@ each record arrives:
   - **DeleteObject** at the current instance, or for an object the log has no create for, drops
     the object's records and itself. A delete for another instance is dropped and changes
     nothing, as the sidecar ignores it. So is a **position update** for another instance.
+  - The bare **InventoryRemoveObject** (`0x0024`, no GameEvent envelope) removes the object
+    whatever its instance, so it is handled as a delete at the current instance. The session
+    also writes one when it forgets an object itself, 31 s out of sight (#8615): the server
+    forgot it too and sends no delete when it later decays, and the sidecar's world, which
+    follows only server messages, would otherwise keep it. RynthLink gets the same message.
   - Removing an item does not undo a placement that a kept contents list or PlayerDescription
     made, so in that case the record that removed it stays: the delete, or the previous create.
     Only the latest such record per item is kept.

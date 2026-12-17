@@ -461,7 +461,9 @@ bool FAcChatSettingsWindowTest::RunTest(const FString& Parameters)
 		Listed.Add(Kind);
 		TellRow = Kind == EAcChatKind::Tell ? Row : TellRow;
 	}
-	TestEqual(TEXT("every kind is listed once"), Listed.Num(), AcChatTabs::KindCount);
+	// The plugin floating windows' lines keep their plugin's colour, so they have no row.
+	TestEqual(TEXT("every kind with its own colour is listed once"), Listed.Num(), AcChatTabs::KindCount - 4);
+	TestFalse(TEXT("no plugin floating window row"), Listed.Contains(EAcChatKind::PluginFloating1));
 	TestTrue(TEXT("combat included"), Listed.Contains(EAcChatKind::CombatIncoming) && Listed.Contains(EAcChatKind::CombatOutgoing));
 	if (!TestNotNull(TEXT("the Tells row"), TellRow))
 	{

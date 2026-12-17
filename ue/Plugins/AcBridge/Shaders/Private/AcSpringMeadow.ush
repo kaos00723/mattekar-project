@@ -30,11 +30,12 @@ float AcSpringMeadowType(float TerrainType)
 	{
 		return 1.0f;
 	}
-	return Type == 9 ? 0.68f : (Type == 21 ? 0.24f : 0.0f);
+	// #8577: patchy grassland (Linvak Range) is mostly grass. It takes most of the meadow's turn.
+	return Type == 9 ? 0.85f : (Type == 21 ? 0.24f : 0.0f);
 }
 
 // Aridity describes the neighbourhood. Only a grassy surface within it
-// gets the oasis response. Forest floor scores 0.24, patchy grass 0.68.
+// gets the oasis response. Forest floor scores 0.24, patchy grass 0.85.
 #ifdef __cplusplus
 inline
 #endif
@@ -54,12 +55,13 @@ float AcOasisWinter(float Exposure, float Oasis)
 	return Exposure > Minimum ? Exposure : Minimum;
 }
 
+// #8577: an oasis meadow that greens in Spring turns nearly as fully in Autumn.
 #ifdef __cplusplus
 inline
 #endif
 float AcOasisAutumn(float Exposure, float Oasis)
 {
-	float Minimum = 0.45f * Oasis;
+	float Minimum = 0.80f * Oasis;
 	return Exposure > Minimum ? Exposure : Minimum;
 }
 

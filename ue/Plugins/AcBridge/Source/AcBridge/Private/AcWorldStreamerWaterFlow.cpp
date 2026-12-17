@@ -762,7 +762,7 @@ void AcWorldStreamerWaterFlow::SampleImpassableWaterDropOffPlane(
 	const int32 Cells = VertexDim - 1;
 	const double BlockCm = static_cast<double>(Cells) * static_cast<double>(CellCm);
 	const double GridN = static_cast<double>(FMath::Max<uint32>(1u, Binding.GridSide));
-	constexpr double RampHalfWidthCm = 900.0;
+	constexpr double RampHalfWidthCm = 3600.0;
 
 	// Cache impassable state across the 5x5 landblocks surrounding the bound landblock so inner
 	// texel loops do zero map lookups while covering both the tile and its padded gutter.

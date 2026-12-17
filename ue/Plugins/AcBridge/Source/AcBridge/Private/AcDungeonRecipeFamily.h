@@ -4,6 +4,7 @@
 #include "AcDungeonGenerationFamily.h"
 #include "AcDungeonRecipe.h"
 #include "Containers/Map.h"
+#include "Tasks/Task.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/UniquePtr.h"
 #include "UObject/SoftObjectPath.h"
@@ -65,6 +66,7 @@ public:
 	FName GetPieceTag() const override;
 	FName GetBindingTag(const FJsonObject& Record, int32 Index) const override;
 	void OnAttached(UStaticMeshComponent& Shell, const FJsonObject& Record, const TArray<UStaticMeshComponent*>& Pieces) override;
+	void ForgetFits() override;
 	void Reset() override;
 	void Reload() override;
 
@@ -78,6 +80,11 @@ private:
 	TUniquePtr<FAcPresentationAssetLoad> RecipeLoad;
 	TUniquePtr<FAcPresentationAssetLoad> ArtLoad;
 	bool bSettled = false;
+	/** The recipe's snapshot reads its meshes' geometry: tens of ms, so a worker takes it (#8623). */
+	using FSnapshotResult = TPair<TSharedPtr<const FAcDungeonRecipeInputs, ESPMode::ThreadSafe>, FString>;
+	UE::Tasks::TTask<FSnapshotResult> SnapshotTask;
+	/** Waits out a snapshot still reading the recipe and its art, before either load is let go. */
+	void WaitForSnapshot();
 	TSharedPtr<const FAcDungeonRecipeInputs, ESPMode::ThreadSafe> Inputs;
 	TSharedPtr<AcDungeonRecipeGenerator::FSession, ESPMode::ThreadSafe> Session;
 	/** Each dressed shell's material slots (slot name -> surface index), for the floor backing once its pieces attach. */

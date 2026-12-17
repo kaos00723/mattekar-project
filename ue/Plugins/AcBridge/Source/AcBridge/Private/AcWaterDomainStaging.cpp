@@ -133,7 +133,7 @@ namespace
 	}
 }
 
-void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks)
+void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks, bool bHolding, uint32 HoldFocusLandblock)
 {
 	PruneWorkerTasks();
 	// Issue #1269: a stationary frame pumps the same resident set against the same streamer,
@@ -239,7 +239,7 @@ void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks)
 		return;
 	}
 	TArray<uint32> OrderedResident = ResidentLandblocks.Array();
-	OrderedResident.Sort();
+	AcWaterDomainInternal::SortNearestFirst(OrderedResident, HoldFocusLandblock);
 	for (uint32 Landblock : OrderedResident)
 	{
 		if (WorkerTasks.Num() >= MaximumConcurrentWaterStages)
@@ -264,10 +264,12 @@ void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks)
 	{
 		return;
 	}
+	// Behind a portal tunnel one a pump (each costs ~12 ms) keeps the tunnel's frame rate (#8607).
+	const int32 MaximumDerivedStages = bHolding ? 1 : AcWaterDomainInternal::MaximumTerrainDerivedStagesPerPump;
 	int32 DerivedStages = 0;
 	for (uint32 Landblock : OrderedResident)
 	{
-		if (DerivedStages >= AcWaterDomainInternal::MaximumTerrainDerivedStagesPerPump)
+		if (DerivedStages >= MaximumDerivedStages)
 		{
 			break;
 		}
@@ -758,27 +760,55 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		Mid->SetScalarParameterValue(
 			TEXT("WaterWaveShoreFade01"), WaveRecipe.ShoreFade01);
 		Mid->SetScalarParameterValue(TEXT("WaterBodyPhaseSeed"), BodyPhaseSeed);
-		Mid->SetScalarParameterValue(TEXT("WaterMeshSubdiv"), bSeaMesh ? AcSeaSurfaceMesh::SwellSubdivisions : 1);
+		Mid->SetScalarParameterValue(TEXT("WaterMeshSubdiv"),
+			bSeaMesh ? AcSeaSurfaceMesh::SwellSubdivisions : 1);
 		// #8155: Winter's shelter at the body's landblock: a sheltered pond grows no shore ice and keeps its duckweed.
 		Mid->SetScalarParameterValue(TEXT("WaterWinterShelter"), Streamer->SampleWinterShelter(
 			(((Binding.BoundLandblock >> 8) & 0xff) + 0.5) * AcUtil::AcLandblockMeters,
 			((Binding.BoundLandblock & 0xff) + 0.5) * AcUtil::AcLandblockMeters));
 	};
+	UMaterialInterface* FarSurfaceMaterial = bSeaMesh
+		? LoadObject<UMaterialInterface>(nullptr, AcWaterDomainInternal::FarSeaSurfaceMaterialPath) : nullptr;
+	Staged.bSeaMesh = bSeaMesh;
+	Staged.bUsingFarSeaLod = false;
+	Staged.NearComponents.Reset();
+	Staged.FarComponents.Reset();
+	bool bPrepared = false;
 	if (Staged.bTerrainDerived)
 	{
-		return PrepareTerrainDerivedDedicatedSurface(
-			Staged, *Actor, *Root, *SurfaceMaterial, Width, Height,
+		bPrepared = PrepareTerrainDerivedDedicatedSurface(
+			Staged, *Actor, *Root, *SurfaceMaterial, FarSurfaceMaterial, Width, Height,
 			bSeaMesh, SurfProximity, ConfigureSurfaceMid, OutError);
 	}
-	return PrepareTiledDedicatedSurface(
-		Staged, *Actor, *Root, *SurfaceMaterial, Width, Height,
-		bSeaMesh, SurfProximity, ConfigureSurfaceMid, OutError);
+	else
+	{
+		bPrepared = PrepareTiledDedicatedSurface(
+			Staged, *Actor, *Root, *SurfaceMaterial, FarSurfaceMaterial, Width, Height,
+			bSeaMesh, SurfProximity, ConfigureSurfaceMid, OutError);
+	}
+	if (bPrepared && bSeaMesh && !Staged.FarComponents.IsEmpty())
+	{
+		FVector AbsoluteCameraCm = FVector::ZeroVector;
+		bool bInitialFar = false;
+		if (TryGetAbsoluteCameraCm(AbsoluteCameraCm))
+		{
+			const AcWaterDomainInternal::FAcFarSeaDistanceRangeCm Range =
+				AcWaterDomainInternal::ComputeFarSeaDistanceRangeCm(
+					WaterQuality, AcWaterDomainInternal::GetFarSeaDistanceOverrideM());
+			const float DistCm = AcWaterDomainInternal::HorizontalDistanceToRegionBoundsCm(
+				AbsoluteCameraCm, Staged.OwnershipBinding);
+			bInitialFar = DistCm >= Range.EnterFarCm;
+		}
+		Staged.bUsingFarSeaLod = bInitialFar;
+		AcWaterDomainInternal::ApplySeaLodVisibility(Staged.NearComponents, Staged.FarComponents, bInitialFar);
+	}
+	return bPrepared;
 }
 
 bool UAcWaterDomain::PrepareTerrainDerivedDedicatedSurface(
 	FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-	UMaterialInterface& SurfaceMaterial, float Width, float Height,
-	bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
+	UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
+	float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
 	TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError)
 {
 	const FAcWaterTerrainOwnershipBindingV1& Binding = Staged.OwnershipBinding;
@@ -818,8 +848,19 @@ bool UAcWaterDomain::PrepareTerrainDerivedDedicatedSurface(
 		BaseZMinCm = FMath::Min(BaseZMinCm, Zcm);
 		BaseZMaxCm = FMath::Max(BaseZMaxCm, Zcm);
 	}
+	TArray<FVector> CoarsePositions;
+	TArray<FVector> CoarseNormals;
+	TArray<FVector2D> CoarseUVs;
+	TArray<int32> CoarseTriangles;
 	if (bSeaMesh)
 	{
+		if (FarSurfaceMaterial)
+		{
+			CoarsePositions = Positions;
+			CoarseNormals = Normals;
+			CoarseUVs = UVs;
+			CoarseTriangles = Triangles;
+		}
 		AcSeaSurfaceMesh::Subdivide(Positions, Normals, UVs, Triangles, SurfProximity);
 	}
 	UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(&Actor);
@@ -854,6 +895,20 @@ bool UAcWaterDomain::PrepareTerrainDerivedDedicatedSurface(
 		AcSeaSurfaceMesh::AddSpray(*Mesh, *Mid, SurfProximity);
 	}
 	ComponentCount = 1;
+	if (bSeaMesh && FarSurfaceMaterial)
+	{
+		UProceduralMeshComponent* FarMesh = AcWaterDomainInternal::BuildCoarseFarSeaComponent(
+			Actor, Root, *FarSurfaceMaterial, CoarsePositions, CoarseTriangles,
+			CoarseNormals, CoarseUVs, ConfigureSurfaceMid, OutError);
+		if (!FarMesh)
+		{
+			Actor.Destroy();
+			return false;
+		}
+		Staged.NearComponents.Add(Mesh);
+		Staged.FarComponents.Add(FarMesh);
+		++ComponentCount;
+	}
 	Staged.SurfaceActor = &Actor;
 	Staged.ComponentCount = ComponentCount;
 	// Fresh components carry fresh MIDs: forget the previous actor's applied binding so the
@@ -873,8 +928,8 @@ bool UAcWaterDomain::PrepareTerrainDerivedDedicatedSurface(
 
 bool UAcWaterDomain::PrepareTiledDedicatedSurface(
 	FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-	UMaterialInterface& SurfaceMaterial, float Width, float Height,
-	bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
+	UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
+	float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
 	TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError)
 {
 	const FAcWaterTerrainOwnershipBindingV1& Binding = Staged.OwnershipBinding;
@@ -959,8 +1014,19 @@ bool UAcWaterDomain::PrepareTiledDedicatedSurface(
 			Cursor += static_cast<int64>(TileBytes);
 			continue;
 		}
+		TArray<FVector> CoarsePositions;
+		TArray<FVector> CoarseNormals;
+		TArray<FVector2D> CoarseUVs;
+		TArray<int32> CoarseTriangles;
 		if (bSeaMesh)
 		{
+			if (FarSurfaceMaterial)
+			{
+				CoarsePositions = Positions;
+				CoarseNormals = Normals;
+				CoarseUVs = UVs;
+				CoarseTriangles = Triangles;
+			}
 			AcSeaSurfaceMesh::Subdivide(Positions, Normals, UVs, Triangles, SurfProximity);
 		}
 		UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(&Actor);
@@ -996,6 +1062,20 @@ bool UAcWaterDomain::PrepareTiledDedicatedSurface(
 			AcSeaSurfaceMesh::AddSpray(*Mesh, *Mid, SurfProximity);
 		}
 		++ComponentCount;
+		if (bSeaMesh && FarSurfaceMaterial)
+		{
+			UProceduralMeshComponent* FarMesh = AcWaterDomainInternal::BuildCoarseFarSeaComponent(
+				Actor, Root, *FarSurfaceMaterial, CoarsePositions, CoarseTriangles,
+				CoarseNormals, CoarseUVs, ConfigureSurfaceMid, OutError);
+			if (!FarMesh)
+			{
+				Actor.Destroy();
+				return false;
+			}
+			Staged.NearComponents.Add(Mesh);
+			Staged.FarComponents.Add(FarMesh);
+			++ComponentCount;
+		}
 		Cursor += static_cast<int64>(TileBytes);
 	}
 	if (Cursor != Staged.PayloadBytes.Num())
@@ -1337,6 +1417,10 @@ bool UAcWaterDomain::ReleaseStagedLandblock(FStagedLandblock& Staged, bool bWorl
 		}
 	}
 	Staged.SurfaceActor.Reset();
+	Staged.NearComponents.Reset();
+	Staged.FarComponents.Reset();
+	Staged.bSeaMesh = false;
+	Staged.bUsingFarSeaLod = false;
 	Staged.ComponentCount = 0;
 	Staged.AppliedBinding = FAcWaterAppliedSurfaceBinding();
 	Staged.bDedicatedCommitted = false;

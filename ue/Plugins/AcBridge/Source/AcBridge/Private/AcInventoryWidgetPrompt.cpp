@@ -409,13 +409,9 @@ void UAcInventoryWidget::HandleInscriptionTyped(const FText& Text)
 	{
 		return;
 	}
-	const FString Typed = Text.ToString();
-	const FString Kept = UAcInscriptionDomain::FilterText(Typed);
-	if (!Kept.Equals(Typed, ESearchCase::CaseSensitive))
-	{
-		// Setting the text again comes back here with the kept text, which then stands.
-		Area->SetText(FText::FromString(Kept));
-	}
+	// The area shows what an inscription keeps, the caret where the player is typing (MATTEKAR-2F: the area's
+	// own CRLF line ends never count as a change). Setting the text comes back here with the kept text, which stands.
+	Area->SetTextKeepingCursor(FText::FromString(UAcInscriptionDomain::FilterText(Text.ToString())));
 }
 
 void UAcInventoryWidget::HandlePromptConfirmed(UAcUiConfirmation& Question, const FAcUiPayload& Payload)

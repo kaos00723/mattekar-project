@@ -13,6 +13,11 @@ namespace AcAutumnLeafMesh
 	static constexpr int32 Side = FPatch::ControlSide;
 	// Even twenty retained cells at the cap fit inside the shared triangle budget.
 	static constexpr int32 MaxFoldedCards = 1000;
+	// Compressed beds may take most of a forest cell's cards, at one per 25 cm square (#8636): no denser than a lone
+	// mature crown's core, so the overlapping crowns of a stand never pile up thicker than one tree.
+	static constexpr int32 BedSquares = 96;
+	static constexpr float BedSquareCm = Size / BedSquares;
+	static constexpr int32 MaxBedPercent = 80;
 	static const FVector2f Lee(0.7071f, -0.7071f);
 
 	struct FLeafCard
@@ -374,9 +379,9 @@ namespace AcAutumnLeafMesh
 		}
 	}
 
-	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh)
+	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh, bool bBedsOnly)
 	{
-		if (Patch.Trees.IsEmpty())
+		if (Patch.Trees.IsEmpty() || (bBedsOnly && Patch.bOrchard))
 		{
 			return {};
 		}
@@ -386,8 +391,11 @@ namespace AcAutumnLeafMesh
 		const FVector2f Local(FMath::Fmod(Patch.Origin.X, Size * 8), FMath::Fmod(Patch.Origin.Y, Size * 8));
 		const FAcTownWearArtifact::FBlock* Block = Patch.Wear ? Patch.Wear->Find(Patch.Word) : nullptr;
 		const bool bWear = Block && !Block->Pixels.IsEmpty() && Patch.WearStrength > 0.0f;
-		// Two flat details cost the same four triangles as one folded leaf.
-		const int32 Details = Patch.bOrchard ? 0 : AddGroundDetails(Patch, Local, bWear, OutMesh);
+		// Two flat details cost the same four triangles as one folded leaf. A beds-only build still counts them, so
+		// its reservoir keeps exactly the full build's beds and a cell changing tier never moves one.
+		FProcMeshSection DiscardedDetails;
+		const int32 Details = Patch.bOrchard ? 0 :
+			AddGroundDetails(Patch, Local, bWear, bBedsOnly ? DiscardedDetails : OutMesh);
 		const int32 DriftLimit = MaxFoldedCards - (Details + 1) / 2;
 		Cards.Reserve(DriftLimit);
 		FRandomStream Random(HashCombine(GetTypeHash(Patch.Origin.X), GetTypeHash(Patch.Origin.Y)));
@@ -438,6 +446,12 @@ namespace AcAutumnLeafMesh
 				}
 			}
 		}
+		// The compressed beds under the crowns keep one card per square, so overlapping crowns in a stand lay one even
+		// floor instead of stacking. The card nearest a crown's core wins, which leaves the dry, bright rim only at
+		// the stand's outer edge (#8636).
+		TArray<int32> BedSquare;
+		BedSquare.Init(INDEX_NONE, BedSquares * BedSquares);
+		TArray<FLeafCard> Beds;
 		auto Offer = [&](FVector2f Point, float Turn, int32 Seed, bool bBed, float Rim = 0.0f, float BedScale = 1.0f)
 		{
 			if (Point.X < 0 || Point.Y < 0 || Point.X >= Size || Point.Y >= Size ||
@@ -448,6 +462,21 @@ namespace AcAutumnLeafMesh
 			const FSample Ground = Sample(Patch, Point);
 			if (!Ground.bLand || (Rim > 0.0f && PathAt(Point, Ground) > 0.45f))
 			{
+				return;
+			}
+			if (bBed && Rim > 0.0f)
+			{
+				const int32 Square = FMath::Min(FMath::FloorToInt32(Point.X / BedSquareCm), BedSquares - 1) * BedSquares +
+					FMath::Min(FMath::FloorToInt32(Point.Y / BedSquareCm), BedSquares - 1);
+				int32& Held = BedSquare[Square];
+				if (Held == INDEX_NONE)
+				{
+					Held = Beds.Add({Point, Turn, Seed, bBed, Rim, BedScale});
+				}
+				else if (Rim < Beds[Held].Rim)
+				{
+					Beds[Held] = {Point, Turn, Seed, bBed, Rim, BedScale};
+				}
 				return;
 			}
 			++Candidates;
@@ -554,13 +583,31 @@ namespace AcAutumnLeafMesh
 				}
 			}
 		}
-		OutMesh.ProcVertexBuffer.Reserve(OutMesh.ProcVertexBuffer.Num() + Cards.Num() * 6);
-		OutMesh.ProcIndexBuffer.Reserve(OutMesh.ProcIndexBuffer.Num() + Cards.Num() * 12);
+		// A stand thins its floor evenly at the cap. The loose leaves take what the beds leave of the card budget.
+		const int32 BedLimit = DriftLimit * MaxBedPercent / 100;
+		while (Beds.Num() > BedLimit)
+		{
+			Beds.RemoveAtSwap(Selection.RandRange(0, Beds.Num() - 1), EAllowShrinking::No);
+		}
+		while (!Cards.IsEmpty() && Cards.Num() + Beds.Num() > DriftLimit)
+		{
+			Cards.RemoveAtSwap(Selection.RandRange(0, Cards.Num() - 1), EAllowShrinking::No);
+		}
+		const int32 Kept = Beds.Num() + Cards.Num();
+		OutMesh.ProcVertexBuffer.Reserve(OutMesh.ProcVertexBuffer.Num() + Kept * 6);
+		OutMesh.ProcIndexBuffer.Reserve(OutMesh.ProcIndexBuffer.Num() + Kept * 12);
 		TArray<FContact> Contacts;
-		Contacts.Reserve(Cards.Num());
-		for (const FLeafCard& Card : Cards)
+		Contacts.Reserve(Kept);
+		for (const FLeafCard& Card : Beds)
 		{
 			Contacts.Add(AddCard(Patch, Card, OutMesh));
+		}
+		for (const FLeafCard& Card : Cards)
+		{
+			if (!bBedsOnly || Card.bBed)
+			{
+				Contacts.Add(AddCard(Patch, Card, OutMesh));
+			}
 		}
 		return Contacts;
 	}

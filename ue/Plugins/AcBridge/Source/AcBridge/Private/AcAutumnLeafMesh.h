@@ -63,7 +63,11 @@ namespace AcAutumnLeafMesh
 		float Turn = 0.5f;
 	};
 
-	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh);
+	/**
+	 * The patch's drift cards. bBedsOnly keeps just the compressed leaf beds, the same beds the full build places, for
+	 * the far ring of the window where the loose leaves, details and fruit have already faded (#8636).
+	 */
+	TArray<FContact> Build(const FPatch& Patch, FProcMeshSection& OutMesh, bool bBedsOnly = false);
 	float ScuffLevel(TConstArrayView<FContact> Contacts, FVector3f Feet, float Visible);
 	float LitterLevel(TConstArrayView<FContact> Contacts, FVector3f Center, float RadiusCm, float Visible,
 		float& OutTurn);

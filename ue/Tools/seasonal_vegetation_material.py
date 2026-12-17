@@ -15,10 +15,12 @@ The responses:
 - conifers take a fine needle dusting on their sky-exposed boughs;
 - bare-crown broadleaf trees shed cards in Winter in the opacity mask at every wind distance.
   The wind broadleaf spreads its bare limbs (LIFT_CODE);
-- wetland trees (M_SwampYellowLeaves) keep their opaque canopies in Winter with sky-exposed
-  snow dusting and glints instead of shedding to decimated fine wood and petioles (#8230);
+- wetland trees (M_SwampYellowLeaves) go dormant under sky-exposed snow dusting and glints (#8230); at the
+  bare-crown cover they shed bough by bough and swap to their bare wood (#8584);
 - the flowering bushes drop their blooms and mute their leaves;
-- the tall fern dies back: most clumps disappear, the rest turn pale and frosted.
+- the tall fern dies back: most generated clumps disappear, the rest turn pale and frosted. A placement with retail
+  collision (the scenery world fern) only browns and settles: AcSeasonCollisionGuard grants the cull (custom primitive
+  data VANISH_PERMISSION_INDEX) to collision-free dressing alone (#8621).
 
 Each step is idempotent: it finds its own nodes by description and refreshes or rebuilds them, so an importer and
 apply_winter_vegetation.py can both run it.
@@ -34,6 +36,8 @@ AUTUMN_INCLUDE = '/Plugin/AcBridge/Private/AcAutumnCrown.ush'
 SPRING_GROWTH = 'Spring growth at tree root'
 FIR_TIP = 'Spring outer fir sprays'
 COVER_INDEX = 2
+# AcSeasonCollisionGuard::VanishPermissionPrimitiveData: 1 lets a season retire a whole placement, 0 (unset) keeps it.
+VANISH_PERMISSION_INDEX = 23
 
 # Needles classify by vertex colour (green above red) and carry baked sky visibility in UV3.x.
 DUSTED_CONIFERS = (
@@ -52,14 +56,20 @@ VERTEX_LEAF_BROADLEAF = (
 UV_LEAF_BROADLEAF = (
     'temperate-twin-trunk-broadleaf', 'temperate-small-twin-broadleaf', 'temperate-forked-weeping-tree',
     'temperate-marae-broadleaf', 'temperate-green-birch', 'temperate-autumn-birch')
-# Leaf-only wetland master (M_SwampYellowLeaves): keeps its canopy in Winter with sky-exposed snow dusting
-# instead of shedding to decimated fine wood and petioles (#8230), while retaining Spring and Autumn colour.
+# Leaf-only wetland master (M_SwampYellowLeaves): a dormant canopy under sky-exposed snow dusting (#8230) that sheds
+# where the tree reaches the bare-crown cover and swaps to its SM_Bare_* wood (#8584), with Spring and Autumn colour.
 DUSTED_WETLAND_LEAVES = ('temperate-wetland-leaves',)
 LEAF_ONLY_BROADLEAF = DUSTED_WETLAND_LEAVES
+# The wetland bark masters (M_SwampYellowBark, also worn by the forked water tree, and M_SwampLargeGreenBark): a frost
+# line on the upper limbs of a tree that goes bare (#8598).
+WETLAND_BARK = ('temperate-wetland-bark',)
 # The flowering bushes (0x020007A2/A3/A4).
 BLOOM_BUSHES = ('temperate-low-bush', 'temperate-violet-bush', 'temperate-gold-bush')
 # The tall fern (M_ForestTallFern), worn by the biome fern clumps and the scenery world fern.
 FERNS = ('forest-tall-fern',)
+# The shrub-stones brush's fronds (M_temperate_world_fern, 0x0200035F, #8578): they stay in place and frost and brown
+# in Winter. The brush has no clump role and its stone is a separate master.
+FROSTED_BRUSH = ('temperate-world-fern',)
 
 DUSTING = 'Winter needle dusting'
 FERN_DIEBACK = 'Winter fern dieback'
@@ -350,8 +360,10 @@ return lerp(Surface,L*float3(1.20,0.98,0.66),Winter*Leaf*0.6);
 
 # Ferns die back in winter. A biome clump carries its winter cover in HISM float 4 and its role in custom primitive
 # data 1 (ACBD-HISM-v3, EAcBiomeWinterRole, a fern is a herb); the scenery world fern carries it in float 2 like the
-# trees, and reads no role. Cull in the mask because hill ferns have wind offsets disabled. The remaining
-# fronds take frost on their upper parts and settle to 60% height where the wind budget allows offsets.
+# trees, and reads no role. Cull in the mask because hill ferns have wind offsets disabled, and only where the guard
+# allows it (Allow, VANISH_PERMISSION_INDEX): a fern with retail collision is never culled (#8621). The remaining
+# fronds take frost on their upper parts and settle to 60% height (a kept fern to 85%) where the wind budget allows
+# offsets.
 FERN_WEIGHT_CODE = 'return saturate(Season*(Role>0.5?Clump:Scenery));'
 FERN_COLOR_CODE = '''
 float W=saturate(Winter);
@@ -362,15 +374,18 @@ float Rust=Autumn*(Role>0.5?ClumpStand:WorldStand);
     Surface=AcAutumnPasture(Surface,Rust,Height,0.0);
 }
 float L=dot(Surface,float3(0.2126,0.7152,0.0722));
-float3 Dead=lerp(L*float3(1.55,1.18,0.70),float3(0.20,0.15,0.09),0.45);
-float Frost=smoothstep(5.0,26.0,Height)*0.72;
+float3 Dead=lerp(L*float3(1.55,1.18,0.70),float3(0.20,0.15,0.09),lerp(0.62,0.45,Allow));
+// A fern the guard keeps (Allow 0: it collides) stays a dark, dormant clump with only a light frost, so it reads
+// against the snow where the player meets it; culled dressing keeps the heavier frost on its survivors.
+float Frost=smoothstep(5.0,26.0,Height)*lerp(0.22,0.72,Allow);
 return lerp(Surface,lerp(Dead,float3(0.74,0.77,0.82),Frost),W*0.92);
 '''
 FERN_OFFSET_CODE = '''
 float W=saturate(Winter);
 float3 Axis=normalize(UpPoint-Origin);
 float Height=dot(Position-Origin,Axis);
-return Offset*(1.0-W)-Axis*(Height*0.4*W);
+// A kept fern (Allow 0: it collides) settles less, so it still stands where the player meets it.
+return Offset*(1.0-W)-Axis*(Height*lerp(0.15,0.4,Allow)*W);
 '''
 
 
@@ -452,29 +467,78 @@ def winter_fern(material):
     world = helper(unreal.MaterialExpressionPerInstanceCustomData, 2600, 2500)
     world.set_editor_property('data_index', 3)  # SceneryFernStandCustomData
     world.set_editor_property('const_default_value', 0.0)
+    allow = helper(unreal.MaterialExpressionScalarParameter, 2600, 2580)
+    allow.set_editor_property('parameter_name', 'SeasonVanishAllowed')
+    allow.set_editor_property('default_value', 0.0)
+    allow.set_editor_property('use_custom_primitive_data', True)
+    allow.set_editor_property('primitive_data_index', VANISH_PERMISSION_INDEX)
     source, output = root_input(material, unreal.MaterialProperty.MP_BASE_COLOR)
     color = custom_node(material, FERN_DIEBACK, FERN_COLOR_CODE,
                         [('Surface', source, output), ('Winter', weight, ''), ('Position', position, ''),
                          ('Origin', origin, ''), ('UpPoint', up_point, ''), ('Autumn', autumn, ''),
-                         ('Role', role, ''), ('ClumpStand', stand, ''), ('WorldStand', world, '')],
+                         ('Role', role, ''), ('ClumpStand', stand, ''), ('WorldStand', world, ''), ('Allow', allow, '')],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1500)
     color.set_editor_property('include_file_paths', ['/Plugin/AcBridge/Private/AcAutumnPasture.ush'])
     assert mel.connect_material_property(color, '', unreal.MaterialProperty.MP_BASE_COLOR)
     source, output = root_input(material, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     offset = custom_node(material, FERN_DIEBACK + ' offset', FERN_OFFSET_CODE,
                          [('Offset', source, output), ('Winter', weight, ''), ('Position', position, ''),
-                          ('Origin', origin, ''), ('UpPoint', up_point, '')],
+                          ('Origin', origin, ''), ('UpPoint', up_point, ''), ('Allow', allow, '')],
                          unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1900)
     assert mel.connect_material_property(offset, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     if material.get_editor_property('blend_mode') != unreal.BlendMode.BLEND_OPAQUE:
         raise RuntimeError('Expected an opaque fern before winter dieback')
     material.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
     mask = custom_node(material, FERN_DIEBACK + ' mask',
-                        'return (Role>0.5?Clump:Scenery)>0.5 && Random<0.7*saturate(Season) ? 0.0 : 1.0;',
+                        'return Allow>0.5 && (Role>0.5?Clump:Scenery)>0.5 && Random<0.7*saturate(Season) ? 0.0 : 1.0;',
                         [('Season', season, ''), ('Clump', clump, ''), ('Scenery', scenery, ''),
-                         ('Role', role, ''), ('Random', random, '')],
+                         ('Role', role, ''), ('Random', random, ''), ('Allow', allow, '')],
                        unreal.CustomMaterialOutputType.CMOT_FLOAT1, 3300, 2100)
     assert mel.connect_material_property(mask, '', unreal.MaterialProperty.MP_OPACITY_MASK)
+
+
+BRUSH_FROST = 'Winter brush frost'
+# A scenery brush carries its root cover in float 2, a static placement its winter affinity in custom primitive data
+# 12. Half cover is a full winter; the fronds bleach to dead straw and the upward faces take a light frost.
+BRUSH_FROST_CODE = '''
+float W=saturate(Season)*saturate(max(Cover,Static)*2.0);
+[branch] if (W<=0.0) return Surface;
+float L=dot(Surface,float3(0.2126,0.7152,0.0722));
+float V=frac(sin(dot(floor(Local/18.0),float3(12.9898,78.233,37.719)))*43758.5453);
+float3 Dead=lerp(L*float3(1.30,0.94,0.50),float3(0.17,0.11,0.055),lerp(0.45,0.70,V))*Gain;
+float Up=smoothstep(0.35,0.90,normalize(Normal).z);
+float3 Frosted=lerp(Dead,float3(0.70,0.72,0.76)*Gain,Up*0.22);
+return lerp(Surface,Frosted,W*0.92);
+'''
+
+
+def frost_brush(material):
+    """The brush fern's Winter frost and browning (BRUSH_FROST_CODE). Refreshes its code in place when present."""
+    mel = unreal.MaterialEditingLibrary
+    targets = [(unreal.MaterialProperty.MP_BASE_COLOR, BRUSH_FROST, '1.0', 1500)]
+    if mel.get_material_property_input_node(material, unreal.MaterialProperty.MP_SUBSURFACE_COLOR) is not None:
+        targets.append((unreal.MaterialProperty.MP_SUBSURFACE_COLOR, BRUSH_FROST + ' transmission', '0.45', 1600))
+    existing = [find_custom(material, description) for _prop, description, _gain, _y in targets]
+    if all(existing):
+        for node, (_prop, _description, gain, _y) in zip(existing, targets):
+            node.set_editor_property('code', BRUSH_FROST_CODE.replace('Gain', gain))
+        return
+    if any(existing):
+        raise RuntimeError(material.get_name() + ' has half a brush frost; rebuild it')
+    season, cover = season_inputs(material, 2600, 1700)
+    static = _wetland_static_affinity(material, mel)
+    normal = mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, 2600, 1860)
+    position = mel.create_material_expression(material, unreal.MaterialExpressionWorldPosition, 2600, 1940)
+    position.set_editor_property('world_position_shader_offset',
+                                 unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+    local = instance_position(material, position, False, 2750, 1940)
+    for prop, description, gain, y in targets:
+        source, output = root_input(material, prop)
+        node = custom_node(material, description, BRUSH_FROST_CODE.replace('Gain', gain),
+                           [('Surface', source, output), ('Season', season, ''), ('Cover', cover, ''),
+                            ('Static', static, ''), ('Normal', normal, ''), ('Local', local, '')],
+                           unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, y)
+        assert mel.connect_material_property(node, '', prop)
 
 
 def find_custom(material, description):
@@ -946,11 +1010,50 @@ float Exposed=smoothstep(0.15,0.75,abs(normalize(Normal).z));
 float Bough=frac(sin(dot(floor(Pivot.xy*10.0),float2(12.9898,78.233)))*43758.5453);
 float W=Winter*Exposed*min(0.78,lerp(0.45,0.78,Bough)*max(1.0,Load));
 '''
+# #8578: the canopy cannot shed (no connected bare wood), so it goes dormant with the climate the way the bare
+# broadleaves do (TREE_WEIGHT_CODE's 16% cover): dry olive to brown leaves, varied by bough, under the dusting.
 WETLAND_DUST_CODE = '''
-float3 Cool=lerp(Surface,Surface*float3(0.72,0.74,0.78),Winter*0.45);
+float Dormant=saturate(Season)*saturate(Load/0.16);
+float L=dot(Surface,float3(0.2126,0.7152,0.0722));
+float3 Dry=L*lerp(float3(1.30,1.06,0.52),float3(1.52,0.94,0.50),Bough);
+float3 Leaf=lerp(Surface,Dry,Dormant*0.88);
 float3 Snow=AcSnowShadeAlbedo(AcSnowAlbedo*1.15,Parameters.TangentToWorld[2],0.6,Parameters.CameraVector);
-return lerp(Cool,Snow*Gain,W);
+return lerp(Leaf,Snow*Gain,W);
 '''
+# #8584: a wetland tree at the bare-crown cover (AcSeasonVegetation::BareTreeRootCoverThreshold, the
+# 0.16 that HasWinterRoots and the scenery batch split use) sheds its dormant leaves bough by bough with
+# the season and then swaps to its SM_Bare_* wood. Below it the tree never swaps, so it keeps the whole
+# dormant canopy: its leafy mesh's coarse wood and petioles were never meant to be seen.
+WETLAND_SHED_CODE = '''
+float Shed=saturate(Season)*step(0.16,max(Cover,Static));
+if (Shed<=0.0) return Surface;
+float Bough=frac(sin(dot(floor(Pivot.xy*10.0),float2(12.9898,78.233)))*43758.5453);
+return Shed>frac(Bough+Random) ? 0.0 : Surface;
+'''
+
+
+def _wetland_shed_mask(material, mel, inputs):
+    """The bough-by-bough leaf fall of a bare-eligible wetland tree (WETLAND_SHED_CODE), as CROWN_MASK so
+    strip_bare_broadleaf removes it again and restores an opaque master."""
+    def helper(cls, x, y):
+        node = mel.create_material_expression(material, cls, x, y)
+        node.set_editor_property('desc', BARE_HELPER)
+        return node
+
+    # An importer rebuilding the graph keeps the saved blend mode, so a masked master can arrive with no mask input.
+    if (material.get_editor_property('blend_mode') == unreal.BlendMode.BLEND_OPAQUE or
+            mel.get_material_property_input_node(material, unreal.MaterialProperty.MP_OPACITY_MASK) is None):
+        source, output = helper(unreal.MaterialExpressionConstant, 3100, 2300), ''
+        source.set_editor_property('r', 1.0)
+        material.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
+    else:
+        source, output = root_input(material, unreal.MaterialProperty.MP_OPACITY_MASK)
+    random = helper(unreal.MaterialExpressionPerInstanceRandom, 2600, 2340)
+    node = custom_node(material, CROWN_MASK, WETLAND_SHED_CODE,
+                       [('Surface', source, output), ('Season', inputs['Season'], ''), ('Cover', inputs['Cover'], ''),
+                        ('Static', inputs['Static'], ''), ('Pivot', inputs['Pivot'], ''), ('Random', random, '')],
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT1, 3300, 2300)
+    assert mel.connect_material_property(node, '', unreal.MaterialProperty.MP_OPACITY_MASK)
 
 
 def _wetland_static_affinity(material, mel):
@@ -978,7 +1081,8 @@ def _ensure_custom_pin(material, mel, node, name, source):
 
 
 def dusted_wetland_leaves(material, asset):
-    """Keep wetland leaves opaque in Winter with sky-exposed settled snow dusting, plus Spring and Autumn (#8230)."""
+    """Wetland leaves go dormant in Winter under sky-exposed settled snow dusting (#8230), and fall where the tree
+    swaps to bare wood (#8584); plus Spring and Autumn."""
     mel = unreal.MaterialEditingLibrary
     strip_bare_broadleaf(material)
 
@@ -1044,6 +1148,44 @@ def dusted_wetland_leaves(material, asset):
     if sample is not None:
         _ensure_custom_pin(material, mel, sample, 'Static', static)
     apply_surface_glints(material, rest_position, WETLAND_DUST_WEIGHT, inputs)
+    _wetland_shed_mask(material, mel, inputs)
+
+
+WETLAND_FROST = 'Winter wetland bark frost'
+# #8598: the wetland bark masters (M_SwampYellowBark, M_SwampLargeGreenBark) take BARE_CODE's narrow frost line on
+# the upper limb faces, on the trees that go bare (WETLAND_SHED_CODE's step); a dormant canopy keeps plain bark.
+WETLAND_FROST_CODE = '''
+float Bare=saturate(Season)*step(0.16,max(Cover,Static));
+if (Bare<=0.0) return Surface;
+float3 N=normalize(Normal);
+float V=frac(sin(dot(floor(Local/24.0),float3(12.9898,78.233,37.719)))*43758.5453);
+float3 Face=cross(ddx(Local),ddy(Local));
+float Slope=abs(Face.z)*rsqrt(max(dot(Face,Face),1e-12));
+float Snow=smoothstep(0.46,0.82,min(N.z,Slope))*smoothstep(45.0,110.0,Local.z);
+return lerp(Surface,float3(0.74,0.79,0.84),Bare*Snow*lerp(0.68,0.90,V));
+'''
+
+
+def wetland_bark_frost(material):
+    """The frost line on a bare wetland tree's upper limbs (WETLAND_FROST_CODE), over the finished bark colour."""
+    mel = unreal.MaterialEditingLibrary
+    existing = find_custom(material, WETLAND_FROST)
+    if existing is not None:
+        existing.set_editor_property('code', WETLAND_FROST_CODE)
+        return
+    season, cover = season_inputs(material, 2600, 1700)
+    static = _wetland_static_affinity(material, mel)
+    normal = mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, 2600, 1860)
+    position = mel.create_material_expression(material, unreal.MaterialExpressionWorldPosition, 2600, 1940)
+    position.set_editor_property('world_position_shader_offset',
+                                 unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+    local = instance_position(material, position, False, 2750, 1940)
+    source, output = root_input(material, unreal.MaterialProperty.MP_BASE_COLOR)
+    node = custom_node(material, WETLAND_FROST, WETLAND_FROST_CODE,
+                       [('Surface', source, output), ('Season', season, ''), ('Cover', cover, ''),
+                        ('Static', static, ''), ('Normal', normal, ''), ('Local', local, '')],
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1500)
+    assert mel.connect_material_property(node, '', unreal.MaterialProperty.MP_BASE_COLOR)
 
 
 def apply(material, asset):
@@ -1060,7 +1202,11 @@ def apply(material, asset):
         bare_broadleaf(material, asset, 'uv', palette=SPRING_PALETTES.get(asset), birch=asset.endswith('-birch'))
     elif asset in DUSTED_WETLAND_LEAVES:
         dusted_wetland_leaves(material, asset)
+    elif asset in WETLAND_BARK:
+        wetland_bark_frost(material)
     elif asset in BLOOM_BUSHES:
         cull_blooms(material)
     elif asset in FERNS:
         winter_fern(material)
+    elif asset in FROSTED_BRUSH:
+        frost_brush(material)

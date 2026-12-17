@@ -2,6 +2,7 @@
 // producer for landblocks the offline reconstruction has no ACWM region for. Split from
 // AcWaterDomainTests.cpp to keep that file under the source-hygiene ceiling.
 #include "AcWaterDomain.h"
+#include "AcWaterDomainInternal.h"
 #include "AcSeaSurfaceMesh.h"
 #include "AcWorldStreamer.h"
 #include "AcSurfaceResponseDomain.h"
@@ -9,6 +10,7 @@
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Async/TaskGraphInterfaces.h"
@@ -340,6 +342,74 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 			Derived->Effective, EAcWaterBodyCoverageV1::DedicatedRestored);
 	}
 
+	// Issue #8567: far sea uses a coarse unsubdivided wave-free mesh + MI_AcWaterSurface_Far at
+	// quality-scaled distances (Low < Medium < High < Ultra) with hysteresis.
+	{
+		const AcWaterDomainInternal::FAcFarSeaDistanceRangeCm LowRange =
+			AcWaterDomainInternal::ComputeFarSeaDistanceRangeCm(EAcWaterQuality::Low, -1.0f);
+		const AcWaterDomainInternal::FAcFarSeaDistanceRangeCm MedRange =
+			AcWaterDomainInternal::ComputeFarSeaDistanceRangeCm(EAcWaterQuality::Medium, -1.0f);
+		const AcWaterDomainInternal::FAcFarSeaDistanceRangeCm HighRange =
+			AcWaterDomainInternal::ComputeFarSeaDistanceRangeCm(EAcWaterQuality::High, -1.0f);
+		const AcWaterDomainInternal::FAcFarSeaDistanceRangeCm UltraRange =
+			AcWaterDomainInternal::ComputeFarSeaDistanceRangeCm(EAcWaterQuality::Ultra, -1.0f);
+		TestTrue(TEXT("far sea cutoffs scale monotonically with quality"),
+			LowRange.EnterFarCm < MedRange.EnterFarCm &&
+			MedRange.EnterFarCm < HighRange.EnterFarCm &&
+			HighRange.EnterFarCm < UltraRange.EnterFarCm);
+		TestTrue(TEXT("far sea hysteresis keeps exit strictly below enter"),
+			LowRange.ExitFarCm < LowRange.EnterFarCm && LowRange.FadeStartCm < LowRange.FadeEndCm);
+		const AcWaterDomainInternal::FAcFarSeaDistanceRangeCm ZeroRange =
+			AcWaterDomainInternal::ComputeFarSeaDistanceRangeCm(EAcWaterQuality::High, 0.0f);
+		TestTrue(TEXT("zero-distance override keeps exit strictly below zero"),
+			ZeroRange.EnterFarCm == 0.0f && ZeroRange.ExitFarCm < 0.0f);
+
+		const int32 NearTris = Domain->GetDedicatedSeaTriangleCountForTesting(SeaA, false);
+		const int32 FarTris = Domain->GetDedicatedSeaTriangleCountForTesting(SeaA, true);
+		TestTrue(TEXT("coarse far sea mesh has far fewer triangles than subdivided near sea"),
+			FarTris > 0 && NearTris > FarTris * 10);
+		TestFalse(TEXT("MI_AcWaterSurface_Far strips WorldPositionOffset"),
+			Domain->DoesFarSeaMaterialUseWpoForTesting(SeaA));
+
+		Domain->SetWaterQuality(EAcWaterQuality::Low);
+		const double SeaAMinX = static_cast<double>((SeaA >> 8) & 0xFFu) * 19200.0;
+		const double SeaAMinY = static_cast<double>(SeaA & 0xFFu) * 19200.0;
+		// Camera right inside SeaA: must stay on near subdivided mesh.
+		Domain->SetCameraSampleForTesting(true, FVector(SeaAMinX + 9600.0, -(SeaAMinY + 9600.0), 500.0));
+		Domain->UpdateSeaMeshLodsForTesting();
+		TestFalse(TEXT("nearby sea tile uses near subdivided mesh"),
+			Domain->IsUsingFarSeaLodForTesting(SeaA));
+		// Camera 350 m west of SeaA (past Low 270 m enter threshold): swaps to coarse far mesh.
+		Domain->SetCameraSampleForTesting(true, FVector(SeaAMinX - 35000.0, -(SeaAMinY + 9600.0), 500.0));
+		Domain->UpdateSeaMeshLodsForTesting();
+		TestTrue(TEXT("distant sea tile swaps to coarse far mesh at Low"),
+			Domain->IsUsingFarSeaLodForTesting(SeaA));
+		// Inside hysteresis band (250 m, between 230 m exit and 270 m enter): stays far.
+		Domain->SetCameraSampleForTesting(true, FVector(SeaAMinX - 25000.0, -(SeaAMinY + 9600.0), 500.0));
+		Domain->UpdateSeaMeshLodsForTesting();
+		TestTrue(TEXT("hysteresis holds far sea inside dead band"),
+			Domain->IsUsingFarSeaLodForTesting(SeaA));
+		// Switching to High (500 m exit) at 250 m brings the tile back to near immediately.
+		Domain->SetWaterQuality(EAcWaterQuality::High);
+		TestFalse(TEXT("raising quality restores near sea within High cutoff"),
+			Domain->IsUsingFarSeaLodForTesting(SeaA));
+		// Zero-distance override must hold far LOD without toggling when camera is inside SeaA (Dist == 0).
+		if (IConsoleVariable* FarDistVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.water.FarSeaDistanceM")))
+		{
+			const float SavedFarDist = FarDistVar->GetFloat();
+			FarDistVar->Set(0.0f, ECVF_SetByCode);
+			Domain->SetCameraSampleForTesting(true, FVector(SeaAMinX + 9600.0, -(SeaAMinY + 9600.0), 500.0));
+			Domain->UpdateSeaMeshLodsForTesting();
+			TestTrue(TEXT("zero-distance override enters far sea at Dist == 0"),
+				Domain->IsUsingFarSeaLodForTesting(SeaA));
+			Domain->UpdateSeaMeshLodsForTesting();
+			TestTrue(TEXT("zero-distance override holds far sea on consecutive update at Dist == 0"),
+				Domain->IsUsingFarSeaLodForTesting(SeaA));
+			FarDistVar->Set(SavedFarDist, ECVF_SetByCode);
+		}
+		Domain->SetCameraSampleForTesting(false, FVector::ZeroVector);
+	}
+
 	// WorldGone (bridge loss) must release the derived DedicatedWater cursor even though it skips
 	// the terrain restore: re-staging the SAME synthetic region afterwards has to commit again,
 	// which requires that cursor to be free.
@@ -554,6 +624,24 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 	}
 
 	DestroyTerrains();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWaterHoldStagingOrderTest,
+	"Mattekar.Water.Issue8607.HoldStagingOrder",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// Behind a portal tunnel the water nearest the arrival stages first; otherwise landblocks stage in word order.
+bool FAcWaterHoldStagingOrderTest::RunTest(const FString&)
+{
+	const TArray<uint32> Resident = {0x7F66u, 0x7B62u, 0x7D65u, 0x7C63u, 0x7D64u, 0x0102u};
+	TArray<uint32> Plain = Resident;
+	AcWaterDomainInternal::SortNearestFirst(Plain, 0);
+	TestEqual(TEXT("no focus keeps word order"), Plain, TArray<uint32>({0x0102u, 0x7B62u, 0x7C63u, 0x7D64u, 0x7D65u, 0x7F66u}));
+	TArray<uint32> Held = Resident;
+	AcWaterDomainInternal::SortNearestFirst(Held, 0x7D64u);
+	TestEqual(TEXT("a hold stages the arrival, its ring, then farther rings"), Held,
+		TArray<uint32>({0x7D64u, 0x7C63u, 0x7D65u, 0x7B62u, 0x7F66u, 0x0102u}));
 	return true;
 }
 

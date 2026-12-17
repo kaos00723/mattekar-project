@@ -17,12 +17,24 @@ class UStaticMesh;
 class UStaticMeshComponent;
 struct FAcEnvCell;
 
+/** One built record's meshes, in its pieces' order; empty when it failed and the shell stays native. */
+USTRUCT()
+struct FAcDungeonBuiltRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> Meshes;
+};
+
 /**
  * Run-time dungeon generation for one family (ADR 0055, #4449), owned by UAcDungeonDressing. A block
- * generates on a worker the first time it is asked for, once per session; its records' assets load
+ * generates on a worker the first time it is asked for; its records' assets load
  * (asset admission), then each owner record's pieces build into meshes off the game thread and attach
  * to the cells that bind it. The portal hold waits for a block within a budget; a cell built while its
  * block still generates stays native and is dressed again once the block is ready (Defer / Redress).
+ * A block no streamed cell has used for ReleaseDelaySeconds is released with its meshes (ReleaseUnused, #8590);
+ * a later visit generates it again under the portal hold, as the first one did.
  * docs/dungeon-generation.md describes the service.
  */
 UCLASS()
@@ -75,6 +87,15 @@ public:
 	using FRedress = TFunction<void(UStaticMeshComponent& Shell, uint32 FullCellId, const TMap<FName, int32>& Slots)>;
 	void SetRedress(FRedress InRedress) { Redress = MoveTemp(InRedress); }
 
+	/**
+	 * Game thread: release each generated block none of StreamedBlocks (landblock words with a cell built, building
+	 * or wanted) has held for ReleaseDelaySeconds: its records, their meshes and its asset requests. A block whose
+	 * records are still building waits, and nothing is released while any block generates. Returns how many
+	 * meshes were released.
+	 */
+	int32 ReleaseUnused(const TSet<uint32>& StreamedBlocks, double Now);
+	static constexpr double ReleaseDelaySeconds = 10.0;
+
 	/** For the family's Dress: a generated record, or null. */
 	const FJsonObject* FindRecord(int32 Record) const;
 	/** For the family's Dress: the records dressed beside the cell's own. */
@@ -84,6 +105,7 @@ public:
 
 private:
 	friend class FAcDungeonSettledPastBudgetTest;
+	friend class FAcDungeonReleaseUnusedTest;
 	struct FDeferred
 	{
 		TWeakObjectPtr<UStaticMeshComponent> Shell;
@@ -102,7 +124,7 @@ private:
 	 */
 	static constexpr double MaxReadyWaitSeconds = 25.0;
 	bool IsBuilt(uint32 Word) const;
-	/** Generate one block on a worker through the family's job, once per block and session. */
+	/** Generate one block on a worker through the family's job, once per block until it is released. */
 	void Generate(uint32 Word);
 	void FinishGeneration(uint32 Word, AcDungeonGeneration::FGeneratedBlock&& Block, uint32 Epoch);
 	/** Dress the block's deferred cells once it is ready, whether or not it generated anything. */
@@ -119,7 +141,6 @@ private:
 	/** Shape features for the family jobs, extracted once per shape and session (AcDungeonFeatures). */
 	TSharedPtr<AcDungeonGeneration::FFeatureCache, ESPMode::ThreadSafe> FeatureCache;
 	TMap<int32, FPending> Pending;
-	TMap<int32, TArray<int32>> Built;
 	TSet<uint32> Generating;
 	/** Blocks asked for before the family's inputs settled; Maintain starts them. */
 	TSet<uint32> AwaitingFamily;
@@ -128,10 +149,13 @@ private:
 	/** When the hold first asked IsReady of a block not yet built; negative once its budget ran out. */
 	TMap<uint32, double> ReadyWaits;
 	TMap<uint32, TArray<FDeferred>> Deferred;
-	/** Asset requests of the generated blocks; owners build once they complete. */
-	TArray<TUniquePtr<FAcPresentationAssetLoad>> GeneratedLoads;
+	/** Asset requests of the generated blocks, by block; owners build once they complete. */
+	TMap<uint32, TUniquePtr<FAcPresentationAssetLoad>> GeneratedLoads;
+	/** Generated blocks with records, by when a streamed cell (or the portal hold) last used them. */
+	TMap<uint32, double> LastUsed;
 	FRedress Redress;
 	TWeakObjectPtr<const UAcWorldStreamer> Streamer;
-	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> Meshes;
+	/** Built (or failed) records, by record index. */
+	UPROPERTY(Transient) TMap<int32, FAcDungeonBuiltRecord> Built;
 	uint32 Generation = 0;
 };

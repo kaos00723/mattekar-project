@@ -92,7 +92,11 @@ void UAcWorldStreamer::FinishHoltburgBuilding(UStaticMeshComponent& Source, uint
 				-((Landblock & 255) * 19200.0 + Pair.Value.AcPos.Y * 100), Pair.Value.AcPos.Z * 100);
 			if (Absolute.Equals(Expected, 1.0))
 			{
-				AcSandEntrance::Attach(Source, ModelId, &Pair.Value.Surfaces);
+				// The first copy's dressing is fitted on a worker; the copies after it reuse the cached fit.
+				if (!AcSandEntrance::StartFit(*this, Source, Pair.Value.Surfaces))
+				{
+					AcSandEntrance::Attach(Source, ModelId, &Pair.Value.Surfaces);
+				}
 				break;
 			}
 		}
@@ -419,6 +423,7 @@ static bool IsHoltburgDetailTargetLive(const UStaticMeshComponent* Source, const
 
 void UAcWorldStreamer::TickHoltburgDetail()
 {
+	AcSandEntrance::TickFit(*this);
 	if (HoltburgDetail)
 	{
 		HoltburgDetail->Tick(*this);

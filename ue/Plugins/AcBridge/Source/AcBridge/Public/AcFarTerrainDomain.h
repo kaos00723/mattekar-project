@@ -91,6 +91,7 @@ private:
 		float SeasonWinter = -1.0f;
 		float SeasonSpring = -1.0f;
 		float SeasonAutumn = -1.0f;
+		float WaterHorizonTintScale = -1.0f;
 		bool operator==(const FTone& Other) const = default;
 	};
 	FTone AppliedTone;

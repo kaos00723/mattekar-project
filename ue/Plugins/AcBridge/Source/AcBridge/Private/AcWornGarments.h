@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AcCreatureVariantTint.h"
+#include "AcCreaturePilotMaterial.h"
 #include "AcRuntimeSkeletalMesh.h"
 #include "AcItemReplacement.h"
 #include "Templates/Function.h"
@@ -8,6 +9,7 @@
 #include "Containers/BitArray.h"
 #include "UObject/Object.h"
 #include "UObject/ObjectKey.h"
+#include "Tasks/Task.h"
 #include "AcWornGarments.generated.h"
 
 class UMaterialInterface;
@@ -271,6 +273,9 @@ public:
 	bool ResolvePiece(uint32 GfxObj, TConstArrayView<uint32> PartTextures, const TMap<uint32, uint32>& Retarget,
 		FAcWornPieceDraw& Out, bool& bOutPending);
 	void Reset();
+	/** Start reading every registered garment's payload off the game thread, so the first outfit that wears one does
+	 *  not parse megabytes of mesh on the game thread (#8607). Cheap to repeat; Resolve waits for a read still running. */
+	void Prewarm();
 	/** Every payload directory the catalog read names (garments and pieces). */
 	TArray<FString> GetDirectories() const;
 
@@ -283,6 +288,17 @@ private:
 		TArray<FAcWornPartWidths> ReferenceWidths;
 		UMaterialInterface* Material = nullptr;
 	};
+	/** A payload's files, read and parsed off the game thread; the game thread makes its material. */
+	struct FPayloadRead
+	{
+		FPayload Payload;
+		FAcCreaturePilotMaterialMaps Maps;
+		/** Why the payload cannot load; empty when it can. */
+		FString Error;
+		/** Optional parts it goes without, logged on the game thread. */
+		TArray<FString> Warnings;
+		UE::Tasks::FTask Task;
+	};
 	struct FFit
 	{
 		TArray<FTransform> Fitted;
@@ -291,6 +307,7 @@ private:
 
 	void EnsureCatalog();
 	const FPayload* FindPayload(const FString& Directory);
+	static void ReadPayload(const FString& Directory, FPayloadRead& Out);
 	const FFit* FindFit(const FString& Directory, const FPayload& Payload, const USkeletalMesh& RigidMesh);
 
 	bool bCatalogRead = false;
@@ -299,6 +316,7 @@ private:
 	TSet<FString> FailedPieces;
 	TMap<FString, TUniquePtr<FPayload>> Payloads;
 	TSet<FString> FailedPayloads;
+	TMap<FString, TSharedPtr<FPayloadRead, ESPMode::ThreadSafe>> PayloadReads;
 	TMap<TPair<FString, FObjectKey>, TUniquePtr<FFit>> Fits;
 	TSet<TPair<FString, FObjectKey>> FailedFits;
 

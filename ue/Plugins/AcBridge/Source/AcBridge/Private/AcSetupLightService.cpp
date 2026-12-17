@@ -86,6 +86,18 @@ static TAutoConsoleVariable<float> CVarLightSourceRadiusInterior(
 	TEXT("ac.LightSourceRadiusInterior"), 50.0f,
 	TEXT("ac.LightSourceRadius (cm) for interior lights (building interiors and dungeons).\n")
 	TEXT("50 default (occupants cast shadows); -1 = follow ac.LightSourceRadius."));
+// UE drops a point light's whole-scene shadow once the light is small on screen
+// (r.Shadow.FadeResolution / r.Shadow.MinResolution) but keeps the light lighting. A room
+// lantern under a thatched roof then shines straight through it, and from across town every
+// lit building's roof glows where its lanterns hang. The per-light resolution scale feeds that
+// fade, so raising it keeps a room light's shadow until it is a few pixels across. Virtual
+// shadow maps size their pages from the screen, not from this scale, so under VSM it costs no
+// shadow memory; conventional shadow maps would grow every cube with it, so they keep 1.
+static TAutoConsoleVariable<float> CVarLightRoomShadowResolutionScale(
+	TEXT("ac.LightRoomShadowResolutionScale"), 8.0f,
+	TEXT("Shadow resolution scale for room (non-outdoor) local lights under virtual shadow maps.\n")
+	TEXT("Keeps their shadow from fading out at distance while they still light, so they do not\n")
+	TEXT("shine through roofs. 8 default; 1 = engine default. Ignored without VSM."));
 // A handful of authored lights are district-scale outliers (falloff 15 -> 22.5 m realized radius;
 // the corpus median is ~5-6 m). In retail's shadowless renderer they were town-square glow; under
 // the remaster boost they exit their building through real openings and wash facades 20 m away
@@ -307,6 +319,26 @@ static void AcApplyLightShadowing(ULightComponent* Light, bool bUnboundedLocal, 
 	{
 		Light->bAffectsWorld = bAffectsWorld;
 		Light->MarkRenderStateDirty();
+	}
+}
+// The shadow resolution scale a light should carry now (CVarLightRoomShadowResolutionScale).
+static float AcRoomShadowResolutionScale(bool bLocal, bool bOutdoor)
+{
+	static const IConsoleVariable* VirtualShadows =
+		IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable"));
+	if (!bLocal || bOutdoor || !VirtualShadows || VirtualShadows->GetInt() == 0)
+	{
+		return 1.0f;
+	}
+	return FMath::Max(1.0f, CVarLightRoomShadowResolutionScale.GetValueOnGameThread());
+}
+// No engine setter: the render state reads ShadowResolutionScale when it is (re)created.
+static void AcApplyRoomShadowResolutionScale(ULightComponent& Light, float Scale)
+{
+	if (Light.ShadowResolutionScale != Scale)
+	{
+		Light.ShadowResolutionScale = Scale;
+		Light.MarkRenderStateDirty();
 	}
 }
 // D3D9 used reciprocal-linear distance attenuation (0,1,0). UE has no identical
@@ -584,6 +616,7 @@ void UAcSetupLightService::AttachSetupLights(AActor* Actor, uint32 SetupId, bool
 		Light->SetIntensity(L.Intensity * IntensityScale * LightLit);
 		// Ordinary authored point/spot/directional lights stay fully shadowed.
 		AcApplyLightShadowing(Light, bUnboundedLocal, bMarker, LightLit > 0.0f);
+		AcApplyRoomShadowResolutionScale(*Light, AcRoomShadowResolutionScale(bLocal, bOutdoor));
 		Light->SetVisibility(bActive);
 		if (bActive) { Light->ComponentTags.AddUnique(AcFixtureLight::ServerLitTag); }
 		if (ULocalLightComponent* Local = Cast<ULocalLightComponent>(Light))
@@ -660,6 +693,7 @@ void UAcSetupLightService::RegisterAuthoredLight(UPointLightComponent& Light, co
 	Light.SetUseInverseSquaredFalloff(false);
 	Light.SetLightColor(Color);
 	Light.SetCastShadows(true);
+	AcApplyRoomShadowResolutionScale(Light, AcRoomShadowResolutionScale(true, bOutdoor));
 	Light.SetIntensity(0.0f);
 	const float Phase = static_cast<float>(Light.GetUniqueID() % 628u) * 0.01f;
 	// The streamed room owns the housing, so never apply fixture treatment to
@@ -846,6 +880,8 @@ void UAcSetupLightService::UpdateSpawnedLights()
 	LastDungeonLightSourceRadius = DungeonSourceRadius;
 	LastDungeonLightFalloffExp = DungeonFalloffExp;
 	bLastPlayerInDungeon = bInDungeon;
+	// A room light's shadow scale this tick; follows a VSM toggle (a scalability change) or a console edit.
+	const float RoomShadowScale = AcRoomShadowResolutionScale(true, false);
 	double FlickerTime = -1.0; // lazily read from the first flickering light's world
 	// Interleave: this tick writes the lights whose spawn-assigned slot falls on the current
 	// stride slot (the slot, not the registry index, so RemoveAtSwap pruning cannot shift a
@@ -921,6 +957,13 @@ void UAcSetupLightService::UpdateSpawnedLights()
 			AcApplyLightShadowing(Light,
 				Entry.bLocal && Entry.BaseRangeM >= AcUnboundedLocalLightRangeM,
 				Entry.bMarker, ScheduleLit > 0.0f);
+		}
+		// A mirrored object that walks out of (or into) a building moves its owner's outdoor tag without
+		// reattaching its lights, so the placement tag, not the spawn-time flag, says which scale it takes.
+		{
+			const AActor* Owner = Light->GetOwner();
+			const bool bOutdoorNow = Owner && IsPlacement(*Owner) ? IsOutdoorPlacement(*Owner) : Entry.bOutdoor;
+			AcApplyRoomShadowResolutionScale(*Light, Entry.bLocal && !bOutdoorNow ? RoomShadowScale : 1.0f);
 		}
 		// Between derivations only the flicker moves: everything below repeats the last derivation.
 		if (!bDeriveAll && Entry.bDerived && !Entry.bLiveLook && !bScheduleChanged &&

@@ -47,11 +47,14 @@ private:
 		uint64 Request = 0;
 		uint8 LeafSources = 0;
 		bool bBudgetDeferred = false;
+		/** An Autumn cell in the far tier: only its leaf beds (#8636). Set when its build starts. */
+		bool bBedsOnly = false;
 		TArray<AcAutumnLeafMesh::FContact> LeafContacts;
 	};
 
 	static uint8 LeafSourceMask(const UAcWorldStreamer& Streamer, FIntPoint Key);
-	void Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, AActor& Terrain);
+	/** Build Key's cell, or rebuild a resident one at the other Autumn tier; its current mesh stays until Finish. */
+	void Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, AActor& Terrain, bool bBedsOnly = false);
 	void StartLeaves(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, const FVector& Origin,
 		const FAcDriftGround& Ground);
 	using FBuilder = TUniqueFunction<void(FProcMeshSection&, TArray<AcAutumnLeafMesh::FContact>&)>;

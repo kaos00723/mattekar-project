@@ -7,12 +7,14 @@
 #include "AcWorldStreamer.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonValue.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/CriticalSection.h"
 #include "KismetProceduralMeshLibrary.h"
 #include "Math/RandomStream.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
 #include "ProceduralMeshComponent.h"
 
@@ -101,6 +103,25 @@ bool FAcDungeonGeneratedCacheTest::RunTest(const FString&)
 	TArray<uint8> Single = TriangleLevels();
 	Single.SetNum(Single.Num() / 4);
 	TestTrue(TEXT("a single level decodes"), AcDungeonGeneration::DecodeLevels(Single, Levels) && Levels.Num() == 1);
+
+	// Distinct records can share a piece object (Olthoi route binds): removing one block keeps the levels the
+	// other, not yet built, still needs (#8590).
+	const TSharedRef<FJsonObject> Course = MakeShared<FJsonObject>();
+	Course->SetStringField(TEXT("name"), TEXT("course"));
+	FGeneratedBlock First;
+	First.Levels.Add(&Course.Get(), MakeShared<const TArray<uint8>, ESPMode::ThreadSafe>(TriangleLevels()));
+	First.Records.Add(RecordWithPiece(Course));
+	First.Cells.Add({0x0A000100, 0, {}});
+	FGeneratedBlock Second;
+	Second.Records.Add(RecordWithPiece(Course));
+	Second.Cells.Add({0x0B000100, 0, {}});
+	FAcDungeonGeneratedCache Shared;
+	Shared.AddBlock(0x0A00, MoveTemp(First));
+	Shared.AddBlock(0x0B00, MoveTemp(Second));
+	TestTrue(TEXT("removing a block frees its own record"), Shared.RemoveBlock(0x0A00) == TArray<int32>({0}));
+	TestTrue(TEXT("a shared piece keeps its levels for the other block's record"), Shared.ReadLevels(*Course, Levels));
+	Shared.RemoveBlock(0x0B00);
+	TestFalse(TEXT("they go with the last record that names the piece"), Shared.ReadLevels(*Course, Levels));
 	return true;
 }
 
@@ -215,6 +236,7 @@ class FAcUnsettledDungeonFamily final : public IAcDungeonGenerationFamily
 {
 public:
 	bool bSettled = false;
+	int32 ForgottenFits = 0;
 	const TCHAR* GetLogName() const override { return TEXT("TestFamily"); }
 	bool HasSettled() override { return bSettled; }
 	bool OwnsCell() const override { return true; }
@@ -224,6 +246,7 @@ public:
 	FName GetPieceTag() const override { return NAME_None; }
 	FName GetBindingTag(const FJsonObject&, int32) const override { return NAME_None; }
 	void OnAttached(UStaticMeshComponent&, const FJsonObject&, const TArray<UStaticMeshComponent*>&) override {}
+	void ForgetFits() override { ++ForgottenFits; }
 	void Reset() override {}
 	void Reload() override {}
 };
@@ -250,6 +273,71 @@ bool FAcDungeonAwaitingFamilyTest::RunTest(const FString&)
 	TestTrue(TEXT("the first waiting block is ready once the family settles"), Service->IsReady(0x1234));
 	TestTrue(TEXT("so is the second"), Service->IsReady(0x5678));
 	Service->Reset();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDungeonReleaseUnusedTest, "AcBridge.Dungeons.Generation.ReleaseUnused",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// A dungeon left behind gives back its generated meshes (#8590): 271 meshes (~406 MB) of the Training Academy
+// stayed resident in Holtburg. A record another block still binds stays, and a record still building waits.
+bool FAcDungeonReleaseUnusedTest::RunTest(const FString&)
+{
+	using AcDungeonGeneration::FGeneratedBlock;
+	UAcWorldStreamer* const Streamer = NewObject<UAcWorldStreamer>();
+	UAcDungeonGenerationService* const Service = NewObject<UAcDungeonGenerationService>();
+	Service->AddToRoot();
+	ON_SCOPE_EXIT { Service->Reset(); Service->RemoveFromRoot(); };
+	TUniquePtr<FAcUnsettledDungeonFamily> Owned = MakeUnique<FAcUnsettledDungeonFamily>();
+	FAcUnsettledDungeonFamily& Family = *Owned;
+	Family.bSettled = true;
+	Service->Initialize(*Streamer, MoveTemp(Owned));
+
+	const TSharedRef<FJsonObject> Floor = MakeShared<FJsonObject>();
+	Floor->SetStringField(TEXT("name"), TEXT("floor"));
+	const TSharedRef<FJsonObject> Wall = MakeShared<FJsonObject>();
+	Wall->SetStringField(TEXT("name"), TEXT("wall"));
+	const TSharedRef<FJsonObject> Own = RecordWithPiece(Floor);
+	const TSharedRef<FJsonObject> Shared = RecordWithPiece(Wall);
+	// The left block's cell carries its own record and, as an extra, one the streamed block binds too.
+	FGeneratedBlock Left;
+	Left.Records = {Own, Shared};
+	Left.Cells.Add({0x01000100, 0, {1}});
+	FGeneratedBlock Streamed;
+	Streamed.Records = {Shared};
+	Streamed.Cells.Add({0x02000100, 0, {}});
+	Service->Cache->AddBlock(0x0100, MoveTemp(Left));
+	Service->Cache->AddBlock(0x0200, MoveTemp(Streamed));
+	const double Start = 1000.0;
+	Service->LastUsed.Add(0x0100, Start);
+	Service->LastUsed.Add(0x0200, Start);
+	for (const int32 Record : {0, 1}) { Service->Built.Add(Record).Meshes.Add(NewObject<UStaticMesh>(Service)); }
+	const TWeakObjectPtr<UStaticMesh> OwnMesh = Service->Built[0].Meshes[0];
+	const TWeakObjectPtr<UStaticMesh> SharedMesh = Service->Built[1].Meshes[0];
+
+	const TSet<uint32> StreamedBlocks{0x0200};
+	const double Late = Start + UAcDungeonGenerationService::ReleaseDelaySeconds + 1.0;
+	TestEqual(TEXT("a block left only just now is kept"), Service->ReleaseUnused(StreamedBlocks, Start + 1.0), 0);
+	Service->Generating.Add(0x0300);
+	TestEqual(TEXT("nothing is released while another block generates (it may reuse a cached fit)"),
+		Service->ReleaseUnused(StreamedBlocks, Late), 0);
+	Service->Generating.Reset();
+	Service->Pending.FindOrAdd(0).bStarted = true;
+	TestEqual(TEXT("a block whose record is still building waits"), Service->ReleaseUnused(StreamedBlocks, Late), 0);
+	TestTrue(TEXT("so it is still generated"), Service->HasFit(0x01000100));
+	Service->Pending.Reset();
+	TestEqual(TEXT("past the delay only the left block's own record is released"), Service->ReleaseUnused(StreamedBlocks, Late), 1);
+	TestFalse(TEXT("the left block is forgotten, so a return generates it again"), Service->HasFit(0x01000100));
+	TestNull(TEXT("its own record is freed"), Service->FindRecord(0));
+	TestTrue(TEXT("the streamed block keeps its fit"), Service->HasFit(0x02000100));
+	TestNotNull(TEXT("and the record it shares"), Service->FindRecord(1));
+	TestTrue(TEXT("with its meshes"), Service->Built.Contains(1));
+	TestEqual(TEXT("the family fits a released block afresh"), Family.ForgottenFits, 1);
+	TestEqual(TEXT("the streamed block is kept however long"), Service->ReleaseUnused(StreamedBlocks, Late + 100.0), 0);
+
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestFalse(TEXT("the released mesh is collected"), OwnMesh.IsValid());
+	TestTrue(TEXT("the shared mesh is not"), SharedMesh.IsValid());
 	return true;
 }
 

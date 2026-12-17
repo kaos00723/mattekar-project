@@ -124,7 +124,13 @@ struct UAcWaterDomain::FStagedLandblock
 	// Issue #1164: the region is terrain-derived (no ACWM region / ACWT tile; the binding and the
 	// flat sheet come from the landblock's terrain record). Plan/PayloadBytes are empty.
 	bool bTerrainDerived = false;
+	// Issue #8567: sea surfaces carry both a subdivided WPO near mesh and a coarse wave-free far
+	// mesh so distant sea tiles skip vertex displacement and RenderVelocities at every quality tier.
+	bool bSeaMesh = false;
+	bool bUsingFarSeaLod = false;
 	TWeakObjectPtr<AActor> SurfaceActor;
+	TArray<TWeakObjectPtr<class UProceduralMeshComponent>> NearComponents;
+	TArray<TWeakObjectPtr<class UProceduralMeshComponent>> FarComponents;
 	int32 ComponentCount = 0;
 	// ADR 0031 section 5/7: the rain-route cursor transferred to DedicatedWater and the typed
 	// surface-response handle composed over it. Both are set at commit and released on inverse.
@@ -237,6 +243,87 @@ namespace AcWaterDomainInternal
 		return Next;
 	}
 
+	// Issue #8567: quality-scaled distance thresholds (cm) for swapping sea tiles to the coarse,
+	// wave-free far representation, plus hysteresis (20 m half-band) and the 80 m WPO taper band
+	// immediately inside the swap distance so near and far tiles join with zero step or pop.
+	struct FAcFarSeaDistanceRangeCm
+	{
+		float EnterFarCm = 54000.0f;
+		float ExitFarCm = 50000.0f;
+		float FadeStartCm = 44000.0f;
+		float FadeEndCm = 52000.0f;
+	};
+
+	inline FAcFarSeaDistanceRangeCm ComputeFarSeaDistanceRangeCm(
+		EAcWaterQuality Quality, float OverrideMeters)
+	{
+		float BaseMeters = 520.0f;
+		if (FMath::IsFinite(OverrideMeters) && OverrideMeters >= 0.0f)
+		{
+			BaseMeters = OverrideMeters;
+		}
+		else
+		{
+			switch (Quality)
+			{
+			case EAcWaterQuality::Low:    BaseMeters = 250.0f; break;
+			case EAcWaterQuality::Medium: BaseMeters = 380.0f; break;
+			case EAcWaterQuality::High:   BaseMeters = 520.0f; break;
+			case EAcWaterQuality::Ultra:  BaseMeters = 700.0f; break;
+			default:                      BaseMeters = 520.0f; break;
+			}
+		}
+		constexpr float HysteresisHalfBandCm = 2000.0f;
+		constexpr float TaperWidthCm = 8000.0f;
+		const float BaseCm = FMath::Max(0.0f, BaseMeters) * 100.0f;
+		FAcFarSeaDistanceRangeCm Range;
+		if (BaseCm <= 0.0f)
+		{
+			Range.EnterFarCm = 0.0f;
+			Range.ExitFarCm = -1.0f;
+			Range.FadeStartCm = 0.0f;
+			Range.FadeEndCm = 0.0f;
+			return Range;
+		}
+		Range.EnterFarCm = BaseCm + HysteresisHalfBandCm;
+		Range.ExitFarCm = FMath::Max(0.0f, BaseCm - HysteresisHalfBandCm);
+		Range.FadeEndCm = BaseCm;
+		Range.FadeStartCm = FMath::Max(0.0f, BaseCm - TaperWidthCm);
+		return Range;
+	}
+
+	/** Nearest-point horizontal distance (cm) from an absolute UE camera position to a water
+	 *  region's AC bounding rectangle (UE X = AC X, UE Y = -AC Y). Zero when inside the block. */
+	inline float HorizontalDistanceToRegionBoundsCm(
+		const FVector& AbsoluteCameraCm, const FAcWaterTerrainOwnershipBindingV1& Binding)
+	{
+		const double AcXcm = AbsoluteCameraCm.X;
+		const double AcYcm = -AbsoluteCameraCm.Y;
+		const double Dx = FMath::Max(0.0, FMath::Max(
+			static_cast<double>(Binding.MinimumXcm) - AcXcm,
+			AcXcm - static_cast<double>(Binding.MaximumXcm)));
+		const double Dy = FMath::Max(0.0, FMath::Max(
+			static_cast<double>(Binding.MinimumYcm) - AcYcm,
+			AcYcm - static_cast<double>(Binding.MaximumYcm)));
+		return static_cast<float>(FMath::Sqrt(Dx * Dx + Dy * Dy));
+	}
+
+	/** Issue #8567: wave-free far-sea material instance (WaterWaveWpoEnabled = False) and helpers
+	 *  defined in AcWaterDomainSeaLod.cpp. */
+	inline constexpr const TCHAR* FarSeaSurfaceMaterialPath =
+		TEXT("/Game/Mattekar/RuntimeContent/Water/MI_AcWaterSurface_Far.MI_AcWaterSurface_Far");
+	float GetFarSeaDistanceOverrideM();
+	void ApplySeaLodVisibility(
+		const TArray<TWeakObjectPtr<class UProceduralMeshComponent>>& NearComponents,
+		const TArray<TWeakObjectPtr<class UProceduralMeshComponent>>& FarComponents,
+		bool bUseFar);
+	class UProceduralMeshComponent* BuildCoarseFarSeaComponent(
+		AActor& Actor, USceneComponent& Root, UMaterialInterface& FarSurfaceMaterial,
+		const TArray<FVector>& CoarsePositions, const TArray<int32>& CoarseTriangles,
+		const TArray<FVector>& CoarseNormals, const TArray<FVector2D>& CoarseUVs,
+		TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid,
+		FString& OutError);
+
 	constexpr int32 MaxWaterWaveBandsV1 = 3;
 	// Issue #1164: the runtime-only body class of a terrain-derived water region (the open sea,
 	// standing fresh water, the offline-unmanaged remainder). Outside the ACWB v1 class space
@@ -247,6 +334,23 @@ namespace AcWaterDomainInternal
 	// Issue #1164: game-thread bound on how many terrain-derived regions one staging pump builds
 	// (planes + sheet + MID each); a cold region crossing has ~225 resident landblocks.
 	constexpr int32 MaximumTerrainDerivedStagesPerPump = 4;
+
+	// Landblock words ascending, or with a focus (the arrival while a loading hold covers the world, #8607)
+	// nearest it first (Chebyshev distance), then ascending.
+	inline void SortNearestFirst(TArray<uint32>& Landblocks, uint32 Focus)
+	{
+		const auto Distance = [Focus](uint32 Landblock)
+		{
+			return Focus == 0 ? 0 : FMath::Max(FMath::Abs(int32((Landblock >> 8) & 0xFFu) - int32((Focus >> 8) & 0xFFu)),
+				FMath::Abs(int32(Landblock & 0xFFu) - int32(Focus & 0xFFu)));
+		};
+		Landblocks.Sort([&Distance](uint32 Left, uint32 Right)
+		{
+			const int32 LeftDistance = Distance(Left);
+			const int32 RightDistance = Distance(Right);
+			return LeftDistance != RightDistance ? LeftDistance < RightDistance : Left < Right;
+		});
+	}
 
 	struct FAcWaterWaveBandV1
 	{

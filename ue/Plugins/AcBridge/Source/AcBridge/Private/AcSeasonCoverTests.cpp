@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcSeasonCover.ush"
+#include "Util/AcSeasonTerrainCover.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Materials/Material.h"
@@ -120,6 +121,31 @@ bool FAcSeasonCoverMaskTest::RunTest(const FString&)
 	// while steep cliff faces still shed via AcSeasonSlopeRetention and deserts via AcWinterShelter.
 	constexpr float SedimentaryRock = 13.0f;
 	TestEqual(TEXT("sedimentary hillsides take broken snow cover"), AcSeasonWinterCover(SedimentaryRock), 0.5f);
+	// #8575: bare rock and clay in cold country take lighter broken cover, still short of the weather's snow climate.
+	for (const float RockOrClay : {0.0f, 24.0f})
+	{
+		const float Share = CoveredShare(OpenGroundPotential(RockOrClay));
+		TestTrue(FString::Printf(TEXT("type %.0f takes some broken snow (%.2f)"), RockOrClay, Share),
+			Share > 0.15f && Share < DirtShare);
+		TestTrue(TEXT("and stays below the snow-climate cover"),
+			AcSeasonWinterCover(RockOrClay) < AcSeasonTerrainCover::SnowClimateCover);
+		TestEqual(TEXT("and its bare ground never turns to straw"), AcSeasonStrawAffinity(RockOrClay, 1.0f, 0.0f), 0.0f);
+	}
+	TestEqual(TEXT("dirt still dries to straw as it takes snow"), AcSeasonStrawAffinity(8.0f, 8.0f, 0.0f), 0.5f);
+	TestEqual(TEXT("a rock/grass blend dries only by its grass share"), AcSeasonStrawAffinity(0.0f, 1.0f, 0.25f), 0.25f);
+	// #8575: partial-cover ground reads dusted between its patches, on open ground and moderate hillsides.
+	const float DirtDust = AcSeasonPartialDusting(DirtPotential, 1.0f);
+	TestTrue(FString::Printf(TEXT("open dirt keeps a clear dusting (%.2f)"), DirtDust), DirtDust > 0.25f && DirtDust < 0.4f);
+	TestTrue(TEXT("so does open bare rock"), AcSeasonPartialDusting(AcSeasonWinterCover(0.0f), 1.0f) > 0.25f);
+	TestTrue(TEXT("a hillside of about 37 degrees keeps most of it"),
+		AcSeasonPartialDusting(DirtPotential, AcSeasonSlopeRetention(0.80f)) > 0.5f * DirtDust);
+	TestEqual(TEXT("full-cover grass has its own dusting"), AcSeasonPartialDusting(1.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("sand takes none"), AcSeasonPartialDusting(0.0f, 1.0f), 0.0f);
+	TestEqual(TEXT("a road shoulder stays bare between patches"),
+		AcSeasonPartialDusting(DirtPotential, AcSeasonRoadClearance(0.0f, 0.55f)), 0.0f);
+	TestEqual(TEXT("a face past 42 degrees stays bare"), AcSeasonPartialDusting(DirtPotential, AcSeasonSlopeRetention(0.74f)), 0.0f);
+	TestEqual(TEXT("sheltered or arid-edge ground stays bare"), AcSeasonPartialDusting(DirtPotential, 0.45f), 0.0f);
+	TestEqual(TEXT("Default has none"), AcSeasonPartialDusting(DirtPotential, 0.0f), 0.0f);
 	// #8264: water mask keeps spatially blurred snow off water and underwater banks without affecting land seams.
 	constexpr float ShallowSea = 18.0f;
 	TestEqual(TEXT("pure land seam keeps full blurred snow affinity"),
@@ -149,9 +175,28 @@ bool FAcSeasonCoverMaskTest::RunTest(const FString&)
 	TestEqual(TEXT("no straw out of winter"), AcSeasonStrawPotential(0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f), 0.0f);
 	TestEqual(TEXT("a cliff sheds its snow"), AcSeasonSlopeRetention(0.5f), 0.0f);
 	TestEqual(TEXT("flat ground keeps it"), AcSeasonSlopeRetention(1.0f), 1.0f);
+
+	// #8589: a steep face holds Winter snow on its ledges and pockets, not between them; a cliff stays rock.
+	const float Face55 = 0.574f;
+	TestEqual(TEXT("a gentle slope keeps all its snow, ledge or not"), AcSeasonWinterSlope(0.87f, 0.0f), 1.0f);
+	TestEqual(TEXT("a steep face is bare between its ledges"), AcSeasonWinterSlope(Face55, 0.0f), 0.0f);
+	TestTrue(TEXT("a steep face's ledge holds snow"), AcSeasonWinterSlope(Face55, 1.0f) > 0.85f);
+	TestTrue(TEXT("a steep face holds broken snow on the whole"),
+		AcSeasonWinterSlopeMean(Face55) > 0.2f && AcSeasonWinterSlopeMean(Face55) < 0.5f);
+	TestTrue(TEXT("steeper faces hold less"), AcSeasonWinterSlope(0.45f, 1.0f) < AcSeasonWinterSlope(Face55, 1.0f));
+	TestEqual(TEXT("a near-vertical cliff's ledge stays rock"), AcSeasonWinterSlope(0.30f, 1.0f), 0.0f);
+	TestEqual(TEXT("the far terrain matches a cliff"), AcSeasonWinterSlopeMean(0.30f), 0.0f);
 	TestEqual(TEXT("nothing under a roof"), AcSeasonCoverPotential(1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f), 0.0f);
 	TestEqual(TEXT("nothing where the roof coverage is invalid"),
 		AcSeasonCoverPotential(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f), 0.0f);
+
+	// #8579: a paved plaza is not swept like a road. Its paving keeps a light dusting, trodden off its core.
+	TestEqual(TEXT("an ordinary road keeps its clearance"), AcSeasonPlazaClearance(0.0f, AcSeasonPlazaShare(0.0f)), 0.0f);
+	TestEqual(TEXT("a plaza's paving lets the snow run on"), AcSeasonPlazaClearance(0.0f, AcSeasonPlazaShare(1.0f)), 1.0f);
+	const float PlazaDust = AcSeasonPlazaDusting(1.0f, 0.0f, 0.5f);
+	TestTrue(FString::Printf(TEXT("the plaza keeps a light dusting (%.2f)"), PlazaDust), PlazaDust > 0.15f && PlazaDust < 0.45f);
+	TestTrue(TEXT("its core is trodden clear"), AcSeasonPlazaDusting(1.0f, 1.0f, 0.5f) < 0.1f * PlazaDust);
+	TestEqual(TEXT("a road has no dusting"), AcSeasonPlazaDusting(AcSeasonPlazaShare(0.0f), 0.0f, 0.5f), 0.0f);
 
 	// Edges are continuous: across a grass/sand blend the cover never steps up, and it fades in from nothing.
 	float Previous = 1.0f;
@@ -186,7 +231,10 @@ bool FAcSeasonFarTerrainColourTest::RunTest(const FString&)
 	TestTrue(TEXT("the colour is exactly the map colour"), SameGround(SeasonalTypeColor(Grass, 1.0f, 1.0f), TypeColor(Grass)));
 	TestEqual(TEXT("no cover carries none"), SeasonalTypeColor(Grass, 0.0f, 1.0f).A, 0.0f);
 	TestEqual(TEXT("full cover on flat ground carries all of it"), SeasonalTypeColor(Grass, 1.0f, 1.0f).A, 1.0f);
-	TestEqual(TEXT("a cliff carries none"), SeasonalTypeColor(Grass, 1.0f, 0.5f).A, 0.0f);
+	TestEqual(TEXT("a near-vertical cliff carries none"), SeasonalTypeColor(Grass, 1.0f, 0.3f).A, 0.0f);
+	// #8589: a 60 degree face carries its ledges' share, as the near terrain draws them.
+	const float SteepFace = SeasonalTypeColor(Grass, 1.0f, 0.5f).A;
+	TestTrue(FString::Printf(TEXT("a steep face carries broken cover (%.2f)"), SteepFace), SteepFace > 0.1f && SteepFace < 0.4f);
 	TestEqual(TEXT("half cover carries half"), SeasonalTypeColor(7, 0.5f, 1.0f).A, 0.5f);
 	return true;
 }
@@ -401,6 +449,22 @@ bool FAcShoreIceKeepTest::RunTest(const FString&)
 		AcShoreIceKeepsWater(0.0f, 0.0f, AcShoreIceBankFrost(0.35f, Bank, 0.165f, 0.5f), 0.0f));
 	TestFalse(TEXT("by Marsh 0.28 bank frost has retracted completely to the waterline"),
 		AcShoreIceKeepsWater(0.0f, 0.0f, AcShoreIceBankFrost(0.45f, Bank, 0.28f, 0.5f), 0.0f));
+	// #8634: the bank's slush-to-snow run ends where the frost is whole, which the sheet keeps at any calm or Winter
+	// weight that keeps frost at all, so the snow is whole where the terrain's snow takes over, also as the frost
+	// retracts into marsh.
+	for (const float Marsh : {0.0f, 0.10f, 0.165f, 0.22f})
+	{
+		const float Reach = AcShoreIceBankFrostReach(Bank, Marsh, 0.5f);
+		if (Reach > 0.0f)
+		{
+			TestEqual(FString::Printf(TEXT("frost is whole at its reach (marsh %.3f)"), Marsh),
+				AcShoreIceBankFrost(Bank - Reach, Bank, Marsh, 0.5f), 1.0f, 1.0e-4f);
+			TestTrue(FString::Printf(TEXT("frost is not yet whole past its reach (marsh %.3f)"), Marsh),
+				AcShoreIceBankFrost(Bank - Reach - 0.005f, Bank, Marsh, 0.5f) < 1.0f);
+		}
+	}
+	TestTrue(TEXT("the reach shortens as the frost retracts into marsh"),
+		AcShoreIceBankFrostReach(Bank, 0.20f, 0.5f) < AcShoreIceBankFrostReach(Bank, 0.0f, 0.5f));
 	return true;
 }
 

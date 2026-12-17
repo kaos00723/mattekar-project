@@ -258,7 +258,7 @@ void UAcBookWidget::ApplyPage()
 	PageState->SetVisibility(bShowState ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	PageScroll->SetVisibility(bReading ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	bool bChanged = bNewPage;
-	if (ApplyEditor(bEditable))
+	if (ApplyEditor(bEditable, bNewPage))
 	{
 		bChanged = true;
 	}
@@ -302,7 +302,7 @@ void UAcBookWidget::ApplyPage()
 	}
 }
 
-bool UAcBookWidget::ApplyEditor(bool bEditable)
+bool UAcBookWidget::ApplyEditor(bool bEditable, bool bNewPage)
 {
 	bool bChanged = false;
 	const ESlateVisibility EditorVisibility = bEditable ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
@@ -321,10 +321,18 @@ bool UAcBookWidget::ApplyEditor(bool bEditable)
 		return bChanged;
 	}
 	// The area shows the draft: the page's own text when it shows, what the page kept of the player's typing after.
+	// The player's caret stays put through the page's filtering of their typing; another page's draft starts
+	// afresh, since the old page's line and column mean nothing in it.
 	const FString& Draft = Domain->GetDraft();
-	if (!PageEditor->GetText().ToString().Equals(Draft, ESearchCase::CaseSensitive))
+	if (bNewPage)
 	{
-		PageEditor->SetText(FText::FromString(Draft));
+		if (PageEditor->SetTextCursorAtEnd(FText::FromString(Draft)))
+		{
+			bChanged = true;
+		}
+	}
+	else if (PageEditor->SetTextKeepingCursor(FText::FromString(Draft)))
+	{
 		bChanged = true;
 	}
 	// While a save, turn or close is on its way the page holds still, so what goes is what the player sees.

@@ -25,7 +25,7 @@ bool FAcAutumnGrassTest::RunTest(const FString&)
 	TestEqual(TEXT("open grass keeps its oat tips"), WoodlandAt(Terrain, FVector2D(0.5, 0.25)), 0.0f);
 	TestEqual(TEXT("the canopy reaches into the meadow"), WoodlandAt(Terrain, FVector2D(7.5 / 8, 0.25)), 0.5f);
 	const float Edge = WoodlandAt(Terrain, FVector2D(1, 0.25));
-	TestEqual(TEXT("broadleaf roots retain green"), Edge, 1.0f);
+	TestEqual(TEXT("broadleaf roots take the full woodland russet"), Edge, 1.0f);
 	const FLinearColor East = AcAutumnGround::WoodlandColumns(Terrain, 6);
 	TestEqual(TEXT("splat reads the same east edge at row two"),
 		static_cast<float>((static_cast<uint32>(East.B) >> 4) & 3u) / 3.0f, Edge);
@@ -33,7 +33,8 @@ bool FAcAutumnGrassTest::RunTest(const FString&)
 	TestEqual(TEXT("neighbour shares the edge"), WoodlandAt(Terrain, FVector2D(0, 0.25)), Edge);
 	Terrain[2] = 3 << 2;
 	const float Lush = WoodlandAt(Terrain, FVector2D(0, 0.25));
-	TestTrue(TEXT("lush ground greens even without trees"), Lush > 0.0f && Lush < Edge);
+	// #8577: a treeless lush meadow takes only a little of the woodland tone.
+	TestTrue(TEXT("lush ground takes some russet without trees"), Lush > 0.0f && Lush <= Edge / 3.0f);
 	TestTrue(TEXT("fern, herb and coarse blades share stands"),
 		IsAutumnPasturePlant(TEXT("species/holtburg-hill-fern")) && IsAutumnPasturePlant(TEXT("species/herb-yarrow")) &&
 		IsAutumnPasturePlant(TEXT("species/short-grass-dense")));

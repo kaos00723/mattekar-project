@@ -91,7 +91,7 @@ TOptional<AcSpindrift::FRoofRun> AcSpindrift::FindRidge(const FProcMeshSection& 
 
 void UAcWinterSpindrift::TagCrown(UStaticMeshComponent& Component, uint32 ModelId)
 {
-	if (AcSeasonVegetation::IsDustedConifer(ModelId) || AcSeasonVegetation::IsDustedWetlandTree(ModelId))
+	if (AcSeasonVegetation::IsDustedConifer(ModelId))
 	{
 		Component.ComponentTags.Add(FirTag);
 	}
@@ -388,6 +388,12 @@ void UAcWinterSpindrift::Tick(UAcWorldStreamer& Streamer, const FAcFrameContextV
 	NextSearch = Now + (Search.bTree ? 0.18 : 0.39);
 	UNiagaraComponent* Slot = Pool[Used];
 	Sources[Used++] = Search.Source;
+	if (Slot->IsActive())
+	{
+		// Groups are a gust apart, so a slot has long finished; were it still live, Activate(true) would keep its
+		// bursts and overflow the stateless emitters' spawn infos (#8622).
+		Slot->DeactivateImmediate();
+	}
 	Slot->SetWorldLocationAndRotation(Search.Position, Search.Rotation);
 	Slot->SetVariableVec3(TEXT("User.ReleaseExtent"), Search.Extent);
 	// Seven overlapping bursts use four distinct weights. A torn wisp

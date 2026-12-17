@@ -20,6 +20,7 @@ class UAcSurfaceResponseDomain;
 class UAcWorldStreamer;
 class UDecalComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UNiagaraComponent;
 struct FAcEnvironmentSpatialSampleV1;
 struct FAcSpellAuraBurst;
@@ -48,6 +49,9 @@ namespace AcSpellGround
 	inline constexpr double CastRingLifeSeconds = 36.0;
 	inline constexpr double TrackLifeSeconds = 32.0;
 	inline constexpr double CraterLifeSeconds = 42.0;
+	/** A clearing or mark retired early to make room for a newer strike fades out over this long instead of popping
+	 *  back (#8622), s. */
+	inline constexpr double RetireFadeSeconds = 1.5;
 
 	/** Where a strike meets the snow: the ground under it and how much snow lies there. */
 	struct FMark
@@ -117,6 +121,11 @@ namespace AcSpellGround
 	/** Classify simultaneous same-element projectile launches as single, blast/wall, or 360-degree ring. */
 	FLaunchClusterResult ClassifyLaunchCluster(TConstArrayView<FLaunchClusterSample> Samples);
 
+	/** The indices of the events within ReachCm of Eye, at most Cap of them and the nearest first to be kept, returned
+	 *  in their original order: a crowd's casting must not crowd out the player's own spells (#8622). */
+	void SelectNearestEvents(TConstArrayView<FVector> Positions, const FVector& Eye, double ReachCm, int32 Cap,
+		TArray<int32>& OutIndices);
+
 	/** Travel track width and intensity from wake table parameters and TravelHeightFactor. */
 	FScourMetrics ComputeTrackMetrics(float WakeStrength, float WakeReachCm, float WakeSpread, float HeightFactor);
 
@@ -169,6 +178,8 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FAcSpellGroundPressTest;
 	friend class FAcSpellGroundScourTest;
+	friend class FAcSpellGroundBurstTest;
+	friend class FAcSpellGroundDecalReadinessTest;
 #endif
 
 	enum class EPuffMode : uint8
@@ -193,6 +204,9 @@ private:
 		double StartSeconds = -1.0;
 		float Cover = 0.0f;
 		float RadiusCm = 0.0f;
+		/** When the mark began fading out early to free its slot (-1: it lives its full life), and its life (0..1) then. */
+		double FadeStartSeconds = -1.0;
+		float FadeFromAge = 0.0f;
 	};
 
 	struct FGrassPress
@@ -272,10 +286,13 @@ private:
 	};
 
 	static constexpr int32 PuffCount = 24;
-	static constexpr int32 LowTierPuffCount = 8;
-	static constexpr int32 RingCount = 8;
-	static constexpr int32 FrostCount = 8;
-	static constexpr int32 PressCount = 6;
+	// A strike never recycles a puff thrown in its own frame, so even the low tier holds a full frame of strikes
+	// (twelve) beside that frame's trail and cast-ring puffs (three on low).
+	static constexpr int32 LowTierPuffCount = 16;
+	// A ring spell lands nine strikes at once: every pool below holds one ring with room to spare.
+	static constexpr int32 RingCount = 12;
+	static constexpr int32 FrostCount = 12;
+	static constexpr int32 PressCount = 12;
 	static constexpr int32 ScourCount = AcSpellScour::MaxSlots;
 	static constexpr int32 LowTierScourCount = 8;
 
@@ -285,13 +302,24 @@ private:
 	void ClearWinterRig();
 	void ClearScour(UWorld* World);
 	void Clear(UWorld* World = nullptr);
-	/** Throw powder up from the snow at Ground (absolute cm); false when every puff slot is active. */
+	/** Throw powder up from the snow at Ground (absolute cm); false when no puff slot is spare. A strike's puff
+	 *  (bMayRecycle) restarts the oldest slot when none is free; trail and cast-ring puffs only take a free one. */
 	bool Puff(UWorld& World, const FVector& Ground, const FVector& Direction, float Cover,
-		float Scale = 1.0f, EPuffMode Mode = EPuffMode::Impact, float SideSign = 1.0f);
-	/** Stamp a decal mark into Pool at Ground (absolute cm), over the oldest when all are in use. */
-	static void StampDecal(TArrayView<FRing> Pool, const FVector& Ground, float Cover, float BaseRadiusCm, double Now);
-	/** Age a decal pool and keep its marks on the ground across a rebase. */
-	static void DrawDecalPool(const UWorld& World, double Now, TArrayView<FRing> Pool,
+		float Scale = 1.0f, EPuffMode Mode = EPuffMode::Impact, float SideSign = 1.0f, bool bMayRecycle = false);
+	/** Stamp a decal mark into Pool at Ground (absolute cm): refreshes a live mark it lands on, else takes a free slot
+	 *  or the oldest, and fades the next oldest out early so a burst of strikes finds free slots (#8622). */
+	static void StampDecal(TArrayView<FRing> Pool, const FVector& Ground, float Cover, float BaseRadiusCm, double Now,
+		double LifeSeconds);
+	/** A mark's life (0..1) at Now, including an early fade-out; 1 or more when it has ended. */
+	static double DecalAge(const FRing& Mark, double Now, double LifeSeconds);
+	/** Start a background compile of any of Materials' shaders not yet compiled (the editor compiles on first draw). */
+	static void RequestDecalShaders(TArrayView<UMaterialInterface* const> Materials);
+	/** Whether a decal material draws as authored: false while its shaders compile, when the engine would draw a
+	 *  fallback square in its place. True in a cooked build, whose shaders are compiled ahead. */
+	static bool IsDecalMaterialReady(const UMaterialInterface* Material);
+	/** Age a decal pool and keep its marks on the ground across a rebase (Origin: the world origin, cm). A pool whose
+	 *  material is not ready keeps its marks aging but hidden, so a mark appears mid-life once it is. */
+	static void DrawDecalPool(const FVector& Origin, double Now, bool bMaterialReady, TArrayView<FRing> Pool,
 		const TArray<TObjectPtr<UDecalComponent>>& Decals,
 		const TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials,
 		double LifeSeconds, float DepthCm, FName CenterParam, FName AgeParam, FName CoverParam);
@@ -299,8 +327,30 @@ private:
 	void PressGrass(const FVector& Ground, const FVector& Direction, float Strength, double Now);
 	/** Rebuild the nearest active tuft-press stamps for BiomeMotion; empties them under reduced motion. */
 	void RefreshGrassPresses(const FVector& ViewAbsoluteCm, double Now, float SeasonWeight, bool bMotion);
-	/** Allocate or recycle a scour pool slot within ActiveCap (prefers empty/expired, else oldest/weakest). */
+	/** Allocate a scour pool slot within ActiveCap: an empty or fully refilled one; INDEX_NONE when every clearing is
+	 *  still showing. Then fades live clearings out early, the first to
+	 *  retire first, while fewer than the headroom are free or fading, so the next strikes find free slots rather than
+	 *  cut a clearing off (#8622). */
 	int32 AllocateScourSlot(double Now, int32 ActiveCap = ScourCount);
+	/** The record a new stamp writes: a slot from AllocateScourSlot once no stamp is waiting, else a pending one, queued
+	 *  behind those, that takes the first slot to free up (AdmitPendingScours), so a burst never overwrites a visible
+	 *  clearing. Valid until the next claim. */
+	FScourRecord& ClaimScourRecord(double Now, int32 ActiveCap);
+	/** Move pending stamps into slots as clearings finish fading; their refill keeps its original schedule. */
+	void AdmitPendingScours(double Now, int32 Limit);
+	/** How ready a live clearing is to retire: its age, plus its distance from the camera as extra age, so a busy
+	 *  town's distant casting gives way before the clearings around the player. */
+	double ScourRetireScore(const FScourRecord& Record, double Now) const;
+	/** Whether a scour slot holds no live clearing at Now. */
+	static bool IsScourFree(const FScourRecord& Record, double Now);
+	/** Whether a live clearing is already within its final fade at Now. */
+	static bool IsScourFading(const FScourRecord& Record, double Now);
+	/** Whether fewer than the headroom slots within Limit are free at Now: new strikes then merge where they can. */
+	bool IsScourPoolTight(double Now, int32 Limit) const;
+	/** In a tight pool, merge a stamp (capsule Start..End of RadiusCm) lying inside a live clearing into it, refreshing
+	 *  that clearing; true when merged. */
+	bool AbsorbScour(const FVector& StartGroundAbsCm, const FVector& EndGroundAbsCm, float RadiusCm, float Strength,
+		double LifeSeconds, double Now, int32 Limit);
 	/** Coalesce or stamp a cast windup ring into the scour pool. */
 	void StampCastRingScour(uint64 CasterKey, const FVector& GroundAbsCm, float RadiusCm, float Strength, double Now,
 		int32 ActiveCap = ScourCount, const FVector2D& Direction = FVector2D::ZeroVector);
@@ -390,6 +440,8 @@ private:
 	FRing Frosts[FrostCount];
 	FGrassPress Presses[PressCount];
 	FScourRecord Scours[ScourCount];
+	/** Stamps waiting for a slot while every clearing is still visible, oldest first (at most ScourCount). */
+	TArray<FScourRecord> PendingScours;
 	double PuffStartSeconds[PuffCount] = {};
 	AcSpellScour::FState PublishedScour;
 	TArray<FAcBiomeRestingPressV1::FStamp> GrassStamps;
@@ -406,6 +458,11 @@ private:
 	float PuffQualityScale = 1.0f;
 	int32 ActiveScourCap = ScourCount;
 	bool bScourPublished = false;
+	/** The camera this frame (absolute cm), which the scour pool keeps its clearings around. */
+	FVector ScourFocusAbsCm{FVector::ZeroVector};
+	bool bHaveScourFocus = false;
 	/** The rig's assets are missing: stay off for this world rather than retry every strike. */
 	bool bRigFailed = false;
+	/** The rig's decal materials have been seen ready to draw (logged once per rig). */
+	bool bDecalMaterialsReady = false;
 };

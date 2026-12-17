@@ -64,6 +64,12 @@ public:
 	/** Drop the family's session state (streamer teardown). */
 	virtual void Reset() = 0;
 
+	/**
+	 * Drop the fits cached across blocks, keeping the inputs. The service released a block (#8590): a cached fit's
+	 * geometry was freed once built, so the block's next generation must fit afresh.
+	 */
+	virtual void ForgetFits() = 0;
+
 	/** Start over from its inputs as they are now (an authoring edit): drop the session and read them again. */
 	virtual void Reload() = 0;
 };

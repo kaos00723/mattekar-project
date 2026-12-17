@@ -541,39 +541,54 @@ UStaticMesh* UAcHoltburgPreviewLibrary::BuildBareTree(UStaticMesh* Source, int32
 	FStaticMeshAttributes Attributes(Wood);
 	const TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 	const TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
-	TArray<FTriangleID> Remove;
-	for (const FTriangleID Face : Wood.Triangles().GetElementIDs())
+	if (bLeafSection)
 	{
-		if (bLeafSection)
+		// Drop the leaf sections whole, by polygon: they empty their polygon groups, which DeleteTriangles cannot
+		// do while a group still lists polygons (the source carries polygons without triangles there).
+		TArray<FPolygonID> Leaves;
+		for (const FPolygonID Polygon : Wood.Polygons().GetElementIDs())
 		{
-			if (Wood.GetTrianglePolygonGroup(Face).GetValue() != 0)
+			if (Wood.GetPolygonPolygonGroup(Polygon).GetValue() != 0)
+			{
+				Leaves.Add(Polygon);
+			}
+		}
+		if (Leaves.IsEmpty() || Leaves.Num() == Wood.Polygons().Num())
+		{
+			return nullptr;
+		}
+		Wood.DeletePolygons(Leaves);
+	}
+	TArray<FTriangleID> Remove;
+	if (!bLeafSection)
+	{
+		for (const FTriangleID Face : Wood.Triangles().GetElementIDs())
+		{
+			int32 Leaves = 0;
+			for (const FVertexInstanceID Corner : Wood.GetTriangleVertexInstances(Face))
+			{
+				const FVector2f UV = UVs.Get(Corner, 0);
+				const FVector4f Color = Colors[Corner];
+				const bool bLeaf = bUvLeaves ? UV.X < 1.5f && UV.Y >= 0.0f && UV.Y <= 1.01f : Color.Y > Color.X;
+				Leaves += bLeaf ? 1 : 0;
+			}
+			if (Leaves >= 2)
 			{
 				Remove.Add(Face);
 			}
-			continue;
 		}
-		int32 Leaves = 0;
-		for (const FVertexInstanceID Corner : Wood.GetTriangleVertexInstances(Face))
+		if (Remove.IsEmpty() || Remove.Num() == Wood.Triangles().Num())
 		{
-			const FVector2f UV = UVs.Get(Corner, 0);
-			const FVector4f Color = Colors[Corner];
-			const bool bLeaf = bUvLeaves ? UV.X < 1.5f && UV.Y >= 0.0f && UV.Y <= 1.01f : Color.Y > Color.X;
-			Leaves += bLeaf ? 1 : 0;
+			return nullptr;
 		}
-		if (Leaves >= 2)
-		{
-			Remove.Add(Face);
-		}
+		Wood.DeleteTriangles(Remove);
 	}
-	if (Remove.IsEmpty() || Remove.Num() == Wood.Triangles().Num())
-	{
-		return nullptr;
-	}
-	Wood.DeleteTriangles(Remove);
 	// Retain connected limbs. The twins also have a fringe of detached tassels
 	// (short strips as well as single faces) which reads as grass against the sky.
+	// Leaf-section crowns (the wetland family, #8584) carry each leaf's petiole as a lone wood quad;
+	// with the blade gone it would float, so two-triangle shells drop too.
 	const bool bTwin = Source->GetName().Contains(TEXT("-twin-"));
-	const int32 MinimumFaces = bTwin ? 60 : 2;
+	const int32 MinimumFaces = bTwin ? 60 : (bLeafSection ? 3 : 2);
 	Remove.Reset();
 	TSet<FTriangleID> Seen;
 	TArray<FTriangleID> Group;

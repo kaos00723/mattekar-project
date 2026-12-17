@@ -19,7 +19,8 @@ static constexpr EAcChatKind GAcChatKinds[] = {EAcChatKind::Speech, EAcChatKind:
 	EAcChatKind::SpellcastingOthers, EAcChatKind::Fellowship, EAcChatKind::Allegiance, EAcChatKind::General,
 	EAcChatKind::Trade, EAcChatKind::Lfg, EAcChatKind::Roleplay, EAcChatKind::Society, EAcChatKind::Channel,
 	EAcChatKind::Appraisal, EAcChatKind::Help, EAcChatKind::Screen, EAcChatKind::CombatSpells,
-	EAcChatKind::SpellcastingMine};
+	EAcChatKind::SpellcastingMine, EAcChatKind::PluginFloating1, EAcChatKind::PluginFloating2,
+	EAcChatKind::PluginFloating3, EAcChatKind::PluginFloating4};
 static_assert(UE_ARRAY_COUNT(GAcChatKinds) == AcChatTabs::KindCount, "every kind is listed once");
 
 /** Retail's chat types (ACE ChatMessageType numbering; re/offsets/chat.md has the live table). */
@@ -210,12 +211,22 @@ EAcChatKind AcChatTabs::KindFor(const FAcUiSystemMessage& Message, const FAcChat
 		return EAcChatKind::Screen;
 	}
 	// A Decal plugin's line (VTank's "[VTank] ..." in color 6 or 7, a /vt reply) passes its color as a retail
-	// chat type, for color only: stock Decal shows it in the main chat window whatever that type, so it reads
-	// in chat, not in the tab its color's type would pick (combat for 6, magic for 7). A Decal window target
-	// (1 main, 2-5 the floating windows) has no tab of its own here, so every target reads in chat too.
+	// chat type, for color only: a broadcast (target 0, which retail's windows take by their text filters) or a
+	// line for the main window (target 1) reads in chat, not in the tab its color's type would pick (combat for 6,
+	// magic for 7). A line for one of retail's floating chat windows (Decal targets 2-5: VTank's /vt log lines, a
+	// category Virindi Chat System routes there) shows only in that window on retail, so it is that window's kind,
+	// which no default tab shows. Player chat a plugin moves there still arrives as the server's own line too: the
+	// Decal host reports it uneaten (ChatHooks.h), so a tell is never lost to a floating window.
 	if (Message.bDecalPlugin)
 	{
-		return EAcChatKind::System;
+		switch (Message.DecalChatTarget)
+		{
+		case 2u: return EAcChatKind::PluginFloating1;
+		case 3u: return EAcChatKind::PluginFloating2;
+		case 4u: return EAcChatKind::PluginFloating3;
+		case 5u: return EAcChatKind::PluginFloating4;
+		default: return EAcChatKind::System;
+		}
 	}
 	// The types published as system lines before v108 (0, 5, 0x0D, 0x14, 0x17-0x1A) stay chat.system,
 	// as does any type this build does not know, unless the line is periodic damage in a wording that
@@ -290,6 +301,10 @@ const TCHAR* AcChatTabs::KeyFor(EAcChatKind Kind)
 	case EAcChatKind::Help: return TEXT("chat.help");
 	case EAcChatKind::Screen: return TEXT("screen");
 	case EAcChatKind::CombatSpells: return TEXT("combat.spells");
+	case EAcChatKind::PluginFloating1: return TEXT("plugin.floating1");
+	case EAcChatKind::PluginFloating2: return TEXT("plugin.floating2");
+	case EAcChatKind::PluginFloating3: return TEXT("plugin.floating3");
+	case EAcChatKind::PluginFloating4: return TEXT("plugin.floating4");
 	}
 	return TEXT("");
 }
@@ -304,7 +319,11 @@ const TCHAR* AcChatTabs::GroupFor(EAcChatKind Kind)
 	case EAcChatKind::CombatOutgoing:
 	case EAcChatKind::CombatIncoming:
 	case EAcChatKind::CombatSpells: return CombatGroupKey;
-	case EAcChatKind::Screen: return TEXT("");
+	case EAcChatKind::Screen:
+	case EAcChatKind::PluginFloating1:
+	case EAcChatKind::PluginFloating2:
+	case EAcChatKind::PluginFloating3:
+	case EAcChatKind::PluginFloating4: return TEXT("");
 	default: return ChatGroupKey;
 	}
 }
@@ -414,6 +433,13 @@ TArray<TArray<FAcChatKindSection>> AcChatTabs::KindColumns()
 		{EAcChatKind::Help, TEXT("ChatFilterHelp"), LOCTEXT("FilterHelp", "Commands and help")},
 		{EAcChatKind::Screen, TEXT("ChatFilterScreen"), LOCTEXT("FilterScreen", "Center-screen messages")},
 	}});
+	// What Decal plugins (or Virindi Chat System) send to retail's floating chat windows.
+	Left.Add({TEXT("ChatFilterHeadingPlugins"), LOCTEXT("FilterGroupPlugins", "Plugin windows"), {
+		{EAcChatKind::PluginFloating1, TEXT("ChatFilterPluginFloating1"), LOCTEXT("FilterPluginFloating1", "Floating chat 1")},
+		{EAcChatKind::PluginFloating2, TEXT("ChatFilterPluginFloating2"), LOCTEXT("FilterPluginFloating2", "Floating chat 2")},
+		{EAcChatKind::PluginFloating3, TEXT("ChatFilterPluginFloating3"), LOCTEXT("FilterPluginFloating3", "Floating chat 3")},
+		{EAcChatKind::PluginFloating4, TEXT("ChatFilterPluginFloating4"), LOCTEXT("FilterPluginFloating4", "Floating chat 4")},
+	}, /*bHasColors*/ false});
 	TArray<FAcChatKindSection> Right;
 	Right.Add({TEXT("ChatFilterHeadingChannels"), LOCTEXT("FilterGroupChannels", "Channels"), {
 		{EAcChatKind::Fellowship, TEXT("ChatFilterFellowship"), LOCTEXT("FilterFellowship", "Fellowship")},

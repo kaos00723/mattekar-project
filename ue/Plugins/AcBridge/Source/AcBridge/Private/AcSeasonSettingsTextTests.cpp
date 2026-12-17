@@ -8,7 +8,7 @@
 #include "Misc/Timespan.h"
 
 // ADR 0062 section 11: the status line under the Season rows, for each way the schedule can answer: off, chosen, a
-// world's pin, a season not built yet, and the next change counted in days, in hours, and under an hour.
+// season not built yet, and the next change counted in days, in hours, and under an hour.
 
 static FAcSeasonSetting SeasonSettingOf(EAcSeasonMode Mode, EAcSeasonPace Pace = EAcSeasonPace::Real,
 	EAcCalendarSeason Chosen = EAcCalendarSeason::Winter)
@@ -20,11 +20,10 @@ static FAcSeasonSetting SeasonSettingOf(EAcSeasonMode Mode, EAcSeasonPace Pace =
 	return Setting;
 }
 
-/** The status line for Setting at Now, with no Dereth clock and no world pin unless given. */
-static FString SeasonStatusAt(const FAcSeasonSetting& Setting, const FDateTime& Now,
-	const TOptional<EAcCalendarSeason>& WorldPin = {})
+/** The status line for Setting at Now, with no Dereth clock. */
+static FString SeasonStatusAt(const FAcSeasonSetting& Setting, const FDateTime& Now)
 {
-	const AcSeasonSchedule::FResult Schedule = AcSeasonSchedule::Resolve(Setting, Now, {}, WorldPin);
+	const AcSeasonSchedule::FResult Schedule = AcSeasonSchedule::Resolve(Setting, Now, {});
 	return AcSeasonSettingsText::Status(Setting, Schedule, Now).ToString();
 }
 
@@ -51,11 +50,6 @@ bool FAcSeasonSettingsStatusTextTest::RunTest(const FString&)
 		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Choose, EAcSeasonPace::Real, EAcCalendarSeason::Summer),
 			MidDecember),
 		FString(TEXT("Now: Summer (standard world look) -- stays until you change it")));
-	TestEqual(TEXT("a world's pin names the world"), SeasonStatusAt(Automatic, MidDecember, EAcCalendarSeason::Spring),
-		FString(TEXT("Set by this world: Spring")));
-	TestEqual(TEXT("Off is off under a world's pin too"),
-		SeasonStatusAt(SeasonSettingOf(EAcSeasonMode::Off), MidDecember, EAcCalendarSeason::Spring),
-		FString(TEXT("Seasons are off. The world keeps its usual look.")));
 
 	// The real seasons: Spring on 1 March, 78 calendar days from 13 December.
 	const FDateTime FirstOfMarch(2027, 3, 1);

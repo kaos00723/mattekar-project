@@ -42,6 +42,11 @@ FName AcChatColors::TokenFor(EAcChatKind Kind, int32 ChatType)
 	case EAcChatKind::Screen: return TEXT("chat.refusal");
 	// #2410: a cast line moved to the combat group keeps the magic lines' colour (its own override slot).
 	case EAcChatKind::CombatSpells: return TEXT("chat.magic");
+	// A plugin's floating-window line shows in its plugin's colour (FAcChatLogLine::ColorKind); this is the fallback.
+	case EAcChatKind::PluginFloating1:
+	case EAcChatKind::PluginFloating2:
+	case EAcChatKind::PluginFloating3:
+	case EAcChatKind::PluginFloating4: return TEXT("chat.system");
 	}
 	return TEXT("chat.system");
 }

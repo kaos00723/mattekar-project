@@ -114,6 +114,9 @@ public:
 	 *  in (#3499). Non-owning, current game-thread turn only. */
 	const FAcRuntimeSkeletalBoundsBasis* FindBoundsBasis(const USkeletalMesh& Mesh) const;
 
+	/** Start reading the registered worn garments' payloads off the game thread (UAcWornGarments::Prewarm). */
+	void PrewarmWornGarments();
+
 	/** Drop every cached outfit and the archive (a reconfigured corpus). */
 	void Reset();
 	/** Read the worn catalog and its payloads again and rebuild every outfit on next use, keeping the rounded parts
@@ -123,8 +126,13 @@ public:
 	 *  covers there, the reference other bodies widen it against (#4892; ac.WornWriteWidths). Returns the files written. */
 	int32 WriteWornWidths(uint32 SetupId);
 
-	/** Scales the per-frame build allowance while a loading hold covers the world (#4480); 1 otherwise. */
-	void SetBuildBudgetScale(double Scale) { BuildBudgetScale = Scale; }
+	/** The per-frame build allowance while a loading hold covers the world: one build a frame, scaled by the
+	 *  Frame Rate Limit (#4480), so the tunnel keeps its frame rate (#8607). Outside a hold, the usual two. */
+	void SetHoldBuildPacing(bool bInHolding, double Scale)
+	{
+		bHolding = bInHolding;
+		BuildBudgetScale = Scale;
+	}
 
 private:
 	struct FOutfitKey
@@ -179,6 +187,7 @@ private:
 	uint64 BuildFrame = 0;
 	int32 BuildsThisFrame = 0;
 	double BuildBudgetScale = 1.0;
+	bool bHolding = false;
 	TMap<uint32, FAcRestoredPartJoints> Joints;
 	TSet<uint32> MissingJoints;
 	/** Boxed: an outfit holds piece pointers across later inserts. */

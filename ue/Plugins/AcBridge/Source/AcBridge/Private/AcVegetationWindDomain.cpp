@@ -5,6 +5,7 @@
 #include "AcFrameContext.h"
 #include "AcInstancedLod.h"
 #include "AcSeasonAssets.h"
+#include "AcSeasonCollisionGuard.h"
 #include "AcSeasonDomain.h"
 #include "AcVegetationWind.h"
 #include "Camera/PlayerCameraManager.h"
@@ -375,9 +376,11 @@ void UAcVegetationWindDomain::UpdateTree(UStaticMeshComponent& Mesh, FTracked& E
 	UStaticMesh* Target = bBare
 		? Cast<UStaticMesh>(AcSeasonAssets::BareTrees().FindChecked(Entry.LeafyTree).ResolveObject())
 		: LeafyTrees.FindRef(Entry.LeafyTree).Get();
-	if (!Target || !Target->GetRenderData() || Target->IsCompiling())
+	if (!Target || !Target->GetRenderData() || Target->IsCompiling() ||
+		!AcSeasonCollisionGuard::IsVisibleReplacement(*Target))
 	{
-		// Still streaming. Stay on the material path and retry on the next slice.
+		// Still streaming. Stay on the material path and retry on the next slice. A season never swaps a
+		// placement onto a mesh that draws nothing (AcSeasonCollisionGuard, #8621).
 		return;
 	}
 	// Registered static components reject mesh changes. Both meshes share

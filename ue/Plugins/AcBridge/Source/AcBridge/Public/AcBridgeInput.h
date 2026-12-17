@@ -428,13 +428,23 @@ private:
 	void PublishLegacyViewMovementInput();
 	void ReconcileLegacyViewMovementPhysicalState();
 	void ApplyCursorMode(APlayerController* PC);
+	/**
+	 * The physical-release gate is not part of this: a key held through a transition holds back only its own bindings
+	 * (IsRuntimeBindingSuppressed, IsKeyAwaitingRelease). A key the OS kept reporting down once blocked every key
+	 * and click until an Alt+Tab.
+	 */
 	bool IsGameplayInputSuppressedOutsideRetailKeyboard() const
 	{
 		return bModalInputBlocked || bReviewInputBlocked || bCinematicInputBlocked || bLegacyViewInputBlocked ||
-			bEjectedInputBlocked || (bAwaitingPhysicalRelease && !bReleaseOnlyHeldControls) ||
-			bApplicationInactive || bTextEntryInputBlocked;
+			bEjectedInputBlocked || bApplicationInactive || bTextEntryInputBlocked;
 	}
-	void BeginPhysicalReleaseGate(const FAcInputBindingSet& NextBindings,
+	/** Whether Key was down at a transition and has not been released since; its presses wait for that release. */
+	bool IsKeyAwaitingRelease(const FKey& Key) const
+	{
+		return KeysRequiringRelease.Contains(Key) || AnalogAxesRequiringNeutral.Contains(Key);
+	}
+	/** Source names the transition for the log. */
+	void BeginPhysicalReleaseGate(const TCHAR* Source, const FAcInputBindingSet& NextBindings,
 		TConstArrayView<FRuntimeBinding> NativeViewBindings = {});
 	void CarryNativeViewHolds(TConstArrayView<FRuntimeBinding> NextRuntimeBindings);
 	void ReconcilePhysicalReleaseGate();

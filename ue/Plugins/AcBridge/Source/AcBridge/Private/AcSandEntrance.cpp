@@ -17,6 +17,8 @@
 #include "Math/RotationMatrix.h"
 #include "ProceduralMeshComponent.h"
 #include "StaticMeshResources.h"
+#include "Tasks/Task.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Util/AcMeshCollision.h"
 
 #include <cfloat>
@@ -122,83 +124,187 @@ static void AppendDonor(FProcMeshSection& Section, const FStaticMeshLODResources
 	}
 }
 
+// One shell's dressing being fitted on a worker (#8623), and the exteriors waiting to wear it.
+struct FAcSandEntranceFit
+{
+	TStrongObjectPtr<UStaticMesh> Shell;
+	TStrongObjectPtr<UAcSandEntranceKit> Kit;
+	UE::Tasks::TTask<AcHoltburgDetailMesh::FRenderData> RenderData;
+	bool bFitNative = false;
+	double StartSeconds = 0.0;
+	TArray<TPair<TWeakObjectPtr<UStaticMeshComponent>, TArray<uint32>>> Targets;
+
+	~FAcSandEntranceFit()
+	{
+		// The worker reads the shell and donors these pointers keep loaded.
+		if (RenderData.IsValid())
+		{
+			RenderData.Wait();
+		}
+	}
+};
+
 class FAcSandEntrance
 {
 public:
-	static bool Attach(UStaticMeshComponent& Source, uint32 Identity, const TArray<uint32>* Surfaces)
+	static const UAcSandEntranceKit* ResolveKit()
 	{
-		if (!AcSandEntrance::IsEntrance(Identity) || Source.ComponentHasTag(TEXT("MattekarSandEntranceBound"))) { return false; }
-		if (!Surfaces || Surfaces->IsEmpty() || (*Surfaces)[0] != 0x080005BF) { return false; }
 		const UAcSandEntranceKit* Kit = AcTownDecorationAssets::Resolve<UAcSandEntranceKit>(FString(AcSandEntrance::AssetRoot) + TEXT("DA_Entrance"));
-		if (!Kit || !Kit->Bank || !Kit->BankDetail || !Kit->Sand || !Kit->Rim || !Kit->Ramp || !Source.GetStaticMesh()) { return false; }
-		if (Kit->Scatter.IsEmpty()) { return false; }
+		if (!Kit || !Kit->Bank || !Kit->BankDetail || !Kit->Sand || !Kit->Rim || !Kit->Ramp || Kit->Scatter.IsEmpty()) { return nullptr; }
 		for (const UStaticMesh* Mesh : {Kit->Bank.Get(), Kit->BankDetail.Get()})
 		{
-			if (!Mesh->GetRenderData() || Mesh->GetRenderData()->LODResources.Num() != 4 || !Mesh->GetMaterial(0)) { return false; }
+			if (!Mesh->GetRenderData() || Mesh->GetRenderData()->LODResources.Num() != 4 || !Mesh->GetMaterial(0)) { return nullptr; }
 		}
 		// Every section makes the same complete-bundle decision, so a partial kit
 		// cannot hide the funnel after its exterior refused a missing donor.
 		for (const FAcSandEntranceScatter& Part : Kit->Scatter)
 		{
 			const FStaticMeshRenderData* Donor = Part.Mesh ? Part.Mesh->GetRenderData() : nullptr;
-			if (!Donor || !Part.Mesh->bAllowCPUAccess || Donor->LODResources.Num() != 4) { return false; }
+			if (!Donor || !Part.Mesh->bAllowCPUAccess || Donor->LODResources.Num() != 4) { return nullptr; }
 		}
+		return Kit;
+	}
+
+	static AcHoltburgDetailMesh::FRenderData Fit(const UStaticMesh& Shell, const UAcSandEntranceKit& Kit, bool& bOutFitNative)
+	{
+		const FStaticMeshRenderData* Native = Shell.GetRenderData();
+		bOutFitNative = Shell.bAllowCPUAccess && Native && !Native->LODResources.IsEmpty();
+		TArray<FProcMeshSection> Levels;
+		Levels.SetNum(4);
+		for (const FAcSandEntranceScatter& Part : Kit.Scatter)
+		{
+			const FStaticMeshRenderData* Donor = Part.Mesh ? Part.Mesh->GetRenderData() : nullptr;
+			if (!Donor || !Part.Mesh->bAllowCPUAccess || Donor->LODResources.Num() != 4) { return {}; }
+			TArray<FTransform> Poses = Part.AuthoredPlacements;
+			TArray<FVector> Accepted;
+			for (const FAcSandEntranceRequest& Candidate : Part.NativeCandidates)
+			{
+				if (!bOutFitNative) { break; }
+				if (Part.bRelief && Accepted.ContainsByPredicate([&Candidate](const FVector& Prior)
+					{ return FVector::DistSquared2D(Prior, Candidate.Position) < 6400; })) { continue; }
+				FTransform Pose = FTransform::Identity;
+				if (::Fit(Native->LODResources[0], Part, Candidate, Pose))
+				{
+					Poses.Add(Pose);
+					if (Part.bRelief) { Accepted.Add(Candidate.Position); }
+				}
+			}
+			for (const FTransform& Pose : Poses)
+			{
+				for (int32 Level = 0; Level < 4; ++Level) { AppendDonor(Levels[Level], Donor->LODResources[Level], Pose); }
+			}
+		}
+		TArray<FMeshDescription> Descriptions;
+		Descriptions.SetNum(4);
+		TArray<const FMeshDescription*> Views;
+		for (int32 Level = 0; Level < 4; ++Level)
+		{
+			if (!AcHoltburgDetailMesh::BuildDescription(MakeArrayView(&Levels[Level], 1), Descriptions[Level])) { return {}; }
+			Views.Add(&Descriptions[Level]);
+		}
+		return AcHoltburgDetailMesh::BuildRenderData(Views, 1);
+	}
+
+	// Game thread: the transient mesh over fitted render data, cached on the streamer for its shell when the fit
+	// used the shell's own surface.
+	static UStaticMesh* CreateDressing(UAcWorldStreamer* Streamer, UObject* Outer, const UStaticMesh& Shell,
+		const UAcSandEntranceKit& Kit, AcHoltburgDetailMesh::FRenderData RenderData, bool bFitNative)
+	{
+		if (!RenderData.IsValid()) { return nullptr; }
+		UMaterialInterface* Material = Kit.Bank->GetMaterial(0);
+		UStaticMesh* Dressing = AcHoltburgDetailMesh::Create(Outer, MoveTemp(RenderData), MakeArrayView(&Material, 1));
+		if (!Dressing) { return nullptr; }
+		for (int32 Level = 0; Level < 4; ++Level)
+		{
+			Dressing->GetRenderData()->ScreenSize[Level].Default = Kit.Bank->GetRenderData()->ScreenSize[Level].Default;
+		}
+		if (Streamer && bFitNative)
+		{
+			Streamer->SandEntranceShell = &Shell;
+			Streamer->SandEntranceDressing = Dressing;
+		}
+		return Dressing;
+	}
+
+	static bool StartFit(UAcWorldStreamer& Streamer, UStaticMeshComponent& Source, const TArray<uint32>& Surfaces)
+	{
+		UStaticMesh* Shell = Source.GetStaticMesh();
+		if (!Shell || Surfaces.IsEmpty() || Surfaces[0] != 0x080005BF || Source.ComponentHasTag(TEXT("MattekarSandEntranceBound")) ||
+			(Streamer.SandEntranceShell == Shell && Streamer.SandEntranceDressing))
+		{
+			return false;
+		}
+		if (FAcSandEntranceFit* Running = Streamer.SandEntranceFit.Get(); Running && Running->Shell.Get() == Shell)
+		{
+			Running->Targets.Emplace(&Source, Surfaces);
+			return true;
+		}
+		const UAcSandEntranceKit* Kit = ResolveKit();
+		if (!Kit || Streamer.SandEntranceFit) { return false; }
+		TSharedPtr<FAcSandEntranceFit> Job = MakeShared<FAcSandEntranceFit>();
+		Job->Shell.Reset(Shell);
+		Job->Kit.Reset(const_cast<UAcSandEntranceKit*>(Kit));
+		Job->StartSeconds = FPlatformTime::Seconds();
+		Job->Targets.Emplace(&Source, Surfaces);
+		bool* bFitNative = &Job->bFitNative;
+		Job->RenderData = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Shell, Kit, bFitNative]()
+		{
+			return Fit(*Shell, *Kit, *bFitNative);
+		});
+		Streamer.SandEntranceFit = MoveTemp(Job);
+		return true;
+	}
+
+	static void TickFit(UAcWorldStreamer& Streamer)
+	{
+		FAcSandEntranceFit* Job = Streamer.SandEntranceFit.Get();
+		if (!Job || !Job->RenderData.IsCompleted()) { return; }
+		const TSharedPtr<FAcSandEntranceFit> Finished = MoveTemp(Streamer.SandEntranceFit);
+		const double Started = FPlatformTime::Seconds();
+		UStaticMesh* Dressing = CreateDressing(&Streamer, &Streamer, *Finished->Shell, *Finished->Kit,
+			MoveTemp(Finished->RenderData.GetResult()), Finished->bFitNative);
+		if (!Dressing)
+		{
+			// The exteriors stay undressed rather than fit again on the game thread.
+			UE_LOG(LogAcWorldStream, Warning, TEXT("Sand entrance dressing failed to fit its shell"));
+			return;
+		}
+		for (const TPair<TWeakObjectPtr<UStaticMeshComponent>, TArray<uint32>>& Target : Finished->Targets)
+		{
+			UStaticMeshComponent* Source = Target.Key.Get();
+			const AActor* Owner = Source ? Source->GetOwner() : nullptr;
+			if (Source && Source->IsRegistered() && IsValid(Owner) && !Owner->IsActorBeingDestroyed() &&
+				Source->GetStaticMesh() == Finished->Shell.Get())
+			{
+				Attach(*Source, AcSandEntrance::ExteriorId, &Target.Value, Dressing);
+			}
+		}
+		UE_LOG(LogAcWorldStream, Log, TEXT("Sand entrance dressing fitted on a worker, created in %.2f ms, %.0f ms after the request"),
+			(FPlatformTime::Seconds() - Started) * 1000, (FPlatformTime::Seconds() - Finished->StartSeconds) * 1000);
+	}
+
+	// Fitted: a dressing the worker already fitted to this shell, worn as is (it is cached on the streamer only
+	// when it fit the shell's own surface).
+	static bool Attach(UStaticMeshComponent& Source, uint32 Identity, const TArray<uint32>* Surfaces, UStaticMesh* Fitted = nullptr)
+	{
+		if (!AcSandEntrance::IsEntrance(Identity) || Source.ComponentHasTag(TEXT("MattekarSandEntranceBound"))) { return false; }
+		if (!Surfaces || Surfaces->IsEmpty() || (*Surfaces)[0] != 0x080005BF) { return false; }
+		const UAcSandEntranceKit* Kit = ResolveKit();
+		if (!Kit || !Source.GetStaticMesh()) { return false; }
 		UMaterialInterface* Finish = Kit->Sand.Get();
 		if (Identity == AcSandEntrance::ExteriorId)
 		{
 			UAcBridgeSubsystem* Bridge = Source.GetWorld()->GetSubsystem<UAcBridgeSubsystem>();
 			UAcWorldStreamer* Streamer = Bridge ? Bridge->GetDomain<UAcWorldStreamer>() : nullptr;
-			UStaticMesh* Dressing = Streamer && Streamer->SandEntranceShell == Source.GetStaticMesh() ? Streamer->SandEntranceDressing.Get() : nullptr;
+			UStaticMesh* Dressing = Fitted ? Fitted
+				: Streamer && Streamer->SandEntranceShell == Source.GetStaticMesh() ? Streamer->SandEntranceDressing.Get() : nullptr;
 			if (!Dressing)
 			{
 				const double Started = FPlatformTime::Seconds();
-				const FStaticMeshRenderData* Native = Source.GetStaticMesh()->GetRenderData();
-				const bool bCanFitNative = Source.GetStaticMesh()->bAllowCPUAccess && Native && !Native->LODResources.IsEmpty();
-				TArray<FProcMeshSection> Levels;
-				Levels.SetNum(4);
-				for (const FAcSandEntranceScatter& Part : Kit->Scatter)
-				{
-					const FStaticMeshRenderData* Donor = Part.Mesh ? Part.Mesh->GetRenderData() : nullptr;
-					if (!Donor || !Part.Mesh->bAllowCPUAccess || Donor->LODResources.Num() != 4) { return false; }
-					TArray<FTransform> Poses = Part.AuthoredPlacements;
-					TArray<FVector> Accepted;
-					for (const FAcSandEntranceRequest& Candidate : Part.NativeCandidates)
-					{
-						if (!bCanFitNative) { break; }
-						if (Part.bRelief && Accepted.ContainsByPredicate([&Candidate](const FVector& Prior)
-							{ return FVector::DistSquared2D(Prior, Candidate.Position) < 6400; })) { continue; }
-						FTransform Pose = FTransform::Identity;
-						if (Fit(Native->LODResources[0], Part, Candidate, Pose))
-						{
-							Poses.Add(Pose);
-							if (Part.bRelief) { Accepted.Add(Candidate.Position); }
-						}
-					}
-					for (const FTransform& Pose : Poses)
-					{
-						for (int32 Level = 0; Level < 4; ++Level) { AppendDonor(Levels[Level], Donor->LODResources[Level], Pose); }
-					}
-				}
-				TArray<FMeshDescription> Descriptions;
-				Descriptions.SetNum(4);
-				TArray<const FMeshDescription*> Views;
-				for (int32 Level = 0; Level < 4; ++Level)
-				{
-					if (!AcHoltburgDetailMesh::BuildDescription(MakeArrayView(&Levels[Level], 1), Descriptions[Level])) { return false; }
-					Views.Add(&Descriptions[Level]);
-				}
-				UMaterialInterface* Material = Kit->Bank->GetMaterial(0);
-				Dressing = AcHoltburgDetailMesh::Create(Streamer ? static_cast<UObject*>(Streamer) : Source.GetOwner(), AcHoltburgDetailMesh::BuildRenderData(Views, 1), MakeArrayView(&Material, 1));
+				bool bFitNative = false;
+				AcHoltburgDetailMesh::FRenderData RenderData = Fit(*Source.GetStaticMesh(), *Kit, bFitNative);
+				Dressing = CreateDressing(Streamer, Streamer ? static_cast<UObject*>(Streamer) : Source.GetOwner(), *Source.GetStaticMesh(), *Kit, MoveTemp(RenderData), bFitNative);
 				if (!Dressing) { return false; }
-				for (int32 Level = 0; Level < 4; ++Level)
-				{
-					Dressing->GetRenderData()->ScreenSize[Level].Default = Kit->Bank->GetRenderData()->ScreenSize[Level].Default;
-				}
-				if (Streamer && bCanFitNative)
-				{
-					Streamer->SandEntranceShell = Source.GetStaticMesh();
-					Streamer->SandEntranceDressing = Dressing;
-				}
 				UE_LOG(LogAcWorldStream, Log, TEXT("Sand entrance dressing prepared in %.2f ms; source-local fit"),
 					(FPlatformTime::Seconds() - Started) * 1000);
 			}
@@ -233,4 +339,14 @@ public:
 bool AcSandEntrance::Attach(UStaticMeshComponent& Source, uint32 Identity, const TArray<uint32>* Surfaces)
 {
 	return FAcSandEntrance::Attach(Source, Identity, Surfaces);
+}
+
+bool AcSandEntrance::StartFit(UAcWorldStreamer& Streamer, UStaticMeshComponent& Source, const TArray<uint32>& Surfaces)
+{
+	return FAcSandEntrance::StartFit(Streamer, Source, Surfaces);
+}
+
+void AcSandEntrance::TickFit(UAcWorldStreamer& Streamer)
+{
+	FAcSandEntrance::TickFit(Streamer);
 }

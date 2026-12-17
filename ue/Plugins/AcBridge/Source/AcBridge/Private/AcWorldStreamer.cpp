@@ -1137,8 +1137,8 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 	}
 	if (DungeonDressing)
 	{
-		// Generated courses that rode a retired or canceled cell move to another built cell of their tile.
-		DungeonDressing->Maintain();
+		// Generated courses that rode a retired or canceled cell move on; dungeons left behind are released (#8590).
+		DungeonDressing->Maintain(Tick.DesiredEnvCells);
 	}
 	// Evict cell DATA (not actors) for blocks that left the streaming window, keeping EnvCellsByCell
 	// bounded to the blocks streamed this tick. Bin mode only -- JSON mode holds the whole region

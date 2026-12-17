@@ -187,6 +187,10 @@ UWidget* UAcChatSettingsWidget::BuildKindList()
 	{
 		for (const FAcChatKindSection& Section : Sections)
 		{
+			if (!Section.bHasColors)
+			{
+				continue;
+			}
 			FString HeadingName = Section.HeadingName;
 			HeadingName.ReplaceInline(TEXT("ChatFilter"), TEXT("ChatSettings"));
 			UTextBlock* Heading = AcTextStyle::MakeText(WidgetTree, FName(*HeadingName), Section.Heading,

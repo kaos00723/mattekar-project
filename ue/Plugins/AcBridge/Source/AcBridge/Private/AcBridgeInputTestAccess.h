@@ -74,7 +74,7 @@ struct FAcBridgeInputTestAccess
 	/** Arm the physical-release gate from the keys the controller holds, as a world entry does. */
 	static void BeginReleaseGate(UAcBridgeInput& Input)
 	{
-		Input.BeginPhysicalReleaseGate(Input.CommittedBindings);
+		Input.BeginPhysicalReleaseGate(TEXT("a test"), Input.CommittedBindings);
 	}
 
 	static void SetCommittedBindings(UAcBridgeInput& Input, const FAcInputBindingSet& Bindings)
@@ -102,6 +102,18 @@ struct FAcBridgeInputTestAccess
 	static void ReconcileReleaseGate(UAcBridgeInput& Input)
 	{
 		Input.ReconcilePhysicalReleaseGate();
+	}
+
+	static bool IsAwaitingRelease(const UAcBridgeInput& Input, const FKey& Key)
+	{
+		return Input.IsKeyAwaitingRelease(Key);
+	}
+
+	/** Key was down when a transition armed the release gate. */
+	static void HoldThroughTransition(UAcBridgeInput& Input, const FKey& Key)
+	{
+		Input.KeysRequiringRelease.Add(Key);
+		Input.bAwaitingPhysicalRelease = true;
 	}
 
 	/** The application losing or regaining OS focus, as Tick notices it (an Alt+Tab). */

@@ -8,6 +8,7 @@
 #include "AcBiomeDressingMaterial.h"
 #include "AcCanyonRelief.h"
 #include "AcRegionalSceneryData.h"
+#include "AcSeasonCollisionGuard.h"
 #include "AcInstancedLod.h"
 #include "AcWorldStreamer.h"
 #include "AcBridgeSubsystem.h"
@@ -620,6 +621,7 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 		// Upright sedge dries even beside open water. Leave its unbound load at one.
 		const EAcBiomeWinterRole Role = bWetlandGrass ? EAcBiomeWinterRole::Sedge : EAcBiomeWinterRole::CreepingHerb;
 		Component->SetCustomPrimitiveDataFloat(BiomeWinterRolePrimitiveData, static_cast<float>(Role));
+		AcSeasonCollisionGuard::BindVanishPermission(*Component, /*bMayVanish=*/true); // generated, no collision
 	}
 	const bool bSampleWinterLoad = bMountainGrass || Group.bLowGroundCover;
 	if (bSampleWinterLoad)

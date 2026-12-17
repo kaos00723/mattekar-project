@@ -72,7 +72,7 @@ bool FAcNativeViewHeldInputTest::RunTest(const FString& Parameters)
 	Access::Press(*Input, NewTurn);
 	TestTrue(TEXT("The remapped key works after it is released"), Access::IsBindingActive(*Input, NewTurn));
 
-	Input->BeginPhysicalReleaseGate(FAcInputBindingSet());
+	Input->BeginPhysicalReleaseGate(TEXT("a test"), FAcInputBindingSet());
 	TestEqual(TEXT("The ordinary release path still clears every button"),
 		Input->GetHeldButtonMaskForDiagnostics(), uint32(0));
 	return true;

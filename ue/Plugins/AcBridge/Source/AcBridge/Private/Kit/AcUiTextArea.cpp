@@ -42,6 +42,54 @@ void UAcUiTextArea::SynchronizeProperties()
 	Super::SynchronizeProperties();
 }
 
+static FString WithPlainNewLines(const FString& Text)
+{
+	FString Plain = Text.Replace(TEXT("\r\n"), TEXT("\n"), ESearchCase::CaseSensitive);
+	Plain.ReplaceCharInline(TEXT('\r'), TEXT('\n'), ESearchCase::CaseSensitive);
+	return Plain;
+}
+
+bool UAcUiTextArea::SetTextKeepingCursor(const FText& InText)
+{
+	const FString Wanted = WithPlainNewLines(InText.ToString());
+	if (WithPlainNewLines(GetText().ToString()).Equals(Wanted, ESearchCase::CaseSensitive))
+	{
+		return false;
+	}
+	if (!MyEditableTextBlock.IsValid())
+	{
+		SetText(InText);
+		return true;
+	}
+	const FTextLocation Caret = MyEditableTextBlock->GetCursorLocation();
+	SetText(InText);
+	if (Caret.IsValid())
+	{
+		TArray<FString> Lines;
+		Wanted.ParseIntoArray(Lines, TEXT("\n"), false);
+		const int32 Line = Lines.IsEmpty() ? 0 : FMath::Clamp(Caret.GetLineIndex(), 0, Lines.Num() - 1);
+		const int32 Offset = Lines.IsEmpty() ? 0 : FMath::Clamp(Caret.GetOffset(), 0, Lines[Line].Len());
+		MyEditableTextBlock->GoTo(FTextLocation(Line, Offset));
+	}
+	return true;
+}
+
+bool UAcUiTextArea::SetTextCursorAtEnd(const FText& InText)
+{
+	const bool bChanged = !WithPlainNewLines(GetText().ToString()).Equals(WithPlainNewLines(InText.ToString()),
+		ESearchCase::CaseSensitive);
+	if (bChanged)
+	{
+		SetText(InText);
+	}
+	if (MyEditableTextBlock.IsValid())
+	{
+		// Even when the text is the same, the caret's old place belonged to other text.
+		MyEditableTextBlock->GoTo(ETextLocation::EndOfDocument);
+	}
+	return bChanged;
+}
+
 void UAcUiTextArea::ApplyTheme()
 {
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();

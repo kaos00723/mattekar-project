@@ -4,9 +4,11 @@
 #include "AcNativeGameplay.h"
 #include "AcNativeMotionTrace.h"
 #include "AcNativeMotionCapture.h"
+#include "AcNativeRynthLink.h"
 #include "AcNativeServerPath.h"
 #include "AcNativeWeenieErrorText.h"
 
+#include "AcCore/AcInventoryEvents.h"
 #include "AcCore/AcMotionInterpreter.h"
 #include "AcCore/AcPhysicsMessages.h"
 #include "AcCore/AcPlayerStateActions.h"
@@ -15,9 +17,11 @@
 #include "Misc/ScopeLock.h"
 
 #include <algorithm>
+#include <array>
 
 THIRD_PARTY_INCLUDES_START
 #include "ac_bridge_protocol.h"
+#include "ac_message_ring.h"
 THIRD_PARTY_INCLUDES_END
 
 // The player's movement on the transport thread: the held keys the game thread sends, and the keys that act once
@@ -438,6 +442,7 @@ void FAcNativeSessionWorker::UpdateObjectVisibilityLocked(uint32 PlayerCell, dou
 		Restore.ObjectId = Id;
 		RemoteMovement.Observe(WorldState, Restore, Now, true);
 	}
+	ForgottenObjects.insert(ForgottenObjects.end(), Changes.Expired.begin(), Changes.Expired.end());
 	for (const uint32 Id : Changes.Expired)
 	{
 		ConfirmedCombatDeaths.Remove(Id);
@@ -450,6 +455,27 @@ void FAcNativeSessionWorker::UpdateObjectVisibilityLocked(uint32 PlayerCell, dou
 			++AppraisalRevision;
 		}
 	}
+}
+
+void FAcNativeSessionWorker::AnnounceForgottenObjects()
+{
+	// Retail's object maintenance destroys an object 25 s out of sight with no message, and the server, which forgot
+	// it as well, sends no DeleteObject when it later decays. Decal's world and RynthLink's object list follow only
+	// server messages, so each hears the release as an InventoryRemoveObject, which both take as "drop it". Without
+	// it they kept every corpse left behind, and their plugins tried to loot it forever (#8615).
+	for (const uint32 Id : ForgottenObjects)
+	{
+		const std::array<uint8_t, 8> Remove = AcCore::EncodeInventoryRemoveObject(Id);
+		if (Decal)
+		{
+			Decal->Record(AC_MESSAGE_DIR_INBOUND, UiQueue, Remove.data(), static_cast<uint32>(Remove.size()));
+		}
+		if (RynthLink)
+		{
+			RynthLink->SendServerMessage(UiQueue, Remove.data(), Remove.size());
+		}
+	}
+	ForgottenObjects.clear();
 }
 
 void FAcNativeSessionWorker::PumpMovement(double Now)
@@ -477,6 +503,7 @@ void FAcNativeSessionWorker::PumpMovement(double Now)
 		FScopeLock Lock(&UpdateMutex);
 		UpdateObjectVisibilityLocked(Movement.Position.CellId, Now);
 	}
+	AnnounceForgottenObjects();
 	std::vector<AcCore::FRemoteMovementSnapshot> RemoteSnapshot;
 	RemoteMovement.CollectSnapshots(RemoteSnapshot);
 #if WITH_EDITOR

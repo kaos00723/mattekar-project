@@ -1,7 +1,6 @@
 #include "AcSeasonSchedule.h"
 
 #include "AcCore/AcDatRegionCalendar.h"
-#include "AcDarkDestinyScenery.h"
 
 #include "Math/UnrealMathUtility.h"
 
@@ -110,16 +109,6 @@ TOptional<AcSeasonSchedule::FDerethClock> AcSeasonSchedule::ReadDerethClock(cons
 	return Clock;
 }
 
-TOptional<EAcCalendarSeason> AcSeasonSchedule::FindWorldPin(const FString& SourceIdentity)
-{
-	// Dark Destiny's scenery is Turbine's early foliage in spring palettes (#7745).
-	if (AcDarkDestinyScenery::IsDarkDestinySource(SourceIdentity))
-	{
-		return EAcCalendarSeason::Spring;
-	}
-	return {};
-}
-
 static void ResolveTimed(EAcSeasonPace Pace, const FDateTime& UtcNow, AcSeasonSchedule::FResult& Result)
 {
 	const FDateTime Epoch = AcSeasonSchedule::Epoch();
@@ -153,7 +142,7 @@ static void ResolveTimed(EAcSeasonPace Pace, const FDateTime& UtcNow, AcSeasonSc
 }
 
 AcSeasonSchedule::FResult AcSeasonSchedule::Resolve(const FAcSeasonSetting& Setting, const FDateTime& UtcNow,
-	const TOptional<FDerethClock>& Dereth, const TOptional<EAcCalendarSeason>& WorldPin)
+	const TOptional<FDerethClock>& Dereth)
 {
 	FResult Result;
 	switch (Setting.Mode)
@@ -165,27 +154,19 @@ AcSeasonSchedule::FResult AcSeasonSchedule::Resolve(const FAcSeasonSetting& Sett
 		Result.Calendar = Setting.Chosen;
 		break;
 	default:
-		if (WorldPin.IsSet())
+		Result.Source = ESource::Schedule;
+		if (Setting.Pace == EAcSeasonPace::Dereth && Dereth.IsSet())
 		{
-			Result.Source = ESource::World;
-			Result.Calendar = *WorldPin;
+			// The lore quarters from Morningthaw: Spring, Summer, Autumn, then Winter.
+			Result.Calendar = CycleSeason(Dereth->Month / MonthsPerQuarter + 1);
+			Result.NextChange = UtcNow + FTimespan::FromSeconds(Dereth->SecondsToNextQuarter);
 		}
 		else
 		{
-			Result.Source = ESource::Schedule;
-			if (Setting.Pace == EAcSeasonPace::Dereth && Dereth.IsSet())
-			{
-				// The lore quarters from Morningthaw: Spring, Summer, Autumn, then Winter.
-				Result.Calendar = CycleSeason(Dereth->Month / MonthsPerQuarter + 1);
-				Result.NextChange = UtcNow + FTimespan::FromSeconds(Dereth->SecondsToNextQuarter);
-			}
-			else
-			{
-				// Dereth falls back to the real seasons until the server's clock is known.
-				ResolveTimed(Setting.Pace == EAcSeasonPace::Dereth ? EAcSeasonPace::Real : Setting.Pace, UtcNow, Result);
-			}
-			Result.NextSeason = NextSeasonOf(*Result.Calendar);
+			// Dereth falls back to the real seasons until the server's clock is known.
+			ResolveTimed(Setting.Pace == EAcSeasonPace::Dereth ? EAcSeasonPace::Real : Setting.Pace, UtcNow, Result);
 		}
+		Result.NextSeason = NextSeasonOf(*Result.Calendar);
 		break;
 	}
 	Result.Presented = Present(*Result.Calendar);

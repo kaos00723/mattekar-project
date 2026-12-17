@@ -607,7 +607,8 @@ const AcCore::FClientRuleProfile& FAcNativeSession::GetClientRules() const
 }
 
 TUniquePtr<FAcNativeSession> FAcNativeSession::Start(const FString& Host, uint16 Port, const FString& Account,
-	FString& Password, const FString& DatDirectory, bool bDecalEndpoint, const FString& OverlaySourceKey)
+	FString& Password, const FString& DatDirectory, bool bDecalEndpoint, const FString& OverlaySourceKey,
+	bool bRynthLinkEndpoint)
 {
 	ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	if (!Sockets)
@@ -621,8 +622,10 @@ TUniquePtr<FAcNativeSession> FAcNativeSession::Start(const FString& Host, uint16
 	Session->Worker = MakeUnique<FAcNativeSessionWorker>(*Sockets, Host, Port, Account, Password, DatDirectory,
 		bDecalEndpoint || bManualDecalHost, OverlaySourceKey);
 	Session->Worker->SetDecalHostActive(bManualDecalHost);
-	Session->Worker->SetRynthLinkEnabled(CVarRynthLink.GetValueOnAnyThread()
-		|| FParse::Param(FCommandLine::Get(), TEXT("MattekarRynthLink")));
+	const bool bRynthConnect = CVarRynthLink.GetValueOnAnyThread()
+		|| FParse::Param(FCommandLine::Get(), TEXT("MattekarRynthLink"));
+	Session->Worker->SetRynthLinkEnabled(bRynthLinkEndpoint || bRynthConnect);
+	Session->Worker->SetRynthLinkConnect(bRynthConnect);
 	TArray<FString> RynthPlugins;
 	CVarRynthPlugins.GetValueOnAnyThread().ParseIntoArray(RynthPlugins, TEXT(","), true);
 	for (FString& Plugin : RynthPlugins)

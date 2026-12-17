@@ -40,6 +40,15 @@ static constexpr int32 DriftTriangleBudget = 96000;
 static constexpr int32 LowWinterDriftTriangleBudget = 42000;
 static constexpr double DriftRadius = 6600.0;
 static constexpr double DriftRetainRadius = 8000.0;
+// Autumn's window has two tiers around the player (#8636). Inside the full radius a cell carries every card: the
+// loose leaves, details and fruit fade by 32-47 m from the camera (M_AutumnLeaves). Out to the bed radius it carries
+// only the compressed leaf beds, which fade from 55 to 80 m, so a crown's carpet reads from play distance. Radii are
+// to cell centres and include the half-diagonal; each tier has a retain margin so a cell does not flip back and forth.
+static constexpr double AutumnFullRadius = 5000.0;
+static constexpr double AutumnFullRetainRadius = 5900.0;
+static constexpr double AutumnBedRadius = 8800.0;
+static constexpr double AutumnBedRetainRadius = 9700.0;
+static constexpr int32 AutumnDriftTriangleBudget = 160000;
 
 static bool IsLowWinterDriftDetail(bool bAutumn)
 {
@@ -48,6 +57,10 @@ static bool IsLowWinterDriftDetail(bool bAutumn)
 
 static int32 ActiveDriftTriangleBudget(bool bAutumn)
 {
+	if (bAutumn)
+	{
+		return AutumnDriftTriangleBudget;
+	}
 	return IsLowWinterDriftDetail(bAutumn) ? LowWinterDriftTriangleBudget : DriftTriangleBudget;
 }
 
@@ -219,8 +232,8 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 	const bool bCheckSources = bAutumn && ResidencyRevision != Streamer.GetResidencyRevision();
 	ResidencyRevision = Streamer.GetResidencyRevision();
 	const bool bLowWinterDetail = IsLowWinterDriftDetail(bAutumn);
-	const double ActiveRadius = bAutumn ? 5000.0 : (bLowWinterDetail ? 4200.0 : DriftRadius);
-	const double ActiveRetainRadius = bAutumn ? 5900.0 : (bLowWinterDetail ? 5400.0 : DriftRetainRadius);
+	const double ActiveRadius = bAutumn ? AutumnBedRadius : (bLowWinterDetail ? 4200.0 : DriftRadius);
+	const double ActiveRetainRadius = bAutumn ? AutumnBedRetainRadius : (bLowWinterDetail ? 5400.0 : DriftRetainRadius);
 	const int32 ActiveBudget = ActiveDriftTriangleBudget(bAutumn);
 	const bool bBudgetGrew = ActiveBudget > LastActiveBudget;
 	LastActiveBudget = ActiveBudget;
@@ -283,28 +296,60 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 		bBudgetFreed = false;
 		for (auto It = Cells.CreateIterator(); It; ++It)
 		{
-			if (It.Value().bBudgetDeferred)
+			FCell& Deferred = It.Value();
+			if (Deferred.bBudgetDeferred)
 			{
+				// A deferred tier change still holds its previous mesh.
+				if (UStaticMeshComponent* Mesh = Deferred.Mesh.Get())
+				{
+					Mesh->DestroyComponent();
+				}
+				Triangles -= Deferred.Triangles;
 				It.RemoveCurrent();
 			}
 		}
 	}
-	if (InFlight >= 2 || Triangles >= ActiveBudget)
+	if (InFlight >= 2)
+	{
+		return;
+	}
+	// A full budget still lets an Autumn cell step down to its beds, which frees triangles.
+	const bool bBudgetFull = Triangles >= ActiveBudget;
+	if (bBudgetFull && !bAutumn)
 	{
 		return;
 	}
 	const FIntPoint Center(FMath::FloorToInt(Position.X / Size), FMath::FloorToInt(Position.Y / Size));
-	// The last leaves fade at 32 m. Include the cell half-diagonal.
+	const int32 Reach = FMath::CeilToInt32(ActiveRadius / Size);
 	double Nearest = FMath::Square(ActiveRadius);
 	FIntPoint Best = FIntPoint::ZeroValue;
+	bool bBestBedsOnly = false;
 	AActor* Terrain = nullptr;
-	for (int32 X = Center.X - 3; X <= Center.X + 3; ++X)
+	for (int32 X = Center.X - Reach; X <= Center.X + Reach; ++X)
 	{
-		for (int32 Y = Center.Y - 3; Y <= Center.Y + 3; ++Y)
+		for (int32 Y = Center.Y - Reach; Y <= Center.Y + Reach; ++Y)
 		{
 			const FIntPoint Key(X, Y);
 			const double Distance = DistanceSquared(Key);
-			if (Distance >= Nearest || X < 0 || Y < 0 || X >= 255 * 8 || Y >= 255 * 8 || Cells.Contains(Key))
+			if (Distance >= Nearest || X < 0 || Y < 0 || X >= 255 * 8 || Y >= 255 * 8)
+			{
+				continue;
+			}
+			bool bBedsOnly = bAutumn && Distance > FMath::Square(AutumnFullRadius);
+			if (const FCell* Existing = Cells.Find(Key))
+			{
+				// A resident Autumn cell is rebuilt only to change tier: up to full detail inside the full radius,
+				// down to its beds beyond the full retain radius. Its current mesh stays until the new one lands.
+				const bool bUpgrade = bAutumn && Existing->bBedsOnly && !bBedsOnly;
+				const bool bDowngrade = bAutumn && !Existing->bBedsOnly &&
+					Distance > FMath::Square(AutumnFullRetainRadius);
+				if (!bUpgrade && !bDowngrade)
+				{
+					continue;
+				}
+				bBedsOnly = bDowngrade;
+			}
+			if (bBudgetFull && !(bBedsOnly && Cells.Contains(Key)))
 			{
 				continue;
 			}
@@ -318,12 +363,13 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 			}
 			Terrain = Candidate;
 			Best = Key;
+			bBestBedsOnly = bBedsOnly;
 			Nearest = Distance;
 		}
 	}
 	if (Terrain)
 	{
-		Start(Streamer, Best, DriftBlock(Best), *Terrain);
+		Start(Streamer, Best, DriftBlock(Best), *Terrain, bBestBedsOnly);
 	}
 }
 
@@ -437,12 +483,15 @@ static void GatherDriftFootprint(AcWinterDriftMesh::FPatch& Patch, const FVector
 	}
 }
 
-void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, AActor& Terrain)
+void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Word, AActor& Terrain, bool bBedsOnly)
 {
 	using namespace AcWinterDriftMesh;
-	FCell& Cell = Cells.Add(Key);
+	// A tier change keeps the resident mesh and its triangle count until Finish swaps them.
+	FCell& Cell = Cells.FindOrAdd(Key);
 	Cell.Terrain = &Terrain;
 	Cell.Request = NextRequest++;
+	Cell.bBedsOnly = bBedsOnly;
+	Cell.bBudgetDeferred = false;
 	if (bAutumn)
 	{
 		Cell.LeafSources = LeafSourceMask(Streamer, Key);
@@ -746,11 +795,30 @@ void UAcSeasonDrifts::Finish(FIntPoint Key, uint64 Request, FAcSeasonDriftResult
 	FCell* Cell = Cells.Find(Key);
 	// A worker may finish after a toggle, teleport or terrain replacement.
 	UMaterialInterface* Surface = bAutumn ? Leaves.Get() : Material.Get();
-	if (!Cell || Cell->Request != Request || !Result.RenderData.IsValid() || !Surface)
+	if (!Cell || Cell->Request != Request || !Surface)
 	{
 		return;
 	}
-	if (Triangles + Result.Triangles > ActiveDriftTriangleBudget(bAutumn))
+	// The mesh a tier change replaces (#8636). It goes once the new one is up, so the beds never blink.
+	// A swap that shrinks the cell frees budget, so the next tick retries the cells deferred at the cap.
+	const auto ReleasePrevious = [this, Cell](int32 Replacement)
+	{
+		if (UStaticMeshComponent* Previous = Cell->Mesh.Get())
+		{
+			Previous->DestroyComponent();
+		}
+		Cell->Mesh = nullptr;
+		Cell->LeafContacts.Reset();
+		Triangles -= Cell->Triangles;
+		bBudgetFreed |= Cell->Triangles > Replacement;
+		Cell->Triangles = 0;
+	};
+	if (!Result.RenderData.IsValid())
+	{
+		ReleasePrevious(0);
+		return;
+	}
+	if (Triangles - Cell->Triangles + Result.Triangles > ActiveDriftTriangleBudget(bAutumn))
 	{
 		Cell->bBudgetDeferred = true;
 		return;
@@ -794,10 +862,12 @@ void UAcSeasonDrifts::Finish(FIntPoint Key, uint64 Request, FAcSeasonDriftResult
 		}
 	}
 	Component->RegisterComponent();
+	ReleasePrevious(Result.Triangles);
 	Cell->Mesh = Component;
 	Cell->LeafContacts = MoveTemp(Result.LeafContacts);
 	Cell->Triangles = Result.Triangles;
 	Triangles += Result.Triangles;
-	UE_LOG(LogAcWorldStream, Verbose, TEXT("%s drifts: cell %d,%d added %d triangles, %d resident, relief=%d"),
-		bAutumn ? TEXT("Autumn") : TEXT("Winter"), Key.X, Key.Y, Result.Triangles, Triangles, bRelief);
+	UE_LOG(LogAcWorldStream, Verbose, TEXT("%s drifts: cell %d,%d added %d triangles%s, %d resident, relief=%d"),
+		bAutumn ? TEXT("Autumn") : TEXT("Winter"), Key.X, Key.Y, Result.Triangles,
+		Cell->bBedsOnly ? TEXT(" (beds)") : TEXT(""), Triangles, bRelief);
 }

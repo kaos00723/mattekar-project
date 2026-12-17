@@ -201,8 +201,11 @@ public:
 			++DecalHostGeneration;
 		}
 	}
-	// Before Start: connect to a RynthHost the player runs (re/wire/native-rynthlink.md).
+	// Before Start: open the RynthLink to a RynthHost the player runs (re/wire/native-rynthlink.md). It keeps the
+	// session's history from the login on, and connects only while SetRynthLinkConnect allows it.
 	void SetRynthLinkEnabled(bool bEnabled) { bRynthLinkEnabled = bEnabled; }
+	// Any time: whether an open RynthLink may connect (Load RynthCore, which character select can change).
+	void SetRynthLinkConnect(bool bConnect) { bRynthLinkConnect.store(bConnect); }
 	// Before Start: the optional RynthCore plugins to ask the RynthHost for (HELLO's "plugins").
 	void SetRynthPlugins(TArray<FString> Plugins) { RynthPlugins = MoveTemp(Plugins); }
 	void SetCreatureSeparation(uint8 Mode, const AcCore::FCreatureSeparationTuning& Tuning)
@@ -499,6 +502,7 @@ private:
 	void ResumeInventoryWield(double Now);
 	void ObserveRemoteMovementLocked(const AcCore::FInboundMessage& Message, double Now, bool bAfterPhysics);
 	void UpdateObjectVisibilityLocked(uint32 PlayerCell, double Now);
+	void AnnounceForgottenObjects();
 	void AdvanceMovement(double Now, bool bEndBeforeSmartBox);
 	void ApplyMovementInput(const FAcNativeMovementInput& Input, double Time);
 	void ApplyMovementAction(EAcNativeMovementAction Action, double Now);
@@ -581,6 +585,7 @@ private:
 	static constexpr uint16 GameQueue = 3;
 	static constexpr uint16 LoginQueue = 4;
 	static constexpr uint16 DatabaseQueue = 5;
+	static constexpr uint16 UiQueue = 9;
 	static constexpr double LoginTimeoutSeconds = 45.0;
 	static constexpr double ItemUseInterval = 0.2;
 	static constexpr double InventoryResponseSeconds = 15.0;
@@ -618,6 +623,7 @@ private:
 	FString CommandEndpoint;
 	// RynthLink: set before Start. The link itself and the Rynth* pacing state are transport thread only.
 	bool bRynthLinkEnabled = false;
+	std::atomic<bool> bRynthLinkConnect{true};
 	TArray<FString> RynthPlugins;
 	TUniquePtr<FAcNativeRynthLink> RynthLink;
 	std::vector<std::string> RynthCommandPrefixes; // UpdateMutex, empty while Rynth is not ready
@@ -866,6 +872,8 @@ private:
 	double MovementSnapshotSeconds = 0.0; // UpdateMutex.
 	double NextObjectVisibilityCheck = 0.0;
 	std::vector<uint16_t> EnclosedVisibleCells; // Scratch for UpdateObjectVisibilityLocked.
+	// Objects UpdateObjectVisibilityLocked forgot, for AnnounceForgottenObjects. Transport thread.
+	std::vector<uint32> ForgottenObjects;
 	std::vector<AcCore::FRemoteMovementSnapshot> RemoteMovementSnapshot;
 	mutable FAcNativeCreatureDeath CreatureDeath;
 	std::vector<AcCore::FRemoteObjectAttachment> AttachmentSnapshot;

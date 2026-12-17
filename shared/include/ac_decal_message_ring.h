@@ -61,7 +61,10 @@ namespace AcDecal
 		AcMessageRingHeader Header;
 		uint8_t Data[NativeMessageDataBytes];
 		volatile uint32_t SelectedObjectId;
-		uint32_t Reserved;
+		// The player's combat-bar power (retail's ClientCombatSystem m_rUIRequestedPower), zero until published:
+		// WriteRequestedAttackPower and ReadRequestedAttackPower. It took the place of a reserved word, so the
+		// layout is unchanged; the section name's version moved with its meaning (v12).
+		volatile uint32_t RequestedAttackPowerBits;
 		FNativeReplayLog ReplayLog;
 		alignas(8) volatile long long GameClockBits; // synchronized double seconds, zero before sync
 		// Decal's BusyState (high half) and BusyStateID (low half): the item move awaiting the server
@@ -130,6 +133,39 @@ namespace AcDecal
 			}
 			Previous = Observed;
 		}
+	}
+
+	// The power is in [0, 1], so its sign bit is free: it is set on every published value, and zero means none yet.
+	inline constexpr uint32_t PublishedAttackPowerBit = 0x80000000u;
+
+	inline void WriteRequestedAttackPower(volatile uint32_t& Slot, float Power)
+	{
+		uint32_t Bits = 0;
+		std::memcpy(&Bits, &Power, sizeof(Bits));
+		Bits |= PublishedAttackPowerBit;
+		if (Slot != Bits)
+		{
+			_InterlockedExchange(reinterpret_cast<volatile long*>(&Slot), static_cast<long>(Bits));
+		}
+	}
+
+	// False until the session published a power, or for a value outside [0, 1].
+	inline bool ReadRequestedAttackPower(const FNativeMessageSection& Section, float& OutPower)
+	{
+		const uint32_t Bits = Section.RequestedAttackPowerBits;
+		if (!(Bits & PublishedAttackPowerBit))
+		{
+			return false;
+		}
+		const uint32_t ValueBits = Bits & ~PublishedAttackPowerBit;
+		float Power = 0.0f;
+		std::memcpy(&Power, &ValueBits, sizeof(Power));
+		if (!(Power >= 0.0f && Power <= 1.0f))
+		{
+			return false;
+		}
+		OutPower = Power;
+		return true;
 	}
 
 	struct FBusyState

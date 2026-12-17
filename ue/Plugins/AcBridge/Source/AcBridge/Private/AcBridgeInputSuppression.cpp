@@ -179,7 +179,7 @@ void UAcBridgeInput::SetReviewInputBlocked(bool bBlocked)
 {
 	if (bReviewInputBlocked == bBlocked) { return; }
 	bReviewInputBlocked = bBlocked;
-	if (!bBlocked) { BeginPhysicalReleaseGate(CommittedBindings); }
+	if (!bBlocked) { BeginPhysicalReleaseGate(TEXT("the end of a review"), CommittedBindings); }
 	ReleaseHeldInput();
 	bUsePressed = bSelectPressed = bExaminePressed = false;
 }
@@ -189,7 +189,7 @@ void UAcBridgeInput::SetCinematicInputBlocked(bool bBlocked)
 	if (bCinematicInputBlocked == bBlocked) { return; }
 	bCinematicInputBlocked = bBlocked;
 	// Fly keys still held at the hand-back must be released before they walk the character.
-	if (!bBlocked) { BeginPhysicalReleaseGate(CommittedBindings); }
+	if (!bBlocked) { BeginPhysicalReleaseGate(TEXT("the end of a cinematic"), CommittedBindings); }
 	ReleaseHeldInput();
 	bUsePressed = bSelectPressed = bExaminePressed = false;
 }
@@ -209,7 +209,7 @@ void UAcBridgeInput::ClearAutopilotCommand()
 	bAutopilot = false;
 	AutopilotButtons = 0u;
 	// Keys pressed while the autopilot walked must be released before they move the character.
-	BeginPhysicalReleaseGate(CommittedBindings);
+	BeginPhysicalReleaseGate(TEXT("the end of the autopilot"), CommittedBindings);
 	ReleaseHeldInput();
 }
 
@@ -220,7 +220,7 @@ void UAcBridgeInput::SetEjectedInputBlocked(bool bBlocked)
 	UE_LOG(LogAcBridgeInput, Log, TEXT("PIE viewport %s: gameplay input %s"),
 		bBlocked ? TEXT("ejected") : TEXT("possessed"), bBlocked ? TEXT("stands aside") : TEXT("restored"));
 	// Keys held through the hand-back (F8 itself, a fly key) must be released before they act in the world.
-	if (!bBlocked) { BeginPhysicalReleaseGate(CommittedBindings); }
+	if (!bBlocked) { BeginPhysicalReleaseGate(TEXT("the viewport being possessed"), CommittedBindings); }
 	ReleaseHeldInput();
 	bUsePressed = bSelectPressed = bExaminePressed = false;
 	ReconcileEjectedCursorLease();
@@ -250,7 +250,7 @@ void UAcBridgeInput::SetModalInputBlocked(bool bBlocked)
 	bModalInputBlocked = bBlocked;
 	if (!bBlocked)
 	{
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("a modal closing"), CommittedBindings);
 	}
 	// Both transitions clear state. Closing never replays a key or axis held while the
 	// menu was open; only a fresh post-close input event may reactivate gameplay.
@@ -269,7 +269,7 @@ void UAcBridgeInput::SetRetailKeyboardInputBlocked(bool bBlocked)
 	bRetailKeyboardInputBlocked = bBlocked;
 	if (!bBlocked)
 	{
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("the retail keyboard closing"), CommittedBindings);
 	}
 	ReleaseHeldInput();
 	bUsePressed = bSelectPressed = bExaminePressed = false;
@@ -306,7 +306,7 @@ void UAcBridgeInput::SetLegacyViewInputBlocked(bool bBlocked)
 	bLegacyViewInputBlocked = bBlocked;
 	if (!bBlocked)
 	{
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("leaving Original View"), CommittedBindings);
 		// Slate consumed these releases while Original View was exclusive, so the
 		// PlayerController's cached key state can still report the pre-entry hold.
 		for (const FKey& Released : LegacyViewReleasedKeys)
@@ -497,6 +497,8 @@ bool UAcBridgeInput::IsGameTextEntryFocused() const
 void UAcBridgeInput::NotifyApplicationActivationChanged(bool bActive)
 {
 	bApplicationInactive = !bActive;
+	UE_LOG(LogAcBridgeInput, Log, TEXT("Gameplay input %s"),
+		bActive ? TEXT("resumed: the game has focus again") : TEXT("paused: the game lost focus"));
 	if (!bActive)
 	{
 		CurrentModifierKeys = FModifierKeysState();
@@ -506,7 +508,7 @@ void UAcBridgeInput::NotifyApplicationActivationChanged(bool bActive)
 		}
 		// A key down as the window loses focus (the Alt of an Alt+Tab) is released in another window, which PlayerInput
 		// never hears: it would read down from then on, and the release gate armed on focus regain or world entry would
-		// hold every world click and key back on it (#7462). Let go of everything PlayerInput holds now.
+		// hold that key back for good (#7462). Let go of everything PlayerInput holds now.
 		if (APlayerController* PC = BoundPC.Get())
 		{
 			PC->FlushPressedKeys();
@@ -515,6 +517,6 @@ void UAcBridgeInput::NotifyApplicationActivationChanged(bool bActive)
 	ReleaseHeldInput();
 	if (bActive)
 	{
-		BeginPhysicalReleaseGate(CommittedBindings);
+		BeginPhysicalReleaseGate(TEXT("focus regained"), CommittedBindings);
 	}
 }

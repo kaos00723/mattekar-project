@@ -7,6 +7,7 @@
 #include "AcAuthoredPropPolicy.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcDarkDestinyScenery.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcEffectsDomain.h"
 #include "AcInstancedLod.h"
 #include "AcParticlePrograms.h"
@@ -37,6 +38,13 @@ UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedCom
 	// thousands of instances to FLumenSceneData and fragments the surface-cache atlas (#7618).
 	Hism->SetAffectDistanceFieldLighting(false);
 	Hism->SetAffectDynamicIndirectLighting(false);
+	// Terrain-generated scenery is set dressing: an authored model (a boulder, a rock, a fern) takes
+	// the prop share of the traced ambient (ac.RemasteredPropWorldAmbientScale), as authored trees and
+	// bushes do, not the native share sized for retail's textures. Retail meshes keep the native share.
+	if (AcDungeonAmbientChannels::IsAuthoredArt(MeshAsset))
+	{
+		AcDungeonAmbientChannels::SelectProp(*Hism);
+	}
 	const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
 	if (AcSeasonVegetation::IsWaterLily(PresentationModelId))
 	{
@@ -127,7 +135,8 @@ UAcStaticParticleComponent* AcWorldStreamerPrivate::AttachPlacementEffects(UAcEf
 void AcWorldStreamerPrivate::BuildSceneryBatchGroups(const TArray<FAcScenePlacement>& Placements,
 	const UAcCharacterPresentationDomain* CharacterPresentation,
 	TFunctionRef<bool(uint32)> HasBareTreeMeshFn,
-	TFunctionRef<float(const FVector&)> SampleWinterCoverFn, TArray<FSceneryBatchGroup>& OutGroups)
+	TFunctionRef<float(uint32, const FVector&)> SampleWinterCoverFn,
+	TFunctionRef<bool(uint32, const FVector&)> IsOasisCrownFn, TArray<FSceneryBatchGroup>& OutGroups)
 {
 	TMap<uint32, TArray<FAcScenePlacement>> PlacementsByModel;
 	for (const FAcScenePlacement& Placement : Placements)
@@ -160,14 +169,33 @@ void AcWorldStreamerPrivate::BuildSceneryBatchGroups(const TArray<FAcScenePlacem
 			CharacterPresentation->HasRuntimeDefaultAnimation(ModelId);
 		TArray<FAcScenePlacement> ModelPlacements = MoveTemp(PlacementsByModel.FindChecked(ModelId));
 		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
-		if (!bDefaultAnimated && ModelPlacements.Num() > 1 &&
-			AcSeasonVegetation::IsWinterBroadleaf(PresentationModelId) && HasBareTreeMeshFn(ModelId))
+		const bool bBroadleaf = !bDefaultAnimated && AcSeasonVegetation::IsWinterBroadleaf(PresentationModelId);
+		if (bBroadleaf)
+		{
+			// #8578: the crown flag is per component, so oasis trees that turn in a sheltered block get their own batch.
+			TArray<FAcScenePlacement> Oasis;
+			TArray<FAcScenePlacement> Rest;
+			for (const FAcScenePlacement& Placement : ModelPlacements)
+			{
+				(IsOasisCrownFn(PresentationModelId, Placement.AcPos) ? Oasis : Rest).Add(Placement);
+			}
+			if (Oasis.Num() > 0)
+			{
+				EmitGroup(ModelId, false, false, MoveTemp(Oasis));
+				if (Rest.IsEmpty())
+				{
+					continue;
+				}
+				ModelPlacements = MoveTemp(Rest);
+			}
+		}
+		if (bBroadleaf && ModelPlacements.Num() > 1 && HasBareTreeMeshFn(ModelId))
 		{
 			TArray<FAcScenePlacement> BareEligible;
 			TArray<FAcScenePlacement> LeafyOnly;
 			for (const FAcScenePlacement& Placement : ModelPlacements)
 			{
-				if (SampleWinterCoverFn(Placement.AcPos) >= AcSeasonVegetation::BareTreeRootCoverThreshold)
+				if (SampleWinterCoverFn(PresentationModelId, Placement.AcPos) >= AcSeasonVegetation::BareTreeRootCoverThreshold)
 				{
 					BareEligible.Add(Placement);
 				}

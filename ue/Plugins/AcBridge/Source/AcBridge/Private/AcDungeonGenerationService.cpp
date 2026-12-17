@@ -37,7 +37,7 @@ void UAcDungeonGenerationService::Initialize(const UAcWorldStreamer& InStreamer,
 void UAcDungeonGenerationService::Reset()
 {
 	++Generation;
-	Cache.Reset(); Pending.Reset(); Built.Reset(); Meshes.Reset(); Generating.Reset(); Unannounced.Reset();
+	Cache.Reset(); Pending.Reset(); Built.Reset(); Generating.Reset(); Unannounced.Reset(); LastUsed.Reset();
 	Deferred.Reset(); GeneratedLoads.Reset(); ReadyWaits.Reset(); FeatureCache.Reset(); AwaitingFamily.Reset();
 	if (Family) { Family->Reset(); }
 }
@@ -45,7 +45,7 @@ void UAcDungeonGenerationService::Reset()
 void UAcDungeonGenerationService::Regenerate()
 {
 	++Generation;
-	Pending.Reset(); Built.Reset(); Meshes.Reset(); Generating.Reset(); Unannounced.Reset();
+	Pending.Reset(); Built.Reset(); Generating.Reset(); Unannounced.Reset(); LastUsed.Reset();
 	Deferred.Reset(); GeneratedLoads.Reset(); ReadyWaits.Reset(); AwaitingFamily.Reset();
 	Cache = MakeShared<FAcDungeonGeneratedCache, ESPMode::ThreadSafe>();
 	FeatureCache = MakeShared<AcDungeonGeneration::FFeatureCache, ESPMode::ThreadSafe>();
@@ -90,6 +90,8 @@ void UAcDungeonGenerationService::Request(UStaticMeshComponent& Shell, int32 Rec
 void UAcDungeonGenerationService::Prefetch(uint32 Word)
 {
 	if (!Cache) { return; }
+	// The portal hold asks before the destination's cells are wanted: a block it waits on is in use.
+	if (double* Used = LastUsed.Find(Word)) { *Used = FPlatformTime::Seconds(); }
 	Generate(Word);
 	// The block's records are known once it is generated; FinishGeneration prefetches again.
 	if (Generating.Contains(Word)) { return; }
@@ -209,9 +211,11 @@ void UAcDungeonGenerationService::FinishGeneration(uint32 Word, AcDungeonGenerat
 	const TArray<FSoftObjectPath> Assets = Cache->BlockAssets(Word);
 	if (!Assets.IsEmpty())
 	{
-		GeneratedLoads.Add_GetRef(MakeUnique<FAcPresentationAssetLoad>())->Request(Assets);
+		GeneratedLoads.Add(Word, MakeUnique<FAcPresentationAssetLoad>())->Request(Assets);
 	}
 	if (!Cache->RecordsForBlock(Word).IsEmpty()) { Unannounced.Add(Word); }
+	// Only a block with records holds anything worth releasing; an empty one stays known (and costs nothing).
+	if (!Cache->BoundRecords(Word).IsEmpty()) { LastUsed.Add(Word, FPlatformTime::Seconds()); }
 	Prefetch(Word);
 	AnnounceReady();
 	RedressDeferred(Word);
@@ -259,9 +263,56 @@ bool UAcDungeonGenerationService::Defer(UStaticMeshComponent& Shell, uint32 Full
 	return true;
 }
 
+int32 UAcDungeonGenerationService::ReleaseUnused(const TSet<uint32>& StreamedBlocks, double Now)
+{
+	// A block still generating may reuse a cached fit whose sections only the cache holds strongly: releasing
+	// now could leave its pinned geometry empty. Wait until no generation is in flight.
+	if (!Cache || !Generating.IsEmpty()) { return 0; }
+	TArray<uint32> Unused;
+	for (TPair<uint32, double>& Entry : LastUsed)
+	{
+		if (StreamedBlocks.Contains(Entry.Key)) { Entry.Value = Now; }
+		else if (Now - Entry.Value >= ReleaseDelaySeconds) { Unused.Add(Entry.Key); }
+	}
+	int32 Released = 0;
+	bool bReleasedRecords = false;
+	for (const uint32 Word : Unused)
+	{
+		// A record building on a worker reads its record's pieces: let it finish first.
+		const bool bBuilding = Cache->BoundRecords(Word).ContainsByPredicate([this](int32 Record)
+		{
+			const FPending* Waiting = Pending.Find(Record);
+			return Waiting && Waiting->bStarted;
+		});
+		if (bBuilding) { continue; }
+		int32 Meshes = 0;
+		const TArray<int32> Freed = Cache->RemoveBlock(Word);
+		for (const int32 Record : Freed)
+		{
+			if (const FAcDungeonBuiltRecord* RecordBuilt = Built.Find(Record)) { Meshes += RecordBuilt->Meshes.Num(); }
+			Built.Remove(Record);
+			Pending.Remove(Record);
+		}
+		LastUsed.Remove(Word);
+		GeneratedLoads.Remove(Word);
+		ReadyWaits.Remove(Word);
+		Deferred.Remove(Word);
+		Unannounced.Remove(Word);
+		bReleasedRecords |= !Freed.IsEmpty();
+		Released += Meshes;
+		UE_LOG(LogAcWorldStream, Log, TEXT("%s: released block %04X, %d owners, %d meshes"), Family ? Family->GetLogName() : TEXT(""),
+			Word, Freed.Num(), Meshes);
+	}
+	// The family's cached fits point at geometry freed once built; a released block must fit afresh.
+	if (bReleasedRecords && Family) { Family->ForgetFits(); }
+	return Released;
+}
+
 void UAcDungeonGenerationService::Maintain()
 {
 	if (!Cache) { return; }
+	// Settle the family as soon as its inputs load, not when the first dungeon asks (#8623).
+	if (AwaitingFamily.IsEmpty() && Family) { Family->HasSettled(); }
 	if (!AwaitingFamily.IsEmpty() && Family && Family->HasSettled())
 	{
 		// Prefetch calls back into Maintain. Take the set first: a block with nothing to generate is
@@ -270,9 +321,9 @@ void UAcDungeonGenerationService::Maintain()
 		AwaitingFamily.Reset();
 		for (const uint32 Word : Settled) { Prefetch(Word); }
 	}
-	for (const TUniquePtr<FAcPresentationAssetLoad>& Load : GeneratedLoads)
+	for (const TPair<uint32, TUniquePtr<FAcPresentationAssetLoad>>& Load : GeneratedLoads)
 	{
-		if (!Load->IsComplete()) { return; }
+		if (!Load.Value->IsComplete()) { return; }
 	}
 	TArray<int32> Keys;
 	Pending.GetKeys(Keys);
@@ -338,9 +389,9 @@ void UAcDungeonGenerationService::Finish(int32 Record, TArray<AcHoltburgDetailMe
 	FPending Waiting;
 	if (!Pending.RemoveAndCopyValue(Record, Waiting)) { return; }
 	ON_SCOPE_EXIT { AnnounceReady(); };
-	// Built (or failed) once per session: its generated geometry is no longer needed.
+	// Built (or failed) once: its generated geometry is no longer needed. Building it again takes a fresh generation.
 	ON_SCOPE_EXIT { Cache->ReleaseLevels(Record); };
-	TArray<int32>& Indices = Built.Add(Record);
+	TArray<TObjectPtr<UStaticMesh>>& BuiltMeshes = Built.Add(Record).Meshes;
 	const TArray<TSharedPtr<FJsonValue>>& Pieces = Cache->FindRecord(Record)->GetArrayField(TEXT("pieces"));
 	if (Data.Num() != Pieces.Num())
 	{
@@ -368,24 +419,24 @@ void UAcDungeonGenerationService::Finish(int32 Record, TArray<AcHoltburgDetailMe
 		{
 			UE_LOG(LogAcWorldStream, Warning, TEXT("%s: owner %d piece %s unavailable; retaining native shell"),
 				Family->GetLogName(), Record, *Piece.GetStringField(TEXT("name")));
-			Indices.Reset();
+			BuiltMeshes.Reset();
 			return;
 		}
-		Indices.Add(Meshes.Add(Mesh));
+		BuiltMeshes.Add(Mesh);
 	}
 	for (const TWeakObjectPtr<UStaticMeshComponent>& Weak : Waiting.Shells)
 	{
 		if (UStaticMeshComponent* Shell = Weak.Get(); Shell && Shell->IsRegistered()) { Attach(*Shell, Record); }
 	}
-	UE_LOG(LogAcWorldStream, Log, TEXT("%s: owner %d ready, %d pieces"), Family->GetLogName(), Record, Indices.Num());
+	UE_LOG(LogAcWorldStream, Log, TEXT("%s: owner %d ready, %d pieces"), Family->GetLogName(), Record, BuiltMeshes.Num());
 }
 
 void UAcDungeonGenerationService::Attach(UStaticMeshComponent& Shell, int32 Record)
 {
-	const TArray<int32>& Indices = Built[Record];
+	const TArray<TObjectPtr<UStaticMesh>>& BuiltMeshes = Built[Record].Meshes;
 	const FJsonObject& Specification = *Cache->FindRecord(Record);
 	const FName BindingTag = Family->GetBindingTag(Specification, Record);
-	if (Indices.IsEmpty() || Shell.ComponentHasTag(BindingTag)) { return; }
+	if (BuiltMeshes.IsEmpty() || Shell.ComponentHasTag(BindingTag)) { return; }
 	const TArray<TSharedPtr<FJsonValue>>& Pieces = Specification.GetArrayField(TEXT("pieces"));
 	// Resolve the complete bundle before changing the source presentation.
 	TArray<UMaterialInterface*> Materials;
@@ -393,7 +444,7 @@ void UAcDungeonGenerationService::Attach(UStaticMeshComponent& Shell, int32 Reco
 	{
 		FString Path;
 		UMaterialInterface* Material = Pieces[Index]->AsObject()->TryGetStringField(TEXT("material"), Path)
-			? AcTownDecorationAssets::Resolve<UMaterialInterface>(Path) : Meshes[Indices[Index]]->GetMaterial(0);
+			? AcTownDecorationAssets::Resolve<UMaterialInterface>(Path) : BuiltMeshes[Index]->GetMaterial(0);
 		if (!Material) { return; }
 		Materials.Add(Material);
 	}
@@ -417,7 +468,7 @@ void UAcDungeonGenerationService::Attach(UStaticMeshComponent& Shell, int32 Reco
 		// Shallow dressing over the drawn native shell by default; a piece can keep the engine's own GI participation.
 		const EAcPresentationLighting Lighting = RecordFlag(Piece, TEXT("retain_source")) ? EAcPresentationLighting::RetainSource
 			: EAcPresentationLighting::SourceProxy;
-		UStaticMeshComponent* Component = UAcHoltburgPresentationComponent::AddMesh(Shell, Shell, Meshes[Indices[Index]],
+		UStaticMeshComponent* Component = UAcHoltburgPresentationComponent::AddMesh(Shell, Shell, BuiltMeshes[Index],
 			Lighting, NAME_None, Transform);
 		if (!Component)
 		{

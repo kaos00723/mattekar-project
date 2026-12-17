@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcDungeonAmbientChannels.h"
 #include "AcWorldStreamerHelpers.h"
 
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -12,6 +13,7 @@
 #include "Misc/ScopeExit.h"
 #include "PrimitiveSceneProxy.h"
 #include "RenderingThread.h"
+#include "UObject/Package.h"
 #include "Util/AcConsoleVariableOverride.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -94,6 +96,36 @@ bool FAcSceneryLumenPolicyTest::RunTest(const FString&)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcSceneryAmbientReceiverTest,
+	"Mattekar.Streaming.WorldStreamer.SceneryAmbientReceiver",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSceneryAmbientReceiverTest::RunTest(const FString&)
+{
+	// The boulder the night-ambient bug was reported on (setup 0x020005C9's Remastered model).
+	UStaticMesh* Boulder = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/WorldArt/Gharundim/Cave11A9/SM_Boulder.SM_Boulder"));
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("authored boulder"), Boulder) || !TestNotNull(TEXT("non-authored mesh"), Cube))
+	{
+		return false;
+	}
+	AActor* Actor = NewObject<AActor>(GetTransientPackage());
+	USceneComponent* Root = NewObject<USceneComponent>(Actor);
+	const auto ReceiverOf = [&](UStaticMesh& Mesh)
+	{
+		const UInstancedStaticMeshComponent* Component =
+			AcWorldStreamerPrivate::CreateSceneryInstancedComponent(*Actor, *Root, Mesh, 0x020005C9, 1);
+		return AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Component->LightingChannels));
+	};
+	TestTrue(TEXT("authored scenery takes the prop ambient"),
+		ReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
+	TestTrue(TEXT("a retail-derived mesh keeps the native ambient"),
+		ReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAcSceneryWinterBroadleafSplitTest,
 	"Mattekar.Streaming.WorldStreamer.SceneryWinterBroadleafSplit",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -123,7 +155,8 @@ bool FAcSceneryWinterBroadleafSplitTest::RunTest(const FString&)
 	TArray<AcWorldStreamerPrivate::FSceneryBatchGroup> Groups;
 	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Placements, nullptr,
 		[](uint32 ModelId) { return ModelId == BroadleafModel; },
-		[](const FVector& Pos) { return Pos.X < 50.0 ? 0.8f : 0.05f; }, Groups);
+		[](uint32, const FVector& Pos) { return Pos.X < 50.0 ? 0.8f : 0.05f; },
+		[](uint32, const FVector&) { return false; }, Groups);
 
 	if (!TestEqual(TEXT("Broadleaf splits into two groups while conifer stays one"), Groups.Num(), 3))
 	{
@@ -150,9 +183,41 @@ bool FAcSceneryWinterBroadleafSplitTest::RunTest(const FString&)
 	};
 	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Homogeneous, nullptr,
 		[](uint32 ModelId) { return ModelId == BroadleafModel; },
-		[](const FVector&) { return 0.9f; }, Groups);
+		[](uint32, const FVector&) { return 0.9f; },
+		[](uint32, const FVector&) { return false; }, Groups);
 	TestEqual(TEXT("Homogeneous broadleaf stays one batch"), Groups.Num(), 1);
 	TestFalse(TEXT("Homogeneous broadleaf has no split flag"), Groups[0].bLeafySplitBatch);
+
+	// #8578: oasis broadleaves in a sheltered block take their own batch (the Autumn crown is per component); the
+	// rest split as before. A conifer is never asked.
+	TArray<FAcScenePlacement> Sheltered = {
+		MakePlacement(BroadleafModel, 1, 10.0),
+		MakePlacement(BroadleafModel, 2, 120.0),
+		MakePlacement(BroadleafModel, 3, 20.0),
+		MakePlacement(BroadleafModel, 4, 80.0),
+		MakePlacement(ConiferModel, 5, 120.0),
+	};
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Sheltered, nullptr,
+		[](uint32 ModelId) { return ModelId == BroadleafModel; },
+		[](uint32, const FVector& Pos) { return Pos.X < 50.0 ? 0.8f : 0.05f; },
+		[this, Broadleaf = BroadleafModel](uint32 ModelId, const FVector& Pos)
+		{
+			TestEqual(TEXT("Only the broadleaf is asked about an oasis"), ModelId, Broadleaf);
+			return Pos.X > 100.0;
+		}, Groups);
+	if (!TestEqual(TEXT("Oasis, bare-eligible, leafy-only and conifer batches"), Groups.Num(), 4))
+	{
+		return false;
+	}
+	// The streamer names the oasis batch by its first placement, so it must hold only the oasis tree.
+	TestEqual(TEXT("The oasis batch holds only the oasis tree"), Groups[0].Placements.Num(), 1);
+	TestEqual(TEXT("The oasis batch is the oasis tree's"), Groups[0].Placements[0].PlacementId, 2u);
+	TestFalse(TEXT("The oasis batch keeps the primary split flag"), Groups[0].bLeafySplitBatch);
+	TestEqual(TEXT("The bare-eligible batch keeps its two snowy trees"), Groups[1].Placements.Num(), 2);
+	TestFalse(TEXT("The bare-eligible batch keeps the primary split flag"), Groups[1].bLeafySplitBatch);
+	TestTrue(TEXT("The leafy-only batch still carries its split flag"), Groups[2].bLeafySplitBatch);
+	TestEqual(TEXT("The leafy-only batch holds the sheltered tree"), Groups[2].Placements[0].PlacementId, 4u);
+	TestEqual(TEXT("The conifer keeps its placement"), Groups[3].Placements.Num(), 1);
 	return true;
 }
 #endif

@@ -48,9 +48,33 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 	const int32 SkirtTriangles = 4 * 5 * SamplesPerBlock * 4;
 	TestEqual(TEXT("ground and skirt triangles"), Mesh.Triangles.Num() / 3, GroundTriangles + SkirtTriangles);
 	if (!TestEqual(TEXT("spring data reaches every skirt vertex"), Mesh.SpringMeadow.Num(), Mesh.Positions.Num()) ||
-		!TestEqual(TEXT("autumn data reaches every skirt vertex"), Mesh.AutumnMeadow.Num(), Mesh.Positions.Num()))
+		!TestEqual(TEXT("autumn data reaches every skirt vertex"), Mesh.AutumnMeadow.Num(), Mesh.Positions.Num()) ||
+		!TestEqual(TEXT("water mask reaches every skirt vertex"), Mesh.WaterMask.Num(), Mesh.Positions.Num()))
 	{
 		return false;
+	}
+	TestEqual(TEXT("land vertices stay out of the water mask"), Mesh.WaterMask[0].X, 0.0);
+	{
+		const auto DeepSea = [](uint32, int32, int32, float& OutHeightCm, uint8& OutType)
+		{
+			OutHeightCm = 0.0f;
+			OutType = 20; // WaterDeepSea
+			return true;
+		};
+		FTileMesh SeaMesh;
+		BuildTile(12, 12, Drawn, Window, DeepSea, NoCover, SeaMesh);
+		TestEqual(TEXT("deep sea vertices set water mask"), SeaMesh.WaterMask[0].X, 1.0);
+		TestEqual(TEXT("deep sea vertices set sea mask"), SeaMesh.WaterMask[0].Y, 1.0);
+		const auto FreshWater = [](uint32, int32, int32, float& OutHeightCm, uint8& OutType)
+		{
+			OutHeightCm = 0.0f;
+			OutType = 16; // WaterRunning
+			return true;
+		};
+		FTileMesh RiverMesh;
+		BuildTile(12, 12, Drawn, Window, FreshWater, NoCover, RiverMesh);
+		TestEqual(TEXT("freshwater vertices set water mask"), RiverMesh.WaterMask[0].X, 1.0);
+		TestEqual(TEXT("freshwater vertices clear sea mask"), RiverMesh.WaterMask[0].Y, 0.0);
 	}
 	TestEqual(TEXT("grassland grows even with no winter cover"), Mesh.SpringMeadow[SamplesPerBlock].X, 1.0);
 	TestEqual(TEXT("the marsh stays out of the meadow"), Mesh.SpringMeadow[4 * SamplesPerBlock].X, 0.0);

@@ -228,7 +228,7 @@ namespace AcCore
 
 	// Parse complete records and clear the output on failure. Drawing-only fields are
 	// consumed but omitted from the results.
-	bool DecodeDatGfxObj(const uint8_t* Bytes, size_t Size, FDatGfxObj& OutRecord);
+	AC_CORE_API bool DecodeDatGfxObj(const uint8_t* Bytes, size_t Size, FDatGfxObj& OutRecord);
 	AC_CORE_API bool DecodeDatEnvironment(const uint8_t* Bytes, size_t Size, FDatEnvironment& OutRecord);
 	AC_CORE_API bool DecodeDatEnvironmentDrawing(const uint8_t* Bytes, size_t Size, FDatEnvironment& OutRecord);
 	AC_CORE_API bool DecodeDatEnvCell(const uint8_t* Bytes, size_t Size, FDatEnvCell& OutRecord);

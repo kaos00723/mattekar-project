@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeFramerateCommandTest,
 
 bool FAcNativeFramerateCommandTest::RunTest(const FString& Parameters)
 {
-	for (const TCHAR* Line : {TEXT("/framerate"), TEXT("@FRAMERATE   ")})
+	for (const TCHAR* Line : {TEXT("/framerate"), TEXT("@FRAMERATE   "), TEXT("@fps"), TEXT("/FPS ")})
 	{
 		FAcNativeChatCommand Command;
 		TestTrue(TEXT("The FPS toggle is accepted locally"),
@@ -33,6 +33,14 @@ bool FAcNativeFramerateCommandTest::RunTest(const FString& Parameters)
 			Lines[0].Text == TEXT("Unexpected arguments to @framerate") && Lines[0].bScreen && Lines[0].ChatType == 0x1A);
 	}
 	TestTrue(TEXT("Bad arguments send no server action"), AcEncodeNativeChatCommand(1, BadArguments).empty());
+	FAcNativeChatCommand HelpFps;
+	AcParseNativeChatCommand(TEXT("@help fps"), HelpFps);
+	if (TestTrue(TEXT("@help fps stays local"), HelpFps.Local.IsSet()))
+	{
+		const TArray<FAcNativeGameplayText> Lines = AcAnswerNativeLocalCommand(*HelpFps.Local, {});
+		TestTrue(TEXT("@help fps documents the @framerate entry"), Lines.Num() == 2 &&
+			Lines[1].Text.Contains(TEXT("@framerate - ")));
+	}
 	return true;
 }
 

@@ -1,7 +1,8 @@
 # Neutral item reference renders for image generation and the identity check.
 #   blender -b --factory-startup -P blender_ref_render.py -- <work dir> <setup ids, comma-separated> [resolution]
 # Unlit base colour, orthographic, transparent background, one shared scale across views. Views: front (the
-# broad face), back, left and right (edge-on), and a three-quarter view. Writes <work dir>/refs/.
+# broad face), back, left and right (edge-on), top and bottom (down and up the long axis, for Meshy's Top and
+# Bottom slots), and a three-quarter view. Writes <work dir>/refs/.
 import json
 import os
 import sys
@@ -70,17 +71,21 @@ for setup in setups:
     scene.collection.objects.link(camera_object)
     scene.camera = camera_object
     up = axis(long_axis)
+    # Each view's camera direction from the centre and the image's up. Top looks down the long axis with the
+    # front face at the bottom of the image, as a plan view; bottom looks up it with the front face at the top.
     views = {
-        'front': axis(thin_axis),
-        'back': axis(thin_axis, -1.0),
-        'left': axis(mid_axis),
-        'right': axis(mid_axis, -1.0),
-        'threequarter': (axis(thin_axis) + axis(mid_axis) * 0.8 + axis(long_axis) * 0.25).normalized(),
+        'front': (axis(thin_axis), up),
+        'back': (axis(thin_axis, -1.0), up),
+        'left': (axis(mid_axis), up),
+        'right': (axis(mid_axis, -1.0), up),
+        'top': (axis(long_axis), axis(thin_axis, -1.0)),
+        'bottom': (axis(long_axis, -1.0), axis(thin_axis)),
+        'threequarter': ((axis(thin_axis) + axis(mid_axis) * 0.8 + axis(long_axis) * 0.25).normalized(), up),
     }
-    for name, direction in views.items():
+    for name, (direction, image_up) in views.items():
         camera_object.location = centre + direction * 10.0
         forward = (centre - camera_object.location).normalized()
-        right = forward.cross(up).normalized()
+        right = forward.cross(image_up).normalized()
         camera_object.rotation_euler = Matrix((right, right.cross(forward), -forward)).transposed().to_euler()
         scene.render.filepath = os.path.join(out, f'{setup}_{name}.png')
         bpy.ops.render.render(write_still=True)

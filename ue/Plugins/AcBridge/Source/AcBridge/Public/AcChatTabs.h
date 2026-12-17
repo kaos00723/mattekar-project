@@ -76,6 +76,16 @@ enum class EAcChatKind : uint8
 	CombatSpells,
 	/** chat.spellcasting.mine: the character's own spell words (0x11 whose speaker is the player; #2676). */
 	SpellcastingMine,
+	/**
+	 * plugin.floating1-4: a Decal plugin's line for retail's floating chat window 1-4 (Decal targets 2-5; a VTank
+	 * category that Virindi Chat System routes there). Retail shows it only in that window, never in the main chat,
+	 * so these are in no group: no tab shows them unless its filters name them. Player chat a plugin moves to a
+	 * floating window (a tell) also keeps the server's own line, so it still shows in its own kind.
+	 */
+	PluginFloating1,
+	PluginFloating2,
+	PluginFloating3,
+	PluginFloating4,
 };
 
 /**
@@ -115,6 +125,8 @@ struct FAcChatKindSection
 	const TCHAR* HeadingName = TEXT("");
 	FText Heading;
 	TArray<FAcChatKindRow> Rows;
+	/** Chat Settings lists the section's colours: false when its lines keep their plugin's colour (Plugin windows). */
+	bool bHasColors = true;
 };
 
 /** Pure chat-tab logic: kinds, filter keys, the default tabs, tab ids and names. */
@@ -137,7 +149,7 @@ namespace AcChatTabs
 	 * selects both kinds, so a saved tab naming it shows what it showed); never written.
 	 */
 	inline constexpr const TCHAR* LegacySpellcastingKey = TEXT("chat.spellcasting");
-	inline constexpr int32 KindCount = 21;
+	inline constexpr int32 KindCount = 25;
 	/** Every kind, in EAcChatKind order. */
 	TConstArrayView<EAcChatKind> AllKinds();
 

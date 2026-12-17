@@ -17,6 +17,7 @@ class UAcBridgeSubsystem;
 class UAcEnvironmentInteractionDomain;
 class UAcLegacyViewDomain;
 class UAcSurfaceResponseDomain;
+class UAcTeleportGate;
 class UAcWaterUnderwaterReviewed;
 class UAcWorldStreamer;
 class UMaterialInstanceDynamic;
@@ -262,6 +263,11 @@ public:
 	/** The committed dedicated surface actor's real hidden-in-game state (ADR 0031 P4C OV cert: OV
 	 *  leaves the surface visible/committed-but-covered, never hidden by the water domain). */
 	bool IsDedicatedSurfaceActorHiddenForTesting(uint32 Landblock) const;
+	/** Issue #8567: update sea tile near/far LODs immediately and inspect the active LOD state. */
+	void UpdateSeaMeshLodsForTesting() { UpdateSeaMeshLods(); }
+	bool IsUsingFarSeaLodForTesting(uint32 Landblock) const;
+	int32 GetDedicatedSeaTriangleCountForTesting(uint32 Landblock, bool bFar) const;
+	bool DoesFarSeaMaterialUseWpoForTesting(uint32 Landblock) const;
 #endif
 
 private:
@@ -286,7 +292,9 @@ private:
 	void UnregisterRenditionParticipant();
 
 	void CollectResidentLandblocks(TSet<uint32>& OutLandblocks) const;
-	void PumpStaging(const TSet<uint32>& ResidentLandblocks);
+	// bHolding: a loading hold covers the world, so terrain-derived stages go one a pump (#8607).
+	// HoldFocusLandblock: the arrival when known, staged around nearest first; 0 keeps word order.
+	void PumpStaging(const TSet<uint32>& ResidentLandblocks, bool bHolding = false, uint32 HoldFocusLandblock = 0);
 	void DrainCompletions();
 	void DispatchLandblock(uint32 Landblock);
 	// Issue #1164: synchronously stage one terrain-derived water region (no ACWT payload: the
@@ -303,13 +311,13 @@ private:
 	// one mesh component per ACWT tile, into the already-spawned surface actor.
 	bool PrepareTerrainDerivedDedicatedSurface(
 		FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-		UMaterialInterface& SurfaceMaterial, float Width, float Height,
-		bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
+		UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
+		float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
 		TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError);
 	bool PrepareTiledDedicatedSurface(
 		FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-		UMaterialInterface& SurfaceMaterial, float Width, float Height,
-		bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
+		UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
+		float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
 		TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError);
 	// Decode one ACWT tile's vertex rows into actor-frame positions, normals, UVs, the hover
 	// guard flags, and the per-vertex base z.
@@ -325,6 +333,11 @@ private:
 		const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentContactFrame& Contacts);
 	void InvalidateEnvironmentSeams();
+	// Issue #8567: swap committed sea tiles between the subdivided WPO near mesh and the coarse
+	// wave-free far mesh by camera distance (scaled by WaterQuality, with hysteresis) and publish
+	// the matching WPO taper range to MPC_AcWeather.
+	void UpdateSeaMeshLods();
+	bool TryGetAbsoluteCameraCm(FVector& OutAbsoluteCameraCm) const;
 	// ADR 0031 section 5 neutral/base binding: write the approved WaterSurfaceResponseV1
 	// material inputs into each committed dedicated surface MID from the current published
 	// environment state. Re-samples every frame; invalid state writes the dry baseline.
@@ -397,6 +410,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAcSurfaceResponseDomain> SurfaceResponse = nullptr;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UAcTeleportGate> TeleportGate = nullptr;
+
 	/** Owner of MPC_AcWeather, which carries the WaterWeatherClock the surface master reads
 	 *  (issue #1268: one collection write per frame instead of one per water MID). */
 	UPROPERTY(Transient)
@@ -465,6 +481,9 @@ private:
 	 *  M_AcTerrainSplat read the exact same shallow-to-deep player wake. */
 	TWeakObjectPtr<class UMaterialParameterCollectionInstance> LastMpcWakeCollection;
 	TArray<FLinearColor> LastMpcWakeValues;
+	/** Issue #8567: last WaterFarSeaRangeCm written to MPC_AcWeather (skip unchanged writes). */
+	TWeakObjectPtr<class UMaterialParameterCollectionInstance> LastMpcFarSeaCollection;
+	FLinearColor LastMpcFarSeaRange = FLinearColor(-1.0f, -1.0f, 0.0f, 0.0f);
 	/** Issue #1268: the fast path no longer walks every region. The surface revision (bumped at
 	 *  every MID lifecycle site: prepare, commit, release) stands in for the per-region MID check,
 	 *  and SurfaceResponse's cursor-window revision for the per-region rain cursor query. The

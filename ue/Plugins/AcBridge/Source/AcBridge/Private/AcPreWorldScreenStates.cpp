@@ -143,7 +143,7 @@ void UAcPreWorldScreen::Refresh()
 		}
 	}
 	ApplyWaitingState(!bCreating && IsWaitingState(Model));
-	RefreshLoadDecal(!bCreating);
+	RefreshPluginChoices(!bCreating);
 	if (bCreating)
 	{
 		RefreshCreation();

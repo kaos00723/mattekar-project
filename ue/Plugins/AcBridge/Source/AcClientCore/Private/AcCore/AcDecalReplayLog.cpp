@@ -141,6 +141,20 @@ namespace AcCore
 			Entry.bStamped = true;
 			Entry.Stamp = Stamp;
 		};
+		// The sidecar removes the object. A kept list may still place it: replaying the removal removes that
+		// placement again, so the record stays (as the object's remover) only then.
+		const auto RemoveObject = [this, &Keyed](uint32_t Id)
+		{
+			DropObject(Id);
+			Instances.erase(Id);
+			StateStamps.erase(Id);
+			if (!IsPlacedByList(Id))
+			{
+				return false;
+			}
+			Keyed(EKey::Remover, Id);
+			return true;
+		};
 		bool bKeep = true;
 		bool bRefresh = false;
 		const auto Known = Instances.find(ObjectId);
@@ -196,15 +210,7 @@ namespace AcCore
 				bKeep = false;
 				if (Known == Instances.end() || Known->second == Payload.InstanceSequence)
 				{
-					DropObject(ObjectId);
-					Instances.erase(ObjectId);
-					StateStamps.erase(ObjectId);
-					// A kept list may still place the item: replaying the delete removes that placement again.
-					if (IsPlacedByList(ObjectId))
-					{
-						Keyed(EKey::Remover, ObjectId);
-						bKeep = true;
-					}
+					bKeep = RemoveObject(ObjectId);
 				}
 			}
 			else if constexpr (std::is_same_v<PayloadType, FUpdatePosition>)
@@ -293,6 +299,14 @@ namespace AcCore
 					}
 					break;
 				case EInventoryEventType::Remove:
+					// The bare InventoryRemoveObject, the server's or the session's own release of an object it no
+					// longer sees (#8615): the sidecar removes the object, of any instance, as for a delete.
+					if (const auto* Id = std::get_if<uint32_t>(&Payload.Payload); Id && !Payload.Envelope.EventType)
+					{
+						bKeep = RemoveObject(*Id);
+						break;
+					}
+					[[fallthrough]];
 				case EInventoryEventType::Drop:
 					if (const auto* Id = std::get_if<uint32_t>(&Payload.Payload))
 					{

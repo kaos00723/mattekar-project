@@ -174,11 +174,15 @@ void UAcWorldStreamer::RetireDatOutdoorBlock(uint32 Word)
 		for (int32 Y = FMath::Max(0, BlockY - 1); Y <= FMath::Min(255, BlockY + 1); ++Y)
 		{
 			RetireDatTerrain((X << 8) | Y);
+			if (SpringGroundBlocks.IsValidIndex(X * 256 + Y))
+			{
+				SpringGroundBlocks[X * 256 + Y] = FVector3f(-1.0f); // #8576: count its ground again
+			}
 		}
 	}
-	// #8111: the Spring aridity of every block within its window read this block's old ground; #8155: so did the
-	// Winter shelter, whose window is the same size.
-	static_assert(AcWinterShelter::Radius == AcSpringAridity::Radius);
+	// #8111: the Spring aridity of every block within its windows (ReadRadius, #8576) read this block's old ground;
+	// #8155: so did the Winter shelter, whose own window is no wider and which joins that aridity.
+	static_assert(AcWinterShelter::Radius <= AcSpringAridity::ReadRadius);
 	AcSpringAridity::ForgetAround(SpringAridityBlocks, BlockX, BlockY);
 	AcSpringAridity::ForgetAround(WinterShelterBlocks, BlockX, BlockY);
 	RetireDatOutdoorPlacements(Word);
@@ -227,6 +231,7 @@ void UAcWorldStreamer::ClearDatOutdoorCache()
 	DatOutdoorHeightTable.Reset();
 	DatOutdoorTiles.Reset();
 	SpringAridityBlocks.Reset();
+	SpringGroundBlocks.Reset();
 	WinterShelterBlocks.Reset();
 }
 

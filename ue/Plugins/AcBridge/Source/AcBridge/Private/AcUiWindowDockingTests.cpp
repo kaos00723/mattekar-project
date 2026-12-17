@@ -232,17 +232,18 @@ bool FAcUiDockingPairMatrixTest::RunTest(const FString& Parameters)
 		{false, 1.0f, Left(ERung::GuestShrunk, 755.2, 620), Left(ERung::Defaults, 520, 560),
 			Left(ERung::Defaults, 500, 560), Below(ERung::HostShrunk, 760, 150), 634, Left(ERung::Defaults, 520, 560),
 			Below(ERung::HostShrunk, 760, 150)},
-		// UI Scale 1.25: the Vendor, Crafting and Housing spill over the player column (the Vendor narrowed
-		// to 660); the tray has no room below (the Inventory would go under 480), so it takes the left edge
-		// over the player column, narrowed to 660, unless Crafting holds that edge.
-		{false, 1.25f, Left(ERung::OverPlayerColumn, 660, 620), Left(ERung::OverPlayerColumn, 520, 560),
+		// UI Scale 1.25: Crafting narrows into the room left of the Inventory (its minimum is one slot row's
+		// window); the Vendor and Housing spill over the player column (the Vendor narrowed to 660); the tray
+		// has no room below (the Inventory would go under 480), so it takes the left edge over the player
+		// column, narrowed to 660, unless Crafting holds that edge.
+		{false, 1.25f, Left(ERung::OverPlayerColumn, 660, 620), Left(ERung::GuestShrunk, 376.96, 560),
 			Left(ERung::OverPlayerColumn, 500, 560), Left(ERung::OverPlayerColumn, 660, 190), 680,
-			Left(ERung::OverPlayerColumn, 520, 560), Undocked(EWhy::EdgeHeld)},
-		// UI Scale 1.5: the Vendor and Crafting spill over both columns, Housing over the player column
+			Left(ERung::GuestShrunk, 376.96, 560), Undocked(EWhy::EdgeHeld)},
+		// UI Scale 1.5: the Vendor spills over both columns, Crafting and Housing over the player column
 		// (narrowed to 404); the tray has no room below nor left, and never covers the target.
-		{false, 1.5f, Left(ERung::OverBothColumns, 748, 620), Left(ERung::OverBothColumns, 520, 560),
+		{false, 1.5f, Left(ERung::OverBothColumns, 748, 620), Left(ERung::OverPlayerColumn, 404, 560),
 			Left(ERung::OverPlayerColumn, 404, 560), Undocked(EWhy::NoRoom), 680,
-			Left(ERung::OverBothColumns, 520, 560), Undocked(EWhy::EdgeHeld)},
+			Left(ERung::OverPlayerColumn, 404, 560), Undocked(EWhy::EdgeHeld)},
 		// 3440x1440: layouts 3440x1440, 2580x1080, 2064x864 and 1720x720.
 		{true, 0.75f, Left(ERung::Defaults, 840, 620), Left(ERung::Defaults, 520, 560), Left(ERung::Defaults, 500, 560),
 			Below(ERung::Defaults, 760, 190), 680, Left(ERung::Defaults, 520, 560), Below(ERung::Defaults, 760, 190)},

@@ -517,6 +517,27 @@ bool FAcInputAlternateCameraTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Releasing the alternate binding stops its camera turn while Right is still held"),
 		NativeInput->GetOriginalViewCamera().GetOffset(), NativeTurn);
 	NativeInput->NotifyPhysicalKeyReleased(EKeys::Right);
+
+	// An arrow held through a transition (world entry, focus regain) waits for its release before it turns the camera.
+	UAcBridgeInput* GatedInput = NewObject<UAcBridgeInput>();
+	GatedInput->SetOriginalViewBindingsActive(true, true);
+	const int32 GatedAlternate = Access::AddBinding(*GatedInput, TEXT("camera.alternate_mode"), EKeys::F2);
+	GatedInput->NotifyPhysicalKeyPressed(EKeys::Right);
+	Access::HoldThroughTransition(*GatedInput, EKeys::Right);
+	const FVector GatedStart = GatedInput->GetOriginalViewCamera().GetOffset();
+	FApp::SetDeltaTime(1.0 / 60.0);
+	Access::Press(*GatedInput, GatedAlternate);
+	FApp::SetDeltaTime(PreviousDeltaTime);
+	TestEqual(TEXT("The alternate camera ignores a Right held through a transition"),
+		GatedInput->GetOriginalViewCamera().GetOffset(), GatedStart);
+	GatedInput->NotifyPhysicalKeyReleased(EKeys::Right);
+	FApp::SetDeltaTime(1.0 / 60.0);
+	GatedInput->NotifyPhysicalKeyPressed(EKeys::Right);
+	FApp::SetDeltaTime(PreviousDeltaTime);
+	TestTrue(TEXT("Pressed again after its release, Right turns the camera"),
+		GatedInput->GetOriginalViewCamera().GetOffset().Y > GatedStart.Y);
+	GatedInput->NotifyPhysicalKeyReleased(EKeys::Right);
+	Access::Release(*GatedInput, GatedAlternate);
 	return true;
 }
 

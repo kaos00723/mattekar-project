@@ -426,7 +426,7 @@ void UAcDungeonDressing::DressCell(UStaticMeshComponent& Shell, const FAcEnvCell
 	}
 }
 
-void UAcDungeonDressing::Maintain()
+void UAcDungeonDressing::Maintain(const TSet<uint32>& DesiredEnvCells)
 {
 	if (bRecipeKitsHibernated)
 	{
@@ -439,6 +439,19 @@ void UAcDungeonDressing::Maintain()
 	EditedRecipes.Reset();
 #endif
 	for (UAcDungeonGenerationService* Family : GeneratedFamilies) { Family->Maintain(); }
+	ReleaseUnused(DesiredEnvCells);
+}
+
+void UAcDungeonDressing::ReleaseUnused(const TSet<uint32>& DesiredEnvCells)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (Now < NextReleaseCheck || GeneratedFamilies.IsEmpty() || !Streamer) { return; }
+	NextReleaseCheck = Now + 1.0;
+	TSet<uint32> Streamed;
+	for (const uint32 FullId : DesiredEnvCells) { Streamed.Add(FullId >> 16); }
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Built : Streamer->EnvCellActors) { Streamed.Add(Built.Key >> 16); }
+	for (const TPair<uint32, UAcWorldStreamer::FPendingEnvCellBuild>& Building : Streamer->PendingEnvCellBuilds) { Streamed.Add(Building.Key >> 16); }
+	for (UAcDungeonGenerationService* Family : GeneratedFamilies) { Family->ReleaseUnused(Streamed, Now); }
 }
 
 void UAcDungeonDressing::Prefetch(uint32 LandblockWord)

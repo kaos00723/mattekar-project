@@ -144,7 +144,9 @@ bool FAcSeasonSpringAridTest::RunTest(const FString&)
 	}
 	Terrain[8 * 9 + 0] = 10 << 2; // the far column belongs to the neighbour
 	const FBlockGround Counted = CountBlock(Terrain, 9);
-	TestEqual(TEXT("one column of eight is sand"), Counted.Arid, 0.125f);
+	TestEqual(TEXT("one column of eight is sand"), Counted.Sand, 0.125f);
+	Terrain[2 * 9 + 0] = 13 << 2;
+	TestEqual(TEXT("sedimentary rock is counted apart from sand"), CountBlock(Terrain, 9).Sedimentary, 1.0f / 64.0f);
 	TestEqual(TEXT("one column of eight is sea"), Counted.Land, 0.875f);
 
 	// A synthetic world: desert west of x = 20 with a grass town block at (10, 10); temperate grass east of it; the
@@ -185,9 +187,45 @@ bool FAcSeasonSpringAridTest::RunTest(const FString&)
 		AcSeasonCoverFromBreakup(Load, 0.0f) > 0.5f && AcSeasonCoverFromBreakup(Load, 0.6f) == 0.0f);
 	TestTrue(TEXT("only a partial autumn turn"), AcOasisAutumn(0.0f, Oasis(48)) > 0.0f &&
 		AcOasisAutumn(0.0f, Oasis(48)) < 1.0f);
+	// #8577: the desert's fringe, past the temperate exposure's falloff but short of the oasis ramp, still yellows.
+	for (const float Arid : {0.3f, 0.4f, 0.5f, 1.0f})
+	{
+		TestTrue(TEXT("arid-fringe grass keeps half the Autumn turn"),
+			AcOasisAutumn(AcAutumnExposure(Arid), AcOasisGrass(Arid, 1.0f)) >= 0.5f);
+	}
 	TestEqual(TEXT("temperate grass is not"), Block(30, 10), 0.0f);
 	TestEqual(TEXT("the meadow two blocks behind a beach strip keeps its full green-up"),
 		Sample(32.5 * BlockMeters, 42.5 * BlockMeters, Block), 0.0f);
+
+	// #8576: sedimentary rock is desert ground only near the desert's sand. A synthetic world: sand west of x = 20,
+	// a rocky rim of sedimentary rock over x = 20..39 (Al-Jalima, Khayyaban), temperate grass, then from x = 100 a
+	// sedimentary conifer highland with no sand anywhere near (the Direlands, 0x3074).
+	const auto Rocky = [](int32 X, int32)
+	{
+		if (X < 20)
+		{
+			return FBlockGround{1.0f, 1.0f, 0.0f};
+		}
+		return X < 40 || X >= 100 ? FBlockGround{0.0f, 1.0f, 1.0f} : FBlockGround{0.0f, 1.0f, 0.0f};
+	};
+	const auto RockyBlock = [&Rocky](int32 X, int32 Y) { return BlockValue(X, Y, Rocky); };
+	TestEqual(TEXT("the desert's rocky rim beside the sand is arid"), RockyBlock(22, 0), 1.0f);
+	TestEqual(TEXT("so is rock a few blocks from the sand"), RockyBlock(25, 0), 1.0f);
+	TestEqual(TEXT("rock out of the sand's reach is not"), RockyBlock(30, 0), 0.0f);
+	TestEqual(TEXT("a sedimentary highland far from any sand takes the temperate seasons"), RockyBlock(120, 0), 0.0f);
+	TestEqual(TEXT("no sand at all: the rock is not desert rock"), DesertRock(120, 0, Rocky), 0.0f);
+	TestEqual(TEXT("rock beside the sand is all desert rock"), DesertRock(22, 0, Rocky), 1.0f);
+	for (double Y = 0.0; Y < 4.0; Y += 0.37)
+	{
+		const double EdgeM = 26.0 * BlockMeters;
+		const float West = Sample(EdgeM - 1.0e-4, Y * BlockMeters, RockyBlock);
+		const float East = Sample(EdgeM + 1.0e-4, Y * BlockMeters, RockyBlock);
+		if (FMath::Abs(West - East) > 1.0e-3f)
+		{
+			AddError(FString::Printf(TEXT("a seam where the rock leaves the sand's reach: %.4f against %.4f"), West, East));
+			break;
+		}
+	}
 
 	// No seam: the field is continuous across a landblock edge, where each side reads its own block's corners.
 	for (double Y = 5.0; Y < 15.0; Y += 0.37)
@@ -217,9 +255,11 @@ bool FAcSeasonSpringAridTest::RunTest(const FString&)
 	AcSpringAridity::ForgetAround(Cached, 0, 100);
 	const auto CachedAt = [&Cached](int32 X, int32 Y) { return Cached[X * AcSpringAridity::BlocksPerSide + Y]; };
 	TestTrue(TEXT("the changed block is forgotten"), CachedAt(0, 100) < 0.0f);
-	TestTrue(TEXT("a block at the window's edge is forgotten"), CachedAt(AcSpringAridity::Radius, 100 - AcSpringAridity::Radius) < 0.0f);
-	TestEqual(TEXT("a block past the window keeps its value"), CachedAt(AcSpringAridity::Radius + 1, 100), 0.5f);
-	TestEqual(TEXT("a block past the window keeps its value (north)"), CachedAt(0, 100 + AcSpringAridity::Radius + 1), 0.5f);
+	// #8576: a block's value reads the desert-rock window too, the wider of the two.
+	constexpr int32 Reach = AcSpringAridity::DesertRockRadius;
+	TestTrue(TEXT("a block at the desert-rock window's edge is forgotten"), CachedAt(Reach, 100 - Reach) < 0.0f);
+	TestEqual(TEXT("a block past the window keeps its value"), CachedAt(Reach + 1, 100), 0.5f);
+	TestEqual(TEXT("a block past the window keeps its value (north)"), CachedAt(0, 100 + Reach + 1), 0.5f);
 	return true;
 }
 

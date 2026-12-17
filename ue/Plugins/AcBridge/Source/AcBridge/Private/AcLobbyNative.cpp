@@ -252,8 +252,9 @@ bool UAcLobbyDomain::StartNative(const FString& Host, uint16 Port, const FString
 	const FString AccountScope = AcLocalSettingsScope::DeriveAccountScope(Host, Port, Account);
 	WaitForRetiringNativeAccount(AccountScope);
 	ApplyNativeRynthCoreChoice();
+	// The link opens wherever RynthHost is installed, so a Load RynthCore ticked at character select can connect it.
 	Native->Session = FAcNativeSession::Start(Host, Port, Account, Password, DatDirectory, bOpenDecalEndpoint,
-		AcResolveDatOverlaySourceKey(DatDirectory, DatFolderId));
+		AcResolveDatOverlaySourceKey(DatDirectory, DatFolderId), IsLoadRynthCoreOffered());
 	if (!Native->Session)
 	{
 		SetStatus(NSLOCTEXT("MattekarLobby", "NativeStartup", "Mattekar couldn't start the native session."), EAcUiTone::Negative);
@@ -288,6 +289,16 @@ bool UAcLobbyDomain::StartNative(const FString& Host, uint16 Port, const FString
 	SetStatus(NSLOCTEXT("MattekarLobby", "NativeConnecting", "Connecting to the server..."), EAcUiTone::Normal);
 	Broadcast();
 	return true;
+}
+
+void UAcLobbyDomain::ApplyRunningRynthCoreChoice() const
+{
+	const bool bSessionLive = Phase == EAcLobbyPhase::LoggingIn || Phase == EAcLobbyPhase::Ready
+		|| Phase == EAcLobbyPhase::NativeInWorld;
+	if (Native && Native->Session && bSessionLive && IsNativeBackend())
+	{
+		Native->Session->SetRynthLinkConnect(ApplyNativeRynthCoreChoice());
+	}
 }
 
 void UAcLobbyDomain::ApplyNativeDecalChoice()
@@ -579,7 +590,7 @@ static void ReadDeveloperProfileIndex(const FString& RequestedProfile, FString& 
 	(*Entry)->TryGetStringField(TEXT("server"), OutServer);
 }
 
-bool UAcLobbyDomain::PlayDeveloperProfile(const FString& RequestedProfile)
+bool UAcLobbyDomain::PlayDeveloperProfile(const FString& RequestedProfile, bool bEnterCharacter)
 {
 	if (!IsNativeBackend() || Phase != EAcLobbyPhase::Idle)
 	{
@@ -636,7 +647,17 @@ bool UAcLobbyDomain::PlayDeveloperProfile(const FString& RequestedProfile)
 		return false;
 	}
 	// Load Decal as a player's Play has it.
-	return StartNative(Host, static_cast<uint16>(Port), Account, Password, IsDecalInstalled(),
-		ResolveLoginDatFolder(Host, static_cast<uint16>(Port)));
+	if (!StartNative(Host, static_cast<uint16>(Port), Account, Password, IsDecalInstalled(),
+		ResolveLoginDatFolder(Host, static_cast<uint16>(Port))))
+	{
+		return false;
+	}
+	if (bEnterCharacter)
+	{
+		// As a launcher's -user does: one entry attempt from the first roster, so an unattended run
+		// (a staged perf capture) can reach the world without the pre-world tools.
+		Native->LauncherCharacter = Character;
+	}
+	return true;
 }
 #endif

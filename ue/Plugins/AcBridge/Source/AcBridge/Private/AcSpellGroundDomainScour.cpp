@@ -107,37 +107,228 @@ AcSpellGround::FLaunchClusterResult AcSpellGround::ClassifyLaunchCluster(TConstA
 	Result.SpanEndAbsoluteCm = Centroid + AheadOffset + FVector(Right.X * MaxLat, Right.Y * MaxLat, 0.0);
 	return Result;
 }
+void AcSpellGround::SelectNearestEvents(TConstArrayView<FVector> Positions, const FVector& Eye, double ReachCm,
+	int32 Cap, TArray<int32>& OutIndices)
+{
+	OutIndices.Reset();
+	const double ReachSq = FMath::Square(ReachCm);
+	for (int32 Index = 0; Index < Positions.Num(); ++Index)
+	{
+		if (FVector::DistSquared(Positions[Index], Eye) <= ReachSq)
+		{
+			OutIndices.Add(Index);
+		}
+	}
+	if (OutIndices.Num() > Cap)
+	{
+		OutIndices.Sort([&Positions, &Eye](int32 Left, int32 Right)
+		{
+			return FVector::DistSquared(Positions[Left], Eye) < FVector::DistSquared(Positions[Right], Eye);
+		});
+		OutIndices.SetNum(FMath::Max(Cap, 0));
+		// Back in arrival order, so a bolt's steps in one frame still extend its track from start to end.
+		OutIndices.Sort();
+	}
+}
+
 // Speed at which a track capsule's leading tip sweeps smoothly to its latest observed position (1/s).
 static constexpr float AcSpellGroundTipSweepSpeed = 28.0f;
 // Speed at which an active cast ring eases smoothly outward toward its latest windup target radius (1/s).
 static constexpr float AcSpellGroundCastRingInterpSpeed = 8.5f;
 
+// A quarter of the pool kept free or fading, so a ring's burst of strikes rarely has to cut a clearing off (#8622).
+static int32 AcSpellGroundScourHeadroom(int32 Limit)
+{
+	return FMath::Max(1, Limit / 4);
+}
+
+// Distance from the camera that counts as one second of extra age when choosing which clearing retires first: one
+// 20 m away gives way before one struck twenty seconds earlier at the player's feet.
+static constexpr double AcSpellGroundRetireCmPerSecond = 100.0;
+
+// How far a clearing may widen to take in a strike merged into it.
+static constexpr float AcSpellGroundAbsorbGrowth = 1.25f;
+// Strikes on another level (a bridge, a terrace) never merge into a clearing below.
+static constexpr double AcSpellGroundAbsorbMaxDz = 95.0;
+
+bool UAcSpellGroundDomain::IsScourFree(const FScourRecord& Record, double Now)
+{
+	const double Age = Now - Record.StartSeconds;
+	return Record.Kind == EScourKind::None || Record.StartSeconds < 0.0 || Age < 0.0 || Age >= Record.LifeSeconds;
+}
+
+bool UAcSpellGroundDomain::IsScourFading(const FScourRecord& Record, double Now)
+{
+	return !IsScourFree(Record, Now) &&
+		Record.StartSeconds + Record.LifeSeconds - Now <= AcSpellGround::RetireFadeSeconds + 1e-3;
+}
+
+bool UAcSpellGroundDomain::IsScourPoolTight(double Now, int32 Limit) const
+{
+	const int32 Clamped = FMath::Clamp(Limit, 1, ScourCount);
+	int32 Free = 0;
+	for (int32 Index = 0; Index < Clamped; ++Index)
+	{
+		Free += IsScourFree(Scours[Index], Now) ? 1 : 0;
+	}
+	return Free < AcSpellGroundScourHeadroom(Clamped);
+}
+
+double UAcSpellGroundDomain::ScourRetireScore(const FScourRecord& Record, double Now) const
+{
+	const double Age = Now - Record.StartSeconds;
+	if (!bHaveScourFocus)
+	{
+		return Age;
+	}
+	const FVector Mid = 0.5 * (Record.StartAbsoluteCm + Record.TargetEndAbsoluteCm);
+	return Age + FVector::Dist2D(Mid, ScourFocusAbsCm) / AcSpellGroundRetireCmPerSecond;
+}
+
 int32 UAcSpellGroundDomain::AllocateScourSlot(double Now, int32 ActiveCap)
 {
 	const int32 Limit = FMath::Clamp(ActiveCap, 1, ScourCount);
-	int32 BestIndex = 0;
-	float BestScore = 2.0f;
-	double OldestStart = TNumericLimits<double>::Max();
+	// Only a slot whose clearing has fully refilled: overwriting one still showing, even faintly, pops the snow back
+	// in a frame (#8622).
+	int32 Chosen = INDEX_NONE;
 	for (int32 Index = 0; Index < Limit; ++Index)
 	{
-		const FScourRecord& Record = Scours[Index];
-		const double Age = Now - Record.StartSeconds;
-		if (Record.Kind == EScourKind::None || Record.StartSeconds < 0.0 || Age < 0.0 || Age >= Record.LifeSeconds)
+		if (IsScourFree(Scours[Index], Now))
 		{
-			return Index;
-		}
-		// Recycle the weakest / oldest fading stamp first so a crowded volley stays bounded with minimal visual pop.
-		const float LiveStrength = FMath::Max(Record.InitialStrength, Record.TrackStartStrength)
-			* AcSpellScour::RefillEnvelope(Age, Record.LifeSeconds);
-		if (LiveStrength < BestScore - 0.05f ||
-			(FMath::Abs(LiveStrength - BestScore) <= 0.05f && Record.StartSeconds < OldestStart))
-		{
-			BestScore = LiveStrength;
-			OldestStart = Record.StartSeconds;
-			BestIndex = Index;
+			Chosen = Index;
+			break;
 		}
 	}
-	return BestIndex;
+	if (Chosen != INDEX_NONE)
+	{
+		Scours[Chosen] = FScourRecord{};
+	}
+
+	// Keep headroom: fade the first to retire out now, so the next strikes take their slots once they have refilled
+	// instead of cutting a young clearing off.
+	int32 FreeOrFading = 0;
+	for (int32 Index = 0; Index < Limit; ++Index)
+	{
+		if (Index != Chosen && (IsScourFree(Scours[Index], Now) || IsScourFading(Scours[Index], Now)))
+		{
+			++FreeOrFading;
+		}
+	}
+	for (int32 Deficit = AcSpellGroundScourHeadroom(Limit) - FreeOrFading; Deficit > 0; --Deficit)
+	{
+		int32 Retiring = INDEX_NONE;
+		double RetiringScore = 0.0;
+		for (int32 Index = 0; Index < Limit; ++Index)
+		{
+			const FScourRecord& Record = Scours[Index];
+			if (Index == Chosen || IsScourFree(Record, Now) || IsScourFading(Record, Now))
+			{
+				continue;
+			}
+			const double Score = ScourRetireScore(Record, Now);
+			if (Retiring == INDEX_NONE || Score > RetiringScore)
+			{
+				Retiring = Index;
+				RetiringScore = Score;
+			}
+		}
+		if (Retiring == INDEX_NONE)
+		{
+			break;
+		}
+		// Compress the rest of its refill into the fade, continuing from where it is: a clearing still in its hold
+		// starts healing now, one already healing heals faster.
+		FScourRecord& Record = Scours[Retiring];
+		const double Progress = FMath::Clamp((Now - Record.StartSeconds) / Record.LifeSeconds, 0.25, 0.99);
+		Record.LifeSeconds = AcSpellGround::RetireFadeSeconds / (1.0 - Progress);
+		Record.StartSeconds = Now - Progress * Record.LifeSeconds;
+	}
+	return Chosen;
+}
+
+UAcSpellGroundDomain::FScourRecord& UAcSpellGroundDomain::ClaimScourRecord(double Now, int32 ActiveCap)
+{
+	// Stamps already waiting go first: a new one never takes a slot ahead of them.
+	AdmitPendingScours(Now, ActiveCap);
+	if (PendingScours.IsEmpty())
+	{
+		const int32 Slot = AllocateScourSlot(Now, ActiveCap);
+		if (Slot != INDEX_NONE)
+		{
+			return Scours[Slot];
+		}
+	}
+	// Every clearing is still visible: this one waits for the first to finish fading. The oldest waiting gives way
+	// past a full pool's worth; it has not shown yet, so nothing pops.
+	if (PendingScours.Num() >= ScourCount)
+	{
+		PendingScours.RemoveAt(0);
+	}
+	return PendingScours.AddDefaulted_GetRef();
+}
+
+void UAcSpellGroundDomain::AdmitPendingScours(double Now, int32 Limit)
+{
+	// A stamp that waited out its whole life never shows.
+	PendingScours.RemoveAll([Now](const FScourRecord& Record) { return IsScourFree(Record, Now); });
+	while (!PendingScours.IsEmpty())
+	{
+		const int32 Slot = AllocateScourSlot(Now, Limit);
+		if (Slot == INDEX_NONE)
+		{
+			return;
+		}
+		// Its refill keeps the schedule it was struck with; only its opening sweep starts now, as it first shows.
+		Scours[Slot] = PendingScours[0];
+		Scours[Slot].BirthSeconds = Now;
+		PendingScours.RemoveAt(0);
+	}
+}
+
+bool UAcSpellGroundDomain::AbsorbScour(const FVector& StartGroundAbsCm, const FVector& EndGroundAbsCm, float RadiusCm,
+	float Strength, double LifeSeconds, double Now, int32 Limit)
+{
+	const int32 Clamped = FMath::Clamp(Limit, 1, ScourCount);
+	const FVector Start2D(StartGroundAbsCm.X, StartGroundAbsCm.Y, 0.0);
+	const FVector End2D(EndGroundAbsCm.X, EndGroundAbsCm.Y, 0.0);
+	const double GroundZ = 0.5 * (StartGroundAbsCm.Z + EndGroundAbsCm.Z);
+	int32 Host = INDEX_NONE;
+	double HostReach = 0.0;
+	double HostFit = TNumericLimits<double>::Max();
+	for (int32 Index = 0; Index < Clamped; ++Index)
+	{
+		const FScourRecord& Record = Scours[Index];
+		// A cast ring keeps a lighter eye under the caster, so a strike inside it would lose its clearing.
+		if (IsScourFree(Record, Now) || IsScourFading(Record, Now) || Record.Kind == EScourKind::CastRing ||
+			!(Record.TargetRadiusCm > 1.0f) || FMath::Abs(Record.GroundZ - GroundZ) > AcSpellGroundAbsorbMaxDz)
+		{
+			continue;
+		}
+		const FVector A(Record.StartAbsoluteCm.X, Record.StartAbsoluteCm.Y, 0.0);
+		const FVector B(Record.TargetEndAbsoluteCm.X, Record.TargetEndAbsoluteCm.Y, 0.0);
+		const double Reach = FMath::Max(FMath::PointDistToSegment(Start2D, A, B), FMath::PointDistToSegment(End2D, A, B));
+		const double Fit = Reach / Record.TargetRadiusCm;
+		if (Fit <= 1.0 && Fit < HostFit)
+		{
+			Host = Index;
+			HostReach = Reach;
+			HostFit = Fit;
+		}
+	}
+	if (Host == INDEX_NONE)
+	{
+		return false;
+	}
+	FScourRecord& Record = Scours[Host];
+	Record.TargetRadiusCm = FMath::Max(Record.TargetRadiusCm,
+		FMath::Min(static_cast<float>(HostReach) + 0.6f * RadiusCm, Record.TargetRadiusCm * AcSpellGroundAbsorbGrowth));
+	Record.InitialStrength = FMath::Max(Record.InitialStrength, FMath::Clamp(Strength, 0.0f, 1.0f));
+	// Struck again: the clearing restarts its full refill (its own kind's, or the merged strike's if longer).
+	const double HostLifeSeconds = Record.Kind == EScourKind::FlightTrack ? AcSpellGround::TrackLifeSeconds
+		: AcSpellGround::CraterLifeSeconds;
+	Record.StartSeconds = Now;
+	Record.LifeSeconds = FMath::Max(LifeSeconds, HostLifeSeconds);
+	return true;
 }
 
 float UAcSpellGroundDomain::FindCastRingCurrentRadius(uint64 CasterKey) const
@@ -185,7 +376,7 @@ void UAcSpellGroundDomain::StampCastRingScour(uint64 CasterKey, const FVector& G
 			}
 		}
 	}
-	FScourRecord& Slot = Scours[AllocateScourSlot(Now, Limit)];
+	FScourRecord& Slot = ClaimScourRecord(Now, Limit);
 	Slot = FScourRecord{};
 	Slot.StartAbsoluteCm = GroundAbsCm;
 	Slot.CurrentEndAbsoluteCm = GroundAbsCm;
@@ -214,6 +405,8 @@ void UAcSpellGroundDomain::StampTrackScour(uint32 ObjectId, const FVector& Start
 	}
 	const int32 Limit = FMath::Clamp(ActiveCap, 1, ScourCount);
 	const uint64 Key = static_cast<uint64>(ObjectId);
+	// In a tight pool a bolt keeps extending its one capsule rather than opening a slot per segment.
+	const bool bTight = IsScourPoolTight(Now, Limit);
 	if (Key != 0)
 	{
 		for (int32 Index = 0; Index < Limit; ++Index)
@@ -239,7 +432,7 @@ void UAcSpellGroundDomain::StampTrackScour(uint32 ObjectId, const FVector& Start
 				EndGroundAbsCm.Y - Record.StartAbsoluteCm.Y);
 			const double ExistingLen = Existing.Size();
 			const double NewLen = NewTotal.Size();
-			if (NewLen > AcSpellGroundMaxTrackSegmentCm)
+			if (NewLen > AcSpellGroundMaxTrackSegmentCm && !bTight)
 			{
 				continue;
 			}
@@ -261,7 +454,12 @@ void UAcSpellGroundDomain::StampTrackScour(uint32 ObjectId, const FVector& Start
 			return;
 		}
 	}
-	FScourRecord& Slot = Scours[AllocateScourSlot(Now, Limit)];
+	if (bTight && AbsorbScour(StartGroundAbsCm, EndGroundAbsCm, RadiusCm, Strength, AcSpellGround::TrackLifeSeconds, Now,
+		Limit))
+	{
+		return;
+	}
+	FScourRecord& Slot = ClaimScourRecord(Now, Limit);
 	Slot = FScourRecord{};
 	Slot.StartAbsoluteCm = StartGroundAbsCm;
 	// Start the leading tip partway into the step so the very first frame reads responsive while still sweeping smoothly.
@@ -290,7 +488,13 @@ void UAcSpellGroundDomain::StampCraterScour(const FVector& GroundAbsCm, float Ra
 	{
 		return;
 	}
-	FScourRecord& Slot = Scours[AllocateScourSlot(Now, ActiveCap)];
+	// A ring's strikes land inside its own blast and bolt tracks: in a tight pool they deepen those.
+	if (IsScourPoolTight(Now, ActiveCap) &&
+		AbsorbScour(GroundAbsCm, GroundAbsCm, RadiusCm, Strength, AcSpellGround::CraterLifeSeconds, Now, ActiveCap))
+	{
+		return;
+	}
+	FScourRecord& Slot = ClaimScourRecord(Now, ActiveCap);
 	Slot = FScourRecord{};
 	Slot.StartAbsoluteCm = GroundAbsCm;
 	Slot.CurrentEndAbsoluteCm = GroundAbsCm;
@@ -338,7 +542,13 @@ bool UAcSpellGroundDomain::StampAreaBlastScour(const FVector& StartGroundAbsCm, 
 			return false;
 		}
 	}
-	FScourRecord& Slot = Scours[AllocateScourSlot(Now, Limit)];
+	// A ring cast again where the last one cleared refreshes that clearing.
+	if (IsScourPoolTight(Now, Limit) &&
+		AbsorbScour(Mid, Mid, RadiusCm, Strength, AcSpellGround::CraterLifeSeconds, Now, Limit))
+	{
+		return false;
+	}
+	FScourRecord& Slot = ClaimScourRecord(Now, Limit);
 	Slot = FScourRecord{};
 	Slot.StartAbsoluteCm = StartGroundAbsCm;
 	Slot.CurrentEndAbsoluteCm = EndGroundAbsCm;
@@ -462,6 +672,7 @@ void UAcSpellGroundDomain::PublishScour(UWorld* World, const FVector& Origin, do
 				Scours[Index] = FScourRecord{};
 			}
 		}
+		AdmitPendingScours(Now, Limit);
 		for (int32 Index = 0; Index < Limit; ++Index)
 		{
 			FScourRecord& Record = Scours[Index];

@@ -4,6 +4,7 @@
 
 #include "AcDefaultAnimatedSceneryComponent.generated.h"
 
+class UAcBridgeSubsystem;
 class UAcCharacterPresentationDomain;
 class UAcSeasonDomain;
 class UStaticMeshComponent;
@@ -70,9 +71,14 @@ public:
 	/** Opt this component into Winter hiding at Threshold and apply InitialWinterWeight now. */
 	void ConfigureWinterHide(float Threshold, float InitialWinterWeight);
 
-	/** Derive a deterministic placement threshold and apply InitialWinterWeight now. */
+	/** Derive a deterministic placement threshold and apply InitialWinterWeight now. A placement with retail
+	 *  collision (bCollides) never opts in: it stays drawn in every season (AcSeasonCollisionGuard). */
 	void ConfigureWinterHideForPlacement(uint32 LandblockWord, uint32 ModelId, uint32 PlacementId,
-		const FVector& AcPos, float InitialWinterWeight);
+		const FVector& AcPos, float InitialWinterWeight, bool bCollides);
+
+	/** ConfigureWinterHideForPlacement with the session's presented Winter weight and the model's retail collision. */
+	void ConfigureWinterHideForPlacement(const UAcBridgeSubsystem* Subsystem, uint32 LandblockWord, uint32 ModelId,
+		uint32 PlacementId, const FVector& AcPos);
 
 	/** Update visibility and tick state for the presented Winter weight (0..1). */
 	void ApplyWinterWeight(float WinterWeight);

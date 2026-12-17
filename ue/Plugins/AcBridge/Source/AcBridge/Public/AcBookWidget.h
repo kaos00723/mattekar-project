@@ -64,8 +64,11 @@ protected:
 private:
 	void ApplyTheme();
 	void ApplyPage();
-	/** Show or hide the text area, holding the domain's draft; true when what it shows changed. */
-	bool ApplyEditor(bool bEditable);
+	/**
+	 * Show or hide the text area, holding the domain's draft; true when what it shows changed. On a new page the
+	 * draft replaces the old page's text outright; otherwise the caret keeps its place.
+	 */
+	bool ApplyEditor(bool bEditable, bool bNewPage);
 	void ApplyFooter();
 	void HandlePreviousClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
 	void HandleNextClicked(UAcUiButton& Button, const FAcUiPayload& Payload);

@@ -125,17 +125,34 @@ void UAcPreWorldScreen::HandleLoadDecalChanged(UAcUiCheckBox& CheckBox, bool bIs
 	}
 }
 
-void UAcPreWorldScreen::RefreshLoadDecal(bool bRosterPage)
+void UAcPreWorldScreen::HandleLoadRynthCoreChanged(UAcUiCheckBox& CheckBox, bool bIsChecked, const FAcUiPayload& Payload)
 {
-	if (LoadDecalCheck == nullptr)
+	// A failed save keeps the saved choice: the box goes back to it.
+	if (Domain == nullptr || !Domain->SetLoadRynthCore(bIsChecked))
 	{
-		return;
+		CheckBox.SetIsChecked(Domain != nullptr && Domain->IsLoadRynthCoreChosen());
 	}
-	const bool bOffered = bRosterPage && Domain != nullptr && Domain->IsLoadDecalOffered();
-	LoadDecalCheck->SetVisibility(bOffered ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	if (bOffered && LoadDecalCheck->IsChecked() != Domain->IsLoadDecalChosen())
+}
+
+void UAcPreWorldScreen::RefreshPluginChoices(bool bRosterPage)
+{
+	if (LoadDecalCheck != nullptr)
 	{
-		LoadDecalCheck->SetIsChecked(Domain->IsLoadDecalChosen());
+		const bool bOffered = bRosterPage && Domain != nullptr && Domain->IsLoadDecalOffered();
+		LoadDecalCheck->SetVisibility(bOffered ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (bOffered && LoadDecalCheck->IsChecked() != Domain->IsLoadDecalChosen())
+		{
+			LoadDecalCheck->SetIsChecked(Domain->IsLoadDecalChosen());
+		}
+	}
+	if (LoadRynthCoreCheck != nullptr)
+	{
+		const bool bOffered = bRosterPage && Domain != nullptr && Domain->IsLoadRynthCoreOffered();
+		LoadRynthCoreCheck->SetVisibility(bOffered ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (bOffered && LoadRynthCoreCheck->IsChecked() != Domain->IsLoadRynthCoreChosen())
+		{
+			LoadRynthCoreCheck->SetIsChecked(Domain->IsLoadRynthCoreChosen());
+		}
 	}
 }
 

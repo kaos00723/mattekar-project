@@ -3,6 +3,7 @@
 // for UAcBridgeInput. Split out of AcBridgeInput.cpp (verbatim code motion).
 
 #include "AcBridgeInput.h"
+#include "AcBridgeInputLog.h"
 #include "AcBridgeInputWriter.h"
 #include "AcInputActionCatalog.h"
 #include "AcCore/AcSelectionCycle.h"
@@ -435,7 +436,7 @@ void UAcBridgeInput::NotifyAnalogInput(const FKey& Key, float Value)
 	}
 }
 
-void UAcBridgeInput::BeginPhysicalReleaseGate(const FAcInputBindingSet& NextBindings,
+void UAcBridgeInput::BeginPhysicalReleaseGate(const TCHAR* Source, const FAcInputBindingSet& NextBindings,
 	TConstArrayView<FRuntimeBinding> NativeViewBindings)
 {
 	KeysRequiringRelease.Reset();
@@ -496,6 +497,12 @@ void UAcBridgeInput::BeginPhysicalReleaseGate(const FAcInputBindingSet& NextBind
 	bAwaitingPhysicalRelease = KeysRequiringRelease.Num() > 0 ||
 		AnalogAxesRequiringNeutral.Num() > 0;
 	bReleaseOnlyHeldControls = !NativeViewBindings.IsEmpty();
+	if (bAwaitingPhysicalRelease)
+	{
+		// Name what armed it and what it waits on: a key that never reads released holds its bindings back.
+		UE_LOG(LogAcBridgeInput, Log, TEXT("Release gate armed by %s: %s"), Source,
+			*DescribeGameplayInputSuppression());
+	}
 	if (bReleaseOnlyHeldControls)
 	{
 		CarryNativeViewHolds(NativeViewBindings);

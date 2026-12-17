@@ -25,12 +25,31 @@ namespace AcSeasonVegetation
 	inline constexpr int32 SceneryWinterCoverCustomData = 2;
 	/** Minimum root winter cover for a broadleaf batch to swap to its reduced bare mesh in settled Winter. */
 	inline constexpr float BareTreeRootCoverThreshold = 0.16f;
-	float OrchardWinterCover(const UAcWorldStreamer& Streamer, uint32 Word, uint32 Model,
+	/** The Sho apple tree, the orchard placed in Shoushi and the oases. */
+	inline constexpr uint32 ShoAppleTree = 0x02000322;
+	/**
+	 * Whether a bare-crown broadleaf at landblock-local Root (metres) stands on an oasis and so keeps the oasis's
+	 * seasons in a Winter-sheltered block (#8578). The outright climate-protected landblocks veto it, except for
+	 * the Sho apple orchards.
+	 */
+	bool IsOasisDeciduous(const UAcWorldStreamer& Streamer, uint32 Word, uint32 Model, const FVector& Root);
+	/** Cover, raised to the bare-crown threshold for an oasis broadleaf (IsOasisDeciduous). */
+	float OasisWinterCover(const UAcWorldStreamer& Streamer, uint32 Word, uint32 Model,
 		const FVector& Root, float Cover);
+	/**
+	 * Marks an outdoor deciduous crown (AutumnCrownIndex) or water lily (WaterLilyAutumnIndex) outside protected
+	 * climates. bOasisRoot (IsOasisDeciduous for every placement the component draws) lets an oasis tree in a
+	 * sheltered block turn too (#8578).
+	 */
 	void BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWorldStreamer& Streamer,
-		uint32 LandblockWord, uint32 ModelId);
+		uint32 LandblockWord, uint32 ModelId, bool bOasisRoot = false);
 	// M_ForestTallFern also draws the world's standalone scenery batches.
 	inline constexpr uint32 WorldFern = 0x02001064;
+	/**
+	 * The shrub-stones brush (#8578): fern fronds (M_temperate_world_fern) around a stone (M_ShrubStone). Its fronds
+	 * frost and brown in Winter from the root cover in float 2; its stone reads no instance data.
+	 */
+	inline constexpr uint32 ShrubStonesBrush = 0x0200035F;
 	inline constexpr int32 SceneryFernStandCustomData = 3;
 
 	/** Primitive data, shared by all placements of a Setup. Mirrors seasonal_vegetation_material.SPRING_PALETTE_INDEX. */
@@ -38,6 +57,10 @@ namespace AcSeasonVegetation
 
 	// Eligible broadleaves and their leaf drifts. Mirrors seasonal_vegetation_material.AUTUMN_CROWN_INDEX.
 	inline constexpr int32 AutumnCrownIndex = 15;
+
+	// #8578: a water lily component outside protected climates fades in Autumn. Its own slot, so ponds never count
+	// as leaf-drift crowns (AutumnCrownIndex). Mirrors import_water_lilies.AUTUMN_INDEX.
+	inline constexpr int32 WaterLilyAutumnIndex = 17;
 
 	// M_RuntimeContentSurface also draws unrelated props and characters. Only these
 	// scenery components opt in to reading instance float 2 as a flower's root cover.
@@ -72,30 +95,16 @@ namespace AcSeasonVegetation
 		}
 	}
 
-	/**
-	 * Wetland trees sharing M_SwampYellowLeaves (#8230): the marsh/swamp trees carry decimated fine wood and
-	 * petioles hidden under their leaf canopy and have no connected bare-wood crown, so this family keeps its
-	 * canopy in Winter with sky-exposed snow dusting rather than shedding to floating branches.
-	 */
-	inline bool IsDustedWetlandTree(uint32 ModelId)
-	{
-		switch (ModelId)
-		{
-		case 0x020003ED: case 0x020003EE: case 0x020003EF:
-		case 0x02000A38: case 0x020012FC: case 0x020012FD:
-			return true;
-		default:
-			return false;
-		}
-	}
-
 	inline bool IsWinterBroadleaf(uint32 ModelId)
 	{
 		switch (ModelId)
 		{
 		// Broadleaf trees (bare crowns): the wind broadleaf, the leaf-atlas small broadleaf family,
 		// the Marae, twin-trunk, weeping and birch family (0x020002DC is the small twin's alias), and
-		// the Sho apple tree (a static placement in Shoushi, which reads WinterCap affinity instead).
+		// the Sho apple tree (a static placement in Shoushi, which reads WinterCap affinity instead), and the
+		// wetland trees sharing M_SwampYellowLeaves (#8584). Below the bare-crown cover a wetland tree never sheds:
+		// its leaves stay a dormant, snow-dusted canopy over wood that was only built to sit under them.
+		case 0x020003ED: case 0x020003EE: case 0x020003EF: case 0x02000A38: case 0x020012FC: case 0x020012FD:
 		case 0x02000246: case 0x02000240: case 0x020002F1: case 0x020002F2: case 0x020002F3:
 		case 0x020002F4: case 0x020002F5: case 0x02000251: case 0x020002D7: case 0x020002DC:
 		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x02000322: case 0x02000A35:
@@ -115,9 +124,11 @@ namespace AcSeasonVegetation
 		// The world fern (dieback, M_ForestTallFern). The fern beside the boulder (0x02001065) stays out: its
 		// stone section is M_BiomeStone, which reads float 2 as the dressing's variation seed.
 		case WorldFern:
+		// The shrub-stones brush's fronds frost and brown (#8578).
+		case ShrubStonesBrush:
 			return true;
 		default:
-			return IsWinterBroadleaf(ModelId) || IsDustedWetlandTree(ModelId) || IsDustedConifer(ModelId) ||
+			return IsWinterBroadleaf(ModelId) || IsDustedConifer(ModelId) ||
 				IsGroundFlower(ModelId);
 		}
 	}

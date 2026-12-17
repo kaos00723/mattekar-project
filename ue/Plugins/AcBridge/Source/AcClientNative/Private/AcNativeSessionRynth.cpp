@@ -48,7 +48,8 @@ void FAcNativeSessionWorker::OpenRynthLink()
 	Hello.Plugins = RynthPlugins;
 	Hello.Units = TEXT("metric");
 	RynthLink = MakeUnique<FAcNativeRynthLink>(Sockets, MoveTemp(Hello));
-	UE_LOG(LogAcNativeRynth, Log, TEXT("RynthLink is on: the session connects to a RynthHost when one runs."));
+	UE_LOG(LogAcNativeRynth, Log, TEXT("RynthLink is open: the session connects to a RynthHost when one runs and %s."),
+		bRynthLinkConnect.load() ? TEXT("Load RynthCore is on") : TEXT("once Load RynthCore is turned on"));
 }
 
 void FAcNativeSessionWorker::ObserveRynthPhase(EAcNativeSessionPhase InPhase, EAcNativeSessionPhase PreviousPhase)
@@ -131,6 +132,7 @@ bool FAcNativeSessionWorker::RequestChatCoordinateClick(double NorthSouth, doubl
 void FAcNativeSessionWorker::PumpRynthLink(double Now)
 {
 	FAcRynthLinkRequests Requests;
+	RynthLink->SetConnectAllowed(bRynthLinkConnect.load());
 	RynthLink->Pump(Now, Requests);
 	const bool bConnected = RynthLink->IsConnected();
 	if (bConnected != bRynthWasConnected)

@@ -196,6 +196,46 @@ namespace AcScreenshot
 		return true;
 	}
 
+	// HighResShot marks the viewport (a protected FViewport flag with no accessor) and becomes GIsHighResScreenshot
+	// only when that viewport next draws. A member pointer taken through a derived type reads it.
+	struct FHighResScreenshotFlag final : FViewport
+	{
+		static bool IsPending(const FViewport& Viewport)
+		{
+			return Viewport.*(&FHighResScreenshotFlag::bTakeHighResScreenShot);
+		}
+	};
+
+	static bool IsHighResScreenshotPending(const FViewport& Viewport)
+	{
+		return FHighResScreenshotFlag::IsPending(Viewport);
+	}
+
+	// The scene alone, before Slate draws on it. PIE renders into a separate target that holds the scene between
+	// frames, so it reads back at any time. A -game viewport renders straight into the window's back buffer, which
+	// it holds only inside its own Draw and which Slate then paints the HUD over: outside Draw it has no texture
+	// to read (#8617). There, draw the viewport once more without presenting and read it as the engine's own
+	// screenshot does, once the scene is drawn and before the frame ends.
+	static bool ReadSceneOnlyPixels(FSceneViewport& Scene, TArray<FColor>& OutPixels, const FIntRect& Rect)
+	{
+		if (static_cast<const ISlateViewport&>(Scene).UseSeparateRenderTarget())
+		{
+			return GetViewportScreenShot(&Scene, OutPixels, Rect);
+		}
+		bool bRead = false;
+		const FDelegateHandle Rendered = UGameViewportClient::OnViewportRendered().AddLambda(
+			[&Scene, &OutPixels, &Rect, &bRead](FViewport* Drawn)
+			{
+				if (Drawn == &Scene && !bRead)
+				{
+					bRead = GetViewportScreenShot(&Scene, OutPixels, Rect);
+				}
+			});
+		Scene.Draw(/*bShouldPresent*/ false);
+		UGameViewportClient::OnViewportRendered().Remove(Rendered);
+		return bRead;
+	}
+
 	bool CaptureGameViewportPixels(UGameViewportClient* Client, const FMode& Mode, TArray<FColor>& OutPixels,
 		FIntPoint& OutSize, FString& OutError)
 	{
@@ -235,8 +275,17 @@ namespace AcScreenshot
 		}
 		else
 		{
+			// The extra draw that reads a -game viewport also runs ProcessScreenShots, which would serve and clear
+			// a queued engine screenshot (a burst's or HighResShot's) a frame early: leave the queue alone.
+			if (!static_cast<const ISlateViewport&>(*Scene).UseSeparateRenderTarget()
+				&& (FScreenshotRequest::IsScreenshotRequested() || GIsHighResScreenshot || GIsDumpingMovie
+					|| IsHighResScreenshotPending(*Scene)))
+			{
+				OutError = TEXT("engine_screenshot_pending: an engine screenshot is queued for the next frame; retry");
+				return false;
+			}
 			Size = Scene->GetSizeXY();
-			bRead = GetViewportScreenShot(Scene, Bitmap, FIntRect(FIntPoint::ZeroValue, Size));
+			bRead = ReadSceneOnlyPixels(*Scene, Bitmap, FIntRect(FIntPoint::ZeroValue, Size));
 		}
 		const int64 Pixels = static_cast<int64>(Size.X) * Size.Y;
 		if (!bRead || Pixels <= 0 || Bitmap.Num() < Pixels)

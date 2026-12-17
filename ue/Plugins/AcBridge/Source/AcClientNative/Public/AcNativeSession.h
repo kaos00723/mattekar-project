@@ -21,10 +21,13 @@ public:
 	 * Takes the password for this one attempt and clears the caller's string. bDecalEndpoint opens the
 	 * local endpoint a Decal plugin host attaches to (where Decal is installed, so a Load Decal ticked at
 	 * character select can still start one; -MattekarNativeDecal forces it). Plugins see chat and prompts
-	 * first only while SetDecalHostActive says a host runs.
+	 * first only while SetDecalHostActive says a host runs. bRynthLinkEndpoint opens the RynthLink the same way
+	 * (where RynthHost is installed, so a Load RynthCore ticked at character select can still connect it);
+	 * ac.Native.RynthLink decides whether it connects at login, and SetRynthLinkConnect changes that later.
 	 */
 	static TUniquePtr<FAcNativeSession> Start(const FString& Host, uint16 Port, const FString& Account,
-		FString& Password, const FString& DatDirectory, bool bDecalEndpoint, const FString& OverlaySourceKey = {});
+		FString& Password, const FString& DatDirectory, bool bDecalEndpoint, const FString& OverlaySourceKey = {},
+		bool bRynthLinkEndpoint = false);
 	~FAcNativeSession();
 
 	bool Poll(FAcNativeSessionUpdate& InOutUpdate) const;
@@ -144,6 +147,8 @@ public:
 	 * straight on rather than wait for plugins to see them first. -MattekarNativeDecal keeps it on.
 	 */
 	void SetDecalHostActive(bool bActive);
+	/** Whether the RynthLink the session opened may connect to RynthHost (-MattekarRynthLink keeps it on). */
+	void SetRynthLinkConnect(bool bConnect);
 	/**
 	 * #7283: how remote creatures treat each other (AcCore::ERemoteCreatureSeparation as a byte; 0 is retail), and the
 	 * soft variants' ease (ac.Crowd.Separation.*).
