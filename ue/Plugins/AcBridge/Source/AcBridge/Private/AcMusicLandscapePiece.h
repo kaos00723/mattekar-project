@@ -284,12 +284,25 @@ inline constexpr FAcLandscapeTrack AcSnowCrispPassTrack{192, 2, 4, 4, 16, 4, 4, 
 // "Northern Gale": D Aeolian snowfields trek, 6/8 at dotted-quarter = 98, six twenty-four-bar
 // statements (about 176 s) and eight rest bars (about 10 s).
 inline constexpr FAcLandscapeTrack AcSnowNorthernGaleTrack{294, 3, 6, 8, 24, 6, 8, 0, 6};
+// Marsh's approved score ("Still water": 9/8 at dotted-quarter = 50, seven seven-bar statements
+// and three rest bars, about 187 s total) plus three alternate tracks for a four-track rotation:
+inline constexpr FAcLandscapeTrack AcMarshApprovedTrack{150, 3, 9, 8, 7, 7, 3, 0, 9};
+// "Misty Bayou": D Mixolydian dawn wetlands, 3/4 at quarter = 62, five twelve-bar statements
+// (about 174 s) and four rest bars (about 12 s).
+inline constexpr FAcLandscapeTrack AcMarshMistyBayouTrack{124, 2, 3, 4, 12, 5, 4, 0, 6};
+// "Reed & Lantern": D Dorian boardwalk folk, 4/4 at quarter = 84, four sixteen-bar statements
+// (about 183 s) and four rest bars (about 11 s).
+inline constexpr FAcLandscapeTrack AcMarshReedAndLanternTrack{168, 2, 4, 4, 16, 4, 4, 0, 8};
+// "Bogland Trail": G Mixolydian (a fourth above D) wetland causeway, 6/8 at dotted-quarter = 94,
+// six twenty-four-bar statements (about 184 s) and eight rest bars (about 10 s).
+inline constexpr FAcLandscapeTrack AcMarshBoglandTrailTrack{282, 3, 6, 8, 24, 6, 8, 5, 6};
 
-// How many tracks a biome's pieces take turns between: five for Forest, Desert and Snow, three for
-// Grassland and Highlands (the approved score first), one elsewhere.
+// How many tracks a biome's pieces take turns between: five for Forest, Desert and Snow, four for
+// Marsh, three for Grassland and Highlands (the approved score first), one elsewhere.
 inline int32 GetAcLandscapeTrackCount(EAcMusicBiome Biome)
 {
 	return (Biome == EAcMusicBiome::Forest || Biome == EAcMusicBiome::Desert || Biome == EAcMusicBiome::Snow) ? 5
+		: Biome == EAcMusicBiome::Marsh ? 4
 		: (Biome == EAcMusicBiome::Grassland || Biome == EAcMusicBiome::Highlands) ? AcRegionThemes : 1;
 }
 
@@ -317,6 +330,11 @@ inline const FAcLandscapeTrack& GetAcLandscapeTrack(EAcMusicBiome Biome, int32 T
 	{
 		return Track == 1 ? AcSnowSunlitSnowfieldTrack : Track == 2 ? AcSnowFrozenRidgeTrack
 			: Track == 3 ? AcSnowCrispPassTrack : Track == 4 ? AcSnowNorthernGaleTrack : AcApprovedLandscapeTrack;
+	}
+	if (Biome == EAcMusicBiome::Marsh)
+	{
+		return Track == 1 ? AcMarshMistyBayouTrack : Track == 2 ? AcMarshReedAndLanternTrack
+			: Track == 3 ? AcMarshBoglandTrailTrack : AcMarshApprovedTrack;
 	}
 	return AcApprovedLandscapeTrack;
 }
@@ -416,11 +434,27 @@ inline constexpr FAcLandscapeTrack AcDelveSunkenCloisterTrack{128, 2, 4, 4, 10, 
 // "Torchlit Descent": 4/4 at quarter = 106, D Dorian, five sixteen-bar statements (about 181 s)
 // and four rest bars (about 9 s).
 inline constexpr FAcLandscapeTrack AcDelveTorchlitDescentTrack{212, 2, 4, 4, 16, 5, 4, 0, 8};
+// Ancient dungeon rotation: the approved 6/8 bowed-bass/organ procession track plus four
+// contrasting Empyrean-ruin tracks (five tracks total).
+// Approved Ancient: 6/8 at dotted-quarter = 96, seven twenty-bar statements (175 s) and eight rest bars (10 s).
+inline constexpr FAcLandscapeTrack AcAncientApprovedTrack{288, 3, 6, 8, 20, 7, 8, 0, 6};
+// "Yalain Cloister": 3/4 at quarter = 66, D Dorian, five twelve-bar statements (about 164 s)
+// and four rest bars (about 11 s).
+inline constexpr FAcLandscapeTrack AcAncientYalainCloisterTrack{132, 2, 3, 4, 12, 5, 4, 0, 6};
+// "Sunken Reliquary": 4/4 at quarter = 74, D Lydian, four twelve-bar statements (about 156 s)
+// and three rest bars (about 10 s).
+inline constexpr FAcLandscapeTrack AcAncientSunkenReliquaryTrack{148, 2, 4, 4, 12, 4, 3, 0, 8};
+// "Falatacot Procession": 4/4 at quarter = 82, D Aeolian, five twelve-bar statements (about 176 s)
+// and three rest bars (about 9 s).
+inline constexpr FAcLandscapeTrack AcAncientFalatacotProcessionTrack{164, 2, 4, 4, 12, 5, 3, 0, 8};
+// "Obsidian Steps": 6/8 at dotted-quarter = 86, E Dorian (a whole step above D), five
+// twenty-four-bar statements (about 167 s) and seven rest bars (about 10 s).
+inline constexpr FAcLandscapeTrack AcAncientObsidianStepsTrack{258, 3, 6, 8, 24, 5, 7, 2, 6};
 
 // The scores whose pieces take turns between tracks, each with its own place in its pieces.
 enum class EAcMusicRotation : int32
 {
-	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Desert, Snow, Delve, Count
+	Grassland, Highlands, StoneBelow, ResinDark, Aluvian, Sho, Gharundim, NorthernDirelands, Forest, Citadel, Cavern, Desert, Snow, Delve, Marsh, Ancient, Count
 };
 inline constexpr int32 AcMusicRotations = static_cast<int32>(EAcMusicRotation::Count);
 
@@ -430,20 +464,21 @@ inline bool DoesAcRotationRestartOnEntry(EAcMusicRotation Rotation)
 {
 	return Rotation == EAcMusicRotation::StoneBelow || Rotation == EAcMusicRotation::ResinDark
 		|| Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
-		|| Rotation == EAcMusicRotation::Delve
+		|| Rotation == EAcMusicRotation::Delve || Rotation == EAcMusicRotation::Ancient
 		|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
 		|| Rotation == EAcMusicRotation::Gharundim;
 }
 
-// How many tracks a rotation's pieces take turns between: five for Forest, Desert, Snow and Delve,
-// four for Citadel, Cavern and each town culture, else three.
+// How many tracks a rotation's pieces take turns between: five for Forest, Desert, Snow, Delve
+// and Ancient, four for Marsh, Citadel, Cavern and each town culture, else three.
 inline int32 GetAcRotationTrackCount(EAcMusicRotation Rotation)
 {
 	return (Rotation == EAcMusicRotation::Forest || Rotation == EAcMusicRotation::Desert
-		|| Rotation == EAcMusicRotation::Snow || Rotation == EAcMusicRotation::Delve) ? 5
-		: (Rotation == EAcMusicRotation::Citadel || Rotation == EAcMusicRotation::Cavern
-			|| Rotation == EAcMusicRotation::Aluvian || Rotation == EAcMusicRotation::Sho
-			|| Rotation == EAcMusicRotation::Gharundim)
+		|| Rotation == EAcMusicRotation::Snow || Rotation == EAcMusicRotation::Delve
+		|| Rotation == EAcMusicRotation::Ancient) ? 5
+		: (Rotation == EAcMusicRotation::Marsh || Rotation == EAcMusicRotation::Citadel
+			|| Rotation == EAcMusicRotation::Cavern || Rotation == EAcMusicRotation::Aluvian
+			|| Rotation == EAcMusicRotation::Sho || Rotation == EAcMusicRotation::Gharundim)
 		? 4 : AcRegionThemes;
 }
 
@@ -456,6 +491,7 @@ inline const FAcLandscapeTrack& GetAcRotationTrack(EAcMusicRotation Rotation, in
 	case EAcMusicRotation::Forest: return GetAcLandscapeTrack(EAcMusicBiome::Forest, Track);
 	case EAcMusicRotation::Desert: return GetAcLandscapeTrack(EAcMusicBiome::Desert, Track);
 	case EAcMusicRotation::Snow: return GetAcLandscapeTrack(EAcMusicBiome::Snow, Track);
+	case EAcMusicRotation::Marsh: return GetAcLandscapeTrack(EAcMusicBiome::Marsh, Track);
 	case EAcMusicRotation::StoneBelow:
 		return Track == 1 ? AcStoneSunkenHallTrack : Track == 2 ? AcStoneTorchbearersTrack : AcApprovedLandscapeTrack;
 	case EAcMusicRotation::ResinDark:
@@ -470,6 +506,10 @@ inline const FAcLandscapeTrack& GetAcRotationTrack(EAcMusicRotation Rotation, in
 		return Track == 1 ? AcDelveVaultedArchiveTrack : Track == 2 ? AcDelveLanternProwlTrack
 			: Track == 3 ? AcDelveSunkenCloisterTrack : Track == 4 ? AcDelveTorchlitDescentTrack
 			: AcDelveApprovedTrack;
+	case EAcMusicRotation::Ancient:
+		return Track == 1 ? AcAncientYalainCloisterTrack : Track == 2 ? AcAncientSunkenReliquaryTrack
+			: Track == 3 ? AcAncientFalatacotProcessionTrack : Track == 4 ? AcAncientObsidianStepsTrack
+			: AcAncientApprovedTrack;
 	case EAcMusicRotation::Aluvian:
 		return Track == 1 ? AcAluvianLamplightTrack : Track == 2 ? AcAluvianFairDayTrack
 			: Track == 3 ? AcAluvianLuteWalkTrack : AcAluvianMarketTrack;

@@ -58,8 +58,8 @@ UAcChatLineText* UAcChatWidget::EnsureLogLine(int32 Index)
 	{
 		UAcChatLineText* Block = WidgetTree->ConstructWidget<UAcChatLineText>(UAcChatLineText::StaticClass(),
 			FName(*FString::Printf(TEXT("ChatLogLine%d"), LogLineBlocks.Num())));
-		// The font follows Text Scale; the colour is the line's, painted here (never the legacy colour match).
-		AcTextStyle::RegisterControlFont(Block, AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud, 12);
+		// The font follows Text Scale on the sans-serif chat face; the colour is the line's, painted here.
+		AcTextStyle::RegisterControlFont(Block, AcTextStyle::EAcTextRole::Chat, AcTextStyle::EAcTextSurface::Hud, 12);
 		Block->SetVisibility(ESlateVisibility::Collapsed);
 		Block->SetAutoWrapText(true);
 		// v109 carries lines up to 2 KB: an unbroken run (a long link or id list) breaks per character

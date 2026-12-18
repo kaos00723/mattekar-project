@@ -52,6 +52,7 @@
 #include "AcBridgeLog.h"
 #include "AcUiBrandImage.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiKitMetrics.h"
@@ -150,6 +151,103 @@ void UAcPreWorldScreen::PaintCodexSurfaces()
 		KickerFont.LetterSpacing = 300;
 		RosterBrandKicker->SetFont(KickerFont);
 	}
+	ApplyScrollBarTheme();
+	if (AppearanceEditor != nullptr)
+	{
+		AppearanceEditor->RefreshChoiceRowSizing();
+	}
+	// Any presentation refresh (theme, contrast, Text Scale) can change brand/text metrics and needs a settle pass.
+	bLayoutSettlePending = true;
+	ApplyActionSpacing();
+}
+
+void UAcPreWorldScreen::ApplyActionSpacing()
+{
+	const float ThemeGap = AcUiTheme::Get().Refs.Size.ButtonGap;
+	const bool bUseTheme = ThemeGap > 0.0f;
+	const float BottomExtra = bUseTheme ? 8.0f : 0.0f;
+	if (RosterActions)
+	{
+		const float Gap = bUseTheme ? ThemeGap : 6.0f;
+		const int32 Count = RosterActions->GetChildrenCount();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (UWidget* Child = RosterActions->GetChildAt(Index))
+			{
+				if (UHorizontalBoxSlot* ActionSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				{
+					const bool bLast = bUseTheme && Index == Count - 1;
+					ActionSlot->SetPadding(FMargin(0.0f, 0.0f, bLast ? 0.0f : Gap, 0.0f));
+				}
+			}
+		}
+		if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(RosterActions->Slot))
+		{
+			RowSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomExtra));
+		}
+	}
+	if (CreationActions)
+	{
+		const float HalfGap = bUseTheme ? ThemeGap * 0.5f : 3.0f;
+		for (int32 Index = 0; Index < CreationActions->GetChildrenCount(); ++Index)
+		{
+			if (UWidget* Child = CreationActions->GetChildAt(Index))
+			{
+				if (UHorizontalBoxSlot* ActionSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				{
+					ActionSlot->SetPadding(FMargin(HalfGap, 3.0f));
+				}
+			}
+		}
+		if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(CreationActions->Slot))
+		{
+			RowSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomExtra));
+		}
+	}
+	if (DeleteConfirmationActions)
+	{
+		const float HalfGap = bUseTheme ? ThemeGap * 0.5f : 4.0f;
+		for (int32 Index = 0; Index < DeleteConfirmationActions->GetChildrenCount(); ++Index)
+		{
+			if (UWidget* Child = DeleteConfirmationActions->GetChildAt(Index))
+			{
+				if (UHorizontalBoxSlot* ActionSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				{
+					ActionSlot->SetPadding(FMargin(HalfGap, 4.0f));
+				}
+			}
+		}
+	}
+}
+
+bool UAcPreWorldScreen::ApplyScrollBarTheme()
+{
+	bool bChanged = false;
+	const auto SyncScroll = [&bChanged](UScrollBox* Scroll, bool& bSkinned)
+	{
+		if (!Scroll)
+		{
+			return;
+		}
+		if (AcUiKitStyle::ApplyScrollBarSkin(*Scroll, EAcUiScrollLook::Standard))
+		{
+			bChanged |= !bSkinned;
+			bSkinned = true;
+			return;
+		}
+		if (!bSkinned)
+		{
+			return;
+		}
+		bSkinned = false;
+		bChanged = true;
+		const UScrollBox* Defaults = GetDefault<UScrollBox>();
+		Scroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+		Scroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	};
+	SyncScroll(RosterScroll, bRosterScrollSkinned);
+	SyncScroll(CreationSkillDetailScroll, bSkillDetailScrollSkinned);
+	return bChanged;
 }
 
 UVerticalBox* UAcPreWorldScreen::BuildFrame()
@@ -358,14 +456,17 @@ void UAcPreWorldScreen::BuildRosterBrand(UHorizontalBox* MainContent)
 	RosterBrandColumn =
 		WidgetTree->ConstructWidget<UVerticalBox>(
 			UVerticalBox::StaticClass(), TEXT("PreWorldRosterBrandColumn"));
+	// Clip to its own column share so oversized brand or character text can never paint across Quit or off-screen.
+	RosterBrandColumn->SetClipping(EWidgetClipping::ClipToBounds);
 	UHorizontalBoxSlot* RosterBrandSlot =
 		MainContent->AddChildToHorizontalBox(RosterBrandColumn);
 	// The brand is decoration; give the character-select controls (and their five-button
-	// action row) the larger share of the width.
+	// action row) the larger share of the width. Fill horizontally so children wrap within the column rather than
+	// overhanging symmetrically from HAlign_Center.
 	FSlateChildSize BrandSize(ESlateSizeRule::Fill);
 	BrandSize.Value = 0.5f;
 	RosterBrandSlot->SetSize(BrandSize);
-	RosterBrandSlot->SetHorizontalAlignment(HAlign_Center);
+	RosterBrandSlot->SetHorizontalAlignment(HAlign_Fill);
 	RosterBrandSlot->SetVerticalAlignment(VAlign_Center);
 	// The Codex block (ADR 0046 section 3, ADR 0007): the emblem on a vellum plate (its ink hooves
 	// would vanish on the dark ground), the wordmark over a gilt double rule, the tagline, then the
@@ -398,24 +499,27 @@ void UAcPreWorldScreen::BuildRosterBrand(UHorizontalBox* MainContent)
 	RosterBrandFit->SetContent(BrandLockup);
 	RosterBrandColumn->AddChildToVerticalBox(RosterBrandFit)->
 		SetHorizontalAlignment(HAlign_Fill);
-	USizeBox* BrandRuleWidth = WidgetTree->ConstructWidget<USizeBox>(
+	BrandRuleWidth = WidgetTree->ConstructWidget<USizeBox>(
 		USizeBox::StaticClass(), TEXT("PreWorldBrandRuleWidth"));
 	BrandRuleWidth->SetWidthOverride(260.0f);
 	BrandRuleWidth->SetContent(AcPreWorldScreenPrivate::MakeBrandDoubleRule(*WidgetTree, TEXT("PreWorldBrandRule")));
 	UVerticalBoxSlot* BrandRuleSlot = RosterBrandColumn->AddChildToVerticalBox(BrandRuleWidth);
 	BrandRuleSlot->SetHorizontalAlignment(HAlign_Center);
 	BrandRuleSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
-	UTextBlock* BrandTagline = AcTextStyle::MakeText(
+	BrandTagline = AcTextStyle::MakeText(
 		WidgetTree, TEXT("PreWorldRosterBrandTagline"),
 		FText::FromString(TEXT("A familiar world, seen anew.")),
 		AcTextStyle::EAcTextRole::Caption, 18);
 	BrandTagline->SetJustification(ETextJustify::Center);
+	BrandTagline->SetAutoWrapText(true);
 	RosterBrandColumn->AddChildToVerticalBox(BrandTagline)->SetPadding(
 		FMargin(0.0f, 10.0f, 0.0f, 0.0f));
 	RosterBrandSelectionText = AcTextStyle::MakeText(
 		WidgetTree, TEXT("PreWorldRosterBrandSelection"), FText(),
 		AcTextStyle::EAcTextRole::Identity, 26);
 	RosterBrandSelectionText->SetJustification(ETextJustify::Center);
+	RosterBrandSelectionText->SetAutoWrapText(true);
+	RosterBrandSelectionText->SetWrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping);
 	RosterBrandColumn->AddChildToVerticalBox(
 		RosterBrandSelectionText)->SetPadding(
 			FMargin(0.0f, 22.0f, 0.0f, 0.0f));
@@ -471,6 +575,7 @@ void UAcPreWorldScreen::BuildBrandEmblem()
 	FSlateBrush EmblemBrush;
 	if (AcUiBrandImage::MakeEmblemBrush(AcUiBrandImage::BrandDirectory(), EmblemSize, EmblemBrush))
 	{
+		bHasBrandEmblem = true;
 		BrandEmblem->SetBrush(EmblemBrush);
 		// In Winter the mattekar wears a hat (#8196); without the hat's file it is the emblem alone.
 		BrandEmblemPlate->SetContent(BuildEmblemWithHat(*BrandEmblem, EmblemSize));
@@ -479,6 +584,7 @@ void UAcPreWorldScreen::BuildBrandEmblem()
 	}
 	else
 	{
+		bHasBrandEmblem = false;
 		// Without its file only the plate goes; the wordmark still names the game.
 		BrandEmblemPlate->SetVisibility(ESlateVisibility::Collapsed);
 	}
@@ -660,10 +766,10 @@ void UAcPreWorldScreen::BuildRosterActions(UVerticalBox* ControlsColumn)
 	RynthCoreSlot->SetHorizontalAlignment(HAlign_Left);
 	RynthCoreSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, 0.0f, 0.0f, 10.0f));
 
-	UHorizontalBox* Actions =
+	RosterActions =
 		WidgetTree->ConstructWidget<UHorizontalBox>(
 			UHorizontalBox::StaticClass(), TEXT("PreWorldActions"));
-	ControlsColumn->AddChildToVerticalBox(Actions);
+	ControlsColumn->AddChildToVerticalBox(RosterActions);
 	EnterButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldEnter"),
 		NSLOCTEXT("MattekarPreWorld", "Enter", "Enter world"), EAcUiButtonRole::Primary);
 	CreateButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldCreate"),
@@ -684,7 +790,7 @@ void UAcPreWorldScreen::BuildRosterActions(UVerticalBox* ControlsColumn)
 		{EnterButton, CreateButton, DeleteButton, RestoreButton, SettingsButton, ServerListButton, QuitButton})
 	{
 		UHorizontalBoxSlot* ActionSlot =
-			Actions->AddChildToHorizontalBox(Button);
+			RosterActions->AddChildToHorizontalBox(Button);
 		ActionSlot->SetPadding(FMargin(0.0f, 0.0f, 6.0f, 0.0f));
 		ActionSlot->SetSize(
 			FSlateChildSize(ESlateSizeRule::Fill));
@@ -762,7 +868,7 @@ void UAcPreWorldScreen::BuildDeleteConfirmation(UVerticalBox* ControlsColumn)
 	DeleteConfirmationBox->AddChildToVerticalBox(
 		DeleteNameBox)->SetPadding(
 			FMargin(0.0f, 0.0f, 0.0f, 6.0f));
-	UHorizontalBox* DeleteConfirmationActions =
+	DeleteConfirmationActions =
 		WidgetTree->ConstructWidget<UHorizontalBox>(
 			UHorizontalBox::StaticClass(),
 			TEXT("PreWorldDeleteConfirmationActions"));

@@ -23,6 +23,7 @@ namespace AcUiThemeFonts
 		Display,
 		Prose,
 		Functional,
+		Chat,
 	};
 
 	/**

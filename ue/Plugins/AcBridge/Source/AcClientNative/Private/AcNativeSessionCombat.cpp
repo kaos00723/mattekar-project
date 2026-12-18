@@ -206,15 +206,6 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast sent spell=%u target=0x%08X sequence=%u"), SpellId,
 			Cast.Outcome == AcCore::ESpellCastOutcome::SendTargeted ? Cast.TargetId : 0u, Sequence);
 		CastAwaitingDone = SpellId;
-		if (Cast.bShowCastingNotice)
-		{
-			const auto Spell = SpellDat.Spells.find(SpellId);
-			if (Spell != SpellDat.Spells.end())
-			{
-				const FString Name = AcDecodeNativeCombatNarrowText(Spell->second.Name);
-				PostGameplayNotice(*FString::Printf(TEXT("Casting %s"), *Name));
-			}
-		}
 		return AcDecal::EResult::Succeeded;
 	}
 	UE_LOG(LogAcNativeSession, Warning, TEXT("Spell cast spell=%u was not sent"), SpellId);

@@ -2,6 +2,7 @@
 
 #include "AcCombatBand.h"
 #include "AcTextStyle.h"
+#include "AcUiSkin.h"
 #include "HAL/PlatformTime.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -72,6 +73,69 @@ int32 SAcAttackPowerMeter::OnPaint(const FPaintArgs& Args, const FGeometry& Geom
 	const float Span = Size.X - 2.0f * Inset;
 	auto XAt = [Inset, Span](float Value) { return Inset + Span * FMath::Clamp(Value, 0.0f, 1.0f); };
 	int32 Layer = LayerId;
+
+	// #8689: under ACUI, paint power_bar_empty / power_bar_full and power_marker while keeping the band and flash.
+	static const FName PowerBarFamily(TEXT("power_bar"));
+	static const FName PowerMarkerFamily(TEXT("power_marker"));
+	const AcUiSkin::FPiece* SkinEmpty = AcUiSkin::Find(PowerBarFamily, TEXT("empty"));
+	const AcUiSkin::FPiece* SkinFull = AcUiSkin::Find(PowerBarFamily, TEXT("full"));
+	const AcUiSkin::FPiece* SkinMarker = AcUiSkin::Find(PowerMarkerFamily);
+	if (SkinEmpty && SkinFull)
+	{
+		const FLinearColor Tint = WidgetStyle.GetColorAndOpacityTint();
+		const float BarHeight = FMath::Min(Size.Y, static_cast<float>(SkinEmpty->GetBoxSize().Y));
+		const float BarTop = Snap((Size.Y - BarHeight) * 0.5f);
+		AcUiSkin::Draw(*SkinEmpty, OutDrawElements, Layer++, Geometry, FVector2f(0.0f, BarTop),
+			FVector2f(Size.X, BarHeight), ESlateDrawEffect::None, Tint);
+		const float FillShare = MeterState.bShowCharge ? MeterState.ChargePower : MeterState.DesiredPower;
+		const float FillRight = XAt(FillShare);
+		if (FillRight > 0.0f)
+		{
+			const float Pad = SkinFull->Pad;
+			OutDrawElements.PushClip(FSlateClippingZone(Geometry.ToPaintGeometry(
+				FVector2f(FillRight + Pad, BarHeight + 2.0f * Pad),
+				FSlateLayoutTransform(FVector2f(-Pad, BarTop - Pad)))));
+			AcUiSkin::Draw(*SkinFull, OutDrawElements, Layer++, Geometry, FVector2f(0.0f, BarTop),
+				FVector2f(Size.X, BarHeight), ESlateDrawEffect::None, Tint);
+			OutDrawElements.PopClip();
+		}
+		if (MeterState.bShowBand)
+		{
+			const float BandLeft = XAt(AcCombatBand::Low);
+			const float BandRight = XAt(AcCombatBand::High);
+			const FLinearColor BandEdge = AcTextStyle::Color(EAcPaletteRole::Negative, 0.9f);
+			DrawRect(OutDrawElements, Layer, Geometry, FVector2f(BandLeft, BarTop + 1.0f),
+				FVector2f(BandRight - BandLeft, FMath::Max(1.0f, BarHeight - 2.0f)),
+				AcTextStyle::Color(EAcPaletteRole::Negative, 0.22f));
+			DrawRect(OutDrawElements, Layer + 1, Geometry, FVector2f(BandLeft - 1.0f, BarTop - 1.0f),
+				FVector2f(2.0f, BarHeight + 2.0f), BandEdge);
+			DrawRect(OutDrawElements, Layer + 1, Geometry, FVector2f(BandRight - 1.0f, BarTop - 1.0f),
+				FVector2f(2.0f, BarHeight + 2.0f), BandEdge);
+			Layer += 2;
+		}
+		const float NotchX = FMath::RoundToFloat(XAt(MeterState.DesiredPower));
+		if (SkinMarker)
+		{
+			const FVector2f MarkerBox = FVector2f(SkinMarker->GetBoxSize());
+			const float MarkerHeight = FMath::Min(Size.Y, MarkerBox.Y > 0.0f ? MarkerBox.Y : BarHeight);
+			const float MarkerWidth = MarkerBox.X > 0.0f ? MarkerBox.X * (MarkerHeight / FMath::Max(1.0f, MarkerBox.Y)) : 12.0f;
+			AcUiSkin::Draw(*SkinMarker, OutDrawElements, Layer++, Geometry,
+				FVector2f(NotchX - MarkerWidth * 0.5f, (Size.Y - MarkerHeight) * 0.5f),
+				FVector2f(MarkerWidth, MarkerHeight), ESlateDrawEffect::None, Tint);
+		}
+		else
+		{
+			DrawRect(OutDrawElements, Layer++, Geometry, FVector2f(NotchX - 1.0f, 0.0f), FVector2f(2.0f, Size.Y),
+				AcTextStyle::Color(EAcPaletteRole::AccentStrong, 1.0f));
+		}
+		const float Flash = UAcAttackPowerMeter::FlashAlpha(MeterState.FlashStartSeconds, FPlatformTime::Seconds());
+		if (Flash > 0.0f)
+		{
+			DrawRect(OutDrawElements, Layer++, Geometry, FVector2f(0.0f, BarTop),
+				FVector2f(Size.X, BarHeight), AcTextStyle::Color(EAcPaletteRole::AccentStrong, 0.45f * Flash));
+		}
+		return Layer;
+	}
 
 	// The trough; its edge is drawn over everything inside it, below.
 	DrawRect(OutDrawElements, Layer, Geometry, FVector2f(0.0f, Top), FVector2f(Size.X, TroughHeight),

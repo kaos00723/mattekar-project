@@ -2,9 +2,14 @@
 
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinScrollBar.h"
+#include "Kit/SAcUiSkinPaint.h"
 
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
+#include "Widgets/SOverlay.h"
 
 #define LOCTEXT_NAMESPACE "MattekarKit"
 
@@ -21,11 +26,72 @@ void UAcUiTextArea::SetSurface(EAcUiSurface InSurface)
 	ApplyTheme();
 }
 
+void UAcUiTextArea::SetUseChainScrollBar(bool bInUseChainScrollBar)
+{
+	bUseChainScrollBar = bInUseChainScrollBar;
+	ApplyTheme();
+}
+
+bool UAcUiTextArea::IsScrollBarSkinFitted() const
+{
+	return MyEditableTextBlock.IsValid() && AcUiSkinScrollBar::IsAnyFittedUnder(MyEditableTextBlock.ToSharedRef());
+}
+
+bool UAcUiTextArea::IsSkinDrawn() const
+{
+	return Surface != EAcUiSurface::Vellum && AcUiKitSkin::HasFamily(TEXT("input"));
+}
+
+int32 UAcUiTextArea::PaintSkinWell(const SMultiLineEditableTextBox& Box, FSlateWindowElementList& OutDrawElements,
+	int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint) const
+{
+	if (!IsSkinDrawn())
+	{
+		return LayerId;
+	}
+	const bool bEnabled = Box.IsEnabled() && !GetIsReadOnly();
+	const AcUiSkin::FPiece* Piece = AcUiSkin::Find(TEXT("input"), AcUiKitSkin::HeldState(
+		AcUiKitSkin::GetInteraction(bEnabled, Box.HasKeyboardFocus(), Box.IsHovered())));
+	if (Piece)
+	{
+		const FGeometry& Geometry = Box.GetPaintSpaceGeometry();
+		AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector,
+			FVector2f(Geometry.GetLocalSize()), Effect, Tint);
+	}
+	return LayerId;
+}
+
 TSharedRef<SWidget> UAcUiTextArea::RebuildWidget()
 {
 	// Painted before the engine builds the box, which takes the style's address (the widget's own).
 	ApplyTheme();
 	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	if (MyEditableTextBlock.IsValid())
+	{
+		const TSharedRef<SWidget> Existing = MyEditableTextBlock->GetContent();
+		const TWeakObjectPtr<UAcUiTextArea> WeakThis(this);
+		const TWeakPtr<SMultiLineEditableTextBox> WeakBox = MyEditableTextBlock;
+		MyEditableTextBlock->SetContent(
+			SNew(SOverlay)
+			+ SOverlay::Slot()
+			[
+				// #8689: the skin's input well over the whole box, under the text, at its density with its glow.
+				SNew(SAcUiSkinPaint)
+				.Paint([WeakThis, WeakBox](const SWidget&, const FGeometry&, FSlateWindowElementList& OutDrawElements,
+					int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint)
+				{
+					const UAcUiTextArea* Area = WeakThis.Get();
+					const TSharedPtr<SMultiLineEditableTextBox> Box = WeakBox.Pin();
+					return Area && Box ? Area->PaintSkinWell(*Box, OutDrawElements, LayerId, Effect, Tint) : LayerId;
+				})
+			]
+			+ SOverlay::Slot()
+			[
+				Existing
+			]);
+	}
+	const EAcUiScrollLook Look = bUseChainScrollBar ? EAcUiScrollLook::Chain : EAcUiScrollLook::Standard;
+	SyncScrollBars(Surface == EAcUiSurface::Panel && AcUiSkinScrollBar::HasPieces(Look));
 	if (!IsTemplate() && !IsDesignTime() && !PresentationRefreshHandle.IsValid())
 	{
 		// Text Scale, High Contrast and a theme reload repaint the area (AcTextStyle).
@@ -90,17 +156,54 @@ bool UAcUiTextArea::SetTextCursorAtEnd(const FText& InText)
 	return bChanged;
 }
 
+void UAcUiTextArea::SyncScrollBars(bool bSkinScroll)
+{
+	if (!MyEditableTextBlock.IsValid())
+	{
+		return;
+	}
+	const EAcUiScrollLook Look = bUseChainScrollBar ? EAcUiScrollLook::Chain : EAcUiScrollLook::Standard;
+	if (bSkinScroll)
+	{
+		const float Thickness = AcUiKitStyle::ScrollBarThickness(EAcUiSurface::Panel);
+		AcUiSkinScrollBar::FitUnder(MyEditableTextBlock.ToSharedRef(), Look, FVector2D(Thickness));
+		bScrollBarSkinned = true;
+		return;
+	}
+	if (bScrollBarSkinned)
+	{
+		// SMultiLineEditableTextBox constructs its internal scroll bars at 9x9; restore that when leaving a skin.
+		static constexpr float EngineDefaultTextAreaScrollBarThickness = 9.0f;
+		AcUiSkinScrollBar::SetActiveUnder(MyEditableTextBlock.ToSharedRef(), false,
+			FVector2D(EngineDefaultTextAreaScrollBarThickness));
+		bScrollBarSkinned = false;
+	}
+}
+
 void UAcUiTextArea::ApplyTheme()
 {
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	WidgetStyle = AcUiKitStyle::MakeTextFieldStyle(AcUiKitStyle::ResolveTextField(bHighContrast, Surface),
 		AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud));
-	WidgetStyle.SetScrollBarStyle(AcUiKitStyle::MakeScrollBarStyle(bHighContrast, Surface));
+	if (IsSkinDrawn())
+	{
+		// #8689: PaintSkinWell draws the skin's input well; SBorder's own background brush draws nothing.
+		const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+		WidgetStyle.SetBackgroundImageNormal(None);
+		WidgetStyle.SetBackgroundImageHovered(None);
+		WidgetStyle.SetBackgroundImageFocused(None);
+		WidgetStyle.SetBackgroundImageReadOnly(None);
+	}
+	const EAcUiScrollLook Look = bUseChainScrollBar ? EAcUiScrollLook::Chain : EAcUiScrollLook::Standard;
+	const bool bSkinScroll = Surface == EAcUiSurface::Panel && AcUiSkinScrollBar::HasPieces(Look);
+	WidgetStyle.SetScrollBarStyle(bSkinScroll ? AcUiKitStyle::MakeSkinScrollBarNoDrawStyle()
+		: AcUiKitStyle::MakeScrollBarStyle(bHighContrast, Surface));
 	if (MyEditableTextBlock.IsValid())
 	{
 		// The box keeps pointers into the style it was given; hand it the widget's own copy again so
 		// it reads the new paint (never a temporary, which a live contrast toggle would free).
 		MyEditableTextBlock->SetStyle(&WidgetStyle);
+		SyncScrollBars(bSkinScroll);
 	}
 }
 

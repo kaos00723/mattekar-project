@@ -4,15 +4,253 @@
 #include "AcTooltipWidget.h"
 #include "AcUiClassicArt.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinScrollBar.h"
+#include "Kit/SAcUiSkinPaint.h"
 
 #include "Algo/Compare.h"
+#include "Layout/Children.h"
+#include "Layout/LayoutUtils.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SComboBox.h"
+#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBar.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "MattekarKit"
+
+/** Every descendant widget of Type under Root (breadth-first). */
+static void CollectDropdownDescendants(const TSharedRef<SWidget>& Root, FName Type,
+	TArray<TSharedPtr<SWidget>>& OutMatches)
+{
+	TArray<TSharedRef<SWidget>> Level{Root};
+	while (!Level.IsEmpty())
+	{
+		TArray<TSharedRef<SWidget>> Next;
+		for (const TSharedRef<SWidget>& Widget : Level)
+		{
+			if (Widget->GetType() == Type)
+			{
+				OutMatches.Add(Widget);
+			}
+			FChildren* Children = Widget->GetChildren();
+			for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+			{
+				Next.Add(Children->GetChildAt(Index));
+			}
+		}
+		Level = MoveTemp(Next);
+	}
+}
+
+namespace
+{
+	/**
+	 * #8714: SComboBox subclass exposing the open list's border and internal scroll bar so a skin can paint drop_list
+	 * at density with its glow (on an overlay layer behind the list content) and fit AcUiSkinScrollBar onto the list's
+	 * SScrollBar across live theme changes.
+	 */
+	class SAcUiComboBox final : public SComboBox<TSharedPtr<FString>>
+	{
+	public:
+		using Super = SComboBox<TSharedPtr<FString>>;
+		using FArguments = Super::FArguments;
+
+		void Construct(const FArguments& InArgs)
+		{
+			Super::Construct(InArgs);
+			if (MenuContent.IsValid() && MenuContent->GetType() == TEXT("SBorder"))
+			{
+				MenuBorder = StaticCastSharedPtr<SBorder>(MenuContent);
+				const TWeakPtr<SBorder> WeakBorder = MenuBorder;
+				const TSharedRef<FName> SharedListFamily = ListSkinFamily;
+				const TSharedRef<SWidget> Inner = MenuBorder->GetContent();
+				// Inner is SComboBox::ComboBoxMenuContent (an SBox whose child is ComboListView).
+				if (FChildren* InnerChildren = Inner->GetChildren(); InnerChildren && InnerChildren->Num() == 1)
+				{
+					ListView = InnerChildren->GetChildAt(0);
+				}
+				MenuBorder->SetContent(
+					SNew(SOverlay)
+					+ SOverlay::Slot()
+					[
+						SNew(SAcUiSkinPaint)
+						.Paint([WeakBorder, SharedListFamily](const SWidget&, const FGeometry&, FSlateWindowElementList& OutDrawElements,
+							int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint)
+						{
+							const TSharedPtr<SBorder> Border = WeakBorder.Pin();
+							const AcUiSkin::FPiece* Piece = Border
+								? AcUiSkin::Find(*SharedListFamily) : nullptr;
+							if (!Piece)
+							{
+								return LayerId;
+							}
+							const FGeometry& Geometry = Border->GetPaintSpaceGeometry();
+							AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector,
+								FVector2f(Geometry.GetLocalSize()), Effect, Tint);
+							return LayerId;
+						})
+					]
+					+ SOverlay::Slot()
+					[
+						Inner
+					]);
+				CollectDropdownDescendants(Inner, TEXT("SListPanel"), ListItemPanels);
+				TArray<TSharedPtr<SWidget>> ScrollBars;
+				CollectDropdownDescendants(Inner, TEXT("SScrollBar"), ScrollBars);
+				if (!ScrollBars.IsEmpty())
+				{
+					const TSharedPtr<SWidget>& FoundBar = ScrollBars[0];
+					ListScrollBar = StaticCastSharedPtr<SScrollBar>(FoundBar);
+					if (const TSharedPtr<SWidget> Parent = FoundBar->GetParentWidget();
+						Parent.IsValid() && Parent->GetType() == TEXT("SBox"))
+					{
+						ListScrollBarBox = StaticCastSharedPtr<SBox>(Parent);
+					}
+				}
+			}
+		}
+
+		void SyncListSkin(const FMargin& InMenuPadding, const FScrollBarStyle& InScrollBarStyle, bool bSkinScroll,
+			FName InListFamily, float InPopupGap)
+		{
+			*ListSkinFamily = InListFamily;
+			PopupGap = InPopupGap;
+			MenuBorderPadding = InMenuPadding;
+			if (MenuBorder.IsValid())
+			{
+				MenuBorder->SetPadding(InMenuPadding);
+			}
+			// STableViewBase::OnClippingChanged copies ListView's clipping to ItemsPanel, so after relaxing ListView
+			// to Inherit under a skin (so the scroll bar's glow bleeds), re-clip every SListPanel so scrolled rows
+			// stay inside the list viewport.
+			if (ListView.IsValid())
+			{
+				ListView->SetClipping(bSkinScroll ? EWidgetClipping::Inherit : EWidgetClipping::ClipToBounds);
+				for (const TSharedPtr<SWidget>& Panel : ListItemPanels)
+				{
+					if (Panel.IsValid())
+					{
+						Panel->SetClipping(EWidgetClipping::ClipToBounds);
+					}
+				}
+			}
+			if (ListScrollBar.IsValid())
+			{
+				ListScrollBar->SetStyle(&InScrollBarStyle);
+				if (ListScrollBarBox.IsValid())
+				{
+					ListScrollBarBox->SetWidthOverride(
+						InScrollBarStyle.Thickness + SScrollBar::DefaultUniformPadding * 2.0f);
+				}
+				if (bSkinScroll)
+				{
+					AcUiSkinScrollBar::Fit(ListScrollBar.ToSharedRef(), EAcUiScrollLook::Standard);
+				}
+				else
+				{
+					AcUiSkinScrollBar::SetActive(*ListScrollBar, false);
+				}
+			}
+			if (ListView.IsValid() && ListView->GetType() == TEXT("SListView"))
+			{
+				StaticCastSharedPtr<SComboListType>(ListView)->RebuildList();
+			}
+		}
+
+		bool IsListScrollBarFitted() const
+		{
+			return ListScrollBar.IsValid() && AcUiSkinScrollBar::IsFitted(*ListScrollBar);
+		}
+
+		bool HasSkinBorderOverlay() const
+		{
+			return MenuBorder.IsValid();
+		}
+
+		bool AreListItemsClipped() const
+		{
+			if (ListItemPanels.IsEmpty())
+			{
+				return false;
+			}
+			for (const TSharedPtr<SWidget>& Panel : ListItemPanels)
+			{
+				if (!Panel.IsValid() || Panel->GetClipping() != EWidgetClipping::ClipToBounds)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		float GetPopupGap() const { return PopupGap; }
+
+	protected:
+		void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override
+		{
+			const TSharedPtr<SWindow> PopupWindow = PopupWindowPtr.Pin();
+			if (PopupGap > 0.0f && PopupWindow.IsValid() && IsOpenViaCreatedWindow())
+			{
+				// Compute directly from the unshifted placement (same as SMenuAnchor::Tick) so the gap never
+				// accumulates across ticks and ReshapeWindow is called once instead of jittering back and forth.
+				const EMenuPlacement PlacementMode = GetPlacementAttribute().Get();
+				const FVector2D PopupContentDesiredSize = PopupWindow->GetContent()->GetDesiredSize();
+				const FGeometry PopupGeometry = ComputeNewWindowMenuPlacement(
+					AllottedGeometry, PopupContentDesiredSize, PlacementMode);
+				const FVector2D UnshiftedPosition = PopupGeometry.LocalToAbsolute(FVector2D::ZeroVector);
+				const float WindowScale = FMath::Max(KINDA_SMALL_NUMBER,
+					PopupWindow->GetLocalToWindowTransform().GetScale());
+				const float AnchorScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
+				const FVector2D NewSize = PopupGeometry.GetDrawSize() / (AnchorScale / WindowScale);
+				if (PlacementMode == MenuPlacement_ComboBox)
+				{
+					FWindowSizeLimits SizeLimits = PopupWindow->GetSizeLimits();
+					SizeLimits.SetMinWidth(static_cast<float>(NewSize.X));
+					PopupWindow->SetSizeLimits(SizeLimits);
+				}
+				const double AnchorTopY = AllottedGeometry.LocalToAbsolute(FVector2D::ZeroVector).Y;
+				const double AnchorBottomY = AllottedGeometry.LocalToAbsolute(AllottedGeometry.GetLocalSize()).Y;
+				const FVector2D GappedPosition = UAcUiDropdown::ComputeGappedCreatedWindowPosition(
+					AnchorTopY, AnchorBottomY, UnshiftedPosition, NewSize, PopupGap * AnchorScale);
+				PopupWindow->ReshapeWindow(GappedPosition, NewSize);
+				bDismissedThisTick = false;
+				return;
+			}
+			Super::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+			if (PopupGap <= 0.0f || !PopupWindow.IsValid() || !IsOpenAndReusingWindow())
+			{
+				return;
+			}
+			const FPopupPlacement LocalPlacement(AllottedGeometry, Children[1].GetWidget()->GetDesiredSize(),
+				GetPlacementAttribute().Get());
+			const FSlateRect WindowRectLocalSpace = bFitInWindow
+				? TransformRect(Inverse(AllottedGeometry.GetAccumulatedLayoutTransform()),
+					PopupWindow->GetClientRectInScreen())
+				: FSlateRect();
+			LocalPopupPosition = UAcUiDropdown::ComputeGappedPopupPosition(
+				LocalPlacement.AnchorLocalSpace, LocalPlacement.LocalPopupOffset, LocalPlacement.LocalPopupSize,
+				LocalPlacement.Orientation, PopupGap, bFitInWindow, WindowRectLocalSpace);
+			ScreenPopupPosition = AllottedGeometry.GetAccumulatedLayoutTransform().TransformPoint(LocalPopupPosition);
+		}
+
+	private:
+		TSharedPtr<SBorder> MenuBorder;
+		TSharedRef<FName> ListSkinFamily = MakeShared<FName>(AcUiKitStyle::DropdownListFamily);
+		TSharedPtr<SWidget> ListView;
+		TArray<TSharedPtr<SWidget>> ListItemPanels;
+		TSharedPtr<SScrollBar> ListScrollBar;
+		TSharedPtr<SBox> ListScrollBarBox;
+		float PopupGap = 0.0f;
+	};
+}
 
 /** Every built kit dropdown, so the kit tooltip can ask whether one's list is open (#2467). */
 static TArray<TWeakObjectPtr<UAcUiDropdown>> GAcUiBuiltDropdowns;
@@ -117,6 +355,7 @@ void UAcUiDropdown::ShowSelected()
 	if (Index == INDEX_NONE)
 	{
 		ClearSelection();
+		ShowEmptyFace();
 		return;
 	}
 	if (MyComboBox.IsValid())
@@ -180,38 +419,295 @@ void UAcUiDropdown::HandleSelectionChanged(TSharedPtr<FString> Item, ESelectInfo
 	}
 }
 
+/**
+ * #8689: the skin's art behind a generated widget (Self's), at the skin's density with its glow: the face over the
+ * box's button while Self is the shown choice (open while the list is), or a row over its list row. Nothing under a
+ * theme without the pieces.
+ */
+static int32 PaintDropdownSkin(const UAcUiDropdown& Dropdown, const TSharedPtr<FString>& Item, const SWidget& Self,
+	FSlateWindowElementList& OutDrawElements, int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint)
+{
+	using AcUiKitSkin::EInteraction;
+	static const FName ButtonType(TEXT("SButton"));
+	static const FName Open(TEXT("open"));
+	static const FName Selected(TEXT("selected"));
+	for (TSharedPtr<SWidget> Parent = Self.GetParentWidget(); Parent; Parent = Parent->GetParentWidget())
+	{
+		const AcUiSkin::FPiece* Piece = nullptr;
+		if (Parent->GetType() == ButtonType)
+		{
+			const SButton& Button = static_cast<const SButton&>(*Parent);
+			Piece = AcUiSkin::Find(Dropdown.GetSkinFaceFamily(), Dropdown.IsOpen() ? Open
+				: AcUiKitSkin::HeldState(AcUiKitSkin::GetInteraction(Button.IsEnabled(), Button.IsPressed(),
+					Button.IsHovered())));
+		}
+		else if (Parent->GetType().ToString().StartsWith(TEXT("SComboRow")))
+		{
+			const bool bChosen = Item.IsValid() && Dropdown.GetSelectedIndex() != INDEX_NONE &&
+				*Item == Dropdown.GetSelectedOption();
+			Piece = AcUiSkin::Find(Dropdown.GetSkinRowFamily(), bChosen ? Selected
+				: AcUiKitSkin::HeldState(Parent->IsHovered() ? EInteraction::Hover : EInteraction::Ready));
+		}
+		else
+		{
+			continue;
+		}
+		if (Piece)
+		{
+			const FGeometry& Geometry = Parent->GetPaintSpaceGeometry();
+			AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector,
+				FVector2f(Geometry.GetLocalSize()), Effect, Tint);
+		}
+		return LayerId;
+	}
+	return LayerId;
+}
+
+static bool IsSelectedSkinnedDropdownRow(const UAcUiDropdown* Dropdown, const TSharedPtr<FString>& Item,
+	const SWidget* Self)
+{
+	if (!Dropdown || !Self || !Item.IsValid() || Dropdown->GetSelectedIndex() == INDEX_NONE ||
+		*Item != Dropdown->GetSelectedOption())
+	{
+		return false;
+	}
+	static const FName Selected(TEXT("selected"));
+	if (!AcUiSkin::Find(Dropdown->GetSkinRowFamily(), Selected))
+	{
+		return false;
+	}
+	static const FName ButtonType(TEXT("SButton"));
+	for (TSharedPtr<SWidget> Parent = Self->GetParentWidget(); Parent; Parent = Parent->GetParentWidget())
+	{
+		if (Parent->GetType() == ButtonType)
+		{
+			return false;
+		}
+		if (Parent->GetType().ToString().StartsWith(TEXT("SComboRow")))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 TSharedRef<SWidget> UAcUiDropdown::HandleGenerateWidget(TSharedPtr<FString> Item) const
 {
 	// The shown choice and each row of the open list: body text in the current face, size and
 	// contrast (the engine's own reads a font fixed when the box was built).
-	const AcUiKitStyle::FButtonPaint Paint = AcUiKitStyle::ResolveButton(EAcUiButtonRole::Secondary,
-		AcUiPresentation::IsHighContrast());
-	return SNew(SBox)
-		.Padding(FMargin(AcUiKitMetrics::DropdownRowPaddingX, AcUiKitMetrics::DropdownRowPaddingY))
+	const TWeakObjectPtr<const UAcUiDropdown> WeakThis(this);
+	const float RowHeight = AcUiTheme::Get().Refs.Size.DropdownRowHeight;
+	TSharedPtr<STextBlock> LabelBlock;
+	TSharedRef<SWidget> Built = SNew(SOverlay)
+		+ SOverlay::Slot()
 		[
-			SNew(STextBlock)
-			.Text(FText::FromString(Item.IsValid() ? *Item : FString()))
-			.Font(AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud))
-			.ColorAndOpacity(FSlateColor(Paint.Label))
+			SNew(SAcUiSkinPaint)
+			.Paint([WeakThis, Item](const SWidget& Self, const FGeometry&, FSlateWindowElementList& OutDrawElements,
+				int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint)
+			{
+				const UAcUiDropdown* Dropdown = WeakThis.Get();
+				return Dropdown ? PaintDropdownSkin(*Dropdown, Item, Self, OutDrawElements, LayerId, Effect, Tint)
+					: LayerId;
+			})
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SBox)
+			.MinDesiredHeight(MakeAttributeLambda([]() -> FOptionalSize
+			{
+				const float Height = AcUiTheme::Get().Refs.Size.DropdownRowHeight;
+				return Height > 0.0f ? FOptionalSize(Height) : FOptionalSize();
+			}))
+			.VAlign(RowHeight > 0.0f ? VAlign_Center : VAlign_Fill)
+			.Padding(FMargin(AcUiKitMetrics::DropdownRowPaddingX, AcUiKitMetrics::DropdownRowPaddingY))
+			[
+				SAssignNew(LabelBlock, STextBlock)
+				.Text(FText::FromString(Item.IsValid() ? *Item : FString()))
+				.ShadowOffset(FVector2D(0.0, 1.0))
+				.Font(MakeAttributeLambda([]()
+				{
+					return AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
+				}))
+			]
 		];
+	const TWeakPtr<STextBlock> WeakLabel(LabelBlock);
+	LabelBlock->SetColorAndOpacity(MakeAttributeLambda([WeakThis, Item, WeakLabel]()
+	{
+		const bool bHighContrast = AcUiPresentation::IsHighContrast();
+		if (IsSelectedSkinnedDropdownRow(WeakThis.Get(), Item, WeakLabel.Pin().Get()))
+		{
+			return FSlateColor(AcTextStyle::PaletteColor(AcTextStyle::EAcPaletteRole::Accent, bHighContrast));
+		}
+		return FSlateColor(AcUiKitStyle::ResolveButton(EAcUiButtonRole::Secondary, bHighContrast).Label);
+	}));
+	LabelBlock->SetShadowColorAndOpacity(MakeAttributeLambda([WeakThis, Item, WeakLabel]()
+	{
+		return IsSelectedSkinnedDropdownRow(WeakThis.Get(), Item, WeakLabel.Pin().Get())
+			? FLinearColor(0.0f, 0.0f, 0.0f, 0.85f) : FLinearColor::Transparent;
+	}));
+	return Built;
+}
+
+void UAcUiDropdown::SetSkinFamilies(FName InFaceFamily, FName InListFamily, FName InRowFamily)
+{
+	if (SkinFaceFamily == InFaceFamily && SkinListFamily == InListFamily && SkinRowFamily == InRowFamily)
+	{
+		return;
+	}
+	SkinFaceFamily = InFaceFamily;
+	SkinListFamily = InListFamily;
+	SkinRowFamily = InRowFamily;
+	if (MyComboBox.IsValid())
+	{
+		ApplyTheme();
+	}
+}
+
+FName UAcUiDropdown::GetSkinFaceFamily() const
+{
+	return SkinFaceFamily.IsNone() ? AcUiKitStyle::DropdownFaceFamily : SkinFaceFamily;
+}
+
+FName UAcUiDropdown::GetSkinListFamily() const
+{
+	return SkinListFamily.IsNone() ? AcUiKitStyle::DropdownListFamily : SkinListFamily;
+}
+
+FName UAcUiDropdown::GetSkinRowFamily() const
+{
+	return SkinRowFamily.IsNone() ? AcUiKitStyle::DropdownRowFamily : SkinRowFamily;
 }
 
 void UAcUiDropdown::ApplyTheme()
 {
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
-	SetWidgetStyle(AcUiKitStyle::MakeDropdownStyle(GetWidgetStyle(), bHighContrast));
-	SetItemStyle(AcUiKitStyle::MakeDropdownRowStyle(GetItemStyle(), bHighContrast));
+	const FName FaceFamily = GetSkinFaceFamily();
+	const FName ListFamily = GetSkinListFamily();
+	const FName RowFamily = GetSkinRowFamily();
+	SetWidgetStyle(AcUiKitStyle::MakeDropdownStyle(GetWidgetStyle(), bHighContrast, FaceFamily, ListFamily));
+	SetItemStyle(AcUiKitStyle::MakeDropdownRowStyle(GetItemStyle(), bHighContrast, RowFamily));
+	const bool bSkinScroll = AcUiSkinScrollBar::HasPieces(EAcUiScrollLook::Standard);
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
+	UComboBoxString::ScrollBarStyle = bSkinScroll ? AcUiKitStyle::MakeSkinScrollBarNoDrawStyle()
+		: AcUiKitStyle::MakeScrollBarStyle(bHighContrast, EAcUiSurface::Panel);
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
+	if (MyComboBox.IsValid())
+	{
+		// #8689: ACUI leaves a 3-unit gap between the dropdown face and its open list (standards/08_menus_and_tooltips.md).
+		static constexpr float AcUiDropdownPopupGap = 3.0f;
+		const float PopupGap = AcUiSkin::Find(ListFamily) != nullptr ? AcUiDropdownPopupGap : 0.0f;
+		StaticCastSharedRef<SAcUiComboBox>(MyComboBox.ToSharedRef())->SyncListSkin(
+			GetWidgetStyle().ComboButtonStyle.MenuBorderPadding, GetScrollBarStyle(), bSkinScroll, ListFamily, PopupGap);
+	}
 	// #7687 Classic: the box is a bar button, whose gold border would crowd the choice; give it a button's room.
 	static constexpr float ClassicExtraX = 6.0f;
 	static constexpr float ClassicExtraY = 3.0f;
 	const bool bClassicBar = AcUiClassicArt::FindBarButton(AcUiClassicArt::EControlState::Normal, false) != nullptr;
-	SetContentPadding(bClassicBar
+	FMargin BoxPadding = bClassicBar
 		? FMargin(AcUiKitMetrics::DropdownPaddingX + ClassicExtraX, AcUiKitMetrics::DropdownPaddingY + ClassicExtraY)
-		: FMargin(AcUiKitMetrics::DropdownPaddingX, AcUiKitMetrics::DropdownPaddingY));
+		: FMargin(AcUiKitMetrics::DropdownPaddingX, AcUiKitMetrics::DropdownPaddingY);
+	if (AcUiKitSkin::HasFamily(FaceFamily))
+	{
+		// #8689: a skin's face draws its own arrow further in than the token arrow's room; the choice stops short.
+		BoxPadding.Right += AcUiKitMetrics::DropdownSkinArrowRoom;
+	}
+	SetContentPadding(BoxPadding);
+	if (ComboBoxContent.IsValid())
+	{
+		const float DropHeight = AcUiTheme::Get().Refs.Size.DropdownHeight;
+		const float InnerMin = DropHeight > 0.0f
+			? FMath::Max(0.0f, DropHeight - BoxPadding.Top - BoxPadding.Bottom) : 0.0f;
+		ComboBoxContent->SetMinDesiredHeight(InnerMin > 0.0f ? FOptionalSize(InnerMin) : FOptionalSize());
+	}
 	// The shown choice is a generated widget: make it again in the new face and colour.
 	if (GetSelectedIndex() != INDEX_NONE)
 	{
 		UpdateOrGenerateWidget(MakeShared<FString>(GetSelectedOption()));
+	}
+	else
+	{
+		ShowEmptyFace();
+	}
+}
+
+bool UAcUiDropdown::IsListScrollBarFitted() const
+{
+	return MyComboBox.IsValid() && StaticCastSharedRef<SAcUiComboBox>(MyComboBox.ToSharedRef())->IsListScrollBarFitted();
+}
+
+bool UAcUiDropdown::IsListFrameSkinPainted() const
+{
+	return MyComboBox.IsValid() &&
+		StaticCastSharedRef<SAcUiComboBox>(MyComboBox.ToSharedRef())->HasSkinBorderOverlay() &&
+		AcUiSkin::Find(GetSkinListFamily()) != nullptr &&
+		GetWidgetStyle().ComboButtonStyle.MenuBorderBrush.DrawAs == ESlateBrushDrawType::NoDrawType;
+}
+
+bool UAcUiDropdown::AreListItemsClipped() const
+{
+	return MyComboBox.IsValid() &&
+		StaticCastSharedRef<SAcUiComboBox>(MyComboBox.ToSharedRef())->AreListItemsClipped();
+}
+
+float UAcUiDropdown::GetPopupGapForTesting() const
+{
+	return MyComboBox.IsValid()
+		? StaticCastSharedRef<SAcUiComboBox>(MyComboBox.ToSharedRef())->GetPopupGap() : 0.0f;
+}
+
+FVector2D UAcUiDropdown::ComputeGappedPopupPosition(const FSlateRect& AnchorLocalSpace, const FVector2D& PopupOffset,
+	const FVector2D& PopupSize, EOrientation Orientation, float Gap, bool bFitInWindow,
+	const FSlateRect& WindowRectLocalSpace)
+{
+	FSlateRect GappedAnchor = AnchorLocalSpace;
+	FVector2D ProposedOffset = PopupOffset;
+	if (Gap > 0.0f)
+	{
+		GappedAnchor.Top -= Gap;
+		GappedAnchor.Bottom += Gap;
+		if (ProposedOffset.Y >= AnchorLocalSpace.Bottom - 0.5)
+		{
+			ProposedOffset.Y += Gap;
+		}
+		else if (ProposedOffset.Y + PopupSize.Y <= AnchorLocalSpace.Top + 0.5)
+		{
+			ProposedOffset.Y -= Gap;
+		}
+	}
+	if (bFitInWindow)
+	{
+		return ComputePopupFitInRect(GappedAnchor, FSlateRect(ProposedOffset, ProposedOffset + PopupSize),
+			Orientation, WindowRectLocalSpace);
+	}
+	return ProposedOffset;
+}
+
+FVector2D UAcUiDropdown::ComputeGappedCreatedWindowPosition(double AnchorTopY, double AnchorBottomY,
+	const FVector2D& UnshiftedPosition, const FVector2D& PopupSize, float GapPx)
+{
+	FVector2D Position = UnshiftedPosition;
+	if (GapPx <= 0.0f)
+	{
+		return Position;
+	}
+	if (Position.Y >= AnchorBottomY - 1.0)
+	{
+		Position.Y += GapPx;
+	}
+	else if (Position.Y + PopupSize.Y <= AnchorTopY + 1.0)
+	{
+		Position.Y -= GapPx;
+	}
+	return Position;
+}
+
+void UAcUiDropdown::ShowEmptyFace()
+{
+	// #8689: the engine shows no widget with nothing chosen, and a skin's face is painted by the shown widget.
+	if (ComboBoxContent.IsValid())
+	{
+		ComboBoxContent->SetContent(AcUiKitSkin::HasFamily(GetSkinFaceFamily())
+			? HandleGenerateWidget(nullptr) : SNullWidget::NullWidget);
 	}
 }
 
@@ -228,7 +724,34 @@ TSharedRef<SWidget> UAcUiDropdown::RebuildWidget()
 		}
 		ShowSelected();
 	}
-	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	const FAcUiDropdownOption* InitialOption = FindByKey(SelectedKey);
+	const int32 InitialIndex = InitialOption != nullptr ? FindOptionIndex(InitialOption->Label.ToString())
+		: (CurrentOptionPtr.IsValid() ? FindOptionIndex(*CurrentOptionPtr) : INDEX_NONE);
+	if (InitialIndex != INDEX_NONE)
+	{
+		CurrentOptionPtr = Options[InitialIndex];
+	}
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
+	MyComboBox =
+		SNew(SAcUiComboBox)
+		.ComboBoxStyle(&WidgetStyle)
+		.ItemStyle(&ItemStyle)
+		.ForegroundColor(ForegroundColor)
+		.OptionsSource(&Options)
+		.InitiallySelectedItem(CurrentOptionPtr)
+		.ContentPadding(ContentPadding)
+		.MaxListHeight(MaxListHeight)
+		.HasDownArrow(HasDownArrow)
+		.EnableGamepadNavigationMode(EnableGamepadNavigationMode)
+		.OnGenerateWidget(BIND_UOBJECT_DELEGATE(SComboBox<TSharedPtr<FString>>::FOnGenerateWidget, HandleGenerateWidget))
+		.OnSelectionChanged(BIND_UOBJECT_DELEGATE(SComboBox<TSharedPtr<FString>>::FOnSelectionChanged, HandleSelectionChanged))
+		.OnComboBoxOpening(BIND_UOBJECT_DELEGATE(FOnComboBoxOpening, HandleOpening))
+		.ScrollBarStyle(&ScrollBarStyle)
+		.IsFocusable(bIsFocusable)
+		[
+			SAssignNew(ComboBoxContent, SBox)
+		];
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 	if (!IsTemplate() && !IsDesignTime())
 	{
 		GAcUiBuiltDropdowns.AddUnique(this);
@@ -241,7 +764,7 @@ TSharedRef<SWidget> UAcUiDropdown::RebuildWidget()
 			[this]() { ApplyTheme(); });
 	}
 	ApplyTheme();
-	return Built;
+	return MyComboBox.ToSharedRef();
 }
 
 void UAcUiDropdown::SynchronizeProperties()

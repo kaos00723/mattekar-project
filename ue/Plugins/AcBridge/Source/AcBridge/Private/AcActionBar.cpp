@@ -11,6 +11,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
@@ -27,12 +28,16 @@
 #include "Components/VerticalBoxSlot.h"
 #include "HAL/PlatformTime.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiContextMenu.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
 #include "AcUiSlotGrid.h"
+#include "AcUiTheme.h"
 #include "UObject/Package.h"
 #include "Styling/CoreStyle.h"
 
@@ -137,8 +142,10 @@ void UAcActionBarWidget::NativeConstruct()
 	{
 		if (PowerSlider != nullptr)
 		{
+			const bool bSkinnedPowerBar = AcUiSkin::Find(TEXT("power_bar"), TEXT("empty")) != nullptr &&
+				AcUiSkin::Find(TEXT("power_marker")) != nullptr;
 			PowerSlider->SetSliderBarColor(FLinearColor::Transparent);
-			PowerSlider->SetSliderHandleColor(AcTextStyle::Accent());
+			PowerSlider->SetSliderHandleColor(bSkinnedPowerBar ? FLinearColor::Transparent : AcTextStyle::Accent());
 		}
 		if (SpellScroll != nullptr)
 		{
@@ -374,13 +381,34 @@ void UAcActionBarWidget::ApplyActionBarView(const FAcUiActionBarState& ActionBar
 	if (bShowCombat)
 	{
 		const bool bMelee = ActionBar.Presentation == EAcUiActionBarPresentation::Melee;
+		const bool bAcui = AcUiTheme::GetStyle() == EAcUiStyle::Acui;
+		const bool bSkinHeightButtons = AcUiKitSkin::HasFamily(TEXT("button_grey_low")) &&
+			AcUiKitSkin::HasFamily(TEXT("button_red_low"));
 		if (CombatModeText != nullptr)
 		{
-			CombatModeText->SetText(FText::FromString(bMelee ? TEXT("MELEE") : TEXT("MISSILE")));
+			CombatModeText->SetText(FText::FromString(
+				bAcui ? (bMelee ? TEXT("Melee") : TEXT("Missile"))
+					: (bMelee ? TEXT("MELEE") : TEXT("MISSILE"))));
+		}
+		if (SpeedLabel != nullptr)
+		{
+			SpeedLabel->SetText(FText::FromString(bAcui ? TEXT("Speed") : TEXT("SPEED")));
 		}
 		if (PowerRightLabel != nullptr)
 		{
-			PowerRightLabel->SetText(FText::FromString(bMelee ? TEXT("STRENGTH") : TEXT("ACCURACY")));
+			PowerRightLabel->SetText(FText::FromString(
+				bAcui ? (bMelee ? TEXT("Strength") : TEXT("Accuracy"))
+					: (bMelee ? TEXT("STRENGTH") : TEXT("ACCURACY"))));
+		}
+		if (HeightLabel != nullptr)
+		{
+			HeightLabel->SetText(FText::FromString(bAcui ? TEXT("Attack Height") : TEXT("ATTACK HEIGHT")));
+		}
+		if (PowerSlider != nullptr)
+		{
+			const bool bSkinnedPowerBar = AcUiSkin::Find(TEXT("power_bar"), TEXT("empty")) != nullptr &&
+				AcUiSkin::Find(TEXT("power_marker")) != nullptr;
+			PowerSlider->SetSliderHandleColor(bSkinnedPowerBar ? FLinearColor::Transparent : AcTextStyle::Accent());
 		}
 		bApplyingCombatState = true;
 		if (PowerSlider != nullptr)
@@ -389,20 +417,84 @@ void UAcActionBarWidget::ApplyActionBarView(const FAcUiActionBarState& ActionBar
 		}
 		bApplyingCombatState = false;
 		ApplyCombatMeter(ActionBar);
+		const bool bHighContrast = AcUiPresentation::IsHighContrast();
 		const FLinearColor Selected = AcTextStyle::Color(AcTextStyle::EAcPaletteRole::AccentStrong, 1.0f);
 		const FLinearColor Idle = AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PanelRaised, 1.0f);
-		if (HighButton != nullptr)
+		const auto StyleHeightButton = [bAcui, bSkinHeightButtons, bHighContrast, Selected, Idle](
+			UButton* Button, UBorder* SkinHolder, UTextBlock* Label, bool bSelected,
+			const TCHAR* AcuiLabel, const TCHAR* StockLabel)
 		{
-			HighButton->SetBackgroundColor(ActionBar.Combat.AttackHeight == 1 ? Selected : Idle);
-		}
-		if (MediumButton != nullptr)
-		{
-			MediumButton->SetBackgroundColor(ActionBar.Combat.AttackHeight == 2 ? Selected : Idle);
-		}
-		if (LowButton != nullptr)
-		{
-			LowButton->SetBackgroundColor(ActionBar.Combat.AttackHeight == 3 ? Selected : Idle);
-		}
+			if (!Button)
+			{
+				return;
+			}
+			if (Label)
+			{
+				Label->SetText(FText::FromString(bAcui ? AcuiLabel : StockLabel));
+			}
+			if (bSkinHeightButtons)
+			{
+				FButtonStyle NoPlate = Button->GetStyle();
+				const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+				NoPlate.SetNormal(None);
+				NoPlate.SetHovered(None);
+				NoPlate.SetPressed(None);
+				NoPlate.SetDisabled(None);
+				NoPlate.SetNormalPadding(FMargin(0.0f));
+				NoPlate.SetPressedPadding(FMargin(0.0f));
+				Button->SetStyle(NoPlate);
+				Button->SetBackgroundColor(FLinearColor::White);
+				if (UButtonSlot* Slot = Cast<UButtonSlot>(Button->GetContentSlot()))
+				{
+					Slot->SetPadding(FMargin(0.0f));
+					Slot->SetHorizontalAlignment(HAlign_Fill);
+					Slot->SetVerticalAlignment(VAlign_Fill);
+				}
+				if (UAcUiSkinBorder* SkinBorder = Cast<UAcUiSkinBorder>(SkinHolder))
+				{
+					SkinBorder->SetButtonSkinFamily(bSelected ? FName(TEXT("button_red_low")) : FName(TEXT("button_grey_low")));
+					SkinBorder->SetPadding(FMargin(10.0f, 3.0f));
+				}
+				if (Label)
+				{
+					Label->SetColorAndOpacity(FSlateColor(bSelected
+						? AcTextStyle::PaletteColor(AcTextStyle::EAcPaletteRole::Accent, bHighContrast)
+						: AcTextStyle::PaletteColor(AcTextStyle::EAcPaletteRole::Text, bHighContrast)));
+					AcTextStyle::ApplyTextShadow(Label, AcTextStyle::EAcTextRole::Button, AcTextStyle::EAcTextSurface::Hud);
+					const float CapNudge = AcTextStyle::CapHeightOffsetY(Label->GetFont());
+					Label->SetRenderTransform(CapNudge != 0.0f
+						? FWidgetTransform(FVector2D(0.0, static_cast<double>(CapNudge)), FVector2D::UnitVector,
+							FVector2D::ZeroVector, 0.0f)
+						: FWidgetTransform());
+				}
+			}
+			else
+			{
+				Button->SetStyle(GetDefault<UButton>()->GetStyle());
+				Button->SetBackgroundColor(bSelected ? Selected : Idle);
+				if (UButtonSlot* Slot = Cast<UButtonSlot>(Button->GetContentSlot()))
+				{
+					Slot->SetPadding(FMargin(4.0f, 2.0f));
+				}
+				if (UAcUiSkinBorder* SkinBorder = Cast<UAcUiSkinBorder>(SkinHolder))
+				{
+					SkinBorder->SetButtonSkinFamily(NAME_None);
+					SkinBorder->SetPadding(FMargin(0.0f));
+				}
+				if (Label)
+				{
+					Label->SetColorAndOpacity(FSlateColor(AcTextStyle::Text()));
+					Label->SetShadowColorAndOpacity(FLinearColor::Transparent);
+					Label->SetRenderTransform(FWidgetTransform());
+				}
+			}
+		};
+		StyleHeightButton(HighButton, HighButtonSkin, HighButtonText, ActionBar.Combat.AttackHeight == 1,
+			TEXT("High"), TEXT("HIGH"));
+		StyleHeightButton(MediumButton, MediumButtonSkin, MediumButtonText, ActionBar.Combat.AttackHeight == 2,
+			TEXT("Med"), TEXT("MED"));
+		StyleHeightButton(LowButton, LowButtonSkin, LowButtonText, ActionBar.Combat.AttackHeight == 3,
+			TEXT("Low"), TEXT("LOW"));
 		bCombatRepeating = ActionBar.Combat.bRepeating;
 		RefreshCombatOptions(FPlatformTime::Seconds());
 	}
@@ -575,7 +667,8 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 			MenuSlot->SetSize(FVector2D::ZeroVector);
 		}
 
-		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Panel"));
+		UAcUiSkinBorder* Panel = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("Panel"));
+		Panel->SetThinBorder(true);
 		AcTextStyle::RegisterBrushColor(Panel, AcTextStyle::EAcPaletteRole::PanelInset, 0.94f);
 		Panel->SetPadding(FMargin(SpellBarSidePadding, 5.0f));
 		Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -660,21 +753,23 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 			RowBoxSlot->SetHorizontalAlignment(HAlign_Fill);
 			RowBoxSlot->SetVerticalAlignment(VAlign_Fill);
 		}
-		auto MakeTabArrow = [this](FName Name, const TCHAR* Glyph, TObjectPtr<USizeBox>& OutBox) -> UAcUiButton*
+		auto MakeTabArrow = [this](FName Name, const TCHAR* Glyph, FName SkinFamily, TObjectPtr<USizeBox>& OutBox) -> UAcUiButton*
 		{
 			OutBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(),
 				FName(*FString::Printf(TEXT("%sBox"), *Name.ToString())));
 			UAcUiButton* Arrow = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), Name);
 			Arrow->SetRole(EAcUiButtonRole::Compact);
 			Arrow->SetLabel(FText::AsCultureInvariant(Glyph));
+			// #8689: ACUI page arrows draw their own chevron so narrow vertical/grid layouts stay legible.
+			Arrow->SetSkinFamily(SkinFamily, true);
 			OutBox->AddChild(Arrow);
 			return Arrow;
 		};
-		PreviousSpellButton = MakeTabArrow(TEXT("ActionBarPreviousSpell"), TEXT("<"), PreviousSpellBox);
-		NextSpellButton = MakeTabArrow(TEXT("ActionBarNextSpell"), TEXT(">"), NextSpellBox);
+		PreviousSpellButton = MakeTabArrow(TEXT("ActionBarPreviousSpell"), TEXT("<"), TEXT("page_arrow_left"), PreviousSpellBox);
+		NextSpellButton = MakeTabArrow(TEXT("ActionBarNextSpell"), TEXT(">"), TEXT("page_arrow_right"), NextSpellBox);
 		// #2528 S2: the compact stepper's own arrows, which step the open tab.
-		PreviousTabButton = MakeTabArrow(TEXT("ActionBarPreviousTab"), TEXT("<"), PreviousTabBox);
-		NextTabButton = MakeTabArrow(TEXT("ActionBarNextTab"), TEXT(">"), NextTabBox);
+		PreviousTabButton = MakeTabArrow(TEXT("ActionBarPreviousTab"), TEXT("<"), TEXT("page_arrow_left"), PreviousTabBox);
+		NextTabButton = MakeTabArrow(TEXT("ActionBarNextTab"), TEXT(">"), TEXT("page_arrow_right"), NextTabBox);
 		PreviousTabBox->SetWidthOverride(AcActionBarMetrics::HeaderArrowWidth);
 		NextTabBox->SetWidthOverride(AcActionBarMetrics::HeaderArrowWidth);
 		ApplyTabStepLabels();
@@ -756,7 +851,7 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 		{
 			PowerRowSlot->SetHorizontalAlignment(HAlign_Fill);
 		}
-		UTextBlock* SpeedLabel = MakeText(WidgetTree, TEXT("SpeedLabel"),
+		SpeedLabel = MakeText(WidgetTree, TEXT("SpeedLabel"),
 			FText::FromString(TEXT("SPEED")), 9,
 			AcTextStyle::TextMuted());
 		PowerRow->AddChildToHorizontalBox(SpeedLabel);
@@ -803,17 +898,29 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 			HeightStackSlot->SetPadding(FMargin(14.0f, 0.0f, 0.0f, 0.0f));
 			HeightStackSlot->SetVerticalAlignment(VAlign_Top);
 		}
-		UTextBlock* HeightLabel = MakeText(WidgetTree, TEXT("HeightLabel"),
+		HeightLabel = MakeText(WidgetTree, TEXT("HeightLabel"),
 			FText::FromString(TEXT("ATTACK HEIGHT")), 8,
 			AcTextStyle::TextMuted());
 		HeightLabel->SetJustification(ETextJustify::Center);
 		HeightStack->AddChildToVerticalBox(HeightLabel);
-		auto MakeHeightButton = [this, HeightStack](FName Name, const TCHAR* Label) -> UButton*
+		auto MakeHeightButton = [this, HeightStack](FName Name, const TCHAR* Label,
+			TObjectPtr<UBorder>& OutSkin, TObjectPtr<UTextBlock>& OutText) -> UButton*
 		{
 			UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
 			Button->SetBackgroundColor(AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PanelRaised, 1.0f));
-			Button->AddChild(MakeText(WidgetTree, FName(*FString::Printf(TEXT("%sText"), Label)),
-				FText::FromString(Label), 9, AcTextStyle::Text()));
+			UAcUiSkinBorder* SkinBorder = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(),
+				FName(*FString::Printf(TEXT("%sSkin"), *Name.ToString())));
+			SkinBorder->SetBrush(AcUiKitSkin::MakeNoDrawBrush());
+			SkinBorder->SetPadding(FMargin(0.0f));
+			SkinBorder->SetHorizontalAlignment(HAlign_Center);
+			SkinBorder->SetVerticalAlignment(VAlign_Center);
+			SkinBorder->SetVisibility(ESlateVisibility::HitTestInvisible);
+			OutSkin = SkinBorder;
+			OutText = MakeText(WidgetTree, FName(*FString::Printf(TEXT("%sText"), Label)),
+				FText::FromString(Label), 9, AcTextStyle::Text());
+			OutText->SetJustification(ETextJustify::Center);
+			SkinBorder->SetContent(OutText);
+			Button->AddChild(SkinBorder);
 			if (UVerticalBoxSlot* ButtonSlot = HeightStack->AddChildToVerticalBox(Button))
 			{
 				ButtonSlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
@@ -821,9 +928,9 @@ TSharedRef<SWidget> UAcActionBarWidget::RebuildWidget()
 			}
 			return Button;
 		};
-		HighButton = MakeHeightButton(TEXT("HighButton"), TEXT("HIGH"));
-		MediumButton = MakeHeightButton(TEXT("MediumButton"), TEXT("MED"));
-		LowButton = MakeHeightButton(TEXT("LowButton"), TEXT("LOW"));
+		HighButton = MakeHeightButton(TEXT("HighButton"), TEXT("HIGH"), HighButtonSkin, HighButtonText);
+		MediumButton = MakeHeightButton(TEXT("MediumButton"), TEXT("MED"), MediumButtonSkin, MediumButtonText);
+		LowButton = MakeHeightButton(TEXT("LowButton"), TEXT("LOW"), LowButtonSkin, LowButtonText);
 	}
 	return Super::RebuildWidget();
 }

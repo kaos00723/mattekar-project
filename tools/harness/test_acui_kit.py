@@ -1,0 +1,121 @@
+"""ACUI kit importer (#8689): upstream set plus overlay into the kit folder and the skin manifest."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.interface_art import acui_kit, png_rgba
+
+
+def _write_set(root: Path, texture_set: int, pieces: dict):
+    folder = root / 'assets' / str(texture_set)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, piece in pieces.items():
+        if '/' not in piece['file']:
+            (folder / piece['file']).write_bytes(b'png:' + name.encode())
+    (folder / 'manifest.json').write_text(json.dumps({'set': texture_set, 'pieces': pieces}), encoding='utf-8')
+
+
+def _piece(name, draw='whole', family=None, state=None, pad=0, file=None):
+    piece = {'file': file or name + '.png', 'draw': draw, 'w': 32, 'h': 16, 'design': {'pad': pad},
+             'family': family or name, 'state': state}
+    if draw == 'nine-slice':
+        piece['margins'] = [4, 3, 4, 3]
+    return piece
+
+
+class AcuiKitTests(unittest.TestCase):
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.root = Path(self._directory.name)
+        self.upstream = self.root / 'ACUI'
+        self.out = self.root / 'out'
+        self.skin = self.root / 'skin.acui.json'
+        (self.upstream / 'LICENSE').parent.mkdir(parents=True)
+        (self.upstream / 'LICENSE').write_text('MIT License', encoding='utf-8')
+
+    def tearDown(self):
+        self._directory.cleanup()
+
+    def _build(self, overlays=()):
+        return acui_kit.build(self.upstream, overlays, 160, source=self.out, skin=self.skin, commit='abc123')
+
+    def test_import_merges_overlay_and_excludes_retail_and_logo(self):
+        _write_set(self.upstream, 160, {
+            'frame_thin': _piece('frame_thin', 'nine-slice', pad=8),
+            'tile_stone': _piece('tile_stone', 'tile'),
+            'gem_on': _piece('gem_on', family='gem', state='on', pad=14),
+            'sym_wiki_sm': _piece('sym_wiki_sm'),
+            'stance': _piece('stance', file='../game/stance.png'),
+        })
+        overlay = self.root / 'art'
+        _write_set(overlay, 160, {'gem_on': _piece('gem_on', family='gem', state='on', pad=10),
+                                  'toast': _piece('toast', 'nine-slice')})
+        (overlay / 'provenance.json').write_text(json.dumps({'author': 'Mattekar contributors'}), encoding='utf-8')
+        document = self._build([overlay])
+
+        pieces = {entry['name']: entry for entry in document['pieces']}
+        self.assertEqual(sorted(pieces), ['frame_thin', 'gem_on', 'tile_stone', 'toast'])
+        self.assertEqual(pieces['gem_on']['pad'], 10.0)
+        self.assertEqual(pieces['frame_thin']['margins'], [4, 3, 4, 3])
+        self.assertEqual(document['texelsPerUnit'], 1.6)
+        self.assertEqual(json.loads(self.skin.read_text(encoding='utf-8')), document)
+        provenance = acui_kit.validate_source(self.out)
+        origins = {texture['name']: texture for texture in provenance['textures']}
+        self.assertEqual(origins['gem_on']['origin'], 'overlay0')
+        self.assertEqual(origins['tile_stone']['address'], 'wrap')
+        self.assertIs(origins['frame_thin']['mips'], False)
+        self.assertEqual((self.out / 'gem_on.png').read_bytes(), (overlay / 'assets/160/gem_on.png').read_bytes())
+        self.assertTrue((self.out / 'LICENSE.ACUI').is_file())
+
+    def test_meters_draw_with_fixed_end_caps_as_the_layouts_do(self):
+        _write_set(self.upstream, 160, {
+            'meter_xp_full': _piece('meter_xp_full', family='meter_xp', state='full', pad=4),
+            'vital_health_full_13': _piece('vital_health_full_13', family='vital_health_full', state='13'),
+        })
+        pieces = {entry['name']: entry for entry in self._build()['pieces']}
+        self.assertEqual(pieces['meter_xp_full']['draw'], 'nine-slice')
+        self.assertEqual(pieces['meter_xp_full']['margins'], [14, 0, 14, 0])
+        self.assertEqual(pieces['vital_health_full_13']['draw'], 'whole')
+
+    def test_reimport_drops_pieces_upstream_removed(self):
+        _write_set(self.upstream, 160, {'frame_thin': _piece('frame_thin'), 'old': _piece('old')})
+        self._build()
+        _write_set(self.upstream, 160, {'frame_thin': _piece('frame_thin')})
+        (self.upstream / 'assets/160/old.png').unlink()
+        self._build()
+        self.assertFalse((self.out / 'old.png').exists())
+        self.assertEqual([texture['name'] for texture in acui_kit.validate_source(self.out)['textures']],
+                         ['frame_thin'])
+
+    def test_tab_pieces_split_into_frame_and_face_mask(self):
+        # One frame pixel (red well above blue), one face pixel (grey, half alpha), one clear pixel.
+        pixels = bytes([0x90, 0x78, 0x54, 0xFF, 0x20, 0x20, 0x22, 0x80, 0, 0, 0, 0])
+        _write_set(self.upstream, 160, {'tab_ready': _piece('tab_ready', 'nine-slice', family='tab', state='ready'),
+                                        'frame_thin': _piece('frame_thin', 'nine-slice')})
+        (self.upstream / 'assets/160/tab_ready.png').write_bytes(png_rgba.encode(3, 1, pixels))
+        document = self._build()
+
+        pieces = {entry['name']: entry for entry in document['pieces']}
+        self.assertEqual(sorted(pieces), ['frame_thin', 'tab_ready', 'tab_ready_face_mask', 'tab_ready_frame'])
+        self.assertEqual((pieces['tab_ready_frame']['family'], pieces['tab_ready_frame']['state']), ('tab_frame', 'ready'))
+        self.assertEqual(pieces['tab_ready_face_mask']['family'], 'tab_face_mask')
+        self.assertEqual(pieces['tab_ready_frame']['margins'], [4, 3, 4, 3])
+        frame = png_rgba.decode((self.out / 'tab_ready_frame.png').read_bytes())[2]
+        mask = png_rgba.decode((self.out / 'tab_ready_face_mask.png').read_bytes())[2]
+        self.assertEqual(frame, bytes([0x90, 0x78, 0x54, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual(mask, bytes([0, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0]))
+        origins = {texture['name']: texture for texture in acui_kit.validate_source(self.out)['textures']}
+        self.assertEqual((origins['tab_ready_frame']['origin'], origins['tab_ready_frame']['derived_from']),
+                         ('derived', 'tab_ready'))
+
+    def test_changed_bytes_are_rejected(self):
+        _write_set(self.upstream, 160, {'frame_thin': _piece('frame_thin')})
+        self._build()
+        (self.out / 'frame_thin.png').write_bytes(b'other art')
+        with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+            acui_kit.validate_source(self.out)
+
+
+if __name__ == '__main__':
+    unittest.main()

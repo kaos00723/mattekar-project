@@ -197,6 +197,8 @@ private:
 	int32 CountedSlotSize = 0;
 	/** The item view's height as the last settle pass laid it out, in layout units (0 until then). */
 	float ItemViewHeight = 0.0f;
+	/** #8710: measured non-grid vertical chrome (title bar, rule, body padding, footer) from the last settle pass. */
+	float LastMeasuredOverhead = 0.0f;
 	/** The fullness bar's fill, as a share of the container's item room (0 when hidden). */
 	float FullnessRatio = 0.0f;
 	/** The Loot All state the footer last showed, so an outcome shows once. */

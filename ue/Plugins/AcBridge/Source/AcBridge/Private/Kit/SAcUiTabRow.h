@@ -8,6 +8,11 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SPanel.h"
 
+namespace AcUiSkin
+{
+	struct FPiece;
+}
+
 /** How a tab row fits the width it was given (SAcUiTabRow::Plan). */
 enum class EAcUiTabRowFit : uint8
 {
@@ -94,9 +99,10 @@ public:
 	/**
 	 * A rule along the row's foot, the line of the page the tabs open onto: across the whole row, broken under the
 	 * tab at OpenTab (a tab index) when it stands on the last line. Its thickness is the brush's height. A null
-	 * brush draws none.
+	 * brush draws none. With SkinPiece (an interface skin's tab line, #8689) that piece draws in its place, across the
+	 * whole row and cut away under the open tab, at its own box height.
 	 */
-	void SetBaseline(const FSlateBrush* Brush, int32 OpenTab);
+	void SetBaseline(const FSlateBrush* Brush, int32 OpenTab, const AcUiSkin::FPiece* SkinPiece = nullptr);
 
 	/** How the tabs fit the width the row was last given (Roomy before it was laid out). */
 	EAcUiTabRowFit GetFit() const;
@@ -167,4 +173,6 @@ private:
 	FSlateBrush BaselineBrush;
 	bool bBaseline = false;
 	int32 BaselineOpenTab = INDEX_NONE;
+	/** SetBaseline's skin piece (AcUiSkin keeps it alive), or null. */
+	const AcUiSkin::FPiece* BaselinePiece = nullptr;
 };

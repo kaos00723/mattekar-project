@@ -105,6 +105,9 @@ private:
 	TWeakPtr<SAcUiTabButton> TabSlateButton;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> LabelRow = nullptr;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> LabelText = nullptr;
 
 	UPROPERTY(Transient)

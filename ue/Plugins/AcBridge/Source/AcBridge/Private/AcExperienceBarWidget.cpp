@@ -12,6 +12,7 @@
 #include "Kit/AcUiContextMenu.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinMeter.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
@@ -132,9 +133,10 @@ void UAcExperienceBarWidget::NativeTick(const FGeometry& MyGeometry, float InDel
 }
 
 /** One kit meter: it takes the hover that shows the bar's tooltip and the right-click that opens its menu. */
-static UProgressBar* AcMakeExperienceMeter(UWidgetTree& Tree, const TCHAR* Name)
+static UProgressBar* AcMakeExperienceMeter(UWidgetTree& Tree, const TCHAR* Name, FName SkinFamily)
 {
-	UProgressBar* Meter = Tree.ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), Name);
+	UAcUiSkinMeter* Meter = Tree.ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(), Name);
+	Meter->SetSkinFamily(SkinFamily);
 	Meter->SetVisibility(ESlateVisibility::Visible);
 	Meter->SetPercent(0.0f);
 	return Meter;
@@ -168,8 +170,8 @@ TSharedRef<SWidget> UAcExperienceBarWidget::RebuildWidget()
 		Bars = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ExperienceBars"));
 		Bars->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		Frame->AddChild(Bars);
-		LuminanceBar = AcMakeExperienceMeter(*WidgetTree, TEXT("LuminanceMeter"));
-		Bar = AcMakeExperienceMeter(*WidgetTree, TEXT("ExperienceMeter"));
+		LuminanceBar = AcMakeExperienceMeter(*WidgetTree, TEXT("LuminanceMeter"), NAME_None);
+		Bar = AcMakeExperienceMeter(*WidgetTree, TEXT("ExperienceMeter"), FName(TEXT("meter_xp")));
 		for (UProgressBar* Meter : {LuminanceBar.Get(), Bar.Get()})
 		{
 			if (UVerticalBoxSlot* MeterSlot = Bars->AddChildToVerticalBox(Meter))
@@ -293,6 +295,14 @@ void UAcExperienceBarWidget::Refresh()
 
 double UAcExperienceBarWidget::GetFrameHeight() const
 {
+	// #8689: ACUI's meter_xp needs >= 12u per bar (half its 24u box) to draw its nine-slice art rather than
+	// falling back to a flat bar; stay at Mattekar's 8u / 12u when the skin has no meter_xp.
+	static constexpr double AcuiExperienceHeight = 16.0;
+	static constexpr double AcuiExperienceSplitHeight = 26.0;
+	if (AcUiSkinMeter::Find(TEXT("meter_xp"), static_cast<float>(AcuiExperienceHeight)).Full != nullptr)
+	{
+		return Shape.IsSplit() ? AcuiExperienceSplitHeight : AcuiExperienceHeight;
+	}
 	return Shape.IsSplit() ? AcUiHudZones::GExperienceSplitHeight : AcUiHudZones::GExperienceHeight;
 }
 
@@ -346,6 +356,7 @@ void UAcExperienceBarWidget::ApplyTheme()
 	};
 	Paint(*Bar, GetFillColorForDiagnostics());
 	Paint(*LuminanceBar, GetLuminanceFillColorForDiagnostics());
+	ApplyShape();
 }
 
 FReply UAcExperienceBarWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)

@@ -117,6 +117,9 @@ public:
 		const FAcPreWorldArtAppearance* Appearance, TConstArrayView<EAcPreWorldCreationField> Fields,
 		TFunctionRef<bool(EAcPreWorldCreationField Field, int32 Direction)> CanStep);
 
+	/** Re-evaluate choice stepper column shares at the current text font and scale. */
+	void RefreshChoiceRowSizing();
+
 	/** Empty the panel of the rows (the host shows something else in it); the next ShowRows lays them out again. */
 	void ClearPanel();
 
@@ -167,6 +170,9 @@ private:
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UAcUiStepper>> Steppers;
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UWidget>> StepperRows;
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UTextBlock>> StepperLabels;
+	/** Longest shown choice label / value text recorded on the last ShowRows for dynamic sizing at large text scales. */
+	FString WidestChoiceLabel;
+	FString WidestChoiceValue;
 	/** A number row's slider, by row key. */
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UAcUiSlider>> Sliders;
 	/** The editor is setting a slider's range or value itself: its change event is not the player's drag. */

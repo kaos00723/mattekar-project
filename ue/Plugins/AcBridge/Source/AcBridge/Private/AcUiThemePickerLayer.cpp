@@ -24,6 +24,8 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
+#include "Kit/AcUiSkinMeter.h"
+#include "Kit/AcUiSkinPanel.h"
 #include "Kit/AcUiWindowFrame.h"
 
 static constexpr float ThemePickerWidth = 1500.0f;
@@ -120,8 +122,9 @@ void UAcUiThemePickerLayer::Build(UUserWidget& InOwner, UWidgetTree& Tree, UOver
 	USizeBox* Width = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), MakeName(TEXT("Width")));
 	Width->SetWidthOverride(ThemePickerWidth);
 	Fit->SetContent(Width);
-	// The kit confirmation's dark plate, as the other first-run prompts'.
-	Plate = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), MakeName(TEXT("Plate")));
+	// The kit confirmation's dark plate, as the other first-run prompts'; under ACUI, UAcUiSkinPanel paints the window frame.
+	UAcUiSkinPanel* SkinPlate = Tree.ConstructWidget<UAcUiSkinPanel>(UAcUiSkinPanel::StaticClass(), MakeName(TEXT("Plate")));
+	Plate = SkinPlate;
 	Plate->SetPadding(FMargin(48.0f, 36.0f));
 	Width->SetContent(Plate);
 	UVerticalBox* Column = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), MakeName(TEXT("Column")));
@@ -131,6 +134,7 @@ void UAcUiThemePickerLayer::Build(UUserWidget& InOwner, UWidgetTree& Tree, UOver
 		NSLOCTEXT("MattekarTheme", "PickerTitle", "Interface Theme"), AcTextStyle::EAcTextRole::Title);
 	Title->SetJustification(ETextJustify::Center);
 	Column->AddChildToVerticalBox(Title)->SetHorizontalAlignment(HAlign_Center);
+	SkinPlate->SetTitleWidgets({Title});
 	USizeBox* RuleWidth = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), MakeName(TEXT("RuleWidth")));
 	RuleWidth->SetWidthOverride(260.0f);
 	RuleWidth->SetContent(AcPreWorldScreenPrivate::MakeBrandDoubleRule(Tree, MakeName(TEXT("Rule"))));
@@ -320,14 +324,16 @@ UWidget* UAcUiThemePickerLayer::BuildPreview(UWidgetTree& Tree)
 	const float VitalShares[] = {0.6f, 0.67f, 0.3f};
 	const AcTextStyle::EAcPaletteRole FillRoles[] = {AcTextStyle::EAcPaletteRole::VitalHealth,
 		AcTextStyle::EAcPaletteRole::VitalStamina, AcTextStyle::EAcPaletteRole::VitalMana};
+	const FName SkinVitalFamilies[] = {TEXT("vital_health_full"), TEXT("vital_stamina_full"), TEXT("vital_mana_full")};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(VitalNames); ++Index)
 	{
 		UTextBlock* Label = AcTextStyle::MakeText(&Tree, MakeName(*FString::Printf(TEXT("Vital%dLabel"), Index)),
 			VitalNames[Index], AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
 		Vitals->AddChildToVerticalBox(Label);
 		VitalLabels.Add(Label);
-		UProgressBar* Bar = Tree.ConstructWidget<UProgressBar>(UProgressBar::StaticClass(),
+		UAcUiSkinMeter* Bar = Tree.ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(),
 			MakeName(*FString::Printf(TEXT("Vital%dBar"), Index)));
+		Bar->SetSkinFamily(SkinVitalFamilies[Index]);
 		Bar->SetPercent(VitalShares[Index]);
 		AcTextStyle::RegisterFill(Bar, FillRoles[Index]);
 		USizeBox* BarHeight = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(),

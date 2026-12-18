@@ -1,6 +1,10 @@
 #pragma once
 
 #include "AcUiClassicArt.h"
+#include "AcUiSkin.h"
+#include "Kit/AcUiKitSkin.h"
+#include "Kit/AcUiKitTypes.h"
+#include "Layout/FlowDirection.h"
 #include "Misc/Optional.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/Input/SButton.h"
@@ -38,14 +42,105 @@ namespace AcUiHoverGlow
 	}
 }
 
+/** #8689: what a kit button draws from the skin in effect (SAcUiPlateButton::SetSkin). */
+struct FAcUiButtonSkin
+{
+	enum class EKind : uint8
+	{
+		/** The style's own plates (tokens, or Classic's art). */
+		None,
+		/** A plated role's button piece, stretched over the box (button_red, button_grey, or their low pieces). */
+		Plate,
+		/** A round gem in a square centred in the box, lit while toggled, with Sign over it when given. */
+		Gem,
+		/** Family's piece in a square centred in the box (a window button, a stepper arrow). */
+		Fixed,
+		/** Family's piece stretched over the box in ready, hover or held (a menu's row: menu_row). */
+		Row,
+	};
+
+	EKind Kind = EKind::None;
+	/** Plate: the role, whose family follows the box's height. */
+	EAcUiButtonRole Role = EAcUiButtonRole::Secondary;
+	/** Fixed: the family. Gem: the sign's family (none: no sign). */
+	FName Family;
+	/** The art carries the glyph (a sign, winbtn_close's cross, a stepper's arrow): the label is not drawn. */
+	bool bArtCarriesGlyph = false;
+	/** Shown as on: a gem is lit, a plate held down. */
+	bool bToggled = false;
+	/** #8689: shell keyboard focus shows the skin's hover state rather than a white focus box over the bevel. */
+	bool bShellFocused = false;
+	/** #8689: Fixed copies drawn side-by-side (2 for double-chevron first/last page arrows). */
+	int32 RepeatCount = 1;
+
+	bool operator==(const FAcUiButtonSkin& Other) const
+	{
+		return Kind == Other.Kind && Role == Other.Role && Family == Other.Family &&
+			bArtCarriesGlyph == Other.bArtCarriesGlyph && bToggled == Other.bToggled &&
+			bShellFocused == Other.bShellFocused && RepeatCount == Other.RepeatCount;
+	}
+};
+
 /**
  * A kit button's Slate button (UAcUiButton): SButton, plus Classic's rollover light (#7687). While SetHoverGlow gives a
  * light and the pointer is over the enabled button, a soft round glow of it is added over its middle, between the
- * plate's art and the label (AcUiHoverGlow).
+ * plate's art and the label (AcUiHoverGlow). #8689: with a skin (SetSkin) it draws the skin's piece for its state
+ * instead, over its box grown by the piece's glow padding, so the layout does not move; the style's plates then draw
+ * nothing. Without the piece it paints as SButton.
  */
 class SAcUiPlateButton final : public SButton
 {
 public:
+	void SetSkin(const FAcUiButtonSkin& InSkin)
+	{
+		if (!(Skin == InSkin))
+		{
+			Skin = InSkin;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+	const FAcUiButtonSkin& GetSkin() const { return Skin; }
+
+	/** Minimum desired box size from the theme's `size` tokens (0 per axis leaves SButton's desired size). */
+	void SetMinBoxSize(const FVector2f& InMinBoxSize)
+	{
+		if (!MinBoxSize.Equals(InMinBoxSize, 0.01f))
+		{
+			MinBoxSize = InMinBoxSize;
+			Invalidate(EInvalidateWidgetReason::Layout);
+		}
+	}
+	FVector2f GetMinBoxSize() const { return MinBoxSize; }
+
+	/** The skin's piece for the button's state at a box of Size; null without one. */
+	const AcUiSkin::FPiece* FindSkinPiece(AcUiKitSkin::EInteraction Interaction, const FVector2f& Size) const
+	{
+		using namespace AcUiKitSkin;
+		switch (Skin.Kind)
+		{
+		case FAcUiButtonSkin::EKind::Plate:
+		{
+			const FName Family = ButtonFamily(Skin.Role, Size.Y);
+			if (Interaction == EInteraction::Disabled)
+			{
+				// The low pieces have no disabled picture; the full one's box is the same.
+				return AcUiSkin::Find(ButtonFamily(Skin.Role, 0.0f), PressState(Interaction));
+			}
+			// An active toggle shows held down, as Classic's bar does.
+			const EInteraction Shown = Skin.bToggled ? EInteraction::Pressed : Interaction;
+			return AcUiSkin::Find(Family, PressState(Shown));
+		}
+		case FAcUiButtonSkin::EKind::Gem:
+			return AcUiSkin::Find(GemFamily(FMath::Min(Size.X, Size.Y)), GemState(Skin.bToggled, Interaction));
+		case FAcUiButtonSkin::EKind::Fixed:
+			return AcUiSkin::Find(EffectiveFixedFamily(), HeldState(Interaction));
+		case FAcUiButtonSkin::EKind::Row:
+			return AcUiSkin::Find(Skin.Family, HeldState(Interaction));
+		default:
+			return nullptr;
+		}
+	}
+
 	void SetHoverGlow(const TOptional<FLinearColor>& InLight)
 	{
 		if (Light != InLight)
@@ -84,6 +179,19 @@ public:
 		bool bParentEnabled) const override
 	{
 		const bool bEnabled = ShouldBeEnabled(bParentEnabled);
+		if (Skin.Kind != FAcUiButtonSkin::EKind::None)
+		{
+			AcUiKitSkin::EInteraction Interaction = AcUiKitSkin::GetInteraction(bEnabled, IsPressed(), IsHovered());
+			if (Skin.bShellFocused && Interaction == AcUiKitSkin::EInteraction::Ready)
+			{
+				Interaction = AcUiKitSkin::EInteraction::Hover;
+			}
+			if (const AcUiSkin::FPiece* Piece = FindSkinPiece(Interaction, FVector2f(AllottedGeometry.GetLocalSize())))
+			{
+				return PaintSkinned(*Piece, Interaction, Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId,
+					InWidgetStyle, bEnabled);
+			}
+		}
 		if (!Light.IsSet() || !IsHovered() || !bEnabled || !AcUiClassicArt::FindHoverGlow())
 		{
 			return SButton::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle,
@@ -102,6 +210,145 @@ public:
 	}
 
 private:
+	/** Under RTL flow, mirror horizontal page-arrow families so previous/first and next/last point in flow direction. */
+	FName EffectiveFixedFamily() const
+	{
+		if (GSlateFlowDirection == EFlowDirection::RightToLeft)
+		{
+			static const FName PageLeft(TEXT("page_arrow_left"));
+			static const FName PageRight(TEXT("page_arrow_right"));
+			if (Skin.Family == PageLeft)
+			{
+				return PageRight;
+			}
+			if (Skin.Family == PageRight)
+			{
+				return PageLeft;
+			}
+		}
+		return Skin.Family;
+	}
+
+	int32 PaintSkinned(const AcUiSkin::FPiece& Piece, AcUiKitSkin::EInteraction Interaction, const FPaintArgs& Args,
+		const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
+		int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bEnabled) const
+	{
+		const FVector2f Size = FVector2f(AllottedGeometry.GetLocalSize());
+		const FLinearColor Tint = InWidgetStyle.GetColorAndOpacityTint();
+		if (Skin.Kind == FAcUiButtonSkin::EKind::Plate || Skin.Kind == FAcUiButtonSkin::EKind::Row)
+		{
+			AcUiSkin::Draw(Piece, OutDrawElements, LayerId, AllottedGeometry, FVector2f::ZeroVector, Size,
+				ESlateDrawEffect::None, Tint);
+		}
+		else if (Skin.Kind == FAcUiButtonSkin::EKind::Fixed)
+		{
+			// #8689: pieces without their own disabled picture (e.g. page_arrow_left/right) draw at half strength
+			// when disabled (ACUI standards/02_colors.md:55).
+			const bool bDimMissingDisabled = Interaction == AcUiKitSkin::EInteraction::Disabled &&
+				!AcUiSkin::HasExactState(EffectiveFixedFamily(), AcUiKitSkin::HeldState(Interaction));
+			const FLinearColor PieceTint = bDimMissingDisabled ? Tint * FLinearColor(0.5f, 0.5f, 0.5f, 1.0f) : Tint;
+			const FVector2f Box = FVector2f(Piece.GetBoxSize());
+			if (Skin.RepeatCount > 1 && Box.X > 0.0f && Box.Y > 0.0f)
+			{
+				// Double chevrons (<< / >>): overlap slightly so both arrows read cleanly inside the button box.
+				const float StepRatio = 0.65f;
+				const float TotalWidth = Box.X * (1.0f + StepRatio * static_cast<float>(Skin.RepeatCount - 1));
+				const float Scale = FMath::Min(1.0f, FMath::Min(Size.X / TotalWidth, Size.Y / Box.Y));
+				const FVector2f Drawn = Box * Scale;
+				const float Step = Drawn.X * StepRatio;
+				const float SpanX = Drawn.X + Step * static_cast<float>(Skin.RepeatCount - 1);
+				const float StartX = (Size.X - SpanX) * 0.5f;
+				const float TopY = (Size.Y - Drawn.Y) * 0.5f;
+				for (int32 Copy = 0; Copy < Skin.RepeatCount; ++Copy)
+				{
+					AcUiSkin::Draw(Piece, OutDrawElements, LayerId, AllottedGeometry,
+						FVector2f(StartX + Step * static_cast<float>(Copy), TopY), Drawn,
+						ESlateDrawEffect::None, PieceTint);
+				}
+			}
+			else if (FMath::Abs(Box.X - Box.Y) > 1.0f)
+			{
+				AcUiKitSkin::DrawCentredBox(Piece, OutDrawElements, LayerId, AllottedGeometry, FVector2f::ZeroVector,
+					Size, ESlateDrawEffect::None, PieceTint);
+			}
+			else
+			{
+				AcUiKitSkin::DrawCentredSquare(Piece, OutDrawElements, LayerId, AllottedGeometry, FVector2f::ZeroVector,
+					Size, ESlateDrawEffect::None, PieceTint);
+			}
+		}
+		else
+		{
+			AcUiKitSkin::DrawCentredSquare(Piece, OutDrawElements, LayerId, AllottedGeometry, FVector2f::ZeroVector,
+				Size, ESlateDrawEffect::None, Tint);
+		}
+		int32 Layer = LayerId + 1;
+		bool bGlyphDrawn = Skin.bArtCarriesGlyph;
+		if (Skin.Kind == FAcUiButtonSkin::EKind::Gem && !Skin.Family.IsNone())
+		{
+			// The sign over its gem, at half strength while the gem cannot be used (ACUI 05_controls).
+			if (const AcUiSkin::FPiece* Sign = AcUiSkin::Find(Skin.Family, AcUiKitSkin::SignState(Skin.bToggled)))
+			{
+				const FLinearColor SignTint = Interaction == AcUiKitSkin::EInteraction::Disabled
+					? Tint * FLinearColor(0.5f, 0.5f, 0.5f, 1.0f) : Tint;
+				AcUiKitSkin::DrawCentredSquare(*Sign, OutDrawElements, Layer, AllottedGeometry, FVector2f::ZeroVector,
+					Size, ESlateDrawEffect::None, SignTint);
+				++Layer;
+				bGlyphDrawn = true;
+			}
+		}
+		// A shell's focus edge, which the style carries on its otherwise empty plates.
+		if (const FSlateBrush* Plate = GetBorderImage(); Plate && Plate->DrawAs != ESlateBrushDrawType::NoDrawType)
+		{
+			FSlateDrawElement::MakeBox(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Plate,
+				ESlateDrawEffect::None, Plate->GetTint(InWidgetStyle) * Tint *
+					GetBorderBackgroundColor().GetColor(InWidgetStyle));
+			++Layer;
+		}
+		if (bGlyphDrawn)
+		{
+			return Layer;
+		}
+		if (!bEnabled)
+		{
+			// #8689: skinned buttons already paint their disabled plate and resolve their disabled label colour
+			// (ACUI ink_disabled #7D7A73). Paint the content with DisabledForeground without Slate's DisabledEffect
+			// so disabled labels on buttons and context menus are not dimmed twice.
+			FArrangedChildren ArrangedChildren(EVisibility::Visible);
+			ArrangeChildren(AllottedGeometry, ArrangedChildren);
+			if (ArrangedChildren.Num() > 0)
+			{
+				const FArrangedWidget& TheChild = ArrangedChildren[0];
+				const FWidgetStyle ChildStyle = FWidgetStyle(InWidgetStyle)
+					.BlendColorAndOpacityTint(GetColorAndOpacity())
+					.SetForegroundColor(GetDisabledForegroundColor());
+				return TheChild.Widget->Paint(Args.WithNewParent(this), TheChild.Geometry, MyCullingRect,
+					OutDrawElements, Layer + 1, ChildStyle, /*bParentEnabled=*/ true);
+			}
+			return Layer;
+		}
+		return SCompoundWidget::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, Layer, InWidgetStyle,
+			bEnabled);
+	}
+
+	virtual FVector2D ComputeDesiredSize(float LayoutScaleMultiplier) const override
+	{
+		FVector2D Desired = SButton::ComputeDesiredSize(LayoutScaleMultiplier);
+		if (MinBoxSize.X > 0.0f)
+		{
+			Desired.X = FMath::Max(Desired.X, static_cast<double>(MinBoxSize.X));
+		}
+		if (MinBoxSize.Y > 0.0f)
+		{
+			Desired.Y = FMath::Max(Desired.Y, static_cast<double>(MinBoxSize.Y));
+		}
+		return Desired;
+	}
+
+	/** SetSkin's art; None paints as SButton. */
+	FAcUiButtonSkin Skin;
+	/** Minimum desired size in layout units (0 leaves SButton's own). */
+	FVector2f MinBoxSize = FVector2f::ZeroVector;
 	/** SetHoverGlow's light; unset draws none. */
 	TOptional<FLinearColor> Light;
 	FSimpleDelegate KeyboardTookFocus;

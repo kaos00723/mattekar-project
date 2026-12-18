@@ -300,6 +300,8 @@ private:
 	void PaintLogLines();
 	/** The panel's inset, its top less in Classic, whose outlined tabs stand at the window's top edge. */
 	void ApplyPanelInset();
+	/** #8714: apply the skin's chain scroll bar to ChatScroll (or restore defaults when leaving a skin). */
+	bool ApplyScrollBarTheme();
 	/** Each shown line block wraps at the log's known column width (LogColumnWidth); true when one changed. */
 	bool GiveLogLinesColumnWidth();
 	/** While the log follows its end, keep it there as new lines wrap to their height (AcChatLines.cpp). */
@@ -361,6 +363,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UBorder> ChatBody = nullptr;
 	/** Classic: the tabs stand clear of any ground, so the room beside them is the world's (ApplyPanelInset). */
 	bool bClassicTabRoom = false;
+	/** #8714: true while ChatScroll carries the skin's scroll bar, so leaving a skin restores its defaults. */
+	bool bScrollBarSkinned = false;
 	/** A detached tab's window: return its tab to Chat. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> DetachedCloseButton;
 	UPROPERTY(Transient) TObjectPtr<UAcUiContextMenu> TabMenu = nullptr;

@@ -449,7 +449,9 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> StatusText;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> CombatPane;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CombatModeText;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> SpeedLabel = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PowerRightLabel;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> HeightLabel = nullptr;
 	UPROPERTY(Transient) TObjectPtr<USlider> PowerSlider;
 	UPROPERTY(Transient) TObjectPtr<UAcAttackPowerMeter> PowerMeter = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PowerReadout = nullptr;
@@ -464,6 +466,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UButton> HighButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> MediumButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> LowButton;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighButtonText = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> MediumButtonText = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowButtonText = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UBorder> HighButtonSkin = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UBorder> MediumButtonSkin = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UBorder> LowButtonSkin = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiCheckBox>> CombatOptionChecks;
 	struct FCombatOptionPending
 	{

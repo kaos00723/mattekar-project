@@ -62,7 +62,12 @@ void UAcInventoryWidget::SetFooter(const FText& Text, EAcUiTone Tone)
 {
 	if (WindowChrome != nullptr)
 	{
+		const bool bWasEmpty = WindowChrome->GetStatus().IsEmpty();
 		WindowChrome->SetStatus(Text, Tone);
+		if (bWasEmpty != Text.IsEmpty())
+		{
+			RequestLayoutSettle();
+		}
 	}
 }
 
@@ -398,6 +403,8 @@ void UAcInventoryWidget::AskInscription(int64 Iid)
 		LOCTEXT("InscribeConfirm", "Inscribe"), Inscription->GetInscription(Iid), EAcUiButtonRole::Primary, Payload);
 	if (UAcUiTextArea* Area = Prompt->GetTextArea())
 	{
+		// #8714: ACUI's examine inscription area wears the chain scroll bar.
+		Area->SetUseChainScrollBar(true);
 		Area->OnTextChanged.AddUniqueDynamic(this, &UAcInventoryWidget::HandleInscriptionTyped);
 	}
 }

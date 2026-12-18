@@ -108,8 +108,10 @@ TConstArrayView<FAcUiPanelDescriptor> AcUiPanels::GetDescriptors()
 		// opening it enters Edit HUD, closing it is Done. It places itself (top centre) and is never placed.
 		{AcUiPanels::EditHudPanelId, ETier::Hud, EZone::None, EControl::OpenClose, TEXT("ui.edit_hud")},
 		// On the kit since P3-14: the pack column replaced the details pane, so it is narrower.
+		// #8710: the window sizes to its occupied rows up to DefaultSize.Y; MinSize.Y is the collapsed-band minimum
+		// (GetEffectiveResizeMinimumSize keeps at least one row under an open paper doll).
 		{GAcUiInventoryId, ETier::Window, EZone::WindowBand, EControl::OpenClose, TEXT("ui.inventory"), false, false,
-			FVector2D(484.0, 680.0), FVector2D(400.0, 440.0)},
+			FVector2D(484.0, 680.0), FVector2D(400.0, 300.0)},
 		// On the kit since P3-21: it opens at its size before the kit and resizes down to a minimum
 		// its six tabs fit at Text Scale 1.5 (they wrap there), narrow enough to bring its columns together.
 		{GAcUiCharacterSheetId, ETier::Window, EZone::WindowBand, EControl::OpenClose, TEXT("ui.character_sheet"),
@@ -163,8 +165,9 @@ TConstArrayView<FAcUiPanelDescriptor> AcUiPanels::GetDescriptors()
 		// it small.
 		{TEXT("Vendor"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
 			FVector2D(840.0, 620.0), FVector2D(640.0, 500.0), GAcUiInventoryId, {EAcUiDockEdge::Left}},
+		// #8710: starts at one row of slots (with 14-unit ACUI glow clearance) and grows to its content up to 3 rows.
 		{TEXT("ExternalContainer"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
-			FVector2D(760.0, 190.0), FVector2D(560.0, 150.0), GAcUiInventoryId, {EAcUiDockEdge::Below, EAcUiDockEdge::Left},
+			FVector2D(760.0, 131.0), FVector2D(560.0, 120.0), GAcUiInventoryId, {EAcUiDockEdge::Below, EAcUiDockEdge::Left},
 			true},
 		{TEXT("CraftingSalvage"), ETier::Contextual, EZone::BesideInventory, EControl::CloseOnly, NAME_None, false, false,
 			FVector2D(520.0, 560.0), FVector2D(300.0, 230.0), GAcUiInventoryId, {EAcUiDockEdge::Left}},

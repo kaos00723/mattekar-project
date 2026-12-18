@@ -206,7 +206,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 		SaveReportButton->OnPayloadClicked().AddUObject(this, &UAcFeedbackWidget::HandleSaveReportClicked);
 		if (UHorizontalBoxSlot* SaveSlot = FallbackActions->AddChildToHorizontalBox(SaveReportButton))
 		{
-			SaveSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+			SaveSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), 0.0f));
 			SaveSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		PostIssueButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("FeedbackPostIssue"));
@@ -230,9 +230,10 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 		CancelButton->SetRole(EAcUiButtonRole::Secondary);
 		CancelButton->SetLabel(LOCTEXT("Cancel", "Cancel"));
 		CancelButton->OnPayloadClicked().AddUObject(this, &UAcFeedbackWidget::HandleCancelClicked);
+		const float BottomPad = AcUiKitStyle::FooterBottomExtra();
 		if (UHorizontalBoxSlot* CancelSlot = Actions->AddChildToHorizontalBox(CancelButton))
 		{
-			CancelSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+			CancelSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
 			CancelSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		SendButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("FeedbackSend"));
@@ -241,6 +242,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 		SendButton->OnPayloadClicked().AddUObject(this, &UAcFeedbackWidget::HandleSendClicked);
 		if (UHorizontalBoxSlot* SendSlot = Actions->AddChildToHorizontalBox(SendButton))
 		{
+			SendSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
 			SendSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		WindowChrome->SetFooterActions(Actions);
@@ -306,6 +308,29 @@ void UAcFeedbackWidget::Refresh()
 	{
 		// The theme's scroll bar, its width included (#7636): a presentation refresh lands here.
 		AcUiKitStyle::ApplyScrollBar(*Scroll, AcUiPresentation::IsHighContrast());
+	}
+	const float Gap = AcUiKitStyle::ButtonGap();
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (SaveReportButton)
+	{
+		if (UHorizontalBoxSlot* SaveSlot = Cast<UHorizontalBoxSlot>(SaveReportButton->Slot))
+		{
+			SaveSlot->SetPadding(FMargin(0.0f, 0.0f, Gap, 0.0f));
+		}
+	}
+	if (CancelButton)
+	{
+		if (UHorizontalBoxSlot* CancelSlot = Cast<UHorizontalBoxSlot>(CancelButton->Slot))
+		{
+			CancelSlot->SetPadding(FMargin(0.0f, 0.0f, Gap, BottomPad));
+		}
+	}
+	if (SendButton)
+	{
+		if (UHorizontalBoxSlot* SendSlot = Cast<UHorizontalBoxSlot>(SendButton->Slot))
+		{
+			SendSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
 	}
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	ApplyPreview();

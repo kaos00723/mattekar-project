@@ -4,6 +4,7 @@
 #include "AcUiPresentation.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinMeter.h"
 
 #define LOCTEXT_NAMESPACE "MattekarKit"
 
@@ -38,10 +39,36 @@ float UAcUiVitalMeter::ShareOf(int32 InCurrent, int32 InMaximum)
 		: 0.0f;
 }
 
+/** The interface skin's small meter for Vital (#8689). */
+static FName AcVitalSkinFamily(EAcUiVital Vital)
+{
+	switch (Vital)
+	{
+	case EAcUiVital::Stamina:
+		return FName(TEXT("meter_vital_sm_stamina"));
+	case EAcUiVital::Mana:
+		return FName(TEXT("meter_vital_sm_mana"));
+	default:
+		return FName(TEXT("meter_vital_sm_health"));
+	}
+}
+
 void UAcUiVitalMeter::ApplyTheme()
 {
-	SetWidgetStyle(AcUiKitStyle::MakeVitalMeterStyle(
-		AcUiKitStyle::ResolveVitalMeter(Vital, AcUiPresentation::IsHighContrast())));
+	const FName Family = AcVitalSkinFamily(Vital);
+	SetSkinFamily(Family);
+	FProgressBarStyle Style = AcUiKitStyle::MakeVitalMeterStyle(
+		AcUiKitStyle::ResolveVitalMeter(Vital, AcUiPresentation::IsHighContrast()));
+	// #8689: Mattekar's 6u height sits under ACUI meter_vital_sm_*'s minimum height share; size up when the
+	// active skin supplies the small vital meter art (community/fellowship_filled.json).
+	static constexpr float AcuiVitalMeterHeight = 14.0f;
+	if (AcUiSkinMeter::Find(Family, AcuiVitalMeterHeight).Full != nullptr)
+	{
+		Style.BackgroundImage.ImageSize.Y = AcuiVitalMeterHeight;
+		Style.FillImage.ImageSize.Y = AcuiVitalMeterHeight;
+		Style.MarqueeImage.ImageSize.Y = AcuiVitalMeterHeight;
+	}
+	SetWidgetStyle(Style);
 	// The colour is the fill brush's; the fill sits inside the track's edge.
 	SetFillColorAndOpacity(FLinearColor::White);
 	SetBorderPadding(FVector2D(AcUiKitMetrics::VitalMeterEdgeWidth, AcUiKitMetrics::VitalMeterEdgeWidth));

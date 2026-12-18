@@ -481,6 +481,7 @@ FAcUiDockGroupFacts UAcUiWindowManager::BuildDockGroupFacts(FName HostId, const 
 	{
 		Facts.HostSize = Descriptor->DefaultSize;
 	}
+	Facts.HostMinSize = Host != nullptr ? Host->GetEffectiveResizeMinimumSize() : FVector2D::ZeroVector;
 	FVector2D Anchor;
 	if (Host != nullptr && IsPlacedByPlayer(*Host))
 	{

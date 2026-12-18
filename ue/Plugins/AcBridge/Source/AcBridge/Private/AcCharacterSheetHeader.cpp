@@ -11,6 +11,7 @@
 #include "AcTooltipWidget.h"
 #include "AcUiNumberFormat.h"
 #include "Kit/AcUiLevelFrame.h"
+#include "Kit/AcUiSkinMeter.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -21,6 +22,10 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+
+/** The header XP strip's height under Mattekar/Classic, and under a skin that draws meter_xp (ACUI's 24-unit bar). */
+static constexpr float GAcCharacterSheetXpHeight = 5.0f;
+static constexpr float GAcCharacterSheetAcuiXpHeight = 24.0f;
 
 /** A label on the left and its value on the right, under Parent; returns the value. */
 static UTextBlock* AddCharacterHeaderLine(UWidgetTree& Tree, UVerticalBox& Parent, const TCHAR* Name, const FText& Label,
@@ -85,8 +90,11 @@ void UAcCharacterSheetWidget::BuildHeader(UVerticalBox* Root)
 	HeaderNextLevelXp = AddCharacterHeaderLine(*WidgetTree, *Experience, TEXT("NextLevelXp"),
 		NSLOCTEXT("MattekarCharacter", "HeaderNextLevelXp", "XP for next level"), &NextLevelLabel);
 	HeaderNextLevelLabel = NextLevelLabel;
-	HeaderLevelProgress = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(),
+	// Under an interface skin with meter_xp (ACUI), the bar draws that piece at its design height (#8689).
+	UAcUiSkinMeter* SkinProgress = WidgetTree->ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(),
 		TEXT("CharacterSheetHeaderLevelProgress"));
+	SkinProgress->SetSkinFamily(TEXT("meter_xp"));
+	HeaderLevelProgress = SkinProgress;
 	// The engine's light track would outshine the fill: the bar runs over a raised panel strip instead.
 	FProgressBarStyle ProgressStyle = HeaderLevelProgress->GetWidgetStyle();
 	ProgressStyle.BackgroundImage.TintColor = FSlateColor(FLinearColor::Transparent);
@@ -97,11 +105,14 @@ void UAcCharacterSheetWidget::BuildHeader(UVerticalBox* Root)
 	AcTextStyle::RegisterBrushColor(ProgressTrack, AcTextStyle::EAcPaletteRole::PanelRaised, 1.0f);
 	ProgressTrack->SetPadding(FMargin(0.0f));
 	ProgressTrack->SetContent(HeaderLevelProgress);
+	HeaderLevelProgressTrack = ProgressTrack;
 	USizeBox* ProgressHeight = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(),
 		TEXT("CharacterSheetHeaderLevelProgressSize"));
-	ProgressHeight->SetHeightOverride(5.0f);
+	ProgressHeight->SetHeightOverride(GAcCharacterSheetXpHeight);
 	ProgressHeight->SetContent(ProgressTrack);
+	HeaderLevelProgressSize = ProgressHeight;
 	Experience->AddChildToVerticalBox(ProgressHeight)->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
+	ApplyHeaderProgressStyle();
 
 	// The level in its own box at the right, large, as retail's: the kit's level frame, as the tooltips and the target
 	// frame show a level, the full height of the header.
@@ -124,12 +135,32 @@ FAcCharacterSheetIdentity UAcCharacterSheetWidget::GetIdentity() const
 	return Domain != nullptr ? Domain->GetSheetIdentity() : FAcCharacterSheetIdentity();
 }
 
+void UAcCharacterSheetWidget::ApplyHeaderProgressStyle()
+{
+	const bool bSkinned = AcUiSkinMeter::Find(TEXT("meter_xp"), GAcCharacterSheetAcuiXpHeight).Full != nullptr;
+	if (HeaderLevelProgressSize != nullptr)
+	{
+		HeaderLevelProgressSize->SetHeightOverride(bSkinned ? GAcCharacterSheetAcuiXpHeight : GAcCharacterSheetXpHeight);
+		if (UVerticalBoxSlot* BarSlot = Cast<UVerticalBoxSlot>(HeaderLevelProgressSize->Slot))
+		{
+			BarSlot->SetPadding(FMargin(0.0f, bSkinned ? 4.0f : 2.0f, 0.0f, 0.0f));
+		}
+	}
+	if (HeaderLevelProgressTrack != nullptr)
+	{
+		FSlateBrush TrackBrush = HeaderLevelProgressTrack->Background;
+		TrackBrush.DrawAs = bSkinned ? ESlateBrushDrawType::NoDrawType : ESlateBrushDrawType::Image;
+		HeaderLevelProgressTrack->SetBrush(TrackBrush);
+	}
+}
+
 void UAcCharacterSheetWidget::RefreshHeader()
 {
 	if (Header == nullptr || HeaderName == nullptr)
 	{
 		return;
 	}
+	ApplyHeaderProgressStyle();
 	const auto SetText = [](UTextBlock& Block, const FText& Text, const FLinearColor& Color)
 	{
 		if (!Block.GetText().EqualTo(Text))

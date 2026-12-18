@@ -446,6 +446,8 @@ public:
 	void SetEditHudOverlap(bool bOverlap) { bEditHudOverlap = bOverlap; }
 	/** The modifier that bypasses Edit HUD snapping while held: Alt. */
 	static bool IsSnapBypassHeld(const FModifierKeysState& Modifiers);
+	/** #8689: the skin state name for Edit HUD overlay pieces (held > selected > hover > ready). */
+	static FName ResolveEditHudSkinState(bool bHeld, bool bSelected, bool bHovered);
 
 	/**
 	 * ADR 0046 P5-3 (AcHudPanelAppearance.cpp): a HUD element's look from its layout-profile entry, applied on
@@ -629,6 +631,8 @@ public:
 	void EndWindowDrag(const FVector2D& Pointer);
 	/** The move ends with the window back where it started, recorded nowhere. */
 	void CancelWindowDrag();
+	/** The smallest size a resize allows right now; defaults to the minimum passed to SetHudResizableRoot. */
+	virtual FVector2D GetEffectiveResizeMinimumSize() const { return ResizeMinimumSize; }
 
 protected:
 	/** Window follow: the absolute top-left of what the pointer holds while the window follows (its first tab); none by default. */
@@ -697,6 +701,18 @@ protected:
 	 *  (it may sit inside the frame, #2528: the frame's padding is its chrome); its grip (GetResizeCorner)
 	 *  is exposed only while the HUD layout is unlocked. */
 	void SetHudResizableRoot(USizeBox* InResizableRoot, FVector2D InMinimumSize);
+	/**
+	 * #8710: size a resizable panel's height to its content while the player has neither saved nor dragged
+	 * a custom size (and no caller directly overrode the size box). Keeps the top edge pinned when anchored
+	 * by centre and updates DockOwnSize when docked. Returns true when HudResizableRoot changed now.
+	 */
+	bool ApplyContentFittedHeight(float DesiredHeight);
+	/** True when the player chose a custom size (saved in the layout profile or resized this session). */
+	bool HasPlayerResizableSize() const { return bHasPlayerResizableSize; }
+	/** #8710: if the player manually resized below the current effective minimum (e.g. collapsed then expanded), grow to fit. */
+	bool ClampPlayerHeightToEffectiveMinimum();
+	/** #8710: grow a player-sized panel to at least MinHeight (used while stepping out of a 0px squished viewport to measure chrome). */
+	bool ClampPlayerHeightToMinimum(float MinHeight);
 	/** Place a panel at a viewport screen position using the same persisted relative-anchor contract
 	 *  as a layout drag. Returns false until panel and parent geometry are available. With bRecord
 	 *  false the place is this panel's alone (a chat tab's window following a drag): nothing is
@@ -804,6 +820,10 @@ private:
 	 * (CanvasSize). The settings button shows only while editing an element that takes a look.
 	 */
 	void SyncEditHudNameBar(const FVector2D& CanvasSize);
+	/** #8689: update the Edit HUD name bar and resize grip chrome for the active skin and contrast. */
+	void SyncEditHudChromeLook();
+	/** #8689: true while Edit HUD's element menu is open on this panel. */
+	bool IsEditHudElementSelected() const;
 	/**
 	 * #2584 (review 29: "the grab handle is partially intersecting with the bar, at lower resolutions its almost
 	 * impossible to see"): inject the resize grip into Overlay, a horn plate with the three-stroke glyph in the
@@ -998,8 +1018,12 @@ private:
 	/** #2584: the grip's plate (its hover look) and the size its glyph was laid out at. */
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> HudResizeGripPlate = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HudResizeGripCanvas = nullptr;
 	float HudResizeGripSize = 0.0f;
-	/** #2316: the injected name bar's words, and the settings button beside it (and the box that places it). */
+	/** #2316: the injected name bar's border and words, and the settings button beside it (and the box that places it). */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> HudDragHandleBorder = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HudDragHandleText = nullptr;
 	UPROPERTY(Transient)
@@ -1030,6 +1054,10 @@ private:
 	FVector2D ResizeChrome = FVector2D::ZeroVector;
 	FVector2D ResizeMinimumSize = FVector2D::ZeroVector;
 	FVector2D DefaultResizableSize = FVector2D::ZeroVector;
+	/** #8710: the player set a size (saved in the layout profile or dragged by the grip this session). */
+	bool bHasPlayerResizableSize = false;
+	/** #8710: the last height ApplyContentFittedHeight applied (0 until it runs). */
+	float LastContentFittedHeight = 0.0f;
 	FVector2D SavedLayoutAnchor = FVector2D::ZeroVector;
 	/** The profile entry's size, applied once the resizable root exists (zero: none). */
 	FVector2D ProfileLayoutSize = FVector2D::ZeroVector;

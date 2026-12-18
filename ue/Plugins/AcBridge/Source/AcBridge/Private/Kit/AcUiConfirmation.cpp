@@ -11,23 +11,23 @@
 #include "Kit/AcUiScrollIntoView.h"
 #include "Kit/AcUiStepper.h"
 #include "Kit/AcUiTextArea.h"
+#include "Kit/SAcUiResponsiveRow.h"
 
 #include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
 #include "Components/PanelSlot.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "Containers/Ticker.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 
 #define LOCTEXT_NAMESPACE "MattekarKit"
+
+/** Minimum inline width left for the question before the prompt stacks its buttons below it (layout units at Text Scale 1.0). */
+static constexpr float GAcUiConfirmationMinInlineQuestionWidth = 220.0f;
 
 UAcUiConfirmation::UAcUiConfirmation(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -131,6 +131,7 @@ void UAcUiConfirmation::AskText(const FText& InQuestion, const FText& InConfirmL
 		return;
 	}
 	bAskingText = true;
+	TextArea->SetUseChainScrollBar(false);
 	TextArea->SetText(FText::FromString(InitialText));
 	ApplyContent();
 	RemeasurePrompt();
@@ -276,6 +277,7 @@ void UAcUiConfirmation::EnsurePrompt()
 	// The prompt is the confirmation's own: tooling finds its parts as <Confirmation>/<Name>.
 	QuestionText = NewObject<UTextBlock>(this, TEXT("Question"), RF_Transient);
 	QuestionText->SetAutoWrapText(true);
+	QuestionText->SetWrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping);
 	QuestionText->SetVisibility(ESlateVisibility::HitTestInvisible);
 	ConfirmButton = NewObject<UAcUiButton>(this, TEXT("Confirm"), RF_Transient);
 	ConfirmButton->OnPayloadClicked().AddUObject(this, &UAcUiConfirmation::HandleConfirmClicked);
@@ -287,38 +289,7 @@ void UAcUiConfirmation::EnsurePrompt()
 	TextArea = NewObject<UAcUiTextArea>(this, TEXT("Text"), RF_Transient);
 	TextArea->SetVisibility(ESlateVisibility::Collapsed);
 
-	UHorizontalBox* Row = NewObject<UHorizontalBox>(this, TEXT("PromptRow"), RF_Transient);
-	if (UHorizontalBoxSlot* QuestionSlot = Row->AddChildToHorizontalBox(QuestionText))
-	{
-		QuestionSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		QuestionSlot->SetVerticalAlignment(VAlign_Center);
-	}
-	if (UHorizontalBoxSlot* QuantitySlot = Row->AddChildToHorizontalBox(QuantityStepper))
-	{
-		QuantitySlot->SetVerticalAlignment(VAlign_Center);
-		QuantitySlot->SetPadding(FMargin(AcUiKitMetrics::ConfirmationButtonGap, 0.0f, 0.0f, 0.0f));
-	}
-	for (UAcUiButton* Button : {ConfirmButton.Get(), CancelButton.Get()})
-	{
-		if (UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button))
-		{
-			ButtonSlot->SetVerticalAlignment(VAlign_Center);
-			ButtonSlot->SetPadding(FMargin(AcUiKitMetrics::ConfirmationButtonGap, 0.0f, 0.0f, 0.0f));
-		}
-	}
-	// The words a question asks for go under its row (AskText).
-	UVerticalBox* Column = NewObject<UVerticalBox>(this, TEXT("PromptColumn"), RF_Transient);
-	Column->AddChildToVerticalBox(Row);
-	if (UVerticalBoxSlot* TextSlot = Column->AddChildToVerticalBox(TextArea))
-	{
-		TextSlot->SetPadding(FMargin(0.0f, AcUiKitMetrics::ConfirmationPaddingY, 0.0f, 0.0f));
-	}
-	PromptPlate = NewObject<UBorder>(this, TEXT("PromptPlate"), RF_Transient);
-	PromptPlate->SetPadding(FMargin(AcUiKitMetrics::ConfirmationPaddingX, AcUiKitMetrics::ConfirmationPaddingY));
-	PromptPlate->SetContent(Column);
-
 	FocusScope = NewObject<UAcConfirmationFocusScope>(this, TEXT("Prompt"), RF_Transient);
-	FocusScope->SetContent(PromptPlate);
 	const TWeakObjectPtr<UAcUiConfirmation> WeakThis(this);
 	FocusScope->SetActions(
 		[WeakThis]() { if (UAcUiConfirmation* Self = WeakThis.Get()) { Self->Confirm(); } },
@@ -340,8 +311,73 @@ TSharedRef<SWidget> UAcUiConfirmation::RebuildWidget()
 					? ContentSlot->Content->TakeWidget() : SNullWidget::NullWidget
 			]
 		];
-	if (FocusScope != nullptr)
+	if (FocusScope != nullptr && QuestionText != nullptr && QuantityStepper != nullptr &&
+		ConfirmButton != nullptr && CancelButton != nullptr && TextArea != nullptr)
 	{
+		const TWeakObjectPtr<UAcUiConfirmation> WeakThis(this);
+		TSharedRef<SHorizontalBox> ActionsRow = SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				QuantityStepper->TakeWidget()
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(MakeAttributeLambda([WeakThis]()
+			{
+				const UAcUiConfirmation* Self = WeakThis.Get();
+				const float Lead = Self != nullptr && Self->bAskingQuantity ? AcUiKitStyle::ButtonGap() : 0.0f;
+				return FMargin(Lead, 0.0f, 0.0f, 0.0f);
+			}))
+			[
+				ConfirmButton->TakeWidget()
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(MakeAttributeLambda([]()
+			{
+				return FMargin(AcUiKitStyle::ButtonGap(), 0.0f, 0.0f, 0.0f);
+			}))
+			[
+				CancelButton->TakeWidget()
+			];
+		SAssignNew(PromptRow, SAcUiResponsiveRow)
+			.HorizontalGap(MakeAttributeLambda([]() { return AcUiKitStyle::ButtonTextGap(); }))
+			.VerticalGap(MakeAttributeLambda([]() { return AcUiKitStyle::ButtonTextGap(); }))
+			.MinLeadingWidth(MakeAttributeLambda([]()
+			{
+				return GAcUiConfirmationMinInlineQuestionWidth * AcUiPresentation::GetTextScale();
+			}))
+			.Leading()
+			[
+				QuestionText->TakeWidget()
+			]
+			.Trailing()
+			[
+				ActionsRow
+			];
+		SAssignNew(PromptPlate, SBorder)
+			.BorderImage(&PromptPlateBrush)
+			.BorderBackgroundColor(FLinearColor::White)
+			.Padding(FMargin(AcUiKitMetrics::ConfirmationPaddingX, AcUiKitMetrics::ConfirmationPaddingY))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					PromptRow.ToSharedRef()
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(FMargin(0.0f, AcUiKitMetrics::ConfirmationPaddingY, 0.0f, 0.0f))
+				[
+					TextArea->TakeWidget()
+				]
+			];
+		FocusScope->SetSlateContent(PromptPlate.ToSharedRef());
 		Root->AddSlot()
 			.AutoHeight()
 			[
@@ -379,19 +415,26 @@ void UAcUiConfirmation::ApplyContent()
 	ConfirmButton->SetPayload(Payload);
 	CancelButton->SetLabel(CancelLabel.IsEmpty() ? LOCTEXT("ConfirmationCancel", "Cancel") : CancelLabel);
 	CancelButton->SetPayload(Payload);
+	if (PromptRow.IsValid())
+	{
+		PromptRow->Invalidate(EInvalidateWidgetReason::Layout);
+	}
 }
 
 void UAcUiConfirmation::ApplyTheme()
 {
-	if (PromptPlate == nullptr)
+	if (QuestionText == nullptr)
 	{
 		return;
 	}
 	const AcUiKitStyle::FConfirmationPaint Paint = AcUiKitStyle::ResolveConfirmation(AcUiPresentation::IsHighContrast());
-	PromptPlate->SetBrush(AcUiKitStyle::MakeConfirmationPlate(Paint));
-	PromptPlate->SetBrushColor(FLinearColor::White);
+	PromptPlateBrush = AcUiKitStyle::MakeConfirmationPlate(Paint);
 	QuestionText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud));
 	QuestionText->SetColorAndOpacity(FSlateColor(Paint.Question));
+	if (PromptPlate.IsValid())
+	{
+		PromptPlate->Invalidate(EInvalidateWidgetReason::LayoutAndVolatility);
+	}
 }
 
 void UAcUiConfirmation::HandleConfirmClicked(UAcUiButton& Button, const FAcUiPayload& ButtonPayload)
@@ -490,6 +533,17 @@ void UAcUiConfirmation::ReleaseSlateResources(bool bReleaseChildren)
 	{
 		FocusScope->ReleaseSlateResources(bReleaseChildren);
 	}
+	for (UWidget* Control : {static_cast<UWidget*>(QuestionText.Get()), static_cast<UWidget*>(QuantityStepper.Get()),
+		static_cast<UWidget*>(TextArea.Get()), static_cast<UWidget*>(ConfirmButton.Get()),
+		static_cast<UWidget*>(CancelButton.Get())})
+	{
+		if (Control != nullptr)
+		{
+			Control->ReleaseSlateResources(bReleaseChildren);
+		}
+	}
+	PromptPlate.Reset();
+	PromptRow.Reset();
 	ContentBox.Reset();
 }
 

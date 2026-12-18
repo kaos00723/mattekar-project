@@ -259,7 +259,7 @@ namespace AcCore
 		{
 			return {ESpellCastOutcome::CasterUnavailable};
 		}
-		return {ESpellCastOutcome::SendTargeted, Context.SelectedId, true};
+		return {ESpellCastOutcome::SendTargeted, Context.SelectedId};
 	}
 
 	ESpellCastOutcome CheckSpellTarget(uint32_t TargetMask, uint32_t PlayerId,

@@ -302,7 +302,7 @@ bool FAcUiDockingPairPreviewMatrixTest::RunTest(const FString& Parameters)
 		FVector2D TraySize;
 	};
 	const FSaved SavedCases[] = {
-		{TEXT("saved_1000_180"), FVector2D(1000.0, 180.0), EAcUiDockEdge::Left, FVector2D(687.2, 190.0)},
+		{TEXT("saved_1000_180"), FVector2D(1000.0, 180.0), EAcUiDockEdge::Left, FVector2D(687.2, 131.0)},
 		{TEXT("saved_100_100"), FVector2D(100.0, 100.0), EAcUiDockEdge::None, FVector2D::ZeroVector},
 	};
 	for (const FSaved& Saved : SavedCases)
@@ -310,6 +310,8 @@ bool FAcUiDockingPairPreviewMatrixTest::RunTest(const FString& Parameters)
 		FAcLayoutEntry Entry;
 		Entry.bHasAnchor = true;
 		Entry.Anchor = (Saved.TopLeft + FVector2D(484.0, 680.0) * 0.5) / FullView;
+		Entry.bHasSize = true;
+		Entry.Size = FVector2D(484.0, 680.0);
 		Fixture.Inventory->ApplyLayoutEntry(&Entry);
 		const FString Case = FString::Printf(TEXT("1920x1080@1.00 %s"), Saved.Name);
 		Capture(Case, FString::Printf(TEXT("pair_1920x1080_ui100_%s"), Saved.Name), Full, FullCurve, 1.0f, FullView,
@@ -542,7 +544,7 @@ bool FAcUiDockingRedockReachTest::RunTest(const FString& Parameters)
 	const FBox2D Away = Pulled.Tray;
 	const FBox2D Host = Pulled.Host;
 	TestTrue(FString::Printf(TEXT("the first paint shows the tray at its own size where the pointer put it, %s"),
-		*Describe(Away)), RectEquals(Away, FBox2D(AwayTopLeft, AwayTopLeft + FVector2D(760.0, 190.0)), 0.5));
+		*Describe(Away)), RectEquals(Away, FBox2D(AwayTopLeft, AwayTopLeft + FVector2D(760.0, 131.0)), 0.5));
 	TestTrue(FString::Printf(TEXT("and the Inventory at its own height from its top-left, %s"), *Describe(Host)),
 		RectEquals(Host, GHostLeft, 0.5));
 	double Reach = -1.0;

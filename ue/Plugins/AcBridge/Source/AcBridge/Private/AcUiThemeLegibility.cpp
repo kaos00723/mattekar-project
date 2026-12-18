@@ -146,11 +146,12 @@ namespace
 				Result.Add({*Chat, TEXT("color.panelInset"), nullptr, TextRule, false, ChatGroundAlpha});
 			}
 			// Selected text in the chat log (schema version 9): the highlight stands off the log's ground, and each
-			// kind's colour reads on it (3:1: selected text is read for a moment, then copied).
+			// kind's colour reads on it (3:1: selected text is read for a moment, then copied). Composite a translucent
+			// textHighlight over color.panelInset, which is the ground beneath it.
 			Result.Add({TEXT("color.textHighlight"), TEXT("color.panelInset"), nullptr, TextHighlightOnLog, false, ChatGroundAlpha});
 			for (const FString& Chat : AcUiLegibilityChatTokens())
 			{
-				Result.Add({*Chat, TEXT("color.textHighlight"), nullptr, IndicatorRule, false});
+				Result.Add({*Chat, TEXT("color.textHighlight"), TEXT("color.panelInset"), IndicatorRule, false});
 			}
 			// Portal violet (schema version 10): a glyph's portal stands out from the panel, as an indicator does.
 			Result.Add({TEXT("color.portal"), Panel, nullptr, IndicatorRule, false});

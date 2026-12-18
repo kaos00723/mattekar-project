@@ -259,8 +259,12 @@ private:
 	void PaintDeleteConfirmation();
 	/** The creator's actions: one row across the frame, under both columns (#2078). */
 	void BuildCreationActions(UVerticalBox* Root);
-	/** Paint what follows the palette by hand: the backdrop art's tint and the lore page's scroll bar. */
+	/** Paint what follows the palette by hand: the backdrop art's tint and the scroll bars. */
 	void PaintCodexSurfaces();
+	/** Fit or restore RosterScroll and CreationSkillDetailScroll's skin painters (returns true when skinning changed). */
+	bool ApplyScrollBarTheme();
+	/** Apply theme-appropriate button gaps and bottom padding to shell action rows. */
+	void ApplyActionSpacing();
 	void Refresh();
 	/**
 	 * True while the screen has nothing to act on: no model yet, the client lost or not yet complete,
@@ -445,6 +449,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationPointsValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> EnterButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> CreateButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> RosterActions = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> DeleteConfirmationActions = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> DeleteButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> RestoreButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> QuitButton = nullptr;
@@ -490,6 +496,8 @@ private:
 	/** The Codex block: the emblem on its vellum plate, and the status line it carries while waiting. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiPage> BrandEmblemPlate = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UImage> BrandEmblem = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> BrandRuleWidth = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> BrandTagline = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> BrandStatusText = nullptr;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TipCard = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> TipText = nullptr;
@@ -527,6 +535,7 @@ private:
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UAcUiButton>> CreationSkillRaiseButtons;
 	/** The selected skill's detail box under the list (CreationSkillDetail). */
 	UPROPERTY(Transient) TObjectPtr<UBorder> CreationSkillDetail = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> CreationSkillDetailScroll = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationSkillDetailTitle = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationSkillDetailText = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreationSkillDetailReason = nullptr;
@@ -596,6 +605,11 @@ private:
 	bool bTipWaiting = true;
 	/** FitTipCard's last answer: the Codex block has no room for the card on this screen. */
 	bool bTipNoRoom = false;
+	/** True when the brand emblem file loaded in BuildBrandEmblem. */
+	bool bHasBrandEmblem = false;
+	/** Optional branding collapsed when RosterBrandColumn lacks vertical room (e.g. UI 1.5 + Text 1.5). */
+	bool bBrandEmblemCollapsed = false;
+	bool bBrandTaglineCollapsed = false;
 	/** #8196: this screen shows the Seasons notice; it stays until answered. */
 	bool bSeasonsNoticeShowing = false;
 	/** The player answered the notice on this screen: it does not come back, even when forced. */
@@ -629,6 +643,8 @@ private:
 	 */
 	TArray<FAcUiLayoutSettleSeed> LayoutSettleSeeds;
 	bool bLayoutSettlePending = true;
+	bool bRosterScrollSkinned = false;
+	bool bSkillDetailScrollSkinned = false;
 	FVector2D LayoutSettleCanvas = FVector2D::ZeroVector;
 	SWidget* LayoutSettleContent = nullptr;
 	FGeometry LayoutSettleGeometry;

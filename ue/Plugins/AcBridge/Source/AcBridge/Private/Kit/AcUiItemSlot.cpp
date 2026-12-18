@@ -7,6 +7,7 @@
 #include "AcUiTheme.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinSlot.h"
 #include "Kit/SAcUiItemSlot.h"
 #include "MattekarCursorSubsystem.h"
 #include "ac_bridge_protocol.h"
@@ -75,8 +76,15 @@ static const TCHAR* AcUiItemSlotLootToken(EAcUiLootTier Tier)
 /** Above a hovered world object's action cursor; below a drag's (ADR 0023). */
 static constexpr int32 AcUiItemSlotCursorPriority = 500;
 
-static FSlateFontInfo AcItemSlotCountFont()
+static FSlateFontInfo AcItemSlotCountFont(bool bSkinned = false)
 {
+	if (bSkinned)
+	{
+		// #8689: ACUI slot counts are 12/13 bold (9.0 pt at 1.0x), with a drop shadow instead of an outline.
+		FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Badge, AcTextStyle::EAcTextSurface::Hud);
+		Font.OutlineSettings.OutlineSize = 0;
+		return Font;
+	}
 	FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Badge, AcTextStyle::EAcTextSurface::Hud,
 		AcUiKitMetrics::ItemSlotCountSize);
 	Font.OutlineSettings.OutlineSize = 1;
@@ -88,6 +96,17 @@ static FSlateFontInfo AcItemSlotBadgeFont(int32 Size)
 {
 	FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Badge, AcTextStyle::EAcTextSurface::Hud, Size);
 	Font.OutlineSettings.OutlineSize = 1;
+	return Font;
+}
+
+/** #8689: ACUI slot key label (10/12 bold -> 7.5 pt at 1.0x, no outline; backed by 80% black in SAcUiItemSlot). */
+static FSlateFontInfo AcItemSlotSkinKeyFont()
+{
+	FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Badge, AcTextStyle::EAcTextSurface::Hud);
+	// Badge's ACUI default is 9.0 pt (12 px); key labels are 10 px (7.5 pt) in proportion to Text Scale.
+	constexpr float KeyToBadgeRatio = 7.5f / 9.0f;
+	Font.Size = FMath::Max(6.0f, Font.Size * KeyToBadgeRatio);
+	Font.OutlineSettings.OutlineSize = 0;
 	return Font;
 }
 
@@ -516,7 +535,42 @@ void UAcUiItemSlot::Repaint()
 	Paint.ArtInset = static_cast<float>(ArtInset);
 	Paint.bEmpty = bEmpty;
 	Paint.bRow = !Label.IsEmpty();
+	// #8689: a grid tile under an interface skin stands on the skin's slot piece, whose pictures carry the hover, the
+	// selection (and an open container's highlight) and a landing drop; the kit's wash and rings for those step aside
+	// (a locked or refused one stays). For Accept, slot_drop replaces retail's accept ring; Into keeps its drop-in
+	// arrow and Reject keeps its slash over the skinned slot.
+	const bool bSkinned = !Paint.bRow && AcUiSkinSlot::IsShown();
+	const bool bSkinAccept = bSkinned && Drop == EAcUiItemSlotDrop::Accept;
+	if (bSkinned)
+	{
+		const bool bLands = Drop == EAcUiItemSlotDrop::Accept || Drop == EAcUiItemSlotDrop::Into;
+		Paint.SkinSlot = AcUiSkinSlot::FamilyFor(bEmpty, EmptyArt != nullptr);
+		Paint.bSkinHovered = State.bHovered && !bEmpty && !bPending;
+		Paint.bSkinSelected = bSelected || bOpen;
+		Paint.bSkinDrop = bLands;
+		State.bHovered = false;
+		State.bSelected = false;
+		State.bOpen = false;
+		if (bLands)
+		{
+			State.Drop = EAcUiItemSlotDrop::None;
+		}
+		if (bSkinAccept)
+		{
+			State.bDropArt = false;
+		}
+	}
 	Paint.Colors = AcUiKitStyle::ResolveItemSlotPaint(State, bHighContrast);
+	if (bSkinned && Drop == EAcUiItemSlotDrop::Into && !DropArt)
+	{
+		// #8689: without retail verdict art, keep the kit's drop-in chevron over slot_drop so an Into drop stays
+		// distinct from Accept (RingWidth stays zero so the kit's ring does not draw over slot_drop).
+		Paint.Colors.bIntoArrow = true;
+		if (Paint.Colors.RingWidth <= 0.0f)
+		{
+			Paint.Colors.Ring = AcUiTheme::Get().Get(TEXT("color.selectionEdge"), bHighContrast);
+		}
+	}
 	Paint.CheckSize = AcUiKitMetrics::ItemSlotCheckSize(TileSize);
 	Paint.MarkSize = AcUiKitMetrics::ItemSlotMarkSize(TileSize);
 	Paint.MarkDisc.DrawAs = ESlateBrushDrawType::RoundedBox;
@@ -524,8 +578,8 @@ void UAcUiItemSlot::Repaint()
 	Paint.EmptyArt.DrawAs = ESlateBrushDrawType::NoDrawType;
 	Paint.DropArt.DrawAs = ESlateBrushDrawType::NoDrawType;
 	Paint.KeyLabel = KeyLabel;
-	Paint.KeyLabelFont = AcItemSlotBadgeFont(AcUiKitMetrics::ItemSlotKeyLabelSize);
-	if (DropArt)
+	Paint.KeyLabelFont = bSkinned ? AcItemSlotSkinKeyFont() : AcItemSlotBadgeFont(AcUiKitMetrics::ItemSlotKeyLabelSize);
+	if (DropArt && !bSkinAccept)
 	{
 		Paint.DropArt.SetResourceObject(DropArt);
 		Paint.DropArt.ImageSize = FVector2D(TileSize, TileSize);
@@ -635,7 +689,7 @@ void UAcUiItemSlot::Repaint()
 		Paint.CooldownFont.OutlineSettings.OutlineColor = Paint.Colors.Keyline;
 		Paint.CountText = CountText;
 		Paint.Count = Count;
-		Paint.CountFont = AcItemSlotCountFont();
+		Paint.CountFont = AcItemSlotCountFont(bSkinned);
 		Paint.CountFont.OutlineSettings.OutlineColor = Paint.Colors.Keyline;
 		Paint.MissingFont = AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud,
 			FMath::Max(12, TileSize / 2));

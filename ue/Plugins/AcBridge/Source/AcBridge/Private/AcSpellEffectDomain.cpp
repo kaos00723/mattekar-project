@@ -4,6 +4,7 @@
 #include "AcBridgeLog.h"
 #include "AcBridgeReader.h"
 #include "AcBridgeSubsystem.h"
+#include "AcCreatureBreathTable.h"
 #include "AcCreatureEffectTable.h"
 #include "AcEffectsDomain.h"
 #include "AcFrameContext.h"
@@ -34,8 +35,8 @@ static TAutoConsoleVariable<int32> CVarSpellEffects(
 	TEXT("1 draws the Remastered spell effects (#4742) while Effects is Remastered; 0 keeps the retail emitters."));
 static TAutoConsoleVariable<int32> CVarCreatureEffects(
 	TEXT("ac.CreatureEffects"), 1,
-	TEXT("1 draws the Remastered creature effects (creature_effects_v1.json: the Virindi's idle looks) while Effects ")
-	TEXT("is Remastered; 0 keeps the retail emitters."));
+	TEXT("1 draws the Remastered creature effects (creature_effects_v1.json idle looks and creature_breaths_v1.json ")
+	TEXT("breath attacks) while Effects is Remastered; 0 keeps the retail emitters."));
 
 static const FName AcSpellLevelParameter(TEXT("User.Level"));
 static const FName AcSpellVelocityParameter(TEXT("User.Velocity"));
@@ -206,6 +207,10 @@ bool UAcSpellEffectDomain::ReplacesEmitter(const FAcNativeParticleEmitter& Emitt
 	{
 		return AreCreatureEffectsOn();
 	}
+	if (ClaimsCreatureBreathEmitter(Emitter))
+	{
+		return AreCreatureEffectsOn();
+	}
 	if (FAcSpellAuraTable::Shipped().Classify(Emitter.ScriptId).IsClaimed())
 	{
 		return ClaimsAuraEmitter(Emitter) && AreSpellEffectsOn();
@@ -319,7 +324,7 @@ void UAcSpellEffectDomain::PresentFlight(FFlight& Flight, int32 Look, float Leve
 // How far below Location the ground is (cm), or -1 with none in reach, for what a strike leaves at its target's feet.
 // Only what cannot move is ground (the camera channel, as the weapon effects' ground trace: streamed terrain, building
 // shells and floors block it); the struck creature's own body is passed through.
-static float AcFindGroundDrop(const UWorld& World, const FVector& Location)
+float UAcSpellEffectDomain::FindGroundDrop(const UWorld& World, const FVector& Location)
 {
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(AcSpellImpactGround), false);
 	const FVector End = Location - FVector(0.0, 0.0, AcSpellGroundReachCm);
@@ -355,7 +360,7 @@ bool UAcSpellEffectDomain::PlayImpact(int32 Look, float Level, const FTransform&
 	{
 		Component->SetVariableFloat(AcSpellLevelParameter, Level);
 		Component->SetVariableVec3(AcSpellVelocityParameter, Flight.Velocity);
-		Component->SetVariableFloat(AcSpellGroundDropParameter, AcFindGroundDrop(*Ctx.World, Transform.GetLocation()));
+		Component->SetVariableFloat(AcSpellGroundDropParameter, FindGroundDrop(*Ctx.World, Transform.GetLocation()));
 		Component->Activate(true);
 		Impacts.Add({Component, Ctx.World->GetTimeSeconds()});
 		return true;
@@ -969,7 +974,7 @@ void UAcSpellEffectDomain::PresentAuras(uint32 ObjectId, const FAcNativeParticle
 		// name their script.
 		if (!(Emitter.Census.flags & AC_PARTICLE_EMITTER_VALID) ||
 			HasProjectileSystem(FAcSpellProjectileTable::Shipped().Classify(Emitter.Census.pose.setup_id, Emitter.Census.info_id)) ||
-			ClaimsCreatureEmitter(Emitter.Census) || !ClaimsAuraEmitter(Emitter))
+			ClaimsCreatureEmitter(Emitter.Census) || ClaimsCreatureBreathEmitter(Emitter) || !ClaimsAuraEmitter(Emitter))
 		{
 			continue;
 		}
@@ -1145,6 +1150,7 @@ void UAcSpellEffectDomain::ReleaseAll()
 		RetireCreatureEffect(Effect.Value);
 	}
 	CreatureEffects.Reset();
+	CreatureBreaths.Reset();
 	for (TPair<uint64, FAura>& Aura : Auras)
 	{
 		RetireAura(Aura.Value);
@@ -1235,6 +1241,7 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	TSet<uint64> SeenAuras;
 	TSet<uint32> SeenWindups;
 	TSet<uint64> SeenCreatureEffects;
+	TSet<uint64> SeenCreatureBreaths;
 	const bool bSpells = AreSpellEffectsOn();
 	const bool bCreatures = AreCreatureEffectsOn();
 	for (const TPair<uint32, FAcNativeParticleOwner>& OwnerPair : NativeCensus.GetOwners())
@@ -1246,6 +1253,7 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		if (bCreatures)
 		{
 			PresentCreatureEffects(OwnerPair.Key, OwnerPair.Value, SeenCreatureEffects);
+			PresentCreatureBreaths(OwnerPair.Key, OwnerPair.Value, Ctx, SeenCreatureBreaths);
 		}
 		if (!bSpells)
 		{
@@ -1395,6 +1403,13 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 			It.RemoveCurrent();
 		}
 	}
+	for (auto It = CreatureBreaths.CreateIterator(); It; ++It)
+	{
+		if (!SeenCreatureBreaths.Contains(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
 	if (bSpells)
 	{
 		HandOverToLaunches(Ctx, NativeCensus);
@@ -1406,14 +1421,14 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	FadeWindups(SeenWindups, Dt, Ctx.World->GetTimeSeconds());
 }
 
-// Edit spell_projectiles_v1.json, spell_auras_v1.json, spell_casting_v1.json or creature_effects_v1.json and see it
-// on the next frame: all are read again, every look's systems loaded again and everything drawn dropped, so each is
-// classified anew.
+// Edit spell_projectiles_v1.json, spell_auras_v1.json, spell_casting_v1.json, creature_effects_v1.json or
+// creature_breaths_v1.json and see it on the next frame: all are read again, every look's systems loaded again and
+// everything drawn dropped, so each is classified anew.
 static FAutoConsoleCommandWithWorldAndArgs GAcSpellEffectsTableReloadCommand(
 	TEXT("ac.SpellEffectsTableReload"),
-	TEXT("Read Resources/Effects/spell_projectiles_v1.json, spell_auras_v1.json, spell_casting_v1.json and ")
-	TEXT("creature_effects_v1.json again and re-place the live spell and creature effects. A malformed table is ")
-	TEXT("refused and the one in use kept."),
+	TEXT("Read Resources/Effects/spell_projectiles_v1.json, spell_auras_v1.json, spell_casting_v1.json, ")
+	TEXT("creature_effects_v1.json and creature_breaths_v1.json again and re-place the live spell and creature ")
+	TEXT("effects. A malformed table is refused and the one in use kept."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
 	{
 		FString Error;
@@ -1438,7 +1453,13 @@ static FAutoConsoleCommandWithWorldAndArgs GAcSpellEffectsTableReloadCommand(
 			UE_LOG(LogAcBridge, Error, TEXT("ac.SpellEffectsTableReload: kept the creature effect table in use: %s"),
 				*Error);
 		}
-		if (!bProjectiles && !bAuras && !bCasting && !bCreatures)
+		const bool bCreatureBreaths = FAcCreatureBreathTable::ReloadShipped(Error);
+		if (!bCreatureBreaths)
+		{
+			UE_LOG(LogAcBridge, Error, TEXT("ac.SpellEffectsTableReload: kept the creature breath table in use: %s"),
+				*Error);
+		}
+		if (!bProjectiles && !bAuras && !bCasting && !bCreatures && !bCreatureBreaths)
 		{
 			return;
 		}

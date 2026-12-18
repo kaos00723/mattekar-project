@@ -5,6 +5,8 @@
 #include "AcMenuBarWidget.generated.h"
 
 class UAcUiButton;
+class UHorizontalBox;
+class USizeBox;
 class UTexture2D;
 struct FAcUiPayload;
 
@@ -60,6 +62,8 @@ public:
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 
 private:
 	void HandleButtonClicked(UAcUiButton& Button, const FAcUiPayload& Payload, FName PanelId);
@@ -68,6 +72,8 @@ private:
 	UWidget* BuildButton(const FAcMenuBarEntry& Entry);
 	/** A square Compact kit button named Name in its box. */
 	UWidget* BuildSquareButton(FName Name, UAcUiButton*& OutButton);
+	/** #8689: update inter-gem gap and frame width for ACUI gem overhang (or restore Mattekar defaults). */
+	void ApplyThemeSpacing();
 	/** #7432: the stance button from the last stance state. */
 	void PaintStance();
 	/** States and labels from the last states. */
@@ -77,12 +83,17 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcMenuBarDomain> Domain = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> BarFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> BarRow = nullptr;
 	/** Per entry (UAcMenuBarDomain::GetEntries order). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAcUiButton>> Buttons;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiButton> StanceButton = nullptr;
 
+	FDelegateHandle PresentationRefreshHandle;
 	TArray<FAcMenuBarButtonState> States;
 	FAcMenuBarStanceState Stance;
 	/** The stance whose glyph the button carries, so a refresh swaps the texture only on a change. */

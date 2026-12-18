@@ -47,12 +47,13 @@ FText UAcSettingsWidget::AcuiGroundText(EAcUiGround Ground)
 {
 	switch (Ground)
 	{
+	case EAcUiGround::Umber: return NSLOCTEXT("MattekarSettings", "AcuiGroundUmber", "Umber");
 	case EAcUiGround::Grey: return NSLOCTEXT("MattekarSettings", "AcuiGroundGrey", "Grey");
 	case EAcUiGround::SlateBlue: return NSLOCTEXT("MattekarSettings", "AcuiGroundSlateBlue", "Slate Blue");
 	case EAcUiGround::Oxblood: return NSLOCTEXT("MattekarSettings", "AcuiGroundOxblood", "Oxblood");
 	case EAcUiGround::Moss: return NSLOCTEXT("MattekarSettings", "AcuiGroundMoss", "Moss");
 	case EAcUiGround::VioletDusk: return NSLOCTEXT("MattekarSettings", "AcuiGroundVioletDusk", "Violet Dusk");
-	default: return NSLOCTEXT("MattekarSettings", "AcuiGroundUmber", "Umber");
+	default: return NSLOCTEXT("MattekarSettings", "AcuiGroundOxblood", "Oxblood");
 	}
 }
 
@@ -68,7 +69,7 @@ void UAcSettingsWidget::RefreshThemeRows(const FMattekarLocalSettingsValues& Dra
 		AcuiGroundRow->SetVisibility(Shown == EAcUiStyle::Acui ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
 	SetChoiceRow(TEXT("AcuiGround"), NSLOCTEXT("MattekarSettings", "AcuiGroundLabel", "Background Color"),
-		AcuiGroundText(Draft.AcuiGround), AcuiGroundText(EAcUiGround::Umber),
+		AcuiGroundText(Draft.AcuiGround), AcuiGroundText(EAcUiGround::Oxblood),
 		NSLOCTEXT("MattekarSettings", "AcuiGroundAccessibleDescription",
 			"Umber, Grey, Slate Blue, Oxblood, Moss, or Violet Dusk. The ground of gvbz's ACUI windows. Apply to commit."),
 		Draft.AcuiGround != Committed.AcuiGround);

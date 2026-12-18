@@ -41,7 +41,11 @@
 #include "AcInputActionCatalog.h"
 #include "AcKeybindPresetLayer.h"
 #include "AcUiTheme.h"
+#include "AcUiSkin.h"
 #include "AcUiThemePickerLayer.h"
+#include "Components/ButtonSlot.h"
+#include "Kit/AcUiKitSkin.h"
+#include "Widgets/Input/SButton.h"
 #include "AcRetailKeymap.h"
 #include "AcPreWorldTips.h"
 #include "AcSettingsModel.h"
@@ -75,6 +79,62 @@ void UAcPreWorldTownMarkerButton::HandleClicked()
 	}
 }
 
+namespace
+{
+	/**
+	 * #8689: Slate button for UAcPreWorldRosterButton. While bSkinRow is false (Mattekar, Classic), paints identically
+	 * to SButton. Under ACUI, draws the skin's `row` pieces (ready/hover/held/selected) at the skin's density and maps
+	 * shell keyboard focus to `hover` rather than painting a white focus box over the bevel.
+	 */
+	class SAcPreWorldRosterButton final : public SButton
+	{
+	public:
+		void SetSkinRowState(bool bInSkinRow, bool bInSelected, bool bInShellFocused)
+		{
+			if (bSkinRow != bInSkinRow || bSelected != bInSelected || bShellFocused != bInShellFocused)
+			{
+				bSkinRow = bInSkinRow;
+				bSelected = bInSelected;
+				bShellFocused = bInShellFocused;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+			FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
+			bool bParentEnabled) const override
+		{
+			if (!bSkinRow)
+			{
+				return SButton::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId,
+					InWidgetStyle, bParentEnabled);
+			}
+			static const FName RowFamily(TEXT("row"));
+			static const FName SelectedState(TEXT("selected"));
+			const bool bEnabled = ShouldBeEnabled(bParentEnabled);
+			AcUiKitSkin::EInteraction Interaction = AcUiKitSkin::GetInteraction(bEnabled, IsPressed(), IsHovered());
+			if (bShellFocused && Interaction == AcUiKitSkin::EInteraction::Ready)
+			{
+				Interaction = AcUiKitSkin::EInteraction::Hover;
+			}
+			const FName State = bSelected ? SelectedState : AcUiKitSkin::HeldState(Interaction);
+			if (const AcUiSkin::FPiece* Piece = AcUiSkin::Find(RowFamily, State))
+			{
+				AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, AllottedGeometry, FVector2f::ZeroVector,
+					FVector2f(AllottedGeometry.GetLocalSize()), ESlateDrawEffect::None,
+					InWidgetStyle.GetColorAndOpacityTint());
+			}
+			return SButton::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId + 1,
+				InWidgetStyle, bParentEnabled);
+		}
+
+	private:
+		bool bSkinRow = false;
+		bool bSelected = false;
+		bool bShellFocused = false;
+	};
+}
+
 void UAcPreWorldRosterButton::Configure(
 	UAcPreWorldScreen* InOwner, int64 InGid)
 {
@@ -84,6 +144,62 @@ void UAcPreWorldRosterButton::Configure(
 		this, &UAcPreWorldRosterButton::HandleClicked);
 	// Roster rows are added after the screen is constructed; each binds its own cue (#2424).
 	UAcAudioDomain::BindInterfaceControlInWorld(*this);
+}
+
+void UAcPreWorldRosterButton::SetNameTextBlock(UTextBlock* InNameText)
+{
+	NameText = InNameText;
+}
+
+void UAcPreWorldRosterButton::SetSkinRowState(bool bInSkinRow, bool bInSelected, bool bInUnavailable,
+	bool bInShellFocused)
+{
+	bSkinRow = bInSkinRow;
+	bSkinSelected = bInSelected;
+	bSkinUnavailable = bInUnavailable;
+	bSkinShellFocused = bInShellFocused;
+	if (MyButton.IsValid())
+	{
+		StaticCastSharedPtr<SAcPreWorldRosterButton>(MyButton)->SetSkinRowState(bSkinRow, bSkinSelected,
+			bSkinShellFocused);
+	}
+	if (UTextBlock* Text = NameText.Get())
+	{
+		const bool bGold = bSkinRow && bSkinSelected && !bSkinUnavailable;
+		Text->SetColorAndOpacity(FSlateColor(
+			bSkinUnavailable ? AcTextStyle::TextMuted()
+			: bGold ? AcTextStyle::Accent()
+			: AcTextStyle::Text()));
+		Text->SetShadowOffset(FVector2D(0.0, 1.0));
+		Text->SetShadowColorAndOpacity(bGold ? FLinearColor(0.0f, 0.0f, 0.0f, 0.85f) : FLinearColor::Transparent);
+	}
+}
+
+TSharedRef<SWidget> UAcPreWorldRosterButton::RebuildWidget()
+{
+	PRAGMA_DISABLE_DEPRECATION_WARNINGS
+	SButton::FArguments Args;
+	Args.OnClicked(BIND_UOBJECT_DELEGATE(FOnClicked, SlateHandleClicked))
+		.OnPressed(BIND_UOBJECT_DELEGATE(FSimpleDelegate, SlateHandlePressed))
+		.OnReleased(BIND_UOBJECT_DELEGATE(FSimpleDelegate, SlateHandleReleased))
+		.OnHovered_UObject(this, &ThisClass::SlateHandleHovered)
+		.OnUnhovered_UObject(this, &ThisClass::SlateHandleUnhovered)
+		.OnReceivedFocus_UObject(this, &ThisClass::SlateHandleOnReceivedFocus)
+		.OnLostFocus_UObject(this, &ThisClass::SlateHandleOnLostFocus)
+		.ButtonStyle(&WidgetStyle)
+		.ClickMethod(ClickMethod)
+		.TouchMethod(TouchMethod)
+		.PressMethod(PressMethod)
+		.IsFocusable(IsFocusable);
+	PRAGMA_ENABLE_DEPRECATION_WARNINGS
+	TSharedRef<SAcPreWorldRosterButton> RosterSlate = SArgumentNew(Args, SAcPreWorldRosterButton);
+	RosterSlate->SetSkinRowState(bSkinRow, bSkinSelected, bSkinShellFocused);
+	MyButton = RosterSlate;
+	if (GetChildrenCount() > 0)
+	{
+		CastChecked<UButtonSlot>(GetContentSlot())->BuildSlot(MyButton.ToSharedRef());
+	}
+	return MyButton.ToSharedRef();
 }
 
 void UAcPreWorldRosterButton::HandleClicked()
@@ -184,6 +300,7 @@ void UAcPreWorldScreen::NativeOnInitialized()
 void UAcPreWorldScreen::NativeConstruct()
 {
 	Super::NativeConstruct();
+	ApplyScrollBarTheme();
 	// The screen is native UI over the whole game viewport: world input must leave its presses alone,
 	// as it does a HUD window's. Otherwise a left drag past the camera-orbit threshold (the preview's
 	// turn, the lore's scroll bar) is taken by the world camera's raw-input capture (review 15).

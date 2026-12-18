@@ -156,13 +156,15 @@ UWidget* UAcSocialWidget::BuildAllegiancePage()
 		EAcUiButtonRole::Destructive);
 	KickButton = MakeButton(WidgetTree, TEXT("SocialKick"), NSLOCTEXT("MattekarSocial", "Kick", "Kick"),
 		EAcUiButtonRole::Destructive);
-	AddButton(AllegianceControls, SwearButton);
-	AddButton(AllegianceControls, BreakButton);
-	AddButton(AllegianceControls, KickButton);
-	SwearButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleSwear);
-	BreakButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleBreak);
-	KickButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleKick);
-	AllegiancePrompt = AddPrompt(Tree, *AllegiancePage, TEXT("SocialAllegiancePrompt"), *AllegianceControls);
+		AddButton(AllegianceControls, SwearButton);
+		AddButton(AllegianceControls, BreakButton);
+		AddButton(AllegianceControls, KickButton);
+		ActionButtonRows.Add(AllegianceControls);
+		SwearButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleSwear);
+		BreakButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleBreak);
+		KickButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleKick);
+		AllegiancePrompt = AddPrompt(Tree, *AllegiancePage, TEXT("SocialAllegiancePrompt"), *AllegianceControls);
+		PageFooterWidgets.Add(AllegiancePrompt);
 	AllegiancePrompt->OnPayloadConfirmed().AddUObject(this, &UAcSocialWidget::HandlePromptConfirmed);
 	AllegiancePrompt->OnPayloadDismissed().AddUObject(this, &UAcSocialWidget::HandlePromptDismissed);
 	return AllegiancePage;
@@ -255,6 +257,8 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 		EAcUiButtonRole::Destructive);
 	for (UAcUiButton* Button : { LeaderButton, QuitButton, OpennessButton }) AddButton(Controls1, Button);
 	for (UAcUiButton* Button : { RecruitButton, DismissButton, DisbandButton }) AddButton(Controls2, Button);
+	ActionButtonRows.Add(Controls1);
+	ActionButtonRows.Add(Controls2);
 	LeaderButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleLeader);
 	QuitButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleQuit);
 	OpennessButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleOpenness);
@@ -262,6 +266,7 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 	DismissButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleDismiss);
 	DisbandButton->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleDisband);
 	FellowshipPrompt = AddPrompt(Tree, *ActiveArea, TEXT("SocialFellowshipPrompt"), *Controls);
+	PageFooterWidgets.Add(FellowshipPrompt);
 	FellowshipPrompt->OnPayloadConfirmed().AddUObject(this, &UAcSocialWidget::HandlePromptConfirmed);
 	return FellowshipPage;
 }
@@ -292,6 +297,7 @@ UWidget* UAcSocialWidget::BuildFriendsPage()
 		NSLOCTEXT("MattekarSocial", "Remove", "Remove"));
 	AddButton(FriendControls, FriendTellButton);
 	AddButton(FriendControls, FriendRemoveButton);
+	ActionButtonRows.Add(FriendControls);
 	FriendTellButton->OnClicked.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleFriendTell);
 	FriendRemoveButton->OnClicked.AddUniqueDynamic(
@@ -303,6 +309,7 @@ UWidget* UAcSocialWidget::BuildFriendsPage()
 	FriendAddButton->OnClicked.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleFriendAdd);
 	FriendsPage->AddChildToVerticalBox(FriendAddButton);
+	PageFooterWidgets.Add(FriendAddButton);
 	return FriendsPage;
 }
 
@@ -337,11 +344,13 @@ UWidget* UAcSocialWidget::BuildSquelchPage()
 		NSLOCTEXT("MattekarSocial", "SquelchAccount", "Squelch account"));
 	AddButton(SquelchControls, SquelchCharacterButton);
 	AddButton(SquelchControls, SquelchAccountButton);
+	ActionButtonRows.Add(SquelchControls);
 	SquelchCharacterButton->OnClicked.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleSquelchCharacter);
 	SquelchAccountButton->OnClicked.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleSquelchAccount);
 	SquelchPrompt = AddPrompt(Tree, *SquelchPage, TEXT("SocialSquelchPrompt"), *SquelchControls);
+	PageFooterWidgets.Add(SquelchPrompt);
 	SquelchPrompt->OnPayloadConfirmed().AddUObject(this, &UAcSocialWidget::HandlePromptConfirmed);
 	return SquelchPage;
 }

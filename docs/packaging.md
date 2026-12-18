@@ -345,9 +345,10 @@ procedure, from candidate commit to announcement (with roll-forward and emergenc
 - `py tools\player_release.py publish-setup --setup beta=<exe> --site <dir>` hosts that
   exe at `download/<channel>/MattekarSetup.exe` with its SHA-256 beside it, then
   `download/<channel>/latest.json` (`{channel, version, sha256, size, url}`; the version is
-  the one the hosted channel names unless `--version <channel>=<v>`). The website's build
-  reads `latest.json` for its download page; the human page (SmartScreen click-through,
-  requirements) is the website's. It reads the channel built into each exe and refuses one
+  the one the hosted channel names unless `--version <channel>=<v>`). It replaces the hosted
+  download in place: the website's download page links the fixed
+  `download/<channel>/MattekarSetup.exe` and shows no version, so it needs no rebuild; the
+  human page (SmartScreen click-through, requirements) is the website's. It reads the channel built into each exe and refuses one
   that does not match the host's channel for that name; `--dry-run` stages the files and
   prints the upload commands (it needs no account id; without one the commands show a
   placeholder endpoint).

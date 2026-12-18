@@ -150,6 +150,8 @@ private:
 	TObjectPtr<UTextBlock> CountText = nullptr;
 
 	TSharedPtr<SBox> ContentBox;
+	/** The rule container under the header (collapsed when a skin draws heading_line inline). */
+	TSharedPtr<SBox> RuleBox;
 	/** The rule under the header (a white brush tinted by ApplyTheme). */
 	TSharedPtr<SImage> Rule;
 	FAcUiSectionExpansionEvent ExpansionChanged;

@@ -7,6 +7,7 @@
 #include "AcGraphicsQualityCopy.h"
 #include "AcLegacyViewDomain.h"
 #include "AcPlayerOptionCatalog.h"
+#include "AcUiTheme.h"
 #include "AcUiThemePickerLayer.h"
 #include "AcSettingsModel.h"
 #include "AcTextStyle.h"
@@ -1395,7 +1396,8 @@ void UAcSettingsWidget::ApplyCategoryRailWidth()
 	{
 		if (UVerticalBoxSlot* ActionSlot = Cast<UVerticalBoxSlot>(SettingsActions->Slot))
 		{
-			ActionSlot->SetPadding(FMargin(Indent, 0.0f, 0.0f, 0.0f));
+			const float BottomExtra = AcUiTheme::Get().Refs.Size.ButtonGap > 0.0f ? 6.0f : 0.0f;
+			ActionSlot->SetPadding(FMargin(Indent, 0.0f, 0.0f, BottomExtra));
 		}
 	}
 	// #2637: the binding capture's prompt lines up with the status line under it.

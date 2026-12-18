@@ -1,6 +1,7 @@
 {
   "schema": "mattekar.ui.theme",
   "version": 12,
+  "skin": "classic",
   "color": {
     "panel": {"normal": "#16140f@0.96", "highContrast": "#000000@0.98"},
     "panelInset": {"normal": "#0c0b09", "highContrast": "#000000"},

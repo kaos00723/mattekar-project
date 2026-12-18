@@ -10,7 +10,10 @@
 #include "AcStagedItemDragOperation.h"
 #include "AcWorldObjectDragOperation.h"
 #include "AcInventoryHelpers.h"
+#include "AcInventoryWidgetParts.h"
 #include "AcTextStyle.h"
+#include "AcUiPanelRegistry.h"
+#include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "MattekarSettingsSubsystem.h"
 
@@ -19,8 +22,11 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
 #include "Components/WrapBox.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -28,6 +34,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiSection.h"
+#include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiTextField.h"
 #include "Kit/AcUiWindowFrame.h"
@@ -221,6 +228,11 @@ void UAcInventoryWidget::NativeConstruct()
 		// #2475: a pack that comes to scroll, or stops, keeps the grid's width.
 		GridBarRoom = KeepScrollBarRoom(*ItemScroll);
 	}
+	if (PackScroll)
+	{
+		// #2475 / #8710: the pack column starts scrolling when the window shrinks to its content; keep its bar's room.
+		KeepScrollBarRoom(*PackScroll);
+	}
 	BoundModel = Domain ? Domain->GetModel() : nullptr;
 	CurrentView = ItemsView();
 	ApplyViewPreferences();
@@ -310,29 +322,188 @@ void UAcInventoryWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 	RefreshStackQuestion();
 }
 
+FVector2D UAcInventoryWidget::GetEffectiveResizeMinimumSize() const
+{
+	const FVector2D Base = Super::GetEffectiveResizeMinimumSize();
+	if (LastMeasuredOverhead > 1.0f)
+	{
+		// Keep at least one grid row visible under the current chrome (and at least Base.Y so Burden + packs fit).
+		const double RowMin = FMath::CeilToDouble(static_cast<double>(LastMeasuredOverhead) +
+			static_cast<double>(CurrentIconSize));
+		return FVector2D(Base.X, FMath::Max(Base.Y, RowMin));
+	}
+	const double Fallback = IsEquipmentOpen() ? FMath::Max(Base.Y, 396.0) : Base.Y;
+	return FVector2D(Base.X, FMath::Max(Fallback, static_cast<double>(UnmeasuredMinFloor)));
+}
+
 bool UAcInventoryWidget::NativeSettleMeasure()
 {
 	// The grid takes as many columns as its width holds, as this paint lays it out: a resize reflows it (no item is
-	// rebuilt). Its empty slots are the pack's free room, whatever the view holds.
+	// rebuilt). Its empty slots are the pack's free room, whatever the view holds. #8710: while the player has not
+	// manually resized the window, its height fits its occupied rows up to the default height.
+	if (IsRetailWindowShown())
+	{
+		return false;
+	}
+	FGeometry FrameGeometry;
+	const bool bHasFrame = InventoryFrame != nullptr && FindSettleGeometry(*InventoryFrame, FrameGeometry);
 	FGeometry Scroll;
-	if (!ItemScroll || !FindSettleGeometry(*ItemScroll, Scroll))
+	const bool bScrollVisible = ItemScroll != nullptr && ItemScroll->IsVisible() && FindSettleGeometry(*ItemScroll, Scroll);
+	bool bChanged = false;
+	const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(TEXT("Inventory"));
+	const float MaxAutoHeight = static_cast<float>(Descriptor != nullptr && Descriptor->DefaultSize.Y > 0.0
+		? Descriptor->DefaultSize.Y : AcInventoryWidgetParts::FallbackSize.Y);
+	const auto GrowToMeasureOverhead = [this, &FrameGeometry, MaxAutoHeight]() -> bool
 	{
+		// When Equipment re-expands from a short collapsed height (especially at large text scale / 64px icons),
+		// chrome can exceed the 396px fallback and keep ItemScroll at 0px. Step upward by one icon row (capped at
+		// MaxAutoHeight) until ItemScroll has measurable height (> 1px), never overshooting overhead + 1 row.
+		// Raising UnmeasuredMinFloor also advances GetEffectiveResizeMinimumSize() so a docked host solver
+		// grows the applied frame (or re-docks the guest) on the next tick instead of stalling at 396px.
+		const float CurrentHeight = static_cast<float>(FrameGeometry.GetLocalSize().Y);
+		const float FloorHeight = static_cast<float>(GetEffectiveResizeMinimumSize().Y);
+		const float Step = static_cast<float>(FMath::Max(CurrentIconSize, 32));
+		const float NextHeight = FMath::Min(MaxAutoHeight,
+			FMath::Max(FloorHeight, FMath::CeilToFloat(CurrentHeight + Step)));
+		if (NextHeight <= CurrentHeight + 0.5f)
+		{
+			return false;
+		}
+		if (NextHeight > UnmeasuredMinFloor + 0.5f)
+		{
+			UnmeasuredMinFloor = NextHeight;
+		}
+		if (ClampPlayerHeightToMinimum(NextHeight) || ApplyContentFittedHeight(NextHeight))
+		{
+			RequestLayoutSettle();
+			return true;
+		}
 		return false;
-	}
-	const FVector2D Size(Scroll.GetLocalSize());
-	if (Size.X <= 0.0)
+	};
+	if (bScrollVisible)
 	{
-		return false;
+		const FVector2D Size(Scroll.GetLocalSize());
+		if (Size.X > 0.0)
+		{
+			const int32 Columns = ColumnsForWidth(static_cast<float>(Size.X));
+			if (!bListStyle && Columns != GridColumns)
+			{
+				GridColumns = Columns;
+				RelayoutGrid();
+				UpdateEmptyCells();
+				bChanged = true;
+			}
+		}
+		if (bHasFrame && Size.Y > 1.0)
+		{
+			LastMeasuredOverhead = FMath::Max(0.0f, static_cast<float>(FrameGeometry.GetLocalSize().Y - Size.Y));
+			UnmeasuredMinFloor = 0.0f;
+		}
 	}
-	const int32 Columns = ColumnsForWidth(static_cast<float>(Size.X));
-	if (!bListStyle && Columns != GridColumns)
+	else if (bHasFrame && NoMatchState != nullptr && NoMatchState->IsVisible())
 	{
-		GridColumns = Columns;
-		RelayoutGrid();
-		UpdateEmptyCells();
-		return true;
+		FGeometry EmptyGeometry;
+		if (FindSettleGeometry(*NoMatchState, EmptyGeometry) && EmptyGeometry.GetLocalSize().Y > 1.0)
+		{
+			LastMeasuredOverhead = FMath::Max(0.0f,
+				static_cast<float>(FrameGeometry.GetLocalSize().Y - EmptyGeometry.GetLocalSize().Y));
+			UnmeasuredMinFloor = 0.0f;
+		}
 	}
-	return false;
+	else
+	{
+		return bHasFrame && GrowToMeasureOverhead();
+	}
+	if (LastMeasuredOverhead > 1.0f)
+	{
+		float DesiredContentHeight = 0.0f;
+		int32 TotalRows = 1;
+		if (!bScrollVisible && NoMatchState != nullptr)
+		{
+			DesiredContentHeight = FMath::Max(
+				static_cast<float>(CurrentIconSize) + AcInventoryWidgetParts::SlotBottomPadding,
+				static_cast<float>(NoMatchState->GetDesiredSize().Y));
+		}
+		else
+		{
+			int32 OccupiedRows = 1;
+			if (bListStyle)
+			{
+				OccupiedRows = FMath::Max(1, ItemWidgets.Num());
+				TotalRows = FMath::Max(OccupiedRows, ItemWidgets.Num() + (ActiveEmptyCells > 0 ? 1 : 0));
+			}
+			else
+			{
+				int32 MaxItemRow = 0;
+				for (const UAcInventoryItemWidget* Widget : ItemWidgets)
+				{
+					if (const UUniformGridSlot* GridSlot = Widget != nullptr ? Cast<UUniformGridSlot>(Widget->Slot) : nullptr)
+					{
+						MaxItemRow = FMath::Max(MaxItemRow, GridSlot->GetRow());
+					}
+				}
+				OccupiedRows = ItemWidgets.IsEmpty() ? 1 : MaxItemRow + 1;
+				// Under ACUI (32-unit dropdowns and the chain scrollbar's end caps), keep at least 3 rows in Main
+				// pack so the chain scrollbar's caps and thumb never crush together; Mattekar/Classic stay at exact
+				// occupied rows (#8710).
+				if (AcUiTheme::Get().Refs.Size.DropdownHeight > 0.0f)
+				{
+					OccupiedRows = FMath::Max(OccupiedRows, 3);
+				}
+				int32 MaxGridRow = MaxItemRow;
+				for (int32 Index = 0; Index < ActiveEmptyCells && Index < EmptyCellPool.Num(); ++Index)
+				{
+					if (const UUniformGridSlot* GridSlot = EmptyCellPool[Index] != nullptr
+						? Cast<UUniformGridSlot>(EmptyCellPool[Index]->Slot) : nullptr)
+					{
+						MaxGridRow = FMath::Max(MaxGridRow, GridSlot->GetRow());
+					}
+				}
+				TotalRows = FMath::Max(OccupiedRows, MaxGridRow + 1);
+			}
+			const bool bHasOverflowRows = TotalRows > OccupiedRows;
+			// Exact whole rows when more empty/item rows continue below (avoids a peeking cut-off sliver);
+			// full 14-unit ACUI glow clearance inside the scroll box when the last occupied row is the bottom.
+			DesiredContentHeight = static_cast<float>(OccupiedRows * CurrentIconSize) +
+				(bHasOverflowRows ? 0.0f : AcInventoryWidgetParts::SlotBottomPadding);
+		}
+		const float TargetHeight = FMath::Min(MaxAutoHeight, FMath::CeilToFloat(LastMeasuredOverhead + DesiredContentHeight));
+		const bool bFittedNow = ApplyContentFittedHeight(TargetHeight);
+		const bool bClampedNow = !bFittedNow && ClampPlayerHeightToEffectiveMinimum();
+		if (bFittedNow || bClampedNow)
+		{
+			bChanged = true;
+		}
+		if (bScrollVisible)
+		{
+			if (UScrollBoxSlot* GridScrollSlot = ItemGrid != nullptr ? Cast<UScrollBoxSlot>(ItemGrid->Slot) : nullptr)
+			{
+				// Only pad inside ItemScroll when a grid actually scrolls; clear it in list mode and when rows fit.
+				float ViewHeight = static_cast<float>(Scroll.GetLocalSize().Y);
+				if (bFittedNow)
+				{
+					ViewHeight = FMath::Max(0.0f, TargetHeight - LastMeasuredOverhead);
+				}
+				else if (bClampedNow)
+				{
+					ViewHeight = FMath::Max(0.0f, static_cast<float>(GetEffectiveResizeMinimumSize().Y) - LastMeasuredOverhead);
+				}
+				const bool bGridScrolls = !bListStyle &&
+					static_cast<float>(TotalRows * CurrentIconSize) > ViewHeight - 1.0f;
+				const float DesiredBottomPadding = bGridScrolls ? AcInventoryWidgetParts::SlotBottomPadding : 0.0f;
+				if (!FMath::IsNearlyEqual(GridScrollSlot->GetPadding().Bottom, DesiredBottomPadding, 0.1f))
+				{
+					GridScrollSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, DesiredBottomPadding));
+					bChanged = true;
+				}
+			}
+		}
+	}
+	else if (bHasFrame && GrowToMeasureOverhead())
+	{
+		bChanged = true;
+	}
+	return bChanged;
 }
 
 void UAcInventoryWidget::SelectContainer(int64 ContainerIid)
@@ -491,7 +662,12 @@ void UAcInventoryWidget::RefreshSelectionPresentation()
 	}
 	if (SelectionBar != nullptr)
 	{
-		SelectionBar->SetVisibility(bSelectionMode ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		const ESlateVisibility Wanted = bSelectionMode ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
+		if (SelectionBar->GetVisibility() != Wanted)
+		{
+			SelectionBar->SetVisibility(Wanted);
+			RequestLayoutSettle();
+		}
 	}
 	if (SelectionCount != nullptr)
 	{

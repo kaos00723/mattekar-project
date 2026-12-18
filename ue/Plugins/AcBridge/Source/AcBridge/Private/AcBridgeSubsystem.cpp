@@ -64,6 +64,7 @@
 #include "AcActionBarDomain.h"
 #include "AcRadarDomain.h"
 #include "AcTargetHudDomain.h"
+#include "AcExaminePreviewDomain.h"
 #include "AcSelectionIndicatorDomain.h"
 #include "AcFloatingCombatTextDomain.h"
 #include "AcNameplateDomain.h"
@@ -404,6 +405,9 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// after the UI model it binds to; owns only the widget lifecycle (the widget drives its own
 	// content from the model).
 	Domains.Add(NewObject<UAcTargetHudDomain>(this));
+	// #8701: the examine preview draws into the target HUD's Details, so it ticks after the domain that creates
+	// that widget (and after the object mirror whose actors it captures).
+	Domains.Add(NewObject<UAcExaminePreviewDomain>(this));
 	// Retail selection indicator: anchors the v97 channel to the object mirror's actors and
 	// paints a Slate overlay under every HUD panel. It reads no other presentation domain.
 	Domains.Add(NewObject<UAcSelectionIndicatorDomain>(this));

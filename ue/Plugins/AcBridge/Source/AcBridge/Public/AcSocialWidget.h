@@ -19,6 +19,7 @@ class UAcUiTextField;
 class UAcUiVitalMeter;
 class UAcUiWindowFrame;
 class UBorder;
+class UHorizontalBox;
 class UScrollBox;
 class UTextBlock;
 class UVerticalBox;
@@ -116,8 +117,9 @@ private:
 	bool IsPromptCurrent(const FAcUiPayload& Payload) const;
 
 	void ApplyModel();
-	/** Repaint what the kit controls leave to the window (the lists' scroll bars). */
+	/** Repaint what the kit controls leave to the window (the lists' scroll bars and themed footer spacing). */
 	void ApplyTheme();
+	void ApplyFooterSpacing();
 	void RebuildRoster();
 	void RebuildAllegianceRoster();
 	void RebuildFriendsRoster();
@@ -228,6 +230,8 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiVitalMeter>> FellowHealthPool;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiVitalMeter>> FellowStaminaPool;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiVitalMeter>> FellowManaPool;
+	UPROPERTY(Transient) TArray<TObjectPtr<UHorizontalBox>> ActionButtonRows;
+	UPROPERTY(Transient) TArray<TObjectPtr<UWidget>> PageFooterWidgets;
 	uint32 SelectedFellowIid = 0u;
 	uint32 SelectedVassalIid = 0u;
 	uint32 SelectedFriendIid = 0u;

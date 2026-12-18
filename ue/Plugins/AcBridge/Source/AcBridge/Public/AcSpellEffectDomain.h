@@ -124,6 +124,16 @@ private:
 		uint32 OwnerSerial = 0;
 	};
 
+	/** Tracks seen emitter instances, debounce time, and the active mouth-tracking component for one creature breath. */
+	struct FCreatureBreath
+	{
+		uint32 OwnerSerial = 0;
+		TSet<uint32> Instances;
+		double LastBurstSeconds = -10.0;
+		TWeakObjectPtr<UNiagaraComponent> ActiveComponent;
+		uint32 AnchorInstanceSerial = 0;
+	};
+
 	struct FAura
 	{
 		TWeakObjectPtr<UNiagaraComponent> Component;
@@ -241,10 +251,17 @@ private:
 	float GetProjectileLevel(uint32 ObjectId, float Fallback) const;
 	/** The emitter's Setup and emitter name a creature effect look that draws (its system loaded) or hides only. */
 	bool ClaimsCreatureEmitter(const AcParticleEmitterState& Emitter) const;
+	/** The emitter's creating script names a directional creature breath/spit look whose system loaded. */
+	bool ClaimsCreatureBreathEmitter(const FAcNativeParticleEmitter& Emitter) const;
 	/** Effects requested Remastered in the Remastered view; each kind's own switch is checked on top. */
 	bool IsRemasteredView() const;
 	/** Start or keep the creature effects of ObjectId's claimed emitters; their keys go into OutSeen. */
 	void PresentCreatureEffects(uint32 ObjectId, const FAcNativeParticleOwner& Owner, TSet<uint64>& OutSeen);
+	/** Fire one-shot directional breath/spit bursts for new mouth emitters of ObjectId's claimed breath scripts. */
+	void PresentCreatureBreaths(uint32 ObjectId, const FAcNativeParticleOwner& Owner, const FAcFrameContextV2& Ctx,
+		TSet<uint64>& OutSeen);
+	/** How far below Location the static ground sits (cm), or -1 when none is in reach. */
+	static float FindGroundDrop(const UWorld& World, const FVector& Location);
 	static void RetireCreatureEffect(FCreatureEffect& Effect);
 	/** Start, replay or keep the auras of ObjectId's claimed scripts; their keys go into OutSeen. */
 	void PresentAuras(uint32 ObjectId, const FAcNativeParticleOwner& Owner, const FAcFrameContextV2& Ctx,
@@ -290,6 +307,7 @@ private:
 	void EnsureAuraLookLoaded(int32 Look);
 	void EnsureWindupLoaded();
 	void EnsureCreatureLookLoaded(int32 Look);
+	void EnsureCreatureBreathLookLoaded(int32 Look);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcAssetLibrary> Assets = nullptr;
@@ -327,10 +345,14 @@ private:
 	/** Indexed by creature effect look (FAcCreatureEffectTable); null where it hides only or did not load. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UNiagaraSystem>> CreatureSystems;
+	/** Indexed by creature breath look (FAcCreatureBreathTable); null where it did not load. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UNiagaraSystem>> CreatureBreathSystems;
 	TArray<bool> FlightLoaded;
 	TArray<bool> ImpactLoaded;
 	TArray<bool> AuraLoaded;
 	TArray<bool> CreatureLoaded;
+	TArray<bool> CreatureBreathLoaded;
 	bool bWindupLoaded = false;
 	bool bLookPrewarmRequested = false;
 	TSharedPtr<FStreamableHandle> LookPrewarmHandle;
@@ -339,6 +361,8 @@ private:
 	TArray<FFinishingSheen> FinishingSheens;
 	/** Keyed by object id << 32 | creature effect look; dropped likewise. */
 	TMap<uint64, FCreatureEffect> CreatureEffects;
+	/** Keyed by object id << 32 | breath script; dropped when its retail emitters leave the census. */
+	TMap<uint64, FCreatureBreath> CreatureBreaths;
 	/** Keyed by object id, within the census epochs below: a change of either drops every projectile. */
 	TMap<uint32, FProjectile> Projectiles;
 	uint32 CensusBridgeEpoch = 0;

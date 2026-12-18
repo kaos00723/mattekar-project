@@ -17,9 +17,15 @@
 #include "AcWorldTooltipDomain.h"
 #include "MattekarPlayerSettings.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiItemSlot.h"
 #include "Kit/AcUiKitGlyphs.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
+#include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiLevelFrame.h"
+#include "Kit/AcUiSkinBorder.h"
+#include "Kit/AcUiSkinFrame.h"
+#include "Kit/AcUiSkinMeter.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -28,6 +34,8 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/Image.h"
 #include "Components/ProgressBar.h"
 #include "Components/ScrollBox.h"
@@ -38,6 +46,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/Texture2D.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
 #include "UObject/SoftObjectPath.h"
@@ -65,6 +74,9 @@ static constexpr float GAcTargetExamineGlyphSize = 24.0f;
  */
 static constexpr float GAcTargetToggleWidth = 36.0f;
 static constexpr float GAcTargetToggleHeight = 18.0f;
+/** #8689: ACUI's gem_xs box size and bottom room (half the gem plus glow clearance) so the chevron never clips. */
+static constexpr float GAcTargetAcuiToggleSize = 26.0f;
+static constexpr float GAcTargetAcuiTabRoom = 21.0f;
 /** #7751: the tab's chevron (the HUD glyph set), pointing down, drawn this many layout units square and turned up while open. */
 static const TCHAR* const GAcTargetChevronGlyphPath = TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Chevron.T_MenuBar_Chevron");
 static constexpr float GAcTargetChevronGlyphSize = 16.0f;
@@ -223,6 +235,7 @@ void UAcTargetHudWidget::NativeConstruct()
 	}
 	if (DetailsScroll)
 	{
+		ApplyScrollBarTheme();
 		KeepScrollBarRoom(*DetailsScroll);
 	}
 
@@ -285,8 +298,92 @@ void UAcTargetHudWidget::NativeConstruct()
 	}
 	// The accent follows a live High Contrast toggle (horn gold is a theme colour).
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
-	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { PaintAccent(); });
+	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+	{
+		PaintAccent();
+		ApplyChromeTheme();
+		if (ApplyScrollBarTheme() && DetailsScroll != nullptr)
+		{
+			KeepScrollBarRoom(*DetailsScroll);
+			RequestLayoutSettle();
+		}
+	});
 	PaintAccent();
+	ApplyChromeTheme();
+}
+
+void UAcTargetHudWidget::ApplyChromeTheme()
+{
+	const bool bSkinFrame = AcUiSkinFrame::IsShown();
+	if (UBorder* InnerPanel = WidgetTree ? Cast<UBorder>(WidgetTree->FindWidget(TEXT("InnerPanel"))) : nullptr)
+	{
+		// Inset content inside ACUI's 2px thin_border so the target accent stripe never paints over the border.
+		const FMargin WantedPadding = bSkinFrame ? FMargin(2.0f) : FMargin(0.0f);
+		if (!(InnerPanel->GetPadding() == WantedPadding))
+		{
+			InnerPanel->SetPadding(WantedPadding);
+		}
+	}
+	if (NameText != nullptr)
+	{
+		if (bSkinFrame)
+		{
+			// ACUI target_window.md:23: target name 12/16 bold (Badge role = 9pt/12px bold) with 1px black shadow.
+			NameText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Badge, AcTextStyle::EAcTextSurface::Hud));
+			NameText->SetShadowOffset(FVector2D(0.0f, 1.0f));
+			NameText->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f));
+		}
+		else
+		{
+			NameText->SetShadowOffset(FVector2D(1.0f, 1.0f));
+		}
+	}
+	const bool bSkinGem = AcUiKitSkin::HasFamily(TEXT("gem_xs"));
+	if (DetailsToggleBox != nullptr)
+	{
+		const float ToggleWidth = bSkinGem ? GAcTargetAcuiToggleSize : GAcTargetToggleWidth;
+		const float ToggleHeight = bSkinGem ? GAcTargetAcuiToggleSize : GAcTargetToggleHeight;
+		if (!FMath::IsNearlyEqual(DetailsToggleBox->GetWidthOverride(), ToggleWidth, 0.01f))
+		{
+			DetailsToggleBox->SetWidthOverride(ToggleWidth);
+		}
+		if (!FMath::IsNearlyEqual(DetailsToggleBox->GetHeightOverride(), ToggleHeight, 0.01f))
+		{
+			DetailsToggleBox->SetHeightOverride(ToggleHeight);
+		}
+	}
+	if (DetailsTabRoom != nullptr)
+	{
+		const double RoomHeight = bSkinGem ? static_cast<double>(GAcTargetAcuiTabRoom) : GAcTargetToggleHeight * 0.5;
+		if (!FMath::IsNearlyEqual(DetailsTabRoom->GetSize().Y, RoomHeight, 0.01))
+		{
+			DetailsTabRoom->SetSize(FVector2D(0.0, RoomHeight));
+		}
+	}
+	RefreshDetailsToggle();
+}
+
+bool UAcTargetHudWidget::ApplyScrollBarTheme()
+{
+	if (DetailsScroll == nullptr)
+	{
+		return false;
+	}
+	if (AcUiKitStyle::ApplyScrollBarSkin(*DetailsScroll, EAcUiScrollLook::Chain))
+	{
+		const bool bChanged = !bDetailsScrollSkinned;
+		bDetailsScrollSkinned = true;
+		return bChanged;
+	}
+	if (!bDetailsScrollSkinned)
+	{
+		return false;
+	}
+	bDetailsScrollSkinned = false;
+	const UScrollBox* Defaults = GetDefault<UScrollBox>();
+	DetailsScroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+	DetailsScroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	return true;
 }
 
 void UAcTargetHudWidget::NativeDestruct()
@@ -593,7 +690,9 @@ void UAcTargetHudWidget::RefreshDetailsToggle()
 	if (UVerticalBoxSlot* ToggleSlot = DetailsToggleBox ? Cast<UVerticalBoxSlot>(DetailsToggleBox->Slot) : nullptr)
 	{
 		const bool bHangs = !AreDetailsShown();
-		const float Hang = bHangs ? -(GAcTargetFrameBottomPadding + GAcTargetToggleHeight * 0.5f) : 0.0f;
+		const float ToggleHeight = AcUiKitSkin::HasFamily(TEXT("gem_xs"))
+			? GAcTargetAcuiToggleSize : GAcTargetToggleHeight;
+		const float Hang = bHangs ? -(GAcTargetFrameBottomPadding + ToggleHeight * 0.5f) : 0.0f;
 		const FMargin TabPadding(0.0f, 4.0f, 0.0f, Hang);
 		if (!(ToggleSlot->GetPadding() == TabPadding))
 		{
@@ -642,6 +741,77 @@ bool UAcTargetHudWidget::IsWorldTooltipInCorner() const
 		Settings->ReadPlayerOption(AcPlayerOptionCatalog::DisplayWorldTooltipsOptionId, bDisplayWorldTooltips);
 	}
 	return bDisplayWorldTooltips;
+}
+
+void UAcTargetHudWidget::SetExaminePreviewFigure(UMaterialInterface* Figure)
+{
+	if (!ExaminePreviewBox || !ExaminePreviewImage || !Figure)
+	{
+		ClearExaminePreview();
+		return;
+	}
+	if (ExaminePreviewMode != 1 || ExaminePreviewImage->GetBrush().GetResourceObject() != Figure)
+	{
+		ExaminePreviewImage->SetBrushFromMaterial(Figure);
+		ExaminePreviewImage->SetDesiredSizeOverride(FVector2D(ExaminePreviewEdge, ExaminePreviewEdge));
+	}
+	ExaminePreviewImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+	if (ExaminePreviewIcon)
+	{
+		ExaminePreviewIcon->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	ExaminePreviewBox->SetVisibility(ESlateVisibility::HitTestInvisible);
+	ExaminePreviewMode = 1;
+}
+
+void UAcTargetHudWidget::SetExaminePreviewIcon(const FAcUiItemArt& Art)
+{
+	if (!ExaminePreviewBox || !ExaminePreviewIcon)
+	{
+		return;
+	}
+	ExaminePreviewIcon->SetArt(Art);
+	ExaminePreviewIcon->SetVisibility(ESlateVisibility::HitTestInvisible);
+	if (ExaminePreviewImage)
+	{
+		ExaminePreviewImage->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	ExaminePreviewBox->SetVisibility(ESlateVisibility::HitTestInvisible);
+	ExaminePreviewMode = 2;
+}
+
+void UAcTargetHudWidget::HoldExaminePreviewRoom()
+{
+	if (!ExaminePreviewBox || ExaminePreviewMode == 3)
+	{
+		return;
+	}
+	// Hidden keeps the box's room in the layout (Collapsed would give it up) and draws none of it.
+	ExaminePreviewBox->SetVisibility(ESlateVisibility::Hidden);
+	ExaminePreviewMode = 3;
+}
+
+void UAcTargetHudWidget::ClearExaminePreview()
+{
+	if (ExaminePreviewMode == 0)
+	{
+		return;
+	}
+	ExaminePreviewMode = 0;
+	if (ExaminePreviewBox)
+	{
+		ExaminePreviewBox->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (ExaminePreviewImage)
+	{
+		// Let go of the capture's material, so a torn-down stage leaves nothing on the plate.
+		ExaminePreviewImage->SetBrushResourceObject(nullptr);
+		ExaminePreviewImage->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (ExaminePreviewIcon)
+	{
+		ExaminePreviewIcon->SetVisibility(ESlateVisibility::Collapsed);
+	}
 }
 
 bool UAcTargetHudWidget::AreDetailsShown() const
@@ -893,6 +1063,15 @@ bool UAcTargetHudWidget::NativeSettleMeasure()
 		DetailsBox->SetMaxDesiredHeight(Room);
 		bChanged = true;
 	}
+	// #8701: the preview behind the lines shares their room; on a cramped screen it shrinks rather than push the
+	// plate past it (into the world tooltip's corner or off the screen).
+	const float PreviewEdge = FMath::Min(ExaminePreviewEdge, Room);
+	if (ExaminePreviewBox && !FMath::IsNearlyEqual(ExaminePreviewBox->GetHeightOverride(), PreviewEdge, 0.5f))
+	{
+		ExaminePreviewBox->SetWidthOverride(PreviewEdge);
+		ExaminePreviewBox->SetHeightOverride(PreviewEdge);
+		bChanged = true;
+	}
 	return bChanged;
 }
 
@@ -917,8 +1096,9 @@ TSharedRef<SWidget> UAcTargetHudWidget::RebuildWidget()
 			FrameSlot->SetAutoSize(true);
 		}
 
-		// The plate (named InnerPanel, as a skin's is, so the theme paints it below).
-		UBorder* InnerPanel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InnerPanel"));
+		// The plate (named InnerPanel, as a skin's is, so the theme paints it below; #8689: ACUI thin_border).
+		UAcUiSkinBorder* InnerPanel = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("InnerPanel"));
+		InnerPanel->SetThinBorder(true);
 		InnerPanel->SetPadding(FMargin(0.0f));
 		InnerPanel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		// #7751: the plate in a column with room under it for the disclosure tab's half that hangs below the plate's edge
@@ -1027,7 +1207,11 @@ TSharedRef<SWidget> UAcTargetHudWidget::RebuildWidget()
 			BarSlot->SetHorizontalAlignment(HAlign_Fill);
 		}
 
-		HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("TargetHealth"));
+		// Under an interface skin with the target toolbar meter (ACUI's toolbar_meter_health), the bar draws that (#8689).
+		UAcUiSkinMeter* SkinHealthBar = WidgetTree->ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(),
+			TEXT("TargetHealth"));
+		SkinHealthBar->SetSkinFamily(TEXT("toolbar_meter_health"));
+		HealthBar = SkinHealthBar;
 		HealthBar->SetPercent(1.0f);
 		HealthBar->SetVisibility(ESlateVisibility::HitTestInvisible);
 		BarFrame->AddChild(HealthBar);
@@ -1101,12 +1285,58 @@ TSharedRef<SWidget> UAcTargetHudWidget::RebuildWidget()
 			DetailsSlot->SetHorizontalAlignment(HAlign_Fill);
 		}
 
+		UVerticalBox* DetailsColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TargetDetailsColumn"));
+		DetailsColumn->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		DetailsPlate->SetContent(DetailsColumn);
+
+		// #8701: retail's examine panel shows the object turning in 3D behind its lines, centred on them, so it costs no
+		// rows: a square layered under the scrolling lines (it stays put while they scroll), set straight onto the plate
+		// (no well of its own), its icon on a kit item slot when the model can't be shown. Collapsed until it has either.
+		UOverlay* DetailsLayers = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("TargetDetailsLayers"));
+		DetailsLayers->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		if (UVerticalBoxSlot* LayersSlot = DetailsColumn->AddChildToVerticalBox(DetailsLayers))
+		{
+			LayersSlot->SetHorizontalAlignment(HAlign_Fill);
+		}
+		ExaminePreviewBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("TargetPreviewBox"));
+		ExaminePreviewBox->SetWidthOverride(ExaminePreviewEdge);
+		ExaminePreviewBox->SetHeightOverride(ExaminePreviewEdge);
+		ExaminePreviewBox->SetVisibility(ESlateVisibility::Collapsed);
+		if (UOverlaySlot* PreviewSlot = DetailsLayers->AddChildToOverlay(ExaminePreviewBox))
+		{
+			PreviewSlot->SetHorizontalAlignment(HAlign_Center);
+			PreviewSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		UOverlay* PreviewLayers = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("TargetPreviewLayers"));
+		PreviewLayers->SetVisibility(ESlateVisibility::HitTestInvisible);
+		ExaminePreviewBox->AddChild(PreviewLayers);
+		ExaminePreviewImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("TargetPreview"));
+		ExaminePreviewImage->SetVisibility(ESlateVisibility::Collapsed);
+		if (UOverlaySlot* ImageSlot = PreviewLayers->AddChildToOverlay(ExaminePreviewImage))
+		{
+			ImageSlot->SetHorizontalAlignment(HAlign_Fill);
+			ImageSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+		ExaminePreviewIcon = WidgetTree->ConstructWidget<UAcUiItemSlot>(UAcUiItemSlot::StaticClass(), TEXT("TargetPreviewIcon"));
+		ExaminePreviewIcon->SetTileSize(64);
+		ExaminePreviewIcon->SetVisibility(ESlateVisibility::Collapsed);
+		if (UOverlaySlot* IconSlot = PreviewLayers->AddChildToOverlay(ExaminePreviewIcon))
+		{
+			IconSlot->SetHorizontalAlignment(HAlign_Center);
+			IconSlot->SetVerticalAlignment(VAlign_Center);
+		}
+
 		DetailsBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("TargetDetailsBox"));
 		DetailsBox->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-		DetailsPlate->SetContent(DetailsBox);
+		if (UOverlaySlot* BoxSlot = DetailsLayers->AddChildToOverlay(DetailsBox))
+		{
+			BoxSlot->SetHorizontalAlignment(HAlign_Fill);
+			BoxSlot->SetVerticalAlignment(VAlign_Fill);
+		}
 
 		DetailsScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("TargetDetailsScroll"));
 		DetailsScroll->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
+		ApplyScrollBarTheme();
 		DetailsBox->AddChild(DetailsScroll);
 
 		DetailsBody = WidgetTree->ConstructWidget<UAcUiRichTooltip>(UAcUiRichTooltip::StaticClass(), TEXT("TargetDetailsBody"));
@@ -1156,6 +1386,7 @@ TSharedRef<SWidget> UAcTargetHudWidget::RebuildWidget()
 			AcTextStyle::RegisterText(AppraisalDetailsText, AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
 		}
 	}
+	ApplyChromeTheme();
 
 	return Super::RebuildWidget();
 }

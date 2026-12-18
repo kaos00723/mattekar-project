@@ -181,6 +181,16 @@ public:
 	/** A column header built by MakeHeader: labels, no plate, and a rule under them. */
 	bool IsHeader() const { return bHeader; }
 
+	/** True while the row paints its plate from the active interface skin through AcUiSkin::Draw. */
+	bool IsSkinDrawn() const { return bSkinDrawn; }
+
+	/**
+	 * When narrow, place column 0 on its own full-width line above the remaining columns so primary labels (e.g.
+	 * server names) do not collapse to a single initial beside fixed-width metadata columns.
+	 */
+	void SetStackPrimaryColumn(bool bStack);
+	bool IsPrimaryColumnStacked() const { return bStackPrimaryColumn; }
+
 	/**
 	 * A column header for rows of these columns, constructed in Tree under Name (MagicSpellHeader):
 	 * each label in the column it names, in muted caption text, over a rule. It takes no clicks.
@@ -304,4 +314,6 @@ private:
 	bool bSelected = false;
 	bool bUnavailable = false;
 	bool bHeader = false;
+	bool bSkinDrawn = false;
+	bool bStackPrimaryColumn = false;
 };

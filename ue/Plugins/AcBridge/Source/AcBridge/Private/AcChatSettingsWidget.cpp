@@ -12,6 +12,7 @@
 #include "Kit/AcUiColorWheel.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiTextField.h"
 #include "Kit/AcUiWindowFrame.h"
@@ -89,13 +90,35 @@ void UAcChatSettingsWidget::SelectKind(EAcChatKind Kind)
 void UAcChatSettingsWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	ApplyScrollBarTheme();
+	ApplyFooterSpacing();
 	// #2475: both lists keep their scroll bar's room (the editor scrolls only while its warning shows).
-	for (const TCHAR* Name : {TEXT("ChatSettingsKinds"), TEXT("ChatSettingsEditorScroll")})
+	for (UScrollBox* Scroll : {KindsScroll.Get(), EditorScroll.Get()})
 	{
-		if (UScrollBox* Scroll = Cast<UScrollBox>(WidgetTree->FindWidget(FName(Name))))
+		if (Scroll)
 		{
 			KeepScrollBarRoom(*Scroll);
 		}
+	}
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		// A contrast or theme change repaints the swatches, the preview, the warning and the scroll bars.
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyFooterSpacing();
+			if (ApplyScrollBarTheme())
+			{
+				for (UScrollBox* Scroll : {KindsScroll.Get(), EditorScroll.Get()})
+				{
+					if (Scroll)
+					{
+						KeepScrollBarRoom(*Scroll);
+					}
+				}
+			}
+			RequestLayoutSettle();
+			Refresh();
+		});
 	}
 	SetSettingsOpen(bSettingsOpen);
 }
@@ -105,6 +128,36 @@ void UAcChatSettingsWidget::NativeDestruct()
 	AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
 	PresentationRefreshHandle.Reset();
 	Super::NativeDestruct();
+}
+
+bool UAcChatSettingsWidget::ApplyScrollBarTheme()
+{
+	bool bChanged = false;
+	const auto SyncScroll = [&bChanged](UScrollBox* Scroll, bool& bSkinned)
+	{
+		if (!Scroll)
+		{
+			return;
+		}
+		if (AcUiKitStyle::ApplyScrollBarSkin(*Scroll, EAcUiScrollLook::Standard))
+		{
+			bChanged |= !bSkinned;
+			bSkinned = true;
+			return;
+		}
+		if (!bSkinned)
+		{
+			return;
+		}
+		bSkinned = false;
+		bChanged = true;
+		const UScrollBox* Defaults = GetDefault<UScrollBox>();
+		Scroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+		Scroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	};
+	SyncScroll(KindsScroll, bKindsScrollSkinned);
+	SyncScroll(EditorScroll, bEditorScrollSkinned);
+	return bChanged;
 }
 
 TSharedRef<SWidget> UAcChatSettingsWidget::RebuildWidget()
@@ -118,7 +171,7 @@ TSharedRef<SWidget> UAcChatSettingsWidget::RebuildWidget()
 		const FVector2D DefaultSize = Descriptor != nullptr && Descriptor->DefaultSize.X > 0.0
 			? Descriptor->DefaultSize : GAcChatSettingsFallbackSize;
 		const FVector2D MinSize = Descriptor != nullptr && Descriptor->MinSize.X > 0.0 ? Descriptor->MinSize : DefaultSize;
-		USizeBox* Frame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChatSettingsFrame"));
+		Frame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChatSettingsFrame"));
 		Frame->SetWidthOverride(static_cast<float>(DefaultSize.X));
 		Frame->SetHeightOverride(static_cast<float>(DefaultSize.Y));
 		if (UCanvasPanelSlot* FrameSlot = Canvas->AddChildToCanvas(Frame))
@@ -156,22 +209,53 @@ TSharedRef<SWidget> UAcChatSettingsWidget::RebuildWidget()
 		}
 		WindowChrome->SetFooterActions(BuildFooter());
 	}
-	if (!IsDesignTime() && !PresentationRefreshHandle.IsValid())
-	{
-		// A contrast or theme change repaints the swatches, the preview and the warning.
-		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { Refresh(); });
-	}
 	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	ApplyScrollBarTheme();
+	ApplyFooterSpacing();
 	Refresh();
 	return Built;
 }
 
+bool UAcChatSettingsWidget::NativeSettleMeasure()
+{
+	if (!Frame || !EditorScroll || !EditorBox)
+	{
+		return false;
+	}
+	FGeometry FrameGeometry;
+	FGeometry ScrollGeometry;
+	if (!FindSettleGeometry(*Frame, FrameGeometry) || !FindSettleGeometry(*EditorScroll, ScrollGeometry))
+	{
+		return false;
+	}
+	const float FrameHeight = static_cast<float>(FrameGeometry.GetLocalSize().Y);
+	const float ScrollHeight = static_cast<float>(ScrollGeometry.GetLocalSize().Y);
+	if (FrameHeight <= 1.0f || ScrollHeight <= 1.0f)
+	{
+		return false;
+	}
+	const float Overhead = FMath::Max(0.0f, FrameHeight - ScrollHeight);
+	const float EditorDesired = static_cast<float>(EditorBox->GetDesiredSize().Y);
+	const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(GAcChatSettingsId);
+	const float DefaultHeight = static_cast<float>(Descriptor != nullptr && Descriptor->DefaultSize.Y > 0.0
+		? Descriptor->DefaultSize.Y : GAcChatSettingsFallbackSize.Y);
+	// Keep Mattekar and Classic at their exact default height at 1.0 Text Scale; under ACUI or elevated Text Scale,
+	// grow up to 680 units when the editor (including the chat preview) would otherwise clip in EditorScroll.
+	if (AcUiTheme::Get().Refs.Size.QuestionPaddingY <= 0.0f && AcUiPresentation::GetTextScale() <= 1.01f)
+	{
+		return ApplyContentFittedHeight(DefaultHeight);
+	}
+	const float NeededHeight = FMath::CeilToFloat(Overhead + EditorDesired + 4.0f);
+	const float TargetHeight = FMath::Clamp(FMath::Max(DefaultHeight, NeededHeight), DefaultHeight, 680.0f);
+	return ApplyContentFittedHeight(TargetHeight);
+}
+
 UWidget* UAcChatSettingsWidget::BuildKindList()
 {
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ChatSettingsKinds"));
-	Scroll->SetAnimateWheelScrolling(false);
+	KindsScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ChatSettingsKinds"));
+	KindsScroll->SetAnimateWheelScrolling(false);
 	UVerticalBox* List = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatSettingsKindList"));
-	Scroll->AddChild(List);
+	KindsScroll->AddChild(List);
 	TArray<FAcUiListColumn> Columns;
 	FAcUiListColumn& Swatch = Columns.AddDefaulted_GetRef();
 	Swatch.Kind = EAcUiCellKind::Icon;
@@ -220,7 +304,7 @@ UWidget* UAcChatSettingsWidget::BuildKindList()
 			}
 		}
 	}
-	return Scroll;
+	return KindsScroll;
 }
 
 UWidget* UAcChatSettingsWidget::BuildEditor()
@@ -228,17 +312,17 @@ UWidget* UAcChatSettingsWidget::BuildEditor()
 	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChatSettingsEditorWidth"));
 	Width->SetWidthOverride(GAcChatSettingsEditorWidth);
 	// A large Text Scale makes the editor taller than a small window: it scrolls, never spills onto the footer.
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ChatSettingsEditorScroll"));
-	Scroll->SetAnimateWheelScrolling(false);
-	Width->AddChild(Scroll);
-	UVerticalBox* Editor = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatSettingsEditor"));
-	Scroll->AddChild(Editor);
+	EditorScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ChatSettingsEditorScroll"));
+	EditorScroll->SetAnimateWheelScrolling(false);
+	Width->AddChild(EditorScroll);
+	EditorBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatSettingsEditor"));
+	EditorScroll->AddChild(EditorBox);
 	KindName = AcTextStyle::MakeText(WidgetTree, TEXT("ChatSettingsKindName"), FText::GetEmpty(),
 		AcTextStyle::EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Hud);
-	Editor->AddChildToVerticalBox(KindName);
+	EditorBox->AddChildToVerticalBox(KindName);
 	Wheel = WidgetTree->ConstructWidget<UAcUiColorWheel>(UAcUiColorWheel::StaticClass(), TEXT("ChatSettingsWheel"));
 	Wheel->OnColorChanged().AddUObject(this, &UAcChatSettingsWidget::HandleWheelChanged);
-	if (UVerticalBoxSlot* WheelSlot = Editor->AddChildToVerticalBox(Wheel))
+	if (UVerticalBoxSlot* WheelSlot = EditorBox->AddChildToVerticalBox(Wheel))
 	{
 		WheelSlot->SetHorizontalAlignment(HAlign_Center);
 		WheelSlot->SetPadding(FMargin(0.0f, 8.0f));
@@ -247,7 +331,7 @@ UWidget* UAcChatSettingsWidget::BuildEditor()
 	ColorField = WidgetTree->ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("ChatSettingsColor"));
 	ColorField->SetPlaceholder(LOCTEXT("ColorPlaceholder", "#rrggbb"));
 	ColorField->OnTextCommitted.AddUniqueDynamic(this, &UAcChatSettingsWidget::HandleFieldCommitted);
-	Editor->AddChildToVerticalBox(ColorField);
+	EditorBox->AddChildToVerticalBox(ColorField);
 	// The warning right under the field, where a large Text Scale still shows it; then the preview.
 	Warning = AcTextStyle::MakeText(WidgetTree, TEXT("ChatSettingsWarning"),
 		LOCTEXT("HardToRead", "This color may be hard to read on the chat background."),
@@ -255,7 +339,7 @@ UWidget* UAcChatSettingsWidget::BuildEditor()
 	AcTextStyle::RegisterTextColor(Warning, AcTextStyle::EAcPaletteRole::Warning);
 	Warning->SetAutoWrapText(true);
 	Warning->SetVisibility(ESlateVisibility::Collapsed);
-	if (UVerticalBoxSlot* WarningSlot = Editor->AddChildToVerticalBox(Warning))
+	if (UVerticalBoxSlot* WarningSlot = EditorBox->AddChildToVerticalBox(Warning))
 	{
 		WarningSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
 	}
@@ -264,11 +348,11 @@ UWidget* UAcChatSettingsWidget::BuildEditor()
 	AcTextStyle::RegisterBrushColor(PreviewGround, AcTextStyle::EAcPaletteRole::PanelInset, AcUiThemeLegibility::ChatGroundAlpha);
 	PreviewGround->SetPadding(FMargin(8.0f, 6.0f));
 	PreviewText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ChatSettingsPreviewText"));
-	AcTextStyle::RegisterControlFont(PreviewText, AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud, 12);
+	AcTextStyle::RegisterControlFont(PreviewText, AcTextStyle::EAcTextRole::Chat, AcTextStyle::EAcTextSurface::Hud, 12);
 	PreviewText->SetText(LOCTEXT("Preview", "This is how these messages look in Chat."));
 	PreviewText->SetAutoWrapText(true);
 	PreviewGround->AddChild(PreviewText);
-	if (UVerticalBoxSlot* PreviewSlot = Editor->AddChildToVerticalBox(PreviewGround))
+	if (UVerticalBoxSlot* PreviewSlot = EditorBox->AddChildToVerticalBox(PreviewGround))
 	{
 		PreviewSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
 	}
@@ -319,7 +403,6 @@ UWidget* UAcChatSettingsWidget::BuildFooter()
 	ResetButton->OnPayloadClicked().AddUObject(this, &UAcChatSettingsWidget::HandleResetClicked);
 	if (UHorizontalBoxSlot* ResetSlot = Actions->AddChildToHorizontalBox(ResetButton))
 	{
-		ResetSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
 		ResetSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	ResetAllButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("ChatSettingsResetAll"));
@@ -330,7 +413,27 @@ UWidget* UAcChatSettingsWidget::BuildFooter()
 	{
 		ResetAllSlot->SetVerticalAlignment(VAlign_Center);
 	}
+	ApplyFooterSpacing();
 	return ResetPrompt;
+}
+
+void UAcChatSettingsWidget::ApplyFooterSpacing()
+{
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (ResetButton)
+	{
+		if (UHorizontalBoxSlot* ResetSlot = Cast<UHorizontalBoxSlot>(ResetButton->Slot))
+		{
+			ResetSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (ResetAllButton)
+	{
+		if (UHorizontalBoxSlot* ResetAllSlot = Cast<UHorizontalBoxSlot>(ResetAllButton->Slot))
+		{
+			ResetAllSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
+	}
 }
 
 FColor UAcChatSettingsWidget::GetShownColor() const

@@ -6,6 +6,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcAudioDomain.h"
 #include "AcUiPanelRegistry.h"
+#include "AcUiSkin.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiTextField.h"
@@ -68,6 +69,9 @@ void UAcHudPanel::NativeConstruct()
 	ResolveHudLayoutRoot();
 	CaptureDefaultLayout();
 	ApplyHudLayoutMode(IsHudLayoutUnlocked() || IsLayoutInteractionAlwaysEnabled());
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { SyncEditHudChromeLook(); });
+	SyncEditHudChromeLook();
 }
 
 void UAcHudPanel::BindInterfaceAudio()
@@ -153,6 +157,7 @@ TSharedRef<SWidget> UAcHudPanel::RebuildWidget()
 		}
 		if (HudDragHandleText == nullptr)
 		{
+			HudDragHandleBorder = Cast<UBorder>(WidgetTree->FindWidget(TEXT("HudDragHandleBorder")));
 			HudDragHandleText = Cast<UTextBlock>(WidgetTree->FindWidget(TEXT("HudDragHandleText")));
 		}
 		if (HudElementSettingsBox == nullptr)
@@ -164,6 +169,7 @@ TSharedRef<SWidget> UAcHudPanel::RebuildWidget()
 		{
 			HudResizeHandle = WidgetTree->FindWidget(TEXT("HudResizeHandle"));
 			HudResizeGripPlate = Cast<UBorder>(WidgetTree->FindWidget(TEXT("HudResizeGripPlate")));
+			HudResizeGripCanvas = WidgetTree->FindWidget(TEXT("HudResizeGripCanvas"));
 		}
 
 		// Every first-party panel is a full-viewport canvas with one primary content frame. Wrap
@@ -331,6 +337,7 @@ void UAcHudPanel::NativeDestruct()
 	CancelLayoutDrag();
 	ReleaseLayoutCursorLease();
 	OnNativeVisibilityChanged.RemoveAll(this);
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	AcUiTextWrap::ReleaseSettleSeeds(LayoutSettleSeeds, true);
 	if (WindowFrame != nullptr)
 	{
@@ -342,12 +349,14 @@ void UAcHudPanel::NativeDestruct()
 	DockSeamSlack.Reset();
 	HudLayoutRoot = nullptr;
 	HudDragHandle = nullptr;
+	HudDragHandleBorder = nullptr;
 	HudDragHandleText = nullptr;
 	HudElementSettingsBox = nullptr;
 	HudElementSettingsButton = nullptr;
 	HudResizableRoot = nullptr;
 	HudResizeHandle = nullptr;
 	HudResizeGripPlate = nullptr;
+	HudResizeGripCanvas = nullptr;
 	HudResizeGripSize = 0.0f;
 	Super::NativeDestruct();
 }
@@ -401,6 +410,29 @@ void UAcHudPanel::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	SyncLayoutCursorLease();
 }
 
+FName UAcHudPanel::ResolveEditHudSkinState(bool bHeld, bool bSelected, bool bHovered)
+{
+	if (bHeld)
+	{
+		return FName(TEXT("held"));
+	}
+	if (bSelected)
+	{
+		return FName(TEXT("selected"));
+	}
+	if (bHovered)
+	{
+		return FName(TEXT("hover"));
+	}
+	return FName(TEXT("ready"));
+}
+
+bool UAcHudPanel::IsEditHudElementSelected() const
+{
+	const UAcEditHudDomain* EditHud = UAcEditHudDomain::FindEditing(GetWorld());
+	return EditHud != nullptr && !GetHudPanelId().IsNone() && EditHud->GetMenuElement() == GetHudPanelId();
+}
+
 int32 UAcHudPanel::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
 	const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
 	int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
@@ -433,23 +465,75 @@ int32 UAcHudPanel::NativePaint(const FPaintArgs& Args, const FGeometry& Allotted
 	int32 Layer = ContentLayer;
 	if (bEditing && RootSize.X > 1.0 && RootSize.Y > 1.0)
 	{
-		// ADR 0046 section 5 (P5-2, the user's Q5(a)): an element over another shown one is outlined in the
-		// warning role, a little heavier; nothing is blocked, and Done stays allowed.
-		const FLinearColor Outline = bEditHudOverlap ? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Warning, 1.0f)
-			: AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent, 0.9f);
-		const double Width = bEditHudOverlap ? GAcEditHudOverlapOutlineWidth : GAcEditHudOutlineWidth;
-		const FBox2D Edges[] = {
-			FBox2D(FVector2D::ZeroVector, FVector2D(RootSize.X, Width)),
-			FBox2D(FVector2D(0.0, RootSize.Y - Width), RootSize),
-			FBox2D(FVector2D::ZeroVector, FVector2D(Width, RootSize.Y)),
-			FBox2D(FVector2D(RootSize.X - Width, 0.0), RootSize),
-		};
-		++Layer;
-		for (const FBox2D& Edge : Edges)
+		const bool bSelected = IsEditHudElementSelected();
+		const bool bHandleHovered = HudDragHandle != nullptr && HudDragHandle->IsHovered();
+		const bool bResizeHovered = HudResizeHandle != nullptr && HudResizeHandle->IsHovered();
+		const bool bFrameHovered = HudLayoutRoot->IsHovered() || bHandleHovered || bResizeHovered;
+		const FName OutlineState = ResolveEditHudSkinState(bDraggingLayout || bResizingLayout, bSelected, bFrameHovered);
+		if (const AcUiSkin::FPiece* OutlinePiece = AcUiSkin::Find(TEXT("edit_hud_outline"), OutlineState))
 		{
-			FSlateDrawElement::MakeBox(OutDrawElements, Layer,
-				AllottedGeometry.ToPaintGeometry(Edge.GetSize(), FSlateLayoutTransform(LocalPosition + Edge.Min)),
-				WhiteBrush, ESlateDrawEffect::None, Outline);
+			// #8689: ACUI outline around the HUD element bounds; tint overlapping elements in warning colour.
+			const FLinearColor OutlineTint = bEditHudOverlap
+				? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Warning, 1.0f)
+				: FLinearColor::White;
+			AcUiSkin::Draw(*OutlinePiece, OutDrawElements, ++Layer, AllottedGeometry,
+				FVector2f(LocalPosition), FVector2f(RootSize), ESlateDrawEffect::None, OutlineTint);
+		}
+		else
+		{
+			// ADR 0046 section 5 (P5-2, the user's Q5(a)): an element over another shown one is outlined in the
+			// warning role, a little heavier; nothing is blocked, and Done stays allowed.
+			const FLinearColor Outline = bEditHudOverlap ? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Warning, 1.0f)
+				: AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent, 0.9f);
+			const double Width = bEditHudOverlap ? GAcEditHudOverlapOutlineWidth : GAcEditHudOutlineWidth;
+			const FBox2D Edges[] = {
+				FBox2D(FVector2D::ZeroVector, FVector2D(RootSize.X, Width)),
+				FBox2D(FVector2D(0.0, RootSize.Y - Width), RootSize),
+				FBox2D(FVector2D::ZeroVector, FVector2D(Width, RootSize.Y)),
+				FBox2D(FVector2D(RootSize.X - Width, 0.0), RootSize),
+			};
+			++Layer;
+			for (const FBox2D& Edge : Edges)
+			{
+				FSlateDrawElement::MakeBox(OutDrawElements, Layer,
+					AllottedGeometry.ToPaintGeometry(Edge.GetSize(), FSlateLayoutTransform(LocalPosition + Edge.Min)),
+					WhiteBrush, ESlateDrawEffect::None, Outline);
+			}
+		}
+		if (HudDragHandle != nullptr && HudDragHandle->IsVisible() && HudDragHandleText != nullptr)
+		{
+			const FName HandleState = ResolveEditHudSkinState(bDraggingLayout, bSelected, bHandleHovered);
+			if (const AcUiSkin::FPiece* HandlePiece = AcUiSkin::Find(TEXT("edit_hud_handle"), HandleState))
+			{
+				if (const TSharedPtr<SWidget> HandleSlate = HudDragHandle->GetCachedWidget())
+				{
+					const FGeometry& HandleGeometry = HandleSlate->GetPaintSpaceGeometry();
+					const FVector2f HandleSize = HandleGeometry.GetLocalSize();
+					const float Side = FMath::Min(HandleSize.X, HandleSize.Y);
+					if (Side > 0.0f)
+					{
+						AcUiSkin::Draw(*HandlePiece, OutDrawElements, ++Layer, HandleGeometry,
+							FVector2f::ZeroVector, FVector2f(Side, Side), ESlateDrawEffect::None, FLinearColor::White);
+					}
+				}
+			}
+		}
+		if (HudResizeHandle != nullptr && HudResizeHandle->IsVisible())
+		{
+			const FName ResizeState = ResolveEditHudSkinState(bResizingLayout, bSelected, bResizeHovered);
+			if (const AcUiSkin::FPiece* ResizePiece = AcUiSkin::Find(TEXT("edit_hud_resize"), ResizeState))
+			{
+				if (const TSharedPtr<SWidget> GripSlate = HudResizeHandle->GetCachedWidget())
+				{
+					const FGeometry& GripGeometry = GripSlate->GetPaintSpaceGeometry();
+					const FVector2f GripSize = GripGeometry.GetLocalSize();
+					if (GripSize.X > 0.0f && GripSize.Y > 0.0f)
+					{
+						AcUiSkin::Draw(*ResizePiece, OutDrawElements, ++Layer, GripGeometry,
+							FVector2f::ZeroVector, GripSize, ESlateDrawEffect::None, FLinearColor::White);
+					}
+				}
+			}
 		}
 	}
 	// #2316: the injected name bar shows the name itself (it is the handle); a framed panel's title bar names it.

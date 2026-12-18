@@ -8,6 +8,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcLinkStatusModel.h"
 #include "AcLinkStatusText.h"
+#include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiStepper.h"
@@ -139,14 +140,36 @@ void UAcSettingsWidget::NativeConstruct()
 	Super::NativeConstruct();
 	// ADR 0046 P5-4: as the pre-world screen, the menu is HUD under the pointer (ac_ui presses its controls).
 	UAcHudPanel::RegisterHudPointerBlocker(this);
+	ApplyScrollBarTheme();
+	ApplyFooterSpacing();
+	AcSettingsWidgetPrivate::RefreshHeadingTexts();
 	// #2468: a rebuilt Slate tree has a new scroll bar, which keeps its room again.
 	ApplyRowWrapWidths();
+	ApplyCreditsWrapWidth();
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyFooterSpacing();
+			AcSettingsWidgetPrivate::RefreshHeadingTexts();
+			if (ApplyScrollBarTheme())
+			{
+				ApplyRowWrapWidths();
+				ApplyCreditsWrapWidth();
+			}
+		});
+	}
 	// #2511: the pages are built ahead again from a frame or two after the menu shows.
 	ResetPagePrebuild();
 }
 
 void UAcSettingsWidget::NativeDestruct()
 {
+	if (PresentationRefreshHandle.IsValid())
+	{
+		AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+		PresentationRefreshHandle.Reset();
+	}
 	UAcHudPanel::UnregisterHudPointerBlocker(this);
 	// #2425: a menu kept for its next open shows its root first (so a model refresh before then treats no page as
 	// on screen). #2509: its pages leave the tree, so the next open builds no page's Slate until that page shows,

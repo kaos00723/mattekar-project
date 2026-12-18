@@ -10,6 +10,9 @@ class UAcUiCheckBox;
 class UAcUiDropdown;
 class UAcUiStepper;
 class UAcUiWindowFrame;
+class UHorizontalBox;
+class UScrollBox;
+class USizeBox;
 class UTextBlock;
 class UVerticalBox;
 struct FAcUiPayload;
@@ -28,12 +31,17 @@ public:
 	// Synthetic gallery presentation only; never sends controls or starts a recording.
 	bool ShowGalleryPose(FName Pose);
 	void NativeConstruct() override;
+	void NativeDestruct() override;
 
 protected:
 	TSharedRef<SWidget> RebuildWidget() override;
+	bool NativeSettleMeasure() override;
 
 private:
 	void BuildBody(UVerticalBox& Body);
+	bool ApplyScrollBarTheme();
+	void ApplyFooterSpacing();
+	void ApplyStatusPlacement();
 	void Refresh();
 	void ApplyControls();
 	void HandleCheck(UAcUiCheckBox& Check, bool bChecked, const FAcUiPayload& Payload);
@@ -47,8 +55,15 @@ private:
 	FAcMusicLabState GalleryState{};
 	bool bGalleryPose = false;
 	bool bLabOpen = false;
+	bool bScrollBarSkinned = false;
+	bool bStackStatus = false;
 	int32 LastShownMelody = INDEX_NONE;
+	FDelegateHandle PresentationRefreshHandle;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> Frame = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiWindowFrame> Chrome = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> BodyScroll = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> StackedStatus = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> FooterActions = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> NowPlaying = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> Phrase = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> Layers = nullptr;

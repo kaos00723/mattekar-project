@@ -4,6 +4,9 @@
 
 #include "AcExternalContainerTestFixture.h"
 #include "AcInventoryHelpers.h"
+#include "AcInventoryWidgetParts.h"
+
+#include "Components/ScrollBoxSlot.h"
 
 // ADR 0046 P3-15 the loot window on the kit: Escape stops Loot All and then closes (a close while a
 // Take is in flight waits for it), a close still waiting for the server keeps Escape, an owned item goes
@@ -1371,6 +1374,106 @@ bool FAcExternalContainerIconSizeFollowsInventoryTest::RunTest(const FString& Pa
 	TestTrue(TEXT("WrapSizeForWidth floor tracks the slot size"),
 		UAcExternalContainerWidget::WrapSizeForWidth(40.0f, 64) >
 		UAcExternalContainerWidget::WrapSizeForWidth(40.0f, 32));
+	return true;
+}
+
+// #8710: ExternalContainer fits its height to its occupied rows (1..3) with >= 14 units of bottom
+// clearance for ACUI's overhanging slot glow and no spurious scrollbar, scrolls overflow past 3 rows,
+// and permits shrinking down to its smaller 120-unit minimum height while scrolling.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcExternalContainerContentDrivenSizingAndMinimumTest,
+	"Mattekar.UI.ExternalContainer.ContentDrivenSizingAndMinimum",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcExternalContainerContentDrivenSizingAndMinimumTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcExternalContainerWidgetTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the painted sizing checks are skipped"));
+		return true;
+	}
+	FLootWindow Window;
+	if (!Window.Open(*this))
+	{
+		return false;
+	}
+	const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(TEXT("ExternalContainer"));
+	USizeBox* Frame = Window.Find<USizeBox>(TEXT("ContainerFrame"));
+	UScrollBox* ItemScroll = Window.Find<UScrollBox>(TEXT("ContainerScroll"));
+	UWrapBox* ItemGrid = Window.Find<UWrapBox>(TEXT("ContainerItems"));
+	if (!TestTrue(TEXT("the container exposes frame, scroll box and grid"),
+		Descriptor != nullptr && Frame != nullptr && ItemScroll != nullptr && ItemGrid != nullptr))
+	{
+		return false;
+	}
+	const auto PaintSettled = [&Window]()
+	{
+		for (int32 Pass = 0; Pass < 4; ++Pass)
+		{
+			PaintHudLayoutTestViewport(Window.Viewport, FIntPoint(1920, 1080));
+		}
+	};
+
+	PublishInventory(Window.Model(), 10, {});
+	PublishContainer(Window.Model(), 20, ThreeCoins());
+	PaintSettled();
+	const float OneRowHeight = Frame->GetHeightOverride();
+	TestTrue(FString::Printf(TEXT("one row fits compactly (%.1f <= 140)"), OneRowHeight), OneRowHeight <= 140.0f);
+	const UScrollBoxSlot* GridScrollSlot = Cast<UScrollBoxSlot>(ItemGrid->Slot);
+	const float ScrollHeight = static_cast<float>(ItemScroll->GetCachedGeometry().GetLocalSize().Y);
+	TestTrue(FString::Printf(TEXT("scroll viewport keeps >= 14 units below row 0 (%.1f - 48 >= 14)"), ScrollHeight),
+		ScrollHeight - 48.0f >= AcInventoryWidgetParts::SlotBottomPadding - 0.5f);
+	TestTrue(FString::Printf(TEXT("one fitted row shows no scrollbar (end %.2f <= 0.5)"), ItemScroll->GetScrollOffsetOfEnd()),
+		ItemScroll->GetScrollOffsetOfEnd() <= 0.5f);
+
+	// Shrinking a 1-row container all the way to its 120 minimum must NOT show a scrollbar for empty padding.
+	TestTrue(FString::Printf(TEXT("minimum height is 120 (got %.1f)"), Descriptor->MinSize.Y),
+		FMath::IsNearlyEqual(Descriptor->MinSize.Y, 120.0, 0.5));
+	Frame->SetHeightOverride(static_cast<float>(Descriptor->MinSize.Y));
+	PaintSettled();
+	TestTrue(FString::Printf(TEXT("one row at minimum height shows no scrollbar (end %.2f <= 0.5)"),
+		ItemScroll->GetScrollOffsetOfEnd()), ItemScroll->GetScrollOffsetOfEnd() <= 0.5f);
+	// Restore fitted height so auto-fit grows cleanly for subsequent snapshots.
+	Frame->SetHeightOverride(OneRowHeight);
+	PaintSettled();
+
+	// 20 items fill two rows at 760w: height grows by one row and stays unclipped without scrolling.
+	TArray<FAcUiInventoryItem> TwoRows;
+	TwoRows.Reserve(20);
+	for (int32 Index = 0; Index < 20; ++Index)
+	{
+		TwoRows.Add(MakeItem(CoinIid + Index, *FString::Printf(TEXT("Coin %d"), Index), RootIid, Index));
+	}
+	PublishContainer(Window.Model(), 21, TwoRows);
+	PaintSettled();
+	const float TwoRowHeight = Frame->GetHeightOverride();
+	TestTrue(FString::Printf(TEXT("two rows grow taller than one row (%.1f vs %.1f)"), TwoRowHeight, OneRowHeight),
+		TwoRowHeight >= OneRowHeight + 40.0f && TwoRowHeight <= OneRowHeight + 60.0f);
+	TestTrue(FString::Printf(TEXT("two fitted rows show no scrollbar (end %.2f <= 0.5)"), ItemScroll->GetScrollOffsetOfEnd()),
+		ItemScroll->GetScrollOffsetOfEnd() <= 0.5f);
+
+	// 60 items exceed three rows: auto-fit caps at 3 rows, scrolls the rest, and keeps >= 14 units of bottom padding.
+	TArray<FAcUiInventoryItem> Overflow;
+	Overflow.Reserve(60);
+	for (int32 Index = 0; Index < 60; ++Index)
+	{
+		Overflow.Add(MakeItem(CoinIid + Index, *FString::Printf(TEXT("Loot %d"), Index), RootIid, Index));
+	}
+	PublishContainer(Window.Model(), 22, Overflow);
+	PaintSettled();
+	const float ThreeRowHeight = Frame->GetHeightOverride();
+	TestTrue(FString::Printf(TEXT("overflow caps near three rows (%.1f <= 240)"), ThreeRowHeight),
+		ThreeRowHeight > TwoRowHeight + 20.0f && ThreeRowHeight <= 240.0f);
+	TestTrue(FString::Printf(TEXT("overflow grid scrolls (end %.1f > 1)"), ItemScroll->GetScrollOffsetOfEnd()),
+		ItemScroll->GetScrollOffsetOfEnd() > 1.0f);
+	TestTrue(TEXT("scrolling grid keeps >= 14 units of bottom padding for ACUI's slot glow"),
+		GridScrollSlot != nullptr && GridScrollSlot->GetPadding().Bottom >= AcInventoryWidgetParts::SlotBottomPadding - 0.1f);
+
+	// Shrinking an overflowing container to its 120 minimum keeps it scrollable.
+	Frame->SetHeightOverride(static_cast<float>(Descriptor->MinSize.Y));
+	PaintSettled();
+	TestTrue(TEXT("at minimum height, an overflowing grid still scrolls"), ItemScroll->GetScrollOffsetOfEnd() > 1.0f);
 	return true;
 }
 

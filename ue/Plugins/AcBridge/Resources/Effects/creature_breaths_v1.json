@@ -1,0 +1,28 @@
+{
+  "schema": "mattekar.creature-breaths.v1",
+  "looks": [
+    {
+      "name": "acidspit",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureAcidSpit.NS_AcCreatureAcidSpit",
+      "tint": "#8AE024",
+      "duration_s": 2.0,
+      "scripts": {
+        "0x33000C10": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "mouth_offset": [0, -0.62, 0.02], "scale": 1.0, "range_cm": 240},
+        "0x33000230": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "mouth_offset": [0, -0.48, -0.10], "scale": 1.0, "range_cm": 240},
+        "0x33000BB4": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "mouth_offset": [0, -0.70, -0.10], "scale": 1.45, "range_cm": 310},
+        "0x3300134C": {"mouth_emitter": "0x3200076A", "direction": [0, -1, -0.33], "scale": 1.05, "range_cm": 240},
+        "0x33000DBE": {"mouth_emitter": "0x3200075C", "direction": [1, 0, -0.5], "scale": 0.95, "range_cm": 230},
+        "0x33000228": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.9, "range_cm": 200},
+        "0x33000A49": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.9, "range_cm": 200},
+        "0x330009B1": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 215},
+        "0x33000224": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "mouth_offset": [0, -0.52, -0.22], "scale": 1.0, "range_cm": 230},
+        "0x33000F80": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "mouth_offset": [0, -0.52, -0.22], "scale": 0.95, "range_cm": 220},
+        "0x33000DFA": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 210},
+        "0x33000F7A": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.85, "range_cm": 190},
+        "0x33000AC7": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 210},
+        "0x33000AC8": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 210},
+        "0x33000ACF": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 210}
+      }
+    }
+  ]
+}

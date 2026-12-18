@@ -205,8 +205,9 @@ private:
 	// The interiors' alternate tracks (Music card 105), one a piece in turn with the approved score:
 	// Stone below's "Sunken hall" and "Torchbearers", Resin dark's "Amber" and "Worker lines",
 	// Citadel's "Torchlit keep", "Watchman's vault" and "Iron battlements", Cavern's "Crystal
-	// grotto", "Dank hollows" and "Deep chasm", and Delve's "Vaulted archive", "Lantern prowl",
-	// "Sunken cloister" and "Torchlit descent".
+	// grotto", "Dank hollows" and "Deep chasm", Delve's "Vaulted archive", "Lantern prowl",
+	// "Sunken cloister" and "Torchlit descent", and Ancient's "Yalain cloister", "Sunken
+	// reliquary", "Falatacot procession" and "Obsidian steps".
 	void AddStoneSunkenHall(uint64 Bar, int32 Eighth);
 	void AddStoneTorchbearers(uint64 Bar, int32 Eighth);
 	void AddResinAmber(uint64 Bar, int32 Eighth);
@@ -221,6 +222,10 @@ private:
 	void AddDelveLanternProwl(uint64 Bar, int32 Unit);
 	void AddDelveSunkenCloister(uint64 Bar, int32 Unit);
 	void AddDelveTorchlitDescent(uint64 Bar, int32 Unit);
+	void AddAncientYalainCloister(uint64 Bar, int32 Unit);
+	void AddAncientSunkenReliquary(uint64 Bar, int32 Unit);
+	void AddAncientFalatacotProcession(uint64 Bar, int32 Unit);
+	void AddAncientObsidianSteps(uint64 Bar, int32 Unit);
 	void AddFriendlyScore(uint64 Bar, int32 Eighth);
 	void AddHighlandsScore(uint64 Bar, int32 Eighth);
 	// The biomes' alternate tracks (Music card 104), one a piece in turn with the approved score:
@@ -231,6 +236,9 @@ private:
 	void AddHighlandsCairn(uint64 Bar, int32 Eighth);
 	void AddHighlandsRidgeMarch(uint64 Bar, int32 Eighth);
 	void AddMarshScore(uint64 Bar, int32 Eighth);
+	void AddMarshMistyBayou(uint64 Bar, int32 Unit);
+	void AddMarshReedAndLantern(uint64 Bar, int32 Unit);
+	void AddMarshBoglandTrail(uint64 Bar, int32 Unit);
 	void AddCoastScore(uint64 Bar, int32 Eighth);
 	void AddObsidianScore(uint64 Bar, int32 Eighth);
 	void AddHalaetanScore(uint64 Bar, int32 Eighth);

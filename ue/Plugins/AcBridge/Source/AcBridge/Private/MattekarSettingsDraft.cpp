@@ -177,6 +177,13 @@ void UMattekarSettingsSubsystem::SetDraftItemTooltipComparison(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
+void UMattekarSettingsSubsystem::SetDraftExaminePreview(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bExaminePreview = bValue;
+	SettingsModel->RefreshDirty();
+}
+
 void UMattekarSettingsSubsystem::SetDraftColorItemsByCantrip(bool bValue)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }

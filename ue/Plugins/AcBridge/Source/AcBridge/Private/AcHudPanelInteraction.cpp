@@ -97,6 +97,10 @@ FReply UAcHudPanel::NativeOnMouseButtonUp(
 		}
 		bResizingLayout = false;
 		bDraggingLayout = false;
+		if (bWasResize && bLayoutInteractionMoved)
+		{
+			bHasPlayerResizableSize = true;
+		}
 		const bool bGuest = UAcUiWindowManager::IsDockGuest(GetHudPanelId());
 		UAcUiWindowManager* WindowManager = PresentingWindowManager.Get();
 		if (bGuest && WindowManager != nullptr)
@@ -426,7 +430,7 @@ bool UAcHudPanel::MeasureResizeStart(FAcHudPanelResizeFacts& OutFacts, FVector2D
 	const FVector2D ParentSize = FVector2D(ParentGeometry.GetLocalSize());
 	OutFacts.LayoutScale = ParentGeometry.GetAccumulatedLayoutTransform().GetScale();
 	OutFacts.StartSize = FVector2D(HudResizableRoot->GetCachedGeometry().GetLocalSize());
-	OutFacts.MinimumSize = ResizeMinimumSize;
+	OutFacts.MinimumSize = GetEffectiveResizeMinimumSize().ComponentMax(FVector2D(1.0, 1.0));
 	// #2528: a root inside the frame (the bars' slot area in their padding) leaves the frame's chrome around it, and a
 	// scaled element (Size %, KeepsScaleWithResize) paints both at its scale.
 	OutChrome = (FVector2D(HudLayoutRoot->GetCachedGeometry().GetLocalSize()) - OutFacts.StartSize).ComponentMax(

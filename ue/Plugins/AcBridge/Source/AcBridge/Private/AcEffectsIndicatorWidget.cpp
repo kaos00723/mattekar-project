@@ -11,6 +11,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiKitTypes.h"
+#include "Kit/AcUiSkinBorder.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -228,8 +229,10 @@ UWidget* UAcEffectsIndicatorWidget::BuildVitaeIndicator()
 	Box->SetVisibility(ESlateVisibility::Collapsed);
 	VitaeBox = Box;
 
-	// The plate takes the hover that shows the tooltip; nothing on it takes a click.
-	VitaePlate = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("EffectsVitae"));
+	// The plate takes the hover that shows the tooltip; nothing on it takes a click (#8689: ACUI thin_border).
+	UAcUiSkinBorder* SkinVitaePlate = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("EffectsVitae"));
+	SkinVitaePlate->SetThinBorder(true);
+	VitaePlate = SkinVitaePlate;
 	VitaePlate->SetVisibility(ESlateVisibility::Visible);
 	VitaePlate->SetPadding(FMargin(GAcEffectsDotInset - 2.0f, 0.0f, 4.0f, 0.0f));
 	VitaePlate->SetVerticalAlignment(VAlign_Center);

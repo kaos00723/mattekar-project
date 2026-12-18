@@ -84,6 +84,36 @@ public:
 	/** True while a kit dropdown's list is open (the kit tooltip shows nothing then, #2467). */
 	static bool IsAnyListOpen();
 
+	/** True when the open list's scroll bar carries an active skin painter (tests). */
+	bool IsListScrollBarFitted() const;
+
+	/** True when the open list's frame is painted from the skin at density with glow (tests). */
+	bool IsListFrameSkinPainted() const;
+
+	/** True when every SListPanel inside the open list clips rows to its bounds (tests). */
+	bool AreListItemsClipped() const;
+
+	/** Layout-unit gap between the dropdown face and its open list (3 under ACUI, 0 otherwise; tests). */
+	float GetPopupGapForTesting() const;
+
+	/** Pure placement helpers shared with Tick (tests: verify gap below, flipped above, and idempotent created-window ticks). */
+	static FVector2D ComputeGappedPopupPosition(const FSlateRect& AnchorLocalSpace, const FVector2D& PopupOffset,
+		const FVector2D& PopupSize, EOrientation Orientation, float Gap, bool bFitInWindow,
+		const FSlateRect& WindowRectLocalSpace);
+	static FVector2D ComputeGappedCreatedWindowPosition(double AnchorTopY, double AnchorBottomY,
+		const FVector2D& UnshiftedPosition, const FVector2D& PopupSize, float GapPx);
+
+	/**
+	 * #8689: alternate skin families for the dropdown face, open list frame, and list rows (e.g. ACUI's
+	 * drop_green / drop_green_list / drop_green_row for Vendor's category filter). None keeps the default
+	 * dropdown families. Under a theme without those pieces the dropdown keeps its normal look. C++ only.
+	 */
+	void SetSkinFamilies(FName InFaceFamily, FName InListFamily, FName InRowFamily);
+
+	FName GetSkinFaceFamily() const;
+	FName GetSkinListFamily() const;
+	FName GetSkinRowFamily() const;
+
 	//~ UWidget
 	virtual void SynchronizeProperties() override;
 #if WITH_EDITOR
@@ -102,6 +132,8 @@ private:
 	const FAcUiDropdownOption* FindByKey(FName Key) const;
 	/** Show SelectedKey's label in the box (no broadcast). */
 	void ShowSelected();
+	/** With nothing chosen: an empty shown widget under a skin, which paints the skin's face; none otherwise. */
+	void ShowEmptyFace();
 	/** Give the built box the accessible label. */
 	void ApplyAccessibleLabel();
 
@@ -118,4 +150,8 @@ private:
 	FDelegateHandle PresentationRefreshHandle;
 	/** Set while the dropdown changes its own selection, so the base class's broadcast is not the player's. */
 	bool bSettingSelection = false;
+	/** Optional skin family overrides (SetSkinFamilies); None uses AcUiKitStyle's default drop families. */
+	FName SkinFaceFamily;
+	FName SkinListFamily;
+	FName SkinRowFamily;
 };

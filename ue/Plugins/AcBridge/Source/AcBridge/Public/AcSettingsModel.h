@@ -104,6 +104,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	bool bFloatingCombatTextMisses = true;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	bool bItemTooltipComparison = false;
+	/** #8701: Interface > Experimental's Examine Preview (off by default). */
+	bool bExaminePreview = false;
 	/** #8221: Interface > Experimental's Color Items by Cantrip (off by default). */
 	bool bColorItemsByCantrip = false;
 	/** #8553: Interface > Experimental's Show Recklessness on Missile (off by default). */
@@ -157,8 +159,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	float TerrainHighlightDistance = UMattekarPlayerSettings::DefaultTerrainHighlightDistance;
 	/** #7636: the interface theme (value-initialized: Mattekar). C++ only. */
 	EAcUiStyle UiStyle{};
-	/** #8689: the ACUI theme's Background Color (value-initialized: Umber). C++ only. */
-	EAcUiGround AcuiGround{};
+	/** #8689: the ACUI theme's Background Color (default 3 = Oxblood, matching gvbz's standard). C++ only. */
+	EAcUiGround AcuiGround = static_cast<EAcUiGround>(3);
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	float MattekarEffectsVolume = 1.0f;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")

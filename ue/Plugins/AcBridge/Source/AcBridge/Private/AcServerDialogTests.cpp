@@ -6,11 +6,16 @@
 #include "AcNotificationsDomain.h"
 #include "AcServerDialogWidget.h"
 #include "AcUiPanelRegistry.h"
+#include "AcUiPresentation.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
 
+#include "Components/Border.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 #include "AcHudLayoutTestViewport.h"
 
@@ -322,6 +327,70 @@ bool FAcServerDialogClientQuestionTest::RunTest(const FString& Parameters)
 	Fixture.Publish();
 	TestFalse(TEXT("a client question the client stopped showing leaves"), Fixture.Prompt->IsShowingDialog());
 	TestEqual(TEXT("unanswered"), Fixture.Sent.Num(), 2);
+	return true;
+}
+
+// #8689 (C17): a tall notice at Text Scale 1.5 stays bounded inside the viewport, clamps its vertical anchor so
+// neither edge clips, scrolls its text, and keeps its answer buttons visible; a short notice stays unshifted with
+// its scrollbar collapsed.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcServerDialogLongNoticeBoundsTest,
+	"Mattekar.UI.ServerDialog.LongNoticeScrollsInsideViewport",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcServerDialogLongNoticeBoundsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcServerDialogTests;
+	const TOptional<float> PriorScale = AcUiPresentation::GetTextScaleOverride();
+	ON_SCOPE_EXIT { AcUiPresentation::SetTextScaleOverride(PriorScale); };
+	AcUiPresentation::SetTextScaleOverride(1.5f);
+
+	FDialogFixture Fixture;
+	UAcServerDialogWidget& Prompt = *Fixture.Prompt;
+	const FVector2D ViewportSize(1067.0, 773.0);
+
+	FString LongNotice;
+	for (int32 Line = 0; Line < 40; ++Line)
+	{
+		if (Line > 0)
+		{
+			LongNotice += TEXT("\n");
+		}
+		LongNotice += TEXT("WMWMWMWMWMWMWMWMWMWMWM");
+	}
+	Prompt.ShowDialog(true, LongNotice, false);
+	Prompt.ForceLayoutPrepass();
+	Prompt.UpdateViewportBounds(ViewportSize);
+	Prompt.ForceLayoutPrepass();
+
+	UBorder* Plate = Prompt.GetPlate();
+	UScrollBox* Scroll = Prompt.GetDialogScroll();
+	UCanvasPanelSlot* PlateSlot = Plate ? Cast<UCanvasPanelSlot>(Plate->Slot) : nullptr;
+	if (!TestNotNull(TEXT("plate exists"), Plate) || !TestNotNull(TEXT("scroll box exists"), Scroll) ||
+		!TestNotNull(TEXT("plate slot exists"), PlateSlot))
+	{
+		return false;
+	}
+	const double PlateHeight = Plate->GetDesiredSize().Y;
+	const double CenterY = ViewportSize.Y * static_cast<double>(UAcServerDialogWidget::VerticalAnchor) +
+		PlateSlot->GetPosition().Y;
+	const double TopY = CenterY - PlateHeight * 0.5;
+	const double BottomY = CenterY + PlateHeight * 0.5;
+	TestTrue(FString::Printf(TEXT("tall plate height (%.1f) fits viewport (%.1f)"), PlateHeight, ViewportSize.Y),
+		PlateHeight <= ViewportSize.Y - 30.0);
+	TestTrue(FString::Printf(TEXT("tall plate top (%.1f) stays inside viewport"), TopY), TopY >= 0.0);
+	TestTrue(FString::Printf(TEXT("tall plate bottom (%.1f) stays inside viewport (%.1f)"), BottomY, ViewportSize.Y),
+		BottomY <= ViewportSize.Y);
+	TestEqual(TEXT("tall notice enables scrolling"), Scroll->GetScrollBarVisibility(), ESlateVisibility::Visible);
+	TestTrue(TEXT("accept button stays visible"), Prompt.GetAcceptButton()->IsVisible());
+
+	// Short notice: no scrollbar and no vertical anchor shift.
+	Prompt.ShowDialog(true, TEXT("Welcome to Dereth!"), false);
+	Prompt.ForceLayoutPrepass();
+	Prompt.UpdateViewportBounds(ViewportSize);
+	Prompt.ForceLayoutPrepass();
+	TestEqual(TEXT("short notice hides scrollbar"), Scroll->GetScrollBarVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("short notice keeps natural anchor"), PlateSlot->GetPosition().Y, 0.0, 0.5);
 	return true;
 }
 

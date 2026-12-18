@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Components/ProgressBar.h"
 #include "Kit/AcUiKitTypes.h"
+#include "Kit/AcUiSkinMeter.h"
 
 #include "AcUiVitalMeter.generated.h"
 
@@ -13,12 +13,13 @@
  *
  * SetValues gives it the vital's current and maximum; it shows their share, and nothing while the
  * maximum is unknown (0). Repaints itself on a High Contrast or theme change. Name it by its slot
- * (SocialFellowHealth0).
+ * (SocialFellowHealth0). Under an interface skin with the vital's small meter (meter_vital_sm_health), it draws
+ * that instead (#8689).
  *
  * Stable (ADR 0046 Contracts: its reflected surface changes only additively).
  */
 UCLASS(meta = (DisplayName = "Vital Meter (Mattekar)"))
-class ACBRIDGE_API UAcUiVitalMeter : public UProgressBar
+class ACBRIDGE_API UAcUiVitalMeter : public UAcUiSkinMeter
 {
 	GENERATED_BODY()
 

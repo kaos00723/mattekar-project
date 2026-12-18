@@ -303,6 +303,34 @@ bool UAcUiWindowManager::IsPresented(const UAcHudPanel* Panel) const
 		[Panel](const TWeakObjectPtr<UAcHudPanel>& Entry) { return Entry.Get() == Panel; });
 }
 
+bool UAcUiWindowManager::DoesRectOverlapOtherHudPanel(const UAcHudPanel& Except, const FBox2D& CanvasRect) const
+{
+	if (!CanvasRect.bIsValid || CanvasRect.GetArea() <= 0.0)
+	{
+		return false;
+	}
+	for (const TWeakObjectPtr<UAcHudPanel>& WeakPanel : PresentedPanels)
+	{
+		const UAcHudPanel* Other = WeakPanel.Get();
+		if (Other == nullptr || Other == &Except || !Other->IsInViewport() || !Other->IsVisible() ||
+			!Other->TakesHudLayout() || Other->IsElementCollapsed() || AcWmIsWindowPanel(*Other))
+		{
+			continue;
+		}
+		FBox2D OtherFrame(ForceInit);
+		if (!Other->GetFrameCanvasRect(OtherFrame))
+		{
+			continue;
+		}
+		if (FMath::Min(CanvasRect.Max.X, OtherFrame.Max.X) - FMath::Max(CanvasRect.Min.X, OtherFrame.Min.X) > 0.5 &&
+			FMath::Min(CanvasRect.Max.Y, OtherFrame.Max.Y) - FMath::Max(CanvasRect.Min.Y, OtherFrame.Min.Y) > 0.5)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void UAcUiWindowManager::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Bridge = &Owner;

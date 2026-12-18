@@ -6,6 +6,7 @@
 #include "AcItemTooltipText.h"
 #include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiRichTooltip.h"
 #include "ac_bridge_protocol.h"
 
@@ -1025,6 +1026,45 @@ bool FAcItemTooltipBudgetTest::RunTest(const FString& Parameters)
 				Everyday.Lines[Hint].Emphasis.ToString() == TEXT("Ctrl"));
 		}
 	}
+	return true;
+}
+
+// #8689 (C18): under ACUI (Quattrocento + 1,1 text shadows), full-detail worst case at Text Scale 1.5 on a
+// 1536 x 864 screen must still lay out inside Room (FitsOnScreen) when Slate measures the final tree.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcItemTooltipBudgetAcuiTest,
+	"Mattekar.UI.Inventory.ItemTooltip.BudgetAcui",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcItemTooltipBudgetAcuiTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcItemTooltipTests;
+	const TSharedRef<const FAcUiResolvedTheme> PriorTheme = AcUiTheme::GetShared();
+	const TOptional<float> PriorScale = AcUiPresentation::GetTextScaleOverride();
+	const TOptional<FVector2D> PriorViewport = UAcTooltipWidget::GetViewportOverride();
+	ON_SCOPE_EXIT
+	{
+		AcUiTheme::Apply(PriorTheme);
+		AcUiPresentation::SetTextScaleOverride(PriorScale);
+		UAcTooltipWidget::SetViewportOverride(PriorViewport);
+	};
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+	UAcTooltipWidget::SetViewportOverride(FVector2D(1536.0, 864.0));
+	AcUiPresentation::SetTextScaleOverride(1.5f);
+
+	FTooltipWindow Window;
+	if (!Window.Open(*this))
+	{
+		return false;
+	}
+	const FItemComparisons ComparisonsShown(true);
+	ShowWorstCase(Window, true);
+	const FVector2D Room = UAcTooltipWidget::GetRichTooltipRoom(*Window.Inventory);
+	const FAcUiRichTooltipContent Full = Window.Tooltip(ItemIid, true);
+	const FVector2D LaidOut = UAcUiRichTooltip::MeasureContentSize(Full);
+	TestTrue(FString::Printf(TEXT("ACUI full detail worst case at 1536x864 text 1.5 fits room (got %.1f x %.1f, room %.1f x %.1f)"),
+		LaidOut.X, LaidOut.Y, Room.X, Room.Y),
+		LaidOut.X > 0.0 && LaidOut.Y > 0.0 && LaidOut.X <= Room.X && LaidOut.Y <= Room.Y);
 	return true;
 }
 

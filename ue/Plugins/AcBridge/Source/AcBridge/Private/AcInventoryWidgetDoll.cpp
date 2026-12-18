@@ -148,6 +148,9 @@ bool UAcInventoryWidget::SetEquipmentOpenForTooling(TOptional<bool> bOpen)
 	{
 		DollSection->SetExpanded(IsEquipmentOpen());
 	}
+	LastMeasuredOverhead = 0.0f;
+	UnmeasuredMinFloor = 0.0f;
+	RequestLayoutSettle();
 	return IsEquipmentOpen();
 }
 
@@ -161,6 +164,9 @@ void UAcInventoryWidget::HandleDollExpansionChanged(UAcUiSection& Section, bool 
 	{
 		Domain->SetEquipmentOpen(bExpanded);
 	}
+	LastMeasuredOverhead = 0.0f;
+	UnmeasuredMinFloor = 0.0f;
+	RequestLayoutSettle();
 }
 
 bool UAcInventoryWidget::IsDollSlotLocked(int32 DollIndex) const

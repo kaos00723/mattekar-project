@@ -8,6 +8,7 @@
 #include "AcNativeCharacterData.h"
 #include "AcNativeContracts.h"
 #include "AcNativeInscription.h"
+#include "AcNativeObjectAppearance.h"
 #include "AcNativeUiEvent.h"
 #include "AcWorldNameQuery.h"
 #include "ac_bridge_protocol.h"
@@ -369,6 +370,12 @@ bool UAcLobbyDomain::QueryNativeWorldName(uint32 Iid, FAcWorldNameAckState& Out)
 	Out.OverlayIconDid = Answer.OverlayIconId;
 	Out.WeenieBitfield = Answer.DescriptionFlags;
 	return true;
+}
+
+bool UAcLobbyDomain::CopyNativeObjectAppearance(uint32 Iid, FAcNativeObjectAppearance& Out) const
+{
+	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld &&
+		Native->Session->CopyObjectAppearance(Iid, Out);
 }
 
 bool UAcLobbyDomain::CopyNativeSelectionIndicator(uint32& InOutRevision, AcSelectionIndicator& Out) const

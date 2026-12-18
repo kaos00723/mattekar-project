@@ -6,9 +6,13 @@
 #include "AcTooltipWidget.h"
 #include "AcUiClassicArt.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiKitButton.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiKitSkin.h"
+#include "Kit/AcUiSkinTab.h"
 #include "Kit/SAcUiTabButton.h"
 #include "Kit/SAcUiTabRow.h"
 
@@ -36,6 +40,9 @@ static constexpr float GAcUiClassicTabHeadroom = 5.0f;
 static constexpr float GAcUiTabCountGap = 5.0f;
 static constexpr float GAcUiTabAlertGap = 4.0f;
 static constexpr float GAcUiTabAlertSize = 6.0f;
+// #8689: the interface skin's page-tab family and the line its row stands on.
+static const FName GAcUiSkinTabFamily(TEXT("tab"));
+static const FName GAcUiSkinTabLine(TEXT("tab_line"));
 
 /**
  * A tab's plate: nothing at rest, the raised plate under the pointer or while pressed. Its padding
@@ -103,7 +110,7 @@ void UAcUiKitButton::InitializeTab(UAcUiTabStrip& InStrip, int32 InIndex, const 
 
 	UVerticalBox* Content = NewObject<UVerticalBox>(this, TEXT("TabContent"), RF_Transient);
 	// The label, then its count and its alert mark, each collapsed while the tab has none.
-	UHorizontalBox* LabelRow = NewObject<UHorizontalBox>(this, TEXT("TabLabelRow"), RF_Transient);
+	LabelRow = NewObject<UHorizontalBox>(this, TEXT("TabLabelRow"), RF_Transient);
 	LabelText = NewObject<UTextBlock>(this, TEXT("TabLabel"), RF_Transient);
 	LabelText->SetText(Label);
 	LabelText->SetJustification(ETextJustify::Center);
@@ -273,13 +280,33 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 	if (StripStyle == EAcUiTabStripStyle::Segmented)
 	{
 		// A segment: the selection plate and its edge mark the choice, so no rule under the label.
-		const AcUiKitStyle::FSegmentPaint Paint = AcUiKitStyle::ResolveSegments(AcUiPresentation::IsHighContrast());
+		static const FName SegmentSelectedFamily(TEXT("button_red_low"));
+		static const FName SegmentIdleFamily(TEXT("button_grey_low"));
+		const bool bSkinSegment = AcUiKitSkin::HasFamily(SegmentSelectedFamily) &&
+			AcUiKitSkin::HasFamily(SegmentIdleFamily);
+		const AcUiKitStyle::FSegmentPaint Paint = AcUiKitStyle::ResolveSegments(bHighContrast);
 		FButtonStyle SegmentStyle = AcUiKitStyle::MakeSegmentStyle(Paint, bSelected);
-		if (bOff)
+		if (bSkinSegment)
+		{
+			// #8689: ACUI segmented strips draw button_red_low (selected) and button_grey_low (idle).
+			const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+			SegmentStyle.SetNormal(None);
+			SegmentStyle.SetHovered(None);
+			SegmentStyle.SetPressed(None);
+			SegmentStyle.SetDisabled(None);
+			const FMargin SkinSegmentPadding(AcUiKitMetrics::TabCompactPaddingX, 0.0f);
+			SegmentStyle.SetNormalPadding(SkinSegmentPadding);
+			SegmentStyle.SetPressedPadding(SkinSegmentPadding);
+		}
+		else if (bOff)
 		{
 			SegmentStyle.SetDisabled(AcUiKitStyle::MakeSegmentDisabledPlate(Paint));
 		}
-		if (bShell)
+		if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(GetContentSlot()))
+		{
+			ContentSlot->SetPadding(bSkinSegment ? FMargin(0.0f) : FMargin(4.0f, 2.0f));
+		}
+		if (bShell && !bSkinSegment)
 		{
 			// While focused, the focus edge stands in for the selected segment's edge.
 			ApplyShellTabChrome(SegmentStyle, false, bShowsShellFocus, bHighContrast, ArtOutline);
@@ -288,17 +315,50 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 		SetStyle(SegmentStyle);
 		// #7687 Classic: a segment on bar art lights its middle under the pointer, as a bar button does; not the chosen one,
 		// which a click leaves as it is.
-		bArtHoverGlow = !bSelected && AcUiClassicArt::FindBarButton(AcUiClassicArt::EControlState::Normal, false) != nullptr;
+		bArtHoverGlow = !bSkinSegment && !bSelected &&
+			AcUiClassicArt::FindBarButton(AcUiClassicArt::EControlState::Normal, false) != nullptr;
 		if (const TSharedPtr<SAcUiTabButton> Slate = TabSlateButton.Pin())
 		{
 			Slate->SetOutline(ArtOutline);
 			Slate->SetHoverGlow(bArtHoverGlow ? TOptional<FLinearColor>(AcUiHoverGlow::BarLight(false)) : TOptional<FLinearColor>());
+			if (bSkinSegment)
+			{
+				Slate->SetSkinSegment(SegmentSelectedFamily, SegmentIdleFamily, bSelected);
+				Slate->SetShellFocused(bShowsShellFocus);
+				Slate->SetMinHeight(AcUiTheme::Get().Refs.Size.ButtonLowHeight);
+			}
+			else
+			{
+				Slate->SetSkinTab(NAME_None, false, false);
+				Slate->SetShellFocused(false);
+				Slate->SetMinHeight(0.0f);
+			}
 		}
 		if (LabelText != nullptr)
 		{
 			LabelText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Button, Surface));
-			LabelText->SetColorAndOpacity(FSlateColor(bOff ? Paint.DisabledLabel
-				: bSelected ? Paint.SelectedLabel : Paint.Label));
+			if (bSkinSegment)
+			{
+				AcTextStyle::ApplyTextShadow(LabelText, AcTextStyle::EAcTextRole::Button, Surface);
+				LabelText->SetColorAndOpacity(FSlateColor(bOff ? Paint.DisabledLabel
+					: bSelected ? AcTextStyle::PaletteColor(EAcPaletteRole::Accent, bHighContrast)
+					: AcTextStyle::PaletteColor(EAcPaletteRole::Text, bHighContrast)));
+			}
+			else
+			{
+				LabelText->SetShadowColorAndOpacity(FLinearColor::Transparent);
+				LabelText->SetColorAndOpacity(FSlateColor(bOff ? Paint.DisabledLabel
+					: bSelected ? Paint.SelectedLabel : Paint.Label));
+			}
+		}
+		if (LabelRow != nullptr)
+		{
+			const float CapNudge = bSkinSegment && LabelText != nullptr
+				? AcTextStyle::CapHeightOffsetY(LabelText->GetFont()) : 0.0f;
+			LabelRow->SetRenderTransform(CapNudge != 0.0f
+				? FWidgetTransform(FVector2D(0.0, static_cast<double>(CapNudge)), FVector2D::UnitVector,
+					FVector2D::ZeroVector, 0.0f)
+				: FWidgetTransform());
 		}
 		if (RuleBox != nullptr)
 		{
@@ -306,10 +366,36 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 		}
 		return;
 	}
-	FButtonStyle TabStyle = MakeAcUiTabButtonStyle(bSelected, Strip.IsValid() && Strip->bClassicFilledOpenTab);
-	// Retail's tab art marks the open tab itself: no rule under it.
-	const bool bRetailTab = AcUiClassicArt::FindTab(bSelected) != nullptr;
-	if (bShell)
+	const bool bFilledOpenTab = Strip.IsValid() && Strip->bClassicFilledOpenTab;
+	FButtonStyle TabStyle = MakeAcUiTabButtonStyle(bSelected, bFilledOpenTab);
+	// #8689: an interface skin's tab pictures draw the plate (SAcUiTabButton), so the style's stays clear.
+	const bool bSkinTab = AcUiSkinTab::IsShown(GAcUiSkinTabFamily);
+	const float ThemeTabHeight = Surface != AcTextStyle::EAcTextSurface::Shell
+		? AcUiTheme::Get().Refs.Size.TabHeight : 0.0f;
+	if (bSkinTab)
+	{
+		const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+		TabStyle.SetNormal(None);
+		TabStyle.SetHovered(None);
+		TabStyle.SetPressed(None);
+		TabStyle.SetDisabled(None);
+	}
+	if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(GetContentSlot()))
+	{
+		// #8689: clear UButtonSlot's default (4, 2) padding when skin-drawn so capitals centre against the full tab.
+		ContentSlot->SetPadding(bSkinTab ? FMargin(0.0f) : FMargin(4.0f, 2.0f));
+	}
+	if (ThemeTabHeight > 0.0f)
+	{
+		// #8689: symmetric vertical padding centres capitals against the full tab height; CapHeightOffsetY handles
+		// Quattrocento's 0.66 em cap-height bias without any upward rule offset.
+		const FMargin SkinTabPadding(AcUiKitMetrics::TabCompactPaddingX, 0.0f, AcUiKitMetrics::TabCompactPaddingX, 0.0f);
+		TabStyle.SetNormalPadding(SkinTabPadding);
+		TabStyle.SetPressedPadding(SkinTabPadding);
+	}
+	// Retail's tab art, or the skin's, marks the open tab itself: no rule under it.
+	const bool bRetailTab = bSkinTab || AcUiClassicArt::FindTab(bSelected) != nullptr;
+	if (bShell && !bSkinTab)
 	{
 		ApplyShellTabChrome(TabStyle, true, bShowsShellFocus, bHighContrast, ArtOutline);
 	}
@@ -320,13 +406,26 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 	{
 		Slate->SetOutline(ArtOutline);
 		Slate->SetHoverGlow(TOptional<FLinearColor>());
+		Slate->SetSkinTab(bSkinTab ? GAcUiSkinTabFamily : NAME_None, bSelected, bFilledOpenTab);
+		Slate->SetShellFocused(bSkinTab && bShowsShellFocus);
+		Slate->SetMinHeight(ThemeTabHeight);
 	}
 	if (LabelText != nullptr)
 	{
 		LabelText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Tab, Surface));
+		AcTextStyle::ApplyTextShadow(LabelText, AcTextStyle::EAcTextRole::Tab, Surface);
 		// Selected is horn; an idle tab is muted text, which stays legible on the hover plate.
 		LabelText->SetColorAndOpacity(FSlateColor(AcTextStyle::Color(
 			bSelected && !bOff ? EAcPaletteRole::Accent : EAcPaletteRole::TextMuted)));
+	}
+	if (LabelRow != nullptr)
+	{
+		const float CapNudge = bSkinTab && LabelText != nullptr
+			? AcTextStyle::CapHeightOffsetY(LabelText->GetFont()) : 0.0f;
+		LabelRow->SetRenderTransform(CapNudge != 0.0f
+			? FWidgetTransform(FVector2D(0.0, static_cast<double>(CapNudge)), FVector2D::UnitVector,
+				FVector2D::ZeroVector, 0.0f)
+			: FWidgetTransform());
 	}
 	if (RuleBox != nullptr)
 	{
@@ -1025,7 +1124,9 @@ void UAcUiTabStrip::RebuildTabRow()
 void UAcUiTabStrip::ApplyTheme()
 {
 	const bool bSegmented = Style == EAcUiTabStripStyle::Segmented;
-	if (bSegmented)
+	const bool bSkinSegment = bSegmented && AcUiKitSkin::HasFamily(TEXT("button_red_low")) &&
+		AcUiKitSkin::HasFamily(TEXT("button_grey_low"));
+	if (bSegmented && !bSkinSegment)
 	{
 		TrackBrush = AcUiKitStyle::MakeSegmentTrack(AcUiKitStyle::ResolveSegments(AcUiPresentation::IsHighContrast()));
 	}
@@ -1037,14 +1138,22 @@ void UAcUiTabStrip::ApplyTheme()
 	// #7687 Classic: page tabs stand on the page's rule, which opens under the selected tab, and
 	// under a title keep a little room above them so their tops do not run into it.
 	const FSlateBrush* TabRule = bSegmented ? nullptr : AcUiClassicArt::FindTabRule();
+	// #8689: an interface skin's tabs stand on its tab line, open under the selected one, as ACUI's do.
+	const AcUiSkin::FPiece* SkinLine = !bSegmented && AcUiSkinTab::IsShown(GAcUiSkinTabFamily)
+		? AcUiSkin::Find(GAcUiSkinTabLine) : nullptr;
 	if (MyTabRow.IsValid())
 	{
-		MyTabRow->SetBaseline(TabRule, GetSelectedIndex());
+		if (bSegmented)
+		{
+			const float SegmentGap = bSkinSegment ? 2.0f : 0.0f;
+			MyTabRow->SetSpacing(SegmentGap, SegmentGap, 0.0f);
+		}
+		MyTabRow->SetBaseline(TabRule, GetSelectedIndex(), SkinLine);
 	}
 	if (MyTrack.IsValid())
 	{
 		MyTrack->SetBorderImage(&TrackBrush);
-		MyTrack->SetPadding(bSegmented ? FMargin(AcUiKitMetrics::SegmentTrackPadding)
+		MyTrack->SetPadding(bSegmented && !bSkinSegment ? FMargin(AcUiKitMetrics::SegmentTrackPadding)
 			: FMargin(0.0f, TabRule && bClassicHeadroom ? GAcUiClassicTabHeadroom : 0.0f, 0.0f, 0.0f));
 		// The border keeps pointing at the same brush, whose colours just changed.
 		MyTrack->Invalidate(EInvalidateWidgetReason::Paint);

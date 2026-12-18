@@ -1,5 +1,6 @@
 #include "Kit/SAcUiColorWheel.h"
 
+#include "AcUiSkin.h"
 #include "Kit/AcUiColorWheel.h"
 
 #include "Rendering/DrawElements.h"
@@ -57,6 +58,12 @@ FSlateRect SAcUiColorWheel::StripRect(const FVector2f& LocalSize)
 	return FSlateRect(Disc.Right + StripGap, 0.0f, Disc.Right + StripGap + StripWidth, Disc.Bottom);
 }
 
+const AcUiSkin::FPiece* SAcUiColorWheel::FindFramePiece()
+{
+	static const FName FrameFamily(TEXT("color_wheel_frame"));
+	return AcUiSkin::Find(FrameFamily);
+}
+
 FVector2D SAcUiColorWheel::ComputeDesiredSize(float LayoutScaleMultiplier) const
 {
 	(void)LayoutScaleMultiplier;
@@ -86,8 +93,17 @@ int32 SAcUiColorWheel::OnPaint(const FPaintArgs& Args, const FGeometry& Allotted
 			AllottedGeometry.ToPaintGeometry(FVector2f(Disc.GetSize()), FSlateLayoutTransform(FVector2f(Disc.GetTopLeft()))),
 			DiscBrush, Effect, Tint * FLinearColor(FColor(Grey, Grey, Grey, 255)));
 	}
-	FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(),
-		AcWheelCircle(Centre, Radius), Effect, Tint * Paint.Edge, true, 1.0f);
+	if (const AcUiSkin::FPiece* Frame = FindFramePiece())
+	{
+		// #8689: the ring seats over the disc's edge and overhangs it by its pad; the selector draws last.
+		AcUiSkin::Draw(*Frame, OutDrawElements, LayerId + 1, AllottedGeometry,
+			FVector2f(Disc.GetTopLeft()), FVector2f(Disc.GetSize()), Effect, Tint);
+	}
+	else
+	{
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(),
+			AcWheelCircle(Centre, Radius), Effect, Tint * Paint.Edge, true, 1.0f);
+	}
 
 	// The value strip: the hue and saturation at full value down to black, each stop the colour a press
 	// there picks (value is linear in sRGB, so the ramp is stepped rather than blended in linear space).

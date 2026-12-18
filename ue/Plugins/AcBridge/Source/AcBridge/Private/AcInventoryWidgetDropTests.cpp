@@ -749,6 +749,12 @@ bool FAcInventoryDropBetweenSlotsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the tenth item moves after the row's last (index 8)"), MovedTo(First + 9, 8u));
 	}
 
+	// Expand past the content-fitted height so an empty row sits below the last occupied row (#8710).
+	if (USizeBox* InventoryFrame = Find<USizeBox>(*Window.Inventory, TEXT("InventoryFrame")))
+	{
+		InventoryFrame->SetHeightOverride(680.0f);
+		Window.Paint();
+	}
 	const FVector2D Below = Window.At(First + 9, 0.5, 1.0) + FVector2D(0.0, 30.0);
 	UDragDropOperation* Firstling = Window.Drag(First);
 	Window.Over(Firstling, Below);

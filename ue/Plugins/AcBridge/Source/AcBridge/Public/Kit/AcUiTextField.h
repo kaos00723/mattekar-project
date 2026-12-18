@@ -59,6 +59,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Text Field")
 	EAcUiSurface GetSurface() const { return Surface; }
 
+	/**
+	 * #8689: the skin family the field's well draws from while a skin has it, on a panel: input by default; a
+	 * stepper's value is stepper_field (held while typed in, hovered, read-only as disabled). Under a theme without
+	 * the family, and on a vellum page, the well keeps the kit's own paint. C++ only.
+	 */
+	void SetSkinFamily(FName Family);
+
 	/** The placeholder is on screen: the field is built and empty. */
 	bool IsPlaceholderShown() const;
 	/** Put the caret after the last character, nothing selected (a recalled chat line, review C9-5). */
@@ -89,6 +96,13 @@ private:
 	void ApplyTheme();
 	/** The role's own behaviour on the built box (a Numeric field's key filter and alignment). */
 	void ApplyRole();
+	/** The skin family the well draws from (SetSkinFamily's, else input). */
+	FName GetSkinFamilyInUse() const;
+	/** #8689: true while a skin's well draws the field (a panel's field under a skin with its family). */
+	bool IsSkinDrawn() const;
+	/** The skin's well over Box in the field's state; returns the last layer used (LayerId when none draws). */
+	int32 PaintSkinWell(const SEditableTextBox& Box, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		ESlateDrawEffect Effect, const FLinearColor& Tint) const;
 	/** Make the Search role's clear control (once; never on a template). */
 	void EnsureClearButton();
 	void HandleClearClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
@@ -116,5 +130,7 @@ private:
 	TObjectPtr<UAcUiButton> ClearButton = nullptr;
 	/** ApplyRole right-aligned the field for the Numeric role (and so undoes it for another role). */
 	bool bJustifiedForNumeric = false;
+	/** SetSkinFamily's family; none: input. */
+	FName SkinFamily;
 	FDelegateHandle PresentationRefreshHandle;
 };

@@ -9,12 +9,14 @@
 #include "AcNativeDatDirectory.h"
 #include "AcPreWorldArt.h"
 #include "AcTextStyle.h"
+#include "AcUiPresentation.h"
 #include "Blueprint/WidgetTree.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/GameInstance.h"
 #include "GameFramework/PlayerController.h"
@@ -28,7 +30,6 @@
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiTextField.h"
-#include "Kit/AcUiTextWrap.h"
 #include "MattekarSettingsSubsystem.h"
 
 static FAcUiListColumn AcLobbyColumn(float FixedWidth, float FillWeight = 1.0f,
@@ -202,15 +203,8 @@ void UAcLobbyScreen::NativeConstruct()
 	{
 		Audio->BindInterfaceControls(this);
 	}
-	// The community list keeps its bar's room whether or not it scrolls, and its header steps in by as much, so the
-	// header's columns stand over the rows'.
-	if (BrowseList && BrowseHeader)
-	{
-		if (UVerticalBoxSlot* HeaderSlot = Cast<UVerticalBoxSlot>(BrowseHeader->Slot))
-		{
-			HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiTextWrap::ReserveScrollBarRoom(*BrowseList), 2.0f));
-		}
-	}
+	ApplyScrollBarTheme();
+	AlignBrowseHeader();
 	bFocusPending = true;
 }
 
@@ -240,7 +234,103 @@ void UAcLobbyScreen::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		bFocusPending = false;
 		FocusPage();
 	}
+	UpdateResponsivePlayLayout();
 	RefreshStatus();
+}
+
+void UAcLobbyScreen::UpdateResponsivePlayLayout()
+{
+	const float TextScale = AcUiPresentation::GetTextScale();
+	// Narrow server list: give server names their own top line rather than collapsing to one initial beside the
+	// fixed-width emulator and status columns.
+	if (PlayList)
+	{
+		const float ListWidth = static_cast<float>(PlayList->GetCachedGeometry().GetLocalSize().X);
+		if (ListWidth > 1.0f)
+		{
+			const float FixedColumns = (56.0f + 88.0f) * TextScale;
+			// Scroll bar room (~16) + row horizontal padding (16) + two column gaps (16).
+			const float NameRoom = ListWidth - FixedColumns - 48.0f;
+			const bool bShouldStack = NameRoom < 120.0f * TextScale;
+			if (bShouldStack != bStackPlayRows)
+			{
+				bStackPlayRows = bShouldStack;
+				for (UAcUiListRow* Row : PlayRows)
+				{
+					if (Row)
+					{
+						Row->SetStackPrimaryColumn(bStackPlayRows);
+					}
+				}
+			}
+		}
+	}
+	if (ServersList)
+	{
+		const float ListWidth = static_cast<float>(ServersList->GetCachedGeometry().GetLocalSize().X);
+		if (ListWidth > 1.0f)
+		{
+			const float FixedColumns = 88.0f * TextScale;
+			const float NameRoom = (ListWidth - FixedColumns - 48.0f) * 0.5f;
+			const bool bShouldStack = NameRoom < 110.0f * TextScale;
+			if (bShouldStack != bStackServersRows)
+			{
+				bStackServersRows = bShouldStack;
+				for (UAcUiListRow* Row : ServersRows)
+				{
+					if (Row)
+					{
+						Row->SetStackPrimaryColumn(bStackServersRows);
+					}
+				}
+			}
+		}
+	}
+
+	if (!PlayDetailBody || !PlayDetail || !PlayOptionsFrame || !PlayOptionsBox || !PlaySizeBox)
+	{
+		return;
+	}
+	const float BodyHeight = static_cast<float>(PlayDetailBody->GetCachedGeometry().GetLocalSize().Y);
+	if (BodyHeight <= 1.0f)
+	{
+		return;
+	}
+	const float DetailDesired = static_cast<float>(PlayDetail->GetDesiredSize().Y);
+	const float OptionsDesired = static_cast<float>(PlayOptionsBox->GetDesiredSize().Y);
+	const float RuleHeight = PlayFooterRule ? static_cast<float>(PlayFooterRule->GetDesiredSize().Y) + 4.0f : 5.0f;
+	const float PlayButtonHeight = FMath::Max(56.0f, static_cast<float>(PlaySizeBox->GetDesiredSize().Y)) + 18.0f;
+	const float ReasonHeight = PlayReason && PlayReason->GetVisibility() != ESlateVisibility::Collapsed
+		? static_cast<float>(PlayReason->GetDesiredSize().Y) + 6.0f : 0.0f;
+	// 12-unit top padding on LobbyPlayFooter in AcLobbyTwoColumns.
+	const float PinnedFooterHeight = 12.0f + RuleHeight + PlayButtonHeight + ReasonHeight;
+	const float TotalDesired = DetailDesired + PinnedFooterHeight + OptionsDesired;
+	if (TotalDesired <= BodyHeight + 0.5f)
+	{
+		if (AppliedPlayOptionsMaxHeight >= 0.0f)
+		{
+			PlayOptionsFrame->ClearMaxDesiredHeight();
+			AppliedPlayOptionsMaxHeight = -1.0f;
+		}
+		if (PlayOptionsScroll && PlayOptionsScroll->GetScrollBarVisibility() != ESlateVisibility::Collapsed)
+		{
+			PlayOptionsScroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
+		}
+		return;
+	}
+	// Reserve room for the server heading above (so short headers avoid a second scroll bar) and the Play button +
+	// reason below; let the account/Decal stack scroll cleanly between them.
+	const float MinDetailHeight = FMath::Min(DetailDesired, FMath::Max(96.0f, BodyHeight * 0.36f));
+	const float TargetMax = FMath::Max(56.0f, FMath::FloorToFloat(BodyHeight - MinDetailHeight - PinnedFooterHeight));
+	if (PlayOptionsScroll && PlayOptionsScroll->GetScrollBarVisibility() != ESlateVisibility::Visible)
+	{
+		PlayOptionsScroll->SetScrollBarVisibility(ESlateVisibility::Visible);
+	}
+	if (AppliedPlayOptionsMaxHeight < 0.0f || !FMath::IsNearlyEqual(AppliedPlayOptionsMaxHeight, TargetMax, 1.0f))
+	{
+		PlayOptionsFrame->SetMaxDesiredHeight(TargetMax);
+		AppliedPlayOptionsMaxHeight = TargetMax;
+	}
 }
 
 void UAcLobbyScreen::HandleDomainChanged()
@@ -345,6 +435,7 @@ void UAcLobbyScreen::RefreshPlay()
 		const int32 Index = Order[RowIndex];
 		const FAcLobbyServer& Server = State.Servers[Index];
 		UAcUiListRow* Row = FindOrAddRow(*PlayList, PlayRows, TEXT("LobbyPlayServerRow"), RowIndex, Columns);
+		Row->SetStackPrimaryColumn(bStackPlayRows);
 		if (!Row->OnPayloadClicked().IsBoundToObject(this))
 		{
 			Row->OnPayloadClicked().AddUObject(this, &UAcLobbyScreen::HandlePlayRowClicked);
@@ -579,6 +670,7 @@ void UAcLobbyScreen::RefreshServers()
 	{
 		const FAcLobbyServer& Server = State.Servers[Order[RowIndex]];
 		UAcUiListRow* Row = FindOrAddRow(*ServersList, ServersRows, TEXT("LobbyServersRow"), RowIndex, Columns);
+		Row->SetStackPrimaryColumn(bStackServersRows);
 		if (!Row->OnPayloadClicked().IsBoundToObject(this))
 		{
 			Row->OnPayloadClicked().AddUObject(this, &UAcLobbyScreen::HandleServersRowClicked);

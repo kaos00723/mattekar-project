@@ -5,7 +5,9 @@
 #include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiLabelFit.h"
 #include "Kit/SAcUiPlateButton.h"
@@ -189,6 +191,16 @@ void UAcUiButton::SetTitleBarControl(bool bInTitleBarControl)
 	ApplyTheme();
 }
 
+void UAcUiButton::SetLow(bool bInLow)
+{
+	if (bLow == bInLow)
+	{
+		return;
+	}
+	bLow = bInLow;
+	ApplyTheme();
+}
+
 void UAcUiButton::SetPayload(const FAcUiPayload& InPayload)
 {
 	Payload = InPayload;
@@ -233,25 +245,84 @@ void UAcUiButton::ApplyTheme()
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	FButtonStyle ButtonStyle = AcUiKitStyle::MakeButtonStyle(
 		AcUiKitStyle::ResolveButton(Role, bHighContrast, bToggled), Role);
-	if (bShowsShellFocus)
+	// #8689: a skin's piece draws the plate (SAcUiPlateButton), so the style's own draw nothing.
+	const FAcUiButtonSkin Skin = ResolveSkin();
+	bSkinDrawn = Skin.Kind != FAcUiButtonSkin::EKind::None;
+	if (bSkinDrawn)
 	{
+		const FSlateBrush NoPlate = AcUiKitSkin::MakeNoDrawBrush();
+		ButtonStyle.SetNormal(NoPlate);
+		ButtonStyle.SetHovered(NoPlate);
+		ButtonStyle.SetPressed(NoPlate);
+		ButtonStyle.SetDisabled(NoPlate);
+	}
+	if (bShowsShellFocus && !bSkinDrawn)
+	{
+		// #8689: skinned buttons show shell keyboard focus via the skin's gold hover state rather than a white box.
 		AcUiKitStyle::ApplyShellFocusEdge(ButtonStyle, bHighContrast);
 	}
-	if (bShellFocusable && !IsGlyphRole())
+	const FAcUiThemeSizes& ThemeSizes = AcUiTheme::Get().Refs.Size;
+	const AcTextStyle::EAcTextSurface Surface = bShellFocusable ? ShellSurface : AcTextStyle::EAcTextSurface::Hud;
+	if (bShellFocusable && !IsGlyphRole() &&
+		(ShellSurface == AcTextStyle::EAcTextSurface::Shell || ThemeSizes.ButtonPaddingX <= 0.0f))
 	{
 		// A shell's word button keeps the shell's roomier plate around its larger label.
 		const FMargin ShellPadding(AcUiKitMetrics::ShellButtonPaddingX, AcUiKitMetrics::ShellButtonPaddingY);
 		ButtonStyle.SetNormalPadding(ShellPadding);
 		ButtonStyle.SetPressedPadding(ShellPadding);
 	}
+	const bool bPlatedWord = Role == EAcUiButtonRole::Primary || Role == EAcUiButtonRole::Secondary ||
+		Role == EAcUiButtonRole::Destructive;
+	const bool bLowPlatedWord = bPlatedWord && Surface != AcTextStyle::EAcTextSurface::Shell &&
+		(bLow || bTitleBarControl) && ThemeSizes.ButtonLowHeight > 0.0f;
+	if (bLowPlatedWord)
+	{
+		const float PadX = ThemeSizes.ButtonPaddingX > 0.0f ? ThemeSizes.ButtonPaddingX : AcUiKitMetrics::ButtonPaddingX;
+		const FMargin LowPadding(PadX, bSkinDrawn ? 0.0f : 2.0f);
+		ButtonStyle.SetNormalPadding(LowPadding);
+		ButtonStyle.SetPressedPadding(LowPadding);
+	}
+	if (LabelFit && GetContent() == LabelFit.Get())
+	{
+		if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(GetContentSlot()))
+		{
+			// #8689: UButtonSlot's default (4, 2) padding squeezes low skinned buttons and shifts vertical centring;
+			// clear it while skinned and keep it intact for Mattekar and Classic parity.
+			ContentSlot->SetPadding(bSkinDrawn ? FMargin(0.0f) : FMargin(4.0f, 2.0f));
+		}
+	}
 	// Only a glyph control is squared: a word action in a header ("Loot all") keeps its role's plate and room.
-	bClassicTitleBarArt = bTitleBarControl && IsGlyphRole() && AcUiKitStyle::ApplyClassicTitleBarControl(ButtonStyle, bToggled, bHighContrast);
+	bClassicTitleBarArt = !bSkinDrawn && bTitleBarControl && IsGlyphRole() &&
+		AcUiKitStyle::ApplyClassicTitleBarControl(ButtonStyle, bToggled, bHighContrast);
+	bThemedTitleBarGlyph = !bClassicTitleBarArt && bTitleBarControl && IsGlyphRole() &&
+		Surface != AcTextStyle::EAcTextSurface::Shell &&
+		(bSkinDrawn || ThemeSizes.TitleBarHeight > 0.0f);
+	if (bThemedTitleBarGlyph)
+	{
+		// #8689: themed titlebar glyph controls are exact 24x24 squares; clear role padding so glyphs centre cleanly.
+		ButtonStyle.SetNormalPadding(FMargin(0.0f));
+		ButtonStyle.SetPressedPadding(FMargin(0.0f));
+	}
 	if (LabelFit)
 	{
-		// The square is shorter than the glyph's line: its ink still fits.
-		Cast<UAcUiLabelFit>(LabelFit)->SetFitsWidthOnly(bClassicTitleBarArt);
+		// The square (or 24 px skinned low button) is shorter than the font's full line box: its ink still fits.
+		Cast<UAcUiLabelFit>(LabelFit)->SetFitsWidthOnly(
+			bClassicTitleBarArt || bThemedTitleBarGlyph || (bSkinDrawn && bLowPlatedWord));
 	}
-	if (LabelImage && bToggled && !bClassicTitleBarArt)
+	if (LabelImage && Skin.Kind == FAcUiButtonSkin::EKind::Gem &&
+		(Skin.Family.IsNone() || !AcUiKitSkin::HasFamily(Skin.Family)))
+	{
+		// #8689: fallback Mattekar glyphs on ACUI gems (MenuBar icons without a dedicated ACUI sign) tint to
+		// ACUI's etched dark brown (#281D0E) at rest and lit green (#78D178) when toggled, matching sym_*_xs.
+		const FLinearColor EtchedDark = FLinearColor::FromSRGBColor(FColor(0x28, 0x1D, 0x0E, 0xFF));
+		const FLinearColor LitGreen = FLinearColor::FromSRGBColor(FColor(0x78, 0xD1, 0x78, 0xFF));
+		const FSlateColor Tint(bToggled ? LitGreen : EtchedDark);
+		ButtonStyle.SetNormalForeground(Tint);
+		ButtonStyle.SetHoveredForeground(Tint);
+		ButtonStyle.SetPressedForeground(Tint);
+		ButtonStyle.SetDisabledForeground(FSlateColor(FLinearColor(EtchedDark.R, EtchedDark.G, EtchedDark.B, 0.5f)));
+	}
+	else if (LabelImage && bToggled && !bClassicTitleBarArt)
 	{
 		// An image glyph lights in the accent on the toggled plate (#2247; color.accent beside
 		// color.accentPlate is a legibility pair); disabled it keeps the role's own paint.
@@ -265,11 +336,14 @@ void UAcUiButton::ApplyTheme()
 	const bool bPlated = Role == EAcUiButtonRole::Primary || Role == EAcUiButtonRole::Secondary ||
 		Role == EAcUiButtonRole::Compact || Role == EAcUiButtonRole::Destructive;
 	const bool bDestructive = Role == EAcUiButtonRole::Destructive;
-	bHoverGlow = (bPlated || bClassicTitleBarArt) &&
+	bHoverGlow = !bSkinDrawn && (bPlated || bClassicTitleBarArt) &&
 		AcUiClassicArt::FindBarButton(AcUiClassicArt::EControlState::Normal, bDestructive) != nullptr;
 	if (MyButton.IsValid())
 	{
-		StaticCastSharedPtr<SAcUiPlateButton>(MyButton)->SetHoverGlow(HoverGlowLight());
+		SAcUiPlateButton* PlateButton = StaticCastSharedPtr<SAcUiPlateButton>(MyButton).Get();
+		PlateButton->SetHoverGlow(HoverGlowLight());
+		PlateButton->SetSkin(Skin);
+		PlateButton->SetMinBoxSize(ComputeThemeMinBoxSize(Skin));
 	}
 	SetBackgroundColor(FLinearColor::White);
 	SetColorAndOpacity(FLinearColor::White);
@@ -277,14 +351,129 @@ void UAcUiButton::ApplyTheme()
 	{
 		// A glyph (the close's cross, a stepper's - and +) is set larger than a word; a shell
 		// button's words and glyphs are its shell surface's size (the pre-world's, or Settings').
-		const AcTextStyle::EAcTextSurface Surface = bShellFocusable ? ShellSurface : AcTextStyle::EAcTextSurface::Hud;
 		const int32 GlyphSize = !bShellFocusable ? AcUiKitMetrics::IconGlyphSize
 			: ShellSurface == AcTextStyle::EAcTextSurface::Settings ? AcUiKitMetrics::SettingsGlyphSize
 			: AcUiKitMetrics::ShellGlyphSize;
 		LabelText->SetFont(IsGlyphRole()
 			? AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, Surface, GlyphSize)
 			: AcTextStyle::Font(AcTextStyle::EAcTextRole::Button, Surface));
+		if (!IsGlyphRole())
+		{
+			AcTextStyle::ApplyTextShadow(LabelText, AcTextStyle::EAcTextRole::Button, Surface);
+		}
+		else
+		{
+			LabelText->SetShadowColorAndOpacity(FLinearColor::Transparent);
+		}
+		if (LabelFit)
+		{
+			Cast<UAcUiLabelFit>(LabelFit)->SetVerticalOffset(
+				!IsGlyphRole() ? AcTextStyle::CapHeightOffsetY(LabelText->GetFont()) : 0.0f);
+		}
 	}
+}
+
+FVector2f UAcUiButton::ComputeThemeMinBoxSize(const FAcUiButtonSkin& Skin) const
+{
+	const FAcUiThemeSizes& Sizes = AcUiTheme::Get().Refs.Size;
+	const AcTextStyle::EAcTextSurface Surface = bShellFocusable ? ShellSurface : AcTextStyle::EAcTextSurface::Hud;
+	if (Surface != AcTextStyle::EAcTextSurface::Shell &&
+		(Role == EAcUiButtonRole::Primary || Role == EAcUiButtonRole::Secondary || Role == EAcUiButtonRole::Destructive))
+	{
+		if (bLow || bTitleBarControl)
+		{
+			return FVector2f(0.0f, Sizes.ButtonLowHeight);
+		}
+		return FVector2f(Sizes.ButtonMinWidth, Sizes.ButtonHeight);
+	}
+	if (Role == EAcUiButtonRole::Ghost && Skin.Kind == FAcUiButtonSkin::EKind::Row)
+	{
+		return FVector2f(0.0f, Sizes.MenuRowHeight);
+	}
+	return FVector2f::ZeroVector;
+}
+
+void UAcUiButton::SetSkinFamily(FName Family, bool bArtCarriesGlyph, int32 RepeatCount)
+{
+	SkinFamily = Family;
+	bSkinArtCarriesGlyph = bArtCarriesGlyph;
+	SkinRepeatCount = FMath::Max(1, RepeatCount);
+	ApplyTheme();
+}
+
+void UAcUiButton::SetSkinSign(FName SignFamily)
+{
+	SkinSign = SignFamily;
+	ApplyTheme();
+}
+
+FAcUiButtonSkin UAcUiButton::ResolveSkin() const
+{
+	using namespace AcUiKitSkin;
+	FAcUiButtonSkin Skin;
+	Skin.bToggled = bToggled;
+	Skin.bShellFocused = bShowsShellFocus;
+	switch (Role)
+	{
+	case EAcUiButtonRole::Primary:
+	case EAcUiButtonRole::Secondary:
+	case EAcUiButtonRole::Destructive:
+		if (HasFamily(ButtonFamily(Role, 0.0f)))
+		{
+			Skin.Kind = FAcUiButtonSkin::EKind::Plate;
+			Skin.Role = Role;
+		}
+		break;
+	case EAcUiButtonRole::Icon:
+	case EAcUiButtonRole::Compact:
+	{
+		// A family of its own (the close, a stepper's arrow), else a named gem sign (settings on a title bar or
+		// HUD overlay), else a title-bar control's plain window button; a Compact glyph button elsewhere is a gem.
+		// An Icon button elsewhere stays quiet (a field's clear, a chevron).
+		static const FName WindowButton(TEXT("winbtn"));
+		static const FName Gem(TEXT("gem"));
+		if (!SkinFamily.IsNone())
+		{
+			if (HasFamily(SkinFamily))
+			{
+				Skin.Kind = FAcUiButtonSkin::EKind::Fixed;
+				Skin.Family = SkinFamily;
+				Skin.bArtCarriesGlyph = bSkinArtCarriesGlyph;
+				Skin.RepeatCount = SkinRepeatCount;
+			}
+		}
+		else if (!SkinSign.IsNone() && HasFamily(Gem) && HasFamily(SkinSign))
+		{
+			Skin.Kind = FAcUiButtonSkin::EKind::Gem;
+			Skin.Family = SkinSign;
+		}
+		else if (bTitleBarControl && HasFamily(WindowButton))
+		{
+			Skin.Kind = FAcUiButtonSkin::EKind::Fixed;
+			Skin.Family = WindowButton;
+		}
+		else if (Role == EAcUiButtonRole::Compact && HasFamily(Gem))
+		{
+			Skin.Kind = FAcUiButtonSkin::EKind::Gem;
+			Skin.Family = SkinSign;
+		}
+		break;
+	}
+	case EAcUiButtonRole::Ghost:
+		// A row of a list it is one of (a menu's entries: menu_row), when its owner names the family and every picture
+		// the row draws is there: its plates draw nothing while the skin paints it, so a missing state would leave none.
+		if (!SkinFamily.IsNone() && AcUiSkin::Find(SkinFamily, HeldState(EInteraction::Ready))
+			&& AcUiSkin::Find(SkinFamily, HeldState(EInteraction::Hover))
+			&& AcUiSkin::Find(SkinFamily, HeldState(EInteraction::Pressed)))
+		{
+			Skin.Kind = FAcUiButtonSkin::EKind::Row;
+			Skin.Family = SkinFamily;
+		}
+		break;
+	default:
+		break;
+	}
+	return Skin;
 }
 
 TOptional<FLinearColor> UAcUiButton::HoverGlowLight() const
@@ -343,8 +532,11 @@ TSharedRef<SWidget> UAcUiButton::RebuildWidget()
 		.AllowDragDrop(bAllowDragDrop);
 	PRAGMA_ENABLE_DEPRECATION_WARNINGS
 	// Built as SNew builds a widget (as the kit tab's, #2508), so it invalidates itself under an invalidation box.
+	const FAcUiButtonSkin InitialSkin = ResolveSkin();
 	TSharedRef<SAcUiPlateButton> PlateButton = SArgumentNew(Args, SAcUiPlateButton);
 	PlateButton->SetHoverGlow(HoverGlowLight());
+	PlateButton->SetSkin(InitialSkin);
+	PlateButton->SetMinBoxSize(ComputeThemeMinBoxSize(InitialSkin));
 	if (bShellFocusable)
 	{
 		// A key on a button a click focused: the keyboard has it now, so its edge shows (#7714).
@@ -368,7 +560,9 @@ TSharedRef<SWidget> UAcUiButton::RebuildWidget()
 		// #7687 Classic: a title-bar control is a square whatever its glyph's size; elsewhere its role sizes it.
 		const auto Side = [WeakThis = TWeakObjectPtr<UAcUiButton>(this)]()
 		{
-			return WeakThis.IsValid() && WeakThis->bClassicTitleBarArt ? FOptionalSize(AcUiKitMetrics::TitleBarControlSize)
+			return WeakThis.IsValid() &&
+				(WeakThis->bClassicTitleBarArt || WeakThis->bThemedTitleBarGlyph)
+				? FOptionalSize(AcUiKitMetrics::TitleBarControlSize)
 				: FOptionalSize();
 		};
 		Built = SNew(SBox)

@@ -31,6 +31,8 @@ public:
 
 	/** Harness/editor introspection: whether the HUD widget is currently in the viewport. */
 	bool IsHudPresent() const { return HudWidget != nullptr; }
+	/** The live HUD widget (null while torn down): the examine preview draws into it (#8701). */
+	UAcTargetHudWidget* GetHudWidget() const { return HudWidget; }
 	/** Harness/editor introspection: the class actually instantiated after soft-class resolution. */
 	FString GetResolvedHudClassPath() const;
 

@@ -932,6 +932,21 @@ void UAcHousingContextWidget::ApplyTheme()
 	{
 		AcUiKitStyle::ApplyScrollBar(*SlotScroll, AcUiPresentation::IsHighContrast());
 	}
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (ClearButton)
+	{
+		if (UHorizontalBoxSlot* ClearSlot = Cast<UHorizontalBoxSlot>(ClearButton->Slot))
+		{
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (SubmitButton)
+	{
+		if (UHorizontalBoxSlot* SubmitSlot = Cast<UHorizontalBoxSlot>(SubmitButton->Slot))
+		{
+			SubmitSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
+	}
 }
 
 TSharedRef<SWidget> UAcHousingContextWidget::RebuildWidget()
@@ -1035,9 +1050,10 @@ TSharedRef<SWidget> UAcHousingContextWidget::RebuildWidget()
 		ClearButton->SetRole(EAcUiButtonRole::Secondary);
 		ClearButton->SetLabel(LOCTEXT("Clear", "Clear"));
 		ClearButton->OnPayloadClicked().AddUObject(this, &UAcHousingContextWidget::HandleClearClicked);
+		const float BottomPad = AcUiKitStyle::FooterBottomExtra();
 		if (UHorizontalBoxSlot* ClearSlot = Actions->AddChildToHorizontalBox(ClearButton))
 		{
-			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
 			ClearSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		SubmitButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("HousingBuy"));
@@ -1046,6 +1062,7 @@ TSharedRef<SWidget> UAcHousingContextWidget::RebuildWidget()
 		SubmitButton->OnPayloadClicked().AddUObject(this, &UAcHousingContextWidget::HandleSubmitClicked);
 		if (UHorizontalBoxSlot* SubmitSlot = Actions->AddChildToHorizontalBox(SubmitButton))
 		{
+			SubmitSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
 			SubmitSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		WindowChrome->SetFooterActions(FooterBox);

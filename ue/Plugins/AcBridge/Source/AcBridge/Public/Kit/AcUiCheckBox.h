@@ -54,6 +54,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Check Box")
 	EAcUiCheckBoxSize GetBoxSize() const { return BoxSize; }
 
+	/**
+	 * #8689: how the choice is drawn: a check box (the default), a radio button (round, a dot while checked; the window
+	 * clears the others of its group), or a toggle (a track ToggleWidthShare times as wide as the box, its knob at the
+	 * left or right). A skin draws each from its own pieces.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Mattekar|Kit|Check Box")
+	void SetLook(EAcUiCheckBoxLook InLook);
+
+	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Check Box")
+	EAcUiCheckBoxLook GetLook() const { return Look; }
+
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Kit|Check Box")
 	void SetPayload(const FAcUiPayload& InPayload);
 
@@ -110,6 +121,9 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Check Box", meta = (AllowPrivateAccess = "true"))
 	EAcUiCheckBoxSize BoxSize = EAcUiCheckBoxSize::Regular;
+
+	UPROPERTY(EditAnywhere, Category = "Check Box", meta = (AllowPrivateAccess = "true"))
+	EAcUiCheckBoxLook Look = EAcUiCheckBoxLook::Check;
 
 	/**
 	 * Sits on a shell surface: takes keyboard focus and draws the shell focus edge (SetShellFocusable).

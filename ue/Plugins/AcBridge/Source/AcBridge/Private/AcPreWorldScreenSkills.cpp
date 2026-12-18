@@ -265,10 +265,10 @@ void UAcPreWorldScreen::BuildCreationSkillDetail(UVerticalBox* ControlsColumn)
 		TEXT("CreationSkillDetailLines"));
 	// The box takes under a third of the column below the list (a fill share), and a long description scrolls
 	// inside it: the list keeps its room on a small screen at a large Text Scale.
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(),
+	CreationSkillDetailScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(),
 		TEXT("CreationSkillDetailScroll"));
-	Scroll->AddChild(Lines);
-	CreationSkillDetail->SetContent(Scroll);
+	CreationSkillDetailScroll->AddChild(Lines);
+	CreationSkillDetail->SetContent(CreationSkillDetailScroll);
 	CreationSkillDetailTitle = AcTextStyle::MakeText(WidgetTree, TEXT("CreationSkillDetailTitle"), FText(),
 		AcTextStyle::EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Shell);
 	CreationSkillDetailText = AcTextStyle::MakeText(WidgetTree, TEXT("CreationSkillDetailText"), FText(),

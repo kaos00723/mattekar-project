@@ -10,8 +10,10 @@
 #include "AcCombatBand.h"
 #include "AcCombatPanelRetailLayout.h"
 #include "AcTextStyle.h"
+#include "AcUiTheme.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Overlay.h"
@@ -58,7 +60,9 @@ void UAcActionBarWidget::BuildCombatReadout(UVerticalBox& PowerColumn)
 		ReadoutSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		ReadoutSlot->SetVerticalAlignment(VAlign_Center);
 	}
-	RecklessChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("RecklessChip"));
+	UAcUiSkinBorder* ChipBorder = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("RecklessChip"));
+	ChipBorder->SetThinBorder(true);
+	RecklessChip = ChipBorder;
 	RecklessChip->SetBrush(*FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")));
 	RecklessChip->SetPadding(FMargin(6.0f, 1.0f));
 	RecklessChip->SetVisibility(ESlateVisibility::Hidden);
@@ -138,6 +142,10 @@ void UAcActionBarWidget::RefreshCombatMeter(double NowSeconds)
 		return;
 	}
 	RecklessChip->SetVisibility(ESlateVisibility::Visible);
+	const bool bAcui = AcUiTheme::GetStyle() == EAcUiStyle::Acui;
+	RecklessChipText->SetText(bAcui
+		? NSLOCTEXT("MattekarActionBar", "RecklessTagAcui", "Reckless")
+		: NSLOCTEXT("MattekarActionBar", "RecklessTag", "RECKLESS"));
 	const bool bFlashing = ChipFlashStartSeconds >= 0.0 && NowSeconds - ChipFlashStartSeconds >= 0.0 &&
 		NowSeconds - ChipFlashStartSeconds < RecklessHitFlashSeconds;
 	FLinearColor Plate;

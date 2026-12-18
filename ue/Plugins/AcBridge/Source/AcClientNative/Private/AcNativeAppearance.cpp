@@ -1,5 +1,6 @@
 #include "AcNativeAppearance.h"
 
+#include "AcNativeObjectAppearance.h"
 #include "AcCore/AcObjectPalette.h"
 #include "AcCore/AcPhysicsDat.h"
 #include "AcCore/AcShadowState.h"
@@ -222,6 +223,106 @@ void FAcNativeAppearance::AppendPlayerSources(const AcCore::FShadowState& World,
 		Swap->source_material_type = Material;
 		Swap->source_flags = Flags;
 	}
+}
+
+bool FAcNativeAppearance::ComposeObject(const AcCore::FCreateObject& Object, const FString& DatDirectory,
+	FAcNativeObjectAppearance& Out)
+{
+	Out = FAcNativeObjectAppearance();
+	const uint32 SetupId = Object.Physics.SetupId;
+	if (!SetupId)
+	{
+		return false;
+	}
+	Out.SetupId = SetupId;
+	Out.WeenieClassId = Object.Weenie.WeenieClassId;
+	const AcCore::FObjDesc& Appearance = Object.Appearance;
+	const bool bHasPortal = EnsurePortal(DatDirectory);
+	std::vector<uint32> Parts = bHasPortal ? FindDefaultParts(SetupId) : std::vector<uint32>();
+	// The part swaps as AppendPartSwaps publishes them: a change to the part the setup already draws there is none.
+	for (const AcCore::FAnimationPartChange& Change : Appearance.AnimationPartChanges)
+	{
+		const uint32 Part = Change.PartIndex;
+		if (Part < Parts.size())
+		{
+			if (Parts[Part] && Parts[Part] == Change.PartId)
+			{
+				continue;
+			}
+			Parts[Part] = Change.PartId;
+		}
+		Out.PartSwaps.Add({Object.ObjectId, Part, Change.PartId, 0, 0, 0});
+	}
+	// The texture overrides as the world frame publishes them: one replacement per old texture, none where they disagree.
+	TMap<uint32, uint32, TInlineSetAllocator<8>> Textures;
+	for (const AcCore::FTextureMapChange& Change : Appearance.TextureChanges)
+	{
+		uint32& Replacement = Textures.FindOrAdd(Change.OldTextureId, Change.NewTextureId);
+		if (Replacement != Change.NewTextureId)
+		{
+			Replacement = 0;
+		}
+	}
+	for (const TPair<uint32, uint32>& Texture : Textures)
+	{
+		if (Texture.Value)
+		{
+			Out.TextureOverrides.Add({Object.ObjectId, Texture.Key, Texture.Value});
+		}
+	}
+	Out.PartTextureChanges.Append(Appearance.TextureChanges.data(), static_cast<int32>(Appearance.TextureChanges.size()));
+	// The composed palette on every part whose own palette is the object's base, as AppendPalette shifts them.
+	if (bHasPortal && Appearance.PaletteId && !Appearance.Subpalettes.empty())
+	{
+		const auto SameRange = [](const AcCore::FSubpalette& Left, const AcCore::FSubpalette& Right)
+		{
+			return Left.PaletteId == Right.PaletteId && Left.Offset == Right.Offset && Left.ColorCount == Right.ColorCount;
+		};
+		FCachedPalette& Cached = ComposedPalette;
+		if (Cached.Base != Appearance.PaletteId || !std::equal(Cached.Ranges.begin(), Cached.Ranges.end(),
+			Appearance.Subpalettes.begin(), Appearance.Subpalettes.end(), SameRange))
+		{
+			Cached.Base = Appearance.PaletteId;
+			Cached.Ranges = Appearance.Subpalettes;
+			Cached.Colors = AcCore::ComposeObjectPalette(Portal, Cached.Base, Cached.Ranges);
+		}
+		if (!Cached.Colors.empty() && Cached.Colors.size() <= AC_PALETTE_MAX_COLORS)
+		{
+			for (size_t Index = 0; Index < Parts.size(); ++Index)
+			{
+				if (FindPartPalette(Parts[Index]) == Cached.Base)
+				{
+					Out.PaletteShifts.Add({Object.ObjectId, static_cast<uint32>(Index), 0u});
+				}
+			}
+			if (!Out.PaletteShifts.IsEmpty())
+			{
+				AcPalette& Palette = Out.Palettes.AddZeroed_GetRef();
+				const bool bFullReplacement = Cached.Ranges.size() == 1 && !Cached.Ranges[0].Offset &&
+					Cached.Ranges[0].ColorCount == AC_PALETTE_MAX_COLORS;
+				Palette.base_did = bFullReplacement ? Cached.Ranges[0].PaletteId : Cached.Base;
+				Palette.num_colors = static_cast<uint32>(Cached.Colors.size());
+				FMemory::Memcpy(Palette.colors, Cached.Colors.data(), Cached.Colors.size() * sizeof(uint32));
+			}
+		}
+	}
+	uint32 Signature = FCrc::MemCrc32(&SetupId, sizeof(SetupId));
+	// The weenie class picks a Remastered item's payload: two items on one model and dress still draw differently.
+	Signature = FCrc::MemCrc32(&Out.WeenieClassId, sizeof(Out.WeenieClassId), Signature);
+	Signature = FCrc::MemCrc32(Out.PartSwaps.GetData(), Out.PartSwaps.Num() * sizeof(AcPartSwap), Signature);
+	Signature = FCrc::MemCrc32(Out.TextureOverrides.GetData(), Out.TextureOverrides.Num() * sizeof(AcTextureOverride), Signature);
+	// A skeletal stand-in remaps each part by its own changes, which the aggregate overrides above can hide (field by
+	// field: the struct has padding).
+	for (const AcCore::FTextureMapChange& Change : Out.PartTextureChanges)
+	{
+		Signature = FCrc::MemCrc32(&Change.PartIndex, sizeof(Change.PartIndex), Signature);
+		Signature = FCrc::MemCrc32(&Change.OldTextureId, sizeof(Change.OldTextureId), Signature);
+		Signature = FCrc::MemCrc32(&Change.NewTextureId, sizeof(Change.NewTextureId), Signature);
+	}
+	Signature = FCrc::MemCrc32(Out.PaletteShifts.GetData(), Out.PaletteShifts.Num() * sizeof(AcPalShift), Signature);
+	Signature = FCrc::MemCrc32(Out.Palettes.GetData(), Out.Palettes.Num() * sizeof(AcPalette), Signature);
+	Out.Signature = Signature ? Signature : 1u;
+	return true;
 }
 
 void FAcNativeAppearance::Apply(const AcCore::FShadowState& World, const FString& DatDirectory, AcBridgeFrame& Frame)

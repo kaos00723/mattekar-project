@@ -15,6 +15,8 @@
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Kit/AcUiSkinBorder.h"
+#include "Kit/AcUiSkinMeter.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "HAL/IConsoleManager.h"
@@ -85,7 +87,12 @@ TSharedRef<SWidget> UAcJumpBarWidget::RebuildWidget()
 		SetHudLayoutRoot(Frame);
 
 		UBorder* Outer = AcTextStyle::MakePanel(
-			WidgetTree, TEXT("JumpBarBorder"), AcTextStyle::PanelInset(), FMargin(3.0f));
+			WidgetTree, TEXT("JumpBarBorder"), AcTextStyle::PanelInset(), FMargin(3.0f),
+			UAcUiSkinBorder::StaticClass());
+		if (UAcUiSkinBorder* SkinOuter = Cast<UAcUiSkinBorder>(Outer))
+		{
+			SkinOuter->SetThinBorder(true);
+		}
 		Outer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		Frame->AddChild(Outer);
 
@@ -94,8 +101,10 @@ TSharedRef<SWidget> UAcJumpBarWidget::RebuildWidget()
 		Overlay->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		Outer->SetContent(Overlay);
 
-		ChargeBar = WidgetTree->ConstructWidget<UProgressBar>(
-			UProgressBar::StaticClass(), TEXT("ChargeBar"));
+		UAcUiSkinMeter* SkinChargeBar = WidgetTree->ConstructWidget<UAcUiSkinMeter>(
+			UAcUiSkinMeter::StaticClass(), TEXT("ChargeBar"));
+		SkinChargeBar->SetSkinFamily(TEXT("jump_bar"));
+		ChargeBar = SkinChargeBar;
 		ChargeBar->SetVisibility(ESlateVisibility::HitTestInvisible);
 		ChargeBar->SetPercent(0.0f);
 		FProgressBarStyle ChargeStyle = ChargeBar->GetWidgetStyle();

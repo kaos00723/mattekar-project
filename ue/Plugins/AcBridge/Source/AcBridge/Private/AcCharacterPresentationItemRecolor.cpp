@@ -302,3 +302,68 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 		}
 	}
 }
+
+bool UAcCharacterPresentationDomain::ApplyStaticPreviewRecolor(UStaticMeshComponent& Component, uint32 SetupId,
+	const AcBridgeFrame& Frame, const TArray<int32>& OverrideIdx, const TArray<int32>& ShiftIdx,
+	const TArray<uint32>& PalHashes, uint32 WeenieClassId)
+{
+	if (RuntimeContentCache == nullptr)
+	{
+		return true;
+	}
+	// The overlay first: a recolor sent to a component with none yet is dropped.
+	UAcItemReplacementComponent::Attach(Component, SetupId, 0u, false, false, true, WeenieClassId);
+	TMap<uint32, uint32> Retarget;
+	for (const int32 Index : OverrideIdx)
+	{
+		const AcTextureOverride& Override = Frame.overrides[Index];
+		if (Override.old_tex != 0 && Override.new_tex != 0)
+		{
+			Retarget.Add(Override.old_tex, Override.new_tex);
+		}
+	}
+	const FString Payload = AcItemReplacement::FindObjectPayload(SetupId, WeenieClassId, Retarget);
+	// The stand-in stands the canonical mesh (no wield pose).
+	const UStaticMesh* Mesh = Component.GetStaticMesh();
+	const FAcRuntimeStaticMeshCompose* Compose = Mesh != nullptr && RuntimeContentCache->FindBoundStaticMesh(SetupId, 0u) == Mesh
+		? RuntimeContentCache->FindBoundStaticMeshCompose(SetupId, 0u) : nullptr;
+	uint32 PalHash = 0;
+	const int32 PaletteIndex = ShiftIdx.IsEmpty() ? INDEX_NONE : AcUniformItemPalette(Frame, ShiftIdx, PalHashes, PalHash);
+	Component.EmptyOverrideMaterials();
+	if (Compose == nullptr || (OverrideIdx.IsEmpty() && PaletteIndex == INDEX_NONE))
+	{
+		UAcItemReplacementComponent::SetRecolor(Component, Payload, {});
+		return true;
+	}
+	bool bComplete = true;
+	bool bRecolorPending = false;
+	if (!OverrideIdx.IsEmpty())
+	{
+		const FAcCharacterTextureRemaps Remaps(Frame, &OverrideIdx, {});
+		bComplete &= ApplyRuntimeTextureOverrides(&Component, Compose->Slots, Remaps);
+	}
+	const AcPalette* Palette = PaletteIndex != INDEX_NONE ? &Frame.palettes[PaletteIndex] : nullptr;
+	TArray<UMaterialInterface*> ItemMaterials;
+	if (!Payload.IsEmpty())
+	{
+		const int32 ColorCount =
+			Palette ? static_cast<int32>(FMath::Min<uint32>(Palette->num_colors, AC_PALETTE_MAX_COLORS)) : 0;
+		ItemMaterials = AcItemReplacement::FindRecoloredMaterials(Component, Payload, SetupId, *Compose, Retarget,
+			TConstArrayView<uint32>(Palette ? Palette->colors : nullptr, ColorCount), Palette ? PalHash : 0,
+			*RuntimeContentCache, true, &bRecolorPending);
+	}
+	if (Palette)
+	{
+		for (int32 Slot = 0; Slot < Compose->Slots.Num(); ++Slot)
+		{
+			const FAcRuntimeSkeletalMaterialSlot& Binding = Compose->Slots[Slot];
+			if (UMaterialInstanceDynamic* Material = ResolveRuntimeShiftMID(
+					Binding, Compose->IndexMaps, Retarget.FindRef(Binding.Binding.TextureSourceId), *Palette, PalHash))
+			{
+				Component.SetMaterial(Slot, Material);
+			}
+		}
+	}
+	UAcItemReplacementComponent::SetRecolor(Component, Payload, ItemMaterials);
+	return bComplete && !bRecolorPending;
+}

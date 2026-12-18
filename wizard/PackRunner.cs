@@ -148,14 +148,29 @@ public sealed class PackRunner
 
         List<string> exportFailures = new();
         bool declinedIncompleteDats = false;
-        _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        _proc.OutputDataReceived += (_, a) =>
+        TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource outputClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource errorClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Set once this run stops listening: a process the processor started may still write to the
+        // pipes it inherited, and its lines must not reach a later run (or its stdin).
+        int stoppedListening = 0;
+        Process process = new() { StartInfo = psi, EnableRaisingEvents = true };
+        _proc = process;
+        process.Exited += (_, _) => exited.TrySetResult();
+        process.OutputDataReceived += (_, a) =>
         {
-            if (a.Data is string line)
+            if (a.Data is null)
+            {
+                outputClosed.TrySetResult();
+            }
+            else if (Volatile.Read(ref stoppedListening) == 0 && a.Data is string line)
             {
                 if (line.StartsWith(ExportFailurePrefix, StringComparison.Ordinal))
                 {
-                    exportFailures.Add(line);
+                    lock (exportFailures)
+                    {
+                        exportFailures.Add(line);
+                    }
                 }
                 else
                 {
@@ -184,7 +199,7 @@ public sealed class PackRunner
                             declinedIncompleteDats = ct.IsCancellationRequested || !confirmIncompleteDats(missing);
                             try
                             {
-                                _proc.StandardInput.WriteLine(declinedIncompleteDats ? "cancel" : "continue");
+                                process.StandardInput.WriteLine(declinedIncompleteDats ? "cancel" : "continue");
                             }
                             catch (IOException exception)
                             {
@@ -195,25 +210,63 @@ public sealed class PackRunner
                 }
             }
         };
-        _proc.ErrorDataReceived += (_, a) => { if (a.Data is not null) OnLine(a.Data); };
+        process.ErrorDataReceived += (_, a) =>
+        {
+            if (a.Data is null)
+            {
+                errorClosed.TrySetResult();
+            }
+            else if (Volatile.Read(ref stoppedListening) == 0)
+            {
+                OnLine(a.Data);
+            }
+        };
 
-        _proc.Start();
-        _proc.BeginOutputReadLine();
-        _proc.BeginErrorReadLine();
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
 
         using var reg = ct.Register(Kill);
-        await _proc.WaitForExitAsync(CancellationToken.None);
-        // WaitForExit(): the async reads may still hold the last lines.
-        _proc.WaitForExit();
-        int rc = ct.IsCancellationRequested || declinedIncompleteDats ? -1 : _proc.ExitCode;
+        // Not WaitForExitAsync/WaitForExit(): both also wait, without limit, for the output pipes
+        // to close, and a process the processor started can inherit them and outlive it, which
+        // left setup idle after a finished update (#8492).
+        await exited.Task;
+        try
+        {
+            // The last lines are still in the pipes when the processor exits.
+            await Task.WhenAll(outputClosed.Task, errorClosed.Task).WaitAsync(OutputDrainBound);
+        }
+        catch (TimeoutException)
+        {
+            Volatile.Write(ref stoppedListening, 1);
+            try
+            {
+                process.CancelOutputRead();
+                process.CancelErrorRead();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            Line?.Invoke("[wizard] the processor exited, but a process it started still holds its output; "
+                         + $"continuing after {OutputDrainBound.TotalSeconds:N0} s");
+        }
+        int rc = ct.IsCancellationRequested || declinedIncompleteDats ? -1 : process.ExitCode;
         Line?.Invoke($"[wizard] processor exit: {rc}");
         // Keep the actionable details after the generic exit line in setup's log tail.
-        foreach (string failure in exportFailures)
+        string[] failures;
+        lock (exportFailures)
+        {
+            failures = exportFailures.ToArray();
+        }
+        foreach (string failure in failures)
         {
             Line?.Invoke(failure);
         }
         return rc;
     }
+
+    /// <summary>How long the processor's output may stay open after it exits.</summary>
+    internal TimeSpan OutputDrainBound { get; init; } = TimeSpan.FromSeconds(10);
 
     private void OnLine(string line)
     {

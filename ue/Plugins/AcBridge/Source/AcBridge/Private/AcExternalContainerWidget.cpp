@@ -14,6 +14,8 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiContextMenu.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinBorder.h"
+#include "Kit/AcUiSkinFrame.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiWindowFrame.h"
 
@@ -27,6 +29,7 @@
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -49,7 +52,7 @@ namespace
 		}));
 
 	// The registry gives the window's size; these stand in only if its row is missing.
-	const FVector2D FallbackSize(760.0, 190.0);
+	const FVector2D FallbackSize(760.0, 131.0);
 	/** The container identity icon's fixed size (the item grid follows UAcInventoryDomain::GetItemIconSize). */
 	constexpr int32 RootIconSize = 48;
 	/** The slots abut, as the Inventory's do (ADR 0046 P3-20b: retail's item art was drawn to). */
@@ -59,6 +62,10 @@ namespace
 	constexpr float FullnessWidth = 4.0f;
 	/** As tall as the container's icon art, which fills its slot. */
 	constexpr float FullnessHeight = static_cast<float>(RootIconSize);
+	/** Fullness bar sits 3 units down from the top of the identity row (3 + 48). */
+	constexpr float IdentityMinHeight = FullnessHeight + 3.0f;
+	/** #8710: auto-fit grows up to 3 rows of items, then scrolls. */
+	constexpr int32 MaxAutoFitRows = 3;
 
 	/** Room a container gives, or zero when it has none to count (none, or unlimited). */
 	int64 CountableCapacity(int64 Capacity)
@@ -131,6 +138,11 @@ void UAcExternalContainerWidget::SetInventoryDomain(UAcInventoryDomain* InDomain
 void UAcExternalContainerWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if (ItemScroll != nullptr)
+	{
+		// #2475 / #8710: reserve scrollbar room from the first paint so switching between fitting and scrolling never shifts width.
+		KeepScrollBarRoom(*ItemScroll);
+	}
 	BoundModel = Domain ? Domain->GetModel() : nullptr;
 	if (BoundModel != nullptr)
 	{
@@ -184,10 +196,29 @@ void UAcExternalContainerWidget::NativeDestruct()
 bool UAcExternalContainerWidget::NativeSettleMeasure()
 {
 	// The slots wrap at the scroll box's width and the empty slots follow its height, as this paint lays it out: a
-	// resize or icon-size change reflows them (none is rebuilt).
+	// resize or icon-size change reflows them (none is rebuilt). #8710: while the player has not manually resized the
+	// window, its height fits its occupied slot rows (1..MaxAutoFitRows) with ACUI's 14-unit bottom glow clearance.
+	FGeometry FrameGeometry;
+	const bool bHasFrame = Frame != nullptr && FindSettleGeometry(*Frame, FrameGeometry);
 	FGeometry Scroll;
-	if (!ItemScroll || !ItemGrid || !FindSettleGeometry(*ItemScroll, Scroll))
+	const bool bScrollVisible = ItemScroll != nullptr && ItemScroll->IsVisible() &&
+		ItemGrid != nullptr && FindSettleGeometry(*ItemScroll, Scroll);
+	if (!bScrollVisible)
 	{
+		FGeometry EmptyGeometry;
+		if (bHasFrame && EmptyState != nullptr && EmptyState->IsVisible() && FindSettleGeometry(*EmptyState, EmptyGeometry))
+		{
+			const float ContentHeight = static_cast<float>(EmptyGeometry.GetLocalSize().Y);
+			if (ContentHeight > 1.0f)
+			{
+				LastMeasuredOverhead = FMath::Max(0.0f, static_cast<float>(FrameGeometry.GetLocalSize().Y) - ContentHeight);
+			}
+			if (LastMeasuredOverhead > 1.0f)
+			{
+				const float DesiredBody = FMath::Max(IdentityMinHeight, static_cast<float>(EmptyState->GetDesiredSize().Y));
+				return ApplyContentFittedHeight(FMath::CeilToFloat(LastMeasuredOverhead + DesiredBody));
+			}
+		}
 		return false;
 	}
 	bool bChanged = false;
@@ -203,10 +234,46 @@ bool UAcExternalContainerWidget::NativeSettleMeasure()
 		}
 	}
 	ItemViewHeight = static_cast<float>(Size.Y);
+	if (bHasFrame && Size.Y > 1.0)
+	{
+		LastMeasuredOverhead = FMath::Max(0.0f, static_cast<float>(FrameGeometry.GetLocalSize().Y) - static_cast<float>(Size.Y));
+	}
+	if (LastMeasuredOverhead > 1.0f)
+	{
+		const int32 Columns = ViewColumns();
+		const int32 OccupiedRows = FMath::Max(1, FMath::DivideAndRoundUp(ItemWidgets.Num(), Columns));
+		const int32 FittedRows = FMath::Clamp(OccupiedRows, 1, MaxAutoFitRows);
+		const bool bHasOverflowRows = OccupiedRows > FittedRows ||
+			(ItemWidgets.Num() == FittedRows * Columns && FreeRoom() > 0);
+		// +2 units over SlotBottomPadding covers SScrollBox's 1px internal inset so a fitted grid never draws a micro-scrollbar.
+		const float RowHeight = static_cast<float>(FittedRows * SlotSize) +
+			(bHasOverflowRows ? 0.0f : AcInventoryWidgetParts::SlotBottomPadding + 2.0f);
+		const float DesiredBody = FMath::Max(IdentityMinHeight, RowHeight);
+		if (ApplyContentFittedHeight(FMath::CeilToFloat(LastMeasuredOverhead + DesiredBody)))
+		{
+			ItemViewHeight = DesiredBody;
+			bChanged = true;
+		}
+	}
 	if (ViewColumns() != CountedColumns || ViewRows() != CountedRows || SlotSize != CountedSlotSize)
 	{
 		UpdateEmptyCells();
 		bChanged = true;
+	}
+	if (UScrollBoxSlot* GridScrollSlot = Cast<UScrollBoxSlot>(ItemGrid->Slot))
+	{
+		// Only pad inside the scroll box when the slots themselves scroll; when every row already fits
+		// in ItemScroll (e.g. a 1-row container shrunk to its 120 minimum), padding alone must not
+		// trigger a scrollbar. Fitted heights already leave >= 14 units of unclipped ItemScroll room.
+		const int32 DisplayedRows = FMath::Max(1,
+			FMath::DivideAndRoundUp(ItemWidgets.Num() + ActiveEmptyCells, ViewColumns()));
+		const bool bGridScrolls = static_cast<float>(DisplayedRows * SlotSize) > ItemViewHeight - 1.0f;
+		const float DesiredBottomPadding = bGridScrolls ? AcInventoryWidgetParts::SlotBottomPadding : 0.0f;
+		if (!FMath::IsNearlyEqual(GridScrollSlot->GetPadding().Bottom, DesiredBottomPadding, 0.1f))
+		{
+			GridScrollSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, DesiredBottomPadding));
+			bChanged = true;
+		}
 	}
 	return bChanged;
 }
@@ -857,7 +924,12 @@ void UAcExternalContainerWidget::SetFooter(const FText& Text, EAcUiTone Tone)
 {
 	if (WindowChrome != nullptr)
 	{
+		const bool bWasEmpty = WindowChrome->GetStatus().IsEmpty();
 		WindowChrome->SetStatus(Text, Tone);
+		if (bWasEmpty != Text.IsEmpty())
+		{
+			RequestLayoutSettle();
+		}
 	}
 }
 
@@ -988,7 +1060,11 @@ void UAcExternalContainerWidget::ApplyFullness(const FAcUiExternalContainer& Con
 	FullnessRatio = ItemRoom > 0 && Items > 0
 		? FMath::Clamp(static_cast<float>(Items) / static_cast<float>(ItemRoom), 0.0f, 1.0f) : 0.0f;
 	FullnessBar->SetVisibility(FullnessRatio > 0.0f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	FullnessFill->SetHeightOverride(FullnessHeight * FullnessRatio);
+	const bool bSkinBorder = AcUiSkinFrame::IsShown();
+	const float InnerHeight = bSkinBorder ? FMath::Max(0.0f, FullnessHeight - 4.0f) : FullnessHeight;
+	const float FillHeight = bSkinBorder && FullnessRatio > 0.0f
+		? FMath::Max(2.0f, InnerHeight * FullnessRatio) : InnerHeight * FullnessRatio;
+	FullnessFill->SetHeightOverride(FillHeight);
 	FullnessFillPlate->SetBrushColor(AcUiKitStyle::ToneColor(Items >= ItemRoom ? EAcUiTone::Negative : EAcUiTone::Positive,
 		AcUiPresentation::IsHighContrast()));
 
@@ -1166,16 +1242,39 @@ void UAcExternalContainerWidget::ApplyTheme()
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	if (ItemScroll != nullptr)
 	{
-		AcUiKitStyle::ApplyScrollBar(*ItemScroll, bHighContrast);
+		AcUiKitStyle::ApplyScrollBar(*ItemScroll, bHighContrast, EAcUiSurface::Panel, EAcUiScrollLook::Chain);
 	}
 	if (PackScroll != nullptr)
 	{
-		AcUiKitStyle::ApplyScrollBar(*PackScroll, bHighContrast);
+		AcUiKitStyle::ApplyScrollBar(*PackScroll, bHighContrast, EAcUiSurface::Panel, EAcUiScrollLook::Chain);
 	}
+	const bool bSkinBorder = AcUiSkinFrame::IsShown();
 	if (FullnessTrack != nullptr)
 	{
 		FullnessTrack->SetBrushColor(AcUiTheme::Get().Get(TEXT("control.trackFill"), bHighContrast));
+		if (UOverlaySlot* TrackSlot = Cast<UOverlaySlot>(FullnessTrack->Slot))
+		{
+			TrackSlot->SetHorizontalAlignment(bSkinBorder ? HAlign_Fill : HAlign_Left);
+			TrackSlot->SetVerticalAlignment(bSkinBorder ? VAlign_Fill : VAlign_Top);
+		}
 	}
+	if (FullnessBar != nullptr)
+	{
+		// #8689: widen slightly under ACUI so the fill reads cleanly inside the 2px thin_border.
+		FullnessBar->SetWidthOverride(bSkinBorder ? FullnessWidth + 2.0f : FullnessWidth);
+	}
+	if (FullnessFill != nullptr)
+	{
+		if (UOverlaySlot* FillSlot = Cast<UOverlaySlot>(FullnessFill->Slot))
+		{
+			FillSlot->SetPadding(bSkinBorder ? FMargin(2.0f) : FMargin(0.0f));
+		}
+		const float InnerHeight = bSkinBorder ? FMath::Max(0.0f, FullnessHeight - 4.0f) : FullnessHeight;
+		const float FillHeight = bSkinBorder && FullnessRatio > 0.0f
+			? FMath::Max(2.0f, InnerHeight * FullnessRatio) : InnerHeight * FullnessRatio;
+		FullnessFill->SetHeightOverride(FillHeight);
+	}
+	RequestLayoutSettle();
 }
 
 UWidget* UAcExternalContainerWidget::BuildHeaderActions()
@@ -1228,7 +1327,9 @@ UWidget* UAcExternalContainerWidget::BuildIdentity()
 	}
 	UOverlay* Bar = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("ContainerFullnessBar"));
 	FullnessBar->AddChild(Bar);
-	FullnessTrack = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ContainerFullnessTrack"));
+	UAcUiSkinBorder* SkinTrack = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("ContainerFullnessTrack"));
+	SkinTrack->SetThinBorder(true);
+	FullnessTrack = SkinTrack;
 	Bar->AddChildToOverlay(FullnessTrack);
 	FullnessFill = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ContainerFullnessFill"));
 	if (UOverlaySlot* FillSlot = Bar->AddChildToOverlay(FullnessFill))

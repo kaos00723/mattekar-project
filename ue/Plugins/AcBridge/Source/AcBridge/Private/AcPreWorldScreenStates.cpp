@@ -299,6 +299,7 @@ UAcPreWorldRosterButton* UAcPreWorldScreen::FindOrAddRosterRow(int32 RowSlot)
 		StatusLine->SetVisibility(ESlateVisibility::Collapsed);
 		RowBox->AddChildToVerticalBox(StatusLine);
 		Button->SetContent(RowBox);
+		Button->SetNameTextBlock(NameText);
 		RosterRowPool.Add(Button);
 		RosterRowNames.Add(NameText);
 		RosterRowStatuses.Add(StatusLine);
@@ -389,10 +390,14 @@ void UAcPreWorldScreen::RefreshRoster(UAcPreWorldModel* Model)
 		// unavailable state is annotation beneath it, never part of the name.
 		UTextBlock* NameText = RosterRowNames[RowSlot];
 		NameText->SetText(FText::FromString(Label));
+		const bool bGoldSelected = Button->IsSkinRow() && bSelected && !bUnavailable;
 		NameText->SetColorAndOpacity(FSlateColor(
 			bUnavailable
 				? AcTextStyle::TextMuted()
-				: AcTextStyle::Text()));
+				: bGoldSelected ? AcTextStyle::Accent() : AcTextStyle::Text()));
+		NameText->SetShadowOffset(FVector2D(0.0, 1.0));
+		NameText->SetShadowColorAndOpacity(bGoldSelected
+			? FLinearColor(0.0f, 0.0f, 0.0f, 0.85f) : FLinearColor::Transparent);
 		UTextBlock* StatusLine = RosterRowStatuses[RowSlot];
 		StatusLine->SetText(bUnavailable ? UnavailableNote : FText::GetEmpty());
 		StatusLine->SetVisibility(bUnavailable ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);

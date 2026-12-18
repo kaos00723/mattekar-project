@@ -28,11 +28,13 @@
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiPage.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiTextField.h"
+#include "Kit/AcUiTextWrap.h"
 
 using EAcLobbyTextRole = AcTextStyle::EAcTextRole;
 
@@ -80,7 +82,7 @@ static void AcLobbyAddLabeled(UWidgetTree& Tree, UVerticalBox& Box, const TCHAR*
  * A page of two columns: a list on the left and its details on a panel on the right. The details scroll; the
  * panel's footer (OutActions) stays at its foot, so a page's actions sit in one place whatever the details hold.
  */
-static void AcLobbyTwoColumns(UWidgetTree& Tree, UWidgetSwitcher& Pages, const TCHAR* Stem,
+static UScrollBox* AcLobbyTwoColumns(UWidgetTree& Tree, UWidgetSwitcher& Pages, const TCHAR* Stem,
 	UVerticalBox*& OutLeft, UVerticalBox*& OutRight, UVerticalBox*& OutActions, float DetailShare = 1.15f)
 {
 	UHorizontalBox* Columns = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
@@ -106,6 +108,7 @@ static void AcLobbyTwoColumns(UWidgetTree& Tree, UWidgetSwitcher& Pages, const T
 	RightScroll->AddChild(OutRight);
 	OutActions = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), FName(FString(Stem) + TEXT("Footer")));
 	Body->AddChildToVerticalBox(OutActions)->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 0.0f));
+	return RightScroll;
 }
 
 /** The list half: an optional heading row, the scrolling list, and its state block in its place when empty. */
@@ -235,6 +238,8 @@ UVerticalBox* UAcLobbyScreen::BuildFrame()
 	Root->AddChildToVerticalBox(Tabs)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 12.0f));
 
 	Pages = WidgetTree->ConstructWidget<UWidgetSwitcher>(UWidgetSwitcher::StaticClass(), TEXT("LobbyPages"));
+	// Clip active page content so oversized tall pages never paint over LobbyFooter (Settings / Quit).
+	Pages->SetClipping(EWidgetClipping::ClipToBounds);
 	Root->AddChildToVerticalBox(Pages)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	return Root;
 }
@@ -319,6 +324,56 @@ void UAcLobbyScreen::PaintCodexSurfaces()
 		KickerFont.LetterSpacing = 300;
 		BrandKicker->SetFont(KickerFont);
 	}
+	if (ApplyScrollBarTheme())
+	{
+		AlignBrowseHeader();
+	}
+}
+
+bool UAcLobbyScreen::ApplyScrollBarTheme()
+{
+	bool bAnySkinned = false;
+	for (UScrollBox* Scroll : LobbyScrolls)
+	{
+		if (Scroll && AcUiKitStyle::ApplyScrollBarSkin(*Scroll, EAcUiScrollLook::Standard))
+		{
+			bAnySkinned = true;
+		}
+	}
+	if (bAnySkinned)
+	{
+		const bool bChanged = !bScrollBarsSkinned;
+		bScrollBarsSkinned = true;
+		return bChanged;
+	}
+	if (!bScrollBarsSkinned)
+	{
+		return false;
+	}
+	bScrollBarsSkinned = false;
+	const UScrollBox* Defaults = GetDefault<UScrollBox>();
+	for (UScrollBox* Scroll : LobbyScrolls)
+	{
+		if (Scroll)
+		{
+			Scroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+			Scroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+		}
+	}
+	return true;
+}
+
+void UAcLobbyScreen::AlignBrowseHeader()
+{
+	// The community list keeps its bar's room whether or not it scrolls, and its header steps in by as much, so the
+	// header's columns stand over the rows'.
+	if (BrowseList && BrowseHeader)
+	{
+		if (UVerticalBoxSlot* HeaderSlot = Cast<UVerticalBoxSlot>(BrowseHeader->Slot))
+		{
+			HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiTextWrap::ReserveScrollBarRoom(*BrowseList), 2.0f));
+		}
+	}
 }
 
 void UAcLobbyScreen::ApplyBackdropArt()
@@ -338,12 +393,15 @@ void UAcLobbyScreen::BuildPlayPage()
 	UVerticalBox* Left = nullptr;
 	UVerticalBox* Right = nullptr;
 	UVerticalBox* Actions = nullptr;
-	AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyPlay"), Left, Right, Actions);
+	PlayDetailScroll = AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyPlay"), Left, Right, Actions);
+	LobbyScrolls.Add(PlayDetailScroll);
+	PlayDetailBody = Cast<UVerticalBox>(PlayDetailScroll->GetParent());
 	Left->AddChildToVerticalBox(AcLobbyText(*WidgetTree, TEXT("LobbyPlayHeading"),
 		NSLOCTEXT("MattekarLobby", "PlayHeading", "My servers"), EAcLobbyTextRole::Heading))
 		->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 	UAcUiStateBlock* Empty = nullptr;
 	PlayList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyPlayServers"), Empty);
+	LobbyScrolls.Add(PlayList);
 	PlayEmpty = Empty;
 	PlayEmpty->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarLobby", "PlayEmptyTitle", "No saved servers"),
 		NSLOCTEXT("MattekarLobby", "PlayEmptyDetail",
@@ -370,16 +428,28 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayDiscordButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandlePlayDiscord);
 	AcLobbyButtonRow(*WidgetTree, *Right, TEXT("LobbyPlayLinks"), {PlayWebsiteButton, PlayDiscordButton});
 
-	Actions->AddChildToVerticalBox(AcTextStyle::MakeRule(WidgetTree, TEXT("LobbyPlayRule")))
-		->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+	PlayFooterRule = AcTextStyle::MakeRule(WidgetTree, TEXT("LobbyPlayRule"));
+	Actions->AddChildToVerticalBox(PlayFooterRule)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+	// Wrap the account and plugin options in a scroll frame so Play and its note stay inside the panel above
+	// LobbyFooter even at UI 1.5 + Text 1.5; MaxDesiredHeight is only set when the panel is too short to fit all.
+	PlayOptionsFrame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("LobbyPlayOptionsFrame"));
+	PlayOptionsScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("LobbyPlayOptionsScroll"));
+	// Hide the scroll bar until the panel actually needs to scroll, so roomier layouts keep zero scroll bar inset.
+	PlayOptionsScroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
+	PlayOptionsBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("LobbyPlayOptions"));
+	PlayOptionsScroll->AddChild(PlayOptionsBox);
+	PlayOptionsFrame->SetContent(PlayOptionsScroll);
+	Actions->AddChildToVerticalBox(PlayOptionsFrame);
+	LobbyScrolls.Add(PlayOptionsScroll);
+
 	PlayAccount = WidgetTree->ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("LobbyPlayAccount"));
 	PlayAccount->SetAccessibleLabel(NSLOCTEXT("MattekarLobby", "PlayAccountLabel", "Account"));
 	PlayAccount->OnDropdownKeyChanged().AddUObject(this, &UAcLobbyScreen::HandleAccountChosen);
-	AcLobbyAddLabeled(*WidgetTree, *Actions, TEXT("LobbyPlayAccountCaption"),
+	AcLobbyAddLabeled(*WidgetTree, *PlayOptionsBox, TEXT("LobbyPlayAccountCaption"),
 		NSLOCTEXT("MattekarLobby", "PlayAccountCaption", "Account"), *PlayAccount);
 	PlayAccountNote = AcLobbyText(*WidgetTree, TEXT("LobbyPlayAccountNote"), FText::GetEmpty(),
 		EAcLobbyTextRole::Caption, true);
-	Actions->AddChildToVerticalBox(PlayAccountNote)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
+	PlayOptionsBox->AddChildToVerticalBox(PlayAccountNote)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
 	// Load Decal (ADR 0054 "Decal"): the host loads it into the client before the client runs.
 	PlayDecal = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("LobbyPlayDecal"));
@@ -388,12 +458,12 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayDecal->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleDecalChanged);
 	// Left-aligned, so the box and its focus edge hug the label rather than span the column, and in by the edge's
 	// outset: the edge is drawn outside the box, and the column clips at its own edge.
-	UVerticalBoxSlot* DecalSlot = Actions->AddChildToVerticalBox(PlayDecal);
+	UVerticalBoxSlot* DecalSlot = PlayOptionsBox->AddChildToVerticalBox(PlayDecal);
 	DecalSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, 14.0f, 0.0f, 0.0f));
 	DecalSlot->SetHorizontalAlignment(HAlign_Left);
 	PlayDecalNote = AcLobbyText(*WidgetTree, TEXT("LobbyPlayDecalNote"), FText::GetEmpty(), EAcLobbyTextRole::Caption,
 		true);
-	Actions->AddChildToVerticalBox(PlayDecalNote)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
+	PlayOptionsBox->AddChildToVerticalBox(PlayDecalNote)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
 	PlayRynthCore = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("LobbyPlayRynthCore"));
 	PlayRynthCore->SetShellFocusable(true);
@@ -402,7 +472,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayRynthCore->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleRynthCoreChanged);
 	UAcTooltipWidget::Apply(PlayRynthCore, NSLOCTEXT("MattekarLobby", "PlayRynthCoreTooltip",
 		"Mattekar starts RynthHost when you log in with this option on."));
-	UVerticalBoxSlot* RynthCoreSlot = Actions->AddChildToVerticalBox(PlayRynthCore);
+	UVerticalBoxSlot* RynthCoreSlot = PlayOptionsBox->AddChildToVerticalBox(PlayRynthCore);
 	RynthCoreSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
 	RynthCoreSlot->SetHorizontalAlignment(HAlign_Left);
 
@@ -410,11 +480,11 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayButton = AcLobbyButton(*WidgetTree, TEXT("LobbyPlay"), NSLOCTEXT("MattekarLobby", "Play", "Play"),
 		EAcUiButtonRole::Primary);
 	PlayButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandlePlay);
-	USizeBox* PlaySize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("LobbyPlaySize"));
-	PlaySize->SetMinDesiredWidth(220.0f);
-	PlaySize->SetMinDesiredHeight(56.0f);
-	PlaySize->SetContent(PlayButton);
-	Actions->AddChildToVerticalBox(PlaySize)->SetPadding(FMargin(0.0f, 18.0f, 0.0f, 0.0f));
+	PlaySizeBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("LobbyPlaySize"));
+	PlaySizeBox->SetMinDesiredWidth(220.0f);
+	PlaySizeBox->SetMinDesiredHeight(56.0f);
+	PlaySizeBox->SetContent(PlayButton);
+	Actions->AddChildToVerticalBox(PlaySizeBox)->SetPadding(FMargin(0.0f, 18.0f, 0.0f, 0.0f));
 	PlayReason = AcLobbyText(*WidgetTree, TEXT("LobbyPlayReason"), FText::GetEmpty(), EAcLobbyTextRole::Caption, true);
 	Actions->AddChildToVerticalBox(PlayReason)->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
 }
@@ -425,7 +495,7 @@ void UAcLobbyScreen::BuildBrowsePage()
 	UVerticalBox* Right = nullptr;
 	UVerticalBox* Actions = nullptr;
 	// The community list has four columns to the details' few lines: it takes the larger share.
-	AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyBrowse"), Left, Right, Actions, 0.8f);
+	LobbyScrolls.Add(AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyBrowse"), Left, Right, Actions, 0.8f));
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 		TEXT("LobbyBrowseHeader"));
 	BrowseStatus = AcLobbyText(*WidgetTree, TEXT("LobbyBrowseStatus"), FText::GetEmpty(), EAcLobbyTextRole::Caption, true);
@@ -451,6 +521,7 @@ void UAcLobbyScreen::BuildBrowsePage()
 	Left->AddChildToVerticalBox(BrowseHeader)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 2.0f));
 	UAcUiStateBlock* Empty = nullptr;
 	BrowseList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyBrowseServers"), Empty);
+	LobbyScrolls.Add(BrowseList);
 	BrowseEmpty = Empty;
 
 	BrowseDetail = Right;
@@ -485,9 +556,10 @@ void UAcLobbyScreen::BuildServersPage()
 	UVerticalBox* Left = nullptr;
 	UVerticalBox* Right = nullptr;
 	UVerticalBox* FormActions = nullptr;
-	AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyServers"), Left, Right, FormActions);
+	LobbyScrolls.Add(AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyServers"), Left, Right, FormActions));
 	UAcUiStateBlock* Empty = nullptr;
 	ServersList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyServersList"), Empty);
+	LobbyScrolls.Add(ServersList);
 	ServersEmpty = Empty;
 	ServersEmpty->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarLobby", "ServersEmptyTitle", "No saved servers"),
 		NSLOCTEXT("MattekarLobby", "ServersEmptyDetail", "Fill in the form to add one, or pick one from the community list."));
@@ -554,9 +626,10 @@ void UAcLobbyScreen::BuildAccountsPage()
 	UVerticalBox* Left = nullptr;
 	UVerticalBox* Right = nullptr;
 	UVerticalBox* FormActions = nullptr;
-	AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyAccounts"), Left, Right, FormActions);
+	LobbyScrolls.Add(AcLobbyTwoColumns(*WidgetTree, *Pages, TEXT("LobbyAccounts"), Left, Right, FormActions));
 	UAcUiStateBlock* Empty = nullptr;
 	AccountsList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyAccountsList"), Empty);
+	LobbyScrolls.Add(AccountsList);
 	AccountsEmpty = Empty;
 	AccountsEmpty->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarLobby", "AccountsEmptyTitle", "No saved accounts"),
 		NSLOCTEXT("MattekarLobby", "AccountsEmptyDetail", "Fill in the form to add the account you log in with."));

@@ -311,6 +311,7 @@ void UAcChatWidget::NativeConstruct()
 	if (ChatScroll != nullptr)
 	{
 		ChatScroll->OnUserScrolled.AddUniqueDynamic(this, &UAcChatWidget::HandleLogScrolled);
+		ApplyScrollBarTheme();
 		// #2475 S3: the log keeps its bar's room, so its lines keep their width when it starts to scroll.
 		KeepScrollBarRoom(*ChatScroll);
 	}
@@ -346,6 +347,11 @@ void UAcChatWidget::NativeConstruct()
 	{
 		PaintLogLines();
 		ApplyPanelInset();
+		if (ApplyScrollBarTheme() && ChatScroll != nullptr)
+		{
+			KeepScrollBarRoom(*ChatScroll);
+			RequestLayoutSettle();
+		}
 	});
 	ApplyPanelInset();
 	LastShownTabId.Reset();

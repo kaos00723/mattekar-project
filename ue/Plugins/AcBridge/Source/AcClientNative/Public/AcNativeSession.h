@@ -123,6 +123,11 @@ public:
 		bool& bOutHealthValid, float& OutHealthFraction, AcSelectionMana& OutMana, uint32& OutCastFlags) const;
 	/** The object's name and weenie facts as retail's world-name query returns them; false when unknown. */
 	bool QueryWorldName(uint32 ObjectId, FAcNativeWorldName& Out) const;
+	/**
+	 * #8701: the object's model and dress as its CreateObject gives them, for any object the session knows in world (an
+	 * item in a pack included, which the world frame never carries); false when unknown or modelless.
+	 */
+	bool CopyObjectAppearance(uint32 ObjectId, struct FAcNativeObjectAppearance& Out) const;
 	/** The Vivid Targeting Indicator's inputs, as the bridge's AcSelectionIndicator (#5672). */
 	bool CopySelectionIndicator(uint32& InOutRevision, AcSelectionIndicator& Out) const;
 	/** The ADR 0039 link sample from the native transport while in world, as the bridge's AcLinkStatusSnapshot (#5677). */

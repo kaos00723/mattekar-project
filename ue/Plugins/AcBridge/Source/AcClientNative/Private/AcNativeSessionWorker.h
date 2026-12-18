@@ -181,6 +181,8 @@ public:
 	bool ReadSelection(uint32& InOutRevision, uint32& OutObjectId, FString& OutName, AcSelectionUse& OutUse,
 		bool& bOutHealthValid, float& OutHealthFraction, AcSelectionMana& OutMana, uint32& OutCastFlags) const;
 	bool QueryWorldName(uint32 ObjectId, FAcNativeWorldName& Out) const;
+	// #8701: the object's model and dress from its CreateObject (an item in a pack too); false when unknown.
+	bool CopyObjectAppearance(uint32 ObjectId, struct FAcNativeObjectAppearance& Out) const;
 	// The Vivid Targeting Indicator's inputs (#5672), when they changed since InOutRevision.
 	bool CopySelectionIndicator(uint32& InOutRevision, AcSelectionIndicator& Out) const;
 	// The ADR 0039 link sample (#5677) while in world, when it changed since InOutRevision.

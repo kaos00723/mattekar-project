@@ -21,7 +21,8 @@ namespace
 	constexpr uint8 SlotBit(AcUiThemeFonts::ESlot Slot) { return static_cast<uint8>(1u << static_cast<uint8>(Slot)); }
 	constexpr uint8 DisplayOnly = SlotBit(AcUiThemeFonts::ESlot::Display);
 	constexpr uint8 NotFunctional = DisplayOnly | SlotBit(AcUiThemeFonts::ESlot::Prose);
-	constexpr uint8 AnySlot = NotFunctional | SlotBit(AcUiThemeFonts::ESlot::Functional);
+	constexpr uint8 NonChatSlot = NotFunctional | SlotBit(AcUiThemeFonts::ESlot::Functional);
+	constexpr uint8 AnySlot = NonChatSlot | SlotBit(AcUiThemeFonts::ESlot::Chat);
 
 	/**
 	 * A face this build ships and the slots it may fill. Roboto has no files: it is the
@@ -52,10 +53,10 @@ namespace
 			// file's default instance (weight 400).
 			{TEXT("imFellEnglishSc"), DisplayOnly, {{TEXT("Regular"), TEXT("IMFellEnglishSC-Regular.ttf")}}},
 			{TEXT("ebGaramond"), NotFunctional, {{TEXT("Regular"), TEXT("EBGaramond[wght].ttf")}}},
-			// #8689: gvbz's ACUI sets every face in Quattrocento, so this serif is the one allowed in the functional
-			// slot: its kit was drawn and checked for it at small sizes (ACUI tokens.json, captions at 13 px). Only
-			// theme.acui.json names it. A request for a weight it lacks (Medium) takes the Regular entry.
-			{TEXT("quattrocento"), AnySlot, {
+			// #8689: gvbz's ACUI sets every face in Quattrocento except chat rows (standards/03_text.md), so this
+			// serif is allowed in display/prose/functional but not chat. A request for a weight it lacks (Medium)
+			// takes the Regular entry.
+			{TEXT("quattrocento"), NonChatSlot, {
 				{TEXT("Regular"), TEXT("Quattrocento-Regular.ttf")},
 				{TEXT("Bold"), TEXT("Quattrocento-Bold.ttf")},
 			}},
@@ -111,17 +112,22 @@ namespace
 	}
 }
 
-float FAcUiThemeFaces::FunctionalSizeScale() const
+float FAcUiThemeFaces::SizeScaleFor(const FString& FaceId) const
 {
-	if (Functional == TEXT("roboto"))
+	if (FaceId == TEXT("roboto"))
 	{
 		return RobotoSizeScale;
 	}
-	if (Functional == TEXT("firaSans"))
+	if (FaceId == TEXT("firaSans"))
 	{
 		return FiraSansSizeScale;
 	}
 	return 1.0f;
+}
+
+float FAcUiThemeFaces::FunctionalSizeScale() const
+{
+	return SizeScaleFor(Functional);
 }
 
 namespace AcUiThemeFonts
@@ -171,6 +177,7 @@ namespace AcUiThemeFonts
 		{
 		case ESlot::Display: return Faces.Display;
 		case ESlot::Prose: return Faces.Prose;
+		case ESlot::Chat: return !Faces.Chat.IsEmpty() ? Faces.Chat : Faces.Functional;
 		case ESlot::Functional:
 		default: return Faces.Functional;
 		}
@@ -187,12 +194,13 @@ namespace AcUiThemeFonts
 			Slot = ESlot::Functional;
 			LetterSpacing = 0;
 		}
-		const TSharedPtr<const FCompositeFont> Composite = GetComposite(FaceFor(Faces, Slot), Directory);
-		if (Slot == ESlot::Functional)
+		const FString& FaceId = FaceFor(Faces, Slot);
+		const TSharedPtr<const FCompositeFont> Composite = GetComposite(FaceId, Directory);
+		if (Slot == ESlot::Functional || Slot == ESlot::Chat)
 		{
-			// The scale belongs to the face drawn: a functional face whose file is missing
+			// The scale belongs to the face drawn: a functional or chat face whose file is missing
 			// draws Roboto, at Roboto's scale.
-			Effective *= Composite.IsValid() ? Faces.FunctionalSizeScale() : Faces.RobotoSizeScale;
+			Effective *= Composite.IsValid() ? Faces.SizeScaleFor(FaceId) : Faces.RobotoSizeScale;
 		}
 		Effective = FMath::Max(8.0f, Effective);
 		FSlateFontInfo Info = Composite.IsValid()
@@ -210,11 +218,12 @@ namespace AcUiThemeFonts
 
 	void PrepareFaces(const FAcUiThemeFaces& Faces, const FString& Source)
 	{
-		for (const ESlot Slot : {ESlot::Display, ESlot::Prose, ESlot::Functional})
+		for (const ESlot Slot : {ESlot::Display, ESlot::Prose, ESlot::Functional, ESlot::Chat})
 		{
 			GetComposite(FaceFor(Faces, Slot), FontDirectory());
 		}
-		UE_LOG(LogAcUi, Display, TEXT("Theme fonts: display=%s prose=%s functional=%s (sizeScale %.3f) from %s"),
-			*Faces.Display, *Faces.Prose, *Faces.Functional, Faces.FunctionalSizeScale(), *Source);
+		UE_LOG(LogAcUi, Display, TEXT("Theme fonts: display=%s prose=%s functional=%s chat=%s (sizeScale %.3f) from %s"),
+			*Faces.Display, *Faces.Prose, *Faces.Functional, *FaceFor(Faces, ESlot::Chat),
+			Faces.FunctionalSizeScale(), *Source);
 	}
 }

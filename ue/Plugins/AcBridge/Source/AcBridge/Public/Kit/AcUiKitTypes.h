@@ -150,6 +150,20 @@ enum class EAcUiCheckBoxSize : uint8
 	Large,
 };
 
+/**
+ * #8689: how a kit check box draws its choice (UAcUiCheckBox::SetLook): a box with a mark, a round radio button of
+ * one choice among several (the window keeps the others clear), or a sliding toggle for a setting that is on or off.
+ * Each takes a click on its box and on its label alike.
+ */
+UENUM(BlueprintType)
+enum class EAcUiCheckBoxLook : uint8
+{
+	Check,
+	Radio,
+	/** Twice as wide as the box is tall: a track with a knob at the left (off) or the right (on). */
+	Toggle,
+};
+
 /** Which vital a meter shows (UAcUiVitalMeter), which decides its fill (the meter group). */
 UENUM(BlueprintType)
 enum class EAcUiVital : uint8

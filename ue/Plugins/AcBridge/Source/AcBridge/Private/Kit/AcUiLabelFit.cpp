@@ -35,6 +35,15 @@ public:
 		}
 	}
 
+	void SetVerticalOffset(float InVerticalOffset)
+	{
+		if (!FMath::IsNearlyEqual(VerticalOffset, InVerticalOffset, 0.01f))
+		{
+			VerticalOffset = InVerticalOffset;
+			Invalidate(EInvalidateWidgetReason::Layout);
+		}
+	}
+
 protected:
 	virtual FVector2D ComputeDesiredSize(float LayoutScaleMultiplier) const override
 	{
@@ -68,13 +77,16 @@ protected:
 			return;
 		}
 		// The offset is in the child's scaled space (as SScaleBox places it): centred in the room.
-		const FVector2D Offset = (Area - Desired * Scale) * 0.5 / Scale;
+		const FVector2D Offset((Area.X - Desired.X * Scale) * 0.5 / Scale,
+			(Area.Y - Desired.Y * Scale) * 0.5 / Scale + static_cast<double>(VerticalOffset));
 		ArrangedChildren.AddWidget(ChildVisibility, AllottedGeometry.MakeChild(Child, Offset, Desired, Scale));
 	}
 
 private:
 	/** Scale only to fit the width: the label's line box may reach past a short room, centred on it (its ink is smaller). */
 	bool bFitsWidthOnly = false;
+	/** Vertical nudge in unscaled child layout units (+Y down) for cap-height centring. */
+	float VerticalOffset = 0.0f;
 };
 
 void UAcUiLabelFit::ReleaseSlateResources(bool bReleaseChildren)
@@ -92,10 +104,20 @@ void UAcUiLabelFit::SetFitsWidthOnly(bool bInFitsWidthOnly)
 	}
 }
 
+void UAcUiLabelFit::SetVerticalOffset(float InVerticalOffset)
+{
+	VerticalOffset = InVerticalOffset;
+	if (MyFit.IsValid())
+	{
+		MyFit->SetVerticalOffset(VerticalOffset);
+	}
+}
+
 TSharedRef<SWidget> UAcUiLabelFit::RebuildWidget()
 {
 	MyFit = SNew(SAcUiLabelFit);
 	MyFit->SetFitsWidthOnly(bFitsWidthOnly);
+	MyFit->SetVerticalOffset(VerticalOffset);
 	if (const UPanelSlot* ContentSlot = GetContentSlot(); ContentSlot != nullptr && ContentSlot->Content != nullptr)
 	{
 		MyFit->SetContent(ContentSlot->Content->TakeWidget());

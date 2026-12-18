@@ -182,6 +182,7 @@ Tufa target was followed immediately by a second request, which produced
 self and untargeted branches send without that notice. In all sending
 branches, `FreeHandsAndCastSpell` (`0x567C90`) frees hands, sends
 `0x48` for target zero or `0x4A` otherwise, then increments UI busy.
+The native client omits the `Casting <spell name>` notice by choice.
 The server answers with UseDone (`0x01C7`, `0x1656A0`), which decrements
 busy. This counter drives UI feedback and does not gate the send.
 

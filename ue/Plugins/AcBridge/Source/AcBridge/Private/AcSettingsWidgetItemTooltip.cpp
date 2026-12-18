@@ -43,6 +43,46 @@ void UAcSettingsWidget::AddExamineSpellDescriptionsRow()
 		FMargin(0.0f, 8.0f));
 }
 
+void UAcSettingsWidget::AddExaminePreviewRow()
+{
+	// #8701 (a player's request): retail's examine panel shows the object turning in 3D. Experimental and off by default
+	// (the user's call of 17 December) while a world light near a shown subject still tints it (#8728).
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("ExaminePreview"),
+		NSLOCTEXT("MattekarSettings", "ExaminePreview", "Examine Preview"),
+		NSLOCTEXT("MattekarSettings", "ExaminePreviewDescription",
+			"The target's Examine details show the item, creature or player turning in 3D, or its icon when it can't be shown."),
+		ExaminePreviewCheckBox), FMargin(0.0f, 8.0f));
+	ExaminePreviewValue = MakeBody(WidgetTree, TEXT("ExaminePreviewValue"), FText::GetEmpty());
+	AddVertical(SettingsRows, ExaminePreviewValue);
+	if (ExaminePreviewCheckBox)
+	{
+		ExaminePreviewCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleExaminePreviewChanged);
+	}
+}
+
+void UAcSettingsWidget::RefreshExaminePreviewRow(const FMattekarLocalSettingsValues& Draft,
+	const FMattekarLocalSettingsValues& Committed)
+{
+	using AcSettingsWidgetPrivate::OnOffText;
+	using AcSettingsWidgetPrivate::SetSettingsAccessibleText;
+	const bool bChanged = Draft.bExaminePreview != Committed.bExaminePreview;
+	if (ExaminePreviewCheckBox)
+	{
+		ExaminePreviewCheckBox->SetIsChecked(Draft.bExaminePreview);
+		SetSettingsAccessibleText(ExaminePreviewCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "ExaminePreviewAccessible",
+				"Examine Preview, current {0}{1}, default off. The target's Examine details show the object turning in 3D. Apply to commit."),
+			OnOffText(Draft.bExaminePreview),
+			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
+	}
+	SetRowValue(ExaminePreviewValue, OnOffText(Draft.bExaminePreview), bChanged);
+}
+
+void UAcSettingsWidget::HandleExaminePreviewChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftExaminePreview(bChecked); }
+}
+
 void UAcSettingsWidget::AddColorItemsByCantripRow()
 {
 	// #8221 (the user's calls of 15 December): an experimental option, off by default.
@@ -128,6 +168,8 @@ void UAcSettingsWidget::ClearItemTooltipComparisonRowWidgets()
 {
 	ItemTooltipComparisonCheckBox = nullptr;
 	ItemTooltipComparisonValue = nullptr;
+	ExaminePreviewCheckBox = nullptr;
+	ExaminePreviewValue = nullptr;
 	ColorItemsByCantripCheckBox = nullptr;
 	ColorItemsByCantripValue = nullptr;
 	RecklessnessOnMissileCheckBox = nullptr;

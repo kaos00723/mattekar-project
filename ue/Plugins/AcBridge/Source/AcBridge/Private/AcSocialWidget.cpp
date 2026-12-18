@@ -7,6 +7,7 @@
 #include "AcSocialWidgetParts.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiConfirmation.h"
@@ -18,6 +19,8 @@
 #include "Components/CanvasPanel.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -230,7 +233,59 @@ void UAcSocialWidget::ApplyTheme()
 	{
 		if (List != nullptr)
 		{
-			List->SetWidgetBarStyle(Bars);
+			if (!AcUiKitStyle::ApplyScrollBarSkin(*List))
+			{
+				List->SetWidgetBarStyle(Bars);
+				// The width a skin gave it goes with the skin (a live theme change).
+				List->SetScrollbarThickness(GetDefault<UScrollBox>()->GetScrollbarThickness());
+			}
+		}
+	}
+	ApplyFooterSpacing();
+}
+
+void UAcSocialWidget::ApplyFooterSpacing()
+{
+	const float ThemeGap = AcUiTheme::Get().Refs.Size.ButtonGap;
+	const bool bUseTheme = ThemeGap > 0.0f;
+	for (UHorizontalBox* Row : ActionButtonRows)
+	{
+		if (!Row)
+		{
+			continue;
+		}
+		const int32 Count = Row->GetChildrenCount();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (UWidget* Child = Row->GetChildAt(Index))
+			{
+				if (UHorizontalBoxSlot* ButtonSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				{
+					if (bUseTheme)
+					{
+						const float HalfGap = ThemeGap * 0.5f;
+						ButtonSlot->SetPadding(FMargin(Index > 0 ? HalfGap : 0.0f, 3.0f,
+							Index + 1 < Count ? HalfGap : 0.0f, 3.0f));
+					}
+					else
+					{
+						ButtonSlot->SetPadding(FMargin(AcSocialWidgetParts::ButtonGap));
+					}
+				}
+			}
+		}
+	}
+	// Under ACUI, add 8 units below the page's bottom controls (on top of the frame's 10-unit body padding -> 14
+	// inside the 4-unit bottom frame); Mattekar and Classic stay at 0 extra.
+	const float BottomExtra = bUseTheme ? 8.0f : 0.0f;
+	for (UWidget* FooterWidget : PageFooterWidgets)
+	{
+		if (FooterWidget)
+		{
+			if (UVerticalBoxSlot* FooterSlot = Cast<UVerticalBoxSlot>(FooterWidget->Slot))
+			{
+				FooterSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomExtra));
+			}
 		}
 	}
 }

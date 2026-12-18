@@ -657,12 +657,18 @@ void UAcMagicWidget::PaintTexts()
 		}
 	}
 	// The lists' scroll bars: a muted thumb and no track.
-	for (UScrollBox* List : {SpellRows.Get(), EffectRows.Get()})
+	if (SpellRows != nullptr)
 	{
-		if (List != nullptr)
-		{
-			AcUiKitStyle::ApplyScrollBar(*List, bHighContrast);
-		}
+		AcUiKitStyle::ApplyScrollBar(*SpellRows, bHighContrast);
+	}
+	// #8689: the effects list wears the skin's chain bar, as ACUI's does.
+	if (EffectRows != nullptr)
+	{
+		AcUiKitStyle::ApplyScrollBar(*EffectRows, bHighContrast, EAcUiSurface::Panel, EAcUiScrollLook::Chain);
+	}
+	if (ComponentRows != nullptr)
+	{
+		AcUiKitStyle::ApplyScrollBar(*ComponentRows, bHighContrast);
 	}
 	// A selected effect's name keeps its tone (harmful reads negative).
 	UpdateEffectDetail();

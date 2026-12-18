@@ -9,6 +9,7 @@ class UAcRetailUiDomain;
 class UAcSocialDomain;
 class UAcUiButton;
 class UBorder;
+class UHorizontalBox;
 class UTextBlock;
 
 /** What a social request plate asks. */
@@ -89,6 +90,8 @@ private:
 	void SyncPointerBlocker();
 	/** Put the player's name in the line once the tree is built (an unchanged name is not set again). */
 	void ApplyInviteText();
+	/** #8689: apply ACUI question-dialog padding and button spacing (or Mattekar defaults when leaving ACUI). */
+	void ApplyThemeSpacing();
 	/** The plate's words for the requester. */
 	FText MakeInviteText() const;
 	/** This kind's widget-name prefix: its panel id. */
@@ -106,12 +109,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> InviteText = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> ButtonsRow = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UAcUiButton> AcceptButton = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiButton> DeclineButton = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcRetailDialogSurface> RetailDialog = nullptr;
 
+	FDelegateHandle PresentationRefreshHandle;
 	EAcSocialRequestKind Kind = EAcSocialRequestKind::Fellowship;
 	/** The name to show, and the one the line shows now. */
 	FString Requester;

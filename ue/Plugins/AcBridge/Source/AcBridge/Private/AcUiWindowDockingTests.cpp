@@ -225,19 +225,19 @@ bool FAcUiDockingPairMatrixTest::RunTest(const FString& Parameters)
 	const FCell Cells[] = {
 		// 16:9: layouts 2560x1440, 1920x1080, 1536x864 and 1280x720.
 		{false, 0.75f, Left(ERung::Defaults, 840, 620), Left(ERung::Defaults, 520, 560), Left(ERung::Defaults, 500, 560),
-			Below(ERung::Defaults, 760, 190), 680, Left(ERung::Defaults, 520, 560), Below(ERung::Defaults, 760, 190)},
+			Below(ERung::Defaults, 760, 131), 680, Left(ERung::Defaults, 520, 560), Below(ERung::Defaults, 760, 131)},
 		// UI Scale 1.0 (ADR 0046 P4-1, decision 2 of #2202): the zone ends above the stacked combat cluster
 		// (784 tall since the item shortcuts lost their header, P4-4) and clear of the native 320-unit target frame (1239 wide, #2211), so the Vendor shrinks to
-		// the 755.2 left of the Inventory, and the loot tray takes the Inventory down to 634.
+		// the 755.2 left of the Inventory, and the loot tray (#8710: 120 min) takes the Inventory down to 664.
 		{false, 1.0f, Left(ERung::GuestShrunk, 755.2, 620), Left(ERung::Defaults, 520, 560),
-			Left(ERung::Defaults, 500, 560), Below(ERung::HostShrunk, 760, 150), 634, Left(ERung::Defaults, 520, 560),
-			Below(ERung::HostShrunk, 760, 150)},
+			Left(ERung::Defaults, 500, 560), Below(ERung::HostShrunk, 760, 120), 664, Left(ERung::Defaults, 520, 560),
+			Below(ERung::HostShrunk, 760, 120)},
 		// UI Scale 1.25: Crafting narrows into the room left of the Inventory (its minimum is one slot row's
 		// window); the Vendor and Housing spill over the player column (the Vendor narrowed to 660); the tray
 		// has no room below (the Inventory would go under 480), so it takes the left edge over the player
 		// column, narrowed to 660, unless Crafting holds that edge.
 		{false, 1.25f, Left(ERung::OverPlayerColumn, 660, 620), Left(ERung::GuestShrunk, 376.96, 560),
-			Left(ERung::OverPlayerColumn, 500, 560), Left(ERung::OverPlayerColumn, 660, 190), 680,
+			Left(ERung::OverPlayerColumn, 500, 560), Left(ERung::OverPlayerColumn, 660, 131), 680,
 			Left(ERung::GuestShrunk, 376.96, 560), Undocked(EWhy::EdgeHeld)},
 		// UI Scale 1.5: the Vendor spills over both columns, Crafting and Housing over the player column
 		// (narrowed to 404); the tray has no room below nor left, and never covers the target.
@@ -246,18 +246,18 @@ bool FAcUiDockingPairMatrixTest::RunTest(const FString& Parameters)
 			Left(ERung::OverPlayerColumn, 404, 560), Undocked(EWhy::EdgeHeld)},
 		// 3440x1440: layouts 3440x1440, 2580x1080, 2064x864 and 1720x720.
 		{true, 0.75f, Left(ERung::Defaults, 840, 620), Left(ERung::Defaults, 520, 560), Left(ERung::Defaults, 500, 560),
-			Below(ERung::Defaults, 760, 190), 680, Left(ERung::Defaults, 520, 560), Below(ERung::Defaults, 760, 190)},
+			Below(ERung::Defaults, 760, 131), 680, Left(ERung::Defaults, 520, 560), Below(ERung::Defaults, 760, 131)},
 		{true, 1.0f, Left(ERung::Defaults, 840, 620), Left(ERung::Defaults, 520, 560), Left(ERung::Defaults, 500, 560),
-			Below(ERung::HostShrunk, 760, 150), 634, Left(ERung::Defaults, 520, 560), Below(ERung::HostShrunk, 760, 150)},
+			Below(ERung::HostShrunk, 760, 120), 664, Left(ERung::Defaults, 520, 560), Below(ERung::HostShrunk, 760, 120)},
 		// UI Scale 1.25: the Vendor fits the zone at its size; the tray has no room below, so it takes the
 		// left edge at its size, unless Crafting holds it.
 		{true, 1.25f, Left(ERung::Defaults, 840, 620), Left(ERung::Defaults, 520, 560), Left(ERung::Defaults, 500, 560),
-			Left(ERung::Defaults, 760, 190), 680, Left(ERung::Defaults, 520, 560), Undocked(EWhy::EdgeHeld)},
+			Left(ERung::Defaults, 760, 131), 680, Left(ERung::Defaults, 520, 560), Undocked(EWhy::EdgeHeld)},
 		// UI Scale 1.5: the Vendor spills over the player column at its 840; Crafting and Housing fit at their
 		// sizes; the tray alone falls back to the left edge over the player column, and with Crafting
 		// open that edge is held.
 		{true, 1.5f, Left(ERung::OverPlayerColumn, 840, 620), Left(ERung::Defaults, 520, 560),
-			Left(ERung::Defaults, 500, 560), Left(ERung::OverPlayerColumn, 760, 190), 680,
+			Left(ERung::Defaults, 500, 560), Left(ERung::OverPlayerColumn, 760, 131), 680,
 			Left(ERung::Defaults, 520, 560), Undocked(EWhy::EdgeHeld)},
 	};
 
@@ -389,10 +389,10 @@ bool FAcUiDockingSavedHostKeptTest::RunTest(const FString& Parameters)
 		// to its next edge, narrowed to the 687.2 between the zone's left end and the host.
 		const FAcUiDockInputs Inputs = MakeInputs(*this, View, {GTray}, true, FVector2D(1000.0, 180.0));
 		const FAcUiDockedLayout Layout = UAcUiWindowManager::ComputeDockedLayout(Inputs);
-		CheckExpect(*this, TEXT("saved at 1000,180"), Layout, GTray, Left(EAcUiDockRung::GuestShrunk, 687.2, 190.0), 0.01);
+		CheckExpect(*this, TEXT("saved at 1000,180"), Layout, GTray, Left(EAcUiDockRung::GuestShrunk, 687.2, 131.0), 0.01);
 		const FAcUiDockedWindow* Tray = FindGuest(Layout, GTray);
 		TestTrue(TEXT("left of the host, tops aligned"), Tray != nullptr &&
-			Tray->Rect.Min.Equals(FVector2D(312.8, 180.0), 0.01) && Tray->Rect.Max.Equals(FVector2D(1000.0, 370.0), 0.01));
+			Tray->Rect.Min.Equals(FVector2D(312.8, 180.0), 0.01) && Tray->Rect.Max.Equals(FVector2D(1000.0, 311.0), 0.01));
 		TestTrue(TEXT("the saved host stays where it is, at its size"),
 			Layout.HostRect.Min.Equals(FVector2D(1000.0, 180.0), 0.001) &&
 			Layout.HostRect.Max.Equals(FVector2D(1484.0, 860.0), 0.001) && !Layout.bHostMoved && !Layout.bHostShrunk);
@@ -400,7 +400,7 @@ bool FAcUiDockingSavedHostKeptTest::RunTest(const FString& Parameters)
 		// The same host unsaved there may still shrink this session, and moves with the tray.
 		const FAcUiDockInputs Movable = MakeInputs(*this, View, {GTray}, false, FVector2D(1000.0, 180.0));
 		const FAcUiDockedLayout Moved = UAcUiWindowManager::ComputeDockedLayout(Movable);
-		CheckExpect(*this, TEXT("movable at 1000,180"), Moved, GTray, Below(EAcUiDockRung::HostShrunk, 760.0, 150.0), 0.01);
+		CheckExpect(*this, TEXT("movable at 1000,180"), Moved, GTray, Below(EAcUiDockRung::HostShrunk, 760.0, 120.0), 0.01);
 		CheckInvariants(*this, TEXT("movable at 1000,180"), Movable, Moved);
 	}
 	{
@@ -500,13 +500,13 @@ bool FAcUiDockingTwoGuestsOnePerEdgeTest::RunTest(const FString& Parameters)
 			{Left(ERung::GuestShrunk, 755.2, 620), Undocked(EAcUiUndockReason::EdgeHeld)}},
 		{TEXT("Housing then Vendor"), Full, {GHousing, GVendor},
 			{Left(ERung::Defaults, 500, 560), Undocked(EAcUiUndockReason::EdgeHeld)}},
-		// The tray under the Inventory takes it down to 634 (ADR 0046 P4-1), which still leaves the Vendor beside it its own 620.
+		// The tray under the Inventory takes it down to 664 (#8710: 120 min), which still leaves the Vendor beside it its own 620.
 		{TEXT("Crafting and the tray"), Full, {GCrafting, GTray},
-			{Left(ERung::Defaults, 520, 560), Below(ERung::HostShrunk, 760, 150)}},
+			{Left(ERung::Defaults, 520, 560), Below(ERung::HostShrunk, 760, 120)}},
 		{TEXT("Vendor, Crafting and the tray"), Full, {GVendor, GCrafting, GTray},
-			{Left(ERung::GuestShrunk, 755.2, 620), Undocked(EAcUiUndockReason::EdgeHeld), Below(ERung::HostShrunk, 760, 150)}},
+			{Left(ERung::GuestShrunk, 755.2, 620), Undocked(EAcUiUndockReason::EdgeHeld), Below(ERung::HostShrunk, 760, 120)}},
 		// At 1720x720 the tray has no room below, so it falls back to the left edge...
-		{TEXT("the tray at 1720x720"), Wide, {GTray}, {Left(ERung::OverPlayerColumn, 760, 190)}},
+		{TEXT("the tray at 1720x720"), Wide, {GTray}, {Left(ERung::OverPlayerColumn, 760, 131)}},
 		// ...unless Crafting opens, before or after it: Crafting's first choice comes first.
 		{TEXT("the tray then Crafting at 1720x720"), Wide, {GTray, GCrafting},
 			{Undocked(EAcUiUndockReason::EdgeHeld), Left(ERung::Defaults, 520, 560)}},

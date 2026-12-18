@@ -57,6 +57,8 @@ namespace AcInventoryItemTooltip
 	// characters, still a readable line (the kit's own is 360, about 56). Four columns fit a 1920x1080
 	// screen at Text Scale 1.5.
 	static constexpr float MinColumnMeasure = 290.0f;
+	// Fallback floor when even MinColumnMeasure cannot fit a tall full-detail tooltip vertically on a small screen.
+	static constexpr float FallbackMinColumnMeasure = 230.0f;
 	/**
 	 * Full detail that does not fit the screen shortens every spell's description to this many lines
 	 * (-1: whole), the first step that fits; past the last, the descriptions keep one line from the top
@@ -324,11 +326,11 @@ namespace AcInventoryItemTooltip
 		int32 End = 0;
 	};
 
-	/** How many columns the room's width holds, each at least MinColumnMeasure wide (one at least). */
-	static int32 ColumnsThatFit(double RoomWidth, float TextScale)
+	/** How many columns the room's width holds, each at least MinMeasure wide (one at least). */
+	static int32 ColumnsThatFit(double RoomWidth, float TextScale, float MinMeasure = MinColumnMeasure)
 	{
 		const double Spacing = UAcUiRichTooltip::GetColumnSpacing();
-		const double Floor = MinColumnMeasure * TextScale;
+		const double Floor = MinMeasure * TextScale;
 		int32 Columns = 1;
 		while (Columns < MaxColumns && (Columns + 1) * Floor + Columns * Spacing <= RoomWidth)
 		{
@@ -396,6 +398,7 @@ namespace AcInventoryItemTooltip
 		}
 		const float TextScale = FMath::Max(0.1f, AcUiPresentation::GetTextScale());
 		const int32 WidthColumns = ColumnsThatFit(Room.X, TextScale);
+		const int32 FallbackWidthColumns = ColumnsThatFit(Room.X, TextScale, FallbackMinColumnMeasure);
 		FAcUiRichTooltipLine Row;
 		const double CompactHeight = FMath::Min(Room.Y,
 			CompactRowBudget * UAcUiRichTooltip::MeasureLineHeight(Row, MeasureFor(1, Room.X)) / TextScale);
@@ -406,33 +409,76 @@ namespace AcInventoryItemTooltip
 		TArray<int32> Breaks;
 		float Measure = MeasureFor(1, Room.X);
 		bOutFits = false;
+		const auto BuildContent = [&Pieces, TextScale](const TArray<int32>& CandidateBreaks, float CandidateMeasure)
+		{
+			FAcUiRichTooltipContent Built;
+			for (int32 Index = 0; Index < Pieces.Num(); ++Index)
+			{
+				const FPiece& Piece = Pieces[Index];
+				const TArray<FAcUiRichTooltipLine>& Lines = Piece.Block->Content.Lines;
+				if (Index > 0 && CandidateBreaks.Contains(Index))
+				{
+					Built.AddColumnBreak();
+				}
+				else if (Index > 0 && Piece.Begin == 0 && !Piece.Block->bNoRule &&
+					Lines[0].Kind != EAcUiRichTooltipLineKind::Section)
+				{
+					Built.AddSeparator();
+				}
+				Built.Lines.Append(Lines.GetData() + Piece.Begin, Piece.End - Piece.Begin);
+			}
+			// A narrowed measure travels with the lines, before Text Scale; the kit's own stays implicit.
+			Built.ColumnMeasure = CandidateMeasure < UAcUiRichTooltip::GetDefaultColumnWidth() - 0.5f
+				? CandidateMeasure / TextScale : 0.0f;
+			return Built;
+		};
 		// The everyday height in up to CompactColumns, then the room's from CompactColumns on (taller
 		// columns before more of them, never fewer: two near the screen's height read worse than three).
+		// Narrower fallback columns (down to FallbackMinColumnMeasure) are only tried after every normal-width
+		// layout (including Comparison folded into the last column) fails to fit vertically.
 		const int32 Compact = FMath::Min(CompactColumns, WidthColumns);
+		FAcUiRichTooltipContent Accepted;
+		const auto TryColumns = [&](int32 OwnColumn, double Budget, int32 MinColumns, int32 MaxPassColumns)
+		{
+			for (int32 Columns = MinColumns; Columns <= MaxPassColumns && !bOutFits; ++Columns)
+			{
+				const float Candidate = MeasureFor(Columns, Room.X);
+				double Tallest = 0.0;
+				TArray<int32> Split = ColumnBreaks(PieceHeights(Pieces, Candidate), Columns, OwnColumn, Tallest);
+				if (Split.Num() != Columns - 1 || Tallest > Budget)
+				{
+					continue;
+				}
+				float ChosenMeasure = Candidate;
+				TArray<int32> ChosenBreaks = MoveTemp(Split);
+				if (Columns == 1 && Comparison > 0 && WidthColumns >= 2)
+				{
+					// Short enough for one: the comparison reads beside what it compares.
+					ChosenMeasure = MeasureFor(2, Room.X);
+					ChosenBreaks = {Comparison};
+				}
+				FAcUiRichTooltipContent Built = BuildContent(ChosenBreaks, ChosenMeasure);
+				// Verify the actual laid-out Slate height and width against Room before accepting.
+				if (Room.X > 0.0 && Room.Y > 0.0)
+				{
+					const FVector2D LaidOut = UAcUiRichTooltip::MeasureContentSize(Built);
+					if (LaidOut.Y > 0.0 && (LaidOut.X > Room.X || LaidOut.Y > Room.Y))
+					{
+						continue;
+					}
+				}
+				bOutFits = true;
+				Measure = ChosenMeasure;
+				Breaks = MoveTemp(ChosenBreaks);
+				Accepted = MoveTemp(Built);
+			}
+		};
 		for (const int32 OwnColumn : {Comparison, static_cast<int32>(INDEX_NONE)})
 		{
 			for (const double Budget : {CompactHeight, Room.Y})
 			{
 				const bool bCompactPass = Budget == CompactHeight;
-				for (int32 Columns = bCompactPass ? 1 : Compact; Columns <= (bCompactPass ? Compact : WidthColumns) && !bOutFits; ++Columns)
-				{
-					const float Candidate = MeasureFor(Columns, Room.X);
-					double Tallest = 0.0;
-					TArray<int32> Split = ColumnBreaks(PieceHeights(Pieces, Candidate), Columns, OwnColumn, Tallest);
-					if (Split.Num() != Columns - 1 || Tallest > Budget)
-					{
-						continue;
-					}
-					bOutFits = true;
-					Measure = Candidate;
-					Breaks = MoveTemp(Split);
-					if (Columns == 1 && Comparison > 0 && WidthColumns >= 2)
-					{
-						// Short enough for one: the comparison reads beside what it compares.
-						Measure = MeasureFor(2, Room.X);
-						Breaks = {Comparison};
-					}
-				}
+				TryColumns(OwnColumn, Budget, bCompactPass ? 1 : Compact, bCompactPass ? Compact : WidthColumns);
 				if (bOutFits)
 				{
 					break;
@@ -443,31 +489,25 @@ namespace AcInventoryItemTooltip
 				break;
 			}
 		}
-		if (!bOutFits)
+		if (!bOutFits && FallbackWidthColumns > WidthColumns)
 		{
-			double Tallest = 0.0;
-			Measure = MeasureFor(WidthColumns, Room.X);
-			Breaks = BalancedBreaks(PieceHeights(Pieces, Measure), WidthColumns, Tallest);
+			for (const int32 OwnColumn : {Comparison, static_cast<int32>(INDEX_NONE)})
+			{
+				TryColumns(OwnColumn, Room.Y, WidthColumns + 1, FallbackWidthColumns);
+				if (bOutFits || Comparison == INDEX_NONE)
+				{
+					break;
+				}
+			}
 		}
-		FAcUiRichTooltipContent Out;
-		for (int32 Index = 0; Index < Pieces.Num(); ++Index)
+		if (bOutFits)
 		{
-			const FPiece& Piece = Pieces[Index];
-			const TArray<FAcUiRichTooltipLine>& Lines = Piece.Block->Content.Lines;
-			if (Index > 0 && Breaks.Contains(Index))
-			{
-				Out.AddColumnBreak();
-			}
-			else if (Index > 0 && Piece.Begin == 0 && !Piece.Block->bNoRule &&
-				Lines[0].Kind != EAcUiRichTooltipLineKind::Section)
-			{
-				Out.AddSeparator();
-			}
-			Out.Lines.Append(Lines.GetData() + Piece.Begin, Piece.End - Piece.Begin);
+			return Accepted;
 		}
-		// A narrowed measure travels with the lines, before Text Scale; the kit's own stays implicit.
-		Out.ColumnMeasure = Measure < UAcUiRichTooltip::GetDefaultColumnWidth() - 0.5f ? Measure / TextScale : 0.0f;
-		return Out;
+		double Tallest = 0.0;
+		Measure = MeasureFor(FallbackWidthColumns, Room.X);
+		Breaks = BalancedBreaks(PieceHeights(Pieces, Measure), FallbackWidthColumns, Tallest);
+		return BuildContent(Breaks, Measure);
 	}
 }
 

@@ -8,7 +8,9 @@
 #include "AcUiPresentation.h"
 #include "AcUiZBands.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Kit/SAcUiContextMenuHost.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -69,6 +71,12 @@ static TWeakObjectPtr<UAcUiContextMenu> GAcUiOpenContextMenu;
 /** The narrowest a menu of entries is, so a short one still reads as a menu. */
 static constexpr float GAcUiMenuMinWidth = 160.0f;
 
+/** #8689: an interface skin's menu frame and its rows (ACUI's menu_frame and menu_row). */
+static const FName GAcUiMenuFrameFamily(TEXT("menu_frame"));
+static const FName GAcUiMenuRowFamily(TEXT("menu_row"));
+/** Under the skin's frame its rows sit this far in from its box (ACUI's item menu: 2). */
+static constexpr float GAcUiMenuSkinInset = 2.0f;
+
 UAcUiContextMenu::UAcUiContextMenu(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -98,7 +106,9 @@ void UAcUiContextMenu::EnsurePlate()
 	{
 		return;
 	}
-	Plate = NewObject<UBorder>(this, TEXT("MenuPlate"));
+	UAcUiSkinBorder* SkinPlate = NewObject<UAcUiSkinBorder>(this, TEXT("MenuPlate"));
+	SkinPlate->SetSkinFamily(GAcUiMenuFrameFamily);
+	Plate = SkinPlate;
 	EntryWidth = NewObject<USizeBox>(this, TEXT("MenuWidth"));
 	EntryWidth->SetMinDesiredWidth(GAcUiMenuMinWidth);
 	EntryList = NewObject<UVerticalBox>(this, TEXT("MenuEntries"));
@@ -125,12 +135,11 @@ void UAcUiContextMenu::RebuildPlate()
 	EnsurePlate();
 	if (Content != nullptr)
 	{
-		// The window's own panel, as it laid it out.
-		Plate->SetPadding(FMargin(8.0f));
+		// The window's own panel, as it laid it out (ApplyTheme gives it its padding).
 		Plate->SetContent(Content);
+		ApplyTheme();
 		return;
 	}
-	Plate->SetPadding(FMargin(4.0f));
 	if (Plate->GetContent() != EntryWidth)
 	{
 		Plate->SetContent(EntryWidth);
@@ -166,6 +175,8 @@ void UAcUiContextMenu::RebuildPlate()
 		}
 		UAcUiButton* Button = ItemButtons[Index];
 		Button->SetRole(Item.Role);
+		// An entry stands on the skin's menu row while the skin has one (a Ghost entry's plate otherwise).
+		Button->SetSkinFamily(GAcUiMenuRowFamily, false);
 		Button->SetLabel(Item.Label);
 		Button->SetPayload(Item.Payload);
 		Button->SetIsEnabled(Item.bEnabled);
@@ -197,6 +208,10 @@ void UAcUiContextMenu::ApplyTheme()
 	Paint.Plate.A = 1.0f;
 	Plate->SetBrush(AcUiKitStyle::MakeConfirmationPlate(Paint));
 	Plate->SetBrushColor(FLinearColor::White);
+	// A window's own panel keeps its room; entries sit just inside the skin's frame, else inside the kit's edge.
+	const UAcUiSkinBorder* SkinPlate = Cast<UAcUiSkinBorder>(Plate);
+	const bool bSkinFrame = SkinPlate && SkinPlate->IsSkinDrawn();
+	Plate->SetPadding(FMargin(Content != nullptr ? 8.0f : bSkinFrame ? GAcUiMenuSkinInset : 4.0f));
 	for (UBorder* Rule : Separators)
 	{
 		if (Rule != nullptr)

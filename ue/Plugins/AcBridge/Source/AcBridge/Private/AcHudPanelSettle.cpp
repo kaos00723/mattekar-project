@@ -143,7 +143,8 @@ void UAcHudPanel::TickLayoutSettle(SWidget& Content, const FGeometry& Geometry)
 	LayoutSettleContent = nullptr;
 	RecordSettleWatches(Content, Geometry);
 	LayoutSettleCanvas = Canvas;
-	LayoutSettleFrame = Frame;
+	LayoutSettleFrame = HudResizableRoot != nullptr
+		? FVector2D(HudResizableRoot->GetWidthOverride(), HudResizableRoot->GetHeightOverride()) : FVector2D::ZeroVector;
 	++LayoutSettleCount;
 	LastLayoutSettleSeconds = FPlatformTime::Seconds() - Start;
 }

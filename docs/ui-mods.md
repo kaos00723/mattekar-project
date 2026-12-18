@@ -663,7 +663,7 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
     once and uses `Body` or `Hud`. Read it again when the panel is rebuilt.
   - `GetThemeSchemaVersion()` (pure): the schema version (`AcUiTheme.h`
     `SchemaVersion`). Gate on it before using a token added after version 1 (marked (2)
-    to (11) below).
+    to (14) below).
 - **What is contract:** the token names, what each token is for, and the schema version.
   A token's meaning is the comment on its field in
   [AcUiTheme.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/AcUiTheme.h); those comments
@@ -767,6 +767,14 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
   - `loot.` (13): an item's best cantrip tier, for Interface > Experimental's Color Items by Cantrip (the item
     slot's `SetLootTier` glow, and the item tooltip's name): `minor` (green), `moderate` (teal), `major` (blue),
     `epic` (purple), `legendary` (orange). At least 4.5:1 against the panel, as a tooltip's name is set in it.
+  - `text.` (14): optional per-role typography overrides for HUD and Settings (`title`, `heading`, `body`,
+    `caption`, `button`, `badge`, `windowTitle`, `tab`), each an object `{size, weight, letterSpacing, shadow}`
+    where unset fields (`0`, empty, `-1`, `false`) keep Mattekar's built-in role metric. Read through
+    `GetThemeFont`, not `GetThemeColor`. Shell keeps its own scale.
+  - `size.` (14): optional control and spacing metrics in layout units (`buttonHeight`, `buttonMinWidth`,
+    `buttonPaddingX`, `buttonGap`, `buttonLowHeight`, `buttonTextGap`, `titleBarHeight`, `tabHeight`,
+    `inputHeight`, `inputLowHeight`, `dropdownHeight`, `dropdownRowHeight`, `menuRowHeight`,
+    `questionPaddingX`, `questionPaddingY`); `0` keeps Mattekar's built-in metric.
 - **Theme changes:** the engine subsystem `UAcUiThemeEvents`
   ([AcUiThemeEvents.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/AcUiThemeEvents.h);
   Blueprint: **Get Engine Subsystem**, then bind `OnThemeChanged`) fires after every
@@ -776,7 +784,9 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
   `GetChangeCount()` counts the changes, for a panel that polls instead. A listener that
   changes the theme itself (a reload) is not called back into: that change folds into one
   more broadcast, and no more. C++ listeners use `OnThemeChangedNative()`.
-- **Not yet:** metric tokens.
+- **Theme files vs overlays:** `text.` and `size.` are optional theme-file groups (used by `theme.acui.json`;
+  older v1-v13 files and `theme.classic.json` omit them and keep built-in metrics unchanged). `UAcUiThemeOverlay`
+  assets currently override `Colors` and `Faces`.
 
 **The file** is `ue/Content/Mattekar/UI/Theme/theme.json` (a plain data file, not a
 uasset, staged into the game's pak with `codex_palette.json`, the generated brand
@@ -828,7 +838,13 @@ palette, by `DirectoriesToAlwaysStageAsUFS` in
   style (`/Game/Mattekar/UI/ClassicKit`, from `ue/SourceArt/Mattekar/UI/ClassicKit`; `py -m
   tools.interface_art.classic_kit` checks it). The vital meters, and any piece with no authored texture, are read
   at run time from the player's own game files and kept in memory only; nothing from them is written to disk or
-  ships. `ac.Ui.ClassicArt 0` shows retail's art throughout, to compare. A text field, a
+  ships. `ac.Ui.ClassicArt 0` shows retail's art throughout, to compare. A theme's textured art is its *skin*
+  (#8689): the theme file's top-level `"skin"` names `Content/Mattekar/UI/Theme/skin.<name>.json`, which lists each
+  piece by family and state with its draw (nine-slice, whole, tile), size, margins and glow padding; code asks
+  `AcUiSkin::Find(family, state)` and draws with `AcUiSkin::Draw`, which lets the glow overhang the box without moving
+  layout. Classic's pieces are in `skin.classic.json`; `skin.acui.json` and `/Game/Mattekar/UI/AcuiKit` are generated
+  from gvbz's ACUI by `py -m tools.interface_art.acui_kit build --upstream <clone> --overlay <Mattekar pieces>` (set
+  160; re-run it on a new upstream commit). `ac.Ui.Skin acui|classic|none` forces a skin under any theme. A text field, a
   slider and a horizontal scroll bar keep the kit's drawing. A mod reads the theme in effect only through its tokens. `ac.Ui.Style 0|2` forces one for a
   capture (negative, the default: the player's). Themes are available on every channel in Settings > Interface >
   Choose Theme. Character select offers the picker once after the other first-run prompts; players using Mattekar
@@ -836,7 +852,7 @@ palette, by `DirectoriesToAlwaysStageAsUFS` in
 - `ac.Ui theme reload` re-reads both files and repaints every registered widget without a
   restart (fonts included, so the functional face can be switched live); `ac.Ui theme
   dump` (or `ac_ui` `action=theme op=dump`) prints every colour token's reference and
-  resolved sRGB value, and the `face` group under `faces`.
+  resolved sRGB value, the `face` group under `faces`, and the `text` and `size` groups.
 
 ### Theme overlays
 

@@ -1,6 +1,6 @@
 {
   "schema": "mattekar.ui.theme",
-  "version": 13,
+  "version": 14,
   "skin": "acui",
   "color": {
     "accent": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
@@ -12,15 +12,21 @@
     "negative": {"normal": "#E26054", "highContrast": "#ff8a7e"},
     "info": {"normal": "#82B0FF", "highContrast": "#a8c8ff"},
     "selection": {"normal": "#3a3020", "highContrast": "#5c4a2a"},
-    "selectionEdge": {"normal": "#6DD1FF", "highContrast": "#a0e2ff"},
-    "backdrop": {"normal": "#19140E", "highContrast": "#0f0c08"},
-    "scrim": {"normal": "#19140E@0.35", "highContrast": "#0f0c08@0.55"},
-    "panel": {"normal": "#19140E@0.94", "highContrast": "#0f0c08@0.98"},
-    "panelInset": {"normal": "#120e0a", "highContrast": "#000000"},
-    "panelRaised": {"normal": "#2b2620@0.94", "highContrast": "#1d1a16"}
+    "selectionEdge": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "textHighlight": {"normal": "#6DD1FF@0.35", "highContrast": "#6DD1FF@0.35"},
+    "backdrop": {"normal": "#1A0F0E", "highContrast": "#100908"},
+    "scrim": {"normal": "#1A0F0E@0.35", "highContrast": "#100908@0.55"},
+    "panel": {"normal": "#1A0F0E@0.94", "highContrast": "#100908@0.98"},
+    "panelInset": {"normal": "#120a0a", "highContrast": "#000000"},
+    "panelRaised": {"normal": "#2c2220@0.94", "highContrast": "#1e1716"}
   },
   "meter": {
     "mana": {"normal": "#5696EC", "highContrast": "#86b6ff"}
+  },
+  "chat": {
+    "refusal": {"normal": "#ff7373", "highContrast": "#ff8585"},
+    "combatIncoming": {"normal": "#ff7373", "highContrast": "#ff8585"},
+    "help": {"normal": "#ff7373", "highContrast": "#ff8585"}
   },
   "button": {
     "fill": "#2e2a26",
@@ -32,16 +38,16 @@
     "rowSelectedFill": "#3c3122",
     "focusTint": "#e6f6ff",
     "edge": {"normal": "#907854", "highContrast": "#c8b088"},
-    "rowFill": "#19140E@0.9"
+    "rowFill": "#1A0F0E@0.9"
   },
   "control": {
     "markEdge": "#F9F9F3",
     "placeholder": {"normal": "#8e8a82", "highContrast": "#b8b4aa"},
     "fieldEdge": {"normal": "#907854", "highContrast": "#c8b088"},
-    "trackFill": "#120e0a",
-    "fieldFill": "#120e0a",
-    "checkFill": "#15110c",
-    "checkHoverFill": "#2f2b25"
+    "trackFill": "#120a0a",
+    "fieldFill": "#120a0a",
+    "checkFill": "#160d0c",
+    "checkHoverFill": "#302625"
   },
   "slot": {
     "hoverWash": {"normal": "#F9F9F3@0.08", "highContrast": "#ffffff@0.12"},
@@ -51,7 +57,35 @@
   "face": {
     "display": "quattrocento",
     "prose": "quattrocento",
-    "functional": "quattrocento"
+    "functional": "quattrocento",
+    "chat": "firaSans"
+  },
+  "text": {
+    "title": {"size": 12.75, "weight": "Bold", "letterSpacing": 40, "shadow": true},
+    "windowTitle": {"size": 12.75, "weight": "Bold", "letterSpacing": 40, "shadow": true},
+    "heading": {"size": 13.5, "weight": "Bold", "letterSpacing": 40},
+    "tab": {"size": 13.5, "weight": "Bold", "letterSpacing": 40},
+    "body": {"size": 11.25, "weight": "Regular", "letterSpacing": 15},
+    "button": {"size": 11.25, "weight": "Regular", "letterSpacing": 15, "shadow": true},
+    "caption": {"size": 9.75, "weight": "Regular", "letterSpacing": 0},
+    "badge": {"size": 9.0, "weight": "Bold", "letterSpacing": 0}
+  },
+  "size": {
+    "buttonHeight": 32,
+    "buttonMinWidth": 96,
+    "buttonPaddingX": 16,
+    "buttonGap": 12,
+    "buttonLowHeight": 24,
+    "buttonTextGap": 16,
+    "titleBarHeight": 40,
+    "tabHeight": 34,
+    "inputHeight": 32,
+    "inputLowHeight": 24,
+    "dropdownHeight": 32,
+    "dropdownRowHeight": 28,
+    "menuRowHeight": 28,
+    "questionPaddingX": 18,
+    "questionPaddingY": 16
   },
   "window": {
     "inventory": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},

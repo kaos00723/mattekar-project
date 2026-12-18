@@ -124,9 +124,10 @@ TSharedRef<SWidget> UAcBookWidget::RebuildWidget()
 		PreviousButton->SetRole(EAcUiButtonRole::Secondary);
 		PreviousButton->SetLabel(LOCTEXT("Previous", "Previous"));
 		PreviousButton->OnPayloadClicked().AddUObject(this, &UAcBookWidget::HandlePreviousClicked);
+		const float BottomPad = AcUiKitStyle::FooterBottomExtra();
 		if (UHorizontalBoxSlot* PreviousSlot = Actions->AddChildToHorizontalBox(PreviousButton))
 		{
-			PreviousSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+			PreviousSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
 			PreviousSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		NextButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("BookNext"));
@@ -135,6 +136,7 @@ TSharedRef<SWidget> UAcBookWidget::RebuildWidget()
 		NextButton->OnPayloadClicked().AddUObject(this, &UAcBookWidget::HandleNextClicked);
 		if (UHorizontalBoxSlot* NextSlot = Actions->AddChildToHorizontalBox(NextButton))
 		{
+			NextSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
 			NextSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		WindowChrome->SetFooterActions(Actions);
@@ -175,6 +177,21 @@ void UAcBookWidget::ApplyTheme()
 	if (PageScroll)
 	{
 		AcUiKitStyle::ApplyScrollBar(*PageScroll, AcUiPresentation::IsHighContrast(), EAcUiSurface::Vellum);
+	}
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (PreviousButton)
+	{
+		if (UHorizontalBoxSlot* PreviousSlot = Cast<UHorizontalBoxSlot>(PreviousButton->Slot))
+		{
+			PreviousSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (NextButton)
+	{
+		if (UHorizontalBoxSlot* NextSlot = Cast<UHorizontalBoxSlot>(NextButton->Slot))
+		{
+			NextSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
 	}
 }
 

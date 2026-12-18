@@ -25,6 +25,7 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/UniformGridPanel.h"
@@ -792,6 +793,42 @@ bool FAcInventoryFitsAtMinimumTest::RunTest(const FString& Parameters)
 		for (const float Scale : {1.0f, 1.5f})
 		{
 			AcUiPresentation::SetTextScaleOverride(Scale);
+			// #8710: with Equipment collapsed, at Text Scale 1 the Inventory fits down to its 400x300 registry
+			// minimum; at Text Scale 1.5 the toolbar wraps to three lines and the effective minimum adapts.
+			Inventory->SetEquipmentOpenForTooling(false);
+			Frame->SetWidthOverride(static_cast<float>(Descriptor->MinSize.X));
+			Frame->SetHeightOverride(static_cast<float>(Descriptor->DefaultSize.Y));
+			for (int32 Paint = 0; Paint < 2; ++Paint)
+			{
+				PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+			}
+			const FVector2D CollapsedMin = Inventory->GetEffectiveResizeMinimumSize();
+			if (Scale < 1.25f)
+			{
+				TestTrue(FString::Printf(TEXT("%d px icons, Text Scale %.1f: collapsed minimum reaches 300 (got %.1f)"),
+					Icon, Scale, CollapsedMin.Y), CollapsedMin.Y <= Descriptor->MinSize.Y + 0.5);
+			}
+			Frame->SetHeightOverride(static_cast<float>(CollapsedMin.Y));
+			for (int32 Paint = 0; Paint < 3; ++Paint)
+			{
+				PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+			}
+			const int32 CollapsedRows = FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory);
+			AddInfo(FString::Printf(TEXT("%d px icons, Text Scale %.1f: %d grid rows under the collapsed band (min %.0f)"),
+				Icon, Scale, CollapsedRows, CollapsedMin.Y));
+			TestTrue(FString::Printf(TEXT("%d px icons, Text Scale %.1f: collapsing the band gives the grid a row"), Icon,
+				Scale), CollapsedRows >= 1);
+
+			// With Equipment open, the effective resize minimum guarantees at least one grid row and zero cut-off text.
+			Inventory->SetEquipmentOpenForTooling(TOptional<bool>());
+			Frame->SetHeightOverride(static_cast<float>(Descriptor->DefaultSize.Y));
+			for (int32 Paint = 0; Paint < 2; ++Paint)
+			{
+				PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+			}
+			const FVector2D OpenMin = Inventory->GetEffectiveResizeMinimumSize();
+			Frame->SetWidthOverride(static_cast<float>(OpenMin.X));
+			Frame->SetHeightOverride(static_cast<float>(OpenMin.Y));
 			for (int32 Paint = 0; Paint < 3; ++Paint)
 			{
 				PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
@@ -809,29 +846,10 @@ bool FAcInventoryFitsAtMinimumTest::RunTest(const FString& Parameters)
 					*Run.Text), Run.OverflowPx, 0);
 			}
 			const int32 Rows = FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory);
-			AddInfo(FString::Printf(TEXT("%d px icons, Text Scale %.1f: %d grid rows under the open band"), Icon, Scale, Rows));
-			if (Scale < 1.25f && Icon == AcInventoryWidgetParts::IconSteps[0])
-			{
-				TestTrue(FString::Printf(TEXT("%d px icons, Text Scale %.1f: the grid keeps a row under the open band"), Icon,
-					Scale), Rows >= 1);
-			}
-			else
-			{
-				// Retail's doll is 200 tall: at the minimum window, with larger icons or at Text Scale 1.5 (the
-				// toolbar takes three lines), the open band can leave the grid less than a row (a player who
-				// shrinks the window accepts fitment); collapsing the band gives it back.
-				Inventory->SetEquipmentOpenForTooling(false);
-				for (int32 Paint = 0; Paint < 3; ++Paint)
-				{
-					PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
-				}
-				const int32 CollapsedRows = FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory);
-				AddInfo(FString::Printf(TEXT("%d px icons, Text Scale %.1f: %d grid rows under the collapsed band"), Icon, Scale,
-					CollapsedRows));
-				TestTrue(FString::Printf(TEXT("%d px icons, Text Scale %.1f: collapsing the band gives the grid a row"), Icon,
-					Scale), CollapsedRows >= 1);
-				Inventory->SetEquipmentOpenForTooling(TOptional<bool>());
-			}
+			AddInfo(FString::Printf(TEXT("%d px icons, Text Scale %.1f: %d grid rows under the open band (min %.0f)"),
+				Icon, Scale, Rows, OpenMin.Y));
+			TestTrue(FString::Printf(TEXT("%d px icons, Text Scale %.1f: the grid keeps a row under the open band"), Icon,
+				Scale), Rows >= 1);
 			for (const TObjectPtr<UAcInventoryItemWidget>& ItemSlot : FAcInventoryWidgetTestAccess::Items(*Inventory))
 			{
 				const UAcUiItemSlot* Tile = ItemSlot != nullptr && ItemSlot->GetItemIid() == 0x80000041
@@ -845,6 +863,13 @@ bool FAcInventoryFitsAtMinimumTest::RunTest(const FString& Parameters)
 		}
 	}
 	AcUiPresentation::SetTextScaleOverride(1.0f);
+	// Populate enough items to span at least two rows so content-driven sizing fills out to DefaultSize (#8710).
+	TArray<FAcUiInventoryItem> Crowded = {MakePack(PackIid, TEXT("WMWMWMWMWMWMWMWMWMWMWMWMWMWMWMWM"), 0)};
+	for (int32 Index = 0; Index < 30; ++Index)
+	{
+		Crowded.Add(MakeItem(0x80000050 + Index, *FString::Printf(TEXT("Item %d"), Index), PlayerIid, Index));
+	}
+	Publish(*Domain->GetModel(), Crowded, 8, 13000, 6000);
 	Frame->SetWidthOverride(static_cast<float>(Descriptor->DefaultSize.X));
 	Frame->SetHeightOverride(static_cast<float>(Descriptor->DefaultSize.Y));
 	for (const int32 IconIndex : {0, 1, 2})
@@ -1022,6 +1047,124 @@ bool FAcUiWindowFrameHeaderActionsReachedTest::RunTest(const FString& Parameters
 	});
 	TestTrue(TEXT("the audio and conformance walk visits it"), bVisited);
 	TestFalse(TEXT("it never takes the keyboard"), Settings != nullptr && Settings->GetIsFocusable());
+	return true;
+}
+
+// #8710: Inventory shrinks to its occupied rows without leaving trailing empty rows, keeps >= 14 units
+// of bottom clearance for ACUI's overhanging slot glow, grows up to its default height when items fill
+// the pack while scrolling the overflow, and supports a smaller minimum height when Equipment is collapsed.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInventoryContentDrivenSizingAndMinimumTest,
+	"Mattekar.UI.Inventory.ContentDrivenSizingAndMinimum",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInventoryContentDrivenSizingAndMinimumTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcInventoryWidgetTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the painted sizing checks are skipped"));
+		return true;
+	}
+	FHudLayoutTestViewport Viewport;
+	UAcInventoryDomain* Domain = nullptr;
+	UAcUiWindowManager* WindowManager = nullptr;
+	UAcInventoryWidget* Inventory = OpenInventory(*this, Viewport, Domain, WindowManager);
+	if (Inventory == nullptr)
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Inventory->RemoveFromParent(); };
+	const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(TEXT("Inventory"));
+	USizeBox* Frame = Find<USizeBox>(*Inventory, TEXT("InventoryFrame"));
+	UScrollBox* ItemScroll = Find<UScrollBox>(*Inventory, TEXT("InventoryItemScroll"));
+	UUniformGridPanel* ItemGrid = Find<UUniformGridPanel>(*Inventory, TEXT("InventoryItemGrid"));
+	if (!TestTrue(TEXT("the Inventory exposes frame, scroll box and grid"),
+		Descriptor != nullptr && Frame != nullptr && ItemScroll != nullptr && ItemGrid != nullptr))
+	{
+		return false;
+	}
+
+	const auto PaintSettled = [&Viewport]()
+	{
+		for (int32 Pass = 0; Pass < 4; ++Pass)
+		{
+			PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+		}
+	};
+
+	// Two items fit in one row: Inventory shrinks well below its 680-unit default height.
+	Publish(*Domain->GetModel(), {MakeItem(0x80000100, TEXT("Pyreal"), PlayerIid, 0, 10),
+		MakeItem(0x80000101, TEXT("Potion"), PlayerIid, 1, 3)});
+	PaintSettled();
+	const float OneRowHeight = Frame->GetHeightOverride();
+	TestTrue(FString::Printf(TEXT("one occupied row shrinks well below DefaultSize (%.1f < %.1f)"),
+		OneRowHeight, Descriptor->DefaultSize.Y - 120.0), OneRowHeight < static_cast<float>(Descriptor->DefaultSize.Y) - 120.0f);
+	TestEqual(TEXT("one occupied row shows one grid row (no extra trailing empty rows)"),
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory), 1);
+	const UScrollBoxSlot* GridScrollSlot = Cast<UScrollBoxSlot>(ItemGrid->Slot);
+	TestTrue(TEXT("grid bottom padding keeps >= 14 units for ACUI's slot glow"),
+		GridScrollSlot != nullptr && GridScrollSlot->GetPadding().Bottom >= AcInventoryWidgetParts::SlotBottomPadding - 0.1f);
+
+	// 48 items span many rows: Inventory grows up to DefaultSize.Y and scrolls the rest.
+	TArray<FAcUiInventoryItem> Many;
+	Many.Reserve(48);
+	for (int32 Index = 0; Index < 48; ++Index)
+	{
+		Many.Add(MakeItem(0x80000200 + Index, *FString::Printf(TEXT("Item %d"), Index), PlayerIid, Index));
+	}
+	Publish(*Domain->GetModel(), Many);
+	PaintSettled();
+	const float ManyHeight = Frame->GetHeightOverride();
+	TestTrue(FString::Printf(TEXT("many items grow taller than one row (%.1f > %.1f)"), ManyHeight, OneRowHeight + 80.0f),
+		ManyHeight > OneRowHeight + 80.0f);
+	TestTrue(FString::Printf(TEXT("height caps at DefaultSize.Y (%.1f <= %.1f)"), ManyHeight, Descriptor->DefaultSize.Y),
+		ManyHeight <= static_cast<float>(Descriptor->DefaultSize.Y) + 0.5f);
+	TestTrue(FString::Printf(TEXT("overflow items scroll (end %.1f > 1)"), ItemScroll->GetScrollOffsetOfEnd()),
+		ItemScroll->GetScrollOffsetOfEnd() > 1.0f);
+
+	// Collapsing Equipment lowers the effective resize minimum to the 300-unit registry minimum,
+	// and shrinking to that minimum keeps the grid scrollable; re-expanding Equipment grows the
+	// window back up so at least one grid row stays visible.
+	Inventory->SetEquipmentOpenForTooling(false);
+	PaintSettled();
+	const FVector2D CollapsedMin = Inventory->GetEffectiveResizeMinimumSize();
+	TestTrue(FString::Printf(TEXT("collapsed minimum is smaller than legacy 440 (%.1f <= 300)"), CollapsedMin.Y),
+		CollapsedMin.Y <= 300.5);
+	FAcLayoutEntry SizedEntry;
+	SizedEntry.bHasSize = true;
+	SizedEntry.Size = FVector2D(Descriptor->DefaultSize.X, CollapsedMin.Y);
+	Inventory->ApplyLayoutEntry(&SizedEntry);
+	PaintSettled();
+	TestTrue(TEXT("at collapsed minimum, the grid keeps at least one row and scrolls"),
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory) >= 1 && ItemScroll->GetScrollOffsetOfEnd() > 1.0f);
+	Inventory->SetEquipmentOpenForTooling(TOptional<bool>());
+	PaintSettled();
+	TestTrue(FString::Printf(TEXT("re-expanding Equipment from 300 grows back to keep a row (height %.1f, rows %d)"),
+		Frame->GetHeightOverride(), FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory)),
+		Frame->GetHeightOverride() >= 400.0f && FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory) >= 1);
+
+	// Re-expanding Equipment from 300px at Text Scale 1.5 and 64px icons (where open chrome itself exceeds
+	// the 396px fallback) must step past 396 until ItemScroll is measurable, then settle at >= effective min.
+	const TOptional<float> PriorScale = AcUiPresentation::GetTextScaleOverride();
+	ON_SCOPE_EXIT { AcUiPresentation::SetTextScaleOverride(PriorScale); };
+	AcUiPresentation::SetTextScaleOverride(1.5f);
+	FAcInventoryWidgetTestAccess::ChooseIconSize(*Inventory, 2);
+	Inventory->SetEquipmentOpenForTooling(false);
+	Inventory->ApplyLayoutEntry(&SizedEntry);
+	PaintSettled();
+	Inventory->SetEquipmentOpenForTooling(TOptional<bool>());
+	for (int32 Pass = 0; Pass < 6; ++Pass)
+	{
+		PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+	}
+	const double LargeEffectiveMin = Inventory->GetEffectiveResizeMinimumSize().Y;
+	TestTrue(FString::Printf(TEXT("large text/icon open minimum exceeds 450 (got %.1f)"), LargeEffectiveMin),
+		LargeEffectiveMin > 450.0);
+	TestTrue(FString::Printf(TEXT("re-expanding from 300 at 1.5x/64px reaches effective min (%.1f >= %.1f, rows %d)"),
+		Frame->GetHeightOverride(), LargeEffectiveMin, FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory)),
+		Frame->GetHeightOverride() >= static_cast<float>(LargeEffectiveMin) - 0.5f &&
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Inventory) >= 1);
 	return true;
 }
 

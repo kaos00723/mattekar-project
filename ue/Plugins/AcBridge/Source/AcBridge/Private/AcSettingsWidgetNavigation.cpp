@@ -151,7 +151,7 @@ void UAcSettingsWidget::ShowSettingsPage()
 		}
 	}
 	SettingsRows = Rows;
-	if (SettingsTitle) { SettingsTitle->SetText(Page->Title); }
+	if (SettingsTitle) { AcSettingsWidgetPrivate::RegisterHeadingText(SettingsTitle, Page->Title); }
 	ResetFocusLists();
 	for (const TWeakObjectPtr<UButton>& Button : Page->FocusButtons)
 	{
@@ -344,6 +344,7 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("NameplateEffectIconSize")) { Target = NameplateEffectIconSizeSlider; }
 	else if (SettingId == TEXT("LowHealthWarning")) { Target = LowHealthWarningCheckBox; }
 	else if (SettingId == TEXT("ItemTooltipComparison")) { Target = ItemTooltipComparisonCheckBox; }
+	else if (SettingId == TEXT("ExaminePreview")) { Target = ExaminePreviewCheckBox; }
 	else if (SettingId == TEXT("ColorItemsByCantrip")) { Target = ColorItemsByCantripCheckBox; }
 	else if (SettingId == TEXT("RecklessnessOnMissile")) { Target = RecklessnessOnMissileCheckBox; }
 	else if (SettingId == TEXT("DungeonMapRevealAll")) { Target = DungeonMapRevealAllCheckBox; }

@@ -46,6 +46,65 @@
       "setups": {
         "0x0200173C": ["0x32000751", "0x32000977", "0x3200092D", "0x3200095D", "0x32000979", "0x3200097A", "0x3200097B"]
       }
+    },
+    {
+      "name": "paradoxolthoi",
+      "creature": "Paradox-touched Olthoi Eviscerator, Ripper, Warrior, Noble, Slasher, Sentinel (default scripts 0x33001143, 0x33001146, 0x3300114C, 0x3300114D, 0x3300114E): orbiting violet/cyan singularity rift threads and micro-shards",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureParadoxAura.NS_AcCreatureParadoxAura",
+      "tint": "#A838FF",
+      "height_cm": 235,
+      "radius_cm": 90,
+      "setups": {
+        "0x020016FA": ["0x320004FC", "0x320004FD", "0x32000799"],
+        "0x020016FD": ["0x320006B5", "0x320006B6", "0x32000799"],
+        "0x02001707": ["0x320006B5", "0x320006B6", "0x32000799"],
+        "0x0200170A": ["0x32000799"],
+        "0x0200170B": ["0x320006B5", "0x320006B6", "0x32000799"]
+      }
+    },
+    {
+      "name": "paradoxolthoiflyer",
+      "creature": "Paradox-touched Olthoi Lacerator, Lancer, Flyer Nymph (default script 0x33001145)",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureParadoxAura.NS_AcCreatureParadoxAura",
+      "tint": "#A838FF",
+      "height_cm": 310,
+      "radius_cm": 115,
+      "setups": {
+        "0x020016FC": ["0x320006B5", "0x320006B6", "0x32000799"]
+      }
+    },
+    {
+      "name": "paradoxolthoiqueen",
+      "creature": "Paradox-touched Olthoi Queen (default script 0x33001150)",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureParadoxAura.NS_AcCreatureParadoxAura",
+      "tint": "#A838FF",
+      "height_cm": 370,
+      "radius_cm": 140,
+      "setups": {
+        "0x0200170D": ["0x320004FC", "0x320004FD", "0x3200052C", "0x32000798"]
+      }
+    },
+    {
+      "name": "paradoxolthoigrub",
+      "creature": "Paradox-touched Olthoi Grubs (default script 0x33001144)",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureParadoxAura.NS_AcCreatureParadoxAura",
+      "tint": "#A838FF",
+      "height_cm": 90,
+      "radius_cm": 60,
+      "setups": {
+        "0x020016FB": ["0x320004FC", "0x320004FD", "0x32000880"]
+      }
+    },
+    {
+      "name": "paradoxolthoiegg",
+      "creature": "Paradox-touched Olthoi Egg (default script 0x3300114B)",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureParadoxAura.NS_AcCreatureParadoxAura",
+      "tint": "#A838FF",
+      "height_cm": 95,
+      "radius_cm": 45,
+      "setups": {
+        "0x02001706": ["0x320004FC", "0x320004FD", "0x32000799"]
+      }
     }
   ]
 }

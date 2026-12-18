@@ -1,9 +1,11 @@
 #include "AcMenuBarWidget.h"
 
 #include "AcBridgeLog.h"
+#include "AcTextStyle.h"
 #include "AcUiHudZones.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitTypes.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -98,6 +100,7 @@ TSharedRef<SWidget> UAcMenuBarWidget::RebuildWidget()
 		FAcUiHudZoneSlot Zone;
 		AcUiHudZones::FindSlot(GetHudPanelId(), AcUiHudZones::GReferenceViewport, Zone);
 		USizeBox* Frame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("MenuBarFrame"));
+		BarFrame = Frame;
 		Frame->SetWidthOverride(static_cast<float>(Zone.Reserved.X));
 		Frame->SetHeightOverride(static_cast<float>(Zone.Reserved.Y));
 		Frame->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -111,6 +114,7 @@ TSharedRef<SWidget> UAcMenuBarWidget::RebuildWidget()
 		// One row (#2247): square buttons a gap apart, filling the zone's width; the stance button first, at the
 		// mouse end (#7432), then the panels.
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MenuBarRow"));
+		BarRow = Row;
 		Row->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		Frame->AddChild(Row);
 		const auto AddCell = [Row](UWidget* Cell, bool bFirst)
@@ -140,9 +144,61 @@ TSharedRef<SWidget> UAcMenuBarWidget::RebuildWidget()
 		}
 	}
 	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	ApplyThemeSpacing();
 	Paint();
 	PaintStance();
 	return Built;
+}
+
+void UAcMenuBarWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	ApplyThemeSpacing();
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyThemeSpacing();
+		});
+	}
+}
+
+void UAcMenuBarWidget::NativeDestruct()
+{
+	if (PresentationRefreshHandle.IsValid())
+	{
+		AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+		PresentationRefreshHandle.Reset();
+	}
+	Super::NativeDestruct();
+}
+
+void UAcMenuBarWidget::ApplyThemeSpacing()
+{
+	// #8689: ACUI gems carry soft glow overhang; give them breathing room so adjacent hover glows do not collide,
+	// while keeping Mattekar and Classic on exact ButtonGap (3u) and zone width (348u).
+	static constexpr float AcuiGemGap = 6.0f;
+	const bool bSkinGem = AcUiKitSkin::HasFamily(TEXT("gem"));
+	const float Gap = bSkinGem ? AcuiGemGap : ButtonGap;
+	if (BarRow)
+	{
+		const int32 Count = BarRow->GetChildrenCount();
+		for (int32 Index = 1; Index < Count; ++Index)
+		{
+			if (UWidget* Child = BarRow->GetChildAt(Index))
+			{
+				if (UHorizontalBoxSlot* CellSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				{
+					CellSlot->SetPadding(FMargin(Gap, 0.0f, 0.0f, 0.0f));
+				}
+			}
+		}
+		if (BarFrame && Count > 0)
+		{
+			const float Width = static_cast<float>(Count) * ButtonSize + static_cast<float>(Count - 1) * Gap;
+			BarFrame->SetWidthOverride(Width);
+		}
+	}
 }
 
 UWidget* UAcMenuBarWidget::BuildSquareButton(FName ButtonName, UAcUiButton*& OutButton)
@@ -174,6 +230,21 @@ UWidget* UAcMenuBarWidget::BuildButton(const FAcMenuBarEntry& Entry)
 	UAcUiButton* Button = nullptr;
 	UWidget* Box = BuildSquareButton(Entry.ButtonName, Button);
 	Button->SetImageLabel(LoadGlyph(Entry), GlyphSize);
+	// #8689: under a skin with a sign for the panel (ACUI's target-window gems), the sign over the gem.
+	static const TPair<FName, FName> Signs[] = {
+		{TEXT("CharacterSheet"), TEXT("sym_character_xs")},
+		{TEXT("Magic"), TEXT("sym_spells_xs")},
+		{TEXT("Social"), TEXT("sym_community_xs")},
+		{TEXT("Map"), TEXT("sym_world_xs")},
+		{TEXT("SystemMenu"), TEXT("sym_settings_xs")},
+	};
+	for (const TPair<FName, FName>& Sign : Signs)
+	{
+		if (Sign.Key == Entry.PanelId)
+		{
+			Button->SetSkinSign(Sign.Value);
+		}
+	}
 	// #2318: a "Name (Key)" tooltip fits its words, with no minimum width.
 	Button->SetTooltip(Entry.Label, true);
 	Button->SetAccessibleLabel(Entry.Label);

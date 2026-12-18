@@ -23,6 +23,9 @@ public:
 	 */
 	void SetFitsWidthOnly(bool bInFitsWidthOnly);
 
+	/** #8689: vertical nudge in layout units (+Y down) applied after centring (cap-height centring under ACUI). */
+	void SetVerticalOffset(float InVerticalOffset);
+
 	//~ UVisual
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 
@@ -34,4 +37,5 @@ protected:
 private:
 	TSharedPtr<SAcUiLabelFit> MyFit;
 	bool bFitsWidthOnly = false;
+	float VerticalOffset = 0.0f;
 };

@@ -5,6 +5,8 @@
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
+#include "Kit/AcUiSkinScrollBar.h"
 
 #include "Brushes/SlateImageBrush.h"
 #include "Components/ScrollBox.h"
@@ -139,7 +141,12 @@ namespace AcUiKitStyle
 		FButtonPaint Paint;
 		Paint.Label = Palette(EAcPaletteRole::Text);
 		Paint.LabelHovered = Paint.Label;
-		Paint.LabelDisabled = Palette(EAcPaletteRole::TextMuted);
+		// #8689: ACUI skinned controls skip Slate's DisabledEffect double-dim and paint ink_disabled (#7D7A73) directly.
+		static const FName AcuiSkinName(TEXT("acui"));
+		Paint.LabelDisabled = !bHighContrast && AcUiTheme::Get().Skin == AcuiSkinName &&
+			AcUiKitSkin::HasFamily(TEXT("button_red"))
+			? FLinearColor::FromSRGBColor(FColor(0x7D, 0x7A, 0x73))
+			: Palette(EAcPaletteRole::TextMuted);
 		if (Role == EAcUiButtonRole::Ghost || Role == EAcUiButtonRole::Icon)
 		{
 			// No plate at rest; the raised plate under the pointer, a step darker while pressed.
@@ -224,16 +231,38 @@ namespace AcUiKitStyle
 			Style.SetPressedForeground(Lit);
 		}
 		using namespace AcUiKitMetrics;
+		const float ThemePadX = AcUiTheme::Get().Refs.Size.ButtonPaddingX;
+		const bool bPlatedWord = Role == EAcUiButtonRole::Primary || Role == EAcUiButtonRole::Secondary ||
+			Role == EAcUiButtonRole::Destructive;
+		const float WordPadX = bPlatedWord && ThemePadX > 0.0f ? ThemePadX : ButtonPaddingX;
 		const FMargin Padding = Role == EAcUiButtonRole::Swatch
 			? FMargin(SwatchInset)
 			: Role == EAcUiButtonRole::Icon
 			? FMargin(IconPaddingX, IconPaddingTop, IconPaddingX, IconPaddingBottom)
 			: Role == EAcUiButtonRole::Compact
 			? FMargin(CompactPaddingX, CompactPaddingTop, CompactPaddingX, CompactPaddingBottom)
-			: FMargin(ButtonPaddingX, ButtonPaddingY);
+			: FMargin(WordPadX, ButtonPaddingY);
 		Style.SetNormalPadding(Padding);
 		Style.SetPressedPadding(Padding);
 		return Style;
+	}
+
+	float ButtonGap()
+	{
+		const float ThemeGap = AcUiTheme::Get().Refs.Size.ButtonGap;
+		return ThemeGap > 0.0f ? ThemeGap : AcUiKitMetrics::ConfirmationButtonGap;
+	}
+
+	float ButtonTextGap()
+	{
+		const float ThemeGap = AcUiTheme::Get().Refs.Size.ButtonTextGap;
+		return ThemeGap > 0.0f ? ThemeGap : AcUiKitMetrics::ConfirmationButtonGap;
+	}
+
+	float FooterBottomExtra()
+	{
+		// ACUI sets size.questionPaddingY (16); Mattekar and Classic leave it 0 so their layout stays pixel-identical.
+		return AcUiTheme::Get().Refs.Size.QuestionPaddingY > 0.0f ? 10.0f : 0.0f;
 	}
 
 	bool ApplyClassicTitleBarControl(FButtonStyle& Style, bool bToggled, bool bHighContrast)
@@ -302,7 +331,10 @@ namespace AcUiKitStyle
 		Paint.HoverEdge = FMath::Lerp(Paint.Edge, Paint.FocusEdge, AcUiKitMetrics::FieldHoverEdgeMix);
 		Paint.Text = AcTextStyle::PaletteColor(EAcPaletteRole::Text, bHighContrast);
 		Paint.Placeholder = Theme.Get(TEXT("control.placeholder"), bHighContrast);
-		Paint.TextSelection = AcTextStyle::PaletteColor(EAcPaletteRole::Selection, bHighContrast);
+		// #8689: ACUI uses #6DD1FF at 35% (color.textHighlight) for selected input text (02_colors.md:14).
+		Paint.TextSelection = AcUiTheme::GetStyle() == EAcUiStyle::Acui
+			? Theme.Get(TEXT("color.textHighlight"), bHighContrast)
+			: AcTextStyle::PaletteColor(EAcPaletteRole::Selection, bHighContrast);
 		return Paint;
 	}
 
@@ -478,6 +510,10 @@ namespace AcUiKitStyle
 
 	FLinearColor ListHeaderRule(bool bHighContrast)
 	{
+		if (AcUiTheme::GetStyle() == EAcUiStyle::Acui)
+		{
+			return AcUiTheme::Get().Get(TEXT("control.fieldEdge"), bHighContrast);
+		}
 		return WithAlpha(AcTextStyle::PaletteColor(EAcPaletteRole::TextMuted, bHighContrast),
 			AcUiKitMetrics::ListHeaderRuleAlpha);
 	}
@@ -498,25 +534,63 @@ namespace AcUiKitStyle
 
 	float CheckBoxBoxSize(EAcUiCheckBoxSize Size)
 	{
+		if (const AcUiSkin::FPiece* Piece = AcUiSkin::Find(AcUiKitSkin::CheckFamily(EAcUiCheckBoxLook::Check)))
+		{
+			const FVector2D Box = Piece->GetBoxSize();
+			if (Box.Y > 0.0)
+			{
+				return FMath::RoundToFloat(static_cast<float>(Box.Y));
+			}
+		}
 		return Size == EAcUiCheckBoxSize::Large ? AcUiKitMetrics::CheckBoxLargeSize : AcUiKitMetrics::CheckBoxSize;
 	}
 
-	FCheckBoxStyle MakeCheckBoxStyle(const FCheckBoxPaint& Paint, EAcUiCheckBoxSize BoxSize)
+	FVector2D CheckBoxBoxExtent(EAcUiCheckBoxSize Size, EAcUiCheckBoxLook Look)
+	{
+		if (const AcUiSkin::FPiece* Piece = AcUiSkin::Find(AcUiKitSkin::CheckFamily(Look)))
+		{
+			// #8689: under a skinned theme (ACUI), size check/radio (20x20) and toggle (40x22) from the piece's own box.
+			const FVector2D Box = Piece->GetBoxSize();
+			if (Box.X > 0.0 && Box.Y > 0.0)
+			{
+				return FVector2D(FMath::RoundToFloat(static_cast<float>(Box.X)),
+					FMath::RoundToFloat(static_cast<float>(Box.Y)));
+			}
+		}
+		const float Side = CheckBoxBoxSize(Size);
+		return FVector2D(Look == EAcUiCheckBoxLook::Toggle ? FMath::RoundToFloat(Side * AcUiKitMetrics::ToggleWidthShare)
+			: Side, Side);
+	}
+
+	FCheckBoxStyle MakeCheckBoxStyle(const FCheckBoxPaint& Paint, EAcUiCheckBoxSize BoxSize, EAcUiCheckBoxLook Look)
 	{
 		using namespace AcUiKitMetrics;
 		using AcUiKitStyleDetail::MakeCheckBoxPlate;
 		const float Side = CheckBoxBoxSize(BoxSize);
-		const FSlateBrush Box = MakeCheckBoxPlate(Paint.BoxFill, Paint.BoxEdge, CheckBoxEdgeWidth, Side);
-		const FSlateBrush BoxHovered = MakeCheckBoxPlate(Paint.BoxHoverFill, Paint.BoxHoverEdge, CheckBoxHoverEdgeWidth,
-			Side);
+		const auto MakeBox = [&Paint, Side, BoxSize, Look](const FLinearColor& Fill, const FLinearColor& Edge, float EdgeWidth)
+		{
+			if (Look == EAcUiCheckBoxLook::Check)
+			{
+				return MakeCheckBoxPlate(Fill, Edge, EdgeWidth, Side);
+			}
+			// #8689: a radio's round box, a toggle's pill-shaped track.
+			FSlateBrush Round = MakePlate(Fill, Edge, EdgeWidth * Side / CheckBoxSize, Side * 0.5f);
+			Round.ImageSize = CheckBoxBoxExtent(BoxSize, Look);
+			return Round;
+		};
+		const FSlateBrush Box = MakeBox(Paint.BoxFill, Paint.BoxEdge, CheckBoxEdgeWidth);
+		const FSlateBrush BoxHovered = MakeBox(Paint.BoxHoverFill, Paint.BoxHoverEdge, CheckBoxHoverEdgeWidth);
 		// The engine's white check glyph (the one its own Slate styles draw), tinted; nothing
 		// over the box while unchecked. Both are the box's size, so the box stays that size and
-		// the mark scales with it.
-		const FVector2D Size(Side, Side);
-		const FSlateImageBrush Mark(FPaths::EngineContentDir() / TEXT("Slate/Common/Check.png"), Size,
-			FSlateColor(Paint.Mark));
+		// the mark scales with it. A radio's dot and a toggle's knob are painted over the box instead
+		// (MakeCheckBoxMark).
+		const FVector2D Size = CheckBoxBoxExtent(BoxSize, Look);
 		FSlateBrush None = AcUiKitStyleDetail::MakeNoPlate();
 		None.ImageSize = Size;
+		const FSlateBrush Mark = Look == EAcUiCheckBoxLook::Check
+			? FSlateBrush(FSlateImageBrush(FPaths::EngineContentDir() / TEXT("Slate/Common/Check.png"), Size,
+				FSlateColor(Paint.Mark)))
+			: None;
 		FCheckBoxStyle Style;
 		Style.SetCheckBoxType(ESlateCheckBoxType::CheckBox);
 		Style.SetBackgroundImage(Box);
@@ -542,8 +616,9 @@ namespace AcUiKitStyle
 		Style.SetCheckedPressedForegroundColor(White);
 		Style.SetUndeterminedForegroundColor(White);
 		Style.SetPadding(FMargin(CheckBoxLabelGap, 0.0f, 0.0f, 0.0f));
-		const FSlateBrush* Unchecked = AcUiClassicArt::FindCheckBox(false);
-		const FSlateBrush* Checked = AcUiClassicArt::FindCheckBox(true);
+		// Classic's gems are round: a check box or a radio, never a toggle's track.
+		const FSlateBrush* Unchecked = Look != EAcUiCheckBoxLook::Toggle ? AcUiClassicArt::FindCheckBox(false) : nullptr;
+		const FSlateBrush* Checked = Look != EAcUiCheckBoxLook::Toggle ? AcUiClassicArt::FindCheckBox(true) : nullptr;
 		if (Unchecked && Checked)
 		{
 			// #7636 Classic: retail's own boxes, each the whole box, at the kit box's size.
@@ -565,7 +640,44 @@ namespace AcUiKitStyle
 			Style.SetUndeterminedHoveredImage(Off);
 			Style.SetUndeterminedPressedImage(Off);
 		}
+		if (AcUiKitSkin::HasFamily(AcUiKitSkin::CheckFamily(Look)))
+		{
+			// #8689: the skin's piece draws the whole box in each state (SAcUiCheckBox); the style keeps its size only.
+			Style.SetBackgroundImage(None);
+			Style.SetBackgroundHoveredImage(None);
+			Style.SetBackgroundPressedImage(None);
+			Style.SetUncheckedImage(None);
+			Style.SetUncheckedHoveredImage(None);
+			Style.SetUncheckedPressedImage(None);
+			Style.SetCheckedImage(None);
+			Style.SetCheckedHoveredImage(None);
+			Style.SetCheckedPressedImage(None);
+			Style.SetUndeterminedImage(None);
+			Style.SetUndeterminedHoveredImage(None);
+			Style.SetUndeterminedPressedImage(None);
+		}
 		return Style;
+	}
+
+	TOptional<FCheckBoxMark> MakeCheckBoxMark(const FCheckBoxPaint& Paint, EAcUiCheckBoxLook Look)
+	{
+		if (Look == EAcUiCheckBoxLook::Check || AcUiKitSkin::HasFamily(AcUiKitSkin::CheckFamily(Look)))
+		{
+			return {};
+		}
+		if (Look == EAcUiCheckBoxLook::Radio && AcUiClassicArt::FindCheckBox(false) && AcUiClassicArt::FindCheckBox(true))
+		{
+			// Classic's gem shows the choice itself.
+			return {};
+		}
+		FCheckBoxMark Mark;
+		Mark.Look = Look;
+		// A circle, white, tinted On or Off as it is painted.
+		Mark.Dot = MakePlate(FLinearColor::White, FLinearColor::Transparent, 0.0f, 0.0f);
+		Mark.Dot.OutlineSettings.RoundingType = ESlateBrushRoundingType::HalfHeightRadius;
+		Mark.On = Look == EAcUiCheckBoxLook::Radio ? Paint.Mark : Paint.BoxHoverEdge;
+		Mark.Off = Paint.BoxEdge;
+		return Mark;
 	}
 
 	FSliderPaint ResolveSlider(bool bHighContrast)
@@ -600,20 +712,67 @@ namespace AcUiKitStyle
 			return Sized(MakePlate(Fill, Edge, SliderEdgeWidth, SliderTrackRadius), SliderTrackBrushSize,
 				SliderTrackBrushSize);
 		};
-		const float HoverWidth = SliderThumbWidth + SliderThumbHoverGrowth;
-		const float HoverHeight = SliderThumbHeight + SliderThumbHoverGrowth;
+		float ThumbWidth = SliderThumbWidth;
+		float ThumbHeight = SliderThumbHeight;
+		float HoverWidth = SliderThumbWidth + SliderThumbHoverGrowth;
+		float HoverHeight = SliderThumbHeight + SliderThumbHoverGrowth;
+		if (AcUiSkin::Find(TEXT("slider_track")))
+		{
+			if (const AcUiSkin::FPiece* Handle = AcUiSkin::Find(TEXT("slider_handle"),
+				AcUiKitSkin::HeldState(AcUiKitSkin::EInteraction::Ready)))
+			{
+				// #8689: ACUI slider_handle is 14x22 and does not resize on hover (hover adds glow overhang only).
+				const FVector2D Box = Handle->GetBoxSize();
+				if (Box.X > 0.0 && Box.Y > 0.0)
+				{
+					ThumbWidth = FMath::RoundToFloat(static_cast<float>(Box.X));
+					ThumbHeight = FMath::RoundToFloat(static_cast<float>(Box.Y));
+					HoverWidth = ThumbWidth;
+					HoverHeight = ThumbHeight;
+				}
+			}
+		}
 		FSliderStyle Style;
 		Style.SetNormalBarImage(Track(Paint.Track, Paint.TrackEdge));
 		Style.SetHoveredBarImage(Track(Paint.TrackHover, Paint.TrackHoverEdge));
 		Style.SetDisabledBarImage(Track(Paint.TrackDisabled, Paint.TrackDisabledEdge));
 		Style.SetNormalThumbImage(Sized(MakePlate(Paint.Thumb, Paint.ThumbEdge, SliderEdgeWidth, SliderThumbRadius),
-			SliderThumbWidth, SliderThumbHeight));
+			ThumbWidth, ThumbHeight));
 		Style.SetHoveredThumbImage(Sized(MakePlate(Paint.ThumbHover, Paint.ThumbEdge, SliderEdgeWidth,
 			SliderThumbRadius), HoverWidth, HoverHeight));
 		Style.SetDisabledThumbImage(Sized(MakePlate(Paint.ThumbDisabled, FLinearColor::Transparent, 0.0f,
-			SliderThumbRadius), SliderThumbWidth, SliderThumbHeight));
+			SliderThumbRadius), ThumbWidth, ThumbHeight));
 		Style.SetBarThickness(SliderTrackThickness);
 		return Style;
+	}
+
+	/**
+	 * #8689: the skin's standard upright scroll bar (ACUI's gold thumb in its blue track), its glow cut away since a scroll
+	 * bar's style cannot draw outside its slot; a lying bar keeps the kit's thumb (the style has one thumb for both). False,
+	 * with Style untouched, without the pieces.
+	 */
+	static bool ApplySkinScrollBar(FScrollBarStyle& Style)
+	{
+		using AcUiKitSkin::EInteraction;
+		using AcUiKitSkin::HeldState;
+		using AcUiKitSkin::MakeBoxedBrush;
+		const AcUiSkin::FPiece* Track = AcUiSkin::Find(TEXT("scroll_track"));
+		const AcUiSkin::FPiece* Thumb = AcUiSkin::Find(TEXT("scroll_thumb"), HeldState(EInteraction::Ready));
+		if (!Track || !Thumb)
+		{
+			return false;
+		}
+		const auto ThumbIn = [](const TCHAR* Family, EInteraction Interaction, const AcUiSkin::FPiece& Fallback)
+		{
+			const AcUiSkin::FPiece* Piece = AcUiSkin::Find(Family, HeldState(Interaction));
+			return MakeBoxedBrush(Piece ? *Piece : Fallback);
+		};
+		Style.SetVerticalBackgroundImage(MakeBoxedBrush(*Track));
+		Style.SetNormalThumbImage(MakeBoxedBrush(*Thumb));
+		Style.SetHoveredThumbImage(ThumbIn(TEXT("scroll_thumb"), EInteraction::Hover, *Thumb));
+		Style.SetDraggedThumbImage(ThumbIn(TEXT("scroll_thumb"), EInteraction::Pressed, *Thumb));
+		Style.SetThickness(static_cast<float>(Track->GetBoxSize().X));
+		return true;
 	}
 
 	FScrollBarStyle MakeScrollBarStyle(bool bHighContrast, EAcUiSurface Surface)
@@ -642,6 +801,10 @@ namespace AcUiKitStyle
 		Style.SetDraggedThumbImage(Thumb(AcTextStyle::PaletteColor(bVellum ? EAcPaletteRole::DocumentLink
 			: EAcPaletteRole::Accent, bHighContrast)));
 		Style.SetThickness(AcUiKitMetrics::ListScrollBarThickness);
+		if (!bVellum && ApplySkinScrollBar(Style))
+		{
+			return Style;
+		}
 		using AcUiClassicArt::EControlState;
 		const FSlateBrush* Track = bVellum ? nullptr : AcUiClassicArt::FindScrollTrack();
 		const FSlateBrush* ThumbArt = Track ? AcUiClassicArt::FindScrollThumb(EControlState::Normal) : nullptr;
@@ -661,16 +824,59 @@ namespace AcUiKitStyle
 
 	float ScrollBarThickness(EAcUiSurface Surface)
 	{
+		if (const AcUiSkin::FPiece* Track = Surface == EAcUiSurface::Panel ? AcUiSkin::Find(TEXT("scroll_track")) : nullptr;
+			Track && AcUiSkin::Find(TEXT("scroll_thumb")))
+		{
+			// #8689: the skin's bar keeps its own width (ACUI's 14).
+			return static_cast<float>(Track->GetBoxSize().X);
+		}
 		const FSlateBrush* Thumb = Surface == EAcUiSurface::Panel
 			? AcUiClassicArt::FindScrollThumb(AcUiClassicArt::EControlState::Normal) : nullptr;
 		return Thumb && AcUiClassicArt::FindScrollTrack() ? static_cast<float>(Thumb->ImageSize.X)
 			: AcUiKitMetrics::ListScrollBarThickness;
 	}
 
-	void ApplyScrollBar(UScrollBox& ScrollBox, bool bHighContrast, EAcUiSurface Surface)
+	void ApplyScrollBar(UScrollBox& ScrollBox, bool bHighContrast, EAcUiSurface Surface, EAcUiScrollLook Look)
 	{
+		if (Surface == EAcUiSurface::Panel && ApplyScrollBarSkin(ScrollBox, Look))
+		{
+			return;
+		}
+		AcUiSkinScrollBar::Unwatch(ScrollBox);
 		ScrollBox.SetWidgetBarStyle(MakeScrollBarStyle(bHighContrast, Surface));
 		ScrollBox.SetScrollbarThickness(FVector2D(ScrollBarThickness(Surface)));
+	}
+
+	FScrollBarStyle MakeSkinScrollBarNoDrawStyle()
+	{
+		const float Thickness = ScrollBarThickness(EAcUiSurface::Panel);
+		const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+		FScrollBarStyle Style;
+		Style.SetVerticalBackgroundImage(None);
+		Style.SetHorizontalBackgroundImage(None);
+		Style.SetVerticalTopSlotImage(None);
+		Style.SetVerticalBottomSlotImage(None);
+		Style.SetHorizontalTopSlotImage(None);
+		Style.SetHorizontalBottomSlotImage(None);
+		Style.SetNormalThumbImage(None);
+		Style.SetHoveredThumbImage(None);
+		Style.SetDraggedThumbImage(None);
+		Style.SetThickness(Thickness);
+		return Style;
+	}
+
+	bool ApplyScrollBarSkin(UScrollBox& ScrollBox, EAcUiScrollLook Look)
+	{
+		if (!AcUiSkinScrollBar::HasPieces(Look))
+		{
+			AcUiSkinScrollBar::Unwatch(ScrollBox);
+			return false;
+		}
+		const FScrollBarStyle Style = MakeSkinScrollBarNoDrawStyle();
+		ScrollBox.SetWidgetBarStyle(Style);
+		ScrollBox.SetScrollbarThickness(FVector2D(Style.Thickness));
+		AcUiSkinScrollBar::Watch(ScrollBox, Look);
+		return true;
 	}
 
 	FStateBlockPaint ResolveStateBlock(EAcUiStateKind Kind, bool bHighContrast, EAcUiSurface Surface)
@@ -728,7 +934,9 @@ namespace AcUiKitStyle
 	{
 		FLevelFramePaint Paint;
 		Paint.Plate = AcTextStyle::PaletteColor(EAcPaletteRole::PanelInset, bHighContrast);
-		Paint.Edge = AcTextStyle::PaletteColor(EAcPaletteRole::Accent, bHighContrast);
+		Paint.Edge = AcUiTheme::GetStyle() == EAcUiStyle::Acui
+			? AcUiTheme::Get().Get(TEXT("control.fieldEdge"), bHighContrast)
+			: AcTextStyle::PaletteColor(EAcPaletteRole::Accent, bHighContrast);
 		Paint.Caption = AcTextStyle::PaletteColor(EAcPaletteRole::TextMuted, bHighContrast);
 		Paint.Number = AcTextStyle::PaletteColor(EAcPaletteRole::AccentStrong, bHighContrast);
 		return Paint;
@@ -764,7 +972,8 @@ namespace AcUiKitStyle
 		return Paint;
 	}
 
-	FComboBoxStyle MakeDropdownStyle(const FComboBoxStyle& Base, bool bHighContrast)
+	FComboBoxStyle MakeDropdownStyle(const FComboBoxStyle& Base, bool bHighContrast,
+		FName FaceFamily, FName ListFamily)
 	{
 		const FButtonPaint Button = ResolveButton(EAcUiButtonRole::Secondary, bHighContrast);
 		FComboBoxStyle Style = Base;
@@ -775,13 +984,37 @@ namespace AcUiKitStyle
 		Plates.SetPressedPadding(FMargin(0.0f));
 		Combo.SetButtonStyle(Plates);
 		Combo.DownArrowImage.TintColor = FSlateColor(Button.Label);
+		// Base is the dropdown's current style: a refresh after a skinned theme must draw the arrow again (every
+		// engine combo arrow is an image brush).
+		Combo.DownArrowImage.DrawAs = ESlateBrushDrawType::Image;
 		const FLinearColor Raised = AcTextStyle::PaletteColor(EAcPaletteRole::PanelRaised, bHighContrast);
 		Combo.SetMenuBorderBrush(MakePlate(Raised, Button.Edge));
 		Combo.SetMenuBorderPadding(FMargin(AcUiKitMetrics::DropdownMenuPadding));
+		const FName EffectiveFace = FaceFamily.IsNone() ? DropdownFaceFamily : FaceFamily;
+		const FName EffectiveList = ListFamily.IsNone() ? DropdownListFamily : ListFamily;
+		if (AcUiKitSkin::HasFamily(EffectiveFace))
+		{
+			// #8689: UAcUiDropdown paints the skin's face, its arrow drawn in, at the skin's density with its glow, over
+			// the box (a style slot cannot); the plates and the token arrow draw nothing, and the arrow keeps its room.
+			const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+			Plates.SetNormal(None);
+			Plates.SetHovered(None);
+			Plates.SetPressed(None);
+			Plates.SetDisabled(None);
+			Combo.SetButtonStyle(Plates);
+			Combo.DownArrowImage.DrawAs = ESlateBrushDrawType::NoDrawType;
+			if (AcUiSkin::Find(EffectiveList))
+			{
+				// #8714: UAcUiDropdown paints the list frame at the skin's density with its glow over the open list's border;
+				// the border's brush draws nothing, and DropdownMenuPadding (2 units) insets rows clear of the gold rim.
+				Combo.SetMenuBorderBrush(None);
+				Combo.SetMenuBorderPadding(FMargin(AcUiKitMetrics::DropdownMenuPadding));
+			}
+		}
 		return Style;
 	}
 
-	FTableRowStyle MakeDropdownRowStyle(const FTableRowStyle& Base, bool bHighContrast)
+	FTableRowStyle MakeDropdownRowStyle(const FTableRowStyle& Base, bool bHighContrast, FName RowFamily)
 	{
 		const FListRowPaint Row = ResolveListRow(false, bHighContrast);
 		const FListRowPaint Chosen = ResolveListRow(true, bHighContrast);
@@ -792,6 +1025,24 @@ namespace AcUiKitStyle
 		const FSlateBrush SelectedHover = MakePlate(Chosen.HoverFill, Chosen.HoverEdge, Chosen.EdgeWidth, Radius);
 		const FSlateColor Text(AcTextStyle::PaletteColor(EAcPaletteRole::Text, bHighContrast));
 		FTableRowStyle Style = Base;
+		const FName EffectiveRow = RowFamily.IsNone() ? DropdownRowFamily : RowFamily;
+		const AcUiSkin::FPiece* SkinRest = AcUiSkin::Find(EffectiveRow, TEXT("ready"));
+		const AcUiSkin::FPiece* SkinHover = AcUiSkin::Find(EffectiveRow, TEXT("hover"));
+		const AcUiSkin::FPiece* SkinSelected = AcUiSkin::Find(EffectiveRow, TEXT("selected"));
+		if (SkinRest && SkinHover && SkinSelected)
+		{
+			// #8689: UAcUiDropdown paints the skin's rows at the skin's density (a style slot draws a nine-slice's edges
+			// at one texel a unit); the row brushes draw nothing. Selected row text is ACUI gold (#F6EAB3).
+			const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+			const FSlateColor SelectedText(AcTextStyle::PaletteColor(EAcPaletteRole::Accent, bHighContrast));
+			Style.SetEvenRowBackgroundBrush(None).SetOddRowBackgroundBrush(None)
+				.SetEvenRowBackgroundHoveredBrush(None).SetOddRowBackgroundHoveredBrush(None)
+				.SetActiveBrush(None).SetInactiveBrush(None)
+				.SetActiveHoveredBrush(None).SetInactiveHoveredBrush(None)
+				.SetActiveHighlightedBrush(None).SetInactiveHighlightedBrush(None)
+				.SetTextColor(Text).SetSelectedTextColor(SelectedText);
+			return Style;
+		}
 		Style.SetEvenRowBackgroundBrush(Rest).SetOddRowBackgroundBrush(Rest)
 			.SetEvenRowBackgroundHoveredBrush(Hover).SetOddRowBackgroundHoveredBrush(Hover)
 			.SetActiveBrush(Selected).SetInactiveBrush(Selected)

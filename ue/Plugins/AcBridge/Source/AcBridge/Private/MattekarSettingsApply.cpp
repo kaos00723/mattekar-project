@@ -962,6 +962,7 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.bHudLayoutLocked = Committed.bHudLayoutLocked;
 	Preview.WorldTooltipAnchor = Committed.WorldTooltipAnchor;
 	Preview.bItemTooltipComparison = Committed.bItemTooltipComparison;
+	Preview.bExaminePreview = Committed.bExaminePreview;
 	Preview.bColorItemsByCantrip = Committed.bColorItemsByCantrip;
 	Preview.bRecklessnessOnMissile = Committed.bRecklessnessOnMissile;
 	Preview.ExamineSpellDescriptions = Committed.ExamineSpellDescriptions;

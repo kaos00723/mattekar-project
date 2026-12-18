@@ -340,7 +340,9 @@ FAcUiDockInputs UAcUiWindowManager::MakeDockInputs(const FAcUiDockGroupFacts& Fa
 	Inputs.HostId = Facts.HostId;
 	Inputs.HostSize = Facts.HostSize;
 	const FAcUiPanelDescriptor* Host = AcUiPanels::FindDescriptor(Facts.HostId);
-	Inputs.HostMinSize = Host != nullptr && Host->MinSize.X > 0.0 ? Host->MinSize : Facts.HostSize;
+	const FVector2D RegistryMin = Host != nullptr && Host->MinSize.X > 0.0 ? Host->MinSize : Facts.HostSize;
+	Inputs.HostMinSize = Facts.HostMinSize.X > 0.0 && Facts.HostMinSize.Y > 0.0
+		? Facts.HostMinSize.ComponentMax(RegistryMin) : RegistryMin;
 	Inputs.bHostFixed = Facts.bHostFixed;
 	// Where the host is (a fixed one's saved place, a movable one left in place), else its home step:
 	// the same arithmetic the canvas and the cascade place it by.

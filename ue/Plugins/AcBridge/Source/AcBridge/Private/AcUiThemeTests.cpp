@@ -142,18 +142,18 @@ bool FAcUiThemePartialFileTest::RunTest(const FString& Parameters)
 
 	// A header from a newer schema loads the keys this build knows, says so, and only notes
 	// the keys it predates.
-	AddExpectedMessage(TEXT("Theme: newer.json is schema version 14"),
+	AddExpectedMessage(TEXT("Theme: newer.json is schema version 15"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: newer.json unknown key 'color.later' ignored"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: newer.json unknown group 'metric' ignored"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	const TSharedRef<const FAcUiResolvedTheme> Newer = AcUiTheme::Resolve(
-		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":14,"
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":15,"
 			"\"color\":{\"text\":\"#010203\",\"later\":\"#ffffff\"},\"metric\":{\"gap\":4}}"),
 		FString(), TEXT("newer.json"));
 	TestTrue(TEXT("a newer version loads"), Newer->bFileLoaded);
-	TestEqual(TEXT("its file version is reported"), Newer->FileVersion, 14);
+	TestEqual(TEXT("its file version is reported"), Newer->FileVersion, 15);
 	TestEqual(TEXT("its known keys apply"), Newer->Get(TEXT("color.text"), false),
 		FLinearColor(FColor(1, 2, 3)));
 	return true;
@@ -173,10 +173,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemeVersionsTest,
 bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	TestEqual(TEXT("this build reads schema version 13"), AcUiTheme::SchemaVersion, 13);
+	TestEqual(TEXT("this build reads schema version 14"), AcUiTheme::SchemaVersion, 14);
 	const TSharedRef<const FAcUiResolvedTheme> Shipped = AcUiTheme::LoadFromDisk();
 	TestTrue(TEXT("the shipped theme loads"), Shipped->bFileLoaded);
-	TestEqual(TEXT("as version 13"), Shipped->FileVersion, 13);
+	TestEqual(TEXT("as version 14"), Shipped->FileVersion, 14);
 	TestEqual(TEXT("rejecting nothing"), Shipped->Rejected.Num(), 0);
 	const TSharedRef<const FAcUiResolvedTheme> Defaults = AcUiTheme::Resolve(FString(), FString(), TEXT("defaults"));
 	const TCHAR* const Version3Tokens[] = {TEXT("control.placeholder"), TEXT("control.fieldEdge")};
@@ -216,9 +216,13 @@ bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 	const TCHAR* const Version9Tokens[] = {TEXT("color.textHighlight")};
 	const TCHAR* const Version10Tokens[] = {TEXT("color.portal")};
 	const TCHAR* const Version11Tokens[] = {TEXT("color.lifestone")};
-	for (const int32 Version : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
+	for (const int32 Version : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
 	{
-		TArray<const TCHAR*> NewTokens(Version11Tokens, UE_ARRAY_COUNT(Version11Tokens));
+		TArray<const TCHAR*> NewTokens;
+		if (Version < 11)
+		{
+			NewTokens.Append(Version11Tokens, UE_ARRAY_COUNT(Version11Tokens));
+		}
 		if (Version < 10)
 		{
 			NewTokens.Append(Version10Tokens, UE_ARRAY_COUNT(Version10Tokens));
@@ -268,6 +272,16 @@ bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 					Older->Get(Token, bHighContrast), Defaults->Get(Token, bHighContrast));
 			}
 		}
+		TestEqual(FString::Printf(TEXT("version %d keeps text.body.size unset"), Version),
+			Older->Refs.Text.Body.Size, 0.0f, 0.001f);
+		TestEqual(FString::Printf(TEXT("version %d keeps text.body.letterSpacing unset"), Version),
+			Older->Refs.Text.Body.LetterSpacing, -1);
+		TestFalse(FString::Printf(TEXT("version %d keeps text.windowTitle.shadow off"), Version),
+			Older->Refs.Text.WindowTitle.bShadow);
+		TestEqual(FString::Printf(TEXT("version %d keeps size.buttonHeight unset"), Version),
+			Older->Refs.Size.ButtonHeight, 0.0f, 0.001f);
+		TestEqual(FString::Printf(TEXT("version %d keeps size.titleBarHeight unset"), Version),
+			Older->Refs.Size.TitleBarHeight, 0.0f, 0.001f);
 	}
 	const TSharedRef<const FAcUiResolvedTheme> Current = AcUiTheme::Resolve(ThemeDocument(
 		TEXT("\"control\":{\"placeholder\":{\"normal\":\"#405060\",\"highContrast\":\"horn\"},"
@@ -376,6 +390,33 @@ bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 		FLinearColor(FColor(0x40, 0x50, 0x60)));
 	TestEqual(TEXT("in each variant"), Version13->Get(TEXT("loot.epic"), true), FLinearColor(FColor(0xc9, 0xa8, 0x6a)));
 	TestEqual(TEXT("a version 13 file rejects nothing"), Version13->Rejected.Num(), 0);
+	TestEqual(TEXT("version 13 keeps built-in text size (unset)"), Version13->Refs.Text.Body.Size, 0.0f);
+	TestEqual(TEXT("version 13 keeps built-in control size (unset)"), Version13->Refs.Size.ButtonHeight, 0.0f);
+	// Version 14 (#8689): the text and size groups (type scale and control metrics).
+	const TSharedRef<const FAcUiResolvedTheme> Version14 = AcUiTheme::Resolve(
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":14,"
+			"\"text\":{\"body\":{\"size\":11.25,\"weight\":\"Regular\",\"letterSpacing\":15},"
+			"\"caption\":{\"letterSpacing\":-1},"
+			"\"windowTitle\":{\"size\":12.75,\"weight\":\"Bold\",\"letterSpacing\":40,\"shadow\":true}},"
+			"\"size\":{\"buttonHeight\":32,\"buttonMinWidth\":96,\"buttonPaddingX\":16,\"buttonGap\":12,\"buttonLowHeight\":24}}"),
+		TestPalette, TEXT("v14.json"));
+	TestEqual(TEXT("a version 14 file rejects nothing"), Version14->Rejected.Num(), 0);
+	TestEqual(TEXT("version 14 text.body.size"), Version14->Refs.Text.Body.Size, 11.25f, 0.001f);
+	TestEqual(TEXT("version 14 text.body.letterSpacing"), Version14->Refs.Text.Body.LetterSpacing, 15);
+	TestEqual(TEXT("version 14 text.caption.letterSpacing accepts -1 sentinel"), Version14->Refs.Text.Caption.LetterSpacing, -1);
+	TestTrue(TEXT("version 14 text.windowTitle.shadow"), Version14->Refs.Text.WindowTitle.bShadow);
+	TestEqual(TEXT("version 14 size.buttonHeight"), Version14->Refs.Size.ButtonHeight, 32.0f, 0.001f);
+	TestEqual(TEXT("version 14 size.buttonMinWidth"), Version14->Refs.Size.ButtonMinWidth, 96.0f, 0.001f);
+	TestEqual(TEXT("version 14 size.buttonPaddingX"), Version14->Refs.Size.ButtonPaddingX, 16.0f, 0.001f);
+	TestEqual(TEXT("version 14 size.buttonGap"), Version14->Refs.Size.ButtonGap, 12.0f, 0.001f);
+	TestEqual(TEXT("version 14 size.buttonLowHeight"), Version14->Refs.Size.ButtonLowHeight, 24.0f, 0.001f);
+	AddExpectedMessage(TEXT("Theme: bad-spacing.json text.caption.letterSpacing '-2.0' rejected"),
+		ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1, false);
+	const TSharedRef<const FAcUiResolvedTheme> BadSpacing = AcUiTheme::Resolve(
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":14,\"text\":{\"caption\":{\"letterSpacing\":-2}}}"),
+		TestPalette, TEXT("bad-spacing.json"));
+	TestEqual(TEXT("letterSpacing -2 is rejected"), BadSpacing->Rejected.Num(), 1);
+	TestEqual(TEXT("rejected letterSpacing keeps -1 default"), BadSpacing->Refs.Text.Caption.LetterSpacing, -1);
 	return true;
 }
 
@@ -610,7 +651,7 @@ bool FAcUiThemeLibraryTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	const FLinearColor Magenta(1.0f, 0.0f, 1.0f, 1.0f);
-	TestEqual(TEXT("schema version"), UAcUiThemeLibrary::GetThemeSchemaVersion(), 13);
+	TestEqual(TEXT("schema version"), UAcUiThemeLibrary::GetThemeSchemaVersion(), AcUiTheme::SchemaVersion);
 	TestEqual(TEXT("a token resolves as AcTextStyle paints it"),
 		UAcUiThemeLibrary::GetThemeColor(TEXT("color.text"), Magenta), AcTextStyle::Text());
 	TestEqual(TEXT("a meter token resolves"),

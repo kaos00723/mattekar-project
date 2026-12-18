@@ -5,13 +5,16 @@
 #include "AcSocialDomain.h"
 #include "AcSocialWidgetParts.h"
 #include "AcTextStyle.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiSkinPanel.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -52,8 +55,9 @@ TSharedRef<SWidget> UAcSocialRequestWidget::RebuildWidget()
 		Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		WidgetTree->RootWidget = Canvas;
 
-		// Top centre, under the game's centre-screen lines; only the plate takes the pointer.
-		Plate = AcTextStyle::MakePanel(WidgetTree, *(Prefix + TEXT("Plate")), AcTextStyle::Panel(), FMargin(14.0f, 10.0f));
+		// Top centre, under the game's centre-screen lines; only the plate takes the pointer (#8689: ACUI question frame).
+		Plate = AcTextStyle::MakePanel(WidgetTree, *(Prefix + TEXT("Plate")), AcTextStyle::Panel(),
+			FMargin(14.0f, 10.0f), UAcUiSkinPanel::StaticClass());
 		Plate->SetVisibility(ESlateVisibility::Visible);
 		if (UCanvasPanelSlot* PlateSlot = Canvas->AddChildToCanvas(Plate))
 		{
@@ -83,21 +87,55 @@ TSharedRef<SWidget> UAcSocialRequestWidget::RebuildWidget()
 			TextSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
 		}
 
-		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
+		ButtonsRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 			*(Prefix + TEXT("Buttons")));
-		Buttons->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-		Stack->AddChildToVerticalBox(Buttons);
+		ButtonsRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		Stack->AddChildToVerticalBox(ButtonsRow);
 		AcceptButton = MakeButton(WidgetTree, *(Prefix + TEXT("Accept")), LOCTEXT("Accept", "Accept"),
 			EAcUiButtonRole::Primary);
 		DeclineButton = MakeButton(WidgetTree, *(Prefix + TEXT("Decline")), LOCTEXT("Decline", "Decline"));
-		AddButton(Buttons, AcceptButton);
-		AddButton(Buttons, DeclineButton);
+		AddButton(ButtonsRow, AcceptButton);
+		AddButton(ButtonsRow, DeclineButton);
 		AcceptButton->OnClicked.AddUniqueDynamic(this, &UAcSocialRequestWidget::HandleAccept);
 		DeclineButton->OnClicked.AddUniqueDynamic(this, &UAcSocialRequestWidget::HandleDecline);
 	}
+	ApplyThemeSpacing();
 	ApplyInviteText();
 	SetVisibility(bShowing ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	return Super::RebuildWidget();
+}
+
+void UAcSocialRequestWidget::ApplyThemeSpacing()
+{
+	const FAcUiThemeSizes& Sizes = AcUiTheme::Get().Refs.Size;
+	const bool bQuestion = Sizes.QuestionPaddingX > 0.0f;
+	if (Plate)
+	{
+		Plate->SetPadding(bQuestion
+			? FMargin(Sizes.QuestionPaddingX, Sizes.QuestionPaddingY)
+			: FMargin(14.0f, 10.0f));
+	}
+	if (UVerticalBoxSlot* TextSlot = InviteText ? Cast<UVerticalBoxSlot>(InviteText->Slot) : nullptr)
+	{
+		const float TextGap = bQuestion && Sizes.ButtonTextGap > 0.0f ? Sizes.ButtonTextGap : 6.0f;
+		TextSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, TextGap));
+	}
+	if (UVerticalBoxSlot* RowSlot = ButtonsRow ? Cast<UVerticalBoxSlot>(ButtonsRow->Slot) : nullptr)
+	{
+		RowSlot->SetHorizontalAlignment(bQuestion ? HAlign_Center : HAlign_Fill);
+	}
+	const FMargin ButtonPadding = bQuestion && Sizes.ButtonGap > 0.0f
+		? FMargin(Sizes.ButtonGap * 0.5f, 0.0f)
+		: FMargin(AcSocialWidgetParts::ButtonGap);
+	const FSlateChildSize ButtonSize(bQuestion ? ESlateSizeRule::Automatic : ESlateSizeRule::Fill);
+	for (UAcUiButton* Button : {AcceptButton.Get(), DeclineButton.Get()})
+	{
+		if (UHorizontalBoxSlot* ButtonSlot = Button ? Cast<UHorizontalBoxSlot>(Button->Slot) : nullptr)
+		{
+			ButtonSlot->SetPadding(ButtonPadding);
+			ButtonSlot->SetSize(ButtonSize);
+		}
+	}
 }
 
 void UAcSocialRequestWidget::ShowInvite(bool bShow, const FString& PlayerName)
@@ -115,11 +153,24 @@ void UAcSocialRequestWidget::ShowInvite(bool bShow, const FString& PlayerName)
 void UAcSocialRequestWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	ApplyThemeSpacing();
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyThemeSpacing();
+		});
+	}
 	SyncPointerBlocker();
 }
 
 void UAcSocialRequestWidget::NativeDestruct()
 {
+	if (PresentationRefreshHandle.IsValid())
+	{
+		AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+		PresentationRefreshHandle.Reset();
+	}
 	if (Plate && bBlockerRegistered)
 	{
 		UnregisterHudPointerBlocker(Plate);

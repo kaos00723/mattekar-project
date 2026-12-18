@@ -166,6 +166,11 @@ namespace AcInventoryWidgetParts
 
 	/** The grid's slots abut (retail's item art was drawn to): no padding round a slot. */
 	inline constexpr float GridSlotPadding = 0.0f;
+	/**
+	 * #8710: under ACUI, item slots draw a 68-unit picture for a 40-unit slot (overhanging 14 units on
+	 * every side). Keep at least 14 units below the last row inside the scroll box so the glow is never clipped.
+	 */
+	inline constexpr float SlotBottomPadding = 14.0f;
 
 	/**
 	 * Pure: how many empty cells follow Shown items on a grid of Columns with VisibleRows rows in view:

@@ -1,9 +1,13 @@
 #pragma once
 
+#include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
+#include "Math/Box.h"
 
 struct FImage;
+class AActor;
+class UPrimitiveComponent;
 class UWorld;
 
 /**
@@ -36,6 +40,27 @@ struct FAcObjectShotOptions
 	/** With FocusPart: the radius in centimetres framed around the joint. */
 	double FocusRadius = 20.0;
 };
+
+/** What a shot of one live object draws: its mirrored actor and the components the player sees of it. */
+struct FAcObjectShotSubject
+{
+	AActor* Subject = nullptr;
+	/** Every drawn component: the object's, a creature pilot's in its place, and (bIncludeAttached) its wielded items'. */
+	TArray<UPrimitiveComponent*> Components;
+	/** The pose drawn now, effects left out (they pad their bounds for their particles' travel). */
+	FBox Bounds = FBox(ForceInit);
+};
+
+/**
+ * ObjectId's live mirrored actor and what of it is drawn (a hidden Classic source behind a Remastered overlay is left
+ * out, as is a source a creature pilot draws in place of). False with OutError when it is not a shown mirrored actor or
+ * draws nothing yet. The shot and the examine preview (#8701) frame the same subject.
+ */
+bool AcGatherObjectShotSubject(UWorld& World, uint32 ObjectId, bool bIncludeAttached, FAcObjectShotSubject& Out,
+	FString& OutError);
+
+/** The same for any actor (#8701: the examine preview's stand-in for an item in a pack); false when it draws nothing. */
+bool AcGatherActorShotSubject(UWorld& World, AActor& Actor, FAcObjectShotSubject& Out);
 
 /** Render the shot into OutImage (BGRA8 sRGB). False with OutError when the object cannot be shot. */
 bool AcRenderObjectShot(UWorld& World, const FAcObjectShotOptions& Options, FImage& OutImage, FString& OutError);

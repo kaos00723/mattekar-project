@@ -119,6 +119,8 @@ private:
 	/** Retail's header over the Attributes list: who the character is, its experience and its level. */
 	void BuildHeader(UVerticalBox* Root);
 	void RefreshHeader();
+	/** Size the header XP bar for the skin in effect (ACUI's meter_xp vs Mattekar/Classic's 5-unit strip). */
+	void ApplyHeaderProgressStyle();
 	/** The header's identity: the domain's, or the one a test set. */
 	FAcCharacterSheetIdentity GetIdentity() const;
 	/** The footer's heading and its two label/value lines on the Attributes and Skills tabs (RefreshFooter). */
@@ -320,6 +322,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> HeaderNextLevelLabel = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> HeaderNextLevelXp = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UProgressBar> HeaderLevelProgress = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UBorder> HeaderLevelProgressTrack = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> HeaderLevelProgressSize = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiLevelFrame> HeaderLevel = nullptr;
 	/** A test's identity for the header, in place of the domain's (FAcCharacterSheetWidgetTestAccess). */
 	TOptional<FAcCharacterSheetIdentity> TestIdentity;

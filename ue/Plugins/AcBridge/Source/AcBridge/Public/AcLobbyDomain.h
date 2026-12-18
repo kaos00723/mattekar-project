@@ -182,6 +182,8 @@ public:
 		TFunctionRef<bool(uint32)> WasDrawn) const;
 	/** The native session's answer to a world-name query for Iid (#5706), as the bridge's ack carries it. */
 	bool QueryNativeWorldName(uint32 Iid, struct FAcWorldNameAckState& Out) const;
+	/** #8701: the native session's model and dress for Iid (an item in a pack too); false off the native backend or unknown. */
+	bool CopyNativeObjectAppearance(uint32 Iid, struct FAcNativeObjectAppearance& Out) const;
 	/** The native session's Vivid Targeting Indicator inputs (#5672), when they changed. */
 	bool CopyNativeSelectionIndicator(uint32& InOutRevision, struct AcSelectionIndicator& Out) const;
 	/** The native session's link sample (#5677), when it changed. */

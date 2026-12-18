@@ -72,8 +72,10 @@ UWidget* UAcTradeWidget::BuildSection(const TCHAR* Prefix, TObjectPtr<UBorder>& 
 	}
 	OutTitle = AcInventoryHelpers::MakeInventoryText(&Tree, *FString::Printf(TEXT("%sTitle"), Prefix), FText::GetEmpty(), 0,
 		AcTextStyle::Accent(), AcTextStyle::EAcTextRole::Heading);
-	// A long name wraps beside the "Accepted" mark rather than run under it or past the frame.
+	// A long name wraps beside the "Accepted" mark rather than run under it or past the frame; unbroken names
+	// (e.g. long player names without spaces) break by character inside the column so Accepted stays visible.
 	OutTitle->SetAutoWrapText(true);
+	OutTitle->SetWrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping);
 	if (UHorizontalBoxSlot* TitleSlot = Heading->AddChildToHorizontalBox(OutTitle))
 	{
 		TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -148,9 +150,10 @@ TSharedRef<SWidget> UAcTradeWidget::RebuildWidget()
 		ClearButton->SetRole(EAcUiButtonRole::Secondary);
 		ClearButton->SetLabel(LOCTEXT("Clear", "Clear"));
 		ClearButton->OnPayloadClicked().AddUObject(this, &UAcTradeWidget::HandleClearClicked);
+		const float BottomPad = AcUiKitStyle::FooterBottomExtra();
 		if (UHorizontalBoxSlot* ClearSlot = Actions->AddChildToHorizontalBox(ClearButton))
 		{
-			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
 			ClearSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		AcceptButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("TradeAccept"));
@@ -159,6 +162,7 @@ TSharedRef<SWidget> UAcTradeWidget::RebuildWidget()
 		AcceptButton->OnPayloadClicked().AddUObject(this, &UAcTradeWidget::HandleAcceptClicked);
 		if (UHorizontalBoxSlot* AcceptSlot = Actions->AddChildToHorizontalBox(AcceptButton))
 		{
+			AcceptSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
 			AcceptSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		WindowChrome->SetFooterActions(Actions);
@@ -250,6 +254,21 @@ void UAcTradeWidget::SetViewSizeForTesting(const FVector2D& Self, const FVector2
 
 void UAcTradeWidget::Refresh()
 {
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (ClearButton)
+	{
+		if (UHorizontalBoxSlot* ClearSlot = Cast<UHorizontalBoxSlot>(ClearButton->Slot))
+		{
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (AcceptButton)
+	{
+		if (UHorizontalBoxSlot* AcceptSlot = Cast<UHorizontalBoxSlot>(AcceptButton->Slot))
+		{
+			AcceptSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
+	}
 	const UAcUiInventoryModel* Model = Domain && Domain->GetInventoryDomain() ? Domain->GetInventoryDomain()->GetModel() : nullptr;
 	if (!Domain || !Domain->IsWindowShown() || !Model)
 	{
@@ -288,7 +307,7 @@ void UAcTradeWidget::Refresh()
 	bPartnerPlateAccepted = Trade.bPartnerAccepted;
 	for (UScrollBox* Scroll : {SelfScroll.Get(), PartnerScroll.Get()})
 	{
-		AcUiKitStyle::ApplyScrollBar(*Scroll, bHighContrast);
+		AcUiKitStyle::ApplyScrollBar(*Scroll, bHighContrast, EAcUiSurface::Panel, EAcUiScrollLook::Chain);
 	}
 
 	SelfEmptyShown = ApplyGrid(*SelfGrid, SelfPool, SelfEmptyPool, TEXT("TradeSelf"), Trade.SelfItems, SelfViewSize, true);

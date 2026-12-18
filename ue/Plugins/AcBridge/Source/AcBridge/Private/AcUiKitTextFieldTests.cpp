@@ -49,7 +49,7 @@ namespace AcUiKitTextFieldTests
 			? StaticCastSharedPtr<SEditableTextBox>(Cached) : nullptr;
 	}
 
-	/** The placeholder the field drew inside its box (the second layer, over the text's row). */
+	/** The placeholder the field drew inside its box (the top layer, over the text's row and any skin's well). */
 	TSharedPtr<STextBlock> SlatePlaceholder(const UAcUiTextField& Field)
 	{
 		const TSharedPtr<SEditableTextBox> Box = SlateBox(Field);
@@ -58,11 +58,16 @@ namespace AcUiKitTextFieldTests
 			return nullptr;
 		}
 		FChildren* Layers = Box->GetContent()->GetChildren();
-		if (Layers == nullptr || Layers->Num() < 2 || Layers->GetChildAt(1)->GetType() != FName(TEXT("STextBlock")))
+		if (Layers == nullptr || Layers->Num() < 2)
 		{
 			return nullptr;
 		}
-		return StaticCastSharedRef<STextBlock>(Layers->GetChildAt(1));
+		const TSharedRef<SWidget> Top = Layers->GetChildAt(Layers->Num() - 1);
+		if (Top->GetType() != FName(TEXT("STextBlock")))
+		{
+			return nullptr;
+		}
+		return StaticCastSharedRef<STextBlock>(Top);
 	}
 
 	/** The kit's keyboard test host (a registered virtual window). */

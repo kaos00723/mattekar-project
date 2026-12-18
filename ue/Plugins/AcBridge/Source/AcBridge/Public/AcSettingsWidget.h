@@ -200,6 +200,8 @@ private:
 	};
 
 	void BuildLayout(UContentWidget* AuthoredHost = nullptr);
+	/** #8714: apply the skin's standard scroll bar to SettingsScroll and CreditsScroll (or restore defaults on leave). */
+	bool ApplyScrollBarTheme();
 	/** The Credits page's panel inside the frame (AcSettingsWidgetCredits.cpp). */
 	void BuildCreditsPage(UVerticalBox* Main);
 	/** Fill the Credits page from the staged manifest, once, when it is first shown. */
@@ -326,6 +328,9 @@ private:
 	static FText AcuiGroundText(EAcUiGround Ground);
 	/** The item tooltip's comparison row in Interface (AcSettingsWidgetItemTooltip.cpp). */
 	void AddItemTooltipComparisonRow();
+	/** #8701: Interface's Examine Preview row (AcSettingsWidgetItemTooltip.cpp). */
+	void AddExaminePreviewRow();
+	void RefreshExaminePreviewRow(const FMattekarLocalSettingsValues& Draft, const FMattekarLocalSettingsValues& Committed);
 	void ClearItemTooltipComparisonRowWidgets();
 	void RefreshItemTooltipComparisonRow(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
@@ -477,6 +482,7 @@ private:
 	static constexpr float CategoryRailWidth = 170.0f;
 	static constexpr float CategoryRailGutter = 18.0f;
 	void ApplyCategoryRailWidth();
+	void ApplyFooterSpacing();
 	/** Name of the focused settings control, so a rebuild can hand focus back. */
 	FName FocusedControlName() const;
 	void RestoreFocusByName(FName ControlName);
@@ -690,6 +696,7 @@ private:
 	UFUNCTION() void HandleNameplateEffectIconSizeUp();
 	UFUNCTION() void HandleLowHealthWarningChanged(bool bChecked);
 	UFUNCTION() void HandleItemTooltipComparisonChanged(bool bChecked);
+	UFUNCTION() void HandleExaminePreviewChanged(bool bChecked);
 	UFUNCTION() void HandleColorItemsByCantripChanged(bool bChecked);
 	UFUNCTION() void HandleRecklessnessOnMissileChanged(bool bChecked);
 	void HandleModernBehaviourChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
@@ -824,6 +831,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> DisplayConfirmationPanel;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> DisplayConfirmationText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> SettingsTitle;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> CreditsTitle = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> StatusText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> SystemStatusText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> SystemLatencyText;
@@ -996,6 +1004,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> LowHealthWarningCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ItemTooltipComparisonCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ItemTooltipComparisonValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ExaminePreviewCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> ExaminePreviewValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ColorItemsByCantripCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ColorItemsByCantripValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> RecklessnessOnMissileCheckBox = nullptr;
@@ -1048,4 +1058,7 @@ private:
 	FAcSettingsBindingCaptureBehavior BindingCapture;
 	FAcSettingsPresentationBehavior Presentation;
 	FAcSettingsLayoutProfileBehavior LayoutProfile;
+	FDelegateHandle PresentationRefreshHandle;
+	bool bSettingsScrollSkinned = false;
+	bool bCreditsScrollSkinned = false;
 };

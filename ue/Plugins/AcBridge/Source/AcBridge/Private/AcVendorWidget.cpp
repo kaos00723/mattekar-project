@@ -426,12 +426,28 @@ void UAcVendorWidget::ApplyVendor()
 	{
 		return;
 	}
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (ClearButton != nullptr)
+	{
+		if (UHorizontalBoxSlot* ClearSlot = Cast<UHorizontalBoxSlot>(ClearButton->Slot))
+		{
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (CommitButton != nullptr)
+	{
+		if (UHorizontalBoxSlot* CommitSlot = Cast<UHorizontalBoxSlot>(CommitButton->Slot))
+		{
+			CommitSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
+	}
 	// The theme's scroll bar, its width included (#7636): a presentation refresh lands here.
 	for (UScrollBox* Scroll : {StockList.Get(), TradeScroll.Get()})
 	{
 		if (Scroll)
 		{
-			AcUiKitStyle::ApplyScrollBar(*Scroll, AcUiPresentation::IsHighContrast());
+			AcUiKitStyle::ApplyScrollBar(*Scroll, AcUiPresentation::IsHighContrast(), EAcUiSurface::Panel,
+				EAcUiScrollLook::Chain);
 		}
 	}
 	// #2475: the next paint lays the change out (a question or a footer line changes the body's height).
@@ -542,6 +558,9 @@ UWidget* UAcVendorWidget::BuildGoods()
 		TitleSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	CategoryDropdown = Tree.ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("VendorCategory"));
+	// #8689: ACUI 05_controls uses the green dropdown set for the vendor's category filter.
+	CategoryDropdown->SetSkinFamilies(FName(TEXT("drop_green")), FName(TEXT("drop_green_list")),
+		FName(TEXT("drop_green_row")));
 	CategoryDropdown->SetAccessibleLabel(LOCTEXT("CategoryLabel", "Show category"));
 	CategoryDropdown->SetOptions(AcVendorWidgetParts::PresentCategories({}));
 	CategoryDropdown->OnDropdownKeyChanged().AddUObject(this, &UAcVendorWidget::HandleCategoryChanged);
@@ -713,9 +732,10 @@ UWidget* UAcVendorWidget::BuildFooterActions()
 	ClearButton->SetRole(EAcUiButtonRole::Secondary);
 	ClearButton->SetLabel(LOCTEXT("Clear", "Clear"));
 	ClearButton->OnPayloadClicked().AddUObject(this, &UAcVendorWidget::HandleClearClicked);
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
 	if (UHorizontalBoxSlot* ClearSlot = Actions->AddChildToHorizontalBox(ClearButton))
 	{
-		ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+		ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
 		ClearSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	CommitButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("VendorCommit"));
@@ -724,6 +744,7 @@ UWidget* UAcVendorWidget::BuildFooterActions()
 	CommitButton->OnPayloadClicked().AddUObject(this, &UAcVendorWidget::HandleCommitClicked);
 	if (UHorizontalBoxSlot* CommitSlot = Actions->AddChildToHorizontalBox(CommitButton))
 	{
+		CommitSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
 		CommitSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	return FooterBox;

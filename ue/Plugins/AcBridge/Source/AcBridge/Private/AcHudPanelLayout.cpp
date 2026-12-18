@@ -7,6 +7,7 @@
 #include "AcTooltipWidget.h"
 #include "AcUiHudZones.h"
 #include "AcUiPanelRegistry.h"
+#include "AcUiSkin.h"
 #include "AcUiWindowManager.h"
 #include "AcUiWindowManagerPlacementInternal.h"
 #include "Kit/AcUiButton.h"
@@ -54,7 +55,7 @@ void UAcHudPanel::BuildEditHudNameBar(UOverlay& Overlay)
 	HandleBox->SetHeightOverride(GAcEditHudNameBarMinHeight);
 	HandleBox->SetCursor(EMouseCursor::CardinalCross);
 	UBorder* HandleBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("HudDragHandleBorder"));
-	AcTextStyle::RegisterBrushColor(HandleBorder, AcTextStyle::EAcPaletteRole::Accent, 0.95f);
+	HudDragHandleBorder = HandleBorder;
 	HandleBorder->SetPadding(FMargin(GAcEditHudNameBarPaddingX, 0.0f));
 	HandleBorder->SetHorizontalAlignment(HAlign_Center);
 	HandleBorder->SetVerticalAlignment(VAlign_Center);
@@ -62,8 +63,8 @@ void UAcHudPanel::BuildEditHudNameBar(UOverlay& Overlay)
 	HudDragHandleText->SetText(AcUiPanels::GetDisplayName(GetHudPanelId()));
 	HudDragHandleText->SetJustification(ETextJustify::Center);
 	AcTextStyle::RegisterText(HudDragHandleText, AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
-	AcTextStyle::RegisterTextColor(HudDragHandleText, AcTextStyle::EAcPaletteRole::PanelInset);
 	HudDragHandleText->SetVisibility(ESlateVisibility::HitTestInvisible);
+	SyncEditHudChromeLook();
 	HandleBorder->AddChild(HudDragHandleText);
 	HandleBox->AddChild(HandleBorder);
 	if (UOverlaySlot* HandleSlot = Overlay.AddChildToOverlay(HandleBox))
@@ -86,6 +87,9 @@ void UAcHudPanel::BuildEditHudSettingsButton(UOverlay& Overlay)
 	HudElementSettingsBox->SetVisibility(ESlateVisibility::Collapsed);
 	HudElementSettingsButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("HudElementSettings"));
 	HudElementSettingsButton->SetRole(EAcUiButtonRole::Compact);
+	// #8689: under a skin with gem signs (ACUI), show its dark settings sign over the gem rather than the
+	// token slider marks so the settings control reads distinctly from edit_hud_handle beside it.
+	HudElementSettingsButton->SetSkinSign(TEXT("sym_settings_xs"));
 	HudElementSettingsButton->AddChild(AcInventoryHelpers::MakeSettingsGlyph(*WidgetTree, TEXT("HudElement")));
 	const FText SettingsLabel = FText::Format(NSLOCTEXT("MattekarEditHud", "ElementSettings", "{0} settings"),
 		AcUiPanels::GetDisplayName(GetHudPanelId()));
@@ -115,6 +119,7 @@ void UAcHudPanel::BuildHudResizeGrip(UOverlay& Overlay)
 	HudResizeGripPlate->SetPadding(FMargin(0.0f));
 	HudResizeGripPlate->SetBrushColor(AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent, 0.95f));
 	UCanvasPanel* GripCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("HudResizeGripCanvas"));
+	HudResizeGripCanvas = GripCanvas;
 	GripCanvas->SetVisibility(ESlateVisibility::HitTestInvisible);
 	for (const TCHAR* StrokeName : {TEXT("HudResizeGripSmall"), TEXT("HudResizeGripMedium"), TEXT("HudResizeGripLarge")})
 	{
@@ -180,18 +185,61 @@ float UAcHudPanel::SyncHudResizeGripSize(float BaseUnits)
 		HandleBox->SetHeightOverride(Size);
 		AcLayoutResizeGripGlyph(*WidgetTree, Size, GetResizeCorner() == EAcHudResizeCorner::TopRight);
 	}
-	if (HudResizeGripPlate)
+	SyncEditHudChromeLook();
+	return Size;
+}
+
+void UAcHudPanel::SyncEditHudChromeLook()
+{
+	const bool bSkinHandle = AcUiSkin::Find(TEXT("edit_hud_handle")) != nullptr;
+	if (HudDragHandleBorder != nullptr)
 	{
-		// Hover (and a resize in progress): the brighter horn, as a kit control lifts under the pointer.
-		const bool bHot = bResizingLayout || HandleBox->IsHovered();
-		const FLinearColor Wanted = bHot ? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::AccentStrong)
+		const FLinearColor Wanted = bSkinHandle
+			? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Panel, 0.94f)
 			: AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent, 0.95f);
-		if (!HudResizeGripPlate->GetBrushColor().Equals(Wanted))
+		if (!HudDragHandleBorder->GetBrushColor().Equals(Wanted))
 		{
-			HudResizeGripPlate->SetBrushColor(Wanted);
+			HudDragHandleBorder->SetBrushColor(Wanted);
 		}
 	}
-	return Size;
+	if (HudDragHandleText != nullptr)
+	{
+		const FLinearColor Wanted = bSkinHandle
+			? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent)
+			: AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PanelInset);
+		HudDragHandleText->SetColorAndOpacity(FSlateColor(Wanted));
+	}
+	if (HudResizeGripPlate != nullptr)
+	{
+		const bool bSkinResize = AcUiSkin::Find(TEXT("edit_hud_resize")) != nullptr;
+		if (bSkinResize)
+		{
+			if (!HudResizeGripPlate->GetBrushColor().Equals(FLinearColor::Transparent))
+			{
+				HudResizeGripPlate->SetBrushColor(FLinearColor::Transparent);
+			}
+			if (HudResizeGripCanvas != nullptr && HudResizeGripCanvas->GetVisibility() != ESlateVisibility::Collapsed)
+			{
+				HudResizeGripCanvas->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+		else
+		{
+			// Hover (and a resize in progress): the brighter horn, as a kit control lifts under the pointer.
+			const USizeBox* HandleBox = Cast<USizeBox>(HudResizeHandle.Get());
+			const bool bHot = bResizingLayout || (HandleBox != nullptr && HandleBox->IsHovered());
+			const FLinearColor Wanted = bHot ? AcTextStyle::Color(AcTextStyle::EAcPaletteRole::AccentStrong)
+				: AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent, 0.95f);
+			if (!HudResizeGripPlate->GetBrushColor().Equals(Wanted))
+			{
+				HudResizeGripPlate->SetBrushColor(Wanted);
+			}
+			if (HudResizeGripCanvas != nullptr && HudResizeGripCanvas->GetVisibility() != ESlateVisibility::HitTestInvisible)
+			{
+				HudResizeGripCanvas->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+		}
+	}
 }
 
 void UAcHudPanel::HandleElementSettingsClicked(UAcUiButton& Button, const FAcUiPayload& Payload)
@@ -284,8 +332,27 @@ void UAcHudPanel::SyncEditHudNameBar(const FVector2D& CanvasSize)
 	{
 		TextSize = FVector2D(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Words.ToString(), Font));
 	}
-	const float Width = FMath::Max(GAcEditHudNameBarMinWidth, FMath::CeilToFloat(TextSize.X + GAcEditHudNameBarPaddingX * 2.0f));
 	const float Height = FMath::Max(GAcEditHudNameBarMinHeight, FMath::CeilToFloat(TextSize.Y + GAcEditHudNameBarPaddingY * 2.0f));
+	const bool bSkinHandle = AcUiSkin::Find(TEXT("edit_hud_handle")) != nullptr;
+	// #8689: under ACUI Quattrocento with positive letter spacing, measure against the live desired text width as
+	// well so labels like "Item shortcuts" keep breathing room inside the name bar and never overflow the right edge.
+	const double MeasuredWidth = bSkinHandle
+		? FMath::Max(TextSize.X, static_cast<double>(HudDragHandleText->GetDesiredSize().X)) + 4.0
+		: TextSize.X;
+	const float HandleReserve = bSkinHandle ? Height : 0.0f;
+	const float LeftPad = bSkinHandle ? HandleReserve + 6.0f : GAcEditHudNameBarPaddingX;
+	const float RightPad = GAcEditHudNameBarPaddingX;
+	const float Width = FMath::Max(GAcEditHudNameBarMinWidth,
+		FMath::CeilToFloat(LeftPad + static_cast<float>(MeasuredWidth) + RightPad));
+	if (HudDragHandleBorder != nullptr)
+	{
+		const FMargin WantedPadding(LeftPad, 0.0f, RightPad, 0.0f);
+		if (HudDragHandleBorder->GetPadding() != WantedPadding)
+		{
+			HudDragHandleBorder->SetPadding(WantedPadding);
+		}
+	}
+	SyncEditHudChromeLook();
 	if (!FMath::IsNearlyEqual(HandleBox->GetWidthOverride(), Width) || !FMath::IsNearlyEqual(HandleBox->GetHeightOverride(), Height))
 	{
 		HandleBox->SetWidthOverride(Width);
@@ -302,7 +369,8 @@ void UAcHudPanel::SyncEditHudNameBar(const FVector2D& CanvasSize)
 		? GripSize + GAcEditHudSettingsGap : 0.0f;
 	// Its side: above the frame and from its left edge. With less room above than the bar's height (an element at the
 	// top edge), it rises only to the canvas's top and covers the frame's top by the rest; from the right edge when it
-	// would run off the canvas on the right (the link status dot).
+	// would run off the canvas on the right (the link status dot). When another HUD element sits immediately above
+	// this one (Menu bar under Item shortcuts) and room below is clear, drop the name bar below the frame instead.
 	FBox2D Frame(ForceInit);
 	if (!GetFrameCanvasRect(Frame) || CanvasSize.X <= 1.0 || CanvasSize.Y <= 1.0)
 	{
@@ -313,15 +381,62 @@ void UAcHudPanel::SyncEditHudNameBar(const FVector2D& CanvasSize)
 	// The frame's rect is on the canvas, scaled; the bar's sizes and padding are in the frame's own units (P5-3 scale).
 	const float Scale = FMath::Max(0.01f, static_cast<float>(AppliedElementScale));
 	const double Span = (Width + SettingsWidth + GripRow) * Scale;
-	const bool bRight = Frame.Min.X + Span > CanvasSize.X && Frame.Max.X - Span >= 0.0;
+	bool bRight = Frame.Min.X + Span > CanvasSize.X && Frame.Max.X - Span >= 0.0;
+	const double RowSpan = (Width + SettingsWidth) * Scale;
+	const double RowLeft = bRight ? Frame.Max.X - RowSpan : Frame.Min.X;
+	const double RowRight = RowLeft + RowSpan;
+	const float AboveOutside = FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(Frame.Min.Y)) / Scale);
+	const UAcUiWindowManager* WindowManager = PresentingWindowManager.Get();
+	bool bPlaceBelow = false;
+	if (WindowManager && !bGripShown)
+	{
+		const FBox2D AboveRect(
+			FVector2D(RowLeft, Frame.Min.Y - AboveOutside * Scale),
+			FVector2D(RowRight, Frame.Min.Y));
+		if (WindowManager->DoesRectOverlapOtherHudPanel(*this, AboveRect))
+		{
+			const double RoomBelow = (CanvasSize.Y - Frame.Max.Y) / Scale;
+			if (RoomBelow >= Height - 4.0f)
+			{
+				const float BelowOffset = FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(RoomBelow)));
+				const FBox2D BelowPrimary(
+					FVector2D(RowLeft, Frame.Max.Y),
+					FVector2D(RowRight, Frame.Max.Y + BelowOffset * Scale));
+				if (!WindowManager->DoesRectOverlapOtherHudPanel(*this, BelowPrimary))
+				{
+					bPlaceBelow = true;
+				}
+				else
+				{
+					// Try the opposite horizontal end below the frame (e.g. Menu bar's right end clears Experience).
+					const bool bAltRight = !bRight;
+					const double AltLeft = bAltRight ? Frame.Max.X - RowSpan : Frame.Min.X;
+					const double AltRight = AltLeft + RowSpan;
+					if (AltLeft >= 0.0 && AltRight <= CanvasSize.X)
+					{
+						const FBox2D BelowAlt(
+							FVector2D(AltLeft, Frame.Max.Y),
+							FVector2D(AltRight, Frame.Max.Y + BelowOffset * Scale));
+						if (!WindowManager->DoesRectOverlapOtherHudPanel(*this, BelowAlt))
+						{
+							bPlaceBelow = true;
+							bRight = bAltRight;
+						}
+					}
+				}
+			}
+		}
+	}
 	const EHorizontalAlignment Horizontal = bRight ? HAlign_Right : HAlign_Left;
-	const EVerticalAlignment Vertical = VAlign_Top;
-	const float Outside = -FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(Frame.Min.Y)) / Scale);
+	const EVerticalAlignment Vertical = bPlaceBelow ? VAlign_Bottom : VAlign_Top;
+	const float Outside = bPlaceBelow
+		? -FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(CanvasSize.Y - Frame.Max.Y)) / Scale)
+		: -AboveOutside;
 	// The far side's negative padding lets the bar run past a frame narrower than it (the link status dot).
 	const float Reach = -(Width + SettingsWidth + GripRow + GAcEditHudNameBarMinHeight);
-	const auto SidePadding = [bRight, Outside, Reach](float Inset)
+	const auto SidePadding = [bRight, bPlaceBelow, Outside, Reach](float Inset)
 	{
-		return FMargin(bRight ? Reach : Inset, Outside, bRight ? Inset : Reach, 0.0f);
+		return FMargin(bRight ? Reach : Inset, bPlaceBelow ? 0.0f : Outside, bRight ? Inset : Reach, bPlaceBelow ? Outside : 0.0f);
 	};
 	// From its edge: the name bar, then the settings button (on the right, the grip, then the button, are at the edge).
 	if (UOverlaySlot* HandleSlot = Cast<UOverlaySlot>(HandleBox->Slot))
@@ -334,7 +449,8 @@ void UAcHudPanel::SyncEditHudNameBar(const FVector2D& CanvasSize)
 	}
 	if (bGripShown)
 	{
-		PlaceHudResizeGrip(Frame, CanvasSize, GripSize, Width + SettingsWidth, Outside + Height + GAcEditHudNameBarGap, bRight);
+		PlaceHudResizeGrip(Frame, CanvasSize, GripSize, Width + SettingsWidth,
+			bPlaceBelow ? 0.0f : Outside + Height + GAcEditHudNameBarGap, bRight);
 	}
 }
 
@@ -358,17 +474,25 @@ void UAcHudPanel::PlaceHudResizeGrip(const FBox2D& Frame, const FVector2D& Canva
 	const float Gap = GAcEditHudSettingsGap;
 	float Left = 0.0f;
 	float Top = 0.0f;
-	if (static_cast<float>(Frame.Min.Y) / Scale >= GripSize + GAcEditHudNameBarGap)
+	const float AboveLeft = bRight ? FrameWidth - GripSize : FMath::Max(FrameWidth - GripSize, NameRowWidth + Gap);
+	const UAcUiWindowManager* WindowManager = PresentingWindowManager.Get();
+	const FBox2D AboveGripRect(
+		FVector2D(Frame.Min.X + AboveLeft * Scale, Frame.Min.Y - (GripSize + GAcEditHudNameBarGap) * Scale),
+		FVector2D(Frame.Min.X + (AboveLeft + GripSize) * Scale, Frame.Min.Y));
+	const bool bRoomAbove = static_cast<float>(Frame.Min.Y) / Scale >= GripSize + GAcEditHudNameBarGap &&
+		(!WindowManager || !WindowManager->DoesRectOverlapOtherHudPanel(*this, AboveGripRect));
+	if (bRoomAbove)
 	{
 		// Above the frame, its bottom on the name bar's: at the frame's right edge, or past the name bar and its settings
 		// button when the frame is narrower than them (on a right-aligned row the grip is at the edge, before them).
 		Top = -(GripSize + GAcEditHudNameBarGap);
-		Left = bRight ? FrameWidth - GripSize : FMath::Max(FrameWidth - GripSize, NameRowWidth + Gap);
+		Left = AboveLeft;
 	}
 	else
 	{
-		// No room above (an element at the canvas's top): beside the frame, right of it (else left of it), under the name
-		// bar's row, so it is never over a slot or the name bar.
+		// No room above (an element at the canvas's top, or another HUD panel like JumpBar directly above it):
+		// beside the frame, right of it (else left of it), under the name bar's row, so it is never over a slot,
+		// the name bar, or a neighbouring element's text.
 		Top = FMath::Max(0.0f, NameRowBottom);
 		const bool bRoomRight = Frame.Max.X + (Gap + GripSize) * Scale <= CanvasSize.X;
 		Left = bRoomRight ? FrameWidth + Gap : -(GripSize + Gap);
@@ -583,6 +707,7 @@ void UAcHudPanel::ApplyLayoutEntry(const FAcLayoutEntry* Entry)
 		bSavedDetached = false;
 		bAppliedSavedLayout = true;
 		ProfileLayoutSize = Entry != nullptr && Entry->bHasSize ? Entry->Size : FVector2D::ZeroVector;
+		bHasPlayerResizableSize = Entry != nullptr && Entry->bHasSize;
 	}
 	else
 	{
@@ -593,6 +718,12 @@ void UAcHudPanel::ApplyLayoutEntry(const FAcLayoutEntry* Entry)
 		bHasProfileLayoutAnchor = true;
 		bSavedDetached = Entry->bHasDetached && Entry->bDetached;
 		ProfileLayoutSize = Entry->bHasSize ? Entry->Size : FVector2D::ZeroVector;
+		bHasPlayerResizableSize = Entry->bHasSize;
+		if (!bHasPlayerResizableSize)
+		{
+			LastContentFittedHeight = 0.0f;
+			RequestLayoutSettle();
+		}
 		if (HudResizableRoot != nullptr && !Entry->bHasSize && bCapturedDefaultResizableSize)
 		{
 			HudResizableRoot->SetWidthOverride(DefaultResizableSize.X);
@@ -613,10 +744,93 @@ void UAcHudPanel::ApplyProfileResizableSize()
 		return;
 	}
 	// At least the minimum, and (#2528) rounded on read as a resize would leave it: a slot bar's whole slots.
-	const FVector2D Size = SnapResizeSize(ProfileLayoutSize.ComponentMax(ResizeMinimumSize),
+	const FVector2D Minimum = GetEffectiveResizeMinimumSize().ComponentMax(FVector2D(1.0, 1.0));
+	const FVector2D Size = SnapResizeSize(ProfileLayoutSize.ComponentMax(Minimum),
 		FVector2D(TNumericLimits<double>::Max()));
 	HudResizableRoot->SetWidthOverride(Size.X);
 	HudResizableRoot->SetHeightOverride(Size.Y);
+}
+
+bool UAcHudPanel::ApplyContentFittedHeight(float DesiredHeight)
+{
+	if (HudResizableRoot == nullptr || bDraggingLayout || bResizingLayout || bHasPlayerResizableSize)
+	{
+		return false;
+	}
+	const float CurrentOwnHeight = bDockPlaced && DockOwnSize.Y > 1.0
+		? static_cast<float>(DockOwnSize.Y) : HudResizableRoot->GetHeightOverride();
+	const float ExpectedOwnHeight = LastContentFittedHeight > 0.0f
+		? LastContentFittedHeight : static_cast<float>(DefaultResizableSize.Y);
+	if (ExpectedOwnHeight > 0.0f && !FMath::IsNearlyEqual(CurrentOwnHeight, ExpectedOwnHeight, 0.5f))
+	{
+		// An explicit override (such as a test sizing the frame directly) owns the height.
+		return false;
+	}
+	const float MinHeight = static_cast<float>(FMath::Max(1.0, GetEffectiveResizeMinimumSize().Y));
+	const float TargetHeight = FMath::Max(MinHeight, DesiredHeight);
+	if (FMath::IsNearlyEqual(CurrentOwnHeight, TargetHeight, 0.5f))
+	{
+		LastContentFittedHeight = CurrentOwnHeight;
+		return false;
+	}
+	LastContentFittedHeight = TargetHeight;
+	if (bDockPlaced)
+	{
+		DockOwnSize.Y = TargetHeight;
+		return false;
+	}
+	const float OldHeight = HudResizableRoot->GetHeightOverride();
+	HudResizableRoot->SetHeightOverride(TargetHeight);
+	if (bHasSavedLayoutAnchor && OldHeight > 1.0f && HudLayoutRoot != nullptr && HudLayoutRoot->GetParent() != nullptr)
+	{
+		const FVector2D ParentSize(HudLayoutRoot->GetParent()->GetCachedGeometry().GetLocalSize());
+		if (ParentSize.Y > 1.0)
+		{
+			// Keep the title bar's top edge pinned while the window grows or shrinks to its content.
+			const double DeltaY = static_cast<double>(TargetHeight - OldHeight);
+			SavedLayoutAnchor.Y = FMath::Clamp(SavedLayoutAnchor.Y + (DeltaY * 0.5) / ParentSize.Y, 0.0, 1.0);
+			ApplyViewportRelativeLayout(ParentSize);
+		}
+	}
+	return true;
+}
+
+bool UAcHudPanel::ClampPlayerHeightToEffectiveMinimum()
+{
+	return ClampPlayerHeightToMinimum(static_cast<float>(GetEffectiveResizeMinimumSize().Y));
+}
+
+bool UAcHudPanel::ClampPlayerHeightToMinimum(float InMinHeight)
+{
+	if (HudResizableRoot == nullptr || bDraggingLayout || bResizingLayout || !bHasPlayerResizableSize)
+	{
+		return false;
+	}
+	const float MinHeight = FMath::Max(1.0f, InMinHeight);
+	const float CurrentOwnHeight = bDockPlaced && DockOwnSize.Y > 1.0
+		? static_cast<float>(DockOwnSize.Y) : HudResizableRoot->GetHeightOverride();
+	if (CurrentOwnHeight + 0.5f >= MinHeight)
+	{
+		return false;
+	}
+	if (bDockPlaced)
+	{
+		DockOwnSize.Y = MinHeight;
+		return false;
+	}
+	const float OldHeight = HudResizableRoot->GetHeightOverride();
+	HudResizableRoot->SetHeightOverride(MinHeight);
+	if (bHasSavedLayoutAnchor && OldHeight > 1.0f && HudLayoutRoot != nullptr && HudLayoutRoot->GetParent() != nullptr)
+	{
+		const FVector2D ParentSize(HudLayoutRoot->GetParent()->GetCachedGeometry().GetLocalSize());
+		if (ParentSize.Y > 1.0)
+		{
+			const double DeltaY = static_cast<double>(MinHeight - OldHeight);
+			SavedLayoutAnchor.Y = FMath::Clamp(SavedLayoutAnchor.Y + (DeltaY * 0.5) / ParentSize.Y, 0.0, 1.0);
+			ApplyViewportRelativeLayout(ParentSize);
+		}
+	}
+	return true;
 }
 
 void UAcHudPanel::ApplyElementLook(const FAcLayoutEntry* Entry)
@@ -820,9 +1034,12 @@ void UAcHudPanel::RestoreDefaultLayout()
 	bAppliedSavedLayout = false;
 	bHasSavedLayoutAnchor = false;
 	bHasProfileLayoutAnchor = false;
+	bHasPlayerResizableSize = false;
+	LastContentFittedHeight = 0.0f;
 	DefaultPlacementCascade = INDEX_NONE;
 	bDockPlaced = false;
 	PlacementOrigin = EAcHudPlacementOrigin::Authored;
+	RequestLayoutSettle();
 }
 
 bool UAcHudPanel::GetFrameCanvasRect(FBox2D& OutRect) const

@@ -1,9 +1,12 @@
 #include "Kit/SAcUiItemSlot.h"
 
+#include "AcTextStyle.h"
 #include "AcUiClassicArt.h"
+#include "AcUiSkin.h"
 
 #include "Kit/AcUiItemSlot.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiSkinSlot.h"
 
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
@@ -297,6 +300,202 @@ FReply SAcUiItemSlot::OnMouseButtonDoubleClick(const FGeometry& MyGeometry, cons
 	return SButton::OnMouseButtonDoubleClick(MyGeometry, MouseEvent);
 }
 
+void SAcUiItemSlot::PaintCount(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+	const FVector2f& TileAt, float Tile, bool bRightToLeft, bool bSkinned, const FLinearColor& Tint) const
+{
+	using namespace AcUiItemSlotPaintDetail;
+	using namespace AcUiKitMetrics;
+	const AcUiKitStyle::FItemSlotPaint& Colors = Paint.Colors;
+	// The count in the trailing bottom corner, outlined in the keyline so it reads on any art.
+	// Rasterized font metrics change with layout scale. Fit against the actual tile, not just
+	// the size requested by the UObject, using the same metrics for selection and placement.
+	const float LayoutScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
+	FSlateFontInfo CountFont = Paint.CountFont;
+	if (bSkinned)
+	{
+		// #8689: the skin's count style: a shadow below the text in place of the outline.
+		CountFont.OutlineSettings.OutlineSize = 0;
+	}
+	const float Outline = FMath::RoundToFloat(CountFont.OutlineSettings.OutlineSize * LayoutScale) / LayoutScale;
+	// Under a skin (ACUI), keep the stack count inside the slot's 2-unit border so large text scales never touch
+	// or cross the slot rim; Mattekar and Classic keep their exact unskinned corner inset.
+	const float SideInset = bSkinned ? (AcUiSkinSlot::BorderWidth + ItemSlotCornerInset) : (ItemSlotCornerInset + Outline);
+	const float Room = FMath::Max(0.0f, Tile - 2.0f * SideInset);
+	const float MaxHeight = bSkinned ? FMath::Max(1.0f, (Tile - 2.0f * AcUiSkinSlot::BorderWidth) * 0.55f) : Tile;
+	FText CountText = Paint.CountText;
+	const auto Fits = [&CountFont, LayoutScale, Room, MaxHeight, bSkinned](const FText& Text)
+	{
+		const FVector2f Size = MeasureText(Text, CountFont, LayoutScale);
+		return Size.X <= Room && (!bSkinned || Size.Y <= MaxHeight);
+	};
+	if (!Fits(CountText))
+	{
+		CountText = UAcUiItemSlot::ShortCountText(Paint.Count, Fits);
+	}
+	// A small exact count ("999") or the shortest suffix can still exceed a small tile at
+	// large Text Scale. Reduce only that count's face until it fits; never lose a digit.
+	const float MaxCountHeight = bSkinned
+		? Tile * (Paint.KeyLabel.IsEmpty() ? 0.50f : 0.42f) : FLT_MAX;
+	const auto FitsHeight = [&CountFont, LayoutScale, MaxCountHeight](const FText& Text)
+	{
+		return MeasureText(Text, CountFont, LayoutScale).Y <= MaxCountHeight;
+	};
+	while ((!Fits(CountText) || !FitsHeight(CountText)) && CountFont.Size > 1.0f)
+	{
+		CountFont.Size = FMath::Max(1.0f, CountFont.Size - (bSkinned ? 0.5f : 1.0f));
+	}
+	const FVector2f Measure = MeasureText(CountText, CountFont, LayoutScale);
+	const float CountX = bRightToLeft ? TileAt.X + SideInset
+		: TileAt.X + Tile - SideInset - Measure.X;
+	if (bSkinned)
+	{
+		const float Shadow = AcUiSkinSlot::CountShadowOffset;
+		const float BottomInset = AcUiSkinSlot::BorderWidth;
+		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1,
+			AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(CountX, Tile - BottomInset - Shadow - Measure.Y))),
+			CountText, CountFont, ESlateDrawEffect::None, Colors.Keyline * Tint);
+		FSlateDrawElement::MakeText(OutDrawElements, Layer + 2,
+			AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(CountX, Tile - BottomInset - 2.0f * Shadow - Measure.Y))),
+			CountText, CountFont, ESlateDrawEffect::None, Colors.Count * Tint);
+	}
+	else
+	{
+		FSlateDrawElement::MakeText(OutDrawElements, Layer + 2,
+			AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(CountX, Tile - Outline - Measure.Y))),
+			CountText, CountFont, ESlateDrawEffect::None, Colors.Count * Tint);
+	}
+}
+
+static FBox2f MeasureAcuiKeyBox(const FText& KeyLabel, const FSlateFontInfo& BaseFont, float LayoutScale,
+	const FVector2f& TileAt, float Tile, bool bRightToLeft, FSlateFontInfo& OutFont, FVector2f& OutMeasure)
+{
+	using namespace AcUiItemSlotPaintDetail;
+	// #8689: ACUI shortcut key label (standards/windows/shortcut_menu.md:25): top right (left in RTL),
+	// 3 in from the slot edge, gold #E0C77E on 80% black backing >= 12 high with 3 horizontal padding.
+	constexpr float KeyInset = 3.0f;
+	constexpr float KeyPadX = 3.0f;
+	constexpr float KeyMinHeight = 12.0f;
+	OutFont = BaseFont;
+	OutFont.OutlineSettings.OutlineSize = 0;
+	const float MaxTextWidth = FMath::Max(0.0f, Tile - 2.0f * (KeyInset + KeyPadX));
+	// Reserve separate vertical room for stack counts at large Text Scale.
+	const float MaxBoxHeight = FMath::Max(KeyMinHeight, Tile * 0.36f);
+	OutMeasure = MeasureText(KeyLabel, OutFont, LayoutScale);
+	while ((OutMeasure.X > MaxTextWidth || OutMeasure.Y > MaxBoxHeight) && OutFont.Size > 5.0f)
+	{
+		OutFont.Size = FMath::Max(5.0f, OutFont.Size - 0.5f);
+		OutMeasure = MeasureText(KeyLabel, OutFont, LayoutScale);
+	}
+	const float BoxWidth = FMath::Min(Tile - 2.0f * KeyInset, OutMeasure.X + 2.0f * KeyPadX);
+	const float BoxHeight = FMath::Max(KeyMinHeight, FMath::CeilToFloat(OutMeasure.Y));
+	const float BoxX = bRightToLeft ? TileAt.X + KeyInset : TileAt.X + Tile - KeyInset - BoxWidth;
+	const float BoxY = TileAt.Y + KeyInset;
+	return FBox2f(FVector2f(BoxX, BoxY), FVector2f(BoxX + BoxWidth, BoxY + BoxHeight));
+}
+
+void SAcUiItemSlot::PaintMarks(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+	const FVector2f& TileAt, float Tile, bool bRightToLeft, bool bSkinned, bool bHasProtectedMark,
+	const FLinearColor& Tint) const
+{
+	using namespace AcUiItemSlotPaintDetail;
+	using namespace AcUiKitMetrics;
+	const AcUiKitStyle::FItemSlotPaint& Colors = Paint.Colors;
+	// The favourite star and the protected padlock on dark discs in the trailing top corner, or in the leading
+	// top corner (below the key badge when a wide chord spans the top) when an ACUI key badge occupies the
+	// trailing top corner.
+	const float Disc = Paint.MarkSize;
+	const float Leading = bRightToLeft ? TileAt.X + Tile : TileAt.X;
+	const float Trailing = bRightToLeft ? TileAt.X : TileAt.X + Tile;
+	const float TrailingSign = bRightToLeft ? -1.0f : 1.0f;
+	const bool bAvoidAcuiKey = bSkinned && !Paint.KeyLabel.IsEmpty();
+	FBox2f KeyBox(ForceInit);
+	if (bAvoidAcuiKey)
+	{
+		FSlateFontInfo UnusedFont;
+		FVector2f UnusedMeasure;
+		KeyBox = MeasureAcuiKeyBox(Paint.KeyLabel, Paint.KeyLabelFont,
+			AllottedGeometry.GetAccumulatedLayoutTransform().GetScale(), TileAt, Tile, bRightToLeft,
+			UnusedFont, UnusedMeasure);
+	}
+	const float MarkAnchor = bAvoidAcuiKey ? Leading : Trailing;
+	const float MarkStep = bAvoidAcuiKey ? -TrailingSign : TrailingSign;
+	float Along = MarkAnchor - MarkStep * (ItemSlotCornerInset + Disc * 0.5f);
+	for (const bool bPadlock : {true, false})
+	{
+		if (bPadlock ? !Paint.bProtected || bHasProtectedMark : !Paint.bFavorite)
+		{
+			continue;
+		}
+		float CentreY = TileAt.Y + ItemSlotCornerInset + Disc * 0.5f;
+		if (bAvoidAcuiKey)
+		{
+			const float DiscMinX = Along - Disc * 0.5f;
+			const float DiscMaxX = Along + Disc * 0.5f;
+			if (DiscMinX < KeyBox.Max.X && DiscMaxX > KeyBox.Min.X)
+			{
+				CentreY = KeyBox.Max.Y + 1.0f + Disc * 0.5f;
+			}
+		}
+		const FVector2f Centre(Along, CentreY);
+		FSlateDrawElement::MakeBox(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(FVector2f(Disc, Disc),
+			FSlateLayoutTransform(Centre - FVector2f(Disc * 0.5f, Disc * 0.5f))), &Paint.MarkDisc,
+			ESlateDrawEffect::None, Colors.Keyline * Tint);
+		if (bPadlock)
+		{
+			Padlock(OutDrawElements, Layer + 1, AllottedGeometry, Centre, Disc, Colors.Padlock * Tint);
+		}
+		else
+		{
+			Star(OutDrawElements, Layer + 1, AllottedGeometry, Centre, Disc * 0.42f, Colors.Star * Tint);
+		}
+		Along -= MarkStep * (Disc + 1.0f);
+	}
+}
+
+void SAcUiItemSlot::PaintKeyLabel(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+	const FVector2f& TileAt, float Tile, bool bRightToLeft, bool bSkinned, const FLinearColor& Tint) const
+{
+	using namespace AcUiItemSlotPaintDetail;
+	using namespace AcUiKitMetrics;
+	const AcUiKitStyle::FItemSlotPaint& Colors = Paint.Colors;
+	const float LayoutScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
+	if (bSkinned)
+	{
+		static const FLinearColor KeyGold = FLinearColor::FromSRGBColor(FColor(0xE0, 0xC7, 0x7E, 0xFF));
+		static const FLinearColor KeyBacking(0.0f, 0.0f, 0.0f, 0.80f);
+		FSlateFontInfo KeyFont;
+		FVector2f Measure;
+		const FBox2f KeyBox = MeasureAcuiKeyBox(Paint.KeyLabel, Paint.KeyLabelFont, LayoutScale, TileAt, Tile,
+			bRightToLeft, KeyFont, Measure);
+		const FVector2f BoxSize = KeyBox.GetSize();
+		Fill(OutDrawElements, Layer + 2, AllottedGeometry, KeyBox.Min, BoxSize, KeyBacking * Tint);
+		const float CapNudge = AcTextStyle::CapHeightOffsetY(KeyFont);
+		const float TextX = KeyBox.Min.X + (BoxSize.X - Measure.X) * 0.5f;
+		const float TextY = KeyBox.Min.Y + (BoxSize.Y - Measure.Y) * 0.5f + CapNudge;
+		FSlateDrawElement::MakeText(OutDrawElements, Layer + 3,
+			AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(TextX, TextY))),
+			Paint.KeyLabel, KeyFont, ESlateDrawEffect::None, KeyGold * Tint);
+		return;
+	}
+	// The key that uses the slot in the leading top corner, outlined in the keyline, filled or empty;
+	// its face shrinks until the whole chord ("Ctrl+1") fits the tile on one line.
+	FSlateFontInfo KeyFont = Paint.KeyLabelFont;
+	KeyFont.OutlineSettings.OutlineColor = Colors.Keyline;
+	const float Outline = FMath::RoundToFloat(KeyFont.OutlineSettings.OutlineSize * LayoutScale) / LayoutScale;
+	const float Room = FMath::Max(0.0f, Tile - 2.0f * (ItemSlotCornerInset + Outline));
+	FVector2f Measure = MeasureText(Paint.KeyLabel, KeyFont, LayoutScale);
+	while (Measure.X > Room && KeyFont.Size > 1.0f)
+	{
+		KeyFont.Size = FMath::Max(1.0f, KeyFont.Size - 1.0f);
+		Measure = MeasureText(Paint.KeyLabel, KeyFont, LayoutScale);
+	}
+	const float KeyX = bRightToLeft ? TileAt.X + Tile - ItemSlotCornerInset - Outline - Measure.X
+		: TileAt.X + ItemSlotCornerInset + Outline;
+	FSlateDrawElement::MakeText(OutDrawElements, Layer + 3,
+		AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(KeyX, ItemSlotCornerInset - 1.0f + Outline))),
+		Paint.KeyLabel, KeyFont, ESlateDrawEffect::None, Colors.KeyLabel * Tint);
+}
+
 int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
@@ -312,21 +511,47 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 	const FVector2f TileSize(Tile, Tile);
 	const float Leading = bRightToLeft ? TileAt.X + Tile : TileAt.X;
 	const float TrailingSign = bRightToLeft ? -1.0f : 1.0f;
-	const float Trailing = bRightToLeft ? TileAt.X : TileAt.X + Tile;
 	int32 Layer = LayerId;
+
+	// #8689: under an interface skin the tile stands on the skin's slot piece (its picture overhanging the tile by its
+	// pad), which stands in for the well; the art, an equipment place's picture and the marks draw over it.
+	const AcUiSkin::FPiece* SkinPiece = nullptr;
+	if (!Paint.SkinSlot.IsNone())
+	{
+		const TPair<FName, FName> Piece = AcUiSkinSlot::PieceFor(Paint.SkinSlot, Paint.bSkinDrop, Paint.bSkinSelected,
+			AcUiKitSkin::GetInteraction(true, IsPressed() && !Paint.bEmpty, Paint.bSkinHovered));
+		SkinPiece = AcUiSkin::Find(Piece.Key, Piece.Value);
+	}
+	if (SkinPiece)
+	{
+		const TPair<FVector2f, FVector2f> SlotDraw = AcUiSkinSlot::DrawBoxFor(TileAt, Tile, *SkinPiece);
+		AcUiSkin::Draw(*SkinPiece, OutDrawElements, Layer++, AllottedGeometry, SlotDraw.Key, SlotDraw.Value,
+			ESlateDrawEffect::None, Tint);
+	}
+	const float EffectiveArtInset = SkinPiece
+		? AcUiSkinSlot::ArtInsetFor(Tile, Paint.ArtInset, *SkinPiece) : Paint.ArtInset;
 
 	// The tile: an empty slot's well or its empty art, or the art (faded while its request runs).
 	if (Paint.bEmpty && Paint.EmptyArt.DrawAs != ESlateBrushDrawType::NoDrawType && Colors.LockGlyph.A <= 0.0f)
 	{
 		// The place's own empty art (retail's slot-type underlay) where the item's art would be, on
 		// whole pixels so its bevel reads the same in every cell; the inset margin stays clear.
-		const float ArtSide = FMath::Max(0.0f, Tile - 2.0f * Paint.ArtInset);
-		FVector2f ArtAt = TileAt + FVector2f(Paint.ArtInset, Paint.ArtInset);
+		const float ArtSide = FMath::Max(0.0f, Tile - 2.0f * EffectiveArtInset);
+		FVector2f ArtAt = TileAt + FVector2f(EffectiveArtInset, EffectiveArtInset);
 		FVector2f ArtSize(ArtSide, ArtSide);
 		FVector2f Pixel;
 		SnapToPixels(AllottedGeometry, ArtAt, ArtSize, Pixel);
 		FSlateDrawElement::MakeBox(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(ArtSize, FSlateLayoutTransform(ArtAt)),
 			&Paint.EmptyArt, ESlateDrawEffect::None, Tint);
+	}
+	else if (SkinPiece && Paint.bEmpty)
+	{
+		if (Colors.LockGlyph.A > 0.0f)
+		{
+			// A place not open to items: the padlock on the skin's slot.
+			Padlock(OutDrawElements, Layer, AllottedGeometry, TileAt + TileSize * 0.5f, Tile * ItemSlotLockGlyphShare,
+				Colors.LockGlyph * Tint);
+		}
 	}
 	else if (const FSlateBrush* ClassicWell = Paint.bEmpty && Colors.LockGlyph.A <= 0.0f
 		? AcUiClassicArt::FindEmptyItemSlot() : nullptr)
@@ -358,8 +583,9 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 	}
 	else
 	{
-		const FVector2f ArtAt = TileAt + FVector2f(Paint.ArtInset, Paint.ArtInset);
-		const FVector2f ArtSize(FMath::Max(0.0f, Tile - 2.0f * Paint.ArtInset), FMath::Max(0.0f, Tile - 2.0f * Paint.ArtInset));
+		const FVector2f ArtAt = TileAt + FVector2f(EffectiveArtInset, EffectiveArtInset);
+		const FVector2f ArtSize(FMath::Max(0.0f, Tile - 2.0f * EffectiveArtInset),
+			FMath::Max(0.0f, Tile - 2.0f * EffectiveArtInset));
 		const FLinearColor ArtTint = FLinearColor(1.0f, 1.0f, 1.0f, Colors.ArtAlpha) * Tint;
 		// The effect layer may draw larger than the art, centred on it (a rim with room past the art's edge).
 		const float EffectMargin = 0.5f * ArtSize.X * (FMath::Max(1.0f, Paint.EffectScale) - 1.0f);
@@ -484,10 +710,29 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			}
 			if (!Paint.CooldownText.IsEmpty())
 			{
-				const FVector2f Measure = MeasureText(Paint.CooldownText, Paint.CooldownFont);
+				const float LayoutScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
+				FSlateFontInfo CooldownFont = Paint.CooldownFont;
+				FVector2f Measure = MeasureText(Paint.CooldownText, CooldownFont, LayoutScale);
+				FVector2f TextAt = ArtAt + (ArtSize - Measure) * 0.5f;
+				if (SkinPiece && (!Paint.KeyLabel.IsEmpty() || !Paint.CountText.IsEmpty()))
+				{
+					// #8689: keep the cooldown seconds clear of the backed top-right key label and bottom count.
+					const float TopSafe = !Paint.KeyLabel.IsEmpty()
+						? TileAt.Y + 3.0f + FMath::Max(12.0f, Tile * 0.36f) + 1.0f : ArtAt.Y;
+					const float BottomSafe = !Paint.CountText.IsEmpty()
+						? TileAt.Y + Tile - FMath::Max(12.0f, Tile * 0.34f) - 1.0f : ArtAt.Y + ArtSize.Y;
+					const float BandHeight = FMath::Max(8.0f, BottomSafe - TopSafe);
+					while ((Measure.X > ArtSize.X || Measure.Y > BandHeight) && CooldownFont.Size > 5.0f)
+					{
+						CooldownFont.Size = FMath::Max(5.0f, CooldownFont.Size - 0.5f);
+						Measure = MeasureText(Paint.CooldownText, CooldownFont, LayoutScale);
+					}
+					TextAt = FVector2f(ArtAt.X + (ArtSize.X - Measure.X) * 0.5f,
+						TopSafe + (BandHeight - Measure.Y) * 0.5f);
+				}
 				FSlateDrawElement::MakeText(OutDrawElements, ++Layer,
-					AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(ArtAt + (ArtSize - Measure) * 0.5f)),
-					Paint.CooldownText, Paint.CooldownFont, ESlateDrawEffect::None, Colors.CooldownText * Tint);
+					AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(TextAt)),
+					Paint.CooldownText, CooldownFont, ESlateDrawEffect::None, Colors.CooldownText * Tint);
 			}
 		}
 		if (Paint.bStagedMark)
@@ -548,8 +793,8 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 	{
 		// A drag's verdict art (retail's accept ring, drop-in arrow or reject slash) over the item's art,
 		// on whole pixels like the rings; in High Contrast the verdict's ring shows under it.
-		const float ArtSide = FMath::Max(0.0f, Tile - 2.0f * Paint.ArtInset);
-		FVector2f ArtAt = TileAt + FVector2f(Paint.ArtInset, Paint.ArtInset);
+		const float ArtSide = FMath::Max(0.0f, Tile - 2.0f * EffectiveArtInset);
+		FVector2f ArtAt = TileAt + FVector2f(EffectiveArtInset, EffectiveArtInset);
 		FVector2f ArtSize(ArtSide, ArtSide);
 		FVector2f Pixel;
 		SnapToPixels(AllottedGeometry, ArtAt, ArtSize, Pixel);
@@ -577,39 +822,30 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 		Lines(OutDrawElements, Layer + 1, AllottedGeometry, {MarkAt + FVector2f(0.22f, 0.52f) * Mark,
 			MarkAt + FVector2f(0.42f, 0.72f) * Mark, MarkAt + FVector2f(0.78f, 0.28f) * Mark}, Colors.CheckTick * Tint, 1.6f);
 	}
-	if (!Paint.bEmpty && (Paint.bFavorite || Paint.bProtected))
+	// #8689: the skin's protected mark (ACUI's mark_protected: at the art's bottom leading corner, 2 in from the tile's
+	// edge, over the art and under the count) in place of the kit's padlock disc.
+	const AcUiSkin::FPiece* ProtectedMark = SkinPiece && !Paint.bEmpty && Paint.bProtected
+		? AcUiSkin::Find(AcUiSkinSlot::Protected) : nullptr;
+	if (ProtectedMark)
 	{
-		// The favourite star and the protected padlock on dark discs in the trailing top corner.
-		const float Disc = Paint.MarkSize;
-		float Along = Trailing - TrailingSign * (ItemSlotCornerInset + Disc * 0.5f);
-		for (const bool bPadlock : {true, false})
-		{
-			if (bPadlock ? !Paint.bProtected : !Paint.bFavorite)
-			{
-				continue;
-			}
-			const FVector2f Centre(Along, ItemSlotCornerInset + Disc * 0.5f);
-			FSlateDrawElement::MakeBox(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(FVector2f(Disc, Disc),
-				FSlateLayoutTransform(Centre - FVector2f(Disc * 0.5f, Disc * 0.5f))), &Paint.MarkDisc,
-				ESlateDrawEffect::None, Colors.Keyline * Tint);
-			if (bPadlock)
-			{
-				Padlock(OutDrawElements, Layer + 1, AllottedGeometry, Centre, Disc, Colors.Padlock * Tint);
-			}
-			else
-			{
-				Star(OutDrawElements, Layer + 1, AllottedGeometry, Centre, Disc * 0.42f, Colors.Star * Tint);
-			}
-			Along -= TrailingSign * (Disc + 1.0f);
-		}
+		const FVector2f Mark = FVector2f(ProtectedMark->GetBoxSize());
+		const float MarkInset = FMath::Max(AcUiSkinSlot::MarkInset, EffectiveArtInset);
+		const FVector2f MarkAt(bRightToLeft ? TileAt.X + Tile - MarkInset - Mark.X
+			: TileAt.X + MarkInset, Tile - MarkInset - Mark.Y);
+		AcUiSkin::Draw(*ProtectedMark, OutDrawElements, Layer, AllottedGeometry, MarkAt, Mark, ESlateDrawEffect::None, Tint);
+	}
+	if (!Paint.bEmpty && (Paint.bFavorite || (Paint.bProtected && !ProtectedMark)))
+	{
+		PaintMarks(AllottedGeometry, OutDrawElements, Layer, TileAt, Tile, bRightToLeft, SkinPiece != nullptr,
+			ProtectedMark != nullptr, Tint);
 	}
 	if (!Paint.bEmpty && Paint.Fullness >= 0.0f)
 	{
 		// The fullness meter where retail's is (ItemSlotFullnessRect: in proportion to the art, whatever
 		// the tile's size), in a keyline, filled from the bottom; every edge on whole pixels.
-		const float ArtSide = FMath::Max(0.0f, Tile - 2.0f * Paint.ArtInset);
+		const float ArtSide = FMath::Max(0.0f, Tile - 2.0f * EffectiveArtInset);
 		const FItemSlotFullnessRect Bar = ItemSlotFullnessRect(ArtSide, bRightToLeft);
-		const FVector2f BarAt = TileAt + FVector2f(Paint.ArtInset + Bar.X, Paint.ArtInset + Bar.Y);
+		const FVector2f BarAt = TileAt + FVector2f(EffectiveArtInset + Bar.X, EffectiveArtInset + Bar.Y);
 		const FVector2f BarSize(Bar.Width, Bar.Height);
 		FVector2f InnerAt = BarAt;
 		FVector2f InnerSize = BarSize;
@@ -626,55 +862,11 @@ int32 SAcUiItemSlot::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 	}
 	if (!Paint.bEmpty && !Paint.CountText.IsEmpty())
 	{
-		// The count in the trailing bottom corner, outlined in the keyline so it reads on any art.
-		// Rasterized font metrics change with layout scale. Fit against the actual tile, not just
-		// the size requested by the UObject, using the same metrics for selection and placement.
-		const float LayoutScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
-		FSlateFontInfo CountFont = Paint.CountFont;
-		const float Outline = FMath::RoundToFloat(CountFont.OutlineSettings.OutlineSize * LayoutScale) / LayoutScale;
-		const float Room = FMath::Max(0.0f, Tile - 2.0f * (ItemSlotCornerInset + Outline));
-		FText CountText = Paint.CountText;
-		const auto Fits = [&CountFont, LayoutScale, Room](const FText& Text)
-		{
-			return MeasureText(Text, CountFont, LayoutScale).X <= Room;
-		};
-		if (!Fits(CountText))
-		{
-			CountText = UAcUiItemSlot::ShortCountText(Paint.Count, Fits);
-		}
-		// A small exact count ("999") or the shortest suffix can still exceed a small tile at
-		// large Text Scale. Reduce only that count's face until it fits; never lose a digit.
-		while (!Fits(CountText) && CountFont.Size > 1.0f)
-		{
-			CountFont.Size = FMath::Max(1.0f, CountFont.Size - 1.0f);
-		}
-		const FVector2f Measure = MeasureText(CountText, CountFont, LayoutScale);
-		const float CountX = bRightToLeft ? TileAt.X + ItemSlotCornerInset + Outline
-			: TileAt.X + Tile - ItemSlotCornerInset - Outline - Measure.X;
-		FSlateDrawElement::MakeText(OutDrawElements, Layer + 2,
-			AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(CountX, Tile - Outline - Measure.Y))),
-			CountText, CountFont, ESlateDrawEffect::None, Colors.Count * Tint);
+		PaintCount(AllottedGeometry, OutDrawElements, Layer, TileAt, Tile, bRightToLeft, SkinPiece != nullptr, Tint);
 	}
 	if (!Paint.KeyLabel.IsEmpty())
 	{
-		// The key that uses the slot in the leading top corner, outlined in the keyline, filled or empty;
-		// its face shrinks until the whole chord ("Ctrl+1") fits the tile on one line.
-		const float LayoutScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
-		FSlateFontInfo KeyFont = Paint.KeyLabelFont;
-		KeyFont.OutlineSettings.OutlineColor = Colors.Keyline;
-		const float Outline = FMath::RoundToFloat(KeyFont.OutlineSettings.OutlineSize * LayoutScale) / LayoutScale;
-		const float Room = FMath::Max(0.0f, Tile - 2.0f * (ItemSlotCornerInset + Outline));
-		FVector2f Measure = MeasureText(Paint.KeyLabel, KeyFont, LayoutScale);
-		while (Measure.X > Room && KeyFont.Size > 1.0f)
-		{
-			KeyFont.Size = FMath::Max(1.0f, KeyFont.Size - 1.0f);
-			Measure = MeasureText(Paint.KeyLabel, KeyFont, LayoutScale);
-		}
-		const float KeyX = bRightToLeft ? TileAt.X + Tile - ItemSlotCornerInset - Outline - Measure.X
-			: TileAt.X + ItemSlotCornerInset + Outline;
-		FSlateDrawElement::MakeText(OutDrawElements, Layer + 3,
-			AllottedGeometry.ToPaintGeometry(Measure, FSlateLayoutTransform(FVector2f(KeyX, ItemSlotCornerInset - 1.0f + Outline))),
-			Paint.KeyLabel, KeyFont, ESlateDrawEffect::None, Colors.KeyLabel * Tint);
+		PaintKeyLabel(AllottedGeometry, OutDrawElements, Layer, TileAt, Tile, bRightToLeft, SkinPiece != nullptr, Tint);
 		return Layer + 3;
 	}
 	return Layer + 2;

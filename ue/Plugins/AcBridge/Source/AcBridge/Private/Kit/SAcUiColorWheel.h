@@ -4,6 +4,11 @@
 #include "Math/Color.h"
 #include "Widgets/SLeafWidget.h"
 
+namespace AcUiSkin
+{
+	struct FPiece;
+}
+
 /** The colours a colour wheel paints its chrome with, all from the theme (UAcUiColorWheel::ResolvePaint). */
 struct FAcUiColorWheelPaint
 {
@@ -48,6 +53,8 @@ public:
 	/** The disc's and the strip's rects in a widget of LocalSize (local space). */
 	static FSlateRect DiscRect(const FVector2f& LocalSize);
 	static FSlateRect StripRect(const FVector2f& LocalSize);
+	/** #8689: the active skin's ring over the 160-unit disc (color_wheel_frame), or null for the token hairline. */
+	static const AcUiSkin::FPiece* FindFramePiece();
 
 	//~ SWidget
 	virtual FVector2D ComputeDesiredSize(float LayoutScaleMultiplier) const override;

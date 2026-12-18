@@ -197,8 +197,17 @@ namespace AcUiDockingRuntimeTests
 			}
 			Inventory->SetInventoryOpen(false);
 			Crafting->SetVisibility(ESlateVisibility::Collapsed);
-			AcInventoryWidgetTests::Publish(*Domain->GetModel(), {AcInventoryWidgetTests::MakeItem(0x80000200, TEXT("Axe"),
-				AcInventoryWidgetTests::PlayerIid, 0)});
+			// Populate enough items that the Inventory fills to its 680-unit default height after painting
+			// (content-driven shrink for sparse inventories is tested separately under Mattekar.UI.Inventory.*).
+			TArray<FAcUiInventoryItem> PackItems;
+			PackItems.Reserve(56);
+			PackItems.Add(AcInventoryWidgetTests::MakeItem(0x80000200, TEXT("Axe"), AcInventoryWidgetTests::PlayerIid, 0));
+			for (int32 Index = 1; Index < 56; ++Index)
+			{
+				PackItems.Add(AcInventoryWidgetTests::MakeItem(0x80000200 + Index,
+					*FString::Printf(TEXT("Supply %d"), Index), AcInventoryWidgetTests::PlayerIid, Index));
+			}
+			AcInventoryWidgetTests::Publish(*Domain->GetModel(), PackItems);
 			return Test.TestFalse(TEXT("the Inventory starts closed"), Inventory->IsVisible());
 		}
 
@@ -338,11 +347,12 @@ namespace AcUiDockingRuntimeTests
 
 	/**
 	 * The pair's expected rects at 1920x1080 with the Inventory unsaved (its first cascade step): the window
-	 * zone ends above the stacked combat cluster at 808 (ADR 0046 P4-1, P4-4), so the Inventory shrinks to 634, and
-	 * runs 312.8..1552 across, left of the native target frame (#2211), so the pair is centred on 932.4.
+	 * zone ends above the stacked combat cluster at 808 (ADR 0046 P4-1, P4-4), so the Inventory shrinks to 664
+	 * (#8710: the tray's minimum is 120), and runs 312.8..1552 across, left of the native target frame (#2211), so
+	 * the pair is centred on 932.4.
 	 */
-	inline const FBox2D GHostDocked(FVector2D(828.4, 24.0), FVector2D(1312.4, 658.0));
-	inline const FBox2D GTrayDocked(FVector2D(552.4, 658.0), FVector2D(1312.4, 808.0));
+	inline const FBox2D GHostDocked(FVector2D(828.4, 24.0), FVector2D(1312.4, 688.0));
+	inline const FBox2D GTrayDocked(FVector2D(552.4, 688.0), FVector2D(1312.4, 808.0));
 	/** Where the Inventory stays once the tray leaves it: its top-left kept, at its own 484x680. */
 	inline const FBox2D GHostLeft(GHostDocked.Min, GHostDocked.Min + FVector2D(484.0, 680.0));
 }

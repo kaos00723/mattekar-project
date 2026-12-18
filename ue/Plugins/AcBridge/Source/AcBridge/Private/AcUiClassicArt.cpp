@@ -5,6 +5,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcOriginalViewDatSource.h"
 #include "AcOriginalViewRetailArt.h"
+#include "AcUiSkin.h"
 #include "AcUiTheme.h"
 #include "Components/ProgressBar.h"
 
@@ -586,8 +587,9 @@ namespace AcUiClassicArt
 	}
 
 	static bool IsAuthoredArtOn();
-	static const FSlateBrush* FindAuthored(const TCHAR* Name, ESlateBrushDrawType::Type Draw,
-		ESlateBrushTileType::Type Tiling, const FVector2D& DisplaySize, const FMargin& MarginPixels);
+	static const FSlateBrush* FindAuthored(const TCHAR* Name);
+	/** The skin the authored Classic kit is described by. */
+	static const FName ClassicSkin(TEXT("classic"));
 
 	const FSlateBrush* FindBarButton(EControlState State, bool bDestructive)
 	{
@@ -607,8 +609,7 @@ namespace AcUiClassicArt
 			// The authored bar: enamel in a thin gold line, its line and gloss kept as it stretches.
 			static const TCHAR* const Names[] = {TEXT("ButtonBlue"), TEXT("ButtonBluePressed"), TEXT("ButtonBlueDisabled"),
 				TEXT("ButtonRed"), TEXT("ButtonRedPressed"), TEXT("ButtonRedDisabled")};
-			if (const FSlateBrush* Authored = FindAuthored(Names[(bDestructive ? 3 : 0) + Row], ESlateBrushDrawType::Box,
-				ESlateBrushTileType::NoTile, FVector2D(32.0, 20.0), FMargin(8.0f, 12.0f, 8.0f, 12.0f)))
+			if (const FSlateBrush* Authored = FindAuthored(Names[(bDestructive ? 3 : 0) + Row]))
 			{
 				return Authored;
 			}
@@ -680,9 +681,7 @@ namespace AcUiClassicArt
 		if (IsAuthoredArtOn())
 		{
 			// The authored tab: a thin gold line with cut top corners, its corners kept as it stretches across.
-			if (const FSlateBrush* Authored = FindAuthored(bOpen ? TEXT("TabOpen") : TEXT("TabClosed"),
-				ESlateBrushDrawType::Box, ESlateBrushTileType::NoTile, FVector2D(46.0, 25.0),
-				FMargin(34.0f, 0.0f, 34.0f, 0.0f)))
+			if (const FSlateBrush* Authored = FindAuthored(bOpen ? TEXT("TabOpen") : TEXT("TabClosed")))
 			{
 				return Authored;
 			}
@@ -694,8 +693,7 @@ namespace AcUiClassicArt
 
 	const FSlateBrush* FindTabRule()
 	{
-		return IsClassic() && IsAuthoredArtOn() && FindTab(true) ? FindAuthored(TEXT("TabRule"),
-			ESlateBrushDrawType::Image, ESlateBrushTileType::Horizontal, FVector2D(16.0, 2.0), FMargin(0.0f)) : nullptr;
+		return IsClassic() && IsAuthoredArtOn() && FindTab(true) ? FindAuthored(TEXT("TabRule")) : nullptr;
 	}
 
 	const FSlateBrush* FindScrollTrack()
@@ -703,8 +701,7 @@ namespace AcUiClassicArt
 		if (IsClassic() && IsAuthoredArtOn())
 		{
 			// The authored track: a gold chain, repeating down the bar.
-			if (const FSlateBrush* Chain = FindAuthored(TEXT("ScrollTrack"), ESlateBrushDrawType::Image,
-				ESlateBrushTileType::Vertical, FVector2D(16.0, 24.0), FMargin(0.0f)))
+			if (const FSlateBrush* Chain = FindAuthored(TEXT("ScrollTrack")))
 			{
 				return Chain;
 			}
@@ -725,8 +722,7 @@ namespace AcUiClassicArt
 			// The authored thumb: a lapis bar on end in its gold line, its ends kept as it stretches.
 			const TCHAR* Name = State == EControlState::Pressed ? TEXT("ScrollThumbPressed")
 				: State == EControlState::Hovered ? TEXT("ScrollThumbHovered") : TEXT("ScrollThumb");
-			if (const FSlateBrush* Authored = FindAuthored(Name, ESlateBrushDrawType::Box, ESlateBrushTileType::NoTile,
-				FVector2D(16.0, 32.0), FMargin(0.0f, 8.0f, 0.0f, 8.0f)))
+			if (const FSlateBrush* Authored = FindAuthored(Name))
 			{
 				return Authored;
 			}
@@ -745,10 +741,8 @@ namespace AcUiClassicArt
 		if (IsAuthoredArtOn())
 		{
 			// The authored check box is its gem alone, lit or dull; both or neither.
-			const FSlateBrush* On = FindAuthored(TEXT("CheckOn"), ESlateBrushDrawType::Image, ESlateBrushTileType::NoTile,
-				FVector2D(16.0, 16.0), FMargin(0.0f));
-			const FSlateBrush* Off = FindAuthored(TEXT("CheckOff"), ESlateBrushDrawType::Image, ESlateBrushTileType::NoTile,
-				FVector2D(16.0, 16.0), FMargin(0.0f));
+			const FSlateBrush* On = FindAuthored(TEXT("CheckOn"));
+			const FSlateBrush* Off = FindAuthored(TEXT("CheckOff"));
 			if (On && Off)
 			{
 				return bChecked ? On : Off;
@@ -762,8 +756,7 @@ namespace AcUiClassicArt
 		if (IsClassic() && IsAuthoredArtOn())
 		{
 			// The authored selection: a dark bar in a thin gold line, its line kept as it stretches.
-			if (const FSlateBrush* Authored = FindAuthored(TEXT("SelectedRow"), ESlateBrushDrawType::Box,
-				ESlateBrushTileType::NoTile, FVector2D(100.0, 16.0), FMargin(8.0f, 8.0f, 8.0f, 8.0f)))
+			if (const FSlateBrush* Authored = FindAuthored(TEXT("SelectedRow")))
 			{
 				return Authored;
 			}
@@ -782,8 +775,7 @@ namespace AcUiClassicArt
 		if (IsAuthoredArtOn())
 		{
 			// The authored parchment, seamless, tiled at its two texels a unit.
-			if (const FSlateBrush* Authored = FindAuthored(TEXT("GroundParchment"), ESlateBrushDrawType::Image,
-				ESlateBrushTileType::Both, FVector2D(256.0, 256.0), FMargin(0.0f)))
+			if (const FSlateBrush* Authored = FindAuthored(TEXT("GroundParchment")))
 			{
 				return Authored;
 			}
@@ -816,55 +808,15 @@ namespace AcUiClassicArt
 		return CVarClassicArt.GetValueOnGameThread() != 0;
 	}
 
-	/** One authored piece as a brush drawn at DisplaySize layout units; null when its texture is not in the build. */
-	static const FSlateBrush* FindAuthored(const TCHAR* Name, ESlateBrushDrawType::Type Draw,
-		ESlateBrushTileType::Type Tiling, const FVector2D& DisplaySize, const FMargin& MarginPixels = FMargin(0.0f))
+	/**
+	 * One authored piece as its brush, from the "classic" skin (Content/Mattekar/UI/Theme/skin.classic.json, #8689):
+	 * the skin file carries each piece's draw, display size and margins. Null when its texture is not in the build.
+	 */
+	static const FSlateBrush* FindAuthored(const TCHAR* Name)
 	{
-		using namespace AcUiClassicArtPrivate;
-		check(IsInGameThread());
-		static TMap<FString, TUniquePtr<FClassicImage>> GAuthored;
-		if (const TUniquePtr<FClassicImage>* Found = GAuthored.Find(Name))
-		{
-			return Found->IsValid() ? &(*Found)->Brush : nullptr;
-		}
-		const FString Asset = FString::Printf(TEXT("/Game/Mattekar/UI/ClassicKit/T_ClassicKit_%s.T_ClassicKit_%s"), Name, Name);
-		UTexture2D* Texture = LoadObject<UTexture2D>(nullptr, *Asset, nullptr, LOAD_NoWarn | LOAD_Quiet);
-		if (!Texture)
-		{
-			// Not remembered: a piece imported while the editor runs is found on the next ask.
-			return nullptr;
-		}
-#if WITH_EDITOR
-		// The editor builds a loaded texture in the background and shows a small stand-in meanwhile; a brush made
-		// then kept drawing the stand-in (a fine smear for the ground, square title corners). Finish it first.
-		if (Texture->IsCompiling())
-		{
-			FTextureCompilingManager::Get().FinishCompilation({Texture});
-		}
-#endif
-		FClassicImage* Image = new FClassicImage();
-		Image->Texture.Reset(Texture);
-		Image->Brush.SetResourceObject(Texture);
-		Image->Brush.DrawAs = Draw;
-		Image->Brush.Tiling = Tiling;
-		Image->Brush.ImageSize = DisplaySize;
-		// The kit is drawn at two texels a unit, so a piece's texels follow from its display size. The texture's
-		// own size is not used: in the editor it reads wrong until the texture has compiled, which made the
-		// margins overlap on a fresh launch (a seam through every tab).
-		static constexpr double TexelsPerUnit = 2.0;
-		const double Width = DisplaySize.X * TexelsPerUnit;
-		const double Height = DisplaySize.Y * TexelsPerUnit;
-		if (Width > 0.0 && Height > 0.0)
-		{
-			Image->Brush.Margin = FMargin(MarginPixels.Left / Width, MarginPixels.Top / Height,
-				MarginPixels.Right / Width, MarginPixels.Bottom / Height);
-		}
-		GAuthored.Add(Name, TUniquePtr<FClassicImage>(Image));
-		return &Image->Brush;
+		const AcUiSkin::FPiece* Piece = AcUiSkin::FindIn(ClassicSkin, FName(Name));
+		return Piece ? &Piece->Brush : nullptr;
 	}
-
-	/** The authored earth tiles at this many layout units: large enough that its slabs read, and seldom repeat. */
-	static const FVector2D AuthoredGroundTile(640.0, 640.0);
 
 	/** The authored frame and title box, complete or not at all; each piece's retail fallback is the whole set. */
 	static const FWindowArt* FindAuthoredWindowArt()
@@ -878,32 +830,20 @@ namespace AcUiClassicArt
 		if (!GArt.IsSet() && Now - GLastTry >= RetrySeconds)
 		{
 			GLastTry = Now;
-			// The frame's moulding draws 5 units thick, as retail's, at two texels a unit; the title
-			// box 26 units tall, its cut corners and gold edge kept as it stretches.
-			static const FVector2D Frame(5.0, 5.0);
+			// The frame's moulding draws 5 units thick, as retail's; the title box 26 units tall, its cut corners and gold
+			// edge kept as it stretches; the edges repeat along their length (each piece wraps end to end) rather than
+			// stretch, so the moulding's grain keeps its scale. The skin file carries those sizes and draws.
 			static const TCHAR* const PieceNames[] = {TEXT("FrameTopLeft"), TEXT("FrameTop"), TEXT("FrameTopRight"),
 				TEXT("FrameLeft"), TEXT("FrameRight"), TEXT("FrameBottomLeft"), TEXT("FrameBottom"), TEXT("FrameBottomRight")};
 			FWindowArt Art;
 			bool bComplete = true;
-			Art.Ground = FindAuthored(TEXT("GroundEarth"), ESlateBrushDrawType::Image, ESlateBrushTileType::Both,
-				AuthoredGroundTile);
+			Art.Ground = FindAuthored(TEXT("GroundEarth"));
 			bComplete &= Art.Ground != nullptr;
-			Art.TitleBar = FindAuthored(TEXT("TitleBar"), ESlateBrushDrawType::Box, ESlateBrushTileType::NoTile,
-				FVector2D(100.0, 26.0), FMargin(18.0f, 18.0f, 18.0f, 18.0f));
+			Art.TitleBar = FindAuthored(TEXT("TitleBar"));
 			bComplete &= Art.TitleBar != nullptr;
-			// The edges repeat along their length (each piece wraps end to end) rather than stretch, so the moulding's
-			// grain keeps its scale on a window of any size.
-			static const FVector2D Across(96.0, 5.0);
-			static const FVector2D Down(5.0, 96.0);
 			for (int32 Index = 0; Index < static_cast<int32>(EFramePiece::Count); ++Index)
 			{
-				const EFramePiece Which = static_cast<EFramePiece>(Index);
-				const bool bAcross = Which == EFramePiece::Top || Which == EFramePiece::Bottom;
-				const bool bDown = Which == EFramePiece::Left || Which == EFramePiece::Right;
-				Art.Pieces[Index] = FindAuthored(PieceNames[Index], ESlateBrushDrawType::Image,
-					bAcross ? ESlateBrushTileType::Horizontal : bDown ? ESlateBrushTileType::Vertical
-						: ESlateBrushTileType::NoTile,
-					bAcross ? Across : bDown ? Down : Frame);
+				Art.Pieces[Index] = FindAuthored(PieceNames[Index]);
 				bComplete &= Art.Pieces[Index] != nullptr;
 			}
 			if (bComplete)
@@ -933,8 +873,7 @@ namespace AcUiClassicArt
 			return nullptr;
 		}
 		// The authored well is a dark recess between thin raised dividers: a grid of empty slots reads as fine lines.
-		const FSlateBrush* Well = IsAuthoredArtOn() ? FindAuthored(TEXT("SlotWell"), ESlateBrushDrawType::Image,
-			ESlateBrushTileType::NoTile, FVector2D(36.0, 36.0), FMargin(0.0f)) : nullptr;
+		const FSlateBrush* Well = IsAuthoredArtOn() ? FindAuthored(TEXT("SlotWell")) : nullptr;
 		return Well ? Well : FindImage(0x06004D20);
 	}
 
@@ -968,8 +907,7 @@ namespace AcUiClassicArt
 			// cave it is retail's, piece by piece, before any window's shared ground.
 			if (Authored)
 			{
-				if (const FSlateBrush* Cave = FindAuthored(TEXT("GroundInventory"), ESlateBrushDrawType::Image,
-					ESlateBrushTileType::NoTile, FVector2D(384.0, 512.0)))
+				if (const FSlateBrush* Cave = FindAuthored(TEXT("GroundInventory")))
 				{
 					return Cave;
 				}
@@ -1000,12 +938,9 @@ namespace AcUiClassicArt
 			const FWindowArt* Window = FindAuthoredWindowArt();
 			FRadarArt Art;
 			// The disc and ring are drawn 280 units across (the radar's own size), the plaque 22 x 20, at two texels a unit.
-			Art.Disc = FindAuthored(TEXT("RadarDisc"), ESlateBrushDrawType::Image, ESlateBrushTileType::NoTile,
-				FVector2D(280.0, 280.0));
-			Art.Ring = FindAuthored(TEXT("RadarRing"), ESlateBrushDrawType::Image, ESlateBrushTileType::NoTile,
-				FVector2D(280.0, 280.0));
-			const FSlateBrush* Plaque = FindAuthored(TEXT("RadarPlaque"), ESlateBrushDrawType::Image,
-				ESlateBrushTileType::NoTile, FVector2D(22.0, 20.0));
+			Art.Disc = FindAuthored(TEXT("RadarDisc"));
+			Art.Ring = FindAuthored(TEXT("RadarRing"));
+			const FSlateBrush* Plaque = FindAuthored(TEXT("RadarPlaque"));
 			for (const FSlateBrush*& Each : Art.Plaques)
 			{
 				Each = Plaque;

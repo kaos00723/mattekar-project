@@ -277,6 +277,8 @@ struct FAcUiDockGroupFacts
 	FName HostId = NAME_None;
 	/** The host's own size: its size before any session shrink. */
 	FVector2D HostSize = FVector2D::ZeroVector;
+	/** #8710: the host's live effective minimum size (zero falls back to the registry descriptor's MinSize). */
+	FVector2D HostMinSize = FVector2D::ZeroVector;
 	/** The player placed the host: it stays at HostAnchor, never moved or resized. */
 	bool bHostFixed = false;
 	/**
@@ -425,6 +427,11 @@ public:
 
 	/** Present was called for this panel (and it has not been garbage collected). */
 	bool IsPresented(const UAcHudPanel* Panel) const;
+	/**
+	 * #8689: true when CanvasRect overlaps another currently shown HUD element's frame on the canvas (used by Edit
+	 * HUD to keep name bars and resize grips clear of neighbouring HUD panels like ItemShortcuts and JumpBar).
+	 */
+	bool DoesRectOverlapOtherHudPanel(const UAcHudPanel& Except, const FBox2D& CanvasRect) const;
 
 	/**
 	 * A HUD element that follows a drag (a chat tab's window while its tab is dragged) paints in the

@@ -7,6 +7,8 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiContextMenu.h"
+#include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiTextField.h"
 
@@ -104,7 +106,9 @@ void UAcChatWidget::BuildChatTree()
 		FrameSlot->SetAutoSize(true);
 	}
 
-	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Panel"));
+	// Under an interface skin with window art (ACUI), the HUD plate wears the thin border (#8689).
+	UAcUiSkinBorder* Panel = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("Panel"));
+	Panel->SetThinBorder(true);
 	Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	AcTextStyle::RegisterBrushColor(Panel, AcTextStyle::EAcPaletteRole::PanelInset, 0.92f);
 	ChatPanel = Panel;
@@ -166,11 +170,13 @@ void UAcChatWidget::BuildChatTree()
 	}
 
 	ChatScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ChatScroll"));
+	ChatScroll->SetClipping(EWidgetClipping::ClipToBounds);
 	ChatScroll->SetScrollBarVisibility(ESlateVisibility::Visible);
 	ChatScroll->SetAlwaysShowScrollbar(false);
 	ChatScroll->SetAnimateWheelScrolling(false);
 	// A right-click on the log opens its menu (P3-27c): the scroll box must not take the right button.
 	ChatScroll->SetAllowRightClickDragScrolling(false);
+	ApplyScrollBarTheme();
 	if (UVerticalBoxSlot* ScrollSlot = BodyStack->AddChildToVerticalBox(ChatScroll))
 	{
 		ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -186,7 +192,7 @@ void UAcChatWidget::BuildChatTree()
 		LinesSlot->SetHorizontalAlignment(HAlign_Fill);
 		LinesSlot->SetVerticalAlignment(VAlign_Top);
 	}
-	ChatLogEmpty = AcMakeChatText(*WidgetTree, TEXT("ChatLogEmpty"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Body, 12,
+	ChatLogEmpty = AcMakeChatText(*WidgetTree, TEXT("ChatLogEmpty"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Chat, 12,
 		AcTextStyle::EAcPaletteRole::TextMuted);
 	ChatLogEmpty->SetAutoWrapText(true);
 	if (UVerticalBoxSlot* EmptySlot = ChatLogLines->AddChildToVerticalBox(ChatLogEmpty))
@@ -239,6 +245,40 @@ void UAcChatWidget::ApplyPanelInset()
 	BodyBrush.DrawAs = bClassicTabs ? ESlateBrushDrawType::Image : ESlateBrushDrawType::NoDrawType;
 	ChatBody->SetBrush(BodyBrush);
 	ChatBody->SetPadding(bClassicTabs ? FMargin(Inset, ClassicBodyTop, Inset, Inset) : FMargin(0.0f));
+}
+
+bool UAcChatWidget::ApplyScrollBarTheme()
+{
+	if (ChatScroll == nullptr)
+	{
+		return false;
+	}
+	if (AcUiKitStyle::ApplyScrollBarSkin(*ChatScroll, EAcUiScrollLook::Chain))
+	{
+		// #8689: drop the default scroll-box fade shadows under ACUI so clipped scrolled lines below tab_line
+		// cut cleanly without a dark band over the top row.
+		FScrollBoxStyle BoxStyle = GetDefault<UScrollBox>()->GetWidgetStyle();
+		FSlateBrush NoDraw;
+		NoDraw.DrawAs = ESlateBrushDrawType::NoDrawType;
+		BoxStyle.SetTopShadowBrush(NoDraw);
+		BoxStyle.SetBottomShadowBrush(NoDraw);
+		BoxStyle.SetLeftShadowBrush(NoDraw);
+		BoxStyle.SetRightShadowBrush(NoDraw);
+		ChatScroll->SetWidgetStyle(BoxStyle);
+		const bool bChanged = !bScrollBarSkinned;
+		bScrollBarSkinned = true;
+		return bChanged;
+	}
+	if (!bScrollBarSkinned)
+	{
+		return false;
+	}
+	bScrollBarSkinned = false;
+	const UScrollBox* Defaults = GetDefault<UScrollBox>();
+	ChatScroll->SetWidgetStyle(Defaults->GetWidgetStyle());
+	ChatScroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+	ChatScroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	return true;
 }
 
 UWidget* UAcChatWidget::BuildReturnGlyph()

@@ -19,6 +19,10 @@ class USpacer;
 class UScrollBox;
 class UAcUiButton;
 class UAcUiLevelFrame;
+class UAcUiItemSlot;
+class UImage;
+class UMaterialInterface;
+struct FAcUiItemArt;
 class UHorizontalBox;
 class UAcUiInventoryModel;
 class UAcMagicModel;
@@ -178,6 +182,24 @@ public:
 	/** The header's framed box shows "???": the selection is a creature or player whose level is not known yet. */
 	bool IsShowingUnknownLevel() const;
 
+	/** #8701: the object the frame shows (0: none). */
+	int64 GetDisplayedIid() const { return DisplayedSelection.bValid && DisplayedSelection.bHasTarget ? DisplayedSelection.SelectedIid : 0; }
+	/** #8701: whether the Details show now (open, with lines): the examine preview renders only then. */
+	bool IsShowingDetails() const { return AreDetailsShown(); }
+	/**
+	 * #8701: the examine preview at the Details' top (native build only): Figure, the object turning (UAcExaminePreviewDomain:
+	 * a capture set straight onto the plate), or, when the model can't be shown, its icon art. HoldExaminePreviewRoom draws
+	 * nothing but keeps its room, so the plate keeps its height while a model loads; ClearExaminePreview gives the room up.
+	 */
+	void SetExaminePreviewFigure(UMaterialInterface* Figure);
+	void SetExaminePreviewIcon(const FAcUiItemArt& Art);
+	void HoldExaminePreviewRoom();
+	void ClearExaminePreview();
+	/** #8701: what the preview shows: 0 none, 1 the figure, 2 the icon, 3 nothing in its held room (tooling and tests). */
+	int32 GetExaminePreviewMode() const { return ExaminePreviewMode; }
+	/** #8701: the preview's edge in layout units, which its capture is sized for. */
+	static constexpr float ExaminePreviewEdge = 192.0f;
+
 protected:
 	/** Build a functional default tree (target summary + Examine + appraisal) without an asset. */
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -238,6 +260,10 @@ private:
 	/** Show a matching structured appraisal, or collapse the details panel. */
 	void ApplyAppraisal(const FAcUiAppraisal& Appraisal);
 	void PaintAccent();
+	/** #8689: update the Target frame's ACUI chrome (thin_border inset, 12px bold name, gem_xs disclosure room). */
+	void ApplyChromeTheme();
+	/** #8714: apply the skin's chain scroll bar to DetailsScroll (or restore defaults when leaving a skin). */
+	bool ApplyScrollBarTheme();
 	/**
 	 * Keep the details' height within AcTargetHud::ComputeDetailsRoom (they scroll past that), from the paint that
 	 * shows a change (#2475 S2, UAcHudPanel::NativeSettleMeasure).
@@ -307,6 +333,14 @@ private:
 	/** #3019 (native build only): Trade, beside Examine, for another player. */
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiButton> TradeButton = nullptr;
+	/** #8701 (native build only): the examine preview's box (TargetPreviewBox), its figure (TargetPreview) and icon (TargetPreviewIcon). */
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> ExaminePreviewBox = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ExaminePreviewImage = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiItemSlot> ExaminePreviewIcon = nullptr;
+	int32 ExaminePreviewMode = 0;
 
 	/** Model whose selection/appraisal delegates are bound (cached for symmetric unbinding). */
 	UPROPERTY(Transient)
@@ -334,6 +368,8 @@ private:
 	 * NameText/AppraisalDetailsText each time would grow the style registry.
 	 */
 	bool bBoundPartsRegistered = false;
+	/** #8714: true while DetailsScroll carries the skin's scroll bar, so leaving a skin restores its defaults. */
+	bool bDetailsScrollSkinned = false;
 	/** ADR 0046 P5-1: Edit HUD shows the frame as a placeholder while nothing is selected. */
 	FDelegateHandle EditHudChangedHandle;
 };

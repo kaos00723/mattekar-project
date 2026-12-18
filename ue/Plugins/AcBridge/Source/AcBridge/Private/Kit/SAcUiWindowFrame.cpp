@@ -1,8 +1,11 @@
 #include "Kit/SAcUiWindowFrame.h"
 
 #include "AcUiClassicArt.h"
+#include "AcUiPanelRegistry.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
 #include "AcUiTheme.h"
+#include "Kit/AcUiSkinFrame.h"
 
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -53,6 +56,7 @@ void SAcUiWindowFrame::Construct(const FArguments& InArgs)
 		[
 			SAssignNew(TitleRow, SBox)
 			.Padding(this, &SAcUiWindowFrame::GetTitleRowPadding)
+			.MinDesiredHeight(this, &SAcUiWindowFrame::GetTitleRowMinHeight)
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot()
@@ -379,10 +383,86 @@ static void AcUiPaintClassicFrame(const AcUiClassicArt::FWindowArt& Art, const F
 	Draw(Piece(EFramePiece::BottomRight), FVector2f(Size.X - BottomRight.X, Size.Y - BottomRight.Y), BottomRight);
 }
 
-void SAcUiWindowFrame::PaintFill(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements,
-	int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint) const
+/**
+ * A guest's clips for drawing its edge everywhere but along its seams, where its host's edge is the one line between
+ * them: the inside, and each side's band less its seams, reaching Outset units outside the frame (a skin frame's
+ * overhang). A side is Band units deep, or Depth units where it has a seam (a skin frame's inner shade as well as its
+ * line), so the guest draws none of its frame beside a seam. The clips never overlap: a translucent edge drawn twice
+ * would show.
+ */
+static void AcUiGuestEdgeClips(TConstArrayView<FAcUiFrameSeam> Seams, const FVector2D& Size, double Band, double Outset,
+	double Depth, TArray<FBox2D>& OutClips)
 {
-	if (AcUiTheme::GetStyle() == EAcUiStyle::Classic)
+	const auto SideDepth = [&Seams, Band, Depth](EAcUiFrameSide Side)
+	{
+		for (const FAcUiFrameSeam& Seam : Seams)
+		{
+			if (Seam.Side == Side)
+			{
+				return FMath::Max(Band, Depth);
+			}
+		}
+		return Band;
+	};
+	const double Left = SideDepth(EAcUiFrameSide::Left);
+	const double Top = SideDepth(EAcUiFrameSide::Top);
+	const double Right = SideDepth(EAcUiFrameSide::Right);
+	const double Bottom = SideDepth(EAcUiFrameSide::Bottom);
+	OutClips.Emplace(FVector2D(Left, Top), Size - FVector2D(Right, Bottom));
+	// A span reaching a corner reaches past it by the outset too, so the corner's overhang draws.
+	const auto Widen = [Outset](const FVector2D& Span, double Min, double Max)
+	{
+		return FVector2D(Span.X <= Min ? Span.X - Outset : Span.X, Span.Y >= Max ? Span.Y + Outset : Span.Y);
+	};
+	TArray<FVector2D> Spans;
+	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Top, 0.0, Size.X, Band, Spans);
+	for (const FVector2D& Span : Spans)
+	{
+		const FVector2D Wide = Widen(Span, 0.0, Size.X);
+		OutClips.Emplace(FVector2D(Wide.X, -Outset), FVector2D(Wide.Y, Top));
+	}
+	Spans.Reset();
+	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Bottom, 0.0, Size.X, Band, Spans);
+	for (const FVector2D& Span : Spans)
+	{
+		const FVector2D Wide = Widen(Span, 0.0, Size.X);
+		OutClips.Emplace(FVector2D(Wide.X, Size.Y - Bottom), FVector2D(Wide.Y, Size.Y + Outset));
+	}
+	// The sides run between the top and bottom bands.
+	const auto Between = [Top, Bottom, &Size](const FVector2D& Span)
+	{
+		return FVector2D(FMath::Max(Span.X, Top), FMath::Min(Span.Y, Size.Y - Bottom));
+	};
+	Spans.Reset();
+	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Left, Band, Size.Y - Band, Band, Spans);
+	for (const FVector2D& Span : Spans)
+	{
+		const FVector2D Kept = Between(Span);
+		OutClips.Emplace(FVector2D(-Outset, Kept.X), FVector2D(Left, Kept.Y));
+	}
+	Spans.Reset();
+	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Right, Band, Size.Y - Band, Band, Spans);
+	for (const FVector2D& Span : Spans)
+	{
+		const FVector2D Kept = Between(Span);
+		OutClips.Emplace(FVector2D(Size.X - Right, Kept.X), FVector2D(Size.X + Outset, Kept.Y));
+	}
+}
+
+bool SAcUiWindowFrame::IsClassicFrame() const
+{
+	// #8689: Classic's art unless the developer switch (ac.Ui.Skin) puts another skin, or none, over it.
+	return AcUiTheme::GetStyle() == EAcUiStyle::Classic && AcUiSkin::GetActiveSkin() == FName(TEXT("classic"));
+}
+
+void SAcUiWindowFrame::PaintFill(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements,
+	int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint, int32& OutTopLayer,
+	ESkinOverlay& OutSkinOverlay) const
+{
+	OutTopLayer = LayerId;
+	OutSkinOverlay = ESkinOverlay::None;
+	const FVector2D Size = FVector2D(AllottedGeometry.GetLocalSize());
+	if (IsClassicFrame())
 	{
 		const AcUiClassicArt::FWindowArt* Art = AcUiClassicArt::FindWindowArt();
 		const FSlateBrush* Ground = AcUiClassicArt::FindGround(
@@ -394,7 +474,32 @@ void SAcUiWindowFrame::PaintFill(const FGeometry& AllottedGeometry, FSlateWindow
 			return;
 		}
 	}
-	const FVector2D Size = FVector2D(AllottedGeometry.GetLocalSize());
+	else if (bHudPanel)
+	{
+		if (AcUiSkinFrame::PaintHudPlateGround(AllottedGeometry, OutDrawElements, LayerId, Effect, Tint, OutTopLayer))
+		{
+			// #8689: a skin's thin border on a HUD panel, painted after children in OnPaint.
+			OutSkinOverlay = ESkinOverlay::HudThinBorder;
+			return;
+		}
+	}
+	else
+	{
+		// #8689: the skin's window art (ACUI's frame, title bar and stone). Docked, it casts no shadow, and a guest's
+		// frame leaves its seams to the host's.
+		TArray<FBox2D> FrameClips;
+		if (!Seams.IsEmpty() && !bDrawsSeamLine)
+		{
+			AcUiGuestEdgeClips(Seams, Size, AcUiSkinFrame::FrameBand, AcUiSkinFrame::FrameOverhang,
+				AcUiSkinFrame::GetFrameDepth(), FrameClips);
+		}
+		if (AcUiSkinFrame::PaintWindowGround(AllottedGeometry, OutDrawElements, LayerId, Effect, Tint,
+			GetTitleRowHeight() + 2.0f, Seams.IsEmpty(), FrameClips, OutTopLayer))
+		{
+			OutSkinOverlay = ESkinOverlay::WindowFrame;
+			return;
+		}
+	}
 	const FLinearColor FillTint = FillBrush.TintColor.GetSpecifiedColor() * Tint;
 	if (Seams.IsEmpty())
 	{
@@ -415,33 +520,9 @@ void SAcUiWindowFrame::PaintFill(const FGeometry& AllottedGeometry, FSlateWindow
 	FSlateBrush FillOnly = Brush;
 	FillOnly.OutlineSettings.Width = 0.0f;
 	FSlateDrawElement::MakeBox(OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(), &FillOnly, Effect, FillTint);
-	const double Band = FillBrush.OutlineSettings.Width + 0.5;
 	TArray<FBox2D> Clips;
-	Clips.Emplace(FVector2D(Band, Band), Size - FVector2D(Band, Band));
-	TArray<FVector2D> Spans;
-	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Top, 0.0, Size.X, Band, Spans);
-	for (const FVector2D& Span : Spans)
-	{
-		Clips.Emplace(FVector2D(Span.X, 0.0), FVector2D(Span.Y, Band));
-	}
-	Spans.Reset();
-	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Bottom, 0.0, Size.X, Band, Spans);
-	for (const FVector2D& Span : Spans)
-	{
-		Clips.Emplace(FVector2D(Span.X, Size.Y - Band), FVector2D(Span.Y, Size.Y));
-	}
-	Spans.Reset();
-	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Left, Band, Size.Y - Band, Band, Spans);
-	for (const FVector2D& Span : Spans)
-	{
-		Clips.Emplace(FVector2D(0.0, Span.X), FVector2D(Band, Span.Y));
-	}
-	Spans.Reset();
-	AcUiFrameSeams::KeptSpans(Seams, EAcUiFrameSide::Right, Band, Size.Y - Band, Band, Spans);
-	for (const FVector2D& Span : Spans)
-	{
-		Clips.Emplace(FVector2D(Size.X - Band, Span.X), FVector2D(Size.X, Span.Y));
-	}
+	const double HairlineBand = FillBrush.OutlineSettings.Width + 0.5;
+	AcUiGuestEdgeClips(Seams, Size, HairlineBand, 0.0, HairlineBand, Clips);
 	for (const FBox2D& Clip : Clips)
 	{
 		const FVector2D ClipSize = Clip.GetSize();
@@ -460,9 +541,12 @@ void SAcUiWindowFrame::PaintFill(const FGeometry& AllottedGeometry, FSlateWindow
 void SAcUiWindowFrame::SetClassicPanel(FName PanelId)
 {
 	const bool bInventory = PanelId == FName(TEXT("Inventory"));
-	if (bClassicInventoryGround != bInventory)
+	const FAcUiPanelDescriptor* Descriptor = PanelId.IsNone() ? nullptr : AcUiPanels::FindDescriptor(PanelId);
+	const bool bHud = Descriptor && Descriptor->Tier == EAcUiTier::Hud;
+	if (bClassicInventoryGround != bInventory || bHudPanel != bHud)
 	{
 		bClassicInventoryGround = bInventory;
+		bHudPanel = bHud;
 		Invalidate(EInvalidateWidgetReason::Paint);
 	}
 }
@@ -470,7 +554,7 @@ void SAcUiWindowFrame::SetClassicPanel(FName PanelId)
 FMargin SAcUiWindowFrame::GetTitlePadding() const
 {
 	// As the title's centring (UAcUiWindowFrame::ApplyTheme), with or without retail's art.
-	if (AcUiTheme::GetStyle() != EAcUiStyle::Classic)
+	if (!IsClassicFrame())
 	{
 		return FMargin(0.0f);
 	}
@@ -492,10 +576,14 @@ FMargin SAcUiWindowFrame::GetTitlePadding() const
 
 FMargin SAcUiWindowFrame::GetTitleRowPadding() const
 {
-	const AcUiClassicArt::FWindowArt* Art = AcUiTheme::GetStyle() == EAcUiStyle::Classic ? AcUiClassicArt::FindWindowArt()
-		: nullptr;
+	const AcUiClassicArt::FWindowArt* Art = IsClassicFrame() ? AcUiClassicArt::FindWindowArt() : nullptr;
 	if (!Art)
 	{
+		if (!IsClassicFrame() && !bHudPanel && AcUiTheme::Get().Refs.Size.TitleBarHeight > 0.0f)
+		{
+			// #8689: centre the 24 px close control and title in the themed titlebar (4 px frame + 7 px top, 8 px side).
+			return FMargin(12.0f, 11.0f, 12.0f, 3.0f);
+		}
 		return GAcUiFrameTitlePadding;
 	}
 	// The close control keeps clear of the box's slanted right end: the moulding, then the box's cut corner (its
@@ -508,9 +596,25 @@ FMargin SAcUiWindowFrame::GetTitleRowPadding() const
 	return Padding;
 }
 
+FOptionalSize SAcUiWindowFrame::GetTitleRowMinHeight() const
+{
+	if (IsClassicFrame() || bHudPanel)
+	{
+		return FOptionalSize();
+	}
+	const float TitleBarHeight = AcUiTheme::Get().Refs.Size.TitleBarHeight;
+	// PaintFill paints the title bar at GetTitleRowHeight() + 2.0f, so reserve TitleBarHeight - 2.0f here.
+	return TitleBarHeight > 0.0f ? FOptionalSize(FMath::Max(0.0f, TitleBarHeight - 2.0f)) : FOptionalSize();
+}
+
 bool SAcUiWindowFrame::IsClassicArtShown() const
 {
-	return AcUiTheme::GetStyle() == EAcUiStyle::Classic && AcUiClassicArt::FindWindowArt() != nullptr;
+	return IsClassicFrame() && AcUiClassicArt::FindWindowArt() != nullptr;
+}
+
+bool SAcUiWindowFrame::IsArtFrameShown() const
+{
+	return IsClassicArtShown() || (!IsClassicFrame() && AcUiSkinFrame::IsShown());
 }
 
 void SAcUiWindowFrame::SetShowResizeGrip(bool bShow)
@@ -564,15 +668,46 @@ int32 SAcUiWindowFrame::OnPaint(const FPaintArgs& Args, const FGeometry& Allotte
 	const ESlateDrawEffect Effect = ShouldBeEnabled(bParentEnabled)
 		? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect;
 	const FLinearColor Tint = InWidgetStyle.GetColorAndOpacityTint();
-	PaintFill(AllottedGeometry, OutDrawElements, LayerId, Effect, Tint);
+	int32 FillLayer = LayerId;
+	ESkinOverlay SkinOverlay = ESkinOverlay::None;
+	PaintFill(AllottedGeometry, OutDrawElements, LayerId, Effect, Tint, FillLayer, SkinOverlay);
 	const int32 ContentLayer = SCompoundWidget::OnPaint(Args, AllottedGeometry, MyCullingRect,
-		OutDrawElements, LayerId + 1, InWidgetStyle, bParentEnabled);
-	const int32 ChromeLayer = ContentLayer + 1;
+		OutDrawElements, FillLayer + 1, InWidgetStyle, bParentEnabled);
+	int32 ChromeLayer = ContentLayer + 1;
+	if (SkinOverlay == ESkinOverlay::WindowFrame)
+	{
+		// #8689: gvbz draws frame_thin LAST, over window content (guide/03_drawing_slices.md, 07_building_a_window.md).
+		TArray<FBox2D> FrameClips;
+		if (!Seams.IsEmpty() && !bDrawsSeamLine)
+		{
+			AcUiGuestEdgeClips(Seams, Size, AcUiSkinFrame::FrameBand, AcUiSkinFrame::FrameOverhang,
+				AcUiSkinFrame::GetFrameDepth(), FrameClips);
+		}
+		if (AcUiSkinFrame::PaintWindowFrame(AllottedGeometry, OutDrawElements, ChromeLayer, Effect, Tint, FrameClips))
+		{
+			++ChromeLayer;
+		}
+	}
+	else if (SkinOverlay == ESkinOverlay::HudThinBorder)
+	{
+		// #8689: paint a HUD panel's thin border edges after children so content cannot cover the border.
+		TArray<FBox2D> EdgeClips;
+		if (!Seams.IsEmpty() && !bDrawsSeamLine)
+		{
+			AcUiGuestEdgeClips(Seams, Size, 2.0, 2.0, 2.0, EdgeClips);
+		}
+		int32 BorderTopLayer = ChromeLayer;
+		if (AcUiSkinFrame::PaintThinBorderEdges(AllottedGeometry, OutDrawElements, ChromeLayer, Effect, Tint,
+			EdgeClips, BorderTopLayer))
+		{
+			ChromeLayer = BorderTopLayer + 1;
+		}
+	}
 
 	// The horn double rule under the title: two 1 px lines on whole pixels, the lower fainter. Classic's title box
-	// carries its own gold edge instead.
+	// and a skin's title bar carry their own line instead.
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
-	const float RuleWidth = IsClassicArtShown() ? 0.0f : static_cast<float>(Size.X) - 2.0f * GAcUiFrameRuleInset;
+	const float RuleWidth = IsArtFrameShown() ? 0.0f : static_cast<float>(Size.X) - 2.0f * GAcUiFrameRuleInset;
 	if (RuleWidth > 0.0f)
 	{
 		const float FirstRuleY = FMath::FloorToFloat(GetTitleRowHeight() + 2.0f);
@@ -616,8 +751,9 @@ int32 SAcUiWindowFrame::OnPaint(const FPaintArgs& Args, const FGeometry& Allotte
 		}
 	}
 
-	// The resize grip: three short diagonal strokes in the bottom-right corner.
-	if (bShowResizeGrip && Size.X > GripSize && Size.Y > GripSize)
+	// The resize grip: three short diagonal strokes in the bottom-right corner. Skipped when the skin draws
+	// its window frame or HUD thin border over the corner (the hit zone stays active for dragging).
+	if (bShowResizeGrip && SkinOverlay == ESkinOverlay::None && Size.X > GripSize && Size.Y > GripSize)
 	{
 		const FVector2f Corner(static_cast<float>(Size.X) - 4.0f, static_cast<float>(Size.Y) - 4.0f);
 		for (const float Length : {4.0f, 8.0f, 12.0f})

@@ -12,6 +12,17 @@
  */
 class UScrollBox;
 
+/**
+ * #8689: which of a skin's scroll bars a list wears: the standard one (ACUI's ridged gold thumb in its blue track), or
+ * the chain (its blue thumb on a gold chain), which ACUI gives item lists (a pack, loot, a vendor's and a trade's
+ * rows, salvage) and the effects list. Themes without a skin draw both alike.
+ */
+enum class EAcUiScrollLook : uint8
+{
+	Standard,
+	Chain,
+};
+
 namespace AcUiKitStyle
 {
 	/**
@@ -48,6 +59,18 @@ namespace AcUiKitStyle
 
 	/** The button style that draws Paint for Role (plates, outlines, padding, label colours). */
 	FButtonStyle MakeButtonStyle(const FButtonPaint& Paint, EAcUiButtonRole Role);
+
+	/** Gap between side-by-side buttons: theme `size.buttonGap` when set, else AcUiKitMetrics::ConfirmationButtonGap. */
+	float ButtonGap();
+
+	/** Gap between prompt text and its buttons: theme `size.buttonTextGap` when set, else AcUiKitMetrics::ConfirmationButtonGap. */
+	float ButtonTextGap();
+
+	/**
+	 * Extra bottom padding inside a themed window footer (above SAcUiWindowFrame's 8-unit status padding) so footer
+	 * buttons sit clear of a skinned frame's bottom border (ACUI: 10 units -> 14 inside its 4-unit frame; 0 otherwise).
+	 */
+	float FooterBottomExtra();
 
 	/**
 	 * #7687 Classic: a window's title-bar control (its close, its header actions) drawn as retail's: a square bar
@@ -181,10 +204,28 @@ namespace AcUiKitStyle
 	 * state, and the check mark (the engine's own glyph, tinted) over it when checked. BoxSize sets the
 	 * box's side; its corner radius, edges and the mark scale with it.
 	 */
-	FCheckBoxStyle MakeCheckBoxStyle(const FCheckBoxPaint& Paint, EAcUiCheckBoxSize BoxSize = EAcUiCheckBoxSize::Regular);
+	FCheckBoxStyle MakeCheckBoxStyle(const FCheckBoxPaint& Paint, EAcUiCheckBoxSize BoxSize = EAcUiCheckBoxSize::Regular,
+		EAcUiCheckBoxLook Look = EAcUiCheckBoxLook::Check);
 
 	/** A check box's box side in units: 16 Regular, 24 Large (AcUiKitMetrics). */
 	float CheckBoxBoxSize(EAcUiCheckBoxSize Size);
+
+	/** #8689: the box a Look draws in: the side square, or a toggle's track ToggleWidthShare times as wide. */
+	FVector2D CheckBoxBoxExtent(EAcUiCheckBoxSize Size, EAcUiCheckBoxLook Look);
+
+	/**
+	 * #8689: the mark a Radio or Toggle look paints over its box (SAcUiCheckBox), which a style's image cannot place: a
+	 * radio's dot while checked, a toggle's knob at the left or right. Unset for the Check look and while a skin's
+	 * piece draws the whole box.
+	 */
+	struct FCheckBoxMark
+	{
+		EAcUiCheckBoxLook Look = EAcUiCheckBoxLook::Check;
+		FSlateBrush Dot;
+		FLinearColor On = FLinearColor::White;
+		FLinearColor Off = FLinearColor::White;
+	};
+	TOptional<FCheckBoxMark> MakeCheckBoxMark(const FCheckBoxPaint& Paint, EAcUiCheckBoxLook Look);
 
 	/**
 	 * Classic's ring round retail's check gem, drawn ClassicCheckRingOutset outside the box: the unchecked gem is dark
@@ -227,8 +268,25 @@ namespace AcUiKitStyle
 	/** #7636: the scroll bar's width in the theme in effect (retail's 16 in Classic, on a panel; the kit's 6 otherwise). */
 	float ScrollBarThickness(EAcUiSurface Surface = EAcUiSurface::Panel);
 
-	/** Give ScrollBox the kit's scroll bar for Surface: MakeScrollBarStyle's look and ScrollBarThickness's width. */
-	void ApplyScrollBar(UScrollBox& ScrollBox, bool bHighContrast, EAcUiSurface Surface = EAcUiSurface::Panel);
+	/**
+	 * Give ScrollBox the kit's scroll bar for Surface: MakeScrollBarStyle's look and ScrollBarThickness's width; on a
+	 * panel under a skin, ApplyScrollBarSkin's in Look.
+	 */
+	void ApplyScrollBar(UScrollBox& ScrollBox, bool bHighContrast, EAcUiSurface Surface = EAcUiSurface::Panel,
+		EAcUiScrollLook Look = EAcUiScrollLook::Standard);
+
+	/**
+	 * #8689: a scroll bar style whose track, end slots and thumb draw nothing, at the skin's width, for a bar painted
+	 * by AcUiSkinScrollBar (UScrollBox, UAcUiTextArea, UAcUiDropdown).
+	 */
+	FScrollBarStyle MakeSkinScrollBarNoDrawStyle();
+
+	/**
+	 * #8689: under a skin with Look's pieces, ScrollBox's bar painted from them at their own density with their glow
+	 * (AcUiSkinScrollBar), its style slots drawing nothing, at the skin's width. False, with any earlier watch cleared
+	 * and ScrollBox otherwise untouched, without Look's pieces.
+	 */
+	bool ApplyScrollBarSkin(UScrollBox& ScrollBox, EAcUiScrollLook Look = EAcUiScrollLook::Standard);
 
 	/** A state block's colours (UAcUiStateBlock): its title and short rule by kind, its detail muted. */
 	struct FStateBlockPaint
@@ -312,9 +370,16 @@ namespace AcUiKitStyle
 	 * A dropdown (UAcUiDropdown), from its current style Base: the closed box as a Secondary
 	 * button with its arrow in the label colour, and the open list on the raised plate.
 	 */
-	FComboBoxStyle MakeDropdownStyle(const FComboBoxStyle& Base, bool bHighContrast);
+	FComboBoxStyle MakeDropdownStyle(const FComboBoxStyle& Base, bool bHighContrast,
+		FName FaceFamily = FName(TEXT("drop")), FName ListFamily = FName(TEXT("drop_list")));
+
+	/** #8689: the skin families a drop-down's face (its arrow drawn in), open list frame and list rows draw from. */
+	inline const FName DropdownFaceFamily(TEXT("drop"));
+	inline const FName DropdownListFamily(TEXT("drop_list"));
+	inline const FName DropdownRowFamily(TEXT("drop_row"));
 	/** A dropdown's list rows, from Base: the raised plate, lifted under the pointer; the chosen row on the selection plate. */
-	FTableRowStyle MakeDropdownRowStyle(const FTableRowStyle& Base, bool bHighContrast);
+	FTableRowStyle MakeDropdownRowStyle(const FTableRowStyle& Base, bool bHighContrast,
+		FName RowFamily = FName(TEXT("drop_row")));
 
 	/**
 	 * A vital meter's colours (UAcUiVitalMeter): the vital's fill (meter.health, meter.stamina or

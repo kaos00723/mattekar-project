@@ -2,8 +2,10 @@
 
 #include "AcBridgeLog.h"
 #include "AcTextStyle.h"
+#include "AcUiTextCheck.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiTextField.h"
 
 #include "Components/TextBlock.h"
@@ -11,6 +13,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "Templates/UnrealTemplate.h"
+#include "Types/ISlateMetaData.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 
@@ -183,15 +186,19 @@ void UAcUiStepper::EnsureControls()
 	DecreaseButton->SetShellFocusable(bShellFocusable, ShellSurface);
 	DecreaseButton->SetRole(EAcUiButtonRole::Compact);
 	DecreaseButton->SetLabel(FText::AsCultureInvariant(bChoice ? TEXT("<") : TEXT("-")));
+	// #8689: a skin's stepper arrows (and page arrows for choice steppers) draw their own glyphs.
+	DecreaseButton->SetSkinFamily(bChoice ? TEXT("page_arrow_left") : TEXT("stepper_down"), true);
 	DecreaseButton->OnPayloadClicked().AddUObject(this, &UAcUiStepper::HandleDecreaseClicked);
 	DecreaseButton->OnPressed.AddUniqueDynamic(this, &UAcUiStepper::HandleDecreasePressed);
 	DecreaseButton->OnReleased.AddUniqueDynamic(this, &UAcUiStepper::HandleArrowReleased);
 	if (bChoice)
 	{
-		// The choice's name: the window's words on one line, cut short with an ellipsis if they must be.
+		// The choice's name: the window's words on one line, clipped and ellipsized inside the room between arrows
+		// so centered text never paints across Decrease or Increase.
 		ChoiceBlock = NewObject<UTextBlock>(this, TEXT("Value"), RF_Transient);
 		ChoiceBlock->SetJustification(ETextJustify::Center);
 		ChoiceBlock->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+		ChoiceBlock->SetClipping(EWidgetClipping::ClipToBounds);
 		ChoiceBlock->SetVisibility(ESlateVisibility::HitTestInvisible);
 		AcTextStyle::RegisterText(ChoiceBlock, AcTextStyle::EAcTextRole::Body,
 			bShellFocusable ? ShellSurface : AcTextStyle::EAcTextSurface::Hud);
@@ -204,6 +211,8 @@ void UAcUiStepper::EnsureControls()
 		// A click into the number selects it, so what the player types replaces it rather than joining it
 		// ("10" then 75 read as 1075, #8259).
 		ValueField->SetSelectAllTextWhenFocused(true);
+		// #8689: a skin's stepper field, beside its arrows.
+		ValueField->SetSkinFamily(TEXT("stepper_field"));
 		ValueField->OnTextChanged.AddUniqueDynamic(this, &UAcUiStepper::HandleFieldChanged);
 		ValueField->OnTextCommitted.AddUniqueDynamic(this, &UAcUiStepper::HandleFieldCommitted);
 	}
@@ -211,6 +220,7 @@ void UAcUiStepper::EnsureControls()
 	IncreaseButton->SetShellFocusable(bShellFocusable, ShellSurface);
 	IncreaseButton->SetRole(EAcUiButtonRole::Compact);
 	IncreaseButton->SetLabel(FText::AsCultureInvariant(bChoice ? TEXT(">") : TEXT("+")));
+	IncreaseButton->SetSkinFamily(bChoice ? TEXT("page_arrow_right") : TEXT("stepper_up"), true);
 	IncreaseButton->OnPayloadClicked().AddUObject(this, &UAcUiStepper::HandleIncreaseClicked);
 	IncreaseButton->OnPressed.AddUniqueDynamic(this, &UAcUiStepper::HandleIncreasePressed);
 	IncreaseButton->OnReleased.AddUniqueDynamic(this, &UAcUiStepper::HandleArrowReleased);
@@ -281,6 +291,8 @@ TSharedRef<SWidget> UAcUiStepper::RebuildWidget()
 	EnsureControls();
 	if (ChoiceBlock != nullptr)
 	{
+		const TSharedRef<SWidget> ChoiceSlate = ChoiceBlock->TakeWidget();
+		ChoiceSlate->AddMetadata(MakeShared<FTagMetaData>(FName(AcUiTextCheck::ElidingTextTag)));
 		// [<] the choice's name, centred in the room between the arrows [>].
 		TSharedRef<SHorizontalBox> ChoiceRow = SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot()
@@ -294,7 +306,7 @@ TSharedRef<SWidget> UAcUiStepper::RebuildWidget()
 			.VAlign(VAlign_Center)
 			.Padding(FMargin(AcUiKitMetrics::StepperGap, 0.0f))
 			[
-				ChoiceBlock->TakeWidget()
+				ChoiceSlate
 			]
 			+ SHorizontalBox::Slot()
 			.AutoWidth()
@@ -320,7 +332,12 @@ TSharedRef<SWidget> UAcUiStepper::RebuildWidget()
 		+ SHorizontalBox::Slot()
 		.AutoWidth()
 		.VAlign(VAlign_Center)
-		.Padding(FMargin(AcUiKitMetrics::StepperGap, 0.0f))
+		.Padding(MakeAttributeLambda([]()
+		{
+			// A skin's arrows and field each carry a frame, so they stand apart (#8689).
+			return FMargin(AcUiKitSkin::HasFamily(TEXT("stepper_field")) ? AcUiKitMetrics::StepperSkinGap
+				: AcUiKitMetrics::StepperGap, 0.0f);
+		}))
 		[
 			SAssignNew(FieldBox, SBox)
 			.MinDesiredWidth(MakeAttributeLambda([WeakThis]()

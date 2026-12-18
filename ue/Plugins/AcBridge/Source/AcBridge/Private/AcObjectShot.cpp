@@ -148,8 +148,10 @@ static bool AcFindShotPartJoint(const TArray<UPrimitiveComponent*>& Components, 
 	return false;
 }
 
-bool AcRenderObjectShot(UWorld& World, const FAcObjectShotOptions& Options, FImage& OutImage, FString& OutError)
+bool AcGatherObjectShotSubject(UWorld& World, uint32 ObjectId, bool bIncludeAttached, FAcObjectShotSubject& Out,
+	FString& OutError)
 {
+	Out = FAcObjectShotSubject();
 	UAcBridgeSubsystem* Bridge = World.GetSubsystem<UAcBridgeSubsystem>();
 	const UAcObjectMirror* Mirror = Bridge ? Bridge->GetDomain<UAcObjectMirror>() : nullptr;
 	const UAcPresentationFrameDomain* Presentation = Bridge ? Bridge->GetDomain<UAcPresentationFrameDomain>() : nullptr;
@@ -160,43 +162,79 @@ bool AcRenderObjectShot(UWorld& World, const FAcObjectShotOptions& Options, FIma
 		OutError = TEXT("no live bridge frame in this world");
 		return false;
 	}
-	uint32 ObjectId = 0;
-	if (!AcResolveShotObject(*Bridge, *Frame, Options.ObjectId, ObjectId, OutError))
-	{
-		return false;
-	}
 	AActor* Subject = Mirror->FindMirroredActor(ObjectId);
 	if (!Subject || Subject->IsHidden())
 	{
 		OutError = FString::Printf(TEXT("object 0x%08X is not a live mirrored actor"), ObjectId);
 		return false;
 	}
-	TArray<UPrimitiveComponent*> Components;
-	FBox Bounds(ForceInit);
 	const FShotBasisSources Sources{Bridge->GetDomain<UAcRuntimeSkeletalCacheDomain>(),
 		Bridge->GetDomain<UAcCharacterPresentationDomain>()};
-	AcAddShotActor(*Subject, Sources, Components, Bounds);
+	AcAddShotActor(*Subject, Sources, Out.Components, Out.Bounds);
 	// A creature pilot draws the subject from its own transient host actor (#3180).
 	if (UAcCreaturePilotComponent* Pilot = UAcCreaturePilotComponent::FindPresenting(World, ObjectId))
 	{
-		AcAddShotComponent(*Pilot, Sources, Components, Bounds);
+		AcAddShotComponent(*Pilot, Sources, Out.Components, Out.Bounds);
 	}
-	if (Options.bIncludeAttached)
+	if (bIncludeAttached)
 	{
 		for (const FAcObjectAttachmentV1& Attachment : Frame->Attachments)
 		{
 			AActor* Item = Attachment.ParentId == ObjectId ? Mirror->FindMirroredActor(Attachment.ObjectId) : nullptr;
 			if (Item && !Item->IsHidden())
 			{
-				AcAddShotActor(*Item, Sources, Components, Bounds);
+				AcAddShotActor(*Item, Sources, Out.Components, Out.Bounds);
 			}
 		}
 	}
-	if (Components.IsEmpty() || !Bounds.IsValid)
+	if (Out.Components.IsEmpty() || !Out.Bounds.IsValid)
 	{
 		OutError = FString::Printf(TEXT("object 0x%08X draws nothing yet"), ObjectId);
 		return false;
 	}
+	Out.Subject = Subject;
+	return true;
+}
+
+bool AcGatherActorShotSubject(UWorld& World, AActor& Actor, FAcObjectShotSubject& Out)
+{
+	Out = FAcObjectShotSubject();
+	UAcBridgeSubsystem* Bridge = World.GetSubsystem<UAcBridgeSubsystem>();
+	const FShotBasisSources Sources{Bridge ? Bridge->GetDomain<UAcRuntimeSkeletalCacheDomain>() : nullptr,
+		Bridge ? Bridge->GetDomain<UAcCharacterPresentationDomain>() : nullptr};
+	AcAddShotActor(Actor, Sources, Out.Components, Out.Bounds);
+	if (Out.Components.IsEmpty() || !Out.Bounds.IsValid)
+	{
+		return false;
+	}
+	Out.Subject = &Actor;
+	return true;
+}
+
+bool AcRenderObjectShot(UWorld& World, const FAcObjectShotOptions& Options, FImage& OutImage, FString& OutError)
+{
+	UAcBridgeSubsystem* Bridge = World.GetSubsystem<UAcBridgeSubsystem>();
+	const UAcPresentationFrameDomain* Presentation = Bridge ? Bridge->GetDomain<UAcPresentationFrameDomain>() : nullptr;
+	const TSharedPtr<const FAcCoherentPresentationFrameV1, ESPMode::ThreadSafe> Frame =
+		Presentation ? Presentation->GetPresentationFrame() : nullptr;
+	if (!Frame.IsValid())
+	{
+		OutError = TEXT("no live bridge frame in this world");
+		return false;
+	}
+	uint32 ObjectId = 0;
+	if (!AcResolveShotObject(*Bridge, *Frame, Options.ObjectId, ObjectId, OutError))
+	{
+		return false;
+	}
+	FAcObjectShotSubject Shot;
+	if (!AcGatherObjectShotSubject(World, ObjectId, Options.bIncludeAttached, Shot, OutError))
+	{
+		return false;
+	}
+	AActor* Subject = Shot.Subject;
+	const TArray<UPrimitiveComponent*>& Components = Shot.Components;
+	const FBox& Bounds = Shot.Bounds;
 
 	// AC objects face their local +Y; the mirror negates Y, so the actor faces its -Y.
 	const double FacingYaw = (-Subject->GetActorRightVector()).Rotation().Yaw;

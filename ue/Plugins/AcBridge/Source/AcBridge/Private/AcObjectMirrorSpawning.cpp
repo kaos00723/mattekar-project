@@ -51,7 +51,7 @@ bool UAcCharacterPresentationDomain::ApplyPreviewComposition(
 	const TArray<AcTextureOverride>& TextureOverrides,
 	const TArray<AcPalShift>& PaletteShifts,
 	const TArray<AcPalette>& Palettes,
-	TConstArrayView<AcCore::FTextureMapChange> PartTextureChanges)
+	TConstArrayView<AcCore::FTextureMapChange> PartTextureChanges, uint32 WeenieClassId)
 {
 	if (Actor == nullptr ||
 		PartSwaps.Num() >
@@ -65,9 +65,12 @@ bool UAcCharacterPresentationDomain::ApplyPreviewComposition(
 	{
 		return false;
 	}
-	// A terminal placeholder has no character parts to compose. Runtime skeletal
+	// A static item (#8701: an item in a pack as the examine preview's stand-in) takes the world's static item recolor.
+	// Any other non-rig actor is a terminal placeholder with no character parts to compose. Runtime skeletal
 	// previews use the same idle cache key installed by SpawnPreWorldPreviewActor.
-	if (Cast<ASkeletalMeshActor>(Actor) == nullptr) { return true; }
+	const AStaticMeshActor* StaticActor = Cast<AStaticMeshActor>(Actor);
+	UStaticMeshComponent* StaticComponent = StaticActor ? StaticActor->GetStaticMeshComponent() : nullptr;
+	if (Cast<ASkeletalMeshActor>(Actor) == nullptr && StaticComponent == nullptr) { return true; }
 	TUniquePtr<AcBridgeFrame> Frame =
 		MakeUnique<AcBridgeFrame>();
 	FMemory::Memzero(Frame.Get(), sizeof(AcBridgeFrame));
@@ -130,6 +133,10 @@ bool UAcCharacterPresentationDomain::ApplyPreviewComposition(
 			ColorCount * sizeof(uint32), Palette.base_did));
 	}
 	// False keeps the preview generation pending while follower/texture assets load.
+	if (Cast<ASkeletalMeshActor>(Actor) == nullptr)
+	{
+		return ApplyStaticPreviewRecolor(*StaticComponent, SetupId, *Frame, OverrideIndices, ShiftIndices, PaletteHashes, WeenieClassId);
+	}
 	return ApplyRuntimeRigComposition(Actor, SetupId, RuntimeSkeletalMotionKey,
 		&SwapIndices, &OverrideIndices, &ShiftIndices, Frame.Get(), PaletteHashes, PartTextureChanges);
 }

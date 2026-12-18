@@ -8,6 +8,8 @@
 
 #include "AcUiConfirmation.generated.h"
 
+class SAcUiResponsiveRow;
+class SBorder;
 class SBox;
 class UAcConfirmationFocusScope;
 class UAcHudPanel;
@@ -15,7 +17,6 @@ class UAcUiButton;
 class UAcUiConfirmation;
 class UAcUiStepper;
 class UAcUiTextArea;
-class UBorder;
 class UTextBlock;
 class UWidgetTree;
 
@@ -227,9 +228,6 @@ private:
 	TObjectPtr<UAcConfirmationFocusScope> FocusScope = nullptr;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UBorder> PromptPlate = nullptr;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> QuestionText = nullptr;
 
 	UPROPERTY(Transient)
@@ -248,6 +246,10 @@ private:
 
 	/** Holds the content while nothing is asked. */
 	TSharedPtr<SBox> ContentBox;
+	/** The prompt's Slate plate and responsive row (buttons move below the question when narrow). */
+	TSharedPtr<SBorder> PromptPlate;
+	TSharedPtr<SAcUiResponsiveRow> PromptRow;
+	FSlateBrush PromptPlateBrush;
 	FAcUiConfirmationEvent Confirmed;
 	FAcUiConfirmationEvent Dismissed;
 	FDelegateHandle PresentationRefreshHandle;

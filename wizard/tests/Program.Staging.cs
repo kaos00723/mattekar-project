@@ -292,24 +292,72 @@ internal static partial class Program
         }
         finally
         {
-            if (File.Exists(pidPath)
-                && int.TryParse(await File.ReadAllTextAsync(pidPath), out int childId))
+            await KillRecordedChildAsync(pidPath);
+        }
+    }
+
+    // #8492: setup stayed up, idle, after a finished update. A process the content processor started
+    // can hold its output pipes after it exits; setup must not wait on them without limit.
+    private static async Task ProcessorOutputDrainIsBoundedAsync()
+    {
+        using TestDirectory files = new();
+        string tools = System.IO.Path.Combine(files.Path, "tools");
+        string pidPath = System.IO.Path.Combine(files.Path, "grandchild.pid");
+        string executable = Environment.ProcessPath
+            ?? throw new InvalidOperationException("test process path is unavailable");
+        PackRunner runner = new() { OutputDrainBound = TimeSpan.FromMilliseconds(500) };
+        List<string> lines = new();
+        runner.Line += line => { lock (lines) lines.Add(line); };
+        Stopwatch elapsed = Stopwatch.StartNew();
+        try
+        {
+            int rc = await runner.RunInPlaceAsync(executable, tools, files.Path, files.Path, CancellationToken.None);
+            Equal(0, rc, "the processor's own exit code");
+            // The pipe holder lives 5 s.
+            True(elapsed.Elapsed < TimeSpan.FromSeconds(4), "a held output pipe must not hold setup");
+            lock (lines)
             {
-                try
+                True(lines.Any(line => line.Contains("still holds its output", StringComparison.Ordinal)),
+                     "the log says why setup went on");
+                True(lines.Contains("[wizard] processor exit: 0"), "the exit is logged");
+            }
+        }
+        finally
+        {
+            await KillRecordedChildAsync(pidPath);
+        }
+    }
+
+    private static async Task ExitWatchdogEndsAndLogsAsync()
+    {
+        using TestDirectory files = new();
+        string log = System.IO.Path.Combine(files.Path, "update-check.log");
+        TaskCompletionSource<int> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Thread watchdog = ExitWatchdog.Arm(10, TimeSpan.FromMilliseconds(50), log, code => ended.TrySetResult(code));
+        True(watchdog.IsBackground, "the watchdog never keeps setup up itself");
+        Equal(10, await ended.Task.WaitAsync(TimeSpan.FromSeconds(5)), "it ends with the requested exit code");
+        Contains("still running", await File.ReadAllTextAsync(log), "the update log says it fired");
+    }
+
+    private static async Task KillRecordedChildAsync(string pidPath)
+    {
+        if (File.Exists(pidPath)
+            && int.TryParse(await File.ReadAllTextAsync(pidPath), out int childId))
+        {
+            try
+            {
+                using Process child = Process.GetProcessById(childId);
+                if (!child.HasExited)
                 {
-                    using Process child = Process.GetProcessById(childId);
-                    if (!child.HasExited)
-                    {
-                        child.Kill(entireProcessTree: true);
-                        await child.WaitForExitAsync();
-                    }
+                    child.Kill(entireProcessTree: true);
+                    await child.WaitForExitAsync();
                 }
-                catch (ArgumentException)
-                {
-                }
-                catch (InvalidOperationException)
-                {
-                }
+            }
+            catch (ArgumentException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
             }
         }
     }

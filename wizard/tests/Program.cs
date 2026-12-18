@@ -69,6 +69,13 @@ internal static partial class Program
             await Task.Delay(TimeSpan.FromSeconds(5));
             return 0;
         }
+        // A processor (PackRunner's "python" is this executable) that exits at once but leaves a
+        // process holding its output pipes, as the content processor's descendants can (#8492).
+        if (args.Length >= 1
+            && System.IO.Path.GetFileName(args[0]) == System.IO.Path.GetFileName(PackRunner.ProcessorScript(".")))
+        {
+            args = ["bounded-pipe-parent", System.IO.Path.Combine(Environment.CurrentDirectory, "grandchild.pid")];
+        }
         if (args.Length >= 2
             && System.IO.Path.GetFileName(args[0]) == "bounded-pipe-parent")
         {
@@ -217,6 +224,8 @@ internal static partial class Program
             ("transport timeouts are retried", TransportTimeoutIsRetriedAsync),
             ("process validator maps success failure and cancellation", ProcessValidatorMapsResultsAsync),
             ("bounded process deadline includes inherited output pipes", InheritedPipeDeadlineIsBoundedAsync),
+            ("a held processor output pipe does not hold setup", ProcessorOutputDrainIsBoundedAsync),
+            ("the exit watchdog ends setup and logs it", ExitWatchdogEndsAndLogsAsync),
             ("bounded processes run without power throttling", BoundedProcessRunsAtFullSpeedAsync),
             ("real validator stages the committed ACMP fixture", RealValidatorStagesFixtureAsync),
             ("map stage failures preserve wizard exit semantics", MapStageFailureExitCodes),

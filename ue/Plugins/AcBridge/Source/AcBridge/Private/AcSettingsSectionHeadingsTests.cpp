@@ -199,7 +199,7 @@ bool FAcSettingsInterfaceSectionsTest::RunTest(const FString& Parameters)
 		{TEXT("LayoutProfileHeading"), TEXT("HUD LAYOUT"), {TEXT("EditHudRow"), TEXT("ResetHudLayout"),
 			TEXT("RevertLayout"), TEXT("SaveDefaultLayout"), TEXT("CopyLayout"), TEXT("CopyLayoutSource")}},
 		{TEXT("ExperimentalHeading"), TEXT("EXPERIMENTAL"), {TEXT("NameplateEstimatedEffectsChoice"),
-			TEXT("NameplateEffectIconSizeSlider")}},
+			TEXT("NameplateEffectIconSizeSlider"), TEXT("ExaminePreviewCheck")}},
 	}, false);
 	return true;
 }

@@ -267,8 +267,14 @@ namespace
 	}
 
 	const TCHAR* const FaceGroupKey = TEXT("face");
+	const TCHAR* const TextGroupKey = TEXT("text");
+	const TCHAR* const SizeGroupKey = TEXT("size");
 	constexpr double MinSizeScale = 0.5;
 	constexpr double MaxSizeScale = 2.0;
+	constexpr double MinTextPointSize = 6.0;
+	constexpr double MaxTextPointSize = 48.0;
+	constexpr int32 MaxTextLetterSpacing = 500;
+	constexpr double MaxControlSize = 256.0;
 
 	void RejectFace(const FThemeLayer& Layer, const FString& Token, const FString& Value, const FString& Reason,
 		FAcUiResolvedTheme& Theme)
@@ -289,6 +295,10 @@ namespace
 		if (Name == GET_MEMBER_NAME_CHECKED(FAcUiThemeFaces, Prose))
 		{
 			return AcUiThemeFonts::ESlot::Prose;
+		}
+		if (Name == GET_MEMBER_NAME_CHECKED(FAcUiThemeFaces, Chat))
+		{
+			return AcUiThemeFonts::ESlot::Chat;
 		}
 		// A new string field must be mapped above; until it is, it gets the strictest set.
 		ensureMsgf(Name == GET_MEMBER_NAME_CHECKED(FAcUiThemeFaces, Functional),
@@ -374,6 +384,180 @@ namespace
 				continue;
 			}
 			ReadFaceField(Layer, *Property, Token, Pair.Value, Theme);
+		}
+	}
+
+	bool IsValidTextWeight(const FString& Weight)
+	{
+		return Weight.Equals(TEXT("Regular"), ESearchCase::CaseSensitive) ||
+			Weight.Equals(TEXT("Medium"), ESearchCase::CaseSensitive) ||
+			Weight.Equals(TEXT("Bold"), ESearchCase::CaseSensitive);
+	}
+
+	FStructProperty* FindTextRoleField(const FString& Key)
+	{
+		for (TFieldIterator<FStructProperty> It(FAcUiThemeText::StaticStruct()); It; ++It)
+		{
+			if (It->Struct == FAcUiThemeTextRole::StaticStruct() &&
+				JsonKey(**It).Equals(Key, ESearchCase::CaseSensitive))
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * (14) The `text` group: per-role type overrides ({size, weight, letterSpacing, shadow}).
+	 * A bad field is rejected per field and keeps the value beneath it.
+	 */
+	void ReadTextGroup(const FThemeLayer& Layer, const TSharedPtr<FJsonValue>& Value, FAcUiResolvedTheme& Theme)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		if (!Value.IsValid() || !Value->TryGetObject(Object))
+		{
+			UE_LOG(LogAcUi, Warning, TEXT("Theme: %s group '%s' ignored: not an object"), *Layer.Label, TextGroupKey);
+			return;
+		}
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& RolePair : (*Object)->Values)
+		{
+			const FString RoleToken = FString::Printf(TEXT("%s.%s"), TextGroupKey, *RolePair.Key);
+			FStructProperty* RoleProperty = FindTextRoleField(RolePair.Key);
+			if (RoleProperty == nullptr)
+			{
+				LogUnknownKey(Layer, RoleToken, TEXT("unknown key"));
+				continue;
+			}
+			const TSharedPtr<FJsonObject>* RoleObject = nullptr;
+			if (!RolePair.Value.IsValid() || !RolePair.Value->TryGetObject(RoleObject))
+			{
+				RejectFace(Layer, RoleToken, TEXT("<not an object>"), TEXT("expected {size, weight, letterSpacing, shadow}"),
+					Theme);
+				continue;
+			}
+			FAcUiThemeTextRole& Target = *RoleProperty->ContainerPtrToValuePtr<FAcUiThemeTextRole>(&Theme.Refs.Text);
+			for (const TPair<FString, TSharedPtr<FJsonValue>>& FieldPair : (*RoleObject)->Values)
+			{
+				const FString FieldToken = RoleToken + TEXT(".") + FieldPair.Key;
+				if (FieldPair.Key.Equals(TEXT("size"), ESearchCase::CaseSensitive))
+				{
+					double Points = 0.0;
+					if (!FieldPair.Value.IsValid() || FieldPair.Value->Type != EJson::Number ||
+						!FieldPair.Value->TryGetNumber(Points))
+					{
+						RejectFace(Layer, FieldToken, TEXT("<not a number>"), TEXT("not a number"), Theme);
+					}
+					else if (Points != 0.0 && (Points < MinTextPointSize || Points > MaxTextPointSize))
+					{
+						RejectFace(Layer, FieldToken, FString::SanitizeFloat(Points),
+							FString::Printf(TEXT("outside 0 or %.1f to %.1f"), MinTextPointSize, MaxTextPointSize), Theme);
+					}
+					else
+					{
+						Target.Size = static_cast<float>(Points);
+					}
+				}
+				else if (FieldPair.Key.Equals(TEXT("weight"), ESearchCase::CaseSensitive))
+				{
+					FString Weight;
+					if (!FieldPair.Value.IsValid() || FieldPair.Value->Type != EJson::String ||
+						!FieldPair.Value->TryGetString(Weight))
+					{
+						RejectFace(Layer, FieldToken, TEXT("<not a string>"), TEXT("not a string"), Theme);
+					}
+					else if (!Weight.IsEmpty() && !IsValidTextWeight(Weight))
+					{
+						RejectFace(Layer, FieldToken, Weight, TEXT("expected Regular, Medium or Bold"), Theme);
+					}
+					else
+					{
+						Target.Weight = Weight;
+					}
+				}
+				else if (FieldPair.Key.Equals(TEXT("letterSpacing"), ESearchCase::CaseSensitive))
+				{
+					double Spacing = 0.0;
+					if (!FieldPair.Value.IsValid() || FieldPair.Value->Type != EJson::Number ||
+						!FieldPair.Value->TryGetNumber(Spacing))
+					{
+						RejectFace(Layer, FieldToken, TEXT("<not a number>"), TEXT("not a number"), Theme);
+					}
+					else if ((Spacing < 0.0 && Spacing != -1.0) || Spacing > MaxTextLetterSpacing)
+					{
+						RejectFace(Layer, FieldToken, FString::SanitizeFloat(Spacing),
+							FString::Printf(TEXT("expected -1 or 0 to %d"), MaxTextLetterSpacing), Theme);
+					}
+					else
+					{
+						Target.LetterSpacing = FMath::RoundToInt32(Spacing);
+					}
+				}
+				else if (FieldPair.Key.Equals(TEXT("shadow"), ESearchCase::CaseSensitive))
+				{
+					bool bShadow = false;
+					if (!FieldPair.Value.IsValid() || FieldPair.Value->Type != EJson::Boolean ||
+						!FieldPair.Value->TryGetBool(bShadow))
+					{
+						RejectFace(Layer, FieldToken, TEXT("<not a boolean>"), TEXT("not a boolean"), Theme);
+					}
+					else
+					{
+						Target.bShadow = bShadow;
+					}
+				}
+				else
+				{
+					LogUnknownKey(Layer, FieldToken, TEXT("unknown key"));
+				}
+			}
+		}
+	}
+
+	FFloatProperty* FindSizeField(const FString& Key)
+	{
+		for (TFieldIterator<FFloatProperty> It(FAcUiThemeSizes::StaticStruct()); It; ++It)
+		{
+			if (JsonKey(**It).Equals(Key, ESearchCase::CaseSensitive))
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/** (14) The `size` group: control and spacing metrics in layout units (0 keeps Mattekar's built-in metric). */
+	void ReadSizeGroup(const FThemeLayer& Layer, const TSharedPtr<FJsonValue>& Value, FAcUiResolvedTheme& Theme)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		if (!Value.IsValid() || !Value->TryGetObject(Object))
+		{
+			UE_LOG(LogAcUi, Warning, TEXT("Theme: %s group '%s' ignored: not an object"), *Layer.Label, SizeGroupKey);
+			return;
+		}
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Object)->Values)
+		{
+			const FString Token = FString::Printf(TEXT("%s.%s"), SizeGroupKey, *Pair.Key);
+			FFloatProperty* Property = FindSizeField(Pair.Key);
+			if (Property == nullptr)
+			{
+				LogUnknownKey(Layer, Token, TEXT("unknown key"));
+				continue;
+			}
+			double Metric = 0.0;
+			if (!Pair.Value.IsValid() || Pair.Value->Type != EJson::Number || !Pair.Value->TryGetNumber(Metric))
+			{
+				RejectFace(Layer, Token, TEXT("<not a number>"), TEXT("not a number"), Theme);
+			}
+			else if (Metric < 0.0 || Metric > MaxControlSize)
+			{
+				RejectFace(Layer, Token, FString::SanitizeFloat(Metric),
+					FString::Printf(TEXT("outside 0 to %.0f"), MaxControlSize), Theme);
+			}
+			else
+			{
+				void* Target = Property->ContainerPtrToValuePtr<void>(&Theme.Refs.Size);
+				Property->SetPropertyValue(Target, static_cast<float>(Metric));
+			}
 		}
 	}
 
@@ -492,16 +676,38 @@ namespace
 		const TArray<FThemeField>& Fields = GetFields();
 		for (const TPair<FString, TSharedPtr<FJsonValue>>& GroupPair : Root->Values)
 		{
-			// #8689: `skin` names a style's authored art (read by the skin code, not as colours); `grounds` is picked
-			// before parsing (AcUiTheme::ApplyGround) and is never read as a group.
-			if (GroupPair.Key == TEXT("schema") || GroupPair.Key == TEXT("version") || GroupPair.Key == TEXT("skin")
-				|| GroupPair.Key == TEXT("grounds"))
+			// #8689: `grounds` is picked before parsing (AcUiTheme::ApplyGround) and is never read as a group.
+			if (GroupPair.Key == TEXT("schema") || GroupPair.Key == TEXT("version") || GroupPair.Key == TEXT("grounds"))
 			{
+				continue;
+			}
+			// #8689: the art skin the windows draw from (skin.<name>.json, AcUiSkin); a later document's wins.
+			if (GroupPair.Key.Equals(TEXT("skin"), ESearchCase::CaseSensitive))
+			{
+				FString SkinName;
+				if (GroupPair.Value.IsValid() && GroupPair.Value->TryGetString(SkinName))
+				{
+					Theme.Skin = FName(*SkinName);
+				}
+				else
+				{
+					LogUnknownKey(Layer, GroupPair.Key, TEXT("not a string"));
+				}
 				continue;
 			}
 			if (GroupPair.Key.Equals(FaceGroupKey, ESearchCase::CaseSensitive))
 			{
 				ReadFaceGroup(Layer, GroupPair.Value, Theme);
+				continue;
+			}
+			if (GroupPair.Key.Equals(TextGroupKey, ESearchCase::CaseSensitive))
+			{
+				ReadTextGroup(Layer, GroupPair.Value, Theme);
+				continue;
+			}
+			if (GroupPair.Key.Equals(SizeGroupKey, ESearchCase::CaseSensitive))
+			{
+				ReadSizeGroup(Layer, GroupPair.Value, Theme);
 				continue;
 			}
 			const TSharedPtr<FJsonObject>* GroupObject = nullptr;
@@ -995,12 +1201,13 @@ namespace AcUiTheme
 	{
 		switch (Ground)
 		{
+		case EAcUiGround::Umber: return TEXT("umber");
 		case EAcUiGround::Grey: return TEXT("grey");
 		case EAcUiGround::SlateBlue: return TEXT("slateBlue");
 		case EAcUiGround::Oxblood: return TEXT("oxblood");
 		case EAcUiGround::Moss: return TEXT("moss");
 		case EAcUiGround::VioletDusk: return TEXT("violetDusk");
-		default: return TEXT("umber");
+		default: return TEXT("oxblood");
 		}
 	}
 
@@ -1163,6 +1370,29 @@ namespace AcUiTheme
 			FaceSources->SetStringField(Pair.Key.ToString(), Pair.Value);
 		}
 		Json->SetObjectField(TEXT("face_sources"), FaceSources);
+		const TSharedRef<FJsonObject> TextRoles = MakeShared<FJsonObject>();
+		for (TFieldIterator<FStructProperty> It(FAcUiThemeText::StaticStruct()); It; ++It)
+		{
+			if (It->Struct != FAcUiThemeTextRole::StaticStruct())
+			{
+				continue;
+			}
+			const FAcUiThemeTextRole& Role = *It->ContainerPtrToValuePtr<FAcUiThemeTextRole>(&Theme.Refs.Text);
+			const TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetNumberField(TEXT("size"), Role.Size);
+			Entry->SetStringField(TEXT("weight"), Role.Weight);
+			Entry->SetNumberField(TEXT("letterSpacing"), Role.LetterSpacing);
+			Entry->SetBoolField(TEXT("shadow"), Role.bShadow);
+			TextRoles->SetObjectField(JsonKey(**It), Entry);
+		}
+		Json->SetObjectField(TEXT("text"), TextRoles);
+		const TSharedRef<FJsonObject> Sizes = MakeShared<FJsonObject>();
+		for (TFieldIterator<FFloatProperty> It(FAcUiThemeSizes::StaticStruct()); It; ++It)
+		{
+			const float Value = It->GetPropertyValue(It->ContainerPtrToValuePtr<void>(&Theme.Refs.Size));
+			Sizes->SetNumberField(JsonKey(**It), Value);
+		}
+		Json->SetObjectField(TEXT("size"), Sizes);
 		return Json;
 	}
 }

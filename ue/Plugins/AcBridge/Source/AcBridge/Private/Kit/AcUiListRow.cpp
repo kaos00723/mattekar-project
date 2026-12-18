@@ -9,6 +9,7 @@
 #include "Kit/AcUiCurrency.h"
 #include "Kit/AcUiItemSlot.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/SAcUiListRowButton.h"
 #include "MattekarCursorSubsystem.h"
@@ -41,7 +42,19 @@
 /** A row that acts asks for the action cursor at the item slot's priority (ADR 0023). */
 static constexpr int32 AcUiListRowCursorPriority = 500;
 
-/** A text cell's justification for its column's alignment (a filled column reads from the left). */
+/**
+ * #8689: true when the skin in effect has every state of the row family (ready, hover, held, selected). The row's
+ * Slate button then paints them through AcUiSkin::Draw at the skin's density instead of SButton's style plates.
+ */
+static bool AcUiHasSkinRowPlates()
+{
+	static const FName Family(TEXT("row"));
+	return AcUiSkin::Find(Family, FName(TEXT("ready")))
+		&& AcUiSkin::Find(Family, FName(TEXT("hover")))
+		&& AcUiSkin::Find(Family, FName(TEXT("held")))
+		&& AcUiSkin::Find(Family, FName(TEXT("selected")));
+}
+
 static ETextJustify::Type AcUiListRowJustify(EHorizontalAlignment Align)
 {
 	switch (Align)
@@ -63,6 +76,20 @@ void UAcUiListRow::SetColumns(const TArray<FAcUiListColumn>& InColumns)
 {
 	Columns = InColumns;
 	SyncCellState();
+	if (MyButton.IsValid())
+	{
+		BuildCells();
+	}
+	ApplyTheme();
+}
+
+void UAcUiListRow::SetStackPrimaryColumn(bool bStack)
+{
+	if (bStackPrimaryColumn == bStack)
+	{
+		return;
+	}
+	bStackPrimaryColumn = bStack;
 	if (MyButton.IsValid())
 	{
 		BuildCells();
@@ -549,7 +576,9 @@ void UAcUiListRow::BuildCells()
 	CellImages.SetNum(Columns.Num());
 	EnsureItemSlots();
 	const float TextScale = AcUiPresentation::GetTextScale();
+	const bool bStack = bStackPrimaryColumn && !bHeader && Columns.Num() > 1;
 	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+	TSharedPtr<SVerticalBox> Stacked = bStack ? SNew(SVerticalBox) : TSharedPtr<SVerticalBox>();
 	for (int32 Column = 0; Column < Columns.Num(); ++Column)
 	{
 		const FAcUiListColumn& Spec = Columns[Column];
@@ -613,9 +642,10 @@ void UAcUiListRow::BuildCells()
 		}
 		else
 		{
+			const EHorizontalAlignment CellAlign = bStack && Column == 1 ? HAlign_Left : Spec.Align.GetValue();
 			TSharedRef<STextBlock> Text = SNew(STextBlock)
 				.OverflowPolicy(Spec.bEllipsis ? ETextOverflowPolicy::Ellipsis : ETextOverflowPolicy::Clip)
-				.Justification(AcUiListRowJustify(Spec.Align))
+				.Justification(AcUiListRowJustify(CellAlign))
 				// Slate draws the ellipsis where the text meets its clip, so every cell clips to
 				// its column (text without one is simply cut there).
 				.Clipping(EWidgetClipping::ClipToBounds);
@@ -634,8 +664,18 @@ void UAcUiListRow::BuildCells()
 			[
 				Content
 			];
-		const FMargin Gap(Column == 0 ? 0.0f : AcUiKitMetrics::ListColumnGap, 0.0f, 0.0f, 0.0f);
-		if (Spec.FixedWidth > 0.0f)
+		if (bStack && Column == 0)
+		{
+			Stacked->AddSlot().AutoHeight()[Box];
+			continue;
+		}
+		const int32 FirstInRow = bStack ? 1 : 0;
+		const FMargin Gap(Column == FirstInRow ? 0.0f : AcUiKitMetrics::ListColumnGap, 0.0f, 0.0f, 0.0f);
+		if (bStack && Column == 1)
+		{
+			Row->AddSlot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(Gap)[Box];
+		}
+		else if (Spec.FixedWidth > 0.0f)
 		{
 			Box->SetWidthOverride(FixedColumnWidth(Spec, TextScale));
 			Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[Box];
@@ -661,6 +701,11 @@ void UAcUiListRow::BuildCells()
 				HeaderRule.ToSharedRef()
 			]);
 	}
+	else if (bStack)
+	{
+		Stacked->AddSlot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))[Row];
+		MyButton->SetContent(Stacked.ToSharedRef());
+	}
 	else
 	{
 		MyButton->SetContent(Row);
@@ -672,6 +717,7 @@ void UAcUiListRow::ApplyTheme()
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	if (bHeader)
 	{
+		bSkinDrawn = false;
 		// No plate: the labels sit where a row's cells do, over a muted rule.
 		FButtonStyle Style = AcUiKitStyle::MakeListRowStyle(AcUiKitStyle::ResolveListRow(false, bHighContrast));
 		FSlateBrush None;
@@ -681,6 +727,10 @@ void UAcUiListRow::ApplyTheme()
 		Style.SetPressed(None);
 		Style.SetDisabled(None);
 		SetStyle(Style);
+		if (MyButton.IsValid())
+		{
+			StaticCastSharedPtr<SAcUiListRowButton>(MyButton)->SetSkinRow(false, false);
+		}
 		// A square-cornered procedural box: a solid line with no texture behind it.
 		HeaderRuleBrush = FSlateBrush();
 		HeaderRuleBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
@@ -694,14 +744,31 @@ void UAcUiListRow::ApplyTheme()
 	}
 	else
 	{
-		SetStyle(AcUiKitStyle::MakeListRowStyle(AcUiKitStyle::ResolveListRow(bSelected, bHighContrast)));
+		FButtonStyle Style = AcUiKitStyle::MakeListRowStyle(AcUiKitStyle::ResolveListRow(bSelected, bHighContrast));
+		bSkinDrawn = AcUiHasSkinRowPlates();
+		if (bSkinDrawn)
+		{
+			// #8689: SAcUiListRowButton paints the skin's row piece at density; SButton's own plates draw nothing.
+			const FSlateBrush NoPlate = AcUiKitSkin::MakeNoDrawBrush();
+			Style.SetNormal(NoPlate);
+			Style.SetHovered(NoPlate);
+			Style.SetPressed(NoPlate);
+			Style.SetDisabled(NoPlate);
+		}
+		SetStyle(Style);
+		if (MyButton.IsValid())
+		{
+			StaticCastSharedPtr<SAcUiListRowButton>(MyButton)->SetSkinRow(bSkinDrawn, bSelected);
+		}
 	}
 	SetBackgroundColor(FLinearColor::White);
 	SetColorAndOpacity(FLinearColor::White);
 	const float TextScale = AcUiPresentation::GetTextScale();
+	const bool bStack = bStackPrimaryColumn && !bHeader && Columns.Num() > 1;
 	for (int32 Column = 0; Column < Columns.Num(); ++Column)
 	{
-		if (CellBoxes.IsValidIndex(Column) && CellBoxes[Column].IsValid() && Columns[Column].FixedWidth > 0.0f)
+		if (CellBoxes.IsValidIndex(Column) && CellBoxes[Column].IsValid() && Columns[Column].FixedWidth > 0.0f &&
+			!(bStack && Column == 1))
 		{
 			// A text column's fixed width follows Text Scale.
 			CellBoxes[Column]->SetWidthOverride(FixedColumnWidth(Columns[Column], TextScale));
@@ -737,6 +804,7 @@ void UAcUiListRow::ApplyCell(int32 Column)
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	const TSharedPtr<STextBlock>& Text = CellTextBlocks[Column];
 	FLinearColor Color;
+	bool bSelectedSkinGold = false;
 	if (bHeader)
 	{
 		Text->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud));
@@ -746,9 +814,16 @@ void UAcUiListRow::ApplyCell(int32 Column)
 	{
 		Text->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud));
 		// An unavailable row reads muted throughout; otherwise each cell keeps its tone.
-		Color = AcUiKitStyle::ToneColor(bUnavailable ? EAcUiTone::Muted : GetCellTone(Column), bHighContrast);
+		// #8689: under ACUI's row skin, selected normal-tone row text is gold (#F6EAB3) with a [0, 1] black shadow.
+		const EAcUiTone CellTone = bUnavailable ? EAcUiTone::Muted : GetCellTone(Column);
+		bSelectedSkinGold = bSkinDrawn && bSelected && !bUnavailable && CellTone == EAcUiTone::Normal;
+		Color = bSelectedSkinGold
+			? AcTextStyle::PaletteColor(AcTextStyle::EAcPaletteRole::Accent, bHighContrast)
+			: AcUiKitStyle::ToneColor(CellTone, bHighContrast);
 	}
 	Text->SetColorAndOpacity(FSlateColor(Color));
+	Text->SetShadowOffset(FVector2D(0.0, 1.0));
+	Text->SetShadowColorAndOpacity(bSelectedSkinGold ? FLinearColor(0.0f, 0.0f, 0.0f, 0.85f) : FLinearColor::Transparent);
 	Text->SetText(GetCellText(Column));
 }
 

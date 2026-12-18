@@ -3,6 +3,7 @@
 #include "AcInputActionCatalog.h"
 #include "AcPlayerOptionCatalog.h"
 #include "AcTextStyle.h"
+#include "AcUiTheme.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -58,10 +59,146 @@ namespace AcSettingsWidgetPrivate
 		return Text;
 	}
 
+	namespace
+	{
+		struct FTrackedHeading
+		{
+			TWeakObjectPtr<UTextBlock> Block;
+			FText Canonical;
+		};
+	}
+
+	static TArray<FTrackedHeading> TrackedHeadings;
+
+	static bool IsAcuiAcronym(const FString& Word)
+	{
+		static const TCHAR* const Acronyms[] = {
+			TEXT("HUD"), TEXT("UI"), TEXT("3D"), TEXT("PK"), TEXT("XP"),
+			TEXT("NPC"), TEXT("FPS"), TEXT("GPU"), TEXT("CPU"), TEXT("HDR"),
+			TEXT("DLSS"), TEXT("AC")
+		};
+		for (const TCHAR* Acronym : Acronyms)
+		{
+			if (Word.Equals(Acronym, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static bool IsMinorTitleWord(const FString& Word)
+	{
+		static const TCHAR* const Minor[] = {
+			TEXT("and"), TEXT("of"), TEXT("to"), TEXT("for"),
+			TEXT("in"), TEXT("on"), TEXT("or"), TEXT("the")
+		};
+		for (const TCHAR* Entry : Minor)
+		{
+			if (Word.Equals(Entry, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static bool IsAllCapsWord(const FString& Word)
+	{
+		int32 Letters = 0;
+		for (const TCHAR Ch : Word)
+		{
+			if (FChar::IsAlpha(Ch))
+			{
+				if (!FChar::IsUpper(Ch))
+				{
+					return false;
+				}
+				++Letters;
+			}
+		}
+		return Letters >= 2;
+	}
+
+	FText FormatHeadingText(const FText& Source)
+	{
+		if (AcUiTheme::GetStyle() != EAcUiStyle::Acui)
+		{
+			return Source;
+		}
+		const FString Raw = Source.ToString();
+		if (Raw.IsEmpty())
+		{
+			return Source;
+		}
+		TArray<FString> Words;
+		Raw.ParseIntoArray(Words, TEXT(" "), false);
+		bool bChanged = false;
+		for (int32 Index = 0; Index < Words.Num(); ++Index)
+		{
+			FString& Word = Words[Index];
+			if (!IsAllCapsWord(Word) || IsAcuiAcronym(Word))
+			{
+				continue;
+			}
+			bChanged = true;
+			if (Index > 0 && IsMinorTitleWord(Word))
+			{
+				Word = Word.ToLower();
+			}
+			else
+			{
+				FString Lower = Word.ToLower();
+				for (int32 CharIndex = 0; CharIndex < Lower.Len(); ++CharIndex)
+				{
+					if (FChar::IsAlpha(Lower[CharIndex]))
+					{
+						Lower[CharIndex] = FChar::ToUpper(Lower[CharIndex]);
+						break;
+					}
+				}
+				Word = MoveTemp(Lower);
+			}
+		}
+		return bChanged ? FText::FromString(FString::Join(Words, TEXT(" "))) : Source;
+	}
+
+	void RegisterHeadingText(UTextBlock* Block, const FText& Canonical)
+	{
+		if (!Block)
+		{
+			return;
+		}
+		Block->SetText(FormatHeadingText(Canonical));
+		TrackedHeadings.RemoveAll([](const FTrackedHeading& Entry) { return !Entry.Block.IsValid(); });
+		for (FTrackedHeading& Entry : TrackedHeadings)
+		{
+			if (Entry.Block.Get() == Block)
+			{
+				Entry.Canonical = Canonical;
+				return;
+			}
+		}
+		TrackedHeadings.Add({Block, Canonical});
+	}
+
+	void RefreshHeadingTexts()
+	{
+		TrackedHeadings.RemoveAll([](const FTrackedHeading& Entry) { return !Entry.Block.IsValid(); });
+		for (const FTrackedHeading& Entry : TrackedHeadings)
+		{
+			if (UTextBlock* Block = Entry.Block.Get())
+			{
+				Block->SetText(FormatHeadingText(Entry.Canonical));
+			}
+		}
+	}
+
 	UTextBlock* AddSectionHeading(UWidgetTree* Tree, UVerticalBox* Box, FName Name, const FText& Title)
 	{
 		UTextBlock* Heading = AcTextStyle::MakeText(Tree, Name, Title, EAcTextRole::Heading,
 			AcTextStyle::EAcTextSurface::Settings);
+		RegisterHeadingText(Heading, Title);
 		const float Above = Box->GetChildrenCount() == 0 ? 4.0f : 14.0f;
 		AddVertical(Box, Heading, FMargin(0.0f, Above, 0.0f, 4.0f));
 		return Heading;

@@ -9,7 +9,9 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiStateBlock.h"
+#include "Kit/AcUiTextWrap.h"
 #include "Kit/AcUiWindowFrame.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -140,13 +142,19 @@ TSharedRef<SWidget> UAcBarberWidget::RebuildWidget()
 		Rows = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("BarberRows"));
 		RowsScroll->AddChild(Rows);
 
-		UVerticalBox* PreviewColumn = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),
-			TEXT("BarberPreviewColumn"));
-		if (UHorizontalBoxSlot* ColumnSlot = Body->AddChildToHorizontalBox(PreviewColumn))
+		// Constrain the preview column to the preview edge so a scaled preview hint wraps rather than widening the
+		// column and squeezing the appearance steppers on the left.
+		USizeBox* PreviewColumnBox = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(),
+			TEXT("BarberPreviewColumnWidth"));
+		PreviewColumnBox->SetWidthOverride(GAcBarberPreviewEdge);
+		if (UHorizontalBoxSlot* ColumnSlot = Body->AddChildToHorizontalBox(PreviewColumnBox))
 		{
 			ColumnSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 			ColumnSlot->SetVerticalAlignment(VAlign_Fill);
 		}
+		UVerticalBox* PreviewColumn = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),
+			TEXT("BarberPreviewColumn"));
+		PreviewColumnBox->SetContent(PreviewColumn);
 		// The face's column is as tall as the window's body (the user's call): the face keeps the square at its top
 		// and the rest shows the body under it (UAcCharacterPreviewStage::SetPresentedSize), more as the window grows.
 		PreviewFrame = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("BarberPreviewFrame"));
@@ -174,6 +182,7 @@ TSharedRef<SWidget> UAcBarberWidget::RebuildWidget()
 			AcTextStyle::EAcTextSurface::Hud);
 		PreviewHint->SetJustification(ETextJustify::Center);
 		PreviewHint->SetAutoWrapText(true);
+		AcUiTextWrap::SetKnownWrapWidth(*PreviewHint, GAcBarberPreviewEdge);
 		AcTextStyle::RegisterTextColor(PreviewHint, AcTextStyle::EAcPaletteRole::TextMuted);
 		PreviewHint->SetVisibility(ESlateVisibility::HitTestInvisible);
 		if (UVerticalBoxSlot* HintSlot = PreviewColumn->AddChildToVerticalBox(PreviewHint))
@@ -214,7 +223,6 @@ TSharedRef<SWidget> UAcBarberWidget::RebuildWidget()
 		CancelButton->OnPayloadClicked().AddUObject(this, &UAcBarberWidget::HandleCancelClicked);
 		if (UHorizontalBoxSlot* CancelSlot = Actions->AddChildToHorizontalBox(CancelButton))
 		{
-			CancelSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
 			CancelSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		ApplyButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("BarberApply"));
@@ -225,6 +233,7 @@ TSharedRef<SWidget> UAcBarberWidget::RebuildWidget()
 		{
 			ApplySlot->SetVerticalAlignment(VAlign_Center);
 		}
+		ApplyFooterSpacing();
 		WindowChrome->SetFooterActions(Actions);
 
 		// The creator's appearance editor, in this window's tree: its rows are this window's widgets.
@@ -237,7 +246,9 @@ TSharedRef<SWidget> UAcBarberWidget::RebuildWidget()
 		ShownRowCount = 0;
 		ShownOptionMask = 0u;
 	}
-	return Super::RebuildWidget();
+	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	ApplyScrollBarTheme();
+	return Built;
 }
 
 void UAcBarberWidget::NativeConstruct()
@@ -260,18 +271,80 @@ void UAcBarberWidget::NativeConstruct()
 		}
 	}
 	Super::NativeConstruct();
+	ApplyScrollBarTheme();
+	ApplyFooterSpacing();
 	if (RowsScroll)
 	{
 		// The rows fit at Text Scale 1.0 and overflow at 1.5: the bar's room is kept either way.
 		KeepScrollBarRoom(*RowsScroll);
+	}
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyFooterSpacing();
+			if (Editor)
+			{
+				Editor->RefreshChoiceRowSizing();
+			}
+			if (ApplyScrollBarTheme() && RowsScroll)
+			{
+				KeepScrollBarRoom(*RowsScroll);
+			}
+			RequestLayoutSettle();
+		});
 	}
 	Refresh();
 }
 
 void UAcBarberWidget::NativeDestruct()
 {
+	AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+	PresentationRefreshHandle.Reset();
 	EndPreviewGesture();
 	Super::NativeDestruct();
+}
+
+void UAcBarberWidget::ApplyFooterSpacing()
+{
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (CancelButton)
+	{
+		if (UHorizontalBoxSlot* CancelSlot = Cast<UHorizontalBoxSlot>(CancelButton->Slot))
+		{
+			CancelSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (ApplyButton)
+	{
+		if (UHorizontalBoxSlot* ApplySlot = Cast<UHorizontalBoxSlot>(ApplyButton->Slot))
+		{
+			ApplySlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
+	}
+}
+
+bool UAcBarberWidget::ApplyScrollBarTheme()
+{
+	if (!RowsScroll)
+	{
+		return false;
+	}
+	if (AcUiKitStyle::ApplyScrollBarSkin(*RowsScroll, EAcUiScrollLook::Standard))
+	{
+		const bool bChanged = !bScrollBarSkinned;
+		bScrollBarSkinned = true;
+		return bChanged;
+	}
+	if (!bScrollBarSkinned)
+	{
+		return false;
+	}
+	bScrollBarSkinned = false;
+	const UScrollBox* Defaults = GetDefault<UScrollBox>();
+	RowsScroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+	RowsScroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	return true;
 }
 
 void UAcBarberWidget::Refresh()

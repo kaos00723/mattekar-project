@@ -7,6 +7,8 @@
 #include "AcVolcanicSteam.h"
 #include "AcWeatherDomain.generated.h"
 
+class AActor;
+
 USTRUCT()
 struct FAcFireflyPulse
 {
@@ -135,6 +137,9 @@ public:
 	int32 GetEffectiveQuality() const { return EffectiveQuality(); }
 	const FAcRainImpactFrame& GetRainImpactFrame() const { return RainImpactFrame; }
 	const FAcWeatherLightingOverlay& GetLightingOverlay() const { return LightingOverlay; }
+	/** #8701: keeps Actor (the examine preview's capture-only stand-in above the player) out of the roof and rain depth
+	 *  views, which draw every scene primitive and would take it for a roof; false lets it back. */
+	void SetHiddenFromDepthCaptures(AActor& Actor, bool bHidden);
 
 	// --- ADR 0025 P3 PR-F: weather-audio seam (consumed by UAcAudioDomain, which owns weather rendering) ---
 	// Shelter (0 open .. 1 fully sheltered) drives the rain low-pass; newly exposed for the audio owner.

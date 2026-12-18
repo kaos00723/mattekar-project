@@ -270,6 +270,7 @@ void UAcSettingsWidget::AddExperimentalRows()
 	if (NameplateEffectIconSizeSlider) { NameplateEffectIconSizeSlider->OnValueChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleNameplateEffectIconSizeChanged); }
 	AddColorItemsByCantripRow();
 	AddRecklessnessOnMissileRow();
+	AddExaminePreviewRow();
 }
 
 void UAcSettingsWidget::RefreshExperimentalRows(const FMattekarLocalSettingsValues& Draft,
@@ -277,6 +278,7 @@ void UAcSettingsWidget::RefreshExperimentalRows(const FMattekarLocalSettingsValu
 {
 	RefreshColorItemsByCantripRow(Draft, Committed);
 	RefreshRecklessnessOnMissileRow(Draft, Committed);
+	RefreshExaminePreviewRow(Draft, Committed);
 	const EAcNameplateEstimatedEffects Shown = Draft.NameplateEstimatedEffects;
 	if (NameplateEffectIconSizeSlider) { NameplateEffectIconSizeSlider->SetValue(Draft.NameplateEffectIconSize); }
 	const bool bIconSizeChanged = !FMath::IsNearlyEqual(Draft.NameplateEffectIconSize, Committed.NameplateEffectIconSize);

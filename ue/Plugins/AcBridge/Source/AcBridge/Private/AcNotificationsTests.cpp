@@ -9,8 +9,15 @@
 #include "AcNotificationsWidget.h"
 #include "AcUiModel.h"
 #include "AcUiPanelRegistry.h"
+#include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "AcUiZBands.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/TextBlock.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -238,6 +245,106 @@ bool FAcNotificationsPostReachesChatTest::RunTest(const FString& Parameters)
 	Chat->BindNotifications(nullptr);
 	Notifications->Post(FText::FromString(TEXT("After.")));
 	TestEqual(TEXT("unbound, Chat hears nothing"), Chat->GetChatLog().GetLines().Num(), 1);
+	return true;
+}
+
+// #8689: under ACUI's skin, notification toasts resolve toast and toast_warning (pad 16, 16 horizontal padding,
+// bold 17 label); under Mattekar and Classic no toast piece resolves and the bare-text layout stays unchanged.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNotificationsSkinTest,
+	"Mattekar.UI.Notifications.Skin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNotificationsSkinTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
+	{
+		return false;
+	}
+	const FString SkinBefore = SkinVariable->GetString();
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
+	if (Forced)
+	{
+		Forced->Set(-1, ECVF_SetByConsole);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (Forced)
+		{
+			Forced->Set(ForcedBefore, ECVF_SetByConsole);
+		}
+		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+
+	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
+	for (const EAcUiStyle Style : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
+	{
+		AcUiPresentation::SetUiStyleOverride(Style);
+		AcUiTheme::Reload();
+		TestFalse(TEXT("no toast skin under Mattekar or Classic"), UAcNotificationsWidget::IsSkinDrawn());
+		TestNull(TEXT("toast piece is null"), UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Info));
+		TestNull(TEXT("toast_warning piece is null"), UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Warning));
+	}
+
+	SkinVariable->Set(TEXT("acui"), ECVF_SetByConsole);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+	AcUiTheme::Reload();
+	const AcUiSkin::FPiece* InfoPiece = UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Info);
+	if (!InfoPiece)
+	{
+		AddWarning(TEXT("ACUI's kit is not imported here: toast skin checks are skipped"));
+		return true;
+	}
+	const AcUiSkin::FPiece* WarningPiece = UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Warning);
+	TestTrue(TEXT("ACUI draws skinned toasts"), UAcNotificationsWidget::IsSkinDrawn());
+	TestNotNull(TEXT("toast_warning resolves"), WarningPiece);
+	TestTrue(TEXT("toast and toast_warning are distinct pieces"), WarningPiece != InfoPiece);
+	TestEqual(TEXT("toast pad is 16"), InfoPiece->Pad, 16.0f);
+	if (WarningPiece)
+	{
+		TestEqual(TEXT("toast_warning pad is 16"), WarningPiece->Pad, 16.0f);
+	}
+
+	if (FApp::CanEverRender())
+	{
+		FHudLayoutTestViewport Viewport;
+		UAcNotificationsWidget* Widget = CreateWidget<UAcNotificationsWidget>(Viewport.World,
+			UAcNotificationsWidget::StaticClass());
+		if (TestNotNull(TEXT("toast widget created"), Widget))
+		{
+			Widget->TakeWidget();
+			const UBorder* Plate = Cast<UBorder>(Widget->WidgetTree->FindWidget(TEXT("NotificationsPlate")));
+			const UBorder* ToastBox = Cast<UBorder>(Widget->WidgetTree->FindWidget(TEXT("NotificationToast0")));
+			const UTextBlock* Line = Cast<UTextBlock>(Widget->WidgetTree->FindWidget(TEXT("NotificationLine0")));
+			if (TestTrue(TEXT("toast tree built"), Plate && ToastBox && Line))
+			{
+				TestEqual(TEXT("ACUI reserves 16 horizontally per side"), ToastBox->GetPadding().Left, 16.0f);
+				TestEqual(TEXT("ACUI reserves 16 on the right too"), ToastBox->GetPadding().Right, 16.0f);
+				TestEqual(TEXT("ACUI hides plate padding"), Plate->GetPadding().Left, 0.0f);
+				TestEqual(TEXT("ACUI toast label uses Bold weight"), Line->GetFont().TypefaceFontName, FName(TEXT("Bold")));
+
+				SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
+				AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+				AcUiTheme::Reload();
+				// Rebuild/refresh on a live widget brings back the fallback layout.
+				UAcNotificationsWidget* Fallback = CreateWidget<UAcNotificationsWidget>(Viewport.World,
+					UAcNotificationsWidget::StaticClass());
+				if (TestNotNull(TEXT("fallback widget created"), Fallback))
+				{
+					Fallback->TakeWidget();
+					const UBorder* FallbackPlate = Cast<UBorder>(Fallback->WidgetTree->FindWidget(TEXT("NotificationsPlate")));
+					const UBorder* FallbackBox = Cast<UBorder>(Fallback->WidgetTree->FindWidget(TEXT("NotificationToast0")));
+					TestTrue(TEXT("fallback restores plate padding"), FallbackPlate && FallbackPlate->GetPadding().Left == 10.0f);
+					TestTrue(TEXT("fallback removes per-toast padding"), FallbackBox && FallbackBox->GetPadding().Left == 0.0f);
+				}
+			}
+		}
+	}
 	return true;
 }
 

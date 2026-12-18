@@ -320,6 +320,25 @@ void UAcWeatherDomain::Deinitialize()
 	LastForcedLightningSeconds = -1000.0f;
 }
 
+void UAcWeatherDomain::SetHiddenFromDepthCaptures(AActor& Actor, bool bHidden)
+{
+	for (USceneCaptureComponent2D* Capture : {RoofDepthCapture.Get(), RainDepthCapture.Get()})
+	{
+		if (!Capture)
+		{
+			continue;
+		}
+		if (bHidden)
+		{
+			Capture->HiddenActors.AddUnique(&Actor);
+		}
+		else
+		{
+			Capture->HiddenActors.Remove(&Actor);
+		}
+	}
+}
+
 void UAcWeatherDomain::OnBridgeLost()
 {
 	ClearFireflies();

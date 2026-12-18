@@ -305,6 +305,26 @@ void UAcPreWorldScreen::FitRosterBrand(SWidget& Content, const FGeometry& Geomet
 	if (Whole > 1.0 && AcUiTextWrap::FindArrangedGeometry(Content, Geometry, *ColumnSlate, Column))
 	{
 		const double Room = Column.GetLocalSize().X;
+		if (Room > 1.0)
+		{
+			// Clamp decorative fixed-width children and seed text wrap widths to the column so nothing overflows.
+			if (BrandRuleWidth)
+			{
+				BrandRuleWidth->SetWidthOverride(FMath::Min(260.0f, static_cast<float>(Room)));
+			}
+			if (TipCard)
+			{
+				TipCard->SetMaxDesiredWidth(FMath::Min(380.0f, static_cast<float>(Room)));
+			}
+			if (BrandTagline)
+			{
+				AcUiTextWrap::SetKnownWrapWidth(*BrandTagline, static_cast<float>(Room));
+			}
+			if (RosterBrandSelectionText)
+			{
+				AcUiTextWrap::SetKnownWrapWidth(*RosterBrandSelectionText, static_cast<float>(Room));
+			}
+		}
 		Scale = static_cast<float>(FMath::Clamp(Room / Whole, 0.01, 1.0));
 		// The font is measured at the scale it draws at, which is not exactly proportional (glyph sizes snap): take
 		// the wordmark's measured width at that scale, and step down until it fits the room.
@@ -327,27 +347,60 @@ void UAcPreWorldScreen::FitRosterBrand(SWidget& Content, const FGeometry& Geomet
 
 void UAcPreWorldScreen::FitTipCard(SWidget& Content, const FGeometry& Geometry)
 {
-	// The tip is the Codex block's least part: on a screen too short for it (a small window, a large Text Scale) it
-	// goes, rather than push the block past the screen's edge.
+	// The tip and optional branding (emblem, rule, tagline) yield in order when a small screen or large UI/Text
+	// scale leaves too little height, keeping the wordmark and selected character name inside the column.
 	bTipNoRoom = false;
+	bBrandEmblemCollapsed = false;
+	bBrandTaglineCollapsed = false;
 	UpdateTipVisibility();
-	if (!TipCard || TipCard->GetVisibility() == ESlateVisibility::Collapsed)
+	if (BrandEmblemPlate)
 	{
-		return;
+		BrandEmblemPlate->SetVisibility(bHasBrandEmblem ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
-	const TSharedPtr<SWidget> ColumnSlate = RosterBrandColumn->GetCachedWidget();
+	if (BrandRuleWidth)
+	{
+		BrandRuleWidth->SetVisibility(ESlateVisibility::Visible);
+	}
+	if (BrandTagline)
+	{
+		BrandTagline->SetVisibility(ESlateVisibility::Visible);
+	}
+	const TSharedPtr<SWidget> ColumnSlate = RosterBrandColumn ? RosterBrandColumn->GetCachedWidget() : nullptr;
+	const UWidget* RowParent = RosterBrandColumn ? RosterBrandColumn->GetParent() : nullptr;
+	const TSharedPtr<SWidget> RowSlate = RowParent ? RowParent->GetCachedWidget() : nullptr;
 	if (!ColumnSlate.IsValid())
 	{
 		return;
 	}
-	Content.MarkPrepassAsDirty();
-	Content.SlatePrepass(Geometry.Scale);
-	FGeometry Column;
-	if (AcUiTextWrap::FindArrangedGeometry(Content, Geometry, *ColumnSlate, Column)
-		&& ColumnSlate->GetDesiredSize().Y > Column.GetLocalSize().Y + 0.5)
+	const auto OverflowsColumn = [&]() -> bool
+	{
+		Content.MarkPrepassAsDirty();
+		Content.SlatePrepass(Geometry.Scale);
+		// Compare against the parent row's height: RosterBrandColumn is VAlign_Center in the horizontal box, so
+		// Slate arranges it at its own desired height even when that overflows the row.
+		FGeometry Bounds;
+		const SWidget& LimitWidget = RowSlate.IsValid() ? *RowSlate : *ColumnSlate;
+		return AcUiTextWrap::FindArrangedGeometry(Content, Geometry, LimitWidget, Bounds)
+			&& ColumnSlate->GetDesiredSize().Y > Bounds.GetLocalSize().Y + 0.5;
+	};
+	if (TipCard && TipCard->GetVisibility() != ESlateVisibility::Collapsed && OverflowsColumn())
 	{
 		bTipNoRoom = true;
 		UpdateTipVisibility();
+	}
+	if (BrandEmblemPlate && BrandEmblemPlate->GetVisibility() != ESlateVisibility::Collapsed && OverflowsColumn())
+	{
+		bBrandEmblemCollapsed = true;
+		BrandEmblemPlate->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (BrandTagline && BrandTagline->GetVisibility() != ESlateVisibility::Collapsed && OverflowsColumn())
+	{
+		bBrandTaglineCollapsed = true;
+		if (BrandRuleWidth)
+		{
+			BrandRuleWidth->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		BrandTagline->SetVisibility(ESlateVisibility::Collapsed);
 		Content.MarkPrepassAsDirty();
 		Content.SlatePrepass(Geometry.Scale);
 	}

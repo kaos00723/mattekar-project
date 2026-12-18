@@ -1,9 +1,12 @@
 #include "AcTextStyle.h"
+#include "AcPreWorldRosterButton.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
 #include "AcUiTheme.h"
 #include "AcUiThemeEvents.h"
 #include "AcUiThemeFonts.h"
 #include "AcBridgeLog.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
 #include "MattekarPlayerSettings.h"
 
@@ -14,6 +17,9 @@
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 
 namespace
@@ -241,6 +247,28 @@ namespace
 	{
 		return AcUiThemeFonts::MakeFont(Slot, Size, FName(RobotoStyle), LetterSpacing);
 	}
+
+	const FAcUiThemeTextRole* FindThemeTextRole(const FAcUiThemeText& Text, EAcTextRole Role)
+	{
+		switch (Role)
+		{
+		case EAcTextRole::Title:       return &Text.Title;
+		case EAcTextRole::Heading:     return &Text.Heading;
+		case EAcTextRole::Body:        return &Text.Body;
+		case EAcTextRole::Caption:     return &Text.Caption;
+		case EAcTextRole::Button:      return &Text.Button;
+		case EAcTextRole::Badge:       return &Text.Badge;
+		case EAcTextRole::WindowTitle: return &Text.WindowTitle;
+		case EAcTextRole::Tab:         return &Text.Tab;
+		default:                       return nullptr;
+		}
+	}
+
+	bool CanRoleCarryThemeShadow(EAcTextRole Role)
+	{
+		return Role == EAcTextRole::Title || Role == EAcTextRole::WindowTitle ||
+			Role == EAcTextRole::Tab || Role == EAcTextRole::Button;
+	}
 }
 
 namespace AcTextStyle
@@ -312,6 +340,7 @@ namespace AcTextStyle
 		// rather than 12, which would sit exactly on it).
 		case EAcTextRole::WindowTitle: return {20, 20, 16};
 		case EAcTextRole::Tab:         return {16, 14, 13};
+		case EAcTextRole::Chat:        return {16, 13, 12};
 		case EAcTextRole::Body:
 		default:                    return {16, 13, 11};
 		}
@@ -331,55 +360,165 @@ namespace AcTextStyle
 
 	FSlateFontInfo Font(EAcTextRole Role, EAcTextSurface Surface, int32 Size)
 	{
-		if (Size <= 0)
+		const FAcUiThemeTextRole* Override = Surface != EAcTextSurface::Shell
+			? FindThemeTextRole(AcUiTheme::Get().Refs.Text, Role) : nullptr;
+		float Points = 0.0f;
+		if (Size > 0)
 		{
-			Size = DefaultSize(Role, Surface);
+			Points = static_cast<float>(Size);
+		}
+		else if (Override && Override->Size > 0.0f)
+		{
+			Points = Override->Size;
+		}
+		else
+		{
+			Points = static_cast<float>(DefaultSize(Role, Surface));
 		}
 		// The display face is small caps, which is right for a fixed title and wrong over the
 		// world: a HUD title is an arbitrary runtime name -- a creature, a player, a place --
 		// and small caps would lose its real case. HUD titles and headings therefore stay on
 		// the functional face; a window's own fixed title uses WindowTitle instead.
 		const bool bWorldSurface = Surface == EAcTextSurface::Hud;
-		const float Points = static_cast<float>(Size);
+		const TCHAR* Weight = TEXT("Regular");
+		int32 LetterSpacing = 0;
+		ESlot Slot = ESlot::Functional;
 		switch (Role)
 		{
 		// Tracking on the display face is tuned for IM Fell's small caps (about 0.44 x-height),
 		// tighter than Cinzel's caps needed: about 40 for titles and 30 for headings.
 		case EAcTextRole::Title:
-			return MakeFont(Points, bWorldSurface ? TEXT("Bold") : TEXT("Regular"),
-				bWorldSurface ? 0 : 40, bWorldSurface ? ESlot::Functional : ESlot::Display);
+			Weight = bWorldSurface ? TEXT("Bold") : TEXT("Regular");
+			LetterSpacing = bWorldSurface ? 0 : 40;
+			Slot = bWorldSurface ? ESlot::Functional : ESlot::Display;
+			break;
 		case EAcTextRole::Brand:
-			return MakeFont(Points, TEXT("Regular"), 130, ESlot::Display);
+			Weight = TEXT("Regular");
+			LetterSpacing = 130;
+			Slot = ESlot::Display;
+			break;
 		case EAcTextRole::Heading:
-			return MakeFont(Points, TEXT("Bold"), bWorldSurface ? 0 : 30,
-				bWorldSurface ? ESlot::Functional : ESlot::Display);
+			Weight = TEXT("Bold");
+			LetterSpacing = bWorldSurface ? 0 : 30;
+			Slot = bWorldSurface ? ESlot::Functional : ESlot::Display;
+			break;
 		case EAcTextRole::WindowTitle:
-			return MakeFont(Points, TEXT("Regular"), 40, ESlot::Display);
+			Weight = TEXT("Regular");
+			LetterSpacing = 40;
+			Slot = ESlot::Display;
+			break;
 		case EAcTextRole::Tab:
-			return MakeFont(Points, TEXT("Regular"), 30, ESlot::Display);
+			Weight = TEXT("Regular");
+			LetterSpacing = 30;
+			Slot = ESlot::Display;
+			break;
 		// Small caps would show the authoritative "+Re" as "+RE"; identities keep their
 		// real case in the prose face.
 		case EAcTextRole::Identity:
-			return MakeFont(Points, TEXT("Regular"), 10, ESlot::Prose);
+			Weight = TEXT("Regular");
+			LetterSpacing = 10;
+			Slot = ESlot::Prose;
+			break;
 		case EAcTextRole::Lore:
-			return MakeFont(Points, TEXT("Regular"), 0, ESlot::Prose);
+			Weight = TEXT("Regular");
+			LetterSpacing = 0;
+			Slot = ESlot::Prose;
+			break;
 		case EAcTextRole::Caption:
-			return MakeFont(Points, TEXT("Regular"), 20, ESlot::Functional);
+			Weight = TEXT("Regular");
+			LetterSpacing = 20;
+			Slot = ESlot::Functional;
+			break;
 		case EAcTextRole::Button:
-			return MakeFont(Points, TEXT("Medium"), 40, ESlot::Functional);
+			Weight = TEXT("Medium");
+			LetterSpacing = 40;
+			Slot = ESlot::Functional;
+			break;
 		// A badge is a stamped count or marker: bold, tight, and never on the display
 		// face, whose small caps would mangle a quantity.
 		case EAcTextRole::Badge:
-			return MakeFont(Points, TEXT("Bold"), 0, ESlot::Functional);
+			Weight = TEXT("Bold");
+			LetterSpacing = 0;
+			Slot = ESlot::Functional;
+			break;
+		case EAcTextRole::Chat:
+			Weight = TEXT("Regular");
+			LetterSpacing = 0;
+			Slot = ESlot::Chat;
+			break;
 		case EAcTextRole::Body:
 		default:
-			return MakeFont(Points, TEXT("Regular"), 0, ESlot::Functional);
+			Weight = TEXT("Regular");
+			LetterSpacing = 0;
+			Slot = ESlot::Functional;
+			break;
 		}
+		if (Override)
+		{
+			if (!Override->Weight.IsEmpty())
+			{
+				Weight = *Override->Weight;
+			}
+			if (Override->LetterSpacing >= 0)
+			{
+				LetterSpacing = Override->LetterSpacing;
+			}
+		}
+		return MakeFont(Points, Weight, LetterSpacing, Slot);
 	}
 
 	FSlateFontInfo Font(EAcTextRole Role, int32 Size)
 	{
 		return Font(Role, EAcTextSurface::Shell, Size);
+	}
+
+	void ApplyTextShadow(UTextBlock* Block, EAcTextRole Role, EAcTextSurface Surface)
+	{
+		if (!Block)
+		{
+			return;
+		}
+		const FAcUiThemeTextRole* Override = Surface != EAcTextSurface::Shell
+			? FindThemeTextRole(AcUiTheme::Get().Refs.Text, Role) : nullptr;
+		if (Override && Override->bShadow)
+		{
+			Block->SetShadowOffset(FVector2D(1.0f, 1.0f));
+			Block->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.85f));
+		}
+		else
+		{
+			// Preserve UTextBlock's default (1, 1) shadow offset with transparent colour so themes without
+			// drop shadows (Mattekar, Classic) keep exact UTextBlock desired-size parity.
+			Block->SetShadowColorAndOpacity(FLinearColor::Transparent);
+		}
+	}
+
+	float CapHeightOffsetY(const FSlateFontInfo& Font)
+	{
+		if (!AcUiTheme::Get().Refs.Face.Functional.Equals(TEXT("quattrocento"), ESearchCase::IgnoreCase))
+		{
+			return 0.0f;
+		}
+		// Quattrocento's capitals are 0.66 em high (ACUI standards/03_text.md:32); Slate sizes fonts at 96 DPI (4/3 px/pt).
+		constexpr float CapHeightEm = 0.66f;
+		constexpr float PointsToPixels = 96.0f / 72.0f;
+		const float EmPx = FMath::Max(1.0f, Font.Size * PointsToPixels);
+		const float CapHeight = CapHeightEm * EmPx;
+		if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+		{
+			const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			const float MaxHeight = static_cast<float>(Measure->GetMaxCharacterHeight(Font, 1.0f));
+			// GetBaseline is the negative offset from the bottom of MaxHeight to the baseline (-descender).
+			const float Baseline = static_cast<float>(Measure->GetBaseline(Font, 1.0f));
+			if (MaxHeight > 0.0f)
+			{
+				const float BaselineFromTop = MaxHeight + Baseline;
+				const float CapMid = BaselineFromTop - 0.5f * CapHeight;
+				return 0.5f * MaxHeight - CapMid;
+			}
+		}
+		// Headless fallback from Quattrocento's TTF metrics (ascender 0.848, descender -0.260, cap 0.660 -> +0.036 em).
+		return 0.036f * EmPx;
 	}
 
 	/**
@@ -450,6 +589,10 @@ namespace AcTextStyle
 		}
 		TrackText(Block, Role, Surface, Size);
 		Block->SetFont(Font(Role, Surface, Size));
+		if (Surface != EAcTextSurface::Shell && CanRoleCarryThemeShadow(Role))
+		{
+			ApplyTextShadow(Block, Role, Surface);
+		}
 	}
 
 	UTextBlock* MakeText(
@@ -461,6 +604,10 @@ namespace AcTextStyle
 		TrackText(Block, Role, Surface, Size);
 		Block->SetText(InText);
 		Block->SetFont(Font(Role, Surface, Size));
+		if (Surface != EAcTextSurface::Shell && CanRoleCarryThemeShadow(Role))
+		{
+			ApplyTextShadow(Block, Role, Surface);
+		}
 		Block->SetAutoWrapText(
 			Role == EAcTextRole::Lore || Role == EAcTextRole::Body ||
 			Role == EAcTextRole::Caption);
@@ -497,10 +644,10 @@ namespace AcTextStyle
 
 	UBorder* MakePanel(
 		UWidgetTree* Tree, FName Name, const FLinearColor& Fill,
-		const FMargin& Padding)
+		const FMargin& Padding, UClass* Class)
 	{
 		UBorder* Border = Tree->ConstructWidget<UBorder>(
-			UBorder::StaticClass(), Name);
+			Class ? Class : UBorder::StaticClass(), Name);
 		StyledPanels.Add({Border, Fill.Equals(PanelRaised(), 0.0001f)});
 		FSlateBrush Brush;
 		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
@@ -737,6 +884,10 @@ namespace AcTextStyle
 			if (UTextBlock* Block = Entry.Widget.Get())
 			{
 				Block->SetFont(Font(Entry.Role, Entry.Surface, Entry.Size));
+				if (Entry.Surface != EAcTextSurface::Shell && CanRoleCarryThemeShadow(Entry.Role))
+				{
+					ApplyTextShadow(Block, Entry.Role, Entry.Surface);
+				}
 				RemapTextColor(*Block);
 			}
 		}
@@ -848,10 +999,31 @@ namespace AcTextStyle
 		const FMargin RowPadding(14.0f, 10.0f);
 		Style.SetNormalPadding(RowPadding);
 		Style.SetPressedPadding(RowPadding);
-		if (ShellFocusedButtons.Contains(Button))
+		const bool bFocused = ShellFocusedButtons.Contains(Button);
+		UAcPreWorldRosterButton* RosterButton = Cast<UAcPreWorldRosterButton>(Button);
+		static const FName RowFamily(TEXT("row"));
+		const bool bSkinRow = RosterButton != nullptr
+			&& AcUiSkin::Find(RowFamily, TEXT("ready")) != nullptr
+			&& AcUiSkin::Find(RowFamily, TEXT("hover")) != nullptr
+			&& AcUiSkin::Find(RowFamily, TEXT("held")) != nullptr
+			&& AcUiSkin::Find(RowFamily, TEXT("selected")) != nullptr;
+		if (bSkinRow)
+		{
+			// #8689: ACUI roster rows draw `row` pieces and map shell focus to hover rather than a white focus box.
+			const FSlateBrush NoPlate = AcUiKitSkin::MakeNoDrawBrush();
+			Style.SetNormal(NoPlate);
+			Style.SetHovered(NoPlate);
+			Style.SetPressed(NoPlate);
+			Style.SetDisabled(NoPlate);
+		}
+		else if (bFocused)
 		{
 			AcUiKitStyle::ApplyShellFocusEdge(Style, IsHighContrast());
 		}
 		Button->SetStyle(Style);
+		if (RosterButton != nullptr)
+		{
+			RosterButton->SetSkinRowState(bSkinRow, bSelected, bUnavailable, bFocused);
+		}
 	}
 }

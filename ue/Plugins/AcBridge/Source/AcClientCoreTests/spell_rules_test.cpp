@@ -251,7 +251,7 @@ static void TestCastDecision()
 	assert(EvaluateSpellCast(Dat, 17, Context).Outcome == ESpellCastOutcome::CasterUnavailable);
 	Context.bPlayerObjectPresent = true;
 	const FSpellCastDecision Targeted = EvaluateSpellCast(Dat, 17, Context);
-	assert(Targeted.Outcome == ESpellCastOutcome::SendTargeted && Targeted.bShowCastingNotice);
+	assert(Targeted.Outcome == ESpellCastOutcome::SendTargeted);
 	const FBytes Packet = EncodeCastTargetedSpell(1, Targeted.TargetId, 17);
 	FMagicCombatAction Action{};
 	assert(DecodeMagicCombatAction(Packet.data(), Packet.size(), Action));
@@ -262,7 +262,7 @@ static void TestCastDecision()
 
 	Spell.Flags = 8;
 	const FSpellCastDecision Self = EvaluateSpellCast(Dat, 17, Context);
-	assert(Self.Outcome == ESpellCastOutcome::SendTargeted && Self.TargetId == Context.PlayerId && !Self.bShowCastingNotice);
+	assert(Self.Outcome == ESpellCastOutcome::SendTargeted && Self.TargetId == Context.PlayerId);
 	Spell.Flags = 0;
 	Spell.Formula[4] = 0x3A;
 	assert(EvaluateSpellCast(Dat, 17, Context).Outcome == ESpellCastOutcome::SendUntargeted);

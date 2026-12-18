@@ -69,6 +69,15 @@ void UAcConfirmationFocusScope::SetActions(TFunction<void()> InConfirmAction, TF
 	CancelAction = MoveTemp(InCancelAction);
 }
 
+void UAcConfirmationFocusScope::SetSlateContent(const TSharedRef<SWidget>& InContent)
+{
+	SlateContent = InContent;
+	if (MyScope.IsValid())
+	{
+		MyScope->SetContent(InContent);
+	}
+}
+
 bool UAcConfirmationFocusScope::Confirm()
 {
 	if (!ConfirmAction)
@@ -134,6 +143,10 @@ TSharedRef<SWidget> UAcConfirmationFocusScope::RebuildWidget()
 	{
 		MyScope->SetContent(TakeContentWidget(GetContentSlot()->Content));
 	}
+	else if (SlateContent.IsValid())
+	{
+		MyScope->SetContent(SlateContent.ToSharedRef());
+	}
 	return MyScope.ToSharedRef();
 }
 
@@ -158,4 +171,5 @@ void UAcConfirmationFocusScope::ReleaseSlateResources(bool bReleaseChildren)
 {
 	Super::ReleaseSlateResources(bReleaseChildren);
 	MyScope.Reset();
+	SlateContent.Reset();
 }

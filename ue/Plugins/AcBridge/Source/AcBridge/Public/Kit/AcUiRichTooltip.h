@@ -239,6 +239,12 @@ public:
 	static float GetColumnSpacing();
 	static float MeasureLineHeight(const FAcUiRichTooltipLine& Line, float ColumnWidth);
 	/**
+	 * C++ only: lay Content out into its Slate tree and return its actual desired size (layout units) at the active
+	 * theme and Text Scale, so a builder can check final wrapped lines and shadows before accepting a fit. Returns
+	 * ZeroVector when Slate is not initialized.
+	 */
+	static FVector2D MeasureContentSize(const FAcUiRichTooltipContent& InContent);
+	/**
 	 * C++ only (#2238): Text cut at a word so a note of it wraps to at most MaxLines lines in a column of
 	 * measure ColumnWidth, with "..." after it; Text itself when it already fits.
 	 */

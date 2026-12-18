@@ -18,10 +18,14 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
+#include "Rendering/SlateRenderer.h"
 #include "Templates/UnrealTemplate.h"
 
 /** A swatch's colour well height, in layout units (the ring around it is the kit's Swatch inset). */
@@ -207,6 +211,81 @@ void UAcAppearanceEditor::ShowRows(const TArray<FAcPreWorldCreationChoiceRow>& R
 	}
 	ShownPickers = Pickers;
 	PaintPickers(Pickers);
+
+	// Track the widest choice label and choice value (including the widest shade stop text, e.g. "Shade 25 of 25")
+	// so large text scales widen the stepper share instead of crushing the value between arrows.
+	WidestChoiceLabel.Reset();
+	WidestChoiceValue.Reset();
+	for (const FAcPreWorldCreationChoiceRow& Row : Rows)
+	{
+		if (Row.bNumeric)
+		{
+			continue;
+		}
+		if (Row.Label.Len() > WidestChoiceLabel.Len())
+		{
+			WidestChoiceLabel = Row.Label;
+		}
+		if (Row.Value.Len() > WidestChoiceValue.Len())
+		{
+			WidestChoiceValue = Row.Value;
+		}
+		if (const FAcPreWorldAppearancePicker* Picker = Pickers.Find(static_cast<int32>(Row.Field));
+			Picker && Picker->bShadeStops && Picker->Colors.Num() > 0)
+		{
+			const FString WidestShade = FString::Printf(TEXT("Shade %d of %d"),
+				Picker->Colors.Num(), Picker->Colors.Num());
+			if (WidestShade.Len() > WidestChoiceValue.Len())
+			{
+				WidestChoiceValue = WidestShade;
+			}
+		}
+	}
+	RefreshChoiceRowSizing();
+}
+
+void UAcAppearanceEditor::RefreshChoiceRowSizing()
+{
+	float StepperShare = 0.58f;
+	if (!WidestChoiceValue.IsEmpty() && FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+	{
+		const FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Body,
+			bWindowHost ? AcTextStyle::EAcTextSurface::Hud : AcTextStyle::EAcTextSurface::Shell);
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		const float ValueWidth = static_cast<float>(Measure->Measure(WidestChoiceValue, Font).X);
+		const float LabelWidth = WidestChoiceLabel.IsEmpty()
+			? 0.0f : static_cast<float>(Measure->Measure(WidestChoiceLabel, Font).X);
+		// Two compact step buttons (~30 each) + two gaps (StepperGap = 4 each) + 4 breathing room.
+		const float NeededStepper = ValueWidth + 2.0f * (30.0f + AcUiKitMetrics::StepperGap) + 4.0f;
+		const float NeededLabel = LabelWidth + 8.0f;
+		// Keep the default 0.42/0.58 split whenever the widest value comfortably fits (Mattekar/Classic 1.0/1.0);
+		// widen the stepper share up to 0.70 when large text scales need more room for shade/style values.
+		if (NeededStepper > 195.0f && NeededStepper + NeededLabel > 1.0f)
+		{
+			const float Ratio = NeededStepper / (NeededStepper + NeededLabel);
+			StepperShare = FMath::Clamp(FMath::Max(0.58f, Ratio + 0.04f), 0.58f, 0.70f);
+		}
+	}
+	const float LabelShare = 1.0f - StepperShare;
+	for (const TPair<int32, TObjectPtr<UAcUiStepper>>& Entry : Steppers)
+	{
+		UAcUiStepper* Stepper = Entry.Value;
+		if (!Stepper || Stepper->GetMode() != EAcUiStepperMode::Choice)
+		{
+			continue;
+		}
+		if (UHorizontalBoxSlot* StepperSlot = Cast<UHorizontalBoxSlot>(Stepper->Slot))
+		{
+			StepperSlot->SetSize(AppearanceEditorFill(StepperShare));
+		}
+		if (UTextBlock* Label = StepperLabels.FindRef(Entry.Key))
+		{
+			if (UHorizontalBoxSlot* LabelSlot = Cast<UHorizontalBoxSlot>(Label->Slot))
+			{
+				LabelSlot->SetSize(AppearanceEditorFill(LabelShare));
+			}
+		}
+	}
 }
 
 void UAcAppearanceEditor::ShowAppearance(const FAcPreWorldCreationCatalogState& Catalog,

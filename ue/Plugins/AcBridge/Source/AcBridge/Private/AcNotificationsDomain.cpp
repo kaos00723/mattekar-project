@@ -200,3 +200,16 @@ static FAutoConsoleCommandWithWorldAndArgs GNotificationsPostCmd(
 			Domain->Post(FText::FromString(FString::Join(Args, TEXT(" "))));
 		}
 	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GNotificationsPostWarningCmd(
+	TEXT("ac.Notifications.PostWarning"),
+	TEXT("Live check: show a warning line centre-screen. Args: <text...>."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		UAcBridgeSubsystem* Bridge = World != nullptr ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+		UAcNotificationsDomain* Domain = Bridge != nullptr ? Bridge->GetDomain<UAcNotificationsDomain>() : nullptr;
+		if (Domain != nullptr && !Args.IsEmpty())
+		{
+			Domain->Post(FText::FromString(FString::Join(Args, TEXT(" "))), EAcNotificationSeverity::Warning);
+		}
+	}));

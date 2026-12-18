@@ -4,6 +4,7 @@
 #include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
 #include "AcUiPanelRegistry.h"
+#include "AcUiPresentation.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -14,13 +15,17 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiStepper.h"
 #include "Kit/AcUiWindowFrame.h"
+#include "Rendering/SlateRenderer.h"
 
 #define LOCTEXT_NAMESPACE "AcMusicLab"
 
@@ -93,7 +98,137 @@ void UAcMusicLabWidget::SetLabOpen(bool bOpen)
 void UAcMusicLabWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	ApplyScrollBarTheme();
+	ApplyFooterSpacing();
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyScrollBarTheme();
+			ApplyFooterSpacing();
+			ApplyStatusPlacement();
+			RequestLayoutSettle();
+		});
+	}
 	SetLabOpen(bLabOpen);
+}
+
+void UAcMusicLabWidget::NativeDestruct()
+{
+	AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+	PresentationRefreshHandle.Reset();
+	Super::NativeDestruct();
+}
+
+bool UAcMusicLabWidget::ApplyScrollBarTheme()
+{
+	if (!BodyScroll)
+	{
+		return false;
+	}
+	if (AcUiKitStyle::ApplyScrollBarSkin(*BodyScroll, EAcUiScrollLook::Standard))
+	{
+		const bool bChanged = !bScrollBarSkinned;
+		bScrollBarSkinned = true;
+		return bChanged;
+	}
+	if (!bScrollBarSkinned)
+	{
+		return false;
+	}
+	bScrollBarSkinned = false;
+	const UScrollBox* Defaults = GetDefault<UScrollBox>();
+	BodyScroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+	BodyScroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	return true;
+}
+
+void UAcMusicLabWidget::ApplyFooterSpacing()
+{
+	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
+	if (Restore)
+	{
+		if (UHorizontalBoxSlot* RestoreSlot = Cast<UHorizontalBoxSlot>(Restore->Slot))
+		{
+			RestoreSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), BottomPad));
+		}
+	}
+	if (Record)
+	{
+		if (UHorizontalBoxSlot* RecordSlot = Cast<UHorizontalBoxSlot>(Record->Slot))
+		{
+			RecordSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomPad));
+		}
+	}
+}
+
+void UAcMusicLabWidget::ApplyStatusPlacement()
+{
+	if (!Chrome || !StackedStatus)
+	{
+		return;
+	}
+	const FAcMusicLabState& Shown = bGalleryPose ? GalleryState : State;
+	if (bStackStatus && !Shown.StatusText.IsEmpty())
+	{
+		Chrome->SetStatus(FText::GetEmpty());
+		StackedStatus->SetText(Shown.StatusText);
+		StackedStatus->SetColorAndOpacity(FSlateColor(
+			AcUiKitStyle::ToneColor(EAcUiTone::Normal, AcUiPresentation::IsHighContrast())));
+		StackedStatus->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	else
+	{
+		StackedStatus->SetText(FText::GetEmpty());
+		StackedStatus->SetVisibility(ESlateVisibility::Collapsed);
+		Chrome->SetStatus(Shown.StatusText);
+	}
+}
+
+bool UAcMusicLabWidget::NativeSettleMeasure()
+{
+	if (!Frame || !FooterActions || !StackedStatus)
+	{
+		return false;
+	}
+	FGeometry FrameGeometry;
+	if (!FindSettleGeometry(*Frame, FrameGeometry))
+	{
+		return false;
+	}
+	const float FrameWidth = static_cast<float>(FrameGeometry.GetLocalSize().X);
+	if (FrameWidth <= 1.0f)
+	{
+		return false;
+	}
+	// SAcUiWindowFrame reserves 14 left + 24 right + 8 gap between status and actions (46 total).
+	const float ActionsWidth = static_cast<float>(FooterActions->GetDesiredSize().X);
+	const float Remaining = FrameWidth - 46.0f - ActionsWidth;
+	const float MinInline = 150.0f * AcUiPresentation::GetTextScale();
+	bool bNeedStack = Remaining < MinInline;
+	if (!bNeedStack && FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+	{
+		const FAcMusicLabState& Shown = bGalleryPose ? GalleryState : State;
+		if (!Shown.StatusText.IsEmpty())
+		{
+			const FSlateFontInfo StatusFont = AcTextStyle::Font(
+				AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
+			// Stack if the status would wrap into an awkward cramped column (< 55% of its single-line width).
+			const float SingleLine = static_cast<float>(FSlateApplication::Get().GetRenderer()->
+				GetFontMeasureService()->Measure(Shown.StatusText, StatusFont).X);
+			if (SingleLine > 1.0f && Remaining < SingleLine * 0.55f)
+			{
+				bNeedStack = true;
+			}
+		}
+	}
+	if (bNeedStack == bStackStatus)
+	{
+		return false;
+	}
+	bStackStatus = bNeedStack;
+	ApplyStatusPlacement();
+	return true;
 }
 
 TSharedRef<SWidget> UAcMusicLabWidget::RebuildWidget()
@@ -106,7 +241,7 @@ TSharedRef<SWidget> UAcMusicLabWidget::RebuildWidget()
 		const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(HudPanelId);
 		const FVector2D DefaultSize = Descriptor ? Descriptor->DefaultSize : FVector2D(480.0, 620.0);
 		const FVector2D MinimumSize = Descriptor ? Descriptor->MinSize : FVector2D(400.0, 400.0);
-		USizeBox* Frame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("MusicLabFrame"));
+		Frame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("MusicLabFrame"));
 		Frame->SetWidthOverride(DefaultSize.X);
 		Frame->SetHeightOverride(DefaultSize.Y);
 		UCanvasPanelSlot* FrameSlot = Canvas->AddChildToCanvas(Frame);
@@ -118,23 +253,40 @@ TSharedRef<SWidget> UAcMusicLabWidget::RebuildWidget()
 		Chrome = WidgetTree->ConstructWidget<UAcUiWindowFrame>(UAcUiWindowFrame::StaticClass(), TEXT("MusicLabWindowFrame"));
 		Chrome->SetTitle(LOCTEXT("Title", "Music lab"));
 		Frame->AddChild(Chrome);
-		UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("MusicLabScroll"));
-		Scroll->SetAnimateWheelScrolling(false);
-		Chrome->AddChild(Scroll);
+		UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MusicLabContent"));
+		Chrome->AddChild(Content);
+		BodyScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("MusicLabScroll"));
+		BodyScroll->SetAnimateWheelScrolling(false);
+		if (UVerticalBoxSlot* ScrollSlot = Content->AddChildToVerticalBox(BodyScroll))
+		{
+			ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		}
 		UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MusicLabBody"));
-		Scroll->AddChild(Body);
+		BodyScroll->AddChild(Body);
 		BuildBody(*Body);
-		UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MusicLabActions"));
+		// Shown on a full row above the footer actions when narrow or at large Text Scale.
+		StackedStatus = AcTextStyle::MakeText(WidgetTree, TEXT("MusicLabStackedStatus"), FText::GetEmpty(),
+			AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
+		StackedStatus->SetAutoWrapText(true);
+		StackedStatus->SetVisibility(ESlateVisibility::Collapsed);
+		if (UVerticalBoxSlot* StatusSlot = Content->AddChildToVerticalBox(StackedStatus))
+		{
+			StatusSlot->SetPadding(FMargin(4.0f, 6.0f, 4.0f, 0.0f));
+		}
+		FooterActions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MusicLabActions"));
 		Restore = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MusicLabRestore"));
 		Restore->SetLabel(LOCTEXT("Restore", "Restore automatic"));
 		Restore->OnPayloadClicked().AddUObject(this, &UAcMusicLabWidget::HandleRestore);
-		Actions->AddChildToHorizontalBox(Restore)->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+		FooterActions->AddChildToHorizontalBox(Restore)->SetVerticalAlignment(VAlign_Center);
 		Record = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MusicLabRecord"));
 		Record->OnPayloadClicked().AddUObject(this, &UAcMusicLabWidget::HandleRecord);
-		Actions->AddChildToHorizontalBox(Record);
-		Chrome->SetFooterActions(Actions);
+		FooterActions->AddChildToHorizontalBox(Record)->SetVerticalAlignment(VAlign_Center);
+		ApplyFooterSpacing();
+		Chrome->SetFooterActions(FooterActions);
 	}
 	TSharedRef<SWidget> Result = Super::RebuildWidget();
+	ApplyScrollBarTheme();
+	ApplyFooterSpacing();
 	Refresh();
 	return Result;
 }
@@ -328,7 +480,8 @@ void UAcMusicLabWidget::Refresh()
 	UAcTooltipWidget::Apply(Record, Shown.bSavingRecording ? LOCTEXT("SavingTip", "Wait for the recording to finish saving.")
 		: Shown.bActive ? LOCTEXT("RecordTip", "Save up to 60 seconds of music as a WAV file. The saved path appears here.")
 		: LOCTEXT("RecordUnavailable", "Play music to start a recording."));
-	Chrome->SetStatus(Shown.StatusText);
+	ApplyStatusPlacement();
+	RequestLayoutSettle();
 }
 
 void UAcMusicLabWidget::ApplyControls()

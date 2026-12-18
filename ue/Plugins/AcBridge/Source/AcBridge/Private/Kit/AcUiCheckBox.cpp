@@ -4,6 +4,7 @@
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
 
 #include "Components/PanelSlot.h"
@@ -51,12 +52,37 @@ public:
 		Invalidate(EInvalidateWidgetReason::Paint);
 	}
 
+	/** #8689: the look and its box (at the check box's leading edge, centred down it), and its painted mark. */
+	void SetLook(EAcUiCheckBoxLook InLook, const FVector2D& InBoxExtent, const TOptional<AcUiKitStyle::FCheckBoxMark>& InMark)
+	{
+		Look = InLook;
+		BoxExtent = FVector2f(InBoxExtent);
+		Mark = InMark;
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
+
 	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
 		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
 		bool bParentEnabled) const override
 	{
+		const bool bEnabled = ShouldBeEnabled(bParentEnabled);
+		const FVector2f BoxPosition(0.0f, (AllottedGeometry.GetLocalSize().Y - BoxExtent.Y) * 0.5f);
+		const bool bOn = IsChecked();
+		const AcUiKitSkin::EInteraction Interaction = AcUiKitSkin::GetInteraction(bEnabled, IsPressed(), IsHovered());
+		if (const AcUiSkin::FPiece* Piece = AcUiSkin::Find(AcUiKitSkin::CheckFamily(Look),
+			AcUiKitSkin::OnOffState(bOn, Interaction)))
+		{
+			// #8689: the skin's whole box for the state, under the label (the style draws nothing there).
+			AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, AllottedGeometry, BoxPosition, BoxExtent,
+				ESlateDrawEffect::None, InWidgetStyle.GetColorAndOpacityTint());
+			++LayerId;
+		}
 		int32 Layer = SCheckBox::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId,
 			InWidgetStyle, bParentEnabled);
+		if (Mark.IsSet())
+		{
+			Layer = PaintMark(AllottedGeometry, OutDrawElements, Layer, InWidgetStyle, BoxPosition, bOn, bEnabled);
+		}
 		const TOptional<FSlateBrush>& Ring = IsHovered() ? ClassicRingHovered : ClassicRing;
 		if (Ring.IsSet())
 		{
@@ -83,6 +109,40 @@ public:
 	}
 
 private:
+	/** A radio's dot while it is on, or a toggle's knob at the left (off) or the right (on), over its track. */
+	int32 PaintMark(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+		const FWidgetStyle& InWidgetStyle, const FVector2f& BoxPosition, bool bOn, bool bEnabled) const
+	{
+		const ESlateDrawEffect Effect = bEnabled ? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect;
+		FVector2f DotSize;
+		FVector2f DotPosition;
+		if (Mark->Look == EAcUiCheckBoxLook::Radio)
+		{
+			if (!bOn)
+			{
+				return Layer;
+			}
+			const float Side = BoxExtent.Y * AcUiKitMetrics::RadioDotShare;
+			DotSize = FVector2f(Side, Side);
+			DotPosition = BoxPosition + (BoxExtent - DotSize) * 0.5f;
+		}
+		else
+		{
+			const float Inset = AcUiKitMetrics::ToggleKnobInset * BoxExtent.Y / AcUiKitMetrics::CheckBoxSize;
+			const float Side = FMath::Max(BoxExtent.Y - 2.0f * Inset, 1.0f);
+			DotSize = FVector2f(Side, Side);
+			DotPosition = BoxPosition + FVector2f(bOn ? BoxExtent.X - Inset - Side : Inset, Inset);
+		}
+		++Layer;
+		FSlateDrawElement::MakeBox(OutDrawElements, Layer,
+			AllottedGeometry.ToPaintGeometry(DotSize, FSlateLayoutTransform(DotPosition)), &Mark->Dot, Effect,
+			(bOn ? Mark->On : Mark->Off) * InWidgetStyle.GetColorAndOpacityTint());
+		return Layer;
+	}
+
+	EAcUiCheckBoxLook Look = EAcUiCheckBoxLook::Check;
+	FVector2f BoxExtent{FVector2f::ZeroVector};
+	TOptional<AcUiKitStyle::FCheckBoxMark> Mark;
 	/** The edge's brush, resolved each paint from the contrast in effect (a draw element keeps a pointer to it). */
 	mutable FSlateBrush FocusOutline;
 	TOptional<FSlateBrush> ClassicRing;
@@ -135,6 +195,12 @@ void UAcUiCheckBox::SetBoxSize(EAcUiCheckBoxSize InBoxSize)
 	ApplyTheme();
 }
 
+void UAcUiCheckBox::SetLook(EAcUiCheckBoxLook InLook)
+{
+	Look = InLook;
+	ApplyTheme();
+}
+
 void UAcUiCheckBox::SetPayload(const FAcUiPayload& InPayload)
 {
 	Payload = InPayload;
@@ -159,9 +225,11 @@ void UAcUiCheckBox::EnsureLabel()
 void UAcUiCheckBox::ApplyTheme()
 {
 	const AcUiKitStyle::FCheckBoxPaint Paint = AcUiKitStyle::ResolveCheckBox(AcUiPresentation::IsHighContrast());
-	SetWidgetStyle(AcUiKitStyle::MakeCheckBoxStyle(Paint, BoxSize));
+	SetWidgetStyle(AcUiKitStyle::MakeCheckBoxStyle(Paint, BoxSize, Look));
 	if (MyCheckbox.IsValid())
 	{
+		static_cast<SAcUiCheckBox*>(MyCheckbox.Get())->SetLook(Look, AcUiKitStyle::CheckBoxBoxExtent(BoxSize, Look),
+			AcUiKitStyle::MakeCheckBoxMark(Paint, Look));
 		static_cast<SAcUiCheckBox*>(MyCheckbox.Get())->SetClassicRing(
 			AcUiKitStyle::MakeClassicCheckRing(Paint, BoxSize, false),
 			AcUiKitStyle::MakeClassicCheckRing(Paint, BoxSize, true), AcUiKitStyle::CheckBoxBoxSize(BoxSize));

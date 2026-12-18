@@ -449,10 +449,12 @@ void FAcMusicRenderer::AddDangerDrive(int32 Eighth)
 		}
 		break;
 	default:
-		// A and F: timpani on each beat and a horn call.
+		// A and F: timpani on each beat and a horn call. Keep the tonic timpani inside the
+		// single B2 (MIDI 47) take's reach (<= 54) when a track sits in a higher key (G3, A3).
 		if (Eighth % BeatEighths == 0)
 		{
-			AddVoice(ETimbre::Timpani, Eighth == 0 ? -5 : 0, 0.060f * Intensity, 0.9f, -0.1f, false, ELayer::Danger);
+			const int32 TimpaniTonic = ScoreParameters.RootMidi > 54 ? -12 : 0;
+			AddVoice(ETimbre::Timpani, Eighth == 0 ? -5 : TimpaniTonic, 0.060f * Intensity, 0.9f, -0.1f, false, ELayer::Danger);
 		}
 		if (Eighth == 0)
 		{

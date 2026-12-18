@@ -12,15 +12,20 @@
 #include "AcTargetedUseDomain.h"
 #include "AcUiEscape.h"
 #include "AcUiPanelRegistry.h"
+#include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "AcUiZBands.h"
 #include "MattekarSettingsSubsystem.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
+#include "Kit/SAcUiPlateButton.h"
 
 #include "Components/TextBlock.h"
 #include "Engine/GameInstance.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
@@ -599,6 +604,126 @@ bool FAcEditHudPlaceholderTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("named Target"), Name == nullptr || Name->GetText().ToString() == TEXT("Target"));
 	TestTrue(TEXT("Done"), Mode.Domain->Done());
 	TestFalse(TEXT("hidden again"), Target->IsVisible());
+	return true;
+}
+
+// #8689: Edit HUD interaction states map to ready/hover/held/selected (held > selected > hover > ready), and under
+// ACUI's skin every (family, state) pair for edit_hud_outline, edit_hud_handle and edit_hud_resize resolves with
+// pad 8, while Mattekar and Classic resolve none and keep token drawing.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcEditHudSkinTest,
+	"Mattekar.UI.EditHud.Skin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcEditHudSkinTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcEditHudTests;
+	TestEqual(TEXT("held beats selected and hover"),
+		UAcHudPanel::ResolveEditHudSkinState(true, true, true), FName(TEXT("held")));
+	TestEqual(TEXT("selected beats hover"),
+		UAcHudPanel::ResolveEditHudSkinState(false, true, true), FName(TEXT("selected")));
+	TestEqual(TEXT("hover when not held or selected"),
+		UAcHudPanel::ResolveEditHudSkinState(false, false, true), FName(TEXT("hover")));
+	TestEqual(TEXT("ready at rest"),
+		UAcHudPanel::ResolveEditHudSkinState(false, false, false), FName(TEXT("ready")));
+
+	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
+	{
+		return false;
+	}
+	const FString SkinBefore = SkinVariable->GetString();
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
+	if (Forced)
+	{
+		Forced->Set(-1, ECVF_SetByConsole);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (Forced)
+		{
+			Forced->Set(ForcedBefore, ECVF_SetByConsole);
+		}
+		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+
+	static const TCHAR* const Families[] = {
+		TEXT("edit_hud_outline"), TEXT("edit_hud_handle"), TEXT("edit_hud_resize"),
+	};
+	static const TCHAR* const States[] = {
+		TEXT("ready"), TEXT("hover"), TEXT("held"), TEXT("selected"),
+	};
+
+	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
+	for (const EAcUiStyle Style : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
+	{
+		AcUiPresentation::SetUiStyleOverride(Style);
+		AcUiTheme::Reload();
+		for (const TCHAR* Family : Families)
+		{
+			for (const TCHAR* State : States)
+			{
+				TestNull(FString::Printf(TEXT("%s/%s is null under style %d"), Family, State,
+					static_cast<int32>(Style)), AcUiSkin::Find(Family, State));
+			}
+		}
+		TestNull(FString::Printf(TEXT("sym_settings_xs/off is null under style %d"), static_cast<int32>(Style)),
+			AcUiSkin::Find(TEXT("sym_settings_xs"), TEXT("off")));
+	}
+
+	FMode Mode;
+	Mode.Tick();
+	UAcTargetHudWidget* Target = CreateWidget<UAcTargetHudWidget>(Mode.Viewport.World, UAcTargetHudWidget::StaticClass());
+	if (!TestNotNull(TEXT("target panel builds for settings button skin check"), Target))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Target->RemoveFromParent(); };
+	Mode.WindowManager->Present(Target);
+	UAcUiButton* SettingsButton = Cast<UAcUiButton>(Target->GetWidgetFromName(TEXT("HudElementSettings")));
+	if (TestNotNull(TEXT("injected settings button exists"), SettingsButton))
+	{
+		TestFalse(TEXT("settings button keeps token drawing under Mattekar/Classic"), SettingsButton->IsSkinDrawn());
+	}
+
+	SkinVariable->Set(TEXT("acui"), ECVF_SetByConsole);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+	AcUiTheme::Reload();
+	if (!AcUiSkin::Find(TEXT("edit_hud_outline"), TEXT("ready")))
+	{
+		AddWarning(TEXT("ACUI's kit is not imported here: Edit HUD skin checks are skipped"));
+		return true;
+	}
+	for (const TCHAR* Family : Families)
+	{
+		TSet<const AcUiSkin::FPiece*> Distinct;
+		for (const TCHAR* State : States)
+		{
+			const AcUiSkin::FPiece* Piece = AcUiSkin::Find(Family, State);
+			if (TestNotNull(FString::Printf(TEXT("ACUI resolves %s/%s"), Family, State), Piece))
+			{
+				TestEqual(FString::Printf(TEXT("%s/%s pad is 8"), Family, State), Piece->Pad, 8.0f);
+				Distinct.Add(Piece);
+			}
+		}
+		TestEqual(FString::Printf(TEXT("%s has 4 distinct state pieces"), Family), Distinct.Num(), 4);
+	}
+	TestNotNull(TEXT("ACUI resolves sym_settings_xs/off"), AcUiSkin::Find(TEXT("sym_settings_xs"), TEXT("off")));
+	TestNotNull(TEXT("ACUI resolves sym_settings_xs/on"), AcUiSkin::Find(TEXT("sym_settings_xs"), TEXT("on")));
+	if (SettingsButton)
+	{
+		TestTrue(TEXT("settings button uses ACUI skin"), SettingsButton->IsSkinDrawn());
+		if (TSharedPtr<SWidget> SlateButton = SettingsButton->GetSlateButton())
+		{
+			const FAcUiButtonSkin& ButtonSkin = StaticCastSharedPtr<SAcUiPlateButton>(SlateButton)->GetSkin();
+			TestEqual(TEXT("settings button draws as gem under ACUI"), ButtonSkin.Kind, FAcUiButtonSkin::EKind::Gem);
+			TestEqual(TEXT("settings button carries sym_settings_xs sign"), ButtonSkin.Family, FName(TEXT("sym_settings_xs")));
+		}
+	}
 	return true;
 }
 

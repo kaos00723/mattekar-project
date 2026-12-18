@@ -84,7 +84,8 @@ namespace AcCharacterSheetPrivate
 		Columns.SetNum(3);
 		Columns[StatIcon].FixedWidth = RowIconWidth;
 		Columns[StatIcon].Kind = EAcUiCellKind::Icon;
-		Columns[StatValue].FixedWidth = 96.0f;
+		// A vital's "98,999 / 98,999" in the widest body face (ACUI's Quattrocento) is cut at 96 (#8689).
+		Columns[StatValue].FixedWidth = 128.0f;
 		Columns[StatValue].Align = HAlign_Right;
 		Columns[StatValue].Kind = EAcUiCellKind::Number;
 		return Columns;

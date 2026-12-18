@@ -1,5 +1,7 @@
 #include "Kit/SAcUiTabRow.h"
 
+#include "AcUiSkin.h"
+
 #include "Layout/ArrangedChildren.h"
 #include "Rendering/DrawElements.h"
 
@@ -270,10 +272,11 @@ int32 SAcUiTabRow::GetInsertMarkerIndex() const
 	return InsertMarkerPoint.IsSet() ? FindInsertIndex(InsertMarkerPoint.GetValue()) : INDEX_NONE;
 }
 
-void SAcUiTabRow::SetBaseline(const FSlateBrush* Brush, int32 OpenTab)
+void SAcUiTabRow::SetBaseline(const FSlateBrush* Brush, int32 OpenTab, const AcUiSkin::FPiece* SkinPiece)
 {
 	BaselineBrush = Brush ? *Brush : FSlateBrush();
-	bBaseline = Brush != nullptr;
+	BaselinePiece = SkinPiece;
+	bBaseline = Brush != nullptr || SkinPiece != nullptr;
 	BaselineOpenTab = OpenTab;
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
@@ -286,32 +289,76 @@ int32 SAcUiTabRow::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeom
 	if (bBaseline)
 	{
 		// Over the tabs' feet: the closed tabs stand on the page's rule, the open one opens through it.
+		// When the strip wraps onto multiple rows, each row gets its own rule with the open tab cut out of its row.
 		const FVector2f Size = FVector2f(AllottedGeometry.GetLocalSize());
-		const float Thickness = static_cast<float>(BaselineBrush.ImageSize.Y);
-		const float Top = Size.Y - Thickness;
-		float GapStart = Size.X;
-		float GapEnd = Size.X;
+		const float Thickness = BaselinePiece ? static_cast<float>(BaselinePiece->GetBoxSize().Y)
+			: static_cast<float>(BaselineBrush.ImageSize.Y);
 		TArray<int32> Shown;
 		const FAcUiTabRowLayout Layout = PlanFor(Size.X, Shown);
 		const int32 Open = Shown.IndexOfByKey(BaselineOpenTab);
-		if (Open != INDEX_NONE && Layout.Positions[Open].Y + Layout.Sizes[Open].Y >= Size.Y - Thickness)
-		{
-			GapStart = static_cast<float>(Layout.Positions[Open].X);
-			GapEnd = GapStart + static_cast<float>(Layout.Sizes[Open].X);
-		}
 		++MaxLayer;
 		const FLinearColor Tint = BaselineBrush.TintColor.GetSpecifiedColor() * InWidgetStyle.GetColorAndOpacityTint();
-		const auto Rule = [&](float From, float To)
+		const auto Rule = [&](float From, float To, float LineTop)
 		{
-			if (To - From > 0.0f && Thickness > 0.0f)
+			if (To - From > 0.0f && Thickness > 0.0f && BaselinePiece)
+			{
+				// The skin's line runs the whole row, its end caps at the row's ends, and is cut to each side of the gap.
+				OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(FVector2f(To - From, Thickness),
+					FSlateLayoutTransform(FVector2f(From, LineTop)))));
+				AcUiSkin::Draw(*BaselinePiece, OutDrawElements, MaxLayer, AllottedGeometry, FVector2f(0.0f, LineTop),
+					FVector2f(Size.X, Thickness), ESlateDrawEffect::None, InWidgetStyle.GetColorAndOpacityTint());
+				OutDrawElements.PopClip();
+			}
+			else if (To - From > 0.0f && Thickness > 0.0f)
 			{
 				FSlateDrawElement::MakeBox(OutDrawElements, MaxLayer, AllottedGeometry.ToPaintGeometry(
-					FVector2f(To - From, Thickness), FSlateLayoutTransform(FVector2f(From, Top))), &BaselineBrush,
+					FVector2f(To - From, Thickness), FSlateLayoutTransform(FVector2f(From, LineTop))), &BaselineBrush,
 					ESlateDrawEffect::None, Tint);
 			}
 		};
-		Rule(0.0f, GapStart);
-		Rule(GapEnd, Size.X);
+		const int32 Count = Layout.Positions.Num();
+		if (!BaselinePiece)
+		{
+			// Preserve the single bottom baseline for non-skin brushes (Classic's authored TabRule).
+			const float LineTop = Size.Y - Thickness;
+			float GapStart = Size.X;
+			float GapEnd = Size.X;
+			if (Open != INDEX_NONE && Layout.Positions[Open].Y + Layout.Sizes[Open].Y >= Size.Y - Thickness)
+			{
+				GapStart = static_cast<float>(Layout.Positions[Open].X);
+				GapEnd = GapStart + static_cast<float>(Layout.Sizes[Open].X);
+			}
+			Rule(0.0f, GapStart, LineTop);
+			Rule(GapEnd, Size.X, LineTop);
+		}
+		else if (Count == 0)
+		{
+			Rule(0.0f, Size.X, Size.Y - Thickness);
+		}
+		else
+		{
+			for (int32 First = 0; First < Count;)
+			{
+				int32 End = First + 1;
+				while (End < Count && FMath::IsNearlyEqual(Layout.Positions[End].Y, Layout.Positions[First].Y, 0.01))
+				{
+					++End;
+				}
+				const float RowBottom = static_cast<float>(Layout.Positions[First].Y + Layout.Sizes[First].Y);
+				// On the final row keep the rule flush with Size.Y (matches single-row parity).
+				const float LineTop = (End >= Count ? Size.Y : RowBottom) - Thickness;
+				float GapStart = Size.X;
+				float GapEnd = Size.X;
+				if (Open != INDEX_NONE && Open >= First && Open < End)
+				{
+					GapStart = static_cast<float>(Layout.Positions[Open].X);
+					GapEnd = GapStart + static_cast<float>(Layout.Sizes[Open].X);
+				}
+				Rule(0.0f, GapStart, LineTop);
+				Rule(GapEnd, Size.X, LineTop);
+				First = End;
+			}
+		}
 	}
 	if (!InsertMarkerPoint.IsSet())
 	{

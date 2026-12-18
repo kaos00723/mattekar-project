@@ -85,6 +85,9 @@ private:
 	void EndPreviewGesture();
 	void ApplyOptions(bool bReady);
 	void ApplyFooter(bool bReady);
+	void ApplyFooterSpacing();
+	/** Fit or restore RowsScroll's skin painter (returns true when skinning changed). */
+	bool ApplyScrollBarTheme();
 
 	UPROPERTY(Transient) TObjectPtr<UAcBarberDomain> Domain = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcAppearanceEditor> Editor = nullptr;
@@ -107,5 +110,7 @@ private:
 	uint32 ShownOptionMask = 0u;
 	bool bPreviewDragging = false;
 	bool bPreviewPanning = false;
+	bool bScrollBarSkinned = false;
 	FVector2D LastPreviewPointer = FVector2D::ZeroVector;
+	FDelegateHandle PresentationRefreshHandle;
 };

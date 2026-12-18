@@ -11,12 +11,18 @@ namespace AcCore
 	class FShadowState;
 }
 struct AcBridgeFrame;
+struct FAcNativeObjectAppearance;
 
 /** Cached DAT colors and part identities used to complete a native world frame. */
 class FAcNativeAppearance final
 {
 public:
 	void Apply(const AcCore::FShadowState& World, const FString& DatDirectory, AcBridgeFrame& Frame);
+	/**
+	 * #8701: Object's model and dress as Apply would publish it for a world row (its part swaps, texture overrides and
+	 * composed palette), for an object the frame need not carry (an item in a pack). False with no model.
+	 */
+	bool ComposeObject(const AcCore::FCreateObject& Object, const FString& DatDirectory, FAcNativeObjectAppearance& Out);
 
 private:
 	struct FCachedPalette
@@ -39,4 +45,6 @@ private:
 	std::map<uint32, std::vector<uint32>> Setups;
 	std::map<uint32, uint32> PartPalettes;
 	std::map<uint32, FCachedPalette> Palettes;
+	/** ComposeObject's last composed palette (a preview asks for the same object frame after frame). */
+	FCachedPalette ComposedPalette;
 };

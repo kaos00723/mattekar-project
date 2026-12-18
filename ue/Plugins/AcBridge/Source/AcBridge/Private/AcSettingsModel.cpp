@@ -39,6 +39,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.FloatingCombatText = Settings.GetFloatingCombatText();
 	Values.bFloatingCombatTextMisses = Settings.GetFloatingCombatTextMisses();
 	Values.bItemTooltipComparison = Settings.GetItemTooltipComparison();
+	Values.bExaminePreview = Settings.GetExaminePreview();
 	Values.bColorItemsByCantrip = Settings.GetColorItemsByCantrip();
 	Values.bRecklessnessOnMissile = Settings.GetRecklessnessOnMissile();
 	Values.ExamineSpellDescriptions = Settings.GetExamineSpellDescriptions();
@@ -120,6 +121,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetFloatingCombatText(FloatingCombatText);
 	Settings.SetFloatingCombatTextMisses(bFloatingCombatTextMisses);
 	Settings.SetItemTooltipComparison(bItemTooltipComparison);
+	Settings.SetExaminePreview(bExaminePreview);
 	Settings.SetColorItemsByCantrip(bColorItemsByCantrip);
 	Settings.SetRecklessnessOnMissile(bRecklessnessOnMissile);
 	Settings.SetExamineSpellDescriptions(ExamineSpellDescriptions);
@@ -249,9 +251,10 @@ void FMattekarLocalSettingsValues::Validate()
 	{
 		UiStyle = EAcUiStyle::Mattekar;
 	}
+	static_assert(static_cast<uint8>(EAcUiGround::Oxblood) == 3, "FMattekarLocalSettingsValues::AcuiGround default assumes Oxblood == 3");
 	if (static_cast<int32>(AcuiGround) >= AcUiTheme::GroundCount)
 	{
-		AcuiGround = EAcUiGround::Umber;
+		AcuiGround = EAcUiGround::Oxblood;
 	}
 	if (!StaticEnum<EAcWorldTooltipAnchor>()->IsValidEnumValue(static_cast<int64>(WorldTooltipAnchor)))
 	{
@@ -354,6 +357,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		FloatingCombatText == Other.FloatingCombatText &&
 		bFloatingCombatTextMisses == Other.bFloatingCombatTextMisses &&
 		bItemTooltipComparison == Other.bItemTooltipComparison &&
+		bExaminePreview == Other.bExaminePreview &&
 		bColorItemsByCantrip == Other.bColorItemsByCantrip &&
 		bRecklessnessOnMissile == Other.bRecklessnessOnMissile &&
 		ExamineSpellDescriptions == Other.ExamineSpellDescriptions &&

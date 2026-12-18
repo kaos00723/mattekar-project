@@ -1,6 +1,6 @@
 {
   "schema": "mattekar.ui.theme",
-  "version": 13,
+  "version": 14,
   "color": {
     "backdrop": {"normal": "#1a140e", "highContrast": "#000000"},
     "scrim": {"normal": "#1a140e@0.35", "highContrast": "#000000@0.55"},

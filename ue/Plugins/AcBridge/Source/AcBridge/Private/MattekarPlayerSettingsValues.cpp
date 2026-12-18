@@ -250,7 +250,8 @@ void UMattekarPlayerSettings::SetUiStyle(EAcUiStyle Value)
 
 EAcUiGround UMattekarPlayerSettings::GetAcuiGround() const
 {
-	return AcuiGround < AcUiTheme::GroundCount ? static_cast<EAcUiGround>(AcuiGround) : EAcUiGround::Umber;
+	static_assert(static_cast<uint8>(EAcUiGround::Oxblood) == 3, "MattekarPlayerSettings::AcuiGround default assumes Oxblood == 3");
+	return AcuiGround < AcUiTheme::GroundCount ? static_cast<EAcUiGround>(AcuiGround) : EAcUiGround::Oxblood;
 }
 
 void UMattekarPlayerSettings::SetAcuiGround(EAcUiGround Value)
@@ -304,6 +305,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	FloatingCombatText = EAcFloatingCombatText::Both;
 	bFloatingCombatTextMisses = true;
 	bItemTooltipComparison = false;
+	bExaminePreview = false;
 	bColorItemsByCantrip = false;
 	bRecklessnessOnMissile = false;
 	ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
@@ -332,7 +334,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	bHighlightImpassableWater = false;
 	TerrainHighlightDistance = DefaultTerrainHighlightDistance;
 	UiStyle = 0;
-	AcuiGround = 0;
+	AcuiGround = static_cast<uint8>(EAcUiGround::Oxblood);
 	MattekarEffectsVolume = 1.0f;
 	WorldVolume = 1.0f;
 	AmbienceVolume = 0.25f;

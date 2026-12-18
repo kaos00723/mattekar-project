@@ -33,12 +33,13 @@ void UAcSettingsWidget::BuildCreditsPage(UVerticalBox* Main)
 	{
 		PanelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	UTextBlock* Title = AcTextStyle::MakeText(
-		WidgetTree, TEXT("CreditsTitle"),
-		NSLOCTEXT("MattekarSettings", "CreditsTitle", "CREDITS"),
+	const FText CreditsTitleCanonical = NSLOCTEXT("MattekarSettings", "CreditsTitle", "CREDITS");
+	CreditsTitle = AcTextStyle::MakeText(
+		WidgetTree, TEXT("CreditsTitle"), CreditsTitleCanonical,
 		EAcTextRole::Title, AcTextStyle::EAcTextSurface::Settings);
-	Title->SetJustification(ETextJustify::Center);
-	AddVertical(CreditsPanel, Title, FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+	AcSettingsWidgetPrivate::RegisterHeadingText(CreditsTitle, CreditsTitleCanonical);
+	CreditsTitle->SetJustification(ETextJustify::Center);
+	AddVertical(CreditsPanel, CreditsTitle, FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 
 	CreditsScroll = WidgetTree->ConstructWidget<UScrollBox>(
 		UScrollBox::StaticClass(), TEXT("CreditsScroll"));

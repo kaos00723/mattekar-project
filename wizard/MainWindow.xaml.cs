@@ -195,6 +195,9 @@ public partial class MainWindow : Window
         }
         NoteCheck($"exit {rc}");
         CloseCheckLog();
+        // The front door waits for this exit before it plays: nothing may keep the process up (#8492).
+        ExitWatchdog.Arm(rc, ExitWatchdog.Grace,
+                         _installRoot is null ? null : Path.Combine(_installRoot, CheckLogFileName));
         Application.Current.Shutdown(rc);
     }
 

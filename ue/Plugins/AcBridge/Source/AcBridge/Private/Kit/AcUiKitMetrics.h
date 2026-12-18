@@ -49,6 +49,8 @@ namespace AcUiKitMetrics
 	inline constexpr float FieldPaddingY = 6.0f;
 	/** The gap between a stepper's field and each of its buttons. */
 	inline constexpr float StepperGap = 2.0f;
+	/** The same gap when a skin draws the stepper: its arrows and field each carry a frame. */
+	inline constexpr float StepperSkinGap = 4.0f;
 	/**
 	 * A field on a vellum page: how far its well moves from the page's ground toward its ink (a
 	 * shade darker than the page), and how far the plate behind selected text moves toward the
@@ -148,6 +150,13 @@ namespace AcUiKitMetrics
 	 * radius and edges scale with it (CheckBoxLargeSize / CheckBoxSize); the label gap stays.
 	 */
 	inline constexpr float CheckBoxLargeSize = 24.0f;
+	/**
+	 * #8689: a toggle's track is this many times as wide as the box is tall (ACUI's is 40 by 22), its knob a circle
+	 * ToggleKnobInset inside the track; a radio's dot is RadioDotShare of the box.
+	 */
+	inline constexpr float ToggleWidthShare = 1.8f;
+	inline constexpr float ToggleKnobInset = 3.0f;
+	inline constexpr float RadioDotShare = 0.5f;
 	/** A box's edge at rest: the horn at this opacity (at least 3:1 against the panel). */
 	inline constexpr float CheckBoxEdgeAlpha = 0.7f;
 	/** #7714 Classic: the ring round retail's dark check gem at rest, the horn at this opacity (its hover is full). */
@@ -194,6 +203,8 @@ namespace AcUiKitMetrics
 	inline constexpr float DropdownRowPaddingX = 4.0f;
 	inline constexpr float DropdownRowPaddingY = 2.0f;
 	inline constexpr float DropdownMenuPadding = 2.0f;
+	/** #8689: room kept clear for the arrow a skin draws into a dropdown's face, past the token arrow's own. */
+	inline constexpr float DropdownSkinArrowRoom = 12.0f;
 
 	// Rich tooltip (UAcUiRichTooltip): the title's size before Text Scale, the width bounds (they
 	// grow with Text Scale, as the plain tooltip's do), the gaps, and the rule's strength.

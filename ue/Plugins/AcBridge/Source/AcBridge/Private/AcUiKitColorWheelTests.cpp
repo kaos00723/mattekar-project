@@ -4,10 +4,16 @@
 
 #include "Kit/SAcUiColorWheel.h"
 
+#include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "AcUiTheme.h"
+
 #include "Framework/Application/SlateApplication.h"
+#include "HAL/IConsoleManager.h"
 #include "Input/Events.h"
 #include "Layout/Geometry.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 // ADR 0046 P3-27c kit: the colour wheel's HSV mapping round-trips every opaque colour it is given, and a
 // press on its disc or strip picks the colour under the pointer, follows the pointer while held and
@@ -140,6 +146,62 @@ bool FAcUiKitColorWheelPointerTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("its top is full value, the hue kept"), FMath::IsNearlyEqual(Wheel->GetHsv().B, 1.0f, 0.001f));
 	Slate->OnMouseCaptureLost(FCaptureLostEvent(0, 0));
 	TestTrue(TEXT("a capture lost mid-drag commits"), Changes.Last().Value && !Slate->IsDragging());
+	return true;
+}
+
+// #8689: under ACUI's skin, the colour wheel overlays color_wheel_frame (160-unit box, pad 10) over its disc;
+// under Mattekar and Classic no piece resolves and the token hairline stays.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiKitColorWheelSkinTest,
+	"Mattekar.UI.Kit.ColorWheel.Skin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiKitColorWheelSkinTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
+	{
+		return false;
+	}
+	const FString SkinBefore = SkinVariable->GetString();
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
+	if (Forced)
+	{
+		Forced->Set(-1, ECVF_SetByConsole);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (Forced)
+		{
+			Forced->Set(ForcedBefore, ECVF_SetByConsole);
+		}
+		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+
+	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
+	for (const EAcUiStyle Style : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
+	{
+		AcUiPresentation::SetUiStyleOverride(Style);
+		AcUiTheme::Reload();
+		TestNull(TEXT("no colour wheel frame under Mattekar or Classic"), SAcUiColorWheel::FindFramePiece());
+	}
+
+	SkinVariable->Set(TEXT("acui"), ECVF_SetByConsole);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+	AcUiTheme::Reload();
+	const AcUiSkin::FPiece* Frame = SAcUiColorWheel::FindFramePiece();
+	if (!Frame)
+	{
+		AddWarning(TEXT("ACUI's kit is not imported here: colour wheel skin checks are skipped"));
+		return true;
+	}
+	TestEqual(TEXT("color_wheel_frame pad is 10"), Frame->Pad, 10.0f);
+	TestTrue(TEXT("color_wheel_frame box matches the 160-unit disc"),
+		Frame->GetBoxSize().Equals(FVector2D(SAcUiColorWheel::DiscSize, SAcUiColorWheel::DiscSize), 0.1));
 	return true;
 }
 

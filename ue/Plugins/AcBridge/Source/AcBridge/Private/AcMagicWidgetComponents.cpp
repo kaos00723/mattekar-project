@@ -4,6 +4,7 @@
 #include "AcMagicDomain.h"
 #include "AcNativePlayerState.h"
 #include "AcUiInventoryModel.h"
+#include "AcUiPresentation.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
@@ -92,7 +93,7 @@ UWidget* UAcMagicWidget::BuildComponentsPage()
 	UOverlay* ListArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("MagicComponentListArea"));
 	Page->AddChildToVerticalBox(ListArea)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ComponentRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("MagicComponentRows"));
-	ComponentRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	AcUiKitStyle::ApplyScrollBar(*ComponentRows, AcUiPresentation::IsHighContrast());
 	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(ComponentRows))
 	{
 		RowsSlot->SetHorizontalAlignment(HAlign_Fill);

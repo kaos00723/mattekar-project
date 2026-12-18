@@ -9,8 +9,11 @@
 #include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinPanel.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
 #include "Kit/AcUiTextWrap.h"
@@ -168,8 +171,9 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 		FrameSlot->SetVerticalAlignment(VAlign_Center);
 	}
 
+	// #8689: a skin with window art dresses the card as one of its windows (its title bar behind the shown title).
 	FramePanel = AcTextStyle::MakePanel(
-		WidgetTree, TEXT("SettingsFrame"), AcTextStyle::Panel(), FMargin(14.0f));
+		WidgetTree, TEXT("SettingsFrame"), AcTextStyle::Panel(), FMargin(14.0f), UAcUiSkinPanel::StaticClass());
 	FrameSize->AddChild(FramePanel);
 	UVerticalBox* Main = WidgetTree->ConstructWidget<UVerticalBox>(
 		UVerticalBox::StaticClass(), TEXT("SettingsMain"));
@@ -183,10 +187,11 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 	RootPanel = WidgetTree->ConstructWidget<UVerticalBox>(
 		UVerticalBox::StaticClass(), TEXT("SystemMenuPanel"));
 	AddVertical(Main, RootPanel);
+	const FText RootTitleCanonical = NSLOCTEXT("MattekarSettings", "SystemMenuTitle", "SYSTEM MENU");
 	UTextBlock* RootTitle = AcTextStyle::MakeText(
-		WidgetTree, TEXT("SystemMenuTitle"),
-		NSLOCTEXT("MattekarSettings", "SystemMenuTitle", "SYSTEM MENU"),
+		WidgetTree, TEXT("SystemMenuTitle"), RootTitleCanonical,
 		EAcTextRole::Title, AcTextStyle::EAcTextSurface::Settings);
+	AcSettingsWidgetPrivate::RegisterHeadingText(RootTitle, RootTitleCanonical);
 	RootTitle->SetJustification(ETextJustify::Center);
 	AddVertical(RootPanel, RootTitle, FMargin(0.0f, 0.0f, 0.0f, 14.0f));
 	ResumeButton = MakeActionButton(TEXT("SystemResume"),
@@ -272,10 +277,11 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 	{
 		SettingsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
+	const FText SettingsTitleCanonical = NSLOCTEXT("MattekarSettings", "SettingsTitle", "SETTINGS");
 	SettingsTitle = AcTextStyle::MakeText(
-		WidgetTree, TEXT("SettingsTitle"),
-		NSLOCTEXT("MattekarSettings", "SettingsTitle", "SETTINGS"),
+		WidgetTree, TEXT("SettingsTitle"), SettingsTitleCanonical,
 		EAcTextRole::Title, AcTextStyle::EAcTextSurface::Settings);
+	AcSettingsWidgetPrivate::RegisterHeadingText(SettingsTitle, SettingsTitleCanonical);
 	SettingsTitle->SetJustification(ETextJustify::Center);
 	AddVertical(SettingsPanel, SettingsTitle, FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 
@@ -386,6 +392,11 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 	ApplyButton->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleApply);
 
 	BuildCreditsPage(Main);
+	if (UAcUiSkinPanel* SkinPanel = Cast<UAcUiSkinPanel>(FramePanel))
+	{
+		SkinPanel->SetTitleWidgets({RootTitle, SettingsTitle, CreditsTitle});
+	}
+	ApplyScrollBarTheme();
 	BuildBrightnessCalibration(*Root);
 	BuildThemePicker(*Root);
 
@@ -394,6 +405,7 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 	// everything it had just constructed.
 	Presentation.LastLaidOutTextScale = AcUiPresentation::GetTextScale();
 	ApplyCategoryRailWidth();
+	ApplyFooterSpacing();
 	// #2425: the menu opens on its root, so a Settings page's rows are built when the page shows (ShowSettings,
 	// SetCategory), not on every open of the System Menu.
 	if (Shell.bShowingSettings)
@@ -415,6 +427,71 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 	ApplyFrameSizeForMode();
 	// Populate the unavailable state even when no link-status domain exists yet.
 	RefreshLinkStatus();
+}
+
+bool UAcSettingsWidget::ApplyScrollBarTheme()
+{
+	bool bChanged = false;
+	const auto SyncScroll = [&bChanged](UScrollBox* Scroll, bool& bSkinned)
+	{
+		if (Scroll == nullptr)
+		{
+			return;
+		}
+		if (AcUiKitStyle::ApplyScrollBarSkin(*Scroll, EAcUiScrollLook::Standard))
+		{
+			bChanged |= !bSkinned;
+			bSkinned = true;
+			return;
+		}
+		if (!bSkinned)
+		{
+			return;
+		}
+		bSkinned = false;
+		bChanged = true;
+		const UScrollBox* Defaults = GetDefault<UScrollBox>();
+		Scroll->SetWidgetBarStyle(Defaults->GetWidgetBarStyle());
+		Scroll->SetScrollbarThickness(Defaults->GetScrollbarThickness());
+	};
+	SyncScroll(SettingsScroll, bSettingsScrollSkinned);
+	SyncScroll(CreditsScroll, bCreditsScrollSkinned);
+	return bChanged;
+}
+
+void UAcSettingsWidget::ApplyFooterSpacing()
+{
+	const float ThemeGap = AcUiTheme::Get().Refs.Size.ButtonGap;
+	const bool bUseTheme = ThemeGap > 0.0f;
+	if (SettingsActions != nullptr)
+	{
+		const int32 Count = SettingsActions->GetChildrenCount();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (UWidget* Child = SettingsActions->GetChildAt(Index))
+			{
+				if (UHorizontalBoxSlot* ActionSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				{
+					if (bUseTheme)
+					{
+						const float HalfGap = ThemeGap * 0.5f;
+						ActionSlot->SetPadding(FMargin(Index > 0 ? HalfGap : 0.0f, 4.0f,
+							Index + 1 < Count ? HalfGap : 0.0f, 4.0f));
+					}
+					else
+					{
+						ActionSlot->SetPadding(FMargin(4.0f));
+					}
+				}
+			}
+		}
+		if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(SettingsActions->Slot))
+		{
+			FMargin SlotPadding = RowSlot->GetPadding();
+			SlotPadding.Bottom = bUseTheme ? 6.0f : 0.0f;
+			RowSlot->SetPadding(SlotPadding);
+		}
+	}
 }
 
 bool UAcSettingsWidget::SplitAroundHole(const FVector2D& Size, const FBox2D& Hole, TArray<FBox2D>& OutPieces)
@@ -959,6 +1036,7 @@ UHorizontalBox* UAcSettingsWidget::MakeBindingRow(
 			// to fit the cell (the kit's label-fit rule), and its accessible label is set with its value.
 			Button->SetShellFocusable(true, AcTextStyle::EAcTextSurface::Settings);
 			Button->SetRole(EAcUiButtonRole::Secondary);
+			Button->SetLow(true);
 			Button->Configure(this, Definition.Id, Device, BindingSlotValue);
 			// #2511: built with its chord, so showing the page sets no label (each set restyles the button).
 			if (const UAcSettingsModel* Model = GetSettingsModel())

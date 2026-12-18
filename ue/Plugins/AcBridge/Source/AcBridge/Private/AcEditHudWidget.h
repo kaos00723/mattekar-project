@@ -135,6 +135,8 @@ private:
 	void HandlePromptConfirmed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload);
 	/** Show the domain's grid size on the Grid control. */
 	void SyncGridStrip();
+	/** #8689: apply ACUI plate padding, non-wrapping hints and button gap (or restore Mattekar defaults). */
+	void ApplyThemeChrome();
 	UFUNCTION()
 	void HandleGridSelected(int32 TabIndex);
 
@@ -142,6 +144,10 @@ private:
 	TObjectPtr<UAcEditHudDomain> Domain = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Plate = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> HintText = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AltHintText = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiButton> DoneButton = nullptr;
 	UPROPERTY(Transient)
@@ -180,5 +186,6 @@ private:
 	bool bElementResetsToAccount = false;
 	bool bElementAsksBeforeHide = false;
 	bool bElementShowsWhileTyping = false;
+	FDelegateHandle PresentationRefreshHandle;
 	bool bBlockerRegistered = false;
 };

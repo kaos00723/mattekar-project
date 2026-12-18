@@ -13,10 +13,12 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Engine/World.h"
+#include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiRichTooltip.h"
 #include "Layout/WidgetPath.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "MattekarPlayerSettings.h"
 #include "Templates/UnrealTemplate.h"
 
@@ -26,6 +28,12 @@ namespace
 	/** The panel's padding around its body, and the least room kept between it and the screen's edge. */
 	constexpr float TooltipPanelPadding = 8.0f;
 	constexpr float TooltipScreenMargin = 8.0f;
+	/** ACUI plain tooltip target line height at Text Scale 1.0 (standards/windows/tooltip.md: 13 regular on 19 line). */
+	constexpr float AcUiPlainTooltipLineHeight = 19.0f;
+	/** ACUI plain tooltip padding: 9 horizontal, 3 inside the 2-unit frame (= 10 total vertical, 7 top / 3 bottom to counter Slate's bottom line-height leading so glyphs centre in the 29-unit box). */
+	constexpr float AcUiPlainTooltipPadX = 9.0f;
+	constexpr float AcUiPlainTooltipPadTop = 7.0f;
+	constexpr float AcUiPlainTooltipPadBottom = 3.0f;
 	/** How often a shown rich tooltip asks its provider again, so data that arrives appears. */
 	constexpr float RichTooltipRefreshSeconds = 0.25f;
 
@@ -378,10 +386,11 @@ FText UAcTooltipWidget::GetSourceText(const UWidget* Source) const
 void UAcTooltipWidget::SetText(const FText& Text, bool bFitToText)
 {
 	TooltipText = Text;
+	const bool bModeChanged = bShowingRich || bShowingFitToText != bFitToText;
 	bShowingRich = false;
-	if (bShowingFitToText != bFitToText)
+	bShowingFitToText = bFitToText;
+	if (bModeChanged)
 	{
-		bShowingFitToText = bFitToText;
 		UpdateLayoutForTextScale();
 	}
 	if (TextBlock != nullptr)
@@ -398,7 +407,12 @@ void UAcTooltipWidget::SetText(const FText& Text, bool bFitToText)
 void UAcTooltipWidget::SetRichContent(const FAcUiRichTooltipContent& Content)
 {
 	TooltipText = FText::GetEmpty();
+	const bool bModeChanged = !bShowingRich;
 	bShowingRich = true;
+	if (bModeChanged)
+	{
+		UpdateLayoutForTextScale();
+	}
 	if (TextBlock != nullptr)
 	{
 		TextBlock->SetVisibility(ESlateVisibility::Collapsed);
@@ -430,8 +444,11 @@ void UAcTooltipWidget::BuildPanel()
 	UCanvasPanel* Layer = WidgetTree->ConstructWidget<UCanvasPanel>(
 		UCanvasPanel::StaticClass(), TEXT("TooltipLayer"));
 	Layer->SetVisibility(ESlateVisibility::HitTestInvisible);
-	TooltipPanel = AcTextStyle::MakePanel(
-		WidgetTree, TEXT("TooltipPanel"), AcTextStyle::Panel(), FMargin(TooltipPanelPadding));
+	// #8689: it stands on an interface skin's tooltip piece while the skin has one (ACUI's), else the kit's panel.
+	UAcUiSkinBorder* SkinPanel = Cast<UAcUiSkinBorder>(AcTextStyle::MakePanel(WidgetTree, TEXT("TooltipPanel"),
+		AcTextStyle::Panel(), FMargin(TooltipPanelPadding), UAcUiSkinBorder::StaticClass()));
+	SkinPanel->SetSkinFamily(FName(TEXT("tooltip")));
+	TooltipPanel = SkinPanel;
 	TextBlock = AcTextStyle::MakeText(
 		WidgetTree, TEXT("TooltipText"), TooltipText,
 		AcTextStyle::EAcTextRole::Caption,
@@ -696,11 +713,51 @@ void UAcTooltipWidget::UpdateLayoutForTextScale()
 	}
 	const float TextScale = FMath::Max(
 		0.1f, AcUiPresentation::GetTextScale());
-	// Keep the Latency tooltip's compact floor, but bound longer item and description
+	UAcUiSkinBorder* SkinPanel = Cast<UAcUiSkinBorder>(TooltipPanel);
+	if (SkinPanel != nullptr)
+	{
+		// #8689: rich hover cards wear ACUI's thin border over the tooltip ground; plain tooltips keep the 2px bevel frame.
+		SkinPanel->SetThinBorder(bShowingRich);
+	}
+	const bool bSkinnedTooltip = SkinPanel != nullptr && SkinPanel->IsSkinDrawn();
+	const bool bHighContrast = AcUiPresentation::IsHighContrast();
+	// #8689: a skinned tooltip (ACUI) sets plain text in full ink, fits short labels without a 220 px floor,
+	// wraps at 320, and uses 9x5 padding + 19-unit line height around plain labels while keeping 8 px around rich hover cards.
+	TextBlock->SetColorAndOpacity(FSlateColor(AcTextStyle::PaletteColor(
+		bSkinnedTooltip ? AcTextStyle::EAcPaletteRole::Text : AcTextStyle::EAcPaletteRole::TextMuted, bHighContrast)));
+	if (TooltipPanel != nullptr)
+	{
+		TooltipPanel->SetPadding(bSkinnedTooltip && !bShowingRich
+			? FMargin(AcUiPlainTooltipPadX, AcUiPlainTooltipPadTop, AcUiPlainTooltipPadX, AcUiPlainTooltipPadBottom)
+			: FMargin(TooltipPanelPadding));
+	}
+	if (bSkinnedTooltip && !bShowingRich)
+	{
+		float BaseLineHeight = 15.0f * TextScale;
+		if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer() != nullptr)
+		{
+			const FSlateFontInfo& Font = TextBlock->GetFont();
+			const TSharedRef<FSlateFontMeasure> FontMeasure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			// FSlateTextRun::GetMaxHeight includes ShadowOffset.Y and OutlineSize even when the shadow is transparent.
+			const float Measured = static_cast<float>(FontMeasure->GetMaxCharacterHeight(Font, 1.0f)) +
+				FMath::Abs(static_cast<float>(TextBlock->GetShadowOffset().Y)) +
+				static_cast<float>(Font.OutlineSettings.OutlineSize);
+			if (Measured > 1.0f)
+			{
+				BaseLineHeight = Measured;
+			}
+		}
+		TextBlock->SetLineHeightPercentage(FMath::Max(1.0f, (AcUiPlainTooltipLineHeight * TextScale) / BaseLineHeight));
+	}
+	else
+	{
+		TextBlock->SetLineHeightPercentage(1.0f);
+	}
+	// Keep the Latency tooltip's compact floor on unskinned themes, but bound longer item and description
 	// tooltips. Scaling the bounds with the font preserves the same readable line length.
 	// A short label's tooltip (ApplyFitToText, #2318) has no floor: its panel fits its words.
-	TextBlock->SetMinDesiredWidth(bShowingFitToText ? 0.0f : 220.0f * TextScale);
-	TextBlock->SetWrapTextAt(360.0f * TextScale);
+	TextBlock->SetMinDesiredWidth((bSkinnedTooltip || bShowingFitToText) ? 0.0f : 220.0f * TextScale);
+	TextBlock->SetWrapTextAt((bSkinnedTooltip ? 320.0f : 360.0f) * TextScale);
 	if (TooltipPanel != nullptr &&
 		TooltipPanel->GetVisibility() != ESlateVisibility::Collapsed)
 	{

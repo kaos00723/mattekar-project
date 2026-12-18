@@ -118,9 +118,19 @@ FText FAcUiRichTooltipContent::ToText() const
 /** The face a line of Kind is set in (RebuildLines'). */
 static FSlateFontInfo RichTooltipLineFont(EAcUiRichTooltipLineKind Kind)
 {
-	return Kind == EAcUiRichTooltipLineKind::Title
-		? AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud, AcUiKitMetrics::RichTooltipTitleSize)
-		: AcTextStyle::Font(AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
+	const FAcUiThemeText& ThemeText = AcUiTheme::Get().Refs.Text;
+	if (Kind == EAcUiRichTooltipLineKind::Title)
+	{
+		return ThemeText.Title.Size > 0.0f
+			? AcTextStyle::Font(AcTextStyle::EAcTextRole::Title, AcTextStyle::EAcTextSurface::Hud)
+			: AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud,
+				AcUiKitMetrics::RichTooltipTitleSize);
+	}
+	if (Kind == EAcUiRichTooltipLineKind::Row && ThemeText.Body.Size > 0.0f)
+	{
+		return AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
+	}
+	return AcTextStyle::Font(AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
 }
 
 static TSharedPtr<FSlateFontMeasure> RichTooltipFontMeasure()
@@ -129,17 +139,24 @@ static TSharedPtr<FSlateFontMeasure> RichTooltipFontMeasure()
 		? FSlateApplication::Get().GetRenderer()->GetFontMeasureService() : TSharedPtr<FSlateFontMeasure>();
 }
 
-/** One wrapped line's height in Font: the font's own, else (no renderer) a near estimate from its size. */
+static bool RichTooltipHasTextShadow()
+{
+	return AcUiTheme::Get().Refs.Text.Title.bShadow;
+}
+
+/** One wrapped line's height in Font: the font's own plus text shadow height when active, else an estimate. */
 static float RichTooltipFontLineHeight(const FSlateFontInfo& Font)
 {
+	const float ShadowY = RichTooltipHasTextShadow() ? 1.0f : 0.0f;
 	const TSharedPtr<FSlateFontMeasure> Measure = RichTooltipFontMeasure();
-	return Measure.IsValid() ? static_cast<float>(Measure->GetMaxCharacterHeight(Font)) : Font.Size * 1.6f;
+	return (Measure.IsValid() ? static_cast<float>(Measure->GetMaxCharacterHeight(Font)) : Font.Size * 1.6f) + ShadowY;
 }
 
 static float RichTooltipTextWidth(const FString& Text, const FSlateFontInfo& Font)
 {
+	const float ShadowX = RichTooltipHasTextShadow() ? 1.0f : 0.0f;
 	const TSharedPtr<FSlateFontMeasure> Measure = RichTooltipFontMeasure();
-	return Measure.IsValid() ? static_cast<float>(Measure->Measure(Text, Font).X) : Text.Len() * Font.Size * 0.62f;
+	return (Measure.IsValid() ? static_cast<float>(Measure->Measure(Text, Font).X) : Text.Len() * Font.Size * 0.62f) + ShadowX;
 }
 
 /**
@@ -331,26 +348,30 @@ TSharedRef<SWidget> UAcUiRichTooltip::RebuildWidget()
 	return MyBox.ToSharedRef();
 }
 
-void UAcUiRichTooltip::RebuildLines()
+/** Build the Slate column tree for Content; shared by RebuildLines and MeasureContentSize so layout matches identically. */
+static TSharedRef<SWidget> BuildRichTooltipSlateTree(const FAcUiRichTooltipContent& Content, bool bFillsWidth,
+	float FillWidth, TArray<TSharedPtr<FSlateBrush>>& OutIconBrushes, float& OutColumnMinWidth)
 {
-	if (!MyBox.IsValid())
-	{
-		return;
-	}
 	using AcTextStyle::EAcPaletteRole;
 	using AcTextStyle::EAcTextRole;
 	using AcTextStyle::EAcTextSurface;
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	const float TextScale = FMath::Max(0.1f, AcUiPresentation::GetTextScale());
 	const auto Palette = [bHighContrast](EAcPaletteRole Role) { return AcTextStyle::PaletteColor(Role, bHighContrast); };
-	const FSlateFontInfo TitleFont = AcTextStyle::Font(EAcTextRole::Body, EAcTextSurface::Hud,
-		AcUiKitMetrics::RichTooltipTitleSize);
-	const FSlateFontInfo CaptionFont = AcTextStyle::Font(EAcTextRole::Caption, EAcTextSurface::Hud);
+	const FAcUiThemeText& ThemeText = AcUiTheme::Get().Refs.Text;
+	const bool bThemedRichText = ThemeText.Title.Size > 0.0f;
+	const bool bTextShadow = ThemeText.Title.bShadow;
+	const FVector2D ShadowOffset = bTextShadow ? FVector2D(1.0, 1.0) : FVector2D::ZeroVector;
+	const FLinearColor ShadowColor = bTextShadow ? FLinearColor(0.0f, 0.0f, 0.0f, 0.78f) : FLinearColor::Transparent;
+	const FSlateFontInfo TitleFont = RichTooltipLineFont(EAcUiRichTooltipLineKind::Title);
+	const FSlateFontInfo RowFont = RichTooltipLineFont(EAcUiRichTooltipLineKind::Row);
+	const FSlateFontInfo CaptionFont = RichTooltipLineFont(EAcUiRichTooltipLineKind::Note);
 	// A fixed measure, not AutoWrapText: a tooltip is measured before it has a width to wrap at. One that
 	// fills a frame of a set width wraps at that width instead. A builder may narrow it (#2238).
 	const float WrapAt = (Content.ColumnMeasure > 0.0f ? Content.ColumnMeasure : AcUiKitMetrics::RichTooltipMaxWidth) *
 		TextScale;
-	const float ColumnMinWidth = FMath::Min(AcUiKitMetrics::RichTooltipMinWidth * TextScale, WrapAt);
+	OutColumnMinWidth = FMath::Min(AcUiKitMetrics::RichTooltipMinWidth * TextScale, WrapAt);
+	const float ColumnMinWidth = OutColumnMinWidth;
 	// Filling a frame, the lines wrap at the width it is laid out at once that is known (SetFillWidth: one column
 	// only), else at their last paint's.
 	const bool bKnownFill = bFillsWidth && FillWidth >= 1.0f && !Content.Lines.ContainsByPredicate(
@@ -360,7 +381,7 @@ void UAcUiRichTooltip::RebuildLines()
 	Rule.A *= AcUiKitMetrics::RichTooltipRuleAlpha;
 
 	const float IconSide = AcUiKitMetrics::RichTooltipIconSize * TextScale;
-	IconBrushes.Reset();
+	OutIconBrushes.Reset();
 	// Each column is as wide as a one-column tooltip; a column break starts the next beside it.
 	TSharedRef<SHorizontalBox> Columns = SNew(SHorizontalBox);
 	TSharedPtr<SVerticalBox> Stack;
@@ -404,26 +425,32 @@ void UAcUiRichTooltip::RebuildLines()
 		case EAcUiRichTooltipLineKind::Title:
 		{
 			const TSharedRef<const FAcUiResolvedTheme> Theme = AcUiTheme::GetShared();
+			const FLinearColor DefaultTitleColor = bThemedRichText
+				? Palette(EAcPaletteRole::Accent) : Palette(EAcPaletteRole::Text);
 			const FLinearColor TitleColor = Line.ColorToken.IsNone() || !Theme->Find(Line.ColorToken, bHighContrast)
-				? Palette(EAcPaletteRole::Text) : Theme->Get(Line.ColorToken, bHighContrast);
+				? DefaultTitleColor : Theme->Get(Line.ColorToken, bHighContrast);
 			Built = SNew(STextBlock).Text(Line.Text).Font(TitleFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
-				.ColorAndOpacity(FSlateColor(TitleColor));
+				.ColorAndOpacity(FSlateColor(TitleColor))
+				.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor);
 			break;
 		}
 		case EAcUiRichTooltipLineKind::Subtitle:
 			Built = SNew(STextBlock).Text(Line.Text).Font(CaptionFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
-				.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::TextMuted)));
+				.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::TextMuted)))
+				.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor);
 			break;
 		case EAcUiRichTooltipLineKind::Section:
 			Padding.Top = AcUiKitMetrics::RichTooltipSectionGap;
 			Built = SNew(STextBlock).Text(Line.Text).Font(CaptionFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
-				.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::Accent)));
+				.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::Accent)))
+				.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor);
 			break;
 		case EAcUiRichTooltipLineKind::Note:
 			if (Line.Emphasis.IsEmpty())
 			{
 				Built = SNew(STextBlock).Text(Line.Text).Font(CaptionFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
-					.ColorAndOpacity(ToneColor);
+					.ColorAndOpacity(ToneColor)
+					.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor);
 				break;
 			}
 			{
@@ -434,6 +461,7 @@ void UAcUiRichTooltip::RebuildLines()
 					[
 						SNew(STextBlock).Text(Line.Text).Font(CaptionFont).WrapTextAt(LineWrapAt).AutoWrapText(bFillsWidth)
 						.ColorAndOpacity(FSlateColor::UseForeground())
+						.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor)
 						.HighlightText(Line.Emphasis)
 						.HighlightColor(Palette(EAcPaletteRole::Accent))
 						.HighlightShape(&NoHighlightShape)
@@ -446,12 +474,12 @@ void UAcUiRichTooltip::RebuildLines()
 			const float BadgeSide = AcUiKitMetrics::RichTooltipBadgeSize * TextScale;
 			const TSharedRef<const FAcUiResolvedTheme> Theme = AcUiTheme::GetShared();
 			TSharedRef<SHorizontalBox> Strip = SNew(SHorizontalBox);
-			const auto AddBrush = [this, BadgeSide](UTexture2D* Texture)
+			const auto AddBrush = [&OutIconBrushes, BadgeSide](UTexture2D* Texture)
 			{
 				TSharedPtr<FSlateBrush> Brush = MakeShared<FSlateBrush>();
 				Brush->SetResourceObject(Texture);
 				Brush->ImageSize = FVector2D(BadgeSide, BadgeSide);
-				IconBrushes.Add(Brush);
+				OutIconBrushes.Add(Brush);
 				return Brush.Get();
 			};
 			for (int32 Index = 0; Index < Line.Badges.Num(); ++Index)
@@ -497,14 +525,14 @@ void UAcUiRichTooltip::RebuildLines()
 				TSharedPtr<FSlateBrush> Brush = MakeShared<FSlateBrush>();
 				Brush->SetResourceObject(Line.Icon);
 				Brush->ImageSize = FVector2D(IconSide, IconSide);
-				IconBrushes.Add(Brush);
+				OutIconBrushes.Add(Brush);
 				TSharedRef<SOverlay> IconLayers = SNew(SOverlay);
 				if (Line.IconRim != nullptr)
 				{
 					TSharedPtr<FSlateBrush> RimBrush = MakeShared<FSlateBrush>();
 					RimBrush->SetResourceObject(Line.IconRim);
 					RimBrush->ImageSize = FVector2D(IconSide, IconSide);
-					IconBrushes.Add(RimBrush);
+					OutIconBrushes.Add(RimBrush);
 					// A rim that reaches past the icon's edge draws its material's Expand times the icon, centred.
 					float Expand = 1.0f;
 					Line.IconRim->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Expand")), Expand);
@@ -536,8 +564,8 @@ void UAcUiRichTooltip::RebuildLines()
 			FVector2f Widths(SplitRoom * 0.5f, SplitRoom * 0.5f);
 			if (bSplit && bKnownFill)
 			{
-				Widths = SplitRowWidths(SplitRoom, RichTooltipTextWidth(Line.Text.ToString(), CaptionFont),
-					RichTooltipTextWidth(Line.Value.ToString(), CaptionFont));
+				Widths = UAcUiRichTooltip::SplitRowWidths(SplitRoom, RichTooltipTextWidth(Line.Text.ToString(), RowFont),
+					RichTooltipTextWidth(Line.Value.ToString(), RowFont));
 			}
 			const auto WrapWidth = [bKnownFill](float Width)
 			{
@@ -547,9 +575,10 @@ void UAcUiRichTooltip::RebuildLines()
 				.FillWidth(bSplit ? FMath::Max(1.0f, Widths.X) : 1.0f)
 				.VAlign(VAlign_Top)
 				[
-					SNew(STextBlock).Text(Line.Text).Font(CaptionFont).AutoWrapText(bFillsWidth)
+					SNew(STextBlock).Text(Line.Text).Font(RowFont).AutoWrapText(bFillsWidth)
 					.WrapTextAt(WrapWidth(bSplit ? Widths.X : RowRoom))
 					.ColorAndOpacity(FSlateColor(Palette(EAcPaletteRole::TextMuted)))
+					.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor)
 				];
 			if (bSplit)
 			{
@@ -561,7 +590,8 @@ void UAcUiRichTooltip::RebuildLines()
 					.VAlign(VAlign_Top)
 					.Padding(FMargin(AcUiKitMetrics::RichTooltipColumnGap, 0.0f, 0.0f, 0.0f))
 					[
-						SNew(STextBlock).Text(Line.Value).Font(CaptionFont).ColorAndOpacity(ToneColor)
+						SNew(STextBlock).Text(Line.Value).Font(RowFont).ColorAndOpacity(ToneColor)
+						.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor)
 						.AutoWrapText(true).WrapTextAt(WrapWidth(Widths.Y)).Justification(ETextJustify::Right)
 					];
 			}
@@ -572,7 +602,8 @@ void UAcUiRichTooltip::RebuildLines()
 					.VAlign(VAlign_Top)
 					.Padding(FMargin(AcUiKitMetrics::RichTooltipColumnGap, 0.0f, 0.0f, 0.0f))
 					[
-						SNew(STextBlock).Text(Line.Value).Font(CaptionFont).ColorAndOpacity(ToneColor)
+						SNew(STextBlock).Text(Line.Value).Font(RowFont).ColorAndOpacity(ToneColor)
+						.ShadowOffset(ShadowOffset).ShadowColorAndOpacity(ShadowColor)
 					];
 			}
 			Built = Row;
@@ -583,6 +614,31 @@ void UAcUiRichTooltip::RebuildLines()
 		Stack->AddSlot().AutoHeight().Padding(Padding)
 			.HAlign(Line.Kind == EAcUiRichTooltipLineKind::Badges ? HAlign_Right : HAlign_Fill)[Built.ToSharedRef()];
 	}
+	return Columns;
+}
+
+FVector2D UAcUiRichTooltip::MeasureContentSize(const FAcUiRichTooltipContent& InContent)
+{
+	if (!FSlateApplication::IsInitialized() || !FSlateApplication::Get().GetRenderer())
+	{
+		return FVector2D::ZeroVector;
+	}
+	TArray<TSharedPtr<FSlateBrush>> TempBrushes;
+	float ColumnMinWidth = 0.0f;
+	TSharedRef<SWidget> Columns = BuildRichTooltipSlateTree(InContent, false, 0.0f, TempBrushes, ColumnMinWidth);
+	TSharedRef<SBox> Root = SNew(SBox).MinDesiredWidth(ColumnMinWidth)[Columns];
+	Root->SlatePrepass(1.0f);
+	return FVector2D(Root->GetDesiredSize());
+}
+
+void UAcUiRichTooltip::RebuildLines()
+{
+	if (!MyBox.IsValid())
+	{
+		return;
+	}
+	float ColumnMinWidth = 0.0f;
+	TSharedRef<SWidget> Columns = BuildRichTooltipSlateTree(Content, bFillsWidth, FillWidth, IconBrushes, ColumnMinWidth);
 	// The columns bound their own widths; the box only keeps a lone short column readable.
 	MyBox->SetMinDesiredWidth(bFillsWidth ? FOptionalSize() : FOptionalSize(ColumnMinWidth));
 	MyBox->SetMaxDesiredWidth(FOptionalSize());

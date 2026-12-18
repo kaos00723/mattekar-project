@@ -3,6 +3,7 @@
 #include "AcLinkStatusModel.h"
 #include "AcTooltipWidget.h"
 #include "AcUiHudZones.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
@@ -57,9 +58,14 @@ TSharedRef<SWidget> UAcLinkStatusWidget::RebuildWidget()
 		SetHudLayoutRoot(Frame);
 
 		// An inset plate under the dot, so its colour reads against any world behind it; the plate
-		// takes the hover that shows the tooltip.
+		// takes the hover that shows the tooltip (#8689: ACUI thin_border).
 		Plate = AcTextStyle::MakePanel(
-			WidgetTree, TEXT("LinkStatusPlate"), AcTextStyle::PanelInset(), FMargin(0.0f));
+			WidgetTree, TEXT("LinkStatusPlate"), AcTextStyle::PanelInset(), FMargin(0.0f),
+			UAcUiSkinBorder::StaticClass());
+		if (UAcUiSkinBorder* SkinPlate = Cast<UAcUiSkinBorder>(Plate))
+		{
+			SkinPlate->SetThinBorder(true);
+		}
 		Plate->SetVisibility(ESlateVisibility::Visible);
 		Frame->AddChild(Plate);
 

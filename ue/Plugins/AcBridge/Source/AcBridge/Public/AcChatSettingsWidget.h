@@ -15,7 +15,10 @@ class UAcUiListRow;
 class UAcUiTextField;
 class UAcUiWindowFrame;
 class UBorder;
+class UScrollBox;
+class USizeBox;
 class UTextBlock;
+class UVerticalBox;
 struct FAcUiPayload;
 
 /**
@@ -54,6 +57,7 @@ public:
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual bool NativeSettleMeasure() override;
 
 private:
 	/** The kind list: a heading per section and a row per kind (ChatSettingsRow0 ...). */
@@ -64,6 +68,8 @@ private:
 	UWidget* BuildCombatOptions();
 	/** The footer: Reset and Reset all, inside the confirmation that asks for Reset all. */
 	UWidget* BuildFooter();
+	/** Apply theme button gap and bottom clearance to the footer actions. */
+	void ApplyFooterSpacing();
 	/** Show the domain's colours: every row's swatch and note, the editor, the footer's buttons. */
 	void Refresh();
 	void HandleRowClicked(UAcUiListRow& Row, const FAcUiPayload& Payload);
@@ -75,9 +81,15 @@ private:
 	void HandleResetAllConfirmed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload);
 	/** The selected kind's colour as its lines are drawn now (the player's, else the theme's). */
 	FColor GetShownColor() const;
+	/** Fit or restore the kind and editor scroll bars' skin painters (returns true when skinning changed). */
+	bool ApplyScrollBarTheme();
 
 	UPROPERTY(Transient) TObjectPtr<UAcChatDomain> Domain = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> Frame = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiWindowFrame> WindowChrome = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> KindsScroll = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> EditorScroll = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UVerticalBox> EditorBox = nullptr;
 	/** One row per kind, in the list's order; RowKinds says which. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiListRow>> KindRows;
 	TArray<EAcChatKind> RowKinds;
@@ -94,5 +106,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ResetAllButton = nullptr;
 	EAcChatKind SelectedKind = EAcChatKind::Speech;
 	bool bSettingsOpen = false;
+	bool bKindsScrollSkinned = false;
+	bool bEditorScrollSkinned = false;
 	FDelegateHandle PresentationRefreshHandle;
 };

@@ -166,6 +166,8 @@ namespace AcTextStyle
 		WindowTitle,
 		/** A tab label in a window's tab strip: the display face. */
 		Tab,
+		/** Chat log rows: always the chat face (sans-serif even when the theme's functional face is serif). */
+		Chat,
 	};
 
 	/**
@@ -199,6 +201,21 @@ namespace AcTextStyle
 	ACBRIDGE_API FSlateFontInfo Font(EAcTextRole Role, int32 Size = 0);
 
 	/**
+	 * Apply the current theme's drop shadow for Role on Surface (1,1 dark shadow when enabled by the
+	 * theme's `text` group, cleared otherwise). Shell never adds a theme shadow.
+	 */
+	ACBRIDGE_API void ApplyTextShadow(
+		UTextBlock* Block, EAcTextRole Role, EAcTextSurface Surface = EAcTextSurface::Hud);
+
+	/**
+	 * #8689: vertical nudge (layout units, +Y down) that centres Quattrocento's 0.66 em capital
+	 * height inside a single-line box Slate centred on the font's full ascender+descender line box
+	 * (ACUI standards/03_text.md:32, guide/05_text.md:21-27). Zero when the active theme is not
+	 * set in Quattrocento, so Mattekar and Classic are completely unchanged.
+	 */
+	ACBRIDGE_API float CapHeightOffsetY(const FSlateFontInfo& Font);
+
+	/**
 	 * Adopt a text block the caller constructed itself, so a later Text Scale or
 	 * contrast change repaints it. MakeText does this for you; HUD panels that build
 	 * their own blocks call this instead.
@@ -228,11 +245,12 @@ namespace AcTextStyle
 
 	/**
 	 * Framed panel: gold-hairline border over a panel fill. Returns the border, whose
-	 * content the caller sets.
+	 * content the caller sets. Class: a UBorder subclass to make (UAcUiSkinPanel for a
+	 * card a skin dresses as a window).
 	 */
 	ACBRIDGE_API UBorder* MakePanel(
 		UWidgetTree* Tree, FName Name, const FLinearColor& Fill,
-		const FMargin& Padding);
+		const FMargin& Padding, UClass* Class = nullptr);
 
 	/** A one-pixel horizontal accent rule. */
 	ACBRIDGE_API UBorder* MakeRule(UWidgetTree* Tree, FName Name);

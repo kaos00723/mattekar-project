@@ -5,6 +5,10 @@
 
 #include "AcUiTextArea.generated.h"
 
+class SMultiLineEditableTextBox;
+class FSlateWindowElementList;
+enum class ESlateDrawEffect : uint8;
+
 /**
  * ADR 0046 P3 kit: the multi-line text area (notes, a letter). It paints itself from the theme as
  * the text field does (the well control.fieldFill with a control.fieldEdge hairline, a 2 px
@@ -34,6 +38,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Text Area")
 	EAcUiSurface GetSurface() const { return Surface; }
 
+	/** #8714: draw this area's scroll bar with the skin's chain bar (e.g. an item's inscription), when skinned. */
+	void SetUseChainScrollBar(bool bInUseChainScrollBar);
+	bool UsesChainScrollBar() const { return bUseChainScrollBar; }
+	/** True when an internal Slate scroll bar carries an active skin painter (tests). */
+	bool IsScrollBarSkinFitted() const;
+	/** #8689: true when the active skin paints the input well behind this area. */
+	bool IsSkinDrawn() const;
+
 	/**
 	 * Show InText while the player may be typing: the caret keeps its line and column (clamped to the new
 	 * text). The area hands its text back with Windows line ends, so text that differs only in those is
@@ -61,9 +73,16 @@ protected:
 private:
 	/** Paint the well, its edges, the text and the scroll bar from the current theme and contrast. */
 	void ApplyTheme();
+	/** #8689: paint the active skin's input well over Box's paint geometry. */
+	int32 PaintSkinWell(const SMultiLineEditableTextBox& Box, FSlateWindowElementList& OutDrawElements,
+		int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint) const;
+	/** Fit or silence the skin scroll bar painter on the internal Slate scroll bars. */
+	void SyncScrollBars(bool bSkinScroll);
 
 	UPROPERTY(EditAnywhere, Category = "Text Area", meta = (AllowPrivateAccess = "true"))
 	EAcUiSurface Surface = EAcUiSurface::Panel;
 
 	FDelegateHandle PresentationRefreshHandle;
+	bool bUseChainScrollBar = false;
+	bool bScrollBarSkinned = false;
 };

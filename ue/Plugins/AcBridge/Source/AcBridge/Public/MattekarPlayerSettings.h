@@ -363,7 +363,7 @@ public:
 	bool IsSeasonsNoticeSeen() const { return bSeasonsNoticeSeen; }
 	/** #7636: the interface theme (an unknown value is Mattekar). */
 	EAcUiStyle GetUiStyle() const;
-	/** #8689: the ACUI theme's Background Color (an unknown value is Umber). */
+	/** #8689: the ACUI theme's Background Color (an unknown value is Oxblood). */
 	EAcUiGround GetAcuiGround() const;
 	EAcBiomeDressingQuality GetBiomeDressingQuality() const { return BiomeDressingQuality; }
 	EAcWaterQuality GetWaterQuality() const { return WaterQuality; }
@@ -379,6 +379,7 @@ public:
 	EAcWorldTooltipAnchor GetWorldTooltipAnchor() const { return WorldTooltipAnchor; }
 	EAcChatFontSize GetOriginalViewChatFontSize() const { return OriginalViewChatFontSize; }
 	bool GetItemTooltipComparison() const { return bItemTooltipComparison; }
+	bool GetExaminePreview() const { return bExaminePreview; }
 	bool GetColorItemsByCantrip() const { return bColorItemsByCantrip; }
 	bool GetRecklessnessOnMissile() const { return bRecklessnessOnMissile; }
 	EAcExamineSpellDescriptions GetExamineSpellDescriptions() const { return ExamineSpellDescriptions; }
@@ -473,6 +474,7 @@ public:
 	void SetWorldTooltipAnchor(EAcWorldTooltipAnchor Value) { WorldTooltipAnchor = Value; }
 	void SetOriginalViewChatFontSize(EAcChatFontSize Value) { OriginalViewChatFontSize = Value; }
 	void SetItemTooltipComparison(bool bValue) { bItemTooltipComparison = bValue; }
+	void SetExaminePreview(bool bValue) { bExaminePreview = bValue; }
 	void SetColorItemsByCantrip(bool bValue) { bColorItemsByCantrip = bValue; }
 	void SetRecklessnessOnMissile(bool bValue) { bRecklessnessOnMissile = bValue; }
 	void SetExamineSpellDescriptions(EAcExamineSpellDescriptions Value) { ExamineSpellDescriptions = Value; }
@@ -603,9 +605,9 @@ private:
 	 * retired Colorful), is Mattekar. A saved 3 is kept where ACUI is not offered (AcUiTheme::IsStyleAvailable). */
 	UPROPERTY(Config)
 	uint8 UiStyle = 0;
-	/** #8689: EAcUiGround's value, the ACUI theme's Background Color; an unknown value is Umber. */
+	/** #8689: EAcUiGround's value, the ACUI theme's Background Color (default 3 = Oxblood; unknown is Oxblood). */
 	UPROPERTY(Config)
-	uint8 AcuiGround = 0;
+	uint8 AcuiGround = 3;
 
 	UPROPERTY(Config)
 	EAcBiomeDressingQuality BiomeDressingQuality = EAcBiomeDressingQuality::High;
@@ -664,6 +666,11 @@ private:
 	// off by default, so a profile written before the key shows none.
 	UPROPERTY(Config)
 	bool bItemTooltipComparison = false;
+
+	// #8701, additive: Interface > Experimental's Examine Preview, the target's Examine details showing the object in
+	// 3D as retail's examine panel does; off by default while its lighting is worked on (#8728).
+	UPROPERTY(Config)
+	bool bExaminePreview = false;
 
 	// #8221, additive: Interface > Experimental's Color Items by Cantrip, off by default, so a profile written before
 	// the key marks nothing.

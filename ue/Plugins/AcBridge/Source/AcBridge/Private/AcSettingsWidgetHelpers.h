@@ -21,6 +21,15 @@ namespace AcSettingsWidgetPrivate
 		bool bCaption = false);
 	UTextBlock* MakeRowLabel(UWidgetTree* Tree, FName Name, const FText& Label);
 	/**
+	 * #8689: ACUI uses Title Case, never ALL CAPS (standards/03_text.md:38). Returns Source verbatim under
+	 * Mattekar and Classic, and converts all-caps headings to Title Case under ACUI (keeping acronyms like HUD/3D).
+	 */
+	FText FormatHeadingText(const FText& Source);
+	/** Set Block's displayed heading text for the active theme and track it for live theme switches. */
+	void RegisterHeadingText(UTextBlock* Block, const FText& Canonical);
+	/** Re-apply every tracked Settings/System Menu title and section heading after a theme switch. */
+	void RefreshHeadingTexts();
+	/**
 	 * A plain section heading over a group of a page's rows (#2534), in Graphics' ADVANCED QUALITY style: the
 	 * heading face, never collapsible. The first child of a page sits at its top; any other has room above it.
 	 */

@@ -966,11 +966,20 @@ void UAcCraftingWidget::ApplyHistory()
 void UAcCraftingWidget::ApplyTheme()
 {
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
-	for (UScrollBox* Scroll : {SlotScroll.Get(), HistoryScroll.Get()})
+	// #8689: the salvage slots wear the skin's chain bar, as ACUI's item lists do.
+	if (SlotScroll != nullptr)
 	{
-		if (Scroll != nullptr)
+		AcUiKitStyle::ApplyScrollBar(*SlotScroll, bHighContrast, EAcUiSurface::Panel, EAcUiScrollLook::Chain);
+	}
+	if (HistoryScroll != nullptr)
+	{
+		AcUiKitStyle::ApplyScrollBar(*HistoryScroll, bHighContrast);
+	}
+	if (ClearButton != nullptr)
+	{
+		if (UHorizontalBoxSlot* ClearSlot = Cast<UHorizontalBoxSlot>(ClearButton->Slot))
 		{
-			AcUiKitStyle::ApplyScrollBar(*Scroll, bHighContrast);
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), 0.0f));
 		}
 	}
 }
@@ -1035,6 +1044,7 @@ TSharedRef<SWidget> UAcCraftingWidget::RebuildWidget()
 		// The header's settings button: Salvage Multiple, in Settings (its owner).
 		SettingsButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("CraftingSettings"));
 		SettingsButton->SetRole(EAcUiButtonRole::Icon);
+		SettingsButton->SetSkinSign(TEXT("sym_settings_xs"));
 		SettingsButton->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Salvage settings"));
 		SettingsButton->OnClicked.AddUniqueDynamic(this, &UAcCraftingWidget::HandleSettingsClicked);
 		SettingsButton->AddChild(AcInventoryHelpers::MakeSettingsGlyph(Tree, TEXT("Crafting")));
@@ -1107,7 +1117,7 @@ TSharedRef<SWidget> UAcCraftingWidget::RebuildWidget()
 		ClearButton->OnPayloadClicked().AddUObject(this, &UAcCraftingWidget::HandleClearClicked);
 		if (UHorizontalBoxSlot* ClearSlot = Actions->AddChildToHorizontalBox(ClearButton))
 		{
-			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitMetrics::ConfirmationButtonGap, 0.0f));
+			ClearSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiKitStyle::ButtonGap(), 0.0f));
 			ClearSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		SubmitButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("CraftingSubmit"));

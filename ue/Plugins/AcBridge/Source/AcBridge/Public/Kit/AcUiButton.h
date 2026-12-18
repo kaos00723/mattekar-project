@@ -169,6 +169,28 @@ public:
 
 	bool IsTitleBarControl() const { return bTitleBarControl; }
 
+	/**
+	 * #8689: compact/low plated button (e.g. a keybind cell): under a theme with `size.buttonLowHeight`
+	 * (ACUI's 24 px button_*_low), uses that height with no buttonMinWidth floor. No effect on Mattekar or Classic.
+	 */
+	void SetLow(bool bInLow);
+	bool IsLow() const { return bLow; }
+
+	/**
+	 * #8689: the skin family a glyph button draws from while a skin has it (the frame's close is winbtn_close, a
+	 * stepper's arrows stepper_down and stepper_up), in place of its role's (a gem, or a title-bar control's plain
+	 * winbtn). bArtCarriesGlyph: the picture draws the glyph, so the label is not drawn over it. None returns the
+	 * button to its role's. Under a theme without the family the button keeps its own look. C++ only.
+	 */
+	void SetSkinFamily(FName Family, bool bArtCarriesGlyph, int32 RepeatCount = 1);
+	/**
+	 * #8689: the sign a gem shows (an ACUI sym_ family, its on picture while toggled, at half strength while disabled),
+	 * drawn over the gem in place of the label while the skin has it. None: the label shows. C++ only.
+	 */
+	void SetSkinSign(FName SignFamily);
+	/** A skin's piece draws the button now in place of its own plates (ApplyTheme). */
+	bool IsSkinDrawn() const { return bSkinDrawn; }
+
 	/** Classic lights this button's middle under the pointer (#7687: it is drawn on bar art). */
 	bool HasHoverGlow() const { return bHoverGlow; }
 
@@ -197,6 +219,10 @@ private:
 	void ApplyTheme();
 	/** The light Classic adds over the button's middle under the pointer, while it has one (bHoverGlow). */
 	TOptional<FLinearColor> HoverGlowLight() const;
+	/** #8689: what the skin in effect draws this button from (FAcUiButtonSkin::EKind::None: its own plates). */
+	struct FAcUiButtonSkin ResolveSkin() const;
+	/** Theme-driven minimum desired box size (0 per axis when the theme sets none). */
+	FVector2f ComputeThemeMinBoxSize(const struct FAcUiButtonSkin& Skin) const;
 	/** Give the built Slate button the accessible label (or its default, the label). */
 	void ApplyAccessibleLabel();
 
@@ -248,10 +274,22 @@ private:
 	bool bShowsShellFocus = false;
 	/** A window's title-bar control (SetTitleBarControl). */
 	bool bTitleBarControl = false;
+	/** Low/compact plated button variant (SetLow). */
+	bool bLow = false;
 	/** Classic draws this title-bar control on its bar art now (ApplyTheme), so the button keeps its square. */
 	bool bClassicTitleBarArt = false;
+	/** A themed title-bar glyph control keeps the 24x24 square even when its skin piece is unavailable. */
+	bool bThemedTitleBarGlyph = false;
 	/** Classic's rollover light over the middle of a button on bar art (ApplyTheme; SAcUiPlateButton draws it). */
 	bool bHoverGlow = false;
+	/** SetSkinFamily's family, whether its art carries the glyph, and how many side-by-side copies to draw. */
+	FName SkinFamily;
+	bool bSkinArtCarriesGlyph = false;
+	int32 SkinRepeatCount = 1;
+	/** SetSkinSign's sign. */
+	FName SkinSign;
+	/** A skin draws the button now (ApplyTheme). */
+	bool bSkinDrawn = false;
 	/** The tooltip's own words (SetTooltip); empty, the accessible label. */
 	FText TooltipText;
 	/** The tooltip fits its words (SetTooltip). */

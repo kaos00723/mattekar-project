@@ -97,14 +97,14 @@ bool FAcUiDockingUndockPersistsDetachedTest::RunTest(const FString& Parameters)
 	Fixture.Settle();
 	const FAcLayoutEntry* Sized = Profiles.Find(GTray);
 	TestTrue(TEXT("the resized tray stays docked"), Fixture.Dock(GTray).bDocked);
-	// Docked at 1080p the tray is at its 150 minimum above the combat cluster (ADR 0046 P4-1): the grip's
-	// 10 down saves 160, and docking keeps it at 150 for this session.
-	const FVector2D OwnSize(720.0, 160.0);
+	// Docked at 1080p the tray is at its 120 minimum above the combat cluster (#8710, ADR 0046 P4-1): the grip's
+	// 10 down saves 130, and docking keeps it at 120 for this session.
+	const FVector2D OwnSize(720.0, 130.0);
 	TestTrue(FString::Printf(TEXT("its entry is its size only: %s"), Sized != nullptr ? *Sized->Size.ToString() : TEXT("none")),
 		Sized != nullptr && Sized->bHasSize && Sized->Size.Equals(OwnSize, 0.5) && !Sized->bHasAnchor &&
 		!Sized->bHasDetached);
 	TestTrue(FString::Printf(TEXT("docked at that width, %s"), *Describe(Fixture.TrayRect())),
-		Fixture.TrayRect().GetSize().Equals(FVector2D(720.0, 150.0), 0.5) &&
+		Fixture.TrayRect().GetSize().Equals(FVector2D(720.0, 120.0), 0.5) &&
 		FMath::IsNearlyEqual(Fixture.TrayRect().Max.X, Fixture.InventoryRect().Max.X, 0.05) &&
 		FMath::IsNearlyEqual(Fixture.TrayRect().Min.Y, Fixture.InventoryRect().Max.Y, 0.05));
 

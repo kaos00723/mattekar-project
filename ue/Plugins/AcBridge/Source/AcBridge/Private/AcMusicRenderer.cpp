@@ -33,9 +33,9 @@ namespace
 static int32 GetInteriorScore(const FAcMusicParameters& Score);
 
 // Which rotation (EAcMusicRotation) Score's pieces take turns in, or -1 when they don't: Grassland,
-// Highlands, Forest, Desert and Snow (Music card 104), the Northern Direlands canyon, Citadel,
-// Cavern, Delve, the generic dungeon and the hive (Music card 105), and the three town cultures
-// (Music card 109).
+// Highlands, Forest, Desert, Snow and Marsh (Music card 104), the Northern Direlands canyon,
+// Citadel, Cavern, Delve, Ancient, the generic dungeon and the hive (Music card 105), and the
+// three town cultures (Music card 109).
 static int32 GetMusicRotation(const FAcMusicParameters& Score)
 {
 	const EAcMusicScoreSource Source = ResolveAcMusicScoreSource(Score);
@@ -57,6 +57,10 @@ static int32 GetMusicRotation(const FAcMusicParameters& Score)
 		{
 			return static_cast<int32>(EAcMusicRotation::Delve);
 		}
+		if (Score.Interior == EAcMusicInterior::Ancient)
+		{
+			return static_cast<int32>(EAcMusicRotation::Ancient);
+		}
 		const int32 Interior = GetInteriorScore(Score);
 		return Interior == 0 ? static_cast<int32>(EAcMusicRotation::StoneBelow)
 			: Interior == 1 ? static_cast<int32>(EAcMusicRotation::ResinDark) : -1;
@@ -77,7 +81,8 @@ static int32 GetMusicRotation(const FAcMusicParameters& Score)
 	return static_cast<int32>(Score.Biome == EAcMusicBiome::Grassland ? EAcMusicRotation::Grassland
 		: Score.Biome == EAcMusicBiome::Forest ? EAcMusicRotation::Forest
 		: Score.Biome == EAcMusicBiome::Desert ? EAcMusicRotation::Desert
-		: Score.Biome == EAcMusicBiome::Snow ? EAcMusicRotation::Snow : EAcMusicRotation::Highlands);
+		: Score.Biome == EAcMusicBiome::Snow ? EAcMusicRotation::Snow
+		: Score.Biome == EAcMusicBiome::Marsh ? EAcMusicRotation::Marsh : EAcMusicRotation::Highlands);
 }
 
 static FAcMusicMeter GetMusicMeter(const FAcMusicParameters& Score, int32 VenuePiece, int32 LandscapeTrack)
@@ -106,7 +111,7 @@ static FAcMusicMeter GetMusicMeter(const FAcMusicParameters& Score, int32 VenueP
 		}
 		return {};
 	}
-	if (Source == EAcMusicScoreSource::Biome && Score.Biome == EAcMusicBiome::Marsh)
+	if (Source == EAcMusicScoreSource::Biome && Score.Biome == EAcMusicBiome::Marsh && LandscapeTrack == 0)
 	{
 		return {9, 150, AcMarshStatementBars, AcMarshStatementBars * 5, AcMarshMusicBars, AcMarshPieceBars};
 	}
@@ -504,7 +509,16 @@ void FAcMusicRenderer::AddAmbientScore(uint64 Bar, int32 Eighth)
 			default: AddDelveScore(Bar, Eighth); break;
 			}
 			return;
-		case EAcMusicInterior::Ancient: AddAncientScore(Bar, Eighth); return;
+		case EAcMusicInterior::Ancient:
+			switch (LandscapeTrack)
+			{
+			case 1: AddAncientYalainCloister(Bar, Eighth); break;
+			case 2: AddAncientSunkenReliquary(Bar, Eighth); break;
+			case 3: AddAncientFalatacotProcession(Bar, Eighth); break;
+			case 4: AddAncientObsidianSteps(Bar, Eighth); break;
+			default: AddAncientScore(Bar, Eighth); break;
+			}
+			return;
 		case EAcMusicInterior::Sewer: AddSewerScore(Bar, Eighth); return;
 		case EAcMusicInterior::Forge: AddForgeScore(Bar, Eighth); return;
 		default: break;
@@ -678,7 +692,13 @@ void FAcMusicRenderer::AddAmbientScore(uint64 Bar, int32 Eighth)
 	}
 	if (ScoreParameters.Biome == EAcMusicBiome::Marsh)
 	{
-		AddMarshScore(Bar, Eighth);
+		switch (LandscapeTrack)
+		{
+		case 1: AddMarshMistyBayou(Bar, Eighth); break;
+		case 2: AddMarshReedAndLantern(Bar, Eighth); break;
+		case 3: AddMarshBoglandTrail(Bar, Eighth); break;
+		default: AddMarshScore(Bar, Eighth); break;
+		}
 		return;
 	}
 	if (ScoreParameters.Biome == EAcMusicBiome::Snow)

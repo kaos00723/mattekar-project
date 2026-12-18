@@ -215,12 +215,16 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 	}
 	FirstPageButton = MakeGlyphButton(Tree, TEXT("JournalFirstPage"), TEXT("<<"),
 		NSLOCTEXT("MattekarJournal", "FirstPage", "First page"));
+	FirstPageButton->SetSkinFamily(TEXT("page_arrow_left"), true, 2);
 	PreviousPageButton = MakeGlyphButton(Tree, TEXT("JournalPreviousPage"), TEXT("<"),
 		NSLOCTEXT("MattekarJournal", "PreviousPage", "Previous page"));
+	PreviousPageButton->SetSkinFamily(TEXT("page_arrow_left"), true);
 	NextPageButton = MakeGlyphButton(Tree, TEXT("JournalNextPage"), TEXT(">"),
 		NSLOCTEXT("MattekarJournal", "NextPage", "Next page"));
+	NextPageButton->SetSkinFamily(TEXT("page_arrow_right"), true);
 	LastPageButton = MakeGlyphButton(Tree, TEXT("JournalLastPage"), TEXT(">>"),
 		NSLOCTEXT("MattekarJournal", "LastPage", "Last page"));
+	LastPageButton->SetSkinFamily(TEXT("page_arrow_right"), true, 2);
 	AddButton(*NavigationRow, *FirstPageButton);
 	AddButton(*NavigationRow, *PreviousPageButton);
 	PageNumberText = MakeText(Tree, TEXT("JournalPageNumber"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Body, false);

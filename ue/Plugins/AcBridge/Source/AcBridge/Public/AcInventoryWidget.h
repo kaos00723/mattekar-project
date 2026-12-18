@@ -328,6 +328,8 @@ public:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	/** #8710: collapsed Equipment allows shrinking to the registry minimum; open keeps at least one grid row. */
+	FVector2D GetEffectiveResizeMinimumSize() const override;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -934,6 +936,10 @@ private:
 	int32 GridColumns = 7;
 	/** The column count the grid's slots were last placed in. */
 	int32 LastGridColumns = 7;
+	/** #8710: measured non-grid vertical chrome (title bar, doll, toolbar, caption, footer) from the last settle pass. */
+	float LastMeasuredOverhead = 0.0f;
+	/** #8710: temporary minimum height while stepping out of a 0px squished viewport until LastMeasuredOverhead is measured. */
+	float UnmeasuredMinFloor = 0.0f;
 	FString SearchText;
 	FAcUiInventoryTransferRequest PendingTransferRequest;
 	/** #2301: the stack the pending "how many" question names (Kind None: no such question). */

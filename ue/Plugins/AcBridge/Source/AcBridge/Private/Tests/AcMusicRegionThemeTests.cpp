@@ -116,12 +116,12 @@ bool FAcMusicRegionThemePlaysTest::RunTest(const FString&)
 		Renderer.Render(Buffer, 800);
 	}
 	TestEqual(TEXT("and an audition's chosen theme from the next bar"), Renderer.GetDiagnostics().Theme, Forced);
-	// Marsh's pieces don't rotate tracks (Grassland's, Highlands', Forest's, Desert's and Snow's do: AcMusicLandscapeTrackTests.cpp).
+	// Coast's pieces don't rotate tracks (Grassland's, Highlands', Forest's, Desert's, Snow's and Marsh's do: AcMusicLandscapeTrackTests.cpp).
 	FAcMusicRenderer Plain(8000);
-	FAcMusicParameters Marsh{};
-	Marsh.bActive = true;
-	Marsh.Biome = EAcMusicBiome::Marsh;
-	Plain.SetParameters(Marsh);
+	FAcMusicParameters Coast{};
+	Coast.bActive = true;
+	Coast.Biome = EAcMusicBiome::Coast;
+	Plain.SetParameters(Coast);
 	Plain.Render(Buffer, 800);
 	TestEqual(TEXT("Outside the named regions and rotating biomes no theme is reported"), Plain.GetDiagnostics().Theme, -1);
 	return true;

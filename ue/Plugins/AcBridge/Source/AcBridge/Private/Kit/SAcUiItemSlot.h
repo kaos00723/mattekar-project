@@ -72,6 +72,16 @@ struct FAcUiItemSlotSlatePaint
 	bool bLootUnexamined = false;
 	bool bLootGlow = false;
 	FLinearColor LootColor = FLinearColor::Transparent;
+	/**
+	 * #8689: the interface skin's slot family the tile stands on (AcUiSkinSlot: slot_empty, slot_filled or slot_equip;
+	 * None: the kit's own well, hover wash and selection ring), and the states its picture follows: slot_drop in its
+	 * place while a dragged item would land here, else slot_selected while selected, else the family's hover (or held,
+	 * while pressed) picture. Its marks draw from the skin too (mark_protected) and its count takes the skin's shadow.
+	 */
+	FName SkinSlot;
+	bool bSkinHovered = false;
+	bool bSkinSelected = false;
+	bool bSkinDrop = false;
 };
 
 /**
@@ -102,6 +112,16 @@ private:
 	void InvalidateTile();
 	/** The throbber's step: a repaint, until the art stops loading. */
 	EActiveTimerReturnType StepThrobber(double CurrentTime, float DeltaTime);
+	/** The count in the trailing bottom corner of the tile at TileAt, Tile wide, on Layer + 1 and + 2; bSkinned, in the skin's style. */
+	void PaintCount(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+		const FVector2f& TileAt, float Tile, bool bRightToLeft, bool bSkinned, const FLinearColor& Tint) const;
+	/** The favourite star and protected padlock discs on the tile at TileAt, Tile wide, clear of any ACUI key badge. */
+	void PaintMarks(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+		const FVector2f& TileAt, float Tile, bool bRightToLeft, bool bSkinned, bool bHasProtectedMark,
+		const FLinearColor& Tint) const;
+	/** The hotkey label on the tile at TileAt, Tile wide, on Layer + 2 and + 3; bSkinned draws ACUI's backed top-right badge. */
+	void PaintKeyLabel(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 Layer,
+		const FVector2f& TileAt, float Tile, bool bRightToLeft, bool bSkinned, const FLinearColor& Tint) const;
 
 	FAcUiItemSlotSlatePaint Paint;
 	/** SetPaint's repaint target, if any. */

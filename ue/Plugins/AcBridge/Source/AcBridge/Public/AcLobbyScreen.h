@@ -18,6 +18,7 @@ class UBorder;
 class UHorizontalBox;
 class UImage;
 class UScrollBox;
+class USizeBox;
 class UTextBlock;
 class UVerticalBox;
 class UWidget;
@@ -72,13 +73,18 @@ protected:
 private:
 	friend class FAcLobbyScreenLayoutTest;
 	friend class FAcLobbyScreenBrowseOrderTest;
+	friend class FAcUiKitSkinRemainingScrollBoxesTest;
 
 	void BuildLayout();
 	UVerticalBox* BuildFrame();
 	/** #7714: the Codex block (the emblem, the wordmark, the tagline) in its own column, as character select's. */
 	void BuildBrand(UHorizontalBox& Columns);
-	/** The backdrop map's tint and the kicker's tracking, again after every presentation change. */
+	/** The backdrop map's tint, the kicker's tracking and the scroll bars, again after every presentation change. */
 	void PaintCodexSurfaces();
+	/** Fit or restore every lobby scroll bar's skin painter (returns true when skinning changed). */
+	bool ApplyScrollBarTheme();
+	/** Step BrowseHeader in by BrowseList's scroll bar room so its columns stand over the rows'. */
+	void AlignBrowseHeader();
 	/** The dimmed map of Dereth behind the frame, when the pre-world art is installed. */
 	void ApplyBackdropArt();
 	/** The community list's columns, shared by its rows and the header over them. */
@@ -163,6 +169,8 @@ private:
 	UFUNCTION()
 	void HandleQuit();
 
+	/** Keep the Play page's account stack scrolling and stack narrow server rows when tight (UI/Text 1.5). */
+	void UpdateResponsivePlayLayout();
 	/** The pooled row Index of a list, made on first use (named <Prefix><Index>). */
 	UAcUiListRow* FindOrAddRow(UScrollBox& List, TArray<TObjectPtr<UAcUiListRow>>& Pool, const TCHAR* Prefix,
 		int32 Index, const TArray<FAcUiListColumn>& Columns);
@@ -187,7 +195,14 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UScrollBox> PlayList = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiListRow>> PlayRows;
 	UPROPERTY(Transient) TObjectPtr<UAcUiStateBlock> PlayEmpty = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UVerticalBox> PlayDetailBody = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> PlayDetailScroll = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> PlayDetail = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UWidget> PlayFooterRule = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> PlayOptionsFrame = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> PlayOptionsScroll = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UVerticalBox> PlayOptionsBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> PlaySizeBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PlayName = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PlayEndpoint = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PlayDescription = nullptr;
@@ -258,6 +273,11 @@ private:
 	/** The server the form edits; empty for a new one. */
 	FString EditServerId;
 	FString EditAccountId;
+	UPROPERTY(Transient) TArray<TObjectPtr<UScrollBox>> LobbyScrolls;
 	FString ShownStatus;
 	bool bFocusPending = true;
+	bool bScrollBarsSkinned = false;
+	bool bStackPlayRows = false;
+	bool bStackServersRows = false;
+	float AppliedPlayOptionsMaxHeight = -1.0f;
 };

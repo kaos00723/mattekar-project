@@ -2,8 +2,11 @@
 
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/SAcUiSkinPaint.h"
 
 #include "Input/Events.h"
 #include "Internationalization/Culture.h"
@@ -189,11 +192,40 @@ TSharedRef<SWidget> UAcUiTextField::RebuildWidget()
 					]
 				];
 		}
+		const TWeakPtr<SEditableTextBox> WeakBox = MyEditableTextBlock;
 		MyEditableTextBlock->SetContent(
 			SNew(SOverlay)
 			+ SOverlay::Slot()
 			[
-				Row
+				// #8689: the skin's well over the whole box, under the text, at its density with its glow.
+				SNew(SAcUiSkinPaint)
+				.Paint([WeakThis, WeakBox](const SWidget&, const FGeometry&, FSlateWindowElementList& OutDrawElements,
+					int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint)
+				{
+					const UAcUiTextField* Field = WeakThis.Get();
+					const TSharedPtr<SEditableTextBox> Box = WeakBox.Pin();
+					return Field && Box ? Field->PaintSkinWell(*Box, OutDrawElements, LayerId, Effect, Tint) : LayerId;
+				})
+			]
+			+ SOverlay::Slot()
+			[
+				SNew(SBox)
+				.MinDesiredHeight(MakeAttributeLambda([WeakThis]() -> FOptionalSize
+				{
+					const UAcUiTextField* Field = WeakThis.Get();
+					if (Field == nullptr || Field->Surface == EAcUiSurface::Vellum)
+					{
+						return FOptionalSize();
+					}
+					const FAcUiThemeSizes& Sizes = AcUiTheme::Get().Refs.Size;
+					static const FName StepperField(TEXT("stepper_field"));
+					const float Height = Field->SkinFamily == StepperField ? Sizes.InputLowHeight : Sizes.InputHeight;
+					return Height > 0.0f ? FOptionalSize(Height) : FOptionalSize();
+				}))
+				.VAlign(VAlign_Center)
+				[
+					Row
+				]
 			]
 			+ SOverlay::Slot()
 			.HAlign(HAlign_Fill)
@@ -274,12 +306,59 @@ void UAcUiTextField::ApplyRole()
 		? FOnKeyChar::CreateStatic(&AcUiTextFieldRefuseNonDigit) : FOnKeyChar());
 }
 
+void UAcUiTextField::SetSkinFamily(FName Family)
+{
+	SkinFamily = Family;
+	ApplyTheme();
+}
+
+FName UAcUiTextField::GetSkinFamilyInUse() const
+{
+	static const FName Input(TEXT("input"));
+	return SkinFamily.IsNone() ? Input : SkinFamily;
+}
+
+bool UAcUiTextField::IsSkinDrawn() const
+{
+	return Surface != EAcUiSurface::Vellum && AcUiKitSkin::HasFamily(GetSkinFamilyInUse());
+}
+
+int32 UAcUiTextField::PaintSkinWell(const SEditableTextBox& Box, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+	ESlateDrawEffect Effect, const FLinearColor& Tint) const
+{
+	if (!IsSkinDrawn())
+	{
+		return LayerId;
+	}
+	// Held while typed in; a read-only field draws the family's disabled piece where it has one.
+	const bool bEnabled = Box.IsEnabled() && !GetIsReadOnly();
+	const AcUiSkin::FPiece* Piece = AcUiSkin::Find(GetSkinFamilyInUse(), AcUiKitSkin::HeldState(
+		AcUiKitSkin::GetInteraction(bEnabled, Box.HasKeyboardFocus(), Box.IsHovered())));
+	if (Piece)
+	{
+		const FGeometry& Geometry = Box.GetPaintSpaceGeometry();
+		AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector,
+			FVector2f(Geometry.GetLocalSize()), Effect, Tint);
+	}
+	return LayerId;
+}
+
 void UAcUiTextField::ApplyTheme()
 {
 	const AcUiKitStyle::FTextFieldPaint Paint = AcUiKitStyle::ResolveTextField(AcUiPresentation::IsHighContrast(),
 		Surface);
 	const FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
-	SetWidgetStyle(AcUiKitStyle::MakeTextFieldStyle(Paint, Font));
+	FEditableTextBoxStyle Style = AcUiKitStyle::MakeTextFieldStyle(Paint, Font);
+	if (IsSkinDrawn())
+	{
+		// #8689: the box's painter draws the skin's well (PaintSkinWell); its own ground draws nothing.
+		const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
+		Style.SetBackgroundImageNormal(None);
+		Style.SetBackgroundImageHovered(None);
+		Style.SetBackgroundImageFocused(None);
+		Style.SetBackgroundImageReadOnly(None);
+	}
+	SetWidgetStyle(Style);
 	// UEditableTextBox::SetWidgetStyle hands Slate the ARGUMENT's address, here a temporary, which
 	// the box would read again on its next font sync (a crash on a live contrast toggle). Point it
 	// back at the widget's own copy, as AcTextStyle does for the shell's text boxes.

@@ -9,6 +9,9 @@ class UAcRetailUiDomain;
 class UAcServerDialogDomain;
 class UAcUiButton;
 class UBorder;
+class UHorizontalBox;
+class UScrollBox;
+class USizeBox;
 class UTextBlock;
 
 /**
@@ -51,6 +54,10 @@ public:
 	UAcUiButton* GetAcceptButton() const { return AcceptButton; }
 	UAcUiButton* GetDeclineButton() const { return DeclineButton; }
 	UTextBlock* GetDialogText() const { return DialogText; }
+	UBorder* GetPlate() const { return Plate; }
+	UScrollBox* GetDialogScroll() const { return DialogScroll; }
+	/** Bound the plate height and anchor position to ViewportSize (layout units) so tall notices scroll instead of clipping. */
+	void UpdateViewportBounds(const FVector2D& ViewportSize);
 	/** The plate holds the pointer from the world (a HUD pointer blocker) now. */
 	bool IsPointerBlockerRegisteredForTesting() const;
 
@@ -67,6 +74,8 @@ private:
 	void SyncPointerBlocker();
 	/** Put the text and the buttons' words on a built tree (an unchanged dialog is not set again). */
 	void ApplyDialog();
+	/** Update plate padding and button spacing from the active theme's `size` tokens. */
+	void ApplyThemeSpacing();
 	UFUNCTION()
 	void HandleAccept();
 	UFUNCTION()
@@ -77,7 +86,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Plate = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> WidthBox = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> TextBox = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UScrollBox> DialogScroll = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> DialogText = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> ButtonsRow = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiButton> AcceptButton = nullptr;
 	UPROPERTY(Transient)

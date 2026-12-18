@@ -316,6 +316,11 @@ struct ACBRIDGE_API FAcUiThemeFaces
 	 */
 	UPROPERTY() FString Functional = TEXT("firaSans");
 	/**
+	 * Optional chat-log face: sans-serif (`firaSans` or `roboto`) so a serif functional face (ACUI's
+	 * Quattrocento) never turns chat rows serif. Empty inherits Functional.
+	 */
+	UPROPERTY() FString Chat;
+	/**
 	 * Size multiplier while `roboto` is the functional face, applied with Text Scale before any
 	 * rounding, so faces with different proportions read at the same size. 0.5 to 2.
 	 */
@@ -323,6 +328,8 @@ struct ACBRIDGE_API FAcUiThemeFaces
 	/** As robotoSizeScale, while `firaSans` (the default) is the functional face (it sets smaller than Roboto). */
 	UPROPERTY() float FiraSansSizeScale = 1.06f;
 
+	/** The size multiplier for FaceId (1 for a face with no scale field). */
+	float SizeScaleFor(const FString& FaceId) const;
 	/** The size multiplier for a face in the functional slot (1 for a face with no field). */
 	float FunctionalSizeScale() const;
 };
@@ -465,6 +472,86 @@ struct ACBRIDGE_API FAcUiThemeLoot
 	UPROPERTY() FAcUiThemeColor Legendary{TEXT("#ff9330"), TEXT("#ffb066")};
 };
 
+/**
+ * (14) One text role's theme override (FAcUiThemeText): point size on in-world surfaces (HUD and
+ * Settings), weight, tracking and drop shadow. Defaults (0 / empty / -1 / false) leave Mattekar's
+ * built-in per-surface table untouched, so Mattekar and Classic stay pixel-identical.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeTextRole
+{
+	GENERATED_BODY()
+
+	/** Default point size on HUD and Settings surfaces (at Text Scale 1.0); 0 keeps the built-in table. */
+	UPROPERTY() float Size = 0.0f;
+	/** Weight name ("Regular", "Medium", "Bold"); empty keeps the role's built-in weight. */
+	UPROPERTY() FString Weight;
+	/** Tracking in thousandths of an em (40 = 0.04 em); negative keeps the role's built-in tracking. */
+	UPROPERTY() int32 LetterSpacing = -1;
+	/** Drop shadow behind the text (offset 1,1); false draws none. */
+	UPROPERTY() bool bShadow = false;
+};
+
+/**
+ * (14) `text`: per-role type-scale overrides for themes with their own type scale (gvbz's ACUI).
+ * Applies on in-world surfaces (HUD and Settings); Shell (pre-world) keeps its full-screen scale.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeText
+{
+	GENERATED_BODY()
+
+	UPROPERTY() FAcUiThemeTextRole Title;
+	UPROPERTY() FAcUiThemeTextRole Heading;
+	UPROPERTY() FAcUiThemeTextRole Body;
+	UPROPERTY() FAcUiThemeTextRole Caption;
+	UPROPERTY() FAcUiThemeTextRole Button;
+	UPROPERTY() FAcUiThemeTextRole Badge;
+	UPROPERTY() FAcUiThemeTextRole WindowTitle;
+	UPROPERTY() FAcUiThemeTextRole Tab;
+};
+
+/**
+ * (14) `size`: control heights, widths, paddings and gaps in layout units (100% UI scale). 0 keeps
+ * Mattekar's built-in metrics (Kit/AcUiKitMetrics.h), so Mattekar and Classic stay pixel-identical.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeSizes
+{
+	GENERATED_BODY()
+
+	/** Standard plated button height (ACUI button_red / button_grey: 32). */
+	UPROPERTY() float ButtonHeight = 0.0f;
+	/** Standard plated text button minimum width (ACUI: 96). */
+	UPROPERTY() float ButtonMinWidth = 0.0f;
+	/** Plated text button horizontal side padding (ACUI: 16). */
+	UPROPERTY() float ButtonPaddingX = 0.0f;
+	/** Gap between side-by-side buttons (ACUI: 12). */
+	UPROPERTY() float ButtonGap = 0.0f;
+	/** Low plated button height (ACUI button_red_low / button_grey_low: 24). */
+	UPROPERTY() float ButtonLowHeight = 0.0f;
+	/** Gap between prompt text and its buttons (ACUI: 16). */
+	UPROPERTY() float ButtonTextGap = 0.0f;
+	/** Window title bar height (ACUI: 40). */
+	UPROPERTY() float TitleBarHeight = 0.0f;
+	/** Page tab height (ACUI: 34). */
+	UPROPERTY() float TabHeight = 0.0f;
+	/** Standard text input height (ACUI: 32). */
+	UPROPERTY() float InputHeight = 0.0f;
+	/** Compact/low text input height (ACUI: 24). */
+	UPROPERTY() float InputLowHeight = 0.0f;
+	/** Closed dropdown face height (ACUI: 32). */
+	UPROPERTY() float DropdownHeight = 0.0f;
+	/** Dropdown list row height (ACUI: 28). */
+	UPROPERTY() float DropdownRowHeight = 0.0f;
+	/** Context menu row height (ACUI: 28). */
+	UPROPERTY() float MenuRowHeight = 0.0f;
+	/** Standalone question/confirmation horizontal padding (ACUI: 18). */
+	UPROPERTY() float QuestionPaddingX = 0.0f;
+	/** Standalone question/confirmation vertical padding (ACUI: 16). */
+	UPROPERTY() float QuestionPaddingY = 0.0f;
+};
+
 /** The whole file below its `schema`/`version` header. */
 USTRUCT()
 struct ACBRIDGE_API FAcUiThemeSchema
@@ -482,6 +569,8 @@ struct ACBRIDGE_API FAcUiThemeSchema
 	UPROPERTY() FAcUiThemeDamage Damage;
 	UPROPERTY() FAcUiThemeWindows Window;
 	UPROPERTY() FAcUiThemeLoot Loot;
+	UPROPERTY() FAcUiThemeText Text;
+	UPROPERTY() FAcUiThemeSizes Size;
 };
 
 /** Both contrast variants of one token, in linear space. */
@@ -507,6 +596,8 @@ struct ACBRIDGE_API FAcUiResolvedTheme
 	bool bFileLoaded = false;
 	/** The file's `version`; 0 when no file was read. */
 	int32 FileVersion = 0;
+	/** #8689: the documents' top-level `skin` (the art skin windows draw from, AcUiSkin); none for Mattekar's. */
+	FName Skin;
 	/** The references in effect: the file's where it was valid, the defaults elsewhere. */
 	FAcUiThemeSchema Refs;
 	/** Every colour token, resolved. */
@@ -597,7 +688,7 @@ namespace AcUiTheme
 	/** The theme file's `schema` string. */
 	inline constexpr const TCHAR* SchemaName = TEXT("mattekar.ui.theme");
 	/** The schema version this build reads; mods gate on it (UAcUiThemeLibrary). */
-	inline constexpr int32 SchemaVersion = 13;
+	inline constexpr int32 SchemaVersion = 14;
 
 	/** Every colour token this build knows, in schema order (the `face` group is Refs.Face). */
 	ACBRIDGE_API const TArray<FName>& GetTokens();

@@ -298,6 +298,7 @@ UWidget* UAcInventoryWidget::BuildHeaderActions()
 	// The settings control: an Icon-role kit button whose glyph is three slider marks.
 	SettingsButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("InventorySettings"));
 	SettingsButton->SetRole(EAcUiButtonRole::Icon);
+	SettingsButton->SetSkinSign(TEXT("sym_settings_xs"));
 	SettingsButton->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Inventory settings"));
 	SettingsButton->OnClicked.AddUniqueDynamic(this, &UAcInventoryWidget::HandleSettingsClicked);
 	SettingsButton->AddChild(AcInventoryHelpers::MakeSettingsGlyph(*WidgetTree, TEXT("Inventory")));
@@ -422,6 +423,8 @@ UWidget* UAcInventoryWidget::BuildGridColumn()
 	if (UVerticalBoxSlot* ScrollSlot = Column->AddChildToVerticalBox(ItemScroll))
 	{
 		ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		// #8710: with the frame's 10-unit bottom body padding, keeps at least 14 units below the grid view.
+		ScrollSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
 	}
 	// It paints every slot, scrolled out of view or not, so a slot's painted place follows it (UAcInventoryItemGrid).
 	ItemGrid = WidgetTree->ConstructWidget<UAcInventoryItemGrid>(UAcInventoryItemGrid::StaticClass(), TEXT("InventoryItemGrid"));
@@ -493,7 +496,13 @@ void UAcInventoryWidget::ApplyTheme()
 	{
 		if (Scroll != nullptr)
 		{
-			Scroll->SetWidgetBarStyle(Bars);
+			// #8689: under a skin, its chain bar (ACUI's pack window); otherwise the kit's, at the box's own width.
+			if (!AcUiKitStyle::ApplyScrollBarSkin(*Scroll, EAcUiScrollLook::Chain))
+			{
+				Scroll->SetWidgetBarStyle(Bars);
+				// The width a skin gave it goes with the skin (a live theme change).
+				Scroll->SetScrollbarThickness(GetDefault<UScrollBox>()->GetScrollbarThickness());
+			}
 		}
 	}
 	ApplyBurden();
@@ -502,6 +511,9 @@ void UAcInventoryWidget::ApplyTheme()
 	{
 		ApplyOriginalViewFonts();
 	}
+	LastMeasuredOverhead = 0.0f;
+	UnmeasuredMinFloor = 0.0f;
+	RequestLayoutSettle();
 }
 
 #undef LOCTEXT_NAMESPACE

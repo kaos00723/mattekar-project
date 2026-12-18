@@ -13,6 +13,8 @@
 #include "AcUiClassicArt.h"
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
+#include "Kit/AcUiSkinBorder.h"
+#include "Kit/AcUiSkinMeter.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
@@ -606,7 +608,9 @@ TSharedRef<SWidget> UAcVitalsWidget::RebuildWidget()
 		SetHudLayoutRoot(Frame);
 		VitalsFrame = Frame;
 
-		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Panel"));
+		// Under an interface skin with window art (ACUI), the HUD plate wears the thin border (#8689).
+		UAcUiSkinBorder* Panel = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("Panel"));
+		Panel->SetThinBorder(true);
 		Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		AcTextStyle::RegisterBrushColor(Panel, AcTextStyle::EAcPaletteRole::PanelInset, 0.90f);
 		Panel->SetPadding(FMargin(GAcVitalsPanelPadding));
@@ -622,7 +626,7 @@ TSharedRef<SWidget> UAcVitalsWidget::RebuildWidget()
 		VitalsGrid->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		Panel->AddChild(VitalsGrid);
 
-		auto AddVital = [&](const TCHAR* Name, AcTextStyle::EAcPaletteRole FillRole,
+		auto AddVital = [&](const TCHAR* Name, AcTextStyle::EAcPaletteRole FillRole, const TCHAR* SkinFamily,
 			TObjectPtr<UTextBlock>& OutText, TObjectPtr<UProgressBar>& OutBar)
 		{
 			UVerticalBox* Cell = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),
@@ -669,8 +673,11 @@ TSharedRef<SWidget> UAcVitalsWidget::RebuildWidget()
 			{
 				MeterSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 2.0f));
 			}
-			OutBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(),
+			// Under an interface skin with the vital's long meter (ACUI's vital_health_full), the bar draws that (#8689).
+			UAcUiSkinMeter* SkinMeter = WidgetTree->ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(),
 				FName(FString::Printf(TEXT("%sBar"), Name)));
+			SkinMeter->SetSkinFamily(FName(SkinFamily));
+			OutBar = SkinMeter;
 			OutBar->SetVisibility(ESlateVisibility::HitTestInvisible);
 			AcTextStyle::RegisterFill(OutBar, FillRole);
 			if (UOverlaySlot* BarSlot = Meter->AddChildToOverlay(OutBar))
@@ -702,9 +709,9 @@ TSharedRef<SWidget> UAcVitalsWidget::RebuildWidget()
 			ValueFits.Add(ValueFit);
 			ValueTexts.Add(Value);
 		};
-		AddVital(TEXT("Health"), AcTextStyle::EAcPaletteRole::VitalHealth, HealthText, HealthBar);
-		AddVital(TEXT("Stamina"), AcTextStyle::EAcPaletteRole::VitalStamina, StaminaText, StaminaBar);
-		AddVital(TEXT("Mana"), AcTextStyle::EAcPaletteRole::VitalMana, ManaText, ManaBar);
+		AddVital(TEXT("Health"), AcTextStyle::EAcPaletteRole::VitalHealth, TEXT("vital_health_full"), HealthText, HealthBar);
+		AddVital(TEXT("Stamina"), AcTextStyle::EAcPaletteRole::VitalStamina, TEXT("vital_stamina_full"), StaminaText, StaminaBar);
+		AddVital(TEXT("Mana"), AcTextStyle::EAcPaletteRole::VitalMana, TEXT("vital_mana_full"), ManaText, ManaBar);
 		RefreshFonts();
 		ApplyLayout();
 	}

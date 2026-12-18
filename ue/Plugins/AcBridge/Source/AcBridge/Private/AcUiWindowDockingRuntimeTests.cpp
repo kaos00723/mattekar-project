@@ -3,9 +3,12 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcUiDockingTestFixture.h"
+#include "AcUiPresentation.h"
 
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Misc/App.h"
+#include "Misc/ScopeExit.h"
 
 // ADR 0046 P3-17a: docking at runtime. A contextual window opening opens the Inventory in the next
 // Slate pre-tick (never inside its visibility delegate) and docks beside it; the pair raises together,
@@ -152,7 +155,7 @@ bool FAcUiDockingProfilePushRedocksTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the tray has no room under it, so it docks on its left, narrowed"), TrayReport.bDocked &&
 		TrayReport.Edge == EAcUiDockEdge::Left && TrayReport.Rung == EAcUiDockRung::GuestShrunk);
 	TestTrue(FString::Printf(TEXT("flush against it, tops aligned: %s"), *Describe(Fixture.TrayRect())),
-		RectEquals(Fixture.TrayRect(), FBox2D(FVector2D(312.8, 180.0), FVector2D(1000.0, 370.0))));
+		RectEquals(Fixture.TrayRect(), FBox2D(FVector2D(312.8, 180.0), FVector2D(1000.0, 311.0))));
 	TestTrue(TEXT("the Inventory is at the player's saved place: never moved or resized"),
 		Fixture.Inventory->GetPlacementOrigin() == EAcHudPlacementOrigin::Saved && !Fixture.Inventory->IsDockPlaced());
 	// UI Scale 1.25 on 1080p: no room to shrink it for the tray, and it still keeps its size.
@@ -170,10 +173,10 @@ bool FAcUiDockingProfilePushRedocksTest::RunTest(const FString& Parameters)
 	Fixture.Settle();
 	TestTrue(FString::Printf(TEXT("the pair docks where it was, %s"), *Describe(Fixture.InventoryRect())),
 		RectEquals(Fixture.InventoryRect(), GHostDocked) && RectEquals(Fixture.TrayRect(), GTrayDocked));
-	// Unsaved, the Inventory may shrink for this session: at 1080p to 634 for the tray (ADR 0046 P4-1). At
+	// Unsaved, the Inventory may shrink for this session: at 1080p to 664 for the tray (#8710: 120 min, ADR 0046 P4-1). At
 	// UI Scale 1.25 that would take it under 480, so the tray docks on its left and it keeps its size.
-	TestTrue(FString::Printf(TEXT("the unsaved Inventory shrinks to 634 for the tray, %s"), *Describe(Fixture.InventoryRect())),
-		FMath::IsNearlyEqual(Fixture.InventoryRect().GetSize().Y, 634.0, 0.05) &&
+	TestTrue(FString::Printf(TEXT("the unsaved Inventory shrinks to 664 for the tray, %s"), *Describe(Fixture.InventoryRect())),
+		FMath::IsNearlyEqual(Fixture.InventoryRect().GetSize().Y, 664.0, 0.05) &&
 		Fixture.Dock(GTray).Rung == EAcUiDockRung::HostShrunk);
 	Fixture.Settle(Scaled);
 	TestTrue(FString::Printf(TEXT("at 1536x864 the tray docks on its left and it keeps its size, %s"),
@@ -210,8 +213,8 @@ bool FAcUiDockingProfilePushKeepsHomeStepTest::RunTest(const FString& Parameters
 	const FBox2D Host = Fixture.InventoryRect();
 	const FBox2D Tray = Fixture.TrayRect();
 	TestTrue(FString::Printf(TEXT("the pair is centred on that step, not the first: %s"), *Describe(Host)),
-		RectEquals(Host, FBox2D(FVector2D(876.4, 24.0), FVector2D(1360.4, 658.0))) && !RectEquals(Host, GHostDocked));
-	TestTrue(TEXT("the tray flush under it"), RectEquals(Tray, FBox2D(FVector2D(600.4, 658.0), FVector2D(1360.4, 808.0))));
+		RectEquals(Host, FBox2D(FVector2D(876.4, 24.0), FVector2D(1360.4, 688.0))) && !RectEquals(Host, GHostDocked));
+	TestTrue(TEXT("the tray flush under it"), RectEquals(Tray, FBox2D(FVector2D(600.4, 688.0), FVector2D(1360.4, 808.0))));
 	Fixture.WindowManager->PushLayoutProfile();
 	Fixture.Settle();
 	TestTrue(FString::Printf(TEXT("after a push that names no place for it the pair stays, %s"), *Describe(Fixture.InventoryRect())),
@@ -232,8 +235,8 @@ bool FAcUiDockingHomeStepAvoidsOpenWindowsTest::RunTest(const FString& Parameter
 {
 	(void)Parameters;
 	using namespace AcUiDockingRuntimeTests;
-	const FBox2D StepOneHost(FVector2D(876.4, 24.0), FVector2D(1360.4, 658.0));
-	const FBox2D StepOneTray(FVector2D(600.4, 658.0), FVector2D(1360.4, 808.0));
+	const FBox2D StepOneHost(FVector2D(876.4, 24.0), FVector2D(1360.4, 688.0));
+	const FBox2D StepOneTray(FVector2D(600.4, 688.0), FVector2D(1360.4, 808.0));
 	{
 		FDockFixture Fixture;
 		if (!Fixture.Open(*this))
@@ -549,8 +552,8 @@ bool FAcUiDockingHostClosedByPlayerLeavesGuestTest::RunTest(const FString& Param
 		TestTrue(Label + TEXT(": the tray stays open"), Fixture.Tray->IsVisible());
 		const FAcUiDockReport Held = Fixture.Dock(GTray);
 		TestTrue(Label + TEXT(": undocked, because the host closed"), !Held.bDocked && Held.UndockReason == EAcUiUndockReason::HostClosed);
-		// Its top-left kept, at its own 760x190 again.
-		const FBox2D TrayLeft(GTrayDocked.Min, GTrayDocked.Min + FVector2D(760.0, 190.0));
+		// Its top-left kept, at its own 760x131 again.
+		const FBox2D TrayLeft(GTrayDocked.Min, GTrayDocked.Min + FVector2D(760.0, 131.0));
 		TestTrue(FString::Printf(TEXT("%s: where it was, %s"), *Label, *Describe(Fixture.TrayRect())), RectEquals(Fixture.TrayRect(), TrayLeft));
 		TestTrue(Label + TEXT(": its frame has no seam"), Fixture.Tray->GetWindowFrame()->GetDockedEdges().IsEmpty());
 		Fixture.Domain->ToggleInventory();
@@ -597,9 +600,9 @@ bool FAcUiDockingTwoGuestsTest::RunTest(const FString& Parameters)
 		Fixture.StackIds() == TArray<FName>({GInventory, GTray, GCrafting}));
 	const FAcUiDockReport Tray = Fixture.Dock(GTray);
 	const FAcUiDockReport Crafting = Fixture.Dock(GCrafting);
-	// The zone ends above the stacked combat cluster (ADR 0046 P4-1): the Inventory shrinks to 634 for the tray.
+	// The zone ends above the stacked combat cluster (ADR 0046 P4-1): the Inventory shrinks to 664 for the tray.
 	TestTrue(TEXT("the tray docks below, at its minimum height"), Tray.bDocked && Tray.Edge == EAcUiDockEdge::Below &&
-		Tray.Rung == EAcUiDockRung::HostShrunk && Fixture.TrayRect().GetSize().Equals(FVector2D(760.0, 150.0), 0.01));
+		Tray.Rung == EAcUiDockRung::HostShrunk && Fixture.TrayRect().GetSize().Equals(FVector2D(760.0, 120.0), 0.01));
 	TestTrue(TEXT("Crafting docks on the left at its size"), Crafting.bDocked && Crafting.Edge == EAcUiDockEdge::Left &&
 		Crafting.Rung == EAcUiDockRung::Defaults && Fixture.CraftingRect().GetSize().Equals(FVector2D(520.0, 560.0), 0.01));
 	const FBox2D Host = Fixture.InventoryRect();
@@ -872,6 +875,109 @@ bool FAcUiDockingUndockedGuestClearsHostTitleBarTest::RunTest(const FString& Par
 	TestFalse(TEXT("docking placed it for the session only: nothing to write"), Profiles.HasPendingWrite());
 	Profiles.Flush();
 	TestEqual(TEXT("and the file is untouched"), Fixture.ReadProfileFiles(), Written);
+	return true;
+}
+
+// #8710: docking respects the host's live effective resize minimum (Equipment open, text scale, icon size)
+// rather than only the static registry minimum (300 for collapsed Equipment), so shrinking the Inventory for
+// a docked tray at a compact viewport never leaves less than one grid row visible.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiDockingHostShrinkRespectsEffectiveMinimumTest,
+	"Mattekar.UI.WindowManager.Docking.HostShrinkRespectsEffectiveMinimum",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiDockingHostShrinkRespectsEffectiveMinimumTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcUiDockingRuntimeTests;
+	// Pure MakeDockInputs + solver contract: an effective host minimum above 480 stops HostShrunk from
+	// shrinking below it when room below the host is too tight.
+	{
+		FAcUiDockGroupFacts Facts;
+		Facts.HostId = GInventory;
+		Facts.HostSize = FVector2D(484.0, 680.0);
+		Facts.HostMinSize = FVector2D(400.0, 520.0);
+		Facts.Guests.Emplace(GTray, FVector2D(760.0, 131.0));
+		// At 1920x910 the window zone is 614 tall (24..638), leaving 614 - 120 = 494 for the host:
+		// above the 480 static floor, but below the 520 effective minimum, so the tray moves left.
+		const FVector2D TightView(1920.0, 910.0);
+		const FAcUiDockInputs Inputs = UAcUiWindowManager::MakeDockInputs(Facts, TightView);
+		TestTrue(TEXT("MakeDockInputs carries the effective host minimum"),
+			FMath::IsNearlyEqual(Inputs.HostMinSize.Y, 520.0, 0.01));
+		const FAcUiDockedLayout Layout = UAcUiWindowManager::ComputeDockedLayout(Inputs);
+		TestTrue(FString::Printf(TEXT("host does not shrink below 520 (got %.1f)"), Layout.HostRect.GetSize().Y),
+			Layout.HostRect.GetSize().Y >= 520.0 - 0.05);
+		TestTrue(TEXT("tray falls back to the left edge instead of crushing the host"),
+			Layout.Guests.Num() == 1 && Layout.Guests[0].IsDocked() && Layout.Guests[0].Edge == EAcUiDockEdge::Left);
+	}
+
+	if (!FApp::CanEverRender())
+	{
+		return true;
+	}
+	const TOptional<float> PriorScale = AcUiPresentation::GetTextScaleOverride();
+	ON_SCOPE_EXIT { AcUiPresentation::SetTextScaleOverride(PriorScale); };
+	FDockFixture Fixture;
+	if (!Fixture.Open(*this))
+	{
+		return false;
+	}
+	AcUiPresentation::SetTextScaleOverride(1.5f);
+	FAcInventoryWidgetTestAccess::ChooseIconSize(*Fixture.Inventory, 2);
+	Fixture.OpenChest();
+	Fixture.Settle();
+	for (int32 Pass = 0; Pass < 3; ++Pass)
+	{
+		Fixture.Paint();
+		Fixture.Settle();
+	}
+	const double EffectiveMin = Fixture.Inventory->GetEffectiveResizeMinimumSize().Y;
+	TestTrue(FString::Printf(TEXT("open Equipment at Text Scale 1.5 / 64px icons lifts effective minimum above 480 (%.1f)"),
+		EffectiveMin), EffectiveMin > 480.0);
+	// Choose a compact viewport where Room - 120 sits strictly below EffectiveMin (and above 480).
+	const FBox2D RefZone = UAcUiWindowManager::GetDefaultWindowZone(GView);
+	const double ChromeLoss = GView.Y - RefZone.GetSize().Y;
+	const double TargetRoom = FMath::Max(482.0, EffectiveMin - 12.0) + 120.0;
+	const FVector2D CompactView(1920.0, FMath::CeilToDouble(TargetRoom + ChromeLoss));
+	Fixture.Settle(CompactView);
+	PaintHudLayoutTestViewport(Fixture.Viewport, FIntPoint(1920, static_cast<int32>(CompactView.Y)));
+	Fixture.Settle(CompactView);
+	PaintHudLayoutTestViewport(Fixture.Viewport, FIntPoint(1920, static_cast<int32>(CompactView.Y)));
+	const FBox2D HostRect = Fixture.InventoryRect(CompactView);
+	TestTrue(FString::Printf(TEXT("docked Inventory keeps at least its effective minimum (%.1f >= %.1f)"),
+		HostRect.GetSize().Y, EffectiveMin), HostRect.GetSize().Y >= EffectiveMin - 0.5);
+	TestTrue(FString::Printf(TEXT("and keeps at least one grid row visible (%d)"),
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Fixture.Inventory)),
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Fixture.Inventory) >= 1);
+
+	// Docked bootstrap: with room for the 396px fallback + 131px tray (540px zone) but NOT for the expanded
+	// chrome (> 396px), re-expanding Equipment from a player-sized 300px collapsed height must advance past
+	// the 396px fallback until ItemScroll is measurable, then settle at >= the real effective minimum.
+	const FVector2D FallbackRoomView(1920.0, FMath::CeilToDouble(540.0 + ChromeLoss));
+	Fixture.Inventory->SetEquipmentOpenForTooling(false);
+	FAcLayoutEntry CollapsedSize;
+	CollapsedSize.bHasSize = true;
+	CollapsedSize.Size = FVector2D(484.0, 300.0);
+	Fixture.Inventory->ApplyLayoutEntry(&CollapsedSize);
+	for (int32 Pass = 0; Pass < 3; ++Pass)
+	{
+		Fixture.Settle(FallbackRoomView);
+		PaintHudLayoutTestViewport(Fixture.Viewport, FIntPoint(1920, static_cast<int32>(FallbackRoomView.Y)));
+	}
+	Fixture.Inventory->SetEquipmentOpenForTooling(TOptional<bool>());
+	for (int32 Pass = 0; Pass < 8; ++Pass)
+	{
+		Fixture.Settle(FallbackRoomView);
+		PaintHudLayoutTestViewport(Fixture.Viewport, FIntPoint(1920, static_cast<int32>(FallbackRoomView.Y)));
+	}
+	const double DockedExpandedMin = Fixture.Inventory->GetEffectiveResizeMinimumSize().Y;
+	const FBox2D DockedExpandedRect = Fixture.InventoryRect(FallbackRoomView);
+	TestTrue(FString::Printf(TEXT("docked bootstrap measures real overhead past 396px (min %.1f > 450)"),
+		DockedExpandedMin), DockedExpandedMin > 450.0);
+	TestTrue(FString::Printf(TEXT("docked re-expanded Inventory reaches effective min (%.1f >= %.1f, rows %d)"),
+		DockedExpandedRect.GetSize().Y, DockedExpandedMin,
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Fixture.Inventory)),
+		DockedExpandedRect.GetSize().Y >= DockedExpandedMin - 0.5 &&
+		FAcInventoryWidgetTestAccess::VisibleGridRows(*Fixture.Inventory) >= 1);
 	return true;
 }
 

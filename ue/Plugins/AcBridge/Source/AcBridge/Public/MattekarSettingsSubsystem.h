@@ -207,6 +207,7 @@ public:
 	void SetDraftFloatingCombatTextMisses(bool bValue);
 	/** The item tooltip's "Compared with" section (off by default). It waits for Apply too. */
 	void SetDraftItemTooltipComparison(bool bValue);
+	void SetDraftExaminePreview(bool bValue);
 	/** #8221: Interface > Experimental's Color Items by Cantrip (off by default). It waits for Apply too. */
 	void SetDraftColorItemsByCantrip(bool bValue);
 	/** #8553: Interface > Experimental's Show Recklessness on Missile (off by default). It waits for Apply too. */

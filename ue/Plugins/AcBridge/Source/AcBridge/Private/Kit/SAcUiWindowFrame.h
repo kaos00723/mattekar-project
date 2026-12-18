@@ -52,7 +52,10 @@ public:
 	 * the footer's actions keep within. True when it changed. The frame's own tick keeps it from then on.
 	 */
 	bool SetLayoutWidth(float Width);
-	/** #7636: the window's panel, for the Classic theme's ground where retail gives that panel its own. */
+	/**
+	 * #7636: the window's panel, for the Classic theme's ground where retail gives that panel its own; #8689: and a HUD
+	 * panel's frame takes a skin's thin border rather than its window frame.
+	 */
 	void SetClassicPanel(FName PanelId);
 
 	/** The corner radius of a frame corner no seam reaches (layout units). */
@@ -76,9 +79,21 @@ private:
 	FOptionalSize GetFooterActionsMaxWidth() const;
 	/** The title row's height in local units (its desired height; it is auto-sized). */
 	float GetTitleRowHeight() const;
-	/** The frame's panel fill and hairline for a frame of Size, its seams' corners square. */
+	/** Post-child skin border/frame pass scheduled by PaintFill. */
+	enum class ESkinOverlay : uint8
+	{
+		None,
+		WindowFrame,
+		HudThinBorder
+	};
+
+	/**
+	 * The frame's panel fill and hairline for a frame of Size, its seams' corners square, on layers from LayerId up; the
+	 * highest in OutTopLayer (a skin's window art takes several). Sets OutSkinOverlay when a skin painted the ground
+	 * and its outer frame or HUD thin border must be painted after children.
+	 */
 	void PaintFill(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements, int32 LayerId,
-		ESlateDrawEffect Effect, const FLinearColor& Tint) const;
+		ESlateDrawEffect Effect, const FLinearColor& Tint, int32& OutTopLayer, ESkinOverlay& OutSkinOverlay) const;
 
 	TSharedPtr<SBox> TitleRow;
 	TSharedPtr<SBox> HeaderActionsBox;
@@ -99,12 +114,20 @@ private:
 	float LayoutWidth = 0.0f;
 	/** The Classic theme's inventory ground in place of the shared one (SetClassicPanel). */
 	bool bClassicInventoryGround = false;
-	/** True while this paint draws retail's frame (the Classic theme with its art): no horn rule then. */
+	/** A HUD element's frame (SetClassicPanel): a skin draws its thin border. */
+	bool bHudPanel = false;
+	/** True while the window takes Classic's frame: the Classic theme, with no other skin forced over it. */
+	bool IsClassicFrame() const;
+	/** True while this paint draws retail's frame (the Classic theme with its art). */
 	bool IsClassicArtShown() const;
+	/** True while this paint draws an art frame (Classic's, or a skin's) with its own title line: no horn rule then. */
+	bool IsArtFrameShown() const;
 	/** The title's padding: in Classic, balanced against the controls right of it, so it centres in the bar. */
 	FMargin GetTitlePadding() const;
 	/** The title row's padding: Classic's art centres the row in its title box, which reaches over the rule band. */
 	FMargin GetTitleRowPadding() const;
+	/** Minimum height for the title row from the theme's `size.titleBarHeight` (unset when 0). */
+	FOptionalSize GetTitleRowMinHeight() const;
 	/** The close control, which Classic's title centring measures. */
 	TSharedPtr<SWidget> CloseWidget;
 };

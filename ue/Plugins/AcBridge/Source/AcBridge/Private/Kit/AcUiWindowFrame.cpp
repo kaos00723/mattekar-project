@@ -3,6 +3,7 @@
 #include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
+#include "AcUiTextCheck.h"
 #include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitStyle.h"
@@ -13,6 +14,7 @@
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
+#include "Types/ISlateMetaData.h"
 #include "UObject/SoftObjectPath.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/SBoxPanel.h"
@@ -258,7 +260,11 @@ FAcUiWindowFramePaint UAcUiWindowFrame::ResolvePaint(bool bHighContrast)
 	Paint.Fill = Role(EAcPaletteRole::Panel);
 	Paint.Edge = Role(EAcPaletteRole::Accent, 0.35f);
 	Paint.Rule = Role(EAcPaletteRole::Accent);
-	Paint.Title = Role(EAcPaletteRole::Text);
+	// #8689: ACUI titles are always title gold (standards/02_colors.md, 07_windows.md), even on
+	// windows without a Mattekar window-identity colour entry.
+	Paint.Title = AcUiTheme::GetStyle() == EAcUiStyle::Acui
+		? Role(EAcPaletteRole::Accent)
+		: Role(EAcPaletteRole::Text);
 	Paint.Grip = Role(EAcPaletteRole::Accent, 0.84f);
 	Paint.DockTarget = AcUiTheme::Get().Get(TEXT("color.selectionEdge"), bHighContrast);
 	// The close control paints as the kit's Icon role: closing a window is not dangerous, so it
@@ -276,6 +282,9 @@ void UAcUiWindowFrame::EnsureChrome()
 	{
 		TitleText = NewObject<UTextBlock>(this, TEXT("WindowTitle"), RF_Transient);
 		TitleText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		// Constrain a long title to the room before header actions and Close and ellipsize cleanly.
+		TitleText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+		TitleText->SetClipping(EWidgetClipping::ClipToBounds);
 	}
 	if (CloseButton == nullptr)
 	{
@@ -284,6 +293,8 @@ void UAcUiWindowFrame::EnsureChrome()
 		CloseButton = NewObject<UAcUiButton>(this, TEXT("WindowClose"), RF_Transient);
 		CloseButton->SetRole(EAcUiButtonRole::Icon);
 		CloseButton->SetTitleBarControl(true);
+		// #8689: a skin's close button draws its own cross.
+		CloseButton->SetSkinFamily(TEXT("winbtn_close"), true);
 		CloseButton->SetLabel(FText::FromString(FString::Chr(GAcUiCloseGlyph)));
 		CloseButton->OnClicked.AddUniqueDynamic(this, &UAcUiWindowFrame::HandleCloseClicked);
 		ApplyCloseAccessibleLabel();
@@ -336,6 +347,9 @@ TSharedRef<SWidget> UAcUiWindowFrame::RebuildWidget()
 	{
 		Tabs = TabStrip->TakeWidget();
 	}
+	const TSharedRef<SWidget> TitleSlate = TitleText->TakeWidget();
+	// Shortened on purpose when wider than the title bar: text check reports it elided, not cut off.
+	TitleSlate->AddMetadata(MakeShared<FTagMetaData>(FName(AcUiTextCheck::ElidingTextTag)));
 	// #7636: the header icon before the title (collapsed unless the style shows one).
 	const TSharedRef<SWidget> TitleRow = SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot()
@@ -351,7 +365,7 @@ TSharedRef<SWidget> UAcUiWindowFrame::RebuildWidget()
 		.FillWidth(1.0f)
 		.VAlign(VAlign_Center)
 		[
-			TitleText->TakeWidget()
+			TitleSlate
 		];
 	MyFrame = SNew(SAcUiWindowFrame)
 		.Title(TitleRow)
@@ -413,9 +427,18 @@ void UAcUiWindowFrame::ApplyTheme()
 	if (TitleText != nullptr)
 	{
 		TitleText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::WindowTitle, AcTextStyle::EAcTextSurface::Hud));
+		AcTextStyle::ApplyTextShadow(TitleText, AcTextStyle::EAcTextRole::WindowTitle, AcTextStyle::EAcTextSurface::Hud);
 		TitleText->SetColorAndOpacity(FSlateColor(Paint.Title));
-		// #7636: retail centres a window's title in its box.
-		TitleText->SetJustification(AcUiTheme::GetStyle() == EAcUiStyle::Classic ? ETextJustify::Center : ETextJustify::Left);
+		// #7636: retail centres a window's title in its box. Keep a 6-unit breathing gap before the window
+		// controls (symmetric in Classic so centred short titles keep their exact pixel position).
+		const bool bClassic = AcUiTheme::GetStyle() == EAcUiStyle::Classic;
+		TitleText->SetJustification(bClassic ? ETextJustify::Center : ETextJustify::Left);
+		TitleText->SetMargin(bClassic ? FMargin(6.0f, 0.0f, 6.0f, 0.0f) : FMargin(0.0f, 0.0f, 6.0f, 0.0f));
+		const float CapNudge = AcTextStyle::CapHeightOffsetY(TitleText->GetFont());
+		TitleText->SetRenderTransform(CapNudge != 0.0f
+			? FWidgetTransform(FVector2D(0.0, static_cast<double>(CapNudge)), FVector2D::UnitVector,
+				FVector2D::ZeroVector, 0.0f)
+			: FWidgetTransform());
 	}
 	if (IdentityImage.IsValid())
 	{

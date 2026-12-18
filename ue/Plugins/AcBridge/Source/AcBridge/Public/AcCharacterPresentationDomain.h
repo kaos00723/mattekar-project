@@ -206,7 +206,7 @@ public:
 		const TArray<AcTextureOverride>& TextureOverrides,
 		const TArray<AcPalShift>& PaletteShifts,
 		const TArray<AcPalette>& Palettes,
-		TConstArrayView<AcCore::FTextureMapChange> PartTextureChanges = {});
+		TConstArrayView<AcCore::FTextureMapChange> PartTextureChanges = {}, uint32 WeenieClassId = 0);
 
 	/**
 	 * ADR 0033 P3: resolve the runtime-or-cooked route for the fixed (Setup, Motion) skeletal
@@ -511,6 +511,11 @@ private:
 	 *  replacement (AcItemReplacement) takes that palette as a tint over its authored base colour. */
 	void ApplyStaticItemRecolors(const struct AcBridgeFrame& Frame,
 		const struct FAcCoherentPresentationFrameV1& Presentation, bool bCustomizationChannelsComplete);
+	/** #8701: that recolor on a preview's static item (an item in a pack, from its native appearance), with its
+	 *  Remastered overlay attached first so the recolor reaches it. Every entry of Frame is the item's. False while its
+	 *  textures or recolour are still preparing, so the caller asks again. */
+	bool ApplyStaticPreviewRecolor(class UStaticMeshComponent& Component, uint32 SetupId, const struct AcBridgeFrame& Frame,
+		const TArray<int32>& OverrideIdx, const TArray<int32>& ShiftIdx, const TArray<uint32>& PalHashes, uint32 WeenieClassId);
 	struct FStaticItemRecolorState
 	{
 		TWeakObjectPtr<class UStaticMeshComponent> Component;

@@ -54,7 +54,6 @@ namespace AcCore
 	{
 		ESpellCastOutcome Outcome = ESpellCastOutcome::UnknownSpell;
 		uint32_t TargetId = 0;
-		bool bShowCastingNotice = false;
 	};
 
 	struct FDisplayedSpellMana

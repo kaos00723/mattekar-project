@@ -2,9 +2,11 @@
 
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/SAcUiSkinPaint.h"
 
 #include "Brushes/SlateImageBrush.h"
 #include "Components/ButtonSlot.h"
@@ -19,6 +21,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
+#include "Widgets/SOverlay.h"
 
 #define LOCTEXT_NAMESPACE "MattekarKit"
 
@@ -132,17 +135,74 @@ TSharedRef<SWidget> UAcUiSection::RebuildWidget()
 	TSharedRef<SVerticalBox> Root = SNew(SVerticalBox);
 	if (HeaderButton != nullptr)
 	{
+		TWeakObjectPtr<UAcUiSection> WeakSelf(this);
 		Root->AddSlot()
 			.AutoHeight()
 			[
-				HeaderButton->TakeWidget()
+				SNew(SOverlay)
+				+ SOverlay::Slot()
+				[
+					HeaderButton->TakeWidget()
+				]
+				+ SOverlay::Slot()
+				[
+					SNew(SAcUiSkinPaint)
+					.Paint([WeakSelf](const SWidget&, const FGeometry& Allotted, FSlateWindowElementList& OutDrawElements,
+						int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint) -> int32
+					{
+						const UAcUiSection* Self = WeakSelf.Get();
+						const AcUiSkin::FPiece* Marker = AcUiSkin::Find(TEXT("heading_marker"));
+						const AcUiSkin::FPiece* Line = AcUiSkin::Find(TEXT("heading_line"));
+						if (!Self || !Marker || !Line)
+						{
+							return LayerId;
+						}
+						if (Self->Chevron)
+						{
+							if (const TSharedPtr<SWidget> MarkerSlate = Self->Chevron->GetCachedWidget())
+							{
+								const FGeometry& MarkerGeom = MarkerSlate->GetPaintSpaceGeometry();
+								const FVector2f MarkerSize = MarkerGeom.GetLocalSize();
+								if (MarkerSize.X > 0.0f && MarkerSize.Y > 0.0f)
+								{
+									const FLinearColor MarkerTint = Self->bExpanded
+										? Tint : FLinearColor(Tint.R, Tint.G, Tint.B, Tint.A * 0.45f);
+									AcUiSkin::Draw(*Marker, OutDrawElements, LayerId, MarkerGeom, FVector2f::ZeroVector,
+										MarkerSize, Effect, MarkerTint);
+								}
+							}
+						}
+						const UTextBlock* Trailing = (Self->Count >= 0 && Self->CountText && Self->CountText->IsVisible())
+							? Self->CountText.Get() : Self->TitleText.Get();
+						if (Trailing)
+						{
+							if (const TSharedPtr<SWidget> TrailingSlate = Trailing->GetCachedWidget())
+							{
+								const FGeometry& TrailingGeom = TrailingSlate->GetPaintSpaceGeometry();
+								const FVector2D RightLocal = Allotted.AbsoluteToLocal(
+									TrailingGeom.LocalToAbsolute(FVector2D(TrailingGeom.GetLocalSize().X, 0.0)));
+								const FVector2f HeaderSize = Allotted.GetLocalSize();
+								const float StartX = static_cast<float>(RightLocal.X) + 10.0f;
+								const float LineWidth = HeaderSize.X - StartX;
+								const float LineHeight = FMath::Max(2.0f, static_cast<float>(Line->GetBoxSize().Y));
+								if (LineWidth > 4.0f)
+								{
+									AcUiSkin::Draw(*Line, OutDrawElements, LayerId, Allotted,
+										FVector2f(StartX, (HeaderSize.Y - LineHeight) * 0.5f),
+										FVector2f(LineWidth, LineHeight), Effect, Tint);
+								}
+							}
+						}
+						return LayerId;
+					})
+				]
 			];
 		// The heading's rule, across the section (#2532): it ends the header, collapsed or not.
 		Root->AddSlot()
 			.AutoHeight()
 			.Padding(FMargin(0.0f, AcUiKitMetrics::SectionRuleGap, 0.0f, 0.0f))
 			[
-				SNew(SBox)
+				SAssignNew(RuleBox, SBox)
 				.HeightOverride(AcUiKitMetrics::SectionRuleThickness)
 				.Visibility(EVisibility::HitTestInvisible)
 				[
@@ -210,12 +270,31 @@ void UAcUiSection::ApplyTheme()
 		return;
 	}
 	const AcUiKitStyle::FSectionPaint Paint = AcUiKitStyle::ResolveSection(AcUiPresentation::IsHighContrast());
-	Chevron->SetBrush(AcUiSectionDetail::MakeChevron(bExpanded,
-		AcUiKitMetrics::SectionGlyphSize * AcUiPresentation::GetTextScale(), Paint.Glyph));
+	const AcUiSkin::FPiece* Marker = AcUiSkin::Find(TEXT("heading_marker"));
+	const AcUiSkin::FPiece* Line = AcUiSkin::Find(TEXT("heading_line"));
+	const bool bSkinHeading = Marker != nullptr && Line != nullptr;
+	if (bSkinHeading)
+	{
+		// Reserve the marker's design box so TitleText aligns cleanly; SAcUiSkinPaint draws heading_marker over it.
+		FSlateBrush Reserve;
+		Reserve.DrawAs = ESlateBrushDrawType::NoDrawType;
+		const FVector2D Box = Marker->GetBoxSize();
+		Reserve.ImageSize = FVector2D(FMath::Max(7.0, Box.X), FMath::Max(16.0, Box.Y));
+		Chevron->SetBrush(Reserve);
+	}
+	else
+	{
+		Chevron->SetBrush(AcUiSectionDetail::MakeChevron(bExpanded,
+			AcUiKitMetrics::SectionGlyphSize * AcUiPresentation::GetTextScale(), Paint.Glyph));
+	}
 	TitleText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Hud));
 	TitleText->SetColorAndOpacity(FSlateColor(Paint.Title));
 	CountText->SetFont(AcTextStyle::Font(AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud));
 	CountText->SetColorAndOpacity(FSlateColor(Paint.Count));
+	if (RuleBox.IsValid())
+	{
+		RuleBox->SetVisibility(bSkinHeading ? EVisibility::Collapsed : EVisibility::HitTestInvisible);
+	}
 	if (Rule.IsValid())
 	{
 		Rule->SetColorAndOpacity(FSlateColor(Paint.Rule));
@@ -272,6 +351,7 @@ void UAcUiSection::ReleaseSlateResources(bool bReleaseChildren)
 		HeaderButton->ReleaseSlateResources(bReleaseChildren);
 	}
 	ContentBox.Reset();
+	RuleBox.Reset();
 	Rule.Reset();
 }
 

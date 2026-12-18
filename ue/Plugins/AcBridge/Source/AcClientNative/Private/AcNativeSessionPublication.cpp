@@ -10,6 +10,7 @@
 #include "AcCore/AcSphereTransition.h"
 #include "AcCore/AcVendorTradeGameplay.h"
 #include "AcCoreInventoryProjection.h"
+#include "AcNativeObjectAppearance.h"
 #include "AcNativeOriginalViewFrame.h"
 #include "AcNativeSpellbook.h"
 #include "AcNativeSelectionIndicator.h"
@@ -565,6 +566,23 @@ bool FAcNativeSessionWorker::QueryWorldName(uint32 ObjectId, FAcNativeWorldName&
 	Out.OverlayIconId = Description.IconOverlayId;
 	Out.DescriptionFlags = Description.DescriptionFlags;
 	return true;
+}
+
+bool FAcNativeSession::CopyObjectAppearance(uint32 ObjectId, FAcNativeObjectAppearance& Out) const
+{
+	return Worker && Worker->CopyObjectAppearance(ObjectId, Out);
+}
+
+bool FAcNativeSessionWorker::CopyObjectAppearance(uint32 ObjectId, FAcNativeObjectAppearance& Out) const
+{
+	FScopeLock Lock(&UpdateMutex);
+	const auto Found = ObjectId ? WorldState.GetObjects().find(ObjectId) : WorldState.GetObjects().end();
+	if (Update.Phase != EAcNativeSessionPhase::InWorld || Found == WorldState.GetObjects().end())
+	{
+		return false;
+	}
+	// WorldAppearance's caches are UpdateMutex's, as CopyWorldFrame uses them.
+	return WorldAppearance.ComposeObject(Found->second.Description, DatDirectory, Out);
 }
 
 bool FAcNativeSession::CopySelectionIndicator(uint32& InOutRevision, AcSelectionIndicator& Out) const

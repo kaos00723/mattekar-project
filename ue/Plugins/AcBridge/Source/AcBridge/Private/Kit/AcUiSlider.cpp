@@ -5,6 +5,7 @@
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
 
 #include "Rendering/DrawElements.h"
@@ -25,8 +26,10 @@ public:
 		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
 		bool bParentEnabled) const override
 	{
-		const int32 Layer = SSlider::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId,
-			InWidgetStyle, bParentEnabled);
+		const TOptional<int32> Skinned = PaintSkinned(AllottedGeometry, OutDrawElements, LayerId, InWidgetStyle,
+			bParentEnabled);
+		const int32 Layer = Skinned.IsSet() ? Skinned.GetValue() : SSlider::OnPaint(Args, AllottedGeometry, MyCullingRect,
+			OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
 		if (!HasKeyboardFocus() && !HasAnyUserFocus().IsSet())
 		{
 			return Layer;
@@ -40,6 +43,44 @@ public:
 	}
 
 private:
+	/**
+	 * #8689: the skin's track along the whole slider at its own height, and its handle where SSlider places the thumb
+	 * (at the kit thumb's size, so the layout is the kit's); unset, with nothing drawn, without the pieces.
+	 */
+	TOptional<int32> PaintSkinned(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements,
+		int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
+	{
+		static const FName TrackFamily(TEXT("slider_track"));
+		static const FName HandleFamily(TEXT("slider_handle"));
+		if (Orientation != Orient_Horizontal)
+		{
+			return {};
+		}
+		const bool bEnabled = ShouldBeEnabled(bParentEnabled);
+		const AcUiKitSkin::EInteraction Interaction = AcUiKitSkin::GetInteraction(bEnabled, HasMouseCapture(),
+			IsHovered());
+		const AcUiSkin::FPiece* Track = AcUiSkin::Find(TrackFamily);
+		const AcUiSkin::FPiece* Handle = AcUiSkin::Find(HandleFamily, AcUiKitSkin::HeldState(Interaction));
+		if (!Track || !Handle)
+		{
+			return {};
+		}
+		const ESlateDrawEffect Effect = bEnabled ? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect;
+		const FLinearColor Tint = InWidgetStyle.GetColorAndOpacityTint();
+		const FVector2f Size = FVector2f(AllottedGeometry.GetLocalSize());
+		const float TrackHeight = FMath::Min(static_cast<float>(Track->GetBoxSize().Y), Size.Y);
+		AcUiSkin::Draw(*Track, OutDrawElements, LayerId, AllottedGeometry, FVector2f(0.0f, (Size.Y - TrackHeight) * 0.5f),
+			FVector2f(Size.X, TrackHeight), Effect, Tint);
+		// SSlider::OnPaint's thumb place.
+		const FVector2f HandleSize = GetThumbImage()->ImageSize;
+		const float Indentation = GetIndentHandleAttribute().Get() ? HandleSize.X : 0.0f;
+		const float Travel = Size.X - (Indentation + HandleSize.X);
+		const FVector2f HandleTopLeft(FMath::Clamp(GetNormalizedValue(), 0.0f, 1.0f) * Travel + 0.5f * Indentation,
+			0.5f * Size.Y - 0.5f * HandleSize.Y);
+		AcUiSkin::Draw(*Handle, OutDrawElements, LayerId + 1, AllottedGeometry, HandleTopLeft, HandleSize, Effect, Tint);
+		return LayerId + 1;
+	}
+
 	/** The edge's brush, resolved each paint from the contrast in effect (a draw element keeps a pointer to it). */
 	mutable FSlateBrush FocusOutline;
 };

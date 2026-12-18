@@ -50,6 +50,8 @@ public:
 
 	/** What Enter and Escape do while this scope holds the claim. */
 	void SetActions(TFunction<void()> InConfirmAction, TFunction<void()> InCancelAction);
+	/** Set Slate content directly when the prompt is composed in Slate rather than a UWidget slot. */
+	void SetSlateContent(const TSharedRef<SWidget>& InContent);
 	/** Run the confirm action; false without one. */
 	bool Confirm();
 	/** Run the cancel action; false without one. */
@@ -66,6 +68,7 @@ private:
 	void HandleSlateConfirm();
 
 	TSharedPtr<SAcConfirmationFocusScope> MyScope;
+	TSharedPtr<SWidget> SlateContent;
 	TFunction<void()> ConfirmAction;
 	TFunction<void()> CancelAction;
 };

@@ -3,12 +3,15 @@
 #include "AcEditHudDomain.h"
 #include "AcLayoutProfileStore.h"
 #include "AcTextStyle.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "AcUiHudSnap.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiContextMenu.h"
 #include "Kit/AcUiKitTypes.h"
+#include "Kit/AcUiSkinFrame.h"
+#include "Kit/AcUiSkinPanel.h"
 #include "Kit/AcUiStepper.h"
 #include "Kit/AcUiTabStrip.h"
 
@@ -66,8 +69,9 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 		Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		WidgetTree->RootWidget = Canvas;
 
-		// Top centre, under the game's centre-screen lines; only the plate takes the pointer.
-		Plate = AcTextStyle::MakePanel(WidgetTree, TEXT("EditHudPlate"), AcTextStyle::Panel(), FMargin(14.0f, 10.0f));
+		// Top centre, under the game's centre-screen lines; only the plate takes the pointer (#8689: ACUI framed plate).
+		Plate = AcTextStyle::MakePanel(WidgetTree, TEXT("EditHudPlate"), AcTextStyle::Panel(), FMargin(14.0f, 10.0f),
+			UAcUiSkinPanel::StaticClass());
 		Plate->SetVisibility(ESlateVisibility::Visible);
 		if (UCanvasPanelSlot* PlateSlot = Canvas->AddChildToCanvas(Plate))
 		{
@@ -91,7 +95,7 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 		}
 		// #2316: how to move an element (by its name bar), and the user's review 23: "Alt does turn off the grid
 		// snapping, that's worth some text in the Edit HUD box".
-		const auto AddHint = [this, Stack](const TCHAR* Name, const FText& Text, float Bottom)
+		const auto AddHint = [this, Stack](const TCHAR* Name, const FText& Text, float Bottom) -> UTextBlock*
 		{
 			UTextBlock* Hint = AcTextStyle::MakeText(WidgetTree, FName(Name), Text, AcTextStyle::EAcTextRole::Caption,
 				AcTextStyle::EAcTextSurface::Hud);
@@ -103,9 +107,10 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 				HintSlot->SetHorizontalAlignment(HAlign_Center);
 				HintSlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, Bottom));
 			}
+			return Hint;
 		};
-		AddHint(TEXT("EditHudHint"), LOCTEXT("Hint", "Drag an element by its name to move it."), 0.0f);
-		AddHint(TEXT("EditHudAltHint"), LOCTEXT("AltHint", "Hold Alt to place freely."), GAcEditHudGap);
+		HintText = AddHint(TEXT("EditHudHint"), LOCTEXT("Hint", "Drag an element by its name to move it."), 0.0f);
+		AltHintText = AddHint(TEXT("EditHudAltHint"), LOCTEXT("AltHint", "Hold Alt to place freely."), GAcEditHudGap);
 
 		// #2316 (approved in review 23): the snap grid's size, a machine setting (Off still snaps to edges).
 		UHorizontalBox* GridRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("EditHudGridRow"));
@@ -177,7 +182,40 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 			MenuSlot->SetSize(FVector2D::ZeroVector);
 		}
 	}
+	ApplyThemeChrome();
 	return Super::RebuildWidget();
+}
+
+void UAcEditHudWidget::ApplyThemeChrome()
+{
+	const bool bSkinFrame = AcUiSkinFrame::IsShown();
+	const FAcUiThemeSizes& Sizes = AcUiTheme::Get().Refs.Size;
+	if (Plate)
+	{
+		Plate->SetPadding(bSkinFrame && Sizes.QuestionPaddingX > 0.0f
+			? FMargin(Sizes.QuestionPaddingX, Sizes.QuestionPaddingY)
+			: FMargin(14.0f, 10.0f));
+	}
+	// #8689: keep ACUI's short Edit HUD hint sentences on one line each so they never wrap into orphan single
+	// words; leave Mattekar and Classic wrapping unchanged.
+	for (UTextBlock* Hint : {HintText.Get(), AltHintText.Get()})
+	{
+		if (Hint)
+		{
+			Hint->SetAutoWrapText(!bSkinFrame);
+		}
+	}
+	const float Gap = bSkinFrame && Sizes.ButtonGap > 0.0f ? Sizes.ButtonGap : GAcEditHudGap;
+	int32 Index = 0;
+	for (UWidget* Control : {static_cast<UWidget*>(DoneButton.Get()), static_cast<UWidget*>(ResetPrompt.Get()),
+		static_cast<UWidget*>(CancelPrompt.Get())})
+	{
+		if (UHorizontalBoxSlot* ControlSlot = Control ? Cast<UHorizontalBoxSlot>(Control->Slot) : nullptr)
+		{
+			ControlSlot->SetPadding(FMargin(Index == 0 ? 0.0f : Gap, 0.0f, 0.0f, 0.0f));
+		}
+		++Index;
+	}
 }
 
 UWidget* UAcEditHudWidget::BuildElementMenu()
@@ -438,11 +476,24 @@ void UAcEditHudWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	ApplyThemeChrome();
+	if (!PresentationRefreshHandle.IsValid())
+	{
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
+		{
+			ApplyThemeChrome();
+		});
+	}
 	SyncPointerBlocker();
 }
 
 void UAcEditHudWidget::NativeDestruct()
 {
+	if (PresentationRefreshHandle.IsValid())
+	{
+		AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+		PresentationRefreshHandle.Reset();
+	}
 	CloseElementMenu();
 	if (Plate && bBlockerRegistered)
 	{

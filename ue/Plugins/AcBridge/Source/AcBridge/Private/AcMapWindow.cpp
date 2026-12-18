@@ -433,6 +433,7 @@ UWidget* UAcMapWindow::BuildHeaderActions()
 	MapFollow->AddChild(GlyphBox);
 	// Then the settings button (the Salvage and Inventory windows' glyph), opening the Map's options menu.
 	MapSettings = AddAction(TEXT("MapSettings"), GAcMapSettingsKey);
+	MapSettings->SetSkinSign(TEXT("sym_settings_xs"));
 	MapSettings->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Map settings"));
 	UAcTooltipWidget::Apply(MapSettings, LOCTEXT("SettingsLabel", "Map settings"));
 	MapSettings->AddChild(AcInventoryHelpers::MakeSettingsGlyph(Tree, TEXT("Map")));
