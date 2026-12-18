@@ -24,6 +24,36 @@ struct ACBRIDGE_API FAcStatusOnlyChatEntry
 	FLinearColor Color = FLinearColor::White;
 };
 
+/** How a spell component count reads in the Status-only panel (#8700): plenty, under the warning threshold, or none. */
+enum class EAcStatusOnlyComponentLevel : uint8
+{
+	Plenty,
+	Low,
+	Empty,
+};
+
+/** One spell component count in the Status-only panel's Components block (#8700). */
+struct ACBRIDGE_API FAcStatusOnlyComponentCount
+{
+	FText Label;
+	int64 Count = 0;
+	EAcStatusOnlyComponentLevel Level = EAcStatusOnlyComponentLevel::Plenty;
+};
+
+/** The Components block's counts (#8700); empty while the inventory is not whole or the character carries none. */
+struct ACBRIDGE_API FAcStatusOnlyComponentCounts
+{
+	static constexpr int32 MaxTapers = 2;
+	static constexpr int32 MaxScarabs = 10;
+
+	/** Colored tapers summed, then Prismatic tapers. */
+	TArray<FAcStatusOnlyComponentCount> Tapers;
+	/** One per scarab tier carried, Lead first, as the spell levels climb. */
+	TArray<FAcStatusOnlyComponentCount> Scarabs;
+
+	bool IsEmpty() const { return Tapers.IsEmpty() && Scarabs.IsEmpty(); }
+};
+
 /** Pure view-model snapshot displayed by SAcStatusOnlyPanel while 3D presentation is hibernated (#8437). */
 struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 {
@@ -59,6 +89,8 @@ struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 	float VramUsedMb = 0.0f;
 	float VramBudgetMb = 0.0f;
 	bool bRendererHibernated = false;
+
+	FAcStatusOnlyComponentCounts Components;
 
 	TArray<FAcStatusOnlyChatEntry> RecentChat;
 
@@ -100,8 +132,24 @@ public:
 	FText GetLocationText() const;
 	FText GetLinkText() const;
 	FText GetVramText() const;
+	bool IsComponentsBlockShown() const;
+	/** The shown chip's "label count" text (empty when that chip is not shown), and its count's colour. */
+	FText GetComponentChipText(bool bScarab, int32 Index) const;
+	FLinearColor GetComponentChipCountColor(bool bScarab, int32 Index) const;
 
 private:
+	struct FComponentChip
+	{
+		TSharedPtr<SWidget> Root;
+		TSharedPtr<STextBlock> Label;
+		TSharedPtr<STextBlock> Count;
+	};
+
+	TSharedRef<SWidget> BuildComponentsBlock();
+	static void BindComponentChips(TArray<FComponentChip>& Chips, const TArray<FAcStatusOnlyComponentCount>& Counts);
+	static FLinearColor ComponentLevelColor(EAcStatusOnlyComponentLevel Level);
+	void ApplyComponentChipStyle(const FSlateFontInfo& LabelFont, const FSlateFontInfo& CountFont);
+
 	void AddVitalRow(SGridPanel& Grid, int32 Row, const FText& Label, TSharedPtr<STextBlock>& OutLabel,
 		TSharedPtr<SProgressBar>& OutBar, FProgressBarStyle& InOutStyle, TSharedPtr<STextBlock>& OutValue);
 	void AddDetailRow(SGridPanel& Grid, int32 Row, const FText& Label, TSharedPtr<STextBlock>& OutLabel,
@@ -148,6 +196,15 @@ private:
 	TSharedPtr<STextBlock> LinkValueText;
 	TSharedPtr<STextBlock> VramLabelText;
 	TSharedPtr<STextBlock> VramValueText;
+
+	TSharedPtr<SBorder> ComponentsBoxBorder;
+	TSharedPtr<STextBlock> ComponentsHeadingText;
+	TSharedPtr<STextBlock> TapersLabelText;
+	TSharedPtr<STextBlock> ScarabsLabelText;
+	TSharedPtr<SWidget> TapersChipRow;
+	TSharedPtr<SWidget> ScarabsChipRow;
+	TArray<FComponentChip> TaperChips;
+	TArray<FComponentChip> ScarabChips;
 
 	TSharedPtr<STextBlock> ActivityHeadingText;
 	TSharedPtr<STextBlock> ActivityEmptyText;

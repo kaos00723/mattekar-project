@@ -3,6 +3,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
 #include "AcHudLayoutTestViewport.h"
+#include "AcStatusOnlyComponents.h"
 #include "AcStatusOnlyDomain.h"
 #include "AcStatusOnlyPanel.h"
 #include "AcTextStyle.h"
@@ -149,6 +150,92 @@ bool FAcStatusOnlyPanelWidgetTest::RunTest(const FString&)
 	AcUiPresentation::SetHighContrastOverride(false);
 	Panel->RefreshTheme();
 
+	return true;
+}
+
+static FString AcStatusOnlyDescribeCounts(const TArray<FAcStatusOnlyComponentCount>& Counts)
+{
+	TArray<FString> Parts;
+	for (const FAcStatusOnlyComponentCount& Count : Counts)
+	{
+		const TCHAR* Level = Count.Level == EAcStatusOnlyComponentLevel::Empty ? TEXT("!")
+			: Count.Level == EAcStatusOnlyComponentLevel::Low ? TEXT("?") : TEXT("");
+		Parts.Add(FString::Printf(TEXT("%s %lld%s"), *Count.Label.ToString(), Count.Count, Level));
+	}
+	return FString::Join(Parts, TEXT(", "));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcStatusOnlyComponentCountsTest,
+	"Mattekar.UI.StatusOnly.ComponentCounts",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcStatusOnlyComponentCountsTest::RunTest(const FString&)
+{
+	// Red 90 and Blue 25 tapers, Iron 8, Lead 40 and Mana 15 scarabs; the Prismatic Taper and the other tiers none.
+	TMap<int64, int64> Held = {{1650, 90}, {1643, 25}, {689, 8}, {691, 40}, {37155, 15}, {9999, 500}};
+	const auto CountHeld = [&Held](int64 Wcid) { return Held.FindRef(Wcid); };
+	TSet<int64> Seen;
+
+	AcStatusOnlyComponents::FCounts Counts = AcStatusOnlyComponents::Collect(CountHeld, 10, Seen);
+	TestEqual(TEXT("colored tapers are summed; no Prismatic line while none was carried"),
+		AcStatusOnlyDescribeCounts(Counts.Tapers), FString(TEXT("Colored 115")));
+	TestEqual(TEXT("only the tiers carried, in tier order, under 10 low"),
+		AcStatusOnlyDescribeCounts(Counts.Scarabs), FString(TEXT("Lead 40, Iron 8?, Mana 15")));
+
+	// Casting spends some: the last Iron scarab goes and the red tapers run low.
+	Held.Add(689, 0);
+	Held.Add(1650, 0);
+	Held.Add(1643, 4);
+	Counts = AcStatusOnlyComponents::Collect(CountHeld, 10, Seen);
+	TestEqual(TEXT("a dwindling taper total warns"), AcStatusOnlyDescribeCounts(Counts.Tapers), FString(TEXT("Colored 4?")));
+	TestEqual(TEXT("a tier used up stays at 0, marked empty"),
+		AcStatusOnlyDescribeCounts(Counts.Scarabs), FString(TEXT("Lead 40, Iron 0!, Mana 15")));
+
+	Seen.Reset();
+	Counts = AcStatusOnlyComponents::Collect(CountHeld, 10, Seen);
+	TestEqual(TEXT("another character starts with only what it carries"),
+		AcStatusOnlyDescribeCounts(Counts.Scarabs), FString(TEXT("Lead 40, Mana 15")));
+
+	Counts = AcStatusOnlyComponents::Collect(CountHeld, 0, Seen);
+	TestEqual(TEXT("a threshold of 0 never warns about a count left"),
+		AcStatusOnlyDescribeCounts(Counts.Tapers), FString(TEXT("Colored 4")));
+
+	TSet<int64> NoneSeen;
+	const auto Nothing = [](int64) { return int64(0); };
+	TestTrue(TEXT("a character carrying no components shows no block"),
+		AcStatusOnlyComponents::Collect(Nothing, 10, NoneSeen).IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcStatusOnlyComponentsPanelTest,
+	"Mattekar.UI.StatusOnly.ComponentsBlock",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcStatusOnlyComponentsPanelTest::RunTest(const FString&)
+{
+	TSharedRef<SAcStatusOnlyPanel> Panel = SNew(SAcStatusOnlyPanel);
+	FAcStatusOnlyPanelSnapshot Snapshot;
+	Panel->UpdateSnapshot(Snapshot);
+	TestFalse(TEXT("no counts, no Components block"), Panel->IsComponentsBlockShown());
+
+	Snapshot.Components.Tapers.Add({FText::FromString(TEXT("Colored")), 1240, EAcStatusOnlyComponentLevel::Plenty});
+	Snapshot.Components.Scarabs.Add({FText::FromString(TEXT("Lead")), 42, EAcStatusOnlyComponentLevel::Plenty});
+	Snapshot.Components.Scarabs.Add({FText::FromString(TEXT("Iron")), 3, EAcStatusOnlyComponentLevel::Low});
+	Snapshot.Components.Scarabs.Add({FText::FromString(TEXT("Copper")), 0, EAcStatusOnlyComponentLevel::Empty});
+	Panel->UpdateSnapshot(Snapshot);
+	TestTrue(TEXT("counts show the block"), Panel->IsComponentsBlockShown());
+	TestEqual(TEXT("taper chip groups its digits"), Panel->GetComponentChipText(false, 0).ToString(), FString(TEXT("Colored 1,240")));
+	TestEqual(TEXT("second scarab chip"), Panel->GetComponentChipText(true, 1).ToString(), FString(TEXT("Iron 3")));
+	TestTrue(TEXT("an unused chip is hidden"), Panel->GetComponentChipText(true, 3).IsEmpty());
+	TestEqual(TEXT("a low count reads in the warning colour"),
+		Panel->GetComponentChipCountColor(true, 1), AcTextStyle::Warning());
+	TestEqual(TEXT("none left reads in the negative colour"),
+		Panel->GetComponentChipCountColor(true, 2), AcTextStyle::Negative());
+	TestEqual(TEXT("plenty reads as plain text"), Panel->GetComponentChipCountColor(true, 0), AcTextStyle::Text());
+
+	Snapshot.Components = FAcStatusOnlyComponentCounts();
+	Panel->UpdateSnapshot(Snapshot);
+	TestFalse(TEXT("the block goes when the counts do"), Panel->IsComponentsBlockShown());
 	return true;
 }
 

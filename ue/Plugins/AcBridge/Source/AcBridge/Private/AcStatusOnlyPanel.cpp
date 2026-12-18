@@ -12,6 +12,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SGridPanel.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
@@ -314,6 +315,14 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 									]
 								]
 
+								// Spell components (#8700), collapsed while there are none to show
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
+								[
+									BuildComponentsBlock()
+								]
+
 								// Recent chat / VTank activity
 								+ SVerticalBox::Slot()
 								.AutoHeight()
@@ -423,6 +432,153 @@ void SAcStatusOnlyPanel::AddDetailRow(SGridPanel& Grid, int32 Row, const FText& 
 		];
 }
 
+TSharedRef<SWidget> SAcStatusOnlyPanel::BuildComponentsBlock()
+{
+	// Each count is a chip, its label muted and its number in the count's colour; the chips wrap under one another
+	// when the window is narrow. They are pooled here and only rebound per snapshot.
+	const auto MakeChipRow = [](TArray<FComponentChip>& OutChips, int32 Count) -> TSharedRef<SWidget>
+	{
+		TSharedRef<SWrapBox> Row = SNew(SWrapBox)
+			.UseAllottedSize(true)
+			.InnerSlotPadding(FVector2D(14.0f, 2.0f));
+		OutChips.Reserve(Count);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			FComponentChip& Chip = OutChips.AddDefaulted_GetRef();
+			Row->AddSlot()
+			[
+				SAssignNew(Chip.Root, SHorizontalBox)
+				.Visibility(EVisibility::Collapsed)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
+				[
+					SAssignNew(Chip.Label, STextBlock)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				[
+					SAssignNew(Chip.Count, STextBlock)
+				]
+			];
+		}
+		return Row;
+	};
+
+	TSharedRef<SGridPanel> Grid = SNew(SGridPanel)
+		.FillColumn(1, 1.0f);
+	Grid->AddSlot(0, 0)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(0.0f, 0.0f, 16.0f, 4.0f))
+		[
+			SAssignNew(TapersLabelText, STextBlock)
+			.Text(NSLOCTEXT("AcStatusOnly", "Tapers", "Tapers"))
+		];
+	Grid->AddSlot(1, 0)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
+		[
+			SAssignNew(TapersChipRow, SBox)
+			[
+				MakeChipRow(TaperChips, FAcStatusOnlyComponentCounts::MaxTapers)
+			]
+		];
+	Grid->AddSlot(0, 1)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(0.0f, 0.0f, 16.0f, 0.0f))
+		[
+			SAssignNew(ScarabsLabelText, STextBlock)
+			.Text(NSLOCTEXT("AcStatusOnly", "Scarabs", "Scarabs"))
+		];
+	Grid->AddSlot(1, 1)
+		.VAlign(VAlign_Top)
+		[
+			SAssignNew(ScarabsChipRow, SBox)
+			[
+				MakeChipRow(ScarabChips, FAcStatusOnlyComponentCounts::MaxScarabs)
+			]
+		];
+
+	return SAssignNew(ComponentsBoxBorder, SBorder)
+		.BorderImage(&SolidWhiteBrush)
+		.Padding(FMargin(12.0f, 10.0f))
+		.Visibility(EVisibility::Collapsed)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
+			[
+				SAssignNew(ComponentsHeadingText, STextBlock)
+				.Text(NSLOCTEXT("AcStatusOnly", "Components", "Components"))
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				Grid
+			]
+		];
+}
+
+FLinearColor SAcStatusOnlyPanel::ComponentLevelColor(EAcStatusOnlyComponentLevel Level)
+{
+	switch (Level)
+	{
+	case EAcStatusOnlyComponentLevel::Empty:
+		return AcTextStyle::Negative();
+	case EAcStatusOnlyComponentLevel::Low:
+		return AcTextStyle::Warning();
+	case EAcStatusOnlyComponentLevel::Plenty:
+	default:
+		return AcTextStyle::Text();
+	}
+}
+
+void SAcStatusOnlyPanel::BindComponentChips(TArray<FComponentChip>& Chips,
+	const TArray<FAcStatusOnlyComponentCount>& Counts)
+{
+	for (int32 Index = 0; Index < Chips.Num(); ++Index)
+	{
+		FComponentChip& Chip = Chips[Index];
+		if (!Chip.Root || !Chip.Label || !Chip.Count)
+		{
+			continue;
+		}
+		if (!Counts.IsValidIndex(Index))
+		{
+			Chip.Root->SetVisibility(EVisibility::Collapsed);
+			continue;
+		}
+		const FAcStatusOnlyComponentCount& Entry = Counts[Index];
+		Chip.Label->SetText(Entry.Label);
+		Chip.Count->SetText(FText::AsNumber(Entry.Count));
+		Chip.Count->SetColorAndOpacity(ComponentLevelColor(Entry.Level));
+		Chip.Root->SetVisibility(EVisibility::Visible);
+	}
+}
+
+void SAcStatusOnlyPanel::ApplyComponentChipStyle(const FSlateFontInfo& LabelFont, const FSlateFontInfo& CountFont)
+{
+	for (TArray<FComponentChip>* Chips : {&TaperChips, &ScarabChips})
+	{
+		for (const FComponentChip& Chip : *Chips)
+		{
+			if (Chip.Label)
+			{
+				Chip.Label->SetFont(LabelFont);
+				Chip.Label->SetColorAndOpacity(AcTextStyle::TextMuted());
+			}
+			if (Chip.Count)
+			{
+				Chip.Count->SetFont(CountFont);
+			}
+		}
+	}
+	// A theme change recolours the counts by their level, as the next snapshot would.
+	BindComponentChips(TaperChips, LastSnapshot.Components.Tapers);
+	BindComponentChips(ScarabChips, LastSnapshot.Components.Scarabs);
+}
+
 void SAcStatusOnlyPanel::RefreshTheme()
 {
 	const FLinearColor Backdrop = AcTextStyle::Backdrop();
@@ -460,6 +616,10 @@ void SAcStatusOnlyPanel::RefreshTheme()
 	{
 		ActivityBoxBorder->SetBorderBackgroundColor(PanelInset);
 	}
+	if (ComponentsBoxBorder)
+	{
+		ComponentsBoxBorder->SetBorderBackgroundColor(PanelInset);
+	}
 
 	const FSlateFontInfo IdentityFont = AcTextStyle::Font(AcTextStyle::EAcTextRole::Identity,
 		AcTextStyle::EAcTextSurface::Hud, bCompact ? 27 : 18);
@@ -490,13 +650,14 @@ void SAcStatusOnlyPanel::RefreshTheme()
 	const TSharedPtr<STextBlock> MutedLabels[] = {
 		HealthLabelText, StaminaLabelText, ManaLabelText,
 		TargetLabelText, StanceLabelText, LocationLabelText, LinkLabelText, VramLabelText,
-		ActivityHeadingText, ActivityEmptyText,
+		TapersLabelText, ScarabsLabelText,
+		ActivityHeadingText, ActivityEmptyText, ComponentsHeadingText,
 	};
 	for (const TSharedPtr<STextBlock>& Label : MutedLabels)
 	{
 		if (Label)
 		{
-			Label->SetFont(Label == ActivityHeadingText || Label == ActivityEmptyText
+			Label->SetFont(Label == ActivityHeadingText || Label == ActivityEmptyText || Label == ComponentsHeadingText
 				? CaptionFont : BodyFont);
 			Label->SetColorAndOpacity(TextMuted);
 		}
@@ -533,6 +694,7 @@ void SAcStatusOnlyPanel::RefreshTheme()
 			Line->SetFont(CaptionFont);
 		}
 	}
+	ApplyComponentChipStyle(BodyFont, BodyFont);
 
 	HealthBarStyle = MakeFlatBarStyle(SolidWhiteBrush, PanelInset, AcTextStyle::VitalHealth());
 	StaminaBarStyle = MakeFlatBarStyle(SolidWhiteBrush, PanelInset, AcTextStyle::VitalStamina());
@@ -621,6 +783,26 @@ void SAcStatusOnlyPanel::UpdateSnapshot(const FAcStatusOnlyPanelSnapshot& InSnap
 		VramValueText->SetText(LastSnapshot.FormatVram());
 	}
 
+	const FAcStatusOnlyComponentCounts& Components = LastSnapshot.Components;
+	BindComponentChips(TaperChips, Components.Tapers);
+	BindComponentChips(ScarabChips, Components.Scarabs);
+	if (TapersLabelText && TapersChipRow)
+	{
+		const EVisibility RowVisibility = Components.Tapers.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible;
+		TapersLabelText->SetVisibility(RowVisibility);
+		TapersChipRow->SetVisibility(RowVisibility);
+	}
+	if (ScarabsLabelText && ScarabsChipRow)
+	{
+		const EVisibility RowVisibility = Components.Scarabs.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible;
+		ScarabsLabelText->SetVisibility(RowVisibility);
+		ScarabsChipRow->SetVisibility(RowVisibility);
+	}
+	if (ComponentsBoxBorder)
+	{
+		ComponentsBoxBorder->SetVisibility(Components.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible);
+	}
+
 	const int32 ShownCount = FMath::Min(LastSnapshot.RecentChat.Num(), ActivityLineTexts.Num());
 	if (ActivityEmptyText)
 	{
@@ -670,4 +852,30 @@ FText SAcStatusOnlyPanel::GetLinkText() const
 FText SAcStatusOnlyPanel::GetVramText() const
 {
 	return VramValueText ? VramValueText->GetText() : FText::GetEmpty();
+}
+
+bool SAcStatusOnlyPanel::IsComponentsBlockShown() const
+{
+	return ComponentsBoxBorder && ComponentsBoxBorder->GetVisibility() != EVisibility::Collapsed;
+}
+
+FText SAcStatusOnlyPanel::GetComponentChipText(bool bScarab, int32 Index) const
+{
+	const TArray<FComponentChip>& Chips = bScarab ? ScarabChips : TaperChips;
+	if (!Chips.IsValidIndex(Index) || !Chips[Index].Root || Chips[Index].Root->GetVisibility() == EVisibility::Collapsed)
+	{
+		return FText::GetEmpty();
+	}
+	return FText::Format(NSLOCTEXT("AcStatusOnly", "ComponentChip", "{0} {1}"),
+		Chips[Index].Label->GetText(), Chips[Index].Count->GetText());
+}
+
+FLinearColor SAcStatusOnlyPanel::GetComponentChipCountColor(bool bScarab, int32 Index) const
+{
+	const TArray<FComponentChip>& Chips = bScarab ? ScarabChips : TaperChips;
+	if (!Chips.IsValidIndex(Index) || !Chips[Index].Count)
+	{
+		return FLinearColor::Transparent;
+	}
+	return Chips[Index].Count->GetColorAndOpacity().GetSpecifiedColor();
 }

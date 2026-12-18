@@ -15,7 +15,9 @@
 #include "AcLinkStatusModel.h"
 #include "AcLobbyDomain.h"
 #include "AcMapRetailLayout.h"
+#include "AcStatusOnlyComponents.h"
 #include "AcStatusOnlyPanel.h"
+#include "AcUiInventoryModel.h"
 #include "AcStatusOnlyWindow.h"
 #include "AcTeleportGate.h"
 #include "AcTextStyle.h"
@@ -321,7 +323,7 @@ void UAcStatusOnlyDomain::RemoveStatusPanel()
 	PanelViewport.Reset();
 }
 
-FAcStatusOnlyPanelSnapshot UAcStatusOnlyDomain::BuildPanelSnapshot(const FAcFrameContextV2& Ctx) const
+FAcStatusOnlyPanelSnapshot UAcStatusOnlyDomain::BuildPanelSnapshot(const FAcFrameContextV2& Ctx)
 {
 	FAcStatusOnlyPanelSnapshot Snapshot;
 	if (CharacterDomain)
@@ -386,6 +388,20 @@ FAcStatusOnlyPanelSnapshot UAcStatusOnlyDomain::BuildPanelSnapshot(const FAcFram
 		Snapshot.bVramValid = true;
 		Snapshot.VramUsedMb = static_cast<float>(static_cast<double>(Vram.UsageBytes) / BytesPerMb);
 		Snapshot.VramBudgetMb = static_cast<float>(static_cast<double>(Vram.BudgetBytes) / BytesPerMb);
+	}
+
+	// #8700: the spell component counts, while the inventory snapshot is whole (a partial one would undercount).
+	if (const UAcUiInventoryModel* Inventory = Subsystem ? Subsystem->GetInventoryModel() : nullptr;
+		Inventory && Inventory->IsValid() && Inventory->IsComplete())
+	{
+		if (SeenComponentsPlayerIid != Inventory->GetPlayerIid())
+		{
+			SeenComponentsPlayerIid = Inventory->GetPlayerIid();
+			SeenComponentGroups.Reset();
+		}
+		Snapshot.Components = AcStatusOnlyComponents::Collect(
+			[Inventory](int64 Wcid) { return Inventory->CountHeld(Wcid); },
+			AcStatusOnlyComponents::GetWarnBelow(), SeenComponentGroups);
 	}
 
 	Snapshot.bRendererHibernated = Subsystem

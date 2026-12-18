@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AcDomain.h"
+#include "Containers/Set.h"
 #include "MattekarPlayerSettings.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/ObjectPtr.h"
@@ -114,7 +115,7 @@ private:
 	void RestoreStatusWindow();
 	void EnsureStatusPanel(UGameViewportClient& Viewport);
 	void RemoveStatusPanel();
-	FAcStatusOnlyPanelSnapshot BuildPanelSnapshot(const FAcFrameContextV2& Ctx) const;
+	FAcStatusOnlyPanelSnapshot BuildPanelSnapshot(const FAcFrameContextV2& Ctx);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem = nullptr;
@@ -141,4 +142,8 @@ private:
 	EAcStatusOnlyManualOverride ManualOverride = EAcStatusOnlyManualOverride::None;
 	bool bOwnedHibernation = false;
 	bool bCompactPanel = false;
+
+	/** #8700: the component groups this character has carried this session, kept at 0 once gone. */
+	TSet<int64> SeenComponentGroups;
+	uint32 SeenComponentsPlayerIid = 0;
 };
