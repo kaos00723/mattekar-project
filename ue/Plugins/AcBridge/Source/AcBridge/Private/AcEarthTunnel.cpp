@@ -9,6 +9,8 @@
 #include "AcWorldStreamerTypes.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Math/Box.h"
 #include "Math/Plane.h"
@@ -127,7 +129,7 @@ bool AcEarthTunnel::HasEarthAlcoveBoundary(const FAcEnvCell& Cell, const FAcEnvC
 		HasMatchingEarthOpening(Cell, Portal, *Other);
 }
 
-static bool IsPlasterPassage(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell)
+bool AcEarthTunnel::IsPlasterPassage(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell)
 {
 	// The accepted kit fits a straight connector with plaster rooms at both
 	// ends. A one-ended return needs its own untrimmed opposite body boundary.
@@ -299,9 +301,54 @@ bool AcEarthTunnel::HasMossOpening(const FAcEnvCell& Cell, const FAcEnvCellPorta
 		Other.Surfaces.Contains(0x080002ACu) && HasMatchingEarthOpening(Cell, Portal, Other);
 }
 
+TArray<TWeakObjectPtr<UTexture>> AcEarthTunnel::ReadBeds(UStaticMeshComponent& Shell, const FAcEnvCell& Cell,
+	const TMap<FName, int32>& Slots, bool bWarm)
+{
+	const uint32 Low = bWarm ? 0x08000248u : 0x080003B9u, High = bWarm ? 0x08000247u : 0x080003B8u;
+	TArray<TWeakObjectPtr<UTexture>> Textures;
+	Textures.SetNum(2);
+	for (const TPair<FName, int32>& Slot : Slots)
+	{
+		if (!Cell.Surfaces.IsValidIndex(Slot.Value))
+		{
+			continue;
+		}
+		const uint32 Surface = Cell.Surfaces[Slot.Value];
+		if (Surface != Low && Surface != High)
+		{
+			continue;
+		}
+		const int32 MaterialIndex = Shell.GetMaterialIndex(Slot.Key);
+		UMaterialInterface* Material = MaterialIndex != INDEX_NONE ? Shell.GetMaterial(MaterialIndex) : nullptr;
+		UTexture* Texture = nullptr;
+		if (Material && Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseColor")), Texture))
+		{
+			Textures[Surface == High ? 1 : 0] = Texture;
+		}
+	}
+	return Textures;
+}
+
+// Door recesses, plaster collars and moss lips keep their measured bodies.
+// Sample the same two beds as the generated passages before masking the source.
+void AcEarthTunnel::FinishBody(UStaticMeshComponent& Body, UStaticMeshComponent& Shell, const FAcEnvCell& Cell,
+	const TMap<FName, int32>& Slots, EFittedBody Shape)
+{
+	UMaterialInterface* Master = AcTownDecorationAssets::Resolve<UMaterialInterface>(PassageMaterial);
+	if (!Master) { return; }
+	UMaterialInstanceDynamic* Material = Body.CreateDynamicMaterialInstance(0, Master);
+	if (!Material) { return; }
+	const TArray<TWeakObjectPtr<UTexture>> Beds = ReadBeds(Shell, Cell, Slots, true);
+	if (Beds[0].IsValid()) { Material->SetTextureParameterValue(TEXT("LowerBed"), Beds[0].Get()); }
+	if (Beds[1].IsValid()) { Material->SetTextureParameterValue(TEXT("UpperBed"), Beds[1].Get()); }
+	Material->SetScalarParameterValue(TEXT("Ochre"), 1.f);
+	Material->SetScalarParameterValue(TEXT("FittedBody"), Shape == EFittedBody::Elbow ? .25f : Shape == EFittedBody::Crossing ? .5f : .75f);
+}
+
 TArray<FSoftObjectPath> AcEarthTunnel::AssetPaths()
 {
 	TArray<FSoftObjectPath> Result;
+	Result.Add(AcTownDecorationAssets::ObjectPath(PassageMaterial));
 	for (const TCHAR* Name : EarthPieces) { Result.Add(AcTownDecorationAssets::ObjectPath(EarthAsset(Name))); }
 	Result.Add(AcTownDecorationAssets::ObjectPath(EarthAsset(TEXT("SM_MossTransition"))));
 	Result.Add(AcTownDecorationAssets::ObjectPath(EarthAsset(TEXT("M_NativeHidden"))));
@@ -386,6 +433,7 @@ bool AcEarthTunnel::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& Cell, 
 	UStaticMeshComponent* Body = UAcHoltburgPresentationComponent::AddMesh(Shell, Shell, Mesh, EAcPresentationLighting::AuthoredArchitecture);
 	if (!Body) { return false; }
 	if (!bEarthAlcove) { AcUtil::OptOutOfCameraCollision(*Body); }
+	FinishBody(*Body, Shell, Cell, Slots, bAlcove || Cell.Tunnel.Part == 4 ? EFittedBody::Straight : EFittedBody::Elbow);
 	Body->ComponentTags.Add(TEXT("MattekarEarthTunnel"));
 	if (bAlcove) { Body->ComponentTags.Add(TEXT("MattekarEarthAlcove")); }
 	if (bStoneBoundary)

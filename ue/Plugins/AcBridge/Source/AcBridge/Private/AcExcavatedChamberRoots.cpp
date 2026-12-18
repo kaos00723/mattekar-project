@@ -112,8 +112,8 @@ static double RootBurial(const FRootStrand& Strand, double Fraction, double Leng
 	{
 		return FMath::Exp(-FMath::Square((Fraction - Center) / Width));
 	};
-	double Cover = Strand.bFork ? .45 * Hollow(.74, .12) :
-		.78 * Hollow(.09, .082) + 1.04 * Hollow(Strand.Phase < 3. ? .54 : .66, .046);
+	double Cover = Strand.bFork ? .36 * Hollow(.74, .12) :
+		.48 * Hollow(.09, .082) + .68 * Hollow(Strand.Phase < 3. ? .54 : .66, .046);
 	if (Strand.bFork && Length > 500.)
 	{
 		Cover += 1.3 * Hollow(.40, .041) + .95 * Hollow(.80, .056);
@@ -133,7 +133,9 @@ static bool AddRootVertices(TArray<FProcMeshVertex>& Vertices, const FRootStrand
 		const FVector2D Direction = (SampleRoot(Strand.Points, Fraction + .002) -
 			SampleRoot(Strand.Points, Fraction - .002)).GetSafeNormal();
 		const FVector2D Side(-Direction.Y, Direction.X);
-		const double Radius = Strand.Radius * (.13 + .87 * FMath::Pow(1. - Fraction, .72)) *
+		// Broaden the knot where the root emerges, tapering into the existing tips.
+		const double Collar = 1. + (Strand.bFork ? .32 : .54) * (1. - FMath::SmoothStep(.15, .82, Fraction));
+		const double Radius = Collar * Strand.Radius * (.13 + .87 * FMath::Pow(1. - Fraction, .72)) *
 			(1. + .075 * FMath::Sin(14. * Fraction + Strand.Phase));
 		const double Burial = RootBurial(Strand, Fraction, Length, Radius);
 		const TOptional<double> Height = RoofAt(Roof, Here);
@@ -262,8 +264,8 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamberRoots(TConstArrayVi
 		{
 			continue;
 		}
-		const FVector2D First = Bounds.Min - FVector2D(22., 22.);
-		const FVector2D Last = Bounds.Max + FVector2D(22., 22.);
+		const FVector2D First = Bounds.Min - FVector2D(38., 38.);
+		const FVector2D Last = Bounds.Max + FVector2D(38., 38.);
 		// A strand that crosses a cap boundary retains its edge samples at
 		// every distance. Each isolated fork can reduce independently.
 		const bool bCrossesCap = FMath::FloorToInt((First.X + 500.) / 1000.) != FMath::FloorToInt((Last.X + 500.) / 1000.) ||

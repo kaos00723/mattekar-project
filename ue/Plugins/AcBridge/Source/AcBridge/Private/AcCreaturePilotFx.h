@@ -27,15 +27,18 @@ struct FAcCreaturePilotFlare
 };
 
 /**
- * Optional payload fx.json (mattekar-authored-creature-fx-1 to -4): presentation beyond the mesh and
+ * Optional payload fx.json (mattekar-authored-creature-fx-1 to -6): presentation beyond the mesh and
  * its maps. fur_sway_cm is how far the region mask's cloth (fur) sways in full wind; drool lists the points
  * saliva drips from; fx-2 adds marking_glow, how brightly the variant's projected markings (palette-3 marks)
  * glow, at a fixed on-screen brightness so they stand out at night; fx-3 adds translucency, retail's surface
  * translucency (0 opaque): the body draws see-through at 1 - translucency, its front surface only
  * (M_CreaturePilotPbrTranslucent; the shadow Virindi's 0.4); fx-4 adds flares, stars of light riding a bone (the
  * Virindi's crystal pendant); fx-5 adds glow_pulse, a slow breath of the glow (emissive.png) where its alpha is below 1:
- * GlowPulsePeriod seconds per breath, dimming by GlowPulseDepth at its lowest (the Virindi's ornate chest eye).
- * Without it the creature has none of them.
+ * GlowPulsePeriod seconds per breath, dimming by GlowPulseDepth at its lowest (the Virindi's ornate chest eye);
+ * fx-6 adds predator/biological surface response: surface_specular (dielectric specular + glossy chitin Fresnel),
+ * emissive_tint_cloth (tint emissive.png by the live retail cloth accent colour), glow_wave_speed (upward traveling
+ * circulatory pulse along the body), and wet_coat (glistening wet ichor film + downward scrolling trickle where wet.png
+ * is painted). Without it the creature has none of them.
  */
 struct FAcCreaturePilotFx
 {
@@ -49,11 +52,21 @@ struct FAcCreaturePilotFx
 	static constexpr float MinFlareSizeCm = 2.0f;
 	static constexpr float MaxFlareSizeCm = 300.0f;
 	static constexpr float MaxFlareStrength = 8.0f;
+	static constexpr float MaxGlowWaveSpeed = 2.0f;
+	static constexpr float MaxWetFlowSpeed = 2.0f;
+	static constexpr float MaxWetDarkening = 0.6f;
 	float FurSwayCm = 0.0f;
 	float MarkingGlow = 0.0f;
 	float Translucency = 0.0f;
 	float GlowPulsePeriod = 0.0f;
 	float GlowPulseDepth = 0.0f;
+	float SurfaceSpecular = 0.0f;
+	float GlowWaveSpeed = 0.0f;
+	float WetStrength = 0.0f;
+	float WetFlowSpeed = 0.0f;
+	float WetDarkening = 0.0f;
+	bool bEmissiveTintCloth = false;
+	bool bAcidDrool = false;
 	TArray<FAcCreaturePilotDroolPoint> Drool;
 	TArray<FAcCreaturePilotFlare> Flares;
 };

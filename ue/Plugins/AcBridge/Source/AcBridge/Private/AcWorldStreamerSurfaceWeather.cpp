@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamerTurfDials.h"
@@ -159,30 +160,7 @@ void UAcWorldStreamer::RefreshTurfDials()
 
 void UAcWorldStreamer::RefreshStaticSnowBindingMaterialInstances()
 {
-	for (TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
-	{
-		FAcStaticSnowBinding& Binding = Pair.Value;
-		UMeshComponent* Component = Binding.Component.Get();
-		// An instanced placement's snow rides its per-instance data, not its materials.
-		if (!Component || (Cast<UInstancedStaticMeshComponent>(Component) && Binding.InstanceIndex != INDEX_NONE)) { continue; }
-		Binding.MaterialInstances.Reset();
-		auto Collect = [&Binding](const UMeshComponent& Mesh)
-		{
-			for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
-			{
-				if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mesh.GetMaterial(Slot)))
-				{
-					Binding.MaterialInstances.Add(MID);
-				}
-			}
-		};
-		Collect(*Component);
-		// A split composite's parts wear the placement's snow too (ShareStaticSurfaceWeather).
-		for (const TWeakObjectPtr<UMeshComponent>& Follower : Binding.Followers)
-		{
-			if (const UMeshComponent* Mesh = Follower.Get()) { Collect(*Mesh); }
-		}
-	}
+	StaticSnow->RefreshMaterialInstances();
 }
 
 void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
@@ -500,16 +478,13 @@ void UAcWorldStreamer::ShareStaticSurfaceWeather(const UMeshComponent& Source, U
 	// A mirrored object's wrappers carry its object id; the mirror's own pass wraps every part it adds.
 	if (!Key.IsSet() || Key->InstanceKey != 0) { return; }
 	ApplySurfaceWeatherMaterials(&Part, Key->LandblockWord, Key->ResponseClass / 255.0f, Key->SnowBindingClass);
-	for (TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
+	if (FAcStaticSnowBinding* Binding = StaticSnow->FindBindingForComponent(Source))
 	{
-		FAcStaticSnowBinding& Binding = Pair.Value;
-		if (Binding.Component.Get() != &Source) { continue; }
 		// A split rebuilt after World Art toggles leaves its old parts' entries behind.
-		Binding.Followers.RemoveAll([](const TWeakObjectPtr<UMeshComponent>& Follower) { return !Follower.IsValid(); });
-		Binding.MaterialInstances.RemoveAll([](const TWeakObjectPtr<UMaterialInstanceDynamic>& MID) { return !MID.IsValid(); });
-		Binding.Followers.Add(&Part);
-		AddStaticSnowMaterials(Part, Binding);
-		break;
+		Binding->Followers.RemoveAll([](const TWeakObjectPtr<UMeshComponent>& Follower) { return !Follower.IsValid(); });
+		Binding->MaterialInstances.RemoveAll([](const TWeakObjectPtr<UMaterialInstanceDynamic>& MID) { return !MID.IsValid(); });
+		Binding->Followers.Add(&Part);
+		AddStaticSnowMaterials(Part, *Binding);
 	}
 }
 
@@ -559,13 +534,7 @@ void UAcWorldStreamer::PurgeStaleSurfaceWeatherGenerations(uint64 KeepGeneration
 	// Live per-placement snow bindings built over unkeyed finishes have no weather key, so keep
 	// their active MIDs in the source map across tier purges.
 	TSet<UMaterialInstanceDynamic*> Kept;
-	for (const TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
-	{
-		for (const TWeakObjectPtr<UMaterialInstanceDynamic>& MID : Pair.Value.MaterialInstances)
-		{
-			if (UMaterialInstanceDynamic* Valid = MID.Get()) { Kept.Add(Valid); }
-		}
-	}
+	StaticSnow->CollectMaterialInstances(Kept);
 	SurfaceWeather->PurgeStaleSurfaceWeatherGenerations(KeepGeneration, MoveTemp(Kept));
 }
 

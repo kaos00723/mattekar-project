@@ -691,7 +691,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 	if (CategoryId == TEXT("Interface"))
 	{
 		static const TSet<FName> Settings = {
-			NAME_None, TEXT("UiScale"), TEXT("UiStyle"), TEXT("WorldTooltipAnchor"), TEXT("ItemTooltipComparison"),
+			NAME_None, TEXT("UiScale"), TEXT("UiStyle"), TEXT("AcuiGround"), TEXT("WorldTooltipAnchor"), TEXT("ItemTooltipComparison"),
 			TEXT("ExamineSpellDescriptions"), TEXT("DungeonMapRevealAll"), TEXT("WindowDocking"),
 			TEXT("OpenInventoryWhenLooting"),
 			TEXT("OriginalViewChatFontSize"), TEXT("FloatingCombatText"),

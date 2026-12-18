@@ -30,6 +30,8 @@ def material(layer, aggregate):
         outputs = [('Colour', 3, 'BASE_COLOR'), ('Glow', 3, 'EMISSIVE_COLOR'), ('Micro', 3, 'NORMAL'),
                    ('Metal', 1, 'METALLIC'), ('Rough', 1, 'ROUGHNESS')]
         if shell:
+            pins.update(ToEye=edit.create_material_expression(result, unreal.MaterialExpressionCameraVectorWS),
+                        FacetNormal=edit.create_material_expression(result, unreal.MaterialExpressionVertexNormalWS))
             outputs.append(('Density', 1, 'OPACITY'))
         nodes = surface_node(result, (SOURCE / (layer + '.hlsl')).read_text('ascii'), pins,
                              [(name, size) for name, size, _ in outputs])

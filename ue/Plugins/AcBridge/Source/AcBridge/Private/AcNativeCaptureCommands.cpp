@@ -120,11 +120,13 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcNativeCastCommand(
 	}));
 
 // Wields an owned item by its weenie class (what @ci gives), as a drop on the paper doll's place for it does, so a
-// capture can hold a caster for the magic stance. Prints AC_NATIVE_WIELD state=submitted|wielded|missing|refused.
+// capture can hold a caster for the magic stance. A second argument names the place (0x200000: a second weapon in the
+// off hand, for dual wield). Prints AC_NATIVE_WIELD state=submitted|wielded|missing|refused.
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcNativeWieldCommand(
 	TEXT("ac.Native.Wield"),
 	TEXT("Wield an owned item of a weenie class from the native session, as the paper doll does: ac.Native.Wield 2472 ")
-	TEXT("(a wand). Already wielded is reported, not sent again."),
+	TEXT("(a wand), or at a place: ac.Native.Wield 3780 0x200000 (a second dagger in the off hand). Already wielded ")
+	TEXT("is reported, not sent again."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateStatic(
 		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Output)
 	{
@@ -132,10 +134,13 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcNativeWieldCommand(
 		const UAcBridgeSubsystem* Bridge = Lobby ? Lobby->GetWorld()->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
 		UAcInventoryDomain* Inventory = Bridge ? Bridge->GetDomain<UAcInventoryDomain>() : nullptr;
 		uint32 Wcid = 0;
-		if (!Inventory || !Lobby->IsNativeBackend() || Args.Num() != 1 || !AcParseNativeCommandNumber(Args[0], Wcid) ||
-			Wcid == 0)
+		uint32 Place = 0;
+		if (!Inventory || !Lobby->IsNativeBackend() || Args.Num() < 1 || Args.Num() > 2 ||
+			!AcParseNativeCommandNumber(Args[0], Wcid) || Wcid == 0 ||
+			(Args.Num() == 2 && (!AcParseNativeCommandNumber(Args[1], Place) || Place == 0)))
 		{
-			AcReportNativeResult(Output, false, TEXT("ac.Native.Wield: refused (needs a native session and one weenie class id)"));
+			AcReportNativeResult(Output, false,
+				TEXT("ac.Native.Wield: refused (needs a native session, a weenie class id and optionally a place)"));
 			return;
 		}
 		// The snapshot is large (every node of every pack), so it lives on the heap for this one read.
@@ -153,7 +158,17 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcNativeWieldCommand(
 				continue;
 			}
 			Unwieldable += Node.valid_wield_locations == 0;
-			if (Node.valid_wield_locations != 0 && (!Found || Node.wielded))
+			if (Place != 0)
+			{
+				// At a named place: the item already there, else a wieldable one wielded nowhere. The server judges the
+				// place: a weapon lists only its main hand, though dual wield takes it in the off hand too.
+				const bool bThere = Node.wielded && Node.current_wield_location == Place;
+				if (Node.valid_wield_locations != 0 && (bThere || (!Node.wielded && !Found)))
+				{
+					Found = &Node;
+				}
+			}
+			else if (Node.valid_wield_locations != 0 && (!Found || Node.wielded))
 			{
 				Found = &Node;
 			}
@@ -190,7 +205,8 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcNativeWieldCommand(
 			return;
 		}
 		// The lowest place it takes: one for a weapon or caster; a ring's or bracelet's left one.
-		const uint32 Location = Found->valid_wield_locations & (~Found->valid_wield_locations + 1u);
+		const uint32 Location = Place != 0 ? Place
+			: Found->valid_wield_locations & (~Found->valid_wield_locations + 1u);
 		const bool bSubmitted = Inventory->EquipItemToSlot(Found->iid, Location);
 		AcReportNativeResult(Output, bSubmitted, FString::Printf(TEXT("ac.Native.Wield: %s: 0x%08x at 0x%x"),
 			bSubmitted ? TEXT("submitted") : TEXT("refused"), Found->iid, Location));

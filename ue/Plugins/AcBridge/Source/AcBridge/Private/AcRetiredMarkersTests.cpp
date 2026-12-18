@@ -26,6 +26,12 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	};
 	TestTrue(TEXT("a Mount Ingot chamber floor marker is owned"),
 		AcRetiredMarkers::IsOwned(Cell, 0x6448014F, Placement(0xC000000C, 0x02000364), NoCell));
+	TestTrue(TEXT("the marker under the quartz at the three-way is owned"),
+		AcRetiredMarkers::IsOwned(Cell, 0x64480161, Placement(0xC0000005, 0x02000363), NoCell));
+	TestTrue(TEXT("the floor marker at the ochre crossing is owned"),
+		AcRetiredMarkers::IsOwned(Cell, 0x6448016A, Placement(0xC0000007, 0x02000363), NoCell));
+	TestFalse(TEXT("the same setup at the adjoining elbow keeps its light"),
+		AcRetiredMarkers::IsOwned(Cell, 0x64480174, Placement(0xC0000006, 0x02000363), NoCell));
 	TestTrue(TEXT("so is a Glenden Wood disc"),
 		AcRetiredMarkers::IsOwned(Cell, 0x01E303C0, Placement(0xC00001EB, 0x020001CA), NoCell));
 	TestFalse(TEXT("the same placement in another cell is not"),
@@ -38,6 +44,60 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
 	if (!TestNotNull(TEXT("world"), World)) { return false; }
 	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	AActor* Passage = World->SpawnActor<AActor>();
+	USceneComponent* Shell = NewObject<USceneComponent>(Passage);
+	Passage->SetRootComponent(Shell);
+	Shell->RegisterComponent();
+	Shell->SetWorldTransform(FTransform(FRotator(0., 90., 0.), FVector(2100., 4600., -600.)));
+	USceneComponent* Grade = NewObject<USceneComponent>(Passage);
+	Grade->SetupAttachment(Shell);
+	Grade->ComponentTags.Add(TEXT("MattekarEarthTunnelJunction"));
+	Grade->ComponentTags.Add(TEXT("gray_descent"));
+	Grade->RegisterComponent();
+	const FVector Marker = Shell->GetComponentTransform().TransformPosition(FVector(0., 200., -350.));
+	const auto IsCovered = [&]() { return AcRetiredMarkers::IsCoveredByQuartz(*Shell, 0x02000362, Marker); };
+	TestFalse(TEXT("A fitted ramp alone keeps its light"), IsCovered());
+	UPointLightComponent* Quartz = NewObject<UPointLightComponent>(Passage);
+	Quartz->SetupAttachment(Shell);
+	Quartz->SetRelativeLocation(FVector(150., 200., -200.));
+	Quartz->ComponentTags.Add(TEXT("MattekarQuartzLight"));
+	Quartz->SetAttenuationRadius(600.f);
+	Quartz->RegisterComponent();
+	TestTrue(TEXT("Quartz covers the low marker on a rotated grade"), IsCovered());
+	TestFalse(TEXT("An elevated marker stays lit"),
+		AcRetiredMarkers::IsCoveredByQuartz(*Shell, 0x02000362, Marker + 140. * FVector::UpVector));
+	TestFalse(TEXT("The bend marker does not belong to a ramp"),
+		AcRetiredMarkers::IsCoveredByQuartz(*Shell, 0x02000363, Marker));
+	Quartz->SetVisibility(false);
+	TestFalse(TEXT("A hidden mount restores the original pool"), IsCovered());
+	const FVector LocalMarker = Shell->GetComponentTransform().InverseTransformPosition(Marker);
+	TestTrue(TEXT("The floor marker cannot block its own replacement"),
+		AcRetiredMarkers::CanReplaceWithQuartz(*Shell, 0x02000362, LocalMarker));
+	TestFalse(TEXT("An unrelated marker on the same floor still counts"),
+		AcRetiredMarkers::CanReplaceWithQuartz(*Shell, 0x02000364, LocalMarker));
+	Quartz->SetVisibility(true);
+	Quartz->SetAttenuationRadius(100.f);
+	TestFalse(TEXT("A local glow without reach keeps the original pool"), IsCovered());
+	Quartz->SetAttenuationRadius(600.f);
+	Grade->SetVisibility(false);
+	TestFalse(TEXT("Returning to the native shell restores the pool"), IsCovered());
+
+	const FVector BendMarker = Shell->GetComponentTransform().TransformPosition(FVector(0., 200., 25.));
+	const auto IsBendCovered = [&]() { return AcRetiredMarkers::IsCoveredByQuartz(*Shell, 0x02000363, BendMarker); };
+	USceneComponent* Bend = NewObject<USceneComponent>(Passage);
+	Bend->SetupAttachment(Shell);
+	Bend->ComponentTags.Add(TEXT("MattekarEarthTunnelJunction"));
+	Bend->RegisterComponent();
+	TestFalse(TEXT("A junction alone does not own a bend marker"), IsBendCovered());
+	Bend->ComponentTags.Add(TEXT("warm_passage"));
+	TestTrue(TEXT("The fitted warm bend yields its low marker to quartz"), IsBendCovered());
+	Quartz->SetVisibility(false);
+	TestFalse(TEXT("A hidden pocket leaves the bend marker lit"), IsBendCovered());
+	Quartz->SetVisibility(true);
+	Bend->ComponentTags.Remove(TEXT("warm_passage"));
+	Bend->ComponentTags.Add(TEXT("gray_bend"));
+	TestTrue(TEXT("The gray bend uses the same coverage check"), IsBendCovered());
+
 	UAcSetupLightService* Service = NewObject<UAcSetupLightService>();
 	// A setup light on its holder, as AttachSetupLights registers it; bOwned: the streamer tagged the holder.
 	const auto MakeLight = [&](bool bOwned, bool bMarker) -> UPointLightComponent*

@@ -68,6 +68,125 @@ bool FAcFallbackCrystalTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSmallChamberLightTest, "AcBridge.Dungeons.LightRules.SmallChamber",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSmallChamberLightTest::RunTest(const FString&)
+{
+	AcDungeonLightRules::FRuleSet Set;
+	Set.Name = TEXT("EarthTunnel");
+	FString Error;
+	if (!TestTrue(TEXT("reads the chamber pocket"), AcDungeonLightRules::Parse(TEXT(R"({
+		"schema":"mattekar.dungeon-light-rules.v1","retail_lights_first":true,"rules":[{
+		"selector":"small_earth_chamber","id":"warm-small-chamber","visible_lights_only":false,
+		"minimum":1,"slots":[{"id":"honey-pocket","kind":"quartz_pocket","location":[-355,-523,414],"yaw":0,
+		"covers_cm":620,"clearance":{"min":[-40,0,-30],"max":[40,65,24]}}]}]})"), Set, Error)))
+	{
+		AddError(Error);
+		return false;
+	}
+
+	// Four corners, four caps, three lower cheeks and an outside passage.
+	FAcEnvCell Parts[13];
+	Parts[12].AcPos = FVector::ZeroVector;
+	Parts[12].AcRot = FQuat::Identity;
+	const FVector Origins[] = {{0., 0., 0.}, {10., 0., 0.}, {10., -10., 0.}, {0., -10., 0.}};
+	for (int32 Index = 0; Index < 12; ++Index)
+	{
+		if (Index == 8) { continue; }
+		FAcEnvCell& Part = Parts[Index];
+		const int32 Corner = Index % 4;
+		const bool bRoof = Index >= 4 && Index < 8;
+		Part.AcPos = Origins[Corner] + FVector(0., 0., bRoof ? 6. : 0.);
+		Part.AcRot = FQuat(FVector::UpVector, -Corner * UE_HALF_PI);
+		Part.ShapeKey = bRoof ? (Corner ? 0x02860000 : 0x02990000) :
+			Index >= 8 ? 0x01EC0001 : Corner ? 0x01EC0000 : 0x02970000;
+		Part.Surfaces = {0x08000246, 0x08000249, 0, 0x08000248, 0x08000246, 0x08000247};
+		if (!Corner) { Part.Surfaces.Swap(0, 1); }
+		if (bRoof) { Part.Surfaces[0] = 0x08000251; }
+		for (int32 Slot = Index >= 8 ? 3 : 0; Slot < (Index >= 8 ? 6 : bRoof ? 1 : 2); ++Slot)
+		{
+			Part.Patches.AddDefaulted_GetRef().Slot = Slot;
+		}
+	}
+	const auto Link = [&](int32 From, int32 To, const FVector& World)
+	{
+		FAcEnvCell& Part = Parts[From];
+		FAcEnvCellPortal& Portal = Part.Portals.AddDefaulted_GetRef();
+		Portal.OtherCell = 0x100 + To;
+		Portal.bHasBounds = true;
+		Portal.Min = Portal.Max = Part.AcRot.UnrotateVector(World - Part.AcPos);
+	};
+	const auto Join = [&](int32 A, int32 B, const FVector& World)
+	{
+		Link(A, B, World);
+		Link(B, A, World);
+	};
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		const int32 Next = (Corner + 1) % 4;
+		const FVector Middle = (Origins[Corner] + Origins[Next]) * .5;
+		Join(Corner, Next, Middle);
+		Join(Corner + 4, Next + 4, Middle + FVector(0., 0., 6.));
+		Join(Corner, Corner + 4, Parts[Corner + 4].AcPos);
+		if (Corner)
+		{
+			Join(Corner, Corner + 8, Origins[Corner]);
+			const FVector End = Origins[Corner] + Parts[Corner].AcRot.RotateVector(FVector(0., 5., 0.));
+			// Each link back from the passage uses the same broad opening.
+			// The upper and lower polygons in the chamber have different spans.
+			const FVector HalfWidth = Parts[Corner].AcRot.RotateVector(FVector(2.667, 0., 0.)).GetAbs();
+			for (const int32 Slice : {Corner, Corner + 8})
+			{
+				Join(Slice, 12, End);
+				FAcEnvCellPortal& Door = Parts[Slice].Portals.Last();
+				const bool bUpper = Slice == Corner;
+				const double Width = bUpper ? 2.339 : 2.667;
+				Door.Min = FVector(-Width, 5., bUpper ? 3. : 0.);
+				Door.Max = FVector(Width, 5., bUpper ? 3.75 : 3.);
+				FAcEnvCellPortal& Back = Parts[12].Portals.Last();
+				Back.Min = End - HalfWidth;
+				Back.Max = End + HalfWidth + FVector(0., 0., 3.75);
+			}
+		}
+	}
+	const auto Find = [&](uint16 Id) -> const FAcEnvCell* { return Id >= 0x100 && Id <= 0x10C ? &Parts[Id - 0x100] : nullptr; };
+	TArray<AcDungeonLightRules::FRuleRoom> Rooms;
+	for (const FAcEnvCell& Part : Parts)
+	{
+		AcDungeonLightRules::Generate(Set, Part, Find, [](const FAcEnvCell&) { return false; }, Rooms);
+	}
+	if (!TestEqual(TEXT("one pocket across three openings"), Rooms.Num(), 1)) { return false; }
+	const AcDungeonLightRules::FRuleRoom& Rule = Rooms[0];
+	TestTrue(TEXT("other banks and roofs count, outside passage excluded"), Rule.LightReach.Num() == 10 &&
+		Rule.LightReach.Contains(0x100) && Rule.LightReach.Contains(0x107) && !Rule.LightReach.Contains(0x10C));
+	TestFalse(TEXT("retained markers also count"), Rule.bVisibleLightsOnly);
+	TestEqual(TEXT("unlit chamber adds one light"), AcPrefabLightSlots::Resolve(Rule.Room, {}, {}).LightCount, 1);
+	const TArray<FVector> Lamps{FVector(950., 950., 220.)};
+	const TArray<bool> Held{true};
+	TestEqual(TEXT("distant lamp displaces a settled pocket"), AcPrefabLightSlots::Resolve(Rule.Room, Lamps, {}, false, Held).LightCount, 1);
+	const auto HasPocket = [&]()
+	{
+		Rooms.Reset();
+		AcDungeonLightRules::Generate(Set, Parts[1], Find, [](const FAcEnvCell&) { return false; }, Rooms);
+		return !Rooms.IsEmpty();
+	};
+	FAcEnvCellPortal& UpperReturn = Parts[12].Portals[0];
+	UpperReturn.bHasBounds = false;
+	TestFalse(TEXT("An unbounded return cannot seat a pocket"), HasPocket());
+	UpperReturn.bHasBounds = true;
+	UpperReturn.Max.Z = 3.;
+	TestFalse(TEXT("The opening must cover the lintel as well as the cheek"), HasPocket());
+	UpperReturn.Max.Z = 3.75;
+	Parts[12].AcPos.X = .25;
+	TestFalse(TEXT("A return on a different plane rejects the chamber"), HasPocket());
+	Parts[12].AcPos.X = 0.;
+	TestTrue(TEXT("Restoring the full opening admits the chamber"), HasPocket());
+	Parts[7].Surfaces[0] = 0;
+	TestFalse(TEXT("foreign roof keeps its own lighting"), HasPocket());
+	return true;
+}
+
 bool FAcDungeonLightRulesParseTest::RunTest(const FString&)
 {
 	AcDungeonLightRules::FRuleSet Rules;
@@ -212,6 +331,8 @@ bool FAcDungeonLightRulesFinishRoomTest::RunTest(const FString&)
 	Own.Prefab = TEXT("dungeon-0107");
 	TestTrue(TEXT("the table's room goes in"), Table.AddRoom(Own, Error));
 	TestFalse(TEXT("the recipe's room of the same anchor is left out"), Table.AddRoom(Rooms[0], Error));
+	TestTrue(TEXT("and the warning names both rooms"), Error.Contains(TEXT("StoneAndTimber/straight")) &&
+		Error.Contains(TEXT("dungeon-0107/straight")));
 	TestEqual(TEXT("so the table's room lights those cells"), Table.FindFinishAnchor(0x01070000, {0x08000167})->Prefab,
 		FString(TEXT("dungeon-0107")));
 	return true;

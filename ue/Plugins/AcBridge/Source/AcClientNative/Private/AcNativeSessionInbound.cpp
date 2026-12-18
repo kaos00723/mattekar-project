@@ -4,6 +4,8 @@
 #include "AcNativeCommerce.h"
 #include "AcNativeInventory.h"
 #include "AcNativeMotionCapture.h"
+#include "AcNativeOperationHistory.h"
+#include "AcNativeOperationText.h"
 
 #include "AcCore/AcDatDownloadMessages.h"
 #include "AcCore/AcLoginMessages.h"
@@ -39,6 +41,10 @@ void FAcNativeSessionWorker::HandleMessage(const uint8* Data, size_t Size, uint3
 		// Patched records go to this server's DAT overlay, never to the installed DATs or the world reducer.
 		ReceiveDatPatch(Data, Size, Now);
 		return;
+	}
+	if (FString Operation; AcNativeOperationText::DescribeGameEvent(Data, Size, Operation))
+	{
+		FAcOperationHistory::Add(Operation);
 	}
 	if (ObserveAccountNotice(Data, Size))
 	{

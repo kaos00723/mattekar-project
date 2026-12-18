@@ -2,6 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcEarthTunnel.h"
+#include "AcEnvCellPatch.h"
+#include "AcExcavatedPassageMesh.h"
+#include "ProceduralMeshComponent.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcWorldStreamerTypes.h"
 #include "Components/StaticMeshComponent.h"
@@ -276,6 +279,77 @@ bool FAcEarthDoorReducerTest::RunTest(const FString&)
 	Room.Portals[0].Max.Y -= .4;
 	Room.Patches.RemoveAt(0);
 	CheckDoor(TEXT("missing wall metadata keeps existing earth body"), false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcEarthTaperTest, "Mattekar.WorldStream.EarthDoorReducer.Generated",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcEarthTaperTest::RunTest(const FString& Parameters)
+{
+	FAcEnvCell Parts[5];
+	for (uint16 Index = 0; Index < 5; ++Index)
+	{
+		FAcEnvCell& Part = Parts[Index];
+		Part.ShapeKey = 0x017F0000u + Index;
+		Part.Surfaces = {0x0800017C, 0x0800017A, 0x080003B8, 0x080003B9, 0x08000374};
+		for (int32 Slot = Index == 3 ? 4 : (Index == 1 || Index == 2 ? 2 : 0); Slot <= (Index == 3 ? 4 : 3); ++Slot)
+		{
+			Part.Patches.AddDefaulted_GetRef().Slot = Slot;
+		}
+		if (!Index) { continue; }
+		FAcEnvCellPortal Link;
+		Link.bHasBounds = true;
+		Link.Min = FVector(-5. / 3., -5. / 3., 0.);
+		Link.Max = FVector(5. / 3., -5. / 3., 3.);
+		Link.OtherCell = 0x100 + Index;
+		Parts[0].Portals.Add(Link);
+		Link.OtherCell = 0x100;
+		Part.Portals.Add(Link);
+	}
+	AcEarthDoorReducer::FPassage Passage;
+	const auto Measure = [&]()
+	{
+		return AcEarthDoorReducer::Measure(0x100, [&](uint16 Id) -> const FAcEnvCell*
+		{
+			return Id >= 0x100 && Id <= 0x104 ? &Parts[Id - 0x100] : nullptr;
+		}, Passage);
+	};
+	TestTrue(TEXT("the rectangular throat may belong to another kit"), Measure());
+	TestTrue(TEXT("the taper identifies both banks and both exits"),
+		!Passage.bOchre && Passage.Banks.Num() == 2 && Passage.Mouth == 0x104 && Passage.Throat == 0x103);
+	Parts[1].Patches[0].Slot = 4;
+	TestFalse(TEXT("a foreign finish on a bank leaves the group alone"), Measure());
+	Parts[1].Patches[0].Slot = 2;
+	Parts[4].Portals[0].Max.Z += .5;
+	TestFalse(TEXT("a mismatched return opening leaves the group alone"), Measure());
+
+	FAcEnvCell Roof;
+	FAcEnvCellPatch& Patch = Roof.Patches.AddDefaulted_GetRef();
+	Patch.Normal = FVector(0., .225, -1.).GetSafeNormal();
+	Patch.Distance = Patch.Normal.Z * 3.375;
+	const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
+	const FVector Up = FVector::CrossProduct(Patch.Normal, Along);
+	const FVector Corners[] = {{-1.45, 5. / 3., 3.75}, {1.45, 5. / 3., 3.75},
+		{5. / 3., -5. / 3., 3.}, {-5. / 3., -5. / 3., 3.}};
+	for (const FVector& Corner : Corners)
+	{
+		Patch.Outline.Emplace(FVector::DotProduct(Corner, Along), FVector::DotProduct(Corner, Up));
+	}
+	using namespace AcExcavatedPassageMesh;
+	const TArray<FProcMeshSection> Levels = Build(Roof, false, nullptr, false, ELowerFit::Reducer);
+	TestEqual(TEXT("all detail levels generated"), Levels.Num(), 3);
+	for (const FProcMeshSection& Level : Levels)
+	{
+		FBox Lintel(ForceInit);
+		for (const FProcMeshVertex& Vertex : Level.ProcVertexBuffer)
+		{
+			if (Vertex.Position.Y > 166.64) { Lintel += Vertex.Position; }
+		}
+		TestTrue(TEXT("full retail lintel stays flush with the rectangular throat"),
+			Lintel.IsValid && Lintel.Min.Equals(FVector(-166.667, 166.67, 300.), .02) &&
+			Lintel.Max.Equals(FVector(166.667, 166.67, 300.), .02));
+	}
 	return true;
 }
 #endif

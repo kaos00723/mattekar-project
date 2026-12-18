@@ -1,6 +1,7 @@
 #include "AcExcavatedPassageMesh.h"
 
 #include "AcEnvCellPatch.h"
+#include "Math/RandomStream.h"
 #include "ProceduralMeshComponent.h"
 
 // At the entry Y is the hall axis. A ten-metre radius turns the lane onto the far exit's X axis.
@@ -103,20 +104,60 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildApproach(const FAcEnvCell&
 	return Levels;
 }
 
-FTransform AcExcavatedPassageMesh::ChamberMouthFrame()
+void AcExcavatedPassageMesh::ApplyMouthCharts(TArray<FProcMeshSection>& Levels, TConstArrayView<FTransform> Charts)
 {
-	return FTransform(FRotator(0., 90., 0.), FVector(1000., -2500., 0.));
-}
-
-void AcExcavatedPassageMesh::ApplyMouthChart(TArray<FProcMeshSection>& Levels, const FTransform& CellToMouth)
-{
+	if (Charts.IsEmpty())
+	{
+		return;
+	}
 	for (FProcMeshSection& Level : Levels)
 	{
 		for (FProcMeshVertex& Vertex : Level.ProcVertexBuffer)
 		{
-			const FVector P = CellToMouth.TransformPosition(Vertex.Position);
+			// A passage can have a chamber on either end. Use the nearer
+			// opening and fade out before switching coordinate systems.
+			int32 Nearest = 0;
+			double Distance = UE_BIG_NUMBER;
+			double Second = UE_BIG_NUMBER;
+			for (int32 Index = 0; Index < Charts.Num(); ++Index)
+			{
+				const FVector Point = Charts[Index].TransformPosition(Vertex.Position);
+				const double Range = Point.Size2D();
+				if (Range < Distance)
+				{
+					Second = Distance;
+					Distance = Range;
+					Nearest = Index;
+				}
+				else
+				{
+					Second = FMath::Min(Second, Range);
+				}
+			}
+			const FTransform& Chart = Charts[Nearest];
+			const FVector P = Chart.TransformPosition(Vertex.Position);
+			const double Weight = FMath::SmoothStep(35., 135., Second - Distance);
 			Vertex.UV2 = FVector2D(P.X, P.Y) / 100.;
-			Vertex.UV3 = FVector2D(P.Z / 100., 1.);
+			Vertex.UV3 = FVector2D(P.Z / 100., Weight);
+
+			// Compute the common lighting normal here, where both the opening
+			// and the cell basis are known. ShellNormal in the shader is world space.
+			const double Across = FMath::Abs(P.X);
+			const double Blend = Weight * Fade(4., 125., FMath::Abs(P.Y)) * Fade(265., 370., Across) *
+				Fade(376., 420., P.Z) * FMath::SmoothStep(0., 25., P.Z);
+			if (Blend > 0.)
+			{
+				const double Roof = FMath::SmoothStep(260., 375., P.Z) * Fade(128., 260., Across);
+				const double Toe = .19 * Fade(110., 206., P.Z);
+				const FVector Inward(-FMath::Sign(P.X) * (1. - Roof), -.13, Toe - Roof);
+				const FVector Target = Chart.InverseTransformVectorNoScale(Inward.GetSafeNormal());
+				// On the room's front face, a side-wall normal would graze
+				// the surface and cast a dark band around the opening.
+				const double Alignment = FVector::DotProduct(Vertex.Normal, Target);
+				const double Roll = FMath::SmoothStep(.10, .70, Alignment);
+				Vertex.Normal = FMath::Lerp(Vertex.Normal, Target, Blend * Roll).GetSafeNormal();
+				Vertex.Tangent = FProcMeshTangent(AcEnvCellPatch::Along(Vertex.Normal), false);
+			}
 		}
 	}
 }
@@ -135,94 +176,196 @@ struct FChamberFloor
 };
 
 // All cells share the same shale and silt mask on the native walking surface.
-static double ChamberWear(const FVector& P)
+namespace
+{
+struct FChamberSample
+{
+	FVector MouthPoint{FVector::ZeroVector};
+	FVector Across{FVector::XAxisVector};
+	FVector Inward{FVector::YAxisVector};
+	double Track = 0.;
+	double Distance = 0.;
+	double Opening = 0.;
+};
+}
+
+// Small rooms use the same centre as the large vault. Rotate each
+// real doorway onto the entry sculpt, then bend its tread into the room.
+static FChamberSample SampleChamber(const FVector& P, uint8 SmallOpenings)
+{
+	FChamberSample Sample;
+	if (!SmallOpenings)
+	{
+		Sample.MouthPoint = P;
+		Sample.Track = TrackDistance(P);
+		Sample.Distance = FMath::Min(FVector2D(P.X, P.Y + 500.).Size(), FVector2D(P.X - 2500., P.Y - 1000.).Size());
+		const double Entry = Fade(235., 355., FMath::Abs(P.X)) * Fade(-300., 50., P.Y);
+		const double Exit = Fade(235., 355., FMath::Abs(P.Y - 1000.)) * FMath::SmoothStep(1950., 2310., P.X);
+		Sample.Opening = FMath::Max(Entry, Exit);
+		return Sample;
+	}
+
+	const FVector Relative = P - FVector(1000., 1000., 0.);
+	Sample.Track = UE_BIG_NUMBER;
+	Sample.Distance = UE_BIG_NUMBER;
+	const FVector Axes[] = {FVector::XAxisVector, FVector::YAxisVector, -FVector::XAxisVector, -FVector::YAxisVector};
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		if (!(SmallOpenings & (1u << Corner))) { continue; }
+		const FVector Across = Axes[Corner], Inward = Axes[(Corner + 1) % 4];
+		const double Side = FVector::DotProduct(Relative, Across) + 500.;
+		const double Depth = FVector::DotProduct(Relative, Inward) + 1000.;
+		const double Bend = FMath::SmoothStep(330., 1000., Depth);
+		const double Lane = FVector2D(Side - 500. * Bend, FMath::Max(0., Depth - 1000.)).Size();
+		Sample.Track = FMath::Min(Sample.Track, Lane);
+		const double Distance = FVector2D(Side, Depth).Size();
+		if (Distance < Sample.Distance)
+		{
+			Sample.Distance = Distance;
+			Sample.Across = Across;
+			Sample.Inward = Inward;
+			Sample.MouthPoint = FVector(Side, Depth - 500., P.Z);
+			Sample.Opening = Fade(235., 355., FMath::Abs(Side)) * Fade(200., 550., Depth);
+		}
+	}
+	return Sample;
+}
+
+static double ChamberWear(const FVector& P, double Track)
 {
 	const FVector2D Relative(1000. - P.Y, P.X - 1000.);
 	const double Feather = 18. * FMath::Sin(Relative.Y / 81. + Relative.X / 140.) +
 		12. * FMath::Sin(Relative.Y / 159.);
-	return Fade(116., 355., TrackDistance(P) + Feather) * Fade(2735., 2980., P.X);
+	return Fade(116., 355., Track + Feather) * Fade(2735., 2980., P.X);
 }
 
-static FChamberFloor FitTerraceFloor(const FVector& P)
+static FChamberFloor FitTerraceFloor(const FVector& P, const FChamberSample& Sample, bool bSmall)
 {
-	const double MouthDistance = FMath::Min(FVector2D(P.X, P.Y + 500.).Size(), FVector2D(P.X - 2500., P.Y - 1000.).Size());
-	const double Blend = Fade(5., 54., P.Z) * FMath::SmoothStep(185., 475., MouthDistance);
+	const double Blend = Fade(5., 54., P.Z) * FMath::SmoothStep(185., 475., Sample.Distance);
 	if (Blend <= 0.) { return {}; }
 	const double X = FMath::Abs(P.X - 1000.);
 	const double Y = FMath::Abs(P.Y - 1000.);
 	const double Edge = FMath::Lerp(X, Y, FMath::SmoothStep(-200., 200., Y - X));
 	const double Strike = P.X * .74 + P.Y * .67;
 	const double Break = FMath::PerlinNoise2D(FVector2D(P.X, P.Y) / 170.);
-	const double Shore = Edge - (558. + 109. * FMath::Sin(Strike / 275.) + 39. * FMath::Sin(Strike / 122. + .8) + 49. * Break);
-	const double AlongRoute = FMath::SmoothStep(195., 345., TrackDistance(P) + 37. * Break);
+	const double Shore = Edge - ((bSmall ? 248. : 558.) + 109. * FMath::Sin(Strike / 275.) + 39. * FMath::Sin(Strike / 122. + .8) + 49. * Break);
+	const double AlongRoute = FMath::SmoothStep(147., 408., Sample.Track + 56. * Break);
 	const double Gully = FMath::Abs(FMath::Sin((Strike + .25 * Edge + 62. * Break) / 174.));
 	const double Outer = FMath::SmoothStep(70., 280., Shore);
-	const double Crest = FMath::SmoothStep(-14., 25., Shore);
+	const double Crest = FMath::SmoothStep(-108., 126., Shore);
 	const double Exposed = FMath::Lerp(Gully, 1., .26 * Outer);
 	const double Shelf = Crest * AlongRoute * FMath::Lerp(.10, 1., FMath::SmoothStep(.12, .37, Exposed));
-	return {Shelf, Blend * (1. - .56 * ChamberWear(P))};
+	return {Shelf, Blend * (1. - .56 * ChamberWear(P, Sample.Track))};
 }
 
 struct FChamberMouth
 {
 	double Recess = 0.;
 	double Shoulder = 0.;
+	double Overhang = 0.;
+	double Drop = 0.;
+	double Reveal = 0.;
 };
 
-// The exit reveal starts beyond the native aperture. Its dark inner bed
-// recedes into the wall, leaving an outer shoulder for the existing crystal.
+// Roll the chamber wall out over the path before cutting into the bed above.
+// Recessing it directly from the socket leaves a knife edge seen from below.
 static FChamberMouth FitChamberMouth(const FVector& P)
 {
-	if (P.X <= 2335. || P.Z <= 257. || P.Z >= 563.) { return {}; }
-	const double Face = FMath::SmoothStep(2335., 2495., P.X);
-	const double Side = P.Y - 1000.;
+	const bool bEntry = P.Y < -335.;
+	const double Depth = bEntry ? P.Y + 500. : 2500. - P.X;
+	if (Depth >= 165. || P.Z <= 300. || P.Z >= 563.)
+	{
+		return {};
+	}
+	const double Face = Fade(5., 165., Depth);
+	const double Side = bEntry ? P.X : P.Y - 1000.;
 	const double Across = FMath::Abs(Side);
-	const double WeatheredEdge = 18. * FMath::Sin(Side / 112.) + 11. * FMath::Sin(Side / 53. + P.Z / 78.);
-	const double Head = FMath::SmoothStep(375., 431., P.Z + WeatheredEdge * .72) *
-		FMath::SmoothStep(375., 414., P.Z) * Fade(465., 555., P.Z + WeatheredEdge) * Fade(101., 340., Across);
-	const double Jamb = FMath::SmoothStep(266., 312., Across) * Fade(336., 447., Across + WeatheredEdge) *
-		FMath::SmoothStep(300., 362., P.Z) * Fade(427., 526., P.Z + WeatheredEdge);
-	const double Mount = Fade(25., 135., FVector2D(Side - 245., P.Z - 416.).Size());
-	const double Recess = Face * FMath::Max(Head, .48 * Jamb) * (1. - .87 * Mount);
-	const double Shoulder = Face * FMath::SmoothStep(282., 369., Across) * Fade(437., 530., Across) *
-		FMath::SmoothStep(257., 337., P.Z) * Fade(450., 563., P.Z);
-	return {Recess, Shoulder};
+	const double Phase = bEntry ? 1.7 : 0.;
+	const double WeatheredEdge = 17. * FMath::Sin(Side / 112. + Phase) + 10. * FMath::Sin(Side / 53. + P.Z / 78.);
+	// A low arch of exposed rock rolls into the cheeks. Chip a second, shallower
+	// course into its outer edge, breaking the straight line across the lintel.
+	const double Arch = P.Z + 115. * FMath::Square(Side / 315.) + WeatheredEdge;
+	// Measure up from the flat roof and its two sloping returns. The rock
+	// starts flush at the joint, then projects into the room, clear of the banks.
+	const double Rise = P.Z - 375. + FMath::Max(0., Across - 145.) * (65. / 85.29);
+	const double Roll = 1. - FMath::Square(1. - FMath::Clamp(Rise / 51., 0., 1.));
+	const double Width = Fade(66., 231., Across) * FMath::SmoothStep(310., 350., P.Z);
+	const double Fracture = FMath::Sin(Side / 38. + Phase) + .55 * FMath::Cos(Side / 23. + P.Z / 48.);
+	const double Brow = Face * Roll * Fade(47., 141., Rise + .65 * WeatheredEdge + 12. * Fracture) * Width;
+	const double Head = FMath::SmoothStep(440., 490., P.Z) * Fade(475., 547., Arch);
+	const double Jamb = FMath::SmoothStep(267., 303., Across) * Fade(323., 438., Across + WeatheredEdge) *
+		FMath::SmoothStep(300., 353., P.Z) * Fade(410., 493., P.Z + WeatheredEdge);
+	const double Outside = FMath::Max(FMath::SmoothStep(375., 402., P.Z), FMath::SmoothStep(267., 303., Across));
+	const double Shoulder = Face * Outside * FMath::SmoothStep(300., 355., P.Z) * Fade(496., 563., P.Z) *
+		FMath::Max(RockCourse(Arch, 489., 35.), RockCourse(Across + WeatheredEdge, 370., 51.));
+	const double Mount = bEntry ? 0. : Fade(25., 135., FVector2D(Side - 245., P.Z - 416.).Size());
+	const double Recess = (Face * FMath::Max(Head, .55 * Jamb) + .18 * Shoulder) * (1. - .87 * Mount);
+	// A chipped lower lip sits in front of the socket. Its drop grows only
+	// with the projecting rock, never on the seam or over the walkable banks.
+	const double Chip = FMath::PerlinNoise2D(FVector2D(Side / 61. + Phase, Arch / 108.));
+	const double Overhang = Brow * (98. + .58 * WeatheredEdge + 15. * Fracture + 26. * Chip) * (1. - Mount);
+	const double Drop = Brow * (1. - Mount) * FMath::Clamp(29. + 24. * Chip - 10. * Fracture, 7., 52.);
+	// Carry exposed stone from the tunnel onto the underside, breaking back
+	// into the chamber's clay where the brow turns up.
+	const double Reveal = Face * Fade(165., 234., Across) * Fade(9., 61., Rise + 11. * Fracture);
+	return {Recess, Shoulder, Overhang, Drop, Reveal};
 }
 
-// The Ingot profile recesses the steep cheeks into the solid. It fades out at
-// both the walking plane and the measured socket so every adjacent ring still fits.
-static FVector RoundExitBanks(const FVector& P)
+// Retail can support a player beyond the drawn edge of the 60 percent
+// grade. Carry that grade out over the cheek and carve below the lip.
+// The two panels need the same displacement along their shared diagonal.
+static FVector RoundMouthBanks(const FChamberSample& Sample, FVector* InOutNormal)
 {
-	const double Depth = 2500. - P.X, Across = 1000. - P.Y;
-	if (Depth <= 94. || Depth >= 500. || P.Z <= 2. || P.Z >= 458. || FMath::Abs(Across) >= 470.)
+	const FVector& P = Sample.MouthPoint;
+	const bool bEntry = P.Y < 0.;
+	const double Depth = bEntry ? P.Y + 500. : 2500. - P.X;
+	const double Across = bEntry ? P.X : 1000. - P.Y;
+	if (Depth <= 0. || Depth >= 500. || P.Z <= 2. || P.Z >= 300. || FMath::Abs(Across) >= 470.)
 	{
 		return FVector::ZeroVector;
 	}
-	const double Height = P.Z;
+	const double Width = 230. + 36.667 * FMath::Clamp(P.Z / 210., 0., 1.) -
+		.36377 * FMath::Max(0., P.Z - 210.);
+	const double FromWall = FMath::Abs(Across) - Width;
+	const double BelowGrade = .60 * (500. - Depth) - P.Z;
+	const double Reach = FMath::SmoothStep(0., 135., Depth) * Fade(410., 500., Depth) *
+		FMath::SmoothStep(2., 83., P.Z) * Fade(248., 300., P.Z) * Fade(24., 119., FMath::Abs(FromWall));
+	if (Reach <= 0.)
+	{
+		return FVector::ZeroVector;
+	}
+
 	const double Side = FMath::Sign(Across);
-	const double Phase = 4.16 + 1.7 * Side;
-	const double Width = 230. + 37. * FMath::Clamp(Height / 210., 0., 1.) -
-		33. * FMath::Clamp((Height - 210.) / 90., 0., 1.);
-	const double U = FMath::Abs(Across) - Width;
-	const double V = Height - .60 * (500. - Depth);
-	const double Reach = Fade(410., 500., Depth) * FMath::SmoothStep(2., 54., Height) *
-		FMath::SmoothStep(94., 183., Depth);
-	const double Radius = 78. + 12. * FMath::Sin(Depth / 82. + Phase);
-	const double Separation = U + .8575 * V;
-	const double Distance = FVector2D(U, .8575 * V).Size();
-	const double Roll = .5 * (FMath::Sqrt(FMath::Square(Separation) + FMath::Square(Radius)) - FMath::Abs(Separation)) *
-		Fade(63., 142., Distance);
-	const double Spread = 95. + 19. * FMath::Sin(Depth / 86. + Phase) + 11. * FMath::Sin(Depth / 35. + Phase);
-	const double Bevel = FMath::Square(FMath::Max(0., 1. - FMath::Abs(U / Spread + V / 30.))) *
-		Fade(.90, 1.45, FMath::Max(FMath::Abs(U / Spread), FMath::Abs(V / 30.)));
-	const double Weather = .62 + .21 * FMath::Sin(Depth / 68. + Phase) + .17 * FMath::Sin(Depth / 39. - Phase);
-	const double Cheek = FMath::Exp(-FMath::Square(U / 79.)) * Fade(20., 84., V) * FMath::SmoothStep(-180., -48., V);
-	const double Lateral = .25 * Spread * Bevel + 36. * Weather * Cheek;
-	const double Drop = 7.5 * Bevel + 1.5 * Weather * Cheek;
-	return Reach * FVector(.515 * Roll, -Side * (Lateral + Roll), -.52 * Drop - .8575 * Roll);
+	const double Phase = (bEntry ? .42 : 4.16) + 1.7 * Side;
+	const double Chip = FMath::PerlinNoise2D(FVector2D(Depth / 66. + Phase, P.Z / 84.));
+	const double Fold = 14. * FMath::Sin(Depth / 72. + Phase) + 18. * Chip;
+	const double Bed = P.Z + Fold;
+	const double Spur = RockCourse(Bed, 68., 33.) + RockCourse(Bed, 164., 39.);
+	const double Joint = RockCourse(Bed, 122., 24.);
+	const double Lip = Fade(2., 58. + Fold, BelowGrade);
+	// Keep the supported stance on top, but let the beds break forward and
+	// recede beneath it. Even the largest spur leaves a 4.4 m clear lane.
+	const double Extension = FMath::Clamp(29. + 16. * Spur - 8. * Joint + 13. * Chip, 25., 46.);
+	const double Face = 22. * Spur - 14. * Joint + 15. * Chip - 6.;
+	const double Inset = Reach * FMath::Min(Width - 220., FMath::Lerp(Face, Extension, Lip));
+	const double Rise = Reach * Lip * FMath::Clamp(3. + 2. * Spur + 3. * Chip, 0., 5.);
+	const FVector ToLane = Side * (bEntry ? -Sample.Across : Sample.Inward);
+	if (InOutNormal)
+	{
+		// Both panels turn through the same normal at the rim, even when
+		// the ramp and the return are generated by different cells.
+		const FVector Uphill = bEntry ? -Sample.Inward : Sample.Across;
+		const FVector Rim = (ToLane + FVector::UpVector - .6 * Uphill).GetSafeNormal();
+		const double Distance = FMath::Max(FMath::Abs(FromWall), FMath::Abs(BelowGrade));
+		const double Roll = Fade(2., 38. + 22. * Spur + 14. * Chip, Distance) *
+			FMath::SmoothStep(0., 52., Depth) * FMath::SmoothStep(2., 32., P.Z);
+		*InOutNormal = FMath::Lerp(*InOutNormal, Rim, Roll).GetSafeNormal();
+	}
+	return ToLane * Inset + FVector::UpVector * Rise;
 }
 
-static FVector ChamberOffset(const FVector& P, double& OutCut, FChamberFloor& OutFloor)
+static FVector ChamberOffset(const FVector& P, double& OutCut, FChamberFloor& OutFloor,
+	uint8 SmallOpenings = 0, FVector* InOutNormal = nullptr)
 {
 	const double X = P.X - 1000., Y = P.Y - 1000.;
 	const double WeightX = FMath::SmoothStep(-260., 260., FMath::Abs(X) - FMath::Abs(Y));
@@ -261,21 +404,56 @@ static FVector ChamberOffset(const FVector& P, double& OutCut, FChamberFloor& Ou
 	const double Plates = Fade(41., 102., Bedding) * FMath::SmoothStep(-66., -23., Bedding) *
 		(8. * FMath::Sin(AlongFault / 69.) + 5. * FMath::Cos(AlongFault / 141.));
 	const double Fault = FMath::Lerp(OriginalFault, SoftFault, Seat) * Fade(132., 592., AcrossFault) * FaultReach;
-	const double Vault = 10. + (73. + 22. * Island) * Fault + 10. * Fold + 8. * Break + Plates * Seat * FaultReach;
-	const double Entry = Fade(235., 355., FMath::Abs(P.X)) * Fade(-300., 50., P.Y);
-	const double Exit = Fade(235., 355., FMath::Abs(P.Y - 1000.)) * FMath::SmoothStep(1950., 2310., P.X);
-	const double Keep = 1. - FMath::Max(Entry * Fade(345., 418., P.Z), Exit * Fade(375., 443., P.Z));
+	// Broken ledges catch the grazing light along the fault. Keep the quartz seat
+	// and everything below the roof tiles (including both passage mouths) fixed.
+	const double Shelf = RockCourse(Bedding, -114. + 21. * Fold, 60.) +
+		.68 * RockCourse(Bedding, 224. + 36. * Break, 82.);
+	const double Roof = FMath::SmoothStep(600., 735., P.Z) * FMath::SmoothStep(100., 205.,
+		FVector2D(P.X - 1295., P.Y - 620.).Size());
+	const double Ledges = Roof * (Shelf * FaultReach * (28. + 31. * Island) + 19. * Break + 12. * Fold);
+	const double Vault = 10. + (73. + 22. * Island) * Fault + 10. * Fold + 8. * Break + Plates * Seat * FaultReach + Ledges;
+	const FChamberSample Sample = SampleChamber(P, SmallOpenings);
+	const double Keep = 1. - Sample.Opening * Fade(375., 443., P.Z);
 	OutCut = FMath::Lerp(FMath::Clamp(Cut, 0., 1.) * Bank, Fault, Crown) * Keep;
-	OutFloor = FitTerraceFloor(P);
+	OutFloor = FitTerraceFloor(P, Sample, SmallOpenings != 0);
 	// Native banks can be walked right up to their 3 m crest. Recess the
 	// wall above that crest until the rock is above a standing character.
 	const double Wall = FMath::SmoothStep(300., 390., P.Z);
 	const double AboveStanding = FMath::SmoothStep(560., 650., P.Z);
 	const double Recess = FMath::Clamp(.45 * Depth, 0., 20.);
 	const double WallRelief = Wall * (1. - Crown) * FMath::Lerp(-Recess, Depth, AboveStanding);
-	const double Reveal = FitChamberMouth(P).Recess;
-	return (Facing * WallRelief - FVector::UpVector * (Crown * AboveStanding * Vault)) * Keep +
-		FVector::XAxisVector * (66. * Reveal) + RoundExitBanks(P);
+	const FChamberMouth Mouth = FitChamberMouth(Sample.MouthPoint);
+	const FVector IntoRock = Sample.MouthPoint.Y < -335. ? -Sample.Inward : Sample.Across;
+	FVector Offset = (Facing * WallRelief - FVector::UpVector * (Crown * AboveStanding * Vault)) * Keep +
+		IntoRock * (66. * Mouth.Recess - Mouth.Overhang) - FVector::UpVector * Mouth.Drop +
+		RoundMouthBanks(Sample, InOutNormal);
+
+	// Run the same folded strata through both storeys and across the roof.
+	// Cut into the wall up to head height. Only the high cornice projects.
+	const double Upper = FMath::SmoothStep(304., 367., P.Z) * (1. - Sample.Opening);
+	if (Upper > 0.)
+	{
+		const double Strike = AcrossFault + .12 * AlongFault;
+		const double Bed = P.Z + .37 * Warp + .08 * AlongFault + .13 * Strike;
+		const double Split = FMath::PerlinNoise2D(FVector2D(AlongFault / 338., Strike / 200.));
+		const double Bedrock = FMath::PerlinNoise2D(FVector2D((AlongFault + .16 * P.Z) / 381., Bed / 149.));
+		const double Course = Bed + 20. * Split + 12. * Bedrock;
+		const double Joint = FMath::Abs(FMath::Sin(Course / 55.));
+		const double Rib = FMath::SmoothStep(.04, .79, Joint) * (.64 + .36 * Island);
+		const double Fracture = Fade(.03, .36, FMath::Abs(Split + .31 * Bedrock));
+		const double Block = FMath::Clamp(.31 + .63 * Rib + .42 * Bedrock - .35 * Fracture, 0., 1.);
+		const double WallSeat = FMath::SmoothStep(21., 58., FMath::Abs(P.Z - 417.));
+		const double Lip = RockCourse(P.Z, 602. + Warp, 74.);
+		Offset += Facing * Upper * WallSeat * (Lip * AboveStanding * (32. + 43. * Block) -
+			Fade(555., 635., P.Z) * 36. * (1. - Block));
+
+		// Keep the overhead quartz bed and the two mouth returns in place.
+		// A cap on the drop leaves headroom above the highest walkable bank.
+		const double Drop = Roof * Upper * (53. * Block - 6. + 21. * Split);
+		Offset.Z -= FMath::Min(Drop, FMath::Max(0., P.Z + Offset.Z - 580.));
+		OutCut = FMath::Lerp(OutCut, Block, Upper);
+	}
+	return Offset;
 }
 
 
@@ -287,7 +465,7 @@ double AcExcavatedPassageMesh::ChamberRoofHeight(const FVector& Native)
 	return Native.Z + ChamberOffset(Native, Cut, Floor).Z;
 }
 
-static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalNormal, const FTransform& Frame)
+static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalNormal, const FTransform& Frame, uint8 SmallOpenings)
 {
 	const FVector P = Frame.TransformPosition(Local);
 	const double X = P.X - 1000., Y = P.Y - 1000.;
@@ -295,23 +473,26 @@ static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalN
 	const FVector Facing = FVector(-FMath::Sign(X) * WeightX, -FMath::Sign(Y) * (1. - WeightX), 0.).GetSafeNormal();
 	const double Pitch = FMath::SmoothStep(0., 53., P.Z) * FMath::Lerp(.52, .997, FMath::SmoothStep(240., 365., P.Z));
 	const FVector Lower = Facing * Pitch + FVector::UpVector * FMath::Sqrt(1. - Pitch * Pitch);
-	const double RoofPitch = .54 * FMath::SmoothStep(900., 1420., FMath::Max(FMath::Abs(X), FMath::Abs(Y)));
+	const double RoofPitch = .54 * FMath::SmoothStep(SmallOpenings ? 400. : 900., SmallOpenings ? 920. : 1420., FMath::Max(FMath::Abs(X), FMath::Abs(Y)));
 	const FVector Roof = Facing * RoofPitch - FVector::UpVector * FMath::Sqrt(1. - RoofPitch * RoofPitch);
 	const FVector Sculpt = FMath::Lerp(Lower, Roof, FMath::SmoothStep(540., 665., P.Z)).GetSafeNormal();
 	const FVector Host = Frame.TransformVectorNoScale(LocalNormal);
-	const double Reveal = Fade(215., 355., TrackDistance(P)) * Fade(345., 418., P.Z);
-	const FVector Base = FMath::Lerp(Sculpt, Host, FMath::Lerp(.20, 1., Reveal)).GetSafeNormal();
-	const FVector Along = AcEnvCellPatch::Along(Base);
-	const FVector Rise = FVector::CrossProduct(Base, Along);
+	const FChamberSample Sample = SampleChamber(P, SmallOpenings);
+	const FChamberMouth Mouth = FitChamberMouth(Sample.MouthPoint);
+	const double Reveal = FMath::Max(Fade(215., 355., Sample.Track) * Fade(345., 418., P.Z),
+		FMath::SmoothStep(0., 18., Mouth.Overhang));
+	FVector Base = FMath::Lerp(Sculpt, Host, FMath::Lerp(.20, 1., Reveal)).GetSafeNormal();
 	double Cut = 0., Unused = 0.;
 	FChamberFloor Floor;
-	const FVector Offset = ChamberOffset(P, Cut, Floor);
+	const FVector Offset = ChamberOffset(P, Cut, Floor, SmallOpenings, &Base);
+	const FVector Along = AcEnvCellPatch::Along(Base);
+	const FVector Rise = FVector::CrossProduct(Base, Along);
 	// Transform the surface tangents by the same displacement that forms the ledge.
 	const auto Bent = [&](const FVector& Tangent)
 	{
 		FChamberFloor UnusedFloor;
-		const FVector Ahead = ChamberOffset(P + Tangent * 6., Unused, UnusedFloor);
-		const FVector Behind = ChamberOffset(P - Tangent * 6., Unused, UnusedFloor);
+		const FVector Ahead = ChamberOffset(P + Tangent * 6., Unused, UnusedFloor, SmallOpenings);
+		const FVector Behind = ChamberOffset(P - Tangent * 6., Unused, UnusedFloor, SmallOpenings);
 		return Tangent + (Ahead - Behind) / 12.;
 	};
 	const FVector BedNormal = FVector::CrossProduct(Bent(Along), Bent(Rise)).GetSafeNormal();
@@ -322,14 +503,20 @@ static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalN
 	V.Tangent = FProcMeshTangent(AcEnvCellPatch::Along(V.Normal), false);
 	V.Color = FColor(FMath::RoundToInt(255. * Floor.Shale), FMath::RoundToInt(255. * Fade(4., 38., P.Z)),
 		FMath::RoundToInt(255. * Floor.Blend), FMath::RoundToInt(255. * Cut));
-	V.UV0 = FVector2D(TrackDistance(P) * (1. - .25 * ChamberWear(P)), P.Z) / 100.;
-	const FChamberMouth Mouth = FitChamberMouth(P);
-	V.UV1 = FVector2D(Mouth.Recess, Mouth.Shoulder);
+	// Follow displaced faces in the vault. On the banks and the beveled
+	// exit keep the original height that controls the walking surface.
+	const double SurfaceHeight = P.Z > 540. ? P.Z + Offset.Z : P.Z;
+	V.UV0 = FVector2D(Sample.Track * (1. - .25 * ChamberWear(P, Sample.Track)), SurfaceHeight) / 100.;
+	// The bank toe is one tile from the room centre. Below the arch use
+	// the negative half of the shoulder channel for sediment and seepage.
+	const double Toe = FMath::SmoothStep(SmallOpenings ? 185. : 685., SmallOpenings ? 495. : 995., FMath::Max(FMath::Abs(X), FMath::Abs(Y))) *
+		Fade(10., 104., P.Z) * FMath::SmoothStep(165., 316., Sample.Track);
+	V.UV1 = FVector2D(FMath::Max(Mouth.Recess, Mouth.Reveal), Mouth.Shoulder - Toe);
 	return V;
 }
 
 // Keep the same edge samples at every LOD, including opposite windings in the next cell.
-static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points, const FVector& Normal, const FTransform& Frame)
+static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points, const FVector& Normal, const FTransform& Frame, uint8 SmallOpenings)
 {
 	FVector Center = FVector::ZeroVector;
 	TArray<FVector> Ring;
@@ -349,12 +536,12 @@ static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVect
 		FProcMeshSection& Section = Levels[Level];
 		const auto Add = [&](const FVector& P)
 		{
-			const FProcMeshVertex V = ChamberVertex(P, Normal, Frame);
+			const FProcMeshVertex V = ChamberVertex(P, Normal, Frame, SmallOpenings);
 			Section.SectionLocalBox += V.Position;
 			return static_cast<uint32>(Section.ProcVertexBuffer.Add(V));
 		};
 		const uint32 Middle = Add(Center);
-		const double Spacing = Normal.Z > .99 ? 23. : 19.;
+		const double Spacing = Normal.Z > .99 ? 23. : (Normal.Z > .1 && Normal.Z < .25 ? 12. : 19.);
 		const int32 Rows = FMath::Max(1, FMath::CeilToInt(Radius / (Spacing * (1 << Level))));
 		const uint32 Count = Ring.Num();
 		for (int32 Row = 1; Row <= Rows; ++Row)
@@ -372,8 +559,58 @@ static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVect
 	}
 }
 
-TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame)
+// Only a sloped face with an edge on the native floor owns a deposit.
+// Ignore horizontal tile seams and the openings at both ends of the lane.
+static void AddChamberScree(TArray<FProcMeshSection>& Levels, TConstArrayView<FVector> Points,
+	const FVector& Normal, const FTransform& Frame, uint8 SmallOpenings)
 {
+	const FVector Inward = Normal.GetSafeNormal2D();
+	for (int32 Edge = 0; Edge < Points.Num(); ++Edge)
+	{
+		const FVector A = Points[Edge], B = Points[(Edge + 1) % Points.Num()];
+		const FVector Start = Frame.TransformPosition(A), End = Frame.TransformPosition(B);
+		if (FMath::Abs(Start.Z) > .1 || FMath::Abs(End.Z) > .1) { continue; }
+		const double Length = FVector::Dist(A, B);
+		const FVector Along = (B - A).GetSafeNormal();
+		FRandomStream Random(HashCombineFast(GetTypeHash(Start), GetTypeHash(End)));
+		// A steep return sheds a small fan at its chamber end. Its other
+		// floor edges run to the socket and should not get a row of stones.
+		const bool bReturn = Normal.Z < .25;
+		const double StartRange = SampleChamber(Start, SmallOpenings).Distance;
+		const double EndRange = SampleChamber(End, SmallOpenings).Distance;
+		if (bReturn && FMath::Max(StartRange, EndRange) < 500.) { continue; }
+		const double First = bReturn ? Random.FRandRange(36.f, 82.f) : Random.FRandRange(20.f, 94.f);
+		for (double Run = First; Run < Length; Run += (bReturn ? Length : Random.FRandRange(85.f, 228.f)))
+		{
+			const double Anchor = bReturn && EndRange > StartRange ? Length - Run : Run;
+			const int32 Count = bReturn ? Random.RandRange(17, 27) : Random.RandRange(7, 21);
+			const double Reach = bReturn ? 48. : Random.FRandRange(36.f, 125.f);
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const double Size = Index == 0 ? 1. : FMath::Square(Random.FRand());
+				const double Radius = 2.2 + (bReturn ? 12. : 10.) * Size;
+				const double Station = Anchor + (bReturn && Index == 0 ? 0. : Random.FRandRange(-49.f, 49.f));
+				if (Station < Radius || Station + Radius > Length) { continue; }
+				const double Drift = Reach * FMath::Square(Random.FRand()) * (1. - .7 * Size);
+				const FVector Center = A + Station * Along + (Radius + Drift) * Inward;
+				if (!bReturn && SampleChamber(Frame.TransformPosition(Center), SmallOpenings).Track < 206. + Radius) { continue; }
+				const uint32 Seed = Random.GetUnsignedInt();
+				for (int32 Level = 0; Level < Levels.Num(); ++Level)
+				{
+					if (Radius >= 3. * Level)
+					{
+						AcExcavatedPassageMesh::AddStone(Levels[Level], Center, Radius, Seed, true);
+					}
+				}
+			}
+		}
+	}
+}
+
+TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, uint8 SmallOpenings)
+{
+	FTransform Frame = EntranceFrame;
+	if (SmallOpenings) { Frame.AddToTranslation(FVector(500., 500., 0.)); }
 	TArray<FProcMeshSection> Levels;
 	Levels.SetNum(3);
 	for (const FAcEnvCellPatch& Patch : Cell.Patches)
@@ -387,7 +624,11 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& 
 		}
 		if (Points.Num() < 3) { continue; }
 		const FVector Normal = Patch.Normal * FVector(1., -1., 1.);
-		AddChamberPanel(Levels, Points, Normal, EntranceFrame);
+		AddChamberPanel(Levels, Points, Normal, Frame, SmallOpenings);
+		if (Normal.Z > .1 && Normal.Z < .99)
+		{
+			AddChamberScree(Levels, Points, Normal, Frame, SmallOpenings);
+		}
 	}
 	return Levels;
 }

@@ -1,5 +1,6 @@
 #include "AcSurfaceResponseDomain.h"
 #include "AcWorldStreamer.h"
+#include "AcStaticSnowBindingService.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/StaticMeshComponent.h"
@@ -299,7 +300,7 @@ bool FAcStaticSnowBindingDeltaTest::RunTest(const FString& Parameters)
 	Add(0x1111, 2, GroupC, 30, 1);
 	Add(0x2222, 4, GroupB, 20, 2);
 	TestEqual(TEXT("consumer revision remains the active delta base before refresh"),
-		Domain->StaticBindingsRevision, Streamer->StaticSnowDeltaBaseRevision);
+		Domain->StaticBindingsRevision, Streamer->StaticSnow->DeltaBaseRevision);
 	Domain->RefreshStaticSnowBindings();
 
 	TestEqual(TEXT("mixed delta keeps three placement rows"),

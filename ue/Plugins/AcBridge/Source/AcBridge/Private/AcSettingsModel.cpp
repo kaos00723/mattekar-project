@@ -67,6 +67,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.bHighlightImpassableWater = Settings.GetHighlightImpassableWater();
 	Values.TerrainHighlightDistance = Settings.GetTerrainHighlightDistance();
 	Values.UiStyle = Settings.GetUiStyle();
+	Values.AcuiGround = Settings.GetAcuiGround();
 	Values.MattekarEffectsVolume = Settings.GetMattekarEffectsVolume();
 	Values.WorldVolume = Settings.GetWorldVolume();
 	Values.AmbienceVolume = Settings.GetAmbienceVolume();
@@ -147,6 +148,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetHighlightImpassableWater(bHighlightImpassableWater);
 	Settings.SetTerrainHighlightDistance(TerrainHighlightDistance);
 	Settings.SetUiStyle(UiStyle);
+	Settings.SetAcuiGround(AcuiGround);
 	Settings.SetMattekarEffectsVolume(MattekarEffectsVolume);
 	Settings.SetWorldVolume(WorldVolume);
 	Settings.SetAmbienceVolume(AmbienceVolume);
@@ -242,9 +244,14 @@ void FMattekarLocalSettingsValues::Validate()
 	{
 		UnfocusedMode = EAcUnfocusedMode::Full;
 	}
-	if (UiStyle != EAcUiStyle::Classic)
+	// A saved ACUI stays ACUI where it is not offered (it shows as Mattekar there and is kept, #8689).
+	if (UiStyle != EAcUiStyle::Classic && UiStyle != EAcUiStyle::Acui)
 	{
 		UiStyle = EAcUiStyle::Mattekar;
+	}
+	if (static_cast<int32>(AcuiGround) >= AcUiTheme::GroundCount)
+	{
+		AcuiGround = EAcUiGround::Umber;
 	}
 	if (!StaticEnum<EAcWorldTooltipAnchor>()->IsValidEnumValue(static_cast<int64>(WorldTooltipAnchor)))
 	{
@@ -375,6 +382,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		bHighlightImpassableWater == Other.bHighlightImpassableWater &&
 		FMath::IsNearlyEqual(TerrainHighlightDistance, Other.TerrainHighlightDistance) &&
 		UiStyle == Other.UiStyle &&
+		AcuiGround == Other.AcuiGround &&
 		FMath::IsNearlyEqual(MattekarEffectsVolume, Other.MattekarEffectsVolume) &&
 		FMath::IsNearlyEqual(WorldVolume, Other.WorldVolume) &&
 		FMath::IsNearlyEqual(AmbienceVolume, Other.AmbienceVolume) &&

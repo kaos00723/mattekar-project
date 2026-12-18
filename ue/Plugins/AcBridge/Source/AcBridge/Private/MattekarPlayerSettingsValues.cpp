@@ -234,13 +234,28 @@ void UMattekarPlayerSettings::SetDefaultKeybindPreset(EAcInputPreset Value)
 
 EAcUiStyle UMattekarPlayerSettings::GetUiStyle() const
 {
-	// 1, the retired Colorful, reads as Mattekar, as any unknown value does.
-	return UiStyle == static_cast<uint8>(EAcUiStyle::Classic) ? EAcUiStyle::Classic : EAcUiStyle::Mattekar;
+	// 1, the retired Colorful, reads as Mattekar, as any unknown value does. A saved ACUI reads as itself even where
+	// it is not offered: AcUiPresentation::GetUiStyle shows Mattekar then, and the choice is kept.
+	if (UiStyle == static_cast<uint8>(EAcUiStyle::Classic))
+	{
+		return EAcUiStyle::Classic;
+	}
+	return UiStyle == static_cast<uint8>(EAcUiStyle::Acui) ? EAcUiStyle::Acui : EAcUiStyle::Mattekar;
 }
 
 void UMattekarPlayerSettings::SetUiStyle(EAcUiStyle Value)
 {
 	UiStyle = static_cast<uint8>(Value);
+}
+
+EAcUiGround UMattekarPlayerSettings::GetAcuiGround() const
+{
+	return AcuiGround < AcUiTheme::GroundCount ? static_cast<EAcUiGround>(AcuiGround) : EAcUiGround::Umber;
+}
+
+void UMattekarPlayerSettings::SetAcuiGround(EAcUiGround Value)
+{
+	AcuiGround = static_cast<uint8>(Value);
 }
 
 void UMattekarPlayerSettings::SetModernSettings(const FMattekarModernSettings& Value)
@@ -317,6 +332,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	bHighlightImpassableWater = false;
 	TerrainHighlightDistance = DefaultTerrainHighlightDistance;
 	UiStyle = 0;
+	AcuiGround = 0;
 	MattekarEffectsVolume = 1.0f;
 	WorldVolume = 1.0f;
 	AmbienceVolume = 0.25f;

@@ -3,6 +3,9 @@
 #include "AcDrudgeCitadel.h"
 #include "AcDrudgeGallery.h"
 #include "AcDrudgeHall.h"
+#include "AcEarthDoorReducer.h"
+#include "AcExcavatedPassageMesh.h"
+#include "AcNarrowPassage.h"
 #include "AcWallTorchComponent.h"
 #include "AcWorldStreamerTypes.h"
 #include "Dom/JsonObject.h"
@@ -415,6 +418,16 @@ bool AcDungeonLightRules::Parse(const FString& Json, FRuleSet& OutRules, FString
 			Rule.Selector = ESelector::StoneTimberHall;
 			if (!AcReadHall(**Object, Where, Rule, OutError)) { return false; }
 		}
+		else if (Selector == TEXT("narrow_passage") || Selector == TEXT("small_earth_chamber"))
+		{
+			Rule.Selector = Selector == TEXT("narrow_passage") ? ESelector::NarrowPassage : ESelector::SmallEarthChamber;
+			if (!AcReadSlotRoom(**Object, Where, false, Rule, OutError)) { return false; }
+			if (Rule.Slots.Num() != 1 || Rule.Slots[0].Kind != EAcLightSlotKind::QuartzPocket)
+			{
+				OutError = Where + TEXT(" needs one quartz pocket");
+				return false;
+			}
+		}
 		else if (Selector == TEXT("stone_timber_corner_passage"))
 		{
 			Rule.Selector = ESelector::StoneTimberCornerPassage;
@@ -611,6 +624,72 @@ static void AcGenerateHall(const FString& Set, const AcDungeonLightRules::FRule&
 			return Other && Other->AcPos.Z > Cell.AcPos.Z + .05;
 		});
 	}
+}
+
+static void AcGenerateSmallChamber(const FString& Set, const AcDungeonLightRules::FRule& Rule, const FAcEnvCell& Cell,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, TArray<AcDungeonLightRules::FRuleRoom>& OutRooms)
+{
+	TArray<uint16> Members;
+	if (!AcExcavatedPassageMesh::FindSmallChamberLight(Cell, FindCell, Members)) { return; }
+	AcDungeonLightRules::FRuleRoom& Out = OutRooms.AddDefaulted_GetRef();
+	Out.Key = Set + TEXT("/") + Rule.Id;
+	Out.Room.Prefab = Set;
+	Out.Room.Name = Rule.Id;
+	Out.Room.Minimum = Rule.Minimum;
+	Out.Room.Slots = Rule.Slots;
+	FAcLightSlot& Pocket = Out.Room.Slots[0];
+	Pocket.bChamberQuartz = true;
+	Pocket.Mount.SetScale3D(FVector(1.85, 1., 1.25));
+	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
+	Out.Reach = Members;
+	Out.LightReach = MoveTemp(Members);
+}
+
+static void AcGenerateNarrowPassage(const FString& Set, const AcDungeonLightRules::FRule& Rule, const FAcEnvCell& Cell,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, TArray<AcDungeonLightRules::FRuleRoom>& OutRooms)
+{
+	AcNarrowPassage::FRun Run;
+	if (Cell.Portals.Num() > 2 || !AcNarrowPassage::Measure(Cell, Run)) { return; }
+	// A turn or fork lights from its interior pieces. A neighboring
+	// room can use the same frame without being part of the passage.
+	TArray<uint16> Members;
+	for (const FAcEnvCellPortal& Portal : Cell.Portals)
+	{
+		const FAcEnvCell* Other = FindCell(Portal.OtherCell);
+		AcNarrowPassage::FRun Neighbor;
+		if (Other && Cell.AcPos.Equals(Other->AcPos, .01) && Cell.AcRot.Equals(Other->AcRot, .001) &&
+			AcNarrowPassage::Measure(*Other, Neighbor) && Neighbor.Count > 1)
+		{
+			Members.Add(Portal.OtherCell);
+		}
+	}
+	if (Run.Count == 2 && Members.Num() == 1) { return; }
+	AcDungeonLightRules::FRuleRoom& Out = OutRooms.AddDefaulted_GetRef();
+	Out.Key = Set + TEXT("/") + Rule.Id;
+	Out.Room.Prefab = Set;
+	Out.Room.Name = Run.Count == 1 ? Rule.Id + TEXT("-end") : Rule.Id;
+	Out.Room.Minimum = Rule.Minimum;
+	Out.Room.Slots = Rule.Slots;
+	Out.Room.Slots[0].Mount = AcNarrowPassage::QuartzMount(Run);
+	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
+	AcPortalReach(Cell, Out.Reach);
+	// A lamp in the flare already lights the short throat. Do not count a
+	// fixture through the door, even if that cell is also a narrow passage.
+	for (const FAcEnvCellPortal& Portal : Cell.Portals)
+	{
+		AcEarthDoorReducer::FPassage Passage;
+		if (Cell.ShapeKey == 0x017F0003 && AcEarthDoorReducer::Measure(Portal.OtherCell, FindCell, Passage) &&
+			FindCell(Passage.Throat) == &Cell)
+		{
+			Members.AddUnique(Portal.OtherCell);
+			Members.AddUnique(Passage.Mouth);
+			Members.Append(Passage.Banks);
+			Out.Reach.AddUnique(Passage.Mouth);
+			Out.Reach.Append(Passage.Banks);
+			break;
+		}
+	}
+	Out.LightReach = MoveTemp(Members);
 }
 
 static void AcGenerateCornerPassage(const FString& Set, const AcDungeonLightRules::FRule& Rule, const FAcEnvCell& Cell,
@@ -820,6 +899,8 @@ void AcDungeonLightRules::Generate(const FRuleSet& Rules, const FAcEnvCell& Cell
 		switch (Rule.Selector)
 		{
 		case ESelector::StoneTimberHall: AcGenerateHall(Rules.Name, Rule, Cell, FindCell, IsLit, OutRooms); break;
+		case ESelector::NarrowPassage: AcGenerateNarrowPassage(Rules.Name, Rule, Cell, FindCell, OutRooms); break;
+		case ESelector::SmallEarthChamber: AcGenerateSmallChamber(Rules.Name, Rule, Cell, FindCell, OutRooms); break;
 		case ESelector::StoneTimberCornerPassage: AcGenerateCornerPassage(Rules.Name, Rule, Cell, FindCell, OutRooms); break;
 		case ESelector::StoneTimberRoom: AcGenerateRoom(Rules.Name, Rule, Cell, FindCell, OutRooms); break;
 		case ESelector::StoneTimberRoomDoorways: AcGenerateHallDoorways(Rules, Rule, Cell, FindCell, OutRooms); break;

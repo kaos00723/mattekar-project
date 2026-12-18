@@ -74,14 +74,16 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 {
 	TSharedPtr<FJsonObject> Root;
 	FString Format;
-	// fx-2 adds marking_glow, fx-3 translucency, fx-4 flares, fx-5 glow_pulse; the earlier formats stay valid without them.
+	// fx-2 adds marking_glow, fx-3 translucency, fx-4 flares, fx-5 glow_pulse, fx-6 biological surface response;
+	// earlier formats stay valid without them.
 	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Root) || !Root ||
 		!Root->TryGetStringField(TEXT("format"),Format) ||
 		(Format != TEXT("mattekar-authored-creature-fx-1") && Format != TEXT("mattekar-authored-creature-fx-2") &&
 			Format != TEXT("mattekar-authored-creature-fx-3") && Format != TEXT("mattekar-authored-creature-fx-4") &&
-			Format != TEXT("mattekar-authored-creature-fx-5")))
-	{ OutError = TEXT("fx.json needs format mattekar-authored-creature-fx-1 to -5"); return false; }
-	const bool bFx5 = Format == TEXT("mattekar-authored-creature-fx-5");
+			Format != TEXT("mattekar-authored-creature-fx-5") && Format != TEXT("mattekar-authored-creature-fx-6")))
+	{ OutError = TEXT("fx.json needs format mattekar-authored-creature-fx-1 to -6"); return false; }
+	const bool bFx6 = Format == TEXT("mattekar-authored-creature-fx-6");
+	const bool bFx5 = bFx6 || Format == TEXT("mattekar-authored-creature-fx-5");
 	const bool bFx4 = bFx5 || Format == TEXT("mattekar-authored-creature-fx-4");
 	const bool bFx3 = bFx4 || Format == TEXT("mattekar-authored-creature-fx-3");
 	const bool bFx2 = bFx3 || Format == TEXT("mattekar-authored-creature-fx-2");
@@ -89,10 +91,58 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 	{
 		if (Field.Key != TEXT("format") && Field.Key != TEXT("fur_sway_cm") && Field.Key != TEXT("drool") &&
 			!(bFx2 && Field.Key == TEXT("marking_glow")) && !(bFx3 && Field.Key == TEXT("translucency")) &&
-			!(bFx4 && Field.Key == TEXT("flares")) && !(bFx5 && Field.Key == TEXT("glow_pulse")))
+			!(bFx4 && Field.Key == TEXT("flares")) && !(bFx5 && Field.Key == TEXT("glow_pulse")) &&
+			!(bFx6 && (Field.Key == TEXT("surface_specular") || Field.Key == TEXT("emissive_tint_cloth") ||
+				Field.Key == TEXT("glow_wave_speed") || Field.Key == TEXT("wet_coat") ||
+				Field.Key == TEXT("drool_style"))))
 		{ OutError = FString::Printf(TEXT("fx.json has an unknown field %s"),*Field.Key); return false; }
 	}
 	FAcCreaturePilotFx Parsed;
+	if (Root->HasField(TEXT("surface_specular")))
+	{
+		double Specular = 0.0;
+		if (!ReadBoundedNumber(*Root,TEXT("surface_specular"),0.0,1.0,Specular))
+		{ OutError = TEXT("fx.json surface_specular is 0 to 1"); return false; }
+		Parsed.SurfaceSpecular = static_cast<float>(Specular);
+	}
+	if (Root->HasField(TEXT("emissive_tint_cloth")))
+	{
+		const TSharedPtr<FJsonValue> Field = Root->TryGetField(TEXT("emissive_tint_cloth"));
+		bool bTintCloth = false;
+		if (!Field || Field->Type != EJson::Boolean || !Field->TryGetBool(bTintCloth))
+		{ OutError = TEXT("fx.json emissive_tint_cloth must be a boolean"); return false; }
+		Parsed.bEmissiveTintCloth = bTintCloth;
+	}
+	if (Root->HasField(TEXT("glow_wave_speed")))
+	{
+		double WaveSpeed = 0.0;
+		if (!ReadBoundedNumber(*Root,TEXT("glow_wave_speed"),0.0,FAcCreaturePilotFx::MaxGlowWaveSpeed,WaveSpeed))
+		{ OutError = TEXT("fx.json glow_wave_speed is 0 to 2"); return false; }
+		Parsed.GlowWaveSpeed = static_cast<float>(WaveSpeed);
+	}
+	if (Root->HasField(TEXT("drool_style")))
+	{
+		FString Style;
+		if (!Root->TryGetStringField(TEXT("drool_style"),Style) ||
+			(Style != TEXT("saliva") && Style != TEXT("acid")))
+		{ OutError = TEXT("fx.json drool_style must be saliva or acid"); return false; }
+		Parsed.bAcidDrool = Style == TEXT("acid");
+	}
+	if (Root->HasField(TEXT("wet_coat")))
+	{
+		const TSharedPtr<FJsonObject>* Wet = nullptr;
+		double Strength = 0.0;
+		double FlowSpeed = 0.0;
+		double Darkening = 0.0;
+		if (!Root->TryGetObjectField(TEXT("wet_coat"),Wet) || (*Wet)->Values.Num() != 3 ||
+			!ReadBoundedNumber(**Wet,TEXT("strength"),0.0,1.0,Strength) ||
+			!ReadBoundedNumber(**Wet,TEXT("flow_speed"),0.0,FAcCreaturePilotFx::MaxWetFlowSpeed,FlowSpeed) ||
+			!ReadBoundedNumber(**Wet,TEXT("darkening"),0.0,FAcCreaturePilotFx::MaxWetDarkening,Darkening))
+		{ OutError = TEXT("fx.json wet_coat needs strength 0 to 1, flow_speed 0 to 2 and darkening 0 to 0.6"); return false; }
+		Parsed.WetStrength = static_cast<float>(Strength);
+		Parsed.WetFlowSpeed = static_cast<float>(FlowSpeed);
+		Parsed.WetDarkening = static_cast<float>(Darkening);
+	}
 	if (Root->HasField(TEXT("glow_pulse")))
 	{
 		const TSharedPtr<FJsonObject>* Pulse = nullptr;

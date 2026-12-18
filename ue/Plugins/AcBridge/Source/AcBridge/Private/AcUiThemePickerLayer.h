@@ -27,7 +27,7 @@ struct FKeyEvent;
 /** #7636: the theme picker's pure rules: when character select offers it by itself. */
 namespace AcUiThemePicker
 {
-	inline constexpr int32 StyleCount = 2;
+	inline constexpr int32 StyleCount = 3;
 
 	struct FGate
 	{
@@ -112,7 +112,7 @@ public:
 	FString GetFocusedControlName() const;
 	/** While open and none of its controls holds the keyboard, give it to the chosen card. True when open. */
 	bool RestoreFocus();
-	/** open=%d selected=mattekar|classic answer=none|use|decline saved=%d */
+	/** open=%d selected=mattekar|classic|acui answer=none|use|decline saved=%d */
 	FString Describe() const;
 
 private:
@@ -123,6 +123,7 @@ private:
 	void Focus(UWidget* Widget) const;
 	/** The plate, the cards' roles and swatches, and the preview's tones, from the theme in effect. */
 	void Paint();
+	/** The cards offered now (#8689: ACUI only where AcUiTheme::IsStyleAvailable), then Use and the second button. */
 	TArray<UAcUiButton*> FocusOrder() const;
 	FName MakeName(const TCHAR* Suffix) const;
 
@@ -132,6 +133,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UWidget> Frame = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UBorder> Plate = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiButton>> CardButtons;
+	/** Each card's box (its button, line and strip), collapsed while its theme is not offered (#8689). */
+	UPROPERTY(Transient) TArray<TObjectPtr<UWidget>> CardBoxes;
 	/** Each card's colour strip, StyleCount rows of SwatchTokens' length. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> Swatches;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> UseButton = nullptr;

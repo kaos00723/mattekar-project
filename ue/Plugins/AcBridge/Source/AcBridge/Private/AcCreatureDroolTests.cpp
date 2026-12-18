@@ -99,6 +99,20 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 		TestFalse(FString::Printf(TEXT("a glow pulse of %s is refused"),Invalid),AcReadCreaturePilotFx(
 			FString::Printf(TEXT("{\"format\":\"mattekar-authored-creature-fx-5\",\"glow_pulse\":%s}"),Invalid),Bones,Fx,Error));
 	}
+	// fx-6 adds biological/predator surface response; fx-5 may not carry it.
+	TestTrue(TEXT("fx-6 reads surface response and acid drool"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"surface_specular\":0.68,\"emissive_tint_cloth\":true,"
+			"\"glow_wave_speed\":1.15,\"wet_coat\":{\"strength\":0.9,\"flow_speed\":0.65,\"darkening\":0.28},\"drool_style\":\"acid\"}"),
+		Bones,Fx,Error) && FMath::IsNearlyEqual(Fx.SurfaceSpecular,0.68f) && Fx.bEmissiveTintCloth &&
+		FMath::IsNearlyEqual(Fx.GlowWaveSpeed,1.15f) && FMath::IsNearlyEqual(Fx.WetStrength,0.9f) &&
+		FMath::IsNearlyEqual(Fx.WetFlowSpeed,0.65f) && FMath::IsNearlyEqual(Fx.WetDarkening,0.28f) && Fx.bAcidDrool);
+	TestFalse(TEXT("fx-5 carries no surface_specular"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-5\",\"surface_specular\":0.5}"),Bones,Fx,Error));
+	TestFalse(TEXT("invalid drool_style is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"drool_style\":\"lava\"}"),Bones,Fx,Error));
+	TestFalse(TEXT("out-of-range wet_coat darkening is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"wet_coat\":{\"strength\":0.9,\"flow_speed\":0.6,\"darkening\":0.9}}"),
+		Bones,Fx,Error));
 	// fx-4 adds flares on the mesh's bones, their colour sRGB; the earlier formats may not carry them.
 	auto FlareJson = [](const TCHAR* Format, const TCHAR* Flare)
 	{

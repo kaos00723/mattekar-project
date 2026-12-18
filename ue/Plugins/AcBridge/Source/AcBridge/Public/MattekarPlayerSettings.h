@@ -10,6 +10,7 @@ class FConfigFile;
 class UMattekarGameUserSettings;
 enum class EAcInputPreset : uint8;
 enum class EAcUiStyle : uint8;
+enum class EAcUiGround : uint8;
 
 UENUM(BlueprintType)
 enum class EAcWeatherQuality : uint8
@@ -362,6 +363,8 @@ public:
 	bool IsSeasonsNoticeSeen() const { return bSeasonsNoticeSeen; }
 	/** #7636: the interface theme (an unknown value is Mattekar). */
 	EAcUiStyle GetUiStyle() const;
+	/** #8689: the ACUI theme's Background Color (an unknown value is Umber). */
+	EAcUiGround GetAcuiGround() const;
 	EAcBiomeDressingQuality GetBiomeDressingQuality() const { return BiomeDressingQuality; }
 	EAcWaterQuality GetWaterQuality() const { return WaterQuality; }
 	EAcCharacterDetail GetCharacterDetail() const { return CharacterDetail; }
@@ -455,6 +458,7 @@ public:
 	void SetUiStyleHintShown(bool bValue) { bUiStyleHintShown = bValue; }
 	void SetSeasonsNoticeSeen(bool bValue) { bSeasonsNoticeSeen = bValue; }
 	void SetUiStyle(EAcUiStyle Value);
+	void SetAcuiGround(EAcUiGround Value);
 	void SetBiomeDressingQuality(EAcBiomeDressingQuality Value) { BiomeDressingQuality = Value; }
 	void SetWaterQuality(EAcWaterQuality Value) { WaterQuality = Value; }
 	void SetCharacterDetail(EAcCharacterDetail Value) { CharacterDetail = Value; }
@@ -595,10 +599,13 @@ private:
 	/** #8196: set once the player has answered character select's one-time "Seasons are here!" notice. Not player-facing. */
 	UPROPERTY(Config)
 	bool bSeasonsNoticeSeen = false;
-	/** #7636: EAcUiStyle's value (0 Mattekar, 2 Classic), the interface theme; an unknown value, and 1 (the retired
-	 * Colorful), is Mattekar. */
+	/** #7636: EAcUiStyle's value (0 Mattekar, 2 Classic, 3 ACUI), the interface theme; an unknown value, and 1 (the
+	 * retired Colorful), is Mattekar. A saved 3 is kept where ACUI is not offered (AcUiTheme::IsStyleAvailable). */
 	UPROPERTY(Config)
 	uint8 UiStyle = 0;
+	/** #8689: EAcUiGround's value, the ACUI theme's Background Color; an unknown value is Umber. */
+	UPROPERTY(Config)
+	uint8 AcuiGround = 0;
 
 	UPROPERTY(Config)
 	EAcBiomeDressingQuality BiomeDressingQuality = EAcBiomeDressingQuality::High;

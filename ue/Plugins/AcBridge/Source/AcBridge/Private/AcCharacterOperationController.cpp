@@ -16,6 +16,7 @@
 #include "AcNativeCharacterData.h"
 #include "AcNativeSessionTypes.h"
 #include "AcNotificationsDomain.h"
+#include "AcNativeOperationHistory.h"
 
 #include "HAL/PlatformTime.h"
 
@@ -350,6 +351,37 @@ void UAcCharacterOperationController::BeginPendingOperation(const FAcCharacterPe
 	SetOperationState(EAcCharacterOperationStatus::Pending, FString(), false);
 }
 
+void UAcCharacterOperationController::RecordOperationState(
+	EAcCharacterOperationStatus Status, const FString& Message, bool bQuarantined)
+{
+	// #8679: a report's operation history shows each raise or train, what came of it, and when a pause began and ended.
+	const FAcCharacterPendingOperation& Operation = PendingOperation.bActive ? PendingOperation : QuarantinedOperation;
+	FString Text = FString::Printf(TEXT("Character sheet: %s"),
+		*StaticEnum<EAcCharacterOperationStatus>()->GetNameStringByValue(static_cast<int64>(Status)));
+	if (Operation.bActive)
+	{
+		Text += FString::Printf(TEXT(" (operation %u, target %u, request seq %u, from %u, cost %llu)"), Operation.Operation,
+			Operation.TargetId, Operation.RequestSeq, Operation.BeforeValue, Operation.ExactCost);
+	}
+	if (Status == EAcCharacterOperationStatus::AwaitingConfirmation && TrainProposal.bActive)
+	{
+		Text += FString::Printf(TEXT(" (train skill %u)"), TrainProposal.SkillId);
+	}
+	if (bQuarantined)
+	{
+		Text += TEXT(" [raising paused]");
+	}
+	if (!Message.IsEmpty())
+	{
+		Text += FString::Printf(TEXT(": \"%s\""), *Message);
+	}
+	if (Text != LastRecordedState)
+	{
+		FAcOperationHistory::Add(Text);
+		LastRecordedState = MoveTemp(Text);
+	}
+}
+
 void UAcCharacterOperationController::SetOperationState(
 	EAcCharacterOperationStatus Status, const FString& Message, bool bQuarantined)
 {
@@ -359,6 +391,7 @@ void UAcCharacterOperationController::SetOperationState(
 		return;
 	}
 	Model->SetOperationState(Status, Message, bQuarantined);
+	RecordOperationState(Status, Message, bQuarantined);
 	// #2533: what came of a raise or a train (a refusal, a cancelled request, a paused raise) is said
 	// centre-screen, never as a footer line, so an answer never moves the sheet. Success says nothing.
 	// Out of world the centre-screen lines are cleared every frame, so the newest is said at the end of a
@@ -727,6 +760,9 @@ void UAcCharacterOperationController::TickExpireQuarantine()
 	{
 		return;
 	}
+	FAcOperationHistory::Add(FString::Printf(TEXT("Character sheet: the pause for operation %u (target %u, request seq %u) "
+		"ended after %.0f s with no confirmation"), QuarantinedOperation.Operation, QuarantinedOperation.TargetId,
+		QuarantinedOperation.RequestSeq, GAcQuarantineTimeoutSeconds));
 	QuarantinedOperation = FAcCharacterPendingOperation{};
 	// Silent, like a success: the sheet already shows whatever the server last said.
 	if (Owner->Model && Owner->Model->bAdvancementQuarantined)
@@ -860,6 +896,9 @@ void UAcCharacterOperationController::ProcessOperationResult(
 	{
 		return;
 	}
+	FAcOperationHistory::Add(FString::Printf(TEXT("Character sheet: result for operation %u (target %u, request seq %u%s): "
+		"terminal %u, error %u, value %u"), Result.Operation, Result.TargetId, Result.RequestSeq,
+		bMatchesQuarantine ? TEXT(", paused") : TEXT(""), Result.TerminalState, Result.ErrorCode, Result.AfterValue));
 
 	FAcCharacterPendingOperation Completed =
 		bMatchesPending ? PendingOperation : QuarantinedOperation;

@@ -39,6 +39,7 @@ static const FPayloadMapKind GPayloadMaps[] = {
 	{TEXT("roughness"), TC_Alpha, false},   // BC4 of the red channel
 	{TEXT("metallic"), TC_Alpha, false},
 	{TEXT("mail"), TC_Alpha, false},   // the mail mask, read by .R (ADR 0056)
+	{TEXT("wet"), TC_Alpha, false},   // the wet ichor coat mask, read by .R (fx-6)
 	{TEXT("faces"), TC_BC7, true},   // the retail looks' faces, alpha their coverage (faces.json)
 	{TEXT("faces-glow"), TC_BC7, true},   // what glows under each face, laid out as faces.png
 };

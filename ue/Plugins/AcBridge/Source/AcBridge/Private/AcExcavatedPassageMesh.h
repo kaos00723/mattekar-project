@@ -2,22 +2,34 @@
 
 #include "Containers/Array.h"
 #include "Math/Transform.h"
+#include "Templates/Function.h"
 
 struct FAcEnvCell;
+struct FAcEnvCellPortal;
 struct FProcMeshSection;
 
 namespace AcExcavatedPassageMesh
 {
-enum class ELowerFit : uint8 { None, Ramp, Landing, Crossing, Elbow, ElbowToConnector, Straight };
+enum class ELowerFit : uint8 { None, Ramp, Landing, Crossing, Elbow, ElbowToConnector, Straight, Reducer };
 
 /** A fitted mouth and its short connector share a sculpt in BayFrame (identity for the mouth). */
 TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, bool bBend, const FTransform* BayFrame = nullptr, bool bDescent = false,
-	ELowerFit LowerFit = ELowerFit::None);
+	ELowerFit LowerFit = ELowerFit::None, uint32 RockfallVariant = 0, uint32 CrownVariant = 0);
+/** Carry the generated stone over the rim of a fitted earth neighbour. */
+void JoinFittedEnd(FProcMeshSection& Section, const FVector& End);
 TArray<FProcMeshSection> BuildApproach(const FAcEnvCell& Cell, const FTransform& EntranceFrame);
-TArray<FProcMeshSection> BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame);
+/** In a two-by-two room, bits name open corners clockwise from the anchor. Zero keeps the large room. */
+TArray<FProcMeshSection> BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, uint8 SmallOpenings = 0);
+/** Embed a loose fragment in the visual floor, keeping its shape across detail levels. */
+void AddStone(FProcMeshSection& Section, const FVector& Center, double Radius, uint32 Seed, bool bShale);
 
-/** The large chamber's outgoing socket, in its entrance frame. */
-FTransform ChamberMouthFrame();
+/** Measure the shared opening, including a half-height link to a full passage. */
+bool FindMouthFrames(uint32 ChamberId, const FAcEnvCell& Chamber, const FAcEnvCellPortal& Portal,
+	const FAcEnvCell& Passage, FTransform& OutChamber, FTransform& OutPassage);
+
+/** Only the selected opening returns the other cells that share its light. */
+bool FindSmallChamberLight(const FAcEnvCell& Entry, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+	TArray<uint16>& OutMembers);
 
 struct FRoofTile
 {
@@ -29,5 +41,5 @@ double ChamberRoofHeight(const FVector& Native);
 TArray<FProcMeshSection> BuildChamberRoots(TConstArrayView<FRoofTile> Tiles, const FTransform& Frame);
 
 /** Encode the same metric rock and tread field on both sides of an admitted portal. */
-void ApplyMouthChart(TArray<FProcMeshSection>& Levels, const FTransform& CellToMouth);
+void ApplyMouthCharts(TArray<FProcMeshSection>& Levels, TConstArrayView<FTransform> Charts);
 } // namespace AcExcavatedPassageMesh

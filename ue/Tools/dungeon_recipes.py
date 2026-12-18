@@ -604,14 +604,28 @@ STONE_AND_TIMBER = {
     },
 }
 
-def earth_quartz_room(name, shapes, finishes, slots, covers_cm):
+def earth_quartz_room(name, shapes, finishes, slots, covers_cm, minimum=None, without=()):
+    cells = [{"shape": shape, "surfaces": finishes} for shape in shapes]
+    if without:
+        cells[0]["without"] = list(without)
     return {
-        "id": name, "selector": "finish_room", "minimum": len(slots),
-        "finish_cells": [{"shape": shape, "surfaces": finishes} for shape in shapes],
+        "id": name, "selector": "finish_room", "minimum": len(slots) if minimum is None else minimum,
+        "finish_cells": cells, "visible_lights_only": False,
         "slots": [{"id": slot, "kind": kind, "location": location, "yaw": yaw,
                    "covers_cm": covers_cm, "clearance": {"min": [-40, 0, -30], "max": [40, 50, 24]}}
                   for slot, kind, location, yaw in slots],
     }
+
+
+def passage_quartz_rooms(name, shapes, slots, covers_cm):
+    # The generator uses the same sockets for both finishes. The warmer
+    # crossings need just one landmark, including any retained retail light.
+    return (
+        earth_quartz_room("gray-" + name, shapes, ["0x0800017A", "0x0800017C", "0x080003B8", "0x080003B9"],
+                          slots, covers_cm),
+        earth_quartz_room("warm-" + name, shapes, ["0x08000245", "0x08000246", "0x08000247", "0x08000248"],
+                          slots, covers_cm, minimum=1, without=("0x0800017A",)),
+    )
 
 
 EARTH_TUNNEL = {
@@ -619,16 +633,19 @@ EARTH_TUNNEL = {
     "lighting": {
         "schema": "mattekar.dungeon-light-rules.v1", "retail_lights_first": True,
         "rules": [
-            earth_quartz_room("gray-three-way", [f"0x0183000{part}" for part in range(4)],
-                             ["0x0800017A", "0x0800017C", "0x080003B8", "0x080003B9"],
-                             [("quartz-pocket", "quartz_pocket", [-60, -254, 279], 0),
-                              ("vault-pocket", "ceiling_quartz", [65, 125, 410], 32)], covers_cm=1000),
-            earth_quartz_room("gray-elbow", [f"0x0125000{part}" for part in range(3)],
-                            ["0x0800017A", "0x0800017C", "0x080003B8", "0x080003B9"],
-                            [("turn-vault", "ceiling_quartz", [-95, 95, 416], -34)], covers_cm=720),
-            earth_quartz_room("gray-straight", ["0x01290000"],
-                            ["0x0800017A", "0x0800017C", "0x080003B8", "0x080003B9"],
-                            [("bank-pocket", "quartz_pocket", [260, 95, 246], 90)], covers_cm=750),
+            {"id": "warm-small-chamber", "selector": "small_earth_chamber", "minimum": 1, "visible_lights_only": False,
+             "slots": [{"id": "honey-pocket", "kind": "quartz_pocket", "location": [-355, -523, 414], "yaw": 0,
+                        "covers_cm": 620, "clearance": {"min": [-40, 0, -30], "max": [40, 65, 24]}}]},
+            {"id": "narrow", "selector": "narrow_passage", "minimum": 1, "visible_lights_only": False,
+             "slots": [{"id": "bank", "kind": "quartz_pocket", "location": [0, 0, 0], "yaw": 0,
+                        "covers_cm": 430, "clearance": {"min": [-40, 0, -30], "max": [40, 50, 24]}}]},
+            *passage_quartz_rooms("three-way", [f"0x0183000{part}" for part in range(4)],
+                                  [("quartz-pocket", "quartz_pocket", [-60, -254, 279], 0),
+                                   ("vault-pocket", "ceiling_quartz", [65, 125, 410], 32)], covers_cm=1000),
+            *passage_quartz_rooms("elbow", [f"0x0125000{part}" for part in range(3)],
+                                  [("turn-vault", "ceiling_quartz", [-95, 95, 416], -34)], covers_cm=720),
+            *passage_quartz_rooms("straight", ["0x01290000"],
+                                  [("bank-pocket", "quartz_pocket", [260, 95, 246], 90)], covers_cm=750),
             earth_quartz_room("gray-chamber-entry", ["0x01EC0000", "0x01EC0001"],
                              ["0x0800017A", "0x0800017B", "0x080003B8", "0x080003B9"],
                              [("bank-pocket", "quartz_pocket", [-477, 220, 404], -90)], covers_cm=940),
@@ -636,7 +653,7 @@ EARTH_TUNNEL = {
                              ["0x0800017A", "0x0800017B", "0x080003B8", "0x08000034"],
                              [("door-jamb", "quartz_pocket", [-477, -245, 416], -90)], covers_cm=800),
             {
-                "id": "gray-chamber-vault", "selector": "finish_room", "minimum": 1,
+                "id": "gray-chamber-vault", "selector": "finish_room", "minimum": 1, "visible_lights_only": False,
                 "finish_cells": [
                     {"shape": "0x02810000", "surfaces": ["0x0800017C", "0x08000034"]},
                     {"shape": "0x02800000", "surfaces": ["0x0800017A", "0x08000034"]},
@@ -648,16 +665,13 @@ EARTH_TUNNEL = {
             earth_quartz_room("gray-chamber-corner", ["0x02970000"],
                              ["0x0800017A", "0x0800017B", "0x08000034"],
                              [("high-bank", "quartz_pocket", [-480, 310, 455], -90)], covers_cm=900),
-            earth_quartz_room("gray-descent", ["0x012A0000"],
-                              ["0x0800017A", "0x0800017C", "0x080003B8", "0x080003B9"],
-                              [("lower-bank", "quartz_pocket", [245, 265, -182], 90)], covers_cm=600),
-            earth_quartz_room("gray-four-way", [f"0x0126000{part}" for part in range(5)],
-                              ["0x0800017A", "0x0800017C", "0x080003B8", "0x080003B9"],
-                              [("crossing-vault", "ceiling_quartz", [110, -120, 399], 28),
-                               ("diagonal-bank", "quartz_pocket", [-344, 346, 262], -135)], covers_cm=450),
-            earth_quartz_room("warm-bend", ["0x01280000"],
-                             ["0x08000245", "0x08000246", "0x08000247", "0x08000248"],
-                             [("quartz-pocket", "quartz_pocket", [-373, -373, 280], -45)], covers_cm=420),
+            *passage_quartz_rooms("descent", ["0x012A0000"],
+                                  [("lower-bank", "quartz_pocket", [245, 265, -182], 90)], covers_cm=600),
+            *passage_quartz_rooms("four-way", [f"0x0126000{part}" for part in range(5)],
+                                  [("crossing-vault", "ceiling_quartz", [110, -120, 399], 28),
+                                   ("diagonal-bank", "quartz_pocket", [-344, 346, 262], -135)], covers_cm=450),
+            *passage_quartz_rooms("bend", ["0x01280000"],
+                                  [("quartz-pocket", "quartz_pocket", [-373, -373, 280], -45)], covers_cm=420),
         ],
     },
 }

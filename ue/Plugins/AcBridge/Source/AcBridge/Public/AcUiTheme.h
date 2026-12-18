@@ -286,13 +286,14 @@ struct ACBRIDGE_API FAcUiThemeSlots
 /**
  * `face`: the typefaces text is set in (AcTextStyle's roles pick a slot; the theme picks the
  * face). A face is named by its id: `roboto` (the engine's default font), `firaSans`,
- * `imFellEnglishSc`, or `ebGaramond`; the TTFs ship under Content/Slate/Fonts/Mattekar, and a
+ * `imFellEnglishSc`, `ebGaramond`, or `quattrocento` (#8689, ACUI's face); the TTFs ship under
+ * Content/Slate/Fonts/Mattekar, and a
  * missing file renders in Roboto. Unlike colours, faces have no contrast variant: each field
  * is a plain JSON string or number.
  *
  * Each slot takes only some faces, so no theme can set a runtime name in small caps:
- * display takes any face; prose takes `ebGaramond`, `roboto`, or `firaSans`; functional
- * takes `roboto` or `firaSans`. A value outside its slot's set, or an id this build does not
+ * display takes any face; prose takes `ebGaramond`, `roboto`, `firaSans`, or `quattrocento`;
+ * functional takes `roboto`, `firaSans`, or `quattrocento`. A value outside its slot's set, or an id this build does not
  * ship (unknown, or retired by a later build), is rejected and the field keeps its default,
  * so a stale face id or its size-scale field is always harmless.
  */
@@ -537,12 +538,29 @@ struct ACBRIDGE_API FAcUiResolvedTheme
  * #7636: the interface theme the player picks (Settings > Interface > Theme, saved as
  * UMattekarPlayerSettings' UiStyle: its values are persisted, so they never change meaning). Mattekar is the
  * shipped look; Classic leans toward retail, in Mattekar's art in retail's style (theme.classic.json). 1 was
- * Colorful, folded into Mattekar: a saved 1 reads as Mattekar, and 1 is never reused (ADR 0046).
+ * Colorful, folded into Mattekar: a saved 1 reads as Mattekar, and 1 is never reused (ADR 0046). #8689: Acui is
+ * gvbz's community kit ACUI (theme.acui.json), offered only where IsStyleAvailable says so; a saved Acui shows as
+ * Mattekar elsewhere and is kept.
  */
 enum class EAcUiStyle : uint8
 {
 	Mattekar = 0,
 	Classic = 2,
+	Acui = 3,
+};
+
+/**
+ * #8689: the ACUI theme's "Background Color", the ground its windows sit on (ACUI tokens.json color.ground), saved
+ * as UMattekarPlayerSettings' AcuiGround. Persisted values: append, never renumber.
+ */
+enum class EAcUiGround : uint8
+{
+	Umber = 0,
+	Grey = 1,
+	SlateBlue = 2,
+	Oxblood = 3,
+	Moss = 4,
+	VioletDusk = 5,
 };
 
 namespace AcUiTheme
@@ -551,6 +569,31 @@ namespace AcUiTheme
 	ACBRIDGE_API EAcUiStyle GetStyle();
 	/** The theme the ac.Ui.Style console variable forces (a developer's capture switch), unset while it is negative. */
 	TOptional<EAcUiStyle> GetForcedStyle();
+
+	/** The number of EAcUiGround values. */
+	inline constexpr int32 GroundCount = 6;
+	/** The ground's key in theme.acui.json's `grounds` ("umber", "slateBlue", ...). */
+	ACBRIDGE_API const TCHAR* GroundKey(EAcUiGround Ground);
+	/** The ACUI ground in effect (the Settings preview's or the saved one). */
+	ACBRIDGE_API EAcUiGround GetGround();
+
+	/**
+	 * #8689: whether ACUI is offered by default: on the test channel, and with no install at all (the editor, a
+	 * development build run from the tree); off for beta, stable and an install that names no channel. A test build
+	 * is promoted to beta byte for byte, so this is decided at run time from the install's current.json.
+	 */
+	ACBRIDGE_API bool IsAcuiOnByDefault(bool bInstalled, const FString& Channel);
+	/** Whether ACUI is offered now: ac.Ui.Acui (0 off, 1 on), else IsAcuiOnByDefault for this install. */
+	ACBRIDGE_API bool IsAcuiAvailable();
+	/** Whether Style may be shown and picked now (Mattekar and Classic always). */
+	ACBRIDGE_API bool IsStyleAvailable(EAcUiStyle Style);
+
+	/**
+	 * A style document with its ground picked: the `grounds` object's GroundName entry (a partial theme, group by
+	 * group) laid over the document's own groups, and `grounds` removed. Pure; a document with no grounds, or no
+	 * such ground, comes back without `grounds` and otherwise unchanged.
+	 */
+	ACBRIDGE_API FString ApplyGround(const FString& StyleJson, const FString& GroundName);
 	/** The theme file's `schema` string. */
 	inline constexpr const TCHAR* SchemaName = TEXT("mattekar.ui.theme");
 	/** The schema version this build reads; mods gate on it (UAcUiThemeLibrary). */

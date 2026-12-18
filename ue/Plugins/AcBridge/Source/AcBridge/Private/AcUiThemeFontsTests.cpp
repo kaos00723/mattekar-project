@@ -218,6 +218,10 @@ bool FAcUiThemeFontsResolveTest::RunTest(const FString& Parameters)
 		{TEXT("firaSans"), TEXT("Bold"), TEXT("FiraSans-Bold.ttf")},
 		// A weight the face lacks resolves to its primary entry.
 		{TEXT("imFellEnglishSc"), TEXT("Bold"), TEXT("IMFellEnglishSC-Regular.ttf")},
+		// #8689: ACUI's face, Regular and Bold; it has no Medium, which takes its Regular.
+		{TEXT("quattrocento"), TEXT("Regular"), TEXT("Quattrocento-Regular.ttf")},
+		{TEXT("quattrocento"), TEXT("Bold"), TEXT("Quattrocento-Bold.ttf")},
+		{TEXT("quattrocento"), TEXT("Medium"), TEXT("Quattrocento-Regular.ttf")},
 	};
 	for (const FExpect& Row : Expected)
 	{

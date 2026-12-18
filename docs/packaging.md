@@ -62,6 +62,19 @@ With the log goes `decal-host.txt` when the native Decal plugin host ran this lo
 summarized lines (below) from the whole login, not just the log's tail, since a plugin fails at
 login and the tail is the last minutes (#7498). It keeps the first 150 and last 100 lines and
 says how many between them it left out.
+With the log also goes `operation-history.txt` (#8679): the last 200 player operations and
+answers this run (`FAcOperationHistory`), each with its UTC time, oldest first, as the log's tail
+loses them within minutes of play. It holds the native session's sent raises, trains, casts,
+uses, container closes and stance changes, the server's `WeenieError`, `UseDone`,
+`ViewContents` and `CloseContainer` codes, and each character sheet state change (a raise's
+result, a pause and its end). It names only ids, codes and the game's own words; chat, movement
+and attacks are left out. The same lines are in the log as `LogAcOperations`.
+It also holds game-thread stalls (#8694): when no frame ends for `ac.StallWatchdog.Seconds`
+(5 s; 0 turns it off), a watchdog thread logs the game thread's callstack once as
+`module+offset` lines (symbolize them against the release's PDBs), says whether Windows had it in
+a window move/resize or menu loop, and records the stall and the frame's final length here. Map
+loads, a debugger and a whole-process suspend do not count. Nothing is sent on its own: it
+reaches Sentry only in a report the player sends.
 Tags that come whatever the player attaches: `screenshot` and `log` (`attached`, `declined`, or
 for the screenshot `unavailable` when none could be taken), `decal` (`off`, `not_installed`,
 `host_missing`, `manual`, `running`, `not_running` when the host ran this login and stopped,

@@ -202,7 +202,7 @@ public class AcBridge : ModuleRules
 			// polish (glow map, fx.json), owned part swaps (parts.json) and the retail looks' faces (faces.json, faces.png,
 			// faces-glow.png) mirror tools/creature_pilot/workflow.py OPTIONAL_RUNTIME_FILES.
 			// Missing constants use runtime defaults; only explicitly authored files are staged.
-			foreach (string Optional in new string[] { "grips.json", "fit.json", "palette.json", "bones.json", "regions-skin-cloth-metal.png", "emissive.png", "mail.png", "fx.json", "lods.json", "parts.json", "faces.json", "faces.png", "faces-glow.png" })
+			foreach (string Optional in new string[] { "grips.json", "fit.json", "palette.json", "bones.json", "regions-skin-cloth-metal.png", "emissive.png", "mail.png", "wet.png", "fx.json", "lods.json", "parts.json", "faces.json", "faces.png", "faces-glow.png" })
 			{
 				if (System.IO.File.Exists(Path.Combine(CreatureSource, Directory, Optional)))
 					CreatureFiles.Add(Optional);

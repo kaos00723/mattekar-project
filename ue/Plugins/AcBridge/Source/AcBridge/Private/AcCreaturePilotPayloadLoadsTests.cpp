@@ -677,4 +677,31 @@ bool FAcCreaturePilotBakedMapPixelsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a map with neither file is refused"),AcLoadPayloadMapPixels(Root,TEXT("metallic.png"),Missing));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreaturePilotFxSurfaceSpecularPbrTest,
+	"AcBridge.CreaturePilot.FxSurfaceSpecularRequiresPbr", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCreaturePilotFxSurfaceSpecularPbrTest::RunTest(const FString& Parameters)
+{
+	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureFxSpecular"),FGuid::NewGuid().ToString());
+	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
+	if (!TestTrue(TEXT("fixture written"),WriteTinyCreaturePayload(Root))) { return false; }
+	const FString FxJson = TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"surface_specular\":0.5}");
+	if (!TestTrue(TEXT("fx.json written"),FFileHelper::SaveStringToFile(FxJson,*FPaths::Combine(Root,TEXT("fx.json"))))) { return false; }
+	FAcCreaturePilotPayloadRead Read;
+	FString Error;
+	TestFalse(TEXT("positive surface_specular without PBR maps is refused"),AcCreaturePilotPayload::Read(Root,Read,Error));
+	TestTrue(TEXT("the refusal names surface_specular"),Error.Contains(TEXT("surface_specular")));
+	FImage LinearMap(4,4,ERawImageFormat::BGRA8,EGammaSpace::Linear);
+	for (const TCHAR* Name : {TEXT("normal.png"),TEXT("roughness.png"),TEXT("metallic.png")})
+	{
+		if (!TestTrue(FString::Printf(TEXT("%s written"),Name),
+			FImageUtils::SaveImageByExtension(*FPaths::Combine(Root,Name),LinearMap))) { return false; }
+	}
+	Error.Reset();
+	const bool bReadWithPbr = AcCreaturePilotPayload::Read(Root,Read,Error);
+	TestTrue(FString::Printf(TEXT("positive surface_specular reads with PBR maps: %s"),*Error),
+		bReadWithPbr && Read.Maps.bPbr && FMath::IsNearlyEqual(Read.SurfaceSpecular,0.5f));
+	return true;
+}
 #endif

@@ -848,6 +848,40 @@ void FAcNativeSessionWorker::ResumeInventoryWield(double Now)
 	SendInventoryDecision(ItemId, Now);
 }
 
+// A run is one refused intent repeated with no gap longer than RunGapSeconds; its count is logged every
+// RepeatsPerLine repeats and when the run ends, so the log still shows how hard a plugin retried.
+bool FAcNativeSessionWorker::NoteDecalInventoryRefusal(const AcCore::FInventoryIntent& Intent,
+	AcCore::EInventoryRefusal Refusal, double Now)
+{
+	constexpr uint32 RepeatsPerLine = 100;
+	constexpr double RunGapSeconds = 10.0;
+	FDecalRefusalRun& Run = DecalRefusalRun;
+	const uint32 Kind = static_cast<uint32>(Intent.Kind);
+	const uint32 RefusalCode = static_cast<uint32>(Refusal);
+	if (Run.bActive)
+	{
+		if (Run.Kind == Kind && Run.ItemId == Intent.ItemId && Run.TargetId == Intent.TargetId &&
+			Run.Refusal == RefusalCode && Now - Run.LastSeconds <= RunGapSeconds)
+		{
+			++Run.Repeats;
+			Run.LastSeconds = Now;
+			if (Run.Repeats % RepeatsPerLine == 0)
+			{
+				UE_LOG(LogAcNativeInventory, Warning, TEXT("Decal inventory intent %u for item 0x%08x refused %u more times"),
+					Kind, Intent.ItemId, RepeatsPerLine);
+			}
+			return false;
+		}
+		if (const uint32 Unlogged = Run.Repeats % RepeatsPerLine)
+		{
+			UE_LOG(LogAcNativeInventory, Warning, TEXT("Decal inventory intent %u for item 0x%08x refused %u more times"),
+				Run.Kind, Run.ItemId, Unlogged);
+		}
+	}
+	Run = {Kind, Intent.ItemId, Intent.TargetId, RefusalCode, 0, Now, true};
+	return true;
+}
+
 void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Command, double Now)
 {
 	ReleaseUseAwaitingDone();
@@ -927,11 +961,14 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 	if (PendingInventory.Refusal != AcCore::EInventoryRefusal::None)
 	{
 		const FString RefusalText = AcNativeInventoryRefusalText(PendingInventory, WorldState, Intent.ItemId);
-		if (PendingInventory.Refusal == AcCore::EInventoryRefusal::PlacingPartnerTradeOffer)
+		// A plugin retrying the same refused intent is still answered at once (the Refused reply below), but only
+		// the first of the run is logged and shown in chat (#8694: 279 identical lines for one vanished item).
+		const bool bShow = !DecalInventoryTicket || NoteDecalInventoryRefusal(Intent, PendingInventory.Refusal, Now);
+		if (bShow && PendingInventory.Refusal == AcCore::EInventoryRefusal::PlacingPartnerTradeOffer)
 		{
 			PostGameplayNotice(TEXT("Source item not found!"));
 		}
-		if (DecalInventoryTicket)
+		if (bShow && DecalInventoryTicket)
 		{
 			UE_LOG(LogAcNativeInventory, Warning,
 				TEXT("Decal inventory intent %u refused for item 0x%08x, target 0x%08x: %u (%s)"),
@@ -939,7 +976,7 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 				static_cast<uint32>(PendingInventory.Refusal), *RefusalText);
 		}
 		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_REJECTED, 0,
-			*RefusalText);
+			bShow ? *RefusalText : nullptr);
 		return;
 	}
 	if (PendingInventory.LocalAction == AcCore::EInventoryLocalAction::NoOp)

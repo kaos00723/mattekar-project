@@ -2,6 +2,7 @@
 // moved verbatim out of AcWorldStreamer.cpp (pure code motion; behavior unchanged).
 
 #include "AcWorldStreamer.h"
+#include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcWaterOwnershipService.h"
 #include "AcBakedTerrainReader.h"
@@ -43,6 +44,7 @@ UAcWorldStreamer::UAcWorldStreamer()
 {
 	SurfaceWeather = CreateDefaultSubobject<UAcSurfaceWeatherService>(TEXT("SurfaceWeather"));
 	WaterOwnership = CreateDefaultSubobject<UAcWaterOwnershipService>(TEXT("WaterOwnership"));
+	StaticSnow = CreateDefaultSubobject<UAcStaticSnowBindingService>(TEXT("StaticSnow"));
 }
 
 void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
@@ -198,11 +200,7 @@ void UAcWorldStreamer::Deinitialize()
 	SurfaceWeather->Reset();
 	CoverageTextureRoots.Empty();
 	VolcanicPillarMaterial = nullptr;
-	StaticSnowBindings.Empty();
-	PublishStaticSnowBindingsChange();
-	StaticSnowChangedKeys.Reset();
-	StaticSnowRemovedKeys.Reset();
-	StaticSnowDeltaBaseRevision = MAX_uint64;
+	StaticSnow->Reset();
 	TerrainStreamGenerations.Empty();
 	WaterOwnership->Reset();
 	if (PrefabLights) { PrefabLights->Reset(); }
@@ -316,11 +314,7 @@ void UAcWorldStreamer::OnBridgeLost()
 	for (const uint32 Word : PendingSceneryWords) { CancelPendingScenery(Word); }
 	DrainRetiredStreamActors(RetiredActors, 0.0);
 	NextTravelSpawnSystem = 0;
-	StaticSnowBindings.Reset();
-	PublishStaticSnowBindingsChange();
-	StaticSnowChangedKeys.Reset();
-	StaticSnowRemovedKeys.Reset();
-	StaticSnowDeltaBaseRevision = MAX_uint64;
+	StaticSnow->ResetSession();
 
 	// Dungeon/interior EnvCell actors (ADR 0003 P3) share the terrain lifecycle.
 	for (TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : EnvCellActors)

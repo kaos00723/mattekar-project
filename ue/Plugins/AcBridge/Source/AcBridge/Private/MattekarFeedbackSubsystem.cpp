@@ -13,6 +13,7 @@
 #include "AcLegacyViewDomain.h"
 #include "AcLobbyDomain.h"
 #include "AcLobbyStore.h"
+#include "AcNativeOperationHistory.h"
 #include "AcNativeSessionTypes.h"
 #include "AcPresentationFrame.h"
 #include "AcPresentationFrameDomain.h"
@@ -328,6 +329,13 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	{
 		XessLines = MattekarIntelXe::GetDiagnosticLines();
 	}
+	// #8679: the player's recent raises, casts, uses and stance changes with what came of each, which the log's tail
+	// loses within minutes of play.
+	TArray<FString> OperationLines;
+	if (Draft.bIncludeLog)
+	{
+		OperationLines = FAcOperationHistory::Get().ReadLines();
+	}
 	ForgetUnsentReport();
 	bSending = true;
 	PendingDone = MoveTemp(OnDone);
@@ -336,7 +344,8 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	const TWeakObjectPtr<UMattekarFeedbackSubsystem> WeakThis(this);
 	UE::Tasks::Launch(UE_SOURCE_LOCATION,
 		[WeakThis, Dsn, Report = MoveTemp(Report), Redactor = MoveTemp(Redactor), bIncludeLog = Draft.bIncludeLog,
-			DecalHostLines = MoveTemp(DecalHostLines), XessLines = MoveTemp(XessLines), EventId = PendingEventId]() mutable
+			DecalHostLines = MoveTemp(DecalHostLines), XessLines = MoveTemp(XessLines),
+			OperationLines = MoveTemp(OperationLines), EventId = PendingEventId]() mutable
 		{
 			if (bIncludeLog)
 			{
@@ -356,6 +365,12 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 					AcFeedback::FAttachment Host{TEXT("decal-host.txt"), TEXT("text/plain"),
 						AcFeedback::BuildLineExcerpt(Redactor, DecalHostLines)};
 					Report.Attachments.Add(MoveTemp(Host));
+				}
+				if (!OperationLines.IsEmpty())
+				{
+					AcFeedback::FAttachment Operations{TEXT("operation-history.txt"), TEXT("text/plain"),
+						AcFeedback::BuildLineExcerpt(Redactor, OperationLines)};
+					Report.Attachments.Add(MoveTemp(Operations));
 				}
 			}
 			TArray<uint8> Envelope = AcFeedback::BuildEnvelope(Report, EventId, NowUnix());

@@ -1,0 +1,38 @@
+{
+  "asset_id": "acui-theme",
+  "display_name": "gvbz's ACUI interface theme: colours, grounds and typeface",
+  "upstream": "https://github.com/gvbz/ACUI",
+  "upstream_commit": "9824dbbfc1a6ccab8124723f7eefd2cff64b065e",
+  "spdx_license": "MIT",
+  "copyright": "Copyright (c) 2026 gvbz",
+  "imported": [
+    {
+      "from": "assets/tokens.json",
+      "from_sha256": "19dd6ffd61a9c51c6ae55ff3bad5bd75d4e2a2abcea49f6c4545809cce18f70b",
+      "to": "ue/Content/Mattekar/UI/Theme/theme.acui.json",
+      "how": "color.ink -> color.text, ink_muted -> textMuted, gold -> accent and the window identity colours, focus -> selectionEdge, thin_line -> button.edge, control.fieldEdge and slot.emptyEdge, hover_card.raised/lowered -> positive/negative, spell_name -> info, mana_bar -> meter.mana; each color.ground -> a grounds entry (backdrop, panel at 0.94, darker inset and lighter raised plates). High-contrast variants are derived here (ACUI has none yet). Mapped by hand; the legibility rules pass on every ground in both variants."
+    },
+    {
+      "from": "fonts/Quattrocento-Regular.ttf",
+      "from_sha256": "57dc8daff9121be82e54cf1221658b7ba4f1801212817aead2d184a5660fbcb9",
+      "to": "ue/Content/Slate/Fonts/Mattekar/Quattrocento-Regular.ttf",
+      "spdx_license": "OFL-1.1"
+    },
+    {
+      "from": "fonts/Quattrocento-Bold.ttf",
+      "from_sha256": "5945de7b6d6c7c9fefbb67bc34ec60f64a7dd1bd645fb2771ec7728c0ab67c9d",
+      "to": "ue/Content/Slate/Fonts/Mattekar/Quattrocento-Bold.ttf",
+      "spdx_license": "OFL-1.1"
+    },
+    {
+      "from": "fonts/OFL.txt",
+      "to": "assets/fonts/Quattrocento-OFL.txt",
+      "spdx_license": "OFL-1.1"
+    },
+    {
+      "from": "LICENSE",
+      "to": "licenses/third_party/acui/LICENSE"
+    }
+  ],
+  "not_imported": "assets/game/ (retail Turbine art, not MIT) and the sym_wiki piece (the ACCPP logo)."
+}

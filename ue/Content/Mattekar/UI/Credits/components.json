@@ -117,6 +117,18 @@
       ]
     },
     {
+      "id": "acui",
+      "name": "ACUI",
+      "by": "gvbz",
+      "use": "The colours, grounds and typeface choice of the gvbz's ACUI interface theme",
+      "licence": "MIT License",
+      "url": "https://github.com/gvbz/ACUI",
+      "shipped": "always",
+      "notices": [
+        "repo:licenses/third_party/acui/LICENSE"
+      ]
+    },
+    {
       "id": "hash-without-sine",
       "name": "Hash without Sine",
       "by": "David Hoskins",

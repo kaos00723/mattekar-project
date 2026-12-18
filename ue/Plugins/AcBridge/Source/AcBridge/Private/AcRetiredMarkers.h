@@ -1,11 +1,13 @@
 #pragma once
 
 #include "HAL/Platform.h"
+#include "Math/Vector.h"
 #include "Templates/Function.h"
 #include "UObject/NameTypes.h"
 
 struct FAcEnvCell;
 struct FAcScenePlacement;
+class USceneComponent;
 
 /**
  * Retail bare light markers (a setup with a light and nothing to draw) that a Remastered dressing owns (#4992).
@@ -15,16 +17,22 @@ struct FAcScenePlacement;
  * A marker goes dark only where a dressing owns its light: the dressing relights the spot, or its geometry turns the
  * marker's light into an artifact (a floor-level light grazing a fitted bank, a hard disc on a fitted floor).
  *
- * Ownership comes in two forms. A whole cell: an Olthoi whole-room remaster owns every unclaimed light in its cell,
+ * A whole cell: an Olthoi whole-room remaster owns every unclaimed light in its cell,
  * decided live on its shell (AcOlthoiWholeRoom::OwnsLighting, #4225). A marker: this module, decided once when the
  * cell streams in. The streamer tags such a marker's holder (Tag); UAcSetupLightService keeps it dark while World Art
  * is Remastered, and Classic draws it as retail does. The prefab light rules and the Tomb kit do not count it as a
- * light that is already there.
+ * light that is already there. A passage quartz replacement is conditional on the live mount and shell.
  */
 namespace AcRetiredMarkers
 {
 	/** On the holder of a bare marker a dressing owns. */
 	inline const FName Tag(TEXT("MattekarRetiredDungeonMarker"));
+
+	/** Exclude the marker being replaced from the quartz decision, even before the mount exists. */
+	bool CanReplaceWithQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& Local);
+
+	/** Checked live so a missing, blocked or streamed-out mineral leaves the original pool intact. */
+	bool IsCoveredByQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation);
 
 	/**
 	 * Whether a dressing owns the light of this static placement standing in Cell (FullCellId), so it goes dark under

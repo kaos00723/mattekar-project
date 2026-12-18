@@ -7,6 +7,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Interfaces/IPluginManager.h"
+#include "Math/RandomStream.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -34,6 +35,63 @@ FVector FAcLightSlot::LightLocation() const
 FBox FAcLightSlot::PrefabClearance() const
 {
 	return Clearance.TransformBy(Mount);
+}
+
+uint32 AcPrefabLightSlots::MineralSeed(uint32 CellId, const FString& SlotId)
+{
+	return HashCombineFast(CellId, GetTypeHash(SlotId));
+}
+
+void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell)
+{
+	FRandomStream Random(static_cast<int32>(AnchorCell * 2654435769u));
+	for (FAcLightSlot& Slot : Slots)
+	{
+		if (Slot.Kind != EAcLightSlotKind::QuartzPocket || Slot.bChamberQuartz)
+		{
+			continue;
+		}
+		// Only the straight and the grade have two interchangeable banks.
+		// Keep surveyed turn and junction roots in place and vary their spread.
+		const bool bGrade = Name.EndsWith(TEXT("-descent"));
+		if (Name.EndsWith(TEXT("-straight")) || bGrade)
+		{
+			const double Side = Random.FRand() < .5f ? -1. : 1.;
+			const double Along = bGrade ? Random.FRandRange(92.f, 269.f) : Random.FRandRange(-118.f, 118.f);
+			const double Height = Random.FRandRange(211.f, 276.f);
+			// The middle course narrows by 36 cm per metre of rise. Embed
+			// the root behind that surface and follow the retail 60% grade.
+			const double Across = 276. - .36377 * (Height - 210.);
+			const double Floor = bGrade ? -.6 * (Along + 500.) : 0.;
+			Slot.Mount.SetLocation(FVector(Side * Across, Along, Floor + Height));
+			Slot.Mount.SetRotation(FRotator(0., Side * 90., 0.).Quaternion());
+		}
+		// Five consecutive cells make up a crossing. Alternate the preferred
+		// landmark across a run, leaving the other mount as a clearance fallback.
+		const bool bWarmCrossing = Name == TEXT("warm-four-way");
+		if (bWarmCrossing)
+		{
+			Slot.Priority = Slot.bCeilingQuartz == ((AnchorCell & 1u) == 0) ? 0 : 1;
+		}
+		const double Spread = Random.FRandRange(.85f, 1.85f);
+		// A few cool crowns mark a choice of routes. Widen along the rock
+		// before clearance testing, keeping both the root and glow in place.
+		const bool bJunction = Name == TEXT("gray-three-way") || Name == TEXT("gray-four-way");
+		const bool bLandmark = bJunction && Slot.bCeilingQuartz && Spread > 1.35 &&
+			(AcPrefabLightSlots::MineralSeed(AnchorCell, Slot.Id) & 1u) == 0;
+		const double Width = bLandmark || (bWarmCrossing && Slot.bCeilingQuartz) ? Spread + .85 : Spread;
+		Slot.Mount.SetScale3D(FVector(Width, 1., .65 + .41 * Spread));
+
+		// Short alcoves often frame an active portal. Keep their spill on the side bank.
+		Slot.MoodyQuartzSpill = Name == TEXT("narrow-end") ? .18f : 1.f;
+		// Gray junctions have paired lights. Let the small crystals catch
+		// the rock locally and reserve full floor pools for the broad ones.
+		if (bJunction)
+		{
+			const double Spill = Slot.bCeilingQuartz ? (Width - 1.35) / .85 : (Width - 1.24) / .33;
+			Slot.MoodyQuartzSpill = static_cast<float>(FMath::Clamp(Spill, 0., 1.));
+		}
+	}
 }
 
 FAcLightSlotResolution AcPrefabLightSlots::Resolve(const FAcLightRoom& Room, TConstArrayView<FVector> Lights,
@@ -112,7 +170,15 @@ FAcLightSlotResolution AcPrefabLightSlots::Resolve(const FAcLightRoom& Room, TCo
 	for (const int32 Index : Order)
 	{
 		const FAcLightSlot& Slot = Room.Slots[Index];
-		if (Slot.bRequired || !IsUsable(Slot) || IsHeld(Index) || Result.LightCount >= Minimum) { continue; }
+		if (Slot.bRequired || !IsUsable(Slot) || IsHeld(Index)) { continue; }
+		// A retail-first room's minimum sizes the fallback for an unlit copy.
+		// Count only lights gathered before placing slots, never the first pocket of a pair.
+		if (Room.bRetailLightsFirst && !Lights.IsEmpty())
+		{
+			Result.States[Index] = EAcLightSlotState::Suppressed;
+			continue;
+		}
+		if (Result.LightCount >= Minimum) { continue; }
 		if (IsSuppressed(Slot)) { Result.States[Index] = EAcLightSlotState::Suppressed; }
 		else if (IsBlocked(Slot)) { Result.States[Index] = EAcLightSlotState::Blocked; }
 		else
@@ -529,6 +595,14 @@ bool AcPrefabLightSlots::ReadRoom(const FJsonObject& Object, const FString& Pref
 			OutError = FString::Printf(TEXT("%s/%s: repeated slot %s"), *Prefab, *Name, *Slot.Id);
 			return false;
 		}
+		if (Slot.Kind == EAcLightSlotKind::QuartzPocket && Prefab == TEXT("EarthTunnel") && Name.StartsWith(TEXT("gray-chamber-")))
+		{
+			Slot.bChamberQuartz = true;
+			// Grow along the bank, keeping the walkable side (+Y) unchanged. Only the
+			// overhead seam grows out of the rock. The clearance follows the mount.
+			const double Width = Name == TEXT("gray-chamber-corner") ? 1.85 : 2.65;
+			Slot.Mount.SetScale3D(Slot.bCeilingQuartz ? FVector(2.8, 2., 2.) : FVector(Width, 1., 1.55));
+		}
 		OutRoom.Slots.Add(MoveTemp(Slot));
 	}
 	return true;
@@ -545,14 +619,19 @@ bool FAcPrefabLightTable::AddRoom(FAcLightRoom Room, FString& OutError)
 		}
 	}
 	// The anchor starts a copy wherever it matches, so no cell it matches may match another room's anchor.
-	if (!Room.FinishCells.IsEmpty() && FinishRoomIndices.ContainsByPredicate([this, &Room](int32 Index)
-		{
-			return AcPrefabLightSlots::CanMatchOneCell(Room.FinishCells[0], Rooms[Index].FinishCells[0]);
-		}))
+	if (!Room.FinishCells.IsEmpty())
 	{
-		OutError = FString::Printf(TEXT("%s/%s: finish_cells needs cells no one cell matches two of, and a first cell no cell matches together with another room's first cell (exclude a surface one needs)"),
-			*Room.Prefab, *Room.Name);
-		return false;
+		const int32* Winner = FinishRoomIndices.FindByPredicate([this, &Room](int32 Index)
+			{
+				return AcPrefabLightSlots::CanMatchOneCell(Room.FinishCells[0], Rooms[Index].FinishCells[0]);
+			});
+		if (Winner)
+		{
+			// Name the room that keeps the anchor too, so the author knows which selector to make disjoint.
+			OutError = FString::Printf(TEXT("%s/%s: its first cell (shape 0x%08X) can match the same cell as %s/%s's first cell, which keeps it (exclude a surface the other needs)"),
+				*Room.Prefab, *Room.Name, Room.FinishCells[0].ShapeKey, *Rooms[*Winner].Prefab, *Rooms[*Winner].Name);
+			return false;
+		}
 	}
 	// A copy of a room is keyed by its prefab and name, so two rooms of one prefab need two names.
 	if (Rooms.ContainsByPredicate([&Room](const FAcLightRoom& Other) { return Other.Prefab == Room.Prefab && Other.Name == Room.Name; }))

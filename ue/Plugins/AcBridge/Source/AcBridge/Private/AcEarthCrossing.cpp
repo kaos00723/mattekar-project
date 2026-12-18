@@ -220,6 +220,7 @@ bool AcEarthCrossing::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& Cell
 	UStaticMeshComponent* Body = UAcHoltburgPresentationComponent::AddMesh(Shell, Shell, Mesh,
 		EAcPresentationLighting::AuthoredArchitecture, NAME_None, FTransform(Rotation));
 	if (!Body) { return false; }
+	AcEarthTunnel::FinishBody(*Body, Shell, Cell, Slots, AcEarthTunnel::EFittedBody::Crossing);
 	Body->ComponentTags.Add(TEXT("MattekarEarthCrossing"));
 	if (Boundary)
 	{
@@ -235,6 +236,7 @@ bool AcEarthCrossing::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& Cell
 			Shell, Shell, DoorMouth, EAcPresentationLighting::AuthoredArchitecture, NAME_None, FTransform(Rotation)) : nullptr;
 		if (Closed)
 		{
+			AcEarthTunnel::FinishBody(*Closed, Shell, Cell, Slots, AcEarthTunnel::EFittedBody::Crossing);
 			Closed->ComponentTags.Add(TEXT("MattekarEarthCrossing"));
 			UAcHoltburgPresentationComponent::MarkDoorway(*Body, false);
 			UAcHoltburgPresentationComponent::MarkDoorway(*Addition, false);

@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcPresentationFrame.h"
+#include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerSurfaceUtilities.h"
@@ -189,14 +190,14 @@ bool FAcWorldStreamerBindingRetirementTest::RunTest(const FString&)
 	TSet<uint32> Outgoing;
 	Outgoing.Add(0xA8A8);
 	Outgoing.Add(0xA8A9);
-	const uint64 Before = Streamer->StaticSnowBindingsRevision;
+	const uint64 Before = Streamer->StaticSnow->Revision;
 	Streamer->RemoveStaticSnowBindings(Outgoing, Kind::StaticComponent);
-	TestEqual(TEXT("multiple outgoing blocks are revoked in one pass"), Streamer->StaticSnowBindings.Num(), 2);
+	TestEqual(TEXT("multiple outgoing blocks are revoked in one pass"), Streamer->StaticSnow->Bindings.Num(), 2);
 	TestTrue(TEXT("same-block scenery survives scene retirement"),
-		Streamer->StaticSnowBindings.Contains(UAcWorldStreamer::StaticSnowKey(0xA8A8, 2)));
+		Streamer->StaticSnow->Bindings.Contains(UAcWorldStreamer::StaticSnowKey(0xA8A8, 2)));
 	TestTrue(TEXT("destination bindings survive old-window retirement"),
-		Streamer->StaticSnowBindings.Contains(UAcWorldStreamer::StaticSnowKey(0xA9B4, 1)));
-	TestEqual(TEXT("one batch publishes one binding revision"), Streamer->StaticSnowBindingsRevision, Before + 1);
+		Streamer->StaticSnow->Bindings.Contains(UAcWorldStreamer::StaticSnowKey(0xA9B4, 1)));
+	TestEqual(TEXT("one batch publishes one binding revision"), Streamer->StaticSnow->Revision, Before + 1);
 	TestTrue(TEXT("retirement publishes a delta"),
 		Streamer->GetStaticSurfaceSnowPlacementChanges(
 			ConsumerRevision, bFullSnapshot, Upserts, RemovedKeys));
@@ -204,9 +205,9 @@ bool FAcWorldStreamerBindingRetirementTest::RunTest(const FString&)
 	TestTrue(TEXT("retirement delta contains no upserts"), Upserts.IsEmpty());
 	TestEqual(TEXT("retirement delta contains only removed static bindings"), RemovedKeys.Num(), 2);
 	Streamer->RemoveStaticSnowBindings(Outgoing, Kind::StaticComponent);
-	TestEqual(TEXT("already-revoked blocks do not churn the revision"), Streamer->StaticSnowBindingsRevision, Before + 1);
+	TestEqual(TEXT("already-revoked blocks do not churn the revision"), Streamer->StaticSnow->Revision, Before + 1);
 	Streamer->RemoveStaticSnowBindings(0xA8A8, Kind::HismGroup);
-	TestEqual(TEXT("single-block refresh/cancellation still removes its own kind"), Streamer->StaticSnowBindings.Num(), 1);
+	TestEqual(TEXT("single-block refresh/cancellation still removes its own kind"), Streamer->StaticSnow->Bindings.Num(), 1);
 	return true;
 }
 #endif

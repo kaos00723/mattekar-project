@@ -1,10 +1,11 @@
 // ============================================================================
-// Bounded static-snow bindings: per-placement snow history/mode, the revisioned
-// upsert/removal delta stream, biome original-motion bindings, and the material
-// wrappers that carry per-instance snow state on resident static meshes.
+// Static-snow bindings, streamer side: binding a resident static mesh and the per-placement
+// snow MIDs that carry its snow state. The bindings, their history writes and the revisioned
+// delta stream live in UAcStaticSnowBindingService (AcStaticSnowBindingService.cpp).
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcBridgeSubsystem.h"
 #include "Util/AcFrameMath.h"
@@ -21,168 +22,26 @@
 bool UAcWorldStreamer::SetStaticSurfaceSnowHistory(uint32 LandblockWord, uint32 PlacementId,
 	float History, uint8 Mode)
 {
-	if (PlacementId == 0) { return false; }
-	FAcStaticSnowBinding* Binding = StaticSnowBindings.Find(StaticSnowKey(LandblockWord, PlacementId));
-	if (!Binding || !Binding->Component.IsValid()) { return false; }
-	const uint8 ClampedMode = static_cast<uint8>(FMath::Clamp<int32>(Mode, 0, 2));
-	const float ClampedHistory = FMath::Clamp(History, 0.0f, 1.0f);
-	if (Binding->Mode == ClampedMode && FMath::IsNearlyEqual(Binding->History, ClampedHistory, 1.0f / 255.0f))
-	{
-		return true;
-	}
-	if (UInstancedStaticMeshComponent* Hism =
-		Cast<UInstancedStaticMeshComponent>(Binding->Component.Get());
-		Hism && Binding->InstanceIndex >= 0)
-	{
-		Hism->SetCustomDataValue(Binding->InstanceIndex, 0, ClampedHistory, false);
-		Hism->SetCustomDataValue(Binding->InstanceIndex, 1, static_cast<float>(ClampedMode), true);
-	}
-	else
-	{
-		bool bWrote = false;
-		for (const TWeakObjectPtr<UMaterialInstanceDynamic>& WeakMID : Binding->MaterialInstances)
-		{
-			if (UMaterialInstanceDynamic* MID = WeakMID.Get())
-			{
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), ClampedHistory);
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), static_cast<float>(ClampedMode));
-				bWrote = true;
-			}
-		}
-		if (!bWrote) { return false; }
-	}
-	Binding->History = ClampedHistory;
-	Binding->Mode = ClampedMode;
-	return true;
+	return StaticSnow->SetHistory(LandblockWord, PlacementId, History, Mode);
 }
 
 bool UAcWorldStreamer::GetStaticSurfaceSnowPlacementChanges(uint64& InOutRevision,
 	bool& bOutFullSnapshot, TArray<FAcStaticSnowPlacementSample>& OutUpserts,
 	TArray<uint64>& OutRemovedKeys)
 {
-	if (InOutRevision == StaticSnowBindingsRevision) { return false; }
-	bOutFullSnapshot = InOutRevision != StaticSnowDeltaBaseRevision;
-	OutUpserts.Reset();
-	OutRemovedKeys.Reset();
-	auto AddSample = [&OutUpserts](uint64 Key, const FAcStaticSnowBinding& Binding)
-	{
-		FAcStaticSnowPlacementSample& Sample = OutUpserts.AddDefaulted_GetRef();
-		Sample.Key = Key;
-		Sample.StableGroupKey = Binding.StableGroupKey;
-		Sample.StreamGeneration = Binding.StreamGeneration;
-		Sample.LandblockWord = static_cast<uint32>(Key >> 32);
-		Sample.PlacementId = static_cast<uint32>(Key);
-		Sample.GroupPlacementCount = Binding.GroupPlacementCount;
-		Sample.SpatialKind = Binding.SpatialKind;
-		Sample.AcLocalOrigin = Binding.AcLocalOrigin;
-		Sample.OrientationRetention = Binding.OrientationRetention;
-		Sample.ResponseRetention = Binding.ResponseRetention;
-	};
-	if (bOutFullSnapshot)
-	{
-		OutUpserts.Reserve(StaticSnowBindings.Num());
-		for (const TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
-		{
-			if (Pair.Value.Component.IsValid()) { AddSample(Pair.Key, Pair.Value); }
-		}
-	}
-	else
-	{
-		TArray<uint64> ChangedKeys = StaticSnowChangedKeys.Array();
-		ChangedKeys.Sort();
-		OutUpserts.Reserve(ChangedKeys.Num());
-		for (const uint64 Key : ChangedKeys)
-		{
-			const FAcStaticSnowBinding* Binding = StaticSnowBindings.Find(Key);
-			if (Binding && Binding->Component.IsValid()) { AddSample(Key, *Binding); }
-			else { OutRemovedKeys.Add(Key); }
-		}
-		TArray<uint64> RemovedKeys = StaticSnowRemovedKeys.Array();
-		OutRemovedKeys.Append(RemovedKeys);
-	}
-	OutUpserts.Sort([](const FAcStaticSnowPlacementSample& A,
-		const FAcStaticSnowPlacementSample& B) { return A.Key < B.Key; });
-	OutRemovedKeys.Sort();
-	InOutRevision = StaticSnowBindingsRevision;
-	StaticSnowDeltaBaseRevision = StaticSnowBindingsRevision;
-	StaticSnowChangedKeys.Reset();
-	StaticSnowRemovedKeys.Reset();
-	return true;
+	return StaticSnow->GetPlacementChanges(InOutRevision, bOutFullSnapshot, OutUpserts, OutRemovedKeys);
 }
 
 bool UAcWorldStreamer::GetBiomeOriginalMotionBindings(uint64& InOutRevision,
 	TArray<FBiomeOriginalMotionBindingV1>& OutBindings) const
 {
-	if (InOutRevision == StaticSnowBindingsRevision) { return false; }
-	OutBindings.Reset();
-	TSet<uint64> SeenGroups;
-	for (const TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
-	{
-		const FAcStaticSnowBinding& Source = Pair.Value;
-		UMeshComponent* Component = Source.Component.Get();
-		UStaticMeshComponent* Static = Cast<UStaticMeshComponent>(Component);
-		if (!Component || !Static || !Static->GetStaticMesh() || Source.StableGroupKey == 0 ||
-			Source.StreamGeneration == 0 || SeenGroups.Contains(Source.StableGroupKey))
-		{
-			continue;
-		}
-		const FBoxSphereBounds Bounds = Component->Bounds;
-		if (Bounds.Origin.ContainsNaN() || Bounds.BoxExtent.ContainsNaN() ||
-			!FMath::IsFinite(Bounds.SphereRadius) || Bounds.SphereRadius <= 0.0f)
-		{
-			continue;
-		}
-		SeenGroups.Add(Source.StableGroupKey);
-		FBiomeOriginalMotionBindingV1& Binding = OutBindings.AddDefaulted_GetRef();
-		Binding.StableGroupKey = Source.StableGroupKey;
-		Binding.StreamGeneration = Source.StreamGeneration;
-		Binding.LandblockWord = static_cast<uint32>(Pair.Key >> 32);
-		Binding.OriginalComponentIdentity = Component->GetUniqueID();
-		Binding.Component = Component;
-		Binding.Mesh = Static->GetStaticMesh();
-		Binding.Bounds = Bounds;
-	}
-	OutBindings.Sort([](const FBiomeOriginalMotionBindingV1& A,
-		const FBiomeOriginalMotionBindingV1& B)
-	{
-		if (A.LandblockWord != B.LandblockWord) { return A.LandblockWord < B.LandblockWord; }
-		return A.StableGroupKey < B.StableGroupKey;
-	});
-	InOutRevision = StaticSnowBindingsRevision;
-	return true;
+	return StaticSnow->GetBiomeOriginalMotionBindings(InOutRevision, OutBindings);
 }
 
 bool UAcWorldStreamer::SetBiomeOriginalMotion(
 	const FBiomeOriginalMotionBindingV1& Binding, float Strength, float Archetype)
 {
-	if (!Binding.IsValid() || !FMath::IsFinite(Strength) || !FMath::IsFinite(Archetype))
-	{
-		return false;
-	}
-	for (const TPair<uint64, FAcStaticSnowBinding>& Pair : StaticSnowBindings)
-	{
-		const FAcStaticSnowBinding& Current = Pair.Value;
-		UMeshComponent* Component = Current.Component.Get();
-		if (Current.StableGroupKey != Binding.StableGroupKey ||
-			Current.StreamGeneration != Binding.StreamGeneration ||
-			Component != Binding.Component.Get() || !Component ||
-			Component->GetUniqueID() != Binding.OriginalComponentIdentity)
-		{
-			continue;
-		}
-		for (const TWeakObjectPtr<UMaterialInstanceDynamic>& WeakMID : Current.MaterialInstances)
-		{
-			if (UMaterialInstanceDynamic* MID = WeakMID.Get())
-			{
-				MID->SetScalarParameterValue(TEXT("BiomeMotionStrength"),
-					FMath::Clamp(Strength, 0.0f, 1.0f));
-				MID->SetScalarParameterValue(TEXT("BiomeMotionArchetype"),
-					FMath::Clamp(Archetype, 0.0f, 1.0f));
-			}
-		}
-		return true;
-	}
-	return false;
+	return StaticSnow->SetBiomeOriginalMotion(Binding, Strength, Archetype);
 }
 
 void UAcWorldStreamer::PopulateStaticSnowPlacement(FAcStaticSnowBinding& Binding,
@@ -210,39 +69,18 @@ void UAcWorldStreamer::PopulateStaticSnowPlacement(FAcStaticSnowBinding& Binding
 void UAcWorldStreamer::AddStaticSnowBinding(uint32 LandblockWord, uint32 PlacementId,
 	FAcStaticSnowBinding&& Binding)
 {
-	if (PlacementId == 0) { return; }
-	const uint64 Key = StaticSnowKey(LandblockWord, PlacementId);
-	StaticSnowBindings.Add(Key, MoveTemp(Binding));
-	StaticSnowChangedKeys.Add(Key);
-	StaticSnowRemovedKeys.Remove(Key);
-	PublishStaticSnowBindingsChange();
+	StaticSnow->Add(LandblockWord, PlacementId, MoveTemp(Binding));
 }
 
 void UAcWorldStreamer::CommitStaticSnowBindings(
 	TMap<uint64, FAcStaticSnowBinding>& Bindings)
 {
-	if (Bindings.IsEmpty()) { return; }
-	for (TPair<uint64, FAcStaticSnowBinding>& Pair : Bindings)
-	{
-		StaticSnowBindings.Add(Pair.Key, MoveTemp(Pair.Value));
-		StaticSnowChangedKeys.Add(Pair.Key);
-		StaticSnowRemovedKeys.Remove(Pair.Key);
-	}
-	Bindings.Reset();
-	PublishStaticSnowBindingsChange();
-}
-
-void UAcWorldStreamer::PublishStaticSnowBindingsChange()
-{
-	++StaticSnowBindingsRevision;
-	if (StaticSnowBindingsRevision == 0) { StaticSnowBindingsRevision = 1; }
+	StaticSnow->Commit(Bindings);
 }
 
 uint64 UAcWorldStreamer::AllocateStaticSnowStreamGeneration()
 {
-	checkf(NextStaticSnowStreamGeneration != 0,
-		TEXT("static snow stream generation exhausted"));
-	return NextStaticSnowStreamGeneration++;
+	return StaticSnow->AllocateStreamGeneration();
 }
 
 void UAcWorldStreamer::BindStaticSurfaceSnow(UMeshComponent* Mesh, uint32 LandblockWord,
@@ -310,21 +148,5 @@ void UAcWorldStreamer::RemoveStaticSnowBindings(uint32 LandblockWord,
 void UAcWorldStreamer::RemoveStaticSnowBindings(const TSet<uint32>& LandblockWords,
 	EAcStaticSnowSpatialKindV1 SpatialKind)
 {
-	if (LandblockWords.IsEmpty()) { return; }
-	int32 Removed = 0;
-	for (auto It = StaticSnowBindings.CreateIterator(); It; ++It)
-	{
-		if (LandblockWords.Contains(static_cast<uint32>(It.Key() >> 32)) &&
-			It.Value().SpatialKind == SpatialKind)
-		{
-			StaticSnowChangedKeys.Remove(It.Key());
-			StaticSnowRemovedKeys.Add(It.Key());
-			It.RemoveCurrent();
-			++Removed;
-		}
-	}
-	if (Removed > 0)
-	{
-		PublishStaticSnowBindingsChange();
-	}
+	StaticSnow->Remove(LandblockWords, SpatialKind);
 }

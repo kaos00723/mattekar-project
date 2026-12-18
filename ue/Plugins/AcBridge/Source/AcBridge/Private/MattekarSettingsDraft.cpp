@@ -11,6 +11,7 @@
 #include "AcSettingsDomain.h"
 #include "AcSettingsModel.h"
 #include "AcTargetHud.h"
+#include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "AcWaterDomain.h"
 #include "Engine/World.h"
@@ -854,6 +855,16 @@ void UMattekarSettingsSubsystem::AdjustDraftChoice(FName SettingId, int32 Delta)
 		const int32 Current = static_cast<int32>(SettingsModel->GetDraft().WorldTooltipAnchor);
 		SettingsModel->EditDraft().WorldTooltipAnchor =
 			static_cast<EAcWorldTooltipAnchor>(FMath::Clamp(Current + Delta, 0, 2));
+	}
+	else if (SettingId == TEXT("AcuiGround"))
+	{
+		// #8689: the ACUI theme's Background Color, previewed at once like the theme itself; Apply keeps it.
+		const int32 Current = static_cast<int32>(SettingsModel->GetDraft().AcuiGround);
+		SettingsModel->EditDraft().AcuiGround =
+			static_cast<EAcUiGround>(FMath::Clamp(Current + Delta, 0, AcUiTheme::GroundCount - 1));
+		SettingsModel->RefreshDirty();
+		ApplyPreviewValues();
+		return;
 	}
 	else if (SettingId == TEXT("ExamineSpellDescriptions"))
 	{

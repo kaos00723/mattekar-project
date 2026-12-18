@@ -12,10 +12,12 @@
 #include "AcObjectMirror.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcWeatherDomain.h"
+#include "AcWeaponElementDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarRenditionSubsystem.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcSurfaceMath.h"
+#include "Util/AcWeaponMelt.h"
 
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -41,6 +43,9 @@ namespace
 	constexpr int32 MaxDynamicRecords = 4096;
 	constexpr float DynamicHistoryUpdateSeconds = 0.25f;
 }
+
+static TAutoConsoleVariable<float> CVarWeaponMeltCarried(TEXT("ac.Seasons.WeaponMelt.CarriedPerSecond"), 0.015f,
+	TEXT("Snow on the player and their gear melts this fast per held fire weapon, m/s (#8687; full cover is 0.22 m)."));
 
 void UAcSurfaceResponseDomain::RebaseDynamicSnowHistoryIntegrals()
 {
@@ -82,6 +87,7 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 	if (DynamicUpdateRemainder < DynamicHistoryUpdateSeconds) { return; }
 	DynamicUpdateRemainder = FMath::Fmod(DynamicUpdateRemainder, DynamicHistoryUpdateSeconds);
 
+	const float PlayerFireHeat = WeaponElements ? WeaponElements->GetHeldFireHeat(Ctx.PlayerGuid) : 0.0f;
 	TMap<uint32, const AcObject*> MirroredObjects;
 	const uint32 Count = FMath::Min<uint32>(Ctx.Frame->header.object_count, AC_BRIDGE_MAX_OBJECTS);
 	MirroredObjects.Reserve(FMath::Min<int32>(static_cast<int32>(Count),
@@ -195,10 +201,18 @@ void UAcSurfaceResponseDomain::UpdateDynamicSnowHistory(const FAcFrameContextV2&
 		const double FallDelta = FMath::Max(0.0, TerrainSnowFallIntegral - Record->FallIntegral);
 		const double DryDelta = FMath::Max(0.0, TerrainSnowDryIntegral - Record->DryIntegral);
 		const bool bMoving = AcSurfaceMath::IsMovingMotionState(Obj.anim_state, Obj.aux_cmds);
+		const float CarriedDepthM = Record->DepthM;
 		Record->DepthM = AcSurfaceMath::AdvanceDynamicSnowDepth(
 			Record->DepthM, SettlementGate, bSheltered, bMoving,
 			static_cast<float>(TotalDelta), static_cast<float>(FallDelta),
 			static_cast<float>(DryDelta));
+		// A fire weapon keeps its wielder and their gear clear of snow (#8687): what they carry melts, none builds.
+		const bool bPlayersOwn = Obj.object_id == Ctx.PlayerGuid || Mirror->GetHolder(Obj.object_id) == Ctx.PlayerGuid;
+		if (bPlayersOwn && PlayerFireHeat > 0.0f)
+		{
+			Record->DepthM = AcWeaponMelt::MeltCarriedSnow(FMath::Min(CarriedDepthM, Record->DepthM), PlayerFireHeat,
+				static_cast<float>(TotalDelta), CVarWeaponMeltCarried.GetValueOnGameThread());
+		}
 		Record->TotalIntegral = TerrainSnowTotalIntegral;
 		Record->FallIntegral = TerrainSnowFallIntegral;
 		Record->DryIntegral = TerrainSnowDryIntegral;

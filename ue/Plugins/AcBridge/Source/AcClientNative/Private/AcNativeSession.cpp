@@ -3,6 +3,8 @@
 #include "AcNativeActionPipe.h"
 #include "AcNativeDecalChannel.h"
 #include "AcNativeGameplay.h"
+#include "AcNativeOperationHistory.h"
+#include "AcNativeOperationText.h"
 #include "AcNativeRynthLink.h"
 #include "AcNativeSpellbook.h"
 
@@ -474,8 +476,14 @@ bool FAcNativeSessionWorker::Send(uint16 Queue, std::vector<uint8_t> Bytes)
 {
 	const bool bRynthObserves = RynthLink && Queue == GameQueue;
 	const std::vector<uint8_t> Observed = Decal || RynthLink ? Bytes : std::vector<uint8_t>{};
+	FString Operation;
+	const bool bOperation = Queue == GameQueue && AcNativeOperationText::DescribeGameAction(Bytes.data(), Bytes.size(), Operation);
 	AcCore::FTransportStep Step = Connection.SendMessage({Queue, std::move(Bytes)}, FPlatformTime::Seconds());
 	const bool bAccepted = Step.bAccepted;
+	if (bOperation)
+	{
+		FAcOperationHistory::Add(bAccepted ? Operation : Operation + TEXT(" (not accepted: the connection is closing)"));
+	}
 	if (Decal && bAccepted)
 	{
 		Decal->Record(AC_MESSAGE_DIR_OUTBOUND, Queue, Observed.data(), static_cast<uint32>(Observed.size()));

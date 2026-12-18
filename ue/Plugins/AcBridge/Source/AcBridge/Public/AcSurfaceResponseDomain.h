@@ -337,6 +337,9 @@ private:
 	FEnvironmentContactDemandLeaseV1 ContactDemandLease;
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcCharacterPresentationDomain> CharacterPresentation;
+	/** Says how much fire the player holds, which keeps their carried snow off (#8687). */
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcWeaponElementDomain> WeaponElements = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTextureRenderTarget2D> SnowDepthA;
 	UPROPERTY(Transient)

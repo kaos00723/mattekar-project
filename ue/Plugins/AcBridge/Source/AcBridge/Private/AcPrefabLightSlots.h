@@ -48,6 +48,10 @@ struct FAcLightSlot
 	FTransform Mount = FTransform::Identity;
 	/** The pocket is mounted on the roof of an EarthTunnel junction. */
 	bool bCeilingQuartz = false;
+	/** The large gray chamber has distinct entrance, bank and vault lighting. */
+	bool bChamberQuartz = false;
+	/** In Moody, blend from a local glint (0) to the full light pool (1). */
+	float MoodyQuartzSpill = 1.f;
 	/** Fixture kind only: the retail setup it places. */
 	uint32 FixtureSetup = 0;
 	/** Space the slot needs free, in the slot's own frame (cm). */
@@ -128,9 +132,12 @@ struct FAcLightRoom
 	 * (visible_lights_only, default on), as a dungeon rule room. A hand-placed table room counts every light.
 	 */
 	bool bVisibleLightsOnly = false;
-	/** Optional recipe mounts yield even when a visible fixture arrives after the room settles. */
+	/** Any counted room light replaces all optional mounts, even after the room settles. */
 	bool bRetailLightsFirst = false;
 	TArray<FAcLightSlot> Slots;
+
+	/** Fit the copy before testing light coverage and prop clearance. */
+	void FitPassageQuartz(uint32 AnchorCell);
 };
 
 enum class EAcLightSlotState : uint8
@@ -155,6 +162,9 @@ struct FAcLightSlotResolution
 
 namespace AcPrefabLightSlots
 {
+	/** Keep the fitted spread and the rendered mineral on the same colour choice. */
+	uint32 MineralSeed(uint32 CellId, const FString& SlotId);
+
 	/** Props shorter than this (rugs, floor decals) never block a slot. */
 	constexpr float MinBlockingPropHeightCm = 10.0f;
 	/** Nor does architecture placed as a static (a stair tower's 8 x 8 m shell): its bounds span the

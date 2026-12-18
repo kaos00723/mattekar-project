@@ -236,7 +236,7 @@ it, and in which mode.
 | `move.turn_right` | Gameplay/digital | D | None | Yes |
 | `move.strafe_left` | Gameplay/digital | Q | None | Yes |
 | `move.strafe_right` | Gameplay/digital | E | None | Yes |
-| `move.run` | Gameplay/digital | Left Shift | None | Yes |
+| `move.run` | Gameplay/digital | Left Shift | Right Shift | Yes |
 | `move.jump` | Gameplay/digital | Space | None | Yes |
 | `combat.toggle` | Gameplay/digital | Backtick | X | Yes |
 | `combat.sit` | Gameplay/digital | C | None | Yes |
@@ -489,6 +489,9 @@ player chose stays. If `O` already belongs to a player binding, that binding sta
 Social is left visibly unbound for the player to reassign. Binding schema 4 (#3698) gave
 `item_shortcut.1`-`.9` plain 1-9 as their second key; a profile saved under an older schema
 gets each where that slot is still empty and no binding of the player's conflicts with it.
+Binding schema 7 (#8410) gives `move.run` Right Shift as its second key in the same way, so
+either Shift walks (retail's factory map bound only Left Shift). Original View keeps the
+retail keymap's own walk keys.
 
 `combat.attack_low`, `.attack_medium` and `.attack_high` are retail's melee attack keys
 (CombatLow/Medium/HighAttack) and missile aim keys (CombatAimLow/Medium/High), one action each

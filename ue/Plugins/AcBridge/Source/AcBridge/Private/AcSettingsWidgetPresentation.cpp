@@ -179,6 +179,7 @@ void UAcSettingsWidget::ClearSettingsRows()
 	CalibrateBrightnessButton = nullptr;
 	ChooseThemeButton = nullptr;
 	ThemeValue = nullptr;
+	AcuiGroundRow = nullptr;
 	EditHudRowButton = nullptr;
 	RevertLayoutButton = nullptr;
 	SaveDefaultLayoutButton = nullptr;
@@ -991,8 +992,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 		Draft.bReduceEnvironmentalMotion != Committed.bReduceEnvironmentalMotion);
 	SetRowValue(HighContrastValue, OnOffText(Draft.bHighContrastUi),
 		Draft.bHighContrastUi != Committed.bHighContrastUi);
-	SetRowValue(ThemeValue, FText::Format(NSLOCTEXT("MattekarSettings", "ThemeValue", "Theme: {0}"),
-		AcUiThemePicker::DisplayName(Draft.UiStyle)), Draft.UiStyle != Committed.UiStyle);
+	RefreshThemeRows(Draft, Committed);
 	// Headphones (3D audio) is a Modern-only option: Faithful keeps the retail dry pan, so the toggle is
 	// held disabled there (the stored choice is untouched and returns with Modern), like VSync under FG.
 	const bool bHeadphonesUnavailable = Draft.AudioFidelity != EAcAudioFidelity::Modern;

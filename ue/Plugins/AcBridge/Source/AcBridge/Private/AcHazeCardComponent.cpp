@@ -274,13 +274,19 @@ void UAcHazeCardComponent::Present(bool bShown)
 
 void UAcHazeCardComponent::Animate(double Seconds, float Fade)
 {
-	const float Flatness = AcHazeCard::StandInFlatness(Kind);
-	if (Material)
+	if (!Material)
 	{
-		AcHazeCard::TuneStandInMaterial(*Material, Kind, /*bOutdoor*/ (Source->ParentCellId & 0xFFFF) < 0x100, Brightness);
+		return;
 	}
+	// In 0022 the red sheets overlap up the banks and across the crossings. The usual
+	// low layer leaves isolated pools at the markers. Keep this look local to the dungeon.
+	const bool bOutdoor = (Source->ParentCellId & 0xFFFF) < 0x100;
+	const bool bRedHaze = !bOutdoor && (Source->ParentCellId >> 16) == 0x0022 &&
+		Source->SetupId == 0x02000696 && Kind == EAcHazeKind::Layer;
+	const float Flatness = AcHazeCard::TuneStandInMaterial(*Material, Kind, bOutdoor,
+		bRedHaze ? 2.f : Brightness, bRedHaze ? 1.8f : 1.f);
 	const double Clock = (Seconds + Seed) * AcHazeCardPrivate::BreathRate * AcHazeCardPrivate::Tuned(CVarHazeBreath);
-	const float Radius = RadiusCm * AcHazeCardPrivate::Tuned(CVarHazeSize);
+	const float Radius = RadiusCm * AcHazeCardPrivate::Tuned(CVarHazeSize) * (bRedHaze ? 1.6f : 1.f);
 	for (int32 Index = 0; Index < Lenses.Num(); ++Index)
 	{
 		UStaticMeshComponent* Lens = Lenses[Index];

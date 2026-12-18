@@ -52,6 +52,13 @@ namespace
 			// file's default instance (weight 400).
 			{TEXT("imFellEnglishSc"), DisplayOnly, {{TEXT("Regular"), TEXT("IMFellEnglishSC-Regular.ttf")}}},
 			{TEXT("ebGaramond"), NotFunctional, {{TEXT("Regular"), TEXT("EBGaramond[wght].ttf")}}},
+			// #8689: gvbz's ACUI sets every face in Quattrocento, so this serif is the one allowed in the functional
+			// slot: its kit was drawn and checked for it at small sizes (ACUI tokens.json, captions at 13 px). Only
+			// theme.acui.json names it. A request for a weight it lacks (Medium) takes the Regular entry.
+			{TEXT("quattrocento"), AnySlot, {
+				{TEXT("Regular"), TEXT("Quattrocento-Regular.ttf")},
+				{TEXT("Bold"), TEXT("Quattrocento-Bold.ttf")},
+			}},
 		};
 		return Defs;
 	}

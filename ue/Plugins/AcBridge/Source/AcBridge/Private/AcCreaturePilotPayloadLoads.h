@@ -65,6 +65,12 @@ struct FAcCreaturePilotPayloadRead
 	float MarkingGlow = 0.0f;
 	float GlowPulsePeriod = 0.0f;
 	float GlowPulseDepth = 0.0f;
+	float SurfaceSpecular = 0.0f;
+	float GlowWaveSpeed = 0.0f;
+	float WetStrength = 0.0f;
+	float WetFlowSpeed = 0.0f;
+	float WetDarkening = 0.0f;
+	bool bEmissiveTintCloth = false;
 	bool bFx = false;
 	/** The meshes came from mesh.bin (ADR 0057), not mesh.json and a seam split. */
 	bool bBakedMesh = false;

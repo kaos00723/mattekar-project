@@ -26,6 +26,10 @@ enum class ESelector : uint8
 	 * or over a diagonal hall's open bay, else a wall torch where the hall's grid puts one. One light per cell at most.
 	 */
 	StoneTimberHall,
+	/** A measured bank of an earth passage or a blind alcove. */
+	NarrowPassage,
+	/** One bank pocket beside a measured two-by-two chamber exit. */
+	SmallEarthChamber,
 	/** The two cells of an L-passage the stone-and-timber kit lines (AcDrudgeCitadel), its slots in the long arm's frame. */
 	StoneTimberCornerPassage,
 	/**

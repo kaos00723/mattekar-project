@@ -140,6 +140,13 @@ public:
 	bool FindRoomExposure(uint32 FullCellId, FAcRoomExposure& OutExposure) const;
 
 private:
+	struct FCellLight
+	{
+		FVector Location = FVector::ZeroVector;
+		/** Zero for a visible fixture. Bare markers keep their setup for the replacement check. */
+		uint32 MarkerSetup = 0;
+	};
+
 	struct FCellState
 	{
 		TWeakObjectPtr<UStaticMeshComponent> Shell;
@@ -151,9 +158,7 @@ private:
 		TArray<uint32> Surfaces;
 		/** The building's shared frame (a dungeon cell's own), in the zero-origin placement space. */
 		FTransform Frame = FTransform::Identity;
-		TArray<FVector> Lights;
-		/** The lights among Lights whose source shows something (IsVisibleFixture). */
-		TArray<FVector> VisibleLights;
+		TArray<FCellLight> Lights;
 		TArray<FBox> Props;
 	};
 

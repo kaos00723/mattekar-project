@@ -88,6 +88,9 @@ private:
 	void BeginPendingOperation(const FAcCharacterPendingOperation& Operation);
 	// Set the model's operation state; a message other than a pending one is also posted centre-screen.
 	void SetOperationState(EAcCharacterOperationStatus Status, const FString& Message, bool bQuarantined);
+	// Add the new state, with the operation it is about, to the operation history a /bug report attaches; a state the
+	// same as the last one recorded adds nothing, so a repeated prompt cannot push out the history.
+	void RecordOperationState(EAcCharacterOperationStatus Status, const FString& Message, bool bQuarantined);
 	void ProcessOperationResult(const FAcCharacterOperationResultState& Result);
 	// Hold Operation, which the game couldn't confirm, until its values reconcile or its bounded pause ends.
 	void QuarantineOperation(const FAcCharacterPendingOperation& Operation);
@@ -107,4 +110,6 @@ private:
 	FAcCharacterTrainProposal TrainProposal;
 	// The newest centre-screen line not yet said, posted by TickNotices at the end of a tick that shows the world.
 	FString DeferredNotice;
+	// The last state line given to the operation history.
+	FString LastRecordedState;
 };

@@ -1578,6 +1578,14 @@
       "weenie_class_id": 88191,
       "corpse_appearance": "35cf676869b66189f440936cdeb1830ba0800a48",
       "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x02000A36",
+      "directory": "olthoi-eviscerator"
+    },
+    {
+      "setup_id": "0x020016FA",
+      "directory": "olthoi-eviscerator"
     }
   ]
 }

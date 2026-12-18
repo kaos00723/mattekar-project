@@ -1,0 +1,145 @@
+#include "AcNarrowPassage.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "AcWorldStreamerTypes.h"
+#include "Misc/AutomationTest.h"
+#include "ProceduralMeshComponent.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNarrowPassageTest, "Mattekar.WorldStream.EarthTunnel.Narrow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNarrowPassageTest::RunTest(const FString& Parameters)
+{
+	FAcEnvCell Cell;
+	Cell.Surfaces = {0x0800017A, 0x0800017C, 0x080003B8, 0x080003B9};
+	const auto Face = [&Cell](int32 Slot, const FVector& Normal, double Distance, double Width, double Bottom, double Top)
+	{
+		FAcEnvCellPatch& Patch = Cell.Patches.AddDefaulted_GetRef();
+		Patch.Slot = Slot;
+		Patch.Normal = Normal;
+		Patch.Distance = Distance;
+		Patch.Outline = {FVector2D(-Width, Bottom), FVector2D(Width, Bottom), FVector2D(Width, Top), FVector2D(-Width, Top)};
+	};
+	Face(0, FVector::UpVector, 0., 1.67, -5., 5.);
+	Face(1, -FVector::UpVector, -3., 1.67, -5., 5.);
+	for (const double Side : {-1., 1.})
+	{
+		Face(2, FVector(Side, 0., 0.), -1.67, 5., 1.5, 3.);
+		Face(3, FVector(Side, 0., 0.), -1.67, 5., 0., 1.5);
+		FAcEnvCellPortal& Portal = Cell.Portals.AddDefaulted_GetRef();
+		Portal.bHasBounds = true;
+		Portal.Min = FVector(-1.67, Side * 5., 0.);
+		Portal.Max = FVector(1.67, Side * 5., 3.);
+	}
+	AcNarrowPassage::FRun Run;
+	if (!TestTrue(TEXT("Recognize a run without a shape key"), AcNarrowPassage::Measure(Cell, Run))) { return false; }
+	Run.Ends[0].bJoined = true;
+	const FTransform Mount = AcNarrowPassage::QuartzMount(Run);
+	TestTrue(TEXT("Quartz points into the lane"), Mount.GetUnitAxis(EAxis::Y).X * Mount.GetLocation().X < 0.);
+	const TArray<FProcMeshSection> Levels = AcNarrowPassage::Build(Run, 1);
+	Cell.Portals.Swap(0, 1);
+	Cell.Surfaces = {0x08000246, 0x08000245, 0x08000247, 0x08000248};
+	if (!TestTrue(TEXT("Reverse ochre run"), AcNarrowPassage::Measure(Cell, Run) && Run.bOchre)) { return false; }
+	Run.Ends[1].bJoined = true;
+	const FProcMeshSection Reverse = AcNarrowPassage::Build(Run, 3).Last();
+	for (const FProcMeshSection& Level : Levels)
+	{
+		TestTrue(TEXT("Retail rim and raised joined roof"), Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return Vertex.Position.Equals(FVector(167., -500., 300.), .001);
+		}) && Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return Vertex.Position.Equals(FVector(0., 500., 316.), .001);
+		}));
+		for (const FProcMeshVertex& Vertex : Level.ProcVertexBuffer)
+		{
+			if (!FMath::IsNearlyEqual(Vertex.Position.Y, 500., .001)) { continue; }
+			TestTrue(TEXT("Shared rim survives reversed order, variation and detail"), Reverse.ProcVertexBuffer.ContainsByPredicate(
+				[&Vertex](const FProcMeshVertex& Other)
+				{
+					return Vertex.Position.Equals(Other.Position, .001) && Vertex.Normal.Equals(Other.Normal, .001);
+				}));
+		}
+	}
+	Cell.Surfaces[0] = 0x0800017A;
+	TestFalse(TEXT("Mixed finish"), AcNarrowPassage::Measure(Cell, Run));
+	Cell.Surfaces[0] = 0x08000246;
+	Cell.Patches.Pop();
+	TestFalse(TEXT("Missing bank"), AcNarrowPassage::Measure(Cell, Run));
+
+	// A missing connection alone is not a blind end. Require the entire
+	// back and verify that the new fill keeps the matching entrance.
+	Cell.Patches.Reset();
+	Cell.Portals.Reset();
+	Face(0, FVector::UpVector, 0., 1.6667, -5., -2.);
+	Face(1, -FVector::UpVector, -3., 1.6667, 2., 5.);
+	for (const double Side : {-1., 1.})
+	{
+		Face(2, FVector(Side, 0., 0.), -1.6667, 1.5, 1.5, 3.);
+		Face(3, FVector(Side, 0., 0.), -1.6667, 1.5, 0., 1.5);
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			for (FVector2D& Point : Cell.Patches.Last(Index).Outline) { Point.X -= Side * 3.5; }
+		}
+	}
+	FAcEnvCellPortal& Mouth = Cell.Portals.AddDefaulted_GetRef();
+	Mouth.bHasBounds = true;
+	Mouth.Min = FVector(-1.6667, -5., 0.);
+	Mouth.Max = FVector(1.6667, -5., 3.);
+	Face(2, FVector(0., -1., 0.), 2., 1.6667, 1.5, 3.);
+	TestFalse(TEXT("Half a back is not an end"), AcNarrowPassage::Measure(Cell, Run));
+	Face(3, FVector(0., -1., 0.), 2., 1.6667, 0., 1.5);
+	if (!TestTrue(TEXT("Closed ochre end"), AcNarrowPassage::Measure(Cell, Run) && Run.Count == 1)) { return false; }
+	Run.Ends[0].bJoined = true;
+	for (const FProcMeshSection& Level : AcNarrowPassage::Build(Run, 1))
+	{
+		TestTrue(TEXT("Joined mouth has a raised roof"), Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return Vertex.Position.Equals(FVector(0., 500., 316.), .001);
+		}));
+		TestTrue(TEXT("Back closes and faces into the lane"), Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return FMath::Abs(Vertex.Position.X) < 1. && Vertex.Position.Y < 230. &&
+				FMath::Abs(Vertex.Position.Z - 150.) < 1. && Vertex.Normal.Y > .95;
+		}));
+	}
+
+	// Two branches meet at a point opposite a full-width entry. Supply
+	// them in reverse order to exercise the perimeter walk.
+	Cell.Patches.Reset();
+	Cell.Portals.Reset();
+	Face(0, FVector::UpVector, 0., 1.6, -3., -1.);
+	Cell.Patches.Last().Outline.Insert(FVector2D(0., 1.8), 3);
+	Face(1, -FVector::UpVector, -3., 1.6, 1., 3.);
+	Cell.Patches.Last().Outline.Insert(FVector2D(0., -1.8), 1);
+	FAcEnvCellPortal& Entry = Cell.Portals.AddDefaulted_GetRef();
+	Entry.bHasBounds = true;
+	Entry.Min = FVector(-1.6, -3., 0.);
+	Entry.Max = FVector(1.6, -3., 3.);
+	for (const double Side : {-1., 1.})
+	{
+		Face(2, FVector(Side, 0., 0.), -1.6, 1., 1.5, 3.);
+		Face(3, FVector(Side, 0., 0.), -1.6, 1., 0., 1.5);
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			for (FVector2D& Point : Cell.Patches.Last(Index).Outline) { Point.X -= Side * 2.; }
+		}
+		FAcEnvCellPortal& Branch = Cell.Portals.AddDefaulted_GetRef();
+		Branch.bHasBounds = true;
+		Branch.Min = FVector(Side < 0. ? -1.6 : 0., -1., 0.);
+		Branch.Max = FVector(Side < 0. ? 0. : 1.6, 1.8, 3.);
+	}
+	if (!TestTrue(TEXT("Three openings with two banks"), AcNarrowPassage::Measure(Cell, Run))) { return false; }
+	for (AcNarrowPassage::FOpening& Opening : Run.Ends) { Opening.bJoined = true; }
+	const FProcMeshSection Fork = AcNarrowPassage::Build(Run, 0)[0];
+	for (int32 Index = 0; Index < Fork.ProcIndexBuffer.Num(); Index += 3)
+	{
+		const FProcMeshVertex& A = Fork.ProcVertexBuffer[Fork.ProcIndexBuffer[Index]];
+		const FProcMeshVertex& B = Fork.ProcVertexBuffer[Fork.ProcIndexBuffer[Index + 1]];
+		const FProcMeshVertex& C = Fork.ProcVertexBuffer[Fork.ProcIndexBuffer[Index + 2]];
+		const FVector Normal = FVector::CrossProduct(C.Position - A.Position, B.Position - A.Position);
+		TestTrue(TEXT("Fork faces the interior"), FVector::DotProduct(Normal, A.Normal + B.Normal + C.Normal) > 0.);
+	}
+	return true;
+}
+#endif

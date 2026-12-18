@@ -377,17 +377,30 @@ written.
   `Engine/Build/Build.version` and `Commit.gitdeps.xml`, so follow it with a **full**
   `build_engine` (GitDependencies + regenerate + rebuild), not an incremental
   `build_editor`.
+- **Work in the machine's main checkout; a git worktree is the exception.** Use one only
+  for a second worker on the same machine, while the main checkout is reserved (a
+  release), or when the main checkout is the user's. A worktree starts with a cold project
+  build, costs about 32 GB of build output, and has no `engine/`, `dat/` or export
+  products, since git ignores all three.
+- **A worktree borrows the main checkout's `dat/` and export products.** `launch_editor`,
+  `run_commandlet` and `tools/ue_content_gate.py` link each one the worktree lacks to
+  the main checkout's copy (`tools/worktree_data.py`): `dat/` and `ue/Content/AcAssets`
+  by directory junction, and the music bank's recordings by hard link (their folder holds a
+  tracked manifest). Native login then finds the DATs at the usual `<checkout>/dat`, and
+  the headless tests find the exports. A write
+  through a junction lands in the main checkout: a worktree that changes an export step
+  deletes that junction and exports into a real folder of its own. `py tools\worktree_data.py`
+  makes the links by hand.
 - **Building from a git worktree -- do NOT junction `engine/`.** `engine/` is gitignored,
   so a worktree lacks it. A junction (`<worktree>/engine` -> `<repo>\engine`) **poisons
   the shared engine build cache**: UBT keys its cache on the engine path string, so it
   recompiles engine PCHs into the shared intermediates and every checkout then rebuilds.
   Leave the worktree without `engine/` and point the real engine at the worktree project.
-  The AMD FSR signed DLLs and the Intel XeSS SDK are gitignored too, so install them into
-  the worktree first (from the shared download cache, verified against their pins);
-  `run_ubt.py` refuses a `-project` build without them rather than failing late:
+  The AMD FSR signed DLLs and the Intel XeSS SDK are gitignored too: `run_ubt.py` (so
+  `build_editor`) fetches the pinned files into the checkout it builds (from the shared
+  download cache when it has them), and when that fails it stops before UBT and names the
+  `third_party_plugins.py` command to run:
   ```
-  py <worktree>\tools\third_party_plugins.py fetch-fsr
-  py <worktree>\tools\third_party_plugins.py fetch-xess
   py <worktree>\tools\run_ubt.py MattekarEditor Win64 Development ^
     -project="<worktree>\ue\Mattekar.uproject" -WaitMutex
   ```

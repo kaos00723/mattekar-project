@@ -1,0 +1,175 @@
+{
+  "schema": "mattekar.ui.theme",
+  "version": 13,
+  "skin": "acui",
+  "color": {
+    "accent": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "accentStrong": {"normal": "#fff2c4", "highContrast": "#ffffff"},
+    "accentPlate": {"normal": "#4a3c22", "highContrast": "#76623a"},
+    "text": {"normal": "#F9F9F3", "highContrast": "#ffffff"},
+    "textMuted": {"normal": "#A8A49A", "highContrast": "#d4d0c6"},
+    "positive": {"normal": "#76CC70", "highContrast": "#9eeb98"},
+    "negative": {"normal": "#E26054", "highContrast": "#ff8a7e"},
+    "info": {"normal": "#82B0FF", "highContrast": "#a8c8ff"},
+    "selection": {"normal": "#3a3020", "highContrast": "#5c4a2a"},
+    "selectionEdge": {"normal": "#6DD1FF", "highContrast": "#a0e2ff"},
+    "backdrop": {"normal": "#19140E", "highContrast": "#0f0c08"},
+    "scrim": {"normal": "#19140E@0.35", "highContrast": "#0f0c08@0.55"},
+    "panel": {"normal": "#19140E@0.94", "highContrast": "#0f0c08@0.98"},
+    "panelInset": {"normal": "#120e0a", "highContrast": "#000000"},
+    "panelRaised": {"normal": "#2b2620@0.94", "highContrast": "#1d1a16"}
+  },
+  "meter": {
+    "mana": {"normal": "#5696EC", "highContrast": "#86b6ff"}
+  },
+  "button": {
+    "fill": "#2e2a26",
+    "primaryFill": "#6e2620",
+    "compactFill": "#26221e",
+    "destructiveFill": "#5a1c16",
+    "tabFill": "#1c1813",
+    "tabSelectedFill": "#3c3122",
+    "rowSelectedFill": "#3c3122",
+    "focusTint": "#e6f6ff",
+    "edge": {"normal": "#907854", "highContrast": "#c8b088"},
+    "rowFill": "#19140E@0.9"
+  },
+  "control": {
+    "markEdge": "#F9F9F3",
+    "placeholder": {"normal": "#8e8a82", "highContrast": "#b8b4aa"},
+    "fieldEdge": {"normal": "#907854", "highContrast": "#c8b088"},
+    "trackFill": "#120e0a",
+    "fieldFill": "#120e0a",
+    "checkFill": "#15110c",
+    "checkHoverFill": "#2f2b25"
+  },
+  "slot": {
+    "hoverWash": {"normal": "#F9F9F3@0.08", "highContrast": "#ffffff@0.12"},
+    "acceptWash": {"normal": "#F6EAB3@0.10", "highContrast": "#F6EAB3@0.14"},
+    "emptyEdge": {"normal": "#907854", "highContrast": "#b09a74"}
+  },
+  "face": {
+    "display": "quattrocento",
+    "prose": "quattrocento",
+    "functional": "quattrocento"
+  },
+  "window": {
+    "inventory": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "character": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "magic": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "social": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "vendor": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "journal": {"normal": "#F6EAB3", "highContrast": "#fff4cc"},
+    "map": {"normal": "#F6EAB3", "highContrast": "#fff4cc"}
+  },
+  "grounds": {
+    "umber": {
+      "color": {
+        "backdrop": {"normal": "#19140E", "highContrast": "#0f0c08"},
+        "scrim": {"normal": "#19140E@0.35", "highContrast": "#0f0c08@0.55"},
+        "panel": {"normal": "#19140E@0.94", "highContrast": "#0f0c08@0.98"},
+        "panelInset": {"normal": "#120e0a", "highContrast": "#000000"},
+        "panelRaised": {"normal": "#2b2620@0.94", "highContrast": "#1d1a16"}
+      },
+      "button": {
+        "rowFill": "#19140E@0.9"
+      },
+      "control": {
+        "trackFill": "#120e0a",
+        "fieldFill": "#120e0a",
+        "checkFill": "#15110c",
+        "checkHoverFill": "#2f2b25"
+      }
+    },
+    "grey": {
+      "color": {
+        "backdrop": {"normal": "#151517", "highContrast": "#0d0d0e"},
+        "scrim": {"normal": "#151517@0.35", "highContrast": "#0d0d0e@0.55"},
+        "panel": {"normal": "#151517@0.94", "highContrast": "#0d0d0e@0.98"},
+        "panelInset": {"normal": "#0f0f10", "highContrast": "#000000"},
+        "panelRaised": {"normal": "#272729@0.94", "highContrast": "#1b1b1c"}
+      },
+      "button": {
+        "rowFill": "#151517@0.9"
+      },
+      "control": {
+        "trackFill": "#0f0f10",
+        "fieldFill": "#0f0f10",
+        "checkFill": "#121214",
+        "checkHoverFill": "#2c2c2d"
+      }
+    },
+    "slateBlue": {
+      "color": {
+        "backdrop": {"normal": "#0F141B", "highContrast": "#090c10"},
+        "scrim": {"normal": "#0F141B@0.35", "highContrast": "#090c10@0.55"},
+        "panel": {"normal": "#0F141B@0.94", "highContrast": "#090c10@0.98"},
+        "panelInset": {"normal": "#0a0e13", "highContrast": "#000000"},
+        "panelRaised": {"normal": "#22262c@0.94", "highContrast": "#171a1e"}
+      },
+      "button": {
+        "rowFill": "#0F141B@0.9"
+      },
+      "control": {
+        "trackFill": "#0a0e13",
+        "fieldFill": "#0a0e13",
+        "checkFill": "#0d1117",
+        "checkHoverFill": "#262b31"
+      }
+    },
+    "oxblood": {
+      "color": {
+        "backdrop": {"normal": "#1A0F0E", "highContrast": "#100908"},
+        "scrim": {"normal": "#1A0F0E@0.35", "highContrast": "#100908@0.55"},
+        "panel": {"normal": "#1A0F0E@0.94", "highContrast": "#100908@0.98"},
+        "panelInset": {"normal": "#120a0a", "highContrast": "#000000"},
+        "panelRaised": {"normal": "#2c2220@0.94", "highContrast": "#1e1716"}
+      },
+      "button": {
+        "rowFill": "#1A0F0E@0.9"
+      },
+      "control": {
+        "trackFill": "#120a0a",
+        "fieldFill": "#120a0a",
+        "checkFill": "#160d0c",
+        "checkHoverFill": "#302625"
+      }
+    },
+    "moss": {
+      "color": {
+        "backdrop": {"normal": "#101610", "highContrast": "#0a0d0a"},
+        "scrim": {"normal": "#101610@0.35", "highContrast": "#0a0d0a@0.55"},
+        "panel": {"normal": "#101610@0.94", "highContrast": "#0a0d0a@0.98"},
+        "panelInset": {"normal": "#0b0f0b", "highContrast": "#000000"},
+        "panelRaised": {"normal": "#232822@0.94", "highContrast": "#181b18"}
+      },
+      "button": {
+        "rowFill": "#101610@0.9"
+      },
+      "control": {
+        "trackFill": "#0b0f0b",
+        "fieldFill": "#0b0f0b",
+        "checkFill": "#0e130e",
+        "checkHoverFill": "#272d27"
+      }
+    },
+    "violetDusk": {
+      "color": {
+        "backdrop": {"normal": "#15111B", "highContrast": "#0d0a10"},
+        "scrim": {"normal": "#15111B@0.35", "highContrast": "#0d0a10@0.55"},
+        "panel": {"normal": "#15111B@0.94", "highContrast": "#0d0a10@0.98"},
+        "panelInset": {"normal": "#0f0c13", "highContrast": "#000000"},
+        "panelRaised": {"normal": "#27242c@0.94", "highContrast": "#1b181e"}
+      },
+      "button": {
+        "rowFill": "#15111B@0.9"
+      },
+      "control": {
+        "trackFill": "#0f0c13",
+        "fieldFill": "#0f0c13",
+        "checkFill": "#120e17",
+        "checkHoverFill": "#2c2831"
+      }
+    }
+  }
+}

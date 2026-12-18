@@ -203,7 +203,7 @@ bool FAcInputRemovedActionIgnoredTest::RunTest(const FString& Parameters)
 	FAcInputBindingStoreTestAccess::Stage(Cache, Section, Filename, Bindings);
 	TArray<FString> Lines;
 	Cache.GetSection(*Section, Lines, Filename);
-	TestTrue(TEXT("the save writes the current schema"), Lines.Contains(TEXT("SchemaVersion=6")));
+	TestTrue(TEXT("the save writes the current schema"), Lines.Contains(TEXT("SchemaVersion=7")));
 	TestFalse(TEXT("the save drops the retired map.* keys"), Lines.ContainsByPredicate(
 		[](const FString& Line) { return Line.Contains(TEXT("Binding.map.")); }));
 	TestTrue(TEXT("the save keeps the World Map key"), Lines.ContainsByPredicate(
@@ -325,6 +325,66 @@ bool FAcInputOriginalViewToggleMigrationTest::RunTest(const FString& Parameters)
 	FAcInputBindingSet Current = Modern;
 	*Current.FindMutable(Toggle, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Secondary) = FAcInputChord();
 	TestFalse(TEXT("schema 5 is left as saved"), FAcInputBindingStore::MigrateOriginalViewToggleKey(5, Current));
+	return true;
+}
+
+// #8410: a named-profiles save from schema 6 wrote the gait modifier's empty second slot as None. It loads with
+// RightShift there, as a new profile has it, unless the player gave RightShift to another action.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInputRightShiftGaitMigrationTest,
+	"Mattekar.Input.Bindings.RightShiftGaitMigration",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInputRightShiftGaitMigrationTest::RunTest(const FString&)
+{
+	using namespace AcInputBindingStoreTests;
+	using FStore = FAcInputBindingStoreTestAccess;
+	FConfigCacheIni Cache(EConfigCacheType::Temporary);
+	Cache.DisableFileOperations();
+	const FString Filename(TEXT("RightShiftGaitMigrationTest.ini"));
+	FConfigFile Empty;
+	Cache.SetFile(Filename, &Empty);
+	const FName Run(TEXT("move.run"));
+	const auto RunSlot = [Run](const FAcInputBindingSet& Bindings, EAcInputBindingSlot Which)
+	{
+		return *Bindings.Find(Run, EAcInputBindingDevice::KeyboardMouse, Which);
+	};
+	// A schema 6 save with Classic active: every slot written, the gait modifier's second as None.
+	const auto SaveSchema6 = [&Cache, &Filename, Run](const TCHAR* Section, const TCHAR* RightShiftAction)
+	{
+		FAcInputBindingProfiles Profiles(EAcInputPreset::Modern);
+		Profiles.SelectPreset(EAcInputPreset::Classic);
+		FAcInputBindingSet& Active = Profiles.EditActive();
+		*Active.FindMutable(Run, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Secondary) = FAcInputChord();
+		if (RightShiftAction)
+		{
+			*Active.FindMutable(RightShiftAction, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Secondary) =
+				KeyChord(EKeys::RightShift);
+		}
+		FStore::StageProfiles(Cache, Section, Filename, Profiles);
+		Cache.SetInt(Section, TEXT("SchemaVersion"), 6, Filename);
+	};
+	FAcInputBindingSet Bindings;
+	FString Warning;
+
+	SaveSchema6(TEXT("Account.Classic"), nullptr);
+	TestTrue(TEXT("a schema 6 profile loads"), FStore::Load(Cache, TEXT("Account.Classic"), Filename, Bindings, Warning));
+	FAcInputBindingSet Classic;
+	Classic.ResetToPreset(EAcInputPreset::Classic);
+	TestTrue(TEXT("its gait modifier gains RightShift"),
+		RunSlot(Bindings, EAcInputBindingSlot::Primary).Equals(KeyChord(EKeys::LeftShift)) &&
+		RunSlot(Bindings, EAcInputBindingSlot::Secondary).Equals(KeyChord(EKeys::RightShift)));
+	TestTrue(TEXT("which is today's Classic set"), Bindings.Equals(Classic));
+
+	SaveSchema6(TEXT("Account.Own"), TEXT("move.jump"));
+	FStore::Load(Cache, TEXT("Account.Own"), Filename, Bindings, Warning);
+	TestFalse(TEXT("RightShift the player gave jumping is not taken"),
+		RunSlot(Bindings, EAcInputBindingSlot::Secondary).IsValid());
+	TestTrue(TEXT("and stays jumping's"), Bindings.Find(TEXT("move.jump"), EAcInputBindingDevice::KeyboardMouse,
+		EAcInputBindingSlot::Secondary)->Equals(KeyChord(EKeys::RightShift)));
+
+	FAcInputBindingSet Current = Classic;
+	*Current.FindMutable(Run, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Secondary) = FAcInputChord();
+	TestFalse(TEXT("schema 7 is left as saved"), FAcInputBindingStore::MigrateRightShiftGaitModifier(7, Current));
 	return true;
 }
 

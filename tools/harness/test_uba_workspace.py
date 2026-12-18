@@ -294,6 +294,21 @@ class XessSdkGateTests(unittest.TestCase):
             run_ubt.check_xess_sdk(args)
         run_ubt.check_xess_sdk(["ShaderCompileWorker", "Win64", "Development"])
 
+    def test_a_failed_fetch_stops_the_build_with_the_command(self):
+        import third_party_plugins
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp) / "worktree"
+            xess = checkout / "ue" / "Plugins" / "third_party" / "Intel" / "XeSS"
+            xess.mkdir(parents=True)
+            (xess / "XeSS.uplugin").write_text("{}", encoding="ascii")
+            project = checkout / "ue" / "Mattekar.uproject"
+            project.write_text("{}", encoding="ascii")
+            with mock.patch.object(run_ubt, "REPO", checkout), \
+                    mock.patch.object(third_party_plugins, "fetch_xess", side_effect=SystemExit(2)):
+                with self.assertRaises(FileNotFoundError) as caught:
+                    run_ubt.fetch_missing_plugin_files(["MattekarEditor", f"-project={project}"])
+            self.assertIn("fetch-xess", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

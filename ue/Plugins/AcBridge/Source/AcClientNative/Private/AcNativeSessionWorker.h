@@ -354,6 +354,8 @@ private:
 	void DispatchSpellCast(const FAcNativeCastCommand& Cast, uint32 Selection);
 	void PumpHeldSpellCast();
 	void LogDecalCast(uint32 SpellId, uint32 Target, AcDecal::EResult Result);
+	/** Worker thread: counts a refused plugin inventory intent; true when it starts a run and should be shown. */
+	bool NoteDecalInventoryRefusal(const AcCore::FInventoryIntent& Intent, AcCore::EInventoryRefusal Refusal, double Now);
 	void PumpDecalAction(double Now);
 	void PublishServerChatLocked(FAcNativeUiEvent Event, const uint8* Data, size_t Size, double Now);
 	void PublishResolvedServerChatLocked(FAcNativeUiEvent Event);
@@ -855,6 +857,19 @@ private:
 		bool bActive = false;
 	};
 	FDecalCastLogRun DecalCastLogRun; // Worker thread.
+	/** The last refused plugin inventory intent and its repeats, so a plugin retrying a vanished item (#8694) logs
+	 * and notifies as one run while every retry is still answered at once. */
+	struct FDecalRefusalRun
+	{
+		uint32 Kind = 0;
+		uint32 ItemId = 0;
+		uint32 TargetId = 0;
+		uint32 Refusal = 0;
+		uint32 Repeats = 0;
+		double LastSeconds = 0.0;
+		bool bActive = false;
+	};
+	FDecalRefusalRun DecalRefusalRun; // Worker thread.
 	AcCore::FPlayerMovementSnapshot MovementSnapshot; // UpdateMutex, published by the transport thread.
 	struct FViewerSource
 	{

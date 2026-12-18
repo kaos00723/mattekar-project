@@ -1,6 +1,14 @@
 #include "AcUiThemePickerLayer.h"
 
+#include "AcPreWorldScreen.h"
+#include "AcUiTheme.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Overlay.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -54,6 +62,55 @@ bool FAcUiThemePickerGateTest::RunTest(const FString& Parameters)
 	AcUiThemePicker::FHintGate Unattended = Hint;
 	Unattended.bAutoOpenAllowed = false;
 	TestFalse(TEXT("not in the editor or an unattended run"), AcUiThemePicker::ShouldShowHint(Unattended));
+	return true;
+}
+
+// #8689: Settings opens the picker on a saved ACUI this install does not offer. It shows Mattekar, and Cancel puts
+// the saved ACUI back into the draft rather than Mattekar, so a later Apply keeps it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemePickerHiddenSavedTest,
+	"Mattekar.UI.ThemePicker.HiddenSaved",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiThemePickerHiddenSavedTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	if (!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
+	{
+		return false;
+	}
+	const int32 AcuiBefore = Acui->GetInt();
+	Acui->Set(0, ECVF_SetByConsole);
+	ON_SCOPE_EXIT { Acui->Set(AcuiBefore, ECVF_SetByConsole); };
+
+	// Any concrete user widget owns it: the layer reads only its owning player, which a test has none of.
+	UUserWidget* Owner = NewObject<UAcPreWorldScreen>(GetTransientPackage());
+	UWidgetTree* Tree = NewObject<UWidgetTree>(Owner);
+	UOverlay* Stack = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("Stack"));
+	UOverlay* Frame = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("Frame"));
+	TArray<EAcUiStyle> Previews;
+	TOptional<EAcUiStyle> Answered;
+	FAcUiThemePickerHost Host;
+	Host.NamePrefix = TEXT("TestTheme");
+	Host.DeclineName = TEXT("Cancel");
+	Host.DeclineLabel = FText::FromString(TEXT("Cancel"));
+	Host.Preview = [&Previews](EAcUiStyle Style) { Previews.Add(Style); };
+	Host.Answer = [&Answered](bool bContinue, EAcUiStyle Style)
+	{
+		(void)bContinue;
+		Answered = Style;
+		return false;
+	};
+	UAcUiThemePickerLayer* Picker = NewObject<UAcUiThemePickerLayer>(Owner);
+	Picker->Build(*Owner, *Tree, *Stack, *Frame, MoveTemp(Host));
+
+	Picker->Open(EAcUiStyle::Acui);
+	TestTrue(TEXT("it opens on Mattekar"), Picker->Describe().Contains(TEXT("selected=mattekar")));
+	TestFalse(TEXT("ACUI cannot be picked"), Picker->Select(EAcUiStyle::Acui));
+	TestTrue(TEXT("Classic can"), Picker->Select(EAcUiStyle::Classic));
+	TestTrue(TEXT("Cancel answers"), Picker->Answer(false));
+	TestTrue(TEXT("the saved ACUI is previewed back"), Previews.Num() > 0 && Previews.Last() == EAcUiStyle::Acui);
+	TestTrue(TEXT("and handed to the host"), Answered.IsSet() && Answered.GetValue() == EAcUiStyle::Acui);
 	return true;
 }
 

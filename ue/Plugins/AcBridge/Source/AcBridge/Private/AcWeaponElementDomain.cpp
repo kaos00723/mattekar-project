@@ -943,6 +943,43 @@ void UAcWeaponElementDomain::Present(uint64 Key, AActor& Actor, uint32 ObjectId,
 	});
 }
 
+float UAcWeaponElementDomain::GetHeldFireHeat(uint32 HolderId) const
+{
+	if (HolderId == 0 || !Mirror || !IsActive())
+	{
+		return 0.0f;
+	}
+	// A weapon's parts each carry an effect: take its hottest part, then sum the weapons.
+	TMap<uint32, float, TInlineSetAllocator<4>> HeatByWeapon;
+	for (const TPair<uint64, FPresentation>& Pair : Presentations)
+	{
+		const FPresentation& Presentation = Pair.Value;
+		const float Heat = Presentation.Intensity * Presentation.Strength;
+		if (!Presentation.Component.IsValid() || !(Heat > 0.0f))
+		{
+			continue;
+		}
+		const TCHAR* Name = AcWeaponElement::GetName(static_cast<EAcWeaponElement>(Presentation.Element));
+		if (FCString::Strcmp(Name, TEXT("fire")) != 0 && FCString::Strcmp(Name, TEXT("fireorb")) != 0)
+		{
+			continue;
+		}
+		const uint32 ObjectId = static_cast<uint32>(Pair.Key >> 32);
+		if (Mirror->GetHolder(ObjectId) != HolderId)
+		{
+			continue;
+		}
+		float& Hottest = HeatByWeapon.FindOrAdd(ObjectId, 0.0f);
+		Hottest = FMath::Max(Hottest, FMath::Min(Heat, 1.0f));
+	}
+	float Total = 0.0f;
+	for (const TPair<uint32, float>& Weapon : HeatByWeapon)
+	{
+		Total += Weapon.Value;
+	}
+	return Total;
+}
+
 FLinearColor UAcWeaponElementDomain::GetLightTint(uint32 ObjectId) const
 {
 	for (const TPair<uint64, FPresentation>& Pair : Presentations)

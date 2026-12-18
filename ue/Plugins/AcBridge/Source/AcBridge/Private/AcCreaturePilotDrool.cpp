@@ -5,10 +5,12 @@
 #include "AcBridgeLog.h"
 #include "AcWorldPick.h"
 #include "AnimationRuntime.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -16,11 +18,14 @@
 
 static const TCHAR* const DroolMeshPath = TEXT("/Engine/BasicShapes/Sphere.Sphere");
 static const TCHAR* const DroolMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/M_CreatureSaliva.M_CreatureSaliva");
+static const TCHAR* const AcidDroolMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/M_CreatureAcidDrool.M_CreatureAcidDrool");
 static const TCHAR* const WeatherCollectionPath = TEXT("/Game/Mattekar/RuntimeContent/MPC_AcWeather.MPC_AcWeather");
 // The engine sphere is 100 cm across.
 static constexpr double SphereDiameterCm = 100.0;
 // Sideways acceleration on the saliva in full wind, cm/s^2.
 static constexpr double WindAccelerationCm = 150.0;
+// Beyond 14 m, a 3 mm strand is sub-pixel; skip simulation and draw calls so swarms of 20-30 Olthoi stay cheap.
+static constexpr double MaxDroolDistanceSqCm = 1400.0 * 1400.0;
 
 static TAutoConsoleVariable<int32> CVarCreatureDrool(
 	TEXT("ac.CreatureDrool"), 1,
@@ -51,11 +56,22 @@ void UAcCreaturePilotComponent::LoadFx()
 void UAcCreaturePilotComponent::UpdateDrool(float DeltaTime)
 {
 	LoadFx();
-	const bool bDraw = !DroolAnchors.IsEmpty() && !bFailed && IsVisible() && !LastPose.IsEmpty() &&
+	bool bWithinDistance = true;
+	if (const UWorld* World = GetWorld())
+	{
+		if (const APlayerController* Controller = World->GetFirstPlayerController())
+		{
+			if (const APlayerCameraManager* Camera = Controller->PlayerCameraManager)
+			{
+				bWithinDistance = FVector::DistSquared(GetComponentLocation(),Camera->GetCameraLocation()) <= MaxDroolDistanceSqCm;
+			}
+		}
+	}
+	const bool bDraw = bWithinDistance && !DroolAnchors.IsEmpty() && !bFailed && IsVisible() && !LastPose.IsEmpty() &&
 		CVarCreatureDrool.GetValueOnGameThread() != 0;
 	if (!bDraw)
 	{
-		// Out of sight the saliva does not keep falling; it starts afresh when the creature returns.
+		// Out of sight or past cull range the drool does not keep falling; it starts afresh when close again.
 		bDroolLive = false;
 		if (DroolMesh) { DroolMesh->SetVisibility(false); }
 		return;
@@ -63,10 +79,11 @@ void UAcCreaturePilotComponent::UpdateDrool(float DeltaTime)
 	if (!DroolMesh)
 	{
 		UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr,DroolMeshPath);
-		UMaterialInterface* Saliva = LoadObject<UMaterialInterface>(nullptr,DroolMaterialPath);
-		if (!Sphere || !Saliva)
+		const TCHAR* const MaterialPath = (Fx && Fx->bAcidDrool) ? AcidDroolMaterialPath : DroolMaterialPath;
+		UMaterialInterface* DroolMaterial = LoadObject<UMaterialInterface>(nullptr,MaterialPath);
+		if (!Sphere || !DroolMaterial)
 		{
-			UE_LOG(LogAcCharacter,Warning,TEXT("AC_CREATURE_PILOT object=0x%08X: no saliva mesh or material"),TargetObjectId);
+			UE_LOG(LogAcCharacter,Warning,TEXT("AC_CREATURE_PILOT object=0x%08X: no drool mesh or material (%s)"),TargetObjectId,MaterialPath);
 			DroolAnchors.Reset();
 			return;
 		}
@@ -74,7 +91,7 @@ void UAcCreaturePilotComponent::UpdateDrool(float DeltaTime)
 		DroolMesh = NewObject<UInstancedStaticMeshComponent>(GetOwner() ? static_cast<UObject*>(GetOwner()) : this);
 		DroolMesh->SetFlags(RF_Transient);
 		DroolMesh->SetStaticMesh(Sphere);
-		DroolMesh->SetMaterial(0,Saliva);
+		DroolMesh->SetMaterial(0,DroolMaterial);
 		DroolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		DroolMesh->SetCastShadow(false);
 		DroolMesh->SetMobility(EComponentMobility::Movable);

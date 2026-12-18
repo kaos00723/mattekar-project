@@ -410,6 +410,13 @@ bool FAcPrefabLightSlotHeldTest::RunTest(const FString&)
 	const FAcLightSlotResolution Held = AcPrefabLightSlots::Resolve(Room, Covering, {}, false, HoldA);
 	TestEqual(TEXT("held, a stays lit and b is not needed"), States(Held), FString(TEXT("lit,not_needed")));
 	TestEqual(TEXT("both lights count"), Held.LightCount, 2);
+	FAcLightRoom Fallback = Room;
+	Fallback.Minimum = 2;
+	Fallback.bRetailLightsFirst = true;
+	TestEqual(TEXT("one retained light replaces the whole fallback even below the minimum"),
+		States(AcPrefabLightSlots::Resolve(Fallback, Covering, {})), FString(TEXT("suppressed,suppressed")));
+	TestEqual(TEXT("the unlit copy still receives both lights"),
+		States(AcPrefabLightSlots::Resolve(Fallback, {}, {})), FString(TEXT("lit,lit")));
 	const TArray<FBox> Crate = {FBox(FVector(-30, -10, 100), FVector(30, 60, 220))};
 	TestEqual(TEXT("a prop in a held slot's clearance blocks it, and the next slot lights"),
 		States(AcPrefabLightSlots::Resolve(Room, {}, Crate, false, HoldA)), FString(TEXT("blocked,lit")));
@@ -455,6 +462,115 @@ bool FAcPrefabLightSlotCoversChandelierTest::RunTest(const FString&)
 		TEXT(" \"setup\": \"0x02000081\", \"location\": [0, 0, 0], \"covers_chandelier_cm\": -1}]}]}]}"), Error));
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPassageQuartzTest, "Mattekar.Lighting.PrefabLightSlots.PassageQuartz",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPassageQuartzTest::RunTest(const FString&)
+{
+	FAcLightRoom Room;
+	Room.Name = TEXT("gray-descent");
+	Room.Minimum = 1;
+	FAcLightSlot& Slot = Room.Slots.AddDefaulted_GetRef();
+	Slot.Kind = EAcLightSlotKind::QuartzPocket;
+	Slot.Clearance = FBox(FVector(-40., 0., -30.), FVector(40., 50., 24.));
+	bool bLeft = false;
+	bool bRight = false;
+	for (uint32 Cell = 1; Cell <= 8; ++Cell)
+	{
+		Room.FitPassageQuartz(Cell);
+		const FTransform First = Slot.Mount;
+		Room.FitPassageQuartz(Cell);
+		TestTrue(TEXT("Streaming the same cell repeats its mount"), First.Equals(Slot.Mount));
+		const FVector Base = Slot.Mount.GetLocation();
+		bLeft |= Base.X < 0.;
+		bRight |= Base.X > 0.;
+		const double Height = Base.Z + .6 * (Base.Y + 500.);
+		TestTrue(TEXT("Root stays in the middle course"), Height >= 210. && Height < 310.);
+		TestTrue(TEXT("Glow faces into the passage"), FMath::Abs(Slot.LightLocation().X) < FMath::Abs(Base.X));
+	}
+	TestTrue(TEXT("Both banks carry quartz"), bLeft && bRight);
+	TArray<FBox> Props;
+	Props.Add(Slot.PrefabClearance());
+	TestTrue(TEXT("A prop at the fitted root blocks the light"),
+		AcPrefabLightSlots::Resolve(Room, {}, Props).States[0] == EAcLightSlotState::Blocked);
+
+	Room.Name = TEXT("narrow-end");
+	Room.FitPassageQuartz(1);
+	TestTrue(TEXT("An alcove keeps its pool local"), Slot.MoodyQuartzSpill < 1.f);
+	Room.Name = TEXT("narrow");
+	Room.FitPassageQuartz(1);
+	TestEqual(TEXT("A through passage gets full reach again"), Slot.MoodyQuartzSpill, 1.f);
+
+	// Fit the same vault in a turn and at a crossing. The landmark can
+	// grow sideways only, and its full width participates in prop clearance.
+	Slot.Id = TEXT("crossing-vault");
+	Slot.bCeilingQuartz = true;
+	Slot.Mount = FTransform(FRotator(0., 0., 90.), FVector(110., -120., 399.));
+	bool bFoundLandmark = false;
+	bool bFoundLocalGlow = false;
+	for (uint32 Cell = 1; Cell <= 32; ++Cell)
+	{
+		Room.Name = TEXT("gray-elbow");
+		Room.FitPassageQuartz(Cell);
+		TestEqual(TEXT("A turn keeps its only pool"), Slot.MoodyQuartzSpill, 1.f);
+		const FVector Glow = Slot.LightLocation();
+		const FBox Ordinary = Slot.PrefabClearance();
+		Room.Name = TEXT("gray-four-way");
+		Room.FitPassageQuartz(Cell);
+		bFoundLocalGlow |= Slot.MoodyQuartzSpill == 0.f;
+		TestTrue(TEXT("Changing the crown preserves the light"), Glow.Equals(Slot.LightLocation()));
+		if (Slot.PrefabClearance().Max.X > Ordinary.Max.X)
+		{
+			bFoundLandmark = true;
+			TestEqual(TEXT("A landmark still lights the floor"), Slot.MoodyQuartzSpill, 1.f);
+			TestTrue(TEXT("Only cool crowns grow"), (AcPrefabLightSlots::MineralSeed(Cell, Slot.Id) & 1u) == 0);
+			FBox Obstacle = Slot.PrefabClearance();
+			Obstacle.Min.X = Ordinary.Max.X + 1.;
+			Props[0] = Obstacle;
+			TestTrue(TEXT("A prop blocking just the wider crown suppresses it"),
+				AcPrefabLightSlots::Resolve(Room, {}, Props).States[0] == EAcLightSlotState::Blocked);
+		}
+	}
+	TestTrue(TEXT("Some crossings carry a landmark"), bFoundLandmark);
+	TestTrue(TEXT("Some crossings leave the floor in shadow"), bFoundLocalGlow);
+
+	Room.Name = TEXT("warm-four-way");
+	Room.bRetailLightsFirst = true;
+	FAcLightSlot& Bank = Room.Slots.AddDefaulted_GetRef();
+	Bank.Id = TEXT("diagonal-bank");
+	Bank.Kind = EAcLightSlotKind::QuartzPocket;
+	Bank.Mount.SetLocation(FVector(-344., 346., 262.));
+	Bank.Clearance = Room.Slots[0].Clearance;
+	Room.FitPassageQuartz(0x6448016A);
+	const FAcLightSlotResolution FirstCrossing = AcPrefabLightSlots::Resolve(Room, {}, {});
+	TestTrue(TEXT("One crown leads the first crossing"), FirstCrossing.States[0] == EAcLightSlotState::Lit &&
+		FirstCrossing.LightCount == 1);
+	Room.FitPassageQuartz(0x6448016F);
+	TestTrue(TEXT("The next crossing leads with the bank"),
+		AcPrefabLightSlots::Resolve(Room, {}, {}).States[1] == EAcLightSlotState::Lit);
+	Props[0] = Bank.PrefabClearance();
+	TestTrue(TEXT("A blocked bank falls back to the crown"),
+		AcPrefabLightSlots::Resolve(Room, {}, Props).States[0] == EAcLightSlotState::Lit);
+	const TArray<FVector> RetainedLight = {FVector::ZeroVector};
+	TestEqual(TEXT("A retained light fills the crossing on its own"),
+		AcPrefabLightSlots::Resolve(Room, RetainedLight, {}).LightCount, 1);
+
+	Room.Name = TEXT("gray-four-way");
+	Room.Minimum = 2;
+	Room.FitPassageQuartz(0x6448016A);
+	const TArray<bool> Held = {true, true};
+	const TArray<FVector> FarTorch = {FVector(430., -425., 210.)};
+	TestEqual(TEXT("An unlit junction gets both pockets"), AcPrefabLightSlots::Resolve(Room, {}, {}).LightCount, 2);
+	const FAcLightSlotResolution Late = AcPrefabLightSlots::Resolve(Room, FarTorch, {}, false, Held);
+	TestTrue(TEXT("One late torch replaces both settled pockets across the room"),
+		Late.LightCount == 1 && Late.States[0] == EAcLightSlotState::Suppressed && Late.States[1] == EAcLightSlotState::Suppressed);
+	TestEqual(TEXT("Losing the torch restores both pockets"), AcPrefabLightSlots::Resolve(Room, {}, {}, false, Held).LightCount, 2);
+	Room.bRetailLightsFirst = false;
+	TestEqual(TEXT("Ordinary rooms keep their settled mounts"),
+		AcPrefabLightSlots::Resolve(Room, FarTorch, {}, false, Held).LightCount, 3);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPrefabLightSlotChainTest,
 	"Mattekar.Lighting.PrefabLightSlots.Chain",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

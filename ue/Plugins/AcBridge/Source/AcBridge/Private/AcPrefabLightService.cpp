@@ -142,8 +142,7 @@ void UAcPrefabLightService::OnEnvCellRealized(uint32 FullCellId, const FAcEnvCel
 	// the cell itself (in its frame) or on one of its statics. A kit missing its content shows none.
 	for (const FTransform& Mount : AcCragstoneStructures::ShownTorchMounts(Cell.ShapeKey))
 	{
-		State.Lights.Add(Mount.TransformPosition(AcWallTorchFlameOffset));
-		State.VisibleLights.Add(State.Lights.Last());
+		State.Lights.Add(FCellLight{Mount.TransformPosition(AcWallTorchFlameOffset)});
 	}
 	TArray<FAcScenePlacement, TInlineAllocator<32>> Statics(Cell.Statics);
 	Statics.Append(ContainedStatics.GetData(), ContainedStatics.Num());
@@ -154,13 +153,11 @@ void UAcPrefabLightService::OnEnvCellRealized(uint32 FullCellId, const FAcEnvCel
 		if (IsLightSource(Static.ModelId) && !AcRetiredMarkers::IsOwned(Cell, FullCellId, Static, [this, FullCellId](uint16 Index)
 				{ return FindDungeonCell((FullCellId & 0xFFFF0000u) | Index); }))
 		{
-			State.Lights.Add(Local.GetLocation());
-			if (IsVisibleFixture(Static.ModelId)) { State.VisibleLights.Add(Local.GetLocation()); }
+			State.Lights.Add(FCellLight{Local.GetLocation(), IsVisibleFixture(Static.ModelId) ? 0u : Static.ModelId});
 		}
 		for (const FTransform& Mount : AcCastleFortifications::ShownTorchMounts(Static.ModelId))
 		{
-			State.Lights.Add(Local.TransformPosition(Mount.TransformPosition(AcWallTorchFlameOffset)));
-			State.VisibleLights.Add(State.Lights.Last());
+			State.Lights.Add(FCellLight{Local.TransformPosition(Mount.TransformPosition(AcWallTorchFlameOffset))});
 		}
 		// The furniture is built by now, so its mesh is resident; a mesh-less marker blocks nothing.
 		if (const UStaticMesh* Mesh = Assets ? Assets->ResolveStreamedMesh(Static.ModelId) : nullptr)
@@ -679,6 +676,8 @@ void UAcPrefabLightService::Gather(const FRoomState& State, TArray<FVector>& Out
 	UStaticMeshComponent*& OutAnchor, uint32& OutAnchorCell, TArray<FVector>* OutChandeliers) const
 {
 	const bool bVisibleOnly = State.bVisibleLightsOnly;
+	const FAcLightRoom* Room = RoomOf(State);
+	const bool bQuartz = Room && Room->bRetailLightsFirst && Room->Prefab == TEXT("EarthTunnel");
 	OutLights = bVisibleOnly ? State.ServerVisibleLights : State.ServerLights;
 	OutProps.Append(State.ServerProps);
 	OutAnchor = nullptr;
@@ -698,21 +697,25 @@ void UAcPrefabLightService::Gather(const FRoomState& State, TArray<FVector>& Out
 			OutAnchor = Cell->Shell.Get();
 			OutAnchorCell = CellId;
 		}
-		static const TArray<FVector> NoLights;
-		const bool bLightCell = !State.RuleRoom || State.LightCells.Contains(CellId);
-		const TArray<FVector>& CellLights = !bLightCell ? NoLights : bVisibleOnly ? Cell->VisibleLights : Cell->Lights;
-		if (!State.AnchorCell || CellId == State.AnchorCell)
+		const bool bLocal = !State.AnchorCell || CellId == State.AnchorCell;
+		const FTransform CellToAnchor = bLocal ? FTransform::Identity : Cell->Frame.GetRelativeTransform(State.Frame);
+		if (!State.RuleRoom || State.LightCells.Contains(CellId))
 		{
-			OutLights.Append(CellLights);
+			const UStaticMeshComponent* Shell = bQuartz ? Cell->Shell.Get() : nullptr;
+			for (const FCellLight& Light : Cell->Lights)
+			{
+				if (Light.MarkerSetup && (bVisibleOnly ||
+					(Shell && AcRetiredMarkers::CanReplaceWithQuartz(*Shell, Light.MarkerSetup, Light.Location))))
+				{
+					continue;
+				}
+				OutLights.Add(CellToAnchor.TransformPosition(Light.Location));
+			}
+		}
+		if (bLocal)
+		{
 			OutProps.Append(Cell->Props);
 			continue;
-		}
-		// A building's cells share its frame; a dungeon room's each have their own. One transform from
-		// the cell's frame to the anchor's, so a prop's bounds are rebuilt from its own corners.
-		const FTransform CellToAnchor = Cell->Frame.GetRelativeTransform(State.Frame);
-		for (const FVector& Light : CellLights)
-		{
-			OutLights.Add(CellToAnchor.TransformPosition(Light));
 		}
 		for (const FBox& Prop : Cell->Props)
 		{
@@ -772,6 +775,12 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	const FAcLightRoom* Room = RoomOf(State);
 	if (!Room) { return; }
 	FAcLightRoom FittedRoom;
+	if (Room->Prefab == TEXT("EarthTunnel") && !Room->Name.StartsWith(TEXT("gray-chamber-")))
+	{
+		FittedRoom = *Room;
+		FittedRoom.FitPassageQuartz(State.AnchorCell);
+		Room = &FittedRoom;
+	}
 	if (!State.RuleRoom && Room->Name == StraightTorchRoom && State.ExpectedCells.Num() == 2)
 	{
 		// Set the torch 70 cm inside the anchor's end, near the middle of the pair.
@@ -796,11 +805,21 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	uint32 AnchorCell = 0;
 	Gather(State, Lights, Props, Anchor, AnchorCell, &Chandeliers);
 	if (!Anchor) { return; }
-	if (Room->Slots.ContainsByPredicate([](const FAcLightSlot& Slot) { return Slot.bCeilingQuartz; }))
+	// Additional passage slots only have seats where the generator drew the
+	// matching kit. Keep the original standalone warm bend rule as authored.
+	const bool bNeedsPassage = Room->Prefab == TEXT("EarthTunnel") &&
+		(Room->Name == TEXT("narrow") || Room->Name == TEXT("narrow-end") || Room->Name == TEXT("gray-bend") ||
+		 (Room->Name.StartsWith(TEXT("warm-")) && Room->Name != TEXT("warm-bend")));
+	if (bNeedsPassage || Room->Slots.ContainsByPredicate([](const FAcLightSlot& Slot) { return Slot.bCeilingQuartz; }))
 	{
 		State.bHadExcavatedVault = HasExcavatedVault(*Anchor);
-		// The same finish room can draw its original flat roof while the raised vault is absent or still streaming.
-		if (!State.bHadExcavatedVault.GetValue() && Anchor->GetStaticMesh())
+		if (!State.bHadExcavatedVault.GetValue() && bNeedsPassage)
+		{
+			FittedRoom.Minimum = 0;
+			FittedRoom.GloomyMinimum = 0;
+		}
+		// Other rooms can draw their original flat roof while the raised vault is absent or still streaming.
+		else if (!State.bHadExcavatedVault.GetValue() && Anchor->GetStaticMesh())
 		{
 			const double Roof = Anchor->GetStaticMesh()->GetBoundingBox().Max.Z;
 			if (Room != &FittedRoom) { FittedRoom = *Room; }
@@ -1106,7 +1125,10 @@ bool UAcPrefabLightService::DescribeCellLighting(uint32 FullCellId, FAcCellLight
 	}
 	OutView = FAcCellLightingView{};
 	OutView.RetailLights = Cell->Lights.Num();
-	OutView.RetailVisibleLights = Cell->VisibleLights.Num();
+	for (const FCellLight& Light : Cell->Lights)
+	{
+		if (!Light.MarkerSetup) { ++OutView.RetailVisibleLights; }
+	}
 	const auto AddRoom = [&](const FRoomState& State, const TCHAR* Kind)
 	{
 		const FAcLightRoom* Room = RoomOf(State);

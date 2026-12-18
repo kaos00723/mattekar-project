@@ -14,6 +14,7 @@
 #include "AcCharacterPresentationDomain.h"
 #include "AcSeasonDomain.h"
 #include "AcWaterDomain.h"
+#include "AcWeaponElementDomain.h"
 #include "AcWeatherDomain.h"
 #include "AcWinterFootprints.h"
 #include "AcWorldStreamer.h"
@@ -148,6 +149,7 @@ void UAcSurfaceResponseDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 	Mirror = Owner.GetDomain<UAcObjectMirror>();
 	CharacterPresentation = Owner.GetDomain<UAcCharacterPresentationDomain>();
+	WeaponElements = Owner.GetDomain<UAcWeaponElementDomain>();
 	EnvironmentInteraction = Owner.GetDomain<UAcEnvironmentInteractionDomain>();
 	Season = Owner.GetDomain<UAcSeasonDomain>();
 	Water = Owner.GetDomain<UAcWaterDomain>();
@@ -199,6 +201,7 @@ void UAcSurfaceResponseDomain::Deinitialize()
 	Streamer = nullptr;
 	Mirror = nullptr;
 	CharacterPresentation = nullptr;
+	WeaponElements = nullptr;
 	EnvironmentInteraction = nullptr;
 	Season = nullptr;
 	Water = nullptr;

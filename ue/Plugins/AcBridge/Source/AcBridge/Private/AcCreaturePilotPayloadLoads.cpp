@@ -178,9 +178,12 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 	if (!AcLoadCreaturePilotFx(Directory,BoneNames,Fx,OutError)) { return false; }
 	if (Fx && Fx->FurSwayCm > 0 && !Out.Split.Render.bVertexColors)
 	{ OutError = TEXT("fx.json fur_sway_cm needs the mesh's per-vertex sway weights"); return false; }
-	// A pulse breathes emissive.png; without it the payload is malformed, as promotion refuses it.
-	if (Fx && Fx->GlowPulsePeriod > 0 && !AcPayloadMapExists(Directory,TEXT("emissive.png")))
-	{ OutError = TEXT("fx.json glow_pulse needs emissive.png"); return false; }
+	// A pulse or cloth-tinted glow operates on emissive.png; wet_coat operates on wet.png.
+	if (Fx && (Fx->GlowPulsePeriod > 0 || Fx->bEmissiveTintCloth || Fx->GlowWaveSpeed > 0) &&
+		!AcPayloadMapExists(Directory,TEXT("emissive.png")))
+	{ OutError = TEXT("fx.json glow_pulse, glow_wave_speed and emissive_tint_cloth need emissive.png"); return false; }
+	if (Fx && Fx->WetStrength > 0 && !AcPayloadMapExists(Directory,TEXT("wet.png")))
+	{ OutError = TEXT("fx.json wet_coat needs wet.png"); return false; }
 	if (Fx)
 	{
 		OutRead.bFx = true;
@@ -190,8 +193,20 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 		OutRead.MarkingGlow = Fx->MarkingGlow;
 		OutRead.GlowPulsePeriod = Fx->GlowPulsePeriod;
 		OutRead.GlowPulseDepth = Fx->GlowPulseDepth;
+		OutRead.SurfaceSpecular = Fx->SurfaceSpecular;
+		OutRead.GlowWaveSpeed = Fx->GlowWaveSpeed;
+		OutRead.WetStrength = Fx->WetStrength;
+		OutRead.WetFlowSpeed = Fx->WetFlowSpeed;
+		OutRead.WetDarkening = Fx->WetDarkening;
+		OutRead.bEmissiveTintCloth = Fx->bEmissiveTintCloth;
 	}
-	return AcReadCreaturePilotMaterialMaps(Directory,OutRead.Maps,OutError,bFar ? FarMapEdge : 0);
+	if (!AcReadCreaturePilotMaterialMaps(Directory,OutRead.Maps,OutError,bFar ? FarMapEdge : 0)) { return false; }
+	if (OutRead.SurfaceSpecular > 0.0f && !OutRead.Maps.bPbr)
+	{
+		OutError = TEXT("fx.json surface_specular needs the normal/roughness/metallic trio");
+		return false;
+	}
+	return true;
 }
 
 USkeletalMesh* AcCreaturePilotPayload::Build(FAcCreaturePilotPayloadRead& Read, FString& OutError)
@@ -210,6 +225,25 @@ USkeletalMesh* AcCreaturePilotPayload::Build(FAcCreaturePilotPayloadRead& Read, 
 		{
 			Material->SetScalarParameterValue(TEXT("GlowPulsePeriod"),Read.GlowPulsePeriod);
 			Material->SetScalarParameterValue(TEXT("GlowPulseDepth"),Read.GlowPulseDepth);
+		}
+		// fx-6: dielectric specular + glossy chitin Fresnel, traveling pulse wave, cloth-tinted emissive, wet ichor coat.
+		if (Read.SurfaceSpecular > 0.0f)
+		{
+			Material->SetScalarParameterValue(TEXT("SurfaceSpecular"),Read.SurfaceSpecular);
+		}
+		if (Read.GlowWaveSpeed > 0.0f)
+		{
+			Material->SetScalarParameterValue(TEXT("GlowWaveSpeed"),Read.GlowWaveSpeed);
+		}
+		if (Read.bEmissiveTintCloth)
+		{
+			Material->SetScalarParameterValue(TEXT("EmissiveTintCloth"),1.0f);
+		}
+		if (Read.WetStrength > 0.0f)
+		{
+			Material->SetScalarParameterValue(TEXT("WetStrength"),Read.WetStrength);
+			Material->SetScalarParameterValue(TEXT("WetFlowSpeed"),Read.WetFlowSpeed);
+			Material->SetScalarParameterValue(TEXT("WetDarkening"),Read.WetDarkening);
 		}
 	}
 	const FAcCreaturePilotSplit& Split = Read.Authored.Split;

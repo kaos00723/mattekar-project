@@ -52,7 +52,10 @@ namespace AcUiPresentation
 		{
 			return Forced.GetValue();
 		}
-		return GUiStyleOverride.IsSet() ? GUiStyleOverride.GetValue() : UMattekarPlayerSettings::Get()->GetUiStyle();
+		const EAcUiStyle Style = GUiStyleOverride.IsSet() ? GUiStyleOverride.GetValue()
+			: UMattekarPlayerSettings::Get()->GetUiStyle();
+		// #8689: a theme this install does not offer shows as the shipped look; the saved choice is kept.
+		return AcUiTheme::IsStyleAvailable(Style) ? Style : EAcUiStyle::Mattekar;
 	}
 
 	FSnapshot Capture()
@@ -61,13 +64,16 @@ namespace AcUiPresentation
 		Snapshot.TextScale = GetTextScale();
 		Snapshot.bHighContrast = IsHighContrast();
 		Snapshot.Style = static_cast<uint8>(GetUiStyle());
+		Snapshot.Ground = static_cast<uint8>(AcUiTheme::GetGround());
 		return Snapshot;
 	}
 
 	void RefreshIfChanged(const FSnapshot& Previous)
 	{
 		const FSnapshot Now = Capture();
-		if (Previous.Style != Now.Style)
+		// The ground matters only to the theme that has grounds.
+		const bool bGroundChanged = Previous.Ground != Now.Ground && Now.Style == static_cast<uint8>(EAcUiStyle::Acui);
+		if (Previous.Style != Now.Style || bGroundChanged)
 		{
 			// A theme change loads the new theme's colours and repaints from what was on screen; the contrast and
 			// Text Scale repaint below then has nothing left to change but the scale.

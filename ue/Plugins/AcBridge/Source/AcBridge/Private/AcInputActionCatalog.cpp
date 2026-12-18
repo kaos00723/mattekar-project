@@ -571,6 +571,11 @@ void FAcInputBindingSet::ResetToOriginalView(const FAcInputBindingSet& PlayerBin
 	// Stock also mouse-looks on the right button outside the configurable middle-button binding.
 	ReplaceConflictAndAssign(TEXT("camera.look"), Keyboard, EAcInputBindingSlot::Secondary,
 		Chord(EKeys::RightMouseButton));
+	// #8410: retail's factory map walks on LeftShift only; RightShift is the player presets' addition.
+	if (FAcInputChord* RunSecondary = FindMutable(TEXT("move.run"), Keyboard, EAcInputBindingSlot::Secondary))
+	{
+		*RunSecondary = FAcInputChord();
+	}
 	if (RetailKeymap)
 	{
 		RetailKeymap->ApplyKeyboard(*this);
@@ -791,7 +796,8 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 		Add(Result, TEXT("move.turn_right"), NSLOCTEXT("MattekarInput", "TurnRight", "Turn Right"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::D), {}, AC_IN_TURN_RIGHT);
 		Add(Result, TEXT("move.strafe_left"), NSLOCTEXT("MattekarInput", "StrafeLeft", "Strafe Left"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::Q), {}, AC_IN_STRAFE_LEFT);
 		Add(Result, TEXT("move.strafe_right"), NSLOCTEXT("MattekarInput", "StrafeRight", "Strafe Right"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::E), {}, AC_IN_STRAFE_RIGHT);
-		Add(Result, TEXT("move.run"), NSLOCTEXT("MattekarInput", "Run", "Gait Modifier"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::LeftShift), {}, AC_IN_RUN);
+		// #8410: either Shift walks, as players expect; retail's factory map bound only LeftShift.
+		Add(Result, TEXT("move.run"), NSLOCTEXT("MattekarInput", "Run", "Gait Modifier"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::LeftShift), Chord(EKeys::RightShift), AC_IN_RUN);
 		Add(Result, TEXT("move.jump"), NSLOCTEXT("MattekarInput", "Jump", "Jump"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::SpaceBar), {}, AC_IN_JUMP);
 		Add(Result, TEXT("combat.toggle"), NSLOCTEXT("MattekarInput", "CombatToggle", "Toggle Combat"), EAcInputCategory::Combat, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::Tilde), Chord(EKeys::X), AC_IN_COMBAT_TOGGLE);
 		Add(Result, TEXT("combat.sit"), NSLOCTEXT("MattekarInput", "Sit", "Sit or Stand"), EAcInputCategory::Movement, EAcInputContext::Gameplay, EAcInputValueType::Digital, Chord(EKeys::C), {}, AC_IN_SIT);

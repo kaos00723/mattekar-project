@@ -56,6 +56,7 @@ private:
 	bool BuildWallTorch(UStaticMeshComponent& Anchor);
 	bool BuildFixture(UStaticMeshComponent& Anchor);
 	void Present(bool bEnabled);
+	void UpdateMineral(bool bEnabled);
 	void MakeGhost(UStaticMeshComponent& Mesh);
 	bool IsRemastered() const;
 
@@ -65,6 +66,14 @@ private:
 	uint32 FixtureSetup = 0;
 	bool bRock = false;
 	bool bStoryTorch = false;
+	bool bChamberQuartz = false;
+	bool bCeilingQuartz = false;
+	bool bCoolQuartz = false;
+	float MineralIntensity = 100.f;
+	float MineralReachCm = 920.f;
+	float MoodyQuartzSpill = 1.f;
+	bool bMoodyMineral = false;
+	TWeakObjectPtr<UStaticMeshComponent> MineralWall;
 	bool bBroadChandelier = false;
 	EAcChandelierChain Chain = EAcChandelierChain::Short;
 	uint32 AnchorCellId = 0;

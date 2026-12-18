@@ -157,6 +157,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	float TerrainHighlightDistance = UMattekarPlayerSettings::DefaultTerrainHighlightDistance;
 	/** #7636: the interface theme (value-initialized: Mattekar). C++ only. */
 	EAcUiStyle UiStyle{};
+	/** #8689: the ACUI theme's Background Color (value-initialized: Umber). C++ only. */
+	EAcUiGround AcuiGround{};
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	float MattekarEffectsVolume = 1.0f;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")

@@ -17,6 +17,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "MeshCardBuild.h"
 #include "StaticMeshResources.h"
@@ -129,6 +130,14 @@ bool FAcEarthTunnelTest::RunTest(const FString&)
 		Owner->Present(true);
 		TestTrue(TEXT("complete native shell masked"), Shell->GetMaterial(0) != Original && Shell->GetMaterial(3) != Original);
 		TestEqual(TEXT("shared body and optional moss lip"), Owner->Additions.Num(), Part == 3 ? 2 : 1);
+		const UMaterialInstanceDynamic* Finish = Cast<UMaterialInstanceDynamic>(Owner->Additions[0]->GetMaterial(0));
+		if (TestNotNull(TEXT("Fitted body uses the shared earthen finish"), Finish))
+		{
+			float Profile = 0.f;
+			TestTrue(TEXT("Fitted body supplies its passage chart"),
+				Finish->GetScalarParameterValue(FMaterialParameterInfo(TEXT("FittedBody")), Profile));
+			TestEqual(TEXT("Mouths follow the same track as their turn"), Profile, Part == 4 ? .75f : .25f);
+		}
 		for (const UStaticMeshComponent* Addition : Owner->Additions)
 		{
 			TestTrue(TEXT("one-sided architecture still casts back-face shadows"), Addition->bCastShadowAsTwoSided);

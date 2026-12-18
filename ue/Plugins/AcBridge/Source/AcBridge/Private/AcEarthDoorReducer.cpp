@@ -106,6 +106,61 @@ int32 AcEarthDoorReducer::Recognize(const UStaticMesh& Mesh)
 	return INDEX_NONE;
 }
 
+// The five cells of environment 017F share a surface table, including
+// unused slots from the room beyond the door. Check the drawn slots.
+static bool HasReducerStone(const FAcEnvCell& Cell, bool bOchre)
+{
+	if (Cell.Patches.IsEmpty()) { return false; }
+	const uint32 Finishes[] = {bOchre ? 0x08000245u : 0x0800017Cu, bOchre ? 0x08000246u : 0x0800017Au,
+		bOchre ? 0x08000247u : 0x080003B8u, bOchre ? 0x08000248u : 0x080003B9u};
+	uint32 Seen = 0;
+	for (const FAcEnvCellPatch& Patch : Cell.Patches)
+	{
+		if (!Cell.Surfaces.IsValidIndex(Patch.Slot) || Patch.Slot >= UE_ARRAY_COUNT(Finishes) ||
+			Cell.Surfaces[Patch.Slot] != Finishes[Patch.Slot]) { return false; }
+		Seen |= 1u << Patch.Slot;
+	}
+	const bool bBank = Cell.ShapeKey == 0x017F0001 || Cell.ShapeKey == 0x017F0002;
+	return Seen == (bBank ? 12u : 15u);
+}
+
+bool AcEarthDoorReducer::Measure(uint16 Center, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FPassage& OutPassage)
+{
+	const FAcEnvCell* Hub = FindCell(Center);
+	if (!Hub || Hub->ShapeKey != 0x017F0000 || Hub->Portals.Num() != 4) { return false; }
+	FPassage Passage;
+	Passage.bOchre = Hub->Surfaces.IsValidIndex(0) && Hub->Surfaces[0] == 0x08000245u;
+	if (!HasReducerStone(*Hub, Passage.bOchre)) { return false; }
+	TSet<uint32> Seen;
+	for (const FAcEnvCellPortal& Link : Hub->Portals)
+	{
+		const FAcEnvCell* Other = FindCell(Link.OtherCell);
+		if (!Other || !Link.bHasBounds || !Hub->AcPos.Equals(Other->AcPos, .005) || !Hub->AcRot.Equals(Other->AcRot, .0005) ||
+			Seen.Contains(Other->ShapeKey) || !Other->Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Back)
+			{
+				return Back.OtherCell == Center && Back.bHasBounds && Back.Min.Equals(Link.Min, .002) && Back.Max.Equals(Link.Max, .002);
+			})) { return false; }
+		Seen.Add(Other->ShapeKey);
+		if (Other->ShapeKey == 0x017F0003)
+		{
+			if (!Link.Min.Equals(FVector(-1.66667, -1.66667, 0.), .002) ||
+				!Link.Max.Equals(FVector(1.66667, -1.66667, 3.), .002)) { return false; }
+			Passage.Throat = Link.OtherCell;
+			continue;
+		}
+		if (!HasReducerStone(*Other, Passage.bOchre)) { return false; }
+		switch (Other->ShapeKey)
+		{
+		case 0x017F0001:
+		case 0x017F0002: Passage.Banks.Add(Link.OtherCell); break;
+		case 0x017F0004: Passage.Mouth = Link.OtherCell; break;
+		default: return false;
+		}
+	}
+	OutPassage = MoveTemp(Passage);
+	return true;
+}
+
 bool AcEarthDoorReducer::IsCandidate(const FAcEnvCell& Cell)
 {
 	return Cell.Tunnel.Part == 0 && Cell.Surfaces.Contains(0x08000245u) && Cell.Surfaces.Contains(0x08000246u) &&
@@ -158,6 +213,7 @@ bool AcEarthDoorReducer::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& C
 	for (int32 Index = 0; Index < Shell.GetNumMaterials(); ++Index) { if (!Shell.GetMaterial(Index)) { return false; } }
 	UStaticMeshComponent* Body = UAcHoltburgPresentationComponent::AddMesh(Shell, Shell, Mesh, EAcPresentationLighting::AuthoredArchitecture);
 	if (!Body) { return false; }
+	AcEarthTunnel::FinishBody(*Body, Shell, Cell, Slots, AcEarthTunnel::EFittedBody::Straight);
 	Body->ComponentTags.Add(TEXT("MattekarEarthDoorReducer"));
 	if (bPlasterBoundary || bRectangularDoor)
 	{

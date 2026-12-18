@@ -92,6 +92,10 @@ public:
 	 *  element draws its weapon at least (AcWeaponElement::GetWeaponTranslucency: the Hollow weapons' ghost). */
 	void RaiseWeaponTranslucency(TMap<uint32, float>& InOutTranslucency) const;
 
+	/** How much fire HolderId holds (#8687): each held fire weapon's showing effect (fire, fireorb) as its intensity times
+	 *  its strength, summed over the weapons. 1 for one fire weapon, 2 for two; 0 with none or out of Remastered. */
+	float GetHeldFireHeat(uint32 HolderId) const;
+
 	/** Every placed effect, for review tooling. */
 	TArray<FEffectView> GetEffectsForTooling() const;
 

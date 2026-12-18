@@ -69,6 +69,26 @@ def check_xess_sdk(args: Sequence[str]) -> None:
             f"it); install the pinned files with: py {tools} fetch-xess")
 
 
+def fetch_missing_plugin_files(args: Sequence[str]) -> None:
+    """Fetch the pinned FSR DLLs and XeSS SDK when this checkout's -project build lacks them, as
+    a fresh git worktree does. third_party_plugins installs into its own checkout, so another
+    checkout's project is left to the checks below. A failed fetch (offline, say) stops the build
+    here, naming the command to run: a partial install could pass the checks and fail late."""
+    project = _project_dir(args)
+    if project is None or project.parent.resolve() != REPO.resolve():
+        return
+    import third_party_plugins
+    for check, fetch in ((check_fsr_binaries, third_party_plugins.fetch_fsr),
+                         (check_xess_sdk, third_party_plugins.fetch_xess)):
+        try:
+            check(args)
+        except FileNotFoundError as missing:
+            try:
+                fetch()
+            except (Exception, SystemExit) as exc:  # the download helper exits on failure
+                raise FileNotFoundError(f"fetching them failed ({exc}); {missing}") from None
+
+
 def invocation(repo: os.PathLike[str] | str, args: Sequence[str],
                runubt: os.PathLike[str] | str | None = None,
                base_environment: Mapping[str, str] | None = None
@@ -81,6 +101,7 @@ def invocation(repo: os.PathLike[str] | str, args: Sequence[str],
         raise FileNotFoundError(f"batch file not found at {batch}")
     if any(str(arg).lower().startswith("-ubarootdir") for arg in args):
         raise ValueError("run_ubt owns -UBARootDir; do not override it")
+    fetch_missing_plugin_files(args)
     check_fsr_binaries(args)
     check_xess_sdk(args)
     worker = Path(__file__).resolve()

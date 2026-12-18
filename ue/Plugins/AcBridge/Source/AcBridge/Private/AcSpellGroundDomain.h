@@ -9,6 +9,7 @@
 #include "UObject/NameTypes.h"
 #include "UObject/ObjectPtr.h"
 #include "Util/AcSpellScour.h"
+#include "Util/AcWeaponMelt.h"
 #include "AcSpellGroundDomain.generated.h"
 
 class AActor;
@@ -17,6 +18,7 @@ class UAcSeasonDomain;
 class UAcSpellWakeDomain;
 class UAcSpringPetalDomain;
 class UAcSurfaceResponseDomain;
+class UAcWeaponElementDomain;
 class UAcWorldStreamer;
 class UDecalComponent;
 class UMaterialInstanceDynamic;
@@ -146,6 +148,8 @@ namespace AcSpellGround
  *   (M_WinterFrostBloom).
  * - Autumn: scatters folded leaves from A1 beds and ground litter along the cast ring, flight trail and impact, shakes
  *   nearby crowns on force/wind spells, and briefly flattens nearby tufts.
+ * - Winter: a wielded fire weapon melts the snow at the player's feet, two faster than one, never as deep as a
+ *   fire spell (#8687; AcWeaponMelt, ac.Seasons.WeaponMelt.*).
  * - Spring: shakes nearby blooming crowns and lifts buttercup/stitchwort petals from open meadows along the cast ring,
  *   flight trail and impact, and briefly flattens nearby tufts.
  *
@@ -371,6 +375,11 @@ private:
 	/** Record a newly launched projectile and classify whether it forms a ring, blast, or wall cluster. */
 	AcSpellGround::FLaunchClusterResult RecordAndClassifyLaunch(uint32 ObjectId, const FVector& GroundAbsCm,
 		const FVector& Direction, FName Element, double Now);
+	/** Advance the player's fire-weapon melt (#8687) from the heat they hold and the snow under their feet. */
+	void AdvanceWeaponMelt(const UWorld& World, const FVector& Origin, uint64 EnvironmentGeneration, uint32 PlayerId,
+		const FVector& PlayerFeetAbsCm, bool bWinter, bool bHavePlayer, double Now, float Dt);
+	/** Append the fire-weapon melt patches as scour slots, in whatever room the spells left below Limit. */
+	void AppendWeaponMeltSlots(const FVector& Origin, double Now, float SeasonWeight, int32 Limit);
 	/** Advance per-frame blast expansion/sweep, build rebased scour state (capped to ActiveCap) and publish to MPC_AcWorld. */
 	void PublishScour(UWorld* World, const FVector& Origin, double Now, float Dt, float SeasonWeight,
 		int32 ActiveCap = ScourCount);
@@ -425,6 +434,9 @@ private:
 	TObjectPtr<UAcSurfaceResponseDomain> SurfaceResponse = nullptr;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UAcWeaponElementDomain> WeaponElements = nullptr;
+
+	UPROPERTY(Transient)
 	TObjectPtr<AActor> Rig = nullptr;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UNiagaraComponent>> Puffs;
@@ -444,6 +456,8 @@ private:
 	TArray<FScourRecord> PendingScours;
 	double PuffStartSeconds[PuffCount] = {};
 	AcSpellScour::FState PublishedScour;
+	/** The player's fire-weapon melt patches (#8687). */
+	AcWeaponMelt::FState WeaponMelt;
 	TArray<FAcBiomeRestingPressV1::FStamp> GrassStamps;
 	TMap<uint32, FTrailEmitState> TrailStates;
 	TMap<uint64, double> CastParticleCooldowns;

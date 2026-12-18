@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcWinterSpindrift.h"
 #include "AcCore/AcDatOverlay.h"
@@ -1432,13 +1433,13 @@ bool FAcWorldStreamerSceneryLifecycleTest::RunTest(const FString&)
 	Binding.SpatialKind = EAcStaticSnowSpatialKindV1::HismGroup;
 	Pending.StaticSnowBindings.Add(Streamer->StaticSnowKey(0xA9B3, 1), Binding);
 	TestEqual(TEXT("partial scenery is not counted as realized"), Streamer->GetSceneryActorCount(), 0);
-	TestTrue(TEXT("partial scenery bindings remain unpublished"), Streamer->StaticSnowBindings.IsEmpty());
-	const uint64 RevisionBeforeCancel = Streamer->StaticSnowBindingsRevision;
+	TestTrue(TEXT("partial scenery bindings remain unpublished"), Streamer->StaticSnow->Bindings.IsEmpty());
+	const uint64 RevisionBeforeCancel = Streamer->StaticSnow->Revision;
 	Streamer->CancelPendingScenery(0xA9B3);
 	TestTrue(TEXT("cancellation drops the partial build"), Streamer->PendingSceneryBuilds.IsEmpty());
-	TestTrue(TEXT("cancellation drops the partial snow bindings"), Streamer->StaticSnowBindings.IsEmpty());
+	TestTrue(TEXT("cancellation drops the partial snow bindings"), Streamer->StaticSnow->Bindings.IsEmpty());
 	TestEqual(TEXT("cancelling unpublished bindings does not refresh consumers"),
-		Streamer->StaticSnowBindingsRevision, RevisionBeforeCancel);
+		Streamer->StaticSnow->Revision, RevisionBeforeCancel);
 	TestTrue(TEXT("cancelled scenery is hidden immediately"), Actor->IsHidden());
 	TestFalse(TEXT("cancelled scenery cannot collide with the camera"), Actor->GetActorEnableCollision());
 	TestFalse(TEXT("cancelled scenery destruction is deferred"), Actor->IsActorBeingDestroyed());

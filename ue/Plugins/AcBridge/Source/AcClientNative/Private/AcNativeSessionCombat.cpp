@@ -7,6 +7,7 @@
 #include "AcNativeCasting.h"
 #include "AcNativeCombat.h"
 #include "AcNativeGameplay.h"
+#include "AcNativeOperationHistory.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/UnrealMemory.h"
 #include "Misc/ScopeLock.h"
@@ -162,6 +163,8 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	{
 		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u selection=0x%08X outcome=%u"), SpellId, Selection,
 			static_cast<uint32>(Cast.Outcome));
+		FAcOperationHistory::Add(FString::Printf(TEXT("Cast refused before sending: spell %u, selection 0x%08X: %s"), SpellId,
+			Selection, Refusal));
 		PostGameplayNotice(Refusal);
 		return AcDecal::EResult::Refused;
 	}
@@ -178,6 +181,8 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	{
 		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u: combat mode %u is not magic"), SpellId,
 			static_cast<uint32>(Mode));
+		FAcOperationHistory::Add(FString::Printf(TEXT("Cast refused before sending: spell %u: combat mode %u is not magic"),
+			SpellId, static_cast<uint32>(Mode)));
 		PostGameplayNotice(NotInMagicModeNotice);
 		return AcDecal::EResult::Refused;
 	}

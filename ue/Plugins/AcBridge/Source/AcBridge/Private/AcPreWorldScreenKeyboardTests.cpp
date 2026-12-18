@@ -816,6 +816,14 @@ bool FAcPreWorldThemePickerTest::RunTest(const FString& Parameters)
 	{
 		Forced->Set(-1, ECVF_SetByConsole);
 	}
+	// #8689: first with ACUI not offered (beta and stable), so its card is absent; then offered (test, the editor).
+	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	if (!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
+	{
+		return false;
+	}
+	const int32 AcuiBefore = Acui->GetInt();
+	Acui->Set(0, ECVF_SetByConsole);
 	ON_SCOPE_EXIT
 	{
 		AcUiPresentation::SetUiStyleOverride(TOptional<EAcUiStyle>());
@@ -823,6 +831,7 @@ bool FAcPreWorldThemePickerTest::RunTest(const FString& Parameters)
 		{
 			Forced->Set(ForcedBefore, ECVF_SetByConsole);
 		}
+		Acui->Set(AcuiBefore, ECVF_SetByConsole);
 	};
 	FHudLayoutTestViewport Viewport;
 	UAcPreWorldScreen* Screen = MakeHostedScreen(*this, Viewport);
@@ -852,7 +861,8 @@ bool FAcPreWorldThemePickerTest::RunTest(const FString& Parameters)
 	Host.Prepass();
 	TestTrue(TEXT("over the frame"), IsShown(*Screen, TEXT("PreWorldTheme")) && !IsShown(*Screen, TEXT("PreWorldFrame")));
 	TestTrue(TEXT("a card for each theme, each saying what it is"), IsShown(*Screen, TEXT("PreWorldThemeCard0Line")) &&
-		IsShown(*Screen, TEXT("PreWorldThemeCard1Line")) && !Find<UWidget>(*Screen, TEXT("PreWorldThemeCard2")));
+		IsShown(*Screen, TEXT("PreWorldThemeCard1Line")));
+	TestFalse(TEXT("no ACUI card where ACUI is not offered"), IsShown(*Screen, TEXT("PreWorldThemeCard2Box")));
 	TestTrue(TEXT("beside the preview's windows and vitals"), IsShown(*Screen, TEXT("PreWorldThemeCharacterWindow")) &&
 		IsShown(*Screen, TEXT("PreWorldThemeMagicWindow")) && IsShown(*Screen, TEXT("PreWorldThemeVital0Bar")));
 	const FString SavedCard = Saved == EAcUiStyle::Classic ? TEXT("PreWorldThemeCard1") : TEXT("PreWorldThemeCard0");
@@ -890,6 +900,25 @@ bool FAcPreWorldThemePickerTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Enter on Use this theme closes it"), Screen->IsThemePickerOpen());
 	TestTrue(TEXT("with the picked theme"), Screen->DescribeThemePicker().Contains(TEXT("selected=classic answer=use")));
 	TestFalse(TEXT("unsaved without a game instance, so the preview ends"), AcUiPresentation::GetUiStyleOverride().IsSet());
+
+	// #8689: where ACUI is offered its card follows Classic's, and Down reaches it.
+	Acui->Set(1, ECVF_SetByConsole);
+	TestTrue(TEXT("it opens with ACUI offered"), Screen->OpenThemePicker());
+	Host.Prepass();
+	TestTrue(TEXT("the ACUI card, saying what it is"), IsShown(*Screen, TEXT("PreWorldThemeCard2Line")));
+	Screen->SelectThemePickerStyle(EAcUiStyle::Classic);
+	if (UWidget* Card = Find<UWidget>(*Screen, TEXT("PreWorldThemeCard1")))
+	{
+		Card->SetKeyboardFocus();
+	}
+	Press(EKeys::Down);
+	TestEqual(TEXT("Down from Classic: ACUI"), Focused(), FString(TEXT("PreWorldThemeCard2")));
+	TestEqual(TEXT("which the screen shows"), AcUiTheme::GetStyle(), EAcUiStyle::Acui);
+	Press(EKeys::Down);
+	TestEqual(TEXT("past ACUI: Use this theme"), Focused(), FString(TEXT("PreWorldThemeUse")));
+	Press(EKeys::Escape);
+	TestFalse(TEXT("Escape closes it"), Screen->IsThemePickerOpen());
+	TestEqual(TEXT("putting the theme it opened on back"), AcUiTheme::GetStyle(), Saved);
 	return true;
 }
 

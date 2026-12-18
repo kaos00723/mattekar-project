@@ -91,9 +91,20 @@ under `licenses/`, and `TERMS.md` holds the terms players agree to. Both are bui
 bundle build refuses to ship a binary, package or engine library that the manifest does not
 account for. The game's System Menu has a Credits page read from the same manifest.
 
+## Community interface kit: ACUI
+
+The "gvbz's ACUI" interface theme (test channel only for now) is built from
+[ACUI](https://github.com/gvbz/ACUI), gvbz's interface design kit, MIT License, Copyright (c) 2026 gvbz,
+at the pinned commit `9824dbbfc1a6ccab8124723f7eefd2cff64b065e`. Its colours, the six "Background Color"
+grounds and its typeface choice are taken from the kit's `assets/tokens.json` into
+`ue/Content/Mattekar/UI/Theme/theme.acui.json`; its MIT pieces are imported as data, and what was imported
+is recorded in `provenance.json` beside each import. ACUI's `assets/game/` (retail Turbine art, not MIT) and
+its `sym_wiki` piece are not imported. Quattrocento, the kit's typeface, is listed under the fonts below.
+ACUI's MIT licence text ships with the bundle under `licenses/third_party/acui/`.
+
 ## Bundled third-party fonts
 
-The game ships three open-licensed typefaces as plain TTF files under
+The game ships four open-licensed typefaces as plain TTF files under
 `ue/Content/Slate/Fonts/Mattekar/` (ADR 0046). All are under the **SIL Open Font License
 1.1**; the full licence text for each is in `assets/fonts/` and, in the player bundle, in
 `licenses/fonts/` beside this notice. None is a Turbine/Microsoft/WB asset.
@@ -103,6 +114,7 @@ The game ships three open-licensed typefaces as plain TTF files under
 | IM Fell English SC (`IMFellEnglishSC-Regular.ttf`, Igino Marini) | window titles, tabs, the shell's titles and headings, the wordmark | [google/fonts `ofl/imfellenglishsc`](https://github.com/google/fonts/tree/main/ofl/imfellenglishsc) | [OFL 1.1](assets/fonts/IMFellEnglish-OFL.txt) |
 | EB Garamond (`EBGaramond[wght].ttf`) | character names and the client's lore prose | [google/fonts `ofl/ebgaramond`](https://github.com/google/fonts/tree/main/ofl/ebgaramond) | [OFL 1.1](assets/fonts/EBGaramond-OFL.txt) |
 | Fira Sans (`FiraSans-Regular.ttf`, `FiraSans-Medium.ttf`, `FiraSans-Bold.ttf`) | the default functional face, chosen by the UI theme (the engine's Roboto stays selectable) | [google/fonts `ofl/firasans`](https://github.com/google/fonts/tree/main/ofl/firasans) | [OFL 1.1](assets/fonts/FiraSans-OFL.txt) |
+| Quattrocento (`Quattrocento-Regular.ttf`, `Quattrocento-Bold.ttf`, Pablo Impallari, Igino Marini, Brenda Gallo) | every face of the gvbz's ACUI interface theme | [gvbz/ACUI `fonts/`](https://github.com/gvbz/ACUI/tree/9824dbbfc1a6ccab8124723f7eefd2cff64b065e/fonts) (pinned commit `9824dbb`) | [OFL 1.1](assets/fonts/Quattrocento-OFL.txt) |
 
 A face whose file is missing renders in the engine's Roboto, and the game stays complete.
 

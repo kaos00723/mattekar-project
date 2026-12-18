@@ -16,6 +16,9 @@ RUNTIME_FONTS = {
     "FiraSans-Medium.ttf": ("FiraSans-OFL.txt", True),
     "FiraSans-Bold.ttf": ("FiraSans-OFL.txt", True),
     "EBGaramond[wght].ttf": ("EBGaramond-OFL.txt", False),
+    # gvbz's ACUI theme (#8689), from github.com/gvbz/ACUI fonts/ at the commit its provenance pins.
+    "Quattrocento-Regular.ttf": ("Quattrocento-OFL.txt", False),
+    "Quattrocento-Bold.ttf": ("Quattrocento-OFL.txt", False),
 }
 
 

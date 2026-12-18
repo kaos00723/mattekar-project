@@ -5,7 +5,7 @@
 
 class UTexture;
 
-/** Fitted three-way clay banks and their connecting warm bends. Each native cell streams its own surface. */
+/** Earth passages and chambers. Each native cell streams its own surface. */
 class FAcExcavatedPassage final : public IAcDungeonGenerationFamily
 {
   public:

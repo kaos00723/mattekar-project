@@ -7,6 +7,7 @@
 #include "UObject/SoftObjectPath.h"
 
 class UStaticMesh;
+class UTexture;
 class UStaticMeshComponent;
 struct FAcEnvCell;
 struct FAcEnvCellPortal;
@@ -14,6 +15,13 @@ struct FAcEnvCellPortal;
 namespace AcEarthTunnel
 {
 inline constexpr const TCHAR* AssetRoot = TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/");bool IsStyled(const FAcEnvCell& Cell);
+inline constexpr const TCHAR* PassageMaterial = TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/Junction/M_ExcavatedPassage");
+TArray<TWeakObjectPtr<UTexture>> ReadBeds(UStaticMeshComponent& Shell, const FAcEnvCell& Cell,
+	const TMap<FName, int32>& Slots, bool bWarm);
+enum class EFittedBody : uint8 { Elbow, Crossing, Straight };
+void FinishBody(UStaticMeshComponent& Body, UStaticMeshComponent& Shell, const FAcEnvCell& Cell,
+	const TMap<FName, int32>& Slots, EFittedBody Shape);
+bool IsPlasterPassage(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell);
 bool HasMossBoundary(const FAcEnvCell& Cell, const FAcEnvCellPortal& Portal, const FAcEnvCell& Other);
 bool HasMossOpening(const FAcEnvCell& Cell, const FAcEnvCellPortal& Portal, const FAcEnvCell& Other);
 bool HasPlasterBoundary(const FAcEnvCell& Cell, const FAcEnvCellPortal& Portal,

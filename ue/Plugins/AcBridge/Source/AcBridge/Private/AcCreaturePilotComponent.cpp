@@ -839,6 +839,7 @@ void UAcCreaturePilotComponent::UpdateVariantTint()
 	// Each region follows the retail palette ranges that paint the same feature. Until the Local body
 	// has a measured colour there, draw the authored one rather than guess.
 	FLinearColor Tints[FAcCreaturePilotPalette::RegionCount];
+	FLinearColor LiveClothColor(0.0f,0.0f,0.0f,0.0f);
 	bool bChanged = !TintMaterial;
 	for (int32 Region = 0; Region < FAcCreaturePilotPalette::RegionCount; ++Region)
 	{
@@ -847,8 +848,17 @@ void UAcCreaturePilotComponent::UpdateVariantTint()
 			? Characters->FindRuntimeColorMean(TargetObjectId,TintRegion.Ranges,OwnedPartIndices) : TOptional<FLinearColor>();
 		Tints[Region] = Live.IsSet() && bVariantTint
 			? AcCreatureRegionTint(Live.GetValue(),TintRegion.Reference,TintRegion.Authored) : FLinearColor::White;
+		if (Region == 1 && Live.IsSet() && bVariantTint)
+		{
+			const float Peak = FMath::Max3(Live->R,Live->G,Live->B);
+			if (Peak > 0.001f)
+			{
+				LiveClothColor = FLinearColor(Live->R / Peak,Live->G / Peak,Live->B / Peak,1.0f);
+			}
+		}
 		bChanged |= !Tints[Region].Equals(AppliedTints[Region],0.002f);
 	}
+	bChanged |= !LiveClothColor.Equals(AppliedLiveClothColor,0.002f);
 	if (!bChanged || !FindOrCreateTintMaterial()) { return; }
 	static const FName TintParameters[FAcCreaturePilotPalette::RegionCount] =
 		{TEXT("TintSkin"),TEXT("TintCloth"),TEXT("TintMetal"),TEXT("TintLeather")};
@@ -857,6 +867,8 @@ void UAcCreaturePilotComponent::UpdateVariantTint()
 		TintMaterial->SetVectorParameterValue(TintParameters[Region],Tints[Region]);
 		AppliedTints[Region] = Tints[Region];
 	}
+	TintMaterial->SetVectorParameterValue(TEXT("LiveClothColor"),LiveClothColor);
+	AppliedLiveClothColor = LiveClothColor;
 }
 
 void UAcCreaturePilotComponent::HoldPose(const FString& Error)

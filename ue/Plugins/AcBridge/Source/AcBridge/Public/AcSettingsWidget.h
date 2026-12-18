@@ -41,6 +41,7 @@ class UAcUiDropdown;
 class UAcUiWindowManager;
 struct FAcUiPayload;
 enum class EAcLayoutProfileAction : uint8;
+enum class EAcUiGround : uint8;
 class UAcSettingsModel;
 class UMattekarSettingsSubsystem;
 class UAcSettingsWidget;
@@ -320,6 +321,9 @@ private:
 		const FMattekarLocalSettingsValues& Committed);
 	/** #7636: Interface's theme rows, the current theme and Choose Theme (AcSettingsWidgetThemePicker.cpp). */
 	void AddThemeRows();
+	/** #8689: the theme row's value and the ACUI Background Color row (shown only while ACUI is the draft's theme). */
+	void RefreshThemeRows(const FMattekarLocalSettingsValues& Draft, const FMattekarLocalSettingsValues& Committed);
+	static FText AcuiGroundText(EAcUiGround Ground);
 	/** The item tooltip's comparison row in Interface (AcSettingsWidgetItemTooltip.cpp). */
 	void AddItemTooltipComparisonRow();
 	void ClearItemTooltipComparisonRowWidgets();
@@ -902,6 +906,7 @@ private:
 	/** #7636: Interface's Choose Theme, which opens the theme picker over the frame, and the row saying the theme. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ChooseThemeButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ThemeValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> AcuiGroundRow = nullptr;
 	/** The theme picker, built once with the layout; a card previews through the draft, Cancel puts it back. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiThemePickerLayer> ThemePicker = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> KeepDisplayButton;

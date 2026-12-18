@@ -253,6 +253,7 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> TintMaterial = nullptr;
 	FLinearColor AppliedTints[FAcCreaturePilotPalette::RegionCount] =
 		{FLinearColor::White,FLinearColor::White,FLinearColor::White,FLinearColor::White};
+	FLinearColor AppliedLiveClothColor = FLinearColor(0.0f,0.0f,0.0f,0.0f);
 	/** The live colour measure (UAcCharacterPresentationDomain::GetRuntimeColorRevision) and tint switch the tints were
 	 *  last worked out from: the measure moves only when the creature's composition does, so the tint is not redone
 	 *  every frame. */

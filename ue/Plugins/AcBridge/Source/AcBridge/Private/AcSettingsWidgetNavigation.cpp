@@ -7,6 +7,7 @@
 #include "AcSettingsModel.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Components/HorizontalBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Kit/AcUiSlider.h"
@@ -352,9 +353,12 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("AudioFidelity") || SettingId == TEXT("WorldTooltipAnchor") ||
 		SettingId == TEXT("ExamineSpellDescriptions") || SettingId == TEXT("FloatingCombatText") ||
 		SettingId == TEXT("NameplateVisibility") || SettingId == TEXT("NameplateEstimatedEffects") ||
-		SettingId == TEXT("OriginalViewChatFontSize"))
+		SettingId == TEXT("OriginalViewChatFontSize") || SettingId == TEXT("AcuiGround"))
 	{
-		if (TObjectPtr<UAcUiStepper>* Choice = ChoiceSteppers.Find(SettingId); Choice != nullptr && *Choice != nullptr)
+		// #8689: Background Color only while its row shows (ACUI is the theme); else the page's fallback runs.
+		const bool bHiddenRow = SettingId == TEXT("AcuiGround") && (!AcuiGroundRow || !AcuiGroundRow->IsVisible());
+		if (TObjectPtr<UAcUiStepper>* Choice = ChoiceSteppers.Find(SettingId);
+			!bHiddenRow && Choice != nullptr && *Choice != nullptr)
 		{
 			Target = (*Choice)->GetIncreaseButton();
 		}

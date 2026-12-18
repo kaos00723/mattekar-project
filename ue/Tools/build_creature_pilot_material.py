@@ -70,8 +70,21 @@ return lerp(Base, Face.rgb, saturate(Face.a));"""
 # breathes in its own phase, from where it stands, so a group does not pulse in step. Depth 0 (the default) is steady.
 FACE_GLOW = """float4 Map = EmissiveMap.SampleGrad(EmissiveMapSampler, Uv, ddx(Uv), ddy(Uv));
 float Phase = frac(dot(Where, float3(0.000123, 0.000157, 0.000091)));
-float Breath = 0.5 - 0.5 * cos(6.2831853 * (Time / max(Period, 0.001) + Phase));
-float3 Glow = Map.rgb * (1.0 - saturate(Depth) * saturate(1.0 - Map.a) * Breath);
+float Wave = (WaveSpeed > 0.001) ? (Position.z * 0.0085 * WaveSpeed) : 0.0;
+float Cycle = frac(Time / max(Period, 0.001) + Phase - Wave);
+float Breath = 0.5 - 0.5 * cos(6.2831853 * Cycle);
+if (WaveSpeed > 0.001) {
+    Breath = pow(Breath, 1.35);
+}
+float3 BaseGlow = Map.rgb;
+if (TintClothOn > 0.5 && LiveCloth.a > 0.5) {
+    float Peak = max(BaseGlow.r, max(BaseGlow.g, BaseGlow.b));
+    float Mid = min(BaseGlow.r, max(BaseGlow.g, BaseGlow.b));
+    float Hot = saturate((Mid / max(Peak, 0.0001) - 0.04) / 0.28);
+    float3 CoreCol = saturate(LiveCloth.rgb + float3(0.45, 0.42, 0.14));
+    BaseGlow = lerp(LiveCloth.rgb, CoreCol, Hot * 0.62) * Peak;
+}
+float3 Glow = BaseGlow * (1.0 - saturate(Depth) * saturate(1.0 - Map.a) * Breath);
 float2 F = (Uv - Rect.xy) / max(Rect.zw - Rect.xy, 1e-6);
 float Count = max(Tiles.y, 1);
 float2 Footprint = float2(F.x, (F.y + Tiles.x) / Count);
@@ -81,6 +94,24 @@ float2 Dy = ddy(Footprint);
 float2 T = float2(F.x, (saturate(F.y) + Tiles.x) / Count);
 float4 Face = FaceGlowMap.SampleGrad(FaceGlowMapSampler, T, Dx, Dy);
 return lerp(Glow, Face.rgb, saturate(Face.a));"""
+
+# Wet ichor/slime coat (fx-6): slow downward-scrolling wet rivulets in pre-skinned local space where wet.png
+# (WetMask) is painted, so it moves cleanly with skeletal limbs and never breaks across UV seams. Returns
+# (BendLocal.xyz, WetCover). Branch-skipped at zero GPU cost when WetStrength <= 0 or WetMask == 0.
+WET_FLOW = """float W = saturate(Mask) * saturate(Strength);
+[branch] if (W <= 0.001) return float4(0, 0, 0, 0);
+float Flow = Time * max(FlowSpeed, 0.0) * 16.0;
+float3 P = Position * float3(0.32, 0.32, 0.14);
+float S1 = sin(P.x * 2.1 + P.y * 1.7 + sin(P.z * 0.9 + Flow * 0.25));
+float S2 = sin(P.x * 3.7 - P.y * 2.9 + cos(P.z * 1.3 + Flow * 0.18));
+float Streak = saturate(0.5 + 0.5 * S1 * S2);
+float DropPhase = P.z * 1.8 + Flow * 0.35 + S1 * 1.4;
+float DropWave = 0.5 + 0.5 * sin(DropPhase);
+float Rivulet = saturate(Streak * (0.45 + 0.55 * pow(DropWave, 2.2)));
+float dZ = cos(DropPhase) * 1.8 * Streak;
+float dXY = cos(P.x * 2.1 + P.y * 1.7) * 1.4;
+float3 Bend = float3(dXY, -dXY * 0.7, dZ) * (0.14 * W);
+return float4(Bend, W * (0.55 + 0.45 * Rivulet));"""
 
 # The markings' glow (fx.json marking_glow, here MarkingsGlow): the mark's own colour where it covers the skin,
 # at a fixed on-screen brightness (the caller compensates exposure, as for EmissiveMap), so tattoos that read as
@@ -315,7 +346,7 @@ def texture_object(material, name, x, y):
     return texture
 
 
-def emissive(material, base, face_inputs, base_output=''):
+def emissive(material, base, face_inputs, pre_pos, base_output=''):
     """A Remastered item part standing in for a luminous retail surface glows in its own colour
     (AcItemReplacement sets GlowScale from the retail surface; 0 everywhere else). A creature's
     optional emissive.png (EmissiveMap: its glowing eyes) glows at a fixed on-screen brightness,
@@ -326,6 +357,9 @@ def emissive(material, base, face_inputs, base_output=''):
     wire(base, base_output, surface, 'A')
     wire(glow, '', surface, 'B')
     coordinates = node(material, unreal.MaterialExpressionTextureCoordinate, -900, 940)
+    live_cloth = node(material, unreal.MaterialExpressionVectorParameter, -900, 1480)
+    live_cloth.set_editor_property('parameter_name', 'LiveClothColor')
+    live_cloth.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 0))
     sample = custom(material, 'CreatureGlow', FACE_GLOW, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
                     {'EmissiveMap': texture_object(material, 'EmissiveMap', -900, 1020),
                      'FaceGlowMap': texture_object(material, 'FaceGlowMap', -900, 1100), 'Uv': coordinates,
@@ -333,6 +367,10 @@ def emissive(material, base, face_inputs, base_output=''):
                      'Where': node(material, unreal.MaterialExpressionObjectPositionWS, -900, 1240),
                      'Period': scalar(material, 'GlowPulsePeriod', 4.0, -900, 1300),
                      'Depth': scalar(material, 'GlowPulseDepth', 0.0, -900, 1360),
+                     'Position': pre_pos,
+                     'WaveSpeed': scalar(material, 'GlowWaveSpeed', 0.0, -900, 1420),
+                     'TintClothOn': scalar(material, 'EmissiveTintCloth', 0.0, -900, 1540),
+                     'LiveCloth': (live_cloth, 'RGBA'),
                      **face_inputs}, -650, 940)
     strength = scalar(material, 'EmissiveStrength', 1.0, -420, 1000)
     scaled = node(material, unreal.MaterialExpressionMultiply, -220, 940)
@@ -479,7 +517,7 @@ def interpolated(material, kind, x, y):
     return carried
 
 
-def mail(material, samples, facing, colour):
+def mail(material, samples, facing, colour, pre_pos, pre_nrm):
     """The shared mail (MAIL_RINGS) over the authored surface (colour: the recoloured base colour): returns (base
     colour, normal, roughness, metallic) expressions, each the authored one where MailMask is black."""
     coordinates = node(material, unreal.MaterialExpressionTextureCoordinate, -900, 1900)
@@ -491,8 +529,8 @@ def mail(material, samples, facing, colour):
     wire(coordinates, '', mask, 'UVs')
     rings = custom(material, 'MailRings', MAIL_RINGS, unreal.CustomMaterialOutputType.CMOT_FLOAT4, {
         'Mask': (mask, 'R'),
-        'Position': interpolated(material, unreal.MaterialExpressionPreSkinnedPosition, -420, 2000),
-        'Normal': interpolated(material, unreal.MaterialExpressionPreSkinnedNormal, -420, 2060),
+        'Position': pre_pos,
+        'Normal': pre_nrm,
         'Pitch_': scalar(material, 'MailPitchCm', 1.1, -420, 2120)}, -40, 1960)
     bend_local = node(material, unreal.MaterialExpressionComponentMask, 160, 1960)
     for channel, keep in zip('rgba', (True, True, True, False)):
@@ -520,6 +558,64 @@ float C = saturate(Rings.w);
     metallic = custom(material, 'MailMetallic', blend % 'return lerp(Metal, 0.9 * C, M);',
                       unreal.CustomMaterialOutputType.CMOT_FLOAT1, inputs, 560, 2140)
     return base, normal, roughness, metallic
+
+
+def predator_surface(material, base, normal, roughness, coordinates, pre_pos):
+    """fx-6 biological surface response: opt-in dielectric specular + glossy chitin grazing Fresnel
+    (SurfaceSpecular) and glistening wet ichor coat with downward scrolling rivulets (WetMask + WetStrength).
+    All parameters default to 0, leaving existing creatures untouched (specular stays 0)."""
+    wet_mask = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -420, 2320)
+    wet_mask.set_editor_property('parameter_name', 'WetMask')
+    wet_mask.set_editor_property('texture', data_texture('T_CreaturePilotMailDefault', (0, 0, 0, 255)))
+    wet_mask.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    wire(coordinates, '', wet_mask, 'UVs')
+    wet_strength = scalar(material, 'WetStrength', 0.0, -420, 2420)
+    wet_flow_speed = scalar(material, 'WetFlowSpeed', 0.0, -420, 2480)
+    wet_darkening = scalar(material, 'WetDarkening', 0.0, -420, 2540)
+    surface_spec = scalar(material, 'SurfaceSpecular', 0.0, -420, 2600)
+    flow = custom(material, 'WetFlow', WET_FLOW, unreal.CustomMaterialOutputType.CMOT_FLOAT4, {
+        'Mask': (wet_mask, 'R'),
+        'Strength': wet_strength,
+        'FlowSpeed': wet_flow_speed,
+        'Position': pre_pos,
+        'Time': node(material, unreal.MaterialExpressionTime, -420, 2660)}, -40, 2380)
+    bend_local = node(material, unreal.MaterialExpressionComponentMask, 160, 2380)
+    for channel, keep in zip('rgba', (True, True, True, False)):
+        bend_local.set_editor_property(channel, keep)
+    wire(flow, '', bend_local, '')
+    bend_world = node(material, unreal.MaterialExpressionTransform, 340, 2380)
+    bend_world.set_editor_property('transform_source_type', unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
+    bend_world.set_editor_property('transform_type', unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    wire(bend_local, '', bend_world, '')
+    cam_vec = node(material, unreal.MaterialExpressionCameraVectorWS, 340, 2480)
+    inputs = {'Base': base, 'Facing': normal, 'Bend': bend_world, 'Flow': flow,
+              'Mask': (wet_mask, 'R'), 'Strength': wet_strength, 'Darkening': wet_darkening,
+              'Rough': roughness, 'SurfaceSpec': surface_spec, 'CamVec': cam_vec}
+    out_base = custom(
+        material, 'WetBase',
+        'float C = saturate(Flow.w);'
+        'float3 Dark = Base * (1.0 - saturate(Darkening) * C);'
+        'float Gloss = pow(saturate(1.0 - Rough), 2.2);'
+        'float Rim = pow(1.0 - saturate(dot(normalize(Facing), normalize(CamVec))), 3.8) * saturate(SurfaceSpec) * Gloss;'
+        'return Dark + (Dark * 0.55 + float3(0.06, 0.04, 0.04)) * (Rim * 0.45);',
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs, 560, 2300)
+    out_normal = custom(
+        material, 'WetNormal',
+        'return normalize(Facing + Bend);',
+        unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs, 560, 2380)
+    out_rough = custom(
+        material, 'WetRoughness',
+        'float W = saturate(Mask) * saturate(Strength);'
+        'float C = saturate(Flow.w);'
+        'return lerp(Rough, lerp(0.09, 0.03, C), W);',
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1, inputs, 560, 2460)
+    out_spec = custom(
+        material, 'SurfaceSpecularOut',
+        'float C = saturate(Flow.w);'
+        'float BaseSpec = saturate(SurfaceSpec) * lerp(1.0, 0.22, saturate(Rough));'
+        'return saturate(lerp(BaseSpec, 0.90, C));',
+        unreal.CustomMaterialOutputType.CMOT_FLOAT1, inputs, 560, 2540)
+    return out_base, out_normal, out_rough, out_spec
 
 
 def build_saliva():
@@ -560,6 +656,66 @@ def build_saliva():
     print('CREATURE_SALIVA_READY ' + material.get_path_name())
 
 
+def build_acid_drool():
+    """M_CreatureAcidDrool: corrosive bile-green Olthoi acid for fx-6 drool_style='acid' (AcCreaturePilotDrool),
+    matching weapon-acid's M_AcWeaponAcidDrop look: murky dark-green core, bright sickly yellow-green wet rim,
+    crisp wet specular highlight, and a restrained exposure-compensated rim glow so it reads in dark hives too."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureAcidDrool')
+    if material is None:
+        material = tools.create_asset('M_CreatureAcidDrool', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
+        quiet(material, 'translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        fresnel = node(material, unreal.MaterialExpressionFresnel, -620, 120)
+        fresnel.set_editor_property('exponent', 2.0)
+        core = node(material, unreal.MaterialExpressionConstant3Vector, -620, -80)
+        core.set_editor_property('constant', unreal.LinearColor(0.08, 0.24, 0.02, 1))
+        rim = node(material, unreal.MaterialExpressionConstant3Vector, -620, 20)
+        rim.set_editor_property('constant', unreal.LinearColor(0.58, 0.92, 0.10, 1))
+        colour = node(material, unreal.MaterialExpressionLinearInterpolate, -320, -20)
+        wire(core, '', colour, 'A')
+        wire(rim, '', colour, 'B')
+        wire(fresnel, '', colour, 'Alpha')
+        opacity = node(material, unreal.MaterialExpressionLinearInterpolate, -320, 180)
+        for value, pin in ((0.72, 'A'), (0.98, 'B')):
+            constant = node(material, unreal.MaterialExpressionConstant, -520, 150 if pin == 'A' else 230)
+            constant.set_editor_property('r', value)
+            wire(constant, '', opacity, pin)
+        wire(fresnel, '', opacity, 'Alpha')
+        roughness = node(material, unreal.MaterialExpressionConstant, -320, 320)
+        roughness.set_editor_property('r', 0.05)
+        specular = node(material, unreal.MaterialExpressionConstant, -320, 400)
+        specular.set_editor_property('r', 0.95)
+        # Subtle exposure-compensated rim glow matching M_AcWeaponAcidDrop so acid reads in dark Olthoi hives.
+        glow_scale = node(material, unreal.MaterialExpressionConstant, -520, 480)
+        glow_scale.set_editor_property('r', 0.55)
+        glow_rgb = node(material, unreal.MaterialExpressionMultiply, -320, 480)
+        wire(colour, '', glow_rgb, 'A')
+        wire(glow_scale, '', glow_rgb, 'B')
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, -320, 560)
+        emissive_out = node(material, unreal.MaterialExpressionMultiply, -120, 500)
+        wire(glow_rgb, '', emissive_out, 'A')
+        wire(exposure, '', emissive_out, 'B')
+        for source, prop in ((colour, unreal.MaterialProperty.MP_BASE_COLOR),
+                             (opacity, unreal.MaterialProperty.MP_OPACITY),
+                             (roughness, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (specular, unreal.MaterialProperty.MP_SPECULAR),
+                             (emissive_out, unreal.MaterialProperty.MP_EMISSIVE_COLOR)):
+            if not edit.connect_material_property(source, '', prop):
+                raise RuntimeError('Failed acid drool connection')
+    if graph.errors:
+        raise RuntimeError('Acid drool material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureAcidDrool')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_ACID_DROOL_READY ' + material.get_path_name())
+
+
 def build():
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     edit = unreal.MaterialEditingLibrary
@@ -576,29 +732,27 @@ def build():
         quiet(material, 'two_sided', True)
         quiet(material, 'tangent_space_normal', False)
         samples, facing, coordinates, colour = authored_pbr_graph(material, neutral)
+        pre_pos = interpolated(material, unreal.MaterialExpressionPreSkinnedPosition, -420, 2000)
+        pre_nrm = interpolated(material, unreal.MaterialExpressionPreSkinnedNormal, -420, 2060)
         colour, face_inputs = face(material, colour, coordinates)
-        mail_base, mail_normal, mail_roughness, mail_metallic = mail(material, samples, facing, colour)
+        mail_base, mail_normal, mail_roughness, mail_metallic = mail(material, samples, facing, colour, pre_pos, pre_nrm)
         mask = region_mask(material, coordinates)
         tinted, marks_glow = markings(material, region_tints(material, mail_base, mask, base_output=''), colour, mask,
                                       coordinates)
-        if not edit.connect_material_property(tinted, '', unreal.MaterialProperty.MP_BASE_COLOR):
+        final_base, final_normal, final_roughness, final_specular = predator_surface(
+            material, tinted, mail_normal, mail_roughness, coordinates, pre_pos)
+        if not edit.connect_material_property(final_base, '', unreal.MaterialProperty.MP_BASE_COLOR):
             raise RuntimeError('Failed base colour connection')
-        for source, prop in ((mail_roughness, unreal.MaterialProperty.MP_ROUGHNESS),
-                             (mail_metallic, unreal.MaterialProperty.MP_METALLIC)):
+        for source, prop in ((final_roughness, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (mail_metallic, unreal.MaterialProperty.MP_METALLIC),
+                             (final_specular, unreal.MaterialProperty.MP_SPECULAR)):
             if not edit.connect_material_property(source, '', prop):
                 raise RuntimeError('Failed material property: ' + str(prop))
-        # Preserve the accepted runtime material's nonmetal specular response. UE's
-        # default 0.5 adds a pale sheen absent from the surrounding runtime surfaces.
-        # The source metallic map still controls the separate metallic reflection.
-        specular = node(material, unreal.MaterialExpressionConstant, -220, 760)
-        specular.set_editor_property('r', 0.0)
-        if not edit.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR):
-            raise RuntimeError('Failed specular connection')
-        if not edit.connect_material_property(mail_normal, '', unreal.MaterialProperty.MP_NORMAL):
+        if not edit.connect_material_property(final_normal, '', unreal.MaterialProperty.MP_NORMAL):
             raise RuntimeError('Failed tangent normal connection')
         glow = node(material, unreal.MaterialExpressionAdd, 440, 1000)
-        wire(emissive(material, colour, face_inputs), '', glow, 'A')
-        wire(occupant_ambient(material, tinted), '', glow, 'B')
+        wire(emissive(material, colour, face_inputs, pre_pos), '', glow, 'A')
+        wire(occupant_ambient(material, final_base), '', glow, 'B')
         lit = node(material, unreal.MaterialExpressionAdd, 600, 1060)
         wire(glow, '', lit, 'A')
         wire(marks_glow, '', lit, 'B')
@@ -717,3 +871,4 @@ if __name__ == '__main__':
     build_dissolve()
     build_translucent()
     build_saliva()
+    build_acid_drool()

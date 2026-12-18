@@ -147,6 +147,7 @@ struct FAcBridgeInputTestAccess
 	{
 		Input.BuildDecalBindings(Keymap);
 	}
+	static uint32 HeldButtons(const UAcBridgeInput& Input) { return Input.ButtonMask; }
 	static uint32 DecalMovement(const UAcBridgeInput& Input) { return Input.DecalButtonMask; }
 	static uint32 PublishDecalMovement(UAcBridgeInput& Input) { return Input.TakeDecalMovementButtons(); }
 	static bool DecalAttack(const UAcBridgeInput& Input) { return Input.bDecalAttackHeld; }

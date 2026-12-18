@@ -127,6 +127,9 @@ bool FAcOriginalViewRetailKeysTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("its keys are live"), Input->AreOriginalViewBindingsActive());
 	TestTrue(TEXT("Original View installs the profile's bindings"), Live().Equals(ExpectedOriginalView));
 	TestEqual(TEXT("factory 0 creates a shortcut"), ActionOn(Factory, EKeys::Zero), FName(TEXT("item_shortcut.create")));
+	// #8410: the player presets walk on either Shift; retail's factory map only on LeftShift.
+	TestEqual(TEXT("factory LeftShift walks"), ActionOn(Factory, EKeys::LeftShift), FName(TEXT("move.run")));
+	TestEqual(TEXT("factory RightShift does not"), ActionOn(Factory, EKeys::RightShift), FName());
 	TestEqual(TEXT("factory Ctrl+0 creates a shortcut"), ActionOn(Factory, EKeys::Zero, false, true),
 		FName(TEXT("item_shortcut.create")));
 	const auto ExpectFactory = [this, &Factory]()

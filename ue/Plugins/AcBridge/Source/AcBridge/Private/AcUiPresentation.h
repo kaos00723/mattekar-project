@@ -24,6 +24,8 @@ namespace AcUiPresentation
 		bool bHighContrast = false;
 		/** EAcUiStyle's value. */
 		uint8 Style = 0;
+		/** #8689: EAcUiGround's value (the ACUI theme's Background Color). */
+		uint8 Ground = 0;
 	};
 
 	bool IsHighContrast();

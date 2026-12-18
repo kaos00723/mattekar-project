@@ -754,6 +754,7 @@ void UAcSpellGroundDomain::PublishScour(UWorld* World, const FVector& Origin, do
 			Slot.RingInnerRatio = Record.RingInnerRatio;
 			Slot.RimStrength = FMath::Clamp(RimStrength * Refill * ClampedSeason, 0.0f, 1.0f);
 		}
+		AppendWeaponMeltSlots(Origin, Now, SeasonWeight, Limit);
 	}
 	AcSpellScour::UpdateBounds(PublishedScour);
 	const bool bHasLive = !PublishedScour.Slots.IsEmpty() && PublishedScour.BoundsRadius > 0.0f;

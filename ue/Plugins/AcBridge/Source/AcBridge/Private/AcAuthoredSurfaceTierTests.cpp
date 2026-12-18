@@ -3,6 +3,7 @@
 // refresh and the coverage debug override reach it), and tagged owner MIDs rebase on a tier change.
 
 #include "AcAssetLibrary.h"
+#include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcCanvasPavilion.h"
 #include "AcTownDecorationAssets.h"
@@ -509,7 +510,7 @@ bool FAcAuthoredSurfaceTierAsyncTest::RunTest(const FString&)
 	Streamer->SceneActors.FindOrAdd(0x49B8).Add(SnowActor);
 
 	constexpr uint64 SnowBindingKey = (static_cast<uint64>(0x49B8) << 32) | 1ULL;
-	FAcStaticSnowBinding& SnowBinding = Streamer->StaticSnowBindings.Add(SnowBindingKey);
+	FAcStaticSnowBinding& SnowBinding = Streamer->StaticSnow->Bindings.Add(SnowBindingKey);
 	SnowBinding.Component = SnowComponent;
 	SnowBinding.History = 0.75f;
 	SnowBinding.Mode = 1;

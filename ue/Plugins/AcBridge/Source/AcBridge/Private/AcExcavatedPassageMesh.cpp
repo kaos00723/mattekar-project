@@ -68,7 +68,10 @@ struct FPassageField
 	double OuterEnd = 500.;
 	AcExcavatedPassageMesh::ELowerFit LowerFit = AcExcavatedPassageMesh::ELowerFit::None;
 	FVector Downhill = FVector::ZeroVector;
+	uint32 CrownVariant = 0;
 
+	bool IsReducer() const { return LowerFit == AcExcavatedPassageMesh::ELowerFit::Reducer; }
+	bool IsAxial() const { return LowerFit == AcExcavatedPassageMesh::ELowerFit::Straight || IsReducer(); }
 	bool IsGrayElbow() const
 	{
 		using AcExcavatedPassageMesh::ELowerFit;
@@ -85,6 +88,7 @@ struct FPassageField
 
 	double Reach(const FVector& Point, double Fade) const;
 	void RoundJunction(FVector& Point, FVector& Normal) const;
+	FVector BrokenLintel(const FVector& Point) const;
 	FVector ExcavatedPoint(const FVector& Point) const;
 };
 }
@@ -100,6 +104,16 @@ double FPassageField::SocketWeight(const FVector& Point) const
 
 double FPassageField::Clearance(const FVector& Point) const
 {
+	if (IsReducer())
+	{
+		// The broad mouth, the taper and its two triangular side cells
+		// all sample this field at the same station in the tile.
+		const double Across = FMath::Abs(Point.X);
+		const double T = FMath::Clamp(.5 + Point.Y * .003, 0., 1.);
+		const double Bank = FMath::Lerp(BankClearance(Across, Point.Z, false), 500. / 3. - Across, T);
+		const double Vault = RoundedMinimum(Bank, 375. - 75. * T - Point.Z, 52. + 27. * T);
+		return RoundedMinimum(Vault, Point.Z, 39. - 15. * T);
+	}
 	const bool bStraight = LowerFit == AcExcavatedPassageMesh::ELowerFit::Straight;
 	if (bStraight || IsGrayElbow())
 	{
@@ -120,13 +134,20 @@ double FPassageField::Clearance(const FVector& Point) const
 double FPassageField::CrownHeight(const FVector& Point) const
 {
 	const double Across = Downhill.X * Point.Y - Downhill.Y * Point.X;
-	return FMath::Lerp(BedHeight(Point.Y, -Point.X), 211. + 9. * FMath::Sin(Across / 88.), SocketWeight(Point));
+	const double Bed = BedHeight(Point.Y, -Point.X);
+	if (IsReducer()) { return FMath::Lerp(Bed, 150., Ease(-166.67, 166.67, Point.Y)); }
+	return FMath::Lerp(Bed, 211. + 9. * FMath::Sin(Across / 88.), SocketWeight(Point));
 }
 
 double FPassageField::Reach(const FVector& Point, double Fade) const
 {
 	const double Along = FMath::Max(FMath::Abs(Point.X), FMath::Abs(Point.Y));
 	const double Native = Ease(0., Fade, 500. - Along);
+	if (IsReducer())
+	{
+		// Keep the full rectangle for a native door or a change of finish.
+		return FMath::Min(Native, Ease(0., Fade, 166.65 - Point.Y));
+	}
 	if (LowerFit == AcExcavatedPassageMesh::ELowerFit::ElbowToConnector)
 	{
 		return FMath::Min(Native, Ease(0., Fade, Point.X + 302.));
@@ -149,47 +170,108 @@ void FPassageField::RoundJunction(FVector& Point, FVector& Normal) const
 	// clearance field already resolves to the unmodified floor plane.
 	// A circular bank cuts behind the turn's flat outer facets. Keep some of their profile so the recess stays shallow.
 	const double Rounding = IsGrayElbow() ? .48 : 1.;
-	Point -= Rounding * Reach(Point, 80.) * Clearance(Point) * Gradient / FMath::Max(.1, Gradient.SizeSquared());
+	FVector Projection = Gradient;
+	if (IsReducer()) { Projection.Y = 0.; }
+	Point -= Rounding * Reach(Point, 80.) * Clearance(Point) * Projection / FMath::Max(.1, Projection.SizeSquared());
 	Normal = Gradient.GetSafeNormal(UE_SMALL_NUMBER, Normal);
+}
+
+// Broad pockets open into the rock, with a broken lip above each cut.
+// Use one continuous field through both walls and the arch. The floor and
+// outer rings stay pinned and the dressed walkable width never shrinks.
+static FVector PassageRelief(const FVector& P, double Bed, const FVector& Out, bool bStraight)
+{
+	const double Run = P.Y + .57 * P.X;
+	const double Fold = FMath::PerlinNoise2D(FVector2D(Run / 165., (P.Z + .6 * P.X) / 122.));
+	const double Break = FMath::PerlinNoise2D(FVector2D((P.X + .44 * P.Y) / 81., (P.Z - .63 * P.Y) / 68.));
+	const double Course = P.Z - 33. * Fold - 14. * Break;
+	const double Shelf = Bell((Course - 84. - 22. * FMath::Sin(Run / 98.)) / 37.) +
+		.82 * Bell((Course - Bed + 19.) / 22.);
+	const double Cut = FMath::Clamp(7. + 13. * Fold + 8. * Break + Shelf * (11. - 8. * Break), 0., 27.);
+	const double Wall = Ease(4., 51., P.Z) * Ease(375., 245., P.Z);
+	const double Ridge = Ease(-.24, .23, Fold + .55 * Break);
+	const double Vault = 9. + 25. * Ridge + 13. * Break + 10. * Fold;
+	// The junction and elbow vaults carry ceiling crystals at a surveyed
+	// height. Keep their roof near the mounts as it breaks into shelves.
+	const double Lift = bStraight ? Vault : 24. + .49 * Vault;
+	return Out * (Cut * Wall) + FVector::UpVector * (Lift * Ease(240., 375., P.Z));
+}
+
+// A bed of rock breaks across the mouth just inside its fixed outer ring.
+// Stay clear of the elbow's 302 cm join, the central crystal mounts and
+// the diagonal corners where the two arms would choose different axes.
+FVector FPassageField::BrokenLintel(const FVector& Point) const
+{
+	if (Point.Z <= 265.) { return FVector::ZeroVector; }
+	const bool bAlongX = FMath::Abs(Point.X) > FMath::Abs(Point.Y);
+	const double Station = bAlongX ? Point.X : Point.Y;
+	const double Along = FMath::Abs(Station);
+	const double Across = bAlongX ? Point.Y : Point.X;
+	if (Along <= 306. || Along >= 496. || FMath::Abs(Across) >= 280.) { return FVector::ZeroVector; }
+
+	const uint32 Arm = (CrownVariant + (bAlongX ? 0u : 1u) + (Station < 0. ? 2u : 0u)) & 3u;
+	// Stagger the breaks even where the opposite bay also has a ledge.
+	struct FCut
+	{
+		double Side;
+		double Tilt;
+		double BreakAt;
+		double Drop;
+	};
+	static constexpr FCut Cuts[] = {
+		{ 1.,  .14, -47., 63.},
+		{-1., -.23,  93., 51.},
+		{-1.,  .08, -90., 36.},
+		{ 1.,  .25,  26., 61.},
+	};
+	const FCut& Cut = Cuts[Arm];
+	const double Width = Cut.Side * Across;
+	const double Depth = Along - 405.;
+	// Tilt the leading edge and stagger the adjacent slab at a short fault.
+	const double Fault = Width + .38 * Depth - Cut.BreakAt;
+	const double Step = Ease(-17., 14., Fault);
+	const double Front = Depth + Cut.Tilt * Width - 27. * Step;
+	const double Band = Ease(-82., -13., Front) * Ease(64., 23., Front) *
+		Ease(306., 355., Along) * Ease(496., 465., Along) * Ease(280., 205., FMath::Abs(Across));
+	const double Face = Ease(-145., 92., Width) * (1. - .37 * Bell((Fault + 14.) / 22.));
+	const double Weight = Band * Face * Ease(265., 375., Point.Z);
+	const double Drop = Cut.Drop + 15. * Step;
+	const double Shoulder = 34. * Ease(60., 190., Width);
+	const FVector Lateral = bAlongX ? FVector::YAxisVector : FVector::XAxisVector;
+	return -Weight * (FVector::UpVector * Drop + Lateral * (Cut.Side * Shoulder));
 }
 
 // A continuous deformation, including across the original wall-course and roof boundaries.
 FVector FPassageField::ExcavatedPoint(const FVector& P) const
 {
-	const double X = P.Y, Y = -P.X, H = P.Z;
-	const double Bed = CrownHeight(P);
-	const double Relative = H - Bed;
-	const double Along = X < 0. ? Y : X - FMath::Abs(Y) + 165.;
-	const double Strike = (Along + 12. * FMath::Sin(H / 69.) + 17. * FMath::Sin(Along / 180.)) / 25.;
-	const double Joints = FMath::Pow(.5 + .5 * FMath::Cos(Strike), 5.);
-	const double Depth = 8. + (18. + 10. * FMath::Sin(Along / 136.)) * Joints * Ease(4., 48., H) * Ease(6., 54., -Relative) +
-	                     15. * Bell((Relative + 16.) / 19.) - 6. * Bell((Relative - 8.) / 25.);
-	// Offset into solid only. The running floor and the original outer socket stay pinned.
-	FVector Out = bBend ? FVector(1., 1., 0.).GetSafeNormal() * FMath::Sign(P.X + P.Y + 500.)
-	                          : FVector(P.X * Ease(-140., 220., X), P.Y < 0. ? -300. : P.Y, 0.).GetSafeNormal();
-	if (LowerFit == AcExcavatedPassageMesh::ELowerFit::Straight)
+	if (IsAxial())
 	{
-		Out = FVector::XAxisVector * FMath::Sign(P.X);
+		const FVector Out = FVector::XAxisVector * FMath::Sign(P.X);
+		return P + Reach(P, 137.) * PassageRelief(P, CrownHeight(P), Out, true) + BrokenLintel(P);
 	}
-	else if (IsGrayElbow())
+	const double Bed = CrownHeight(P);
+	// The running floor and the original outer socket stay pinned.
+	FVector Out = bBend ? FVector(1., 1., 0.).GetSafeNormal() * FMath::Sign(P.X + P.Y + 500.)
+	                          : FVector(P.X * Ease(-140., 220., P.Y), P.Y < 0. ? -300. : P.Y, 0.).GetSafeNormal();
+	if (IsGrayElbow())
 	{
 		const FVector Radial(FMath::Max(0., P.X + 302.), FMath::Min(0., P.Y - 302.), 0.);
 		Out = .62 * Radial.GetSafeNormal() * FMath::Sign(Radial.Size() - 302.);
 	}
-	const double Roof = 24. + 8. * FMath::Sin((X - Y) / 153.) + 17. * Ease(-20., 27., Y - .52 * X + 16. * FMath::Sin(X / 92.));
-	const double Wall = Ease(0., 39., H) * Ease(375., 200., H);
-	const double Ceiling = Ease(210., 375., H);
-	FVector Relief = Out * (Depth * Wall) + FVector::UpVector * (Roof * Ceiling);
+	FVector Relief = PassageRelief(P, Bed, Out, false);
 	const double Blend = SocketWeight(P);
 	if (Blend > 0.)
 	{
+		const double Relative = P.Z - Bed;
+		const double Wall = Ease(0., 39., P.Z) * Ease(375., 200., P.Z);
+		const double Ceiling = Ease(210., 375., P.Z);
 		const FVector Side(-Downhill.Y, Downhill.X, 0.);
 		const double Across = FVector::DotProduct(P, Side);
 		const double Ledge = 8. + 15. * Bell((Relative + 16.) / 22.);
 		const double Arch = 30. + 9. * FMath::Sin(Across / 105.);
 		Relief = FMath::Lerp(Relief, Side * FMath::Sign(Across) * (Ledge * Wall) + FVector::UpVector * (Arch * Ceiling), Blend);
 	}
-	return P + Reach(P, 112.) * Relief;
+	return P + Reach(P, 112.) * Relief + BrokenLintel(P);
 }
 
 namespace
@@ -261,7 +343,13 @@ static void AddPanel(FProcMeshSection& Section, const FPanel& Panel, const TArra
 		V.UV0 = FVector2D(Base.Y, -Base.X) / 100.;
 		const double Crown = Ease(-14., 15., V.Position.Z - Field.CrownHeight(V.Position));
 		const double Floor = !Field.bBend && Base.Z < 64. ? Ease(.28, .92, SurfaceNormal.Z) : (Panel.Normal.Z > .99 ? 1. : 0.);
-		V.Color = FColor(Field.bBend ? 255 : 0, FMath::RoundToInt(255. * Floor), Field.LowerFit == AcExcavatedPassageMesh::ELowerFit::Straight ? 192 : Field.IsFourWay() ? 128 : Field.IsGrayElbow() ? 64 : 0, FMath::RoundToInt(255. * Crown));
+		if (Field.IsReducer())
+		{
+			// Match the narrow run's wear track at the sill.
+			const double Scale = FMath::Lerp(1., 218. / (500. / 3.), Ease(-166.67, 166.67, Base.Y));
+			V.UV0 = FVector2D(FMath::Abs(Base.X) * Scale / 100., -32.);
+		}
+		V.Color = FColor(Field.bBend ? 255 : 0, FMath::RoundToInt(255. * Floor), Field.IsAxial() ? 192 : Field.IsFourWay() ? 128 : Field.IsGrayElbow() ? 64 : 0, FMath::RoundToInt(255. * Crown));
 		Section.SectionLocalBox += V.Position;
 		return Section.ProcVertexBuffer.Add(V);
 	};
@@ -288,12 +376,60 @@ static void AddPanel(FProcMeshSection& Section, const FPanel& Panel, const TArra
 
 // A broken flake with a blunt, off-centre crown and buried sides. All fragments
 // share the room draw and the cut-earth graph's gravel finish (UV.x > 20).
-static void AddStone(FProcMeshSection& Section, const FVector& Center, double Radius, FRandomStream Random)
+// Sweep the actual rim edges across the join. The two backs bury into the
+// neighbouring banks. Keep the walking surface within 1.5 cm of the tread.
+void AcExcavatedPassageMesh::JoinFittedEnd(FProcMeshSection& Section, const FVector& End)
 {
+	const FVector Axis = End.GetSafeNormal2D();
+	const int32 Indices = Section.ProcIndexBuffer.Num();
+	const auto OnRim = [&](const FProcMeshVertex& Vertex)
+	{
+		return Vertex.UV0.X < 20. && FMath::Abs(FVector::DotProduct(Vertex.Position - End, Axis)) < .02;
+	};
+	const auto Sample = [&](FProcMeshVertex Vertex, double Along, double Inset, double Tilt)
+	{
+		const FVector Offset = Vertex.Position - End;
+		const double Weight = Ease(0., 95., Offset.Z);
+		const double Scale = Inset * (1. + .09 * FMath::Sin((Offset.X + Offset.Y + Offset.Z) * .047));
+		const FVector Across(Offset.X / 245., Offset.Y / 245., 0.);
+		Vertex.Position += Axis * Along - Across * Scale * (.42 + .58 * Weight);
+		Vertex.Position.Z += FMath::Lerp(Inset * .045, -Scale * Ease(145., 310., Offset.Z), Weight);
+		Vertex.Normal = (Vertex.Normal + Axis * Tilt * Weight).GetSafeNormal();
+		Vertex.Tangent = FProcMeshTangent(FVector::VectorPlaneProject(Vertex.Tangent.TangentX, Vertex.Normal).GetSafeNormal(), false);
+		Section.SectionLocalBox += Vertex.Position;
+		return static_cast<uint32>(Section.ProcVertexBuffer.Add(Vertex));
+	};
+	for (int32 Triangle = 0; Triangle < Indices; Triangle += 3)
+	{
+		for (int32 Edge = 0; Edge < 3; ++Edge)
+		{
+			const FProcMeshVertex& First = Section.ProcVertexBuffer[Section.ProcIndexBuffer[Triangle + Edge]];
+			if (!OnRim(First)) { continue; }
+			const FProcMeshVertex A = First;
+			const FProcMeshVertex B = Section.ProcVertexBuffer[Section.ProcIndexBuffer[Triangle + (Edge + 1) % 3]];
+			if (!OnRim(B)) { continue; }
+			uint32 Left = Sample(A, -55., -12., -.7);
+			uint32 Right = Sample(B, -55., -12., -.7);
+			for (const FVector& Row : {FVector(-27., 12., -.62), FVector(-4., 29., -.1),
+				FVector(12., 26., .56), FVector(42., -22., .85)})
+			{
+				const uint32 NextLeft = Sample(A, Row.X, Row.Y, Row.Z);
+				const uint32 NextRight = Sample(B, Row.X, Row.Y, Row.Z);
+				Section.ProcIndexBuffer.Append({Right, Left, NextLeft, Right, NextLeft, NextRight});
+				Left = NextLeft;
+				Right = NextRight;
+			}
+		}
+	}
+}
+
+void AcExcavatedPassageMesh::AddStone(FProcMeshSection& Section, const FVector& Center, double Radius, uint32 Seed, bool bShale)
+{
+	FRandomStream Random(Seed);
 	const int32 Sides = Random.RandRange(5, 7);
 	const double Yaw = Random.FRandRange(0.f, 2.f * PI);
 	const double Breadth = Random.FRandRange(.43f, .86f);
-	const double Height = Radius * Random.FRandRange(.42f, .90f);
+	const double Height = Radius * (bShale ? Random.FRandRange(.17f, .52f) : Random.FRandRange(.42f, .90f));
 	const FVector Long(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.);
 	const FVector Short(-Long.Y, Long.X, 0.);
 	const FVector CrownOffset = Long * Radius * Random.FRandRange(-.23f, .23f);
@@ -305,7 +441,9 @@ static void AddStone(FProcMeshSection& Section, const FVector& Center, double Ra
 		Vertex.Normal = Normal.GetSafeNormal();
 		Vertex.Tangent = FProcMeshTangent(FVector::VectorPlaneProject(Long, Vertex.Normal).GetSafeNormal(), false);
 		Vertex.Color = FColor(0, 0, 0, 0);
-		Vertex.UV0 = FVector2D(24., 0.);
+		// The chamber's cross-track distance can exceed 24 m. Reserve its
+		// negative range for shale and carry the fragment's height in metres.
+		Vertex.UV0 = bShale ? FVector2D(-1., Offset.Z / 100.) : FVector2D(24., 0.);
 		Section.SectionLocalBox += Vertex.Position;
 	};
 	for (int32 Side = 0; Side < Sides; ++Side)
@@ -325,7 +463,177 @@ static void AddStone(FProcMeshSection& Section, const FVector& Center, double Ra
 	}
 }
 
-static void AddWallFall(TArray<FProcMeshSection>& Levels, const FPanel& Panel, const FPassageField& Field)
+// Ring order runs counterclockwise around the growing axis. Keep the rock
+// and its smaller inclusions in the bank's existing draw at every distance.
+static void AddBankVertex(FProcMeshSection& Section, const FVector& Point, const FVector& Normal, double Finish, double Exposure)
+{
+	FProcMeshVertex& Vertex = Section.ProcVertexBuffer.AddDefaulted_GetRef();
+	Vertex.Position = Point;
+	Vertex.Normal = Normal.GetSafeNormal();
+	const FVector Axis = FMath::Abs(Vertex.Normal.Z) < .9 ? FVector::UpVector : FVector::XAxisVector;
+	Vertex.Tangent = FProcMeshTangent(FVector::CrossProduct(Axis, Vertex.Normal).GetSafeNormal(), false);
+	Vertex.Color = FColor(0, 0, 0, 0);
+	Vertex.UV0 = FVector2D(Finish, Exposure);
+	Section.SectionLocalBox += Point;
+}
+
+static void JoinBankRings(FProcMeshSection& Section, uint32 Sides)
+{
+	const uint32 Start = Section.ProcVertexBuffer.Num() - 2 * Sides;
+	for (uint32 Side = 0; Side < Sides; ++Side)
+	{
+		const uint32 A = Start + Side;
+		const uint32 B = Start + (Side + 1) % Sides;
+		Section.ProcIndexBuffer.Append({A, A + Sides, B, B, A + Sides, B + Sides});
+	}
+}
+
+// A split bed dipping out of the bank. The skirt goes below the floor and
+// the back half disappears into the cut. Chip the upper rim along the dip.
+static void AddShelf(FProcMeshSection& Section, const FVector& Base, const FVector& Inward,
+	double Span, double Depth, double Height, uint32 Seed)
+{
+	FRandomStream Random(Seed);
+	const FVector Along = FVector::CrossProduct(Inward, FVector::UpVector);
+	const double Tilt = Random.FRandRange(-.57f, .57f);
+	const double Dip = Random.FRandRange(.42f, .81f);
+	const FVector Top = (FVector::UpVector + Inward * (Dip * Height / Depth) - Along * (Tilt * Height / Span)).GetSafeNormal();
+	constexpr uint32 Sides = 12;
+	FVector Rim[Sides];
+	for (uint32 Side = 0; Side < Sides; ++Side)
+	{
+		const double Angle = 2. * PI * (Side + Random.FRandRange(-.24f, .24f)) / Sides;
+		const double X = FMath::Cos(Angle) * Random.FRandRange(.72f, 1.f);
+		const double Y = FMath::Sin(Angle) * Random.FRandRange(.55f, 1.f);
+		Rim[Side] = Along * (Span * X) + Inward * (Depth * Y) +
+			FVector::UpVector * FMath::Max(4., Height * (1. + Tilt * X - Dip * Y + Random.FRandRange(-.22f, .13f)));
+	}
+	for (int32 Row = 0; Row < 4; ++Row)
+	{
+		for (uint32 Side = 0; Side < Sides; ++Side)
+		{
+			const FVector Radial = Rim[Side].GetSafeNormal2D();
+			const FVector Edge = Rim[(Side + 1) % Sides] - Rim[Side];
+			const FVector Face = FVector::CrossProduct(Edge, FVector::UpVector).GetSafeNormal();
+			const FVector Lip = Base + Rim[Side];
+			if (Row == 0)
+			{
+				AddBankVertex(Section, Base + FVector(Rim[Side].X, Rim[Side].Y, -5.) + Radial * 4., Face, 26., 0.);
+			}
+			else if (Row == 1)
+			{
+				AddBankVertex(Section, Lip - FVector::UpVector * (.51 * Rim[Side].Z) - Radial * Random.FRandRange(-3.f, 2.f), Face, 26., .4);
+			}
+			else if (Row == 2)
+			{
+				AddBankVertex(Section, Lip - FVector::UpVector * 1.4, Face + Top * .19, 26., .77);
+			}
+			else
+			{
+				AddBankVertex(Section, Lip - Radial * Random.FRandRange(.6f, 3.f), Top + Face * .45, 26., 1.);
+			}
+		}
+		if (Row > 0) { JoinBankRings(Section, Sides); }
+	}
+	const uint32 Center = Section.ProcVertexBuffer.Num();
+	AddBankVertex(Section, Base + FVector::UpVector * Height, Top, 26., 1.);
+	for (uint32 Side = 0; Side < Sides; ++Side)
+	{
+		Section.ProcIndexBuffer.Append({Center, Center - Sides + (Side + 1) % Sides, Center - Sides + Side});
+	}
+}
+
+static void AddScree(TArray<FProcMeshSection>& Levels, const FPassageField& Field, FVector Center, double Radius, uint32 Seed)
+{
+	if (Center.GetAbsMax() + Radius >= Field.OuterEnd - 1.) { return; }
+	FVector Normal = FVector::UpVector;
+	Field.RoundJunction(Center, Normal);
+	Center = Field.ExcavatedPoint(Center);
+	for (int32 Level = 0; Level < Levels.Num(); ++Level)
+	{
+		if (Level == 0 || Radius >= 2. + Level)
+		{
+			AcExcavatedPassageMesh::AddStone(Levels[Level], Center, Radius, Seed, false);
+		}
+	}
+}
+
+// Trace a tapered root from beneath the lip into the sediment. Both ends
+// are buried. Match the same rounded ground used to seat the rock chips.
+static void AddBankRoot(FProcMeshSection& Section, const FPassageField& Field, const FVector& Base,
+	const FVector& Lateral, const FVector& Inward, double Span, double Depth, uint32 Seed)
+{
+	FRandomStream Random(Seed);
+	constexpr int32 Steps = 11;
+	constexpr uint32 Sides = 5;
+	FVector Path[Steps];
+	for (int32 Index = 0; Index < Steps; ++Index)
+	{
+		const double T = static_cast<double>(Index) / (Steps - 1);
+		const double Run = Span * (.28 + .62 * T);
+		const double Across = FMath::Lerp(Depth * .42, 47., T) + 4. * FMath::Sin(T * 9.) + Random.FRandRange(-1.7f, 1.7f);
+		FVector Point = Base + Lateral * Run + Inward * Across;
+		FVector Normal = FVector::UpVector;
+		Field.RoundJunction(Point, Normal);
+		Path[Index] = Field.ExcavatedPoint(Point) + FVector::UpVector *
+			(5. * Ease(.6, .13, T) + 1.2 * FMath::Sin(T * 16.) - 4. * Ease(.78, 1., T));
+	}
+	for (int32 Index = 0; Index < Steps; ++Index)
+	{
+		const FVector Axis = (Path[FMath::Min(Index + 1, Steps - 1)] - Path[FMath::Max(Index - 1, 0)]).GetSafeNormal();
+		const FVector Side = FVector::CrossProduct(Axis, FVector::UpVector).GetSafeNormal();
+		const FVector Up = FVector::CrossProduct(Axis, Side);
+		const double Radius = FMath::Lerp(2.2, .34, static_cast<double>(Index) / (Steps - 1));
+		for (uint32 Point = 0; Point < Sides; ++Point)
+		{
+			const double Angle = 2. * PI * Point / Sides;
+			const FVector Normal = Side * FMath::Cos(Angle) + Up * FMath::Sin(Angle);
+			AddBankVertex(Section, Path[Index] + Normal * Radius, Normal, 27., .5 + .5 * Normal.Z);
+		}
+		if (Index > 0) { JoinBankRings(Section, Sides); }
+	}
+}
+
+static void AddRockfall(TArray<FProcMeshSection>& Levels, const FPassageField& Field, const FVector& A,
+	const FVector& Along, const FVector& Inward, double Length, FRandomStream& Random)
+{
+	for (double Run = Random.FRandRange(63.f, 129.f); Run < Length - 48.; Run += Random.FRandRange(146.f, 397.f))
+	{
+		const FVector Base = A + Along * Run;
+		const double Span = FMath::Min3<double>(Run - 6., Length - Run - 6., Random.FRandRange(27.f, 85.f));
+		const double Depth = Random.FRandRange(21.f, 37.f);
+		const double Height = Random.FRandRange(15.f, 31.f);
+		if (Base.GetAbsMax() + Span + Depth >= Field.OuterEnd) { continue; }
+		const uint32 Seed = Random.GetUnsignedInt();
+		const double Break = Random.FRand() < .5f ? -1. : 1.;
+		FRandomStream Fracture(Seed);
+		const FVector Split = Base + Inward * (Depth * .52) + Along * (Span * Break * .52);
+		const FVector Tilted = (Inward + Along * Fracture.FRandRange(-.76f, .76f)).GetSafeNormal();
+		const double SplitHeight = Height * Fracture.FRandRange(.41f, 1.04f);
+		if (Height > 22. && Span > 42. && Seed % 3 == 0 && Base.GetAbsMax() + Span + 54. < Field.OuterEnd)
+		{
+			AddBankRoot(Levels[0], Field, Base, Along * -Break, Inward, Span, Depth, Seed);
+		}
+		for (FProcMeshSection& Section : Levels)
+		{
+			AddShelf(Section, Base, Inward, Span, Depth, Height, Seed);
+			if (Span > 39. && Seed % 4 != 1)
+			{
+				AddShelf(Section, Split, Tilted, Span * .34, Depth * .51, SplitHeight, Seed ^ 0x715u);
+			}
+		}
+		for (int32 Index = 0; Index < 14; ++Index)
+		{
+			const double Station = Run + Break * Span * Random.FRandRange(-.39f, 1.26f);
+			const double Radius = Index < 4 ? Random.FRandRange(7.f, 13.f) : Random.FRandRange(1.8f, 5.5f);
+			if (Station < Radius || Station + Radius > Length) { continue; }
+			const double Offset = FMath::Min(51., Depth + Random.FRandRange(-4.f, 22.f));
+			AddScree(Levels, Field, A + Along * Station + Inward * Offset, Radius, Random.GetUnsignedInt());
+		}
+	}
+}
+
+static void AddWallFall(TArray<FProcMeshSection>& Levels, const FPanel& Panel, const FPassageField& Field, uint32 Variant)
 {
 	// Only real wall toes own rubble. A portal edge on a floor patch owns none.
 	const FVector Inward = Panel.Normal.GetSafeNormal2D();
@@ -335,39 +643,45 @@ static void AddWallFall(TArray<FProcMeshSection>& Levels, const FPanel& Panel, c
 		if (FMath::Abs(A.Z) > .1 || FMath::Abs(B.Z) > .1) { continue; }
 		const FVector Along = (B - A).GetSafeNormal();
 		const double Length = (B - A).Size();
-		FRandomStream Random(HashCombineFast(GetTypeHash(A), GetTypeHash(B)));
+		FRandomStream Random(HashCombineFast(HashCombineFast(GetTypeHash(A), GetTypeHash(B)), Variant));
+		if (!Field.IsReducer() || FMath::Max(A.Y, B.Y) < 0.)
+		{
+			AddRockfall(Levels, Field, A, Along, Inward, Length, Random);
+		}
 		for (double Run = Random.FRandRange(9.f, 23.f); Run < Length - 4.; Run += Random.FRandRange(40.f, 92.f))
 		{
 			const FVector Pocket = A + Along * Run;
 			const bool bLowerBank = Field.OuterEnd > 1000. && Pocket.GetAbsMax() > 1200.;
-			const int32 Count = Random.RandRange(4, bLowerBank ? 16 : 10);
+			const bool bStraight = Field.IsAxial();
+			// Leave quiet stretches between rock falls, retaining a scatter
+			// on short returns at a junction.
+			if ((bStraight || Length > 275.) && Random.FRand() < .36f)
+			{
+				continue;
+			}
+			const int32 Count = Random.RandRange(4, bLowerBank || bStraight ? 16 : 10);
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
 				const double Radius = Index == 0 ? Random.FRandRange(7.f, 13.f) : Random.FRandRange(2.3f, 6.8f);
 				const double Station = Run + Random.FRandRange(-21.f, 21.f);
 				if (Station < Radius || Station + Radius > Length) { continue; }
-				const double Offset = Index == 0 ? Random.FRandRange(2.f, 15.f) : Random.FRandRange(4.f, 40.f);
-				FVector Center = A + Along * Station + Inward * Offset;
-				if (FMath::Max(FMath::Abs(Center.X), FMath::Abs(Center.Y)) + Radius >= Field.OuterEnd - 1.) { continue; }
-				FVector Normal = FVector::UpVector;
-				Field.RoundJunction(Center, Normal);
-				Center = Field.ExcavatedPoint(Center);
-				const FRandomStream Shape(Random.GetUnsignedInt());
-				for (int32 Level = 0; Level < Levels.Num(); ++Level)
-				{
-					if (Level == 0 || Radius >= 2. + Level) { AddStone(Levels[Level], Center, Radius, Shape); }
-				}
+				const double Offset = Index == 0 ? Random.FRandRange(2.f, 15.f) : Random.FRandRange(4.f, bStraight ? 58.f : 40.f);
+				AddScree(Levels, Field, A + Along * Station + Inward * Offset, Radius, Random.GetUnsignedInt());
 			}
 		}
 	}
 }
 
-TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, bool bBend, const FTransform* BayFrame, bool bDescent, ELowerFit LowerFit)
+TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, bool bBend, const FTransform* BayFrame, bool bDescent,
+	ELowerFit LowerFit, uint32 RockfallVariant, uint32 CrownVariant)
 {
 	const FVector Downhill = LowerFit == ELowerFit::Ramp && BayFrame ? BayFrame->TransformVectorNoScale(FVector::YAxisVector) : -FVector::XAxisVector;
-	const FPassageField Field{bBend, BayFrame != nullptr, bDescent ? 1500. : (BayFrame ? 698. : 500.), LowerFit, Downhill};
+	const FPassageField Field{bBend, BayFrame != nullptr, bDescent ? 1500. : (BayFrame ? 698. : 500.), LowerFit, Downhill, CrownVariant};
 	constexpr double Grade = .6;
-	const bool bConnector = BayFrame && !BayFrame->Equals(FTransform::Identity);
+	// A freestanding grade uses the straight passage in its own level frame.
+	// Only grades extending a junction carry its relief over the top rim.
+	const FTransform& Frame = BayFrame ? *BayFrame : FTransform::Identity;
+	const bool bConnector = bDescent || !Frame.Equals(FTransform::Identity);
 	TArray<FPanel> Panels;
 	TArray<FVector> Corners;
 	for (const FAcEnvCellPatch& Patch : Cell.Patches)
@@ -380,7 +694,7 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, b
 			Panel.Normal.Y -= Grade * Panel.Normal.Z;
 			Panel.Normal.Normalize();
 		}
-		if (bConnector) { Panel.Normal = BayFrame->TransformVectorNoScale(Panel.Normal); }
+		if (bConnector) { Panel.Normal = Frame.TransformVectorNoScale(Panel.Normal); }
 		for (const FVector2D& UV : Patch.Outline)
 		{
 			FVector P = (Patch.Normal * Patch.Distance + Along * UV.X + Up * UV.Y) * FVector(100, -100, 100);
@@ -397,9 +711,14 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, b
 				// The surveyed floor corners differ by 2.9 mm at the common ring.
 				if (FMath::IsNearlyEqual(P.X, -500., .02) && FMath::Abs(P.Z) < .02 &&
 					FMath::IsNearlyEqual(FMath::Abs(P.Y), 230., .02)) { P.Y = FMath::Sign(P.Y) * 230.29; }
-				P = BayFrame->TransformPosition(P);
+				P = Frame.TransformPosition(P);
 			}
-			const FVector Snapped = P.GridSnap(.05);
+			FVector Snapped = P.GridSnap(.05);
+			if (Field.IsReducer() && FMath::IsNearlyEqual(P.Y, 166.67, .02))
+			{
+				Snapped.Y = 166.67;
+				if (FMath::IsNearlyEqual(FMath::Abs(P.X), 166.667, .02)) { Snapped.X = FMath::Sign(P.X) * 166.667; }
+			}
 			Panel.Corners.Add(Snapped);
 			Panel.Center += Snapped;
 			Corners.AddUnique(Snapped);
@@ -420,7 +739,7 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, b
 		{
 			AddPanel(Levels[Level], Panel, Ring, FMath::Max(1, FMath::CeilToInt(Radius / (24. * (1 << Level)))), Field);
 		}
-		if (!bBend && FMath::Abs(Panel.Normal.Z) < .4) { AddWallFall(Levels, Panel, Field); }
+		if (!bBend && FMath::Abs(Panel.Normal.Z) < .4) { AddWallFall(Levels, Panel, Field, RockfallVariant); }
 	}
 	if (bConnector)
 	{
@@ -429,15 +748,15 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, b
 			Level.SectionLocalBox.Init();
 			for (FProcMeshVertex& Vertex : Level.ProcVertexBuffer)
 			{
-				Vertex.Position = BayFrame->InverseTransformPosition(Vertex.Position);
-				Vertex.Normal = BayFrame->InverseTransformVectorNoScale(Vertex.Normal);
-				Vertex.Tangent.TangentX = BayFrame->InverseTransformVectorNoScale(Vertex.Tangent.TangentX);
+				Vertex.Position = Frame.InverseTransformPosition(Vertex.Position);
+				Vertex.Normal = Frame.InverseTransformVectorNoScale(Vertex.Normal);
+				Vertex.Tangent.TangentX = Frame.InverseTransformVectorNoScale(Vertex.Tangent.TangentX);
 				if (bDescent)
 				{
 					// Use the original panel station so displaced socket vertices still meet
 					// the level mouth. Loose fragments follow the grade at their own positions.
 					const FVector Base(-100. * Vertex.UV0.Y, 100. * Vertex.UV0.X, 0.);
-					const double Run = 500. + (Vertex.UV0.X > 20. ? Vertex.Position.Y : BayFrame->InverseTransformPosition(Base).Y);
+					const double Run = 500. + (Vertex.UV0.X > 20. ? Vertex.Position.Y : Frame.InverseTransformPosition(Base).Y);
 					Vertex.Position.Z -= Grade * Run;
 					const double Pitch = Grade * Ease(0., 50., Run) * Ease(0., 50., 1000. - Run);
 					Vertex.Normal.Y += Pitch * Vertex.Normal.Z;

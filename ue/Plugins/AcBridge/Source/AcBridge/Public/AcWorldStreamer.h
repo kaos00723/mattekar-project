@@ -542,6 +542,7 @@ private:
 	static constexpr float DefaultObjectWeatherResponseStrength = 0.95f;
 	friend class UAcSurfaceWeatherService;
 	friend class UAcWaterOwnershipService;
+	friend class UAcStaticSnowBindingService;
 	friend class FAcSandEntrance;
 	friend class FAcWorldStreamerBindingRetirementTest;
 	friend class FAcWorldStreamerWeatherPruningTest;
@@ -1072,12 +1073,9 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> VolcanicAshClutterMeshes;
 	bool bVolcanicAshClutterLoaded = false;
-	TMap<uint64, FAcStaticSnowBinding> StaticSnowBindings;
-	uint64 StaticSnowBindingsRevision = 1;
-	TSet<uint64> StaticSnowChangedKeys;
-	TSet<uint64> StaticSnowRemovedKeys;
-	uint64 StaticSnowDeltaBaseRevision = MAX_uint64;
-	uint64 NextStaticSnowStreamGeneration = 1;
+	/** The static-snow bindings and their delta stream (AcStaticSnowBindingService.h). */
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcStaticSnowBindingService> StaticSnow = nullptr;
 	static uint64 StaticSnowKey(uint32 LandblockWord, uint32 PlacementId)
 	{
 		return (static_cast<uint64>(LandblockWord) << 32) | PlacementId;
@@ -1090,7 +1088,6 @@ private:
 	void AddStaticSnowBinding(uint32 LandblockWord, uint32 PlacementId,
 		FAcStaticSnowBinding&& Binding);
 	void CommitStaticSnowBindings(TMap<uint64, FAcStaticSnowBinding>& Bindings);
-	void PublishStaticSnowBindingsChange();
 	uint64 AllocateStaticSnowStreamGeneration();
 	void RemoveStaticSnowBindings(uint32 LandblockWord,
 		EAcStaticSnowSpatialKindV1 SpatialKind);

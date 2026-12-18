@@ -3,6 +3,7 @@
 #include "AcUiPresentation.h"
 
 #include "AcBridgeLog.h"
+#include "AcInstallRelease.h"
 #include "AcTextStyle.h"
 #include "AcUiThemeFonts.h"
 #include "AcUiThemeLegibility.h"
@@ -13,11 +14,13 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -489,7 +492,10 @@ namespace
 		const TArray<FThemeField>& Fields = GetFields();
 		for (const TPair<FString, TSharedPtr<FJsonValue>>& GroupPair : Root->Values)
 		{
-			if (GroupPair.Key == TEXT("schema") || GroupPair.Key == TEXT("version"))
+			// #8689: `skin` names a style's authored art (read by the skin code, not as colours); `grounds` is picked
+			// before parsing (AcUiTheme::ApplyGround) and is never read as a group.
+			if (GroupPair.Key == TEXT("schema") || GroupPair.Key == TEXT("version") || GroupPair.Key == TEXT("skin")
+				|| GroupPair.Key == TEXT("grounds"))
 			{
 				continue;
 			}
@@ -592,8 +598,19 @@ namespace
 	TAutoConsoleVariable<int32> CVarUiStyle(
 		TEXT("ac.Ui.Style"),
 		-1,
-		TEXT("Forces the interface theme over the player's setting, repainted at once: 0 Mattekar, 2 Classic "
-			"(the saved setting's values; 1 reads as Mattekar). Negative (the default): the player's own theme (Settings > Interface)."),
+		TEXT("Forces the interface theme over the player's setting, repainted at once: 0 Mattekar, 2 Classic, "
+			"3 gvbz's ACUI while it is offered (ac.Ui.Acui) (the saved setting's values; 1 reads as Mattekar). "
+			"Negative (the default): the player's own theme (Settings > Interface)."),
+		FConsoleVariableDelegate::CreateStatic(&OnStyleChanged),
+		ECVF_Default);
+
+	/** #8689: the switch over the ACUI theme while it is test-channel only (remove it once ACUI ships on beta). */
+	TAutoConsoleVariable<int32> CVarUiAcui(
+		TEXT("ac.Ui.Acui"),
+		-1,
+		TEXT("Offers gvbz's ACUI interface theme (its card in the theme picker; a saved ACUI choice shows), repainted "
+			"at once: 0 off, 1 on. Negative (the default): on for the test channel and with no install (the editor, a "
+			"development build), off for beta and stable. Off, a saved ACUI choice shows as Mattekar and is kept."),
 		FConsoleVariableDelegate::CreateStatic(&OnStyleChanged),
 		ECVF_Default);
 
@@ -603,8 +620,17 @@ namespace
 		switch (Style)
 		{
 		case EAcUiStyle::Classic: return TEXT("classic");
+		case EAcUiStyle::Acui: return TEXT("acui");
 		default: return nullptr;
 		}
+	}
+
+	/** The install this process runs from, read once (the editor and a build run from the tree have none). */
+	const TOptional<FAcInstallRelease>& CurrentInstall()
+	{
+		static const TOptional<FAcInstallRelease> Release =
+			AcInstallRelease::Find(FPlatformProcess::ExecutablePath(), GIsEditor);
+		return Release;
 	}
 
 	/** ac.Ui.PanelOpacity, read by name: negative (the theme's own alpha) while it is not registered. */
@@ -897,6 +923,11 @@ namespace AcUiTheme
 				UE_LOG(LogAcUi, Warning, TEXT("Theme: %s not found; the style keeps the shipped colours"), *StyleLabel);
 				StyleJson.Reset();
 			}
+			else if (Style == EAcUiStyle::Acui)
+			{
+				// #8689: the player's Background Color over the style's own colours.
+				StyleJson = ApplyGround(StyleJson, GroundKey(GetGround()));
+			}
 		}
 		const TSharedRef<const FAcUiResolvedTheme> Theme = Resolve(ThemeJson, PaletteJson,
 			ThemeJson.IsEmpty() ? FString(BuiltInSource) : ThemeLabel, Overlays, StyleJson, StyleLabel);
@@ -948,12 +979,104 @@ namespace AcUiTheme
 		{
 			return {};
 		}
+		if (Forced == 3 && IsAcuiAvailable())
+		{
+			return EAcUiStyle::Acui;
+		}
 		return Forced == 2 ? EAcUiStyle::Classic : EAcUiStyle::Mattekar;
 	}
 
 	EAcUiStyle GetStyle()
 	{
 		return AcUiPresentation::GetUiStyle();
+	}
+
+	const TCHAR* GroundKey(EAcUiGround Ground)
+	{
+		switch (Ground)
+		{
+		case EAcUiGround::Grey: return TEXT("grey");
+		case EAcUiGround::SlateBlue: return TEXT("slateBlue");
+		case EAcUiGround::Oxblood: return TEXT("oxblood");
+		case EAcUiGround::Moss: return TEXT("moss");
+		case EAcUiGround::VioletDusk: return TEXT("violetDusk");
+		default: return TEXT("umber");
+		}
+	}
+
+	EAcUiGround GetGround()
+	{
+		return UMattekarPlayerSettings::Get()->GetAcuiGround();
+	}
+
+	bool IsAcuiOnByDefault(bool bInstalled, const FString& Channel)
+	{
+		return !bInstalled || Channel.Equals(TEXT("test"), ESearchCase::CaseSensitive);
+	}
+
+	bool IsAcuiAvailable()
+	{
+		const int32 Value = CVarUiAcui.GetValueOnGameThread();
+		if (Value >= 0)
+		{
+			return Value != 0;
+		}
+		const TOptional<FAcInstallRelease>& Release = CurrentInstall();
+		return IsAcuiOnByDefault(Release.IsSet(), Release.IsSet() ? Release->Channel : FString());
+	}
+
+	bool IsStyleAvailable(EAcUiStyle Style)
+	{
+		return Style != EAcUiStyle::Acui || IsAcuiAvailable();
+	}
+
+	FString ApplyGround(const FString& StyleJson, const FString& GroundName)
+	{
+		TSharedPtr<FJsonObject> Root;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(StyleJson);
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+		{
+			// Not JSON: the theme reader reports it.
+			return StyleJson;
+		}
+		const TSharedPtr<FJsonObject>* Grounds = nullptr;
+		if (!Root->TryGetObjectField(TEXT("grounds"), Grounds))
+		{
+			return StyleJson;
+		}
+		const TSharedPtr<FJsonObject>* Ground = nullptr;
+		if ((*Grounds)->TryGetObjectField(GroundName, Ground))
+		{
+			for (const TPair<FString, TSharedPtr<FJsonValue>>& GroupPair : (*Ground)->Values)
+			{
+				const TSharedPtr<FJsonObject>* GroundGroup = nullptr;
+				if (!GroupPair.Value.IsValid() || !GroupPair.Value->TryGetObject(GroundGroup))
+				{
+					UE_LOG(LogAcUi, Warning, TEXT("Theme: ground '%s' group '%s' ignored: not an object"), *GroundName,
+						*GroupPair.Key);
+					continue;
+				}
+				const TSharedPtr<FJsonObject>* Existing = nullptr;
+				if (!Root->TryGetObjectField(GroupPair.Key, Existing))
+				{
+					Root->SetObjectField(GroupPair.Key, MakeShared<FJsonObject>());
+					Root->TryGetObjectField(GroupPair.Key, Existing);
+				}
+				for (const TPair<FString, TSharedPtr<FJsonValue>>& FieldPair : (*GroundGroup)->Values)
+				{
+					(*Existing)->SetField(FieldPair.Key, FieldPair.Value);
+				}
+			}
+		}
+		else
+		{
+			UE_LOG(LogAcUi, Warning, TEXT("Theme: no ground '%s'; the style keeps its own ground"), *GroundName);
+		}
+		Root->RemoveField(TEXT("grounds"));
+		FString Out;
+		const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Out);
+		FJsonSerializer::Serialize(Root.ToSharedRef(), Writer);
+		return Out;
 	}
 
 	void LoadAtStartup()

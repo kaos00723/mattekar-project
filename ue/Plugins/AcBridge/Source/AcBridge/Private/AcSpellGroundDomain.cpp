@@ -13,6 +13,7 @@
 #include "AcSpellWakeDomain.h"
 #include "AcSpringPetalDomain.h"
 #include "AcSurfaceResponseDomain.h"
+#include "AcWeaponElementDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarPlayerSettings.h"
 #include "Util/AcFrameMath.h"
@@ -321,6 +322,7 @@ void UAcSpellGroundDomain::Initialize(UAcBridgeSubsystem& Owner)
 	Streamer = Owner.GetDomain<UAcWorldStreamer>();
 	SpringPetals = Owner.GetDomain<UAcSpringPetalDomain>();
 	SurfaceResponse = Owner.GetDomain<UAcSurfaceResponseDomain>();
+	WeaponElements = Owner.GetDomain<UAcWeaponElementDomain>();
 }
 
 void UAcSpellGroundDomain::Deinitialize()
@@ -332,6 +334,7 @@ void UAcSpellGroundDomain::Deinitialize()
 	Streamer = nullptr;
 	SpringPetals = nullptr;
 	SurfaceResponse = nullptr;
+	WeaponElements = nullptr;
 }
 
 void UAcSpellGroundDomain::OnBridgeLost()
@@ -378,6 +381,7 @@ void UAcSpellGroundDomain::ClearScour(UWorld* World)
 		Record = FScourRecord{};
 	}
 	PendingScours.Reset();
+	WeaponMelt = AcWeaponMelt::FState{};
 	PublishedScour = AcSpellScour::FState{};
 	if (bScourPublished && World && Assets && Assets->WorldOriginMPC)
 	{
@@ -1440,6 +1444,10 @@ void UAcSpellGroundDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 			bWinter, bSpring, bAutumn, bMotion, bReport, Impacts);
 	}
 
+	const FAcCoherentPresentationFrameV1& Presentation = Ctx.PresentationFrame();
+	AdvanceWeaponMelt(World, Origin, Environment.EnvironmentStateGeneration, Ctx.PlayerGuid,
+		Presentation.PlayerUeLocation + Origin, bWinter, Presentation.bHavePlayerPose && Environment.bValid &&
+			Environment.Quality.WeatherEffects != EAcWeatherEffectsQualityV1::Off, Now, Dt);
 	// Publish the shared ground scour mask every rendered frame, even under Reduce Environmental Motion.
 	PublishScour(&World, Origin, Now, Dt, (bWinter || bAutumn) ? SeasonWeight : 0.0f, ActiveScourCap);
 	TickCastWaveParticles(World, Now, bWinter, bMotion);

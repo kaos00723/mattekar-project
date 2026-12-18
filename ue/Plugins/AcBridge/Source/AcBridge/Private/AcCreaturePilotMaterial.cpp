@@ -255,17 +255,20 @@ bool AcReadCreaturePilotMaterialMaps(const FString& Directory, FAcCreaturePilotM
 	}
 	// Optional maps of the PBR master: the region mask gates a variant tint (#3192), emissive.png is
 	// what glows in its own light (a creature's eyes, in colour, held at a fixed on-screen brightness),
-	// mail.png is where the shared mail rings draw (armour, ADR 0056), faces.png holds the retail looks' faces
-	// (faces.json) and faces-glow.png what glows under each of them.
+	// mail.png is where the shared mail rings draw (armour, ADR 0056), wet.png is where the wet ichor
+	// coat draws (fx-6), faces.png holds the retail looks' faces (faces.json) and faces-glow.png what
+	// glows under each of them.
 	struct FOptionalMap { const TCHAR* File; const TCHAR* Parameter; bool bSRGB; };
 	for (const FOptionalMap& Map : {FOptionalMap{TEXT("regions-skin-cloth-metal.png"),TEXT("RegionMask"),false},
 		FOptionalMap{TEXT("emissive.png"),TEXT("EmissiveMap"),true}, FOptionalMap{TEXT("mail.png"),TEXT("MailMask"),false},
+		FOptionalMap{TEXT("wet.png"),TEXT("WetMask"),false},
 		FOptionalMap{TEXT("faces.png"),TEXT("FaceMap"),true}, FOptionalMap{TEXT("faces-glow.png"),TEXT("FaceGlowMap"),true}})
 	{
 		if (!AcPayloadMapExists(Directory,Map.File)) { continue; }
-		// The glow, the mail rings and the faces live in the PBR master; promotion refuses those maps without the
-		// trio, and so does a load.
-		if (!OutMaps.bPbr && (Map.bSRGB || FCString::Strcmp(Map.File, TEXT("mail.png")) == 0))
+		// The glow, the mail rings, the wet coat and the faces live in the PBR master; promotion refuses those
+		// maps without the trio, and so does a load.
+		if (!OutMaps.bPbr && (Map.bSRGB || FCString::Strcmp(Map.File, TEXT("mail.png")) == 0 ||
+			FCString::Strcmp(Map.File, TEXT("wet.png")) == 0))
 		{
 			Error = FString::Printf(TEXT("%s needs the normal/roughness/metallic trio"), Map.File);
 			return false;

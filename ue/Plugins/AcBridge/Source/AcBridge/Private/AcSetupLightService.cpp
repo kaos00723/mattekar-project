@@ -1196,6 +1196,16 @@ bool UAcSetupLightService::IsOwnedDark(const FSpawnedLight& Entry, const AActor*
 			bOwns = &CellOwnsLighting.Add(Entry.SourceCellId, Mesh && AcOlthoiWholeRoom::OwnsLighting(*Mesh));
 		}
 		if (*bOwns) { return true; }
+		if (Entry.bMarker && (Entry.SetupId == 0x02000362 || Entry.SetupId == 0x02000363) && Owner && IsWorldArtRemastered(*Owner))
+		{
+			const UAcWorldStreamer* CellStreamer = Streamer.Get();
+			const AActor* Shell = CellStreamer ? CellStreamer->FindEnvCellShellActor(Entry.SourceCellId) : nullptr;
+			if (Shell && Shell->GetRootComponent() &&
+				AcRetiredMarkers::IsCoveredByQuartz(*Shell->GetRootComponent(), Entry.SetupId, Entry.Light->GetComponentLocation()))
+			{
+				return true;
+			}
+		}
 	}
 	// A bare marker a dressing owns (AcRetiredMarkers, #4992), under Remastered World Art.
 	return Entry.bMarker && Owner && Owner->ActorHasTag(AcRetiredMarkers::Tag) && IsWorldArtRemastered(*Owner);

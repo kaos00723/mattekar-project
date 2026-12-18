@@ -2,6 +2,7 @@
 
 #include "AcDrudgeCitadel.h"
 #include "AcWorldStreamerTypes.h"
+#include "Components/PointLightComponent.h"
 
 /** One bare marker placement a reviewed dressing owns, where no rule of its set names it. */
 struct FAcOwnedMarker
@@ -22,7 +23,49 @@ static constexpr FAcOwnedMarker OwnedMarkers[] = {
 	{0x6448014F, 0xC000000C, 0x02000364},
 	{0x64480143, 0xC0000050, 0x02000839},
 	{0x64480151, 0xC0000051, 0x02000839},
+	// Mount Ingot's quartz-lit three-way. The bare light just above the tread
+	// reflects as a white disc from both approaches. Other turns use the same setup.
+	{0x64480161, 0xC0000005, 0x02000363},
+	// The two adjoining ochre crossings have a vault or bank pocket each.
+	// Their floor markers instead cast golem shadows up onto the roof.
+	{0x6448016A, 0xC0000007, 0x02000363},
+	{0x6448016F, 0xC0000008, 0x02000363},
 };
+
+bool AcRetiredMarkers::CanReplaceWithQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& Local)
+{
+	const bool bGrade = SetupId == 0x02000362;
+	if (!bGrade && SetupId != 0x02000363) { return false; }
+	const double Height = Local.Z + (bGrade ? .6 * (Local.Y + 500.) : 0.);
+	if (Height < 0. || Height > 90.) { return false; }
+	for (const USceneComponent* Child : Shell.GetAttachChildren())
+	{
+		if (!IsValid(Child) || !Child->IsVisible() || !Child->ComponentHasTag(TEXT("MattekarEarthTunnelJunction"))) { continue; }
+		if (bGrade ? Child->ComponentHasTag(TEXT("gray_descent")) || Child->ComponentHasTag(TEXT("warm_descent"))
+			: Child->ComponentHasTag(TEXT("warm_passage")) || Child->ComponentHasTag(TEXT("gray_bend")))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AcRetiredMarkers::IsCoveredByQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation)
+{
+	const FVector Local = Shell.GetComponentTransform().InverseTransformPosition(MarkerLocation);
+	if (!CanReplaceWithQuartz(Shell, SetupId, Local)) { return false; }
+	for (const USceneComponent* Child : Shell.GetAttachChildren())
+	{
+		if (!IsValid(Child) || !Child->IsVisible() || !Child->ComponentHasTag(TEXT("MattekarQuartzLight"))) { continue; }
+		const UPointLightComponent* Glow = Cast<UPointLightComponent>(Child);
+		if (Glow && Glow->Intensity > 0.f && Glow->bAffectsWorld &&
+			FVector::DistSquared(Glow->GetComponentLocation(), MarkerLocation) < FMath::Square(.75f * Glow->AttenuationRadius))
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 bool AcRetiredMarkers::IsOwned(const FAcEnvCell& Cell, uint32 FullCellId, const FAcScenePlacement& Placement,
 	TFunctionRef<const FAcEnvCell*(uint16)> FindCell)

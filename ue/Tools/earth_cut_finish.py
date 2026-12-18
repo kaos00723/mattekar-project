@@ -58,6 +58,7 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
             textures = dict(textures, Stone=unreal.load_asset(rock + 'T_rockface_r29_albedo'),
                             Shale=unreal.load_asset(rock + 'T_flag_r27_albedo'),
                             ShaleNormal=unreal.load_asset(rock + 'T_flag_r27_normal'))
+            textures['Limestone'] = unreal.load_asset('/Game/Mattekar/Rendition/WorldArt/CrystalPlatforms/T_limestone')
         for pin, image in textures.items():
             if not image:
                 raise RuntimeError('Missing cut-earth texture ' + pin)
@@ -72,6 +73,7 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
             bindings.update(FloorRole=(vertex, 'G'), ShaleExposure=(vertex, 'R'), WashBlend=(vertex, 'B'),
                             Mouth=mouth)
             code = portal_finish(code, bindings, node)
+            code = mineral_finish(code, bindings, node)
         elif axial:
             code = '#define CUT_EARTH_AXIAL\n' + code
             if masked:
@@ -85,9 +87,11 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
             bindings['Moss'] = (vertex, 'R')
             code += '\n' + (EARTH_SOURCE / 'transition.hlsl').read_text('ascii')
             connect_transition_mask(material, vertex, bindings)
-        outputs = surface_node(material, code, bindings,
-                               (('Colour', 3), ('Normal', 3), ('Roughness', 1)))
-        for output, prop in (('Colour', 'MP_BASE_COLOR'), ('Normal', 'MP_NORMAL'), ('Roughness', 'MP_ROUGHNESS')):
+        properties = [('Colour', 3, 'MP_BASE_COLOR'), ('Normal', 3, 'MP_NORMAL'), ('Roughness', 1, 'MP_ROUGHNESS')]
+        if chamber:
+            properties.append(('MineralGlow', 3, 'MP_EMISSIVE_COLOR'))
+        outputs = surface_node(material, code, bindings, [(name, width) for name, width, _ in properties])
+        for output, _, prop in properties:
             if not edit.connect_material_property(outputs[output], '', getattr(unreal.MaterialProperty, prop)):
                 raise RuntimeError('Cannot bind cut-earth ' + output)
         specular = node(unreal.MaterialExpressionConstant)
@@ -96,6 +100,20 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
     if compiled.errors:
         raise RuntimeError(str(compiled.errors))
     return finish(material)
+
+
+def mineral_finish(code, bindings, node):
+    # Independent bank and vault slots. Origin alpha holds the cool quartz spread.
+    bindings['ToEye'] = node(unreal.MaterialExpressionCameraVectorWS)
+    for pin, index in (('MineralOrigin', 0), ('MineralStrike', 4), ('VaultOrigin', 8), ('VaultStrike', 12)):
+        parameter = node(unreal.MaterialExpressionVectorParameter)
+        parameter.set_editor_property('parameter_name', pin)
+        parameter.set_editor_property('use_custom_primitive_data', True)
+        parameter.set_editor_property('primitive_data_index', index)
+        bindings[pin] = parameter
+        if pin.endswith('Origin'):
+            bindings[pin + 'Growth'] = (parameter, 'A')
+    return code + '\n' + (SOURCE / 'mineral.hlsl').read_text('ascii')
 
 
 def portal_finish(code, bindings, node):

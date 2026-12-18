@@ -34,11 +34,17 @@ static constexpr float ThemePreviewWidth = 760.0f;
 static const TCHAR* const ThemeSwatchTokens[] = {TEXT("color.panel"), TEXT("color.accent"), TEXT("window.character"),
 	TEXT("window.magic"), TEXT("color.positive"), TEXT("color.negative"), TEXT("meter.health"), TEXT("meter.mana")};
 
-static constexpr EAcUiStyle ThemeStyles[AcUiThemePicker::StyleCount] = {EAcUiStyle::Mattekar, EAcUiStyle::Classic};
+static constexpr EAcUiStyle ThemeStyles[AcUiThemePicker::StyleCount] = {EAcUiStyle::Mattekar, EAcUiStyle::Classic,
+	EAcUiStyle::Acui};
 
 static const TCHAR* StyleKey(EAcUiStyle Style)
 {
-	return Style == EAcUiStyle::Classic ? TEXT("classic") : TEXT("mattekar");
+	switch (Style)
+	{
+	case EAcUiStyle::Classic: return TEXT("classic");
+	case EAcUiStyle::Acui: return TEXT("acui");
+	default: return TEXT("mattekar");
+	}
 }
 
 /** The card a theme has (its index in ThemeStyles; the enum's values are persisted, not card positions). */
@@ -73,6 +79,8 @@ namespace AcUiThemePicker
 		{
 		case EAcUiStyle::Classic:
 			return NSLOCTEXT("MattekarTheme", "Classic", "Classic");
+		case EAcUiStyle::Acui:
+			return NSLOCTEXT("MattekarTheme", "Acui", "gvbz's ACUI");
 		default:
 			return NSLOCTEXT("MattekarTheme", "Mattekar", "Mattekar");
 		}
@@ -193,6 +201,8 @@ void UAcUiThemePickerLayer::BuildCards(UWidgetTree& Tree, UVerticalBox& Column)
 			"drains in red."),
 		NSLOCTEXT("MattekarTheme", "ClassicLine",
 			"Closer to Asheron's Call: framed windows and enamel buttons in its style, with its vital bars and icons."),
+		NSLOCTEXT("MattekarTheme", "AcuiLine",
+			"gvbz's community interface kit: a gold title on black, thin gold lines and a ground color you pick, set in Quattrocento."),
 	};
 	for (int32 Index = 0; Index < AcUiThemePicker::StyleCount; ++Index)
 	{
@@ -202,6 +212,7 @@ void UAcUiThemePickerLayer::BuildCards(UWidgetTree& Tree, UVerticalBox& Column)
 			AcUiThemePicker::DisplayName(ThemeStyles[Index]), EAcUiButtonRole::Secondary);
 		Button->OnPayloadClicked().AddUObject(this, &UAcUiThemePickerLayer::HandleButton);
 		CardButtons.Add(Button);
+		CardBoxes.Add(Box);
 		Box->AddChildToVerticalBox(Button)->SetHorizontalAlignment(HAlign_Fill);
 		UTextBlock* Line = AcTextStyle::MakeText(&Tree, MakeName(*(Card + TEXT("Line"))), Lines[Index],
 			AcTextStyle::EAcTextRole::Body);
@@ -430,15 +441,30 @@ void UAcUiThemePickerLayer::Open(EAcUiStyle Current)
 		Frame->SetVisibility(ESlateVisibility::Collapsed);
 	}
 	Layer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	// #8689: a theme this install does not offer has no card (it opens on the theme on screen instead).
+	for (int32 Index = 0; Index < CardBoxes.Num(); ++Index)
+	{
+		if (UWidget* Box = CardBoxes[Index])
+		{
+			Box->SetVisibility(AcUiTheme::IsStyleAvailable(ThemeStyles[Index]) ? ESlateVisibility::Visible
+				: ESlateVisibility::Collapsed);
+		}
+	}
+	// It shows Mattekar, but a decline still puts the hidden saved theme back, so Cancel never rewrites it.
+	if (!AcUiTheme::IsStyleAvailable(Selected))
+	{
+		Selected = EAcUiStyle::Mattekar;
+	}
 	Paint();
 	Focus(CardButtons[CardIndex(Selected)]);
-	UGameplayStatics::AnnounceAccessibleString(
-		TEXT("Interface theme. Mattekar or Classic. Pick one to try it."));
+	UGameplayStatics::AnnounceAccessibleString(AcUiTheme::IsAcuiAvailable()
+		? TEXT("Interface theme. Mattekar, Classic or gvbz's ACUI. Pick one to try it.")
+		: TEXT("Interface theme. Mattekar or Classic. Pick one to try it."));
 }
 
 bool UAcUiThemePickerLayer::Select(EAcUiStyle Style)
 {
-	if (!bOpen)
+	if (!bOpen || !AcUiTheme::IsStyleAvailable(Style))
 	{
 		return false;
 	}
@@ -513,9 +539,12 @@ bool UAcUiThemePickerLayer::Answer(bool bContinue)
 TArray<UAcUiButton*> UAcUiThemePickerLayer::FocusOrder() const
 {
 	TArray<UAcUiButton*> Buttons;
-	for (UAcUiButton* Button : CardButtons)
+	for (int32 Index = 0; Index < CardButtons.Num(); ++Index)
 	{
-		Buttons.Add(Button);
+		if (AcUiTheme::IsStyleAvailable(ThemeStyles[Index]))
+		{
+			Buttons.Add(CardButtons[Index]);
+		}
 	}
 	Buttons.Add(UseButton);
 	Buttons.Add(DeclineButton);
@@ -543,7 +572,8 @@ bool UAcUiThemePickerLayer::HandleKey(const FKeyEvent& KeyEvent)
 		: (Current + (bForward ? 1 : Buttons.Num() - 1)) % Buttons.Num();
 	Focus(Buttons[Current]);
 	// A card takes its theme as it takes the focus, so the keyboard tries them as the pointer does.
-	if (Current < AcUiThemePicker::StyleCount)
+	// The offered cards lead the focus order in ThemeStyles' order (the one that may be missing is the last).
+	if (Current < Buttons.Num() - 2)
 	{
 		Select(ThemeStyles[Current]);
 	}

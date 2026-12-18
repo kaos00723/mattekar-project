@@ -1240,6 +1240,64 @@ bool FAcNativeDecalCastAnswersOnSendTest::RunTest(const FString&)
 		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
 	return true;
 }
+
+// #8694: a plugin (VTank looting) retried UseItem on a vanished item every ~300 ms, hundreds of times. Every retry
+// must be refused at once without a server round trip, and only the first of the run reaches chat.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalRefusedRetryBurstTest,
+	"Mattekar.NativeCore.Gameplay.DecalRefusedRetryBurst",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeDecalRefusedRetryBurstTest::RunTest(const FString&)
+{
+	using Access = FAcNativeDecalSessionTestAccess;
+	using AcDecal::EAction;
+	using AcDecal::EResult;
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
+	{
+		return false;
+	}
+	const FUniqueSocket& Peer = Session.Peer;
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
+	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
+	constexpr uint32 Gone = 0x80077314;
+	constexpr uint32 OtherGone = 0x80077315;
+	constexpr int32 Burst = 200;
+	const auto CountNotices = [&Worker]()
+	{
+		int32 Count = 0;
+		for (const FString& Line : Access::ServerLines(*Worker))
+		{
+			Count += Line.Contains(TEXT("no longer available")) ? 1 : 0;
+		}
+		return Count;
+	};
+
+	int32 Refused = 0;
+	double Slowest = 0.0;
+	double Now = 5.0;
+	for (int32 Index = 0; Index < Burst; ++Index)
+	{
+		const double Start = FPlatformTime::Seconds();
+		Refused += Access::Exchange(*Worker, EAction::UseItem, Access::Player, Gone, 0, Now) == EResult::Refused ? 1 : 0;
+		Slowest = FMath::Max(Slowest, FPlatformTime::Seconds() - Start);
+		Now += 0.033;
+	}
+	TestEqual(TEXT("every retry for the vanished item is refused"), Refused, Burst);
+	// Each exchange is one pipe round trip in-process; a wait on the server would take seconds.
+	TestTrue(FString::Printf(TEXT("each refusal is answered at once (slowest %.1f ms)"), Slowest * 1000.0), Slowest < 0.25);
+	uint32 Pending = 0;
+	TestFalse(TEXT("nothing is sent to the server"), Peer->HasPendingData(Pending));
+	TestEqual(TEXT("only the first refusal of the run reaches chat"), CountNotices(), 1);
+
+	TestEqual(TEXT("a different vanished item is refused"),
+		Access::Exchange(*Worker, EAction::UseItem, Access::Player, OtherGone, 0, Now), EResult::Refused);
+	TestEqual(TEXT("and starts its own run in chat"), CountNotices(), 2);
+	TestEqual(TEXT("the same item after a long quiet gap"),
+		Access::Exchange(*Worker, EAction::UseItem, Access::Player, OtherGone, 0, Now + 30.0), EResult::Refused);
+	TestEqual(TEXT("is shown again"), CountNotices(), 3);
+	return true;
+}
 #endif
 
 #endif

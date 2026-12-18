@@ -21,6 +21,8 @@ public:
 	static bool MigrateItemShortcutNumberKeys(int32 FromSchema, FAcInputBindingSet& Bindings);
 	/** #5940: give an older schema's view toggle F7 in its first empty slot where nothing conflicts. */
 	static bool MigrateOriginalViewToggleKey(int32 FromSchema, FAcInputBindingSet& Bindings);
+	/** #8410: give an older schema's empty second gait modifier key RightShift where nothing conflicts. */
+	static bool MigrateRightShiftGaitModifier(int32 FromSchema, FAcInputBindingSet& Bindings);
 
 private:
 	friend struct FAcInputBindingStoreTestAccess;
@@ -34,7 +36,7 @@ private:
 	static bool LoadSection(FConfigCacheIni& Config, const FString& Section, const FString& Filename,
 		EAcInputPreset BasePreset, FAcInputBindingProfiles& OutProfiles, FString& OutWarning);
 	static bool LoadNamedProfiles(FConfigCacheIni& Config, const FString& Section, const FString& Filename,
-		FAcInputBindingProfiles& OutProfiles, FString& OutWarning);
+		int32 SchemaVersion, FAcInputBindingProfiles& OutProfiles, FString& OutWarning);
 	static void LoadBindings(FConfigCacheIni& Config, const FString& Section, const FString& Filename,
 		const FString& Prefix, int32 SchemaVersion, FAcInputBindingSet& OutBindings, FString& OutWarning);
 	static void StageSection(FConfigCacheIni& Config, const FString& Section, const FString& Filename,

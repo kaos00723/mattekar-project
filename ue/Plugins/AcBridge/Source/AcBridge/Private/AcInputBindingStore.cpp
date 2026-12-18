@@ -3,11 +3,37 @@
 #include "MattekarPlayerSettings.h"
 #include "Misc/ConfigCacheIni.h"
 
-static constexpr int32 CurrentBindingSchema = 6;
+static constexpr int32 CurrentBindingSchema = 7;
+/** #7757: the first schema that saves named keybind profiles; every later one does too. */
+static constexpr int32 NamedProfilesBindingSchema = 6;
 
 static FString ProfilePrefix(int32 Index)
 {
 	return FString::Printf(TEXT("Profile.%d."), Index);
+}
+
+bool FAcInputBindingStore::MigrateRightShiftGaitModifier(int32 FromSchema, FAcInputBindingSet& Bindings)
+{
+	// #8410: schema 7 gave the gait modifier RightShift as its second key. A profile saved before has that slot
+	// written as None: it gets RightShift where the slot is still empty and nothing the player bound conflicts.
+	if (FromSchema >= 7)
+	{
+		return false;
+	}
+	static const FName Run(TEXT("move.run"));
+	const FAcInputChord* Secondary = Bindings.Find(Run, EAcInputBindingDevice::KeyboardMouse,
+		EAcInputBindingSlot::Secondary);
+	if (Secondary == nullptr || Secondary->IsValid())
+	{
+		return false;
+	}
+	FAcInputChord RightShift;
+	RightShift.Key = EKeys::RightShift;
+	FName ConflictAction;
+	EAcInputBindingDevice ConflictDevice = EAcInputBindingDevice::KeyboardMouse;
+	EAcInputBindingSlot ConflictSlot = EAcInputBindingSlot::Primary;
+	return Bindings.TryAssign(Run, EAcInputBindingDevice::KeyboardMouse, EAcInputBindingSlot::Secondary, RightShift,
+		ConflictAction, ConflictDevice, ConflictSlot);
 }
 
 bool FAcInputBindingStore::MigrateOriginalViewToggleKey(int32 FromSchema, FAcInputBindingSet& Bindings)
@@ -172,9 +198,9 @@ bool FAcInputBindingStore::LoadSection(FConfigCacheIni& Config, const FString& S
 		OutWarning = TEXT("Unknown account binding schema; per-action defaults are active");
 		return false;
 	}
-	if (SchemaVersion == CurrentBindingSchema)
+	if (SchemaVersion >= NamedProfilesBindingSchema)
 	{
-		return LoadNamedProfiles(Config, Section, Filename, OutProfiles, OutWarning);
+		return LoadNamedProfiles(Config, Section, Filename, SchemaVersion, OutProfiles, OutWarning);
 	}
 
 	// Legacy migrations use Modern as their baseline. The old format never stored the chosen preset.
@@ -186,7 +212,7 @@ bool FAcInputBindingStore::LoadSection(FConfigCacheIni& Config, const FString& S
 }
 
 bool FAcInputBindingStore::LoadNamedProfiles(FConfigCacheIni& Config, const FString& Section,
-	const FString& Filename, FAcInputBindingProfiles& OutProfiles, FString& OutWarning)
+	const FString& Filename, int32 SchemaVersion, FAcInputBindingProfiles& OutProfiles, FString& OutWarning)
 {
 	FAcInputBindingProfiles Loaded = OutProfiles;
 	int32 Count = 0;
@@ -222,7 +248,7 @@ bool FAcInputBindingStore::LoadNamedProfiles(FConfigCacheIni& Config, const FStr
 			Profile.Name = MoveTemp(Name);
 			Profile.Bindings.ResetToDefaults();
 		}
-		LoadBindings(Config, Section, Filename, Prefix, CurrentBindingSchema,
+		LoadBindings(Config, Section, Filename, Prefix, SchemaVersion,
 			Loaded.Profiles[Index].Bindings, OutWarning);
 	}
 	Loaded.Select(Active);
@@ -257,6 +283,7 @@ void FAcInputBindingStore::LoadBindings(FConfigCacheIni& Config, const FString& 
 	MigrateOldSocialDefault(SchemaVersion, OutBindings, OutWarning);
 	MigrateItemShortcutNumberKeys(SchemaVersion, OutBindings);
 	MigrateOriginalViewToggleKey(SchemaVersion, OutBindings);
+	MigrateRightShiftGaitModifier(SchemaVersion, OutBindings);
 	if (OutBindings.ValidateAndRepair())
 	{
 		OutWarning = TEXT("Some conflicting or malformed bindings were repaired safely");
