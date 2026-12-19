@@ -2,18 +2,20 @@
 
 Joins the DAT-side source report written by `datpipe export-scenery-audit`
 (every model the scenery generator places or a LandblockInfo entry instantiates,
-with per-model placement, landblock, scale, terrain, surface, bounds and
-collision facts) against the committed rendition catalog, and removes every
-setup the catalog binds for World Art (Remastered). The rest is classified,
-matched to its closest bound sibling, ranked and written as JSON plus a short
-Markdown table. The DAT half never changes, so rerun only this tool after a
-binding change.
+with per-model placement, landblock, scale, terrain, surface, bounds, collision
+facts and geometry fingerprints) against the committed rendition catalog's World
+Art (Remastered) bindings, Setup and GfxObj records alike. Every model gets a
+replacement category -- replaced, binding-only, material-variant, partial or
+unreplaced -- plus its scenery class, its closest bound sibling and any exact-fit
+replaced model, and is written as JSON plus a short Markdown table. The DAT half
+never changes, so rerun only this tool after a binding change.
 
     dotnet run --project datpipe/datpipe.csproj -- --dat dat --out out/scenery_audit export-scenery-audit
     py -B -m tools.world_art.audit_unreplaced_scenery --source out/scenery_audit/scenery_audit_source.json
 
 Reference boundary: the inputs and outputs carry placement counts, DIDs,
-dimensions and flags only; no retail geometry or pixels are read or written.
+dimensions, flags and one-way geometry fingerprints only; no retail geometry or
+pixels are read or written.
 """
 from __future__ import annotations
 
@@ -29,14 +31,21 @@ if str(ROOT) not in sys.path:
 from tools.rendition import catalog_v1 as catalog  # noqa: E402
 from tools.rendition import catalog_v2  # noqa: E402
 
-REPORT_SCHEMA = 'mattekar.unreplaced-scenery-audit.v1'
+REPORT_SCHEMA = 'mattekar.unreplaced-scenery-audit.v2'
 SOURCE_SCHEMA = 'mattekar.scenery-audit-source.v1'
 DEFAULT_CATALOG = ROOT / 'ue/Content/Mattekar/Rendition/Base/rendition_catalog.bin'
 
-# Rank order: the audit exists to find trees and foliage, so they come first; a
+# Replacement category, in the order an art worker wants them: replaced needs nothing;
+# binding-only is an exact geometry and material alias of a replaced model (a catalog
+# binding is the whole job); material-variant is the same geometry with another
+# material; partial has some drawn parts replaced by GfxObj bindings; unreplaced has none.
+CATEGORY_ORDER = {'replaced': 0, 'binding-only': 1, 'material-variant': 2, 'partial': 3,
+                  'unreplaced': 4}
+
+# Scenery class rank: the audit exists to find trees and foliage, so they come first; a
 # building is the least likely candidate for the World Art setup path.
-CATEGORY_ORDER = {'tree-or-foliage': 0, 'rock-or-prop': 1, 'building': 2, 'tiny-or-effect': 3,
-                  'no-drawing': 4}
+CLASS_ORDER = {'tree-or-foliage': 0, 'rock-or-prop': 1, 'building': 2, 'tiny-or-effect': 3,
+               'no-drawing': 4}
 
 # Shape hints from the composed bounds: below SHRUB_HEIGHT_M is ground cover, below
 # TREE_HEIGHT_M a shrub, and a crown taller than that (and taller than wide) a tree.
@@ -47,8 +56,10 @@ TREE_HEIGHT_M = 6.0
 TINY_EXTENT_M = 0.5
 
 
-def bound_world_art_setups(catalog_bytes: bytes) -> dict[int, list[str]]:
-    """Setup DID -> bundle slugs for every World Art (Remastered) binding in a catalog."""
+def bound_world_art_models(catalog_bytes: bytes) -> dict[int, list[str]]:
+    """Model DID -> bundle slugs for every World Art (Remastered) binding in a catalog:
+    0x02 Setup records and 0x01 GfxObj records (a GfxObj binding replaces that part
+    wherever it is drawn, standalone or inside a setup)."""
     schema = int.from_bytes(catalog_bytes[4:6], 'little')
     parsed = catalog_v2.parse_mtrd(catalog_bytes) if schema == 2 else catalog.parse_mtrd(catalog_bytes)
     base = parsed if schema == 1 else parsed.base
@@ -60,7 +71,7 @@ def bound_world_art_setups(catalog_bytes: bytes) -> dict[int, list[str]]:
         if (row[3] != int(catalog.PresentationFamily.WORLD_ART)
                 or row[4] != int(catalog.Rendition.REMASTERED)
                 or target.namespace != catalog.Namespace.AC_PORTAL
-                or target.kind != catalog.AssetKind.SETUP
+                or target.kind not in (catalog.AssetKind.SETUP, catalog.AssetKind.GFX_OBJ)
                 or target.identity.kind != catalog.IdentityKind.DID32):
             continue
         bundle = base.keys[row[12]]
@@ -100,7 +111,7 @@ def dominant_terrains(row: dict, names: list[str], limit: int = 3) -> list[dict]
 
 
 def closest_bound_sibling(row: dict, bound_rows: list[dict], slugs: dict[int, list[str]]) -> dict | None:
-    """The bound setup this model most resembles: shared parts beat shared surface
+    """The replaced model this model most resembles: shared parts beat shared surface
     textures, which beat shared underlying images; ties go to the more placed sibling."""
     best = None
     for candidate in bound_rows:
@@ -131,7 +142,7 @@ def shape(size: tuple[float, float, float] | None) -> str:
     return 'shrub' if height < TREE_HEIGHT_M else 'wide'
 
 
-def classify(row: dict, sibling: dict | None) -> tuple[str, list[str]]:
+def scenery_class(row: dict, sibling: dict | None) -> tuple[str, list[str]]:
     """Tree/shrub/foliage versus rock/prop/building, with the evidence that decided it."""
     reasons = []
     if not row.get('has_drawing', True):
@@ -155,23 +166,84 @@ def classify(row: dict, sibling: dict | None) -> tuple[str, list[str]]:
     return 'rock-or-prop', reasons
 
 
+def drawn_parts(row: dict) -> list[int]:
+    """The part DIDs that draw; a source without per-part facts counts every part."""
+    parts = [int(part, 16) for part in row.get('parts', ())]
+    geometry = row.get('part_geometry')
+    if not geometry or len(geometry) != len(parts):
+        return parts
+    return [part for part, facts in zip(parts, geometry) if facts and facts.get('drawing')]
+
+
+def same_material(row: dict, other: dict) -> bool:
+    """Same look on the same faces: the material fingerprint covers each drawn face's
+    corner UVs and its Surface's whole render state (flags, colour, palette,
+    translucency, luminosity, diffuse and resolved images). Shared images or Surface
+    DIDs alone are not enough: a Surface can draw them translucent, or on other faces."""
+    return bool(row.get('material_hash')) and row.get('material_hash') == other.get('material_hash')
+
+
+def replacement(row: dict, bound: dict[int, list[str]]) -> tuple[str, list[str], list[str]]:
+    """Category from the catalog alone (replaced, partial or unreplaced), the bundle
+    slugs that replace it, and the drawn part DIDs no binding covers."""
+    did = _did(row)
+    if did in bound:
+        return 'replaced', bound[did], []
+    if row['kind'] != 'setup':
+        return 'unreplaced', [], [row['model']]
+    parts = drawn_parts(row)
+    covered = [part for part in parts if part in bound]
+    missing = [f'0x{part:08X}' for part in parts if part not in bound]
+    assets = sorted({slug for part in covered for slug in bound[part]})
+    if parts and not missing:
+        return 'replaced', assets, []
+    return ('partial' if covered else 'unreplaced'), assets, missing
+
+
+def exact_fits(row: dict, replaced_rows: list[dict], assets: dict[str, list[str]]) -> list[dict]:
+    """Replaced models with the same composed vertex positions, same material first."""
+    geometry = row.get('geometry_hash')
+    if not geometry:
+        return []
+    fits = []
+    for candidate in replaced_rows:
+        if candidate['model'] == row['model'] or candidate.get('geometry_hash') != geometry:
+            continue
+        match = 'same-geometry-same-texture' if same_material(row, candidate) else \
+            'same-geometry-different-material'
+        fits.append(({'model': candidate['model'], 'assets': assets[candidate['model']], 'match': match},
+                     (match != 'same-geometry-same-texture', -total_placements(candidate), candidate['model'])))
+    return [fit for fit, _ in sorted(fits, key=lambda item: item[1])]
+
+
 def audit(source: dict, bound: dict[int, list[str]]) -> dict:
     names = list(source['terrain_names'])
     rows = list(source['models'])
-    bound_rows = [row for row in rows if row['kind'] == 'setup' and _did(row) in bound]
-    unreplaced = []
+    status = {row['model']: replacement(row, bound) for row in rows}
+    replaced_rows = [row for row in rows if status[row['model']][0] == 'replaced']
+    assets = {row['model']: status[row['model']][1] for row in replaced_rows}
+    slugs = {_did(row): assets[row['model']] for row in replaced_rows}
+    entries = []
     for row in rows:
-        if row['kind'] == 'setup' and _did(row) in bound:
-            continue
-        sibling = closest_bound_sibling(row, bound_rows, bound)
-        category, reasons = classify(row, sibling)
+        category, replaced_by, missing = status[row['model']]
+        fits = [] if category == 'replaced' else exact_fits(row, replaced_rows, assets)
+        if fits:
+            category = 'binding-only' if fits[0]['match'] == 'same-geometry-same-texture' else 'material-variant'
+        others = [candidate for candidate in replaced_rows if candidate['model'] != row['model']]
+        sibling = None if category == 'replaced' else closest_bound_sibling(row, others, slugs)
+        kind, reasons = scenery_class(row, sibling)
         size = extents(row)
-        unreplaced.append({
+        entries.append({
             'model': row['model'],
             'kind': row['kind'],
             'category': category,
+            'class': kind,
             'shape': shape(size),
             'reasons': reasons,
+            'replaced_by': replaced_by,
+            'unreplaced_parts': missing,
+            'exact_fit': fits[0] if fits else None,
+            'exact_fits': fits,
             'placements': total_placements(row),
             'generated_placements': row['generated_placements'],
             'building_placements': row['building_placements'],
@@ -188,53 +260,57 @@ def audit(source: dict, bound: dict[int, list[str]]) -> dict:
             'closest_bound_sibling': sibling,
             'read_error': row.get('read_error'),
         })
-    unreplaced.sort(key=lambda entry: (CATEGORY_ORDER[entry['category']], -entry['placements'], entry['model']))
-    bound_summary = [{'model': row['model'], 'assets': bound[_did(row)], 'placements': total_placements(row),
-                      'landblock_count': row['landblock_count']} for row in bound_rows]
-    bound_summary.sort(key=lambda entry: (-entry['placements'], entry['model']))
-    unplaced_bound = sorted(f'0x{did:08X}' for did in bound if did not in {_did(row) for row in bound_rows})
+    entries.sort(key=lambda entry: (CATEGORY_ORDER[entry['category']], CLASS_ORDER[entry['class']],
+                                    -entry['placements'], entry['model']))
+    placed = {_did(row) for row in rows} | {int(part, 16) for row in rows for part in row.get('parts', ())}
     return {
         'schema': REPORT_SCHEMA,
         'source_schema': source['schema'],
         'landblock_count': source['landblock_count'],
-        'bound_world_art_setups': bound_summary,
-        'bound_setups_without_outdoor_placements': unplaced_bound,
-        'category_counts': {category: sum(1 for entry in unreplaced if entry['category'] == category)
+        'bound_world_art_models': len(bound),
+        'bound_models_without_outdoor_placements': sorted(f'0x{did:08X}' for did in bound if did not in placed),
+        'category_counts': {category: sum(1 for entry in entries if entry['category'] == category)
                             for category in CATEGORY_ORDER},
-        'unreplaced': unreplaced,
+        'class_counts': {kind: sum(1 for entry in entries
+                                   if entry['class'] == kind and entry['category'] != 'replaced')
+                         for kind in CLASS_ORDER},
+        'models': entries,
     }
 
 
 def markdown(report: dict, top: int) -> str:
     lines = ['# Unreplaced outdoor scenery', '',
-             f"Outdoor models still showing retail geometry, ranked from {report['landblock_count']} "
-             f"landblocks against {len(report['bound_world_art_setups'])} World Art (Remastered) "
-             'setup bindings. Regenerate with `tools/world_art/audit_unreplaced_scenery.py`.', '']
-    counts = report['category_counts']
-    lines.append('| Category | Unreplaced models |')
+             f"Outdoor models by replacement category, from {report['landblock_count']} landblocks against "
+             f"{report['bound_world_art_models']} World Art (Remastered) Setup and GfxObj bindings. "
+             'Regenerate with `tools/world_art/audit_unreplaced_scenery.py`.', '']
+    lines.append('| Category | Models |')
     lines.append('|---|---:|')
-    for category in CATEGORY_ORDER:
-        lines.append(f'| {category} | {counts[category]} |')
+    for category, count in report['category_counts'].items():
+        lines.append(f'| {category} | {count} |')
     lines.append('')
-    lines.append(f'## Top {top} by placements (trees and foliage first)')
+    lines.append(f'## Top {top} not yet replaced (cheapest first, then trees and foliage, then placements)')
     lines.append('')
-    lines.append('| Model | Kind | Category | Shape | Placements | Blocks | Scale | Extent (m) | Terrain | Closest bound sibling |')
-    lines.append('|---|---|---|---|---:|---:|---|---|---|---|')
-    for entry in report['unreplaced'][:top]:
+    lines.append('| Model | Kind | Category | Class | Shape | Placements | Blocks | Scale | Extent (m) | Terrain | '
+                 'Exact fit | Closest bound sibling |')
+    lines.append('|---|---|---|---|---|---:|---:|---|---|---|---|---|')
+    pending = [entry for entry in report['models'] if entry['category'] != 'replaced']
+    for entry in pending[:top]:
         low, high = entry['scale_range']
         scale = f'{low:.2f}' if low == high else f'{low:.2f}-{high:.2f}'
         extent = 'n/a' if entry['extent_m'] is None else ' x '.join(f'{value:.1f}' for value in entry['extent_m'])
         terrain = ', '.join(f"{item['terrain']} {item['share']:.0%}" for item in entry['dominant_terrains']) or 'n/a'
+        fit = entry['exact_fit']
+        fit_text = 'none' if fit is None else f"`{fit['model']}` {', '.join(fit['assets'])} ({fit['match']})"
         sibling = entry['closest_bound_sibling']
         sibling_text = 'none' if sibling is None else (
             f"`{sibling['model']}` {', '.join(sibling['assets'])} ({sibling['shared']})")
-        lines.append(f"| `{entry['model']}` | {entry['kind']} | {entry['category']} | {entry['shape']} | "
-                     f"{entry['placements']} | "
-                     f"{entry['landblock_count']} | {scale} | {extent} | {terrain} | {sibling_text} |")
+        lines.append(f"| `{entry['model']}` | {entry['kind']} | {entry['category']} | {entry['class']} | "
+                     f"{entry['shape']} | {entry['placements']} | "
+                     f"{entry['landblock_count']} | {scale} | {extent} | {terrain} | {fit_text} | {sibling_text} |")
     lines.append('')
-    if report['bound_setups_without_outdoor_placements']:
-        lines.append('Bound setups the outdoor world never places: '
-                     + ', '.join(f'`{did}`' for did in report['bound_setups_without_outdoor_placements']) + '.')
+    if report['bound_models_without_outdoor_placements']:
+        lines.append('Bound models the outdoor world never places: '
+                     + ', '.join(f'`{did}`' for did in report['bound_models_without_outdoor_placements']) + '.')
         lines.append('')
     return '\n'.join(lines)
 
@@ -258,13 +334,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--out', type=Path, default=None, help='output directory (default: beside --source)')
     parser.add_argument('--top', type=int, default=40, help='rows in the Markdown table')
     args = parser.parse_args(argv)
-    report = audit(load_source(args.source), bound_world_art_setups(args.catalog.read_bytes()))
+    report = audit(load_source(args.source), bound_world_art_models(args.catalog.read_bytes()))
     json_path, md_path = write_report(report, args.out or args.source.parent, args.top)
-    counts = report['category_counts']
-    print(f"audit-unreplaced-scenery: {len(report['unreplaced'])} unreplaced models "
-          f"({counts['tree-or-foliage']} tree-or-foliage, {counts['rock-or-prop']} rock-or-prop, "
-          f"{counts['building']} building, {counts['tiny-or-effect']} tiny-or-effect, "
-          f"{counts['no-drawing']} no-drawing) -> {json_path}, {md_path}")
+    counts = ', '.join(f'{count} {category}' for category, count in report['category_counts'].items())
+    print(f"audit-unreplaced-scenery: {len(report['models'])} models ({counts}) -> {json_path}, {md_path}")
     return 0
 
 

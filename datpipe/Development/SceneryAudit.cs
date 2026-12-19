@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
 
 using DatPipe.Dat;
 
@@ -13,8 +15,10 @@ namespace DatPipe;
 /// collision). The product-repo tool tools/world_art/audit_unreplaced_scenery.py joins this
 /// report with the committed rendition catalog to rank what still shows retail geometry.
 ///
-/// Reference boundary: the report carries placement counts, DIDs, dimensions and flags
-/// only. No retail geometry or pixels leave the DAT.
+/// Reference boundary: the report carries placement counts, DIDs, dimensions, flags and
+/// one-way fingerprints (truncated SHA-256s of the drawn polygons over rounded vertex
+/// positions and of the surface render state, used to find exact geometry aliases) only.
+/// No retail geometry or pixels leave the DAT.
 /// </summary>
 internal static class SceneryAudit
 {
@@ -23,6 +27,9 @@ internal static class SceneryAudit
     private const int VertexDim = 9;
     private const int VertexCount = VertexDim * VertexDim;
     private const float CellLength = 24.0f;
+    // Geometry fingerprints round vertex positions to this grid (metres), so two models
+    // whose vertices agree to well under a centimetre hash the same.
+    private const float GeometryGridM = 0.01f;
 
     private sealed class ModelStats
     {
@@ -223,16 +230,29 @@ internal static class SceneryAudit
             bool anyDrawing = false;
             Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
             var partIds = new List<string>();
+            var partGeometry = new List<object?>();
+            var placedFaces = new List<string>();
+            var placedLooks = new List<string>();
             foreach ((uint gfxId, DatFrame? frame, Vector3 scale) in parts)
             {
                 partIds.Add($"0x{gfxId:X8}");
-                if ((gfxId >> 24) != 0x01 || !portal.Contains(gfxId)) continue;
+                if ((gfxId >> 24) != 0x01 || !portal.Contains(gfxId))
+                {
+                    partGeometry.Add(null);
+                    continue;
+                }
                 DatGfxObj gfx = Dats.Portal.Get<DatGfxObj>(gfxId);
                 vertices += gfx.VertexArray.Vertices.Count;
-                long drawable = DrawablePolygons(gfx);
+                List<(DatPolygon polygon, Exporter.PolygonDrawFace face)> drawn = DrawnFaces(gfx);
+                long drawable = drawn.Select(entry => entry.polygon.Id).Distinct().LongCount();
                 drawingPolygons += drawable;
                 physicsPolygons += gfx.PhysicsPolygons.Count;
                 anyDrawing |= drawable > 0;
+                partGeometry.Add(new SortedDictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["drawing"] = drawable > 0,
+                    ["geometry_hash"] = Fingerprint(FaceLoops(gfx, drawn, vertex => vertex, null)),
+                });
                 foreach (uint surfaceId in gfx.Surfaces)
                 {
                     if (!surfaceIds.Add(surfaceId)) continue;
@@ -274,8 +294,26 @@ internal static class SceneryAudit
                     min = Vector3.Min(min, point);
                     max = Vector3.Max(max, point);
                 }
+                Vector3 Place(Vector3 local)
+                {
+                    Vector3 scaled = local * scale;
+                    return frame is null ? scaled : Vector3.Transform(scaled, frame.Orientation) + frame.Origin;
+                }
+                string[] states = gfx.Surfaces.Select(SurfaceStateOf).ToArray();
+                placedFaces.AddRange(FaceLoops(gfx, drawn, Place, null));
+                placedLooks.AddRange(FaceLoops(gfx, drawn, Place, states));
             }
             row["parts"] = partIds.ToArray();
+            row["part_geometry"] = partGeometry.ToArray();
+            // The drawn faces (each drawn side of a polygon) composed in placement frame 0:
+            // equal hashes mean the same faces over the same vertex positions regardless of
+            // which part DIDs carry them.
+            row["geometry_hash"] = placedFaces.Count == 0 ? null : Fingerprint(placedFaces);
+            // The same faces with each corner's UV and the face's Surface render state
+            // (images resolved): equal hashes mean the same look even when the Surface or
+            // SurfaceTexture DIDs differ.
+            row["material_hash"] = placedLooks.Count == 0 ? null : Fingerprint(placedLooks);
+            row["surface_ids"] = surfaceIds.Select(id => $"0x{id:X8}").ToArray();
             row["part_count"] = partIds.Count;
             row["vertex_count"] = vertices;
             row["drawing_polygon_count"] = drawingPolygons;
@@ -302,18 +340,98 @@ internal static class SceneryAudit
         }
     }
 
-    // Polygons retail actually draws: the exporter's face policy drops drawing-BSP portals
+    private static string Grid(Vector3 point) =>
+        $"{(long)Math.Round(point.X / GeometryGridM)},{(long)Math.Round(point.Y / GeometryGridM)}," +
+        $"{(long)Math.Round(point.Z / GeometryGridM)}";
+
+    // Each drawn face as its loop of grid-rounded positions in drawing order (a negative
+    // face runs reversed, so a two-sided polygon reads as two faces), rotated to start at
+    // the smallest corner so the start vertex does not matter. With surface states, each
+    // corner also carries its rounded UV and the face its Surface's render state.
+    private static IEnumerable<string> FaceLoops(DatGfxObj gfx,
+        List<(DatPolygon polygon, Exporter.PolygonDrawFace face)> drawn, Func<Vector3, Vector3> place,
+        string[]? surfaceStates)
+    {
+        foreach ((DatPolygon polygon, Exporter.PolygonDrawFace face) in drawn)
+        {
+            bool negative = face == Exporter.PolygonDrawFace.Negative;
+            int count = polygon.VertexIds.Count;
+            var positions = new string[count];
+            var corners = new string[count];
+            for (int i = 0; i < count; ++i)
+            {
+                int corner = negative ? count - 1 - i : i;
+                if (!gfx.VertexArray.Vertices.TryGetValue((ushort)polygon.VertexIds[corner], out DatVertex? vertex))
+                {
+                    positions[i] = corners[i] = "?";
+                    continue;
+                }
+                positions[i] = Grid(place(vertex.Origin));
+                corners[i] = positions[i];
+                if (surfaceStates is not null)
+                {
+                    int uvIndex = Exporter.DrawUvIndex(polygon.PosUVIndices, polygon.NegUVIndices, corner, negative);
+                    corners[i] += uvIndex < vertex.UVs.Count
+                        ? $"/{Math.Round(vertex.UVs[uvIndex].U, 3):R},{Math.Round(vertex.UVs[uvIndex].V, 3):R}"
+                        : "/-";
+                }
+            }
+            int start = 0;
+            for (int i = 1; i < count; ++i)
+            {
+                if (string.CompareOrdinal(positions[i], positions[start]) < 0) start = i;
+            }
+            string loop = string.Join(";", corners.Skip(start).Concat(corners.Take(start)));
+            if (surfaceStates is not null)
+            {
+                int surface = Exporter.DrawSurfaceIndex(polygon, face);
+                loop += "|" + (surface >= 0 && surface < surfaceStates.Length ? surfaceStates[surface] : "?");
+            }
+            yield return loop;
+        }
+    }
+
+    private static string SurfaceStateOf(uint surfaceId) =>
+        (surfaceId >> 24) == 0x08 && Dats.Portal.Contains(surfaceId)
+            ? SurfaceState(Dats.Portal.Get<SurfaceMaterial>(surfaceId))
+            : $"{surfaceId:X8}";
+
+    private static string SurfaceState(SurfaceMaterial surface)
+    {
+        uint textureRef = surface.OrigTextureId;
+        // Images in ImgTex order: best detail first, so the sequence is part of the look.
+        IEnumerable<uint> images = (textureRef >> 24) == 0x05 && Dats.Portal.Contains(textureRef)
+            ? Dats.Portal.Get<ImgTex>(textureRef).Textures
+            : new[] { textureRef };
+        return $"{(uint)surface.Type:X}|{surface.ColorValue:X8}|{surface.OrigPaletteId:X8}|" +
+            $"{surface.Translucency:R}|{surface.Luminosity:R}|{surface.Diffuse:R}|" +
+            string.Join(",", images.Select(id => id.ToString("X8")));
+    }
+
+    // A one-way fingerprint of a multiset of strings: 16 hex digits of SHA-256.
+    private static string Fingerprint(IEnumerable<string> items)
+    {
+        string text = string.Join("\n", items.OrderBy(item => item, StringComparer.Ordinal));
+        byte[] digest = SHA256.HashData(Encoding.ASCII.GetBytes(text));
+        return Convert.ToHexString(digest, 0, 8).ToLowerInvariant();
+    }
+
+    // Faces retail actually draws: the exporter's face policy drops drawing-BSP portals
     // (building apertures) and fully transparent faces, so an invisible effect anchor
-    // does not count as geometry.
-    private static long DrawablePolygons(DatGfxObj gfx)
+    // does not count as geometry. A two-sided polygon gives two faces.
+    private static List<(DatPolygon polygon, Exporter.PolygonDrawFace face)> DrawnFaces(DatGfxObj gfx)
     {
         HashSet<ushort> drawingPortals = Exporter.DrawingPortalPolygons(gfx);
-        long drawable = 0;
+        var drawn = new List<(DatPolygon polygon, Exporter.PolygonDrawFace face)>();
         foreach ((ushort polygonId, DatPolygon polygon) in gfx.Polygons)
         {
-            if (polygon.VertexIds.Count >= 3 && Exporter.ObjectDrawFaces(
-                    polygon, gfx.Surfaces, drawingPortals.Contains(polygonId)).Any()) drawable++;
+            if (polygon.VertexIds.Count < 3) continue;
+            foreach (Exporter.PolygonDrawFace face in Exporter.ObjectDrawFaces(
+                         polygon, gfx.Surfaces, drawingPortals.Contains(polygonId)))
+            {
+                drawn.Add((polygon, face));
+            }
         }
-        return drawable;
+        return drawn;
     }
 }
