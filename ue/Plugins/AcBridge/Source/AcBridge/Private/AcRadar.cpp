@@ -18,6 +18,7 @@
 #include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiContextMenu.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Kit/AcUiTextField.h"
 #include "Components/HorizontalBox.h"
@@ -974,6 +975,11 @@ private:
 		{
 			Owner->SelectRadarObject(Iid);
 		}
+		else if (Iid == 0 && Button == EKeys::RightMouseButton && Owner.IsValid())
+		{
+			// Away from a contact, a right-click opens the Compass's menu (a contact's selects it, as retail's).
+			Owner->OpenCompassMenu(MouseEvent.GetScreenSpacePosition());
+		}
 	}
 
 	TWeakObjectPtr<UAcRadarSurface> Owner;
@@ -1077,6 +1083,14 @@ void UAcRadarSurface::SelectRadarObject(int64 ObjectIid) const
 	if (UAcUiModel* Model = RadarWidget != nullptr ? RadarWidget->GetUiModel() : nullptr)
 	{
 		Model->Select(ObjectIid);
+	}
+}
+
+void UAcRadarSurface::OpenCompassMenu(const FVector2D& ScreenPosition) const
+{
+	if (RadarWidget != nullptr)
+	{
+		RadarWidget->OpenCompassMenu(ScreenPosition);
 	}
 }
 
@@ -1190,7 +1204,8 @@ void UAcRadarWidget::NativeConstruct()
 	// #8743: the navigation row's controls take their presses from the world.
 	for (UWidget* Control : {static_cast<UWidget*>(EnterCoordinatesButton.Get()),
 		static_cast<UWidget*>(CoordinatesPlateOuter.Get()), static_cast<UWidget*>(CoordinatesInputFrame.Get()),
-		static_cast<UWidget*>(RemoteArrowGem.Get()), static_cast<UWidget*>(LockInterfaceGem.Get()),
+		static_cast<UWidget*>(ClearDestinationButton.Get()), static_cast<UWidget*>(RemoteArrowGem.Get()),
+		static_cast<UWidget*>(LockInterfaceGem.Get()),
 		static_cast<UWidget*>(FindTargetGem.Get())})
 	{
 		if (Control)
@@ -1218,10 +1233,15 @@ void UAcRadarWidget::NativeDestruct()
 		}
 	}
 	CloseCoordinatesInput();
+	if (CompassMenu)
+	{
+		CompassMenu->Close();
+	}
 	SyncRadarExtentBelow(true);
 	for (UWidget* Control : {static_cast<UWidget*>(EnterCoordinatesButton.Get()),
 		static_cast<UWidget*>(CoordinatesPlateOuter.Get()), static_cast<UWidget*>(CoordinatesInputFrame.Get()),
-		static_cast<UWidget*>(RemoteArrowGem.Get()), static_cast<UWidget*>(LockInterfaceGem.Get()),
+		static_cast<UWidget*>(ClearDestinationButton.Get()), static_cast<UWidget*>(RemoteArrowGem.Get()),
+		static_cast<UWidget*>(LockInterfaceGem.Get()),
 		static_cast<UWidget*>(FindTargetGem.Get())})
 	{
 		if (Control)
@@ -1274,6 +1294,7 @@ void UAcRadarWidget::RefreshCoordinatesChrome()
 void UAcRadarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	CloseCompassMenuOffCompass();
 	if (RetailWindow)
 	{
 		UpdateRetailRadar();
@@ -1374,6 +1395,10 @@ void UAcRadarWidget::SetRadarVisible(bool bVisible)
 	SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (!bVisible)
 	{
+		if (CompassMenu)
+		{
+			CompassMenu->Close();
+		}
 		SyncRadarExtentBelow(true);
 	}
 }
@@ -1466,6 +1491,7 @@ TSharedRef<SWidget> UAcRadarWidget::RebuildWidget()
 			TopPlateSlot->SetHorizontalAlignment(HAlign_Center);
 		}
 		BuildNavigation(*Stack, *Plates);
+		BuildCompassMenu(*Canvas);
 	}
 
 	return Super::RebuildWidget();

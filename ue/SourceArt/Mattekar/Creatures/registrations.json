@@ -1590,6 +1590,48 @@
     {
       "setup_id": "0x02001251",
       "directory": "eater"
+    },
+    {
+      "setup_id": "0x020007CA",
+      "directory": "golem-granite",
+      "weenie_class_id": 195,
+      "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
+      "corpse_scale": 1.100000023841858
+    },
+    {
+      "setup_id": "0x020007CA",
+      "directory": "golem-granite",
+      "weenie_class_id": 7619,
+      "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
+      "corpse_scale": 1.100000023841858
+    },
+    {
+      "setup_id": "0x020007CA",
+      "directory": "golem-granite",
+      "weenie_class_id": 16909,
+      "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
+      "corpse_scale": 1.100000023841858
+    },
+    {
+      "setup_id": "0x020007CA",
+      "directory": "golem-granite",
+      "weenie_class_id": 16912,
+      "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
+      "corpse_scale": 0.949999988079071
+    },
+    {
+      "setup_id": "0x020007CA",
+      "directory": "golem-granite",
+      "weenie_class_id": 24479,
+      "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
+      "corpse_scale": 0.25
+    },
+    {
+      "setup_id": "0x020007CA",
+      "directory": "golem-granite",
+      "weenie_class_id": 34607,
+      "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
+      "corpse_scale": 1.399999976158142
     }
   ]
 }

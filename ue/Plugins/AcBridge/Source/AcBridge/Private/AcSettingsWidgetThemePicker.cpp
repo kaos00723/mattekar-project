@@ -57,16 +57,19 @@ FText UAcSettingsWidget::AcuiGroundText(EAcUiGround Ground)
 	}
 }
 
+bool UAcSettingsWidget::IsAcuiDraftTheme(const FMattekarLocalSettingsValues& Draft)
+{
+	return Draft.UiStyle == EAcUiStyle::Acui;
+}
+
 void UAcSettingsWidget::RefreshThemeRows(const FMattekarLocalSettingsValues& Draft,
 	const FMattekarLocalSettingsValues& Committed)
 {
-	// A theme this install does not offer reads as the one on screen (a saved ACUI shows as Mattekar, and is kept).
-	const EAcUiStyle Shown = AcUiTheme::IsStyleAvailable(Draft.UiStyle) ? Draft.UiStyle : EAcUiStyle::Mattekar;
 	SetRowValue(ThemeValue, FText::Format(NSLOCTEXT("MattekarSettings", "ThemeValue", "Theme: {0}"),
-		AcUiThemePicker::DisplayName(Shown)), Draft.UiStyle != Committed.UiStyle);
+		AcUiThemePicker::DisplayName(Draft.UiStyle)), Draft.UiStyle != Committed.UiStyle);
 	if (AcuiGroundRow)
 	{
-		AcuiGroundRow->SetVisibility(Shown == EAcUiStyle::Acui ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		AcuiGroundRow->SetVisibility(IsAcuiDraftTheme(Draft) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
 	SetChoiceRow(TEXT("AcuiGround"), NSLOCTEXT("MattekarSettings", "AcuiGroundLabel", "Background Color"),
 		AcuiGroundText(Draft.AcuiGround), AcuiGroundText(EAcUiGround::Oxblood),

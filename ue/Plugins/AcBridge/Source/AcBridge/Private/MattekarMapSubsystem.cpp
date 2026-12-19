@@ -1196,7 +1196,8 @@ void UMattekarMapSubsystem::FinishTile(uint64 Generation, FMattekarMapTileKey Ke
 		return;
 	}
 	PendingTiles.Remove(Key);
-	if (!Pack || !Error.IsEmpty() || Pixels.Num() != 128 * 128)
+	const int32 Side = FMattekarMapPack::TileSide(Key.Level);
+	if (!Pack || !Error.IsEmpty() || Pixels.Num() != Side * Side)
 	{
 		LastTileDiagnostic = Error.IsEmpty()
 			? FString::Printf(TEXT("tile %d/%d/%d returned %d pixels"),
@@ -1204,7 +1205,7 @@ void UMattekarMapSubsystem::FinishTile(uint64 Generation, FMattekarMapTileKey Ke
 			: Error.Left(512);
 		return;
 	}
-	UTexture2D* Texture = UTexture2D::CreateTransient(128, 128, PF_B8G8R8A8,
+	UTexture2D* Texture = UTexture2D::CreateTransient(Side, Side, PF_B8G8R8A8,
 		*FString::Printf(TEXT("MattekarMap_%d_%d_%d"), Key.Level, Key.X, Key.Y));
 	if (Texture == nullptr || Texture->GetPlatformData() == nullptr ||
 		Texture->GetPlatformData()->Mips.Num() == 0)
@@ -1214,13 +1215,45 @@ void UMattekarMapSubsystem::FinishTile(uint64 Generation, FMattekarMapTileKey Ke
 		return;
 	}
 	Texture->SRGB = true;
-	Texture->Filter = TF_Bilinear;
+	// A full mip chain, sampled trilinear (#8839): the closest zoom's finer tile is drawn smaller than its pixels at the
+	// Map's zoom 0 and the Compass's wider zooms, where a single mip would shimmer.
+	Texture->Filter = TF_Trilinear;
+	Texture->NeverStream = true;
 	Texture->AddressX = TA_Clamp;
 	Texture->AddressY = TA_Clamp;
-	FTexture2DMipMap& Mip = Texture->GetPlatformData()->Mips[0];
-	void* Destination = Mip.BulkData.Lock(LOCK_READ_WRITE);
-	FMemory::Memcpy(Destination, Pixels.GetData(), Pixels.Num() * sizeof(FColor));
-	Mip.BulkData.Unlock();
+	TArray<FColor> MipPixels = MoveTemp(Pixels);
+	for (int32 MipSide = Side, MipIndex = 0; MipSide >= 1; MipSide /= 2, ++MipIndex)
+	{
+		if (MipIndex > 0)
+		{
+			// Each texel the mean of the four above it, in linear light (the texture is sRGB: a mean of the encoded bytes
+			// would darken every blend as the map is drawn smaller).
+			const int32 Above = MipSide * 2;
+			TArray<FColor> Smaller;
+			Smaller.SetNumUninitialized(MipSide * MipSide);
+			for (int32 Y = 0; Y < MipSide; ++Y)
+			{
+				for (int32 X = 0; X < MipSide; ++X)
+				{
+					const FLinearColor Mean = (FLinearColor(MipPixels[(Y * 2) * Above + X * 2]) +
+						FLinearColor(MipPixels[(Y * 2) * Above + X * 2 + 1]) +
+						FLinearColor(MipPixels[(Y * 2 + 1) * Above + X * 2]) +
+						FLinearColor(MipPixels[(Y * 2 + 1) * Above + X * 2 + 1])) * 0.25f;
+					Smaller[Y * MipSide + X] = Mean.ToFColor(true);
+				}
+			}
+			MipPixels = MoveTemp(Smaller);
+			Texture->GetPlatformData()->Mips.Add(new FTexture2DMipMap(MipSide, MipSide, 1));
+		}
+		FTexture2DMipMap& Mip = Texture->GetPlatformData()->Mips[MipIndex];
+		void* Destination = Mip.BulkData.Lock(LOCK_READ_WRITE);
+		if (MipIndex > 0)
+		{
+			Destination = Mip.BulkData.Realloc(MipPixels.Num() * sizeof(FColor));
+		}
+		FMemory::Memcpy(Destination, MipPixels.GetData(), MipPixels.Num() * sizeof(FColor));
+		Mip.BulkData.Unlock();
+	}
 	FAcRuntimeTexture::FreeMipsOnUpload(*Texture->GetPlatformData());
 	Texture->UpdateResource();
 	FMattekarMapCachedTile& Entry = TileCache.Add(Key);

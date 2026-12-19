@@ -234,8 +234,7 @@ void UMattekarPlayerSettings::SetDefaultKeybindPreset(EAcInputPreset Value)
 
 EAcUiStyle UMattekarPlayerSettings::GetUiStyle() const
 {
-	// 1, the retired Colorful, reads as Mattekar, as any unknown value does. A saved ACUI reads as itself even where
-	// it is not offered: AcUiPresentation::GetUiStyle shows Mattekar then, and the choice is kept.
+	// 1, the retired Colorful, reads as Mattekar, as any unknown value does.
 	if (UiStyle == static_cast<uint8>(EAcUiStyle::Classic))
 	{
 		return EAcUiStyle::Classic;

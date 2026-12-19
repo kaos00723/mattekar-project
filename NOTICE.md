@@ -93,7 +93,7 @@ account for. The game's System Menu has a Credits page read from the same manife
 
 ## Community interface kit: ACUI
 
-The "gvbz's ACUI" interface theme (test channel only for now) is built from
+The "gvbz's ACUI" interface theme is built from
 [ACUI](https://github.com/gvbz/ACUI), gvbz's interface design kit, MIT License, Copyright (c) 2026 gvbz,
 at the pinned commit `6bbd12e4f9d29ef0cea259eec176352854a18883`. Its colours, the six "Background Color"
 grounds and its typeface choice are taken from the kit's `assets/tokens.json` into

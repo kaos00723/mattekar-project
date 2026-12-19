@@ -21,9 +21,7 @@ bool FAcUiCoordinateTextDecimalsTest::RunTest(const FString& Parameters)
 	(void)Parameters;
 	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
-	if (!TestNotNull(TEXT("ac.Ui.Skin exists"), SkinVariable) || !TestNotNull(TEXT("ac.Ui.Style exists"), Forced) ||
-		!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
+	if (!TestNotNull(TEXT("ac.Ui.Skin exists"), SkinVariable) || !TestNotNull(TEXT("ac.Ui.Style exists"), Forced))
 	{
 		return false;
 	}
@@ -34,21 +32,17 @@ bool FAcUiCoordinateTextDecimalsTest::RunTest(const FString& Parameters)
 	};
 	const FString SkinBefore = SkinVariable->GetString();
 	const int32 ForcedBefore = Forced->GetInt();
-	const int32 AcuiBefore = Acui->GetInt();
 	const EConsoleVariableFlags SkinSetBy = SetByOf(*SkinVariable);
 	const EConsoleVariableFlags ForcedSetBy = SetByOf(*Forced);
-	const EConsoleVariableFlags AcuiSetBy = SetByOf(*Acui);
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	ON_SCOPE_EXIT
 	{
 		Forced->Set(ForcedBefore, ForcedSetBy);
-		Acui->Set(AcuiBefore, AcuiSetBy);
 		SkinVariable->Set(*SkinBefore, SkinSetBy);
 		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
 		AcUiTheme::Reload();
 	};
 	Forced->Set(-1, ForcedSetBy);
-	Acui->Set(1, AcuiSetBy);
 	SkinVariable->Set(TEXT(""), SkinSetBy);
 
 	const auto UseStyle = [](EAcUiStyle Style)

@@ -1,5 +1,6 @@
 #include "AcRadarDomain.h"
 
+#include "AcBridgeInput.h"
 #include "AcLegacyViewDomain.h"
 #include "AcLobbyDomain.h"
 #include "AcNativeSession.h"
@@ -17,6 +18,9 @@
 #include "Blueprint/UserWidget.h"
 #include "Engine/GameViewportClient.h"
 
+/** Turns the Remote Arrow on or off (Settings > Controls' Toggle Remote Arrow; unbound by default). */
+static const FName RemoteArrowToggleAction(TEXT("ui.remote_arrow_toggle"));
+
 static TAutoConsoleVariable<int32> CVarRadar(
 	TEXT("ac.Radar"), 1,
 	TEXT("Show the native semantic radar. 0 disables it."),
@@ -25,6 +29,7 @@ static TAutoConsoleVariable<int32> CVarRadar(
 void UAcRadarDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Subsystem = &Owner;
+	Input = Owner.GetInputSource();
 	ResolvedRadarClass = nullptr;
 	bRadarClassResolved = false;
 }
@@ -35,10 +40,13 @@ void UAcRadarDomain::Deinitialize()
 	ResolvedRadarClass = nullptr;
 	bRadarClassResolved = false;
 	Subsystem = nullptr;
+	Input = nullptr;
 }
 
 void UAcRadarDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
+	// The Toggle Remote Arrow key is taken every frame, so a press out of world does not wait for the next login.
+	const bool bToggleRemoteArrow = Input && Input->ConsumeActionPressed(RemoteArrowToggleAction);
 	if (CVarRadar.GetValueOnGameThread() == 0)
 	{
 		TeardownRadar();
@@ -50,6 +58,10 @@ void UAcRadarDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 	TickNavigation(Ctx);
 	EnsureRadar();
+	if (bToggleRemoteArrow && RadarWidget != nullptr)
+	{
+		RadarWidget->ToggleRemoteArrow();
+	}
 	if (RadarWidget != nullptr)
 	{
 		const UAcUiModel* Model = Subsystem ? Subsystem->GetUiModel() : nullptr;

@@ -44,7 +44,8 @@ void UAcSettingsWidget::AddRotateCompassRow()
 }
 
 // #8743 (compass.md "Compass Impassable Terrain", "Compass Contour Lines"): the ACUI Compass's land map layers, on by
-// default, per computer. Other themes' radars have no land map, so the rows change nothing there.
+// default, per computer. Other themes' radars have no land map, so the rows show only while ACUI is the draft's theme
+// (IsAcuiDraftTheme); a hidden row keeps its saved value.
 static FText CompassImpassableDescription()
 {
 	return NSLOCTEXT("MattekarSettings", "CompassImpassableTerrainDescription",
@@ -59,16 +60,18 @@ static FText CompassContourDescription()
 
 void UAcSettingsWidget::AddCompassTerrainRows()
 {
-	AddVertical(SettingsRows, MakeToggleRow(TEXT("CompassImpassableTerrain"),
+	CompassImpassableRow = MakeToggleRow(TEXT("CompassImpassableTerrain"),
 		NSLOCTEXT("MattekarSettings", "CompassImpassableTerrain", "Compass Impassable Terrain"),
-		CompassImpassableDescription(), CompassImpassableCheckBox), FMargin(0.0f, 8.0f));
+		CompassImpassableDescription(), CompassImpassableCheckBox);
+	AddVertical(SettingsRows, CompassImpassableRow, FMargin(0.0f, 8.0f));
 	if (CompassImpassableCheckBox)
 	{
 		CompassImpassableCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleCompassImpassableChanged);
 	}
-	AddVertical(SettingsRows, MakeToggleRow(TEXT("CompassContourLines"),
+	CompassContourRow = MakeToggleRow(TEXT("CompassContourLines"),
 		NSLOCTEXT("MattekarSettings", "CompassContourLines", "Compass Contour Lines"),
-		CompassContourDescription(), CompassContourCheckBox), FMargin(0.0f, 8.0f));
+		CompassContourDescription(), CompassContourCheckBox);
+	AddVertical(SettingsRows, CompassContourRow, FMargin(0.0f, 8.0f));
 	if (CompassContourCheckBox)
 	{
 		CompassContourCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleCompassContourChanged);
@@ -126,6 +129,8 @@ void UAcSettingsWidget::ClearDungeonMapRevealAllRowWidgets()
 	RotateCompassCheckBox = nullptr;
 	CompassImpassableCheckBox = nullptr;
 	CompassContourCheckBox = nullptr;
+	CompassImpassableRow = nullptr;
+	CompassContourRow = nullptr;
 	EnableFindTargetCheckBox = nullptr;
 }
 
@@ -186,6 +191,14 @@ void UAcSettingsWidget::RefreshDungeonMapRevealAllRow(const FMattekarLocalSettin
 			OnOffText(Draft.bCompassContourLines),
 			AcSettingsWidgetPrivate::ChangedText(bContourChanged, Presentation.bChangedMarkersSuppressed),
 			CompassContourDescription()));
+	}
+	const ESlateVisibility AcuiOnly = IsAcuiDraftTheme(Draft) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+	for (UHorizontalBox* Row : {CompassImpassableRow.Get(), CompassContourRow.Get()})
+	{
+		if (Row)
+		{
+			Row->SetVisibility(AcuiOnly);
+		}
 	}
 	SetToggleChanged(RotateCompassCheckBox, bRotateChanged);
 	SetToggleChanged(CompassImpassableCheckBox, bImpassableChanged);

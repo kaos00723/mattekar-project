@@ -291,6 +291,12 @@ void SAcUiTabRow::SetBaseline(const FSlateBrush* Brush, int32 OpenTab, const AcU
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
+void SAcUiTabRow::SetBaselineOverhang(TAttribute<FMargin> InOverhang)
+{
+	BaselineOverhang = MoveTemp(InOverhang);
+	Invalidate(EInvalidateWidgetReason::Paint);
+}
+
 int32 SAcUiTabRow::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
@@ -330,15 +336,20 @@ int32 SAcUiTabRow::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeom
 		{
 			const int32 Open = Shown.IndexOfByKey(BaselineOpenTab);
 			++MaxLayer;
+			const FMargin Overhang = BaselineOverhang.Get(FMargin(0.0f));
+			const float LineStart = -FMath::Max(0.0f, Overhang.Left);
+			const float LineEnd = Size.X + FMath::Max(0.0f, Overhang.Right);
 			const auto Rule = [&](float From, float To, float LineTop)
 			{
 				if (To - From > 0.0f && Thickness > 0.0f)
 				{
-					// The skin's line runs the whole row, its end caps at the row's ends, and is cut to each side of the gap.
+					// The skin's line runs the whole row (and its overhang), its end caps at the line's ends, and is cut to
+					// each side of the gap.
 					OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(FVector2f(To - From, Thickness),
 						FSlateLayoutTransform(FVector2f(From, LineTop)))));
-					AcUiSkin::Draw(*BaselinePiece, OutDrawElements, MaxLayer, AllottedGeometry, FVector2f(0.0f, LineTop),
-						FVector2f(Size.X, Thickness), ESlateDrawEffect::None, InWidgetStyle.GetColorAndOpacityTint());
+					AcUiSkin::Draw(*BaselinePiece, OutDrawElements, MaxLayer, AllottedGeometry, FVector2f(LineStart, LineTop),
+						FVector2f(LineEnd - LineStart, Thickness), ESlateDrawEffect::None,
+						InWidgetStyle.GetColorAndOpacityTint());
 					OutDrawElements.PopClip();
 				}
 			};
@@ -362,8 +373,8 @@ int32 SAcUiTabRow::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeom
 					GapStart = OpenLeft + Inset;
 					GapEnd = OpenLeft + OpenWidth - Inset;
 				}
-				Rule(0.0f, GapStart, LineTop);
-				Rule(GapEnd, Size.X, LineTop);
+				Rule(LineStart, GapStart, LineTop);
+				Rule(GapEnd, LineEnd, LineTop);
 				First = End;
 			}
 		}

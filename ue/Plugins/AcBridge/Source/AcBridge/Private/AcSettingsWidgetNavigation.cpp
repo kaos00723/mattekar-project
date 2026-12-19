@@ -374,8 +374,15 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("DungeonMapRevealAll")) { Target = DungeonMapRevealAllCheckBox; }
 	else if (SettingId == TEXT("RotateCompassWithCharacter")) { Target = RotateCompassCheckBox; }
 	else if (SettingId == TEXT("EnableFindTarget")) { Target = EnableFindTargetCheckBox; }
-	else if (SettingId == TEXT("CompassImpassableTerrain")) { Target = CompassImpassableCheckBox; }
-	else if (SettingId == TEXT("CompassContourLines")) { Target = CompassContourCheckBox; }
+	// #8689: the ACUI-only rows take a link only while they show; else the page's fallback runs.
+	else if (SettingId == TEXT("CompassImpassableTerrain"))
+	{
+		Target = CompassImpassableRow && CompassImpassableRow->IsVisible() ? CompassImpassableCheckBox.Get() : nullptr;
+	}
+	else if (SettingId == TEXT("CompassContourLines"))
+	{
+		Target = CompassContourRow && CompassContourRow->IsVisible() ? CompassContourCheckBox.Get() : nullptr;
+	}
 	else if (SettingId == TEXT("WindowDocking")) { Target = WindowDockingCheckBox; }
 	else if (SettingId == TEXT("OpenInventoryWhenLooting")) { Target = OpenInventoryWhenLootingCheckBox; }
 	else if (SettingId == TEXT("LowHealthWarningThreshold")) { Target = LowHealthWarningThresholdSlider; }

@@ -761,7 +761,6 @@ bool FAcExperienceAcuiRenderingTest::RunTest(const FString& Parameters)
 	}
 	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* AcuiEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
 	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
 	{
 		return false;
@@ -769,24 +768,15 @@ bool FAcExperienceAcuiRenderingTest::RunTest(const FString& Parameters)
 	const FString SkinBefore = SkinVariable->GetString();
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
-	const int32 AcuiBefore = AcuiEnabled ? AcuiEnabled->GetInt() : -1;
 	if (Forced)
 	{
 		Forced->Set(-1, ECVF_SetByConsole);
-	}
-	if (AcuiEnabled)
-	{
-		AcuiEnabled->Set(1, ECVF_SetByConsole);
 	}
 	ON_SCOPE_EXIT
 	{
 		if (Forced)
 		{
 			Forced->Set(ForcedBefore, ECVF_SetByConsole);
-		}
-		if (AcuiEnabled)
-		{
-			AcuiEnabled->Set(AcuiBefore, ECVF_SetByConsole);
 		}
 		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
 		AcUiPresentation::SetUiStyleOverride(OverrideBefore);

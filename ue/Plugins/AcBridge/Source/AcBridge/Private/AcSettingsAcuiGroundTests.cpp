@@ -8,6 +8,7 @@
 #include "AcUiSlateTestHost.h"
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
+#include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiStepper.h"
 #include "MattekarSettingsSubsystem.h"
 
@@ -19,7 +20,7 @@
 #include "Misc/ScopeExit.h"
 
 // #8689: a deep link to Settings > Interface > Background Color focuses its arrow only while the row shows (ACUI is
-// the draft's theme and offered); otherwise the page's own fallback takes the keyboard, never the hidden row.
+// the draft's theme); otherwise the page's own fallback takes the keyboard, never the hidden row.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsAcuiGroundDeepLinkTest,
 	"Mattekar.Settings.AcuiGround.DeepLink",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -32,15 +33,6 @@ bool FAcSettingsAcuiGroundDeepLinkTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("No Slate application: the deep link's focus is skipped"));
 		return true;
 	}
-	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
-	if (!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
-	{
-		return false;
-	}
-	const int32 AcuiBefore = Acui->GetInt();
-	Acui->Set(1, ECVF_SetByConsole);
-	ON_SCOPE_EXIT { Acui->Set(AcuiBefore, ECVF_SetByConsole); };
-
 	FHudLayoutTestViewport Viewport;
 	UAcSettingsWidget* Widget = CreateWidget<UAcSettingsWidget>(Viewport.World, UAcSettingsWidget::StaticClass());
 	if (!TestNotNull(TEXT("the Settings shell is built"), Widget))
@@ -88,11 +80,75 @@ bool FAcSettingsAcuiGroundDeepLinkTest::RunTest(const FString& Parameters)
 	Settings->SetDraftUiStyle(EAcUiStyle::Classic);
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Widget);
 	TestFalse(TEXT("with another theme the hidden row does not take the keyboard"), LinkFocusesGround());
+	return true;
+}
 
+// #8689: the ACUI-only rows of Settings > Interface (Background Color, and the ACUI Compass's Compass Impassable Terrain
+// and Compass Contour Lines) show only while ACUI is the draft's theme, so a theme picked this session counts before
+// Apply. Hiding a row keeps its value.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsAcuiOnlyRowsTest,
+	"Mattekar.Settings.AcuiGround.AcuiOnlyRows",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSettingsAcuiOnlyRowsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FHudLayoutTestViewport Viewport;
+	UAcSettingsWidget* Widget = CreateWidget<UAcSettingsWidget>(Viewport.World, UAcSettingsWidget::StaticClass());
+	if (!TestNotNull(TEXT("the Settings shell is built"), Widget))
+	{
+		return false;
+	}
+	FAcSettingsWidgetTestAccess::Initialize(*Widget);
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UMattekarSettingsSubsystem* Settings = NewObject<UMattekarSettingsSubsystem>(GameInstance);
+	UAcSettingsModel* Model = NewObject<UAcSettingsModel>(Settings);
+	FAcSettingsWidgetTestAccess::SetSubsystemModel(*Settings, Model);
+	// Its preview held, so nothing reaches this editor's settings.
+	Settings->SetPreviewSuspended(true);
+	ON_SCOPE_EXIT
+	{
+		Widget->SetSettingsSubsystem(nullptr);
+		Widget->RemoveFromParent();
+		FAcSettingsWidgetTestAccess::SetSubsystemModel(*Settings, nullptr);
+		Settings->SetPreviewSuspended(false);
+	};
+	Widget->SetSettingsSubsystem(Settings);
+	Widget->ShowSettings(true, TEXT("Interface"));
+	const TSharedRef<SWidget> Slate = Widget->TakeWidget();
+	const TCHAR* const AcuiOnly[] = {TEXT("AcuiGround"), TEXT("CompassImpassableTerrain"), TEXT("CompassContourLines")};
+	const auto Shown = [&](const TCHAR* Row)
+	{
+		const UWidget* Found = Widget->WidgetTree->FindWidget(Row);
+		return Found && Found->IsVisible();
+	};
+	const auto ExpectRows = [&](const TCHAR* What, bool bShown)
+	{
+		FAcSettingsWidgetTestAccess::RefreshFromModel(*Widget);
+		for (const TCHAR* Row : AcuiOnly)
+		{
+			if (TestNotNull(*FString::Printf(TEXT("Interface has the %s row"), Row), Widget->WidgetTree->FindWidget(Row)))
+			{
+				TestEqual(*FString::Printf(TEXT("%s: %s"), What, Row), Shown(Row), bShown);
+			}
+		}
+		TestTrue(*FString::Printf(TEXT("%s: Rotate Compass with Character shows on every theme"), What),
+			Shown(TEXT("RotateCompassWithCharacter")));
+	};
+
+	// The draft, not the applied theme: nothing is applied in this test.
 	Settings->SetDraftUiStyle(EAcUiStyle::Acui);
-	Acui->Set(0, ECVF_SetByConsole);
-	FAcSettingsWidgetTestAccess::RefreshFromModel(*Widget);
-	TestFalse(TEXT("nor where ACUI is not offered"), LinkFocusesGround());
+	ExpectRows(TEXT("ACUI picked, not yet applied"), true);
+	Settings->SetDraftCompassImpassableTerrain(false);
+	Settings->SetDraftUiStyle(EAcUiStyle::Mattekar);
+	ExpectRows(TEXT("Mattekar picked"), false);
+	Settings->SetDraftUiStyle(EAcUiStyle::Classic);
+	ExpectRows(TEXT("Classic picked"), false);
+	TestFalse(TEXT("a hidden row keeps its value"), Model->GetDraft().bCompassImpassableTerrain);
+	Settings->SetDraftUiStyle(EAcUiStyle::Acui);
+	ExpectRows(TEXT("ACUI picked again"), true);
+	const UAcUiCheckBox* Impassable = Widget->WidgetTree->FindWidget<UAcUiCheckBox>(TEXT("CompassImpassableTerrainCheck"));
+	TestTrue(TEXT("the shown row has its value back, unchanged"), Impassable && !Impassable->IsChecked());
 	return true;
 }
 
@@ -107,15 +163,12 @@ bool FAcSettingsAcuiHeaderRuleTest::RunTest(const FString& Parameters)
 	(void)Parameters;
 	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
-	if (!TestNotNull(TEXT("ac.Ui.Skin exists"), SkinVariable) || !TestNotNull(TEXT("ac.Ui.Style exists"), Forced) ||
-		!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
+	if (!TestNotNull(TEXT("ac.Ui.Skin exists"), SkinVariable) || !TestNotNull(TEXT("ac.Ui.Style exists"), Forced))
 	{
 		return false;
 	}
 	const FString SkinBefore = SkinVariable->GetString();
 	const int32 ForcedBefore = Forced->GetInt();
-	const int32 AcuiBefore = Acui->GetInt();
 	// Set and restore each at its own source priority, so the test leaves none of them raised to SetByConsole.
 	const auto SetByOf = [](const IConsoleVariable& Variable)
 	{
@@ -123,18 +176,15 @@ bool FAcSettingsAcuiHeaderRuleTest::RunTest(const FString& Parameters)
 	};
 	const EConsoleVariableFlags SkinSetBy = SetByOf(*SkinVariable);
 	const EConsoleVariableFlags ForcedSetBy = SetByOf(*Forced);
-	const EConsoleVariableFlags AcuiSetBy = SetByOf(*Acui);
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	ON_SCOPE_EXIT
 	{
 		Forced->Set(ForcedBefore, ForcedSetBy);
-		Acui->Set(AcuiBefore, AcuiSetBy);
 		SkinVariable->Set(*SkinBefore, SkinSetBy);
 		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
 		AcUiTheme::Reload();
 	};
 	Forced->Set(-1, ForcedSetBy);
-	Acui->Set(1, AcuiSetBy);
 	SkinVariable->Set(TEXT(""), SkinSetBy);
 	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
 	AcUiTheme::Reload();

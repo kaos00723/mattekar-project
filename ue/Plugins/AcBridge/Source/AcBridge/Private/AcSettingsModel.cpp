@@ -254,7 +254,7 @@ void FMattekarLocalSettingsValues::Validate()
 	{
 		UnfocusedMode = EAcUnfocusedMode::Full;
 	}
-	// A saved ACUI stays ACUI where it is not offered (it shows as Mattekar there and is kept, #8689).
+	// 1 (the retired Colorful) and any unknown value read as Mattekar.
 	if (UiStyle != EAcUiStyle::Classic && UiStyle != EAcUiStyle::Acui)
 	{
 		UiStyle = EAcUiStyle::Mattekar;

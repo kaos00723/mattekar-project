@@ -75,6 +75,12 @@ namespace AcUiHudZones
 	 * and RadarExtentBelow), in whole units. The Size scales the whole panel about the zone's top-right corner.
 	 */
 	FVector2D GetRadarExtents(double PanelWidth, double GrowthBelow, double ElementScale);
+	/**
+	 * #8836: how far an action bar frame FrameHeight tall, at the element Size ElementScale, reaches above its zone
+	 * (FAcUiHudZoneOptions::ActionBarExtentAbove), in whole units. The Size scales the frame about the zone's bottom
+	 * centre, so it grows up.
+	 */
+	double GetActionBarExtentAbove(double FrameHeight, double ElementScale);
 
 	/** Id's default slot on a viewport of ViewportUnits with the HUD's Options; false for an id with no zone. */
 	bool FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZoneSlot& OutSlot,

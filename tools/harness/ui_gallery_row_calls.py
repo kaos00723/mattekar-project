@@ -298,13 +298,14 @@ ROW_CALLS = {
     ("CharacterSheet", "train_confirm"): RowCall(
         "ac_character", {"action": "train", "target_id": 37}, "accepted=1",
         ({"action": "cancel_train"},), "accepted=1"),
-    # A guest row selected (the sheet's own state; the next row's guests clear it). The list is below
-    # the fold at the default size, so the setup makes the window taller for the session, as below.
+    # A guest row selected (the sheet's own state; the next row's guests clear it). The list is near or
+    # below the fold at the default size, so the setup scrolls the row into view and the row scrolls the
+    # page back to its top. A taller window would reach the HUD under it on a short viewport (#8838).
     ("CharacterSheet", "guest_selected"): RowCall(
         "ac_ui", {"action": "click", "id": "CharacterSheet", "widget": "CharacterGuestRow0"}, "clicked",
-        ({"action": "drag", "id": "CharacterSheet", "handle": "grip", "dx": 0, "dy": -400},), "persisted",
+        ({"action": "scroll", "id": "CharacterSheet", "widget": "CharacterGuestRow0", "to": "start"},), "scrolled",
         setup=({"action": "focus", "id": "Chat"},
-               {"action": "drag", "id": "CharacterSheet", "handle": "grip", "dx": 0, "dy": 400})),
+               {"action": "scroll", "id": "CharacterSheet", "widget": "CharacterGuestRow0"})),
     # Abandon's question: asked by its click, put back by Keep (the window's own state). The Danger
     # zone is below the fold (at any size at Text Scale 1.5, #2201), so the setup scrolls the Property
     # tab to it, as a player would (no pointer event; Chat's focus keeps the viewport's pointer live

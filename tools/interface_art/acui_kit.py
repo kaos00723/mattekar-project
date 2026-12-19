@@ -4,7 +4,8 @@ ACUI (https://github.com/gvbz/ACUI, MIT) describes each texture set in assets/<s
 file, how it draws (nine-slice, whole or tile), its margins and baked glow padding, its family and state. This
 reads that manifest from a clone at a pinned commit, merges any Mattekar-authored overlay folders over it (same
 schema; an overlay piece wins by name), splits each tab piece into the frame and face mask ACUI's client draws apart
-(<piece>_frame, <piece>_face_mask), and writes:
+(<piece>_frame, <piece>_face_mask) and the window frame into its rail and inner shade (frame_thin_rail,
+frame_thin_shade), and writes:
 
   ue/SourceArt/Mattekar/UI/AcuiKit/<piece>.png        the base set's (160) pieces, copied unchanged
   ue/SourceArt/Mattekar/UI/AcuiKit/Set<N>/<piece>.png the same pieces from sets 80, 100, 120 and 140
@@ -51,6 +52,11 @@ DRAWS = ('nine-slice', 'whole', 'tile')
 EXCLUDED_PREFIXES = ('sym_wiki',)
 # Families whose frame and face mask ACUI's client draws apart (a tab's face shows the window's ground through a mask).
 TAB_FAMILIES = ('tab', 'tab_section')
+# The window frame, split into its rail (drawn over the window's content) and the dark line and shade inside it (drawn
+# under the content), so a rule running frame to frame meets the rail itself (AcUiSkinFrame).
+WINDOW_FRAME_FAMILIES = ('frame_thin',)
+# The brightest channel at or under which a frame pixel is dark: its black lines and shade, not its rail's browns.
+FRAME_DARK_MAX = 24
 # Families ACUI's manifest lists as whole pictures but its layouts draw as boxes with fixed end caps (layouts/windows/
 # character/attributes.json: margins in design units at set 100), so a meter keeps its rounded ends at any length.
 LAYOUT_NINE_SLICE = {
@@ -134,16 +140,53 @@ def _split_tab(payload: bytes):
     return png_rgba.encode(width, height, bytes(frame)), png_rgba.encode(width, height, bytes(mask))
 
 
+def _is_dark(rgba, offset):
+    """Clear, or black enough to be the frame's dark line or shade rather than its gold and brown rail."""
+    return rgba[offset + 3] == 0 or max(rgba[offset:offset + 3]) <= FRAME_DARK_MAX
+
+
+def _split_window_frame(payload: bytes):
+    """A window frame's two parts (standards/04_frames.md): its rail (the gold and brown legs and corner squares) and
+    its shade (the dark line and soft shade inside the rail). Dark pixels reaching the picture's edge without crossing
+    the rail are outside it and dropped from both: "there is no black line outside the frame", though the denser sets'
+    art has one. PNG bytes of each."""
+    width, height, rgba = png_rgba.decode(payload)
+    outside = bytearray(width * height)
+    stack = [(x, y) for x in range(width) for y in (0, height - 1)] + \
+        [(x, y) for y in range(height) for x in (0, width - 1)]
+    while stack:
+        x, y = stack.pop()
+        index = y * width + x
+        if outside[index] or not _is_dark(rgba, index * 4):
+            continue
+        outside[index] = 1
+        stack.extend(near for near in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1))
+                     if 0 <= near[0] < width and 0 <= near[1] < height)
+    rail = bytearray(len(rgba))
+    shade = bytearray(len(rgba))
+    for index in range(width * height):
+        offset = index * 4
+        if outside[index]:
+            continue
+        target = shade if _is_dark(rgba, offset) else rail
+        target[offset:offset + 4] = rgba[offset:offset + 4]
+    return png_rgba.encode(width, height, bytes(rail)), png_rgba.encode(width, height, bytes(shade))
+
+
 def _derived_parts(pieces):
     """The tab families' frame and face-mask parts, as pieces of their own: <name>_frame and <name>_face_mask in
-    families <family>_frame and <family>_face_mask, each state kept. {name: (piece, payload bytes, source name)}."""
+    families <family>_frame and <family>_face_mask, each state kept; and the window frame's rail and shade
+    (<name>_rail, <name>_shade). {name: (piece, payload bytes, source name)}."""
     parts = {}
     for name, (piece, path, _origin) in pieces.items():
         family = piece.get('family') or name
-        if family not in TAB_FAMILIES:
+        if family in TAB_FAMILIES:
+            split = zip(('frame', 'face_mask'), _split_tab(path.read_bytes()))
+        elif family in WINDOW_FRAME_FAMILIES:
+            split = zip(('rail', 'shade'), _split_window_frame(path.read_bytes()))
+        else:
             continue
-        frame, mask = _split_tab(path.read_bytes())
-        for part, payload in (('frame', frame), ('face_mask', mask)):
+        for part, payload in split:
             parts[f'{name}_{part}'] = (dict(piece, family=f'{family}_{part}'), payload, name)
     return parts
 

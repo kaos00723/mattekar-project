@@ -137,21 +137,11 @@ bool FAcUiSkinActiveTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("a skin without the family finds nothing"), AcUiSkin::Find(TEXT("frame_thin")));
 	TestNull(TEXT("an unknown skin finds nothing"), AcUiSkin::FindIn(TEXT("no_such_skin"), TEXT("frame_thin")));
 
-	if (IConsoleVariable* AcuiSwitch = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui")))
-	{
-		const int32 SwitchBefore = AcuiSwitch->GetInt();
-		AcuiSwitch->Set(1, ECVF_SetByConsole);
-		AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
-		AcUiTheme::Reload();
-		TestEqual(TEXT("ACUI's theme names its skin"), AcUiSkin::GetActiveSkin(), FName(TEXT("acui")));
-		AcuiSwitch->Set(SwitchBefore, ECVF_SetByConsole);
-		AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Classic);
-		AcUiTheme::Reload();
-	}
-	else
-	{
-		AddError(TEXT("the ACUI switch (ac.Ui.Acui) exists"));
-	}
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+	AcUiTheme::Reload();
+	TestEqual(TEXT("ACUI's theme names its skin"), AcUiSkin::GetActiveSkin(), FName(TEXT("acui")));
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Classic);
+	AcUiTheme::Reload();
 
 	SkinVariable->Set(TEXT("acui"), ECVF_SetByConsole);
 	TestEqual(TEXT("the switch wins over the theme"), AcUiSkin::GetActiveSkin(), FName(TEXT("acui")));

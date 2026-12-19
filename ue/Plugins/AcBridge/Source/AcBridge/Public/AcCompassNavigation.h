@@ -120,6 +120,11 @@ namespace AcCompassNavigation
 
 	/** The radar's readout: "42.1N, 33.6E", one decimal each. */
 	FString FormatCoordinates(double EastWest, double NorthSouth);
+	/**
+	 * The coordinates box's own text for a destination ("42.1N, 33.625E"): as precise as ParseCoordinates reads (up to 6
+	 * decimals, no trailing zeros), so opening the box over a destination and pressing Enter leaves it where it was.
+	 */
+	FString FormatEntryCoordinates(double EastWest, double NorthSouth);
 
 	/** The way to Destination from Player facing HeadingDegrees (clockwise from north). */
 	FGuidance Evaluate(const FPlayerPlace& Player, float HeadingDegrees, const FDestination& Destination);

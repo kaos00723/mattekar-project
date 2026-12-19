@@ -114,9 +114,10 @@ bool FAcUiHudZonesDisjointTest::RunTest(const FString& Parameters)
 			Reserved(TEXT("Vitals"), View).Max.X + 24.0, 0.01);
 		TestEqual(Case + TEXT(": and ends a margin left of the target"), Zone.Max.X,
 			Reserved(TEXT("Target"), View).Min.X - 24.0, 0.01);
-		// It keeps the bottom it had while the item shortcuts were a 72-unit row of the cluster (they moved no window).
+		// It keeps the bottom it had while the item shortcuts were a 72-unit row of the cluster (they moved no window), less
+		// the 12 units the action bar's zone grew by (#8836), which moved no window either.
 		TestEqual(Case + TEXT(": and a margin above where the cluster's top was"), Zone.Max.Y,
-			Reserved(TEXT("JumpBar"), View).Min.Y - 72.0 - 24.0, 0.01);
+			Reserved(TEXT("JumpBar"), View).Min.Y - 60.0 - 24.0, 0.01);
 		// #2190: the pinned effects sit a column gap under the effects indicator, as wide.
 		const FBox2D Effects = Reserved(TEXT("Effects"), View);
 		const FBox2D Pins = Reserved(TEXT("EffectPins"), View);
@@ -390,6 +391,25 @@ bool FAcUiHudZonesNarrowRuleTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("at %.0f the menu bar sits a column gap over the jump meter"), Width),
 			FMath::IsNearlyEqual(Reserved(TEXT("JumpBar"), Narrow).Min.Y - Reserved(TEXT("MenuBar"), Narrow).Max.Y, 8.0, 0.01));
 	}
+	// #8836: an action bar drawn past its zone (Text Scale 1.5) lifts the jump meter, and the lifted chat and stack with it.
+	FAcUiHudZoneOptions Tall;
+	Tall.ActionBarExtentAbove = 40.0;
+	for (const FVector2D& Narrow : {FVector2D(1536.0, 864.0), FVector2D(1145.0, 720.0), FVector2D(961.0, 721.0)})
+	{
+		const FString Case = FString::Printf(TEXT("%.0fx%.0f, bar 40 past its zone"), Narrow.X, Narrow.Y);
+		const FBox2D Jump = Reserved(TEXT("JumpBar"), Narrow, Tall);
+		TestEqual(Case + TEXT(": the jump meter rises with the bar"), Reserved(TEXT("JumpBar"), Narrow).Min.Y - Jump.Min.Y,
+			40.0, 0.01);
+		TestTrue(Case + TEXT(": the lifted chat stays a column gap over the jump meter"),
+			Reserved(TEXT("Chat"), Narrow, Tall).Max.Y <= Jump.Min.Y - 8.0 + 0.01);
+		if (AcUiHudZones::IsCornerLifted(Narrow))
+		{
+			TestTrue(Case + TEXT(": the lifted menu bar too"),
+				FMath::IsNearlyEqual(Jump.Min.Y - Reserved(TEXT("MenuBar"), Narrow, Tall).Max.Y, 8.0, 0.01));
+			TestFalse(Case + TEXT(": the item shortcuts are clear of it"),
+				Overlaps(Reserved(TEXT("ItemShortcuts"), Narrow, Tall), Jump));
+		}
+	}
 	// The cluster stacks: the jump meter over the action bar, centred together. The bottom-right stack: the item
 	// shortcuts a column gap over the menu bar, the world tooltip's zone a column gap over them, right-aligned.
 	const FVector2D View(1920.0, 1080.0);
@@ -577,7 +597,7 @@ bool FAcUiHudZonesReservedIdsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a point-anchored slot takes the zone"),
 		AcUiHudZones::ApplySlot(*PointSlot, TEXT("JumpBar"), FVector2D(1536.0, 864.0)));
 	TestTrue(TEXT("its anchor, offset and alignment are the zone's, its size its own"),
-		PointSlot->GetAnchors().Minimum == FVector2D(0.5, 1.0) && PointSlot->GetPosition().Equals(FVector2D(0.0, -142.0), 0.01) &&
+		PointSlot->GetAnchors().Minimum == FVector2D(0.5, 1.0) && PointSlot->GetPosition().Equals(FVector2D(0.0, -154.0), 0.01) &&
 		PointSlot->GetAlignment().Equals(FVector2D(0.5, 1.0)) && PointSlot->GetSize().Equals(FVector2D(720.0, 34.0)));
 	UCanvasPanelSlot* StretchedSlot = NewObject<UCanvasPanelSlot>();
 	const FAnchors Stretch(0.0f, 0.0f, 1.0f, 0.0f);

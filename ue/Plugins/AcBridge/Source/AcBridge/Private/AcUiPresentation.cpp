@@ -52,10 +52,7 @@ namespace AcUiPresentation
 		{
 			return Forced.GetValue();
 		}
-		const EAcUiStyle Style = GUiStyleOverride.IsSet() ? GUiStyleOverride.GetValue()
-			: UMattekarPlayerSettings::Get()->GetUiStyle();
-		// #8689: a theme this install does not offer shows as the shipped look; the saved choice is kept.
-		return AcUiTheme::IsStyleAvailable(Style) ? Style : EAcUiStyle::Mattekar;
+		return GUiStyleOverride.IsSet() ? GUiStyleOverride.GetValue() : UMattekarPlayerSettings::Get()->GetUiStyle();
 	}
 
 	FSnapshot Capture()

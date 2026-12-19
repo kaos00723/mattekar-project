@@ -42,27 +42,40 @@ bool FMattekarMapRuntimeTest::RunTest(const FString&)
 		Error.Reset();
 		TestTrue(*FString::Printf(TEXT("zoom %d renders"), Level),
 			Pack->RenderTile({Level, 0, 0}, Pixels, Error));
-		TestEqual(*FString::Printf(TEXT("zoom %d bounded output"), Level),
-			Pixels.Num(), 128 * 128);
+		const int32 Side = Level == 0 ? 256 : 128;
+		TestEqual(*FString::Printf(TEXT("zoom %d bounded output"), Level), Pixels.Num(), Side * Side);
+		TestEqual(*FString::Printf(TEXT("zoom %d side"), Level), FMattekarMapPack::TileSide(Level), Side);
 		TestEqual(*FString::Printf(TEXT("zoom %d diagnostic"), Level), Error, FString());
 	}
 	// ACMF: the fixture's building in landblock 0x0000 stands at (24, 48) m, unturned, its model a 12 x 8 m rectangle,
-	// so it covers x 18..30 m and y 44..52 m: pixels 12..20 across and rows 94..98 down (128 to the 192 m landblock).
+	// so it covers x 18..30 m and y 44..52 m: pixels 24..40 across and rows 188..197 down (256 to the 192 m landblock).
 	{
 		TArray<FColor> Pixels;
 		Error.Reset();
 		TestTrue(TEXT("the building's tile renders"), Pack->RenderTile({0, 0, 0}, Pixels, Error));
-		const auto IsBuilding = [&Pixels](int32 X, int32 Y)
+		constexpr int32 Side = 256;
+		const auto At = [&Pixels](double EastMetres, double NorthMetres) -> const FColor&
 		{
-			const FColor& Pixel = Pixels[Y * MattekarMapRuntimePrivate::TilePixels + X];
-			return Pixel == MattekarMapRuntimePrivate::BuildingFill || Pixel == MattekarMapRuntimePrivate::BuildingOutline;
+			const int32 X = FMath::FloorToInt32(EastMetres * Side / 192.0);
+			const int32 Y = Side - 1 - FMath::FloorToInt32(NorthMetres * Side / 192.0);
+			return Pixels[Y * Side + X];
 		};
-		if (Pixels.Num() == 128 * 128)
+		if (Pixels.Num() == Side * Side)
 		{
-			TestTrue(TEXT("its middle is building"), IsBuilding(16, 96));
-			TestTrue(TEXT("so is its east end, 5 m out (wider than v1's square)"), IsBuilding(19, 96));
-			TestFalse(TEXT("ground past its east wall"), IsBuilding(22, 96));
-			TestFalse(TEXT("ground past its north wall"), IsBuilding(16, 91));
+			using MattekarMapRuntimePrivate::BuildingFill;
+			using MattekarMapRuntimePrivate::BuildingOutline;
+			TestEqual(TEXT("its middle is filled"), At(24.0, 48.0), BuildingFill);
+			TestEqual(TEXT("so is its east end, 3.5 m out (wider than v1's square)"), At(27.5, 48.0), BuildingFill);
+			TestEqual(TEXT("its east wall is outlined, a control pixel (1.5 m) wide"), At(29.6, 48.0), BuildingOutline);
+			const FColor Ground = At(31.0, 48.0);
+			TestTrue(TEXT("ground past its east wall"), Ground != BuildingOutline && Ground != BuildingFill);
+			TestTrue(TEXT("ground past its north wall"),
+				At(24.0, 53.0) != BuildingOutline && At(24.0, 53.0) != BuildingFill);
+			// #8839: the north wall (52 m) crosses a pixel a third of the way in: that pixel is part outline, part ground,
+			// not a hard step.
+			const FColor Edge = At(24.0, 52.1);
+			TestTrue(TEXT("the pixel the north wall crosses mixes outline and ground"),
+				Edge != BuildingOutline && Edge != At(24.0, 53.0));
 		}
 	}
 	TArray<FColor> InvalidPixels;

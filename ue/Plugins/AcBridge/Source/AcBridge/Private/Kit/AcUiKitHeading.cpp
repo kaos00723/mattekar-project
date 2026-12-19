@@ -16,7 +16,7 @@ static const FName GAcHeadingMarkerFamily(TEXT("heading_marker"));
 static const FName GAcHeadingLineFamily(TEXT("heading_line"));
 /** Room between the marker and the title, and between the title and the line, in layout units. */
 static constexpr float GAcHeadingMarkerGap = 6.0f;
-static constexpr float GAcHeadingLineGap = 10.0f;
+static constexpr float GAcKitHeadingLineGap = 10.0f;
 
 /** The marker's box comes from the skin's piece (at least the 7 by 16 it is drawn for). */
 static void SizeHeadingMarker(USizeBox& MarkerSize)
@@ -77,7 +77,7 @@ static void PlaceHeadingLine(UWidget& Line)
 	{
 		LineSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		LineSlot->SetVerticalAlignment(VAlign_Center);
-		LineSlot->SetPadding(FMargin(GAcHeadingLineGap, 0.0f, 0.0f, 0.0f));
+		LineSlot->SetPadding(FMargin(GAcKitHeadingLineGap, 0.0f, 0.0f, 0.0f));
 	}
 }
 

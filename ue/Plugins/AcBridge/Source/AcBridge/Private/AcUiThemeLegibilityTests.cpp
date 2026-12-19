@@ -269,6 +269,22 @@ bool FAcUiThemeLegibilityTest::RunTest(const FString& Parameters)
 			Variant, RemoteDistanceOnEdge), RemoteDistanceOnEdge >= 4.5);
 	}
 
+	// A text field on a panel: the plate behind selected text shows in the well (the Compass box opens with its text
+	// selected), and the text reads on it.
+	for (const bool bHighContrast : {false, true})
+	{
+		const TCHAR* Variant = VariantName(bHighContrast);
+		const AcUiKitStyle::FTextFieldPaint Field = AcUiKitStyle::ResolveTextField(bHighContrast, EAcUiSurface::Panel);
+		const FSrgb Well = Over(Over(FSrgb(), AcUiTheme::Get().Get(TEXT("color.panel"), bHighContrast)), Field.Fill);
+		const FSrgb Selected = Over(Well, Field.TextSelection);
+		const double PlateOnWell = Contrast(Selected, Well);
+		const double TextOnPlate = Contrast(Over(Selected, Field.Text), Selected);
+		TestTrue(FString::Printf(TEXT("panel field %s: selected text's plate is %.2f:1 on the well (needs 1.4)"), Variant,
+			PlateOnWell), PlateOnWell >= 1.4);
+		TestTrue(FString::Printf(TEXT("panel field %s: text on selected text's plate is %.2f:1 (needs 4.5)"), Variant,
+			TextOnPlate), TextOnPlate >= 4.5);
+	}
+
 	// A text field on a vellum page (the kit's paint, from the live theme): typed ink and the
 	// placeholder read in its well, its rule edge (and the link edge while it holds the keyboard)
 	// shows against the page and the well, and ink reads on the plate behind selected text.

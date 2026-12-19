@@ -66,6 +66,8 @@ public:
 	const AcCompassLand::FLandView* GetCompassLand() const;
 	UMattekarMapSubsystem* GetMapSubsystem() const;
 	void SelectRadarObject(int64 ObjectIid) const;
+	/** A right-click on the disc away from a contact: the Compass's menu at ScreenPosition (absolute). */
+	void OpenCompassMenu(const FVector2D& ScreenPosition) const;
 	/** #8743: the way to the destination as of this frame (its mark on the disc), or null. */
 	const AcCompassNavigation::FGuidance* GetCompassGuidance() const;
 

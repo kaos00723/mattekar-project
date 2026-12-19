@@ -37,7 +37,7 @@ public:
 			if (AcUiSkinFrame::PaintWindowGround(AllottedGeometry, OutDrawElements, LayerId, Effect, Tint,
 				Owner->GetTitleHeight(AllottedGeometry), true, {}, TopLayer))
 			{
-				// The content over the ground, then frame_thin last over the content (guide/03_drawing_slices.md).
+				// The content over the ground, then the frame's rail last over the content (guide/03_drawing_slices.md).
 				const int32 ContentLayer = SCompoundWidget::OnPaint(Args, AllottedGeometry, MyCullingRect,
 					OutDrawElements, TopLayer + 1, InWidgetStyle, bEnabled);
 				const int32 FrameLayer = ContentLayer + 1;

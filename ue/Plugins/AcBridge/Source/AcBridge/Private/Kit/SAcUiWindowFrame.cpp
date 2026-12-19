@@ -575,6 +575,19 @@ FMargin SAcUiWindowFrame::GetTabsPadding() const
 		GAcUiFrameTabsPadding.Bottom);
 }
 
+FMargin SAcUiWindowFrame::GetTabsBaselineOverhang() const
+{
+	if (!IsSkinWindowFrame())
+	{
+		return FMargin(0.0f);
+	}
+	// #8689: the tab line runs on under the rail, half the band, so it meets the rail's inner edge at every texture set
+	// (the denser sets' rail is a little narrower than the band) and never reaches past the window. A seam side's row
+	// already runs to the edge.
+	const FMargin Padding = GetTabsPadding();
+	return FMargin(Padding.Left * 0.5f, 0.0f, Padding.Right * 0.5f, 0.0f);
+}
+
 bool SAcUiWindowFrame::IsSeamAlong(EAcUiFrameSide Side, float From, float To) const
 {
 	if (bDrawsSeamLine)
@@ -741,7 +754,8 @@ int32 SAcUiWindowFrame::OnPaint(const FPaintArgs& Args, const FGeometry& Allotte
 	int32 ChromeLayer = ContentLayer + 1;
 	if (SkinOverlay == ESkinOverlay::WindowFrame)
 	{
-		// #8689: gvbz draws frame_thin LAST, over window content (guide/03_drawing_slices.md, 07_building_a_window.md).
+		// #8689: gvbz draws frame_thin LAST, over window content (guide/03_drawing_slices.md, 07_building_a_window.md):
+		// its rail here, its inner line and shade under the content (PaintWindowGround).
 		TArray<FBox2D> FrameClips;
 		if (!Seams.IsEmpty() && !bDrawsSeamLine)
 		{

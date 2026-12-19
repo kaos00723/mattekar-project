@@ -134,6 +134,13 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	Bend->ComponentTags.Remove(TEXT("gray_narrow"));
 	Bend->ComponentTags.Add(TEXT("dark_chamber"));
 	Bend->SetVisibility(true);
+	const auto IsFloorFill = [&]() { return AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000363, WarmMarker); };
+	TestFalse(TEXT("Other chambers retain their marker response"), IsFloorFill());
+	Bend->ComponentTags.Add(TEXT("flat_room"));
+	TestTrue(TEXT("The low marker keeps its diffuse pool in a fitted room"), IsFloorFill());
+	TestFalse(TEXT("Elevated markers retain their highlights"),
+		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000363, GreenMarker));
+	Bend->ComponentTags.Remove(TEXT("flat_room"));
 	const auto IsGalleryCovered = [&]()
 	{
 		return AcRetiredMarkers::IsCoveredByQuartz(*Shell, AcRetiredMarkers::GalleryMarker, WarmMarker);

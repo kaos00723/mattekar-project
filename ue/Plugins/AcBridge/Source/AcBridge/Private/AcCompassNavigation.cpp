@@ -167,6 +167,24 @@ namespace AcCompassNavigation
 			FMath::Abs(EastWest), EastWest >= 0.0 ? TEXT("E") : TEXT("W"));
 	}
 
+	/** Up to 6 decimals, no trailing zeros, at least one decimal ("42.1", "33.625"). */
+	static FString FormatEntryValue(double Value)
+	{
+		FString Text = FString::Printf(TEXT("%.6f"), FMath::Abs(Value));
+		while (Text.EndsWith(TEXT("0")) && !Text.EndsWith(TEXT(".0")))
+		{
+			Text.LeftChopInline(1);
+		}
+		return Text;
+	}
+
+	FString FormatEntryCoordinates(double EastWest, double NorthSouth)
+	{
+		return FString::Printf(TEXT("%s%s, %s%s"),
+			*FormatEntryValue(NorthSouth), NorthSouth >= 0.0 ? TEXT("N") : TEXT("S"),
+			*FormatEntryValue(EastWest), EastWest >= 0.0 ? TEXT("E") : TEXT("W"));
+	}
+
 	FString FormatDistance(double Meters)
 	{
 		const int64 Whole = FMath::Max<int64>(0, static_cast<int64>(FMath::FloorToDouble(FMath::Max(Meters, 0.0))));

@@ -92,15 +92,19 @@ bool FMattekarMapPack::DecodeFootprintComponent(
 	return true;
 }
 
-/** Fills a convex polygon (tile pixels) with an outline of one pixel: inside every edge, and outline where a neighbour is not. */
-static void FillMapFootprint(TConstArrayView<FVector2f> Polygon, TArray<FColor>& Pixels)
+/**
+ * Fills a convex polygon (tile pixels, Side on a side) with an outline OutlinePixels wide, both edges antialiased by
+ * the pixel's distance from the polygon's (#8839: cut on whole pixels, the close zoom's buildings stepped when
+ * magnified). A pixel wholly inside the outline is BuildingFill exactly, one wholly on it BuildingOutline.
+ */
+static void FillMapFootprint(TConstArrayView<FVector2f> Polygon, int32 Side, float OutlinePixels, TArray<FColor>& Pixels)
 {
 	using namespace MattekarMapRuntimePrivate;
 	const FBox2f Bounds(Polygon.GetData(), Polygon.Num());
 	const int32 MinX = FMath::Max(0, FMath::FloorToInt(Bounds.Min.X) - 1);
-	const int32 MaxX = FMath::Min(TilePixels - 1, FMath::CeilToInt(Bounds.Max.X) + 1);
+	const int32 MaxX = FMath::Min(Side - 1, FMath::CeilToInt(Bounds.Max.X) + 1);
 	const int32 MinY = FMath::Max(0, FMath::FloorToInt(Bounds.Min.Y) - 1);
-	const int32 MaxY = FMath::Min(TilePixels - 1, FMath::CeilToInt(Bounds.Max.Y) + 1);
+	const int32 MaxY = FMath::Min(Side - 1, FMath::CeilToInt(Bounds.Max.Y) + 1);
 	if (MinX > MaxX || MinY > MaxY)
 	{
 		return;
@@ -114,39 +118,52 @@ static void FillMapFootprint(TConstArrayView<FVector2f> Polygon, TArray<FColor>&
 		Area += A.X * B.Y - B.X * A.Y;
 	}
 	const float Sign = Area >= 0.0f ? 1.0f : -1.0f;
-	const auto Inside = [&Polygon, Sign](float X, float Y)
+	// A convex polygon's distance outside it (negative within): the farthest of its edges' lines.
+	const auto Distance = [&Polygon, Sign](float X, float Y)
 	{
+		float Farthest = -MAX_flt;
 		for (int32 Index = 0; Index < Polygon.Num(); ++Index)
 		{
 			const FVector2f& A = Polygon[Index];
 			const FVector2f& B = Polygon[(Index + 1) % Polygon.Num()];
-			if (Sign * ((B.X - A.X) * (Y - A.Y) - (B.Y - A.Y) * (X - A.X)) < 0.0f)
+			const float Length = FVector2f::Distance(A, B);
+			if (Length < 1.0e-4f)
 			{
-				return false;
+				continue;
 			}
+			Farthest = FMath::Max(Farthest, -Sign * ((B.X - A.X) * (Y - A.Y) - (B.Y - A.Y) * (X - A.X)) / Length);
 		}
-		return true;
+		return Farthest == -MAX_flt ? MAX_flt : Farthest; // no edge: nothing to fill
 	};
 	for (int32 Py = MinY; Py <= MaxY; ++Py)
 	{
 		for (int32 Px = MinX; Px <= MaxX; ++Px)
 		{
-			const float X = Px + 0.5f;
-			const float Y = Py + 0.5f;
-			if (!Inside(X, Y))
+			const float Outside = Distance(Px + 0.5f, Py + 0.5f);
+			const float Coverage = FMath::Clamp(0.5f - Outside, 0.0f, 1.0f);
+			if (Coverage <= 0.0f)
 			{
 				continue;
 			}
-			const bool bEdge = !Inside(X - 1.0f, Y) || !Inside(X + 1.0f, Y) || !Inside(X, Y - 1.0f) || !Inside(X, Y + 1.0f);
-			Pixels[Py * TilePixels + Px] = bEdge ? BuildingOutline : BuildingFill;
+			const float Fill = FMath::Clamp(-Outside - OutlinePixels + 0.5f, 0.0f, 1.0f);
+			const FColor Ink = BlendColor(BuildingOutline, BuildingFill, static_cast<uint8>(FMath::RoundToInt32(Fill * 255.0f)));
+			FColor& Pixel = Pixels[Py * Side + Px];
+			Pixel = BlendColor(Pixel, Ink, static_cast<uint8>(FMath::RoundToInt32(Coverage * 255.0f)));
 		}
 	}
 }
 
-bool FMattekarMapPack::DrawPlacements(uint16 Word, TArray<FColor>& Pixels,
+bool FMattekarMapPack::DrawPlacements(uint16 Word, TArray<FColor>& Pixels, int32 Side,
 	FString& OutError, const TAtomic<bool>* CancelRequested) const
 {
 	using namespace MattekarMapRuntimePrivate;
+	if (Side <= 0 || Pixels.Num() != Side * Side)
+	{
+		OutError = TEXT("map tile pixels do not match their side");
+		return false;
+	}
+	// The outline is a control pixel (1.5 m) wide whatever the tile's resolution, as it always was.
+	const float PixelsPerControlPixel = static_cast<float>(Side) / TilePixels;
 	FScopeLock Lock(&FileMutex);
 	if (!File)
 	{
@@ -211,7 +228,7 @@ bool FMattekarMapPack::DrawPlacements(uint16 Word, TArray<FColor>& Pixels,
 						continue;
 					}
 					Rotation /= RotationSize;
-					const float PixelsPerMetre = TilePixels / static_cast<float>(GLandblockMetres);
+					const float PixelsPerMetre = Side / static_cast<float>(GLandblockMetres);
 					if (const TArray<FVector2f>* Outline = Footprints.Find(Model))
 					{
 						// Model-local outline, turned and scaled as placed, into the tile's pixels (rows north-up).
@@ -219,9 +236,9 @@ bool FMattekarMapPack::DrawPlacements(uint16 Word, TArray<FColor>& Pixels,
 						for (const FVector2f& Point : *Outline)
 						{
 							const FVector3f Turned = Rotation.RotateVector(FVector3f(Point.X * Scale, Point.Y * Scale, 0.0f));
-							Polygon.Emplace((X + Turned.X) * PixelsPerMetre, TilePixels - (Y + Turned.Y) * PixelsPerMetre);
+							Polygon.Emplace((X + Turned.X) * PixelsPerMetre, Side - (Y + Turned.Y) * PixelsPerMetre);
 						}
-						FillMapFootprint(Polygon, Pixels);
+						FillMapFootprint(Polygon, Side, PixelsPerControlPixel, Pixels);
 						continue;
 					}
 					if (DeltaX != 0 || DeltaY != 0)
@@ -233,20 +250,14 @@ bool FMattekarMapPack::DrawPlacements(uint16 Word, TArray<FColor>& Pixels,
 					const int32 CenterX = FMath::Clamp(FMath::FloorToInt(SafeX / GLandblockMetres * TilePixels), 0, TilePixels - 1);
 					const int32 CenterY = FMath::Clamp(TilePixels - 1 - FMath::FloorToInt(SafeY / GLandblockMetres * TilePixels), 0,
 						TilePixels - 1);
+					// v1's square: the control pixels Radius each way of the centre's, drawn as that square.
 					const int32 Radius = FMath::Clamp(FMath::RoundToInt(2.0f * Scale), 1, 5);
-					for (int32 Py = CenterY - Radius; Py <= CenterY + Radius; ++Py)
-					{
-						for (int32 Px = CenterX - Radius; Px <= CenterX + Radius; ++Px)
-						{
-							if (Px < 0 || Px >= TilePixels || Py < 0 || Py >= TilePixels)
-							{
-								continue;
-							}
-							const bool bEdge = Px == CenterX - Radius || Px == CenterX + Radius || Py == CenterY - Radius ||
-								Py == CenterY + Radius;
-							Pixels[Py * TilePixels + Px] = bEdge ? BuildingOutline : BuildingFill;
-						}
-					}
+					const float West = (CenterX - Radius) * PixelsPerControlPixel;
+					const float East = (CenterX + Radius + 1) * PixelsPerControlPixel;
+					const float North = (CenterY - Radius) * PixelsPerControlPixel;
+					const float South = (CenterY + Radius + 1) * PixelsPerControlPixel;
+					const FVector2f Square[] = { {West, North}, {East, North}, {East, South}, {West, South} };
+					FillMapFootprint(Square, Side, PixelsPerControlPixel, Pixels);
 				}
 			}
 		}

@@ -610,7 +610,7 @@ private:
 	UPROPERTY(Config)
 	bool bSeasonsNoticeSeen = false;
 	/** #7636: EAcUiStyle's value (0 Mattekar, 2 Classic, 3 ACUI), the interface theme; an unknown value, and 1 (the
-	 * retired Colorful), is Mattekar. A saved 3 is kept where ACUI is not offered (AcUiTheme::IsStyleAvailable). */
+	 * retired Colorful), is Mattekar. */
 	UPROPERTY(Config)
 	uint8 UiStyle = 0;
 	/** #8689: EAcUiGround's value, the ACUI theme's Background Color (default 3 = Oxblood; unknown is Oxblood). */

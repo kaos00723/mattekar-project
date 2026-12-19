@@ -304,10 +304,11 @@ namespace AcTextStyle
 	ACBRIDGE_API void RegisterButtonBackground(UButton* Button, EAcPaletteRole Role, float Alpha = 1.0f);
 	/**
 	 * Register a text block whose colour is a palette role, so a contrast toggle or a theme
-	 * reload repaints it from the role. Prefer this in new code: RegisterText/MakeText blocks
-	 * are repainted by matching their RGB against the previous theme snapshot, which cannot
-	 * tell two roles apart that share a colour. Applies the colour at once; the given alpha
-	 * is kept across refreshes.
+	 * reload repaints it from the role. Prefer this in new code: a RegisterText/MakeText block
+	 * keeps the role it was painted in (#8845), but one its caller recoloured since is matched
+	 * by its RGB against the previous theme snapshot, which cannot tell two roles apart that
+	 * share a colour (ACUI high contrast's text and accentStrong). Applies the colour at once;
+	 * the given alpha is kept across refreshes.
 	 * The role is sticky: every refresh repaints the block with it, undoing a later direct
 	 * SetColorAndOpacity. For a colour that follows runtime state (an error turning a line
 	 * Negative), either call this again on each change (the newest registration wins) or

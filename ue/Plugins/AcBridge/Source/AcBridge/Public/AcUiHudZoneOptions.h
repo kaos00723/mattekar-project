@@ -30,12 +30,18 @@ struct FAcUiHudZoneOptions
 	double RadarExtentBelow = 0.0;
 	/** #8743: layout units a ring sized past the theme's reaches left of the radar's zone, while it sits there. */
 	double RadarExtentLeft = 0.0;
+	/**
+	 * #8836: layout units the action bar draws above its reserved zone now (its combat pane at a Text Scale over 1.0,
+	 * or its Size), while it sits at its zone: the jump meter's zone follows the bar's top by as much.
+	 */
+	double ActionBarExtentAbove = 0.0;
 
 	bool operator==(const FAcUiHudZoneOptions& Other) const
 	{
 		return bVitalsHorizontal == Other.bVitalsHorizontal && bVitalsCompact == Other.bVitalsCompact &&
 			ExperienceWidthShare == Other.ExperienceWidthShare && bExperienceSplit == Other.bExperienceSplit &&
-			RadarExtentBelow == Other.RadarExtentBelow && RadarExtentLeft == Other.RadarExtentLeft;
+			RadarExtentBelow == Other.RadarExtentBelow && RadarExtentLeft == Other.RadarExtentLeft &&
+			ActionBarExtentAbove == Other.ActionBarExtentAbove;
 	}
 	bool operator!=(const FAcUiHudZoneOptions& Other) const { return !(*this == Other); }
 };

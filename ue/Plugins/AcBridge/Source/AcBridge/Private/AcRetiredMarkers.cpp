@@ -41,10 +41,11 @@ static constexpr FAcOwnedMarker OwnedMarkers[] = {
 bool AcRetiredMarkers::IsDiffuseFill(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation)
 {
 	const bool bChamber = SetupId == WarmChamberMarker;
-	if (!bChamber && SetupId != GreenPassageMarker) { return false; }
+	const bool bFlatRoom = SetupId == 0x02000363;
+	if (!bChamber && !bFlatRoom && SetupId != GreenPassageMarker) { return false; }
 	const double Height = Shell.GetComponentTransform().InverseTransformPosition(MarkerLocation).Z;
-	if (Height < 0. || Height > (bChamber ? 10. : 90.)) { return false; }
-	const FName Finish = bChamber ? TEXT("dark_chamber") : TEXT("gray_narrow");
+	if (Height < 0. || Height > (bChamber || bFlatRoom ? 10. : 90.)) { return false; }
+	const FName Finish = bFlatRoom ? TEXT("flat_room") : bChamber ? TEXT("dark_chamber") : TEXT("gray_narrow");
 	for (const USceneComponent* Child : Shell.GetAttachChildren())
 	{
 		if (IsValid(Child) && Child->IsVisible() && Child->ComponentHasTag(TEXT("MattekarEarthTunnelJunction")) &&

@@ -29,9 +29,11 @@ namespace AcUiSkinFrame
 	float GetFrameDepth();
 
 	/**
-	 * A window's ground, body cloud/shade, shadow and title bar (TitleHeight units tall, inside the frame band unless
-	 * FrameClips omits that docked edge) over Geometry's box. Pair with PaintWindowFrame after painting the window's
-	 * content so frame_thin sits over children as gvbz specifies (guide/03_drawing_slices.md, 07_building_a_window.md).
+	 * A window's ground, body cloud/shade, shadow, the frame's inner dark line and shade (frame_thin_shade) and title
+	 * bar (TitleHeight units tall, inside the frame band unless FrameClips omits that docked edge) over Geometry's box.
+	 * Pair with PaintWindowFrame after painting the window's content so the frame's rail sits over children as gvbz
+	 * specifies (guide/03_drawing_slices.md, 07_building_a_window.md), while a rule running frame to frame covers the
+	 * dark line inside the rail and meets the rail itself, as in gvbz's windows.
 	 * Paints on layers from LayerId up, the highest in OutTopLayer. False, with nothing drawn, without the art.
 	 */
 	bool PaintWindowGround(const FGeometry& Geometry, FSlateWindowElementList& OutDrawElements, int32 LayerId,
@@ -39,7 +41,8 @@ namespace AcUiSkinFrame
 		TConstArrayView<FBox2D> FrameClips, int32& OutTopLayer);
 
 	/**
-	 * A window's outer frame_thin over Geometry's box (its overhang draws outside it). FrameClips (local boxes): the
+	 * A window's frame rail (frame_thin_rail; the whole frame_thin when the skin lacks the split) over Geometry's box,
+	 * its gold the window's outermost edge (its overhang draws outside the box). FrameClips (local boxes): the
 	 * frame draws only inside them, as a docked guest leaves its seams to its host's frame; empty, everywhere.
 	 * Paints on LayerId, returning true when drawn.
 	 */

@@ -65,24 +65,15 @@ bool FAcUiThemePickerGateTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// #8689: Settings opens the picker on a saved ACUI this install does not offer. It shows Mattekar, and Cancel puts
-// the saved ACUI back into the draft rather than Mattekar, so a later Apply keeps it.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemePickerHiddenSavedTest,
-	"Mattekar.UI.ThemePicker.HiddenSaved",
+// #8689: Settings opens the picker on a saved ACUI (from any build, on any channel). It opens on ACUI, and Cancel after
+// trying another theme puts the saved ACUI back into the draft, so a later Apply keeps it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemePickerSavedAcuiTest,
+	"Mattekar.UI.ThemePicker.SavedAcui",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FAcUiThemePickerHiddenSavedTest::RunTest(const FString& Parameters)
+bool FAcUiThemePickerSavedAcuiTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
-	if (!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
-	{
-		return false;
-	}
-	const int32 AcuiBefore = Acui->GetInt();
-	Acui->Set(0, ECVF_SetByConsole);
-	ON_SCOPE_EXIT { Acui->Set(AcuiBefore, ECVF_SetByConsole); };
-
 	// Any concrete user widget owns it: the layer reads only its owning player, which a test has none of.
 	UUserWidget* Owner = NewObject<UAcPreWorldScreen>(GetTransientPackage());
 	UWidgetTree* Tree = NewObject<UWidgetTree>(Owner);
@@ -105,9 +96,10 @@ bool FAcUiThemePickerHiddenSavedTest::RunTest(const FString& Parameters)
 	Picker->Build(*Owner, *Tree, *Stack, *Frame, MoveTemp(Host));
 
 	Picker->Open(EAcUiStyle::Acui);
-	TestTrue(TEXT("it opens on Mattekar"), Picker->Describe().Contains(TEXT("selected=mattekar")));
-	TestFalse(TEXT("ACUI cannot be picked"), Picker->Select(EAcUiStyle::Acui));
-	TestTrue(TEXT("Classic can"), Picker->Select(EAcUiStyle::Classic));
+	TestTrue(TEXT("it opens on ACUI"), Picker->Describe().Contains(TEXT("selected=acui")));
+	TestTrue(TEXT("Classic can be tried"), Picker->Select(EAcUiStyle::Classic));
+	TestTrue(TEXT("and ACUI picked again"), Picker->Select(EAcUiStyle::Acui));
+	TestTrue(TEXT("then Classic once more"), Picker->Select(EAcUiStyle::Classic));
 	TestTrue(TEXT("Cancel answers"), Picker->Answer(false));
 	TestTrue(TEXT("the saved ACUI is previewed back"), Previews.Num() > 0 && Previews.Last() == EAcUiStyle::Acui);
 	TestTrue(TEXT("and handed to the host"), Answered.IsSet() && Answered.GetValue() == EAcUiStyle::Acui);

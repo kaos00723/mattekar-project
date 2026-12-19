@@ -391,9 +391,11 @@ void UAcEditHudDomain::UpdateOverlapWarnings(bool bClear)
 	}
 	TArray<UAcHudPanel*> Panels;
 	TArray<FAcUiHudSnapFrame> Frames;
-	AcUiPanels::ForEachLivePanel(*World, [bClear, &Panels, &Frames](UAcHudPanel& Panel)
+	bool bInteraction = false;
+	AcUiPanels::ForEachLivePanel(*World, [bClear, &Panels, &Frames, &bInteraction](UAcHudPanel& Panel)
 	{
 		Panels.Add(&Panel);
+		bInteraction = bInteraction || Panel.IsLayoutInteractionActive();
 		FAcUiHudSnapFrame Frame;
 		Frame.Id = Panel.GetHudPanelId();
 		if (!bClear && Panel.GetEditHudFrame(Frame.Rect))
@@ -405,6 +407,17 @@ void UAcEditHudDomain::UpdateOverlapWarnings(bool bClear)
 	for (UAcHudPanel* Panel : Panels)
 	{
 		Panel->SetEditHudOverlap(Overlapping.Contains(Panel->GetHudPanelId()));
+	}
+	// #8836: the toolbar keeps clear of the elements, so they can be grabbed; it holds still while one is dragged or
+	// resized, and moves (if it must) once that ends.
+	if (!bClear && !bInteraction && Widget)
+	{
+		TArray<FBox2D, TInlineAllocator<32>> Rects;
+		for (const FAcUiHudSnapFrame& Frame : Frames)
+		{
+			Rects.Add(Frame.Rect);
+		}
+		Widget->PlaceClearOf(Rects);
 	}
 }
 

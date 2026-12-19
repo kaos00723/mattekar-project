@@ -1002,9 +1002,19 @@ void UAcUiTabStrip::ForEachKitControl(TFunctionRef<void(UWidget&)> Visitor) cons
 	ForEachTabButton([&Visitor](UButton& Button) { Visitor(Button); });
 }
 
+void UAcUiTabStrip::SetBaselineOverhang(TAttribute<FMargin> InOverhang)
+{
+	BaselineOverhang = MoveTemp(InOverhang);
+	if (MyTabRow.IsValid())
+	{
+		MyTabRow->SetBaselineOverhang(BaselineOverhang);
+	}
+}
+
 TSharedRef<SWidget> UAcUiTabStrip::RebuildWidget()
 {
 	MyTabRow = SNew(SAcUiTabRow);
+	MyTabRow->SetBaselineOverhang(BaselineOverhang);
 	// The track: nothing drawn for page tabs, the segmented track otherwise (ApplyTheme).
 	MyTrack = SNew(SBorder)
 		.BorderImage(&TrackBrush)

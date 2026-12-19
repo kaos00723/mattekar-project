@@ -420,7 +420,7 @@ static TMap<uint32, uint8> FindMixedEnds(const AcDungeonGeneration::FBlockSnapsh
 
 static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& Block,
 	const TMap<uint32, EPart>& Accepted, const TMap<uint32, AcNarrowPassage::FRun>& Narrow,
-	const TMap<uint32, AcDarkChamber::FTile>& DarkTiles, FMouthCharts& OutDarkJoins)
+	const TMap<uint32, AcDarkChamber::FTile>& DarkTiles, FMouthCharts& OutDarkJoins, FMouthCharts& OutDarkCharts)
 {
 	FMouthCharts Mouths;
 	for (const TPair<uint32, EPart>& Member : Accepted)
@@ -450,8 +450,21 @@ static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& 
 				{
 					// The dropped room meets ochre ramps directly. Their end
 					// rings share the same level cross section as a flat hall.
-					const bool bOchre = DarkTiles.FindChecked(Member.Key).IsOchre();
+					const AcDarkChamber::FTile& Tile = DarkTiles.FindChecked(Member.Key);
+					const bool bOchre = Tile.IsOchre();
 					const AcNarrowPassage::FRun* Run = Narrow.Find(OtherId);
+					if (!Run && Tile.IsBankedRoom())
+					{
+						// A bank's throat and lintel can both link to one full-width
+						// passage end. Give it one chart, or the second identical
+						// distance cancels the blend. Keep the native wide profile
+						// out of the narrow arch deformation.
+						Mouths.FindOrAdd(Member.Key).Add(RoomChart);
+						OutDarkCharts.FindOrAdd(Member.Key).Add(RoomChart);
+						AddTileChart(Block, Accepted, OtherId, HallChart, Mouths);
+						AddTileChart(Block, Accepted, OtherId, HallChart, OutDarkCharts);
+						continue;
+					}
 					if (!Run || Run->Count != 2 || Run->bHub || Run->bFan || (!bOchre && Run->bGrade) ||
 						Run->bOchre != bOchre) { continue; }
 					const auto Matches = [&](const AcNarrowPassage::FOpening& End)
@@ -463,6 +476,8 @@ static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& 
 					if (!Matches(Run->Ends[0]) && !Matches(Run->Ends[1])) { continue; }
 					OutDarkJoins.FindOrAdd(Member.Key).Add(RoomChart);
 					OutDarkJoins.FindOrAdd(OtherId).Add(HallChart);
+					OutDarkCharts.FindOrAdd(Member.Key).Add(RoomChart);
+					OutDarkCharts.FindOrAdd(OtherId).Add(HallChart);
 					Mouths.FindOrAdd(Member.Key).Add(RoomChart);
 					Mouths.FindOrAdd(OtherId).Add(HallChart);
 					continue;
@@ -596,6 +611,59 @@ static void FitPassageNetwork(const AcDungeonGeneration::FBlockSnapshot& Block, 
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBankedMouthTest, "Mattekar.WorldStream.EarthTunnel.Junction.BankedMouth",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcBankedMouthTest::RunTest(const FString&)
+{
+	AcDungeonGeneration::FBlockSnapshot Block;
+	TMap<uint32, AcDarkChamber::FTile> Tiles;
+	TMap<uint32, EPart> Accepted;
+	for (uint16 Id = 0x100; Id <= 0x102; ++Id)
+	{
+		Block.Cells.Emplace(Id, FAcEnvCell{});
+		Accepted.Add(Id, Id == 0x102 ? EPart::GrayStraight : EPart::DarkChamber);
+	}
+	FAcEnvCell& Hall = Block.Cells[2].Value;
+	Hall.AcPos = FVector(10., 0., 0.);
+	Hall.AcRot = FRotator(0., 90., 0.).Quaternion();
+	for (uint16 Index = 0; Index < 2; ++Index)
+	{
+		Tiles.Add(0x100 + Index).Gallery = AcDarkChamber::EGallery::OchreBankedRoom;
+		FAcEnvCell& Room = Block.Cells[Index].Value;
+		Room.AcPos = FVector::ZeroVector;
+		Room.AcRot = FQuat::Identity;
+		FAcEnvCellPortal& Slice = Room.Portals.AddDefaulted_GetRef();
+		Slice.OtherCell = 0x102;
+		Slice.bHasBounds = true;
+		const double HalfWidth = Index == 0 ? 2.6667 : 2.3393;
+		Slice.Min = FVector(5., -HalfWidth, Index == 0 ? 0. : 3.);
+		Slice.Max = FVector(5., HalfWidth, Index == 0 ? 3. : 3.75);
+		FAcEnvCellPortal& Back = Hall.Portals.AddDefaulted_GetRef();
+		Back.OtherCell = 0x100 + Index;
+		Back.bHasBounds = true;
+		Back.Min = FVector(-2.6667, 5., 0.);
+		Back.Max = FVector(2.6667, 5., 3.75);
+	}
+	Block.Index();
+	FMouthCharts Joins, Dark;
+	const FMouthCharts Charts = FitChamberMouths(Block, Accepted, {}, Tiles, Joins, Dark);
+	TestTrue(TEXT("Wide profile stays out of the narrow arch fit"), Joins.IsEmpty());
+	if (!TestEqual(TEXT("Both slices and the passage share stone"), Charts.Num(), 3)) { return false; }
+	for (const TPair<uint32, TArray<FTransform>>& Pair : Charts)
+	{
+		if (!TestEqual(TEXT("Only one contribution per physical end"), Pair.Value.Num(), 1)) { return false; }
+		TArray<FProcMeshSection> Levels;
+		FProcMeshVertex& Vertex = Levels.AddDefaulted_GetRef().ProcVertexBuffer.AddDefaulted_GetRef();
+		Vertex.Position = Pair.Key == 0x102 ? FVector(145., -500., 375.) : FVector(500., -145., 375.);
+		Vertex.Normal = -FVector::UpVector;
+		AcExcavatedPassageMesh::ApplyMouthCharts(Levels, Pair.Value, Dark.FindRef(Pair.Key));
+		TestTrue(TEXT("Rotated ceiling shares its projection"), Vertex.UV2.Equals(FVector2D(1.45, 0.), .001));
+		TestTrue(TEXT("Full stone weight at the seam"), Vertex.UV3.Equals(FVector2D(3.75, -1.), .001));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOchreCrossingTest, "Mattekar.WorldStream.EarthTunnel.Junction.OchreNetwork",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -827,6 +895,17 @@ static void WriteChamberKey(AcDungeonGeneration::FKeyWriter& Writer, const AcDar
 	Writer.Word(Tile.bTallOctagon ? 1u : 0u);
 	Writer.Word(Tile.bDroppedCenter ? 1u : 0u);
 	Writer.Word(static_cast<uint32>(Tile.Gallery));
+	if (Tile.IsFlatRoom())
+	{
+		Writer.Word(FMath::RoundToInt(Tile.FlatCrown));
+		Writer.Word(Tile.LowerLids.Num());
+		for (const FVector& Lid : Tile.LowerLids) { Writer.Vector(Lid); }
+	}
+	if (Tile.UsesPassageChart())
+	{
+		Writer.Vector(Tile.PassageChart.GetTranslation());
+		Writer.Word(FMath::RoundToInt(Tile.PassageChart.Rotator().Yaw));
+	}
 	Writer.Word(Tile.bFlooded ? 1u : 0u);
 	Writer.Word(Tile.ReflectedPools.Num());
 	for (const FVector& Pool : Tile.ReflectedPools) { Writer.Vector(Pool); }
@@ -839,21 +918,41 @@ static void WriteChamberKey(AcDungeonGeneration::FKeyWriter& Writer, const AcDar
 			Writer.Vector(Panel.Normal);
 			Writer.Word(FMath::RoundToInt(Panel.Height));
 			Writer.Word(Panel.bDoor ? 1u : 0u);
-			if (Panel.bDoor && Tile.IsMine())
+			if (Tile.IsBankedRoom()) { Writer.Word(FMath::RoundToInt(Panel.HalfWidth)); }
+			if (Panel.bDoor && (Tile.IsMine() || Tile.IsFlatRoom()))
 			{
 				Writer.Word(FMath::RoundToInt(Panel.HalfWidth));
 				Writer.Word(FMath::RoundToInt(Panel.DoorHeight));
 			}
 		}
 	}
-	if (Tile.IsOchre())
+	if (Tile.IsOchre() || Tile.IsBankedRoom())
 	{
 		Writer.Word(Tile.Exits.Num());
 		for (const FVector& Exit : Tile.Exits)
 		{
 			Writer.Word(FMath::RoundToInt(Exit.X));
 			Writer.Word(FMath::RoundToInt(Exit.Y));
+			if (Tile.IsBankedRoom()) { Writer.Word(FMath::RoundToInt(Exit.Z)); }
 		}
+	}
+}
+
+static void FitGalleries(const AcDungeonGeneration::FBlockSnapshot& Block, uint32 CellId,
+	const FAcEnvCell& Cell, TMap<uint32, AcDarkChamber::FTile>& OutTiles)
+{
+	const auto FindCell = [&Block](uint32 Id) { return Block.Find(Id); };
+	if (AcDarkChamber::IsBridgeDeck(Cell) && !OutTiles.Contains(CellId))
+	{
+		AcDarkChamber::MeasureRavine(CellId, FindCell, OutTiles);
+	}
+	if (AcDarkChamber::IsMineSeed(Cell) && !OutTiles.Contains(CellId))
+	{
+		AcDarkChamber::MeasureMine(CellId, FindCell, OutTiles);
+	}
+	if ((AcDarkChamber::IsGallerySeed(Cell) || AcDarkChamber::IsLowEntrance(Cell)) && !OutTiles.Contains(CellId))
+	{
+		AcDarkChamber::MeasureGallery(CellId, FindCell, OutTiles);
 	}
 }
 
@@ -869,6 +968,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 	TMap<uint32, AcExcavatedPassageMesh::FChamberDoors> ChamberDoors;
 	TMap<uint32, EPart> Extensions;
 	TSet<uint32> JoinedSockets;
+	AcDarkChamber::FChamberSurvey ChamberSurvey;
 	for (const TPair<uint32, FAcEnvCell>& Pair : Block.Cells)
 	{
 		const uint32 BlockId = Pair.Key & 0xffff0000u;
@@ -877,18 +977,16 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 			AcDarkChamber::Measure(Block, Pair.Key, DarkTiles);
 		}
 		const auto FindPart = [&Block, BlockId](uint16 Index) { return Block.Find(BlockId | Index); };
-		if (AcDarkChamber::IsBridgeDeck(Pair.Value) && !DarkTiles.Contains(Pair.Key))
+		AcDarkChamber::FTile Passage;
+		if (AcDarkChamber::MeasureWidePassage(Pair.Value, FindPart, Passage) ||
+			AcDarkChamber::MeasureShaftHall(Pair.Value, FindPart, Passage) ||
+			ChamberSurvey.MeasureFlatRoom(Pair.Value, FindPart, Passage) ||
+			ChamberSurvey.MeasureBankedRoom(Pair.Value, FindPart, Passage))
 		{
-			AcDarkChamber::MeasureRavine(Pair.Key, [&Block](uint32 Id) { return Block.Find(Id); }, DarkTiles);
+			DarkTiles.Add(Pair.Key, MoveTemp(Passage));
+			continue;
 		}
-		if (AcDarkChamber::IsMineSeed(Pair.Value) && !DarkTiles.Contains(Pair.Key))
-		{
-			AcDarkChamber::MeasureMine(Pair.Key, [&Block](uint32 Id) { return Block.Find(Id); }, DarkTiles);
-		}
-		if ((AcDarkChamber::IsGallerySeed(Pair.Value) || AcDarkChamber::IsLowEntrance(Pair.Value)) && !DarkTiles.Contains(Pair.Key))
-		{
-			AcDarkChamber::MeasureGallery(Pair.Key, [&Block](uint32 Id) { return Block.Find(Id); }, DarkTiles);
-		}
+		FitGalleries(Block, Pair.Key, Pair.Value, DarkTiles);
 		AcEarthDoorReducer::FPassage Reducer;
 		if (Pair.Value.ShapeKey == 0x017F0000 && AcEarthDoorReducer::Measure(Pair.Key & 0xffffu, FindPart, Reducer))
 		{
@@ -972,13 +1070,14 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 	FitPassageNetwork(Block, WarmCandidates, Ochre, Extensions, JoinedSockets);
 	Accepted.Append(MoveTemp(Ochre));
 	FitNarrowPassages(Block, Narrow, Accepted);
+	AcDarkChamber::CenterWidePassageCharts(DarkTiles);
 	for (const TPair<uint32, AcDarkChamber::FTile>& Tile : DarkTiles)
 	{
 		Accepted.Add(Tile.Key, EPart::DarkChamber);
 	}
 	FMouthCharts DarkJoins;
-	FMouthCharts Mouths = FitChamberMouths(Block, Accepted, Narrow, DarkTiles, DarkJoins);
-	FMouthCharts DarkCharts = DarkJoins;
+	FMouthCharts DarkCharts;
+	FMouthCharts Mouths = FitChamberMouths(Block, Accepted, Narrow, DarkTiles, DarkJoins, DarkCharts);
 	TMap<uint32, AcVaultedChamber::FRoom> Vaults;
 	FitVaultedChambers(Block, Accepted, Narrow, Vaults, Mouths, DarkCharts, DarkTiles, DarkJoins);
 	const auto IsWarm = [&](uint32 Id)
@@ -1164,6 +1263,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		Record->SetNumberField(TEXT("mixed_ends"), MixedEnds.FindRef(Cells[Index]));
 		Record->SetBoolField(TEXT("authored_finish"), bChamber || bDark || bVault);
 		Record->SetBoolField(TEXT("deep_gallery"), bDark && DarkTiles.FindChecked(Cells[Index]).Gallery == AcDarkChamber::EGallery::Deep);
+		Record->SetBoolField(TEXT("flat_room"), bDark && DarkTiles.FindChecked(Cells[Index]).IsFlatRoom());
 		const FTransform ApproachFrame = Part == EPart::ChamberBank ? FTransform(FVector(0., 1000., 0.)) :
 			Part == EPart::ChamberFloor ? FTransform(FRotator(0., -90., 0.), FVector(1000., 1000., 0.)) : FTransform::Identity;
 		const FAcEnvCell& Cell = *Block.Find(Cells[Index]);
@@ -1263,7 +1363,10 @@ IAcDungeonGenerationFamily::FJob FAcExcavatedPassage::MakeJob(
 	        {
 		        const int32 Count = Pair.Value.Portals.Num();
 		        return AcVaultedChamber::IsCandidate(Pair.Value) || AcDarkChamber::IsCenter(Pair.Value) ||
-		               AcDarkChamber::IsBridgeDeck(Pair.Value) || AcChamberFit::IsSideChamberCenter(Pair.Value) ||
+		               AcDarkChamber::IsShaftHallCenter(Pair.Value) ||
+		               AcDarkChamber::IsFlatRoomCandidate(Pair.Value) || AcDarkChamber::IsBankedRoomCandidate(Pair.Value) ||
+		               AcDarkChamber::IsWidePassageCandidate(Pair.Value) || AcDarkChamber::IsBridgeDeck(Pair.Value) ||
+		               AcChamberFit::IsSideChamberCenter(Pair.Value) ||
 		               AcDarkChamber::IsGallerySeed(Pair.Value) || AcDarkChamber::IsLowEntrance(Pair.Value) || AcDarkChamber::IsMineSeed(Pair.Value) ||
 		               (Count > 0 && Count <= 4 &&
 		               (Pair.Value.Surfaces.Contains(0x080003B8u) || Pair.Value.Surfaces.Contains(0x08000247u)));
@@ -1310,9 +1413,12 @@ void FAcExcavatedPassage::OnAttached(UStaticMeshComponent& Shell, const FJsonObj
 	{
 		bool bDeepGallery = false;
 		Record.TryGetBoolField(TEXT("deep_gallery"), bDeepGallery);
+		bool bFlatRoom = false;
+		Record.TryGetBoolField(TEXT("flat_room"), bFlatRoom);
 		for (UStaticMeshComponent* Piece : Pieces)
 		{
 			if (bDeepGallery) { Piece->ComponentTags.AddUnique(TEXT("deep_gallery")); }
+			if (bFlatRoom) { Piece->ComponentTags.AddUnique(TEXT("flat_room")); }
 			if (Piece->ComponentHasTag(TEXT("chamber_roots")))
 			{
 				Piece->SetEvaluateWorldPositionOffset(false);

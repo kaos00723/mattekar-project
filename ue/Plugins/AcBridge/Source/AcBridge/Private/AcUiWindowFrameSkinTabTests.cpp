@@ -47,7 +47,6 @@ bool FAcUiSkinTabRowMeetsFrameTest::RunTest(const FString& Parameters)
 	(void)Parameters;
 	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* AcuiEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
 	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
 	{
 		return false;
@@ -55,18 +54,12 @@ bool FAcUiSkinTabRowMeetsFrameTest::RunTest(const FString& Parameters)
 	const FString SkinBefore = SkinVariable->GetString();
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
-	const int32 AcuiBefore = AcuiEnabled ? AcuiEnabled->GetInt() : -1;
 	// Each switch's set-by priority too: restoring a value through the console would leave it console-set.
 	const EConsoleVariableFlags SkinFlagsBefore = SkinVariable->GetFlags();
 	const EConsoleVariableFlags ForcedFlagsBefore = Forced ? Forced->GetFlags() : ECVF_Default;
-	const EConsoleVariableFlags AcuiFlagsBefore = AcuiEnabled ? AcuiEnabled->GetFlags() : ECVF_Default;
 	if (Forced)
 	{
 		Forced->Set(-1, ECVF_SetByConsole);
-	}
-	if (AcuiEnabled)
-	{
-		AcuiEnabled->Set(1, ECVF_SetByConsole);
 	}
 	ON_SCOPE_EXIT
 	{
@@ -74,11 +67,6 @@ bool FAcUiSkinTabRowMeetsFrameTest::RunTest(const FString& Parameters)
 		{
 			Forced->Set(ForcedBefore, ECVF_SetByConsole);
 			Forced->SetFlags(ForcedFlagsBefore);
-		}
-		if (AcuiEnabled)
-		{
-			AcuiEnabled->Set(AcuiBefore, ECVF_SetByConsole);
-			AcuiEnabled->SetFlags(AcuiFlagsBefore);
 		}
 		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
 		SkinVariable->SetFlags(SkinFlagsBefore);

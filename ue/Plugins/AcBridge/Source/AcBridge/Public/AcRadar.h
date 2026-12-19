@@ -13,6 +13,7 @@ class IAcOriginalViewRetailWindow;
 class UAcCompassArrow;
 class UAcRadarDomain;
 class UAcUiButton;
+class UAcUiContextMenu;
 class UAcUiTextField;
 class UCanvasPanel;
 class UOverlay;
@@ -26,6 +27,7 @@ class UAcRadarRetailSurface;
 class UAcRetailUiDomain;
 class UBorder;
 class USizeBox;
+class USpacer;
 class UTextBlock;
 class UVerticalBoxSlot;
 struct FSlateBrush;
@@ -92,12 +94,24 @@ public:
 	 * placed the radar (its centre anchor holds it), left and down from the zone's top-right corner at its zone.
 	 */
 	FVector2D GetRingCentreShift(float FromDiameter, float ToDiameter) const;
-	/** #8743: the coordinates box (Enter Coordinates): open it empty with the keyboard in it, or close it. */
+	/**
+	 * #8743: the coordinates box (Enter Coordinates): open it with the keyboard in it, or close it. It opens holding the
+	 * outdoor destination's coordinates, all selected so typing replaces them, else empty under an example placeholder.
+	 */
 	void OpenCoordinatesInput();
 	void CloseCoordinatesInput();
+	/** The pin's click: open the box, or close it. Closing never clears the destination. */
+	void ToggleCoordinatesInput();
 	bool IsCoordinatesInputOpen() const { return bCoordinatesInputOpen; }
-	/** Set the destination from the box's text; false (the box stays open) when it is not one coordinate pair. */
+	/**
+	 * Set the destination from the box's text, or clear it when the text is empty; false (the box stays open) when the
+	 * text is not one coordinate pair.
+	 */
 	bool SubmitCoordinatesInput(const FString& Text);
+	/** The box's text as it reads now (tests). */
+	FString GetCoordinatesInputTextForDiagnostics() const;
+	/** The clear control beside the open box, shown only while a destination is set. */
+	UAcUiButton* GetClearDestinationButtonForDiagnostics() const { return ClearDestinationButton; }
 	/** The top plate's click: copy the coordinates as shown, with the notice "Coordinates copied."; false for none. */
 	bool CopyShownCoordinates();
 
@@ -110,6 +124,14 @@ public:
 	 * it runs; for this session only under a tooling op). False without a radar world.
 	 */
 	bool ToggleRemoteArrow();
+	/**
+	 * The Compass's right-click menu (every theme): Show or Hide Remote Arrow (ToggleRemoteArrow, the gem's path) and
+	 * Clear destination (off, saying why, with none set). Opened by a right-click on the disc away from a contact (a
+	 * contact's right-click selects it, as retail's) or on the coordinates plate; never while the HUD layout is
+	 * unlocked (Edit HUD has its own element menu) or while retail's radar shows.
+	 */
+	void OpenCompassMenu(const FVector2D& ScreenPosition);
+	UAcUiContextMenu* GetCompassMenuForDiagnostics() const { return CompassMenu; }
 	/** ACUI's three ring gems (Remote Arrow, Lock Interface, Find Target), or null before the tree is built. */
 	UAcUiButton* GetRingGemForDiagnostics(int32 Index) const;
 	const UAcCompassArrow* GetDestinationArrowForDiagnostics() const { return DestinationArrow; }
@@ -167,6 +189,14 @@ private:
 	TObjectPtr<USizeBox> CoordinatesInputFrame = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiTextField> CoordinatesInput = nullptr;
+	/** Beside the open box while a destination is set: clears it ("Clear destination"). */
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiButton> ClearDestinationButton = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> ClearDestinationFrame = nullptr;
+	/** Holds the plates' column at the box's width, so opening the box never widens it (and moves the pin). */
+	UPROPERTY(Transient)
+	TObjectPtr<USpacer> PlatesWidthSpacer = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> DestinationArrowFrame = nullptr;
 	UPROPERTY(Transient)
@@ -182,6 +212,8 @@ private:
 	double CoordinatesInputClosedAt = -1.0;
 	/** Last-pushed navigation readouts, so NativeTick dirties Slate only on a change. */
 	FString LastDestinationText;
+	/** The destination as the box opens holding it, when the box was last fitted to it. */
+	FString LastSizedEntryText;
 	FString LastDistanceText;
 	bool bLastArrived = false;
 	bool bLastNavigationAcui = false;
@@ -207,6 +239,14 @@ private:
 	/** Each gem lit while its state is on; Find Target's off while the feature is. */
 	void TickRingGems();
 	void HandleRingGemClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
+
+	// The Compass's right-click menu (AcRadarCompassMenu.cpp).
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiContextMenu> CompassMenu = nullptr;
+	void BuildCompassMenu(UCanvasPanel& Canvas);
+	void HandleCompassMenuChosen(UAcUiContextMenu& Menu, const FAcUiPayload& Payload);
+	void CloseCompassMenuOffCompass();
+
 	void RefreshNavigationChrome(bool bAcui);
 	void TickNavigation(bool bAcui, const FString& ShownCoordinates);
 	/**
@@ -215,8 +255,15 @@ private:
 	 */
 	void SyncRadarExtentBelow(bool bWithdraw = false);
 	void HandleEnterCoordinatesClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
+	void HandleClearDestinationClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
+	/** The box's and the clear control's size and gap for this theme, fitted to what the box can show. */
+	void SizeCoordinatesInput();
+	/** The destination as the box opens holding it ("42.1N, 33.6E"); empty with none, or a dungeon's. */
+	FString DestinationEntryText() const;
 	UFUNCTION()
 	void HandleCoordinatesCommitted(const FText& Text, ETextCommit::Type CommitType);
+	UFUNCTION()
+	void HandleCoordinatesTextChanged(const FText& Text);
 	UFUNCTION()
 	FEventReply HandleCoordinatesPlatePressed(FGeometry MyGeometry, const FPointerEvent& MouseEvent);
 

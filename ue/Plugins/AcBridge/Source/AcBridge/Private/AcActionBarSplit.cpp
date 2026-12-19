@@ -10,7 +10,10 @@
 #include "AcActionBarSpellDrop.h"
 #include "AcSpellBarWindows.h"
 #include "AcSpellDragOperation.h"
+#include "AcUiHudZoneOptions.h"
+#include "AcUiHudZones.h"
 #include "AcUiModel.h"
+#include "AcUiWindowManager.h"
 #include "Components/HorizontalBox.h"
 #include "Components/SizeBox.h"
 #include "Components/VerticalBox.h"
@@ -354,6 +357,44 @@ void UAcActionBarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 		RefreshCombatOptions(NowSeconds);
 		// #8553: the band follows the character's skill and the option, and the flashes fade.
 		RefreshCombatMeter(NowSeconds);
+	}
+	SyncActionBarExtentAbove();
+}
+
+void UAcActionBarWidget::SyncActionBarExtentAbove(bool bWithdraw)
+{
+	// A split window is not the bar the jump meter stands on.
+	if (bSpellBarWindow)
+	{
+		return;
+	}
+	UAcUiWindowManager* WindowManager = GetPresentingWindowManager();
+	if (!WindowManager)
+	{
+		WindowManager = UAcUiWindowManager::Get(GetWorld());
+	}
+	if (!WindowManager)
+	{
+		return;
+	}
+	// Only while the bar sits at its own zone (a moved or resized bar no longer stands under the meter's place) and
+	// shows; a collapsed widget does not tick, so the hide and the teardown call this themselves.
+	double Extent = 0.0;
+	if (!bWithdraw && ActionBarFrame && GetPlacementOrigin() == EAcHudPlacementOrigin::Authored &&
+		GetVisibility() != ESlateVisibility::Collapsed && !IsElementCollapsed())
+	{
+		Extent = AcUiHudZones::GetActionBarExtentAbove(ActionBarFrame->GetDesiredSize().Y, GetAppliedElementScale());
+	}
+	FAcUiHudZoneOptions Options = WindowManager->GetHudZoneOptions();
+	if (Extent == LastActionBarExtentAbove && Options.ActionBarExtentAbove == Extent)
+	{
+		return;
+	}
+	LastActionBarExtentAbove = Extent;
+	if (Options.ActionBarExtentAbove != Extent)
+	{
+		Options.ActionBarExtentAbove = Extent;
+		WindowManager->SetHudZoneOptions(Options);
 	}
 }
 

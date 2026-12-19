@@ -3,7 +3,6 @@
 #include "AcUiPresentation.h"
 
 #include "AcBridgeLog.h"
-#include "AcInstallRelease.h"
 #include "AcTextStyle.h"
 #include "AcUiThemeFonts.h"
 #include "AcUiThemeLegibility.h"
@@ -14,7 +13,6 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "HAL/IConsoleManager.h"
-#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -877,18 +875,8 @@ namespace
 		TEXT("ac.Ui.Style"),
 		-1,
 		TEXT("Forces the interface theme over the player's setting, repainted at once: 0 Mattekar, 2 Classic, "
-			"3 gvbz's ACUI while it is offered (ac.Ui.Acui) (the saved setting's values; 1 reads as Mattekar). "
+			"3 gvbz's ACUI (the saved setting's values; 1 reads as Mattekar). "
 			"Negative (the default): the player's own theme (Settings > Interface)."),
-		FConsoleVariableDelegate::CreateStatic(&OnStyleChanged),
-		ECVF_Default);
-
-	/** #8689: the switch over the ACUI theme while it is test-channel only (remove it once ACUI ships on beta). */
-	TAutoConsoleVariable<int32> CVarUiAcui(
-		TEXT("ac.Ui.Acui"),
-		-1,
-		TEXT("Offers gvbz's ACUI interface theme (its card in the theme picker; a saved ACUI choice shows), repainted "
-			"at once: 0 off, 1 on. Negative (the default): on for the test channel and with no install (the editor, a "
-			"development build), off for beta and stable. Off, a saved ACUI choice shows as Mattekar and is kept."),
 		FConsoleVariableDelegate::CreateStatic(&OnStyleChanged),
 		ECVF_Default);
 
@@ -901,14 +889,6 @@ namespace
 		case EAcUiStyle::Acui: return TEXT("acui");
 		default: return nullptr;
 		}
-	}
-
-	/** The install this process runs from, read once (the editor and a build run from the tree have none). */
-	const TOptional<FAcInstallRelease>& CurrentInstall()
-	{
-		static const TOptional<FAcInstallRelease> Release =
-			AcInstallRelease::Find(FPlatformProcess::ExecutablePath(), GIsEditor);
-		return Release;
 	}
 
 	/** ac.Ui.PanelOpacity, read by name: negative (the theme's own alpha) while it is not registered. */
@@ -1257,7 +1237,7 @@ namespace AcUiTheme
 		{
 			return {};
 		}
-		if (Forced == 3 && IsAcuiAvailable())
+		if (Forced == 3)
 		{
 			return EAcUiStyle::Acui;
 		}
@@ -1286,27 +1266,6 @@ namespace AcUiTheme
 	EAcUiGround GetGround()
 	{
 		return UMattekarPlayerSettings::Get()->GetAcuiGround();
-	}
-
-	bool IsAcuiOnByDefault(bool bInstalled, const FString& Channel)
-	{
-		return !bInstalled || Channel.Equals(TEXT("test"), ESearchCase::CaseSensitive);
-	}
-
-	bool IsAcuiAvailable()
-	{
-		const int32 Value = CVarUiAcui.GetValueOnGameThread();
-		if (Value >= 0)
-		{
-			return Value != 0;
-		}
-		const TOptional<FAcInstallRelease>& Release = CurrentInstall();
-		return IsAcuiOnByDefault(Release.IsSet(), Release.IsSet() ? Release->Channel : FString());
-	}
-
-	bool IsStyleAvailable(EAcUiStyle Style)
-	{
-		return Style != EAcUiStyle::Acui || IsAcuiAvailable();
 	}
 
 	FString ApplyGround(const FString& StyleJson, const FString& GroundName)

@@ -66,85 +66,15 @@ bool FAcUiThemePlayerChoiceTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the player's Classic choice is available"), AcUiTheme::GetStyle(), EAcUiStyle::Classic);
 	Settings->SetUiStyle(EAcUiStyle::Mattekar);
 	TestEqual(TEXT("the player's Mattekar choice is available"), AcUiTheme::GetStyle(), EAcUiStyle::Mattekar);
-	return true;
-}
-
-// #8689: gvbz's ACUI is test-channel only. Its default is decided at run time from the install's channel (a test build
-// is promoted to beta byte for byte): offered on test and with no install (the editor, a development build), not on
-// beta, stable or an install that names no channel.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemeAcuiDefaultTest,
-	"Mattekar.UI.Theme.Acui.DefaultByChannel",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FAcUiThemeAcuiDefaultTest::RunTest(const FString& Parameters)
-{
-	(void)Parameters;
-	TestTrue(TEXT("offered with no install"), AcUiTheme::IsAcuiOnByDefault(false, FString()));
-	TestTrue(TEXT("offered on the test channel"), AcUiTheme::IsAcuiOnByDefault(true, TEXT("test")));
-	TestFalse(TEXT("not on beta"), AcUiTheme::IsAcuiOnByDefault(true, TEXT("beta")));
-	TestFalse(TEXT("not on stable"), AcUiTheme::IsAcuiOnByDefault(true, TEXT("stable")));
-	TestFalse(TEXT("not for an install that names no channel"), AcUiTheme::IsAcuiOnByDefault(true, FString()));
-	TestFalse(TEXT("the channel is matched exactly"), AcUiTheme::IsAcuiOnByDefault(true, TEXT("Test")));
-	return true;
-}
-
-// #8689: ac.Ui.Acui forces the theme on or off; off, a saved ACUI shows as Mattekar and is kept (the Settings values
-// read and validate it unchanged), and on again it shows. Negative takes the install's default (the editor: offered).
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemeAcuiSwitchTest,
-	"Mattekar.UI.Theme.Acui.Switch",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FAcUiThemeAcuiSwitchTest::RunTest(const FString& Parameters)
-{
-	(void)Parameters;
-	IConsoleManager& Console = IConsoleManager::Get();
-	IConsoleVariable* Switch = Console.FindConsoleVariable(TEXT("ac.Ui.Acui"));
-	IConsoleVariable* Forced = Console.FindConsoleVariable(TEXT("ac.Ui.Style"));
-	if (!TestNotNull(TEXT("ac.Ui.Acui exists"), Switch) || !TestNotNull(TEXT("ac.Ui.Style exists"), Forced))
-	{
-		return false;
-	}
-	UMattekarPlayerSettings* Settings = UMattekarPlayerSettings::Get();
-	const int32 SavedSwitch = Switch->GetInt();
-	const int32 SavedForced = Forced->GetInt();
-	const EAcUiStyle SavedStyle = Settings->GetUiStyle();
-	const TOptional<EAcUiStyle> SavedOverride = AcUiPresentation::GetUiStyleOverride();
-	ON_SCOPE_EXIT
-	{
-		const AcUiPresentation::FSnapshot Previous = AcUiPresentation::Capture();
-		Settings->SetUiStyle(SavedStyle);
-		AcUiPresentation::SetUiStyleOverride(SavedOverride);
-		Switch->Set(SavedSwitch, ECVF_SetByConsole);
-		Forced->Set(SavedForced, ECVF_SetByConsole);
-		AcUiPresentation::RefreshIfChanged(Previous);
-	};
-	Forced->Set(-1, ECVF_SetByConsole);
-	AcUiPresentation::SetUiStyleOverride(TOptional<EAcUiStyle>());
-	// In memory only: the saved settings file is never written.
+	// #8689: a saved ACUI (3), from any build, applies on every channel; Settings reads and validates it unchanged.
 	Settings->SetUiStyle(EAcUiStyle::Acui);
-
-	Switch->Set(0, ECVF_SetByConsole);
-	TestFalse(TEXT("off"), AcUiTheme::IsAcuiAvailable());
-	TestFalse(TEXT("off: ACUI is not offered"), AcUiTheme::IsStyleAvailable(EAcUiStyle::Acui));
-	TestTrue(TEXT("off: Classic still is"), AcUiTheme::IsStyleAvailable(EAcUiStyle::Classic));
-	TestEqual(TEXT("off: a saved ACUI shows as Mattekar"), AcUiTheme::GetStyle(), EAcUiStyle::Mattekar);
-	TestEqual(TEXT("off: the saved choice is kept"), Settings->GetUiStyle(), EAcUiStyle::Acui);
+	TestEqual(TEXT("the player's ACUI choice is available"), AcUiTheme::GetStyle(), EAcUiStyle::Acui);
 	FMattekarLocalSettingsValues Values = FMattekarLocalSettingsValues::FromSettings(*Settings);
 	Values.Validate();
-	TestEqual(TEXT("off: Settings reads and validates it unchanged"), Values.UiStyle, EAcUiStyle::Acui);
-	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
-	TestEqual(TEXT("off: no preview shows it either"), AcUiTheme::GetStyle(), EAcUiStyle::Mattekar);
-	AcUiPresentation::SetUiStyleOverride(TOptional<EAcUiStyle>());
+	TestEqual(TEXT("Settings reads and validates a saved ACUI unchanged"), Values.UiStyle, EAcUiStyle::Acui);
+	Settings->SetUiStyle(EAcUiStyle::Mattekar);
 	Forced->Set(3, ECVF_SetByConsole);
-	TestEqual(TEXT("off: nor the capture switch"), AcUiTheme::GetStyle(), EAcUiStyle::Mattekar);
-	Forced->Set(-1, ECVF_SetByConsole);
-
-	Switch->Set(1, ECVF_SetByConsole);
-	TestTrue(TEXT("on"), AcUiTheme::IsAcuiAvailable());
-	TestEqual(TEXT("on: the saved choice shows"), AcUiTheme::GetStyle(), EAcUiStyle::Acui);
-
-	Switch->Set(-1, ECVF_SetByConsole);
-	TestTrue(TEXT("default in the editor (no install): offered"), AcUiTheme::IsAcuiAvailable());
+	TestEqual(TEXT("the capture switch forces ACUI"), AcUiTheme::GetStyle(), EAcUiStyle::Acui);
 	return true;
 }
 

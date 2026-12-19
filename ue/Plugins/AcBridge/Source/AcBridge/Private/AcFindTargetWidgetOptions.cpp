@@ -57,14 +57,6 @@ static UAcUiCheckBox* MakeOptionCheck(UWidgetTree& Tree, const TCHAR* Name, cons
 	return Check;
 }
 
-// ACUI high contrast gives Text and AccentStrong the same RGB. Retain the role across theme switches.
-static UTextBlock* MakeFindTargetSliderText(UWidgetTree& Tree, const TCHAR* Name, const FText& Text)
-{
-	UTextBlock* Block = MakeText(Tree, Name, Text, AcTextStyle::EAcTextRole::Body, false);
-	AcTextStyle::RegisterTextColor(Block, AcTextStyle::EAcPaletteRole::Text);
-	return Block;
-}
-
 /** A label over a slider and its value, as Detection Range and Alert Volume. */
 static UHorizontalBox* MakeSliderRow(UWidgetTree& Tree, const TCHAR* RowName, const TCHAR* WidthName,
 	UAcUiSlider& Slider, UTextBlock& Value)
@@ -116,8 +108,8 @@ UWidget* UAcFindTargetWidget::BuildOptionsPage()
 	MarkCheck->OnPayloadCheckChanged().AddUObject(this, &UAcFindTargetWidget::HandleOptionChecked);
 	AddStacked(*Page, MarkCheck, AcFindTargetWidgetParts::Gap);
 
-	AddStacked(*Page, MakeFindTargetSliderText(Tree, TEXT("FindTargetRangeLabel"),
-		LOCTEXT("DetectionRange", "Detection Range")), 12.0f);
+	AddStacked(*Page, MakeText(Tree, TEXT("FindTargetRangeLabel"),
+		LOCTEXT("DetectionRange", "Detection Range"), AcTextStyle::EAcTextRole::Body, false), 12.0f);
 	RangeSlider = Tree.ConstructWidget<UAcUiSlider>(UAcUiSlider::StaticClass(), TEXT("FindTargetRange"));
 	RangeSlider->SetMinValue(static_cast<float>(AcFindTarget::MinDetectionRange));
 	RangeSlider->SetMaxValue(static_cast<float>(AcFindTarget::MaxDetectionRange));
@@ -125,7 +117,7 @@ UWidget* UAcFindTargetWidget::BuildOptionsPage()
 	RangeSlider->MouseUsesStep = true;
 	RangeSlider->SetToolTipText(LOCTEXT("RangeTooltip", "How far away a watched name is detected, 5 to 240 meters."));
 	RangeSlider->OnValueChanged.AddUniqueDynamic(this, &UAcFindTargetWidget::HandleRangeChanged);
-	RangeValue = MakeFindTargetSliderText(Tree, TEXT("FindTargetRangeValue"), FText::GetEmpty());
+	RangeValue = MakeText(Tree, TEXT("FindTargetRangeValue"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Body, false);
 	AddStacked(*Page, MakeSliderRow(Tree, TEXT("FindTargetRangeRow"), TEXT("FindTargetRangeWidth"), *RangeSlider,
 		*RangeValue), 4.0f);
 
@@ -203,8 +195,8 @@ UWidget* UAcFindTargetWidget::BuildOptionsPage()
 	}
 	AddStacked(*Page, SoundButtons, AcFindTargetWidgetParts::Gap);
 
-	AddStacked(*Page, MakeFindTargetSliderText(Tree, TEXT("FindTargetVolumeLabel"),
-		LOCTEXT("AlertVolume", "Alert Volume")), 12.0f);
+	AddStacked(*Page, MakeText(Tree, TEXT("FindTargetVolumeLabel"),
+		LOCTEXT("AlertVolume", "Alert Volume"), AcTextStyle::EAcTextRole::Body, false), 12.0f);
 	VolumeSlider = Tree.ConstructWidget<UAcUiSlider>(UAcUiSlider::StaticClass(), TEXT("FindTargetVolume"));
 	VolumeSlider->SetMinValue(0.0f);
 	VolumeSlider->SetMaxValue(static_cast<float>(AcFindTarget::MaxAlertVolume));
@@ -213,7 +205,7 @@ UWidget* UAcFindTargetWidget::BuildOptionsPage()
 	VolumeSlider->SetToolTipText(LOCTEXT("VolumeTooltip",
 		"How loud the alert sound is, under the game's effects and master volumes."));
 	VolumeSlider->OnValueChanged.AddUniqueDynamic(this, &UAcFindTargetWidget::HandleVolumeChanged);
-	VolumeValue = MakeFindTargetSliderText(Tree, TEXT("FindTargetVolumeValue"), FText::GetEmpty());
+	VolumeValue = MakeText(Tree, TEXT("FindTargetVolumeValue"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Body, false);
 	AddStacked(*Page, MakeSliderRow(Tree, TEXT("FindTargetVolumeRow"), TEXT("FindTargetVolumeWidth"), *VolumeSlider,
 		*VolumeValue), 4.0f);
 	OptionsScroll = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("FindTargetOptionsScroll"));

@@ -259,6 +259,7 @@ private:
 	friend class FAcActionBarEmptyTabTest;
 	friend class FAcActionBarCombatOptionsTest;
 	friend class FAcActionBarScrollTest;
+	friend class FAcActionBarMeleeUnderJumpMeterTest;
 	friend class FAcActionBarTabSwitchHeightTest;
 	friend class FAcActionBarSlotPitchTest;
 	friend class FAcActionBarSpellTabDropTest;
@@ -529,6 +530,12 @@ private:
 	bool bApplyingCombatState = false;
 	bool bAttackHeld = false;
 	int32 HeldAttackHeight = 2;
+	/**
+	 * #8836: tell the window manager how far the bar draws above its zone (ActionBarExtentAbove), so the jump meter
+	 * stacks on its live top; bWithdraw (hidden, torn down, a split window) gives the room back.
+	 */
+	void SyncActionBarExtentAbove(bool bWithdraw = false);
+	double LastActionBarExtentAbove = -1.0;
 
 	//~ #2590: the split spell bar
 	/** A split window (`ActionBar.<n>`): spells only, in magic stance only; its key is its main tab's id. */

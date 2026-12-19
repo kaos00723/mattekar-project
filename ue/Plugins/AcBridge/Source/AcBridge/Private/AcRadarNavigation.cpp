@@ -15,6 +15,7 @@
 #include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Kit/AcUiTextField.h"
 #include "Blueprint/WidgetTree.h"
@@ -23,14 +24,23 @@
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
+#include "Components/Spacer.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "HAL/PlatformTime.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
+
+// The empty box's example, worded as one. SizeCoordinatesInput fits the box to it.
+static FText CoordinatesPlaceholder()
+{
+	return NSLOCTEXT("MattekarRadar", "CoordinatesPlaceholder", "e.g. 42.1N, 33.6E");
+}
 
 bool UAcRadarWidget::DismissForEscape()
 {
@@ -184,28 +194,59 @@ void UAcRadarWidget::BuildNavigation(UVerticalBox& Stack, UVerticalBox& Plates)
 	CoordinatesInputFrame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("RadarCoordinatesInputFrame"));
 	CoordinatesInputFrame->SetVisibility(ESlateVisibility::Collapsed);
 	CoordinatesInput = WidgetTree->ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("RadarCoordinatesInput"));
-	CoordinatesInput->SetPlaceholder(NSLOCTEXT("MattekarRadar", "CoordinatesPlaceholder", "42.1N, 33.6E"));
+	// An example, worded as one, so the empty box never reads as a destination already set.
+	CoordinatesInput->SetPlaceholder(CoordinatesPlaceholder());
 	CoordinatesInput->SetToolTipText(NSLOCTEXT("MattekarRadar", "CoordinatesInputTip",
-		"Destination coordinates. Enter sets them; Escape closes."));
+		"Destination coordinates. Enter sets them; Enter with the box empty clears the destination; Escape closes."));
+	// Opened over a destination's coordinates, all of them are selected, so typing replaces them.
+	CoordinatesInput->SetSelectAllTextWhenFocused(true);
 	// A refused entry keeps the keyboard and its text selected for the retry: a commit that cleared focus would
 	// send a second, focus-lost commit, which closes the box. A set destination moves focus back itself.
 	CoordinatesInput->SetClearKeyboardFocusOnCommit(false);
 	CoordinatesInput->SetSelectAllTextOnCommit(true);
 	CoordinatesInput->OnTextCommitted.AddDynamic(this, &UAcRadarWidget::HandleCoordinatesCommitted);
+	CoordinatesInput->OnTextChanged.AddDynamic(this, &UAcRadarWidget::HandleCoordinatesTextChanged);
 	CoordinatesInputFrame->AddChild(CoordinatesInput);
 	if (UVerticalBoxSlot* InputSlot = Plates.AddChildToVerticalBox(CoordinatesInputFrame))
 	{
 		InputSlot->SetHorizontalAlignment(HAlign_Center);
 	}
+	// No height, the box's width: the column is that wide whether the box is open or not.
+	PlatesWidthSpacer = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass(), TEXT("RadarPlatesWidth"));
+	Plates.AddChildToVerticalBox(PlatesWidthSpacer);
 
-	// The destination arrow, right of the plates, level with the top plate.
+	// Right of the plates, the column the pin's mirrors: the destination arrow level with the top plate and, while the
+	// box is open over a destination, the clear control level with the box. The column's width is fixed, so showing the
+	// control never re-centres the row under the pin that opened the box.
+	UVerticalBox* RightColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("RadarNavigationRightColumn"));
+	RightColumn->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	DestinationArrowFrame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("RadarDestinationArrowFrame"));
 	DestinationArrowFrame->SetVisibility(ESlateVisibility::HitTestInvisible);
 	DestinationArrow = WidgetTree->ConstructWidget<UAcCompassArrow>(UAcCompassArrow::StaticClass(), TEXT("RadarDestinationArrow"));
 	DestinationArrowFrame->AddChild(DestinationArrow);
-	if (UHorizontalBoxSlot* ArrowSlot = NavigationRow->AddChildToHorizontalBox(DestinationArrowFrame))
+	RightColumn->AddChildToVerticalBox(DestinationArrowFrame);
+	// The clear control: a plated Compact kit button, as the pin is (it stands over the world, where a bare glyph is
+	// lost), and like every kit control it takes no keyboard.
+	ClearDestinationFrame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("RadarClearDestinationFrame"));
+	ClearDestinationFrame->SetVisibility(ESlateVisibility::Collapsed);
+	ClearDestinationButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("RadarClearDestination"));
+	ClearDestinationButton->SetRole(EAcUiButtonRole::Compact);
+	ClearDestinationButton->SetLabel(FText::FromString(FString::Chr(static_cast<TCHAR>(0x00D7))));
+	ClearDestinationButton->SetAccessibleLabel(NSLOCTEXT("MattekarRadar", "ClearDestination", "Clear Destination"));
+	ClearDestinationButton->SetTooltip(NSLOCTEXT("MattekarRadar", "ClearDestinationTip", "Clear destination"), true);
+	ClearDestinationButton->OnPayloadClicked().AddUObject(this, &UAcRadarWidget::HandleClearDestinationClicked);
+	ClearDestinationFrame->AddChild(ClearDestinationButton);
+	// At the column's foot: the column fills the row, whose foot is the open box's (it replaces the lower plate, and the
+	// distance is under the row), so the control is level with the box at any Text Scale.
+	if (UVerticalBoxSlot* ClearSlot = RightColumn->AddChildToVerticalBox(ClearDestinationFrame))
 	{
-		ArrowSlot->SetVerticalAlignment(VAlign_Top);
+		ClearSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		ClearSlot->SetHorizontalAlignment(HAlign_Center);
+		ClearSlot->SetVerticalAlignment(VAlign_Bottom);
+	}
+	if (UHorizontalBoxSlot* ColumnSlot = NavigationRow->AddChildToHorizontalBox(RightColumn))
+	{
+		ColumnSlot->SetVerticalAlignment(VAlign_Fill);
 	}
 
 	// The distance, under the plates.
@@ -289,15 +330,8 @@ void UAcRadarWidget::RefreshNavigationChrome(bool bAcui)
 	{
 		LowerSlot->SetPadding(FMargin(0.0f, bAcui ? 3.0f : 1.0f, 0.0f, 0.0f));
 	}
-	if (CoordinatesInputFrame)
-	{
-		CoordinatesInputFrame->SetWidthOverride(bAcui ? AcRadarAcui::PlateMinWidth : 150.0f);
-		CoordinatesInputFrame->SetHeightOverride(bAcui ? 32.0f : 26.0f);
-		if (UVerticalBoxSlot* InputSlot = Cast<UVerticalBoxSlot>(CoordinatesInputFrame->Slot))
-		{
-			InputSlot->SetPadding(FMargin(0.0f, bAcui ? 3.0f : 2.0f, 0.0f, 0.0f));
-		}
-	}
+	bLastNavigationAcui = bAcui;
+	SizeCoordinatesInput();
 	if (DistanceText)
 	{
 		if (bAcui)
@@ -314,10 +348,58 @@ void UAcRadarWidget::RefreshNavigationChrome(bool bAcui)
 	{
 		DistanceSlot->SetPadding(FMargin(0.0f, bAcui ? 4.0f : 1.0f, 0.0f, 0.0f));
 	}
-	bLastNavigationAcui = bAcui;
 	bLastArrived = false;
 	LastDestinationText.Reset();
 	LastDistanceText.Reset();
+}
+
+void UAcRadarWidget::SizeCoordinatesInput()
+{
+	if (!CoordinatesInputFrame)
+	{
+		return;
+	}
+	const bool bAcui = bLastNavigationAcui;
+	// The box always fits what it can show at the current UI and Text Scale, on every theme: as tall as a line of the
+	// field's Body face and its padding above and below (a fixed height cut the descenders off, "e.g.", the comma), and
+	// as wide as the widest of the example, the destination it opens holding and what is typed in it, with its padding.
+	// Never under the theme's own size: ACUI's plates' 132 x 32, else 150 x 26.
+	float Width = bAcui ? AcRadarAcui::PlateMinWidth : 150.0f;
+	float Height = bAcui ? 32.0f : 26.0f;
+	if (FSlateApplication::IsInitialized())
+	{
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		const FSlateFontInfo Font = AcTextStyle::Font(AcTextStyle::EAcTextRole::Body, AcTextStyle::EAcTextSurface::Hud);
+		float TextWidth = static_cast<float>(Measure->Measure(CoordinatesPlaceholder(), Font).X);
+		TextWidth = FMath::Max(TextWidth, static_cast<float>(Measure->Measure(DestinationEntryText(), Font).X));
+		// What is typed counts only while the box is open: a closed box keeps its last text, which the next open replaces.
+		if (CoordinatesInput && bCoordinatesInputOpen)
+		{
+			TextWidth = FMath::Max(TextWidth, static_cast<float>(Measure->Measure(CoordinatesInput->GetText(), Font).X));
+		}
+		// The caret's room past the last glyph.
+		const float CaretRoom = 4.0f;
+		Width = FMath::Max(Width, TextWidth + 2.0f * AcUiKitMetrics::FieldPaddingX + CaretRoom);
+		Height = FMath::Max(Height,
+			static_cast<float>(Measure->GetMaxCharacterHeight(Font)) + 2.0f * AcUiKitMetrics::FieldPaddingY);
+	}
+	CoordinatesInputFrame->SetWidthOverride(Width);
+	CoordinatesInputFrame->SetHeightOverride(Height);
+	if (UVerticalBoxSlot* InputSlot = Cast<UVerticalBoxSlot>(CoordinatesInputFrame->Slot))
+	{
+		InputSlot->SetPadding(FMargin(0.0f, bAcui ? 3.0f : 2.0f, 0.0f, 0.0f));
+	}
+	if (PlatesWidthSpacer)
+	{
+		PlatesWidthSpacer->SetSize(FVector2D(Width, 0.0));
+	}
+	// The clear control is as tall as the box and no wider than its side column (32, 42 under ACUI), so showing it
+	// never widens the row; 28 is what a plated Compact control needs across.
+	if (ClearDestinationFrame)
+	{
+		ClearDestinationFrame->SetWidthOverride(bAcui ? 32.0f : 28.0f);
+		ClearDestinationFrame->SetHeightOverride(Height);
+	}
 }
 
 void UAcRadarWidget::TickNavigation(bool bAcui, const FString& ShownCoordinates)
@@ -365,12 +447,30 @@ void UAcRadarWidget::TickNavigation(bool bAcui, const FString& ShownCoordinates)
 		DestinationText->SetText(FText::FromString(DestinationLine));
 		LastDestinationText = DestinationLine;
 	}
+	// A new destination, to the precision the box opens holding (the plate's rounded line can stay the same): the box
+	// fits it now, while it is closed, so opening it moves nothing.
+	FString EntryText = DestinationEntryText();
+	if (EntryText != LastSizedEntryText)
+	{
+		LastSizedEntryText = MoveTemp(EntryText);
+		SizeCoordinatesInput();
+	}
 	if (CoordinatesInputFrame)
 	{
 		const ESlateVisibility Wanted = bCoordinatesInputOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
 		if (CoordinatesInputFrame->GetVisibility() != Wanted)
 		{
 			CoordinatesInputFrame->SetVisibility(Wanted);
+		}
+	}
+	if (ClearDestinationFrame)
+	{
+		// Beside the open box only while there is a destination to clear.
+		const ESlateVisibility Wanted = bCoordinatesInputOpen && Destination && Destination->IsSet()
+			? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
+		if (ClearDestinationFrame->GetVisibility() != Wanted)
+		{
+			ClearDestinationFrame->SetVisibility(Wanted);
 		}
 	}
 	if (bRefocusCoordinatesInput && bCoordinatesInputOpen && CoordinatesInput)
@@ -476,6 +576,25 @@ void UAcRadarWidget::SyncRadarExtentBelow(bool bWithdraw)
 	}
 }
 
+FString UAcRadarWidget::DestinationEntryText() const
+{
+	const UAcRadarDomain* Domain = RadarDomain.Get();
+	if (!Domain)
+	{
+		return FString();
+	}
+	const AcCompassNavigation::FDestination& Destination = Domain->GetDestination();
+	return Destination.Kind == AcCompassNavigation::EDestinationKind::Outdoor
+		? AcCompassNavigation::FormatEntryCoordinates(Destination.EastWest, Destination.NorthSouth)
+		: FString();
+}
+
+void UAcRadarWidget::HandleCoordinatesTextChanged(const FText& Text)
+{
+	(void)Text;
+	SizeCoordinatesInput();
+}
+
 void UAcRadarWidget::OpenCoordinatesInput()
 {
 	if (!CoordinatesInput || !RadarDomain.IsValid())
@@ -483,7 +602,10 @@ void UAcRadarWidget::OpenCoordinatesInput()
 		return;
 	}
 	bCoordinatesInputOpen = true;
-	CoordinatesInput->SetText(FText::GetEmpty());
+	// The destination's coordinates when it has them (selected on focus, so typing replaces them and clearing them
+	// then Enter removes it); a dungeon destination has none to show.
+	CoordinatesInput->SetText(FText::FromString(DestinationEntryText()));
+	SizeCoordinatesInput();
 	if (CoordinatesInputFrame)
 	{
 		CoordinatesInputFrame->SetVisibility(ESlateVisibility::Visible);
@@ -508,6 +630,8 @@ void UAcRadarWidget::CloseCoordinatesInput()
 	{
 		FSlateApplication::Get().SetAllUserFocusToGameViewport();
 	}
+	// Back to the example and the destination alone, the width the next open starts at.
+	SizeCoordinatesInput();
 }
 
 bool UAcRadarWidget::SubmitCoordinatesInput(const FString& Text)
@@ -515,7 +639,18 @@ bool UAcRadarWidget::SubmitCoordinatesInput(const FString& Text)
 	double NorthSouth = 0.0;
 	double EastWest = 0.0;
 	UAcRadarDomain* Domain = RadarDomain.Get();
-	if (!Domain || !AcCompassNavigation::ParseCoordinates(Text, NorthSouth, EastWest))
+	if (!Domain)
+	{
+		return false;
+	}
+	// The box emptied and Enter pressed: no destination.
+	if (Text.TrimStartAndEnd().IsEmpty())
+	{
+		Domain->ClearDestination();
+		CloseCoordinatesInput();
+		return true;
+	}
+	if (!AcCompassNavigation::ParseCoordinates(Text, NorthSouth, EastWest))
 	{
 		return false;
 	}
@@ -540,23 +675,44 @@ bool UAcRadarWidget::CopyShownCoordinates()
 	return true;
 }
 
-void UAcRadarWidget::HandleEnterCoordinatesClicked(UAcUiButton& Button, const FAcUiPayload& Payload)
+FString UAcRadarWidget::GetCoordinatesInputTextForDiagnostics() const
 {
-	// A press on the gem while the box is open closes it (the keyboard may leave the box first); its click clears the
-	// destination.
+	return CoordinatesInput ? CoordinatesInput->GetText().ToString() : FString();
+}
+
+void UAcRadarWidget::ToggleCoordinatesInput()
+{
+	// A press on the pin while the box is open may take the keyboard out of the box first, which closes it; that press's
+	// click then only finishes the close. Closing never clears the destination: the clear control beside the box, an
+	// empty Enter or the Compass's menu does.
 	const bool bWasOpen = bCoordinatesInputOpen ||
 		(CoordinatesInputClosedAt >= 0.0 && FPlatformTime::Seconds() - CoordinatesInputClosedAt < 0.5);
+	CoordinatesInputClosedAt = -1.0;
 	if (bWasOpen)
 	{
 		CloseCoordinatesInput();
-		CoordinatesInputClosedAt = -1.0;
-		if (UAcRadarDomain* Domain = RadarDomain.Get())
-		{
-			Domain->ClearDestination();
-		}
 		return;
 	}
 	OpenCoordinatesInput();
+}
+
+void UAcRadarWidget::HandleEnterCoordinatesClicked(UAcUiButton& Button, const FAcUiPayload& Payload)
+{
+	(void)Button;
+	(void)Payload;
+	ToggleCoordinatesInput();
+}
+
+void UAcRadarWidget::HandleClearDestinationClicked(UAcUiButton& Button, const FAcUiPayload& Payload)
+{
+	(void)Button;
+	(void)Payload;
+	if (UAcRadarDomain* Domain = RadarDomain.Get())
+	{
+		Domain->ClearDestination();
+	}
+	CloseCoordinatesInput();
+	CoordinatesInputClosedAt = -1.0;
 }
 
 void UAcRadarWidget::HandleCoordinatesCommitted(const FText& Text, ETextCommit::Type CommitType)
@@ -573,9 +729,15 @@ void UAcRadarWidget::HandleCoordinatesCommitted(const FText& Text, ETextCommit::
 		}
 		return;
 	}
-	// Escape, or the keyboard went elsewhere: the box closes and nothing is set.
+	// A press on the clear control beside the box: it acts on its click, and the box must still be there for that.
+	if (CommitType == ETextCommit::OnUserMovedFocus && ClearDestinationButton && ClearDestinationButton->IsHovered())
+	{
+		return;
+	}
+	// Escape, or the keyboard went elsewhere: the box closes and nothing is set. Only a press on the pin marks the close,
+	// so that press's click finishes it rather than reopening the box; a quick reopen after a click elsewhere opens.
 	CloseCoordinatesInput();
-	if (CommitType != ETextCommit::OnCleared)
+	if (CommitType == ETextCommit::OnUserMovedFocus && EnterCoordinatesButton && EnterCoordinatesButton->IsHovered())
 	{
 		CoordinatesInputClosedAt = FPlatformTime::Seconds();
 	}
@@ -585,6 +747,11 @@ FEventReply UAcRadarWidget::HandleCoordinatesPlatePressed(FGeometry MyGeometry, 
 {
 	if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && CopyShownCoordinates())
 	{
+		return FEventReply(true);
+	}
+	if (MouseEvent.GetEffectingButton() == EKeys::RightMouseButton && !IsHudLayoutUnlocked())
+	{
+		OpenCompassMenu(MouseEvent.GetScreenSpacePosition());
 		return FEventReply(true);
 	}
 	return FEventReply(false);

@@ -214,6 +214,7 @@ private:
 	friend class FAcActionBarSpellTabsTest;
 	friend class FAcActionBarEmptyTabTest;
 	friend class FAcActionBarScrollTest;
+	friend class FAcActionBarMeleeUnderJumpMeterTest;
 	friend class FAcActionBarTabSwitchHeightTest;
 	friend class FAcActionBarSlotPitchTest;
 	friend class FAcActionBarSpellTabDropTest;

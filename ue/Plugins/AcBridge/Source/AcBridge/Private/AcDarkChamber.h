@@ -41,12 +41,14 @@ struct FWallCorner
 	double Top = 0.;
 };
 
-enum class EGallery : uint8 { None, Tiered, Low, Shaft, OchreMine, DarkMine, Deep, Ravine };
+enum class EGallery : uint8 { None, Tiered, Low, Shaft, OchreMine, DarkMine, Deep, Ravine, WidePassage, WideJunction, ShaftHall, FlatRoom, OchreFlatRoom, BankedRoom, OchreBankedRoom };
 
 struct FTile
 {
 	FTransform Frame = FTransform::Identity;
+	FTransform PassageChart = FTransform::Identity;
 	uint8 OpenSides = 0;
+	bool bWideDoor = false;
 	bool bTallOctagon = false;
 	bool bDroppedCenter = false;
 	bool bFlooded = false;
@@ -56,17 +58,34 @@ struct FTile
 	TArray<FPanel> Panels;
 	TArray<FWallCorner> Corners;
 	TArray<FVector> Exits;
+	// The room crown drives shared wall relief. Light mounts follow the local lid.
+	double FlatCrown = 600.;
+	double BayCrown = 600.;
+	TArray<FVector> LowerLids;
 
+	FVector LocalSeat(const FVector& Point) const;
 	bool IsGallery() const { return Gallery != EGallery::None; }
 	bool UsesPoolLight() const { return bFlooded || !ReflectedPools.IsEmpty(); }
 	bool IsMine() const { return Gallery == EGallery::OchreMine || Gallery == EGallery::DarkMine; }
 	bool IsRavine() const { return Gallery == EGallery::Ravine; }
-	bool IsOchre() const { return bDroppedCenter || (IsGallery() && Gallery != EGallery::DarkMine && !IsRavine()); }
+	bool IsWidePassage() const { return Gallery == EGallery::WidePassage || Gallery == EGallery::WideJunction; }
+	bool IsShaftHall() const { return Gallery == EGallery::ShaftHall; }
+	bool IsBankedRoom() const { return Gallery == EGallery::BankedRoom || Gallery == EGallery::OchreBankedRoom; }
+	bool IsFlatRoom() const { return Gallery == EGallery::FlatRoom || Gallery == EGallery::OchreFlatRoom; }
+	bool UsesPassageChart() const { return IsWidePassage() || IsShaftHall() || bWideDoor; }
+	bool IsOchre() const
+	{
+		if (IsBankedRoom()) { return Gallery == EGallery::OchreBankedRoom; }
+		if (IsFlatRoom()) { return Gallery == EGallery::OchreFlatRoom; }
+		return bDroppedCenter || (IsGallery() && Gallery != EGallery::DarkMine && !IsRavine() && !IsWidePassage() && !IsShaftHall());
+	}
 	double RoofHeight() const
 	{
+		if (IsFlatRoom()) { return FlatCrown; }
 		if (Gallery == EGallery::Shaft) { return 1800.; }
 		if (Gallery == EGallery::Deep) { return 2200.; }
 		if (IsRavine()) { return 2400.; }
+		if (IsWidePassage()) { return 500.; }
 		if (Gallery == EGallery::Tiered) { return 1600.; }
 		return bTallOctagon || bDroppedCenter ? 1000. : 600.;
 	}
@@ -78,6 +97,8 @@ struct FMineRun;
 class FChamberSurvey
 {
 public:
+	bool MeasureBankedRoom(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
+	bool MeasureFlatRoom(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 	const FMineRun* FindRun(uint16 Floor, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
 	const FTile* FindGalleryLight(uint16 Anchor, uint16 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
 	const FTile* FindRavineLight(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
@@ -85,6 +106,8 @@ public:
 
 private:
 	TMap<uint16, TSharedPtr<const FMineRun>> RunsByFloor;
+	TMap<uint16, FTile> BankedTiles;
+	TMap<uint16, FTile> FlatTiles;
 	TMap<uint32, FTile> GalleryTiles;
 	TMap<uint32, FTile> RavineTiles;
 	TSet<uint32> DeepRimLights;
@@ -104,6 +127,19 @@ bool FindMineSeat(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)
 	FChamberSurvey* Survey);
 void MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell, TMap<uint32, FTile>& OutTiles);
 bool IsCenter(const FAcEnvCell& Cell);
+bool IsWidePassageCandidate(const FAcEnvCell& Cell);
+bool IsShaftHallCenter(const FAcEnvCell& Cell);
+double BankGrain(const FVector& Point, double Height);
+bool IsBankedRoomCandidate(const FAcEnvCell& Cell);
+bool FitBankedPocket(const FAcEnvCell& Cell, const FTile& Tile, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers);
+TArray<FProcMeshSection> BuildBankedRoom(const FAcEnvCell& Cell, const FTile& Tile, TConstArrayView<FTransform> Openings);
+bool IsFlatRoomCandidate(const FAcEnvCell& Cell);
+bool FitFlatPocket(const FAcEnvCell& Cell, const FTile& Tile, FTransform& OutMount,
+	bool& bOutCeiling, TArray<uint16>& OutMembers);
+bool MeasureShaftHall(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
+void CenterWidePassageCharts(TMap<uint32, FTile>& Tiles);
+bool MeasureWidePassage(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 void Measure(const AcDungeonGeneration::FBlockSnapshot& Block, uint32 CenterId, TMap<uint32, FTile>& OutTiles);
 /** Fit a wall or ceiling seam and return the cells sharing its lighting. */
 bool FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,

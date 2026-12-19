@@ -65,6 +65,11 @@ public:
 	FSlateRect GetTitleBarRect() const;
 	/** The resize grip's square in absolute space; empty without a grip or before layout. */
 	FSlateRect GetResizeGripRect() const;
+	/**
+	 * #8689: how far the tab row's skin line reaches past the row's ends to run on under a skin frame's rail (Left and
+	 * Right); none without a skin's window frame or on a docked seam side. For UAcUiTabStrip::SetBaselineOverhang.
+	 */
+	FMargin GetTabsBaselineOverhang() const;
 
 	//~ SWidget
 	void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;

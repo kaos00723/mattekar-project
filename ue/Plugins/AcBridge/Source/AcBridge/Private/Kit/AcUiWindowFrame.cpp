@@ -382,6 +382,15 @@ TSharedRef<SWidget> UAcUiWindowFrame::RebuildWidget()
 	MyFrame->SetSeams(Seams, bDrawsSeamLine);
 	MyFrame->SetDockTarget(bHasDockTarget ? &DockTarget : nullptr);
 	MyFrame->SetStatusShown(!Status.IsEmpty());
+	if (TabStrip != nullptr)
+	{
+		const TWeakPtr<SAcUiWindowFrame> WeakFrame = MyFrame;
+		TabStrip->SetBaselineOverhang(TAttribute<FMargin>::CreateLambda([WeakFrame]()
+		{
+			const TSharedPtr<SAcUiWindowFrame> Frame = WeakFrame.Pin();
+			return Frame ? Frame->GetTabsBaselineOverhang() : FMargin(0.0f);
+		}));
+	}
 	if (!PresentationRefreshHandle.IsValid() && !IsTemplate())
 	{
 		// Text Scale, High Contrast and a theme reload repaint the frame (AcTextStyle).

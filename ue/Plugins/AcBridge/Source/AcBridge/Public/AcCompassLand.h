@@ -16,7 +16,10 @@ namespace AcCompassLand
 	/** A landblock's width, and the world's, in AC meters. */
 	inline constexpr double LandblockMeters = 192.0;
 	inline constexpr int32 WorldLandblocks = 256;
-	/** The map pack's tile texture: 128 texels on a side at every level. */
+	/**
+	 * The map pack's tile texture: 128 texels on a side at every level but the closest (level 0, drawn twice as fine,
+	 * #8839). Choosing a level only weighs the coarser levels, so the closest one's extra detail does not enter it.
+	 */
 	inline constexpr int32 TileTexels = 128;
 	/** compass.md: the view cone, 24 degrees each side of the facing, out to 93% of the map's radius. */
 	inline constexpr float ViewConeHalfDegrees = 24.0f;

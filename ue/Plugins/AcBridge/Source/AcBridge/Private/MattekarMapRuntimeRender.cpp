@@ -151,6 +151,12 @@ FColor FMattekarMapPack::SampleCoarseArea(double MinWorldX, double MinWorldY,
 		static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Blue / Weight), 0, 255)), 255);
 }
 
+int32 FMattekarMapPack::TileSide(int32 Level)
+{
+	return Level == 0 ? MattekarMapRuntimePrivate::TilePixels * MattekarMapRuntimePrivate::CloseTileScale :
+		MattekarMapRuntimePrivate::TilePixels;
+}
+
 bool FMattekarMapPack::RenderTile(const FMattekarMapTileKey& Key,
 	TArray<FColor>& OutPixels, FString& OutError,
 	const TAtomic<bool>* CancelRequested) const
@@ -173,29 +179,30 @@ bool FMattekarMapPack::RenderTile(const FMattekarMapTileKey& Key,
 		OutError = TEXT("tile coordinate is outside the padded world");
 		return false;
 	}
-	OutPixels.SetNumUninitialized(MattekarMapRuntimePrivate::TilePixels * MattekarMapRuntimePrivate::TilePixels);
 	if (Key.Level == 0)
 	{
+		constexpr int32 Side = MattekarMapRuntimePrivate::TilePixels * MattekarMapRuntimePrivate::CloseTileScale;
 		const uint16 Word = static_cast<uint16>((Key.X << 8) | Key.Y);
 		if (!WorldRecords.Contains(Word))
 		{
-			OutPixels.Init(MattekarMapRuntimePrivate::Palette[20], MattekarMapRuntimePrivate::TilePixels * MattekarMapRuntimePrivate::TilePixels);
+			OutPixels.Init(MattekarMapRuntimePrivate::Palette[20], Side * Side);
 			return true;
 		}
 		TArray<FColor> Detail;
 		FControlCache Cache;
-		if (!RenderDetailedLandblock(Word, Cache, Detail, OutError, CancelRequested))
+		if (!RenderDetailedLandblock(Word, Cache, Detail, OutError, CancelRequested, 1,
+			MattekarMapRuntimePrivate::CloseTileScale))
 		{
 			return false;
 		}
-		for (int32 Py = 0; Py < MattekarMapRuntimePrivate::TilePixels; ++Py)
+		OutPixels.SetNumUninitialized(Side * Side);
+		for (int32 Py = 0; Py < Side; ++Py)
 		{
-			FMemory::Memcpy(&OutPixels[Py * MattekarMapRuntimePrivate::TilePixels],
-				&Detail[(MattekarMapRuntimePrivate::TilePixels - 1 - Py) * MattekarMapRuntimePrivate::TilePixels],
-				sizeof(FColor) * MattekarMapRuntimePrivate::TilePixels);
+			FMemory::Memcpy(&OutPixels[Py * Side], &Detail[(Side - 1 - Py) * Side], sizeof(FColor) * Side);
 		}
-		return DrawPlacements(Word, OutPixels, OutError, CancelRequested);
+		return DrawPlacements(Word, OutPixels, Side, OutError, CancelRequested);
 	}
+	OutPixels.SetNumUninitialized(MattekarMapRuntimePrivate::TilePixels * MattekarMapRuntimePrivate::TilePixels);
 	if (Key.Level <= 4)
 	{
 		// Keep the authored control-map colors, roads, and water through the

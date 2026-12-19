@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import csv
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from tools.world_art import audit_dungeon_coverage as audit
 
@@ -22,6 +24,25 @@ def row(cell: int, **values) -> dict:
 
 
 class DungeonCoverageTest(unittest.TestCase):
+    def test_progress_temporarily_locked_by_editor(self):
+        # The public tree omits the editor bridge. Stub the lazy import itself.
+        editor = Mock(spec=["EditorBridge"])
+        bridge = editor.EditorBridge.return_value
+        bridge.is_pie_running.return_value = True
+        bridge.exec_console.return_value = "AC_DUNGEON_COVERAGE_STARTED"
+        with tempfile.TemporaryDirectory() as temp, patch.object(audit.profile, "REPO", Path(temp)), \
+                patch.dict(sys.modules, {"tools.harness.editor_bridge": editor}), patch.object(audit.time, "sleep") as wait:
+            folder = Path(temp) / "ue/Saved/DungeonCoverage"
+
+            def finish_after_retry(seconds):
+                if wait.call_count == 2:
+                    audit.write_csv(next(folder.glob("*.cells")).with_suffix(".csv"), [row(BLOCK | 1)])
+
+            wait.side_effect = finish_after_retry
+            with patch.object(Path, "read_text", side_effect=["0/1", PermissionError()]):
+                result = audit.request_native([(None, None, BLOCK | 1)], {BLOCK | 1: []})
+            self.assertEqual(result, {BLOCK | 1: row(BLOCK | 1)})
+
     def setUp(self):
         # Three rooms in the set: two open onto a passage (one context), one onto a cave. A cave alone is not in it.
         self.cells = {BLOCK | 1: (ROOM, (STONE, TIMBER)), BLOCK | 2: (ROOM, (STONE, TIMBER)),

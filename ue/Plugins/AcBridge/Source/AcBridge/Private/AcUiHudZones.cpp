@@ -91,16 +91,21 @@ static const FVector2D GAcZoneNotificationsSize(600.0, 120.0);
 /** The chat, bottom-left, 16 in from the corner. */
 static constexpr double GAcZoneChatInset = 16.0;
 static const FVector2D GAcZoneChatSize(430.0, 250.0);
-/** The combat cluster, bottom centre: the action bar, the jump meter on top. */
+/**
+ * The combat cluster, bottom centre: the action bar, the jump meter on top. The action bar's zone is its tallest stance,
+ * the melee or missile pane (#8836: 118.9 at Text Scale 1.0 on the Mattekar and Classic themes, 113.5 on ACUI, since
+ * #8553's power readout; the spell bar is 85), rounded up. A larger Text Scale or Size grows it further; the jump meter
+ * then follows its top (FAcUiHudZoneOptions::ActionBarExtentAbove) while the lifted chat and stack keep this reserve.
+ */
 static constexpr double GAcZoneClusterBottom = 28.0;
-static const FVector2D GAcZoneActionBarSize(720.0, 108.0);
+static const FVector2D GAcZoneActionBarSize(720.0, 120.0);
 static const FVector2D GAcZoneJumpBarSize(720.0, 34.0);
 /**
  * The window band keeps the bottom it had while the item shortcuts were a row of the combat cluster (their 66-unit row
  * and its 6-unit gap over the action bar): moving the shortcut bar moved no window, and at 1080 tall the band still
- * clears the chat in its corner.
+ * clears the chat in its corner. #8836: less the 12 units the action bar's zone grew by, so that moved no window either.
  */
-static constexpr double GAcZoneWindowBandClusterLift = 72.0;
+static constexpr double GAcZoneWindowBandClusterLift = 60.0;
 /**
  * The bottom-right corner: the menu bar, the item shortcuts over it, the world tooltip over them; right-aligned. The menu
  * bar is nine 36-unit buttons 3 apart since the stance button (#7432).
@@ -174,22 +179,25 @@ static double AcZoneClusterHighestCentre(double ViewportWidth)
 	return ViewportWidth - GAcUiZoneMargin - AcZoneCornerWidth() - GAcZoneClusterClearance - AcZoneClusterWidth() * 0.5;
 }
 
-/** A column gap above the combat cluster's top, from the viewport's bottom: where a lifted chat or stack sits. */
-static double AcZoneAboveClusterBottom()
+/**
+ * A column gap above the combat cluster's top, from the viewport's bottom: where a lifted chat or stack sits. #8836: the
+ * jump meter rides the action bar's live top, so a bar drawn past its zone (Text Scale or Size) lifts them with it.
+ */
+static double AcZoneAboveClusterBottom(const FAcUiHudZoneOptions& Options)
 {
-	return GAcZoneClusterBottom + AcZoneClusterHeight() + GAcZoneColumnGap;
+	return GAcZoneClusterBottom + AcZoneClusterHeight() + FMath::Max(0.0, Options.ActionBarExtentAbove) + GAcZoneColumnGap;
 }
 
 /** #8764: the bottom-right stack's bottom, from the viewport's bottom: its margin, or above the cluster where lifted. */
-static double AcZoneCornerBottom(const FVector2D& ViewportUnits)
+static double AcZoneCornerBottom(const FVector2D& ViewportUnits, const FAcUiHudZoneOptions& Options)
 {
-	return AcUiHudZones::IsCornerLifted(ViewportUnits) ? AcZoneAboveClusterBottom() : GAcUiZoneMargin;
+	return AcUiHudZones::IsCornerLifted(ViewportUnits) ? AcZoneAboveClusterBottom(Options) : GAcUiZoneMargin;
 }
 
 /** The item shortcuts' bottom, from the viewport's bottom: a column gap over the menu bar. */
-static double AcZoneShortcutsBottom(const FVector2D& ViewportUnits)
+static double AcZoneShortcutsBottom(const FVector2D& ViewportUnits, const FAcUiHudZoneOptions& Options)
 {
-	return AcZoneCornerBottom(ViewportUnits) + GAcZoneMenuBarSize.Y + GAcZoneColumnGap;
+	return AcZoneCornerBottom(ViewportUnits, Options) + GAcZoneMenuBarSize.Y + GAcZoneColumnGap;
 }
 
 /** The radar's live bottom, from the viewport's top. */
@@ -228,6 +236,13 @@ FVector2D AcUiHudZones::GetRadarExtents(double PanelWidth, double GrowthBelow, d
 		FMath::CeilToDouble(FMath::Max(0.0, (GAcZoneRadarSize.Y + FMath::Max(0.0, GrowthBelow)) * Scale - GAcZoneRadarSize.Y)));
 }
 
+double AcUiHudZones::GetActionBarExtentAbove(double FrameHeight, double ElementScale)
+{
+	const double Scale = FMath::IsFinite(ElementScale) && ElementScale > 0.0 ? ElementScale : 1.0;
+	const double Height = FMath::IsFinite(FrameHeight) ? FMath::Max(0.0, FrameHeight) : 0.0;
+	return FMath::CeilToDouble(FMath::Max(0.0, Height * Scale - GAcZoneActionBarSize.Y));
+}
+
 bool AcUiHudZones::IsChatLifted(const FVector2D& ViewportUnits)
 {
 	return AcZoneClusterLowestCentre() > AcZoneClusterHighestCentre(ViewportUnits.X);
@@ -248,7 +263,7 @@ bool AcUiHudZones::IsTargetBesideRadar(const FVector2D& ViewportUnits, const FAc
 	}
 	// Under the radar, the target would reach a column gap short of the lifted item shortcuts' top.
 	const double UnderRadarBottom = AcZoneRadarBottom(Options) + GAcZoneColumnGap + GAcZoneTargetSize.Y;
-	const double ShortcutsTop = ViewportUnits.Y - AcZoneShortcutsBottom(ViewportUnits) - GAcZoneItemShortcutsSize.Y;
+	const double ShortcutsTop = ViewportUnits.Y - AcZoneShortcutsBottom(ViewportUnits, Options) - GAcZoneItemShortcutsSize.Y;
 	return UnderRadarBottom + GAcZoneColumnGap > ShortcutsTop;
 }
 
@@ -344,7 +359,7 @@ bool AcUiHudZones::FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZo
 		const double Highest = ViewportUnits.X - Margin - GAcZoneRadarSize.X - FMath::Max(0.0, Options.RadarExtentLeft) -
 			GAcZoneColumnGap - Half;
 		const double Top = Margin + TopRow + GAcZoneColumnGap;
-		const double LiftedChatTop = ViewportUnits.Y - AcZoneAboveClusterBottom() - GAcZoneChatSize.Y;
+		const double LiftedChatTop = ViewportUnits.Y - AcZoneAboveClusterBottom(Options) - GAcZoneChatSize.Y;
 		const bool bBesideChat = IsChatLifted(ViewportUnits) && LiftedChatTop < Top + GAcZoneRemoteArrowSize.Y + GAcZoneColumnGap;
 		const double Lowest = bBesideChat ? GAcZoneChatInset + GAcZoneChatSize.X + GAcZoneColumnGap + Half : Margin + Half;
 		// Where both cannot be cleared (a ring grown wide at 1024x768, UI Scale 1.5), the radar wins: the arrow may then
@@ -357,7 +372,7 @@ bool AcUiHudZones::FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZo
 	if (Id == GAcZoneChat)
 	{
 		// Lifted, its bottom a column gap above the cluster's top.
-		const double Bottom = IsChatLifted(ViewportUnits) ? AcZoneAboveClusterBottom() : GAcZoneChatInset;
+		const double Bottom = IsChatLifted(ViewportUnits) ? AcZoneAboveClusterBottom(Options) : GAcZoneChatInset;
 		return Set(FVector2D(0.0, 1.0), FVector2D(GAcZoneChatInset, -Bottom), FVector2D(0.0, 1.0), GAcZoneChatSize);
 	}
 	const double ClusterOffset = GetClusterCentre(ViewportUnits) - ViewportUnits.X * 0.5;
@@ -367,14 +382,16 @@ bool AcUiHudZones::FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZo
 	}
 	if (Id == GAcZoneJumpBar)
 	{
-		const double Bottom = GAcZoneClusterBottom + GAcZoneActionBarSize.Y + GAcZoneClusterGap;
+		// #8836: over the action bar's live top while it draws past its zone.
+		const double Bottom = GAcZoneClusterBottom + GAcZoneActionBarSize.Y + FMath::Max(0.0, Options.ActionBarExtentAbove) +
+			GAcZoneClusterGap;
 		return Set(BottomCentre, FVector2D(ClusterOffset, -Bottom), BottomCentre, GAcZoneJumpBarSize);
 	}
 	// The bottom-right stack, each a column gap over the one under it (lifted above the cluster where narrow, #8764).
-	const double ShortcutsBottom = AcZoneShortcutsBottom(ViewportUnits);
+	const double ShortcutsBottom = AcZoneShortcutsBottom(ViewportUnits, Options);
 	if (Id == GAcZoneMenuBar)
 	{
-		return Set(BottomRight, FVector2D(-Margin, -AcZoneCornerBottom(ViewportUnits)), BottomRight, GAcZoneMenuBarSize);
+		return Set(BottomRight, FVector2D(-Margin, -AcZoneCornerBottom(ViewportUnits, Options)), BottomRight, GAcZoneMenuBarSize);
 	}
 	if (Id == GAcZoneItemShortcuts)
 	{

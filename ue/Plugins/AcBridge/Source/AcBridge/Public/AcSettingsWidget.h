@@ -333,6 +333,11 @@ private:
 	/** #8689: the theme row's value and the ACUI Background Color row (shown only while ACUI is the draft's theme). */
 	void RefreshThemeRows(const FMattekarLocalSettingsValues& Draft, const FMattekarLocalSettingsValues& Committed);
 	static FText AcuiGroundText(EAcUiGround Ground);
+	/**
+	 * #8689: whether the ACUI-only rows show (Background Color, the Compass's terrain layers): ACUI is the draft's theme,
+	 * so a theme picked in this session counts before Apply. A hidden row keeps its saved value.
+	 */
+	static bool IsAcuiDraftTheme(const FMattekarLocalSettingsValues& Draft);
 	/** The item tooltip's comparison row in Interface (AcSettingsWidgetItemTooltip.cpp). */
 	void AddItemTooltipComparisonRow();
 	/** #8701: Interface's Examine Preview row (AcSettingsWidgetItemTooltip.cpp). */
@@ -1025,6 +1030,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> EnableFindTargetCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> CompassImpassableCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> CompassContourCheckBox = nullptr;
+	/** Their rows, shown only while IsAcuiDraftTheme: only the ACUI Compass draws the land they layer. */
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> CompassImpassableRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> CompassContourRow = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WindowDockingCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> OpenInventoryWhenLootingCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> LowHealthWarningThresholdSlider = nullptr;

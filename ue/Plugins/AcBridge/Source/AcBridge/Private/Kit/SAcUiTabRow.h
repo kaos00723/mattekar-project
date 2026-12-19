@@ -104,6 +104,12 @@ public:
 	 * whole row and cut away under the open tab, at its own box height.
 	 */
 	void SetBaseline(const FSlateBrush* Brush, int32 OpenTab, const AcUiSkin::FPiece* SkinPiece = nullptr);
+	/**
+	 * How far the skin piece's rule reaches past the row's left and right ends (Left and Right; layout units), read
+	 * each paint: a window frame's tab row runs its line on under the frame's rail, so it meets the rail at every
+	 * texture set (#8689). Unset, none.
+	 */
+	void SetBaselineOverhang(TAttribute<FMargin> InOverhang);
 
 	/** How the tabs fit the width the row was last given (Roomy before it was laid out). */
 	EAcUiTabRowFit GetFit() const;
@@ -181,4 +187,6 @@ private:
 	int32 BaselineOpenTab = INDEX_NONE;
 	/** SetBaseline's skin piece (AcUiSkin keeps it alive), or null. */
 	const AcUiSkin::FPiece* BaselinePiece = nullptr;
+	/** SetBaselineOverhang's reach past the row's ends. */
+	TAttribute<FMargin> BaselineOverhang;
 };

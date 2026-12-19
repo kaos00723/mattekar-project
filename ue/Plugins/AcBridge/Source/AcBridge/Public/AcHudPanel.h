@@ -420,6 +420,8 @@ public:
 	bool IsDockPlaced() const { return bDockPlaced; }
 	/** The player (or tooling) is dragging the frame by its title or handle now. */
 	bool IsDraggingLayout() const { return bDraggingLayout; }
+	/** #8836: a title drag or a grip resize runs now. */
+	bool IsLayoutInteractionActive() const { return bDraggingLayout || bResizingLayout; }
 	/** The frame's rect in its canvas's layout units, from its last geometry; false before it is laid out. */
 	bool GetFrameCanvasRect(FBox2D& OutRect) const;
 	/**

@@ -84,7 +84,8 @@ bool RunMattekarMapRuntimeProof(FString& OutResult)
 		for (const FMattekarMapTileKey& Key : Keys)
 		{
 			TArray<FColor> Pixels;
-			if (!Pack->RenderTile(Key, Pixels, Error) || Pixels.Num() != 128 * 128)
+			const int32 Side = FMattekarMapPack::TileSide(Level);
+			if (!Pack->RenderTile(Key, Pixels, Error) || Pixels.Num() != Side * Side)
 			{
 				OutResult = FString::Printf(TEXT("FAIL level=%d x=%d y=%d error=%s pixels=%d"),
 					Level, Key.X, Key.Y, *Error, Pixels.Num());
@@ -151,7 +152,7 @@ bool RunMattekarMapRuntimeProof(FString& OutResult)
 		FMattekarMapTileKey{0, 0, 1}, FMattekarMapTileKey{0, 1, 1}})
 	{
 		TArray<FColor> Pixels;
-		if (!Pack->RenderTile(Key, Pixels, Error) || Pixels.Num() != 128 * 128)
+		if (!Pack->RenderTile(Key, Pixels, Error) || Pixels.Num() != FMath::Square(FMattekarMapPack::TileSide(0)))
 		{
 			OutResult = FString::Printf(TEXT("FAIL compressed/detail x=%d y=%d error=%s pixels=%d"),
 				Key.X, Key.Y, *Error, Pixels.Num());
@@ -339,7 +340,7 @@ bool RunMattekarMapRuntimeProof(FString& OutResult)
 	// The fixture's tiles as the renderer draws them, its buildings included: a change to the look (the smoothed terrain,
 	// its shading and contours, the building outlines, the terrain palette, the inked coastline) or to the fixture moves
 	// it on purpose.
-	constexpr uint32 ExpectedFixtureCrc = 0xf6830287u;
+	constexpr uint32 ExpectedFixtureCrc = 0x292136bfu;
 	if (CombinedCrc != ExpectedFixtureCrc)
 	{
 		OutResult = FString::Printf(TEXT("FAIL renderer CRC expected=%08x actual=%08x"),
@@ -348,7 +349,7 @@ bool RunMattekarMapRuntimeProof(FString& OutResult)
 	}
 
 	OutResult = FString::Printf(
-		TEXT("PASS format=%d landblocks=%d zooms=9 tiles=%d invalid_cases=10 pixels_per_tile=16384 overview_coverage=4 height_seams=2 palette_remaps=%d crc=%08x"),
+		TEXT("PASS format=%d landblocks=%d zooms=9 tiles=%d invalid_cases=10 pixels_per_tile=16384 close_pixels_per_tile=65536 overview_coverage=4 height_seams=2 palette_remaps=%d crc=%08x"),
 		Pack->GetFormat(), Pack->GetLandblockCount(), RenderedTiles,
 		RemappedPaletteEntries, CombinedCrc);
 	return true;

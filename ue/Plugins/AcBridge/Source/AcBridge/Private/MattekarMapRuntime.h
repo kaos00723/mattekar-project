@@ -17,8 +17,11 @@ public:
 		bool& bOutUnsupported, const TAtomic<bool>* CancelRequested = nullptr,
 		const FString& ExpectedPackDigest = FString());
 
+	/** A tile's pixels, TileSide(Key.Level) on a side, rows north-up. */
 	bool RenderTile(const FMattekarMapTileKey& Key, TArray<FColor>& OutPixels,
 		FString& OutError, const TAtomic<bool>* CancelRequested = nullptr) const;
+	/** A tile's side in pixels at a level: 128, and twice that at the closest zoom (level 0, a landblock). */
+	static int32 TileSide(int32 Level);
 	int32 GetFormat() const { return Format; }
 	int32 GetLandblockCount() const { return WorldRecords.Num(); }
 	FString Describe() const;
@@ -50,7 +53,8 @@ private:
 	bool IsCoarseWater(double WorldX, double WorldY) const;
 	FColor SampleCoarseArea(double MinWorldX, double MinWorldY,
 		double MaxWorldX, double MaxWorldY) const;
-	bool DrawPlacements(uint16 Word, TArray<FColor>& Pixels, FString& OutError,
+	/** The landblock's buildings over Pixels, Side pixels on a side (rows north-up), their edges antialiased. */
+	bool DrawPlacements(uint16 Word, TArray<FColor>& Pixels, int32 Side, FString& OutError,
 		const TAtomic<bool>* CancelRequested) const;
 	/** Decoded control maps a tile render keeps while it walks its landblocks (each is a neighbour of nine). */
 	struct FControlCache
@@ -60,14 +64,19 @@ private:
 		void Trim(int32 KeepFromX);
 	};
 	/**
-	 * The close zooms' landblock (MattekarMapRuntimeTerrain.cpp): its 128 x 128 colours, rows north-up as the control
-	 * map's, terrain edges smoothed across its neighbours, roads sharp, shaded and contoured. ShadeStride above 1
+	 * The close zooms' landblock (MattekarMapRuntimeTerrain.cpp): its colours, 128 x Scale on a side, rows north-up as
+	 * the control map's, terrain edges smoothed across its neighbours, roads sharp, shaded and contoured. Scale above 1
+	 * reads the colours between the control pixels and shades every finer pixel. ShadeStride above 1 (Scale 1 only)
 	 * shades only the middle pixel of each ShadeStride square (all a distant zoom reads), leaving the rest unshaded.
 	 */
 	bool RenderDetailedLandblock(uint16 Word, FControlCache& Cache, TArray<FColor>& OutPixels, FString& OutError,
-		const TAtomic<bool>* CancelRequested, int32 ShadeStride = 1) const;
-	/** Hillshade (and, on land, height contours) for a control pixel of a landblock. */
-	FColor ShadeTerrain(uint16 Word, int32 PixelX, int32 PixelY, const FColor& Color, bool bLand) const;
+		const TAtomic<bool>* CancelRequested, int32 ShadeStride = 1, int32 Scale = 1) const;
+	/**
+	 * Hillshade (and, on land, height contours, antialiased over PixelMetres) at a point of a landblock, ControlX and
+	 * ControlY in control pixels from its south-west corner.
+	 */
+	FColor ShadeTerrain(uint16 Word, double ControlX, double ControlY, double PixelMetres, const FColor& Color,
+		bool bLand) const;
 
 	// ACMP v1 payload decoders, split out of Load(): each validates one component against
 	// the manifest, populates this pack, and returns the component's normalized-record digest.

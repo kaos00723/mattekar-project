@@ -815,8 +815,7 @@ struct ACBRIDGE_API FAcUiResolvedTheme
  * UMattekarPlayerSettings' UiStyle: its values are persisted, so they never change meaning). Mattekar is the
  * shipped look; Classic leans toward retail, in Mattekar's art in retail's style (theme.classic.json). 1 was
  * Colorful, folded into Mattekar: a saved 1 reads as Mattekar, and 1 is never reused (ADR 0046). #8689: Acui is
- * gvbz's community kit ACUI (theme.acui.json), offered only where IsStyleAvailable says so; a saved Acui shows as
- * Mattekar elsewhere and is kept.
+ * gvbz's community kit ACUI (theme.acui.json).
  */
 enum class EAcUiStyle : uint8
 {
@@ -852,17 +851,6 @@ namespace AcUiTheme
 	ACBRIDGE_API const TCHAR* GroundKey(EAcUiGround Ground);
 	/** The ACUI ground in effect (the Settings preview's or the saved one). */
 	ACBRIDGE_API EAcUiGround GetGround();
-
-	/**
-	 * #8689: whether ACUI is offered by default: on the test channel, and with no install at all (the editor, a
-	 * development build run from the tree); off for beta, stable and an install that names no channel. A test build
-	 * is promoted to beta byte for byte, so this is decided at run time from the install's current.json.
-	 */
-	ACBRIDGE_API bool IsAcuiOnByDefault(bool bInstalled, const FString& Channel);
-	/** Whether ACUI is offered now: ac.Ui.Acui (0 off, 1 on), else IsAcuiOnByDefault for this install. */
-	ACBRIDGE_API bool IsAcuiAvailable();
-	/** Whether Style may be shown and picked now (Mattekar and Classic always). */
-	ACBRIDGE_API bool IsStyleAvailable(EAcUiStyle Style);
 
 	/**
 	 * A style document with its ground picked: the `grounds` object's GroundName entry (a partial theme, group by

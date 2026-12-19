@@ -102,10 +102,10 @@ bool FAcUiHudSnapAt720ScaledTest::RunTest(const FString& Parameters)
 	const FVector2D MenuSize(309.0, 40.0);
 	FVector2D Home;
 	AcUiHudSnap::FindHomeTopLeft(TEXT("MenuBar"), MenuSize, View, Home);
-	// #8764: under 1146 units the bottom-right stack lifts above the combat cluster's top (184 units up).
+	// #8764: under 1146 units the bottom-right stack lifts above the combat cluster's top (196 units up since #8836).
 	TestTrue(TEXT("the corner lifts on this canvas"), AcUiHudZones::IsCornerLifted(View));
 	TestTrue(FString::Printf(TEXT("the menu bar's home is its lifted corner of this canvas (%s)"), *Home.ToString()),
-		Home.Equals(FVector2D(1024.0 - 24.0 - 309.0, 576.0 - 184.0 - 40.0), 0.001));
+		Home.Equals(FVector2D(1024.0 - 24.0 - 309.0, 576.0 - 196.0 - 40.0), 0.001));
 	Result = AcUiHudSnap::Snap(TEXT("MenuBar"), Home + FVector2D(6.0, -7.0), MenuSize, View, {}, false);
 	TestTrue(FString::Printf(TEXT("a drop in reach goes home, %s"), *Describe(Result)), Result.IsHome() &&
 		Result.TopLeft.Equals(Home, 0.001));

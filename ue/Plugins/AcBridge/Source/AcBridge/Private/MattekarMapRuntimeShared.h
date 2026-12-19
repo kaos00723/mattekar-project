@@ -20,7 +20,14 @@ namespace MattekarMapRuntimePrivate
 	constexpr int32 MaxLandblocks = 255 * 255;
 	constexpr uint64 MaxPlacements = 5000000;
 	constexpr int32 MapHeaderBytes = 64;
+	/** A tile's side, and a landblock's control map's: 128 pixels, 1.5 m each. */
 	constexpr int32 TilePixels = 128;
+	/**
+	 * The closest zoom's tile (a landblock) is drawn this many times finer than its control map (#8839): the Compass
+	 * and the Map's closest zooms magnify it two to four times, and buildings and contours cut on 1.5 m pixels showed
+	 * their steps. The terrain's colours are read between the control pixels; buildings and contours are drawn smooth.
+	 */
+	constexpr int32 CloseTileScale = 2;
 	constexpr int32 ControlBytes = TilePixels * TilePixels * 4;
 	constexpr uint32 MaxCompressedControlBytes = 128 * 1024;
 

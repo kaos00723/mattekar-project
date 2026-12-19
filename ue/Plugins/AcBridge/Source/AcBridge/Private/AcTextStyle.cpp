@@ -21,6 +21,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
+#include "UObject/ObjectKey.h"
 
 namespace
 {
@@ -97,6 +98,36 @@ namespace
 		float Alpha = 1.0f;
 	};
 	TArray<FStyledTextColor> StyledTextColors;
+
+	/**
+	 * #8845: the palette role a legacy (MakeText/RegisterText) block was last painted in, and the colour painted,
+	 * one per block. A refresh keeps the role while the block still shows that colour, so two roles that share an
+	 * RGB in one theme (ACUI high contrast's text and accentStrong) cannot swap a block's role; only a block whose
+	 * caller repainted it since falls back to matching its RGB.
+	 */
+	struct FTextPaletteIdentity
+	{
+		EAcPaletteRole Role = EAcPaletteRole::Text;
+		FLinearColor Painted{FLinearColor::White};
+	};
+	TMap<TObjectKey<UTextBlock>, FTextPaletteIdentity> TextPaletteIdentities;
+
+	void PruneTextPaletteIdentities()
+	{
+		for (auto It = TextPaletteIdentities.CreateIterator(); It; ++It)
+		{
+			if (!It->Key.ResolveObjectPtr())
+			{
+				It.RemoveCurrent();
+			}
+		}
+	}
+
+	bool SameRgb(const FLinearColor& First, const FLinearColor& Second)
+	{
+		return FMath::IsNearlyEqual(First.R, Second.R, 0.001f) && FMath::IsNearlyEqual(First.G, Second.G, 0.001f) &&
+			FMath::IsNearlyEqual(First.B, Second.B, 0.001f);
+	}
 	/** Sweep bookkeeping for the role registries (fill, brush, button, text); see TrackRoleEntry. */
 	constexpr int32 RolePruneFloor = 256;
 	int32 StyledFillPruneThreshold = RolePruneFloor;
@@ -201,10 +232,10 @@ namespace
 	TWeakPtr<const FAcUiResolvedTheme> SharedTextColoursChecked;
 
 	/**
-	 * Legacy blocks (RegisterText/MakeText) are matched by RGB against the snapshot they were
-	 * painted from, so two text roles sharing an RGB there cannot be told apart: the first
-	 * role in match order wins. Say so rather than repaint silently wrong, once per snapshot
-	 * (both variants), not on every refresh.
+	 * A legacy block (RegisterText/MakeText) keeps the role it was painted in (TextPaletteIdentities), but one its
+	 * caller recoloured since is matched by RGB against the snapshot it was painted from, and two text roles sharing
+	 * an RGB there cannot be told apart (its recorded role, else Text, else the first in match order wins). Say so,
+	 * once per snapshot (both variants), not on every refresh.
 	 */
 	void WarnSharedTextColours(const TSharedRef<const FAcUiResolvedTheme>& Theme)
 	{
@@ -225,9 +256,9 @@ namespace
 					if (Theme->Get(FirstToken, bHighContrast).Equals(Theme->Get(SecondToken, bHighContrast), 0.001f))
 					{
 						UE_LOG(LogAcUi, Warning, TEXT("Theme: text roles %s and %s share a colour (%s); "
-							"legacy text blocks of either repaint as %s (use RegisterTextColor)"),
+							"a legacy text block its caller recoloured to it may repaint as the other (use RegisterTextColor)"),
 							*FirstToken.ToString(), *SecondToken.ToString(),
-							bHighContrast ? TEXT("highContrast") : TEXT("normal"), *FirstToken.ToString());
+							bHighContrast ? TEXT("highContrast") : TEXT("normal"));
 					}
 				}
 			}
@@ -554,6 +585,7 @@ namespace AcTextStyle
 				{ return !Entry.Widget.IsValid(); });
 			StyledTextPruneThreshold = FMath::Max(
 				StyledTextPruneFloor, StyledTexts.Num() * 2);
+			PruneTextPaletteIdentities();
 		}
 	}
 
@@ -626,6 +658,7 @@ namespace AcTextStyle
 		Block->SetAutoWrapText(
 			Role == EAcTextRole::Lore || Role == EAcTextRole::Body ||
 			Role == EAcTextRole::Caption);
+		EAcPaletteRole PaletteRole = EAcPaletteRole::Text;
 		switch (Role)
 		{
 		case EAcTextRole::Title:
@@ -634,19 +667,21 @@ namespace AcTextStyle
 		case EAcTextRole::WindowTitle:
 		case EAcTextRole::Tab:
 		case EAcTextRole::Identity:
-			Block->SetColorAndOpacity(FSlateColor(Accent()));
+			PaletteRole = EAcPaletteRole::Accent;
 			break;
 		case EAcTextRole::Caption:
-			Block->SetColorAndOpacity(FSlateColor(TextMuted()));
+			PaletteRole = EAcPaletteRole::TextMuted;
 			break;
 		case EAcTextRole::Lore:
-			Block->SetColorAndOpacity(FSlateColor(Lore()));
+			PaletteRole = EAcPaletteRole::Lore;
 			Block->SetLineHeightPercentage(1.25f);
 			break;
 		default:
-			Block->SetColorAndOpacity(FSlateColor(Text()));
 			break;
 		}
+		const FLinearColor Painted = Color(PaletteRole);
+		Block->SetColorAndOpacity(FSlateColor(Painted));
+		TextPaletteIdentities.Add(TObjectKey<UTextBlock>(Block), FTextPaletteIdentity{PaletteRole, Painted});
 		return Block;
 	}
 
@@ -869,24 +904,59 @@ namespace AcTextStyle
 
 		WarnSharedTextColours(PreviousThemeRef);
 		const FAcUiResolvedTheme& PreviousTheme = *PreviousThemeRef;
-		// A registered block may carry any text role at a per-site alpha, so match on RGB
-		// and preserve the block's own alpha.
+		PruneTextPaletteIdentities();
+		// A legacy block may carry any text role at a per-site alpha: keep the block's own alpha. Its role is the
+		// one it was painted in while it still shows that colour (#8845); a block its caller recoloured since is
+		// matched by RGB against the snapshot it was painted from, preferring its recorded role, then Text (the
+		// common case), when roles share that RGB. A colour no role had is a custom tint and stays.
 		auto RemapTextColor = [&PreviousTheme, bPreviousHighContrast](UTextBlock& Block)
 		{
 			const FLinearColor Existing = Block.GetColorAndOpacity().GetSpecifiedColor();
-			for (EAcPaletteRole Role : TextRoles)
+			FTextPaletteIdentity* Identity = TextPaletteIdentities.Find(TObjectKey<UTextBlock>(&Block));
+			TOptional<EAcPaletteRole> Resolved;
+			if (Identity && SameRgb(Existing, Identity->Painted))
 			{
-				const FLinearColor Previous = PreviousTheme.Get(PaletteToken(Role), bPreviousHighContrast);
-				if (FMath::IsNearlyEqual(Existing.R, Previous.R, 0.001f) &&
-					FMath::IsNearlyEqual(Existing.G, Previous.G, 0.001f) &&
-					FMath::IsNearlyEqual(Existing.B, Previous.B, 0.001f))
+				Resolved = Identity->Role;
+			}
+			else
+			{
+				TArray<EAcPaletteRole, TInlineAllocator<4>> Candidates;
+				for (EAcPaletteRole Role : TextRoles)
 				{
-					const FLinearColor Now = Color(Role, Existing.A);
-					Block.SetColorAndOpacity(FSlateColor(Now));
+					if (SameRgb(Existing, PreviousTheme.Get(PaletteToken(Role), bPreviousHighContrast)))
+					{
+						Candidates.Add(Role);
+					}
+				}
+				if (Candidates.IsEmpty())
+				{
 					return;
 				}
+				if (Identity && Candidates.Contains(Identity->Role))
+				{
+					Resolved = Identity->Role;
+				}
+				else if (Candidates.Contains(EAcPaletteRole::Text))
+				{
+					Resolved = EAcPaletteRole::Text;
+				}
+				else
+				{
+					Resolved = Candidates[0];
+				}
 			}
+			const FLinearColor Now = Color(Resolved.GetValue(), Existing.A);
+			Block.SetColorAndOpacity(FSlateColor(Now));
+			TextPaletteIdentities.Add(TObjectKey<UTextBlock>(&Block), FTextPaletteIdentity{Resolved.GetValue(), Now});
 		};
+		// Role-registered text (RegisterTextColor) is painted from its role below; never guess it.
+		TSet<const UTextBlock*> RoleRegisteredTexts;
+		for (const FStyledTextColor& Entry : StyledTextColors)
+		{
+			RoleRegisteredTexts.Add(Entry.Widget.Get());
+		}
+		// A block re-registered (a pooled row) has several entries: repaint its colour once.
+		TSet<const UTextBlock*> RecolouredTexts;
 		StyledControlFonts.RemoveAll([](const FStyledControlFont& Entry)
 			{ return !Entry.Widget.IsValid(); });
 		for (const FStyledControlFont& Entry : StyledControlFonts)
@@ -903,7 +973,12 @@ namespace AcTextStyle
 				{
 					ApplyTextShadow(Block, Entry.Role, Entry.Surface);
 				}
-				RemapTextColor(*Block);
+				bool bAlreadyRecoloured = false;
+				RecolouredTexts.Add(Block, &bAlreadyRecoloured);
+				if (!bAlreadyRecoloured && !RoleRegisteredTexts.Contains(Block))
+				{
+					RemapTextColor(*Block);
+				}
 			}
 		}
 

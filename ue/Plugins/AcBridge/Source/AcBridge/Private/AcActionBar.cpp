@@ -163,6 +163,7 @@ void UAcActionBarWidget::NativeConstruct()
 void UAcActionBarWidget::NativeDestruct()
 {
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	SyncActionBarExtentAbove(true);
 	SetAttackHeld(HeldAttackHeight, false);
 	UnbindCombatHits();
 	if (SpellScroll != nullptr)
@@ -231,6 +232,11 @@ void UAcActionBarWidget::SetActionBarVisible(bool bVisible)
 	}
 	SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible
 		: ESlateVisibility::Collapsed);
+	if (!bVisible)
+	{
+		// #8836: collapsed, it no longer ticks, so it gives the jump meter its room back now.
+		SyncActionBarExtentAbove(true);
+	}
 }
 
 void UAcActionBarWidget::RefreshSpellIcons()

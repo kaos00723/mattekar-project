@@ -454,6 +454,22 @@
       "mips": false
     },
     {
+      "name": "frame_thin_rail",
+      "file": "frame_thin_rail.png",
+      "origin": "derived",
+      "sha256": "4c0ad4f51ae2dc714fff673c815c516ed0437ec722e117b8bc747493b54fd093",
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
+      "name": "frame_thin_shade",
+      "file": "frame_thin_shade.png",
+      "origin": "derived",
+      "sha256": "6869f1222a0aac28b9d5a8815700f0bb9e3f0b392c64378246a97529106fcd44",
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
       "name": "gem_disabled",
       "file": "gem_disabled.png",
       "origin": "upstream",
@@ -3109,6 +3125,24 @@
       "origin": "upstream",
       "sha256": "9f9344dd2705c2f3ea251e08b9a320e0335c9cf38a9e68102332abb5e902368a",
       "set": 80,
+      "mips": false
+    },
+    {
+      "name": "frame_thin_rail",
+      "file": "Set80/frame_thin_rail.png",
+      "origin": "derived",
+      "sha256": "d1bc24cc27ab389b667e4067ec57f9909fb5453eb7c47b292610df07a2c9cae5",
+      "set": 80,
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
+      "name": "frame_thin_shade",
+      "file": "Set80/frame_thin_shade.png",
+      "origin": "derived",
+      "sha256": "083776e47f49ddb01ff88b44e72ffa83f5038e7f23aa6a9a6dca9112bf5c7563",
+      "set": 80,
+      "derived_from": "frame_thin",
       "mips": false
     },
     {
@@ -6119,6 +6153,24 @@
       "mips": false
     },
     {
+      "name": "frame_thin_rail",
+      "file": "Set100/frame_thin_rail.png",
+      "origin": "derived",
+      "sha256": "76c00b0bc302a4ad0e9ede6a8a508f4fc5b5954489fb6c1cfc890f24d9324716",
+      "set": 100,
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
+      "name": "frame_thin_shade",
+      "file": "Set100/frame_thin_shade.png",
+      "origin": "derived",
+      "sha256": "b61a46c8091c15cd8bb0a4f7549b36ab370a4e68a5850777dd0ef78d6c8b1c57",
+      "set": 100,
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
       "name": "gem_disabled",
       "file": "Set100/gem_disabled.png",
       "origin": "upstream",
@@ -9126,6 +9178,24 @@
       "mips": false
     },
     {
+      "name": "frame_thin_rail",
+      "file": "Set120/frame_thin_rail.png",
+      "origin": "derived",
+      "sha256": "09786c542b01f5928720f12d85972707eca329a00a4a08252ca5f3c40d43feb4",
+      "set": 120,
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
+      "name": "frame_thin_shade",
+      "file": "Set120/frame_thin_shade.png",
+      "origin": "derived",
+      "sha256": "098659d126f957571195fb026a9557d5866a33daaa4468f6eb54aceda74116fc",
+      "set": 120,
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
       "name": "gem_disabled",
       "file": "Set120/gem_disabled.png",
       "origin": "upstream",
@@ -12130,6 +12200,24 @@
       "origin": "upstream",
       "sha256": "28a0459aac9b8813c23e183c75a88a3dbd8be9e1ac04707a3e935631ab60dccb",
       "set": 140,
+      "mips": false
+    },
+    {
+      "name": "frame_thin_rail",
+      "file": "Set140/frame_thin_rail.png",
+      "origin": "derived",
+      "sha256": "1c562d2c37cbf37047ab72fe9a11d012d3abf68534586352cdc987d4c57de185",
+      "set": 140,
+      "derived_from": "frame_thin",
+      "mips": false
+    },
+    {
+      "name": "frame_thin_shade",
+      "file": "Set140/frame_thin_shade.png",
+      "origin": "derived",
+      "sha256": "c40328d4589894c06f80de0f658e600d86f80e3598bdb7d73a5517430896d332",
+      "set": 140,
+      "derived_from": "frame_thin",
       "mips": false
     },
     {

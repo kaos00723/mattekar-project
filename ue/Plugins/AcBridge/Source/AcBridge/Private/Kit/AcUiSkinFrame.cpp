@@ -11,10 +11,16 @@
 
 namespace AcUiSkinFramePrivate
 {
-	/** The skin's window art; Shadow and Grain are optional, the rest required. */
+	/**
+	 * The skin's window art; Shadow, Grain, Cloud and the frame's parts are optional, the rest required. The frame's
+	 * parts (both or neither) are frame_thin split by tools/interface_art/acui_kit.py: Rail, its gold legs and corner
+	 * squares, and Shade, the dark line and soft shade inside them.
+	 */
 	struct FWindowArt
 	{
 		const AcUiSkin::FPiece* Frame = nullptr;
+		const AcUiSkin::FPiece* FrameRail = nullptr;
+		const AcUiSkin::FPiece* FrameShade = nullptr;
 		const AcUiSkin::FPiece* TitleBar = nullptr;
 		const AcUiSkin::FPiece* Shadow = nullptr;
 		const AcUiSkin::FPiece* Stone = nullptr;
@@ -25,12 +31,44 @@ namespace AcUiSkinFramePrivate
 	static bool FindWindowArt(FWindowArt& OutArt)
 	{
 		OutArt.Frame = AcUiSkin::Find(TEXT("frame_thin"));
+		OutArt.FrameRail = AcUiSkin::Find(TEXT("frame_thin_rail"));
+		OutArt.FrameShade = AcUiSkin::Find(TEXT("frame_thin_shade"));
+		if (!OutArt.FrameRail || !OutArt.FrameShade)
+		{
+			OutArt.FrameRail = nullptr;
+			OutArt.FrameShade = nullptr;
+		}
 		OutArt.TitleBar = AcUiSkin::Find(TEXT("titlebar"));
 		OutArt.Stone = AcUiSkin::Find(TEXT("tile_stone"));
 		OutArt.Shadow = AcUiSkin::Find(TEXT("shadow_panel"));
 		OutArt.Grain = AcUiSkin::Find(TEXT("tile_grain"));
 		OutArt.Cloud = AcUiSkin::Find(TEXT("tile_cloud"));
 		return OutArt.Frame && OutArt.TitleBar && OutArt.Stone;
+	}
+
+	/** A frame piece over Geometry's whole box, only inside FrameClips (local boxes) when there are any. */
+	static void DrawFramePiece(const AcUiSkin::FPiece& Piece, const FGeometry& Geometry,
+		FSlateWindowElementList& OutDrawElements, int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint,
+		TConstArrayView<FBox2D> FrameClips)
+	{
+		const FVector2f Size = FVector2f(Geometry.GetLocalSize());
+		if (FrameClips.IsEmpty())
+		{
+			AcUiSkin::Draw(Piece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector, Size, Effect, Tint);
+			return;
+		}
+		for (const FBox2D& Clip : FrameClips)
+		{
+			const FVector2D ClipSize = Clip.GetSize();
+			if (ClipSize.X <= 0.0 || ClipSize.Y <= 0.0)
+			{
+				continue;
+			}
+			OutDrawElements.PushClip(FSlateClippingZone(Geometry.ToPaintGeometry(FVector2f(ClipSize),
+				FSlateLayoutTransform(FVector2f(Clip.Min)))));
+			AcUiSkin::Draw(Piece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector, Size, Effect, Tint);
+			OutDrawElements.PopClip();
+		}
 	}
 
 	/**
@@ -217,6 +255,12 @@ namespace AcUiSkinFrame
 			}
 			PaintBodyShade(Geometry, OutDrawElements, ++Layer, Effect, FVector2f(0.0f, BodyTop), BodySize, Tint.A * Opacity);
 		}
+		// The frame's dark inner line and shade under the title bar and the content, so a rule running frame to frame
+		// (the title bar's, a tab row's) meets the rail itself; the rail goes over everything in PaintWindowFrame.
+		if (Art.FrameShade)
+		{
+			DrawFramePiece(*Art.FrameShade, Geometry, OutDrawElements, ++Layer, Effect, Tint, FrameClips);
+		}
 		if (TitleHeight > 0.0f)
 		{
 			// Extend the title bar to any edge whose frame band was clipped out for a docked seam, so no raw stone
@@ -247,24 +291,9 @@ namespace AcUiSkinFrame
 		{
 			return false;
 		}
-		const FVector2f Size = FVector2f(Geometry.GetLocalSize());
-		if (FrameClips.IsEmpty())
-		{
-			AcUiSkin::Draw(*Art.Frame, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector, Size, Effect, Tint);
-			return true;
-		}
-		for (const FBox2D& Clip : FrameClips)
-		{
-			const FVector2D ClipSize = Clip.GetSize();
-			if (ClipSize.X <= 0.0 || ClipSize.Y <= 0.0)
-			{
-				continue;
-			}
-			OutDrawElements.PushClip(FSlateClippingZone(Geometry.ToPaintGeometry(FVector2f(ClipSize),
-				FSlateLayoutTransform(FVector2f(Clip.Min)))));
-			AcUiSkin::Draw(*Art.Frame, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector, Size, Effect, Tint);
-			OutDrawElements.PopClip();
-		}
+		// The rail alone when the ground drew the frame's shade under the content; the whole frame otherwise.
+		DrawFramePiece(Art.FrameRail ? *Art.FrameRail : *Art.Frame, Geometry, OutDrawElements, LayerId, Effect, Tint,
+			FrameClips);
 		return true;
 	}
 

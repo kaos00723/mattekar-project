@@ -83,6 +83,17 @@ def choose_set(args, cells, patch_slots) -> tuple[str, frozenset[int]]:
     return "surfaces", frozenset(int(v, 16) for v in args.surfaces.split(","))
 
 
+def room_join(cell, polygon, other, cells, frames, boxes):
+    """A stacked opening, a full-width bay or a portal inside the same placed tile."""
+    shape = cells[cell][0]
+    bounds = boxes.get(shape, {}).get(polygon)
+    if not bounds:
+        return False
+    low, high = bounds
+    same_tile = shape >> 16 == cells[other][0] >> 16 and frames[cell] == frames[other]
+    return same_tile or high[2] - low[2] < 0.05 or math.dist(low[:2], high[:2]) >= 9.9
+
+
 def rooms_with_walls(walls, cells, frames, boxes, patches, portals):
     """Follow the same open bays, stacked cells and tile siblings as the runtime room dressing."""
     rooms = {cell for cell, (shape, surfaces) in cells.items()
@@ -92,17 +103,19 @@ def rooms_with_walls(walls, cells, frames, boxes, patches, portals):
     pending = list(rooms)
     while pending:
         cell = pending.pop()
-        shape = cells[cell][0]
         for polygon, other in portals.get(cell, ()):
-            bounds = boxes.get(shape, {}).get(polygon)
-            if other in rooms or other not in cells or not bounds:
-                continue
-            low, high = bounds
-            same_tile = shape >> 16 == cells[other][0] >> 16 and frames[cell] == frames[other]
-            if same_tile or high[2] - low[2] < 0.05 or math.dist(low[:2], high[:2]) >= 9.9:
+            if other not in rooms and other in cells and room_join(cell, polygon, other, cells, frames, boxes):
                 rooms.add(other)
                 pending.append(other)
     return rooms
+
+
+def excluded_rooms(excluded_wall, required_walls, cells, frames, boxes, patches, portals):
+    excluded = rooms_with_walls({excluded_wall}, cells, frames, boxes, patches, portals) if excluded_wall else set()
+    if required_walls:
+        eligible = rooms_with_walls(set(required_walls), cells, frames, boxes, patches, portals)
+        excluded.update(cells.keys() - eligible)
+    return excluded
 
 
 def group(cells, patch_slots, portals, finishes, excluded=()):
@@ -340,7 +353,14 @@ def request_native(probes, neighbours, stall_seconds: float = 660.0, objects=Non
                 checked = time.monotonic()
                 if not bridge.is_pie_running():
                     raise RuntimeError("Play in Editor stopped during the audit.")
-            done = progress.read_text(encoding="utf-8") if progress.exists() else None
+            try:
+                done = progress.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                done = None
+            except PermissionError:
+                # Windows can deny a read during the editor's progress write.
+                # Keep the previous sample and the existing stall deadline.
+                done = last
             if done is None and seen:
                 # The job removes its progress file last, after writing the result.
                 if response.exists():
@@ -600,10 +620,7 @@ def main() -> None:
     required_walls = ([int(value, 16) for value in args.require_room_walls.split(",")]
                       if args.require_room_walls else meta.get("required_walls", []))
     frames = profile.read_cell_frames(cell_data, cells) if excluded_wall or required_walls else {}
-    excluded = rooms_with_walls({excluded_wall}, cells, frames, boxes, patches, portals) if excluded_wall else set()
-    if required_walls:
-        eligible = rooms_with_walls(set(required_walls), cells, frames, boxes, patches, portals)
-        excluded.update(cells.keys() - eligible)
+    excluded = excluded_rooms(excluded_wall, required_walls, cells, frames, boxes, patches, portals)
     families = group(cells, patch_slots, portals, finishes, excluded)
     in_set_only = args.in_set_only or meta.get("in_set_only", False)
     targets = {key: members for key, members in families.items() if all(s in finishes for _, s in key[1])} if in_set_only else families

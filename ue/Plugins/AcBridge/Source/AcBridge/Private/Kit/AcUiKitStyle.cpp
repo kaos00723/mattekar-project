@@ -340,10 +340,9 @@ namespace AcUiKitStyle
 		Paint.HoverEdge = FMath::Lerp(Paint.Edge, Paint.FocusEdge, AcUiKitMetrics::FieldHoverEdgeMix);
 		Paint.Text = AcTextStyle::PaletteColor(EAcPaletteRole::Text, bHighContrast);
 		Paint.Placeholder = Theme.Get(TEXT("control.placeholder"), bHighContrast);
-		// #8689: ACUI uses #6DD1FF at 35% (color.textHighlight) for selected input text (02_colors.md:14).
-		Paint.TextSelection = AcUiTheme::GetStyle() == EAcUiStyle::Acui
-			? Theme.Get(TEXT("color.textHighlight"), bHighContrast)
-			: AcTextStyle::PaletteColor(EAcPaletteRole::Selection, bHighContrast);
+		// Selected text shows on color.textHighlight on every theme, as Chat's does (#8689: ACUI's is #6DD1FF at 35%,
+		// 02_colors.md:14); color.selection, a list row's plate, barely differs from the field's fill.
+		Paint.TextSelection = Theme.Get(TEXT("color.textHighlight"), bHighContrast);
 		return Paint;
 	}
 

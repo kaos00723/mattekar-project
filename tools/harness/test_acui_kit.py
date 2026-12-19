@@ -12,7 +12,7 @@ def _write_set(root: Path, texture_set: int, pieces: dict):
     folder.mkdir(parents=True, exist_ok=True)
     for name, piece in pieces.items():
         if '/' not in piece['file']:
-            (folder / piece['file']).write_bytes(b'png:' + name.encode())
+            (folder / piece['file']).write_bytes(png_rgba.encode(1, 1, bytes(4)))
     (folder / 'manifest.json').write_text(json.dumps({'set': texture_set, 'pieces': pieces}), encoding='utf-8')
 
 
@@ -90,7 +90,8 @@ class AcuiKitTests(unittest.TestCase):
         document = self._build([overlay])
 
         pieces = {entry['name']: entry for entry in document['pieces']}
-        self.assertEqual(sorted(pieces), ['frame_thin', 'gem_on', 'tile_stone', 'toast'])
+        self.assertEqual(sorted(pieces), ['frame_thin', 'frame_thin_rail', 'frame_thin_shade', 'gem_on', 'tile_stone',
+                                          'toast'])
         self.assertEqual(pieces['gem_on']['pad'], 10.0)
         self.assertEqual(pieces['frame_thin']['margins'], [4, 3, 4, 3])
         self.assertEqual(document['texelsPerUnit'], 1.6)
@@ -122,7 +123,7 @@ class AcuiKitTests(unittest.TestCase):
         self._build()
         self.assertFalse((self.out / 'old.png').exists())
         self.assertEqual([texture['name'] for texture in acui_kit.validate_source(self.out)['textures']],
-                         ['frame_thin'])
+                         ['frame_thin', 'frame_thin_rail', 'frame_thin_shade'])
 
     def test_tab_pieces_split_into_frame_and_face_mask(self):
         # One frame pixel (red well above blue), one face pixel (grey, half alpha), one clear pixel.
@@ -133,7 +134,8 @@ class AcuiKitTests(unittest.TestCase):
         document = self._build()
 
         pieces = {entry['name']: entry for entry in document['pieces']}
-        self.assertEqual(sorted(pieces), ['frame_thin', 'tab_ready', 'tab_ready_face_mask', 'tab_ready_frame'])
+        self.assertEqual(sorted(pieces), ['frame_thin', 'frame_thin_rail', 'frame_thin_shade', 'tab_ready',
+                                          'tab_ready_face_mask', 'tab_ready_frame'])
         self.assertEqual((pieces['tab_ready_frame']['family'], pieces['tab_ready_frame']['state']), ('tab_frame', 'ready'))
         self.assertEqual(pieces['tab_ready_face_mask']['family'], 'tab_face_mask')
         self.assertEqual(pieces['tab_ready_frame']['margins'], [4, 3, 4, 3])
@@ -144,6 +146,34 @@ class AcuiKitTests(unittest.TestCase):
         origins = {texture['name']: texture for texture in acui_kit.validate_source(self.out)['textures']}
         self.assertEqual((origins['tab_ready_frame']['origin'], origins['tab_ready_frame']['derived_from']),
                          ('derived', 'tab_ready'))
+
+    def test_window_frame_splits_into_rail_and_inner_shade_without_its_outer_dark_line(self):
+        # An 11 square frame in rings from the outside in, as set 160 draws one: clear, a soft and a solid dark line
+        # outside the rail, the rail (gold), a dark line inside it, then the soft shade in the middle.
+        clear, soft, black = (0, 0, 0, 0), (0, 0, 0, 153), (0, 0, 0, 255)
+        gold, shade = (144, 120, 84, 255), (0, 0, 0, 53)
+        rings = [clear, soft, black, gold, black, shade]
+        size = 11
+
+        def ring(x, y):
+            return rings[min(x, y, size - 1 - x, size - 1 - y)]
+
+        pixels = bytes(value for y in range(size) for x in range(size) for value in ring(x, y))
+        _write_set(self.upstream, 160, {'frame_thin': _piece('frame_thin', 'nine-slice', pad=8)})
+        (self.upstream / 'assets/160/frame_thin.png').write_bytes(png_rgba.encode(size, size, pixels))
+        pieces = {entry['name']: entry for entry in self._build()['pieces']}
+
+        self.assertEqual((pieces['frame_thin_rail']['family'], pieces['frame_thin_shade']['family']),
+                         ('frame_thin_rail', 'frame_thin_shade'))
+        self.assertEqual(pieces['frame_thin_rail']['margins'], pieces['frame_thin']['margins'])
+        self.assertEqual(pieces['frame_thin_rail']['pad'], 8.0)
+        rail = png_rgba.decode((self.out / 'frame_thin_rail.png').read_bytes())[2]
+        inner = png_rgba.decode((self.out / 'frame_thin_shade.png').read_bytes())[2]
+        middle = slice(5 * size * 4, 6 * size * 4)
+        self.assertEqual(rail[middle], bytes(value for pixel in [clear] * 3 + [gold] + [clear] * 3 + [gold] + [clear] * 3
+                                             for value in pixel))
+        self.assertEqual(inner[middle], bytes(value for pixel in [clear] * 4 + [black, shade, black] + [clear] * 4
+                                              for value in pixel))
 
     def test_changed_bytes_are_rejected(self):
         _write_set(self.upstream, 160, {'frame_thin': _piece('frame_thin')})

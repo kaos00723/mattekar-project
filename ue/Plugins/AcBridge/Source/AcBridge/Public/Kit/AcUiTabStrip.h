@@ -141,6 +141,11 @@ public:
 	 * over the world): the open tab otherwise lets the ground behind it show. C++ only; set before the strip is built.
 	 */
 	void SetClassicFilledOpenTab(bool bInFilled) { bClassicFilledOpenTab = bInFilled; }
+	/**
+	 * How far a skin's tab line reaches past the strip's left and right ends (FMargin Left and Right), read each paint:
+	 * a window frame's strip runs its line on under the frame's rail (#8689). C++ only.
+	 */
+	void SetBaselineOverhang(TAttribute<FMargin> InOverhang);
 
 	/** Let a tab be dragged out of the strip (off by default: a drag is then a plain press). */
 	void SetTabsDraggable(bool bInDraggable) { bTabsDraggable = bInDraggable; }
@@ -316,6 +321,8 @@ private:
 	bool bTabsDraggable = false;
 	bool bClassicHeadroom = false;
 	bool bClassicFilledOpenTab = false;
+	/** SetBaselineOverhang's reach, handed to the row whenever it is built. */
+	TAttribute<FMargin> BaselineOverhang;
 	/** The tab a drag holds, dimmed until it ends. */
 	int32 DraggedTabIndex = INDEX_NONE;
 	/** The tab a drop verdict rings (SetTabDropVerdict), and the verdict. */

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "AcHudPanel.h"
+#include "Containers/ArrayView.h"
+#include "Math/Box2D.h"
 #include "AcEditHudWidget.generated.h"
 
 class UAcEditHudDomain;
@@ -69,9 +71,9 @@ class ACBRIDGE_API UAcEditHudWidget final : public UAcHudPanel
 
 public:
 	/**
-	 * The plate's top, under the Remote Arrow's zone (#8743: the top margin, the top row's 132, a column gap, its 180 and
-	 * another gap), so the arrow's name bar is never under the toolbar; the plate's foot then meets the combat cluster's
-	 * top at 1280x720.
+	 * The plate's home top, under the Remote Arrow's zone (#8743: the top margin, the top row's 132, a column gap, its 180
+	 * and another gap), so the arrow's name bar is never under the toolbar. #8836: where the plate there would cover a
+	 * shown HUD element (a small layout), it moves to the clear spot nearest home (PlaceClearOf).
 	 */
 	static constexpr float TopOffset = 352.0f;
 	/** #2402: the element menu has room for this many of an element's own options. */
@@ -94,6 +96,12 @@ public:
 	bool AskCancel();
 	/** Answer every question the toolbar is asking no (Escape, the session ending); true when one was asked. */
 	bool DismissPrompts();
+	/**
+	 * #8836: put the plate at its home (top centre at TopOffset) or, where that covers one of Obstacles (the shown HUD
+	 * elements' frames, canvas layout units), at the clear spot nearest it (AcEditHudToolbarPlacement). Before its first
+	 * layout it stays at its authored place.
+	 */
+	void PlaceClearOf(TConstArrayView<FBox2D> Obstacles);
 
 	/** Open the element menu with its top-left at ScreenPosition (absolute), showing State. */
 	void OpenElementMenu(const FAcEditHudElementMenuState& State, const FVector2D& ScreenPosition);
@@ -192,4 +200,6 @@ private:
 	bool bElementShowsWhileTyping = false;
 	FDelegateHandle PresentationRefreshHandle;
 	bool bBlockerRegistered = false;
+	/** #8836: where PlaceClearOf put the plate last (invalid before it placed it). */
+	FBox2D PlacedRect{ForceInit};
 };

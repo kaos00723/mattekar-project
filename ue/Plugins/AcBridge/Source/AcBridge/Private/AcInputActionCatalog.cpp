@@ -979,6 +979,9 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 		// #8743: opens and closes Find Target (find_target.md). Unbound by default in every preset: Ctrl+F, the spec's key,
 		// is ui.window_search's.
 		Add(Result, TEXT("ui.find_target"), NSLOCTEXT("MattekarInput", "FindTarget", "Find Target"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
+		// #8743: turns the Remote Arrow on or off, as the Compass's menu and ACUI's ring gem do (UAcRadarDomain). Unbound by
+		// default in every preset.
+		Add(Result, TEXT("ui.remote_arrow_toggle"), NSLOCTEXT("MattekarInput", "RemoteArrowToggle", "Toggle Remote Arrow"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
 		// #8413: hides and shows Settings > Accessibility's terrain highlights for the session (UAcTerrainHighlightDomain).
 		// Unbound by default in every preset.
 		Add(Result, TEXT("view.terrain_highlights"), NSLOCTEXT("MattekarInput", "TerrainHighlightsToggle", "Toggle Terrain Highlights"), EAcInputCategory::Interface, EAcInputContext::Gameplay, EAcInputValueType::Digital);

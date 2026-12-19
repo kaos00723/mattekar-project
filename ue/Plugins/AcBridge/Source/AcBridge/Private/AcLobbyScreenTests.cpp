@@ -128,31 +128,26 @@ bool FAcLobbyScreenRulesTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
 	// The developer skin switch outranks the theme's skin, so the test clears it.
 	IConsoleVariable* Skin = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
-	if (!TestNotNull(TEXT("ac.Ui.Style exists"), Forced) || !TestNotNull(TEXT("ac.Ui.Acui exists"), Acui) ||
+	if (!TestNotNull(TEXT("ac.Ui.Style exists"), Forced) ||
 		!TestNotNull(TEXT("ac.Ui.Skin exists"), Skin))
 	{
 		return false;
 	}
 	const int32 ForcedBefore = Forced->GetInt();
-	const int32 AcuiBefore = Acui->GetInt();
 	const FString SkinBefore = Skin->GetString();
 	const EConsoleVariableFlags ForcedSetBy = static_cast<EConsoleVariableFlags>(Forced->GetFlags() & ECVF_SetByMask);
-	const EConsoleVariableFlags AcuiSetBy = static_cast<EConsoleVariableFlags>(Acui->GetFlags() & ECVF_SetByMask);
 	const EConsoleVariableFlags SkinSetBy = static_cast<EConsoleVariableFlags>(Skin->GetFlags() & ECVF_SetByMask);
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	ON_SCOPE_EXIT
 	{
 		Forced->Set(ForcedBefore, ForcedSetBy);
-		Acui->Set(AcuiBefore, AcuiSetBy);
 		Skin->Set(*SkinBefore, SkinSetBy);
 		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
 		AcUiTheme::Reload();
 	};
 	Forced->Set(-1, ForcedSetBy);
-	Acui->Set(1, AcuiSetBy);
 	Skin->Set(TEXT(""), SkinSetBy);
 	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
 	AcUiTheme::Reload();

@@ -7,6 +7,7 @@
 #include "AcCompassView.h"
 #include "AcRadarDomain.generated.h"
 
+class UAcBridgeInput;
 class UAcBridgeSubsystem;
 class UAcRadarWidget;
 
@@ -82,6 +83,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcBridgeSubsystem> Subsystem;
+
+	/** Where the Toggle Remote Arrow key (ui.remote_arrow_toggle) is read. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAcBridgeInput> Input = nullptr;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcRadarWidget> RadarWidget;

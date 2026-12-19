@@ -1189,10 +1189,14 @@ bool FAcCharacterSourceRecordingTest::RunTest(const FString& Parameters)
 		Retail.skills[Index].id = Index + 1;
 		Retail.skills[Index].flags = AC_CHARACTER_RECORD_VALID | AC_CHARACTER_RECORD_UNAVAILABLE;
 	}
+	// A skill's base is retail's raw skill, InqSkill(raw = 1) (#8810): (Quickness 50 + Coordination 100) / 3 plus the
+	// specialized start of 10, with no attribute or skill enchantment and without the recording's Jack of All Trades
+	// (integer 326), which only the effective skill carries (+5). It stays 60 through every step below.
 	AcCharacterSkillRecord& Defense = Retail.skills[5];
 	Defense.flags = AC_CHARACTER_RECORD_VALID;
 	Defense.advancement_class = AC_CHARACTER_CLASS_SPECIALIZED;
-	Defense.base_value = Defense.effective_value = 65;
+	Defense.base_value = 60;
+	Defense.effective_value = 65;
 	Defense.cost_to_raise_1_lo = 23;
 	AcCharacterBuffSplit& RetailSplit = Shared->character_buff_split;
 	RetailSplit.schema = AC_CHARACTER_BUFF_SPLIT_SCHEMA;
@@ -1313,7 +1317,6 @@ bool FAcCharacterSourceRecordingTest::RunTest(const FString& Parameters)
 	Retail.vitals[1].current_value = 47;
 	Retail.vitals[2].effective_value = 65;
 	Retail.vitals[2].current_value = 22;
-	Defense.base_value = 95;
 	Defense.effective_value = 140;
 	Checkpoint(TEXT("Buffs"));
 
@@ -1334,7 +1337,6 @@ bool FAcCharacterSourceRecordingTest::RunTest(const FString& Parameters)
 	Retail.vitals[1].effective_value = 38;
 	Retail.vitals[0].current_value = Retail.vitals[2].current_value = 14;
 	Retail.vitals[1].current_value = 28;
-	Defense.base_value = 65;
 	Defense.effective_value = 62;
 	Retail.header.flags |= AC_CHARACTER_SNAPSHOT_VITAE;
 	Retail.header.vitae = 0.95f;

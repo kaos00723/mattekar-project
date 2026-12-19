@@ -1,7 +1,9 @@
 #include "AcEditHudWidget.h"
 
 #include "AcEditHudDomain.h"
+#include "AcEditHudToolbarPlacement.h"
 #include "AcLayoutProfileStore.h"
+#include "AcUiWindowManagerPlacementInternal.h"
 #include "AcTextStyle.h"
 #include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
@@ -507,6 +509,39 @@ void UAcEditHudWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	SyncPointerBlocker();
+}
+
+void UAcEditHudWidget::PlaceClearOf(TConstArrayView<FBox2D> Obstacles)
+{
+	UCanvasPanelSlot* PlateSlot = Plate ? Cast<UCanvasPanelSlot>(Plate->Slot) : nullptr;
+	const UWidget* Canvas = Plate ? Plate->GetParent() : nullptr;
+	if (!PlateSlot || !Canvas)
+	{
+		return;
+	}
+	const FVector2D CanvasSize = FVector2D(Canvas->GetCachedGeometry().GetLocalSize());
+	const FVector2D Size = FVector2D(Plate->GetDesiredSize());
+	if (CanvasSize.X <= 1.0 || CanvasSize.Y <= 1.0 || Size.X <= 1.0 || Size.Y <= 1.0)
+	{
+		return;
+	}
+	const FVector2D Home((CanvasSize.X - Size.X) * 0.5, TopOffset);
+	const FVector2D TopLeft = AcEditHudToolbarPlacement::Place(Size, CanvasSize, Home, PlacedRect, Obstacles,
+		GAcEditHudGap, GAcUiZoneMargin);
+	PlacedRect = FBox2D(TopLeft, TopLeft + Size);
+	const FAnchors TopLeftAnchors(0.0f, 0.0f);
+	if (PlateSlot->GetAnchors() != TopLeftAnchors)
+	{
+		PlateSlot->SetAnchors(TopLeftAnchors);
+	}
+	if (!PlateSlot->GetAlignment().IsZero())
+	{
+		PlateSlot->SetAlignment(FVector2D::ZeroVector);
+	}
+	if (!PlateSlot->GetPosition().Equals(TopLeft, 0.01))
+	{
+		PlateSlot->SetPosition(TopLeft);
+	}
 }
 
 void UAcEditHudWidget::SyncPointerBlocker()

@@ -231,10 +231,8 @@ bool FAcRadarAcuiCompassTest::RunTest(const FString& Parameters)
 	(void)Parameters;
 	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
 	IConsoleVariable* StyleVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* AcuiVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
 	const FString SkinBefore = SkinVariable ? SkinVariable->GetString() : FString();
 	const int32 StyleBefore = StyleVariable ? StyleVariable->GetInt() : -1;
-	const int32 AcuiBefore = AcuiVariable ? AcuiVariable->GetInt() : -1;
 	const TOptional<EAcUiStyle> StyleOverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	const TOptional<float> TextScaleBefore = AcUiPresentation::GetTextScaleOverride();
 	const TOptional<bool> HighContrastBefore = AcUiPresentation::GetHighContrastOverride();
@@ -247,10 +245,6 @@ bool FAcRadarAcuiCompassTest::RunTest(const FString& Parameters)
 		if (StyleVariable)
 		{
 			StyleVariable->Set(StyleBefore, ECVF_SetByConsole);
-		}
-		if (AcuiVariable)
-		{
-			AcuiVariable->Set(AcuiBefore, ECVF_SetByConsole);
 		}
 		AcUiPresentation::SetUiStyleOverride(StyleOverrideBefore);
 		AcUiPresentation::SetTextScaleOverride(TextScaleBefore);
@@ -265,10 +259,6 @@ bool FAcRadarAcuiCompassTest::RunTest(const FString& Parameters)
 	if (StyleVariable)
 	{
 		StyleVariable->Set(-1, ECVF_SetByConsole);
-	}
-	if (AcuiVariable)
-	{
-		AcuiVariable->Set(1, ECVF_SetByConsole);
 	}
 	AcUiPresentation::SetTextScaleOverride(1.0f);
 	AcUiPresentation::SetHighContrastOverride(false);

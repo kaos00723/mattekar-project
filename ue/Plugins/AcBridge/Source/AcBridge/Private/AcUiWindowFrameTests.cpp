@@ -1240,7 +1240,6 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	(void)Parameters;
 	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
-	IConsoleVariable* AcuiEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
 	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
 	{
 		return false;
@@ -1248,24 +1247,15 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	const FString SkinBefore = SkinVariable->GetString();
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
 	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
-	const int32 AcuiBefore = AcuiEnabled ? AcuiEnabled->GetInt() : -1;
 	if (Forced)
 	{
 		Forced->Set(-1, ECVF_SetByConsole);
-	}
-	if (AcuiEnabled)
-	{
-		AcuiEnabled->Set(1, ECVF_SetByConsole);
 	}
 	ON_SCOPE_EXIT
 	{
 		if (Forced)
 		{
 			Forced->Set(ForcedBefore, ECVF_SetByConsole);
-		}
-		if (AcuiEnabled)
-		{
-			AcuiEnabled->Set(AcuiBefore, ECVF_SetByConsole);
 		}
 		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
 		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
@@ -1277,9 +1267,13 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	AcUiTheme::Reload();
 	const AcUiSkin::FPiece* TitleBar = AcUiSkin::Find(TEXT("titlebar"));
 	const AcUiSkin::FPiece* FrameThin = AcUiSkin::Find(TEXT("frame_thin"));
+	const AcUiSkin::FPiece* FrameRail = AcUiSkin::Find(TEXT("frame_thin_rail"));
+	const AcUiSkin::FPiece* FrameShade = AcUiSkin::Find(TEXT("frame_thin_shade"));
 	const AcUiSkin::FPiece* TabLine = AcUiSkin::Find(TEXT("tab_line"));
 	if (!TestNotNull(TEXT("ACUI titlebar piece exists"), TitleBar)
 		|| !TestNotNull(TEXT("ACUI frame_thin piece exists"), FrameThin)
+		|| !TestNotNull(TEXT("ACUI frame_thin_rail piece exists"), FrameRail)
+		|| !TestNotNull(TEXT("ACUI frame_thin_shade piece exists"), FrameShade)
 		|| !TestNotNull(TEXT("ACUI tab_line piece exists"), TabLine))
 	{
 		return false;
@@ -1299,6 +1293,8 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	// Painted at layout scale 1: each piece's set for 1 pixel a unit.
 	const FSlateShaderResourceProxy* TitleProxy = ProxyOf(*TitleBar->PickSet(1.0f).Brush);
 	const FSlateShaderResourceProxy* FrameProxy = ProxyOf(*FrameThin->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* RailProxy = ProxyOf(*FrameRail->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* ShadeProxy = ProxyOf(*FrameShade->PickSet(1.0f).Brush);
 	const FSlateShaderResourceProxy* TabLineProxy = ProxyOf(*TabLine->PickSet(1.0f).Brush);
 
 	UAcUiWindowFrame* Frame = NewObject<UAcUiWindowFrame>(GetTransientPackage(),
@@ -1326,10 +1322,20 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	int32 TabLineCount = 0;
 	int32 TitleLayer = INDEX_NONE;
 	int32 FrameLayer = INDEX_NONE;
+	int32 RailLayer = INDEX_NONE;
+	int32 ShadeLayer = INDEX_NONE;
 	float TitleLeft = 0.0f;
 	float TitleRight = 0.0f;
 	for (const FSlateBoxElement& Box : TablessElements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())
 	{
+		if (RailProxy && Box.GetResourceProxy() == RailProxy)
+		{
+			RailLayer = Box.GetLayer();
+		}
+		if (ShadeProxy && Box.GetResourceProxy() == ShadeProxy)
+		{
+			ShadeLayer = Box.GetLayer();
+		}
 		if (TitleProxy && Box.GetResourceProxy() == TitleProxy)
 		{
 			++TitleCount;
@@ -1352,9 +1358,11 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("tabless ACUI window draws titlebar once"), TitleCount, 1);
 	TestEqual(TEXT("tabless ACUI window draws zero tab_line elements"), TabLineCount, 0);
 	TestTrue(TEXT("titlebar tucks under left frame_thin band"), TitleLeft < AcUiSkinFrame::FrameBand);
-	TestTrue(TEXT("titlebar tucks under right frame_thin band"),
-		TitleRight > static_cast<float>(WindowWidth) - AcUiSkinFrame::FrameBand);
-	TestTrue(TEXT("frame_thin paints over titlebar"), FrameLayer > TitleLayer && TitleLayer != INDEX_NONE);
+	TestTrue(TEXT("titlebar tucks under right frame_thin band"), TitleRight > static_cast<float>(WindowWidth) - AcUiSkinFrame::FrameBand);
+	// #8689 frame edges: the rail draws over the title bar and the frame's inner line and shade under it, not frame_thin.
+	TestEqual(TEXT("the whole frame_thin does not draw beside its parts"), FrameLayer, static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("frame_thin_rail paints over titlebar"), RailLayer > TitleLayer && TitleLayer != INDEX_NONE);
+	TestTrue(TEXT("frame_thin_shade paints under titlebar"), ShadeLayer != INDEX_NONE && ShadeLayer < TitleLayer);
 
 	// 1b. Offscreen pixel check: titlebar's bright gold rule runs continuously from frame join to frame join
 	// without a gap or a tab_line step at the 10-unit tab-strip inset.
@@ -1398,17 +1406,21 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 			}
 			if (TestTrue(TEXT("located bright titlebar rule row"), RuleY != INDEX_NONE))
 			{
+				// From the rail's inner edge (FrameBand: set 100's rail is 4 pixels at scale 1) to the other's: the rule
+				// meets the rail with no dark line between them, and runs at full brightness to its ends.
+				const int32 RailInner = static_cast<int32>(AcUiSkinFrame::FrameBand);
+				const uint8 MiddleRed = PixelAt(WindowWidthPx / 2, RuleY).R;
 				int32 GapCount = 0;
-				for (int32 X = 6; X <= WindowWidthPx - 7; ++X)
+				for (int32 X = RailInner; X <= WindowWidthPx - 1 - RailInner; ++X)
 				{
 					const FColor Px = PixelAt(X, RuleY);
-					if (Px.R < 80 || Px.R <= Px.B + 15)
+					if (Px.R < 80 || Px.R <= Px.B + 15 || Px.R + 12 < MiddleRed)
 					{
 						++GapCount;
 					}
 				}
-				TestEqual(FString::Printf(TEXT("titlebar rule row y=%d has zero gaps from x=6 to x=%d"),
-					RuleY, WindowWidthPx - 7), GapCount, 0);
+				TestEqual(FString::Printf(TEXT("titlebar rule row y=%d meets the rail: no gap or shade from x=%d to x=%d"),
+					RuleY, RailInner, WindowWidthPx - 1 - RailInner), GapCount, 0);
 				// Verify no vertical step/stomp across the 10-unit tab inset on either side.
 				TestTrue(TEXT("row above rule stays uniform across left 10u inset"),
 					FMath::Abs(static_cast<int32>(PixelAt(7, RuleY - 1).R) - static_cast<int32>(PixelAt(12, RuleY - 1).R)) < 25);
@@ -1443,19 +1455,34 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	Root->Paint(PaintArgs, PaintGeom, PaintGeom.GetLayoutBoundingRect(), TabbedElements, 0, FWidgetStyle(), true);
 	int32 TabbedTitleCount = 0;
 	int32 TabbedLineCount = 0;
+	int32 TabbedRailLayer = INDEX_NONE;
+	int32 TabLineTopLayer = INDEX_NONE;
+	float TabLineLeft = TNumericLimits<float>::Max();
+	float TabLineRight = TNumericLimits<float>::Lowest();
 	for (const FSlateBoxElement& Box : TabbedElements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())
 	{
 		if (TitleProxy && Box.GetResourceProxy() == TitleProxy)
 		{
 			++TabbedTitleCount;
 		}
+		if (RailProxy && Box.GetResourceProxy() == RailProxy)
+		{
+			TabbedRailLayer = FMath::Max(TabbedRailLayer, Box.GetLayer());
+		}
 		if (TabLineProxy && Box.GetResourceProxy() == TabLineProxy)
 		{
 			++TabbedLineCount;
+			TabLineTopLayer = FMath::Max(TabLineTopLayer, Box.GetLayer());
+			TabLineLeft = FMath::Min(TabLineLeft, Box.GetRenderTransform().TransformPoint(FVector2f::ZeroVector).X);
+			TabLineRight = FMath::Max(TabLineRight, Box.GetRenderTransform().TransformPoint(Box.GetLocalSize()).X);
 		}
 	}
 	TestEqual(TEXT("tabbed ACUI window still draws titlebar once"), TabbedTitleCount, 1);
 	TestTrue(TEXT("tabbed ACUI window draws tab_line"), TabbedLineCount > 0);
+	// #8689 frame edges: the tab line runs under the rail on both sides (into the frame band), and the rail covers its ends.
+	TestTrue(TEXT("tab_line reaches under the left rail"), TabLineLeft < AcUiSkinFrame::FrameBand);
+	TestTrue(TEXT("tab_line reaches under the right rail"), TabLineRight > static_cast<float>(WindowWidth) - AcUiSkinFrame::FrameBand);
+	TestTrue(TEXT("frame_thin_rail paints over tab_line"), TabbedRailLayer > TabLineTopLayer && TabLineTopLayer != INDEX_NONE);
 	return true;
 }
 

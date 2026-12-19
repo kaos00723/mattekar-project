@@ -123,7 +123,7 @@ private:
 	void Focus(UWidget* Widget) const;
 	/** The plate, the cards' roles and swatches, and the preview's tones, from the theme in effect. */
 	void Paint();
-	/** The cards offered now (#8689: ACUI only where AcUiTheme::IsStyleAvailable), then Use and the second button. */
+	/** The cards, then Use and the second button. */
 	TArray<UAcUiButton*> FocusOrder() const;
 	FName MakeName(const TCHAR* Suffix) const;
 
@@ -133,8 +133,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UWidget> Frame = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UBorder> Plate = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiButton>> CardButtons;
-	/** Each card's box (its button, line and strip), collapsed while its theme is not offered (#8689). */
-	UPROPERTY(Transient) TArray<TObjectPtr<UWidget>> CardBoxes;
 	/** Each card's colour strip, StyleCount rows of SwatchTokens' length. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> Swatches;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> UseButton = nullptr;
