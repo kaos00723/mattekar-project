@@ -59,6 +59,16 @@ namespace
 		Cached = Candidate;
 		Cached.Branch = Branch;
 		Cached.Dirty = false;
+		Cached.NoSave = true;
+	}
+
+	// #8707: only the journaled commit writes the pair. An engine flush of either branch (the editor's
+	// exit flush, a GConfig->Flush of GameUserSettings) would write it behind the journal, in the
+	// engine's diff-only form, and the next launch would report the drift as settings corruption.
+	void KeepPairOutOfEngineFlush(FConfigFile& Game, FConfigFile& Mattekar)
+	{
+		Game.NoSave = true;
+		Mattekar.NoSave = true;
 	}
 }
 
@@ -276,6 +286,7 @@ bool UMattekarPlayerSettings::LoadAndMigrate(
 		Settings->ValidateValues();
 		return FailLoad();
 	}
+	KeepPairOutOfEngineFlush(*Source, *Target);
 
 	const bool bHadHudLayout = CopyPanelSection(*Source, *Target, HudLayoutSection);
 	const bool bHadCharacterSheet =
@@ -444,6 +455,8 @@ bool UMattekarPlayerSettings::CommitCurrentPair(
 		OutError = TEXT("both settings config files must be loaded before publication");
 		return false;
 	}
+	// A reload since the load replaced the branches.
+	KeepPairOutOfEngineFlush(*CachedGame, *CachedMattekar);
 	UMattekarPlayerSettings* PlayerSettings =
 		GetMutableDefault<UMattekarPlayerSettings>();
 	if (!bSettingsMigrationCompleted)

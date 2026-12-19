@@ -9,7 +9,11 @@
 #include "AcCharacterDomain.h"
 #include "AcCharacterSheet.h"
 #include "AcConfirmationFocusScope.h"
+#include "AcCore/AcPlayerDescription.h"
 #include "AcHousingDomain.h"
+#include "AcMagicModel.h"
+#include "AcRetailCharacterText.h"
+#include "AcUiInventoryModel.h"
 #include "AcUiWindowManager.h"
 #include "MattekarPlayerSettings.h"
 #include "Kit/AcUiConfirmation.h"
@@ -60,6 +64,42 @@ struct FAcCharacterSheetWidgetTestAccess
 		Titles->OnTitlesChanged.AddUniqueDynamic(&Sheet, &UAcCharacterSheetWidget::HandleTitleModelChanged);
 		Housing->OnHousingChanged.AddUniqueDynamic(&Sheet, &UAcCharacterSheetWidget::HandleHousingModelChanged);
 		Sheet.ApplyModel();
+	}
+
+	/** #8746: bind the inventory and magic models the Cantrips tab reads, as NativeConstruct binds them. */
+	static void SetCantripsModels(UAcCharacterSheetWidget& Sheet, UAcUiInventoryModel* Inventory, UAcMagicModel* Magic)
+	{
+		if (Sheet.InventoryModel != nullptr)
+		{
+			Sheet.InventoryModel->OnInventoryChanged.RemoveDynamic(&Sheet,
+				&UAcCharacterSheetWidget::HandleInventoryModelChanged);
+			Sheet.InventoryModel->OnDetailChanged.RemoveDynamic(&Sheet,
+				&UAcCharacterSheetWidget::HandleInventoryDetailChanged);
+		}
+		if (Sheet.MagicModel != nullptr)
+		{
+			Sheet.MagicModel->OnMagicChanged.RemoveDynamic(&Sheet,
+				&UAcCharacterSheetWidget::HandleMagicModelChanged);
+		}
+		Sheet.InventoryModel = Inventory;
+		Sheet.MagicModel = Magic;
+		if (Inventory != nullptr)
+		{
+			Inventory->OnInventoryChanged.AddUniqueDynamic(&Sheet,
+				&UAcCharacterSheetWidget::HandleInventoryModelChanged);
+			Inventory->OnDetailChanged.AddUniqueDynamic(&Sheet,
+				&UAcCharacterSheetWidget::HandleInventoryDetailChanged);
+		}
+		if (Magic != nullptr)
+		{
+			Magic->OnMagicChanged.AddUniqueDynamic(&Sheet,
+				&UAcCharacterSheetWidget::HandleMagicModelChanged);
+		}
+		Sheet.MarkPageStale(EAcCharacterSheetTab::Cantrips);
+		if (Sheet.bCharacterSheetOpen && Sheet.ActiveTab == EAcCharacterSheetTab::Cantrips)
+		{
+			Sheet.ShowActivePage();
+		}
 	}
 
 	/** The shown tab's page (#2418: each tab is a page of its own). */
@@ -143,6 +183,26 @@ struct FAcCharacterSheetWidgetTestAccess
 		Sheet.TestIdentity = Identity;
 		Sheet.RefreshHeader();
 	}
+	/** The Information tab shows Information built from Qualities in place of the domain's, at once. */
+	static void SetInformationFromQualities(UAcCharacterSheetWidget& Sheet,
+		const AcCore::FPlayerDescriptionQualities& Qualities, int32 Weight, int32 Capacity)
+	{
+		Sheet.TestInformation = AcRetailCharacter::ReadInformation(Qualities, Weight, Capacity);
+		Sheet.MarkPageStale(EAcCharacterSheetTab::Information);
+		if (Sheet.IsCharacterSheetOpen() && Sheet.GetActiveTab() == EAcCharacterSheetTab::Information)
+		{
+			Sheet.ShowActivePage();
+		}
+	}
+	static void ClearInformation(UAcCharacterSheetWidget& Sheet)
+	{
+		Sheet.TestInformation.Reset();
+		Sheet.MarkPageStale(EAcCharacterSheetTab::Information);
+		if (Sheet.IsCharacterSheetOpen() && Sheet.GetActiveTab() == EAcCharacterSheetTab::Information)
+		{
+			Sheet.ShowActivePage();
+		}
+	}
 	static bool IsFooterShown(const UAcCharacterSheetWidget& Sheet)
 	{
 		return Sheet.Footer != nullptr && Sheet.Footer->GetVisibility() == ESlateVisibility::Visible;
@@ -211,6 +271,14 @@ namespace AcCharacterSheetTestData
 		Value.InvestedXp = 5000;
 		Value.CostToRaise1 = 120;
 		Value.CostToRaise10 = 1450;
+		return Value;
+	}
+
+	/** A primary attribute with its innate (creation) value known, as the native backend projects it. */
+	inline FAcCharacterStatValue WithInnate(FAcCharacterStatValue Value, int32 Innate)
+	{
+		Value.InnateValue = Innate;
+		Value.bInnateKnown = true;
 		return Value;
 	}
 
@@ -294,7 +362,7 @@ namespace AcCharacterSheetTestData
 		Thresholds.Add(700);
 		FAcUiModelTestAccess::SetCharacter(Model, 10, 600, 250, 6,
 			{
-				Stat(EAcCharacterStatKind::Primary, 1, TEXT("Strength"), 100, 110),
+				WithInnate(Stat(EAcCharacterStatKind::Primary, 1, TEXT("Strength"), 100, 110), 60),
 				Stat(EAcCharacterStatKind::Primary, 2, TEXT("Endurance"), 90, 90),
 				Stat(EAcCharacterStatKind::Primary, 3, TEXT("Quickness"), 80, 70),
 			},
@@ -326,6 +394,33 @@ namespace AcCharacterSheetTestData
 				Augmentation(31, TEXT("Infused Life Magic"), TEXT(""), 0, 1, false),
 			},
 			Thresholds);
+	}
+
+	/** Known player qualities populating every Information tab group (Character, Resistances, Innate, Masteries, Burden). */
+	inline AcCore::FPlayerDescriptionQualities MakeInformationQualities()
+	{
+		AcCore::FPlayerDescriptionQualities Qualities;
+		auto& Integers = Qualities.Properties.Integers.Entries;
+		Integers[98] = 1782668052; // 2026-06-28 UTC
+		Integers[125] = 3 * 86400 + 4 * 3600 + 12 * 60 + 5; // 3 days 4 hours 12 minutes 5 seconds
+		Integers[43] = 574; // Deaths
+		Integers[390] = 9; // Enlightenment tiers
+		Integers[181] = 1525; // Chess rating
+		Integers[192] = 42; // Fishing skill
+		Integers[354] = 2; // Melee mastery: Swords
+		Integers[355] = 12; // Ranged mastery: Magical Spells
+		Integers[362] = 1; // Summoning mastery: Primalist
+		Integers[230] = 3; // Burden augmentations (+60% capacity)
+		// Strength=100+150=250, Endurance=90+130=220 -> Str+End=470 (Indomitable), Str+2*End=690 (Resilient).
+		// Quickness (index 2) != Coordination (index 3) so display order vs raw order is distinguished.
+		auto& Attrs = Qualities.Attributes.Attributes;
+		Attrs[0].InitialLevel = 100; Attrs[0].Ranks = 150; // Strength
+		Attrs[1].InitialLevel = 90;  Attrs[1].Ranks = 130; // Endurance
+		Attrs[2].InitialLevel = 60;  Attrs[2].Ranks = 40;  // Quickness
+		Attrs[3].InitialLevel = 75;  Attrs[3].Ranks = 50;  // Coordination
+		Attrs[4].InitialLevel = 80;  Attrs[4].Ranks = 60;  // Focus
+		Attrs[5].InitialLevel = 55;  Attrs[5].Ranks = 70;  // Self
+		return Qualities;
 	}
 
 	/** Three earned titles, the last one displayed. */

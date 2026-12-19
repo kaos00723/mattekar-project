@@ -91,6 +91,17 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 	Character.AvailableXp = AcReadCharacterInteger(LongIntegers, 2);
 	Character.AvailableLuminance = AcReadCharacterInteger(LongIntegers, 6);
 	Character.MaximumLuminance = AcReadCharacterInteger(LongIntegers, 7);
+	Character.LuminanceAuras.DamageRating = AcReadCharacterInteger(Integers, 333);
+	Character.LuminanceAuras.DamageReduction = AcReadCharacterInteger(Integers, 334);
+	Character.LuminanceAuras.CritDamage = AcReadCharacterInteger(Integers, 335);
+	Character.LuminanceAuras.CritReduction = AcReadCharacterInteger(Integers, 336);
+	Character.LuminanceAuras.SurgeChance = AcReadCharacterInteger(Integers, 338);
+	Character.LuminanceAuras.ItemManaUsage = AcReadCharacterInteger(Integers, 339);
+	Character.LuminanceAuras.ItemManaGain = AcReadCharacterInteger(Integers, 340);
+	Character.LuminanceAuras.HealingRating = AcReadCharacterInteger(Integers, 342);
+	Character.LuminanceAuras.SkilledCraft = AcReadCharacterInteger(Integers, 343);
+	Character.LuminanceAuras.SkilledSpec = AcReadCharacterInteger(Integers, 344);
+	Character.LuminanceAuras.AllSkills = AcReadCharacterInteger(Integers, 365);
 	Character.LevelThresholds.Reset(static_cast<int32>(Tables.Qualities.CharacterLevelExperience.size()));
 	for (const uint64 Threshold : Tables.Qualities.CharacterLevelExperience)
 	{
@@ -121,6 +132,8 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 		Stat.BaseValue = Effective.GetAttribute(Stat.Id, true).value();
 		Stat.CurrentValue = Stat.EffectiveValue = *Value;
 		Stat.InvestedXp = Wire.Attributes.Attributes[Stat.Id - 1].PointsSpent;
+		Stat.InnateValue = Wire.Attributes.Attributes[Stat.Id - 1].InitialLevel;
+		Stat.bInnateKnown = true;
 		AcAddCharacterSplit(Stat.Id, *Value, Neutral.GetAttribute(Stat.Id).value(),
 			Helpful.GetAttribute(Stat.Id).value(), Harmful.GetAttribute(Stat.Id).value(), Split.Primaries);
 	}

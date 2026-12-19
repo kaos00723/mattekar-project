@@ -21,6 +21,7 @@
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerTypes.h"
 #include "Async/Async.h"
 #include "Components/StaticMeshComponent.h"
@@ -449,8 +450,8 @@ void UAcDungeonDressing::ReleaseUnused(const TSet<uint32>& DesiredEnvCells)
 	NextReleaseCheck = Now + 1.0;
 	TSet<uint32> Streamed;
 	for (const uint32 FullId : DesiredEnvCells) { Streamed.Add(FullId >> 16); }
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Built : Streamer->EnvCellActors) { Streamed.Add(Built.Key >> 16); }
-	for (const TPair<uint32, FAcPendingEnvCellBuild>& Building : Streamer->PendingEnvCellBuilds) { Streamed.Add(Building.Key >> 16); }
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Built : Streamer->State().EnvCellActors) { Streamed.Add(Built.Key >> 16); }
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Building : Streamer->State().PendingEnvCellBuilds) { Streamed.Add(Building.Key >> 16); }
 	for (UAcDungeonGenerationService* Family : GeneratedFamilies) { Family->ReleaseUnused(Streamed, Now); }
 }
 

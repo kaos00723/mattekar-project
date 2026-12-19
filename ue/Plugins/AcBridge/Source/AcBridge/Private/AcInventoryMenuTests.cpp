@@ -69,7 +69,7 @@ namespace AcInventoryMenuTests
 	}
 }
 
-// An item's menu reads in the user's order, sentence case: use and wear first, then moving within the
+// An item's menu reads in the user's order, in Title Case: use and wear first, then moving within the
 // packs, then giving or dropping, then the marks, and Inspect last; there is no manual-slot entry (dragging
 // in My order does that). A stack offers dropping some; a worn item Stow; a bracelet its two wrists instead of
 // plain Equip; a melee weapon the shield slot beside Equip. Choosing a wrist sends one EQUIP_SLOT there.
@@ -94,12 +94,14 @@ bool FAcInventoryItemMenuEntriesTest::RunTest(const FString& Parameters)
 	}
 	ON_SCOPE_EXIT { Menu->Close(); };
 	const FString Kit = FString::Join(Labels(Window.Inventory->BuildItemMenuEntries(KitIid)), TEXT("|"));
-	TestEqual(TEXT("a single item's entries, in order"), Kit, FString(TEXT(
-		"Use|Equip|Split off half|Combine with a matching stack|Move to the open pack|"
-		"Give to your target|Drop|Add to favorites|Protect|Inspect")));
+	// FString's == ignores case, so the Title Case labels are compared case-sensitively.
+	const FString KitExpected(TEXT("Use|Equip|Split Off Half|Combine with a Matching Stack|Move to the Open Pack|"
+		"Give to Your Target|Drop|Add to Favorites|Protect|Inspect"));
+	TestTrue(FString::Printf(TEXT("a single item's entries, in order, in Title Case (got %s)"), *Kit),
+		Kit.Equals(KitExpected, ESearchCase::CaseSensitive));
 	const TArray<FAcUiMenuItem> Stack = Window.Inventory->BuildItemMenuEntries(PyrealIid);
-	TestTrue(TEXT("a stack drops whole or in part"), Labels(Stack).Contains(TEXT("Drop the stack")) &&
-		Labels(Stack).Contains(TEXT("Drop some...")) && Labels(Stack).Contains(TEXT("Give some to your target...")));
+	TestTrue(TEXT("a stack drops whole or in part"), Labels(Stack).Contains(TEXT("Drop the Stack")) &&
+		Labels(Stack).Contains(TEXT("Drop Some...")) && Labels(Stack).Contains(TEXT("Give Some to Your Target...")));
 	int32 Groups = 0;
 	for (const FAcUiMenuItem& Entry : Stack)
 	{
@@ -110,16 +112,16 @@ bool FAcInventoryItemMenuEntriesTest::RunTest(const FString& Parameters)
 		[](const FAcUiMenuItem& Entry) { return Entry.Role == EAcUiButtonRole::Destructive; }));
 	const TArray<FAcUiMenuItem> Split = Stack.FilterByPredicate([](const FAcUiMenuItem& Entry)
 	{
-		return Entry.Label.ToString() == TEXT("Combine with a matching stack");
+		return Entry.Label.ToString() == TEXT("Combine with a Matching Stack");
 	});
 	TestTrue(TEXT("an entry that can't act now says why"), Split.Num() == 1 && !Split[0].bEnabled && !Split[0].DisabledReason.IsEmpty());
 	TestTrue(TEXT("a worn item is stowed"), Labels(Window.Inventory->BuildItemMenuEntries(ClubIid)).Contains(TEXT("Stow")));
 	const TArray<FString> Bracelet = Labels(Window.Inventory->BuildItemMenuEntries(BraceletIid));
-	TestTrue(TEXT("a bracelet offers each wrist instead of plain Equip"), Bracelet.Contains(TEXT("Equip on left wrist")) &&
-		Bracelet.Contains(TEXT("Equip on right wrist")) && !Bracelet.Contains(TEXT("Equip")));
+	TestTrue(TEXT("a bracelet offers each wrist instead of plain Equip"), Bracelet.Contains(TEXT("Equip on Left Wrist")) &&
+		Bracelet.Contains(TEXT("Equip on Right Wrist")) && !Bracelet.Contains(TEXT("Equip")));
 	const TArray<FString> Mace = Labels(Window.Inventory->BuildItemMenuEntries(MaceIid));
 	TestTrue(TEXT("a melee weapon offers the shield slot beside Equip"), Mace.Contains(TEXT("Equip")) &&
-		Mace.Contains(TEXT("Equip on the shield slot")));
+		Mace.Contains(TEXT("Equip on the Shield Slot")));
 	for (const TArray<FString>* Each : {&Bracelet, &Mace})
 	{
 		TestFalse(TEXT("no manual-slot entries"), Each->ContainsByPredicate([](const FString& Label)
@@ -130,7 +132,7 @@ bool FAcInventoryItemMenuEntriesTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("a right-click opens the item's menu"), Window.Inventory->OpenItemMenu(BraceletIid, FVector2D(300.0, 300.0)));
 	TestEqual(TEXT("and selects the item"), Window.Inventory->GetSelectedItemIid(), BraceletIid);
-	const int32 Right = Labels(Window.Inventory->BuildItemMenuEntries(BraceletIid)).IndexOfByKey(TEXT("Equip on right wrist"));
+	const int32 Right = Labels(Window.Inventory->BuildItemMenuEntries(BraceletIid)).IndexOfByKey(TEXT("Equip on Right Wrist"));
 	UAcUiButton* RightWrist = Menu->GetItemButton(Right);
 	if (!TestNotNull(TEXT("the right-wrist entry"), RightWrist))
 	{

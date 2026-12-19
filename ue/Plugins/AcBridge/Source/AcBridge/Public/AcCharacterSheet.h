@@ -6,6 +6,7 @@
 #include "AcTitleModel.h"
 #include "AcHousingModel.h"
 #include "AcHudPanel.h"
+#include "AcUiInventoryModel.h"
 #include "AcCharacterSheetTypes.h"
 #include "Kit/AcUiDeferredRebuild.h"
 #include "Kit/AcUiKitTypes.h"
@@ -13,7 +14,9 @@
 
 class UAcCharacterDomain;
 class UAcHousingDomain;
+class UAcMagicModel;
 class UAcSocialModel;
+class UAcUiInventoryModel;
 class UAcUiButton;
 class UAcUiConfirmation;
 class UAcUiLevelFrame;
@@ -23,6 +26,7 @@ class UAcUiStateBlock;
 class UAcUiTextField;
 class UAcUiWindowFrame;
 class UBorder;
+class UHorizontalBox;
 class UOverlay;
 class UPanelWidget;
 class UProgressBar;
@@ -30,6 +34,8 @@ class UScrollBox;
 class USizeBox;
 class UTextBlock;
 class UVerticalBox;
+struct FAcCantripReport;
+struct FAcCantripRow;
 struct FAcUiRichTooltipContent;
 
 /**
@@ -58,7 +64,7 @@ struct FAcCharacterSheetPageState
 };
 /**
  * ADR 0018 native character sheet on the ADR 0046 kit: a framed, resizable window (its title,
- * six tabs and status line on UAcUiWindowFrame), collapsible sections (UAcUiSection) of list rows
+ * eight tabs and status line on UAcUiWindowFrame), collapsible sections (UAcUiSection) of list rows
  * in columns (UAcUiListRow) with rich tooltips, a Search-role kit field for skills and titles, kit
  * buttons, a state block (CharacterState) for the loading, empty and no-match states, and two kit
  * confirmations that ask in place: Train (CharacterTrainPrompt, over the selection footer) and
@@ -102,6 +108,7 @@ public:
 
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -119,6 +126,9 @@ private:
 	/** Retail's header over the Attributes list: who the character is, its experience and its level. */
 	void BuildHeader(UVerticalBox* Root);
 	void RefreshHeader();
+	/** The Luminance tab's spent summary row over the seer list ("Luminance Spent", "0 / 19,000,000 (0%)"). */
+	void BuildLuminanceBar(UVerticalBox* Root);
+	void RefreshLuminanceBar();
 	/** Size the header XP bar for the skin in effect (ACUI's meter_xp vs Mattekar/Classic's 5-unit strip). */
 	void ApplyHeaderProgressStyle();
 	/** The header's identity: the domain's, or the one a test set. */
@@ -163,6 +173,14 @@ private:
 	void BuildAugmentations();
 	void BuildTitles();
 	void BuildProperty();
+	void BuildInformation();
+	void BuildCantrips();
+	void RefreshCantripIcons();
+	void BuildLuminance();
+	/** Retail's Character Information facts: a test's override, else the domain's. */
+	bool GetInformation(FAcCharacterInformation& OutInformation) const;
+	/** Under ACUI, frame ContentScroll in list_box while the Information tab shows populated facts. */
+	void UpdateInformationScrollFrame();
 	/** The Property tab without a house, and its parts with one. */
 	void BuildPropertyNoHouse();
 	void BuildPropertyActions();
@@ -177,13 +195,16 @@ private:
 	 * Add the pooled section Key under Parent, titled and counted, expanded as the player left it: its
 	 * rows box to add rows to, or null while it is collapsed (a collapsed section holds no rows).
 	 */
-	UVerticalBox* AddSection(UVerticalBox* Parent, FName Key, const FText& Title, int32 Count);
+	UVerticalBox* AddSection(UVerticalBox* Parent, FName Key, const FText& Title, int32 Count,
+		float TopPadding = 10.0f);
 	/** An attribute's or vital's row; TopGap sets it apart from the row above (the vitals after the attributes). */
 	void AddStatRow(UVerticalBox* Parent, const FAcCharacterStatValue& Value, float TopGap = 0.0f);
 	/** A skill's row; one the search leaves out stays in its place, hidden (bShown false). */
 	void AddSkillRow(UVerticalBox* Parent, const FAcCharacterSkillValue& Value, bool bShown);
 	void AddAugmentationRow(
 		UVerticalBox* Parent, const FAcCharacterAugmentationValue& Value);
+	void AddCantripRow(UVerticalBox* Parent, const FAcCantripRow& Value);
+	void AddLuminanceRow(UVerticalBox* Parent, const struct FAcLuminanceAuraDefinition& Aura, int32 Rank);
 	/**
 	 * Kind and Id's row, given these cells and placed next under Parent; hidden when not bShown (a
 	 * search's filter). Its rich tooltip reads the model as it shows.
@@ -256,6 +277,10 @@ private:
 	UFUNCTION() void HandleHousingModelChanged();
 	/** Rebuilds the Property tab only when the player joins or leaves an allegiance. */
 	UFUNCTION() void HandleSocialModelChanged();
+	/** Refreshes the Information tab on burden changes and the Cantrips page on equipped item, appraisal, or spell table changes. */
+	UFUNCTION() void HandleInventoryModelChanged();
+	UFUNCTION() void HandleInventoryDetailChanged(const FAcUiInventoryDetail& Detail);
+	UFUNCTION() void HandleMagicModelChanged();
 	UFUNCTION() void HandleSearchChanged(const FText& Text);
 	UFUNCTION() void HandleRaise1Clicked();
 	UFUNCTION() void HandleRaise10Clicked();
@@ -291,10 +316,19 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcHousingModel> HousingModel;
 	/** Whether the player is in an allegiance decides the allegiance access buttons. */
 	UPROPERTY(Transient) TObjectPtr<UAcSocialModel> SocialModel = nullptr;
+	/** Carried burden (Information) and equipped items, appraisals, and spell catalog (Cantrips). */
+	UPROPERTY(Transient) TObjectPtr<UAcUiInventoryModel> InventoryModel = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcMagicModel> MagicModel = nullptr;
+	TSharedPtr<FAcCantripReport> CachedCantripReport;
+	uint64 LastCantripIconResidencyGeneration = 0u;
 	bool bKnownOutsideAllegiance = false;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> Frame;
 	UPROPERTY(Transient) TObjectPtr<UAcUiWindowFrame> WindowChrome;
 	UPROPERTY(Transient) TObjectPtr<UAcUiTextField> SearchBox;
+	/** The Luminance tab's summary row above ContentScroll (pinned above the list_box). */
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> LuminanceBar = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> LuminanceSpentLabel = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> LuminanceSpentValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UScrollBox> ContentScroll;
 	/** The tabs' pages, in tab order (CharacterPage<n>), under the scroll box's CharacterSheetContent. */
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> PagesBox = nullptr;
@@ -327,6 +361,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiLevelFrame> HeaderLevel = nullptr;
 	/** A test's identity for the header, in place of the domain's (FAcCharacterSheetWidgetTestAccess). */
 	TOptional<FAcCharacterSheetIdentity> TestIdentity;
+	/** A test's Character Information facts, in place of the domain's (FAcCharacterSheetWidgetTestAccess). */
+	TOptional<FAcCharacterInformation> TestInformation;
 	/** The loading, empty and no-match states (CharacterState), shown in the content. */
 	UPROPERTY(Transient) TObjectPtr<UAcUiStateBlock> StateBlock;
 	/** The Attributes and Skills footer's action cell: +1 over +10 (FooterRaise), or Train for an untrained skill. */
@@ -394,6 +430,9 @@ private:
 	/** A rebuild asked for inside a click on the content (a Property button) waits for the next tick. */
 	FAcUiDeferredRebuild ContentRebuild;
 	uint64 ContentRebuildCount = 0;
+	int32 LastInformationBurdenWeight = -1;
+	int32 LastInformationBurdenCapacity = -1;
+	bool bInformationPopulated = false;
 	bool bCharacterSheetOpen = false;
 	bool bPreferencesLoaded = false;
 	/** The player changed a preference since the last write. */

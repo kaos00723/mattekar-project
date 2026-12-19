@@ -57,6 +57,7 @@
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiLabelFit.h"
 #include "Kit/AcUiPage.h"
 #include "Kit/AcUiTabStrip.h"
 
@@ -181,7 +182,7 @@ void UAcPreWorldScreen::ApplyActionSpacing()
 				}
 			}
 		}
-		if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(RosterActions->Slot))
+		if (UVerticalBoxSlot* RowSlot = Cast<UVerticalBoxSlot>(RosterActions->GetParent()->Slot))
 		{
 			RowSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BottomExtra));
 		}
@@ -425,7 +426,7 @@ void UAcPreWorldScreen::BuildTitleBlock(UVerticalBox* Root)
 {
 	TitleText = AcTextStyle::MakeText(
 		WidgetTree, TEXT("PreWorldTitle"),
-		FText::FromString(TEXT("Choose a character")),
+		FText::FromString(TEXT("Choose a Character")),
 		AcTextStyle::EAcTextRole::Title);
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 		TEXT("PreWorldHeader"));
@@ -537,7 +538,7 @@ void UAcPreWorldScreen::BuildRosterBrand(UHorizontalBox* MainContent)
 void UAcPreWorldScreen::BuildTipCard()
 {
 	UTextBlock* TipLabel = AcTextStyle::MakeText(
-		WidgetTree, TEXT("PreWorldTipLabel"), NSLOCTEXT("MattekarPreWorld", "TipLabel", "TIP"),
+		WidgetTree, TEXT("PreWorldTipLabel"), NSLOCTEXT("MattekarPreWorld", "TipLabel", "Tip"),
 		AcTextStyle::EAcTextRole::Caption, 14);
 	AcTextStyle::RegisterTextColor(TipLabel, AcTextStyle::EAcPaletteRole::Accent);
 	TipText = AcTextStyle::MakeText(
@@ -628,16 +629,16 @@ void UAcPreWorldScreen::BuildCreationPreview()
 		PreviewControls)->SetHorizontalAlignment(HAlign_Center);
 	// Shell-focusable (Tab reaches them), outside the arrow keys' navigation, as before.
 	UAcUiButton* PreviewLeft = MakeShellGlyphButton(*WidgetTree, TEXT("PreviewRotateLeft"), TEXT("<"),
-		NSLOCTEXT("MattekarPreWorld", "PreviewRotateLeft", "Rotate preview left"));
+		NSLOCTEXT("MattekarPreWorld", "PreviewRotateLeft", "Rotate Preview Left"));
 	UAcUiButton* PreviewRight = MakeShellGlyphButton(*WidgetTree, TEXT("PreviewRotateRight"), TEXT(">"),
-		NSLOCTEXT("MattekarPreWorld", "PreviewRotateRight", "Rotate preview right"));
+		NSLOCTEXT("MattekarPreWorld", "PreviewRotateRight", "Rotate Preview Right"));
 	UAcUiButton* PreviewZoomIn = MakeShellGlyphButton(*WidgetTree, TEXT("PreviewZoomIn"), TEXT("+"),
-		NSLOCTEXT("MattekarPreWorld", "PreviewZoomIn", "Zoom preview in"));
+		NSLOCTEXT("MattekarPreWorld", "PreviewZoomIn", "Zoom Preview In"));
 	UAcUiButton* PreviewZoomOut = MakeShellGlyphButton(*WidgetTree, TEXT("PreviewZoomOut"), TEXT("-"),
-		NSLOCTEXT("MattekarPreWorld", "PreviewZoomOut", "Zoom preview out"));
+		NSLOCTEXT("MattekarPreWorld", "PreviewZoomOut", "Zoom Preview Out"));
 	// A word, so a word role: it reads as its label.
 	UAcUiButton* PreviewReset = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreviewReset"),
-		NSLOCTEXT("MattekarPreWorld", "PreviewReset", "Reset view"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarPreWorld", "PreviewReset", "Reset View"), EAcUiButtonRole::Secondary);
 	for (UAcUiButton* Button :
 		{PreviewLeft, PreviewRight, PreviewZoomIn,
 		 PreviewZoomOut, PreviewReset})
@@ -743,7 +744,7 @@ void UAcPreWorldScreen::BuildRosterActions(UVerticalBox* ControlsColumn)
 	// #5934: the lobby's saved Load Decal choice, offered here too (a launcher login never shows the lobby).
 	LoadDecalCheck = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("PreWorldLoadDecal"));
 	LoadDecalCheck->SetShellFocusable(true);
-	LoadDecalCheck->SetLabel(NSLOCTEXT("MattekarPreWorld", "LoadDecal", "Load Decal plugins"));
+	LoadDecalCheck->SetLabel(NSLOCTEXT("MattekarPreWorld", "LoadDecal", "Load Decal Plugins"));
 	LoadDecalCheck->SetVisibility(ESlateVisibility::Collapsed);
 	LoadDecalCheck->OnPayloadCheckChanged().AddUObject(this, &UAcPreWorldScreen::HandleLoadDecalChanged);
 	UAcTooltipWidget::Apply(LoadDecalCheck, NSLOCTEXT("MattekarPreWorld", "LoadDecalTooltip",
@@ -757,7 +758,7 @@ void UAcPreWorldScreen::BuildRosterActions(UVerticalBox* ControlsColumn)
 	LoadRynthCoreCheck =
 		WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("PreWorldLoadRynthCore"));
 	LoadRynthCoreCheck->SetShellFocusable(true);
-	LoadRynthCoreCheck->SetLabel(NSLOCTEXT("MattekarPreWorld", "LoadRynthCore", "Load RynthCore plugins"));
+	LoadRynthCoreCheck->SetLabel(NSLOCTEXT("MattekarPreWorld", "LoadRynthCore", "Load RynthCore Plugins"));
 	LoadRynthCoreCheck->SetVisibility(ESlateVisibility::Collapsed);
 	LoadRynthCoreCheck->OnPayloadCheckChanged().AddUObject(this, &UAcPreWorldScreen::HandleLoadRynthCoreChanged);
 	UAcTooltipWidget::Apply(LoadRynthCoreCheck, NSLOCTEXT("MattekarPreWorld", "LoadRynthCoreTooltip",
@@ -766,34 +767,34 @@ void UAcPreWorldScreen::BuildRosterActions(UVerticalBox* ControlsColumn)
 	RynthCoreSlot->SetHorizontalAlignment(HAlign_Left);
 	RynthCoreSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, 0.0f, 0.0f, 10.0f));
 
-	RosterActions =
-		WidgetTree->ConstructWidget<UHorizontalBox>(
-			UHorizontalBox::StaticClass(), TEXT("PreWorldActions"));
-	ControlsColumn->AddChildToVerticalBox(RosterActions);
+	// Each button asks for its label and plate padding. If the column is narrower than
+	// their combined width, fit the whole row so the labels keep a common scale.
+	UAcUiLabelFit* ActionFit = WidgetTree->ConstructWidget<UAcUiLabelFit>(
+		UAcUiLabelFit::StaticClass(), TEXT("PreWorldActions"));
+	ControlsColumn->AddChildToVerticalBox(ActionFit);
+	RosterActions = WidgetTree->ConstructWidget<UHorizontalBox>(
+		UHorizontalBox::StaticClass(), TEXT("PreWorldActionButtons"));
+	ActionFit->SetContent(RosterActions);
 	EnterButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldEnter"),
-		NSLOCTEXT("MattekarPreWorld", "Enter", "Enter world"), EAcUiButtonRole::Primary);
+		NSLOCTEXT("MattekarPreWorld", "Enter", "Enter World"), EAcUiButtonRole::Primary);
 	CreateButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldCreate"),
-		NSLOCTEXT("MattekarPreWorld", "Create", "Create character"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarPreWorld", "Create", "Create Character"), EAcUiButtonRole::Secondary);
 	DeleteButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldDelete"),
-		NSLOCTEXT("MattekarPreWorld", "Delete", "Delete character"), EAcUiButtonRole::Destructive);
+		NSLOCTEXT("MattekarPreWorld", "Delete", "Delete Character"), EAcUiButtonRole::Destructive);
 	RestoreButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldRestore"),
-		NSLOCTEXT("MattekarPreWorld", "Restore", "Restore character"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarPreWorld", "Restore", "Restore Character"), EAcUiButtonRole::Secondary);
 	RestoreButton->SetVisibility(ESlateVisibility::Collapsed);
 	QuitButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldQuit"),
 		NSLOCTEXT("MattekarPreWorld", "Quit", "Quit"), EAcUiButtonRole::Secondary);
 	SettingsButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldSettings"),
 		NSLOCTEXT("MattekarPreWorld", "Settings", "Settings"), EAcUiButtonRole::Secondary);
 	ServerListButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("PreWorldServerList"),
-		NSLOCTEXT("MattekarPreWorld", "ServerList", "Server list"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarPreWorld", "ServerList", "Server List"), EAcUiButtonRole::Secondary);
 	ServerListButton->SetVisibility(ESlateVisibility::Collapsed);
 	for (UAcUiButton* Button :
 		{EnterButton, CreateButton, DeleteButton, RestoreButton, SettingsButton, ServerListButton, QuitButton})
 	{
-		UHorizontalBoxSlot* ActionSlot =
-			RosterActions->AddChildToHorizontalBox(Button);
-		ActionSlot->SetPadding(FMargin(0.0f, 0.0f, 6.0f, 0.0f));
-		ActionSlot->SetSize(
-			FSlateChildSize(ESlateSizeRule::Fill));
+		RosterActions->AddChildToHorizontalBox(Button);
 	}
 	EnterButton->OnClicked.AddUniqueDynamic(
 		this, &UAcPreWorldScreen::HandleEnter);
@@ -860,7 +861,7 @@ void UAcPreWorldScreen::BuildDeleteConfirmation(UVerticalBox* ControlsColumn)
 			UEditableTextBox::StaticClass(),
 			TEXT("PreWorldDeleteName"));
 	DeleteNameBox->SetHintText(NSLOCTEXT("MattekarPreWorld",
-		"DeleteNameHint", "Character name"));
+		"DeleteNameHint", "Character Name"));
 	AcTextStyle::StyleTextBox(DeleteNameBox);
 	DeleteNameBox->OnTextChanged.AddUniqueDynamic(
 		this,
@@ -908,9 +909,9 @@ void UAcPreWorldScreen::BuildCreationActions(UVerticalBox* Root)
 	RandomizeButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("CreationRandomize"),
 		NSLOCTEXT("MattekarPreWorld", "Randomize", "Randomize"), EAcUiButtonRole::Secondary);
 	SubmitCreateButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("CreationSubmit"),
-		NSLOCTEXT("MattekarPreWorld", "SubmitCreate", "Create character"), EAcUiButtonRole::Primary);
+		NSLOCTEXT("MattekarPreWorld", "SubmitCreate", "Create Character"), EAcUiButtonRole::Primary);
 	ConfirmAttributesButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("CreationConfirmAttributes"),
-		NSLOCTEXT("MattekarPreWorld", "ConfirmAttributes", "Create with unused attributes"), EAcUiButtonRole::Primary);
+		NSLOCTEXT("MattekarPreWorld", "ConfirmAttributes", "Create with Unused Attributes"), EAcUiButtonRole::Primary);
 	CancelCreateButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree, TEXT("CreationCancel"),
 		NSLOCTEXT("MattekarPreWorld", "CancelCreate", "Cancel"), EAcUiButtonRole::Secondary);
 	for (UAcUiButton* Button :

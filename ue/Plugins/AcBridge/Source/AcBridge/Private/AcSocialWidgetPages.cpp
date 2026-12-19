@@ -1,6 +1,6 @@
 // The Social window's four tabs: Allegiance, Fellowship, Friends and Squelch, each built as one page
 // of the tab switcher (UAcSocialWidget::RebuildWidget adds them in tab order). Copy follows the
-// retail window's terms in sentence case (ADR 0034's inventory; ADR 0046 section 9).
+// retail window's terms in Title Case (ADR 0034's inventory; ADR 0046 section 9).
 
 #include "AcSocialWidget.h"
 
@@ -133,7 +133,7 @@ UWidget* UAcSocialWidget::BuildAllegiancePage()
 	AllegianceRoster->AddChild(MonarchRow);
 	PatronHeader = AddHeader(Tree, *AllegianceRoster, TEXT("SocialPatronHeader"), VassalColumns(),
 		{NSLOCTEXT("MattekarSocial", "PatronColumn", "Patron"),
-			NSLOCTEXT("MattekarSocial", "XpProducedColumn", "XP produced")});
+			NSLOCTEXT("MattekarSocial", "XpProducedColumn", "XP Produced")});
 	PatronRow = Tree.ConstructWidget<UAcUiListRow>(UAcUiListRow::StaticClass(), TEXT("SocialPatronRow"));
 	PatronRow->SetColumns(VassalColumns());
 	PatronRow->SetCellTone(VassalXpColumn, EAcUiTone::Muted);
@@ -141,10 +141,10 @@ UWidget* UAcSocialWidget::BuildAllegiancePage()
 	AllegianceRoster->AddChild(PatronRow);
 	VassalHeader = AddHeader(Tree, *AllegianceRoster, TEXT("SocialVassalHeader"), VassalColumns(),
 		{NSLOCTEXT("MattekarSocial", "VassalsColumn", "Vassals"),
-			NSLOCTEXT("MattekarSocial", "XpProducedColumn", "XP produced")});
+			NSLOCTEXT("MattekarSocial", "XpProducedColumn", "XP Produced")});
 
 	IgnoreAllegianceCheck = MakeCheck(WidgetTree, TEXT("SocialIgnoreAllegiance"),
-		NSLOCTEXT("MattekarSocial", "IgnoreAllegiance", "Ignore allegiance requests"));
+		NSLOCTEXT("MattekarSocial", "IgnoreAllegiance", "Ignore Allegiance Requests"));
 	AllegiancePage->AddChildToVerticalBox(IgnoreAllegianceCheck);
 	IgnoreAllegianceCheck->OnCheckStateChanged.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleIgnoreAllegianceChanged);
@@ -199,19 +199,19 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 	CreateArea->AddChildToVerticalBox(MakeText(WidgetTree, TEXT("FellowshipEmptyHelp"),
 		NSLOCTEXT("MattekarSocial", "NoFellowshipHelp", "You do not belong to a fellowship. Name one to create it.")));
 	FellowshipNameInput = MakeField(WidgetTree, TEXT("SocialFellowshipName"),
-		NSLOCTEXT("MattekarSocial", "FellowshipName", "Fellowship name"));
+		NSLOCTEXT("MattekarSocial", "FellowshipName", "Fellowship Name"));
 	CreateArea->AddChildToVerticalBox(FellowshipNameInput);
 	ShareXpCheck = MakeCheck(WidgetTree, TEXT("SocialShareXp"),
 		NSLOCTEXT("MattekarSocial", "ShareXp", "Share fellowship experience and luminance"));
 	CreateArea->AddChildToVerticalBox(ShareXpCheck);
 	IgnoreFellowshipCheck = MakeCheck(WidgetTree, TEXT("SocialIgnoreFellowship"),
-		NSLOCTEXT("MattekarSocial", "IgnoreFellowship", "Ignore fellowship requests"));
+		NSLOCTEXT("MattekarSocial", "IgnoreFellowship", "Ignore Fellowship Requests"));
 	CreateArea->AddChildToVerticalBox(IgnoreFellowshipCheck);
 	AutoAcceptCheck = MakeCheck(WidgetTree, TEXT("SocialAutoAccept"),
-		NSLOCTEXT("MattekarSocial", "AutoAccept", "Automatically accept fellowship requests"));
+		NSLOCTEXT("MattekarSocial", "AutoAccept", "Automatically Accept Fellowship Requests"));
 	CreateArea->AddChildToVerticalBox(AutoAcceptCheck);
 	ShareLootCheck = MakeCheck(WidgetTree, TEXT("SocialShareLoot"),
-		NSLOCTEXT("MattekarSocial", "ShareLoot", "Share fellowship loot"));
+		NSLOCTEXT("MattekarSocial", "ShareLoot", "Share Fellowship Loot"));
 	CreateArea->AddChildToVerticalBox(ShareLootCheck);
 	IgnoreFellowshipCheck->OnCheckStateChanged.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleIgnoreFellowshipChanged);
@@ -222,7 +222,7 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 	ShareLootCheck->OnCheckStateChanged.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleShareLootChanged);
 	UAcUiButton* Create = MakeButton(WidgetTree, TEXT("SocialCreateFellowship"),
-		NSLOCTEXT("MattekarSocial", "CreateFellowship", "Create fellowship"), EAcUiButtonRole::Primary);
+		NSLOCTEXT("MattekarSocial", "CreateFellowship", "Create Fellowship"), EAcUiButtonRole::Primary);
 	Create->OnClicked.AddUniqueDynamic(this, &UAcSocialWidget::HandleCreate);
 	CreateArea->AddChildToVerticalBox(Create);
 
@@ -236,7 +236,7 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 	FellowHeader = AddHeader(Tree, *ActiveArea, TEXT("SocialFellowHeader"), FellowColumns(),
 		{NSLOCTEXT("MattekarSocial", "FellowColumn", "Fellow"),
 			NSLOCTEXT("MattekarSocial", "LevelColumn", "Level"),
-			NSLOCTEXT("MattekarSocial", "XpShareColumn", "XP share")});
+			NSLOCTEXT("MattekarSocial", "XpShareColumn", "XP Share")});
 	Roster = AddList(Tree, *ActiveArea, TEXT("FellowshipRoster"));
 	UVerticalBox* Controls = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),
 		TEXT("FellowshipControls"));
@@ -284,7 +284,7 @@ UWidget* UAcSocialWidget::BuildFriendsPage()
 	FriendsState = MakeState(Tree, TEXT("SocialFriendsState"));
 	FriendsRoster->AddChild(FriendsState);
 	AppearOfflineCheck = MakeCheck(WidgetTree, TEXT("SocialAppearOffline"),
-		NSLOCTEXT("MattekarSocial", "AppearOffline", "Appear offline"));
+		NSLOCTEXT("MattekarSocial", "AppearOffline", "Appear Offline"));
 	AppearOfflineCheck->OnCheckStateChanged.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleAppearOfflineChanged);
 	FriendsPage->AddChildToVerticalBox(AppearOfflineCheck);
@@ -292,7 +292,7 @@ UWidget* UAcSocialWidget::BuildFriendsPage()
 		UHorizontalBox::StaticClass(), TEXT("FriendControls"));
 	FriendsPage->AddChildToVerticalBox(FriendControls);
 	FriendTellButton = MakeButton(WidgetTree, TEXT("SocialFriendTell"),
-		NSLOCTEXT("MattekarSocial", "SendTell", "Send tell"));
+		NSLOCTEXT("MattekarSocial", "SendTell", "Send Tell"));
 	FriendRemoveButton = MakeButton(WidgetTree, TEXT("SocialFriendRemove"),
 		NSLOCTEXT("MattekarSocial", "Remove", "Remove"));
 	AddButton(FriendControls, FriendTellButton);
@@ -303,7 +303,7 @@ UWidget* UAcSocialWidget::BuildFriendsPage()
 	FriendRemoveButton->OnClicked.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleFriendRemove);
 	FriendNameInput = MakeField(WidgetTree, TEXT("SocialFriendName"),
-		NSLOCTEXT("MattekarSocial", "FriendName", "Friend name"));
+		NSLOCTEXT("MattekarSocial", "FriendName", "Friend Name"));
 	FriendsPage->AddChildToVerticalBox(FriendNameInput);
 	FriendAddButton = MakeButton(WidgetTree, TEXT("SocialFriendAdd"), NSLOCTEXT("MattekarSocial", "Add", "Add"));
 	FriendAddButton->OnClicked.AddUniqueDynamic(
@@ -331,7 +331,7 @@ UWidget* UAcSocialWidget::BuildSquelchPage()
 		this, &UAcSocialWidget::HandleSquelchRemove);
 	SquelchPage->AddChildToVerticalBox(SquelchRemoveButton);
 	SquelchNameInput = MakeField(WidgetTree, TEXT("SocialSquelchName"),
-		NSLOCTEXT("MattekarSocial", "CharacterName", "Character name"));
+		NSLOCTEXT("MattekarSocial", "CharacterName", "Character Name"));
 	SquelchNameInput->OnTextChanged.AddUniqueDynamic(
 		this, &UAcSocialWidget::HandleSquelchNameChanged);
 	SquelchPage->AddChildToVerticalBox(SquelchNameInput);
@@ -339,9 +339,9 @@ UWidget* UAcSocialWidget::BuildSquelchPage()
 	UHorizontalBox* SquelchControls = Tree.ConstructWidget<UHorizontalBox>(
 		UHorizontalBox::StaticClass(), TEXT("SquelchControls"));
 	SquelchCharacterButton = MakeButton(WidgetTree, TEXT("SocialSquelchCharacter"),
-		NSLOCTEXT("MattekarSocial", "SquelchCharacter", "Squelch character"));
+		NSLOCTEXT("MattekarSocial", "SquelchCharacter", "Squelch Character"));
 	SquelchAccountButton = MakeButton(WidgetTree, TEXT("SocialSquelchAccount"),
-		NSLOCTEXT("MattekarSocial", "SquelchAccount", "Squelch account"));
+		NSLOCTEXT("MattekarSocial", "SquelchAccount", "Squelch Account"));
 	AddButton(SquelchControls, SquelchCharacterButton);
 	AddButton(SquelchControls, SquelchAccountButton);
 	ActionButtonRows.Add(SquelchControls);

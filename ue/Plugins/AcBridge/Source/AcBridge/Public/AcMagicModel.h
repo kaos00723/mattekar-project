@@ -30,6 +30,10 @@ struct FAcMagicSpellValue
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") int32 Level = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") int32 School = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") int32 Power = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") int32 BaseMana = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") float BaseRange = 0.0f;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") float RangePerSkill = 0.0f;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") float DurationSeconds = 0.0f;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") int32 DisplayOrder = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Magic") bool bLearned = false;
 	/** The client's helpful bit (CSpellBase bitfield 0x04), the rule the Effects tab classifies by. */

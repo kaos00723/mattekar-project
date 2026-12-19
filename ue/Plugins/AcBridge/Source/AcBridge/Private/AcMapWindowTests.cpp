@@ -240,7 +240,7 @@ bool FAcMapWindowRemoveConfirmTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// #4956: "Add marker here" opens the marker dialog (a gold pin at first, its dropdowns labelled over the stored keys);
+// #4956: "Add Marker Here" opens the marker dialog (a gold pin at first, its dropdowns labelled over the stored keys);
 // nothing is stored until Save, which adds the marker on the spot in one write; the next starts in the style last
 // added; Cancel and Escape add nothing; a blank name is "Marker" and Enter saves. Edit shows a marker's own values and
 // stores a change in one write (none when nothing changed); a refused write keeps the dialog, saying why; the marker
@@ -304,7 +304,7 @@ bool FAcMapWindowMarkerDialogTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestTrue(TEXT("the dialog opens to add a marker"), Open.Window->IsMarkerDialogOpen() &&
-		Title->GetText().ToString() == TEXT("Add marker"));
+		Title->GetText().ToString() == TEXT("Add Marker"));
 	TestEqual(TEXT("a new marker starts as a gold pin"), Icon->GetSelectedOption() + Color->GetSelectedOption(),
 		FString(TEXT("PinGold")));
 	TestTrue(TEXT("with no name"), Name->GetText().IsEmpty());
@@ -355,7 +355,7 @@ bool FAcMapWindowMarkerDialogTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestTrue(TEXT("the dialog shows the marker"), Title->GetText().ToString() == TEXT("Edit marker") &&
+	TestTrue(TEXT("the dialog shows the marker"), Title->GetText().ToString() == TEXT("Edit Marker") &&
 		Name->GetText().ToString() == TEXT("Shrine") && Note->GetText().ToString() == TEXT("Bring a torch.") &&
 		Icon->GetSelectedKey() == TEXT("star") && Color->GetSelectedKey() == TEXT("violet"));
 	Color->SelectKey(TEXT("green"));
@@ -508,12 +508,12 @@ bool FAcMapWindowIconControlsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("zoom and follow are icon controls"), ZoomIn->GetRole() == EAcUiButtonRole::Icon &&
 		ZoomOut->GetRole() == EAcUiButtonRole::Icon && Follow->GetRole() == EAcUiButtonRole::Icon);
 	Says(*Close, TEXT("Close Map"));
-	Says(*ZoomIn, TEXT("Zoom in"));
-	Says(*ZoomOut, TEXT("Zoom out"));
+	Says(*ZoomIn, TEXT("Zoom In"));
+	Says(*ZoomOut, TEXT("Zoom Out"));
 	if (UAcUiButton* Settings = Open.Find<UAcUiButton>(TEXT("MapSettings")))
 	{
 		TestTrue(TEXT("settings is an icon control"), Settings->GetRole() == EAcUiButtonRole::Icon);
-		Says(*Settings, TEXT("Map settings"));
+		Says(*Settings, TEXT("Map Settings"));
 	}
 	else
 	{
@@ -530,11 +530,11 @@ bool FAcMapWindowIconControlsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("inside, Follow is not lit"), Follow->IsToggled());
 	FAcUiModelTestAccess::SetMapPlayer(Open.Model(), true);
 	Open.Model().SetFollowPlayer(true);
-	Says(*Follow, TEXT("Following your position"));
+	Says(*Follow, TEXT("Following Your Position"));
 	TestTrue(TEXT("with a position Follow is on"), Follow->GetIsEnabled());
 	TestTrue(TEXT("while the map follows, Follow is lit"), Follow->IsToggled());
 	Open.Model().SetFollowPlayer(false);
-	Says(*Follow, TEXT("Follow your position"));
+	Says(*Follow, TEXT("Follow Your Position"));
 	TestFalse(TEXT("once the map stops following, Follow is not lit"), Follow->IsToggled());
 
 	Open.Model().SetZoomLevel(AcMapInteraction::MinimumZoomLevel);
@@ -737,7 +737,7 @@ bool FAcMapClusterDetailsTest::RunTest(const FString& Parameters)
 }
 
 // #2100: the location search matches a name or the words the Map shows for its category ("Portal",
-// "portals"; "Your marker", "My markers"), case-insensitive, and never the stored key.
+// "portals"; "Your Marker", "My Markers"), case-insensitive, and never the stored key.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapSearchMatchesShownWordsTest,
 	"Mattekar.UI.Map.SearchMatchesShownWords",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -847,7 +847,7 @@ bool FAcMapShippedCatalogTownsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// #2101: "Reload locations" says what it did on the Map's status line, in the player's words: how many
+// #2101: "Reload Locations" says what it did on the Map's status line, in the player's words: how many
 // custom locations it read, that there are none (an empty file or none at all), or, in the warning tone,
 // that the file could not be read (the locations shown before stay) or custom locations can't be reloaded.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapReloadReportsResultTest,
@@ -881,7 +881,7 @@ bool FAcMapReloadReportsResultTest::RunTest(const FString& Parameters)
 	ON_SCOPE_EXIT { Menu->Close(); };
 	TestEqual(TEXT("the search row holds only the search field"), SearchRow->GetChildrenCount(), 1);
 	TestFalse(TEXT("the reload is not on the search row"), SearchRow->HasChild(Reload));
-	TestEqual(TEXT("the entry's words"), Reload->GetLabel().ToString(), FString(TEXT("Reload locations")));
+	TestEqual(TEXT("the entry's words"), Reload->GetLabel().ToString(), FString(TEXT("Reload Locations")));
 	Open.Click(TEXT("MapSettings"));
 	TestTrue(TEXT("the settings button opens the menu"), Menu->IsOpen());
 
@@ -935,7 +935,7 @@ bool FAcMapReloadReportsResultTest::RunTest(const FString& Parameters)
 // #4956: a right click opens the Map's menu for what is under it, and places nothing. An empty spot offers Copy
 // coordinates and the Add entries (Add marker here off outside the map, and where the player stands off while that is
 // unknown, each saying why); one of the player's markers offers Edit and Remove first, then Copy name. A copy says so
-// on the status line, and "Add marker where I stand" adds one at the player's position.
+// on the status line, and "Add Marker Where I Stand" adds one at the player's position.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapMarkerMenuTest,
 	"Mattekar.UI.Map.MarkerMenu",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

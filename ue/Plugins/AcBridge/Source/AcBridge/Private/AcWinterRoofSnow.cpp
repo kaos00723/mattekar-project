@@ -1,6 +1,7 @@
 #include "AcWinterRoofSnow.h"
 
 #include "AcSeasonAssets.h"
+#include "AcTownWearArtifact.h"
 #include "AcBridgeLog.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgDetailMesh.h"

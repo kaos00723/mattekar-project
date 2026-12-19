@@ -4,15 +4,16 @@
 #include "AcNativeSession.h"
 #include "Misc/ScopeLock.h"
 
-EAcNativeGameplayResult FAcNativeSession::RequestAppraise(uint32 ObjectId, bool bBackground)
+EAcNativeGameplayResult FAcNativeSession::RequestAppraise(uint32 ObjectId, bool bBackground, bool bHoldAdminTarget)
 {
-	return Worker ? Worker->RequestAppraise(ObjectId, bBackground) : EAcNativeGameplayResult::Unavailable;
+	return Worker ? Worker->RequestAppraise(ObjectId, bBackground, bHoldAdminTarget) : EAcNativeGameplayResult::Unavailable;
 }
 
-EAcNativeGameplayResult FAcNativeSessionWorker::RequestAppraise(uint32 ObjectId, bool bBackground)
+EAcNativeGameplayResult FAcNativeSessionWorker::RequestAppraise(uint32 ObjectId, bool bBackground, bool bHoldAdminTarget)
 {
 	FScopeLock Lock(&UpdateMutex);
-	return ObjectId && !bCloseRequested.load() ? GameplayCommands.Enqueue(FAcNativeAppraiseCommand{ObjectId, bBackground})
+	return ObjectId && !bCloseRequested.load()
+		? GameplayCommands.Enqueue(FAcNativeAppraiseCommand{ObjectId, bBackground, bHoldAdminTarget})
 		: EAcNativeGameplayResult::Unavailable;
 }
 

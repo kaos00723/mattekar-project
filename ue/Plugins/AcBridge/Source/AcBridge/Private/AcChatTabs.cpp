@@ -423,22 +423,22 @@ TArray<TArray<FAcChatKindSection>> AcChatTabs::KindColumns()
 		{EAcChatKind::Speech, TEXT("ChatFilterSpeech"), LOCTEXT("FilterSpeech", "Speech")},
 		{EAcChatKind::Tell, TEXT("ChatFilterTells"), LOCTEXT("FilterTells", "Tells")},
 		{EAcChatKind::Emote, TEXT("ChatFilterEmotes"), LOCTEXT("FilterEmotes", "Emotes")},
-		{EAcChatKind::SpellcastingMine, TEXT("ChatFilterYourSpellWords"), LOCTEXT("FilterYourSpellWords", "Your spell words")},
+		{EAcChatKind::SpellcastingMine, TEXT("ChatFilterYourSpellWords"), LOCTEXT("FilterYourSpellWords", "Your Spell Words")},
 		{EAcChatKind::SpellcastingOthers, TEXT("ChatFilterOthersSpellWords"),
-			LOCTEXT("FilterOthersSpellWords", "Others' spell words")},
+			LOCTEXT("FilterOthersSpellWords", "Others' Spell Words")},
 	}});
 	Left.Add({TEXT("ChatFilterHeadingGame"), LOCTEXT("FilterGroupGame", "Game"), {
-		{EAcChatKind::System, TEXT("ChatFilterSystem"), LOCTEXT("FilterSystem", "System messages")},
+		{EAcChatKind::System, TEXT("ChatFilterSystem"), LOCTEXT("FilterSystem", "System Messages")},
 		{EAcChatKind::Appraisal, TEXT("ChatFilterAppraisal"), LOCTEXT("FilterAppraisal", "Appraisal")},
-		{EAcChatKind::Help, TEXT("ChatFilterHelp"), LOCTEXT("FilterHelp", "Commands and help")},
-		{EAcChatKind::Screen, TEXT("ChatFilterScreen"), LOCTEXT("FilterScreen", "Center-screen messages")},
+		{EAcChatKind::Help, TEXT("ChatFilterHelp"), LOCTEXT("FilterHelp", "Commands and Help")},
+		{EAcChatKind::Screen, TEXT("ChatFilterScreen"), LOCTEXT("FilterScreen", "Center-Screen Messages")},
 	}});
 	// What Decal plugins (or Virindi Chat System) send to retail's floating chat windows.
-	Left.Add({TEXT("ChatFilterHeadingPlugins"), LOCTEXT("FilterGroupPlugins", "Plugin windows"), {
-		{EAcChatKind::PluginFloating1, TEXT("ChatFilterPluginFloating1"), LOCTEXT("FilterPluginFloating1", "Floating chat 1")},
-		{EAcChatKind::PluginFloating2, TEXT("ChatFilterPluginFloating2"), LOCTEXT("FilterPluginFloating2", "Floating chat 2")},
-		{EAcChatKind::PluginFloating3, TEXT("ChatFilterPluginFloating3"), LOCTEXT("FilterPluginFloating3", "Floating chat 3")},
-		{EAcChatKind::PluginFloating4, TEXT("ChatFilterPluginFloating4"), LOCTEXT("FilterPluginFloating4", "Floating chat 4")},
+	Left.Add({TEXT("ChatFilterHeadingPlugins"), LOCTEXT("FilterGroupPlugins", "Plugin Windows"), {
+		{EAcChatKind::PluginFloating1, TEXT("ChatFilterPluginFloating1"), LOCTEXT("FilterPluginFloating1", "Floating Chat 1")},
+		{EAcChatKind::PluginFloating2, TEXT("ChatFilterPluginFloating2"), LOCTEXT("FilterPluginFloating2", "Floating Chat 2")},
+		{EAcChatKind::PluginFloating3, TEXT("ChatFilterPluginFloating3"), LOCTEXT("FilterPluginFloating3", "Floating Chat 3")},
+		{EAcChatKind::PluginFloating4, TEXT("ChatFilterPluginFloating4"), LOCTEXT("FilterPluginFloating4", "Floating Chat 4")},
 	}, /*bHasColors*/ false});
 	TArray<FAcChatKindSection> Right;
 	Right.Add({TEXT("ChatFilterHeadingChannels"), LOCTEXT("FilterGroupChannels", "Channels"), {
@@ -449,12 +449,12 @@ TArray<TArray<FAcChatKindSection>> AcChatTabs::KindColumns()
 		{EAcChatKind::Lfg, TEXT("ChatFilterLfg"), LOCTEXT("FilterLfg", "LFG")},
 		{EAcChatKind::Roleplay, TEXT("ChatFilterRoleplay"), LOCTEXT("FilterRoleplay", "Roleplay")},
 		{EAcChatKind::Society, TEXT("ChatFilterSociety"), LOCTEXT("FilterSociety", "Society")},
-		{EAcChatKind::Channel, TEXT("ChatFilterChannels"), LOCTEXT("FilterChannels", "Other channels")},
+		{EAcChatKind::Channel, TEXT("ChatFilterChannels"), LOCTEXT("FilterChannels", "Other Channels")},
 	}});
 	Right.Add({TEXT("ChatFilterHeadingCombat"), LOCTEXT("FilterGroupCombat", "Combat"), {
-		{EAcChatKind::CombatOutgoing, TEXT("ChatFilterYourAttacks"), LOCTEXT("FilterYourAttacks", "Your attacks")},
-		{EAcChatKind::CombatIncoming, TEXT("ChatFilterAttacksOnYou"), LOCTEXT("FilterAttacksOnYou", "Attacks on you")},
-		{EAcChatKind::CombatSpells, TEXT("ChatFilterYourSpells"), LOCTEXT("FilterYourSpells", "Your spells")},
+		{EAcChatKind::CombatOutgoing, TEXT("ChatFilterYourAttacks"), LOCTEXT("FilterYourAttacks", "Your Attacks")},
+		{EAcChatKind::CombatIncoming, TEXT("ChatFilterAttacksOnYou"), LOCTEXT("FilterAttacksOnYou", "Attacks on You")},
+		{EAcChatKind::CombatSpells, TEXT("ChatFilterYourSpells"), LOCTEXT("FilterYourSpells", "Your Spells")},
 		{EAcChatKind::Magic, TEXT("ChatFilterMagic"), LOCTEXT("FilterMagic", "Magic")},
 	}});
 	return {MoveTemp(Left), MoveTemp(Right)};

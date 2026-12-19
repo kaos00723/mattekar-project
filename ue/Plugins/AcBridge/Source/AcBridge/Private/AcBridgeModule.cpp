@@ -3,6 +3,7 @@
 #include "AcAssetManifestLoaders.h"
 #include "AcSurfaceWeatherManifestLoader.h"
 #include "AcDomainSources.h"
+#include "AcAutomationScalabilityHold.h"
 #include "AcAutomationWorldReclaim.h"
 #include "AcGameThreadStallWatch.h"
 #include "AcCrowdMenu.h"
@@ -77,6 +78,7 @@ public:
 		AcSeason::ApplyAvailabilityStartupDefault();
 		AcShadowCasterRefresh::Startup();
 		AcAutomationWorldReclaim::Startup();
+		AcAutomationScalabilityHold::Startup();
 		AcGameThreadStallWatchdog::Startup();
 		AcUiPresentation::InstallTestThemeHold();
 #if AC_WITH_MCP_SERVER
@@ -112,6 +114,7 @@ public:
 		AcUpscalerDebugViewGuard::Shutdown();
 		AcShadowCasterRefresh::Shutdown();
 		AcAutomationWorldReclaim::Shutdown();
+		AcAutomationScalabilityHold::Shutdown();
 		AcGameThreadStallWatchdog::Shutdown();
 		AcUiPresentation::UninstallTestThemeHold();
 #if !UE_BUILD_SHIPPING

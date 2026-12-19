@@ -149,10 +149,10 @@ void UAcKeybindPresetLayer::Build(UUserWidget& InOwner, UWidgetTree& Tree, UOver
 		EAcUiButtonRole::Secondary, ClassicButton);
 	// The line names the keymap when the layer opens.
 	UTextBlock* ImportLineText = nullptr;
-	ImportRow = AddChoice(TEXT("Import"), NSLOCTEXT("MattekarPreWorld", "KeybindImport", "Import mine"), FText::GetEmpty(),
+	ImportRow = AddChoice(TEXT("Import"), NSLOCTEXT("MattekarPreWorld", "KeybindImport", "Import Mine"), FText::GetEmpty(),
 		EAcUiButtonRole::Secondary, ImportButton, false, &ImportLineText);
 	ImportLine = ImportLineText;
-	KeepRow = AddChoice(TEXT("Keep"), NSLOCTEXT("MattekarPreWorld", "KeybindKeep", "Keep current"),
+	KeepRow = AddChoice(TEXT("Keep"), NSLOCTEXT("MattekarPreWorld", "KeybindKeep", "Keep Current"),
 		NSLOCTEXT("MattekarPreWorld", "KeybindKeepLine", "Keep the Mattekar key bindings you already set up."),
 		EAcUiButtonRole::Secondary, KeepButton);
 

@@ -485,10 +485,17 @@ bool FAcPassageQuartzTest::RunTest(const FString&)
 		bLeft |= Base.X < 0.;
 		bRight |= Base.X > 0.;
 		const double Height = Base.Z + .6 * (Base.Y + 500.);
+		TestTrue(TEXT("The pocket marks the upper half of the grade"), Base.Y > -500. && Base.Y < 0.);
 		TestTrue(TEXT("Root stays in the middle course"), Height >= 210. && Height < 310.);
 		TestTrue(TEXT("Glow faces into the passage"), FMath::Abs(Slot.LightLocation().X) < FMath::Abs(Base.X));
 	}
 	TestTrue(TEXT("Both banks carry quartz"), bLeft && bRight);
+	Room.bRetailLightsFirst = true;
+	const TArray<FVector> LandingTorch{FVector(0., 490., -380.)};
+	const TArray<bool> LitGrade{true};
+	TestTrue(TEXT("A late lower landing torch replaces the uphill pocket"),
+		AcPrefabLightSlots::Resolve(Room, LandingTorch, {}, false, LitGrade).States[0] == EAcLightSlotState::Suppressed);
+	Room.bRetailLightsFirst = false;
 	TArray<FBox> Props;
 	Props.Add(Slot.PrefabClearance());
 	TestTrue(TEXT("A prop at the fitted root blocks the light"),
@@ -636,6 +643,57 @@ bool FAcPrefabLightSlotChainTest::RunTest(const FString&)
 	TestTrue(TEXT("a placed slot matches its own chain"), Placed->Matches(Slot, false));
 	Slot.Chain = EAcChandelierChain::Medium;
 	TestFalse(TEXT("so a new chain rebuilds it"), Placed->Matches(Slot, false));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPrefabLightSlotHoldingGateTest,
+	"Mattekar.Lighting.PrefabLightSlots.HoldingGate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPrefabLightSlotHoldingGateTest::RunTest(const FString&)
+{
+	// A slot that should show but stays dark names what holds it (#8625); a slot dark by choice names nothing.
+	using FHoldState = UAcPrefabLightSlotComponent::FHoldState;
+	FHoldState Shown;
+	Shown.bRemasteredWanted = true;
+	Shown.bBuilt = true;
+	Shown.bEffectiveRemastered = true;
+	Shown.bAnchorDrawn = true;
+	TestNull(TEXT("a built slot in a drawn Remastered room is not held"), UAcPrefabLightSlotComponent::HoldingGate(Shown));
+
+	FHoldState Classic = Shown;
+	Classic.bRemasteredWanted = false;
+	Classic.bBuilt = false;
+	TestNull(TEXT("Classic World Art keeps the slot dark by choice"), UAcPrefabLightSlotComponent::HoldingGate(Classic));
+
+	auto ExpectGate = [this](const TCHAR* What, const FHoldState& State, const TCHAR* Expected)
+	{
+		const TCHAR* Gate = UAcPrefabLightSlotComponent::HoldingGate(State);
+		TestEqual(What, FString(Gate ? Gate : TEXT("(none)")), FString(Expected));
+	};
+	FHoldState Loading = Shown;
+	Loading.bBuilt = false;
+	ExpectGate(TEXT("an unbuilt slot in a drawn room waits on its assets"), Loading,
+		TEXT("its assets are still loading"));
+	FHoldState Failed = Loading;
+	Failed.bBuildFailed = true;
+	ExpectGate(TEXT("a failed build says so"), Failed, TEXT("its assets failed to load"));
+	FHoldState Pending = Shown;
+	Pending.bEffectiveRemastered = false;
+	ExpectGate(TEXT("a requested rendition not yet in effect holds it"), Pending,
+		TEXT("Remastered World Art is requested but not yet in effect"));
+	FHoldState Wall = Shown;
+	Wall.bWallMissing = true;
+	ExpectGate(TEXT("recessed quartz waits on its fitted wall"), Wall, TEXT("the fitted wall its recessed quartz needs is not shown"));
+	FHoldState Hidden = Wall;
+	Hidden.bOwnerHidden = true;
+	TestNull(TEXT("a hidden room keeps its lights dark by design"), UAcPrefabLightSlotComponent::HoldingGate(Hidden));
+	FHoldState Undrawn = Wall;
+	Undrawn.bAnchorDrawn = false;
+	TestNull(TEXT("so does an undrawn shell"), UAcPrefabLightSlotComponent::HoldingGate(Undrawn));
+	FHoldState UndrawnLoading = Loading;
+	UndrawnLoading.bAnchorDrawn = false;
+	TestNull(TEXT("even while its slot is still loading"), UAcPrefabLightSlotComponent::HoldingGate(UndrawnLoading));
 	return true;
 }
 #endif

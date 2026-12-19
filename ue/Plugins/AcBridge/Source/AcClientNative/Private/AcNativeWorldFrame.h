@@ -40,6 +40,11 @@ struct FAcNativeRadarOptions
 {
 	uint32 SelectedObjectId = 0;
 	bool bCoordinatesEnabled = false;
+	/**
+	 * #8743: a zoomed-out Compass's radius in meters. Contacts past the game's own range and inside this one follow the
+	 * in-range ones in the frame (they never displace one); 0 adds none.
+	 */
+	float CompassRange = 0.0f;
 };
 
 EAcNativeFrameGate AcGetNativePlacementGate(const AcCore::FPhysicsDesc& Physics);

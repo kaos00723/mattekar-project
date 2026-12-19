@@ -59,6 +59,7 @@ class AcuiKitTests(unittest.TestCase):
         self.assertEqual(pieces['gem_on']['pad'], 10.0)
         self.assertEqual(pieces['frame_thin']['margins'], [4, 3, 4, 3])
         self.assertEqual(document['texelsPerUnit'], 1.6)
+        self.assertIs(document['premultiplied'], True)
         self.assertEqual(json.loads(self.skin.read_text(encoding='utf-8')), document)
         provenance = acui_kit.validate_source(self.out)
         origins = {texture['name']: texture for texture in provenance['textures']}
@@ -115,6 +116,24 @@ class AcuiKitTests(unittest.TestCase):
         (self.out / 'frame_thin.png').write_bytes(b'other art')
         with self.assertRaisesRegex(ValueError, 'hash mismatch'):
             acui_kit.validate_source(self.out)
+
+    def test_premultiply_png_scales_rgb_by_alpha_and_clears_hidden_colour(self):
+        # Opaque gold, semi-transparent dark shadow, faint bright green fringe, and fully transparent green.
+        pixels = bytes([
+            200, 150, 80, 255,
+            10, 8, 3, 153,
+            0, 255, 0, 2,
+            0, 255, 0, 0,
+        ])
+        premultiplied = acui_kit.premultiply_png(png_rgba.encode(4, 1, pixels))
+        width, height, rgba = png_rgba.decode(premultiplied)
+        self.assertEqual((width, height), (4, 1))
+        self.assertEqual(rgba, bytes([
+            200, 150, 80, 255,
+            6, 5, 2, 153,
+            0, 2, 0, 2,
+            0, 0, 0, 0,
+        ]))
 
 
 if __name__ == '__main__':

@@ -18,7 +18,6 @@
 // floating combat text rows are.
 
 using AcSettingsWidgetPrivate::AddVertical;
-using AcSettingsWidgetPrivate::MakeBody;
 
 /** The distance slider and its -/+ steps move in whole 5 m steps. */
 static constexpr float GAcNameplateDistanceStep = 5.0f;
@@ -49,28 +48,25 @@ void UAcSettingsWidget::AddNameplateRows()
 		FText Label;
 		FText Description;
 		TObjectPtr<UAcUiCheckBox>* CheckBox;
-		TObjectPtr<UTextBlock>* Value;
 	};
 	const FToggle Toggles[] = {
 		{TEXT("NameplateHostiles"), NSLOCTEXT("MattekarSettings", "NameplateHostiles", "Hostile Nameplates"),
 			NSLOCTEXT("MattekarSettings", "NameplateHostilesDescription",
 				"Names and health over creatures you can attack."),
-			&NameplateHostilesCheckBox, &NameplateHostilesValue},
+			&NameplateHostilesCheckBox},
 		{TEXT("NameplatePlayers"), NSLOCTEXT("MattekarSettings", "NameplatePlayers", "Player Nameplates"),
 			NSLOCTEXT("MattekarSettings", "NameplatePlayersDescription",
 				"Names over other players you can't attack, your fellows included (with their health)."),
-			&NameplatePlayersCheckBox, &NameplatePlayersValue},
+			&NameplatePlayersCheckBox},
 		{TEXT("NameplateNpcs"), NSLOCTEXT("MattekarSettings", "NameplateNpcs", "NPC Nameplates"),
 			NSLOCTEXT("MattekarSettings", "NameplateNpcsDescription",
 				"Names over vendors, town folk and other creatures you can't attack."),
-			&NameplateNpcsCheckBox, &NameplateNpcsValue},
+			&NameplateNpcsCheckBox},
 	};
 	for (const FToggle& Toggle : Toggles)
 	{
 		AddVertical(SettingsRows, MakeToggleRow(Toggle.Name, Toggle.Label, Toggle.Description, *Toggle.CheckBox),
 			FMargin(0.0f, 8.0f));
-		*Toggle.Value = MakeBody(WidgetTree, *FString::Printf(TEXT("%sValue"), Toggle.Name), FText::GetEmpty());
-		AddVertical(SettingsRows, *Toggle.Value);
 	}
 	if (NameplateHostilesCheckBox) { NameplateHostilesCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleNameplateHostilesChanged); }
 	if (NameplatePlayersCheckBox) { NameplatePlayersCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleNameplatePlayersChanged); }
@@ -95,9 +91,6 @@ void UAcSettingsWidget::ClearNameplateRowWidgets()
 	NameplateHostilesCheckBox = nullptr;
 	NameplatePlayersCheckBox = nullptr;
 	NameplateNpcsCheckBox = nullptr;
-	NameplateHostilesValue = nullptr;
-	NameplatePlayersValue = nullptr;
-	NameplateNpcsValue = nullptr;
 	NameplateDistanceSlider = nullptr;
 	NameplateDistanceValue = nullptr;
 	NameplateEffectIconSizeSlider = nullptr;
@@ -117,12 +110,9 @@ void UAcSettingsWidget::RefreshNameplateRows(const FMattekarLocalSettingsValues&
 	if (NameplatePlayersCheckBox) { NameplatePlayersCheckBox->SetIsChecked(Draft.bNameplatePlayers); }
 	if (NameplateNpcsCheckBox) { NameplateNpcsCheckBox->SetIsChecked(Draft.bNameplateNpcs); }
 	if (NameplateDistanceSlider) { NameplateDistanceSlider->SetValue(Draft.NameplateDistance); }
-	SetRowValue(NameplateHostilesValue, OnOffText(Draft.bNameplateHostiles),
-		Draft.bNameplateHostiles != Committed.bNameplateHostiles);
-	SetRowValue(NameplatePlayersValue, OnOffText(Draft.bNameplatePlayers),
-		Draft.bNameplatePlayers != Committed.bNameplatePlayers);
-	SetRowValue(NameplateNpcsValue, OnOffText(Draft.bNameplateNpcs),
-		Draft.bNameplateNpcs != Committed.bNameplateNpcs);
+	SetToggleChanged(NameplateHostilesCheckBox, Draft.bNameplateHostiles != Committed.bNameplateHostiles);
+	SetToggleChanged(NameplatePlayersCheckBox, Draft.bNameplatePlayers != Committed.bNameplatePlayers);
+	SetToggleChanged(NameplateNpcsCheckBox, Draft.bNameplateNpcs != Committed.bNameplateNpcs);
 	const bool bDistanceChanged = !FMath::IsNearlyEqual(Draft.NameplateDistance, Committed.NameplateDistance);
 	SetRowValue(NameplateDistanceValue, AcNameplateDistanceText(Draft.NameplateDistance), bDistanceChanged);
 
@@ -254,7 +244,7 @@ static FText AcEffectIconSizeText(float Percent)
 void UAcSettingsWidget::AddExperimentalRows()
 {
 	AcSettingsWidgetPrivate::AddSectionHeading(WidgetTree, SettingsRows, TEXT("ExperimentalHeading"),
-		NSLOCTEXT("MattekarSettings", "ExperimentalHeading", "EXPERIMENTAL"));
+		NSLOCTEXT("MattekarSettings", "ExperimentalHeading", "Experimental"));
 	AddVertical(SettingsRows, MakeChoiceRow(TEXT("NameplateEstimatedEffects"), TEXT("NameplateEstimatedEffects"),
 		AcEstimatedEffectsLabel(),
 		NSLOCTEXT("MattekarSettings", "EstimatedEffectsDescription",

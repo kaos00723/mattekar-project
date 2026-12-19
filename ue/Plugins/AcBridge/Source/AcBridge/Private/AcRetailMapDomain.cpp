@@ -7,6 +7,7 @@
 #include "AcCore/AcDatRegionCalendar.h"
 #include "AcCore/AcPlayerDescription.h"
 #include "AcFrameContext.h"
+#include "AcUiCoordinateText.h"
 #include "AcHousingModel.h"
 #include "AcLegacyViewDomain.h"
 #include "AcMapRetailLayout.h"
@@ -42,8 +43,9 @@ FString AcMapRetail::FormatCoordinates(double EastWest, double NorthSouth)
 	{
 		return Value > 0.0 ? Positive : Value < 0.0 ? Negative : TEXT("");
 	};
-	return FString::Printf(TEXT("%.1f%s, %.1f%s"), FMath::Abs(NorthSouth), Letter(NorthSouth, TEXT("N"), TEXT("S")),
-		FMath::Abs(EastWest), Letter(EastWest, TEXT("E"), TEXT("W")));
+	const int32 Decimals = AcUiCoordinateText::Decimals();
+	return FString::Printf(TEXT("%.*f%s, %.*f%s"), Decimals, FMath::Abs(NorthSouth),
+		Letter(NorthSouth, TEXT("N"), TEXT("S")), Decimals, FMath::Abs(EastWest), Letter(EastWest, TEXT("E"), TEXT("W")));
 }
 
 FString AcMapRetail::FormatDateTimeLabel(const AcCore::FRegionCalendar* Calendar, const TOptional<double>& GameTime)

@@ -133,8 +133,8 @@ TSharedRef<SWidget> UAcMenuBarWidget::RebuildWidget()
 		if (StanceButton)
 		{
 			// Named before its glyph arrives (PaintStance), so the kit never sees a glyph button with nothing to say.
-			StanceButton->SetTooltip(LOCTEXT("StanceUnknown", "Combat mode"), true);
-			StanceButton->SetAccessibleLabel(LOCTEXT("StanceUnknown", "Combat mode"));
+			StanceButton->SetTooltip(LOCTEXT("StanceUnknown", "Combat Mode"), true);
+			StanceButton->SetAccessibleLabel(LOCTEXT("StanceUnknown", "Combat Mode"));
 			StanceButton->OnPayloadClicked().AddUObject(this, &UAcMenuBarWidget::HandleStanceClicked);
 		}
 		Buttons.Reset();
@@ -306,16 +306,16 @@ void UAcMenuBarWidget::PaintStance()
 	switch (Stance.Shown)
 	{
 	case EAcMenuBarStance::Melee:
-		Name = LOCTEXT("StanceMelee", "Melee mode");
+		Name = LOCTEXT("StanceMelee", "Melee Mode");
 		break;
 	case EAcMenuBarStance::Missile:
-		Name = LOCTEXT("StanceMissile", "Missile mode");
+		Name = LOCTEXT("StanceMissile", "Missile Mode");
 		break;
 	case EAcMenuBarStance::Magic:
-		Name = LOCTEXT("StanceMagic", "Magic mode");
+		Name = LOCTEXT("StanceMagic", "Magic Mode");
 		break;
 	default:
-		Name = LOCTEXT("StancePeace", "Peace mode");
+		Name = LOCTEXT("StancePeace", "Peace Mode");
 		break;
 	}
 	const FText Key = FText::FromString(Stance.KeyHint);
@@ -323,7 +323,7 @@ void UAcMenuBarWidget::PaintStance()
 	FText Action;
 	if (!Stance.bEnabled)
 	{
-		Headline = LOCTEXT("StanceUnknown", "Combat mode");
+		Headline = LOCTEXT("StanceUnknown", "Combat Mode");
 	}
 	else if (Stance.bPending)
 	{

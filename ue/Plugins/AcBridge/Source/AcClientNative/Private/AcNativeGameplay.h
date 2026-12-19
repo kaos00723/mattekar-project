@@ -129,6 +129,8 @@ struct FAcNativeChatCommand
 	// #5984: /log's argument as typed after the command's space (empty when none), for the chat domain.
 	TOptional<FString> ChatLog{};
 	bool bToggleDaylight = false;
+	/** #8754: sent by a Decal or Rynth plugin rather than typed by the player; never arms the admin-target hold. */
+	bool bFromPlugin = false;
 };
 
 struct FAcNativeInventoryCommand
@@ -158,6 +160,8 @@ struct FAcNativeAppraiseCommand
 {
 	uint32 ObjectId = 0;
 	bool bBackground = false;
+	/** #8754: dev/MCP appraise (ac.Native.Appraise) picking a target for an upcoming admin command. */
+	bool bHoldAdminTarget = false;
 };
 
 /** #5765: a keyboard selection key, by its retail input action (AcCore::ESelectionKey). */
@@ -207,9 +211,9 @@ const AcCore::FDatChatPose* AcTakeNativeChatPose(const AcCore::FDatChatPoseTable
 	std::string_view& OutMotionName);
 
 /**
- * #7488: chat text the server takes as a command that may act on its last-appraised object: an '@' command that is
- * not one of ACE's Player-level commands (@pop, @config, ...). Commands the client handles itself (@ls, @mp, @house
- * recall, ...) never reach the server as text, so they are never asked about.
+ * #8754: chat text the server takes as an admin/developer command that acts on its last-appraised object
+ * (@delete, @setproperty, @getinfo, ...; mirrored against mcp/ace_commands.json uses_appraisal_target).
+ * Non-targeting commands (@tele, @god, @ci, @pop, typos) and client-handled commands never hold the target.
  */
 bool AcIsNativeAdminCommandText(FStringView Text);
 
@@ -225,9 +229,8 @@ public:
 	void NotePlayerCommand();
 	double GetLastPlayerCommandSeconds() const { return LastPlayerCommandSeconds; }
 	/**
-	 * When the server's last-appraised object last mattered: an admin command (AcIsNativeAdminCommandText), which may
-	 * act on it, or, once one has been sent in this world, a foreground appraisal, which picks it for the next one.
-	 * 0 for never.
+	 * When the server's last-appraised object last mattered: a player-typed target-using admin command
+	 * (AcIsNativeAdminCommandText) or an explicit admin appraise (ac.Native.Appraise). 0 for never.
 	 */
 	double GetLastAdminTargetSeconds() const { return LastAdminTargetSeconds; }
 	int32 Num() const { return Pending.Num(); }
@@ -237,6 +240,5 @@ private:
 	TArray<FAcNativeGameplayCommand> Pending;
 	double LastPlayerCommandSeconds = 0.0;
 	double LastAdminTargetSeconds = 0.0;
-	bool bAdminCommandSent = false;
 	bool bOpen = false;
 };

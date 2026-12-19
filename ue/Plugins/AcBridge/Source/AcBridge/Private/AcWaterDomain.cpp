@@ -19,6 +19,7 @@
 #include "Util/AcManifest.h"
 
 #include "Async/Async.h"
+#include "Templates/Atomic.h"
 #include "Camera/CameraTypes.h"
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"

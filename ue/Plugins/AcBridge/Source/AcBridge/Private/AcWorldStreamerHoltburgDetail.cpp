@@ -8,6 +8,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcWorldSet.h"
 #include "AcDatRoomSurface.h"
@@ -86,7 +87,7 @@ void UAcWorldStreamer::FinishHoltburgBuilding(UStaticMeshComponent& Source, uint
 		// anchor with its own funnel before installing the desert sand artwork.
 		EnsureEnvCellBlockLoaded(Landblock);
 		const FVector Absolute = Source.GetComponentLocation() + FVector(Source.GetWorld()->OriginLocation);
-		for (const TPair<uint32, FAcEnvCell>& Pair : EnvCellsByCell)
+		for (const TPair<uint32, FAcEnvCell>& Pair : State().EnvCellsByCell)
 		{
 			if ((Pair.Key >> 16) != Landblock || Pair.Value.ShapeKey != 0x05470001) { continue; }
 			const FVector Expected((Landblock >> 8) * 19200.0 + Pair.Value.AcPos.X * 100,
@@ -323,7 +324,7 @@ bool UAcWorldStreamer::CanDressSharedBuilding(uint32 RecordId)
 	{
 		return true;
 	}
-	if (const bool* Known = SharedBuildingChecks.Find(RecordId))
+	if (const bool* Known = State().SharedBuildingChecks.Find(RecordId))
 	{
 		return *Known;
 	}
@@ -344,7 +345,7 @@ bool UAcWorldStreamer::CanDressSharedBuilding(uint32 RecordId)
 		UE_LOG(LogAcWorldStream, Display, TEXT("shared building finishes for record 0x%08X: %s"), RecordId,
 			bDress ? TEXT("matches retail") : TEXT("differs from retail or is unreadable; keeping the server's own"));
 	}
-	SharedBuildingChecks.Add(RecordId, bDress);
+	State().SharedBuildingChecks.Add(RecordId, bDress);
 	return bDress;
 }
 
@@ -499,7 +500,7 @@ void UAcWorldStreamer::ResetHoltburgDetail(bool bKeepCache)
 	}
 	if (!bKeepCache)
 	{
-		SharedBuildingChecks.Reset();
+		State().SharedBuildingChecks.Reset();
 		ResetTownDecorationAssets();
 		if (HoltburgDetail)
 		{

@@ -172,7 +172,7 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 		.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
 		[
 			SAssignNew(ActivityHeadingText, STextBlock)
-			.Text(NSLOCTEXT("AcStatusOnly", "RecentActivity", "Recent activity"))
+			.Text(NSLOCTEXT("AcStatusOnly", "RecentActivity", "Recent Activity"))
 		];
 	ActivityList->AddSlot()
 		.AutoHeight()
@@ -215,7 +215,7 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 		LocationLabelText, LocationValueText);
 	AddDetailRow(*DetailsGrid, 3, NSLOCTEXT("AcStatusOnly", "Link", "Link"),
 		LinkLabelText, LinkValueText);
-	AddDetailRow(*DetailsGrid, 4, NSLOCTEXT("AcStatusOnly", "VideoMemory", "Video memory"),
+	AddDetailRow(*DetailsGrid, 4, NSLOCTEXT("AcStatusOnly", "VideoMemory", "Video Memory"),
 		VramLabelText, VramValueText);
 
 	ChildSlot

@@ -93,7 +93,7 @@ public:
 	void AddTab(const TSharedRef<SWidget>& Tab);
 	void ClearTabs();
 	int32 NumTabs() const { return Tabs.Num(); }
-	void SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth);
+	void SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth, float InLineGap = -1.0f);
 	/** One line always (a segmented strip): never wrapped, and never narrower than its tabs. */
 	void SetSingleLine(bool bInSingleLine);
 	/**
@@ -115,7 +115,7 @@ public:
 	 * line at its own width. Pure over its arguments.
 	 */
 	static FAcUiTabRowLayout Plan(TConstArrayView<FVector2D> Desired, float Width, float Spacing,
-		float CompactSpacing, float SpareWidth, bool bSingleLine = false);
+		float CompactSpacing, float SpareWidth, bool bSingleLine = false, float InLineGap = -1.0f);
 
 	/** The insert bar's width (layout units). */
 	static constexpr float InsertBarWidth = 2.0f;
@@ -163,6 +163,8 @@ private:
 	float Spacing = 0.0f;
 	float CompactSpacing = 0.0f;
 	float SpareWidth = 0.0f;
+	/** Gap between wrapped lines; negative reuses CompactSpacing. */
+	float LineGap = -1.0f;
 	bool bSingleLine = false;
 	/** The width the row was allotted last frame (0: not laid out yet). */
 	float AllottedWidth = 0.0f;

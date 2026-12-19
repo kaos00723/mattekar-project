@@ -36,8 +36,9 @@ struct FAcUiHudZoneSlot
  * The narrow rule: the combat cluster (ActionBar, JumpBar) is centred on the viewport, slid right as far as it must
  * to clear the chat and the bottom-right stack (the item shortcuts over the menu bar, the user's call of 2026-11-16).
  * Too narrow for both (under 1584 units, so 1080p at UI Scale 1.25, 1536, now lifts it) the chat lifts above the
- * cluster instead; under 1146 units the cluster gives up its clearance from the stack, under 1130 it overlaps the
- * item shortcuts and under 1077 the menu bar (documented gaps).
+ * cluster instead. Under 1146 units (#8764, IsCornerLifted) the bottom-right stack lifts above the cluster's top and
+ * the cluster centres between the margins; where the target frame then has no room between the radar and the lifted
+ * stack (720 units tall) it sits beside the radar (IsTargetBesideRadar). A saved layout is never moved.
  *
  * #2402: the vitals' Horizontal layout is one row (FAcUiHudZoneOptions): 426 units wide, or as wide as fits a column
  * gap left of the notifications' zone (312.8 at 1280x720), 96 tall, and the effects indicator and pinned effects sit
@@ -68,6 +69,12 @@ namespace AcUiHudZones
 	 * ends this far in from its right edge, so the dot never covers it.
 	 */
 	double GetRadarCornerReserve();
+	/**
+	 * How far a radar panel PanelWidth wide, GrowthBelow taller than its zone (a larger ring, the destination rows), at
+	 * the element Size ElementScale, reaches past its zone: X to the left, Y below (FAcUiHudZoneOptions' RadarExtentLeft
+	 * and RadarExtentBelow), in whole units. The Size scales the whole panel about the zone's top-right corner.
+	 */
+	FVector2D GetRadarExtents(double PanelWidth, double GrowthBelow, double ElementScale);
 
 	/** Id's default slot on a viewport of ViewportUnits with the HUD's Options; false for an id with no zone. */
 	bool FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZoneSlot& OutSlot,
@@ -104,6 +111,17 @@ namespace AcUiHudZones
 	bool IsChatLifted(const FVector2D& ViewportUnits);
 	/** The combat cluster's centre across, in layout units from the viewport's left edge. */
 	double GetClusterCentre(const FVector2D& ViewportUnits);
+	/**
+	 * #8764: the compact rule: on a viewport too narrow for the combat cluster beside the bottom-right stack even with
+	 * the chat lifted (under 1146 units, as 1024x768 at UI Scale 1.5), the stack (menu bar, item shortcuts, world
+	 * tooltip) lifts a column gap above the cluster, beside the lifted chat, and the cluster centres under them.
+	 */
+	bool IsCornerLifted(const FVector2D& ViewportUnits);
+	/**
+	 * #8764: the target frame sits left of the radar, at the top, rather than under it: where the lifted bottom-right
+	 * stack leaves no room for it under the radar (a short, narrow viewport).
+	 */
+	bool IsTargetBesideRadar(const FVector2D& ViewportUnits, const FAcUiHudZoneOptions& Options = FAcUiHudZoneOptions());
 
 	/**
 	 * The window zone (ADR 0046 section 4), for the stacked vitals whatever their layout (#2402): the band between

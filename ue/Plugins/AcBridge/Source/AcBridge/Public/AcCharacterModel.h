@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
 #include "AcCharacterVitae.h"
+#include "AcLuminanceCatalog.h"
 #include "AcCharacterModel.generated.h"
 
 class UAcCharacterDomain;
@@ -62,6 +63,9 @@ struct FAcCharacterStatValue
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Character") int64 InvestedXp = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Character") int64 CostToRaise1 = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Character") int64 CostToRaise10 = 0;
+	/** A primary attribute's innate (creation) value; known on the native backend only. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Character") int32 InnateValue = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Character") bool bInnateKnown = false;
 	/**
 	 * v107 (#1926): the bridge split this snapshot's enchantments into helpful and harmful. When
 	 * false, the three below are zero and only EffectiveValue - BaseValue is known.
@@ -183,6 +187,8 @@ public:
 	int64 GetMaximumLuminance() const { return MaximumLuminance; }
 	/** #8324: the character can earn luminance (the server set a cap for its bank). */
 	bool HasLuminance() const { return MaximumLuminance > 0; }
+	/** #8747: raw luminance aura ranks (PropertyInt 333..365) from the latest character snapshot. */
+	const FAcLuminanceAuraProperties& GetLuminanceAuras() const { return LuminanceAuras; }
 
 	UPROPERTY(BlueprintAssignable, Category = "Mattekar|Character")
 	FOnAcCharacterChanged OnCharacterChanged;
@@ -210,8 +216,9 @@ private:
 		const TArray<int64>& InLevelThresholds,
 		const FAcCharacterVitae& InVitae);
 	void SetUnavailable(bool bInStaticCatalogValid, const TArray<int64>& InLevelThresholds);
-	/** #8324: the next ReplaceSnapshot's luminance (set before it, so the snapshot broadcasts once). */
-	void SetLuminance(int64 InAvailableLuminance, int64 InMaximumLuminance);
+	/** #8324/#8747: the next ReplaceSnapshot's luminance totals and aura ranks (set before it, so the snapshot broadcasts once). */
+	void SetLuminance(int64 InAvailableLuminance, int64 InMaximumLuminance,
+		const FAcLuminanceAuraProperties& InLuminanceAuras = FAcLuminanceAuraProperties());
 	/**
 	 * Attach (or clear) each stat's helpful/harmful split: it applies only when its player and
 	 * generation match the snapshot this model holds; otherwise every stat's split is unknown.
@@ -242,6 +249,7 @@ private:
 	UPROPERTY(Transient) FString OperationMessage;
 	UPROPERTY(Transient) bool bAdvancementQuarantined = false;
 	FAcCharacterVitae Vitae;
+	FAcLuminanceAuraProperties LuminanceAuras;
 	TWeakObjectPtr<UAcCharacterDomain> OwnerDomain;
 	uint32 BridgeEpoch = 0;
 	uint32 PlayerEpoch = 0;

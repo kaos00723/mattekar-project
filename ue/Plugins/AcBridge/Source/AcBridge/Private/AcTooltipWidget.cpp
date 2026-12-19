@@ -1,9 +1,11 @@
 #include "AcTooltipWidget.h"
 #include "AcUiZBands.h"
 
+#include "AcHoverCardPin.h"
 #include "AcHudVisibility.h"
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Engine/GameViewportClient.h"
@@ -13,6 +15,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Kit/AcUiDropdown.h"
@@ -36,6 +39,8 @@ namespace
 	constexpr float AcUiPlainTooltipPadBottom = 3.0f;
 	/** How often a shown rich tooltip asks its provider again, so data that arrives appears. */
 	constexpr float RichTooltipRefreshSeconds = 0.25f;
+	/** #8750: how often a held card checks its slot and item (hover_descriptions.md: five times a second). */
+	constexpr float HeldCardCheckSeconds = 0.2f;
 
 	TMap<TWeakObjectPtr<UWorld>, TWeakObjectPtr<UAcTooltipWidget>>& SharedTooltips()
 	{
@@ -169,6 +174,70 @@ void UAcTooltipWidget::ApplyRich(UWidget* Target, FAcUiRichTooltipProvider Provi
 
 bool UAcTooltipWidget::bBuildingFullDetail = false;
 TOptional<FVector2D> UAcTooltipWidget::ViewportOverride;
+TOptional<FVector2D> UAcTooltipWidget::PointerOverride;
+bool UAcTooltipWidget::bPointerOverrideShift = false;
+
+void UAcTooltipWidget::SetPointerOverride(const TOptional<FVector2D>& Point, bool bShiftHeld)
+{
+	PointerOverride = Point;
+	bPointerOverrideShift = Point.IsSet() && bShiftHeld;
+}
+
+bool UAcTooltipWidget::IsHoverCardHeld(const UWorld* World, FAcUiHoverCardHot* OutSide)
+{
+	const TWeakObjectPtr<UAcTooltipWidget>* Found = World != nullptr
+		? SharedTooltips().Find(const_cast<UWorld*>(World)) : nullptr;
+	const UAcTooltipWidget* Tooltip = Found != nullptr ? Found->Get() : nullptr;
+	if (OutSide)
+	{
+		*OutSide = Tooltip != nullptr && Tooltip->bHeld ? Tooltip->HeldSide : FAcUiHoverCardHot();
+	}
+	return Tooltip != nullptr && Tooltip->bHeld;
+}
+
+FVector2D UAcTooltipWidget::GetPointerPosition(const FGeometry& LayerGeometry)
+{
+	if (PointerOverride.IsSet())
+	{
+		// Layout units on the viewport, as the shared layer lays out.
+		return LayerGeometry.LocalToAbsolute(PointerOverride.GetValue());
+	}
+	return FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetCursorPos() : FVector2D::ZeroVector;
+}
+
+bool UAcTooltipWidget::IsShiftHeld()
+{
+	if (PointerOverride.IsSet())
+	{
+		return bPointerOverrideShift;
+	}
+	return FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsShiftDown();
+}
+
+bool UAcTooltipWidget::IsGameFocused()
+{
+	return PointerOverride.IsSet() || (FSlateApplication::IsInitialized() && FSlateApplication::Get().IsActive());
+}
+
+#if !UE_BUILD_SHIPPING
+// #8750 tooling: `ac.Ui.TooltipPointer <x> <y> [shift]` reads that point (layout units on the viewport) as the pointer
+// for the shared tooltips, Shift held when `shift` is given; `ac.Ui.TooltipPointer off` hands back the OS cursor.
+static FAutoConsoleCommand GAcTooltipPointerCommand(
+	TEXT("ac.Ui.TooltipPointer"),
+	TEXT("ac.Ui.TooltipPointer <x> <y> [shift] | off: drive the shared tooltips from a point in layout units (and Shift)"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		if (Args.Num() >= 2)
+		{
+			const bool bShift = Args.Num() >= 3 && Args[2].Equals(TEXT("shift"), ESearchCase::IgnoreCase);
+			UAcTooltipWidget::SetPointerOverride(FVector2D(FCString::Atod(*Args[0]), FCString::Atod(*Args[1])), bShift);
+			UE_LOG(LogTemp, Display, TEXT("ac.Ui.TooltipPointer %s %s%s"), *Args[0], *Args[1], bShift ? TEXT(" shift") : TEXT(""));
+			return;
+		}
+		UAcTooltipWidget::SetPointerOverride(TOptional<FVector2D>(), false);
+		UE_LOG(LogTemp, Display, TEXT("ac.Ui.TooltipPointer off"));
+	}));
+#endif
 
 void UAcTooltipWidget::SetViewportOverride(const TOptional<FVector2D>& ViewportUnits)
 {
@@ -183,8 +252,9 @@ TOptional<FVector2D> UAcTooltipWidget::GetViewportOverride()
 FVector2D UAcTooltipWidget::GetRichTooltipRoom(const UWidget& Source)
 {
 	const FVector2D Viewport = GetTooltipViewport(Source);
-	// The panel's padding and a margin, each side.
-	const double Inset = 2.0 * (TooltipPanelPadding + TooltipScreenMargin);
+	// The panel's padding (0 on hover cards, which own their own side margin) and a screen margin, each side.
+	const double PanelPad = AcUiTheme::UsesHoverCardLayout() ? 0.0 : TooltipPanelPadding;
+	const double Inset = 2.0 * (PanelPad + TooltipScreenMargin);
 	return FVector2D(FMath::Max(1.0, Viewport.X - Inset), FMath::Max(1.0, Viewport.Y - Inset));
 }
 
@@ -386,8 +456,10 @@ FText UAcTooltipWidget::GetSourceText(const UWidget* Source) const
 void UAcTooltipWidget::SetText(const FText& Text, bool bFitToText)
 {
 	TooltipText = Text;
-	const bool bModeChanged = bShowingRich || bShowingFitToText != bFitToText;
+	ShownCard.Reset();
+	const bool bModeChanged = bShowingRich || bShowingHoverCard || bShowingFitToText != bFitToText;
 	bShowingRich = false;
+	bShowingHoverCard = false;
 	bShowingFitToText = bFitToText;
 	if (bModeChanged)
 	{
@@ -407,8 +479,11 @@ void UAcTooltipWidget::SetText(const FText& Text, bool bFitToText)
 void UAcTooltipWidget::SetRichContent(const FAcUiRichTooltipContent& Content)
 {
 	TooltipText = FText::GetEmpty();
-	const bool bModeChanged = !bShowingRich;
+	const bool bHoverCard = Content.HoverCard.IsValid();
+	ShownCard = Content.HoverCard;
+	const bool bModeChanged = !bShowingRich || bShowingHoverCard != bHoverCard;
 	bShowingRich = true;
+	bShowingHoverCard = bHoverCard;
 	if (bModeChanged)
 	{
 		UpdateLayoutForTextScale();
@@ -443,7 +518,8 @@ void UAcTooltipWidget::BuildPanel()
 	}
 	UCanvasPanel* Layer = WidgetTree->ConstructWidget<UCanvasPanel>(
 		UCanvasPanel::StaticClass(), TEXT("TooltipLayer"));
-	Layer->SetVisibility(ESlateVisibility::HitTestInvisible);
+	// #8750: only a held card (and its side window) takes the pointer; everything else on the layer lets it through.
+	Layer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	// #8689: it stands on an interface skin's tooltip piece while the skin has one (ACUI's), else the kit's panel.
 	UAcUiSkinBorder* SkinPanel = Cast<UAcUiSkinBorder>(AcTextStyle::MakePanel(WidgetTree, TEXT("TooltipPanel"),
 		AcTextStyle::Panel(), FMargin(TooltipPanelPadding), UAcUiSkinBorder::StaticClass()));
@@ -468,14 +544,45 @@ void UAcTooltipWidget::BuildPanel()
 	UCanvasPanelSlot* PanelSlot = Layer->AddChildToCanvas(TooltipPanel);
 	PanelSlot->SetAutoSize(true);
 	PanelSlot->SetPosition(FVector2D::ZeroVector);
+	TooltipPanel->OnMouseButtonDownEvent.BindUFunction(this, GET_FUNCTION_NAME_CHECKED(UAcTooltipWidget, HandleHeldPanelPress));
+	BuildSidePanel(*Layer);
 	WidgetTree->RootWidget = Layer;
 	UpdateLayoutForTextScale();
+}
+
+void UAcTooltipWidget::BuildSidePanel(UCanvasPanel& Layer)
+{
+	UAcUiSkinBorder* SkinPanel = Cast<UAcUiSkinBorder>(AcTextStyle::MakePanel(WidgetTree, TEXT("TooltipSidePanel"),
+		AcTextStyle::Panel(), FMargin(0.0f), UAcUiSkinBorder::StaticClass()));
+	SkinPanel->SetSkinFamily(FName(TEXT("tooltip")));
+	SkinPanel->SetThinBorder(true);
+	SidePanel = SkinPanel;
+	SideBody = WidgetTree->ConstructWidget<UAcUiRichTooltip>(UAcUiRichTooltip::StaticClass(), TEXT("TooltipSideBody"));
+	SideBody->SetVisibility(ESlateVisibility::HitTestInvisible);
+	SidePanel->SetContent(SideBody);
+	SidePanel->SetVisibility(ESlateVisibility::Collapsed);
+	SidePanel->OnMouseButtonDownEvent.BindUFunction(this, GET_FUNCTION_NAME_CHECKED(UAcTooltipWidget, HandleHeldPanelPress));
+	UCanvasPanelSlot* SideSlot = Layer.AddChildToCanvas(SidePanel);
+	SideSlot->SetAutoSize(true);
+	SideSlot->SetPosition(FVector2D::ZeroVector);
+}
+
+FEventReply UAcTooltipWidget::HandleHeldPanelPress(FGeometry MyGeometry, const FPointerEvent& MouseEvent)
+{
+	(void)MyGeometry;
+	(void)MouseEvent;
+	if (!bHeld)
+	{
+		return FEventReply(false);
+	}
+	// The press closes the card (UpdateHeldCard sees it next frame); it reaches nothing under the card.
+	return FEventReply(true);
 }
 
 void UAcTooltipWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	SetVisibility(ESlateVisibility::HitTestInvisible);
+	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	ActiveSource.Reset();
 	HideGraceRemaining = 0.0f;
 	UpdateLayoutForTextScale();
@@ -487,6 +594,7 @@ void UAcTooltipWidget::NativeConstruct()
 void UAcTooltipWidget::NativeDestruct()
 {
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	EndHold(true);
 	ActiveSource.Reset();
 	HideGraceRemaining = 0.0f;
 	Super::NativeDestruct();
@@ -509,10 +617,25 @@ void UAcTooltipWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 	// nothing; the kit context menu keeps its entries' tooltips.
 	const bool bMenuOpen = UAcUiDropdown::IsAnyListOpen();
 	const bool bSuppressTooltip = bDragging || bMenuOpen || AcHudVisibility::IsOriginalViewPresented(GetWorld());
-	UWidget* HoveredSource = bSuppressTooltip ? nullptr : FindHoveredSource();
 	if (TooltipPanel == nullptr)
 	{
 		return;
+	}
+	// #8750: a Shift-held item card stays where it is and is driven by the hold, not by the hover.
+	if (UpdateHeldCard(MyGeometry, InDeltaTime, bSuppressTooltip))
+	{
+		return;
+	}
+	const FVector2D Pointer = GetPointerPosition(MyGeometry);
+	UWidget* HoveredSource = bSuppressTooltip ? nullptr : FindHoveredSource(Pointer);
+	// After a press closed a held card, its slot shows no card until the pointer leaves it.
+	if (HoveredSource != nullptr && HoveredSource == DismissedSource.Get())
+	{
+		HoveredSource = nullptr;
+	}
+	else
+	{
+		DismissedSource.Reset();
 	}
 	if (HoveredSource == nullptr)
 	{
@@ -562,15 +685,14 @@ void UAcTooltipWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 			ForceLayoutPrepass();
 		}
 	}
-	UpdateCursorPlacement(MyGeometry);
+	UpdateCursorPlacement(MyGeometry, Pointer);
 }
 
-UWidget* UAcTooltipWidget::FindHoveredSource()
+UWidget* UAcTooltipWidget::FindHoveredSource(const FVector2D& Pointer)
 {
 	FSlateApplication& SlateApplication = FSlateApplication::Get();
 	const FWidgetPath WidgetsUnderCursor = SlateApplication.LocateWindowUnderMouse(
-		SlateApplication.GetCursorPos(),
-		SlateApplication.GetInteractiveTopLevelWindows(), true);
+		Pointer, SlateApplication.GetInteractiveTopLevelWindows(), true);
 
 	bool bRemovedSource = false;
 	for (auto It = SourceTexts.CreateIterator(); It; ++It)
@@ -679,7 +801,7 @@ UWidget* UAcTooltipWidget::FindHoveredSource()
 	return nullptr;
 }
 
-void UAcTooltipWidget::UpdateCursorPlacement(const FGeometry& MyGeometry)
+void UAcTooltipWidget::UpdateCursorPlacement(const FGeometry& MyGeometry, const FVector2D& Pointer)
 {
 	if (!FSlateApplication::IsInitialized() || TooltipPanel == nullptr)
 	{
@@ -691,9 +813,7 @@ void UAcTooltipWidget::UpdateCursorPlacement(const FGeometry& MyGeometry)
 		return;
 	}
 
-	FSlateApplication& SlateApplication = FSlateApplication::Get();
-	const FVector2D CursorLocal =
-		MyGeometry.AbsoluteToLocal(SlateApplication.GetCursorPos());
+	const FVector2D CursorLocal = MyGeometry.AbsoluteToLocal(Pointer);
 	const FVector2D TooltipSize = TooltipPanel->GetDesiredSize();
 	const FVector2D RootSize = MyGeometry.GetLocalSize();
 	const double MaxX = FMath::Max(0.0, RootSize.X - TooltipSize.X);
@@ -703,6 +823,170 @@ void UAcTooltipWidget::UpdateCursorPlacement(const FGeometry& MyGeometry)
 	PanelSlot->SetPosition(FVector2D(
 		FMath::Clamp(CursorLocal.X + 12.0, 0.0, MaxX),
 		FMath::Clamp(AboveY >= 0.0 ? AboveY : BelowY, 0.0, MaxY)));
+}
+
+bool UAcTooltipWidget::UpdateHeldCard(const FGeometry& MyGeometry, float InDeltaTime, bool bSuppressTooltip)
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+	const bool bMouseDown = !FSlateApplication::Get().GetPressedMouseButtons().IsEmpty();
+	const bool bPressed = bMouseDown && !bLastMouseDown;
+	bLastMouseDown = bMouseDown;
+	// Only where the theme lays tooltips out as hover cards (ACUI today), and only item cards.
+	const bool bCardLayout = AcUiTheme::UsesHoverCardLayout();
+	if (!bHeld && (!bCardLayout || !IsShiftHeld()))
+	{
+		return false;
+	}
+
+	UWidget* Source = ActiveSource.Get();
+	const FVector2D Pointer = GetPointerPosition(MyGeometry);
+	AcHoverCardPin::FInput Input;
+	Input.bShiftDown = IsShiftHeld();
+	Input.bAppActive = IsGameFocused();
+	Input.bPressed = bPressed;
+	Input.bItemCardShown = bCardLayout && !bSuppressTooltip && Source != nullptr && ShownCard.IsValid() &&
+		ShownCard->HeldItemId != 0 && TooltipPanel->GetVisibility() != ESlateVisibility::Collapsed;
+	if (bHeld)
+	{
+		bool bAlive = bCardLayout && !bSuppressTooltip && Source != nullptr;
+		HeldCheckRemaining -= InDeltaTime;
+		if (bAlive && HeldCheckRemaining <= 0.0f)
+		{
+			HeldCheckRemaining = HeldCardCheckSeconds;
+			bAlive = RefreshHeldSource();
+		}
+		Input.bSourceAlive = bAlive;
+		Input.bPointerOnSource = Source != nullptr && Source->GetCachedGeometry().IsUnderLocation(Pointer);
+		Input.Hot = RichBody != nullptr ? AcUiHoverCard::FindHotAt(RichBody->GetHoverCardHotRows(), Pointer)
+			: FAcUiHoverCardHot();
+	}
+	AcHoverCardPin::FState State;
+	State.bHeld = bHeld;
+	State.Side = HeldSide;
+	const AcHoverCardPin::EOutcome Outcome = AcHoverCardPin::Step(State, Input);
+	bHeld = State.bHeld;
+	HeldSide = State.Side;
+	switch (Outcome)
+	{
+	case AcHoverCardPin::EOutcome::Held:
+		HeldCheckRemaining = HeldCardCheckSeconds;
+		// The pointer can now rest on the card: it takes the pointer, so nothing under it is hovered or clicked.
+		TooltipPanel->SetVisibility(ESlateVisibility::Visible);
+		UpdateSideWindow(MyGeometry);
+		return true;
+	case AcHoverCardPin::EOutcome::StaysHeld:
+		UpdateSideWindow(MyGeometry);
+		return true;
+	case AcHoverCardPin::EOutcome::Released:
+		EndHold(false);
+		return false;
+	case AcHoverCardPin::EOutcome::Close:
+		if (bPressed)
+		{
+			DismissedSource = Source;
+		}
+		EndHold(true);
+		return true;
+	case AcHoverCardPin::EOutcome::None:
+	default:
+		return false;
+	}
+}
+
+bool UAcTooltipWidget::RefreshHeldSource()
+{
+	UWidget* Source = ActiveSource.Get();
+	const FAcUiRichTooltipProvider* Provider = Source != nullptr ? RichSources.Find(Source) : nullptr;
+	if (Provider == nullptr || !Provider->IsBound())
+	{
+		return false;
+	}
+	// The slot is still on screen: its window open, nothing over it collapsed or hidden.
+	const TSharedPtr<SWidget> SlateSource = Source->GetCachedWidget();
+	FWidgetPath Path;
+	if (!SlateSource.IsValid() ||
+		!FSlateApplication::Get().GeneratePathToWidgetUnchecked(SlateSource.ToSharedRef(), Path, EVisibility::Visible))
+	{
+		return false;
+	}
+	// And its card still describes the held item (not one moved into its place, nor none).
+	const int64 HeldItem = ShownCard.IsValid() ? ShownCard->HeldItemId : 0;
+	const FAcUiRichTooltipContent Content = Provider->Execute();
+	if (HeldItem == 0 || !Content.HoverCard.IsValid() || Content.HoverCard->HeldItemId != HeldItem)
+	{
+		return false;
+	}
+	SetRichContent(Content);
+	return true;
+}
+
+void UAcTooltipWidget::UpdateSideWindow(const FGeometry& MyGeometry)
+{
+	const FAcUiHoverCardHotRows* Rows = RichBody != nullptr ? &RichBody->GetHoverCardHotRows() : nullptr;
+	if (Rows != nullptr)
+	{
+		AcUiHoverCard::ShowHotBand(*Rows, HeldSide);
+	}
+	const TSharedPtr<const FAcUiHoverCardData> Side = ShownCard.IsValid()
+		? AcUiHoverCard::MakeSideCard(*ShownCard, HeldSide) : nullptr;
+	UCanvasPanelSlot* CardSlot = Cast<UCanvasPanelSlot>(TooltipPanel->Slot);
+	UCanvasPanelSlot* SideSlot = SidePanel != nullptr ? Cast<UCanvasPanelSlot>(SidePanel->Slot) : nullptr;
+	if (!Side.IsValid() || SideBody == nullptr || CardSlot == nullptr || SideSlot == nullptr)
+	{
+		if (SidePanel != nullptr)
+		{
+			SidePanel->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		return;
+	}
+	FAcUiRichTooltipContent Content;
+	Content.HoverCard = Side;
+	SideBody->SetContent(Content);
+	SidePanel->SetVisibility(ESlateVisibility::Visible);
+	ForceLayoutPrepass();
+
+	const FVector2D CardPosition = CardSlot->GetPosition();
+	const FBox2D Card(CardPosition, CardPosition + FVector2D(TooltipPanel->GetDesiredSize()));
+	const FAcUiThemeHoverCardLayout& Layout = AcUiTheme::Get().Refs.HoverCardLayout;
+	const double TextScale = FMath::Max(0.1f, AcUiPresentation::GetTextScale());
+	const bool bAlignFoot = HeldSide.Kind == EAcUiHoverCardHotKind::Enchantments;
+	double AnchorTop = Card.Min.Y;
+	if (const TSharedPtr<SBorder> Row = Rows != nullptr ? AcUiHoverCard::FindHotRow(*Rows, HeldSide) : nullptr)
+	{
+		const FGeometry& RowGeometry = Row->GetTickSpaceGeometry();
+		if (RowGeometry.GetLocalSize().Y > 0.0)
+		{
+			AnchorTop = MyGeometry.AbsoluteToLocal(RowGeometry.GetAbsolutePosition()).Y - Layout.SideSpellRise * TextScale;
+		}
+	}
+	SideSlot->SetPosition(AcHoverCardPin::PlaceSideWindow(Card, FVector2D(SidePanel->GetDesiredSize()),
+		MyGeometry.GetLocalSize(), Layout.SideGap * TextScale, bAlignFoot, AnchorTop));
+}
+
+void UAcTooltipWidget::EndHold(bool bCloseCard)
+{
+	if (RichBody != nullptr)
+	{
+		AcUiHoverCard::ShowHotBand(RichBody->GetHoverCardHotRows(), FAcUiHoverCardHot());
+	}
+	bHeld = false;
+	HeldSide = FAcUiHoverCardHot();
+	if (SidePanel != nullptr)
+	{
+		SidePanel->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (TooltipPanel != nullptr)
+	{
+		TooltipPanel->SetVisibility(bCloseCard ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (bCloseCard)
+	{
+		ActiveSource.Reset();
+		HideGraceRemaining = 0.0f;
+	}
 }
 
 void UAcTooltipWidget::UpdateLayoutForTextScale()
@@ -727,9 +1011,15 @@ void UAcTooltipWidget::UpdateLayoutForTextScale()
 		bSkinnedTooltip ? AcTextStyle::EAcPaletteRole::Text : AcTextStyle::EAcPaletteRole::TextMuted, bHighContrast)));
 	if (TooltipPanel != nullptr)
 	{
-		TooltipPanel->SetPadding(bSkinnedTooltip && !bShowingRich
-			? FMargin(AcUiPlainTooltipPadX, AcUiPlainTooltipPadTop, AcUiPlainTooltipPadX, AcUiPlainTooltipPadBottom)
-			: FMargin(TooltipPanelPadding));
+		TooltipPanel->SetPadding(bShowingHoverCard
+			? FMargin(0.0f)
+			: bSkinnedTooltip && !bShowingRich
+				? FMargin(AcUiPlainTooltipPadX, AcUiPlainTooltipPadTop, AcUiPlainTooltipPadX, AcUiPlainTooltipPadBottom)
+				: FMargin(TooltipPanelPadding));
+	}
+	if (bShowingRich)
+	{
+		RichRefreshRemaining = 0.0f;
 	}
 	if (bSkinnedTooltip && !bShowingRich)
 	{

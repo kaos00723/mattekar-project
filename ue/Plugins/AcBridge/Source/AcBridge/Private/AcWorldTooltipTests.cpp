@@ -235,9 +235,10 @@ bool FAcWorldTooltipPlacementTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("at 1080p it is as wide as its zone"),
 		AcWorldTooltipPlacement::GetMaxWidth(EAcWorldTooltipAnchor::BottomRight, FVector2D(1920.0, 1080.0)),
 		AcWorldTooltipPlacement::GetZoneWidth(), 0.01);
-	TestTrue(TEXT("at 1024 units it narrows to keep right of the slid cluster"),
-		AcWorldTooltipPlacement::GetMaxWidth(EAcWorldTooltipAnchor::BottomRight, FVector2D(1024.0, 576.0)) <
-		AcWorldTooltipPlacement::GetZoneWidth());
+	// #8764: under 1146 units the corner lifts above the cluster's top, so the tooltip over it keeps its width.
+	TestEqual(TEXT("at 1024 units, above the lifted corner, it is as wide as its zone"),
+		AcWorldTooltipPlacement::GetMaxWidth(EAcWorldTooltipAnchor::BottomRight, FVector2D(1024.0, 576.0)),
+		AcWorldTooltipPlacement::GetZoneWidth(), 0.01);
 
 	// A bar the player moved over the zone (the item shortcuts at the bottom-right): it grows up from
 	// above it, still right-aligned; a second panel above that lifts it again.

@@ -207,8 +207,8 @@ bool UAcMapWindow::RunAccessibilityAcceptanceProbe(FString& OutResult)
 	const bool bDynamicValues = NameAccessible.Contains(TEXT("Narrated marker")) &&
 		!NameAccessible.Contains(TEXT("UTF-8")) &&
 		NoteWidget->GetAccessibleText().ToString().Contains(TEXT("Narrated note")) &&
-		MapMarkerIcon->GetAccessibleLabel().ToString() == TEXT("Marker icon") &&
-		MapMarkerColor->GetAccessibleLabel().ToString() == TEXT("Marker color") &&
+		MapMarkerIcon->GetAccessibleLabel().ToString() == TEXT("Marker Icon") &&
+		MapMarkerColor->GetAccessibleLabel().ToString() == TEXT("Marker Color") &&
 		MapMarkerIcon->GetSelectedOption() == TEXT("Waypoint") &&
 		MapMarkerColor->GetSelectedOption() == TEXT("Violet") &&
 		WindowChrome->GetStatus().ToString() == TEXT("Narrated status");
@@ -217,13 +217,13 @@ bool UAcMapWindow::RunAccessibilityAcceptanceProbe(FString& OutResult)
 		return Button.GetRole() == EAcUiButtonRole::Icon && Button.GetAccessibleLabel().ToString() == Label &&
 			UAcTooltipWidget::GetText(&Button).ToString() == Label;
 	};
-	const bool bSemanticControls = IsIconControl(*MapZoomOut, TEXT("Zoom out")) &&
-		IsIconControl(*MapZoomIn, TEXT("Zoom in")) &&
-		IsIconControl(*MapFollow, TEXT("Following your position")) &&
-		IsIconControl(*MapSettings, TEXT("Map settings")) &&
+	const bool bSemanticControls = IsIconControl(*MapZoomOut, TEXT("Zoom Out")) &&
+		IsIconControl(*MapZoomIn, TEXT("Zoom In")) &&
+		IsIconControl(*MapFollow, TEXT("Following Your Position")) &&
+		IsIconControl(*MapSettings, TEXT("Map Settings")) &&
 		WindowChrome->GetCloseButton() != nullptr &&
 		WindowChrome->GetCloseButton()->GetAccessibleLabel().ToString() == TEXT("Close Map") &&
-		SearchWidget->GetAccessibleText().ToString().StartsWith(TEXT("Search locations"));
+		SearchWidget->GetAccessibleText().ToString().StartsWith(TEXT("Search Locations"));
 	// ADR 0046 section 6: the window takes no focus, and only its text fields do.
 	bool bFocusable = !IsFocusable() && NameWidget->SupportsKeyboardFocus() &&
 		NoteWidget->SupportsKeyboardFocus() && SearchWidget->SupportsKeyboardFocus();
@@ -333,9 +333,9 @@ void UAcMapWindow::NativeConstruct()
 	{
 		Field->OnTextCommitted.AddUniqueDynamic(this, &UAcMapWindow::HandleMarkerFieldCommitted);
 	}
-	SetMapFieldAccessibleText(MapMarkerName, LOCTEXT("MarkerNameAccessible", "Marker name"));
-	SetMapFieldAccessibleText(MapMarkerNote, LOCTEXT("MarkerNoteAccessible", "Marker note"));
-	SetMapFieldAccessibleText(MapPoiSearch, LOCTEXT("SearchAccessible", "Search locations"));
+	SetMapFieldAccessibleText(MapMarkerName, LOCTEXT("MarkerNameAccessible", "Marker Name"));
+	SetMapFieldAccessibleText(MapMarkerNote, LOCTEXT("MarkerNoteAccessible", "Marker Note"));
+	SetMapFieldAccessibleText(MapPoiSearch, LOCTEXT("SearchAccessible", "Search Locations"));
 	if (Owner != nullptr)
 	{
 		MapPoiSearch->SetText(FText::FromString(Owner->GetPoiSearchText()));
@@ -352,6 +352,9 @@ void UAcMapWindow::NativeConstruct()
 	{
 		BoundModel->OnChanged.AddUniqueDynamic(this, &UAcMapWindow::Refresh);
 	}
+	// A theme switch changes the coordinate precision (two decimals under ACUI) without a model change.
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { Refresh(); });
 	// The surface shows this window's map and asks it for a right click's menu.
 	MapSurface->SetMapSubsystem(Owner);
 	MapSurface->OnContextMenuRequested().BindUObject(this, &UAcMapWindow::HandleContextMenuRequested);
@@ -363,6 +366,7 @@ void UAcMapWindow::NativeConstruct()
 void UAcMapWindow::NativeDestruct()
 {
 	SetMapPresentationVisible(false);
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	if (BoundModel != nullptr)
 	{
 		BoundModel->OnChanged.RemoveAll(this);
@@ -399,13 +403,17 @@ UWidget* UAcMapWindow::BuildHeaderActions()
 	// marks, four ticks in the muted text colour around a dot in the text colour.
 	MapZoomOut = AddAction(TEXT("MapZoomOut"), GAcMapZoomOutKey);
 	MapZoomOut->SetLabel(FText::FromString(TEXT("-")));
-	MapZoomOut->SetAccessibleLabel(LOCTEXT("ZoomOut", "Zoom out"));
+	MapZoomOut->SetAccessibleLabel(LOCTEXT("ZoomOut", "Zoom Out"));
+	// #8689: a skin with gems (ACUI) draws the Map page's signs on them instead of the glyphs.
+	MapZoomOut->SetSkinSign(TEXT("sym_zoom_out_sm"));
 	MapZoomIn = AddAction(TEXT("MapZoomIn"), GAcMapZoomInKey);
 	MapZoomIn->SetLabel(FText::FromString(TEXT("+")));
-	MapZoomIn->SetAccessibleLabel(LOCTEXT("ZoomIn", "Zoom in"));
+	MapZoomIn->SetAccessibleLabel(LOCTEXT("ZoomIn", "Zoom In"));
+	MapZoomIn->SetSkinSign(TEXT("sym_zoom_in_sm"));
 	MapFollow = AddAction(TEXT("MapFollow"), GAcMapFollowKey);
 	// Refresh keeps it in step with the player's position.
 	MapFollow->SetAccessibleLabel(FollowLabel());
+	MapFollow->SetSkinSign(TEXT("sym_center_on_character_sm"));
 	USizeBox* GlyphBox = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("MapFollowGlyph"));
 	GlyphBox->SetWidthOverride(16.0f);
 	GlyphBox->SetHeightOverride(16.0f);
@@ -434,8 +442,8 @@ UWidget* UAcMapWindow::BuildHeaderActions()
 	// Then the settings button (the Salvage and Inventory windows' glyph), opening the Map's options menu.
 	MapSettings = AddAction(TEXT("MapSettings"), GAcMapSettingsKey);
 	MapSettings->SetSkinSign(TEXT("sym_settings_xs"));
-	MapSettings->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Map settings"));
-	UAcTooltipWidget::Apply(MapSettings, LOCTEXT("SettingsLabel", "Map settings"));
+	MapSettings->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Map Settings"));
+	UAcTooltipWidget::Apply(MapSettings, LOCTEXT("SettingsLabel", "Map Settings"));
 	MapSettings->AddChild(AcInventoryHelpers::MakeSettingsGlyph(Tree, TEXT("Map")));
 	return Actions;
 }
@@ -456,7 +464,7 @@ UWidget* UAcMapWindow::BuildSettingsMenuItems()
 	}
 	// ADR 0058: Settings > Interface's Reveal Whole Dungeon Maps, here too, for a player who just wants to see the way.
 	MapRevealAll = Tree.ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("MapRevealAll"));
-	MapRevealAll->SetLabel(LOCTEXT("RevealAllLabel", "Reveal whole dungeon maps"));
+	MapRevealAll->SetLabel(LOCTEXT("RevealAllLabel", "Reveal Whole Dungeon Maps"));
 	UAcTooltipWidget::Apply(MapRevealAll, LOCTEXT("RevealAllTip",
 		"Show every room of a dungeon, explored or not. What you explore is still kept, so turning this off shows your own map again."));
 	MapRevealAll->OnPayloadCheckChanged().AddUObject(this, &UAcMapWindow::HandleRevealAllChanged);
@@ -468,7 +476,7 @@ UWidget* UAcMapWindow::BuildSettingsMenuItems()
 	// not on the always-visible search row. It reports on the status line as before.
 	MapPoiReload = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MapPoiReload"));
 	MapPoiReload->SetRole(EAcUiButtonRole::Ghost);
-	MapPoiReload->SetLabel(LOCTEXT("ReloadLocations", "Reload locations"));
+	MapPoiReload->SetLabel(LOCTEXT("ReloadLocations", "Reload Locations"));
 	UAcTooltipWidget::Apply(MapPoiReload, LOCTEXT("ReloadLocationsTip",
 		"Read your custom locations file again, after you have edited it."));
 	FAcUiPayload ReloadPayload;
@@ -515,7 +523,7 @@ TSharedRef<SWidget> UAcMapWindow::RebuildWidget()
 		MapPoiSearchRow = SearchRow;
 		MapPoiSearch = Tree.ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("MapPoiSearch"));
 		MapPoiSearch->SetRole(EAcUiTextFieldRole::Search);
-		MapPoiSearch->SetPlaceholder(LOCTEXT("SearchPlaceholder", "Search locations"));
+		MapPoiSearch->SetPlaceholder(LOCTEXT("SearchPlaceholder", "Search Locations"));
 		if (UHorizontalBoxSlot* SearchSlot = SearchRow->AddChildToHorizontalBox(MapPoiSearch))
 		{
 			SearchSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -550,9 +558,9 @@ TSharedRef<SWidget> UAcMapWindow::RebuildWidget()
 		AddFilter(TEXT("MapPoiLifestones"), LOCTEXT("FilterLifestones", "Lifestones"), TEXT("lifestone"));
 		AddFilter(TEXT("MapPoiVendors"), LOCTEXT("FilterVendors", "Vendors"), TEXT("vendor"));
 		AddFilter(TEXT("MapPoiRegions"), LOCTEXT("FilterRegions", "Regions"), TEXT("region"));
-		AddFilter(TEXT("MapPoiCanonical"), LOCTEXT("FilterGame", "Game locations"), TEXT("canonical"));
-		AddFilter(TEXT("MapPoiUser"), LOCTEXT("FilterCustom", "Custom locations"), TEXT("user"));
-		AddFilter(TEXT("MapPersonalMarkers"), LOCTEXT("FilterMine", "My markers"), TEXT("personal"));
+		AddFilter(TEXT("MapPoiCanonical"), LOCTEXT("FilterGame", "Game Locations"), TEXT("canonical"));
+		AddFilter(TEXT("MapPoiUser"), LOCTEXT("FilterCustom", "Custom Locations"), TEXT("user"));
+		AddFilter(TEXT("MapPersonalMarkers"), LOCTEXT("FilterMine", "My Markers"), TEXT("personal"));
 
 		UOverlay* MapViewport = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("MapViewport"));
 		if (UVerticalBoxSlot* ViewportSlot = Root->AddChildToVerticalBox(MapViewport))
@@ -637,8 +645,8 @@ FText UAcMapWindow::FollowLabel() const
 			? LOCTEXT("FollowInside", "Your position isn't shown inside")
 			: LOCTEXT("FollowUnavailable", "Your position is unavailable");
 	}
-	return BoundModel->IsFollowingPlayer() ? LOCTEXT("Following", "Following your position")
-		: LOCTEXT("Follow", "Follow your position");
+	return BoundModel->IsFollowingPlayer() ? LOCTEXT("Following", "Following Your Position")
+		: LOCTEXT("Follow", "Follow Your Position");
 }
 
 void UAcMapWindow::Refresh()

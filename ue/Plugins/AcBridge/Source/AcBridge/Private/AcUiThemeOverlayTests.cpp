@@ -264,18 +264,22 @@ bool FAcUiThemeOverlayLegibilityTest::RunTest(const FString& Parameters)
 	SetColor(*Overlay, TEXT("color.textMuted"), TEXT("#2a2017"), TEXT(""));
 	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on color.panel"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
-	// The same dark mark is lost on a toggled button's plate too (the Map's Follow crosshair).
+	// The same dark mark is lost on a toggled button's plate and hover card cells too.
 	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on color.accentPlate"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1, false);
+	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on hoverCard.cellFill"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
 	const TSharedRef<const FAcUiResolvedTheme> Theme = Merge({Overlay});
 	TestEqual(TEXT("the unreadable value still applies"), Theme->Get(TEXT("color.textMuted"), false), Hex(TEXT("2a2017")));
 	TestEqual(TEXT("it is not a rejection"), Theme->Rejected.Num(), 0);
 	const FString OverlayTag = FString::Printf(TEXT("[%s]"), *Overlay->GetPathName());
-	TestTrue(TEXT("it is a warning naming the overlay, one per ground it is lost on"), Theme->Warnings.Num() == 2 &&
+	TestTrue(TEXT("it is a warning naming the overlay, one per ground it is lost on"), Theme->Warnings.Num() == 3 &&
 		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
 			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on color.panel")); }) &&
 		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
 			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on color.accentPlate")); }) &&
+		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
+			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on hoverCard.cellFill")); }) &&
 		!Theme->Warnings.ContainsByPredicate([&OverlayTag](const FString& Entry) { return !Entry.EndsWith(OverlayTag); }));
 	TestEqual(TEXT("a theme with no overlay is not checked"), Merge({})->Warnings.Num(), 0);
 
@@ -284,9 +288,14 @@ bool FAcUiThemeOverlayLegibilityTest::RunTest(const FString& Parameters)
 	SetColor(*Meter, TEXT("meter.mana"), TEXT(""), TEXT("#1a140e"));
 	AddExpectedMessage(TEXT("Theme: legibility: meter.mana (highContrast) on control.trackFill"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
+	AddExpectedMessage(TEXT("Theme: legibility: meter.mana (highContrast) on hoverCard.manaTrack"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1, false);
 	const TSharedRef<const FAcUiResolvedTheme> Meters = Merge({Meter});
-	TestTrue(TEXT("a meter lost in its track is a warning"), Meters->Warnings.Num() == 1 &&
-		Meters->Warnings[0].StartsWith(TEXT("meter.mana (highContrast) on control.trackFill")));
+	TestTrue(TEXT("a meter lost in its track is a warning"), Meters->Warnings.Num() == 2 &&
+		Meters->Warnings.ContainsByPredicate([](const FString& Entry)
+			{ return Entry.StartsWith(TEXT("meter.mana (highContrast) on control.trackFill")); }) &&
+		Meters->Warnings.ContainsByPredicate([](const FString& Entry)
+			{ return Entry.StartsWith(TEXT("meter.mana (highContrast) on hoverCard.manaTrack")); }));
 
 	// And a toggled button's hover edge lost on its plate.
 	UAcUiThemeOverlay* Hover = MakeOverlay(TEXT("DarkHoverEdge"));

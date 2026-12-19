@@ -169,7 +169,7 @@ public:
 	EAcNativeGameplayResult RequestTrade(const FAcNativeTradeCommand& Command);
 	EAcNativeGameplayResult RequestInventory(const AcCore::FInventoryIntent& Intent, uint64 RequestId);
 	bool TakeInventoryResult(FAcNativeInventoryResult& Out);
-	EAcNativeGameplayResult RequestAppraise(uint32 ObjectId, bool bBackground = false);
+	EAcNativeGameplayResult RequestAppraise(uint32 ObjectId, bool bBackground = false, bool bHoldAdminTarget = false);
 	double GetLastPlayerCommandSeconds() const;
 	double GetLastAdminTargetSeconds() const;
 	bool CopyContracts(uint32& InOutRevision, FAcNativeContracts& Out) const;
@@ -218,6 +218,10 @@ public:
 		SeparationTolerance.store(Tuning.Tolerance);
 	}
 	void SetArrivalSlideScale(float Scale) { ArrivalSlideScale.store(Scale); }
+	void SetCompassRadarRange(float Meters) { CompassRadarRange.store(Meters); }
+	// #8743: build the nearby list with the next world frame; CopyNearby takes it once it changed.
+	void RequestNearby() { bNearbyRequested.store(true); }
+	bool CopyNearby(uint32& InOutSerial, TArray<FAcNativeNearbyObject>& Out) const;
 	void SetAutoTargetOptions(bool bEarly, bool bNearestMelee, bool bClosestMissile)
 	{
 		bEarlyAutoTarget.store(bEarly);
@@ -368,7 +372,7 @@ private:
 	void PumpDecalPreWorld();
 	AcDecal::EResult EnterDecalCharacter(const AcDecal::FRequest& Request);
 	// Typed lines go to the Decal plugins first; an uneaten line then takes the normal path.
-	EAcNativeGameplayResult SubmitChatCommand(const FString& Command, uint32 RecipientId = 0);
+	EAcNativeGameplayResult SubmitChatCommand(const FString& Command, uint32 RecipientId = 0, bool bFromPlugin = false);
 	// #8433: a tell naming the selected non-player object goes to its IID (UpdateMutex).
 	void ResolveSelectedTellLocked(FAcNativeChatCommand& InOutCommand) const;
 	bool IsRangedSpeechHeardLocked(const FAcNativeGameplayText& Text) const;
@@ -427,7 +431,7 @@ private:
 	// A plugin's LF-separated lines, shown locally in both chat views and never sent.
 	AcDecal::EResult ShowDecalText(uint32 Color, uint32 Window, uint32 Flags, const FString& Text);
 	// A plugin's command line no plugin ate, handled as a typed line and not offered to the plugins again.
-	AcDecal::EResult RunDecalCommand(const FString& Line);
+	AcDecal::EResult RunDecalCommand(const FString& Line, bool bFromPlugin = true);
 	void HandleDecalRequest(double Now);
 	// RynthLink (AcNativeSessionRynth.cpp): the connection's pump, and the typed lines Rynth registered.
 	void OpenRynthLink();
@@ -808,6 +812,12 @@ private:
 	std::atomic<float> SeparationTolerance{AcCore::FCreatureSeparationTuning{}.Tolerance};
 	// ADR 0060 Firm Melee Stops, from the game thread; read where the player's movement advances.
 	std::atomic<float> ArrivalSlideScale{1.0f};
+	/** #8743: the Compass's zoomed-out radius (0: the game's own range); the radar frame adds its far contacts. */
+	std::atomic<float> CompassRadarRange{0.0f};
+	/** #8743: Find Target's nearby list, built from a world frame while asked for (AcNativeNearby.h). */
+	mutable std::atomic<bool> bNearbyRequested{false};
+	mutable TArray<FAcNativeNearbyObject> NearbySnapshot; // UpdateMutex
+	mutable uint32 NearbySerial = 0; // UpdateMutex
 	std::atomic<uint32> RequestedCharacter{0};
 	std::atomic<uint32> LastActionSequence{0};
 	mutable FCriticalSection UpdateMutex;

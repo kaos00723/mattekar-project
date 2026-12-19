@@ -13,6 +13,7 @@ class UAcSetupLightService;
 class UPointLightComponent;
 class UStaticMeshComponent;
 struct FAcEnvCell;
+struct FMattekarRenditionFamilyStatus;
 
 /**
  * One lit prefab light slot (#2927), owned by a room cell's shell actor so it streams out with the
@@ -52,13 +53,31 @@ public:
 
 private:
 	friend class FAcPrefabLightSlotChainTest;
+	friend class FAcPrefabLightSlotHoldingGateTest;
+
+	/** What a light slot is waiting for, given the state that keeps it dark. */
+	struct FHoldState
+	{
+		bool bBuilt = false;
+		bool bBuildFailed = false;
+		// Remastered World Art is requested and available, so the slot should show.
+		bool bRemasteredWanted = false;
+		bool bEffectiveRemastered = false;
+		bool bOwnerHidden = false;
+		bool bAnchorDrawn = false;
+		bool bWallMissing = false;
+	};
+	/** The gate keeping a slot dark although Remastered World Art is requested; null when nothing holds it (#8625). */
+	static const TCHAR* HoldingGate(const FHoldState& State);
+	/** Count how long the slot has been held dark and warn once past the limit, naming the gate. */
+	void ReportHold(float DeltaTime, const FMattekarRenditionFamilyStatus* WorldArt);
+
 	bool TryBuild();
 	bool BuildWallTorch(UStaticMeshComponent& Anchor);
 	bool BuildFixture(UStaticMeshComponent& Anchor);
 	void Present(bool bEnabled);
 	void UpdateMineral(bool bEnabled);
 	void MakeGhost(UStaticMeshComponent& Mesh);
-	bool IsRemastered() const;
 
 	FString SlotId;
 	EAcLightSlotKind Kind = EAcLightSlotKind::WallTorch;
@@ -67,6 +86,7 @@ private:
 	bool bRock = false;
 	bool bStoryTorch = false;
 	bool bChamberQuartz = false;
+	bool bRecessedQuartz = false;
 	bool bCeilingQuartz = false;
 	bool bCoolQuartz = false;
 	float MineralIntensity = 100.f;
@@ -82,6 +102,8 @@ private:
 	bool bFailed = false;
 	bool bPresented = false;
 	float BuildRetrySeconds = 0.0f;
+	float HeldSeconds = 0.0f;
+	bool bHoldReported = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> AnchorMesh = nullptr;

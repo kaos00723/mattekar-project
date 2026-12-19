@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "AcCore/AcDatContainer.h"
 #include "AcCore/AcDatOverlay.h"
@@ -59,28 +60,28 @@ static bool DecodeStreamedEnvCell(uint32 Id, const std::vector<uint8>& Bytes, FA
 
 void UAcWorldStreamer::SetWorldDatEnvCell(uint32 Id, TOptional<FAcEnvCell> Cell)
 {
-	DatRooms.Remove(Id);
+	State().DatRooms.Remove(Id);
 	const uint32 Block = Id >> 16;
 	const uint16 Index = static_cast<uint16>(Id);
-	if (TArray<uint16>* Buildings = BuildingCellsByBlock.Find(Block))
+	if (TArray<uint16>* Buildings = State().BuildingCellsByBlock.Find(Block))
 	{
 		Buildings->Remove(Index);
 		if (Buildings->IsEmpty())
 		{
-			BuildingCellsByBlock.Remove(Block);
+			State().BuildingCellsByBlock.Remove(Block);
 		}
 	}
 	if (Cell.IsSet())
 	{
 		if (Cell->bSeenOutside)
 		{
-			BuildingCellsByBlock.FindOrAdd(Block).Add(Index);
+			State().BuildingCellsByBlock.FindOrAdd(Block).Add(Index);
 		}
-		EnvCellsByCell.Add(Id, MoveTemp(Cell.GetValue()));
+		State().EnvCellsByCell.Add(Id, MoveTemp(Cell.GetValue()));
 	}
 	else
 	{
-		EnvCellsByCell.Remove(Id);
+		State().EnvCellsByCell.Remove(Id);
 	}
 	RetireWorldDatEnvCellPresentation(Id);
 }
@@ -89,22 +90,22 @@ void UAcWorldStreamer::RetireWorldDatEnvCellPresentation(uint32 Id)
 {
 	CancelPendingEnvCell(Id);
 	TArray<TWeakObjectPtr<AActor>> Actors;
-	if (EnvCellActors.RemoveAndCopyValue(Id, Actors))
+	if (State().EnvCellActors.RemoveAndCopyValue(Id, Actors))
 	{
 		for (TWeakObjectPtr<AActor>& Weak : Actors)
 		{
-			ShellSpawnTransforms.Remove(Weak);
+			State().ShellSpawnTransforms.Remove(Weak);
 			if (AActor* Actor = Weak.Get())
 			{
 				RetireActor(*Actor);
 			}
 		}
 	}
-	EnvCellSetupMeshGenerations.Remove(Id);
-	EnvCellContextualMeshGenerations.Remove(Id);
-	EnvCellContainedStatics.Remove(Id);
-	EnvCellRoomOverlap.Forget(Id); // the record changed: its room is measured again when it builds
-	StreamSteadyKey = {};
+	State().EnvCellSetupMeshGenerations.Remove(Id);
+	State().EnvCellContextualMeshGenerations.Remove(Id);
+	State().EnvCellContainedStatics.Remove(Id);
+	State().EnvCellRoomOverlap.Forget(Id); // the record changed: its room is measured again when it builds
+	State().StreamSteadyKey = {};
 }
 
 void UAcWorldStreamer::ApplyWorldDatEnvCell(uint32 Id)
@@ -125,59 +126,59 @@ void UAcWorldStreamer::ApplyWorldDatEnvCell(uint32 Id)
 		}
 		// The export's shape tables (portal planes, floor patches, arches) key on the shape, so a
 		// patched cell that keeps an exported shape draws and collides like the exported one.
-		EnvCellPortals.FillStreamedCellShape(Decoded);
+		State().EnvCellPortals.FillStreamedCellShape(Decoded);
 		NewCell.Emplace(MoveTemp(Decoded));
 	}
-	if (!OverriddenEnvCells.Contains(Id))
+	if (!State().OverriddenEnvCells.Contains(Id))
 	{
-		TOptional<FAcEnvCell>& Original = OverriddenEnvCells.Add(Id);
-		if (const FAcEnvCell* Cell = EnvCellsByCell.Find(Id))
+		TOptional<FAcEnvCell>& Original = State().OverriddenEnvCells.Add(Id);
+		if (const FAcEnvCell* Cell = State().EnvCellsByCell.Find(Id))
 		{
 			Original.Emplace(*Cell);
 		}
 	}
 	SetWorldDatEnvCell(Id, MoveTemp(NewCell));
-	++DatRoomGeometryRevision;
+	++State().DatRoomGeometryRevision;
 }
 
 void UAcWorldStreamer::RestoreWorldDatEnvCells()
 {
-	for (TPair<uint32, TOptional<FAcEnvCell>>& Entry : OverriddenEnvCells)
+	for (TPair<uint32, TOptional<FAcEnvCell>>& Entry : State().OverriddenEnvCells)
 	{
 		SetWorldDatEnvCell(Entry.Key, MoveTemp(Entry.Value));
 	}
-	OverriddenEnvCells.Reset();
+	State().OverriddenEnvCells.Reset();
 	InvalidateDatRooms();
 }
 
 void UAcWorldStreamer::InvalidateDatRooms()
 {
-	for (const TPair<uint32, TSharedPtr<FAcDatMesh>>& Room : DatRooms)
+	for (const TPair<uint32, TSharedPtr<FAcDatMesh>>& Room : State().DatRooms)
 	{
 		RetireWorldDatEnvCellPresentation(Room.Key);
 	}
-	DatRooms.Reset();
-	DatRoomEnvironments.Reset();
-	PendingDungeonMapStart = 0;
-	++DatRoomGeometryRevision;
+	State().DatRooms.Reset();
+	State().DatRoomEnvironments.Reset();
+	State().PendingDungeonMapStart = 0;
+	++State().DatRoomGeometryRevision;
 }
 
 void UAcWorldStreamer::RefreshDatRoomPortalOverlay()
 {
 	constexpr AcCore::EDatOverlayFile File = AcCore::EDatOverlayFile::Portal;
-	if (AcCore::GetDatOverlayGeneration(File) == DatRoomPortalOverlayGeneration)
+	if (AcCore::GetDatOverlayGeneration(File) == State().DatRoomPortalOverlayGeneration)
 	{
 		return;
 	}
-	const AcCore::FDatOverlayChanges Changes = AcCore::CollectDatOverlayChanges(File, DatRoomPortalOverlayGeneration);
-	DatRoomPortalOverlayGeneration = Changes.Generation;
+	const AcCore::FDatOverlayChanges Changes = AcCore::CollectDatOverlayChanges(File, State().DatRoomPortalOverlayGeneration);
+	State().DatRoomPortalOverlayGeneration = Changes.Generation;
 	if (Changes.bReset || !Changes.Ids.empty())
 	{
 		// Shapes and materials can share images and palettes across rooms. Reopen the
 		// fallback inputs on a portal patch, including previous dependency misses.
 		InvalidateDatRooms();
 		InvalidateDatOutdoorMeshes();
-		SharedBuildingChecks.Reset();
+		State().SharedBuildingChecks.Reset();
 	}
 	if (Changes.bReset || std::find(Changes.Ids.begin(), Changes.Ids.end(), 0x13000000u) != Changes.Ids.end())
 	{
@@ -189,28 +190,28 @@ void UAcWorldStreamer::RefreshWorldDatOverlay()
 {
 	if (!AcCore::AreWorldDatRequestsEnabled())
 	{
-		if (WorldDatOverlayGeneration)
+		if (State().WorldDatOverlayGeneration)
 		{
 			RestoreWorldDatEnvCells();
-			WorldDatOverlayGeneration = 0;
-			DatRoomPortalOverlayGeneration = 0;
+			State().WorldDatOverlayGeneration = 0;
+			State().DatRoomPortalOverlayGeneration = 0;
 			ResetDatOutdoors();
 		}
 		return;
 	}
 	RefreshDatRoomPortalOverlay();
-	if (AcCore::GetDatOverlayGeneration(AcCore::EDatOverlayFile::Cell) == WorldDatOverlayGeneration)
+	if (AcCore::GetDatOverlayGeneration(AcCore::EDatOverlayFile::Cell) == State().WorldDatOverlayGeneration)
 	{
 		return;
 	}
 	const AcCore::FDatOverlayChanges Changes =
-		AcCore::CollectDatOverlayChanges(AcCore::EDatOverlayFile::Cell, WorldDatOverlayGeneration);
-	WorldDatOverlayGeneration = Changes.Generation;
+		AcCore::CollectDatOverlayChanges(AcCore::EDatOverlayFile::Cell, State().WorldDatOverlayGeneration);
+	State().WorldDatOverlayGeneration = Changes.Generation;
 	RefreshDatOutdoorOverlay(Changes);
 	if (Changes.bReset)
 	{
 		RestoreWorldDatEnvCells();
-		for (uint32 Block : LoadedEnvCellBlocks)
+		for (uint32 Block : State().LoadedEnvCellBlocks)
 		{
 			for (uint32 Id : AcCore::GetWorldDatOverlayIds(Block << 16))
 			{
@@ -221,7 +222,7 @@ void UAcWorldStreamer::RefreshWorldDatOverlay()
 	}
 	for (uint32 Id : Changes.Ids)
 	{
-		if (LoadedEnvCellBlocks.Contains(Id >> 16))
+		if (State().LoadedEnvCellBlocks.Contains(Id >> 16))
 		{
 			ApplyWorldDatEnvCell(Id);
 		}
@@ -241,7 +242,7 @@ bool UAcWorldStreamer::ReadEnvCellBlockWithSidecars(uint32 LandblockWord, TMap<u
 	{
 		OutCells.Add((LandblockWord << 16) | Cell.Key, MoveTemp(Cell.Value));
 	}
-	EnvCellPortals.FillBlock(LandblockWord, OutCells);
+	State().EnvCellPortals.FillBlock(LandblockWord, OutCells);
 	return true;
 }
 
@@ -249,7 +250,7 @@ bool UAcWorldStreamer::SnapshotEnvCellBlock(uint32 LandblockWord, TArray<TPair<u
 {
 	OutCells.Reset();
 	TMap<uint32, FAcEnvCell> ByCell;
-	if (!EnvCellsBin.IsBacked() || !ReadEnvCellBlockWithSidecars(LandblockWord, ByCell))
+	if (!State().EnvCellsBin.IsBacked() || !ReadEnvCellBlockWithSidecars(LandblockWord, ByCell))
 	{
 		return false;
 	}
@@ -270,11 +271,11 @@ const FString* UAcWorldStreamer::FindWorldDatDirectory() const
 
 const FAcEnvCell* UAcWorldStreamer::FindOrLoadNativeRoomCell(uint32 Id)
 {
-	if (const FAcEnvCell* Cell = EnvCellsByCell.Find(Id))
+	if (const FAcEnvCell* Cell = State().EnvCellsByCell.Find(Id))
 	{
 		return Cell;
 	}
-	if (!WorldDatOverlayGeneration || !IsEnvCellRecord(Id) || OverriddenEnvCells.Contains(Id) ||
+	if (!State().WorldDatOverlayGeneration || !IsEnvCellRecord(Id) || State().OverriddenEnvCells.Contains(Id) ||
 		AcCore::GetWorldDatRequest(Id) == AcCore::EWorldDatRequest::Pending)
 	{
 		return nullptr;
@@ -289,21 +290,21 @@ const FAcEnvCell* UAcWorldStreamer::FindOrLoadNativeRoomCell(uint32 Id)
 	{
 		return nullptr;
 	}
-	EnvCellPortals.FillStreamedCellShape(Cell);
-	OverriddenEnvCells.Add(Id);
+	State().EnvCellPortals.FillStreamedCellShape(Cell);
+	State().OverriddenEnvCells.Add(Id);
 	SetWorldDatEnvCell(Id, MoveTemp(Cell));
-	return EnvCellsByCell.Find(Id);
+	return State().EnvCellsByCell.Find(Id);
 }
 
 bool UAcWorldStreamer::RequiresDatRoom(uint32 Id, const FAcEnvCell& Cell) const
 {
-	if (!WorldDatOverlayGeneration || !Assets)
+	if (!State().WorldDatOverlayGeneration || !Assets)
 	{
 		return false;
 	}
 	// Base room coverage comes from the local export. Server world sets carry the Remastered
 	// biome fields; they do not vouch for the local EnvCell or its geometry.
-	const bool bServerCell = OverriddenEnvCells.Contains(Id);
+	const bool bServerCell = State().OverriddenEnvCells.Contains(Id);
 	bool bEnvironmentPatched = false;
 	if (bServerCell)
 	{
@@ -330,18 +331,18 @@ bool UAcWorldStreamer::RequiresDatRoom(uint32 Id, const FAcEnvCell& Cell) const
 const AcCore::FDatCellStruct* UAcWorldStreamer::FindDatRoomShape(uint32 ShapeKey)
 {
 	const uint32 EnvironmentId = 0x0D000000u | (ShapeKey >> 16);
-	if (!DatRoomEnvironments.Contains(EnvironmentId))
+	if (!State().DatRoomEnvironments.Contains(EnvironmentId))
 	{
-		if (DatRoomEnvironments.Num() >= 24)
+		if (State().DatRoomEnvironments.Num() >= 24)
 		{
-			DatRoomEnvironments.Reset();
+			State().DatRoomEnvironments.Reset();
 		}
 		const FString* Directory = FindWorldDatDirectory();
 		if (!Directory || Directory->IsEmpty())
 		{
 			return nullptr;
 		}
-		TSharedPtr<AcCore::FDatEnvironment>& Environment = DatRoomEnvironments.Add(EnvironmentId);
+		TSharedPtr<AcCore::FDatEnvironment>& Environment = State().DatRoomEnvironments.Add(EnvironmentId);
 		std::vector<uint8> Bytes;
 		if (AcDatRoom::ReadPortalRecord(
 			std::filesystem::path(*(*Directory / TEXT("client_portal.dat"))), EnvironmentId, Bytes))
@@ -353,7 +354,7 @@ const AcCore::FDatCellStruct* UAcWorldStreamer::FindDatRoomShape(uint32 ShapeKey
 			}
 		}
 	}
-	const TSharedPtr<AcCore::FDatEnvironment>& Environment = DatRoomEnvironments.FindChecked(EnvironmentId);
+	const TSharedPtr<AcCore::FDatEnvironment>& Environment = State().DatRoomEnvironments.FindChecked(EnvironmentId);
 	if (!Environment)
 	{
 		return nullptr;
@@ -364,7 +365,7 @@ const AcCore::FDatCellStruct* UAcWorldStreamer::FindDatRoomShape(uint32 ShapeKey
 
 const FAcDatMesh* UAcWorldStreamer::ResolveDatRoom(uint32 Id, const FAcEnvCell& Cell)
 {
-	if (const TSharedPtr<FAcDatMesh>* Room = DatRooms.Find(Id))
+	if (const TSharedPtr<FAcDatMesh>* Room = State().DatRooms.Find(Id))
 	{
 		return Room->Get();
 	}
@@ -386,7 +387,7 @@ const FAcDatMesh* UAcWorldStreamer::ResolveDatRoom(uint32 Id, const FAcEnvCell& 
 		AcDatRoom::FillGeometry(*Shape, DrawCell, &Geometry);
 		Room->Build(*this, std::filesystem::path(*(*Directory / TEXT("client_portal.dat"))), Geometry, Id);
 	}
-	return DatRooms.Add(Id, MoveTemp(Room)).Get();
+	return State().DatRooms.Add(Id, MoveTemp(Room)).Get();
 }
 
 bool UAcWorldStreamer::SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 StartCell,
@@ -397,7 +398,7 @@ bool UAcWorldStreamer::SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 Sta
 	const uint32 Block = LandblockWord << 16;
 	const uint32 Start = Block | StartCell;
 	const uint64 Generation = AcCore::GetDatOverlayGeneration(AcCore::EDatOverlayFile::Cell);
-	if (PendingDungeonMapStart == Start && PendingDungeonMapGeneration == Generation)
+	if (State().PendingDungeonMapStart == Start && State().PendingDungeonMapGeneration == Generation)
 	{
 		bOutPending = true;
 		return false;
@@ -417,7 +418,7 @@ bool UAcWorldStreamer::SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 Sta
 		}
 		Visited.Add(Id);
 		FAcEnvCell Decoded;
-		const FAcEnvCell* Cell = EnvCellsByCell.Find(Id);
+		const FAcEnvCell* Cell = State().EnvCellsByCell.Find(Id);
 		if (!Cell && AcCore::GetWorldDatRequest(Id) == AcCore::EWorldDatRequest::Pending)
 		{
 			bOutPending = true;
@@ -432,7 +433,7 @@ bool UAcWorldStreamer::SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 Sta
 			{
 				if (DecodeStreamedEnvCell(Id, Bytes, Decoded))
 				{
-					EnvCellPortals.FillStreamedCellShape(Decoded);
+					State().EnvCellPortals.FillStreamedCellShape(Decoded);
 					Cell = &Decoded;
 				}
 			}
@@ -462,15 +463,15 @@ bool UAcWorldStreamer::SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 Sta
 			}
 		}
 	}
-	if (const TArray<uint16>* Buildings = BuildingCellsByBlock.Find(LandblockWord); Buildings && !Buildings->IsEmpty())
+	if (const TArray<uint16>* Buildings = State().BuildingCellsByBlock.Find(LandblockWord); Buildings && !Buildings->IsEmpty())
 	{
 		const uint32 Building = Block | (*Buildings)[0];
 		if (!Visited.Contains(Building))
 		{
-			OutCells.Emplace(Building, EnvCellsByCell.FindChecked(Building));
+			OutCells.Emplace(Building, State().EnvCellsByCell.FindChecked(Building));
 		}
 	}
-	PendingDungeonMapStart = bOutPending ? Start : 0;
-	PendingDungeonMapGeneration = Generation;
+	State().PendingDungeonMapStart = bOutPending ? Start : 0;
+	State().PendingDungeonMapGeneration = Generation;
 	return !bOutPending && !OutCells.IsEmpty();
 }

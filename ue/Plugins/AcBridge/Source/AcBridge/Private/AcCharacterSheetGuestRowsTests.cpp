@@ -150,7 +150,7 @@ bool FAcCharacterSheetGuestRowsTest::RunTest(const FString& Parameters)
 		FString(TEXT("Ander:Guest(selected), Bree:Guest and storage")));
 	TestTrue(TEXT("Remove guest is on for the selected guest"), Remove->GetIsEnabled());
 	TestEqual(TEXT("a guest without storage: the toggle allows it"), Storage->GetLabel().ToString(),
-		FString(TEXT("Allow storage")));
+		FString(TEXT("Allow Storage")));
 	TestTrue(TEXT("and is on"), Storage->GetIsEnabled());
 	TestTrue(TEXT("and so is Boot guest"), Boot->GetIsEnabled());
 	Click(*Sheet, TEXT("CharacterGuestRemove"));
@@ -164,7 +164,7 @@ bool FAcCharacterSheetGuestRowsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a second click moves the selection"), ShownGuests(*Sheet),
 		FString(TEXT("Ander:Guest, Bree:Guest and storage(selected)")));
 	TestEqual(TEXT("a guest with storage: the toggle removes it"), Storage->GetLabel().ToString(),
-		FString(TEXT("Remove storage access")));
+		FString(TEXT("Remove Storage Access")));
 	Click(*Sheet, TEXT("CharacterGuestStorage"));
 	TestEqual(TEXT("which is sent for Bree"), FString::Join(Sent, TEXT("; ")), FString(TEXT("remove storage Bree")));
 	Sent.Reset();
@@ -176,7 +176,7 @@ bool FAcCharacterSheetGuestRowsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the selection survives a rebuild"), ShownGuests(*Sheet),
 		FString(TEXT("Aaron:Guest, Ander:Guest, Bree:Guest(selected)")));
 	TestEqual(TEXT("the toggle's label follows her access"), Storage->GetLabel().ToString(),
-		FString(TEXT("Allow storage")));
+		FString(TEXT("Allow Storage")));
 	Click(*Sheet, TEXT("CharacterGuestRemove"));
 	TestEqual(TEXT("and still acts on her"), FString::Join(Sent, TEXT("; ")), FString(TEXT("remove Bree")));
 	Sent.Reset();

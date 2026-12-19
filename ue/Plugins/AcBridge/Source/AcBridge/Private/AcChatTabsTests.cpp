@@ -349,7 +349,7 @@ bool FAcChatFiltersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("screen alone"), AcChatTabs::ToggleKind({}, EAcChatKind::Screen, true), TArray<FString>{TEXT("screen")});
 	// Review 14 (C10): the filter menu spells it the American way; the saved key stays screen.
 	TestEqual(TEXT("the filter reads Center-screen messages"), AcChatTabs::LabelFor(EAcChatKind::Screen).ToString(),
-		FString(TEXT("Center-screen messages")));
+		FString(TEXT("Center-Screen Messages")));
 	TestEqual(TEXT("its key is still screen"), FString(AcChatTabs::KeyFor(EAcChatKind::Screen)), FString(TEXT("screen")));
 	TestFalse(TEXT("a screen-only tab shows no chat (no entry)"), AcChatTabs::SelectsAnyChat({TEXT("screen")}));
 	const TArray<FString> Unchanged{TEXT("CHAT"), TEXT("chat.tell")};

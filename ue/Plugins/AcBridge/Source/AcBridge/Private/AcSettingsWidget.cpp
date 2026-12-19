@@ -142,6 +142,7 @@ void UAcSettingsWidget::NativeConstruct()
 	UAcHudPanel::RegisterHudPointerBlocker(this);
 	ApplyScrollBarTheme();
 	ApplyFooterSpacing();
+	ApplyHeaderRuleTheme();
 	AcSettingsWidgetPrivate::RefreshHeadingTexts();
 	// #2468: a rebuilt Slate tree has a new scroll bar, which keeps its room again.
 	ApplyRowWrapWidths();
@@ -151,6 +152,7 @@ void UAcSettingsWidget::NativeConstruct()
 		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
 		{
 			ApplyFooterSpacing();
+			ApplyHeaderRuleTheme();
 			AcSettingsWidgetPrivate::RefreshHeadingTexts();
 			if (ApplyScrollBarTheme())
 			{

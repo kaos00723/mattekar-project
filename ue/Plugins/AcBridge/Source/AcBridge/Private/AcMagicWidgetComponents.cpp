@@ -57,7 +57,7 @@ UWidget* UAcMagicWidget::BuildComponentsPage()
 	ComponentFilterStrip->SetStyle(EAcUiTabStripStyle::Segmented);
 	ComponentFilterStrip->SetLabels({
 		NSLOCTEXT("MattekarMagic", "ComponentFilterAll", "All"),
-		NSLOCTEXT("MattekarMagic", "ComponentFilterCarried", "In inventory"),
+		NSLOCTEXT("MattekarMagic", "ComponentFilterCarried", "In Inventory"),
 		NSLOCTEXT("MattekarMagic", "ComponentFilterDesired", "Desired")});
 	ComponentFilterStrip->SetSelectedIndex(ComponentFilter);
 	ComponentFilterStrip->OnTabSelected.AddUniqueDynamic(this, &UAcMagicWidget::HandleComponentFilterSelected);
@@ -68,11 +68,11 @@ UWidget* UAcMagicWidget::BuildComponentsPage()
 	ViewRow->AddChildToHorizontalBox(Tree.ConstructWidget<USpacer>(USpacer::StaticClass(), TEXT("MagicComponentViewGap")))
 		->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ComponentSortDropdown = Tree.ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("MagicComponentSort"));
-	ComponentSortDropdown->SetAccessibleLabel(NSLOCTEXT("MattekarMagic", "ComponentSortLabel", "Sort components"));
+	ComponentSortDropdown->SetAccessibleLabel(NSLOCTEXT("MattekarMagic", "ComponentSortLabel", "Sort Components"));
 	ComponentSortDropdown->SetOptions({
-		{GAcComponentSortKeys[0], NSLOCTEXT("MattekarMagic", "ComponentSortName", "By name")},
-		{GAcComponentSortKeys[1], NSLOCTEXT("MattekarMagic", "ComponentSortCarried", "Most carried")},
-		{GAcComponentSortKeys[2], NSLOCTEXT("MattekarMagic", "ComponentSortDesired", "Most desired")}});
+		{GAcComponentSortKeys[0], NSLOCTEXT("MattekarMagic", "ComponentSortName", "By Name")},
+		{GAcComponentSortKeys[1], NSLOCTEXT("MattekarMagic", "ComponentSortCarried", "Most Carried")},
+		{GAcComponentSortKeys[2], NSLOCTEXT("MattekarMagic", "ComponentSortDesired", "Most Desired")}});
 	ComponentSortDropdown->SetSelectedKey(GAcComponentSortKeys[ComponentSort]);
 	ComponentSortDropdown->OnDropdownKeyChanged().AddUObject(this, &UAcMagicWidget::HandleComponentSortChanged);
 	if (UHorizontalBoxSlot* SortSlot = ViewRow->AddChildToHorizontalBox(ComponentSortDropdown))
@@ -111,10 +111,10 @@ UWidget* UAcMagicWidget::BuildComponentsPage()
 	UHorizontalBox* EditRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MagicComponentEdit"));
 	ComponentLevel = Tree.ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("MagicComponentLevel"));
 	ComponentLevel->SetRole(EAcUiTextFieldRole::Numeric);
-	ComponentLevel->SetPlaceholder(NSLOCTEXT("MattekarMagic", "ComponentLevelPlaceholder", "Desired amount"));
+	ComponentLevel->SetPlaceholder(NSLOCTEXT("MattekarMagic", "ComponentLevelPlaceholder", "Desired Amount"));
 	EditRow->AddChildToHorizontalBox(ComponentLevel)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ComponentApply = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MagicComponentApply"));
-	ComponentApply->SetLabel(NSLOCTEXT("MattekarMagic", "ComponentApply", "Set amount"));
+	ComponentApply->SetLabel(NSLOCTEXT("MattekarMagic", "ComponentApply", "Set Amount"));
 	ComponentApply->OnClicked.AddUniqueDynamic(this, &UAcMagicWidget::HandleComponentApply);
 	EditRow->AddChildToHorizontalBox(ComponentApply);
 	if (UVerticalBoxSlot* EditSlot = Page->AddChildToVerticalBox(EditRow))
@@ -210,14 +210,14 @@ void UAcMagicWidget::RefreshComponentsPage()
 		{
 			ComponentState->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarMagic", "NoCarriedComponentsTitle",
 				"You aren't carrying any spell components"), FText::GetEmpty());
-			ComponentState->SetAction(NSLOCTEXT("MattekarMagic", "ShowAllComponents", "Show all components"), ShowAll);
+			ComponentState->SetAction(NSLOCTEXT("MattekarMagic", "ShowAllComponents", "Show All Components"), ShowAll);
 		}
 		else
 		{
 			ComponentState->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarMagic", "NoDesiredComponentsTitle",
 				"No component has a desired amount"), NSLOCTEXT("MattekarMagic", "NoDesiredComponentsDetail",
 				"Select a component under All and set the amount you want to keep."));
-			ComponentState->SetAction(NSLOCTEXT("MattekarMagic", "ShowAllComponents", "Show all components"), ShowAll);
+			ComponentState->SetAction(NSLOCTEXT("MattekarMagic", "ShowAllComponents", "Show All Components"), ShowAll);
 		}
 	}
 	ComponentState->SetVisibility(Shown.IsEmpty() ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);

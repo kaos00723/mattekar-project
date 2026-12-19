@@ -86,7 +86,8 @@ bool FAcCharacterSheetPagesKeptTest::RunTest(const FString& Parameters)
 	// Every other tab, then Skills again: the page shows as it was left, refreshed by nothing.
 	const uint64 Refreshes = Sheet->GetContentRebuildCount();
 	for (const EAcCharacterSheetTab Tab : {EAcCharacterSheetTab::Attributes,
-		EAcCharacterSheetTab::Augmentations, EAcCharacterSheetTab::Titles, EAcCharacterSheetTab::Property})
+		EAcCharacterSheetTab::Augmentations, EAcCharacterSheetTab::Titles, EAcCharacterSheetTab::Property,
+		EAcCharacterSheetTab::Information, EAcCharacterSheetTab::Cantrips, EAcCharacterSheetTab::Luminance})
 	{
 		ClickTab(Tab);
 		Paint();
@@ -96,7 +97,7 @@ bool FAcCharacterSheetPagesKeptTest::RunTest(const FString& Parameters)
 	ClickTab(EAcCharacterSheetTab::Skills);
 	Paint();
 	TestEqual(TEXT("a tab shown again is not refreshed"), Sheet->GetContentRebuildCount(), OthersBuilt);
-	TestTrue(TEXT("each tab not yet shown was built once (Attributes was, on open)"), OthersBuilt == Refreshes + 3);
+	TestTrue(TEXT("each tab not yet shown was built once (Attributes was, on open)"), OthersBuilt == Refreshes + 6);
 	ExpectKept(TEXT("Skills shown again"));
 	TestTrue(TEXT("only the shown page is visible"), Access::Content(*Sheet)->IsVisible() &&
 		ArcaneLoreSlate->GetVisibility().IsVisible());

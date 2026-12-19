@@ -132,6 +132,7 @@ private:
 	void Finish(EAcFeedbackSendResult Result, bool bReachedServer);
 	void LoadHistory();
 	void SaveHistory() const;
+	static void CommitSettings();
 	void RememberContact(const FString& Contact);
 	void TakeScreenshot(UWorld& World);
 	/** A world torn down takes the window shown in it along (PIE's end, a travel). */

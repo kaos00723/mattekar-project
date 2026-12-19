@@ -8,6 +8,8 @@
 class SBox;
 class UMaterialInterface;
 class UTexture2D;
+struct FAcUiHoverCardData;
+struct FAcUiHoverCardHotRows;
 struct FSlateBrush;
 
 /** What a line of a rich tooltip is (UAcUiRichTooltip), which decides its face and colour. */
@@ -158,6 +160,12 @@ struct ACBRIDGE_API FAcUiRichTooltipContent
 	 */
 	float ColumnMeasure = 0.0f;
 
+	/**
+	 * C++ only (#8689): structured hover-card data for themes that enable hoverCardLayout.
+	 * When set, UAcUiRichTooltip renders the structured card instead of Lines.
+	 */
+	TSharedPtr<const FAcUiHoverCardData> HoverCard;
+
 	/** ColorToken: the title's theme colour (FAcUiRichTooltipLine::ColorToken); None is color.text. */
 	FAcUiRichTooltipContent& AddTitle(const FText& Text, FName ColorToken = NAME_None);
 	FAcUiRichTooltipContent& AddSubtitle(const FText& Text);
@@ -176,17 +184,14 @@ struct ACBRIDGE_API FAcUiRichTooltipContent
 	 */
 	FAcUiRichTooltipContent& AddColumnBreak();
 
-	bool IsEmpty() const { return Lines.IsEmpty(); }
+	bool IsEmpty() const;
 	/**
 	 * The words, a line each ("Label: Value" for a row, the label alone when it has no value), for
 	 * tooling and plain-text readers; a column break adds none.
 	 */
 	FText ToText() const;
 
-	bool operator==(const FAcUiRichTooltipContent& Other) const
-	{
-		return Lines == Other.Lines && ColumnMeasure == Other.ColumnMeasure;
-	}
+	bool operator==(const FAcUiRichTooltipContent& Other) const;
 	bool operator!=(const FAcUiRichTooltipContent& Other) const { return !(*this == Other); }
 };
 
@@ -257,6 +262,12 @@ public:
 	 */
 	static FVector2f SplitRowWidths(float Room, float LabelWidth, float ValueWidth);
 
+	/**
+	 * C++ only (#8750): the rows of the hover card shown now that a Shift-held card bands (its spell rows and its
+	 * Enchantments line), as last built; empty for rich lines or none.
+	 */
+	const FAcUiHoverCardHotRows& GetHoverCardHotRows() const;
+
 	//~ UWidget
 	virtual void SynchronizeProperties() override;
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
@@ -280,5 +291,7 @@ private:
 	float FillWidth = 0.0f;
 	/** The row icons' brushes, alive while the lines that draw them are. */
 	TArray<TSharedPtr<FSlateBrush>> IconBrushes;
+	/** #8750: the shown hover card's bandable rows (GetHoverCardHotRows). */
+	TSharedPtr<FAcUiHoverCardHotRows> HotRows;
 	FDelegateHandle PresentationRefreshHandle;
 };

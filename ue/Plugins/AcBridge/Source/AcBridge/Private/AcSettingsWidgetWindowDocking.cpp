@@ -14,7 +14,6 @@
 // applied with Apply; the window manager reads it at each drag.
 
 using AcSettingsWidgetPrivate::AddVertical;
-using AcSettingsWidgetPrivate::MakeBody;
 
 void UAcSettingsWidget::AddWindowDockingRow()
 {
@@ -23,8 +22,6 @@ void UAcSettingsWidget::AddWindowDockingRow()
 		NSLOCTEXT("MattekarSettings", "WindowDockingDescription",
 			"Loot, vendor and crafting windows move with the Inventory and dock again when dragged back to it. Off, a window you drag moves on its own."),
 		WindowDockingCheckBox), FMargin(0.0f, 8.0f));
-	WindowDockingValue = MakeBody(WidgetTree, TEXT("WindowDockingValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, WindowDockingValue);
 	if (WindowDockingCheckBox)
 	{
 		WindowDockingCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleWindowDockingChanged);
@@ -34,7 +31,6 @@ void UAcSettingsWidget::AddWindowDockingRow()
 void UAcSettingsWidget::ClearWindowDockingRowWidgets()
 {
 	WindowDockingCheckBox = nullptr;
-	WindowDockingValue = nullptr;
 }
 
 void UAcSettingsWidget::RefreshWindowDockingRow(const FMattekarLocalSettingsValues& Draft,
@@ -52,7 +48,7 @@ void UAcSettingsWidget::RefreshWindowDockingRow(const FMattekarLocalSettingsValu
 			OnOffText(Draft.bWindowDocking),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(WindowDockingValue, OnOffText(Draft.bWindowDocking), bChanged);
+	SetToggleChanged(WindowDockingCheckBox, bChanged);
 }
 
 void UAcSettingsWidget::HandleWindowDockingChanged(bool bChecked)
@@ -75,8 +71,6 @@ void UAcSettingsWidget::AddOpenInventoryWhenLootingRow()
 		NSLOCTEXT("MattekarSettings", "OpenInventoryWhenLootingDescription",
 			"Opening a corpse or chest also opens your Inventory. Off, only the loot window opens."),
 		OpenInventoryWhenLootingCheckBox), FMargin(0.0f, 8.0f));
-	OpenInventoryWhenLootingValue = MakeBody(WidgetTree, TEXT("OpenInventoryWhenLootingValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, OpenInventoryWhenLootingValue);
 	if (OpenInventoryWhenLootingCheckBox)
 	{
 		OpenInventoryWhenLootingCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
@@ -87,7 +81,6 @@ void UAcSettingsWidget::AddOpenInventoryWhenLootingRow()
 void UAcSettingsWidget::ClearOpenInventoryWhenLootingRowWidgets()
 {
 	OpenInventoryWhenLootingCheckBox = nullptr;
-	OpenInventoryWhenLootingValue = nullptr;
 }
 
 void UAcSettingsWidget::RefreshOpenInventoryWhenLootingRow(const FMattekarLocalSettingsValues& Draft,
@@ -105,7 +98,7 @@ void UAcSettingsWidget::RefreshOpenInventoryWhenLootingRow(const FMattekarLocalS
 			OnOffText(Draft.bOpenInventoryWhenLooting),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(OpenInventoryWhenLootingValue, OnOffText(Draft.bOpenInventoryWhenLooting), bChanged);
+	SetToggleChanged(OpenInventoryWhenLootingCheckBox, bChanged);
 }
 
 void UAcSettingsWidget::HandleOpenInventoryWhenLootingChanged(bool bChecked)

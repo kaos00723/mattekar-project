@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Util/AcAutumnGround.h"
 #include "Util/AcSeasonVegetation.h"
 #include "Util/AcSpringAridity.h"
@@ -11,28 +12,28 @@
 float UAcWorldStreamer::SpringAridityBlock(int32 BlockX, int32 BlockY) const
 {
 	using namespace AcSpringAridity;
-	if (SpringAridityBlocks.Num() != BlocksPerSide * BlocksPerSide)
+	if (State().SpringAridityBlocks.Num() != BlocksPerSide * BlocksPerSide)
 	{
-		SpringAridityBlocks.Init(-1.0f, BlocksPerSide * BlocksPerSide);
+		State().SpringAridityBlocks.Init(-1.0f, BlocksPerSide * BlocksPerSide);
 	}
-	if (SpringGroundBlocks.Num() != BlocksPerSide * BlocksPerSide)
+	if (State().SpringGroundBlocks.Num() != BlocksPerSide * BlocksPerSide)
 	{
-		SpringGroundBlocks.Init(FVector3f(-1.0f), BlocksPerSide * BlocksPerSide);
+		State().SpringGroundBlocks.Init(FVector3f(-1.0f), BlocksPerSide * BlocksPerSide);
 	}
 	const int32 Clamped = BlocksPerSide - 1;
 	const int32 X = FMath::Clamp(BlockX, 0, Clamped);
 	const int32 Y = FMath::Clamp(BlockY, 0, Clamped);
-	float& Value = SpringAridityBlocks[X * BlocksPerSide + Y];
+	float& Value = State().SpringAridityBlocks[X * BlocksPerSide + Y];
 	if (Value < 0.0f)
 	{
-		const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
+		const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
 		Value = BlockValue(X, Y, [this, Dimension](int32 GroundX, int32 GroundY)
 		{
 			if (GroundX < 0 || GroundY < 0 || GroundX >= BlocksPerSide || GroundY >= BlocksPerSide)
 			{
 				return FBlockGround{};
 			}
-			FVector3f& Counted = SpringGroundBlocks[GroundX * BlocksPerSide + GroundY];
+			FVector3f& Counted = State().SpringGroundBlocks[GroundX * BlocksPerSide + GroundY];
 			if (Counted.X < 0.0f)
 			{
 				const FAcLandblockTerrain* Terrain = FindRenderTerrain(static_cast<uint32>(GroundX << 8 | GroundY));
@@ -80,8 +81,8 @@ float UAcWorldStreamer::SampleOasisGrass(uint32 LandblockWord, const FVector& Ac
 	{
 		return 0.0f;
 	}
-	const float Meadow = AcSeasonVegetation::RootValue(Terrain->Terrain, WorldVertexDim > 1 ? WorldVertexDim : 9,
-		WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y, AcSpringMeadowType);
+	const float Meadow = AcSeasonVegetation::RootValue(Terrain->Terrain, State().WorldVertexDim > 1 ? State().WorldVertexDim : 9,
+		State().WorldCellSizeM > 0.0f ? State().WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y, AcSpringMeadowType);
 	return AcOasisGrass(Aridity, Meadow) * AcAutumnGround::OpenAt(
 		(LandblockWord >> 8) * AcSpringAridity::BlockMeters + AcLocalOrigin.X,
 		(LandblockWord & 255) * AcSpringAridity::BlockMeters + AcLocalOrigin.Y);

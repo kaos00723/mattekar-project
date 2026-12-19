@@ -104,11 +104,17 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildApproach(const FAcEnvCell&
 	return Levels;
 }
 
-void AcExcavatedPassageMesh::ApplyMouthCharts(TArray<FProcMeshSection>& Levels, TConstArrayView<FTransform> Charts)
+void AcExcavatedPassageMesh::ApplyMouthCharts(TArray<FProcMeshSection>& Levels, TConstArrayView<FTransform> Charts,
+	TConstArrayView<FTransform> Rounded)
 {
 	if (Charts.IsEmpty())
 	{
 		return;
+	}
+	TArray<bool, TInlineAllocator<4>> Arches;
+	for (const FTransform& Chart : Charts)
+	{
+		Arches.Add(Rounded.ContainsByPredicate([&](const FTransform& Join) { return Chart.Equals(Join); }));
 	}
 	for (FProcMeshSection& Level : Levels)
 	{
@@ -138,11 +144,29 @@ void AcExcavatedPassageMesh::ApplyMouthCharts(TArray<FProcMeshSection>& Levels, 
 			const FVector P = Chart.TransformPosition(Vertex.Position);
 			const double Weight = FMath::SmoothStep(35., 135., Second - Distance);
 			Vertex.UV2 = FVector2D(P.X, P.Y) / 100.;
-			Vertex.UV3 = FVector2D(P.Z / 100., Weight);
+			// The sign selects dark stone on both sides of this opening. A run
+			// can meet a different finish at its far end. Zero means no blend.
+			Vertex.UV3 = FVector2D(P.Z / 100., Arches[Nearest] ? -Weight : Weight);
 
 			// Compute the common lighting normal here, where both the opening
 			// and the cell basis are known. ShellNormal in the shader is world space.
 			const double Across = FMath::Abs(P.X);
+			if (Arches[Nearest])
+			{
+				// Roll the passage and the chamber toward one shared bevel at the rim.
+				// Above the jambs its direction follows the arch around to the soffit.
+				const double Radius = FMath::Max(Across - 191., P.Z - 322.);
+				const double Blend = Weight * Fade(0., 68., FMath::Abs(P.Y)) * Fade(3., 61., Radius) *
+					FMath::SmoothStep(0., 16., P.Z);
+				if (Blend > 0.)
+				{
+					const FVector Bevel(-P.X / 167., -.76, FMath::Min(.12, (172. - P.Z) / 139.));
+					const FVector Target = Chart.InverseTransformVectorNoScale(Bevel.GetSafeNormal());
+					Vertex.Normal = FMath::Lerp(Vertex.Normal, Target, Blend).GetSafeNormal();
+					Vertex.Tangent = FProcMeshTangent(AcEnvCellPatch::Along(Vertex.Normal), false);
+				}
+				continue;
+			}
 			const double Blend = Weight * Fade(4., 125., FMath::Abs(P.Y)) * Fade(265., 370., Across) *
 				Fade(376., 420., P.Z) * FMath::SmoothStep(0., 25., P.Z);
 			if (Blend > 0.)
@@ -516,7 +540,9 @@ static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalN
 }
 
 // Keep the same edge samples at every LOD, including opposite windings in the next cell.
-static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points, const FVector& Normal, const FTransform& Frame, uint8 SmallOpenings)
+void AcExcavatedPassageMesh::AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points,
+	double Spacing, double EdgeSpacing, TFunctionRef<FProcMeshVertex(const FVector&)> MakeVertex,
+	TConstArrayView<FVector> BoundarySamples)
 {
 	FVector Center = FVector::ZeroVector;
 	TArray<FVector> Ring;
@@ -525,7 +551,27 @@ static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVect
 		Center += Points[I];
 		const FVector& A = Points[I];
 		const FVector& B = Points[(I + 1) % Points.Num()];
-		const int32 Count = FMath::Max(1, FMath::RoundToInt(FVector::Dist(A, B) / 24.));
+		// A generated passage supplies its exact ring. Keep the wall's usual
+		// sample spacing on all other edges, including shared patch diagonals.
+		if (!BoundarySamples.IsEmpty())
+		{
+			TArray<double, TInlineAllocator<16>> Fractions;
+			const FVector Edge = B - A;
+			const double LengthSquared = Edge.SizeSquared();
+			for (const FVector& Sample : BoundarySamples)
+			{
+				const double T = FVector::DotProduct(Sample - A, Edge) / FMath::Max(.001, LengthSquared);
+				if (T > .0001 && T < .9999 && (A + Edge * T).Equals(Sample, .01)) { Fractions.Add(T); }
+			}
+			if (!Fractions.IsEmpty())
+			{
+				Ring.Add(A);
+				Fractions.Sort();
+				for (const double T : Fractions) { Ring.Add(A + Edge * T); }
+				continue;
+			}
+		}
+		const int32 Count = FMath::Max(1, FMath::RoundToInt(FVector::Dist(A, B) / EdgeSpacing));
 		for (int32 K = 0; K < Count; ++K) { Ring.Add(FMath::Lerp(A, B, static_cast<double>(K) / Count)); }
 	}
 	Center /= Points.Num();
@@ -536,12 +582,11 @@ static void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVect
 		FProcMeshSection& Section = Levels[Level];
 		const auto Add = [&](const FVector& P)
 		{
-			const FProcMeshVertex V = ChamberVertex(P, Normal, Frame, SmallOpenings);
+			const FProcMeshVertex V = MakeVertex(P);
 			Section.SectionLocalBox += V.Position;
 			return static_cast<uint32>(Section.ProcVertexBuffer.Add(V));
 		};
 		const uint32 Middle = Add(Center);
-		const double Spacing = Normal.Z > .99 ? 23. : (Normal.Z > .1 && Normal.Z < .25 ? 12. : 19.);
 		const int32 Rows = FMath::Max(1, FMath::CeilToInt(Radius / (Spacing * (1 << Level))));
 		const uint32 Count = Ring.Num();
 		for (int32 Row = 1; Row <= Rows; ++Row)
@@ -624,7 +669,11 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& 
 		}
 		if (Points.Num() < 3) { continue; }
 		const FVector Normal = Patch.Normal * FVector(1., -1., 1.);
-		AddChamberPanel(Levels, Points, Normal, Frame, SmallOpenings);
+		const double Spacing = Normal.Z > .99 ? 23. : (Normal.Z > .1 && Normal.Z < .25 ? 12. : 19.);
+		AddChamberPanel(Levels, Points, Spacing, 24., [&](const FVector& Point)
+		{
+			return ChamberVertex(Point, Normal, Frame, SmallOpenings);
+		});
 		if (Normal.Z > .1 && Normal.Z < .99)
 		{
 			AddChamberScree(Levels, Points, Normal, Frame, SmallOpenings);

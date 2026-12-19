@@ -633,6 +633,12 @@ EARTH_TUNNEL = {
     "lighting": {
         "schema": "mattekar.dungeon-light-rules.v1", "retail_lights_first": True,
         "rules": [
+            {"id": "vaulted-chamber", "selector": "vaulted_earth_chamber", "minimum": 1, "visible_lights_only": False,
+             "slots": [{"id": "vault-seam", "kind": "quartz_pocket", "location": [0, 0, 0], "yaw": 0,
+                        "covers_cm": 820, "clearance": {"min": [-90, -16, -48], "max": [90, 115, 48]}}]},
+            {"id": "dark-chamber", "selector": "dark_earth_chamber", "minimum": 1, "visible_lights_only": False,
+             "slots": [{"id": "rib-pocket", "kind": "quartz_pocket", "location": [0, 0, 0], "yaw": 0,
+                        "covers_cm": 810, "clearance": {"min": [-105, -20, -55], "max": [120, 140, 52]}}]},
             {"id": "warm-small-chamber", "selector": "small_earth_chamber", "minimum": 1, "visible_lights_only": False,
              "slots": [{"id": "honey-pocket", "kind": "quartz_pocket", "location": [-355, -523, 414], "yaw": 0,
                         "covers_cm": 620, "clearance": {"min": [-40, 0, -30], "max": [40, 65, 24]}}]},
@@ -640,6 +646,9 @@ EARTH_TUNNEL = {
              "slots": [{"id": "bank", "kind": "quartz_pocket", "location": [0, 0, 0], "yaw": 0,
                         "covers_cm": 430, "clearance": {"min": [-40, 0, -30], "max": [40, 50, 24]}}]},
             *passage_quartz_rooms("three-way", [f"0x0183000{part}" for part in range(4)],
+                                  [("quartz-pocket", "quartz_pocket", [-60, -254, 279], 0),
+                                   ("vault-pocket", "ceiling_quartz", [65, 125, 410], 32)], covers_cm=1000),
+            *passage_quartz_rooms("compact-three-way", [f"0x0181000{part}" for part in range(4)],
                                   [("quartz-pocket", "quartz_pocket", [-60, -254, 279], 0),
                                    ("vault-pocket", "ceiling_quartz", [65, 125, 410], 32)], covers_cm=1000),
             *passage_quartz_rooms("elbow", [f"0x0125000{part}" for part in range(3)],

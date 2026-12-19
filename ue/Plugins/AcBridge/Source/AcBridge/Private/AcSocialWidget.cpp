@@ -12,6 +12,7 @@
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiListRow.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiTextField.h"
 #include "Kit/AcUiWindowFrame.h"
@@ -138,6 +139,18 @@ void UAcSocialWidget::NativeConstruct()
 		if (List != nullptr)
 		{
 			KeepScrollBarRoom(*List);
+		}
+	}
+	// #8689 (F04): under ACUI a list in list_box gives up its bar's room while nothing scrolls, so a header above
+	// its list steps in by the room the bar takes. The allegiance headers scroll inside their list (#8779).
+	const TPair<UScrollBox*, UAcUiListRow*> HeadedLists[] = {
+		{Roster.Get(), FellowHeader.Get()}, {FriendsRoster.Get(), FriendHeader.Get()},
+		{SquelchRoster.Get(), SquelchHeader.Get()}};
+	for (const TPair<UScrollBox*, UAcUiListRow*>& List : HeadedLists)
+	{
+		if (List.Key && List.Value)
+		{
+			List.Value->FollowScrollBarRoom(*List.Key, true);
 		}
 	}
 	SetSocialDomain(Domain);
@@ -554,7 +567,7 @@ void UAcSocialWidget::HandleSquelchAccount()
 		AskPrompt(SquelchPrompt, AcSocialWidgetParts::SquelchAccountKey, 0, Name,
 			FText::Format(NSLOCTEXT("MattekarSocial", "SquelchAccountQuestion",
 				"Squelch every character on {0}'s account?"), FText::FromString(Name)),
-			NSLOCTEXT("MattekarSocial", "SquelchAccount", "Squelch account"), EAcUiButtonRole::Primary);
+			NSLOCTEXT("MattekarSocial", "SquelchAccount", "Squelch Account"), EAcUiButtonRole::Primary);
 	}
 }
 

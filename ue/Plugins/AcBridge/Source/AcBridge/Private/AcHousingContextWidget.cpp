@@ -996,7 +996,7 @@ TSharedRef<SWidget> UAcHousingContextWidget::RebuildWidget()
 		// What the house asks: a row per requirement under its header.
 		UAcUiListRow* Header = UAcUiListRow::MakeHeader(Tree, TEXT("HousingRequirementHeader"), RequirementColumns(),
 			{LOCTEXT("RequirementColumn", "Requirement"), LOCTEXT("PaidColumn", "Paid"),
-				LOCTEXT("OwedColumn", "Still needed")});
+				LOCTEXT("OwedColumn", "Still Needed")});
 		if (UVerticalBoxSlot* HeaderSlot = Root->AddChildToVerticalBox(Header))
 		{
 			HeaderSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 2.0f));

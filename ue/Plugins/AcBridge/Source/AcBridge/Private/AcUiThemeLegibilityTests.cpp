@@ -113,13 +113,13 @@ bool FAcUiThemeLegibilityTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("%s: placeholder %.2f:1 on the field, field edge %.2f:1 beside the panel"),
 			Variant, Placeholder, FieldEdge));
 
-		// Vital meters (ADR 0046 P3-10, UAcUiVitalMeter): each vital's fill stands out from the dark
+		// Vital and experience meters (ADR 0046 P3-10, UAcUiVitalMeter, #8689): each meter's fill stands out from the dark
 		// track it fills. The meter's edge is control.fieldEdge, whose 3:1 beside the panel is above.
 		const FSrgb Track = Over(Panel, Get(TEXT("control.trackFill")));
-		for (const TCHAR* Vital : {TEXT("meter.health"), TEXT("meter.stamina"), TEXT("meter.mana")})
+		for (const TCHAR* Meter : {TEXT("meter.health"), TEXT("meter.stamina"), TEXT("meter.mana"), TEXT("meter.xp")})
 		{
-			const double Ratio = Contrast(Over(Track, Get(Vital)), Track);
-			TestTrue(FString::Printf(TEXT("%s %s on control.trackFill is %.2f:1 (needs 3)"), Vital, Variant, Ratio),
+			const double Ratio = Contrast(Over(Track, Get(Meter)), Track);
+			TestTrue(FString::Printf(TEXT("%s %s on control.trackFill is %.2f:1 (needs 3)"), Meter, Variant, Ratio),
 				Ratio >= 3.0);
 		}
 
@@ -228,6 +228,45 @@ bool FAcUiThemeLegibilityTest::RunTest(const FString& Parameters)
 				Variant, Ratio), Ratio >= 4.5);
 		}
 		TestEqual(TEXT("eight damage types and the fallback have a token"), DamageTokens, 9);
+
+		// Vector compass radar (schema version 15, #8689): graduations stand out on the gold ring, cardinal
+		// letters read on their dark outline, coordinates text and thin_line border read on the plate, and the
+		// character arrow stands out from its edge and the map disc.
+		const FSrgb RadarRing = Over(FSrgb(), Get(TEXT("radar.ring")));
+		const FSrgb RadarRingHighlight = Over(FSrgb(), Get(TEXT("radar.ringHighlight")));
+		const FSrgb RadarPlate = Over(FSrgb(), Get(TEXT("radar.plateFill")));
+		const FSrgb RadarArrowEdge = Over(FSrgb(), Get(TEXT("radar.playerArrowEdge")));
+		const FSrgb RadarDisc = Over(FSrgb(), Get(TEXT("radar.discFill")));
+		const double GradOnRing = Contrast(Over(RadarRing, Get(TEXT("radar.graduation"))), RadarRing);
+		const double GradOnHighlight = Contrast(Over(RadarRingHighlight, Get(TEXT("radar.graduation"))), RadarRingHighlight);
+		const double CardinalOnOutline = Contrast(Over(Outline, Get(TEXT("radar.cardinal"))), Outline);
+		const double CoordTextOnPlate = Contrast(Over(RadarPlate, Get(TEXT("color.text"))), RadarPlate);
+		const double PlateBorderOnPlate = Contrast(Over(RadarPlate, Get(TEXT("control.fieldEdge"))), RadarPlate);
+		const double ArrowOnEdge = Contrast(Over(RadarArrowEdge, Get(TEXT("radar.playerArrow"))), RadarArrowEdge);
+		const double ArrowOnDisc = Contrast(Over(RadarDisc, Get(TEXT("radar.playerArrow"))), RadarDisc);
+		TestTrue(FString::Printf(TEXT("radar.graduation %s on radar.ring is %.2f:1 (needs 3)"), Variant, GradOnRing),
+			GradOnRing >= 3.0);
+		TestTrue(FString::Printf(TEXT("radar.graduation %s on radar.ringHighlight is %.2f:1 (needs 3)"), Variant,
+			GradOnHighlight), GradOnHighlight >= 3.0);
+		TestTrue(FString::Printf(TEXT("radar.cardinal %s on its dark outline is %.2f:1 (needs 4.5)"), Variant,
+			CardinalOnOutline), CardinalOnOutline >= 4.5);
+		TestTrue(FString::Printf(TEXT("color.text %s on radar.plateFill is %.2f:1 (needs 4.5)"), Variant,
+			CoordTextOnPlate), CoordTextOnPlate >= 4.5);
+		TestTrue(FString::Printf(TEXT("control.fieldEdge %s on radar.plateFill is %.2f:1 (needs 3)"), Variant,
+			PlateBorderOnPlate), PlateBorderOnPlate >= 3.0);
+		TestTrue(FString::Printf(TEXT("radar.playerArrow %s on radar.playerArrowEdge is %.2f:1 (needs 3)"), Variant,
+			ArrowOnEdge), ArrowOnEdge >= 3.0);
+		TestTrue(FString::Printf(TEXT("radar.playerArrow %s on radar.discFill is %.2f:1 (needs 3)"), Variant,
+			ArrowOnDisc), ArrowOnDisc >= 3.0);
+		// #8743 Find Target's x stands out on the map disc.
+		const double TargetMarkOnDisc = Contrast(Over(RadarDisc, Get(TEXT("radar.targetMark"))), RadarDisc);
+		TestTrue(FString::Printf(TEXT("radar.targetMark %s on radar.discFill is %.2f:1 (needs 3)"), Variant,
+			TargetMarkOnDisc), TargetMarkOnDisc >= 3.0);
+		// #8743: the Remote Arrow's distance has no ground: it reads on its own dark edge.
+		const FSrgb RemoteEdge = Over(FSrgb(), Get(TEXT("radar.remoteArrowDistanceEdge")));
+		const double RemoteDistanceOnEdge = Contrast(Over(RemoteEdge, Get(TEXT("radar.remoteArrowDistance"))), RemoteEdge);
+		TestTrue(FString::Printf(TEXT("radar.remoteArrowDistance %s on radar.remoteArrowDistanceEdge is %.2f:1 (needs 4.5)"),
+			Variant, RemoteDistanceOnEdge), RemoteDistanceOnEdge >= 4.5);
 	}
 
 	// A text field on a vellum page (the kit's paint, from the live theme): typed ink and the

@@ -5,6 +5,8 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
+#include "AcWaterTerrainGrid.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcWorldStreamerWaterFlow.h"
 #include "AcGroundWindow.h"
@@ -162,8 +164,8 @@ bool UAcWorldStreamer::PrepareWaterOwnershipBinding(
 	FString& OutError)
 {
 	check(IsInGameThread());
-	const TWeakObjectPtr<AActor>* Terrain = TerrainActors.Find(BoundLandblock);
-	const uint64 StreamGeneration = TerrainStreamGenerations.FindRef(BoundLandblock);
+	const TWeakObjectPtr<AActor>* Terrain = State().TerrainActors.Find(BoundLandblock);
+	const uint64 StreamGeneration = State().TerrainStreamGenerations.FindRef(BoundLandblock);
 	if (Terrain == nullptr || !Terrain->IsValid() || StreamGeneration == 0 ||
 		!IsLandblockRealized(BoundLandblock, false, 0))
 	{
@@ -180,10 +182,10 @@ bool UAcWorldStreamer::IsWaterOwnershipBindingCurrent(
 	const FAcWaterTerrainOwnershipBindingV1& Binding,
 	const FAcWaterArtifactGroup& Artifacts, uint64 CandidateGeneration) const
 {
-	const TWeakObjectPtr<AActor>* Terrain = TerrainActors.Find(Binding.BoundLandblock);
+	const TWeakObjectPtr<AActor>* Terrain = State().TerrainActors.Find(Binding.BoundLandblock);
 	return Binding.IsPreparedTerrainClassic() && Terrain != nullptr && Terrain->IsValid() &&
 		IsLandblockRealized(Binding.BoundLandblock, false, 0) &&
-		TerrainStreamGenerations.FindRef(Binding.BoundLandblock) == Binding.StreamGeneration &&
+		State().TerrainStreamGenerations.FindRef(Binding.BoundLandblock) == Binding.StreamGeneration &&
 		CandidateGeneration == Binding.CandidateGeneration &&
 		Artifacts.GetMask().GetArtifactIdentity() == Binding.AcwmArtifactIdentity;
 }
@@ -292,7 +294,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	{
 		return FindRenderTerrain(Lb);
 	};
-	if (!BuildWaterMarshAndFlowPlanes(Binding, PaddedSide, WorldVertexDim, WorldCellSizeM * 100.0f,
+	if (!BuildWaterMarshAndFlowPlanes(Binding, PaddedSide, State().WorldVertexDim, State().WorldCellSizeM * 100.0f,
 		LookupTerrain, MarshTint, FlowMask))
 	{
 		MarshTint.Init(0, static_cast<int64>(PaddedSide) * PaddedSide);
@@ -316,8 +318,8 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	TArray<uint8> FlowDirY;
 	TArray<uint8> FlowSpeed;
 	AcWorldStreamerWaterFlow::SampleFlowPlanes(
-		Binding, PaddedSide, WorldVertexDim, WorldCellSizeM * 100.0f,
-		AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide), RiverFlowField,
+		Binding, PaddedSide, State().WorldVertexDim, State().WorldCellSizeM * 100.0f,
+		AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide), State().RiverFlowField,
 		FlowDirX, FlowDirY, FlowSpeed);
 	TArray<uint8> BoundaryRgba;
 	BoundaryRgba.SetNumUninitialized(static_cast<int64>(PaddedSide) * PaddedSide * 4);
@@ -371,8 +373,8 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 	}
 	TArray<uint8> ImpassableDropOff;
 	AcWorldStreamerWaterFlow::SampleImpassableWaterDropOffPlane(
-		Binding, PaddedSide, WorldVertexDim, WorldCellSizeM * 100.0f,
-		AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide), WorldTerrain, ImpassableDropOff);
+		Binding, PaddedSide, State().WorldVertexDim, State().WorldCellSizeM * 100.0f,
+		AcWaterTerrainGrid::WaterOwnershipGutter(Binding.GridSide), State().WorldTerrain, ImpassableDropOff);
 	TArray<uint8> ShorePlane;
 	ShorePlane.SetNumUninitialized(static_cast<int64>(PaddedSide) * PaddedSide * 4);
 	for (int32 Index = 0; Index < PaddedSide * PaddedSide; ++Index)
@@ -398,7 +400,7 @@ bool UAcWorldStreamer::StageWaterOwnershipResources(
 		UE_LOG(LogAcWorldStream, Verbose,
 			TEXT("shore proximity landblock=0x%08X terrain_record=%d dim=%d cell_m=%.1f grid=%u padded=%d shoreline_texels=%d G[min=%u max=%u nonzero=%lld/%lld] bounds_cm=[%d..%d, %d..%d]"),
 			Binding.BoundLandblock, FindRenderTerrain(Binding.BoundLandblock) ? 1 : 0,
-			WorldVertexDim, WorldCellSizeM, Binding.GridSide, PaddedSide, ShorelineTexels.Num(),
+			State().WorldVertexDim, State().WorldCellSizeM, Binding.GridSide, PaddedSide, ShorelineTexels.Num(),
 			static_cast<uint32>(GMin), static_cast<uint32>(GMax), GNonZero,
 			static_cast<int64>(LandProximity.Num()),
 			Binding.MinimumXcm, Binding.MaximumXcm, Binding.MinimumYcm, Binding.MaximumYcm);
@@ -765,8 +767,8 @@ void UAcWorldStreamer::CollectWaterShorelineTexels(
 	const FAcWaterTerrainOwnershipBindingV1& Binding, TArray<FVector2f>& OutTexels) const
 {
 	OutTexels.Reset();
-	const int32 Dim = WorldVertexDim;
-	const float CellCm = WorldCellSizeM * 100.0f;
+	const int32 Dim = State().WorldVertexDim;
+	const float CellCm = State().WorldCellSizeM * 100.0f;
 	if (Dim <= 1 || CellCm <= 0.0f || !FindRenderTerrain(Binding.BoundLandblock))
 	{
 		return;

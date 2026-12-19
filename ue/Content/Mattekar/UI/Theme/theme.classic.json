@@ -1,6 +1,6 @@
 {
   "schema": "mattekar.ui.theme",
-  "version": 12,
+  "version": 15,
   "skin": "classic",
   "color": {
     "panel": {"normal": "#16140f@0.96", "highContrast": "#000000@0.98"},
@@ -14,6 +14,9 @@
     "negative": {"normal": "#ff5a4a", "highContrast": "#ff8a7a"},
     "info": {"normal": "#9cc8e0", "highContrast": "#b8e4ff"},
     "selectionEdge": {"normal": "#e8c848", "highContrast": "#ffe070"}
+  },
+  "meter": {
+    "xp": {"normal": "#e8c848", "highContrast": "#ffe070"}
   },
   "button": {
     "fill": "#3c372d",
@@ -36,5 +39,15 @@
     "vendor": {"normal": "#e8c848", "highContrast": "#ffe070"},
     "journal": {"normal": "#e8c848", "highContrast": "#ffe070"},
     "map": {"normal": "#e8c848", "highContrast": "#ffe070"}
+  },
+  "radar": {
+    "destinationText": {"normal": "#4cff4c", "highContrast": "#80ff80"},
+    "destinationArrowLeft": {"normal": "#ffd94a", "highContrast": "#ffe680"},
+    "destinationArrowRight": {"normal": "#a8862a", "highContrast": "#d0b048"},
+    "distanceText": {"normal": "#ffffff", "highContrast": "#ffffff"},
+    "destinationMark": {"normal": "#4cff4c", "highContrast": "#80ff80"},
+    "targetMark": {"normal": "#ff4030", "highContrast": "#ff7a6c"},
+    "remoteArrowDistance": {"normal": "#ffffff", "highContrast": "#ffffff"},
+    "remoteArrowDistanceEdge": {"normal": "#000000", "highContrast": "#000000"}
   }
 }

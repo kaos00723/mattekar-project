@@ -8,6 +8,7 @@
 #include "AcWorldStreamerVolcanicGround.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamerTerrainMeshRep.h"
 #include "AcBridgeSubsystem.h"
@@ -389,19 +390,19 @@ void UAcWorldStreamer::DumpVolcanicThermalLights() const
 	}
 	// Per-landblock nomination counts, then every candidate with its camera distance.
 	TMap<uint32, int32> PerBlock;
-	for (const TPair<uint64, FVector>& Pair : VolcanicThermalLightCandidatesAc)
+	for (const TPair<uint64, FVector>& Pair : State().VolcanicThermalLightCandidatesAc)
 	{
 		PerBlock.FindOrAdd(static_cast<uint32>(Pair.Key >> 8))++;
 	}
 	PerBlock.KeySort(TLess<uint32>());
 	UE_LOG(LogAcWorldStream, Display, TEXT("volcanic thermal dump: %d candidates across %d landblocks"),
-		VolcanicThermalLightCandidatesAc.Num(), PerBlock.Num());
+		State().VolcanicThermalLightCandidatesAc.Num(), PerBlock.Num());
 	for (const TPair<uint32, int32>& Pair : PerBlock)
 	{
 		UE_LOG(LogAcWorldStream, Display, TEXT("volcanic thermal block 0x%04X candidates=%d"),
 			Pair.Key, Pair.Value);
 	}
-	for (const TPair<uint64, FVector>& Pair : VolcanicThermalLightCandidatesAc)
+	for (const TPair<uint64, FVector>& Pair : State().VolcanicThermalLightCandidatesAc)
 	{
 		const FVector Ue = AcUtil::AcWorldToUe(Pair.Value, World);
 		const float DistM = bHaveCamera ? FVector::Dist(Ue, CameraUe) / AcUtil::AcToUe : -1.0f;
@@ -419,7 +420,7 @@ void UAcWorldStreamer::DumpVolcanicThermalLights() const
 		const FVector Loc = Light->GetComponentLocation();
 		const bool bVisible = Light->GetVisibleFlag();
 		if (bVisible) { Visible.Add(Loc); }
-		const uint64 Key = Index < VolcanicThermalPoolKeys.Num() ? VolcanicThermalPoolKeys[Index] : 0;
+		const uint64 Key = Index < State().VolcanicThermalPoolKeys.Num() ? State().VolcanicThermalPoolKeys[Index] : 0;
 		UE_LOG(LogAcWorldStream, Display,
 			TEXT("volcanic thermal pool[%d] visible=%d shadow=%d key=0x%04X#%d lumens=%.0f radius_m=%.1f camera_m=%.1f"),
 			Index, bVisible ? 1 : 0, Light->CastShadows ? 1 : 0,
@@ -441,12 +442,12 @@ void UAcWorldStreamer::DumpVolcanicThermalLights() const
 
 void UAcWorldStreamer::RemoveVolcanicThermalLightCandidates(uint32 LandblockWord)
 {
-	for (auto It = VolcanicThermalLightCandidatesAc.CreateIterator(); It; ++It)
+	for (auto It = State().VolcanicThermalLightCandidatesAc.CreateIterator(); It; ++It)
 	{
 		if (static_cast<uint32>(It.Key() >> 8) == LandblockWord)
 		{
 			It.RemoveCurrent();
-			++VolcanicThermalCandidateRevision;
+			++State().VolcanicThermalCandidateRevision;
 		}
 	}
 }
@@ -461,7 +462,7 @@ void UAcWorldStreamer::NominateVolcanicThermalLightCandidates(uint32 LandblockWo
 	using AcWorldStreamerPrivate::VolcanicThermalLavaCoverage;
 	// The full heightmesh grid, not the rendered mesh: the nomination samples heights and normals
 	// by grid vertex whether or not the block renders clipped.
-	const int32 VD = WorldVertexDim, CD = VD - 1;
+	const int32 VD = State().WorldVertexDim, CD = VD - 1;
 	const TArray<FVector>& Pos = Geometry.GridPositions;
 	const TArray<FVector>& Nrm = Geometry.GridNormals;
 	// A location-agnostic hot-patch recipe, admitted on Aerlinthe and every discovered active
@@ -494,8 +495,8 @@ void UAcWorldStreamer::NominateVolcanicThermalLightCandidates(uint32 LandblockWo
 					static_cast<float>(ThermalControlRes) * AcLandblockMeters;
 				const float LocalYm = (static_cast<float>(Row) + 0.5f) /
 					static_cast<float>(ThermalControlRes) * AcLandblockMeters;
-				const float GridX = LocalXm / WorldCellSizeM;
-				const float GridY = LocalYm / WorldCellSizeM;
+				const float GridX = LocalXm / State().WorldCellSizeM;
+				const float GridY = LocalYm / State().WorldCellSizeM;
 				const int32 CellX = FMath::Clamp(FMath::FloorToInt(GridX), 0, CD - 1);
 				const int32 CellY = FMath::Clamp(FMath::FloorToInt(GridY), 0, CD - 1);
 				const int32 NormalX = FMath::Clamp(FMath::RoundToInt(GridX), 0, CD);
@@ -552,8 +553,8 @@ void UAcWorldStreamer::NominateVolcanicThermalLightCandidates(uint32 LandblockWo
 			if (!bSeparated) { continue; }
 			const uint64 Key = (static_cast<uint64>(LandblockWord) << 8) |
 				static_cast<uint64>(Selected.Num());
-			VolcanicThermalLightCandidatesAc.Add(Key, Candidate.AcWorldM);
-			++VolcanicThermalCandidateRevision;
+			State().VolcanicThermalLightCandidatesAc.Add(Key, Candidate.AcWorldM);
+			++State().VolcanicThermalCandidateRevision;
 			Selected.Add(Candidate.AcWorldM);
 			if (Selected.Num() >= VolcanicThermalLightCandidatesPerBlock) { break; }
 		}
@@ -578,17 +579,17 @@ void UAcWorldStreamer::RefreshVolcanicThermalLights(
 	// (plus its own hysteresis memory, which only a refresh moves). While those repeat, the ranking,
 	// the greedy selection and the per-light writes would reproduce the pool as it stands. The
 	// owner must still be alive whenever candidates exist, or the refresh must run to recreate it.
-	if (bLastThermalRefreshValid && bEnabled == bLastThermalRefreshEnabled &&
-		LastThermalRefreshCandidateRevision == VolcanicThermalCandidateRevision &&
-		(!bEnabled || (PlayerUeLocation == LastThermalRefreshPlayerUe &&
-			(VolcanicThermalLightCandidatesAc.IsEmpty() || IsValid(VolcanicThermalLightOwner)))))
+	if (State().bLastThermalRefreshValid && bEnabled == State().bLastThermalRefreshEnabled &&
+		State().LastThermalRefreshCandidateRevision == State().VolcanicThermalCandidateRevision &&
+		(!bEnabled || (PlayerUeLocation == State().LastThermalRefreshPlayerUe &&
+			(State().VolcanicThermalLightCandidatesAc.IsEmpty() || IsValid(VolcanicThermalLightOwner)))))
 	{
 		return;
 	}
-	bLastThermalRefreshValid = true;
-	bLastThermalRefreshEnabled = bEnabled;
-	LastThermalRefreshCandidateRevision = VolcanicThermalCandidateRevision;
-	LastThermalRefreshPlayerUe = PlayerUeLocation;
+	State().bLastThermalRefreshValid = true;
+	State().bLastThermalRefreshEnabled = bEnabled;
+	State().LastThermalRefreshCandidateRevision = State().VolcanicThermalCandidateRevision;
+	State().LastThermalRefreshPlayerUe = PlayerUeLocation;
 	struct FVisibleCandidate
 	{
 		uint64 Key = 0;
@@ -602,15 +603,15 @@ void UAcWorldStreamer::RefreshVolcanicThermalLights(
 	if (bEnabled)
 	{
 		const int32 PreviousKeyCount = FMath::Min(
-			VolcanicThermalPoolKeys.Num(), AcWorldStreamerPrivate::VolcanicThermalLightShadowBudget);
-		Ranked.Reserve(VolcanicThermalLightCandidatesAc.Num());
-		for (const TPair<uint64, FVector>& Pair : VolcanicThermalLightCandidatesAc)
+			State().VolcanicThermalPoolKeys.Num(), AcWorldStreamerPrivate::VolcanicThermalLightShadowBudget);
+		Ranked.Reserve(State().VolcanicThermalLightCandidatesAc.Num());
+		for (const TPair<uint64, FVector>& Pair : State().VolcanicThermalLightCandidatesAc)
 		{
 			FVisibleCandidate& Candidate = Ranked.AddDefaulted_GetRef();
 			Candidate.Key = Pair.Key;
 			Candidate.WorldLocation = AcUtil::AcWorldToUe(Pair.Value, World);
 			Candidate.Distance = FVector::Dist(Candidate.WorldLocation, PlayerUeLocation);
-			const int32 PreviousSlot = VolcanicThermalPoolKeys.IndexOfByKey(Pair.Key);
+			const int32 PreviousSlot = State().VolcanicThermalPoolKeys.IndexOfByKey(Pair.Key);
 			// One bonus for membership, a second for holding a shadow-key slot, so the key tier is
 			// as sticky against the fills as the pool is against the outside.
 			float Bonus = PreviousSlot != INDEX_NONE ? 1.0f : 0.0f;
@@ -681,7 +682,7 @@ void UAcWorldStreamer::RefreshVolcanicThermalLights(
 		Light->RegisterComponent();
 		VolcanicThermalLightPool.Add(Light);
 	}
-	VolcanicThermalPoolKeys.Reset();
+	State().VolcanicThermalPoolKeys.Reset();
 	for (int32 Index = 0; Index < VolcanicThermalLightPool.Num(); ++Index)
 	{
 		UPointLightComponent* Light = VolcanicThermalLightPool[Index];
@@ -690,7 +691,7 @@ void UAcWorldStreamer::RefreshVolcanicThermalLights(
 		if (bVisible)
 		{
 			Light->SetWorldLocation(Nearest[Index].WorldLocation);
-			VolcanicThermalPoolKeys.Add(Nearest[Index].Key);
+			State().VolcanicThermalPoolKeys.Add(Nearest[Index].Key);
 		}
 		Light->SetVisibility(bVisible);
 	}

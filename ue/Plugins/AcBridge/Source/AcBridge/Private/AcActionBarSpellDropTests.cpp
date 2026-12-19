@@ -617,7 +617,7 @@ bool FAcActionBarTabArrowsTest::RunTest(const FString& Parameters)
 		FString::Printf(TEXT("Next tab (%s)"), *NextKey));
 	Bar->SetTabStepKeyLabels(FText::GetEmpty(), FText::FromString(NextKey));
 	TestEqual(TEXT("an unbound key leaves the action alone"), Previous->GetTooltipText().ToString(),
-		FString(TEXT("Previous tab")));
+		FString(TEXT("Previous Tab")));
 
 	// Out of magic stance the spell pane is not shown, and nothing would be sent.
 	FAcUiActionBarState Peace = Snapshot;
@@ -703,8 +703,8 @@ bool FAcActionBarSpellArrowsTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("named for tooling"), Previous->GetFName(), FName(TEXT("ActionBarPreviousSpell")));
 	TestEqual(TEXT("both"), Next->GetFName(), FName(TEXT("ActionBarNextSpell")));
-	TestEqual(TEXT("the tooltip names the action"), Previous->GetTooltipText().ToString(), FString(TEXT("Previous spell")));
-	TestEqual(TEXT("both of them"), Next->GetTooltipText().ToString(), FString(TEXT("Next spell")));
+	TestEqual(TEXT("the tooltip names the action"), Previous->GetTooltipText().ToString(), FString(TEXT("Previous Spell")));
+	TestEqual(TEXT("both of them"), Next->GetTooltipText().ToString(), FString(TEXT("Next Spell")));
 	TestTrue(TEXT("on while the tab has spells"), Previous->GetIsEnabled() && Next->GetIsEnabled());
 
 	Previous->OnClicked.Broadcast();

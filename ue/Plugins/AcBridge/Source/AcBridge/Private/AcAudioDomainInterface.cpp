@@ -228,3 +228,42 @@ void UAcAudioDomain::HandleInterfaceSliderReleased()
 {
 	PlayInterfaceSound(EAcInterfaceSoundCue::SliderRelease);
 }
+
+bool UAcAudioDomain::PlayInterfaceAlert(USoundWave* Wave, const float Volume)
+{
+	UWorld* const World = Subsystem != nullptr ? Subsystem->GetWorld() : nullptr;
+	// Only while Mattekar renders the presentation; an alert is never held for later (find_target.md "Alerts").
+	if (GetPresentationTarget() == EAcAudioPresentation::OriginalView || bInterfacePrewarmFailed ||
+		!bOwnershipLatched || !World || (Ownership != EOwnership::Active && Ownership != EOwnership::DirectPending))
+	{
+		++InterfaceRejected;
+		return false;
+	}
+	// The default chime: retail's dialog query bell, prewarmed with the other interface waves.
+	const uint32 ChimeDid = GetInterfaceSoundDid(EAcInterfaceSoundCue::DialogQuery);
+	USoundWave* const Played = Wave ? Wave : ResolveSound(ChimeDid);
+	USoundClass* const Bus = GetBusClass(FName(TEXT("Interface")));
+	if (!Played || !Bus)
+	{
+		++InterfaceRejected;
+		return false;
+	}
+	const float Trim = Wave ? 1.0f : FindRemasteredLoudnessTrim(ChimeDid);
+	const ESpawnResult Result = SpawnBusVoice(World, Played, Bus, FName(TEXT("Interface")), EBusVoiceMix::Flat,
+		FVector::ZeroVector, 1.0f, FMath::Clamp(Volume, 0.0f, 1.0f) * Trim, true);
+	if (Result == ESpawnResult::Played)
+	{
+		++InterfaceRendered;
+		return true;
+	}
+	++InterfaceRejected;
+	if (Result == ESpawnResult::PolicyCulled)
+	{
+		++PolicyDropped;
+	}
+	else
+	{
+		++DeviceDropped;
+	}
+	return false;
+}

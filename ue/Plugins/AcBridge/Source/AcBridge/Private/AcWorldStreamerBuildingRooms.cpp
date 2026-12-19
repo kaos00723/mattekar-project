@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
@@ -49,7 +50,7 @@ bool UAcWorldStreamer::GatherBuildingShellRooms(uint32 LandblockWord, const FAcS
 		Ordered.Emplace(Index, Room);
 	};
 	bool bRead = false;
-	if (EnvCellsBin.IsBacked())
+	if (State().EnvCellsBin.IsBacked())
 	{
 		TArray<TPair<uint16, FAcEnvCell>> Cells;
 		uint32 Declared = 0;
@@ -62,7 +63,7 @@ bool UAcWorldStreamer::GatherBuildingShellRooms(uint32 LandblockWord, const FAcS
 	if (!bRead)
 	{
 		// The cells already parsed for this landblock, when its bin read failed or there is no bin.
-		for (const TPair<uint32, FAcEnvCell>& Cell : EnvCellsByCell)
+		for (const TPair<uint32, FAcEnvCell>& Cell : State().EnvCellsByCell)
 		{
 			if ((Cell.Key >> 16) == LandblockWord)
 			{
@@ -71,7 +72,7 @@ bool UAcWorldStreamer::GatherBuildingShellRooms(uint32 LandblockWord, const FAcS
 			}
 		}
 	}
-	if (!bRead && EnvCellsBin.IsBacked())
+	if (!bRead && State().EnvCellsBin.IsBacked())
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("building shell 0x%08X: cells of 0x%04X did not read; its whole room side is carded"),
 			Building.ModelId, LandblockWord);

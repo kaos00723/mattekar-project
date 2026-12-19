@@ -877,6 +877,24 @@ int32 UAcHudPanel::GetElementOptionChoice(const FString& Key) const
 	return FMath::Max(0, Choice);
 }
 
+void UAcHudPanel::SetElementOptionForSession(const FString& Key, const FString& Value)
+{
+	const FString* Current = ElementOptionValues.Find(Key);
+	if (Value.IsEmpty() ? !Current : (Current && Current->Equals(Value, ESearchCase::IgnoreCase)))
+	{
+		return;
+	}
+	if (Value.IsEmpty())
+	{
+		ElementOptionValues.Remove(Key);
+	}
+	else
+	{
+		ElementOptionValues.Add(Key, Value);
+	}
+	OnElementOptionsChanged();
+}
+
 void UAcHudPanel::RequestDefaultPlacement(int32 CascadeIndex)
 {
 	PendingPlacementCascade = FMath::Max(0, CascadeIndex);
@@ -1117,9 +1135,11 @@ bool UAcHudPanel::ComputeUndockedRect(const FVector2D& CanvasSize, FBox2D& OutRe
 	}
 	else if (bCapturedDefaultLayout && DefaultAnchors.Minimum == DefaultAnchors.Maximum)
 	{
-		// The authored slot: a point anchor, the slot's position from it, and its alignment.
+		// The authored slot: a point anchor, the slot's position from it, and its alignment; kept on the canvas
+		// (#8764: at 1024x768 at UI Scale 1.5 a slot authored for a wide screen hung off its right edge).
 		TopLeft = FVector2D(DefaultAnchors.Minimum) * CanvasSize + FVector2D(DefaultOffsets.Left, DefaultOffsets.Top) -
 			DefaultAlignment * Size;
+		TopLeft += AcUiKeepOnViewportShift(FBox2D(TopLeft, TopLeft + Size), CanvasSize);
 	}
 	else
 	{

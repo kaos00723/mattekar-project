@@ -20,6 +20,7 @@
 #include "AcRuntimeStaticMesh.h"
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBridgeLog.h"
 #include "MattekarMeshRepresentation.h"
 
@@ -652,16 +653,16 @@ void UAcWorldStreamer::KickTerrainMeshRepresentation(uint32 LandblockWord,
 	const bool bWantDistanceField =
 		MattekarMeshRepresentation::IsRuntimeDistanceFieldGenerationEnabled();
 	const bool bWantCards = MattekarMeshRepresentation::IsRuntimeLumenCardGenerationEnabled();
-	if ((!bWantDistanceField && !bWantCards) || !TerrainMeshRepCompleted.IsValid() ||
-		!TerrainMeshRepCancellation.IsValid() ||
+	if ((!bWantDistanceField && !bWantCards) || !State().TerrainMeshRepCompleted.IsValid() ||
+		!State().TerrainMeshRepCancellation.IsValid() ||
 		Component == nullptr || Mesh == nullptr ||
 		Positions.Num() < 3 || Indices.Num() < 3)
 	{
 		return;
 	}
 	TSharedPtr<TQueue<TUniquePtr<FAcTerrainMeshRepResult>, EQueueMode::Mpsc>, ESPMode::ThreadSafe>
-		Queue = TerrainMeshRepCompleted;
-	TSharedPtr<TAtomic<bool>, ESPMode::ThreadSafe> Cancellation = TerrainMeshRepCancellation;
+		Queue = State().TerrainMeshRepCompleted;
+	TSharedPtr<TAtomic<bool>, ESPMode::ThreadSafe> Cancellation = State().TerrainMeshRepCancellation;
 	TWeakObjectPtr<UStaticMeshComponent> WeakComponent = Component;
 	TWeakObjectPtr<UStaticMesh> WeakMesh = Mesh;
 	const float DistanceFieldResolutionScale =
@@ -672,7 +673,7 @@ void UAcWorldStreamer::KickTerrainMeshRepresentation(uint32 LandblockWord,
 	// that pool is FIFO and shared with the content cache's decode workers, so a cold-cache
 	// login's 225 multi-second terrain builds queued there held every landblock's buildings,
 	// scenery and EnvCells behind a minutes-long backlog while the terrain itself drew at once.
-	TerrainMeshRepTasks.Add(AsyncPool(MattekarMeshRepresentation::GetRepresentationBuildPool(),
+	State().TerrainMeshRepTasks.Add(AsyncPool(MattekarMeshRepresentation::GetRepresentationBuildPool(),
 		[Queue, Cancellation, LandblockWord, WeakComponent, WeakMesh, bWantDistanceField, bWantCards,
 			DistanceFieldResolutionScale, EnvCellArchive,
 			Positions = MoveTemp(Positions), Indices = MoveTemp(Indices),
@@ -724,16 +725,16 @@ uint64 UAcWorldStreamer::GetTerrainDistanceFieldBulkBytes(const AActor& Actor) c
 
 void UAcWorldStreamer::DrainTerrainMeshRepresentation()
 {
-	if (!TerrainMeshRepCompleted.IsValid())
+	if (!State().TerrainMeshRepCompleted.IsValid())
 	{
 		return;
 	}
 	// Prune finished tasks so the tracking list does not grow across a session.
-	TerrainMeshRepTasks.RemoveAll([](const TFuture<void>& Task) { return Task.IsReady(); });
+	State().TerrainMeshRepTasks.RemoveAll([](const TFuture<void>& Task) { return Task.IsReady(); });
 	int32 Attached = 0;
 	TUniquePtr<FAcTerrainMeshRepResult> Result;
 	while (Attached < MaxTerrainMeshRepAttachesPerTick &&
-		TerrainMeshRepCompleted->Dequeue(Result))
+		State().TerrainMeshRepCompleted->Dequeue(Result))
 	{
 		if (!Result.IsValid() || (!Result->DistanceField.IsValid() && !Result->Cards.IsValid()))
 		{

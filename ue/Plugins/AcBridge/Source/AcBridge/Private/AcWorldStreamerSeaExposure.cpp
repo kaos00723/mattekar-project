@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "AcBridgeLog.h"
 #include "AcWorldStreamerHelpers.h"
@@ -94,9 +95,9 @@ static void MeasureSeaExposure(const TArray<uint8>& Sea, int32 Side, TArray<uint
 
 void UAcWorldStreamer::BuildSeaExposure()
 {
-	SeaExposure.Reset();
+	State().SeaExposure.Reset();
 	SeaExposureTexture = nullptr;
-	if (WorldTerrain.IsEmpty() || WorldVertexDim != SeaCellsPerBlock + 1)
+	if (State().WorldTerrain.IsEmpty() || State().WorldVertexDim != SeaCellsPerBlock + 1)
 	{
 		return;
 	}
@@ -104,9 +105,9 @@ void UAcWorldStreamer::BuildSeaExposure()
 	constexpr int32 Stride = SeaGridSide + 2 * FetchRadius;
 	TArray<uint8> Sea;
 	Sea.SetNumZeroed(Stride * Stride);
-	for (const TPair<uint32, FAcLandblockTerrain>& Pair : WorldTerrain)
+	for (const TPair<uint32, FAcLandblockTerrain>& Pair : State().WorldTerrain)
 	{
-		if (Pair.Value.Terrain.Num() != WorldVertexDim * WorldVertexDim)
+		if (Pair.Value.Terrain.Num() != State().WorldVertexDim * State().WorldVertexDim)
 		{
 			continue;
 		}
@@ -116,25 +117,25 @@ void UAcWorldStreamer::BuildSeaExposure()
 		{
 			for (int32 Row = 0; Row < SeaCellsPerBlock; ++Row)
 			{
-				const uint8 Type = (Pair.Value.Terrain[Column * WorldVertexDim + Row] >> 2) & 31;
+				const uint8 Type = (Pair.Value.Terrain[Column * State().WorldVertexDim + Row] >> 2) & 31;
 				Sea[(Y + Row) * Stride + X + Column] = Type >= 0x12 && Type <= 0x14;
 			}
 		}
 	}
-	MeasureSeaExposure(Sea, SeaGridSide, SeaExposure);
-	SeaExposureTexture = AcWorldStreamerPrivate::MakeControlTexture(SeaGridSide, SeaExposure.GetData(), 1, false);
+	MeasureSeaExposure(Sea, SeaGridSide, State().SeaExposure);
+	SeaExposureTexture = AcWorldStreamerPrivate::MakeControlTexture(SeaGridSide, State().SeaExposure.GetData(), 1, false);
 	UE_LOG(LogAcWorldStream, Log, TEXT("Sea exposure: %.1f ms"), (FPlatformTime::Seconds() - Start) * 1000.0);
 }
 
 float UAcWorldStreamer::GetSeaExposure(int32 GridX, int32 GridY) const
 {
-	if (SeaExposure.IsEmpty())
+	if (State().SeaExposure.IsEmpty())
 	{
 		return 1.0f;
 	}
 	const int32 X = FMath::Clamp(GridX, 0, SeaGridSide - 1);
 	const int32 Y = FMath::Clamp(GridY, 0, SeaGridSide - 1);
-	return SeaExposure[Y * SeaGridSide + X] / 255.0f;
+	return State().SeaExposure[Y * SeaGridSide + X] / 255.0f;
 }
 
 void UAcWorldStreamer::BindSeaExposure(UMaterialInstanceDynamic& Material) const

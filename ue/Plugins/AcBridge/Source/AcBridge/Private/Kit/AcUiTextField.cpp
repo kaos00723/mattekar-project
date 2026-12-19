@@ -118,7 +118,7 @@ void UAcUiTextField::EnsureClearButton()
 	ClearButton = NewObject<UAcUiButton>(this, TEXT("Clear"), RF_Transient);
 	ClearButton->SetRole(EAcUiButtonRole::Icon);
 	ClearButton->SetLabel(FText::FromString(FString::Chr(GAcUiTextFieldClearGlyph)));
-	ClearButton->SetAccessibleLabel(LOCTEXT("ClearSearch", "Clear search"));
+	ClearButton->SetAccessibleLabel(LOCTEXT("ClearSearch", "Clear Search"));
 	ClearButton->OnPayloadClicked().AddUObject(this, &UAcUiTextField::HandleClearClicked);
 	ClearButton->VisibilityDelegate.BindUFunction(this, GET_FUNCTION_NAME_CHECKED(UAcUiTextField, GetClearVisibility));
 }

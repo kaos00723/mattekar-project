@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -39,11 +40,11 @@ bool FAcWorldStreamerBuildingCellTest::RunTest(const FString&)
 	// a piece of furniture. bKnown/bSeenOutside are the cell's EnvCellFlags.
 	const auto AddCell = [&](uint32 CellId, const FTransform& ShellFrame, bool bKnown, bool bSeenOutside)
 	{
-		FAcEnvCell& Cell = Streamer->EnvCellsByCell.Add(CellId);
+		FAcEnvCell& Cell = Streamer->State().EnvCellsByCell.Add(CellId);
 		Cell.bSeenOutsideKnown = bKnown;
 		Cell.bSeenOutside = bSeenOutside;
 		AActor* Shell = SpawnCube(ShellFrame);
-		Streamer->EnvCellActors.FindOrAdd(CellId).Add(Shell);
+		Streamer->State().EnvCellActors.FindOrAdd(CellId).Add(Shell);
 		Streamer->RecordShellSpawnTransform(*Shell, ShellFrame);
 	};
 	// A 4 m x 2 m x 3 m room turned 45 deg (the engine cube is 1 m, centred on its origin).
@@ -51,7 +52,7 @@ bool FAcWorldStreamerBuildingCellTest::RunTest(const FString&)
 	AddCell(0xA9B40163, Room, true, true);
 	// Furniture in the room's cell list, standing outside it.
 	AActor* Furniture = SpawnCube(FTransform(FRotator::ZeroRotator, FVector(1000.0, 1000.0, 0.0), FVector(2.0)));
-	Streamer->EnvCellActors[0xA9B40163].Add(Furniture);
+	Streamer->State().EnvCellActors[0xA9B40163].Add(Furniture);
 	AddCell(0xA9B40164, FTransform(FVector(-1000.0, 0.0, 0.0)), true, false);
 	AddCell(0xA9B40165, FTransform(FVector(0.0, -1000.0, 0.0)), false, false);
 

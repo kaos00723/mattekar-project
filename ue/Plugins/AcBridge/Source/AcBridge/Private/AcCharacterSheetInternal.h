@@ -91,12 +91,66 @@ namespace AcCharacterSheetPrivate
 		return Columns;
 	}
 
+	/** #8746: a Cantrips page row: spell icon, cantrip/stat/skill name, strongest tier (with "(N)"), and source item. */
+	enum ECantripColumn : int32
+	{
+		CantripIcon = 0,
+		CantripName = 1,
+		CantripLevel = 2,
+		CantripSource = 3,
+	};
+
+	inline TArray<FAcUiListColumn> CantripColumns()
+	{
+		TArray<FAcUiListColumn> Columns;
+		Columns.SetNum(4);
+		Columns[CantripIcon].FixedWidth = RowIconWidth;
+		Columns[CantripIcon].Kind = EAcUiCellKind::Icon;
+		Columns[CantripName].FillWeight = 0.45f;
+		Columns[CantripLevel].FixedWidth = 136.0f;
+		Columns[CantripLevel].Align = HAlign_Left;
+		Columns[CantripLevel].bEllipsis = false;
+		Columns[CantripSource].FillWeight = 0.55f;
+		return Columns;
+	}
+
 	/** Whether a row of this kind is a stat row (StatColumns). */
 	inline bool IsStatRow(EAcCharacterSheetRowKind Kind)
 	{
 		return Kind == EAcCharacterSheetRowKind::Primary || Kind == EAcCharacterSheetRowKind::Vital ||
 			Kind == EAcCharacterSheetRowKind::Skill;
 	}
+
+	/**
+	 * A luminance aura row (#8747): right-aligned rank count ("5/5"), aura name, and muted one-line description.
+	 * Column widths match gvbz's ACUI layout (count 10..76 inside list_box, name next, description starting at 300).
+	 */
+	enum ELuminanceColumn : int32
+	{
+		LuminanceCount = 0,
+		LuminanceName = 1,
+		LuminanceDescription = 2,
+	};
+
+	inline TArray<FAcUiListColumn> LuminanceColumns()
+	{
+		TArray<FAcUiListColumn> Columns;
+		Columns.SetNum(3);
+		Columns[LuminanceCount].FixedWidth = 66.0f;
+		Columns[LuminanceCount].Align = HAlign_Right;
+		Columns[LuminanceCount].Kind = EAcUiCellKind::Number;
+		Columns[LuminanceName].FixedWidth = 208.0f;
+		Columns[LuminanceName].Align = HAlign_Left;
+		Columns[LuminanceDescription].Align = HAlign_Left;
+		return Columns;
+	}
+
+	inline bool IsLuminanceRow(EAcCharacterSheetRowKind Kind)
+	{
+		return Kind == EAcCharacterSheetRowKind::LuminanceAura;
+	}
+
+	inline constexpr EAcCharacterSheetTab LastCharacterSheetTab = EAcCharacterSheetTab::Luminance;
 
 	/**
 	 * The tab strip's index for a tab. The sheet has no Summary tab (retail's own Attributes page carries the header
@@ -111,7 +165,7 @@ namespace AcCharacterSheetPrivate
 	inline EAcCharacterSheetTab TabAtStripIndex(int32 Index)
 	{
 		return static_cast<EAcCharacterSheetTab>(FMath::Clamp(Index + 1, static_cast<int32>(EAcCharacterSheetTab::Attributes),
-			static_cast<int32>(EAcCharacterSheetTab::Property)));
+			static_cast<int32>(LastCharacterSheetTab)));
 	}
 
 	/** The tab the sheet shows for one asked for: Summary is shown as Attributes. */
@@ -193,7 +247,7 @@ namespace AcCharacterSheetPrivate
 		return Row;
 	}
 
-	/** A small heading over the lines under it, in sentence case. */
+	/** A small heading over the lines under it, in Title Case. */
 	inline void AddHeading(UWidgetTree& Tree, UVerticalBox& Content, const FText& Heading, float TopPadding = 14.0f)
 	{
 		UTextBlock* Header = MakeCharacterText(&Tree, NAME_None, Heading, 12, AcTextStyle::Accent());

@@ -6,6 +6,7 @@
 #include "Materials/MaterialInterface.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "StaticMeshResources.h"
 #include "Util/AcConsoleVariableOverride.h"
 
@@ -25,6 +26,15 @@ bool FAcInstancedLodMatchTest::RunTest(const FString&)
 	}
 	Fern->WaitForPendingInitOrStreaming();
 	Cube->WaitForPendingInitOrStreaming();
+	// High's foliage scale, whatever tier the editor runs at (#8798: PIE adopts the developer's saved tier).
+	FAcConsoleVariableOverride FullFoliage;
+	FullFoliage.Apply(TEXT("foliage.LODDistanceScale"), TEXT("1.0"));
+	IConsoleManager::Get().CallAllConsoleVariableSinks();
+	ON_SCOPE_EXIT
+	{
+		FullFoliage.Restore();
+		IConsoleManager::Get().CallAllConsoleVariableSinks();
+	};
 
 	UHierarchicalInstancedStaticMeshComponent* Padded = NewObject<UHierarchicalInstancedStaticMeshComponent>(GetTransientPackage());
 	Padded->SetStaticMesh(Fern);

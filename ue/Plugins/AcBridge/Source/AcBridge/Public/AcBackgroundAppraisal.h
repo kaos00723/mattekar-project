@@ -61,6 +61,11 @@ struct FAcBackgroundAppraisalFocus
 	 */
 	bool bSweepOpenContainer = false;
 	/**
+	 * #8746: the Character window's Cantrips page is up: sweep unappraised wielded/worn items once so their
+	 * item cantrips populate without requiring a manual examine or opening the Inventory window.
+	 */
+	bool bSweepEquipped = false;
+	/**
 	 * A creature the player looks at in the world (hovered, else selected) whose level no appraisal has given
 	 * yet: the target frame and the world tooltip frame it; or (v163) a portal no appraisal has described, whose
 	 * restrictions the world tooltip shows. Appraised once, after the hovered item.
@@ -189,6 +194,8 @@ public:
 
 	/** The item under the pointer (0: none), dwelling or not. */
 	int64 GetHoveredIid() const { return HoveredIid; }
+	/** World seconds when the current HoveredIid began hovering. */
+	double GetHoverSinceSeconds() const { return HoverSinceSeconds; }
 	bool IsInFlight(int64 Iid) const { return Stage != EStage::Idle && Iid != 0 && InFlightIid == Iid; }
 	/**
 	 * A world creature (FAcBackgroundAppraisalFocus::WorldIid) may be asked about: not in flight nor given up. The
@@ -222,6 +229,8 @@ private:
 	int64 PickRest(const UAcUiInventoryModel& Model, int64 OpenPackIid, double Now) const;
 	/** #8221: the open external container's first magical item with no appraisal yet (never a pack), else 0. */
 	int64 PickOpenContainerMagic(const UAcUiInventoryModel& Model, double Now) const;
+	/** #8746: the first wielded/worn item (never a pack) with no appraisal yet, else 0. */
+	int64 PickEquipped(const UAcUiInventoryModel& Model, double Now) const;
 	void Finish(EOutcome Outcome, double Now);
 
 	EStage Stage = EStage::Idle;

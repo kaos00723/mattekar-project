@@ -7,6 +7,7 @@
 #include "AcTextStyle.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiKitMetrics.h"
@@ -111,7 +112,7 @@ namespace AcMagicWidgetParts
 		{
 		case EAcMagicEffectClassification::Beneficial: return NSLOCTEXT("MattekarMagic", "Beneficial", "Beneficial");
 		case EAcMagicEffectClassification::Harmful: return NSLOCTEXT("MattekarMagic", "Harmful", "Harmful");
-		default: return NSLOCTEXT("MattekarMagic", "Unclassified", "Neither helpful nor harmful");
+		default: return NSLOCTEXT("MattekarMagic", "Unclassified", "Neither Helpful nor Harmful");
 		}
 	}
 
@@ -252,25 +253,40 @@ bool UAcMagicWidget::IsShowingEffects(int32 Filter) const
 void UAcMagicWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	// #2475: both lists keep their scroll bar's room whether or not they scroll, so a list growing past the view
-	// moves nothing, and each header steps in by that room once to stay over its columns.
+	// #2475: the lists keep their scroll bar's room whether or not they scroll, so a list growing past the view
+	// moves nothing (under ACUI, #8689 F04, a list in list_box gives it up while nothing scrolls), and each header
+	// steps in by the room its list's bar takes to stay over its columns.
 	const TPair<UScrollBox*, UAcUiListRow*> Lists[] = {{SpellRows, SpellHeader}, {EffectRows, EffectHeader}, {ComponentRows, ComponentHeader}};
 	for (const TPair<UScrollBox*, UAcUiListRow*>& List : Lists)
 	{
-		UVerticalBoxSlot* HeaderSlot = List.Value != nullptr ? Cast<UVerticalBoxSlot>(List.Value->Slot) : nullptr;
-		if (List.Key != nullptr && HeaderSlot != nullptr)
+		if (List.Key != nullptr && List.Value != nullptr)
 		{
-			FMargin HeaderPadding = HeaderSlot->GetPadding();
-			HeaderPadding.Right = KeepScrollBarRoom(*List.Key);
-			HeaderSlot->SetPadding(HeaderPadding);
+			KeepScrollBarRoom(*List.Key);
+			List.Value->FollowScrollBarRoom(*List.Key);
 		}
 	}
 	SetMagicDomain(Domain);
 	SetMagicOpen(bMagicOpen);
+	if (!IsTemplate())
+	{
+		if (PresentationRefreshHandle.IsValid())
+		{
+			AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+		}
+		// Text Scale, High Contrast and a theme reload repaint the window's own text and row tooltips.
+		// Bound after Super::NativeConstruct() because UAcHudPanel::NativeConstruct() calls RemoveAll(this).
+		PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this,
+			[this]() { PaintTexts(); });
+	}
 }
 
 void UAcMagicWidget::NativeDestruct()
 {
+	if (PresentationRefreshHandle.IsValid())
+	{
+		AcTextStyle::OnPresentationRefresh().Remove(PresentationRefreshHandle);
+		PresentationRefreshHandle.Reset();
+	}
 	SetMagicOpen(false);
 	SetMagicDomain(nullptr);
 	Super::NativeDestruct();
@@ -361,12 +377,6 @@ TSharedRef<SWidget> UAcMagicWidget::RebuildWidget()
 			TabSwitcher->AddChild(BuildComponentsPage());
 		}
 		PaintTexts();
-		if (!PresentationRefreshHandle.IsValid() && !IsTemplate())
-		{
-			// Text Scale, High Contrast and a theme reload repaint the window's own text.
-			PresentationRefreshHandle = AcTextStyle::OnPresentationRefresh().AddWeakLambda(this,
-				[this]() { PaintTexts(); });
-		}
 	}
 	return Super::RebuildWidget();
 }
@@ -386,7 +396,7 @@ UWidget* UAcMagicWidget::BuildSpellbookPage()
 	// ADR 0046 P3 kit: the search is a Search-role text field; ui.window_search focuses it.
 	SearchBox = Tree.ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("MagicSearch"));
 	SearchBox->SetRole(EAcUiTextFieldRole::Search);
-	SearchBox->SetPlaceholder(NSLOCTEXT("MattekarMagic", "SearchPlaceholder", "Search learned spells"));
+	SearchBox->SetPlaceholder(NSLOCTEXT("MattekarMagic", "SearchPlaceholder", "Search Learned Spells"));
 	SearchBox->OnTextChanged.AddUniqueDynamic(this, &UAcMagicWidget::HandleSearchChanged);
 	if (UVerticalBoxSlot* SearchSlot = Controls->AddChildToVerticalBox(SearchBox))
 	{
@@ -560,7 +570,7 @@ UWidget* UAcMagicWidget::BuildEffectsPage()
 	}
 	EffectHeader = UAcUiListRow::MakeHeader(Tree, TEXT("MagicEffectHeader"), AcMagicWidgetParts::EffectColumns(),
 		{FText::GetEmpty(), NSLOCTEXT("MattekarMagic", "EffectColumn", "Effect"),
-			NSLOCTEXT("MattekarMagic", "RemainingColumn", "Time left")});
+			NSLOCTEXT("MattekarMagic", "RemainingColumn", "Time Left")});
 	if (UVerticalBoxSlot* HeaderSlot = Page->AddChildToVerticalBox(EffectHeader))
 	{
 		HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, GAcMagicHeaderGap));
@@ -672,6 +682,11 @@ void UAcMagicWidget::PaintTexts()
 	}
 	// A selected effect's name keeps its tone (harmful reads negative).
 	UpdateEffectDetail();
+	if (bUsingHoverCardTooltips != AcUiTheme::UsesHoverCardLayout())
+	{
+		RebuildSpellRows();
+		RebuildEffectRows();
+	}
 }
 
 void UAcMagicWidget::HandleModelChanged()

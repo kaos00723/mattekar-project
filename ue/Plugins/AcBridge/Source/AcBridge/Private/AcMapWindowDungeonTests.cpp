@@ -997,7 +997,7 @@ bool FAcMapDungeonMarkerFormatTest::RunTest(const FString& Parameters)
 
 // ADR 0058 section 6 (the user's calls of 2026-11-26): on the dungeon tab a right click on a floor places a personal
 // marker there (selected, in the editor), a click on empty page lets go and one on the marker selects it, a drag moves
-// it to another floor, each level holding one has a dot on the level column, and "Add marker" places one where the
+// it to another floor, each level holding one has a dot on the level column, and "Add Marker" places one where the
 // player stands. They stay off the Dereth map.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapDungeonMarkersTest, "Mattekar.UI.Map.DungeonMarkers",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1024,7 +1024,7 @@ bool FAcMapDungeonMarkersTest::RunTest(const FString& Parameters)
 	const int32 DerethFeatures = Open.Map->GetPoiFeatureCount(8);
 	// The page is 640 x 480 following the player at (5, 5): its middle is the player's spot, 6 px to the metre.
 	const FSurfacePointer Pointer(*Surface);
-	// A right click and its menu's "Add marker here" then Save, as the player places one (#4956).
+	// A right click and its menu's "Add Marker Here" then Save, as the player places one (#4956).
 	const auto AddHere = [this, &Open, &Pointer](const FVector2D& Local)
 	{
 		Pointer.Click(EKeys::RightMouseButton, Local);

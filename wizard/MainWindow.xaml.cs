@@ -229,6 +229,25 @@ public partial class MainWindow : Window
         _checkLog = null;
     }
 
+    /// <summary>The launch-time check (the front door runs the current version's setup, under the root
+    /// lock) retires every version older than the current one: an update cannot move one still in use,
+    /// such as the folder the setup that handed it over runs from. Housekeeping never stops the launch.</summary>
+    private static void RetireReplacedVersion(string root, Action<string> note)
+    {
+        try
+        {
+            IReadOnlyList<string> retired = PlayerLayout.RetireOlderVersions(root, note);
+            if (retired.Count > 0)
+            {
+                note($"retired {string.Join(", ", retired)}");
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            note($"older versions were not retired: {exception.Message} (the next launch retries)");
+        }
+    }
+
     private async Task<int> CheckUpdateAsync(string root, Action<string> note)
     {
         using FileStream? held = PlayerLayout.TryLock(root);
@@ -238,6 +257,10 @@ public partial class MainWindow : Window
             ReportRequestedCheck(CheckRequestedDialog("Mattekar Setup is already updating this install. "
                                                       + "Try again once it has finished."));
             return UpdateCheck.PlayCurrentExitCode;
+        }
+        if (_opts.ApplyUpdate is null)
+        {
+            RetireReplacedVersion(root, note);
         }
         if (_opts.CheckRequested)
         {
@@ -861,7 +884,7 @@ public partial class MainWindow : Window
             }
         }
         PlayerLayout.RecordChannel(root, baseUri, plan.Pointer.Channel, trustKey, DatBox.Text, unpatchedSource);
-        // The version this one replaces stays on disk (and is never retired) until the next.
+        // current.json names the version this one replaces; its folder is retired once this commits.
         string? previous = current is not null && current != version ? current : PlayerLayout.PreviousVersion(root);
         string? earlierFrontDoor = PlayerLayout.PlaceFrontDoor(root, versionDir);
         try
@@ -876,7 +899,7 @@ public partial class MainWindow : Window
         Log($"[wizard] installed {version}; launchers start "
             + Path.Combine(root, PlayerLayout.FrontDoorName));
         // The Apps & Features entry names this version's setup as the uninstaller, so it is written
-        // before retirement, which keeps only this version and the previous one.
+        // before retirement, which keeps only this version.
         UninstallEntry entry = UninstallEntry.ForThisUser();
         Log(entry.TryRegister(root, version, plan.Release.SizeBytes) is string unregistered
             ? $"[wizard] the Apps & Features entry was not written: {unregistered} (the next install retries)"
@@ -907,7 +930,9 @@ public partial class MainWindow : Window
         try
         {
             PlayerLayout.CommitFrontDoor(root);
-            IReadOnlyList<string> retired = PlayerLayout.RetireVersions(root, [version, previous], Log);
+            // Only this version stays (#8797). A version still in use -- the setup that handed this
+            // update over runs from the one replaced -- is skipped; the next launch's check retires it.
+            IReadOnlyList<string> retired = PlayerLayout.RetireVersions(root, [version], Log);
             if (retired.Count > 0)
             {
                 Log($"[wizard] retired {string.Join(", ", retired)}");

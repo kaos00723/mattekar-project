@@ -1,5 +1,6 @@
 #include "AcExcavatedPassage.h"
 
+#include "AcDarkChamber.h"
 #include "AcDungeonGenerationService.h"
 #include "AcEarthCrossing.h"
 #include "AcEarthDoorReducer.h"
@@ -7,6 +8,7 @@
 #include "AcEnvCellProfile.h"
 #include "AcExcavatedPassageMesh.h"
 #include "AcNarrowPassage.h"
+#include "AcVaultedChamber.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Texture.h"
@@ -40,6 +42,7 @@ enum class EPart : uint8
 	LandingSouth,
 	LandingFar,
 	Narrow,
+	DarkChamber,
 	ChamberEntry,
 	ChamberThroat,
 	ChamberBank,
@@ -51,7 +54,8 @@ enum class EPart : uint8
 	ChamberCapEdge,
 	ChamberCapEntry,
 	ChamberCapCenter,
-	ChamberBody
+	ChamberBody,
+	VaultedChamber
 };
 struct FPassageProfile
 {
@@ -62,22 +66,22 @@ struct FPassageProfile
 };
 } // namespace
 
-static const FPassageProfile PassageProfiles[] = {
-#include "AcExcavatedPassageProfiles.inl"
-};
-
 static const FPassageProfile ChamberProfiles[] = {
 #include "AcExcavatedChamberProfiles.inl"
 };
 
 // Bind one measured passage kit to either stone palette. Only the drawn
 // faces change. Every fit still checks the planes, area and physical openings.
-static const TArray<FPassageProfile>& OchreProfiles()
+static TConstArrayView<FPassageProfile> PassageProfiles(bool bOchre)
 {
-	static const TArray<FPassageProfile> Profiles = []
+	static const FPassageProfile Dark[] = {
+#include "AcExcavatedPassageProfiles.inl"
+	};
+	if (!bOchre) { return Dark; }
+	static const TArray<FPassageProfile> Ochre = []
 	{
 		TArray<FPassageProfile> Result;
-		for (const FPassageProfile& Source : PassageProfiles)
+		for (const FPassageProfile& Source : Dark)
 		{
 			FPassageProfile& Profile = Result.Add_GetRef(Source);
 			for (AcEnvCellProfile::FFace& Face : Profile.Faces)
@@ -94,7 +98,7 @@ static const TArray<FPassageProfile>& OchreProfiles()
 		}
 		return Result;
 	}();
-	return Profiles;
+	return Ochre;
 }
 
 static EPart IdentifyPassage(const FAcEnvCell& Cell, TConstArrayView<FPassageProfile> Profiles)
@@ -476,25 +480,20 @@ using FMouthCharts = TMap<uint32, TArray<FTransform>>;
 
 // A tile can be split into a lintel and throat, or a short inlet and a
 // junction. Continue across connected pieces sharing the same local frame.
-static void AddTileChart(const AcDungeonGeneration::FBlockSnapshot& Block, const TMap<uint32, EPart>& Accepted,
-	uint32 Start, const FTransform& Frame, FMouthCharts& OutMouths)
+static void VisitTile(const AcDungeonGeneration::FBlockSnapshot& Block, const TMap<uint32, EPart>& Accepted,
+	uint32 Start, TFunctionRef<bool(uint32)> MarkNewPiece)
 {
 	const FAcEnvCell& Tile = *Block.Find(Start);
 	TArray<uint32> Pending{Start};
 	while (!Pending.IsEmpty())
 	{
 		const uint32 Id = Pending.Pop(EAllowShrinking::No);
-		TArray<FTransform>& Charts = OutMouths.FindOrAdd(Id);
-		if (Charts.ContainsByPredicate([&](const FTransform& Chart) { return Chart.Equals(Frame, .001); }))
-		{
-			continue;
-		}
-		Charts.Add(Frame);
+		if (!MarkNewPiece(Id)) { continue; }
 		for (const FAcEnvCellPortal& Link : Block.Find(Id)->Portals)
 		{
 			const uint32 NeighborId = (Id & 0xffff0000u) | Link.OtherCell;
 			const EPart Part = Accepted.FindRef(NeighborId);
-			if ((Part == EPart::ChamberBody || (Part != EPart::None && Part < EPart::ChamberEntry)) &&
+			if ((Part == EPart::ChamberBody || (Part != EPart::None && Part < EPart::DarkChamber)) &&
 				FitsConnectorFrame(Tile, FTransform::Identity, *Block.Find(NeighborId)))
 			{
 				Pending.Add(NeighborId);
@@ -503,13 +502,76 @@ static void AddTileChart(const AcDungeonGeneration::FBlockSnapshot& Block, const
 	}
 }
 
+static void AddTileChart(const AcDungeonGeneration::FBlockSnapshot& Block, const TMap<uint32, EPart>& Accepted,
+	uint32 Start, const FTransform& Frame, FMouthCharts& OutMouths)
+{
+	VisitTile(Block, Accepted, Start, [&](uint32 Id)
+	{
+		TArray<FTransform>& Charts = OutMouths.FindOrAdd(Id);
+		if (Charts.ContainsByPredicate([&](const FTransform& Chart) { return Chart.Equals(Frame, .001); })) { return false; }
+		Charts.Add(Frame);
+		return true;
+	});
+}
+
+// The four bits in junction.hlsl address +X, -X, +Y, -Y in mesh space.
+// Only the outer ends of the ten-metre passage tiles share these planes.
+static uint8 PassageEndBit(const FVector& Center)
+{
+	const FVector End(Center.X, -Center.Y, 0.);
+	if (End.Equals(FVector(5., 0., 0.), .02)) { return 1; }
+	if (End.Equals(FVector(-5., 0., 0.), .02)) { return 2; }
+	if (End.Equals(FVector(0., 5., 0.), .02)) { return 4; }
+	if (End.Equals(FVector(0., -5., 0.), .02)) { return 8; }
+	return 0;
+}
+
+static TMap<uint32, uint8> FindMixedEnds(const AcDungeonGeneration::FBlockSnapshot& Block,
+	const TMap<uint32, EPart>& Accepted, TFunctionRef<bool(uint32)> IsWarm)
+{
+	TMap<uint32, uint8> Ends;
+	const auto Mark = [&](uint32 Start, uint8 Bit)
+	{
+		VisitTile(Block, Accepted, Start, [&](uint32 Id)
+		{
+			uint8& Mask = Ends.FindOrAdd(Id);
+			if (Mask & Bit) { return false; }
+			Mask |= Bit;
+			return true;
+		});
+	};
+	for (const TPair<uint32, EPart>& Pair : Accepted)
+	{
+		if (Pair.Value >= EPart::DarkChamber || !IsWarm(Pair.Key)) { continue; }
+		const FAcEnvCell& Cell = *Block.Find(Pair.Key);
+		for (const FAcEnvCellPortal& Portal : Cell.Portals)
+		{
+			const uint32 Id = (Pair.Key & 0xffff0000u) | Portal.OtherCell;
+			const EPart OtherPart = Accepted.FindRef(Id);
+			if (!Portal.bHasBounds || OtherPart == EPart::None || OtherPart >= EPart::DarkChamber || IsWarm(Id)) { continue; }
+			const FAcEnvCell& Other = *Block.Find(Id);
+			const FVector Center = (Portal.Min + Portal.Max) * .5;
+			const uint8 WarmEnd = PassageEndBit(Center);
+			const uint8 CoolEnd = PassageEndBit(Other.AcRot.UnrotateVector(Cell.AcPos - Other.AcPos + Cell.AcRot.RotateVector(Center)));
+			if (WarmEnd && CoolEnd && Reciprocal(Other, Pair.Key, Portal, Cell))
+			{
+				Mark(Pair.Key, WarmEnd);
+				Mark(Id, CoolEnd);
+			}
+		}
+	}
+	return Ends;
+}
+
 static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& Block,
-	const TMap<uint32, EPart>& Accepted)
+	const TMap<uint32, EPart>& Accepted, const TMap<uint32, AcNarrowPassage::FRun>& Narrow,
+	const TMap<uint32, AcDarkChamber::FTile>& DarkTiles, FMouthCharts& OutDarkJoins)
 {
 	FMouthCharts Mouths;
 	for (const TPair<uint32, EPart>& Member : Accepted)
 	{
-		if (Member.Value != EPart::ChamberBody)
+		const bool bDark = Member.Value == EPart::DarkChamber;
+		if (!bDark && Member.Value != EPart::ChamberBody)
 		{
 			continue;
 		}
@@ -520,7 +582,7 @@ static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& 
 			const EPart Kind = Accepted.FindRef(OtherId);
 			// Every generated passage uses the shared finish. Native neighbours
 			// and the masked approach overlays have no matching material.
-			if (Kind == EPart::None || Kind >= EPart::ChamberEntry)
+			if (Kind == EPart::None || Kind >= EPart::DarkChamber)
 			{
 				continue;
 			}
@@ -529,6 +591,27 @@ static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& 
 			FTransform HallChart = FTransform::Identity;
 			if (AcExcavatedPassageMesh::FindMouthFrames(Member.Key, Wall, Portal, Passage, RoomChart, HallChart))
 			{
+				if (bDark)
+				{
+					// The dropped room meets ochre ramps directly. Their end
+					// rings share the same level cross section as a flat hall.
+					const bool bOchre = DarkTiles.FindChecked(Member.Key).IsOchre();
+					const AcNarrowPassage::FRun* Run = Narrow.Find(OtherId);
+					if (!Run || Run->Count != 2 || Run->bHub || Run->bFan || (!bOchre && Run->bGrade) ||
+						Run->bOchre != bOchre) { continue; }
+					const auto Matches = [&](const AcNarrowPassage::FOpening& End)
+					{
+						const FVector Span = HallChart.TransformVectorNoScale(End.HalfSpan).GetAbs();
+						return !End.bJoined && HallChart.TransformPosition(End.Center).IsNearlyZero(.01) &&
+							Span.Equals(FVector(500. / 3., 0., 0.), .01);
+					};
+					if (!Matches(Run->Ends[0]) && !Matches(Run->Ends[1])) { continue; }
+					OutDarkJoins.FindOrAdd(Member.Key).Add(RoomChart);
+					OutDarkJoins.FindOrAdd(OtherId).Add(HallChart);
+					Mouths.FindOrAdd(Member.Key).Add(RoomChart);
+					Mouths.FindOrAdd(OtherId).Add(HallChart);
+					continue;
+				}
 				AddTileChart(Block, Accepted, Member.Key, RoomChart, Mouths);
 				AddTileChart(Block, Accepted, OtherId, HallChart, Mouths);
 			}
@@ -706,9 +789,37 @@ bool FAcOchreCrossingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Complete rooms fit independently"), Result.Num(), 11);
 	TestTrue(TEXT("Standalone grade"), Result.Contains(0x107));
 	TestTrue(TEXT("Isolated elbow has both mouths"), Result.Contains(0x108) && Result.Contains(0x109) && Result.Contains(0x10A));
+	// Rotate the straight so its local +Y (mesh -Y) faces the crossing's +X.
+	Block.Cells[5].Value.AcPos = FVector(10., 0., 0.);
+	Block.Cells[5].Value.AcRot = FRotator(0., 90., 0.).Quaternion();
+	FAcEnvCellPortal& Back = Block.Cells[5].Value.Portals[0];
+	Back.Min = FVector(-2., 5., 0.);
+	Back.Max = FVector(2., 5., 3.75);
+	const auto IsWarm = [](uint32 Id) { return Id != 0x105; };
+	const TMap<uint32, uint8> Ends = FindMixedEnds(Block, Result, IsWarm);
+	TestEqual(TEXT("Warm mouth blends at +X"), Ends.FindRef(0x101), uint8(1));
+	TestEqual(TEXT("Blend extends through the short mouth into its center"), Ends.FindRef(0x100), uint8(1));
+	TestEqual(TEXT("Rotated straight blends at -Y"), Ends.FindRef(0x105), uint8(8));
+	TestTrue(TEXT("Same finish stays intact"), FindMixedEnds(Block, Result, [](uint32) { return true; }).IsEmpty());
+	Back.OtherCell = 0;
+	TestTrue(TEXT("One-way link cannot mark either end"), FindMixedEnds(Block, Result, IsWarm).IsEmpty());
+	Back.OtherCell = 0x101;
 	Candidates.Remove(0x104);
 	Block.Cells[10].Value.Portals[0].Min.X += 1.;
 	const TMap<uint32, EPart> Partial = Fit();
+	TestTrue(TEXT("Native neighbor gets no half blend"), FindMixedEnds(Block, Partial, IsWarm).IsEmpty());
+	FProcMeshSection Bend;
+	FProcMeshVertex Bank;
+	Bank.Position = FVector(-500., 248., 105.);
+	Bank.Normal = FVector(-1., -1., .17).GetSafeNormal();
+	Bank.Tangent = FProcMeshTangent(FVector(1., -1., 0.).GetSafeNormal(), false);
+	Bend.ProcVertexBuffer.Add(Bank);
+	AcExcavatedPassageMesh::BlendBendNormals(Bend, 8);
+	TestTrue(TEXT("The opposite arm retains its shading"), Bend.ProcVertexBuffer[0].Normal.Equals(Bank.Normal));
+	AcExcavatedPassageMesh::BlendBendNormals(Bend, 2);
+	const FProcMeshVertex& JoinedBank = Bend.ProcVertexBuffer[0];
+	TestTrue(TEXT("Bend meets the straight bank without moving the rim"), JoinedBank.Position.Equals(Bank.Position) &&
+		FMath::Abs(JoinedBank.Normal.X) < .01 && JoinedBank.Normal.Y < -.95 && JoinedBank.Normal.Z > .1);
 	TestEqual(TEXT("Only the three independent runs remain"), Partial.Num(), 3);
 	TestFalse(TEXT("Incomplete crossing"), Partial.Contains(0x100));
 	TestFalse(TEXT("Mismatched elbow opening"), Partial.Contains(0x108));
@@ -716,88 +827,111 @@ bool FAcOchreCrossingTest::RunTest(const FString& Parameters)
 }
 #endif
 
-static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGeneration::FBlockSnapshot& Block,
-                                                             AcDungeonRecipeGenerator::FSession& Session)
+static TMap<uint32, TArray<FVector>> FindFittedEnds(const AcDungeonGeneration::FBlockSnapshot& Block,
+	const TMap<uint32, EPart>& Accepted, const TMap<uint32, EPart>& WarmCandidates)
 {
-	using namespace AcDungeonRecipeGenerator;
-	TMap<uint32, EPart> Candidates, WarmCandidates, Accepted;
-	TMap<uint32, AcNarrowPassage::FRun> Narrow;
-	TMap<uint32, int32> ChamberFrames;
-	TMap<uint32, uint32> ChamberOwners;
-	TMap<uint32, uint8> SmallOpenings;
-	TMap<uint32, EPart> Extensions;
-	TSet<uint32> JoinedSockets;
-	for (const TPair<uint32, FAcEnvCell>& Pair : Block.Cells)
+	// Fitted earth mouths have a rounded outline inside the native opening.
+	// Only bridge an actual shared end, never an internal cell partition.
+	TMap<uint32, TArray<FVector>> FittedEnds;
+	for (const TPair<uint32, EPart>& Pair : Accepted)
 	{
-		const uint32 BlockId = Pair.Key & 0xffff0000u;
-		const auto FindPart = [&Block, BlockId](uint16 Index) { return Block.Find(BlockId | Index); };
-		AcEarthDoorReducer::FPassage Reducer;
-		if (Pair.Value.ShapeKey == 0x017F0000 && AcEarthDoorReducer::Measure(Pair.Key & 0xffffu, FindPart, Reducer))
+		const uint32 Id = Pair.Key;
+		if (!WarmCandidates.Contains(Id)) { continue; }
+		const FAcEnvCell& Cell = *Block.Find(Id);
+		for (const FAcEnvCellPortal& Link : Cell.Portals)
 		{
-			// The sculpted Academy arch seats into the fitted broad mouth.
-			// Keep its whole taper together, including both side wedges.
-			const FAcEnvCell& Mouth = *FindPart(Reducer.Mouth);
-			if (Reducer.bOchre && Mouth.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Portal)
-				{ return AcEarthTunnel::HasPlasterBoundary(Mouth, Portal, FindPart); })) { continue; }
-			const auto AcceptReducer = [&](uint32 Id)
+			const uint32 OtherId = (Id & 0xffff0000u) | Link.OtherCell;
+			if (Accepted.Contains(OtherId) || !Link.bHasBounds || !Link.bEarthOpening) { continue; }
+			const FAcEnvCell* Other = Block.Find(OtherId);
+			if (!Other || !AcEarthTunnel::IsStyled(*Other) || !Reciprocal(*Other, Id, Link, Cell) ||
+				!AcEarthTunnel::HasMatchingEarthOpening(Cell, Link, *Other)) { continue; }
+			FVector End = (Link.Min + Link.Max) * FVector(50., -50., 0.);
+			End.Z = Link.Min.Z * 100.;
+			if (FMath::IsNearlyEqual(End.Size2D(), 500., .1))
 			{
-				Accepted.Add(Id, EPart::Reducer);
-				if (Reducer.bOchre) { WarmCandidates.Add(Id, EPart::Reducer); }
-			};
-			AcceptReducer(Pair.Key);
-			AcceptReducer(BlockId | Reducer.Mouth);
-			for (const uint16 Bank : Reducer.Banks) { AcceptReducer(BlockId | Bank); }
-			continue;
-		}
-		AcNarrowPassage::FRun Run;
-		if (AcNarrowPassage::Measure(Pair.Value, Run))
-		{
-			Narrow.Add(Pair.Key, Run);
-			continue;
-		}
-		if (Pair.Value.ShapeKey == 0x01EC0000)
-		{
-			FitSmallChamber(Block, Pair.Key, Accepted, ChamberFrames, SmallOpenings);
-			continue;
-		}
-		const FPassageProfile& Entry = ChamberProfiles[0];
-		if (Pair.Value.Surfaces.Contains(0x080003B8u) && Pair.Value.Surfaces.Contains(0x0800017Bu) &&
-			AcEnvCellProfile::Matches(Pair.Value, Entry.Faces, Entry.Bounds, Entry.Openings))
-		{
-			FitChamberApproach(Block, Pair.Key, Accepted, ChamberFrames, ChamberOwners);
-		}
-		if (Pair.Value.Surfaces.Contains(0x08000247u))
-		{
-			const EPart Kind = IdentifyPassage(Pair.Value, OchreProfiles());
-			// The existing crossing owns all five pieces together, including
-			// its fitted plaster surrounds and moss transitions. Leave its
-			// center out of the fit so no mouth can start a partial replacement.
-			const auto FindCell = [&Block, Id = Pair.Key](uint16 Index)
-			{
-				return Block.Find((Id & 0xffff0000u) | Index);
-			};
-			if (Kind == EPart::Landing && AcEarthCrossing::IsSupportedLayout(Pair.Value, FindCell)) { continue; }
-			if (Kind == EPart::GrayStraight && AcEarthTunnel::IsPlasterPassage(Pair.Value, FindCell)) { continue; }
-			if ((Kind == EPart::ElbowNorthMouth || Kind == EPart::Connector) &&
-				Pair.Value.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Portal)
-			{
-				const FAcEnvCell* Other = FindCell(Portal.OtherCell);
-				return Other && AcEarthTunnel::HasMossBoundary(Pair.Value, Portal, *Other);
-			})) { continue; }
-			if (Kind != EPart::None) { WarmCandidates.Add(Pair.Key, Kind); }
-		}
-		else if (Pair.Value.Surfaces.Contains(0x080003B8u))
-		{
-			const EPart Kind = IdentifyPassage(Pair.Value, PassageProfiles);
-			if (Kind != EPart::None) { Candidates.Add(Pair.Key, Kind); }
+				FittedEnds.FindOrAdd(Id).AddUnique(End.GridSnap(.05));
+			}
 		}
 	}
-	FitPassageNetwork(Block, Candidates, Accepted, Extensions, JoinedSockets);
-	// Apply the same geometric requirements to isolated ochre rooms. Keep
-	// membership separate so a joint can never borrow another finish's arm.
-	TMap<uint32, EPart> Ochre;
-	FitPassageNetwork(Block, WarmCandidates, Ochre, Extensions, JoinedSockets);
-	Accepted.Append(MoveTemp(Ochre));
+	return FittedEnds;
+}
+
+// A vaulted bay and its returns share one frame. Carry a passage chart
+// across the whole bay and only round a socket when both lips agree.
+static void FitVaultedChambers(const AcDungeonGeneration::FBlockSnapshot& Block, TMap<uint32, EPart>& Accepted,
+	TMap<uint32, AcNarrowPassage::FRun>& Narrow, TMap<uint32, AcVaultedChamber::FRoom>& Vaults,
+	FMouthCharts& Mouths, FMouthCharts& DarkCharts, const TMap<uint32, AcDarkChamber::FTile>& DarkTiles,
+	FMouthCharts& DarkJoins)
+{
+	for (const TPair<uint32, FAcEnvCell>& Pair : Block.Cells)
+	{
+		const uint32 Base = Pair.Key & 0xffff0000u;
+		const auto FindCell = [&](uint16 Index) { return Block.Find(Base | Index); };
+		AcVaultedChamber::FRoom Room;
+		if (!AcVaultedChamber::Measure(Pair.Value, FindCell, Room)) { continue; }
+		Room.Members.Add(static_cast<uint16>(Pair.Key));
+		for (const uint16 Member : Room.Members)
+		{
+			const FAcEnvCell& Return = *FindCell(Member);
+			if ((Return.ShapeKey & 0xffff) < 2) { continue; }
+			for (const FAcEnvCellPortal& Link : Return.Portals)
+			{
+				const uint32 OtherId = Base | Link.OtherCell;
+				// A short return can open straight into the larger chamber.
+				// Both use the larger chamber's frame, with no intervening run.
+				const AcDarkChamber::FTile* OtherRoom = DarkTiles.Find(OtherId);
+				if (OtherRoom && OtherRoom->IsOchre() && Room.bOchre && Return.Portals.Num() == 2)
+				{
+					const FAcEnvCell& Wall = *Block.Find(OtherId);
+					for (const FAcEnvCellPortal& Back : Wall.Portals)
+					{
+						FTransform Large = FTransform::Identity, Small = FTransform::Identity;
+						if (Back.OtherCell != Member ||
+							!AcExcavatedPassageMesh::FindMouthFrames(OtherId, Wall, Back, Return, Large, Small)) { continue; }
+						Room.Flared |= AcVaultedChamber::DoorBit(Small.InverseTransformPosition(FVector::ZeroVector));
+						DarkJoins.FindOrAdd(OtherId).Add(Large);
+						Mouths.FindOrAdd(OtherId).Add(Large);
+						for (const uint16 Piece : Room.Members) { Mouths.FindOrAdd(Base | Piece).Add(Small); }
+						break;
+					}
+					continue;
+				}
+				AcNarrowPassage::FRun* Run = Narrow.Find(OtherId);
+				if (!Run || Run->bOchre != Room.bOchre || Run->EndWall.Recess > 0. || Return.Portals.Num() != 2) { continue; }
+				FTransform Door = FTransform::Identity, Hall = FTransform::Identity;
+				if (!AcExcavatedPassageMesh::FindMouthFrames(Base | Member, Return, Link, *FindCell(Link.OtherCell), Door, Hall))
+				{
+					continue;
+				}
+				for (int32 Index = 0; Index < Run->Count; ++Index)
+				{
+					AcNarrowPassage::FOpening& End = Run->Ends[Index];
+					if (!Hall.TransformPosition(End.Center).IsNearlyZero(.02) ||
+						!Hall.TransformVectorNoScale(End.HalfSpan).GetAbs().Equals(FVector(500. / 3., 0., 0.), .02)) { continue; }
+					End.bJoined = true;
+					Room.Joined |= AcVaultedChamber::DoorBit(Door.InverseTransformPosition(FVector::ZeroVector));
+					Mouths.FindOrAdd(OtherId).Add(Hall);
+					if (!Room.bOchre) { DarkCharts.FindOrAdd(OtherId).Add(Hall); }
+					for (const uint16 Piece : Room.Members)
+					{
+						Mouths.FindOrAdd(Base | Piece).Add(Door);
+						if (!Room.bOchre) { DarkCharts.FindOrAdd(Base | Piece).Add(Door); }
+					}
+					break;
+				}
+			}
+		}
+		for (const uint16 Piece : Room.Members)
+		{
+			Accepted.Add(Base | Piece, EPart::VaultedChamber);
+			Vaults.Add(Base | Piece, Room);
+		}
+	}
+}
+
+static void FitNarrowPassages(const AcDungeonGeneration::FBlockSnapshot& Block,
+	TMap<uint32, AcNarrowPassage::FRun>& Narrow, TMap<uint32, EPart>& Accepted)
+{
 	for (TPair<uint32, AcNarrowPassage::FRun>& Pair : Narrow)
 	{
 		Accepted.Add(Pair.Key, EPart::Narrow);
@@ -825,7 +959,159 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 			}
 		}
 	}
-	const FMouthCharts Mouths = FitChamberMouths(Block, Accepted);
+}
+
+static void WriteChamberKey(AcDungeonGeneration::FKeyWriter& Writer, const AcDarkChamber::FTile& Tile)
+{
+	const FVector Origin = Tile.Frame.GetTranslation();
+	Writer.Word(FMath::RoundToInt(Origin.X));
+	Writer.Word(FMath::RoundToInt(Origin.Y));
+	Writer.Word(FMath::RoundToInt(Origin.Z));
+	Writer.Word(FMath::RoundToInt(Tile.Frame.Rotator().Yaw));
+	Writer.Word(Tile.OpenSides);
+	Writer.Word(Tile.bTallOctagon ? 1u : 0u);
+	Writer.Word(Tile.bDroppedCenter ? 1u : 0u);
+	Writer.Word(static_cast<uint32>(Tile.Gallery));
+	if (Tile.IsGallery())
+	{
+		Writer.Word(Tile.Panels.Num());
+		for (const AcDarkChamber::FPanel& Panel : Tile.Panels)
+		{
+			Writer.Vector(Panel.Base);
+			Writer.Vector(Panel.Normal);
+			Writer.Word(FMath::RoundToInt(Panel.Height));
+			Writer.Word(Panel.bDoor ? 1u : 0u);
+			if (Panel.bDoor && Tile.IsMine())
+			{
+				Writer.Word(FMath::RoundToInt(Panel.HalfWidth));
+				Writer.Word(FMath::RoundToInt(Panel.DoorHeight));
+			}
+		}
+	}
+	if (Tile.IsOchre())
+	{
+		Writer.Word(Tile.Exits.Num());
+		for (const FVector& Exit : Tile.Exits)
+		{
+			Writer.Word(FMath::RoundToInt(Exit.X));
+			Writer.Word(FMath::RoundToInt(Exit.Y));
+		}
+	}
+}
+
+static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGeneration::FBlockSnapshot& Block,
+                                                             AcDungeonRecipeGenerator::FSession& Session)
+{
+	using namespace AcDungeonRecipeGenerator;
+	TMap<uint32, EPart> Candidates, WarmCandidates, Accepted;
+	TMap<uint32, AcNarrowPassage::FRun> Narrow;
+	TMap<uint32, AcDarkChamber::FTile> DarkTiles;
+	TMap<uint32, int32> ChamberFrames;
+	TMap<uint32, uint32> ChamberOwners;
+	TMap<uint32, uint8> SmallOpenings;
+	TMap<uint32, EPart> Extensions;
+	TSet<uint32> JoinedSockets;
+	for (const TPair<uint32, FAcEnvCell>& Pair : Block.Cells)
+	{
+		const uint32 BlockId = Pair.Key & 0xffff0000u;
+		if (AcDarkChamber::IsCenter(Pair.Value))
+		{
+			AcDarkChamber::Measure(Block, Pair.Key, DarkTiles);
+		}
+		const auto FindPart = [&Block, BlockId](uint16 Index) { return Block.Find(BlockId | Index); };
+		if (AcDarkChamber::IsMineSeed(Pair.Value) && !DarkTiles.Contains(Pair.Key))
+		{
+			AcDarkChamber::MeasureMine(Pair.Key, [&Block](uint32 Id) { return Block.Find(Id); }, DarkTiles);
+		}
+		if ((AcDarkChamber::IsGallerySeed(Pair.Value) || AcDarkChamber::IsLowEntrance(Pair.Value)) && !DarkTiles.Contains(Pair.Key))
+		{
+			AcDarkChamber::MeasureGallery(Pair.Key, [&Block](uint32 Id) { return Block.Find(Id); }, DarkTiles);
+		}
+		AcEarthDoorReducer::FPassage Reducer;
+		if (Pair.Value.ShapeKey == 0x017F0000 && AcEarthDoorReducer::Measure(Pair.Key & 0xffffu, FindPart, Reducer))
+		{
+			// The sculpted Academy arch seats into the fitted broad mouth.
+			// Keep its whole taper together, including both side wedges.
+			const FAcEnvCell& Mouth = *FindPart(Reducer.Mouth);
+			if (Reducer.bOchre && Mouth.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Portal)
+				{ return AcEarthTunnel::HasPlasterBoundary(Mouth, Portal, FindPart); })) { continue; }
+			const auto AcceptReducer = [&](uint32 Id)
+			{
+				Accepted.Add(Id, EPart::Reducer);
+				if (Reducer.bOchre) { WarmCandidates.Add(Id, EPart::Reducer); }
+			};
+			AcceptReducer(Pair.Key);
+			AcceptReducer(BlockId | Reducer.Mouth);
+			for (const uint16 Bank : Reducer.Banks) { AcceptReducer(BlockId | Bank); }
+			continue;
+		}
+		AcNarrowPassage::FRun Run;
+		if (AcNarrowPassage::Measure(Pair.Value, Run))
+		{
+			Narrow.Add(Pair.Key, Run);
+			continue;
+		}
+		// The large chamber uses the same entrance shape with different stone.
+		if (Pair.Value.ShapeKey == 0x01EC0000 && HasOchreCorner(Pair.Value))
+		{
+			FitSmallChamber(Block, Pair.Key, Accepted, ChamberFrames, SmallOpenings);
+			continue;
+		}
+		const FPassageProfile& Entry = ChamberProfiles[0];
+		if (Pair.Value.Surfaces.Contains(0x080003B8u) && Pair.Value.Surfaces.Contains(0x0800017Bu) &&
+			AcEnvCellProfile::Matches(Pair.Value, Entry.Faces, Entry.Bounds, Entry.Openings))
+		{
+			FitChamberApproach(Block, Pair.Key, Accepted, ChamberFrames, ChamberOwners);
+		}
+		if (Pair.Value.Surfaces.Contains(0x08000247u))
+		{
+			const EPart Kind = IdentifyPassage(Pair.Value, PassageProfiles(true));
+			// The existing crossing owns all five pieces together, including
+			// its fitted plaster surrounds and moss transitions. Leave its
+			// center out of the fit so no mouth can start a partial replacement.
+			const auto FindCell = [&Block, Id = Pair.Key](uint16 Index)
+			{
+				return Block.Find((Id & 0xffff0000u) | Index);
+			};
+			if (Kind == EPart::Landing && AcEarthCrossing::IsSupportedLayout(Pair.Value, FindCell)) { continue; }
+			if (Kind == EPart::GrayStraight && AcEarthTunnel::IsPlasterPassage(Pair.Value, FindCell)) { continue; }
+			if ((Kind == EPart::ElbowNorthMouth || Kind == EPart::Connector) &&
+				Pair.Value.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Portal)
+			{
+				const FAcEnvCell* Other = FindCell(Portal.OtherCell);
+				return Other && AcEarthTunnel::HasMossBoundary(Pair.Value, Portal, *Other);
+			})) { continue; }
+			if (Kind != EPart::None) { WarmCandidates.Add(Pair.Key, Kind); }
+		}
+		else if (Pair.Value.Surfaces.Contains(0x080003B8u))
+		{
+			const EPart Kind = IdentifyPassage(Pair.Value, PassageProfiles(false));
+			if (Kind != EPart::None) { Candidates.Add(Pair.Key, Kind); }
+		}
+	}
+	FitPassageNetwork(Block, Candidates, Accepted, Extensions, JoinedSockets);
+	// Apply the same geometric requirements to isolated ochre rooms. Keep
+	// membership separate so a joint can never borrow another finish's arm.
+	TMap<uint32, EPart> Ochre;
+	FitPassageNetwork(Block, WarmCandidates, Ochre, Extensions, JoinedSockets);
+	Accepted.Append(MoveTemp(Ochre));
+	FitNarrowPassages(Block, Narrow, Accepted);
+	for (const TPair<uint32, AcDarkChamber::FTile>& Tile : DarkTiles)
+	{
+		Accepted.Add(Tile.Key, EPart::DarkChamber);
+	}
+	FMouthCharts DarkJoins;
+	FMouthCharts Mouths = FitChamberMouths(Block, Accepted, Narrow, DarkTiles, DarkJoins);
+	FMouthCharts DarkCharts = DarkJoins;
+	TMap<uint32, AcVaultedChamber::FRoom> Vaults;
+	FitVaultedChambers(Block, Accepted, Narrow, Vaults, Mouths, DarkCharts, DarkTiles, DarkJoins);
+	const auto IsWarm = [&](uint32 Id)
+	{
+		if (const AcVaultedChamber::FRoom* Room = Vaults.Find(Id)) { return Room->bOchre; }
+		const AcNarrowPassage::FRun* Run = Narrow.Find(Id);
+		return Run ? Run->bOchre : WarmCandidates.Contains(Id);
+	};
+	const TMap<uint32, uint8> MixedEnds = FindMixedEnds(Block, Accepted, IsWarm);
 	TMap<uint32, TArray<AcExcavatedPassageMesh::FRoofTile>> Roofs;
 	for (const TPair<uint32, int32>& Member : ChamberFrames)
 	{
@@ -854,34 +1140,13 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 			}
 		}
 	}
-	// Fitted earth mouths have a rounded outline inside the native opening.
-	// Only bridge an actual shared end, never an internal cell partition.
-	TMap<uint32, TArray<FVector>> FittedEnds;
-	for (const uint32 Id : Cells)
-	{
-		if (!WarmCandidates.Contains(Id)) { continue; }
-		const FAcEnvCell& Cell = *Block.Find(Id);
-		for (const FAcEnvCellPortal& Link : Cell.Portals)
-		{
-			const uint32 OtherId = (Id & 0xffff0000u) | Link.OtherCell;
-			if (Accepted.Contains(OtherId) || !Link.bHasBounds || !Link.bEarthOpening) { continue; }
-			const FAcEnvCell* Other = Block.Find(OtherId);
-			if (!Other || !AcEarthTunnel::IsStyled(*Other) || !Reciprocal(*Other, Id, Link, Cell) ||
-				!AcEarthTunnel::HasMatchingEarthOpening(Cell, Link, *Other)) { continue; }
-			FVector End = (Link.Min + Link.Max) * FVector(50., -50., 0.);
-			End.Z = Link.Min.Z * 100.;
-			if (FMath::IsNearlyEqual(End.Size2D(), 500., .1))
-			{
-				FittedEnds.FindOrAdd(Id).AddUnique(End.GridSnap(.05));
-			}
-		}
-	}
+	const TMap<uint32, TArray<FVector>> FittedEnds = FindFittedEnds(Block, Accepted, WarmCandidates);
 	TArray<FSHAHash> Keys;
 	// Break up repeating banks in adjacent halls while keeping the fitted set bounded.
 	const auto RockfallVariant = [&Accepted](uint32 Id) -> uint32
 	{
 		const EPart Part = Accepted.FindChecked(Id);
-		return Part == EPart::Bend || Part >= EPart::ChamberEntry ? 0u : (HashCombineFast(Id, Id >> 8) & 3u);
+		return Part == EPart::Bend || Part >= EPart::DarkChamber ? 0u : (HashCombineFast(Id, Id >> 8) & 3u);
 	};
 	for (const uint32 Id : Cells)
 	{
@@ -891,6 +1156,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		Writer.Word(static_cast<uint32>(Accepted[Id]));
 		Writer.Word(RockfallVariant(Id));
 		Writer.Word(CrownVariants.FindRef(Id));
+		Writer.Word(MixedEnds.FindRef(Id));
 		Writer.Word(static_cast<uint32>(Extensions.FindRef(Id)));
 		Writer.Word(JoinedSockets.Contains(Id) ? 1u : 0u);
 		const TArray<FVector>* Ends = FittedEnds.Find(Id);
@@ -914,6 +1180,14 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 				Writer.Word(FMath::RoundToInt(Opening.Center.Y * 20.));
 			}
 		}
+		if (const AcVaultedChamber::FRoom* Room = Vaults.Find(Id))
+		{
+			Writer.Word(Room->Doors);
+			Writer.Word(Room->Joined);
+			Writer.Word(Room->Flared);
+			Writer.Word(Room->Variant);
+		}
+		if (const AcDarkChamber::FTile* Tile = DarkTiles.Find(Id)) { WriteChamberKey(Writer, *Tile); }
 		if (const int32* Key = ChamberFrames.Find(Id))
 		{
 			Writer.Word(*Key);
@@ -923,8 +1197,10 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		Writer.Word(Charts ? Charts->Num() : 0);
 		if (Charts)
 		{
+			const TArray<FTransform>* Joined = DarkCharts.Find(Id);
 			for (const FTransform& Chart : *Charts)
 			{
+				Writer.Word(Joined && Joined->ContainsByPredicate([&](const FTransform& Join) { return Chart.Equals(Join); }) ? 1u : 0u);
 				const FVector Origin = Chart.GetTranslation();
 				Writer.Word(static_cast<uint32>(FMath::RoundToInt(Origin.X * 20.)));
 				Writer.Word(static_cast<uint32>(FMath::RoundToInt(Origin.Y * 20.)));
@@ -947,16 +1223,20 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		const bool bJoined = JoinedSockets.Contains(Cells[Index]);
 		const bool bBend = Part == EPart::Bend;
 		const AcNarrowPassage::FRun* Run = Narrow.Find(Cells[Index]);
-		const bool bWarm = Run ? Run->bOchre : WarmCandidates.Contains(Cells[Index]);
+		const bool bWarm = IsWarm(Cells[Index]);
 		const bool bDescent = Part == EPart::Descent;
 		const bool bConnector = Part == EPart::Connector || bDescent;
 		ELowerFit LowerFit = ELowerFit::None;
 		const TCHAR* Name = bWarm ? TEXT("warm_junction") : TEXT("gray_junction");
 		const bool bChamber = Part == EPart::ChamberBody;
-		const bool bApron = Part >= EPart::ChamberEntry && !bChamber;
+		const bool bDark = Part == EPart::DarkChamber;
+		const bool bVault = Part == EPart::VaultedChamber;
+		const bool bApron = Part >= EPart::ChamberEntry && Part < EPart::ChamberBody;
 		if (Run && Run->Count == 1) { Name = bWarm ? TEXT("warm_end") : TEXT("gray_end"); }
 		else if (Run) { Name = bWarm ? TEXT("warm_narrow") : TEXT("gray_narrow"); }
 		else if (bChamber) { Name = TEXT("excavated_chamber"); }
+		else if (bDark) { Name = TEXT("dark_chamber"); }
+		else if (bVault) { Name = bWarm ? TEXT("warm_vault") : TEXT("gray_vault"); }
 		else if (bApron) { Name = TEXT("chamber_approach"); }
 		else if (Part == EPart::Reducer)
 		{
@@ -989,7 +1269,8 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		const FTransform Frame = bConnector ? PassageToBay(Direction, Part) : FTransform::Identity;
 		const TSharedRef<FJsonObject> Piece = MakeShared<FJsonObject>();
 		Piece->SetStringField(TEXT("name"), Name);
-		Piece->SetStringField(TEXT("material"), bChamber ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_ChamberEarth") :
+		Piece->SetStringField(TEXT("material"), bDark || (bVault && !bWarm) ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_DarkChamber") :
+			bChamber || bVault ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_ChamberEarth") :
 			bApron ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/M_MossTransition") :
 			AcEarthTunnel::PassageMaterial);
 		Piece->SetBoolField(TEXT("untraced"), bApron);
@@ -1000,16 +1281,28 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		TArray<TSharedPtr<FJsonValue>> Pieces{MakeShared<FJsonValueObject>(Piece)};
 		Record->SetBoolField(TEXT("replace_source"), !bApron);
 		Record->SetBoolField(TEXT("warm"), bWarm);
-		Record->SetBoolField(TEXT("authored_finish"), bChamber);
+		Record->SetNumberField(TEXT("mixed_ends"), MixedEnds.FindRef(Cells[Index]));
+		Record->SetBoolField(TEXT("authored_finish"), bChamber || bDark || bVault);
 		const FTransform ApproachFrame = Part == EPart::ChamberBank ? FTransform(FVector(0., 1000., 0.)) :
 			Part == EPart::ChamberFloor ? FTransform(FRotator(0., -90., 0.), FVector(1000., 1000., 0.)) : FTransform::Identity;
 		const FAcEnvCell& Cell = *Block.Find(Cells[Index]);
-		TArray<FProcMeshSection> Levels = Run ? AcNarrowPassage::Build(*Run, RockfallVariant(Cells[Index])) : bChamber ?
+		TConstArrayView<FTransform> Openings;
+		if (const TArray<FTransform>* Joined = DarkJoins.Find(Cells[Index])) { Openings = *Joined; }
+		TArray<FProcMeshSection> Levels = bVault ? AcVaultedChamber::Build(Cell, Vaults.FindChecked(Cells[Index])) :
+			bDark ? AcDarkChamber::Build(Cell, DarkTiles.FindChecked(Cells[Index]), Openings) :
+			Run ? AcNarrowPassage::Build(*Run, RockfallVariant(Cells[Index]), Openings) : bChamber ?
 			AcExcavatedPassageMesh::BuildChamber(Cell, ChamberFrame(ChamberFrames.FindChecked(Cells[Index])),
 				SmallOpenings.FindRef(Cells[Index])) : bApron ?
 			AcExcavatedPassageMesh::BuildApproach(Cell, ApproachFrame) :
 			AcExcavatedPassageMesh::Build(Cell, bBend, Direction != EPart::None ? &Frame : nullptr, bDescent, LowerFit,
 				RockfallVariant(Cells[Index]), CrownVariants.FindRef(Cells[Index]));
+		if (bBend && MixedEnds.Contains(Cells[Index]))
+		{
+			for (FProcMeshSection& Level : Levels)
+			{
+				AcExcavatedPassageMesh::BlendBendNormals(Level, MixedEnds.FindChecked(Cells[Index]));
+			}
+		}
 		if (const TArray<FVector>* Ends = FittedEnds.Find(Cells[Index]))
 		{
 			for (FProcMeshSection& Level : Levels)
@@ -1019,7 +1312,9 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		}
 		if (const TArray<FTransform>* Charts = Mouths.Find(Cells[Index]))
 		{
-			AcExcavatedPassageMesh::ApplyMouthCharts(Levels, *Charts);
+			Openings = {};
+			if (const TArray<FTransform>* Dark = DarkCharts.Find(Cells[Index])) { Openings = *Dark; }
+			AcExcavatedPassageMesh::ApplyMouthCharts(Levels, *Charts, Openings);
 		}
 		NewLevels[Index] = MakeShared<const TArray<FProcMeshSection>>(MoveTemp(Levels));
 		const TSharedRef<FPlacementFit> Fit = MakeShared<FPlacementFit>();
@@ -1086,8 +1381,10 @@ IAcDungeonGenerationFamily::FJob FAcExcavatedPassage::MakeJob(
 	        [](const TPair<uint32, FAcEnvCell>& Pair)
 	        {
 		        const int32 Count = Pair.Value.Portals.Num();
-		        return Count > 0 && Count <= 4 &&
-		               (Pair.Value.Surfaces.Contains(0x080003B8u) || Pair.Value.Surfaces.Contains(0x08000247u));
+		        return AcVaultedChamber::IsCandidate(Pair.Value) || AcDarkChamber::IsCenter(Pair.Value) ||
+		               AcDarkChamber::IsGallerySeed(Pair.Value) || AcDarkChamber::IsLowEntrance(Pair.Value) || AcDarkChamber::IsMineSeed(Pair.Value) ||
+		               (Count > 0 && Count <= 4 &&
+		               (Pair.Value.Surfaces.Contains(0x080003B8u) || Pair.Value.Surfaces.Contains(0x08000247u)));
 	        }))
 	{
 		return {};
@@ -1151,6 +1448,7 @@ void FAcExcavatedPassage::OnAttached(UStaticMeshComponent& Shell, const FJsonObj
 			Material->SetTextureParameterValue(TEXT("LowerBed"), Textures[0].Get());
 			Material->SetTextureParameterValue(TEXT("UpperBed"), Textures[1].Get());
 			Material->SetScalarParameterValue(TEXT("Ochre"), Record.GetBoolField(TEXT("warm")) ? 1.f : 0.f);
+			Material->SetScalarParameterValue(TEXT("MixedEnds"), Record.GetNumberField(TEXT("mixed_ends")));
 		}
 	}
 }

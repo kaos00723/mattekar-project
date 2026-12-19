@@ -27,15 +27,26 @@ struct FEndWall
 
 struct FRun
 {
-	FOpening Ends[3];
+	FOpening Ends[4];
+	/** For a square hub the mouths can extend different distances past its edges. */
+	FVector Hub = FVector::ZeroVector;
+	bool bHub = false;
+	/** A sweep would bridge the inside of a bend or collapse at a fork tip. */
+	bool bFan = false;
+	TArray<FVector> Banks[2];
 	FEndWall EndWall;
 	int32 Count = 2;
 	bool bOchre = false;
 	bool bGrade = false;
 };
 
-/** One to three full-height openings, with a continuous floor, roof and banks. */
+/** Full-height openings, with a continuous floor, roof and banks. */
 bool Measure(const FAcEnvCell& Cell, FRun& OutRun);
-TArray<FProcMeshSection> Build(const FRun& Run, uint32 Variant);
+/** Use the same boundary subdivisions and arch on both sides of a chamber join. */
+void AppendChamberRim(const FTransform& Chart, TArray<FVector>& OutPoints, bool bIncludeFloor = false);
+/** Displacement of a rectangular doorway onto the shared narrow passage ring. */
+FVector JoinedOffset(const FVector& Point);
+FVector ChamberOffset(const FVector& Point);
+TArray<FProcMeshSection> Build(const FRun& Run, uint32 Variant, TConstArrayView<FTransform> ChamberEnds = {});
 FTransform QuartzMount(const FRun& Run);
 }

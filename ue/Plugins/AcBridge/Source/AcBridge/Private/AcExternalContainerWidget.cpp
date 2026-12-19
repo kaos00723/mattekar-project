@@ -788,7 +788,7 @@ bool UAcExternalContainerWidget::OpenItemMenu(int64 Iid, const FVector2D& Screen
 	Take.Payload.Key = TEXT("take");
 	Take.Payload.Id = Iid;
 	FAcUiMenuItem& TakeExact = Entries.AddDefaulted_GetRef();
-	TakeExact.Label = LOCTEXT("MenuTakeToPack", "Take to the open pack");
+	TakeExact.Label = LOCTEXT("MenuTakeToPack", "Take to the Open Pack");
 	TakeExact.Payload.Key = TEXT("take_exact");
 	TakeExact.Payload.Id = Iid;
 	TakeExact.bEnabled = bExact;
@@ -1186,9 +1186,9 @@ void UAcExternalContainerWidget::ApplyStatus()
 	}
 
 	const bool bShowsStop = bRunning || bStopping;
-	if (LootAllButton->GetLabel().ToString() != (bShowsStop ? LOCTEXT("StopLoot", "Stop") : LOCTEXT("LootAll", "Loot all")).ToString())
+	if (LootAllButton->GetLabel().ToString() != (bShowsStop ? LOCTEXT("StopLoot", "Stop") : LOCTEXT("LootAll", "Loot All")).ToString())
 	{
-		LootAllButton->SetLabel(bShowsStop ? LOCTEXT("StopLoot", "Stop") : LOCTEXT("LootAll", "Loot all"));
+		LootAllButton->SetLabel(bShowsStop ? LOCTEXT("StopLoot", "Stop") : LOCTEXT("LootAll", "Loot All"));
 		UAcTooltipWidget::Apply(LootAllButton, bShowsStop
 			? LOCTEXT("StopLootTooltip", "Stop once the item in hand is taken.")
 			: LOCTEXT("LootAllTooltip", "Take everything in this container."));
@@ -1293,7 +1293,7 @@ UWidget* UAcExternalContainerWidget::BuildHeaderActions()
 		}
 		return Button;
 	};
-	LootAllButton = AddButton(TEXT("ContainerLootAll"), EAcUiButtonRole::Primary, LOCTEXT("LootAll", "Loot all"));
+	LootAllButton = AddButton(TEXT("ContainerLootAll"), EAcUiButtonRole::Primary, LOCTEXT("LootAll", "Loot All"));
 	LootAllButton->OnClicked.AddUniqueDynamic(this, &UAcExternalContainerWidget::HandleLootAllClicked);
 	UAcTooltipWidget::Apply(LootAllButton, LOCTEXT("LootAllTooltip", "Take everything in this container."));
 	return Actions;

@@ -43,6 +43,7 @@ static TSharedRef<SWidget> AcUiFrameSlotOrNull(const TSharedPtr<SWidget>& Widget
 void SAcUiWindowFrame::Construct(const FArguments& InArgs)
 {
 	StatusWidget = InArgs._Status;
+	TabsWidget = InArgs._Tabs;
 	CloseWidget = InArgs._Close;
 	FillBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
 	FillBrush.OutlineSettings.Width = 1.0f;
@@ -105,7 +106,7 @@ void SAcUiWindowFrame::Construct(const FArguments& InArgs)
 		]
 		+ SVerticalBox::Slot()
 		.FillHeight(1.0f)
-		.Padding(GAcUiFrameBodyPadding)
+		.Padding(TAttribute<FMargin>::CreateSP(this, &SAcUiWindowFrame::GetBodyPadding))
 		[
 			SAssignNew(BodyBox, SBox)
 		]
@@ -547,8 +548,28 @@ void SAcUiWindowFrame::SetClassicPanel(FName PanelId)
 	{
 		bClassicInventoryGround = bInventory;
 		bHudPanel = bHud;
-		Invalidate(EInvalidateWidgetReason::Paint);
+		Invalidate(EInvalidateWidgetReason::Layout);
 	}
+}
+
+FMargin SAcUiWindowFrame::GetBodyPadding() const
+{
+	const float Inset = AcUiTheme::Get().Refs.Size.PagePadding;
+	if (bHudPanel || Inset <= 0.0f)
+	{
+		return GAcUiFrameBodyPadding;
+	}
+
+	// Measure from the inside edge of the frame, or from the footer when it bounds the page.
+	const float Side = AcUiSkinFrame::FrameBand + Inset;
+	const float Bottom = GetFooterVisibility() == EVisibility::Collapsed ? Side : Inset;
+	// A tabless strip can still occupy its slot padding. The rule band also extends one unit
+	// below the painted title (FrameBand + GetTitleRowHeight() + 2).
+	const bool bStrip = TabsWidget && TabsWidget->GetVisibility() != EVisibility::Collapsed;
+	const float TabGap = bStrip ? GAcUiFrameTabsPadding.Bottom : 0.0f;
+	const float RuleGap = bStrip && TabsWidget->GetDesiredSize().Y > 0.0f
+		? 0.0f : RuleBandHeight - AcUiSkinFrame::FrameBand - 2.0f;
+	return FMargin(Side, FMath::Max(0.0f, Inset - TabGap - RuleGap), Side, Bottom);
 }
 
 FMargin SAcUiWindowFrame::GetTitlePadding() const

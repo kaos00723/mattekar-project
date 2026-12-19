@@ -1,5 +1,6 @@
 #include "AcSpellGroundDomain.h"
 
+#include "AcBiomeDressingArtifact.h"
 #include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"

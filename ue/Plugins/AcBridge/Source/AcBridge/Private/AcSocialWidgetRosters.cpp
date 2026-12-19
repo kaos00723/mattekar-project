@@ -217,7 +217,7 @@ void UAcSocialWidget::RebuildAllegianceRoster()
 		if (PatronHeader != nullptr)
 		{
 			PatronHeader->SetCellText(VassalNameColumn, bCombined
-				? NSLOCTEXT("MattekarSocial", "PatronMonarchColumn", "Patron and monarch")
+				? NSLOCTEXT("MattekarSocial", "PatronMonarchColumn", "Patron and Monarch")
 				: NSLOCTEXT("MattekarSocial", "PatronColumn", "Patron"));
 		}
 	}

@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcCameraBodyTestHelpers.h"
+#include "AcDarkChamber.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcHoltburgInteriors.h"
 #include "AcHoltburgTradeProps.h"
@@ -27,6 +29,7 @@ bool FAcSharedTownArtTest::RunTest(const FString& Parameters)
 	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Necklace));
 	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::Mage));
 	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::SharedBuildings));
+	Paths.Append(AcTownDecorationAssets::Paths(AcTownDecorationAssets::ESet::TradeProps));
 	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, Paths, TEXT("Shared town assets"));
 	if (!Prepared) { return false; }
 	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
@@ -133,6 +136,27 @@ bool FAcSharedTownArtTest::RunTest(const FString& Parameters)
 			ExpectCameraBodies(*this, *Drawn->GetOwner());
 		}
 	}
+	const auto StrawFit = [&](bool bDungeon, uint32 Surface, double X)
+	{
+		UStaticMeshComponent* Source = Spawn();
+		if (bDungeon) { Source->ComponentTags.Add(AcDungeonAmbientChannels::DungeonCellTag); }
+		const FTransform Anchor = Source->GetComponentTransform();
+		AcHoltburgTradeProps::Attach(*Source, AcHoltburgTradeProps::Hay, MakeArrayView(&Surface, 1), FVector(X, 3., 0.));
+		TestTrue(TEXT("Hay preserves the source placement"), Source->GetComponentTransform().Equals(Anchor));
+		UAcHoltburgPresentationComponent* Owner = Source->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>();
+		if (!TestNotNull(TEXT("Hay presentation"), Owner) || !TestEqual(TEXT("One pile"), Owner->Additions.Num(), 1))
+		{
+			return FTransform::Identity;
+		}
+		return Owner->Additions[0]->GetRelativeTransform();
+	};
+	const uint32 Earth = AcDarkChamber::FloorSurface;
+	TestTrue(TEXT("Barn hay keeps its authored shape"), StrawFit(false, Earth, 42.).Equals(FTransform::Identity));
+	TestTrue(TEXT("Other dungeon floors keep ordinary straw"), StrawFit(true, 0u, 42.).Equals(FTransform::Identity));
+	const FTransform Bedding = StrawFit(true, Earth, 42.);
+	TestTrue(TEXT("Chamber hay settles into the floor"), Bedding.GetScale3D().Z < 1. && Bedding.GetTranslation().Z < 0.);
+	TestTrue(TEXT("Reseating the same pile keeps its shape"), Bedding.Equals(StrawFit(true, Earth, 42.)));
+	TestFalse(TEXT("Other placements vary"), Bedding.Equals(StrawFit(true, Earth, 81.)));
 	UStaticMeshComponent* OtherProp = Spawn();
 	AcHoltburgTradeProps::Attach(*OtherProp, 0x02000120);
 	TestNull(TEXT("A setup with no trade prop keeps retail"), OtherProp->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>());

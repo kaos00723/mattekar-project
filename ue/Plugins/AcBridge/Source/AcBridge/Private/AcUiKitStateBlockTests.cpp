@@ -106,7 +106,7 @@ bool FAcUiKitStateBlockKindsTest::RunTest(const FString& Parameters)
 
 	FAcUiPayload Payload;
 	Payload.Key = TEXT("ClearFilters");
-	Block->SetAction(FText::FromString(TEXT("Clear search and filters")), Payload);
+	Block->SetAction(FText::FromString(TEXT("Clear Search and Filters")), Payload);
 	UAcUiButton* Action = Block->GetActionButton();
 	if (!TestNotNull(TEXT("an action is a kit button"), Action))
 	{
@@ -114,7 +114,7 @@ bool FAcUiKitStateBlockKindsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("shown, Secondary, and not focusable"), Action->IsVisible() &&
 		Action->GetRole() == EAcUiButtonRole::Secondary && !Action->GetIsFocusable());
-	TestEqual(TEXT("with its label"), Action->GetLabel().ToString(), FString(TEXT("Clear search and filters")));
+	TestEqual(TEXT("with its label"), Action->GetLabel().ToString(), FString(TEXT("Clear Search and Filters")));
 	TestTrue(TEXT("reached as <Block>/Action"), AcUiKitChrome::Resolve(*Tree, nullptr, TEXT("TestState/Action")) == Action);
 	Controls = 0;
 	Block->ForEachKitControl([&Controls](UWidget&) { ++Controls; });

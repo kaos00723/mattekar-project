@@ -63,7 +63,7 @@ void UAcSettingsWidget::RefreshSpellBarModeRow()
 	{
 		// Off, its reason muted between the arrows (the row's accessible text says it in full).
 		SetChoiceRow(SpellBarModeSettingId, AcSpellBarModeLabel(),
-			NSLOCTEXT("MattekarSettings", "SpellBarModeOutOfWorld", "In the world only"),
+			NSLOCTEXT("MattekarSettings", "SpellBarModeOutOfWorld", "In the World Only"),
 			AcSpellBarModeText(EAcSpellBarMode::Single), FText::Format(NSLOCTEXT("MattekarSettings",
 				"SpellBarModeOutOfWorldDescription", "{0} Enter the world to change this character's layout."),
 				AcSpellBarModeDescription()), false);

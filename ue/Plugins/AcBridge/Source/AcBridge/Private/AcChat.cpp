@@ -870,7 +870,7 @@ void UAcChatWidget::UpdateChrome()
 		{
 			const FAcLayoutChatTab* Tab = OwnerDomain != nullptr ? OwnerDomain->FindTab(TabId) : nullptr;
 			Return->SetAccessibleLabel(StripTabIds.Num() > 1
-				? FText::Format(LOCTEXT("ReturnTabs", "Return these {0} tabs to Chat"), StripTabIds.Num())
+				? FText::Format(LOCTEXT("ReturnTabs", "Return These {0} Tabs to Chat"), StripTabIds.Num())
 				: FText::Format(LOCTEXT("ReturnTab", "Return {0} to Chat"), FText::FromString(Tab != nullptr ? Tab->Name : TabId)));
 		}
 	}

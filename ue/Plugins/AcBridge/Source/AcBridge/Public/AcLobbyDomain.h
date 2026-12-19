@@ -176,7 +176,7 @@ public:
 	EAcNativeGameplayResult RequestNativeTrade(const FAcNativeTradeCommand& Command, uint32 Epoch);
 	EAcNativeGameplayResult RequestNativeInventory(const AcCore::FInventoryIntent& Intent, uint64 RequestId);
 	bool TakeNativeInventoryResult(FAcNativeInventoryResult& Out);
-	EAcNativeGameplayResult RequestNativeAppraise(uint32 ObjectId, bool bBackground = false);
+	EAcNativeGameplayResult RequestNativeAppraise(uint32 ObjectId, bool bBackground = false, bool bHoldAdminTarget = false);
 	void SetNativeSelection(uint32 ObjectId);
 	void ObserveNativeSelectionView(uint32 Epoch, EAcNativeSelectionViewEvent Event,
 		TFunctionRef<bool(uint32)> WasDrawn) const;

@@ -438,7 +438,7 @@ bool FAcMagicSearchFiltersRowsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestTrue(TEXT("a Search-role field"), Search->GetRole() == EAcUiTextFieldRole::Search);
-	TestEqual(TEXT("its placeholder"), Search->GetPlaceholder().ToString(), FString(TEXT("Search learned spells")));
+	TestEqual(TEXT("its placeholder"), Search->GetPlaceholder().ToString(), FString(TEXT("Search Learned Spells")));
 	TestTrue(TEXT("and no engine hint text"), Search->GetHintText().IsEmpty());
 	TestTrue(TEXT("shown while empty"), Search->IsPlaceholderShown());
 	TestNull(TEXT("the old SpellSearch box is retired"), Magic->WidgetTree->FindWidget(TEXT("SpellSearch")));
@@ -754,7 +754,7 @@ bool FAcMagicEmptyStatesTest::RunTest(const FString& Parameters)
 	UAcUiButton* Clear = Cast<UAcUiButton>(AcUiKitChrome::Resolve(*Magic->WidgetTree, Magic->GetWindowFrame(),
 		TEXT("MagicSpellState/Action")));
 	if (!TestTrue(TEXT("no match: an action clears them"), Clear != nullptr && Clear->IsVisible() &&
-		Clear->GetLabel().ToString() == TEXT("Clear search and filters")))
+		Clear->GetLabel().ToString() == TEXT("Clear Search and Filters")))
 	{
 		return false;
 	}

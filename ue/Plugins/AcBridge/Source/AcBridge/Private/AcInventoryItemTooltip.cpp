@@ -13,6 +13,7 @@
 #include "AcInventoryWidget.h"
 #include "AcCantripTier.h"
 #include "AcCharacterModel.h"
+#include "AcHoverCardBuilder.h"
 #include "AcInventoryDomain.h"
 #include "AcInventoryHelpers.h"
 #include "AcItemExamineLines.h"
@@ -20,6 +21,7 @@
 #include "AcSpellIconArt.h"
 #include "AcMagicModel.h"
 #include "AcTooltipWidget.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiRichTooltip.h"
 #include "AcUiPresentation.h"
 #include "AcVendorWidgetParts.h"
@@ -583,6 +585,21 @@ FAcUiRichTooltipContent UAcInventoryWidget::BuildTooltipFor(const FAcUiInventory
 	FContext Context{Item, bHaveDetail ? &Detail : nullptr, PyrealIcon,
 		Domain != nullptr ? Domain->GetMagicModel() : nullptr,
 		Domain != nullptr ? Domain->GetCharacterModel() : nullptr, Domain, bFullDetail};
+	if (AcUiTheme::UsesHoverCardLayout())
+	{
+		const FAcUiItemArt HeadIcon = AcInventoryHelpers::ItemArt(Item,
+			[this](int64 Did, bool bRequired) { return ResolveItemIcon(Did, bRequired); }, GetIconLoader());
+		AcHoverCardBuilder::FItemStatus Status;
+		Status.bHoverAppraised = bHoverAppraised;
+		Status.bRequestPending = Domain != nullptr && Domain->IsDetailRequestPending(Iid);
+		Status.bRequestAbandoned = Domain != nullptr && Domain->IsDetailRequestAbandoned(Iid);
+		Status.bRequestWaiting = Domain != nullptr && Domain->IsDetailRequestWaiting(Iid);
+		Status.PlaceWarning = PlaceWarning;
+		Status.ActionHint = ActionHint;
+		Status.AvailableRoom = UAcTooltipWidget::GetRichTooltipRoom(*this);
+		return AcHoverCardBuilder::BuildItemCard(Context, HeadIcon, TradeLines, Status,
+			[this](int64 Did, bool bRequired) { return ResolveItemIcon(Did, bRequired); });
+	}
 	// #2238: the tooltip fits the screen it shows on; a description is shortened at the narrowest
 	// measure the columns may take there.
 	const FVector2D Room = UAcTooltipWidget::GetRichTooltipRoom(*this);

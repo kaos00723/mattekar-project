@@ -800,7 +800,7 @@ void UAcCraftingWidget::ApplyModel()
 	if (SettingsButton != nullptr)
 	{
 		SettingsButton->SetIsEnabled(!bPending && !bAsking);
-		UAcTooltipWidget::Apply(SettingsButton, LOCTEXT("SettingsTooltip", "Salvage options"));
+		UAcTooltipWidget::Apply(SettingsButton, LOCTEXT("SettingsTooltip", "Salvage Options"));
 	}
 	if (SettingsMenu != nullptr && SettingsMenu->IsOpen() && (bPending || bAsking))
 	{
@@ -1000,12 +1000,12 @@ UWidget* UAcCraftingWidget::BuildOptionsMenu()
 	};
 	// The game's option (Settings shows it too), then the Inventory's dimming while this window is open.
 	SalvageMultipleCheck = AddCheck(TEXT("CraftingSalvageMultiple"),
-		LOCTEXT("SalvageMultipleLabel", "Salvage multiple materials at once"));
+		LOCTEXT("SalvageMultipleLabel", "Salvage Multiple Materials at Once"));
 	SalvageMultipleCheck->OnPayloadCheckChanged().AddUObject(this, &UAcCraftingWidget::HandleSalvageMultipleChanged);
-	DimOtherCheck = AddCheck(TEXT("CraftingDimOtherMaterials"), LOCTEXT("DimOtherLabel", "Dim other materials"));
+	DimOtherCheck = AddCheck(TEXT("CraftingDimOtherMaterials"), LOCTEXT("DimOtherLabel", "Dim Other Materials"));
 	DimOtherCheck->OnPayloadCheckChanged().AddUObject(this, &UAcCraftingWidget::HandleDimOtherChanged);
 	DimUnsalvageableCheck = AddCheck(TEXT("CraftingDimUnsalvageable"),
-		LOCTEXT("DimUnsalvageableLabel", "Dim items that can't be salvaged"));
+		LOCTEXT("DimUnsalvageableLabel", "Dim Items That Can't Be Salvaged"));
 	DimUnsalvageableCheck->OnPayloadCheckChanged().AddUObject(this, &UAcCraftingWidget::HandleDimUnsalvageableChanged);
 	return Items;
 }
@@ -1045,7 +1045,7 @@ TSharedRef<SWidget> UAcCraftingWidget::RebuildWidget()
 		SettingsButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("CraftingSettings"));
 		SettingsButton->SetRole(EAcUiButtonRole::Icon);
 		SettingsButton->SetSkinSign(TEXT("sym_settings_xs"));
-		SettingsButton->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Salvage settings"));
+		SettingsButton->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Salvage Settings"));
 		SettingsButton->OnClicked.AddUniqueDynamic(this, &UAcCraftingWidget::HandleSettingsClicked);
 		SettingsButton->AddChild(AcInventoryHelpers::MakeSettingsGlyph(Tree, TEXT("Crafting")));
 		WindowChrome->SetHeaderActions(SettingsButton);

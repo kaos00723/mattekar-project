@@ -1,5 +1,6 @@
 #include "AcWinterFootprints.h"
 
+#include "AcBiomeDressingArtifact.h"
 #include "AcEffectsDomain.h"
 #include "AcSeasonAssets.h"
 #include "AcWaterDomain.h"
@@ -151,9 +152,9 @@ void UAcWinterFootprints::Update(UWorld& World, UAcWorldStreamer& Streamer,
 				}
 				float Ground = 0.0f;
 				if (!ResolvePrintGround(World, SoleCenter,
-					[&Streamer, &SoleCenter](float& OutBilinear)
+					[&Streamer, &SoleCenter](float& OutHeight)
 					{
-						return Streamer.GetTerrainHeightAtAcCm(SoleCenter.X, -SoleCenter.Y, OutBilinear);
+						return Streamer.GetTerrainHeightAtAcCm(SoleCenter.X, -SoleCenter.Y, OutHeight);
 					}, Ground))
 				{
 					return; // No airborne, bridge or elevated floor contacts.

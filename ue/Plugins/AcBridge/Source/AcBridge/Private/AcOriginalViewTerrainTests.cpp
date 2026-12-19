@@ -5,6 +5,7 @@
 #include "AcOriginalViewUiLayout.h"
 #include "AcTerrainGroundCoverage.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Async/ParallelFor.h"
 #include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -149,13 +150,13 @@ bool FAcOriginalViewTerrainCutTest::RunTest(const FString&)
 {
 	constexpr uint32 Block = 0xA9B4;
 	UAcWorldStreamer* World = NewObject<UAcWorldStreamer>();
-	World->WorldVertexDim = 9;
-	FAcLandblockTerrain& Land = World->WorldTerrain.Add(Block);
+	World->State().WorldVertexDim = 9;
+	FAcLandblockTerrain& Land = World->State().WorldTerrain.Add(Block);
 	Land.Height.SetNumZeroed(81);
 	Land.Terrain.Init(0, 81);
 	for (int32 X = 0; X < 9; ++X)
 	{
-		World->WorldHeightTable.Add(static_cast<float>(X));
+		World->State().WorldHeightTable.Add(static_cast<float>(X));
 		for (int32 Y = 0; Y < 9; ++Y)
 		{
 			Land.Height[X * 9 + Y] = static_cast<uint8>(X);
@@ -168,7 +169,7 @@ bool FAcOriginalViewTerrainCutTest::RunTest(const FString&)
 		FVector2D(1200, 0), FVector2D(2400, 2400), FVector2D(1200, 2400),
 		FVector2D(2400, 0), FVector2D(4800, 0), FVector2D(4800, 2400),
 		FVector2D(2400, 0), FVector2D(4800, 2400), FVector2D(2400, 2400)};
-	World->TerrainGroundCache.Add(Block, MakeShared<const FAcTerrainGroundCoverage>(Retained));
+	World->State().TerrainGroundCache.Add(Block, MakeShared<const FAcTerrainGroundCoverage>(Retained));
 	AcOriginalView::FTerrain Terrain;
 	// Only record submitted geometry. A ready resource placeholder keeps this
 	// regression independent of an RHI upload (including under NullRHI).
@@ -218,7 +219,7 @@ bool FAcOriginalViewTerrainCutTest::RunTest(const FString&)
 		TestEqual(TEXT("a fractional cut edge keeps its fractional U"), Cut.Vertices[0].TextureCoordinate.X, 0.5f);
 		TestEqual(TEXT("the adjacent cell starts its own texture"), Cut.Vertices[6].TextureCoordinate.X, 0.0f);
 	}
-	World->TerrainGroundCache.Remove(Block);
+	World->State().TerrainGroundCache.Remove(Block);
 	AcOriginalView::FFrame Uncut;
 	TestTrue(TEXT("uncut block still submits"), Terrain.AppendBlock(*World, Block, FIntPoint::ZeroValue, Origin, nullptr, false, Uncut));
 	TestEqual(TEXT("uncut landscape retains the full grid"), Uncut.Vertices.Num(), 8 * 8 * 6);
@@ -230,14 +231,14 @@ bool FAcOriginalViewTerrainCutTest::RunTest(const FString&)
 	{
 		Land.Height.Init(0, 81);
 		Land.Height[(CellX + 1) * 9 + 1] = 8;
-		World->TerrainGroundCache.Remove(Block);
+		World->State().TerrainGroundCache.Remove(Block);
 		AcOriginalView::FFrame Source;
 		TestTrue(TEXT("non-planar source grid submits"),
 			Terrain.AppendBlock(*World, Block, FIntPoint::ZeroValue, Origin, nullptr, false, Source));
 		const TArray<FVector2D> InteriorTriangle = {
 			FVector2D(CellX * 2400 + 600, 1200), FVector2D(CellX * 2400 + 300, 1200),
 			FVector2D(CellX * 2400 + 600, 1800)};
-		World->TerrainGroundCache.Add(Block, MakeShared<const FAcTerrainGroundCoverage>(InteriorTriangle));
+		World->State().TerrainGroundCache.Add(Block, MakeShared<const FAcTerrainGroundCoverage>(InteriorTriangle));
 		AcOriginalView::FFrame Interior;
 		TestTrue(TEXT("non-planar cut submits"),
 			Terrain.AppendBlock(*World, Block, FIntPoint::ZeroValue, Origin, nullptr, false, Interior));

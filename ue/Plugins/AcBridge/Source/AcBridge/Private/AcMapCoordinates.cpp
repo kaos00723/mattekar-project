@@ -1,5 +1,7 @@
 #include "AcMapCoordinates.h"
 
+#include "AcUiCoordinateText.h"
+
 static constexpr double MetersPerCoordinate = 240.0;
 
 bool AcMapCoordinates::IsWithinContentExtent(double EastWest, double NorthSouth)
@@ -94,6 +96,7 @@ bool AcMapCoordinates::FromLandblockLocal(uint32 LandblockWord, double LocalEast
 
 FString AcMapCoordinates::Format(double NorthSouth, double EastWest)
 {
-	return FString::Printf(TEXT("%.1f%c, %.1f%c"), FMath::Abs(NorthSouth), NorthSouth >= 0.0 ? 'N' : 'S',
-		FMath::Abs(EastWest), EastWest >= 0.0 ? 'E' : 'W');
+	const int32 Decimals = AcUiCoordinateText::Decimals();
+	return FString::Printf(TEXT("%.*f%c, %.*f%c"), Decimals, FMath::Abs(NorthSouth), NorthSouth >= 0.0 ? 'N' : 'S',
+		Decimals, FMath::Abs(EastWest), EastWest >= 0.0 ? 'E' : 'W');
 }

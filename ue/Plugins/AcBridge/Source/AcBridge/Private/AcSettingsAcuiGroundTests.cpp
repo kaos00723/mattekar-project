@@ -6,6 +6,7 @@
 #include "AcSettingsModel.h"
 #include "AcSettingsWidgetTestAccess.h"
 #include "AcUiSlateTestHost.h"
+#include "AcUiPresentation.h"
 #include "AcUiTheme.h"
 #include "Kit/AcUiStepper.h"
 #include "MattekarSettingsSubsystem.h"
@@ -92,6 +93,76 @@ bool FAcSettingsAcuiGroundDeepLinkTest::RunTest(const FString& Parameters)
 	Acui->Set(0, ECVF_SetByConsole);
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Widget);
 	TestFalse(TEXT("nor where ACUI is not offered"), LinkFocusesGround());
+	return true;
+}
+
+// #8689: under ACUI the card's skin title bar rules its head, so Mattekar's header rule (a band across that bar, above
+// the title) collapses; another theme shows it again on the same widget once the theme repaints.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsAcuiHeaderRuleTest,
+	"Mattekar.Settings.AcuiGround.HeaderRule",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcSettingsAcuiHeaderRuleTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	if (!TestNotNull(TEXT("ac.Ui.Skin exists"), SkinVariable) || !TestNotNull(TEXT("ac.Ui.Style exists"), Forced) ||
+		!TestNotNull(TEXT("ac.Ui.Acui exists"), Acui))
+	{
+		return false;
+	}
+	const FString SkinBefore = SkinVariable->GetString();
+	const int32 ForcedBefore = Forced->GetInt();
+	const int32 AcuiBefore = Acui->GetInt();
+	// Set and restore each at its own source priority, so the test leaves none of them raised to SetByConsole.
+	const auto SetByOf = [](const IConsoleVariable& Variable)
+	{
+		return static_cast<EConsoleVariableFlags>(Variable.GetFlags() & ECVF_SetByMask);
+	};
+	const EConsoleVariableFlags SkinSetBy = SetByOf(*SkinVariable);
+	const EConsoleVariableFlags ForcedSetBy = SetByOf(*Forced);
+	const EConsoleVariableFlags AcuiSetBy = SetByOf(*Acui);
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	ON_SCOPE_EXIT
+	{
+		Forced->Set(ForcedBefore, ForcedSetBy);
+		Acui->Set(AcuiBefore, AcuiSetBy);
+		SkinVariable->Set(*SkinBefore, SkinSetBy);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+	Forced->Set(-1, ForcedSetBy);
+	Acui->Set(1, AcuiSetBy);
+	SkinVariable->Set(TEXT(""), SkinSetBy);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+	AcUiTheme::Reload();
+
+	FHudLayoutTestViewport Viewport;
+	UAcSettingsWidget* Widget = CreateWidget<UAcSettingsWidget>(Viewport.World, UAcSettingsWidget::StaticClass());
+	if (!TestNotNull(TEXT("the Settings shell is built"), Widget))
+	{
+		return false;
+	}
+	FAcSettingsWidgetTestAccess::Initialize(*Widget);
+	TSharedRef<SWidget> Slate = Widget->TakeWidget();
+	ON_SCOPE_EXIT { static_cast<UWidget*>(Widget)->ReleaseSlateResources(true); };
+	(void)Slate;
+	const UWidget* Rule = Widget->WidgetTree->FindWidget(TEXT("SettingsRule"));
+	if (!TestNotNull(TEXT("the card has its header rule"), Rule))
+	{
+		return false;
+	}
+	TestEqual(TEXT("under ACUI the header rule is collapsed"), Rule->GetVisibility(), ESlateVisibility::Collapsed);
+
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+	AcUiTheme::Reload();
+	TestEqual(TEXT("under Mattekar it shows again"), Rule->GetVisibility(), ESlateVisibility::Visible);
+
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Classic);
+	AcUiTheme::Reload();
+	TestEqual(TEXT("and under Classic"), Rule->GetVisibility(), ESlateVisibility::Visible);
 	return true;
 }
 

@@ -75,6 +75,24 @@ bool FAcNativeVitaeRecoveryTest::RunTest(const FString& Parameters)
 	Source.Enchantments = {};
 	VerifyQuote(0, 0);
 	TestFalse(TEXT("The Vitae pane stays hidden without the enchantment"), Projected.Vitae.bPresent);
+
+	// #8753: the projection carries each primary attribute's innate (creation) value for its tooltip.
+	Source.Qualities.Attributes.Attributes[0].InitialLevel = 60;
+	Source.Qualities.Attributes.Attributes[0].Ranks = 40;
+	if (TestTrue(TEXT("Native character projection is available"),
+		AcProjectNativeCharacter(Source, Tables, 1, Sequence, Projected, Split, AcCore::RetailClientRules.Vitae)))
+	{
+		const FAcCharacterStatState* Strength = Projected.Primaries.FindByPredicate([](const FAcCharacterStatState& Stat)
+		{
+			return Stat.Id == 1;
+		});
+		if (TestNotNull(TEXT("Strength is projected"), Strength))
+		{
+			TestTrue(TEXT("its innate value is known"), Strength->bInnateKnown);
+			TestEqual(TEXT("its innate value"), Strength->InnateValue, 60u);
+			TestEqual(TEXT("its base value is innate plus ranks"), Strength->BaseValue, 100u);
+		}
+	}
 	return true;
 }
 

@@ -294,7 +294,7 @@ bool UAcTargetedUseDomain::Acquire(int64 InTargetIid)
 		State = EState::AskingProtected;
 		Inventory->SetInventoryVisible(true);
 		Widget->AskTargetedUse(AcInventoryWidgetParts::TargetUseForcePromptKey, SourceIid, Question,
-			LOCTEXT("UseAnyway", "Use anyway"), true);
+			LOCTEXT("UseAnyway", "Use Anyway"), true);
 		return true;
 	}
 	Dispatch();

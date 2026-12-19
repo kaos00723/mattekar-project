@@ -14,10 +14,13 @@
 #include "AcExperienceBarWidget.h"
 #include "AcInventoryDomain.h"
 #include "AcItemTooltipText.h"
+#include "AcMagicDomain.h"
+#include "AcMessageShadowDomain.h"
 #include "AcNotificationsDomain.h"
 #include "AcOriginalViewUiAppearance.h"
 #include "AcTitleModel.h"
 #include "AcRetailCharacterPages.h"
+#include "AcRetailCharacterText.h"
 #include "AcUiInventoryModel.h"
 #include "AcUiModel.h"
 #include "AcWorldTooltipDomain.h"
@@ -157,6 +160,25 @@ FAcCharacterSheetIdentity UAcCharacterDomain::GetSheetIdentity() const
 	return Identity;
 }
 
+bool UAcCharacterDomain::GetCharacterInformation(FAcCharacterInformation& OutInformation) const
+{
+	if (Subsystem == nullptr || Model == nullptr || !Model->IsValid())
+	{
+		return false;
+	}
+	const uint32 PlayerId = PresentedPlayerIid != 0u ? PresentedPlayerIid : Model->PlayerIid;
+	const UAcMessageShadowDomain* Shadow = Subsystem->GetDomain<UAcMessageShadowDomain>();
+	const AcCore::FPlayerDescriptionQualities* Qualities = Shadow ? Shadow->FindPlayerQualities(PlayerId) : nullptr;
+	if (!Qualities)
+	{
+		return false;
+	}
+	const UAcUiInventoryModel* Inventory = Subsystem->GetInventoryModel();
+	OutInformation = AcRetailCharacter::ReadInformation(*Qualities,
+		Inventory ? Inventory->GetCurrentBurden() : 0, Inventory ? Inventory->GetMaximumBurden() : 0);
+	return true;
+}
+
 bool UAcCharacterDomain::ActivateSetTitleForDiagnostic(int32 TitleId)
 {
 	return CharacterSheetWidget != nullptr &&
@@ -188,7 +210,7 @@ void UAcCharacterDomain::RegisterWindowHooks(UAcUiWindowManager& WindowManager)
 {
 	const TWeakObjectPtr<UAcCharacterDomain> Weak(this);
 	FAcUiWindowHooks Hooks;
-	Hooks.TabCount = static_cast<int32>(EAcCharacterSheetTab::Property) + 1;
+	Hooks.TabCount = static_cast<int32>(EAcCharacterSheetTab::Luminance) + 1;
 	Hooks.Open = [Weak](int32 Tab, FAcUiControlOutcome& Outcome)
 	{
 		UAcCharacterDomain* Domain = Weak.Get();
@@ -449,6 +471,8 @@ void UAcCharacterDomain::ApplySnapshot(
 		Value.InvestedXp = ToInt64(Source.InvestedXp);
 		Value.CostToRaise1 = ToInt64(Source.CostToRaise1);
 		Value.CostToRaise10 = ToInt64(Source.CostToRaise10);
+		Value.InnateValue = static_cast<int32>(FMath::Min<uint32>(Source.InnateValue, MAX_int32));
+		Value.bInnateKnown = Source.bInnateKnown;
 	}
 
 	TArray<FAcCharacterStatValue> Vitals;
@@ -560,7 +584,7 @@ void UAcCharacterDomain::ApplySnapshot(
 		}
 	}
 
-	Model->SetLuminance(Snapshot.AvailableLuminance, Snapshot.MaximumLuminance);
+	Model->SetLuminance(Snapshot.AvailableLuminance, Snapshot.MaximumLuminance, Snapshot.LuminanceAuras);
 	Model->ReplaceSnapshot(
 		bCatalogValid,
 		Snapshot.BridgeEpoch,
@@ -677,6 +701,33 @@ bool UAcCharacterDomain::IsCharacterSheetVisible() const
 		CharacterSheetWidget->IsCharacterSheetOpen();
 }
 
+bool UAcCharacterDomain::IsCantripsPageShown() const
+{
+	return CharacterSheetWidget != nullptr &&
+		CharacterSheetWidget->IsEffectivelyShown() &&
+		CharacterSheetWidget->GetActiveTab() == EAcCharacterSheetTab::Cantrips;
+}
+
+UTexture2D* UAcCharacterDomain::ResolveSpellIcon(uint32 IconId) const
+{
+	if (IconId == 0u || Subsystem == nullptr)
+	{
+		return nullptr;
+	}
+	const UAcMagicDomain* Magic = Subsystem->GetDomain<UAcMagicDomain>();
+	return Magic != nullptr ? Magic->ResolveSpellIcon(IconId) : nullptr;
+}
+
+uint64 UAcCharacterDomain::GetSpellIconResidencyGeneration() const
+{
+	if (Subsystem == nullptr)
+	{
+		return 0u;
+	}
+	const UAcMagicDomain* Magic = Subsystem->GetDomain<UAcMagicDomain>();
+	return Magic != nullptr ? Magic->GetSpellIconResidencyGeneration() : 0u;
+}
+
 void UAcCharacterDomain::SetCharacterSheetVisible(bool bVisible)
 {
 	if (RetailPages && RetailPages->IsHosting())
@@ -726,10 +777,10 @@ bool UAcCharacterDomain::ShowCharacterSheetTab(int32 Tab)
 {
 	if (RetailPages && RetailPages->IsHosting())
 	{
-		return Tab >= 0 && Tab <= static_cast<int32>(EAcCharacterSheetTab::Property) &&
+		return Tab >= 0 && Tab <= static_cast<int32>(EAcCharacterSheetTab::Luminance) &&
 			RetailPages->Open(static_cast<EAcCharacterSheetTab>(Tab));
 	}
-	if (Tab < 0 || Tab > static_cast<int32>(EAcCharacterSheetTab::Property))
+	if (Tab < 0 || Tab > static_cast<int32>(EAcCharacterSheetTab::Luminance))
 	{
 		return false;
 	}
@@ -793,7 +844,7 @@ bool UAcCharacterDomain::ConfigureCharacterSheetDiagnostic(
 	bool bVisible, int32 Tab, const FString& SearchText)
 {
 	if (CharacterSheetWidget == nullptr || Tab < 0 ||
-		Tab > static_cast<int32>(EAcCharacterSheetTab::Property))
+		Tab > static_cast<int32>(EAcCharacterSheetTab::Luminance))
 	{
 		return false;
 	}

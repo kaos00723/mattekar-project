@@ -48,9 +48,23 @@ namespace AcUiTextWrap
 	 * collapsed, while there is nothing to scroll (an invisible track), so the content's width never depends on its
 	 * height. Builds ScrollBox's Slate widget when it has none yet; call again whenever it is rebuilt (a user
 	 * widget's NativeConstruct). Returns the room the bar keeps, its slot's padding included, in layout units; 0
-	 * when there is no vertical bar to keep.
+	 * when there is no vertical bar to keep. Under ACUI a list framed in list_box is the exception: its bar collapses
+	 * while nothing scrolls, and this returns the room it takes now (ScrollBarRoomNow).
 	 */
 	float ReserveScrollBarRoom(UScrollBox& ScrollBox);
+
+	/**
+	 * #8689 (F04): under ACUI a list framed in list_box keeps no room while nothing scrolls (its bar collapses), so
+	 * ReserveScrollBarRoom's choice is revisited when that frame comes or goes (AcUiSkinScrollBar calls this). Does
+	 * nothing for a box ReserveScrollBarRoom has not seen.
+	 */
+	void RefreshScrollBarRoom(const UScrollBox& ScrollBox);
+
+	/**
+	 * The room ScrollBox's bar takes beside its content right now, its slot's padding included, in layout units: 0
+	 * while it is collapsed. A header over the list follows it (UAcUiListRow::FollowScrollBarRoom).
+	 */
+	float ScrollBarRoomNow(const UScrollBox& ScrollBox);
 
 	/** The wrap widths SettleLayout gave, held until each block has painted at its width. */
 	using FSettleSeeds = TArray<FAcUiLayoutSettleSeed>;

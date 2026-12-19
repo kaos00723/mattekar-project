@@ -218,7 +218,7 @@ UVerticalBox* UAcLobbyScreen::BuildFrame()
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 		TEXT("LobbyHeader"));
 	UHorizontalBoxSlot* TitleSlot = Header->AddChildToHorizontalBox(AcLobbyText(*WidgetTree, TEXT("LobbyTitle"),
-		NSLOCTEXT("MattekarLobby", "Title", "Choose a server"), EAcLobbyTextRole::Title));
+		NSLOCTEXT("MattekarLobby", "Title", "Choose a Server"), EAcLobbyTextRole::Title));
 	TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	TitleSlot->SetVerticalAlignment(VAlign_Bottom);
 	AcPreWorldScreenPrivate::AddBuildStamp(*WidgetTree, *Header, TEXT("LobbyBuildStamp"));
@@ -231,8 +231,8 @@ UVerticalBox* UAcLobbyScreen::BuildFrame()
 	Tabs->SetStyle(EAcUiTabStripStyle::Tabs);
 	Tabs->SetLabels({
 		NSLOCTEXT("MattekarLobby", "TabPlay", "Play"),
-		NSLOCTEXT("MattekarLobby", "TabBrowse", "Browse servers"),
-		NSLOCTEXT("MattekarLobby", "TabServers", "My servers"),
+		NSLOCTEXT("MattekarLobby", "TabBrowse", "Browse Servers"),
+		NSLOCTEXT("MattekarLobby", "TabServers", "My Servers"),
 		NSLOCTEXT("MattekarLobby", "TabAccounts", "Accounts")});
 	Tabs->OnTabSelected.AddUniqueDynamic(this, &UAcLobbyScreen::HandleTabSelected);
 	Root->AddChildToVerticalBox(Tabs)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 12.0f));
@@ -365,13 +365,16 @@ bool UAcLobbyScreen::ApplyScrollBarTheme()
 
 void UAcLobbyScreen::AlignBrowseHeader()
 {
-	// The community list keeps its bar's room whether or not it scrolls, and its header steps in by as much, so the
-	// header's columns stand over the rows'.
+	// The community list keeps its bar's room whether or not it scrolls (under ACUI, #8689 F04, a list in list_box
+	// gives it up while nothing scrolls), and its header steps in by the room the bar takes, so the header's columns
+	// stand over the rows'.
 	if (BrowseList && BrowseHeader)
 	{
+		AcUiTextWrap::ReserveScrollBarRoom(*BrowseList);
+		BrowseHeader->FollowScrollBarRoom(*BrowseList);
 		if (UVerticalBoxSlot* HeaderSlot = Cast<UVerticalBoxSlot>(BrowseHeader->Slot))
 		{
-			HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, AcUiTextWrap::ReserveScrollBarRoom(*BrowseList), 2.0f));
+			HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 2.0f));
 		}
 	}
 }
@@ -397,7 +400,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	LobbyScrolls.Add(PlayDetailScroll);
 	PlayDetailBody = Cast<UVerticalBox>(PlayDetailScroll->GetParent());
 	Left->AddChildToVerticalBox(AcLobbyText(*WidgetTree, TEXT("LobbyPlayHeading"),
-		NSLOCTEXT("MattekarLobby", "PlayHeading", "My servers"), EAcLobbyTextRole::Heading))
+		NSLOCTEXT("MattekarLobby", "PlayHeading", "My Servers"), EAcLobbyTextRole::Heading))
 		->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 	UAcUiStateBlock* Empty = nullptr;
 	PlayList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyPlayServers"), Empty);
@@ -405,10 +408,10 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayEmpty = Empty;
 	PlayEmpty->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarLobby", "PlayEmptyTitle", "No saved servers"),
 		NSLOCTEXT("MattekarLobby", "PlayEmptyDetail",
-			"Pick one from the community list, or add your own under My servers."));
+			"Pick one from the community list, or add your own under My Servers."));
 	FAcUiPayload BrowsePayload;
 	BrowsePayload.Key = TEXT("Browse");
-	PlayEmpty->SetAction(NSLOCTEXT("MattekarLobby", "PlayEmptyAction", "Browse servers"), BrowsePayload);
+	PlayEmpty->SetAction(NSLOCTEXT("MattekarLobby", "PlayEmptyAction", "Browse Servers"), BrowsePayload);
 	PlayEmpty->OnPayloadActionClicked().AddUObject(this, &UAcLobbyScreen::HandleStateAction);
 
 	// #7714: the chosen server's name leads the panel; what to play as and Play itself stay at its foot.
@@ -454,7 +457,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	// Load Decal (ADR 0054 "Decal"): the host loads it into the client before the client runs.
 	PlayDecal = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("LobbyPlayDecal"));
 	PlayDecal->SetShellFocusable(true);
-	PlayDecal->SetLabel(NSLOCTEXT("MattekarLobby", "PlayDecal", "Load Decal plugins"));
+	PlayDecal->SetLabel(NSLOCTEXT("MattekarLobby", "PlayDecal", "Load Decal Plugins"));
 	PlayDecal->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleDecalChanged);
 	// Left-aligned, so the box and its focus edge hug the label rather than span the column, and in by the edge's
 	// outset: the edge is drawn outside the box, and the column clips at its own edge.
@@ -467,7 +470,7 @@ void UAcLobbyScreen::BuildPlayPage()
 
 	PlayRynthCore = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("LobbyPlayRynthCore"));
 	PlayRynthCore->SetShellFocusable(true);
-	PlayRynthCore->SetLabel(NSLOCTEXT("MattekarLobby", "PlayRynthCore", "Load RynthCore plugins"));
+	PlayRynthCore->SetLabel(NSLOCTEXT("MattekarLobby", "PlayRynthCore", "Load RynthCore Plugins"));
 	PlayRynthCore->SetVisibility(ESlateVisibility::Collapsed);
 	PlayRynthCore->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleRynthCoreChanged);
 	UAcTooltipWidget::Apply(PlayRynthCore, NSLOCTEXT("MattekarLobby", "PlayRynthCoreTooltip",
@@ -509,7 +512,7 @@ void UAcLobbyScreen::BuildBrowsePage()
 	Left->AddChildToVerticalBox(Header)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 	// #7714: fifty-odd servers want a search; the list under it runs A to Z (BrowseOrder).
 	BrowseSearch = AcLobbyField(*WidgetTree, TEXT("LobbyBrowseSearch"),
-		NSLOCTEXT("MattekarLobby", "BrowseSearch", "Search servers"), EAcUiTextFieldRole::Search);
+		NSLOCTEXT("MattekarLobby", "BrowseSearch", "Search Servers"), EAcUiTextFieldRole::Search);
 	BrowseSearch->OnTextChanged.AddUniqueDynamic(this, &UAcLobbyScreen::HandleBrowseSearchChanged);
 	Left->AddChildToVerticalBox(BrowseSearch)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 	// #7714: the list's columns say what they are. Its right inset is the scroll bar's room (NativeConstruct).
@@ -535,7 +538,7 @@ void UAcLobbyScreen::BuildBrowsePage()
 		EAcLobbyTextRole::Body, true);
 	Right->AddChildToVerticalBox(BrowseDescription);
 	BrowseAddButton = AcLobbyButton(*WidgetTree, TEXT("LobbyBrowseAdd"),
-		NSLOCTEXT("MattekarLobby", "BrowseAdd", "Add to my servers"), EAcUiButtonRole::Primary);
+		NSLOCTEXT("MattekarLobby", "BrowseAdd", "Add to My Servers"), EAcUiButtonRole::Primary);
 	BrowseAddButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandleBrowseAdd);
 	BrowseWebsiteButton = AcLobbyButton(*WidgetTree, TEXT("LobbyBrowseWebsite"),
 		NSLOCTEXT("MattekarLobby", "Website", "Website"), EAcUiButtonRole::Secondary);
@@ -564,7 +567,7 @@ void UAcLobbyScreen::BuildServersPage()
 	ServersEmpty->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarLobby", "ServersEmptyTitle", "No saved servers"),
 		NSLOCTEXT("MattekarLobby", "ServersEmptyDetail", "Fill in the form to add one, or pick one from the community list."));
 	UAcUiButton* NewServer = AcLobbyButton(*WidgetTree, TEXT("LobbyServersNew"),
-		NSLOCTEXT("MattekarLobby", "ServersNew", "New server"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarLobby", "ServersNew", "New Server"), EAcUiButtonRole::Secondary);
 	NewServer->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandleNewServer);
 	AcLobbyButtonRow(*WidgetTree, *Left, TEXT("LobbyServersListActions"), {NewServer});
 
@@ -587,12 +590,12 @@ void UAcLobbyScreen::BuildServersPage()
 	ServerEmulator->SetOptions({
 		{TEXT("ACE"), NSLOCTEXT("MattekarLobby", "EmulatorAce", "ACE")},
 		{TEXT("GDLE"), NSLOCTEXT("MattekarLobby", "EmulatorGdle", "GDLE")}});
-	ServerEmulator->SetAccessibleLabel(NSLOCTEXT("MattekarLobby", "ServerEmulatorLabel", "Server software"));
+	ServerEmulator->SetAccessibleLabel(NSLOCTEXT("MattekarLobby", "ServerEmulatorLabel", "Server Software"));
 	AcLobbyAddLabeled(*WidgetTree, *Right, TEXT("LobbyServerEmulatorCaption"),
-		NSLOCTEXT("MattekarLobby", "ServerEmulatorCaption", "Server software"), *ServerEmulator);
+		NSLOCTEXT("MattekarLobby", "ServerEmulatorCaption", "Server Software"), *ServerEmulator);
 	ServerDataFolderRow = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("LobbyServerDataFolderRow"));
 	ServerDataFolder = WidgetTree->ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("LobbyServerDataFolder"));
-	const FText DataFolderLabel = NSLOCTEXT("MattekarLobby", "ServerDataFolderLabel", "Game data folder");
+	const FText DataFolderLabel = NSLOCTEXT("MattekarLobby", "ServerDataFolderLabel", "Game Data Folder");
 	ServerDataFolder->SetAccessibleLabel(DataFolderLabel);
 	AcLobbyAddLabeled(*WidgetTree, *ServerDataFolderRow, TEXT("LobbyServerDataFolderCaption"), DataFolderLabel, *ServerDataFolder);
 	Right->AddChildToVerticalBox(ServerDataFolderRow);
@@ -634,7 +637,7 @@ void UAcLobbyScreen::BuildAccountsPage()
 	AccountsEmpty->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarLobby", "AccountsEmptyTitle", "No saved accounts"),
 		NSLOCTEXT("MattekarLobby", "AccountsEmptyDetail", "Fill in the form to add the account you log in with."));
 	UAcUiButton* NewAccount = AcLobbyButton(*WidgetTree, TEXT("LobbyAccountsNew"),
-		NSLOCTEXT("MattekarLobby", "AccountsNew", "New account"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarLobby", "AccountsNew", "New Account"), EAcUiButtonRole::Secondary);
 	NewAccount->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandleNewAccount);
 	AcLobbyButtonRow(*WidgetTree, *Left, TEXT("LobbyAccountsListActions"), {NewAccount});
 
@@ -644,7 +647,7 @@ void UAcLobbyScreen::BuildAccountsPage()
 	AccountNameField = AcLobbyField(*WidgetTree, TEXT("LobbyAccountName"),
 		NSLOCTEXT("MattekarLobby", "AccountNamePlaceholder", "The name you log in with"));
 	AcLobbyAddLabeled(*WidgetTree, *Right, TEXT("LobbyAccountNameCaption"),
-		NSLOCTEXT("MattekarLobby", "AccountNameCaption", "Account name"), *AccountNameField);
+		NSLOCTEXT("MattekarLobby", "AccountNameCaption", "Account Name"), *AccountNameField);
 	AccountPasswordField = AcLobbyField(*WidgetTree, TEXT("LobbyAccountPassword"), FText::GetEmpty());
 	AccountPasswordField->SetIsPassword(true);
 	AcLobbyAddLabeled(*WidgetTree, *Right, TEXT("LobbyAccountPasswordCaption"),
@@ -694,12 +697,12 @@ void UAcLobbyScreen::BuildFooter(UVerticalBox& Root)
 	StatusSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	StatusSlot->SetVerticalAlignment(VAlign_Center);
 	PrepareDatFolderButton = AcLobbyButton(*WidgetTree, TEXT("LobbyPrepareDatFolder"),
-		NSLOCTEXT("MattekarLobby", "PrepareDatFolderAction", "Prepare now"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarLobby", "PrepareDatFolderAction", "Prepare Now"), EAcUiButtonRole::Secondary);
 	PrepareDatFolderButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandlePrepareDatFolder);
 	PrepareDatFolderButton->SetVisibility(ESlateVisibility::Collapsed);
 	Footer->AddChildToHorizontalBox(PrepareDatFolderButton)->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
 	CheckForUpdatesButton = AcLobbyButton(*WidgetTree, TEXT("LobbyCheckForUpdates"),
-		NSLOCTEXT("MattekarLobby", "CheckForUpdates", "Check for updates"), EAcUiButtonRole::Ghost);
+		NSLOCTEXT("MattekarLobby", "CheckForUpdates", "Check for Updates"), EAcUiButtonRole::Ghost);
 	CheckForUpdatesButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandleCheckForUpdates);
 	CheckForUpdatesButton->SetVisibility(ESlateVisibility::Collapsed);
 	Footer->AddChildToHorizontalBox(CheckForUpdatesButton)->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));

@@ -15,7 +15,6 @@
 // floating combat text and nameplate rows are.
 
 using AcSettingsWidgetPrivate::AddVertical;
-using AcSettingsWidgetPrivate::MakeBody;
 
 /** The threshold slider and its -/+ steps move in whole 5% steps. */
 static constexpr float GAcLowHealthThresholdStep = 5.0f;
@@ -33,8 +32,6 @@ void UAcSettingsWidget::AddLowHealthWarningRows()
 		NSLOCTEXT("MattekarSettings", "LowHealthWarningDescription",
 			"Reddens the edges of the screen while your health is low, more strongly as it falls."),
 		LowHealthWarningCheckBox), FMargin(0.0f, 8.0f));
-	LowHealthWarningValue = MakeBody(WidgetTree, TEXT("LowHealthWarningValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, LowHealthWarningValue);
 	if (LowHealthWarningCheckBox)
 	{
 		LowHealthWarningCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
@@ -58,7 +55,6 @@ void UAcSettingsWidget::AddLowHealthWarningRows()
 void UAcSettingsWidget::ClearLowHealthWarningRowWidgets()
 {
 	LowHealthWarningCheckBox = nullptr;
-	LowHealthWarningValue = nullptr;
 	LowHealthWarningThresholdSlider = nullptr;
 	LowHealthWarningThresholdValue = nullptr;
 }
@@ -77,7 +73,7 @@ void UAcSettingsWidget::RefreshLowHealthWarningRows(const FMattekarLocalSettings
 	const bool bWarningChanged = Draft.bLowHealthWarning != Committed.bLowHealthWarning;
 	const bool bThresholdChanged =
 		!FMath::IsNearlyEqual(Draft.LowHealthWarningThreshold, Committed.LowHealthWarningThreshold);
-	SetRowValue(LowHealthWarningValue, OnOffText(Draft.bLowHealthWarning), bWarningChanged);
+	SetToggleChanged(LowHealthWarningCheckBox, bWarningChanged);
 	SetRowValue(LowHealthWarningThresholdValue, AcLowHealthThresholdText(Draft.LowHealthWarningThreshold),
 		bThresholdChanged);
 

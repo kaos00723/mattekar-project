@@ -215,6 +215,13 @@ public:
 	/** ADR 0060: tick or clear a registered Modern Behaviour box in the draft. */
 	void SetDraftModernBehaviour(FName Id, bool bTicked);
 	void SetDraftDungeonMapRevealAll(bool bValue);
+	/** #8743: Rotate Compass with Character (Settings > Interface): heading-up, else north-up. Waits for Apply. */
+	void SetDraftRotateCompassWithCharacter(bool bValue);
+	/** #8743: Enable Find Target (Settings > Interface). Waits for Apply. */
+	void SetDraftEnableFindTarget(bool bValue);
+	/** #8743: Compass Impassable Terrain and Compass Contour Lines (Settings > Interface). Wait for Apply. */
+	void SetDraftCompassImpassableTerrain(bool bValue);
+	void SetDraftCompassContourLines(bool bValue);
 	/** Window Docking (Settings > Interface): contextual windows dock to the Inventory. Waits for Apply. */
 	void SetDraftWindowDocking(bool bValue);
 	void SetDraftOpenInventoryWhenLooting(bool bValue);

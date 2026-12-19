@@ -49,7 +49,7 @@ bool FAcUiKitLevelFrameShowsLevelTest::RunTest(const FString& Parameters)
 
 	// Large, a page's header, is bigger than Regular, and a longer caption still fits whole.
 	Frame->SetFrameSize(EAcUiLevelFrameSize::Large);
-	Frame->SetCaption(FText::FromString(TEXT("Character level")));
+	Frame->SetCaption(FText::FromString(TEXT("Character Level")));
 	Slate->SlatePrepass(1.0f);
 	const FVector2D Large = FVector2D(Slate->GetDesiredSize());
 	TestTrue(FString::Printf(TEXT("Large is bigger (%.1f x %.1f over %.1f x %.1f)"), Large.X, Large.Y, Regular.X,

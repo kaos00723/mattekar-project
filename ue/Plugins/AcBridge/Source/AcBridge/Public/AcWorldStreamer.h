@@ -2,18 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "AcDomain.h"
-#include "AcEnvCellPortals.h"
-#include "AcEnvCellRoomOverlap.h"
-#include "AcLandblockObjectCells.h"
 #include "AcWaterArtifacts.h"
-#include "AcTownWearArtifact.h"
-#include "AcWeatherExemptionAudit.h"
-#include "AcWorldStreamerRecords.h"
 #include "AcWorldStreamerTypes.h"
-#include "AcWaterTerrainGrid.h"
-#include "Async/Future.h"
-#include "Containers/Queue.h"
-#include "Templates/Atomic.h"
 #include "Templates/PimplPtr.h"
 #include "AcWorldStreamer.generated.h"
 
@@ -49,6 +39,12 @@ class UStaticMesh; class UHierarchicalInstancedStaticMeshComponent;
 class UTexture2D;
 struct FAcSurfaceWeatherProfile;
 struct FAcShellRoom; // AcRuntimeContentCacheDomain.h -- a building's room for its shell's cards
+struct FAcWorldStreamerState; // AcWorldStreamerState.h -- the private state behind State()
+struct FAcBiomeDigest;
+class FAcTownWearArtifact;
+struct FAcStaticSnowBinding;
+struct FAcPendingEnvCellBuild;
+struct FAcStreamSteadyKey;
 
 /**
  * The world-streaming domain (ADR 0010): terrain (imported-mesh + runtime-generated),
@@ -83,23 +79,15 @@ public:
 	float SampleTownWear(uint32 Word, double Xcm, double Ycm) const;
 	FAcBiomeDigest GetTownWearIdentity() const;
 	/** The immutable ACBW artifact, shared with the biome planner's worker; null when absent. */
-	const TSharedPtr<const FAcTownWearArtifact>& GetTownWear() const { return TownWear; }
+	const TSharedPtr<const FAcTownWearArtifact>& GetTownWear() const;
 
 	/** The current streamer window has finished realizing its requested actors. */
 	bool IsStreamingSettled() const;
-	int32 GetTerrainActorCount() const { return TerrainActors.Num(); }
+	int32 GetTerrainActorCount() const;
 	/** Total spawned scene-object actors across active landblocks (the log's "scene" count). */
-	int32 GetSceneActorCount() const
-	{
-		int32 Count = 0;
-		for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : SceneActors)
-		{
-			Count += P.Value.Num();
-		}
-		return Count;
-	}
-	int32 GetSceneryActorCount() const { return SceneryActors.Num(); }
-	int32 GetEnvCellActorCount() const { return EnvCellActors.Num(); }
+	int32 GetSceneActorCount() const;
+	int32 GetSceneryActorCount() const;
+	int32 GetEnvCellActorCount() const;
 	/** The spawned geometry SHELL actor of one active interior cell (not its furniture), or null
 	 *  when the cell is not streamed (ac.EnvCellDepthProbe; an oven's fire finds its bed by it). */
 	AActor* FindEnvCellShellActor(uint32 FullCellId) const;
@@ -118,12 +106,12 @@ public:
 	bool SnapshotEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint32, FAcEnvCell>>& OutCells) const;
 	/** Snapshot the live map's connected area. Pending DDD records defer the snapshot. */
 	bool SnapshotNativeDungeonMap(uint32 LandblockWord, uint16 StartCell, TArray<TPair<uint32, FAcEnvCell>>& OutCells, bool& bOutPending);
-	uint64 GetDatRoomGeometryRevision() const { return DatRoomGeometryRevision; }
+	uint64 GetDatRoomGeometryRevision() const;
 	bool UsesDatOutdoors(uint32 LandblockWord) const;
 	/** Authoring preview: retire every streamed EnvCell; the next ticks build them again, dressed afresh. */
 	void RebuildEnvCells();
 	/** The authored placement record of one cell (landblock-local AC metres), or null. */
-	const FAcEnvCell* FindEnvCellData(uint32 FullCellId) const { return EnvCellsByCell.Find(FullCellId); }
+	const FAcEnvCell* FindEnvCellData(uint32 FullCellId) const;
 	/** Native room whose installed presentation is missing or stale. A room may be empty. */
 	const FAcDatMesh* ResolveDatRoom(uint32 FullCellId, const FAcEnvCell& Cell);
 	/** The cell's realized statics of one model (furniture, or a mesh-less light or effects
@@ -146,22 +134,22 @@ public:
 	 * Diagnostics (ac.DungeonCoverage): build these cells where they stand, in any landblock, through the same
 	 * path as the player's own, beside them; replaces the previous set. Empty stops probing and the cells retire.
 	 */
-	void SetProbeEnvCells(const TSet<uint32>& Cells) { ProbeEnvCells = Cells; }
+	void SetProbeEnvCells(const TSet<uint32>& Cells);
 	/**
 	 * Capture (ac.Cine.HoldCells): keep every cell of these landblocks built, wherever the player stands, so a
 	 * free camera can fly through a whole dungeon. Replaces the previous set; empty releases them. Survives a
 	 * relog or teleport, as a capture setting should.
 	 */
-	void SetHeldEnvCellBlocks(const TSet<uint32>& Landblocks) { HeldEnvCellBlocks = Landblocks; }
-	const TSet<uint32>& GetHeldEnvCellBlocks() const { return HeldEnvCellBlocks; }
+	void SetHeldEnvCellBlocks(const TSet<uint32>& Landblocks);
+	const TSet<uint32>& GetHeldEnvCellBlocks() const;
 	/** Parse ac.Cine.HoldCells arguments: landblocks or cell ids in hex (a cell id names its landblock), or "off". */
 	static bool ParseHeldEnvCellBlocks(const TArray<FString>& Arguments, TSet<uint32>& OutLandblocks, FString& OutError);
 	/** Bumped by every bridge loss (which drops the probes with every built cell): a job built in an earlier one is void. */
-	uint32 GetEnvCellSession() const { return EnvCellSession; }
+	uint32 GetEnvCellSession() const;
 	/** How many cell builds have finished this session: a progress signal, never decreasing. */
-	uint64 GetEnvCellBuildCount() const { return EnvCellBuildCount; }
+	uint64 GetEnvCellBuildCount() const;
 	/** Whether the cell's build has finished and its actors are up. */
-	bool IsEnvCellRealized(uint32 FullCellId) const { return EnvCellActors.Contains(FullCellId); }
+	bool IsEnvCellRealized(uint32 FullCellId) const;
 	/** What a built cell's shell draws now; false when the cell is not built. */
 	bool DescribeEnvCellShell(uint32 FullCellId, FAcEnvCellShellView& OutView);
 
@@ -179,10 +167,7 @@ public:
 	 *  neighborhood have realized during the current portal hold. The teleport gate uses this to keep
 	 *  the existing ACK withheld while release-critical work drains; partial/pending required work is
 	 *  always false. Outer scenery remains desired but is not part of this release contract. */
-	bool IsPortalBulkComplete(uint32 LandblockWord) const
-	{
-		return LandblockWord != 0 && PortalBulkCompleteLandblock == LandblockWord;
-	}
+	bool IsPortalBulkComplete(uint32 LandblockWord) const;
 	/** Generated dungeon dressing (#3398): start building a destination landblock's dressed tiles
 	 *  (idempotent). The teleport gate calls it during portal space and holds the reveal until
 	 *  IsDungeonDressingReady, so a dungeon's dressing never pops in. */
@@ -197,12 +182,12 @@ public:
 	const TSet<uint32>& GetRealizedExteriorLandblocksCached() const;
 	void PublishParticleCellAdmission(const FWorldPresentationContextV1& World, FAcParticleCells& OutCells) const;
 	/** Changes whenever streamed terrain, scene or scenery actors change residency. */
-	uint64 GetResidencyRevision() const { return ResidencyRevision; }
+	uint64 GetResidencyRevision() const;
 	uint64 GetWaterOwnershipRevision() const;
 	AActor* GetTerrainActorForBiome(uint32 LandblockWord) const;
 	const FAcVolcanicGroundEnvelope* FindVolcanicGroundEnvelope(uint32 LandblockWord) const;
 	/** Whether every static object of the landblock has spawned (an outdoor fire's kit would have). */
-	bool IsLandblockSceneBuilt(uint32 LandblockWord) const { return SceneActors.Contains(LandblockWord); }
+	bool IsLandblockSceneBuilt(uint32 LandblockWord) const;
 	/** Realized standalone placements of one source model in this block. Excludes instanced scenery. */
 	void FindSceneActors(uint32 LandblockWord, uint32 ModelId, TArray<AActor*>& OutActors) const;
 	/** Broadleaves eligible for autumn colour, or just the oasis orchard. Standalone trees use INDEX_NONE. */
@@ -307,12 +292,15 @@ public:
 	 *  1.0 if that neighbor is a dedicated water owner and 0.0 otherwise (Classic/absent).
 	 *  ADR 0031 P3A drives the water wave route-motion taper from these flags. */
 	FLinearColor GetWaterNeighborOwners(uint32 BoundLandblock) const;
-	/** Bilinear terrain height (cm) from the authored world height table at an absolute AC XY
-	 *  (cm). False when the landblock's terrain record is unavailable. Game thread. ADR 0041 s5
-	 *  water staging uses it to reject reconstruction artifacts that hover above the land. */
+	/** Terrain height (cm) at an absolute AC XY (cm) on the split-cell triangles the terrain mesh draws.
+	 *  False when the landblock's terrain record is unavailable. Game thread. ADR 0041 s5 water staging
+	 *  uses it to reject reconstruction artifacts that hover above the land; placements use it as ground. */
 	bool GetTerrainHeightAtAcCm(double AcXcm, double AcYcm, float& OutHeightCm) const;
 	/** A landblock's terrain vertex (0..8 along AC x/y): UE cm height, type; false without a record (#4719). */
 	bool GetTerrainVertex(uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType) const;
+	/** Which terrain GetTerrainVertex reads for a landblock: changes when a world DAT overlay's record replaces the
+	 *  installed world's, or that overlay goes. Consumers that cache per-block terrain rebuild on a change. */
+	uint64 GetTerrainSourceStamp(uint32 LandblockWord) const;
 	uint32 GetOriginalViewSurfaceCode(uint32 LandblockWord, int32 X, int32 Y, int32 Step) const;
 	void VisitOriginalViewPlacements(uint32 LandblockWord, TFunctionRef<void(const FAcScenePlacement&, bool)> Visit);
 	const FAcDatMesh* ResolveDatOutdoorMesh(uint32 ModelId);
@@ -709,43 +697,16 @@ private:
 	/** An offscreen default-animated rig turns its own tick off; turn it back on once it draws again.
 	 *  Looks at one slice of AnimatedScenery per tick, so each rig is seen every few frames. */
 	void WakeAnimatedScenery();
-	/** Every default-animated rig this streamer created (scenery and placed objects), for the wake sweep. */
-	TArray<TWeakObjectPtr<UAcDefaultAnimatedSceneryComponent>> AnimatedScenery;
-	int32 AnimatedSceneryWakeCursor = 0;
-	float LastAnimatedSceneryWinterWeight = -1.0f;
 	// True if this landblock has any scene objects / scenery to spawn (the JSON manifest or the
 	// bin offset table is the authority). Shared by TickDomain's Desired* sets AND
 	// IsLandblockRealized so the readiness gate can never drift from what actually gets spawned.
-	bool BlockHasSceneObjects(uint32 LandblockWord) const
-	{
-		if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(LandblockWord))
-		{
-			return !Block->Placements.IsEmpty();
-		}
-		return LandblockScenePlacements.Contains(LandblockWord) || SceneObjectsBin.Table.Contains(LandblockWord);
-	}
-	bool BlockHasScenery(uint32 LandblockWord) const
-	{
-		return !UsesDatOutdoors(LandblockWord) &&
-			(LandblockScenery.Contains(LandblockWord) || SceneryBin.Table.Contains(LandblockWord));
-	}
+	bool BlockHasSceneObjects(uint32 LandblockWord) const;
+	bool BlockHasScenery(uint32 LandblockWord) const;
 	// True if this landblock has any SeenOutside surface-building cells (interiors the overworld
 	// streams from outside). Bin mode reads the ACEC v4 has-buildings table flag (O(1), no parse, so
 	// dungeon-only blocks flown over outdoors are never parsed); JSON mode consults the resident
 	// per-block index. Used by TickDomain to gate outdoor interior streaming.
-	bool BlockHasBuildingCells(uint32 LandblockWord) const
-	{
-		if (BuildingCellsByBlock.Contains(LandblockWord))
-		{
-			return true;
-		}
-		if (EnvCellsBin.IsBacked())
-		{
-			const FAcPlacementBin::FSpan* Span = EnvCellsBin.Table.Find(LandblockWord);
-			return Span != nullptr && Span->bHasBuildings;
-		}
-		return false;
-	}
+	bool BlockHasBuildingCells(uint32 LandblockWord) const;
 	// Packed placement blobs (whole-world manifests; datpipe PlacementBin.cs). The offset table is
 	// loaded at Initialize; per-block payloads are parsed on stream-in into the SAME maps the JSON
 	// path fills (which then act as an in-window cache, evicted on stream-out).
@@ -801,13 +762,8 @@ private:
 	bool RetireSceneryOutside(const TSet<uint32>& Desired, uint32 ImmediatePlayerLandblock = 0);
 	/** RetireStreamedActor, and its default-animated rigs give up their cache pins at once. */
 	void RetireActor(AActor& Actor);
-	uint64 SceneryRetirementFrame = MAX_uint64;
-	double SceneryRetirementDeadline = 0.0;
-	bool bSceneryRetirementAdvanced = false;
-	bool bSceneryRetirementComplete = true;
 	void TickEnvCellSystem(FAcWorldStreamerTickState& Tick);
 	bool RetireEnvCellsOutside(const TSet<uint32>& Desired, uint32 PlayerLandblock, double DeadlineSeconds);
-	bool bEnvCellRetirementComplete = true;
 	// Paving state is private; terrain actor ownership and road-presence input stay here.
 	friend class UAcRoadPavingStreamer;
 	friend class UAcSeasonDrifts;
@@ -817,10 +773,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcRoadPavingStreamer> RoadPaving = nullptr;
 	void TickRoadPaving(bool bHavePlayerLandblock, uint32 PlayerLandblock, bool bIndoors);
 	bool GetTerrainGridPositions(uint32 Word, TArray<FVector>& OutGrid) const;
-	mutable TSet<uint32> UnreadableTerrainGridWarned; // present blocks with unreadable heights, warned once each
 	class UMaterialInstanceDynamic* FindTerrainSplatMid(uint32 Word) const;
-	/** Landblock word -> whether its road control channel supports paving; recorded at terrain spawn. */
-	TMap<uint32, bool> TerrainRoadPresence;
 
 	friend class UAcHoltburgDetailStreamer;
 	UPROPERTY(Transient) TObjectPtr<UAcHoltburgDetailStreamer> HoltburgDetail = nullptr;
@@ -842,7 +795,6 @@ private:
 	void ResetHoltburgDetail(bool bKeepCache);
 	bool CanDressSharedBuilding(uint32 RecordId); // AcRetailBuildingShells: a model, setup or Environment, read once
 	bool CanDressSharedRoom(uint32 ShapeKey); // a shared town room whose Environment record matches retail
-	TMap<uint32, bool> SharedBuildingChecks;
 	friend class FAcTownDecorationAssetsTest;
 	friend class UAcDungeonDressing; // generated dungeon dressing loads its strips with the furnished chamber set
 	bool EnsureTownDecorationAssets(uint32 Landblock, uint32 ModelOrShape);
@@ -853,8 +805,6 @@ private:
 	bool EnsureDrudgeCellAssets(const FAcEnvCell& Cell, uint32 FullCellId);
 	void ResetTownDecorationAssets();
 	void ReleaseUnusedTownDecorationSets(double NowSeconds); // #4807, AcTownDecorationAssets.h
-	TMap<uint8, TSharedPtr<struct FAcTownDecorationLoad>> TownDecorationLoads;
-	double NextTownDecorationReleaseCheckSeconds = 0.0;
 
 	/** Owner subsystem, cached at Initialize (ADR 0010): world access. */
 	UPROPERTY(Transient)
@@ -894,107 +844,37 @@ private:
 	/** Read for the loading hold's budget scale (#4480). It ticks after the streamer: last frame's hold. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcTeleportGate> TeleportGate = nullptr;
-	/** This tick's AcHoldPacing scale (1 outside a hold): the spawn budget and retirement slices use it. */
-	double HoldBudgetScale = 1.0;
 
-	/** Active landblock word (0xXXYY) -> spawned terrain actor. */
-	TMap<uint32, TWeakObjectPtr<AActor>> TerrainActors;
-	/** See GetResidencyRevision. Every Add / Remove / Reset of TerrainActors, SceneActors or
-	 *  SceneryActors calls MarkResidencyChanged; the cached realized set below is keyed on it. */
-	uint64 ResidencyRevision = 1;
-	void MarkResidencyChanged() { ++ResidencyRevision; }
-	void AddTerrainActorEntry(uint32 Word, AActor* Actor)
-	{
-		TerrainActors.Add(Word, Actor);
-		MarkResidencyChanged();
-	}
-	void RemoveTerrainActorEntry(uint32 Word)
-	{
-		TerrainActors.Remove(Word);
-		MarkResidencyChanged();
-	}
-	void ClearTerrainActorEntries()
-	{
-		TerrainActors.Reset();
-		PrunePendingTerrainBuilds(nullptr);
-		MarkResidencyChanged();
-	}
+	/** Every Add / Remove / Reset of the terrain, scene or scenery actor maps marks a residency change
+	 *  (GetResidencyRevision). Bodies in AcWorldStreamerState.h. */
+	void MarkResidencyChanged();
+	void AddTerrainActorEntry(uint32 Word, AActor* Actor);
+	void RemoveTerrainActorEntry(uint32 Word);
+	void ClearTerrainActorEntries();
 	template <typename TIterator>
-	void RemoveResidencyEntry(TIterator& It)
-	{
-		It.RemoveCurrent();
-		MarkResidencyChanged();
-	}
-	mutable TSet<uint32> RealizedExteriorCache;
-	mutable uint64 RealizedExteriorCacheRevision = 0;
-	mutable int32 RealizedExteriorCacheTerrainNum = -1;
-	mutable int32 RealizedExteriorCacheSceneNum = -1;
-	mutable int32 RealizedExteriorCacheSceneryNum = -1;
-	/** Per-landblock volcanic ground envelopes discovered from WorldTerrain on LoadTerrainWorld. */
-	TMap<uint32, FAcVolcanicGroundEnvelope> VolcanicGroundEnvelopes;
-	TMap<uint32, FVector3f> RiverFlowField; // #7727 global downstream river flow (key -> UE DirX/Y/Speed)
+	void RemoveResidencyEntry(TIterator& It);
 	void BuildSeaExposure();
-	TArray<uint8> SeaExposure;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture2D> SeaExposureTexture = nullptr;
-	/** Deterministic hot-patch candidates in absolute AC metres (nearest-player component pool). */
-	TMap<uint64, FVector> VolcanicThermalLightCandidatesAc;
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> VolcanicThermalLightOwner;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UPointLightComponent>> VolcanicThermalLightPool;
-	TArray<uint64> VolcanicThermalPoolKeys;
-	// Removed from active maps immediately; hidden/non-colliding while destruction drains.
-	TQueue<TWeakObjectPtr<AActor>> RetiredActors;
-	uint64 QueuedTerrainDistanceFieldBytes = 0;
-	uint64 RetiredTerrainDistanceFieldBytes = 0;
-	/** Desired imported-terrain blocks whose mesh resolution finished definitively absent. They do
-	 *  not block the full-window portal ACK, but remain retryable and never satisfy destination
-	 *  IsLandblockRealized (which still requires a real terrain actor). */
-	TSet<uint32> UnresolvableTerrain;
-	// Completed terrain mesh-representation builds, produced by background tasks and drained by
-	// TickDomain. Shared-pointer queue (like the runtime content cache's async state) so a task
-	// finishing after the streamer deinitializes enqueues into an orphaned queue instead of a
-	// dead member. Null until Initialize.
-	TSharedPtr<TQueue<TUniquePtr<FAcTerrainMeshRepResult>, EQueueMode::Mpsc>, ESPMode::ThreadSafe>
-		TerrainMeshRepCompleted;
-	// Issue #1181: the shared pool abandons queued work at module shutdown, so the streamer owns
-	// its tasks (and pending terrain fills it dropped): a cancellation flag every build checks, and
-	// the futures, pruned each drain and handed to the module in Deinitialize (#7307).
-	TSharedPtr<TAtomic<bool>, ESPMode::ThreadSafe> TerrainMeshRepCancellation;
-	TArray<TFuture<void>> TerrainMeshRepTasks;
-	TMap<uint32, TSharedPtr<struct FAcPendingTerrainBuild>> PendingTerrainBuilds;
 	UPROPERTY(Transient) TSet<TObjectPtr<UTexture2D>> PendingTerrainTextures; // pending builds' control textures
-	TMap<uint32, uint64> TerrainContextualMeshGenerations;
-	TMap<uint32, uint64> TerrainStreamGenerations;
-	uint64 NextTerrainStreamGeneration = 1;
 	// Terrain-water ownership resources, revision, lifecycle sink and rendition participant.
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcWaterOwnershipService> WaterOwnership = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture> SnowAccumulationTexture;
-	FLinearColor SnowAccumulationScale = FLinearColor::Black;
-	FLinearColor SnowAccumulationOffset = FLinearColor::Black;
-
-	/** --- Full-world runtime-generated terrain (ADR 0003) --- */
-	/** landblock word -> per-vertex surface data (from terrain_world.bin; ~30 MB for all 65k, held). */
-	TMap<uint32, FAcLandblockTerrain> WorldTerrain;
-	/** height-table index -> world Z (metres); from the terrain_world.bin header. */
-	TArray<float> WorldHeightTable;
-	/** Landblock records the terrain_world.bin header declares. A truncated blob loads fewer
-	 *  (LoadTerrainWorld stops at the first short record and the streamer serves what it has);
-	 *  the precompute walker refuses such a blob so a shipped cache is never authored short. */
-	int32 WorldTerrainDeclaredCount = 0;
-	int32 WorldVertexDim = 0;       // 9
-	float WorldCellSizeM = 0.0f;    // 24
 	// The reader owns byte-record indices and file handles; generated resources stay on the streamer.
 	friend class FAcBakedTerrainReader;
 	TPimplPtr<FAcBakedTerrainReader> BakedTerrain;
+	/** The private state that needs no GC rooting (AcWorldStreamerState.h); never null. */
+	TPimplPtr<FAcWorldStreamerState> StreamerState;
+	FAcWorldStreamerState& State() { return *StreamerState; }
+	const FAcWorldStreamerState& State() const { return *StreamerState; }
 	void GetTerrainControlDimensions(int32& OutResolution, int32& OutBytesPerTexel) const;
 
-	/** FindTerrainGround's decoded cuts by landblock word, least recently used first in the order. */
-	TMap<uint32, TSharedPtr<const FAcTerrainGroundCoverage>> TerrainGroundCache;
-	TArray<uint32> TerrainGroundCacheOrder;
 	static constexpr int32 TerrainGroundCacheEntries = 64;
 
 	/** Read one landblock's control planes (idx then wt, resolution^2 * bytes-per-texel
@@ -1033,30 +913,13 @@ private:
 	bool SetWinterDriftShelter(uint32 Word, int32 CellX, int32 CellY, AcWinterDriftMesh::FPatch& Patch);
 	/** Re-upload resident bare-crown coverage textures in place as Winter starts or ends, a few a tick (#8049). */
 	void SyncCoverageSeason();
-	TMap<uint32, UTexture2D*> CoverageTextureCache;
-	/** The season coverage textures should carry; resident ones in CoverageSeasonPending are still on their way. */
-	bool bCoverageWinter = false;
-	TArray<uint32> CoverageSeasonPending;
-	/** Bounded decoded-plane cache for P2B CPU semantic queries. At the shipped 128 resolution,
-	 *  64 worst-case tiles cost about 8 MiB versus about 28 MiB for the full 225-block terrain
-	 *  window. P2C consumers must batch samples by landblock rather than round-robin across that
-	 *  window. Source blobs are immutable for this domain lifetime, so caching any failed read as
-	 *  a negative entry is fail-closed and avoids retrying I/O that cannot produce different data. */
 	static constexpr int32 MaxEnvironmentSurfaceSemanticTiles = 64;
-	TMap<uint32, FAcEnvironmentSurfaceSemanticTile> EnvironmentSurfaceSemanticTiles;
-	uint64 EnvironmentSurfaceSemanticUseSerial = 1;
 	/** The surface-weather wrappers, their cache and roots (AcSurfaceWeatherService.h). A default subobject,
 	 *  so a bare streamer (tests, the meshrep commandlet) has one too. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcSurfaceWeatherService> SurfaceWeather = nullptr;
-	int32 SurfaceDebugOpenObjectsValue = 0;
-	/** Editor-only: interior-exempt masters on any placement, and gated finishes left unbound outdoors (#4596). */
-	FAcWeatherExemptionAudit WeatherExemptionAudit;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTexture2D>> CoverageTextureRoots;
-	TSharedPtr<const FAcTownWearArtifact> TownWear;
-	FString WorldTierRoot;
-	TMap<uint32, UTexture2D*> TownWearTextures;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTexture2D>> TownWearTextureRoots;
 	UPROPERTY(Transient)
@@ -1064,15 +927,11 @@ private:
 	void LoadTownWear();
 	void BindTownWear(UMaterialInstanceDynamic* Material, uint32 Word);
 	void PruneTownWear(const TSet<uint32>& KeepWords);
-	mutable TArray<float> SpringAridityBlocks; // #8111: lazy per-block values, negative until computed.
-	mutable TArray<float> WinterShelterBlocks; // #8155: the same, for the Winter shelter.
-	mutable TArray<FVector3f> SpringGroundBlocks; // #8576: each block's (sand, land, sedimentary) shares, X < 0 uncounted.
 	float SpringAridityBlock(int32 BlockX, int32 BlockY) const; // #8111: one block's value, cached in SpringAridityBlocks.
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> VolcanicPillarMaterial;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> VolcanicAshClutterMeshes;
-	bool bVolcanicAshClutterLoaded = false;
 	/** The static-snow bindings and their delta stream (AcStaticSnowBindingService.h). */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcStaticSnowBindingService> StaticSnow = nullptr;
@@ -1094,64 +953,9 @@ private:
 	void RemoveStaticSnowBindings(const TSet<uint32>& LandblockWords,
 		EAcStaticSnowSpatialKindV1 SpatialKind);
 
-	/** --- Dungeon/interior EnvCell streaming (ADR 0003 P3) --- */
-	/** shape keys already warned about a slot map / Surfaces length mismatch (log once per shape). */
-	TSet<uint32> EnvCellSlotWarned;
-	/** full cell id (landblock<<16 | cellIdx) -> cell geometry/placement/PVS (landblock_envcells.json,
-	 *  or parsed per landblock from landblock_envcells.bin when bin-backed). */
-	TMap<uint32, FAcEnvCell> EnvCellsByCell;
-	TMap<uint32, TOptional<FAcEnvCell>> OverriddenEnvCells;
-	TMap<uint32, TSharedPtr<FAcDatMesh>> DatRooms;
-	TMap<uint32, TSharedPtr<AcCore::FDatEnvironment>> DatRoomEnvironments;
 	friend class FAcDatRoomPortalRefreshTest;
 	friend class FAcDatOutdoorTerrainTest;
-	uint64 WorldDatOverlayGeneration = 0;
-	uint64 DatRoomPortalOverlayGeneration = 0;
-	uint64 DatRoomGeometryRevision = 0;
-	uint64 PendingDungeonMapGeneration = 0;
-	uint32 PendingDungeonMapStart = 0;
-	TMap<uint32, FAcDatOutdoorBlock> DatOutdoorBlocks;
-	TMap<uint32, TSharedPtr<FAcDatMesh>> DatOutdoorMeshes;
-	TSet<uint32> CheckedDatOutdoorBlocks;
-	TSet<uint32> LoggedDatOutdoorBlocks;
-	TArray<float> DatOutdoorHeightTable;
-	TSharedPtr<AcOriginalView::FTerrainTileGenerator> DatOutdoorTiles;
-	/** landblock words currently parsed into EnvCellsByCell (bin mode only; bounds the resident set). */
-	TSet<uint32> LoadedEnvCellBlocks;
-	/** landblock word (0xXXYY) -> the SeenOutside surface-building cell indices in that block. Filled
-	 *  wholesale at LoadEnvCellManifest (JSON) or per block at EnsureEnvCellBlockLoaded (bin). Lets
-	 *  TickDomain enumerate a block's building cells to stream from the overworld without rescanning
-	 *  EnvCellsByCell each tick. Bin-mode entries are evicted alongside their block's cells. */
-	TMap<uint32, TArray<uint16>> BuildingCellsByBlock;
-	/** Packed whole-world placement blobs (empty Table = that manifest is JSON-backed instead). */
-	FAcPlacementBin SceneObjectsBin;   // landblock_objects.bin
-	/** The scene objects standing inside a building cell (landblock_object_cells.bin): lit as interior. */
-	FAcLandblockObjectCells SceneObjectCells;
-	/** Every EnvCell's openings (landblock_envcell_portals.bin), copied into each parsed cell. */
-	FAcEnvCellPortals EnvCellPortals;
-	FAcPlacementBin SceneryBin;        // landblock_scenery.bin
-	FAcPlacementBin EnvCellsBin;       // landblock_envcells.bin
-	/** active spawned interior cells, by full cell id -> the cell's geometry actor + its static actors. */
-	TMap<uint32, TArray<TWeakObjectPtr<AActor>>> EnvCellActors;
-	mutable TSet<uint32> RealizedEnvCellScratch;
-	/** Cells built for diagnostics wherever they stand (SetProbeEnvCells). */
-	TSet<uint32> ProbeEnvCells;
-	/** Landblock words whose every cell stays built (SetHeldEnvCellBlocks). */
-	TSet<uint32> HeldEnvCellBlocks;
-	uint64 EnvCellBuildCount = 0;
-	uint32 EnvCellSession = 0;
-	float LastEnvCellInteriorAmbient = -1.0f; // 0 is a valid value (off), so seed below it
-	/** Actors carrying an occupant glow or dungeon ambient: leaving restores them; others skip the walk. */
-	TSet<TWeakObjectPtr<AActor>> MirroredOccupantLightingActors;
-	/** Carried item -> holder, as of the last complete attachment list plus later partial ones. */
-	TMap<uint32, uint32> OccupantLightingParentById;
-	float LastEnvCellDepthNudgeMm = -1.0f;    // same: 0 means off, so seed below it
-	/** Cell shell actor -> its spawn transform BEFORE the depth nudge, origin-independent (survives a rebase);
-	 *  recomputing from it keeps repeated live tuning from compounding, and lets 0 restore exactly. */
-	TMap<TWeakObjectPtr<AActor>, FTransform> ShellSpawnTransforms;
-	FAcEnvCellRoomOverlap EnvCellRoomOverlap; // built surface rooms; another building's stay out of the player's (#7837)
-	TMap<uint32, FAcPendingEnvCellBuild> PendingEnvCellBuilds;
-	FAcEnvCellBuildProfile EnvCellBuildProfile;
+	friend class FAcTerrainHeightSampleMatchesMeshTest;
 	/** Log and reset EnvCellBuildProfile when this tick advanced any cell. */
 	void LogEnvCellBuildProfile(int32 DesiredCells);
 	/** A cell's build is complete: keep its actors and tell the passes that read a finished room. */
@@ -1160,37 +964,8 @@ private:
 	 *  settle onto its surfaces (#3966); run from whichever of the room and its landblock's statics
 	 *  finishes last. */
 	void AttachContainedStaticFits(uint32 FullCellId);
-	/** A built surface cell's ContainedStatics, kept while the cell is so its refresh check need
-	 *  not read them again; retired with the cell. */
-	TMap<uint32, TArray<FAcScenePlacement>> EnvCellContainedStatics;
-	TMap<uint32, uint64> EnvCellSetupMeshGenerations;
-	TMap<uint32, uint64> EnvCellContextualMeshGenerations;
 
-	/** landblock word (0xXXYY) -> its static scene objects (buildings + props), from
-	 *  Content/AcAssets/landblock_objects.json. Loaded once at Initialize. */
-	TMap<uint32, TArray<FAcScenePlacement>> LandblockScenePlacements;
-	/** Distinct models per scene block / scenery block / interior cell, for the residency keep-alive. */
-	TMap<uint32, FAcDistinctPlacementModels> SceneDistinctModels;
-	TMap<uint32, FAcDistinctPlacementModels> SceneryDistinctModels;
-	TMap<uint32, FAcDistinctPlacementModels> EnvCellDistinctModels;
-	/** The streamed-mesh keep-alive is a pure function of the desired scene/scenery/envcell windows
-	 *  (placement lists are immutable), so while those repeat the pass is skipped and the resolver
-	 *  retains its keys. A full pass runs again when any window moves, when the last pass could not
-	 *  resolve every block, and periodically as a bound on anything the inputs do not capture. */
-	TSet<uint32> LastTouchedSceneWindow;
-	TSet<uint32> LastTouchedSceneryWindow;
-	TSet<uint32> LastTouchedEnvCellWindow;
-	bool bLastTouchPassComplete = false;
-	int32 StreamedTouchRetainedFrames = 0;
 	static constexpr int32 StreamedTouchRetainLimit = 64;
-	/** The realization pass (desired windows, generation refresh, spawn, retire, keep-alive) is a
-	 *  pure function of the player's landblock and cell, the interior flags, the teleport state, the
-	 *  ground window's radius (the Landscape quality, #4714), the two mesh generations and the
-	 *  residency maps it maintains. After a tick that realized every
-	 *  key it desired with nothing pending, in flight, retiring, unresolvable or due a refresh, the
-	 *  next tick skips the pass while those inputs repeat (the stationary case), up to the
-	 *  keep-alive retention bound, which forces a full pass and re-derives everything. */
-	FAcStreamSteadyKey StreamSteadyKey;
 	/** The pass inputs for this tick, with the residency maps as they stand now. */
 	FAcStreamSteadyKey MakeStreamSteadyKey(uint32 PlayerLandblock, uint32 PlayerCellId,
 		bool bIndoors, bool bInEnvCell, bool bPortalBulk, bool bTeleportActive) const;
@@ -1201,41 +976,10 @@ private:
 	bool IsStreamRealizationSettled(const FAcStreamSteadyKey& Key, bool bHavePlayerLandblock,
 		const TSet<uint32>& DesiredTerrain, const TSet<uint32>& DesiredScene,
 		const TSet<uint32>& DesiredScenery, const TSet<uint32>& DesiredEnvCells) const;
-	/** The inputs the last volcanic thermal-light refresh ran with; an identical set leaves the
-	 *  rendered pool exactly as it is. The candidate revision is bumped at every mutation of
-	 *  VolcanicThermalLightCandidatesAc. */
-	uint64 VolcanicThermalCandidateRevision = 1;
-	uint64 LastThermalRefreshCandidateRevision = 0;
-	FVector LastThermalRefreshPlayerUe = FVector::ZeroVector;
-	bool bLastThermalRefreshEnabled = false;
-	bool bLastThermalRefreshValid = false;
 	/** Forget the retained window after the resolver's keys were cleared (bridge loss, deinit). */
 	void ResetStreamedResidencyRetention();
 	/** Keep every desired block's models resident; false when some desired block could not resolve. */
 	bool TouchStreamedResidencyWindow(const TSet<uint32>& DesiredScene,
 		const TArray<uint32>& OrderedDesiredScenery, const TSet<uint32>& DesiredEnvCells);
 
-	/** Active landblock word (0xXXYY) -> the static scene actors spawned for it. Spawned when the
-	 *  block comes in range and destroyed when it leaves, mirroring TerrainActors. */
-	TMap<uint32, TArray<TWeakObjectPtr<AActor>>> SceneActors;
-	TMap<uint32, FAcPendingSceneBuild> PendingSceneBuilds;
-	TMap<uint32, uint64> SceneSetupMeshGenerations;
-
-	/** landblock word (0xXXYY) -> its procedural scenery (trees/clutter), from
-	 *  Content/AcAssets/landblock_scenery.json. Ordinary static scenery remains instanced (HISM);
-	 *  sparse setups with a retail default loop use skeletal components. Loaded once at Initialize. */
-	TMap<uint32, TArray<FAcScenePlacement>> LandblockScenery;
-
-	/** Active landblock word (0xXXYY) -> one actor holding the block's HISM and default-animated
-	 *  skeletal components; same lifecycle as TerrainActors. */
-	TMap<uint32, TWeakObjectPtr<AActor>> SceneryActors;
-	TMap<uint32, FAcPendingSceneryBuild> PendingSceneryBuilds;
-	TMap<uint32, uint64> ScenerySetupMeshGenerations;
-	int32 NextTravelSpawnSystem = 0;
-	/** Destination whose complete desired terrain/scene/scenery/EnvCell window was observed realized
-	 *  this tick while the protocol portal hold was active. Zero everywhere else (fail-closed). */
-	uint32 PortalBulkCompleteLandblock = 0;
-
-	/** Cold-stream profiler cumulative totals, indexed by PROF_* (ac.stream.Profile). */
-	FAcStreamProf Prof[PROF_COUNT];
 };

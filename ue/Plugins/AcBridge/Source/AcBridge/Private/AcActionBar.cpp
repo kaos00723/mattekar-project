@@ -1024,11 +1024,11 @@ void UAcActionBarWidget::ApplyTabStepLabels()
 				: FText::Format(NSLOCTEXT("AcActionBar", "TabStepWithKey", "{0} ({1})"), Action, Key));
 		}
 	};
-	Apply(PreviousTabButton, NSLOCTEXT("AcActionBar", "PreviousTab", "Previous tab"), PreviousTabKeyLabel);
-	Apply(NextTabButton, NSLOCTEXT("AcActionBar", "NextTab", "Next tab"), NextTabKeyLabel);
+	Apply(PreviousTabButton, NSLOCTEXT("AcActionBar", "PreviousTab", "Previous Tab"), PreviousTabKeyLabel);
+	Apply(NextTabButton, NSLOCTEXT("AcActionBar", "NextTab", "Next Tab"), NextTabKeyLabel);
 	// #2590 PR6: retail's spell-selection keys (spell.select_previous / spell.select_next) step the same way.
-	Apply(PreviousSpellButton, NSLOCTEXT("AcActionBar", "PreviousSpell", "Previous spell"), PreviousSpellKeyLabel);
-	Apply(NextSpellButton, NSLOCTEXT("AcActionBar", "NextSpell", "Next spell"), NextSpellKeyLabel);
+	Apply(PreviousSpellButton, NSLOCTEXT("AcActionBar", "PreviousSpell", "Previous Spell"), PreviousSpellKeyLabel);
+	Apply(NextSpellButton, NSLOCTEXT("AcActionBar", "NextSpell", "Next Spell"), NextSpellKeyLabel);
 }
 
 void UAcActionBarWidget::SetSpellStepKeyLabels(const FText& PreviousKey, const FText& NextKey)

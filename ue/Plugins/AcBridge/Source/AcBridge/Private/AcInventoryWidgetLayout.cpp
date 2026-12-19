@@ -299,7 +299,7 @@ UWidget* UAcInventoryWidget::BuildHeaderActions()
 	SettingsButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("InventorySettings"));
 	SettingsButton->SetRole(EAcUiButtonRole::Icon);
 	SettingsButton->SetSkinSign(TEXT("sym_settings_xs"));
-	SettingsButton->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Inventory settings"));
+	SettingsButton->SetAccessibleLabel(LOCTEXT("SettingsLabel", "Inventory Settings"));
 	SettingsButton->OnClicked.AddUniqueDynamic(this, &UAcInventoryWidget::HandleSettingsClicked);
 	SettingsButton->AddChild(AcInventoryHelpers::MakeSettingsGlyph(*WidgetTree, TEXT("Inventory")));
 
@@ -329,7 +329,7 @@ UWidget* UAcInventoryWidget::BuildHeaderActions()
 	};
 	ViewStyleButton = MakeMenuButton(TEXT("InventoryViewStyle"), InvParts::ViewStyleKey);
 	UTextBlock* IconSizeLabel = AcTextStyle::MakeText(WidgetTree, TEXT("InventoryIconSizeLabel"),
-		LOCTEXT("IconSizeLabel", "Icon size"), AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
+		LOCTEXT("IconSizeLabel", "Icon Size"), AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
 	AcTextStyle::RegisterTextColor(IconSizeLabel, AcTextStyle::EAcPaletteRole::TextMuted);
 	AddItem(IconSizeLabel);
 	IconSizeStrip = WidgetTree->ConstructWidget<UAcUiTabStrip>(UAcUiTabStrip::StaticClass(), TEXT("InventoryIconSize"));
@@ -339,7 +339,7 @@ UWidget* UAcInventoryWidget::BuildHeaderActions()
 	IconSizeStrip->OnTabSelected.AddUniqueDynamic(this, &UAcInventoryWidget::HandleIconSizeTab);
 	AddItem(IconSizeStrip);
 	OneBagCheck = WidgetTree->ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("InventoryOneBag"));
-	OneBagCheck->SetLabel(LOCTEXT("OneBag", "Show all packs as one"));
+	OneBagCheck->SetLabel(LOCTEXT("OneBag", "Show All Packs as One"));
 	OneBagCheck->OnPayloadCheckChanged().AddUObject(this, &UAcInventoryWidget::HandleOneBagChanged);
 	AddItem(OneBagCheck);
 	// Retail's "Use Crafting Chance of Success Dialog" (option 26), here too because mundane crafts ask
@@ -353,7 +353,7 @@ UWidget* UAcInventoryWidget::BuildHeaderActions()
 	AddItem(CraftChanceCheck);
 	CompactButton = MakeMenuButton(TEXT("InventoryCompact"), InvParts::CompactKey);
 	SelectModeButton = MakeMenuButton(TEXT("InventorySelectMode"), InvParts::SelectModeKey);
-	SelectModeButton->SetLabel(LOCTEXT("SelectMode", "Select several items"));
+	SelectModeButton->SetLabel(LOCTEXT("SelectMode", "Select Several Items"));
 	return SettingsButton;
 }
 
@@ -365,7 +365,7 @@ UWidget* UAcInventoryWidget::BuildToolbar()
 	Toolbar->SetInnerSlotPadding(FVector2D(6.0f, 6.0f));
 	SearchField = WidgetTree->ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("InventorySearch"));
 	SearchField->SetRole(EAcUiTextFieldRole::Search);
-	SearchField->SetPlaceholder(LOCTEXT("SearchPlaceholder", "Search items"));
+	SearchField->SetPlaceholder(LOCTEXT("SearchPlaceholder", "Search Items"));
 	// Narrow enough that the search and both dropdowns share one line in the grid's column at the
 	// default width (the toolbar sits beside the pack column, under the paper doll). The text's own minimum:
 	// the clear control's room (about 24) comes on top of it, and the placeholder spans both.
@@ -377,12 +377,12 @@ UWidget* UAcInventoryWidget::BuildToolbar()
 		SearchSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	SortDropdown = WidgetTree->ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("InventorySort"));
-	SortDropdown->SetAccessibleLabel(LOCTEXT("SortLabel", "Sort items"));
+	SortDropdown->SetAccessibleLabel(LOCTEXT("SortLabel", "Sort Items"));
 	SortDropdown->OnDropdownKeyChanged().AddUObject(this, &UAcInventoryWidget::HandleSortChanged);
 	FilterDropdown = WidgetTree->ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("InventoryFilter"));
-	FilterDropdown->SetAccessibleLabel(LOCTEXT("FilterLabel", "Show only"));
+	FilterDropdown->SetAccessibleLabel(LOCTEXT("FilterLabel", "Show Only"));
 	FilterDropdown->SetOptions({
-		{InvParts::FilterAllKey, LOCTEXT("FilterAll", "All items")},
+		{InvParts::FilterAllKey, LOCTEXT("FilterAll", "All Items")},
 		{InvParts::FilterFavoritesKey, LOCTEXT("FilterFavorites", "Favorites")},
 		{InvParts::FilterProtectedKey, LOCTEXT("FilterProtected", "Protected")},
 		{InvParts::FilterUsableKey, LOCTEXT("FilterUsable", "Usable")}});
@@ -476,13 +476,13 @@ UWidget* UAcInventoryWidget::BuildSelectionBar()
 		return Button;
 	};
 	SelectAllButton = AddButton(TEXT("InventorySelectAll"), InvParts::SelectAllKey,
-		LOCTEXT("SelectAll", "Select all"), EAcUiButtonRole::Secondary);
+		LOCTEXT("SelectAll", "Select All"), EAcUiButtonRole::Secondary);
 	MoveSelectedButton = AddButton(TEXT("InventoryMoveSelected"), InvParts::MoveSelectedKey,
-		LOCTEXT("MoveSelected", "Move here"), EAcUiButtonRole::Secondary);
+		LOCTEXT("MoveSelected", "Move Here"), EAcUiButtonRole::Secondary);
 	StoreSelectedButton = AddButton(TEXT("InventoryStoreSelected"), InvParts::StoreSelectedKey,
-		LOCTEXT("StoreSelected", "Store in container"), EAcUiButtonRole::Secondary);
+		LOCTEXT("StoreSelected", "Store in Container"), EAcUiButtonRole::Secondary);
 	StageSelectedButton = AddButton(TEXT("InventoryStageSelected"), InvParts::StageSelectedKey,
-		LOCTEXT("StageSelected", "Add to sale"), EAcUiButtonRole::Secondary);
+		LOCTEXT("StageSelected", "Add to Sale"), EAcUiButtonRole::Secondary);
 	SelectDoneButton = AddButton(TEXT("InventorySelectDone"), InvParts::SelectDoneKey,
 		LOCTEXT("SelectDone", "Done"), EAcUiButtonRole::Ghost);
 	return SelectionBar;

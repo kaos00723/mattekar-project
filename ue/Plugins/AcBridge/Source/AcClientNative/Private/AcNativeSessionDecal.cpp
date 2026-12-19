@@ -52,11 +52,12 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestChatCommand(const FString
 	return Result;
 }
 
-AcDecal::EResult FAcNativeSessionWorker::RunDecalCommand(const FString& Line)
+AcDecal::EResult FAcNativeSessionWorker::RunDecalCommand(const FString& Line, bool bFromPlugin)
 {
 	// A plugin ran a command line (Decal's InvokeChatParser, UtilityBelt's /myquests) and no plugin ate it:
-	// the session handles it as a typed line, without offering it to the plugins again.
-	switch (SubmitChatCommand(Line.TrimStartAndEnd()))
+	// the session handles it as a typed line, without offering it to the plugins again. Plugin-sent lines never
+	// arm the admin-target hold (#8754); the local operator command endpoint passes bFromPlugin = false.
+	switch (SubmitChatCommand(Line.TrimStartAndEnd(), 0, bFromPlugin))
 	{
 	case EAcNativeGameplayResult::Queued:
 		return AcDecal::EResult::Succeeded;

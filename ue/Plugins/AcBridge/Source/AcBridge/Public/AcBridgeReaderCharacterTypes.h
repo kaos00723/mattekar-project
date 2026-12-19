@@ -7,6 +7,7 @@
  */
 
 #include "AcCharacterVitae.h"
+#include "AcLuminanceCatalog.h"
 #include "Containers/Array.h"
 #include "HAL/Platform.h"
 
@@ -25,6 +26,10 @@ struct FAcCharacterStatState
 	uint64 InvestedXp = 0;
 	uint64 CostToRaise1 = 0;
 	uint64 CostToRaise10 = 0;
+	// #8753: a primary attribute's innate (creation) value, its InitialLevel. Only the core projection
+	// knows it; the bridge's stat record does not carry it.
+	uint32 InnateValue = 0;
+	bool bInnateKnown = false;
 };
 
 struct FAcCharacterSkillState
@@ -94,6 +99,8 @@ struct FAcCharacterSnapshotState
 	/** #8324: the player's Int64 6 and 7 (the core projection only; the bridge's snapshot has neither). */
 	int64 AvailableLuminance = 0;
 	int64 MaximumLuminance = 0;
+	/** #8747: luminance aura integer qualities (333..365) from FPlayerDescriptionQualities (core projection only). */
+	FAcLuminanceAuraProperties LuminanceAuras;
 	/**
 	 * #8324: the session's own level table (the total XP each level begins at), from its portal DAT's XpTable (the core
 	 * projection only): a server's DATs set its highest level (Dark Destiny's ends at 126). Empty: not known here.

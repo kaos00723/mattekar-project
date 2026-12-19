@@ -327,7 +327,7 @@ bool FAcPreWorldTypedAttributeTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestEqual(TEXT("named as attribute points"), PointsLabel->GetText().ToString(),
-		FString(TEXT("Attribute points remaining")));
+		FString(TEXT("Attribute Points Remaining")));
 	TestEqual(TEXT("the number follows the draft"), PointsValue->GetText().ToString(), FString(TEXT("85")));
 	TestTrue(TEXT("the row is shown"), IsShown(*Screen, TEXT("PreWorldCreationPoints")));
 	Endurance->OnStepperValueChanged().Broadcast(*Endurance, 24);
@@ -377,7 +377,7 @@ bool FAcPreWorldTypedAttributeTest::RunTest(const FString& Parameters)
 	// The Skills page shows its skill credits there instead (retail's "Skill Credits" over its list); Heritage shows none.
 	Click(*Screen, PageButtons[2]);
 	TestEqual(TEXT("the Skills page names skill credits"), PointsLabel->GetText().ToString(),
-		FString(TEXT("Skill credits remaining")));
+		FString(TEXT("Skill Credits Remaining")));
 	TestEqual(TEXT("with the draft's skill credits"), PointsValue->GetText().ToString(),
 		FText::AsNumber(Domain->GetPresentedRemainingSkillCredits()).ToString());
 	Click(*Screen, PageButtons[0]);

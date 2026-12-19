@@ -551,7 +551,7 @@ bool FAcMiniGameStalemateTest::RunTest(const FString& Parameters)
 	Fixture.Session.bStalemateOffered = true;
 	Fixture.Publish();
 	TestEqual(TEXT("then it reads as taking it back"), Fixture.Window->GetStalemateButton()->GetLabel().ToString(),
-		FString(TEXT("Withdraw stalemate offer")));
+		FString(TEXT("Withdraw Stalemate Offer")));
 	Fixture.Click(TEXT("MiniGameStalemate"));
 	TestTrue(TEXT("a withdrawal"), Fixture.LastOperation() == AC_MINIGAME_OP_STALEMATE && Fixture.Sent.Last().Request.Stalemate == 0u);
 	return true;

@@ -1,5 +1,7 @@
 #include "AcNativeSession.h"
 #include "AcNativeSessionWorker.h"
+
+#include "AcNativeNearby.h"
 #include "AcCore/AcCastingGameplay.h"
 #include "AcCore/AcDatContainer.h"
 #include "AcCore/AcDatDownloadMessages.h"
@@ -70,6 +72,20 @@ bool FAcNativeSessionWorker::Poll(FAcNativeSessionUpdate& InOutUpdate) const
 	return true;
 }
 
+bool FAcNativeSessionWorker::CopyNearby(uint32& InOutSerial, TArray<FAcNativeNearbyObject>& Out) const
+{
+	FScopeLock Lock(&UpdateMutex);
+	// Serial 0: this session has built no list yet, so its empty one is not a list (a caller's serial may be an
+	// earlier session's). A later build that happens to match that serial is only taken one build late.
+	if (NearbySerial == 0 || NearbySerial == InOutSerial)
+	{
+		return false;
+	}
+	InOutSerial = NearbySerial;
+	Out = NearbySnapshot;
+	return true;
+}
+
 bool FAcNativeSessionWorker::IsCurrentWorldEntry(uint64 WorldEntrySequence) const
 {
 	FScopeLock Lock(&UpdateMutex);
@@ -101,7 +117,8 @@ bool FAcNativeSessionWorker::CopyWorldFrame(uint64 WorldEntrySequence, AcBridgeF
 	const bool bReady = Update.Phase == EAcNativeSessionPhase::InWorld &&
 		Update.WorldEntrySequence == WorldEntrySequence &&
 		AcBuildNativeWorldFrame(WorldState, Update.ActiveCharacterId, Out, OutTeleportStamp, &MovementSnapshot,
-			&RemoteMovementSnapshot, {SelectedObjectId, IsPlayerOptionEnabled(AC_PLAYER_OPTION_COORDINATES_ON_RADAR)},
+			&RemoteMovementSnapshot, {SelectedObjectId, IsPlayerOptionEnabled(AC_PLAYER_OPTION_COORDINATES_ON_RADAR),
+				CompassRadarRange.load()},
 			bTrackingEntry ? &Gate : nullptr, OutTranslucency, &AttachmentSnapshot, OutAttachments, OutParts);
 	if (!bReady && OutAttachments)
 	{
@@ -296,6 +313,19 @@ bool FAcNativeSessionWorker::CopyWorldFrame(uint64 WorldEntrySequence, AcBridgeF
 			*OutNameplates = {};
 			OutNameplates->frame_index = FrameIndex;
 		}
+	}
+	if (bNearbyRequested.exchange(false))
+	{
+		// Built from this frame's places and the same descriptions, under the same lock (#8743).
+		if (bReady)
+		{
+			AcBuildNativeNearby(WorldState, Out, NearbySnapshot);
+		}
+		else
+		{
+			NearbySnapshot.Reset();
+		}
+		++NearbySerial;
 	}
 	if (bTrackingEntry)
 	{

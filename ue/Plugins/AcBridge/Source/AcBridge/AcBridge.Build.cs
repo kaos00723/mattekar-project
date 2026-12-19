@@ -544,6 +544,9 @@ public class AcBridge : ModuleRules
 			PublicSystemLibraries.Add("advapi32.lib");
 			// #4679: the video memory meter reads the budget and usage Windows gives the process (QueryVideoMemoryInfo).
 			PublicSystemLibraries.Add("dxgi.lib");
+			// #8743: Find Target's Choose Sound opens the system file dialog (GetOpenFileNameW).
+			PublicSystemLibraries.Add("comdlg32.lib");
+			PublicSystemLibraries.Add("ole32.lib");
 		}
 
 		// ADR 0054: the lobby fetches the community server directory (HTTP) and parses it (XmlParser).

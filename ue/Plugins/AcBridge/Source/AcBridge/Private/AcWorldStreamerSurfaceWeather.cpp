@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcBakedTerrainReader.h"
@@ -54,14 +55,14 @@ void UAcWorldStreamer::SetSnowAccumulationBuffer(UTexture* Texture, const FLinea
 	// The snow sim publishes every 10 Hz step; walking every terrain MID each time cost ~2 ms of
 	// game thread at Ultra. Streamed-in terrain binds the remembered window at spawn, so an
 	// unchanged binding has nothing to update.
-	if (SnowAccumulationTexture == Texture && SnowAccumulationScale == Scale && SnowAccumulationOffset == Offset)
+	if (SnowAccumulationTexture == Texture && State().SnowAccumulationScale == Scale && State().SnowAccumulationOffset == Offset)
 	{
 		return;
 	}
 	SnowAccumulationTexture = Texture;
-	SnowAccumulationScale = Scale;
-	SnowAccumulationOffset = Offset;
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	State().SnowAccumulationScale = Scale;
+	State().SnowAccumulationOffset = Offset;
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		AActor* Actor = Pair.Value.Get();
 		if (!Actor) { continue; }
@@ -87,8 +88,8 @@ void UAcWorldStreamer::SetSnowAccumulationBuffer(UTexture* Texture, const FLinea
 void UAcWorldStreamer::BindSnowAccumulation(UMaterialInstanceDynamic& Material) const
 {
 	Material.SetTextureParameterValue(TEXT("SnowDepthBuffer"), SnowAccumulationTexture);
-	Material.SetVectorParameterValue(TEXT("SnowBufferScale"), SnowAccumulationScale);
-	Material.SetVectorParameterValue(TEXT("SnowBufferOffset"), SnowAccumulationOffset);
+	Material.SetVectorParameterValue(TEXT("SnowBufferScale"), State().SnowAccumulationScale);
+	Material.SetVectorParameterValue(TEXT("SnowBufferOffset"), State().SnowAccumulationOffset);
 }
 
 void UAcWorldStreamer::RefreshTerrainSplatArray()
@@ -102,7 +103,7 @@ void UAcWorldStreamer::RefreshTerrainSplatArray()
 		return;
 	}
 	const bool bRemasteredWorldArt = Assets->GetRequestedWorldArtTerrainRendition() == 2;
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		AActor* Actor = Pair.Value.Get();
 		if (!Actor) { continue; }
@@ -134,7 +135,7 @@ void UAcWorldStreamer::RefreshTerrainSplatArray()
 
 void UAcWorldStreamer::RefreshTurfDials()
 {
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		AActor* Actor = Pair.Value.Get();
 		if (!Actor) { continue; }
@@ -171,7 +172,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 	// splat surface (tagged at spawn) and road paving are rebased: everything else riding on the terrain
 	// actor (Winter drifts, any other rider) owns its material, and rebasing it onto the splat drew
 	// it black until it was rebuilt (#8063). An imported fallback root keeps its authored material.
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		if (UsesDatOutdoorTerrain(Pair.Key))
 		{
@@ -217,27 +218,27 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 		TInlineComponentArray<UMeshComponent*> Meshes(Actor);
 		for (UMeshComponent* Mesh : Meshes) { RefreshSurfaceWeatherMaterialsForTier(Mesh); }
 	};
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : SceneActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().SceneActors)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : PendingSceneBuilds)
+	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : State().PendingSceneBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : SceneryActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().SceneryActors)
 	{
 		RefreshActor(Pair.Value.Get());
 	}
-	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : PendingSceneryBuilds)
+	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : State().PendingSceneryBuilds)
 	{
 		RefreshActor(Pair.Value.Actor.Get());
 	}
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().EnvCellActors)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : State().PendingEnvCellBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
@@ -289,7 +290,7 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 		TInlineComponentArray<UMeshComponent*> Meshes(Actor);
 		for (UMeshComponent* Mesh : Meshes) { RefreshSurfaceWeatherMaterialsForTier(Mesh); }
 	};
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		AActor* Actor = Pair.Value.Get();
 		if (!Actor) { continue; }
@@ -303,27 +304,27 @@ void UAcWorldStreamer::RefreshAuthoredSurfaceTierFamilies(const TSet<const UMate
 			}
 		}
 	}
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : SceneActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().SceneActors)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : PendingSceneBuilds)
+	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : State().PendingSceneBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : SceneryActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().SceneryActors)
 	{
 		RefreshActor(Pair.Value.Get());
 	}
-	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : PendingSceneryBuilds)
+	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : State().PendingSceneryBuilds)
 	{
 		RefreshActor(Pair.Value.Actor.Get());
 	}
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().EnvCellActors)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value) { RefreshActor(Actor.Get()); }
 	}
-	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : State().PendingEnvCellBuilds)
 	{
 		for (const TWeakObjectPtr<AActor>& Actor : Pair.Value.Actors) { RefreshActor(Actor.Get()); }
 	}
@@ -500,12 +501,12 @@ void UAcWorldStreamer::PruneSurfaceWeatherCaches(const TSet<uint32>& KeepWords)
 	if (!SurfaceWeather->SetKeepWindow(KeepWords)) { return; }
 	PruneTownWear(KeepWords);
 
-	for (auto It = CoverageTextureCache.CreateIterator(); It; ++It)
+	for (auto It = State().CoverageTextureCache.CreateIterator(); It; ++It)
 	{
 		if (!KeepWords.Contains(It.Key())) { It.RemoveCurrent(); }
 	}
-	CoverageTextureRoots.Empty(CoverageTextureCache.Num());
-	for (const TPair<uint32, UTexture2D*>& Pair : CoverageTextureCache)
+	CoverageTextureRoots.Empty(State().CoverageTextureCache.Num());
+	for (const TPair<uint32, UTexture2D*>& Pair : State().CoverageTextureCache)
 	{
 		if (Pair.Value) { CoverageTextureRoots.Add(Pair.Value); }
 	}

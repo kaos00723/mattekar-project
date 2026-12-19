@@ -716,6 +716,55 @@ def build_acid_drool():
     print('CREATURE_ACID_DROOL_READY ' + material.get_path_name())
 
 
+def build_blood_drool():
+    """M_CreatureBloodDrool: thick glossy arterial blood for fx-6 drool_style='blood' and per-point
+    style='blood' (AcCreaturePilotDrool): deep venous-crimson core, wet translucent ruby Fresnel rim,
+    and razor-sharp wet specular catchlights without emissive glow so it stays grounded at night."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureBloodDrool')
+    if material is None:
+        material = tools.create_asset('M_CreatureBloodDrool', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
+        quiet(material, 'translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        fresnel = node(material, unreal.MaterialExpressionFresnel, -620, 120)
+        fresnel.set_editor_property('exponent', 2.2)
+        core = node(material, unreal.MaterialExpressionConstant3Vector, -620, -80)
+        core.set_editor_property('constant', unreal.LinearColor(0.055, 0.003, 0.003, 1))
+        rim = node(material, unreal.MaterialExpressionConstant3Vector, -620, 20)
+        rim.set_editor_property('constant', unreal.LinearColor(0.36, 0.012, 0.010, 1))
+        colour = node(material, unreal.MaterialExpressionLinearInterpolate, -320, -20)
+        wire(core, '', colour, 'A')
+        wire(rim, '', colour, 'B')
+        wire(fresnel, '', colour, 'Alpha')
+        opacity = node(material, unreal.MaterialExpressionLinearInterpolate, -320, 180)
+        for value, pin in ((0.84, 'A'), (0.99, 'B')):
+            constant = node(material, unreal.MaterialExpressionConstant, -520, 150 if pin == 'A' else 230)
+            constant.set_editor_property('r', value)
+            wire(constant, '', opacity, pin)
+        wire(fresnel, '', opacity, 'Alpha')
+        roughness = node(material, unreal.MaterialExpressionConstant, -320, 320)
+        roughness.set_editor_property('r', 0.04)
+        specular = node(material, unreal.MaterialExpressionConstant, -320, 400)
+        specular.set_editor_property('r', 0.96)
+        for source, prop in ((colour, unreal.MaterialProperty.MP_BASE_COLOR),
+                             (opacity, unreal.MaterialProperty.MP_OPACITY),
+                             (roughness, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (specular, unreal.MaterialProperty.MP_SPECULAR)):
+            if not edit.connect_material_property(source, '', prop):
+                raise RuntimeError('Failed blood drool connection')
+    if graph.errors:
+        raise RuntimeError('Blood drool material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureBloodDrool')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_BLOOD_DROOL_READY ' + material.get_path_name())
+
+
 def build():
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     edit = unreal.MaterialEditingLibrary
@@ -872,3 +921,4 @@ if __name__ == '__main__':
     build_translucent()
     build_saliva()
     build_acid_drool()
+    build_blood_drool()

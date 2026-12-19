@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBridgeLog.h"
 #include "AcMusicNamedRegionTable.h"
 #include "AcSeasonDomain.h"
@@ -40,11 +41,11 @@ EAcMusicNamedRegion AcWinterShelter::RegionAt(uint32 LandblockWord)
 float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
 {
 	using namespace AcSpringAridity;
-	if (WinterShelterBlocks.Num() != BlocksPerSide * BlocksPerSide)
+	if (State().WinterShelterBlocks.Num() != BlocksPerSide * BlocksPerSide)
 	{
-		WinterShelterBlocks.Init(-1.0f, BlocksPerSide * BlocksPerSide);
+		State().WinterShelterBlocks.Init(-1.0f, BlocksPerSide * BlocksPerSide);
 	}
-	const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
+	const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
 	const auto Ground = [this, Dimension](int32 X, int32 Y)
 	{
 		if (X < 0 || Y < 0 || X >= BlocksPerSide || Y >= BlocksPerSide)
@@ -62,7 +63,7 @@ float UAcWorldStreamer::SampleWinterShelter(double AcXM, double AcYM) const
 		const int32 Clamped = BlocksPerSide - 1;
 		const int32 BlockX = FMath::Clamp(X, 0, Clamped);
 		const int32 BlockY = FMath::Clamp(Y, 0, Clamped);
-		float& Value = WinterShelterBlocks[BlockX * BlocksPerSide + BlockY];
+		float& Value = State().WinterShelterBlocks[BlockX * BlocksPerSide + BlockY];
 		if (Value < 0.0f)
 		{
 			// #8138: joined with the desert's Spring aridity, block by block.

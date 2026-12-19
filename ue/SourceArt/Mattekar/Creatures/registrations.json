@@ -1586,6 +1586,10 @@
     {
       "setup_id": "0x020016FA",
       "directory": "olthoi-eviscerator"
+    },
+    {
+      "setup_id": "0x02001251",
+      "directory": "eater"
     }
   ]
 }

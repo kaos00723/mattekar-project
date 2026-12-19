@@ -17,6 +17,11 @@
 // from the zone's bottom) is an estimate, 148 tall. At 720 units tall its zone reaches into the target frame's (a
 // documented gap: the tooltip shows only on a hover). The stacked places follow from the sizes, so a size changes in
 // one place.
+//
+// #8764, the compact rule: under 1146 units wide (1024x768 at UI Scale 1.5 is 961 x 721) the combat cluster cannot sit
+// beside the bottom-right stack, so the stack lifts above the cluster beside the lifted chat and the cluster centres
+// under them; where that leaves no room under the radar for the target frame, the target sits left of the radar at the
+// top. Only defaults move: a player's saved place is never touched (UAcHudPanel::ApplyHudZoneDefault).
 
 static const FName GAcZoneVitals(TEXT("Vitals"));
 static const FName GAcZoneEffects(TEXT("Effects"));
@@ -33,6 +38,7 @@ static const FName GAcZoneJumpBar(TEXT("JumpBar"));
 static const FName GAcZoneMenuBar(TEXT("MenuBar"));
 static const FName GAcZoneWorldTooltip(TEXT("WorldTooltip"));
 static const FName GAcZoneExperience(TEXT("Experience"));
+static const FName GAcZoneRemoteArrow(TEXT("RemoteArrow"));
 
 /** The gap between two panels stacked in a column. */
 static constexpr double GAcZoneColumnGap = 8.0;
@@ -109,10 +115,18 @@ static const FVector2D GAcZoneWorldTooltipSize(309.0, 148.0);
  * 12 tall, its top at the chat's bottom.
  */
 static constexpr double GAcZoneExperienceBottom = 4.0;
+/**
+ * #8743: the Remote Arrow, top centre, a column gap under the top row (the centre-screen lines, and the target frame where
+ * it sits beside the radar at the top, #8764). Its frame is 190 wide; as tall as ACUI's arrow turning at three times the
+ * compass's (UAcCompassArrow::GetTurnRoom(3), 145) over its distance line at Text Scale 1.5, rounded up. It lies in the
+ * window band: windows cover it (their rows are above every HUD row). The Edit HUD toolbar sits under it
+ * (UAcEditHudWidget::TopOffset).
+ */
+static const FVector2D GAcZoneRemoteArrowSize(190.0, 180.0);
 
 static const FName GAcZonedIds[] = {GAcZoneVitals, GAcZoneEffects, GAcZoneEffectPins, GAcZoneFellowship, GAcZoneRadar, GAcZoneLinkStatus, GAcZoneTarget,
 	GAcZoneNotifications, GAcZoneChat, GAcZoneActionBar, GAcZoneItemShortcuts, GAcZoneJumpBar, GAcZoneMenuBar,
-	GAcZoneWorldTooltip, GAcZoneExperience};
+	GAcZoneWorldTooltip, GAcZoneExperience, GAcZoneRemoteArrow};
 
 /**
  * The vitals' reserved size: the stacked frame, or the row as wide as fits a column gap left of the notifications'
@@ -160,6 +174,31 @@ static double AcZoneClusterHighestCentre(double ViewportWidth)
 	return ViewportWidth - GAcUiZoneMargin - AcZoneCornerWidth() - GAcZoneClusterClearance - AcZoneClusterWidth() * 0.5;
 }
 
+/** A column gap above the combat cluster's top, from the viewport's bottom: where a lifted chat or stack sits. */
+static double AcZoneAboveClusterBottom()
+{
+	return GAcZoneClusterBottom + AcZoneClusterHeight() + GAcZoneColumnGap;
+}
+
+/** #8764: the bottom-right stack's bottom, from the viewport's bottom: its margin, or above the cluster where lifted. */
+static double AcZoneCornerBottom(const FVector2D& ViewportUnits)
+{
+	return AcUiHudZones::IsCornerLifted(ViewportUnits) ? AcZoneAboveClusterBottom() : GAcUiZoneMargin;
+}
+
+/** The item shortcuts' bottom, from the viewport's bottom: a column gap over the menu bar. */
+static double AcZoneShortcutsBottom(const FVector2D& ViewportUnits)
+{
+	return AcZoneCornerBottom(ViewportUnits) + GAcZoneMenuBarSize.Y + GAcZoneColumnGap;
+}
+
+/** The radar's live bottom, from the viewport's top. */
+static double AcZoneRadarBottom(const FAcUiHudZoneOptions& Options)
+{
+	// #8743: its zone, and what a destination's rows add below it while it sits there.
+	return GAcUiZoneMargin + GAcZoneRadarSize.Y + FMath::Max(0.0, Options.RadarExtentBelow);
+}
+
 TConstArrayView<FName> AcUiHudZones::GetZonedIds()
 {
 	return GAcZonedIds;
@@ -182,9 +221,35 @@ double AcUiHudZones::GetRadarCornerReserve()
 	return GAcZoneLinkStatusInset + GAcZoneLinkStatusSize.X + GAcZoneLinkStatusGripGap;
 }
 
+FVector2D AcUiHudZones::GetRadarExtents(double PanelWidth, double GrowthBelow, double ElementScale)
+{
+	const double Scale = FMath::IsFinite(ElementScale) && ElementScale > 0.0 ? ElementScale : 1.0;
+	return FVector2D(FMath::CeilToDouble(FMath::Max(0.0, PanelWidth * Scale - GAcZoneRadarSize.X)),
+		FMath::CeilToDouble(FMath::Max(0.0, (GAcZoneRadarSize.Y + FMath::Max(0.0, GrowthBelow)) * Scale - GAcZoneRadarSize.Y)));
+}
+
 bool AcUiHudZones::IsChatLifted(const FVector2D& ViewportUnits)
 {
 	return AcZoneClusterLowestCentre() > AcZoneClusterHighestCentre(ViewportUnits.X);
+}
+
+bool AcUiHudZones::IsCornerLifted(const FVector2D& ViewportUnits)
+{
+	// Even at the viewport's margin the cluster would give up its clearance from the stack (it used to, and under 1130
+	// units ran over the item shortcuts, under 1116 over the menu bar).
+	return AcZoneClusterHighestCentre(ViewportUnits.X) < GAcUiZoneMargin + AcZoneClusterWidth() * 0.5;
+}
+
+bool AcUiHudZones::IsTargetBesideRadar(const FVector2D& ViewportUnits, const FAcUiHudZoneOptions& Options)
+{
+	if (!IsCornerLifted(ViewportUnits))
+	{
+		return false;
+	}
+	// Under the radar, the target would reach a column gap short of the lifted item shortcuts' top.
+	const double UnderRadarBottom = AcZoneRadarBottom(Options) + GAcZoneColumnGap + GAcZoneTargetSize.Y;
+	const double ShortcutsTop = ViewportUnits.Y - AcZoneShortcutsBottom(ViewportUnits) - GAcZoneItemShortcutsSize.Y;
+	return UnderRadarBottom + GAcZoneColumnGap > ShortcutsTop;
 }
 
 double AcUiHudZones::GetClusterCentre(const FVector2D& ViewportUnits)
@@ -196,9 +261,15 @@ double AcUiHudZones::GetClusterCentre(const FVector2D& ViewportUnits)
 		// Centred, slid right as far as it must to clear the chat (as at 1600 units).
 		return FMath::Clamp(Middle, AcZoneClusterLowestCentre(), Highest);
 	}
-	// The chat is above it: only the viewport's margin and the bottom-right stack bound it. Under 1146 units
-	// the two meet and it keeps the margin, giving up its clearance from the stack; under 1130 it runs over
-	// the item shortcuts, and under 1077 over the menu bar (the documented gap).
+	if (IsCornerLifted(ViewportUnits))
+	{
+		// #8764: the chat and the bottom-right stack are both above it: centred, inside the margins.
+		const double Half = AcZoneClusterWidth() * 0.5;
+		return FMath::Clamp(Middle, GAcUiZoneMargin + Half, FMath::Max(GAcUiZoneMargin + Half,
+			ViewportUnits.X - GAcUiZoneMargin - Half));
+	}
+	// The chat is above it: only the viewport's margin and the bottom-right stack bound it (under 1146 units the
+	// stack lifts too, above).
 	return FMath::Max(GAcUiZoneMargin + AcZoneClusterWidth() * 0.5, FMath::Min(Middle, Highest));
 }
 
@@ -248,18 +319,45 @@ bool AcUiHudZones::FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZo
 	}
 	if (Id == GAcZoneTarget)
 	{
-		return Set(TopRight, FVector2D(-Margin, Margin + GAcZoneRadarSize.Y + GAcZoneColumnGap), TopRight,
+		if (IsTargetBesideRadar(ViewportUnits, Options))
+		{
+			// #8764: left of the radar, its top on the radar's; never off the screen's left edge, even where a radar
+			// grown to its largest ring and Size leaves no room for it (it then overlaps the radar, a default the
+			// player moves in Edit HUD).
+			const double Beside = Margin + GAcZoneRadarSize.X + FMath::Max(0.0, Options.RadarExtentLeft) + GAcZoneColumnGap;
+			const double Inset = FMath::Max(Margin, FMath::Min(Beside, ViewportUnits.X - Margin - GAcZoneTargetSize.X));
+			return Set(TopRight, FVector2D(-Inset, Margin), TopRight, GAcZoneTargetSize);
+		}
+		return Set(TopRight, FVector2D(-Margin, AcZoneRadarBottom(Options) + GAcZoneColumnGap), TopRight,
 			GAcZoneTargetSize);
 	}
 	if (Id == GAcZoneNotifications)
 	{
 		return Set(FVector2D(0.5, 0.0), FVector2D(0.0, Margin), FVector2D(0.5, 0.0), GAcZoneNotificationsSize);
 	}
+	if (Id == GAcZoneRemoteArrow)
+	{
+		// Centred, kept a column gap clear of the radar on its right and, where the chat is lifted (#8764: up to the
+		// arrow's height at 1024x768, UI Scale 1.5), of the chat on its left where the two would meet.
+		const double TopRow = FMath::Max(GAcZoneNotificationsSize.Y, GAcZoneTargetSize.Y);
+		const double Half = GAcZoneRemoteArrowSize.X * 0.5;
+		const double Highest = ViewportUnits.X - Margin - GAcZoneRadarSize.X - FMath::Max(0.0, Options.RadarExtentLeft) -
+			GAcZoneColumnGap - Half;
+		const double Top = Margin + TopRow + GAcZoneColumnGap;
+		const double LiftedChatTop = ViewportUnits.Y - AcZoneAboveClusterBottom() - GAcZoneChatSize.Y;
+		const bool bBesideChat = IsChatLifted(ViewportUnits) && LiftedChatTop < Top + GAcZoneRemoteArrowSize.Y + GAcZoneColumnGap;
+		const double Lowest = bBesideChat ? GAcZoneChatInset + GAcZoneChatSize.X + GAcZoneColumnGap + Half : Margin + Half;
+		// Where both cannot be cleared (a ring grown wide at 1024x768, UI Scale 1.5), the radar wins: the arrow may then
+		// reach into the lifted chat, a default the player moves in Edit HUD. Where even the radar cannot be cleared
+		// (its largest ring at 150% Size), the arrow stays on the screen and overlaps it.
+		const double Centre = FMath::Max(Margin + Half, FMath::Min(FMath::Max(Lowest, ViewportUnits.X * 0.5), Highest));
+		return Set(FVector2D(0.5, 0.0), FVector2D(Centre - ViewportUnits.X * 0.5, Top),
+			FVector2D(0.5, 0.0), GAcZoneRemoteArrowSize);
+	}
 	if (Id == GAcZoneChat)
 	{
 		// Lifted, its bottom a column gap above the cluster's top.
-		const double Bottom = IsChatLifted(ViewportUnits)
-			? GAcZoneClusterBottom + AcZoneClusterHeight() + GAcZoneColumnGap : GAcZoneChatInset;
+		const double Bottom = IsChatLifted(ViewportUnits) ? AcZoneAboveClusterBottom() : GAcZoneChatInset;
 		return Set(FVector2D(0.0, 1.0), FVector2D(GAcZoneChatInset, -Bottom), FVector2D(0.0, 1.0), GAcZoneChatSize);
 	}
 	const double ClusterOffset = GetClusterCentre(ViewportUnits) - ViewportUnits.X * 0.5;
@@ -272,11 +370,11 @@ bool AcUiHudZones::FindSlot(FName Id, const FVector2D& ViewportUnits, FAcUiHudZo
 		const double Bottom = GAcZoneClusterBottom + GAcZoneActionBarSize.Y + GAcZoneClusterGap;
 		return Set(BottomCentre, FVector2D(ClusterOffset, -Bottom), BottomCentre, GAcZoneJumpBarSize);
 	}
-	// The bottom-right stack, each a column gap over the one under it.
-	const double ShortcutsBottom = Margin + GAcZoneMenuBarSize.Y + GAcZoneColumnGap;
+	// The bottom-right stack, each a column gap over the one under it (lifted above the cluster where narrow, #8764).
+	const double ShortcutsBottom = AcZoneShortcutsBottom(ViewportUnits);
 	if (Id == GAcZoneMenuBar)
 	{
-		return Set(BottomRight, FVector2D(-Margin, -Margin), BottomRight, GAcZoneMenuBarSize);
+		return Set(BottomRight, FVector2D(-Margin, -AcZoneCornerBottom(ViewportUnits)), BottomRight, GAcZoneMenuBarSize);
 	}
 	if (Id == GAcZoneItemShortcuts)
 	{

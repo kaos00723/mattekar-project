@@ -82,6 +82,12 @@ namespace AcUiKitMetrics
 	inline constexpr float TabPaddingTop = 4.0f;
 	inline constexpr float TabSpacing = 4.0f;
 	inline constexpr float TabCompactSpacing = 2.0f;
+	/**
+	 * #8689: a skinned page tab's compressed horizontal padding (clear of the frame's side bevel) and
+	 * symmetric vertical padding (centres labels and keeps descenders clear of tab_line across text scales).
+	 */
+	inline constexpr float SkinTabCompactPaddingX = 5.0f;
+	inline constexpr float SkinTabPaddingY = 7.0f;
 
 	/** A selected plate's edge (color.selectionEdge), as on selected rows. */
 	inline constexpr float SelectedEdgeWidth = 2.0f;

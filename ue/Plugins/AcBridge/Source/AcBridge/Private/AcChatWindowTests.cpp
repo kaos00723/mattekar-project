@@ -279,7 +279,7 @@ bool FAcChatUnreadCountsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// #2621: the tab menu's "Show unread lines" / "Hide unread lines" (#2657's words; on the Chat window and a
+// #2621: the tab menu's "Show Unread Lines" / "Hide Unread Lines" (#2657's words; on the Chat window and a
 // detached one). Combat counts nothing by default; a tab that does not count shows no count and no tell
 // mark; turned back on, it counts lines from then on (the ones it missed stay uncounted). The player's
 // choice is recorded as the tab's `countUnread` (tooling's never), and a file's choice wins over the default.
@@ -316,7 +316,7 @@ bool FAcChatUnreadToggleTest::RunTest(const FString& Parameters)
 		Chat->OpenTabMenu(AcChatTabs::CombatTabId, FVector2D(200.0, 700.0));
 		const FAcUiMenuItem* Entry = FChatFixture::Item(*TabMenu, CountUnread);
 		TestTrue(TEXT("Combat's menu offers Show unread lines"), Entry != nullptr && Entry->bEnabled &&
-			Entry->Label.ToString() == TEXT("Show unread lines"));
+			Entry->Label.ToString() == TEXT("Show Unread Lines"));
 		TestTrue(TEXT("choosing it"), FChatFixture::Choose(*TabMenu, CountUnread));
 		TestTrue(TEXT("turns counting on"), AcChatTabs::CountsUnread(*Domain.FindTab(AcChatTabs::CombatTabId)));
 		TestEqual(TEXT("the hits it missed stay uncounted"), Domain.GetUnreadCount(AcChatTabs::CombatTabId), 0);
@@ -331,7 +331,7 @@ bool FAcChatUnreadToggleTest::RunTest(const FString& Parameters)
 		Chat->OpenTabMenu(AcChatTabs::MainTabId, FVector2D(200.0, 700.0));
 		Entry = FChatFixture::Item(*TabMenu, CountUnread);
 		TestTrue(TEXT("Chat's menu offers Hide unread lines"), Entry != nullptr &&
-			Entry->Label.ToString() == TEXT("Hide unread lines"));
+			Entry->Label.ToString() == TEXT("Hide Unread Lines"));
 		TestTrue(TEXT("choosing it"), FChatFixture::Choose(*TabMenu, CountUnread));
 		TestTrue(TEXT("clears its count and mark at once"), Strip->GetTabItemCount(0) == -1 && !Strip->IsTabAlerted(0) &&
 			!Domain.HasTellAlert(AcChatTabs::MainTabId));
@@ -353,7 +353,7 @@ bool FAcChatUnreadToggleTest::RunTest(const FString& Parameters)
 			Combat->OpenTabMenu(AcChatTabs::CombatTabId, FVector2D(600.0, 300.0));
 			const FAcUiMenuItem* DetachedEntry = FChatFixture::Item(*CombatMenu, CountUnread);
 			TestTrue(TEXT("reads Hide unread lines there too"), DetachedEntry != nullptr &&
-				DetachedEntry->Label.ToString() == TEXT("Hide unread lines"));
+				DetachedEntry->Label.ToString() == TEXT("Hide Unread Lines"));
 			TestTrue(TEXT("and hides them"), FChatFixture::Choose(*CombatMenu, CountUnread) &&
 				!AcChatTabs::CountsUnread(*Domain.FindTab(AcChatTabs::CombatTabId)));
 		}
@@ -379,7 +379,7 @@ bool FAcChatUnreadToggleTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// #7805: the tab menu's "Show timestamps" / "Hide timestamps". Turned on, the tab shows each new line's local
+// #7805: the tab menu's "Show Timestamps" / "Hide Timestamps". Turned on, the tab shows each new line's local
 // arrival time before it (the lines it already showed stay unstamped) and another tab shows none; turned off, none.
 // The choice is recorded as the tab's `timestamps`, and a tab read on with it stamps its lines.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcChatTimestampToggleTest,
@@ -428,7 +428,7 @@ bool FAcChatTimestampToggleTest::RunTest(const FString& Parameters)
 		Chat->OpenTabMenu(AcChatTabs::MainTabId, FVector2D(200.0, 700.0));
 		const FAcUiMenuItem* Entry = FChatFixture::Item(*TabMenu, Timestamps);
 		TestTrue(TEXT("the menu offers Show timestamps"), Entry != nullptr && Entry->bEnabled &&
-			Entry->Label.ToString() == TEXT("Show timestamps"));
+			Entry->Label.ToString() == TEXT("Show Timestamps"));
 		TestTrue(TEXT("choosing it"), FChatFixture::Choose(*TabMenu, Timestamps));
 		Fixture.Model->OnChatMessage.Broadcast(Speech(TEXT("after"), true));
 		TArray<FString> Lines = ShownLines(*Chat);
@@ -450,7 +450,7 @@ bool FAcChatTimestampToggleTest::RunTest(const FString& Parameters)
 		Chat->OpenTabMenu(AcChatTabs::MainTabId, FVector2D(200.0, 700.0));
 		Entry = FChatFixture::Item(*TabMenu, Timestamps);
 		TestTrue(TEXT("the menu then offers Hide timestamps"), Entry != nullptr &&
-			Entry->Label.ToString() == TEXT("Hide timestamps"));
+			Entry->Label.ToString() == TEXT("Hide Timestamps"));
 		TestTrue(TEXT("choosing it"), FChatFixture::Choose(*TabMenu, Timestamps));
 		Lines = ShownLines(*Chat);
 		TestTrue(TEXT("takes every stamp away"), Lines.Num() == 2 && !IsStamped(Lines[0]) && !IsStamped(Lines[1]));
@@ -565,7 +565,7 @@ bool FAcChatTabEditsTest::RunTest(const FString& Parameters)
 
 	const FString Id = Domain.AddTab();
 	const FAcLayoutChatTab* Added = Domain.FindTab(Id);
-	TestTrue(TEXT("a new tab is New tab, showing chat, and on view"), Added != nullptr && Added->Name == TEXT("New tab") &&
+	TestTrue(TEXT("a new tab is New tab, showing chat, and on view"), Added != nullptr && Added->Name == TEXT("New Tab") &&
 		Added->Filters == TArray<FString>{TEXT("chat")} && Domain.GetSelectedTabId() == Id);
 	TestTrue(TEXT("with a generated id"), Id.StartsWith(TEXT("t")) && AcLayoutProfileFormat::IsValidChatTabId(Id));
 	TestTrue(TEXT("the player's add is recorded"), Fixture.Manager->GetChatTabs(Recorded) && Recorded.Num() == 3);
@@ -807,8 +807,8 @@ bool FAcChatRenameMenuTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("and keeps the name"), Fixture.Domain->FindTab(AcChatTabs::CombatTabId)->Name, FString(TEXT("Fights")));
 
 	Chat->OpenTabMenu(AcChatTabs::MainTabId, FVector2D(200.0, 700.0));
-	TestTrue(TEXT("New tab"), FChatFixture::Choose(*TabMenu, TEXT("NewTab")));
-	TestTrue(TEXT("opens its rename at once, on New tab"), RenameMenu->IsOpen() && Field->GetText().ToString() == TEXT("New tab"));
+	TestTrue(TEXT("New Tab"), FChatFixture::Choose(*TabMenu, TEXT("NewTab")));
+	TestTrue(TEXT("opens its rename at once, on New tab"), RenameMenu->IsOpen() && Field->GetText().ToString() == TEXT("New Tab"));
 	return true;
 }
 

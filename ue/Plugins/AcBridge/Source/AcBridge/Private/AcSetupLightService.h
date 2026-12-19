@@ -108,6 +108,7 @@ private:
 	/** Whether World Art is Remastered in Owner's world (a test can pin it: a test world has no rendition subsystem). */
 	bool IsWorldArtRemastered(const AActor& Owner) const;
 	TOptional<bool> WorldArtRemasteredForTesting;
+	enum class EDungeonTreatment : uint8 { Unchanged, Retired, DiffuseFill };
 	struct FSpawnedLight
 	{
 		TWeakObjectPtr<ULightComponent> Light;
@@ -168,10 +169,8 @@ private:
 		const AcFixtureLight::FProfile* AuthoredLook = nullptr;
 		// The interior cell the placement stands in (AttachSetupLights' SourceCellId); 0 for none.
 		uint32 SourceCellId = 0;
-		// Last written: a dressing owns this light and it is dark (intensity 0 takes it out of the scene, shadows
-		// included): a whole-room Olthoi remaster owns its cell and nothing claims it, or it is a bare marker a
-		// dressing owns (AcRetiredMarkers) under Remastered World Art.
-		bool bRetired = false;
+		// Last treatment written, so a shell or rendition change can restore the original light.
+		EDungeonTreatment DungeonTreatment = EDungeonTreatment::Unchanged;
 		// The model the owner places when it is not SetupId: the bare part lit as that setup (#4427), under
 		// which its remastered replacement is drawn. 0: SetupId.
 		uint32 PlacementModelId = 0;
@@ -188,11 +187,11 @@ private:
 		float Intensity = 0.0f;
 	};
 	/**
-	 * Whether a dressing owns this light and keeps it dark (docs/dungeon-lighting-rules.md "Retail fill markers"): a
-	 * whole-room Olthoi remaster in its cell when no remastered owner claims it (bClaimed), or a bare marker a dressing
-	 * owns (AcRetiredMarkers) under Remastered World Art. CellOwnsLighting caches the first per cell for one update.
+	 * A whole-room Olthoi remaster retires unclaimed lights. A dressing can also retire or soften a bare marker
+	 * under Remastered World Art. CellOwnsLighting caches the whole-room check per cell for one update.
 	 */
-	bool IsOwnedDark(const FSpawnedLight& Entry, const AActor* Owner, bool bClaimed, TMap<uint32, bool>& CellOwnsLighting) const;
+	EDungeonTreatment ResolveDungeonTreatment(const FSpawnedLight& Entry, const AActor* Owner, bool bClaimed,
+		TMap<uint32, bool>& CellOwnsLighting) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAcAssetLibrary> Assets = nullptr;

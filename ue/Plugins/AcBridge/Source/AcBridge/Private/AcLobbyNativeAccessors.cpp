@@ -317,10 +317,10 @@ bool UAcLobbyDomain::TakeNativeInventoryResult(FAcNativeInventoryResult& Out)
 	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld && Native->Session->TakeInventoryResult(Out);
 }
 
-EAcNativeGameplayResult UAcLobbyDomain::RequestNativeAppraise(uint32 ObjectId, bool bBackground)
+EAcNativeGameplayResult UAcLobbyDomain::RequestNativeAppraise(uint32 ObjectId, bool bBackground, bool bHoldAdminTarget)
 {
 	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld
-		? Native->Session->RequestAppraise(ObjectId, bBackground) : EAcNativeGameplayResult::Unavailable;
+		? Native->Session->RequestAppraise(ObjectId, bBackground, bHoldAdminTarget) : EAcNativeGameplayResult::Unavailable;
 }
 
 void UAcLobbyDomain::SetNativeSelection(uint32 ObjectId)

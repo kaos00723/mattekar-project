@@ -14,6 +14,7 @@
 #include "AcRetailUserPreferences.h"
 #include "AcRuntimeContentCacheDomain.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "ConvexVolume.h"
 #include "Engine/World.h"
 #include "Misc/Paths.h"
@@ -66,7 +67,7 @@ void UAcWorldStreamer::VisitOriginalViewPlacements(uint32 LandblockWord,
 	{
 		for (const FAcScenePlacement& Placement : *Objects)
 		{
-			if (bDatPlacement || SceneObjectCells.FindCell(LandblockWord, Placement.PlacementId) == 0)
+			if (bDatPlacement || State().SceneObjectCells.FindCell(LandblockWord, Placement.PlacementId) == 0)
 			{
 				Visit(Placement, false);
 			}
@@ -77,7 +78,7 @@ void UAcWorldStreamer::VisitOriginalViewPlacements(uint32 LandblockWord,
 		return;
 	}
 	if (const TArray<FAcScenePlacement>* Scenery =
-		ResolvePlacementBlock(LandblockWord, SceneryBin, LandblockScenery))
+		ResolvePlacementBlock(LandblockWord, State().SceneryBin, State().LandblockScenery))
 	{
 		for (const FAcScenePlacement& Placement : *Scenery)
 		{

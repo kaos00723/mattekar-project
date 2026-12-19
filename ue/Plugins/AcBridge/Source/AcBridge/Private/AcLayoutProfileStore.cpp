@@ -1160,6 +1160,8 @@ bool FAcLayoutProfileStore::CancelEditSession()
 	PendingGid = SessionPendingGid;
 	PendingDeadline = SessionPendingDeadline;
 	EndEditSession();
+	// The document is another now: what reads it by generation (the Compass's saved size, zoom and destination) reads again.
+	++Generation;
 	UE_LOG(LogAcUi, Log, TEXT("Layout profile Edit HUD session cancelled for %08X: the profile is as it was"), ActiveGid);
 	return true;
 }

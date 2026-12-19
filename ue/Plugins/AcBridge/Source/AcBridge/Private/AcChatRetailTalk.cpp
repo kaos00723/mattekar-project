@@ -45,7 +45,7 @@ namespace
 // Both views use retail's order, filling across two columns (re/wire/ui-chat.md).
 static const FTalkFocusRow GAcTalkFocusRows[] = {
 	{ETalkFocus::Squelch, 0x0FACDE34u, 0u, nullptr, TEXT("ChatTalkSquelch"),
-		LOCTEXT("MenuSquelch", "Squelch (ignore)"), FText::GetEmpty(),
+		LOCTEXT("MenuSquelch", "Squelch (Ignore)"), FText::GetEmpty(),
 		LOCTEXT("UnavailableSquelch", "Select a player you can ignore.")},
 	{ETalkFocus::Monarch, 0x0B796878u, 0x0AC83FD8u, TEXT("monarch"), TEXT("ChatTalkMonarch"),
 		LOCTEXT("MenuMonarch", "Tell to Monarch"), LOCTEXT("FocusMonarch", "Monarch"),

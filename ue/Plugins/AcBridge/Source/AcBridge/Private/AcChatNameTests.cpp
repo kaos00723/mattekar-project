@@ -558,7 +558,7 @@ bool FAcChatCopyTest::RunTest(const FString& Parameters)
 
 	// Copy all lines: the tab's lines in order.
 	Copied.Reset();
-	TestTrue(TEXT("Copy all lines"), Choose(*LogMenu, TEXT("CopyAll")));
+	TestTrue(TEXT("Copy All Lines"), Choose(*LogMenu, TEXT("CopyAll")));
 	TestEqual(TEXT("copies every shown line"), Copied, Chat->GetShownLogText());
 	TestTrue(TEXT("each on its own line, oldest first"), Copied.Contains(TEXT("[Ann]: Well met, traveler.\n[Bo]: Over here.")) &&
 		Copied.EndsWith(TEXT("[Cy]: Late arrival.")));

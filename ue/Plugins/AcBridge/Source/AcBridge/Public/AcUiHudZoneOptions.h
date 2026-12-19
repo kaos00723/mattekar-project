@@ -23,11 +23,19 @@ struct FAcUiHudZoneOptions
 	double ExperienceWidthShare = 2.0 / 3.0;
 	/** #8324: the experience bar shows XP and luminance as two stacked bars, so its zone is taller. */
 	bool bExperienceSplit = false;
+	/**
+	 * #8743: layout units the radar draws below its reserved zone now (a destination's lower plate and distance), while
+	 * it sits at its zone: the Target's zone follows the radar's bottom by as much.
+	 */
+	double RadarExtentBelow = 0.0;
+	/** #8743: layout units a ring sized past the theme's reaches left of the radar's zone, while it sits there. */
+	double RadarExtentLeft = 0.0;
 
 	bool operator==(const FAcUiHudZoneOptions& Other) const
 	{
 		return bVitalsHorizontal == Other.bVitalsHorizontal && bVitalsCompact == Other.bVitalsCompact &&
-			ExperienceWidthShare == Other.ExperienceWidthShare && bExperienceSplit == Other.bExperienceSplit;
+			ExperienceWidthShare == Other.ExperienceWidthShare && bExperienceSplit == Other.bExperienceSplit &&
+			RadarExtentBelow == Other.RadarExtentBelow && RadarExtentLeft == Other.RadarExtentLeft;
 	}
 	bool operator!=(const FAcUiHudZoneOptions& Other) const { return !(*this == Other); }
 };

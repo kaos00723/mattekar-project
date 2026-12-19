@@ -205,6 +205,34 @@ void UMattekarSettingsSubsystem::SetDraftDungeonMapRevealAll(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
+void UMattekarSettingsSubsystem::SetDraftRotateCompassWithCharacter(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bRotateCompassWithCharacter = bValue;
+	SettingsModel->RefreshDirty();
+}
+
+void UMattekarSettingsSubsystem::SetDraftEnableFindTarget(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bEnableFindTarget = bValue;
+	SettingsModel->RefreshDirty();
+}
+
+void UMattekarSettingsSubsystem::SetDraftCompassImpassableTerrain(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bCompassImpassableTerrain = bValue;
+	SettingsModel->RefreshDirty();
+}
+
+void UMattekarSettingsSubsystem::SetDraftCompassContourLines(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bCompassContourLines = bValue;
+	SettingsModel->RefreshDirty();
+}
+
 void UMattekarSettingsSubsystem::SetDraftWindowDocking(bool bValue)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }

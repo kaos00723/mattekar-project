@@ -14,7 +14,7 @@ namespace ACSetupWizard;
 /// HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall. Every install that commits
 /// current.json writes it again (so DisplayVersion and EstimatedSize follow updates) before any
 /// version is retired; the uninstaller removes it. Its UninstallString runs the current version's
-/// own setup with --uninstall, which retirement never removes (it keeps current and previous).
+/// own setup with --uninstall, which retirement never removes (it keeps the current version).
 /// </summary>
 public sealed class UninstallEntry
 {

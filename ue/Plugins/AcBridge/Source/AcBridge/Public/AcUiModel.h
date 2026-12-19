@@ -488,6 +488,12 @@ struct FAcUiRadarState
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|UI|Radar")
 	TArray<FAcUiRadarContact> Contacts;
 
+	/**
+	 * #8743: contacts past Range that the native session adds for a zoomed-out Compass (none on retail). Only the
+	 * Compass draws them; everything else reads Contacts, inside the game's own range.
+	 */
+	TArray<FAcUiRadarContact> CompassContacts;
+
 	/** Contacts available for drawing and pointer selection. */
 	TConstArrayView<FAcUiRadarContact> GetVisibleContacts() const
 	{

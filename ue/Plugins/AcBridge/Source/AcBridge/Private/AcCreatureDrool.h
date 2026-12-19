@@ -25,10 +25,11 @@ public:
 		FVector Axis = FVector::UpVector;
 		double Length = 0.0;
 		double Radius = 0.0;
+		int32 Style = 0;
 	};
 
 	/** One strand per drool point; every strand starts at its anchor, after its own pause. */
-	void Reset(TConstArrayView<FVector> Anchors, double Scale, int32 Seed);
+	void Reset(TConstArrayView<FVector> Anchors, double Scale, int32 Seed, TConstArrayView<int32> AnchorStyles = {});
 	/** Advance with the anchors' current world positions and a world-space wind acceleration (cm/s^2). */
 	void Step(TConstArrayView<FVector> Anchors, const FVector& Wind, double Scale, double DeltaSeconds);
 	/** The strands as chains of ellipsoids, each with a bead at its tip, and the falling drops. */
@@ -46,6 +47,7 @@ private:
 		double MaxLength = 0.0;
 		double GrowSpeed = 0.0;
 		double Pause = 0.0;
+		int32 Style = 0;
 	};
 	struct FDrop
 	{
@@ -53,6 +55,7 @@ private:
 		FVector Velocity = FVector::ZeroVector;
 		double Radius = 0.0;
 		double Age = 0.0;
+		int32 Style = 0;
 	};
 	void Restart(FStrand& Strand, const FVector& Anchor, double Scale);
 	void Advance(const FVector& Anchor, FStrand& Strand, const FVector& Force, double Scale, double DeltaSeconds);

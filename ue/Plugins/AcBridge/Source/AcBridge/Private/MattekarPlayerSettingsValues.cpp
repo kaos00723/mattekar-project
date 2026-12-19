@@ -310,6 +310,10 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	bRecklessnessOnMissile = false;
 	ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
 	bDungeonMapRevealAll = false;
+	bRotateCompassWithCharacter = true;
+	bEnableFindTarget = false;
+	bCompassImpassableTerrain = true;
+	bCompassContourLines = true;
 	bWindowDocking = false;
 	bOpenInventoryWhenLooting = true;
 	bFloatingCombatTextHideSelfEvades = false;

@@ -933,7 +933,7 @@ bool FAcMenuBarStanceTest::RunTest(const FString& Parameters)
 	Bar.Domain->Refresh();
 	TestFalse(TEXT("an unknown stance disables the button"), Stance->GetIsEnabled());
 	TestEqual(TEXT("an unknown stance names no key, even one bound"), Stance->GetTooltipText().ToString(),
-		FString(TEXT("Combat mode")));
+		FString(TEXT("Combat Mode")));
 	TestFalse(TEXT("and the domain refuses a click"), Bar.Domain->ToggleStanceFromBar());
 	TestEqual(TEXT("no request went"), Requests, 1);
 	return true;

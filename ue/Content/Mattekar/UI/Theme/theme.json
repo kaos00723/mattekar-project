@@ -1,6 +1,6 @@
 {
   "schema": "mattekar.ui.theme",
-  "version": 14,
+  "version": 17,
   "color": {
     "backdrop": {"normal": "#1a140e", "highContrast": "#000000"},
     "scrim": {"normal": "#1a140e@0.35", "highContrast": "#000000@0.55"},
@@ -29,7 +29,8 @@
     "health": {"normal": "#e55959", "highContrast": "#ff7c6c"},
     "stamina": {"normal": "#f1dd65", "highContrast": "#ffed59"},
     "mana": {"normal": "#76aaf1", "highContrast": "#a0cbff"},
-    "powerTrack": {"normal": "#8eafce", "highContrast": "#a8c8ea"}
+    "powerTrack": {"normal": "#8eafce", "highContrast": "#a8c8ea"},
+    "xp": {"normal": "horn", "highContrast": "#f0cf86"}
   },
   "button": {
     "fill": "#3a2d20",
@@ -127,5 +128,41 @@
     "major": {"normal": "#4f9dff", "highContrast": "#86bcff"},
     "epic": {"normal": "#c088ff", "highContrast": "#cfa4ff"},
     "legendary": {"normal": "#ff9330", "highContrast": "#ffb066"}
+  },
+  "radar": {
+    "discFill": {"normal": "#1a0f0e@0.92", "highContrast": "#100908@0.96"},
+    "ringHighlight": {"normal": "#d0af6e", "highContrast": "#e8c984"},
+    "ring": {"normal": "#b8985e", "highContrast": "#d6b472"},
+    "ringShadow": {"normal": "#806940", "highContrast": "#a88b54"},
+    "ringEdge": {"normal": "#25190e", "highContrast": "#120c06"},
+    "graduation": {"normal": "#302110", "highContrast": "#1a1006"},
+    "cardinal": {"normal": "#79d279", "highContrast": "#9eff9e"},
+    "plateFill": {"normal": "#020203", "highContrast": "#000000"},
+    "playerArrow": {"normal": "#ffb020", "highContrast": "#ffc84a"},
+    "playerArrowEdge": {"normal": "#281d0e", "highContrast": "#000000"},
+    "destinationText": {"normal": "#7dea5e", "highContrast": "#a8ff8a"},
+    "destinationArrowLeft": {"normal": "#e2bd72", "highContrast": "#ffd98a"},
+    "destinationArrowRight": {"normal": "#9c7434", "highContrast": "#c8a050"},
+    "destinationArrowEdge": {"normal": "#1a140e", "highContrast": "#000000"},
+    "distanceText": {"normal": "#d8ccb2", "highContrast": "#ffffff"},
+    "destinationMark": {"normal": "#7dea5e", "highContrast": "#a8ff8a"},
+    "targetMark": {"normal": "#ff5040", "highContrast": "#ff7a6c"},
+    "remoteArrowDistance": {"normal": "#e8dec4", "highContrast": "#ffffff"},
+    "remoteArrowDistanceEdge": {"normal": "#0a0806", "highContrast": "#000000"},
+    "viewCone": {"normal": "#ffffff@0.141", "highContrast": "#ffffff@0.2"},
+    "impassable": {"normal": "#ff342c@0.4", "highContrast": "#ff342c@0.55"},
+    "contour": {"normal": "#302110@0.55", "highContrast": "#1a1006@0.7"},
+    "contourIndex": {"normal": "#302110@0.8", "highContrast": "#1a1006@0.9"}
+  },
+  "hoverCard": {
+    "headRule": {"normal": "#907854", "highContrast": "#c8b088"},
+    "sectionRule": {"normal": "#544836", "highContrast": "#8a7a60"},
+    "cellFill": {"normal": "#1E1913", "highContrast": "#120e0a"},
+    "cellEdge": {"normal": "#3C3224", "highContrast": "#7a684c"},
+    "tagFill": {"normal": "#282118", "highContrast": "#1a140e"},
+    "tagEdge": {"normal": "#544836", "highContrast": "#8a7a60"},
+    "manaTrack": {"normal": "#221E1A", "highContrast": "#120e0a"},
+    "iconEdge": {"normal": "#907854", "highContrast": "#c8b088"},
+    "hotBand": {"normal": "#FFECB421", "highContrast": "#FFECB440"}
   }
 }

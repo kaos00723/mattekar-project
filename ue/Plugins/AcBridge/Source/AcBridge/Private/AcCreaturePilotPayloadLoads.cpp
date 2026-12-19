@@ -56,17 +56,28 @@ bool AcCreaturePilotPayload::ReadMeshSource(const FString& Directory, FAcCreatur
 		}
 	}
 	// Cut the drawn body at its retail joints, so parts retail carries out of their sockets come away whole (#4491).
+	// A payload that keeps every joint closed (bones-2 keep_parts_attached) never detaches a part, so draw it whole
+	// without seam cuts or stump-cap fans (which otherwise span hollow openings such as a wide-open jaw/throat).
 	// A humanoid's bones group by the role they play, which names the same parts in either Local part order.
-	TArray<int32> GroupOfBone;
-	for (int32 Bone = 0; Bone < Mesh.Bones.Num(); ++Bone)
-	{
-		GroupOfBone.Add(BoneMap ? BoneMap->PartOfBone[Bone] : FAcCreaturePilotFit::HumanoidRole(Mesh.Bones[Bone].Name));
-	}
+	const bool bKeepWhole = BoneMap && BoneMap->bKeepPartsAttached;
 	FString SplitError;
-	if (!AcCreaturePilotSeams::Split(Mesh, Coarser, GroupOfBone, Out.Split, SplitError))
+	bool bDidSplit = false;
+	if (!bKeepWhole)
 	{
-		// A humanoid bone the fit cannot map is refused when the fit binds; anything else draws whole, as before seams.
-		UE_LOG(LogAcCharacter, Warning, TEXT("AC_CREATURE_PILOT %s draws without seams: %s"), *Directory, *SplitError);
+		TArray<int32> GroupOfBone;
+		for (int32 Bone = 0; Bone < Mesh.Bones.Num(); ++Bone)
+		{
+			GroupOfBone.Add(BoneMap ? BoneMap->PartOfBone[Bone] : FAcCreaturePilotFit::HumanoidRole(Mesh.Bones[Bone].Name));
+		}
+		bDidSplit = AcCreaturePilotSeams::Split(Mesh, Coarser, GroupOfBone, Out.Split, SplitError);
+		if (!bDidSplit)
+		{
+			// A humanoid bone the fit cannot map is refused when the fit binds; anything else draws whole, as before seams.
+			UE_LOG(LogAcCharacter, Warning, TEXT("AC_CREATURE_PILOT %s draws without seams: %s"), *Directory, *SplitError);
+		}
+	}
+	if (!bDidSplit)
+	{
 		Out.Split = {};
 		Out.Split.CapStarts.Add(Mesh.Vertices.Num());
 		for (const FAcRuntimeSkeletalMeshData& Level : Coarser) { Out.Split.CapStarts.Add(Level.Vertices.Num()); }

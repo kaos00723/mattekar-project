@@ -192,7 +192,7 @@ static FString DescribeLandmarkLabel(const FAcDungeonLandmark& Landmark)
 	{
 		Label = (Landmark.Kind == EAcDungeonLandmarkKind::Portal ? LOCTEXT("LandmarkPortal", "Portal") :
 			Landmark.Kind == EAcDungeonLandmarkKind::Lifestone ? LOCTEXT("LandmarkLifestone", "Lifestone") :
-			LOCTEXT("LandmarkSwitch", "Lever or button")).ToString();
+			LOCTEXT("LandmarkSwitch", "Lever or Button")).ToString();
 	}
 	if (!Landmark.Destination.IsEmpty() && !Label.Contains(Landmark.Destination))
 	{

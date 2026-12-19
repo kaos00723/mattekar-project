@@ -7,13 +7,16 @@
 #include "AcTextStyle.h"
 
 #include "AcExternalInventoryDragOperation.h"
+#include "AcHoverCardBuilder.h"
 #include "AcInventoryDomain.h"
 #include "AcInventoryDragOperation.h"
 #include "AcInventoryHelpers.h"
 #include "AcInventoryPackDragOperation.h"
+#include "AcItemExamineLines.h"
 #include "AcItemShortcutDomain.h"
 #include "AcTargetedUse.h"
 #include "AcUiSlotGrid.h"
+#include "AcUiTheme.h"
 #include "Blueprint/DragDropOperation.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -179,10 +182,13 @@ void UAcItemShortcutSlotWidget::NativeConstruct()
 		Tile->SetDragProvider(FAcUiItemSlotDragProvider::CreateUObject(this, &UAcItemShortcutSlotWidget::HandleTileDrag));
 	}
 	ApplyPresentation();
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { ApplyPresentation(); });
 }
 
 void UAcItemShortcutSlotWidget::NativeDestruct()
 {
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	if (Tile)
 	{
 		Tile->OnSlotClicked().RemoveAll(this);
@@ -517,6 +523,40 @@ void UAcItemShortcutSlotWidget::ApplyPresentation()
 	else
 	{
 		Tile->SetCooldown(0.0f, 0.0f);
+	}
+	if (HasShownItem() && Inventory != nullptr && AcUiTheme::UsesHoverCardLayout())
+	{
+		const int64 BoundIid = Item.Iid;
+		const TWeakObjectPtr<UAcInventoryDomain> WeakInventory(Inventory);
+		const TWeakObjectPtr<UAcItemShortcutSlotWidget> WeakSelf(this);
+		UAcTooltipWidget::ApplyRich(Tile, FAcUiRichTooltipProvider::CreateLambda([WeakInventory, WeakSelf, BoundIid]()
+		{
+			UAcInventoryDomain* LiveInv = WeakInventory.Get();
+			const UAcUiInventoryModel* LiveModel = LiveInv != nullptr ? LiveInv->GetModel() : nullptr;
+			FAcUiInventoryItem LiveItem;
+			if (LiveModel == nullptr || !LiveModel->FindItem(BoundIid, LiveItem))
+			{
+				return FAcUiRichTooltipContent();
+			}
+			FAcUiInventoryDetail Detail;
+			const bool bHaveDetail = LiveModel->GetItemDetail(BoundIid, Detail);
+			AcItemExamineLines::FContext Context{LiveItem, bHaveDetail ? &Detail : nullptr, nullptr,
+				LiveInv->GetMagicModel(), LiveInv->GetCharacterModel(), LiveInv, false};
+			const auto ResolveIcon = [LiveInv](int64 Did, bool bRequired) -> UTexture2D*
+			{
+				return Did > 0 && Did <= 0xFFFFFFFFll
+					? LiveInv->ResolveItemIcon(static_cast<uint32>(Did), bRequired) : nullptr;
+			};
+			const FAcUiItemArt HeadIcon = AcInventoryHelpers::ItemArt(LiveItem, ResolveIcon, LiveInv);
+			AcHoverCardBuilder::FItemStatus Status;
+			Status.bRequestPending = LiveInv->IsDetailRequestPending(BoundIid);
+			if (const UAcItemShortcutSlotWidget* LiveSelf = WeakSelf.Get())
+			{
+				Status.AvailableRoom = UAcTooltipWidget::GetRichTooltipRoom(*LiveSelf);
+			}
+			return AcHoverCardBuilder::BuildItemCard(Context, HeadIcon, FAcUiRichTooltipContent(), Status, ResolveIcon);
+		}));
+		return;
 	}
 	UAcTooltipWidget::Apply(Tile, Tooltip);
 }

@@ -12,6 +12,7 @@
 #include "AcVegetationWind.h"
 #include "AcWinterDriftMesh.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerTurfDials.h"
 #include "Async/Async.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -218,8 +219,8 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 		{
 			Material->SetTextureParameterValue(TEXT("SnowDepthBuffer"), Streamer.SnowAccumulationTexture);
 		}
-		Material->SetVectorParameterValue(TEXT("SnowBufferScale"), Streamer.SnowAccumulationScale);
-		Material->SetVectorParameterValue(TEXT("SnowBufferOffset"), Streamer.SnowAccumulationOffset);
+		Material->SetVectorParameterValue(TEXT("SnowBufferScale"), Streamer.State().SnowAccumulationScale);
+		Material->SetVectorParameterValue(TEXT("SnowBufferOffset"), Streamer.State().SnowAccumulationOffset);
 	}
 	// Keys stay in the absolute AC grid even when the UE origin rebases.
 	const FVector Absolute = Viewer + FVector(World->OriginLocation);
@@ -244,7 +245,7 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 	for (auto It = Cells.CreateIterator(); It; ++It)
 	{
 		const FCell& Cell = It.Value();
-		if (!Cell.Terrain.IsValid() || Streamer.TerrainActors.FindRef(DriftBlock(It.Key())) != Cell.Terrain ||
+		if (!Cell.Terrain.IsValid() || Streamer.State().TerrainActors.FindRef(DriftBlock(It.Key())) != Cell.Terrain ||
 			(bCheckSources && Cell.LeafSources != LeafSourceMask(Streamer, It.Key())) ||
 			DistanceSquared(It.Key()) > FMath::Square(ActiveRetainRadius))
 		{
@@ -354,10 +355,10 @@ void UAcSeasonDrifts::Tick(UAcWorldStreamer& Streamer, const FVector& Viewer, EA
 				continue;
 			}
 			const uint32 Word = DriftBlock(Key);
-			AActor* Candidate = Streamer.TerrainActors.FindRef(Word).Get();
+			AActor* Candidate = Streamer.State().TerrainActors.FindRef(Word).Get();
 			if (!Candidate || Streamer.UsesDatOutdoors(Word) ||
-				(Streamer.BlockHasSceneObjects(Word) && !Streamer.SceneActors.Contains(Word)) ||
-				(Streamer.BlockHasScenery(Word) && !Streamer.SceneryActors.Contains(Word)))
+				(Streamer.BlockHasSceneObjects(Word) && !Streamer.State().SceneActors.Contains(Word)) ||
+				(Streamer.BlockHasScenery(Word) && !Streamer.State().SceneryActors.Contains(Word)))
 			{
 				continue;
 			}
@@ -616,11 +617,11 @@ void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 		}
 	};
 	Gather(Fixtures);
-	if (const TArray<TWeakObjectPtr<AActor>>* Actors = Streamer.SceneActors.Find(Word))
+	if (const TArray<TWeakObjectPtr<AActor>>* Actors = Streamer.State().SceneActors.Find(Word))
 	{
 		Gather(*Actors);
 	}
-	if (AActor* Scenery = Streamer.SceneryActors.FindRef(Word).Get())
+	if (AActor* Scenery = Streamer.State().SceneryActors.FindRef(Word).Get())
 	{
 		Scenery->ForEachComponent<UHierarchicalInstancedStaticMeshComponent>(false,
 			[&](UHierarchicalInstancedStaticMeshComponent* Instances)
@@ -650,7 +651,7 @@ void UAcSeasonDrifts::Start(UAcWorldStreamer& Streamer, FIntPoint Key, uint32 Wo
 		FMath::Max(Patch.Heights[0], Patch.Heights[1]), FMath::Max(Patch.Heights[2], Patch.Heights[3]));
 	const FBox PatchBox(Origin + FVector(-40.0, -CellCm - 40.0, PatchGroundMin - 80.0),
 		Origin + FVector(CellCm + 40.0, 40.0, PatchGroundMax + 80.0));
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : Streamer.EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : Streamer.State().EnvCellActors)
 	{
 		const AActor* Shell = Streamer.FindEnvCellShellActor(Pair.Key);
 		const UStaticMeshComponent* Root = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;

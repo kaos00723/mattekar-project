@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "GameFramework/Actor.h"
 
@@ -21,15 +22,15 @@ bool UAcWorldStreamer::BuildPaddedWaterOwnershipPlanesForTesting(
 void UAcWorldStreamer::SetTerrainWorldForWaterTesting(int32 VertexDim, float CellSizeM,
 	const TArray<float>& HeightTableMeters)
 {
-	WorldVertexDim = VertexDim;
-	WorldCellSizeM = CellSizeM;
-	WorldHeightTable = HeightTableMeters;
+	State().WorldVertexDim = VertexDim;
+	State().WorldCellSizeM = CellSizeM;
+	State().WorldHeightTable = HeightTableMeters;
 }
 
 void UAcWorldStreamer::SetTerrainRecordForWaterTesting(uint32 LandblockWord,
 	const TArray<uint8>& HeightIndices, const TArray<uint8>& TerrainTypes)
 {
-	FAcLandblockTerrain& Record = WorldTerrain.FindOrAdd(LandblockWord);
+	FAcLandblockTerrain& Record = State().WorldTerrain.FindOrAdd(LandblockWord);
 	Record.Height = HeightIndices;
 	Record.Terrain.Reset(TerrainTypes.Num());
 	for (const uint8 Type : TerrainTypes)
@@ -62,17 +63,17 @@ void UAcWorldStreamer::SetTerrainActorForWaterTesting(
 {
 	check(IsInGameThread());
 	AddTerrainActorEntry(BoundLandblock, Actor);
-	TerrainStreamGenerations.Add(BoundLandblock, StreamGeneration);
+	State().TerrainStreamGenerations.Add(BoundLandblock, StreamGeneration);
 }
 
 void UAcWorldStreamer::ClearTerrainActorForWaterTesting(uint32 BoundLandblock)
 {
 	check(IsInGameThread());
 	PublishWaterLifecycle(EAcWaterLandblockLifecycleV1::Unrealizing, BoundLandblock,
-		TerrainStreamGenerations.FindRef(BoundLandblock));
+		State().TerrainStreamGenerations.FindRef(BoundLandblock));
 	RemoveWaterOwnershipResources(BoundLandblock);
 	RemoveTerrainActorEntry(BoundLandblock);
-	TerrainStreamGenerations.Remove(BoundLandblock);
+	State().TerrainStreamGenerations.Remove(BoundLandblock);
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

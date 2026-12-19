@@ -8,8 +8,12 @@
 class SAcRadarSurface;
 class SButton;
 class UAcRadarWidget;
+class UMattekarMapSubsystem;
+namespace AcCompassLand { struct FLandView; }
 struct FAcUiRadarState;
 struct FAcDungeonMapView;
+namespace AcCompassNavigation { struct FGuidance; }
+namespace AcCompassView { struct FView; }
 
 /**
  * The hovered contact's name label (#2565), in the surface's local units: a plate sized from the
@@ -44,10 +48,26 @@ public:
 	UAcRadarSurface(const FObjectInitializer& ObjectInitializer);
 
 	void SetRadarWidget(class UAcRadarWidget* InRadarWidget);
+	/** What the disc draws: the Compass view (zoom and rotation) when the radar domain has one, else the model's. */
 	const FAcUiRadarState* GetRadarState() const;
+	/** #8743: the Compass's zoom and rotation as of this frame, or null without a radar domain. */
+	const AcCompassView::FView* GetCompassView() const;
+	/** The wheel over the map. */
+	void StepCompassZoom(int32 Notches) const;
+	/** #8743: the ACUI ring's size across, whether its band may be dragged now, and the drag's size. */
+	float GetRingDiameter() const;
+	bool CanResizeRing() const;
+	void SetRingDiameter(float Diameter, bool bSave) const;
+	void DiscardRingDiameter() const;
+	FVector2D GetRingCentreShift(float FromDiameter, float ToDiameter) const;
 	/** ADR 0058: the dungeon map to draw under the blips; false outside an enclosed area. */
 	bool GetDungeonView(FAcDungeonMapView& OutView) const;
+	/** #8743 (AcRadarLand.cpp): the ACUI Compass's land map this frame, or null without a radar domain. */
+	const AcCompassLand::FLandView* GetCompassLand() const;
+	UMattekarMapSubsystem* GetMapSubsystem() const;
 	void SelectRadarObject(int64 ObjectIid) const;
+	/** #8743: the way to the destination as of this frame (its mark on the disc), or null. */
+	const AcCompassNavigation::FGuidance* GetCompassGuidance() const;
 
 	/**
 	 * Where the hover label for Name goes on a surface of SurfaceSize (what OnPaint draws). The text is

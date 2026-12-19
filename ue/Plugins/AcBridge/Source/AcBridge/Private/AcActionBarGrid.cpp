@@ -117,13 +117,13 @@ void UAcActionBarWidget::GetElementOptions(TArray<FAcHudElementOption>& OutOptio
 	// #2536 (review 28): "an option to disable the scroll arrows on the edit hud settings".
 	FAcHudElementOption& Arrows = OutOptions.AddDefaulted_GetRef();
 	Arrows.Key = GAcSpellBarArrowsKey;
-	Arrows.Caption = LOCTEXT("ArrowsCaption", "Spell arrows");
+	Arrows.Caption = LOCTEXT("ArrowsCaption", "Spell Arrows");
 	Arrows.Choices.Add({GAcSpellBarArrowsShown, LOCTEXT("ArrowsShown", "Shown")});
 	Arrows.Choices.Add({GAcSpellBarArrowsHidden, LOCTEXT("ArrowsHidden", "Hidden")});
 	// #2655 (review 31): "an option to hide spell tabs outside of edit mode, that lets players make sleeker bars".
 	FAcHudElementOption& Tabs = OutOptions.AddDefaulted_GetRef();
 	Tabs.Key = GAcSpellBarTabsKey;
-	Tabs.Caption = LOCTEXT("TabsCaption", "Show tabs");
+	Tabs.Caption = LOCTEXT("TabsCaption", "Show Tabs");
 	Tabs.Choices.Add({GAcSpellBarTabsAlways, LOCTEXT("TabsAlways", "Always")});
 	Tabs.Choices.Add({GAcSpellBarTabsEditHud, LOCTEXT("TabsEditHud", "Only in Edit HUD")});
 }

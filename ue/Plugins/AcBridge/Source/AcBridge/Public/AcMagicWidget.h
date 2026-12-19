@@ -244,6 +244,8 @@ private:
 	/** Each shown effect row's effect, by slot: its index in the model's effects. */
 	TArray<int32> ShownEffects;
 	bool bMagicOpen = false;
+	/** Theme state used when the spell and effect row tooltips were last built. */
+	bool bUsingHoverCardTooltips = false;
 	int32 ActiveTab = 0;
 	int32 EffectFilter = 0;
 	int32 PageIndex = 0;

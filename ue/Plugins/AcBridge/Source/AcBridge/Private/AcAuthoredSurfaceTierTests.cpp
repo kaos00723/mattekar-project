@@ -10,6 +10,7 @@
 #include "AcTowerHouse.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "Util/AcManifest.h"
 
@@ -105,7 +106,7 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	Coverage.RoofBaseM = 237.0f;
 	Coverage.bHasHeight = true;
 	Streamer->BakedTerrain->WorldCoverageV3.Add(Word, Coverage);
-	Streamer->CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
+	Streamer->State().CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
 	UMaterialInstanceDynamic* NativeWrapper = UMaterialInstanceDynamic::Create(Building, Streamer);
 	FAcWeatherMaterialKey NativeKey;
 	NativeKey.LandblockWord = Word;
@@ -460,7 +461,7 @@ bool FAcAuthoredSurfaceTierAsyncTest::RunTest(const FString&)
 	Actor->SetRootComponent(Component);
 	Component->SetStaticMesh(Mesh);
 	Component->RegisterComponent();
-	Streamer->SceneActors.FindOrAdd(0x49B8).Add(Actor);
+	Streamer->State().SceneActors.FindOrAdd(0x49B8).Add(Actor);
 
 	const uint64 GenBefore = Assets->GetAuthoredSurfaceMaterialGeneration();
 	// First resolve kicks the async load (or binds immediately if the 4 tier MICs were already resident in this process).
@@ -507,7 +508,7 @@ bool FAcAuthoredSurfaceTierAsyncTest::RunTest(const FString&)
 	SnowActor->SetRootComponent(SnowComponent);
 	SnowComponent->SetStaticMesh(SnowMesh);
 	SnowComponent->RegisterComponent();
-	Streamer->SceneActors.FindOrAdd(0x49B8).Add(SnowActor);
+	Streamer->State().SceneActors.FindOrAdd(0x49B8).Add(SnowActor);
 
 	constexpr uint64 SnowBindingKey = (static_cast<uint64>(0x49B8) << 32) | 1ULL;
 	FAcStaticSnowBinding& SnowBinding = Streamer->StaticSnow->Bindings.Add(SnowBindingKey);

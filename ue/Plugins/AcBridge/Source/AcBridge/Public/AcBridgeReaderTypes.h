@@ -1105,6 +1105,10 @@ struct FAcMagicSpellState
 	int32 BaseMana = 0;
 	int32 Power = 0;
 	int32 DisplayOrder = 0;
+	/** Native spell DAT fields for structured spell hover cards (0 when unavailable). */
+	float BaseRange = 0.0f;
+	float RangePerSkill = 0.0f;
+	double DurationSeconds = 0.0;
 	/** v125 (#2334): retail's scarab level (1-10; 0 unknown); IconPowerLevel is the spell level I-VIII. */
 	uint32 ScarabLevel = 0;
 	bool bLearned = false;

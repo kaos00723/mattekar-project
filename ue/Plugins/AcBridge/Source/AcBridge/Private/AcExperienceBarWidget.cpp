@@ -12,9 +12,12 @@
 #include "Kit/AcUiContextMenu.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinBorder.h"
+#include "Kit/AcUiSkinFrame.h"
 #include "Kit/AcUiSkinMeter.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/ProgressBar.h"
@@ -22,6 +25,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "InputCoreTypes.h"
+#include "Styling/CoreStyle.h"
 
 #define LOCTEXT_NAMESPACE "MattekarExperienceBar"
 
@@ -36,6 +40,11 @@ static const TCHAR* const GAcExperienceModeLuminance = TEXT("luminance");
 static const FName GAcExperienceResetKey(TEXT("ResetTracking"));
 static const FName GAcExperienceReportFellowshipKey(TEXT("ReportFellowship"));
 static const FName GAcExperienceReportAllegianceKey(TEXT("ReportAllegiance"));
+/** #8689: ACUI thin-border bottom XP strip: 10 crisp bubble segments inside a 2u thin border over a 45% black ground. */
+static constexpr int32 GAcExperienceAcuiSegments = 10;
+static constexpr float GAcExperienceAcuiBorderInset = 2.0f;
+static constexpr float GAcExperienceAcuiGroundAlpha = 0.45f;
+static constexpr float GAcExperienceAcuiHighContrastGroundAlpha = 0.85f;
 
 UAcExperienceBarWidget::UAcExperienceBarWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -133,10 +142,10 @@ void UAcExperienceBarWidget::NativeTick(const FGeometry& MyGeometry, float InDel
 }
 
 /** One kit meter: it takes the hover that shows the bar's tooltip and the right-click that opens its menu. */
-static UProgressBar* AcMakeExperienceMeter(UWidgetTree& Tree, const TCHAR* Name, FName SkinFamily)
+static UAcUiSkinMeter* AcMakeExperienceMeter(UWidgetTree& Tree, const TCHAR* Name)
 {
 	UAcUiSkinMeter* Meter = Tree.ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(), Name);
-	Meter->SetSkinFamily(SkinFamily);
+	Meter->SetSkinFamily(NAME_None);
 	Meter->SetVisibility(ESlateVisibility::Visible);
 	Meter->SetPercent(0.0f);
 	return Meter;
@@ -166,18 +175,46 @@ TSharedRef<SWidget> UAcExperienceBarWidget::RebuildWidget()
 		// #2660: the frame is its own resizable root; SnapResizeSize keeps the width's bounds and the height.
 		SetHudResizableRoot(Frame, FVector2D(1.0, Zone.Reserved.Y));
 
+		// #8689: ACUI HUD thin border + 45% black ground around the bars (invisible with 0 padding under Mattekar/Classic).
+		Plate = WidgetTree->ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass(), TEXT("ExperiencePlate"));
+		Plate->SetThinBorder(true);
+		Plate->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		Plate->SetBrushColor(FLinearColor::White);
+		Plate->SetPadding(FMargin(0.0f));
+		Frame->AddChild(Plate);
+
 		// #8324: luminance over XP, each filling its share of the frame's height (ApplyShape shows one or both).
 		Bars = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ExperienceBars"));
 		Bars->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-		Frame->AddChild(Bars);
-		LuminanceBar = AcMakeExperienceMeter(*WidgetTree, TEXT("LuminanceMeter"), NAME_None);
-		Bar = AcMakeExperienceMeter(*WidgetTree, TEXT("ExperienceMeter"), FName(TEXT("meter_xp")));
-		for (UProgressBar* Meter : {LuminanceBar.Get(), Bar.Get()})
+		Plate->AddChild(Bars);
+		LuminanceBar = AcMakeExperienceMeter(*WidgetTree, TEXT("LuminanceMeter"));
+		SplitDividerBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ExperienceSplitDividerBox"));
+		SplitDividerBox->SetHeightOverride(1.0f);
+		SplitDividerBox->SetVisibility(ESlateVisibility::Collapsed);
+		SplitDivider = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ExperienceSplitDivider"));
+		if (const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
 		{
-			if (UVerticalBoxSlot* MeterSlot = Bars->AddChildToVerticalBox(Meter))
-			{
-				MeterSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			}
+			SplitDivider->SetBrush(*WhiteBrush);
+		}
+		SplitDivider->SetPadding(FMargin(0.0f));
+		SplitDivider->SetVisibility(ESlateVisibility::HitTestInvisible);
+		SplitDividerBox->AddChild(SplitDivider);
+		Bar = AcMakeExperienceMeter(*WidgetTree, TEXT("ExperienceMeter"));
+
+		if (UVerticalBoxSlot* LumSlot = Bars->AddChildToVerticalBox(LuminanceBar))
+		{
+			LumSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		}
+		if (UVerticalBoxSlot* DivSlot = Bars->AddChildToVerticalBox(SplitDividerBox))
+		{
+			DivSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+		}
+		if (UVerticalBoxSlot* XpSlot = Bars->AddChildToVerticalBox(Bar))
+		{
+			XpSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		}
+		for (UAcUiSkinMeter* Meter : {LuminanceBar.Get(), Bar.Get()})
+		{
 			UAcTooltipWidget::ApplyRich(Meter, FAcUiRichTooltipProvider::CreateWeakLambda(this, [this]()
 			{
 				return GetTooltipContent();
@@ -241,8 +278,30 @@ FAcUiRichTooltipContent UAcExperienceBarWidget::GetTooltipContent() const
 
 FLinearColor UAcExperienceBarWidget::GetFillColorForDiagnostics() const
 {
-	return AcUiTheme::Get().Get(Progress.State == EAcExperienceState::HighestLevel ? TEXT("color.positive")
-		: TEXT("color.accent"), AcUiPresentation::IsHighContrast());
+	const FAcUiResolvedTheme& Theme = AcUiTheme::Get();
+	const bool bHighContrast = AcUiPresentation::IsHighContrast();
+	if (Progress.State == EAcExperienceState::HighestLevel)
+	{
+		return Theme.Get(TEXT("color.positive"), bHighContrast);
+	}
+	// #8689: preserve legacy color.accent mapping for older themes (v1-v14) or overlays that customize
+	// color.accent without explicitly supplying meter.xp.
+	const auto VariantSource = [&Theme, bHighContrast](FName Token) -> FStringView
+	{
+		const FAcUiTokenSources* Sources = Theme.ColorSources.Find(Token);
+		return Sources ? FStringView(bHighContrast ? Sources->HighContrast : Sources->Normal) : FStringView();
+	};
+	const FStringView XpSource = VariantSource(TEXT("meter.xp"));
+	const FStringView AccentSource = VariantSource(TEXT("color.accent"));
+	const bool bHasExplicitXp = !XpSource.IsEmpty() && XpSource != TEXT("built-in");
+	const bool bOverlayOverridesAccentOnly = !AccentSource.IsEmpty()
+		&& Theme.Overlays.Contains(FString(AccentSource))
+		&& !Theme.Overlays.Contains(FString(XpSource));
+	if (!bHasExplicitXp || bOverlayOverridesAccentOnly)
+	{
+		return Theme.Get(TEXT("color.accent"), bHighContrast);
+	}
+	return Theme.Get(TEXT("meter.xp"), bHighContrast);
 }
 
 FLinearColor UAcExperienceBarWidget::GetLuminanceFillColorForDiagnostics() const
@@ -295,27 +354,36 @@ void UAcExperienceBarWidget::Refresh()
 
 double UAcExperienceBarWidget::GetFrameHeight() const
 {
-	// #8689: ACUI's meter_xp needs >= 12u per bar (half its 24u box) to draw its nine-slice art rather than
-	// falling back to a flat bar; stay at Mattekar's 8u / 12u when the skin has no meter_xp.
-	static constexpr double AcuiExperienceHeight = 16.0;
-	static constexpr double AcuiExperienceSplitHeight = 26.0;
-	if (AcUiSkinMeter::Find(TEXT("meter_xp"), static_cast<float>(AcuiExperienceHeight)).Full != nullptr)
-	{
-		return Shape.IsSplit() ? AcuiExperienceSplitHeight : AcuiExperienceHeight;
-	}
+	// #8689: ACUI matches Mattekar and Classic (8u single, 12u split sharing one thin border) so it stays clear of
+	// Chat's bottom inset without adding vertical weight.
 	return Shape.IsSplit() ? AcUiHudZones::GExperienceSplitHeight : AcUiHudZones::GExperienceHeight;
 }
 
 void UAcExperienceBarWidget::ApplyShape()
 {
 	Shape = AcExperienceProgress::ResolveShape(GetMode(), Progress, Luminance);
+	const bool bAcui = AcUiSkinFrame::IsShown();
+	if (SplitDividerBox)
+	{
+		SplitDividerBox->SetVisibility(bAcui && Shape.IsSplit() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	if (Bar && LuminanceBar)
 	{
 		Bar->SetVisibility(Shape.bShowXp ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		LuminanceBar->SetVisibility(Shape.bShowLuminance ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (UVerticalBoxSlot* LumSlot = Cast<UVerticalBoxSlot>(LuminanceBar->Slot))
+		{
+			FSlateChildSize LumSize(ESlateSizeRule::Fill);
+			LumSize.Value = (bAcui && Shape.IsSplit()) ? 3.0f : 1.0f;
+			LumSlot->SetSize(LumSize);
+		}
 		if (UVerticalBoxSlot* XpSlot = Cast<UVerticalBoxSlot>(Bar->Slot))
 		{
-			XpSlot->SetPadding(FMargin(0.0f, Shape.IsSplit() ? static_cast<float>(AcUiHudZones::GExperienceSplitGap) : 0.0f,
+			FSlateChildSize XpSize(ESlateSizeRule::Fill);
+			XpSize.Value = (bAcui && Shape.IsSplit()) ? 4.0f : 1.0f;
+			XpSlot->SetSize(XpSize);
+			XpSlot->SetPadding(FMargin(0.0f,
+				(!bAcui && Shape.IsSplit()) ? static_cast<float>(AcUiHudZones::GExperienceSplitGap) : 0.0f,
 				0.0f, 0.0f));
 		}
 	}
@@ -343,16 +411,42 @@ void UAcExperienceBarWidget::ApplyTheme()
 	{
 		return;
 	}
-	// The kit meter's track and edge (as a vital meter's); XP in horn, or positive at the highest level; the bank in
-	// the info tone, or the warning tone while it is full.
+	// The kit meter's track and edge (as a vital meter's); XP in meter.xp, or positive at the highest level; the bank in
+	// the info tone, or the warning tone while it is full. Under ACUI, Plate draws the thin border and 45% black ground
+	// while each bar paints a crisp 10-segment token gradient inside it.
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
-	const auto Paint = [bHighContrast](UProgressBar& Meter, const FLinearColor& Fill)
+	const bool bAcui = AcUiSkinFrame::IsShown();
+	if (Plate)
+	{
+		FSlateBrush PlateBrush;
+		if (bAcui)
+		{
+			PlateBrush.DrawAs = ESlateBrushDrawType::Image;
+			PlateBrush.TintColor = FSlateColor(FLinearColor(0.0f, 0.0f, 0.0f,
+				bHighContrast ? GAcExperienceAcuiHighContrastGroundAlpha : GAcExperienceAcuiGroundAlpha));
+			Plate->SetPadding(FMargin(GAcExperienceAcuiBorderInset));
+		}
+		else
+		{
+			PlateBrush.DrawAs = ESlateBrushDrawType::NoDrawType;
+			Plate->SetPadding(FMargin(0.0f));
+		}
+		Plate->SetBrush(PlateBrush);
+	}
+	if (SplitDivider)
+	{
+		FLinearColor DividerColor = AcUiTheme::Get().Get(TEXT("control.fieldEdge"), bHighContrast);
+		DividerColor.A *= bHighContrast ? 0.85f : 0.55f;
+		SplitDivider->SetBrushColor(DividerColor);
+	}
+	const auto Paint = [bHighContrast](UAcUiSkinMeter& Meter, const FLinearColor& Fill)
 	{
 		AcUiKitStyle::FVitalMeterPaint MeterPaint = AcUiKitStyle::ResolveVitalMeter(EAcUiVital::Health, bHighContrast);
 		MeterPaint.Fill = Fill;
 		Meter.SetWidgetStyle(AcUiKitStyle::MakeVitalMeterStyle(MeterPaint));
 		Meter.SetFillColorAndOpacity(FLinearColor::White);
 		Meter.SetBorderPadding(FVector2D(AcUiKitMetrics::VitalMeterEdgeWidth, AcUiKitMetrics::VitalMeterEdgeWidth));
+		Meter.SetSegmentedHudFill(GAcExperienceAcuiSegments, Fill);
 	};
 	Paint(*Bar, GetFillColorForDiagnostics());
 	Paint(*LuminanceBar, GetLuminanceFillColorForDiagnostics());
@@ -385,18 +479,18 @@ bool UAcExperienceBarWidget::OpenBarMenu(const FVector2D& ScreenPosition)
 	}
 	const FText NoSession = LOCTEXT("NoSession", "Tracking isn't available right now.");
 	FAcUiMenuItem Reset;
-	Reset.Label = LOCTEXT("ResetTracking", "Reset tracking");
+	Reset.Label = LOCTEXT("ResetTracking", "Reset Tracking");
 	Reset.Payload.Key = GAcExperienceResetKey;
 	Reset.bEnabled = Domain != nullptr;
 	Reset.DisabledReason = Domain ? FText::GetEmpty() : NoSession;
 	FAcUiMenuItem Fellowship;
-	Fellowship.Label = LOCTEXT("ReportFellowship", "Report to fellowship");
+	Fellowship.Label = LOCTEXT("ReportFellowship", "Report to Fellowship");
 	Fellowship.Payload.Key = GAcExperienceReportFellowshipKey;
 	Fellowship.bEnabled = Domain != nullptr;
 	Fellowship.DisabledReason = Reset.DisabledReason;
 	Fellowship.bSeparatorBefore = true;
 	FAcUiMenuItem Allegiance;
-	Allegiance.Label = LOCTEXT("ReportAllegiance", "Report to allegiance");
+	Allegiance.Label = LOCTEXT("ReportAllegiance", "Report to Allegiance");
 	Allegiance.Payload.Key = GAcExperienceReportAllegianceKey;
 	Allegiance.bEnabled = Domain != nullptr;
 	Allegiance.DisabledReason = Reset.DisabledReason;

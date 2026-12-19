@@ -267,10 +267,10 @@ static FText ShortKeyName(const FKey& Key)
 		{EKeys::Gamepad_RightTriggerAxis, NSLOCTEXT("MattekarInput", "KeyShortPadRightTriggerAxis", "RT Axis")},
 		{EKeys::Gamepad_LeftThumbstick, NSLOCTEXT("MattekarInput", "KeyShortPadLeftStick", "LS")},
 		{EKeys::Gamepad_RightThumbstick, NSLOCTEXT("MattekarInput", "KeyShortPadRightStick", "RS")},
-		{EKeys::Gamepad_DPad_Up, NSLOCTEXT("MattekarInput", "KeyShortPadDPadUp", "D-pad Up")},
-		{EKeys::Gamepad_DPad_Down, NSLOCTEXT("MattekarInput", "KeyShortPadDPadDown", "D-pad Down")},
-		{EKeys::Gamepad_DPad_Left, NSLOCTEXT("MattekarInput", "KeyShortPadDPadLeft", "D-pad Left")},
-		{EKeys::Gamepad_DPad_Right, NSLOCTEXT("MattekarInput", "KeyShortPadDPadRight", "D-pad Right")},
+		{EKeys::Gamepad_DPad_Up, NSLOCTEXT("MattekarInput", "KeyShortPadDPadUp", "D-Pad Up")},
+		{EKeys::Gamepad_DPad_Down, NSLOCTEXT("MattekarInput", "KeyShortPadDPadDown", "D-Pad Down")},
+		{EKeys::Gamepad_DPad_Left, NSLOCTEXT("MattekarInput", "KeyShortPadDPadLeft", "D-Pad Left")},
+		{EKeys::Gamepad_DPad_Right, NSLOCTEXT("MattekarInput", "KeyShortPadDPadRight", "D-Pad Right")},
 		{EKeys::Gamepad_LeftStick_Up, NSLOCTEXT("MattekarInput", "KeyShortPadLeftStickUp", "LS Up")},
 		{EKeys::Gamepad_LeftStick_Down, NSLOCTEXT("MattekarInput", "KeyShortPadLeftStickDown", "LS Down")},
 		{EKeys::Gamepad_LeftStick_Left, NSLOCTEXT("MattekarInput", "KeyShortPadLeftStickLeft", "LS Left")},
@@ -976,6 +976,9 @@ const TArray<FAcInputActionDefinition>& AcInputActionCatalog::Definitions()
 				FText::Format(NSLOCTEXT("MattekarInput", "FloatingChatToggle", "Toggle Chat Window {0}"), FText::AsNumber(Index)),
 				EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
 		}
+		// #8743: opens and closes Find Target (find_target.md). Unbound by default in every preset: Ctrl+F, the spec's key,
+		// is ui.window_search's.
+		Add(Result, TEXT("ui.find_target"), NSLOCTEXT("MattekarInput", "FindTarget", "Find Target"), EAcInputCategory::Interface, EAcInputContext::Ui, EAcInputValueType::Digital);
 		// #8413: hides and shows Settings > Accessibility's terrain highlights for the session (UAcTerrainHighlightDomain).
 		// Unbound by default in every preset.
 		Add(Result, TEXT("view.terrain_highlights"), NSLOCTEXT("MattekarInput", "TerrainHighlightsToggle", "Toggle Terrain Highlights"), EAcInputCategory::Interface, EAcInputContext::Gameplay, EAcInputValueType::Digital);

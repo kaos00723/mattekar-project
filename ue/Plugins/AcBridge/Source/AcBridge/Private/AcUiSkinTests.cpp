@@ -5,9 +5,20 @@
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
 
+#include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "HAL/IConsoleManager.h"
+#include "Layout/Geometry.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Rendering/DrawElements.h"
+#include "RenderingThread.h"
+#include "Slate/WidgetRenderer.h"
+#include "Styling/CoreStyle.h"
+#include "TextureResource.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/SLeafWidget.h"
+#include "Widgets/SVirtualWindow.h"
 
 static const TCHAR* const GAcUiSkinTestJson = TEXT(R"({
 	"schema": "mattekar.ui.skin", "version": 1, "name": "test",
@@ -154,6 +165,226 @@ bool FAcUiSkinActiveTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("a state ACUI lacks rests on its ready picture"), AcUiSkin::Find(TEXT("button_red_low"), TEXT("disabled")));
 	SkinVariable->Set(TEXT("none"), ECVF_SetByConsole);
 	TestTrue(TEXT("none turns the skin off"), AcUiSkin::GetActiveSkin().IsNone());
+	return true;
+}
+
+namespace
+{
+	class SDarkSampleWidget final : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SDarkSampleWidget) {}
+			SLATE_ARGUMENT(AcUiSkin::FPiece, SamplePiece)
+			SLATE_ARGUMENT(ESlateDrawEffect, DrawEffect)
+			SLATE_ARGUMENT(FLinearColor, Tint)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			SamplePiece = InArgs._SamplePiece;
+			SampleEffect = InArgs._DrawEffect;
+			SampleTint = InArgs._Tint;
+		}
+
+		FVector2D ComputeDesiredSize(float) const override
+		{
+			return FVector2D(16.0, 16.0);
+		}
+
+		int32 OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&,
+			FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle&, bool) const override
+		{
+			AcUiSkin::Draw(SamplePiece, OutDrawElements, LayerId, Geometry, FVector2f::ZeroVector,
+				FVector2f(Geometry.GetLocalSize()), SampleEffect, SampleTint);
+			return LayerId;
+		}
+
+	private:
+		AcUiSkin::FPiece SamplePiece;
+		ESlateDrawEffect SampleEffect = ESlateDrawEffect::None;
+		FLinearColor SampleTint = FLinearColor::White;
+	};
+}
+
+// #8689: a skin marked premultiplied draws with PreMultipliedAlpha, folds DisabledEffect into alpha + sRGB-scaled RGB
+// so disabled pieces fade instead of adding, and leaves non-premultiplied skins (Classic) untouched.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiSkinPremultipliedDrawTest, "Mattekar.UI.Theme.Skin.PremultipliedDraw",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiSkinPremultipliedDrawTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcUiSkin;
+	FSkinSpec StraightSpec;
+	FSkinSpec PremulSpec;
+	FString Error;
+	AddExpectedError(TEXT("unknown draw"), EAutomationExpectedErrorFlags::Contains, 1);
+	TestTrue(TEXT("straight skin parses"), Parse(GAcUiSkinTestJson, StraightSpec, Error));
+	TestFalse(TEXT("premultiplied defaults to false"), StraightSpec.bPremultipliedAlpha);
+
+	const FString PremulJson = TEXT(R"({
+		"schema": "mattekar.ui.skin", "version": 1, "name": "premul_test",
+		"assetRoot": "/Game/Test", "texturePrefix": "T_Test_", "texelsPerUnit": 1.6,
+		"premultiplied": true,
+		"pieces": [{"name": "check_on", "family": "check", "state": "on", "draw": "whole", "size": [70, 70], "pad": 12}]
+	})");
+	TestTrue(TEXT("premultiplied skin parses"), Parse(PremulJson, PremulSpec, Error));
+	TestTrue(TEXT("premultiplied flag reads true"), PremulSpec.bPremultipliedAlpha);
+
+	if (const FSkinSpec* AcuiSpec = FindSkin(TEXT("acui")))
+	{
+		TestTrue(TEXT("ACUI skin manifest enables premultiplied alpha"), AcuiSpec->bPremultipliedAlpha);
+	}
+	if (const FSkinSpec* ClassicSpec = FindSkin(TEXT("classic")))
+	{
+		TestFalse(TEXT("Classic skin manifest keeps straight alpha"), ClassicSpec->bPremultipliedAlpha);
+	}
+
+	if (!FApp::CanEverRender())
+	{
+		return true;
+	}
+	const TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow).Size(FVector2D(128.0, 128.0));
+	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(128.0, 128.0), FSlateLayoutTransform(1.0f));
+	FPiece Piece;
+	Piece.Brush = *FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	Piece.TexelsPerUnit = 1.6f;
+
+	const auto CaptureDraw = [&](bool bPremul, ESlateDrawEffect Effect, const FLinearColor& Tint,
+		ESlateDrawEffect& OutEffect, FLinearColor& OutTint) -> bool
+	{
+		Piece.bPremultipliedAlpha = bPremul;
+		FSlateWindowElementList Elements(Window);
+		Draw(Piece, Elements, 0, Geometry, FVector2f::ZeroVector, FVector2f(20.0f, 20.0f), Effect, Tint);
+		const auto& Boxes = Elements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>();
+		if (Boxes.Num() != 1)
+		{
+			return false;
+		}
+		OutEffect = Boxes[0].GetDrawEffects();
+		OutTint = Boxes[0].GetTint();
+		return true;
+	};
+
+	ESlateDrawEffect DrawEffect = ESlateDrawEffect::None;
+	FLinearColor DrawTint = FLinearColor::White;
+	TestTrue(TEXT("straight piece emits one box"),
+		CaptureDraw(false, ESlateDrawEffect::DisabledEffect, FLinearColor::White, DrawEffect, DrawTint));
+	TestFalse(TEXT("straight piece does not set PreMultipliedAlpha"),
+		EnumHasAnyFlags(DrawEffect, ESlateDrawEffect::PreMultipliedAlpha));
+	TestTrue(TEXT("straight piece keeps DisabledEffect"),
+		EnumHasAnyFlags(DrawEffect, ESlateDrawEffect::DisabledEffect));
+	TestEqual(TEXT("straight piece keeps tint alpha"), DrawTint.A, 1.0f, 0.001f);
+
+	TestTrue(TEXT("premultiplied opaque piece emits one box"),
+		CaptureDraw(true, ESlateDrawEffect::None, FLinearColor::White, DrawEffect, DrawTint));
+	TestTrue(TEXT("premultiplied piece sets PreMultipliedAlpha"),
+		EnumHasAnyFlags(DrawEffect, ESlateDrawEffect::PreMultipliedAlpha));
+	TestTrue(TEXT("opaque white tint stays white"), DrawTint.Equals(FLinearColor::White, 0.001f));
+
+	TestTrue(TEXT("premultiplied disabled emits one box"),
+		CaptureDraw(true, ESlateDrawEffect::DisabledEffect, FLinearColor::White, DrawEffect, DrawTint));
+	TestTrue(TEXT("premultiplied disabled keeps PreMultipliedAlpha"),
+		EnumHasAnyFlags(DrawEffect, ESlateDrawEffect::PreMultipliedAlpha));
+	TestFalse(TEXT("premultiplied disabled clears DisabledEffect"),
+		EnumHasAnyFlags(DrawEffect, ESlateDrawEffect::DisabledEffect));
+	TestEqual(TEXT("premultiplied disabled folds 0.45 into tint alpha"), DrawTint.A, 0.45f, 0.001f);
+	const float ExpectedScale = FMath::Pow((0.45f + 0.099f) / 1.099f, 1.0f / 0.45f);
+	TestEqual(TEXT("premultiplied disabled scales RGB by Rec.709-to-linear(0.45)"), DrawTint.R, ExpectedScale, 0.005f);
+
+	// Alpha above 1.0 is clamped so premultiplied alpha never exceeds 1.0.
+	TestTrue(TEXT("premultiplied alpha > 1 emits one box"),
+		CaptureDraw(true, ESlateDrawEffect::None, FLinearColor(1.0f, 1.0f, 1.0f, 1.8f), DrawEffect, DrawTint));
+	TestEqual(TEXT("premultiplied tint alpha is clamped to 1.0"), DrawTint.A, 1.0f, 0.001f);
+	TestEqual(TEXT("premultiplied tint RGB stays unscaled at clamped 1.0"), DrawTint.R, 1.0f, 0.001f);
+
+	// When NoGamma bypasses Slate's GammaCorrect, RGB scales linearly by alpha instead of sRGB-to-linear(alpha).
+	TestTrue(TEXT("premultiplied NoGamma faded emits one box"),
+		CaptureDraw(true, ESlateDrawEffect::NoGamma, FLinearColor(1.0f, 1.0f, 1.0f, 0.45f), DrawEffect, DrawTint));
+	TestTrue(TEXT("NoGamma flag preserved alongside PreMultipliedAlpha"),
+		EnumHasAllFlags(DrawEffect, ESlateDrawEffect::NoGamma | ESlateDrawEffect::PreMultipliedAlpha));
+	TestEqual(TEXT("NoGamma scales RGB linearly by alpha"), DrawTint.R, 0.45f, 0.001f);
+
+	// Rendered pixel check: dark colored opaque sample faded via DisabledEffect (0.45 opacity) over a dark ground.
+	// Premultiplied draw must track the straight-alpha reference closely (no additive brightening, no crush to black).
+	UTexture2D* DarkTex = UTexture2D::CreateTransient(4, 4, PF_B8G8R8A8);
+	if (TestNotNull(TEXT("transient dark test texture created"), DarkTex))
+	{
+		DarkTex->SRGB = true;
+		if (FTexturePlatformData* PlatformData = DarkTex->GetPlatformData(); PlatformData && PlatformData->Mips.Num() > 0)
+		{
+			FColor* MipData = static_cast<FColor*>(PlatformData->Mips[0].BulkData.Lock(LOCK_READ_WRITE));
+			for (int32 Index = 0; Index < 16; ++Index)
+			{
+				MipData[Index] = FColor(72, 48, 24, 255);
+			}
+			PlatformData->Mips[0].BulkData.Unlock();
+			DarkTex->UpdateResource();
+			FlushRenderingCommands();
+		}
+		FPiece DarkPiece;
+		DarkPiece.Brush.SetResourceObject(DarkTex);
+		DarkPiece.Brush.ImageSize = FVector2D(4.0, 4.0);
+		DarkPiece.Brush.DrawAs = ESlateBrushDrawType::Image;
+		DarkPiece.TexelsPerUnit = 1.0f;
+
+		const FLinearColor GroundColor = FLinearColor::FromSRGBColor(FColor(0x14, 0x0E, 0x0A, 0xFF));
+		const auto RenderCenterPixel = [&](bool bPremul, ESlateDrawEffect Effect, const FLinearColor& Tint,
+			FColor& OutPixel) -> bool
+		{
+			DarkPiece.bPremultipliedAlpha = bPremul;
+			const TSharedRef<SWidget> Board = SNew(SBorder)
+				.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(GroundColor)
+				.Padding(0.0f)
+				[
+					SNew(SDarkSampleWidget)
+					.SamplePiece(DarkPiece)
+					.DrawEffect(Effect)
+					.Tint(Tint)
+				];
+			FWidgetRenderer* Renderer = new FWidgetRenderer(true);
+			ON_SCOPE_EXIT { BeginCleanup(Renderer); };
+			UTextureRenderTarget2D* Target = FWidgetRenderer::CreateTargetFor(FVector2D(16.0, 16.0), TF_Bilinear, true);
+			if (!Target)
+			{
+				return false;
+			}
+			ON_SCOPE_EXIT { Target->ReleaseResource(); };
+			Renderer->DrawWidget(Target, Board, 1.0f, FVector2D(16.0, 16.0), 0.0f);
+			FlushRenderingCommands();
+			TArray<FColor> Pixels;
+			FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
+			if (!Resource || !Resource->ReadPixels(Pixels) || Pixels.Num() != 256)
+			{
+				return false;
+			}
+			OutPixel = Pixels[8 * 16 + 8];
+			return true;
+		};
+
+		FColor StraightDisabled;
+		FColor PremulDisabled;
+		FColor PremulFaded;
+		TestTrue(TEXT("render straight disabled dark sample"),
+			RenderCenterPixel(false, ESlateDrawEffect::DisabledEffect, FLinearColor::White, StraightDisabled));
+		TestTrue(TEXT("render premultiplied disabled dark sample"),
+			RenderCenterPixel(true, ESlateDrawEffect::DisabledEffect, FLinearColor::White, PremulDisabled));
+		TestTrue(TEXT("render premultiplied 0.45-tint dark sample"),
+			RenderCenterPixel(true, ESlateDrawEffect::None, FLinearColor(1.0f, 1.0f, 1.0f, 0.45f), PremulFaded));
+		TestEqual(TEXT("premultiplied DisabledEffect matches 0.45 tint R"), PremulDisabled.R, PremulFaded.R);
+		TestEqual(TEXT("premultiplied DisabledEffect matches 0.45 tint G"), PremulDisabled.G, PremulFaded.G);
+		TestEqual(TEXT("premultiplied DisabledEffect matches 0.45 tint B"), PremulDisabled.B, PremulFaded.B);
+		const int32 MaxChannelDelta = FMath::Max3(
+			FMath::Abs(static_cast<int32>(PremulDisabled.R) - static_cast<int32>(StraightDisabled.R)),
+			FMath::Abs(static_cast<int32>(PremulDisabled.G) - static_cast<int32>(StraightDisabled.G)),
+			FMath::Abs(static_cast<int32>(PremulDisabled.B) - static_cast<int32>(StraightDisabled.B)));
+		TestTrue(FString::Printf(
+			TEXT("premultiplied dark sample at 0.45 opacity stays close to straight reference (straight=%d,%d,%d premul=%d,%d,%d maxDelta=%d)"),
+			StraightDisabled.R, StraightDisabled.G, StraightDisabled.B,
+			PremulDisabled.R, PremulDisabled.G, PremulDisabled.B, MaxChannelDelta),
+			MaxChannelDelta <= 12);
+	}
 	return true;
 }
 

@@ -105,7 +105,20 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 			"\"glow_wave_speed\":1.15,\"wet_coat\":{\"strength\":0.9,\"flow_speed\":0.65,\"darkening\":0.28},\"drool_style\":\"acid\"}"),
 		Bones,Fx,Error) && FMath::IsNearlyEqual(Fx.SurfaceSpecular,0.68f) && Fx.bEmissiveTintCloth &&
 		FMath::IsNearlyEqual(Fx.GlowWaveSpeed,1.15f) && FMath::IsNearlyEqual(Fx.WetStrength,0.9f) &&
-		FMath::IsNearlyEqual(Fx.WetFlowSpeed,0.65f) && FMath::IsNearlyEqual(Fx.WetDarkening,0.28f) && Fx.bAcidDrool);
+		FMath::IsNearlyEqual(Fx.WetFlowSpeed,0.65f) && FMath::IsNearlyEqual(Fx.WetDarkening,0.28f) &&
+		Fx.DroolStyle == EAcCreatureDroolStyle::Acid);
+	TestTrue(TEXT("fx-6 reads blood drool and per-point drool style overrides"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"drool_style\":\"saliva\",\"drool\":["
+			"{\"bone\":\"Bone_003\",\"position\":[0,10,20],\"style\":\"blood\"},"
+			"{\"bone\":\"Bone_004\",\"position\":[5,10,20]}]}"),
+		Bones,Fx,Error) && Fx.DroolStyle == EAcCreatureDroolStyle::Saliva && Fx.Drool.Num() == 2 &&
+		Fx.Drool[0].Style == EAcCreatureDroolStyle::Blood && Fx.Drool[1].Style == EAcCreatureDroolStyle::Saliva);
+	TestFalse(TEXT("fx-5 carries no per-point drool style"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-5\",\"drool\":[{\"bone\":\"Bone_003\",\"position\":[0,0,0],\"style\":\"blood\"}]}"),
+		Bones,Fx,Error));
+	TestFalse(TEXT("invalid per-point drool style is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"drool\":[{\"bone\":\"Bone_003\",\"position\":[0,0,0],\"style\":\"lava\"}]}"),
+		Bones,Fx,Error));
 	TestFalse(TEXT("fx-5 carries no surface_specular"),AcReadCreaturePilotFx(
 		TEXT("{\"format\":\"mattekar-authored-creature-fx-5\",\"surface_specular\":0.5}"),Bones,Fx,Error));
 	TestFalse(TEXT("invalid drool_style is refused"),AcReadCreaturePilotFx(
@@ -113,6 +126,15 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("out-of-range wet_coat darkening is refused"),AcReadCreaturePilotFx(
 		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"wet_coat\":{\"strength\":0.9,\"flow_speed\":0.6,\"darkening\":0.9}}"),
 		Bones,Fx,Error));
+	// Mixed per-anchor drool styles propagate onto both strands and released drops.
+	FAcCreatureDroolSim MixedSim;
+	const TArray<int32> MixedStyles = {0, 2, 1};
+	MixedSim.Reset(Lip,1.0,11,MixedStyles);
+	for (int32 Frame = 0; Frame < 600 && MixedSim.NumDrops() == 0; ++Frame) { MixedSim.Step(Lip,FVector::ZeroVector,1.0,1.0 / 60.0); }
+	TestTrue(TEXT("mixed drool strands keep their assigned styles"),
+		MixedSim.Strands[0].Style == 0 && MixedSim.Strands[1].Style == 2 && MixedSim.Strands[2].Style == 1);
+	TestTrue(TEXT("mixed drool releases drops carrying their strand style"),
+		MixedSim.NumDrops() > 0 && MixedStyles.Contains(MixedSim.Drops[0].Style));
 	// fx-4 adds flares on the mesh's bones, their colour sRGB; the earlier formats may not carry them.
 	auto FlareJson = [](const TCHAR* Format, const TCHAR* Flare)
 	{

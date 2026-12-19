@@ -157,7 +157,7 @@ bool FAcSettingsSeasonModeTest::RunTest(const FString&)
 		EAcSeasonPace::Dereth);
 	const UAcUiStepper* Pace = Shell.Widget->WidgetTree->FindWidget<UAcUiStepper>(TEXT("SeasonPaceChoice"));
 	TestTrue(TEXT("and the row says so"), Pace != nullptr && Pace->GetChoiceBlock() != nullptr &&
-		Pace->GetChoiceBlock()->GetText().ToString().Contains(TEXT("With Dereth's calendar")));
+		Pace->GetChoiceBlock()->GetText().ToString().Contains(TEXT("With Dereth's Calendar")));
 	TestTrue(TEXT("a changed pace dirties the draft"), Shell.Model->IsDirty());
 	Shell.StepPace(-10);
 	TestEqual(TEXT("its first end holds"), Shell.Draft().Pace, EAcSeasonPace::Real);

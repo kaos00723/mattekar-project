@@ -1,6 +1,7 @@
 #include "AcSeaSurfaceMesh.h"
 
 #include "AcWorldStreamer.h"
+#include "AcWaterTerrainGrid.h"
 #include "Containers/Map.h"
 #include "Engine/Texture.h"
 #include "Materials/MaterialInstanceDynamic.h"

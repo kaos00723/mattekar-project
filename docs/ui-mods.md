@@ -172,7 +172,7 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     colour to pick: no label, the button's content is the colour (a well you set with `SetContent`),
     inset 2 units in a ring that is the `button.edge` hairline at rest and a solid `color.accent`
     ring while toggled, the colour chosen; it needs an accessible label as a glyph does). `SetLabel` gives it its
-    label (a short sentence-case verb, or one glyph for `Icon` and `Compact`);
+    label (a short Title Case verb, or one glyph for `Icon` and `Compact`);
     `SetAccessibleLabel` sets what a screen reader says and its tooltip, and an `Icon` or
     `Compact` button needs one (a button shown without it logs a warning). A plain tooltip keeps a
     220-unit minimum width. A C++ caller calls `SetTooltip(Text, bFitsText)` for a tooltip whose words differ
@@ -215,7 +215,7 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     "Text Field (Mattekar)": a single-line `UEditableTextBox` that paints itself from the theme
     (the well `control.fieldFill` with a 1 px `control.fieldEdge`, a 2 px `color.accent` edge
     while it holds the keyboard, text in `color.text`). `SetPlaceholder` sets the prompt it shows
-    while empty, in `control.placeholder` (sentence case, "Search learned spells"); leave the
+    while empty, in `control.placeholder` (Title Case, "Search Learned Spells"); leave the
     engine's hint text empty. `SetRole` (`EAcUiTextFieldRole`): `Entry` for free text, `Search`
     for a filter over the window's list, `Numeric` for a whole number (it refuses anything but
     digits and digit grouping, right-aligned). Unlike the other kit controls it takes keyboard focus: typing is text
@@ -444,7 +444,7 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
     `<Menu>/Item<n>` (`InventoryItemMenu/Item0`). While open its plate (`color.panel` in a 1 px
     `color.accent` edge) shows above every window on the game viewport's overlay, at the viewport's
     UI Scale, beside its anchor and kept inside the viewport, and it counts as HUD for the pointer.
-    `SetItems` takes `FAcUiMenuItem`s (a sentence-case label, the payload a choice carries,
+    `SetItems` takes `FAcUiMenuItem`s (a Title Case label, the payload a choice carries,
     `bEnabled` and a `DisabledReason` shown as its tooltip, a button role -- Ghost, or Destructive only
     for what cannot be undone -- and `bSeparatorBefore` for a rule starting a group); they are pooled
     Ghost kit buttons `Item0..N`; their text and rows follow Text Scale, and the menu sizes to
@@ -512,7 +512,7 @@ for players and [Making a UI mod](modding/getting-started-authors.md) for author
   - `UAcUiSection` ([Kit/AcUiSection.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/Kit/AcUiSection.h)),
     "Section (Mattekar)": a collapsible section of a list, a header over its content (one
     widget: the section's rows). The header reads as a heading, not another row: a chevron and
-    `SetTitle` in horn (`color.accent`, as Settings' section headings; sentence case, the
+    `SetTitle` in horn (`color.accent`, as Settings' section headings; Title Case, the
     functional face), `SetCount` muted and grouped after it (`-1`, the default, shows none), and
     a 1-unit horn rule across the section under the header, collapsed or not. Give a section more
     room above it than the rule leaves below. A header click expands or collapses the section and fires
@@ -663,7 +663,7 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
     once and uses `Body` or `Hud`. Read it again when the panel is rebuilt.
   - `GetThemeSchemaVersion()` (pure): the schema version (`AcUiTheme.h`
     `SchemaVersion`). Gate on it before using a token added after version 1 (marked (2)
-    to (14) below).
+    to (15) below).
 - **What is contract:** the token names, what each token is for, and the schema version.
   A token's meaning is the comment on its field in
   [AcUiTheme.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/AcUiTheme.h); those comments
@@ -713,7 +713,8 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
     mid-dark amber about 2:1 above the panel, low enough that the status colours stay
     saturated (debuffs read red, warnings orange) and still hold 4.5:1 on it.
     The two plates are never one colour.
-  - `meter.`: `health`, `stamina`, `mana`, `powerTrack` (2; the attack-power track's fill)
+  - `meter.`: `health`, `stamina`, `mana`, `powerTrack` (2; the attack-power track's fill),
+    `xp` (15; the experience bar's fill)
   - `button.`: `fill`, `primaryFill`, `compactFill`, `destructiveFill`,
     `destructiveEdge`, `tabFill`, `tabSelectedFill`, `disabledFill`, `focusTint`,
     `rowFill`, `rowSelectedFill`, `rowUnavailableFill`, `edge` (2; an ordinary action's
@@ -775,6 +776,23 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
     `buttonPaddingX`, `buttonGap`, `buttonLowHeight`, `buttonTextGap`, `titleBarHeight`, `tabHeight`,
     `inputHeight`, `inputLowHeight`, `dropdownHeight`, `dropdownRowHeight`, `menuRowHeight`,
     `questionPaddingX`, `questionPaddingY`); `0` keeps Mattekar's built-in metric.
+  - `radar.` (15): client-drawn vector compass tokens for themes that draw a vector compass (gvbz's ACUI):
+    `discFill`, `ringHighlight`, `ring`, `ringShadow`, `ringEdge`, `graduation` (3:1 on `ring` and `ringHighlight`),
+    `cardinal` (4.5:1 on its dark outline), `plateFill` (`color.text` 4.5:1 and `control.fieldEdge` 3:1 on it),
+    `playerArrow` (3:1 on `playerArrowEdge` and `discFill`), and `playerArrowEdge`.
+  - `hoverCard.` (16): rules, plates, outlines and mana track for the structured hover-card tooltip layout
+    (`headRule`, `sectionRule`, `cellFill`, `cellEdge`, `tagFill`, `tagEdge`, `manaTrack`, `iconEdge`), and (17)
+    `hotBand`, the translucent band under the spell row or Enchantments line a Shift-held card's pointer rests on.
+  - `hoverCardLayout.` (16): optional enable flag (`enabled`, default `false`) and card geometry/type sizes
+    (`width`, `sideMargin`, `verticalPadding`, `headGap`, `ruleGap`, `ruleFadeWidth`, `rowHeight`,
+    `largeRowHeight`, `iconSize`, `smallIconSize`, `figureCellHeight`, `figureCellGap`,
+    `protectionColumnGap`, `ratingCellHeight`, `cellGap`, `tagGap`, `tagPaddingX`, `tagPaddingY`,
+    `manaBarHeight`, `columnGap`, `titleSize`, `subtitleSize`, `bodySize`, `sectionTitleSize`,
+    `largeValueSize`, `ratingValueSize`, `ratingLabelSize`, `tagSize`, `smallNoteSize`,
+    `textShadowAlpha`; (17) `sideGap`, the gap between a held card and its side window, and `sideSpellRise`, how
+    far a side spell card's top sits above the hovered row). Enabling it switches item and spell tooltips to the
+    structured hover card using the active theme's tokens, and lets Shift hold an item's card: a spell row or the
+    Enchantments line under the pointer then opens that spell's card or the Enchantments window beside it.
 - **Theme changes:** the engine subsystem `UAcUiThemeEvents`
   ([AcUiThemeEvents.h](../ue/Plugins/AcBridge/Source/AcBridge/Public/AcUiThemeEvents.h);
   Blueprint: **Get Engine Subsystem**, then bind `OnThemeChanged`) fires after every
@@ -784,9 +802,9 @@ player's High Contrast setting. This is a second versioned surface beside `UAcUi
   `GetChangeCount()` counts the changes, for a panel that polls instead. A listener that
   changes the theme itself (a reload) is not called back into: that change folds into one
   more broadcast, and no more. C++ listeners use `OnThemeChangedNative()`.
-- **Theme files vs overlays:** `text.` and `size.` are optional theme-file groups (used by `theme.acui.json`;
-  older v1-v13 files and `theme.classic.json` omit them and keep built-in metrics unchanged). `UAcUiThemeOverlay`
-  assets currently override `Colors` and `Faces`.
+- **Theme files vs overlays:** `text.`, `size.` and `hoverCardLayout.` are optional theme-file groups
+  (used by `theme.acui.json`; older files and `theme.classic.json` omit them and keep built-in metrics
+  unchanged). `UAcUiThemeOverlay` assets currently override `Colors` and `Faces`.
 
 **The file** is `ue/Content/Mattekar/UI/Theme/theme.json` (a plain data file, not a
 uasset, staged into the game's pak with `codex_palette.json`, the generated brand
@@ -843,8 +861,9 @@ palette, by `DirectoriesToAlwaysStageAsUFS` in
   piece by family and state with its draw (nine-slice, whole, tile), size, margins and glow padding; code asks
   `AcUiSkin::Find(family, state)` and draws with `AcUiSkin::Draw`, which lets the glow overhang the box without moving
   layout. Classic's pieces are in `skin.classic.json`; `skin.acui.json` and `/Game/Mattekar/UI/AcuiKit` are generated
-  from gvbz's ACUI by `py -m tools.interface_art.acui_kit build --upstream <clone> --overlay <Mattekar pieces>` (set
-  160; re-run it on a new upstream commit). `ac.Ui.Skin acui|classic|none` forces a skin under any theme. A text field, a
+  from gvbz's ACUI by `py -m tools.interface_art.acui_kit build --upstream <clone> --overlay <art>`
+  (set 160); the overlay adds Mattekar-authored controls (stepper, toast, Edit HUD handles, colour wheel ring).
+  `ac.Ui.Skin acui|classic|none` forces a skin under any theme. A text field, a
   slider and a horizontal scroll bar keep the kit's drawing. A mod reads the theme in effect only through its tokens. `ac.Ui.Style 0|2` forces one for a
   capture (negative, the default: the player's). Themes are available on every channel in Settings > Interface >
   Choose Theme. Character select offers the picker once after the other first-run prompts; players using Mattekar

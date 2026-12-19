@@ -627,6 +627,11 @@ bool FAcNativeDecalChatTextTest::RunTest(const FString& Parameters)
 			Access::RunDecalCommand(*Worker, TEXT(" /myquests ")) == EResult::Succeeded);
 		TestEqual(TEXT("as a typed line"), Access::GameplayCommandCount(*Worker), Commands + 1);
 		TestEqual(TEXT("never offered to the plugins again"), Access::QueuedOffers(*Worker), 0);
+		// #8754: a plugin-sent command line never arms the admin-target background appraisal hold.
+		TestTrue(TEXT("a plugin-sent target command still queues"),
+			Access::RunDecalCommand(*Worker, TEXT("/delete")) == EResult::Succeeded);
+		TestEqual(TEXT("a plugin-sent command does not arm the admin-target hold"),
+			Worker->GetLastAdminTargetSeconds(), 0.0);
 	}
 #endif
 

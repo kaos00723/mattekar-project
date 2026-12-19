@@ -231,7 +231,8 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GAcNativeAppraiseCommand(
 			return;
 		}
 		Lobby->SetNativeSelection(ObjectId);
-		const EAcNativeGameplayResult Requested = Lobby->RequestNativeAppraise(ObjectId);
+		const EAcNativeGameplayResult Requested = Lobby->RequestNativeAppraise(ObjectId, /*bBackground=*/false,
+			/*bHoldAdminTarget=*/true);
 		AcReportNativeResult(Output, Requested == EAcNativeGameplayResult::Queued,
 			FString::Printf(TEXT("ac.Native.Appraise: %s: 0x%08x"), AcDescribeNativeResult(Requested), ObjectId));
 	}));

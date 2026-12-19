@@ -26,6 +26,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from tools.interface_art import glyph_textures, png_rgba
@@ -86,6 +87,29 @@ def _read_pieces(folder: Path, origin: str):
             raise ValueError(f'{origin}: {name} names a missing file {piece["file"]}')
         pieces[name] = (piece, path, origin)
     return pieces
+
+
+def premultiply_png(payload: bytes) -> bytes:
+    """Premultiply RGB by alpha in sRGB byte space so Slate bilinear filtering and mips never bleed low-alpha RGB."""
+    width, height, rgba = png_rgba.decode(payload)
+    out = bytearray(len(rgba))
+    for offset in range(0, len(rgba), 4):
+        alpha = rgba[offset + 3]
+        if alpha == 255:
+            out[offset:offset + 4] = rgba[offset:offset + 4]
+        elif alpha:
+            out[offset] = (rgba[offset] * alpha + 127) // 255
+            out[offset + 1] = (rgba[offset + 1] * alpha + 127) // 255
+            out[offset + 2] = (rgba[offset + 2] * alpha + 127) // 255
+            out[offset + 3] = alpha
+    return png_rgba.encode(width, height, bytes(out))
+
+
+def _stage_premultiplied(manifest, source: Path, staging: Path) -> Path:
+    """Write sRGB-premultiplied copies of every piece into staging for editor import (source stays untouched)."""
+    for texture in manifest['textures']:
+        (staging / texture['file']).write_bytes(premultiply_png((source / texture['file']).read_bytes()))
+    return staging
 
 
 def _split_tab(payload: bytes):
@@ -238,6 +262,7 @@ def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, s
         'assetRoot': ASSET_ROOT,
         'texturePrefix': TEXTURE_PREFIX,
         'texelsPerUnit': texture_set / 100.0,
+        'premultiplied': True,
         'pieces': skin_pieces,
     }
     skin = Path(skin)
@@ -268,7 +293,9 @@ def import_textures(source=SOURCE):
     import unreal  # noqa: PLC0415 -- only inside the editor
 
     manifest = validate_source(source)
-    saved = glyph_textures.import_textures(manifest, Path(source), ASSET_ROOT, texture_name, LABEL)
+    with tempfile.TemporaryDirectory(prefix='acui_premul_') as staging:
+        staged = _stage_premultiplied(manifest, Path(source), Path(staging))
+        saved = glyph_textures.import_textures(manifest, staged, ASSET_ROOT, texture_name, LABEL)
     wanted = {texture_name(texture['name']) for texture in manifest['textures']}
     for asset in unreal.EditorAssetLibrary.list_assets(ASSET_ROOT, recursive=False):
         package = asset.split('.')[0]

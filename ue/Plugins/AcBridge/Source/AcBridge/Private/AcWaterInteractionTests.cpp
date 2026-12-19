@@ -1,6 +1,7 @@
 #include "AcWaterDomain.h"
 #include "AcWaterDomainInternal.h"
 #include "AcWorldStreamer.h"
+#include "AcWaterTerrainGrid.h"
 #include "AcEnvironmentInteractionDomain.h"
 #include "AcEnvironmentPresentationState.h"
 #include "AcSurfaceResponseDomain.h"

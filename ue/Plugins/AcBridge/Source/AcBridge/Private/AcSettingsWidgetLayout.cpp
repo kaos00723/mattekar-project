@@ -13,6 +13,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinFrame.h"
 #include "Kit/AcUiSkinPanel.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiStepper.h"
@@ -181,13 +182,14 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 
 	// No wordmark here. The pre-world screens brand the product; an in-world panel the
 	// player opens mid-fight spends that space on content.
-	AddVertical(Main, AcTextStyle::MakeRule(WidgetTree, TEXT("SettingsRule")),
-		FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+	HeaderRule = AcTextStyle::MakeRule(WidgetTree, TEXT("SettingsRule"));
+	AddVertical(Main, HeaderRule, FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+	ApplyHeaderRuleTheme();
 
 	RootPanel = WidgetTree->ConstructWidget<UVerticalBox>(
 		UVerticalBox::StaticClass(), TEXT("SystemMenuPanel"));
 	AddVertical(Main, RootPanel);
-	const FText RootTitleCanonical = NSLOCTEXT("MattekarSettings", "SystemMenuTitle", "SYSTEM MENU");
+	const FText RootTitleCanonical = NSLOCTEXT("MattekarSettings", "SystemMenuTitle", "System Menu");
 	UTextBlock* RootTitle = AcTextStyle::MakeText(
 		WidgetTree, TEXT("SystemMenuTitle"), RootTitleCanonical,
 		EAcTextRole::Title, AcTextStyle::EAcTextSurface::Settings);
@@ -277,7 +279,7 @@ void UAcSettingsWidget::BuildLayout(UContentWidget* AuthoredHost)
 	{
 		SettingsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	const FText SettingsTitleCanonical = NSLOCTEXT("MattekarSettings", "SettingsTitle", "SETTINGS");
+	const FText SettingsTitleCanonical = NSLOCTEXT("MattekarSettings", "SettingsTitle", "Settings");
 	SettingsTitle = AcTextStyle::MakeText(
 		WidgetTree, TEXT("SettingsTitle"), SettingsTitleCanonical,
 		EAcTextRole::Title, AcTextStyle::EAcTextSurface::Settings);
@@ -457,6 +459,17 @@ bool UAcSettingsWidget::ApplyScrollBarTheme()
 	SyncScroll(SettingsScroll, bSettingsScrollSkinned);
 	SyncScroll(CreditsScroll, bCreditsScrollSkinned);
 	return bChanged;
+}
+
+void UAcSettingsWidget::ApplyHeaderRuleTheme()
+{
+	// #8689: a skin with window art dresses the card with its title bar, which already rules the head; Mattekar's
+	// rule would show as a band across that bar, above the title (gvbz standards/04_frames.md "The title bar").
+	if (HeaderRule)
+	{
+		HeaderRule->SetVisibility(AcUiSkinFrame::IsShown() ? ESlateVisibility::Collapsed
+			: ESlateVisibility::Visible);
+	}
 }
 
 void UAcSettingsWidget::ApplyFooterSpacing()
@@ -812,8 +825,27 @@ UHorizontalBox* UAcSettingsWidget::MakeToggleRow(
 	UAcTooltipWidget::Apply(OutCheckBox, FText::Format(
 		NSLOCTEXT("MattekarSettings", "ToggleLabelDescription", "{0}. {1}"), Label, Description));
 	FocusControls.Add(OutCheckBox);
+	// The unapplied-change marker sits just left of the box, as a choice row's sits after its value; there is no
+	// On/Off line (the box says it). Collapsed while there is no change, so the box lands where it always has and
+	// an empty line never grows the row (SetToggleChanged).
+	UTextBlock* ChangedMark = MakeBody(WidgetTree, *FString::Printf(TEXT("%sChanged"), *Name.ToString()),
+		FText::GetEmpty());
+	ChangedMark->SetAutoWrapText(false);
+	ChangedMark->SetVisibility(ESlateVisibility::Collapsed);
+	ToggleChangedMarks.Add(OutCheckBox, ChangedMark);
+	UHorizontalBox* Control = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
+		*FString::Printf(TEXT("%sControl"), *Name.ToString()));
+	if (UHorizontalBoxSlot* MarkSlot = Control->AddChildToHorizontalBox(ChangedMark))
+	{
+		MarkSlot->SetPadding(FMargin(0.0f, 0.0f, 4.0f, 0.0f));
+		MarkSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	if (UHorizontalBoxSlot* BoxSlot = Control->AddChildToHorizontalBox(OutCheckBox))
+	{
+		BoxSlot->SetVerticalAlignment(VAlign_Center);
+	}
 	// In the choice rows' control column, at its right edge: the box ends where a stepper's arrows do (#2468).
-	AddControlColumn(Row, OutCheckBox, *FString::Printf(TEXT("%sCheckWidth"), *Name.ToString()), 12.0f);
+	AddControlColumn(Row, Control, *FString::Printf(TEXT("%sCheckWidth"), *Name.ToString()), 12.0f);
 	return Row;
 }
 
@@ -827,8 +859,9 @@ void UAcSettingsWidget::AddControlColumn(UHorizontalBox* Row, UWidget* Control, 
 	Column->AddChild(Control);
 	if (USizeBoxSlot* ControlSlot = Cast<USizeBoxSlot>(Control->Slot))
 	{
-		// A stepper fills the column; a check box keeps its size at the column's right edge.
-		ControlSlot->SetHorizontalAlignment(Control->IsA<UAcUiCheckBox>() ? HAlign_Right : HAlign_Fill);
+		// A stepper fills the column; a toggle's marker and check box (MakeToggleRow) keep their size at its right edge.
+		ControlSlot->SetHorizontalAlignment(Control->IsA<UAcUiCheckBox>() || Control->IsA<UHorizontalBox>()
+			? HAlign_Right : HAlign_Fill);
 		ControlSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	if (UHorizontalBoxSlot* ColumnSlot = Row->AddChildToHorizontalBox(Column))

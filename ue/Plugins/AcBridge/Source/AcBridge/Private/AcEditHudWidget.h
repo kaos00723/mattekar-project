@@ -68,8 +68,12 @@ class ACBRIDGE_API UAcEditHudWidget final : public UAcHudPanel
 	GENERATED_BODY()
 
 public:
-	/** The plate's top, under the Notifications zone (its top margin, 120 tall, and a column gap). */
-	static constexpr float TopOffset = 152.0f;
+	/**
+	 * The plate's top, under the Remote Arrow's zone (#8743: the top margin, the top row's 132, a column gap, its 180 and
+	 * another gap), so the arrow's name bar is never under the toolbar; the plate's foot then meets the combat cluster's
+	 * top at 1280x720.
+	 */
+	static constexpr float TopOffset = 352.0f;
 	/** #2402: the element menu has room for this many of an element's own options. */
 	static constexpr int32 MaxElementOptions = 4;
 

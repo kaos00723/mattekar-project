@@ -125,10 +125,9 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ResetFocusLists();
 	ChoiceSteppers.Reset();
 	GameplayCheckBoxes.Reset();
-	GameplayValueLabels.Reset();
+	ToggleChangedMarks.Reset();
 	ReduceFlashesCheckBox = nullptr;
 	FloatingCombatTextMissesCheckBox = nullptr;
-	FloatingCombatTextMissesValue = nullptr;
 	ClearNameplateRowWidgets();
 	ClearFloatingCombatTextFilterRowWidgets();
 	ClearLowHealthWarningRowWidgets();
@@ -143,7 +142,6 @@ void UAcSettingsWidget::ClearSettingsRows()
 	HighContrastCheckBox = nullptr;
 	Headphones3DCheckBox = nullptr;
 	NormalizeEffectsCheckBox = nullptr;
-	NormalizeEffectsValue = nullptr;
 	MonoDownmixCheckBox = nullptr;
 	ReducedDynamicsCheckBox = nullptr;
 	HighlightSlopesCheckBox = nullptr;
@@ -214,7 +212,7 @@ void UAcSettingsWidget::RebuildSettingsRows()
 void UAcSettingsWidget::RebuildPresentationRows()
 {
 	SettingsTitle->SetText(NSLOCTEXT(
-		"MattekarSettings", "PresentationTitle", "PRESENTATION"));
+		"MattekarSettings", "PresentationTitle", "Presentation"));
 	AddVertical(SettingsRows, MakeChoiceRow(
 		TEXT("PresentationProfile"), TEXT("presentation.profile"),
 		NSLOCTEXT("MattekarSettings", "PresentationProfile", "Presentation Profile"),
@@ -229,7 +227,7 @@ void UAcSettingsWidget::RebuildPresentationRows()
 	AddVertical(SettingsRows, AcTextStyle::MakeText(
 		WidgetTree, TEXT("PresentationAdvancedTitle"),
 		NSLOCTEXT("MattekarSettings", "PresentationAdvancedTitle",
-			"ADVANCED FAMILY OVERRIDES"),
+			"Advanced Family Overrides"),
 		EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Settings),
 		FMargin(0.0f, 8.0f, 0.0f, 4.0f));
 	struct FRenditionRow
@@ -274,7 +272,7 @@ void UAcSettingsWidget::RebuildPresentationRows()
 
 void UAcSettingsWidget::RebuildGraphicsRows()
 {
-	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "GraphicsTitle", "GRAPHICS"));
+	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "GraphicsTitle", "Graphics"));
 	AddVertical(SettingsRows, MakeChoiceRow(TEXT("DisplayMode"), TEXT("DisplayMode"),
 		NSLOCTEXT("MattekarSettings", "DisplayMode", "Display Mode"),
 		NSLOCTEXT("MattekarSettings", "DisplayModeDescription", "Windowed, borderless, or fullscreen. Apply requires confirmation.")),
@@ -287,7 +285,9 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 		NSLOCTEXT("MattekarSettings", "VSync", "VSync"),
 		NSLOCTEXT("MattekarSettings", "VSyncDescription", "Synchronizes presentation to the display refresh."),
 		VSyncCheckBox), FMargin(0.0f, 6.0f));
+	// Only while Frame Generation holds the box off: why (SetToggleDisabledReason).
 	VSyncValue = MakeBody(WidgetTree, TEXT("VSyncValue"), FText::GetEmpty());
+	VSyncValue->SetVisibility(ESlateVisibility::Collapsed);
 	AddVertical(SettingsRows, VSyncValue);
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("FrameRateLimit"),
 		NSLOCTEXT("MattekarSettings", "FrameRateLimit", "Frame Rate Limit"),
@@ -330,12 +330,12 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 	AddVideoMemoryRow();
 	AddEnvironmentQualityRows();
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("AutoExposure"),
-		NSLOCTEXT("MattekarSettings", "AutoExposure", "Auto exposure"),
+		NSLOCTEXT("MattekarSettings", "AutoExposure", "Auto Exposure"),
 		NSLOCTEXT("MattekarSettings", "AutoExposureDescription",
 			"Gradually adjusts brightness as you move between light and dark areas."),
 		AutoExposureCheckBox), FMargin(0.0f, 6.0f));
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("DepthOfField"),
-		NSLOCTEXT("MattekarSettings", "DepthOfField", "Depth of field"),
+		NSLOCTEXT("MattekarSettings", "DepthOfField", "Depth of Field"),
 		NSLOCTEXT("MattekarSettings", "DepthOfFieldDescription",
 			"Softens the far distance behind your character, and the background in cinematic views."),
 		DepthOfFieldCheckBox), FMargin(0.0f, 6.0f));
@@ -366,7 +366,7 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 			"Moody keeps dungeons dark and atmospheric. Bright makes dungeons easier to see without changing the outdoors.")),
 		FMargin(0.0f, 6.0f));
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("AdvancedQualityTitle"),
-		NSLOCTEXT("MattekarSettings", "AdvancedQualityTitle", "ADVANCED QUALITY"));
+		NSLOCTEXT("MattekarSettings", "AdvancedQualityTitle", "Advanced Quality"));
 	for (const AcGraphicsQualityCopy::FRow& Quality : AcGraphicsQualityCopy::Rows())
 	{
 		AddVertical(SettingsRows, MakeChoiceRow(
@@ -376,7 +376,7 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 
 void UAcSettingsWidget::RebuildControlsRows()
 {
-	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "ControlsTitle", "CONTROLS"));
+	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "ControlsTitle", "Controls"));
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("LookHorizontal"),
 		NSLOCTEXT("MattekarSettings", "HorizontalLook", "Horizontal Look Sensitivity"),
 		NSLOCTEXT("MattekarSettings", "HorizontalLookDescription", "Machine-local horizontal camera multiplier."),
@@ -391,12 +391,10 @@ void UAcSettingsWidget::RebuildControlsRows()
 		NSLOCTEXT("MattekarSettings", "InvertVertical", "Invert Vertical Look"),
 		NSLOCTEXT("MattekarSettings", "InvertVerticalDescription", "Reverses vertical camera motion on this machine."),
 		InvertVerticalCheckBox), FMargin(0.0f, 6.0f));
-	InvertVerticalValue = MakeBody(WidgetTree, TEXT("InvertVerticalLookValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, InvertVerticalValue);
 	AddDefaultCameraDistanceRows();
 	AddVertical(SettingsRows, AcTextStyle::MakeText(WidgetTree,
 		TEXT("BindingsHeading"),
-		NSLOCTEXT("MattekarSettings", "BindingsTitle", "ACTION BINDINGS"),
+		NSLOCTEXT("MattekarSettings", "BindingsTitle", "Action Bindings"),
 		EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Settings),
 		FMargin(0.0f, 14.0f, 0.0f, 3.0f));
 	// Where bindings are stored, and whether the bridge has produced a client frame
@@ -493,35 +491,35 @@ void UAcSettingsWidget::AddBindingCategoryHeading(EAcInputCategory Category)
 	switch (Category)
 	{
 	case EAcInputCategory::Movement:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsMovementHeading", "MOVEMENT");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsMovementHeading", "Movement");
 		break;
 	case EAcInputCategory::Interaction:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsInteractionHeading", "INTERACTION");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsInteractionHeading", "Interaction");
 		break;
 	case EAcInputCategory::Selection:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsSelectionHeading", "SELECTION");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsSelectionHeading", "Selection");
 		break;
 	case EAcInputCategory::Emotes:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsEmotesHeading", "EMOTES");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsEmotesHeading", "Emotes");
 		break;
 	case EAcInputCategory::Camera:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsCameraHeading", "CAMERA");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsCameraHeading", "Camera");
 		break;
 	case EAcInputCategory::Interface:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsInterfaceHeading", "INTERFACE");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsInterfaceHeading", "Interface");
 		break;
 	case EAcInputCategory::Combat:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsCombatHeading", "COMBAT");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsCombatHeading", "Combat");
 		Note = NSLOCTEXT("MattekarSettings", "BindingsCombatNote",
 			"The attack and power keys work in melee and missile mode, where they take the place of any other binding on the same key.");
 		break;
 	case EAcInputCategory::ItemShortcuts:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsItemShortcutsHeading", "ITEM SHORTCUTS");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsItemShortcutsHeading", "Item Shortcuts");
 		Note = NSLOCTEXT("MattekarSettings", "BindingsItemShortcutsNote",
 			"In magic mode, 1 to 9 cast from the spell bar instead; Ctrl+1 to Ctrl+9 still use the shortcuts.");
 		break;
 	case EAcInputCategory::Magic:
-		Title = NSLOCTEXT("MattekarSettings", "BindingsMagicHeading", "MAGIC");
+		Title = NSLOCTEXT("MattekarSettings", "BindingsMagicHeading", "Magic");
 		Note = NSLOCTEXT("MattekarSettings", "BindingsMagicNote",
 			"These keys work in magic mode, where they take the place of any other binding on the same key.");
 		break;
@@ -539,10 +537,10 @@ void UAcSettingsWidget::AddBindingCategoryHeading(EAcInputCategory Category)
 
 void UAcSettingsWidget::RebuildInterfaceRows()
 {
-	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "InterfaceTitle", "INTERFACE"));
+	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "InterfaceTitle", "Interface"));
 	// #2534 (review 28): the rows in sections under plain headings, as Graphics' ADVANCED QUALITY.
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("InterfaceGeneralHeading"),
-		NSLOCTEXT("MattekarSettings", "InterfaceGeneralHeading", "GENERAL"));
+		NSLOCTEXT("MattekarSettings", "InterfaceGeneralHeading", "General"));
 	// #7636: the interface theme, chosen in the theme picker (AcSettingsWidgetThemePicker.cpp).
 	AddThemeRows();
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("UiScale"),
@@ -566,6 +564,9 @@ void UAcSettingsWidget::RebuildInterfaceRows()
 	AddExamineSpellDescriptionsRow();
 	// ADR 0058: dungeon maps reveal as you explore unless this is on.
 	AddDungeonMapRevealAllRow();
+	AddRotateCompassRow();
+	AddCompassTerrainRows();
+	AddEnableFindTargetRow();
 	// Off by default: contextual windows move freely; on, they dock to the Inventory (ADR 0046 P3).
 	AddWindowDockingRow();
 	// #8672: on by default, opening a corpse or chest opens the Inventory beside the loot window.
@@ -574,11 +575,11 @@ void UAcSettingsWidget::RebuildInterfaceRows()
 	AddLowHealthWarningRows();
 	// #2340: who gets a nameplate, when it shows and how far.
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("NameplatesHeading"),
-		NSLOCTEXT("MattekarSettings", "NameplatesHeading", "NAMEPLATES"));
+		NSLOCTEXT("MattekarSettings", "NameplatesHeading", "Nameplates"));
 	AddNameplateRows();
 	// #2341 S2: which floating combat numbers show, and whether misses do.
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("CombatTextHeading"),
-		NSLOCTEXT("MattekarSettings", "CombatTextHeading", "COMBAT TEXT"));
+		NSLOCTEXT("MattekarSettings", "CombatTextHeading", "Combat Text"));
 	AddVertical(SettingsRows, MakeChoiceRow(TEXT("FloatingCombatText"), TEXT("FloatingCombatText"),
 		NSLOCTEXT("MattekarSettings", "FloatingCombatText", "Floating Combat Text"),
 		NSLOCTEXT("MattekarSettings", "FloatingCombatTextDescription",
@@ -589,8 +590,6 @@ void UAcSettingsWidget::RebuildInterfaceRows()
 		NSLOCTEXT("MattekarSettings", "FloatingCombatTextMissesDescription",
 			"Shows Evaded and Resisted over you and your target when an attack misses."),
 		FloatingCombatTextMissesCheckBox), FMargin(0.0f, 8.0f));
-	FloatingCombatTextMissesValue = MakeBody(WidgetTree, TEXT("FloatingCombatTextMissesValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, FloatingCombatTextMissesValue);
 	// #2409: hide your evades, the hits on you for nothing and your resists; #7374: the same over your target.
 	AddFloatingCombatTextFilterRows();
 	// ADR 0046 P5-4: Edit HUD, Reset HUD Layout and the other layout profile actions (AcSettingsWidgetLayoutProfile.cpp).
@@ -601,22 +600,17 @@ void UAcSettingsWidget::RebuildInterfaceRows()
 
 void UAcSettingsWidget::RebuildAccessibilityRows()
 {
-	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "AccessibilityTitle", "ACCESSIBILITY"));
+	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "AccessibilityTitle", "Accessibility"));
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("ReduceLightningFlashes"),
 		NSLOCTEXT("MattekarSettings", "ReduceLightning", "Reduce Lightning Flashes"),
 		NSLOCTEXT("MattekarSettings", "ReduceLightningDescription", "Shortens and dims Mattekar lightning flashes."),
 		ReduceFlashesCheckBox), FMargin(0.0f, 8.0f));
-	ReduceFlashesValue = MakeBody(WidgetTree, TEXT("ReduceFlashesValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, ReduceFlashesValue);
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("ReduceEnvironmentalMotion"),
 		NSLOCTEXT("MattekarSettings", "ReduceEnvironmentalMotion",
 			"Reduce Environmental Motion"),
 		NSLOCTEXT("MattekarSettings", "ReduceEnvironmentalMotionDescription",
 			"Reduces looping environmental movement without changing rendition choices."),
 		ReduceEnvironmentalMotionCheckBox), FMargin(0.0f, 8.0f));
-	ReduceEnvironmentalMotionValue = MakeBody(
-		WidgetTree, TEXT("ReduceEnvironmentalMotionValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, ReduceEnvironmentalMotionValue);
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("TextScale"),
 		NSLOCTEXT("MattekarSettings", "TextScale", "Text Scale"),
 		NSLOCTEXT("MattekarSettings", "TextScaleDescription", "Scales Mattekar text while preserving responsive layout."),
@@ -630,38 +624,27 @@ void UAcSettingsWidget::RebuildAccessibilityRows()
 		NSLOCTEXT("MattekarSettings", "HighContrast", "High-Contrast UI"),
 		NSLOCTEXT("MattekarSettings", "HighContrastDescription", "Uses brighter text, focus, and framing contrast."),
 		HighContrastCheckBox), FMargin(0.0f, 8.0f));
-	HighContrastValue = MakeBody(WidgetTree, TEXT("HighContrastValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, HighContrastValue);
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("MonoDownmix"),
 		NSLOCTEXT("MattekarSettings", "MonoDownmix", "Mono Audio"),
 		NSLOCTEXT("MattekarSettings", "MonoDownmixDescription",
 			"Folds every Mattekar audio bus to mono while preserving output on all speakers."),
 		MonoDownmixCheckBox), FMargin(0.0f, 8.0f));
-	MonoDownmixValue = MakeBody(WidgetTree, TEXT("MonoDownmixValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, MonoDownmixValue);
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("ReducedDynamics"),
 		NSLOCTEXT("MattekarSettings", "ReducedDynamics", "Reduced Audio Dynamics"),
 		NSLOCTEXT("MattekarSettings", "ReducedDynamicsDescription",
 			"Narrows the level difference between quiet cues and loud peaks on every bus."),
 		ReducedDynamicsCheckBox), FMargin(0.0f, 8.0f));
-	ReducedDynamicsValue = MakeBody(
-		WidgetTree, TEXT("ReducedDynamicsValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, ReducedDynamicsValue);
 	// #8413: terrain highlights (UAcTerrainHighlightDomain); the Toggle Terrain Highlights key hides and shows them.
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("HighlightUnclimbableSlopes"),
 		NSLOCTEXT("MattekarSettings", "HighlightSlopes", "Highlight Unclimbable Slopes"),
 		NSLOCTEXT("MattekarSettings", "HighlightSlopesDescription",
 			"Tints ground too steep to climb in red, in both views."),
 		HighlightSlopesCheckBox), FMargin(0.0f, 8.0f));
-	HighlightSlopesValue = MakeBody(WidgetTree, TEXT("HighlightSlopesValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, HighlightSlopesValue);
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("HighlightImpassableWater"),
 		NSLOCTEXT("MattekarSettings", "HighlightWater", "Highlight Impassable Water"),
 		NSLOCTEXT("MattekarSettings", "HighlightWaterDescription",
 			"Tints open water too deep to cross in magenta, in both views."),
 		HighlightWaterCheckBox), FMargin(0.0f, 8.0f));
-	HighlightWaterValue = MakeBody(WidgetTree, TEXT("HighlightWaterValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, HighlightWaterValue);
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("TerrainHighlightDistance"),
 		NSLOCTEXT("MattekarSettings", "TerrainHighlightDistance", "Terrain Highlight Distance"),
 		NSLOCTEXT("MattekarSettings", "TerrainHighlightDistanceDescription",
@@ -673,14 +656,14 @@ void UAcSettingsWidget::RebuildAccessibilityRows()
 
 void UAcSettingsWidget::RebuildAudioRows()
 {
-	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "AudioTitle", "AUDIO"));
+	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "AudioTitle", "Audio"));
 	AddVertical(SettingsRows, MakeBody(WidgetTree, TEXT("OriginalViewAudioNotice"),
 		NSLOCTEXT("MattekarSettings", "OriginalViewAudioNotice",
 			"Original View plays the original game's sounds. Only Master Volume applies there."),
 		true), FMargin(0.0f, 4.0f, 0.0f, 12.0f));
 	// #2534: the volumes, then how the mix is played. #2811: Master scales every bus below it.
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("AudioVolumeHeading"),
-		NSLOCTEXT("MattekarSettings", "AudioVolumeHeading", "VOLUME"));
+		NSLOCTEXT("MattekarSettings", "AudioVolumeHeading", "Volume"));
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("EffectsVolume"),
 		NSLOCTEXT("MattekarSettings", "MasterVolume", "Master Volume"),
 		NSLOCTEXT("MattekarSettings", "MasterVolumeDescription", "All game sound, music included."),
@@ -706,7 +689,7 @@ void UAcSettingsWidget::RebuildAudioRows()
 		NSLOCTEXT("MattekarSettings", "MusicVolumeDescription", "The adaptive score."),
 		MusicVolumeSlider, MusicVolumeValue, 0.0f, 1.0f, 0.01f), FMargin(0.0f, 8.0f));
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("AudioPlaybackHeading"),
-		NSLOCTEXT("MattekarSettings", "AudioPlaybackHeading", "PLAYBACK"));
+		NSLOCTEXT("MattekarSettings", "AudioPlaybackHeading", "Playback"));
 	AddVertical(SettingsRows, MakeChoiceRow(TEXT("AudioFidelity"), TEXT("AudioFidelity"),
 		NSLOCTEXT("MattekarSettings", "AudioFidelity", "Audio Fidelity"),
 		NSLOCTEXT("MattekarSettings", "AudioFidelityDescription",
@@ -717,20 +700,20 @@ void UAcSettingsWidget::RebuildAudioRows()
 		NSLOCTEXT("MattekarSettings", "Headphones3DDescription",
 			"3D sound for headphones, including behind and above you. Modern only; leave off for speakers."),
 		Headphones3DCheckBox), FMargin(0.0f, 8.0f));
+	// Only while Faithful holds the box off: why (SetToggleDisabledReason).
 	Headphones3DValue = MakeBody(WidgetTree, TEXT("Headphones3DValue"), FText::GetEmpty());
+	Headphones3DValue->SetVisibility(ESlateVisibility::Collapsed);
 	AddVertical(SettingsRows, Headphones3DValue);
 	AddVertical(SettingsRows, MakeToggleRow(TEXT("NormalizeEffects"),
 		NSLOCTEXT("MattekarSettings", "NormalizeEffects", "Even Out Loud Sounds"),
 		NSLOCTEXT("MattekarSettings", "NormalizeEffectsDescription",
 			"Turns down the original game's loudest sound effects so they sit with the rest. Original View keeps them as they were."),
 		NormalizeEffectsCheckBox), FMargin(0.0f, 8.0f));
-	NormalizeEffectsValue = MakeBody(WidgetTree, TEXT("NormalizeEffectsValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, NormalizeEffectsValue);
 }
 
 void UAcSettingsWidget::RebuildGameplayRows()
 {
-	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "GameplayTitle", "GAMEPLAY"));
+	SettingsTitle->SetText(NSLOCTEXT("MattekarSettings", "GameplayTitle", "Gameplay"));
 	UAcSettingsModel* Model = SettingsSubsystem != nullptr
 		? SettingsSubsystem->GetSettingsModel() : nullptr;
 	if (Model == nullptr || !Model->IsGameplayAvailable())
@@ -778,12 +761,6 @@ void UAcSettingsWidget::AddGameplayOptionRow(const FAcPlayerOptionDefinition& De
 		FName(*SafeId), Definition.DisplayName,
 		Definition.Description, CheckBox), FMargin(0.0f, 8.0f));
 	GameplayCheckBoxes.Add(Definition.Id, CheckBox);
-	TObjectPtr<UTextBlock> ValueLabel = MakeBody(
-		WidgetTree,
-		FName(*(SafeId + TEXT("_Value"))),
-		FText::GetEmpty());
-	GameplayValueLabels.Add(Definition.Id, ValueLabel);
-	AddVertical(SettingsRows, ValueLabel);
 	CheckBox->OnCheckStateChanged.AddUniqueDynamic(
 		this, &UAcSettingsWidget::HandleGameplayOptionChanged);
 }
@@ -866,6 +843,43 @@ void UAcSettingsWidget::SetRowValue(
 		: Value);
 }
 
+/**
+ * A toggle row's marker: the same accent " *" a changed value carries, beside the box instead of under it. The box's
+ * own accessible text says the state and the change in words, so the marker is screen-only.
+ */
+void UAcSettingsWidget::SetToggleChanged(UAcUiCheckBox* CheckBox, bool bChanged)
+{
+	if (!CheckBox)
+	{
+		return;
+	}
+	const TObjectPtr<UTextBlock>* Found = ToggleChangedMarks.Find(CheckBox);
+	UTextBlock* Mark = Found ? Found->Get() : nullptr;
+	if (!Mark)
+	{
+		return;
+	}
+	const FText Marker = AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed);
+	Mark->SetText(Marker);
+	Mark->SetColorAndOpacity(FSlateColor(AcTextStyle::Accent()));
+	Mark->SetVisibility(Marker.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+}
+
+void UAcSettingsWidget::SetToggleDisabledReason(UTextBlock* Reason, bool bDisabled, const FText& Text)
+{
+	if (!Reason)
+	{
+		return;
+	}
+	Reason->SetVisibility(bDisabled ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	if (bDisabled)
+	{
+		Reason->SetText(Text);
+		Reason->SetColorAndOpacity(FSlateColor(AcTextStyle::TextMuted()));
+		SetSettingsAccessibleText(Reason, Text);
+	}
+}
+
 void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 {
 	const auto ChangedText = [this](bool bChanged)
@@ -904,6 +918,9 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	RefreshSeasonRows(Draft, Committed);
 	if (AutoExposureCheckBox) { AutoExposureCheckBox->SetIsChecked(Draft.bAutoExposureEnabled); }
 	if (DepthOfFieldCheckBox) { DepthOfFieldCheckBox->SetIsChecked(Draft.bDepthOfFieldEnabled); }
+	SetToggleChanged(SurfaceDetailCheckBox, Draft.bSurfaceDetailEnabled != Committed.bSurfaceDetailEnabled);
+	SetToggleChanged(AutoExposureCheckBox, Draft.bAutoExposureEnabled != Committed.bAutoExposureEnabled);
+	SetToggleChanged(DepthOfFieldCheckBox, Draft.bDepthOfFieldEnabled != Committed.bDepthOfFieldEnabled);
 	if (BrightnessSlider) { BrightnessSlider->SetValue(Draft.BrightnessEV); }
 	if (FrameRateSlider) { FrameRateSlider->SetValue(DraftEngine.FrameRateLimit); }
 	if (BackgroundFrameRateSlider) { BackgroundFrameRateSlider->SetValue(DraftEngine.BackgroundFrameRateLimit); }
@@ -950,15 +967,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 				Definition.DisplayName, OnOffText(bDraftValue),
 				ChangedText(bDraftValue != bCommittedValue),
 				OnOffText(bDefaultValue), Definition.Description));
-		}
-		if (TObjectPtr<UTextBlock>* ValueLabel =
-			GameplayValueLabels.Find(Definition.Id))
-		{
-			(*ValueLabel)->SetText(FText::Format(
-				NSLOCTEXT("MattekarSettings", "GameplayValueDefault",
-					"{0}{1} | Default: {2}"),
-				OnOffText(bDraftValue), ChangedText(bDraftValue != bCommittedValue),
-				OnOffText(bDefaultValue)));
+			SetToggleChanged(*CheckBox, bDraftValue != bCommittedValue);
 		}
 	}
 	FNumberFormattingOptions WholeNumberFormat;
@@ -984,38 +993,26 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 		!FMath::IsNearlyEqual(Draft.InterfaceVolume, Committed.InterfaceVolume));
 	SetRowValue(MusicVolumeValue, PercentText(Draft.MusicVolume * 100.0f),
 		!FMath::IsNearlyEqual(Draft.MusicVolume, Committed.MusicVolume));
-	SetRowValue(ReduceFlashesValue, OnOffText(Draft.bReduceLightningFlashes),
-		Draft.bReduceLightningFlashes != Committed.bReduceLightningFlashes);
-	SetRowValue(FloatingCombatTextMissesValue, OnOffText(Draft.bFloatingCombatTextMisses),
+	SetToggleChanged(ReduceFlashesCheckBox, Draft.bReduceLightningFlashes != Committed.bReduceLightningFlashes);
+	SetToggleChanged(FloatingCombatTextMissesCheckBox,
 		Draft.bFloatingCombatTextMisses != Committed.bFloatingCombatTextMisses);
-	SetRowValue(ReduceEnvironmentalMotionValue,
-		OnOffText(Draft.bReduceEnvironmentalMotion),
+	SetToggleChanged(ReduceEnvironmentalMotionCheckBox,
 		Draft.bReduceEnvironmentalMotion != Committed.bReduceEnvironmentalMotion);
-	SetRowValue(HighContrastValue, OnOffText(Draft.bHighContrastUi),
-		Draft.bHighContrastUi != Committed.bHighContrastUi);
+	SetToggleChanged(HighContrastCheckBox, Draft.bHighContrastUi != Committed.bHighContrastUi);
 	RefreshThemeRows(Draft, Committed);
 	// Headphones (3D audio) is a Modern-only option: Faithful keeps the retail dry pan, so the toggle is
 	// held disabled there (the stored choice is untouched and returns with Modern), like VSync under FG.
 	const bool bHeadphonesUnavailable = Draft.AudioFidelity != EAcAudioFidelity::Modern;
 	if (Headphones3DCheckBox) { Headphones3DCheckBox->SetIsEnabled(!bHeadphonesUnavailable); }
-	SetRowValue(Headphones3DValue, bHeadphonesUnavailable
-		? NSLOCTEXT("MattekarSettings", "Headphones3DFaithful", "Off (Modern fidelity only)")
-		: OnOffText(Draft.bHeadphones3D),
-		Draft.bHeadphones3D != Committed.bHeadphones3D);
-	if (Headphones3DValue && bHeadphonesUnavailable)
-	{
-		Headphones3DValue->SetColorAndOpacity(FSlateColor(AcTextStyle::TextMuted()));
-	}
-	SetRowValue(NormalizeEffectsValue, OnOffText(Draft.bNormalizeEffects),
-		Draft.bNormalizeEffects != Committed.bNormalizeEffects);
-	SetRowValue(MonoDownmixValue, OnOffText(Draft.bMonoDownmix),
-		Draft.bMonoDownmix != Committed.bMonoDownmix);
-	SetRowValue(ReducedDynamicsValue, OnOffText(Draft.bReducedDynamics),
-		Draft.bReducedDynamics != Committed.bReducedDynamics);
-	SetRowValue(HighlightSlopesValue, OnOffText(Draft.bHighlightUnclimbableSlopes),
+	SetToggleDisabledReason(Headphones3DValue, bHeadphonesUnavailable,
+		NSLOCTEXT("MattekarSettings", "Headphones3DFaithful", "Off (Modern fidelity only)"));
+	SetToggleChanged(Headphones3DCheckBox, Draft.bHeadphones3D != Committed.bHeadphones3D);
+	SetToggleChanged(NormalizeEffectsCheckBox, Draft.bNormalizeEffects != Committed.bNormalizeEffects);
+	SetToggleChanged(MonoDownmixCheckBox, Draft.bMonoDownmix != Committed.bMonoDownmix);
+	SetToggleChanged(ReducedDynamicsCheckBox, Draft.bReducedDynamics != Committed.bReducedDynamics);
+	SetToggleChanged(HighlightSlopesCheckBox,
 		Draft.bHighlightUnclimbableSlopes != Committed.bHighlightUnclimbableSlopes);
-	SetRowValue(HighlightWaterValue, OnOffText(Draft.bHighlightImpassableWater),
-		Draft.bHighlightImpassableWater != Committed.bHighlightImpassableWater);
+	SetToggleChanged(HighlightWaterCheckBox, Draft.bHighlightImpassableWater != Committed.bHighlightImpassableWater);
 	SetRowValue(TerrainHighlightDistanceValue, FText::Format(
 		NSLOCTEXT("MattekarSettings", "TerrainHighlightDistanceValue", "{0} m"),
 		FText::AsNumber(Draft.TerrainHighlightDistance, &WholeNumberFormat)),
@@ -1051,8 +1048,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 		FText::AsNumber(Draft.LookVerticalSensitivity, &DecimalFormat),
 		!FMath::IsNearlyEqual(Draft.LookVerticalSensitivity,
 			Committed.LookVerticalSensitivity));
-	SetRowValue(InvertVerticalValue, OnOffText(Draft.bInvertVerticalLook),
-		Draft.bInvertVerticalLook != Committed.bInvertVerticalLook);
+	SetToggleChanged(InvertVerticalCheckBox, Draft.bInvertVerticalLook != Committed.bInvertVerticalLook);
 	// #2509: Controls' rows are kept while another page shows; they are refreshed when Controls shows again.
 	// Walking them took 65 ms in the editor. Once per mouse move, a drag of the look sensitivities on this page lagged
 	// badly, and no setting but a binding changes what they show.

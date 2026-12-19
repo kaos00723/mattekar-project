@@ -4,6 +4,7 @@
 
 #include "AcAssetLibrary.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "Util/AcFrameMath.h"
 
@@ -70,7 +71,7 @@ bool FAcSharedStaticWeatherTest::RunTest(const FString&)
 	Coverage.RoofBaseM = 237.0f;
 	Coverage.bHasHeight = true;
 	Streamer->BakedTerrain->WorldCoverageV3.Add(Word, Coverage);
-	Streamer->CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
+	Streamer->State().CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
 	Streamer->BakedTerrain->bCoverageWorldValid = true;
 
 	// An outdoor landblock object as AdvanceSceneObjects places it: wrapped, then snow-bound.

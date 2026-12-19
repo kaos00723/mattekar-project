@@ -294,6 +294,8 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 			SegmentStyle.SetHovered(None);
 			SegmentStyle.SetPressed(None);
 			SegmentStyle.SetDisabled(None);
+			// The compact padding; the row adds the skin's button side room while the strip fits
+			// (SkinSegmentSpareWidth).
 			const FMargin SkinSegmentPadding(AcUiKitMetrics::TabCompactPaddingX, 0.0f);
 			SegmentStyle.SetNormalPadding(SkinSegmentPadding);
 			SegmentStyle.SetPressedPadding(SkinSegmentPadding);
@@ -370,8 +372,7 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 	FButtonStyle TabStyle = MakeAcUiTabButtonStyle(bSelected, bFilledOpenTab);
 	// #8689: an interface skin's tab pictures draw the plate (SAcUiTabButton), so the style's stays clear.
 	const bool bSkinTab = AcUiSkinTab::IsShown(GAcUiSkinTabFamily);
-	const float ThemeTabHeight = Surface != AcTextStyle::EAcTextSurface::Shell
-		? AcUiTheme::Get().Refs.Size.TabHeight : 0.0f;
+	const float ThemeTabHeight = bSkinTab ? AcUiTheme::Get().Refs.Size.TabHeight : 0.0f;
 	if (bSkinTab)
 	{
 		const FSlateBrush None = AcUiKitSkin::MakeNoDrawBrush();
@@ -379,19 +380,17 @@ void UAcUiKitButton::ApplyTabTheme(bool bSelected, EAcUiTabStripStyle StripStyle
 		TabStyle.SetHovered(None);
 		TabStyle.SetPressed(None);
 		TabStyle.SetDisabled(None);
+		// #8689: symmetric vertical padding centres capitals against the tab interior and keeps descenders
+		// clear of tab_line at every surface and text scale; horizontal padding clears the frame's side bevels.
+		const FMargin SkinTabPadding(AcUiKitMetrics::SkinTabCompactPaddingX, AcUiKitMetrics::SkinTabPaddingY,
+			AcUiKitMetrics::SkinTabCompactPaddingX, AcUiKitMetrics::SkinTabPaddingY);
+		TabStyle.SetNormalPadding(SkinTabPadding);
+		TabStyle.SetPressedPadding(SkinTabPadding);
 	}
 	if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(GetContentSlot()))
 	{
 		// #8689: clear UButtonSlot's default (4, 2) padding when skin-drawn so capitals centre against the full tab.
 		ContentSlot->SetPadding(bSkinTab ? FMargin(0.0f) : FMargin(4.0f, 2.0f));
-	}
-	if (ThemeTabHeight > 0.0f)
-	{
-		// #8689: symmetric vertical padding centres capitals against the full tab height; CapHeightOffsetY handles
-		// Quattrocento's 0.66 em cap-height bias without any upward rule offset.
-		const FMargin SkinTabPadding(AcUiKitMetrics::TabCompactPaddingX, 0.0f, AcUiKitMetrics::TabCompactPaddingX, 0.0f);
-		TabStyle.SetNormalPadding(SkinTabPadding);
-		TabStyle.SetPressedPadding(SkinTabPadding);
 	}
 	// Retail's tab art, or the skin's, marks the open tab itself: no rule under it.
 	const bool bRetailTab = bSkinTab || AcUiClassicArt::FindTab(bSelected) != nullptr;
@@ -1139,14 +1138,32 @@ void UAcUiTabStrip::ApplyTheme()
 	// under a title keep a little room above them so their tops do not run into it.
 	const FSlateBrush* TabRule = bSegmented ? nullptr : AcUiClassicArt::FindTabRule();
 	// #8689: an interface skin's tabs stand on its tab line, open under the selected one, as ACUI's do.
-	const AcUiSkin::FPiece* SkinLine = !bSegmented && AcUiSkinTab::IsShown(GAcUiSkinTabFamily)
-		? AcUiSkin::Find(GAcUiSkinTabLine) : nullptr;
+	const bool bSkinTab = !bSegmented && AcUiSkinTab::IsShown(GAcUiSkinTabFamily);
+	const AcUiSkin::FPiece* SkinLine = bSkinTab ? AcUiSkin::Find(GAcUiSkinTabLine) : nullptr;
 	if (MyTabRow.IsValid())
 	{
 		if (bSegmented)
 		{
 			const float SegmentGap = bSkinSegment ? 2.0f : 0.0f;
-			MyTabRow->SetSpacing(SegmentGap, SegmentGap, 0.0f);
+			// #8689: a skinned segment's label keeps the skin's button side padding (gvbz standards/05_controls.md
+			// "Buttons": a button_*_low is the same button with a thinner frame) while the strip fits, and falls back
+			// to the compact padding its buttons carry in a host too narrow for it.
+			const float ThemePadX = AcUiTheme::Get().Refs.Size.ButtonPaddingX;
+			const float SkinSegmentSpareWidth = bSkinSegment
+				? 2.0f * FMath::Max(0.0f, ThemePadX - AcUiKitMetrics::TabCompactPaddingX) : 0.0f;
+			MyTabRow->SetSpacing(SegmentGap, SegmentGap, SkinSegmentSpareWidth);
+		}
+		else if (bSkinTab)
+		{
+			// #8689: ACUI page tabs abut with zero horizontal gap so neighbouring frames meet cleanly along tab_line.
+			MyTabRow->SetSpacing(0.0f, 0.0f,
+				2.0f * (AcUiKitMetrics::TabPaddingX - AcUiKitMetrics::SkinTabCompactPaddingX),
+				AcUiKitMetrics::TabCompactSpacing);
+		}
+		else
+		{
+			MyTabRow->SetSpacing(AcUiKitMetrics::TabSpacing, AcUiKitMetrics::TabCompactSpacing,
+				2.0f * (AcUiKitMetrics::TabPaddingX - AcUiKitMetrics::TabCompactPaddingX));
 		}
 		MyTabRow->SetBaseline(TabRule, GetSelectedIndex(), SkinLine);
 	}

@@ -33,7 +33,7 @@ void UAcSettingsWidget::BuildCreditsPage(UVerticalBox* Main)
 	{
 		PanelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	const FText CreditsTitleCanonical = NSLOCTEXT("MattekarSettings", "CreditsTitle", "CREDITS");
+	const FText CreditsTitleCanonical = NSLOCTEXT("MattekarSettings", "CreditsTitle", "Credits");
 	CreditsTitle = AcTextStyle::MakeText(
 		WidgetTree, TEXT("CreditsTitle"), CreditsTitleCanonical,
 		EAcTextRole::Title, AcTextStyle::EAcTextSurface::Settings);

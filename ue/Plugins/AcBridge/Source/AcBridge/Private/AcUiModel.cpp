@@ -146,16 +146,21 @@ static void AcCopyRadarFrame(const AcRadarFrame& Source, FAcUiRadarState& Out)
 	Out.CoordinateEastWest = Source.coordinate_east_west;
 	Out.CoordinateNorthSouth = Source.coordinate_north_south;
 	const uint32 ContactCount = FMath::Min(Source.contact_count, AC_BRIDGE_MAX_RADAR_CONTACTS);
-	Out.Contacts.SetNum(static_cast<int32>(ContactCount));
+	Out.Contacts.Reset(static_cast<int32>(ContactCount));
+	Out.CompassContacts.Reset();
+	// #8743: what lies past the game's strict range (retail's (range - 1) clip) is the Compass's alone.
+	const double InRangeSquared = FMath::Square(FMath::Max(0.0, static_cast<double>(Source.range) - 1.0));
 	for (uint32 Index = 0; Index < ContactCount; ++Index)
 	{
 		const AcRadarContact& Contact = Source.contacts[Index];
-		FAcUiRadarContact& UiContact = Out.Contacts[static_cast<int32>(Index)];
+		const FVector Relative(Contact.relative.x, Contact.relative.y, Contact.relative.z);
+		FAcUiRadarContact& UiContact = Relative.SizeSquared2D() < InRangeSquared
+			? Out.Contacts.AddDefaulted_GetRef() : Out.CompassContacts.AddDefaulted_GetRef();
 		UiContact.ObjectIid = static_cast<int64>(Contact.object_id);
 		UiContact.Shape = static_cast<int32>(Contact.shape);
 		UiContact.RadarBehavior = static_cast<int32>(Contact.radar_behavior);
 		UiContact.bSelected = (Contact.flags & AC_RADAR_CONTACT_SELECTED) != 0u;
-		UiContact.Relative = FVector(Contact.relative.x, Contact.relative.y, Contact.relative.z);
+		UiContact.Relative = Relative;
 		UiContact.Color = FLinearColor(Contact.color_rgba[0], Contact.color_rgba[1],
 			Contact.color_rgba[2], Contact.color_rgba[3]);
 		int32 NameBytes = 0;

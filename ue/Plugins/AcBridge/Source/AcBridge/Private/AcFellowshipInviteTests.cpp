@@ -141,7 +141,7 @@ bool FAcFellowshipInviteHudPromptTest::RunTest(const FString& Parameters)
 		Descriptor->Tier == EAcUiTier::Hud && Descriptor->DefaultZone == EAcUiZone::Notifications &&
 		!Prompt.TakesHudLayout());
 	TestEqual(TEXT("its name is a player's word"), AcUiPanels::GetDisplayName(Prompt.GetHudPanelId()).ToString(),
-		FString(TEXT("Fellowship invitation")));
+		FString(TEXT("Fellowship Invitation")));
 
 	Fixture.Snapshot(FString(), FString());
 	TestFalse(TEXT("no invitation, no prompt"), Prompt.IsShowingInvite() || Prompt.IsVisible());

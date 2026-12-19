@@ -90,8 +90,8 @@ void UAcPreWorldScreen::Refresh()
 	{
 		const FText Title = FText::FromString(
 			bCreating
-				? TEXT("Create a character")
-				: TEXT("Choose a character"));
+				? TEXT("Create a Character")
+				: TEXT("Choose a Character"));
 		TitleText->SetText(Title);
 		AcPreWorldScreenPrivate::SetPreWorldAccessibleText(
 			TitleText,
@@ -126,9 +126,9 @@ void UAcPreWorldScreen::Refresh()
 		CreationActions->SetVisibility(
 			bCreating ? ESlateVisibility::Visible :
 				ESlateVisibility::Collapsed);
-		EnterButton->GetParent()->SetVisibility(
+		RosterActions->GetParent()->SetVisibility(
 			bCreating ? ESlateVisibility::Collapsed :
-				ESlateVisibility::Visible);
+				ESlateVisibility::SelfHitTestInvisible);
 		// Every creation-only surface collapses on the way back to the roster;
 		// RefreshCreation is not reached in that direction.
 		if (!bCreating)
@@ -208,7 +208,7 @@ void UAcPreWorldScreen::RefreshRosterStatus(UAcPreWorldModel* Model)
 		}
 		else
 		{
-			Status = TEXT("Select a character, then choose Enter world.");
+			Status = TEXT("Select a character, then choose Enter World.");
 		}
 	}
 	StatusText->SetText(FText::FromString(Status));

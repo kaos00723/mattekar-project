@@ -373,6 +373,7 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthChat(const AcCore::RynthLink::
 {
 	FAcNativeChatCommand Command;
 	Command.Text = RynthLatin1(Action.Text);
+	Command.bFromPlugin = true;
 	if (Action.Type == RynthActionTypes::Tell)
 	{
 		Command.Recipient = RynthLatin1(Action.Name);

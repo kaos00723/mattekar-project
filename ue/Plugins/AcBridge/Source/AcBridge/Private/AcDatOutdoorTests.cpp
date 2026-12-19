@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -14,19 +15,19 @@ bool FAcDatOutdoorTerrainTest::RunTest(const FString& Parameters)
 	constexpr uint32 West = 0x1234;
 	constexpr uint32 East = 0x1334;
 	constexpr int32 Dimension = 9;
-	Streamer->WorldHeightTable.Init(0.0f, 256);
-	Streamer->DatOutdoorHeightTable.Init(0.0f, 256);
-	Streamer->DatOutdoorHeightTable[1] = 23.0f;
-	Streamer->WorldVertexDim = Dimension;
-	Streamer->WorldCellSizeM = 24.0f;
+	Streamer->State().WorldHeightTable.Init(0.0f, 256);
+	Streamer->State().DatOutdoorHeightTable.Init(0.0f, 256);
+	Streamer->State().DatOutdoorHeightTable[1] = 23.0f;
+	Streamer->State().WorldVertexDim = Dimension;
+	Streamer->State().WorldCellSizeM = 24.0f;
 	FAcLandblockTerrain Installed;
 	Installed.Height.Init(0, Dimension * Dimension);
 	Installed.Terrain.Init(0, Dimension * Dimension);
-	Streamer->WorldTerrain.Add(West, Installed);
-	Streamer->WorldHeightTable[2] = 12.0f;
+	Streamer->State().WorldTerrain.Add(West, Installed);
+	Streamer->State().WorldHeightTable[2] = 12.0f;
 	Installed.Height.Init(2, Dimension * Dimension);
-	Streamer->WorldTerrain.Add(East, Installed);
-	FAcDatOutdoorBlock& Block = Streamer->DatOutdoorBlocks.Add(East);
+	Streamer->State().WorldTerrain.Add(East, Installed);
+	FAcDatOutdoorBlock& Block = Streamer->State().DatOutdoorBlocks.Add(East);
 	Block.Placements.AddDefaulted_GetRef().ModelId = 0x01000001;
 	float Height = 0.0f;
 	uint8 Type = 0;
@@ -66,7 +67,7 @@ bool FAcDatOutdoorTerrainTest::RunTest(const FString& Parameters)
 	FAcLandblockTerrain Short;
 	Short.Height.Init(0, 3);
 	Short.Terrain.Init(0, 3);
-	Streamer->WorldTerrain.Add(Truncated, Short);
+	Streamer->State().WorldTerrain.Add(Truncated, Short);
 	AddExpectedMessage(TEXT("landblock 0x1434 has terrain"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
 	TestFalse(TEXT("an unreadable grid gives no paving grid"), Streamer->GetTerrainGridPositions(Truncated, PavingGrid));

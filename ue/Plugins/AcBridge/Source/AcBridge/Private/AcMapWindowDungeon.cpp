@@ -219,8 +219,8 @@ void UAcMapWindow::HandleDungeonControl(int32 ZoomSteps)
 FText UAcMapWindow::DungeonFollowLabel() const
 {
 	return DungeonSurface && DungeonSurface->IsFollowingPlayer() && !DungeonSurface->IsShowingChosenLevel()
-		? LOCTEXT("DungeonFollowing", "Following your position")
-		: LOCTEXT("DungeonFollow", "Follow your position");
+		? LOCTEXT("DungeonFollowing", "Following Your Position")
+		: LOCTEXT("DungeonFollow", "Follow Your Position");
 }
 
 void UAcMapWindow::RefreshDungeonView()

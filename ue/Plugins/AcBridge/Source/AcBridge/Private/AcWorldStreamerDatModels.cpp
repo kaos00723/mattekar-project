@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "AcDatMesh.h"
 #include "AcDatStaticModel.h"
@@ -7,7 +8,7 @@
 
 const FAcDatMesh* UAcWorldStreamer::ResolveDatOutdoorMesh(uint32 ModelId)
 {
-	if (const TSharedPtr<FAcDatMesh>* Cached = DatOutdoorMeshes.Find(ModelId))
+	if (const TSharedPtr<FAcDatMesh>* Cached = State().DatOutdoorMeshes.Find(ModelId))
 	{
 		return Cached->Get();
 	}
@@ -16,7 +17,7 @@ const FAcDatMesh* UAcWorldStreamer::ResolveDatOutdoorMesh(uint32 ModelId)
 	{
 		return nullptr;
 	}
-	TSharedPtr<FAcDatMesh>& Cached = DatOutdoorMeshes.Add(ModelId);
+	TSharedPtr<FAcDatMesh>& Cached = State().DatOutdoorMeshes.Add(ModelId);
 	const std::filesystem::path Portal(*(*Directory / TEXT("client_portal.dat")));
 	FAcRuntimeStaticMeshData Geometry;
 	if (AcDatStaticModel::ReadGeometry(Portal, ModelId, Geometry))
@@ -33,17 +34,17 @@ const FAcDatMesh* UAcWorldStreamer::ResolveDatOutdoorMesh(uint32 ModelId)
 
 void UAcWorldStreamer::InvalidateDatOutdoorMeshes()
 {
-	if (DatOutdoorMeshes.IsEmpty())
+	if (State().DatOutdoorMeshes.IsEmpty())
 	{
 		return;
 	}
-	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : DatOutdoorBlocks)
+	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : State().DatOutdoorBlocks)
 	{
 		if (Block.Value.Placements.ContainsByPredicate([this](const FAcScenePlacement& Placement)
-			{ return DatOutdoorMeshes.Contains(Placement.ModelId); }))
+			{ return State().DatOutdoorMeshes.Contains(Placement.ModelId); }))
 		{
 			RetireDatOutdoorPlacements(Block.Key);
 		}
 	}
-	DatOutdoorMeshes.Reset();
+	State().DatOutdoorMeshes.Reset();
 }

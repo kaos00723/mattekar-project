@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -41,8 +42,8 @@ def require_slot_key(key: str) -> str:
 def file_stamps(paths) -> dict[str, dict[str, int | str]]:
     stamps = {}
     for path in paths:
-        stat = path.stat()
-        stamps[path.name] = {"bytes": stat.st_size, "mtime_ns": str(stat.st_mtime_ns)}
+        status = path.stat()
+        stamps[path.name] = {"bytes": status.st_size, "mtime_ns": str(status.st_mtime_ns)}
     return stamps
 
 
@@ -103,7 +104,12 @@ def register_slot(local_root: Path, source: dict, *, make_default: bool,
 
 
 def _reject_redirect(path: Path) -> None:
-    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+    # lstat, not Path.is_junction (3.12+; #8692): any reparse point is a redirect.
+    try:
+        status = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    if stat.S_ISLNK(status.st_mode) or getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError(f"DAT source cache contains a redirected path: {path}")
 
 

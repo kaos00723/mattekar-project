@@ -38,7 +38,7 @@ namespace AcUiKitDeferredRebuildTests
 			Root = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("KitTestRebuildRoot"));
 			Tree->RootWidget = Root;
 			Button = Tree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("KitTestPooledButton"));
-			Button->SetLabel(FText::FromString(TEXT("Open to public")));
+			Button->SetLabel(FText::FromString(TEXT("Open to Public")));
 			Root->AddChildToVerticalBox(Button);
 			Window = MakeUnique<AcUiPointerTests::FUiPointerTestWindow>(AcUiPointerTests::MakeUiPointerTestContent(
 				SNew(SBox).WidthOverride(200.0f).HeightOverride(40.0f)[Root->TakeWidget()]), FIntPoint(400, 300));
@@ -126,11 +126,11 @@ bool FAcUiKitDeferredRebuildOwnClickTest::RunTest(const FString& Parameters)
 		FPooledButton Pooled;
 		Pooled.Button->OnPayloadClicked().AddLambda([&Pooled](UAcUiButton&, const FAcUiPayload&)
 		{
-			Pooled.Rebuild(TEXT("Close to public"));
+			Pooled.Rebuild(TEXT("Close to Public"));
 		});
 		TestTrue(TEXT("the click reaches the button"), Pooled.Click());
 		TestEqual(TEXT("rebuilt inside its own click, the button keeps painting the old label (#1928)"),
-			Pooled.PaintedLabel(), FString(TEXT("Open to public")));
+			Pooled.PaintedLabel(), FString(TEXT("Open to Public")));
 	}
 
 	FPooledButton Pooled;
@@ -144,7 +144,7 @@ bool FAcUiKitDeferredRebuildOwnClickTest::RunTest(const FString& Parameters)
 			return;
 		}
 		++Rebuilds;
-		Pooled.Rebuild(TEXT("Close to public"));
+		Pooled.Rebuild(TEXT("Close to Public"));
 	};
 	Pooled.Button->OnPayloadClicked().AddLambda([&RebuildContent](UAcUiButton&, const FAcUiPayload&)
 	{
@@ -157,7 +157,7 @@ bool FAcUiKitDeferredRebuildOwnClickTest::RunTest(const FString& Parameters)
 	FTSTicker::GetCoreTicker().Tick(0.0f);
 	TestEqual(TEXT("on the next tick it runs, once for both asks"), Rebuilds, 1);
 	Pooled.Paint();
-	TestEqual(TEXT("and the button paints its new label"), Pooled.PaintedLabel(), FString(TEXT("Close to public")));
+	TestEqual(TEXT("and the button paints its new label"), Pooled.PaintedLabel(), FString(TEXT("Close to Public")));
 	FTSTicker::GetCoreTicker().Tick(0.0f);
 	TestEqual(TEXT("nothing runs again"), Rebuilds, 1);
 

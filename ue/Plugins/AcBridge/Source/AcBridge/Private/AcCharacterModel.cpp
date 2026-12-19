@@ -207,10 +207,12 @@ void UAcCharacterModel::ApplyBuffSplit(const FAcCharacterBuffSplitState& Split)
 	}
 }
 
-void UAcCharacterModel::SetLuminance(int64 InAvailableLuminance, int64 InMaximumLuminance)
+void UAcCharacterModel::SetLuminance(int64 InAvailableLuminance, int64 InMaximumLuminance,
+	const FAcLuminanceAuraProperties& InLuminanceAuras)
 {
 	AvailableLuminance = FMath::Max<int64>(0, InAvailableLuminance);
 	MaximumLuminance = FMath::Max<int64>(0, InMaximumLuminance);
+	LuminanceAuras = InLuminanceAuras;
 }
 
 void UAcCharacterModel::SetUnavailable(
@@ -219,6 +221,7 @@ void UAcCharacterModel::SetUnavailable(
 	const bool bChanged = bValid || bComplete || Generation != 0 ||
 		Primaries.Num() != 0 || Vitals.Num() != 0 || Skills.Num() != 0 ||
 		Augmentations.Num() != 0 || Vitae.bPresent ||
+		!(LuminanceAuras == FAcLuminanceAuraProperties()) ||
 		bStaticCatalogValid != bInStaticCatalogValid;
 	bValid = false;
 	bComplete = false;
@@ -239,6 +242,7 @@ void UAcCharacterModel::SetUnavailable(
 	Augmentations.Reset();
 	LevelThresholds = InLevelThresholds;
 	Vitae = FAcCharacterVitae();
+	LuminanceAuras = FAcLuminanceAuraProperties();
 	if (bChanged)
 	{
 		OnCharacterChanged.Broadcast();

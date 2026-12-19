@@ -95,16 +95,17 @@ account for. The game's System Menu has a Credits page read from the same manife
 
 The "gvbz's ACUI" interface theme (test channel only for now) is built from
 [ACUI](https://github.com/gvbz/ACUI), gvbz's interface design kit, MIT License, Copyright (c) 2026 gvbz,
-at the pinned commit `1ac2ab4d69dd604cf36b098caa3208c92513f569`. Its colours, the six "Background Color"
+at the pinned commit `6bbd12e4f9d29ef0cea259eec176352854a18883`. Its colours, the six "Background Color"
 grounds and its typeface choice are taken from the kit's `assets/tokens.json` into
 `ue/Content/Mattekar/UI/Theme/theme.acui.json`; its MIT pieces are imported as data, and what was imported
 is recorded in `provenance.json` beside each import. ACUI's `assets/game/` (retail Turbine art, not MIT) and
 its `sym_wiki` piece are not imported. Quattrocento, the kit's typeface, is listed under the fonts below.
 ACUI's MIT licence text ships with the bundle under `licenses/third_party/acui/`.
-Its interface textures (set 160, less `assets/game/` and the `sym_wiki` pieces) are imported unchanged by
-`tools/interface_art/acui_kit.py` into `ue/SourceArt/Mattekar/UI/AcuiKit/` and `/Game/Mattekar/UI/AcuiKit/`,
-with ACUI's MIT notice beside them; 27 pieces ACUI lacks (stepper, toast, Edit HUD handles, colour wheel ring)
-are Mattekar-authored in its style (MIT) and recorded as an overlay in that folder's provenance.json.
+`tools/interface_art/acui_kit.py` imports the included set 160 textures into
+`ue/SourceArt/Mattekar/UI/AcuiKit/` and `/Game/Mattekar/UI/AcuiKit/`. It copies the upstream pieces
+unchanged and derives tab frames and face masks. A Mattekar-authored overlay adds 27 pieces
+(stepper, toast, Edit HUD handles, colour wheel ring) in ACUI's style (MIT). The source folder includes
+ACUI's MIT notice and records the overlay and the derived pieces in `provenance.json`.
 
 ## Bundled third-party fonts
 
@@ -118,7 +119,7 @@ The game ships four open-licensed typefaces as plain TTF files under
 | IM Fell English SC (`IMFellEnglishSC-Regular.ttf`, Igino Marini) | window titles, tabs, the shell's titles and headings, the wordmark | [google/fonts `ofl/imfellenglishsc`](https://github.com/google/fonts/tree/main/ofl/imfellenglishsc) | [OFL 1.1](assets/fonts/IMFellEnglish-OFL.txt) |
 | EB Garamond (`EBGaramond[wght].ttf`) | character names and the client's lore prose | [google/fonts `ofl/ebgaramond`](https://github.com/google/fonts/tree/main/ofl/ebgaramond) | [OFL 1.1](assets/fonts/EBGaramond-OFL.txt) |
 | Fira Sans (`FiraSans-Regular.ttf`, `FiraSans-Medium.ttf`, `FiraSans-Bold.ttf`) | the default functional face, chosen by the UI theme (the engine's Roboto stays selectable) | [google/fonts `ofl/firasans`](https://github.com/google/fonts/tree/main/ofl/firasans) | [OFL 1.1](assets/fonts/FiraSans-OFL.txt) |
-| Quattrocento (`Quattrocento-Regular.ttf`, `Quattrocento-Bold.ttf`, Pablo Impallari, Igino Marini, Brenda Gallo) | every face of the gvbz's ACUI interface theme | [gvbz/ACUI `fonts/`](https://github.com/gvbz/ACUI/tree/1ac2ab4d69dd604cf36b098caa3208c92513f569/fonts) (pinned commit `1ac2ab4`) | [OFL 1.1](assets/fonts/Quattrocento-OFL.txt) |
+| Quattrocento (`Quattrocento-Regular.ttf`, `Quattrocento-Bold.ttf`, Pablo Impallari, Igino Marini, Brenda Gallo) | every face of the gvbz's ACUI interface theme | [gvbz/ACUI `fonts/`](https://github.com/gvbz/ACUI/tree/6bbd12e4f9d29ef0cea259eec176352854a18883/fonts) (pinned commit `6bbd12e`) | [OFL 1.1](assets/fonts/Quattrocento-OFL.txt) |
 
 A face whose file is missing renders in the engine's Roboto, and the game stays complete.
 

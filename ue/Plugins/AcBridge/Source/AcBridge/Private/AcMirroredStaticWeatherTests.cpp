@@ -6,6 +6,7 @@
 #include "AcAssetLibrary.h"
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "Util/AcFrameMath.h"
 
@@ -72,7 +73,7 @@ bool FAcMirroredStaticWeatherTest::RunTest(const FString&)
 	Coverage.RoofBaseM = 237.0f;
 	Coverage.bHasHeight = true;
 	Streamer->BakedTerrain->WorldCoverageV3.Add(Word, Coverage);
-	Streamer->CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
+	Streamer->State().CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
 	Streamer->BakedTerrain->bCoverageWorldValid = true;
 
 	TStrongObjectPtr<UAcObjectMirror> Mirror(NewObject<UAcObjectMirror>());

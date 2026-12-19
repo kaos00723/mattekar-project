@@ -288,12 +288,13 @@ private:
 	TArray<TObjectPtr<UNiagaraComponent>> FlareComponents;
 	bool bFxLoaded = false;
 	TOptional<FAcCreaturePilotFx> Fx;
-	/** Each drool point's bone and its place in that bone's space. */
-	TArray<TPair<FName,FVector>> DroolAnchors;
+	/** Each drool point's bone, bone-local position and liquid style. */
+	TArray<FAcCreaturePilotDroolPoint> DroolAnchors;
 	FAcCreatureDroolSim DroolSim;
 	bool bDroolLive = false;
+	/** One instanced mesh per active drool style (indexed by EAcCreatureDroolStyle; null when unused). */
 	UPROPERTY(Transient)
-	TObjectPtr<UInstancedStaticMeshComponent> DroolMesh = nullptr;
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> DroolMeshes;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialParameterCollection> WeatherCollection = nullptr;
 };

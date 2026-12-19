@@ -51,5 +51,5 @@ AcDecal::EResult FAcNativeSessionWorker::AnswerCommandRequest(const AcDecal::FRe
 	{
 		return EResult::InvalidArgument;
 	}
-	return RunDecalCommand(Line);
+	return RunDecalCommand(Line, /*bFromPlugin=*/false);
 }

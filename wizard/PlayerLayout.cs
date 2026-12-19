@@ -113,7 +113,8 @@ public static class PlayerLayout
     /// <summary>The version current.json names, or null when there is none (or it is damaged).</summary>
     public static string? CurrentVersion(string root) => CurrentField(root, "version");
 
-    /// <summary>The version the current one replaced (kept on disk; never retired), or null.</summary>
+    /// <summary>The version the current one replaced, or null. Its folder is retired once the update
+    /// commits (RetireOlderVersions); the pointer stays for the release tooling.</summary>
     public static string? PreviousVersion(string root) => CurrentField(root, "previous");
 
     /// <summary>The channel the installed version came from (current.json), or null.</summary>
@@ -364,7 +365,27 @@ public static class PlayerLayout
         return seeded;
     }
 
-    /// <summary>Remove every version folder except those kept (current and previous). A folder
+    /// <summary>Retire every version older than the current one (#8797). An update's own retirement
+    /// cannot move one still in use, such as the build the earlier setup handed the update over from,
+    /// or a game left running across more than one update. A version newer than the current one is
+    /// kept: an unfinished update left it, and its files serve the next attempt. Nothing is retired
+    /// without a readable current version, and current.json's "previous" pointer is left as it is.
+    /// Also finishes any folder an earlier run set aside.</summary>
+    public static IReadOnlyList<string> RetireOlderVersions(string root, Action<string>? log = null)
+    {
+        string? current = CurrentVersion(root);
+        string versions = Path.Combine(root, "versions");
+        if (current is null || !PlayerRelease.IsVersion(current) || !Directory.Exists(versions))
+        {
+            return [];
+        }
+        string?[] keep = Directory.EnumerateDirectories(versions).Select(Path.GetFileName)
+            .Where(name => name is not null && PlayerRelease.IsVersion(name)
+                           && PlayerRelease.CompareVersions(name, current) >= 0).ToArray();
+        return RetireVersions(root, keep, log);
+    }
+
+    /// <summary>Remove every version folder except those kept (after an update, the current one). A folder
     /// is first renamed out of versions\ -- Windows refuses that while anything in it runs or is
     /// open (the game, its host, the runtime's install.lock) -- so a version in use is never
     /// half-deleted; it is simply tried again next time. A rename refused for a moment (antivirus

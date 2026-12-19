@@ -146,6 +146,8 @@ struct ACBRIDGE_API FAcUiThemeMeters
 	UPROPERTY() FAcUiThemeColor Mana{TEXT("#76aaf1"), TEXT("#a0cbff")};
 	/** The filled part of the action bar's attack-power track: bright, to read at a glance. */
 	UPROPERTY() FAcUiThemeColor PowerTrack{TEXT("#8eafce"), TEXT("#a8c8ea")};
+	/** (15) Experience bar fill: progress through the current level (horn in Mattekar/Classic; warm amber-gold in ACUI). */
+	UPROPERTY() FAcUiThemeColor Xp{TEXT("#c9a86a"), TEXT("#f0cf86")};
 };
 
 /** `button`: button and selectable-row plates (the kit button, AcTextStyle::StyleRosterRow). */
@@ -534,6 +536,8 @@ struct ACBRIDGE_API FAcUiThemeSizes
 	UPROPERTY() float ButtonTextGap = 0.0f;
 	/** Window title bar height (ACUI: 40). */
 	UPROPERTY() float TitleBarHeight = 0.0f;
+	/** Page inset inside a window's frame, below its title or tabs (ACUI: 16). */
+	UPROPERTY() float PagePadding = 0.0f;
 	/** Page tab height (ACUI: 34). */
 	UPROPERTY() float TabHeight = 0.0f;
 	/** Standard text input height (ACUI: 32). */
@@ -550,6 +554,184 @@ struct ACBRIDGE_API FAcUiThemeSizes
 	UPROPERTY() float QuestionPaddingX = 0.0f;
 	/** Standalone question/confirmation vertical padding (ACUI: 16). */
 	UPROPERTY() float QuestionPaddingY = 0.0f;
+	/**
+	 * #8743: the vector Compass ring's first diameter (gvbz's ACUI: 273, so ring, plate gap and plate fill the HUD's
+	 * 316-unit radar zone). Above 0 the theme draws the vector Compass -- its gold ring, the gems on it, ring resize and
+	 * the land map underlay; 0 keeps the theme's own radar (Mattekar's and Classic's).
+	 */
+	UPROPERTY() float CompassRing = 0.0f;
+};
+
+/**
+ * (15) `radar`: client-drawn compass styling for themes with a vector compass (gvbz's ACUI, #8689):
+ * the map disc fill, beveled gold ring stops, dark graduation ticks, green cardinal letters,
+ * coordinates plate fill, and gold character arrow. Mattekar and Classic keep their own radar
+ * paths, so these tokens only paint when a theme selects the vector compass.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeRadar
+{
+	GENERATED_BODY()
+
+	/** (15) Map disc fill inside the compass ring (radar.discFill). */
+	UPROPERTY() FAcUiThemeColor DiscFill{TEXT("#1a0f0e@0.92"), TEXT("#100908@0.96")};
+	/** (15) Inner bevel highlight of the gold compass ring (radar.ringHighlight). */
+	UPROPERTY() FAcUiThemeColor RingHighlight{TEXT("#d0af6e"), TEXT("#e8c984")};
+	/** (15) Mid gold band of the compass ring (radar.ring). */
+	UPROPERTY() FAcUiThemeColor Ring{TEXT("#b8985e"), TEXT("#d6b472")};
+	/** (15) Outer bevel shade of the gold compass ring (radar.ringShadow). */
+	UPROPERTY() FAcUiThemeColor RingShadow{TEXT("#806940"), TEXT("#a88b54")};
+	/** (15) Dark inner and outer rim edges of the compass ring (radar.ringEdge). */
+	UPROPERTY() FAcUiThemeColor RingEdge{TEXT("#25190e"), TEXT("#120c06")};
+	/** (15) Graduation tick marks on the compass ring (radar.graduation; 3:1 on ring). */
+	UPROPERTY() FAcUiThemeColor Graduation{TEXT("#302110"), TEXT("#1a1006")};
+	/** (15) Cardinal N/E/S/W letters on the compass ring (radar.cardinal; 4.5:1 on dark outline). */
+	UPROPERTY() FAcUiThemeColor Cardinal{TEXT("#79d279"), TEXT("#9eff9e")};
+	/** (15) Coordinates plate fill under the compass ring (radar.plateFill; color.text 4.5:1 on it). */
+	UPROPERTY() FAcUiThemeColor PlateFill{TEXT("#020203"), TEXT("#000000")};
+	/** (15) Character facing arrow fill at the centre of the compass (radar.playerArrow). */
+	UPROPERTY() FAcUiThemeColor PlayerArrow{TEXT("#ffb020"), TEXT("#ffc84a")};
+	/** (15) Character facing arrow outline (radar.playerArrowEdge; playerArrow 3:1 on it). */
+	UPROPERTY() FAcUiThemeColor PlayerArrowEdge{TEXT("#281d0e"), TEXT("#000000")};
+	/**
+	 * #8743, every theme: the destination's coordinates on the lower plate, and the top plate's on arrival
+	 * (radar.destinationText; ACUI #79D279).
+	 */
+	UPROPERTY() FAcUiThemeColor DestinationText{TEXT("#7dea5e"), TEXT("#a8ff8a")};
+	/** #8743: the destination arrow's left half (radar.destinationArrowLeft; ACUI #E2CB88). */
+	UPROPERTY() FAcUiThemeColor DestinationArrowLeft{TEXT("#e2bd72"), TEXT("#ffd98a")};
+	/** #8743: the destination arrow's right half (radar.destinationArrowRight; ACUI #966C30). */
+	UPROPERTY() FAcUiThemeColor DestinationArrowRight{TEXT("#9c7434"), TEXT("#c8a050")};
+	/** #8743: the destination arrow's edge (radar.destinationArrowEdge; ACUI #B48943). */
+	UPROPERTY() FAcUiThemeColor DestinationArrowEdge{TEXT("#1a140e"), TEXT("#000000")};
+	/** #8743: the distance to the destination under the plates (radar.distanceText; ACUI #BEBAAC). */
+	UPROPERTY() FAcUiThemeColor DistanceText{TEXT("#d8ccb2"), TEXT("#ffffff")};
+	/** #8743: the destination's ring and dot on the map disc (radar.destinationMark; ACUI #5ADC78). */
+	UPROPERTY() FAcUiThemeColor DestinationMark{TEXT("#7dea5e"), TEXT("#a8ff8a")};
+	/** #8743: Find Target's x on a detected target (radar.targetMark; ACUI #FF342C). */
+	UPROPERTY() FAcUiThemeColor TargetMark{TEXT("#ff5040"), TEXT("#ff7a6c")};
+	/** #8743: the Remote Arrow's distance, bold 18 under it (radar.remoteArrowDistance; ACUI #E8DEC4). */
+	UPROPERTY() FAcUiThemeColor RemoteArrowDistance{TEXT("#e8dec4"), TEXT("#ffffff")};
+	/** #8743: the dark edge round the Remote Arrow's distance (radar.remoteArrowDistanceEdge; the text 4.5:1 on it). */
+	UPROPERTY() FAcUiThemeColor RemoteArrowDistanceEdge{TEXT("#0a0806"), TEXT("#000000")};
+	/** #8743: the view cone on a land-map Compass (radar.viewCone; ACUI white at 36 of 255). */
+	UPROPERTY() FAcUiThemeColor ViewCone{TEXT("#ffffff@0.141"), TEXT("#ffffff@0.2")};
+	/** #8743: ground too steep to climb and open sea on the Compass's land map (radar.impassable; ACUI #FF342C at 40%). */
+	UPROPERTY() FAcUiThemeColor Impassable{TEXT("#ff342c@0.4"), TEXT("#ff342c@0.55")};
+	/** #8743: the land map's height lines (radar.contour; ACUI #302110 at 55%), and every fifth (radar.contourIndex, 80%). */
+	UPROPERTY() FAcUiThemeColor Contour{TEXT("#302110@0.55"), TEXT("#1a1006@0.7")};
+	UPROPERTY() FAcUiThemeColor ContourIndex{TEXT("#302110@0.8"), TEXT("#1a1006@0.9")};
+};
+
+/**
+ * (16) `hoverCard`: surface plates, borders, rules and meter track for the structured hover-card
+ * tooltip layout (gvbz's ACUI hover_card, or any theme that enables `hoverCardLayout.enabled`).
+ * Body, muted, accent, positive, negative, info and mana fill read from `color.*` and `meter.mana`.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeHoverCard
+{
+	GENERATED_BODY()
+
+	/** (16) Horizontal accent rule below the card header (fades at both ends). */
+	UPROPERTY() FAcUiThemeColor HeadRule{TEXT("#907854"), TEXT("#c8b088")};
+	/** (16) Horizontal divider rule between body sections and above the footer. */
+	UPROPERTY() FAcUiThemeColor SectionRule{TEXT("#544836"), TEXT("#8a7a60")};
+	/** (16) Fill of figure and rating cells (4.5:1 under color.text and color.textMuted). */
+	UPROPERTY() FAcUiThemeColor CellFill{TEXT("#1E1913"), TEXT("#120e0a")};
+	/** (16) 1 px outline of figure and rating cells. */
+	UPROPERTY() FAcUiThemeColor CellEdge{TEXT("#3C3224"), TEXT("#7a684c")};
+	/** (16) Fill of wrapped item tag plates (4.5:1 under color.accent). */
+	UPROPERTY() FAcUiThemeColor TagFill{TEXT("#282118"), TEXT("#1a140e")};
+	/** (16) 1 px outline of wrapped item tag plates. */
+	UPROPERTY() FAcUiThemeColor TagEdge{TEXT("#544836"), TEXT("#8a7a60")};
+	/** (16) Track behind the item spell mana bar (3:1 under meter.mana). */
+	UPROPERTY() FAcUiThemeColor ManaTrack{TEXT("#221E1A"), TEXT("#120e0a")};
+	/** (16) 1 px outline of the head icon plate. */
+	UPROPERTY() FAcUiThemeColor IconEdge{TEXT("#907854"), TEXT("#c8b088")};
+	/**
+	 * (17) The light band under the spell row or Enchantments line a held card's pointer rests on (ACUI: #FFECB4 at
+	 * 13%). Translucent: the row's own text stays legible through it.
+	 */
+	UPROPERTY() FAcUiThemeColor HotBand{TEXT("#FFECB421"), TEXT("#FFECB440")};
+};
+
+/**
+ * (16) `hoverCardLayout`: enables and sizes the structured hover-card layout for item and spell
+ * tooltips. Off (`bEnabled = false`) keeps Mattekar's built-in rich-tooltip and plain spell-row
+ * layouts untouched; turning `enabled: true` in any theme adopts the card using that theme's tokens.
+ */
+USTRUCT()
+struct ACBRIDGE_API FAcUiThemeHoverCardLayout
+{
+	GENERATED_BODY()
+
+	/** Whether item and spell tooltips use the structured hover-card layout. */
+	UPROPERTY() bool bEnabled = false;
+	/** Outer card width in layout units at Text Scale 1.0 (ACUI: 351). */
+	UPROPERTY() float Width = 351.0f;
+	/** Left and right inset inside the card (ACUI: 14). */
+	UPROPERTY() float SideMargin = 14.0f;
+	/** Top and bottom padding inside the card (ACUI: 12). */
+	UPROPERTY() float VerticalPadding = 12.0f;
+	/** Gap between the head icon plate and title block (ACUI: 10). */
+	UPROPERTY() float HeadGap = 10.0f;
+	/** Vertical margin above and below each section divider rule (ACUI: 9). */
+	UPROPERTY() float RuleGap = 9.0f;
+	/** Horizontal edge fade length on the header accent rule (ACUI: 30; 0 draws a flat rule). */
+	UPROPERTY() float RuleFadeWidth = 30.0f;
+	/** Standard label/value row height (ACUI: 23). */
+	UPROPERTY() float RowHeight = 23.0f;
+	/** Tall label/value row height when a row shows a large value (ACUI: 27). */
+	UPROPERTY() float LargeRowHeight = 27.0f;
+	/** Head icon side length (ACUI: 37, inside a 39 px outlined plate). */
+	UPROPERTY() float IconSize = 37.0f;
+	/** Protection and spell row icon side length (ACUI: 18). */
+	UPROPERTY() float SmallIconSize = 18.0f;
+	/** Main figure cell plate height (e.g. 2-across Spell Damage, ACUI: 52). */
+	UPROPERTY() float FigureCellHeight = 52.0f;
+	/** Gap between main figure cells (ACUI: 6). */
+	UPROPERTY() float FigureCellGap = 6.0f;
+	/** Horizontal gap between the two protection columns (ACUI: 10). */
+	UPROPERTY() float ProtectionColumnGap = 10.0f;
+	/** Rating cell height in the 4-across grid (ACUI: 42). */
+	UPROPERTY() float RatingCellHeight = 42.0f;
+	/** Gap between rating cells (ACUI: 4). */
+	UPROPERTY() float CellGap = 4.0f;
+	/** Gap between wrapped item tag plates (ACUI: 4). */
+	UPROPERTY() float TagGap = 4.0f;
+	/** Horizontal padding inside each tag plate (ACUI: 7). */
+	UPROPERTY() float TagPaddingX = 7.0f;
+	/** Vertical padding inside each tag plate (ACUI: 2). */
+	UPROPERTY() float TagPaddingY = 2.0f;
+	/** Item spell mana bar height (ACUI: 5). */
+	UPROPERTY() float ManaBarHeight = 5.0f;
+	/** Horizontal gap between columns when a tall card overflows into multiple columns (ACUI: 14). */
+	UPROPERTY() float ColumnGap = 14.0f;
+	/** Card title point size at Text Scale 1.0 (ACUI: 17 px = 12.75 pt bold). */
+	UPROPERTY() float TitleSize = 12.75f;
+	/** Head subtitle and section right-meta point size (ACUI: 14 px = 10.5 pt). */
+	UPROPERTY() float SubtitleSize = 10.5f;
+	/** Body, row label/value, spell name and footer point size (ACUI: 15 px = 11.25 pt). */
+	UPROPERTY() float BodySize = 11.25f;
+	/** Section heading point size (ACUI: 14 px = 10.5 pt bold). */
+	UPROPERTY() float SectionTitleSize = 10.5f;
+	/** Large main figure point size (ACUI: 21 px = 15.75 pt bold). */
+	UPROPERTY() float LargeValueSize = 15.75f;
+	/** Rating cell value point size (ACUI: 17 px = 12.75 pt bold). */
+	UPROPERTY() float RatingValueSize = 12.75f;
+	/** Rating cell label point size (ACUI: 12 px = 9.0 pt). */
+	UPROPERTY() float RatingLabelSize = 9.0f;
+	/** Tag plate label point size (ACUI: 14 px = 10.5 pt bold). */
+	UPROPERTY() float TagSize = 10.5f;
+	/** Small note / mana cost / right annotation point size (ACUI: 13 px = 9.75 pt). */
+	UPROPERTY() float SmallNoteSize = 9.75f;
+	/** Black text drop shadow opacity at (1, 1) offset (ACUI: 0.78). */
+	UPROPERTY() float TextShadowAlpha = 0.78f;
+	/** (17) Gap between a held card and the side window beside it (ACUI: 2). */
+	UPROPERTY() float SideGap = 2.0f;
+	/** (17) How far a side spell card's top sits above the hovered row's band (ACUI: 13). */
+	UPROPERTY() float SideSpellRise = 13.0f;
 };
 
 /** The whole file below its `schema`/`version` header. */
@@ -571,6 +753,9 @@ struct ACBRIDGE_API FAcUiThemeSchema
 	UPROPERTY() FAcUiThemeLoot Loot;
 	UPROPERTY() FAcUiThemeText Text;
 	UPROPERTY() FAcUiThemeSizes Size;
+	UPROPERTY() FAcUiThemeRadar Radar;
+	UPROPERTY() FAcUiThemeHoverCard HoverCard;
+	UPROPERTY() FAcUiThemeHoverCardLayout HoverCardLayout;
 };
 
 /** Both contrast variants of one token, in linear space. */
@@ -688,7 +873,10 @@ namespace AcUiTheme
 	/** The theme file's `schema` string. */
 	inline constexpr const TCHAR* SchemaName = TEXT("mattekar.ui.theme");
 	/** The schema version this build reads; mods gate on it (UAcUiThemeLibrary). */
-	inline constexpr int32 SchemaVersion = 14;
+	inline constexpr int32 SchemaVersion = 17;
+
+	/** Whether the active theme selects the structured hover-card layout for item and spell tooltips. */
+	ACBRIDGE_API bool UsesHoverCardLayout();
 
 	/** Every colour token this build knows, in schema order (the `face` group is Refs.Face). */
 	ACBRIDGE_API const TArray<FName>& GetTokens();

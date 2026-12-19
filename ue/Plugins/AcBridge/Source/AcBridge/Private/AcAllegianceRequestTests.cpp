@@ -136,7 +136,7 @@ bool FAcAllegianceRequestHudPromptTest::RunTest(const FString& Parameters)
 		Descriptor->Tier == EAcUiTier::Hud && Descriptor->DefaultZone == EAcUiZone::Notifications &&
 		!Prompt.TakesHudLayout());
 	TestEqual(TEXT("its name is a player's word"), AcUiPanels::GetDisplayName(Prompt.GetHudPanelId()).ToString(),
-		FString(TEXT("Allegiance request")));
+		FString(TEXT("Allegiance Request")));
 	TestTrue(TEXT("its controls are named for it"), Prompt.GetAcceptButton() &&
 		Prompt.GetAcceptButton()->GetFName() == FName(TEXT("AllegianceRequestAccept")) && Prompt.GetDeclineButton() &&
 		Prompt.GetDeclineButton()->GetFName() == FName(TEXT("AllegianceRequestDecline")));

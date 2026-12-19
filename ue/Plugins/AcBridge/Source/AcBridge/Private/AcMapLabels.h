@@ -115,9 +115,9 @@ namespace AcMapLabels
 		}
 		if (Key == TEXT("personal_marker"))
 		{
-			return {NSLOCTEXT("MattekarMap", "YourMarker", "Your marker"),
+			return {NSLOCTEXT("MattekarMap", "YourMarker", "Your Marker"),
 				NSLOCTEXT("MattekarMap", "SearchYourMarkers", "your markers"),
-				NSLOCTEXT("MattekarMap", "SearchMyMarkers", "My markers")};
+				NSLOCTEXT("MattekarMap", "SearchMyMarkers", "My Markers")};
 		}
 		return {};
 	}

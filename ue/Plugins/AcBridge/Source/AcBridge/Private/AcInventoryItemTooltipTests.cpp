@@ -235,7 +235,8 @@ namespace AcItemTooltipTests
 	{
 		return Content.Lines.FindByPredicate([&Label](const FAcUiRichTooltipLine& Line)
 		{
-			return Line.Kind == EAcUiRichTooltipLineKind::Row && Line.Text.ToString() == Label;
+			// Case-sensitive: FString's == ignores case, and row labels keep their exact casing.
+			return Line.Kind == EAcUiRichTooltipLineKind::Row && Line.Text.ToString().Equals(Label, ESearchCase::CaseSensitive);
 		});
 	}
 

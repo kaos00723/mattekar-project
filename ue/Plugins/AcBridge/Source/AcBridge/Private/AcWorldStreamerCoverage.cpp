@@ -1,6 +1,7 @@
 // UAcWorldStreamer::DescribeEnvCellShell: what a built cell's shell draws now, for ac.DungeonCoverage
 // (docs/dungeon-coverage-audit.md). It reads the result of the normal build, so it sees every kit that ran.
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "AcAssetLibrary.h"
 #include "AcHoltburgPresentationComponent.h"
@@ -290,7 +291,7 @@ static bool MeasureCover(const UStaticMeshComponent& Shell, const TSet<int32>& R
 
 bool UAcWorldStreamer::DescribeEnvCellShell(uint32 FullCellId, FAcEnvCellShellView& OutView)
 {
-	const FAcEnvCell* Cell = EnvCellsByCell.Find(FullCellId);
+	const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullCellId);
 	AActor* Actor = FindEnvCellShellActor(FullCellId);
 	UStaticMeshComponent* Shell = Actor ? Cast<UStaticMeshComponent>(Actor->GetRootComponent()) : nullptr;
 	if (!Cell || !Shell || !Assets)
@@ -387,7 +388,7 @@ bool UAcWorldStreamer::DescribeEnvCellShell(uint32 FullCellId, FAcEnvCellShellVi
 	GetLandblockEnvCellIds(FullCellId >> 16, LandblockCells);
 	for (const uint32 Other : LandblockCells)
 	{
-		const FAcEnvCell* OtherCell = Other != FullCellId ? EnvCellsByCell.Find(Other) : nullptr;
+		const FAcEnvCell* OtherCell = Other != FullCellId ? State().EnvCellsByCell.Find(Other) : nullptr;
 		if (OtherCell && OtherCell->ShapeKey >> 16 == Cell->ShapeKey >> 16 && OtherCell->AcPos.Equals(Cell->AcPos, 0.001) &&
 			OtherCell->AcRot.Equals(Cell->AcRot, 0.00001))
 		{

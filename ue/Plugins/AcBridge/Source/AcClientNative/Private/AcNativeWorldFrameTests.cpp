@@ -7,6 +7,8 @@
 #include "AcCore/AcRemoteMovement.h"
 #include "AcCore/AcShadowState.h"
 #include "AcNativeCreatureDeath.h"
+#include "AcNativeNearby.h"
+#include "AcNativeSessionTypes.h"
 #include "AcNativeRadar.h"
 #include "AcNativeSelectionIndicator.h"
 #include "AcNativeStartupDiagnostics.h"
@@ -1074,6 +1076,63 @@ bool FAcNativeRadarRelationsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRadarCompassRangeTest,
+	"Mattekar.NativeCore.WorldPublication.RadarCompassRange",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeRadarCompassRangeTest::RunTest(const FString& Parameters)
+{
+	// #8743: a zoomed-out Compass adds the contacts past the game's range after the in-range ones, and a full list
+	// keeps every in-range contact.
+	AcObject Player{};
+	Player.object_id = 0x50000001;
+	Player.cell_id = 0xDA55001D;
+	Player.rotation.w = 1.0f;
+	AcCore::FPublicWeenieDesc PlayerDescription{};
+	AcCore::FPublicWeenieDesc ContactDescription{};
+	ContactDescription.RadarBehavior = 4;
+	AcCore::FShadowFellowship Fellowship{};
+	TUniquePtr<AcRadarFrame> Radar = MakeUnique<AcRadarFrame>();
+	const auto Contact = [&Player](uint32 Id, float East)
+	{
+		AcObject Object = Player;
+		Object.object_id = Id;
+		Object.origin.x = East;
+		return Object;
+	};
+
+	FAcNativeRadarOptions Options;
+	Options.CompassRange = 200.0f;
+	{
+		FAcNativeRadarProjection Projection(Player, PlayerDescription, Fellowship, Options, *Radar);
+		Projection.AddContact(Contact(0x80000001, 150.0f), ContactDescription); // far
+		Projection.AddContact(Contact(0x80000002, 10.0f), ContactDescription);  // in range
+		Projection.AddContact(Contact(0x80000003, 250.0f), ContactDescription); // past the Compass
+		Projection.Finish();
+	}
+	TestEqual(TEXT("the game's range is unchanged"), Radar->range, 75.0f);
+	if (TestEqual(TEXT("the in-range and the far contact"), Radar->contact_count, 2u))
+	{
+		TestEqual(TEXT("in-range first"), Radar->contacts[0].object_id, 0x80000002u);
+		TestEqual(TEXT("then the far one"), Radar->contacts[1].object_id, 0x80000001u);
+	}
+
+	*Radar = {};
+	{
+		FAcNativeRadarProjection Projection(Player, PlayerDescription, Fellowship, Options, *Radar);
+		for (uint32 Index = 0; Index < AC_BRIDGE_MAX_RADAR_CONTACTS; ++Index)
+		{
+			Projection.AddContact(Contact(0x81000000 + Index, 100.0f), ContactDescription);
+		}
+		Projection.AddContact(Contact(0x80000002, 10.0f), ContactDescription);
+		Projection.Finish();
+	}
+	TestEqual(TEXT("a full list stays full"), Radar->contact_count, AC_BRIDGE_MAX_RADAR_CONTACTS);
+	TestEqual(TEXT("the in-range contact took a far one's place"), Radar->contacts[0].object_id, 0x80000002u);
+	TestFalse(TEXT("dropping far contacts is no truncation"), (Radar->flags & AC_RADAR_TRUNCATED) != 0u);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeNameplatePublicationTest,
 	"Mattekar.NativeCore.WorldPublication.Nameplates",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1125,6 +1184,84 @@ bool FAcNativeNameplatePublicationTest::RunTest(const FString& Parameters)
 	AcBuildNativeWorldFrame(State, Player, *Frame, TeleportStamp);
 	AcBuildNativeNameplates(State, *Frame, *Roster);
 	TestTrue(TEXT("leaving the world invalidates the roster"), Roster->flags == 0 && Roster->count == 0);
+	return true;
+}
+
+// A placed object with a name, item type and description flags (#8743's nearby list).
+static AcCore::EInboundDecode ConsumeNamedObject(AcCore::FShadowState& State, uint32 Id, uint32 Cell, float East,
+	float North, uint32 ItemType, uint32 DescriptionFlags, const char* Name)
+{
+	TArray<uint8> NameBytes;
+	const int32 Length = static_cast<int32>(FCStringAnsi::Strlen(Name));
+	NameBytes.Add(static_cast<uint8>(Length & 0xFF));
+	NameBytes.Add(static_cast<uint8>(Length >> 8));
+	NameBytes.Append(reinterpret_cast<const uint8*>(Name), Length);
+	while (NameBytes.Num() % 4)
+	{
+		NameBytes.Add(0);
+	}
+	TArray<uint32> Words = {
+		AcCore::CreateObjectMessageType, Id, 0x11,
+		AcCore::PhysicsDescFlags::HasPosition | AcCore::PhysicsDescFlags::HasSetup, 0,
+		Cell, std::bit_cast<uint32>(East), std::bit_cast<uint32>(North), 0, 0x3F800000u, 0, 0, 0, 0x02000001,
+		0, 0, 0, 0, 1, // PhysicsDesc timestamps and final alignment
+		1u << 4,
+	};
+	for (int32 Offset = 0; Offset < NameBytes.Num(); Offset += 4)
+	{
+		Words.Add(NameBytes[Offset] | (NameBytes[Offset + 1] << 8) | (NameBytes[Offset + 2] << 16) |
+			(static_cast<uint32>(NameBytes[Offset + 3]) << 24));
+	}
+	Words.Append({1u, ItemType, DescriptionFlags, 0u});
+	return ConsumeWords(State, Words);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeNearbyTest,
+	"Mattekar.NativeCore.WorldPublication.Nearby",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeNearbyTest::RunTest(const FString& Parameters)
+{
+	constexpr uint32 Player = 0x50000001;
+	constexpr uint32 Cell = 0xA9B40019;
+	constexpr uint32 EastCell = 0xAAB40019;
+	constexpr uint32 Creature = 0x10;
+	constexpr uint32 Portal = 0x10000000;
+	AcCore::FShadowState State;
+	TUniquePtr<AcBridgeFrame> Frame = MakeUnique<AcBridgeFrame>();
+	uint16 TeleportStamp = 0;
+	ConsumeWords(State, {AcCore::CreatePlayerMessageType, Player});
+	ConsumeNamedObject(State, Player, Cell, 0.0f, 0.0f, Creature, 0x8, "Me");
+	ConsumeNamedObject(State, 0x80000001, Cell, 10.0f, 0.0f, Creature, 0x10, "Drudge Skulker");
+	ConsumeNamedObject(State, 0x80000002, Cell, 0.0f, 30.0f, Portal, 0x40000, "Portal to Holtburg");
+	ConsumeNamedObject(State, 0x80000003, Cell, 5.0f, 0.0f, Creature, 0x80, "Hidden");
+	ConsumePlacedObject(State, 0x80000004, Cell, 6.0f, 0.0f); // no name
+	ConsumeNamedObject(State, 0x80000005, EastCell, 10.0f, 0.0f, 0x80, 0x1000, "Door");   // 202 m east
+	ConsumeNamedObject(State, 0x80000006, Cell, 0.0f, -250.0f, Creature, 0, "Far Away"); // past 240 m
+	TestTrue(TEXT("native world frame publishes"), AcBuildNativeWorldFrame(State, Player, *Frame, TeleportStamp));
+	TArray<FAcNativeNearbyObject> Nearby;
+	AcBuildNativeNearby(State, *Frame, Nearby);
+	if (!TestEqual(TEXT("named, shown objects within range, not the player"), Nearby.Num(), 3))
+	{
+		for (const FAcNativeNearbyObject& Object : Nearby)
+		{
+			AddInfo(FString::Printf(TEXT("%08X %s %.1f"), Object.ObjectId, *Object.Name, Object.Distance));
+		}
+		return false;
+	}
+	TestTrue(TEXT("nearest first: the drudge, east and attackable"), Nearby[0].ObjectId == 0x80000001 &&
+		Nearby[0].Name == TEXT("Drudge Skulker") && FMath::IsNearlyEqual(Nearby[0].East, 10.0f) &&
+		FMath::IsNearlyEqual(Nearby[0].Distance, 10.0f) && Nearby[0].bAttackable && Nearby[0].ItemType == Creature);
+	TestTrue(TEXT("then the portal, north, with its flags"), Nearby[1].ObjectId == 0x80000002 &&
+		FMath::IsNearlyEqual(Nearby[1].North, 30.0f) && Nearby[1].ItemType == Portal &&
+		Nearby[1].DescriptionFlags == 0x40000 && !Nearby[1].bAttackable);
+	TestTrue(TEXT("then the door in the next landblock out of doors"), Nearby[2].ObjectId == 0x80000005 &&
+		FMath::IsNearlyEqual(Nearby[2].East, 202.0f));
+
+	State.Reset();
+	AcBuildNativeWorldFrame(State, Player, *Frame, TeleportStamp);
+	AcBuildNativeNearby(State, *Frame, Nearby);
+	TestTrue(TEXT("out of world the list is empty"), Nearby.IsEmpty());
 	return true;
 }
 

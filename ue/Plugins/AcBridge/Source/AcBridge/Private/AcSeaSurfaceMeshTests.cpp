@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcWorldStreamer.h"
+#include "AcWaterTerrainGrid.h"
 #include "Containers/Map.h"
 #include "Math/IntPoint.h"
 #include "Misc/AutomationTest.h"

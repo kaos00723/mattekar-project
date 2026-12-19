@@ -723,6 +723,7 @@ void UAcSetupLightService::DescribeCellLights(const TSet<uint32>& Cells, TMap<ui
 			continue;
 		}
 		TArray<FString> Claims;
+		if (Entry.DungeonTreatment == EDungeonTreatment::DiffuseFill) { Claims.Add(TEXT("diffuse_fill")); }
 		if (Entry.bOrganStyle) { Claims.Add(TEXT("organ")); }
 		if (Entry.bAcidStyle) { Claims.Add(TEXT("acid")); }
 		if (Entry.bFireTreatment) { Claims.Add(TEXT("fire")); }
@@ -736,7 +737,8 @@ void UAcSetupLightService::DescribeCellLights(const TSet<uint32>& Cells, TMap<ui
 		OutLines.FindOrAdd(Entry.SourceCellId).Add(FString::Printf(
 			TEXT("setup=0x%08X type=%s marker=%d visible=%d retired=%d at=(%.0f,%.0f,%.0f) colour=(%.2f,%.2f,%.2f) intensity=%.3f reach_cm=%.0f claims=%s"),
 			Entry.SetupId, Light->IsA<USpotLightComponent>() ? TEXT("spot") : Local ? TEXT("point") : TEXT("directional"),
-			Entry.bMarker ? 1 : 0, Light->IsVisible() ? 1 : 0, Entry.bRetired ? 1 : 0, Location.X, Location.Y, Location.Z,
+			Entry.bMarker ? 1 : 0, Light->IsVisible() ? 1 : 0, Entry.DungeonTreatment == EDungeonTreatment::Retired ? 1 : 0,
+			Location.X, Location.Y, Location.Z,
 			Colour.R, Colour.G, Colour.B, Light->Intensity, Local ? Local->AttenuationRadius : 0.0f,
 			Claims.IsEmpty() ? TEXT("none") : *FString::Join(Claims, TEXT(","))));
 	}
@@ -913,7 +915,7 @@ void UAcSetupLightService::UpdateSpawnedLights()
 	// One treatment pass per owner actor (fixtures own several mesh slots but usually one
 	// light; stacked-light setups share the owner). Values of 0 restore the authored look.
 	TSet<AActor*> FixtureOwnersDone;
-	// Whether a whole-room Olthoi remaster owns a cell's lighting now, once per cell per update (IsOwnedDark).
+	// Whether a whole-room Olthoi remaster owns a cell's lighting now, once per cell per update.
 	TMap<uint32, bool> CellOwnsLighting;
 	TMap<const AActor*, FAcLightOwnerParts> OwnerParts;
 	for (int32 i = SpawnedLights.Num() - 1; i >= 0; --i)
@@ -1068,10 +1070,16 @@ void UAcSetupLightService::UpdateSpawnedLights()
 			UAcWorldPortalComponent::IsPortalLight(*Light);
 		// A remastered owner claims the light: the lilac or acid basin restyling it, the fire kit or an authored lamp
 		// taking it, its owner drawn as a remastered replacement, or the giant mushroom it stands at.
-		const bool bRetired = IsOwnedDark(Entry, Owner, bOrganStyle || bAcidStyle || bFireTreatment || bLampTreatment ||
-			bOwnerBurning || bReplacementShown || Mushroom, CellOwnsLighting);
-		const bool bRetiredChanged = bRetired != Entry.bRetired;
-		Entry.bRetired = bRetired;
+		const EDungeonTreatment Treatment = ResolveDungeonTreatment(Entry, Owner, bOrganStyle || bAcidStyle ||
+			bFireTreatment || bLampTreatment || bOwnerBurning || bReplacementShown || Mushroom, CellOwnsLighting);
+		const bool bTreatmentChanged = Treatment != Entry.DungeonTreatment;
+		const bool bDiffuseFill = Treatment == EDungeonTreatment::DiffuseFill;
+		if (bDiffuseFill != (Entry.DungeonTreatment == EDungeonTreatment::DiffuseFill))
+		{
+			// Bare emitters reflected as bright dots on the tread even at low intensity.
+			Light->SetSpecularScale(bDiffuseFill ? 0.f : 1.f);
+		}
+		Entry.DungeonTreatment = Treatment;
 		const bool bRemasteredOpenFire = bOwnerOpenFireBurning;
 		const bool bOpenFire = bFlameDepthOn && bRemasteredOpenFire && !(Fixture && Fixture->bFinalFlameColour);
 		const bool bOpenFireChanged = bOpenFire != Entry.bOpenFire;
@@ -1089,11 +1097,13 @@ void UAcSetupLightService::UpdateSpawnedLights()
 		const bool bTorchChanged = Torch.bApplied != Entry.bWarmTorch;
 		Entry.bWarmTorch = Torch.bApplied;
 		const float OrganGain = bOrganStyle ? OrganLuminance(Colour) / FMath::Max(.001f, OrganLuminance(OrganLook.Colour)) : 1.f;
-		const float Intensity = bRetired ? 0.0f
-			: PolicyIntensity * ScheduleLit * PortalPulse * SignLamp * AcidPulse * OrganGain * Torch.IntensityScale;
+		const bool bDimPassage = bDiffuseFill && Entry.SetupId == AcRetiredMarkers::GreenPassageMarker;
+		const float DungeonScale = Treatment == EDungeonTreatment::Retired ? 0.f : bDimPassage ? .07f : 1.f;
+		const float Intensity = PolicyIntensity * ScheduleLit * PortalPulse * SignLamp * AcidPulse * OrganGain *
+			Torch.IntensityScale * DungeonScale;
 		// The pulse moves every tick while a portal presents, so it rewrites intensity alone.
 		const bool bRewrite = bReapply || bLampChanged || bScheduleChanged || bFireChanged || bLeftRetailShape ||
-			bDrawnChanged || bOpenFireChanged || bAcidChanged || bOrganChanged || bTorchChanged || bRetiredChanged;
+			bDrawnChanged || bOpenFireChanged || bAcidChanged || bOrganChanged || bTorchChanged || bTreatmentChanged;
 		if (bRewrite || bPulseChanged || bSignLampChanged || bAcidPulseChanged)
 		{
 			Light->SetIntensity(Intensity);
@@ -1181,9 +1191,13 @@ bool UAcSetupLightService::IsWorldArtRemastered(const AActor& Owner) const
 	return World && UAcLightingController::IsWorldArtRemastered(*World);
 }
 
-bool UAcSetupLightService::IsOwnedDark(const FSpawnedLight& Entry, const AActor* Owner, bool bClaimed,
-	TMap<uint32, bool>& CellOwnsLighting) const
+UAcSetupLightService::EDungeonTreatment UAcSetupLightService::ResolveDungeonTreatment(const FSpawnedLight& Entry,
+	const AActor* Owner, bool bClaimed, TMap<uint32, bool>& CellOwnsLighting) const
 {
+	if (Entry.bMarker && Owner && Owner->ActorHasTag(AcRetiredMarkers::Tag) && IsWorldArtRemastered(*Owner))
+	{
+		return EDungeonTreatment::Retired;
+	}
 	// A whole-room Olthoi remaster owns its room's light (#4225): an unclaimed retail light standing in that cell.
 	if (Entry.SourceCellId != 0 && !bClaimed)
 	{
@@ -1195,20 +1209,22 @@ bool UAcSetupLightService::IsOwnedDark(const FSpawnedLight& Entry, const AActor*
 			const UMeshComponent* Mesh = Shell ? Cast<UMeshComponent>(Shell->GetRootComponent()) : nullptr;
 			bOwns = &CellOwnsLighting.Add(Entry.SourceCellId, Mesh && AcOlthoiWholeRoom::OwnsLighting(*Mesh));
 		}
-		if (*bOwns) { return true; }
-		if (Entry.bMarker && (Entry.SetupId == 0x02000362 || Entry.SetupId == 0x02000363) && Owner && IsWorldArtRemastered(*Owner))
+		if (*bOwns) { return EDungeonTreatment::Retired; }
+		if (Entry.bMarker && (AcRetiredMarkers::IsGradeMarker(Entry.SetupId) || Entry.SetupId == 0x02000363 ||
+			Entry.SetupId == AcRetiredMarkers::GreenPassageMarker || Entry.SetupId == AcRetiredMarkers::WarmChamberMarker) &&
+			Owner && IsWorldArtRemastered(*Owner))
 		{
 			const UAcWorldStreamer* CellStreamer = Streamer.Get();
 			const AActor* Shell = CellStreamer ? CellStreamer->FindEnvCellShellActor(Entry.SourceCellId) : nullptr;
-			if (Shell && Shell->GetRootComponent() &&
-				AcRetiredMarkers::IsCoveredByQuartz(*Shell->GetRootComponent(), Entry.SetupId, Entry.Light->GetComponentLocation()))
+			if (const USceneComponent* Root = Shell ? Shell->GetRootComponent() : nullptr)
 			{
-				return true;
+				const FVector Location = Entry.Light->GetComponentLocation();
+				if (AcRetiredMarkers::IsDiffuseFill(*Root, Entry.SetupId, Location)) { return EDungeonTreatment::DiffuseFill; }
+				if (AcRetiredMarkers::IsCoveredByQuartz(*Root, Entry.SetupId, Location)) { return EDungeonTreatment::Retired; }
 			}
 		}
 	}
-	// A bare marker a dressing owns (AcRetiredMarkers, #4992), under Remastered World Art.
-	return Entry.bMarker && Owner && Owner->ActorHasTag(AcRetiredMarkers::Tag) && IsWorldArtRemastered(*Owner);
+	return EDungeonTreatment::Unchanged;
 }
 
 void UAcSetupLightService::ApplyFixtureHousingTreatment(AActor* Actor, bool bActive)

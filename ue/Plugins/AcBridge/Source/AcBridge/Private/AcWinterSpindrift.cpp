@@ -9,6 +9,7 @@
 #include "AcVegetationWind.h"
 #include "AcWinterRoofSnow.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "MattekarPlayerSettings.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcParticleWind.h"
@@ -364,12 +365,12 @@ void UAcWinterSpindrift::Tick(UAcWorldStreamer& Streamer, const FAcFrameContextV
 		for (int32 Y = Cell(-Absolute.Y - PowderRange); Y <= Cell(-Absolute.Y + PowderRange); ++Y)
 		{
 			const uint32 Word = (X << 8) | Y;
-			if (AActor* Scenery = Streamer.SceneryActors.FindRef(Word).Get(); Scenery && !Scenery->IsHidden())
+			if (AActor* Scenery = Streamer.State().SceneryActors.FindRef(Word).Get(); Scenery && !Scenery->IsHidden())
 			{
 				Scenery->ForEachComponent<UInstancedStaticMeshComponent>(false,
 					[&Search](UInstancedStaticMeshComponent* Tree) { Search.Crown(*Tree); });
 			}
-			if (const TArray<TWeakObjectPtr<AActor>>* Actors = Streamer.SceneActors.Find(Word))
+			if (const TArray<TWeakObjectPtr<AActor>>* Actors = Streamer.State().SceneActors.Find(Word))
 			{
 				for (const TWeakObjectPtr<AActor>& Weak : *Actors)
 				{

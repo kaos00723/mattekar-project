@@ -377,6 +377,17 @@ public:
 	{
 		return bRetailKeyboardInputBlocked || IsGameplayInputSuppressedOutsideRetailKeyboard();
 	}
+	/**
+	 * #8754: whether gameplay input is suppressed for background item appraisal. Excludes bTextEntryInputBlocked:
+	 * typing in chat or leaving Stay in Chat Mode on must not hold item tooltips back.
+	 */
+	bool IsBackgroundAppraisalInputSuppressed() const
+	{
+		return bRetailKeyboardInputBlocked || bModalInputBlocked || bReviewInputBlocked || bCinematicInputBlocked ||
+			bLegacyViewInputBlocked || bEjectedInputBlocked || bApplicationInactive;
+	}
+	/** What holds gameplay input back right now (the flags and the keys awaiting release), for the log. */
+	FString DescribeGameplayInputSuppression() const;
 	/** Read-only live-proof diagnostic; never use this to mutate input state. */
 	uint32 GetHeldButtonMaskForDiagnostics() const { return ButtonMask; }
 	bool UsesNativeGameplayInput() const { return NativeLobby.IsValid(); }
@@ -448,8 +459,6 @@ private:
 		TConstArrayView<FRuntimeBinding> NativeViewBindings = {});
 	void CarryNativeViewHolds(TConstArrayView<FRuntimeBinding> NextRuntimeBindings);
 	void ReconcilePhysicalReleaseGate();
-	/** What holds gameplay input back right now (the flags and the keys awaiting release), for the log. */
-	FString DescribeGameplayInputSuppression() const;
 	FString DescribeViewportPointerBlocker(const struct FPointerEvent& Event) const;
 	void ReconcileActivePhysicalState();
 	bool IsRuntimeBindingSuppressed(int32 BindingIndex) const;

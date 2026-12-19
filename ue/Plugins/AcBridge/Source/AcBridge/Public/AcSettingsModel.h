@@ -113,6 +113,13 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcExamineSpellDescriptions ExamineSpellDescriptions = EAcExamineSpellDescriptions::AtEnd;
 	bool bDungeonMapRevealAll = false;
+	/** #8743: Interface's Rotate Compass with Character (on by default: heading-up). */
+	bool bRotateCompassWithCharacter = true;
+	/** #8743: Interface's Enable Find Target (off by default). */
+	bool bEnableFindTarget = false;
+	/** #8743: Interface's Compass Impassable Terrain and Compass Contour Lines (both on by default). */
+	bool bCompassImpassableTerrain = true;
+	bool bCompassContourLines = true;
 	bool bWindowDocking = false;
 	/** #8672: Interface's Open Inventory When Looting (on by default). */
 	bool bOpenInventoryWhenLooting = true;

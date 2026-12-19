@@ -339,7 +339,7 @@ bool FAcUiKitConformanceJournalTest::RunTest(const FString& Parameters)
 	FAcContractValue& Contract = Contracts.AddDefaulted_GetRef();
 	Contract.ContractId = 101;
 	Contract.Name = TEXT("Test contract");
-	Contract.Status = TEXT("In progress");
+	Contract.Status = TEXT("In Progress");
 	Contract.Stage = EAcContractStage::InProgress;
 	FAcUiModelTestAccess::SetJournalContracts(*Domain->GetModel(), MoveTemp(Contracts));
 	FAcJournalPageValue Page;
@@ -518,7 +518,8 @@ bool FAcUiKitConformanceCharacterSheetTest::RunTest(const FString& Parameters)
 	FAcCharacterSheetWidgetTestAccess::SetTitleAndHousingModels(*Sheet, Titles, Housing);
 	FillTitles(*Titles);
 	FillHouse(*Housing);
-	for (int32 Tab = static_cast<int32>(EAcCharacterSheetTab::Property); Tab >= 0; --Tab)
+	FAcCharacterSheetWidgetTestAccess::SetInformationFromQualities(*Sheet, MakeInformationQualities(), 450, 1000);
+	for (int32 Tab = static_cast<int32>(EAcCharacterSheetTab::Luminance); Tab >= 0; --Tab)
 	{
 		Sheet->SelectTab(static_cast<EAcCharacterSheetTab>(Tab));
 		Report(FString::Printf(TEXT("populated, tab %d"), Tab));
@@ -543,10 +544,11 @@ bool FAcUiKitConformanceCharacterSheetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the training prompt is pending"), FAcCharacterSheetWidgetTestAccess::IsTrainPromptShown(*Sheet));
 	Report(TEXT("training pending"));
 
-	for (const TCHAR* Expected : {TEXT("WindowClose"), TEXT("Tab4"), TEXT("CharacterSearch"), TEXT("CharacterSkillRow14"),
+	for (const TCHAR* Expected : {TEXT("WindowClose"), TEXT("Tab4"), TEXT("Tab5"), TEXT("Tab6"), TEXT("Tab7"),
+		TEXT("CharacterSearch"), TEXT("CharacterSkillRow14"), TEXT("CharacterCantripRow100"),
 		TEXT("CharacterSectionAugmentationsNotAcquired/Header"), TEXT("CharacterRaise1"), TEXT("CharacterSetTitle"),
 		TEXT("CharacterHouseRecall"), TEXT("CharacterGuestName"), TEXT("CharacterGuestRow1"),
-		TEXT("CharacterGuestStorage"), TEXT("CharacterAbandonPrompt/Confirm"),
+		TEXT("CharacterGuestStorage"), TEXT("CharacterLuminanceAuraRow1"), TEXT("CharacterAbandonPrompt/Confirm"),
 		TEXT("CharacterTrainPrompt/Confirm")})
 	{
 		TestTrue(FString::Printf(TEXT("the conformance walk reaches %s"), Expected), Walked.Contains(Expected));

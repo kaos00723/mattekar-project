@@ -40,6 +40,8 @@ bool FAcInputTextEntryCaptureTest::RunTest(const FString& Parameters)
 	// What the chat entry's FInputModeGameAndUI does to the viewport.
 	Viewport.SetMouseCaptureMode(EMouseCaptureMode::CaptureDuringMouseDown);
 	TestTrue(TEXT("the text field holds gameplay input back"), Input->IsGameplayInputSuppressed());
+	TestFalse(TEXT("the text field does not hold background item appraisal back"),
+		Input->IsBackgroundAppraisalInputSuppressed());
 
 	Access::SetTextEntryFocused(*Input, false);
 	TestTrue(TEXT("letting go of the field puts the right-button look capture back"),
@@ -50,6 +52,8 @@ bool FAcInputTextEntryCaptureTest::RunTest(const FString& Parameters)
 	Access::SetTextEntryFocused(*Input, true);
 	Viewport.SetMouseCaptureMode(EMouseCaptureMode::CaptureDuringMouseDown);
 	Input->SetCinematicInputBlocked(true);
+	TestTrue(TEXT("other suppression flags still hold background item appraisal back"),
+		Input->IsBackgroundAppraisalInputSuppressed());
 	Access::SetTextEntryFocused(*Input, false);
 	TestTrue(TEXT("the free camera keeps its capture while it runs"),
 		Viewport.GetMouseCaptureMode() == EMouseCaptureMode::CaptureDuringMouseDown);

@@ -9,6 +9,9 @@
 
 #include "AcUiListRow.generated.h"
 
+struct FAcUiRichTooltipContent;
+DECLARE_DELEGATE_RetVal(FAcUiRichTooltipContent, FAcUiListRowTooltipProvider);
+
 class SBox;
 class SImage;
 class STextBlock;
@@ -18,6 +21,7 @@ class UAcUiListRow;
 class UDragDropOperation;
 class UHorizontalBox;
 class UMattekarCursorSubsystem;
+class UScrollBox;
 class UTexture2D;
 class UWidgetTree;
 struct FAcUiItemArt;
@@ -157,6 +161,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Kit|List Row")
 	void SetRowTooltip(const FText& Text);
 
+	/** C++ only (#8689): rich tooltip provider for this row (e.g. a spell hover card); unbound clears it. */
+	void SetRowRichTooltip(FAcUiListRowTooltipProvider Provider);
+
 	/** The row was clicked, with the payload it carries (OnClicked fires too). */
 	UPROPERTY(BlueprintAssignable, Category = "Mattekar|Kit|List Row")
 	FAcUiOnListRowClickedPayload OnClickedPayload;
@@ -198,6 +205,15 @@ public:
 	 */
 	static UAcUiListRow* MakeHeader(UWidgetTree& Tree, FName Name, const TArray<FAcUiListColumn>& Columns,
 		const TArray<FText>& Labels);
+
+	/**
+	 * A header over the rows of ScrollBox steps in on its right by the room ScrollBox's bar takes, frame by frame
+	 * (AcUiTextWrap::ScrollBarRoomNow), so its columns stand over the rows' whether or not the list scrolls (#8689
+	 * F04: under ACUI a list's bar gives up its room while nothing scrolls). Only for a header row. With
+	 * bOnlyInListBox it steps in only while ScrollBox is framed in ACUI's list_box, for a header that has never
+	 * stepped in on the other themes.
+	 */
+	void FollowScrollBarRoom(UScrollBox& ScrollBox, bool bOnlyInListBox = false);
 
 	/**
 	 * Where column Index falls in a row whose cells share RowWidth (layout units, inside the row's
@@ -299,6 +315,10 @@ private:
 	TArray<TSharedPtr<SImage>> CellImages;
 	/** A header's rule under its labels. */
 	TSharedPtr<SWidget> HeaderRule;
+	/** The list a header steps in for (FollowScrollBarRoom); none keeps the header's full width. */
+	TWeakObjectPtr<UScrollBox> ScrollBarRoomSource;
+	/** FollowScrollBarRoom's bOnlyInListBox. */
+	bool bScrollBarRoomOnlyInListBox = false;
 	/** The rule's brush, which the Slate image points at (so it lives with the row). */
 	FSlateBrush HeaderRuleBrush;
 

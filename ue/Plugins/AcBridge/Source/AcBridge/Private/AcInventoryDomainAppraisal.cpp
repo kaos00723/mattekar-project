@@ -9,6 +9,7 @@
 #include "AcBridgeInputWriter.h"
 #include "AcBridgeSubsystem.h"
 #include "AcCantripTier.h"
+#include "AcCharacterDomain.h"
 #include "AcExternalContainerWidget.h"
 #include "AcFrameContext.h"
 #include "AcInventoryWidget.h"
@@ -197,15 +198,34 @@ void UAcInventoryDomain::NoteBackgroundAppraisalHold(EAcBackgroundAppraisalHold 
 		bBackgroundAppraisalLongHoldLogged = false;
 		return;
 	}
-	// #7488: a player's report of a hover that never resolves needs the reason in a default log.
+	// #7488, #8754: a player's report of a hover that never resolves needs the reason in a default log. Measure from
+	// when both the hold and the current hover were active, so a long unfocused window before hovering does not report
+	// the whole unfocused duration as the hover's wait.
 	if (!bBackgroundAppraisalLongHoldLogged && FAcBackgroundAppraisalQueue::IsGateHold(Hold) &&
-		Now - BackgroundAppraisalHoldSinceSeconds >= FAcBackgroundAppraisalQueue::LongHoldLogSeconds &&
 		BackgroundAppraisal.GetHoveredIid() != 0)
 	{
-		bBackgroundAppraisalLongHoldLogged = true;
-		UE_LOG(LogAcInventory, Log, TEXT("Background appraisal held by %s for %.0f s with item 0x%08llX hovered."),
-			FAcBackgroundAppraisalQueue::HoldName(Hold), Now - BackgroundAppraisalHoldSinceSeconds,
-			static_cast<uint64>(BackgroundAppraisal.GetHoveredIid()));
+		const double WaitSeconds = Now - FMath::Max(BackgroundAppraisalHoldSinceSeconds,
+			BackgroundAppraisal.GetHoverSinceSeconds());
+		if (WaitSeconds >= FAcBackgroundAppraisalQueue::LongHoldLogSeconds)
+		{
+			bBackgroundAppraisalLongHoldLogged = true;
+			if (Hold == EAcBackgroundAppraisalHold::InputDisabled)
+			{
+				const UAcBridgeInput* Input = Subsystem ? Subsystem->GetInputSource() : nullptr;
+				const FString Detail = Input ? Input->DescribeGameplayInputSuppression() : FString(TEXT("no_input"));
+				UE_LOG(LogAcInventory, Log,
+					TEXT("Background appraisal held by %s (%s) for %.0f s with item 0x%08llX hovered."),
+					FAcBackgroundAppraisalQueue::HoldName(Hold), *Detail, WaitSeconds,
+					static_cast<uint64>(BackgroundAppraisal.GetHoveredIid()));
+			}
+			else
+			{
+				UE_LOG(LogAcInventory, Log,
+					TEXT("Background appraisal held by %s for %.0f s with item 0x%08llX hovered."),
+					FAcBackgroundAppraisalQueue::HoldName(Hold), WaitSeconds,
+					static_cast<uint64>(BackgroundAppraisal.GetHoveredIid()));
+			}
+		}
 	}
 }
 
@@ -248,7 +268,7 @@ void UAcInventoryDomain::TickBackgroundAppraisal(FAcBridgeInputWriter* Writer, c
 	FAcBackgroundAppraisalGate Gate;
 	Gate.bSnapshotComplete = Model->IsValid() && Model->IsComplete() && (!NativeLobby || Ctx.bInWorld);
 	const UAcBridgeInput* Input = Subsystem != nullptr ? Subsystem->GetInputSource() : nullptr;
-	Gate.bInputDisabled = Input == nullptr || Input->IsGameplayInputSuppressed();
+	Gate.bInputDisabled = Input == nullptr || Input->IsBackgroundAppraisalInputSuppressed();
 	const bool bWorkPending = IsInventoryWorkPending();
 	Gate.bOperationPending = bWorkPending && !HasInventoryWorkOverrun(Now);
 	if (!bWorkPending)
@@ -270,6 +290,8 @@ void UAcInventoryDomain::TickBackgroundAppraisal(FAcBridgeInputWriter* Writer, c
 	Focus.OpenPackIid = InventoryWidget->GetSelectedContainerIid();
 	Focus.bItemWindowShown = bItemWindowShown;
 	Focus.bSweepOpenContainer = bLootTiersOn && ExternalContainerWidget && ExternalContainerWidget->IsEffectivelyShown();
+	const UAcCharacterDomain* Character = Subsystem ? Subsystem->GetDomain<UAcCharacterDomain>() : nullptr;
+	Focus.bSweepEquipped = Character && Character->IsCantripsPageShown();
 	// The creature the player looks at in the world, for the level the target frame and world tooltip frame, or a
 	// portal, for the restrictions the world tooltip shows (v163).
 	if (const UAcWorldTooltipDomain* WorldTooltip = Subsystem != nullptr ? Subsystem->GetDomain<UAcWorldTooltipDomain>() : nullptr)

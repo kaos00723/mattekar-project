@@ -8,6 +8,7 @@
 #include "AcRuntimeMaterialBinding.h"
 #include "AcRuntimeStaticMesh.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
@@ -139,16 +140,16 @@ bool FAcDatRoomPortalRefreshTest::RunTest(const FString& Parameters)
 	UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
 	Streamer->RefreshDatRoomPortalOverlay();
 	const uint64 InitialRevision = Streamer->GetDatRoomGeometryRevision();
-	Streamer->DatRoomEnvironments.Add(EnvironmentId); // Cached miss before the dependency arrives.
-	Streamer->DatRooms.Add(CellId, MakeShared<FAcDatMesh>());
-	Streamer->EnvCellActors.FindOrAdd(CellId);
-	Streamer->DatOutdoorBlocks.Add(OutdoorWord).Placements.AddDefaulted_GetRef().ModelId = ModelId;
-	Streamer->DatOutdoorMeshes.Add(ModelId); // Cached miss before a model dependency arrives.
-	Streamer->SceneActors.FindOrAdd(OutdoorWord);
-	Streamer->PendingDungeonMapStart = CellId;
+	Streamer->State().DatRoomEnvironments.Add(EnvironmentId); // Cached miss before the dependency arrives.
+	Streamer->State().DatRooms.Add(CellId, MakeShared<FAcDatMesh>());
+	Streamer->State().EnvCellActors.FindOrAdd(CellId);
+	Streamer->State().DatOutdoorBlocks.Add(OutdoorWord).Placements.AddDefaulted_GetRef().ModelId = ModelId;
+	Streamer->State().DatOutdoorMeshes.Add(ModelId); // Cached miss before a model dependency arrives.
+	Streamer->State().SceneActors.FindOrAdd(OutdoorWord);
+	Streamer->State().PendingDungeonMapStart = CellId;
 	Streamer->RefreshDatRoomPortalOverlay();
-	TestTrue(TEXT("steady Portal data keeps the room resident"), Streamer->EnvCellActors.Contains(CellId));
-	TestTrue(TEXT("steady Portal data keeps the outdoor placements resident"), Streamer->SceneActors.Contains(OutdoorWord));
+	TestTrue(TEXT("steady Portal data keeps the room resident"), Streamer->State().EnvCellActors.Contains(CellId));
+	TestTrue(TEXT("steady Portal data keeps the outdoor placements resident"), Streamer->State().SceneActors.Contains(OutdoorWord));
 	TestEqual(TEXT("steady Portal data keeps the map revision"), Streamer->GetDatRoomGeometryRevision(), InitialRevision);
 
 	const uint32 Environment[] = {EnvironmentId, 0};
@@ -158,16 +159,16 @@ bool FAcDatRoomPortalRefreshTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	Streamer->RefreshDatRoomPortalOverlay();
-	TestFalse(TEXT("the environment can be decoded again"), Streamer->DatRoomEnvironments.Contains(EnvironmentId));
-	TestFalse(TEXT("the room can be built again"), Streamer->DatRooms.Contains(CellId));
-	TestFalse(TEXT("the realized room is retired"), Streamer->EnvCellActors.Contains(CellId));
-	TestFalse(TEXT("outdoor meshes can be resolved again"), Streamer->DatOutdoorMeshes.Contains(ModelId));
-	TestFalse(TEXT("outdoor placements with an affected model are retired"), Streamer->SceneActors.Contains(OutdoorWord));
-	TestEqual(TEXT("the map retries its pending snapshot"), Streamer->PendingDungeonMapStart, 0u);
+	TestFalse(TEXT("the environment can be decoded again"), Streamer->State().DatRoomEnvironments.Contains(EnvironmentId));
+	TestFalse(TEXT("the room can be built again"), Streamer->State().DatRooms.Contains(CellId));
+	TestFalse(TEXT("the realized room is retired"), Streamer->State().EnvCellActors.Contains(CellId));
+	TestFalse(TEXT("outdoor meshes can be resolved again"), Streamer->State().DatOutdoorMeshes.Contains(ModelId));
+	TestFalse(TEXT("outdoor placements with an affected model are retired"), Streamer->State().SceneActors.Contains(OutdoorWord));
+	TestEqual(TEXT("the map retries its pending snapshot"), Streamer->State().PendingDungeonMapStart, 0u);
 	TestEqual(TEXT("built map geometry expires"), Streamer->GetDatRoomGeometryRevision(), InitialRevision + 1);
 
 	const uint64 PortalRevision = Streamer->GetDatRoomGeometryRevision();
-	Streamer->EnvCellsByCell.Add(CellId); // The installed placement is at the origin.
+	Streamer->State().EnvCellsByCell.Add(CellId); // The installed placement is at the origin.
 	const uint32 Placement[] = {CellId, 0, CellId, 0, 0x0297, 0x40400000, 0, 0, 0x3F800000, 0, 0, 0};
 	if (!TestTrue(TEXT("a replacement Cell record arrives"), AcCore::StoreDatOverlayRecord(AcCore::EDatOverlayFile::Cell,
 		CellId, 1, false, reinterpret_cast<const uint8*>(Placement), sizeof(Placement))))
@@ -175,7 +176,7 @@ bool FAcDatRoomPortalRefreshTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	Streamer->ApplyWorldDatEnvCell(CellId);
-	TestEqual(TEXT("the room moves to its updated origin"), Streamer->EnvCellsByCell.FindChecked(CellId).AcPos,
+	TestEqual(TEXT("the room moves to its updated origin"), Streamer->State().EnvCellsByCell.FindChecked(CellId).AcPos,
 		FVector(3.0, 0.0, 0.0));
 	TestEqual(TEXT("Cell replacement expires the old map"), Streamer->GetDatRoomGeometryRevision(), PortalRevision + 1);
 	return true;

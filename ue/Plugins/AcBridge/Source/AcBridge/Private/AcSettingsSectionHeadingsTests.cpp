@@ -185,20 +185,20 @@ bool FAcSettingsInterfaceSectionsTest::RunTest(const FString& Parameters)
 	}
 	Shell.Widget->ShowSettings(false, TEXT("Interface"));
 	ExpectSections(*this, TEXT("Interface"), FAcSettingsWidgetTestAccess::Rows(*Shell.Widget), {
-		{TEXT("InterfaceGeneralHeading"), TEXT("GENERAL"), {TEXT("UiScaleSlider"), TEXT("WorldTooltipAnchorChoice"),
+		{TEXT("InterfaceGeneralHeading"), TEXT("General"), {TEXT("UiScaleSlider"), TEXT("WorldTooltipAnchorChoice"),
 			TEXT("ItemTooltipComparisonCheck"), TEXT("ExamineSpellDescriptionsChoice"), TEXT("DungeonMapRevealAllCheck"),
 			TEXT("WindowDockingCheck"),
 			TEXT("LowHealthWarningCheck"), TEXT("LowHealthWarningThresholdSlider")}},
-		{TEXT("NameplatesHeading"), TEXT("NAMEPLATES"), {TEXT("NameplateHostilesCheck"), TEXT("NameplatePlayersCheck"),
+		{TEXT("NameplatesHeading"), TEXT("Nameplates"), {TEXT("NameplateHostilesCheck"), TEXT("NameplatePlayersCheck"),
 			TEXT("NameplateNpcsCheck"), TEXT("NameplateVisibilityChoice"), TEXT("NameplateDistanceSlider")}},
-		{TEXT("CombatTextHeading"), TEXT("COMBAT TEXT"), {TEXT("FloatingCombatTextChoice"),
+		{TEXT("CombatTextHeading"), TEXT("Combat Text"), {TEXT("FloatingCombatTextChoice"),
 			TEXT("FloatingCombatTextMissesCheck"), TEXT("FloatingCombatTextHideSelfEvadesCheck"),
 			TEXT("FloatingCombatTextHideNoDamageTakenCheck"), TEXT("FloatingCombatTextHideSelfResistsCheck"),
 			TEXT("FloatingCombatTextHideTargetEvadesCheck"), TEXT("FloatingCombatTextHideNoDamageDealtCheck"),
 			TEXT("FloatingCombatTextHideTargetResistsCheck")}},
-		{TEXT("LayoutProfileHeading"), TEXT("HUD LAYOUT"), {TEXT("EditHudRow"), TEXT("ResetHudLayout"),
+		{TEXT("LayoutProfileHeading"), TEXT("HUD Layout"), {TEXT("EditHudRow"), TEXT("ResetHudLayout"),
 			TEXT("RevertLayout"), TEXT("SaveDefaultLayout"), TEXT("CopyLayout"), TEXT("CopyLayoutSource")}},
-		{TEXT("ExperimentalHeading"), TEXT("EXPERIMENTAL"), {TEXT("NameplateEstimatedEffectsChoice"),
+		{TEXT("ExperimentalHeading"), TEXT("Experimental"), {TEXT("NameplateEstimatedEffectsChoice"),
 			TEXT("NameplateEffectIconSizeSlider"), TEXT("ExaminePreviewCheck")}},
 	}, false);
 	return true;
@@ -310,10 +310,10 @@ bool FAcSettingsAudioSectionsTest::RunTest(const FString& Parameters)
 	}
 	Shell.Widget->ShowSettings(false, TEXT("Audio"));
 	ExpectSections(*this, TEXT("Audio"), FAcSettingsWidgetTestAccess::Rows(*Shell.Widget), {
-		{TEXT("AudioVolumeHeading"), TEXT("VOLUME"), {TEXT("EffectsVolumeSlider"), TEXT("WorldVolumeSlider"),
+		{TEXT("AudioVolumeHeading"), TEXT("Volume"), {TEXT("EffectsVolumeSlider"), TEXT("WorldVolumeSlider"),
 			TEXT("AmbienceVolumeSlider"), TEXT("WeatherVolumeSlider"), TEXT("InterfaceVolumeSlider"),
 			TEXT("MusicVolumeSlider")}},
-		{TEXT("AudioPlaybackHeading"), TEXT("PLAYBACK"), {TEXT("AudioFidelityChoice"), TEXT("Headphones3DCheck"),
+		{TEXT("AudioPlaybackHeading"), TEXT("Playback"), {TEXT("AudioFidelityChoice"), TEXT("Headphones3DCheck"),
 			TEXT("NormalizeEffectsCheck")}},
 	}, true);
 	return true;
@@ -339,18 +339,18 @@ bool FAcSettingsGameplaySectionsTest::RunTest(const FString& Parameters)
 	Shell.Model->SetGameplaySnapshot(7u, 3u, 0x50000016u, 11u, SupportedBits(), 0u, 0u);
 	Shell.Widget->ShowSettings(false, TEXT("Gameplay"));
 	ExpectSections(*this, TEXT("Gameplay"), FAcSettingsWidgetTestAccess::Rows(*Shell.Widget), {
-		{TEXT("GameplaySection8Heading"), TEXT("APPEARANCE"), {TEXT("gameplay_show_helmCheck"),
+		{TEXT("GameplaySection8Heading"), TEXT("Appearance"), {TEXT("gameplay_show_helmCheck"),
 			TEXT("gameplay_show_cloakCheck")}},
-		{TEXT("GameplaySection0Heading"), TEXT("SOCIAL"), {TEXT("gameplay_accept_allegiance_requestsCheck"),
+		{TEXT("GameplaySection0Heading"), TEXT("Social"), {TEXT("gameplay_accept_allegiance_requestsCheck"),
 			TEXT("gameplay_accept_trade_requestsCheck"), TEXT("gameplay_appear_offlineCheck")}},
-		{TEXT("GameplaySection1Heading"), TEXT("FELLOWSHIP"), {TEXT("gameplay_accept_fellowship_requestsCheck"),
+		{TEXT("GameplaySection1Heading"), TEXT("Fellowship"), {TEXT("gameplay_accept_fellowship_requestsCheck"),
 			TEXT("gameplay_auto_accept_fellowship_requestsCheck"), TEXT("gameplay_fellowship_share_xpCheck"),
 			TEXT("gameplay_fellowship_share_lootCheck")}},
-		{TEXT("GameplaySection2Heading"), TEXT("RADAR AND TARGETING"), {TEXT("gameplay_coordinates_on_radarCheck"),
+		{TEXT("GameplaySection2Heading"), TEXT("Radar and Targeting"), {TEXT("gameplay_coordinates_on_radarCheck"),
 			TEXT("gameplay_vivid_targeting_indicatorCheck")}},
-		{TEXT("GameplaySection3Heading"), TEXT("CRAFTING"), {TEXT("gameplay_use_craft_success_dialogCheck"),
+		{TEXT("GameplaySection3Heading"), TEXT("Crafting"), {TEXT("gameplay_use_craft_success_dialogCheck"),
 			TEXT("gameplay_salvage_multipleCheck")}},
-		{TEXT("GameplaySection4Heading"), TEXT("CHAT"), {TEXT("gameplay_display_chat_timestampsCheck")}},
+		{TEXT("GameplaySection4Heading"), TEXT("Chat"), {TEXT("gameplay_display_chat_timestampsCheck")}},
 	}, false);
 
 	// Only option 14 offered: one section, one heading.
@@ -358,7 +358,7 @@ bool FAcSettingsGameplaySectionsTest::RunTest(const FString& Parameters)
 		uint64{1} << AC_PLAYER_OPTION_VIVID_TARGETING_INDICATOR, 0u, 0u);
 	FAcSettingsWidgetTestAccess::RebuildRows(*Shell.Widget);
 	ExpectSections(*this, TEXT("Gameplay, one option"), FAcSettingsWidgetTestAccess::Rows(*Shell.Widget), {
-		{TEXT("GameplaySection2Heading"), TEXT("RADAR AND TARGETING"),
+		{TEXT("GameplaySection2Heading"), TEXT("Radar and Targeting"),
 			{TEXT("gameplay_vivid_targeting_indicatorCheck")}},
 	}, false);
 	return true;
@@ -462,9 +462,10 @@ bool FAcSettingsModernBehaviourSectionTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const TArray<FGroup> Groups = GroupRows(*Rows, {{TEXT("GameplayModernHeading"), TEXT("MODERN BEHAVIOUR"), {}}});
+	const TArray<FGroup> Groups = GroupRows(*Rows, {{TEXT("GameplayModernHeading"), TEXT("Modern Behaviour"), {}}});
 	TestEqual(TEXT("the group is last"), Groups.Last().Heading, FString(TEXT("GameplayModernHeading")));
-	TestEqual(TEXT("the group's heading"), Groups.Last().Title, FString(TEXT("MODERN BEHAVIOUR")));
+	TestTrue(TEXT("the group's heading, in Title Case on every theme"),
+		Groups.Last().Title.Equals(TEXT("Modern Behaviour"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("the behaviour's row is under it"), Groups.Last().Names.Contains(TEXT("gameplay_modern_test_alphaCheck")));
 
 	UAcUiCheckBox* CheckBox = nullptr;
@@ -483,6 +484,16 @@ bool FAcSettingsModernBehaviourSectionTest::RunTest(const FString& Parameters)
 	}
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Shell.Widget);
 	TestTrue(TEXT("a fresh switch is ticked"), CheckBox->IsChecked());
+	// A toggle row has no On/Off line under it; its unapplied-change marker sits beside the box instead.
+	TestNull(TEXT("no value line under the row"), Shell.Widget->WidgetTree->FindWidget(
+		TEXT("gameplay_modern_test_alpha_Value")));
+	const UTextBlock* Mark = Cast<UTextBlock>(Shell.Widget->WidgetTree->FindWidget(
+		TEXT("gameplay_modern_test_alphaChanged")));
+	if (!TestNotNull(TEXT("the row's change marker"), Mark))
+	{
+		return false;
+	}
+	TestFalse(TEXT("no marker while nothing has changed"), Mark->IsVisible());
 	// As a click does: the box changes, then tells its handlers.
 	CheckBox->SetIsChecked(false);
 	CheckBox->OnPayloadCheckChanged().Broadcast(*CheckBox, false, CheckBox->GetPayload());
@@ -491,6 +502,11 @@ bool FAcSettingsModernBehaviourSectionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the draft is dirty until Apply"), Shell.Model->IsDirty());
 	FAcSettingsWidgetTestAccess::RefreshFromModel(*Shell.Widget);
 	TestFalse(TEXT("the row shows the draft"), CheckBox->IsChecked());
+	TestTrue(TEXT("the marker shows beside the box"), Mark->IsVisible());
+	TestEqual(TEXT("as the accent asterisk"), Mark->GetText().ToString(), FString(TEXT(" *")));
+	TestTrue(TEXT("in the box's control, before it"), Mark->GetParent() != nullptr &&
+		Mark->GetParent() == CheckBox->GetParent() && Mark->GetParent()->GetChildIndex(Mark) <
+		Mark->GetParent()->GetChildIndex(CheckBox));
 	return true;
 }
 

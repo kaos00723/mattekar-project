@@ -214,9 +214,9 @@ bool FAcExternalContainerDeferredCloseRetriesTest::RunTest(const FString& Parame
 	return true;
 }
 
-// P3-20e: Store and Place left the title row. The Inventory item menu's "Store in container" puts an owned
+// P3-20e: Store and Place left the title row. The Inventory item menu's "Store in Container" puts an owned
 // item into any open container that is not a hook (a chest here), at the root's first free place, and a
-// hook's "Place on hook" puts one there; a refusal is said in the loot window's footer. A bare hook shows its
+// hook's "Place on Hook" puts one there; a refusal is said in the loot window's footer. A bare hook shows its
 // one place as an empty slot, not the empty state.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcExternalContainerStoreIntoChestTest,
 	"Mattekar.UI.ExternalContainer.StoreIntoAnyContainer",
@@ -240,10 +240,10 @@ bool FAcExternalContainerStoreIntoChestTest::RunTest(const FString& Parameters)
 	const TArray<FAcUiMenuItem> Entries = Window.Inventory->BuildItemMenuEntries(SwordIid);
 	const int32 Store = Entries.IndexOfByPredicate([](const FAcUiMenuItem& Entry)
 	{
-		return Entry.Label.ToString() == TEXT("Store in container");
+		return Entry.Label.ToString() == TEXT("Store in Container");
 	});
 	if (!TestTrue(TEXT("with a chest open, the item menu offers Store in container"), Store != INDEX_NONE &&
-		Entries[Store].bEnabled && !MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Place on hook"))))
+		Entries[Store].bEnabled && !MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Place on Hook"))))
 	{
 		return false;
 	}
@@ -266,8 +266,8 @@ bool FAcExternalContainerStoreIntoChestTest::RunTest(const FString& Parameters)
 	Hook.bHouseHook = true;
 	Hook.ItemCapacity = 1;
 	PublishContainer(Window.Model(), 21, {}, Hook);
-	TestTrue(TEXT("a hook's menu entry is Place on hook"), MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Place on hook")) &&
-		!MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Store in container")));
+	TestTrue(TEXT("a hook's menu entry is Place on hook"), MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Place on Hook")) &&
+		!MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Store in Container")));
 	TestFalse(TEXT("a hook stores nothing"), Window.Domain->StoreItemInExternalContainer(SwordIid));
 	Window.Sent.Reset();
 	TestTrue(TEXT("and places the item"), Window.Domain->PlaceItemOnHook(SwordIid) && Window.Sent.Num() == 1 &&
@@ -587,7 +587,7 @@ bool FAcExternalContainerItemMenuTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("slots are named by place"), First->GetName(), FString(TEXT("ContainerItem0")));
 	TestTrue(TEXT("a right-click opens the item's menu"), Window.Container->OpenItemMenu(CoinIid + 1, FVector2D(300.0, 300.0)));
 	TestTrue(TEXT("Take, then Take to the open pack, then Inspect (#7127)"), Menu->GetItemCount() == 3 &&
-		Menu->GetItems()[0].Label.ToString() == TEXT("Take") && Menu->GetItems()[1].Label.ToString() == TEXT("Take to the open pack") &&
+		Menu->GetItems()[0].Label.ToString() == TEXT("Take") && Menu->GetItems()[1].Label.ToString() == TEXT("Take to the Open Pack") &&
 		Menu->GetItems()[2].Label.EqualTo(AcInventoryHelpers::InspectLabel()));
 	Window.Sent.Reset();
 	Menu->GetItemButton(0)->OnClicked.Broadcast();
@@ -904,12 +904,12 @@ bool FAcExternalContainerDropStoresTest::RunTest(const FString& Parameters)
 
 	PublishContainer(Window.Model(), 22, ThreeCoins());
 	TestTrue(TEXT("with a chest open and idle, the item menu offers Store in container"),
-		MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Store in container")));
+		MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Store in Container")));
 	TestTrue(TEXT("Loot all starts"), Window.Domain->StartLootAll() && Window.Sent.Num() == 1);
 	FAcExternalContainerWidgetTestAccess::Drop(Container, OwnedDrag(Container, {SwordIid}));
 	// (The footer keeps Loot All's progress line while it runs.)
 	TestEqual(TEXT("while it runs nothing is stored (it could be taken straight back)"), Window.Sent.Num(), 1);
-	TestFalse(TEXT("nor offered in the item menu"), MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Store in container")));
+	TestFalse(TEXT("nor offered in the item menu"), MenuLabels(*Window.Inventory, SwordIid).Contains(TEXT("Store in Container")));
 	Window.Domain->CancelLootAll();
 	FAcInventoryDomainTestAccess::Deliver(*Window.Domain, Answer(Window.Sent[0], AC_INVENTORY_OPERATION_FAILED));
 	FAcInventoryDomainTestAccess::Tick(*Window.Domain);

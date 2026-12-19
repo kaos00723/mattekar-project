@@ -220,11 +220,13 @@ namespace AcUiSkinFrame
 		if (TitleHeight > 0.0f)
 		{
 			// Extend the title bar to any edge whose frame band was clipped out for a docked seam, so no raw stone
-			// strip shows along the seam; on undocked edges frame_thin paints over FrameBand.
+			// strip shows along the seam; on undocked sides tuck it halfway under frame_thin's opaque band so its
+			// bottom rule meets the frame's inner edge cleanly at every scale without a subpixel seam.
 			const float TitleTop = CoversBandSpan(FrameClips, true, 0.0f, FrameBand, Size.X) ? FrameBand : 0.0f;
-			const float TitleLeft = CoversBandSpan(FrameClips, false, 0.0f, FrameBand, Size.Y) ? FrameBand : 0.0f;
+			const float TitleInset = FrameBand * 0.5f;
+			const float TitleLeft = CoversBandSpan(FrameClips, false, 0.0f, FrameBand, Size.Y) ? TitleInset : 0.0f;
 			const float TitleRight = CoversBandSpan(FrameClips, false, Size.X - FrameBand, Size.X, Size.Y)
-				? Size.X - FrameBand : Size.X;
+				? Size.X - TitleInset : Size.X;
 			const FVector2f TitlePosition(TitleLeft, TitleTop);
 			const FVector2f TitleSize(FMath::Max(0.0f, TitleRight - TitleLeft), BodyTop - TitleTop);
 			if (TitleSize.X > 0.0f && TitleSize.Y > 0.0f)

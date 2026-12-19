@@ -5,6 +5,7 @@
 #include "AcUiModelTestAccess.h"
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
+#include "AcUiThemeOverlay.h"
 #include "AcUiWindowManager.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -19,11 +20,18 @@
 #include "AcLayoutProfileStore.h"
 #include "AcLocalSettingsScope.h"
 #include "AcUiPointerTestWindow.h"
+#include "AcUiSkin.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Input/HittestGrid.h"
 #include "InputCoreTypes.h"
+#include "Kit/AcUiSkinMeter.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "Rendering/DrawElements.h"
+#include "Types/PaintArgs.h"
+#include "Widgets/SVirtualWindow.h"
 
 // #2624: the HUD's experience bar. The progress maths at a level's boundaries and the highest level, the tooltip's
 // words, the bar's zone (bottom centre, two thirds of the width, clear of every other zone at the standard
@@ -660,6 +668,267 @@ bool FAcExperienceSplitTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Auto: luminance alone again"), Bar.GetShape() == FAcExperienceBarShape{false, true});
 	TestTrue(TEXT("Cancel"), Mode.EditHud->Cancel());
 	TestTrue(TEXT("Cancel puts XP back"), Bar.GetShape() == FAcExperienceBarShape{true, false});
+	return true;
+}
+
+// #8689: the ACUI bottom XP bar plans 10 equal bubble segments (9 crisp 1-unit dividers) at any width without
+// stretching a fixed-size bitmap, respecting LTR/RTL fill ownership.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcExperienceAcuiSegmentedPlanTest,
+	"Mattekar.UI.Experience.AcuiSegmentedPlan",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcExperienceAcuiSegmentedPlanTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	for (const float Width : {300.0f, 1276.0f, 1703.0f, 2289.0f})
+	{
+		const FString Label = FString::Printf(TEXT("%.0fu"), Width);
+		const AcUiSkinMeter::FSegmentedPlan Ltr = AcUiSkinMeter::PlanSegmented(Width, 6.0f, 0.55f, false, 10);
+		TestEqual(Label + TEXT(" LTR: 9 dividers for 10 bubbles"), Ltr.Dividers.Num(), 9);
+		TestTrue(Label + TEXT(" LTR: fill starts at 0 and spans 55%"),
+			FMath::IsNearlyEqual(Ltr.FillLeft, 0.0f, 0.01f) && FMath::IsNearlyEqual(Ltr.FillWidth, Width * 0.55f, 0.01f));
+		if (Ltr.Dividers.Num() == 9)
+		{
+			for (int32 Index = 0; Index < 9; ++Index)
+			{
+				const float ExpectedX = FMath::RoundToFloat(Width * (static_cast<float>(Index + 1) / 10.0f));
+				TestEqual(FString::Printf(TEXT("%s divider %d position"), *Label, Index + 1),
+					Ltr.Dividers[Index].X, ExpectedX, 0.01f);
+				TestEqual(FString::Printf(TEXT("%s divider %d fill state at 55%%"), *Label, Index + 1),
+					Ltr.Dividers[Index].bOnFill, Index < 5);
+			}
+		}
+		const AcUiSkinMeter::FSegmentedPlan Rtl = AcUiSkinMeter::PlanSegmented(Width, 6.0f, 0.55f, true, 10);
+		TestEqual(Label + TEXT(" RTL: 9 dividers"), Rtl.Dividers.Num(), 9);
+		TestTrue(Label + TEXT(" RTL: fill anchored to right"),
+			FMath::IsNearlyEqual(Rtl.FillLeft, Width * 0.45f, 0.01f) && FMath::IsNearlyEqual(Rtl.FillWidth, Width * 0.55f, 0.01f));
+		if (Rtl.Dividers.Num() == 9)
+		{
+			for (int32 Index = 0; Index < 9; ++Index)
+			{
+				TestEqual(FString::Printf(TEXT("%s RTL divider %d fill state"), *Label, Index + 1),
+					Rtl.Dividers[Index].bOnFill, Index >= 4);
+			}
+		}
+	}
+	const AcUiSkinMeter::FSegmentedPlan Empty = AcUiSkinMeter::PlanSegmented(1276.0f, 6.0f, 0.0f, false, 10);
+	TestEqual(TEXT("empty bar still marks all 9 bubble dividers on the track"), Empty.Dividers.Num(), 9);
+	for (const AcUiSkinMeter::FSegmentedDivider& Divider : Empty.Dividers)
+	{
+		TestFalse(TEXT("empty divider is not on fill"), Divider.bOnFill);
+	}
+	const AcUiSkinMeter::FSegmentedPlan Full = AcUiSkinMeter::PlanSegmented(1276.0f, 6.0f, 1.0f, false, 10);
+	TestEqual(TEXT("full bar keeps all 9 bubble dividers"), Full.Dividers.Num(), 9);
+	for (const AcUiSkinMeter::FSegmentedDivider& Divider : Full.Dividers)
+	{
+		TestTrue(TEXT("full divider is on fill"), Divider.bOnFill);
+	}
+	// Non-integral UI scales and fractional origins snap divider edges and widths to whole output pixels.
+	for (const float Scale : {0.75f, 1.25f, 1.5f})
+	{
+		const float OriginX = 205.3f;
+		const AcUiSkinMeter::FSegmentedPlan Scaled = AcUiSkinMeter::PlanSegmented(1020.0f, 4.0f, 0.55f, false, 10, Scale, OriginX);
+		const float ExpectedPixelWidth = FMath::Max(1.0f, FMath::RoundToFloat(Scale));
+		const FString ScaleLabel = FString::Printf(TEXT("scale %.2f"), Scale);
+		TestEqual(ScaleLabel + TEXT(": divider pixel width is an exact integer"),
+			Scaled.DividerWidth * Scale, ExpectedPixelWidth, 0.001f);
+		TestEqual(ScaleLabel + TEXT(": 9 dividers"), Scaled.Dividers.Num(), 9);
+		for (int32 Index = 0; Index < Scaled.Dividers.Num(); ++Index)
+		{
+			const float OutputX = OriginX + Scaled.Dividers[Index].X * Scale;
+			TestEqual(FString::Printf(TEXT("%s divider %d snaps to an integer output pixel"), *ScaleLabel, Index + 1),
+				OutputX, FMath::RoundToFloat(OutputX), 0.001f);
+		}
+	}
+	return true;
+}
+
+// #8689: under ACUI the bottom XP bar uses a light thin border + 45% black ground + crisp 10-segment token fill
+// (never stretching meter_xp), stays 8u single and 12u split (matching Mattekar/Classic, clear of Chat), preserves
+// legacy color.accent on older themes without meter.xp, and leaves Mattekar and Classic untouched.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcExperienceAcuiRenderingTest,
+	"Mattekar.UI.Experience.AcuiRendering",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcExperienceAcuiRenderingTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcExperienceBarTests;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the ACUI experience bar paint check is skipped"));
+		return true;
+	}
+	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	IConsoleVariable* AcuiEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
+	{
+		return false;
+	}
+	const FString SkinBefore = SkinVariable->GetString();
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
+	const int32 AcuiBefore = AcuiEnabled ? AcuiEnabled->GetInt() : -1;
+	if (Forced)
+	{
+		Forced->Set(-1, ECVF_SetByConsole);
+	}
+	if (AcuiEnabled)
+	{
+		AcuiEnabled->Set(1, ECVF_SetByConsole);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (Forced)
+		{
+			Forced->Set(ForcedBefore, ECVF_SetByConsole);
+		}
+		if (AcuiEnabled)
+		{
+			AcuiEnabled->Set(AcuiBefore, ECVF_SetByConsole);
+		}
+		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+
+	FHudLayoutTestViewport Viewport;
+	UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
+	UAcCharacterModel* Model = NewObject<UAcCharacterModel>();
+	UAcExperienceBarWidget* Bar = CreateWidget<UAcExperienceBarWidget>(Viewport.World, UAcExperienceBarWidget::StaticClass());
+	if (!TestNotNull(TEXT("the bar is created"), Bar))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		Bar->SetCharacterModel(nullptr);
+		Bar->RemoveFromParent();
+	};
+	WindowManager->Present(Bar);
+	Bar->SetCharacterModel(Model);
+	SetCharacter(*Model, 2, 1977, 50); // ~55% through level 2
+
+	// Mattekar and Classic: meter.xp matches color.accent and keeps 8u single / 12u split height.
+	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
+	for (const EAcUiStyle Style : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
+	{
+		AcUiPresentation::SetUiStyleOverride(Style);
+		AcUiTheme::Reload();
+		PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080), nullptr, 1.0f);
+		PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080), nullptr, 1.0f);
+		const FAcHudPanelLayoutFacts Facts = Bar->MeasureLayoutFacts();
+		TestEqual(TEXT("non-ACUI single bar stays 8u tall"), Facts.LiveRectLocal.GetSize().Y, 8.0, 0.01);
+		TestTrue(TEXT("non-ACUI fill colour matches color.accent"),
+			Bar->GetFillColorForDiagnostics().Equals(AcUiTheme::Get().Get(TEXT("color.accent"), false), 0.001f));
+	}
+
+	// Legacy v1-v14 themes (and overlays) that customize color.accent without supplying meter.xp keep their accent.
+	{
+		const FString LegacyV14 = TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":14,\"color\":{\"accent\":{\"normal\":\"#33aa88\",\"highContrast\":\"#55ddaa\"}}}");
+		AcUiTheme::Apply(AcUiTheme::Resolve(LegacyV14, FString(), TEXT("legacy-v14.json")));
+		TestTrue(TEXT("v14 theme without meter.xp preserves custom color.accent"),
+			Bar->GetFillColorForDiagnostics().Equals(FLinearColor(FColor(0x33, 0xaa, 0x88)), 0.001f));
+
+		const FString ExplicitV15 = TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":15,\"color\":{\"accent\":\"#33aa88\"},\"meter\":{\"xp\":\"#ad7f3c\"}}");
+		AcUiTheme::Apply(AcUiTheme::Resolve(ExplicitV15, FString(), TEXT("explicit-v15.json")));
+		TestTrue(TEXT("v15 theme supplying meter.xp uses meter.xp over color.accent"),
+			Bar->GetFillColorForDiagnostics().Equals(FLinearColor(FColor(0xad, 0x7f, 0x3c)), 0.001f));
+
+		UAcUiThemeOverlay* AccentOnlyOverlay = NewObject<UAcUiThemeOverlay>();
+		AccentOnlyOverlay->Colors.Add(TEXT("color.accent"), FAcUiThemeOverlayColor{TEXT("#44bb99"), TEXT("#66eebb")});
+		const TArray<const UAcUiThemeOverlay*> OverlayList{AccentOnlyOverlay};
+		AcUiTheme::Apply(AcUiTheme::Resolve(ExplicitV15, FString(), TEXT("explicit-v15.json"), OverlayList));
+		TestTrue(TEXT("overlay customizing only color.accent still tints XP bar"),
+			Bar->GetFillColorForDiagnostics().Equals(FLinearColor(FColor(0x44, 0xbb, 0x99)), 0.001f));
+	}
+
+	// ACUI: crisp 8u single / 12u split, scale-snapped bubble dividers, 45% black ground, never stretches meter_xp.
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+	AcUiTheme::Reload();
+	if (!AcUiSkin::Find(TEXT("frame_thin")))
+	{
+		AddWarning(TEXT("ACUI's kit is not imported here: ACUI experience bar paint checks are skipped"));
+		return true;
+	}
+	TestTrue(TEXT("ACUI fill colour uses meter.xp"),
+		Bar->GetFillColorForDiagnostics().Equals(AcUiTheme::Get().Get(TEXT("meter.xp"), false), 0.001f));
+
+	const AcUiSkin::FPiece* XpFull = AcUiSkin::Find(TEXT("meter_xp"), TEXT("full"));
+	const FSlateShaderResourceProxy* XpFullProxy = XpFull
+		? XpFull->Brush.GetRenderingResource(XpFull->Brush.ImageSize, 1.0f).GetResourceProxy() : nullptr;
+
+	struct FPaintCase
+	{
+		FIntPoint Size;
+		float Scale;
+	};
+	const TArray<FPaintCase> PaintCases = {
+		{FIntPoint(1920, 1080), 1.0f},
+		{FIntPoint(1920, 1080), 1.25f},
+		{FIntPoint(2560, 1440), 1.5f},
+	};
+	for (const FPaintCase& Case : PaintCases)
+	{
+		PaintHudLayoutTestViewport(Viewport, Case.Size, nullptr, Case.Scale);
+		PaintHudLayoutTestViewport(Viewport, Case.Size, nullptr, Case.Scale);
+		const FAcHudPanelLayoutFacts Facts = Bar->MeasureLayoutFacts();
+		const FString Label = FString::Printf(TEXT("%dx%d@%.2f"), Case.Size.X, Case.Size.Y, Case.Scale);
+		TestTrue(Label + TEXT(": ACUI single bar is 8u tall (matches Mattekar/Classic, clear of Chat)"),
+			Facts.bHasLiveRect && FMath::IsNearlyEqual(Facts.LiveRectLocal.GetSize().Y, AcUiHudZones::GExperienceHeight, 0.01));
+
+		const TSharedPtr<SWidget> SlateRoot = Bar->GetCachedWidget();
+		if (TestTrue(Label + TEXT(": has Slate widget"), SlateRoot.IsValid()))
+		{
+			const FVector2D LayoutUnits(static_cast<double>(Case.Size.X) / Case.Scale,
+				static_cast<double>(Case.Size.Y) / Case.Scale);
+			const TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow).Size(FVector2D(Case.Size));
+			FHittestGrid Grid;
+			const FPaintArgs Args(nullptr, Grid, FVector2D::ZeroVector, 0.0, 0.0f);
+			const FGeometry RootGeometry = FGeometry::MakeRoot(LayoutUnits, FSlateLayoutTransform(Case.Scale));
+			SlateRoot->SlatePrepass(Case.Scale);
+			FSlateWindowElementList Elements(Window);
+			SlateRoot->Paint(Args, RootGeometry, FSlateRect(0.0f, 0.0f, static_cast<float>(Case.Size.X), static_cast<float>(Case.Size.Y)),
+				Elements, 0, FWidgetStyle(), true);
+
+			const float ExpectedPixelWidth = FMath::Max(1.0f, FMath::RoundToFloat(Case.Scale));
+			const float ExpectedLocalWidth = ExpectedPixelWidth / Case.Scale;
+			int32 ThinDividers = 0;
+			bool bAllDividersSnapped = true;
+			bool bStretchedMeterXp = false;
+			for (const FSlateBoxElement& Box : Elements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())
+			{
+				if (XpFullProxy && Box.GetResourceProxy() == XpFullProxy)
+				{
+					bStretchedMeterXp = true;
+				}
+				if (FMath::IsNearlyEqual(Box.GetLocalSize().X, ExpectedLocalWidth, 0.05f) && Box.GetLocalSize().Y >= 3.5f)
+				{
+					++ThinDividers;
+					const float OutputX = Box.GetRenderTransform().TransformPoint(FVector2f::ZeroVector).X;
+					const float OutputW = Box.GetLocalSize().X * FMath::Abs(Box.GetRenderTransform().TransformVector(FVector2f(1.0f, 0.0f)).X);
+					if (!FMath::IsNearlyEqual(OutputX, FMath::RoundToFloat(OutputX), 0.01f)
+						|| !FMath::IsNearlyEqual(OutputW, ExpectedPixelWidth, 0.01f))
+					{
+						bAllDividersSnapped = false;
+					}
+				}
+			}
+			TestFalse(Label + TEXT(": never stretches meter_xp bitmap across the screen"), bStretchedMeterXp);
+			TestEqual(Label + TEXT(": draws 9 crisp pixel-snapped bubble dividers"), ThinDividers, 9);
+			TestTrue(Label + TEXT(": divider origins and widths land on whole output pixels"), bAllDividersSnapped);
+			const int32 GradientCount = Elements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Gradient)>().Num();
+			TestTrue(Label + TEXT(": paints token vertical gradient fill"), GradientCount >= 1);
+		}
+	}
+
+	// Split mode (luminance + XP) under ACUI stays 12u tall so it never overlaps Chat.
+	FAcUiModelTestAccess::SetLuminance(*Model, 550000, 1000000);
+	SetCharacter(*Model, 2, 1977, 50);
+	PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080), nullptr, 1.0f);
+	PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080), nullptr, 1.0f);
+	TestEqual(TEXT("ACUI split bar stays 12u tall"), Bar->MeasureLayoutFacts().LiveRectLocal.GetSize().Y, 12.0, 0.01);
 	return true;
 }
 

@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "AcAssetLibrary.h"
 #include "AcBridgeSubsystem.h"
@@ -50,7 +51,7 @@ bool UAcWorldStreamer::BuildPaddedSnowControlPlanes(uint32 Word, TArray<uint8>& 
 			}
 		}
 	}
-	const FAcEnvironmentSurfaceSemanticTile* Center = EnvironmentSurfaceSemanticTiles.Find(Word);
+	const FAcEnvironmentSurfaceSemanticTile* Center = State().EnvironmentSurfaceSemanticTiles.Find(Word);
 	if (!Center || !Center->bValid) { return false; }
 
 	const int32 N = BakedTerrain->GetControlResolution();
@@ -83,7 +84,7 @@ bool UAcWorldStreamer::BuildPaddedSnowControlPlanes(uint32 Word, TArray<uint8>& 
 			const uint32 NbWord = (NbX >= 0 && NbX <= 255 && NbY >= 0 && NbY <= 255)
 				? (static_cast<uint32>(NbX) << 8) | static_cast<uint32>(NbY) : MAX_uint32;
 			const FAcEnvironmentSurfaceSemanticTile* Neighbor = NbWord != MAX_uint32
-				? EnvironmentSurfaceSemanticTiles.Find(NbWord) : nullptr;
+				? State().EnvironmentSurfaceSemanticTiles.Find(NbWord) : nullptr;
 			const bool bHaveNeighbor = Neighbor && Neighbor->bValid;
 			const FAcEnvironmentSurfaceSemanticTile* SourceTile = bHaveNeighbor ? Neighbor : Center;
 			const int32 DstX = Dx < 0 ? 0 : (Dx > 0 ? M - 1 : 1);
@@ -471,20 +472,20 @@ bool UAcWorldStreamer::TrySampleActorSkyExposure(uint32 LandblockWord, const FVe
 const FAcEnvironmentSurfaceSemanticTile*
 UAcWorldStreamer::ResolveEnvironmentSurfaceSemanticTile(uint32 LandblockWord)
 {
-	checkf(EnvironmentSurfaceSemanticUseSerial != MAX_uint64,
+	checkf(State().EnvironmentSurfaceSemanticUseSerial != MAX_uint64,
 		TEXT("environment surface semantic cache serial exhausted"));
 	if (FAcEnvironmentSurfaceSemanticTile* Existing =
-		EnvironmentSurfaceSemanticTiles.Find(LandblockWord))
+		State().EnvironmentSurfaceSemanticTiles.Find(LandblockWord))
 	{
-		Existing->LastUseSerial = EnvironmentSurfaceSemanticUseSerial++;
+		Existing->LastUseSerial = State().EnvironmentSurfaceSemanticUseSerial++;
 		return Existing;
 	}
-	if (EnvironmentSurfaceSemanticTiles.Num() >= MaxEnvironmentSurfaceSemanticTiles)
+	if (State().EnvironmentSurfaceSemanticTiles.Num() >= MaxEnvironmentSurfaceSemanticTiles)
 	{
 		uint32 OldestWord = 0;
 		uint64 OldestSerial = MAX_uint64;
 		for (const TPair<uint32, FAcEnvironmentSurfaceSemanticTile>& Pair :
-			EnvironmentSurfaceSemanticTiles)
+			State().EnvironmentSurfaceSemanticTiles)
 		{
 			if (Pair.Value.LastUseSerial < OldestSerial)
 			{
@@ -492,14 +493,14 @@ UAcWorldStreamer::ResolveEnvironmentSurfaceSemanticTile(uint32 LandblockWord)
 				OldestSerial = Pair.Value.LastUseSerial;
 			}
 		}
-		EnvironmentSurfaceSemanticTiles.Remove(OldestWord);
+		State().EnvironmentSurfaceSemanticTiles.Remove(OldestWord);
 	}
 
 	FAcEnvironmentSurfaceSemanticTile Tile;
-	Tile.LastUseSerial = EnvironmentSurfaceSemanticUseSerial++;
+	Tile.LastUseSerial = State().EnvironmentSurfaceSemanticUseSerial++;
 	Tile.bCoverageRecordPresent = BakedTerrain->HasCoverageRecord(LandblockWord);
 	Tile.bValid = ReadControlPlanes(LandblockWord, Tile.IndexPlane, Tile.WeightPlane) &&
 		(!Tile.bCoverageRecordPresent ||
 			ReadCoveragePlane(LandblockWord, Tile.CoveragePlane));
-	return &EnvironmentSurfaceSemanticTiles.Add(LandblockWord, MoveTemp(Tile));
+	return &State().EnvironmentSurfaceSemanticTiles.Add(LandblockWord, MoveTemp(Tile));
 }

@@ -8,7 +8,9 @@
 class UAcCharacterDomain;
 class UAcCharacterModel;
 class UAcUiContextMenu;
-class UProgressBar;
+class UAcUiSkinBorder;
+class UAcUiSkinMeter;
+class UBorder;
 class USizeBox;
 class UVerticalBox;
 struct FAcUiPayload;
@@ -123,11 +125,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> Frame = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<UAcUiSkinBorder> Plate = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> Bars = nullptr;
 	UPROPERTY(Transient)
-	TObjectPtr<UProgressBar> Bar = nullptr;
+	TObjectPtr<USizeBox> SplitDividerBox = nullptr;
 	UPROPERTY(Transient)
-	TObjectPtr<UProgressBar> LuminanceBar = nullptr;
+	TObjectPtr<UBorder> SplitDivider = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiSkinMeter> Bar = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiSkinMeter> LuminanceBar = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UAcUiContextMenu> Menu = nullptr;
 

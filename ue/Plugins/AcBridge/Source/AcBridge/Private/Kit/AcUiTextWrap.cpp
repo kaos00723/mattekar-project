@@ -14,6 +14,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Components/WrapBox.h"
 #include "Kit/AcUiKitChrome.h"
+#include "Kit/AcUiSkinScrollBar.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Layout/Children.h"
 #include "Widgets/Layout/SScrollBar.h"
@@ -133,19 +134,14 @@ namespace AcUiTextWrap
 		}
 	}
 
-	float ReserveScrollBarRoom(UScrollBox& ScrollBox)
+	/** The vertical bar of ScrollBox's Slate widget (built when it has none yet), or null. */
+	static TSharedPtr<SScrollBar> FindScrollBar(const TSharedRef<SWidget>& Slate)
 	{
-		if (ScrollBox.GetOrientation() != Orient_Vertical)
-		{
-			return 0.0f;
-		}
 		// SScrollBox is one horizontal box: the scrolled panel, then the bar in an auto-width slot. Only that level
 		// is searched, so a scroll box inside the content is never touched.
 		static const FName ScrollBarType(TEXT("SScrollBar"));
-		const TSharedRef<SWidget> Slate = ScrollBox.TakeWidget();
-		TSharedPtr<SScrollBar> Bar;
 		FChildren* Outer = Slate->GetChildren();
-		for (int32 OuterIndex = 0; Outer != nullptr && OuterIndex < Outer->Num() && !Bar.IsValid(); ++OuterIndex)
+		for (int32 OuterIndex = 0; Outer != nullptr && OuterIndex < Outer->Num(); ++OuterIndex)
 		{
 			FChildren* Inner = Outer->GetChildAt(OuterIndex)->GetChildren();
 			for (int32 Index = 0; Inner != nullptr && Index < Inner->Num(); ++Index)
@@ -153,18 +149,67 @@ namespace AcUiTextWrap
 				const TSharedRef<SWidget> Child = Inner->GetChildAt(Index);
 				if (Child->GetType() == ScrollBarType)
 				{
-					Bar = StaticCastSharedRef<SScrollBar>(Child);
-					break;
+					return StaticCastSharedRef<SScrollBar>(Child);
 				}
 			}
 		}
+		return nullptr;
+	}
+
+	/** The scroll boxes ReserveScrollBarRoom keeps a bar's room for, so a list_box change can revisit them. */
+	static TArray<TWeakObjectPtr<const UScrollBox>> GReservedScrollBoxes;
+
+	/**
+	 * #8689 (F04): a list framed in ACUI's list_box gives its rows the whole box while nothing scrolls (gvbz
+	 * standards/05_controls.md: "Without it, rows use the box's full width"); every other box keeps the room.
+	 */
+	static void ApplyScrollBarRoomRule(const UScrollBox& ScrollBox, SScrollBar& Bar)
+	{
+		// Hidden keeps its room in the box beside the content and draws nothing; the default, Collapsed, gives it up.
+		Bar.SetScrollbarDisabledVisibility(AcUiSkinScrollBar::HasListBoxFrame(ScrollBox) ? EVisibility::Collapsed
+			: EVisibility::Hidden);
+	}
+
+	float ReserveScrollBarRoom(UScrollBox& ScrollBox)
+	{
+		if (ScrollBox.GetOrientation() != Orient_Vertical)
+		{
+			return 0.0f;
+		}
+		const TSharedPtr<SScrollBar> Bar = FindScrollBar(ScrollBox.TakeWidget());
 		if (!Bar.IsValid())
 		{
 			return 0.0f;
 		}
-		// Hidden keeps its room in the box beside the content and draws nothing; the default, Collapsed, gives it up.
-		Bar->SetScrollbarDisabledVisibility(EVisibility::Hidden);
+		GReservedScrollBoxes.RemoveAllSwap([](const TWeakObjectPtr<const UScrollBox>& Box) { return !Box.IsValid(); });
+		GReservedScrollBoxes.AddUnique(&ScrollBox);
+		ApplyScrollBarRoomRule(ScrollBox, *Bar);
 		Bar->SlatePrepass(1.0f);
+		return ScrollBarRoomNow(ScrollBox);
+	}
+
+	void RefreshScrollBarRoom(const UScrollBox& ScrollBox)
+	{
+		const TSharedPtr<SWidget> Slate = ScrollBox.GetCachedWidget();
+		if (!Slate.IsValid() || !GReservedScrollBoxes.Contains(&ScrollBox))
+		{
+			return;
+		}
+		if (const TSharedPtr<SScrollBar> Bar = FindScrollBar(Slate.ToSharedRef()))
+		{
+			ApplyScrollBarRoomRule(ScrollBox, *Bar);
+		}
+	}
+
+	float ScrollBarRoomNow(const UScrollBox& ScrollBox)
+	{
+		const TSharedPtr<SWidget> Slate = ScrollBox.GetCachedWidget();
+		const TSharedPtr<SScrollBar> Bar = Slate.IsValid() && ScrollBox.GetOrientation() == Orient_Vertical
+			? FindScrollBar(Slate.ToSharedRef()) : nullptr;
+		if (!Bar.IsValid() || Bar->GetVisibility() == EVisibility::Collapsed)
+		{
+			return 0.0f;
+		}
 		const FMargin Padding = ScrollBox.GetScrollbarPadding();
 		return static_cast<float>(Bar->GetDesiredSize().X) + Padding.Left + Padding.Right;
 	}

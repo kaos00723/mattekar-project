@@ -132,6 +132,7 @@ namespace AcUiSkin
 		Root->TryGetStringField(TEXT("assetRoot"), OutSkin.AssetRoot);
 		Root->TryGetStringField(TEXT("texturePrefix"), OutSkin.TexturePrefix);
 		Root->TryGetNumberField(TEXT("texelsPerUnit"), OutSkin.TexelsPerUnit);
+		Root->TryGetBoolField(TEXT("premultiplied"), OutSkin.bPremultipliedAlpha);
 		if (OutSkin.AssetRoot.IsEmpty() || OutSkin.TexelsPerUnit <= 0.0)
 		{
 			OutError = TEXT("assetRoot or texelsPerUnit missing");
@@ -335,6 +336,7 @@ namespace AcUiSkin
 		MakeBrush(*Spec, *PieceSpec, Piece->Piece.Brush);
 		Piece->Piece.Pad = PieceSpec->Pad;
 		Piece->Piece.TexelsPerUnit = static_cast<float>(Spec->TexelsPerUnit);
+		Piece->Piece.bPremultipliedAlpha = Spec->bPremultipliedAlpha;
 		SkinState.Misses.Remove(PieceSpec->Name);
 		return &SkinState.Loaded.Add(PieceSpec->Name, MoveTemp(Piece))->Piece;
 	}
@@ -375,8 +377,36 @@ namespace AcUiSkin
 		// from the texture itself) come out at the skin's density; a whole picture just fills its box either way.
 		const FVector2f Origin = Position - FVector2f(Piece.Pad, Piece.Pad);
 		const float Density = Piece.TexelsPerUnit > 0.0f ? Piece.TexelsPerUnit : 1.0f;
+		ESlateDrawEffect EffectiveEffect = Effect;
+		FLinearColor EffectiveTint = Tint;
+		if (Piece.bPremultipliedAlpha)
+		{
+			EffectiveEffect |= ESlateDrawEffect::PreMultipliedAlpha;
+			// Slate's DisabledEffect scales only OutColor.a by 0.45 in SlateElementPixelShader.usf, leaving
+			// premultiplied RGB unscaled; fold that fade into EffectiveTint.A and scale RGB below.
+			if (EnumHasAnyFlags(EffectiveEffect, ESlateDrawEffect::DisabledEffect))
+			{
+				EffectiveEffect &= ~ESlateDrawEffect::DisabledEffect;
+				EffectiveTint.A *= 0.45f;
+			}
+			const float Alpha = FMath::Clamp(EffectiveTint.A, 0.0f, 1.0f);
+			EffectiveTint.A = Alpha;
+			if (Alpha < 1.0f)
+			{
+				// Under gamma-corrected SDR Slate, ApplyGammaCorrection applies LinearTo709 (SlateShaders.cpp:123,
+				// GammaCorrectionCommon.ush:7) before sRGB blending; invert Rec.709 on Alpha so output luminance scales
+				// by Alpha. When NoGamma bypasses GammaCorrect, scale linearly by Alpha.
+				const bool bGammaBypassed = EnumHasAnyFlags(EffectiveEffect, ESlateDrawEffect::NoGamma);
+				const float RgbScale = bGammaBypassed
+					? Alpha
+					: (Alpha > 0.081f ? FMath::Pow((Alpha + 0.099f) / 1.099f, 1.0f / 0.45f) : Alpha / 4.5f);
+				EffectiveTint.R *= RgbScale;
+				EffectiveTint.G *= RgbScale;
+				EffectiveTint.B *= RgbScale;
+			}
+		}
 		FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
-			Geometry.ToPaintGeometry(Grown * Density, FSlateLayoutTransform(1.0f / Density, Origin)), &Piece.Brush, Effect,
-			Tint);
+			Geometry.ToPaintGeometry(Grown * Density, FSlateLayoutTransform(1.0f / Density, Origin)), &Piece.Brush,
+			EffectiveEffect, EffectiveTint);
 	}
 }

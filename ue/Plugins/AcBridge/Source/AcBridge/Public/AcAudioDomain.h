@@ -183,6 +183,12 @@ public:
 	static uint32 GetInterfaceSoundDid(EAcInterfaceSoundCue Cue);
 	/** Render one native UI cue through the Interface bus while Mattekar owns audio. */
 	bool PlayInterfaceSound(EAcInterfaceSoundCue Cue);
+	/**
+	 * #8743: Find Target's alert, once on the Interface bus at Volume (0..1, under the effects and master volumes),
+	 * while Mattekar owns the audio: Wave, or the default chime (a retail interface wave) when it is null. Never
+	 * queued: an alert that cannot play now is dropped.
+	 */
+	bool PlayInterfaceAlert(USoundWave* Wave, float Volume);
 	/** Play a stock client-local cue only when native Original View owns the audio. */
 	bool PlayNativeOriginalViewInterfaceSound(EAcInterfaceSoundCue Cue);
 	/** Bind generic button and slider cues for every control in a widget tree. */

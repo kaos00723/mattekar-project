@@ -14,7 +14,6 @@
 // warning's rows are.
 
 using AcSettingsWidgetPrivate::AddVertical;
-using AcSettingsWidgetPrivate::MakeBody;
 
 void UAcSettingsWidget::AddItemTooltipComparisonRow()
 {
@@ -23,8 +22,6 @@ void UAcSettingsWidget::AddItemTooltipComparisonRow()
 		NSLOCTEXT("MattekarSettings", "ItemTooltipComparisonDescription",
 			"Item tooltips compare the item with what you are wearing in its place."),
 		ItemTooltipComparisonCheckBox), FMargin(0.0f, 8.0f));
-	ItemTooltipComparisonValue = MakeBody(WidgetTree, TEXT("ItemTooltipComparisonValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, ItemTooltipComparisonValue);
 	if (ItemTooltipComparisonCheckBox)
 	{
 		ItemTooltipComparisonCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
@@ -52,8 +49,6 @@ void UAcSettingsWidget::AddExaminePreviewRow()
 		NSLOCTEXT("MattekarSettings", "ExaminePreviewDescription",
 			"The target's Examine details show the item, creature or player turning in 3D, or its icon when it can't be shown."),
 		ExaminePreviewCheckBox), FMargin(0.0f, 8.0f));
-	ExaminePreviewValue = MakeBody(WidgetTree, TEXT("ExaminePreviewValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, ExaminePreviewValue);
 	if (ExaminePreviewCheckBox)
 	{
 		ExaminePreviewCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleExaminePreviewChanged);
@@ -75,7 +70,7 @@ void UAcSettingsWidget::RefreshExaminePreviewRow(const FMattekarLocalSettingsVal
 			OnOffText(Draft.bExaminePreview),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(ExaminePreviewValue, OnOffText(Draft.bExaminePreview), bChanged);
+	SetToggleChanged(ExaminePreviewCheckBox, bChanged);
 }
 
 void UAcSettingsWidget::HandleExaminePreviewChanged(bool bChecked)
@@ -91,8 +86,6 @@ void UAcSettingsWidget::AddColorItemsByCantripRow()
 		NSLOCTEXT("MattekarSettings", "ColorItemsByCantripDescription",
 			"Items glow by their best cantrip: green Minor, teal Moderate, blue Major, purple Epic, orange Legendary. A dashed edge marks a magic item not yet examined; open containers are examined for you."),
 		ColorItemsByCantripCheckBox), FMargin(0.0f, 8.0f));
-	ColorItemsByCantripValue = MakeBody(WidgetTree, TEXT("ColorItemsByCantripValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, ColorItemsByCantripValue);
 	if (ColorItemsByCantripCheckBox)
 	{
 		ColorItemsByCantripCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
@@ -115,7 +108,7 @@ void UAcSettingsWidget::RefreshColorItemsByCantripRow(const FMattekarLocalSettin
 			OnOffText(Draft.bColorItemsByCantrip),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(ColorItemsByCantripValue, OnOffText(Draft.bColorItemsByCantrip), bChanged);
+	SetToggleChanged(ColorItemsByCantripCheckBox, bChanged);
 }
 
 void UAcSettingsWidget::HandleColorItemsByCantripChanged(bool bChecked)
@@ -132,8 +125,6 @@ void UAcSettingsWidget::AddRecklessnessOnMissileRow()
 		NSLOCTEXT("MattekarSettings", "RecklessnessOnMissileDescription",
 			"Draw the Recklessness band on the attack bar in missile combat too. The original game shows it for melee only; whether it counts for missile attacks depends on the server."),
 		RecklessnessOnMissileCheckBox), FMargin(0.0f, 8.0f));
-	RecklessnessOnMissileValue = MakeBody(WidgetTree, TEXT("RecklessnessOnMissileValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, RecklessnessOnMissileValue);
 	if (RecklessnessOnMissileCheckBox)
 	{
 		RecklessnessOnMissileCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
@@ -156,7 +147,7 @@ void UAcSettingsWidget::RefreshRecklessnessOnMissileRow(const FMattekarLocalSett
 			OnOffText(Draft.bRecklessnessOnMissile),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(RecklessnessOnMissileValue, OnOffText(Draft.bRecklessnessOnMissile), bChanged);
+	SetToggleChanged(RecklessnessOnMissileCheckBox, bChanged);
 }
 
 void UAcSettingsWidget::HandleRecklessnessOnMissileChanged(bool bChecked)
@@ -167,13 +158,9 @@ void UAcSettingsWidget::HandleRecklessnessOnMissileChanged(bool bChecked)
 void UAcSettingsWidget::ClearItemTooltipComparisonRowWidgets()
 {
 	ItemTooltipComparisonCheckBox = nullptr;
-	ItemTooltipComparisonValue = nullptr;
 	ExaminePreviewCheckBox = nullptr;
-	ExaminePreviewValue = nullptr;
 	ColorItemsByCantripCheckBox = nullptr;
-	ColorItemsByCantripValue = nullptr;
 	RecklessnessOnMissileCheckBox = nullptr;
-	RecklessnessOnMissileValue = nullptr;
 }
 
 void UAcSettingsWidget::RefreshItemTooltipComparisonRow(const FMattekarLocalSettingsValues& Draft,
@@ -191,7 +178,7 @@ void UAcSettingsWidget::RefreshItemTooltipComparisonRow(const FMattekarLocalSett
 			OnOffText(Draft.bItemTooltipComparison),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(ItemTooltipComparisonValue, OnOffText(Draft.bItemTooltipComparison), bChanged);
+	SetToggleChanged(ItemTooltipComparisonCheckBox, bChanged);
 }
 
 void UAcSettingsWidget::HandleItemTooltipComparisonChanged(bool bChecked)

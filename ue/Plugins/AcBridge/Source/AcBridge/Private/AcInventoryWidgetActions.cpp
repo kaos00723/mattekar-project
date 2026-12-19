@@ -341,7 +341,7 @@ void UAcInventoryWidget::ApplyViewPreferences()
 	}
 	if (ViewStyleButton != nullptr)
 	{
-		ViewStyleButton->SetLabel(bListStyle ? LOCTEXT("ShowGrid", "Show as a grid") : LOCTEXT("ShowList", "Show as a list"));
+		ViewStyleButton->SetLabel(bListStyle ? LOCTEXT("ShowGrid", "Show as a Grid") : LOCTEXT("ShowList", "Show as a List"));
 	}
 	if (IconSizeStrip != nullptr)
 	{
@@ -358,8 +358,8 @@ void UAcInventoryWidget::ApplyViewPreferences()
 		// The physical order in the pack view; the player's own order when every pack shows as one.
 		const bool bOneBagView = CurrentView == EAcInventoryView::OneBag;
 		SortDropdown->SetOptions({
-			bOneBagView ? FAcUiDropdownOption{InvParts::SortManualKey, LOCTEXT("SortManual", "My order")}
-				: FAcUiDropdownOption{InvParts::SortPhysicalKey, LOCTEXT("SortPhysical", "Pack order")},
+			bOneBagView ? FAcUiDropdownOption{InvParts::SortManualKey, LOCTEXT("SortManual", "My Order")}
+				: FAcUiDropdownOption{InvParts::SortPhysicalKey, LOCTEXT("SortPhysical", "Pack Order")},
 			{InvParts::SortNameKey, LOCTEXT("SortName", "Name")},
 			{InvParts::SortTypeKey, LOCTEXT("SortType", "Type")},
 			{InvParts::SortValueKey, LOCTEXT("SortValue", "Value")},
@@ -385,16 +385,16 @@ void UAcInventoryWidget::ApplyMenuState()
 	{
 		const bool bRunning = Domain != nullptr &&
 			Domain->GetCompactionStatus().State == EAcInventoryCompactionState::Running;
-		CompactButton->SetLabel(bRunning ? LOCTEXT("StopCompacting", "Stop combining stacks")
-			: CurrentView == EAcInventoryView::PhysicalBags ? LOCTEXT("CompactPack", "Combine stacks in this pack")
-			: LOCTEXT("CompactAll", "Combine stacks in every pack"));
+		CompactButton->SetLabel(bRunning ? LOCTEXT("StopCompacting", "Stop Combining Stacks")
+			: CurrentView == EAcInventoryView::PhysicalBags ? LOCTEXT("CompactPack", "Combine Stacks in This Pack")
+			: LOCTEXT("CompactAll", "Combine Stacks in Every Pack"));
 		CompactButton->SetIsEnabled(bRunning || (BoundModel != nullptr && BoundModel->IsComplete() &&
 			!BoundModel->IsOperationPending()));
 	}
 	if (SelectModeButton != nullptr)
 	{
-		SelectModeButton->SetLabel(bSelectionMode ? LOCTEXT("SelectModeOff", "Stop selecting")
-			: LOCTEXT("SelectMode", "Select several items"));
+		SelectModeButton->SetLabel(bSelectionMode ? LOCTEXT("SelectModeOff", "Stop Selecting")
+			: LOCTEXT("SelectMode", "Select Several Items"));
 	}
 }
 

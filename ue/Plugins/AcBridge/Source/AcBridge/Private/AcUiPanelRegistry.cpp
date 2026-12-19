@@ -81,6 +81,9 @@ TConstArrayView<FAcUiPanelDescriptor> AcUiPanels::GetDescriptors()
 		{TEXT("Radar"), ETier::Hud, EZone::AwarenessColumn, EControl::ReadOnly},
 		// ADR 0039 / P4-5: the link status dot in the radar's top-right corner (#2248); read-only, its details in its tooltip.
 		{TEXT("LinkStatus"), ETier::Hud, EZone::AwarenessColumn, EControl::ReadOnly},
+		// #8743: the Remote Arrow, the destination arrow at 3x on its own; shown while the Radar's option is on. No zone:
+		// it first sits centred, its top at 12% of the screen's height, over the window band, and is placed by Edit HUD.
+		{TEXT("RemoteArrow"), ETier::Hud, EZone::None, EControl::ReadOnly},
 		{TEXT("ActionBar"), ETier::Hud, EZone::CombatCluster, EControl::ReadOnly},
 		{TEXT("JumpBar"), ETier::Hud, EZone::CombatCluster, EControl::ReadOnly},
 		// The user's call of 2026-11-16: bottom-right, over the menu bar.
@@ -152,6 +155,10 @@ TConstArrayView<FAcUiPanelDescriptor> AcUiPanels::GetDescriptors()
 			FVector2D(640.0, 480.0), FVector2D(560.0, 440.0)},
 		{TEXT("MusicLab"), ETier::Window, EZone::WindowBand, EControl::OpenClose, NAME_None, false, false,
 			FVector2D(480.0, 620.0), FVector2D(400.0, 400.0)},
+		// #8743: Find Target (find_target.md), in the window cascade; its key, ui.find_target, is unbound by default (Ctrl+F
+		// is the window search's) and does nothing while Settings > Interface's Enable Find Target is off.
+		{TEXT("FindTarget"), ETier::Window, EZone::WindowBand, EControl::OpenClose, TEXT("ui.find_target"), false, false,
+			FVector2D(460.0, 476.0), FVector2D(400.0, 400.0)},
 		// The contextual windows dock beside the Inventory (ADR 0046 P3, AcUiWindowManagerDocking*.cpp):
 		// Vendor, Crafting and Housing on its left, the loot tray below it (else on its left). Each
 		// window reads its size and minimum here (the loot window since P3-15, the Vendor since P3-18,
@@ -237,21 +244,22 @@ FText AcUiPanels::GetDisplayName(FName Id)
 	static const TPair<const TCHAR*, FText> Names[] = {
 		{TEXT("Vitals"), NSLOCTEXT("MattekarPanels", "Vitals", "Vitals")},
 		{TEXT("Effects"), NSLOCTEXT("MattekarPanels", "Effects", "Effects")},
-		{TEXT("EffectPins"), NSLOCTEXT("MattekarPanels", "EffectPins", "Pinned effects")},
+		{TEXT("EffectPins"), NSLOCTEXT("MattekarPanels", "EffectPins", "Pinned Effects")},
 		{TEXT("Fellowship"), NSLOCTEXT("MattekarPanels", "Fellowship", "Fellowship")},
 		{TEXT("Target"), NSLOCTEXT("MattekarPanels", "Target", "Target")},
 		{TEXT("Radar"), NSLOCTEXT("MattekarPanels", "Radar", "Radar")},
 		{TEXT("LinkStatus"), NSLOCTEXT("MattekarPanels", "LinkStatus", "Connection")},
-		{TEXT("ActionBar"), NSLOCTEXT("MattekarPanels", "ActionBar", "Action bar")},
-		{TEXT("JumpBar"), NSLOCTEXT("MattekarPanels", "JumpBar", "Jump meter")},
-		{TEXT("ItemShortcuts"), NSLOCTEXT("MattekarPanels", "ItemShortcuts", "Item shortcuts")},
+		{TEXT("RemoteArrow"), NSLOCTEXT("MattekarPanels", "RemoteArrow", "Remote Arrow")},
+		{TEXT("ActionBar"), NSLOCTEXT("MattekarPanels", "ActionBar", "Action Bar")},
+		{TEXT("JumpBar"), NSLOCTEXT("MattekarPanels", "JumpBar", "Jump Meter")},
+		{TEXT("ItemShortcuts"), NSLOCTEXT("MattekarPanels", "ItemShortcuts", "Item Shortcuts")},
 		{TEXT("Chat"), NSLOCTEXT("MattekarPanels", "Chat", "Chat")},
 		{TEXT("Notifications"), NSLOCTEXT("MattekarPanels", "Notifications", "Messages")},
-		{TEXT("FellowshipInvite"), NSLOCTEXT("MattekarPanels", "FellowshipInvite", "Fellowship invitation")},
-		{TEXT("AllegianceRequest"), NSLOCTEXT("MattekarPanels", "AllegianceRequest", "Allegiance request")},
-		{TEXT("ServerDialog"), NSLOCTEXT("MattekarPanels", "ServerDialog", "Game message")},
-		{TEXT("WorldTooltip"), NSLOCTEXT("MattekarPanels", "WorldTooltip", "World tooltip")},
-		{TEXT("MenuBar"), NSLOCTEXT("MattekarPanels", "MenuBar", "Menu bar")},
+		{TEXT("FellowshipInvite"), NSLOCTEXT("MattekarPanels", "FellowshipInvite", "Fellowship Invitation")},
+		{TEXT("AllegianceRequest"), NSLOCTEXT("MattekarPanels", "AllegianceRequest", "Allegiance Request")},
+		{TEXT("ServerDialog"), NSLOCTEXT("MattekarPanels", "ServerDialog", "Game Message")},
+		{TEXT("WorldTooltip"), NSLOCTEXT("MattekarPanels", "WorldTooltip", "World Tooltip")},
+		{TEXT("MenuBar"), NSLOCTEXT("MattekarPanels", "MenuBar", "Menu Bar")},
 		{TEXT("Experience"), NSLOCTEXT("MattekarPanels", "Experience", "Experience")},
 		{TEXT("EditHud"), NSLOCTEXT("MattekarPanels", "EditHud", "Edit HUD")},
 		{TEXT("Inventory"), NSLOCTEXT("MattekarPanels", "Inventory", "Inventory")},
@@ -265,14 +273,15 @@ FText AcUiPanels::GetDisplayName(FName Id)
 		{TEXT("Book"), NSLOCTEXT("MattekarPanels", "Book", "Book")},
 		{TEXT("Feedback"), NSLOCTEXT("MattekarPanels", "Feedback", "Send Feedback")},
 		{TEXT("ChatSettings"), NSLOCTEXT("MattekarPanels", "ChatSettings", "Chat Settings")},
+		{TEXT("FindTarget"), NSLOCTEXT("MattekarPanels", "FindTarget", "Find Target")},
 		{TEXT("Vendor"), NSLOCTEXT("MattekarPanels", "Vendor", "Vendor")},
 		{TEXT("ExternalContainer"), NSLOCTEXT("MattekarPanels", "ExternalContainer", "Container")},
 		{TEXT("CraftingSalvage"), NSLOCTEXT("MattekarPanels", "CraftingSalvage", "Salvage")},
 		{TEXT("HousingContext"), NSLOCTEXT("MattekarPanels", "HousingContext", "Housing")},
 		{TEXT("Trade"), NSLOCTEXT("MattekarPanels", "Trade", "Trade")},
 		{TEXT("SystemMenu"), NSLOCTEXT("MattekarPanels", "SystemMenu", "System Menu")},
-		{TEXT("PreWorld"), NSLOCTEXT("MattekarPanels", "PreWorld", "Character select")},
-		{TEXT("Lobby"), NSLOCTEXT("MattekarPanels", "Lobby", "Server lobby")},
+		{TEXT("PreWorld"), NSLOCTEXT("MattekarPanels", "PreWorld", "Character Select")},
+		{TEXT("Lobby"), NSLOCTEXT("MattekarPanels", "Lobby", "Server Lobby")},
 	};
 	for (const TPair<const TCHAR*, FText>& Name : Names)
 	{
@@ -283,15 +292,15 @@ FText AcUiPanels::GetDisplayName(FName Id)
 	}
 	if (IsChatTabPanelId(Id))
 	{
-		return NSLOCTEXT("MattekarPanels", "ChatTab", "Chat window");
+		return NSLOCTEXT("MattekarPanels", "ChatTab", "Chat Window");
 	}
 	int32 SpellTab = 0;
 	if (AcLayoutProfileFormat::ParseSpellBarWindowKey(Id.ToString(), SpellTab))
 	{
 		// Named by its main tab's number, as the spell bar's strip shows it.
-		return FText::Format(NSLOCTEXT("MattekarPanels", "SpellBarWindow", "Spell bar {0}"), FText::AsNumber(SpellTab));
+		return FText::Format(NSLOCTEXT("MattekarPanels", "SpellBarWindow", "Spell Bar {0}"), FText::AsNumber(SpellTab));
 	}
-	return NSLOCTEXT("MattekarPanels", "Unregistered", "Interface mod");
+	return NSLOCTEXT("MattekarPanels", "Unregistered", "Interface Mod");
 }
 
 FName AcUiPanels::IdForSurface(const UObject* Surface)

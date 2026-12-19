@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcWinterSpindrift.h"
@@ -214,15 +215,15 @@ static bool ShouldRefreshStreamedSetupBlock(uint64 AppliedGeneration, uint64 Cur
 
 uint64 UAcWorldStreamer::AllocateTerrainStreamGeneration()
 {
-	const uint64 Result = NextTerrainStreamGeneration++;
-	if (NextTerrainStreamGeneration == 0) { NextTerrainStreamGeneration = 1; }
+	const uint64 Result = State().NextTerrainStreamGeneration++;
+	if (State().NextTerrainStreamGeneration == 0) { State().NextTerrainStreamGeneration = 1; }
 	return Result != 0 ? Result : AllocateTerrainStreamGeneration();
 }
 
 bool UAcWorldStreamer::TryGetCellSeenOutside(uint32 FullCellId, bool& bOutSeenOutside)
 {
 	EnsureEnvCellBlockLoaded((FullCellId >> 16) & 0xFFFF); // bin mode: parse the player's block on demand
-	const FAcEnvCell* Cell = EnvCellsByCell.Find(FullCellId);
+	const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullCellId);
 	bOutSeenOutside = false;
 	return Cell != nullptr && Cell->TryGetSeenOutside(bOutSeenOutside);
 }
@@ -243,7 +244,7 @@ bool UAcWorldStreamer::PrepareForWorldOriginShift(const AcBridgeFrame& Frame)
 		// TickEnvCellSystem retires its distant tail later in this frame. Check the
 		// actual cell owners, not last frame's completion flag: on the first arrival
 		// that flag still describes the departure window (and may be true).
-		for (const auto& Pair : EnvCellActors)
+		for (const auto& Pair : State().EnvCellActors)
 		{
 			if (!Desired.Contains(Pair.Key >> 16)) { return false; }
 		}
@@ -265,23 +266,23 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	Tick.Assets = Assets;
 	// While a loading hold covers the world, every per-frame slice below is scaled by the Frame Rate
 	// Limit, so a limited frame rate does not stretch the hold (#4480).
-	HoldBudgetScale = TeleportGate ? TeleportGate->GetHoldBudgetScale() : 1.0;
+	State().HoldBudgetScale = TeleportGate ? TeleportGate->GetHoldBudgetScale() : 1.0;
 	// Retirement has one shared 2 ms slice, not one slice per streamed layer. Drain even when the
 	// presentation frame is incoherent; these actors are already hidden and no longer active owners.
 	const double RetireStart = FPlatformTime::Seconds();
-	const int32 RetiredCount = DrainRetiredStreamActors(RetiredActors,
-		RetireStart + AcHoldPacing::ScaleSeconds(0.002, HoldBudgetScale));
-	if (QueuedTerrainDistanceFieldBytes > 0 && RetiredActors.IsEmpty())
+	const int32 RetiredCount = DrainRetiredStreamActors(State().RetiredActors,
+		RetireStart + AcHoldPacing::ScaleSeconds(0.002, State().HoldBudgetScale));
+	if (State().QueuedTerrainDistanceFieldBytes > 0 && State().RetiredActors.IsEmpty())
 	{
-		RetiredTerrainDistanceFieldBytes += QueuedTerrainDistanceFieldBytes;
-		QueuedTerrainDistanceFieldBytes = 0;
+		State().RetiredTerrainDistanceFieldBytes += State().QueuedTerrainDistanceFieldBytes;
+		State().QueuedTerrainDistanceFieldBytes = 0;
 	}
 	SurfaceWeather->RebuildSurfaceWeatherSourceRootsIfDirty();
 	Tick.EndStage(EStg::Retirement);
 	if (Tick.bProfile && RetiredCount > 0)
 	{
 		UE_LOG(LogAcWorldStream, Log, TEXT("[stream-retire] destroy %.1fms / %d actors | pending %d"),
-			Tick.StageMs[EStg::Retirement], RetiredCount, !RetiredActors.IsEmpty());
+			Tick.StageMs[EStg::Retirement], RetiredCount, !State().RetiredActors.IsEmpty());
 	}
 	// Maintain existing terrain DF/cards, interior overrides and animation during
 	// incoherent frames too. Powder can retire then, but needs a fresh frame to spawn.
@@ -303,7 +304,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		return;
 	}
-	if (WorldTierRoot != AcWorldSet::GetTierRoot())
+	if (State().WorldTierRoot != AcWorldSet::GetTierRoot())
 	{
 		LoadTownWear();
 	}
@@ -311,9 +312,9 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// After the object mirror: the prefab light slots count the room's lit server objects.
 	if (PrefabLights) { PrefabLights->Tick(Presentation, FPlatformTime::Seconds()); }
 	const int32 DebugOpenObjects = SurfaceDebugOpenObjects();
-	if (SurfaceDebugOpenObjectsValue != DebugOpenObjects)
+	if (State().SurfaceDebugOpenObjectsValue != DebugOpenObjects)
 	{
-		SurfaceDebugOpenObjectsValue = DebugOpenObjects;
+		State().SurfaceDebugOpenObjectsValue = DebugOpenObjects;
 		SurfaceWeather->RefreshSurfaceWeatherDebugOverrides(*BakedTerrain);
 	}
 	// The object mirror ticks immediately before the streamer. Material composition/overrides are now
@@ -324,7 +325,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	}
 	// Editor only (#4596): an interior-exempt master on a placement, or a gated finish left unbound outdoors.
 	// After the mirror's pass above, so a mirrored object's new parts are already wrapped.
-	if (Ctx.World) { WeatherExemptionAudit.Tick(*Ctx.World, FPlatformTime::Seconds()); }
+	if (Ctx.World) { State().WeatherExemptionAudit.Tick(*Ctx.World, FPlatformTime::Seconds()); }
 	// bIndoors here means "overworld suppressed" (an enclosed dungeon): terrain/scene/scenery are
 	// held off and every overworld actor despawned. A surface building (bInEnvCell && SeenOutside) is
 	// NOT bIndoors -- its landscape stays up so you can see out the windows. bInEnvCell is the raw
@@ -345,18 +346,18 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		Tick.bHavePlayerLandblock, Tick.PlayerLandblock);
 	// Generated terrain owns its resident distance-field mips until mesh destruction.
 	// Start the ordinary incremental purge under the portal cover after a large retirement.
-	if (RetiredTerrainDistanceFieldBytes >= TerrainDistanceFieldCollectionThreshold &&
+	if (State().RetiredTerrainDistanceFieldBytes >= TerrainDistanceFieldCollectionThreshold &&
 		Tick.bPortalBulk && TeleportGate && TeleportGate->IsHolding() &&
-		RetiredActors.IsEmpty() && GEngine && !IsAsyncLoading() && !IsIncrementalPurgePending())
+		State().RetiredActors.IsEmpty() && GEngine && !IsAsyncLoading() && !IsIncrementalPurgePending())
 	{
-		TRACE_BOOKMARK(TEXT("Mattekar terrain GC request (%llu bytes)"), RetiredTerrainDistanceFieldBytes);
+		TRACE_BOOKMARK(TEXT("Mattekar terrain GC request (%llu bytes)"), State().RetiredTerrainDistanceFieldBytes);
 		GEngine->ForceGarbageCollection(false);
-		RetiredTerrainDistanceFieldBytes = 0;
+		State().RetiredTerrainDistanceFieldBytes = 0;
 	}
 	// PortalBulkCompleteLandblock is last tick's marker. Once the near release set completes, let
 	// outer scenery use the remaining cosmetic collapse/reveal time instead of waiting for ACK replay.
 	Tick.bPrioritizePortalRelease = ShouldPrioritizePortalScenery(
-		Tick.bPortalBulk, PortalBulkCompleteLandblock, Tick.PlayerLandblock);
+		Tick.bPortalBulk, State().PortalBulkCompleteLandblock, Tick.PlayerLandblock);
 	// Road paving follows the player inside the resident terrain and time-slices its own builds, so
 	// it runs ahead of the steady-state skip below (a stationary player still needs its in-flight
 	// blocks to finish) and outside the shared spawn budget.
@@ -364,8 +365,8 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	const float EffectiveBudgetMs = Tick.bPortalBulk
 		? AcWorldStreamerPrivate::PortalSpawnBudgetMs(CVarStreamPortalBudgetMs.GetValueOnGameThread(), TeleportGate ? TeleportGate->GetHoldSeconds(FPlatformTime::Seconds()) : 0.0)
 		: CVarStreamBudgetMs.GetValueOnGameThread();
-	const double BudgetSec = AcHoldPacing::ScaleSeconds(FMath::Max(0.0f, EffectiveBudgetMs) / 1000.0, HoldBudgetScale);
-	FStreamSpawnBudget SpawnBudget(BudgetSec, Tick.bPortalBulk, NextTravelSpawnSystem, FPlatformTime::Seconds());
+	const double BudgetSec = AcHoldPacing::ScaleSeconds(FMath::Max(0.0f, EffectiveBudgetMs) / 1000.0, State().HoldBudgetScale);
+	FStreamSpawnBudget SpawnBudget(BudgetSec, Tick.bPortalBulk, State().NextTravelSpawnSystem, FPlatformTime::Seconds());
 	Tick.SpawnBudget = &SpawnBudget;
 
 	// Steady state: the last full pass realized every key it desired and left nothing pending, and
@@ -378,10 +379,10 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// surface-weather re-wrap, the teleport read) still runs every tick.
 	const FAcStreamSteadyKey SteadyKey = MakeStreamSteadyKey(Tick.PlayerLandblock, Tick.PlayerCellId,
 		Tick.bIndoors, Tick.bInEnvCell, Tick.bPortalBulk, bHaveTeleport && Teleport.bActive);
-	if (Tick.bHavePlayerLandblock && StreamSteadyKey.Matches(SteadyKey) &&
-		StreamedTouchRetainedFrames < StreamedTouchRetainLimit)
+	if (Tick.bHavePlayerLandblock && State().StreamSteadyKey.Matches(SteadyKey) &&
+		State().StreamedTouchRetainedFrames < StreamedTouchRetainLimit)
 	{
-		++StreamedTouchRetainedFrames;
+		++State().StreamedTouchRetainedFrames;
 		// The thermal pool follows the player's pose within the landblock, so it is refreshed on
 		// every tick; it has its own change detection.
 		RefreshVolcanicThermalLights(
@@ -416,23 +417,23 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 
 	// Streamed-mesh keep-alive: skipped while the desired windows repeat (the stationary case), so
 	// the resolver retains last pass's keys; otherwise touch every desired block's distinct models.
-	const bool bRetainStreamedTouch = bLastTouchPassComplete &&
-		StreamedTouchRetainedFrames < StreamedTouchRetainLimit &&
-		AreLandblockSetsEqual(Tick.DesiredScene, LastTouchedSceneWindow) &&
-		AreLandblockSetsEqual(Tick.DesiredScenery, LastTouchedSceneryWindow) &&
-		AreLandblockSetsEqual(Tick.DesiredEnvCells, LastTouchedEnvCellWindow);
+	const bool bRetainStreamedTouch = State().bLastTouchPassComplete &&
+		State().StreamedTouchRetainedFrames < StreamedTouchRetainLimit &&
+		AreLandblockSetsEqual(Tick.DesiredScene, State().LastTouchedSceneWindow) &&
+		AreLandblockSetsEqual(Tick.DesiredScenery, State().LastTouchedSceneryWindow) &&
+		AreLandblockSetsEqual(Tick.DesiredEnvCells, State().LastTouchedEnvCellWindow);
 	if (bRetainStreamedTouch)
 	{
-		++StreamedTouchRetainedFrames;
+		++State().StreamedTouchRetainedFrames;
 	}
 	else
 	{
-		StreamedTouchRetainedFrames = 0;
-		bLastTouchPassComplete = TouchStreamedResidencyWindow(
+		State().StreamedTouchRetainedFrames = 0;
+		State().bLastTouchPassComplete = TouchStreamedResidencyWindow(
 			Tick.DesiredScene, Tick.OrderedDesiredScenery, Tick.DesiredEnvCells);
-		LastTouchedSceneWindow = Tick.DesiredScene;
-		LastTouchedSceneryWindow = Tick.DesiredScenery;
-		LastTouchedEnvCellWindow = Tick.DesiredEnvCells;
+		State().LastTouchedSceneWindow = Tick.DesiredScene;
+		State().LastTouchedSceneryWindow = Tick.DesiredScenery;
+		State().LastTouchedEnvCellWindow = Tick.DesiredEnvCells;
 	}
 	Assets->EndStreamedSetupMeshResidencyFrame(bRetainStreamedTouch);
 	Assets->EndContextualMeshResidencyFrame();
@@ -445,20 +446,20 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// ACK-coupled travel reveal. A missing/lapped teleport read, destination mismatch, or later
 	// invalidation clears the marker immediately.
 	const bool bPortalWindowComplete = Tick.bPortalBulk && Tick.bHavePlayerLandblock &&
-		AreDesiredTerrainEntriesComplete(Tick.DesiredTerrain, TerrainActors, UnresolvableTerrain) &&
-		ContainsEveryDesiredKey(Tick.DesiredScene, SceneActors) &&
-		ContainsEveryDesiredKey(Tick.PortalRequiredScenery, SceneryActors) &&
-		ContainsEveryDesiredKey(Tick.PortalRequiredEnvCells, EnvCellActors) &&
-		!ContainsAnyKey(PendingEnvCellBuilds, Tick.PortalRequiredEnvCells) &&
-		PendingSceneBuilds.IsEmpty() && RetiredActors.IsEmpty() &&
-		bSceneryRetirementComplete && bEnvCellRetirementComplete;
-	PortalBulkCompleteLandblock = bPortalWindowComplete ? Tick.PlayerLandblock : 0;
+		AreDesiredTerrainEntriesComplete(Tick.DesiredTerrain, State().TerrainActors, State().UnresolvableTerrain) &&
+		ContainsEveryDesiredKey(Tick.DesiredScene, State().SceneActors) &&
+		ContainsEveryDesiredKey(Tick.PortalRequiredScenery, State().SceneryActors) &&
+		ContainsEveryDesiredKey(Tick.PortalRequiredEnvCells, State().EnvCellActors) &&
+		!ContainsAnyKey(State().PendingEnvCellBuilds, Tick.PortalRequiredEnvCells) &&
+		State().PendingSceneBuilds.IsEmpty() && State().RetiredActors.IsEmpty() &&
+		State().bSceneryRetirementComplete && State().bEnvCellRetirementComplete;
+	State().PortalBulkCompleteLandblock = bPortalWindowComplete ? Tick.PlayerLandblock : 0;
 	// Record this pass as the steady state only when it left nothing to do. The key is rebuilt
 	// here because the pass may have changed the residency maps; it must describe the state the
 	// next tick will see.
-	StreamSteadyKey = MakeStreamSteadyKey(Tick.PlayerLandblock, Tick.PlayerCellId, Tick.bIndoors, Tick.bInEnvCell,
+	State().StreamSteadyKey = MakeStreamSteadyKey(Tick.PlayerLandblock, Tick.PlayerCellId, Tick.bIndoors, Tick.bInEnvCell,
 		Tick.bPortalBulk, SteadyKey.bTeleportActive);
-	StreamSteadyKey.bValid = IsStreamRealizationSettled(StreamSteadyKey, Tick.bHavePlayerLandblock,
+	State().StreamSteadyKey.bValid = IsStreamRealizationSettled(State().StreamSteadyKey, Tick.bHavePlayerLandblock,
 		Tick.DesiredTerrain, Tick.DesiredScene, Tick.DesiredScenery, Tick.DesiredEnvCells);
 	Tick.EndStage(EStg::Finish);
 
@@ -480,10 +481,10 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		double TickMs = 0.0; int32 TickSpawns = 0;
 		for (int32 i = 0; i < PROF_COUNT; ++i)
 		{
-			Prof[i].SpawnSeconds += Tick.TickProf[i].SpawnSeconds;
-			Prof[i].LoadSeconds  += Tick.TickProf[i].LoadSeconds;
-			Prof[i].Spawns       += Tick.TickProf[i].Spawns;
-			Prof[i].Loads        += Tick.TickProf[i].Loads;
+			State().Prof[i].SpawnSeconds += Tick.TickProf[i].SpawnSeconds;
+			State().Prof[i].LoadSeconds  += Tick.TickProf[i].LoadSeconds;
+			State().Prof[i].Spawns       += Tick.TickProf[i].Spawns;
+			State().Prof[i].Loads        += Tick.TickProf[i].Loads;
 			TickMs += Tick.TickProf[i].SpawnSeconds * 1000.0;
 			TickSpawns += Tick.TickProf[i].Spawns;
 		}
@@ -518,18 +519,18 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 		if (!FindRenderTerrain(Word)) { Assets->TouchLandblockMeshResidency(Word); }
 	}
 	const uint64 TerrainMeshGeneration = Assets->GetContextualMeshGeneration();
-	for (auto It = TerrainActors.CreateIterator(); It; ++It)
+	for (auto It = State().TerrainActors.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredTerrain.Contains(It.Key()) || FindRenderTerrain(It.Key()) ||
 			!ShouldRefreshStreamedSetupBlock(
-				TerrainContextualMeshGenerations.FindRef(It.Key()), TerrainMeshGeneration))
+				State().TerrainContextualMeshGenerations.FindRef(It.Key()), TerrainMeshGeneration))
 		{
 			continue;
 		}
 		bool bPending = false;
 		Assets->ResolveLandblockMesh(It.Key(), &bPending);
 		if (bPending) { continue; }
-		const uint64 StreamGeneration = TerrainStreamGenerations.FindRef(It.Key());
+		const uint64 StreamGeneration = State().TerrainStreamGenerations.FindRef(It.Key());
 		if (!PublishWaterLifecycle(
 				EAcWaterLandblockLifecycleV1::Unrealizing, It.Key(), StreamGeneration))
 		{
@@ -540,13 +541,13 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 		}
 		RemoveVolcanicThermalLightCandidates(It.Key());
 		if (AActor* Actor = It.Value().Get()) { Actor->Destroy(); }
-		TerrainContextualMeshGenerations.Remove(It.Key());
-		TerrainStreamGenerations.Remove(It.Key());
+		State().TerrainContextualMeshGenerations.Remove(It.Key());
+		State().TerrainStreamGenerations.Remove(It.Key());
 		RemoveWaterOwnershipResources(It.Key());
 		RemoveResidencyEntry(It);
 	}
 	Tick.EndStage(EStg::TerrainPrepare);
-	const auto TerrainSnap = Tick.ProfBegin(TerrainActors.Num());
+	const auto TerrainSnap = Tick.ProfBegin(State().TerrainActors.Num());
 	// Player destination first, then the rest of the window under the current movement/portal budget.
 	{
 		const double TerrainDeadline = Tick.SpawnBudget->GetDeadline(FPlatformTime::Seconds());
@@ -556,29 +557,29 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 			bool bDefinitiveAssetFailure = false;
 			if (AActor* Terrain = SpawnTerrain(Word, &bDefinitiveAssetFailure))
 			{
-				UnresolvableTerrain.Remove(Word);
+				State().UnresolvableTerrain.Remove(Word);
 				AddTerrainActorEntry(Word, Terrain);
 				// Props that streamed in before their ground measure again now that it is there (#4426).
 				if (const UPrimitiveComponent* Ground = Cast<UPrimitiveComponent>(Terrain->GetRootComponent()))
 				{
 					UAcRestingPropSettleComponent::NotifySurfaceChanged(*Ground);
 				}
-				TerrainContextualMeshGenerations.Add(Word, TerrainMeshGeneration);
+				State().TerrainContextualMeshGenerations.Add(Word, TerrainMeshGeneration);
 				const uint64 StreamGeneration = AllocateTerrainStreamGeneration();
-				TerrainStreamGenerations.Add(Word, StreamGeneration);
+				State().TerrainStreamGenerations.Add(Word, StreamGeneration);
 				PublishWaterLifecycle(
 					EAcWaterLandblockLifecycleV1::ClassicReady, Word, StreamGeneration);
 			}
-			else if (bDefinitiveAssetFailure && !UnresolvableTerrain.Contains(Word))
+			else if (bDefinitiveAssetFailure && !State().UnresolvableTerrain.Contains(Word))
 			{
-				UnresolvableTerrain.Add(Word);
+				State().UnresolvableTerrain.Add(Word);
 				UE_LOG(LogAcWorldStream, Warning,
 					TEXT("terrain mesh definitively unavailable for 0x%04X; omit from bulk ACK but keep retrying"),
 					Word);
 			}
 		};
 		if (Tick.bHavePlayerLandblock && Tick.DesiredTerrain.Contains(Tick.PlayerLandblock) &&
-			!TerrainActors.Contains(Tick.PlayerLandblock) &&
+			!State().TerrainActors.Contains(Tick.PlayerLandblock) &&
 			Tick.SpawnBudget->CanAdvance(PROF_TERRAIN, TerrainDeadline, Made, FPlatformTime::Seconds()))
 		{
 			TrySpawnTerrain(Tick.PlayerLandblock);
@@ -587,21 +588,21 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 		}
 		for (const uint32 Word : Tick.DesiredTerrain)
 		{
-			if (Word == Tick.PlayerLandblock || TerrainActors.Contains(Word)) { continue; }
+			if (Word == Tick.PlayerLandblock || State().TerrainActors.Contains(Word)) { continue; }
 			if (!Tick.SpawnBudget->CanAdvance(PROF_TERRAIN, TerrainDeadline, Made, FPlatformTime::Seconds())) { break; }
 			TrySpawnTerrain(Word);
 			++Made;
 			Tick.SpawnBudget->RecordAdvance(PROF_TERRAIN);
 		}
 	}
-	Tick.ProfEnd(PROF_TERRAIN, TerrainSnap, TerrainActors.Num());
+	Tick.ProfEnd(PROF_TERRAIN, TerrainSnap, State().TerrainActors.Num());
 	Tick.EndStage(EStg::TerrainSpawn);
 	const double TerrainRetireStart = Tick.bProfile ? FPlatformTime::Seconds() : 0.0;
-	for (auto It = TerrainActors.CreateIterator(); It; ++It)
+	for (auto It = State().TerrainActors.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredTerrain.Contains(It.Key()))
 		{
-			const uint64 StreamGeneration = TerrainStreamGenerations.FindRef(It.Key());
+			const uint64 StreamGeneration = State().TerrainStreamGenerations.FindRef(It.Key());
 			if (!PublishWaterLifecycle(
 					EAcWaterLandblockLifecycleV1::Unrealizing, It.Key(), StreamGeneration))
 			{
@@ -615,17 +616,17 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 			{
 				if (FindRenderTerrain(It.Key()))
 				{
-					QueuedTerrainDistanceFieldBytes += GetTerrainDistanceFieldBulkBytes(*Actor);
+					State().QueuedTerrainDistanceFieldBytes += GetTerrainDistanceFieldBulkBytes(*Actor);
 				}
 				RetireActor(*Actor);
 			}
-			TerrainContextualMeshGenerations.Remove(It.Key());
-			TerrainStreamGenerations.Remove(It.Key());
+			State().TerrainContextualMeshGenerations.Remove(It.Key());
+			State().TerrainStreamGenerations.Remove(It.Key());
 			RemoveWaterOwnershipResources(It.Key());
 			RemoveResidencyEntry(It);
 		}
 	}
-	for (auto It = UnresolvableTerrain.CreateIterator(); It; ++It)
+	for (auto It = State().UnresolvableTerrain.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredTerrain.Contains(*It)) { It.RemoveCurrent(); }
 	}
@@ -658,10 +659,10 @@ void UAcWorldStreamer::TickSceneSystem(FAcWorldStreamerTickState& Tick)
 	// The residency keep-alive for the whole window runs once at the end of the tick (or is
 	// retained when the window repeats); spawn-time resolves touch their own keys as they go.
 	const uint64 SceneMeshGeneration = Assets->GetSetupMeshGeneration();
-	for (auto It = SceneActors.CreateIterator(); It; ++It)
+	for (auto It = State().SceneActors.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredScene.Contains(It.Key()) || !ShouldRefreshStreamedSetupBlock(
-			SceneSetupMeshGenerations.FindRef(It.Key()), SceneMeshGeneration))
+			State().SceneSetupMeshGenerations.FindRef(It.Key()), SceneMeshGeneration))
 		{
 			continue;
 		}
@@ -675,16 +676,16 @@ void UAcWorldStreamer::TickSceneSystem(FAcWorldStreamerTickState& Tick)
 			if (AActor* Actor = Weak.Get()) { Actor->Destroy(); }
 		}
 		RemoveStaticSnowBindings(It.Key(), EAcStaticSnowSpatialKindV1::StaticComponent);
-		SceneSetupMeshGenerations.Remove(It.Key());
+		State().SceneSetupMeshGenerations.Remove(It.Key());
 		RemoveResidencyEntry(It);
 	}
 	Tick.EndStage(EStg::ScenePrepare);
-	const auto SceneSnap = Tick.ProfBegin(SceneActors.Num()); // Spawns = blocks realized (not actors)
+	const auto SceneSnap = Tick.ProfBegin(State().SceneActors.Num()); // Spawns = blocks realized (not actors)
 	{
 		const double SceneDeadline = Tick.SpawnBudget->GetDeadline(FPlatformTime::Seconds());
 		int32 Made = 0;
 		if (Tick.bHavePlayerLandblock && Tick.DesiredScene.Contains(Tick.PlayerLandblock) &&
-			!SceneActors.Contains(Tick.PlayerLandblock) &&
+			!State().SceneActors.Contains(Tick.PlayerLandblock) &&
 			Tick.SpawnBudget->CanAdvance(PROF_SCENE, SceneDeadline, Made, FPlatformTime::Seconds()))
 		{
 			AdvanceSceneObjects(Tick.PlayerLandblock, SceneDeadline);
@@ -693,17 +694,17 @@ void UAcWorldStreamer::TickSceneSystem(FAcWorldStreamerTickState& Tick)
 		}
 		for (const uint32 Word : Tick.DesiredScene)
 		{
-			if (Word == Tick.PlayerLandblock || SceneActors.Contains(Word)) { continue; }
+			if (Word == Tick.PlayerLandblock || State().SceneActors.Contains(Word)) { continue; }
 			if (!Tick.SpawnBudget->CanAdvance(PROF_SCENE, SceneDeadline, Made, FPlatformTime::Seconds())) { break; }
 			AdvanceSceneObjects(Word, SceneDeadline);
 			++Made;
 			Tick.SpawnBudget->RecordAdvance(PROF_SCENE);
 		}
 	}
-	Tick.ProfEnd(PROF_SCENE, SceneSnap, SceneActors.Num());
+	Tick.ProfEnd(PROF_SCENE, SceneSnap, State().SceneActors.Num());
 	Tick.EndStage(EStg::SceneSpawn);
 	TSet<uint32> RetiredSceneBlocks;
-	for (auto It = SceneActors.CreateIterator(); It; ++It)
+	for (auto It = State().SceneActors.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredScene.Contains(It.Key()))
 		{
@@ -714,19 +715,19 @@ void UAcWorldStreamer::TickSceneSystem(FAcWorldStreamerTickState& Tick)
 					RetireActor(*Actor);
 				}
 			}
-			if (SceneObjectsBin.IsBacked())
+			if (State().SceneObjectsBin.IsBacked())
 			{
-				LandblockScenePlacements.Remove(It.Key()); // bin mode: the map is an in-window cache
+				State().LandblockScenePlacements.Remove(It.Key()); // bin mode: the map is an in-window cache
 			}
 			RetiredSceneBlocks.Add(It.Key());
-			SceneSetupMeshGenerations.Remove(It.Key());
+			State().SceneSetupMeshGenerations.Remove(It.Key());
 			RemoveResidencyEntry(It);
 		}
 	}
 	// One map sweep for the outgoing window, not one full binding scan per outgoing block.
 	RemoveStaticSnowBindings(RetiredSceneBlocks, EAcStaticSnowSpatialKindV1::StaticComponent);
 	TArray<uint32> PendingSceneCancels;
-	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : PendingSceneBuilds)
+	for (const TPair<uint32, FAcPendingSceneBuild>& Pair : State().PendingSceneBuilds)
 	{
 		if (!Tick.DesiredScene.Contains(Pair.Key) ||
 			Pair.Value.SetupMeshGeneration != SceneMeshGeneration)
@@ -737,9 +738,9 @@ void UAcWorldStreamer::TickSceneSystem(FAcWorldStreamerTickState& Tick)
 	for (const uint32 Word : PendingSceneCancels)
 	{
 		CancelPendingSceneObjects(Word);
-		if (SceneObjectsBin.IsBacked() && !Tick.DesiredScene.Contains(Word))
+		if (State().SceneObjectsBin.IsBacked() && !Tick.DesiredScene.Contains(Word))
 		{
-			LandblockScenePlacements.Remove(Word);
+			State().LandblockScenePlacements.Remove(Word);
 		}
 	}
 	Tick.EndStage(EStg::SceneCleanup);
@@ -773,33 +774,33 @@ void UAcWorldStreamer::TickScenerySystem(FAcWorldStreamerTickState& Tick)
 		}
 	}
 	const uint64 SceneryMeshGeneration = Assets->GetSetupMeshGeneration();
-	for (auto It = SceneryActors.CreateIterator(); It; ++It)
+	for (auto It = State().SceneryActors.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredScenery.Contains(It.Key()) || !ShouldRefreshStreamedSetupBlock(
-			ScenerySetupMeshGenerations.FindRef(It.Key()), SceneryMeshGeneration))
+			State().ScenerySetupMeshGenerations.FindRef(It.Key()), SceneryMeshGeneration))
 		{
 			continue;
 		}
 		const TArray<FAcScenePlacement>* Placements =
-			ResolvePlacementBlock(It.Key(), SceneryBin, LandblockScenery);
+			ResolvePlacementBlock(It.Key(), State().SceneryBin, State().LandblockScenery);
 		if (Placements && !PlacementMeshesReady(It.Key(), *Placements))
 		{
 			continue;
 		}
 		RemoveStaticSnowBindings(It.Key(), EAcStaticSnowSpatialKindV1::HismGroup);
 		if (AActor* Actor = It.Value().Get()) { Actor->Destroy(); }
-		ScenerySetupMeshGenerations.Remove(It.Key());
+		State().ScenerySetupMeshGenerations.Remove(It.Key());
 		RemoveResidencyEntry(It);
 	}
 	// Scenery yields between model batches, just as scene objects yield between actors. A whole
 	// landblock was an oversized indivisible item, overshooting even a sub-millisecond budget.
 	Tick.EndStage(EStg::SceneryPrepare);
-	const auto ScenerySnap = Tick.ProfBegin(SceneryActors.Num());
+	const auto ScenerySnap = Tick.ProfBegin(State().SceneryActors.Num());
 	{
 		const double SceneryDeadline = Tick.SpawnBudget->GetDeadline(FPlatformTime::Seconds());
 		int32 Made = 0;
 		if (!Tick.bIndoors && Tick.bHavePlayerLandblock && Tick.DesiredScenery.Contains(Tick.PlayerLandblock)
-			&& !SceneryActors.Contains(Tick.PlayerLandblock) &&
+			&& !State().SceneryActors.Contains(Tick.PlayerLandblock) &&
 			Tick.SpawnBudget->CanAdvance(PROF_SCENERY, SceneryDeadline, Made, FPlatformTime::Seconds()))
 		{
 			AdvanceScenery(Tick.PlayerLandblock, SceneryDeadline);
@@ -808,7 +809,7 @@ void UAcWorldStreamer::TickScenerySystem(FAcWorldStreamerTickState& Tick)
 		}
 		for (const uint32 Word : Tick.OrderedDesiredScenery)
 		{
-			if (Word == Tick.PlayerLandblock || SceneryActors.Contains(Word)) { continue; }
+			if (Word == Tick.PlayerLandblock || State().SceneryActors.Contains(Word)) { continue; }
 			if (Tick.bPrioritizePortalRelease && !Tick.PortalRequiredScenery.Contains(Word)) { continue; }
 			if (!Tick.SpawnBudget->CanAdvance(PROF_SCENERY, SceneryDeadline, Made, FPlatformTime::Seconds())) { break; }
 			AdvanceScenery(Word, SceneryDeadline);
@@ -816,15 +817,15 @@ void UAcWorldStreamer::TickScenerySystem(FAcWorldStreamerTickState& Tick)
 			Tick.SpawnBudget->RecordAdvance(PROF_SCENERY);
 		}
 	}
-	Tick.ProfEnd(PROF_SCENERY, ScenerySnap, SceneryActors.Num());
+	Tick.ProfEnd(PROF_SCENERY, ScenerySnap, State().SceneryActors.Num());
 	Tick.EndStage(EStg::ScenerySpawn);
 	// Distant outdoor blocks cannot affect the player's camera during the short
 	// retirement tail. Entering an interior must still remove nearby exterior
 	// scenery immediately, even though its desired set is empty.
-	bSceneryRetirementComplete = RetireSceneryOutside(Tick.DesiredScenery,
+	State().bSceneryRetirementComplete = RetireSceneryOutside(Tick.DesiredScenery,
 		Tick.bIndoors && Tick.bHavePlayerLandblock ? Tick.PlayerLandblock : 0);
 	TArray<uint32> PendingSceneryCancels;
-	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : PendingSceneryBuilds)
+	for (const TPair<uint32, FAcPendingSceneryBuild>& Pair : State().PendingSceneryBuilds)
 	{
 		if (!Tick.DesiredScenery.Contains(Pair.Key) || Pair.Value.SetupMeshGeneration != SceneryMeshGeneration)
 		{
@@ -834,14 +835,14 @@ void UAcWorldStreamer::TickScenerySystem(FAcWorldStreamerTickState& Tick)
 	for (const uint32 Word : PendingSceneryCancels)
 	{
 		CancelPendingScenery(Word);
-		if (SceneryBin.IsBacked() && !Tick.DesiredScenery.Contains(Word)) { LandblockScenery.Remove(Word); }
+		if (State().SceneryBin.IsBacked() && !Tick.DesiredScenery.Contains(Word)) { State().LandblockScenery.Remove(Word); }
 	}
 	Tick.EndStage(EStg::SceneryCleanup);
 }
 
 void UAcWorldStreamer::RetireActor(AActor& Actor)
 {
-	RetireStreamedActor(&Actor, RetiredActors);
+	RetireStreamedActor(&Actor, State().RetiredActors);
 	// Destruction is time-sliced across ticks; a pin held until then could refuse a rig the
 	// next block needs and leave it static (#3816).
 	if (CharacterPresentation)
@@ -856,30 +857,30 @@ bool UAcWorldStreamer::RetireSceneryOutside(const TSet<uint32>& Desired, uint32 
 	// Origin preparation and ordinary streaming share this one slice per frame.
 	// Keep unprocessed blocks owned and registered so a rapid return can retain
 	// them. Every processed actor loses its render and collision state atomically.
-	if (SceneryRetirementFrame != GFrameCounter)
+	if (State().SceneryRetirementFrame != GFrameCounter)
 	{
-		SceneryRetirementFrame = GFrameCounter;
-		SceneryRetirementDeadline = FPlatformTime::Seconds() + AcHoldPacing::ScaleSeconds(0.002, HoldBudgetScale);
-		bSceneryRetirementAdvanced = false;
+		State().SceneryRetirementFrame = GFrameCounter;
+		State().SceneryRetirementDeadline = FPlatformTime::Seconds() + AcHoldPacing::ScaleSeconds(0.002, State().HoldBudgetScale);
+		State().bSceneryRetirementAdvanced = false;
 	}
 	bool bComplete = true;
 	TSet<uint32> RetiredSceneryBlocks;
-	for (auto It = SceneryActors.CreateIterator(); It; ++It)
+	for (auto It = State().SceneryActors.CreateIterator(); It; ++It)
 	{
 		if (Desired.Contains(It.Key())) { continue; }
 		const bool bImmediate = ImmediatePlayerLandblock != 0 &&
 			LandblockChebyshevDistance(ImmediatePlayerLandblock, It.Key()) <= AcGroundWindow::GetRadius();
-		if (!bImmediate && bSceneryRetirementAdvanced &&
-			FPlatformTime::Seconds() >= SceneryRetirementDeadline)
+		if (!bImmediate && State().bSceneryRetirementAdvanced &&
+			FPlatformTime::Seconds() >= State().SceneryRetirementDeadline)
 		{
 			bComplete = false;
 			continue; // a later nearby block may still need immediate indoor removal
 		}
 		RetiredSceneryBlocks.Add(It.Key());
 		if (AActor* Actor = It.Value().Get()) { RetireActor(*Actor); }
-		bSceneryRetirementAdvanced = true;
-		if (SceneryBin.IsBacked()) { LandblockScenery.Remove(It.Key()); }
-		ScenerySetupMeshGenerations.Remove(It.Key());
+		State().bSceneryRetirementAdvanced = true;
+		if (State().SceneryBin.IsBacked()) { State().LandblockScenery.Remove(It.Key()); }
+		State().ScenerySetupMeshGenerations.Remove(It.Key());
 		RemoveResidencyEntry(It);
 	}
 	RemoveStaticSnowBindings(RetiredSceneryBlocks, EAcStaticSnowSpatialKindV1::HismGroup);
@@ -898,7 +899,7 @@ bool UAcWorldStreamer::RetireEnvCellsOutside(const TSet<uint32>& Desired,
 	TRACE_CPUPROFILER_EVENT_SCOPE(AcEnvCellRetirement);
 	int32 RetiredCells = 0;
 	bool bComplete = true;
-	for (auto It = EnvCellActors.CreateIterator(); It; ++It)
+	for (auto It = State().EnvCellActors.CreateIterator(); It; ++It)
 	{
 		if (Desired.Contains(It.Key())) { continue; }
 		// Nearby cells leaving the PVS must disappear this frame (for example,
@@ -915,12 +916,12 @@ bool UAcWorldStreamer::RetireEnvCellsOutside(const TSet<uint32>& Desired,
 		// Untouched cells retain their actors and generations for a rapid return.
 		for (const TWeakObjectPtr<AActor>& Weak : It.Value())
 		{
-			ShellSpawnTransforms.Remove(Weak); // remove dead weak keys too
+			State().ShellSpawnTransforms.Remove(Weak); // remove dead weak keys too
 			if (AActor* Actor = Weak.Get()) { RetireActor(*Actor); }
 		}
-		EnvCellSetupMeshGenerations.Remove(It.Key());
-		EnvCellContextualMeshGenerations.Remove(It.Key());
-		EnvCellContainedStatics.Remove(It.Key());
+		State().EnvCellSetupMeshGenerations.Remove(It.Key());
+		State().EnvCellContextualMeshGenerations.Remove(It.Key());
+		State().EnvCellContainedStatics.Remove(It.Key());
 		It.RemoveCurrent();
 		++RetiredCells;
 	}
@@ -988,7 +989,7 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 				}
 				EnsureEnvCellBlockLoaded(Word); // bin mode: parse this block's cells so we can enumerate them
 				KeepEnvCellBlocks.Add(Word); // parsed + in range -> hold resident (no re-parse next tick)
-				if (const TArray<uint16>* Cells = BuildingCellsByBlock.Find(Word))
+				if (const TArray<uint16>* Cells = State().BuildingCellsByBlock.Find(Word))
 				{
 					const bool bNearArrival = FMath::Max(FMath::Abs(dx), FMath::Abs(dy)) <= PortalEnvCellReadyRadius;
 					for (const uint16 CellIdx : *Cells)
@@ -1005,26 +1006,26 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 		EnsureEnvCellBlockLoaded(Tick.PlayerLandblock);
 		KeepEnvCellBlocks.Add(Tick.PlayerLandblock);
 		AddCellAndPvs(Tick.PlayerLandblock, static_cast<uint16>(Tick.PlayerCellId & 0xFFFF));
-		EnvCellRoomOverlap.Prune((Tick.PlayerLandblock << 16) | (Tick.PlayerCellId & 0xFFFF), EnvCellsByCell.Find((Tick.PlayerLandblock << 16) | (Tick.PlayerCellId & 0xFFFF)), Tick.DesiredEnvCells, Tick.PortalRequiredEnvCells);
+		State().EnvCellRoomOverlap.Prune((Tick.PlayerLandblock << 16) | (Tick.PlayerCellId & 0xFFFF), State().EnvCellsByCell.Find((Tick.PlayerLandblock << 16) | (Tick.PlayerCellId & 0xFFFF)), Tick.DesiredEnvCells, Tick.PortalRequiredEnvCells);
 	}
 	// (c) Diagnostic probe cells (ac.DungeonCoverage), wherever they stand; never part of a portal release.
-	for (const uint32 FullId : ProbeEnvCells)
+	for (const uint32 FullId : State().ProbeEnvCells)
 	{
 		EnsureEnvCellBlockLoaded(FullId >> 16);
 		KeepEnvCellBlocks.Add(FullId >> 16);
 		AddDesiredCell(FullId, false);
 	}
 	// (d) Held landblocks (ac.Cine.HoldCells): every cell, so a free camera can leave the player's PVS.
-	if (!HeldEnvCellBlocks.IsEmpty())
+	if (!State().HeldEnvCellBlocks.IsEmpty())
 	{
-		for (const uint32 Word : HeldEnvCellBlocks)
+		for (const uint32 Word : State().HeldEnvCellBlocks)
 		{
 			EnsureEnvCellBlockLoaded(Word);
 			KeepEnvCellBlocks.Add(Word);
 		}
-		for (const TPair<uint32, FAcEnvCell>& Pair : EnvCellsByCell)
+		for (const TPair<uint32, FAcEnvCell>& Pair : State().EnvCellsByCell)
 		{
-			if (HeldEnvCellBlocks.Contains(Pair.Key >> 16))
+			if (State().HeldEnvCellBlocks.Contains(Pair.Key >> 16))
 			{
 				AddDesiredCell(Pair.Key, false);
 			}
@@ -1034,7 +1035,7 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 	for (uint32 FullId : Tick.DesiredEnvCells)
 	{
 		// The shape keep-alive is per cell and cheap; the statics keep-alive joins the window pass.
-		if (const FAcEnvCell* Cell = EnvCellsByCell.Find(FullId))
+		if (const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullId))
 		{
 			Assets->TouchEnvCellMeshResidency(Cell->ShapeKey);
 			bNeedsStorySurvey |= UAcTombRoomKit::MayHaveStoryFit(*Cell);
@@ -1049,17 +1050,17 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 	}
 	const uint64 EnvCellMeshGeneration = Assets->GetSetupMeshGeneration();
 	const uint64 EnvCellContextualGeneration = Assets->GetContextualMeshGeneration();
-	for (auto It = EnvCellActors.CreateIterator(); It; ++It)
+	for (auto It = State().EnvCellActors.CreateIterator(); It; ++It)
 	{
 		if (!Tick.DesiredEnvCells.Contains(It.Key()) ||
 			(!ShouldRefreshStreamedSetupBlock(
-				EnvCellSetupMeshGenerations.FindRef(It.Key()), EnvCellMeshGeneration) &&
+				State().EnvCellSetupMeshGenerations.FindRef(It.Key()), EnvCellMeshGeneration) &&
 			 !ShouldRefreshStreamedSetupBlock(
-				EnvCellContextualMeshGenerations.FindRef(It.Key()), EnvCellContextualGeneration)))
+				State().EnvCellContextualMeshGenerations.FindRef(It.Key()), EnvCellContextualGeneration)))
 		{
 			continue;
 		}
-		const FAcEnvCell* Cell = EnvCellsByCell.Find(It.Key());
+		const FAcEnvCell* Cell = State().EnvCellsByCell.Find(It.Key());
 		if (Cell && !EnvCellMeshesReady(It.Key(), *Cell))
 		{
 			continue;
@@ -1068,20 +1069,20 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 		{
 			// Remove by the weak key BEFORE testing it: an already-destroyed shell would otherwise
 			// leave its dead key in the depth-nudge map until the next cvar sweep.
-			ShellSpawnTransforms.Remove(Weak);
+			State().ShellSpawnTransforms.Remove(Weak);
 			if (AActor* Actor = Weak.Get()) { Actor->Destroy(); }
 		}
-		EnvCellSetupMeshGenerations.Remove(It.Key());
-		EnvCellContextualMeshGenerations.Remove(It.Key());
-		EnvCellContainedStatics.Remove(It.Key());
+		State().EnvCellSetupMeshGenerations.Remove(It.Key());
+		State().EnvCellContextualMeshGenerations.Remove(It.Key());
+		State().EnvCellContainedStatics.Remove(It.Key());
 		It.RemoveCurrent();
 	}
 	Tick.EndStage(EStg::EnvPrepare);
-	const auto EnvCellSnap = Tick.ProfBegin(EnvCellActors.Num()); // Spawns = cells realized
+	const auto EnvCellSnap = Tick.ProfBegin(State().EnvCellActors.Num()); // Spawns = cells realized
 	{
 		const auto CanStartCell = [this](uint32 Id)
 		{
-			return !EnvCellActors.Contains(Id) && (!WorldDatOverlayGeneration || EnvCellsByCell.Contains(Id) ||
+			return !State().EnvCellActors.Contains(Id) && (!State().WorldDatOverlayGeneration || State().EnvCellsByCell.Contains(Id) ||
 				AcCore::GetWorldDatRequest(Id) != AcCore::EWorldDatRequest::Pending);
 		};
 		const double EnvCellDeadline = Tick.SpawnBudget->GetDeadline(FPlatformTime::Seconds());
@@ -1110,18 +1111,18 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 			Tick.SpawnBudget->RecordAdvance(PROF_ENVCELL);
 		}
 	}
-	Tick.ProfEnd(PROF_ENVCELL, EnvCellSnap, EnvCellActors.Num());
+	Tick.ProfEnd(PROF_ENVCELL, EnvCellSnap, State().EnvCellActors.Num());
 	if (AcWorldStreamerPrivate::StreamProfileEnabled())
 	{
 		LogEnvCellBuildProfile(Tick.DesiredEnvCells.Num());
 	}
 	Tick.EndStage(EStg::EnvSpawn);
-	NextTravelSpawnSystem = Tick.SpawnBudget->GetNextSystem();
-	bEnvCellRetirementComplete = RetireEnvCellsOutside(Tick.DesiredEnvCells,
+	State().NextTravelSpawnSystem = Tick.SpawnBudget->GetNextSystem();
+	State().bEnvCellRetirementComplete = RetireEnvCellsOutside(Tick.DesiredEnvCells,
 		Tick.bHavePlayerLandblock ? Tick.PlayerLandblock : 0,
-		FPlatformTime::Seconds() + AcHoldPacing::ScaleSeconds(0.002, HoldBudgetScale));
+		FPlatformTime::Seconds() + AcHoldPacing::ScaleSeconds(0.002, State().HoldBudgetScale));
 	TArray<uint32> PendingEnvCellCancels;
-	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : State().PendingEnvCellBuilds)
 	{
 		if (!Tick.DesiredEnvCells.Contains(Pair.Key) ||
 			Pair.Value.SetupMeshGeneration != EnvCellMeshGeneration ||
@@ -1142,28 +1143,28 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 	// Evict cell DATA (not actors) for blocks that left the streaming window, keeping EnvCellsByCell
 	// bounded to the blocks streamed this tick. Bin mode only -- JSON mode holds the whole region
 	// resident and its BuildingCellsByBlock index is built once at load.
-	if (EnvCellsBin.IsBacked())
+	if (State().EnvCellsBin.IsBacked())
 	{
-		for (auto It = LoadedEnvCellBlocks.CreateIterator(); It; ++It)
+		for (auto It = State().LoadedEnvCellBlocks.CreateIterator(); It; ++It)
 		{
 			const uint32 Word = *It;
 			if (KeepEnvCellBlocks.Contains(Word))
 			{
 				continue;
 			}
-			for (auto C = EnvCellsByCell.CreateIterator(); C; ++C)
+			for (auto C = State().EnvCellsByCell.CreateIterator(); C; ++C)
 			{
 				if ((C.Key() >> 16) == Word)
 				{
-					DatRooms.Remove(C.Key());
+					State().DatRooms.Remove(C.Key());
 					C.RemoveCurrent();
 				}
 			}
-			for (auto C = OverriddenEnvCells.CreateIterator(); C; ++C)
+			for (auto C = State().OverriddenEnvCells.CreateIterator(); C; ++C)
 			{
 				if ((C.Key() >> 16) == Word) { C.RemoveCurrent(); }
 			}
-			BuildingCellsByBlock.Remove(Word);
+			State().BuildingCellsByBlock.Remove(Word);
 			It.RemoveCurrent();
 		}
 	}
@@ -1183,7 +1184,7 @@ void UAcWorldStreamer::DumpStreamProfile(bool bReset)
 	UE_LOG(LogAcWorldStream, Log, TEXT("[stream-prof] cumulative stream cost (streamer systems only; object-mirror logged per-tick):"));
 	for (int32 i = 0; i < PROF_COUNT; ++i)
 	{
-		const FAcStreamProf& P = Prof[i];
+		const FAcStreamProf& P = State().Prof[i];
 		const double Build = FMath::Max(0.0, P.SpawnSeconds - P.LoadSeconds);
 		UE_LOG(LogAcWorldStream, Log,
 			TEXT("  %-8s %5d realized  spawn %8.1fms = load %8.1fms (%d) + build %8.1fms"),
@@ -1196,7 +1197,7 @@ void UAcWorldStreamer::DumpStreamProfile(bool bReset)
 		bReset ? TEXT("  [reset]") : TEXT(""));
 	if (bReset)
 	{
-		for (int32 i = 0; i < PROF_COUNT; ++i) { Prof[i] = FAcStreamProf{}; }
+		for (int32 i = 0; i < PROF_COUNT; ++i) { State().Prof[i] = FAcStreamProf{}; }
 	}
 }
 
@@ -1261,13 +1262,13 @@ bool FAcWorldStreamerSteadyStateTest::RunTest(const FString&)
 		Radius.Restore();
 		TestFalse(TEXT("a ground window change is never steady"), Smaller.Matches(Larger));
 	}
-	Streamer->bLastTouchPassComplete = true;
+	Streamer->State().bLastTouchPassComplete = true;
 	TestTrue(TEXT("an empty completed window can settle"), Streamer->IsStreamRealizationSettled(A, true, {}, {}, {}, {}));
-	Streamer->bSceneryRetirementComplete = false;
+	Streamer->State().bSceneryRetirementComplete = false;
 	TestFalse(TEXT("unfinished teardown must keep ticking even if the desired window is complete"),
 		Streamer->IsStreamRealizationSettled(A, true, {}, {}, {}, {}));
-	Streamer->bSceneryRetirementComplete = true;
-	Streamer->bEnvCellRetirementComplete = false;
+	Streamer->State().bSceneryRetirementComplete = true;
+	Streamer->State().bEnvCellRetirementComplete = false;
 	TestFalse(TEXT("unfinished cell teardown must keep ticking even with no queued destruction"),
 		Streamer->IsStreamRealizationSettled(A, true, {}, {}, {}, {}));
 	return true;
@@ -1425,7 +1426,7 @@ bool FAcWorldStreamerSceneryLifecycleTest::RunTest(const FString&)
 		World->DestroyWorld(false);
 		return false;
 	}
-	FAcPendingSceneryBuild& Pending = Streamer->PendingSceneryBuilds.Add(0xA9B3);
+	FAcPendingSceneryBuild& Pending = Streamer->State().PendingSceneryBuilds.Add(0xA9B3);
 	Pending.Actor = Actor;
 	Pending.NextModelIndex = 1;
 	Pending.SetupMeshGeneration = 7;
@@ -1436,7 +1437,7 @@ bool FAcWorldStreamerSceneryLifecycleTest::RunTest(const FString&)
 	TestTrue(TEXT("partial scenery bindings remain unpublished"), Streamer->StaticSnow->Bindings.IsEmpty());
 	const uint64 RevisionBeforeCancel = Streamer->StaticSnow->Revision;
 	Streamer->CancelPendingScenery(0xA9B3);
-	TestTrue(TEXT("cancellation drops the partial build"), Streamer->PendingSceneryBuilds.IsEmpty());
+	TestTrue(TEXT("cancellation drops the partial build"), Streamer->State().PendingSceneryBuilds.IsEmpty());
 	TestTrue(TEXT("cancellation drops the partial snow bindings"), Streamer->StaticSnow->Bindings.IsEmpty());
 	TestEqual(TEXT("cancelling unpublished bindings does not refresh consumers"),
 		Streamer->StaticSnow->Revision, RevisionBeforeCancel);
@@ -1445,7 +1446,7 @@ bool FAcWorldStreamerSceneryLifecycleTest::RunTest(const FString&)
 	TestFalse(TEXT("cancelled scenery destruction is deferred"), Actor->IsActorBeingDestroyed());
 	Streamer->CancelPendingScenery(0xA9B3);
 	TestEqual(TEXT("repeated cancellation does not double-enqueue the actor"),
-		DrainRetiredStreamActors(Streamer->RetiredActors, 0.0), 1);
+		DrainRetiredStreamActors(Streamer->State().RetiredActors, 0.0), 1);
 	TestTrue(TEXT("draining destroys the cancelled actor"), Actor->IsActorBeingDestroyed());
 	World->DestroyWorld(false);
 	return true;

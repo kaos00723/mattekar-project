@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "AcBridgeSubsystem.h"
 #include "AcDefaultAnimatedSceneryComponent.h"
@@ -124,7 +125,7 @@ void UAcWorldStreamer::RegisterWinterFixture(UStaticMeshComponent& Part)
 void UAcWorldStreamer::FindSceneActors(uint32 LandblockWord, uint32 ModelId, TArray<AActor*>& OutActors) const
 {
 	OutActors.Reset();
-	if (const TArray<TWeakObjectPtr<AActor>>* Actors = SceneActors.Find(LandblockWord))
+	if (const TArray<TWeakObjectPtr<AActor>>* Actors = State().SceneActors.Find(LandblockWord))
 	{
 		for (const TWeakObjectPtr<AActor>& Weak : *Actors)
 		{
@@ -187,9 +188,9 @@ bool UAcWorldStreamer::IsInBuildingCell(const FVector& UeLocation) const
 {
 	// A retail cell's shell is the room's inside faces, so its mesh box in the shell's own frame is
 	// the room (the depth nudge only shrinks it by a fraction of a millimetre).
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 	{
-		const FAcEnvCell* Cell = EnvCellsByCell.Find(P.Key);
+		const FAcEnvCell* Cell = State().EnvCellsByCell.Find(P.Key);
 		bool bSeenOutside = false;
 		if (!Cell || !Cell->TryGetSeenOutside(bSeenOutside) || !bSeenOutside)
 		{
@@ -209,7 +210,7 @@ bool UAcWorldStreamer::IsInBuildingCell(const FVector& UeLocation) const
 
 bool UAcWorldStreamer::IsInAnyEnvCell(const FVector& UeLocation) const
 {
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 	{
 		const AActor* Shell = FindEnvCellShellActor(P.Key);
 		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
@@ -225,7 +226,7 @@ bool UAcWorldStreamer::IsInAnyEnvCell(const FVector& UeLocation) const
 
 bool UAcWorldStreamer::DoesSegmentIntersectAnyEnvCell(const FVector& StartUe, const FVector& EndUe) const
 {
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 	{
 		const AActor* Shell = FindEnvCellShellActor(P.Key);
 		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
@@ -255,7 +256,7 @@ bool UAcWorldStreamer::FindBuildingInteriorAt(const FVector& CameraLocation, boo
 	bool bFoundOrigin = false;
 	FVector MatchedOrigin = FVector::ZeroVector;
 	// Pass 1: camera strictly inside any realized EnvCell (surface buildings, alcoves, dungeons).
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 	{
 		AActor* Shell = FindEnvCellShellActor(P.Key);
 		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
@@ -284,7 +285,7 @@ bool UAcWorldStreamer::FindBuildingInteriorAt(const FVector& CameraLocation, boo
 			FTransform PlayerSpawn = PlayerShell->GetActorTransform();
 			FindShellSpawnTransform(*PlayerShell, PlayerSpawn);
 			const FVector CandidateOrigin = PlayerSpawn.GetLocation();
-			for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+			for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 			{
 				AActor* Shell = FindEnvCellShellActor(P.Key);
 				const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
@@ -320,7 +321,7 @@ bool UAcWorldStreamer::FindBuildingInteriorAt(const FVector& CameraLocation, boo
 		return false;
 	}
 	// Collect each realized room's oriented box sharing this building's origin (no AABB union bloat).
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 	{
 		AActor* Shell = FindEnvCellShellActor(P.Key);
 		const UStaticMeshComponent* Mesh = Shell ? Cast<UStaticMeshComponent>(Shell->GetRootComponent()) : nullptr;
@@ -347,27 +348,27 @@ void UAcWorldStreamer::WakeAnimatedScenery()
 		Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr);
 	// Smooth eases update inside the bounded slice below; only a snap (Original View, Classic,
 	// EaseSeconds 0, or the final frame reaching 0.0) sweeps every resident rig on that frame.
-	const bool bSnapped = LastAnimatedSceneryWinterWeight >= 0.0f &&
-		((WinterWeight == 0.0f && LastAnimatedSceneryWinterWeight > 0.0f) ||
-		 FMath::Abs(WinterWeight - LastAnimatedSceneryWinterWeight) >= 0.5f);
-	LastAnimatedSceneryWinterWeight = WinterWeight;
+	const bool bSnapped = State().LastAnimatedSceneryWinterWeight >= 0.0f &&
+		((WinterWeight == 0.0f && State().LastAnimatedSceneryWinterWeight > 0.0f) ||
+		 FMath::Abs(WinterWeight - State().LastAnimatedSceneryWinterWeight) >= 0.5f);
+	State().LastAnimatedSceneryWinterWeight = WinterWeight;
 
 	// Slices: each sleeping rig is looked at about every this many ticks (about a quarter second),
 	// the same wake latency as the tick interval it replaces (#3816).
 	constexpr int32 WakeSlices = 8;
 	const int32 Budget = bSnapped
-		? AnimatedScenery.Num()
-		: FMath::DivideAndRoundUp(AnimatedScenery.Num(), WakeSlices);
-	for (int32 Checked = 0; Checked < Budget && AnimatedScenery.Num() > 0; )
+		? State().AnimatedScenery.Num()
+		: FMath::DivideAndRoundUp(State().AnimatedScenery.Num(), WakeSlices);
+	for (int32 Checked = 0; Checked < Budget && State().AnimatedScenery.Num() > 0; )
 	{
-		if (AnimatedSceneryWakeCursor >= AnimatedScenery.Num())
+		if (State().AnimatedSceneryWakeCursor >= State().AnimatedScenery.Num())
 		{
-			AnimatedSceneryWakeCursor = 0;
+			State().AnimatedSceneryWakeCursor = 0;
 		}
-		UAcDefaultAnimatedSceneryComponent* Rig = AnimatedScenery[AnimatedSceneryWakeCursor].Get();
+		UAcDefaultAnimatedSceneryComponent* Rig = State().AnimatedScenery[State().AnimatedSceneryWakeCursor].Get();
 		if (!Rig)
 		{
-			AnimatedScenery.RemoveAtSwap(AnimatedSceneryWakeCursor);  // destroyed with its block
+			State().AnimatedScenery.RemoveAtSwap(State().AnimatedSceneryWakeCursor);  // destroyed with its block
 			if (!bSnapped)
 			{
 				++Checked;
@@ -380,7 +381,7 @@ void UAcWorldStreamer::WakeAnimatedScenery()
 		{
 			Rig->SetComponentTickEnabled(true);
 		}
-		++AnimatedSceneryWakeCursor;
+		++State().AnimatedSceneryWakeCursor;
 		++Checked;
 	}
 }

@@ -1,5 +1,6 @@
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBridgeLog.h"
 #include "Util/AcManifest.h"
 
@@ -44,17 +45,17 @@ void FAcBakedTerrainReader::LoadTerrainWorld(UAcWorldStreamer& Streamer)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("terrain_world.bin: unsupported version %u / vertexDim %u"), Version, VDim); return;
 	}
-	Streamer.WorldVertexDim = VDim;
-	Streamer.WorldCellSizeM = CellM;
-	Streamer.WorldTerrainDeclaredCount = static_cast<int32>(Count);
+	Streamer.State().WorldVertexDim = VDim;
+	Streamer.State().WorldCellSizeM = CellM;
+	Streamer.State().WorldTerrainDeclaredCount = static_cast<int32>(Count);
 	// Bounds-check BEFORE allocating, so a corrupt TableLen fails clean instead of attempting a huge alloc.
 	if (!Need(static_cast<int64>(TableLen) * 4)) { UE_LOG(LogAcWorldStream, Warning, TEXT("terrain_world.bin truncated (table)")); return; }
-	Streamer.WorldHeightTable.SetNumUninitialized(TableLen);
-	Rd(Streamer.WorldHeightTable.GetData(), static_cast<int64>(TableLen) * 4);
+	Streamer.State().WorldHeightTable.SetNumUninitialized(TableLen);
+	Rd(Streamer.State().WorldHeightTable.GetData(), static_cast<int64>(TableLen) * 4);
 
 	const int32 Verts = VDim * VDim;
 	const int64 RecSize = 2 + Verts + Verts * 2;
-	Streamer.WorldTerrain.Reserve(Count);
+	Streamer.State().WorldTerrain.Reserve(Count);
 	WorldControlIndex.Reserve(Count);
 	for (uint32 i = 0; i < Count; ++i)
 	{
@@ -65,7 +66,7 @@ void FAcBakedTerrainReader::LoadTerrainWorld(UAcWorldStreamer& Streamer)
 		T.Height.SetNumUninitialized(Verts); Rd(T.Height.GetData(), Verts);
 		T.Terrain.SetNumUninitialized(Verts); Rd(T.Terrain.GetData(), Verts * 2);
 		WorldControlIndex.Add(Word, static_cast<int32>(i));  // same sorted order as the control blob
-		Streamer.WorldTerrain.Add(Word, MoveTemp(T));
+		Streamer.State().WorldTerrain.Add(Word, MoveTemp(T));
 	}
 
 	// Control blob: read only the 14-byte header to learn the resolution; the body is read per
@@ -131,7 +132,7 @@ void FAcBakedTerrainReader::LoadTerrainWorld(UAcWorldStreamer& Streamer)
 		}
 	}
 	UE_LOG(LogAcWorldStream, Log, TEXT("loaded terrain world: %d landblocks, vdim=%d cell=%.0fm; control res=%d (%s)"),
-		Streamer.WorldTerrain.Num(), Streamer.WorldVertexDim, Streamer.WorldCellSizeM, WorldControlRes,
+		Streamer.State().WorldTerrain.Num(), Streamer.State().WorldVertexDim, Streamer.State().WorldCellSizeM, WorldControlRes,
 		WorldControlRes > 0 ? TEXT("ok") : TEXT("MISSING"));
 }
 

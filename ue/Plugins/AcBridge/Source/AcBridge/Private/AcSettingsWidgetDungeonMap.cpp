@@ -10,10 +10,11 @@
 #include "MattekarSettingsSubsystem.h"
 
 // Settings > Interface's dungeon map reveal row (ADR 0058, the user's call of 2026-11-25): dungeon maps reveal as the
-// character explores by default; on, they show every room. Machine scope, applied with Apply.
+// character explores by default; on, they show every room. Machine scope, applied with Apply. Beside it the Compass's
+// rotation row (#8743, compass.md "Rotate Compass with Character"): on (heading-up) by default on every theme; then
+// Enable Find Target (#8743, find_target.md), off by default.
 
 using AcSettingsWidgetPrivate::AddVertical;
-using AcSettingsWidgetPrivate::MakeBody;
 
 void UAcSettingsWidget::AddDungeonMapRevealAllRow()
 {
@@ -22,8 +23,6 @@ void UAcSettingsWidget::AddDungeonMapRevealAllRow()
 		NSLOCTEXT("MattekarSettings", "DungeonMapRevealAllDescription",
 			"Dungeon maps show every room. Off, they show only where you have been."),
 		DungeonMapRevealAllCheckBox), FMargin(0.0f, 8.0f));
-	DungeonMapRevealAllValue = MakeBody(WidgetTree, TEXT("DungeonMapRevealAllValue"), FText::GetEmpty());
-	AddVertical(SettingsRows, DungeonMapRevealAllValue);
 	if (DungeonMapRevealAllCheckBox)
 	{
 		DungeonMapRevealAllCheckBox->OnCheckStateChanged.AddUniqueDynamic(this,
@@ -31,10 +30,103 @@ void UAcSettingsWidget::AddDungeonMapRevealAllRow()
 	}
 }
 
+void UAcSettingsWidget::AddRotateCompassRow()
+{
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("RotateCompassWithCharacter"),
+		NSLOCTEXT("MattekarSettings", "RotateCompassWithCharacter", "Rotate Compass with Character"),
+		NSLOCTEXT("MattekarSettings", "RotateCompassWithCharacterDescription",
+			"The radar turns so the way you face is up. Off, north stays up."),
+		RotateCompassCheckBox), FMargin(0.0f, 8.0f));
+	if (RotateCompassCheckBox)
+	{
+		RotateCompassCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleRotateCompassChanged);
+	}
+}
+
+// #8743 (compass.md "Compass Impassable Terrain", "Compass Contour Lines"): the ACUI Compass's land map layers, on by
+// default, per computer. Other themes' radars have no land map, so the rows change nothing there.
+static FText CompassImpassableDescription()
+{
+	return NSLOCTEXT("MattekarSettings", "CompassImpassableTerrainDescription",
+		"The ACUI Compass shows ground too steep to climb, and open sea, in red.");
+}
+
+static FText CompassContourDescription()
+{
+	return NSLOCTEXT("MattekarSettings", "CompassContourLinesDescription",
+		"The ACUI Compass draws height lines on its map, closer together as you zoom in.");
+}
+
+void UAcSettingsWidget::AddCompassTerrainRows()
+{
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("CompassImpassableTerrain"),
+		NSLOCTEXT("MattekarSettings", "CompassImpassableTerrain", "Compass Impassable Terrain"),
+		CompassImpassableDescription(), CompassImpassableCheckBox), FMargin(0.0f, 8.0f));
+	if (CompassImpassableCheckBox)
+	{
+		CompassImpassableCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleCompassImpassableChanged);
+	}
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("CompassContourLines"),
+		NSLOCTEXT("MattekarSettings", "CompassContourLines", "Compass Contour Lines"),
+		CompassContourDescription(), CompassContourCheckBox), FMargin(0.0f, 8.0f));
+	if (CompassContourCheckBox)
+	{
+		CompassContourCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleCompassContourChanged);
+	}
+}
+
+void UAcSettingsWidget::HandleCompassImpassableChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftCompassImpassableTerrain(bChecked);
+	}
+}
+
+void UAcSettingsWidget::HandleCompassContourChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftCompassContourLines(bChecked);
+	}
+}
+
+void UAcSettingsWidget::AddEnableFindTargetRow()
+{
+	AddVertical(SettingsRows, MakeToggleRow(TEXT("EnableFindTarget"),
+		NSLOCTEXT("MattekarSettings", "EnableFindTarget", "Enable Find Target"),
+		NSLOCTEXT("MattekarSettings", "EnableFindTargetDescription",
+			"Watch for the names on your Find Target list and mark them on the radar. Bind its key in Controls."),
+		EnableFindTargetCheckBox), FMargin(0.0f, 8.0f));
+	if (EnableFindTargetCheckBox)
+	{
+		EnableFindTargetCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UAcSettingsWidget::HandleEnableFindTargetChanged);
+	}
+}
+
+void UAcSettingsWidget::HandleEnableFindTargetChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftEnableFindTarget(bChecked);
+	}
+}
+
+void UAcSettingsWidget::HandleRotateCompassChanged(bool bChecked)
+{
+	if (!Shell.bRefreshing && SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftRotateCompassWithCharacter(bChecked);
+	}
+}
+
 void UAcSettingsWidget::ClearDungeonMapRevealAllRowWidgets()
 {
 	DungeonMapRevealAllCheckBox = nullptr;
-	DungeonMapRevealAllValue = nullptr;
+	RotateCompassCheckBox = nullptr;
+	CompassImpassableCheckBox = nullptr;
+	CompassContourCheckBox = nullptr;
+	EnableFindTargetCheckBox = nullptr;
 }
 
 void UAcSettingsWidget::RefreshDungeonMapRevealAllRow(const FMattekarLocalSettingsValues& Draft,
@@ -52,7 +144,53 @@ void UAcSettingsWidget::RefreshDungeonMapRevealAllRow(const FMattekarLocalSettin
 			OnOffText(Draft.bDungeonMapRevealAll),
 			AcSettingsWidgetPrivate::ChangedText(bChanged, Presentation.bChangedMarkersSuppressed)));
 	}
-	SetRowValue(DungeonMapRevealAllValue, OnOffText(Draft.bDungeonMapRevealAll), bChanged);
+	SetToggleChanged(DungeonMapRevealAllCheckBox, bChanged);
+	const bool bRotateChanged = Draft.bRotateCompassWithCharacter != Committed.bRotateCompassWithCharacter;
+	if (RotateCompassCheckBox)
+	{
+		RotateCompassCheckBox->SetIsChecked(Draft.bRotateCompassWithCharacter);
+		SetSettingsAccessibleText(RotateCompassCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "RotateCompassWithCharacterAccessible",
+				"Rotate Compass with Character, current {0}{1}, default on. The radar turns so the way you face is up. Off, north stays up. Apply to commit."),
+			OnOffText(Draft.bRotateCompassWithCharacter),
+			AcSettingsWidgetPrivate::ChangedText(bRotateChanged, Presentation.bChangedMarkersSuppressed)));
+	}
+	const bool bFindTargetChanged = Draft.bEnableFindTarget != Committed.bEnableFindTarget;
+	if (EnableFindTargetCheckBox)
+	{
+		EnableFindTargetCheckBox->SetIsChecked(Draft.bEnableFindTarget);
+		SetSettingsAccessibleText(EnableFindTargetCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "EnableFindTargetAccessible",
+				"Enable Find Target, current {0}{1}, default off. Watch for the names on your Find Target list and mark them on the radar. Apply to commit."),
+			OnOffText(Draft.bEnableFindTarget),
+			AcSettingsWidgetPrivate::ChangedText(bFindTargetChanged, Presentation.bChangedMarkersSuppressed)));
+	}
+	const bool bImpassableChanged = Draft.bCompassImpassableTerrain != Committed.bCompassImpassableTerrain;
+	if (CompassImpassableCheckBox)
+	{
+		CompassImpassableCheckBox->SetIsChecked(Draft.bCompassImpassableTerrain);
+		SetSettingsAccessibleText(CompassImpassableCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "CompassImpassableTerrainAccessible",
+				"Compass Impassable Terrain, current {0}{1}, default on. {2} Apply to commit."),
+			OnOffText(Draft.bCompassImpassableTerrain),
+			AcSettingsWidgetPrivate::ChangedText(bImpassableChanged, Presentation.bChangedMarkersSuppressed),
+			CompassImpassableDescription()));
+	}
+	const bool bContourChanged = Draft.bCompassContourLines != Committed.bCompassContourLines;
+	if (CompassContourCheckBox)
+	{
+		CompassContourCheckBox->SetIsChecked(Draft.bCompassContourLines);
+		SetSettingsAccessibleText(CompassContourCheckBox, FText::Format(
+			NSLOCTEXT("MattekarSettings", "CompassContourLinesAccessible",
+				"Compass Contour Lines, current {0}{1}, default on. {2} Apply to commit."),
+			OnOffText(Draft.bCompassContourLines),
+			AcSettingsWidgetPrivate::ChangedText(bContourChanged, Presentation.bChangedMarkersSuppressed),
+			CompassContourDescription()));
+	}
+	SetToggleChanged(RotateCompassCheckBox, bRotateChanged);
+	SetToggleChanged(CompassImpassableCheckBox, bImpassableChanged);
+	SetToggleChanged(CompassContourCheckBox, bContourChanged);
+	SetToggleChanged(EnableFindTargetCheckBox, bFindTargetChanged);
 }
 
 void UAcSettingsWidget::HandleDungeonMapRevealAllChanged(bool bChecked)

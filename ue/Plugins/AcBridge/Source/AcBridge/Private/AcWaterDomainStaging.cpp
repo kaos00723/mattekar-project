@@ -23,6 +23,7 @@
 #include "Util/AcManifest.h"
 
 #include "Async/Async.h"
+#include "Templates/Atomic.h"
 #include "Camera/CameraTypes.h"
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
@@ -46,6 +47,7 @@
 #include "UObject/SoftObjectPath.h"
 
 #include "AcWaterDomainInternal.h"
+#include "AcWaterTerrainGrid.h"
 #include "Misc/ScopeExit.h"
 
 DEFINE_LOG_CATEGORY(LogAcWaterDomain);

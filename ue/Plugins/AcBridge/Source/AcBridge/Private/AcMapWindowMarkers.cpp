@@ -131,11 +131,11 @@ UWidget* UAcMapWindow::BuildMarkerDialog()
 	};
 	MapMarkerName = MakeField(TEXT("MapMarkerName"), LOCTEXT("NamePlaceholder", "Marker"));
 	AddRow(MakeGroup(TEXT("MapMarkerName"), LOCTEXT("NameCaption", "Name"), MapMarkerName));
-	MapMarkerNote = MakeField(TEXT("MapMarkerNote"), LOCTEXT("NotePlaceholder", "Note (optional)"));
+	MapMarkerNote = MakeField(TEXT("MapMarkerNote"), LOCTEXT("NotePlaceholder", "Note (Optional)"));
 	AddRow(MakeGroup(TEXT("MapMarkerNote"), LOCTEXT("NoteCaption", "Note"), MapMarkerNote));
 	UHorizontalBox* StyleRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MapMarkerStyleRow"));
-	MapMarkerIcon = MakeDropdown(TEXT("MapMarkerIcon"), LOCTEXT("IconAccessible", "Marker icon"), AcMapLabels::IconOptions());
-	MapMarkerColor = MakeDropdown(TEXT("MapMarkerColor"), LOCTEXT("ColorAccessible", "Marker color"),
+	MapMarkerIcon = MakeDropdown(TEXT("MapMarkerIcon"), LOCTEXT("IconAccessible", "Marker Icon"), AcMapLabels::IconOptions());
+	MapMarkerColor = MakeDropdown(TEXT("MapMarkerColor"), LOCTEXT("ColorAccessible", "Marker Color"),
 		AcMapLabels::ColorOptions());
 	if (UHorizontalBoxSlot* IconSlot =
 		StyleRow->AddChildToHorizontalBox(MakeGroup(TEXT("MapMarkerIcon"), LOCTEXT("IconCaption", "Icon"), MapMarkerIcon)))
@@ -231,29 +231,29 @@ void UAcMapWindow::OpenMarkerMenu(const FVector2D& ScreenPosition)
 	TArray<FAcUiMenuItem> Items;
 	if (!MenuContext.MarkerId.IsEmpty())
 	{
-		Items.Add(MakeMenuItem(LOCTEXT("MenuEditMarker", "Edit marker..."), GMenuEditKey, false));
-		FAcUiMenuItem Remove = MakeMenuItem(LOCTEXT("MenuRemoveMarker", "Remove marker..."), GMenuRemoveKey, false);
+		Items.Add(MakeMenuItem(LOCTEXT("MenuEditMarker", "Edit Marker..."), GMenuEditKey, false));
+		FAcUiMenuItem Remove = MakeMenuItem(LOCTEXT("MenuRemoveMarker", "Remove Marker..."), GMenuRemoveKey, false);
 		Remove.Role = EAcUiButtonRole::Destructive;
 		Items.Add(Remove);
 	}
 	const bool bCopyGroup = !Items.IsEmpty();
 	if (!MenuContext.Name.IsEmpty())
 	{
-		Items.Add(MakeMenuItem(LOCTEXT("MenuCopyName", "Copy name"), GMenuCopyNameKey, bCopyGroup));
+		Items.Add(MakeMenuItem(LOCTEXT("MenuCopyName", "Copy Name"), GMenuCopyNameKey, bCopyGroup));
 	}
 	if (!MenuContext.bDungeon)
 	{
 		// A dungeon's places have no map coordinates of their own (it is all one landblock's).
-		Items.Add(MakeMenuItem(LOCTEXT("MenuCopyCoordinates", "Copy coordinates"), GMenuCopyCoordinatesKey,
+		Items.Add(MakeMenuItem(LOCTEXT("MenuCopyCoordinates", "Copy Coordinates"), GMenuCopyCoordinatesKey,
 			bCopyGroup && MenuContext.Name.IsEmpty()));
 	}
-	FAcUiMenuItem AddHere = MakeMenuItem(LOCTEXT("MenuAddHere", "Add marker here"), GMenuAddHereKey, !Items.IsEmpty());
+	FAcUiMenuItem AddHere = MakeMenuItem(LOCTEXT("MenuAddHere", "Add Marker Here"), GMenuAddHereKey, !Items.IsEmpty());
 	AddHere.bEnabled = MenuContext.bHasSpot;
 	AddHere.DisabledReason = MenuContext.bDungeon ? LOCTEXT("AddHereOffFloor", "A marker goes on a floor.")
 		: LOCTEXT("AddHereOutside", "That spot is outside the map.");
 	Items.Add(AddHere);
 	FAcMapMenuContext PlayerSpot;
-	FAcUiMenuItem AddAtPlayer = MakeMenuItem(LOCTEXT("MenuAddAtPlayer", "Add marker where I stand"), GMenuAddAtPlayerKey,
+	FAcUiMenuItem AddAtPlayer = MakeMenuItem(LOCTEXT("MenuAddAtPlayer", "Add Marker Where I Stand"), GMenuAddAtPlayerKey,
 		false);
 	AddAtPlayer.bEnabled = FindPlayerSpot(PlayerSpot);
 	AddAtPlayer.DisabledReason = LOCTEXT("AddAtPlayerUnknown", "Your position isn't known here.");
@@ -261,7 +261,7 @@ void UAcMapWindow::OpenMarkerMenu(const FVector2D& ScreenPosition)
 	if (!MenuContext.bDungeon && MenuContext.bHasSpot && Owner && Owner->IsTeleportAllowed())
 	{
 		// Dev helper (#4917): an admin character's Ctrl+click, offered here too.
-		Items.Add(MakeMenuItem(LOCTEXT("MenuTeleport", "Teleport here"), GMenuTeleportKey, true));
+		Items.Add(MakeMenuItem(LOCTEXT("MenuTeleport", "Teleport Here"), GMenuTeleportKey, true));
 	}
 	MapMarkerMenu->SetItems(Items);
 	MapMarkerMenu->OpenAt(ScreenPosition);
@@ -353,12 +353,12 @@ void UAcMapWindow::OpenAddMarkerDialog(const FAcMapMenuContext& Target)
 	MarkerTarget = Target;
 	MarkerDialog = EAcMapMarkerDialog::Add;
 	MarkerDialogId.Reset();
-	MapMarkerDialogTitle->SetText(LOCTEXT("AddMarkerTitle", "Add marker"));
+	MapMarkerDialogTitle->SetText(LOCTEXT("AddMarkerTitle", "Add Marker"));
 	MapMarkerName->SetText(FText::GetEmpty());
 	MapMarkerNote->SetText(FText::GetEmpty());
 	MapMarkerIcon->SetSelectedKey(DraftIconKey);
 	MapMarkerColor->SetSelectedKey(DraftColorKey);
-	MapMarkerSave->SetLabel(LOCTEXT("AddMarkerSave", "Add marker"));
+	MapMarkerSave->SetLabel(LOCTEXT("AddMarkerSave", "Add Marker"));
 	MapMarkerDialog->SetVisibility(ESlateVisibility::Visible);
 	RequestLayoutSettle();
 }
@@ -374,7 +374,7 @@ void UAcMapWindow::OpenEditMarkerDialog(const FString& MarkerId)
 	Owner->SelectPersonalMarker(Marker.Id);
 	MarkerDialog = EAcMapMarkerDialog::Edit;
 	MarkerDialogId = Marker.Id;
-	MapMarkerDialogTitle->SetText(LOCTEXT("EditMarkerTitle", "Edit marker"));
+	MapMarkerDialogTitle->SetText(LOCTEXT("EditMarkerTitle", "Edit Marker"));
 	MapMarkerName->SetText(FText::FromString(Marker.Name));
 	MapMarkerNote->SetText(FText::FromString(Marker.Note));
 	MapMarkerIcon->SetSelectedKey(FName(Marker.IconKey));
@@ -393,7 +393,7 @@ void UAcMapWindow::AskRemoveMarker(const FString& MarkerId)
 	}
 	MarkerDialog = EAcMapMarkerDialog::Remove;
 	MarkerDialogId = Marker.Id;
-	MapMarkerDialogTitle->SetText(LOCTEXT("RemoveMarkerTitle", "Remove marker"));
+	MapMarkerDialogTitle->SetText(LOCTEXT("RemoveMarkerTitle", "Remove Marker"));
 	MapMarkerDialog->SetVisibility(ESlateVisibility::Visible);
 	FAcUiPayload Payload;
 	Payload.Key = GPromptRemoveKey;

@@ -38,6 +38,12 @@ namespace AcUiSkinScrollBar
 	void Unwatch(UScrollBox& ScrollBox);
 
 	/**
+	 * Opt a watched vertical scroll box into (or out of) ACUI's list_box frame even when its content is read-only
+	 * rows rather than clickable UAcUiListRow widgets (e.g. Character sheet's Information tab).
+	 */
+	void SetListBoxOverride(UScrollBox& ScrollBox, bool bForceListBox);
+
+	/**
 	 * Fit Bar with the painter in Look (idempotent: a bar already fitted updates its look and activates without
 	 * wrapping again). True when Bar's Slate track and thumb are fitted.
 	 */
@@ -58,6 +64,9 @@ namespace AcUiSkinScrollBar
 
 	/** True when ScrollBox's current Slate bar carries an active painter (tests). */
 	bool IsFitted(const UScrollBox& ScrollBox);
+
+	/** True when ScrollBox's current Slate widget draws the skin's list_box frame around its rows (tests). */
+	bool HasListBoxFrame(const UScrollBox& ScrollBox);
 
 	/** True when Bar carries an active painter (tests). */
 	bool IsFitted(const SScrollBar& Bar);

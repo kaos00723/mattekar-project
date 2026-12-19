@@ -35,6 +35,8 @@
 
 // A slot whose assets are still loading retries at this interval.
 static constexpr float AcSlotBuildRetrySeconds = 0.25f;
+// A slot that should show but stays dark this long logs which gate holds it, once.
+static constexpr float AcSlotHoldWarnSeconds = 5.0f;
 static const FLinearColor AcBankQuartzTint(1.f, .60f, .27f);
 static constexpr float AcBankQuartzReachCm = 540.f;
 // A ghost slot: the engine's unlit translucent debug material, tinted pale blue (its alpha is the opacity).
@@ -81,6 +83,7 @@ UAcPrefabLightSlotComponent* UAcPrefabLightSlotComponent::Create(UStaticMeshComp
 	Component->bRock = Slot.bRock;
 	Component->bStoryTorch = Slot.bStoryTorch;
 	Component->bChamberQuartz = Slot.bChamberQuartz;
+	Component->bRecessedQuartz = Slot.bRecessedQuartz;
 	Component->bCeilingQuartz = Slot.bCeilingQuartz;
 	Component->MoodyQuartzSpill = Slot.MoodyQuartzSpill;
 	Component->Chain = Slot.Chain;
@@ -134,6 +137,7 @@ bool UAcPrefabLightSlotComponent::Matches(const FAcLightSlot& Slot, bool bAsGhos
 	return bAsGhost == bGhost && Slot.Kind == Kind && Slot.FixtureSetup == FixtureSetup && Slot.bRock == bRock &&
 		Slot.Chain == Chain && Slot.bBroadChandelier == bBroadChandelier && Slot.bStoryTorch == bStoryTorch &&
 		Slot.bChamberQuartz == bChamberQuartz && Slot.bCeilingQuartz == bCeilingQuartz &&
+		Slot.bRecessedQuartz == bRecessedQuartz &&
 		Slot.MoodyQuartzSpill == MoodyQuartzSpill && Slot.Mount.Equals(Mount, 0.05);
 }
 
@@ -189,7 +193,57 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 	float MineralRadiusCm = 12.f;
 	float MineralFalloff = 2.4f;
 	FVector ScatterOffset = FVector::ZeroVector;
-	if (bChamberQuartz)
+	const bool bFloorQuartz = bRecessedQuartz && Mount.GetUnitAxis(EAxis::Y).Z > .99;
+	if (bFloorQuartz)
+	{
+		// Lift the diffuse pool just enough to pick out the arch. The
+		// embedded facets supply the highlights on the walking surface.
+		MineralTint = FLinearColor(1.f, .61f, .32f);
+		MineralIntensity = 35.f;
+		MineralReachCm = 970.f;
+		MineralRadiusCm = 45.f;
+		MineralFalloff = 2.8f;
+		ScatterOffset = FVector::UpVector * 122. - Mount.TransformVector(AcQuartzGlowOffset);
+	}
+	else if (bRecessedQuartz && bCeilingQuartz)
+	{
+		// Let the quieter corner vein reach the wall foot. At paired exits
+		// one brighter pool catches both arches and their approach.
+		const bool bCentral = Mount.GetScale3D().X > 2.5;
+		const bool bExits = !bCentral && Mount.GetScale3D().X > 2.3;
+		MineralTint = FLinearColor(.72f, .84f, 1.f);
+		MineralIntensity = bCentral ? 99.f : bExits ? 77.f : 60.f;
+		MineralReachCm = bCentral ? 1275.f + FMath::Max(0.f, static_cast<float>(Mount.GetLocation().Z) + 66.f) :
+			bExits ? 1060.f : 1130.f;
+		MineralRadiusCm = 38.f;
+		ScatterOffset = Mount.TransformVectorNoScale(FVector(13., 66., 42.));
+	}
+	else if (bRecessedQuartz && Mount.GetScale3D().X < 1.3)
+	{
+		// Keep the lower corner veins warm and the higher ones cool.
+		const bool bLow = Mount.GetLocation().Z < 300.;
+		MineralTint = bLow ? FLinearColor(1.f, .61f, .32f) : FLinearColor(.72f, .84f, 1.f);
+		MineralIntensity = bLow ? 32.f : 34.f;
+		MineralReachCm = 1050.f;
+		MineralRadiusCm = 38.f;
+		MineralFalloff = 2.8f;
+		ScatterOffset = Mount.TransformVectorNoScale(FVector(34., 121., -20.));
+	}
+	else if (bRecessedQuartz)
+	{
+		// Two cool veins at different heights between the honey-coloured lenses.
+		// Throw the light just clear of the projecting ribs so it grazes the wall.
+		const bool bHigh = Mount.GetScale3D().X > 2.;
+		const bool bSmall = Mount.GetScale3D().X < 1.5;
+		MineralTint = bHigh || bSmall ? FLinearColor(.52f, .76f, 1.f) : FLinearColor(1.f, .56f, .25f);
+		MineralIntensity = bSmall ? 48.f : bHigh ? 61.f : 52.f;
+		// Carry each pool onto the floor, short of the centre of the 30 m room.
+		MineralReachCm = bSmall ? 930.f : bHigh ? 1195.f : 1144.f;
+		MineralRadiusCm = 52.f;
+		MineralFalloff = 2.8f;
+		ScatterOffset = Mount.TransformVectorNoScale(FVector(34., 79., -20.));
+	}
+	else if (bChamberQuartz)
 	{
 		// Keep warm light on the banks and a cooler cue at each end of the path.
 		// The high seam lights the fault itself, leaving shadow above the player.
@@ -213,12 +267,13 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 	}
 	else if (bQuartz && (SlotId == TEXT("bank-pocket") || SlotId == TEXT("lower-bank")))
 	{
-		// Keep the lower landing legible. A dimmer pocket still covers the
-		// walking lane, even between successive subdued stretches.
 		const bool bGrade = SlotId == TEXT("lower-bank");
 		const EPassageMineral Rock = bGrade ? EPassageMineral::Cluster : PassageMineral(AnchorCellId);
-		const double AlongBank = bGrade ? 0. : static_cast<double>((MineralSeed >> 1) % 101u) - 50.;
-		ScatterOffset = Mount.TransformVectorNoScale(FVector(AlongBank, 108., -36.));
+		// On a grade keep the glow lower and closer to the rock so it
+		// rakes across the tread from whichever bank carries the quartz.
+		const FVector Offset = bGrade ? FVector(0., 74., -70.) :
+			FVector(static_cast<double>((MineralSeed >> 1) % 101u) - 50., 108., -36.);
+		ScatterOffset = Mount.TransformVectorNoScale(Offset);
 		MineralTint = bAmber ? FLinearColor(1.f, .67f, .38f) : FLinearColor(.58f, .79f, 1.f);
 		MineralIntensity = bAmber ? 36.f : 45.f;
 		MineralReachCm = bGrade ? 900.f : 812.f;
@@ -259,11 +314,14 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 	if (bQuartz)
 	{
 		bCoolQuartz = MineralTint.B > MineralTint.R;
-		for (const FSoftObjectPath& Path : QuartzPocketMeshes())
+		if (!bRecessedQuartz || bGhost)
 		{
-			UStaticMesh* Part = Cast<UStaticMesh>(Path.ResolveObject());
-			if (!Part) { return false; }
-			Parts.Add(Part);
+			for (const FSoftObjectPath& Path : QuartzPocketMeshes())
+			{
+				UStaticMesh* Part = Cast<UStaticMesh>(Path.ResolveObject());
+				if (!Part) { return false; }
+				Parts.Add(Part);
+			}
 		}
 	}
 	else if (bOilLamp)
@@ -352,6 +410,7 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 		TorchLight->SetLightFalloffExponent(MineralFalloff);
 		TorchLight->SetAttenuationRadius(MineralReachCm);
 		TorchLight->SetSourceRadius(MineralRadiusCm);
+		if (bFloorQuartz) { TorchLight->SetSpecularScale(0.f); }
 		TorchLight->SetLightColor(MineralTint, false);
 		TorchLight->SetCastShadows(true);
 	}
@@ -376,7 +435,7 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 			&AcFixtureLight::SlotWallTorch());
 	}
 	TorchLight->RegisterComponent();
-	if (bQuartz)
+	if (bQuartz && !bRecessedQuartz)
 	{
 		QuartzHaze = AcGlowSphere::Create(*Owner, *TorchLight);
 		if (QuartzHaze)
@@ -458,20 +517,63 @@ bool UAcPrefabLightSlotComponent::BuildFixture(UStaticMeshComponent& Anchor)
 	return true;
 }
 
-bool UAcPrefabLightSlotComponent::IsRemastered() const
+static const FMattekarRenditionFamilyStatus* FindWorldArtStatus(const UWorld* World)
 {
-	const UWorld* World = GetWorld();
 	const UGameInstance* Game = World ? World->GetGameInstance() : nullptr;
 	const UMattekarRenditionSubsystem* Rendition = Game ? Game->GetSubsystem<UMattekarRenditionSubsystem>() : nullptr;
-	if (!Rendition) { return false; }
-	for (const auto& Family : Rendition->GetStatusSnapshotRef().Families)
+	if (!Rendition) { return nullptr; }
+	for (const FMattekarRenditionFamilyStatus& Family : Rendition->GetStatusSnapshotRef().Families)
 	{
-		if (Family.Family == EMattekarRenditionFamily::WorldArt)
-		{
-			return Family.Effective == EMattekarRenditionChoiceV1::Remastered;
-		}
+		if (Family.Family == EMattekarRenditionFamily::WorldArt) { return &Family; }
 	}
-	return false;
+	return nullptr;
+}
+
+const TCHAR* UAcPrefabLightSlotComponent::HoldingGate(const FHoldState& State)
+{
+	// Classic keeps the slot dark by choice, and a room that is not shown keeps its lights dark by design.
+	if (!State.bRemasteredWanted || State.bOwnerHidden || !State.bAnchorDrawn) { return nullptr; }
+	if (State.bBuildFailed) { return TEXT("its assets failed to load"); }
+	if (!State.bBuilt) { return TEXT("its assets are still loading"); }
+	if (!State.bEffectiveRemastered) { return TEXT("Remastered World Art is requested but not yet in effect"); }
+	if (State.bWallMissing) { return TEXT("the fitted wall its recessed quartz needs is not shown"); }
+	return nullptr;
+}
+
+void UAcPrefabLightSlotComponent::ReportHold(float DeltaTime, const FMattekarRenditionFamilyStatus* WorldArt)
+{
+	// A shown slot is held only when its recessed light still waits on the wall.
+	if (bHoldReported || bGhost || (bPresented && !bRecessedQuartz))
+	{
+		HeldSeconds = 0.0f;
+		return;
+	}
+	constexpr uint8 RemasteredBit = 1u << static_cast<uint8>(EMattekarRenditionChoiceV1::Remastered);
+	FHoldState State;
+	State.bBuilt = bBuilt;
+	State.bBuildFailed = bFailed;
+	State.bRemasteredWanted = WorldArt && WorldArt->Requested == EMattekarRenditionChoiceV1::Remastered &&
+		(WorldArt->AvailableMask & RemasteredBit) != 0;
+	if (!State.bRemasteredWanted)
+	{
+		HeldSeconds = 0.0f;
+		return;
+	}
+	State.bEffectiveRemastered = WorldArt && WorldArt->Effective == EMattekarRenditionChoiceV1::Remastered;
+	State.bOwnerHidden = GetOwner()->IsHidden();
+	State.bAnchorDrawn = IsValid(AnchorMesh) && UAcHoltburgPresentationComponent::IsDrawn(*AnchorMesh);
+	State.bWallMissing = bRecessedQuartz && bPresented && IsValid(TorchLight) && !TorchLight->IsVisible();
+	const TCHAR* Gate = HoldingGate(State);
+	if (!Gate)
+	{
+		HeldSeconds = 0.0f;
+		return;
+	}
+	HeldSeconds += DeltaTime;
+	if (HeldSeconds < AcSlotHoldWarnSeconds) { return; }
+	bHoldReported = true;
+	UE_LOG(LogAcBridge, Warning, TEXT("Prefab light slot %s in cell 0x%08X is still dark after %.1f s: %s (#8625)"),
+		*SlotId, AnchorCellId, HeldSeconds, Gate);
 }
 
 // One clearance-tested mount owns both the light and the mineral in the rock.
@@ -487,12 +589,14 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 	const bool bHot = bBank ? AnchorCellId % 3u == 2 : bStraight && Rock == EPassageMineral::Fissure;
 	UStaticMeshComponent* Wall = nullptr;
 	const bool bHoney = bChamberQuartz && SlotId == TEXT("honey-pocket");
-	if (bEnabled && (bBank || bCoolQuartz || bHot || bHoney))
+	if (bEnabled && (bBank || bCoolQuartz || bHot || bHoney || bRecessedQuartz))
 	{
 		for (USceneComponent* Child : AnchorMesh->GetAttachChildren())
 		{
 			if (!IsValid(Child) || !Child->IsVisible()) { continue; }
-			const bool bHost = bChamberQuartz ? Child->ComponentHasTag(TEXT("excavated_chamber")) :
+			const bool bHost = bRecessedQuartz ? (Child->ComponentHasTag(TEXT("dark_chamber")) ||
+				Child->ComponentHasTag(TEXT("gray_vault")) || Child->ComponentHasTag(TEXT("warm_vault"))) :
+				bChamberQuartz ? Child->ComponentHasTag(TEXT("excavated_chamber")) :
 				Child->ComponentHasTag(TEXT("gray_straight")) || Child->ComponentHasTag(TEXT("gray_descent")) ||
 				Child->ComponentHasTag(TEXT("gray_junction")) || Child->ComponentHasTag(TEXT("gray_crossing")) ||
 				Child->ComponentHasTag(TEXT("gray_landing")) || Child->ComponentHasTag(TEXT("gray_elbow")) ||
@@ -505,6 +609,11 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 		}
 	}
 	const bool bFissure = Wall && bHot;
+	if (bRecessedQuartz)
+	{
+		// A shader-only pocket cannot explain a light while its wall is streaming.
+		TorchLight->SetVisibility(Wall && bEnabled);
+	}
 	const bool bMoody = bEnabled &&
 		AcDungeonMode::EffectiveMode(UMattekarPlayerSettings::Get()->GetDungeonMode()) == EAcDungeonMode::Moody;
 	if (bMoody != bMoodyMineral || (bBank && MineralWall != Wall))
@@ -517,12 +626,16 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 		if (bMoody && bCeilingQuartz)
 		{
 			Intensity *= .60f;
-			ReachCm *= .70f;
+			if (!bRecessedQuartz) { ReachCm *= .70f; }
 		}
 		else if (bMoody && !bHot)
 		{
 			Intensity *= .88f;
-			ReachCm *= SlotId == TEXT("lower-bank") ? .90f : bCoolQuartz ? .76f : .80f;
+			// Recessed seams keep their coverage on the dark rock in Moody.
+			if (!bRecessedQuartz)
+			{
+				ReachCm *= SlotId == TEXT("lower-bank") ? .90f : bCoolQuartz ? .76f : .80f;
+			}
 		}
 		if (bMoody && MoodyQuartzSpill < 1.f)
 		{
@@ -538,7 +651,9 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 	}
 	// A junction can show a bank and a vault simultaneously. Each slot
 	// clears only its own two vectors as the room streams or changes view.
-	const int32 DataIndex = bCeilingQuartz ? 8 : 0;
+	// The vault chart projects onto the horizontal plane in either direction.
+	const bool bHorizontal = bCeilingQuartz || (bRecessedQuartz && Mount.GetUnitAxis(EAxis::Y).Z > .99);
+	const int32 DataIndex = bHorizontal ? 8 : 0;
 	if (UStaticMeshComponent* Previous = MineralWall.Get())
 	{
 		Previous->SetCustomPrimitiveDataVector3(DataIndex + 4, FVector::ZeroVector);
@@ -586,22 +701,29 @@ void UAcPrefabLightSlotComponent::TickComponent(float DeltaTime, ELevelTick Tick
 	FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	const FMattekarRenditionFamilyStatus* WorldArt = FindWorldArtStatus(GetWorld());
 	if (!bBuilt && !bFailed)
 	{
 		BuildRetrySeconds -= DeltaTime;
 		if (BuildRetrySeconds > 0.0f || !TryBuild())
 		{
 			if (BuildRetrySeconds <= 0.0f) { BuildRetrySeconds = AcSlotBuildRetrySeconds; }
+			ReportHold(DeltaTime, WorldArt);
 			return;
 		}
 	}
-	if (!bBuilt) { return; }
+	if (!bBuilt)
+	{
+		ReportHold(DeltaTime, WorldArt);
+		return;
+	}
 	// Shown with the room it lights: Remastered World Art, and the shell drawn, itself or by the authored
 	// mesh that replaces it (#3640).
-	const bool bEnabled = IsRemastered() && IsValid(AnchorMesh) && UAcHoltburgPresentationComponent::IsDrawn(*AnchorMesh) &&
+	const bool bEnabled = WorldArt && WorldArt->Effective == EMattekarRenditionChoiceV1::Remastered && IsValid(AnchorMesh) && UAcHoltburgPresentationComponent::IsDrawn(*AnchorMesh) &&
 		!GetOwner()->IsHidden();
 	Present(bEnabled);
 	UpdateMineral(bEnabled);
+	ReportHold(DeltaTime, WorldArt);
 	if (QuartzHaze)
 	{
 		const bool bShowHaze = bEnabled && Assets && !AcGlowCard::AreShown(Assets->GetRequestedEffectsRendition());

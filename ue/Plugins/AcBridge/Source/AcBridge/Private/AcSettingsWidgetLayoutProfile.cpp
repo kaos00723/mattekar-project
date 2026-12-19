@@ -107,7 +107,7 @@ void UAcSettingsWidget::AddLayoutProfileRows()
 {
 	// #2534: the Interface page's last section, under the same plain heading as the others.
 	AcSettingsWidgetPrivate::AddSectionHeading(WidgetTree, SettingsRows, TEXT("LayoutProfileHeading"),
-		NSLOCTEXT("MattekarSettings", "LayoutProfileHeading", "HUD LAYOUT"));
+		NSLOCTEXT("MattekarSettings", "LayoutProfileHeading", "HUD Layout"));
 	LayoutProfileNote = MakeBody(WidgetTree, TEXT("LayoutProfileNote"), FText::GetEmpty(), true);
 	AddVertical(SettingsRows, LayoutProfileNote, FMargin(0.0f, 3.0f, 0.0f, 0.0f));
 
@@ -154,7 +154,7 @@ void UAcSettingsWidget::AddLayoutProfileRows()
 	SaveDefaultLayoutButton->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSaveDefaultLayout);
 
 	CopyLayoutSource = WidgetTree->ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("CopyLayoutSource"));
-	CopyLayoutSource->SetAccessibleLabel(NSLOCTEXT("MattekarSettings", "CopyLayoutSource", "Character to copy from"));
+	CopyLayoutSource->SetAccessibleLabel(NSLOCTEXT("MattekarSettings", "CopyLayoutSource", "Character to Copy From"));
 	CopyLayoutPrompt = AddLayoutProfileActionRow(TEXT("CopyLayout"),
 		NSLOCTEXT("MattekarSettings", "CopyLayout", "Copy Layout From"),
 		NSLOCTEXT("MattekarSettings", "CopyLayoutDescription",

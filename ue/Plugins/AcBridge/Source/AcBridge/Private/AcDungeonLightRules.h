@@ -8,6 +8,7 @@
 #include "Templates/Function.h"
 
 struct FAcEnvCell;
+namespace AcDarkChamber { class FMineSurvey; }
 
 /**
  * Dungeon light rules (docs/dungeon-lighting-rules.md): how a dungeon set lights the rooms it is built from, as data on
@@ -30,6 +31,8 @@ enum class ESelector : uint8
 	NarrowPassage,
 	/** One bank pocket beside a measured two-by-two chamber exit. */
 	SmallEarthChamber,
+	/** A recessed mineral seam in a solid side of the three-by-three dark chamber. */
+	DarkEarthChamber,
 	/** The two cells of an L-passage the stone-and-timber kit lines (AcDrudgeCitadel), its slots in the long arm's frame. */
 	StoneTimberCornerPassage,
 	/**
@@ -49,6 +52,8 @@ enum class ESelector : uint8
 	 * of the same cells, if any, wins.
 	 */
 	FinishRoom,
+	/** A single raised lid shared by the earthen one-bay room and its doorway returns. */
+	VaultedEarthChamber,
 };
 
 struct FRule
@@ -117,5 +122,5 @@ struct FRuleRoom
  * own (for the hall torch's lit-above test). FindCell gives another cell of the landblock by index, built or not.
  */
 void Generate(const FRuleSet& Rules, const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	TFunctionRef<bool(const FAcEnvCell&)> IsLit, TArray<FRuleRoom>& OutRooms);
+	TFunctionRef<bool(const FAcEnvCell&)> IsLit, TArray<FRuleRoom>& OutRooms, AcDarkChamber::FMineSurvey* MineSurvey = nullptr);
 }

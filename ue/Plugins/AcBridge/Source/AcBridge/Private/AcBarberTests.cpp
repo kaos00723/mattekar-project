@@ -331,17 +331,17 @@ bool FAcBarberOpensTest::RunTest(const FString& Parameters)
 
 	UAcUiCheckBox* Flame = Fixture.Find<UAcUiCheckBox>(TEXT("BarberOption0"));
 	TestTrue(TEXT("the offered body option shows, labelled for the heritage"), Flame &&
-		!Fixture.IsCollapsed(TEXT("BarberOption0")) && Flame->GetLabel().ToString() == TEXT("No flame") && !Flame->IsChecked());
+		!Fixture.IsCollapsed(TEXT("BarberOption0")) && Flame->GetLabel().ToString() == TEXT("No Flame") && !Flame->IsChecked());
 	TestTrue(TEXT("the others are not offered"), Fixture.IsCollapsed(TEXT("BarberOption1")) &&
 		Fixture.IsCollapsed(TEXT("BarberOption2")));
 	Fixture.Session.OptionMask = 0u;
 	Fixture.Publish();
 	TestTrue(TEXT("a heritage with none shows none"), Fixture.IsCollapsed(TEXT("BarberOptions")));
 	TestEqual(TEXT("Umbraen: the shadow crown"), UAcBarberWidget::GetBodyOptionLabel(5u, 0).ToString(),
-		FString(TEXT("No shadow crown")));
+		FString(TEXT("No Shadow Crown")));
 	TestEqual(TEXT("Penumbraen: the shadow crown"), UAcBarberWidget::GetBodyOptionLabel(10u, 0).ToString(),
-		FString(TEXT("No shadow crown")));
-	TestEqual(TEXT("Empyrean: levitation"), UAcBarberWidget::GetBodyOptionLabel(9u, 0).ToString(), FString(TEXT("No levitation")));
+		FString(TEXT("No Shadow Crown")));
+	TestEqual(TEXT("Empyrean: levitation"), UAcBarberWidget::GetBodyOptionLabel(9u, 0).ToString(), FString(TEXT("No Levitation")));
 
 	if (!FApp::CanEverRender())
 	{

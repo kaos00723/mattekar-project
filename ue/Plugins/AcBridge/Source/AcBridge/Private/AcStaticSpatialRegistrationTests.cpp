@@ -1,5 +1,6 @@
 #include "AcSurfaceResponseDomain.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcStaticSnowBindingService.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

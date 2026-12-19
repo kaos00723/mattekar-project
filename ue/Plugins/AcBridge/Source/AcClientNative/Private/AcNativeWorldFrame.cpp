@@ -487,6 +487,7 @@ bool AcBuildNativeWorldFrame(const AcCore::FShadowState& State, uint32 PlayerId,
 		}
 		Radar.AddContact(Out.objects[Out.header.object_count - 1], Object.Description.Weenie);
 	}
+	Radar.Finish();
 	if (Attachments)
 	{
 		AppendAttachments(State, *Attachments, Out, OutAttachments, OutParts);

@@ -90,7 +90,7 @@ namespace AcJournalWidgetTests
 			FAcContractValue& Contract = Values.AddDefaulted_GetRef();
 			Contract.ContractId = 101 + Index;
 			Contract.Name = FString::Printf(TEXT("Test contract %d"), Index);
-			Contract.Status = TEXT("In progress");
+			Contract.Status = TEXT("In Progress");
 			Contract.Stage = EAcContractStage::InProgress;
 		}
 		return Values;
@@ -582,7 +582,7 @@ bool FAcJournalRepeatCountdownTest::RunTest(const FString& Parameters)
 	FAcUiModelTestAccess::ApplyJournalSnapshot(*Open.Domain, Snapshot);
 	TestTrue(TEXT("The independent active quest timer stays defined"), Model->GetContractValues()[0].bTimed);
 	TestEqual(TEXT("Its duration still uses TimeWhenDone"), Model->GetContractValues()[0].TimerRemainingSeconds, 40.0);
-	TestEqual(TEXT("An active quest does not show a repeat status"), Model->GetContracts()[0].Status, FString(TEXT("In progress")));
+	TestEqual(TEXT("An active quest does not show a repeat status"), Model->GetContracts()[0].Status, FString(TEXT("In Progress")));
 	return true;
 }
 
@@ -731,7 +731,7 @@ bool FAcJournalWidgetEmptyStatesTest::RunTest(const FString& Parameters)
 		return Block != nullptr ? Block->GetText().ToString() : FString();
 	};
 	TestEqual(TEXT("its name"), Shown(TEXT("JournalContractName")), FString(TEXT("Test contract 0")));
-	TestEqual(TEXT("its status"), Shown(TEXT("JournalContractStatus")), FString(TEXT("In progress")));
+	TestEqual(TEXT("its status"), Shown(TEXT("JournalContractStatus")), FString(TEXT("In Progress")));
 	TestEqual(TEXT("its contact"), Shown(TEXT("JournalContractContact")), FString(TEXT("Buckminster")));
 	TestEqual(TEXT("an unknown contact location says so"), Shown(TEXT("JournalContractContactLocation")),
 		FString(TEXT("Unknown")));

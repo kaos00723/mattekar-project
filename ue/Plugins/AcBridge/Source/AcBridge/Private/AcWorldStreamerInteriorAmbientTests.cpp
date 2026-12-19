@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcGlowSphere.h"
 #include "AcParticlePresentation.h"
 #include "Components/StaticMeshComponent.h"
@@ -34,7 +35,7 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
 		const uint32 CellId = 0xC88C0184 + Index;
-		FAcEnvCell& Cell = Streamer->EnvCellsByCell.FindOrAdd(CellId);
+		FAcEnvCell& Cell = Streamer->State().EnvCellsByCell.FindOrAdd(CellId);
 		Cell.bSeenOutsideKnown = true;
 		Cell.bSeenOutside = true;
 		AActor* Actor = World->SpawnActor<AActor>();
@@ -52,11 +53,11 @@ bool FAcWorldStreamerInteriorAmbientTest::RunTest(const FString&)
 		Glows.Add(Glow);
 		if (Index == 0)
 		{
-			Streamer->EnvCellActors.FindOrAdd(CellId).Add(Actor);
+			Streamer->State().EnvCellActors.FindOrAdd(CellId).Add(Actor);
 		}
 		else
 		{
-			Streamer->PendingEnvCellBuilds.FindOrAdd(CellId).Actors.Add(Actor);
+			Streamer->State().PendingEnvCellBuilds.FindOrAdd(CellId).Actors.Add(Actor);
 		}
 	}
 	const TArray<float> ParticleData = Particles[0]->GetCustomPrimitiveData().Data;

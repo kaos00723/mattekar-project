@@ -135,7 +135,7 @@ namespace AcUiKitDesignerProofTests
 		bEdited &= SetDesignerProperty(Test, *Frame->GetTabStrip(), TEXT("Labels"), TEXT("TArray<FText>"),
 			TArray<FText>{Text(TEXT("Items")), Text(TEXT("Notes"))});
 		bEdited &= SetDesignerProperty(Test, *Search, TEXT("Role"), TEXT("EAcUiTextFieldRole"), EAcUiTextFieldRole::Search);
-		bEdited &= SetDesignerProperty(Test, *Search, TEXT("Placeholder"), TEXT("FText"), Text(TEXT("Search items")));
+		bEdited &= SetDesignerProperty(Test, *Search, TEXT("Placeholder"), TEXT("FText"), Text(TEXT("Search Items")));
 		bEdited &= SetDesignerProperty(Test, *Row, TEXT("Columns"), TEXT("TArray<FAcUiListColumn>"), Columns);
 		bEdited &= SetDesignerProperty(Test, *Row, TEXT("Cells"), TEXT("TArray<FText>"),
 			TArray<FText>{Text(TEXT("Dagger")), Text(TEXT("40"))});

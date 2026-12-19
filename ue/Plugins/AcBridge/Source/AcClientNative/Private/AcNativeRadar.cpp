@@ -93,6 +93,7 @@ FAcNativeRadarProjection::FAcNativeRadarProjection(const AcObject& InPlayer,
 	const uint32 Cell = Player.cell_id & 0xFFFFu;
 	Radar.range = Cell < 0x100u ? 75.0f : 25.0f;
 	VisibleRangeSquared = FMath::Square(Radar.range - 1.0f);
+	CompassRangeSquared = Options.CompassRange > Radar.range ? FMath::Square(Options.CompassRange) : 0.0f;
 	Radar.coordinate_east_west = 0.0f;
 	Radar.coordinate_north_south = 0.0f;
 	if (Options.bCoordinatesEnabled)
@@ -124,16 +125,39 @@ void FAcNativeRadarProjection::AddContact(const AcObject& Object, const AcCore::
 		Object.origin.x - Player.origin.x + BlocksEast * LandblockMeters,
 		Object.origin.y - Player.origin.y + BlocksNorth * LandblockMeters,
 		Object.origin.z - Player.origin.z});
-	if (Relative.ContainsNaN() || Relative.SizeSquared2D() >= VisibleRangeSquared)
+	if (Relative.ContainsNaN())
 	{
 		return;
 	}
-	if (Radar.contact_count == AC_BRIDGE_MAX_RADAR_CONTACTS)
+	const float DistanceSquared = Relative.SizeSquared2D();
+	const bool bInRange = DistanceSquared < VisibleRangeSquared;
+	if (!bInRange && DistanceSquared >= CompassRangeSquared)
 	{
-		Radar.flags |= AC_RADAR_TRUNCATED;
 		return;
 	}
-	AcRadarContact& Contact = Radar.contacts[Radar.contact_count++];
+	// #8743: in-range contacts fill from the front and the Compass's far ones from the back; a full list gives an
+	// in-range contact the slot of the last far one, so a zoomed-out Compass never costs the radar a contact.
+	const bool bFull = Radar.contact_count + FarCount == AC_BRIDGE_MAX_RADAR_CONTACTS;
+	uint32 Slot = 0;
+	if (bInRange)
+	{
+		if (bFull && FarCount == 0)
+		{
+			Radar.flags |= AC_RADAR_TRUNCATED;
+			return;
+		}
+		FarCount -= bFull ? 1u : 0u;
+		Slot = Radar.contact_count++;
+	}
+	else
+	{
+		if (bFull)
+		{
+			return;
+		}
+		Slot = AC_BRIDGE_MAX_RADAR_CONTACTS - 1u - FarCount++;
+	}
+	AcRadarContact& Contact = Radar.contacts[Slot];
 	Contact = {};
 	Contact.object_id = Object.object_id;
 	Contact.radar_behavior = Description.RadarBehavior;
@@ -163,4 +187,16 @@ void FAcNativeRadarProjection::AddContact(const AcObject& Object, const AcCore::
 	Contact.color_rgba[3] = Color.A;
 	const std::string& Name = Description.Name.Text;
 	FMemory::Memcpy(Contact.name, Name.data(), FMath::Min(Name.size(), sizeof(Contact.name) - 1));
+}
+
+void FAcNativeRadarProjection::Finish() const
+{
+	if (FarCount == 0)
+	{
+		return;
+	}
+	FMemory::Memmove(&Radar.contacts[Radar.contact_count], &Radar.contacts[AC_BRIDGE_MAX_RADAR_CONTACTS - FarCount],
+		FarCount * sizeof(AcRadarContact));
+	Radar.contact_count += FarCount;
+	FarCount = 0;
 }

@@ -7,6 +7,7 @@
 #include "AcOlthoiWholeRoom.h"
 #include "AcSetupLightService.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -51,7 +52,7 @@ bool FAcOlthoiWholeRoomLightTest::RunTest(const FString&)
 		Shell->SetStaticMesh(Cube);
 		Shell->RegisterComponent();
 		Actor->SetActorLocation(Location);
-		Streamer->EnvCellActors.FindOrAdd(CellId).Add(Actor);
+		Streamer->State().EnvCellActors.FindOrAdd(CellId).Add(Actor);
 		Streamer->RecordShellSpawnTransform(*Actor, Actor->GetActorTransform());
 		return Shell;
 	};

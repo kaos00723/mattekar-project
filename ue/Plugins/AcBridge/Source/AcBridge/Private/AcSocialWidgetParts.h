@@ -5,16 +5,21 @@
 
 #include "CoreMinimal.h"
 #include "AcTextStyle.h"
+#include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiKitTypes.h"
 #include "Kit/AcUiTextField.h"
 
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/TextBlock.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 
 namespace AcSocialWidgetParts
 {
@@ -113,6 +118,34 @@ namespace AcSocialWidgetParts
 		Button->SetRole(Role);
 		Button->SetLabel(Label);
 		return Button;
+	}
+
+	/** ACUI question.md gives every answer button_red and the body a 21 px line advance. */
+	inline void ApplyQuestionStyle(UTextBlock& Body, UAcUiButton& Decline)
+	{
+		static const FName AcuiSkin(TEXT("acui"));
+		const bool bAcui = AcUiTheme::Get().Skin == AcuiSkin;
+		const EAcUiButtonRole Role = bAcui ? EAcUiButtonRole::Primary : EAcUiButtonRole::Secondary;
+		if (Decline.GetRole() != Role)
+		{
+			Decline.SetRole(Role);
+		}
+
+		float LineHeight = 1.0f;
+		if (bAcui && FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+		{
+			// Slate rounds the font at the viewport DPI and truncates the extra height in FSlateTextRun::GetMaxHeight.
+			const float Scale = UWidgetLayoutLibrary::GetViewportScale(&Body);
+			const FSlateFontInfo& Font = Body.GetFont();
+			const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			const float Extra = FMath::Abs(static_cast<float>(Body.GetShadowOffset().Y)) + Font.OutlineSettings.OutlineSize;
+			const int32 Height = Measure->GetMaxCharacterHeight(Font, Scale) + FMath::TruncToInt(Extra * Scale);
+			if (Height > 0)
+			{
+				LineHeight = FMath::Max(1.0f, 21.0f * AcUiPresentation::GetTextScale() * Scale / Height);
+			}
+		}
+		Body.SetLineHeightPercentage(LineHeight);
 	}
 
 	/** A kit check box under its tooling name (SocialShareXp), with its label, which wraps to the page. */

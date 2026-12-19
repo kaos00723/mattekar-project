@@ -375,7 +375,7 @@ void UAcBookWidget::ApplyFooter()
 	// On the last page of a book with room, Next adds a page, as retail's does.
 	const bool bAddPage = Domain->IsAddPageOffered();
 	const bool bCanAddPage = bAddPage && Domain->CanAddPage();
-	const FText NextLabel = bAddPage ? LOCTEXT("AddPage", "Add page") : LOCTEXT("Next", "Next");
+	const FText NextLabel = bAddPage ? LOCTEXT("AddPage", "Add Page") : LOCTEXT("Next", "Next");
 	if (!NextButton->GetLabel().EqualTo(NextLabel))
 	{
 		NextButton->SetLabel(NextLabel);

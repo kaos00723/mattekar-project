@@ -83,12 +83,12 @@ void UAcCharacterSheetWidget::BuildHeader(UVerticalBox* Root)
 		TEXT("CharacterSheetHeaderExperience"));
 	Identity->AddChildToVerticalBox(Experience)->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
 	HeaderTotalXp = AddCharacterHeaderLine(*WidgetTree, *Experience, TEXT("TotalXp"),
-		NSLOCTEXT("MattekarCharacter", "HeaderTotalXp", "Total experience"));
+		NSLOCTEXT("MattekarCharacter", "HeaderTotalXp", "Total Experience"));
 	UAcTooltipWidget::Apply(HeaderTotalXp->GetParent(), NSLOCTEXT("MattekarCharacter", "HeaderTotalXpTooltip",
 		"All the experience you have earned, spent or not."));
 	UTextBlock* NextLevelLabel = nullptr;
 	HeaderNextLevelXp = AddCharacterHeaderLine(*WidgetTree, *Experience, TEXT("NextLevelXp"),
-		NSLOCTEXT("MattekarCharacter", "HeaderNextLevelXp", "XP for next level"), &NextLevelLabel);
+		NSLOCTEXT("MattekarCharacter", "HeaderNextLevelXp", "XP for Next Level"), &NextLevelLabel);
 	HeaderNextLevelLabel = NextLevelLabel;
 	// Under an interface skin with meter_xp (ACUI), the bar draws that piece at its design height (#8689).
 	UAcUiSkinMeter* SkinProgress = WidgetTree->ConstructWidget<UAcUiSkinMeter>(UAcUiSkinMeter::StaticClass(),
@@ -118,7 +118,7 @@ void UAcCharacterSheetWidget::BuildHeader(UVerticalBox* Root)
 	// frame show a level, the full height of the header.
 	HeaderLevel = WidgetTree->ConstructWidget<UAcUiLevelFrame>(UAcUiLevelFrame::StaticClass(), TEXT("CharacterSheetHeaderLevel"));
 	HeaderLevel->SetFrameSize(EAcUiLevelFrameSize::Large);
-	HeaderLevel->SetCaption(NSLOCTEXT("MattekarCharacter", "HeaderLevel", "Character level"));
+	HeaderLevel->SetCaption(NSLOCTEXT("MattekarCharacter", "HeaderLevel", "Character Level"));
 	if (UHorizontalBoxSlot* LevelSlot = Columns->AddChildToHorizontalBox(HeaderLevel))
 	{
 		LevelSlot->SetPadding(FMargin(10.0f, 0.0f, 0.0f, 0.0f));
@@ -209,7 +209,7 @@ void UAcCharacterSheetWidget::RefreshHeader()
 	}
 	else if (bReady && Progress.State == EAcExperienceState::HighestLevel)
 	{
-		NextLevel = NSLOCTEXT("MattekarCharacter", "HighestLevelShort", "Highest level");
+		NextLevel = NSLOCTEXT("MattekarCharacter", "HighestLevelShort", "Highest Level");
 		Tooltip = NSLOCTEXT("MattekarCharacter", "HighestLevel", "Highest level reached");
 	}
 	else if (bReady)
@@ -291,11 +291,11 @@ void UAcCharacterSheetWidget::RefreshStatFooter()
 		SetFooterLines(FText::GetEmpty(), FText::GetEmpty(), FText::GetEmpty(), FText::GetEmpty(), FText::GetEmpty());
 		return;
 	}
-	const FText CreditsLabel = NSLOCTEXT("MattekarCharacter", "FooterCreditsAvailable", "Skill credits available");
+	const FText CreditsLabel = NSLOCTEXT("MattekarCharacter", "FooterCreditsAvailable", "Skill Credits Available");
 	const FText Credits = FText::AsNumber(Model->GetAvailableSkillCredits());
-	const FText UnassignedLabel = NSLOCTEXT("MattekarCharacter", "FooterUnassignedXp", "Unassigned experience");
+	const FText UnassignedLabel = NSLOCTEXT("MattekarCharacter", "FooterUnassignedXp", "Unassigned Experience");
 	const FText Unassigned = FText::FromString(AcUiNumberFormat::Exact(Model->GetAvailableXp()));
-	const FText RaiseLabel = NSLOCTEXT("MattekarCharacter", "FooterXpToRaise", "Experience to raise");
+	const FText RaiseLabel = NSLOCTEXT("MattekarCharacter", "FooterXpToRaise", "Experience to Raise");
 	const auto RaiseCost = [](int64 Cost1)
 	{
 		return Cost1 > 0 ? FText::FromString(AcUiNumberFormat::Exact(Cost1))
@@ -332,7 +332,7 @@ void UAcCharacterSheetWidget::RefreshStatFooter()
 		else if (Skill.AdvancementClass == EAcCharacterAdvancementClass::Untrained && Skill.TrainCreditCost >= 0)
 		{
 			SetFooterLines(Heading(Skill.Name, Skill.EffectiveValue),
-				NSLOCTEXT("MattekarCharacter", "FooterCreditsToTrain", "Skill credits to train"),
+				NSLOCTEXT("MattekarCharacter", "FooterCreditsToTrain", "Skill Credits to Train"),
 				FText::AsNumber(Skill.TrainCreditCost), CreditsLabel, Credits);
 		}
 		else

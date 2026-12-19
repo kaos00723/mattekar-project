@@ -563,14 +563,17 @@ void UAcVitalsWidget::RefreshFonts()
 				: AcTextStyle::Text()));
 		}
 	}
+	// A compact value can straddle the bright fill and the black track. Keep a solid
+	// dark stroke between the white glyphs and either surface, even at small UI scales.
+	static const FName AcuiSkin(TEXT("acui"));
+	const bool bStrongOutline = bHighContrast && !OriginalViewAppearance && AcUiTheme::Get().Skin == AcuiSkin;
 	for (UTextBlock* Value : ValueTexts)
 	{
 		if (Value != nullptr)
 		{
-			// A dark outline keeps the numbers readable over any fill and the empty track, in both contrasts.
 			FSlateFontInfo Font = Resolve(*Value, AcTextStyle::EAcTextRole::Badge);
-			Font.OutlineSettings.OutlineSize = 1;
-			Font.OutlineSettings.OutlineColor = FLinearColor(0.0f, 0.0f, 0.0f, 0.9f);
+			Font.OutlineSettings.OutlineSize = bStrongOutline ? 2 : 1;
+			Font.OutlineSettings.OutlineColor = FLinearColor(0.0f, 0.0f, 0.0f, bStrongOutline ? 1.0f : 0.9f);
 			Value->SetFont(Font);
 		}
 	}

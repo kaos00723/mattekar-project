@@ -393,7 +393,7 @@ bool FAcCraftingOptionsMenuTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	ON_SCOPE_EXIT { Menu->Close(); };
-	TestEqual(TEXT("labelled in sentence case"), Multiple->GetLabel().ToString(), FString(TEXT("Salvage multiple materials at once")));
+	TestEqual(TEXT("labelled in Title Case"), Multiple->GetLabel().ToString(), FString(TEXT("Salvage Multiple Materials at Once")));
 	Window.Click(TEXT("CraftingSettings"));
 	TestTrue(TEXT("the settings button opens it"), Menu->IsOpen());
 	TestTrue(TEXT("unknown options: Salvage Multiple off and disabled"), !Multiple->IsChecked() && !Multiple->GetIsEnabled());

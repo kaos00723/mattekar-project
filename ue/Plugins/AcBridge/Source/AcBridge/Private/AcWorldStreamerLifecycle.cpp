@@ -2,6 +2,7 @@
 // moved verbatim out of AcWorldStreamer.cpp (pure code motion; behavior unchanged).
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcStaticSnowBindingService.h"
 #include "AcSurfaceWeatherService.h"
 #include "AcWaterOwnershipService.h"
@@ -41,6 +42,7 @@ using AcWorldStreamerPrivate::SurfaceDebugOpenObjects;
 
 UAcWorldStreamer::UAcWorldStreamer()
 	: BakedTerrain(MakePimpl<FAcBakedTerrainReader>())
+	, StreamerState(MakePimpl<FAcWorldStreamerState>())
 {
 	SurfaceWeather = CreateDefaultSubobject<UAcSurfaceWeatherService>(TEXT("SurfaceWeather"));
 	WaterOwnership = CreateDefaultSubobject<UAcWaterOwnershipService>(TEXT("WaterOwnership"));
@@ -93,31 +95,31 @@ void UAcWorldStreamer::Initialize(UAcBridgeSubsystem& Owner)
 			? Owner.GetWorld()->GetGameInstance()->GetSubsystem<UMattekarRenditionSubsystem>()
 			: nullptr);
 	ReloadLocalWorldData();
-	SurfaceDebugOpenObjectsValue = SurfaceDebugOpenObjects();
-	TerrainMeshRepCompleted = MakeShared<
+	State().SurfaceDebugOpenObjectsValue = SurfaceDebugOpenObjects();
+	State().TerrainMeshRepCompleted = MakeShared<
 		TQueue<TUniquePtr<FAcTerrainMeshRepResult>, EQueueMode::Mpsc>, ESPMode::ThreadSafe>();
-	TerrainMeshRepCancellation = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
+	State().TerrainMeshRepCancellation = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
 	FCoreUObjectDelegates::GetPostGarbageCollect().AddWeakLambda(this,
-		[this]() { RetiredTerrainDistanceFieldBytes = 0; });
+		[this]() { State().RetiredTerrainDistanceFieldBytes = 0; });
 }
 
 void UAcWorldStreamer::ReloadLocalWorldData()
 {
 	BakedTerrain = MakePimpl<FAcBakedTerrainReader>();
-	WorldTerrain.Reset();
-	WorldHeightTable.Reset();
-	TerrainGroundCache.Reset();
-	TerrainGroundCacheOrder.Reset();
-	CoverageTextureCache.Reset();
-	CoverageSeasonPending.Reset();
+	State().WorldTerrain.Reset();
+	State().WorldHeightTable.Reset();
+	State().TerrainGroundCache.Reset();
+	State().TerrainGroundCacheOrder.Reset();
+	State().CoverageTextureCache.Reset();
+	State().CoverageSeasonPending.Reset();
 	CoverageTextureRoots.Reset();
-	SceneObjectsBin = {};
-	SceneryBin = {};
-	EnvCellsBin = {};
-	SceneObjectCells = {};
-	EnvCellPortals = {};
-	LandblockScenePlacements.Reset();
-	LandblockScenery.Reset();
+	State().SceneObjectsBin = {};
+	State().SceneryBin = {};
+	State().EnvCellsBin = {};
+	State().SceneObjectCells = {};
+	State().EnvCellPortals = {};
+	State().LandblockScenePlacements.Reset();
+	State().LandblockScenery.Reset();
 	ClearDatOutdoorCache();
 	ResetHoltburgDetail(/*bKeepCache*/ false);
 	LoadTerrainWorld();
@@ -131,9 +133,9 @@ void UAcWorldStreamer::ReloadLocalWorldData()
 
 void UAcWorldStreamer::CancelPendingLoadsForTeardown()
 {
-	if (TerrainMeshRepCancellation.IsValid())
+	if (State().TerrainMeshRepCancellation.IsValid())
 	{
-		TerrainMeshRepCancellation->Store(true);
+		State().TerrainMeshRepCancellation->Store(true);
 	}
 	ResetHoltburgDetail(/*bKeepCache*/ false);
 	if (DungeonDressing)
@@ -151,9 +153,9 @@ void UAcWorldStreamer::Deinitialize()
 	}
 	FCoreUObjectDelegates::GetPostGarbageCollect().RemoveAll(this);
 	TArray<uint32> PendingSceneryWords;
-	PendingSceneryBuilds.GetKeys(PendingSceneryWords);
+	State().PendingSceneryBuilds.GetKeys(PendingSceneryWords);
 	for (const uint32 Word : PendingSceneryWords) { CancelPendingScenery(Word); }
-	DrainRetiredStreamActors(RetiredActors, 0.0);
+	DrainRetiredStreamActors(State().RetiredActors, 0.0);
 	// Cancel the terrain mesh-representation tasks and hand them to the module, which waits for
 	// them at shutdown (#7307), as the content cache does with its own builds (#5679). They sit
 	// on the shared FIFO pool behind every cache's backlog, and those caches cancel only after
@@ -166,16 +168,16 @@ void UAcWorldStreamer::Deinitialize()
 	{
 		MattekarMeshRepresentation::StopRepresentationBuildsForExit();
 	}
-	if (TerrainMeshRepCancellation.IsValid())
+	if (State().TerrainMeshRepCancellation.IsValid())
 	{
-		TerrainMeshRepCancellation->Store(true);
+		State().TerrainMeshRepCancellation->Store(true);
 	}
 	// Pending terrain fills join the tasks first: the terrain entries clear only after this.
 	PrunePendingTerrainBuilds(nullptr);
-	AcRuntimeContentCachePrivate::DetachMeshRepresentationBuilds(MoveTemp(TerrainMeshRepTasks));
-	TerrainMeshRepTasks.Reset();
-	TerrainMeshRepCancellation.Reset();
-	TerrainMeshRepCompleted.Reset();
+	AcRuntimeContentCachePrivate::DetachMeshRepresentationBuilds(MoveTemp(State().TerrainMeshRepTasks));
+	State().TerrainMeshRepTasks.Reset();
+	State().TerrainMeshRepCancellation.Reset();
+	State().TerrainMeshRepCompleted.Reset();
 	ResetHoltburgDetail(/*bKeepCache*/ false);
 	WaterOwnership->UnregisterRenditionParticipant();
 	WaterOwnership->ClearLifecycleSink();
@@ -186,22 +188,22 @@ void UAcWorldStreamer::Deinitialize()
 	}
 	ResetStreamedResidencyRetention();
 	BakedTerrain->CloseRuntimeTerrainFiles();
-	TerrainGroundCache.Empty(); // the ground decoded from it
-	TerrainGroundCacheOrder.Empty();
+	State().TerrainGroundCache.Empty(); // the ground decoded from it
+	State().TerrainGroundCacheOrder.Empty();
 	BakedTerrain->CloseCoverageWorld();
-	CoverageTextureCache.Empty();
-	CoverageSeasonPending.Empty();
-	TownWear.Reset();
-	TownWearTextures.Empty();
+	State().CoverageTextureCache.Empty();
+	State().CoverageSeasonPending.Empty();
+	State().TownWear.Reset();
+	State().TownWearTextures.Empty();
 	TownWearTextureRoots.Empty();
 	TownWearZeroTexture = nullptr;
-	EnvironmentSurfaceSemanticTiles.Empty();
-	EnvironmentSurfaceSemanticUseSerial = 1;
+	State().EnvironmentSurfaceSemanticTiles.Empty();
+	State().EnvironmentSurfaceSemanticUseSerial = 1;
 	SurfaceWeather->Reset();
 	CoverageTextureRoots.Empty();
 	VolcanicPillarMaterial = nullptr;
 	StaticSnow->Reset();
-	TerrainStreamGenerations.Empty();
+	State().TerrainStreamGenerations.Empty();
 	WaterOwnership->Reset();
 	if (PrefabLights) { PrefabLights->Reset(); }
 	PrefabLights = nullptr;
@@ -209,13 +211,13 @@ void UAcWorldStreamer::Deinitialize()
 	DungeonDressing = nullptr;
 	Mirror = nullptr;
 	TeleportGate = nullptr;
-	HoldBudgetScale = 1.0;
+	State().HoldBudgetScale = 1.0;
 	CharacterPresentation = nullptr;
 	Effects = nullptr;
 	PresentationFrame = nullptr;
-	AnimatedScenery.Reset();
-	AnimatedSceneryWakeCursor = 0;
-	LastAnimatedSceneryWinterWeight = -1.0f;
+	State().AnimatedScenery.Reset();
+	State().AnimatedSceneryWakeCursor = 0;
+	State().LastAnimatedSceneryWinterWeight = -1.0f;
 	if (Assets)
 	{
 		Assets->OnTerrainSplatArrayChanged.RemoveAll(this);
@@ -234,14 +236,14 @@ void UAcWorldStreamer::OnBridgeLost()
 		SeasonDrifts->Reset();
 	}
 	RestoreWorldDatEnvCells();
-	WorldDatOverlayGeneration = 0;
-	UnreadableTerrainGridWarned.Reset();
-	PendingDungeonMapStart = 0;
-	DrainRetiredStreamActors(RetiredActors, 0.0);
-	QueuedTerrainDistanceFieldBytes = 0;
-	RetiredTerrainDistanceFieldBytes = 0;
-	PortalBulkCompleteLandblock = 0;
-	UnresolvableTerrain.Reset();
+	State().WorldDatOverlayGeneration = 0;
+	State().UnreadableTerrainGridWarned.Reset();
+	State().PendingDungeonMapStart = 0;
+	DrainRetiredStreamActors(State().RetiredActors, 0.0);
+	State().QueuedTerrainDistanceFieldBytes = 0;
+	State().RetiredTerrainDistanceFieldBytes = 0;
+	State().PortalBulkCompleteLandblock = 0;
+	State().UnresolvableTerrain.Reset();
 	if (Assets)
 	{
 		Assets->ClearStreamedSetupMeshResidency();
@@ -249,19 +251,19 @@ void UAcWorldStreamer::OnBridgeLost()
 	}
 	ResetStreamedResidencyRetention();
 	// Terrain actors share the mirrored-actor lifecycle: drop them on stall / out-of-world / Deinit.
-	for (TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	for (TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		PublishWaterLifecycle(EAcWaterLandblockLifecycleV1::WorldGone, Pair.Key,
-			TerrainStreamGenerations.FindRef(Pair.Key));
+			State().TerrainStreamGenerations.FindRef(Pair.Key));
 		if (AActor* Actor = Pair.Value.Get())
 		{
 			AcWorldTeardown::DestroyActorUnlessTearingDown(Actor);
 		}
 	}
 	ClearTerrainActorEntries();
-	VolcanicThermalLightCandidatesAc.Reset();
-	++VolcanicThermalCandidateRevision;
-	bLastThermalRefreshValid = false;
+	State().VolcanicThermalLightCandidatesAc.Reset();
+	++State().VolcanicThermalCandidateRevision;
+	State().bLastThermalRefreshValid = false;
 	if (IsValid(VolcanicThermalLightOwner))
 	{
 		AcWorldTeardown::DestroyActorUnlessTearingDown(VolcanicThermalLightOwner);
@@ -270,17 +272,17 @@ void UAcWorldStreamer::OnBridgeLost()
 	VolcanicThermalLightPool.Reset();
 	// The pool's hysteresis memory must die with the pool, or the first refresh after a reconnect
 	// would treat lights that no longer exist as current members and shadow keys.
-	VolcanicThermalPoolKeys.Reset();
-	TerrainContextualMeshGenerations.Reset();
-	TerrainStreamGenerations.Reset();
+	State().VolcanicThermalPoolKeys.Reset();
+	State().TerrainContextualMeshGenerations.Reset();
+	State().TerrainStreamGenerations.Reset();
 	WaterOwnership->ResetResources();
-	SceneSetupMeshGenerations.Reset();
-	ScenerySetupMeshGenerations.Reset();
-	EnvCellSetupMeshGenerations.Reset();
-	EnvCellContextualMeshGenerations.Reset();
+	State().SceneSetupMeshGenerations.Reset();
+	State().ScenerySetupMeshGenerations.Reset();
+	State().EnvCellSetupMeshGenerations.Reset();
+	State().EnvCellContextualMeshGenerations.Reset();
 
 	// Static scene actors (buildings/props) share the terrain lifecycle.
-	for (TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : SceneActors)
+	for (TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().SceneActors)
 	{
 		for (TWeakObjectPtr<AActor>& Weak : Pair.Value)
 		{
@@ -290,54 +292,54 @@ void UAcWorldStreamer::OnBridgeLost()
 			}
 		}
 	}
-	SceneActors.Reset();
+	State().SceneActors.Reset();
 	MarkResidencyChanged();
 	// The shells those details were for are gone; the built meshes stay for the reconnect.
 	ResetHoltburgDetail(/*bKeepCache*/ true);
 	TArray<uint32> PendingSceneWords;
-	PendingSceneBuilds.GetKeys(PendingSceneWords);
+	State().PendingSceneBuilds.GetKeys(PendingSceneWords);
 	for (const uint32 Word : PendingSceneWords) { CancelPendingSceneObjects(Word); }
 	ClearDatOutdoorCache();
 
 	// Scenery actors (one per landblock, holding HISM components) share the terrain lifecycle.
-	for (TPair<uint32, TWeakObjectPtr<AActor>>& Pair : SceneryActors)
+	for (TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().SceneryActors)
 	{
 		if (AActor* Actor = Pair.Value.Get())
 		{
 			AcWorldTeardown::DestroyActorUnlessTearingDown(Actor);
 		}
 	}
-	SceneryActors.Reset();
+	State().SceneryActors.Reset();
 	MarkResidencyChanged();
 	TArray<uint32> PendingSceneryWords;
-	PendingSceneryBuilds.GetKeys(PendingSceneryWords);
+	State().PendingSceneryBuilds.GetKeys(PendingSceneryWords);
 	for (const uint32 Word : PendingSceneryWords) { CancelPendingScenery(Word); }
-	DrainRetiredStreamActors(RetiredActors, 0.0);
-	NextTravelSpawnSystem = 0;
+	DrainRetiredStreamActors(State().RetiredActors, 0.0);
+	State().NextTravelSpawnSystem = 0;
 	StaticSnow->ResetSession();
 
 	// Dungeon/interior EnvCell actors (ADR 0003 P3) share the terrain lifecycle.
-	for (TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : EnvCellActors)
+	for (TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().EnvCellActors)
 	{
 		for (TWeakObjectPtr<AActor>& Weak : Pair.Value)
 		{
 			if (AActor* Actor = Weak.Get()) { AcWorldTeardown::DestroyActorUnlessTearingDown(Actor); }
 		}
 	}
-	EnvCellActors.Reset();
-	EnvCellContainedStatics.Reset();
-	ProbeEnvCells.Reset();
-	++EnvCellSession;
+	State().EnvCellActors.Reset();
+	State().EnvCellContainedStatics.Reset();
+	State().ProbeEnvCells.Reset();
+	++State().EnvCellSession;
 	if (PrefabLights) { PrefabLights->Reset(); }
 	// The shells these recorded are destroyed above; the depth-nudge map is otherwise only swept on
 	// a cvar change, so clear it with them rather than carrying a dead session into the next one.
-	ShellSpawnTransforms.Reset();
-	EnvCellRoomOverlap.Reset();
+	State().ShellSpawnTransforms.Reset();
+	State().EnvCellRoomOverlap.Reset();
 	// Mirrored actors are the mirror's to reap; only drop this pass's tracking of them.
-	MirroredOccupantLightingActors.Reset();
-	OccupantLightingParentById.Reset();
+	State().MirroredOccupantLightingActors.Reset();
+	State().OccupantLightingParentById.Reset();
 	TArray<uint32> PendingEnvCellIds;
-	PendingEnvCellBuilds.GetKeys(PendingEnvCellIds);
+	State().PendingEnvCellBuilds.GetKeys(PendingEnvCellIds);
 	for (const uint32 FullId : PendingEnvCellIds) { CancelPendingEnvCell(FullId); }
 
 	// Every actor using these wrappers was destroyed above or by the earlier mirror-domain
@@ -349,16 +351,16 @@ void UAcWorldStreamer::OnBridgeLost()
 void UAcWorldStreamer::OnWorldPresentationHibernated()
 {
 	OnBridgeLost();
-	if (TerrainMeshRepCancellation.IsValid())
+	if (State().TerrainMeshRepCancellation.IsValid())
 	{
-		TerrainMeshRepCancellation->Store(true);
+		State().TerrainMeshRepCancellation->Store(true);
 	}
 	PrunePendingTerrainBuilds(nullptr);
-	AcRuntimeContentCachePrivate::DetachMeshRepresentationBuilds(MoveTemp(TerrainMeshRepTasks));
-	TerrainMeshRepTasks.Reset();
-	TerrainMeshRepCompleted = MakeShared<
+	AcRuntimeContentCachePrivate::DetachMeshRepresentationBuilds(MoveTemp(State().TerrainMeshRepTasks));
+	State().TerrainMeshRepTasks.Reset();
+	State().TerrainMeshRepCompleted = MakeShared<
 		TQueue<TUniquePtr<FAcTerrainMeshRepResult>, EQueueMode::Mpsc>, ESPMode::ThreadSafe>();
-	TerrainMeshRepCancellation = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
+	State().TerrainMeshRepCancellation = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
 	PendingTerrainTextures.Reset();
 	ResetHoltburgDetail(/*bKeepCache*/ false);
 	ResetTownDecorationAssets();
@@ -370,10 +372,10 @@ void UAcWorldStreamer::OnWorldPresentationHibernated()
 	{
 		RoadPaving->ResetForHibernation();
 	}
-	CoverageTextureCache.Reset();
-	CoverageSeasonPending.Reset();
+	State().CoverageTextureCache.Reset();
+	State().CoverageSeasonPending.Reset();
 	CoverageTextureRoots.Reset();
-	TownWearTextures.Reset();
+	State().TownWearTextures.Reset();
 	TownWearTextureRoots.Reset();
 	VolcanicAshClutterMeshes.Reset();
 }

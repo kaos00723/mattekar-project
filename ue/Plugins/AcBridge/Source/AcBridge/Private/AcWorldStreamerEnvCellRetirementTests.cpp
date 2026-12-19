@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcBridgeReaderTypes.h"
 #include "Components/StaticMeshComponent.h"
@@ -35,15 +36,15 @@ bool FAcWorldStreamerEnvCellRetirementTest::RunTest(const FString&)
 			Component->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 			Actor->AddInstanceComponent(Component);
 			Component->RegisterComponent();
-			Streamer->EnvCellActors.FindOrAdd(Cell).Add(Actor);
+			Streamer->State().EnvCellActors.FindOrAdd(Cell).Add(Actor);
 			if (Part == 0)
 			{
 				Shell = Component;
-				Streamer->ShellSpawnTransforms.Add(Actor, FTransform::Identity);
+				Streamer->State().ShellSpawnTransforms.Add(Actor, FTransform::Identity);
 			}
 		}
-		Streamer->EnvCellSetupMeshGenerations.Add(Cell, 7);
-		Streamer->EnvCellContextualMeshGenerations.Add(Cell, 9);
+		Streamer->State().EnvCellSetupMeshGenerations.Add(Cell, 7);
+		Streamer->State().EnvCellContextualMeshGenerations.Add(Cell, 9);
 		return Shell;
 	};
 	UStaticMeshComponent* First = AddCell(0xBA8A0100);
@@ -58,30 +59,30 @@ bool FAcWorldStreamerEnvCellRetirementTest::RunTest(const FString&)
 		Streamer->PrepareForWorldOriginShift(*Frame));
 	TestFalse(TEXT("an expired slice advances one whole distant cell and leaves the tail"),
 		Streamer->RetireEnvCellsOutside({0xA9B40100}, 0xA9B4, 1.0));
-	TestEqual(TEXT("one distant cell and the desired cell remain realized"), Streamer->EnvCellActors.Num(), 2);
+	TestEqual(TEXT("one distant cell and the desired cell remain realized"), Streamer->State().EnvCellActors.Num(), 2);
 	UStaticMeshComponent* Retired = First->IsRegistered() ? Second : First;
 	UStaticMeshComponent* Deferred = First->IsRegistered() ? First : Second;
 	const uint32 DeferredCell = First->IsRegistered() ? 0xBA8A0100 : 0xBA8A0101;
 	TestFalse(TEXT("retired collision leaves the physics scene immediately"), Retired->IsPhysicsStateCreated());
 	TestTrue(TEXT("retired shell is hidden before destruction"), Retired->GetOwner()->IsHidden());
 	TestFalse(TEXT("destruction is deferred"), Retired->GetOwner()->IsActorBeingDestroyed());
-	TestEqual(TEXT("retired shell transform is removed with its cell"), Streamer->ShellSpawnTransforms.Num(), 2);
-	TestEqual(TEXT("generation records retire with the whole cell"), Streamer->EnvCellSetupMeshGenerations.Num(), 2);
-	TestEqual(TEXT("context generations retire with the whole cell"), Streamer->EnvCellContextualMeshGenerations.Num(), 2);
+	TestEqual(TEXT("retired shell transform is removed with its cell"), Streamer->State().ShellSpawnTransforms.Num(), 2);
+	TestEqual(TEXT("generation records retire with the whole cell"), Streamer->State().EnvCellSetupMeshGenerations.Num(), 2);
+	TestEqual(TEXT("context generations retire with the whole cell"), Streamer->State().EnvCellContextualMeshGenerations.Num(), 2);
 	TestFalse(TEXT("origin shift waits while an interior tail is still registered"),
 		Streamer->PrepareForWorldOriginShift(*Frame));
 	TestTrue(TEXT("rapid return keeps the untouched cell realized"),
 		Streamer->RetireEnvCellsOutside({DeferredCell, 0xA9B40100}, 0xBA8A, 1.0));
 	TestTrue(TEXT("rapid return retains collision"), Deferred->IsPhysicsStateCreated());
-	TestEqual(TEXT("rapid return retains both shell and furniture"), Streamer->EnvCellActors[DeferredCell].Num(), 2);
-	TestEqual(TEXT("rapid return retains applied generation"), Streamer->EnvCellSetupMeshGenerations[DeferredCell], uint64(7));
+	TestEqual(TEXT("rapid return retains both shell and furniture"), Streamer->State().EnvCellActors[DeferredCell].Num(), 2);
+	TestEqual(TEXT("rapid return retains applied generation"), Streamer->State().EnvCellSetupMeshGenerations[DeferredCell], uint64(7));
 	TestTrue(TEXT("unbounded retirement finishes the distant tail"),
 		Streamer->RetireEnvCellsOutside({0xA9B40100}, 0xA9B4, 0.0));
 	TestTrue(TEXT("the desired destination remains registered"), Kept->IsRegistered());
 	TestTrue(TEXT("origin shift proceeds once all distant interior collision is detached"),
 		Streamer->PrepareForWorldOriginShift(*Frame));
 	TestEqual(TEXT("all parts of both distant cells drain exactly once"),
-		AcWorldStreamerPrivate::DrainRetiredStreamActors(Streamer->RetiredActors, 0.0), 4);
+		AcWorldStreamerPrivate::DrainRetiredStreamActors(Streamer->State().RetiredActors, 0.0), 4);
 	UStaticMeshComponent* Edge = AddCell(0xA2B40100);
 	UStaticMeshComponent* Outside = AddCell(0xA1B40100);
 	UStaticMeshComponent* OtherOutside = AddCell(0xA1B40101);
@@ -93,8 +94,8 @@ bool FAcWorldStreamerEnvCellRetirementTest::RunTest(const FString&)
 		Outside->IsRegistered() || OtherOutside->IsRegistered());
 	TestTrue(TEXT("without a player location all obsolete cells remove immediately"),
 		Streamer->RetireEnvCellsOutside({}, 0, 1.0));
-	TestTrue(TEXT("all cell ownership is cleared"), Streamer->EnvCellActors.IsEmpty());
-	AcWorldStreamerPrivate::DrainRetiredStreamActors(Streamer->RetiredActors, 0.0);
+	TestTrue(TEXT("all cell ownership is cleared"), Streamer->State().EnvCellActors.IsEmpty());
+	AcWorldStreamerPrivate::DrainRetiredStreamActors(Streamer->State().RetiredActors, 0.0);
 	World->DestroyWorld(false);
 	return true;
 }

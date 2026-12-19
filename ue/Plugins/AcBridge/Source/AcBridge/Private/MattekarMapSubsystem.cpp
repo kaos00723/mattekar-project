@@ -627,9 +627,8 @@ int32 UMattekarMapSubsystem::GetPoiFeatureCount(int32 Level) const
 static FString FormatMapPoiDetails(const FString& Name, const FText& Kind, double NorthSouth, double EastWest,
 	const FString& Extra)
 {
-	return FString::Printf(TEXT("%s - %s - %.1f%c, %.1f%c%s%s"), *Name, *Kind.ToString(),
-		FMath::Abs(NorthSouth), NorthSouth >= 0.0 ? 'N' : 'S', FMath::Abs(EastWest), EastWest >= 0.0 ? 'E' : 'W',
-		Extra.IsEmpty() ? TEXT("") : TEXT(" - "), *Extra);
+	return FString::Printf(TEXT("%s - %s - %s%s%s"), *Name, *Kind.ToString(),
+		*AcMapCoordinates::Format(NorthSouth, EastWest), Extra.IsEmpty() ? TEXT("") : TEXT(" - "), *Extra);
 }
 
 // A marker's note shows at most this many of its lines, and this many characters, then "...".
@@ -686,7 +685,7 @@ FString UMattekarMapSubsystem::GetPoiDetails() const
 		{
 			// "Home - Your marker - 12.3N, 45.6E", its note (shortened) on the line under it.
 			const FString Line = FormatMapPoiDetails(Marker->Name,
-				NSLOCTEXT("MattekarMap", "YourMarker", "Your marker"), Marker->NorthSouth, Marker->EastWest,
+				NSLOCTEXT("MattekarMap", "YourMarker", "Your Marker"), Marker->NorthSouth, Marker->EastWest,
 				FString());
 			const FString Note = ShortenMapMarkerNote(Marker->Note);
 			return Note.IsEmpty() ? Line : Line + TEXT("\n") + Note;

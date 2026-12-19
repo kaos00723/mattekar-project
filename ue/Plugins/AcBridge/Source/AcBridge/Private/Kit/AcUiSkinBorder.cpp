@@ -186,6 +186,8 @@ TSharedRef<SWidget> UAcUiSkinBorder::RebuildWidget()
 	Built->SetFamily(SkinFamily);
 	Built->SetButtonFamily(ButtonSkinFamily);
 	Built->SetThinBorder(bThinBorder);
+	// As UBorder's own build: a bound OnMouseButtonDownEvent takes the press (#8750: a held hover card swallows it).
+	Built->SetOnMouseButtonDown(BIND_UOBJECT_DELEGATE(FPointerEventHandler, HandleMouseButtonDown));
 	MyBorder = Built;
 	if (GetChildrenCount() > 0)
 	{

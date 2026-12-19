@@ -357,11 +357,11 @@ void UAcLobbyScreen::RefreshUpdates()
 	AcLobbyShow(CheckForUpdatesButton, Domain->CanCheckForUpdates());
 	CheckForUpdatesButton->SetLabel(Domain->IsUpdateInstalled()
 		? NSLOCTEXT("MattekarLobby", "RestartIntoUpdate", "Restart")
-		: NSLOCTEXT("MattekarLobby", "CheckForUpdates", "Check for updates"));
+		: NSLOCTEXT("MattekarLobby", "CheckForUpdates", "Check for Updates"));
 	const FString& Skipped = Domain->GetSkippedUpdateVersion();
 	AcLobbyShow(SkippedUpdateText, !Skipped.IsEmpty() && !Domain->IsUpdateInstalled());
 	SkippedUpdateText->SetText(FText::Format(NSLOCTEXT("MattekarLobby", "SkippingUpdate",
-		"Skipping update {0} -- choose Check for updates to get it."), FText::FromString(Skipped)));
+		"Skipping update {0} -- choose Check for Updates to get it."), FText::FromString(Skipped)));
 }
 
 void UAcLobbyScreen::RefreshServerStatuses()
@@ -509,7 +509,7 @@ void UAcLobbyScreen::RefreshPlay()
 	const bool bLoginShown = bCanCancel || (Domain->IsPreview() && Domain->IsBusy());
 	PlayButton->SetIsEnabled(bCanPlay || bCanCancel);
 	PlayButton->SetRole(bLoginShown ? EAcUiButtonRole::Secondary : EAcUiButtonRole::Primary);
-	PlayButton->SetLabel(bCanLogoff ? NSLOCTEXT("MattekarLobby", "NativeLogoff", "Log off")
+	PlayButton->SetLabel(bCanLogoff ? NSLOCTEXT("MattekarLobby", "NativeLogoff", "Log Off")
 		: (bLoginShown ? NSLOCTEXT("MattekarLobby", "CancelLogin", "Cancel")
 			: NSLOCTEXT("MattekarLobby", "Play", "Play")));
 	AcLobbySetNote(PlayReason, bCanPlay || bLoginShown ? FText::GetEmpty() : Reason, EAcUiTone::Muted);
@@ -598,7 +598,7 @@ void UAcLobbyScreen::RefreshBrowse()
 		BrowseEmpty->SetState(EAcUiStateKind::Empty,
 			NSLOCTEXT("MattekarLobby", "BrowseNoMatchTitle", "No servers match"),
 			NSLOCTEXT("MattekarLobby", "BrowseNoMatchHint", "Try part of a name, or a type such as PvP."));
-		BrowseEmpty->SetAction(NSLOCTEXT("MattekarLobby", "BrowseClearSearch", "Clear search"), ClearPayload);
+		BrowseEmpty->SetAction(NSLOCTEXT("MattekarLobby", "BrowseClearSearch", "Clear Search"), ClearPayload);
 		if (!BrowseEmpty->OnPayloadActionClicked().IsBoundToObject(this))
 		{
 			BrowseEmpty->OnPayloadActionClicked().AddUObject(this, &UAcLobbyScreen::HandleStateAction);
@@ -650,8 +650,8 @@ void UAcLobbyScreen::RefreshBrowse()
 			return Server.Host.Equals(Entry->Host, ESearchCase::IgnoreCase) && Server.Port == Entry->Port;
 		});
 	BrowseAddButton->SetIsEnabled(!bSaved);
-	BrowseAddButton->SetLabel(bSaved ? NSLOCTEXT("MattekarLobby", "BrowseSaved", "In my servers")
-		: NSLOCTEXT("MattekarLobby", "BrowseAdd", "Add to my servers"));
+	BrowseAddButton->SetLabel(bSaved ? NSLOCTEXT("MattekarLobby", "BrowseSaved", "In My Servers")
+		: NSLOCTEXT("MattekarLobby", "BrowseAdd", "Add to My Servers"));
 	AcLobbyShow(BrowseWebsiteButton, !Entry->WebsiteUrl.IsEmpty());
 	AcLobbyShow(BrowseDiscordButton, !Entry->DiscordUrl.IsEmpty());
 }
@@ -687,10 +687,10 @@ void UAcLobbyScreen::RefreshServers()
 	TrimRows(ServersRows, State.Servers.Num());
 	AcLobbyShow(ServersEmpty, State.Servers.IsEmpty());
 	const bool bEditing = !EditServerId.IsEmpty();
-	ServerFormTitle->SetText(bEditing ? NSLOCTEXT("MattekarLobby", "ServerEditTitle", "Edit server")
-		: NSLOCTEXT("MattekarLobby", "ServerNewTitle", "New server"));
+	ServerFormTitle->SetText(bEditing ? NSLOCTEXT("MattekarLobby", "ServerEditTitle", "Edit Server")
+		: NSLOCTEXT("MattekarLobby", "ServerNewTitle", "New Server"));
 	ServerSaveButton->SetLabel(bEditing ? NSLOCTEXT("MattekarLobby", "ServerSave", "Save")
-		: NSLOCTEXT("MattekarLobby", "ServerAdd", "Add server"));
+		: NSLOCTEXT("MattekarLobby", "ServerAdd", "Add Server"));
 	AcLobbyShow(ServerRemoveButton, bEditing);
 }
 
@@ -724,10 +724,10 @@ void UAcLobbyScreen::RefreshAccounts()
 	TrimRows(AccountsRows, State.Accounts.Num());
 	AcLobbyShow(AccountsEmpty, State.Accounts.IsEmpty());
 	const bool bEditing = !EditAccountId.IsEmpty();
-	AccountFormTitle->SetText(bEditing ? NSLOCTEXT("MattekarLobby", "AccountEditTitle", "Edit account")
-		: NSLOCTEXT("MattekarLobby", "AccountNewTitle", "New account"));
+	AccountFormTitle->SetText(bEditing ? NSLOCTEXT("MattekarLobby", "AccountEditTitle", "Edit Account")
+		: NSLOCTEXT("MattekarLobby", "AccountNewTitle", "New Account"));
 	AccountSaveButton->SetLabel(bEditing ? NSLOCTEXT("MattekarLobby", "AccountSave", "Save")
-		: NSLOCTEXT("MattekarLobby", "AccountAdd", "Add account"));
+		: NSLOCTEXT("MattekarLobby", "AccountAdd", "Add Account"));
 	AccountPasswordField->SetPlaceholder(bEditing
 		? NSLOCTEXT("MattekarLobby", "AccountPasswordKeep", "Leave empty to keep the saved password")
 		: FText::GetEmpty());
@@ -784,7 +784,7 @@ void UAcLobbyScreen::LoadServerForm(const FString& ServerId)
 	ServerEmulator->SetSelectedKey(Server ? FName(AcLobbyStore::EmulatorKey(Server->Emulator)) : FName(TEXT("ACE")));
 	const FName DataFolderKey = AcLobbyDataFolderKey(Server ? Server->DatFolderId : FString());
 	TArray<FAcUiDropdownOption> DataFolders;
-	DataFolders.Add({AcLobbyDataFolderKey({}), NSLOCTEXT("MattekarLobby", "DefaultDataFolder", "Use default folder")});
+	DataFolders.Add({AcLobbyDataFolderKey({}), NSLOCTEXT("MattekarLobby", "DefaultDataFolder", "Use Default Folder")});
 	for (const FAcNativeDatFolder& Folder : AcConfiguredDatFolders())
 	{
 		if (!Folder.Name.IsEmpty())
@@ -794,7 +794,7 @@ void UAcLobbyScreen::LoadServerForm(const FString& ServerId)
 	}
 	if (!DataFolders.ContainsByPredicate([DataFolderKey](const FAcUiDropdownOption& Option) { return Option.Key == DataFolderKey; }))
 	{
-		DataFolders.Add({DataFolderKey, NSLOCTEXT("MattekarLobby", "UnavailableDataFolder", "Unavailable folder")});
+		DataFolders.Add({DataFolderKey, NSLOCTEXT("MattekarLobby", "UnavailableDataFolder", "Unavailable Folder")});
 	}
 	ServerDataFolderRow->SetVisibility(DataFolders.Num() > 1 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	ServerDataFolder->SetOptions(DataFolders);

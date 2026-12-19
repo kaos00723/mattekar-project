@@ -140,7 +140,7 @@ namespace
 		switch (Stage)
 		{
 		case 1u: return NSLOCTEXT("MattekarJournal", "StageAvailable", "Available").ToString();
-		case 2u: return NSLOCTEXT("MattekarJournal", "StageInProgress", "In progress").ToString();
+		case 2u: return NSLOCTEXT("MattekarJournal", "StageInProgress", "In Progress").ToString();
 		// Done, or done and waiting to be repeated (the tracker's DoneOrPendingRepeat).
 		case 3u: return NSLOCTEXT("MattekarJournal", "StageDone", "Done").ToString();
 		default:
@@ -361,6 +361,14 @@ void UAcJournalDomain::TickDomain(const FAcFrameContextV2& Ctx, float)
 	const AcLighting* Lighting = Ctx.Frame != nullptr ? &Ctx.Frame->header.lighting : nullptr;
 	const TOptional<double> ClientNowSeconds = Lighting != nullptr && (Lighting->flags & AC_LIGHTING_STATE_VALID) != 0u
 		? TOptional<double>(Lighting->game_time) : TOptional<double>();
+	// #8689: the contracts' locations are formatted as a snapshot applies; a theme that shows another number of
+	// coordinate decimals applies the current snapshot again.
+	const int32 CoordinateDecimals = AcUiCoordinateText::Decimals();
+	if (CoordinateDecimals != AppliedCoordinateDecimals)
+	{
+		AppliedCoordinateDecimals = CoordinateDecimals;
+		LastSnapshotSeq = 0u;
+	}
 	FAcJournalSnapshotState Snapshot;
 	bool bRejected = false;
 	if (Subsystem->GetReader()->ReadJournal(LastSnapshotSeq, Snapshot, &bRejected))

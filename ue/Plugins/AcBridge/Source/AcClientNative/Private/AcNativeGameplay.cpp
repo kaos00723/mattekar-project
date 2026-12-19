@@ -912,7 +912,6 @@ void FAcNativeGameplayQueue::Open()
 	Pending.Reset();
 	LastPlayerCommandSeconds = 0.0;
 	LastAdminTargetSeconds = 0.0;
-	bAdminCommandSent = false;
 	bOpen = true;
 }
 
@@ -922,30 +921,40 @@ void FAcNativeGameplayQueue::Close()
 	Pending.Reset();
 	LastPlayerCommandSeconds = 0.0;
 	LastAdminTargetSeconds = 0.0;
-	bAdminCommandSent = false;
 }
 
 bool AcIsNativeAdminCommandText(FStringView Text)
 {
-	// #7488: ACE's Player-level commands (mcp/ace_commands.json, access_level 0). Any player may send them and none
-	// acts on the last-appraised object. tools/harness/test_ace_commands.py mirrors this list against the catalog. Every other verb may be an admin command, so it holds the target; a typo holds it too, harmlessly.
-	static constexpr const TCHAR* PlayerVerbs[] = {
-		TEXT("acecommands"), TEXT("acehelp"), TEXT("aceversion"), TEXT("castmeter"), TEXT("config"),
-		TEXT("debugcast"), TEXT("fixbusy"), TEXT("fixcast"), TEXT("house-select"), TEXT("myquests"),
-		TEXT("objsend"), TEXT("passwd"), TEXT("pop"), TEXT("reportbug"),
+	// #8754: ACE's non-Player, non-console commands whose handlers read the server's last-appraised object
+	// (mcp/ace_commands.json, uses_appraisal_target == true, access_level > 0, !console_only).
+	// tools/harness/test_ace_commands.py mirrors this list against the catalog.
+	static constexpr const TCHAR* AdminTargetVerbs[] = {
+		TEXT("additemspell"), TEXT("adminhouse"), TEXT("bumpvelocity"), TEXT("castspell"), TEXT("contract"),
+		TEXT("crack"), TEXT("createinst"), TEXT("de_s"), TEXT("deathxp"), TEXT("debugdamage"),
+		TEXT("debugemote"), TEXT("debugmove"), TEXT("debugspellbook"), TEXT("delete"), TEXT("destructionqueue"),
+		TEXT("direct_emote_select"), TEXT("dist"), TEXT("fellow-info"), TEXT("forcelogoff"), TEXT("forcelogout"),
+		TEXT("fumble"), TEXT("generatordump"), TEXT("getenchantments"), TEXT("getinfo"), TEXT("getproperty"),
+		TEXT("givemana"), TEXT("grantitemxp"), TEXT("heal"), TEXT("knownobjs"), TEXT("knownplayers"),
+		TEXT("lostest"), TEXT("modifyattr"), TEXT("modifyskill"), TEXT("modifyvital"), TEXT("monsterspell"),
+		TEXT("movetome"), TEXT("nudge"), TEXT("propertydump"), TEXT("pscript"), TEXT("purchase-house"),
+		TEXT("qst"), TEXT("regen"), TEXT("remove-vitae"), TEXT("removeenc"), TEXT("removeinst"),
+		TEXT("removeitemspell"), TEXT("resist-info"), TEXT("retaliatetargets"), TEXT("rotate"), TEXT("rotate-x"),
+		TEXT("rotate-y"), TEXT("rotate-z"), TEXT("setproperty"), TEXT("showsession"), TEXT("showstats"),
+		TEXT("showtier"), TEXT("showvelocity"), TEXT("targetloc"), TEXT("trophies"), TEXT("turnto"),
+		TEXT("usewith"), TEXT("vendordump"), TEXT("visibleobjs"), TEXT("visibleplayers"), TEXT("visibletargets"),
 	};
 	if (Text.Len() < 2 || Text[0] != TEXT('@'))
 	{
 		return false;
 	}
 	int32 VerbEnd = 1;
-	while (VerbEnd < Text.Len() && Text[VerbEnd] != TEXT(' '))
+	while (VerbEnd < Text.Len() && Text[VerbEnd] != TEXT(' ') && Text[VerbEnd] != TEXT('\t'))
 	{
 		++VerbEnd;
 	}
 	const FStringView Verb = Text.Mid(1, VerbEnd - 1);
 	return !Verb.IsEmpty() &&
-		!Algo::AnyOf(PlayerVerbs, [Verb](const TCHAR* Name) { return Verb.Equals(Name, ESearchCase::IgnoreCase); });
+		Algo::AnyOf(AdminTargetVerbs, [Verb](const TCHAR* Name) { return Verb.Equals(Name, ESearchCase::IgnoreCase); });
 }
 
 EAcNativeGameplayResult FAcNativeGameplayQueue::Enqueue(FAcNativeGameplayCommand Command)
@@ -963,13 +972,15 @@ EAcNativeGameplayResult FAcNativeGameplayQueue::Enqueue(FAcNativeGameplayCommand
 	{
 		NotePlayerCommand();
 	}
-	// An admin command goes to the server as chat text that starts with '@' ('/' is converted to '@' on parse).
+	// An admin command goes to the server as Talk chat text that starts with '@' ('/' is converted to '@' on parse).
+	// #8754: hold only after a player-typed target-using admin command or an explicit admin appraise (ac.Native.Appraise),
+	// never after plugin-sent commands, non-targeting '@' verbs, or ordinary/selection-driven foreground examines.
 	const FAcNativeChatCommand* Chat = std::get_if<FAcNativeChatCommand>(&Command);
-	const bool bAdminCommand = Chat && Chat->Room == EAcNativeChatRoom::None &&
-		Chat->GroupChannel == EAcNativeGroupChatChannel::None && Chat->Recipient.IsEmpty() && !Chat->Local &&
+	const bool bAdminCommand = Chat && !Chat->bFromPlugin && Chat->Room == EAcNativeChatRoom::None &&
+		Chat->GroupChannel == EAcNativeGroupChatChannel::None && Chat->Emote == EAcNativeEmote::None &&
+		Chat->Recipient.IsEmpty() && Chat->RecipientId == 0 && !Chat->Local &&
 		AcIsNativeAdminCommandText(Chat->Text);
-	bAdminCommandSent |= bAdminCommand;
-	if (bAdminCommand || (Appraise && !Appraise->bBackground && bAdminCommandSent))
+	if (bAdminCommand || (Appraise && Appraise->bHoldAdminTarget))
 	{
 		LastAdminTargetSeconds = FPlatformTime::Seconds();
 	}

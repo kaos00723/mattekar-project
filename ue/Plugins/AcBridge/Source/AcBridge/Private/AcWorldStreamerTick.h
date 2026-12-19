@@ -6,7 +6,8 @@
 // state by reference without leaking these types into the public API. The public header only
 // forward-declares FAcWorldStreamerTickState.
 
-#include "AcWorldStreamer.h"          // UAcWorldStreamer::PROF_COUNT, FAcStreamProf
+#include "AcWorldStreamer.h"          // UAcWorldStreamer::PROF_COUNT
+#include "AcWorldStreamerRecords.h"   // FAcStreamProf
 #include "AcAssetLibrary.h"           // UAcAssetLibrary::ProfLoadSeconds / ProfLoadCount (profiler deltas)
 #include "AcWorldStreamerHelpers.h"   // AcWorldStreamerPrivate::ShouldYieldIncrementalBuild
 #include "HAL/PlatformTime.h"

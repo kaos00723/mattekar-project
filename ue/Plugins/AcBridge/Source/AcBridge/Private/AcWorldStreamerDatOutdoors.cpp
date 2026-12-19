@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 
 #include "AcBridgeLog.h"
 #include "AcAssetLibrary.h"
@@ -50,13 +51,18 @@ static void AppendDatPlacement(TArray<FAcScenePlacement>& OutPlacements, uint32 
 
 bool UAcWorldStreamer::UsesDatOutdoors(uint32 Word) const
 {
-	return DatOutdoorBlocks.Contains(Word);
+	return State().DatOutdoorBlocks.Contains(Word);
 }
 
 bool UAcWorldStreamer::UsesDatOutdoorTerrain(uint32 Word) const
 {
-	const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word);
+	const FAcDatOutdoorBlock* Block = State().DatOutdoorBlocks.Find(Word);
 	return Block && Block->Terrain.IsSet();
+}
+
+uint64 UAcWorldStreamer::GetTerrainSourceStamp(uint32 LandblockWord) const
+{
+	return UsesDatOutdoorTerrain(LandblockWord) ? State().WorldDatOverlayGeneration : 0;
 }
 
 bool UAcWorldStreamer::CanRenderOutdoorTerrain(uint32 Word)
@@ -67,7 +73,7 @@ bool UAcWorldStreamer::CanRenderOutdoorTerrain(uint32 Word)
 
 void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 {
-	if (!WorldDatOverlayGeneration || CheckedDatOutdoorBlocks.Contains(Word))
+	if (!State().WorldDatOverlayGeneration || State().CheckedDatOutdoorBlocks.Contains(Word))
 	{
 		return;
 	}
@@ -76,7 +82,7 @@ void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 	{
 		return;
 	}
-	CheckedDatOutdoorBlocks.Add(Word);
+	State().CheckedDatOutdoorBlocks.Add(Word);
 	const uint32 HeightsId = (Word << 16) | DatLandblock;
 	const uint32 InfoId = (Word << 16) | DatLandblockInfo;
 	std::vector<uint8> HeightsBytes;
@@ -84,7 +90,7 @@ void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 	const AcCore::EDatOverlayRecord HeightsOverlay = AcCore::ReadWorldDatOverlayRecord(HeightsId, HeightsBytes);
 	const AcCore::EDatOverlayRecord InfoOverlay = AcCore::ReadWorldDatOverlayRecord(InfoId, InfoBytes);
 	const bool bPatched = HeightsOverlay != AcCore::EDatOverlayRecord::Absent || InfoOverlay != AcCore::EDatOverlayRecord::Absent;
-	if (!bPatched && WorldTerrain.Contains(Word))
+	if (!bPatched && State().WorldTerrain.Contains(Word))
 	{
 		return;
 	}
@@ -96,23 +102,23 @@ void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 	{
 		return;
 	}
-	if (DatOutdoorHeightTable.IsEmpty())
+	if (State().DatOutdoorHeightTable.IsEmpty())
 	{
 		// A nonempty table is also the result of an attempted read. Keep the installed height
 		// table as a fallback for older portal DATs without the region.
-		DatOutdoorHeightTable = WorldHeightTable;
+		State().DatOutdoorHeightTable = State().WorldHeightTable;
 		std::vector<uint8> RegionBytes;
 		std::array<float, 256> Heights{};
 		if (AcDatRoom::ReadPortalRecord(std::filesystem::path(*(*Directory / TEXT("client_portal.dat"))), DatRegion, RegionBytes) &&
 			AcCore::DecodeDatLandHeightTable(RegionBytes.data(), RegionBytes.size(), Heights) &&
 			std::all_of(Heights.begin(), Heights.end(), [](float Height) { return FMath::IsFinite(Height); }))
 		{
-			DatOutdoorHeightTable.Reset();
-			DatOutdoorHeightTable.Append(Heights.data(), static_cast<int32>(Heights.size()));
+			State().DatOutdoorHeightTable.Reset();
+			State().DatOutdoorHeightTable.Append(Heights.data(), static_cast<int32>(Heights.size()));
 		}
 	}
 	FAcDatOutdoorBlock Block;
-	if (bHasHeights && DatOutdoorHeightTable.Num() == 256)
+	if (bHasHeights && State().DatOutdoorHeightTable.Num() == 256)
 	{
 		FAcLandblockTerrain& Terrain = Block.Terrain.Emplace();
 		Terrain.Height.Append(Land.Heights.data(), static_cast<int32>(Land.Heights.size()));
@@ -132,37 +138,37 @@ void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 		}
 	}
 	RetireDatOutdoorBlock(Word);
-	if (!LoggedDatOutdoorBlocks.Contains(Word))
+	if (!State().LoggedDatOutdoorBlocks.Contains(Word))
 	{
-		LoggedDatOutdoorBlocks.Add(Word);
+		State().LoggedDatOutdoorBlocks.Add(Word);
 		UE_LOG(LogAcWorldStream, Log, TEXT("DAT landblock 0x%04X: plain runtime terrain=%d placements=%d"),
 			Word, Block.Terrain.IsSet(), Block.Placements.Num());
 	}
-	DatOutdoorBlocks.Add(Word, MoveTemp(Block));
+	State().DatOutdoorBlocks.Add(Word, MoveTemp(Block));
 }
 
 void UAcWorldStreamer::RetireDatTerrain(uint32 Word)
 {
 	TWeakObjectPtr<AActor> Actor;
-	if (TerrainActors.RemoveAndCopyValue(Word, Actor))
+	if (State().TerrainActors.RemoveAndCopyValue(Word, Actor))
 	{
-		const uint64 Generation = TerrainStreamGenerations.FindRef(Word);
+		const uint64 Generation = State().TerrainStreamGenerations.FindRef(Word);
 		if (!PublishWaterLifecycle(EAcWaterLandblockLifecycleV1::Unrealizing, Word, Generation))
 		{
 			UE_LOG(LogAcWorldStream, Warning, TEXT("Water Unrealizing acknowledgement failed for 0x%04X"), Word);
 		}
 		if (AActor* Existing = Actor.Get())
 		{
-			QueuedTerrainDistanceFieldBytes += GetTerrainDistanceFieldBulkBytes(*Existing);
+			State().QueuedTerrainDistanceFieldBytes += GetTerrainDistanceFieldBulkBytes(*Existing);
 			RetireActor(*Existing);
 		}
-		TerrainStreamGenerations.Remove(Word);
-		TerrainContextualMeshGenerations.Remove(Word);
+		State().TerrainStreamGenerations.Remove(Word);
+		State().TerrainContextualMeshGenerations.Remove(Word);
 		RemoveVolcanicThermalLightCandidates(Word);
 		RemoveWaterOwnershipResources(Word);
 		MarkResidencyChanged();
 	}
-	UnresolvableTerrain.Remove(Word);
+	State().UnresolvableTerrain.Remove(Word);
 }
 
 void UAcWorldStreamer::RetireDatOutdoorBlock(uint32 Word)
@@ -174,26 +180,26 @@ void UAcWorldStreamer::RetireDatOutdoorBlock(uint32 Word)
 		for (int32 Y = FMath::Max(0, BlockY - 1); Y <= FMath::Min(255, BlockY + 1); ++Y)
 		{
 			RetireDatTerrain((X << 8) | Y);
-			if (SpringGroundBlocks.IsValidIndex(X * 256 + Y))
+			if (State().SpringGroundBlocks.IsValidIndex(X * 256 + Y))
 			{
-				SpringGroundBlocks[X * 256 + Y] = FVector3f(-1.0f); // #8576: count its ground again
+				State().SpringGroundBlocks[X * 256 + Y] = FVector3f(-1.0f); // #8576: count its ground again
 			}
 		}
 	}
 	// #8111: the Spring aridity of every block within its windows (ReadRadius, #8576) read this block's old ground;
 	// #8155: so did the Winter shelter, whose own window is no wider and which joins that aridity.
 	static_assert(AcWinterShelter::Radius <= AcSpringAridity::ReadRadius);
-	AcSpringAridity::ForgetAround(SpringAridityBlocks, BlockX, BlockY);
-	AcSpringAridity::ForgetAround(WinterShelterBlocks, BlockX, BlockY);
+	AcSpringAridity::ForgetAround(State().SpringAridityBlocks, BlockX, BlockY);
+	AcSpringAridity::ForgetAround(State().WinterShelterBlocks, BlockX, BlockY);
 	RetireDatOutdoorPlacements(Word);
 }
 
 void UAcWorldStreamer::RetireDatOutdoorPlacements(uint32 Word)
 {
 	CancelPendingSceneObjects(Word);
-	SceneDistinctModels.Remove(Word);
+	State().SceneDistinctModels.Remove(Word);
 	TArray<TWeakObjectPtr<AActor>> Actors;
-	if (SceneActors.RemoveAndCopyValue(Word, Actors))
+	if (State().SceneActors.RemoveAndCopyValue(Word, Actors))
 	{
 		for (const TWeakObjectPtr<AActor>& Weak : Actors)
 		{
@@ -202,16 +208,16 @@ void UAcWorldStreamer::RetireDatOutdoorPlacements(uint32 Word)
 				RetireActor(*Actor);
 			}
 		}
-		SceneSetupMeshGenerations.Remove(Word);
+		State().SceneSetupMeshGenerations.Remove(Word);
 		RemoveStaticSnowBindings(Word, EAcStaticSnowSpatialKindV1::StaticComponent);
 		MarkResidencyChanged();
 	}
-	StreamSteadyKey = {};
+	State().StreamSteadyKey = {};
 }
 
 void UAcWorldStreamer::ResetDatOutdoors()
 {
-	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : DatOutdoorBlocks)
+	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : State().DatOutdoorBlocks)
 	{
 		RetireDatOutdoorBlock(Block.Key);
 	}
@@ -220,19 +226,19 @@ void UAcWorldStreamer::ResetDatOutdoors()
 
 void UAcWorldStreamer::ClearDatOutdoorCache()
 {
-	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : DatOutdoorBlocks)
+	for (const TPair<uint32, FAcDatOutdoorBlock>& Block : State().DatOutdoorBlocks)
 	{
-		SceneDistinctModels.Remove(Block.Key);
+		State().SceneDistinctModels.Remove(Block.Key);
 	}
-	DatOutdoorBlocks.Reset();
-	DatOutdoorMeshes.Reset();
-	CheckedDatOutdoorBlocks.Reset();
-	LoggedDatOutdoorBlocks.Reset();
-	DatOutdoorHeightTable.Reset();
-	DatOutdoorTiles.Reset();
-	SpringAridityBlocks.Reset();
-	SpringGroundBlocks.Reset();
-	WinterShelterBlocks.Reset();
+	State().DatOutdoorBlocks.Reset();
+	State().DatOutdoorMeshes.Reset();
+	State().CheckedDatOutdoorBlocks.Reset();
+	State().LoggedDatOutdoorBlocks.Reset();
+	State().DatOutdoorHeightTable.Reset();
+	State().DatOutdoorTiles.Reset();
+	State().SpringAridityBlocks.Reset();
+	State().SpringGroundBlocks.Reset();
+	State().WinterShelterBlocks.Reset();
 }
 
 void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges& Changes)
@@ -252,9 +258,9 @@ void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges
 	}
 	for (uint32 Word : Changed)
 	{
-		if (CheckedDatOutdoorBlocks.Remove(Word) || TerrainActors.Contains(Word) || SceneActors.Contains(Word))
+		if (State().CheckedDatOutdoorBlocks.Remove(Word) || State().TerrainActors.Contains(Word) || State().SceneActors.Contains(Word))
 		{
-			DatOutdoorBlocks.Remove(Word);
+			State().DatOutdoorBlocks.Remove(Word);
 			RetireDatOutdoorBlock(Word);
 		}
 	}
@@ -262,26 +268,26 @@ void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges
 
 const TArray<FAcScenePlacement>* UAcWorldStreamer::ResolveScenePlacements(uint32 Word)
 {
-	if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word))
+	if (const FAcDatOutdoorBlock* Block = State().DatOutdoorBlocks.Find(Word))
 	{
 		return &Block->Placements;
 	}
-	return ResolvePlacementBlock(Word, SceneObjectsBin, LandblockScenePlacements);
+	return ResolvePlacementBlock(Word, State().SceneObjectsBin, State().LandblockScenePlacements);
 }
 
 const FAcLandblockTerrain* UAcWorldStreamer::FindRenderTerrain(uint32 Word) const
 {
-	if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word); Block && Block->Terrain.IsSet())
+	if (const FAcDatOutdoorBlock* Block = State().DatOutdoorBlocks.Find(Word); Block && Block->Terrain.IsSet())
 	{
 		return &Block->Terrain.GetValue();
 	}
-	return WorldTerrain.Find(Word);
+	return State().WorldTerrain.Find(Word);
 }
 
 float UAcWorldStreamer::RenderTerrainHeight(uint32 Word, int32 X, int32 Y, const FAcLandblockTerrain& Terrain) const
 {
 	using AcUtil::AcToUe;
-	if (!DatOutdoorBlocks.IsEmpty() && (WorldVertexDim == DatTerrainVertices || WorldVertexDim == 0))
+	if (!State().DatOutdoorBlocks.IsEmpty() && (State().WorldVertexDim == DatTerrainVertices || State().WorldVertexDim == 0))
 	{
 		constexpr int32 Cells = DatTerrainVertices - 1;
 		const int32 GlobalX = static_cast<int32>(Word >> 8) * Cells + X;
@@ -295,26 +301,26 @@ float UAcWorldStreamer::RenderTerrainHeight(uint32 Word, int32 X, int32 Y, const
 		{
 			for (int32 BlockY = MinBlockY; BlockY <= MaxBlockY; ++BlockY)
 			{
-				if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find((BlockX << 8) | BlockY);
+				if (const FAcDatOutdoorBlock* Block = State().DatOutdoorBlocks.Find((BlockX << 8) | BlockY);
 					Block && Block->Terrain.IsSet())
 				{
 					const int32 Vertex = (GlobalX - BlockX * Cells) * DatTerrainVertices + GlobalY - BlockY * Cells;
-					return DatOutdoorHeightTable[Block->Terrain->Height[Vertex]] * AcToUe;
+					return State().DatOutdoorHeightTable[Block->Terrain->Height[Vertex]] * AcToUe;
 				}
 			}
 		}
 	}
-	return WorldHeightTable[Terrain.Height[X * WorldVertexDim + Y]] * AcToUe;
+	return State().WorldHeightTable[Terrain.Height[X * State().WorldVertexDim + Y]] * AcToUe;
 }
 
 void UAcWorldStreamer::ApplyDatTerrainMaterial(UStaticMeshComponent& Component, uint32 Word)
 {
-	if (!DatOutdoorTiles)
+	if (!State().DatOutdoorTiles)
 	{
 		if (const FString* Directory = FindWorldDatDirectory())
 		{
-			DatOutdoorTiles = MakeShared<AcOriginalView::FTerrainTileGenerator>();
-			DatOutdoorTiles->Open(AcOriginalView::FDatSource::Select(true, Directory, {}));
+			State().DatOutdoorTiles = MakeShared<AcOriginalView::FTerrainTileGenerator>();
+			State().DatOutdoorTiles->Open(AcOriginalView::FDatSource::Select(true, Directory, {}));
 		}
 	}
 	constexpr int32 Cells = DatTerrainVertices - 1;
@@ -324,7 +330,7 @@ void UAcWorldStreamer::ApplyDatTerrainMaterial(UStaticMeshComponent& Component, 
 	TArray<FColor> Pixels;
 	Pixels.Init(DefaultGround, AtlasSize * AtlasSize);
 	bool bHasTexture = false;
-	if (DatOutdoorTiles)
+	if (State().DatOutdoorTiles)
 	{
 		TMap<uint32, AcOriginalView::FTerrainTileLevels> Tiles;
 		for (int32 X = 0; X < Cells; ++X)
@@ -336,7 +342,7 @@ void UAcWorldStreamer::ApplyDatTerrainMaterial(UStaticMeshComponent& Component, 
 				if (!Tile)
 				{
 					Tile = &Tiles.Add(Code);
-					DatOutdoorTiles->Compose(Code, 2, *Tile);
+					State().DatOutdoorTiles->Compose(Code, 2, *Tile);
 				}
 				if (Tile->Size <= 0 || Tile->Bytes.Num() < Tile->Size * Tile->Size * static_cast<int32>(sizeof(FColor)))
 				{

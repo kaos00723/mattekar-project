@@ -2,6 +2,7 @@
 
 #include "AcBridgeLog.h"
 #include "AcWorldStreamer.h"
+#include "AcWaterTerrainGrid.h"
 #include "Async/Async.h"
 #include "AudioDevice.h"
 #include "Components/AudioComponent.h"

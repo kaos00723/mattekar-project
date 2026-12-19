@@ -23,6 +23,15 @@
         "0x33000AC8": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 210},
         "0x33000ACF": {"mouth_emitter": "0x320001F3", "direction": [0, -1, 0], "scale": 0.95, "range_cm": 210}
       }
+    },
+    {
+      "name": "acidbelch",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureAcidBelch.NS_AcCreatureAcidBelch",
+      "tint": "#7CC41E",
+      "duration_s": 2.2,
+      "scripts": {
+        "0x33000E9F": {"mouth_emitter": "0x3200080B", "direction": [0, -0.9965, -0.083], "mouth_offset": [0, -0.92, -0.09], "scale": 1.0, "range_cm": 255}
+      }
     }
   ]
 }

@@ -96,6 +96,12 @@ namespace AcUiLayoutCheck
 		 * against it there as they would in play, and the seam between them is no overlap.
 		 */
 		FAcUiDockReport Dock;
+		/**
+		 * #8764: where the panel first opens (its registry row's zone; a framed mod window's is the window band). The
+		 * default layout places a window-band window where it first opens, at the cascade's first step in the window
+		 * zone, and a contextual window that cannot dock at its authored slot kept on the viewport, as play does.
+		 */
+		EAcUiZone DefaultZone = EAcUiZone::None;
 	};
 
 	struct FCase

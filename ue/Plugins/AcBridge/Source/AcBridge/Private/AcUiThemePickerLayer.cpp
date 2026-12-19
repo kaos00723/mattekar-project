@@ -167,7 +167,7 @@ void UAcUiThemePickerLayer::Build(UUserWidget& InOwner, UWidgetTree& Tree, UOver
 
 	UHorizontalBox* Actions = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), MakeName(TEXT("Actions")));
 	UseButton = AcPreWorldScreenPrivate::MakeShellButton(Tree, MakeName(TEXT("Use")),
-		NSLOCTEXT("MattekarTheme", "PickerUse", "Use this theme"), EAcUiButtonRole::Primary);
+		NSLOCTEXT("MattekarTheme", "PickerUse", "Use This Theme"), EAcUiButtonRole::Primary);
 	UseButton->OnPayloadClicked().AddUObject(this, &UAcUiThemePickerLayer::HandleButton);
 	DeclineButton = AcPreWorldScreenPrivate::MakeShellButton(Tree, MakeName(*Host.DeclineName), Host.DeclineLabel,
 		EAcUiButtonRole::Secondary);

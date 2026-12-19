@@ -122,7 +122,7 @@ public:
 						}
 					}
 				}
-				return NSLOCTEXT("MattekarMap", "SurfaceAccessible", "World map");
+				return NSLOCTEXT("MattekarMap", "SurfaceAccessible", "World Map");
 			}));
 	}
 

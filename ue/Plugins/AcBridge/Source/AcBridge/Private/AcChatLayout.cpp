@@ -58,7 +58,7 @@ static const FName GAcChatMenuCopySelection(TEXT("CopySelection"));
 static FAcUiMenuItem AcChatCopySelectionItem()
 {
 	FAcUiMenuItem Item;
-	Item.Label = LOCTEXT("MenuCopySelection", "Copy selection");
+	Item.Label = LOCTEXT("MenuCopySelection", "Copy Selection");
 	Item.Payload.Key = GAcChatMenuCopySelection;
 	return Item;
 }
@@ -201,7 +201,7 @@ void UAcChatWidget::BuildChatTree()
 	}
 
 	UAcUiTextField* Entry = WidgetTree->ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("ChatEntry"));
-	Entry->SetPlaceholder(LOCTEXT("EntryPlaceholder", "Enter to chat"));
+	Entry->SetPlaceholder(LOCTEXT("EntryPlaceholder", "Enter to Chat"));
 	ChatEntry = Entry;
 	if (IsPrimaryWindow())
 	{
@@ -362,7 +362,7 @@ void UAcChatWidget::BuildChatMenus(UCanvasPanel& Canvas)
 
 	UVerticalBox* Rename = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatRenameList"));
 	RenameField = WidgetTree->ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("ChatRenameField"));
-	RenameField->SetPlaceholder(LOCTEXT("RenamePlaceholder", "Tab name"));
+	RenameField->SetPlaceholder(LOCTEXT("RenamePlaceholder", "Tab Name"));
 	RenameField->OnTextChanged.AddUniqueDynamic(this, &UAcChatWidget::HandleRenameTextChanged);
 	RenameField->OnTextCommitted.AddUniqueDynamic(this, &UAcChatWidget::HandleRenameTextCommitted);
 	if (USizeBox* FieldWidth = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChatRenameWidth")))
@@ -427,30 +427,30 @@ void UAcChatWidget::OpenTabMenu(const FString& InTabId, const FVector2D& ScreenP
 	Items.Add(Entry(GAcChatMenuRename, LOCTEXT("MenuRename", "Rename...")));
 	// #2621: the entry says what a click does (the Inventory's favorites entry's form); #2657 worded it.
 	Items.Add(Entry(GAcChatMenuCountUnread, AcChatTabs::CountsUnread(*Tab)
-		? LOCTEXT("MenuHideUnread", "Hide unread lines")
-		: LOCTEXT("MenuShowUnread", "Show unread lines")));
+		? LOCTEXT("MenuHideUnread", "Hide Unread Lines")
+		: LOCTEXT("MenuShowUnread", "Show Unread Lines")));
 	// #7805: the Remastered tab's own timestamps (Options' Display Timestamps is Original View's).
 	Items.Add(Entry(GAcChatMenuTimestamps, Tab->bShowTimestamps
-		? LOCTEXT("MenuHideTimestamps", "Hide timestamps")
-		: LOCTEXT("MenuShowTimestamps", "Show timestamps")));
+		? LOCTEXT("MenuHideTimestamps", "Hide Timestamps")
+		: LOCTEXT("MenuShowTimestamps", "Show Timestamps")));
 	// Colours are every window's, not the tab's (P3-27c): the same entry as the log's menu.
 	Items.Add(Entry(GAcChatMenuSettings, LOCTEXT("MenuChatSettings", "Chat Settings...")));
 	const int32 StripIndex = StripTabIds.IndexOfByKey(MenuTabId);
 	const auto AddMoves = [&Items, &Entry, StripIndex, this](bool bSeparatorBefore)
 	{
-		FAcUiMenuItem& Left = Items.Add_GetRef(Entry(GAcChatMenuMoveLeft, LOCTEXT("MenuMoveLeft", "Move left"),
+		FAcUiMenuItem& Left = Items.Add_GetRef(Entry(GAcChatMenuMoveLeft, LOCTEXT("MenuMoveLeft", "Move Left"),
 			StripIndex <= 0 ? LOCTEXT("AlreadyFirst", "This tab is already first.") : FText::GetEmpty()));
 		Left.bSeparatorBefore = bSeparatorBefore;
-		Items.Add(Entry(GAcChatMenuMoveRight, LOCTEXT("MenuMoveRight", "Move right"),
+		Items.Add(Entry(GAcChatMenuMoveRight, LOCTEXT("MenuMoveRight", "Move Right"),
 			StripIndex >= StripTabIds.Num() - 1 ? LOCTEXT("AlreadyLast", "This tab is already last.") : FText::GetEmpty()));
 	};
 	if (Role == EAcChatWindowRole::Primary)
 	{
-		FAcUiMenuItem& Add = Items.Add_GetRef(Entry(GAcChatMenuNewTab, LOCTEXT("MenuNewTab", "New tab"),
+		FAcUiMenuItem& Add = Items.Add_GetRef(Entry(GAcChatMenuNewTab, LOCTEXT("MenuNewTab", "New Tab"),
 			OwnerDomain->WhyCannotAddTab()));
 		Add.bSeparatorBefore = true;
 		AddMoves(false);
-		FAcUiMenuItem& PopOut = Items.Add_GetRef(Entry(GAcChatMenuPopOut, LOCTEXT("MenuPopOut", "Pop out"),
+		FAcUiMenuItem& PopOut = Items.Add_GetRef(Entry(GAcChatMenuPopOut, LOCTEXT("MenuPopOut", "Pop Out"),
 			OwnerDomain->WhyCannotDetachTab(MenuTabId)));
 		PopOut.bSeparatorBefore = true;
 	}
@@ -461,7 +461,7 @@ void UAcChatWidget::OpenTabMenu(const FString& InTabId, const FVector2D& ScreenP
 		if (bGroup)
 		{
 			AddMoves(true);
-			FAcUiMenuItem& PopOut = Items.Add_GetRef(Entry(GAcChatMenuPopOut, LOCTEXT("MenuPopOut", "Pop out"),
+			FAcUiMenuItem& PopOut = Items.Add_GetRef(Entry(GAcChatMenuPopOut, LOCTEXT("MenuPopOut", "Pop Out"),
 				OwnerDomain->WhyCannotDetachTab(MenuTabId)));
 			PopOut.bSeparatorBefore = true;
 		}
@@ -470,7 +470,7 @@ void UAcChatWidget::OpenTabMenu(const FString& InTabId, const FVector2D& ScreenP
 		Return.bSeparatorBefore = !bGroup;
 	}
 	// No confirmation: a removed tab is a new tab and a few ticks away (ADR 0046 P3, decision 4).
-	FAcUiMenuItem& Remove = Items.Add_GetRef(Entry(GAcChatMenuRemove, LOCTEXT("MenuRemove", "Remove tab"),
+	FAcUiMenuItem& Remove = Items.Add_GetRef(Entry(GAcChatMenuRemove, LOCTEXT("MenuRemove", "Remove Tab"),
 		OwnerDomain->WhyCannotRemoveTab(MenuTabId)));
 	Remove.Role = EAcUiButtonRole::Destructive;
 	TabMenu->SetItems(Items);
@@ -653,12 +653,12 @@ void UAcChatWidget::OpenLogMenu(const FVector2D& ScreenPosition)
 	if (!MenuLineText.IsEmpty())
 	{
 		FAcUiMenuItem CopyLine;
-		CopyLine.Label = LOCTEXT("MenuCopyLine", "Copy line");
+		CopyLine.Label = LOCTEXT("MenuCopyLine", "Copy Line");
 		CopyLine.Payload.Key = GAcChatMenuCopyLine;
 		Items.Add(CopyLine);
 	}
 	FAcUiMenuItem CopyAll;
-	CopyAll.Label = LOCTEXT("MenuCopyAll", "Copy all lines");
+	CopyAll.Label = LOCTEXT("MenuCopyAll", "Copy All Lines");
 	CopyAll.Payload.Key = GAcChatMenuCopyAll;
 	CopyAll.bEnabled = !GetCopyableLogText().IsEmpty();
 	if (!CopyAll.bEnabled)
@@ -742,7 +742,7 @@ void UAcChatWidget::OpenNameMenu(int32 LineIndex, const FVector2D& ScreenPositio
 	MenuLineText.Reset();
 	GetShownLine(LineIndex, MenuLineText, Color);
 	FAcUiMenuItem CopyLine;
-	CopyLine.Label = LOCTEXT("MenuCopyLine", "Copy line");
+	CopyLine.Label = LOCTEXT("MenuCopyLine", "Copy Line");
 	CopyLine.Payload.Key = GAcChatMenuCopyLine;
 	TArray<FAcUiMenuItem> Items{Tell, Select};
 	if (HasLogSelection())

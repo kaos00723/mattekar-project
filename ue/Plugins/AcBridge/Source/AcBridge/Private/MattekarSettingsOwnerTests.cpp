@@ -7,7 +7,9 @@
 #include "Engine/Engine.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 
@@ -299,6 +301,68 @@ bool FMattekarSettingsOwnerCommitTest::RunTest(const FString&)
 	if (!VirtualSaveError.IsEmpty())
 	{
 		AddError(VirtualSaveError);
+	}
+	return true;
+}
+
+// #8707: an engine flush of either settings branch (the editor's exit flush, a GConfig->Flush of
+// GameUserSettings) wrote the pair behind its journal, and the next launch reported settings corruption.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMattekarSettingsOwnerEngineFlushTest,
+	"Mattekar.Presentation.Settings.Owner.EngineFlushLeavesPair",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMattekarSettingsOwnerEngineFlushTest::RunTest(const FString&)
+{
+	FString MigrationError;
+	FString MigrationWarning;
+	if (!TestTrue(TEXT("settings migration completes"),
+		UMattekarPlayerSettings::LoadAndMigrate(MigrationError, MigrationWarning)))
+	{
+		AddError(MigrationError);
+		return false;
+	}
+	UMattekarGameUserSettings* EngineSettings = GEngine != nullptr
+		? Cast<UMattekarGameUserSettings>(GEngine->GetGameUserSettings()) : nullptr;
+	if (!TestNotNull(TEXT("Mattekar GameUserSettings owner"), EngineSettings))
+	{
+		return false;
+	}
+	// The engine's own load (a forced reload replaces the branch) must keep it out of flushes too.
+	EngineSettings->LoadSettings(true);
+	const FString& Root = FMattekarSettingsBootstrap::GetStatus().RootDirectory;
+	const FString Section = FString::Printf(TEXT("Mattekar.EngineFlushProof.%s"),
+		*FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	const TPair<FString, FString> Pair[] = {
+		{GGameUserSettingsIni, FMattekarSettingsApplyJournal::GameUserName()},
+		{UMattekarPlayerSettings::GetUserConfigFilename(), FMattekarSettingsApplyJournal::MattekarUserName()},
+	};
+	for (const TPair<FString, FString>& Entry : Pair)
+	{
+		FConfigFile* File = GConfig->Find(Entry.Key);
+		const FString ActivePath = FPaths::Combine(Root, Entry.Value);
+		TArray<uint8> Committed;
+		if (!TestNotNull(TEXT("the settings branch is loaded"), File) ||
+			!TestTrue(TEXT("the active file is readable"), FFileHelper::LoadFileToArray(Committed, *ActivePath)))
+		{
+			return false;
+		}
+		const bool bWasDirty = File->Dirty;
+		ON_SCOPE_EXIT
+		{
+			File->Remove(Section);
+			File->Dirty = bWasDirty;
+		};
+		GConfig->SetString(*Section, TEXT("Touched"), TEXT("True"), Entry.Key);
+		GConfig->Flush(false, Entry.Key);
+		TArray<uint8> Flushed;
+		FFileHelper::LoadFileToArray(Flushed, *ActivePath);
+		if (!TestTrue(FString::Printf(TEXT("an engine flush leaves %s as committed"), *Entry.Value),
+			Flushed == Committed))
+		{
+			// Put the committed bytes back, so a regression does not leave the developer's pair drifted.
+			FFileHelper::SaveArrayToFile(Committed, *ActivePath);
+		}
 	}
 	return true;
 }

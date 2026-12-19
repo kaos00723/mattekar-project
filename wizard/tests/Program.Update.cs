@@ -193,6 +193,65 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // An update from A to B leaves only versions\B (#8797). The setup that handed the update over
+    // still runs from A, so the commit's retirement skips A and the next launch's check retires it;
+    // a failed update (B never current) leaves A as it was.
+    private static Task AnUpdateLeavesOnlyTheCurrentVersion()
+    {
+        using TestDirectory root = new();
+        const string Z = "2026.09.26.1", A = "2026.09.26.2", B = "2026.09.26.3", C = "2026.09.26.4";
+        foreach (string version in new[] { Z, A, B })
+        {
+            string game = Path.Combine(PlayerLayout.VersionDirectory(root.Path, version), "game");
+            Directory.CreateDirectory(game);
+            File.WriteAllBytes(Path.Combine(game, "file.bin"), [1]);
+            PlayerLayout.WriteReleaseManifest(root.Path, version, [1]);
+        }
+        string versions = Path.Combine(root.Path, "versions");
+        string[] Installed() => Directory.EnumerateDirectories(versions).Select(path => Path.GetFileName(path)).Order().ToArray();
+
+        Equal(0, PlayerLayout.RetireOlderVersions(root.Path).Count, "no current.json: nothing is retired");
+        Equal(3, Installed().Length, "every version is still there");
+
+        // A failed update to B: A is still current (its previous is Z), and B's partial files stay
+        // for the next attempt.
+        PlayerLayout.WriteCurrent(root.Path, "stable", A, Z);
+        Equal(Z, string.Join(",", PlayerLayout.RetireOlderVersions(root.Path)), "only the replaced Z goes");
+        Equal($"{A},{B}", string.Join(",", Installed()), "the current A and the unfinished B are intact");
+
+        // B commits while the setup that handed the update over still runs from A.
+        PlayerLayout.WriteCurrent(root.Path, "stable", B, A);
+        string held = Path.Combine(PlayerLayout.VersionDirectory(root.Path, A), "game", "file.bin");
+        List<string> log = new();
+        using (FileStream handingOver = new(held, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Equal(0, PlayerLayout.RetireVersions(root.Path, [B], log.Add).Count, "the commit cannot move A yet");
+            Equal(0, PlayerLayout.RetireOlderVersions(root.Path, log.Add).Count, "nor while it still runs");
+        }
+        Equal(2, log.Count, "each skip is logged");
+        True(File.Exists(held), "A is untouched while in use");
+        Equal(A, string.Join(",", PlayerLayout.RetireOlderVersions(root.Path)), "the next launch retires A");
+        Equal(B, string.Join(",", Installed()), "only the current version is left");
+        False(File.Exists(PlayerLayout.ReleaseManifestPath(root.Path, A)), "with A's manifest");
+        Equal(A, PlayerLayout.PreviousVersion(root.Path), "current.json still records what B replaced");
+        Equal(0, PlayerLayout.RetireOlderVersions(root.Path).Count, "a steady install retires nothing more");
+
+        // Retirement never takes a version newer than the current one.
+        Directory.CreateDirectory(PlayerLayout.VersionDirectory(root.Path, C));
+        Equal(0, PlayerLayout.RetireOlderVersions(root.Path).Count, "an unfinished newer version is kept");
+        True(Directory.Exists(PlayerLayout.VersionDirectory(root.Path, C)), "C is still there");
+
+        // A build held across two updates (a game left running on B while C and then D commit) is
+        // still retired at the next launch, although "previous" has moved past it.
+        const string D = "2026.09.26.5";
+        Directory.CreateDirectory(Path.Combine(PlayerLayout.VersionDirectory(root.Path, B), "game"));
+        Directory.CreateDirectory(PlayerLayout.VersionDirectory(root.Path, D));
+        PlayerLayout.WriteCurrent(root.Path, "stable", D, C);
+        Equal($"{B},{C}", string.Join(",", PlayerLayout.RetireOlderVersions(root.Path)), "every older version goes");
+        Equal(D, string.Join(",", Installed()), "only D is left");
+        return Task.CompletedTask;
+    }
+
     // A version held only for a moment (antivirus scanning a fresh install; #8147) still retires.
     private static async Task RetirementWaitsOutABriefHold()
     {

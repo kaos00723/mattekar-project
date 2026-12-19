@@ -5,6 +5,7 @@
 #include "AcHoltburgFixtureComponent.h"
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcSeasonAssets.h"
 #include "AcSeasonCollisionGuard.h"
 #include "AcSeasonDomain.h"
@@ -361,26 +362,26 @@ void UAcWorldStreamer::FindSceneObjectsInCell(uint32 FullCellId, TArray<FAcScene
 {
 	OutStatics.Reset();
 	const uint32 Word = FullCellId >> 16;
-	if (UsesDatOutdoors(Word) || SceneObjectCells.Num() == 0) { return; }
+	if (UsesDatOutdoors(Word) || State().SceneObjectCells.Num() == 0) { return; }
 	TArray<FAcScenePlacement> Read;
-	const TArray<FAcScenePlacement>* Statics = LandblockScenePlacements.Find(Word);
+	const TArray<FAcScenePlacement>* Statics = State().LandblockScenePlacements.Find(Word);
 	if (!Statics)
 	{
 		// The scene-object window owns the cache's lifetime; a one-off read stays local.
-		const FAcPlacementBin::FSpan* Span = SceneObjectsBin.Table.Find(Word);
+		const FAcPlacementBin::FSpan* Span = State().SceneObjectsBin.Table.Find(Word);
 		TArray<uint8> Bytes;
-		if (!Span || SceneObjectsBin.PlacementRecordBytes == 0 ||
-			Span->Bytes != Span->Count * SceneObjectsBin.PlacementRecordBytes ||
-			!ReadFileSpan(SceneObjectsBin.Path, Span->Offset, Span->Bytes, Bytes))
+		if (!Span || State().SceneObjectsBin.PlacementRecordBytes == 0 ||
+			Span->Bytes != Span->Count * State().SceneObjectsBin.PlacementRecordBytes ||
+			!ReadFileSpan(State().SceneObjectsBin.Path, Span->Offset, Span->Bytes, Bytes))
 		{
 			return;
 		}
-		ParsePlacementRecords(Bytes.GetData(), Span->Count, SceneObjectsBin.bHasPlacementIds, Read);
+		ParsePlacementRecords(Bytes.GetData(), Span->Count, State().SceneObjectsBin.bHasPlacementIds, Read);
 		Statics = &Read;
 	}
 	for (const FAcScenePlacement& Static : *Statics)
 	{
-		if (SceneObjectCells.FindCell(Word, Static.PlacementId) == FullCellId) { OutStatics.Add(Static); }
+		if (State().SceneObjectCells.FindCell(Word, Static.PlacementId) == FullCellId) { OutStatics.Add(Static); }
 	}
 }
 
@@ -389,16 +390,16 @@ bool UAcWorldStreamer::ReadEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint1
 {
 	OutCells.Reset();
 	OutDeclared = 0;
-	const FAcPlacementBin::FSpan* Span = EnvCellsBin.Table.Find(LandblockWord);
+	const FAcPlacementBin::FSpan* Span = State().EnvCellsBin.Table.Find(LandblockWord);
 	if (Span == nullptr)
 	{
 		return true; // no interiors here
 	}
 	OutDeclared = Span->Count;
 	TArray<uint8> Bytes;
-	if (!ReadFileSpan(EnvCellsBin.Path, Span->Offset, Span->Bytes, Bytes))
+	if (!ReadFileSpan(State().EnvCellsBin.Path, Span->Offset, Span->Bytes, Bytes))
 	{
-		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: failed to read block 0x%04X"), *EnvCellsBin.Path, LandblockWord);
+		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: failed to read block 0x%04X"), *State().EnvCellsBin.Path, LandblockWord);
 		return false;
 	}
 	// Variable-length cells (ACEC v5/current or v4/legacy): cellIdx u16, shapeKey u32,
@@ -423,8 +424,8 @@ bool UAcWorldStreamer::ReadEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint1
 		FMemory::Memcpy(&NumVisible, P + 36, 2);
 		const uint8 SeenOutsideByte = P[38];
 		P += CellHeaderBytes;
-		if (EnvCellsBin.PlacementRecordBytes == 0 ||
-			P + NumStatics * EnvCellsBin.PlacementRecordBytes + NumVisible * 2 + 2 > End) // +2: surfaceCount
+		if (State().EnvCellsBin.PlacementRecordBytes == 0 ||
+			P + NumStatics * State().EnvCellsBin.PlacementRecordBytes + NumVisible * 2 + 2 > End) // +2: surfaceCount
 		{
 			break;
 		}
@@ -434,8 +435,8 @@ bool UAcWorldStreamer::ReadEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint1
 		C.AcRot = FQuat(V[4], V[5], V[6], V[3]); // stored (w,x,y,z); FQuat ctor is (x,y,z,w)
 		C.bSeenOutsideKnown = true;
 		C.bSeenOutside = SeenOutsideByte != 0;
-		ParsePlacementRecords(P, NumStatics, EnvCellsBin.bHasPlacementIds, C.Statics);
-		P += NumStatics * EnvCellsBin.PlacementRecordBytes;
+		ParsePlacementRecords(P, NumStatics, State().EnvCellsBin.bHasPlacementIds, C.Statics);
+		P += NumStatics * State().EnvCellsBin.PlacementRecordBytes;
 		C.Visible.Reserve(NumVisible);
 		for (uint16 v = 0; v < NumVisible; ++v)
 		{
@@ -466,7 +467,7 @@ bool UAcWorldStreamer::ReadEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint1
 
 void UAcWorldStreamer::EnsureEnvCellBlockLoaded(uint32 LandblockWord)
 {
-	if (LoadedEnvCellBlocks.Contains(LandblockWord) || (!EnvCellsBin.IsBacked() && !WorldDatOverlayGeneration))
+	if (State().LoadedEnvCellBlocks.Contains(LandblockWord) || (!State().EnvCellsBin.IsBacked() && !State().WorldDatOverlayGeneration))
 	{
 		return; // JSON mode (everything already resident) or already parsed
 	}
@@ -482,25 +483,25 @@ void UAcWorldStreamer::EnsureEnvCellBlockLoaded(uint32 LandblockWord)
 	}
 	for (TPair<uint16, FAcEnvCell>& Cell : Cells)
 	{
-		if (Cell.Value.bSeenOutside) { BuildingCellsByBlock.FindOrAdd(LandblockWord).Add(Cell.Key); }
-		EnvCellsByCell.Add((LandblockWord << 16) | Cell.Key, MoveTemp(Cell.Value));
+		if (Cell.Value.bSeenOutside) { State().BuildingCellsByBlock.FindOrAdd(LandblockWord).Add(Cell.Key); }
+		State().EnvCellsByCell.Add((LandblockWord << 16) | Cell.Key, MoveTemp(Cell.Value));
 	}
 	if (Declared != 0)
 	{
-		EnvCellPortals.FillBlock(LandblockWord, EnvCellsByCell);
+		State().EnvCellPortals.FillBlock(LandblockWord, State().EnvCellsByCell);
 	}
-	if (WorldDatOverlayGeneration)
+	if (State().WorldDatOverlayGeneration)
 	{
 		for (uint32 Id : AcCore::GetWorldDatOverlayIds(LandblockWord << 16))
 		{
 			ApplyWorldDatEnvCell(Id);
 		}
 	}
-	LoadedEnvCellBlocks.Add(LandblockWord); // only after a successful read+parse (failed reads retry)
+	State().LoadedEnvCellBlocks.Add(LandblockWord); // only after a successful read+parse (failed reads retry)
 	if (static_cast<uint32>(Cells.Num()) != Declared)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: block 0x%04X truncated (%d/%u cells)"),
-			*EnvCellsBin.Path, LandblockWord, Cells.Num(), Declared);
+			*State().EnvCellsBin.Path, LandblockWord, Cells.Num(), Declared);
 	}
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("envcells: parsed %d cells for landblock 0x%04X"), Cells.Num(), LandblockWord);
 }
@@ -508,11 +509,11 @@ void UAcWorldStreamer::EnsureEnvCellBlockLoaded(uint32 LandblockWord)
 bool UAcWorldStreamer::VisitAllEnvCellBlocks(
 	TFunctionRef<void(uint32 LandblockWord, const TMap<uint32, FAcEnvCell>& Cells)> Visit) const
 {
-	if (!EnvCellsBin.IsBacked())
+	if (!State().EnvCellsBin.IsBacked())
 	{
 		return false;
 	}
-	for (const TPair<uint32, FAcPlacementBin::FSpan>& Block : EnvCellsBin.Table)
+	for (const TPair<uint32, FAcPlacementBin::FSpan>& Block : State().EnvCellsBin.Table)
 	{
 		TMap<uint32, FAcEnvCell> ByCell;
 		if (!ReadEnvCellBlockWithSidecars(Block.Key, ByCell) || ByCell.IsEmpty())
@@ -612,42 +613,42 @@ void UAcWorldStreamer::LoadLandblockObjectMap()
 		UE_LOG(LogAcWorldStream, Warning, TEXT("no %s: lamps inside buildings light as outdoor fixtures ")
 			TEXT("(re-run datpipe export-objects)"), *CellsPath);
 	}
-	else if (!SceneObjectCells.Parse(CellsBlob, CellsError))
+	else if (!State().SceneObjectCells.Parse(CellsBlob, CellsError))
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: %s"), *CellsPath, *CellsError);
 	}
 	else
 	{
-		UE_LOG(LogAcWorldStream, Log, TEXT("scene objects inside building cells: %d"), SceneObjectCells.Num());
+		UE_LOG(LogAcWorldStream, Log, TEXT("scene objects inside building cells: %d"), State().SceneObjectCells.Num());
 	}
 	// Prefer the packed whole-world blob (AcAssets root, like the terrain blobs); the JSON manifest
 	// is the small-region fallback.
 	if (LoadPlacementBinTable(AcUtil::AcLooseArtifactPath(TEXT("landblock_objects.bin")),
-		"ACPL", 2, SceneObjectsBin, /*bEntryHasBuildingsFlag=*/false, /*LegacyVersion=*/1))
+		"ACPL", 2, State().SceneObjectsBin, /*bEntryHasBuildingsFlag=*/false, /*LegacyVersion=*/1))
 	{
 		UE_LOG(LogAcWorldStream, Log, TEXT("scene objects bin-backed: %d landblocks (payloads stream on entry)"),
-			SceneObjectsBin.Table.Num());
+			State().SceneObjectsBin.Table.Num());
 		return;
 	}
 	const FString Path = AcUtil::AcManifestPath(TEXT("landblock_objects.json"));
-	const int32 N = ParseLandblockManifest(Path, TEXT("landblock object"), LandblockScenePlacements);
+	const int32 N = ParseLandblockManifest(Path, TEXT("landblock object"), State().LandblockScenePlacements);
 	UE_LOG(LogAcWorldStream, Log, TEXT("loaded %d static scene placements across %d landblocks"),
-		N, LandblockScenePlacements.Num());
+		N, State().LandblockScenePlacements.Num());
 }
 
 void UAcWorldStreamer::LoadLandblockSceneryMap()
 {
 	if (LoadPlacementBinTable(AcUtil::AcLooseArtifactPath(TEXT("landblock_scenery.bin")),
-		"ACPL", 2, SceneryBin, /*bEntryHasBuildingsFlag=*/false, /*LegacyVersion=*/1))
+		"ACPL", 2, State().SceneryBin, /*bEntryHasBuildingsFlag=*/false, /*LegacyVersion=*/1))
 	{
 		UE_LOG(LogAcWorldStream, Log, TEXT("scenery bin-backed: %d landblocks (payloads stream on entry)"),
-			SceneryBin.Table.Num());
+			State().SceneryBin.Table.Num());
 		return;
 	}
 	const FString Path = AcUtil::AcManifestPath(TEXT("landblock_scenery.json"));
-	const int32 N = ParseLandblockManifest(Path, TEXT("landblock scenery"), LandblockScenery);
+	const int32 N = ParseLandblockManifest(Path, TEXT("landblock scenery"), State().LandblockScenery);
 	UE_LOG(LogAcWorldStream, Log, TEXT("loaded %d scenery placements across %d landblocks"),
-		N, LandblockScenery.Num());
+		N, State().LandblockScenery.Num());
 }
 
 // Kick the async load of every placement's mesh and report whether they are ALL resident (or absent) --
@@ -775,7 +776,7 @@ UAcDefaultAnimatedSceneryComponent* UAcWorldStreamer::PresentDefaultAnimation(
 	if (Animated != nullptr)
 	{
 		Animated->PresentOver(Static);
-		AnimatedScenery.Add(Animated);
+		State().AnimatedScenery.Add(Animated);
 	}
 	return Animated;
 }
@@ -788,14 +789,14 @@ bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredS
 	{
 		if (const TArray<FAcScenePlacement>* Placements = ResolveScenePlacements(Word))
 		{
-			TouchPlacementMeshResidency(Word, *Placements, SceneDistinctModels);
+			TouchPlacementMeshResidency(Word, *Placements, State().SceneDistinctModels);
 		}
 		else { bComplete = false; }
 	}
 	for (const uint32 Word : OrderedDesiredScenery)
 	{
 		if (const TArray<FAcScenePlacement>* Placements =
-				ResolvePlacementBlock(Word, SceneryBin, LandblockScenery))
+				ResolvePlacementBlock(Word, State().SceneryBin, State().LandblockScenery))
 		{
 			TouchSceneryMeshResidency(Word, *Placements);
 		}
@@ -804,9 +805,9 @@ bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredS
 	// A desired cell absent from the table (a PVS index with no record) has nothing to keep.
 	for (const uint32 FullId : DesiredEnvCells)
 	{
-		if (const FAcEnvCell* Cell = EnvCellsByCell.Find(FullId))
+		if (const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullId))
 		{
-			TouchPlacementMeshResidency(FullId, Cell->Statics, EnvCellDistinctModels);
+			TouchPlacementMeshResidency(FullId, Cell->Statics, State().EnvCellDistinctModels);
 		}
 	}
 	return bComplete;
@@ -815,7 +816,7 @@ bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredS
 void UAcWorldStreamer::TouchSceneryMeshResidency(uint32 LandblockWord,
 	const TArray<FAcScenePlacement>& Placements)
 {
-	for (const uint32 ModelId : DistinctPlacementModels(LandblockWord, Placements, SceneryDistinctModels))
+	for (const uint32 ModelId : DistinctPlacementModels(LandblockWord, Placements, State().SceneryDistinctModels))
 	{
 		if (CharacterPresentation != nullptr &&
 			CharacterPresentation->HasRuntimeDefaultAnimation(ModelId))
@@ -829,7 +830,7 @@ void UAcWorldStreamer::TouchSceneryMeshResidency(uint32 LandblockWord,
 void UAcWorldStreamer::CancelPendingSceneObjects(uint32 LandblockWord)
 {
 	FAcPendingSceneBuild Pending;
-	if (!PendingSceneBuilds.RemoveAndCopyValue(LandblockWord, Pending))
+	if (!State().PendingSceneBuilds.RemoveAndCopyValue(LandblockWord, Pending))
 	{
 		return;
 	}
@@ -860,22 +861,22 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		// on a "has content but no key" block until the 30s fail-safe. A transient read failure
 		// re-attempts on the next stream-in (stream-out drops the key). Returning realized here is safe:
 		// there is nothing to load or spawn.
-		SceneActors.FindOrAdd(LandblockWord);
+		State().SceneActors.FindOrAdd(LandblockWord);
 		MarkResidencyChanged();
-		SceneSetupMeshGenerations.Add(
+		State().SceneSetupMeshGenerations.Add(
 			LandblockWord, Assets->GetSetupMeshGeneration());
 		return true;
 	}
 	const uint64 SetupGeneration = Assets->GetSetupMeshGeneration();
-	if (FAcPendingSceneBuild* Existing = PendingSceneBuilds.Find(LandblockWord);
+	if (FAcPendingSceneBuild* Existing = State().PendingSceneBuilds.Find(LandblockWord);
 		Existing && Existing->SetupMeshGeneration != SetupGeneration)
 	{
 		CancelPendingSceneObjects(LandblockWord);
 	}
-	FAcPendingSceneBuild* Pending = PendingSceneBuilds.Find(LandblockWord);
+	FAcPendingSceneBuild* Pending = State().PendingSceneBuilds.Find(LandblockWord);
 	if (Pending == nullptr)
 	{
-		FAcPendingSceneBuild& Added = PendingSceneBuilds.Add(LandblockWord);
+		FAcPendingSceneBuild& Added = State().PendingSceneBuilds.Add(LandblockWord);
 		Added.SetupMeshGeneration = SetupGeneration;
 		Added.Actors.Reserve(Placements->Num());
 		Pending = &Added;
@@ -957,7 +958,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		const FTransform SpawnTransform(Rotation, Location);
 		// A static standing inside a building cell is an interior fixture (it keeps its light by
 		// day); its particles still follow retail's outdoor parent cell below.
-		const uint32 ObjectCell = bDatPlacement ? 0 : SceneObjectCells.FindCell(LandblockWord, P.PlacementId);
+		const uint32 ObjectCell = bDatPlacement ? 0 : State().SceneObjectCells.FindCell(LandblockWord, P.PlacementId);
 		const bool bOutdoor = ObjectCell == 0;
 		// In a surface building's cell the wind does not reach its fire; a dungeon's has its own breeze.
 		bool bCellSeenOutside = false;
@@ -1149,12 +1150,12 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		Pending->Actors.Add(Actor);
 	}
 	FAcPendingSceneBuild Completed;
-	PendingSceneBuilds.RemoveAndCopyValue(LandblockWord, Completed);
+	State().PendingSceneBuilds.RemoveAndCopyValue(LandblockWord, Completed);
 	TArray<TWeakObjectPtr<AActor>>& Spawned =
-		SceneActors.Add(LandblockWord, MoveTemp(Completed.Actors));
+		State().SceneActors.Add(LandblockWord, MoveTemp(Completed.Actors));
 	// Statics among them that stand in a finished room clear its relief or settle onto its surfaces.
 	TArray<uint32> FinishedRooms;
-	EnvCellContainedStatics.GetKeys(FinishedRooms);
+	State().EnvCellContainedStatics.GetKeys(FinishedRooms);
 	for (const uint32 Cell : FinishedRooms)
 	{
 		if ((Cell >> 16) == LandblockWord) { AttachContainedStaticFits(Cell); }
@@ -1162,14 +1163,14 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 	MarkResidencyChanged();
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("spawn %d scene objects for landblock 0x%04X"),
 		Spawned.Num(), LandblockWord);
-	SceneSetupMeshGenerations.Add(LandblockWord, SetupGeneration);
+	State().SceneSetupMeshGenerations.Add(LandblockWord, SetupGeneration);
 	return true;
 }
 
 void UAcWorldStreamer::CancelPendingScenery(uint32 LandblockWord)
 {
 	FAcPendingSceneryBuild Pending;
-	if (!PendingSceneryBuilds.RemoveAndCopyValue(LandblockWord, Pending)) { return; }
+	if (!State().PendingSceneryBuilds.RemoveAndCopyValue(LandblockWord, Pending)) { return; }
 	RemoveStaticSnowBindings(LandblockWord, EAcStaticSnowSpatialKindV1::HismGroup);
 	if (AActor* Actor = Pending.Actor.Get())
 	{
@@ -1180,7 +1181,7 @@ void UAcWorldStreamer::CancelPendingScenery(uint32 LandblockWord)
 			Actor->SetActorHiddenInGame(true);
 			Actor->SetActorEnableCollision(false);
 			Actor->SetActorTickEnabled(false);
-			RetiredActors.Enqueue(Actor);
+			State().RetiredActors.Enqueue(Actor);
 		}
 	}
 }
@@ -1194,25 +1195,25 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		return false; // no world -- retry
 	}
 	const TArray<FAcScenePlacement>* Placements =
-		ResolvePlacementBlock(LandblockWord, SceneryBin, LandblockScenery);
+		ResolvePlacementBlock(LandblockWord, State().SceneryBin, State().LandblockScenery);
 	if (Placements == nullptr || Placements->Num() == 0)
 	{
 		CancelPendingScenery(LandblockWord);
-		SceneryActors.FindOrAdd(LandblockWord); // key empty/unreadable so it counts as realized (see scene path)
+		State().SceneryActors.FindOrAdd(LandblockWord); // key empty/unreadable so it counts as realized (see scene path)
 		MarkResidencyChanged();
-		ScenerySetupMeshGenerations.Add(
+		State().ScenerySetupMeshGenerations.Add(
 			LandblockWord, Assets->GetSetupMeshGeneration());
 		return true;
 	}
 	const uint64 SetupGeneration = Assets->GetSetupMeshGeneration();
-	if (const FAcPendingSceneryBuild* Existing = PendingSceneryBuilds.Find(LandblockWord);
+	if (const FAcPendingSceneryBuild* Existing = State().PendingSceneryBuilds.Find(LandblockWord);
 		Existing && (Existing->SetupMeshGeneration != SetupGeneration || !Existing->Actor.IsValid()))
 	{
 		CancelPendingScenery(LandblockWord);
 	}
 	// All meshes must be resident before building. Only the completed actor enters SceneryActors,
 	// so a partial model batch cannot satisfy portal readiness or suppress a later retry.
-	if (!PendingSceneryBuilds.Contains(LandblockWord) && !SceneryAssetsReady(*Placements))
+	if (!State().PendingSceneryBuilds.Contains(LandblockWord) && !SceneryAssetsReady(*Placements))
 	{
 		return false;
 	}
@@ -1220,7 +1221,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 	// One actor per landblock holding per-model HISM components. Scenery is high-count (thousands per
 	// region), so it's instanced rather than one actor each. Lifecycle matches TerrainActors: this
 	// whole actor (and its HISMs) is destroyed when the block leaves range.
-	FAcPendingSceneryBuild* Pending = PendingSceneryBuilds.Find(LandblockWord);
+	FAcPendingSceneryBuild* Pending = State().PendingSceneryBuilds.Find(LandblockWord);
 	if (!Pending)
 	{
 		FActorSpawnParameters Params;
@@ -1232,7 +1233,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		NewActor->SetRootComponent(NewRoot);
 		NewRoot->SetMobility(EComponentMobility::Static);
 		NewRoot->RegisterComponent();
-		Pending = &PendingSceneryBuilds.Add(LandblockWord);
+		Pending = &State().PendingSceneryBuilds.Add(LandblockWord);
 		Pending->Actor = NewActor;
 		Pending->SetupMeshGeneration = SetupGeneration;
 		Pending->StaticSnowBindings.Reserve(Placements->Num());
@@ -1303,7 +1304,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 					}
 					Component->RegisterComponent();
 					Component->LimitAmbientDrawDistance();
-					AnimatedScenery.Add(Component);
+					State().AnimatedScenery.Add(Component);
 					UAcAuthoredPropComponent::Attach(*Component, Batch.ModelId);
 				}
 				Batch.NextPlacementIndex += BatchCount;
@@ -1485,14 +1486,14 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		}
 	}
 	FAcPendingSceneryBuild Completed;
-	PendingSceneryBuilds.RemoveAndCopyValue(LandblockWord, Completed);
+	State().PendingSceneryBuilds.RemoveAndCopyValue(LandblockWord, Completed);
 	CommitStaticSnowBindings(Completed.StaticSnowBindings);
 	Actor->SetActorHiddenInGame(false);
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("scenery build complete from %d placement records (%d model IDs) for landblock 0x%04X"),
 		Placements->Num(), Completed.Batches.Num(), LandblockWord);
-	SceneryActors.Add(LandblockWord, Actor); // key on success (all models resident)
+	State().SceneryActors.Add(LandblockWord, Actor); // key on success (all models resident)
 	MarkResidencyChanged();
-	ScenerySetupMeshGenerations.Add(LandblockWord, SetupGeneration);
-	PendingSceneryBuilds.Remove(LandblockWord);
+	State().ScenerySetupMeshGenerations.Add(LandblockWord, SetupGeneration);
+	State().PendingSceneryBuilds.Remove(LandblockWord);
 	return true;
 }

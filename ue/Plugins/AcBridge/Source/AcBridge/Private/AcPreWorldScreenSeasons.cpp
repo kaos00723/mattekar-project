@@ -35,7 +35,7 @@
 void UAcPreWorldScreen::BuildSeasonsNotice(UVerticalBox* ControlsColumn)
 {
 	UTextBlock* Label = AcTextStyle::MakeText(WidgetTree, TEXT("PreWorldSeasonsNoticeLabel"),
-		NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeLabel", "NEW"), AcTextStyle::EAcTextRole::Caption, 14);
+		NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeLabel", "New"), AcTextStyle::EAcTextRole::Caption, 14);
 	AcTextStyle::RegisterTextColor(Label, AcTextStyle::EAcPaletteRole::Accent);
 	UTextBlock* Text = AcTextStyle::MakeText(WidgetTree, TEXT("PreWorldSeasonsNoticeText"),
 		NSLOCTEXT("MattekarPreWorld", "SeasonsNotice", "Seasons are here! Adjust them in options."),
@@ -45,13 +45,13 @@ void UAcPreWorldScreen::BuildSeasonsNotice(UVerticalBox* ControlsColumn)
 
 	SeasonsNoticeOptionsButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree,
 		TEXT("PreWorldSeasonsNoticeOptions"),
-		NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeOptions", "Season options"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeOptions", "Season Options"), EAcUiButtonRole::Secondary);
 	SeasonsNoticeOptionsButton->OnClicked.AddUniqueDynamic(this, &UAcPreWorldScreen::HandleSeasonsNoticeOptions);
 	UAcTooltipWidget::Apply(SeasonsNoticeOptionsButton, NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeOptionsTooltip",
-		"Open Settings at the Season options."));
+		"Open Settings at the Season Options."));
 	SeasonsNoticeDismissButton = AcPreWorldScreenPrivate::MakeShellButton(*WidgetTree,
 		TEXT("PreWorldSeasonsNoticeDismiss"),
-		NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeDismiss", "Got it"), EAcUiButtonRole::Ghost);
+		NSLOCTEXT("MattekarPreWorld", "SeasonsNoticeDismiss", "Got It"), EAcUiButtonRole::Ghost);
 	SeasonsNoticeDismissButton->OnClicked.AddUniqueDynamic(this, &UAcPreWorldScreen::HandleSeasonsNoticeDismiss);
 
 	UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(

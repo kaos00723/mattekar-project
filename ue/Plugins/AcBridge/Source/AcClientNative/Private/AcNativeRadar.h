@@ -23,6 +23,8 @@ public:
 		const AcCore::FShadowFellowship& InFellowship, FAcNativeRadarOptions Options, AcRadarFrame& OutRadar);
 
 	void AddContact(const AcObject& Object, const AcCore::FPublicWeenieDesc& Description) const;
+	/** Put the Compass's far contacts after the in-range ones; call once, after the last AddContact. */
+	void Finish() const;
 
 private:
 	const AcObject& Player;
@@ -31,5 +33,8 @@ private:
 	AcRadarFrame& Radar;
 	FQuat4f PlayerRotation = FQuat4f::Identity;
 	float VisibleRangeSquared = 0.0f;
+	float CompassRangeSquared = 0.0f;
+	/** Far contacts held at the back of the list until Finish (the last slot first). */
+	mutable uint32 FarCount = 0;
 	uint32 SelectedObjectId = 0;
 };

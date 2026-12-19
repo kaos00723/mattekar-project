@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "AcWaterOwnershipService.h"
 #include "AcRegionalScenery.h"
@@ -59,17 +60,17 @@ using AcWorldStreamerGround::ApplyCornerGroundParameters;
 void UAcWorldStreamer::LoadTerrainWorld()
 {
 	BakedTerrain->LoadTerrainWorld(*this);
-	SpringAridityBlocks.Reset();
-	SpringGroundBlocks.Reset();
-	WinterShelterBlocks.Reset();
+	State().SpringAridityBlocks.Reset();
+	State().SpringGroundBlocks.Reset();
+	State().WinterShelterBlocks.Reset();
 	AcWorldStreamerVolcanic::BuildVolcanicGroundEnvelopes(
-		WorldTerrain, WorldVertexDim, WorldCellSizeM, VolcanicGroundEnvelopes);
+		State().WorldTerrain, State().WorldVertexDim, State().WorldCellSizeM, State().VolcanicGroundEnvelopes);
 	UE_LOG(LogAcWorldStream, Log, TEXT("volcanic ground envelopes: %d landblocks"),
-		VolcanicGroundEnvelopes.Num());
+		State().VolcanicGroundEnvelopes.Num());
 	AcWorldStreamerWaterFlow::BuildRiverFlowField(
-		WorldTerrain, WorldHeightTable, WorldVertexDim, RiverFlowField);
+		State().WorldTerrain, State().WorldHeightTable, State().WorldVertexDim, State().RiverFlowField);
 	UE_LOG(LogAcWorldStream, Log, TEXT("river flow field: %d running-water vertices"),
-		RiverFlowField.Num());
+		State().RiverFlowField.Num());
 	BuildSeaExposure();
 }
 
@@ -80,13 +81,13 @@ float UAcWorldStreamer::GetRiverSpeed(int32 GridX, int32 GridY) const
 
 FVector3f UAcWorldStreamer::GetRiverFlow(int32 GridX, int32 GridY) const
 {
-	const FVector3f* Flow = RiverFlowField.Find(AcWorldStreamerWaterFlow::PackGlobalVertexKey(GridX, GridY));
+	const FVector3f* Flow = State().RiverFlowField.Find(AcWorldStreamerWaterFlow::PackGlobalVertexKey(GridX, GridY));
 	return Flow ? *Flow : FVector3f::ZeroVector;
 }
 
 const FAcVolcanicGroundEnvelope* UAcWorldStreamer::FindVolcanicGroundEnvelope(uint32 LandblockWord) const
 {
-	return VolcanicGroundEnvelopes.Find(LandblockWord);
+	return State().VolcanicGroundEnvelopes.Find(LandblockWord);
 }
 
 bool UAcWorldStreamer::SampleTerrainType(uint32 LandblockWord, const FVector& AcLocalOrigin, uint8& OutType) const
@@ -104,8 +105,8 @@ bool UAcWorldStreamer::SampleTerrainWord(
 	uint32 LandblockWord, const FVector& AcLocalOrigin, uint16& OutWord) const
 {
 	const FAcLandblockTerrain* T = FindRenderTerrain(LandblockWord);
-	const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
-	const float CellSize = WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f;
+	const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
+	const float CellSize = State().WorldCellSizeM > 0.0f ? State().WorldCellSizeM : 24.0f;
 	if (!T || T->Terrain.Num() != Dimension * Dimension)
 	{
 		return false;
@@ -135,8 +136,8 @@ float UAcWorldStreamer::SampleWinterLoad(uint32 LandblockWord, const FVector& Ac
 	{
 		return 0.0f;
 	}
-	const float TerrainAffinity = AcSeasonVegetation::RootCover(T->Terrain, WorldVertexDim > 1 ? WorldVertexDim : 9,
-		WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y);
+	const float TerrainAffinity = AcSeasonVegetation::RootCover(T->Terrain, State().WorldVertexDim > 1 ? State().WorldVertexDim : 9,
+		State().WorldCellSizeM > 0.0f ? State().WorldCellSizeM : 24.0f, AcLocalOrigin.X, AcLocalOrigin.Y);
 	return WinterPlacementLoad(TerrainAffinity,
 		(LandblockWord >> 8) * AcLandblockMeters + AcLocalOrigin.X,
 		(LandblockWord & 0xff) * AcLandblockMeters + AcLocalOrigin.Y);
@@ -164,7 +165,7 @@ bool UAcWorldStreamer::InitializeTerrainGeometrySource()
 {
 	LoadTerrainWorld();
 	LoadTerrainCutMask();
-	if (WorldTerrain.Num() == 0 || WorldVertexDim <= 1 || WorldHeightTable.Num() == 0)
+	if (State().WorldTerrain.Num() == 0 || State().WorldVertexDim <= 1 || State().WorldHeightTable.Num() == 0)
 	{
 		return false;
 	}
@@ -174,11 +175,11 @@ bool UAcWorldStreamer::InitializeTerrainGeometrySource()
 	// The streamer tolerates a blob that ends mid-record (it streams what loaded); a shipped
 	// cache authored from one would silently lack landblocks, so the walker requires every
 	// declared record.
-	if (WorldTerrain.Num() != WorldTerrainDeclaredCount)
+	if (State().WorldTerrain.Num() != State().WorldTerrainDeclaredCount)
 	{
 		UE_LOG(LogAcWorldStream, Error,
 			TEXT("terrain_world.bin declares %d landblocks but %d loaded; refusing to precompute from a truncated blob"),
-			WorldTerrainDeclaredCount, WorldTerrain.Num());
+			State().WorldTerrainDeclaredCount, State().WorldTerrain.Num());
 		return false;
 	}
 	return true;
@@ -187,20 +188,20 @@ bool UAcWorldStreamer::InitializeTerrainGeometrySource()
 void UAcWorldStreamer::ShutdownTerrainGeometrySource()
 {
 	BakedTerrain->ResetGeometrySource();
-	EnvCellsBin = FAcPlacementBin();
-	EnvCellsByCell.Empty();
-	TerrainGroundCache.Empty();
-	TerrainGroundCacheOrder.Empty();
-	WorldTerrain.Empty();
-	WorldHeightTable.Empty();
-	WorldTerrainDeclaredCount = 0;
-	WorldVertexDim = 0;
-	WorldCellSizeM = 0.0f;
+	State().EnvCellsBin = FAcPlacementBin();
+	State().EnvCellsByCell.Empty();
+	State().TerrainGroundCache.Empty();
+	State().TerrainGroundCacheOrder.Empty();
+	State().WorldTerrain.Empty();
+	State().WorldHeightTable.Empty();
+	State().WorldTerrainDeclaredCount = 0;
+	State().WorldVertexDim = 0;
+	State().WorldCellSizeM = 0.0f;
 }
 
 void UAcWorldStreamer::GetTerrainLandblockWords(TArray<uint32>& OutWords) const
 {
-	WorldTerrain.GetKeys(OutWords);
+	State().WorldTerrain.GetKeys(OutWords);
 	OutWords.Sort();
 }
 
@@ -246,12 +247,12 @@ bool UAcWorldStreamer::BuildTerrainLandblockGeometry(uint32 LandblockWord,
 {
 	const FAcLandblockTerrain* T = FindRenderTerrain(LandblockWord);
 	const bool bDat = UsesDatOutdoorTerrain(LandblockWord);
-	if (!T || (!bDat && (WorldVertexDim <= 1 || WorldHeightTable.IsEmpty())))
+	if (!T || (!bDat && (State().WorldVertexDim <= 1 || State().WorldHeightTable.IsEmpty())))
 	{
 		return false;
 	}
-	const int32 VD = bDat ? 9 : WorldVertexDim, CD = VD - 1;
-	const float CS = (bDat ? 24.0f : WorldCellSizeM) * AcToUe;
+	const int32 VD = bDat ? 9 : State().WorldVertexDim, CD = VD - 1;
+	const float CS = (bDat ? 24.0f : State().WorldCellSizeM) * AcToUe;
 	const int32 LbX = (LandblockWord >> 8) & 0xFF, LbY = LandblockWord & 0xFF;
 
 	// Vertices in the actor-local C frame (x east, -y so north is +world-Y once the actor origin negates
@@ -376,7 +377,7 @@ bool UAcWorldStreamer::BuildTerrainLandblockGeometry(uint32 LandblockWord,
 			MeshPos.Reserve(NumVerts); MeshNrm.Reserve(NumVerts); MeshUV.Reserve(NumVerts);
 			MeshSurfaceColors.Reserve(NumVerts);
 			Tris.Reserve(NumVerts);
-			const float InvBlockM = 1.0f / (CD * WorldCellSizeM);      // 1/192
+			const float InvBlockM = 1.0f / (CD * State().WorldCellSizeM);      // 1/192
 			for (int32 vi = 0; vi < NumVerts; ++vi)
 			{
 				// A clipped output triangle comes from one source heightmesh cell. Use its
@@ -385,10 +386,10 @@ bool UAcWorldStreamer::BuildTerrainLandblockGeometry(uint32 LandblockWord,
 				const int32 TriangleStart = (vi / 3) * 3;
 				const float CenterGx = (F[TriangleStart * 2] +
 					F[(TriangleStart + 1) * 2] + F[(TriangleStart + 2) * 2]) /
-					(3.0f * WorldCellSizeM);
+					(3.0f * State().WorldCellSizeM);
 				const float CenterGy = (F[TriangleStart * 2 + 1] +
 					F[(TriangleStart + 1) * 2 + 1] + F[(TriangleStart + 2) * 2 + 1]) /
-					(3.0f * WorldCellSizeM);
+					(3.0f * State().WorldCellSizeM);
 				const int32 cx = FMath::Clamp(static_cast<int32>(CenterGx), 0, CD - 1);
 				const int32 cy = FMath::Clamp(static_cast<int32>(CenterGy), 0, CD - 1);
 				const bool bSplit = AcTerrainMath::AcSplitDir(LbX, LbY, cx, cy);
@@ -396,7 +397,7 @@ bool UAcWorldStreamer::BuildTerrainLandblockGeometry(uint32 LandblockWord,
 				// Reconstruct one clip vertex (landblock-local metres mx,my) on the source
 				// triangle: exact height and face-local feather, bilinear lighting normal, UV.
 				const float mx = F[vi * 2], my = F[vi * 2 + 1];
-				const float gx = mx / WorldCellSizeM, gy = my / WorldCellSizeM; // grid coords 0..CD
+				const float gx = mx / State().WorldCellSizeM, gy = my / State().WorldCellSizeM; // grid coords 0..CD
 				const float u = gx - cx, v = gy - cy;
 				const int32 LL = cx * VD + cy, LR = (cx + 1) * VD + cy;
 				const int32 TL = cx * VD + (cy + 1), TR = (cx + 1) * VD + (cy + 1);
@@ -471,10 +472,10 @@ TSharedPtr<const FAcTerrainGroundCoverage> UAcWorldStreamer::FindTerrainGround(u
 		return nullptr;
 	}
 	// Neighbouring blocks share their cuts, so each is decoded once and kept in a small bounded cache.
-	if (const TSharedPtr<const FAcTerrainGroundCoverage>* Cached = TerrainGroundCache.Find(LandblockWord))
+	if (const TSharedPtr<const FAcTerrainGroundCoverage>* Cached = State().TerrainGroundCache.Find(LandblockWord))
 	{
-		TerrainGroundCacheOrder.Remove(LandblockWord);
-		TerrainGroundCacheOrder.Add(LandblockWord);
+		State().TerrainGroundCacheOrder.Remove(LandblockWord);
+		State().TerrainGroundCacheOrder.Add(LandblockWord);
 		return *Cached;
 	}
 	// Only the plan is needed, so the cut is read straight from the blob rather than rebuilding the
@@ -491,12 +492,12 @@ TSharedPtr<const FAcTerrainGroundCoverage> UAcWorldStreamer::FindTerrainGround(u
 		Triangles.Emplace(Cut[Index] * AcToUe, Cut[Index + 1] * AcToUe);
 	}
 	TSharedPtr<const FAcTerrainGroundCoverage> Ground = MakeShared<const FAcTerrainGroundCoverage>(Triangles);
-	TerrainGroundCache.Add(LandblockWord, Ground);
-	TerrainGroundCacheOrder.Add(LandblockWord);
-	if (TerrainGroundCacheOrder.Num() > TerrainGroundCacheEntries)
+	State().TerrainGroundCache.Add(LandblockWord, Ground);
+	State().TerrainGroundCacheOrder.Add(LandblockWord);
+	if (State().TerrainGroundCacheOrder.Num() > TerrainGroundCacheEntries)
 	{
-		TerrainGroundCache.Remove(TerrainGroundCacheOrder[0]);
-		TerrainGroundCacheOrder.RemoveAt(0);
+		State().TerrainGroundCache.Remove(State().TerrainGroundCacheOrder[0]);
+		State().TerrainGroundCacheOrder.RemoveAt(0);
 	}
 	return Ground;
 }
@@ -531,7 +532,7 @@ bool UAcWorldStreamer::GatherTerrainCarveCells(uint32 LandblockWord,
 			FVector3f(Cell.AcPos.X, -Cell.AcPos.Y, Cell.AcPos.Z) * AcToUe);
 		Ordered.Emplace(Index, Carve);
 	};
-	if (EnvCellsBin.IsBacked())
+	if (State().EnvCellsBin.IsBacked())
 	{
 		TArray<TPair<uint16, FAcEnvCell>> Cells;
 		uint32 Declared = 0;
@@ -543,7 +544,7 @@ bool UAcWorldStreamer::GatherTerrainCarveCells(uint32 LandblockWord,
 	}
 	else
 	{
-		for (const TPair<uint32, FAcEnvCell>& Cell : EnvCellsByCell)
+		for (const TPair<uint32, FAcEnvCell>& Cell : State().EnvCellsByCell)
 		{
 			if ((Cell.Key >> 16) == LandblockWord) { Add(static_cast<uint16>(Cell.Key & 0xFFFF), Cell.Value); }
 		}
@@ -602,7 +603,7 @@ struct FAcPendingTerrainBuild
 // only its own shared struct, which frees with the last reference.
 void UAcWorldStreamer::PrunePendingTerrainBuilds(const TSet<uint32>* Keep)
 {
-	for (auto It = PendingTerrainBuilds.CreateIterator(); It; ++It)
+	for (auto It = State().PendingTerrainBuilds.CreateIterator(); It; ++It)
 	{
 		if (Keep && Keep->Contains(It.Key()))
 		{
@@ -614,7 +615,7 @@ void UAcWorldStreamer::PrunePendingTerrainBuilds(const TSet<uint32>* Keep)
 			PendingTerrainTextures.Remove(Build->WtTex);
 			if (Build->Fill.IsValid() && !Build->Fill.IsReady())
 			{
-				TerrainMeshRepTasks.Add(MoveTemp(Build->Fill));
+				State().TerrainMeshRepTasks.Add(MoveTemp(Build->Fill));
 			}
 		}
 		It.RemoveCurrent();
@@ -631,7 +632,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
 	const FAcLandblockTerrain* T = FindRenderTerrain(LandblockWord);
 	const bool bDat = UsesDatOutdoorTerrain(LandblockWord);
-	if (!World || !T || (!bDat && (WorldVertexDim <= 1 || WorldHeightTable.IsEmpty())))
+	if (!World || !T || (!bDat && (State().WorldVertexDim <= 1 || State().WorldHeightTable.IsEmpty())))
 	{
 		return nullptr;
 	}
@@ -657,7 +658,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 	TSharedPtr<FAcPendingTerrainBuild> Build;
 	if (bOutPending)
 	{
-		if (const TSharedPtr<FAcPendingTerrainBuild>* Pending = PendingTerrainBuilds.Find(LandblockWord))
+		if (const TSharedPtr<FAcPendingTerrainBuild>* Pending = State().PendingTerrainBuilds.Find(LandblockWord))
 		{
 			if (!(*Pending)->Fill.IsReady())
 			{
@@ -666,7 +667,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 			}
 			Build = *Pending;
 			// Its textures stay reachable through Build until the MID binds them (no GC runs here).
-			PendingTerrainBuilds.Remove(LandblockWord);
+			State().PendingTerrainBuilds.Remove(LandblockWord);
 			PendingTerrainTextures.Remove(Build->IdxTex);
 			PendingTerrainTextures.Remove(Build->WtTex);
 		}
@@ -720,7 +721,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		const bool bUsePaddedIdx = bPadded && !PaddedIdx.IsEmpty();
 		bSubdividedLava = VolcanicEnvelopeForSubdiv != nullptr &&
 			AcVolcanicLavaSubdivision::Build(
-				LbX, LbY, WorldVertexDim, T->Terrain,
+				LbX, LbY, State().WorldVertexDim, T->Terrain,
 				bUsePaddedIdx ? PaddedIdx : ThermalIdx, ThermalControlRes,
 				bUsePaddedIdx ? ControlPadding : 0,
 				BakedTerrain ? BakedTerrain->GetControlBytesPerTexel() : 0,
@@ -732,7 +733,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 			Build->Fill = Async(EAsyncExecution::ThreadPool, [Build]() { Build->FillDescriptions(); });
 			if (Build->IdxTex) { PendingTerrainTextures.Add(Build->IdxTex); }
 			if (Build->WtTex) { PendingTerrainTextures.Add(Build->WtTex); }
-			PendingTerrainBuilds.Add(LandblockWord, Build);
+			State().PendingTerrainBuilds.Add(LandblockWord, Build);
 			*bOutPending = true;
 			return nullptr;
 		}
@@ -840,10 +841,10 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 
 		if (const FAcVolcanicGroundEnvelope* VolcanicEnvelope = FindVolcanicGroundEnvelope(LandblockWord))
 		{
-			if (!bVolcanicAshClutterLoaded)
+			if (!State().bVolcanicAshClutterLoaded)
 			{
 				AcVolcanicAshClutter::LoadPrototypes(VolcanicAshClutterMeshes);
-				bVolcanicAshClutterLoaded = true;
+				State().bVolcanicAshClutterLoaded = true;
 			}
 			AcVolcanicAshClutter::Realize(Actor, LandblockWord, LbX, LbY, *VolcanicEnvelope,
 				Geometry, ThermalIdx, ThermalWt, ThermalControlRes, BakedTerrain->GetControlBytesPerTexel(),
@@ -898,7 +899,7 @@ void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord
 		OutThermalIdx.Append(Center->Uniform, 2);
 		OutThermalWt.Append(Center->Uniform + 2, 2);
 		OutThermalControlRes = 1;
-		TerrainRoadPresence.Add(LandblockWord, AcWorldStreamerPrivate::ControlPlaneHasRoad(OutThermalWt, 2));
+		State().TerrainRoadPresence.Add(LandblockWord, AcWorldStreamerPrivate::ControlPlaneHasRoad(OutThermalWt, 2));
 	}
 	else
 	{
@@ -910,7 +911,7 @@ void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord
 			OutThermalIdx = CIdx;
 			OutThermalWt = CWt;
 			OutThermalControlRes = N;
-			TerrainRoadPresence.Add(LandblockWord, AcWorldStreamerPrivate::ControlPlaneHasRoad(CWt, Bpt));
+			State().TerrainRoadPresence.Add(LandblockWord, AcWorldStreamerPrivate::ControlPlaneHasRoad(CWt, Bpt));
 			TArray<uint8> PIdx, PWt;
 			PIdx.SetNumUninitialized(static_cast<int64>(M) * M * Bpt);
 			PWt.SetNumUninitialized(static_cast<int64>(M) * M * Bpt);
@@ -1053,7 +1054,7 @@ void UAcWorldStreamer::DebugInspectTerrainSlope()
 {
 	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
 	APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
-	if (World == nullptr || PlayerController == nullptr || WorldVertexDim <= 1)
+	if (World == nullptr || PlayerController == nullptr || State().WorldVertexDim <= 1)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("ac.terrain.InspectSlope: no world, camera, or terrain data"));
 		return;
@@ -1081,7 +1082,7 @@ void UAcWorldStreamer::DebugInspectTerrainSlope()
 	bool bHitTerrain = false;
 	for (const FHitResult& Candidate : Hits)
 	{
-		for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+		for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 		{
 			if (Pair.Value.Get() == Candidate.GetActor())
 			{
@@ -1113,39 +1114,39 @@ void UAcWorldStreamer::DebugInspectTerrainSlope()
 	}
 
 	const uint32 Word = (static_cast<uint32>(LbX) << 8) | static_cast<uint32>(LbY);
-	const FAcLandblockTerrain* Terrain = WorldTerrain.Find(Word);
+	const FAcLandblockTerrain* Terrain = State().WorldTerrain.Find(Word);
 	if (Terrain == nullptr)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("ac.terrain.InspectSlope: no terrain record for 0x%04X"), Word);
 		return;
 	}
 
-	const int32 CD = WorldVertexDim - 1;
+	const int32 CD = State().WorldVertexDim - 1;
 	const float LocalX = AcX - LbX * AcLandblockMeters;
 	const float LocalY = AcY - LbY * AcLandblockMeters;
-	const int32 CellX = FMath::Clamp(FMath::FloorToInt(LocalX / WorldCellSizeM), 0, CD - 1);
-	const int32 CellY = FMath::Clamp(FMath::FloorToInt(LocalY / WorldCellSizeM), 0, CD - 1);
+	const int32 CellX = FMath::Clamp(FMath::FloorToInt(LocalX / State().WorldCellSizeM), 0, CD - 1);
+	const int32 CellY = FMath::Clamp(FMath::FloorToInt(LocalY / State().WorldCellSizeM), 0, CD - 1);
 	auto HeightCm = [&](int32 X, int32 Y)
 	{
 		int32 OwnerLbX, OwnerLbY, VertexX, VertexY;
 		AcTerrainMath::AcNeighborVertex(
-			LbX, LbY, X, Y, WorldVertexDim, OwnerLbX, OwnerLbY, VertexX, VertexY);
+			LbX, LbY, X, Y, State().WorldVertexDim, OwnerLbX, OwnerLbY, VertexX, VertexY);
 		const uint32 OwnerWord =
 			(static_cast<uint32>(OwnerLbX) << 8) | static_cast<uint32>(OwnerLbY);
-		const FAcLandblockTerrain* Owner = WorldTerrain.Find(OwnerWord);
+		const FAcLandblockTerrain* Owner = State().WorldTerrain.Find(OwnerWord);
 		if (Owner == nullptr)
 		{
 			Owner = Terrain;
 			VertexX = FMath::Clamp(X, 0, CD);
 			VertexY = FMath::Clamp(Y, 0, CD);
 		}
-		return WorldHeightTable[Owner->Height[VertexX * WorldVertexDim + VertexY]] * AcToUe;
+		return State().WorldHeightTable[Owner->Height[VertexX * State().WorldVertexDim + VertexY]] * AcToUe;
 	};
 	const float LL = HeightCm(CellX, CellY);
 	const float LR = HeightCm(CellX + 1, CellY);
 	const float TL = HeightCm(CellX, CellY + 1);
 	const float TR = HeightCm(CellX + 1, CellY + 1);
-	const float CS = WorldCellSizeM * AcToUe;
+	const float CS = State().WorldCellSizeM * AcToUe;
 	const bool bSplit = AcTerrainMath::AcSplitDir(LbX, LbY, CellX, CellY);
 	auto TriangleUp = [&](float Ax, float Ay, float Az, float Bx, float By, float Bz,
 		float Cx, float Cy, float Cz)
@@ -1158,8 +1159,8 @@ void UAcWorldStreamer::DebugInspectTerrainSlope()
 	const float TriangleUpB = bSplit
 		? TriangleUp(CS, 0, LR, CS, -CS, TR, 0, -CS, TL)
 		: TriangleUp(0, -CS, TL, 0, 0, LL, CS, -CS, TR);
-	const float U = FMath::Clamp(LocalX / WorldCellSizeM - CellX, 0.0f, 1.0f);
-	const float V = FMath::Clamp(LocalY / WorldCellSizeM - CellY, 0.0f, 1.0f);
+	const float U = FMath::Clamp(LocalX / State().WorldCellSizeM - CellX, 0.0f, 1.0f);
+	const float V = FMath::Clamp(LocalY / State().WorldCellSizeM - CellY, 0.0f, 1.0f);
 	const int32 Triangle = bSplit ? (U + V <= 1.0f ? 0 : 1) : (V <= U ? 0 : 1);
 	const float RmsUp = AcTerrainMath::AcCellRmsUp(CS, LL, LR, TL, TR);
 	const float DerivativeGate = AcTerrainMath::AcPuddleSlopeGate(
@@ -1197,7 +1198,7 @@ bool UAcWorldStreamer::GetTerrainVertex(
 	uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType) const
 {
 	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);
-	const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
+	const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
 	const int32 Count = Dimension * Dimension;
 	if (!Terrain || VertexX < 0 || VertexY < 0 || VertexX >= Dimension ||
 		VertexY >= Dimension || Terrain->Height.Num() != Count || Terrain->Terrain.Num() != Count)
@@ -1205,7 +1206,7 @@ bool UAcWorldStreamer::GetTerrainVertex(
 		return false;
 	}
 	const int32 Index = VertexX * Dimension + VertexY;
-	if (!UsesDatOutdoorTerrain(LandblockWord) && !WorldHeightTable.IsValidIndex(Terrain->Height[Index]))
+	if (!UsesDatOutdoorTerrain(LandblockWord) && !State().WorldHeightTable.IsValidIndex(Terrain->Height[Index]))
 	{
 		return false;
 	}
@@ -1217,7 +1218,7 @@ bool UAcWorldStreamer::GetTerrainVertex(
 uint32 UAcWorldStreamer::GetOriginalViewSurfaceCode(uint32 LandblockWord, int32 X, int32 Y, int32 Step) const
 {
 	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);
-	const int32 Dimension = WorldVertexDim > 1 ? WorldVertexDim : 9;
+	const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
 	if (!Terrain || X < 0 || Y < 0 || X + Step >= Dimension || Y + Step >= Dimension
 		|| Terrain->Terrain.Num() != Dimension * Dimension)
 	{
@@ -1253,9 +1254,9 @@ bool UAcWorldStreamer::GetTerrainHeightAtAcCm(double AcXcm, double AcYcm, float&
 	{
 		return false;
 	}
-	const int32 VertexDim = WorldVertexDim > 1 ? WorldVertexDim : 9;
+	const int32 VertexDim = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
 	const int32 CellDim = VertexDim - 1;
-	const float CellSize = WorldCellSizeM > 0.0f ? WorldCellSizeM : 24.0f;
+	const float CellSize = State().WorldCellSizeM > 0.0f ? State().WorldCellSizeM : 24.0f;
 	const float LocalX = static_cast<float>(AcX - LbX * AcLandblockMeters);
 	const float LocalY = static_cast<float>(AcY - LbY * AcLandblockMeters);
 	const int32 CellX = FMath::Clamp(FMath::FloorToInt(LocalX / CellSize), 0, CellDim - 1);
@@ -1286,17 +1287,16 @@ bool UAcWorldStreamer::GetTerrainHeightAtAcCm(double AcXcm, double AcYcm, float&
 	const float TR = HeightCm(CellX + 1, CellY + 1);
 	const float U = FMath::Clamp(LocalX / CellSize - CellX, 0.0f, 1.0f);
 	const float V = FMath::Clamp(LocalY / CellSize - CellY, 0.0f, 1.0f);
-	// Bilinear across the cell corners: within the authored cell twist of the exact
-	// split-triangle surface, which is far inside the hover guard's tolerance band.
-	OutHeightCm = UsesDatOutdoorTerrain(Word) ? AcTerrainMath::AcTriangleInterpolate(
-		AcTerrainMath::AcSplitDir(LbX, LbY, CellX, CellY), U, V, LL, LR, TL, TR)
-		: FMath::Lerp(FMath::Lerp(LL, LR, U), FMath::Lerp(TL, TR, U), V);
+	// The split triangle the terrain mesh draws for this cell (BuildTerrainLandblockGeometry). A bilinear blend
+	// stood up to a quarter of the cell's twist off it: 1.9 m on a steep Holtburg cell (#8214).
+	OutHeightCm = AcTerrainMath::AcTriangleInterpolate(
+		AcTerrainMath::AcSplitDir(LbX, LbY, CellX, CellY), U, V, LL, LR, TL, TR);
 	return true;
 }
 
 void UAcWorldStreamer::DebugSpawnNeighborhood(uint32 CenterWord, int32 Radius)
 {
-	if (WorldTerrain.Num() == 0 || WorldHeightTable.Num() == 0)
+	if (State().WorldTerrain.Num() == 0 || State().WorldHeightTable.Num() == 0)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("TerrainProofSpawn: no terrain world loaded (need staged terrain_world.bin)"));
 		return;
@@ -1311,11 +1311,11 @@ void UAcWorldStreamer::DebugSpawnNeighborhood(uint32 CenterWord, int32 Radius)
 			const int32 X = CX + Dx, Y = CY + Dy;
 			if (X < 0 || X > 0xFF || Y < 0 || Y > 0xFF) { continue; }
 			const uint32 W = (static_cast<uint32>(X) << 8) | static_cast<uint32>(Y);
-			if (TerrainActors.Contains(W)) { continue; }
+			if (State().TerrainActors.Contains(W)) { continue; }
 			if (AActor* A = SpawnTerrainGenerated(W))
 			{
 				AddTerrainActorEntry(W, A);
-				TerrainStreamGenerations.Add(W, AllocateTerrainStreamGeneration());
+				State().TerrainStreamGenerations.Add(W, AllocateTerrainStreamGeneration());
 				++Spawned;
 			}
 		}
@@ -1326,12 +1326,12 @@ void UAcWorldStreamer::DebugSpawnNeighborhood(uint32 CenterWord, int32 Radius)
 
 void UAcWorldStreamer::DebugClearGeneratedTerrain()
 {
-	for (TPair<uint32, TWeakObjectPtr<AActor>>& P : TerrainActors)
+	for (TPair<uint32, TWeakObjectPtr<AActor>>& P : State().TerrainActors)
 	{
 		if (P.Value.IsValid()) { P.Value->Destroy(); }
 	}
 	ClearTerrainActorEntries();
-	TerrainStreamGenerations.Empty();
+	State().TerrainStreamGenerations.Empty();
 	WaterOwnership->ResetResources();
 	UE_LOG(LogAcWorldStream, Log, TEXT("TerrainProofClear: generated terrain destroyed"));
 }

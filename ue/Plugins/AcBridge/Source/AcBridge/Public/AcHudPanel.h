@@ -488,6 +488,11 @@ public:
 	 */
 	int32 GetElementOptionChoice(const FString& Key) const;
 	/**
+	 * #8743: option Key takes Value (empty: the default) on this panel now, as the profile's would after a reload; the
+	 * caller records it in the profile itself (UAcUiWindowManager::RecordPanelOption), which a tooling op does not.
+	 */
+	void SetElementOptionForSession(const FString& Key, const FString& Value);
+	/**
 	 * The frame's own size in layout units: its resizable size before any shrink docking made this
 	 * session (the size a resize set, else the authored one), or its desired size without a resizable root.
 	 */

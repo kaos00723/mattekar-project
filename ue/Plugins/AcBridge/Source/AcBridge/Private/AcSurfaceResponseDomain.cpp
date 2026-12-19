@@ -18,6 +18,7 @@
 #include "AcWeatherDomain.h"
 #include "AcWinterFootprints.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "MattekarRenditionSubsystem.h"
 #include "MattekarPlayerSettings.h"
 #include "Util/AcFrameMath.h"
@@ -956,7 +957,7 @@ bool UAcSurfaceResponseDomain::QueryEnvironmentSpatialSample(FName OwnerId,
 	OutSample.TerrainHeightAbsoluteCm = TerrainHeightCm;
 	if (OutSample.bTerrainHeightValid)
 	{
-		// Central differences across the bilinear heightfield; AC Y is UE -Y.
+		// Central differences across the drawn split-triangle terrain; AC Y is UE -Y.
 		constexpr double NormalProbeCm = 60.0;
 		const double AcX = AbsoluteWorldCm.X;
 		const double AcY = -AbsoluteWorldCm.Y;

@@ -180,7 +180,7 @@ namespace AcRetailCharacter
 		}
 	}
 
-	static FString FormatBirthDate(int32 UnixTime)
+	FString FormatBirthDate(int32 UnixTime)
 	{
 		const std::time_t Time = UnixTime;
 		std::tm LocalTime{};
@@ -198,7 +198,7 @@ namespace AcRetailCharacter
 			LocalTime.tm_hour < 12 ? TEXT("AM") : TEXT("PM"));
 	}
 
-	static FString FormatTimePlayed(int32 Seconds)
+	FString FormatTimePlayed(int32 Seconds)
 	{
 		constexpr int32 Day = 24 * 60 * 60;
 		constexpr int32 Hour = 60 * 60;
@@ -217,7 +217,7 @@ namespace AcRetailCharacter
 		return FString::Join(Parts, TEXT(" "));
 	}
 
-	static FString ResistanceRank(uint64 Value, const uint32 (&Limits)[5])
+	static FString ResolveRank(uint64 Value, const uint32 (&Limits)[5])
 	{
 		constexpr const TCHAR* Ranks[] = {TEXT("None"), TEXT("Poor"), TEXT("Mediocre"), TEXT("Hardy"),
 			TEXT("Resilient"), TEXT("Indomitable")};
@@ -229,6 +229,18 @@ namespace AcRetailCharacter
 		return Ranks[Rank];
 	}
 
+	FString ResistanceRank(uint64 Strength, uint64 Endurance)
+	{
+		constexpr uint32 ResistanceLimits[] = {200, 260, 320, 380, 440};
+		return ResolveRank(Strength + Endurance, ResistanceLimits);
+	}
+
+	FString RegenerationRank(uint64 Strength, uint64 Endurance)
+	{
+		constexpr uint32 RecoveryLimits[] = {200, 346, 470, 580, 690};
+		return ResolveRank(Strength + 2u * Endurance, RecoveryLimits);
+	}
+
 	static int32 ReadInteger(const AcCore::FPlayerDescriptionQualities& Qualities, uint32 Property, int32 Default = 0)
 	{
 		const auto& Integers = Qualities.Properties.Integers.Entries;
@@ -236,42 +248,105 @@ namespace AcRetailCharacter
 		return Value == Integers.end() ? Default : Value->second;
 	}
 
-	static void AppendMasteries(FString& Document, const AcCore::FPlayerDescriptionQualities& Qualities,
-		const IAcOriginalViewUiAppearance& Appearance)
+	FString MasteryName(uint32 Property, int32 Mastery)
 	{
+		if (Mastery <= 0)
+		{
+			return {};
+		}
 		constexpr const TCHAR* Unknown = TEXT("Unknown");
 		constexpr const TCHAR* Melee[] = {TEXT("Unarmed Weapons"), TEXT("Swords"), TEXT("Axes"), TEXT("Maces"),
 			TEXT("Spears"), TEXT("Daggers"), TEXT("Staves"), Unknown, Unknown, Unknown, TEXT("Two Handed Weapons")};
 		constexpr const TCHAR* Ranged[] = {TEXT("Bows"), TEXT("Crossbows"), TEXT("Thrown Weapons"), Unknown,
 			TEXT("Magical Spells")};
 		constexpr const TCHAR* Summoning[] = {TEXT("Primalist"), TEXT("Necromancer"), TEXT("Naturalist")};
-		const auto Append = [&](const char* Row, uint32 Property, int32 First, TConstArrayView<const TCHAR*> Names)
+		auto Lookup = [&](int32 First, TConstArrayView<const TCHAR*> Names) -> FString
 		{
-			const int32 Mastery = ReadInteger(Qualities, Property);
-			if (Mastery > 0)
-			{
-				const int32 Index = Mastery - First;
-				Document += Appearance.FormatRetailText(TextTable, Row,
-					{{AcCore::HashUiStringToken("MASTERY"), Names.IsValidIndex(Index) ? Names[Index] : Unknown}});
-			}
+			const int32 Index = Mastery - First;
+			return Names.IsValidIndex(Index) ? Names[Index] : Unknown;
 		};
-		Append("ID_CharacterInfo_Mastery_Melee", 354, 1, Melee);
-		Append("ID_CharacterInfo_Mastery_Ranged", 355, 8, Ranged);
-		Append("ID_CharacterInfo_Mastery_Summoning", 362, 1, Summoning);
+		switch (Property)
+		{
+		case 354: return Lookup(1, Melee);
+		case 355: return Lookup(8, Ranged);
+		case 362: return Lookup(1, Summoning);
+		default: return Unknown;
+		}
 	}
 
-	static void AppendBurden(FString& Document, const AcCore::FPlayerDescriptionQualities& Qualities,
-		const IAcOriginalViewUiAppearance& Appearance, int32 Weight, int32 Capacity)
+	FAcCharacterInformation ReadInformation(const AcCore::FPlayerDescriptionQualities& Qualities,
+		int32 Weight, int32 Capacity)
 	{
-		if (Capacity > 0)
+		FAcCharacterInformation Info;
+		const auto& Integers = Qualities.Properties.Integers.Entries;
+		if (const auto Birth = Integers.find(98); Birth != Integers.end())
 		{
-			if (Weight > Capacity)
+			Info.BirthDate = FormatBirthDate(Birth->second);
+		}
+		if (const auto Played = Integers.find(125); Played != Integers.end())
+		{
+			Info.TimePlayed = FormatTimePlayed(Played->second);
+		}
+		Info.Deaths = FMath::Max(ReadInteger(Qualities, 43), 0);
+		Info.EnlightenmentTiers = FMath::Max(ReadInteger(Qualities, 390), 0);
+
+		const auto& Attributes = Qualities.Attributes.Attributes;
+		const uint64 Strength = static_cast<uint64>(Attributes[0].InitialLevel) + Attributes[0].Ranks;
+		const uint64 Endurance = static_cast<uint64>(Attributes[1].InitialLevel) + Attributes[1].Ranks;
+		Info.ResistanceRank = ResistanceRank(Strength, Endurance);
+		Info.RegenerationRank = RegenerationRank(Strength, Endurance);
+
+		// FPlayerDescriptionAttributes order is Strength, Endurance, Quickness, Coordination, Focus, Self.
+		Info.InnateStrength = static_cast<int32>(Attributes[0].InitialLevel);
+		Info.InnateEndurance = static_cast<int32>(Attributes[1].InitialLevel);
+		Info.InnateQuickness = static_cast<int32>(Attributes[2].InitialLevel);
+		Info.InnateCoordination = static_cast<int32>(Attributes[3].InitialLevel);
+		Info.InnateFocus = static_cast<int32>(Attributes[4].InitialLevel);
+		Info.InnateSelf = static_cast<int32>(Attributes[5].InitialLevel);
+
+		Info.ChessRating = ReadInteger(Qualities, 181, 1400);
+		Info.FishingSkill = ReadInteger(Qualities, 192);
+		Info.MeleeMastery = MasteryName(354, ReadInteger(Qualities, 354));
+		Info.RangedMastery = MasteryName(355, ReadInteger(Qualities, 355));
+		Info.SummoningMastery = MasteryName(362, ReadInteger(Qualities, 362));
+
+		Info.BurdenWeight = Weight;
+		Info.BurdenCapacity = Capacity;
+		if (Capacity > 0 && Weight > Capacity)
+		{
+			const double Load = static_cast<double>(Weight) / Capacity;
+			Info.BurdenPenalty = 100 - 10 * FMath::TruncToInt(FMath::Clamp(2.0 - Load, 0.0, 1.0) * 10.0);
+		}
+		Info.BurdenAugmentations = FMath::Clamp(ReadInteger(Qualities, 230), 0, 5);
+		return Info;
+	}
+
+	static void AppendMasteries(FString& Document, const FAcCharacterInformation& Info,
+		const IAcOriginalViewUiAppearance& Appearance)
+	{
+		const auto Append = [&](const char* Row, const FString& Mastery)
+		{
+			if (!Mastery.IsEmpty())
 			{
-				const double Load = static_cast<double>(Weight) / Capacity;
-				const int32 Penalty = 100 - 10 * FMath::TruncToInt(FMath::Clamp(2.0 - Load, 0.0, 1.0) * 10.0);
+				Document += Appearance.FormatRetailText(TextTable, Row,
+					{{AcCore::HashUiStringToken("MASTERY"), Mastery}});
+			}
+		};
+		Append("ID_CharacterInfo_Mastery_Melee", Info.MeleeMastery);
+		Append("ID_CharacterInfo_Mastery_Ranged", Info.RangedMastery);
+		Append("ID_CharacterInfo_Mastery_Summoning", Info.SummoningMastery);
+	}
+
+	static void AppendBurden(FString& Document, const FAcCharacterInformation& Info,
+		const IAcOriginalViewUiAppearance& Appearance)
+	{
+		if (Info.BurdenCapacity > 0)
+		{
+			if (Info.BurdenWeight > Info.BurdenCapacity)
+			{
 				Document += Appearance.FormatRetailText(TextTable, "ID_CharacterInfo_Load_Burdened", {
-					{AcCore::HashUiStringToken("BURDEN"), FText::AsNumber(Weight - Capacity).ToString()},
-					{AcCore::HashUiStringToken("PENALTY"), FText::AsNumber(Penalty).ToString()},
+					{AcCore::HashUiStringToken("BURDEN"), FText::AsNumber(Info.BurdenWeight - Info.BurdenCapacity).ToString()},
+					{AcCore::HashUiStringToken("PENALTY"), FText::AsNumber(Info.BurdenPenalty).ToString()},
 				});
 			}
 			else
@@ -279,11 +354,11 @@ namespace AcRetailCharacter
 				Document += Appearance.FormatRetailText(TextTable, "ID_CharacterInfo_Load_None", {});
 			}
 		}
-		if (const int32 BurdenAugmentations = FMath::Clamp(ReadInteger(Qualities, 230), 0, 5); BurdenAugmentations > 0)
+		if (Info.BurdenAugmentations > 0)
 		{
 			Document += Appearance.FormatRetailText(TextTable, "ID_CharacterInfo_Load_Augmentations", {
-				{AcCore::HashUiStringToken("NUM_AUGMENTATIONS"), FString::FromInt(BurdenAugmentations)},
-				{AcCore::HashUiStringToken("ADDITIONAL_LOAD"), FString::FromInt(20 * BurdenAugmentations)},
+				{AcCore::HashUiStringToken("NUM_AUGMENTATIONS"), FString::FromInt(Info.BurdenAugmentations)},
+				{AcCore::HashUiStringToken("ADDITIONAL_LOAD"), FString::FromInt(20 * Info.BurdenAugmentations)},
 			});
 		}
 	}
@@ -384,62 +459,54 @@ namespace AcRetailCharacter
 	TArray<FString> BuildInformation(const AcCore::FPlayerDescriptionQualities& Qualities,
 		const IAcOriginalViewUiAppearance& Appearance, int32 Weight, int32 Capacity)
 	{
-		const auto& Integers = Qualities.Properties.Integers.Entries;
-		const auto Number = [&](uint32 Property, int32 Default = 0)
-		{
-			return ReadInteger(Qualities, Property, Default);
-		};
+		const FAcCharacterInformation Info = ReadInformation(Qualities, Weight, Capacity);
 		using AcCore::HashUiStringToken;
 		const auto Localized = [&](const char* Row, const TMap<uint32, FString>& Values = {})
 		{
 			return Appearance.FormatRetailText(TextTable, Row, Values);
 		};
 		FString Document;
-		if (const auto Birth = Integers.find(98); Birth != Integers.end())
+		if (Info.BirthDate.IsSet())
 		{
-			Document += Localized("ID_CharacterInfo_Birth", {{HashUiStringToken("DATE"), FormatBirthDate(Birth->second)}});
+			Document += Localized("ID_CharacterInfo_Birth", {{HashUiStringToken("DATE"), *Info.BirthDate}});
 		}
-		if (const auto Played = Integers.find(125); Played != Integers.end())
+		if (Info.TimePlayed.IsSet())
 		{
-			Document += Localized("ID_CharacterInfo_Played", {{HashUiStringToken("DURATION"), FormatTimePlayed(Played->second)}});
+			Document += Localized("ID_CharacterInfo_Played", {{HashUiStringToken("DURATION"), *Info.TimePlayed}});
 		}
 		constexpr const char* Deaths[] = {"ID_CharacterInfo_Deaths_None", "ID_CharacterInfo_Deaths_One",
 			"ID_CharacterInfo_Deaths_Two", "ID_CharacterInfo_Deaths_Many"};
-		const int32 DeathCount = FMath::Max(Number(43), 0);
-		Document += Localized(Deaths[FMath::Min(DeathCount, 3)], {{HashUiStringToken("DEATHS"), FText::AsNumber(DeathCount).ToString()}});
-	if (const int32 Tiers = Number(390); Tiers > 0)
-	{
-		Document += Localized("ID_CharacterInfo_Enlightenment_Tiers",
-			{{HashUiStringToken("ENLIGHTENMENT"), FText::AsNumber(Tiers).ToString()}});
-	}
+		Document += Localized(Deaths[FMath::Min(Info.Deaths, 3)], {{HashUiStringToken("DEATHS"), FText::AsNumber(Info.Deaths).ToString()}});
+		if (Info.EnlightenmentTiers > 0)
+		{
+			Document += Localized("ID_CharacterInfo_Enlightenment_Tiers",
+				{{HashUiStringToken("ENLIGHTENMENT"), FText::AsNumber(Info.EnlightenmentTiers).ToString()}});
+		}
 		Document += TEXT("\n");
 
-		const auto& Attributes = Qualities.Attributes.Attributes;
-	const uint64 Strength = static_cast<uint64>(Attributes[0].InitialLevel) + Attributes[0].Ranks;
-	const uint64 Endurance = static_cast<uint64>(Attributes[1].InitialLevel) + Attributes[1].Ranks;
-		constexpr uint32 ResistanceLimits[] = {200, 260, 320, 380, 440};
-		constexpr uint32 RecoveryLimits[] = {200, 346, 470, 580, 690};
 		Document += Localized("ID_CharacterInfo_Resists", {
-			{HashUiStringToken("RESIST"), ResistanceRank(Strength + Endurance, ResistanceLimits)},
-			{HashUiStringToken("REGEN"), ResistanceRank(Strength + 2u * Endurance, RecoveryLimits)},
+			{HashUiStringToken("RESIST"), Info.ResistanceRank},
+			{HashUiStringToken("REGEN"), Info.RegenerationRank},
 		});
 		Document += TEXT("\n");
-		constexpr const char* StatTokens[] = {"STRENGTH", "ENDURANCE", "QUICKNESS", "COORDINATION", "FOCUS", "SELF"};
-		TMap<uint32, FString> Innate;
-		for (int32 Index = 0; Index < UE_ARRAY_COUNT(StatTokens); ++Index)
-		{
-			Innate.Add(HashUiStringToken(StatTokens[Index]), FText::AsNumber(Attributes[Index].InitialLevel).ToString());
-		}
+		const TMap<uint32, FString> Innate = {
+			{HashUiStringToken("STRENGTH"), FText::AsNumber(Info.InnateStrength).ToString()},
+			{HashUiStringToken("ENDURANCE"), FText::AsNumber(Info.InnateEndurance).ToString()},
+			{HashUiStringToken("QUICKNESS"), FText::AsNumber(Info.InnateQuickness).ToString()},
+			{HashUiStringToken("COORDINATION"), FText::AsNumber(Info.InnateCoordination).ToString()},
+			{HashUiStringToken("FOCUS"), FText::AsNumber(Info.InnateFocus).ToString()},
+			{HashUiStringToken("SELF"), FText::AsNumber(Info.InnateSelf).ToString()},
+		};
 		Document += Localized("ID_CharacterInfo_Innates", Innate);
 		Document += TEXT("\n");
-		Document += Localized("ID_CharacterInfo_Chess", {{HashUiStringToken("CHESS"), FText::AsNumber(Number(181, 1400)).ToString()}});
-		Document += Localized("ID_CharacterInfo_Fishing", {{HashUiStringToken("FISHING"), FText::AsNumber(Number(192)).ToString()}});
+		Document += Localized("ID_CharacterInfo_Chess", {{HashUiStringToken("CHESS"), FText::AsNumber(Info.ChessRating).ToString()}});
+		Document += Localized("ID_CharacterInfo_Fishing", {{HashUiStringToken("FISHING"), FText::AsNumber(Info.FishingSkill).ToString()}});
 		Document += TEXT("\n");
-		AppendMasteries(Document, Qualities, Appearance);
+		AppendMasteries(Document, Info, Appearance);
 		Document += Localized("ID_CharacterInfo_Luminance_Header");
 		AppendAugmentations(Document, Qualities, Appearance);
 		Document += TEXT("\n");
-		AppendBurden(Document, Qualities, Appearance, Weight, Capacity);
+		AppendBurden(Document, Info, Appearance);
 		TArray<FString> Lines;
 		Document.ParseIntoArray(Lines, TEXT("\n"), false);
 		return Lines;

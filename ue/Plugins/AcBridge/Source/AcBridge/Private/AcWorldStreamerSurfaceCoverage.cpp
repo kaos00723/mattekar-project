@@ -4,6 +4,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBakedTerrainReader.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcBridgeSubsystem.h"
@@ -32,14 +33,14 @@ bool UAcWorldStreamer::ReadCoveragePlane(uint32 Word, TArray<uint8>& Plane)
 
 UTexture2D* UAcWorldStreamer::ResolveCoverageTexture(uint32 Word)
 {
-	if (UTexture2D** Cached = CoverageTextureCache.Find(Word))
+	if (UTexture2D** Cached = State().CoverageTextureCache.Find(Word))
 	{
 		return *Cached;
 	}
 	TArray<uint8> Plane;
 	UTexture2D* Texture = nullptr;
 	if (BakedTerrain->IsCoverageWorldValid() && BakedTerrain->HasCoverageRecord(Word) &&
-		ReadSeasonCoveragePlane(Word, bCoverageWinter, Plane))
+		ReadSeasonCoveragePlane(Word, State().bCoverageWinter, Plane))
 	{
 		Texture = MakeControlTexture(BakedTerrain->GetCoverageResolution(), Plane.GetData(), 4, /*bNearest=*/ false);
 		if (Texture)
@@ -47,7 +48,7 @@ UTexture2D* UAcWorldStreamer::ResolveCoverageTexture(uint32 Word)
 			CoverageTextureRoots.Add(Texture);
 		}
 	}
-	CoverageTextureCache.Add(Word, Texture);
+	State().CoverageTextureCache.Add(Word, Texture);
 	return Texture;
 }
 
@@ -88,17 +89,17 @@ void UAcWorldStreamer::ReleaseBareCrownShelter(uint32 Word, TArray<uint8>& Plane
 	// it never adds a block to the scene window's cache.
 	const TArray<FAcScenePlacement>* Placements = nullptr;
 	TMap<uint32, TArray<FAcScenePlacement>> Scratch;
-	if (const FAcDatOutdoorBlock* Block = DatOutdoorBlocks.Find(Word))
+	if (const FAcDatOutdoorBlock* Block = State().DatOutdoorBlocks.Find(Word))
 	{
 		Placements = &Block->Placements;
 	}
-	else if (const TArray<FAcScenePlacement>* Cached = LandblockScenePlacements.Find(Word))
+	else if (const TArray<FAcScenePlacement>* Cached = State().LandblockScenePlacements.Find(Word))
 	{
 		Placements = Cached;
 	}
 	else
 	{
-		Placements = ResolvePlacementBlock(Word, SceneObjectsBin, Scratch);
+		Placements = ResolvePlacementBlock(Word, State().SceneObjectsBin, Scratch);
 	}
 	if (!Placements)
 	{
@@ -121,13 +122,13 @@ void UAcWorldStreamer::SyncCoverageSeason()
 {
 	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
 	const bool bWinter = Season && Season->GetEffectiveSeason() == EAcSeason::Winter;
-	if (bWinter != bCoverageWinter)
+	if (bWinter != State().bCoverageWinter)
 	{
 		// Every resident texture heads for the new season, including any still pending for the last one.
-		bCoverageWinter = bWinter;
-		CoverageTextureCache.GenerateKeyArray(CoverageSeasonPending);
+		State().bCoverageWinter = bWinter;
+		State().CoverageTextureCache.GenerateKeyArray(State().CoverageSeasonPending);
 	}
-	if (CoverageSeasonPending.IsEmpty())
+	if (State().CoverageSeasonPending.IsEmpty())
 	{
 		return;
 	}
@@ -137,10 +138,10 @@ void UAcWorldStreamer::SyncCoverageSeason()
 	const int32 Resolution = BakedTerrain->GetCoverageResolution();
 	TArray<uint8> Baked;
 	TArray<uint8> Plane;
-	while (!CoverageSeasonPending.IsEmpty() && FPlatformTime::Seconds() - Start < BudgetSeconds)
+	while (!State().CoverageSeasonPending.IsEmpty() && FPlatformTime::Seconds() - Start < BudgetSeconds)
 	{
-		const uint32 Word = CoverageSeasonPending.Pop(EAllowShrinking::No);
-		UTexture2D* const* Found = CoverageTextureCache.Find(Word);
+		const uint32 Word = State().CoverageSeasonPending.Pop(EAllowShrinking::No);
+		UTexture2D* const* Found = State().CoverageTextureCache.Find(Word);
 		UTexture2D* Texture = Found ? *Found : nullptr;
 		if (!Texture || Resolution <= 0 || !ReadCoveragePlane(Word, Baked) ||
 			!ReadSeasonCoveragePlane(Word, true, Plane) || Plane == Baked)

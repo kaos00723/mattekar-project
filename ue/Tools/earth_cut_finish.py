@@ -22,6 +22,7 @@ def build(import_texture):
     passage = build_master(textures, EARTH_ROOT, 'M_Earth', axial=True)
     transition = build_master(textures, EARTH_ROOT, 'M_MossTransition', axial=True, masked=True)
     build_chamber(textures)
+    build_dark_chamber()
     return passage, transition, turn_instance(crossing)
 
 
@@ -35,7 +36,18 @@ def build_chamber(textures=None):
     return build_master(textures, ROOT, 'M_ChamberEarth', chamber=True)
 
 
-def build_master(textures, root, name, *, axial=False, masked=False, chamber=False):
+def build_dark_chamber():
+    require_no_play_session('Building the dark Earthen chamber')
+    rock = '/Game/Mattekar/Rendition/WorldArt/Dungeons/DrudgeCitadel/Textures/'
+    textures = dict(Stone=unreal.load_asset(rock + 'T_rockface_r29_albedo'),
+                    Shale=unreal.load_asset(rock + 'T_flag_r27_albedo'),
+                    Clay=unreal.load_asset(ROOT + 'T_clay_Color'),
+                    Gravel=unreal.load_asset(ROOT + 'T_gravel_Color'),
+                    EarthFloor=unreal.load_asset(EARTH_ROOT + 'T_Earth_floor'))
+    return build_master(textures, ROOT, 'M_DarkChamber', dark=True)
+
+
+def build_master(textures, root, name, *, axial=False, masked=False, chamber=False, dark=False):
     material = asset_material(root, name)
     edit = unreal.MaterialEditingLibrary
 
@@ -46,13 +58,19 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
         quiet(material, 'two_sided', False)
         quiet(material, 'tangent_space_normal', False)
         quiet(material, 'used_with_instanced_static_meshes', True)
+        vertex = node(unreal.MaterialExpressionVertexColor)
+        bindings = dict(ShellNormal=node(unreal.MaterialExpressionVertexNormalWS), Role=(vertex, 'A'),
+                        UV=node(unreal.MaterialExpressionTextureCoordinate), P=node(unreal.MaterialExpressionWorldPosition))
         local = node(unreal.MaterialExpressionVertexInterpolator)
         edit.connect_material_expressions(node(unreal.MaterialExpressionPreSkinnedPosition), '', local, 'VS')
-        vertex = node(unreal.MaterialExpressionVertexColor)
-        bindings = dict(LocalPosition=local, ShellNormal=node(unreal.MaterialExpressionVertexNormalWS),
-                        Role=(vertex, 'A'),
-                        UV=node(unreal.MaterialExpressionTextureCoordinate), P=node(unreal.MaterialExpressionWorldPosition),
-                        OriginCm=add_world_origin_cm(node, '/Game/Mattekar/RuntimeContent/MPC_AcWorld', -400, 0))
+        bindings['LocalPosition'] = local
+        if dark:
+            height = node(unreal.MaterialExpressionTextureCoordinate)
+            quiet(height, 'coordinate_index', 1)
+            bindings.update(Elevation=height, WallFace=(vertex, 'R'), TallOctagon=(vertex, 'G'),
+                            Route=(vertex, 'B'))
+        else:
+            bindings['OriginCm'] = add_world_origin_cm(node, '/Game/Mattekar/RuntimeContent/MPC_AcWorld', -400, 0)
         if chamber:
             rock = '/Game/Mattekar/Rendition/WorldArt/Dungeons/DrudgeCitadel/Textures/'
             textures = dict(textures, Stone=unreal.load_asset(rock + 'T_rockface_r29_albedo'),
@@ -65,13 +83,16 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
             tex = node(unreal.MaterialExpressionTextureObject)
             tex.set_editor_property('texture', image)
             bindings[pin] = tex
-        code = (SOURCE / 'cut-earth.hlsl').read_text('ascii')
+        code = (SOURCE / ('dark-chamber.hlsl' if dark else 'cut-earth.hlsl')).read_text('ascii')
         if chamber:
             code = '#define CUT_EARTH_CHAMBER\n' + code
             mouth = node(unreal.MaterialExpressionTextureCoordinate)
             quiet(mouth, 'coordinate_index', 1)
             bindings.update(FloorRole=(vertex, 'G'), ShaleExposure=(vertex, 'R'), WashBlend=(vertex, 'B'),
                             Mouth=mouth)
+            code = portal_finish(code, bindings, node)
+            code = mineral_finish(code, bindings, node)
+        elif dark:
             code = portal_finish(code, bindings, node)
             code = mineral_finish(code, bindings, node)
         elif axial:
@@ -88,15 +109,18 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
             code += '\n' + (EARTH_SOURCE / 'transition.hlsl').read_text('ascii')
             connect_transition_mask(material, vertex, bindings)
         properties = [('Colour', 3, 'MP_BASE_COLOR'), ('Normal', 3, 'MP_NORMAL'), ('Roughness', 1, 'MP_ROUGHNESS')]
-        if chamber:
+        if chamber or dark:
             properties.append(('MineralGlow', 3, 'MP_EMISSIVE_COLOR'))
+        if dark:
+            properties.append(('Specular', 1, 'MP_SPECULAR'))
         outputs = surface_node(material, code, bindings, [(name, width) for name, width, _ in properties])
         for output, _, prop in properties:
             if not edit.connect_material_property(outputs[output], '', getattr(unreal.MaterialProperty, prop)):
                 raise RuntimeError('Cannot bind cut-earth ' + output)
-        specular = node(unreal.MaterialExpressionConstant)
-        quiet(specular, 'r', .25)
-        edit.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
+        if not dark:
+            specular = node(unreal.MaterialExpressionConstant)
+            quiet(specular, 'r', .25)
+            edit.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
     if compiled.errors:
         raise RuntimeError(str(compiled.errors))
     return finish(material)

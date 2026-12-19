@@ -252,6 +252,29 @@ struct FAcNativeWorldName
 	uint32 Wcid = 0;
 };
 
+/**
+ * #8743: one named object the world frame shows near the player, for Find Target's Nearby list and watch. The offset is
+ * east, north and up from the player in meters.
+ */
+struct FAcNativeNearbyObject
+{
+	uint32 ObjectId = 0;
+	FString Name;
+	float East = 0.0f;
+	float North = 0.0f;
+	float Up = 0.0f;
+	float Distance = 0.0f;
+	uint32 ItemType = 0;
+	uint32 DescriptionFlags = 0;
+	uint32 IconId = 0;
+	uint32 UnderlayIconId = 0;
+	uint32 OverlayIconId = 0;
+	/** A pet's owner, else 0. */
+	uint32 PetOwnerId = 0;
+	bool bFellow = false;
+	bool bAttackable = false;
+};
+
 struct FAcNativeCombatInput
 {
 	EAcNativeCombatInputKind Kind = EAcNativeCombatInputKind::Toggle;

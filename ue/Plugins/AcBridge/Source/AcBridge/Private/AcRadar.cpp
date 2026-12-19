@@ -1,7 +1,11 @@
 #include "AcRadar.h"
+#include "AcCompassArrow.h"
+#include "AcCompassNavigation.h"
 #include "AcDungeonMap.h"
 #include "AcDungeonMapInk.h"
 #include "AcDungeonMapService.h"
+#include "AcRadarAcui.h"
+#include "AcCompassLand.h"
 #include "AcRadarRetailLayout.h"
 #include "AcRadarRetailSurface.h"
 #include "AcTextStyle.h"
@@ -9,6 +13,16 @@
 #include "AcUiHudZones.h"
 
 #include "AcUiModel.h"
+#include "AcRadarDomain.h"
+#include "AcUiPresentation.h"
+#include "AcUiTheme.h"
+#include "AcUiWindowManager.h"
+#include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitTypes.h"
+#include "Kit/AcUiTextField.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "Blueprint/WidgetTree.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -17,7 +31,9 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
+#include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -31,7 +47,9 @@
 #include "Styling/CoreStyle.h"
 #include "Types/SlateVector2.h"
 #include "Widgets/Input/SButton.h"
+#include "AcCompassView.h"
 #include "MattekarMapSubsystem.h"
+#include "MattekarSettingsSubsystem.h"
 #include "Widgets/SLeafWidget.h"
 
 #include <initializer_list>
@@ -50,13 +68,6 @@ namespace
 	TAutoConsoleVariable<int32> CVarRadarCoordinates(
 		TEXT("ac.RadarCoordinates"), 1,
 		TEXT("Show the client-authored coordinate readout when its retail option is enabled (0/1)."));
-
-	FString FormatRadarCoordinates(float EastWest, float NorthSouth)
-	{
-		return FString::Printf(TEXT("%.1f%s, %.1f%s"),
-			FMath::Abs(NorthSouth), NorthSouth >= 0.0f ? TEXT("N") : TEXT("S"),
-			FMath::Abs(EastWest), EastWest >= 0.0f ? TEXT("E") : TEXT("W"));
-	}
 
 	FVector2f ContactPosition(const FAcUiRadarState& Radar, const FAcUiRadarContact& Contact,
 		const FVector2f& Center, float Radius)
@@ -171,9 +182,13 @@ static constexpr float ClassicTokenRadius = 54.5f;
 static constexpr float ClassicTokenWidth = 10.0f;
 static constexpr float ClassicTokenHeight = 9.0f;
 
-/** Where the contacts fall: inside the ring with Classic's art, else inside the padding. */
-static float ContactRadius(const FVector2f& Size, const AcUiClassicArt::FRadarArt* Classic)
+/** Where the contacts fall: inside the ring with Classic or ACUI, else inside the padding. */
+static float ContactRadius(const FVector2f& Size, const AcUiClassicArt::FRadarArt* Classic, bool bAcui)
 {
+	if (bAcui)
+	{
+		return AcRadarAcui::ContactRadius(Size);
+	}
 	const float Half = FMath::Min(Size.X, Size.Y) * 0.5f;
 	return FMath::Max(1.0f, Classic ? Half * ClassicContactRadius / (ClassicDiscPixels * 0.5f) : Half - RadarPadding);
 }
@@ -393,20 +408,20 @@ static int32 DrawDungeonUnderlay(const FAcDungeonMapView& View, const FAcDungeon
 
 /**
  * ADR 0058: the player's own marker at the radar's centre over a dungeon map (the user's call of
- * 2026-11-26): a chevron pointing up, since the radar is heading-up, over the map and under the blips,
- * in the text colour with a dark rim so it reads on lit floor and dark rock alike.
+ * 2026-11-26): a chevron pointing up heading-up, or along the facing north-up (#8743, TurnDegrees), over the map
+ * and under the blips, in the text colour with a dark rim so it reads on lit floor and dark rock alike.
  */
 static void DrawPlayerMarker(FSlateWindowElementList& OutDrawElements, int32 Layer, const FGeometry& Geometry,
-	const FVector2f& Center, float Opacity)
+	const FVector2f& Center, float Opacity, float TurnDegrees = 0.0f)
 {
 	if (!FSlateApplication::IsInitialized())
 	{
 		return;
 	}
-	const FVector2f Tip = Center + FVector2f(0.0f, -8.0f);
-	const FVector2f Right = Center + FVector2f(6.0f, 6.0f);
-	const FVector2f Notch = Center + FVector2f(0.0f, 2.5f);
-	const FVector2f Left = Center + FVector2f(-6.0f, 6.0f);
+	const FVector2f Tip = Center + AcRadarAcui::TurnOffset(FVector2f(0.0f, -8.0f), TurnDegrees);
+	const FVector2f Right = Center + AcRadarAcui::TurnOffset(FVector2f(6.0f, 6.0f), TurnDegrees);
+	const FVector2f Notch = Center + AcRadarAcui::TurnOffset(FVector2f(0.0f, 2.5f), TurnDegrees);
+	const FVector2f Left = Center + AcRadarAcui::TurnOffset(FVector2f(-6.0f, 6.0f), TurnDegrees);
 	FLinearColor Fill = AcTextStyle::Text();
 	Fill.A *= Opacity;
 	const FColor Packed = Fill.ToFColor(true);
@@ -508,7 +523,9 @@ public:
 
 	virtual FVector2D ComputeDesiredSize(float) const override
 	{
-		return FVector2D(RadarDesiredSize, RadarDesiredSize);
+		const float Dim = AcRadarAcui::IsActive() ? (Owner.IsValid() ? Owner->GetRingDiameter() : AcRadarAcui::RingDiameter())
+			: RadarDesiredSize;
+		return FVector2D(Dim, Dim);
 	}
 
 	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
@@ -520,12 +537,18 @@ public:
 		{
 			return LayerId;
 		}
+		// #8743: north-up turns the player's arrow instead of the map.
+		const AcCompassView::FView* View = Owner->GetCompassView();
+		const bool bHeadingUp = !View || View->bHeadingUp;
+		const float ArrowTurn = View ? View->PlayerArrowDegrees : 0.0f;
 
 		const FVector2f Size = UE::Slate::CastToVector2f(AllottedGeometry.GetLocalSize());
 		const FVector2f Center = Size * 0.5f;
 		// #7636: in Classic the radar is drawn in the theme's art, at retail's proportions.
+		// #8689: in ACUI the radar draws gvbz's vector Compass ring, graduations, letters and gold arrow.
 		const AcUiClassicArt::FRadarArt* Classic = AcUiClassicArt::FindRadarArt();
-		const float Radius = ContactRadius(Size, Classic);
+		const bool bAcui = !Classic && AcRadarAcui::IsActive();
+		const float Radius = ContactRadius(Size, Classic, bAcui);
 		// One retail pixel of the Classic disc, in local units.
 		const float RetailPixel = FMath::Min(Size.X, Size.Y) / ClassicDiscPixels;
 		const FPaintGeometry PaintGeometry = AllottedGeometry.ToPaintGeometry();
@@ -536,8 +559,17 @@ public:
 			FSlateColor(AcTextStyle::Color(AcTextStyle::EAcPaletteRole::Accent, 0.95f));
 		if (Classic)
 		{
-			FSlateDrawElement::MakeBox(OutDrawElements, LayerId, PaintGeometry, Classic->Disc, ESlateDrawEffect::None,
+			// The disc's art carries retail's forward wedge: north-up (#8743), it turns with the facing.
+			const FPaintGeometry DiscGeometry = bHeadingUp ? PaintGeometry
+				: AllottedGeometry.ToPaintGeometry(Size, FSlateLayoutTransform(),
+					FSlateRenderTransform(FQuat2f(FMath::DegreesToRadians(ArrowTurn))), FVector2f(0.5f, 0.5f));
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId, DiscGeometry, Classic->Disc, ESlateDrawEffect::None,
 				ArtTint);
+		}
+		else if (bAcui)
+		{
+			AcRadarAcui::DrawDisc(OutDrawElements, LayerId, AllottedGeometry, Center,
+				AcRadarAcui::InnerRadius(Size), Opacity);
 		}
 		else
 		{
@@ -557,6 +589,17 @@ public:
 			Layer = DrawDungeonUnderlay(DungeonView, RevealFade, *Radar, AllottedGeometry, Center, Radius,
 				Opacity, OutDrawElements, Layer);
 		}
+		else if (const AcCompassLand::FLandView* Land = bAcui ? Owner->GetCompassLand() : nullptr)
+		{
+			// #8743: ACUI's land map outdoors (compass.md "Map"), then its view cone along the facing.
+			Layer = AcRadarAcui::DrawLand(*Land, Owner->GetMapSubsystem(), Radar->HeadingDegrees, Radar->Range,
+				OutDrawElements, Layer, AllottedGeometry, Center, Radius, AcRadarAcui::InnerRadius(Size), Opacity);
+		}
+		if (bAcui)
+		{
+			AcRadarAcui::DrawViewCone(OutDrawElements, Layer++, AllottedGeometry, Center, AcRadarAcui::InnerRadius(Size),
+				ArrowTurn, Opacity);
+		}
 
 		if (Classic)
 		{
@@ -568,6 +611,12 @@ public:
 					ArtTint);
 			}
 			DrawClassicCompass(*Classic, *Radar, AllottedGeometry, Center, RetailPixel, Opacity, OutDrawElements, Layer + 1);
+		}
+		else if (bAcui)
+		{
+			AcRadarAcui::DrawRingAndCompass(*Radar, OutDrawElements, Layer, AllottedGeometry, Center, Opacity);
+			AcRadarAcui::DrawPlayerArrow(OutDrawElements, Layer + 1, AllottedGeometry, Center,
+				AcRadarAcui::InnerRadius(Size), Opacity, ArrowTurn);
 		}
 		else
 		{
@@ -600,9 +649,10 @@ public:
 					Index == 0 ? AcTextStyle::Accent() : AcTextStyle::TextMuted());
 			}
 
-			if (bDungeonMap)
+			// North-up, the chevron shows which way the character faces.
+			if (bDungeonMap || !bHeadingUp)
 			{
-				DrawPlayerMarker(OutDrawElements, Layer + 1, AllottedGeometry, Center, Opacity);
+				DrawPlayerMarker(OutDrawElements, Layer + 1, AllottedGeometry, Center, Opacity, ArrowTurn);
 			}
 		}
 
@@ -638,10 +688,65 @@ public:
 				HoveredContact = &Contact;
 			}
 		}
-		if (Classic)
+		// #8743: the destination, when it can be pointed to and lies inside the disc (8 in from its edge): a ring 14
+		// across with a 4 dot in its middle (compass.md, radar.destinationMark).
+		if (const AcCompassNavigation::FGuidance* Guidance = Owner->GetCompassGuidance();
+			Guidance && Guidance->bPointable && !Radar->bBlankBlips)
+		{
+			const float Reach = static_cast<float>(Guidance->DistanceMeters) * Radius / FMath::Max(Radar->Range, 1.0f);
+			if (Reach <= Radius - 8.0f)
+			{
+				const float Turn = FMath::DegreesToRadians(bHeadingUp
+					? Guidance->RelativeBearingDegrees : Guidance->BearingDegrees);
+				const FVector2f Mark = Center + FVector2f(FMath::Sin(Turn), -FMath::Cos(Turn)) * Reach;
+				FLinearColor MarkColor = AcUiTheme::Get().Get(TEXT("radar.destinationMark"),
+					AcUiPresentation::IsHighContrast());
+				MarkColor.A *= Opacity;
+				DrawCircle(OutDrawElements, ContactLayer + 1, PaintGeometry, Mark, 6.0f, MarkColor, 2.0f, 24);
+				const FSlateRoundedBoxBrush Dot(FLinearColor::White, 2.0f);
+				FSlateDrawElement::MakeBox(OutDrawElements, ContactLayer + 1,
+					AllottedGeometry.ToPaintGeometry(FVector2f(4.0f, 4.0f), FSlateLayoutTransform(Mark - FVector2f(2.0f, 2.0f))),
+					&Dot, ESlateDrawEffect::None, MarkColor);
+			}
+		}
+		// #8743 Find Target: a red x on each marked target, on its contact inside the disc, else held just inside the
+		// edge in its direction (find_target.md "Alerts"; radar.targetMark, ACUI #FF342C), over a dark keyline.
+		if (View && !View->TargetMarks.IsEmpty() && !Radar->bBlankBlips)
+		{
+			FLinearColor MarkColor = AcUiTheme::Get().Get(TEXT("radar.targetMark"), AcUiPresentation::IsHighContrast());
+			MarkColor.A *= Opacity;
+			const FLinearColor Keyline = AcTextStyle::Color(AcTextStyle::EAcPaletteRole::PanelInset, 0.9f * Opacity);
+			const float Hold = FMath::Max(Radius - 7.0f, 1.0f);
+			for (const FVector& Mark : View->TargetMarks)
+			{
+				FAcUiRadarContact AtMark;
+				AtMark.Relative = Mark;
+				FVector2f Position = ContactPosition(*Radar, AtMark, Center, Radius);
+				const FVector2f Offset = Position - Center;
+				if (Offset.Size() > Hold)
+				{
+					Position = Center + Offset.GetSafeNormal() * Hold;
+				}
+				const float Arm = 4.0f;
+				for (const TPair<FLinearColor, float>& Stroke : {TPair<FLinearColor, float>(Keyline, 3.6f),
+					TPair<FLinearColor, float>(MarkColor, 1.8f)})
+				{
+					const int32 MarkLayer = ContactLayer + (Stroke.Value > 2.0f ? 1 : 2);
+					DrawLine(OutDrawElements, MarkLayer, PaintGeometry,
+						{ Position + FVector2f(-Arm, -Arm), Position + FVector2f(Arm, Arm) }, Stroke.Key, Stroke.Value);
+					DrawLine(OutDrawElements, MarkLayer, PaintGeometry,
+						{ Position + FVector2f(-Arm, Arm), Position + FVector2f(Arm, -Arm) }, Stroke.Key, Stroke.Value);
+				}
+			}
+		}
+		if (Classic && bHeadingUp)
 		{
 			// Retail draws the player last, over the contacts.
 			DrawClassicPlayer(OutDrawElements, ContactLayer + 1, PaintGeometry, Center, RetailPixel, Opacity);
+		}
+		else if (Classic)
+		{
+			DrawPlayerMarker(OutDrawElements, ContactLayer + 1, AllottedGeometry, Center, Opacity, ArrowTurn);
 		}
 
 		const FString PosedName = CVarRadarPoseHoverLabel.GetValueOnGameThread();
@@ -674,6 +779,18 @@ public:
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry,
 		const FPointerEvent& MouseEvent) override
 	{
+		// #8743: in Edit HUD a press on ACUI's ring band sizes the Compass, its middle held where it is.
+		if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && IsOnRingBand(MyGeometry, MouseEvent))
+		{
+			bResizingRing = true;
+			RingResizeCentre = MyGeometry.LocalToAbsolute(MyGeometry.GetLocalSize() * 0.5);
+			RingResizeScale = FMath::Max(0.01f, MyGeometry.GetAccumulatedLayoutTransform().GetScale());
+			RingResizeStartDistance = static_cast<float>(
+				FVector2D::Distance(MouseEvent.GetScreenSpacePosition(), RingResizeCentre) / RingResizeScale);
+			RingResizeStartDiameter = Owner->GetRingDiameter();
+			RingResizeDiameter = RingResizeStartDiameter;
+			return FReply::Handled().CaptureMouse(SharedThis(this));
+		}
 		SelectIfPrimaryButton(MyGeometry, MouseEvent);
 		return FReply::Handled(); // the complete bounds consume every pointer press
 	}
@@ -685,19 +802,67 @@ public:
 		return FReply::Handled();
 	}
 
-	virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override
+	virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent& MouseEvent) override
 	{
+		if (bResizingRing && MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+		{
+			UpdateRingResize(MouseEvent.GetScreenSpacePosition());
+			EndRingResize();
+			return FReply::Handled().ReleaseMouseCapture();
+		}
 		return FReply::Handled();
+	}
+
+	virtual void OnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override
+	{
+		EndRingResize();
+		SLeafWidget::OnMouseCaptureLost(CaptureLostEvent);
+	}
+
+	virtual FCursorReply OnCursorQuery(const FGeometry& MyGeometry, const FPointerEvent& CursorEvent) const override
+	{
+		if (bResizingRing || IsOnRingBand(MyGeometry, CursorEvent))
+		{
+			return FCursorReply::Cursor(EMouseCursor::ResizeSouthEast);
+		}
+		return FCursorReply::Unhandled();
 	}
 
 	virtual FReply OnMouseMove(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
 	{
+		if (bResizingRing)
+		{
+			// Locked mid-drag (Edit HUD closed), the drag ends there.
+			if (!Owner.IsValid() || !Owner->CanResizeRing())
+			{
+				EndRingResize();
+				return FReply::Handled().ReleaseMouseCapture();
+			}
+			UpdateRingResize(MouseEvent.GetScreenSpacePosition());
+			return FReply::Handled();
+		}
 		const int64 NewHoveredIid = HitTest(MyGeometry,
 			UE::Slate::CastToVector2f(MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition())));
 		if (NewHoveredIid != HoveredIid)
 		{
 			HoveredIid = NewHoveredIid;
 			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		return FReply::Handled();
+	}
+
+	virtual FReply OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
+	{
+		// #8743: the wheel over the map zooms, about the character; over the ring (or the frame's corners) it does
+		// nothing. Either way it never reaches the camera.
+		const FVector2f Size = UE::Slate::CastToVector2f(MyGeometry.GetLocalSize());
+		const FVector2f Local = UE::Slate::CastToVector2f(MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition()));
+		const AcUiClassicArt::FRadarArt* Classic = AcUiClassicArt::FindRadarArt();
+		const float MapRadius = ContactRadius(Size, Classic, !Classic && AcRadarAcui::IsActive());
+		const int32 Notches = FMath::RoundToInt32(MouseEvent.GetWheelDelta());
+		if (Owner.IsValid() && Notches != 0 && (Local - Size * 0.5f).SizeSquared() <= MapRadius * MapRadius)
+		{
+			Owner->StepCompassZoom(Notches);
 		}
 		return FReply::Handled();
 	}
@@ -713,6 +878,64 @@ public:
 	}
 
 private:
+	bool IsOnRingBand(const FGeometry& Geometry, const FPointerEvent& Event) const
+	{
+		if (!Owner.IsValid() || !Owner->CanResizeRing())
+		{
+			return false;
+		}
+		const FVector2f Size = UE::Slate::CastToVector2f(Geometry.GetLocalSize());
+		const FVector2f Local = UE::Slate::CastToVector2f(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
+		return AcCompassView::IsOnRingBand((Local - Size * 0.5f).Size(), AcRadarAcui::InnerRadius(Size),
+			AcRadarAcui::OuterRadius(Size));
+	}
+
+	void UpdateRingResize(const FVector2D& ScreenPosition)
+	{
+		if (!Owner.IsValid())
+		{
+			return;
+		}
+		// The pointer's distance from where the ring's middle will be at each size (it moves when grown from a corner).
+		const FVector2D Pointer = (ScreenPosition - RingResizeCentre) / RingResizeScale;
+		const UAcRadarSurface& Surface = *Owner;
+		const float Start = RingResizeStartDiameter;
+		const float Diameter = AcCompassView::FitRing([&Pointer, &Surface, Start](float Size)
+			{
+				return static_cast<float>(FVector2D::Distance(Pointer, Surface.GetRingCentreShift(Start, Size)));
+			}, RingResizeStartDistance - Start * 0.5f, RingResizeDiameter);
+		if (Diameter != RingResizeDiameter)
+		{
+			RingResizeDiameter = Diameter;
+			Owner->SetRingDiameter(Diameter, false);
+		}
+	}
+
+	/**
+	 * The size is saved when the drag ends in Edit HUD. Ended because Edit HUD closed under it (its Cancel restores the
+	 * profile first), the drag is given up: the ring goes back to its saved size and nothing is recorded.
+	 */
+	void EndRingResize()
+	{
+		if (!bResizingRing)
+		{
+			return;
+		}
+		bResizingRing = false;
+		if (!Owner.IsValid() || RingResizeDiameter == RingResizeStartDiameter)
+		{
+			return;
+		}
+		if (Owner->CanResizeRing())
+		{
+			Owner->SetRingDiameter(RingResizeDiameter, true);
+		}
+		else
+		{
+			Owner->DiscardRingDiameter();
+		}
+	}
+
 	int64 HitTest(const FGeometry& Geometry, const FVector2f& LocalPosition) const
 	{
 		const FAcUiRadarState* Radar = Owner.IsValid() ? Owner->GetRadarState() : nullptr;
@@ -722,7 +945,8 @@ private:
 		}
 		const FVector2f Size = UE::Slate::CastToVector2f(Geometry.GetLocalSize());
 		const FVector2f Center = Size * 0.5f;
-		const float Radius = ContactRadius(Size, AcUiClassicArt::FindRadarArt());
+		const AcUiClassicArt::FRadarArt* Classic = AcUiClassicArt::FindRadarArt();
+		const float Radius = ContactRadius(Size, Classic, !Classic && AcRadarAcui::IsActive());
 		float NearestDistanceSq = RadarHitRadius * RadarHitRadius;
 		int64 NearestIid = 0;
 		for (const FAcUiRadarContact& Contact : Radar->GetVisibleContacts())
@@ -754,6 +978,13 @@ private:
 
 	TWeakObjectPtr<UAcRadarSurface> Owner;
 	int64 HoveredIid = 0;
+	/** #8743: a drag on the ring's band, measured from the ring's middle where it was pressed (absolute space). */
+	bool bResizingRing = false;
+	FVector2D RingResizeCentre = FVector2D::ZeroVector;
+	float RingResizeScale = 1.0f;
+	float RingResizeStartDistance = 0.0f;
+	float RingResizeStartDiameter = 0.0f;
+	float RingResizeDiameter = 0.0f;
 	// Refreshed from the palette in the (volatile) OnPaint so a live high-contrast toggle
 	// reaches the rim and hover outlines without rebuilding the widget.
 	mutable FSlateRoundedBoxBrush BackgroundBrush;
@@ -775,8 +1006,56 @@ void UAcRadarSurface::SetRadarWidget(UAcRadarWidget* InRadarWidget)
 
 const FAcUiRadarState* UAcRadarSurface::GetRadarState() const
 {
+	if (const AcCompassView::FView* View = GetCompassView())
+	{
+		return &View->Radar;
+	}
 	const UAcUiModel* Model = RadarWidget != nullptr ? RadarWidget->GetUiModel() : nullptr;
 	return Model != nullptr ? &Model->GetRadar() : nullptr;
+}
+
+const AcCompassView::FView* UAcRadarSurface::GetCompassView() const
+{
+	return RadarWidget != nullptr ? RadarWidget->GetCompassView() : nullptr;
+}
+
+void UAcRadarSurface::StepCompassZoom(int32 Notches) const
+{
+	if (RadarWidget != nullptr)
+	{
+		RadarWidget->StepCompassZoom(Notches);
+	}
+}
+
+float UAcRadarSurface::GetRingDiameter() const
+{
+	return RadarWidget != nullptr ? RadarWidget->GetRingDiameter() : AcRadarAcui::RingDiameter();
+}
+
+bool UAcRadarSurface::CanResizeRing() const
+{
+	return RadarWidget != nullptr && RadarWidget->CanResizeRing();
+}
+
+void UAcRadarSurface::DiscardRingDiameter() const
+{
+	if (RadarWidget != nullptr)
+	{
+		RadarWidget->DiscardRingDiameter();
+	}
+}
+
+FVector2D UAcRadarSurface::GetRingCentreShift(float FromDiameter, float ToDiameter) const
+{
+	return RadarWidget != nullptr ? RadarWidget->GetRingCentreShift(FromDiameter, ToDiameter) : FVector2D::ZeroVector;
+}
+
+void UAcRadarSurface::SetRingDiameter(float Diameter, bool bSave) const
+{
+	if (RadarWidget != nullptr)
+	{
+		RadarWidget->SetRingDiameter(Diameter, bSave);
+	}
 }
 
 bool UAcRadarSurface::GetDungeonView(FAcDungeonMapView& OutView) const
@@ -786,6 +1065,11 @@ bool UAcRadarSurface::GetDungeonView(FAcDungeonMapView& OutView) const
 	const UMattekarMapSubsystem* Map = GameInstance ? GameInstance->GetSubsystem<UMattekarMapSubsystem>() : nullptr;
 	const UAcDungeonMapService* DungeonMaps = Map ? Map->GetDungeonMaps() : nullptr;
 	return DungeonMaps && DungeonMaps->GetView(OutView);
+}
+
+const AcCompassNavigation::FGuidance* UAcRadarSurface::GetCompassGuidance() const
+{
+	return RadarWidget != nullptr ? RadarWidget->GetCompassGuidance() : nullptr;
 }
 
 void UAcRadarSurface::SelectRadarObject(int64 ObjectIid) const
@@ -900,15 +1184,91 @@ void UAcRadarWidget::NativeConstruct()
 	{
 		RadarSurface->SetRadarWidget(this);
 	}
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { RefreshCoordinatesChrome(); });
+	RefreshCoordinatesChrome();
+	// #8743: the navigation row's controls take their presses from the world.
+	for (UWidget* Control : {static_cast<UWidget*>(EnterCoordinatesButton.Get()),
+		static_cast<UWidget*>(CoordinatesPlateOuter.Get()), static_cast<UWidget*>(CoordinatesInputFrame.Get()),
+		static_cast<UWidget*>(RemoteArrowGem.Get()), static_cast<UWidget*>(LockInterfaceGem.Get()),
+		static_cast<UWidget*>(FindTargetGem.Get())})
+	{
+		if (Control)
+		{
+			RegisterHudPointerBlocker(Control);
+		}
+	}
+	if (UGameInstance* GameInstance = GetGameInstance())
+	{
+		if (UMattekarSettingsSubsystem* Settings = GameInstance->GetSubsystem<UMattekarSettingsSubsystem>())
+		{
+			Settings->RegisterEscapeDismissable(this);
+		}
+	}
 }
 
 void UAcRadarWidget::NativeDestruct()
 {
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	if (UGameInstance* GameInstance = GetGameInstance())
+	{
+		if (UMattekarSettingsSubsystem* Settings = GameInstance->GetSubsystem<UMattekarSettingsSubsystem>())
+		{
+			Settings->UnregisterEscapeDismissable(this);
+		}
+	}
+	CloseCoordinatesInput();
+	SyncRadarExtentBelow(true);
+	for (UWidget* Control : {static_cast<UWidget*>(EnterCoordinatesButton.Get()),
+		static_cast<UWidget*>(CoordinatesPlateOuter.Get()), static_cast<UWidget*>(CoordinatesInputFrame.Get()),
+		static_cast<UWidget*>(RemoteArrowGem.Get()), static_cast<UWidget*>(LockInterfaceGem.Get()),
+		static_cast<UWidget*>(FindTargetGem.Get())})
+	{
+		if (Control)
+		{
+			UnregisterHudPointerBlocker(Control);
+		}
+	}
 	if (RadarSurface != nullptr)
 	{
 		RadarSurface->SetRadarWidget(nullptr);
 	}
 	Super::NativeDestruct();
+}
+
+void UAcRadarWidget::RefreshCoordinatesChrome()
+{
+	const AcUiClassicArt::FRadarArt* Classic = AcUiClassicArt::FindRadarArt();
+	const bool bAcui = !Classic && AcRadarAcui::IsActive();
+	if (RadarSurfaceFrame)
+	{
+		const float SurfaceDim = bAcui ? GetRingDiameter() : RadarDesiredSize;
+		LastRingDiameter = SurfaceDim;
+		RadarSurfaceFrame->SetWidthOverride(SurfaceDim);
+		RadarSurfaceFrame->SetHeightOverride(SurfaceDim);
+		if (RadarPanelFrame)
+		{
+			RadarPanelFrame->SetWidthOverride(FMath::Max(RadarDesiredSize, SurfaceDim));
+		}
+		PlaceRingGems(SurfaceDim, bAcui);
+	}
+	AcRadarAcui::ApplyCoordinatesChrome(bAcui, CoordinatesPlateFrame, CoordinatesPlateOuter, CoordinatesPlate,
+		CoordinatesText, CoordinatesSlot);
+	if (!bAcui && CoordinatesPlate)
+	{
+		const FSlateBrush* Plate = Classic ? Classic->CoordinatesPlate : nullptr;
+		CoordinatesPlate->SetBrush(Plate ? *Plate : FSlateBrush(FSlateNoResource()));
+		CoordinatesPlate->SetPadding(Plate ? FMargin(14.0f, 3.0f) : FMargin(0.0f));
+		LastCoordinatesPlate = Plate;
+	}
+	else if (bAcui)
+	{
+		LastCoordinatesPlate = nullptr;
+	}
+	bLastCoordinatesAcui = bAcui;
+	LastCoordinatesText.Reset();
+	LastCoordinatesVisibility.Reset();
+	RefreshNavigationChrome(bAcui);
 }
 
 void UAcRadarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -928,36 +1288,66 @@ void UAcRadarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	// nothing; the radar's blip surface handles its own (legitimately volatile) per-frame repaint.
 	UAcUiModel* Model = GetUiModel();
 	// #7636: Classic writes the coordinates as retail's radar does ("42.1N,33.6E"), on the theme's plate.
+	// #8689: ACUI writes two-decimal coordinates ("42.10N, 33.60E") or "Dungeon" indoors on its 132x28 plate.
 	const AcUiClassicArt::FRadarArt* Classic = AcUiClassicArt::FindRadarArt();
+	const bool bAcui = !Classic && AcRadarAcui::IsActive();
+	const FSlateBrush* Plate = Classic ? Classic->CoordinatesPlate : nullptr;
+	// #8743: the ring's size changes with a saved size read back (a login, another profile) as well as a drag.
+	if (bAcui != bLastCoordinatesAcui || (!bAcui && Plate != LastCoordinatesPlate) ||
+		(bAcui && GetRingDiameter() != LastRingDiameter))
+	{
+		RefreshCoordinatesChrome();
+	}
+	TickRingGems();
 	ESlateVisibility DesiredVisibility = ESlateVisibility::Collapsed;
 	FString DesiredText;
 	if (Model != nullptr)
 	{
 		const FAcUiRadarState& Radar = Model->GetRadar();
 		const bool bShowCoordinates = CVarRadarCoordinates.GetValueOnGameThread() != 0 &&
-			Radar.bCoordinatesEnabled && Radar.bCoordinatesValid;
+			Radar.bCoordinatesEnabled && (Radar.bCoordinatesValid || bAcui);
 		if (bShowCoordinates)
 		{
 			DesiredVisibility = ESlateVisibility::Visible;
-			DesiredText = Classic
-				? AcRadarRetail::FormatCoordinates(Radar.CoordinateEastWest, Radar.CoordinateNorthSouth)
-				: FormatRadarCoordinates(Radar.CoordinateEastWest, Radar.CoordinateNorthSouth);
+			if (Classic)
+			{
+				DesiredText = AcRadarRetail::FormatCoordinates(Radar.CoordinateEastWest, Radar.CoordinateNorthSouth);
+			}
+			else if (bAcui)
+			{
+				// #8743: two decimals from the authoritative pose, so the plate (and arrival) moves within a cell.
+				const UAcRadarDomain* Domain = RadarDomain.Get();
+				const AcCompassNavigation::FPlayerPlace* Place = Domain ? &Domain->GetPlayerPlace() : nullptr;
+				DesiredText = Place && Place->bCoordinatesKnown
+					? AcRadarAcui::FormatCoordinates(true, static_cast<float>(Place->EastWest),
+						static_cast<float>(Place->NorthSouth))
+					: AcRadarAcui::FormatCoordinates(Radar.bCoordinatesValid, Radar.CoordinateEastWest,
+						Radar.CoordinateNorthSouth);
+			}
+			else
+			{
+				DesiredText = AcCompassNavigation::FormatCoordinates(Radar.CoordinateEastWest, Radar.CoordinateNorthSouth);
+			}
 		}
-	}
-	const FSlateBrush* Plate = Classic ? Classic->CoordinatesPlate : nullptr;
-	if (CoordinatesPlate && Plate != LastCoordinatesPlate)
-	{
-		CoordinatesPlate->SetBrush(Plate ? *Plate : FSlateBrush(FSlateNoResource()));
-		CoordinatesPlate->SetPadding(Plate ? FMargin(14.0f, 3.0f) : FMargin(0.0f));
-		LastCoordinatesPlate = Plate;
 	}
 	if (!LastCoordinatesVisibility.IsSet() || LastCoordinatesVisibility.GetValue() != DesiredVisibility)
 	{
+		const ESlateVisibility PlateVisibility = DesiredVisibility == ESlateVisibility::Visible
+			? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
 		CoordinatesText->SetVisibility(DesiredVisibility);
 		if (CoordinatesPlate)
 		{
-			CoordinatesPlate->SetVisibility(DesiredVisibility == ESlateVisibility::Visible
-				? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+			CoordinatesPlate->SetVisibility(PlateVisibility);
+		}
+		if (CoordinatesPlateOuter)
+		{
+			// #8743: the top plate takes a click (it copies the coordinates).
+			CoordinatesPlateOuter->SetVisibility(DesiredVisibility == ESlateVisibility::Visible
+				? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		}
+		if (CoordinatesPlateFrame)
+		{
+			CoordinatesPlateFrame->SetVisibility(PlateVisibility);
 		}
 		LastCoordinatesVisibility = DesiredVisibility;
 	}
@@ -966,6 +1356,7 @@ void UAcRadarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		CoordinatesText->SetText(FText::FromString(DesiredText));
 		LastCoordinatesText = DesiredText;
 	}
+	TickNavigation(bAcui, DesiredVisibility == ESlateVisibility::Visible ? DesiredText : FString());
 }
 
 void UAcRadarWidget::SetRadarVisible(bool bVisible)
@@ -981,6 +1372,10 @@ void UAcRadarWidget::SetRadarVisible(bool bVisible)
 	// Only the surface and the Edit HUD name bar take clicks; the viewport-sized root passes the
 	// rest through (ADR 0046 P2; ac_ui layout_check root_hit_testable).
 	SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (!bVisible)
+	{
+		SyncRadarExtentBelow(true);
+	}
 }
 
 TSharedRef<SWidget> UAcRadarWidget::RebuildWidget()
@@ -996,6 +1391,7 @@ TSharedRef<SWidget> UAcRadarWidget::RebuildWidget()
 			USizeBox::StaticClass(), TEXT("RadarPanel"));
 		Panel->SetWidthOverride(RadarDesiredSize);
 		Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		RadarPanelFrame = Panel;
 		if (UCanvasPanelSlot* PanelSlot = Canvas->AddChildToCanvas(Panel))
 		{
 			AcUiHudZones::ApplySlot(*PanelSlot, GetHudPanelId(), AcUiHudZones::GReferenceViewport);
@@ -1015,34 +1411,61 @@ TSharedRef<SWidget> UAcRadarWidget::RebuildWidget()
 		{
 			SurfaceSlot->SetHorizontalAlignment(HAlign_Fill);
 		}
-		USizeBox* SurfaceFrame = WidgetTree->ConstructWidget<USizeBox>(
+		RadarSurfaceFrame = WidgetTree->ConstructWidget<USizeBox>(
 			USizeBox::StaticClass(), TEXT("RadarSurfaceFrame"));
-		SurfaceFrame->SetWidthOverride(RadarDesiredSize);
-		SurfaceFrame->SetHeightOverride(RadarDesiredSize);
-		SurfaceStack->AddChildToOverlay(SurfaceFrame);
+		RadarSurfaceFrame->SetWidthOverride(RadarDesiredSize);
+		RadarSurfaceFrame->SetHeightOverride(RadarDesiredSize);
+		if (UOverlaySlot* SurfaceFrameSlot = SurfaceStack->AddChildToOverlay(RadarSurfaceFrame))
+		{
+			SurfaceFrameSlot->SetHorizontalAlignment(HAlign_Center);
+			SurfaceFrameSlot->SetVerticalAlignment(VAlign_Top);
+		}
 		RadarSurface = WidgetTree->ConstructWidget<UAcRadarSurface>(
 			UAcRadarSurface::StaticClass(), TEXT("RadarSurface"));
 		RadarSurface->SetRadarWidget(this);
-		SurfaceFrame->AddChild(RadarSurface);
+		RadarSurfaceFrame->AddChild(RadarSurface);
+		BuildRingGems(*SurfaceStack);
 
-		// #7636: the coordinates stand on a plate in Classic (the theme's art); elsewhere the plate draws nothing.
+		// #7636: the coordinates stand on a plate in Classic (the theme's art) and in ACUI (#8689, 132x28 dark plate
+		// with thin_line border); in Mattekar the plate draws nothing and adds no size.
+		CoordinatesPlateFrame = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("RadarCoordinatesPlateFrame"));
+		CoordinatesPlateFrame->SetVisibility(ESlateVisibility::Collapsed);
+		CoordinatesPlateOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("RadarCoordinatesPlateOuter"));
+		CoordinatesPlateOuter->SetBrush(FSlateNoResource());
+		CoordinatesPlateOuter->SetPadding(FMargin(0.0f));
+		CoordinatesPlateOuter->SetHorizontalAlignment(HAlign_Fill);
+		CoordinatesPlateOuter->SetVerticalAlignment(VAlign_Fill);
+		CoordinatesPlateOuter->SetVisibility(ESlateVisibility::Collapsed);
+		CoordinatesPlateFrame->AddChild(CoordinatesPlateOuter);
 		CoordinatesPlate = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("RadarCoordinatesPlate"));
 		CoordinatesPlate->SetBrush(FSlateNoResource());
 		CoordinatesPlate->SetPadding(FMargin(0.0f));
 		CoordinatesPlate->SetHorizontalAlignment(HAlign_Center);
 		CoordinatesPlate->SetVerticalAlignment(VAlign_Center);
 		CoordinatesPlate->SetVisibility(ESlateVisibility::Collapsed);
+		CoordinatesPlateOuter->SetContent(CoordinatesPlate);
 		CoordinatesText = WidgetTree->ConstructWidget<UTextBlock>(
 			UTextBlock::StaticClass(), TEXT("RadarCoordinates"));
 		CoordinatesText->SetJustification(ETextJustify::Center);
 		CoordinatesText->SetColorAndOpacity(FSlateColor(AcTextStyle::Accent()));
 		AcTextStyle::RegisterText(CoordinatesText, AcTextStyle::EAcTextRole::Badge, AcTextStyle::EAcTextSurface::Hud, 11);
 		CoordinatesPlate->SetContent(CoordinatesText);
-		if (UVerticalBoxSlot* CoordinatesSlot = Stack->AddChildToVerticalBox(CoordinatesPlate))
+		// #8743: the plates stand in a row between the Enter Coordinates control and the destination arrow.
+		NavigationRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("RadarNavigationRow"));
+		NavigationRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		CoordinatesSlot = Stack->AddChildToVerticalBox(NavigationRow);
+		if (CoordinatesSlot)
 		{
 			CoordinatesSlot->SetPadding(FMargin(0.0f, 5.0f, 0.0f, 0.0f));
 			CoordinatesSlot->SetHorizontalAlignment(HAlign_Center);
 		}
+		UVerticalBox* Plates = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("RadarPlates"));
+		Plates->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		if (UVerticalBoxSlot* TopPlateSlot = Plates->AddChildToVerticalBox(CoordinatesPlateFrame))
+		{
+			TopPlateSlot->SetHorizontalAlignment(HAlign_Center);
+		}
+		BuildNavigation(*Stack, *Plates);
 	}
 
 	return Super::RebuildWidget();

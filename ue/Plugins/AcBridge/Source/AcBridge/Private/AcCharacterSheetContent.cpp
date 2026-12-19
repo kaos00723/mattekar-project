@@ -11,10 +11,14 @@
 #include "MattekarPlayerSettings.h"
 
 #include "AcCharacterDomain.h"
+#include "AcCharacterCantrips.h"
+#include "AcLuminanceCatalog.h"
 #include "AcUiNumberFormat.h"
 #include "AcUiClassicArt.h"
+#include "AcUiPresentation.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
+#include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiRichTooltip.h"
 #include "Kit/AcUiSection.h"
@@ -26,6 +30,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Overlay.h"
+#include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -179,6 +184,7 @@ void UAcCharacterSheetWidget::ApplyModel()
 	}
 	ApplyStatus();
 	RefreshHeader();
+	RefreshLuminanceBar();
 	RefreshTabs();
 	ShowActivePage();
 }
@@ -214,6 +220,11 @@ void UAcCharacterSheetWidget::ShowActivePage()
 		RebuildContent();
 		return;
 	}
+	if (ContentScroll != nullptr)
+	{
+		AcUiKitStyle::ApplyScrollBar(*ContentScroll, AcUiPresentation::IsHighContrast());
+	}
+	UpdateInformationScrollFrame();
 	// The kept page shows as it was left: nothing is built, but what the tab shows changed, so its next paint
 	// lays it out (#2475).
 	RequestLayoutSettle();
@@ -285,6 +296,7 @@ void UAcCharacterSheetWidget::RefreshTabs()
 		WindowChrome->GetTabStrip()->SetSelectedIndex(AcCharacterSheetPrivate::TabStripIndex(ActiveTab));
 	}
 	RefreshHeader();
+	RefreshLuminanceBar();
 	if (SearchBox != nullptr)
 	{
 		const bool bSearchable = ActiveTab == EAcCharacterSheetTab::Skills ||
@@ -293,8 +305,8 @@ void UAcCharacterSheetWidget::RefreshTabs()
 		SearchBox->SetVisibility(bSearchable
 			? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		SearchBox->SetPlaceholder(bTitles
-			? NSLOCTEXT("MattekarCharacter", "TitleSearchPlaceholder", "Search titles")
-			: NSLOCTEXT("MattekarCharacter", "SkillSearchPlaceholder", "Search skills"));
+			? NSLOCTEXT("MattekarCharacter", "TitleSearchPlaceholder", "Search Titles")
+			: NSLOCTEXT("MattekarCharacter", "SkillSearchPlaceholder", "Search Skills"));
 		UAcTooltipWidget::Apply(SearchBox, bTitles
 			? NSLOCTEXT("MattekarCharacter", "TitleSearchTooltip", "Filters your earned titles by name.")
 			: NSLOCTEXT("MattekarCharacter", "SkillSearchTooltip",
@@ -329,7 +341,7 @@ void UAcCharacterSheetWidget::RebuildContent()
 	// pages keep their sections, rows and text: each is placed again in the order this refresh shows it, so a
 	// refresh with nothing moved builds no Slate, and what a placed panel holds past this refresh's children is
 	// taken out at the end. A collapsed section's rows box is not placed into: it keeps its rows, hidden.
-	const bool bKeptPage = ActiveTab != EAcCharacterSheetTab::Property;
+	const bool bKeptPage = ActiveTab != EAcCharacterSheetTab::Property && ActiveTab != EAcCharacterSheetTab::Information;
 	PlacedCounts.Reset();
 	if (bKeptPage)
 	{
@@ -370,6 +382,9 @@ void UAcCharacterSheetWidget::RebuildContent()
 		case EAcCharacterSheetTab::Augmentations: BuildAugmentations(); break;
 		case EAcCharacterSheetTab::Titles: BuildTitles(); break;
 		case EAcCharacterSheetTab::Property: BuildProperty(); break;
+		case EAcCharacterSheetTab::Information: BuildInformation(); break;
+		case EAcCharacterSheetTab::Cantrips: BuildCantrips(); break;
+		case EAcCharacterSheetTab::Luminance: BuildLuminance(); break;
 		default: break;
 		}
 	}
@@ -393,6 +408,12 @@ void UAcCharacterSheetWidget::RebuildContent()
 		// answered no, so no keyboard claim waits for a prompt nobody can see.
 		AbandonPrompt->Dismiss();
 	}
+	if (ContentScroll != nullptr)
+	{
+		// Sync the ACUI list_box backdrop once the active page's rows are in place.
+		AcUiKitStyle::ApplyScrollBar(*ContentScroll, AcUiPresentation::IsHighContrast());
+	}
+	UpdateInformationScrollFrame();
 	RefreshFooter();
 }
 
@@ -440,7 +461,7 @@ void UAcCharacterSheetWidget::HandleStateActionClicked(UAcUiStateBlock& State, c
 }
 
 UVerticalBox* UAcCharacterSheetWidget::AddSection(
-	UVerticalBox* Parent, FName Key, const FText& Title, int32 Count)
+	UVerticalBox* Parent, FName Key, const FText& Title, int32 Count, float TopPadding)
 {
 	if (Parent == nullptr)
 	{
@@ -475,7 +496,7 @@ UVerticalBox* UAcCharacterSheetWidget::AddSection(
 		Section->SetExpanded(bExpanded);
 	}
 	// More room above a section than its rule leaves below it, so the heading starts its group (#2532).
-	PlaceChild(*Parent, *Section, FMargin(0.0f, 10.0f, 0.0f, 2.0f));
+	PlaceChild(*Parent, *Section, FMargin(0.0f, TopPadding, 0.0f, 2.0f));
 	UVerticalBox* Rows = Cast<UVerticalBox>(Section->GetContent());
 	if (!bExpanded || Rows == nullptr)
 	{
@@ -526,6 +547,17 @@ UAcUiListRow* UAcCharacterSheetWidget::AcquireRow(EAcCharacterSheetRowKind Kind,
 	{
 		Row->SetColumns(AcCharacterSheetPrivate::StatColumns());
 	}
+	else if (Kind == EAcCharacterSheetRowKind::Cantrip)
+	{
+		Row->SetColumns(AcCharacterSheetPrivate::CantripColumns());
+		Row->SetCellTone(AcCharacterSheetPrivate::CantripSource, EAcUiTone::Muted);
+	}
+	else if (AcCharacterSheetPrivate::IsLuminanceRow(Kind))
+	{
+		Row->SetColumns(AcCharacterSheetPrivate::LuminanceColumns());
+		Row->SetCellTone(AcCharacterSheetPrivate::LuminanceName, EAcUiTone::Normal);
+		Row->SetCellTone(AcCharacterSheetPrivate::LuminanceDescription, EAcUiTone::Muted);
+	}
 	else
 	{
 		Row->SetColumns(AcCharacterSheetPrivate::RowColumns());
@@ -570,6 +602,19 @@ UAcUiListRow* UAcCharacterSheetWidget::AddRow(
 			? AcUiClassicArt::FindSkillIcon(static_cast<uint32>(Id), this)
 			: AcUiClassicArt::FindAttributeIcon(static_cast<uint32>(Id), Kind == EAcCharacterSheetRowKind::Vital, this));
 		Row->SetCellTone(StatValue, ValueTone);
+	}
+	else if (AcCharacterSheetPrivate::IsLuminanceRow(Kind))
+	{
+		// Luminance aura row: rank count (right-aligned, toned), aura name, muted description.
+		using namespace AcCharacterSheetPrivate;
+		if (!Row->GetCellText(LuminanceCount).EqualTo(Value) || !Row->GetCellText(LuminanceName).EqualTo(Name) ||
+			!Row->GetCellText(LuminanceDescription).EqualTo(Detail))
+		{
+			Row->SetCells({Value, Name, Detail});
+		}
+		Row->SetCellTone(LuminanceCount, ValueTone);
+		Row->SetCellTone(LuminanceName, EAcUiTone::Normal);
+		Row->SetCellTone(LuminanceDescription, EAcUiTone::Muted);
 	}
 	else
 	{
@@ -799,6 +844,45 @@ EAcUiTone UAcCharacterSheetWidget::DeltaTone(
 FAcUiRichTooltipContent UAcCharacterSheetWidget::BuildRowTooltip(EAcCharacterSheetRowKind Kind, int32 Id) const
 {
 	FAcUiRichTooltipContent Tooltip;
+	if (Kind == EAcCharacterSheetRowKind::Cantrip)
+	{
+		const FAcCantripRow* Row = CachedCantripReport.IsValid() ? CachedCantripReport->FindRow(Id) : nullptr;
+		if (Row == nullptr)
+		{
+			return Tooltip;
+		}
+		Tooltip.AddTitle(Row->Name);
+		if (!Row->bActive)
+		{
+			Tooltip.AddSubtitle(NSLOCTEXT("MattekarCharacter", "CantripNoneSubtitle", "No equipped cantrip"));
+			Tooltip.AddNote(NSLOCTEXT("MattekarCharacter", "CantripNoneNote",
+				"No equipped item provides this cantrip."));
+			return Tooltip;
+		}
+		if (!Row->ActiveSpellName.IsEmpty())
+		{
+			Tooltip.AddSubtitle(FText::FromString(Row->ActiveSpellName));
+		}
+		else if (!Row->LevelText.IsEmpty())
+		{
+			Tooltip.AddSubtitle(Row->LevelText);
+		}
+		if (!Row->ActiveSpellDescription.IsEmpty())
+		{
+			Tooltip.AddNote(FText::FromString(Row->ActiveSpellDescription));
+		}
+		if (Row->Sources.Num() > 0)
+		{
+			Tooltip.AddSeparator();
+			const int32 BestRank = Row->Sources[0].Rank;
+			for (const FAcCantripSourceEntry& Source : Row->Sources)
+			{
+				Tooltip.AddRow(FText::FromString(Source.ItemName), Source.LevelLabel,
+					Source.Rank == BestRank ? EAcUiTone::Positive : EAcUiTone::Muted);
+			}
+		}
+		return Tooltip;
+	}
 	if (Kind == EAcCharacterSheetRowKind::Title)
 	{
 		if (TitleModel != nullptr)
@@ -832,6 +916,10 @@ FAcUiRichTooltipContent UAcCharacterSheetWidget::BuildRowTooltip(EAcCharacterShe
 		if (!Stat.Description.IsEmpty())
 		{
 			Tooltip.AddNote(FText::FromString(Stat.Description));
+		}
+		if (!bVital && Stat.bInnateKnown)
+		{
+			Tooltip.AddRow(NSLOCTEXT("MattekarCharacter", "TooltipInnate", "Innate"), FText::AsNumber(Stat.InnateValue));
 		}
 		AddCharacterValueRows(Tooltip, Stat.BaseValue, Stat.EffectiveValue, Stat.bBuffSplitKnown, Stat.HelpfulBuff,
 			Stat.HarmfulBuff);
@@ -890,6 +978,36 @@ FAcUiRichTooltipContent UAcCharacterSheetWidget::BuildRowTooltip(EAcCharacterShe
 			FText::Format(NSLOCTEXT("MattekarCharacter", "AugmentationRank", "{0} of {1}"),
 				FText::AsNumber(Augmentation.Rank), FText::AsNumber(Augmentation.MaximumRank)));
 	}
+	else if (Kind == EAcCharacterSheetRowKind::LuminanceAura)
+	{
+		if (const FAcLuminanceAuraDefinition* Aura = AcLuminanceCatalog::FindAuraById(Id))
+		{
+			const FAcLuminanceSummary Summary = AcLuminanceCatalog::Evaluate(Model->GetLuminanceAuras());
+			const int32 AuraIndex = static_cast<int32>(Aura - AcLuminanceCatalog::GetAuras().GetData());
+			const int32 Rank = Summary.Ranks.IsValidIndex(AuraIndex) ? Summary.Ranks[AuraIndex] : 0;
+			Tooltip.AddTitle(FText::FromString(Aura->Name));
+			if (const FAcLuminanceSeerDefinition* Seer = AcLuminanceCatalog::FindSeer(Aura->Seer))
+			{
+				Tooltip.AddSubtitle(FText::FromString(Seer->Heading));
+			}
+			Tooltip.AddNote(FText::FromString(Aura->Description));
+			Tooltip.AddRow(NSLOCTEXT("MattekarCharacter", "TooltipRank", "Rank"),
+				FText::Format(NSLOCTEXT("MattekarCharacter", "LuminanceAuraRankTooltip", "{0} of {1}"),
+					FText::AsNumber(Rank), FText::AsNumber(Aura->MaximumRank)));
+			Tooltip.AddRow(NSLOCTEXT("MattekarCharacter", "TooltipLuminanceSpent", "Luminance spent"),
+				FText::FromString(AcUiNumberFormat::Exact(AcLuminanceCatalog::CostForRanks(*Aura, Rank))));
+			const int64 NextCost = AcLuminanceCatalog::NextRankCost(*Aura, Rank);
+			if (NextCost > 0)
+			{
+				Tooltip.AddRow(NSLOCTEXT("MattekarCharacter", "TooltipNextRankCost", "Next rank"),
+					FText::FromString(AcUiNumberFormat::Exact(NextCost)));
+			}
+			else
+			{
+				Tooltip.AddNote(NSLOCTEXT("MattekarCharacter", "TooltipAtMaximum", "This is at its maximum."));
+			}
+		}
+	}
 	return Tooltip;
 }
 
@@ -906,6 +1024,19 @@ FText UAcCharacterSheetWidget::SelectedDetail() const
 				? NSLOCTEXT("MattekarCharacter", "FooterRankAcquired", "Rank {0} of {1}")
 				: NSLOCTEXT("MattekarCharacter", "FooterRankNotAcquired", "Rank {0} of {1}, not acquired"),
 				FText::AsNumber(Augmentation.Rank), FText::AsNumber(Augmentation.MaximumRank))});
+	}
+	if (Model != nullptr && SelectedKind == EAcCharacterSheetRowKind::LuminanceAura)
+	{
+		if (const FAcLuminanceAuraDefinition* Aura = AcLuminanceCatalog::FindAuraById(SelectedId))
+		{
+			const FAcLuminanceSummary Summary = AcLuminanceCatalog::Evaluate(Model->GetLuminanceAuras());
+			const int32 AuraIndex = static_cast<int32>(Aura - AcLuminanceCatalog::GetAuras().GetData());
+			const int32 Rank = Summary.Ranks.IsValidIndex(AuraIndex) ? Summary.Ranks[AuraIndex] : 0;
+			return FText::Join(Separator, TArray<FText>{
+				FText::FromString(Aura->Name),
+				FText::Format(NSLOCTEXT("MattekarCharacter", "FooterLuminanceRank", "Rank {0} of {1}"),
+					FText::AsNumber(Rank), FText::AsNumber(Aura->MaximumRank))});
+		}
 	}
 	if (SelectedKind == EAcCharacterSheetRowKind::Title && TitleModel != nullptr)
 	{

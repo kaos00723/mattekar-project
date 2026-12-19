@@ -3,6 +3,7 @@
 #include "AcTextStyle.h"
 #include "AcUiTheme.h"
 #include "AcUiPresentation.h"
+#include "Kit/AcUiHoverCard.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
 
@@ -88,8 +89,30 @@ FAcUiRichTooltipContent& FAcUiRichTooltipContent::AddColumnBreak()
 	return *this;
 }
 
+bool FAcUiRichTooltipContent::IsEmpty() const
+{
+	return Lines.IsEmpty() && (!HoverCard.IsValid() || HoverCard->IsEmpty());
+}
+
+bool FAcUiRichTooltipContent::operator==(const FAcUiRichTooltipContent& Other) const
+{
+	if (Lines != Other.Lines || ColumnMeasure != Other.ColumnMeasure)
+	{
+		return false;
+	}
+	if (HoverCard.IsValid() != Other.HoverCard.IsValid())
+	{
+		return false;
+	}
+	return !HoverCard.IsValid() || *HoverCard == *Other.HoverCard;
+}
+
 FText FAcUiRichTooltipContent::ToText() const
 {
+	if (HoverCard.IsValid())
+	{
+		return AcUiHoverCard::ToText(*HoverCard);
+	}
 	TArray<FString> Out;
 	for (const FAcUiRichTooltipLine& Line : Lines)
 	{
@@ -350,8 +373,19 @@ TSharedRef<SWidget> UAcUiRichTooltip::RebuildWidget()
 
 /** Build the Slate column tree for Content; shared by RebuildLines and MeasureContentSize so layout matches identically. */
 static TSharedRef<SWidget> BuildRichTooltipSlateTree(const FAcUiRichTooltipContent& Content, bool bFillsWidth,
-	float FillWidth, TArray<TSharedPtr<FSlateBrush>>& OutIconBrushes, float& OutColumnMinWidth)
+	float FillWidth, TArray<TSharedPtr<FSlateBrush>>& OutIconBrushes, float& OutColumnMinWidth,
+	FAcUiHoverCardHotRows* OutHotRows = nullptr)
 {
+	if (OutHotRows)
+	{
+		OutHotRows->Reset();
+	}
+	if (Content.HoverCard.IsValid())
+	{
+		OutIconBrushes.Reset();
+		OutColumnMinWidth = 0.0f;
+		return AcUiHoverCard::BuildWidget(*Content.HoverCard, OutIconBrushes, OutHotRows);
+	}
 	using AcTextStyle::EAcPaletteRole;
 	using AcTextStyle::EAcTextRole;
 	using AcTextStyle::EAcTextSurface;
@@ -638,7 +672,12 @@ void UAcUiRichTooltip::RebuildLines()
 		return;
 	}
 	float ColumnMinWidth = 0.0f;
-	TSharedRef<SWidget> Columns = BuildRichTooltipSlateTree(Content, bFillsWidth, FillWidth, IconBrushes, ColumnMinWidth);
+	if (!HotRows.IsValid())
+	{
+		HotRows = MakeShared<FAcUiHoverCardHotRows>();
+	}
+	TSharedRef<SWidget> Columns = BuildRichTooltipSlateTree(Content, bFillsWidth, FillWidth, IconBrushes, ColumnMinWidth,
+		HotRows.Get());
 	// The columns bound their own widths; the box only keeps a lone short column readable.
 	MyBox->SetMinDesiredWidth(bFillsWidth ? FOptionalSize() : FOptionalSize(ColumnMinWidth));
 	MyBox->SetMaxDesiredWidth(FOptionalSize());
@@ -655,6 +694,16 @@ void UAcUiRichTooltip::ReleaseSlateResources(bool bReleaseChildren)
 {
 	Super::ReleaseSlateResources(bReleaseChildren);
 	MyBox.Reset();
+	if (HotRows.IsValid())
+	{
+		HotRows->Reset();
+	}
+}
+
+const FAcUiHoverCardHotRows& UAcUiRichTooltip::GetHoverCardHotRows() const
+{
+	static const FAcUiHoverCardHotRows None;
+	return HotRows.IsValid() ? *HotRows : None;
 }
 
 #if WITH_EDITOR

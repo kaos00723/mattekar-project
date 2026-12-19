@@ -5,9 +5,12 @@
 #include "AcPreWorldDomain.h"
 #include "AcPreWorldScreenTestFixture.h"
 #include "AcUiPresentation.h"
+#include "Kit/AcUiButton.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Components/HorizontalBox.h"
 #include "Components/ScaleBox.h"
+#include "Components/TextBlock.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -98,6 +101,27 @@ bool FAcUiSettlePreWorldTest::RunTest(const FString& Parameters)
 					TestTrue(Prefix + TEXT("the kicker sits over the wordmark"),
 						KickerGeometry.GetAbsolutePosition().Y + KickerGeometry.GetAbsoluteSize().Y <=
 							BrandGeometry.GetAbsolutePosition().Y + 0.5);
+				}
+			}
+			// The narrow case must shrink the action row as a unit. A button fitting its own
+			// label again would make a long action smaller than its neighbours.
+			const UHorizontalBox* Actions = Find<UHorizontalBox>(*Screen, TEXT("PreWorldActionButtons"));
+			if (TestNotNull(Prefix + TEXT("the roster action row exists"), Actions))
+			{
+				const FGeometry& Row = Actions->GetCachedWidget()->GetPaintSpaceGeometry();
+				for (const UWidget* Child : Actions->GetAllChildren())
+				{
+					const UAcUiButton* Button = Cast<UAcUiButton>(Child);
+					if (Button && Button->IsVisible())
+					{
+						const UTextBlock* Label = Button->GetLabelText();
+						if (TestTrue(Prefix + Button->GetName() + TEXT(" has a rendered label"),
+							Label && Label->GetCachedWidget().IsValid()))
+						{
+							TestEqual(Prefix + Button->GetName() + TEXT(" uses the row scale"),
+								Label->GetCachedWidget()->GetPaintSpaceGeometry().Scale, Row.Scale, 0.001f);
+						}
+					}
 				}
 			}
 			Click(*Screen, TEXT("PreWorldDelete"));

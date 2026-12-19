@@ -211,7 +211,8 @@ bool FAcEditHudSessionCancelRestoresTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Cancel ends the session"), Store.CancelEditSession());
 	TestFalse(TEXT("it is closed"), Store.IsEditSessionOpen());
 	TestEqual(TEXT("the file is untouched"), ReadText(File), Original);
-	TestEqual(TEXT("the generation does not move"), Store.GetGeneration(), Generation);
+	// #8743: what reads the document by generation (the Compass's ring, Magic's pins) reads it again.
+	TestTrue(TEXT("the generation moves"), Store.GetGeneration() > Generation);
 	TestFalse(TEXT("nothing is waiting to be written"), Store.HasPendingWrite());
 	TestTrue(TEXT("the Radar is back"), AnchorOf(Store, TEXT("Radar")).Equals(FVector2D(0.9, 0.1)));
 	TestTrue(TEXT("Vitals is back"), AnchorOf(Store, TEXT("Vitals")).Equals(FVector2D(0.1, 0.1)));
@@ -463,7 +464,7 @@ bool FAcEditHudResetAndInterruptTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("its name is a player's word"), AcUiPanels::GetDisplayName(AcUiPanels::EditHudPanelId).ToString(),
 		FString(TEXT("Edit HUD")));
 	TestEqual(TEXT("an element is named as a player reads it"), AcUiPanels::GetDisplayName(TEXT("ItemShortcuts")).ToString(),
-		FString(TEXT("Item shortcuts")));
+		FString(TEXT("Item Shortcuts")));
 
 	FMode Mode;
 	Mode.Tick();

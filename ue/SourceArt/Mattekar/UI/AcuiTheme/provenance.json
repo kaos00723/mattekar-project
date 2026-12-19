@@ -2,7 +2,7 @@
   "asset_id": "acui-theme",
   "display_name": "gvbz's ACUI interface theme: colours, grounds and typeface",
   "upstream": "https://github.com/gvbz/ACUI",
-  "upstream_commit": "1ac2ab4d69dd604cf36b098caa3208c92513f569",
+  "upstream_commit": "6bbd12e4f9d29ef0cea259eec176352854a18883",
   "spdx_license": "MIT",
   "copyright": "Copyright (c) 2026 gvbz",
   "imported": [

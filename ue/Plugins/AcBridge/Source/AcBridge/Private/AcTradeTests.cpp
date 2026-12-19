@@ -216,7 +216,7 @@ bool FAcTradeOpensTest::RunTest(const FString& Parameters)
 	Fixture.OpenTrade();
 	TestTrue(TEXT("a registered trade shows the window"), Fixture.IsShown());
 	TestTrue(TEXT("and opens the Inventory to drag from"), Fixture.Inventory.Inventory->IsInventoryOpen());
-	TestEqual(TEXT("your side"), Fixture.Text(TEXT("TradeSelfTitle")), FString(TEXT("Your offer")));
+	TestEqual(TEXT("your side"), Fixture.Text(TEXT("TradeSelfTitle")), FString(TEXT("Your Offer")));
 	TestEqual(TEXT("their side, by name"), Fixture.Text(TEXT("TradePartnerTitle")), FString(TEXT("Ander's offer")));
 	TestFalse(TEXT("Accept is off with nothing offered"), Fixture.Window->GetAcceptButton()->GetIsEnabled());
 
@@ -391,7 +391,7 @@ bool FAcTradePartialOfferTest::RunTest(const FString&)
 	return true;
 }
 
-// Accept becomes "Withdraw acceptance" once the game says you accepted, and each side's heading says so.
+// Accept becomes "Withdraw Acceptance" once the game says you accepted, and each side's heading says so.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTradeAcceptTest,
 	"Mattekar.UI.Trade.AcceptAndWithdraw",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -415,7 +415,7 @@ bool FAcTradeAcceptTest::RunTest(const FString& Parameters)
 	Fixture.Answer();
 	TestEqual(TEXT("then says Accepted"), Fixture.Text(TEXT("TradeSelfAccepted")), FString(TEXT("Accepted")));
 	TestEqual(TEXT("the button takes it back"), Fixture.Window->GetAcceptButton()->GetLabel().ToString(),
-		FString(TEXT("Withdraw acceptance")));
+		FString(TEXT("Withdraw Acceptance")));
 	Fixture.Session.bPartnerAccepted = true;
 	Fixture.Publish();
 	TestEqual(TEXT("their acceptance shows too"), Fixture.Text(TEXT("TradePartnerAccepted")), FString(TEXT("Accepted")));

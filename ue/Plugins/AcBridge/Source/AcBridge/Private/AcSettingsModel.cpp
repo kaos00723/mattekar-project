@@ -44,6 +44,10 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.bRecklessnessOnMissile = Settings.GetRecklessnessOnMissile();
 	Values.ExamineSpellDescriptions = Settings.GetExamineSpellDescriptions();
 	Values.bDungeonMapRevealAll = Settings.GetDungeonMapRevealAll();
+	Values.bRotateCompassWithCharacter = Settings.GetRotateCompassWithCharacter();
+	Values.bEnableFindTarget = Settings.GetEnableFindTarget();
+	Values.bCompassImpassableTerrain = Settings.GetCompassImpassableTerrain();
+	Values.bCompassContourLines = Settings.GetCompassContourLines();
 	Values.bWindowDocking = Settings.GetWindowDocking();
 	Values.bOpenInventoryWhenLooting = Settings.GetOpenInventoryWhenLooting();
 	Values.bFloatingCombatTextHideSelfEvades = Settings.GetFloatingCombatTextHideSelfEvades();
@@ -126,6 +130,10 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetRecklessnessOnMissile(bRecklessnessOnMissile);
 	Settings.SetExamineSpellDescriptions(ExamineSpellDescriptions);
 	Settings.SetDungeonMapRevealAll(bDungeonMapRevealAll);
+	Settings.SetRotateCompassWithCharacter(bRotateCompassWithCharacter);
+	Settings.SetEnableFindTarget(bEnableFindTarget);
+	Settings.SetCompassImpassableTerrain(bCompassImpassableTerrain);
+	Settings.SetCompassContourLines(bCompassContourLines);
 	Settings.SetWindowDocking(bWindowDocking);
 	Settings.SetOpenInventoryWhenLooting(bOpenInventoryWhenLooting);
 	Settings.SetFloatingCombatTextHideSelfEvades(bFloatingCombatTextHideSelfEvades);
@@ -362,6 +370,10 @@ bool FMattekarLocalSettingsValues::Equals(
 		bRecklessnessOnMissile == Other.bRecklessnessOnMissile &&
 		ExamineSpellDescriptions == Other.ExamineSpellDescriptions &&
 		bDungeonMapRevealAll == Other.bDungeonMapRevealAll &&
+		bRotateCompassWithCharacter == Other.bRotateCompassWithCharacter &&
+		bEnableFindTarget == Other.bEnableFindTarget &&
+		bCompassImpassableTerrain == Other.bCompassImpassableTerrain &&
+		bCompassContourLines == Other.bCompassContourLines &&
 		bWindowDocking == Other.bWindowDocking &&
 		bOpenInventoryWhenLooting == Other.bOpenInventoryWhenLooting &&
 		bFloatingCombatTextHideSelfEvades == Other.bFloatingCombatTextHideSelfEvades &&

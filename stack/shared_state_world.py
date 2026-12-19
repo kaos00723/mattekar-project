@@ -306,15 +306,24 @@ class _WorldReaders:
             flags, player, count, source = struct.unpack_from("<4I", mm, roff)
             range_m, heading = struct.unpack_from("<2f", mm, roff + 16)
             east_west, north_south = struct.unpack_from("<2f", mm, roff + 24)
-            n = min(count, cap, MAX_RADAR_CONTACTS)
+            n = min(count, MAX_RADAR_CONTACTS)
             blob = mm[roff + 32: roff + 32 + n * RADAR_CONTACT]
             if struct.unpack_from("<I", mm, base)[0] != seq0:
                 continue
+            # A zoomed-out Compass (#8743) has the native session add contacts past the game's
+            # range; retail's radar clips at (range - 1), and so does this read.
+            visible_sq = max(0.0, range_m - 1.0) ** 2
             contacts = []
+            visible = 0
             for i in range(n):
                 off = i * RADAR_CONTACT
                 oid, shape, behavior, cflags = struct.unpack_from("<4I", blob, off)
                 x, y, z = struct.unpack_from("<3f", blob, off + 16)
+                if x * x + y * y >= visible_sq:
+                    continue
+                visible += 1
+                if len(contacts) >= cap:
+                    continue
                 rgba = struct.unpack_from("<4f", blob, off + 28)
                 raw = blob[off + 44: off + 44 + RADAR_NAME_MAX]
                 name = raw.split(b"\0", 1)[0].decode("utf-8", errors="replace")
@@ -329,7 +338,7 @@ class _WorldReaders:
                 "flags": flags, "valid": bool(flags & 1),
                 "truncated": bool(flags & 2),
                 "player_object_id": f"0x{player:08X}",
-                "contact_count": count, "source_count": source,
+                "contact_count": visible, "source_count": source,
                 "range": round(range_m, 4),
                 "heading_degrees": round(heading, 4),
                 "coordinates_enabled": bool(flags & 8),

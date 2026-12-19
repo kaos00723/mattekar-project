@@ -288,8 +288,8 @@ void UAcTradeWidget::Refresh()
 	const FAcUiTrade& Trade = Model->GetTrade();
 	const FString& PartnerName = Domain->GetPartnerName();
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
-	SelfTitle->SetText(LOCTEXT("SelfTitle", "Your offer"));
-	PartnerTitle->SetText(PartnerName.IsEmpty() ? LOCTEXT("PartnerTitleUnnamed", "Their offer")
+	SelfTitle->SetText(LOCTEXT("SelfTitle", "Your Offer"));
+	PartnerTitle->SetText(PartnerName.IsEmpty() ? LOCTEXT("PartnerTitleUnnamed", "Their Offer")
 		: FText::Format(LOCTEXT("PartnerTitle", "{0}'s offer"), FText::FromString(PartnerName)));
 	for (UTextBlock* Title : {SelfTitle.Get(), PartnerTitle.Get()})
 	{
@@ -431,7 +431,7 @@ void UAcTradeWidget::ApplyFooter()
 	const bool bEnded = !Domain->IsTradeOpen();
 	const bool bBusy = Domain->IsBusy();
 	const bool bEmpty = Trade.SelfItems.IsEmpty() && Trade.PartnerItems.IsEmpty();
-	AcceptButton->SetLabel(Trade.bAccepted ? LOCTEXT("Withdraw", "Withdraw acceptance") : LOCTEXT("Accept", "Accept"));
+	AcceptButton->SetLabel(Trade.bAccepted ? LOCTEXT("Withdraw", "Withdraw Acceptance") : LOCTEXT("Accept", "Accept"));
 	AcceptButton->SetRole(Trade.bAccepted ? EAcUiButtonRole::Secondary : EAcUiButtonRole::Primary);
 	// Retail's trade button is off while both lists are empty (gmSecureTradeUI state 0xD); ours also while a list holds
 	// more than the window shows (never accept what can't be seen).

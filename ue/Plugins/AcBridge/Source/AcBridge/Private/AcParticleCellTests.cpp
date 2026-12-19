@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcPresentationFrame.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
@@ -146,25 +147,25 @@ bool FAcNativeParticleRoomAdmissionTest::RunTest(const FString&)
 	constexpr uint32 BuiltCell = 0xDA5501EBu;
 	constexpr uint32 MissingCell = 0xDA5501ECu;
 	constexpr uint32 ReplacementCell = 0xDA5501EDu;
-	Streamer->EnvCellsByCell.Add(BuiltCell, FAcEnvCell{});
-	Streamer->EnvCellActors.FindOrAdd(BuiltCell).Add(Room);
-	Streamer->EnvCellActors.FindOrAdd(MissingCell);
+	Streamer->State().EnvCellsByCell.Add(BuiltCell, FAcEnvCell{});
+	Streamer->State().EnvCellActors.FindOrAdd(BuiltCell).Add(Room);
+	Streamer->State().EnvCellActors.FindOrAdd(MissingCell);
 
 	FAcParticleCells Admission;
 	Streamer->PublishParticleCellAdmission(Context, Admission);
 	TestTrue(TEXT("Completed room with data is admitted"), Admission.IsEligible(BuiltCell));
 	TestFalse(TEXT("Missing-cell readiness placeholder is excluded"), Admission.IsEligible(MissingCell));
 
-	Streamer->EnvCellActors.Remove(BuiltCell);
-	Streamer->EnvCellActors.FindOrAdd(ReplacementCell);
+	Streamer->State().EnvCellActors.Remove(BuiltCell);
+	Streamer->State().EnvCellActors.FindOrAdd(ReplacementCell);
 	Streamer->PublishParticleCellAdmission(Context, Admission);
 	TestEqual(TEXT("Same-size placeholder replacement retires a formerly eligible room"), Admission.NumEligible(), 0);
 
-	Streamer->EnvCellsByCell.Add(ReplacementCell, FAcEnvCell{});
-	Streamer->EnvCellActors[ReplacementCell].Add(Room);
+	Streamer->State().EnvCellsByCell.Add(ReplacementCell, FAcEnvCell{});
+	Streamer->State().EnvCellActors[ReplacementCell].Add(Room);
 	Streamer->PublishParticleCellAdmission(Context, Admission);
 	TestTrue(TEXT("Completed replacement room is admitted"), Admission.IsEligible(ReplacementCell));
-	Streamer->EnvCellsByCell.Remove(ReplacementCell);
+	Streamer->State().EnvCellsByCell.Remove(ReplacementCell);
 	Streamer->PublishParticleCellAdmission(Context, Admission);
 	TestFalse(TEXT("Evicted data revokes admission even while an actor awaits retirement"),
 		Admission.IsEligible(ReplacementCell));

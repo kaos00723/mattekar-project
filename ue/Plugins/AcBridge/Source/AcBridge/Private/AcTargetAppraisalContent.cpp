@@ -475,7 +475,7 @@ static void AcTargetAppendItem(const FAcUiAppraisal& Appraisal, const FAcUiInven
 			AcTargetAppendGroup(Description, FText::GetEmpty(), Out);
 		}
 	}
-	AcTargetAppendGroup(SpellDescriptions, LOCTEXT("SectionSpellDescriptions", "Spell descriptions"), Out);
+	AcTargetAppendGroup(SpellDescriptions, LOCTEXT("SectionSpellDescriptions", "Spell Descriptions"), Out);
 }
 
 FAcUiRichTooltipContent AcTargetAppraisalContent::Build(const FAcUiAppraisal& Appraisal, const FAcUiInventoryDetail* Detail,

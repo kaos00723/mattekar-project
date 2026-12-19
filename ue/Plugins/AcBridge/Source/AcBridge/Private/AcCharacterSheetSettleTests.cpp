@@ -56,6 +56,7 @@ bool FAcUiSettleCharacterSheetTest::RunTest(const FString& Parameters)
 			false),
 		Title(12, TEXT("Master Alchemist"), true) });
 	FillHouse(*Housing);
+	Access::SetInformationFromQualities(*Sheet, MakeInformationQualities(), 1350, 1000);
 
 	const auto ClickTab = [Sheet](EAcCharacterSheetTab Tab)
 	{
@@ -84,6 +85,9 @@ bool FAcUiSettleCharacterSheetTest::RunTest(const FString& Parameters)
 			Row->OnClicked.Broadcast();
 		}
 	}});
+	Steps.Add({TEXT("the Information tab"), [&]() { ClickTab(EAcCharacterSheetTab::Information); }});
+	Steps.Add({TEXT("the Cantrips tab"), [&]() { ClickTab(EAcCharacterSheetTab::Cantrips); }});
+	Steps.Add({TEXT("the Luminance tab"), [&]() { ClickTab(EAcCharacterSheetTab::Luminance); }});
 	Steps.Add({TEXT("back to the Attributes"), [&]() { ClickTab(EAcCharacterSheetTab::Attributes); }});
 	AcUiSettleTests::CheckSteps(*this, *Sheet, [&]()
 	{
@@ -463,7 +467,7 @@ bool FAcCharacterSheetPausedRaiseSaidInWorldTest::RunTest(const FString& Paramet
 	return true;
 }
 
-// #2550, as #2533 for raises: "Set as title" never moves the sheet. A change in flight says nothing (it once added
+// #2550, as #2533 for raises: "Set as Title" never moves the sheet. A change in flight says nothing (it once added
 // "Changing your title..." to the footer until the game answered), and a refusal or an unconfirmed change is said
 // centre-screen: every painted rect of the Titles tab is where it was before, while the change is pending, after a
 // refusal and after a success (the game's answer, then the snapshot naming the new title).
@@ -536,7 +540,7 @@ bool FAcCharacterSheetTitleChangeKeepsLayoutTest::RunTest(const FString& Paramet
 	FString Reason;
 	TestTrue(TEXT("the long title can be set"), Titles->CanSelectTitle(7, Reason));
 
-	// Pending: nothing said, and "Set as title" is off saying why.
+	// Pending: nothing said, and "Set as Title" is off saying why.
 	FAcUiModelTestAccess::BeginTitleChange(*TitleDomain);
 	TestTrue(TEXT("pending"), Titles->IsOperationPending());
 	TestTrue(TEXT("a change in flight says nothing"),

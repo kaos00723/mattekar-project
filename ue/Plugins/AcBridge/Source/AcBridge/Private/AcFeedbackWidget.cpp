@@ -132,7 +132,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 
 		KindStrip = Tree.ConstructWidget<UAcUiTabStrip>(UAcUiTabStrip::StaticClass(), TEXT("FeedbackKind"));
 		KindStrip->SetStyle(EAcUiTabStripStyle::Segmented);
-		KindStrip->SetLabels({LOCTEXT("KindFeedback", "Feedback"), LOCTEXT("KindBug", "Bug report")});
+		KindStrip->SetLabels({LOCTEXT("KindFeedback", "Feedback"), LOCTEXT("KindBug", "Bug Report")});
 		KindStrip->OnTabSelected.AddUniqueDynamic(this, &UAcFeedbackWidget::HandleKindSelected);
 		AddRow(*Stack, KindStrip, 0.0f);
 
@@ -149,7 +149,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 		AddRow(*Stack, CountText, 2.0f);
 
 		ScreenshotCheck = Tree.ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("FeedbackAttachScreenshot"));
-		ScreenshotCheck->SetLabel(LOCTEXT("AttachScreenshot", "Attach a screenshot"));
+		ScreenshotCheck->SetLabel(LOCTEXT("AttachScreenshot", "Attach a Screenshot"));
 		ScreenshotCheck->OnPayloadCheckChanged().AddUObject(this, &UAcFeedbackWidget::HandleScreenshotChanged);
 		AddRow(*Stack, ScreenshotCheck);
 		PreviewBox = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("FeedbackScreenshotPreviewBox"));
@@ -164,7 +164,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 		}
 
 		LogCheck = Tree.ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("FeedbackAttachLog"));
-		LogCheck->SetLabel(LOCTEXT("AttachLog", "Attach part of the game's log"));
+		LogCheck->SetLabel(LOCTEXT("AttachLog", "Attach Part of the Game's Log"));
 		LogCheck->SetToolTipText(LOCTEXT("AttachLogTooltip",
 			"The last few hundred lines, with names, addresses and chat removed. It helps us find what went wrong."));
 		LogCheck->OnPayloadCheckChanged().AddUObject(this, &UAcFeedbackWidget::HandleLogChanged);
@@ -179,7 +179,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 			LOCTEXT("ContactLabel", "May we contact you about this? (optional)"), AcTextStyle::EAcTextRole::Body, false);
 		AddRow(*Stack, ContactLabel, 14.0f);
 		ContactField = Tree.ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("FeedbackContact"));
-		ContactField->SetPlaceholder(LOCTEXT("ContactPlaceholder", "Email, Discord or Reddit name"));
+		ContactField->SetPlaceholder(LOCTEXT("ContactPlaceholder", "Email, Discord or Reddit Name"));
 		ContactField->SetToolTipText(LOCTEXT("ContactTooltip",
 			"Only if you'd like us to ask you more or tell you when it's fixed. Leave it empty to stay anonymous."));
 		if (Feedback)
@@ -199,7 +199,7 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 			TEXT("FeedbackFallbackActions"));
 		SaveReportButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("FeedbackSaveReport"));
 		SaveReportButton->SetRole(EAcUiButtonRole::Secondary);
-		SaveReportButton->SetLabel(LOCTEXT("SaveReport", "Save report"));
+		SaveReportButton->SetLabel(LOCTEXT("SaveReport", "Save Report"));
 		SaveReportButton->SetTooltip(LOCTEXT("SaveReportTooltip",
 			"Saves your report, with its screenshot and log, in a folder on this computer and opens it. The report's text "
 			"is copied too, so you can paste it anywhere, such as Discord."), true);
@@ -598,7 +598,7 @@ void UAcFeedbackWidget::HandlePostIssueClicked(UAcUiButton& Button, const FAcUiP
 	}
 	else
 	{
-		SetStatus(LOCTEXT("IssueNotOpened", "Your browser couldn't be opened. Try Save report instead."), EAcUiTone::Warning);
+		SetStatus(LOCTEXT("IssueNotOpened", "Your browser couldn't be opened. Try Save Report instead."), EAcUiTone::Warning);
 	}
 }
 

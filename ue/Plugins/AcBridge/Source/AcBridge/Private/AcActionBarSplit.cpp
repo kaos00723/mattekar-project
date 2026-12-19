@@ -281,7 +281,7 @@ void UAcActionBarWidget::OpenSpellTabMenu(int32 Tab, const FVector2D& ScreenPosi
 	TArray<FAcUiMenuItem> Items;
 	// The compact "< n >" header has no strip to drag a tab from: this is its way out (a disabled entry says why not).
 	FAcUiMenuItem& PopOut = Items.AddDefaulted_GetRef();
-	PopOut.Label = LOCTEXT("MenuPopOut", "Move to new window");
+	PopOut.Label = LOCTEXT("MenuPopOut", "Move to New Window");
 	PopOut.Payload.Key = GAcSpellTabMenuPopOut;
 	// #2655: rearranging the bars is Edit HUD's, as the tabs' drag is.
 	const FText Locked = IsTabRearrangeUnlocked() ? FText::GetEmpty()
@@ -291,7 +291,7 @@ void UAcActionBarWidget::OpenSpellTabMenu(int32 Tab, const FVector2D& ScreenPosi
 	if (bSpellBarWindow)
 	{
 		FAcUiMenuItem& Return = Items.AddDefaulted_GetRef();
-		Return.Label = LOCTEXT("MenuReturn", "Return to spell bar");
+		Return.Label = LOCTEXT("MenuReturn", "Return to Spell Bar");
 		Return.Payload.Key = GAcSpellTabMenuReturn;
 		Return.DisabledReason = Locked;
 		Return.bEnabled = Locked.IsEmpty();

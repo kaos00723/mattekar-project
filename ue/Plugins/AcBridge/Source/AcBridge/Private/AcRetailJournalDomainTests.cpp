@@ -672,8 +672,8 @@ bool FAcRetailJournalLayoutTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the status sort button"), Inside(Layout::ContractStatusSortButton, TEXT("Status sort")));
 	TestTrue(TEXT("the status text"), Inside(Layout::ContractStatusText, TEXT("Status")));
 	TestTrue(TEXT("the contact"), Inside(Layout::ContractContactText, TEXT("Contact")));
-	TestTrue(TEXT("the contact's location"), Inside(Layout::ContractContactLocationText, TEXT("Contact location")));
-	TestTrue(TEXT("the quest location"), Inside(Layout::ContractQuestLocationText, TEXT("Quest location")));
+	TestTrue(TEXT("the contact's location"), Inside(Layout::ContractContactLocationText, TEXT("Contact Location")));
+	TestTrue(TEXT("the quest location"), Inside(Layout::ContractQuestLocationText, TEXT("Quest Location")));
 	TestTrue(TEXT("the notes"), Inside(Layout::ContractNotes, TEXT("Notes")));
 	TestTrue(TEXT("Timed"), Inside(Layout::ContractTimedText, TEXT("Timed")));
 	TestTrue(TEXT("Abandon"), Inside(Layout::ContractAbandonButton, TEXT("Abandon")));

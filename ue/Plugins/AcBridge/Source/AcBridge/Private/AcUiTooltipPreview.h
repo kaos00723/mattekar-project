@@ -31,11 +31,16 @@ namespace AcUiTooltipPreview
 		const TCHAR* Source = TEXT("");
 		/** The words the tooltip carries (a Slate tooltip's: its runs, one per line). */
 		FString Text;
+		/** Desired size in layout units (compared against viewport_units for fits). */
 		FIntPoint SizePx = FIntPoint::ZeroValue;
+		/** Rendered PNG size in physical pixels (SizePx scaled by RenderScale). */
+		FIntPoint RenderSizePx = FIntPoint::ZeroValue;
+		/** Viewport UI scale applied when rendering Pixels (1.0 when unscaled or viewport-overridden). */
+		float RenderScale = 1.0f;
 		/** The visible text of the rendered tooltip, rects relative to its top-left (AcUiTextCheck). */
 		TArray<FAcUiTextRun> Runs;
 		bool bTruncated = false;
-		/** The render, one colour per pixel, row major (SizePx). */
+		/** The render, one colour per pixel, row major (RenderSizePx). */
 		TArray<FColor> Pixels;
 	};
 

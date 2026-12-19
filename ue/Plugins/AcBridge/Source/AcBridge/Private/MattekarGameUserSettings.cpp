@@ -4,6 +4,7 @@
 #include "AcBridgeLog.h"
 #include "MattekarPlayerSettings.h"
 #include "MattekarSettingsBootstrap.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Scalability.h"
 
 bool MattekarResolutionScale::IsUnset(float RawValue)
@@ -143,6 +144,25 @@ void UMattekarGameUserSettings::ConfirmVideoMode()
 bool UMattekarGameUserSettings::SaveMattekarPair(FString& OutError)
 {
 	return UMattekarPlayerSettings::CommitCurrentPair(*this, OutError);
+}
+
+void UMattekarGameUserSettings::LoadSettings(bool bForceReload)
+{
+	// #8707: the base loader writes a converted deprecated window position with SaveConfig, which flushes
+	// GameUserSettings.ini behind the settings journal before the owner has loaded it. Reload first (the
+	// cloud-file hook the base would run first is unused), then keep the branch out of engine flushes.
+	if (bForceReload)
+	{
+		LoadConfigIni(true);
+	}
+	if (GConfig)
+	{
+		if (FConfigFile* File = GConfig->Find(GGameUserSettingsIni))
+		{
+			File->NoSave = true;
+		}
+	}
+	Super::LoadSettings(false);
 }
 
 void UMattekarGameUserSettings::SaveSettings()

@@ -16,7 +16,6 @@
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
-#include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
@@ -194,10 +193,7 @@ UWidget* UAcEffectsIndicatorWidget::BuildIndicator(FName Name, int32 Filter, TOb
 	OutButton->SetPayload(Payload);
 	OutButton->OnPayloadClicked().AddUObject(this, &UAcEffectsIndicatorWidget::HandleIndicatorClicked);
 	// The count sits clear of the dot over the button's leading edge.
-	if (UButtonSlot* LabelSlot = Cast<UButtonSlot>(OutButton->GetContentSlot()))
-	{
-		LabelSlot->SetPadding(FMargin(GAcEffectsDotInset + GAcEffectsDotSize - 4.0f, 0.0f, 0.0f, 0.0f));
-	}
+	OutButton->SetLabelRoom(FMargin(GAcEffectsDotInset + GAcEffectsDotSize - 4.0f, 0.0f, 0.0f, 0.0f));
 	if (UOverlaySlot* ButtonSlot = Overlay->AddChildToOverlay(OutButton))
 	{
 		ButtonSlot->SetHorizontalAlignment(HAlign_Fill);

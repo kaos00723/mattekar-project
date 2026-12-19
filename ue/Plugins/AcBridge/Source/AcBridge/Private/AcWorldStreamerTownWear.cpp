@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerTurfDials.h"
 #include "AcBiomeArtifactBinary.h"
 #include "AcBridgeLog.h"
@@ -10,48 +11,48 @@
 void UAcWorldStreamer::LoadTownWear()
 {
 	TownWearZeroTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/Black.Black"));
-	WorldTierRoot = AcWorldSet::GetTierRoot();
+	State().WorldTierRoot = AcWorldSet::GetTierRoot();
 	MattekarMeshRepresentation::SetMeshRepresentationShippedCacheDirectoryOverride(
-		WorldTierRoot.IsEmpty() ? FString() : WorldTierRoot / TEXT("MeshRepCache"));
-	TownWearTextures.Reset();
+		State().WorldTierRoot.IsEmpty() ? FString() : State().WorldTierRoot / TEXT("MeshRepCache"));
+	State().TownWearTextures.Reset();
 	TownWearTextureRoots.Reset();
-	if (WorldTierRoot.IsEmpty())
+	if (State().WorldTierRoot.IsEmpty())
 	{
-		TownWear.Reset();
+		State().TownWear.Reset();
 		return;
 	}
 	FString Error;
-	TownWear = FAcTownWearArtifact::OpenFile(WorldTierRoot / TEXT("BiomeTownWear/acbw_0000_255.acbw"), Error);
-	if (!TownWear)
+	State().TownWear = FAcTownWearArtifact::OpenFile(State().WorldTierRoot / TEXT("BiomeTownWear/acbw_0000_255.acbw"), Error);
+	if (!State().TownWear)
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("[town wear] no BiomeTownWear tier; terrain and planting neutral: %s"),
 			Error.IsEmpty() ? TEXT("not installed") : *Error);
 		return;
 	}
 	UE_LOG(LogAcWorldStream, Display, TEXT("[town wear] accepted ACBW %s, %d towns, %d failed (neutral)"),
-		*BytesToHex(TownWear->GetIdentity().Bytes.GetData(), 32).ToLower(), TownWear->Num(), TownWear->NumFailed());
+		*BytesToHex(State().TownWear->GetIdentity().Bytes.GetData(), 32).ToLower(), State().TownWear->Num(), State().TownWear->NumFailed());
 }
 
 float UAcWorldStreamer::SampleTownWear(uint32 Word, double Xcm, double Ycm) const
 {
-	return TownWear ? TownWear->Sample(Word, Xcm, Ycm) : 0;
+	return State().TownWear ? State().TownWear->Sample(Word, Xcm, Ycm) : 0;
 }
 
 FAcBiomeDigest UAcWorldStreamer::GetTownWearIdentity() const
 {
-	return TownWear ? TownWear->GetIdentity() : FAcBiomeDigest{};
+	return State().TownWear ? State().TownWear->GetIdentity() : FAcBiomeDigest{};
 }
 
 void UAcWorldStreamer::BindTownWear(UMaterialInstanceDynamic* Material, uint32 Word)
 {
 	if (!Material) { return; }
-	UTexture2D* Texture = TownWearTextures.FindRef(Word);
-	const auto* Block = TownWear ? TownWear->Find(Word) : nullptr;
+	UTexture2D* Texture = State().TownWearTextures.FindRef(Word);
+	const auto* Block = State().TownWear ? State().TownWear->Find(Word) : nullptr;
 	if (!Texture && Block && !Block->Status && !Block->Pixels.IsEmpty())
 	{
 		Texture = AcWorldStreamerPrivate::MakeControlTexture(FAcTownWearArtifact::Side,
 			Block->Pixels.GetData(), 1, false);
-		if (Texture) { TownWearTextures.Add(Word, Texture); TownWearTextureRoots.Add(Texture); }
+		if (Texture) { State().TownWearTextures.Add(Word, Texture); TownWearTextureRoots.Add(Texture); }
 	}
 	Material->SetTextureParameterValue(TEXT("TownWear"), Texture ? Texture : TownWearZeroTexture.Get());
 	Material->SetScalarParameterValue(TEXT("TownWearStrength"), Texture ? AcWorldStreamerTurf::TrafficWear() : 0.0f);
@@ -61,10 +62,10 @@ void UAcWorldStreamer::BindTownWear(UMaterialInstanceDynamic* Material, uint32 W
 
 void UAcWorldStreamer::PruneTownWear(const TSet<uint32>& KeepWords)
 {
-	for (auto It = TownWearTextures.CreateIterator(); It; ++It)
+	for (auto It = State().TownWearTextures.CreateIterator(); It; ++It)
 	{
 		if (!KeepWords.Contains(It.Key())) { It.RemoveCurrent(); }
 	}
 	TownWearTextureRoots.Reset();
-	for (const auto& Pair : TownWearTextures) { TownWearTextureRoots.Add(Pair.Value); }
+	for (const auto& Pair : State().TownWearTextures) { TownWearTextureRoots.Add(Pair.Value); }
 }

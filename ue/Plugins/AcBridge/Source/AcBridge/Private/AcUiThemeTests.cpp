@@ -142,18 +142,18 @@ bool FAcUiThemePartialFileTest::RunTest(const FString& Parameters)
 
 	// A header from a newer schema loads the keys this build knows, says so, and only notes
 	// the keys it predates.
-	AddExpectedMessage(TEXT("Theme: newer.json is schema version 15"),
+	AddExpectedMessage(TEXT("Theme: newer.json is schema version 18"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: newer.json unknown key 'color.later' ignored"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: newer.json unknown group 'metric' ignored"),
 		ELogVerbosity::Display, EAutomationExpectedMessageFlags::Contains, 1, false);
 	const TSharedRef<const FAcUiResolvedTheme> Newer = AcUiTheme::Resolve(
-		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":15,"
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":18,"
 			"\"color\":{\"text\":\"#010203\",\"later\":\"#ffffff\"},\"metric\":{\"gap\":4}}"),
 		FString(), TEXT("newer.json"));
 	TestTrue(TEXT("a newer version loads"), Newer->bFileLoaded);
-	TestEqual(TEXT("its file version is reported"), Newer->FileVersion, 15);
+	TestEqual(TEXT("its file version is reported"), Newer->FileVersion, 18);
 	TestEqual(TEXT("its known keys apply"), Newer->Get(TEXT("color.text"), false),
 		FLinearColor(FColor(1, 2, 3)));
 	return true;
@@ -173,10 +173,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiThemeVersionsTest,
 bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	TestEqual(TEXT("this build reads schema version 14"), AcUiTheme::SchemaVersion, 14);
+	TestEqual(TEXT("this build reads schema version 17"), AcUiTheme::SchemaVersion, 17);
 	const TSharedRef<const FAcUiResolvedTheme> Shipped = AcUiTheme::LoadFromDisk();
 	TestTrue(TEXT("the shipped theme loads"), Shipped->bFileLoaded);
-	TestEqual(TEXT("as version 14"), Shipped->FileVersion, 14);
+	TestEqual(TEXT("as version 17"), Shipped->FileVersion, 17);
 	TestEqual(TEXT("rejecting nothing"), Shipped->Rejected.Num(), 0);
 	const TSharedRef<const FAcUiResolvedTheme> Defaults = AcUiTheme::Resolve(FString(), FString(), TEXT("defaults"));
 	const TCHAR* const Version3Tokens[] = {TEXT("control.placeholder"), TEXT("control.fieldEdge")};
@@ -216,9 +216,14 @@ bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 	const TCHAR* const Version9Tokens[] = {TEXT("color.textHighlight")};
 	const TCHAR* const Version10Tokens[] = {TEXT("color.portal")};
 	const TCHAR* const Version11Tokens[] = {TEXT("color.lifestone")};
-	for (const int32 Version : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
+	const TCHAR* const Version15Tokens[] = {TEXT("meter.xp")};
+	for (const int32 Version : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14})
 	{
 		TArray<const TCHAR*> NewTokens;
+		if (Version < 15)
+		{
+			NewTokens.Append(Version15Tokens, UE_ARRAY_COUNT(Version15Tokens));
+		}
 		if (Version < 11)
 		{
 			NewTokens.Append(Version11Tokens, UE_ARRAY_COUNT(Version11Tokens));
@@ -417,6 +422,74 @@ bool FAcUiThemeVersionsTest::RunTest(const FString& Parameters)
 		TestPalette, TEXT("bad-spacing.json"));
 	TestEqual(TEXT("letterSpacing -2 is rejected"), BadSpacing->Rejected.Num(), 1);
 	TestEqual(TEXT("rejected letterSpacing keeps -1 default"), BadSpacing->Refs.Text.Caption.LetterSpacing, -1);
+	// Version 15 (#8689): meter.xp (experience bar fill colour) and the radar group (vector compass tokens).
+	// A version 14 file keeps their built-in values.
+	const TSharedRef<const FAcUiResolvedTheme> Version15Xp = AcUiTheme::Resolve(ThemeDocument(
+		TEXT("\"meter\":{\"xp\":{\"normal\":\"#ad7f3c\",\"highContrast\":\"horn\"}}")),
+		TestPalette, TEXT("v15-xp.json"));
+	TestEqual(TEXT("a version 15 key sets meter.xp"), Version15Xp->Get(TEXT("meter.xp"), false),
+		FLinearColor(FColor(0xad, 0x7f, 0x3c)));
+	TestEqual(TEXT("in each variant"), Version15Xp->Get(TEXT("meter.xp"), true),
+		FLinearColor(FColor(0xc9, 0xa8, 0x6a)));
+	TestEqual(TEXT("a version 15 meter.xp file rejects nothing"), Version15Xp->Rejected.Num(), 0);
+
+	TArray<FString> RadarTokenNames;
+	for (const FName Token : AcUiTheme::GetTokens())
+	{
+		if (Token.ToString().StartsWith(TEXT("radar.")))
+		{
+			RadarTokenNames.Add(Token.ToString());
+		}
+	}
+	// Version 15 added 10; #8743 added the Compass destination's 6, Find Target's mark, the Remote Arrow's 2 and the
+	// land map's 4 (additive keys in the same group).
+	TestEqual(TEXT("the radar group has its 23 tokens"), RadarTokenNames.Num(), 23);
+	for (const FString& Token : RadarTokenNames)
+	{
+		for (const bool bHighContrast : {false, true})
+		{
+			TestEqual(FString::Printf(TEXT("version 14: %s keeps its built-in value"), *Token),
+				Version14->Get(FName(*Token), bHighContrast), Defaults->Get(FName(*Token), bHighContrast));
+		}
+	}
+	const TSharedRef<const FAcUiResolvedTheme> Version15 = AcUiTheme::Resolve(
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":15,"
+			"\"radar\":{\"cardinal\":{\"normal\":\"#405060\",\"highContrast\":\"horn\"},\"plateFill\":\"#010203\"}}"),
+		TestPalette, TEXT("v15.json"));
+	TestEqual(TEXT("a version 15 file rejects nothing"), Version15->Rejected.Num(), 0);
+	TestEqual(TEXT("a version 15 key sets its token"), Version15->Get(TEXT("radar.cardinal"), false),
+		FLinearColor(FColor(0x40, 0x50, 0x60)));
+	TestEqual(TEXT("in each variant"), Version15->Get(TEXT("radar.cardinal"), true), FLinearColor(FColor(0xc9, 0xa8, 0x6a)));
+	TestEqual(TEXT("and a lone reference sets both"), Version15->Get(TEXT("radar.plateFill"), true),
+		FLinearColor(FColor(0x01, 0x02, 0x03)));
+
+	// Version 16 (#8689): hoverCard colour group and hoverCardLayout enable/metrics group.
+	TestFalse(TEXT("version 15 leaves hoverCardLayout disabled"), Version15->Refs.HoverCardLayout.bEnabled);
+	const TSharedRef<const FAcUiResolvedTheme> Version16 = AcUiTheme::Resolve(
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":16,"
+			"\"hoverCard\":{\"headRule\":\"#907854\",\"cellFill\":\"#1E1913\"},"
+			"\"hoverCardLayout\":{\"enabled\":true,\"width\":360,\"sideMargin\":16,\"textShadowAlpha\":0.75}}"),
+		TestPalette, TEXT("v16.json"));
+	TestEqual(TEXT("a version 16 file rejects nothing"), Version16->Rejected.Num(), 0);
+	TestTrue(TEXT("version 16 hoverCardLayout.enabled"), Version16->Refs.HoverCardLayout.bEnabled);
+	TestEqual(TEXT("version 16 hoverCardLayout.width"), Version16->Refs.HoverCardLayout.Width, 360.0f, 0.001f);
+	TestEqual(TEXT("version 16 hoverCardLayout.sideMargin"), Version16->Refs.HoverCardLayout.SideMargin, 16.0f, 0.001f);
+	TestEqual(TEXT("version 16 hoverCardLayout.textShadowAlpha"), Version16->Refs.HoverCardLayout.TextShadowAlpha, 0.75f, 0.001f);
+	TestEqual(TEXT("version 16 hoverCard.cellFill"), Version16->Get(TEXT("hoverCard.cellFill"), false),
+		FLinearColor(FColor(0x1E, 0x19, 0x13)));
+
+	// Version 17 (#8750): the held card's hot band and its side window's gaps.
+	TestEqual(TEXT("version 16 keeps the built-in side gap"), Version16->Refs.HoverCardLayout.SideGap, 2.0f, 0.001f);
+	const TSharedRef<const FAcUiResolvedTheme> Version17 = AcUiTheme::Resolve(
+		TEXT("{\"schema\":\"mattekar.ui.theme\",\"version\":17,"
+			"\"hoverCard\":{\"hotBand\":\"#10203040\"},"
+			"\"hoverCardLayout\":{\"sideGap\":4,\"sideSpellRise\":9}}"),
+		TestPalette, TEXT("v17.json"));
+	TestEqual(TEXT("a version 17 file rejects nothing"), Version17->Rejected.Num(), 0);
+	TestEqual(TEXT("version 17 hoverCardLayout.sideGap"), Version17->Refs.HoverCardLayout.SideGap, 4.0f, 0.001f);
+	TestEqual(TEXT("version 17 hoverCardLayout.sideSpellRise"), Version17->Refs.HoverCardLayout.SideSpellRise, 9.0f, 0.001f);
+	TestEqual(TEXT("version 17 hoverCard.hotBand keeps its alpha"), Version17->Get(TEXT("hoverCard.hotBand"), false),
+		FLinearColor(FColor(0x10, 0x20, 0x30, 0x40)));
 	return true;
 }
 

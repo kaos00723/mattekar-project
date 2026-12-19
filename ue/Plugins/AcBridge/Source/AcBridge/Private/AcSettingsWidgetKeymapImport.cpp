@@ -55,13 +55,13 @@ void UAcSettingsWidget::AddBindingProfileRows()
 		UHorizontalBox::StaticClass(), TEXT("BindingProfileNameRow"));
 	BindingProfileName = WidgetTree->ConstructWidget<UAcUiTextField>(
 		UAcUiTextField::StaticClass(), TEXT("SettingsBindingProfileName"));
-	const FText NameLabel = NSLOCTEXT("MattekarSettings", "BindingProfileName", "New profile name");
+	const FText NameLabel = NSLOCTEXT("MattekarSettings", "BindingProfileName", "New Profile Name");
 	BindingProfileName->SetPlaceholder(NameLabel);
 	SetSettingsAccessibleText(BindingProfileName, NameLabel);
 	BindingProfileName->OnTextCommitted.AddUniqueDynamic(this, &UAcSettingsWidget::HandleBindingProfileNameCommitted);
 	BindingProfileNameRow->AddChildToHorizontalBox(BindingProfileName)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	SaveBindingProfileNameButton = MakeActionButton(TEXT("SettingsSaveBindingProfileName"),
-		NSLOCTEXT("MattekarSettings", "SaveBindingProfileName", "Save profile"), true, false);
+		NSLOCTEXT("MattekarSettings", "SaveBindingProfileName", "Save Profile"), true, false);
 	SaveBindingProfileNameButton->OnClicked.AddUniqueDynamic(this, &UAcSettingsWidget::HandleSaveBindingProfileName);
 	BindingProfileNameRow->AddChildToHorizontalBox(SaveBindingProfileNameButton)->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
 	BindingProfileNameRow->SetVisibility(ESlateVisibility::Collapsed);

@@ -248,8 +248,8 @@ bool FAcNotificationsPostReachesChatTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// #8689: under ACUI's skin, notification toasts resolve toast and toast_warning (pad 16, 16 horizontal padding,
-// bold 17 label); under Mattekar and Classic no toast piece resolves and the bare-text layout stays unchanged.
+// #8689: under ACUI, notices draw frameless (no plate, no toast frame/fill) in bold 17 design px
+// (12.75 pt) on a 24-unit line with 1 px dark outline and drop shadow; Mattekar and Classic stay unchanged.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNotificationsSkinTest,
 	"Mattekar.UI.Notifications.Skin",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -264,6 +264,8 @@ bool FAcNotificationsSkinTest::RunTest(const FString& Parameters)
 	}
 	const FString SkinBefore = SkinVariable->GetString();
 	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	const TOptional<float> TextScaleBefore = AcUiPresentation::GetTextScaleOverride();
+	const TOptional<bool> HighContrastBefore = AcUiPresentation::GetHighContrastOverride();
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
 	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
 	if (Forced)
@@ -278,69 +280,139 @@ bool FAcNotificationsSkinTest::RunTest(const FString& Parameters)
 		}
 		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
 		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiPresentation::SetTextScaleOverride(TextScaleBefore);
+		AcUiPresentation::SetHighContrastOverride(HighContrastBefore);
 		AcUiTheme::Reload();
 	};
 
+	AcUiPresentation::SetTextScaleOverride(1.0f);
+	AcUiPresentation::SetHighContrastOverride(false);
 	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
 	for (const EAcUiStyle Style : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
 	{
 		AcUiPresentation::SetUiStyleOverride(Style);
 		AcUiTheme::Reload();
-		TestFalse(TEXT("no toast skin under Mattekar or Classic"), UAcNotificationsWidget::IsSkinDrawn());
-		TestNull(TEXT("toast piece is null"), UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Info));
-		TestNull(TEXT("toast_warning piece is null"), UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Warning));
+		TestFalse(TEXT("Mattekar and Classic do not use ACUI notice style"), UAcNotificationsWidget::IsAcuiStyled());
 	}
 
-	SkinVariable->Set(TEXT("acui"), ECVF_SetByConsole);
-	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
 	AcUiTheme::Reload();
-	const AcUiSkin::FPiece* InfoPiece = UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Info);
-	if (!InfoPiece)
-	{
-		AddWarning(TEXT("ACUI's kit is not imported here: toast skin checks are skipped"));
-		return true;
-	}
-	const AcUiSkin::FPiece* WarningPiece = UAcNotificationsWidget::FindToastPiece(EAcNotificationSeverity::Warning);
-	TestTrue(TEXT("ACUI draws skinned toasts"), UAcNotificationsWidget::IsSkinDrawn());
-	TestNotNull(TEXT("toast_warning resolves"), WarningPiece);
-	TestTrue(TEXT("toast and toast_warning are distinct pieces"), WarningPiece != InfoPiece);
-	TestEqual(TEXT("toast pad is 16"), InfoPiece->Pad, 16.0f);
-	if (WarningPiece)
-	{
-		TestEqual(TEXT("toast_warning pad is 16"), WarningPiece->Pad, 16.0f);
-	}
+	TestTrue(TEXT("ACUI enables frameless notice typography"), UAcNotificationsWidget::IsAcuiStyled());
 
 	if (FApp::CanEverRender())
 	{
 		FHudLayoutTestViewport Viewport;
+		UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();
 		UAcNotificationsWidget* Widget = CreateWidget<UAcNotificationsWidget>(Viewport.World,
 			UAcNotificationsWidget::StaticClass());
-		if (TestNotNull(TEXT("toast widget created"), Widget))
+		if (TestNotNull(TEXT("notifications widget created"), Widget))
 		{
-			Widget->TakeWidget();
+			ON_SCOPE_EXIT { Widget->RemoveFromParent(); };
+			TestTrue(TEXT("notifications presented"), Manager->Present(Widget));
 			const UBorder* Plate = Cast<UBorder>(Widget->WidgetTree->FindWidget(TEXT("NotificationsPlate")));
-			const UBorder* ToastBox = Cast<UBorder>(Widget->WidgetTree->FindWidget(TEXT("NotificationToast0")));
-			const UTextBlock* Line = Cast<UTextBlock>(Widget->WidgetTree->FindWidget(TEXT("NotificationLine0")));
-			if (TestTrue(TEXT("toast tree built"), Plate && ToastBox && Line))
+			const UTextBlock* InfoLine = Cast<UTextBlock>(Widget->WidgetTree->FindWidget(TEXT("NotificationLine0")));
+			const UTextBlock* WarnLineBlock = Cast<UTextBlock>(Widget->WidgetTree->FindWidget(TEXT("NotificationLine1")));
+			TestNull(TEXT("no per-line toast frame wrapper"), Widget->WidgetTree->FindWidget(TEXT("NotificationToast0")));
+			if (TestTrue(TEXT("notifications tree built"), Plate && InfoLine && WarnLineBlock))
 			{
-				TestEqual(TEXT("ACUI reserves 16 horizontally per side"), ToastBox->GetPadding().Left, 16.0f);
-				TestEqual(TEXT("ACUI reserves 16 on the right too"), ToastBox->GetPadding().Right, 16.0f);
-				TestEqual(TEXT("ACUI hides plate padding"), Plate->GetPadding().Left, 0.0f);
-				TestEqual(TEXT("ACUI toast label uses Bold weight"), Line->GetFont().TypefaceFontName, FName(TEXT("Bold")));
+				TestEqual(TEXT("ACUI normal contrast drops plate padding"), Plate->GetPadding().Left, 0.0f);
+				TestEqual(TEXT("ACUI normal contrast has transparent plate"), Plate->GetBrushColor().A, 0.0f, 0.001f);
+				TestEqual(TEXT("ACUI notice font is Bold"), InfoLine->GetFont().TypefaceFontName, FName(TEXT("Bold")));
+				TestEqual(TEXT("ACUI notice font is 12.75pt (17px)"), InfoLine->GetFont().Size, 12.75f, 0.01f);
+				TestEqual(TEXT("ACUI notice carries 1px outline"), InfoLine->GetFont().OutlineSettings.OutlineSize, 1);
+				TestEqual(TEXT("ACUI notice carries drop shadow"), InfoLine->GetShadowOffset(), FVector2D(1.0f, 1.0f));
 
-				SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
-				AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
-				AcUiTheme::Reload();
-				// Rebuild/refresh on a live widget brings back the fallback layout.
-				UAcNotificationsWidget* Fallback = CreateWidget<UAcNotificationsWidget>(Viewport.World,
-					UAcNotificationsWidget::StaticClass());
-				if (TestNotNull(TEXT("fallback widget created"), Fallback))
+				// Both Info (including game 0x1A lines) and Warning render through the same frameless stack,
+				// with Info in ACUI ink text (#F9F9F3) and Warning in warning red (#E26054).
+				FAcNotificationLine GameLine = AcTestLine(TEXT("Using the Corpse of Olthoi Worker"));
+				GameLine.Source = EAcNotificationSource::Game;
+				GameLine.ChatType = 0x1A;
+				FAcNotificationLine WarnLine = AcTestLine(TEXT("You cannot use that while busy."));
+				WarnLine.Source = EAcNotificationSource::Mattekar;
+				WarnLine.Severity = EAcNotificationSeverity::Warning;
+				const TArray<FAcNotificationLine> SampleLines = {GameLine, WarnLine};
+				Widget->ShowLines(SampleLines);
+				TestEqual(TEXT("notices pass pointer through"), Widget->GetVisibility(), ESlateVisibility::HitTestInvisible);
+				TestEqual(TEXT("ACUI info line uses color.text (#F9F9F3)"),
+					InfoLine->GetColorAndOpacity().GetSpecifiedColor().ToFColor(true), FColor(0xF9, 0xF9, 0xF3));
+				TestEqual(TEXT("ACUI warning line uses color.negative (#E26054)"),
+					WarnLineBlock->GetColorAndOpacity().GetSpecifiedColor().ToFColor(true), FColor(0xE2, 0x60, 0x54));
+
+				const FIntPoint RenderSize(640, 140);
+				TArray<FColor> AcuiPixels;
+				if (TestTrue(TEXT("ACUI offscreen render succeeds"),
+					PaintHudLayoutTestViewport(Viewport, RenderSize, &AcuiPixels)))
 				{
-					Fallback->TakeWidget();
-					const UBorder* FallbackPlate = Cast<UBorder>(Fallback->WidgetTree->FindWidget(TEXT("NotificationsPlate")));
-					const UBorder* FallbackBox = Cast<UBorder>(Fallback->WidgetTree->FindWidget(TEXT("NotificationToast0")));
-					TestTrue(TEXT("fallback restores plate padding"), FallbackPlate && FallbackPlate->GetPadding().Left == 10.0f);
-					TestTrue(TEXT("fallback removes per-toast padding"), FallbackBox && FallbackBox->GetPadding().Left == 0.0f);
+					TestEqual(TEXT("ACUI pixel count matches render size"), AcuiPixels.Num(), RenderSize.X * RenderSize.Y);
+					// Frameless: empty corner pixels outside glyph bounds stay transparent (no toast box/plate).
+					TestEqual(TEXT("ACUI top-left corner has no frame fill"), AcuiPixels[0].A, static_cast<uint8>(0));
+					int32 BrightInfoPixels = 0;
+					int32 RedWarningPixels = 0;
+					for (const FColor& Px : AcuiPixels)
+					{
+						if (Px.A > 200 && Px.R > 210 && Px.G > 210 && Px.B > 200)
+						{
+							++BrightInfoPixels;
+						}
+						if (Px.A > 200 && Px.R > 180 && Px.R > static_cast<int32>(Px.G) + 40 &&
+							Px.R > static_cast<int32>(Px.B) + 40)
+						{
+							++RedWarningPixels;
+						}
+					}
+					TestTrue(TEXT("ACUI renders bright info glyphs"), BrightInfoPixels > 40);
+					TestTrue(TEXT("ACUI renders red warning glyphs"), RedWarningPixels > 40);
+				}
+
+				// Live switch back to Mattekar and Classic restores exact properties and rendered pixels.
+				for (const EAcUiStyle NonAcuiStyle : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
+				{
+					const TCHAR* StyleLabel = NonAcuiStyle == EAcUiStyle::Mattekar ? TEXT("Mattekar") : TEXT("Classic");
+					AcUiPresentation::SetUiStyleOverride(NonAcuiStyle);
+					AcUiTheme::Reload();
+					TestEqual(FString::Printf(TEXT("%s restores plate horizontal padding"), StyleLabel),
+						Plate->GetPadding().Left, 10.0f, 0.01f);
+					TestEqual(FString::Printf(TEXT("%s restores plate vertical padding"), StyleLabel),
+						Plate->GetPadding().Top, 4.0f, 0.01f);
+					TestEqual(FString::Printf(TEXT("%s restores no outline"), StyleLabel),
+						InfoLine->GetFont().OutlineSettings.OutlineSize, 0);
+					TestEqual(FString::Printf(TEXT("%s restores Regular body weight"), StyleLabel),
+						InfoLine->GetFont().TypefaceFontName, FName(TEXT("Regular")));
+					TestEqual(FString::Printf(TEXT("%s paints warning in accent gold"), StyleLabel),
+						WarnLineBlock->GetColorAndOpacity().GetSpecifiedColor().ToFColor(true),
+						AcUiTheme::Get().Get(TEXT("color.accent"), false).ToFColor(true));
+
+					TArray<FColor> SwitchedPixels;
+					TestTrue(FString::Printf(TEXT("%s switched offscreen render succeeds"), StyleLabel),
+						PaintHudLayoutTestViewport(Viewport, RenderSize, &SwitchedPixels));
+
+					FHudLayoutTestViewport FreshViewport;
+					UAcUiWindowManager* FreshManager = NewObject<UAcUiWindowManager>();
+					UAcNotificationsWidget* FreshWidget = CreateWidget<UAcNotificationsWidget>(FreshViewport.World,
+						UAcNotificationsWidget::StaticClass());
+					if (TestNotNull(FString::Printf(TEXT("%s fresh widget created"), StyleLabel), FreshWidget))
+					{
+						ON_SCOPE_EXIT { FreshWidget->RemoveFromParent(); };
+						FreshManager->Present(FreshWidget);
+						FreshWidget->ShowLines(SampleLines);
+						TArray<FColor> FreshPixels;
+						if (TestTrue(FString::Printf(TEXT("%s fresh offscreen render succeeds"), StyleLabel),
+							PaintHudLayoutTestViewport(FreshViewport, RenderSize, &FreshPixels)) &&
+							TestEqual(FString::Printf(TEXT("%s pixel buffer size matches"), StyleLabel),
+								SwitchedPixels.Num(), FreshPixels.Num()))
+						{
+							int32 DiffPixels = 0;
+							for (int32 PixelIndex = 0; PixelIndex < SwitchedPixels.Num(); ++PixelIndex)
+							{
+								if (SwitchedPixels[PixelIndex] != FreshPixels[PixelIndex])
+								{
+									++DiffPixels;
+								}
+							}
+							TestEqual(FString::Printf(TEXT("%s switched pixels match fresh widget"), StyleLabel),
+								DiffPixels, 0);
+						}
+					}
 				}
 			}
 		}

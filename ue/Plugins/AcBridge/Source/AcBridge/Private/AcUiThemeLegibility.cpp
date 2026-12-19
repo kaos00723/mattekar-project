@@ -119,10 +119,10 @@ namespace
 			Result.Add({TEXT("control.placeholder"), TEXT("control.fieldFill"), Panel, TextRule, false});
 			Result.Add({TEXT("control.fieldEdge"), Panel, nullptr, IndicatorRule, false});
 			Result.Add({TEXT("control.fieldEdge"), TEXT("control.fieldFill"), Panel, IndicatorRule, false});
-			// Vital meters: each fill stands out from the track it fills.
-			for (const TCHAR* Vital : {TEXT("meter.health"), TEXT("meter.stamina"), TEXT("meter.mana")})
+			// Vital and experience meters: each fill stands out from the track it fills.
+			for (const TCHAR* Meter : {TEXT("meter.health"), TEXT("meter.stamina"), TEXT("meter.mana"), TEXT("meter.xp")})
 			{
-				Result.Add({Vital, TEXT("control.trackFill"), Panel, IndicatorRule, false});
+				Result.Add({Meter, TEXT("control.trackFill"), Panel, IndicatorRule, false});
 			}
 			// Check boxes: the mark stands out in the well, at rest and under the pointer.
 			for (const TCHAR* Well : {TEXT("control.checkFill"), TEXT("control.checkHoverFill")})
@@ -157,6 +157,21 @@ namespace
 			Result.Add({TEXT("color.portal"), Panel, nullptr, IndicatorRule, false});
 			// Lifestone blue (schema version 11): the same, for a lifestone.
 			Result.Add({TEXT("color.lifestone"), Panel, nullptr, IndicatorRule, false});
+			// Vector compass radar (schema version 15, #8689): graduations on the gold band, coordinates text and
+			// thin_line border on the plate, and the gold character arrow against its edge and map disc.
+			Result.Add({TEXT("radar.graduation"), TEXT("radar.ring"), nullptr, IndicatorRule, false});
+			Result.Add({TEXT("radar.graduation"), TEXT("radar.ringHighlight"), nullptr, IndicatorRule, false});
+			Result.Add({TEXT("color.text"), TEXT("radar.plateFill"), nullptr, TextRule, false});
+			Result.Add({TEXT("control.fieldEdge"), TEXT("radar.plateFill"), nullptr, IndicatorRule, false});
+			Result.Add({TEXT("radar.playerArrow"), TEXT("radar.playerArrowEdge"), nullptr, IndicatorRule, false});
+			Result.Add({TEXT("radar.playerArrow"), TEXT("radar.discFill"), nullptr, IndicatorRule, false});
+			// #8743: the Remote Arrow's distance has no ground but its own dark edge.
+			Result.Add({TEXT("radar.remoteArrowDistance"), TEXT("radar.remoteArrowDistanceEdge"), nullptr, TextRule, false});
+			// Hover card plates and mana track (schema version 16): text on cells/tags and mana bar on its track.
+			Result.Add({TEXT("color.text"), TEXT("hoverCard.cellFill"), Panel, TextRule, false});
+			Result.Add({TEXT("color.textMuted"), TEXT("hoverCard.cellFill"), Panel, TextRule, false});
+			Result.Add({TEXT("color.accent"), TEXT("hoverCard.tagFill"), Panel, TextRule, false});
+			Result.Add({TEXT("meter.mana"), TEXT("hoverCard.manaTrack"), Panel, IndicatorRule, false});
 			// High contrast: a plate that marks a state stands out from each ground a window uses, the
 			// panel and the inset at the alpha rows draw it (the selection plate 2:1, its edge carrying
 			// the rest; accentPlate has no edge, so 3:1).

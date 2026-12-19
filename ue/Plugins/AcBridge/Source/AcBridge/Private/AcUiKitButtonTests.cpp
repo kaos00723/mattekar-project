@@ -563,14 +563,14 @@ bool FAcUiKitButtonIconAccessibleTest::RunTest(const FString& Parameters)
 	Bare->ReleaseSlateResources(true);
 
 	UAcUiButton* Labelled = AcUiKitButtonTests::MakeButton(TEXT("KitTestIcon"), EAcUiButtonRole::Icon, *Glyph);
-	Labelled->SetAccessibleLabel(FText::FromString(TEXT("Zoom in")));
+	Labelled->SetAccessibleLabel(FText::FromString(TEXT("Zoom In")));
 	const TSharedRef<SWidget> Slate = Labelled->TakeWidget();
 	ON_SCOPE_EXIT { Labelled->ReleaseSlateResources(true); };
 	TestEqual(TEXT("the button keeps its accessible label"), Labelled->GetAccessibleLabel().ToString(),
-		FString(TEXT("Zoom in")));
-	TestEqual(TEXT("which is its tooltip"), UAcTooltipWidget::GetText(Labelled).ToString(), FString(TEXT("Zoom in")));
+		FString(TEXT("Zoom In")));
+	TestEqual(TEXT("which is its tooltip"), UAcTooltipWidget::GetText(Labelled).ToString(), FString(TEXT("Zoom In")));
 #if WITH_ACCESSIBILITY
-	TestEqual(TEXT("and what a screen reader says"), Labelled->GetAccessibleText().ToString(), FString(TEXT("Zoom in")));
+	TestEqual(TEXT("and what a screen reader says"), Labelled->GetAccessibleText().ToString(), FString(TEXT("Zoom In")));
 #endif
 
 	UAcUiWindowFrame* Frame = NewObject<UAcUiWindowFrame>(GetTransientPackage());
@@ -613,22 +613,20 @@ bool FAcUiKitButtonLabelFitTest::RunTest(const FString& Parameters)
 
 	UAcUiButton* Short = AcUiKitButtonTests::MakeButton(TEXT("KitTestFitShort"), EAcUiButtonRole::Secondary, TEXT("Quit"));
 	UAcUiButton* Long = AcUiKitButtonTests::MakeButton(TEXT("KitTestFitLong"), EAcUiButtonRole::Primary,
-		TEXT("Create with unused attributes"));
+		TEXT("Create with Unused Attributes"));
 	UAcUiButton* Shell = NewObject<UAcUiButton>(GetTransientPackage(),
 		MakeUniqueObjectName(GetTransientPackage(), UAcUiButton::StaticClass(), FName(TEXT("KitTestFitShell"))));
 	Shell->SetShellFocusable(true);
 	Shell->SetRole(EAcUiButtonRole::Destructive);
-	Shell->SetLabel(FText::FromString(TEXT("Delete character")));
+	Shell->SetLabel(FText::FromString(TEXT("Delete Character")));
 	// The shell button's box is sized to it once measured at Text Scale 1.
 	float ShellBoxWidth = 1000.0f;
 	// A label given uneven room (a window keeps the trailing 40 units for a key hint, #2225).
 	UAcUiButton* Padded = AcUiKitButtonTests::MakeButton(TEXT("KitTestFitPadded"), EAcUiButtonRole::Compact,
 		TEXT("Spend every unused attribute"));
 	constexpr float PaddedTrailing = 40.0f;
-	if (UButtonSlot* PaddedSlot = Cast<UButtonSlot>(Padded->GetContentSlot()))
-	{
-		PaddedSlot->SetPadding(FMargin(0.0f, 0.0f, PaddedTrailing, 0.0f));
-	}
+	Padded->SetAccessibleLabel(FText::FromString(TEXT("Spend every unused attribute")));
+	Padded->SetLabelRoom(FMargin(0.0f, 0.0f, PaddedTrailing, 0.0f));
 
 	FHudLayoutTestViewport Viewport;
 	Viewport.Layer->AddSlot()

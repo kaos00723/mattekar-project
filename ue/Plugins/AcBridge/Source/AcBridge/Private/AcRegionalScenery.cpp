@@ -1,4 +1,5 @@
 #include "AcRegionalScenery.h"
+#include "AcBiomeDressingArtifact.h"
 #include "AcCanyonStream.h"
 #include "AcTundraStream.h"
 #include "AcObsidianStream.h"

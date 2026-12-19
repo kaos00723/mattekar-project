@@ -223,7 +223,7 @@ namespace AcVendorWidgetParts
 	{
 		if (bSells && bBuys)
 		{
-			return LOCTEXT("SellAndBuy", "Sell and buy");
+			return LOCTEXT("SellAndBuy", "Sell and Buy");
 		}
 		return bSells ? LOCTEXT("Sell", "Sell") : LOCTEXT("Buy", "Buy");
 	}

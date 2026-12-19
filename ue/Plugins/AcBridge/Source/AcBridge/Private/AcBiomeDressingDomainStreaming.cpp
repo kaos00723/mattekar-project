@@ -31,6 +31,7 @@
 #include "AcHoldPacing.h"
 #include "AcSurfaceResponseDomain.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
 

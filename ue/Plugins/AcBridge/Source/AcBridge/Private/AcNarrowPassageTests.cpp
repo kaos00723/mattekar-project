@@ -37,6 +37,20 @@ bool FAcNarrowPassageTest::RunTest(const FString& Parameters)
 	const FTransform Mount = AcNarrowPassage::QuartzMount(Run);
 	TestTrue(TEXT("Quartz points into the lane"), Mount.GetUnitAxis(EAxis::Y).X * Mount.GetLocation().X < 0.);
 	const TArray<FProcMeshSection> Levels = AcNarrowPassage::Build(Run, 1);
+	const TArray<FTransform> Arch{FTransform(FVector(0., 500., 0.))};
+	for (const FProcMeshSection& Level : AcNarrowPassage::Build(Run, 1, Arch))
+	{
+		TestTrue(TEXT("The arch covers the depth nudge below the tread at every detail level"),
+			Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return FMath::Abs(Vertex.Position.X) < 1. && Vertex.Position.Y < -500.06 && Vertex.Position.Z < 0.;
+		}));
+		TestFalse(TEXT("Arch debris stays clear of the central two metres"),
+			Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+		{
+			return Vertex.UV0.X > 20. && FMath::Abs(Vertex.Position.X) < 100.;
+		}));
+	}
 	Cell.Portals.Swap(0, 1);
 	Cell.Surfaces = {0x08000246, 0x08000245, 0x08000247, 0x08000248};
 	if (!TestTrue(TEXT("Reverse ochre run"), AcNarrowPassage::Measure(Cell, Run) && Run.bOchre)) { return false; }
@@ -140,6 +154,131 @@ bool FAcNarrowPassageTest::RunTest(const FString& Parameters)
 		const FVector Normal = FVector::CrossProduct(C.Position - A.Position, B.Position - A.Position);
 		TestTrue(TEXT("Fork faces the interior"), FVector::DotProduct(Normal, A.Normal + B.Normal + C.Normal) > 0.);
 	}
+
+	// Make a square landing and open additional sides without changing
+	// its floor. Test it below the local origin as on a turning descent.
+	const double Half = 5. / 3.;
+	for (int32 Count = 2; Count <= 4; ++Count)
+	{
+		Cell.Patches.Reset();
+		Cell.Portals.Reset();
+		Face(0, FVector::UpVector, -3., Half, -Half, Half);
+		Face(1, -FVector::UpVector, 0., Half, -Half, Half);
+		const FVector Directions[] = {FVector::ForwardVector, FVector::RightVector, -FVector::ForwardVector, -FVector::RightVector};
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			const FVector Axis = Directions[Side];
+			if (Side < Count)
+			{
+				FAcEnvCellPortal& Door = Cell.Portals.AddDefaulted_GetRef();
+				Door.bHasBounds = true;
+				const FVector Span = FVector::CrossProduct(FVector::UpVector, Axis).GetAbs() * Half;
+				Door.Min = Axis * Half - Span - FVector::UpVector * 3.;
+				Door.Max = Axis * Half + Span;
+			}
+			else
+			{
+				Face(2, -Axis, -Half, Half, -1.5, 0.);
+				Face(3, -Axis, -Half, Half, -3., -1.5);
+			}
+		}
+		Cell.Portals.Swap(0, Count - 1);
+		if (Count == 4)
+		{
+			TestFalse(TEXT("Unused wall slots cannot turn a room floor into a passage"), AcNarrowPassage::Measure(Cell, Run));
+			continue;
+		}
+		if (!TestTrue(TEXT("Fit the landing from its openings"), AcNarrowPassage::Measure(Cell, Run) && Run.bHub))
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < Count; ++Index) { Run.Ends[Index].bJoined = true; }
+		for (const FProcMeshSection& Hub : AcNarrowPassage::Build(Run, 2))
+		{
+			TestTrue(TEXT("Landing retains the walking plane"), FMath::IsNearlyEqual(Hub.SectionLocalBox.Min.Z, -300., .001));
+			TestTrue(TEXT("Both rims, walls and crown use the landing elevation"),
+				!Hub.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+				{
+					return !FMath::IsNearlyEqual(Vertex.UV1.X, -3., .001);
+				}));
+			for (int32 Index = 0; Index < Hub.ProcIndexBuffer.Num(); Index += 3)
+			{
+				const FProcMeshVertex& A = Hub.ProcVertexBuffer[Hub.ProcIndexBuffer[Index]];
+				const FProcMeshVertex& B = Hub.ProcVertexBuffer[Hub.ProcIndexBuffer[Index + 1]];
+				const FProcMeshVertex& C = Hub.ProcVertexBuffer[Hub.ProcIndexBuffer[Index + 2]];
+				const FVector Normal = FVector::CrossProduct(C.Position - A.Position, B.Position - A.Position);
+				if (!TestTrue(TEXT("Landing faces inward"), FVector::DotProduct(Normal, A.Normal + B.Normal + C.Normal) > 0.))
+				{
+					return false;
+				}
+			}
+		}
+		Cell.Patches.RemoveAt(1);
+		TestFalse(TEXT("A shaft without a roof keeps its shell"), AcNarrowPassage::Measure(Cell, Run));
+	}
+
+	// The lower leg turns onto X and drops three metres. Build the
+	// analytic planes independently of the opening order.
+	Cell.Patches.Reset();
+	Cell.Portals.Reset();
+	const FVector Grade = FVector(.9, 0., 1.).GetSafeNormal();
+	const double Plane = -1.5 * Grade.Z;
+	const double Length = 2. * Half / Grade.Z;
+	Face(0, Grade, Plane, Half, -Length * .5, Length * .5);
+	Face(1, -Grade, -Plane - 3. * Grade.Z, Half, -Length * .5, Length * .5);
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		const FVector Mid(2. * Half, 0., -4.5 + 3. * Index);
+		const FVector Axis = Index == 0 ? Grade : -Grade;
+		const FVector Up = FVector::CrossProduct(Axis, FVector(0., Axis.X > 0. ? 1. : -1., 0.));
+		for (FVector2D& Point : Cell.Patches[Index].Outline) { Point.Y += FVector::DotProduct(Up, Mid); }
+	}
+	for (const double Side : {-1., 1.})
+	{
+		FAcEnvCellPortal& Door = Cell.Portals.AddDefaulted_GetRef();
+		Door.bHasBounds = true;
+		Door.Min = FVector((2. + Side) * Half, -Half, -4.5 - Side * 1.5);
+		Door.Max = Door.Min + FVector(0., 2. * Half, 3.);
+		Face(2, FVector(0., Side, 0.), -Half, Half, -3., -1.5);
+		Face(3, FVector(0., Side, 0.), -Half, Half, -4.5, -3.);
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			for (FVector2D& Point : Cell.Patches.Last(Index).Outline)
+			{
+				Point.Y += Side * Point.X * .9;
+				Point.X -= Side * 2. * Half;
+			}
+		}
+	}
+	for (int32 Order = 0; Order < 2; ++Order)
+	{
+		if (Order) { Cell.Portals.Swap(0, 1); }
+		if (!TestTrue(TEXT("Off-axis grade in either order"), AcNarrowPassage::Measure(Cell, Run) && Run.bGrade))
+		{
+			return false;
+		}
+		for (const FProcMeshSection& Section : AcNarrowPassage::Build(Run, 0))
+		{
+			bool bInterior = false;
+			for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+			{
+				if (Vertex.UV0.X > 20.) { continue; } // Loose stones.
+				const double X = Vertex.Position.X / 100.;
+				const double ToRim = FMath::Min(X - Half, 3. * Half - X);
+				bInterior |= ToRim > 1.;
+				if (!TestTrue(TEXT("Beds follow the tread and shale fades at each end"),
+					FMath::IsNearlyEqual(Vertex.UV1.X, -1.5 - .9 * X, .001) &&
+					FMath::IsNearlyEqual(Vertex.UV1.Y, ToRim, .001) &&
+					FMath::IsNearlyEqual(-32. - Vertex.UV0.Y, X - Half, .001)))
+				{
+					return false;
+				}
+			}
+			TestTrue(TEXT("Grade has an interior away from either rim"), bInterior);
+		}
+	}
+	Cell.Patches[0].Distance += .08f;
+	TestFalse(TEXT("Reject a tread above the openings"), AcNarrowPassage::Measure(Cell, Run));
 	return true;
 }
 #endif

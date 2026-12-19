@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import stat
 from pathlib import Path
 
 from tools.rendition import activation_v1 as activation
@@ -55,7 +56,13 @@ def _strictly_inside(root: Path, path: Path) -> bool:
 
 
 def _is_link(path: Path) -> bool:
-    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    """A symlink or any Windows reparse point, from lstat (Path.is_junction is 3.12+; #8692)."""
+    try:
+        status = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(status.st_mode) or bool(
+        getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def prune_retired_loose_paths(loose_root: Path, retired=RETIRED_LOOSE_PATHS) -> list[str]:

@@ -162,6 +162,13 @@ void UAcUiButton::AttachLabelContent(UWidget& Content, EHorizontalAlignment Hori
 	}
 }
 
+void UAcUiButton::SetLabelRoom(const FMargin& Room)
+{
+	LabelRoom = Room;
+	EnsureLabel();
+	ApplyTheme();
+}
+
 void UAcUiButton::SetShellFocusable(bool bInShellFocusable)
 {
 	SetShellFocusable(bInShellFocusable, AcTextStyle::EAcTextSurface::Shell);
@@ -287,8 +294,10 @@ void UAcUiButton::ApplyTheme()
 		if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(GetContentSlot()))
 		{
 			// #8689: UButtonSlot's default (4, 2) padding squeezes low skinned buttons and shifts vertical centring;
-			// clear it while skinned and keep it intact for Mattekar and Classic parity.
-			ContentSlot->SetPadding(bSkinDrawn ? FMargin(0.0f) : FMargin(4.0f, 2.0f));
+			// clear it while skinned and keep it intact for Mattekar and Classic parity. A window's own room
+			// (SetLabelRoom, #8741) wins over either.
+			ContentSlot->SetPadding(LabelRoom.IsSet() ? LabelRoom.GetValue()
+				: bSkinDrawn ? FMargin(0.0f) : FMargin(4.0f, 2.0f));
 		}
 	}
 	// Only a glyph control is squared: a word action in a header ("Loot all") keeps its role's plate and room.

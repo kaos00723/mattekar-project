@@ -390,7 +390,7 @@ bool FAcLobbyDomainPrepareDatFolderTest::RunTest(const FString& Parameters)
 	const FString Dat = FPaths::Combine(Folder.Path, TEXT("DarkDestiny"));
 	Lobby->OfferPrepareDatFolderForTests(Dat);
 	TestTrue(TEXT("a folder with no prepared content offers Prepare now"), Lobby->CanPrepareDatFolder());
-	TestTrue(TEXT("and says so"), Lobby->GetStatusText().ToString().Contains(TEXT("Prepare now")));
+	TestTrue(TEXT("and says so"), Lobby->GetStatusText().ToString().Contains(TEXT("Prepare Now")));
 	TestFalse(TEXT("an editor has no installed Setup to hand it to"), Lobby->PrepareDatFolder());
 
 	Lobby->FinishPrepareDatFolderForTests(Dat, false);

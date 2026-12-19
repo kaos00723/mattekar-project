@@ -8,10 +8,12 @@
 #include "AcUiClassicArt.h"
 #include "AcUiEscape.h"
 #include "AcUiPresentation.h"
+#include "AcUiSkin.h"
 #include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "AcUiZBands.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiSkinFrame.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiWindowFrame.h"
 
@@ -28,12 +30,16 @@
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Input/HittestGrid.h"
 #include "InputCoreTypes.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Rendering/DrawElements.h"
+#include "Types/PaintArgs.h"
+#include "Widgets/SVirtualWindow.h"
 
 #include "AcHudLayoutTestViewport.h"
 #include "Kit/AcUiKitMetrics.h"
@@ -42,6 +48,7 @@
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SSpacer.h"
 #include "ac_bridge_protocol.h"
 
 // ADR 0046 P2 S12: the window frame and tab strip, adopted by Magic's chrome. The tests present
@@ -541,15 +548,15 @@ bool FAcUiWindowFrameClassicTitleBarControlsTest::RunTest(const FString& Paramet
 	UAcUiButton* Action = NewObject<UAcUiButton>(Frame, TEXT("KitTestHeaderAction"));
 	Action->SetRole(EAcUiButtonRole::Icon);
 	Action->SetLabel(FText::FromString(TEXT("-")));
-	Action->SetAccessibleLabel(FText::FromString(TEXT("Zoom out")));
+	Action->SetAccessibleLabel(FText::FromString(TEXT("Zoom Out")));
 	if (UHorizontalBoxSlot* ActionSlot = Actions->AddChildToHorizontalBox(Action))
 	{
 		ActionSlot->SetVerticalAlignment(VAlign_Center);
 	}
-	// And a word action, as the loot window's "Loot all": it keeps its role's plate and room.
+	// And a word action, as the loot window's "Loot All": it keeps its role's plate and room.
 	UAcUiButton* Words = NewObject<UAcUiButton>(Frame, TEXT("KitTestHeaderWords"));
 	Words->SetRole(EAcUiButtonRole::Primary);
-	Words->SetLabel(FText::FromString(TEXT("Loot all")));
+	Words->SetLabel(FText::FromString(TEXT("Loot All")));
 	if (UHorizontalBoxSlot* WordsSlot = Actions->AddChildToHorizontalBox(Words))
 	{
 		WordsSlot->SetVerticalAlignment(VAlign_Center);
@@ -675,6 +682,35 @@ bool FAcUiWindowFrameDockSeamsTest::RunTest(const FString& Parameters)
 			Distance(Host.At(1239, 673), Background) > Distance(Host.At(1239, 24), Background));
 		Frame->SetDockedEdges({}, true);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiWindowFramePagePaddingTest,
+	"Mattekar.UI.WindowFrame.PagePadding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiWindowFramePagePaddingTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<const FAcUiResolvedTheme> Saved = AcUiTheme::GetShared();
+	ON_SCOPE_EXIT { AcUiTheme::Apply(Saved); };
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+
+	// A 200 x 100 page inside a 4-unit frame, with a 40-unit title and 16 units on each side.
+	const TSharedRef<SBox> Tabs = SNew(SBox)[SNew(SSpacer)];
+	const TSharedRef<SAcUiWindowFrame> Frame = SNew(SAcUiWindowFrame).Tabs(Tabs);
+	Frame->SetBody(SNew(SSpacer).Size(FVector2D(200.0, 100.0)));
+	Frame->SlatePrepass(1.0f);
+	TestTrue(TEXT("Tabless page starts 16 below the title and clears the frame on three sides"),
+		FVector2D(Frame->GetDesiredSize()).Equals(FVector2D(240.0, 180.0), 0.01));
+
+	Tabs->SetHeightOverride(34.0f);
+	// Let the slot's bound padding see the new desired height of the tab strip.
+	Frame->SlatePrepass(1.0f);
+	Frame->SlatePrepass(1.0f);
+	const double TabBottom = 38.0 + SAcUiWindowFrame::RuleBandHeight + 34.0;
+	TestTrue(TEXT("Tabbed page starts 16 below the tabs and clears the bottom frame"),
+		FVector2D(Frame->GetDesiredSize()).Equals(FVector2D(240.0, TabBottom + 16.0 + 100.0 + 20.0), 0.01));
 	return true;
 }
 
@@ -1190,6 +1226,235 @@ bool FAcUiWindowFrameClassicPanelGroundTest::RunTest(const FString& Parameters)
 	const FColor OpaqueInv = InventoryOverGreen.At(MidX, MidY);
 	TestTrue(FString::Printf(TEXT("Inventory keeps its opaque cave ground (%s)"), *OpaqueInv.ToHex()),
 		OpaqueInv.G <= OpaqueInv.R + 10);
+	return true;
+}
+
+// #8689: a tabless ACUI framed window paints only titlebar's unbroken line under its title (its empty TabStrip must not
+// draw tab_line across the middle of the titlebar rule), and titlebar tucks horizontally under frame_thin's opaque band
+// so no gap appears at the frame edges. A tabbed ACUI window still draws tab_line under its tabs.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiSkinTitleBarLineContinuityTest, "Mattekar.UI.Kit.Skin.TitleBarLineContinuity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	IConsoleVariable* SkinVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	IConsoleVariable* AcuiEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	if (!TestNotNull(TEXT("the skin switch exists"), SkinVariable))
+	{
+		return false;
+	}
+	const FString SkinBefore = SkinVariable->GetString();
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	const int32 ForcedBefore = Forced ? Forced->GetInt() : -1;
+	const int32 AcuiBefore = AcuiEnabled ? AcuiEnabled->GetInt() : -1;
+	if (Forced)
+	{
+		Forced->Set(-1, ECVF_SetByConsole);
+	}
+	if (AcuiEnabled)
+	{
+		AcuiEnabled->Set(1, ECVF_SetByConsole);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (Forced)
+		{
+			Forced->Set(ForcedBefore, ECVF_SetByConsole);
+		}
+		if (AcuiEnabled)
+		{
+			AcuiEnabled->Set(AcuiBefore, ECVF_SetByConsole);
+		}
+		SkinVariable->Set(*SkinBefore, ECVF_SetByConsole);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+
+	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+	AcUiTheme::Reload();
+	const AcUiSkin::FPiece* TitleBar = AcUiSkin::Find(TEXT("titlebar"));
+	const AcUiSkin::FPiece* FrameThin = AcUiSkin::Find(TEXT("frame_thin"));
+	const AcUiSkin::FPiece* TabLine = AcUiSkin::Find(TEXT("tab_line"));
+	if (!TestNotNull(TEXT("ACUI titlebar piece exists"), TitleBar)
+		|| !TestNotNull(TEXT("ACUI frame_thin piece exists"), FrameThin)
+		|| !TestNotNull(TEXT("ACUI tab_line piece exists"), TabLine))
+	{
+		return false;
+	}
+	// A draw element names its skin piece only by the texture's resource proxy, which a headless (-nullrhi) run's null
+	// renderer leaves empty for every brush, so the paint and pixel checks below need a Slate renderer (#8767).
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("No Slate renderer: the titlebar paint and pixel checks are skipped"));
+		return true;
+	}
+
+	const auto ProxyOf = [](const FSlateBrush& Brush)
+	{
+		return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
+	};
+	const FSlateShaderResourceProxy* TitleProxy = ProxyOf(TitleBar->Brush);
+	const FSlateShaderResourceProxy* FrameProxy = ProxyOf(FrameThin->Brush);
+	const FSlateShaderResourceProxy* TabLineProxy = ProxyOf(TabLine->Brush);
+
+	UAcUiWindowFrame* Frame = NewObject<UAcUiWindowFrame>(GetTransientPackage(),
+		MakeUniqueObjectName(GetTransientPackage(), UAcUiWindowFrame::StaticClass(), TEXT("SkinTitleBarFrame")));
+	Frame->SetTitle(FText::FromString(TEXT("Inventory")));
+	const TSharedRef<SWidget> Root = Frame->TakeWidget();
+	ON_SCOPE_EXIT { Frame->ReleaseSlateResources(true); };
+	Frame->SynchronizeProperties();
+
+	constexpr int32 WindowWidthPx = 400;
+	constexpr int32 WindowHeightPx = 300;
+	constexpr double WindowWidth = static_cast<double>(WindowWidthPx);
+	constexpr double WindowHeight = static_cast<double>(WindowHeightPx);
+	const TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow).Size(FVector2D(WindowWidth, WindowHeight));
+	FHittestGrid Grid;
+	const FPaintArgs PaintArgs(nullptr, Grid, FVector2D::ZeroVector, FApp::GetCurrentTime(), FApp::GetDeltaTime());
+	const FGeometry PaintGeom = FGeometry::MakeRoot(FVector2D(WindowWidth, WindowHeight), FSlateLayoutTransform());
+
+	// 1. Tabless window: titlebar draws once, tucked under frame_thin on both sides, and tab_line does not draw.
+	Root->SlatePrepass(1.0f);
+	FSlateWindowElementList TablessElements(Window);
+	Root->Paint(PaintArgs, PaintGeom, PaintGeom.GetLayoutBoundingRect(), TablessElements, 0, FWidgetStyle(), true);
+
+	int32 TitleCount = 0;
+	int32 TabLineCount = 0;
+	int32 TitleLayer = INDEX_NONE;
+	int32 FrameLayer = INDEX_NONE;
+	float TitleLeft = 0.0f;
+	float TitleRight = 0.0f;
+	for (const FSlateBoxElement& Box : TablessElements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())
+	{
+		if (TitleProxy && Box.GetResourceProxy() == TitleProxy)
+		{
+			++TitleCount;
+			TitleLayer = Box.GetLayer();
+			const FSlateRenderTransform& Transform = Box.GetRenderTransform();
+			const FVector2f Origin = Transform.TransformPoint(FVector2f::ZeroVector);
+			const FVector2f Far = Transform.TransformPoint(Box.GetLocalSize());
+			TitleLeft = Origin.X;
+			TitleRight = Far.X;
+		}
+		if (FrameProxy && Box.GetResourceProxy() == FrameProxy)
+		{
+			FrameLayer = Box.GetLayer();
+		}
+		if (TabLineProxy && Box.GetResourceProxy() == TabLineProxy)
+		{
+			++TabLineCount;
+		}
+	}
+	TestEqual(TEXT("tabless ACUI window draws titlebar once"), TitleCount, 1);
+	TestEqual(TEXT("tabless ACUI window draws zero tab_line elements"), TabLineCount, 0);
+	TestTrue(TEXT("titlebar tucks under left frame_thin band"), TitleLeft < AcUiSkinFrame::FrameBand);
+	TestTrue(TEXT("titlebar tucks under right frame_thin band"),
+		TitleRight > static_cast<float>(WindowWidth) - AcUiSkinFrame::FrameBand);
+	TestTrue(TEXT("frame_thin paints over titlebar"), FrameLayer > TitleLayer && TitleLayer != INDEX_NONE);
+
+	// 1b. Offscreen pixel check: titlebar's bright gold rule runs continuously from frame join to frame join
+	// without a gap or a tab_line step at the 10-unit tab-strip inset.
+	if (FApp::CanEverRender())
+	{
+		FWidgetRenderer* Renderer = new FWidgetRenderer(true);
+		UTextureRenderTarget2D* Target = Renderer->DrawWidget(Root, FVector2D(WindowWidth, WindowHeight));
+		FlushRenderingCommands();
+		TArray<FColor> Pixels;
+		bool bReadOk = false;
+		if (Target)
+		{
+			if (FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource())
+			{
+				bReadOk = Resource->ReadPixels(Pixels);
+			}
+			Target->ReleaseResource();
+		}
+		BeginCleanup(Renderer);
+		if (TestTrue(TEXT("offscreen render produced pixel buffer"),
+			bReadOk && Pixels.Num() == WindowWidthPx * WindowHeightPx))
+		{
+			const auto PixelAt = [&Pixels](int32 X, int32 Y) -> FColor
+			{
+				return Pixels[Y * WindowWidthPx + X];
+			};
+			int32 RuleY = INDEX_NONE;
+			int32 BestRowSum = -1;
+			for (int32 Y = 36; Y <= 48; ++Y)
+			{
+				int32 RowSum = 0;
+				for (int32 X = 20; X <= WindowWidthPx - 21; ++X)
+				{
+					RowSum += PixelAt(X, Y).R;
+				}
+				if (RowSum > BestRowSum)
+				{
+					BestRowSum = RowSum;
+					RuleY = Y;
+				}
+			}
+			if (TestTrue(TEXT("located bright titlebar rule row"), RuleY != INDEX_NONE))
+			{
+				int32 GapCount = 0;
+				for (int32 X = 6; X <= WindowWidthPx - 7; ++X)
+				{
+					const FColor Px = PixelAt(X, RuleY);
+					if (Px.R < 80 || Px.R <= Px.B + 15)
+					{
+						++GapCount;
+					}
+				}
+				TestEqual(FString::Printf(TEXT("titlebar rule row y=%d has zero gaps from x=6 to x=%d"),
+					RuleY, WindowWidthPx - 7), GapCount, 0);
+				// Verify no vertical step/stomp across the 10-unit tab inset on either side.
+				TestTrue(TEXT("row above rule stays uniform across left 10u inset"),
+					FMath::Abs(static_cast<int32>(PixelAt(7, RuleY - 1).R) - static_cast<int32>(PixelAt(12, RuleY - 1).R)) < 25);
+				TestTrue(TEXT("row above rule stays uniform across right 10u inset"),
+					FMath::Abs(static_cast<int32>(PixelAt(WindowWidthPx - 8, RuleY - 1).R)
+						- static_cast<int32>(PixelAt(WindowWidthPx - 13, RuleY - 1).R)) < 25);
+				TestTrue(TEXT("row below rule stays uniform across left 10u inset"),
+					FMath::Abs(static_cast<int32>(PixelAt(7, RuleY + 1).R) - static_cast<int32>(PixelAt(12, RuleY + 1).R)) < 25);
+				TestTrue(TEXT("row below rule stays uniform across right 10u inset"),
+					FMath::Abs(static_cast<int32>(PixelAt(WindowWidthPx - 8, RuleY + 1).R)
+						- static_cast<int32>(PixelAt(WindowWidthPx - 13, RuleY + 1).R)) < 25);
+				TestTrue(TEXT("two rows below rule stays uniform across left 10u inset"),
+					FMath::Abs(static_cast<int32>(PixelAt(7, RuleY + 2).R) - static_cast<int32>(PixelAt(12, RuleY + 2).R)) < 25);
+				TestTrue(TEXT("two rows below rule stays uniform across right 10u inset"),
+					FMath::Abs(static_cast<int32>(PixelAt(WindowWidthPx - 8, RuleY + 2).R)
+						- static_cast<int32>(PixelAt(WindowWidthPx - 13, RuleY + 2).R)) < 25);
+				TestTrue(TEXT("three rows below rule drops to dark body below titlebar"),
+					static_cast<int32>(PixelAt(WindowWidthPx / 2, RuleY + 3).R) * 2
+						< static_cast<int32>(PixelAt(WindowWidthPx / 2, RuleY).R));
+			}
+		}
+	}
+
+	// 2. Tabbed window: adding tabs restores tab_line below the tabs while keeping titlebar intact.
+	if (UAcUiTabStrip* Strip = Frame->GetTabStrip())
+	{
+		Strip->SetLabels({FText::FromString(TEXT("Attributes")), FText::FromString(TEXT("Skills"))});
+		Strip->SynchronizeProperties();
+	}
+	Root->SlatePrepass(1.0f);
+	FSlateWindowElementList TabbedElements(Window);
+	Root->Paint(PaintArgs, PaintGeom, PaintGeom.GetLayoutBoundingRect(), TabbedElements, 0, FWidgetStyle(), true);
+	int32 TabbedTitleCount = 0;
+	int32 TabbedLineCount = 0;
+	for (const FSlateBoxElement& Box : TabbedElements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())
+	{
+		if (TitleProxy && Box.GetResourceProxy() == TitleProxy)
+		{
+			++TabbedTitleCount;
+		}
+		if (TabLineProxy && Box.GetResourceProxy() == TabLineProxy)
+		{
+			++TabbedLineCount;
+		}
+	}
+	TestEqual(TEXT("tabbed ACUI window still draws titlebar once"), TabbedTitleCount, 1);
+	TestTrue(TEXT("tabbed ACUI window draws tab_line"), TabbedLineCount > 0);
 	return true;
 }
 

@@ -3,6 +3,7 @@
 // reset. Pure code motion out of AcWorldStreamer.cpp apart from the cache; behavior is unchanged.
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBridgeSubsystem.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcGroundWindow.h"
@@ -17,7 +18,7 @@
 
 bool UAcWorldStreamer::IsStreamingSettled() const
 {
-	const FAcStreamSteadyKey& Key = StreamSteadyKey;
+	const FAcStreamSteadyKey& Key = State().StreamSteadyKey;
 	return Key.Matches(MakeStreamSteadyKey(Key.PlayerLandblock, Key.PlayerCellId,
 		Key.bIndoors, Key.bInEnvCell, Key.bPortalBulk, Key.bTeleportActive));
 }
@@ -44,12 +45,12 @@ void UAcWorldStreamer::ResetStreamedResidencyRetention()
 {
 	// The resolver's keys were cleared, so the next tick must run a full keep-alive pass even
 	// when the desired windows still match the pre-clear snapshot.
-	LastTouchedSceneWindow.Reset();
-	LastTouchedSceneryWindow.Reset();
-	LastTouchedEnvCellWindow.Reset();
-	bLastTouchPassComplete = false;
-	StreamedTouchRetainedFrames = 0;
-	StreamSteadyKey = {};
+	State().LastTouchedSceneWindow.Reset();
+	State().LastTouchedSceneryWindow.Reset();
+	State().LastTouchedEnvCellWindow.Reset();
+	State().bLastTouchPassComplete = false;
+	State().StreamedTouchRetainedFrames = 0;
+	State().StreamSteadyKey = {};
 }
 
 FAcStreamSteadyKey UAcWorldStreamer::MakeStreamSteadyKey(uint32 PlayerLandblock,
@@ -66,11 +67,11 @@ FAcStreamSteadyKey UAcWorldStreamer::MakeStreamSteadyKey(uint32 PlayerLandblock,
 	Key.bTeleportActive = bTeleportActive;
 	Key.SetupMeshGeneration = Assets ? Assets->GetSetupMeshGeneration() : 0;
 	Key.ContextualMeshGeneration = Assets ? Assets->GetContextualMeshGeneration() : 0;
-	Key.ResidencyRevision = ResidencyRevision;
-	Key.TerrainNum = TerrainActors.Num();
-	Key.SceneNum = SceneActors.Num();
-	Key.SceneryNum = SceneryActors.Num();
-	Key.EnvCellNum = EnvCellActors.Num();
+	Key.ResidencyRevision = State().ResidencyRevision;
+	Key.TerrainNum = State().TerrainActors.Num();
+	Key.SceneNum = State().SceneActors.Num();
+	Key.SceneryNum = State().SceneryActors.Num();
+	Key.EnvCellNum = State().EnvCellActors.Num();
 	return Key;
 }
 
@@ -81,19 +82,19 @@ bool UAcWorldStreamer::IsStreamRealizationSettled(const FAcStreamSteadyKey& Key,
 	using AcWorldStreamerPrivate::AreStreamedGenerationsCurrent;
 	using AcWorldStreamerPrivate::ContainsEveryDesiredKey;
 	return bHavePlayerLandblock && !Key.bPortalBulk && !Key.bTeleportActive &&
-		UnresolvableTerrain.IsEmpty() && bLastTouchPassComplete &&
-		PendingSceneBuilds.IsEmpty() && PendingSceneryBuilds.IsEmpty() &&
-		PendingEnvCellBuilds.IsEmpty() && RetiredActors.IsEmpty() && bSceneryRetirementComplete &&
-		bEnvCellRetirementComplete &&
-		ContainsEveryDesiredKey(DesiredTerrain, TerrainActors) &&
-		ContainsEveryDesiredKey(DesiredScene, SceneActors) &&
-		ContainsEveryDesiredKey(DesiredScenery, SceneryActors) &&
-		ContainsEveryDesiredKey(DesiredEnvCells, EnvCellActors) &&
-		AreStreamedGenerationsCurrent(TerrainContextualMeshGenerations, Key.ContextualMeshGeneration) &&
-		AreStreamedGenerationsCurrent(SceneSetupMeshGenerations, Key.SetupMeshGeneration) &&
-		AreStreamedGenerationsCurrent(ScenerySetupMeshGenerations, Key.SetupMeshGeneration) &&
-		AreStreamedGenerationsCurrent(EnvCellSetupMeshGenerations, Key.SetupMeshGeneration) &&
-		AreStreamedGenerationsCurrent(EnvCellContextualMeshGenerations, Key.ContextualMeshGeneration);
+		State().UnresolvableTerrain.IsEmpty() && State().bLastTouchPassComplete &&
+		State().PendingSceneBuilds.IsEmpty() && State().PendingSceneryBuilds.IsEmpty() &&
+		State().PendingEnvCellBuilds.IsEmpty() && State().RetiredActors.IsEmpty() && State().bSceneryRetirementComplete &&
+		State().bEnvCellRetirementComplete &&
+		ContainsEveryDesiredKey(DesiredTerrain, State().TerrainActors) &&
+		ContainsEveryDesiredKey(DesiredScene, State().SceneActors) &&
+		ContainsEveryDesiredKey(DesiredScenery, State().SceneryActors) &&
+		ContainsEveryDesiredKey(DesiredEnvCells, State().EnvCellActors) &&
+		AreStreamedGenerationsCurrent(State().TerrainContextualMeshGenerations, Key.ContextualMeshGeneration) &&
+		AreStreamedGenerationsCurrent(State().SceneSetupMeshGenerations, Key.SetupMeshGeneration) &&
+		AreStreamedGenerationsCurrent(State().ScenerySetupMeshGenerations, Key.SetupMeshGeneration) &&
+		AreStreamedGenerationsCurrent(State().EnvCellSetupMeshGenerations, Key.SetupMeshGeneration) &&
+		AreStreamedGenerationsCurrent(State().EnvCellContextualMeshGenerations, Key.ContextualMeshGeneration);
 }
 
 bool FAcStreamSteadyKey::Matches(const FAcStreamSteadyKey& Other) const
@@ -114,10 +115,10 @@ bool UAcWorldStreamer::IsLandblockRealized(uint32 LandblockWord, bool bIndoors, 
 	if (bIndoors)
 	{
 		// Indoors the overworld is suppressed; the dungeon cell geometry is the signal.
-		const TArray<TWeakObjectPtr<AActor>>* Cell = EnvCellActors.Find(FullCellId);
+		const TArray<TWeakObjectPtr<AActor>>* Cell = State().EnvCellActors.Find(FullCellId);
 		return Cell != nullptr && Cell->Num() > 0;
 	}
-	const TWeakObjectPtr<AActor>* Terrain = TerrainActors.Find(LandblockWord);
+	const TWeakObjectPtr<AActor>* Terrain = State().TerrainActors.Find(LandblockWord);
 	if (Terrain == nullptr || !Terrain->IsValid())
 	{
 		return false;
@@ -134,11 +135,11 @@ bool UAcWorldStreamer::IsLandblockRealized(uint32 LandblockWord, bool bIndoors, 
 	// SceneActors / SceneryActors carry a key only once the block is complete (or resolves empty).
 	// Incremental scene actors remain in PendingSceneBuilds, so "has content but no key yet" means
 	// "not streamed yet" and the portal gate cannot reveal a partially built destination.
-	if (BlockHasSceneObjects(LandblockWord) && !SceneActors.Contains(LandblockWord))
+	if (BlockHasSceneObjects(LandblockWord) && !State().SceneActors.Contains(LandblockWord))
 	{
 		return false;
 	}
-	if (BlockHasScenery(LandblockWord) && !SceneryActors.Contains(LandblockWord))
+	if (BlockHasScenery(LandblockWord) && !State().SceneryActors.Contains(LandblockWord))
 	{
 		return false;
 	}
@@ -148,7 +149,7 @@ bool UAcWorldStreamer::IsLandblockRealized(uint32 LandblockWord, bool bIndoors, 
 void UAcWorldStreamer::GetRealizedExteriorLandblocks(TSet<uint32>& OutLandblocks) const
 {
 	OutLandblocks.Reset();
-	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : TerrainActors)
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		if (Pair.Value.IsValid() && IsLandblockRealized(Pair.Key, false, 0))
 		{
@@ -162,40 +163,40 @@ const TSet<uint32>& UAcWorldStreamer::GetRealizedExteriorLandblocksCached() cons
 	// IsLandblockRealized is a pure function of the three residency maps (plus the static
 	// placement tables), so the revision bumped at their mutation sites is the exact rebuild key.
 	// The map sizes ride along as a belt-and-braces check against a missed site.
-	if (RealizedExteriorCacheRevision != ResidencyRevision ||
-		RealizedExteriorCacheTerrainNum != TerrainActors.Num() ||
-		RealizedExteriorCacheSceneNum != SceneActors.Num() ||
-		RealizedExteriorCacheSceneryNum != SceneryActors.Num())
+	if (State().RealizedExteriorCacheRevision != State().ResidencyRevision ||
+		State().RealizedExteriorCacheTerrainNum != State().TerrainActors.Num() ||
+		State().RealizedExteriorCacheSceneNum != State().SceneActors.Num() ||
+		State().RealizedExteriorCacheSceneryNum != State().SceneryActors.Num())
 	{
-		GetRealizedExteriorLandblocks(RealizedExteriorCache);
-		RealizedExteriorCacheRevision = ResidencyRevision;
-		RealizedExteriorCacheTerrainNum = TerrainActors.Num();
-		RealizedExteriorCacheSceneNum = SceneActors.Num();
-		RealizedExteriorCacheSceneryNum = SceneryActors.Num();
+		GetRealizedExteriorLandblocks(State().RealizedExteriorCache);
+		State().RealizedExteriorCacheRevision = State().ResidencyRevision;
+		State().RealizedExteriorCacheTerrainNum = State().TerrainActors.Num();
+		State().RealizedExteriorCacheSceneNum = State().SceneActors.Num();
+		State().RealizedExteriorCacheSceneryNum = State().SceneryActors.Num();
 	}
-	return RealizedExteriorCache;
+	return State().RealizedExteriorCache;
 }
 
 AActor* UAcWorldStreamer::GetTerrainActorForBiome(uint32 LandblockWord) const
 {
-	const TWeakObjectPtr<AActor>* Actor = TerrainActors.Find(LandblockWord);
+	const TWeakObjectPtr<AActor>* Actor = State().TerrainActors.Find(LandblockWord);
 	return Actor ? Actor->Get() : nullptr;
 }
 
 void UAcWorldStreamer::PublishParticleCellAdmission(const FWorldPresentationContextV1& World, FAcParticleCells& OutCells) const
 {
-	RealizedEnvCellScratch.Reset();
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Cell : EnvCellActors)
+	State().RealizedEnvCellScratch.Reset();
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Cell : State().EnvCellActors)
 	{
 		// Missing cells leave empty entries so streaming readiness can progress.
 		// A room can also lose its data while its actors await deferred retirement.
-		if (EnvCellsByCell.Contains(Cell.Key) && Cell.Value.ContainsByPredicate(
+		if (State().EnvCellsByCell.Contains(Cell.Key) && Cell.Value.ContainsByPredicate(
 			[](const TWeakObjectPtr<AActor>& Actor) { return Actor.IsValid(); }))
 		{
-			RealizedEnvCellScratch.Add(Cell.Key);
+			State().RealizedEnvCellScratch.Add(Cell.Key);
 		}
 	}
 	static const TSet<uint32> EmptyExterior;
 	OutCells.ConsumeRealized(World.bSuppressOverworld ? EmptyExterior : GetRealizedExteriorLandblocksCached(),
-		RealizedEnvCellScratch, World.SourceEpoch.BridgeEpoch, World.SourceEpoch.WorldEpoch);
+		State().RealizedEnvCellScratch, World.SourceEpoch.BridgeEpoch, World.SourceEpoch.WorldEpoch);
 }

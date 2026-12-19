@@ -63,12 +63,14 @@
 #include "AcItemShortcutDomain.h"
 #include "AcActionBarDomain.h"
 #include "AcRadarDomain.h"
+#include "AcRemoteArrowDomain.h"
 #include "AcTargetHudDomain.h"
 #include "AcExaminePreviewDomain.h"
 #include "AcSelectionIndicatorDomain.h"
 #include "AcFloatingCombatTextDomain.h"
 #include "AcNameplateDomain.h"
 #include "AcChatDomain.h"
+#include "AcFindTargetDomain.h"
 #include "AcRetailCombatPanelDomain.h"
 #include "AcRetailEnvPanelDomain.h"
 #include "AcRetailExaminationDomain.h"
@@ -401,6 +403,8 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// Phase 7 radar (ADR 0013 R2): consumes the semantic frame copied by UAcUiModel and owns
 	// the modern heading-up panel lifecycle. It must tick after the model and before UI mods.
 	Domains.Add(NewObject<UAcRadarDomain>(this));
+	// #8743: the Remote Arrow reads the radar domain's guidance for this frame, so it ticks after it.
+	Domains.Add(NewObject<UAcRemoteArrowDomain>(this));
 	// Phase 7 target/selection HUD (ADR 0013 P1): the first committed native panel. Registered
 	// after the UI model it binds to; owns only the widget lifecycle (the widget drives its own
 	// content from the model).
@@ -414,6 +418,9 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// #2341: floating damage and miss numbers read the UI model's combat records, its selection and radar,
 	// the camera (first person) and the object mirror's actors, all above; drawn over the selection markers.
 	Domains.Add(NewObject<UAcFloatingCombatTextDomain>(this));
+	// #8743 Find Target watches the radar's contacts (the UI model) and hands the radar domain its marks and range for
+	// the next frame; its alert lines go to Chat, registered next, which shows them this frame.
+	Domains.Add(NewObject<UAcFindTargetDomain>(this));
 	// Phase 7 Chat owns the ordinary-chat and typed-combat transcripts in one tabbed-window system.
 	Domains.Add(NewObject<UAcChatDomain>(this));
 	// #5387: Original View's retail UI host places the retail windows the Vitals, Inventory, Radar and Chat domains

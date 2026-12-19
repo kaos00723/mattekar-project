@@ -1,5 +1,6 @@
 #include "AcWaterArtifacts.h"
 #include "AcWorldStreamer.h"
+#include "AcWaterTerrainGrid.h"
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 

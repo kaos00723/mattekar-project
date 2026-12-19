@@ -109,6 +109,8 @@ private:
 	void UpdateContractDetail();
 	void UpdateAbandonButton();
 	void ApplyJournalPage();
+	/** The current page's location line (again on a theme reload, which sets the coordinates' decimals). */
+	void ApplyPageLocation();
 	void RebuildPageList();
 	UAcUiListRow* AcquirePageRow(int32 SlotIndex);
 	void UpdatePageTimers();

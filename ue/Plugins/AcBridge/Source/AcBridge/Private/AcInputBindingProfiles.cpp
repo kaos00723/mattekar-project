@@ -31,7 +31,7 @@ FText FAcInputBindingProfiles::GetDisplayName(int32 Index) const
 	}
 	const FString& Name = Profiles[Index].Name;
 	return Name.Equals(TEXT("Saved bindings"), ESearchCase::CaseSensitive)
-		? LOCTEXT("SavedBindings", "Saved bindings") : FText::FromString(Name);
+		? LOCTEXT("SavedBindings", "Saved Bindings") : FText::FromString(Name);
 }
 
 bool FAcInputBindingProfiles::Select(int32 Index)

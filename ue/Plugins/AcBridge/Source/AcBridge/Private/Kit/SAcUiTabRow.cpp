@@ -31,11 +31,12 @@ void SAcUiTabRow::ClearTabs()
 	Invalidate(EInvalidateWidgetReason::Layout);
 }
 
-void SAcUiTabRow::SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth)
+void SAcUiTabRow::SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth, float InLineGap)
 {
 	Spacing = InSpacing;
 	CompactSpacing = InCompactSpacing;
 	SpareWidth = InSpareWidth;
+	LineGap = InLineGap;
 	Invalidate(EInvalidateWidgetReason::Layout);
 }
 
@@ -55,7 +56,7 @@ EAcUiTabRowFit SAcUiTabRow::GetFit() const
 }
 
 FAcUiTabRowLayout SAcUiTabRow::Plan(TConstArrayView<FVector2D> Desired, float Width, float InSpacing,
-	float InCompactSpacing, float InSpareWidth, bool bInSingleLine)
+	float InCompactSpacing, float InSpareWidth, bool bInSingleLine, float InLineGap)
 {
 	FAcUiTabRowLayout Layout;
 	const int32 Count = Desired.Num();
@@ -146,6 +147,7 @@ FAcUiTabRowLayout SAcUiTabRow::Plan(TConstArrayView<FVector2D> Desired, float Wi
 			Layout.Sizes[Index].Y = LineHeight;
 		}
 	};
+	const float EffectiveLineGap = InLineGap >= 0.0f ? InLineGap : InCompactSpacing;
 	Layout.Lines = 1;
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
@@ -153,7 +155,7 @@ FAcUiTabRowLayout SAcUiTabRow::Plan(TConstArrayView<FVector2D> Desired, float Wi
 		if (Index > LineStart && X + TabWidth > Width + Slack)
 		{
 			EndLine(LineStart, Index);
-			Y += LineHeight + InCompactSpacing;
+			Y += LineHeight + EffectiveLineGap;
 			X = 0.0f;
 			LineHeight = 0.0f;
 			LineStart = Index;
@@ -284,59 +286,54 @@ void SAcUiTabRow::SetBaseline(const FSlateBrush* Brush, int32 OpenTab, const AcU
 int32 SAcUiTabRow::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
-	int32 MaxLayer = SPanel::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle,
-		bParentEnabled);
-	if (bBaseline)
+	int32 MaxLayer = LayerId;
+	if (bBaseline && BaselinePiece)
 	{
-		// Over the tabs' feet: the closed tabs stand on the page's rule, the open one opens through it.
-		// When the strip wraps onto multiple rows, each row gets its own rule with the open tab cut out of its row.
+		// #8689: paint unselected tabs, then tab_line (insetting the open-tab cutout under its mitered corners), then
+		// the selected tab over tab_line so the open tab's vertical bevel joins the baseline with no gap.
+		FArrangedChildren ArrangedChildren(EVisibility::Visible);
+		ArrangeChildren(AllottedGeometry, ArrangedChildren);
+		const bool bEnabled = ShouldBeEnabled(bParentEnabled);
+		const TSharedPtr<SWidget> OpenWidget = Tabs.IsValidIndex(BaselineOpenTab)
+			? TSharedPtr<SWidget>(Tabs[BaselineOpenTab].GetWidget()) : nullptr;
+		const FArrangedWidget* OpenChild = nullptr;
+		for (int32 Index = 0; Index < ArrangedChildren.Num(); ++Index)
+		{
+			const FArrangedWidget& Child = ArrangedChildren[Index];
+			if (OpenWidget && Child.Widget == OpenWidget)
+			{
+				OpenChild = &Child;
+				continue;
+			}
+			MaxLayer = FMath::Max(MaxLayer, Child.Widget->Paint(
+				Args.WithNewParent(this), Child.Geometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bEnabled));
+		}
+
 		const FVector2f Size = FVector2f(AllottedGeometry.GetLocalSize());
-		const float Thickness = BaselinePiece ? static_cast<float>(BaselinePiece->GetBoxSize().Y)
-			: static_cast<float>(BaselineBrush.ImageSize.Y);
+		const float Thickness = static_cast<float>(BaselinePiece->GetBoxSize().Y);
+		const float Density = BaselinePiece->TexelsPerUnit > 0.0f ? BaselinePiece->TexelsPerUnit : 1.0f;
+		// 5 texels at skin density spans the outer bevel of tab_selected so tab_line meets its vertical gold edge
+		// while stopping before the inner dark rim (no bleed into the open tab's face).
+		const float CornerInset = 5.0f / Density;
 		TArray<int32> Shown;
 		const FAcUiTabRowLayout Layout = PlanFor(Size.X, Shown);
-		const int32 Open = Shown.IndexOfByKey(BaselineOpenTab);
-		++MaxLayer;
-		const FLinearColor Tint = BaselineBrush.TintColor.GetSpecifiedColor() * InWidgetStyle.GetColorAndOpacityTint();
-		const auto Rule = [&](float From, float To, float LineTop)
-		{
-			if (To - From > 0.0f && Thickness > 0.0f && BaselinePiece)
-			{
-				// The skin's line runs the whole row, its end caps at the row's ends, and is cut to each side of the gap.
-				OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(FVector2f(To - From, Thickness),
-					FSlateLayoutTransform(FVector2f(From, LineTop)))));
-				AcUiSkin::Draw(*BaselinePiece, OutDrawElements, MaxLayer, AllottedGeometry, FVector2f(0.0f, LineTop),
-					FVector2f(Size.X, Thickness), ESlateDrawEffect::None, InWidgetStyle.GetColorAndOpacityTint());
-				OutDrawElements.PopClip();
-			}
-			else if (To - From > 0.0f && Thickness > 0.0f)
-			{
-				FSlateDrawElement::MakeBox(OutDrawElements, MaxLayer, AllottedGeometry.ToPaintGeometry(
-					FVector2f(To - From, Thickness), FSlateLayoutTransform(FVector2f(From, LineTop))), &BaselineBrush,
-					ESlateDrawEffect::None, Tint);
-			}
-		};
 		const int32 Count = Layout.Positions.Num();
-		if (!BaselinePiece)
+		if (Count > 0)
 		{
-			// Preserve the single bottom baseline for non-skin brushes (Classic's authored TabRule).
-			const float LineTop = Size.Y - Thickness;
-			float GapStart = Size.X;
-			float GapEnd = Size.X;
-			if (Open != INDEX_NONE && Layout.Positions[Open].Y + Layout.Sizes[Open].Y >= Size.Y - Thickness)
+			const int32 Open = Shown.IndexOfByKey(BaselineOpenTab);
+			++MaxLayer;
+			const auto Rule = [&](float From, float To, float LineTop)
 			{
-				GapStart = static_cast<float>(Layout.Positions[Open].X);
-				GapEnd = GapStart + static_cast<float>(Layout.Sizes[Open].X);
-			}
-			Rule(0.0f, GapStart, LineTop);
-			Rule(GapEnd, Size.X, LineTop);
-		}
-		else if (Count == 0)
-		{
-			Rule(0.0f, Size.X, Size.Y - Thickness);
-		}
-		else
-		{
+				if (To - From > 0.0f && Thickness > 0.0f)
+				{
+					// The skin's line runs the whole row, its end caps at the row's ends, and is cut to each side of the gap.
+					OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(FVector2f(To - From, Thickness),
+						FSlateLayoutTransform(FVector2f(From, LineTop)))));
+					AcUiSkin::Draw(*BaselinePiece, OutDrawElements, MaxLayer, AllottedGeometry, FVector2f(0.0f, LineTop),
+						FVector2f(Size.X, Thickness), ESlateDrawEffect::None, InWidgetStyle.GetColorAndOpacityTint());
+					OutDrawElements.PopClip();
+				}
+			};
 			for (int32 First = 0; First < Count;)
 			{
 				int32 End = First + 1;
@@ -351,13 +348,60 @@ int32 SAcUiTabRow::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeom
 				float GapEnd = Size.X;
 				if (Open != INDEX_NONE && Open >= First && Open < End)
 				{
-					GapStart = static_cast<float>(Layout.Positions[Open].X);
-					GapEnd = GapStart + static_cast<float>(Layout.Sizes[Open].X);
+					const float OpenLeft = static_cast<float>(Layout.Positions[Open].X);
+					const float OpenWidth = static_cast<float>(Layout.Sizes[Open].X);
+					const float Inset = FMath::Min(CornerInset, OpenWidth * 0.5f);
+					GapStart = OpenLeft + Inset;
+					GapEnd = OpenLeft + OpenWidth - Inset;
 				}
 				Rule(0.0f, GapStart, LineTop);
 				Rule(GapEnd, Size.X, LineTop);
 				First = End;
 			}
+		}
+
+		if (OpenChild)
+		{
+			++MaxLayer;
+			MaxLayer = FMath::Max(MaxLayer, OpenChild->Widget->Paint(
+				Args.WithNewParent(this), OpenChild->Geometry, MyCullingRect, OutDrawElements, MaxLayer, InWidgetStyle,
+				bEnabled));
+		}
+	}
+	else
+	{
+		MaxLayer = SPanel::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle,
+			bParentEnabled);
+		if (bBaseline)
+		{
+			// Over the tabs' feet: the closed tabs stand on the page's rule, the open one opens through it.
+			const FVector2f Size = FVector2f(AllottedGeometry.GetLocalSize());
+			const float Thickness = static_cast<float>(BaselineBrush.ImageSize.Y);
+			TArray<int32> Shown;
+			const FAcUiTabRowLayout Layout = PlanFor(Size.X, Shown);
+			const int32 Open = Shown.IndexOfByKey(BaselineOpenTab);
+			++MaxLayer;
+			const FLinearColor Tint = BaselineBrush.TintColor.GetSpecifiedColor() * InWidgetStyle.GetColorAndOpacityTint();
+			const auto Rule = [&](float From, float To, float LineTop)
+			{
+				if (To - From > 0.0f && Thickness > 0.0f)
+				{
+					FSlateDrawElement::MakeBox(OutDrawElements, MaxLayer, AllottedGeometry.ToPaintGeometry(
+						FVector2f(To - From, Thickness), FSlateLayoutTransform(FVector2f(From, LineTop))), &BaselineBrush,
+						ESlateDrawEffect::None, Tint);
+				}
+			};
+			// Preserve the single bottom baseline for non-skin brushes (Classic's authored TabRule).
+			const float LineTop = Size.Y - Thickness;
+			float GapStart = Size.X;
+			float GapEnd = Size.X;
+			if (Open != INDEX_NONE && Layout.Positions[Open].Y + Layout.Sizes[Open].Y >= Size.Y - Thickness)
+			{
+				GapStart = static_cast<float>(Layout.Positions[Open].X);
+				GapEnd = GapStart + static_cast<float>(Layout.Sizes[Open].X);
+			}
+			Rule(0.0f, GapStart, LineTop);
+			Rule(GapEnd, Size.X, LineTop);
 		}
 	}
 	if (!InsertMarkerPoint.IsSet())
@@ -392,7 +436,7 @@ FAcUiTabRowLayout SAcUiTabRow::PlanFor(float Width, TArray<int32>& OutShown) con
 			Desired.Add(Tab.GetDesiredSize());
 		}
 	}
-	return Plan(Desired, Width, Spacing, CompactSpacing, SpareWidth, bSingleLine);
+	return Plan(Desired, Width, Spacing, CompactSpacing, SpareWidth, bSingleLine, LineGap);
 }
 
 void SAcUiTabRow::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)

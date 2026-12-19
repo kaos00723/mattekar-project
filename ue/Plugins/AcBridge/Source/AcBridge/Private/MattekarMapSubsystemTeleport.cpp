@@ -25,8 +25,7 @@ bool UMattekarMapSubsystem::RequestTeleport(FVector2D Normalized)
 	TeleportEastWest = EastWest;
 	TeleportNorthSouth = NorthSouth;
 	SetMarkerPlayerMessage(FText::Format(NSLOCTEXT("MattekarMap", "Teleporting", "Teleporting to {0}."),
-		FText::FromString(FString::Printf(TEXT("%.1f%c, %.1f%c"), FMath::Abs(NorthSouth), NorthSouth >= 0.0 ? 'N' : 'S',
-			FMath::Abs(EastWest), EastWest >= 0.0 ? 'E' : 'W'))).ToString(), false);
+		FText::FromString(AcMapCoordinates::Format(NorthSouth, EastWest))).ToString(), false);
 	return true;
 }
 

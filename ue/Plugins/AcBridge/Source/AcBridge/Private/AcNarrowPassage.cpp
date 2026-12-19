@@ -113,13 +113,153 @@ static bool MeasurePassageEnd(const FAcEnvCell& Cell, bool bOchre, AcNarrowPassa
 	return true;
 }
 
+// Intersect the two passage axes to find the landing. Each open side
+// can extend beyond the square, even when the branch is at one end.
+static bool MeasureSquareHub(const FAcEnvCell& Cell, bool bOchre, AcNarrowPassage::FRun& OutRun)
+{
+	constexpr double Half = 5. / 3.;
+	const double Floor = Cell.Portals[0].Min.Z;
+	FVector Center(0., 0., Floor);
+	bool bAcross = false;
+	bool bAlong = false;
+	TArray<FBox> Openings;
+	for (const FAcEnvCellPortal& Portal : Cell.Portals)
+	{
+		const FVector Size = Portal.Max - Portal.Min;
+		if (!Portal.bHasBounds || !FMath::IsNearlyEqual(Size.Z, 3., .002) ||
+			!FMath::IsNearlyEqual(Portal.Min.Z, Floor, .002)) { return false; }
+		if (Size.Equals(FVector(2. * Half, 0., 3.), .002))
+		{
+			Center.X = (Portal.Min.X + Portal.Max.X) * .5;
+			bAcross = true;
+		}
+		else if (Size.Equals(FVector(0., 2. * Half, 3.), .002))
+		{
+			Center.Y = (Portal.Min.Y + Portal.Max.Y) * .5;
+			bAlong = true;
+		}
+		else { return false; }
+		Openings.Emplace(Portal.Min, Portal.Max);
+	}
+	if (!bAcross || !bAlong) { return false; }
+
+	const FVector Axes[] = {FVector::ForwardVector, FVector::RightVector, -FVector::ForwardVector, -FVector::RightVector};
+	const FVector Mirror(1., -1., 1.);
+	const FVector Radius(Half, Half, 0.);
+	FBox Bounds((Center * Mirror) - Radius, (Center * Mirror) + Radius + FVector::UpVector * 3.);
+	double Reach[4] = {};
+	bool Open[4] = {};
+	double Area = 4. * Half * Half;
+	AcNarrowPassage::FRun Run;
+	Run.bHub = true;
+	Run.bOchre = bOchre;
+	Run.Count = Openings.Num();
+	Run.Hub = Center * Mirror * 100.;
+	for (int32 End = 0; End < Run.Count; ++End)
+	{
+		const FBox& Box = Openings[End];
+		const FVector Point = Box.GetCenter() - FVector::UpVector * 1.5;
+		const FVector Delta = Point - Center;
+		const int32 Side = Box.GetSize().X > 1. ? (Delta.Y > 0. ? 1 : 3) : (Delta.X > 0. ? 0 : 2);
+		const double Depth = FVector::DotProduct(Delta, Axes[Side]);
+		if (Open[Side] || Depth < Half - .002 || Depth > 5. * Half + .002 ||
+			!Delta.Equals(Axes[Side] * Depth, .002)) { return false; }
+		Open[Side] = true;
+		Reach[Side] = FMath::Max(0., Depth - Half);
+		Area += Reach[Side] * 2. * Half;
+		Bounds += Box.Min * Mirror;
+		Bounds += Box.Max * Mirror;
+		const FVector Across = FVector::CrossProduct(FVector::UpVector, Axes[Side] * Mirror);
+		Run.Ends[End] = {Point * Mirror * 100., Across * (50. * Box.GetSize().Size2D()), false};
+	}
+	TArray<AcEnvCellProfile::FFace> Faces;
+	for (int32 Side = 0; Side < 4; ++Side)
+	{
+		const double Length = (Open[Side] ? 0. : 2. * Half) + Reach[(Side + 1) % 4] + Reach[(Side + 3) % 4];
+		if (Length < .002) { continue; }
+		const FVector Normal = -Axes[Side];
+		const double Distance = FVector::DotProduct(Normal, Center) - Half;
+		Faces.Add({bOchre ? 0x08000247u : 0x080003B8u, Normal, Distance, Length * 1.5});
+		Faces.Add({bOchre ? 0x08000248u : 0x080003B9u, Normal, Distance, Length * 1.5});
+	}
+	// A bare floor and ceiling with four portals is also a room tile.
+	// Require some drawn bank before selecting a passage finish.
+	if (Faces.IsEmpty()) { return false; }
+	Faces.Add({bOchre ? 0x08000246u : 0x0800017Au, FVector::UpVector, Floor, Area});
+	Faces.Add({bOchre ? 0x08000245u : 0x0800017Cu, -FVector::UpVector, -Floor - 3., Area});
+	if (!AcEnvCellProfile::Matches(Cell, Faces, Bounds, Openings)) { return false; }
+	OutRun = Run;
+	return true;
+}
+
+// When a portal is diagonal its bounding box has two possible spans.
+// The ends of the real diagonal are corners of the floor.
+static bool HasFloorPoint(const FAcEnvCell& Cell, const FVector& Point)
+{
+	for (const FAcEnvCellPatch& Patch : Cell.Patches)
+	{
+		if (Patch.Normal.Z < .7) { continue; }
+		const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
+		const FVector Across = FVector::CrossProduct(Patch.Normal, Along);
+		for (const FVector2D& UV : Patch.Outline)
+		{
+			if ((Patch.Normal * Patch.Distance + Along * UV.X + Across * UV.Y).Equals(Point, .002)) { return true; }
+		}
+	}
+	return false;
+}
+
+// A widening fork has a segmented bank. Walk its actual lower edges
+// from jamb to jamb, checking the upper course against the same planes.
+static bool TraceBank(const FAcEnvCell& Cell, uint32 Finish, const FVector& Start, const FVector& End,
+	TArray<FVector>& OutPath)
+{
+	OutPath.Add(Start);
+	for (int32 Edge = 0; Edge < 6 && !OutPath.Last().Equals(End, .002); ++Edge)
+	{
+		const FVector Before = OutPath.Last();
+		for (const FAcEnvCellPatch& Patch : Cell.Patches)
+		{
+			if (!Cell.Surfaces.IsValidIndex(Patch.Slot) || Cell.Surfaces[Patch.Slot] != Finish ||
+				FMath::Abs(Patch.Normal.Z) > .0001) { continue; }
+			const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
+			const FVector Up = FVector::CrossProduct(Patch.Normal, Along);
+			for (int32 Index = 0; Index < Patch.Outline.Num(); ++Index)
+			{
+				const auto Point = [&](int32 I)
+				{
+					const FVector2D& UV = Patch.Outline[I % Patch.Outline.Num()];
+					return Patch.Normal * Patch.Distance + Along * UV.X + Up * UV.Y;
+				};
+				const FVector A = Point(Index);
+				const FVector B = Point(Index + 1);
+				if (!A.Equals(OutPath.Last(), .002) || !FMath::IsNearlyEqual(B.Z, Start.Z, .002)) { continue; }
+				if (OutPath.Num() >= 2 && (OutPath.Last() - OutPath.Last(1)).GetSafeNormal().Equals((B - A).GetSafeNormal(), .0001))
+				{
+					OutPath.Pop();
+				}
+				OutPath.Add(B);
+				break;
+			}
+			if (!OutPath.Last().Equals(Before, .002)) { break; }
+		}
+		if (OutPath.Last().Equals(Before, .002)) { return false; }
+	}
+	if (!OutPath.Last().Equals(End, .002)) { return false; }
+	OutPath.Last() = End;
+	return true;
+}
+
 bool AcNarrowPassage::Measure(const FAcEnvCell& Cell, FRun& OutRun)
 {
 	const int32 Count = Cell.Portals.Num();
-	if (Count < 1 || Count > 3) { return false; }
+	if (Count < 1 || Count > 4) { return false; }
 	const bool bOchre = Cell.Surfaces.Contains(0x08000247u);
 	if (!bOchre && !Cell.Surfaces.Contains(0x080003B8u)) { return false; }
+	OutRun = FRun();
 	if (Count == 1) { return MeasurePassageEnd(Cell, bOchre, OutRun); }
+	if (MeasureSquareHub(Cell, bOchre, OutRun)) { return true; }
+	if (Count == 4) { return false; }
 
 	FVector Interior = FVector::ZeroVector;
 	for (const FAcEnvCellPortal& Portal : Cell.Portals)
@@ -131,34 +271,52 @@ bool AcNarrowPassage::Measure(const FAcEnvCell& Cell, FRun& OutRun)
 	TArray<FBox, TInlineAllocator<3>> Openings;
 	FVector Centers[3] = {FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector};
 	FVector Spans[3] = {FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector};
+	bool bTapered = false;
 	for (int32 End = 0; End < Count; ++End)
 	{
 		const FAcEnvCellPortal& Portal = Cell.Portals[End];
 		const FVector Size = Portal.Max - Portal.Min;
-		if (!FMath::IsNearlyEqual(Size.Z, 3., .002) || !FMath::IsWithinInclusive(Size.Size2D(), 3.1, 3.6)) { return false; }
+		if (!FMath::IsNearlyEqual(Size.Z, 3., .002) || !FMath::IsWithinInclusive(Size.Size2D(), 2.6, 3.6)) { return false; }
+		bTapered |= Size.Size2D() < 3.2;
 		Openings.Emplace(Portal.Min, Portal.Max);
 		Centers[End] = Portal.Min + .5 * FVector(Size.X, Size.Y, 0.);
 		// A diagonal portal's box has two possible diagonals. Take the one
 		// transverse to travel, then verify the resulting planes below.
 		const FVector Across = FVector::CrossProduct(FVector::UpVector, (Interior - Centers[End]).GetSafeNormal2D());
 		Spans[End] = .5 * FVector(Across.X < 0. ? -Size.X : Size.X, Across.Y < 0. ? -Size.Y : Size.Y, 0.);
+		if (Size.X > .002 && Size.Y > .002 && (!HasFloorPoint(Cell, Centers[End] + Spans[End]) ||
+			!HasFloorPoint(Cell, Centers[End] - Spans[End])))
+		{
+			Spans[End].Y *= -1.;
+			if (FVector::DotProduct(Spans[End], Across) < 0.) { Spans[End] *= -1.; }
+		}
 		if (FVector::DotProduct(Spans[End], Across) < 1.) { return false; }
 		Bounds += Portal.Min * FVector(1., -1., 1.);
 		Bounds += Portal.Max * FVector(1., -1., 1.);
 	}
-	const bool bGrade = FMath::Abs(Centers[0].Z - Centers[1].Z) > .002;
+	// Either axis can carry a grade. Recover its plane from the two
+	// thresholds and check the whole tread and soffit against that plane.
+	const FVector Travel = Centers[1] - Centers[0];
+	const bool bGrade = FMath::Abs(Travel.Z) > .002;
 	if (Count == 3 && bGrade) { return false; }
-	const FVector FloorNormal = bGrade ? FVector(0., -.6, 1.).GetSafeNormal() : FVector::UpVector;
-	const double Distance = bGrade ? -3. * FloorNormal.Z : 0.;
+	if (bGrade && FMath::Abs(Travel.Z) > Travel.Size2D()) { return false; }
+	const FVector FloorNormal = bGrade ? (FVector::UpVector - Travel.GetSafeNormal2D() * (Travel.Z / Travel.Size2D())).GetSafeNormal() :
+		FVector::UpVector;
+	const double Distance = FVector::DotProduct(Centers[0], FloorNormal);
 	for (int32 End = 0; End < Count; ++End)
 	{
 		if (!FMath::IsNearlyEqual(FVector::DotProduct(Centers[End], FloorNormal), Distance, .002) ||
 			FMath::Abs(FVector::DotProduct(Spans[End], FloorNormal)) > .002) { return false; }
 	}
 	// Walk the opening edges clockwise in AC space. The gaps between
-	// consecutive openings must be exactly the two banks. At a fork the
-	// two branches touch, leaving no third wall at their shared tip.
+	// consecutive openings are banks. At a fork two branches can
+	// touch, leaving no wall at their shared tip.
 	const int32 Step = Count == 3 && FVector::CrossProduct(Centers[1] - Centers[0], Centers[2] - Centers[0]).Z > 0. ? 2 : 1;
+	// Detect a shared tip before walking either bank. The opposite wall
+	// must be available for the light mount in either portal order.
+	OutRun.bFan = Count == 2 && ((Centers[0] + Spans[0]).Equals(Centers[1] - Spans[1], .002) ||
+		(Centers[1] + Spans[1]).Equals(Centers[0] - Spans[0], .002));
+	const bool bTrace = Count == 2 && !bGrade && (bTapered || OutRun.bFan);
 	FVector TwiceArea = FVector::ZeroVector;
 	TArray<AcEnvCellProfile::FFace, TInlineAllocator<6>> Faces;
 	for (int32 End = 0; End < Count; ++End)
@@ -166,26 +324,63 @@ bool AcNarrowPassage::Measure(const FAcEnvCell& Cell, FRun& OutRun)
 		const int32 Next = (End + Step) % Count;
 		const FVector Start = Centers[End] + Spans[End];
 		const FVector Finish = Centers[Next] - Spans[Next];
-		TwiceArea += FVector::CrossProduct(Centers[End] - Spans[End], Start) + FVector::CrossProduct(Start, Finish);
-		const FVector Bank = Finish - Start;
-		const double Length = Bank.Size2D();
-		if (Length < .002) { continue; }
-		if (Length < 1. || Length > 10.1) { return false; }
-		const FVector Normal = FVector::CrossProduct(Bank, FVector::UpVector) / Length;
-		const double Plane = FVector::DotProduct(Start, Normal);
-		Faces.Add({bOchre ? 0x08000247u : 0x080003B8u, Normal, Plane, 1.5 * Length});
-		Faces.Add({bOchre ? 0x08000248u : 0x080003B9u, Normal, Plane, 1.5 * Length});
+		TwiceArea += FVector::CrossProduct(Centers[End] - Spans[End], Start);
+		if (Start.Equals(Finish, .002)) { continue; }
+		TArray<FVector> Path;
+		const uint32 Lower = bOchre ? 0x08000248u : 0x080003B9u;
+		if (bTrace)
+		{
+			if (!TraceBank(Cell, Lower, Start, Finish, Path)) { return false; }
+		}
+		else { Path = {Start, Finish}; }
+		for (int32 Index = 1; Index < Path.Num(); ++Index)
+		{
+			const FVector Bank = Path[Index] - Path[Index - 1];
+			const double Length = Bank.Size2D();
+			if (Length < 1. || Length > 10.1) { return false; }
+			const FVector Normal = FVector::CrossProduct(Bank, FVector::UpVector) / Length;
+			const double Plane = FVector::DotProduct(Path[Index], Normal);
+			Faces.Add({bOchre ? 0x08000247u : 0x080003B8u, Normal, Plane, 1.5 * Length});
+			Faces.Add({Lower, Normal, Plane, 1.5 * Length});
+			TwiceArea += FVector::CrossProduct(Path[Index - 1], Path[Index]);
+		}
+		if (bTrace)
+		{
+			OutRun.bFan |= Path.Num() > 2;
+			for (int32 Index = 0; Index < Path.Num(); ++Index)
+			{
+				OutRun.Banks[End].Add(Path[Index] * FVector(100., -100., 100.));
+			}
+		}
 	}
-	if (Faces.Num() != 4) { return false; }
+	if (Faces.IsEmpty() || (Count == 3 && Faces.Num() > 4)) { return false; }
+	if (OutRun.bFan)
+	{
+		// A fan is only valid if every segment faces the common center.
+		for (const AcEnvCellProfile::FFace& Face : Faces)
+		{
+			if (FVector::DotProduct(Interior, Face.Normal) <= Face.Distance + .05) { return false; }
+		}
+	}
+	if (Count == 3 && Faces.Num() == 2)
+	{
+		OutRun.bFan = true;
+		for (int32 End = 0; End < Count; ++End)
+		{
+			const FVector A = Centers[End] + Spans[End];
+			const FVector B = Centers[(End + Step) % Count] - Spans[(End + Step) % Count];
+			if (!A.Equals(B, .002)) { OutRun.Banks[0] = {A * FVector(100., -100., 100.), B * FVector(100., -100., 100.)}; }
+		}
+	}
 	const double Area = TwiceArea.Size() * .5;
 	Faces.Add({bOchre ? 0x08000246u : 0x0800017Au, FloorNormal, Distance, Area});
 	Faces.Add({bOchre ? 0x08000245u : 0x0800017Cu, -FloorNormal, -Distance - 3. * FloorNormal.Z, Area});
 	if (!AcEnvCellProfile::Matches(Cell, Faces, Bounds, Openings)) { return false; }
 
 	OutRun.Count = Count;
-	// A sweep follows the same bank along both ends. A fork uses the
-	// perimeter orientation above for all three apertures.
-	if (Count == 2) { Spans[1] *= -1.; }
+	// A sweep follows the same bank along both ends. A fan uses the
+	// perimeter orientation above for all its apertures.
+	if (Count == 2 && !OutRun.bFan) { Spans[1] *= -1.; }
 	OutRun.bOchre = bOchre;
 	OutRun.bGrade = bGrade;
 	const FVector Render(100., -100., 100.);
@@ -221,6 +416,57 @@ static constexpr FBankSample NarrowBank[] = {
 static constexpr int32 HalfRing = UE_ARRAY_COUNT(NarrowBank) - 1;
 static constexpr int32 RingSize = HalfRing * 2;
 
+void AcNarrowPassage::AppendChamberRim(const FTransform& Chart, TArray<FVector>& OutPoints, bool bIncludeFloor)
+{
+	for (int32 Column = 0; Column < RingSize; ++Column)
+	{
+		const FBankSample& Sample = NarrowBank[FMath::Min(Column, RingSize - Column)];
+		if (!bIncludeFloor && Sample.NativeHeight == 0.) { continue; }
+		const double Side = Column > HalfRing ? -1. : 1.;
+		OutPoints.Add(Chart.InverseTransformPosition(FVector(Side * Sample.NativeWidth * (500. / 3.), 0., Sample.NativeHeight)));
+	}
+}
+
+FVector AcNarrowPassage::JoinedOffset(const FVector& Point)
+{
+	constexpr double Half = 500. / 3.;
+	const double Across = FMath::Abs(Point.X);
+	const double Height = FMath::Clamp(Point.Z, 0., 300.);
+	const double Travel = Height <= .01 ? Across : Height >= 299.99 ? 2. * Half + 300. - Across : Half + Height;
+	for (int32 Index = 1; Index <= HalfRing; ++Index)
+	{
+		const FBankSample& A = NarrowBank[Index - 1];
+		const FBankSample& B = NarrowBank[Index];
+		const double From = A.NativeHeight + Half * (A.NativeHeight < 300. ? A.NativeWidth : 2. - A.NativeWidth);
+		const double To = B.NativeHeight + Half * (B.NativeHeight < 300. ? B.NativeWidth : 2. - B.NativeWidth);
+		if (Travel > To + .001) { continue; }
+		const double T = FMath::Clamp((Travel - From) / (To - From), 0., 1.);
+		return FVector(FMath::Sign(Point.X) * (Half * FMath::Lerp(A.Width, B.Width, T) - Across), 0.,
+			FMath::Lerp(A.Height, B.Height, T) - Height);
+	}
+	return FVector::ZeroVector;
+}
+
+// The outer corner erodes back into the rock. Round the shoulders above
+// standing height, and keep the walking plane and both feet of the jamb fixed.
+FVector AcNarrowPassage::ChamberOffset(const FVector& Point)
+{
+	const double Side = FMath::Sign(Point.X);
+	const double Across = FMath::Abs(Point.X);
+	const double Z = Point.Z;
+	const double Turn = FMath::SmoothStep(184., 300., Z);
+	const double Width = FMath::Min(1., Across / (500. / 3.));
+	const double Rise = FMath::Clamp((Z - 170.) / 130., 0., 1.);
+	const double Fold = FMath::Sin(Z / 53. + Side * 1.3);
+	const double Break = FMath::PerlinNoise2D(FVector2D(Point.X / 48., Z / 53.));
+	const double Flare = FMath::SmoothStep(0., 72., Z) * (1. - Turn) * (17. + 11. * Fold + 13. * Break);
+	// Map the two sides of the square corner onto the same quarter ellipse.
+	// Its tangents meet even where the last upright sample turns onto the roof.
+	const double Shoulder = (500. / 3.) * (FMath::Sqrt(1. - .5 * Rise * Rise) - 1.);
+	const double Arch = 130. * (FMath::Sqrt(1. - .5 * Width * Width) - 1.);
+	return FVector(Side * Width * (Flare + Shoulder), 0., Turn * (9. + 7. * Break) + Rise * Arch);
+}
+
 static double NarrowEase(double Value)
 {
 	const double T = FMath::Clamp(Value, 0., 1.);
@@ -248,6 +494,9 @@ static void AppendNarrowRing(FProcMeshSection& Section, const FVector& Center, c
 		Section.SectionLocalBox += Vertex.Position;
 		// Carry the distance across the lane even as it turns.
 		Vertex.UV0 = FVector2D(FMath::Abs(Width) * 2.18, -32.);
+		// A landing can sit well below the tile origin. Both sides of each
+		// opening measure the wall beds from the same tread elevation.
+		Vertex.UV1 = FVector2D(Center.Z / 100., 0.);
 		const double Bed = NarrowEase((Height - 130. + Relief * (28. * Fold + 12. * Break)) / 40.);
 		Vertex.Color = FColor(0, Index <= 5 ? 255 : 0, bGrade ? 255 : 192, FMath::RoundToInt(255. * Bed));
 	}
@@ -263,18 +512,32 @@ static void SetRingNormal(FProcMeshSection& Section, int32 Base, int32 Column, c
 	Vertex.Tangent = FProcMeshTangent(Around.GetSafeNormal(), false);
 }
 
-// A fork has no single travel direction. Join the three rims around
-// the perimeter, then fan the floor and roof into the interior.
-static FProcMeshSection BuildNarrowFork(const AcNarrowPassage::FRun& Run)
+// Follow the openings in perimeter order. Straight extensions use the same
+// sweep and the same boundary normals as a separate passage in the next cell.
+static FProcMeshSection BuildPassageHub(const AcNarrowPassage::FRun& Run, uint32 Variant, int32 Level)
 {
+	constexpr double Half = 500. / 3.;
 	FProcMeshSection Section;
-	FVector Center = FVector::ZeroVector;
-	for (const AcNarrowPassage::FOpening& Opening : Run.Ends)
+	FVector Center = Run.Hub;
+	TArray<AcNarrowPassage::FOpening, TInlineAllocator<4>> Ports;
+	for (int32 End = 0; End < Run.Count; ++End)
 	{
-		Center += Opening.Center / 3.;
+		AcNarrowPassage::FOpening& Rim = Ports.Add_GetRef(Run.Ends[End]);
+		if (!Run.bHub) { Center += Rim.Center / Run.Count; continue; }
+		const FVector Outward = FVector::CrossProduct(Rim.HalfSpan, FVector::UpVector).GetSafeNormal();
+		if ((Rim.Center - Center).Size2D() <= Half + .2) { continue; }
+		Rim.Center = Center + Outward * Half;
+		Rim.bJoined = true;
+	}
+	Ports.Sort([Center](const AcNarrowPassage::FOpening& A, const AcNarrowPassage::FOpening& B)
+	{
+		return (A.Center - Center).Rotation().Yaw < (B.Center - Center).Rotation().Yaw;
+	});
+	for (const AcNarrowPassage::FOpening& Rim : Ports)
+	{
 		const int32 Base = Section.ProcVertexBuffer.Num();
-		AppendNarrowRing(Section, Opening.Center, Opening.HalfSpan, Opening.bJoined ? 1. : 0., false, 0., 0., 0);
-		const FVector Inward = FVector::CrossProduct(FVector::UpVector, Opening.HalfSpan);
+		AppendNarrowRing(Section, Rim.Center, Rim.HalfSpan, Rim.bJoined ? 1. : 0., false, 0., 0., 0);
+		const FVector Inward = FVector::CrossProduct(FVector::UpVector, Rim.HalfSpan);
 		for (int32 Column = 0; Column < RingSize; ++Column)
 		{
 			SetRingNormal(Section, Base, Column, Inward);
@@ -286,20 +549,19 @@ static FProcMeshSection BuildNarrowFork(const AcNarrowPassage::FRun& Run)
 		Vertex.Position = Center + FVector::UpVector * Height;
 		Vertex.Normal = bRoof ? -FVector::UpVector : FVector::UpVector;
 		Vertex.UV0 = FVector2D(0., -32.);
+		Vertex.UV1 = FVector2D(Center.Z / 100., 0.);
 		Vertex.Color = FColor(0, bRoof ? 0 : 255, 192, bRoof ? 255 : 0);
 		Section.SectionLocalBox += Vertex.Position;
 		return Section.ProcVertexBuffer.Num() - 1;
 	};
 	const uint32 Floor = Hub(0., false);
 	const uint32 Roof = Hub(329., true);
-	const int32 Step = FVector::CrossProduct(Run.Ends[1].Center - Run.Ends[0].Center,
-		Run.Ends[2].Center - Run.Ends[0].Center).Z > 0. ? 1 : 2;
 	constexpr int32 Toe = 5;
 	constexpr int32 Shoulder = 17;
-	for (int32 End = 0; End < 3; ++End)
+	for (int32 End = 0; End < Run.Count; ++End)
 	{
+		const int32 Next = (End + 1) % Run.Count;
 		const uint32 Base = End * RingSize;
-		const uint32 Next = ((End + Step) % 3) * RingSize;
 		for (int32 Column = -Toe; Column < Toe; ++Column)
 		{
 			Section.ProcIndexBuffer.Append({Floor, Base + (Column + 1 + RingSize) % RingSize, Base + (Column + RingSize) % RingSize});
@@ -308,20 +570,90 @@ static FProcMeshSection BuildNarrowFork(const AcNarrowPassage::FRun& Run)
 		{
 			Section.ProcIndexBuffer.Append({Roof, Base + Column + 1, Base + Column});
 		}
-		const uint32 Opposite = Next + RingSize;
-		Section.ProcIndexBuffer.Append({Floor, Opposite - Toe, Base + Toe, Roof, Base + Shoulder, Opposite - Shoulder});
-		for (int32 Column = Toe; Column < Shoulder; ++Column)
+		// The two banks either touch at the tip or continue around one
+		// or two closed sides. Run the toe and shoulder over the same path.
+		uint32 Previous = Base;
+		const auto Strip = [&](uint32 Start, int32 Step)
 		{
-			const uint32 A = Base + Column, B = Opposite - Column;
-			if (!Section.ProcVertexBuffer[A].Position.Equals(Section.ProcVertexBuffer[B].Position, .001))
+			const uint32 Low = Start + Step * Toe;
+			const uint32 High = Start + Step * Shoulder;
+			Section.ProcIndexBuffer.Append({Floor, Low, Previous + Toe, Roof, Previous + Shoulder, High});
+			for (int32 Column = Toe; Column < Shoulder; ++Column)
 			{
-				Section.ProcIndexBuffer.Append({A, B, A + 1});
+				const uint32 A = Previous + Column, B = Start + Step * Column;
+				if (!Section.ProcVertexBuffer[A].Position.Equals(Section.ProcVertexBuffer[B].Position, .001))
+				{
+					Section.ProcIndexBuffer.Append({A, B, A + 1});
+				}
+				if (!Section.ProcVertexBuffer[A + 1].Position.Equals(Section.ProcVertexBuffer[B + Step].Position, .001))
+				{
+					Section.ProcIndexBuffer.Append({B, B + Step, A + 1});
+				}
 			}
-			if (!Section.ProcVertexBuffer[A + 1].Position.Equals(Section.ProcVertexBuffer[B - 1].Position, .001))
+			Previous = Start;
+		};
+		const auto Sample = [&](const FVector& Edge, const FVector& Outside, double T, double Distance)
+		{
+			const FVector Span = Outside * Half;
+			FProcMeshSection Slice;
+			AppendNarrowRing(Slice, Edge - Span, Span, 1., false,
+				FMath::Sin(UE_DOUBLE_PI * T), Distance, Variant);
+			const uint32 Start = Section.ProcVertexBuffer.Num() - Toe;
+			for (int32 Column = Toe; Column <= Shoulder; ++Column)
 			{
-				Section.ProcIndexBuffer.Append({B, B - 1, A + 1});
+				SetRingNormal(Slice, 0, Column, FVector::CrossProduct(FVector::UpVector, Span));
+				Section.ProcVertexBuffer.Add(Slice.ProcVertexBuffer[Column]);
+				Section.SectionLocalBox += Slice.ProcVertexBuffer[Column].Position;
+			}
+			Strip(Start, 1);
+		};
+		if (Run.bFan && Run.Count == 2)
+		{
+			for (const TArray<FVector>& Path : Run.Banks)
+			{
+				if (Path.IsEmpty() || !Path[0].Equals(Ports[End].Center + Ports[End].HalfSpan, .2)) { continue; }
+				const auto Outward = [&](int32 Edge)
+				{
+					return FVector::CrossProduct(Path[Edge] - Path[Edge - 1], FVector::UpVector).GetSafeNormal();
+				};
+				for (int32 Edge = 1; Edge < Path.Num(); ++Edge)
+				{
+					const FVector A = Path[Edge - 1], B = Path[Edge];
+					const int32 Steps = FMath::Max(3, FMath::CeilToInt((B - A).Size() / (23. * (1 << Level))));
+					const FVector First = Edge == 1 ? Ports[End].HalfSpan.GetSafeNormal() :
+						(Outward(Edge - 1) + Outward(Edge)).GetSafeNormal();
+					const FVector Last = Edge == Path.Num() - 1 ? -Ports[Next].HalfSpan.GetSafeNormal() :
+						(Outward(Edge) + Outward(Edge + 1)).GetSafeNormal();
+					for (int32 Row = 1; Row <= Steps; ++Row)
+					{
+						if (Row == Steps && Edge == Path.Num() - 1) { break; }
+						const double T = static_cast<double>(Row) / Steps;
+						const double Progress = (Edge - 1 + T) / (Path.Num() - 1);
+						const FVector Outside = FMath::Lerp(First, Last, T).GetSafeNormal();
+						Sample(FMath::Lerp(A, B, T), Outside, Progress, Progress * 500.);
+					}
+				}
 			}
 		}
+		if (Run.bHub)
+		{
+			const FVector First = Ports[End].HalfSpan.GetSafeNormal();
+			const FVector Last = -Ports[Next].HalfSpan.GetSafeNormal();
+			const int32 Sides = FVector::DotProduct(First, Last) > .5 ? 1 :
+				FVector::CrossProduct(First, Last).Z > .5 ? 2 : 0;
+			const int32 Steps = Sides * FMath::Max(4, 16 >> Level);
+			for (int32 Row = 1; Row < Steps; ++Row)
+			{
+				const double T = static_cast<double>(Row) / Steps;
+				const double Turn = FMath::SmoothStep(.35, .65, T);
+				const FVector Outside = FMath::Lerp(First, Last, Turn).GetSafeNormal();
+				const FVector Point = Sides == 1 ?
+					First + (1. - 2. * T) * FVector::CrossProduct(First, FVector::UpVector) :
+					First * FMath::Min(1., 3. - 4. * T) + Last * FMath::Min(1., 4. * T - 1.);
+				Sample(Center + Half * Point, Outside, T, T * Sides * 2. * Half);
+			}
+		}
+		Strip((Next + 1) * RingSize, -1);
 	}
 	return Section;
 }
@@ -386,7 +718,33 @@ static void ClosePassageEnd(FProcMeshSection& Section, const AcNarrowPassage::FE
 	}
 }
 
-TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant)
+// EnvCell depth ordering shrinks each rendered shell about a different
+// centre. Turn a short skirt behind the adjoining wall to close the
+// sub-millimetre gap without moving the shared ring or the walking plane.
+static void BackChamberRim(FProcMeshSection& Section, int32 Row, const FTransform& Chart)
+{
+	const uint32 Rim = Row * RingSize;
+	const uint32 Back = Section.ProcVertexBuffer.Num();
+	for (int32 Column = 0; Column < RingSize; ++Column)
+	{
+		FProcMeshVertex Vertex = Section.ProcVertexBuffer[Rim + Column];
+		const FVector Point = Chart.TransformPosition(Vertex.Position);
+		const FVector Outward = FVector(Point.X, 0., Point.Z - 150.).GetSafeNormal();
+		Vertex.Position += Chart.InverseTransformVectorNoScale(Outward * .35 - FVector::YAxisVector * .2);
+		Section.ProcVertexBuffer.Add(Vertex);
+		Section.SectionLocalBox += Vertex.Position;
+	}
+	const uint32 First = Row == 0 ? Back : Rim;
+	const uint32 Second = Row == 0 ? Rim : Back;
+	for (uint32 Column = 0; Column < RingSize; ++Column)
+	{
+		const uint32 Next = (Column + 1) % RingSize;
+		Section.ProcIndexBuffer.Append({First + Column, Second + Column, First + Next,
+			First + Next, Second + Column, Second + Next});
+	}
+}
+
+TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant, TConstArrayView<FTransform> ChamberEnds)
 {
 	const FOpening& Start = Run.Ends[0];
 	const bool bBlind = Run.Count == 1;
@@ -395,9 +753,32 @@ TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant)
 	const FOpening End = bBlind ? FOpening{Start.Center + Axis * Run.EndWall.Depth, Start.HalfSpan, true} : Run.Ends[1];
 	const double Length = (End.Center - Start.Center).Size2D();
 	TArray<FProcMeshSection> Levels;
-	if (Run.Count == 3)
+	if (Run.bHub || Run.bFan || Run.Count == 3)
 	{
-		Levels.Init(BuildNarrowFork(Run), 3);
+		for (int32 Level = 0; Level < 3; ++Level)
+		{
+			Levels.Add(BuildPassageHub(Run, Variant, Level));
+		}
+		for (int32 Index = 0; Run.bHub && Index < Run.Count; ++Index)
+		{
+			const FOpening& Rim = Run.Ends[Index];
+			const FVector Outside = FVector::CrossProduct(Rim.HalfSpan, FVector::UpVector).GetSafeNormal();
+			constexpr double Half = 500. / 3.;
+			if ((Rim.Center - Run.Hub).Size2D() <= Half + .2) { continue; }
+			FRun Arm;
+			Arm.Ends[0] = Rim;
+			Arm.Ends[1] = {Run.Hub + Half * Outside, Rim.HalfSpan, true};
+			const TArray<FProcMeshSection> Extensions = Build(Arm, Variant + Index);
+			for (int32 Level = 0; Level < Levels.Num(); ++Level)
+			{
+				FProcMeshSection& Section = Levels[Level];
+				const FProcMeshSection& Extension = Extensions[Level];
+				const uint32 Base = Section.ProcVertexBuffer.Num();
+				Section.ProcVertexBuffer.Append(Extension.ProcVertexBuffer);
+				for (const uint32 Vertex : Extension.ProcIndexBuffer) { Section.ProcIndexBuffer.Add(Base + Vertex); }
+				Section.SectionLocalBox += Extension.SectionLocalBox;
+			}
+		}
 		return Levels;
 	}
 	Levels.SetNum(3);
@@ -426,6 +807,33 @@ TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant)
 			{
 				const double Relief = NarrowEase((bBlind ? FromStart : FMath::Min(FromStart, FromEnd)) / 86.);
 				AppendNarrowRing(Section, Center, Span, Shape, Run.bGrade, Relief, FromStart, Variant);
+				if (Run.bGrade)
+				{
+					// Orient the shale downhill regardless of portal order. Keep
+					// UV0.Y below the narrow passage marker and fade at both rims.
+					const bool bDownhill = Start.Center.Z > End.Center.Z;
+					const double Downhill = bDownhill ? FromStart : FromEnd;
+					for (int32 Column = 0; Column < RingSize; ++Column)
+					{
+						FProcMeshVertex& Vertex = Section.ProcVertexBuffer[Row * RingSize + Column];
+						if ((Column > HalfRing) == bDownhill) { Vertex.UV0.X *= -1.; }
+						Vertex.UV0.Y -= Downhill / 100.;
+						Vertex.UV1.Y = FMath::Min(FromStart, FromEnd) / 100.;
+					}
+				}
+			}
+			for (const FTransform& Chart : ChamberEnds)
+			{
+				const double Distance = FMath::Abs(Chart.TransformPosition(Center).Y);
+				if (Distance >= 116.) { continue; }
+				const double Weight = 1. - NarrowEase(Distance / 116.);
+				for (int32 Column = 0; Column < RingSize; ++Column)
+				{
+					FVector& Position = Section.ProcVertexBuffer[Row * RingSize + Column].Position;
+					const FVector Offset = ChamberOffset(Chart.TransformPosition(Position));
+					Position += Chart.InverseTransformVectorNoScale(Offset) * Weight;
+					Section.SectionLocalBox += Position;
+				}
 			}
 			// Wrap the existing scree band around the foot of the back wall.
 			if (bBlind && FromEnd < 112.)
@@ -472,6 +880,10 @@ TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant)
 				}
 			}
 		}
+		for (const FTransform& Chart : ChamberEnds)
+		{
+			BackChamberRim(Section, Chart.TransformPosition(Start.Center).IsNearlyZero(.01) ? 0 : Rows, Chart);
+		}
 	}
 	FRandomStream Random(Variant + 317);
 	for (const double Side : {-1., 1.})
@@ -486,6 +898,27 @@ TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant)
 			for (FProcMeshSection& Section : Levels)
 			{
 				AcExcavatedPassageMesh::AddStone(Section, Base, Radius, Seed, false);
+			}
+		}
+	}
+	// Only the passage owns the fallen chips at a shared arch. Seat one
+	// broken block against each jamb and taper the scatter onto the sill.
+	for (const FTransform& Chart : ChamberEnds)
+	{
+		for (const double Side : {-1., 1.})
+		{
+			const double Size = Random.FRandRange(16.f, 24.f);
+			for (int32 Index = 0; Index < 7; ++Index)
+			{
+				const double Radius = Index == 0 ? Size : Random.FRandRange(3.f, 12.f);
+				const double Lateral = Index == 0 ? 164. : Random.FRandRange(128.f, 178.f);
+				const double Depth = Index == 0 ? 0. : Random.FRandRange(-38.f, 14.f);
+				const FVector Base = Chart.InverseTransformPosition(FVector(Side * Lateral, Depth, 0.));
+				const uint32 Seed = Random.GetUnsignedInt();
+				for (FProcMeshSection& Section : Levels)
+				{
+					AcExcavatedPassageMesh::AddStone(Section, Base, Radius, Seed, false);
+				}
 			}
 		}
 	}
@@ -511,6 +944,48 @@ TArray<FProcMeshSection> AcNarrowPassage::Build(const FRun& Run, uint32 Variant)
 
 FTransform AcNarrowPassage::QuartzMount(const FRun& Run)
 {
+	if (Run.bFan)
+	{
+		// A pinched turn has no bank at its shared tip. Mount on the
+		// longest actual wall segment instead of spanning two apertures.
+		FVector A = FVector::ZeroVector, B = FVector::ZeroVector;
+		for (const TArray<FVector>& Path : Run.Banks)
+		{
+			for (int32 Index = 1; Index < Path.Num(); ++Index)
+			{
+				if ((Path[Index] - Path[Index - 1]).SizeSquared() > (B - A).SizeSquared())
+				{
+					A = Path[Index - 1];
+					B = Path[Index];
+				}
+			}
+		}
+		const FVector Inward = FVector::CrossProduct(FVector::UpVector, B - A).GetSafeNormal();
+		return FTransform(FRotator(0., Inward.Rotation().Yaw - 90., 0.),
+			(A + B) * .5 + FVector::UpVector * 224. - Inward * 3.);
+	}
+	if (Run.bHub)
+	{
+		// Light a solid return. A four-way has only the sides of its approaches.
+		const FOpening* Longest = &Run.Ends[0];
+		FVector Back = FVector::ZeroVector;
+		for (int32 Index = 0; Index < Run.Count; ++Index)
+		{
+			const FOpening& Rim = Run.Ends[Index];
+			if ((Rim.Center - Run.Hub).Size2D() > (Longest->Center - Run.Hub).Size2D()) { Longest = &Rim; }
+			Back -= FVector::CrossProduct(Rim.HalfSpan, FVector::UpVector).GetSafeNormal();
+		}
+		if (Run.Count == 4)
+		{
+			const FVector Across = Longest->HalfSpan.GetSafeNormal();
+			const FVector Root = Longest->Center + FVector::CrossProduct(FVector::UpVector, Across) * 146. +
+				Across * 170. + FVector::UpVector * 224.;
+			return FTransform(FRotator(0., (-Across).Rotation().Yaw - 90., 0.), Root);
+		}
+		const FVector Outside = FMath::Abs(Back.X) > .5 ? FVector(Back.X, 0., 0.) : Back;
+		return FTransform(FRotator(0., (-Outside).Rotation().Yaw - 90., 0.),
+			Run.Hub + Outside * 170. + FVector::UpVector * 224.);
+	}
 	if (Run.Count == 1)
 	{
 		const FVector Across = Run.Ends[0].HalfSpan.GetSafeNormal();

@@ -269,12 +269,14 @@ namespace
 	const TCHAR* const FaceGroupKey = TEXT("face");
 	const TCHAR* const TextGroupKey = TEXT("text");
 	const TCHAR* const SizeGroupKey = TEXT("size");
+	const TCHAR* const HoverCardLayoutGroupKey = TEXT("hoverCardLayout");
 	constexpr double MinSizeScale = 0.5;
 	constexpr double MaxSizeScale = 2.0;
 	constexpr double MinTextPointSize = 6.0;
 	constexpr double MaxTextPointSize = 48.0;
 	constexpr int32 MaxTextLetterSpacing = 500;
-	constexpr double MaxControlSize = 256.0;
+	constexpr double MaxControlSize = 512.0;
+	constexpr double MaxHoverCardMetric = 1024.0;
 
 	void RejectFace(const FThemeLayer& Layer, const FString& Token, const FString& Value, const FString& Reason,
 		FAcUiResolvedTheme& Theme)
@@ -561,6 +563,71 @@ namespace
 		}
 	}
 
+	FFloatProperty* FindHoverCardLayoutFloatField(const FString& Key)
+	{
+		for (TFieldIterator<FFloatProperty> It(FAcUiThemeHoverCardLayout::StaticStruct()); It; ++It)
+		{
+			if (JsonKey(**It).Equals(Key, ESearchCase::CaseSensitive))
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/** (15) The `hoverCardLayout` group: hover-card enable flag and layout/type metrics. */
+	void ReadHoverCardLayoutGroup(const FThemeLayer& Layer, const TSharedPtr<FJsonValue>& Value,
+		FAcUiResolvedTheme& Theme)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		if (!Value.IsValid() || !Value->TryGetObject(Object))
+		{
+			UE_LOG(LogAcUi, Warning, TEXT("Theme: %s group '%s' ignored: not an object"), *Layer.Label,
+				HoverCardLayoutGroupKey);
+			return;
+		}
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Object)->Values)
+		{
+			const FString Token = FString::Printf(TEXT("%s.%s"), HoverCardLayoutGroupKey, *Pair.Key);
+			if (Pair.Key.Equals(TEXT("enabled"), ESearchCase::CaseSensitive))
+			{
+				bool bEnabled = false;
+				if (!Pair.Value.IsValid() || Pair.Value->Type != EJson::Boolean || !Pair.Value->TryGetBool(bEnabled))
+				{
+					RejectFace(Layer, Token, TEXT("<not a boolean>"), TEXT("not a boolean"), Theme);
+				}
+				else
+				{
+					Theme.Refs.HoverCardLayout.bEnabled = bEnabled;
+				}
+				continue;
+			}
+			FFloatProperty* Property = FindHoverCardLayoutFloatField(Pair.Key);
+			if (Property == nullptr)
+			{
+				LogUnknownKey(Layer, Token, TEXT("unknown key"));
+				continue;
+			}
+			double Metric = 0.0;
+			const bool bShadowAlpha = Pair.Key.Equals(TEXT("textShadowAlpha"), ESearchCase::CaseSensitive);
+			const double MaxAllowed = bShadowAlpha ? 1.0 : MaxHoverCardMetric;
+			if (!Pair.Value.IsValid() || Pair.Value->Type != EJson::Number || !Pair.Value->TryGetNumber(Metric))
+			{
+				RejectFace(Layer, Token, TEXT("<not a number>"), TEXT("not a number"), Theme);
+			}
+			else if (Metric < 0.0 || Metric > MaxAllowed)
+			{
+				RejectFace(Layer, Token, FString::SanitizeFloat(Metric),
+					FString::Printf(TEXT("outside 0 to %.2f"), MaxAllowed), Theme);
+			}
+			else
+			{
+				void* Target = Property->ContainerPtrToValuePtr<void>(&Theme.Refs.HoverCardLayout);
+				Property->SetPropertyValue(Target, static_cast<float>(Metric));
+			}
+		}
+	}
+
 	/**
 	 * Read one overlay over Theme.Refs, through the same checks as the theme file: its colours
 	 * (an empty variant sets nothing) and its face fields (a number field's value is a decimal).
@@ -708,6 +775,11 @@ namespace
 			if (GroupPair.Key.Equals(SizeGroupKey, ESearchCase::CaseSensitive))
 			{
 				ReadSizeGroup(Layer, GroupPair.Value, Theme);
+				continue;
+			}
+			if (GroupPair.Key.Equals(HoverCardLayoutGroupKey, ESearchCase::CaseSensitive))
+			{
+				ReadHoverCardLayoutGroup(Layer, GroupPair.Value, Theme);
 				continue;
 			}
 			const TSharedPtr<FJsonObject>* GroupObject = nullptr;
@@ -1393,6 +1465,19 @@ namespace AcUiTheme
 			Sizes->SetNumberField(JsonKey(**It), Value);
 		}
 		Json->SetObjectField(TEXT("size"), Sizes);
+		const TSharedRef<FJsonObject> HoverCardLayout = MakeShared<FJsonObject>();
+		HoverCardLayout->SetBoolField(TEXT("enabled"), Theme.Refs.HoverCardLayout.bEnabled);
+		for (TFieldIterator<FFloatProperty> It(FAcUiThemeHoverCardLayout::StaticStruct()); It; ++It)
+		{
+			const float Value = It->GetPropertyValue(It->ContainerPtrToValuePtr<void>(&Theme.Refs.HoverCardLayout));
+			HoverCardLayout->SetNumberField(JsonKey(**It), Value);
+		}
+		Json->SetObjectField(HoverCardLayoutGroupKey, HoverCardLayout);
 		return Json;
+	}
+
+	bool UsesHoverCardLayout()
+	{
+		return Get().Refs.HoverCardLayout.bEnabled;
 	}
 }

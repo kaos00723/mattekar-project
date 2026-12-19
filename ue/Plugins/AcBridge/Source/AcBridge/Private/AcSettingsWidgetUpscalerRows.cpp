@@ -154,7 +154,7 @@ void UAcSettingsWidget::RefreshFrameGenerationRows(const FMattekarLocalSettingsV
 	{
 		// XeLL has one mode: On + Boost runs as On.
 		LatencyValue = Draft.LowLatencyMode == EAcLowLatencyMode::Boost
-			? NSLOCTEXT("MattekarSettings", "LowLatencyXellBoost", "On (XeLL has no Boost)")
+			? NSLOCTEXT("MattekarSettings", "LowLatencyXellBoost", "On (XeLL Has No Boost)")
 			: NSLOCTEXT("MattekarSettings", "LowLatencyXellOn", "On (XeLL)");
 	}
 	else if (Draft.LowLatencyMode != EAcLowLatencyMode::Off && !Availability.bReflexSupported)
@@ -172,12 +172,7 @@ void UAcSettingsWidget::RefreshFrameGenerationRows(const FMattekarLocalSettingsV
 	// VSync: held off by the policy while DLSS-FG cannot present with it; the stored setting
 	// is untouched and the toggle comes back when frame generation stops.
 	if (VSyncCheckBox) { VSyncCheckBox->SetIsEnabled(!Resolved.bVSyncForcedOff); }
-	SetRowValue(VSyncValue, Resolved.bVSyncForcedOff
-		? NSLOCTEXT("MattekarSettings", "VSyncDisabledByFrameGen", "Off (Disabled by Frame Generation)")
-		: AcSettingsWidgetPrivate::OnOffText(DraftEngine.bVSync),
-		DraftEngine.bVSync != CommittedEngine.bVSync);
-	if (VSyncValue && Resolved.bVSyncForcedOff)
-	{
-		VSyncValue->SetColorAndOpacity(FSlateColor(AcTextStyle::TextMuted()));
-	}
+	SetToggleDisabledReason(VSyncValue, Resolved.bVSyncForcedOff,
+		NSLOCTEXT("MattekarSettings", "VSyncDisabledByFrameGen", "Off (Disabled by Frame Generation)"));
+	SetToggleChanged(VSyncCheckBox, DraftEngine.bVSync != CommittedEngine.bVSync);
 }

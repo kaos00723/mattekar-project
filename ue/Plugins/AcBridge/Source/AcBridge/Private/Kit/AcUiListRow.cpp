@@ -11,6 +11,8 @@
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinScrollBar.h"
+#include "Kit/AcUiTextWrap.h"
 #include "Kit/SAcUiListRowButton.h"
 #include "MattekarCursorSubsystem.h"
 #include "ac_bridge_protocol.h"
@@ -23,6 +25,7 @@
 #include "Components/ButtonSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Engine/GameInstance.h"
 #include "Engine/Texture2D.h"
@@ -426,6 +429,19 @@ void UAcUiListRow::SetRowTooltip(const FText& Text)
 	}
 }
 
+void UAcUiListRow::SetRowRichTooltip(FAcUiListRowTooltipProvider Provider)
+{
+	if (!IsTemplate())
+	{
+		UAcTooltipWidget::ApplyRich(this, Provider.IsBound()
+			? FAcUiRichTooltipProvider::CreateLambda([Bound = MoveTemp(Provider)]()
+			{
+				return Bound.Execute();
+			})
+			: FAcUiRichTooltipProvider());
+	}
+}
+
 UAcUiListRow* UAcUiListRow::MakeHeader(UWidgetTree& Tree, FName Name, const TArray<FAcUiListColumn>& InColumns,
 	const TArray<FText>& Labels)
 {
@@ -436,6 +452,13 @@ UAcUiListRow* UAcUiListRow::MakeHeader(UWidgetTree& Tree, FName Name, const TArr
 	Header->SetColumns(InColumns);
 	Header->SetCells(Labels);
 	return Header;
+}
+
+void UAcUiListRow::FollowScrollBarRoom(UScrollBox& ScrollBox, bool bOnlyInListBox)
+{
+	ensure(bHeader);
+	ScrollBarRoomSource = &ScrollBox;
+	bScrollBarRoomOnlyInListBox = bOnlyInListBox;
 }
 
 float UAcUiListRow::FixedColumnWidth(const FAcUiListColumn& Column, float TextScale)
@@ -693,12 +716,25 @@ void UAcUiListRow::BuildCells()
 			[
 				SNew(SImage).Image(&HeaderRuleBrush)
 			];
+		// #8689 (F04): the labels and the rule step in by the room the list's bar takes this frame (FollowScrollBarRoom).
+		const TWeakObjectPtr<UAcUiListRow> WeakThis(this);
 		MyButton->SetContent(
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[Row]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, AcUiKitMetrics::ListHeaderRuleGap, 0.0f, 0.0f))
+			SNew(SBox)
+			.Padding(TAttribute<FMargin>::CreateLambda([WeakThis]()
+				{
+					const UAcUiListRow* Self = WeakThis.Get();
+					const UScrollBox* Source = Self ? Self->ScrollBarRoomSource.Get() : nullptr;
+					const bool bFollows = Source &&
+						(!Self->bScrollBarRoomOnlyInListBox || AcUiSkinScrollBar::HasListBoxFrame(*Source));
+					return FMargin(0.0f, 0.0f, bFollows ? AcUiTextWrap::ScrollBarRoomNow(*Source) : 0.0f, 0.0f);
+				}))
 			[
-				HeaderRule.ToSharedRef()
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()[Row]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, AcUiKitMetrics::ListHeaderRuleGap, 0.0f, 0.0f))
+				[
+					HeaderRule.ToSharedRef()
+				]
 			]);
 	}
 	else if (bStack)

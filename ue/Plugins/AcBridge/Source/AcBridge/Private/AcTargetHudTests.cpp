@@ -685,7 +685,7 @@ bool FAcTargetHudSpellsAtAGlanceTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("no and-more note"), AtEnd.ToText().ToString().Contains(TEXT("more")));
 	TestTrue(TEXT("the enchantment on it, then the armor table, after the spells"),
 		LastSpell < Enchantments && Enchantments < ArmorSection);
-	const int32 DescriptionsSection = IndexOf(AtEnd, TEXT("Spell descriptions"));
+	const int32 DescriptionsSection = IndexOf(AtEnd, TEXT("Spell Descriptions"));
 	TestTrue(TEXT("the descriptions after everything else, the item's own"),
 		DescriptionsSection > IndexOf(AtEnd, TEXT("Once worn by a warrior.")));
 	const int32 FirstDescribed = IndexOf(AtEnd, TEXT("Bane 0 protects."));
@@ -699,13 +699,13 @@ bool FAcTargetHudSpellsAtAGlanceTest::RunTest(const FString& Parameters)
 	const int32 UnderSpell = IndexOf(Under, TEXT("Bane 3"));
 	TestTrue(TEXT("a description right under its spell"), UnderSpell != INDEX_NONE &&
 		Under.Lines.IsValidIndex(UnderSpell + 1) && Under.Lines[UnderSpell + 1].Text.ToString() == TEXT("Bane 3 protects."));
-	TestEqual(TEXT("no separate group"), IndexOf(Under, TEXT("Spell descriptions")), INDEX_NONE);
+	TestEqual(TEXT("no separate group"), IndexOf(Under, TEXT("Spell Descriptions")), INDEX_NONE);
 	TestTrue(TEXT("the spells still before the armor table"), IndexOf(Under, TEXT("Spells")) < IndexOf(Under, TEXT("Armor")));
 
 	// Off: the list alone.
 	const FString Off = BuildWith(EAcExamineSpellDescriptions::Off).ToText().ToString();
 	TestFalse(TEXT("no descriptions"), Off.Contains(TEXT("protects.")) || Off.Contains(TEXT("Improves armor.")));
-	TestFalse(TEXT("no separate group"), Off.Contains(TEXT("Spell descriptions")));
+	TestFalse(TEXT("no separate group"), Off.Contains(TEXT("Spell Descriptions")));
 	TestTrue(TEXT("every spell still named"), Off.Contains(TEXT("Bane 9")));
 	return true;
 }

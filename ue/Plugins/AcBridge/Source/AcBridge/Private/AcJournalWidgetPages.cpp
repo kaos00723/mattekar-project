@@ -8,6 +8,7 @@
 #include "AcJournalPageStore.h"
 #include "AcJournalWidgetParts.h"
 #include "AcTextStyle.h"
+#include "AcUiCoordinateText.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitMetrics.h"
@@ -78,8 +79,9 @@ static FText JournalCoordinatesText(double EastWest, double NorthSouth)
 {
 	const TCHAR* NorthSouthSuffix = NorthSouth < 0.0 ? TEXT("S") : NorthSouth > 0.0 ? TEXT("N") : TEXT("");
 	const TCHAR* EastWestSuffix = EastWest < 0.0 ? TEXT("W") : EastWest > 0.0 ? TEXT("E") : TEXT("");
-	return FText::AsCultureInvariant(FString::Printf(TEXT("%.1f%s, %.1f%s"), FMath::Abs(NorthSouth),
-		NorthSouthSuffix, FMath::Abs(EastWest), EastWestSuffix));
+	const int32 Decimals = AcUiCoordinateText::Decimals();
+	return FText::AsCultureInvariant(FString::Printf(TEXT("%.*f%s, %.*f%s"), Decimals, FMath::Abs(NorthSouth),
+		NorthSouthSuffix, Decimals, FMath::Abs(EastWest), EastWestSuffix));
 }
 
 UWidget* UAcJournalWidget::BuildJournalPage()
@@ -205,7 +207,7 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 	{
 		NavigationSlot->SetPadding(FMargin(0.0f, ControlGap - ButtonGap, 0.0f, 0.0f));
 	}
-	NewPageButton = MakeButton(Tree, TEXT("JournalNewPage"), NSLOCTEXT("MattekarJournal", "NewPage", "New page"));
+	NewPageButton = MakeButton(Tree, TEXT("JournalNewPage"), NSLOCTEXT("MattekarJournal", "NewPage", "New Page"));
 	NewPageButton->OnClicked.AddUniqueDynamic(this, &UAcJournalWidget::HandleNewPage);
 	AddButton(*NavigationRow, *NewPageButton);
 	if (UHorizontalBoxSlot* SpaceSlot = NavigationRow->AddChildToHorizontalBox(
@@ -214,16 +216,16 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 		SpaceSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
 	FirstPageButton = MakeGlyphButton(Tree, TEXT("JournalFirstPage"), TEXT("<<"),
-		NSLOCTEXT("MattekarJournal", "FirstPage", "First page"));
+		NSLOCTEXT("MattekarJournal", "FirstPage", "First Page"));
 	FirstPageButton->SetSkinFamily(TEXT("page_arrow_left"), true, 2);
 	PreviousPageButton = MakeGlyphButton(Tree, TEXT("JournalPreviousPage"), TEXT("<"),
-		NSLOCTEXT("MattekarJournal", "PreviousPage", "Previous page"));
+		NSLOCTEXT("MattekarJournal", "PreviousPage", "Previous Page"));
 	PreviousPageButton->SetSkinFamily(TEXT("page_arrow_left"), true);
 	NextPageButton = MakeGlyphButton(Tree, TEXT("JournalNextPage"), TEXT(">"),
-		NSLOCTEXT("MattekarJournal", "NextPage", "Next page"));
+		NSLOCTEXT("MattekarJournal", "NextPage", "Next Page"));
 	NextPageButton->SetSkinFamily(TEXT("page_arrow_right"), true);
 	LastPageButton = MakeGlyphButton(Tree, TEXT("JournalLastPage"), TEXT(">>"),
-		NSLOCTEXT("MattekarJournal", "LastPage", "Last page"));
+		NSLOCTEXT("MattekarJournal", "LastPage", "Last Page"));
 	LastPageButton->SetSkinFamily(TEXT("page_arrow_right"), true, 2);
 	AddButton(*NavigationRow, *FirstPageButton);
 	AddButton(*NavigationRow, *PreviousPageButton);
@@ -256,7 +258,7 @@ UWidget* UAcJournalWidget::BuildPagesPage()
 		SearchSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, ControlGap));
 	}
 	SearchEdit = MakeJournalField(Tree, TEXT("JournalSearch"), EAcUiTextFieldRole::Search);
-	SearchEdit->SetPlaceholder(NSLOCTEXT("MattekarJournal", "SearchHint", "Search pages"));
+	SearchEdit->SetPlaceholder(NSLOCTEXT("MattekarJournal", "SearchHint", "Search Pages"));
 	SearchEdit->OnTextChanged.AddUniqueDynamic(this, &UAcJournalWidget::HandleSearchChanged);
 	if (UHorizontalBoxSlot* EditSlot = SearchRow->AddChildToHorizontalBox(SearchEdit))
 	{
@@ -282,6 +284,8 @@ UWidget* UAcJournalWidget::BuildPagesPage()
 	}
 	PageRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("JournalPageRows"));
 	PageRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	// #8689 (F04): under ACUI the list gives up its bar's room while nothing scrolls; the header follows the bar.
+	Header->FollowScrollBarRoom(*PageRows, true);
 	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(PageRows))
 	{
 		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
@@ -302,7 +306,7 @@ UWidget* UAcJournalWidget::BuildPagesPage()
 	DeletePrompt->OnPayloadConfirmed().AddUObject(this, &UAcJournalWidget::HandlePromptConfirmed);
 	UHorizontalBox* DeleteRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 		TEXT("JournalDeleteRow"));
-	DeleteButton = MakeButton(Tree, TEXT("JournalDeletePage"), NSLOCTEXT("MattekarJournal", "DeletePage", "Delete page"),
+	DeleteButton = MakeButton(Tree, TEXT("JournalDeletePage"), NSLOCTEXT("MattekarJournal", "DeletePage", "Delete Page"),
 		EAcUiButtonRole::Destructive);
 	DeleteButton->OnClicked.AddUniqueDynamic(this, &UAcJournalWidget::HandleDeletePage);
 	DeleteRow->AddChildToHorizontalBox(DeleteButton);
@@ -500,6 +504,23 @@ void UAcJournalWidget::HandleSearchChanged(const FText&)
 	RebuildPageList();
 }
 
+void UAcJournalWidget::ApplyPageLocation()
+{
+	if (Model == nullptr || LocationText == nullptr)
+	{
+		return;
+	}
+	const TArray<FAcJournalPageValue>& Pages = Model->GetPageValues();
+	const int32 Current = Model->GetCurrentPageNumber();
+	if (!Pages.IsValidIndex(Current - 1))
+	{
+		return;
+	}
+	const FAcJournalPageValue& Page = Pages[Current - 1];
+	LocationText->SetText(Page.bLocationSet ? JournalCoordinatesText(Page.EastWest, Page.NorthSouth)
+		: NSLOCTEXT("MattekarJournal", "NoLocation", "None"));
+}
+
 void UAcJournalWidget::ApplyJournalPage()
 {
 	// #2475: what the page shows changed; its next paint lays it out.
@@ -523,8 +544,7 @@ void UAcJournalWidget::ApplyJournalPage()
 	DaysStepper->SetValue(Page.Days);
 	HoursStepper->SetValue(Page.Hours);
 	MinutesStepper->SetValue(Page.Minutes);
-	LocationText->SetText(Page.bLocationSet ? JournalCoordinatesText(Page.EastWest, Page.NorthSouth)
-		: NSLOCTEXT("MattekarJournal", "NoLocation", "None"));
+	ApplyPageLocation();
 	PageNumberText->SetText(FText::Format(NSLOCTEXT("MattekarJournal", "PageOf", "Page {0} of {1}"),
 		Current, Pages.Num()));
 	// The arrows that would page past either end are off there.
@@ -652,7 +672,7 @@ void UAcJournalWidget::RebuildPageList()
 			PageState->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarJournal", "NoMatchingPages",
 				"No matching pages"), NSLOCTEXT("MattekarJournal", "NoMatchingPagesDetail",
 				"No page's title, label or notes matches this search."));
-			PageState->SetAction(NSLOCTEXT("MattekarJournal", "ClearSearchAction", "Clear search"), FAcUiPayload());
+			PageState->SetAction(NSLOCTEXT("MattekarJournal", "ClearSearchAction", "Clear Search"), FAcUiPayload());
 		}
 		PageState->SetVisibility(bNoMatch ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}

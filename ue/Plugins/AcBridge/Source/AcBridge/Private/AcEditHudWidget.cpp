@@ -151,7 +151,7 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 			RowSlot->SetHorizontalAlignment(HAlign_Center);
 		}
 		DoneButton = MakeButton(TEXT("EditHudDone"), LOCTEXT("Done", "Done"),
-			LOCTEXT("DoneTooltip", "Save the HUD layout"), GAcEditHudDone);
+			LOCTEXT("DoneTooltip", "Save the HUD Layout"), GAcEditHudDone);
 		ResetButton = MakeButton(TEXT("EditHudReset"), LOCTEXT("Reset", "Reset"),
 			LOCTEXT("ResetTooltip", "Put every HUD element back in its default place"), GAcEditHudReset);
 		CancelButton = MakeButton(TEXT("EditHudCancel"), LOCTEXT("Cancel", "Cancel"),
@@ -159,7 +159,7 @@ TSharedRef<SWidget> UAcEditHudWidget::RebuildWidget()
 		// #2316 (review 23: "reset and cancel could use a confirm step since it can be destructive"): Reset and
 		// Cancel ask in place, at the button, as Settings' layout actions do (#2317).
 		ResetPrompt = MakePrompt(TEXT("EditHudResetPrompt"), *ResetButton, LOCTEXT("KeepLayout", "Keep"));
-		CancelPrompt = MakePrompt(TEXT("EditHudCancelPrompt"), *CancelButton, LOCTEXT("KeepEditing", "Keep editing"));
+		CancelPrompt = MakePrompt(TEXT("EditHudCancelPrompt"), *CancelButton, LOCTEXT("KeepEditing", "Keep Editing"));
 		int32 Index = 0;
 		for (UWidget* Control : {static_cast<UWidget*>(DoneButton.Get()), static_cast<UWidget*>(ResetPrompt.Get()),
 			static_cast<UWidget*>(CancelPrompt.Get())})
@@ -356,8 +356,8 @@ void UAcEditHudWidget::ShowElementMenuState(const FAcEditHudElementMenuState& St
 		Stepper->SetStepsAvailable(Option.bHasPrevious, Option.bHasNext);
 		Stepper->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	}
-	ElementResetButton->SetLabel(State.bResetsToAccount ? LOCTEXT("ResetToAccount", "Reset to account default")
-		: LOCTEXT("ResetToGame", "Reset to game default"));
+	ElementResetButton->SetLabel(State.bResetsToAccount ? LOCTEXT("ResetToAccount", "Reset to Account Default")
+		: LOCTEXT("ResetToGame", "Reset to Game Default"));
 	ElementResetButton->SetIsEnabled(State.bCanReset);
 	ElementResetButton->SetToolTipText(State.bCanReset
 		? (State.bResetsToAccount ? LOCTEXT("ResetToAccountTooltip", "Use this account's default place and look for it")

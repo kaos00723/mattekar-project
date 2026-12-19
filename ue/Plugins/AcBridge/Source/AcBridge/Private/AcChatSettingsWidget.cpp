@@ -363,7 +363,7 @@ UWidget* UAcChatSettingsWidget::BuildCombatOptions()
 {
 	UVerticalBox* Options = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ChatSettingsCombatOptions"));
 	UTextBlock* Heading = AcTextStyle::MakeText(WidgetTree, TEXT("ChatSettingsCombatHeading"),
-		LOCTEXT("CombatHeading", "Combat messages"), AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
+		LOCTEXT("CombatHeading", "Combat Messages"), AcTextStyle::EAcTextRole::Caption, AcTextStyle::EAcTextSurface::Hud);
 	AcTextStyle::RegisterTextColor(Heading, AcTextStyle::EAcPaletteRole::TextMuted);
 	if (UVerticalBoxSlot* HeadingSlot = Options->AddChildToVerticalBox(Heading))
 	{
@@ -382,9 +382,9 @@ UWidget* UAcChatSettingsWidget::BuildCombatOptions()
 		}
 		return Check;
 	};
-	HideZeroDamageCheck = AddOption(TEXT("ChatSettingsHideZeroDamage"), LOCTEXT("HideZeroDamage", "Hide hits on you for 0 damage"),
+	HideZeroDamageCheck = AddOption(TEXT("ChatSettingsHideZeroDamage"), LOCTEXT("HideZeroDamage", "Hide Hits on You for 0 Damage"),
 		LOCTEXT("HideZeroDamageTip", "Chat leaves out attacks on you that land but do no damage."));
-	HideEvadesCheck = AddOption(TEXT("ChatSettingsHideEvades"), LOCTEXT("HideEvades", "Hide attacks you evade"),
+	HideEvadesCheck = AddOption(TEXT("ChatSettingsHideEvades"), LOCTEXT("HideEvades", "Hide Attacks You Evade"),
 		LOCTEXT("HideEvadesTip", "Chat leaves out attacks on you that you evade, and spells you resist."));
 	return Options;
 }
@@ -407,7 +407,7 @@ UWidget* UAcChatSettingsWidget::BuildFooter()
 	}
 	ResetAllButton = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("ChatSettingsResetAll"));
 	ResetAllButton->SetRole(EAcUiButtonRole::Secondary);
-	ResetAllButton->SetLabel(LOCTEXT("ResetAll", "Reset all"));
+	ResetAllButton->SetLabel(LOCTEXT("ResetAll", "Reset All"));
 	ResetAllButton->OnPayloadClicked().AddUObject(this, &UAcChatSettingsWidget::HandleResetAllClicked);
 	if (UHorizontalBoxSlot* ResetAllSlot = Actions->AddChildToHorizontalBox(ResetAllButton))
 	{
@@ -572,7 +572,7 @@ void UAcChatSettingsWidget::HandleResetAllClicked(UAcUiButton& Button, const FAc
 	(void)Button;
 	(void)Payload;
 	ResetPrompt->Ask(LOCTEXT("ResetAllQuestion", "Use the default color for every message type?"),
-		LOCTEXT("ResetAllConfirm", "Reset all"), EAcUiButtonRole::Destructive);
+		LOCTEXT("ResetAllConfirm", "Reset All"), EAcUiButtonRole::Destructive);
 }
 
 void UAcChatSettingsWidget::HandleResetAllConfirmed(UAcUiConfirmation& Prompt, const FAcUiPayload& Payload)

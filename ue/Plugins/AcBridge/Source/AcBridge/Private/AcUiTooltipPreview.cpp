@@ -15,6 +15,7 @@
 #include "Dom/JsonValue.h"
 #include "Engine/Engine.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Engine/UserInterfaceSettings.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
 #include "ImageCore.h"
@@ -28,19 +29,37 @@
 
 namespace
 {
-	/** Paint Widget once offscreen at Size and read the frame back (one colour per pixel, row major). */
-	bool RenderUiTooltipPixels(const TSharedRef<SWidget>& Widget, const FIntPoint& Size, TArray<FColor>& OutPixels)
+	/** Paint Widget once offscreen at RenderSize using RenderScale and read the frame back (row major). */
+	bool RenderUiTooltipPixels(const TSharedRef<SWidget>& Widget, const FIntPoint& RenderSize, float RenderScale,
+		TArray<FColor>& OutPixels)
 	{
 		// Linear rendering into an sRGB target reads back the bytes the screen would show.
 		FWidgetRenderer* Renderer = new FWidgetRenderer(false);
-		UTextureRenderTarget2D* Target = Renderer->DrawWidget(Widget, FVector2D(Size));
+		UTextureRenderTarget2D* Target = nullptr;
+		const bool bScaled = !FMath::IsNearlyEqual(RenderScale, 1.0f, 0.001f);
+		if (bScaled)
+		{
+			Target = FWidgetRenderer::CreateTargetFor(FVector2D(RenderSize), TF_Bilinear, false);
+			if (Target != nullptr)
+			{
+				Renderer->DrawWidget(Target, Widget, RenderScale, FVector2D(RenderSize), 0.0f);
+			}
+		}
+		else
+		{
+			Target = Renderer->DrawWidget(Widget, FVector2D(RenderSize));
+		}
 		FlushRenderingCommands();
 		bool bRead = false;
 		if (Target != nullptr)
 		{
 			if (FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource())
 			{
-				bRead = Resource->ReadPixels(OutPixels) && OutPixels.Num() == Size.X * Size.Y;
+				bRead = Resource->ReadPixels(OutPixels) && OutPixels.Num() == RenderSize.X * RenderSize.Y;
+			}
+			if (bScaled)
+			{
+				Target->ReleaseResource();
 			}
 		}
 		BeginCleanup(Renderer);
@@ -50,7 +69,9 @@ namespace
 	/** Save the preview, opaque over black, as panels/tooltip/<Panel>_<Widget>.png; the path, or empty. */
 	FString WriteUiTooltipPng(FName PanelId, const FString& WidgetName, const AcUiTooltipPreview::FPreview& Preview)
 	{
-		if (Preview.Pixels.Num() != Preview.SizePx.X * Preview.SizePx.Y || Preview.Pixels.IsEmpty())
+		const FIntPoint ImageSize = Preview.RenderSizePx.X > 0 && Preview.RenderSizePx.Y > 0
+			? Preview.RenderSizePx : Preview.SizePx;
+		if (Preview.Pixels.Num() != ImageSize.X * ImageSize.Y || Preview.Pixels.IsEmpty())
 		{
 			return FString();
 		}
@@ -64,7 +85,7 @@ namespace
 		{
 			Pixel.A = 255;
 		}
-		const FImageView View(Opaque.GetData(), Preview.SizePx.X, Preview.SizePx.Y);
+		const FImageView View(Opaque.GetData(), ImageSize.X, ImageSize.Y);
 		return IFileManager::Get().MakeDirectory(*Dir, /*Tree*/ true) && FImageUtils::SaveImageByExtension(*File, View)
 			? File : FString();
 	}
@@ -106,7 +127,22 @@ const TCHAR* AcUiTooltipPreview::Render(const UWidget& Widget, FPreview& OutPrev
 	{
 		return TEXT("no_tooltip");
 	}
-	RenderUiTooltipPixels(Tooltip.ToSharedRef(), OutPreview.SizePx, OutPreview.Pixels);
+	float RenderScale = 1.0f;
+	if (!UAcTooltipWidget::GetViewportOverride().IsSet())
+	{
+		if (const UUserInterfaceSettings* UiSettings = GetDefault<UUserInterfaceSettings>())
+		{
+			if (UiSettings->ApplicationScale > 0.1f)
+			{
+				RenderScale = UiSettings->ApplicationScale;
+			}
+		}
+	}
+	OutPreview.RenderScale = RenderScale;
+	OutPreview.RenderSizePx = FMath::IsNearlyEqual(RenderScale, 1.0f, 0.001f)
+		? OutPreview.SizePx
+		: FIntPoint(FMath::CeilToInt(Size.X * RenderScale), FMath::CeilToInt(Size.Y * RenderScale));
+	RenderUiTooltipPixels(Tooltip.ToSharedRef(), OutPreview.RenderSizePx, RenderScale, OutPreview.Pixels);
 	// The paint laid the tooltip out, so its text is walked where it was drawn.
 	AcUiTextCheck::CollectSlateRuns(*Tooltip, FVector2D::ZeroVector, OutPreview.Runs, OutPreview.bTruncated);
 	if (OutPreview.Text.IsEmpty())
@@ -195,6 +231,11 @@ bool AcUiTooltipPreview::Execute(UWorld& World, FName PanelId, const FJsonObject
 	SizePx.Add(MakeShared<FJsonValueNumber>(Preview.SizePx.X));
 	SizePx.Add(MakeShared<FJsonValueNumber>(Preview.SizePx.Y));
 	Json->SetArrayField(TEXT("size_px"), SizePx);
+	TArray<TSharedPtr<FJsonValue>> RenderSizePx;
+	RenderSizePx.Add(MakeShared<FJsonValueNumber>(Preview.RenderSizePx.X));
+	RenderSizePx.Add(MakeShared<FJsonValueNumber>(Preview.RenderSizePx.Y));
+	Json->SetArrayField(TEXT("render_size_px"), RenderSizePx);
+	Json->SetNumberField(TEXT("render_scale"), Preview.RenderScale);
 	TArray<TSharedPtr<FJsonValue>> ViewportUnits;
 	ViewportUnits.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(Screen.X)));
 	ViewportUnits.Add(MakeShared<FJsonValueNumber>(FMath::RoundToDouble(Screen.Y)));

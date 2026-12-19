@@ -4,6 +4,7 @@
 #include "AcTerrainGroundCoverage.h"
 #include "AcTownWearArtifact.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -34,8 +35,8 @@ uint8 UAcSeasonDrifts::LeafSourceMask(const UAcWorldStreamer& Streamer, FIntPoin
 	uint8 Mask = 0;
 	for (uint32 Block : LeafSourceBlocks(Key))
 	{
-		Mask = (Mask << 2) | (Streamer.SceneActors.Contains(Block) ? 1 : 0) |
-			(Streamer.SceneryActors.Contains(Block) ? 2 : 0);
+		Mask = (Mask << 2) | (Streamer.State().SceneActors.Contains(Block) ? 1 : 0) |
+			(Streamer.State().SceneryActors.Contains(Block) ? 2 : 0);
 	}
 	return Mask;
 }
@@ -68,7 +69,7 @@ void UAcWorldStreamer::VisitSeasonCrowns(uint32 Word, const FBox& Search, bool b
 		}
 		Visit(Trees, Transform, Index);
 	};
-	if (const TArray<TWeakObjectPtr<AActor>>* Actors = SceneActors.Find(Word))
+	if (const TArray<TWeakObjectPtr<AActor>>* Actors = State().SceneActors.Find(Word))
 	{
 		for (const TWeakObjectPtr<AActor>& Weak : *Actors)
 		{
@@ -80,7 +81,7 @@ void UAcWorldStreamer::VisitSeasonCrowns(uint32 Word, const FBox& Search, bool b
 			}
 		}
 	}
-	if (AActor* Scenery = SceneryActors.FindRef(Word).Get())
+	if (AActor* Scenery = State().SceneryActors.FindRef(Word).Get())
 	{
 		Scenery->ForEachComponent<UInstancedStaticMeshComponent>(false,
 			[&](UInstancedStaticMeshComponent* Trees)

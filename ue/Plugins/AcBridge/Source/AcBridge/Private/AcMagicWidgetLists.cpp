@@ -5,13 +5,16 @@
 
 #include "AcMagicComponentView.h"
 
+#include "AcHoverCardBuilder.h"
 #include "AcMagicDomain.h"
 #include "AcMagicEffectOrder.h"
 #include "AcMagicModel.h"
 #include "AcMagicWidgetParts.h"
 #include "AcActionBarSpellDrop.h"
 #include "AcSpellDragOperation.h"
+#include "AcTooltipWidget.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiItemSlot.h"
@@ -383,9 +386,33 @@ void UAcMagicWidget::RebuildSpellRows()
 		Payload.Id = Spell.SpellId;
 		Row->SetPayload(Payload);
 		Row->SetSelected(Spell.SpellId == SelectedSpellId);
-		Row->SetRowTooltip(MagicRowTooltip(Spell.Name, Spell.Description));
+		if (AcUiTheme::UsesHoverCardLayout())
+		{
+			const int64 BoundSpellId = Spell.SpellId;
+			const TWeakObjectPtr<UAcMagicWidget> WeakThis(this);
+			Row->SetRowRichTooltip(FAcUiListRowTooltipProvider::CreateLambda([WeakThis, BoundSpellId]()
+			{
+				const UAcMagicWidget* Self = WeakThis.Get();
+				const FAcMagicSpellValue* LiveSpell = Self != nullptr && Self->Model != nullptr
+					? Self->Model->FindSpell(BoundSpellId) : nullptr;
+				if (LiveSpell == nullptr)
+				{
+					return FAcUiRichTooltipContent();
+				}
+				const FAcUiItemArt Art = Self->Domain != nullptr
+					? Self->Domain->SpellArt(LiveSpell->IconId, LiveSpell->ScarabLevel, LiveSpell->Bitfield)
+					: FAcUiItemArt();
+				return AcHoverCardBuilder::BuildSpellCard(*LiveSpell, Art, FText::GetEmpty(),
+					UAcTooltipWidget::GetRichTooltipRoom(*Self));
+			}));
+		}
+		else
+		{
+			Row->SetRowTooltip(MagicRowTooltip(Spell.Name, Spell.Description));
+		}
 		Row->SetVisibility(ESlateVisibility::Visible);
 	}
+	bUsingHoverCardTooltips = AcUiTheme::UsesHoverCardLayout();
 	for (int32 SlotIndex = Last - First; SlotIndex < SpellRowPool.Num(); ++SlotIndex)
 	{
 		SpellRowPool[SlotIndex]->SetSelected(false);
@@ -416,7 +443,7 @@ void UAcMagicWidget::RebuildSpellRows()
 				"No learned spell matches this search and these filters."));
 			FAcUiPayload Clear;
 			Clear.Key = GAcMagicClearFiltersKey;
-			SpellState->SetAction(NSLOCTEXT("MattekarMagic", "ClearFilters", "Clear search and filters"), Clear);
+			SpellState->SetAction(NSLOCTEXT("MattekarMagic", "ClearFilters", "Clear Search and Filters"), Clear);
 		}
 		ShowMagicPart(SpellState, !bRows);
 	}
@@ -487,9 +514,51 @@ void UAcMagicWidget::RebuildEffectRows()
 		Payload.Id = Effect.RawEnchantmentId;
 		Row->SetPayload(Payload);
 		Row->SetSelected(Effect.RawEnchantmentId == SelectedEffectId);
-		Row->SetRowTooltip(MagicRowTooltip(Effect.Name, Effect.Description));
+		if (AcUiTheme::UsesHoverCardLayout())
+		{
+			const int64 BoundEffectId = Effect.RawEnchantmentId;
+			const TWeakObjectPtr<UAcMagicWidget> WeakThis(this);
+			Row->SetRowRichTooltip(FAcUiListRowTooltipProvider::CreateLambda([WeakThis, BoundEffectId]()
+			{
+				const UAcMagicWidget* Self = WeakThis.Get();
+				if (Self == nullptr || Self->Model == nullptr)
+				{
+					return FAcUiRichTooltipContent();
+				}
+				const FAcMagicEffectValue* LiveEffect = Self->Model->GetEffectValues().FindByPredicate(
+					[BoundEffectId](const FAcMagicEffectValue& Candidate)
+					{
+						return Candidate.RawEnchantmentId == BoundEffectId;
+					});
+				if (LiveEffect == nullptr)
+				{
+					return FAcUiRichTooltipContent();
+				}
+				const FAcMagicSpellValue* Definition = Self->Model->FindSpell(LiveEffect->SpellId);
+				const FAcUiItemArt Art = Self->Domain != nullptr
+					? Self->Domain->SpellArt(LiveEffect->IconId, LiveEffect->ScarabLevel, LiveEffect->Bitfield)
+					: FAcUiItemArt();
+				FText RemainingNote;
+				if (Self->Model->ShouldDisplayEffectDurations() && LiveEffect->Lifetime == EAcMagicEffectLifetime::Timed)
+				{
+					const float Remaining = LiveEffect->RemainingSeconds - MagicElapsedSince(Self->Model);
+					if (Remaining > 0.0f)
+					{
+						RemainingNote = FText::Format(NSLOCTEXT("MattekarMagic", "EffectRemainingNote", "Remaining: {0}"),
+							AcMagicWidgetParts::DurationText(Remaining));
+					}
+				}
+				return AcHoverCardBuilder::BuildEffectCard(*LiveEffect, Definition, Art, RemainingNote,
+					UAcTooltipWidget::GetRichTooltipRoom(*Self));
+			}));
+		}
+		else
+		{
+			Row->SetRowTooltip(MagicRowTooltip(Effect.Name, Effect.Description));
+		}
 		Row->SetVisibility(ESlateVisibility::Visible);
 	}
+	bUsingHoverCardTooltips = AcUiTheme::UsesHoverCardLayout();
 	// A selection whose effect ended is cleared; one the filter hides stays.
 	if (!bSelectionActive)
 	{
@@ -533,7 +602,7 @@ void UAcMagicWidget::RebuildEffectRows()
 				NSLOCTEXT("MattekarMagic", "NoFilteredDetail", "None of your active effects are of this kind."));
 			FAcUiPayload ShowAll;
 			ShowAll.Key = GAcMagicShowAllEffectsKey;
-			EffectState->SetAction(NSLOCTEXT("MattekarMagic", "ShowAllEffects", "Show all effects"), ShowAll);
+			EffectState->SetAction(NSLOCTEXT("MattekarMagic", "ShowAllEffects", "Show All Effects"), ShowAll);
 		}
 		ShowMagicPart(EffectState, !bRows);
 	}

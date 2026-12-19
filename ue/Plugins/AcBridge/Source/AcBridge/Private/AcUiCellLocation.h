@@ -3,6 +3,8 @@
 // Map coordinates as the retail client shows them, shared by the Journal (a contract's contacts)
 // and the character sheet (a property's location).
 
+#include "AcUiCoordinateText.h"
+
 #include "Containers/UnrealString.h"
 #include "Math/UnrealMathUtility.h"
 #include "ac_journal_policy.h"
@@ -10,7 +12,7 @@
 namespace AcUiCellLocation
 {
 	/**
-	 * "12.3N, 45.6E" for an outdoor cell (retail LandDefs::gid_to_lcoord and the Contracts
+	 * "12.3N, 45.6E" (two decimals under ACUI) for an outdoor cell (retail LandDefs::gid_to_lcoord and the Contracts
 	 * display), "Indoors" for an interior one, and empty for none.
 	 */
 	inline FString Format(uint32 CellId)
@@ -27,8 +29,9 @@ namespace AcUiCellLocation
 		}
 		const TCHAR* NorthSouthSuffix = NorthSouth < 0.0 ? TEXT("S") : NorthSouth > 0.0 ? TEXT("N") : TEXT("");
 		const TCHAR* EastWestSuffix = EastWest < 0.0 ? TEXT("W") : EastWest > 0.0 ? TEXT("E") : TEXT("");
-		return FString::Printf(TEXT("%.1f%s, %.1f%s"), FMath::Abs(NorthSouth), NorthSouthSuffix,
-			FMath::Abs(EastWest), EastWestSuffix);
+		const int32 Decimals = AcUiCoordinateText::Decimals();
+		return FString::Printf(TEXT("%.*f%s, %.*f%s"), Decimals, FMath::Abs(NorthSouth), NorthSouthSuffix,
+			Decimals, FMath::Abs(EastWest), EastWestSuffix);
 	}
 
 	/**

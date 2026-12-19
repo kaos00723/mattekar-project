@@ -60,6 +60,7 @@
 #include "AcDungeonArch.h"
 #include "AcPrefabLightSlots.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcBridgeLog.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
@@ -596,7 +597,7 @@ bool UAcWorldStreamer::EnsureTownDecorationAssets(uint32 Landblock, uint32 Model
 
 bool UAcWorldStreamer::EnsureTownDecorationSet(AcTownDecorationAssets::ESet Set, TOptional<uint32> Landblock)
 {
-	TSharedPtr<FAcTownDecorationLoad>& Load = TownDecorationLoads.FindOrAdd(static_cast<uint8>(Set));
+	TSharedPtr<FAcTownDecorationLoad>& Load = State().TownDecorationLoads.FindOrAdd(static_cast<uint8>(Set));
 	if (!Load)
 	{
 		Load = MakeShared<FAcTownDecorationLoad>();
@@ -620,14 +621,14 @@ bool UAcWorldStreamer::EnsureTownDecorationSet(AcTownDecorationAssets::ESet Set,
 
 void UAcWorldStreamer::ReleaseUnusedTownDecorationSets(double NowSeconds)
 {
-	if (NowSeconds < NextTownDecorationReleaseCheckSeconds)
+	if (NowSeconds < State().NextTownDecorationReleaseCheckSeconds)
 	{
 		return;
 	}
-	NextTownDecorationReleaseCheckSeconds = NowSeconds + TownDecorationReleaseCheckSeconds;
+	State().NextTownDecorationReleaseCheckSeconds = NowSeconds + TownDecorationReleaseCheckSeconds;
 	TSet<uint32> EnvCellLandblocks;
 	bool bEnvCellLandblocksGathered = false;
-	for (auto It = TownDecorationLoads.CreateIterator(); It; ++It)
+	for (auto It = State().TownDecorationLoads.CreateIterator(); It; ++It)
 	{
 		FAcTownDecorationLoad& Load = *It.Value();
 		if (Load.bPinned)
@@ -636,16 +637,16 @@ void UAcWorldStreamer::ReleaseUnusedTownDecorationSets(double NowSeconds)
 		}
 		if (!bEnvCellLandblocksGathered)
 		{
-			for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : EnvCellActors) { EnvCellLandblocks.Add(Pair.Key >> 16); }
-			for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : PendingEnvCellBuilds) { EnvCellLandblocks.Add(Pair.Key >> 16); }
+			for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Pair : State().EnvCellActors) { EnvCellLandblocks.Add(Pair.Key >> 16); }
+			for (const TPair<uint32, FAcPendingEnvCellBuild>& Pair : State().PendingEnvCellBuilds) { EnvCellLandblocks.Add(Pair.Key >> 16); }
 			bEnvCellLandblocksGathered = true;
 		}
 		for (auto Landblock = Load.Landblocks.CreateIterator(); Landblock; ++Landblock)
 		{
 			const uint32 Word = *Landblock;
-			const bool bResident = TerrainActors.Contains(Word) || SceneActors.Contains(Word) ||
-				PendingSceneBuilds.Contains(Word) || SceneryActors.Contains(Word) ||
-				PendingSceneryBuilds.Contains(Word) || EnvCellLandblocks.Contains(Word);
+			const bool bResident = State().TerrainActors.Contains(Word) || State().SceneActors.Contains(Word) ||
+				State().PendingSceneBuilds.Contains(Word) || State().SceneryActors.Contains(Word) ||
+				State().PendingSceneryBuilds.Contains(Word) || EnvCellLandblocks.Contains(Word);
 			if (!bResident)
 			{
 				Landblock.RemoveCurrent();
@@ -681,10 +682,10 @@ void UAcWorldStreamer::ResetTownDecorationAssets()
 	SandEntranceDressing = nullptr;
 	SandEntranceShell.Reset();
 	SandEntranceFit.Reset(); // waits out a worker still reading the shell
-	for (auto& Pair : TownDecorationLoads)
+	for (auto& Pair : State().TownDecorationLoads)
 	{
 		if (Pair.Value && Pair.Value->Handle) { Pair.Value->Handle->CancelHandle(); }
 	}
-	TownDecorationLoads.Reset();
-	NextTownDecorationReleaseCheckSeconds = 0.0;
+	State().TownDecorationLoads.Reset();
+	State().NextTownDecorationReleaseCheckSeconds = 0.0;
 }

@@ -115,7 +115,7 @@ bool FAcUiKitTextFieldPlaceholderTest::RunTest(const FString& Parameters)
 	ON_SCOPE_EXIT { AcUiPresentation::SetHighContrastOverride(PriorOverride); };
 	const TSharedRef<const FAcUiResolvedTheme> Theme = AcUiTheme::GetShared();
 	UAcUiTextField* Field = AcUiKitTextFieldTests::MakeField(TEXT("KitTestPlaceholder"), EAcUiTextFieldRole::Search,
-		TEXT("Search learned spells"));
+		TEXT("Search Learned Spells"));
 	Field->TakeWidget();
 	ON_SCOPE_EXIT { Field->ReleaseSlateResources(true); };
 	for (const bool bHighContrast : {false, true})
@@ -159,7 +159,7 @@ bool FAcUiKitTextFieldPlaceholderTest::RunTest(const FString& Parameters)
 		return Field->IsPlaceholderShown() && Drawn->GetVisibility().IsVisible();
 	};
 	TestTrue(TEXT("empty, the field shows its placeholder"), Shown());
-	TestEqual(TEXT("reading Search learned spells"), Drawn->GetText().ToString(), FString(TEXT("Search learned spells")));
+	TestEqual(TEXT("reading Search learned spells"), Drawn->GetText().ToString(), FString(TEXT("Search Learned Spells")));
 	Field->SetKeyboardFocus();
 	TestTrue(TEXT("the field takes the keyboard"), Field->HasKeyboardFocus());
 	AcUiKitTextFieldTests::FFieldHost::Type(TEXT("f"));

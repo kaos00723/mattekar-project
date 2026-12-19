@@ -50,6 +50,8 @@ struct FAcLightSlot
 	bool bCeilingQuartz = false;
 	/** The large gray chamber has distinct entrance, bank and vault lighting. */
 	bool bChamberQuartz = false;
+	/** The mineral is drawn by the dark wall itself, without a projecting cluster. */
+	bool bRecessedQuartz = false;
 	/** In Moody, blend from a local glint (0) to the full light pool (1). */
 	float MoodyQuartzSpill = 1.f;
 	/** Fixture kind only: the retail setup it places. */

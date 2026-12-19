@@ -80,7 +80,7 @@ namespace AcMapRetail
 	 * EastWest and NorthSouth (east and north positive; north is up).
 	 */
 	FIntPoint PlaceMarker(double EastWest, double NorthSouth, const FIntPoint& MarkerSize);
-	/** The coordinates line, "%.1f%s, %.1f%s": north-south then east-west, with no letter for a value of exactly 0. */
+	/** The coordinates line, "%.1f%s, %.1f%s" (two decimals under ACUI): north-south then east-west, with no letter for a value of exactly 0. */
 	FString FormatCoordinates(double EastWest, double NorthSouth);
 	/**
 	 * The date and time label, "Date: <date>\nTime: <time>", with GameTime::GetDateTimeString's strings from the region

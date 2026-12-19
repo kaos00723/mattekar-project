@@ -3,6 +3,7 @@
 // AcWaterDomainTests.cpp to keep that file under the source-hygiene ceiling.
 #include "AcWaterDomain.h"
 #include "AcWaterDomainInternal.h"
+#include "AcWaterTerrainGrid.h"
 #include "AcSeaSurfaceMesh.h"
 #include "AcWorldStreamer.h"
 #include "AcSurfaceResponseDomain.h"

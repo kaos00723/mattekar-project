@@ -529,7 +529,7 @@ bool FAcEditHudElementMenuTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("shown"), Toolbar->GetElementShownCheck()->IsChecked());
 	TestEqual(TEXT("at 100%"), Toolbar->GetElementScaleStepper()->GetChoiceText().ToString(), FString(TEXT("100%")));
 	TestEqual(TEXT("its Reset says where it goes"), Toolbar->GetElementResetButton()->GetLabel().ToString(),
-		FString(TEXT("Reset to game default")));
+		FString(TEXT("Reset to Game Default")));
 	TestFalse(TEXT("with nothing to reset yet"), Toolbar->GetElementResetButton()->GetIsEnabled());
 	Toolbar->GetElementScaleStepper()->Step(1);
 	Toolbar->GetElementScaleStepper()->Step(1);
@@ -615,7 +615,7 @@ bool FAcEditHudNameBarTest::RunTest(const FString& Parameters)
 	}
 	Window.Paint();
 	Window.Paint();
-	TestEqual(TEXT("the name bar names the element"), Name->GetText().ToString(), FString(TEXT("Jump meter")));
+	TestEqual(TEXT("the name bar names the element"), Name->GetText().ToString(), FString(TEXT("Jump Meter")));
 	TestTrue(TEXT("editing, the settings button shows"), Settings->GetParent()->IsVisible());
 	TestEqual(TEXT("the name bar shows the move cross"), static_cast<int32>(Handle->GetCursor()),
 		static_cast<int32>(EMouseCursor::CardinalCross));

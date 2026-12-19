@@ -9,8 +9,11 @@
 #include "MattekarPlayerSettings.h"
 
 #include "AcCharacterDomain.h"
+#include "AcCharacterCantrips.h"
 #include "AcHousingDomain.h"
+#include "AcMagicModel.h"
 #include "AcSocialModel.h"
+#include "AcUiInventoryModel.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitMetrics.h"
@@ -40,6 +43,9 @@
 // The window's size before the registry gives one, and the smallest a resize allows.
 static const FVector2D GAcCharacterSheetFallbackSize(820.0, 640.0);
 static const FVector2D GAcCharacterSheetFallbackMinSize(540.0, 420.0);
+// Version 3 has Information (6), Cantrips (7), Luminance (8).
+// Unversioned (<2) had Information (6), Luminance (7); version 2 had Cantrips (6), Luminance (7).
+static constexpr int32 GAcCharacterSheetLastTabVersion = 3;
 
 void UAcCharacterSheetWidget::SetCharacterDomain(UAcCharacterDomain* InDomain)
 {
@@ -121,6 +127,21 @@ void UAcCharacterSheetWidget::NativeConstruct()
 		SocialModel->OnSocialChanged.AddUniqueDynamic(
 			this, &UAcCharacterSheetWidget::HandleSocialModelChanged);
 	}
+	InventoryModel = Bridge != nullptr ? Bridge->GetInventoryModel() : nullptr;
+	if (InventoryModel != nullptr)
+	{
+		InventoryModel->OnInventoryChanged.AddUniqueDynamic(
+			this, &UAcCharacterSheetWidget::HandleInventoryModelChanged);
+		InventoryModel->OnDetailChanged.AddUniqueDynamic(
+			this, &UAcCharacterSheetWidget::HandleInventoryDetailChanged);
+	}
+	MagicModel = Bridge != nullptr ? Bridge->GetMagicModel() : nullptr;
+	if (MagicModel != nullptr)
+	{
+		MagicModel->OnMagicChanged.AddUniqueDynamic(
+			this, &UAcCharacterSheetWidget::HandleMagicModelChanged);
+	}
+	LastCantripIconResidencyGeneration = Domain != nullptr ? Domain->GetSpellIconResidencyGeneration() : 0u;
 	if (const UAcHousingDomain* Housing = FindHousingDomain())
 	{
 		bKnownOutsideAllegiance = Housing->IsKnownOutsideAllegiance();
@@ -173,14 +194,44 @@ void UAcCharacterSheetWidget::NativeDestruct()
 		SocialModel->OnSocialChanged.RemoveDynamic(
 			this, &UAcCharacterSheetWidget::HandleSocialModelChanged);
 	}
+	if (InventoryModel != nullptr)
+	{
+		InventoryModel->OnInventoryChanged.RemoveDynamic(
+			this, &UAcCharacterSheetWidget::HandleInventoryModelChanged);
+		InventoryModel->OnDetailChanged.RemoveDynamic(
+			this, &UAcCharacterSheetWidget::HandleInventoryDetailChanged);
+	}
+	if (MagicModel != nullptr)
+	{
+		MagicModel->OnMagicChanged.RemoveDynamic(
+			this, &UAcCharacterSheetWidget::HandleMagicModelChanged);
+	}
 	// The search is kept on close, not on every keystroke.
 	SavePreferences();
 	Model = nullptr;
 	TitleModel = nullptr;
 	HousingModel = nullptr;
 	SocialModel = nullptr;
+	InventoryModel = nullptr;
+	MagicModel = nullptr;
+	CachedCantripReport.Reset();
 	Domain = nullptr;
 	Super::NativeDestruct();
+}
+
+void UAcCharacterSheetWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (!bCharacterSheetOpen || ActiveTab != EAcCharacterSheetTab::Cantrips || Domain == nullptr)
+	{
+		return;
+	}
+	const uint64 IconGeneration = Domain->GetSpellIconResidencyGeneration();
+	if (IconGeneration != LastCantripIconResidencyGeneration)
+	{
+		LastCantripIconResidencyGeneration = IconGeneration;
+		RefreshCantripIcons();
+	}
 }
 
 bool UAcCharacterSheetWidget::DismissForEscape()
@@ -328,6 +379,12 @@ bool UAcCharacterSheetWidget::SelectFirstVisibleRow()
 void UAcCharacterSheetWidget::SelectRow(
 	EAcCharacterSheetRowKind Kind, int32 Id)
 {
+	if (Kind == EAcCharacterSheetRowKind::Cantrip)
+	{
+		// Cantrips rows are read-only summaries; never open the empty selection footer for them.
+		ClearSelection();
+		return;
+	}
 	SelectedKind = Kind;
 	SelectedId = Id;
 	const uint64 Selected = AcCharacterSheetPrivate::RowKey(Kind, Id);
@@ -361,9 +418,57 @@ void UAcCharacterSheetWidget::HandleTitleModelChanged()
 	ApplyModel();
 }
 
+void UAcCharacterSheetWidget::HandleInventoryModelChanged()
+{
+	MarkPageStale(EAcCharacterSheetTab::Cantrips);
+	bool bInformationChanged = false;
+	if (InventoryModel != nullptr)
+	{
+		const int32 Weight = InventoryModel->GetCurrentBurden();
+		const int32 Capacity = InventoryModel->GetMaximumBurden();
+		if (Weight != LastInformationBurdenWeight || Capacity != LastInformationBurdenCapacity)
+		{
+			MarkPageStale(EAcCharacterSheetTab::Information);
+			bInformationChanged = true;
+		}
+	}
+	if (bCharacterSheetOpen &&
+		(ActiveTab == EAcCharacterSheetTab::Cantrips ||
+			(bInformationChanged && ActiveTab == EAcCharacterSheetTab::Information)))
+	{
+		ShowActivePage();
+	}
+}
+
+void UAcCharacterSheetWidget::HandleInventoryDetailChanged(const FAcUiInventoryDetail& Detail)
+{
+	if (InventoryModel != nullptr)
+	{
+		FAcUiInventoryItem Item;
+		if (!InventoryModel->FindItem(Detail.Iid, Item) || !Item.bWielded)
+		{
+			return;
+		}
+	}
+	MarkPageStale(EAcCharacterSheetTab::Cantrips);
+	if (bCharacterSheetOpen && ActiveTab == EAcCharacterSheetTab::Cantrips)
+	{
+		ShowActivePage();
+	}
+}
+
+void UAcCharacterSheetWidget::HandleMagicModelChanged()
+{
+	MarkPageStale(EAcCharacterSheetTab::Cantrips);
+	if (bCharacterSheetOpen && ActiveTab == EAcCharacterSheetTab::Cantrips)
+	{
+		ShowActivePage();
+	}
+}
+
 void UAcCharacterSheetWidget::HandleTabSelected(int32 TabIndex)
 {
-	if (TabIndex >= 0 && TabIndex < static_cast<int32>(EAcCharacterSheetTab::Property))
+	if (TabIndex >= 0 && TabIndex <= AcCharacterSheetPrivate::TabStripIndex(AcCharacterSheetPrivate::LastCharacterSheetTab))
 	{
 		SelectTab(AcCharacterSheetPrivate::TabAtStripIndex(TabIndex));
 	}
@@ -422,9 +527,25 @@ void UAcCharacterSheetWidget::LoadPreferences()
 		*PreferencesSection, TEXT("LastTab"), StoredTab,
 		UMattekarPlayerSettings::GetUserConfigFilename()))
 	{
+		int32 StoredTabVersion = 0;
+		GConfig->GetInt(
+			*PreferencesSection, TEXT("LastTabVersion"), StoredTabVersion,
+			UMattekarPlayerSettings::GetUserConfigFilename());
+		if (StoredTabVersion < 2 && StoredTab == 7)
+		{
+			StoredTab = static_cast<int32>(EAcCharacterSheetTab::Luminance);
+		}
+		else if (StoredTabVersion == 2 && StoredTab == 6)
+		{
+			StoredTab = static_cast<int32>(EAcCharacterSheetTab::Cantrips);
+		}
+		else if (StoredTabVersion == 2 && StoredTab == 7)
+		{
+			StoredTab = static_cast<int32>(EAcCharacterSheetTab::Luminance);
+		}
 		ActiveTab = AcCharacterSheetPrivate::ShownTab(static_cast<EAcCharacterSheetTab>(
 			FMath::Clamp(StoredTab, 0,
-				static_cast<int32>(EAcCharacterSheetTab::Property))));
+				static_cast<int32>(AcCharacterSheetPrivate::LastCharacterSheetTab))));
 	}
 	GConfig->GetString(
 		*PreferencesSection, TEXT("SkillSearch"),
@@ -533,6 +654,9 @@ void UAcCharacterSheetWidget::WritePreferencesToConfig()
 	GConfig->SetInt(
 		*PreferencesSection, TEXT("LastTab"),
 		static_cast<int32>(SavedPreferences.LastTab), UMattekarPlayerSettings::GetUserConfigFilename());
+	GConfig->SetInt(
+		*PreferencesSection, TEXT("LastTabVersion"),
+		GAcCharacterSheetLastTabVersion, UMattekarPlayerSettings::GetUserConfigFilename());
 	GConfig->SetString(
 		*PreferencesSection, TEXT("SkillSearch"),
 		*SavedPreferences.SkillSearch, UMattekarPlayerSettings::GetUserConfigFilename());
@@ -598,7 +722,10 @@ TSharedRef<SWidget> UAcCharacterSheetWidget::RebuildWidget()
 			NSLOCTEXT("MattekarCharacter", "SkillsTab", "Skills"),
 			NSLOCTEXT("MattekarCharacter", "AugmentationsTab", "Augmentations"),
 			NSLOCTEXT("MattekarCharacter", "TitlesTab", "Titles"),
-			NSLOCTEXT("MattekarCharacter", "PropertyTab", "Property")});
+			NSLOCTEXT("MattekarCharacter", "PropertyTab", "Property"),
+			NSLOCTEXT("MattekarCharacter", "InformationTab", "Information"),
+			NSLOCTEXT("MattekarCharacter", "CantripsTab", "Cantrips"),
+			NSLOCTEXT("MattekarCharacter", "LuminanceTab", "Luminance")});
 		WindowChrome->GetTabStrip()->SetSelectedIndex(AcCharacterSheetPrivate::TabStripIndex(ActiveTab));
 		WindowChrome->GetTabStrip()->OnTabSelected.AddUniqueDynamic(
 			this, &UAcCharacterSheetWidget::HandleTabSelected);
@@ -613,7 +740,7 @@ TSharedRef<SWidget> UAcCharacterSheetWidget::RebuildWidget()
 		SearchBox = WidgetTree->ConstructWidget<UAcUiTextField>(
 			UAcUiTextField::StaticClass(), TEXT("CharacterSearch"));
 		SearchBox->SetRole(EAcUiTextFieldRole::Search);
-		SearchBox->SetPlaceholder(NSLOCTEXT("MattekarCharacter", "SkillSearchPlaceholder", "Search skills"));
+		SearchBox->SetPlaceholder(NSLOCTEXT("MattekarCharacter", "SkillSearchPlaceholder", "Search Skills"));
 		UAcTooltipWidget::Apply(SearchBox, NSLOCTEXT("MattekarCharacter", "SkillSearchTooltip",
 			"Filters skill names and descriptions without changing their order."));
 		SearchBox->OnTextChanged.AddUniqueDynamic(
@@ -623,6 +750,8 @@ TSharedRef<SWidget> UAcCharacterSheetWidget::RebuildWidget()
 		{
 			SearchSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
 		}
+
+		BuildLuminanceBar(Root);
 
 		ContentScroll = WidgetTree->ConstructWidget<UScrollBox>(
 			UScrollBox::StaticClass(), TEXT("CharacterSheetScroll"));
@@ -641,7 +770,7 @@ TSharedRef<SWidget> UAcCharacterSheetWidget::RebuildWidget()
 		// #2418: a page per tab, built when it first shows and kept; ShowActivePage shows the active one.
 		Pages.Reset();
 		PageStates.Reset();
-		for (int32 Tab = 0; Tab <= static_cast<int32>(EAcCharacterSheetTab::Property); ++Tab)
+		for (int32 Tab = 0; Tab <= static_cast<int32>(AcCharacterSheetPrivate::LastCharacterSheetTab); ++Tab)
 		{
 			UVerticalBox* Page = WidgetTree->ConstructWidget<UVerticalBox>(
 				UVerticalBox::StaticClass(), FName(*FString::Printf(TEXT("CharacterPage%d"), Tab)));
@@ -785,7 +914,7 @@ void UAcCharacterSheetWidget::BuildFooter(UVerticalBox* Root)
 		TrainSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	SetTitleButton = AddAction(TEXT("CharacterSetTitle"),
-		NSLOCTEXT("MattekarCharacter", "SetTitle", "Set as title"), EAcUiButtonRole::Secondary);
+		NSLOCTEXT("MattekarCharacter", "SetTitle", "Set as Title"), EAcUiButtonRole::Secondary);
 	Raise1Button->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleRaise1Clicked);
 	Raise10Button->OnClicked.AddUniqueDynamic(

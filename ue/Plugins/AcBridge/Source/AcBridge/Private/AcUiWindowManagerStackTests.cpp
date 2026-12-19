@@ -3,6 +3,7 @@
 #include "AcCharacterSheet.h"
 #include "AcChatDomain.h"
 #include "AcCraftingDomain.h"
+#include "AcFindTargetDomain.h"
 #include "AcHousingDomain.h"
 #include "AcInventoryDomain.h"
 #include "AcJournalDomain.h"
@@ -403,6 +404,7 @@ bool FAcUiWindowManagerHooksTest::RunTest(const FString& Parameters)
 	NewObject<UAcCraftingDomain>()->RegisterWindowHooks(*WindowManager);
 	NewObject<UAcHousingDomain>()->RegisterWindowHooks(*WindowManager);
 	NewObject<UAcMapDomain>()->RegisterWindowHooks(*WindowManager);
+	NewObject<UAcFindTargetDomain>()->RegisterWindowHooks(*WindowManager);
 	NewObject<UAcChatDomain>()->RegisterChatSettingsHooks(*WindowManager);
 	NewObject<UAcMusicDomain>()->RegisterWindowHooks(*WindowManager);
 	NewObject<UAcBarberDomain>()->RegisterWindowHooks(*WindowManager);
@@ -446,7 +448,7 @@ bool FAcUiWindowManagerHooksTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Social has 4 tabs"), Tabs(TEXT("Social")), 4);
 	TestEqual(TEXT("Journal has 3 tabs"), Tabs(TEXT("Journal")), 3);
 	TestEqual(TEXT("the character sheet has every sheet tab"), Tabs(TEXT("CharacterSheet")),
-		static_cast<int32>(EAcCharacterSheetTab::Property) + 1);
+		static_cast<int32>(EAcCharacterSheetTab::Luminance) + 1);
 	TestEqual(TEXT("Inventory has no tabs (the paper doll is above its grid)"), Tabs(TEXT("Inventory")), 0);
 
 	// Dispatch: a replaced set of hooks records what the manager calls.

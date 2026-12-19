@@ -156,7 +156,7 @@ void UAcCharacterSheetWidget::BuildProperty()
 				bPaid ? AcTextStyle::Positive() : AcTextStyle::Warning());
 		}
 	};
-	AddRequirements(NSLOCTEXT("MattekarCharacter", "PurchasePrice", "Purchase price"),
+	AddRequirements(NSLOCTEXT("MattekarCharacter", "PurchasePrice", "Purchase Price"),
 		HousingModel->GetPurchaseRequirements());
 	AddRequirements(NSLOCTEXT("MattekarCharacter", "Maintenance", "Maintenance"),
 		HousingModel->GetMaintenanceRequirements());
@@ -173,7 +173,7 @@ void UAcCharacterSheetWidget::BuildPropertyNoHouse()
 	ShowState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarCharacter", "NoProperty", "You don't own a property"),
 		NSLOCTEXT("MattekarCharacter", "NoPropertyDetail", "Homes for sale can be bought at their property marker."));
 	MansionRecallButton = AcquirePropertyButton(TEXT("CharacterMansionRecall"),
-		NSLOCTEXT("MattekarCharacter", "MansionRecall", "Recall to allegiance residence"));
+		NSLOCTEXT("MattekarCharacter", "MansionRecall", "Recall to Allegiance Residence"));
 	MansionRecallButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleMansionRecallClicked);
 	if (UVerticalBoxSlot* RecallSlot = Content->AddChildToVerticalBox(MansionRecallButton))
@@ -187,9 +187,9 @@ void UAcCharacterSheetWidget::BuildPropertyActions()
 	using AcCharacterSheetPrivate::AddHeading;
 	AddHeading(*WidgetTree, *Content, NSLOCTEXT("MattekarCharacter", "Travel", "Travel"));
 	HouseRecallButton = AcquirePropertyButton(TEXT("CharacterHouseRecall"),
-		NSLOCTEXT("MattekarCharacter", "HouseRecall", "Recall to property"));
+		NSLOCTEXT("MattekarCharacter", "HouseRecall", "Recall to Property"));
 	MansionRecallButton = AcquirePropertyButton(TEXT("CharacterMansionRecall"),
-		NSLOCTEXT("MattekarCharacter", "MansionRecall", "Recall to allegiance residence"));
+		NSLOCTEXT("MattekarCharacter", "MansionRecall", "Recall to Allegiance Residence"));
 	HouseRecallButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleHouseRecallClicked);
 	MansionRecallButton->OnClicked.AddUniqueDynamic(
@@ -212,11 +212,11 @@ void UAcCharacterSheetWidget::BuildPropertyActions()
 		HookState = NSLOCTEXT("MattekarCharacter", "HooksMixed", "Some shown");
 	}
 	AcCharacterSheetPrivate::AddLabelValue(*WidgetTree, *Content,
-		NSLOCTEXT("MattekarCharacter", "EmptyHooks", "Empty hooks"), HookState);
+		NSLOCTEXT("MattekarCharacter", "EmptyHooks", "Empty Hooks"), HookState);
 	HookVisibilityButton = AcquirePropertyButton(TEXT("CharacterHookVisibility"),
 		HousingModel->GetHookVisibility() == AC_HOUSING_HOOK_VISIBILITY_VISIBLE
-			? NSLOCTEXT("MattekarCharacter", "HideHooks", "Hide empty hooks")
-			: NSLOCTEXT("MattekarCharacter", "ShowHooks", "Show empty hooks"));
+			? NSLOCTEXT("MattekarCharacter", "HideHooks", "Hide Empty Hooks")
+			: NSLOCTEXT("MattekarCharacter", "ShowHooks", "Show Empty Hooks"));
 	HookVisibilityButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleHookVisibilityClicked);
 	if (UVerticalBoxSlot* HookSlot = Content->AddChildToVerticalBox(HookVisibilityButton))
@@ -233,20 +233,20 @@ void UAcCharacterSheetWidget::BuildPropertyActions()
 			11, AcTextStyle::Warning()));
 	}
 	OpenHouseButton = AcquirePropertyButton(TEXT("CharacterOpenHouse"), !bAccessValid
-		? NSLOCTEXT("MattekarCharacter", "OpenHouseUnavailable", "Public access unavailable")
+		? NSLOCTEXT("MattekarCharacter", "OpenHouseUnavailable", "Public Access Unavailable")
 		: HousingModel->IsOpenHouse()
-			? NSLOCTEXT("MattekarCharacter", "CloseHouse", "Close to public")
-			: NSLOCTEXT("MattekarCharacter", "OpenHouse", "Open to public"));
+			? NSLOCTEXT("MattekarCharacter", "CloseHouse", "Close to Public")
+			: NSLOCTEXT("MattekarCharacter", "OpenHouse", "Open to Public"));
 	AllegianceGuestButton = AcquirePropertyButton(TEXT("CharacterAllegianceGuest"), !bAccessValid
-		? NSLOCTEXT("MattekarCharacter", "AllegianceAccessUnavailable", "Allegiance access unavailable")
+		? NSLOCTEXT("MattekarCharacter", "AllegianceAccessUnavailable", "Allegiance Access Unavailable")
 		: HousingModel->HasAllegianceGuestAccess()
-			? NSLOCTEXT("MattekarCharacter", "RevokeAllegianceAccess", "Revoke allegiance access")
-			: NSLOCTEXT("MattekarCharacter", "GrantAllegianceAccess", "Grant allegiance access"));
+			? NSLOCTEXT("MattekarCharacter", "RevokeAllegianceAccess", "Revoke Allegiance Access")
+			: NSLOCTEXT("MattekarCharacter", "GrantAllegianceAccess", "Grant Allegiance Access"));
 	AllegianceStorageButton = AcquirePropertyButton(TEXT("CharacterAllegianceStorage"), !bAccessValid
-		? NSLOCTEXT("MattekarCharacter", "AllegianceStorageUnavailable", "Allegiance storage unavailable")
+		? NSLOCTEXT("MattekarCharacter", "AllegianceStorageUnavailable", "Allegiance Storage Unavailable")
 		: HousingModel->HasAllegianceStorageAccess()
-			? NSLOCTEXT("MattekarCharacter", "RevokeAllegianceStorage", "Revoke allegiance storage")
-			: NSLOCTEXT("MattekarCharacter", "GrantAllegianceStorage", "Grant allegiance storage"));
+			? NSLOCTEXT("MattekarCharacter", "RevokeAllegianceStorage", "Revoke Allegiance Storage")
+			: NSLOCTEXT("MattekarCharacter", "GrantAllegianceStorage", "Grant Allegiance Storage"));
 	OpenHouseButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleOpenHouseClicked);
 	AllegianceGuestButton->OnClicked.AddUniqueDynamic(
@@ -314,7 +314,7 @@ void UAcCharacterSheetWidget::BuildPropertyGuests()
 		UAcUiListRow* Row = AcquireGuestRow(Index);
 		const FText Name = FText::FromString(Guest.Name);
 		Row->SetCells({Name, Guest.bStorage
-			? NSLOCTEXT("MattekarCharacter", "GuestAndStorage", "Guest and storage")
+			? NSLOCTEXT("MattekarCharacter", "GuestAndStorage", "Guest and Storage")
 			: NSLOCTEXT("MattekarCharacter", "GuestOnly", "Guest")});
 		Row->SetCellTone(AcCharacterSheetPrivate::GuestAccessColumn,
 			Guest.bStorage ? EAcUiTone::Positive : EAcUiTone::Normal);
@@ -335,11 +335,11 @@ void UAcCharacterSheetWidget::BuildPropertyGuests()
 	// What acts on the selected guest: remove them, change their storage access, or boot them
 	// off the property (retail's /house boot; no question, as retail asks none).
 	GuestRemoveButton = AcquirePropertyButton(TEXT("CharacterGuestRemove"),
-		NSLOCTEXT("MattekarCharacter", "GuestRemove", "Remove guest"));
+		NSLOCTEXT("MattekarCharacter", "GuestRemove", "Remove Guest"));
 	GuestStorageButton = AcquirePropertyButton(TEXT("CharacterGuestStorage"),
-		NSLOCTEXT("MattekarCharacter", "GuestStorageGrant", "Allow storage"));
+		NSLOCTEXT("MattekarCharacter", "GuestStorageGrant", "Allow Storage"));
 	GuestBootButton = AcquirePropertyButton(TEXT("CharacterGuestBoot"),
-		NSLOCTEXT("MattekarCharacter", "GuestBoot", "Boot guest"));
+		NSLOCTEXT("MattekarCharacter", "GuestBoot", "Boot Guest"));
 	GuestRemoveButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleGuestRemoveClicked);
 	GuestStorageButton->OnClicked.AddUniqueDynamic(
@@ -357,7 +357,7 @@ void UAcCharacterSheetWidget::BuildPropertyGuests()
 		HousingGuestName = WidgetTree->ConstructWidget<UAcUiTextField>(
 			UAcUiTextField::StaticClass(), TEXT("CharacterGuestName"));
 		HousingGuestName->SetRole(EAcUiTextFieldRole::Entry);
-		HousingGuestName->SetPlaceholder(NSLOCTEXT("MattekarCharacter", "GuestNamePlaceholder", "Player name"));
+		HousingGuestName->SetPlaceholder(NSLOCTEXT("MattekarCharacter", "GuestNamePlaceholder", "Player Name"));
 		HousingGuestName->OnTextChanged.AddUniqueDynamic(
 			this, &UAcCharacterSheetWidget::HandleHousingGuestNameChanged);
 	}
@@ -371,17 +371,17 @@ void UAcCharacterSheetWidget::BuildPropertyGuests()
 	}
 
 	GuestAddButton = AcquirePropertyButton(TEXT("CharacterGuestAdd"),
-		NSLOCTEXT("MattekarCharacter", "GuestAdd", "Add guest"));
+		NSLOCTEXT("MattekarCharacter", "GuestAdd", "Add Guest"));
 	GuestAddButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleGuestAddClicked);
 	NamedBootButton = AcquirePropertyButton(TEXT("CharacterBootNamed"),
-		NSLOCTEXT("MattekarCharacter", "BootNamed", "Boot player"));
+		NSLOCTEXT("MattekarCharacter", "BootNamed", "Boot Player"));
 	NamedBootButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleNamedBootClicked);
 	// Boot everyone sits here, with the other boot, not in the Danger zone: a boot can be undone
 	// (the player walks back), and that row's copy says its actions can't be.
 	BootAllButton = AcquirePropertyButton(TEXT("CharacterBootAll"),
-		NSLOCTEXT("MattekarCharacter", "BootAll", "Boot everyone"));
+		NSLOCTEXT("MattekarCharacter", "BootAll", "Boot Everyone"));
 	BootAllButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleBootAllClicked);
 	Content->AddChildToVerticalBox(MakePropertyActionRow(*WidgetTree,
@@ -438,8 +438,8 @@ void UAcCharacterSheetWidget::ApplyGuestSelection()
 	if (GuestStorageButton)
 	{
 		GuestStorageButton->SetLabel(bSelected && Selected.bStorage
-			? NSLOCTEXT("MattekarCharacter", "GuestStorageRevoke", "Remove storage access")
-			: NSLOCTEXT("MattekarCharacter", "GuestStorageGrant", "Allow storage"));
+			? NSLOCTEXT("MattekarCharacter", "GuestStorageRevoke", "Remove Storage Access")
+			: NSLOCTEXT("MattekarCharacter", "GuestStorageGrant", "Allow Storage"));
 	}
 	RefreshHousingButtons();
 }
@@ -447,7 +447,7 @@ void UAcCharacterSheetWidget::ApplyGuestSelection()
 void UAcCharacterSheetWidget::BuildPropertyDangerZone()
 {
 	AcCharacterSheetPrivate::AddHeading(*WidgetTree, *Content,
-		NSLOCTEXT("MattekarCharacter", "DangerZone", "Danger zone"));
+		NSLOCTEXT("MattekarCharacter", "DangerZone", "Danger Zone"));
 	UTextBlock* DangerCopy = AcCharacterSheetPrivate::MakeCharacterText(WidgetTree, NAME_None,
 		NSLOCTEXT("MattekarCharacter", "DangerCopy", "These can't be undone. Abandoning leaves everything on "
 			"the hooks and in storage with the property, and you lose access to it."),
@@ -455,9 +455,9 @@ void UAcCharacterSheetWidget::BuildPropertyDangerZone()
 	DangerCopy->SetAutoWrapText(true);
 	Content->AddChildToVerticalBox(DangerCopy);
 	RemoveAllGuestsButton = AcquirePropertyButton(TEXT("CharacterRemoveAllGuests"),
-		NSLOCTEXT("MattekarCharacter", "RemoveAllGuests", "Remove all guests"));
+		NSLOCTEXT("MattekarCharacter", "RemoveAllGuests", "Remove All Guests"));
 	RemoveAllStorageButton = AcquirePropertyButton(TEXT("CharacterRemoveAllStorage"),
-		NSLOCTEXT("MattekarCharacter", "RemoveAllStorage", "Revoke all storage"));
+		NSLOCTEXT("MattekarCharacter", "RemoveAllStorage", "Revoke All Storage"));
 	RemoveAllGuestsButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleRemoveAllGuestsClicked);
 	RemoveAllStorageButton->OnClicked.AddUniqueDynamic(
@@ -467,7 +467,7 @@ void UAcCharacterSheetWidget::BuildPropertyDangerZone()
 	// ADR 0046 P3 kit: Abandon asks first, in place (CharacterAbandonPrompt/Confirm answers it). The
 	// prompt is pooled: a rebuild while it asks keeps its question, its claim and its answer.
 	AbandonButton = AcquirePropertyButton(TEXT("CharacterAbandon"),
-		NSLOCTEXT("MattekarCharacter", "Abandon", "Abandon property..."), EAcUiButtonRole::Destructive);
+		NSLOCTEXT("MattekarCharacter", "Abandon", "Abandon Property..."), EAcUiButtonRole::Destructive);
 	AbandonButton->OnClicked.AddUniqueDynamic(
 		this, &UAcCharacterSheetWidget::HandleAbandonBeginClicked);
 	if (AbandonPrompt == nullptr)

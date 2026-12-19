@@ -681,33 +681,70 @@ bool FAcNativeGameplayQueueTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("background appraisals preserve the player activity time"),
 		Queue.GetLastPlayerCommandSeconds(), SelectionSeconds);
 
-	// The server's last-appraised object: what an admin command acts on, so background appraisals hold off it.
+	// The server's last-appraised object: what target-using admin commands act on, so background appraisals hold off it.
 	Queue.Enqueue(FAcNativeAppraiseCommand{3, false});
 	Queue.Enqueue(FAcNativeChatCommand{TEXT("hello"), {}});
 	TestEqual(TEXT("an appraisal or speech before any admin command does not hold the target"),
 		Queue.GetLastAdminTargetSeconds(), 0.0);
-	// #7488: ACE's Player-level commands cannot act on the target, so they hold nothing, and a later Inspect neither.
+	// #8754: Player-level commands, non-targeting admin commands, and typos cannot act on the target, so they hold nothing.
 	Queue.Enqueue(FAcNativeChatCommand{TEXT("@pop"), {}});
 	Queue.Enqueue(FAcNativeChatCommand{TEXT("@Config ShowCloaks on"), {}});
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@tele 0 0"), {}});
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@god"), {}});
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@ci 123"), {}});
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@time"), {}});
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@vt start"), {}});
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@notacommand"), {}});
 	Queue.Enqueue(FAcNativeAppraiseCommand{3, false});
-	TestEqual(TEXT("a player command and the Inspect after it do not hold the target"),
+	TestEqual(TEXT("non-targeting commands and the examine after them do not hold the target"),
 		Queue.GetLastAdminTargetSeconds(), 0.0);
 	TestFalse(TEXT("a bare @ is not a command"), AcIsNativeAdminCommandText(TEXT("@")));
 	TestFalse(TEXT("speech is not a command"), AcIsNativeAdminCommandText(TEXT("delete it")));
-	TestTrue(TEXT("an admin command converted from '/' is one"), AcIsNativeAdminCommandText(TEXT("@delete")));
-	Queue.Enqueue(FAcNativeChatCommand{TEXT("@setproperty PropertyInt.Value 1"), {}});
+	TestFalse(TEXT("a non-targeting admin command does not hold"), AcIsNativeAdminCommandText(TEXT("@tele 0 0")));
+	TestFalse(TEXT("a Player-level command does not hold"), AcIsNativeAdminCommandText(TEXT("@reportbug test")));
+	TestTrue(TEXT("a target-using admin command holds"), AcIsNativeAdminCommandText(TEXT("@delete")));
+	TestTrue(TEXT("target-using command matching is case-insensitive"), AcIsNativeAdminCommandText(TEXT("@SetProperty PropertyInt.Value 1")));
+	TestTrue(TEXT("a target-using command alias holds"), AcIsNativeAdminCommandText(TEXT("@de_s hi")));
+	TestTrue(TEXT("forcelogout alias holds"), AcIsNativeAdminCommandText(TEXT("@forcelogout")));
+	TestTrue(TEXT("rotate-x alias holds"), AcIsNativeAdminCommandText(TEXT("@rotate-x 10")));
+
+	// Plugin-sent commands, emotes, and direct tells by IID never arm the admin hold.
+	FAcNativeChatCommand PluginDelete;
+	PluginDelete.Text = TEXT("@delete");
+	PluginDelete.bFromPlugin = true;
+	Queue.Enqueue(MoveTemp(PluginDelete));
+	FAcNativeChatCommand EmoteDelete;
+	EmoteDelete.Text = TEXT("@delete");
+	EmoteDelete.Emote = EAcNativeEmote::Text;
+	Queue.Enqueue(MoveTemp(EmoteDelete));
+	FAcNativeChatCommand DirectTellDelete;
+	DirectTellDelete.Text = TEXT("@delete");
+	DirectTellDelete.RecipientId = 0x50001234u;
+	Queue.Enqueue(MoveTemp(DirectTellDelete));
+	TestEqual(TEXT("plugin-sent commands, emotes, and IID tells do not hold the target"),
+		Queue.GetLastAdminTargetSeconds(), 0.0);
+
+	// Drain pending commands before testing real admin holds (Queue Capacity is 16).
+	while (Queue.Dequeue(Command)) {}
+
+	Queue.Enqueue(FAcNativeChatCommand{TEXT("@delete"), {}});
 	const double AdminSeconds = Queue.GetLastAdminTargetSeconds();
-	TestTrue(TEXT("an admin command holds the target"), AdminSeconds > 0.0);
+	TestTrue(TEXT("a target-using admin command holds the target"), AdminSeconds > 0.0);
 	Queue.Enqueue(FAcNativeAppraiseCommand{4, true});
-	TestEqual(TEXT("a background appraisal does not"), Queue.GetLastAdminTargetSeconds(), AdminSeconds);
+	TestEqual(TEXT("a background appraisal does not extend the hold"), Queue.GetLastAdminTargetSeconds(), AdminSeconds);
 	FPlatformProcess::Sleep(0.01f);
+	// #8754: no sticky re-arm -- ordinary foreground examines (including selection-driven ones) do not extend the hold.
 	Queue.Enqueue(FAcNativeAppraiseCommand{5, false});
-	TestTrue(TEXT("after an admin command, a foreground appraisal picks the next target and holds it"),
+	TestEqual(TEXT("an ordinary foreground examine does not extend the hold"),
+		Queue.GetLastAdminTargetSeconds(), AdminSeconds);
+	// Explicit dev/MCP admin appraise (ac.Native.Appraise) still holds the target for the command that follows.
+	Queue.Enqueue(FAcNativeAppraiseCommand{6, false, true});
+	TestTrue(TEXT("an explicit admin appraise holds the target"),
 		Queue.GetLastAdminTargetSeconds() > AdminSeconds);
 	Queue.Close();
 	Queue.Open();
-	Queue.Enqueue(FAcNativeAppraiseCommand{6, false});
-	TestEqual(TEXT("a new world forgets the admin commands"), Queue.GetLastAdminTargetSeconds(), 0.0);
+	Queue.Enqueue(FAcNativeAppraiseCommand{7, false});
+	TestEqual(TEXT("a new world starts with no admin hold"), Queue.GetLastAdminTargetSeconds(), 0.0);
 	return true;
 }
 

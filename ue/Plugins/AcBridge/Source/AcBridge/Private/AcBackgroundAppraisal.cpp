@@ -227,6 +227,22 @@ int64 FAcBackgroundAppraisalQueue::PickOpenContainerMagic(const UAcUiInventoryMo
 	return 0;
 }
 
+int64 FAcBackgroundAppraisalQueue::PickEquipped(const UAcUiInventoryModel& Model, double Now) const
+{
+	for (const FAcUiInventoryItem& Item : Model.GetItems())
+	{
+		if (!Item.bWielded || Item.ItemCapacity > 0 || Item.ContainerCapacity > 0)
+		{
+			continue;
+		}
+		if (IsWanted(Model, Item.Iid, false, false, Now))
+		{
+			return Item.Iid;
+		}
+	}
+	return 0;
+}
+
 EAcBackgroundAppraisalHold FAcBackgroundAppraisalQueue::Next(const UAcUiInventoryModel& Model,
 	const FAcBackgroundAppraisalGate& Gate, const FAcBackgroundAppraisalFocus& Focus, double Now, int64& OutIid)
 {
@@ -293,6 +309,15 @@ EAcBackgroundAppraisalHold FAcBackgroundAppraisalQueue::Next(const UAcUiInventor
 	{
 		OutIid = Focus.WorldIid;
 		return EAcBackgroundAppraisalHold::None;
+	}
+	// #8746: while the Character window's Cantrips page is open, appraise unappraised equipped items once.
+	if (Focus.bSweepEquipped)
+	{
+		OutIid = PickEquipped(Model, Now);
+		if (OutIid != 0)
+		{
+			return EAcBackgroundAppraisalHold::None;
+		}
 	}
 	// #4783: the sweep of owned items waits for a window that shows them.
 	if (Focus.bItemWindowShown)

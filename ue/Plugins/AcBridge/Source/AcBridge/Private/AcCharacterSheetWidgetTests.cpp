@@ -282,14 +282,14 @@ bool FAcCharacterSheetBuildsAllTabsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestEqual(TEXT("the title"), Frame->GetTitle().ToString(), FString(TEXT("Character")));
-	TestEqual(TEXT("five tabs"), Frame->GetTabStrip()->GetTabCount(), 5);
+	TestEqual(TEXT("eight tabs"), Frame->GetTabStrip()->GetTabCount(), 8);
 	TArray<FString> TabLabels;
 	for (const FText& Label : Frame->GetTabStrip()->GetLabels())
 	{
 		TabLabels.Add(Label.ToString());
 	}
-	TestEqual(TEXT("the tab labels, in sentence case"), FString::Join(TabLabels, TEXT(",")),
-		FString(TEXT("Attributes,Skills,Augmentations,Titles,Property")));
+	TestEqual(TEXT("the tab labels"), FString::Join(TabLabels, TEXT(",")),
+		FString(TEXT("Attributes,Skills,Augmentations,Titles,Property,Information,Cantrips,Luminance")));
 	TestNotNull(TEXT("the close control"), Frame->GetCloseButton());
 	TestEqual(TEXT("it opens on Attributes"), static_cast<int32>(Sheet->GetActiveTab()),
 		static_cast<int32>(EAcCharacterSheetTab::Attributes));
@@ -461,7 +461,7 @@ bool FAcCharacterSheetBuildsAllTabsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a title selection shows Set as title"), IsShown(*Sheet, TEXT("CharacterSetTitle")));
 	const FString TitleTexts = TextsUnder(Access::Content(*Sheet));
 	TestTrue(TEXT("titles: the current title, then the earned ones counted"),
-		TitleTexts.StartsWith(TEXT("Current title / Master Alchemist / Earned titles (3)")));
+		TitleTexts.StartsWith(TEXT("Current Title / Master Alchemist / Earned Titles (3)")));
 	TestFalse(TEXT("and not +1 or +10"), IsShown(*Sheet, TEXT("CharacterSheetFooterActions")));
 
 	// Property: loading, no house, then a house with its kit controls.
@@ -478,7 +478,7 @@ bool FAcCharacterSheetBuildsAllTabsTest::RunTest(const FString& Parameters)
 		TEXT("B:Allow storage ; B:Boot guest ; F:Player name ; B:Add guest ; B:Boot player ; ")
 		TEXT("B:Boot everyone ; B:Remove all guests ; B:Revoke all storage");
 	TestEqual(TEXT("property: a house"), Outline(*this, *Sheet, TEXT("property, house")),
-		HouseControls + TEXT(" ; B:Abandon property..."));
+		HouseControls + TEXT(" ; B:Abandon Property..."));
 	const struct
 	{
 		const TCHAR* Name;
@@ -520,7 +520,7 @@ bool FAcCharacterSheetBuildsAllTabsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("property: each guest a kit row, by name, with their access"), Ander != nullptr && Bree != nullptr &&
 		Ander->GetCellText(0).ToString() == TEXT("Ander") && Ander->GetCellText(1).ToString() == TEXT("Guest") &&
 		Bree->GetCellText(0).ToString() == TEXT("Bree") &&
-		Bree->GetCellText(1).ToString() == TEXT("Guest and storage") && Bree->GetCellTone(1) == EAcUiTone::Positive);
+		Bree->GetCellText(1).ToString() == TEXT("Guest and Storage") && Bree->GetCellTone(1) == EAcUiTone::Positive);
 	TestTrue(TEXT("property: a paid requirement"), PropertyTexts.Contains(TEXT("Pyreals / 500 of 500 (paid)")));
 	TestTrue(TEXT("property: an unpaid one"), PropertyTexts.Contains(TEXT("Trade Notes / 1 of 2")));
 	TestFalse(TEXT("property: no maintenance timestamp (retail derives its dates; the raw field is not one)"),
@@ -532,7 +532,7 @@ bool FAcCharacterSheetBuildsAllTabsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("property: a rebuild keeps its controls"), Recall != nullptr &&
 		Find<UAcUiButton>(*Sheet, TEXT("CharacterHouseRecall")) == Recall);
 	TestTrue(TEXT("and relabels them"), Find<UAcUiButton>(*Sheet, TEXT("CharacterOpenHouse")) != nullptr &&
-		Find<UAcUiButton>(*Sheet, TEXT("CharacterOpenHouse"))->GetLabel().ToString() == TEXT("Close to public"));
+		Find<UAcUiButton>(*Sheet, TEXT("CharacterOpenHouse"))->GetLabel().ToString() == TEXT("Close to Public"));
 
 	// Abandonment asks first, in place, in a destructive role; Cancel reads Keep; Escape keeps it.
 	Find<UAcUiButton>(*Sheet, TEXT("CharacterAbandon"))->OnClicked.Broadcast();
@@ -684,7 +684,7 @@ bool FAcCharacterSheetTabsFitAtMinimumTest::RunTest(const FString& Parameters)
 		}
 		if (bOneLineExpected)
 		{
-			TestTrue(FString::Printf(TEXT("%s: the five tabs share one line"), When), bOneLine);
+			TestTrue(FString::Printf(TEXT("%s: the eight tabs share one line"), When), bOneLine);
 		}
 		FVector2D Title;
 		TestTrue(FString::Printf(TEXT("%s: the title bar still drags"), When),
@@ -707,7 +707,8 @@ bool FAcCharacterSheetTabsFitAtMinimumTest::RunTest(const FString& Parameters)
 	Access::SetTitleAndHousingModels(*Sheet, Titles, Housing);
 	FillTitles(*Titles);
 	FillHouse(*Housing);
-	for (int32 Tab = static_cast<int32>(EAcCharacterSheetTab::Attributes); Tab <= static_cast<int32>(EAcCharacterSheetTab::Property); ++Tab)
+	Access::SetInformationFromQualities(*Sheet, MakeInformationQualities(), 1350, 1000);
+	for (int32 Tab = static_cast<int32>(EAcCharacterSheetTab::Attributes); Tab <= static_cast<int32>(EAcCharacterSheetTab::Luminance); ++Tab)
 	{
 		ClickTab(*Sheet, Tab);
 		if (Tab == static_cast<int32>(EAcCharacterSheetTab::Skills))
@@ -715,14 +716,21 @@ bool FAcCharacterSheetTabsFitAtMinimumTest::RunTest(const FString& Parameters)
 			Sheet->SelectRow(EAcCharacterSheetRowKind::Skill, 34);
 		}
 		Paint(Viewport);
-		TSet<FString> Names;
+		TSet<FString> Elidable;
 		for (int32 Index = 0; Index < Sheet->GetVisibleRowCount(); ++Index)
 		{
 			if (const UAcUiListRow* Row = Access::ShownRow(*Sheet, Index))
 			{
-				// The name is the first text column, after an attribute or skill row's icon.
+				// The fill columns may elide at minimum width at Text Scale 1.5 (name on stat/aug/title rows,
+				// name and source item on Cantrips rows, description on Luminance rows).
 				const TArray<FAcUiListColumn>& Columns = Row->GetColumns();
-				Names.Add(Row->GetCellText(Columns.Num() > 0 && Columns[0].Kind == EAcUiCellKind::Icon ? 1 : 0).ToString());
+				for (int32 Column = 0; Column < Columns.Num(); ++Column)
+				{
+					if (Columns[Column].FixedWidth <= 0.0f)
+					{
+						Elidable.Add(Row->GetCellText(Column).ToString());
+					}
+				}
 			}
 		}
 		int32 Runs = 0;
@@ -733,8 +741,8 @@ bool FAcCharacterSheetTabsFitAtMinimumTest::RunTest(const FString& Parameters)
 				Run.OverflowPx, 0);
 			if (Run.bElided)
 			{
-				TestTrue(FString::Printf(TEXT("Text Scale 1.5, tab %d: only a name ends in an ellipsis ('%s')"), Tab,
-					*Run.Text), Names.Contains(Run.Text));
+				TestTrue(FString::Printf(TEXT("Text Scale 1.5, tab %d: only a fill column ends in an ellipsis ('%s')"), Tab,
+					*Run.Text), Elidable.Contains(Run.Text));
 			}
 		}
 		TestTrue(FString::Printf(TEXT("tab %d: the check read the sheet's text (%d runs)"), Tab, Runs), Runs > 5);
@@ -1017,6 +1025,12 @@ bool FAcCharacterSheetRowTooltipsTest::RunTest(const FString& Parameters)
 		Words(EAcCharacterSheetRowKind::Skill, 34),
 		FString(TEXT("Alchemy\nUsable untrained skill\nCombines reagents into potions.\nBase: 40\nEffective: 40\n")
 			TEXT("Formula: (Coordination + Focus) / 3\nCost to train: 4 skill credits")));
+	// #8753: a primary attribute shows its innate (creation) value when the backend knows it.
+	TestEqual(TEXT("an attribute with its innate value"), Words(EAcCharacterSheetRowKind::Primary, 1),
+		FString(TEXT("Strength\nAttribute\nInnate: 60\nBase: 100\nBuffs: +10\nEffective: 110\nXP spent: 5,000 XP\n")
+			TEXT("Raise by 1: 120 XP\nRaise by 10: 1,450 XP")));
+	TestFalse(TEXT("an attribute whose innate value is unknown has no Innate line"),
+		Words(EAcCharacterSheetRowKind::Primary, 2).Contains(TEXT("Innate")));
 	TestEqual(TEXT("an augmentation"), Words(EAcCharacterSheetRowKind::Augmentation, 10),
 		FString(TEXT("Innate Renewal\nAugmentation, acquired\nCategory: Attributes\nRank: 2 of 5")));
 
@@ -1166,7 +1180,7 @@ bool FAcCharacterSheetTextCheckCleanTest::RunTest(const FString& Parameters)
 	};
 	const auto CheckTabs = [Sheet, &Check](const FString& When)
 	{
-		for (int32 Tab = 0; Tab <= static_cast<int32>(EAcCharacterSheetTab::Property); ++Tab)
+		for (int32 Tab = 0; Tab <= static_cast<int32>(EAcCharacterSheetTab::Luminance); ++Tab)
 		{
 			ClickTab(*Sheet, Tab);
 			Check(FString::Printf(TEXT("%s, tab %d"), *When, Tab));
@@ -1179,6 +1193,7 @@ bool FAcCharacterSheetTextCheckCleanTest::RunTest(const FString& Parameters)
 	CheckTabs(TEXT("no titles, no house"));
 	FillTitles(*Titles);
 	FillHouse(*Housing);
+	Access::SetInformationFromQualities(*Sheet, MakeInformationQualities(), 450, 1000);
 	CheckTabs(TEXT("populated"));
 
 	ClickTab(*Sheet, 2);
@@ -1216,9 +1231,12 @@ bool FAcCharacterSheetTextCheckCleanTest::RunTest(const FString& Parameters)
 
 	// Every row's rich tooltip, on every tab that has rows.
 	for (const EAcCharacterSheetRowKind Kind : {EAcCharacterSheetRowKind::Primary, EAcCharacterSheetRowKind::Vital,
-		EAcCharacterSheetRowKind::Skill, EAcCharacterSheetRowKind::Augmentation, EAcCharacterSheetRowKind::Title})
+		EAcCharacterSheetRowKind::Skill, EAcCharacterSheetRowKind::Augmentation, EAcCharacterSheetRowKind::Title,
+		EAcCharacterSheetRowKind::Cantrip, EAcCharacterSheetRowKind::LuminanceAura})
 	{
-		for (int32 Id = 0; Id <= 40; ++Id)
+		const int32 StartId = Kind == EAcCharacterSheetRowKind::Cantrip ? 100 : 0;
+		const int32 EndId = Kind == EAcCharacterSheetRowKind::Cantrip ? 215 : 40;
+		for (int32 Id = StartId; Id <= EndId; ++Id)
 		{
 			for (const FAcUiRichTooltipLine& Line : Access::RowTooltip(*Sheet, Kind, Id).Lines)
 			{
@@ -1376,7 +1394,7 @@ bool FAcCharacterSheetSearchFiltersTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("the field took keyboard focus: %d (a test viewport has no Slate window)"),
 		bFocused ? 1 : 0));
 	TestTrue(TEXT("where the field shows"), Search->IsVisible());
-	TestEqual(TEXT("with the skills placeholder"), Search->GetPlaceholder().ToString(), FString(TEXT("Search skills")));
+	TestEqual(TEXT("with the skills placeholder"), Search->GetPlaceholder().ToString(), FString(TEXT("Search Skills")));
 
 	Sheet->SelectRow(EAcCharacterSheetRowKind::Skill, 6);
 	Search->OnTextChanged.Broadcast(FText::FromString(TEXT("alch")));
@@ -1395,7 +1413,7 @@ bool FAcCharacterSheetSearchFiltersTest::RunTest(const FString& Parameters)
 	// The titles keep their own search.
 	ClickTab(*Sheet, 4);
 	TestEqual(TEXT("the titles' search starts empty"), Search->GetText().ToString(), FString());
-	TestEqual(TEXT("with its own placeholder"), Search->GetPlaceholder().ToString(), FString(TEXT("Search titles")));
+	TestEqual(TEXT("with its own placeholder"), Search->GetPlaceholder().ToString(), FString(TEXT("Search Titles")));
 	Search->OnTextChanged.Broadcast(FText::FromString(TEXT("steel")));
 	TestEqual(TEXT("'steel' finds the knight's title"), Outline(*this, *Sheet, TEXT("titles, search steel")),
 		FString(TEXT("R8:7")));

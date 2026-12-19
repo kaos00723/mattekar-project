@@ -53,20 +53,20 @@ namespace AcInventoryMenu
 		const int64 Valid = Item.ValidWieldLocations;
 		if ((Valid & LeftWrist) != 0 && (Valid & RightWrist) != 0)
 		{
-			Choices.Add({LeftWrist, LOCTEXT("EquipLeftWrist", "Equip on left wrist")});
-			Choices.Add({RightWrist, LOCTEXT("EquipRightWrist", "Equip on right wrist")});
+			Choices.Add({LeftWrist, LOCTEXT("EquipLeftWrist", "Equip on Left Wrist")});
+			Choices.Add({RightWrist, LOCTEXT("EquipRightWrist", "Equip on Right Wrist")});
 			bOutKeepAutomatic = false;
 		}
 		else if ((Valid & LeftRing) != 0 && (Valid & RightRing) != 0)
 		{
-			Choices.Add({LeftRing, LOCTEXT("EquipLeftRingAs", "Equip as left ring")});
-			Choices.Add({RightRing, LOCTEXT("EquipRightRingAs", "Equip as right ring")});
+			Choices.Add({LeftRing, LOCTEXT("EquipLeftRingAs", "Equip as Left Ring")});
+			Choices.Add({RightRing, LOCTEXT("EquipRightRingAs", "Equip as Right Ring")});
 			bOutKeepAutomatic = false;
 		}
 		else if ((Valid & MeleeWeapon) != 0 && UAcInventoryDomain::CanEquipToSlot(Item, ShieldSlot))
 		{
 			// Dual wield: a melee weapon also goes on the shield slot (gmPaperDollUI::AcceptDragObject).
-			Choices.Add({ShieldSlot, LOCTEXT("EquipShieldSlot", "Equip on the shield slot")});
+			Choices.Add({ShieldSlot, LOCTEXT("EquipShieldSlot", "Equip on the Shield Slot")});
 		}
 		return Choices;
 	}
@@ -107,16 +107,16 @@ FText UAcInventoryWidget::ItemActionLabel(int64 Iid, EAcInventoryItemAction Acti
 	case EAcInventoryItemAction::Use: return LOCTEXT("ItemUse", "Use");
 	case EAcInventoryItemAction::EquipStow: return bFound && Item.bWielded ? LOCTEXT("ItemStow", "Stow")
 		: LOCTEXT("ItemEquip", "Equip");
-	case EAcInventoryItemAction::Move: return LOCTEXT("ItemMove", "Move to the open pack");
-	case EAcInventoryItemAction::Split: return LOCTEXT("ItemSplit", "Split off half");
-	case EAcInventoryItemAction::Merge: return LOCTEXT("ItemMerge", "Combine with a matching stack");
-	case EAcInventoryItemAction::Give: return bStack ? LOCTEXT("ItemGiveSome", "Give some to your target...")
-		: LOCTEXT("ItemGive", "Give to your target");
-	case EAcInventoryItemAction::Drop: return bStack ? LOCTEXT("ItemDropStack", "Drop the stack") : LOCTEXT("ItemDrop", "Drop");
-	case EAcInventoryItemAction::DropQuantity: return LOCTEXT("ItemDropSome", "Drop some...");
-	case EAcInventoryItemAction::Favorite: return bFound && Item.bFavorite ? LOCTEXT("ItemUnfavorite", "Remove from favorites")
-		: LOCTEXT("ItemFavorite", "Add to favorites");
-	case EAcInventoryItemAction::Protected: return bFound && Item.bProtected ? LOCTEXT("ItemUnprotect", "Remove protection")
+	case EAcInventoryItemAction::Move: return LOCTEXT("ItemMove", "Move to the Open Pack");
+	case EAcInventoryItemAction::Split: return LOCTEXT("ItemSplit", "Split Off Half");
+	case EAcInventoryItemAction::Merge: return LOCTEXT("ItemMerge", "Combine with a Matching Stack");
+	case EAcInventoryItemAction::Give: return bStack ? LOCTEXT("ItemGiveSome", "Give Some to Your Target...")
+		: LOCTEXT("ItemGive", "Give to Your Target");
+	case EAcInventoryItemAction::Drop: return bStack ? LOCTEXT("ItemDropStack", "Drop the Stack") : LOCTEXT("ItemDrop", "Drop");
+	case EAcInventoryItemAction::DropQuantity: return LOCTEXT("ItemDropSome", "Drop Some...");
+	case EAcInventoryItemAction::Favorite: return bFound && Item.bFavorite ? LOCTEXT("ItemUnfavorite", "Remove from Favorites")
+		: LOCTEXT("ItemFavorite", "Add to Favorites");
+	case EAcInventoryItemAction::Protected: return bFound && Item.bProtected ? LOCTEXT("ItemUnprotect", "Remove Protection")
 		: LOCTEXT("ItemProtect", "Protect");
 	case EAcInventoryItemAction::Inscribe: return LOCTEXT("ItemInscribe", "Inscribe...");
 	default: return FText::GetEmpty();
@@ -233,7 +233,7 @@ TArray<FAcUiMenuItem> UAcInventoryWidget::BuildItemMenuEntries(int64 Iid) const
 	{
 		const bool bHook = Domain->IsExternalHookOpen();
 		FAcUiMenuItem& Entry = Entries.AddDefaulted_GetRef();
-		Entry.Label = bHook ? LOCTEXT("ItemPlaceOnHook", "Place on hook") : LOCTEXT("ItemStore", "Store in container");
+		Entry.Label = bHook ? LOCTEXT("ItemPlaceOnHook", "Place on Hook") : LOCTEXT("ItemStore", "Store in Container");
 		Entry.Payload.Key = StoreKey;
 		Entry.Payload.Id = Iid;
 		Entry.bEnabled = bHook ? Domain->CanPlaceItemOnHook(Iid) : Domain->CanStoreItem(Iid);

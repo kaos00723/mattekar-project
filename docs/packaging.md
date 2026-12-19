@@ -236,7 +236,8 @@ the Shipping build, the publish of what changed, the install, the launch smoke a
   from the cache).
 - **update** publishes the same bundle twice more as newer releases and updates to
   each: it fails unless every file is hardlinked from the installed version,
-  `current.json` records the previous version, and the second update retires the first.
+  `current.json` records the previous version, and each update retires the version it
+  replaced, so only the newest is left.
 - **channels** adds an independent beta install beside stable, then applies the
    beta update promoted locally from test. The check compares stable's install state
    before and after both operations.

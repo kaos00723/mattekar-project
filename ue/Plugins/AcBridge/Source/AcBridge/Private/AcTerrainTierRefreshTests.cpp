@@ -8,6 +8,7 @@
 #include "AcSeasonDrifts.h"
 #include "AcSeasonTypes.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerHelpers.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -99,7 +100,7 @@ bool FAcTerrainTierRefreshTest::RunTest(const FString&)
 	Drifts->Tick(*Streamer, FVector::ZeroVector, EAcSeason::Autumn);
 	Drifts->Cells.Add(FIntPoint::ZeroValue).Mesh = Leaves;
 	Surface->ComponentTags.Add(AcWorldStreamerPrivate::TerrainSplatSurfaceTag); // as SpawnTerrainGenerated does
-	Streamer->TerrainActors.Add(0xA9B4FFFFu, Terrain);
+	Streamer->State().TerrainActors.Add(0xA9B4FFFFu, Terrain);
 
 	// An imported fallback block, here one whose generated build failed although its terrain record
 	// exists: its root wears its authored material, wrapped in a component-owned instance as the water
@@ -109,8 +110,8 @@ bool FAcTerrainTierRefreshTest::RunTest(const FString&)
 	ImportedSurface->SetStaticMesh(TierRefreshMesh(*Imported, *RuntimeOpaque));
 	UMaterialInstanceDynamic* ImportedWrapped = UMaterialInstanceDynamic::Create(RuntimeOpaque, ImportedSurface);
 	ImportedSurface->SetMaterial(0, ImportedWrapped);
-	Streamer->TerrainActors.Add(0xA9B5FFFFu, Imported);
-	Streamer->WorldTerrain.Add(0xA9B5FFFFu, FAcLandblockTerrain{});
+	Streamer->State().TerrainActors.Add(0xA9B5FFFFu, Imported);
+	Streamer->State().WorldTerrain.Add(0xA9B5FFFFu, FAcLandblockTerrain{});
 
 	// Cross the snow relief threshold. A quality change must not evict the leaf patch.
 	Assets->SetSurfaceShaderTier(1);

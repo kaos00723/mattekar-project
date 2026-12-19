@@ -151,6 +151,27 @@ void FAcNativeSession::SetArrivalSlideScale(float Scale)
 	}
 }
 
+void FAcNativeSession::SetCompassRadarRange(float Meters)
+{
+	if (Worker)
+	{
+		Worker->SetCompassRadarRange(Meters);
+	}
+}
+
+void FAcNativeSession::RequestNearby()
+{
+	if (Worker)
+	{
+		Worker->RequestNearby();
+	}
+}
+
+bool FAcNativeSession::CopyNearby(uint32& InOutSerial, TArray<FAcNativeNearbyObject>& Out) const
+{
+	return Worker && Worker->CopyNearby(InOutSerial, Out);
+}
+
 void FAcNativeSession::SetAutoTargetOptions(bool bEarly, bool bNearestMelee, bool bClosestMissile)
 {
 	if (Worker)

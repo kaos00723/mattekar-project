@@ -603,7 +603,7 @@ bool FAcUiAcuiFix4RegressionTest::RunTest(const FString& Parameters)
 
 		// C19 & C20 via UAcTooltipWidget's public Apply / ApplyRich / CreatePreview / MeasurePreview API.
 		ON_SCOPE_EXIT { UAcTooltipWidget::Apply(Chat, FText::GetEmpty()); };
-		UAcTooltipWidget::Apply(Chat, FText::FromString(TEXT("Sort items")));
+		UAcTooltipWidget::Apply(Chat, FText::FromString(TEXT("Sort Items")));
 		if (UAcTooltipWidget* Plain1 = UAcTooltipWidget::CreatePreview(*Chat))
 		{
 			const TSharedRef<SWidget> Held = Plain1->TakeWidget();

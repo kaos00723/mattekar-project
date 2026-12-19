@@ -13,6 +13,12 @@ struct FAcOwnedMarker
 };
 
 static constexpr FAcOwnedMarker OwnedMarkers[] = {
+	// The vein in the dropped centre takes over its bare floor pool.
+	{0x018F025C, 0xC00000C1, AcRetiredMarkers::WarmChamberMarker},
+	// The tall EarthTunnel octagon's centre and threshold pools kept the
+	// wall and ceiling veins off across both storeys. Other warm markers stay.
+	{0x003F014B, 0xC0000169, AcRetiredMarkers::WarmChamberMarker},
+	{0x003F014C, 0xC000016A, AcRetiredMarkers::WarmChamberMarker},
 	// Glenden Wood: two white floor markers whose hard discs lit the fitted masonry (#4335).
 	{0x01E303C0, 0xC00001EB, 0x020001CA},
 	{0x01E303BA, 0xC00001EA, 0x020001CA},
@@ -32,12 +38,32 @@ static constexpr FAcOwnedMarker OwnedMarkers[] = {
 	{0x6448016F, 0xC0000008, 0x02000363},
 };
 
+bool AcRetiredMarkers::IsDiffuseFill(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation)
+{
+	const bool bChamber = SetupId == WarmChamberMarker;
+	if (!bChamber && SetupId != GreenPassageMarker) { return false; }
+	const double Height = Shell.GetComponentTransform().InverseTransformPosition(MarkerLocation).Z;
+	if (Height < 0. || Height > (bChamber ? 10. : 90.)) { return false; }
+	const FName Finish = bChamber ? TEXT("dark_chamber") : TEXT("gray_narrow");
+	for (const USceneComponent* Child : Shell.GetAttachChildren())
+	{
+		if (IsValid(Child) && Child->IsVisible() && Child->ComponentHasTag(TEXT("MattekarEarthTunnelJunction")) &&
+			Child->ComponentHasTag(Finish))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool AcRetiredMarkers::CanReplaceWithQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& Local)
 {
-	const bool bGrade = SetupId == 0x02000362;
+	const bool bGrade = IsGradeMarker(SetupId);
 	if (!bGrade && SetupId != 0x02000363) { return false; }
 	const double Height = Local.Z + (bGrade ? .6 * (Local.Y + 500.) : 0.);
-	if (Height < 0. || Height > 90.) { return false; }
+	// The same warm marker also lights walls and vaults. Only replace its
+	// floor placements, measured from the sloping tread in shell space.
+	if (Height < 0. || Height > (SetupId == LowGradeMarker ? 20. : 90.)) { return false; }
 	for (const USceneComponent* Child : Shell.GetAttachChildren())
 	{
 		if (!IsValid(Child) || !Child->IsVisible() || !Child->ComponentHasTag(TEXT("MattekarEarthTunnelJunction"))) { continue; }

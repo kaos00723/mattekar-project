@@ -237,6 +237,11 @@ void UAcJournalWidget::ApplyTheme()
 	{
 		AcUiKitStyle::ApplyScrollBar(*ContractDetail, bHighContrast, EAcUiSurface::Vellum);
 	}
+	// #8689: the theme sets the coordinates' decimals; the open page's location line follows it.
+	if (ActiveTab == 1)
+	{
+		ApplyPageLocation();
+	}
 }
 
 UWidget* UAcJournalWidget::BuildContractsPage()
@@ -258,6 +263,8 @@ UWidget* UAcJournalWidget::BuildContractsPage()
 	}
 	ContractRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ContractRows"));
 	ContractRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	// #8689 (F04): under ACUI the list gives up its bar's room while nothing scrolls; the header follows the bar.
+	Header->FollowScrollBarRoom(*ContractRows, true);
 	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(ContractRows))
 	{
 		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
@@ -333,9 +340,9 @@ UWidget* UAcJournalWidget::BuildContractSheet()
 	ContractContactValue = AddFact(1, TEXT("JournalContractContact"),
 		NSLOCTEXT("MattekarJournal", "ContactCaption", "Contact"));
 	ContractContactLocationValue = AddFact(2, TEXT("JournalContractContactLocation"),
-		NSLOCTEXT("MattekarJournal", "ContactLocationCaption", "Contact location"));
+		NSLOCTEXT("MattekarJournal", "ContactLocationCaption", "Contact Location"));
 	ContractQuestLocationValue = AddFact(3, TEXT("JournalContractQuestLocation"),
-		NSLOCTEXT("MattekarJournal", "QuestLocationCaption", "Quest location"));
+		NSLOCTEXT("MattekarJournal", "QuestLocationCaption", "Quest Location"));
 	ContractTimerValue = AddFact(4, TEXT("JournalContractTimer"), NSLOCTEXT("MattekarJournal", "TimerCaption", "Timer"));
 	if (UScrollBoxSlot* FactsSlot = Cast<UScrollBoxSlot>(ContractDetail->AddChild(Facts)))
 	{

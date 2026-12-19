@@ -24,6 +24,14 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 		Result.ModelId = ModelId;
 		return Result;
 	};
+	TestTrue(TEXT("the dropped lid replaces only its bare floor pool"),
+		AcRetiredMarkers::IsOwned(Cell, 0x018F025C, Placement(0xC00000C1, 0x02000360), NoCell) &&
+		!AcRetiredMarkers::IsOwned(Cell, 0x018F025C, Placement(0xC00000C2, 0x02000360), NoCell));
+	TestTrue(TEXT("the octagon replaces both warm floor pools"),
+		AcRetiredMarkers::IsOwned(Cell, 0x003F014B, Placement(0xC0000169, 0x02000360), NoCell) &&
+		AcRetiredMarkers::IsOwned(Cell, 0x003F014C, Placement(0xC000016A, 0x02000360), NoCell));
+	TestFalse(TEXT("an additional warm light in the octagon still counts"),
+		AcRetiredMarkers::IsOwned(Cell, 0x003F014B, Placement(0xC000016A, 0x02000360), NoCell));
 	TestTrue(TEXT("a Mount Ingot chamber floor marker is owned"),
 		AcRetiredMarkers::IsOwned(Cell, 0x6448014F, Placement(0xC000000C, 0x02000364), NoCell));
 	TestTrue(TEXT("the marker under the quartz at the three-way is owned"),
@@ -64,11 +72,20 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	Quartz->SetAttenuationRadius(600.f);
 	Quartz->RegisterComponent();
 	TestTrue(TEXT("Quartz covers the low marker on a rotated grade"), IsCovered());
+	const FVector TreadMarker = Shell->GetComponentTransform().TransformPosition(FVector(-89., -87., -239.));
+	const auto HasTreadCoverage = [&]()
+	{
+		return AcRetiredMarkers::IsCoveredByQuartz(*Shell, AcRetiredMarkers::LowGradeMarker, TreadMarker);
+	};
+	TestTrue(TEXT("Low warm marker yields to the bank quartz"), HasTreadCoverage());
+	TestFalse(TEXT("Elevated warm marker still lights the passage"),
+		AcRetiredMarkers::IsCoveredByQuartz(*Shell, AcRetiredMarkers::LowGradeMarker, TreadMarker + 50. * FVector::UpVector));
 	TestFalse(TEXT("An elevated marker stays lit"),
 		AcRetiredMarkers::IsCoveredByQuartz(*Shell, 0x02000362, Marker + 140. * FVector::UpVector));
 	TestFalse(TEXT("The bend marker does not belong to a ramp"),
 		AcRetiredMarkers::IsCoveredByQuartz(*Shell, 0x02000363, Marker));
 	Quartz->SetVisibility(false);
+	TestFalse(TEXT("No replacement keeps the warm tread light"), HasTreadCoverage());
 	TestFalse(TEXT("A hidden mount restores the original pool"), IsCovered());
 	const FVector LocalMarker = Shell->GetComponentTransform().InverseTransformPosition(Marker);
 	TestTrue(TEXT("The floor marker cannot block its own replacement"),
@@ -77,6 +94,7 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 		AcRetiredMarkers::CanReplaceWithQuartz(*Shell, 0x02000364, LocalMarker));
 	Quartz->SetVisibility(true);
 	Quartz->SetAttenuationRadius(100.f);
+	TestFalse(TEXT("A short reach keeps the warm tread light"), HasTreadCoverage());
 	TestFalse(TEXT("A local glow without reach keeps the original pool"), IsCovered());
 	Quartz->SetAttenuationRadius(600.f);
 	Grade->SetVisibility(false);
@@ -97,6 +115,29 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	Bend->ComponentTags.Remove(TEXT("warm_passage"));
 	Bend->ComponentTags.Add(TEXT("gray_bend"));
 	TestTrue(TEXT("The gray bend uses the same coverage check"), IsBendCovered());
+
+	const FVector GreenMarker = Shell->GetComponentTransform().TransformPosition(FVector(0., 200., 80.));
+	const auto IsFill = [&]() { return AcRetiredMarkers::IsDiffuseFill(*Shell, 0x0200080E, GreenMarker); };
+	TestFalse(TEXT("Other earth finishes keep the green light intact"), IsFill());
+	Bend->ComponentTags.Remove(TEXT("gray_bend"));
+	Bend->ComponentTags.Add(TEXT("gray_narrow"));
+	TestTrue(TEXT("The narrow passage softens the low green marker"), IsFill());
+	TestFalse(TEXT("The narrow passage keeps an elevated green light"),
+		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x0200080E, GreenMarker + 100. * FVector::UpVector));
+	TestFalse(TEXT("Other floor lights keep their intensity"),
+		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000363, GreenMarker));
+	const FVector WarmMarker = Shell->GetComponentTransform().TransformPosition(FVector(0., 0., 3.));
+	TestFalse(TEXT("A warm floor marker in the passage is unchanged"),
+		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000360, WarmMarker));
+	Bend->SetVisibility(false);
+	TestFalse(TEXT("Hiding the narrow passage restores the green light"), IsFill());
+	Bend->ComponentTags.Remove(TEXT("gray_narrow"));
+	Bend->ComponentTags.Add(TEXT("dark_chamber"));
+	Bend->SetVisibility(true);
+	TestTrue(TEXT("The fitted dark floor loses the warm marker's reflection"),
+		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000360, WarmMarker));
+	TestFalse(TEXT("A raised warm emitter keeps its reflection"),
+		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000360, GreenMarker));
 
 	UAcSetupLightService* Service = NewObject<UAcSetupLightService>();
 	// A setup light on its holder, as AttachSetupLights registers it; bOwned: the streamer tagged the holder.

@@ -90,8 +90,8 @@ static FText PreWorldSkillSectionTitle(int32 Section)
 	{
 	case ESection::Specialized: return NSLOCTEXT("MattekarPreWorld", "SkillsSpecialized", "Specialized");
 	case ESection::Trained: return NSLOCTEXT("MattekarPreWorld", "SkillsTrained", "Trained");
-	case ESection::UseableUntrained: return NSLOCTEXT("MattekarPreWorld", "SkillsUsableUntrained", "Usable untrained");
-	default: return NSLOCTEXT("MattekarPreWorld", "SkillsUnusableUntrained", "Unusable untrained");
+	case ESection::UseableUntrained: return NSLOCTEXT("MattekarPreWorld", "SkillsUsableUntrained", "Usable Untrained");
+	default: return NSLOCTEXT("MattekarPreWorld", "SkillsUnusableUntrained", "Unusable Untrained");
 	}
 }
 
@@ -466,9 +466,9 @@ UAcUiListRow* UAcPreWorldScreen::FindOrAddCreationSkillRow(int32 SkillId)
 		return Button;
 	};
 	UAcUiButton* Lower = MakeButton(TEXT("Lower"), -1,
-		NSLOCTEXT("MattekarPreWorld", "SkillLowerButton", "Lower this skill"));
+		NSLOCTEXT("MattekarPreWorld", "SkillLowerButton", "Lower This Skill"));
 	UAcUiButton* Raise = MakeButton(TEXT("Raise"), 1,
-		NSLOCTEXT("MattekarPreWorld", "SkillRaiseButton", "Raise this skill"));
+		NSLOCTEXT("MattekarPreWorld", "SkillRaiseButton", "Raise This Skill"));
 	CreationSkillRows.Add(SkillId, Row);
 	CreationSkillRowBoxes.Add(SkillId, Box);
 	CreationSkillButtonRows.Add(SkillId, Buttons);

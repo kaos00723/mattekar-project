@@ -39,11 +39,11 @@ static double BankClearance(double Across, double Height, bool bDiagonal)
 
 // All four parts of the gray junction share this frame, including their socket rings.
 // The cross passage and the stem meet around two clipped corners, beneath one vault.
-static double JunctionClearance(const FVector& P, bool bFourWay)
+static double JunctionClearance(const FVector& P, bool bFourWay, double Corner)
 {
 	const double X = FMath::Abs(P.X);
 	const double Y = bFourWay ? FMath::Abs(P.Y) : P.Y;
-	const double Diagonal = BankClearance(X + Y - 433.5, P.Z, true);
+	const double Diagonal = BankClearance(X + Y - Corner, P.Z, true);
 	const double Stem = BankClearance(X, P.Z, false);
 	const double Cross = BankClearance(Y, P.Z, false);
 	const double Turn = -RoundedMinimum(RoundedMinimum(-Cross, -Stem, 40.), -Diagonal, 46.);
@@ -69,6 +69,7 @@ struct FPassageField
 	AcExcavatedPassageMesh::ELowerFit LowerFit = AcExcavatedPassageMesh::ELowerFit::None;
 	FVector Downhill = FVector::ZeroVector;
 	uint32 CrownVariant = 0;
+	double Corner = 433.5;
 
 	bool IsReducer() const { return LowerFit == AcExcavatedPassageMesh::ELowerFit::Reducer; }
 	bool IsAxial() const { return LowerFit == AcExcavatedPassageMesh::ELowerFit::Straight || IsReducer(); }
@@ -123,7 +124,7 @@ double FPassageField::Clearance(const FVector& Point) const
 		const double Bank = BankClearance(Across, Point.Z, false);
 		return RoundedMinimum(RoundedMinimum(Bank, 375. - Point.Z, 48.), Point.Z, 43.);
 	}
-	const double Native = JunctionClearance(Point, IsFourWay());
+	const double Native = JunctionClearance(Point, IsFourWay(), Corner);
 	const double Blend = SocketWeight(Point);
 	if (Blend == 0.) { return Native; }
 	const double Across = FMath::Abs(Downhill.X * Point.Y - Downhill.Y * Point.X);
@@ -154,9 +155,9 @@ double FPassageField::Reach(const FVector& Point, double Fade) const
 	}
 	const double Socket = SocketWeight(Point);
 	if (!bExtended) { return FMath::Max(Native, Socket); }
-	// Match the unextended centre at 433.5 cm. Carry full relief through the
+	// Match the unextended centre at its rim. Carry full relief through the
 	// old 500 cm boundary, then feather it out at the connector's retail end.
-	return FMath::Max(Socket, FMath::Lerp(Native, 1., Ease(433.5, 500., Along)) * Ease(0., Fade, OuterEnd - Along));
+	return FMath::Max(Socket, FMath::Lerp(Native, 1., Ease(Corner, 500., Along)) * Ease(0., Fade, OuterEnd - Along));
 }
 
 void FPassageField::RoundJunction(FVector& Point, FVector& Normal) const
@@ -174,6 +175,28 @@ void FPassageField::RoundJunction(FVector& Point, FVector& Normal) const
 	if (IsReducer()) { Projection.Y = 0.; }
 	Point -= Rounding * Reach(Point, 80.) * Clearance(Point) * Projection / FMath::Max(.1, Projection.SizeSquared());
 	Normal = Gradient.GetSafeNormal(UE_SMALL_NUMBER, Normal);
+}
+
+void AcExcavatedPassageMesh::BlendBendNormals(FProcMeshSection& Section, uint8 MixedEnds)
+{
+	// A diagonal panel follows X+Y through the turn. At each end sample
+	// the adjoining bank at that same course, without moving the silhouette.
+	FPassageField Junction;
+	Junction.LowerFit = ELowerFit::Crossing;
+	for (FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		const FVector& P = Vertex.Position;
+		const bool bWest = P.X < P.Y;
+		if (!(MixedEnds & (bWest ? 2 : 8))) { continue; }
+		const double Distance = 500. + (bWest ? P.X : P.Y);
+		if (Distance >= 112.) { continue; }
+		const double Across = P.X + P.Y + 500.;
+		FVector Rim = bWest ? FVector(-500., Across, P.Z) : FVector(Across, -500., P.Z);
+		FVector Normal = Vertex.Normal;
+		Junction.RoundJunction(Rim, Normal);
+		Vertex.Normal = FMath::Lerp(Vertex.Normal, Normal, Ease(112., 0., Distance)).GetSafeNormal();
+		Vertex.Tangent.TangentX = FVector::VectorPlaneProject(Vertex.Tangent.TangentX, Vertex.Normal).GetSafeNormal();
+	}
 }
 
 // Broad pockets open into the rock, with a broken lip above each cut.
@@ -676,7 +699,18 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::Build(const FAcEnvCell& Cell, b
 	ELowerFit LowerFit, uint32 RockfallVariant, uint32 CrownVariant)
 {
 	const FVector Downhill = LowerFit == ELowerFit::Ramp && BayFrame ? BayFrame->TransformVectorNoScale(FVector::YAxisVector) : -FVector::XAxisVector;
-	const FPassageField Field{bBend, BayFrame != nullptr, bDescent ? 1500. : (BayFrame ? 698. : 500.), LowerFit, Downhill, CrownVariant};
+	FPassageField Field{bBend, BayFrame != nullptr, bDescent ? 1500. : (BayFrame ? 698. : 500.), LowerFit, Downhill, CrownVariant};
+	// Each member of a three-way sees the same inner rim. The compact
+	// variant has longer arms and much less space to cut behind the turn.
+	if (LowerFit == ELowerFit::None && !bBend && !bDescent)
+	{
+		for (const FAcEnvCellPortal& Portal : Cell.Portals)
+		{
+			if (!Portal.bHasBounds) { continue; }
+			const double Radius = ((Portal.Min + Portal.Max) * .5).Size2D();
+			if (FMath::IsNearlyEqual(Radius, 8. / 3., .002)) { Field.Corner = 800. / 3.; }
+		}
+	}
 	constexpr double Grade = .6;
 	// A freestanding grade uses the straight passage in its own level frame.
 	// Only grades extending a junction carry its relief over the top rim.

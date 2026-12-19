@@ -158,7 +158,7 @@ TSharedRef<SWidget> UAcMiniGameWidget::RebuildWidget()
 		ResignPrompt->AddChild(Actions);
 		StalemateButton = Tree.ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MiniGameStalemate"));
 		StalemateButton->SetRole(EAcUiButtonRole::Secondary);
-		StalemateButton->SetLabel(LOCTEXT("OfferStalemate", "Offer stalemate"));
+		StalemateButton->SetLabel(LOCTEXT("OfferStalemate", "Offer Stalemate"));
 		StalemateButton->OnPayloadClicked().AddUObject(this, &UAcMiniGameWidget::HandleStalemateClicked);
 		if (UHorizontalBoxSlot* StalemateSlot = Actions->AddChildToHorizontalBox(StalemateButton))
 		{
@@ -324,8 +324,8 @@ void UAcMiniGameWidget::ApplyFooter()
 		ResignPrompt->Dismiss();
 	}
 	const bool bOffered = Domain->IsStalemateOffered();
-	StalemateButton->SetLabel(bOffered ? LOCTEXT("WithdrawStalemate", "Withdraw stalemate offer")
-		: LOCTEXT("OfferStalemate", "Offer stalemate"));
+	StalemateButton->SetLabel(bOffered ? LOCTEXT("WithdrawStalemate", "Withdraw Stalemate Offer")
+		: LOCTEXT("OfferStalemate", "Offer Stalemate"));
 	StalemateButton->SetIsEnabled(bInGame && !bBusy);
 	StalemateButton->SetTooltip(!bInGame ? LOCTEXT("NoGameTooltip", "No game is in progress.")
 		: bBusy ? LOCTEXT("Busy", "Waiting for the game.")

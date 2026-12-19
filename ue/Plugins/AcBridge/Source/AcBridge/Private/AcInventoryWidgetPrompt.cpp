@@ -280,7 +280,7 @@ void UAcInventoryWidget::AskTransfer(bool bForceProtected)
 		Payload.Key = InvParts::ForceProtectedPromptKey;
 		Prompt->Ask(FText::Format(bGive ? LOCTEXT("ForceGive", "{0} is protected. Give it anyway?")
 			: LOCTEXT("ForceDrop", "{0} is protected. Drop it anyway?"), Name),
-			bGive ? LOCTEXT("GiveAnyway", "Give anyway") : LOCTEXT("DropAnyway", "Drop anyway"),
+			bGive ? LOCTEXT("GiveAnyway", "Give Anyway") : LOCTEXT("DropAnyway", "Drop Anyway"),
 			EAcUiButtonRole::Destructive, Payload);
 		return;
 	}

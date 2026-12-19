@@ -93,6 +93,7 @@ public:
 	void EndRuntimeFrameRateLimit();
 
 	virtual void ConfirmVideoMode() override;
+	virtual void LoadSettings(bool bForceReload = false) override;
 	virtual void SaveSettings() override;
 	virtual void ValidateSettings() override;
 	virtual void SetToDefaults() override;

@@ -202,6 +202,22 @@ bool FAcUiSkinControlPiecesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a vital draws its long strip at its own width"), AcUiSkinMeter::Find(TEXT("vital_mana_full"), 15.0f).bOwnWidth);
 	TestTrue(TEXT("ACUI dresses slots"), AcUiSkinSlot::IsShown());
 	TestTrue(TEXT("ACUI dresses tabs"), AcUiSkinTab::IsShown(TEXT("tab")));
+
+	const TOptional<bool> ContrastBefore = AcUiPresentation::GetHighContrastOverride();
+	ON_SCOPE_EXIT { AcUiPresentation::SetHighContrastOverride(ContrastBefore); };
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+	AcUiPresentation::SetHighContrastOverride(true);
+	const AcUiSkinMeter::FArt Small = AcUiSkinMeter::Find(TEXT("meter_vital_sm_health"), 14.0f);
+	TestNotNull(TEXT("high contrast keeps the small meter's frame"), Small.Empty);
+	TestEqual(TEXT("the small fill follows health"), Small.FillToken, FName(TEXT("meter.health")));
+	TestEqual(TEXT("the long fill follows mana"), AcUiSkinMeter::Find(TEXT("vital_mana_full"), 15.0f).FillToken,
+		FName(TEXT("meter.mana")));
+	TestEqual(TEXT("the character fill follows XP"), AcUiSkinMeter::Find(TEXT("meter_xp"), 24.0f).FillToken,
+		FName(TEXT("meter.xp")));
+	TestTrue(TEXT("jump keeps its textured fill"), AcUiSkinMeter::Find(TEXT("jump_bar"), 20.0f).FillToken.IsNone());
+	AcUiPresentation::SetHighContrastOverride(false);
+	TestTrue(TEXT("normal contrast restores the vital picture"),
+		AcUiSkinMeter::Find(TEXT("vital_mana_full"), 15.0f).FillToken.IsNone());
 	return true;
 }
 

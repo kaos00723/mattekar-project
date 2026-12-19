@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcDarkChamber.h"
 #include "AcPrefabLightSlots.h"
 #include "AcWorldStreamerTypes.h"
 #include "Containers/ArrayView.h"
@@ -252,6 +253,10 @@ private:
 	TMap<uint32, FString> RoomKeyByCell;
 	/** Every cell a rule room holds or waits for (its anchor and reach), to that room's key. */
 	TMultiMap<uint32, FString> RuleRoomsByCell;
+	/** Reuse the active block's mine grid until its DAT geometry changes. */
+	AcDarkChamber::FMineSurvey ActiveMineSurvey;
+	uint32 MineLandblock = 0;
+	uint64 MineGeometryRevision = 0;
 	/** SetDungeonSourceForTesting's; unset reads the owning streamer. */
 	TFunction<const FAcEnvCell*(uint32)> TestFindCell;
 	TArray<TSharedPtr<const AcDungeonLightRules::FRuleSet>> TestRules;

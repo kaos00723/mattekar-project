@@ -250,9 +250,16 @@ void UAcPrefabLightService::AssignRules(uint32 FullCellId, const FAcEnvCell& Cel
 		});
 	};
 	TArray<AcDungeonLightRules::FRuleRoom> Generated;
+	const uint64 GeometryRevision = Streamer ? Streamer->GetDatRoomGeometryRevision() : 0;
+	if (Landblock != MineLandblock || GeometryRevision != MineGeometryRevision)
+	{
+		ActiveMineSurvey = {};
+		MineLandblock = Landblock;
+		MineGeometryRevision = GeometryRevision;
+	}
 	for (const TSharedPtr<const AcDungeonLightRules::FRuleSet>& Rules : TestFindCell ? TestRules : Dressing->GetLightRules())
 	{
-		AcDungeonLightRules::Generate(*Rules, Cell, FindCell, IsLit, Generated);
+		AcDungeonLightRules::Generate(*Rules, Cell, FindCell, IsLit, Generated, TestFindCell ? nullptr : &ActiveMineSurvey);
 	}
 	if (!Generated.IsEmpty() && UAcDungeonDressing::RoomUsesGreyMasonry(Cell, FindCell))
 	{
@@ -809,6 +816,8 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	// matching kit. Keep the original standalone warm bend rule as authored.
 	const bool bNeedsPassage = Room->Prefab == TEXT("EarthTunnel") &&
 		(Room->Name == TEXT("narrow") || Room->Name == TEXT("narrow-end") || Room->Name == TEXT("gray-bend") ||
+		 Room->Name == TEXT("gray-compact-three-way") ||
+		 Room->Slots.ContainsByPredicate([](const FAcLightSlot& Slot) { return Slot.bRecessedQuartz; }) ||
 		 (Room->Name.StartsWith(TEXT("warm-")) && Room->Name != TEXT("warm-bend")));
 	if (bNeedsPassage || Room->Slots.ContainsByPredicate([](const FAcLightSlot& Slot) { return Slot.bCeilingQuartz; }))
 	{
@@ -1016,6 +1025,7 @@ void UAcPrefabLightService::Reset()
 	Rooms.Reset();
 	RoomKeyByCell.Reset();
 	RuleRoomsByCell.Reset();
+	ActiveMineSurvey = {};
 	SanctuarySpireKeys.Reset();
 	Carried.Reset();
 	LastServerScanSeconds = -1.0e9;

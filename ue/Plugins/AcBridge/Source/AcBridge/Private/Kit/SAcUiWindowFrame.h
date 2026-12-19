@@ -102,6 +102,7 @@ private:
 	SHorizontalBox::FSlot* FooterActionsSlot = nullptr;
 	/** The status line (the frame's text block), which the footer row follows. */
 	TSharedPtr<SWidget> StatusWidget;
+	TSharedPtr<SWidget> TabsWidget;
 	TSharedPtr<SBox> BodyBox;
 	FAcUiWindowFramePaint Paint;
 	FSlateBrush FillBrush;
@@ -126,6 +127,7 @@ private:
 	FMargin GetTitlePadding() const;
 	/** The title row's padding: Classic's art centres the row in its title box, which reaches over the rule band. */
 	FMargin GetTitleRowPadding() const;
+	FMargin GetBodyPadding() const;
 	/** Minimum height for the title row from the theme's `size.titleBarHeight` (unset when 0). */
 	FOptionalSize GetTitleRowMinHeight() const;
 	/** The close control, which Classic's title centring measures. */

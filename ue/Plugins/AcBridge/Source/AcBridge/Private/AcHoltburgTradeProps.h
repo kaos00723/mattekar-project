@@ -12,11 +12,13 @@ struct FProp
 	const TCHAR* Name;
 };
 
+inline constexpr uint32 Hay = 0x0100069A;
+
 inline constexpr FProp Props[] = {
 	{0x01000075, TEXT("hide_roll")},
 	{0x01000C00, TEXT("sleeping_mat")},
 	{0x02000FB4, TEXT("backpack")},
-	{0x0100069A, TEXT("hay")},
+	{Hay, TEXT("hay")},
 	{0x01000E0E, TEXT("hanging_chain")},
 	{0x020000F8, TEXT("necklace")},
 	{0x02000179, TEXT("sapphire")},
@@ -43,5 +45,6 @@ inline FString AssetPath(const TCHAR* Name)
 // replaced wherever its setup is placed, town or dungeon (#7845): the hay alone is the commonest
 // dungeon floor prop (4,700 straw piles in 239 dungeons). A custom world's caller admits only a
 // setup whose record matches retail (UAcWorldStreamer::CanDressSharedBuilding).
-void Attach(UStaticMeshComponent& Source, uint32 ModelId);
+void Attach(UStaticMeshComponent& Source, uint32 ModelId, TConstArrayView<uint32> CellSurfaces = {},
+	const FVector& AcPosition = FVector::ZeroVector);
 }

@@ -339,6 +339,11 @@ public:
 	void HandleLogCommand(const FString& Argument);
 	/** Tests: take Folder as the installed client's folder for /log's names. */
 	void SetLogFolderForTesting(const FString& Folder) { LogFolderForTesting = Folder; }
+	/**
+	 * #8743: a line the client writes itself (Find Target's alert), never sent: a game line of type 0 (green), shown
+	 * where the game's system lines show, in the main Chat tab by default.
+	 */
+	void PostLocalNotice(const FString& Text) { PostLogNotice(Text); }
 
 private:
 	friend class UAcChatWidget;

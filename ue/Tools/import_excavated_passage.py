@@ -23,10 +23,15 @@ def build():
         vertex = node(unreal.MaterialExpressionVertexColor)
         ochre = node(unreal.MaterialExpressionScalarParameter)
         quiet(ochre, 'parameter_name', 'Ochre')
+        mixed = node(unreal.MaterialExpressionScalarParameter)
+        quiet(mixed, 'parameter_name', 'MixedEnds')
         fitted = node(unreal.MaterialExpressionScalarParameter)
         quiet(fitted, 'parameter_name', 'FittedBody')
+        tread = node(unreal.MaterialExpressionTextureCoordinate)
+        quiet(tread, 'coordinate_index', 1)
         pins = dict(LocalPosition=local, ShellNormal=node(unreal.MaterialExpressionVertexNormalWS), FittedBody=fitted,
-                    Role=(vertex, 'A'), Bend=(vertex, 'R'), FloorRole=(vertex, 'G'), Slope=(vertex, 'B'), Ochre=ochre,
+                     Role=(vertex, 'A'), Bend=(vertex, 'R'), FloorRole=(vertex, 'G'), Slope=(vertex, 'B'), Ochre=ochre,
+                     MixedEnds=mixed, Tread=tread,
                     UV=node(unreal.MaterialExpressionTextureCoordinate), P=node(unreal.MaterialExpressionWorldPosition),
                     OriginCm=add_world_origin_cm(node, '/Game/Mattekar/RuntimeContent/MPC_AcWorld', -400, 0))
         paths = dict(Clay=ROOT+'T_clay_Color', Gravel=ROOT+'T_gravel_Color', ClaySlope=ROOT+'T_clay_Surface',

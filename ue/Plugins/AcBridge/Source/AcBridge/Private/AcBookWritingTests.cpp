@@ -350,7 +350,7 @@ bool FAcBookAddPageTest::RunTest(const FString& Parameters)
 
 	Fixture.Session.MaxPages = 10u;
 	Fixture.OpenBook(TEXT("Blank Book"), {}, -1);
-	TestTrue(TEXT("a blank book with room adds a page"), Reads(TEXT("Add page"), true, TEXT("Add a page to this book.")));
+	TestTrue(TEXT("a blank book with room adds a page"), Reads(TEXT("Add Page"), true, TEXT("Add a page to this book.")));
 	Fixture.Click(TEXT("BookNext"));
 	TestTrue(TEXT("its first"), Fixture.Sent.Num() == 1 && Fixture.Sent[0].Operation == AC_BOOK_OP_SHOW_PAGE &&
 		Fixture.Sent[0].Page == 0);
@@ -361,7 +361,7 @@ bool FAcBookAddPageTest::RunTest(const FString& Parameters)
 	Fixture.Click(TEXT("BookNext"));
 	Fixture.Answer();
 	TestTrue(TEXT("on the last page of a book with room it adds one"),
-		Reads(TEXT("Add page"), true, TEXT("Add a page to this book.")));
+		Reads(TEXT("Add Page"), true, TEXT("Add a page to this book.")));
 	Type(Fixture, TEXT("Second, and more."));
 	Fixture.Click(TEXT("BookNext"));
 	const uint32 Generation = Fixture.Session.BookGeneration;
@@ -385,19 +385,19 @@ bool FAcBookAddPageTest::RunTest(const FString& Parameters)
 
 	OpenOwnBook(Fixture, {MakeOwnPage(TEXT("First.")), MakeOwnPage(TEXT(" \n "))}, 1, 3u);
 	TestTrue(TEXT("retail adds no page after the player's own blank one"),
-		Reads(TEXT("Add page"), false, TEXT("Write on this page first.")));
+		Reads(TEXT("Add Page"), false, TEXT("Write on this page first.")));
 	const int32 Before = Fixture.Sent.Num();
 	TestFalse(TEXT("nothing to ask"), Fixture.Domain->AddPage());
 	Type(Fixture, TEXT("Words."));
-	TestTrue(TEXT("words on it allow one"), Reads(TEXT("Add page"), true, TEXT("Add a page to this book.")));
+	TestTrue(TEXT("words on it allow one"), Reads(TEXT("Add Page"), true, TEXT("Add a page to this book.")));
 	Type(Fixture, TEXT("  "));
-	TestTrue(TEXT("and clearing it again does not"), Reads(TEXT("Add page"), false, TEXT("Write on this page first.")) &&
+	TestTrue(TEXT("and clearing it again does not"), Reads(TEXT("Add Page"), false, TEXT("Write on this page first.")) &&
 		Fixture.Sent.Num() == Before);
 
 	Fixture.Session.MaxPages = 5u;
 	Fixture.OpenBook(TEXT("A Letter"), {MakePage(TEXT("Well met.")), MakePage(TEXT(""))}, 1);
 	TestTrue(TEXT("after a blank page that is not the player's, it adds one"),
-		Reads(TEXT("Add page"), true, TEXT("Add a page to this book.")));
+		Reads(TEXT("Add Page"), true, TEXT("Add a page to this book.")));
 	return true;
 }
 

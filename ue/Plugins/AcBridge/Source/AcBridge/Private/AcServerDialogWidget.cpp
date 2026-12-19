@@ -117,6 +117,10 @@ TSharedRef<SWidget> UAcServerDialogWidget::RebuildWidget()
 
 void UAcServerDialogWidget::ApplyThemeSpacing()
 {
+	if (DialogText && DeclineButton)
+	{
+		AcSocialWidgetParts::ApplyQuestionStyle(*DialogText, *DeclineButton);
+	}
 	const FAcUiThemeSizes& Sizes = AcUiTheme::Get().Refs.Size;
 	if (Plate)
 	{
@@ -165,7 +169,8 @@ void UAcServerDialogWidget::ShowDialog(bool bShow, const FString& InText, bool b
 		SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 		if (bShow)
 		{
-			// The text may wrap differently from the last dialog's: lay it out on the paint that shows it.
+			// DPI may have changed while hidden, independently of the theme.
+			ApplyThemeSpacing();
 			RequestLayoutSettle();
 		}
 	}

@@ -550,7 +550,7 @@ UWidget* UAcVendorWidget::BuildGoods()
 	{
 		HeadingSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, GAcVendorHeadingGap));
 	}
-	UTextBlock* Heading = MakeInventoryText(&Tree, TEXT("VendorStockHeading"), LOCTEXT("ForSale", "For sale"), 0,
+	UTextBlock* Heading = MakeInventoryText(&Tree, TEXT("VendorStockHeading"), LOCTEXT("ForSale", "For Sale"), 0,
 		AcTextStyle::Accent(), AcTextStyle::EAcTextRole::Heading);
 	if (UHorizontalBoxSlot* TitleSlot = HeadingRow->AddChildToHorizontalBox(Heading))
 	{
@@ -561,7 +561,7 @@ UWidget* UAcVendorWidget::BuildGoods()
 	// #8689: ACUI 05_controls uses the green dropdown set for the vendor's category filter.
 	CategoryDropdown->SetSkinFamilies(FName(TEXT("drop_green")), FName(TEXT("drop_green_list")),
 		FName(TEXT("drop_green_row")));
-	CategoryDropdown->SetAccessibleLabel(LOCTEXT("CategoryLabel", "Show category"));
+	CategoryDropdown->SetAccessibleLabel(LOCTEXT("CategoryLabel", "Show Category"));
 	CategoryDropdown->SetOptions(AcVendorWidgetParts::PresentCategories({}));
 	CategoryDropdown->OnDropdownKeyChanged().AddUObject(this, &UAcVendorWidget::HandleCategoryChanged);
 	if (UHorizontalBoxSlot* CategorySlot = HeadingRow->AddChildToHorizontalBox(CategoryDropdown))
@@ -580,6 +580,8 @@ UWidget* UAcVendorWidget::BuildGoods()
 	}
 	StockList = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("VendorStockList"));
 	StockList->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	// #8689 (F04): in ACUI's list_box the header steps in by the room the goods' bar takes while they scroll.
+	Header->FollowScrollBarRoom(*StockList, true);
 	if (UOverlaySlot* ListSlot = Area->AddChildToOverlay(StockList))
 	{
 		ListSlot->SetHorizontalAlignment(HAlign_Fill);
@@ -639,10 +641,10 @@ UWidget* UAcVendorWidget::BuildTrade()
 		}
 		return Group;
 	};
-	SellTotalGroup = MakeTotal(TEXT("VendorSellTotalGroup"), LOCTEXT("YouGet", "You get"), TEXT("VendorSellTotal"),
+	SellTotalGroup = MakeTotal(TEXT("VendorSellTotalGroup"), LOCTEXT("YouGet", "You Get"), TEXT("VendorSellTotal"),
 		SellTotal, 0.0f);
 	// The last total ends where the lines' prices do.
-	BuyTotalGroup = MakeTotal(TEXT("VendorBuyTotalGroup"), LOCTEXT("YouPay", "You pay"), TEXT("VendorBuyTotal"),
+	BuyTotalGroup = MakeTotal(TEXT("VendorBuyTotalGroup"), LOCTEXT("YouPay", "You Pay"), TEXT("VendorBuyTotal"),
 		BuyTotal, AcUiKitMetrics::ListRowPaddingX);
 
 	UOverlay* Area = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("VendorTradeArea"));
@@ -666,7 +668,7 @@ UWidget* UAcVendorWidget::BuildTrade()
 		LOCTEXT("TradeEmpty", "Double-click an item for sale to add it, then select Buy."),
 		LOCTEXT("TradeEmptyDetail",
 			"To sell, drag items here from your inventory or double-click them there (for a stack, choose how many and "
-			"select Add to sale), then select Sell."));
+			"select Add to Sale), then select Sell."));
 	if (UOverlaySlot* StateSlot = Area->AddChildToOverlay(TradeState))
 	{
 		StateSlot->SetHorizontalAlignment(HAlign_Fill);
@@ -797,7 +799,7 @@ TSharedRef<SWidget> UAcVendorWidget::RebuildWidget()
 			NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			NameSlot->SetVerticalAlignment(VAlign_Center);
 		}
-		UTextBlock* PurseLabel = MakeInventoryText(&Tree, TEXT("VendorPurseLabel"), LOCTEXT("YouHave", "You have"), 0,
+		UTextBlock* PurseLabel = MakeInventoryText(&Tree, TEXT("VendorPurseLabel"), LOCTEXT("YouHave", "You Have"), 0,
 			AcTextStyle::TextMuted());
 		if (UHorizontalBoxSlot* LabelSlot = Top->AddChildToHorizontalBox(PurseLabel))
 		{
@@ -902,7 +904,7 @@ void UAcVendorWidget::AskSellQuantity(int64 Iid, int64 Count, const FString& Nam
 	const int32 Maximum = static_cast<int32>(FMath::Clamp<int64>(Count, 1, MAX_int32));
 	CommitPrompt->SetCancelLabel(LOCTEXT("Cancel", "Cancel"));
 	// All of it by default: a whole stack is the common sale, and Enter keeps it one keystroke.
-	CommitPrompt->AskQuantity(MakeSellQuestion(Iid), LOCTEXT("AddToSale", "Add to sale"), 1, Maximum, Maximum,
+	CommitPrompt->AskQuantity(MakeSellQuestion(Iid), LOCTEXT("AddToSale", "Add to Sale"), 1, Maximum, Maximum,
 		LOCTEXT("QuantityName", "quantity"), EAcUiButtonRole::Primary, Payload, EAcUiClaim::Confirmation);
 	FooterBox->SetMinDesiredWidth(GAcVendorPromptMinWidth);
 	ApplyVendor();

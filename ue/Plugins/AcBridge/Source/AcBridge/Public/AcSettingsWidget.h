@@ -358,6 +358,11 @@ private:
 	void ClearDungeonMapRevealAllRowWidgets();
 	void RefreshDungeonMapRevealAllRow(const FMattekarLocalSettingsValues& Draft,
 		const FMattekarLocalSettingsValues& Committed);
+	/** #8743: the Compass rotation row in Interface (AcSettingsWidgetDungeonMap.cpp). */
+	void AddRotateCompassRow();
+	void AddEnableFindTargetRow();
+	/** #8743: Compass Impassable Terrain and Compass Contour Lines, under Rotate Compass with Character. */
+	void AddCompassTerrainRows();
 	/** ADR 0060: Gameplay's Modern Behaviour group (AcSettingsWidgetModernBehaviours.cpp). */
 	void AddModernBehaviourRows();
 	void ClearModernBehaviourRowWidgets();
@@ -483,6 +488,8 @@ private:
 	static constexpr float CategoryRailGutter = 18.0f;
 	void ApplyCategoryRailWidth();
 	void ApplyFooterSpacing();
+	/** #8689: the header rule shows only on a card without skin window art (ACUI's title bar stands in for it). */
+	void ApplyHeaderRuleTheme();
 	/** Name of the focused settings control, so a rebuild can hand focus back. */
 	FName FocusedControlName() const;
 	void RestoreFocusByName(FName ControlName);
@@ -555,7 +562,11 @@ private:
 		const FText& Description, TObjectPtr<UAcUiSlider>& OutSlider,
 		TObjectPtr<UTextBlock>& OutValue,
 		float MinValue, float MaxValue, float Step);
-	/** A toggle row (#2397): its label and description in the copy column, a shell-focusable kit check box <Name>Check. */
+	/**
+	 * A toggle row (#2397): its label and description in the copy column, a shell-focusable kit check box <Name>Check,
+	 * and just left of the box its unapplied-change marker <Name>Changed (SetToggleChanged). No On/Off line: the box
+	 * says it.
+	 */
 	UHorizontalBox* MakeToggleRow(FName Name, const FText& Label,
 		const FText& Description, TObjectPtr<UAcUiCheckBox>& OutCheckBox);
 	/**
@@ -591,6 +602,10 @@ private:
 	void AnnounceAccessibility(const FText& Announcement);
 	/** Text, marker colour and spoken phrasing for one row's current value. */
 	void SetRowValue(UTextBlock* Label, const FText& Value, bool bChanged);
+	/** A toggle row's unapplied-change marker beside its check box: the accent " *" while changed, collapsed otherwise. */
+	void SetToggleChanged(UAcUiCheckBox* CheckBox, bool bChanged);
+	/** A held-off toggle's reason line (VSync under Frame Generation, Headphones under Faithful): muted, shown only then. */
+	void SetToggleDisabledReason(UTextBlock* Reason, bool bDisabled, const FText& Text);
 	/** Size the frame for the settings page; let the system-menu root take a narrow card. */
 	void ApplyFrameSizeForMode();
 	/** Drives the transient-status hold and fade; see NativeTick. */
@@ -701,6 +716,10 @@ private:
 	UFUNCTION() void HandleRecklessnessOnMissileChanged(bool bChecked);
 	void HandleModernBehaviourChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
 	UFUNCTION() void HandleDungeonMapRevealAllChanged(bool bChecked);
+	UFUNCTION() void HandleRotateCompassChanged(bool bChecked);
+	UFUNCTION() void HandleEnableFindTargetChanged(bool bChecked);
+	UFUNCTION() void HandleCompassImpassableChanged(bool bChecked);
+	UFUNCTION() void HandleCompassContourChanged(bool bChecked);
 	UFUNCTION() void HandleWindowDockingChanged(bool bChecked);
 	UFUNCTION() void HandleOpenInventoryWhenLootingChanged(bool bChecked);
 	UFUNCTION() void HandleLowHealthWarningThresholdChanged(float Value);
@@ -781,6 +800,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USizeBox> FrameSize;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> OriginalViewCapabilityValue;
 	UPROPERTY(Transient) TObjectPtr<UBorder> FramePanel;
+	UPROPERTY(Transient) TObjectPtr<UWidget> HeaderRule = nullptr;
 	UPROPERTY(Transient) TObjectPtr<USafeZone> SafeZonePanel;
 	UPROPERTY(Transient) TObjectPtr<UScaleBox> SettingsScaleBox;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> RootPanel;
@@ -969,64 +989,43 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> WeatherVolumeValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> InterfaceVolumeValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> MusicVolumeValue;
+	/** Why the Headphones box is held off (Faithful audio); collapsed while it is not. */
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> Headphones3DValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> NormalizeEffectsValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> MonoDownmixValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReducedDynamicsValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighlightSlopesValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighlightWaterValue;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> TerrainHighlightDistanceSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> TerrainHighlightDistanceValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReduceFlashesValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextMissesValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideSelfEvadesCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextHideSelfEvadesValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideNoDamageTakenCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextHideNoDamageTakenValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideSelfResistsCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideTargetEvadesCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideNoDamageDealtCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> FloatingCombatTextHideTargetResistsCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextHideSelfResistsValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextHideTargetEvadesValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextHideNoDamageDealtValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> FloatingCombatTextHideTargetResistsValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> NameplateHostilesCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> NameplatePlayersCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> NameplateNpcsCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> NameplateHostilesValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> NameplatePlayersValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> NameplateNpcsValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> NameplateDistanceSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> NameplateDistanceValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> NameplateEffectIconSizeSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> NameplateEffectIconSizeValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> LowHealthWarningCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ItemTooltipComparisonCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> ItemTooltipComparisonValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ExaminePreviewCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> ExaminePreviewValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ColorItemsByCantripCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> ColorItemsByCantripValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> RecklessnessOnMissileCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> RecklessnessOnMissileValue = nullptr;
-	/** ADR 0060: each Modern Behaviour row's box and value line, by behaviour id. */
+	/** ADR 0060: each Modern Behaviour row's box, by behaviour id. */
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UAcUiCheckBox>> ModernBehaviourCheckBoxes;
-	UPROPERTY(Transient) TMap<FName, TObjectPtr<UTextBlock>> ModernBehaviourValues;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> DungeonMapRevealAllCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> DungeonMapRevealAllValue = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> RotateCompassCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> EnableFindTargetCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> CompassImpassableCheckBox = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> CompassContourCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WindowDockingCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> WindowDockingValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> OpenInventoryWhenLootingCheckBox = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> OpenInventoryWhenLootingValue = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowHealthWarningValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> LowHealthWarningThresholdSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LowHealthWarningThresholdValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> DefaultCameraDistanceSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> DefaultCameraDistanceValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> UseCurrentCameraDistanceButton = nullptr;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReduceEnvironmentalMotionValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> HighContrastValue;
+	/** Why VSync's box is held off (Frame Generation); collapsed while it is not. */
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> VSyncValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> VideoMemoryValue;
 	double VideoMemoryRefreshedSeconds = 0.0;
@@ -1036,7 +1035,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> BrightnessValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LookHorizontalValue;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> LookVerticalValue;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> InvertVerticalValue;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> BindingConflictPanel;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> BindingConflictText;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> ReplaceBindingButton;
@@ -1049,7 +1047,8 @@ private:
 	/** Each choice row's kit stepper, by setting id. */
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UAcUiStepper>> ChoiceSteppers;
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UAcUiCheckBox>> GameplayCheckBoxes;
-	UPROPERTY(Transient) TMap<FName, TObjectPtr<UTextBlock>> GameplayValueLabels;
+	/** Each toggle row's unapplied-change marker beside its box (MakeToggleRow, SetToggleChanged), by box. */
+	UPROPERTY(Transient) TMap<TObjectPtr<UAcUiCheckBox>, TObjectPtr<UTextBlock>> ToggleChangedMarks;
 	UPROPERTY(Transient) TArray<TObjectPtr<UButton>> FocusButtons;
 	/** The rows' shell-focusable kit check boxes and sliders, which draw their own focus edge. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UWidget>> FocusControls;

@@ -401,9 +401,12 @@ void UAcMapDomain::DescribeObject(const FAcFrameContextV2& Ctx, uint32 Iid, bool
 	// Its name: the radar's (portals, lifestones and people show on it), else the world tooltip's, once it has asked.
 	const AcRadarFrame& Radar = Ctx.Frame->radar;
 	const uint32 Contacts = (Radar.flags & AC_RADAR_VALID) != 0u ? FMath::Min<uint32>(Radar.contact_count, AC_BRIDGE_MAX_RADAR_CONTACTS) : 0u;
+	// A zoomed-out Compass (#8743) has the native session add contacts past the game's range: keep to it.
+	const float VisibleSquared = FMath::Square(FMath::Max(0.0f, Radar.range - 1.0f));
 	for (uint32 Index = 0; Index < Contacts; ++Index)
 	{
-		if (Radar.contacts[Index].object_id == Iid)
+		const AcVec3& Relative = Radar.contacts[Index].relative;
+		if (Radar.contacts[Index].object_id == Iid && FMath::Square(Relative.x) + FMath::Square(Relative.y) < VisibleSquared)
 		{
 			OutName = UTF8_TO_TCHAR(Radar.contacts[Index].name);
 			break;

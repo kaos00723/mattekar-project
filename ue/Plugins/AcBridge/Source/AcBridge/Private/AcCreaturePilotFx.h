@@ -8,11 +8,20 @@
 #include "Misc/Optional.h"
 #include "UObject/NameTypes.h"
 
-/** A point drool hangs from: an authored bone and a position in the mesh's bind space (cm). */
+/** Drool liquid appearance selected by fx-6 drool_style or a drool point's per-anchor style. */
+enum class EAcCreatureDroolStyle : uint8
+{
+	Saliva = 0,
+	Acid = 1,
+	Blood = 2,
+};
+
+/** A point drool hangs from: an authored bone, a position in the mesh's bind space (cm) and its liquid style. */
 struct FAcCreaturePilotDroolPoint
 {
 	FName Bone;
 	FVector Position = FVector::ZeroVector;
+	EAcCreatureDroolStyle Style = EAcCreatureDroolStyle::Saliva;
 };
 
 /** A star of light on the body (fx-4 flares): an authored bone, a position in the mesh's bind space (cm), its colour
@@ -44,6 +53,7 @@ struct FAcCreaturePilotFx
 {
 	static constexpr float MinGlowPulsePeriod = 1.0f;
 	static constexpr float MaxGlowPulsePeriod = 60.0f;
+	static constexpr int32 DroolStyleCount = 3;
 	static constexpr int32 MaxDroolPoints = 8;
 	static constexpr float MaxFurSwayCm = 10.0f;
 	static constexpr float MaxMarkingGlow = 8.0f;
@@ -66,7 +76,7 @@ struct FAcCreaturePilotFx
 	float WetFlowSpeed = 0.0f;
 	float WetDarkening = 0.0f;
 	bool bEmissiveTintCloth = false;
-	bool bAcidDrool = false;
+	EAcCreatureDroolStyle DroolStyle = EAcCreatureDroolStyle::Saliva;
 	TArray<FAcCreaturePilotDroolPoint> Drool;
 	TArray<FAcCreaturePilotFlare> Flares;
 };

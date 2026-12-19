@@ -4,6 +4,7 @@
 
 #include "AcAuthoredPropPolicy.h"
 #include "AcBridgeSubsystem.h"
+#include "AcDarkChamber.h"
 #include "AcDrudgeCitadel.h"
 #include "AcDungeonDressing.h"
 #include "AcEnvCellPatch.h"
@@ -109,6 +110,7 @@ void UAcPrefabLightService::SurveyRuleLights(FOutputDevice& Output) const
 		// of the finish rooms anchored in the block, as if lit (in play only a lit one counts, and only from a finish room
 		// whose cells the slot's room reaches). Retail's do not count: a rule slot over one replaces it.
 		const TArray<TPair<FVector, FString>> BlockChandeliers = SurveyChandeliers(Word, BlockCells);
+		AcDarkChamber::FMineSurvey MineSurvey;
 		for (const TPair<uint32, FAcEnvCell>& Pair : BlockCells)
 		{
 			const FAcEnvCell& Cell = Pair.Value;
@@ -133,7 +135,7 @@ void UAcPrefabLightService::SurveyRuleLights(FOutputDevice& Output) const
 			TArray<AcDungeonLightRules::FRuleRoom> RuleRooms;
 			for (const TSharedPtr<const AcDungeonLightRules::FRuleSet>& Rules : RuleSets)
 			{
-				AcDungeonLightRules::Generate(*Rules, Cell, FindCell, Unlit, RuleRooms);
+				AcDungeonLightRules::Generate(*Rules, Cell, FindCell, Unlit, RuleRooms, &MineSurvey);
 			}
 			const bool bCellHasLight = Cell.Statics.ContainsByPredicate([this](const FAcScenePlacement& Static) { return IsLightSource(Static.ModelId); });
 			const bool bLitAbove = Cell.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Portal)
@@ -242,6 +244,7 @@ void UAcPrefabLightService::MapDungeonCells(uint32 Landblock, FOutputDevice& Out
 	auto FindCell = [&Block, Landblock](uint16 Index) { return Block.Find((Landblock << 16) | Index); };
 	auto Unlit = [](const FAcEnvCell&) { return false; };
 	TArray<FString> CellRows;
+	AcDarkChamber::FMineSurvey MineSurvey;
 	for (const TPair<uint32, FAcEnvCell>& Pair : Block)
 	{
 		const FAcEnvCell& Cell = Pair.Value;
@@ -274,7 +277,7 @@ void UAcPrefabLightService::MapDungeonCells(uint32 Landblock, FOutputDevice& Out
 		TArray<AcDungeonLightRules::FRuleRoom> RuleRooms;
 		for (const TSharedPtr<const AcDungeonLightRules::FRuleSet>& Rules : RuleSets)
 		{
-			AcDungeonLightRules::Generate(*Rules, Cell, FindCell, Unlit, RuleRooms);
+			AcDungeonLightRules::Generate(*Rules, Cell, FindCell, Unlit, RuleRooms, &MineSurvey);
 		}
 		for (const AcDungeonLightRules::FRuleRoom& RuleRoom : RuleRooms)
 		{

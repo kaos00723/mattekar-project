@@ -4,8 +4,16 @@
 #include "AcActionBarDomain.h"
 #include "AcActionBarMetrics.h"
 #include "AcActionBarSpellDrop.h"
+#include "AcBridgeSubsystem.h"
+#include "AcHoverCardBuilder.h"
+#include "AcMagicDomain.h"
+#include "AcMagicModel.h"
 #include "AcSpellDragOperation.h"
+#include "AcSpellIconArt.h"
+#include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
+#include "AcUiTheme.h"
+#include "Engine/World.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/SizeBox.h"
 #include "InputCoreTypes.h"
@@ -32,10 +40,13 @@ void UAcActionBarSlotWidget::NativeConstruct()
 			: FAcUiItemSlotDragProvider::CreateUObject(this, &UAcActionBarSlotWidget::HandleTileDrag));
 	}
 	ApplyToTile();
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
+	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]() { ApplyToTile(); });
 }
 
 void UAcActionBarSlotWidget::NativeDestruct()
 {
+	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	if (Tile)
 	{
 		Tile->OnSlotClicked().RemoveAll(this);
@@ -115,6 +126,56 @@ void UAcActionBarSlotWidget::ApplyToTile()
 	if (!DisplayedSpell.Description.IsEmpty())
 	{
 		Details += TEXT("\n") + DisplayedSpell.Description;
+	}
+	if (AcUiTheme::UsesHoverCardLayout())
+	{
+		const TWeakObjectPtr<UAcActionBarSlotWidget> WeakThis(this);
+		UAcTooltipWidget::ApplyRich(Tile, FAcUiRichTooltipProvider::CreateLambda([WeakThis]()
+		{
+			const UAcActionBarSlotWidget* Self = WeakThis.Get();
+			if (Self == nullptr || Self->DisplayedSpell.SpellId <= 0)
+			{
+				return FAcUiRichTooltipContent();
+			}
+			FAcMagicSpellValue Spell;
+			if (const UWorld* World = Self->GetWorld())
+			{
+				if (const UAcBridgeSubsystem* Bridge = World->GetSubsystem<UAcBridgeSubsystem>())
+				{
+					if (const UAcMagicDomain* MagicDomain = Bridge->GetDomain<UAcMagicDomain>())
+					{
+						if (const UAcMagicModel* MagicModel = MagicDomain->GetModel())
+						{
+							if (const FAcMagicSpellValue* Live = MagicModel->FindSpell(Self->DisplayedSpell.SpellId))
+							{
+								Spell = *Live;
+							}
+						}
+					}
+				}
+			}
+			if (Spell.SpellId <= 0)
+			{
+				Spell.SpellId = Self->DisplayedSpell.SpellId;
+				Spell.IconId = Self->DisplayedSpell.IconId;
+				Spell.Name = Self->DisplayedSpell.Name;
+				Spell.Description = Self->DisplayedSpell.Description;
+				Spell.BaseMana = Self->DisplayedSpell.BaseMana;
+				Spell.Bitfield = Self->DisplayedSpell.bSelfTargeted
+					? static_cast<int32>(AcSpellIconArt::SelfTargetedBit) : 0;
+			}
+			FText ExtraNote;
+			if (Self->IsEndowmentSlot())
+			{
+				ExtraNote = Self->EndowmentItemName.IsEmpty()
+					? NSLOCTEXT("MattekarActionBar", "EndowmentCastByWielded", "Cast by the item you wield")
+					: FText::Format(NSLOCTEXT("MattekarActionBar", "EndowmentCastByItem", "Cast by your {0}"),
+						FText::FromString(Self->EndowmentItemName));
+			}
+			return AcHoverCardBuilder::BuildSpellCard(Spell, Self->DisplayedArt, ExtraNote,
+				UAcTooltipWidget::GetRichTooltipRoom(*Self));
+		}));
+		return;
 	}
 	UAcTooltipWidget::Apply(Tile, FText::FromString(Details));
 }

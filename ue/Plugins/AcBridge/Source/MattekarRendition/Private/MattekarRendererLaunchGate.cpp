@@ -146,7 +146,7 @@ FText FMattekarRendererLaunchGate::BuildRefusalMessage(
 
 FText FMattekarRendererLaunchGate::GetRefusalTitle()
 {
-	return LOCTEXT("UnsupportedRendererTitle", "Mattekar: unsupported graphics hardware");
+	return LOCTEXT("UnsupportedRendererTitle", "Mattekar: Unsupported Graphics Hardware");
 }
 
 #undef LOCTEXT_NAMESPACE

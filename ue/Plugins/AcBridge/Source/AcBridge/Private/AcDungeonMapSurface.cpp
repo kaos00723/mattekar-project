@@ -74,7 +74,7 @@ public:
 	{
 		Owner = Args._Owner;
 		ForceVolatile(true); // the player moves every frame
-		SetAccessibleBehavior(EAccessibleBehavior::Custom, TAttribute<FText>(NSLOCTEXT("MattekarMap", "DungeonMapSurface", "Dungeon map")));
+		SetAccessibleBehavior(EAccessibleBehavior::Custom, TAttribute<FText>(NSLOCTEXT("MattekarMap", "DungeonMapSurface", "Dungeon Map")));
 	}
 
 	virtual FVector2D ComputeDesiredSize(float) const override

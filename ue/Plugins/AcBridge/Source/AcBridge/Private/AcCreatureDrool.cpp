@@ -19,13 +19,15 @@ static constexpr double GrowSpeedMin = 2.0;
 static constexpr double GrowSpeedMax = 7.0;
 static constexpr double PauseMax = 1.4;
 
-void FAcCreatureDroolSim::Reset(TConstArrayView<FVector> Anchors, double Scale, int32 Seed)
+void FAcCreatureDroolSim::Reset(TConstArrayView<FVector> Anchors, double Scale, int32 Seed,
+	TConstArrayView<int32> AnchorStyles)
 {
 	Random.Initialize(Seed);
 	Strands.SetNum(Anchors.Num());
 	Drops.Reset();
 	for (int32 Index = 0; Index < Anchors.Num(); ++Index)
 	{
+		Strands[Index].Style = AnchorStyles.IsValidIndex(Index) ? AnchorStyles[Index] : 0;
 		Restart(Strands[Index],Anchors[Index],Scale);
 		// Points on one lip do not all start together.
 		Strands[Index].Pause = Random.FRandRange(0.0,PauseMax);
@@ -120,6 +122,7 @@ void FAcCreatureDroolSim::Advance(const FVector& Anchor, FStrand& Strand, const 
 		Drop.Position = Strand.Points[Segments];
 		Drop.Velocity = (Strand.Points[Segments] - Strand.Previous[Segments]) / DeltaSeconds;
 		Drop.Radius = Random.FRandRange(DropRadiusMin,DropRadiusMax) * Scale;
+		Drop.Style = Strand.Style;
 		Restart(Strand,Anchor,Scale);
 	}
 }
@@ -140,12 +143,14 @@ void FAcCreatureDroolSim::GetBlobs(double Scale, TArray<FBlob>& OutBlobs) const
 			// Overlapping beads read as one thread, thinning as it stretches away from the lip.
 			Blob.Length = Delta.Size() * 1.7 + Radius;
 			Blob.Radius = Radius * FMath::Lerp(1.0,0.55,double(Point) / Segments);
+			Blob.Style = Strand.Style;
 		}
 		// The drop gathering at the tip swells as the strand nears letting go.
 		FBlob& Bead = OutBlobs.AddDefaulted_GetRef();
 		Bead.Center = Strand.Points[Segments];
 		Bead.Radius = Radius * (0.9 + 1.1 * Strand.Length / FMath::Max(Strand.MaxLength,UE_SMALL_NUMBER));
 		Bead.Length = Bead.Radius * 2.4;
+		Bead.Style = Strand.Style;
 	}
 	for (const FDrop& Drop : Drops)
 	{
@@ -155,5 +160,6 @@ void FAcCreatureDroolSim::GetBlobs(double Scale, TArray<FBlob>& OutBlobs) const
 		Blob.Radius = Drop.Radius;
 		// Stretched a little along its fall, as a drop reads in motion.
 		Blob.Length = Drop.Radius * 2.0 + FMath::Min(Drop.Velocity.Size() * 0.004,Drop.Radius * 3.0);
+		Blob.Style = Drop.Style;
 	}
 }

@@ -43,7 +43,20 @@ namespace AcUiSkinTab
 		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FLinearColor& Tint)
 	{
 		int32 Layer = LayerId;
-		const FVector2f Size = FVector2f(Geometry.GetLocalSize());
+		FVector2f Size = FVector2f(Geometry.GetLocalSize());
+		if (State == Selected)
+		{
+			// #8689: tab_selected is taller than tab_ready so its lower miter meets tab_line cleanly at the foot.
+			const FName HeightFamily = bFilledFace ? Family : PartFamily(Family, TEXT("frame"));
+			const AcUiSkin::FPiece* SelectedPiece = AcUiSkin::Find(HeightFamily, Selected);
+			const AcUiSkin::FPiece* ReadyPiece = AcUiSkin::Find(HeightFamily, Ready);
+			if (SelectedPiece && ReadyPiece)
+			{
+				const float ExtraY = FMath::Max(0.0f,
+					static_cast<float>(SelectedPiece->GetBoxSize().Y - ReadyPiece->GetBoxSize().Y));
+				Size.Y += ExtraY;
+			}
+		}
 		for (const FLayer& Each : Plan(Family, State, bFilledFace))
 		{
 			if (const AcUiSkin::FPiece* Piece = AcUiSkin::Find(Each.Family, Each.State))

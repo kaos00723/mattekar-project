@@ -123,6 +123,14 @@ public:
 	/** The image glyph (SetImageLabel), while the button shows one. */
 	UImage* GetLabelImage() const { return LabelImage; }
 
+	/**
+	 * #8741: the room the text label keeps inside the plate's own padding, in place of the slot's default
+	 * (a key hint's trailing room, a dot's leading room). The label fits and centres in what is left. It
+	 * holds through theme, skin and contrast changes, which otherwise reset the content slot's padding; set
+	 * it here, never on GetContentSlot(). C++ only.
+	 */
+	void SetLabelRoom(const FMargin& Room);
+
 	/** The button is shown as on (SetToggled), whatever its role paints. */
 	UFUNCTION(BlueprintPure, Category = "Mattekar|Kit|Button")
 	bool IsToggled() const { return bToggled; }
@@ -290,6 +298,8 @@ private:
 	FName SkinSign;
 	/** A skin draws the button now (ApplyTheme). */
 	bool bSkinDrawn = false;
+	/** SetLabelRoom's room, kept through ApplyTheme; unset, the theme's default slot padding. */
+	TOptional<FMargin> LabelRoom;
 	/** The tooltip's own words (SetTooltip); empty, the accessible label. */
 	FText TooltipText;
 	/** The tooltip fits its words (SetTooltip). */

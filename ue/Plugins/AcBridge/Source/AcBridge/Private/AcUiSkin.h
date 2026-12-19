@@ -65,6 +65,8 @@ namespace AcUiSkin
 		FString TexturePrefix;
 		/** Texels a layout unit: a piece's display size is its texel size over this, unless the file gives one. */
 		double TexelsPerUnit = 1.0;
+		/** Textures were imported with sRGB-premultiplied RGB, so Draw uses PreMultipliedAlpha blending. */
+		bool bPremultipliedAlpha = false;
 		TArray<FPieceSpec> Pieces;
 	};
 
@@ -89,6 +91,7 @@ namespace AcUiSkin
 		FSlateBrush Brush;
 		float Pad = 0.0f;
 		float TexelsPerUnit = 1.0f;
+		bool bPremultipliedAlpha = false;
 		/** Its layout box at its own size: the display size less the pad on every side. */
 		FVector2D GetBoxSize() const;
 	};

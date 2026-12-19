@@ -213,7 +213,7 @@ void UAcSettingsWidget::ShowSystemRoot()
 	ResetStatusPresentation();
 	if (ResumeButton) { ResumeButton->SetKeyboardFocus(); }
 	AnnounceAccessibility(NSLOCTEXT(
-		"MattekarSettings", "SystemMenuAnnouncement", "System menu"));
+		"MattekarSettings", "SystemMenuAnnouncement", "System Menu"));
 	if (!Shell.bUsesNativeLayout) { RefreshAuthoredPresentation(); }
 }
 
@@ -348,6 +348,10 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	else if (SettingId == TEXT("ColorItemsByCantrip")) { Target = ColorItemsByCantripCheckBox; }
 	else if (SettingId == TEXT("RecklessnessOnMissile")) { Target = RecklessnessOnMissileCheckBox; }
 	else if (SettingId == TEXT("DungeonMapRevealAll")) { Target = DungeonMapRevealAllCheckBox; }
+	else if (SettingId == TEXT("RotateCompassWithCharacter")) { Target = RotateCompassCheckBox; }
+	else if (SettingId == TEXT("EnableFindTarget")) { Target = EnableFindTargetCheckBox; }
+	else if (SettingId == TEXT("CompassImpassableTerrain")) { Target = CompassImpassableCheckBox; }
+	else if (SettingId == TEXT("CompassContourLines")) { Target = CompassContourCheckBox; }
 	else if (SettingId == TEXT("WindowDocking")) { Target = WindowDockingCheckBox; }
 	else if (SettingId == TEXT("OpenInventoryWhenLooting")) { Target = OpenInventoryWhenLootingCheckBox; }
 	else if (SettingId == TEXT("LowHealthWarningThreshold")) { Target = LowHealthWarningThresholdSlider; }

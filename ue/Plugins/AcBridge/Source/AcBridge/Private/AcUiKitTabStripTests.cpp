@@ -503,6 +503,14 @@ bool FAcUiKitTabStripSegmentedNeverWrapsTest::RunTest(const FString& Parameters)
 		SAcUiTabRow::Plan(Desired, 450.0f, 0.0f, 0.0f, 0.0f).Size.Equals(FVector2D(300.0, 24.0)));
 	TestTrue(TEXT("an unknown width is its own width"),
 		SAcUiTabRow::Plan(Desired, 0.0f, 0.0f, 0.0f, 0.0f, true).Size.Equals(FVector2D(300.0, 24.0)));
+	// #8689: ACUI's skinned segments carry the skin's button side room as spare width, which a host too
+	// narrow for it drops, so the strip falls back to the compact padding instead of running past its host.
+	const FAcUiTabRowLayout Spare = SAcUiTabRow::Plan(Desired, 0.0f, 2.0f, 2.0f, 24.0f, true);
+	TestTrue(TEXT("a skinned strip asks for its segments' side room"), Spare.Size.Equals(FVector2D(376.0, 24.0)) &&
+		Spare.Sizes[0].Equals(FVector2D(114.0, 24.0)));
+	const FAcUiTabRowLayout Narrow = SAcUiTabRow::Plan(Desired, 340.0f, 2.0f, 2.0f, 24.0f, true);
+	TestTrue(TEXT("in a host short of that room it drops it"), Narrow.Fit == EAcUiTabRowFit::Compact &&
+		Narrow.Sizes[0].Equals(FVector2D(90.0, 24.0)) && Narrow.Size.Equals(FVector2D(304.0, 24.0)));
 	if (!FApp::CanEverRender())
 	{
 		AddWarning(TEXT("No renderer: the painted strip checks are skipped"));

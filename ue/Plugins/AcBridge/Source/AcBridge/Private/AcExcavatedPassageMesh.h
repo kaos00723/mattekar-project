@@ -7,6 +7,7 @@
 struct FAcEnvCell;
 struct FAcEnvCellPortal;
 struct FProcMeshSection;
+struct FProcMeshVertex;
 
 namespace AcExcavatedPassageMesh
 {
@@ -17,9 +18,15 @@ TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, bool bBend, const FTransf
 	ELowerFit LowerFit = ELowerFit::None, uint32 RockfallVariant = 0, uint32 CrownVariant = 0);
 /** Carry the generated stone over the rim of a fitted earth neighbour. */
 void JoinFittedEnd(FProcMeshSection& Section, const FVector& End);
+/** Turn only the shading of a diagonal bank into its adjoining straight rim. */
+void BlendBendNormals(FProcMeshSection& Section, uint8 MixedEnds);
 TArray<FProcMeshSection> BuildApproach(const FAcEnvCell& Cell, const FTransform& EntranceFrame);
 /** In a two-by-two room, bits name open corners clockwise from the anchor. Zero keeps the large room. */
 TArray<FProcMeshSection> BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, uint8 SmallOpenings = 0);
+/** Tessellate a convex panel with a fixed boundary at every detail level. */
+void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points, double Spacing,
+	double EdgeSpacing, TFunctionRef<FProcMeshVertex(const FVector&)> MakeVertex,
+	TConstArrayView<FVector> BoundarySamples = {});
 /** Embed a loose fragment in the visual floor, keeping its shape across detail levels. */
 void AddStone(FProcMeshSection& Section, const FVector& Center, double Radius, uint32 Seed, bool bShale);
 
@@ -41,5 +48,6 @@ double ChamberRoofHeight(const FVector& Native);
 TArray<FProcMeshSection> BuildChamberRoots(TConstArrayView<FRoofTile> Tiles, const FTransform& Frame);
 
 /** Encode the same metric rock and tread field on both sides of an admitted portal. */
-void ApplyMouthCharts(TArray<FProcMeshSection>& Levels, TConstArrayView<FTransform> Charts);
+void ApplyMouthCharts(TArray<FProcMeshSection>& Levels, TConstArrayView<FTransform> Charts,
+	TConstArrayView<FTransform> Rounded = {});
 } // namespace AcExcavatedPassageMesh

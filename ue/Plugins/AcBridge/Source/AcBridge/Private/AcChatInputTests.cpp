@@ -53,7 +53,7 @@ bool FAcChatReturnControlTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("draws its glyph"), Window->WidgetTree->FindWidget(TEXT("ChatReturnGlyph")));
 	TestTrue(TEXT("with no letter for a label"), Return->GetLabel().IsEmpty());
 	TestEqual(TEXT("and says what it does"), Return->GetAccessibleLabel().ToString(),
-		FString(TEXT("Return these 2 tabs to Chat")));
+		FString(TEXT("Return These 2 Tabs to Chat")));
 	const UWidget* ChatReturn = Fixture.Chat()->WidgetTree->FindWidget(TEXT("DetachedCloseButton"));
 	TestTrue(TEXT("the Chat window shows none"), ChatReturn == nullptr || !ChatReturn->IsVisible());
 
@@ -75,7 +75,7 @@ bool FAcChatReturnControlTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("to full within its ease"), Return->GetRenderOpacity(), 1.0f, 0.001f);
 	Window->UpdateReturnFade(Outside, UAcChatWidget::ReturnFadeSeconds);
 	TestEqual(TEXT("and fades again once the pointer leaves"), Return->GetRenderOpacity(), UAcChatWidget::ReturnFadedOpacity, 0.001f);
-	TestEqual(TEXT("its words never change"), Return->GetAccessibleLabel().ToString(), FString(TEXT("Return these 2 tabs to Chat")));
+	TestEqual(TEXT("its words never change"), Return->GetAccessibleLabel().ToString(), FString(TEXT("Return These 2 Tabs to Chat")));
 	return true;
 }
 

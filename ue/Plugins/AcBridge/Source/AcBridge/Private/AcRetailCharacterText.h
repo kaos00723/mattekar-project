@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcCharacterSheetTypes.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/UnrealString.h"
@@ -28,6 +29,13 @@ namespace AcRetailCharacter
 		const FString& FallbackName, const AcCore::FPlayerDescriptionQualities* Qualities);
 	void UpdateExperienceHeader(IAcOriginalViewRetailWindow& Window, const IAcOriginalViewUiAppearance& Appearance,
 		int32 Level, int64 Experience, TConstArrayView<int64> Thresholds, const AcCore::FPlayerDescriptionQualities* Qualities);
+	FString FormatBirthDate(int32 UnixTime);
+	FString FormatTimePlayed(int32 Seconds);
+	FString ResistanceRank(uint64 Strength, uint64 Endurance);
+	FString RegenerationRank(uint64 Strength, uint64 Endurance);
+	FString MasteryName(uint32 Property, int32 Mastery);
+	FAcCharacterInformation ReadInformation(const AcCore::FPlayerDescriptionQualities& Qualities,
+		int32 Weight, int32 Capacity);
 	TArray<FString> BuildInformation(const AcCore::FPlayerDescriptionQualities& Qualities,
 		const IAcOriginalViewUiAppearance& Appearance, int32 Weight, int32 Capacity);
 }

@@ -723,7 +723,7 @@ void UAcTargetHudWidget::RefreshDetailsToggle()
 		// Without its glyph the tab draws the kit's text arrow.
 		AcUiKitGlyphs::SetDisclosure(*DetailsToggleButton, bOpen);
 	}
-	DetailsToggleButton->SetAccessibleLabel(bOpen ? LOCTEXT("HideDetails", "Hide details") : LOCTEXT("ShowDetails", "Show details"));
+	DetailsToggleButton->SetAccessibleLabel(bOpen ? LOCTEXT("HideDetails", "Hide Details") : LOCTEXT("ShowDetails", "Show Details"));
 }
 
 bool UAcTargetHudWidget::IsWorldTooltipInCorner() const

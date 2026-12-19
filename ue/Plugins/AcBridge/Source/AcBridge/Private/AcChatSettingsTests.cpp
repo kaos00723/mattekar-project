@@ -137,7 +137,7 @@ bool FAcChatColorStoreTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Reset"), Read.Reset(EAcChatKind::Tell));
 	Read.Save(File);
 	TestFalse(TEXT("Reset removes the key"), File.GetString(FAcChatColorOverrides::ConfigSection, TEXT("chat.tell"), Value));
-	TestTrue(TEXT("Reset all"), Read.ResetAll() && Read.IsEmpty());
+	TestTrue(TEXT("Reset All"), Read.ResetAll() && Read.IsEmpty());
 	TestFalse(TEXT("Reset all again changes nothing"), Read.ResetAll());
 	Read.Save(File);
 	TestFalse(TEXT("Reset all removes the keys"),
@@ -243,7 +243,7 @@ bool FAcChatColorOverrideTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("Reset"), Domain.ResetKindColor(EAcChatKind::Tell));
 	TestEqual(TEXT("removes the key"), Fixture.Saved(TEXT("chat.tell")), FString());
-	TestTrue(TEXT("Reset all"), Domain.ResetAllKindColors());
+	TestTrue(TEXT("Reset All"), Domain.ResetAllKindColors());
 	TestEqual(TEXT("removes every key"), Fixture.Saved(TEXT("chat.system")), FString());
 	TestFalse(TEXT("nothing custom is left"), Domain.HasKindColors());
 	return true;

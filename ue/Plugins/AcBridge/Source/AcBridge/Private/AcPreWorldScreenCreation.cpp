@@ -351,8 +351,8 @@ void UAcPreWorldScreen::RefreshCreationPoints()
 	const int32 Remaining = bAttributes ? Domain->GetPresentedRemainingAttributeCredits()
 		: Domain->GetPresentedRemainingSkillCredits();
 	CreationPointsLabel->SetText(bAttributes
-		? NSLOCTEXT("MattekarPreWorld", "CreationAttributePointsRemaining", "Attribute points remaining")
-		: NSLOCTEXT("MattekarPreWorld", "CreationSkillCreditsRemaining", "Skill credits remaining"));
+		? NSLOCTEXT("MattekarPreWorld", "CreationAttributePointsRemaining", "Attribute Points Remaining")
+		: NSLOCTEXT("MattekarPreWorld", "CreationSkillCreditsRemaining", "Skill Credits Remaining"));
 	CreationPointsValue->SetText(FText::AsNumber(Remaining));
 	// Points left to spend in horn, all spent in the positive tone, overspent (a draft past the credits) negative.
 	AcTextStyle::RegisterTextColor(CreationPointsValue, Remaining > 0 ? AcTextStyle::EAcPaletteRole::Accent

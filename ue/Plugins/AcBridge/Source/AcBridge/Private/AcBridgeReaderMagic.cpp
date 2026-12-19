@@ -42,6 +42,9 @@ static bool ReadNativeMagic(const UAcLobbyDomain& Lobby, uint32& InOutLastSeq, F
 		Spell.BaseMana = Definition.BaseMana;
 		Spell.Power = Definition.Power;
 		Spell.DisplayOrder = Definition.DisplayOrder;
+		Spell.BaseRange = Definition.BaseRange;
+		Spell.RangePerSkill = Definition.RangePerSkill;
+		Spell.DurationSeconds = Definition.Duration;
 		Spell.ScarabLevel = AcCore::GetSpellScarabLevel(Definition);
 		Spell.IconPowerLevel = Spell.ScarabLevel >= 9 ? Spell.ScarabLevel - 2 :
 			Spell.ScarabLevel >= 7 ? Spell.ScarabLevel - 1 : Spell.ScarabLevel;

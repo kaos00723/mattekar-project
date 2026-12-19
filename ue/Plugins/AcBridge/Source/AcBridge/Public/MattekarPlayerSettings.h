@@ -384,6 +384,10 @@ public:
 	bool GetRecklessnessOnMissile() const { return bRecklessnessOnMissile; }
 	EAcExamineSpellDescriptions GetExamineSpellDescriptions() const { return ExamineSpellDescriptions; }
 	bool GetDungeonMapRevealAll() const { return bDungeonMapRevealAll; }
+	bool GetRotateCompassWithCharacter() const { return bRotateCompassWithCharacter; }
+	bool GetEnableFindTarget() const { return bEnableFindTarget; }
+	bool GetCompassImpassableTerrain() const { return bCompassImpassableTerrain; }
+	bool GetCompassContourLines() const { return bCompassContourLines; }
 	bool GetWindowDocking() const { return bWindowDocking; }
 	bool GetOpenInventoryWhenLooting() const { return bOpenInventoryWhenLooting; }
 	EAcFloatingCombatText GetFloatingCombatText() const { return FloatingCombatText; }
@@ -479,6 +483,10 @@ public:
 	void SetRecklessnessOnMissile(bool bValue) { bRecklessnessOnMissile = bValue; }
 	void SetExamineSpellDescriptions(EAcExamineSpellDescriptions Value) { ExamineSpellDescriptions = Value; }
 	void SetDungeonMapRevealAll(bool bValue) { bDungeonMapRevealAll = bValue; }
+	void SetRotateCompassWithCharacter(bool bValue) { bRotateCompassWithCharacter = bValue; }
+	void SetEnableFindTarget(bool bValue) { bEnableFindTarget = bValue; }
+	void SetCompassImpassableTerrain(bool bValue) { bCompassImpassableTerrain = bValue; }
+	void SetCompassContourLines(bool bValue) { bCompassContourLines = bValue; }
 	void SetWindowDocking(bool bValue) { bWindowDocking = bValue; }
 	void SetOpenInventoryWhenLooting(bool bValue) { bOpenInventoryWhenLooting = bValue; }
 	void SetFloatingCombatText(EAcFloatingCombatText Value) { FloatingCombatText = Value; }
@@ -690,6 +698,23 @@ private:
 	// off by default, so a profile written before the key reveals as you explore.
 	UPROPERTY(Config)
 	bool bDungeonMapRevealAll = false;
+
+	// #8743, additive: the Compass turns with the character (heading-up), on by default, so a profile written before
+	// the key keeps today's radar.
+	UPROPERTY(Config)
+	bool bRotateCompassWithCharacter = true;
+
+	// #8743, additive: Find Target watches for listed names (find_target.md); off by default, so nothing changes
+	// for a player until they turn it on.
+	UPROPERTY(Config)
+	bool bEnableFindTarget = false;
+
+	// #8743, additive: the ACUI Compass's land map tints ground too steep to climb and open sea, and draws height
+	// contours (compass.md); both on by default, as gvbz's, so a profile written before the keys shows them.
+	UPROPERTY(Config)
+	bool bCompassImpassableTerrain = true;
+	UPROPERTY(Config)
+	bool bCompassContourLines = true;
 
 	// Additive: contextual windows (loot, Vendor, Crafting, ...) dock to the Inventory when dragged to it, off by
 	// default (docking confused players), so a profile written before the key moves windows freely.

@@ -110,9 +110,9 @@ public:
 	EAcNativeGameplayResult RequestAnimationEmote(uint32 Command);
 	EAcNativeGameplayResult RequestInventory(const AcCore::FInventoryIntent& Intent, uint64 RequestId = 0);
 	bool TakeInventoryResult(FAcNativeInventoryResult& Out);
-	EAcNativeGameplayResult RequestAppraise(uint32 ObjectId, bool bBackground = false);
+	EAcNativeGameplayResult RequestAppraise(uint32 ObjectId, bool bBackground = false, bool bHoldAdminTarget = false);
 	double GetLastPlayerCommandSeconds() const;
-	/** When an admin command last used, or a foreground appraisal last picked, the server's last-appraised object. */
+	/** When a target-using admin command or explicit admin appraise last used the server's last-appraised object. */
 	double GetLastAdminTargetSeconds() const;
 	void SetSelection(uint32 ObjectId);
 	void ObserveSelectionView(uint64 WorldEntrySequence, EAcNativeSelectionViewEvent Event,
@@ -165,6 +165,15 @@ public:
 	 * ac.Crowd.Melee.ArrivalSlide, when set to 0..1, overrides it.
 	 */
 	void SetArrivalSlideScale(float Scale);
+	/** #8743: a zoomed-out Compass's radius in meters; the radar frame then carries contacts out to it (0: none). */
+	void SetCompassRadarRange(float Meters);
+	/**
+	 * #8743: ask for the named objects near the player (FAcNativeNearbyObject, nearest first), built with the next world
+	 * frame; CopyNearby returns them once a list newer than InOutSerial is ready (an empty one out of world), never
+	 * before the session's first build.
+	 */
+	void RequestNearby();
+	bool CopyNearby(uint32& InOutSerial, TArray<FAcNativeNearbyObject>& Out) const;
 	void SetAutoTargetOptions(bool bEarly, bool bNearestMelee, bool bClosestMissile);
 	EAcNativeGameplayResult RequestChatCommand(const FString& Command, uint32 RecipientId = 0);
 	bool CanSendRoomChat(EAcNativeChatRoom Room) const;

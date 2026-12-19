@@ -148,23 +148,23 @@ namespace AcPlayerOptionCatalog
 		switch (Section)
 		{
 		case EAcPlayerOptionSection::Fellowship:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionFellowship", "FELLOWSHIP");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionFellowship", "Fellowship");
 		case EAcPlayerOptionSection::RadarAndTargeting:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionRadarAndTargeting", "RADAR AND TARGETING");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionRadarAndTargeting", "Radar and Targeting");
 		case EAcPlayerOptionSection::Crafting:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionCrafting", "CRAFTING");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionCrafting", "Crafting");
 		case EAcPlayerOptionSection::Chat:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionChat", "CHAT");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionChat", "Chat");
 		case EAcPlayerOptionSection::Movement:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionMovement", "MOVEMENT");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionMovement", "Movement");
 		case EAcPlayerOptionSection::Appearance:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionAppearance", "APPEARANCE");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionAppearance", "Appearance");
 		case EAcPlayerOptionSection::CombatPanel:
 		case EAcPlayerOptionSection::OriginalViewCharacter:
 			return FText::GetEmpty();
 		case EAcPlayerOptionSection::Social:
 		default:
-			return NSLOCTEXT("MattekarSettings", "GameplaySectionSocial", "SOCIAL");
+			return NSLOCTEXT("MattekarSettings", "GameplaySectionSocial", "Social");
 		}
 	}
 

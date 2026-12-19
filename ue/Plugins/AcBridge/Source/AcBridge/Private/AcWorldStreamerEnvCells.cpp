@@ -1,4 +1,5 @@
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcDatMesh.h"
 #include "AcWorldTeardownHelpers.h"
 #include "AcSanctuarySpireLightComponent.h"
@@ -248,7 +249,7 @@ void UAcWorldStreamer::LoadEnvCellManifest()
 		UE_LOG(LogAcWorldStream, Warning, TEXT("no %s: dungeon rooms keep their native presentation ")
 			TEXT("(re-run datpipe export-envcells)"), *PortalsPath);
 	}
-	else if (!EnvCellPortals.Parse(MoveTemp(PortalsBlob), PortalsError))
+	else if (!State().EnvCellPortals.Parse(MoveTemp(PortalsBlob), PortalsError))
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: %s"), *PortalsPath, *PortalsError);
 	}
@@ -256,10 +257,10 @@ void UAcWorldStreamer::LoadEnvCellManifest()
 	// lives at the AcAssets ROOT (like the terrain blobs -- staged out of packaging per ADR 0004),
 	// not in manifests/.
 	if (LoadPlacementBinTable(AcUtil::AcLooseArtifactPath(TEXT("landblock_envcells.bin")),
-		"ACEC", 5, EnvCellsBin, /*bEntryHasBuildingsFlag=*/true, /*LegacyVersion=*/4))
+		"ACEC", 5, State().EnvCellsBin, /*bEntryHasBuildingsFlag=*/true, /*LegacyVersion=*/4))
 	{
 		UE_LOG(LogAcWorldStream, Log, TEXT("envcells bin-backed: %d landblocks (cells parse on block entry)"),
-			EnvCellsBin.Table.Num());
+			State().EnvCellsBin.Table.Num());
 		return;
 	}
 	const FString Path = AcUtil::AcManifestPath(TEXT("landblock_envcells.json"));
@@ -353,8 +354,8 @@ void UAcWorldStreamer::LoadEnvCellManifest()
 					C.Statics.Add(P);
 				}
 			}
-			if (C.bSeenOutside) { BuildingCellsByBlock.FindOrAdd(Word).Add(static_cast<uint16>(CellIdx)); }
-			EnvCellsByCell.Add((Word << 16) | CellIdx, MoveTemp(C));
+			if (C.bSeenOutside) { State().BuildingCellsByBlock.FindOrAdd(Word).Add(static_cast<uint16>(CellIdx)); }
+			State().EnvCellsByCell.Add((Word << 16) | CellIdx, MoveTemp(C));
 			++Total;
 		}
 	}
@@ -386,7 +387,7 @@ void UAcWorldStreamer::ApplyEnvCellSurfaces(UStaticMeshComponent* Mesh, uint32 S
 		if (!Surfaces.IsValidIndex(SurfIdx))
 		{
 			bool bAlreadyWarned = false;
-			EnvCellSlotWarned.Add(ShapeKey, &bAlreadyWarned);
+			State().EnvCellSlotWarned.Add(ShapeKey, &bAlreadyWarned);
 			if (!bAlreadyWarned)
 			{
 				UE_LOG(LogAcWorldStream, Verbose,
@@ -471,13 +472,13 @@ static void DressMeshlessHolder(AActor& Holder, uint32 FullCellId, const FAcScen
 void UAcWorldStreamer::CancelPendingEnvCell(uint32 FullCellId)
 {
 	FAcPendingEnvCellBuild Pending;
-	if (!PendingEnvCellBuilds.RemoveAndCopyValue(FullCellId, Pending))
+	if (!State().PendingEnvCellBuilds.RemoveAndCopyValue(FullCellId, Pending))
 	{
 		return;
 	}
 	for (TWeakObjectPtr<AActor>& Weak : Pending.Actors)
 	{
-		ShellSpawnTransforms.Remove(Weak);
+		State().ShellSpawnTransforms.Remove(Weak);
 		if (AActor* Actor = Weak.Get()) { AcWorldTeardown::DestroyActorUnlessTearingDown(Actor); }
 	}
 }
@@ -488,7 +489,7 @@ bool UAcWorldStreamer::EnsureDrudgeCellAssets(const FAcEnvCell& Cell, uint32 Ful
 	{
 		return DungeonDressing->EnsurePassageFit(Cell, [this, FullCellId](uint16 Index)
 		{
-			return static_cast<const FAcEnvCell*>(EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Index));
+			return static_cast<const FAcEnvCell*>(State().EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Index));
 		});
 	}
 	return !(AcDrudgeCitadel::IsStyled(Cell) || AcDrudgeGallery::IsStyled(Cell) || AcDrudgeHall::StyledSlots(Cell) || AcDrudgeHall::CitadelPanels(Cell).Slots) ||
@@ -499,7 +500,7 @@ FName UAcWorldStreamer::RiverstonePassageRole(const FAcEnvCell& Cell, uint32 Ful
 {
 	return AcRiverstonePassageFit::Choose(Cell, [this, FullCellId](uint16 Index)
 	{
-		return static_cast<const FAcEnvCell*>(EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Index));
+		return static_cast<const FAcEnvCell*>(State().EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Index));
 	});
 }
 
@@ -544,16 +545,16 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 	if (C == nullptr)
 	{
 		CancelPendingEnvCell(FullCellId);
-		EnvCellActors.FindOrAdd(FullCellId); // cell data absent -> key empty so the readiness gate can't hang
-		EnvCellSetupMeshGenerations.Add(
+		State().EnvCellActors.FindOrAdd(FullCellId); // cell data absent -> key empty so the readiness gate can't hang
+		State().EnvCellSetupMeshGenerations.Add(
 			FullCellId, Assets->GetSetupMeshGeneration());
-		EnvCellContextualMeshGenerations.Add(
+		State().EnvCellContextualMeshGenerations.Add(
 			FullCellId, Assets->GetContextualMeshGeneration());
 		return true;
 	}
 	// #4507: per-phase cost of the build, logged per tick as [envcell-prof].
 	const bool bProfile = AcWorldStreamerPrivate::StreamProfileEnabled();
-	FAcEnvCellBuildProfile& Profile = EnvCellBuildProfile;
+	FAcEnvCellBuildProfile& Profile = State().EnvCellBuildProfile;
 	const double CallStart = bProfile ? FPlatformTime::Seconds() : 0.0;
 	if (bProfile) { ++Profile.Calls; }
 	ON_SCOPE_EXIT
@@ -570,16 +571,16 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 	};
 	const uint64 SetupGeneration = Assets->GetSetupMeshGeneration();
 	const uint64 ContextualGeneration = Assets->GetContextualMeshGeneration();
-	if (FAcPendingEnvCellBuild* Existing = PendingEnvCellBuilds.Find(FullCellId);
+	if (FAcPendingEnvCellBuild* Existing = State().PendingEnvCellBuilds.Find(FullCellId);
 		Existing && (Existing->SetupMeshGeneration != SetupGeneration ||
 			Existing->ContextualMeshGeneration != ContextualGeneration))
 	{
 		CancelPendingEnvCell(FullCellId);
 	}
-	FAcPendingEnvCellBuild* Pending = PendingEnvCellBuilds.Find(FullCellId);
+	FAcPendingEnvCellBuild* Pending = State().PendingEnvCellBuilds.Find(FullCellId);
 	if (Pending == nullptr)
 	{
-		FAcPendingEnvCellBuild& Added = PendingEnvCellBuilds.Add(FullCellId);
+		FAcPendingEnvCellBuild& Added = State().PendingEnvCellBuilds.Add(FullCellId);
 		Added.SetupMeshGeneration = SetupGeneration;
 		Added.ContextualMeshGeneration = ContextualGeneration;
 		Added.Actors.Reserve(1 + C->Statics.Num());
@@ -594,7 +595,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 	AcFurnishedChamber::FRoomPlan ChamberPlan;
 	const auto FindNeighbor = [this, FullCellId](uint16 Index) -> const FAcEnvCell*
 	{
-		return EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Index);
+		return State().EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Index);
 	};
 	const bool bChamber = !DatRoom && AcFurnishedChamber::Plan(*C, FindNeighbor, ChamberPlan) &&
 		!UAcDungeonDressing::RoomUsesGreyMasonry(*C, FindNeighbor);
@@ -810,7 +811,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 					Assets->EnvCellShapeSlots.Find(C->ShapeKey) : nullptr;
 				const auto FindSurveyCell = [this](uint16 Index) -> const FAcEnvCell*
 				{
-					return EnvCellsByCell.Find((UAcTombRoomKit::SurveyLandblock << 16) | Index);
+					return State().EnvCellsByCell.Find((UAcTombRoomKit::SurveyLandblock << 16) | Index);
 				};
 				using TombResult = UAcTombRoomKit::EAttachResult;
 				const TombResult Tomb = TombSlots
@@ -919,7 +920,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				Effects, S.ModelId, PlacementTransform(S.AcPos, S.AcRot), /*bOutdoor*/ false,
 				FullCellId, NAME_None, FullCellId))
 			{
-				DressMeshlessHolder(*Holder, FullCellId, S, bSurfaceBuildingCell, *C, EnvCellsByCell);
+				DressMeshlessHolder(*Holder, FullCellId, S, bSurfaceBuildingCell, *C, State().EnvCellsByCell);
 				Pending->Actors.Add(Holder);
 			}
 			continue;
@@ -968,8 +969,8 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 						0.0f, /*SnowBindingClass=*/2);
 					Animated->RegisterComponent();
 				}
-				DressCellProp(Presented, S.ModelId, FullCellId, Pending->NextStaticIndex - 1, *C, Pending->Actors, ShellSpawnTransforms, [this, FullCellId](uint16 Cell)
-					{ return static_cast<const FAcEnvCell*>(EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Cell)); });
+				DressCellProp(Presented, S.ModelId, FullCellId, Pending->NextStaticIndex - 1, *C, Pending->Actors, State().ShellSpawnTransforms, [this, FullCellId](uint16 Cell)
+					{ return static_cast<const FAcEnvCell*>(State().EnvCellsByCell.Find((FullCellId & 0xFFFF0000u) | Cell)); });
 				UAcGiantMushroomLightComponent::Attach(*Mesh, *C, S, PlacementTransform);
 				FinishCragstoneStructure(Presented, S.ModelId);
 				AcGharundimBazaar::Attach(Presented, S.ModelId);
@@ -995,7 +996,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				AcAncientSanctuary::AttachExterior(*Mesh, S.ModelId);
 				// The stairs, and the town well that stands in dungeon halls too (the Underground City's great room).
 				if (CanDressSharedBuilding(S.ModelId)) { AcGeneralStore::AttachStairs(*Mesh, S.ModelId); UAcHoltburgCommonPropComponent::AttachIfSupported(*Prop, S.ModelId); }
-				if (AcHoltburgTradeProps::IsTradeProp(S.ModelId) && CanDressSharedBuilding(S.ModelId)) { AcHoltburgTradeProps::Attach(*Mesh, S.ModelId); }
+				if (AcHoltburgTradeProps::IsTradeProp(S.ModelId) && CanDressSharedBuilding(S.ModelId)) { AcHoltburgTradeProps::Attach(*Mesh, S.ModelId, C->Surfaces, S.AcPos); }
 				if (CanDressSharedBuilding(S.ModelId)) { AcCottageInterior::AttachStructure(*Mesh, S.ModelId); }
 				if (bSurfaceBuildingCell && CanDressSharedBuilding(S.ModelId)) { AcGeneralStore::AttachStructure(*Mesh, C->ShapeKey, S.ModelId); AcHoltburgInteriors::AttachStructure(*Mesh, S.ModelId); }
 				// An item's world Setup as a static (a smith's wall) draws its item, yielding to the owners above (#4291).
@@ -1023,7 +1024,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 	}
 	const double FinishStart = bProfile ? FPlatformTime::Seconds() : 0.0;
 	FAcPendingEnvCellBuild Completed;
-	PendingEnvCellBuilds.RemoveAndCopyValue(FullCellId, Completed);
+	State().PendingEnvCellBuilds.RemoveAndCopyValue(FullCellId, Completed);
 	FinishEnvCell(FullCellId, *C, MoveTemp(Completed));
 	if (bProfile)
 	{
@@ -1035,7 +1036,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 
 void UAcWorldStreamer::LogEnvCellBuildProfile(int32 DesiredCells)
 {
-	FAcEnvCellBuildProfile& P = EnvCellBuildProfile;
+	FAcEnvCellBuildProfile& P = State().EnvCellBuildProfile;
 	if (P.Calls == 0)
 	{
 		return;
@@ -1043,7 +1044,7 @@ void UAcWorldStreamer::LogEnvCellBuildProfile(int32 DesiredCells)
 	auto Ms = [](double Seconds) { return Seconds * 1000.0; };
 	UE_LOG(LogAcWorldStream, Log,
 		TEXT("[envcell-prof] desired %d built %d pending %d | calls %d done %d yields %d | meshpass %d (%d pending) %d checks %.2fms; pending shape %d dungeon %d static %d anim %d deco %d | shell %d %.2fms (place %.2f) | statics %d+%d meshless %.2fms (place %.2f) | finish %.2fms | worst 0x%08X %.2fms"),
-		DesiredCells, EnvCellActors.Num(), PendingEnvCellBuilds.Num(),
+		DesiredCells, State().EnvCellActors.Num(), State().PendingEnvCellBuilds.Num(),
 		P.Calls, P.Completed, P.Yields,
 		P.MeshPasses, P.MeshPassesPending, P.MeshChecks, Ms(P.MeshPassSeconds),
 		P.PendingShapeMesh, P.PendingDungeonAssets, P.PendingStaticMesh, P.PendingAnimation, P.PendingDecoration,
@@ -1055,13 +1056,13 @@ void UAcWorldStreamer::LogEnvCellBuildProfile(int32 DesiredCells)
 
 void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, FAcPendingEnvCellBuild&& Completed)
 {
-	EnvCellActors.Add(FullCellId, MoveTemp(Completed.Actors));
-	++EnvCellBuildCount;
+	State().EnvCellActors.Add(FullCellId, MoveTemp(Completed.Actors));
+	++State().EnvCellBuildCount;
 	AActor* Shell = FindEnvCellShellActor(FullCellId);
-	EnvCellRoomOverlap.Record(FullCellId, Cell, Shell, Shell ? ShellSpawnTransforms.Find(Shell) : nullptr);
+	State().EnvCellRoomOverlap.Record(FullCellId, Cell, Shell, Shell ? State().ShellSpawnTransforms.Find(Shell) : nullptr);
 	// Hangings clear the relief Remastered architecture adds to a flat retail wall (#3962); small props
 	// settle onto the surface under them (#3966).
-	for (const TWeakObjectPtr<AActor>& Weak : EnvCellActors[FullCellId])
+	for (const TWeakObjectPtr<AActor>& Weak : State().EnvCellActors[FullCellId])
 	{
 		if (AActor* Actor = Weak.Get())
 		{
@@ -1071,8 +1072,8 @@ void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, 
 	}
 	if (Shell)
 	{
-		UAcWallMountClearanceComponent::AttachCell(*Shell, EnvCellActors[FullCellId]);
-		UAcRestingPropSettleComponent::AttachCell(*Shell, EnvCellActors[FullCellId]);
+		UAcWallMountClearanceComponent::AttachCell(*Shell, State().EnvCellActors[FullCellId]);
+		UAcRestingPropSettleComponent::AttachCell(*Shell, State().EnvCellActors[FullCellId]);
 		UAcWinterWindowLightComponent::AttachCell(FullCellId, Cell, *Shell);
 		if (SeasonDrifts) { SeasonDrifts->NotifyEnvCellBuilt(*Shell); }
 	}
@@ -1085,23 +1086,23 @@ void UAcWorldStreamer::FinishEnvCell(uint32 FullCellId, const FAcEnvCell& Cell, 
 	}
 	if (Assets && Effects)
 	{
-		UAcSanctuarySpireLightComponent::Attach(FullCellId, Cell.ShapeKey, EnvCellActors[FullCellId], *Assets, *Effects,
+		UAcSanctuarySpireLightComponent::Attach(FullCellId, Cell.ShapeKey, State().EnvCellActors[FullCellId], *Assets, *Effects,
 			PrefabLights);
-		UAcSpireOrbLightComponent::Attach(FullCellId, Cell, EnvCellActors[FullCellId],
+		UAcSpireOrbLightComponent::Attach(FullCellId, Cell, State().EnvCellActors[FullCellId],
 			[this](uint32 OtherCell) { return FindEnvCellData(OtherCell); }, *Assets, *Effects, PrefabLights);
 	}
-	if (Completed.ContainedStatics.IsEmpty()) { EnvCellContainedStatics.Remove(FullCellId); }
-	else { EnvCellContainedStatics.Add(FullCellId, MoveTemp(Completed.ContainedStatics)); }
+	if (Completed.ContainedStatics.IsEmpty()) { State().EnvCellContainedStatics.Remove(FullCellId); }
+	else { State().EnvCellContainedStatics.Add(FullCellId, MoveTemp(Completed.ContainedStatics)); }
 	AttachContainedStaticFits(FullCellId);
-	EnvCellSetupMeshGenerations.Add(FullCellId, Completed.SetupMeshGeneration);
-	EnvCellContextualMeshGenerations.Add(FullCellId, Completed.ContextualMeshGeneration);
+	State().EnvCellSetupMeshGenerations.Add(FullCellId, Completed.SetupMeshGeneration);
+	State().EnvCellContextualMeshGenerations.Add(FullCellId, Completed.ContextualMeshGeneration);
 }
 
 void UAcWorldStreamer::AttachContainedStaticFits(uint32 FullCellId)
 {
 	const AActor* Shell = FindEnvCellShellActor(FullCellId);
-	const TArray<FAcScenePlacement>* Contained = EnvCellContainedStatics.Find(FullCellId);
-	const TArray<TWeakObjectPtr<AActor>>* Scene = SceneActors.Find(FullCellId >> 16);
+	const TArray<FAcScenePlacement>* Contained = State().EnvCellContainedStatics.Find(FullCellId);
+	const TArray<TWeakObjectPtr<AActor>>* Scene = State().SceneActors.Find(FullCellId >> 16);
 	if (!Shell || !Shell->GetRootComponent() || !Contained || !Scene)
 	{
 		return;
@@ -1155,7 +1156,7 @@ bool UAcWorldStreamer::EnvCellMeshesReady(uint32 FullCellId, const FAcEnvCell& C
 	bAnyPending |= bPending;
 	// The rebuild waits on the landblock statics standing in a surface cell too (AdvanceEnvCell).
 	TArray<FAcScenePlacement> Statics(Cell.Statics);
-	if (const TArray<FAcScenePlacement>* Contained = EnvCellContainedStatics.Find(FullCellId))
+	if (const TArray<FAcScenePlacement>* Contained = State().EnvCellContainedStatics.Find(FullCellId))
 	{
 		Statics.Append(*Contained);
 	}
@@ -1205,7 +1206,7 @@ FWorldPresentationContextV1 UAcWorldStreamer::PublishWorldPresentationContext(
 
 void UAcWorldStreamer::GetLandblockEnvCellIds(uint32 LandblockWord, TArray<uint32>& OutCells) const
 {
-	for (const TPair<uint32, FAcEnvCell>& Pair : EnvCellsByCell)
+	for (const TPair<uint32, FAcEnvCell>& Pair : State().EnvCellsByCell)
 	{
 		if ((Pair.Key >> 16) == LandblockWord) { OutCells.Add(Pair.Key); }
 	}
@@ -1213,13 +1214,13 @@ void UAcWorldStreamer::GetLandblockEnvCellIds(uint32 LandblockWord, TArray<uint3
 
 AActor* UAcWorldStreamer::FindEnvCellShellActor(uint32 FullCellId) const
 {
-	const TArray<TWeakObjectPtr<AActor>>* Actors = EnvCellActors.Find(FullCellId);
+	const TArray<TWeakObjectPtr<AActor>>* Actors = State().EnvCellActors.Find(FullCellId);
 	if (Actors == nullptr) { return nullptr; }
 	// The shell is the one actor PlaceMesh recorded a pre-nudge spawn transform for; the rest of
 	// the list is the cell's furniture.
 	for (const TWeakObjectPtr<AActor>& Weak : *Actors)
 	{
-		if (AActor* Actor = Weak.Get(); Actor && ShellSpawnTransforms.Contains(Actor)) { return Actor; }
+		if (AActor* Actor = Weak.Get(); Actor && State().ShellSpawnTransforms.Contains(Actor)) { return Actor; }
 	}
 	// No recorded shell (its mesh failed to resolve): say so rather than hand back furniture.
 	return nullptr;
@@ -1227,8 +1228,8 @@ AActor* UAcWorldStreamer::FindEnvCellShellActor(uint32 FullCellId) const
 
 void UAcWorldStreamer::FindEnvCellStaticActors(uint32 FullCellId, uint32 ModelId, TArray<AActor*>& OutActors) const
 {
-	const FAcEnvCell* Cell = EnvCellsByCell.Find(FullCellId);
-	const TArray<TWeakObjectPtr<AActor>>* Actors = EnvCellActors.Find(FullCellId);
+	const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullCellId);
+	const TArray<TWeakObjectPtr<AActor>>* Actors = State().EnvCellActors.Find(FullCellId);
 	if (!Cell || !Actors ||
 		!Cell->Statics.ContainsByPredicate([ModelId](const FAcScenePlacement& Static) { return Static.ModelId == ModelId; }))
 	{
@@ -1239,7 +1240,7 @@ void UAcWorldStreamer::FindEnvCellStaticActors(uint32 FullCellId, uint32 ModelId
 	for (const TWeakObjectPtr<AActor>& Weak : *Actors)
 	{
 		AActor* Actor = Weak.Get();
-		if (Actor && !ShellSpawnTransforms.Contains(Actor) && AcWorldStreamerPrivate::HasSourceModel(*Actor, ModelId))
+		if (Actor && !State().ShellSpawnTransforms.Contains(Actor) && AcWorldStreamerPrivate::HasSourceModel(*Actor, ModelId))
 		{
 			OutActors.AddUnique(Actor);
 		}
@@ -1249,7 +1250,7 @@ void UAcWorldStreamer::FindEnvCellStaticActors(uint32 FullCellId, uint32 ModelId
 void UAcWorldStreamer::GetEnvCellShellActors(TArray<uint32>& OutCells, TArray<AActor*>& OutShells) const
 {
 	OutCells.Reset(); OutShells.Reset();
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& P : State().EnvCellActors)
 	{
 		if (AActor* Shell = FindEnvCellShellActor(P.Key)) { OutCells.Add(P.Key); OutShells.Add(Shell); }
 	}
@@ -1259,13 +1260,13 @@ void UAcWorldStreamer::RecordShellSpawnTransform(AActor& Shell, const FTransform
 {
 	if (const UWorld* World = Shell.GetWorld())
 	{
-		ShellSpawnTransforms.Add(&Shell, AcEnvCellFrameToAbsolute(SpawnTransform, *World));
+		State().ShellSpawnTransforms.Add(&Shell, AcEnvCellFrameToAbsolute(SpawnTransform, *World));
 	}
 }
 
 bool UAcWorldStreamer::FindShellSpawnTransform(AActor& Shell, FTransform& OutTransform) const
 {
-	const FTransform* Recorded = ShellSpawnTransforms.Find(&Shell);
+	const FTransform* Recorded = State().ShellSpawnTransforms.Find(&Shell);
 	const UWorld* World = Shell.GetWorld();
 	if (!Recorded || !World)
 	{
@@ -1281,13 +1282,13 @@ void UAcWorldStreamer::ReapplyEnvCellDepthNudge()
 	// only affects cells that stream in AFTER the change -- which makes the A/B it exists for
 	// impossible without a PIE cycle. Cheap no-op when unchanged.
 	const float Millimetres = FMath::Max(0.0f, CVarEnvCellDepthNudgeMm.GetValueOnGameThread());
-	if (Millimetres == LastEnvCellDepthNudgeMm)
+	if (Millimetres == State().LastEnvCellDepthNudgeMm)
 	{
 		return;
 	}
-	LastEnvCellDepthNudgeMm = Millimetres;
+	State().LastEnvCellDepthNudgeMm = Millimetres;
 	int32 Refused = 0;
-	for (auto It = ShellSpawnTransforms.CreateIterator(); It; ++It)
+	for (auto It = State().ShellSpawnTransforms.CreateIterator(); It; ++It)
 	{
 		AActor* Actor = It.Key().Get();
 		if (Actor == nullptr) { It.RemoveCurrent(); continue; }   // retired cell: drop the record
@@ -1342,16 +1343,16 @@ void UAcWorldStreamer::ReapplyEnvCellInteriorAmbient()
 	// compensated, so the day/night EV swing re-applies). Cheap no-op when unchanged.
 	const float Ambient = FMath::Max(0.0f, CVarInteriorCellAmbient.GetValueOnGameThread()) *
 		UAcLightingController::GetGlowExposureCompensation();
-	if (Ambient == LastEnvCellInteriorAmbient)
+	if (Ambient == State().LastEnvCellInteriorAmbient)
 	{
 		return;
 	}
-	LastEnvCellInteriorAmbient = Ambient;
+	State().LastEnvCellInteriorAmbient = Ambient;
 	auto ApplyToCellActors = [&](uint32 FullCellId, const TArray<TWeakObjectPtr<AActor>>& Actors)
 	{
 		// Same SURFACE-BUILDING gate as the spawn path: dungeon cells never glow. A cell
 		// whose manifest entry is gone (or classification unknown) is skipped conservatively.
-		const FAcEnvCell* CellData = EnvCellsByCell.Find(FullCellId);
+		const FAcEnvCell* CellData = State().EnvCellsByCell.Find(FullCellId);
 		bool bCellSeenOutside = false;
 		if (CellData == nullptr || !CellData->TryGetSeenOutside(bCellSeenOutside) ||
 			!bCellSeenOutside)
@@ -1384,7 +1385,7 @@ void UAcWorldStreamer::ReapplyEnvCellInteriorAmbient()
 			}
 		}
 	};
-	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Cell : EnvCellActors)
+	for (const TPair<uint32, TArray<TWeakObjectPtr<AActor>>>& Cell : State().EnvCellActors)
 	{
 		ApplyToCellActors(Cell.Key, Cell.Value);
 	}
@@ -1393,7 +1394,7 @@ void UAcWorldStreamer::ReapplyEnvCellInteriorAmbient()
 	// re-fires for them, leaving stale glow values (review rv-40816-2 f3). Later spawns in
 	// the same pending build read the cvar live at PlaceMesh, so covering the already-spawned
 	// prefix here makes the whole cell consistent.
-	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pending : PendingEnvCellBuilds)
+	for (const TPair<uint32, FAcPendingEnvCellBuild>& Pending : State().PendingEnvCellBuilds)
 	{
 		ApplyToCellActors(Pending.Key, Pending.Value.Actors);
 	}
@@ -1419,7 +1420,7 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 	{
 		if (FullCellId == 0) { return AcOccupantLighting::ECell::Unknown; }
 		if ((FullCellId & 0xFFFFu) < 0x0100u) { return AcOccupantLighting::ECell::Outdoor; }
-		const FAcEnvCell* Cell = EnvCellsByCell.Find(FullCellId);
+		const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullCellId);
 		bool bSeenOutside = false;
 		if (Cell == nullptr || !Cell->TryGetSeenOutside(bSeenOutside)) { return AcOccupantLighting::ECell::Unknown; }
 		return bSeenOutside ? AcOccupantLighting::ECell::Building : AcOccupantLighting::ECell::Dungeon;
@@ -1432,11 +1433,11 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 	// until a complete one arrives; UE cannot tell it apart yet (#4224).
 	if (Presentation.bAttachmentsComplete)
 	{
-		OccupantLightingParentById.Reset();
+		State().OccupantLightingParentById.Reset();
 	}
 	for (const FAcObjectAttachmentV1& Attachment : Presentation.Attachments)
 	{
-		OccupantLightingParentById.Add(Attachment.ObjectId, Attachment.ParentId);
+		State().OccupantLightingParentById.Add(Attachment.ObjectId, Attachment.ParentId);
 	}
 	const TMap<uint32, TWeakObjectPtr<AActor>>& Actors = Mirror->GetMirroredActors();
 	for (const FAcAnimatedObjectPresentationFrameV1& Row : Presentation.Objects)
@@ -1448,7 +1449,7 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 			continue;
 		}
 		const AcObject* Holder = &Row.Object;
-		if (const uint32* ParentId = OccupantLightingParentById.Find(Row.Object.object_id))
+		if (const uint32* ParentId = State().OccupantLightingParentById.Find(Row.Object.object_id))
 		{
 			if (const FAcAnimatedObjectPresentationFrameV1* Parent = Presentation.FindObject(*ParentId))
 			{
@@ -1459,7 +1460,7 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 		const AcOccupantLighting::FTarget Target = AcOccupantLighting::Resolve(CellFor(CellId),
 			AcOccupantLighting::IsOccupant(*Holder), InteriorObjectGlow, NightCharacterGlow);
 		const bool bLit = Target.Glow > 0.0f || Target.bOccupantChannels;
-		if (!bLit && !MirroredOccupantLightingActors.Contains(Actor))
+		if (!bLit && !State().MirroredOccupantLightingActors.Contains(Actor))
 		{
 			continue; // never lit: nothing to write or restore
 		}
@@ -1485,14 +1486,14 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 		}
 		if (bLit)
 		{
-			MirroredOccupantLightingActors.Add(Actor);
+			State().MirroredOccupantLightingActors.Add(Actor);
 		}
 		else
 		{
-			MirroredOccupantLightingActors.Remove(Actor);
+			State().MirroredOccupantLightingActors.Remove(Actor);
 		}
 	}
-	for (auto It = MirroredOccupantLightingActors.CreateIterator(); It; ++It)
+	for (auto It = State().MirroredOccupantLightingActors.CreateIterator(); It; ++It)
 	{
 		if (!It->IsValid()) { It.RemoveCurrent(); }
 	}

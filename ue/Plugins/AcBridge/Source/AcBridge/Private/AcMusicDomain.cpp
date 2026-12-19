@@ -19,6 +19,7 @@
 #include "AcUiModel.h"
 #include "AcUiWindowManager.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "MattekarPlayerSettings.h"
 #include "Util/AcFrameMath.h"
 #include "Engine/World.h"

@@ -6,6 +6,7 @@
 #include "AcCharacterPresentationDomain.h"
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcSurfaceMath.h"
 
@@ -175,7 +176,7 @@ bool FAcActorSnowShelterTest::RunTest(const FString&)
 	Coverage.RoofRangeM = 13.0f;
 	Coverage.bHasHeight = true;
 	Streamer->BakedTerrain->WorldCoverageV3.Add(Word, Coverage);
-	Streamer->CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
+	Streamer->State().CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
 	Streamer->BakedTerrain->bCoverageWorldValid = true;
 
 	TStrongObjectPtr<UAcObjectMirror> Mirror(NewObject<UAcObjectMirror>());

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Blueprint/UserWidget.h"
+#include "Components/SlateWrapperTypes.h"
+#include "Kit/AcUiHoverCard.h"
 #include "Kit/AcUiRichTooltip.h"
 #include "Misc/Optional.h"
 #include "AcTooltipWidget.generated.h"
@@ -89,6 +91,15 @@ public:
 	 */
 	FVector2D MeasurePreview();
 
+	/**
+	 * #8750 tooling (ac.Ui.TooltipPointer): the shared surfaces read Point (layout units on the viewport) as the
+	 * pointer, Shift as bShiftHeld and the game as focused, in place of the OS cursor and keyboard, so a held hover
+	 * card can be driven and captured without moving the user's cursor. Unset, the real ones.
+	 */
+	static void SetPointerOverride(const TOptional<FVector2D>& Point, bool bShiftHeld);
+	/** #8750 tooling and tests: whether the world's shared surface holds an item card now, and what its side window shows. */
+	static bool IsHoverCardHeld(const UWorld* World, FAcUiHoverCardHot* OutSide = nullptr);
+
 protected:
 	virtual bool Initialize() override;
 	virtual void NativeConstruct() override;
@@ -106,13 +117,33 @@ private:
 	void UnregisterSource(UWidget* Source);
 	bool IsRegistered(const UWidget* Source) const;
 	FText GetSourceText(const UWidget* Source) const;
-	UWidget* FindHoveredSource();
+	UWidget* FindHoveredSource(const FVector2D& Pointer);
 	/** Show Text in the plain body; bFitToText drops the minimum width. */
 	void SetText(const FText& Text, bool bFitToText);
 	/** Show Content in the rich body in place of the text. */
 	void SetRichContent(const FAcUiRichTooltipContent& Content);
-	void UpdateCursorPlacement(const FGeometry& MyGeometry);
+	void UpdateCursorPlacement(const FGeometry& MyGeometry, const FVector2D& Pointer);
 	void UpdateLayoutForTextScale();
+	/** #8750: the side window under a held card, built once with the panel. */
+	void BuildSidePanel(class UCanvasPanel& Layer);
+	/**
+	 * #8750: drive the Shift hold (AcHoverCardPin) for this frame. True when it owns the card this frame (held, or just
+	 * closed); false leaves the card to the ordinary hover.
+	 */
+	bool UpdateHeldCard(const FGeometry& MyGeometry, float InDeltaTime, bool bSuppressTooltip);
+	/** #8750: the held card's slot is still shown and its card still describes the held item; refreshes its content. */
+	bool RefreshHeldSource();
+	/** #8750: band the hot row and open, swap or close the side window beside the card. */
+	void UpdateSideWindow(const FGeometry& MyGeometry);
+	/** #8750: end the hold: clear the band, close the side window, and the card too when bCloseCard. */
+	void EndHold(bool bCloseCard);
+	/** #8750: the pointer in desktop space (LayerGeometry maps the tooling override) and Shift and focus. */
+	static FVector2D GetPointerPosition(const FGeometry& LayerGeometry);
+	static bool IsShiftHeld();
+	static bool IsGameFocused();
+	/** #8750: a press on a held card or its side window is the card's: it closes the card and goes no further. */
+	UFUNCTION()
+	FEventReply HandleHeldPanelPress(FGeometry MyGeometry, const FPointerEvent& MouseEvent);
 	UPROPERTY(Transient) TObjectPtr<UBorder> TooltipPanel;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> TextBlock;
 	UPROPERTY(Transient) TObjectPtr<UAcUiRichTooltip> RichBody;
@@ -126,6 +157,8 @@ private:
 	/** Time to the next ask of the shown rich source's provider. */
 	float RichRefreshRemaining = 0.0f;
 	bool bShowingRich = false;
+	/** True while the shown rich tooltip carries a structured hover card (owns its own inner margins). */
+	bool bShowingHoverCard = false;
 	/** IsFullDetailHeld as of the last tick: a change asks the shown rich source again at once. */
 	bool bLastFullDetail = false;
 	/** Set while a full-detail preview (or its words) is built: IsFullDetailHeld reads it. */
@@ -134,6 +167,22 @@ private:
 	TArray<TWeakPtr<SWidget>> LastNegativePath;
 	TWeakObjectPtr<UWidget> ActiveSource;
 	float HideGraceRemaining = 0.0f;
+	/** #8750: the side window (a spell's card, or the Enchantments window) beside a held item card. */
+	UPROPERTY(Transient) TObjectPtr<UBorder> SidePanel;
+	UPROPERTY(Transient) TObjectPtr<UAcUiRichTooltip> SideBody;
+	/** #8750: the structured card shown now (null for plain text or rich lines). */
+	TSharedPtr<const FAcUiHoverCardData> ShownCard;
+	/** #8750: the Shift hold: an item card stays, and Side says what the side window shows. */
+	bool bHeld = false;
+	FAcUiHoverCardHot HeldSide;
+	/** #8750: time to the held card's next check of its slot and item (five times a second). */
+	float HeldCheckRemaining = 0.0f;
+	/** #8750: a mouse button was down last frame (a press is its going down). */
+	bool bLastMouseDown = false;
+	/** #8750: the slot a press closed the held card over: its card stays shut until the pointer leaves it. */
+	TWeakObjectPtr<UWidget> DismissedSource;
+	static TOptional<FVector2D> PointerOverride;
+	static bool bPointerOverrideShift;
 	/** A tooling preview (CreatePreview): shown as built, never driven by the hover. */
 	bool bPreview = false;
 	/** The layer's size as last laid out (the viewport in layout units); zero before the first tick. */

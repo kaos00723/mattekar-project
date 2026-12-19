@@ -92,6 +92,8 @@ private:
 	double CurrentEastWest = 0.0;
 	double CurrentNorthSouth = 0.0;
 	uint32 LastSnapshotSeq = 0u;
+	/** The coordinate decimals the contracts' locations were formatted with (#8689: the theme sets them). */
+	int32 AppliedCoordinateDecimals = 0;
 	/** The ClientTime of a snapshot applied with no client clock, still to be aged; 0 when none. */
 	double UnagedClientTime = 0.0;
 	uint64 UnagedGeneration = 0u;

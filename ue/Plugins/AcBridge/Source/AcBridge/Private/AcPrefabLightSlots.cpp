@@ -57,7 +57,9 @@ void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell)
 		if (Name.EndsWith(TEXT("-straight")) || bGrade)
 		{
 			const double Side = Random.FRand() < .5f ? -1. : 1.;
-			const double Along = bGrade ? Random.FRandRange(92.f, 269.f) : Random.FRandRange(-118.f, 118.f);
+			// The crest is at -500 cm. Light the upper half of the slope
+			// without carrying the pocket into the next passage.
+			const double Along = bGrade ? Random.FRandRange(-210.f, -50.f) : Random.FRandRange(-118.f, 118.f);
 			const double Height = Random.FRandRange(211.f, 276.f);
 			// The middle course narrows by 36 cm per metre of rise. Embed
 			// the root behind that surface and follow the retail 60% grade.
@@ -76,7 +78,8 @@ void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell)
 		const double Spread = Random.FRandRange(.85f, 1.85f);
 		// A few cool crowns mark a choice of routes. Widen along the rock
 		// before clearance testing, keeping both the root and glow in place.
-		const bool bJunction = Name == TEXT("gray-three-way") || Name == TEXT("gray-four-way");
+		const bool bJunction = Name == TEXT("gray-three-way") || Name == TEXT("gray-compact-three-way") ||
+			Name == TEXT("gray-four-way");
 		const bool bLandmark = bJunction && Slot.bCeilingQuartz && Spread > 1.35 &&
 			(AcPrefabLightSlots::MineralSeed(AnchorCell, Slot.Id) & 1u) == 0;
 		const double Width = bLandmark || (bWarmCrossing && Slot.bCeilingQuartz) ? Spread + .85 : Spread;

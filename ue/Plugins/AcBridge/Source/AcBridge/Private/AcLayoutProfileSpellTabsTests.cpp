@@ -282,7 +282,7 @@ bool FAcLayoutProfileSpellBarWindowIdsTest::RunTest(const FString& Parameters)
 		Descriptor->bRequiresPlayerDetach);
 	TestFalse(TEXT("it is not a listed row"), AcUiPanels::IsListedPanelId(TEXT("ActionBar.4")));
 	TestEqual(TEXT("the player reads its tab's number"), AcUiPanels::GetDisplayName(TEXT("ActionBar.4")).ToString(),
-		FString(TEXT("Spell bar 4")));
+		FString(TEXT("Spell Bar 4")));
 
 	// The window manager names them only in Split mode: each tab with no window whose entry is detached.
 	FRoot Root;

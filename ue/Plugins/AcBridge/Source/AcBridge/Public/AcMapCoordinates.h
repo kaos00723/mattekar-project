@@ -37,6 +37,6 @@ namespace AcMapCoordinates
 	ACBRIDGE_API bool FromLandblockLocal(uint32 LandblockWord, double LocalEastMeters,
 		double LocalNorthMeters, FVector2D& OutNormalized, double& OutEastWest,
 		double& OutNorthSouth);
-	/** "12.3N, 45.6E": a position as retail writes it, north-south first. */
+	/** "12.3N, 45.6E": a position as retail writes it, north-south first (two decimals under ACUI, display only). */
 	ACBRIDGE_API FString Format(double NorthSouth, double EastWest);
 }

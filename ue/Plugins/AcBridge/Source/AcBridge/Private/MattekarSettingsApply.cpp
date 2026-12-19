@@ -967,6 +967,10 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.bRecklessnessOnMissile = Committed.bRecklessnessOnMissile;
 	Preview.ExamineSpellDescriptions = Committed.ExamineSpellDescriptions;
 	Preview.bDungeonMapRevealAll = Committed.bDungeonMapRevealAll;
+	Preview.bRotateCompassWithCharacter = Committed.bRotateCompassWithCharacter;
+	Preview.bEnableFindTarget = Committed.bEnableFindTarget;
+	Preview.bCompassImpassableTerrain = Committed.bCompassImpassableTerrain;
+	Preview.bCompassContourLines = Committed.bCompassContourLines;
 	Preview.bWindowDocking = Committed.bWindowDocking;
 	Preview.bOpenInventoryWhenLooting = Committed.bOpenInventoryWhenLooting;
 	Preview.FloatingCombatText = Committed.FloatingCombatText;

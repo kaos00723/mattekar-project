@@ -19,6 +19,7 @@
 #include "AcPresentationFrameDomain.h"
 #include "AcUpscalerPolicy.h"
 #include "AcWineCompat.h"
+#include "MattekarPlayerSettings.h"
 #include "Algo/AllOf.h"
 #include "Async/Async.h"
 #include "Engine/GameInstance.h"
@@ -464,6 +465,17 @@ void UMattekarFeedbackSubsystem::LoadHistory()
 	RememberedContact = AcFeedback::NormalizeContact(RememberedContact);
 }
 
+// GameUserSettings.ini is half of the settings pair: only its journaled commit may write it (#8707). A
+// direct flush would write it behind the journal, and the next launch would report the drift as corruption.
+void UMattekarFeedbackSubsystem::CommitSettings()
+{
+	FString Error;
+	if (!UMattekarPlayerSettings::FlushUserConfig(Error))
+	{
+		UE_LOG(LogAcUi, Warning, TEXT("Feedback: the send history was not saved: %s"), *Error);
+	}
+}
+
 void UMattekarFeedbackSubsystem::SaveHistory() const
 {
 	if (bSettingsDetached)
@@ -473,7 +485,7 @@ void UMattekarFeedbackSubsystem::SaveHistory() const
 	GConfig->SetString(HistorySection, TEXT("LastSendUnix"), *LexToString(History.LastSendUnix), GGameUserSettingsIni);
 	GConfig->SetString(HistorySection, TEXT("DayIndex"), *LexToString(History.DayIndex), GGameUserSettingsIni);
 	GConfig->SetInt(HistorySection, TEXT("SendsToday"), History.SendsToday, GGameUserSettingsIni);
-	GConfig->Flush(false, GGameUserSettingsIni);
+	CommitSettings();
 }
 
 void UMattekarFeedbackSubsystem::ResetLimitsForDevelopment()
@@ -503,7 +515,7 @@ void UMattekarFeedbackSubsystem::RememberContact(const FString& Contact)
 	{
 		GConfig->SetString(HistorySection, TEXT("Contact"), *RememberedContact, GGameUserSettingsIni);
 	}
-	GConfig->Flush(false, GGameUserSettingsIni);
+	CommitSettings();
 }
 
 bool UMattekarFeedbackSubsystem::CanOpenWindow(const UWorld* World, FText& OutWhyNot) const

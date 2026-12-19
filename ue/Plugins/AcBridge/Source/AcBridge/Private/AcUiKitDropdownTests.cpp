@@ -23,7 +23,7 @@ namespace AcUiKitDropdownTests
 	const FName Name(TEXT("Name"));
 	const FName Value(TEXT("Value"));
 
-	TArray<FAcUiDropdownOption> Options(const TCHAR* PackLabel = TEXT("Pack order"))
+	TArray<FAcUiDropdownOption> Options(const TCHAR* PackLabel = TEXT("Pack Order"))
 	{
 		return {{Pack, FText::FromString(PackLabel)}, {Name, FText::FromString(TEXT("Name"))},
 			{Value, FText::FromString(TEXT("Value"))}};
@@ -66,14 +66,14 @@ bool FAcUiKitDropdownKeyedOptionsTest::RunTest(const FString& Parameters)
 	Dropdown->TakeWidget();
 	Dropdown->SetOptions(Options());
 	TestEqual(TEXT("the first option is shown by default"), Dropdown->GetSelectedKey(), Pack);
-	TestEqual(TEXT("and the box reads its label"), Dropdown->GetSelectedOption(), FString(TEXT("Pack order")));
+	TestEqual(TEXT("and the box reads its label"), Dropdown->GetSelectedOption(), FString(TEXT("Pack Order")));
 	TestTrue(TEXT("the window sets a key"), Dropdown->SetSelectedKey(Value));
 	TestEqual(TEXT("which shows its label"), Dropdown->GetSelectedOption(), FString(TEXT("Value")));
 	TestFalse(TEXT("a key it does not offer is refused"), Dropdown->SetSelectedKey(TEXT("Missing")));
 	TestEqual(TEXT("and changes nothing"), Dropdown->GetSelectedKey(), Value);
 	TestEqual(TEXT("setting a key is not the player's change"), Changes.Num(), 0);
 
-	Dropdown->SetOptions(Options(TEXT("My order")));
+	Dropdown->SetOptions(Options(TEXT("My Order")));
 	TestEqual(TEXT("relabelled options keep the chosen key"), Dropdown->GetSelectedKey(), Value);
 	TestEqual(TEXT("still shown after the options change"), Dropdown->GetSelectedOption(), FString(TEXT("Value")));
 	TestEqual(TEXT("new options are not the player's change either"), Changes.Num(), 0);
@@ -82,7 +82,7 @@ bool FAcUiKitDropdownKeyedOptionsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("which says which key"), Changes.Num() == 1 && Changes[0] == Name);
 	Dropdown->SelectKey(Name);
 	TestEqual(TEXT("picking the shown option again changes nothing"), Changes.Num(), 1);
-	Dropdown->SetOptions({{Pack, FText::FromString(TEXT("Pack order"))}});
+	Dropdown->SetOptions({{Pack, FText::FromString(TEXT("Pack Order"))}});
 	TestEqual(TEXT("a key no longer offered falls back to the first"), Dropdown->GetSelectedKey(), Pack);
 	return true;
 }

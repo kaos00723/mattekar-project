@@ -109,6 +109,10 @@ bool AcUiLayoutCheck::RunLive(UWorld& World, const FLiveRequest& Request, FRepor
 		if (UAcHudPanel* const* Panel = LivePanels.Find(Id))
 		{
 			Input.Facts = (*Panel)->MeasureLayoutFacts();
+			// As UAcUiWindowManager::PlaceWindowIfUnplaced decides it: a framed mod window has no descriptor.
+			const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(Id);
+			Input.DefaultZone = Descriptor != nullptr ? Descriptor->DefaultZone
+				: (*Panel)->GetWindowFrame() != nullptr ? EAcUiZone::WindowBand : EAcUiZone::None;
 			if (Input.Facts.bShown && State != nullptr)
 			{
 				MeasureContentOverflows(**Panel, *State, Snapshot, Input.ContentOverflows);

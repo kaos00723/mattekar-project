@@ -2,16 +2,32 @@
 
 #include "CoreMinimal.h"
 #include "AcTargetHud.h"
+#include "AcEscapeDismissable.h"
 #include "AcRadarSurface.h"
+#include "Components/SlateWrapperTypes.h"
 #include "Components/Widget.h"
+#include "Types/SlateEnums.h"
 #include "AcRadar.generated.h"
 
 class IAcOriginalViewRetailWindow;
+class UAcCompassArrow;
+class UAcRadarDomain;
+class UAcUiButton;
+class UAcUiTextField;
+class UCanvasPanel;
+class UOverlay;
+class UHorizontalBox;
+struct FAcUiPayload;
+namespace AcCompassNavigation { struct FGuidance; }
+namespace AcCompassView { struct FView; }
+namespace AcCompassLand { struct FLandView; }
 class IAcOriginalViewUiAppearance;
 class UAcRadarRetailSurface;
 class UAcRetailUiDomain;
 class UBorder;
+class USizeBox;
 class UTextBlock;
+class UVerticalBoxSlot;
 struct FSlateBrush;
 class UWidget;
 
@@ -20,12 +36,15 @@ class UWidget;
  * otherwise RebuildWidget creates the complete upper-right native fallback and layout chrome.
  */
 UCLASS(Blueprintable)
-class ACBRIDGE_API UAcRadarWidget : public UAcHudPanel
+class ACBRIDGE_API UAcRadarWidget : public UAcHudPanel, public IAcEscapeDismissable
 {
 	GENERATED_BODY()
 
 public:
 	UAcRadarWidget(const FObjectInitializer& ObjectInitializer);
+
+	//~ IAcEscapeDismissable: Escape in the coordinates box closes it (the destination stays), before the System Menu.
+	virtual bool DismissForEscape() override;
 
 	//~ UUserWidget
 	virtual void NativeConstruct() override;
@@ -50,19 +69,156 @@ public:
 	/** The domain's per-frame push into a hosted retail radar (this panel does not tick while Original View hides it). */
 	void TickHostedRetailRadar(bool bValid);
 
+	/** #8743: the domain that owns the destination this panel shows and sets. */
+	void SetRadarDomain(UAcRadarDomain* InDomain);
+	/** The way to the destination as of this frame, or null without a radar domain. */
+	const AcCompassNavigation::FGuidance* GetCompassGuidance() const;
+	/** #8743: the disc's zoom and rotation as of this frame, or null without a radar domain. */
+	const AcCompassView::FView* GetCompassView() const;
+	/** #8743: the land map under an ACUI Compass this frame, or null without a radar domain. */
+	const AcCompassLand::FLandView* GetCompassLand() const;
+	/** The wheel over the map: Notches up zoom in (saved per character). */
+	void StepCompassZoom(int32 Notches);
+	/** #8743: the Compass ring's size across (layout units): the player's, else the theme's. */
+	float GetRingDiameter() const;
+	/** The ring's band may be dragged to size it: ACUI's Compass, with the HUD layout unlocked (Edit HUD). */
+	bool CanResizeRing() const;
+	/** Size the ring while its band is dragged; bSave on the drag's end keeps it per character. */
+	void SetRingDiameter(float Diameter, bool bSave);
+	/** A ring drag given up: back to the saved size. */
+	void DiscardRingDiameter();
+	/**
+	 * How far the ring's middle moves (layout units) as it goes From one size To another: nowhere once the player has
+	 * placed the radar (its centre anchor holds it), left and down from the zone's top-right corner at its zone.
+	 */
+	FVector2D GetRingCentreShift(float FromDiameter, float ToDiameter) const;
+	/** #8743: the coordinates box (Enter Coordinates): open it empty with the keyboard in it, or close it. */
+	void OpenCoordinatesInput();
+	void CloseCoordinatesInput();
+	bool IsCoordinatesInputOpen() const { return bCoordinatesInputOpen; }
+	/** Set the destination from the box's text; false (the box stays open) when it is not one coordinate pair. */
+	bool SubmitCoordinatesInput(const FString& Text);
+	/** The top plate's click: copy the coordinates as shown, with the notice "Coordinates copied."; false for none. */
+	bool CopyShownCoordinates();
+
+	//~ UAcHudPanel: #8743's Remote Arrow (`remote_arrow`: Hidden, the default, or Shown), saved per character.
+	virtual void GetElementOptions(TArray<FAcHudElementOption>& OutOptions) const override;
+	/** The Remote Arrow is on: the Compass draws no destination arrow and no distance of its own. */
+	bool IsRemoteArrowShown() const;
+	/**
+	 * #8743: the Remote Arrow gem's click: the option flips, recorded per character (within Edit HUD's session while
+	 * it runs; for this session only under a tooling op). False without a radar world.
+	 */
+	bool ToggleRemoteArrow();
+	/** ACUI's three ring gems (Remote Arrow, Lock Interface, Find Target), or null before the tree is built. */
+	UAcUiButton* GetRingGemForDiagnostics(int32 Index) const;
+	const UAcCompassArrow* GetDestinationArrowForDiagnostics() const { return DestinationArrow; }
+	/** The distance line under the plates as last shown ("" for none). */
+	const FString& GetDistanceTextForDiagnostics() const { return LastDistanceText; }
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 
 private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UAcRadarSurface> RadarSurface;
+	/** The square frame hosting RadarSurface (280 in Mattekar/Classic; 273 in ACUI to keep 316 total height). */
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> RadarSurfaceFrame = nullptr;
+	/** The panel's width: the zone's 280, or a wider ACUI ring's (#8743). */
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> RadarPanelFrame = nullptr;
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> CoordinatesText;
-	/** The coordinates' plate (#7636): the Classic theme's art under them, nothing in any other theme. */
+	/** The coordinates' plate (#7636 Classic art; #8689 ACUI client-drawn plate; nothing in Mattekar). */
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> CoordinatesPlateFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> CoordinatesPlateOuter = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> CoordinatesPlate = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UVerticalBoxSlot> CoordinatesSlot = nullptr;
 	/** The plate's brush as last applied, so NativeTick sets it again only when the theme's art changes. */
 	const FSlateBrush* LastCoordinatesPlate = nullptr;
+	bool bLastCoordinatesAcui = false;
+	/** The ring size the surface frame was last given. */
+	float LastRingDiameter = 0.0f;
+	void RefreshCoordinatesChrome();
+
+	// #8743: destination tracking -- the Enter Coordinates control, the lower plate or the coordinates box in its
+	// place, the destination arrow beside the plates and the distance under them.
+	TWeakObjectPtr<UAcRadarDomain> RadarDomain;
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> NavigationRow = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> EnterCoordinatesFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiButton> EnterCoordinatesButton = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> DestinationPlateFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> DestinationPlateOuter = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> DestinationPlate = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DestinationText = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> CoordinatesInputFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiTextField> CoordinatesInput = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> DestinationArrowFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcCompassArrow> DestinationArrow = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DistanceText = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UVerticalBoxSlot> DistanceSlot = nullptr;
+	bool bCoordinatesInputOpen = false;
+	/** The box was refused: give it the keyboard back next tick (its commit took it away). */
+	bool bRefocusCoordinatesInput = false;
+	/** When the box last closed because the keyboard left it (a press on the gem closes it before its click). */
+	double CoordinatesInputClosedAt = -1.0;
+	/** Last-pushed navigation readouts, so NativeTick dirties Slate only on a change. */
+	FString LastDestinationText;
+	FString LastDistanceText;
+	bool bLastArrived = false;
+	bool bLastNavigationAcui = false;
+	double LastRadarExtentBelow = -1.0;
+	double LastRadarExtentLeft = -1.0;
+	void BuildNavigation(class UVerticalBox& Stack, class UVerticalBox& Plates);
+
+	// #8743 (AcRadarRingGems.cpp): ACUI's gems on the ring's band (compass.md "Gems on the ring"); they never turn.
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> RingGemsFrame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanel> RingGems = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiButton> RemoteArrowGem = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiButton> LockInterfaceGem = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAcUiButton> FindTargetGem = nullptr;
+	bool bLastFindTargetEnabled = true;
+	void BuildRingGems(UOverlay& SurfaceStack);
+	/** Show the gems under a vector Compass at a ring Diameter across, else hide them. */
+	void PlaceRingGems(float Diameter, bool bAcui);
+	/** Each gem lit while its state is on; Find Target's off while the feature is. */
+	void TickRingGems();
+	void HandleRingGemClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
+	void RefreshNavigationChrome(bool bAcui);
+	void TickNavigation(bool bAcui, const FString& ShownCoordinates);
+	/**
+	 * Tell the HUD zones how far the radar draws past its reserved zone (a destination's rows below it, a ring sized
+	 * past the theme's below and left), so the Target follows; bWithdraw pushes none.
+	 */
+	void SyncRadarExtentBelow(bool bWithdraw = false);
+	void HandleEnterCoordinatesClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
+	UFUNCTION()
+	void HandleCoordinatesCommitted(const FText& Text, ETextCommit::Type CommitType);
+	UFUNCTION()
+	FEventReply HandleCoordinatesPlatePressed(FGeometry MyGeometry, const FPointerEvent& MouseEvent);
 
 	/** Last-applied coordinate readout, so NativeTick re-pushes only on a real change. The radar
 	 *  has no model change-delegate (its blip surface is legitimately volatile and repaints every

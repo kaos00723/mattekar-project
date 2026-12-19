@@ -7,6 +7,7 @@
 #include "AcServerDialogWidget.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
 
@@ -95,6 +96,35 @@ namespace AcServerDialogTests
 	};
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcServerDialogQuestionStyleTest,
+	"Mattekar.UI.ServerDialog.QuestionFollowsTheme",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcServerDialogQuestionStyleTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<const FAcUiResolvedTheme> SavedTheme = AcUiTheme::GetShared();
+	ON_SCOPE_EXIT { AcUiTheme::Apply(SavedTheme); };
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Mattekar));
+	AcServerDialogTests::FDialogFixture Fixture;
+	Fixture.Publish();
+	Fixture.Add(AC_SERVER_DIALOG_KIND_YES_NO, TEXT("First line\nSecond line"));
+	Fixture.Publish();
+	UAcUiButton* Decline = Fixture.Prompt->GetDeclineButton();
+	if (!TestNotNull(TEXT("question has a No button"), Decline))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Mattekar No is secondary"), Decline->GetRole(), EAcUiButtonRole::Secondary);
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+	TestEqual(TEXT("ACUI No uses the same red as Yes"), Decline->GetRole(), EAcUiButtonRole::Primary);
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Classic));
+	TestEqual(TEXT("switching to Classic restores secondary"), Decline->GetRole(), EAcUiButtonRole::Secondary);
+	Decline->OnClicked.Broadcast();
+	TestTrue(TEXT("No still declines the question"), Fixture.Sent.Num() == 1 && !Fixture.Sent[0].bYes);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcServerDialogQueueTest,
 	"Mattekar.UI.ServerDialog.NewestShowsAndPopupsReplace",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -115,7 +145,7 @@ bool FAcServerDialogQueueTest::RunTest(const FString& Parameters)
 		Descriptor->Tier == EAcUiTier::Hud && Descriptor->DefaultZone == EAcUiZone::Notifications &&
 		!Prompt.TakesHudLayout());
 	TestEqual(TEXT("its name is a player's word"), AcUiPanels::GetDisplayName(Prompt.GetHudPanelId()).ToString(),
-		FString(TEXT("Game message")));
+		FString(TEXT("Game Message")));
 
 	Fixture.Publish();
 	TestFalse(TEXT("no dialog, no prompt"), Prompt.IsShowingDialog() || Prompt.IsVisible());

@@ -20,11 +20,11 @@ FText AcSeasonSettingsText::PaceName(EAcSeasonPace Pace)
 {
 	switch (Pace)
 	{
-	case EAcSeasonPace::Dereth: return NSLOCTEXT("MattekarSettings", "SeasonPaceDereth", "With Dereth's calendar");
-	case EAcSeasonPace::Month: return NSLOCTEXT("MattekarSettings", "SeasonPaceMonth", "Every month");
-	case EAcSeasonPace::Day: return NSLOCTEXT("MattekarSettings", "SeasonPaceDay", "Every day");
-	case EAcSeasonPace::SixHours: return NSLOCTEXT("MattekarSettings", "SeasonPaceSixHours", "Every 6 hours");
-	default: return NSLOCTEXT("MattekarSettings", "SeasonPaceReal", "With the real seasons");
+	case EAcSeasonPace::Dereth: return NSLOCTEXT("MattekarSettings", "SeasonPaceDereth", "With Dereth's Calendar");
+	case EAcSeasonPace::Month: return NSLOCTEXT("MattekarSettings", "SeasonPaceMonth", "Every Month");
+	case EAcSeasonPace::Day: return NSLOCTEXT("MattekarSettings", "SeasonPaceDay", "Every Day");
+	case EAcSeasonPace::SixHours: return NSLOCTEXT("MattekarSettings", "SeasonPaceSixHours", "Every 6 Hours");
+	default: return NSLOCTEXT("MattekarSettings", "SeasonPaceReal", "With the Real Seasons");
 	}
 }
 

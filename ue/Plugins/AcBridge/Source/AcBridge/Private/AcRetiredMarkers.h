@@ -28,6 +28,18 @@ namespace AcRetiredMarkers
 	/** On the holder of a bare marker a dressing owns. */
 	inline const FName Tag(TEXT("MattekarRetiredDungeonMarker"));
 
+	inline constexpr uint32 GreenPassageMarker = 0x0200080E;
+	inline constexpr uint32 WarmChamberMarker = 0x02000360;
+	inline constexpr uint32 LowGradeMarker = 0x0200027E;
+
+	inline bool IsGradeMarker(uint32 SetupId)
+	{
+		return SetupId == 0x02000362 || SetupId == LowGradeMarker;
+	}
+
+	/** A fitted EarthTunnel floor can keep a marker as diffuse fill. It still counts as a light. */
+	bool IsDiffuseFill(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation);
+
 	/** Exclude the marker being replaced from the quartz decision, even before the mount exists. */
 	bool CanReplaceWithQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& Local);
 

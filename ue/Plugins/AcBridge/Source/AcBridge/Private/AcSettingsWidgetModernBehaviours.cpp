@@ -24,7 +24,7 @@ void UAcSettingsWidget::AddModernBehaviourRows()
 		return;
 	}
 	AddSectionHeading(WidgetTree, SettingsRows, TEXT("GameplayModernHeading"),
-		NSLOCTEXT("MattekarSettings", "GameplaySectionModern", "MODERN BEHAVIOUR"));
+		NSLOCTEXT("MattekarSettings", "GameplaySectionModern", "Modern Behaviour"));
 	AddVertical(SettingsRows, MakeBody(WidgetTree, TEXT("GameplayModernNote"),
 		NSLOCTEXT("MattekarSettings", "GameplayModernNote",
 			"Options to modernize the way the game feels outside Original View. Original View behavior doesn't "
@@ -35,21 +35,17 @@ void UAcSettingsWidget::AddModernBehaviourRows()
 		TObjectPtr<UAcUiCheckBox> CheckBox;
 		AddVertical(SettingsRows, MakeToggleRow(FName(*RowName), Behaviour.Label, Behaviour.Description, CheckBox),
 			FMargin(0.0f, 8.0f, 0.0f, 0.0f));
-		TObjectPtr<UTextBlock> Value = MakeBody(WidgetTree, FName(*(RowName + TEXT("_Value"))), FText::GetEmpty());
-		AddVertical(SettingsRows, Value);
 		FAcUiPayload Payload;
 		Payload.Key = Behaviour.Id;
 		CheckBox->SetPayload(Payload);
 		CheckBox->OnPayloadCheckChanged().AddUObject(this, &UAcSettingsWidget::HandleModernBehaviourChanged);
 		ModernBehaviourCheckBoxes.Add(Behaviour.Id, CheckBox);
-		ModernBehaviourValues.Add(Behaviour.Id, Value);
 	}
 }
 
 void UAcSettingsWidget::ClearModernBehaviourRowWidgets()
 {
 	ModernBehaviourCheckBoxes.Reset();
-	ModernBehaviourValues.Reset();
 }
 
 void UAcSettingsWidget::RefreshModernBehaviourRows(const FMattekarLocalSettingsValues& Draft,
@@ -70,10 +66,7 @@ void UAcSettingsWidget::RefreshModernBehaviourRows(const FMattekarLocalSettingsV
 				NSLOCTEXT("MattekarSettings", "ModernBehaviourAccessibleWithDefault", "{0}, current {1}{2}, default {3}. {4}"),
 				Behaviour.Label, OnOffText(bTicked), ChangedText(bChanged, Presentation.bChangedMarkersSuppressed),
 				OnOffText(Behaviour.bDefaultTicked), Behaviour.Description));
-		}
-		if (const TObjectPtr<UTextBlock>* Value = ModernBehaviourValues.Find(Behaviour.Id))
-		{
-			SetRowValue(*Value, OnOffText(bTicked), bChanged);
+			SetToggleChanged(*CheckBox, bChanged);
 		}
 	}
 }

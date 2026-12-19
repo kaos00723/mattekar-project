@@ -100,6 +100,12 @@ public:
 	 * player killer status; each part empty while nothing has said it. Read when asked, from the domains that know.
 	 */
 	struct FAcCharacterSheetIdentity GetSheetIdentity() const;
+	/**
+	 * Retail's Character Information facts (birth, time played, deaths, enlightenment, resistances, innate attributes,
+	 * chess, fishing, masteries, burden) from the player qualities and inventory burden. False when qualities have not
+	 * arrived yet.
+	 */
+	bool GetCharacterInformation(struct FAcCharacterInformation& OutInformation) const;
 	UAcTitleModel* GetTitleModel() const;
 	UAcHousingModel* GetHousingModel() const;
 	bool CanRequestRaise(
@@ -125,6 +131,11 @@ public:
 	uint32 GetDiagnosticAfterValue() const;
 	bool IsCharacterSheetPresent() const { return CharacterSheetWidget != nullptr; }
 	bool IsCharacterSheetVisible() const;
+	/** #8746: true while the native Character sheet is visible on screen and showing its Cantrips tab. */
+	bool IsCantripsPageShown() const;
+	/** #8746: resolve a spell icon texture at the player's rendition through the Magic domain. */
+	class UTexture2D* ResolveSpellIcon(uint32 IconId) const;
+	uint64 GetSpellIconResidencyGeneration() const;
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Character")
 	void SetCharacterSheetVisible(bool bVisible);
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Character")

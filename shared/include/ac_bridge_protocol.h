@@ -540,7 +540,8 @@ typedef struct AcRadarContact {
 typedef struct AcRadarFrame {
     uint32_t flags;            // AcRadarFlags
     uint32_t player_object_id;
-    uint32_t contact_count;    // valid entries in contacts[] (strict-range visible)
+    uint32_t contact_count;    // valid entries in contacts[] (strict-range visible; the native
+                               // session's zoomed Compass appends farther ones after them)
     uint32_t source_count;     // full validated gmRadarUI list count before range filtering
     float    range;            // retail radius in AC meters: 75 outside, 25 inside
     float    heading_degrees;  // live CPhysicsObj heading, not cached UI compass state

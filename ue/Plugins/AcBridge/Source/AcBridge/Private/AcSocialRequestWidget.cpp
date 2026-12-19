@@ -107,6 +107,10 @@ TSharedRef<SWidget> UAcSocialRequestWidget::RebuildWidget()
 
 void UAcSocialRequestWidget::ApplyThemeSpacing()
 {
+	if (InviteText && DeclineButton)
+	{
+		AcSocialWidgetParts::ApplyQuestionStyle(*InviteText, *DeclineButton);
+	}
 	const FAcUiThemeSizes& Sizes = AcUiTheme::Get().Refs.Size;
 	const bool bQuestion = Sizes.QuestionPaddingX > 0.0f;
 	if (Plate)
@@ -145,6 +149,11 @@ void UAcSocialRequestWidget::ShowInvite(bool bShow, const FString& PlayerName)
 	if (bShow != bShowing)
 	{
 		bShowing = bShow;
+		if (bShow)
+		{
+			// DPI may have changed while hidden, independently of the theme.
+			ApplyThemeSpacing();
+		}
 		SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	SyncPointerBlocker();

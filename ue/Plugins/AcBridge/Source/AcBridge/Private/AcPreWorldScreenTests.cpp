@@ -203,7 +203,7 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the double rule"), ChildNames(*Screen, TEXT("PreWorldBrandRule")),
 		FString(TEXT("PreWorldBrandRuleUpper,PreWorldBrandRuleLower")));
 	TestEqual(TEXT("the roster actions (the server list is lobby mode's, ADR 0054)"),
-		ChildNames(*Screen, TEXT("PreWorldActions")),
+		ChildNames(*Screen, TEXT("PreWorldActionButtons")),
 		FString(TEXT("PreWorldEnter,PreWorldCreate,PreWorldDelete,PreWorldRestore,PreWorldSettings,PreWorldServerList,PreWorldQuit")));
 	if (const UWidget* ServerList = Find<UWidget>(*Screen, TEXT("PreWorldServerList")))
 	{
@@ -244,8 +244,10 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 		FString(TEXT("1 of 5 character slots used")));
 	TestEqual(TEXT("the brand names the selection"), TextOf(*Screen, TEXT("PreWorldRosterBrandSelection")),
 		FString(TEXT("Selected: Aldric")));
-	TestEqual(TEXT("and the status says what to do"), TextOf(*Screen, TEXT("PreWorldStatus")),
-		FString(TEXT("Select a character, then choose Enter world.")));
+	// Case-sensitive: the status names the Enter World button as it reads.
+	TestTrue(TEXT("and the status says what to do, naming the button as it reads"),
+		TextOf(*Screen, TEXT("PreWorldStatus")).Equals(
+			TEXT("Select a character, then choose Enter World."), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("the roster shows the editor's build stamp"),
 		IsShown(*Screen, TEXT("PreWorldBuildStamp")) && TextOf(*Screen, TEXT("PreWorldBuildStamp")) == TEXT("dev"));
 	TestTrue(TEXT("Enter, Create and Delete are available for Aldric"), IsEnabled(*Screen, TEXT("PreWorldEnter")) &&
@@ -315,7 +317,7 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 	// The creator.
 	OpenCreation(Model);
 	TestEqual(TEXT("the creator has its own title"), TextOf(*Screen, TEXT("PreWorldTitle")),
-		FString(TEXT("Create a character")));
+		FString(TEXT("Create a Character")));
 	TestFalse(TEXT("the build stamp is hidden in the creator"), IsShown(*Screen, TEXT("PreWorldBuildStamp")));
 	TestTrue(TEXT("its pages, preview and actions replace the roster's"), IsShown(*Screen, TEXT("PreWorldCreationNav")) &&
 		IsShown(*Screen, TEXT("PreWorldPreviewColumn")) && IsShown(*Screen, TEXT("PreWorldCreationActions")) &&
@@ -381,7 +383,7 @@ bool FAcPreWorldBuildsRosterAndCreationTest::RunTest(const FString& Parameters)
 
 	PublishRoster(Model);
 	TestEqual(TEXT("leaving the creator restores the roster title"), TextOf(*Screen, TEXT("PreWorldTitle")),
-		FString(TEXT("Choose a character")));
+		FString(TEXT("Choose a Character")));
 	TestTrue(TEXT("and its rows and actions"), ChildCount(*Screen, TEXT("PreWorldRoster")) == 2 &&
 		IsShown(*Screen, TEXT("PreWorldRoster")) && !IsShown(*Screen, TEXT("PreWorldCreationSteps")) &&
 		IsShown(*Screen, TEXT("PreWorldActions")) && !IsShown(*Screen, TEXT("PreWorldCreationNav")) &&
@@ -1381,7 +1383,7 @@ bool FAcPreWorldTextCheckCleanTest::RunTest(const FString& Parameters)
 	Click(*Screen, PageButtons[0]);
 	Check(TEXT("Text Scale 1.5, creation"), TEXT("Aldric - Aluvian"));
 	PublishRoster(Model);
-	Check(TEXT("Text Scale 1.5, roster"), TEXT("Enter world"));
+	Check(TEXT("Text Scale 1.5, roster"), TEXT("Enter World"));
 	Click(*Screen, TEXT("PreWorldDelete"));
 	Check(TEXT("Text Scale 1.5, delete confirmation"), TEXT("Delete Aldric?"));
 	Click(*Screen, TEXT("PreWorldCancelDelete"));

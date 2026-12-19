@@ -201,12 +201,14 @@ bool FAcBackgroundAppraisalYieldTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("nothing is swept while the target is held"), Iid, static_cast<int64>(0));
 	// #7349: a hovered item with no appraisal goes anyway (the loot an @ciloot just made).
 	Queue.SetHovered(Bread, 0.0);
+	TestEqual(TEXT("hover start time is recorded"), Queue.GetHoverSinceSeconds(), 0.0);
 	TestEqual(TEXT("a hovered unappraised item goes through the admin hold"),
 		Queue.Next(*Model, Gate, Focus, 1.0, Iid), EAcBackgroundAppraisalHold::None);
 	TestEqual(TEXT("the hovered item"), Iid, Bread);
 	// Its refreshes and the equipped items it would replace wait for the hold.
 	MarkAppraised(*Model, Wand, 0.0f, 100);
-	Queue.SetHovered(Wand, 0.0);
+	Queue.SetHovered(Wand, 5.0);
+	TestEqual(TEXT("a new hover updates the hover start time"), Queue.GetHoverSinceSeconds(), 5.0);
 	TestEqual(TEXT("a hovered wielded item's mana refresh waits for the admin hold"),
 		Queue.Next(*Model, Gate, Focus, 10.0, Iid), EAcBackgroundAppraisalHold::AdminTarget);
 	MarkAppraised(*Model, Axe, 0.0f);
@@ -1015,6 +1017,34 @@ bool FAcInventoryWorkOverrunTest::RunTest(const FString& Parameters)
 		EAutomationExpectedMessageFlags::Contains, 1);
 	TestTrue(TEXT("a request with no result past the limit no longer holds"),
 		FAcInventoryDomainTestAccess::HasInventoryWorkOverrun(*Domain, 100.0 + 2.0 * Limit + 2.0));
+	return true;
+}
+
+// #8746: while the Character window's Cantrips page is open (bSweepEquipped), unappraised wielded items are
+// appraised once in the background even when no item window is open; pack items stay untouched.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBackgroundAppraisalEquippedSweepTest,
+	"Mattekar.Inventory.BackgroundAppraisal.EquippedSweep",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcBackgroundAppraisalEquippedSweepTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcBackgroundAppraisalTest;
+	UAcUiInventoryModel* Model = MakeModel();
+	FAcBackgroundAppraisalQueue Queue;
+	FAcBackgroundAppraisalFocus Focus;
+	Focus.bItemWindowShown = false;
+	Focus.bSweepEquipped = true;
+
+	TestEqual(TEXT("first wielded item is appraised"), Cycle(Queue, *Model, Focus, 10.0, 1u), Sword);
+	TestEqual(TEXT("second wielded item is appraised"),
+		Cycle(Queue, *Model, Focus, 10.0 + FAcBackgroundAppraisalQueue::SpacingSeconds, 2u), Wand);
+
+	int64 Iid = 0;
+	TestEqual(TEXT("queue is open after equipped sweep"),
+		Queue.Next(*Model, OpenGate(), Focus, 10.0 + 2.0 * FAcBackgroundAppraisalQueue::SpacingSeconds, Iid),
+		EAcBackgroundAppraisalHold::None);
+	TestEqual(TEXT("pack items are not swept by Cantrips"), Iid, static_cast<int64>(0));
 	return true;
 }
 

@@ -291,7 +291,7 @@ void UAcInventoryWidget::RebuildPacks()
 		const int32 Capacity = Pack.ItemCapacity;
 		PackSlot->SetFullness(Capacity > 0 && Used > 0 ? static_cast<float>(Used) / static_cast<float>(Capacity) : -1.0f,
 			Used >= Capacity ? EAcUiTone::Negative : EAcUiTone::Positive);
-		const FText Name = bMain ? LOCTEXT("MainPack", "Main pack")
+		const FText Name = bMain ? LOCTEXT("MainPack", "Main Pack")
 			: Pack.Name.IsEmpty() ? LOCTEXT("UnnamedPack", "Pack") : FText::FromString(Pack.Name);
 		UAcTooltipWidget::Apply(PackSlot, bStorageTarget
 			? FText::Format(LOCTEXT("PackTooltip", "{0}\n{1} of {2} items"), Name, FText::AsNumber(Used), FText::AsNumber(Capacity))
@@ -347,12 +347,12 @@ void UAcInventoryWidget::ApplyPackSelection()
 	}
 	if (PackCaption != nullptr)
 	{
-		FText Caption = LOCTEXT("AllPacks", "All packs");
+		FText Caption = LOCTEXT("AllPacks", "All Packs");
 		if (CurrentView == EAcInventoryView::PhysicalBags && BoundModel != nullptr)
 		{
 			FAcUiInventoryItem Pack;
 			Caption = SelectedContainerIid == 0 || SelectedContainerIid == static_cast<int64>(BoundModel->GetPlayerIid())
-				? LOCTEXT("MainPack", "Main pack")
+				? LOCTEXT("MainPack", "Main Pack")
 				: BoundModel->FindItem(SelectedContainerIid, Pack) && !Pack.Name.IsEmpty()
 					? FText::FromString(Pack.Name) : LOCTEXT("UnnamedPack", "Pack");
 		}

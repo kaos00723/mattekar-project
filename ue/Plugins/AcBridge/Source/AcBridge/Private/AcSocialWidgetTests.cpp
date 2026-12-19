@@ -227,19 +227,19 @@ namespace AcSocialWidgetTests
 			{ TEXT("SocialKick"), TEXT("Kick"), TEXT("HandleKick"), EAcUiButtonRole::Destructive },
 			{ TEXT("SocialFellowshipAccept"), TEXT("Accept"), TEXT("HandleInviteAccept"), EAcUiButtonRole::Primary },
 			{ TEXT("SocialFellowshipDecline"), TEXT("Decline"), TEXT("HandleInviteDecline") },
-			{ TEXT("SocialCreateFellowship"), TEXT("Create fellowship"), TEXT("HandleCreate"), EAcUiButtonRole::Primary },
+			{ TEXT("SocialCreateFellowship"), TEXT("Create Fellowship"), TEXT("HandleCreate"), EAcUiButtonRole::Primary },
 			{ TEXT("SocialLeader"), TEXT("Leader"), TEXT("HandleLeader") },
 			{ TEXT("SocialQuit"), TEXT("Quit"), TEXT("HandleQuit"), EAcUiButtonRole::Destructive },
 			{ TEXT("SocialOpenness"), TEXT("Open"), TEXT("HandleOpenness") },
 			{ TEXT("SocialRecruit"), TEXT("Recruit"), TEXT("HandleRecruit") },
 			{ TEXT("SocialDismiss"), TEXT("Dismiss"), TEXT("HandleDismiss"), EAcUiButtonRole::Destructive },
 			{ TEXT("SocialDisband"), TEXT("Disband"), TEXT("HandleDisband"), EAcUiButtonRole::Destructive },
-			{ TEXT("SocialFriendTell"), TEXT("Send tell"), TEXT("HandleFriendTell") },
+			{ TEXT("SocialFriendTell"), TEXT("Send Tell"), TEXT("HandleFriendTell") },
 			{ TEXT("SocialFriendRemove"), TEXT("Remove"), TEXT("HandleFriendRemove") },
 			{ TEXT("SocialFriendAdd"), TEXT("Add"), TEXT("HandleFriendAdd") },
 			{ TEXT("SocialSquelchRemove"), TEXT("Remove"), TEXT("HandleSquelchRemove") },
-			{ TEXT("SocialSquelchCharacter"), TEXT("Squelch character"), TEXT("HandleSquelchCharacter") },
-			{ TEXT("SocialSquelchAccount"), TEXT("Squelch account"), TEXT("HandleSquelchAccount") },
+			{ TEXT("SocialSquelchCharacter"), TEXT("Squelch Character"), TEXT("HandleSquelchCharacter") },
+			{ TEXT("SocialSquelchAccount"), TEXT("Squelch Account"), TEXT("HandleSquelchAccount") },
 		};
 		return Value;
 	}
@@ -247,12 +247,12 @@ namespace AcSocialWidgetTests
 	const TArray<FControl>& CheckBoxes()
 	{
 		static const TArray<FControl> Value = {
-			{ TEXT("SocialIgnoreAllegiance"), TEXT("Ignore allegiance requests"), TEXT("HandleIgnoreAllegianceChanged") },
+			{ TEXT("SocialIgnoreAllegiance"), TEXT("Ignore Allegiance Requests"), TEXT("HandleIgnoreAllegianceChanged") },
 			{ TEXT("SocialShareXp"), TEXT("Share fellowship experience and luminance"), TEXT("HandleShareXpChanged") },
-			{ TEXT("SocialIgnoreFellowship"), TEXT("Ignore fellowship requests"), TEXT("HandleIgnoreFellowshipChanged") },
-			{ TEXT("SocialAutoAccept"), TEXT("Automatically accept fellowship requests"), TEXT("HandleAutoAcceptChanged") },
-			{ TEXT("SocialShareLoot"), TEXT("Share fellowship loot"), TEXT("HandleShareLootChanged") },
-			{ TEXT("SocialAppearOffline"), TEXT("Appear offline"), TEXT("HandleAppearOfflineChanged") },
+			{ TEXT("SocialIgnoreFellowship"), TEXT("Ignore Fellowship Requests"), TEXT("HandleIgnoreFellowshipChanged") },
+			{ TEXT("SocialAutoAccept"), TEXT("Automatically Accept Fellowship Requests"), TEXT("HandleAutoAcceptChanged") },
+			{ TEXT("SocialShareLoot"), TEXT("Share Fellowship Loot"), TEXT("HandleShareLootChanged") },
+			{ TEXT("SocialAppearOffline"), TEXT("Appear Offline"), TEXT("HandleAppearOfflineChanged") },
 		};
 		return Value;
 	}
@@ -260,9 +260,9 @@ namespace AcSocialWidgetTests
 	const TArray<FControl>& Fields()
 	{
 		static const TArray<FControl> Value = {
-			{ TEXT("SocialFellowshipName"), TEXT("Fellowship name"), nullptr },
-			{ TEXT("SocialFriendName"), TEXT("Friend name"), nullptr },
-			{ TEXT("SocialSquelchName"), TEXT("Character name"), TEXT("HandleSquelchNameChanged") },
+			{ TEXT("SocialFellowshipName"), TEXT("Fellowship Name"), nullptr },
+			{ TEXT("SocialFriendName"), TEXT("Friend Name"), nullptr },
+			{ TEXT("SocialSquelchName"), TEXT("Character Name"), TEXT("HandleSquelchNameChanged") },
 		};
 		return Value;
 	}
@@ -1029,7 +1029,7 @@ bool FAcSocialWidgetEmptyStatesTest::RunTest(const FString& Parameters)
 	// Retail's single Patron and monarch row when the patron is the monarch.
 	const UAcUiListRow* PatronHeader = Find<UAcUiListRow>(*Social, TEXT("SocialPatronHeader"));
 	TestTrue(TEXT("sworn to the monarch: one Patron and monarch row"), PatronHeader != nullptr &&
-		PatronHeader->IsVisible() && PatronHeader->GetCellText(0).ToString() == TEXT("Patron and monarch") &&
+		PatronHeader->IsVisible() && PatronHeader->GetCellText(0).ToString() == TEXT("Patron and Monarch") &&
 		!Social->WidgetTree->FindWidget(TEXT("SocialMonarchRow"))->IsVisible());
 	return true;
 }

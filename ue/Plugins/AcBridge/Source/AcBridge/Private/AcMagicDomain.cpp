@@ -340,6 +340,10 @@ void UAcMagicDomain::ApplySnapshot(const FAcMagicSnapshotState& Snapshot, TOptio
 		Value.Level = static_cast<int32>(Source.IconPowerLevel);
 		Value.School = static_cast<int32>(Source.School);
 		Value.Power = Source.Power;
+		Value.BaseMana = Source.BaseMana;
+		Value.BaseRange = Source.BaseRange;
+		Value.RangePerSkill = Source.RangePerSkill;
+		Value.DurationSeconds = static_cast<float>(Source.DurationSeconds);
 		Value.DisplayOrder = Source.DisplayOrder;
 		Value.bLearned = Source.bLearned;
 		Value.bHelpful = (Source.Bitfield & 0x04u) != 0u;

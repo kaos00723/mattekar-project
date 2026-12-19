@@ -205,7 +205,7 @@ bool FAcEffectPinsWidgetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a read-only HUD element in the player column, with no key"), Descriptor->Tier == EAcUiTier::Hud &&
 		Descriptor->Control == EAcUiPanelControl::ReadOnly && Descriptor->DefaultZone == EAcUiZone::PlayerColumn &&
 		Descriptor->ToggleAction.IsNone());
-	TestEqual(TEXT("Edit HUD names it"), AcUiPanels::GetDisplayName(TEXT("EffectPins")).ToString(), FString(TEXT("Pinned effects")));
+	TestEqual(TEXT("Edit HUD names it"), AcUiPanels::GetDisplayName(TEXT("EffectPins")).ToString(), FString(TEXT("Pinned Effects")));
 	TestEqual(TEXT("its own HUD row, over the effects indicator's"),
 		UAcUiWindowManager::ResolvePanelZ(TEXT("EffectPins"), EAcUiPresentSource::FirstParty).Normal,
 		AcUiZBands::HudZ(AcUiZBands::EHudRow::EffectPins));

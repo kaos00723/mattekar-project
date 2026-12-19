@@ -92,8 +92,8 @@ bool FAcUiHudZonesDisjointTest::RunTest(const FString& Parameters)
 			}
 		}
 		// The window zone is the one GetDefaultWindowZone gives, a real band, and clear of every zone but
-		// two: the centre-screen lines float over windows by design (F6b), and a lifted chat sits beside the
-		// band's lower part as the bottom-left chat always did at 1280x720.
+		// three: the centre-screen lines float over windows by design (F6b), the Remote Arrow (#8743) sits in it under
+		// every window, and a lifted chat sits beside the band's lower part as the bottom-left chat always did at 1280x720.
 		const FBox2D Zone = UAcUiWindowManager::GetDefaultWindowZone(View);
 		TestTrue(Case + TEXT(": the window zone is the zones' own"),
 			Zone.Min.Equals(AcUiHudZones::ComputeWindowZone(View).Min) && Zone.Max.Equals(AcUiHudZones::ComputeWindowZone(View).Max));
@@ -101,7 +101,8 @@ bool FAcUiHudZonesDisjointTest::RunTest(const FString& Parameters)
 			Zone.GetSize().Y), Zone.GetSize().X > 484.0 && Zone.GetSize().Y > 400.0);
 		for (const FName Id : Ids)
 		{
-			if (Id == FName(TEXT("Notifications")) || (Id == FName(TEXT("Chat")) && AcUiHudZones::IsChatLifted(View)))
+			if (Id == FName(TEXT("Notifications")) || Id == FName(TEXT("RemoteArrow")) ||
+				(Id == FName(TEXT("Chat")) && AcUiHudZones::IsChatLifted(View)))
 			{
 				continue;
 			}
@@ -368,8 +369,8 @@ bool FAcUiHudZonesNarrowRuleTest::RunTest(const FString& Parameters)
 		Reserved(TEXT("Chat"), Lifts).Max.Y <= Reserved(TEXT("JumpBar"), Lifts).Min.Y - 8.0 + 0.01);
 	TestTrue(TEXT("and clear of the player column above it at 1280x720"),
 		!Overlaps(Reserved(TEXT("Chat"), FVector2D(1280.0, 720.0)), Reserved(TEXT("Effects"), FVector2D(1280.0, 720.0))));
-	// The documented gap: under 1146 the cluster keeps the margin, eating its clearance from the stack; under 1130 it
-	// runs over the item shortcuts and under 1116 over the menu bar (1077 before the stance button widened it, #7432).
+	// #8764: at 1146 the cluster is as far right as the stack allows at the margin; under it the stack lifts above the
+	// cluster (it used to stay, and the cluster ran over the item shortcuts under 1130 and the menu bar under 1116).
 	const auto Hits = [](const TCHAR* Corner, double Width)
 	{
 		const FVector2D View(Width, 720.0);
@@ -378,13 +379,17 @@ bool FAcUiHudZonesNarrowRuleTest::RunTest(const FString& Parameters)
 	};
 	TestEqual(TEXT("at 1146 the cluster is as far right as the stack allows"), AcUiHudZones::GetClusterCentre(
 		FVector2D(1146.0, 720.0)), 384.0, 0.01);
-	TestFalse(TEXT("at 1130 it still clears the item shortcuts"), Hits(TEXT("ItemShortcuts"), 1130.0));
-	TestTrue(TEXT("at 1129 it overlaps them"), Hits(TEXT("ItemShortcuts"), 1129.0));
-	TestFalse(TEXT("at 1116 it still clears the menu bar"), Hits(TEXT("MenuBar"), 1116.0));
-	TestTrue(TEXT("at 1115 it overlaps"), Hits(TEXT("MenuBar"), 1115.0));
-	TestTrue(TEXT("at 1024 (4:3 at UI Scale 1.5) it overlaps: the documented gap"),
-		Overlaps(Reserved(TEXT("ActionBar"), FVector2D(1024.0, 768.0)), Reserved(TEXT("MenuBar"), FVector2D(1024.0, 768.0))));
-	TestEqual(TEXT("and keeps the viewport's margin"), Reserved(TEXT("ActionBar"), FVector2D(1024.0, 768.0)).Min.X, 24.0, 0.01);
+	TestFalse(TEXT("at 1146 the stack stays in its corner"), AcUiHudZones::IsCornerLifted(FVector2D(1146.0, 720.0)));
+	TestTrue(TEXT("at 1145 it lifts"), AcUiHudZones::IsCornerLifted(FVector2D(1145.0, 720.0)));
+	TestEqual(TEXT("and the cluster centres under it"), AcUiHudZones::GetClusterCentre(FVector2D(1145.0, 720.0)), 572.5, 0.01);
+	for (const double Width : {1145.0, 1129.0, 1115.0, 1024.0, 961.0})
+	{
+		TestFalse(FString::Printf(TEXT("at %.0f the cluster clears the item shortcuts"), Width), Hits(TEXT("ItemShortcuts"), Width));
+		TestFalse(FString::Printf(TEXT("at %.0f and the menu bar"), Width), Hits(TEXT("MenuBar"), Width));
+		const FVector2D Narrow(Width, 720.0);
+		TestTrue(FString::Printf(TEXT("at %.0f the menu bar sits a column gap over the jump meter"), Width),
+			FMath::IsNearlyEqual(Reserved(TEXT("JumpBar"), Narrow).Min.Y - Reserved(TEXT("MenuBar"), Narrow).Max.Y, 8.0, 0.01));
+	}
 	// The cluster stacks: the jump meter over the action bar, centred together. The bottom-right stack: the item
 	// shortcuts a column gap over the menu bar, the world tooltip's zone a column gap over them, right-aligned.
 	const FVector2D View(1920.0, 1080.0);
@@ -399,6 +404,145 @@ bool FAcUiHudZonesNarrowRuleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("right-aligned with it"), Shortcuts.Max.X, MenuBar.Max.X, 0.01);
 	TestEqual(TEXT("the world tooltip's zone a column gap over them"), Shortcuts.Min.Y - Tooltip.Max.Y, 8.0, 0.01);
 	TestEqual(TEXT("right-aligned too"), Tooltip.Max.X, MenuBar.Max.X, 0.01);
+	return true;
+}
+
+// #8764: the small envelopes players reach with a raised UI Scale (1024x768 and 1280x720 at 1.25 and 1.5): every zone
+// inside the viewport and disjoint from the others but for what only shows for a moment over them (the world tooltip
+// on a hover, the frameless centre-screen lines) and the lifted chat's documented reach into the fellowship.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiHudZonesSmallEnvelopeTest,
+	"Mattekar.UI.HudZones.SmallEnvelope",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiHudZonesSmallEnvelopeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcUiHudZonesTests;
+	const FName Momentary[] = {TEXT("WorldTooltip"), TEXT("Notifications")};
+	const auto IsAllowed = [&Momentary](FName First, FName Second, const FVector2D& View)
+	{
+		if (AcUiHudZones::GetHostId(First) == Second || AcUiHudZones::GetHostId(Second) == First)
+		{
+			return true;
+		}
+		if (AcUiHudZones::IsChatLifted(View) && TSet<FName>({First, Second}).Includes(TSet<FName>({TEXT("Chat"),
+			TEXT("Fellowship")})))
+		{
+			return true;
+		}
+		for (const FName Id : Momentary)
+		{
+			if (First == Id || Second == Id)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	const TConstArrayView<FName> Ids = AcUiHudZones::GetZonedIds();
+	// 1024x768 and 1280x720 at UI Scale 1.25 and 1.5, in layout units.
+	for (const FVector2D& View : {FVector2D(960.8, 720.6), FVector2D(1152.9, 864.7), FVector2D(1281.3, 720.7),
+		FVector2D(1537.5, 864.9)})
+	{
+		const FString Case = FString::Printf(TEXT("%.1fx%.1f"), View.X, View.Y);
+		for (int32 Index = 0; Index < Ids.Num(); ++Index)
+		{
+			const FBox2D Rect = Reserved(Ids[Index], View);
+			TestTrue(FString::Printf(TEXT("%s %s is inside the viewport"), *Case, *Ids[Index].ToString()),
+				Rect.Min.X >= -0.01 && Rect.Min.Y >= -0.01 && Rect.Max.X <= View.X + 0.01 && Rect.Max.Y <= View.Y + 0.01);
+			for (int32 Other = Index + 1; Other < Ids.Num(); ++Other)
+			{
+				if (!IsAllowed(Ids[Index], Ids[Other], View))
+				{
+					TestFalse(FString::Printf(TEXT("%s: %s and %s are disjoint"), *Case, *Ids[Index].ToString(),
+						*Ids[Other].ToString()), Overlaps(Rect, Reserved(Ids[Other], View)));
+				}
+			}
+		}
+		// The momentary ones never cover the always-shown bands at the bottom.
+		for (const FName Id : Momentary)
+		{
+			for (const FName Band : {FName(TEXT("Chat")), FName(TEXT("ActionBar")), FName(TEXT("JumpBar")),
+				FName(TEXT("ItemShortcuts")), FName(TEXT("MenuBar")), FName(TEXT("Experience"))})
+			{
+				TestFalse(FString::Printf(TEXT("%s: %s is clear of %s"), *Case, *Id.ToString(), *Band.ToString()),
+					Overlaps(Reserved(Id, View), Reserved(Band, View)));
+			}
+		}
+	}
+	// 1024x768 at UI Scale 1.5: the stack lifts above the cluster, beside the lifted chat, and the target sits left of
+	// the radar at the top; at 1024x768 at 1.25 neither moves.
+	const FVector2D Small(960.8, 720.6);
+	TestTrue(TEXT("961x721: the chat lifts"), AcUiHudZones::IsChatLifted(Small));
+	TestTrue(TEXT("the bottom-right stack lifts"), AcUiHudZones::IsCornerLifted(Small));
+	TestTrue(TEXT("the target sits beside the radar"), AcUiHudZones::IsTargetBesideRadar(Small));
+	const FBox2D Radar = Reserved(TEXT("Radar"), Small);
+	const FBox2D Target = Reserved(TEXT("Target"), Small);
+	TestTrue(TEXT("a column gap left of it, its top on the radar's"),
+		FMath::IsNearlyEqual(Radar.Min.X - Target.Max.X, 8.0, 0.01) && FMath::IsNearlyEqual(Target.Min.Y, Radar.Min.Y, 0.01));
+	TestTrue(TEXT("the chat and the lifted stack sit side by side over the cluster"),
+		Reserved(TEXT("Chat"), Small).Max.X < Reserved(TEXT("ItemShortcuts"), Small).Min.X &&
+		FMath::IsNearlyEqual(Reserved(TEXT("Chat"), Small).Max.Y, Reserved(TEXT("MenuBar"), Small).Max.Y, 0.01));
+	TestEqual(TEXT("the cluster is centred"), Reserved(TEXT("ActionBar"), Small).GetCenter().X, Small.X * 0.5, 0.01);
+	// #8743: the Remote Arrow sits under the top row (the target beside the radar there too), centred where the chat
+	// leaves it room; at 1024x768 it moves right of the lifted chat, still clear of the radar.
+	for (const FVector2D& View : {Small, FVector2D(1281.3, 720.7), FVector2D(1024.0, 768.0), FVector2D(1920.0, 1080.0)})
+	{
+		const FBox2D Arrow = Reserved(TEXT("RemoteArrow"), View);
+		TestTrue(FString::Printf(TEXT("%.0f wide: under the centre-screen lines and the target"), View.X),
+			Arrow.Min.Y >= Reserved(TEXT("Notifications"), View).Max.Y + 8.0 - 0.01 &&
+			!Overlaps(Arrow, Reserved(TEXT("Target"), View)));
+		TestTrue(FString::Printf(TEXT("%.0f wide: clear of the chat and the radar"), View.X),
+			!Overlaps(Arrow, Reserved(TEXT("Chat"), View)) && !Overlaps(Arrow, Reserved(TEXT("Radar"), View)));
+		if (View.X >= 1280.0)
+		{
+			TestEqual(FString::Printf(TEXT("%.0f wide: centred"), View.X), Arrow.GetCenter().X, View.X * 0.5, 0.01);
+		}
+	}
+	// A radar grown 220 units left of its zone (a wide compass ring) leaves no room beside the lifted chat at 961 wide:
+	// the arrow keeps a column gap clear of the radar and reaches into the chat instead (the cross-review's f2).
+	FAcUiHudZoneOptions WideRing;
+	WideRing.RadarExtentLeft = 220.0;
+	const FBox2D Squeezed = Reserved(TEXT("RemoteArrow"), Small, WideRing);
+	TestTrue(FString::Printf(TEXT("961 wide, wide ring: the arrow ends a column gap left of the radar (%.1f)"), Squeezed.Max.X),
+		Squeezed.Max.X <= Small.X - 24.0 - 280.0 - 220.0 - 8.0 + 0.01);
+	TestTrue(TEXT("961 wide, wide ring: and stays on the screen"), Squeezed.Min.X >= 0.0);
+	// The element's Size scales the whole radar about its zone's corner: a 280-wide panel at 150% reaches 140 left
+	// and 158 below its zone, and the arrow stays a column gap clear of it (the cross-review's f2, turn 3).
+	TestEqual(TEXT("a radar the zone's size at 100% reaches nowhere past it"),
+		AcUiHudZones::GetRadarExtents(280.0, 0.0, 1.0), FVector2D(0.0, 0.0));
+	FAcUiHudZoneOptions Scaled;
+	const FVector2D ScaledReach = AcUiHudZones::GetRadarExtents(280.0, 0.0, 1.5);
+	TestEqual(TEXT("at 150% it reaches 140 left and 158 below"), ScaledReach, FVector2D(140.0, 158.0));
+	Scaled.RadarExtentLeft = ScaledReach.X;
+	Scaled.RadarExtentBelow = ScaledReach.Y;
+	const FBox2D BesideScaled = Reserved(TEXT("RemoteArrow"), Small, Scaled);
+	TestTrue(FString::Printf(TEXT("961 wide, radar at 150%%: the arrow ends a column gap left of it (%.1f)"), BesideScaled.Max.X),
+		BesideScaled.Max.X <= Small.X - 24.0 - 280.0 * 1.5 - 8.0 + 0.01);
+	// The largest ring (500) at 150% leaves no room left of the radar at 961 wide: the arrow and the target keep to
+	// the screen and overlap it, defaults the player moves in Edit HUD (the cross-review's f3).
+	FAcUiHudZoneOptions Largest;
+	const FVector2D LargestReach = AcUiHudZones::GetRadarExtents(500.0, 220.0, 1.5);
+	Largest.RadarExtentLeft = LargestReach.X;
+	Largest.RadarExtentBelow = LargestReach.Y;
+	for (const FName Id : {FName(TEXT("RemoteArrow")), FName(TEXT("Target"))})
+	{
+		const FBox2D Kept = Reserved(Id, Small, Largest);
+		TestTrue(FString::Printf(TEXT("961 wide, largest radar at 150%%: %s stays on the screen (%.1f..%.1f)"),
+			*Id.ToString(), Kept.Min.X, Kept.Max.X), Kept.Min.X >= 24.0 - 0.01 && Kept.Max.X <= Small.X - 24.0 + 0.01);
+	}
+	for (const FVector2D& View : {FVector2D(1152.9, 864.7), FVector2D(1281.3, 720.7)})
+	{
+		TestFalse(FString::Printf(TEXT("%.0f wide: the stack keeps its corner"), View.X), AcUiHudZones::IsCornerLifted(View));
+		TestFalse(FString::Printf(TEXT("%.0f wide: the target stays under the radar"), View.X),
+			AcUiHudZones::IsTargetBesideRadar(View));
+	}
+	// Narrow but tall enough, the target stays under the radar over the lifted stack.
+	const FVector2D NarrowTall(1100.0, 900.0);
+	TestTrue(TEXT("1100x900: the stack lifts"), AcUiHudZones::IsCornerLifted(NarrowTall));
+	TestFalse(TEXT("and the target stays under the radar"), AcUiHudZones::IsTargetBesideRadar(NarrowTall));
+	TestTrue(TEXT("clear of the lifted item shortcuts"), !Overlaps(Reserved(TEXT("Target"), NarrowTall),
+		Reserved(TEXT("ItemShortcuts"), NarrowTall)));
 	return true;
 }
 

@@ -175,7 +175,7 @@ bool FAcSettingsSpellBarModeOutOfWorldTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestEqual(TEXT("out of the world it says why"), Shell.Shown(), FString(TEXT("In the world only")));
+	TestEqual(TEXT("out of the world it says why"), Shell.Shown(), FString(TEXT("In the World Only")));
 	Shell.Widget->HandleChoiceAdjustment(TEXT("SpellBarMode"), 1);
 	TestFalse(TEXT("and asks nothing"), Prompt->IsPending());
 	TestFalse(TEXT("nor writes anything"), FPaths::DirectoryExists(FPaths::Combine(Root.Path, TEXT("Accounts"))));

@@ -28,13 +28,56 @@ static bool ReadAnchor(const FJsonObject& Object, TConstArrayView<FName> BoneNam
 	return true;
 }
 
-static bool ReadDroolPoint(const TSharedPtr<FJsonValue>& Value, TConstArrayView<FName> BoneNames,
-	FAcCreaturePilotDroolPoint& OutPoint, FString& OutError)
+static bool ParseDroolStyle(const FString& Style, EAcCreatureDroolStyle& OutStyle)
+{
+	if (Style == TEXT("saliva"))
+	{
+		OutStyle = EAcCreatureDroolStyle::Saliva;
+		return true;
+	}
+	if (Style == TEXT("acid"))
+	{
+		OutStyle = EAcCreatureDroolStyle::Acid;
+		return true;
+	}
+	if (Style == TEXT("blood"))
+	{
+		OutStyle = EAcCreatureDroolStyle::Blood;
+		return true;
+	}
+	return false;
+}
+
+static bool ReadDroolPoint(const TSharedPtr<FJsonValue>& Value, TConstArrayView<FName> BoneNames, bool bAllowStyle,
+	EAcCreatureDroolStyle DefaultStyle, FAcCreaturePilotDroolPoint& OutPoint, FString& OutError)
 {
 	const TSharedPtr<FJsonObject>* Object = nullptr;
-	if (!Value || !Value->TryGetObject(Object) || (*Object)->Values.Num() != 2)
-	{ OutError = TEXT("an fx.json drool point is a bone and a three-number position"); return false; }
-	return ReadAnchor(**Object,BoneNames,TEXT("drool point"),OutPoint.Bone,OutPoint.Position,OutError);
+	if (!Value || !Value->TryGetObject(Object))
+	{
+		OutError = TEXT("an fx.json drool point is a bone and a three-number position");
+		return false;
+	}
+	const bool bHasStyle = (*Object)->HasField(TEXT("style"));
+	const int32 ExpectedFields = bHasStyle ? 3 : 2;
+	if ((bHasStyle && !bAllowStyle) || (*Object)->Values.Num() != ExpectedFields)
+	{
+		OutError = bAllowStyle
+			? TEXT("an fx.json drool point is a bone, a three-number position and an optional style")
+			: TEXT("an fx.json drool point is a bone and a three-number position");
+		return false;
+	}
+	if (!ReadAnchor(**Object,BoneNames,TEXT("drool point"),OutPoint.Bone,OutPoint.Position,OutError)) { return false; }
+	OutPoint.Style = DefaultStyle;
+	if (bHasStyle)
+	{
+		FString Style;
+		if (!(*Object)->TryGetStringField(TEXT("style"),Style) || !ParseDroolStyle(Style,OutPoint.Style))
+		{
+			OutError = TEXT("an fx.json drool point style must be saliva, acid or blood");
+			return false;
+		}
+	}
+	return true;
 }
 
 // A number field within [Min, Max] (a JSON number, not a string or a bool).
@@ -123,10 +166,8 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 	if (Root->HasField(TEXT("drool_style")))
 	{
 		FString Style;
-		if (!Root->TryGetStringField(TEXT("drool_style"),Style) ||
-			(Style != TEXT("saliva") && Style != TEXT("acid")))
-		{ OutError = TEXT("fx.json drool_style must be saliva or acid"); return false; }
-		Parsed.bAcidDrool = Style == TEXT("acid");
+		if (!Root->TryGetStringField(TEXT("drool_style"),Style) || !ParseDroolStyle(Style,Parsed.DroolStyle))
+		{ OutError = TEXT("fx.json drool_style must be saliva, acid or blood"); return false; }
 	}
 	if (Root->HasField(TEXT("wet_coat")))
 	{
@@ -199,7 +240,7 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 		{ OutError = TEXT("fx.json drool is a list of at most 8 points"); return false; }
 		for (const TSharedPtr<FJsonValue>& Point : *Points)
 		{
-			if (!ReadDroolPoint(Point,BoneNames,Parsed.Drool.AddDefaulted_GetRef(),OutError)) { return false; }
+			if (!ReadDroolPoint(Point,BoneNames,bFx6,Parsed.DroolStyle,Parsed.Drool.AddDefaulted_GetRef(),OutError)) { return false; }
 		}
 	}
 	OutFx = MoveTemp(Parsed);

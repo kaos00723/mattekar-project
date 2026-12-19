@@ -19,7 +19,21 @@
 static const TCHAR* const DroolMeshPath = TEXT("/Engine/BasicShapes/Sphere.Sphere");
 static const TCHAR* const DroolMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/M_CreatureSaliva.M_CreatureSaliva");
 static const TCHAR* const AcidDroolMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/M_CreatureAcidDrool.M_CreatureAcidDrool");
+static const TCHAR* const BloodDroolMaterialPath = TEXT("/Game/Mattekar/RuntimeContent/M_CreatureBloodDrool.M_CreatureBloodDrool");
 static const TCHAR* const WeatherCollectionPath = TEXT("/Game/Mattekar/RuntimeContent/MPC_AcWeather.MPC_AcWeather");
+
+static const TCHAR* DroolMaterialPathForStyle(EAcCreatureDroolStyle Style)
+{
+	switch (Style)
+	{
+	case EAcCreatureDroolStyle::Acid:
+		return AcidDroolMaterialPath;
+	case EAcCreatureDroolStyle::Blood:
+		return BloodDroolMaterialPath;
+	default:
+		return DroolMaterialPath;
+	}
+}
 // The engine sphere is 100 cm across.
 static constexpr double SphereDiameterCm = 100.0;
 // Sideways acceleration on the saliva in full wind, cm/s^2.
@@ -47,8 +61,10 @@ void UAcCreaturePilotComponent::LoadFx()
 		{
 			// fx.json places the point in the bind pose; it rides its bone from there.
 			const int32 Bone = Reference.FindBoneIndex(Point.Bone);
-			DroolAnchors.Emplace(Point.Bone,
-				FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference,Bone).InverseTransformPosition(Point.Position));
+			FAcCreaturePilotDroolPoint& Anchor = DroolAnchors.AddDefaulted_GetRef();
+			Anchor.Bone = Point.Bone;
+			Anchor.Position = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference,Bone).InverseTransformPosition(Point.Position);
+			Anchor.Style = Point.Style;
 		}
 	}
 }
@@ -73,13 +89,31 @@ void UAcCreaturePilotComponent::UpdateDrool(float DeltaTime)
 	{
 		// Out of sight or past cull range the drool does not keep falling; it starts afresh when close again.
 		bDroolLive = false;
-		if (DroolMesh) { DroolMesh->SetVisibility(false); }
+		for (TObjectPtr<UInstancedStaticMeshComponent>& Mesh : DroolMeshes)
+		{
+			if (Mesh) { Mesh->SetVisibility(false); }
+		}
 		return;
 	}
-	if (!DroolMesh)
+	if (DroolMeshes.Num() < FAcCreaturePilotFx::DroolStyleCount)
 	{
+		DroolMeshes.SetNum(FAcCreaturePilotFx::DroolStyleCount);
+	}
+	TArray<FVector, TInlineAllocator<FAcCreaturePilotFx::MaxDroolPoints>> Anchors;
+	TArray<int32, TInlineAllocator<FAcCreaturePilotFx::MaxDroolPoints>> AnchorStyles;
+	bool StyleUsed[FAcCreaturePilotFx::DroolStyleCount] = {};
+	for (const FAcCreaturePilotDroolPoint& Anchor : DroolAnchors)
+	{
+		Anchors.Add(GetSocketTransform(Anchor.Bone,RTS_World).TransformPosition(Anchor.Position));
+		const int32 StyleIndex = FMath::Clamp(static_cast<int32>(Anchor.Style),0,FAcCreaturePilotFx::DroolStyleCount - 1);
+		AnchorStyles.Add(StyleIndex);
+		StyleUsed[StyleIndex] = true;
+	}
+	for (int32 StyleIndex = 0; StyleIndex < FAcCreaturePilotFx::DroolStyleCount; ++StyleIndex)
+	{
+		if (!StyleUsed[StyleIndex] || DroolMeshes[StyleIndex]) { continue; }
 		UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr,DroolMeshPath);
-		const TCHAR* const MaterialPath = (Fx && Fx->bAcidDrool) ? AcidDroolMaterialPath : DroolMaterialPath;
+		const TCHAR* const MaterialPath = DroolMaterialPathForStyle(static_cast<EAcCreatureDroolStyle>(StyleIndex));
 		UMaterialInterface* DroolMaterial = LoadObject<UMaterialInterface>(nullptr,MaterialPath);
 		if (!Sphere || !DroolMaterial)
 		{
@@ -88,30 +122,26 @@ void UAcCreaturePilotComponent::UpdateDrool(float DeltaTime)
 			return;
 		}
 		// Its instances are world-space: the component itself stays at the origin.
-		DroolMesh = NewObject<UInstancedStaticMeshComponent>(GetOwner() ? static_cast<UObject*>(GetOwner()) : this);
-		DroolMesh->SetFlags(RF_Transient);
-		DroolMesh->SetStaticMesh(Sphere);
-		DroolMesh->SetMaterial(0,DroolMaterial);
-		DroolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		DroolMesh->SetCastShadow(false);
-		DroolMesh->SetMobility(EComponentMobility::Movable);
-		DroolMesh->SetUsingAbsoluteLocation(true);
-		DroolMesh->SetUsingAbsoluteRotation(true);
-		DroolMesh->SetUsingAbsoluteScale(true);
+		UInstancedStaticMeshComponent* Mesh = NewObject<UInstancedStaticMeshComponent>(GetOwner() ? static_cast<UObject*>(GetOwner()) : this);
+		Mesh->SetFlags(RF_Transient);
+		Mesh->SetStaticMesh(Sphere);
+		Mesh->SetMaterial(0,DroolMaterial);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetUsingAbsoluteLocation(true);
+		Mesh->SetUsingAbsoluteRotation(true);
+		Mesh->SetUsingAbsoluteScale(true);
 		// An effect on the creature, not its body: never pick geometry (#3517).
-		DroolMesh->ComponentTags.Add(AcWorldPick::NoPickTag);
-		DroolMesh->RegisterComponent();
-		DroolMesh->SetWorldTransform(FTransform::Identity);
-	}
-	TArray<FVector> Anchors;
-	for (const TPair<FName,FVector>& Anchor : DroolAnchors)
-	{
-		Anchors.Add(GetSocketTransform(Anchor.Key,RTS_World).TransformPosition(Anchor.Value));
+		Mesh->ComponentTags.Add(AcWorldPick::NoPickTag);
+		Mesh->RegisterComponent();
+		Mesh->SetWorldTransform(FTransform::Identity);
+		DroolMeshes[StyleIndex] = Mesh;
 	}
 	const double Scale = GetComponentScale().X;
 	if (!bDroolLive)
 	{
-		DroolSim.Reset(Anchors,Scale,static_cast<int32>(TargetObjectId));
+		DroolSim.Reset(Anchors,Scale,static_cast<int32>(TargetObjectId),AnchorStyles);
 		bDroolLive = true;
 	}
 	if (!WeatherCollection) { WeatherCollection = LoadObject<UMaterialParameterCollection>(nullptr,WeatherCollectionPath); }
@@ -124,29 +154,44 @@ void UAcCreaturePilotComponent::UpdateDrool(float DeltaTime)
 	DroolSim.Step(Anchors,FVector(Wind.R,Wind.G,0.0) * WindAccelerationCm,Scale,DeltaTime);
 	TArray<FAcCreatureDroolSim::FBlob> Blobs;
 	DroolSim.GetBlobs(Scale,Blobs);
-	TArray<FTransform> Instances;
-	Instances.Reserve(Blobs.Num());
+	TArray<FTransform> InstancesByStyle[FAcCreaturePilotFx::DroolStyleCount];
 	for (const FAcCreatureDroolSim::FBlob& Blob : Blobs)
 	{
+		const int32 StyleIndex = FMath::Clamp(Blob.Style,0,FAcCreaturePilotFx::DroolStyleCount - 1);
 		const double Width = 2.0 * Blob.Radius / SphereDiameterCm;
-		Instances.Emplace(FRotationMatrix::MakeFromZ(Blob.Axis).ToQuat(),Blob.Center,
+		InstancesByStyle[StyleIndex].Emplace(FRotationMatrix::MakeFromZ(Blob.Axis).ToQuat(),Blob.Center,
 			FVector(Width,Width,Blob.Length / SphereDiameterCm));
 	}
-	if (DroolMesh->GetInstanceCount() == Instances.Num())
+	for (int32 StyleIndex = 0; StyleIndex < FAcCreaturePilotFx::DroolStyleCount; ++StyleIndex)
 	{
-		DroolMesh->BatchUpdateInstancesTransforms(0,Instances,true,true);
+		UInstancedStaticMeshComponent* Mesh = DroolMeshes[StyleIndex];
+		if (!Mesh) { continue; }
+		const TArray<FTransform>& Instances = InstancesByStyle[StyleIndex];
+		if (Mesh->GetInstanceCount() == Instances.Num())
+		{
+			if (!Instances.IsEmpty())
+			{
+				Mesh->BatchUpdateInstancesTransforms(0,Instances,true,true);
+			}
+		}
+		else
+		{
+			Mesh->ClearInstances();
+			if (!Instances.IsEmpty())
+			{
+				Mesh->AddInstances(Instances,false,true);
+			}
+		}
+		Mesh->SetVisibility(!Instances.IsEmpty());
 	}
-	else
-	{
-		DroolMesh->ClearInstances();
-		DroolMesh->AddInstances(Instances,false,true);
-	}
-	DroolMesh->SetVisibility(true);
 }
 
 void UAcCreaturePilotComponent::DestroyDrool()
 {
-	if (DroolMesh) { DroolMesh->DestroyComponent(); }
-	DroolMesh = nullptr;
+	for (TObjectPtr<UInstancedStaticMeshComponent>& Mesh : DroolMeshes)
+	{
+		if (Mesh) { Mesh->DestroyComponent(); }
+	}
+	DroolMeshes.Reset();
 	bDroolLive = false;
 }

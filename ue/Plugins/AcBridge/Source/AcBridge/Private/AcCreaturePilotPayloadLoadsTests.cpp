@@ -481,6 +481,25 @@ bool FAcCreaturePilotMeshBinTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("bone groups swapped"),WriteBones(1,0));
 	TestFalse(TEXT("and are refused under other groups"),AcCreaturePilotPayload::Read(Seamed,Read,Error));
+	// A bones-2 keep_parts_attached payload never detaches a part, so ReadMeshSource draws it whole without seam
+	// cuts, ghost bones, or stump-cap fans across hollow joints (such as a wide-open jaw/throat).
+	const FString Attached = FPaths::Combine(Root,TEXT("attached"));
+	const FString AttachedBones = TEXT("{\"format\":\"mattekar-authored-creature-bones-2\",\"local_parts\":2,\"bones\":{\"Body\":0,\"Head\":1},\"keep_parts_attached\":true}");
+	if (TestTrue(TEXT("attached fixture written"),WriteTinyCreaturePayload(Attached) &&
+		FFileHelper::SaveStringToFile(SeamedMesh,*FPaths::Combine(Attached,TEXT("mesh.json"))) &&
+		FFileHelper::SaveStringToFile(AttachedBones,*FPaths::Combine(Attached,TEXT("bones.json")))))
+	{
+		FAcCreaturePilotBakedMesh AttachedSource;
+		if (TestTrue(FString::Printf(TEXT("attached sources read: %s"),*Error),
+			AcCreaturePilotPayload::ReadMeshSource(Attached,AttachedSource,Error)))
+		{
+			TestFalse(TEXT("keep_parts_attached skips seam splitting"),AttachedSource.Split.bSplit);
+			TestTrue(TEXT("keep_parts_attached adds no seam ghosts"),AttachedSource.Split.Ghosts.IsEmpty());
+			TestEqual(TEXT("keep_parts_attached adds no cap triangles"),AttachedSource.Split.Render.Indices.Num(),6);
+			TestEqual(TEXT("keep_parts_attached cap start is vertex count"),AttachedSource.Split.CapStarts,
+				TArray<int32>({AttachedSource.Split.Render.Vertices.Num()}));
+		}
+	}
 	// A rigid payload with no seam ghosts still binds its bake only under the bone map it was measured with.
 	const FString Unseamed = FPaths::Combine(Root,TEXT("unseamed"));
 	const auto WriteRootPart = [&Unseamed](int32 Part)

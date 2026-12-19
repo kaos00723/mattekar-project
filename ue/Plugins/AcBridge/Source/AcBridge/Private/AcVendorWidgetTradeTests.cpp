@@ -754,7 +754,7 @@ namespace AcVendorWidgetTradeTests
 
 // #1989: a stack dropped on the window (or double-clicked in the Inventory, or its menu's Sell) asks how many
 // to sell in the footer, 1 to the stack, starting at all of it. Five of ten split off and the five go on the
-// sell list, "You get" their price; all of it goes whole with nothing sent; Cancel and Escape stage nothing.
+// sell list, "You Get" their price; all of it goes whole with nothing sent; Cancel and Escape stage nothing.
 // The question follows its stack (#2320's rule): a lower count re-clamps, and a stack that leaves, is staged
 // meanwhile or is down to one closes it, nothing staged or sent. One item and several items go whole.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcVendorSellSomeOfAStackTest,
@@ -785,7 +785,7 @@ bool FAcVendorSellSomeOfAStackTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("1 to all 10, starting at all of it"), Stepper->GetMinimum() == 1 && Stepper->GetMaximum() == 10 &&
 			Prompt->GetQuantity() == 10);
 		TestTrue(TEXT("its answer is the prompt's own"), Prompt->GetConfirmButton() &&
-			Prompt->GetConfirmButton()->GetLabel().ToString() == TEXT("Add to sale"));
+			Prompt->GetConfirmButton()->GetLabel().ToString() == TEXT("Add to Sale"));
 		TestTrue(TEXT("nothing is staged or sent while it asks"), Window.Model().GetVendorStage().IsEmpty() &&
 			Window.Sent.IsEmpty());
 		TestTrue(TEXT("the footer gives it the room"), Window.Footer().IsEmpty());
@@ -927,7 +927,7 @@ bool FAcVendorNotEnoughMoneyTest::RunTest(const FString& Parameters)
 	Window.StageSale(DaggerIid);
 	TestTrue(TEXT("selling the dagger (40) pays the rest"), Commit->GetIsEnabled() && Window.Footer().IsEmpty() &&
 		Total->GetTone() == EAcUiTone::Normal);
-	TestEqual(TEXT("and it reads Sell and buy"), Commit->GetLabel().ToString(), FString(TEXT("Sell and buy")));
+	TestEqual(TEXT("and it reads Sell and buy"), Commit->GetLabel().ToString(), FString(TEXT("Sell and Buy")));
 
 	PublishWithDagger(Window, 25, 380, false, true);
 	Window.Domain->StageVendorBuy(LockpickIid, 1);

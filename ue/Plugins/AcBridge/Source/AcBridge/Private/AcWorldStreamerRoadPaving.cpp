@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcRoadPavingStreamer.h"
 #include "AcAssetLibrary.h"
 #include "AcWorldStreamerHelpers.h"
@@ -71,14 +72,14 @@ bool AcWorldStreamerPrivate::ControlPlaneHasRoad(const TArray<uint8>& WeightPlan
 
 bool UAcWorldStreamer::GetTerrainGridPositions(uint32 Word, TArray<FVector>& OutGrid) const
 {
-	if (WorldVertexDim != AcRoadPaving::GridDim)
+	if (State().WorldVertexDim != AcRoadPaving::GridDim)
 	{
 		return false;
 	}
 	// The heights the terrain mesh renders: a DAT outdoor overlay's own grid, and its patched height on
 	// the vertices a baked neighbour shares with it, so stones and their pooling sit on the drawn ground.
-	const int32 VD = WorldVertexDim;
-	const float CS = WorldCellSizeM * AcUtil::AcToUe;
+	const int32 VD = State().WorldVertexDim;
+	const float CS = State().WorldCellSizeM * AcUtil::AcToUe;
 	OutGrid.SetNumUninitialized(VD * VD);
 	for (int32 X = 0; X < VD; ++X)
 	{
@@ -93,7 +94,7 @@ bool UAcWorldStreamer::GetTerrainGridPositions(uint32 Word, TArray<FVector>& Out
 				bool bAlreadyWarned = false;
 				if (FindRenderTerrain(Word))
 				{
-					UnreadableTerrainGridWarned.Add(Word, &bAlreadyWarned);
+					State().UnreadableTerrainGridWarned.Add(Word, &bAlreadyWarned);
 					if (!bAlreadyWarned)
 					{
 						UE_LOG(LogAcWorldStream, Warning,
@@ -116,7 +117,7 @@ UMaterialInstanceDynamic* UAcWorldStreamer::FindTerrainSplatMid(uint32 Word) con
 	{
 		return nullptr;
 	}
-	const TWeakObjectPtr<AActor>* Actor = TerrainActors.Find(Word);
+	const TWeakObjectPtr<AActor>* Actor = State().TerrainActors.Find(Word);
 	if (!Actor || !Actor->IsValid()) { return nullptr; }
 	if (const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Actor->Get()->GetRootComponent()))
 	{
@@ -194,7 +195,7 @@ bool UAcRoadPavingStreamer::EnsureRoadPavingAssets()
 bool UAcRoadPavingStreamer::PrepareRoadPaving(UAcWorldStreamer& Streamer, uint32 Word)
 {
 	if (!EnsureRoadPavingAssets()) { return false; }
-	const TWeakObjectPtr<AActor>* Owner = Streamer.TerrainActors.Find(Word);
+	const TWeakObjectPtr<AActor>* Owner = Streamer.State().TerrainActors.Find(Word);
 	if (!Owner || !Owner->IsValid() || !Streamer.FindTerrainSplatMid(Word)) { return false; }
 
 	const double Start = FPlatformTime::Seconds();
@@ -362,7 +363,7 @@ void UAcRoadPavingStreamer::TickRoadPaving(UAcWorldStreamer& Streamer, bool bHav
 	// Drop bookkeeping for terrain that retired; its components went with the actor.
 	for (auto It = RoadPavingBlocks.CreateIterator(); It; ++It)
 	{
-		if (!It.Value().Owner.IsValid() || !Streamer.TerrainActors.Contains(It.Key())) { It.RemoveCurrent(); }
+		if (!It.Value().Owner.IsValid() || !Streamer.State().TerrainActors.Contains(It.Key())) { It.RemoveCurrent(); }
 	}
 	if (!bHavePlayerLandblock || bIndoors || Radius <= 0)
 	{
@@ -416,7 +417,7 @@ void UAcRoadPavingStreamer::TickRoadPaving(UAcWorldStreamer& Streamer, bool bHav
 			const uint32 Word = static_cast<uint32>((X << 8) | Y);
 			const int32 Distance = FMath::Max(FMath::Abs(DX), FMath::Abs(DY));
 			if (Distance >= BestDistance || RoadPavingBlocks.Contains(Word) ||
-				!Streamer.TerrainRoadPresence.FindRef(Word) || !Streamer.TerrainActors.Contains(Word))
+				!Streamer.State().TerrainRoadPresence.FindRef(Word) || !Streamer.State().TerrainActors.Contains(Word))
 			{
 				continue;
 			}
@@ -432,7 +433,7 @@ void UAcRoadPavingStreamer::TickRoadPaving(UAcWorldStreamer& Streamer, bool bHav
 	else
 	{
 		// Terrain data unavailable for this block: remember it so it is not retried every tick.
-		RoadPavingBlocks.Add(Best).Owner = Streamer.TerrainActors.FindRef(Best);
+		RoadPavingBlocks.Add(Best).Owner = Streamer.State().TerrainActors.FindRef(Best);
 	}
 }
 

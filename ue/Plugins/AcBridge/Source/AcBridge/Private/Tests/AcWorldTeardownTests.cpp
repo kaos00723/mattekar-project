@@ -3,6 +3,7 @@
 #include "AcAuthoredPropComponent.h"
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcWorldTeardownHelpers.h"
 #include "Components/SceneComponent.h"
@@ -32,11 +33,11 @@ bool FAcWorldTeardownSkipsRedundantDestroyTest::RunTest(const FString&)
 		Terrain->SetRootComponent(Comp);
 		Comp->RegisterComponent();
 
-		Streamer->TerrainActors.Add(0xA9B4, Terrain);
-		Streamer->SceneActors.Add(0xA9B4, {Scene});
-		Streamer->SceneryActors.Add(0xA9B4, Scenery);
-		Streamer->EnvCellActors.Add(0xA9B40100, {EnvCell});
-		Streamer->RetiredActors.Enqueue(Retired);
+		Streamer->State().TerrainActors.Add(0xA9B4, Terrain);
+		Streamer->State().SceneActors.Add(0xA9B4, {Scene});
+		Streamer->State().SceneryActors.Add(0xA9B4, Scenery);
+		Streamer->State().EnvCellActors.Add(0xA9B40100, {EnvCell});
+		Streamer->State().RetiredActors.Enqueue(Retired);
 		Mirror->Actors.Add(0x80000001u, Mirrored);
 
 		Streamer->OnBridgeLost();
@@ -44,8 +45,8 @@ bool FAcWorldTeardownSkipsRedundantDestroyTest::RunTest(const FString&)
 		Mirror->FinalizeActorRetires(0, true);
 		TestEqual(TEXT("live OnBridgeLost clears TerrainActors"), Streamer->GetTerrainActorCount(), 0);
 		TestEqual(TEXT("live OnBridgeLost clears SceneActors"), Streamer->GetSceneActorCount(), 0);
-		TestEqual(TEXT("live OnBridgeLost clears SceneryActors"), Streamer->SceneryActors.Num(), 0);
-		TestEqual(TEXT("live OnBridgeLost clears EnvCellActors"), Streamer->EnvCellActors.Num(), 0);
+		TestEqual(TEXT("live OnBridgeLost clears SceneryActors"), Streamer->State().SceneryActors.Num(), 0);
+		TestEqual(TEXT("live OnBridgeLost clears EnvCellActors"), Streamer->State().EnvCellActors.Num(), 0);
 		TestEqual(TEXT("live OnBridgeLost clears mirrored Actors"), Mirror->Actors.Num(), 0);
 		TestTrue(TEXT("live OnBridgeLost destroys terrain actor"), Terrain->IsActorBeingDestroyed());
 		TestTrue(TEXT("live OnBridgeLost destroys scene actor"), Scene->IsActorBeingDestroyed());
@@ -76,11 +77,11 @@ bool FAcWorldTeardownSkipsRedundantDestroyTest::RunTest(const FString&)
 		Scene->AddInstanceComponent(PluginComp);
 		PluginComp->RegisterComponent();
 
-		Streamer->TerrainActors.Add(0xA9B4, Terrain);
-		Streamer->SceneActors.Add(0xA9B4, {Scene});
-		Streamer->SceneryActors.Add(0xA9B4, Scenery);
-		Streamer->EnvCellActors.Add(0xA9B40100, {EnvCell});
-		Streamer->RetiredActors.Enqueue(Retired);
+		Streamer->State().TerrainActors.Add(0xA9B4, Terrain);
+		Streamer->State().SceneActors.Add(0xA9B4, {Scene});
+		Streamer->State().SceneryActors.Add(0xA9B4, Scenery);
+		Streamer->State().EnvCellActors.Add(0xA9B40100, {EnvCell});
+		Streamer->State().RetiredActors.Enqueue(Retired);
 		Mirror->Actors.Add(0x80000001u, Mirrored);
 
 		TeardownWorld->BeginTearingDown();
@@ -91,8 +92,8 @@ bool FAcWorldTeardownSkipsRedundantDestroyTest::RunTest(const FString&)
 		Mirror->FinalizeActorRetires(0, true);
 		TestEqual(TEXT("teardown OnBridgeLost clears TerrainActors"), Streamer->GetTerrainActorCount(), 0);
 		TestEqual(TEXT("teardown OnBridgeLost clears SceneActors"), Streamer->GetSceneActorCount(), 0);
-		TestEqual(TEXT("teardown OnBridgeLost clears SceneryActors"), Streamer->SceneryActors.Num(), 0);
-		TestEqual(TEXT("teardown OnBridgeLost clears EnvCellActors"), Streamer->EnvCellActors.Num(), 0);
+		TestEqual(TEXT("teardown OnBridgeLost clears SceneryActors"), Streamer->State().SceneryActors.Num(), 0);
+		TestEqual(TEXT("teardown OnBridgeLost clears EnvCellActors"), Streamer->State().EnvCellActors.Num(), 0);
 		TestEqual(TEXT("teardown OnBridgeLost clears mirrored Actors"), Mirror->Actors.Num(), 0);
 		TestFalse(TEXT("teardown OnBridgeLost skips terrain Actor->Destroy"), Terrain->IsActorBeingDestroyed());
 		TestFalse(TEXT("teardown OnBridgeLost skips scene Actor->Destroy"), Scene->IsActorBeingDestroyed());

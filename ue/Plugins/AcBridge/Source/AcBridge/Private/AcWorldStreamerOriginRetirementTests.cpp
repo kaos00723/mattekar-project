@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcBridgeReaderTypes.h"
 #include "Components/StaticMeshComponent.h"
@@ -7,6 +8,8 @@
 #include "Engine/World.h"
 #include "CoreGlobals.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Util/AcConsoleVariableOverride.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldStreamerOriginRetirementTest,
 	"Mattekar.Streaming.WorldStreamer.OriginRetirement",
@@ -14,6 +17,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldStreamerOriginRetirementTest,
 
 bool FAcWorldStreamerOriginRetirementTest::RunTest(const FString&)
 {
+	// High's seven-block window, whatever tier the editor runs at (#8798: PIE adopts the developer's saved tier).
+	FAcConsoleVariableOverride Radius;
+	if (!TestTrue(TEXT("ac.TerrainRadius exists"), Radius.Apply(TEXT("ac.TerrainRadius"), TEXT("7"))))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Radius.Restore(); };
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
 	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -27,7 +37,7 @@ bool FAcWorldStreamerOriginRetirementTest::RunTest(const FString&)
 		Component->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		Actor->AddInstanceComponent(Component);
 		Component->RegisterComponent();
-		Streamer->SceneryActors.Add(Landblock, Actor);
+		Streamer->State().SceneryActors.Add(Landblock, Actor);
 		return Component;
 	};
 	UStaticMeshComponent* Departing = AddScenery(0xBA8A);
@@ -44,34 +54,34 @@ bool FAcWorldStreamerOriginRetirementTest::RunTest(const FString&)
 	Frame->objects[0].cell_id = 0xA9B40019;
 	// Expire the slice deterministically: the first actor must make progress,
 	// but a second entry point in this same frame must not start another slice.
-	Streamer->SceneryRetirementFrame = GFrameCounter;
-	Streamer->SceneryRetirementDeadline = 1.0;
-	Streamer->bSceneryRetirementAdvanced = false;
+	Streamer->State().SceneryRetirementFrame = GFrameCounter;
+	Streamer->State().SceneryRetirementDeadline = 1.0;
+	Streamer->State().bSceneryRetirementAdvanced = false;
 	TestFalse(TEXT("origin shift waits while outgoing blocks remain"), Streamer->PrepareForWorldOriginShift(*Frame));
-	TestEqual(TEXT("one block retires before the expired deadline yields"), Streamer->SceneryActors.Num(), 3);
+	TestEqual(TEXT("one block retires before the expired deadline yields"), Streamer->State().SceneryActors.Num(), 3);
 	TestFalse(TEXT("streaming shares the origin-preparation slice"), Streamer->RetireSceneryOutside({0xA2B4, 0xA9B4}));
-	TestEqual(TEXT("a second call cannot retire another block this frame"), Streamer->SceneryActors.Num(), 3);
+	TestEqual(TEXT("a second call cannot retire another block this frame"), Streamer->State().SceneryActors.Num(), 3);
 	// Return before the tail finishes: the still-owned block stays usable.
 	Frame->objects[0].cell_id = Deferred->IsRegistered() ? 0xB98A0014 : 0xBA8A0014;
 	UStaticMeshComponent* Returning = Deferred->IsRegistered() ? Deferred : Departing;
 	Streamer->PrepareForWorldOriginShift(*Frame);
 	TestTrue(TEXT("a rapid return retains the unprocessed block's collision"), Returning->IsPhysicsStateCreated());
 	Frame->objects[0].cell_id = 0xA9B40019;
-	Streamer->SceneryRetirementFrame = MAX_uint64; // next frame receives a fresh slice
+	Streamer->State().SceneryRetirementFrame = MAX_uint64; // next frame receives a fresh slice
 	TestTrue(TEXT("rebase proceeds once all outgoing scenery is detached"), Streamer->PrepareForWorldOriginShift(*Frame));
 	TestFalse(TEXT("outgoing scenery is unregistered before rebase"), Departing->IsRegistered());
 	TestFalse(TEXT("obsolete query bodies no longer need an origin transform"), Departing->IsPhysicsStateCreated());
 	TestTrue(TEXT("outgoing actor is hidden"), Departing->GetOwner()->IsHidden());
 	TestTrue(TEXT("streaming window boundary is preserved"), Edge->IsRegistered());
 	TestTrue(TEXT("destination collision remains active"), Kept->IsPhysicsStateCreated());
-	TestEqual(TEXT("detached scenery no longer owns a residency key"), Streamer->SceneryActors.Num(), 2);
+	TestEqual(TEXT("detached scenery no longer owns a residency key"), Streamer->State().SceneryActors.Num(), 2);
 	TestFalse(TEXT("outgoing actor waits for sliced destruction"), Departing->GetOwner()->IsActorBeingDestroyed());
 	World->SetNewWorldOrigin(FIntVector(100000, 0, 0));
 	TestTrue(TEXT("retained collision survives rebasing"), Kept->IsPhysicsStateCreated());
 	TestEqual(TEXT("retirement safely drains an already detached actor"),
-		AcWorldStreamerPrivate::DrainRetiredStreamActors(Streamer->RetiredActors, 0.0), 2);
-	Streamer->bSceneryRetirementAdvanced = true;
-	Streamer->SceneryRetirementDeadline = 1.0;
+		AcWorldStreamerPrivate::DrainRetiredStreamActors(Streamer->State().RetiredActors, 0.0), 2);
+	Streamer->State().bSceneryRetirementAdvanced = true;
+	Streamer->State().SceneryRetirementDeadline = 1.0;
 	UStaticMeshComponent* Distant = AddScenery(0xBA8A);
 	TestFalse(TEXT("indoor arrival still slices distant departure scenery"),
 		Streamer->RetireSceneryOutside({}, 0xA9B4));

@@ -567,10 +567,11 @@ struct FAcUiModelTestAccess
 			MoveTemp(Augmentations), LevelThresholds, Vitae);
 	}
 
-	/** #8324: the luminance the next SetCharacter carries (the domain sets it before each snapshot). */
-	static void SetLuminance(UAcCharacterModel& Model, int64 Available, int64 Maximum)
+	/** #8324/#8747: the luminance totals and aura ranks the next SetCharacter carries (the domain sets them before each snapshot). */
+	static void SetLuminance(UAcCharacterModel& Model, int64 Available, int64 Maximum,
+		const FAcLuminanceAuraProperties& Auras = FAcLuminanceAuraProperties())
 	{
-		Model.SetLuminance(Available, Maximum);
+		Model.SetLuminance(Available, Maximum, Auras);
 	}
 
 	/**

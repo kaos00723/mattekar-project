@@ -703,7 +703,7 @@ FString UAcChatDomain::AddTab()
 	}
 	FAcLayoutChatTab& Tab = Tabs.AddDefaulted_GetRef();
 	Tab.Id = Id;
-	Tab.Name = LOCTEXT("NewTab", "New tab").ToString();
+	Tab.Name = LOCTEXT("NewTab", "New Tab").ToString();
 	Tab.Filters = {AcChatTabs::ChatGroupKey};
 	// On the Chat window's strip (after every tab, so no window's main tab changes), on view.
 	ShownTabIds.Add(FString(), Id);

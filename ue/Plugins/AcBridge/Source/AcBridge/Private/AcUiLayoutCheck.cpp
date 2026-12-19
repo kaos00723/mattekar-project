@@ -199,7 +199,20 @@ bool AcUiLayoutCheck::Place(const FPanelInput& Input, const FVector2D& ParentSiz
 	{
 		return false;
 	}
+	if (Source == ESource::Default && Input.DefaultZone == EAcUiZone::WindowBand)
+	{
+		// #8764: where it first opens (UAcUiWindowManager::PlaceWindowIfUnplaced), so a window placed off the viewport
+		// or clipped there is what the check reports.
+		const FVector2D TopLeft = UAcUiWindowManager::ComputeDefaultWindowTopLeft(ParentSize, Input.Facts.DefaultSize, 0);
+		OutRect = FBox2D(TopLeft, TopLeft + Input.Facts.DefaultSize);
+		return true;
+	}
 	OutRect = PlaceFacts(Input.Id, Input.Facts, ParentSize, Source);
+	if (Source == ESource::Default && Input.DefaultZone == EAcUiZone::BesideInventory)
+	{
+		// #8764: one with no room to dock opens at its authored slot kept on the viewport (UAcHudPanel::ComputeUndockedRect).
+		OutRect = OutRect.ShiftBy(AcUiKeepOnViewportShift(OutRect, ParentSize));
+	}
 	return true;
 }
 

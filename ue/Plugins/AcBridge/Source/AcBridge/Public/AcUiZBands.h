@@ -127,6 +127,8 @@ namespace AcUiZBands
 		Radar,
 		/** P4-5 (#2219): the link status dot, in the radar's corner (over it). */
 		LinkStatus,
+		/** #8743: the Remote Arrow, free-standing (first top centre); over the world, behind every window. */
+		RemoteArrow,
 		Target,
 		Chat,
 		ChatCombat,

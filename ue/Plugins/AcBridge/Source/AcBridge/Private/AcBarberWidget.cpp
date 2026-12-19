@@ -59,17 +59,17 @@ FText UAcBarberWidget::GetBodyOptionLabel(uint32 HeritageKey, int32 Option)
 	// *NoCrown), and the Empyrean's motion for the bound, grounded one.
 	if (Option == 0 && HeritageKey == GAcHeritageEmpyrean)
 	{
-		return LOCTEXT("OptionNoLevitation", "No levitation");
+		return LOCTEXT("OptionNoLevitation", "No Levitation");
 	}
 	if (Option == 0 && HeritageKey == GAcHeritageUndead)
 	{
-		return LOCTEXT("OptionNoFlame", "No flame");
+		return LOCTEXT("OptionNoFlame", "No Flame");
 	}
 	if (Option == 0 && (HeritageKey == GAcHeritageUmbraen || HeritageKey == GAcHeritagePenumbraen))
 	{
-		return LOCTEXT("OptionNoShadowCrown", "No shadow crown");
+		return LOCTEXT("OptionNoShadowCrown", "No Shadow Crown");
 	}
-	return FText::Format(LOCTEXT("OptionNumbered", "Body option {0}"), FText::AsNumber(Option + 1));
+	return FText::Format(LOCTEXT("OptionNumbered", "Body Option {0}"), FText::AsNumber(Option + 1));
 }
 
 FVector2D UAcBarberWidget::ComputeFirstOpenSize(const FVector2D& ViewportUnits)

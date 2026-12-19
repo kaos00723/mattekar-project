@@ -30,6 +30,7 @@ namespace
 		{TEXT("Fellowship"), AcUiZBands::EHudRow::Fellowship},
 		{TEXT("Radar"), AcUiZBands::EHudRow::Radar},
 		{TEXT("LinkStatus"), AcUiZBands::EHudRow::LinkStatus},
+		{TEXT("RemoteArrow"), AcUiZBands::EHudRow::RemoteArrow},
 		{TEXT("Target"), AcUiZBands::EHudRow::Target},
 		{TEXT("Chat"), AcUiZBands::EHudRow::Chat},
 		{TEXT("Chat.Combat"), AcUiZBands::EHudRow::ChatCombat},

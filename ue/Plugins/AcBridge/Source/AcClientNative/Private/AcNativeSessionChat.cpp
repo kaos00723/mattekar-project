@@ -53,7 +53,8 @@ bool FAcNativeSessionWorker::CanSendRoomChat(EAcNativeChatRoom Room) const
 	return Update.Phase == EAcNativeSessionPhase::InWorld && !bCloseRequested.load() && ResolveRoomChatLocked(Room);
 }
 
-EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString& Command, uint32 RecipientId)
+EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString& Command, uint32 RecipientId,
+	bool bFromPlugin)
 {
 	if (const TOptional<EAcNativeClientQuestionAction> Question = AcParseNativeClientQuestion(Command))
 	{
@@ -75,6 +76,7 @@ EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString&
 	{
 		return Result;
 	}
+	Parsed.bFromPlugin = bFromPlugin;
 	if (RecipientId)
 	{
 		if (Parsed.Recipient.IsEmpty() || Parsed.Text.IsEmpty())

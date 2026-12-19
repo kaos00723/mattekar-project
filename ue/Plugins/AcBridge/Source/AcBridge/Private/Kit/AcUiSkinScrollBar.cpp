@@ -1,14 +1,20 @@
 #include "Kit/AcUiSkinScrollBar.h"
 
+#include "AcPreWorldRosterButton.h"
 #include "AcUiSkin.h"
+#include "Components/PanelWidget.h"
 #include "Components/ScrollBox.h"
+#include "Components/WidgetSwitcher.h"
 #include "Containers/Ticker.h"
 #include "Kit/AcUiKitSkin.h"
+#include "Kit/AcUiListRow.h"
 #include "Kit/SAcUiSkinPaint.h"
+#include "Kit/AcUiTextWrap.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
 #include "InputCoreTypes.h"
 #include "Layout/ArrangedChildren.h"
+#include "Layout/BasicLayoutWidgetSlot.h"
 #include "Layout/Children.h"
 #include "Layout/Geometry.h"
 #include "Widgets/Layout/SBorder.h"
@@ -38,15 +44,40 @@ namespace AcUiSkinScrollBar
 		/** The box's Slate widget the painter was fitted into: a rebuilt box has a new one. */
 		TWeakPtr<SWidget> FittedRoot;
 		TWeakPtr<SScrollBar> FittedBar;
+		EWidgetClipping SavedClipping = EWidgetClipping::ClipToBounds;
+		bool bRelaxedClipping = false;
+		bool bForceListBox = false;
+	};
+
+	/** #8689: a list scroll box's surrounding list_box frame state, painted behind both rows and scrollbar. */
+	struct FListBoxState
+	{
+		bool bActive = false;
+		bool bListBox = false;
+		bool bPaddingApplied = false;
+		FMargin OriginalPadding = FMargin(0.0f);
+		TWeakPtr<SWidget> ScrollBox;
 	};
 
 	/** SScrollBarTrack's thumb slot in its children (its own THUMB_SLOT_INDEX, protected). */
 	static constexpr int32 TrackThumbSlot = 2;
 	/** One cap click steps this fraction of the visible page (-1 up/left, +1 down/right). */
 	static constexpr float CapStepPageFraction = 0.25f;
+	/** #8689: skin family framing scrollable lists (ACUI's list_box nine-slice). */
+	static const FName ListBoxFamily(TEXT("list_box"));
+	/** #8689: ZOrder strictly below ScrollPanel's 0 and != INDEX_NONE (-1), which SOverlay::AddSlot appends at top. */
+	static constexpr int32 ListBoxZOrder = -2;
+	/** #8689: inset inside list_box's gold rim (2 u clears the 1.25..1.875 u border on all four sides). */
+	static constexpr float ListBoxContentInset = 2.0f;
+	/**
+	 * #8689: list_box carries pad 4.0 and its gold rim sits 2.5..4.375 u in from the texture edge, so drawing
+	 * +1.5 u inside SScrollBox's bounds keeps the full border inside [0..Size] (unclipped by ClipToBounds parents).
+	 */
+	static constexpr float ListBoxDrawInset = 1.5f;
 
 	static TArray<FWatched> Watched;
 	static TArray<TSharedRef<FBarState>> FittedBars;
+	static TArray<TSharedRef<FListBoxState>> FittedListBoxes;
 	static FTSTicker::FDelegateHandle TickerHandle;
 
 	struct FFamilies
@@ -123,6 +154,24 @@ namespace AcUiSkinScrollBar
 	}
 
 	/**
+	 * Align a padded nine-slice thumb whose Pad * Density is fractional (e.g. ACUI set 160: pad 14 * 1.6 = 22.4 texels,
+	 * while the texture has 22 leading and 23 trailing pad texels around its 22-texel handle) so its art edges sit flush
+	 * with the track and caps on all four sides. A no-op when Pad * Density is already an integer.
+	 */
+	static void AlignPaddedThumbBox(const AcUiSkin::FPiece& Piece, const FVector2f& ThumbSize,
+		FVector2f& OutPosition, FVector2f& OutSize)
+	{
+		const float Density = Piece.TexelsPerUnit > 0.0f ? Piece.TexelsPerUnit : 1.0f;
+		const float PadTexels = Piece.Pad * Density;
+		const float TotalPadTexels = FMath::RoundToFloat(2.0f * PadTexels);
+		const float LeadingPadTexels = FMath::FloorToFloat(TotalPadTexels * 0.5f);
+		const float Shift = (PadTexels - LeadingPadTexels) / Density;
+		const float Extra = (TotalPadTexels - 2.0f * PadTexels) / Density;
+		OutPosition = FVector2f(Shift, Shift);
+		OutSize = ThumbSize + FVector2f(Extra, Extra);
+	}
+
+	/**
 	 * The thumb in its state and, on the standard thumb, its ridges, from the painter in the thumb (laid out, after the
 	 * track's ends, only while the list scrolls). Hover follows Track rather than Bar so hovering an arrow cap lights
 	 * only that cap and leaves the thumb at rest.
@@ -152,7 +201,10 @@ namespace AcUiSkinScrollBar
 		}
 		const FGeometry& ThumbGeometry = Thumb->GetPaintSpaceGeometry();
 		const FVector2f ThumbSize(ThumbGeometry.GetLocalSize());
-		AcUiSkin::Draw(*ThumbPiece, OutDrawElements, LayerId, ThumbGeometry, FVector2f::ZeroVector, ThumbSize, Effect,
+		FVector2f ThumbPosition = FVector2f::ZeroVector;
+		FVector2f ThumbDrawSize = ThumbSize;
+		AlignPaddedThumbBox(*ThumbPiece, ThumbSize, ThumbPosition, ThumbDrawSize);
+		AcUiSkin::Draw(*ThumbPiece, OutDrawElements, LayerId, ThumbGeometry, ThumbPosition, ThumbDrawSize, Effect,
 			Tint);
 		const AcUiSkin::FPiece* Ridges = Families.Ridges.IsNone() ? nullptr : AcUiSkin::Find(Families.Ridges);
 		if (!Ridges)
@@ -234,6 +286,239 @@ namespace AcUiSkinScrollBar
 	static void PruneFittedBars()
 	{
 		FittedBars.RemoveAllSwap([](const TSharedRef<FBarState>& Entry) { return !Entry->Bar.IsValid(); });
+	}
+
+	/** Drop list-box frame entries whose Slate scroll box has been destroyed. */
+	static void PruneFittedListBoxes()
+	{
+		FittedListBoxes.RemoveAllSwap([](const TSharedRef<FListBoxState>& Entry) { return !Entry->ScrollBox.IsValid(); });
+	}
+
+	/** The fitted list-box state for ScrollBox, or null if it has not been fitted. */
+	static TSharedPtr<FListBoxState> FindFittedListBox(const SWidget& ScrollBox)
+	{
+		PruneFittedListBoxes();
+		for (const TSharedRef<FListBoxState>& Entry : FittedListBoxes)
+		{
+			if (Entry->ScrollBox.Pin().Get() == &ScrollBox)
+			{
+				return Entry;
+			}
+		}
+		return nullptr;
+	}
+
+	/** True when Widget (or a visible descendant) contains a kit list row or pre-world roster row. */
+	static bool HasVisibleListRows(const UWidget& Widget)
+	{
+		if (Widget.GetVisibility() == ESlateVisibility::Collapsed)
+		{
+			return false;
+		}
+		if (const UAcUiListRow* Row = Cast<UAcUiListRow>(&Widget))
+		{
+			return !Row->IsHeader();
+		}
+		if (Cast<UAcPreWorldRosterButton>(&Widget))
+		{
+			return true;
+		}
+		if (const UWidgetSwitcher* Switcher = Cast<UWidgetSwitcher>(&Widget))
+		{
+			const UWidget* Active = Switcher->GetActiveWidget();
+			return Active && HasVisibleListRows(*Active);
+		}
+		if (const UPanelWidget* Panel = Cast<UPanelWidget>(&Widget))
+		{
+			const int32 Count = Panel->GetChildrenCount();
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				if (const UWidget* Child = Panel->GetChildAt(Index); Child && HasVisibleListRows(*Child))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** True when Box is a vertical list container holding non-collapsed list or roster rows. */
+	static bool IsListContainer(const UScrollBox& Box)
+	{
+		if (Box.GetOrientation() != Orient_Vertical)
+		{
+			return false;
+		}
+		const int32 Count = Box.GetChildrenCount();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (const UWidget* Child = Box.GetChildAt(Index); Child && HasVisibleListRows(*Child))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Apply or restore SScrollBox's inner child-slot padding so rows and scrollbar sit cleanly inside list_box's border. */
+	static void SetListBoxPadding(FListBoxState& State, bool bInset)
+	{
+		const TSharedPtr<SWidget> ScrollBox = State.ScrollBox.Pin();
+		if (!ScrollBox || ScrollBox->GetType() != TEXT("SScrollBox"))
+		{
+			return;
+		}
+		FChildren* Children = ScrollBox->GetChildren();
+		if (!Children)
+		{
+			return;
+		}
+		using FScrollBoxSlot = TSingleWidgetChildrenWithBasicLayoutSlot<EInvalidateWidgetReason::None>;
+		FScrollBoxSlot* ChildSlot = static_cast<FScrollBoxSlot*>(Children);
+		if (bInset)
+		{
+			if (!State.bPaddingApplied)
+			{
+				State.OriginalPadding = ChildSlot->GetPadding();
+				State.bPaddingApplied = true;
+			}
+			const FMargin Target(ListBoxContentInset);
+			if (ChildSlot->GetPadding() != Target)
+			{
+				ChildSlot->SetPadding(Target);
+				ScrollBox->Invalidate(EInvalidateWidgetReason::Layout);
+			}
+		}
+		else if (State.bPaddingApplied)
+		{
+			State.bPaddingApplied = false;
+			if (ChildSlot->GetPadding() != State.OriginalPadding)
+			{
+				ChildSlot->SetPadding(State.OriginalPadding);
+				ScrollBox->Invalidate(EInvalidateWidgetReason::Layout);
+			}
+		}
+	}
+
+	/** Paint list_box across the full SScrollBox geometry (behind both rows and scrollbar). */
+	static int32 PaintListBox(FListBoxState& State, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		ESlateDrawEffect Effect, const FLinearColor& Tint)
+	{
+		if (!State.bActive || !State.bListBox)
+		{
+			return LayerId;
+		}
+		const TSharedPtr<SWidget> ScrollBox = State.ScrollBox.Pin();
+		if (!ScrollBox)
+		{
+			return LayerId;
+		}
+		const AcUiSkin::FPiece* Piece = AcUiSkin::Find(ListBoxFamily);
+		if (!Piece)
+		{
+			return LayerId;
+		}
+		const FGeometry& BoxGeometry = ScrollBox->GetPaintSpaceGeometry();
+		const FVector2f BoxSize(BoxGeometry.GetLocalSize());
+		if (BoxSize.X <= ListBoxDrawInset * 2.0f || BoxSize.Y <= ListBoxDrawInset * 2.0f)
+		{
+			return LayerId;
+		}
+		AcUiSkin::Draw(*Piece, OutDrawElements, LayerId, BoxGeometry,
+			FVector2f(ListBoxDrawInset, ListBoxDrawInset),
+			BoxSize - FVector2f(ListBoxDrawInset * 2.0f, ListBoxDrawInset * 2.0f),
+			Effect, Tint);
+		return LayerId;
+	}
+
+	/** Attach a list_box painter at ListBoxZOrder (-2) inside SScrollBox's content overlay (idempotent per SScrollBox). */
+	static TSharedPtr<FListBoxState> FitListBox(const TSharedRef<SWidget>& Root)
+	{
+		if (const TSharedPtr<FListBoxState> Existing = FindFittedListBox(Root.Get()))
+		{
+			return Existing;
+		}
+		if (Root->GetType() != TEXT("SScrollBox"))
+		{
+			return nullptr;
+		}
+		FChildren* Outer = Root->GetChildren();
+		if (!Outer || Outer->Num() < 1)
+		{
+			return nullptr;
+		}
+		const TSharedRef<SWidget> PanelAndScrollbar = Outer->GetChildAt(0);
+		FChildren* Inner = PanelAndScrollbar->GetChildren();
+		if (!Inner || Inner->Num() < 1)
+		{
+			return nullptr;
+		}
+		const TSharedRef<SWidget> FirstChild = Inner->GetChildAt(0);
+		if (FirstChild->GetType() != TEXT("SOverlay"))
+		{
+			return nullptr;
+		}
+		const TSharedRef<SOverlay> Overlay = StaticCastSharedRef<SOverlay>(FirstChild);
+		const TSharedRef<FListBoxState> Shared = MakeShared<FListBoxState>();
+		Shared->ScrollBox = Root;
+		FittedListBoxes.Add(Shared);
+		Overlay->AddSlot(ListBoxZOrder)
+		[
+			SNew(SAcUiSkinPaint)
+			.Paint([Shared](const SWidget&, const FGeometry&, FSlateWindowElementList& OutDrawElements,
+				int32 LayerId, ESlateDrawEffect Effect, const FLinearColor& Tint)
+			{
+				return PaintListBox(*Shared, OutDrawElements, LayerId, Effect, Tint);
+			})
+		];
+		return Shared;
+	}
+
+	/** Sync list_box framing and content inset on Box's current SScrollBox widget. */
+	static void SyncListBox(const UScrollBox& Box, const TSharedRef<SWidget>& Root, bool bActive,
+		bool bForceListBox = false)
+	{
+		if (!bActive)
+		{
+			if (const TSharedPtr<FListBoxState> State = FindFittedListBox(Root.Get()))
+			{
+				const bool bWasShown = State->bActive && State->bListBox;
+				State->bActive = false;
+				State->bListBox = false;
+				SetListBoxPadding(*State, false);
+				if (bWasShown)
+				{
+					Root->Invalidate(EInvalidateWidgetReason::Paint);
+				}
+			}
+			AcUiTextWrap::RefreshScrollBarRoom(Box);
+			return;
+		}
+		const bool bWantListBox = AcUiSkin::Find(ListBoxFamily) != nullptr &&
+			(bForceListBox || IsListContainer(Box));
+		TSharedPtr<FListBoxState> State = FindFittedListBox(Root.Get());
+		if (!State)
+		{
+			if (!bWantListBox)
+			{
+				return;
+			}
+			State = FitListBox(Root);
+			if (!State)
+			{
+				return;
+			}
+		}
+		const bool bWasShown = State->bActive && State->bListBox;
+		State->bActive = true;
+		State->bListBox = bWantListBox;
+		SetListBoxPadding(*State, bWantListBox);
+		if (bWasShown != bWantListBox)
+		{
+			Root->Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		// #8689 (F04): a list in list_box gives up its bar's room while nothing scrolls; another box keeps it.
+		AcUiTextWrap::RefreshScrollBarRoom(Box);
 	}
 
 	/** The fitted state for Bar, or null if Bar has not been fitted. */
@@ -380,9 +665,10 @@ namespace AcUiSkinScrollBar
 		};
 
 		/**
-		 * Wraps SScrollBarTrack inside SScrollBar::BackgroundBorder without changing desired size: draws the full-length
-		 * skin track behind, arranges the start/end arrow caps around the track while active and needed, and paints the
-		 * caps above the thumb and its glow (matching ACUI's layouts). Inactive or un-needed bars arrange Track alone.
+		 * Wraps SScrollBarTrack inside SScrollBar::BackgroundBorder without changing desired size: arranges the
+		 * start/end arrow caps around the track while active and needed, draws the skin track strictly across Track's
+		 * arranged span so track rails never bleed behind or beside the caps, and paints the caps above the thumb and
+		 * its glow (matching ACUI's layouts). Inactive or un-needed bars arrange Track alone.
 		 */
 		class SAcUiScrollBarBox final : public SPanel
 		{
@@ -474,8 +760,18 @@ namespace AcUiSkinScrollBar
 				ArrangeChildren(AllottedGeometry, ArrangedChildren);
 
 				const bool bEnabled = ShouldBeEnabled(bParentEnabled);
-				int32 TrackLayer = LayerId;
-				if (State && State->bActive)
+				// Paint strictly above LayerId so a sibling list_box painter at LayerId never batches over the scrollbar.
+				int32 TrackLayer = State && State->bActive ? LayerId + 1 : LayerId;
+				const FGeometry* TrackGeometry = nullptr;
+				for (int32 Index = 0; Index < ArrangedChildren.Num(); ++Index)
+				{
+					if (ArrangedChildren[Index].Widget == Track)
+					{
+						TrackGeometry = &ArrangedChildren[Index].Geometry;
+						break;
+					}
+				}
+				if (State && State->bActive && TrackGeometry)
 				{
 					const TSharedPtr<SScrollBar> Bar = State->Bar.Pin();
 					if (Bar && Bar->IsNeeded())
@@ -485,10 +781,10 @@ namespace AcUiSkinScrollBar
 						{
 							const ESlateDrawEffect Effect = bEnabled
 								? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect;
-							AcUiSkin::Draw(*TrackPiece, OutDrawElements, LayerId, AllottedGeometry,
-								FVector2f::ZeroVector, FVector2f(AllottedGeometry.GetLocalSize()), Effect,
+							AcUiSkin::Draw(*TrackPiece, OutDrawElements, TrackLayer, *TrackGeometry,
+								FVector2f::ZeroVector, FVector2f(TrackGeometry->GetLocalSize()), Effect,
 								InWidgetStyle.GetColorAndOpacityTint());
-							TrackLayer = LayerId + 1;
+							++TrackLayer;
 						}
 					}
 				}
@@ -640,6 +936,36 @@ namespace AcUiSkinScrollBar
 		}
 	}
 
+	static void RelaxScrollBoxClipping(FWatched& Entry, const TSharedRef<SWidget>& Root)
+	{
+		if (Entry.bRelaxedClipping || Root->GetClipping() == EWidgetClipping::Inherit)
+		{
+			return;
+		}
+		if (const TSharedPtr<SWidget> ScrollPanel = FindShallowest(Root, TEXT("SScrollPanel")))
+		{
+			// Let cap and thumb glow padding overhang SScrollBox while keeping scrolled content clipped to ScrollPanel.
+			// SScrollBox::OnClippingChanged propagates to ScrollPanel, so restore ScrollPanel's clip immediately after.
+			Entry.SavedClipping = Root->GetClipping();
+			Entry.bRelaxedClipping = true;
+			Root->SetClipping(EWidgetClipping::Inherit);
+			ScrollPanel->SetClipping(Entry.SavedClipping);
+		}
+	}
+
+	static void RestoreScrollBoxClipping(FWatched& Entry)
+	{
+		if (!Entry.bRelaxedClipping)
+		{
+			return;
+		}
+		if (const TSharedPtr<SWidget> Root = Entry.FittedRoot.Pin())
+		{
+			Root->SetClipping(Entry.SavedClipping);
+		}
+		Entry.bRelaxedClipping = false;
+	}
+
 	/** Fit Entry's box's current Slate bar with the painter, once per Slate widget. */
 	static void FitWatched(FWatched& Entry)
 	{
@@ -653,17 +979,26 @@ namespace AcUiSkinScrollBar
 		{
 			if (const TSharedPtr<SScrollBar> Bar = Entry.FittedBar.Pin())
 			{
-				Fit(Bar.ToSharedRef(), Entry.Look);
+				if (Fit(Bar.ToSharedRef(), Entry.Look))
+				{
+					RelaxScrollBoxClipping(Entry, Root.ToSharedRef());
+				}
 			}
+			SyncListBox(*Box, Root.ToSharedRef(), true, Entry.bForceListBox);
 			return;
 		}
+		RestoreScrollBoxClipping(Entry);
 		const TSharedPtr<SWidget> BarWidget = FindShallowest(Root.ToSharedRef(), TEXT("SScrollBar"));
 		Entry.FittedRoot = Root;
 		Entry.FittedBar = StaticCastSharedPtr<SScrollBar>(BarWidget);
 		if (const TSharedPtr<SScrollBar> Bar = Entry.FittedBar.Pin())
 		{
-			Fit(Bar.ToSharedRef(), Entry.Look);
+			if (Fit(Bar.ToSharedRef(), Entry.Look))
+			{
+				RelaxScrollBoxClipping(Entry, Root.ToSharedRef());
+			}
 		}
+		SyncListBox(*Box, Root.ToSharedRef(), true, Entry.bForceListBox);
 	}
 
 	static bool Tick(float)
@@ -707,9 +1042,14 @@ namespace AcUiSkinScrollBar
 		{
 			if (Watched[Index].Box.Get() == &ScrollBox)
 			{
+				RestoreScrollBoxClipping(Watched[Index]);
 				if (const TSharedPtr<SScrollBar> Bar = Watched[Index].FittedBar.Pin())
 				{
 					SetActive(*Bar, false);
+				}
+				if (const TSharedPtr<SWidget> FittedRoot = Watched[Index].FittedRoot.Pin())
+				{
+					SyncListBox(ScrollBox, FittedRoot.ToSharedRef(), false);
 				}
 				Watched.RemoveAtSwap(Index);
 			}
@@ -720,6 +1060,16 @@ namespace AcUiSkinScrollBar
 			{
 				SetActive(*StaticCastSharedPtr<SScrollBar>(Bar), false);
 			}
+			SyncListBox(ScrollBox, Root.ToSharedRef(), false);
+		}
+	}
+
+	void SetListBoxOverride(UScrollBox& ScrollBox, bool bForceListBox)
+	{
+		if (FWatched* Entry = Watched.FindByPredicate([&ScrollBox](const FWatched& Each) { return Each.Box.Get() == &ScrollBox; }))
+		{
+			Entry->bForceListBox = bForceListBox;
+			FitWatched(*Entry);
 		}
 	}
 
@@ -735,6 +1085,17 @@ namespace AcUiSkinScrollBar
 		const TSharedPtr<SWidget> Root = ScrollBox.GetCachedWidget();
 		const TSharedPtr<SScrollBar> Bar = Entry ? Entry->FittedBar.Pin() : nullptr;
 		return Entry && Root && Entry->FittedRoot.Pin() == Root && Bar.IsValid() && IsFitted(*Bar);
+	}
+
+	bool HasListBoxFrame(const UScrollBox& ScrollBox)
+	{
+		const TSharedPtr<SWidget> Root = ScrollBox.GetCachedWidget();
+		if (!Root)
+		{
+			return false;
+		}
+		const TSharedPtr<FListBoxState> State = FindFittedListBox(*Root);
+		return State.IsValid() && State->bActive && State->bListBox && State->bPaddingApplied;
 	}
 
 	bool IsAnyFittedUnder(const TSharedRef<SWidget>& Root)

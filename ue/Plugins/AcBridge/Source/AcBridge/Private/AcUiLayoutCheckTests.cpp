@@ -1,5 +1,6 @@
 #include "AcUiLayoutCheck.h"
 #include "AcUiHudZones.h"
+#include "AcUiWindowManager.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -720,6 +721,51 @@ bool FAcUiLayoutCheckZonedPanelTest::RunTest(const FString& Parameters)
 	Place(Stretched, FVector2D(1536.0, 864.0), ESource::Default, Kept);
 	TestUiRectEqual(*this, TEXT("a stretched skin keeps its own slot"), Kept,
 		FBox2D(FVector2D(100.0, 50.0), FVector2D(1436.0, 50.0 + 60.0)));
+	return true;
+}
+
+// #8764: the default layout places a window-band window where it first opens (the cascade's first step in the window
+// zone), not at its authored slot; and a window too tall for the viewport is reported clipped there.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiLayoutCheckWindowFirstOpenTest,
+	"Mattekar.UI.LayoutCheck.WindowAtFirstOpen",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiLayoutCheckWindowFirstOpenTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcUiLayoutCheck;
+	// Authored off to the right, as Magic's slot is (anchor 0.62).
+	FPanelInput Window = MakeUiLayoutInput(TEXT("Magic"), EAcUiTier::Window, 0.0f, 0.0f, 540.0f, 650.0f);
+	Window.Facts.DefaultAnchors = FAnchors(0.62f, 0.1f);
+	Window.DefaultZone = EAcUiZone::WindowBand;
+	for (const FVector2D& View : {FVector2D(1920.0, 1080.0), FVector2D(1281.3, 720.7), FVector2D(960.8, 720.6)})
+	{
+		const FVector2D TopLeft = UAcUiWindowManager::ComputeDefaultWindowTopLeft(View, FVector2D(540.0, 650.0), 0);
+		FBox2D Placed(ForceInit);
+		Place(Window, View, ESource::Default, Placed);
+		TestUiRectEqual(*this, FString::Printf(TEXT("%.0fx%.0f: where it first opens"), View.X, View.Y), Placed,
+			FBox2D(TopLeft, TopLeft + FVector2D(540.0, 650.0)));
+		const FReport Report = Check({Window}, {MakeUiLayoutTestCase(TEXT("view"), View.X, View.Y)}, FOptions());
+		TestEqual(FString::Printf(TEXT("%.0fx%.0f: on the viewport there"), View.X, View.Y),
+			CountUiLayoutFindings(Report, EFindingKind::Offscreen), 0);
+	}
+	// Taller than the viewport: it opens with its top on the viewport's, and the check reports the clipped bottom.
+	FPanelInput Tall = Window;
+	Tall.Facts.DefaultSize = FVector2D(540.0, 800.0);
+	const FReport Clipped = Check({Tall}, {MakeUiLayoutTestCase(TEXT("short"), 960.8, 720.6)}, FOptions());
+	TestEqual(TEXT("a window taller than the viewport is reported clipped"),
+		CountUiLayoutFindings(Clipped, EFindingKind::Offscreen), 1);
+	// A contextual window that cannot dock opens at its authored slot, kept on the viewport.
+	FPanelInput Contextual = Window;
+	Contextual.Tier = EAcUiTier::Contextual;
+	Contextual.DefaultZone = EAcUiZone::BesideInventory;
+	FBox2D AtSlot(ForceInit);
+	Place(Contextual, FVector2D(2000.0, 1000.0), ESource::Default, AtSlot);
+	TestUiRectEqual(*this, TEXT("a contextual window keeps its authored slot"), AtSlot,
+		FBox2D(FVector2D(1240.0, 100.0), FVector2D(1780.0, 750.0)));
+	Place(Contextual, FVector2D(1000.0, 1000.0), ESource::Default, AtSlot);
+	TestUiRectEqual(*this, TEXT("kept on a viewport its slot would hang off"), AtSlot,
+		FBox2D(FVector2D(460.0, 100.0), FVector2D(1000.0, 750.0)));
 	return true;
 }
 
