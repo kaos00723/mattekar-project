@@ -174,9 +174,19 @@ namespace
 			TEXT("color.selection"), TEXT("meter.health"), TEXT("meter.stamina"), TEXT("meter.mana"),
 			TEXT("meter.powerTrack"), TEXT("document.ground"), TEXT("document.ink"), TEXT("document.inkMuted"),
 			TEXT("document.rule"), TEXT("document.link"),
+			TEXT("document.ground"), TEXT("document.ink"), TEXT("document.inkMuted"), TEXT("document.rule"),
 		};
-		static_assert(static_cast<int32>(UE_ARRAY_COUNT(Tokens)) == static_cast<int32>(EAcPaletteRole::DocumentLink) + 1,
+		static_assert(static_cast<int32>(UE_ARRAY_COUNT(Tokens)) == static_cast<int32>(EAcPaletteRole::SheetRule) + 1,
 			"one token per palette role");
+		// A window's own page under ACUI: the window's inset and its text, as a field's (the book text area is input).
+		static const FName WindowTokens[] = {
+			TEXT("color.panelInset"), TEXT("color.text"), TEXT("color.textMuted"), TEXT("control.fieldEdge"),
+		};
+		const int32 SheetIndex = static_cast<int32>(Role) - static_cast<int32>(EAcPaletteRole::SheetGround);
+		if (SheetIndex >= 0 && AcTextStyle::IsSheetOnWindowGround())
+		{
+			return WindowTokens[SheetIndex];
+		}
 		return Tokens[static_cast<int32>(Role)];
 	}
 
@@ -273,6 +283,11 @@ namespace
 
 namespace AcTextStyle
 {
+	bool IsSheetOnWindowGround()
+	{
+		return AcUiPresentation::GetUiStyle() == EAcUiStyle::Acui;
+	}
+
 	FLinearColor PaletteColor(EAcPaletteRole Role, bool bHighContrast)
 	{
 		return AcUiTheme::Get().Get(PaletteToken(Role), bHighContrast);
@@ -662,10 +677,10 @@ namespace AcTextStyle
 		return Border;
 	}
 
-	UBorder* MakeRule(UWidgetTree* Tree, FName Name)
+	UBorder* MakeRule(UWidgetTree* Tree, FName Name, UClass* Class)
 	{
 		UBorder* Rule = Tree->ConstructWidget<UBorder>(
-			UBorder::StaticClass(), Name);
+			Class ? Class : UBorder::StaticClass(), Name);
 		StyledRules.Add(Rule);
 		Rule->SetBrushColor(
 			FLinearColor(Accent().R, Accent().G, Accent().B, 0.45f));

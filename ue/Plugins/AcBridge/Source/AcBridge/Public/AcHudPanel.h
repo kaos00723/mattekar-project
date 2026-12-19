@@ -422,6 +422,17 @@ public:
 	bool IsDraggingLayout() const { return bDraggingLayout; }
 	/** The frame's rect in its canvas's layout units, from its last geometry; false before it is laid out. */
 	bool GetFrameCanvasRect(FBox2D& OutRect) const;
+	/**
+	 * #8721: a rect in absolute (desktop) space, in this frame's canvas's layout units, as GetFrameCanvasRect measures; false
+	 * before the frame is laid out.
+	 */
+	bool AbsoluteToFrameCanvas(const FBox2D& AbsoluteRect, FBox2D& OutCanvasRect) const;
+	/**
+	 * #8721: where Edit HUD's injected chrome sits on the canvas (layout units) as last placed: the name bar's row, and a
+	 * top-right grip placed apart from it (else invalid). Both invalid while no name bar shows.
+	 */
+	const FBox2D& GetEditHudRowCanvasRect() const { return EditHudRowCanvasRect; }
+	const FBox2D& GetEditHudGripCanvasRect() const { return EditHudGripCanvasRect; }
 
 	/**
 	 * ADR 0046 section 5 (P5-2): Edit HUD snaps this panel's title drags. Only a HUD element (never a window, a
@@ -820,9 +831,10 @@ private:
 	/** A mod's own handle: its settings button's visibility and place (above the frame's top-right corner). */
 	void SyncAuthoredHandleSettings();
 	/**
-	 * Keep the name bar's words (the name, "(hidden)"), its size, and its place: above the frame, rising no higher
-	 * than the canvas's top (over the frame's top edge when there is less room); from the frame's left edge, or its right one when it would run off the canvas
-	 * (CanvasSize). The settings button shows only while editing an element that takes a look.
+	 * Keep the name bar's words (the name, "(hidden)"), its size, and its place with the settings button and a top-right
+	 * resize grip in one row (#8721, AcEditHudNameBarPlacement): above the frame where that covers no other element and
+	 * no earlier element's row, else below it, beside it, or over its own top edge; a top-right grip above a wider frame
+	 * sits at its corner. The settings button shows only while editing an element that takes a look.
 	 */
 	void SyncEditHudNameBar(const FVector2D& CanvasSize);
 	/** #8689: update the Edit HUD name bar and resize grip chrome for the active skin and contrast. */
@@ -840,15 +852,6 @@ private:
 	 * screen at this canvas's scale and the element's Size %), its glyph for that size, and its hover look.
 	 */
 	float SyncHudResizeGripSize(float BaseUnits);
-	/**
-	 * #2584: the grip's place. A top-right grip (the bars) sits outside the frame, in the name bar's row just above
-	 * it: at the frame's right edge, or past the name bar and settings button (NameRowWidth) on a narrower frame, or
-	 * at the right edge before them when the row is right-aligned (bRight); with no room above the frame (the canvas's
-	 * top), beside it under the name bar's row (NameRowBottom, from the frame's top), right of it or else left of it. A
-	 * bottom-right grip (Chat) stays in its corner. Frame is the frame's canvas rect.
-	 */
-	void PlaceHudResizeGrip(const FBox2D& Frame, const FVector2D& CanvasSize, float GripSize, float NameRowWidth,
-		float NameRowBottom, bool bRight);
 	void HandleElementSettingsClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
 	void QueueHudViewportZOrder(bool bUnlocked);
 	void ApplyHudViewportZOrder(bool bUnlocked);
@@ -1029,6 +1032,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> HudResizeGripCanvas = nullptr;
 	float HudResizeGripSize = 0.0f;
+	/** #8721: GetEditHudRowCanvasRect and GetEditHudGripCanvasRect. */
+	FBox2D EditHudRowCanvasRect{ForceInit};
+	FBox2D EditHudGripCanvasRect{ForceInit};
 	/** #2316: the injected name bar's border and words, and the settings button beside it (and the box that places it). */
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> HudDragHandleBorder = nullptr;

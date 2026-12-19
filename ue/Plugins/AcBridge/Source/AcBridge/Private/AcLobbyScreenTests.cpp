@@ -4,12 +4,21 @@
 
 #include "AcHudLayoutTestViewport.h"
 #include "AcLobbyDirectory.h"
+#include "AcUiPresentation.h"
+#include "AcUiSkin.h"
+#include "AcUiTheme.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBoxSlot.h"
+#include "HAL/IConsoleManager.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiListRow.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 static bool AcLobbyTestIsUnder(const UWidget* Widget, const UWidget* Ancestor)
 {
@@ -61,6 +70,20 @@ bool FAcLobbyScreenLayoutTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("an account's Save is at its form's foot"),
 		AcLobbyTestIsUnder(Tree.FindWidget(TEXT("LobbyAccountSave")), Tree.FindWidget(TEXT("LobbyAccountsFooter"))));
 	TestNotNull(TEXT("the community list has its search"), Tree.FindWidget(TEXT("LobbyBrowseSearch")));
+
+	// #8831: the Play page's Load Decal and Load RynthCore boxes line up, both in by the focus edge's outset.
+	const UWidget* Decal = Tree.FindWidget(TEXT("LobbyPlayDecal"));
+	const UWidget* RynthCore = Tree.FindWidget(TEXT("LobbyPlayRynthCore"));
+	const UVerticalBoxSlot* DecalSlot = Decal ? Cast<UVerticalBoxSlot>(Decal->Slot) : nullptr;
+	const UVerticalBoxSlot* RynthCoreSlot = RynthCore ? Cast<UVerticalBoxSlot>(RynthCore->Slot) : nullptr;
+	if (TestTrue(TEXT("both plugin options sit in a column"), DecalSlot && RynthCoreSlot))
+	{
+		TestTrue(TEXT("the same column"), Decal->GetParent() == RynthCore->GetParent());
+		TestEqual(TEXT("the same left inset"), RynthCoreSlot->GetPadding().Left, DecalSlot->GetPadding().Left);
+		TestEqual(TEXT("which clears the focus edge"), DecalSlot->GetPadding().Left, AcUiKitMetrics::ShellFocusOutset);
+		TestEqual(TEXT("the same alignment"), RynthCoreSlot->GetHorizontalAlignment(),
+			DecalSlot->GetHorizontalAlignment());
+	}
 	return true;
 }
 
@@ -92,6 +115,89 @@ bool FAcLobbyScreenBrowseOrderTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("part of a name, spaces around it ignored"), UAcLobbyScreen::BrowseOrder(Directory, TEXT(" drunk ")),
 		TArray<int32>({1}));
 	TestTrue(TEXT("nothing matches"), UAcLobbyScreen::BrowseOrder(Directory, TEXT("zzz")).IsEmpty());
+	return true;
+}
+
+// #8689 (sweep 2, C13): under ACUI the lobby's rules are the skin's hairline at its own height with no room around it;
+// Mattekar and Classic keep the 1-unit accent band in its border's room, and a theme switch moves a built lobby.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLobbyScreenRulesTest,
+	"Mattekar.UI.Lobby.RulesFollowTheme",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcLobbyScreenRulesTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	// The developer skin switch outranks the theme's skin, so the test clears it.
+	IConsoleVariable* Skin = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	if (!TestNotNull(TEXT("ac.Ui.Style exists"), Forced) || !TestNotNull(TEXT("ac.Ui.Acui exists"), Acui) ||
+		!TestNotNull(TEXT("ac.Ui.Skin exists"), Skin))
+	{
+		return false;
+	}
+	const int32 ForcedBefore = Forced->GetInt();
+	const int32 AcuiBefore = Acui->GetInt();
+	const FString SkinBefore = Skin->GetString();
+	const EConsoleVariableFlags ForcedSetBy = static_cast<EConsoleVariableFlags>(Forced->GetFlags() & ECVF_SetByMask);
+	const EConsoleVariableFlags AcuiSetBy = static_cast<EConsoleVariableFlags>(Acui->GetFlags() & ECVF_SetByMask);
+	const EConsoleVariableFlags SkinSetBy = static_cast<EConsoleVariableFlags>(Skin->GetFlags() & ECVF_SetByMask);
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	ON_SCOPE_EXIT
+	{
+		Forced->Set(ForcedBefore, ForcedSetBy);
+		Acui->Set(AcuiBefore, AcuiSetBy);
+		Skin->Set(*SkinBefore, SkinSetBy);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+	Forced->Set(-1, ForcedSetBy);
+	Acui->Set(1, AcuiSetBy);
+	Skin->Set(TEXT(""), SkinSetBy);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Mattekar);
+	AcUiTheme::Reload();
+
+	FHudLayoutTestViewport Viewport;
+	UAcLobbyScreen* Screen = CreateWidget<UAcLobbyScreen>(Viewport.World, UAcLobbyScreen::StaticClass());
+	if (!TestNotNull(TEXT("the lobby screen is created"), Screen) || !TestNotNull(TEXT("with its tree"),
+		Screen->WidgetTree.Get()))
+	{
+		return false;
+	}
+	Screen->NativeOnInitialized();
+	UWidgetTree& Tree = *Screen->WidgetTree;
+	const TCHAR* const Rules[] = {TEXT("LobbyTitleRule"), TEXT("LobbyPlayRule"), TEXT("LobbyFooterRule")};
+	const FMargin BandRoom = GetDefault<UBorder>()->GetPadding();
+	const auto Expect = [this, &Tree, &Rules](const FString& Theme, const FMargin& Room, float Height, bool bHairline)
+	{
+		for (const TCHAR* Name : Rules)
+		{
+			const UAcUiSkinBorder* Rule = Cast<UAcUiSkinBorder>(Tree.FindWidget(Name));
+			if (!TestNotNull(FString::Printf(TEXT("%s: %s is a skin border"), *Theme, Name), Rule))
+			{
+				continue;
+			}
+			TestTrue(FString::Printf(TEXT("%s: %s's room"), *Theme, Name), Rule->GetPadding() == Room);
+			const USizeBox* Box = Cast<USizeBox>(Rule->GetContent());
+			TestTrue(FString::Printf(TEXT("%s: %s's height"), *Theme, Name),
+				Box && FMath::IsNearlyEqual(Box->GetHeightOverride(), Height));
+			TestEqual(FString::Printf(TEXT("%s: %s draws the skin's hairline"), *Theme, Name), Rule->IsSkinDrawn(),
+				bHairline);
+		}
+	};
+	Expect(TEXT("Mattekar"), BandRoom, 1.0f, false);
+
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+	AcUiTheme::Reload();
+	const AcUiSkin::FPiece* Hairline = AcUiSkin::Find(TEXT("hairline"));
+	if (TestNotNull(TEXT("ACUI's skin has the hairline"), Hairline))
+	{
+		Expect(TEXT("ACUI"), FMargin(0.0f), FMath::Max(1.0f, static_cast<float>(Hairline->GetBoxSize().Y)), true);
+	}
+
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Classic);
+	AcUiTheme::Reload();
+	Expect(TEXT("Classic"), BandRoom, 1.0f, false);
 	return true;
 }
 

@@ -213,7 +213,7 @@ TSharedRef<SWidget> UAcUiTextField::RebuildWidget()
 				.MinDesiredHeight(MakeAttributeLambda([WeakThis]() -> FOptionalSize
 				{
 					const UAcUiTextField* Field = WeakThis.Get();
-					if (Field == nullptr || Field->Surface == EAcUiSurface::Vellum)
+					if (Field == nullptr || AcUiKitStyle::ResolveSurface(Field->Surface) == EAcUiSurface::Vellum)
 					{
 						return FOptionalSize();
 					}
@@ -320,7 +320,8 @@ FName UAcUiTextField::GetSkinFamilyInUse() const
 
 bool UAcUiTextField::IsSkinDrawn() const
 {
-	return Surface != EAcUiSurface::Vellum && AcUiKitSkin::HasFamily(GetSkinFamilyInUse());
+	return AcUiKitStyle::ResolveSurface(Surface) != EAcUiSurface::Vellum &&
+		AcUiKitSkin::HasFamily(GetSkinFamilyInUse());
 }
 
 int32 UAcUiTextField::PaintSkinWell(const SEditableTextBox& Box, FSlateWindowElementList& OutDrawElements, int32 LayerId,

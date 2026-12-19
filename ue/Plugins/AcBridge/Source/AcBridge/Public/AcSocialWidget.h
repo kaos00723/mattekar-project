@@ -203,6 +203,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> FellowshipHeading;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> InviteText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> AllegianceHeading;
+	/** The headings' rows (AcSocialWidgetPages::AddHeading), which show and hide with them. */
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> AllegianceHeadingRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> FellowshipHeadingRow = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> AllegianceSummary;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> AllegianceInviteText;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> LeaderButton;

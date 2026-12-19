@@ -16,7 +16,7 @@ namespace AcUiSkin
 /** How a tab row fits the width it was given (SAcUiTabRow::Plan). */
 enum class EAcUiTabRowFit : uint8
 {
-	/** One line, each tab with its full padding. */
+	/** One line, each tab with its full or intermediate padding. */
 	Roomy,
 	/** One line, the padding and the gaps between tabs compressed. */
 	Compact,
@@ -93,7 +93,8 @@ public:
 	void AddTab(const TSharedRef<SWidget>& Tab);
 	void ClearTabs();
 	int32 NumTabs() const { return Tabs.Num(); }
-	void SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth, float InLineGap = -1.0f);
+	void SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth, float InLineGap = -1.0f,
+		float InIntermediateWidth = 0.0f);
 	/** One line always (a segmented strip): never wrapped, and never narrower than its tabs. */
 	void SetSingleLine(bool bInSingleLine);
 	/**
@@ -109,13 +110,14 @@ public:
 
 	/**
 	 * Lay out tabs of these desired sizes (compressed padding) in Width: roomy if they fit with
-	 * their spare width and full gaps, else compact if they fit with compressed gaps, else
-	 * wrapped (or, bSingleLine, compact on one line however short Width is). A single line with room
-	 * to spare fills Width, its tabs sharing it equally. A Width of 0 or less is unknown: one roomy
-	 * line at its own width. Pure over its arguments.
+	 * their spare width (optionally retry with IntermediateWidth) and full gaps, else compact if
+	 * they fit with compressed gaps, else wrapped (or compact on one line if bSingleLine is set).
+	 * A single line with room to spare fills Width, its tabs sharing it equally. A Width of 0 or
+	 * less is unknown and requests one roomy line at its own width. Pure over its arguments.
 	 */
 	static FAcUiTabRowLayout Plan(TConstArrayView<FVector2D> Desired, float Width, float Spacing,
-		float CompactSpacing, float SpareWidth, bool bSingleLine = false, float InLineGap = -1.0f);
+		float CompactSpacing, float SpareWidth, bool bSingleLine = false, float InLineGap = -1.0f,
+		float IntermediateWidth = 0.0f);
 
 	/** The insert bar's width (layout units). */
 	static constexpr float InsertBarWidth = 2.0f;
@@ -163,6 +165,8 @@ private:
 	float Spacing = 0.0f;
 	float CompactSpacing = 0.0f;
 	float SpareWidth = 0.0f;
+	/** Optional smaller amount of spare width per tab to try before compressing the row. */
+	float IntermediateWidth = 0.0f;
 	/** Gap between wrapped lines; negative reuses CompactSpacing. */
 	float LineGap = -1.0f;
 	bool bSingleLine = false;

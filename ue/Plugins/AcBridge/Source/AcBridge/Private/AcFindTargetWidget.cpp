@@ -30,6 +30,8 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/WidgetSwitcher.h"
+#include "Components/WrapBox.h"
+#include "Components/WrapBoxSlot.h"
 #include "Framework/Application/SlateApplication.h"
 
 #define LOCTEXT_NAMESPACE "MattekarFindTarget"
@@ -234,7 +236,8 @@ UWidget* UAcFindTargetWidget::BuildWatchListPage()
 		StateSlot->SetVerticalAlignment(VAlign_Center);
 	}
 
-	UHorizontalBox* Actions = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("FindTargetWatchActions"));
+	UWrapBox* Actions = Tree.ConstructWidget<UWrapBox>(UWrapBox::StaticClass(), TEXT("FindTargetWatchActions"));
+	Actions->SetInnerSlotPadding(FVector2D(AcUiKitStyle::ButtonGap(), GAcFindTargetGap));
 	AddNameButton = MakeButton(Tree, TEXT("FindTargetAddName"), LOCTEXT("AddName", "Add Name"),
 		EAcUiButtonRole::Primary);
 	AddNameButton->OnPayloadClicked().AddUObject(this, &UAcFindTargetWidget::HandleAddNameClicked);
@@ -246,9 +249,8 @@ UWidget* UAcFindTargetWidget::BuildWatchListPage()
 	RemoveButton->OnPayloadClicked().AddUObject(this, &UAcFindTargetWidget::HandleRemoveClicked);
 	for (UAcUiButton* Button : {AddNameButton.Get(), AddSelectedButton.Get(), RemoveButton.Get()})
 	{
-		if (UHorizontalBoxSlot* ButtonSlot = Actions->AddChildToHorizontalBox(Button))
+		if (UWrapBoxSlot* ButtonSlot = Actions->AddChildToWrapBox(Button))
 		{
-			ButtonSlot->SetPadding(FMargin(0.0f, 0.0f, Button == RemoveButton ? 0.0f : AcUiKitStyle::ButtonGap(), 0.0f));
 			ButtonSlot->SetVerticalAlignment(VAlign_Center);
 		}
 	}
@@ -265,7 +267,7 @@ void UAcFindTargetWidget::NativeConstruct()
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
 	{
-		for (UScrollBox* List : {NearbyRows.Get(), DetectedRows.Get(), WatchRows.Get()})
+		for (UScrollBox* List : {NearbyRows.Get(), DetectedRows.Get(), WatchRows.Get(), OptionsScroll.Get()})
 		{
 			if (List)
 			{
@@ -274,7 +276,7 @@ void UAcFindTargetWidget::NativeConstruct()
 		}
 		Refresh();
 	});
-	for (UScrollBox* List : {NearbyRows.Get(), DetectedRows.Get(), WatchRows.Get()})
+	for (UScrollBox* List : {NearbyRows.Get(), DetectedRows.Get(), WatchRows.Get(), OptionsScroll.Get()})
 	{
 		AcUiKitStyle::ApplyScrollBar(*List, AcUiPresentation::IsHighContrast());
 	}

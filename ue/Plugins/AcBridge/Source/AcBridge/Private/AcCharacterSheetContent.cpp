@@ -18,6 +18,7 @@
 #include "AcUiPresentation.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
+#include "Kit/AcUiKitHeading.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiRichTooltip.h"
@@ -29,6 +30,7 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/HorizontalBox.h"
 #include "Components/Overlay.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
@@ -269,6 +271,29 @@ UTextBlock* UAcCharacterSheetWidget::PlacePageText(FName Name, const FText& Text
 	Block->SetColorAndOpacity(FSlateColor(Color));
 	PlaceChild(*Content, *Block, ChildPadding);
 	return Block;
+}
+
+UWidget* UAcCharacterSheetWidget::PlacePageHeading(FName Name, const FText& Text, const FMargin& ChildPadding)
+{
+	if (!AcUiKitHeading::IsSkinned())
+	{
+		return PlacePageText(Name, Text, 12, AcTextStyle::Accent(), ChildPadding);
+	}
+	// #8689: ACUI's group heading is its marker, title and line (standards/05_controls.md "Headings and rules").
+	TObjectPtr<UHorizontalBox>& Row = PageHeadingPool.FindOrAdd(Name);
+	UTextBlock* Title = Row ? AcUiKitHeading::FindTitle(*Row) : nullptr;
+	if (!Title)
+	{
+		// Not Name itself: PlacePageText's block keeps that one in the same tree for the other themes.
+		Row = AcUiKitHeading::Make(*WidgetTree, FName(*(Name.ToString() + TEXT("Row"))), Text, Title);
+	}
+	if (!Title->GetText().IdenticalTo(Text) && !Title->GetText().EqualTo(Text))
+	{
+		Title->SetText(Text);
+	}
+	PlaceChild(*Content, *Row, FMargin(AcUiKitHeading::GInset, ChildPadding.Top, AcUiKitHeading::GInset,
+		ChildPadding.Bottom));
+	return Row;
 }
 
 void UAcCharacterSheetWidget::ApplyStatus()

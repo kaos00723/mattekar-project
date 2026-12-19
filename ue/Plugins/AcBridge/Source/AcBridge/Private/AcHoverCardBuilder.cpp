@@ -2,6 +2,7 @@
 
 #include "AcCantripTier.h"
 #include "AcCharacterModel.h"
+#include "AcHoverCardFacts.h"
 #include "AcInventoryDomain.h"
 #include "AcInventoryHelpers.h"
 #include "AcItemCooldowns.h"
@@ -21,9 +22,6 @@
 
 namespace
 {
-	constexpr uint32 ShieldLocation = 0x200000u;
-	constexpr uint32 MissileWeaponLocation = 0x400000u;
-	constexpr uint32 MissileAmmoLocation = 0x800000u;
 	constexpr int32 ShieldSkillId = 48;
 	constexpr int32 ArcaneLoreSkillId = 14;
 
@@ -53,13 +51,6 @@ namespace
 	};
 }
 
-static bool IsStatPresent(const FAcUiInventoryDetail& Detail, EAcComparableStat Stat)
-{
-	const FAcComparableStatDesc* Desc = UAcUiInventoryModel::GetComparableStatDescriptors().FindByPredicate(
-		[Stat](const FAcComparableStatDesc& Candidate) { return Candidate.StatId == Stat; });
-	return Desc != nullptr && Desc->Present(Detail);
-}
-
 static EAcUiTone EnchantmentTone(const FAcUiInventoryDetail& Detail, EAcComparableStat Stat)
 {
 	switch (UAcUiInventoryModel::GetStatEnchantment(Detail, Stat))
@@ -70,11 +61,6 @@ static EAcUiTone EnchantmentTone(const FAcUiInventoryDetail& Detail, EAcComparab
 	}
 }
 
-static int32 DetailValueOr(const FAcUiInventoryDetail& Detail, int32 Slot, int32 Fallback)
-{
-	return Detail.HasValue(Slot) ? Detail.Values[Slot] : Fallback;
-}
-
 static EAcUiTone RequirementTone(bool bKnown, bool bMet)
 {
 	if (!bKnown)
@@ -82,207 +68,6 @@ static EAcUiTone RequirementTone(bool bKnown, bool bMet)
 		return EAcUiTone::Normal;
 	}
 	return bMet ? EAcUiTone::Positive : EAcUiTone::Negative;
-}
-
-static FText CoverageSummary(const FAcItemLines& Lines)
-{
-	if (!Lines.ClothingPriority.IsSet())
-	{
-		return FText::GetEmpty();
-	}
-	struct FCoverageRegion
-	{
-		uint32 Locations;
-		uint32 Layers;
-		FText Name;
-	};
-	static const FCoverageRegion Regions[] = {
-		{AcPaperDollPortrait::HeadRegion, 0, LOCTEXT("CovHead", "Head")},
-		{AcPaperDollPortrait::ChestRegion, 0x0408u, LOCTEXT("CovChest", "Chest")},
-		{AcPaperDollPortrait::AbdomenRegion, 0x0810u, LOCTEXT("CovAbdomen", "Abdomen")},
-		{AcPaperDollPortrait::UpperArmsRegion, 0x1020u, LOCTEXT("CovUpperArms", "Upper Arms")},
-		{AcPaperDollPortrait::LowerArmsRegion, 0x2040u, LOCTEXT("CovLowerArms", "Lower Arms")},
-		{AcPaperDollPortrait::HandsRegion, 0, LOCTEXT("CovHands", "Hands")},
-		{AcPaperDollPortrait::UpperLegsRegion, 0x4002u, LOCTEXT("CovUpperLegs", "Upper Legs")},
-		{AcPaperDollPortrait::LowerLegsRegion, 0x8004u, LOCTEXT("CovLowerLegs", "Lower Legs")},
-		{AcPaperDollPortrait::FeetRegion, 0x10000u, LOCTEXT("CovFeet", "Feet")},
-	};
-	const uint32 Priority = Lines.ClothingPriority.GetValue();
-	TArray<FText> Covered;
-	for (const FCoverageRegion& Region : Regions)
-	{
-		if ((Lines.ValidLocations & Region.Locations) && (!Region.Layers || (Priority & Region.Layers)))
-		{
-			Covered.Add(Region.Name);
-		}
-	}
-	return Covered.IsEmpty() ? FText::GetEmpty()
-		: FText::Join(LOCTEXT("CovSep", ", "), Covered);
-}
-
-static FText ItemKindLabel(const FAcUiInventoryItem& Item, const FAcUiInventoryDetail* Detail)
-{
-	if (Detail != nullptr)
-	{
-		const FAcItemLines& Lines = Detail->Extras.Lines;
-		if (Lines.Has(AC_ITEM_LINES_EQUIP) && (Lines.ValidLocations & ShieldLocation) != 0u)
-		{
-			return LOCTEXT("KindShield", "Shield");
-		}
-		if (IsStatPresent(*Detail, EAcComparableStat::ArmorLevel) && Detail->ArmorLevel > 0)
-		{
-			return LOCTEXT("KindArmor", "Armor");
-		}
-		if (IsStatPresent(*Detail, EAcComparableStat::WeaponDamage))
-		{
-			if (Lines.Has(AC_ITEM_LINES_EQUIP) && (Lines.ValidLocations & MissileWeaponLocation) != 0u)
-			{
-				return LOCTEXT("KindMissileWeapon", "Missile Weapon");
-			}
-			if (Lines.Has(AC_ITEM_LINES_EQUIP) && (Lines.ValidLocations & MissileAmmoLocation) != 0u)
-			{
-				return LOCTEXT("KindAmmo", "Ammunition");
-			}
-			return LOCTEXT("KindWeapon", "Weapon");
-		}
-	}
-	if ((Item.ItemType & 0x00008000) != 0)
-	{
-		return LOCTEXT("KindCaster", "Magic Caster");
-	}
-	if ((Item.ItemType & 0x00000002) != 0)
-	{
-		return LOCTEXT("KindArmor", "Armor");
-	}
-	if ((Item.ItemType & 0x00000001) != 0)
-	{
-		return LOCTEXT("KindMelee", "Melee Weapon");
-	}
-	if ((Item.ItemType & 0x00000100) != 0)
-	{
-		return LOCTEXT("KindMissile", "Missile Weapon");
-	}
-	if ((Item.ItemType & 0x00000004) != 0)
-	{
-		return LOCTEXT("KindClothing", "Clothing");
-	}
-	if ((Item.ItemType & 0x00000008) != 0)
-	{
-		return LOCTEXT("KindJewelry", "Jewelry");
-	}
-	if ((Item.ItemType & 0x00000020) != 0)
-	{
-		return LOCTEXT("KindFood", "Food");
-	}
-	if ((Item.ItemType & 0x00000080) != 0)
-	{
-		return LOCTEXT("KindMisc", "Miscellaneous");
-	}
-	if ((Item.ItemType & 0x00000200) != 0)
-	{
-		return LOCTEXT("KindContainer", "Container");
-	}
-	if ((Item.ItemType & 0x00000800) != 0)
-	{
-		return LOCTEXT("KindGem", "Gem");
-	}
-	if ((Item.ItemType & 0x00001000) != 0)
-	{
-		return LOCTEXT("KindSpellComponent", "Spell Component");
-	}
-	if ((Item.ItemType & 0x00002000) != 0)
-	{
-		return LOCTEXT("KindKey", "Key");
-	}
-	if ((Item.ItemType & 0x00040000) != 0)
-	{
-		return LOCTEXT("KindManaStone", "Mana Stone");
-	}
-	if ((Item.ItemType & 0x00200000) != 0)
-	{
-		return LOCTEXT("KindScroll", "Scroll");
-	}
-	return LOCTEXT("KindItem", "Item");
-}
-
-static FText BuildItemSubtitle(const AcItemExamineLines::FContext& Context)
-{
-	const FAcUiInventoryItem& Item = Context.Item;
-	const FAcUiInventoryDetail* Detail = Context.Detail;
-	if (Detail != nullptr)
-	{
-		const FText Coverage = CoverageSummary(Detail->Extras.Lines);
-		if (!Coverage.IsEmpty())
-		{
-			return Coverage;
-		}
-	}
-	TArray<FText> Parts;
-	// Weapon skill, else item kind.
-	bool bNamedSkill = false;
-	if (Detail != nullptr && IsStatPresent(*Detail, EAcComparableStat::WeaponDamage) &&
-		Context.Character != nullptr && Detail->WeaponSkill > 0)
-	{
-		FAcCharacterSkillValue Skill;
-		if (Context.Character->FindSkill(Detail->WeaponSkill, Skill) && !Skill.Name.IsEmpty())
-		{
-			Parts.Add(FText::FromString(Skill.Name));
-			bNamedSkill = true;
-		}
-	}
-	if (!bNamedSkill)
-	{
-		Parts.Add(ItemKindLabel(Item, Detail));
-	}
-	// #8827: a weapon's damage types follow its kind, as ACUI's card lists them, so the Damage figure stays the
-	// range alone and is never cut short by three of them.
-	if (Detail != nullptr && IsStatPresent(*Detail, EAcComparableStat::WeaponDamage))
-	{
-		const FText Types = AcInventoryHelpers::DamageTypeLabel(Detail->DamageType);
-		if (!Types.IsEmpty())
-		{
-			Parts.Add(Types);
-		}
-	}
-	if (Detail != nullptr)
-	{
-		const FText Material = AcItemTooltipText::MaterialName(
-			DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_MATERIAL_TYPE, 0));
-		if (!Material.IsEmpty())
-		{
-			Parts.Add(Material);
-		}
-	}
-	const bool bResidentWorkmanship = (Item.MetadataFlags & AC_INVENTORY_META_MATERIAL_WORKMANSHIP) != 0;
-	double Workmanship = 0.0;
-	if (bResidentWorkmanship && !FMath::IsNearlyEqual(Item.Workmanship, FMath::RoundToFloat(Item.Workmanship)))
-	{
-		Workmanship = Item.Workmanship;
-	}
-	else if (Detail != nullptr && IsStatPresent(*Detail, EAcComparableStat::Workmanship))
-	{
-		Workmanship = Detail->Workmanship;
-	}
-	else if (bResidentWorkmanship)
-	{
-		Workmanship = Item.Workmanship;
-	}
-	if (Detail != nullptr && Detail->Extras.Lines.Has(AC_ITEM_LINES_SALVAGED) &&
-		Detail->Extras.Lines.SalvagedCount > 0 && IsStatPresent(*Detail, EAcComparableStat::Workmanship))
-	{
-		Workmanship = static_cast<double>(Detail->Workmanship) / static_cast<double>(Detail->Extras.Lines.SalvagedCount);
-	}
-	const FText WorkText = AcItemTooltipText::Workmanship(Workmanship);
-	if (!WorkText.IsEmpty())
-	{
-		Parts.Add(WorkText);
-	}
-	if (Item.MaxStackSize > 1)
-	{
-		Parts.Add(FText::Format(LOCTEXT("SubtitleStack", "Stack {0}/{1}"),
-			FText::AsNumber(Item.StackSize), FText::AsNumber(Item.MaxStackSize)));
-	}
-	return FText::Join(LOCTEXT("SubtitleSep", " - "), Parts);
 }
 
 static void AddRow(TArray<FAcUiHoverCardRow>& Out, const FText& Label, const FText& Value,
@@ -320,7 +105,7 @@ static void PopulateMainFigures(const AcItemExamineLines::FContext& Context, FAc
 	const FAcItemLines& Lines = Detail->Extras.Lines;
 	const FAcItemDetailExtras& Extras = Detail->Extras;
 	const bool bEquip = Lines.Has(AC_ITEM_LINES_EQUIP);
-	const bool bIsShield = bEquip && (Lines.ValidLocations & ShieldLocation) != 0u;
+	const bool bIsShield = bEquip && (Lines.ValidLocations & AcHoverCardFacts::ShieldLocation) != 0u;
 
 	// Caster spell damage: 2-across framed cells when both vs. Monsters and vs. Players are present.
 	if (Extras.Has(AC_ITEM_DETAIL_EXTRA_ELEMENTAL_DAMAGE) && Extras.Has(AC_ITEM_DETAIL_EXTRA_CASTER_DAMAGE_TYPE) &&
@@ -356,7 +141,7 @@ static void PopulateMainFigures(const AcItemExamineLines::FContext& Context, FAc
 	{
 		const TOptional<FAcItemDetailExtras::FShieldAppraisal>& ShieldAppraisal = Extras.ShieldAppraisal;
 		const bool bHasLevel = ShieldAppraisal ? ShieldAppraisal->Level.IsSet()
-			: IsStatPresent(*Detail, EAcComparableStat::ArmorLevel);
+			: AcHoverCardFacts::IsStatPresent(*Detail, EAcComparableStat::ArmorLevel);
 		if (bHasLevel)
 		{
 			const int32 ShieldLevel = ShieldAppraisal ? ShieldAppraisal->Level.GetValue() : Detail->ArmorLevel;
@@ -381,16 +166,17 @@ static void PopulateMainFigures(const AcItemExamineLines::FContext& Context, FAc
 				LOCTEXT("UnknownWord", "Unknown"), EAcUiTone::Muted);
 		}
 	}
-	else if (IsStatPresent(*Detail, EAcComparableStat::ArmorLevel) && Detail->ArmorLevel > 0)
+	else if (AcHoverCardFacts::IsStatPresent(*Detail, EAcComparableStat::ArmorLevel) && Detail->ArmorLevel > 0)
 	{
 		AddRow(Card.MainFigures, LOCTEXT("LabelArmorLevel", "Armor Level"), FText::AsNumber(Detail->ArmorLevel),
 			EnchantmentTone(*Detail, EAcComparableStat::ArmorLevel), true);
 	}
 
 	// Weapon damage and modifiers.
-	if (IsStatPresent(*Detail, EAcComparableStat::WeaponDamage))
+	if (AcHoverCardFacts::IsStatPresent(*Detail, EAcComparableStat::WeaponDamage))
 	{
-		const bool bLauncher = bEquip && (Lines.ValidLocations & MissileWeaponLocation) != 0u && Lines.AmmoType != 0;
+		const FText DamageTypes = AcHoverCardFacts::DamageTypeLine(Detail->DamageType);
+		const bool bLauncher = bEquip && (Lines.ValidLocations & AcHoverCardFacts::MissileWeaponLocation) != 0u && Lines.AmmoType != 0;
 		EAcUiTone DamageTone = EnchantmentTone(*Detail, EAcComparableStat::WeaponDamage);
 		if (DamageTone == EAcUiTone::Normal)
 		{
@@ -399,18 +185,25 @@ static void PopulateMainFigures(const AcItemExamineLines::FContext& Context, FAc
 		if (bLauncher && Detail->WeaponDamage >= 0)
 		{
 			AddRow(Card.MainFigures, LOCTEXT("LabelDamageBonus", "Damage Bonus"),
-				AcItemTooltipText::DamageRange(Detail->WeaponDamage, Detail->DamageVariance, false), DamageTone, true);
+				AcItemTooltipText::DamageRange(Detail->WeaponDamage, Detail->DamageVariance, true), DamageTone, true);
 		}
 		else if (Detail->WeaponDamage > 0)
 		{
-			// The damage types are in the subtitle (#8827).
+			// The range as the game writes it ("20.9 - 38"), its damage types on a muted line under it (#8827).
 			AddRow(Card.MainFigures, LOCTEXT("LabelDamage", "Damage"),
-				AcItemTooltipText::DamageRange(Detail->WeaponDamage, Detail->DamageVariance, false), DamageTone, true);
+				AcItemTooltipText::DamageRange(Detail->WeaponDamage, Detail->DamageVariance, true), DamageTone, true);
+			Card.MainFigures.Last().SubValue = DamageTypes;
 		}
 		if (Lines.Has(AC_ITEM_LINES_ELEMENTAL_BONUS))
 		{
+			// A launcher's bonus is in its own damage types; a weapon whose Damage row named them says them once.
+			const bool bTypesShown = !Card.MainFigures.IsEmpty() && !Card.MainFigures.Last().SubValue.IsEmpty();
 			AddRow(Card.MainFigures, LOCTEXT("LabelElementalBonus", "Elemental Bonus"),
 				FText::Format(LOCTEXT("PlusNumber", "+{0}"), FText::AsNumber(Lines.ElementalDamageBonus)));
+			if (!bTypesShown)
+			{
+				Card.MainFigures.Last().SubValue = DamageTypes;
+			}
 		}
 		if (Detail->DamageMod > 0.0f && !AcItemTooltipText::IsNoBonus(Detail->DamageMod))
 		{
@@ -439,7 +232,7 @@ static void PopulateMainFigures(const AcItemExamineLines::FContext& Context, FAc
 	}
 
 	// Defense and Mana Conversion bonuses.
-	if (IsStatPresent(*Detail, EAcComparableStat::WeaponDefense) && Detail->WeaponDefense > 0.0f &&
+	if (AcHoverCardFacts::IsStatPresent(*Detail, EAcComparableStat::WeaponDefense) && Detail->WeaponDefense > 0.0f &&
 		!AcItemTooltipText::IsNoBonus(Detail->WeaponDefense))
 	{
 		AddRow(Card.MainFigures, LOCTEXT("LabelMeleeDef", "Melee Defense"),
@@ -468,8 +261,8 @@ static void PopulateProtections(const AcItemExamineLines::FContext& Context,
 	TFunctionRef<UTexture2D*(int64 Did, bool bRequired)> ResolveIcon, FAcUiHoverCardData& Card)
 {
 	const FAcUiInventoryDetail* DetailPtr = Context.Detail;
-	if (DetailPtr == nullptr || !IsStatPresent(*DetailPtr, EAcComparableStat::ArmorLevel) || DetailPtr->ArmorLevel <= 0 ||
-		!IsStatPresent(*DetailPtr, EAcComparableStat::ArmorMod0))
+	if (DetailPtr == nullptr || !AcHoverCardFacts::IsStatPresent(*DetailPtr, EAcComparableStat::ArmorLevel) || DetailPtr->ArmorLevel <= 0 ||
+		!AcHoverCardFacts::IsStatPresent(*DetailPtr, EAcComparableStat::ArmorMod0))
 	{
 		return;
 	}
@@ -630,7 +423,7 @@ static void PopulatePropertiesAndTags(const AcItemExamineLines::FContext& Contex
 			FText::Format(LOCTEXT("SalvagedItems", "{0} {0}|plural(one=item,other=items)"), Lines.SalvagedCount));
 	}
 	const bool bEquip = Lines.Has(AC_ITEM_LINES_EQUIP);
-	if (bEquip && (Lines.ValidLocations & MissileWeaponLocation) != 0u)
+	if (bEquip && (Lines.ValidLocations & AcHoverCardFacts::MissileWeaponLocation) != 0u)
 	{
 		const FText Ammo = Lines.AmmoType == 1 ? LOCTEXT("AmmoArrows", "Arrows")
 			: Lines.AmmoType == 2 ? LOCTEXT("AmmoQuarrels", "Quarrels")
@@ -640,7 +433,7 @@ static void PopulatePropertiesAndTags(const AcItemExamineLines::FContext& Contex
 			AddRow(Card.Properties, LOCTEXT("PropUsesAmmo", "Ammunition"), Ammo);
 		}
 	}
-	else if (bEquip && (Lines.ValidLocations & MissileAmmoLocation) != 0u)
+	else if (bEquip && (Lines.ValidLocations & AcHoverCardFacts::MissileAmmoLocation) != 0u)
 	{
 		const FText Launcher = Lines.AmmoType == 1 ? LOCTEXT("LaunchBows", "Bows")
 			: Lines.AmmoType == 2 ? LOCTEXT("LaunchCrossbows", "Crossbows")
@@ -781,7 +574,7 @@ static void PopulatePropertiesAndTags(const AcItemExamineLines::FContext& Contex
 	{
 		Card.Tags.Add(LOCTEXT("TagImbued", "Imbued"));
 	}
-	const int32 Tinkers = DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_TINKER_COUNT, 0);
+	const int32 Tinkers = AcHoverCardFacts::DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_TINKER_COUNT, 0);
 	if (Tinkers > 0)
 	{
 		Card.Tags.Add(FText::Format(LOCTEXT("TagTinkered", "Tinkered: {0}"), FText::AsNumber(Tinkers)));
@@ -822,10 +615,10 @@ static void PopulatePropertiesAndTags(const AcItemExamineLines::FContext& Contex
 	{
 		Card.Tags.Add(LOCTEXT("TagCannotSell", "Cannot Be Sold"));
 	}
-	const int32 Gems = DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_GEM_COUNT, 0);
+	const int32 Gems = AcHoverCardFacts::DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_GEM_COUNT, 0);
 	if (Gems > 0)
 	{
-		const FText GemType = AcItemTooltipText::MaterialName(DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_GEM_TYPE, 0));
+		const FText GemType = AcItemTooltipText::MaterialName(AcHoverCardFacts::DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_GEM_TYPE, 0));
 		Card.Tags.Add(GemType.IsEmpty()
 			? FText::Format(LOCTEXT("TagGems", "Gems: {0}"), FText::AsNumber(Gems))
 			: FText::Format(LOCTEXT("TagGemsTyped", "Gems: {0} {1}"), FText::AsNumber(Gems), GemType));
@@ -1124,7 +917,7 @@ static void PopulateRequires(const AcItemExamineLines::FContext& Context, FAcUiH
 	{
 		EAcUiTone Tone = EAcUiTone::Normal;
 		const FText Words = FormatWieldReq(Context, Detail->Values[AC_ITEM_DETAIL_VALUE_WIELD_REQUIREMENTS],
-			DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_WIELD_SKILL_TYPE, 0),
+			AcHoverCardFacts::DetailValueOr(*Detail, AC_ITEM_DETAIL_VALUE_WIELD_SKILL_TYPE, 0),
 			Detail->Values[AC_ITEM_DETAIL_VALUE_WIELD_DIFFICULTY], 0, Tone);
 		if (!Words.IsEmpty())
 		{
@@ -1256,7 +1049,7 @@ FAcUiRichTooltipContent AcHoverCardBuilder::BuildItemCard(const AcItemExamineLin
 		Card->TitleColorToken = AcCantripTier::TitleColorToken(
 			AcCantripTier::Resolve(Item.UiEffects, AcCantripTier::IsContainer(Item), Detail, Context.Magic));
 	}
-	Card->Subtitle = BuildItemSubtitle(Context);
+	Card->Subtitle = AcHoverCardFacts::ItemSubtitle(Context);
 
 	// Optional vendor trade lines.
 	for (const FAcUiRichTooltipLine& Line : TradeLines.Lines)
@@ -1340,7 +1133,7 @@ FAcUiRichTooltipContent AcHoverCardBuilder::BuildItemCard(const AcItemExamineLin
 	Card->HeldItemId = Item.Iid;
 	Card->AvailableRoom = Status.AvailableRoom;
 	const bool bResidentValue = (Item.MetadataFlags & AC_INVENTORY_META_BURDEN_VALUE) != 0;
-	if (Detail != nullptr && IsStatPresent(*Detail, EAcComparableStat::ItemValue))
+	if (Detail != nullptr && AcHoverCardFacts::IsStatPresent(*Detail, EAcComparableStat::ItemValue))
 	{
 		Card->ValueText = FText::AsNumber(Detail->Value);
 	}
@@ -1348,7 +1141,7 @@ FAcUiRichTooltipContent AcHoverCardBuilder::BuildItemCard(const AcItemExamineLin
 	{
 		Card->ValueText = FText::AsNumber(Item.BaseValue);
 	}
-	if (Detail != nullptr && IsStatPresent(*Detail, EAcComparableStat::Encumbrance))
+	if (Detail != nullptr && AcHoverCardFacts::IsStatPresent(*Detail, EAcComparableStat::Encumbrance))
 	{
 		Card->BurdenText = FText::AsNumber(Detail->Encumbrance);
 	}

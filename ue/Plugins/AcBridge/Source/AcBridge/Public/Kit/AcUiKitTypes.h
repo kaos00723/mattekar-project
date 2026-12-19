@@ -67,6 +67,11 @@ enum class EAcUiSurface : uint8
 	Panel,
 	/** A vellum page (UAcUiPage): the document group, ink on vellum. */
 	Vellum,
+	/**
+	 * #8689: a window's own page (the Journal's, the Book's): Vellum, but under ACUI the window's dark inset, where it
+	 * paints as Panel (AcUiKitStyle::ResolveSurface; gvbz standards/windows/quests.md).
+	 */
+	Sheet,
 };
 
 /** The meaning a line of status text carries, which decides its colour. */

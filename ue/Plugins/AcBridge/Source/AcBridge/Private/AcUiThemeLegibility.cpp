@@ -136,6 +136,10 @@ namespace
 				Result.Add({Ink, TEXT("document.ground"), nullptr, TextRule, false});
 			}
 			Result.Add({TEXT("document.rule"), TEXT("document.ground"), nullptr, IndicatorRule, false});
+			// #8689: under ACUI a window's own page (the Book, the Journal's) stands on the inset instead, so its
+			// muted ink reads there and its rule (the field edge) shows there.
+			Result.Add({TEXT("color.textMuted"), TEXT("color.panelInset"), Panel, TextRule, false});
+			Result.Add({TEXT("control.fieldEdge"), TEXT("color.panelInset"), Panel, IndicatorRule, false});
 			for (const TCHAR* Plate : {TEXT("button.fill"), TEXT("button.compactFill"), TEXT("button.destructiveFill")})
 			{
 				Result.Add({Plate, TEXT("document.ground"), nullptr, IndicatorRule, false});

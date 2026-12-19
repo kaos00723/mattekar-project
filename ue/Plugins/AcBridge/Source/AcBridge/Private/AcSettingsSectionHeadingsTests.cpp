@@ -3,8 +3,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcSettingsModel.h"
+#include "AcUiPresentation.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Kit/AcUiHeadingLine.h"
 #include "Kit/AcUiStepper.h"
 #include "MattekarModernBehaviours.h"
 #include "MattekarSettingsSubsystem.h"
@@ -13,6 +16,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Engine/GameInstance.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 
@@ -60,18 +64,24 @@ namespace AcSettingsSectionHeadingsTests
 			{
 				continue;
 			}
-			if (Headings.Contains(Row->GetName()))
+			TArray<UWidget*> Under;
+			UWidgetTree::GetChildWidgets(Row, Under);
+			// #8689: a heading sits in a row of its own (Name + "Row"), which ACUI dresses with its marker and line.
+			FString RowName = Row->GetName();
+			if (RowName.RemoveFromEnd(TEXT("Row")) && Headings.Contains(RowName))
 			{
 				FGroup& Group = Groups.AddDefaulted_GetRef();
-				Group.Heading = Row->GetName();
-				if (const UTextBlock* Text = Cast<UTextBlock>(Row))
+				Group.Heading = RowName;
+				for (const UWidget* Widget : Under)
 				{
-					Group.Title = Text->GetText().ToString();
+					const UTextBlock* Text = Cast<UTextBlock>(Widget);
+					if (Text && Text->GetName() == RowName)
+					{
+						Group.Title = Text->GetText().ToString();
+					}
 				}
 				continue;
 			}
-			TArray<UWidget*> Under;
-			UWidgetTree::GetChildWidgets(Row, Under);
 			Under.Add(Row);
 			for (const UWidget* Widget : Under)
 			{
@@ -507,6 +517,100 @@ bool FAcSettingsModernBehaviourSectionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("in the box's control, before it"), Mark->GetParent() != nullptr &&
 		Mark->GetParent() == CheckBox->GetParent() && Mark->GetParent()->GetChildIndex(Mark) <
 		Mark->GetParent()->GetChildIndex(CheckBox));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSettingsAcuiSelectionTest,
+	"Mattekar.UI.Settings.Sections.AcuiSelectionAndHeadings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * #8689 (sweep 2, C06): under ACUI the open category's rail button shows red and held down, and a section heading takes the
+ * skin's marker and line; Mattekar and Classic keep every rail button at rest and the heading's words alone.
+ */
+bool FAcSettingsAcuiSelectionTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcSettingsSectionHeadingsTests;
+	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Style"));
+	IConsoleVariable* Acui = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Acui"));
+	// The developer skin switch outranks the theme's skin, so the test clears it.
+	IConsoleVariable* Skin = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.Ui.Skin"));
+	if (!TestNotNull(TEXT("ac.Ui.Style exists"), Forced) || !TestNotNull(TEXT("ac.Ui.Acui exists"), Acui) ||
+		!TestNotNull(TEXT("ac.Ui.Skin exists"), Skin))
+	{
+		return false;
+	}
+	const int32 ForcedBefore = Forced->GetInt();
+	const int32 AcuiBefore = Acui->GetInt();
+	const FString SkinBefore = Skin->GetString();
+	const EConsoleVariableFlags ForcedSetBy = static_cast<EConsoleVariableFlags>(Forced->GetFlags() & ECVF_SetByMask);
+	const EConsoleVariableFlags AcuiSetBy = static_cast<EConsoleVariableFlags>(Acui->GetFlags() & ECVF_SetByMask);
+	const EConsoleVariableFlags SkinSetBy = static_cast<EConsoleVariableFlags>(Skin->GetFlags() & ECVF_SetByMask);
+	const TOptional<EAcUiStyle> OverrideBefore = AcUiPresentation::GetUiStyleOverride();
+	ON_SCOPE_EXIT
+	{
+		Forced->Set(ForcedBefore, ForcedSetBy);
+		Acui->Set(AcuiBefore, AcuiSetBy);
+		Skin->Set(*SkinBefore, SkinSetBy);
+		AcUiPresentation::SetUiStyleOverride(OverrideBefore);
+		AcUiTheme::Reload();
+	};
+	Forced->Set(-1, ForcedSetBy);
+	Acui->Set(1, AcuiSetBy);
+	Skin->Set(TEXT(""), SkinSetBy);
+	AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+	AcUiTheme::Reload();
+
+	FShell Shell(*this);
+	if (!TestNotNull(TEXT("the Settings shell is built"), Shell.Widget))
+	{
+		return false;
+	}
+	UWidgetTree& Tree = *Shell.Widget->WidgetTree;
+	const TArray<FName> Categories = {TEXT("Interface"), TEXT("Presentation"), TEXT("Graphics"), TEXT("Controls"),
+		TEXT("Accessibility"), TEXT("Audio"), TEXT("Gameplay")};
+	// The category whose rail button shows held down, "" for none, "several" for more than one.
+	const auto Selected = [&Tree, &Categories]()
+	{
+		FString Found;
+		for (const FName Category : Categories)
+		{
+			const UAcUiButton* Button = Tree.FindWidget<UAcUiButton>(*(TEXT("Category") + Category.ToString()));
+			if (Button && (Button->IsToggled() || Button->GetRole() != EAcUiButtonRole::Secondary))
+			{
+				Found = Found.IsEmpty() ? Category.ToString() : FString(TEXT("several"));
+			}
+		}
+		return Found;
+	};
+	const auto MarkerShown = [&Tree](const TCHAR* Heading)
+	{
+		const UWidget* Marker = Tree.FindWidget(*(FString(Heading) + TEXT("RowMarker")));
+		return Marker && Marker->GetVisibility() != ESlateVisibility::Collapsed;
+	};
+
+	Shell.Widget->ShowSettings(false, TEXT("Interface"));
+	TestEqual(TEXT("ACUI: the open category shows selected"), Selected(), FString(TEXT("Interface")));
+	TestTrue(TEXT("ACUI: a section heading takes the marker"), MarkerShown(TEXT("NameplatesHeading")));
+	TestNotNull(TEXT("ACUI: a section heading takes the line"),
+		Tree.FindWidget<UAcUiHeadingLine>(TEXT("NameplatesHeadingRowLine")));
+	FAcSettingsWidgetTestAccess::SetCategory(*Shell.Widget, TEXT("Audio"));
+	TestEqual(TEXT("ACUI: the selection follows the page"), Selected(), FString(TEXT("Audio")));
+	const UAcUiButton* AudioButton = Tree.FindWidget<UAcUiButton>(TEXT("CategoryAudio"));
+	TestTrue(TEXT("ACUI: the open category is on the red plate, held down"), AudioButton &&
+		AudioButton->GetRole() == EAcUiButtonRole::Primary && AudioButton->IsToggled());
+	TestTrue(TEXT("ACUI: the Audio page's heading takes the marker"), MarkerShown(TEXT("AudioVolumeHeading")));
+
+	for (const EAcUiStyle Style : {EAcUiStyle::Mattekar, EAcUiStyle::Classic})
+	{
+		const FString Theme = Style == EAcUiStyle::Classic ? TEXT("Classic") : TEXT("Mattekar");
+		AcUiPresentation::SetUiStyleOverride(Style);
+		AcUiTheme::Reload();
+		FAcSettingsWidgetTestAccess::SetCategory(*Shell.Widget, TEXT("Audio"));
+		TestEqual(Theme + TEXT(": no rail button shows selected"), Selected(), FString());
+		TestFalse(Theme + TEXT(": the heading's marker is collapsed"), MarkerShown(TEXT("AudioVolumeHeading")));
+	}
 	return true;
 }
 

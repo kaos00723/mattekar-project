@@ -1144,7 +1144,7 @@ bool FAcMapZoomKeepsFollowingTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// Review 10 (M2): "Zoom in when I click a location", in the settings menu under the title row's settings
+// Review 10 (M2): "Zoom in When I Click a Location", in the settings menu under the title row's settings
 // button, on by default: a click on a location flies to it and zooms in 3 levels. Off, the click pins it for
 // its details and the view (and following) stays; a group still zooms in. The check saves [Mattekar.Map] in the
 // player's UI settings (here a test's file), a fresh Map reads it back, and tooling never writes it.
@@ -1175,7 +1175,7 @@ bool FAcMapClickZoomOptionTest::RunTest(const FString& Parameters)
 	Open.Click(TEXT("MapSettings"));
 	TestTrue(TEXT("the settings button opens the menu"), Menu->IsOpen());
 	TestTrue(TEXT("the check shows the option on"), Check->IsChecked());
-	TestEqual(TEXT("its words"), Check->GetLabel().ToString(), FString(TEXT("Zoom in when I click a location")));
+	TestEqual(TEXT("its words"), Check->GetLabel().ToString(), FString(TEXT("Zoom in When I Click a Location")));
 
 	// A marker at the centre of the view, clicked through the surface's real handlers.
 	UAcMapModel& Model = Open.Model();

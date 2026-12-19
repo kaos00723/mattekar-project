@@ -571,13 +571,17 @@ void UAcSocialWidget::HandleSquelchNameChanged(const FText&)
 
 void UAcSocialWidget::ApplyModel()
 {
-	if (Model == nullptr || FellowshipHeading == nullptr) return;
+	if (Model == nullptr || FellowshipHeading == nullptr || FellowshipHeadingRow == nullptr || AllegianceHeadingRow == nullptr)
+	{
+		return;
+	}
 	// A question is withdrawn once its answer no longer stands: an operation is under way, or the
 	// member it names has left.
 	DismissStalePrompts();
 	const bool bAllegiancePresent = Model->IsAllegianceValid() && Model->IsInAllegiance();
 	AllegianceHeading->SetText(FText::FromString(Model->GetAllegianceName()));
-	AllegianceHeading->SetVisibility(bAllegiancePresent ? ESlateVisibility::HitTestInvisible
+	// The row, so ACUI's marker and line go with the name.
+	AllegianceHeadingRow->SetVisibility(bAllegiancePresent ? ESlateVisibility::SelfHitTestInvisible
 		: ESlateVisibility::Collapsed);
 	if (AllegianceSummary != nullptr)
 	{
@@ -599,7 +603,7 @@ void UAcSocialWidget::ApplyModel()
 	const bool bValid = Model->IsValid();
 	const bool bPresent = bValid && Model->IsInFellowship();
 	FellowshipHeading->SetText(FText::FromString(Model->GetFellowshipName()));
-	FellowshipHeading->SetVisibility(bPresent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	FellowshipHeadingRow->SetVisibility(bPresent ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (CreateArea != nullptr)
 	{
 		// The form and the list that scrolls it show together.

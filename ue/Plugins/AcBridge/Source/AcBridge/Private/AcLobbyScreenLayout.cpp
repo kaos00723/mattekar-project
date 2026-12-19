@@ -32,12 +32,17 @@
 #include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiPage.h"
+#include "Kit/AcUiSkinBorder.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiTabStrip.h"
 #include "Kit/AcUiTextField.h"
 #include "Kit/AcUiTextWrap.h"
+#include "AcUiSkin.h"
 
 using EAcLobbyTextRole = AcTextStyle::EAcTextRole;
+
+/** #8689: the skin piece a lobby rule is drawn as, where the skin has it (ACUI's `hairline`). */
+static const FName LobbyRuleFamily(TEXT("hairline"));
 
 /** A shell action: shell-focusable, its label shrinking to fit (the pre-world's own maker). */
 static UAcUiButton* AcLobbyButton(UWidgetTree& Tree, const TCHAR* Name, const FText& Label, EAcUiButtonRole Role)
@@ -77,6 +82,18 @@ static void AcLobbyAddLabeled(UWidgetTree& Tree, UVerticalBox& Box, const TCHAR*
 	Box.AddChildToVerticalBox(AcLobbyText(Tree, LabelName, Label, EAcLobbyTextRole::Caption))
 		->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 3.0f));
 	Box.AddChildToVerticalBox(&Control);
+}
+
+/**
+ * One of the Play page's option check boxes, so they all line up (#8831): left-aligned, so the box and its focus
+ * edge hug the label rather than span the column, and in by the edge's outset: the edge is drawn outside the box,
+ * and the column clips at its own edge.
+ */
+static void AcLobbyAddPlayOption(UVerticalBox& Box, UAcUiCheckBox& Option, float TopGap)
+{
+	UVerticalBoxSlot* OptionSlot = Box.AddChildToVerticalBox(&Option);
+	OptionSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, TopGap, 0.0f, 0.0f));
+	OptionSlot->SetHorizontalAlignment(HAlign_Left);
 }
 
 /**
@@ -237,7 +254,7 @@ UVerticalBox* UAcLobbyScreen::BuildFrame()
 	TitleSlot->SetVerticalAlignment(VAlign_Bottom);
 	AcPreWorldScreenPrivate::AddBuildStamp(*WidgetTree, *Header, TEXT("LobbyBuildStamp"));
 	Root->AddChildToVerticalBox(Header)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
-	Root->AddChildToVerticalBox(AcTextStyle::MakeRule(WidgetTree, TEXT("LobbyTitleRule")))
+	Root->AddChildToVerticalBox(MakeLobbyRule(TEXT("LobbyTitleRule")))
 		->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 10.0f));
 
 	Tabs = WidgetTree->ConstructWidget<UAcUiTabStrip>(UAcUiTabStrip::StaticClass(), TEXT("LobbyTabs"));
@@ -342,6 +359,36 @@ void UAcLobbyScreen::PaintCodexSurfaces()
 	{
 		AlignBrowseHeader();
 	}
+	ApplyRuleTheme();
+}
+
+UBorder* UAcLobbyScreen::MakeLobbyRule(FName Name)
+{
+	UAcUiSkinBorder* Rule = Cast<UAcUiSkinBorder>(AcTextStyle::MakeRule(WidgetTree, Name,
+		UAcUiSkinBorder::StaticClass()));
+	Rule->SetSkinFamily(LobbyRuleFamily);
+	LobbyRules.Add(Rule);
+	return Rule;
+}
+
+void UAcLobbyScreen::ApplyRuleTheme()
+{
+	// UBorder's own room (4 x 2) around the 1-unit band, as every theme had it; the skin's piece fills the rule's
+	// whole box, so it takes no room and the box is the piece's height.
+	static const FMargin BandRoom = GetDefault<UBorder>()->GetPadding();
+	const AcUiSkin::FPiece* Hairline = AcUiSkin::Find(LobbyRuleFamily);
+	for (UBorder* Rule : LobbyRules)
+	{
+		if (!Rule)
+		{
+			continue;
+		}
+		Rule->SetPadding(Hairline ? FMargin(0.0f) : BandRoom);
+		if (USizeBox* Height = Cast<USizeBox>(Rule->GetContent()))
+		{
+			Height->SetHeightOverride(Hairline ? FMath::Max(1.0f, static_cast<float>(Hairline->GetBoxSize().Y)) : 1.0f);
+		}
+	}
 }
 
 bool UAcLobbyScreen::ApplyScrollBarTheme()
@@ -440,7 +487,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayDiscordButton->OnClicked.AddUniqueDynamic(this, &UAcLobbyScreen::HandlePlayDiscord);
 	AcLobbyButtonRow(*WidgetTree, *Right, TEXT("LobbyPlayLinks"), {PlayWebsiteButton, PlayDiscordButton});
 
-	PlayFooterRule = AcTextStyle::MakeRule(WidgetTree, TEXT("LobbyPlayRule"));
+	PlayFooterRule = MakeLobbyRule(TEXT("LobbyPlayRule"));
 	Actions->AddChildToVerticalBox(PlayFooterRule)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
 	// Wrap the account and plugin options in a scroll frame so Play and its note stay inside the panel above
 	// LobbyFooter even at UI 1.5 + Text 1.5; MaxDesiredHeight is only set when the panel is too short to fit all.
@@ -468,11 +515,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayDecal->SetShellFocusable(true);
 	PlayDecal->SetLabel(NSLOCTEXT("MattekarLobby", "PlayDecal", "Load Decal Plugins"));
 	PlayDecal->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleDecalChanged);
-	// Left-aligned, so the box and its focus edge hug the label rather than span the column, and in by the edge's
-	// outset: the edge is drawn outside the box, and the column clips at its own edge.
-	UVerticalBoxSlot* DecalSlot = PlayOptionsBox->AddChildToVerticalBox(PlayDecal);
-	DecalSlot->SetPadding(FMargin(AcUiKitMetrics::ShellFocusOutset, 14.0f, 0.0f, 0.0f));
-	DecalSlot->SetHorizontalAlignment(HAlign_Left);
+	AcLobbyAddPlayOption(*PlayOptionsBox, *PlayDecal, 14.0f);
 	PlayDecalNote = AcLobbyText(*WidgetTree, TEXT("LobbyPlayDecalNote"), FText::GetEmpty(), EAcLobbyTextRole::Caption,
 		true);
 	PlayOptionsBox->AddChildToVerticalBox(PlayDecalNote)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
@@ -484,9 +527,7 @@ void UAcLobbyScreen::BuildPlayPage()
 	PlayRynthCore->OnPayloadCheckChanged().AddUObject(this, &UAcLobbyScreen::HandleRynthCoreChanged);
 	UAcTooltipWidget::Apply(PlayRynthCore, NSLOCTEXT("MattekarLobby", "PlayRynthCoreTooltip",
 		"Mattekar starts RynthHost when you log in with this option on."));
-	UVerticalBoxSlot* RynthCoreSlot = PlayOptionsBox->AddChildToVerticalBox(PlayRynthCore);
-	RynthCoreSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
-	RynthCoreSlot->SetHorizontalAlignment(HAlign_Left);
+	AcLobbyAddPlayOption(*PlayOptionsBox, *PlayRynthCore, 6.0f);
 
 	// The screen's one primary action: the panel's width, taller than any other button.
 	PlayButton = AcLobbyButton(*WidgetTree, TEXT("LobbyPlay"), NSLOCTEXT("MattekarLobby", "Play", "Play"),
@@ -691,7 +732,7 @@ void UAcLobbyScreen::BuildAccountsPage()
 
 void UAcLobbyScreen::BuildFooter(UVerticalBox& Root)
 {
-	Root.AddChildToVerticalBox(AcTextStyle::MakeRule(WidgetTree, TEXT("LobbyFooterRule")))
+	Root.AddChildToVerticalBox(MakeLobbyRule(TEXT("LobbyFooterRule")))
 		->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 8.0f));
 	SkippedUpdateText = AcLobbyText(*WidgetTree, TEXT("LobbySkippedUpdate"), FText::GetEmpty(),
 		EAcLobbyTextRole::Caption, true);

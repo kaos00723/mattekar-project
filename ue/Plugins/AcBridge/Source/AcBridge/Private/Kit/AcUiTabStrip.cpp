@@ -1157,8 +1157,9 @@ void UAcUiTabStrip::ApplyTheme()
 		{
 			// #8689: ACUI page tabs abut with zero horizontal gap so neighbouring frames meet cleanly along tab_line.
 			MyTabRow->SetSpacing(0.0f, 0.0f,
-				2.0f * (AcUiKitMetrics::TabPaddingX - AcUiKitMetrics::SkinTabCompactPaddingX),
-				AcUiKitMetrics::TabCompactSpacing);
+				2.0f * (AcUiKitMetrics::SkinTabPaddingX - AcUiKitMetrics::SkinTabCompactPaddingX),
+				AcUiKitMetrics::TabCompactSpacing,
+				2.0f * (AcUiKitMetrics::TabPaddingX - AcUiKitMetrics::SkinTabCompactPaddingX));
 		}
 		else
 		{

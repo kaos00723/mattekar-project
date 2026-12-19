@@ -251,7 +251,7 @@ TSharedRef<SWidget> UAcMusicLabWidget::RebuildWidget()
 		SetHudLayoutRoot(Frame);
 		SetHudResizableRoot(Frame, MinimumSize);
 		Chrome = WidgetTree->ConstructWidget<UAcUiWindowFrame>(UAcUiWindowFrame::StaticClass(), TEXT("MusicLabWindowFrame"));
-		Chrome->SetTitle(LOCTEXT("Title", "Music lab"));
+		Chrome->SetTitle(LOCTEXT("Title", "Music Lab"));
 		Frame->AddChild(Chrome);
 		UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MusicLabContent"));
 		Chrome->AddChild(Content);
@@ -275,7 +275,7 @@ TSharedRef<SWidget> UAcMusicLabWidget::RebuildWidget()
 		}
 		FooterActions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MusicLabActions"));
 		Restore = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MusicLabRestore"));
-		Restore->SetLabel(LOCTEXT("Restore", "Restore automatic"));
+		Restore->SetLabel(LOCTEXT("Restore", "Restore Automatic"));
 		Restore->OnPayloadClicked().AddUObject(this, &UAcMusicLabWidget::HandleRestore);
 		FooterActions->AddChildToHorizontalBox(Restore)->SetVerticalAlignment(VAlign_Center);
 		Record = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(), TEXT("MusicLabRecord"));
@@ -313,8 +313,8 @@ void UAcMusicLabWidget::BuildBody(UVerticalBox& Body)
 		AddMusicRow(Body, *Check);
 		return Check;
 	};
-	Enabled = AddCheck(TEXT("MusicLabEnabled"), LOCTEXT("Enabled", "Play music"));
-	Preview = AddCheck(TEXT("MusicLabPreview"), LOCTEXT("Preview", "Audition music"));
+	Enabled = AddCheck(TEXT("MusicLabEnabled"), LOCTEXT("Enabled", "Play Music"));
+	Preview = AddCheck(TEXT("MusicLabPreview"), LOCTEXT("Preview", "Audition Music"));
 	UAcTooltipWidget::Apply(Preview, LOCTEXT("PreviewTip", "Hear music with either Audio Sources setting. Requires a character in the world."));
 	AddText(TEXT("MusicLabHelp"), LOCTEXT("Help", "Automatic follows your surroundings. Choose a setting below to hear a different mood. Changes last for this session."), AcTextStyle::EAcTextRole::Caption);
 	const auto AddChoice = [this, &Body, &AddText](FName Name, const FText& Label, const TArray<FAcUiDropdownOption>& Options)
@@ -339,14 +339,14 @@ void UAcMusicLabWidget::BuildBody(UVerticalBox& Body)
 		{MusicChoiceKey(25), LOCTEXT("Watchful", "Watchful")},
 		{MusicChoiceKey(60), LOCTEXT("Dangerous", "Dangerous")},
 		{MusicChoiceKey(100), LOCTEXT("Intense", "Intense")}});
-	Creature = AddChoice(TEXT("MusicLabCreature"), LOCTEXT("Creature", "Creature theme"), {
+	Creature = AddChoice(TEXT("MusicLabCreature"), LOCTEXT("Creature", "Creature Theme"), {
 		{MusicChoiceKey(-1), LOCTEXT("Automatic", "Automatic")},
 		{MusicChoiceKey(0), LOCTEXT("NoCreature", "None")},
 		{MusicChoiceKey(1), LOCTEXT("Drudge", "Drudge")},
 		{MusicChoiceKey(2), LOCTEXT("Insect", "Insect")},
 		{MusicChoiceKey(3), LOCTEXT("Beast", "Beast")},
 		{MusicChoiceKey(4), LOCTEXT("Undead", "Undead")},
-		{MusicChoiceKey(5), LOCTEXT("OtherCreature", "Other creatures")},
+		{MusicChoiceKey(5), LOCTEXT("OtherCreature", "Other Creatures")},
 		{MusicChoiceKey(6), LOCTEXT("Lugian", "Lugian")},
 		{MusicChoiceKey(7), LOCTEXT("Virindi", "Virindi")},
 		{MusicChoiceKey(8), LOCTEXT("Banderling", "Banderlings")},
@@ -366,17 +366,17 @@ void UAcMusicLabWidget::BuildBody(UVerticalBox& Body)
 		{MusicChoiceKey(22), LOCTEXT("Sclavus", "Sclavus")},
 		{MusicChoiceKey(23), LOCTEXT("Rat", "Rats")},
 		{MusicChoiceKey(24), LOCTEXT("Moarsman", "Moarsmen")},
-		{MusicChoiceKey(25), LOCTEXT("Elemental", "Other elementals")},
-		{MusicChoiceKey(26), LOCTEXT("HollowMinion", "Hollow minions")},
+		{MusicChoiceKey(25), LOCTEXT("Elemental", "Other Elementals")},
+		{MusicChoiceKey(26), LOCTEXT("HollowMinion", "Hollow Minions")},
 		{MusicChoiceKey(27), LOCTEXT("Simulacrum", "Simulacra")},
-		{MusicChoiceKey(28), LOCTEXT("Touched", "The touched (hollow minions)")},
+		{MusicChoiceKey(28), LOCTEXT("Touched", "The Touched (Hollow Minions)")},
 		{MusicChoiceKey(29), LOCTEXT("Niffis", "Niffis")},
 		{MusicChoiceKey(30), LOCTEXT("Reedshark", "Reedsharks")},
 		{MusicChoiceKey(31), LOCTEXT("Crystal", "Crystals")},
 		{MusicChoiceKey(32), LOCTEXT("Ursuin", "Ursuin")},
 		{MusicChoiceKey(33), LOCTEXT("Gromnie", "Gromnies")},
-		{MusicChoiceKey(34), LOCTEXT("ShallowsShark", "Shallows sharks")},
-		{MusicChoiceKey(35), LOCTEXT("ViamontianKnight", "Viamontian knights")},
+		{MusicChoiceKey(34), LOCTEXT("ShallowsShark", "Shallows Sharks")},
+		{MusicChoiceKey(35), LOCTEXT("ViamontianKnight", "Viamontian Knights")},
 		{MusicChoiceKey(36), LOCTEXT("Slithis", "Slithis")},
 		{MusicChoiceKey(37), LOCTEXT("Eater", "Eaters")},
 		{MusicChoiceKey(38), LOCTEXT("Zefir", "Zefirs")},
@@ -390,20 +390,20 @@ void UAcMusicLabWidget::BuildBody(UVerticalBox& Body)
 		{MusicChoiceKey(46), LOCTEXT("Mukkir", "Mukkir")},
 		{MusicChoiceKey(47), LOCTEXT("Knath", "K'nath")},
 		{MusicChoiceKey(48), LOCTEXT("Fiun", "Fiun")},
-		{MusicChoiceKey(49), LOCTEXT("GearKnight", "Gear knights")},
+		{MusicChoiceKey(49), LOCTEXT("GearKnight", "Gear Knights")},
 		{MusicChoiceKey(50), LOCTEXT("Margul", "Margul")},
 		{MusicChoiceKey(51), LOCTEXT("Siraluun", "Siraluun")},
-		{MusicChoiceKey(52), LOCTEXT("Harvest", "Harvest creatures")},
+		{MusicChoiceKey(52), LOCTEXT("Harvest", "Harvest Creatures")},
 		{MusicChoiceKey(53), LOCTEXT("Toys", "Toys")},
 		{MusicChoiceKey(54), LOCTEXT("Snowman", "Snowmen")},
-		{MusicChoiceKey(55), LOCTEXT("FireElemental", "Fire elementals")},
-		{MusicChoiceKey(56), LOCTEXT("FrostElemental", "Frost elementals")},
-		{MusicChoiceKey(57), LOCTEXT("LightningElemental", "Lightning elementals")},
-		{MusicChoiceKey(58), LOCTEXT("AcidElemental", "Acid elementals")},
+		{MusicChoiceKey(55), LOCTEXT("FireElemental", "Fire Elementals")},
+		{MusicChoiceKey(56), LOCTEXT("FrostElemental", "Frost Elementals")},
+		{MusicChoiceKey(57), LOCTEXT("LightningElemental", "Lightning Elementals")},
+		{MusicChoiceKey(58), LOCTEXT("AcidElemental", "Acid Elementals")},
 		{MusicChoiceKey(59), LOCTEXT("Outlaw", "Outlaws")},
 		{MusicChoiceKey(60), LOCTEXT("Anekshay", "Anekshay")},
 		{MusicChoiceKey(61), LOCTEXT("Gurog", "Gurogs")}});
-	Instrument = AddChoice(TEXT("MusicLabInstrument"), LOCTEXT("Instrument", "Play along"), {
+	Instrument = AddChoice(TEXT("MusicLabInstrument"), LOCTEXT("Instrument", "Play Along"), {
 		{MusicChoiceKey(0), LOCTEXT("InstrumentOff", "Off")},
 		{MusicChoiceKey(1), LOCTEXT("Lute", "Lute")},
 		{MusicChoiceKey(2), LOCTEXT("Flute", "Flute")},

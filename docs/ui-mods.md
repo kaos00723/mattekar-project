@@ -862,7 +862,10 @@ palette, by `DirectoriesToAlwaysStageAsUFS` in
   `AcUiSkin::Find(family, state)` and draws with `AcUiSkin::Draw`, which lets the glow overhang the box without moving
   layout. Classic's pieces are in `skin.classic.json`; `skin.acui.json` and `/Game/Mattekar/UI/AcuiKit` are generated
   from gvbz's ACUI by `py -m tools.interface_art.acui_kit build --upstream <clone> --overlay <art>`
-  (set 160); the overlay adds Mattekar-authored controls (stepper, toast, Edit HUD handles, colour wheel ring).
+  (all five of its sets: 160 is the layout, and `AcUiSkin::Draw` takes each piece from the least dense set at or above
+  the scale it lands at -- UI scale times DPI, more for a whole picture stretched past its box -- so a UI or Text Scale
+  change sharpens without moving anything); the overlay adds Mattekar-authored controls (stepper, toast, Edit HUD
+  handles, colour wheel ring), drawn at every set too.
   `ac.Ui.Skin acui|classic|none` forces a skin under any theme. A text field, a
   slider and a horizontal scroll bar keep the kit's drawing. A mod reads the theme in effect only through its tokens. `ac.Ui.Style 0|2` forces one for a
   capture (negative, the default: the player's). Themes are available on every channel in Settings > Interface >

@@ -58,7 +58,7 @@ static UAcUiStepper* AddJournalTimerPart(UWidgetTree& Tree, UPanelWidget& Fields
 	UAcUiStepper* Stepper = Tree.ConstructWidget<UAcUiStepper>(UAcUiStepper::StaticClass(), Name);
 	Stepper->SetRange(0, Maximum);
 	Stepper->SetValueName(ValueName);
-	Stepper->SetSurface(EAcUiSurface::Vellum);
+	Stepper->SetSurface(EAcUiSurface::Sheet);
 	UHorizontalBox* Part = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
 		FName(*(Name.ToString() + TEXT("Part"))));
 	if (UHorizontalBoxSlot* StepperSlot = Part->AddChildToHorizontalBox(Stepper))
@@ -66,7 +66,7 @@ static UAcUiStepper* AddJournalTimerPart(UWidgetTree& Tree, UPanelWidget& Fields
 		StepperSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	if (UHorizontalBoxSlot* UnitSlot = Part->AddChildToHorizontalBox(UAcUiPage::MakeText(Tree, UnitName, Unit,
-		AcTextStyle::EAcTextRole::Body, true, false)))
+		AcTextStyle::EAcTextRole::Body, true, false, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet)))
 	{
 		UnitSlot->SetVerticalAlignment(VAlign_Center);
 		UnitSlot->SetPadding(FMargin(AcJournalWidgetParts::ButtonGap, 0.0f, AcJournalWidgetParts::TimerPartGap, 0.0f));
@@ -90,17 +90,19 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 	using namespace AcJournalWidgetParts;
 	UWidgetTree& Tree = *WidgetTree;
 	UVerticalBox* Page = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PersonalJournalPage"));
-	// ADR 0046 section 3: a journal page is a document, so the page being written sits on vellum.
+	// ADR 0046 section 3: a journal page is a document, so the page being written sits on its sheet: vellum, or the
+	// window's inset under ACUI (#8689).
 	PageSheet = Tree.ConstructWidget<UAcUiPage>(UAcUiPage::StaticClass(), TEXT("JournalPageSheet"));
 	if (UVerticalBoxSlot* SheetSlot = Page->AddChildToVerticalBox(PageSheet))
 	{
 		SheetSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
 	UVerticalBox* Sheet = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("JournalPageLines"));
+	PageSheet->SetSurface(EAcUiSurface::Sheet);
 	PageSheet->SetContent(Sheet);
 	// Read-only pages say why at the top of the page; their fields and actions are off.
 	PageReadOnly = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("JournalPageReadOnly"));
-	PageReadOnly->SetSurface(EAcUiSurface::Vellum);
+	PageReadOnly->SetSurface(EAcUiSurface::Sheet);
 	PageReadOnly->SetVisibility(ESlateVisibility::Collapsed);
 	Sheet->AddChildToVerticalBox(PageReadOnly);
 
@@ -117,7 +119,8 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 	}
 	const auto AddCaption = [&Tree, Form](int32 Row, FName Name, const FText& Caption, bool bTop = false)
 	{
-		UTextBlock* Text = UAcUiPage::MakeText(Tree, Name, Caption, AcTextStyle::EAcTextRole::Body, true, false);
+		UTextBlock* Text = UAcUiPage::MakeText(Tree, Name, Caption, AcTextStyle::EAcTextRole::Body, true, false,
+			AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 		if (UGridSlot* CaptionSlot = Form->AddChildToGrid(Text, Row, 0))
 		{
 			// A caption beside a text area lines up with its first line.
@@ -154,17 +157,17 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 	};
 
 	AddCaption(0, TEXT("JournalLabelCaption"), NSLOCTEXT("MattekarJournal", "LabelCaption", "Label"));
-	LabelEdit = MakeJournalField(Tree, TEXT("JournalLabel"), EAcUiTextFieldRole::Entry, EAcUiSurface::Vellum);
+	LabelEdit = MakeJournalField(Tree, TEXT("JournalLabel"), EAcUiTextFieldRole::Entry, EAcUiSurface::Sheet);
 	AddCell(0, *LabelEdit);
 	AddCaption(1, TEXT("JournalTitleCaption"), NSLOCTEXT("MattekarJournal", "TitleCaption", "Title"));
-	TitleEdit = MakeJournalField(Tree, TEXT("JournalTitle"), EAcUiTextFieldRole::Entry, EAcUiSurface::Vellum);
+	TitleEdit = MakeJournalField(Tree, TEXT("JournalTitle"), EAcUiTextFieldRole::Entry, EAcUiSurface::Sheet);
 	AddCell(1, *TitleEdit);
 
 	AddCaption(2, TEXT("JournalNotesCaption"), NSLOCTEXT("MattekarJournal", "NotesCaption", "Notes"), true);
 	USizeBox* NotesFrame = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("JournalNotesFrame"));
 	NotesFrame->SetMinDesiredHeight(NotesMinHeight);
 	NotesEdit = Tree.ConstructWidget<UAcUiTextArea>(UAcUiTextArea::StaticClass(), TEXT("JournalNotes"));
-	NotesEdit->SetSurface(EAcUiSurface::Vellum);
+	NotesEdit->SetSurface(EAcUiSurface::Sheet);
 	NotesFrame->AddChild(NotesEdit);
 	if (UGridSlot* NotesSlot = AddCell(2, *NotesFrame))
 	{
@@ -173,7 +176,7 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 
 	AddCaption(3, TEXT("JournalLocationCaption"), NSLOCTEXT("MattekarJournal", "LocationCaption", "Location"));
 	LocationText = UAcUiPage::MakeText(Tree, TEXT("JournalLocation"), NSLOCTEXT("MattekarJournal", "NoLocation", "None"),
-		AcTextStyle::EAcTextRole::Body, false, false);
+		AcTextStyle::EAcTextRole::Body, false, false, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 	RecordButton = MakeButton(Tree, TEXT("JournalRecordLocation"), NSLOCTEXT("MattekarJournal", "RecordLocation", "Record"));
 	RecordButton->OnClicked.AddUniqueDynamic(this, &UAcJournalWidget::HandleRecordLocation);
 	AddLine(3, TEXT("JournalLocationLine"), *LocationText, *RecordButton);
@@ -182,7 +185,7 @@ UWidget* UAcJournalWidget::BuildJournalPage()
 	// it is stopped, its length, one stepper per part, wrapping when the page is narrow.
 	AddCaption(4, TEXT("JournalTimerCaption"), NSLOCTEXT("MattekarJournal", "TimerCaption", "Timer"));
 	TimerText = UAcUiPage::MakeText(Tree, TEXT("JournalTimerLeft"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Body,
-		false, false);
+		false, false, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 	TimerButton = MakeButton(Tree, TEXT("JournalTimer"), NSLOCTEXT("MattekarJournal", "StartTimer", "Start"));
 	TimerButton->OnClicked.AddUniqueDynamic(this, &UAcJournalWidget::HandleTimer);
 	AddLine(4, TEXT("JournalTimerLine"), *TimerText, *TimerButton);

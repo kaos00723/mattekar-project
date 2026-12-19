@@ -177,6 +177,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> AddNameButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> AddSelectedButton = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiButton> RemoveButton = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UScrollBox> OptionsScroll = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WatchCheck = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> RangeSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> RangeValue = nullptr;

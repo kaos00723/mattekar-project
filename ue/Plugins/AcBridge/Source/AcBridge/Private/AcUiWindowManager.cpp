@@ -2,7 +2,9 @@
 
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcEditHudNameBarPlacement.h"
 #include "AcHudPanel.h"
+#include "AcUiHudZones.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiPresentation.h"
 #include "AcUiThemeOverlays.h"
@@ -304,32 +306,61 @@ bool UAcUiWindowManager::IsPresented(const UAcHudPanel* Panel) const
 		[Panel](const TWeakObjectPtr<UAcHudPanel>& Entry) { return Entry.Get() == Panel; });
 }
 
-bool UAcUiWindowManager::DoesRectOverlapOtherHudPanel(const UAcHudPanel& Except, const FBox2D& CanvasRect) const
+static const FName GAcWmEditHudToolbarId(TEXT("EditHud"));
+
+void UAcUiWindowManager::GatherEditHudChromeObstacles(const UAcHudPanel& Panel, TArray<FBox2D>& OutObstacles) const
 {
-	if (!CanvasRect.bIsValid || CanvasRect.GetArea() <= 0.0)
-	{
-		return false;
-	}
+	OutObstacles.Reset();
+	const FName PanelId = Panel.GetHudPanelId();
+	bool bBeforePanel = true;
 	for (const TWeakObjectPtr<UAcHudPanel>& WeakPanel : PresentedPanels)
 	{
 		const UAcHudPanel* Other = WeakPanel.Get();
-		if (Other == nullptr || Other == &Except || !Other->IsInViewport() || !Other->IsVisible() ||
-			!Other->TakesHudLayout() || Other->IsElementCollapsed() || AcWmIsWindowPanel(*Other))
+		if (Other == &Panel)
+		{
+			bBeforePanel = false;
+			continue;
+		}
+		if (Other == nullptr || !Other->IsInViewport() || !Other->IsVisible() || Other->IsElementCollapsed() ||
+			AcWmIsWindowPanel(*Other))
+		{
+			continue;
+		}
+		const FName OtherId = Other->GetHudPanelId();
+		// The Edit HUD toolbar takes no HUD layout (it has no frame on the canvas), but a name bar under it could be
+		// neither read nor grabbed: its plate, as tooling reports it.
+		if (OtherId == GAcWmEditHudToolbarId)
+		{
+			const FAcHudPanelDiagnostics Toolbar = Other->GetHudPanelDiagnostics();
+			FBox2D ToolbarRect(ForceInit);
+			if (Toolbar.bHasFrame && Panel.AbsoluteToFrameCanvas(FBox2D(Toolbar.FrameAbsolutePosition,
+				Toolbar.FrameAbsolutePosition + Toolbar.FrameAbsoluteSize), ToolbarRect))
+			{
+				OutObstacles.Add(ToolbarRect);
+			}
+			continue;
+		}
+		if (!Other->TakesHudLayout())
 		{
 			continue;
 		}
 		FBox2D OtherFrame(ForceInit);
-		if (!Other->GetFrameCanvasRect(OtherFrame))
+		if (AcUiHudZones::GetHostId(PanelId) != OtherId && AcUiHudZones::GetHostId(OtherId) != PanelId &&
+			Other->GetFrameCanvasRect(OtherFrame))
 		{
-			continue;
+			OutObstacles.Add(OtherFrame);
 		}
-		if (FMath::Min(CanvasRect.Max.X, OtherFrame.Max.X) - FMath::Max(CanvasRect.Min.X, OtherFrame.Min.X) > 0.5 &&
-			FMath::Min(CanvasRect.Max.Y, OtherFrame.Max.Y) - FMath::Max(CanvasRect.Min.Y, OtherFrame.Min.Y) > 0.5)
+		if (bBeforePanel)
 		{
-			return true;
+			for (const FBox2D* Chrome : {&Other->GetEditHudRowCanvasRect(), &Other->GetEditHudGripCanvasRect()})
+			{
+				if (Chrome->bIsValid)
+				{
+					OutObstacles.Add(*Chrome);
+				}
+			}
 		}
 	}
-	return false;
 }
 
 void UAcUiWindowManager::Initialize(UAcBridgeSubsystem& Owner)

@@ -3,6 +3,7 @@
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
 #include "AcUiThemeFonts.h"
+#include "Kit/AcUiHoverCardText.h"
 
 #include "Engine/Texture2D.h"
 #include "Fonts/FontMeasure.h"
@@ -316,146 +317,6 @@ static TSharedRef<STextBlock> MakeCardText(const FCardStyle& Style, const FText&
 		.OverflowPolicy(bEllipsis ? ETextOverflowPolicy::Ellipsis : ETextOverflowPolicy::Clip);
 }
 
-static int32 CountSingleWordLines(const FString& Word, float MaxWidth, const FSlateFontInfo& Font,
-	const TSharedRef<FSlateFontMeasure>& Measure, FString& OutLastLine)
-{
-	if (Word.IsEmpty() || Measure->Measure(Word, Font).X <= MaxWidth)
-	{
-		OutLastLine = Word;
-		return 1;
-	}
-	int32 Lines = 0;
-	int32 Start = 0;
-	while (Start < Word.Len())
-	{
-		int32 Low = 1;
-		int32 High = Word.Len() - Start;
-		while (Low < High)
-		{
-			const int32 Mid = (Low + High + 1) / 2;
-			if (Measure->Measure(Word.Mid(Start, Mid), Font).X <= MaxWidth)
-			{
-				Low = Mid;
-			}
-			else
-			{
-				High = Mid - 1;
-			}
-		}
-		OutLastLine = Word.Mid(Start, Low);
-		Start += Low;
-		++Lines;
-	}
-	return FMath::Max(1, Lines);
-}
-
-static int32 CountWrappedLines(const FString& Text, float MaxWidth, const FSlateFontInfo& Font,
-	const TSharedRef<FSlateFontMeasure>& Measure)
-{
-	if (Text.IsEmpty() || MaxWidth <= 1.0f)
-	{
-		return 0;
-	}
-	int32 TotalLines = 0;
-	TArray<FString> Paragraphs;
-	Text.ParseIntoArray(Paragraphs, TEXT("\n"), false);
-	for (const FString& Paragraph : Paragraphs)
-	{
-		if (Paragraph.IsEmpty())
-		{
-			++TotalLines;
-			continue;
-		}
-		TArray<FString> Words;
-		Paragraph.ParseIntoArray(Words, TEXT(" "), true);
-		if (Words.IsEmpty())
-		{
-			++TotalLines;
-			continue;
-		}
-		FString Current;
-		int32 ParaLines = CountSingleWordLines(Words[0], MaxWidth, Font, Measure, Current);
-		for (int32 Index = 1; Index < Words.Num(); ++Index)
-		{
-			const FString Candidate = Current + TEXT(" ") + Words[Index];
-			if (Measure->Measure(Candidate, Font).X <= MaxWidth)
-			{
-				Current = Candidate;
-			}
-			else
-			{
-				ParaLines += CountSingleWordLines(Words[Index], MaxWidth, Font, Measure, Current);
-			}
-		}
-		TotalLines += ParaLines;
-	}
-	return TotalLines;
-}
-
-FText AcUiHoverCard::ShortenToLines(const FText& Text, int32 MaxLines, float MaxWidth, const FSlateFontInfo& Font)
-{
-	if (MaxLines <= 0 || MaxWidth <= 1.0f || Text.IsEmpty() ||
-		!FSlateApplication::IsInitialized() || FSlateApplication::Get().GetRenderer() == nullptr)
-	{
-		return Text;
-	}
-	const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-	const FString Source = Text.ToString().TrimStartAndEnd();
-	if (CountWrappedLines(Source, MaxWidth, Font, Measure) <= MaxLines)
-	{
-		return Text;
-	}
-	const auto BuildPrefix = [&Source](int32 Len) -> FString
-	{
-		FString Prefix = Source.Left(Len).TrimEnd();
-		int32 SpaceIndex = INDEX_NONE;
-		if (Len < Source.Len() && !FChar::IsWhitespace(Source[Len]) &&
-			Prefix.FindLastChar(TEXT(' '), SpaceIndex) && SpaceIndex > 0)
-		{
-			Prefix.LeftInline(SpaceIndex);
-			Prefix.TrimEndInline();
-		}
-		return Prefix;
-	};
-	// Binary search the longest prefix that fits in MaxLines with "...".
-	int32 Low = 0;
-	int32 High = Source.Len();
-	while (Low < High)
-	{
-		const int32 Mid = (Low + High + 1) / 2;
-		const FString Candidate = BuildPrefix(Mid) + TEXT("...");
-		if (CountWrappedLines(Candidate, MaxWidth, Font, Measure) <= MaxLines)
-		{
-			Low = Mid;
-		}
-		else
-		{
-			High = Mid - 1;
-		}
-	}
-	FString Best = BuildPrefix(Low);
-	if (Best.IsEmpty())
-	{
-		// Single over-wide word with no space before the cut: fit as many characters as possible.
-		int32 CharLow = 0;
-		int32 CharHigh = Source.Len();
-		while (CharLow < CharHigh)
-		{
-			const int32 Mid = (CharLow + CharHigh + 1) / 2;
-			if (CountWrappedLines(Source.Left(Mid) + TEXT("..."), MaxWidth, Font, Measure) <= MaxLines)
-			{
-				CharLow = Mid;
-			}
-			else
-			{
-				CharHigh = Mid - 1;
-			}
-		}
-		Best = Source.Left(FMath::Max(1, CharLow));
-	}
-	return FText::FromString(Best + TEXT("..."));
-}
-
 static TSharedRef<SWidget> BuildIconArt(const FCardStyle& Style, const FAcUiItemArt& Art, float IconSide,
 	TArray<TSharedPtr<FSlateBrush>>& OutBrushes)
 {
@@ -636,11 +497,23 @@ static TSharedRef<SWidget> BuildKeyValueRow(const FCardStyle& Style, const FAcUi
 	[
 		ValueBlock
 	];
-	return SNew(SBox)
+	const TSharedRef<SWidget> Line = SNew(SBox)
 		.MinDesiredHeight(MinHeight)
 		[
 			Row
 		];
+	if (RowData.SubValue.IsEmpty())
+	{
+		return Line;
+	}
+	// A muted line right under the value, right-aligned with it (a weapon's damage types), so the label stays level
+	// with the value it names.
+	const TSharedRef<STextBlock> SubBlock = MakeCardText(Style, RowData.SubValue, Style.SubtitleFont, Style.Muted, false);
+	SubBlock->SetWrapTextAt(Style.InnerWidth);
+	SubBlock->SetJustification(ETextJustify::Right);
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Line]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SubBlock];
 }
 
 static TSharedRef<SWidget> BuildCellPlate(const FCardStyle& Style, const FAcUiHoverCardCell& Cell,
@@ -742,10 +615,11 @@ static TSharedRef<SWidget> BuildHeadSection(const FCardStyle& Style, const FAcUi
 	TitleCol->AddSlot().AutoHeight()[TitleBlock];
 	if (!Data.Subtitle.IsEmpty())
 	{
-		// #8827: the muted line wraps (a weapon's kind, damage types, material and workmanship need two lines
-		// on a narrow card) rather than cutting its end; only past three lines is it shortened.
-		const FText ShortSubtitle = AcUiHoverCard::ShortenToLines(Data.Subtitle, MaxSubtitleLines, TextWidth,
-			Style.SubtitleFont);
+		// #8827: the muted line wraps rather than cutting its end; only past three lines is it shortened. It
+		// breaks between its dot-separated pieces, dropping the dot there, so no line starts or ends with one.
+		const FText ShortSubtitle = AcUiHoverCard::ShortenToLines(
+			AcUiHoverCard::BreakAtSeparators(Data.Subtitle, TextWidth, Style.SubtitleFont), MaxSubtitleLines,
+			TextWidth, Style.SubtitleFont);
 		const TSharedRef<STextBlock> SubtitleBlock = MakeCardText(Style, ShortSubtitle, Style.SubtitleFont,
 			Style.Muted, false);
 		SubtitleBlock->SetAutoWrapText(true);
@@ -1064,7 +938,7 @@ static TSharedRef<SWidget> BuildBodyTextSection(const FCardStyle& Style, const F
 		}
 		const FText Shown = AcUiHoverCard::ShortenToLines(Note.Text, RemainingLines, Style.InnerWidth, Style.BodyFont);
 		const int32 UsedLines = Measure.IsValid()
-			? FMath::Max(1, CountWrappedLines(Shown.ToString(), Style.InnerWidth, Style.BodyFont, Measure.ToSharedRef()))
+			? FMath::Max(1, AcUiHoverCardText::CountWrappedLines(Shown.ToString(), Style.InnerWidth, Style.BodyFont, Measure.ToSharedRef()))
 			: 1;
 		RemainingLines = FMath::Max(0, RemainingLines - UsedLines);
 		const TSharedRef<STextBlock> Block = MakeCardText(Style, Shown, Style.BodyFont,

@@ -2,10 +2,12 @@
 
 #include "AcFindTargetDomain.h"
 #include "AcFindTargetWidgetParts.h"
+#include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiKitGlyphs.h"
+#include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiStateBlock.h"
@@ -13,8 +15,10 @@
 
 #include "Algo/Count.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/ButtonSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ScrollBox.h"
@@ -22,6 +26,9 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
+#include "Components/WrapBox.h"
+#include "Components/WrapBoxSlot.h"
+#include "Engine/Texture2D.h"
 
 #define LOCTEXT_NAMESPACE "MattekarFindTarget"
 
@@ -35,6 +42,80 @@ static constexpr float GAcFindTargetArrowWidth = 20.0f;
 /** An open group's members sit this much further in. */
 static constexpr float GAcFindTargetMemberIndent = 12.0f;
 static constexpr float GAcFindTargetOrderWidth = 188.0f;
+
+// find_target.md: a filled triangle, 10 x 7, independent of the text face and Text Scale.
+// The buttons share one white mask at twice the design size. Their brushes own it while in use.
+static UTexture2D* NearbyGroupTriangle()
+{
+	static TWeakObjectPtr<UTexture2D> Cached;
+	if (UTexture2D* Existing = Cached.Get())
+	{
+		return Existing;
+	}
+	constexpr int32 Width = 20;
+	constexpr int32 Height = 14;
+	TArray64<uint8> Pixels;
+	Pixels.Init(255, Width * Height * 4);
+	for (int32 Y = 0; Y < Height; ++Y)
+	{
+		const float HalfWidth = 0.5f * Width * (1.0f - (Y + 0.5f) / Height);
+		for (int32 X = 0; X < Width; ++X)
+		{
+			const float Distance = FMath::Abs(X + 0.5f - 0.5f * Width);
+			const float Coverage = FMath::Clamp(HalfWidth - Distance + 0.5f, 0.0f, 1.0f);
+			Pixels[(Y * Width + X) * 4 + 3] = static_cast<uint8>(FMath::RoundToInt(Coverage * 255.0f));
+		}
+	}
+	UTexture2D* Mask = UTexture2D::CreateTransient(Width, Height, PF_B8G8R8A8, NAME_None, Pixels);
+	if (Mask)
+	{
+		Mask->AddressX = TA_Clamp;
+		Mask->AddressY = TA_Clamp;
+		Mask->UpdateResource();
+		Cached = Mask;
+	}
+	return Mask;
+}
+
+static void SetNearbyGroupArrow(UAcUiButton& Toggle, bool bOpen)
+{
+	static const FName AcuiSkin(TEXT("acui"));
+	if (AcUiTheme::Get().Skin == AcuiSkin)
+	{
+		if (!Toggle.GetLabelImage())
+		{
+			Toggle.SetImageLabel(NearbyGroupTriangle(), 10.0f);
+			if (UImage* Image = Toggle.GetLabelImage())
+			{
+				Image->SetDesiredSizeOverride(FVector2D(10.0, 7.0));
+				Image->SetBrushTintColor(FSlateColor(FLinearColor::FromSRGBColor(FColor(0xCA, 0xB0, 0x6D))));
+				Image->SetRenderTransformPivot(FVector2D(0.5, 0.5));
+				// The icon style leaves just six units in the 20-unit gutter. Center the triangle
+				// at its own size and keep a full 24-unit hit target vertically.
+				if (UButtonSlot* Slot = Cast<UButtonSlot>(Toggle.GetContentSlot()))
+				{
+					Slot->SetPadding(FMargin(-AcUiKitMetrics::IconPaddingX, 8.5f,
+						-AcUiKitMetrics::IconPaddingX, 8.5f - AcUiKitMetrics::IconPaddingBottom));
+				}
+			}
+		}
+		if (UImage* Glyph = Toggle.GetLabelImage())
+		{
+			Glyph->SetRenderTransformAngle(bOpen ? 0.0f : -90.0f);
+			return;
+		}
+	}
+	if (Toggle.GetLabelImage())
+	{
+		Toggle.SetImageLabel(nullptr, 0.0f);
+	}
+	Toggle.SetLabel(FText::AsCultureInvariant(TEXT(">")));
+	if (UTextBlock* Glyph = Toggle.GetLabelText())
+	{
+		Glyph->SetRenderTransformPivot(FVector2D(0.5, 0.5));
+		Glyph->SetRenderTransformAngle(bOpen ? AcUiKitGlyphs::StepTurnDegrees : 0.0f);
+	}
+}
 
 static const FName GAcNearbyOrderKeys[] = {TEXT("Default"), TEXT("Distance"), TEXT("Name"), TEXT("Relevance")};
 
@@ -78,7 +159,7 @@ UWidget* UAcFindTargetWidget::BuildNearbyPage()
 		FilterSlot->SetPadding(FMargin(0.0f, 0.0f, AcFindTargetWidgetParts::Gap, 0.0f));
 	}
 	USizeBox* OrderWidth = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("FindTargetNearbyOrderWidth"));
-	OrderWidth->SetWidthOverride(GAcFindTargetOrderWidth);
+	OrderWidth->SetMinDesiredWidth(GAcFindTargetOrderWidth);
 	NearbyOrder = Tree.ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("FindTargetNearbyOrder"));
 	const FText OrderLabels[] = {LOCTEXT("SortDefault", "Sort by Default"), LOCTEXT("SortDistance", "Sort by Distance"),
 		LOCTEXT("SortName", "Sort by Name"), LOCTEXT("SortRelevance", "Sort by Relevance")};
@@ -97,7 +178,8 @@ UWidget* UAcFindTargetWidget::BuildNearbyPage()
 	}
 	AddStacked(*Page, Top, 0.0f);
 
-	UHorizontalBox* Boxes = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("FindTargetNearbyBoxes"));
+	UWrapBox* Boxes = Tree.ConstructWidget<UWrapBox>(UWrapBox::StaticClass(), TEXT("FindTargetNearbyBoxes"));
+	Boxes->SetInnerSlotPadding(FVector2D(16.0f, AcFindTargetWidgetParts::Gap));
 	ExpandAllCheck = MakeNearbyBox(Tree, TEXT("FindTargetExpandAll"), LOCTEXT("ExpandAll", "Expand All"),
 		GAcFindTargetExpandAllBox);
 	ExpandAllCheck->SetToolTipText(LOCTEXT("ExpandAllTooltip", "List every object on its own row, with no groups."));
@@ -112,10 +194,10 @@ UWidget* UAcFindTargetWidget::BuildNearbyPage()
 	for (UAcUiCheckBox* Box : {ExpandAllCheck.Get(), ShowPlayersCheck.Get(), ShowMonstersCheck.Get(), ShowOtherCheck.Get()})
 	{
 		Box->OnPayloadCheckChanged().AddUObject(this, &UAcFindTargetWidget::HandleNearbyBoxChecked);
-		if (UHorizontalBoxSlot* BoxSlot = Boxes->AddChildToHorizontalBox(Box))
+		if (UWrapBoxSlot* BoxSlot = Boxes->AddChildToWrapBox(Box))
 		{
 			// Expand All stands apart from the three kind boxes.
-			BoxSlot->SetPadding(FMargin(0.0f, 0.0f, Box == ExpandAllCheck ? 24.0f : 16.0f, 0.0f));
+			BoxSlot->SetPadding(FMargin(0.0f, 0.0f, Box == ExpandAllCheck ? 8.0f : 0.0f, 0.0f));
 			BoxSlot->SetVerticalAlignment(VAlign_Center);
 		}
 	}
@@ -218,13 +300,7 @@ void UAcFindTargetWidget::RefreshNearby()
 		Toggle->SetPayload(Payload);
 		if (bGroup)
 		{
-			// A tree's arrow: ">" while closed, turned down at the members while they show (the kit's step glyph).
-			Toggle->SetLabel(FText::AsCultureInvariant(TEXT(">")));
-			if (UTextBlock* Glyph = Toggle->GetLabelText())
-			{
-				Glyph->SetRenderTransformPivot(FVector2D(0.5, 0.5));
-				Glyph->SetRenderTransformAngle(Shown.bOpen ? AcUiKitGlyphs::StepTurnDegrees : 0.0f);
-			}
+			SetNearbyGroupArrow(*Toggle, Shown.bOpen);
 			Toggle->SetAccessibleLabel(Shown.bOpen
 				? FText::Format(LOCTEXT("HideGroup", "Hide {0}"), FText::FromString(Shown.Label))
 				: FText::Format(LOCTEXT("ShowGroup", "Show {0}"), FText::FromString(Shown.Label)));

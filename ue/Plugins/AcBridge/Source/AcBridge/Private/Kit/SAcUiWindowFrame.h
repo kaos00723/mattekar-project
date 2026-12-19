@@ -128,6 +128,12 @@ private:
 	/** The title row's padding: Classic's art centres the row in its title box, which reaches over the rule band. */
 	FMargin GetTitleRowPadding() const;
 	FMargin GetBodyPadding() const;
+	/** The tab row's padding: a skin's window frame starts it at the frame's inside edge (#8689). */
+	FMargin GetTabsPadding() const;
+	/** True while a skin draws this window's frame (PaintFill's window art: not Classic's, not a HUD panel's border). */
+	bool IsSkinWindowFrame() const;
+	/** True when a seam whose frame is left to the host (no seam line) runs along Side somewhere in From..To. */
+	bool IsSeamAlong(EAcUiFrameSide Side, float From, float To) const;
 	/** Minimum height for the title row from the theme's `size.titleBarHeight` (unset when 0). */
 	FOptionalSize GetTitleRowMinHeight() const;
 	/** The close control, which Classic's title centring measures. */

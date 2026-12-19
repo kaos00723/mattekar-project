@@ -1,4 +1,4 @@
-"""gvbz's ACUI interface kit (#8689): import one texture set into the "acui" skin, and its editor import.
+"""gvbz's ACUI interface kit (#8689): import its texture sets into the "acui" skin, and their editor import.
 
 ACUI (https://github.com/gvbz/ACUI, MIT) describes each texture set in assets/<set>/manifest.json: every piece's
 file, how it draws (nine-slice, whole or tile), its margins and baked glow padding, its family and state. This
@@ -6,10 +6,14 @@ reads that manifest from a clone at a pinned commit, merges any Mattekar-authore
 schema; an overlay piece wins by name), splits each tab piece into the frame and face mask ACUI's client draws apart
 (<piece>_frame, <piece>_face_mask), and writes:
 
-  ue/SourceArt/Mattekar/UI/AcuiKit/<piece>.png        the set's pieces, copied unchanged
+  ue/SourceArt/Mattekar/UI/AcuiKit/<piece>.png        the base set's (160) pieces, copied unchanged
+  ue/SourceArt/Mattekar/UI/AcuiKit/Set<N>/<piece>.png the same pieces from sets 80, 100, 120 and 140
   ue/SourceArt/Mattekar/UI/AcuiKit/provenance.json    upstream URL and commit, licences, each file's origin and hash
   ue/SourceArt/Mattekar/UI/AcuiKit/LICENSE.ACUI       ACUI's MIT notice
   ue/Content/Mattekar/UI/Theme/skin.acui.json         the compact manifest the game's skin reads (AcUiSkin)
+
+The base set's sizes and pads are the skin's layout, in design units; the other sets carry only their own texel
+sizes and margins, so the game draws whichever set matches the screen scale without moving anything.
 
 Never imported: assets/game/ (retail art; those pictures come from the player's DATs) and the sym_wiki pieces
 (the ACCPP logo). Re-running on a new upstream commit replaces the folder's pieces, so a piece upstream dropped
@@ -40,6 +44,8 @@ TEXTURE_PREFIX = 'T_AcuiKit_'
 LABEL = 'ACUI kit piece'
 UPSTREAM_URL = 'https://github.com/gvbz/ACUI'
 DEFAULT_SET = 160
+# The sets drawn from besides the base one, each at the screen scales it matches (AcUiSkin picks per draw).
+OTHER_SETS = (80, 100, 120, 140)
 DRAWS = ('nine-slice', 'whole', 'tile')
 # Pieces never imported: the ACCPP logo is credited by ACUI, not cleared for reuse.
 EXCLUDED_PREFIXES = ('sym_wiki',)
@@ -108,6 +114,7 @@ def premultiply_png(payload: bytes) -> bytes:
 def _stage_premultiplied(manifest, source: Path, staging: Path) -> Path:
     """Write sRGB-premultiplied copies of every piece into staging for editor import (source stays untouched)."""
     for texture in manifest['textures']:
+        (staging / texture['file']).parent.mkdir(parents=True, exist_ok=True)
         (staging / texture['file']).write_bytes(premultiply_png((source / texture['file']).read_bytes()))
     return staging
 
@@ -177,15 +184,17 @@ def _skin_piece(name, piece):
     return entry
 
 
-def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, skin=SKIN, commit=None):
-    """Write the kit folder and the skin manifest from upstream's set, overlays merged over it. Returns the skin."""
-    upstream = Path(upstream)
+def set_folder_name(texture_set):
+    """The kit subfolder (source art and textures alike) of a set other than the base one: Set80, Set120, ..."""
+    return f'Set{texture_set}'
+
+
+def _set_pieces(upstream: Path, overlays, texture_set):
+    """One set's pieces, overlays merged over upstream, as its layouts draw them, plus the tab parts derived from them,
+    and the overlay records."""
     folder = _set_folder(upstream, texture_set)
     if folder is None:
         raise ValueError(f'no assets/{texture_set}/manifest.json under {upstream}')
-    commit = commit or _upstream_commit(upstream)
-    if not commit:
-        raise ValueError('the upstream commit is unknown: pass a git clone or --commit')
     pieces = _read_pieces(folder, 'upstream')
     overlay_records = []
     for index, overlay in enumerate(overlays):
@@ -201,31 +210,34 @@ def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, s
             'provenance': json.loads(provenance.read_text(encoding='utf-8')) if provenance.is_file() else None,
         })
         pieces.update(_read_pieces(overlay_folder, origin))
-
-    source = Path(source)
-    source.mkdir(parents=True, exist_ok=True)
-    # The folder is this tool's output alone: clear the old set so a piece upstream dropped does not linger.
-    for stale in source.glob('*.png'):
-        stale.unlink()
-    textures = []
-    skin_pieces = []
     pieces = _as_layouts_draw(pieces, texture_set)
-    derived = _derived_parts(pieces)
+    return pieces, _derived_parts(pieces), overlay_records
+
+
+def _write_set(pieces, derived, folder: Path, prefix: str, texture_set):
+    """Write one set's PNGs into folder: {name: (texture record, piece)}. The folder is this tool's output alone, so
+    its old pieces go first and a piece upstream dropped does not linger."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob('*.png'):
+        stale.unlink()
+    written = {}
     for name in sorted({*pieces, *derived}):
         file = name + '.png'
         if name in derived:
             piece, payload, derived_from = derived[name]
-            (source / file).write_bytes(payload)
+            (folder / file).write_bytes(payload)
             origin = 'derived'
         else:
             piece, path, origin = pieces[name]
-            shutil.copyfile(path, source / file)
+            shutil.copyfile(path, folder / file)
         texture = {
             'name': name,
-            'file': file,
+            'file': prefix + file,
             'origin': origin,
-            'sha256': hashlib.sha256((source / file).read_bytes()).hexdigest(),
+            'sha256': hashlib.sha256((folder / file).read_bytes()).hexdigest(),
         }
+        if texture_set is not None:
+            texture['set'] = texture_set
         if name in derived:
             texture['derived_from'] = derived_from
         if piece['draw'] == 'tile':
@@ -233,8 +245,44 @@ def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, s
         if piece['draw'] == 'nine-slice':
             # A box shrinks along one axis; its smaller mips would blend its edge lines into its face.
             texture['mips'] = False
-        textures.append(texture)
-        skin_pieces.append(_skin_piece(name, piece))
+        written[name] = (texture, piece)
+    return written
+
+
+def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, skin=SKIN, commit=None,
+          other_sets=OTHER_SETS):
+    """Write the kit folder and the skin manifest from upstream's sets, overlays merged over each. texture_set is the
+    base set (its pieces' sizes and pads are the skin's layout); every set in other_sets is written beside it, in its
+    own subfolder, for the skin to draw from at the screen scales it matches. Returns the skin."""
+    upstream = Path(upstream)
+    pieces, derived, overlay_records = _set_pieces(upstream, overlays, texture_set)
+    commit = commit or _upstream_commit(upstream)
+    if not commit:
+        raise ValueError('the upstream commit is unknown: pass a git clone or --commit')
+
+    source = Path(source)
+    base = _write_set(pieces, derived, source, '', None)
+    textures = [texture for texture, _piece in base.values()]
+    skin_pieces = {name: _skin_piece(name, piece) for name, (_texture, piece) in base.items()}
+    other_sets = sorted(value for value in other_sets if value != texture_set)
+    for stale in source.glob(set_folder_name('*')):
+        if stale.is_dir() and stale.name not in {set_folder_name(value) for value in other_sets}:
+            shutil.rmtree(stale)
+    for other in other_sets:
+        set_pieces, set_derived, _records = _set_pieces(upstream, overlays, other)
+        folder = set_folder_name(other)
+        written = _write_set(set_pieces, set_derived, source / folder, folder + '/', other)
+        for name, (texture, piece) in sorted(written.items()):
+            if name not in skin_pieces:
+                # A set's piece the base set lacks has no layout size to draw at: left out.
+                continue
+            textures.append(texture)
+            entry = {'size': [int(piece['w']), int(piece['h'])]}
+            if piece['draw'] == 'nine-slice':
+                entry['margins'] = [int(value) for value in piece.get('margins', [0, 0, 0, 0])]
+            skin_pieces[name].setdefault('sets', {})[str(other)] = entry
+        for name in sorted(set(written) - set(skin_pieces)):
+            (source / folder / (name + '.png')).unlink()
     licence = upstream / 'LICENSE'
     if licence.is_file():
         shutil.copyfile(licence, source / 'LICENSE.ACUI')
@@ -245,7 +293,8 @@ def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, s
         'provenance': 'ThirdParty',
         'authors': ['gvbz'],
         'spdx_license': 'MIT',
-        'upstream': {'url': UPSTREAM_URL, 'commit': commit, 'set': texture_set, 'licence_file': 'LICENSE.ACUI'},
+        'upstream': {'url': UPSTREAM_URL, 'commit': commit, 'set': texture_set, 'other_sets': other_sets,
+                     'licence_file': 'LICENSE.ACUI'},
         'excluded': ['assets/game/ (retail art, read from the player DATs instead)',
                      'sym_wiki* (the ACCPP logo)', 'assets/unused/'],
         'overlays': overlay_records,
@@ -253,16 +302,20 @@ def build(upstream: Path, overlays=(), texture_set=DEFAULT_SET, source=SOURCE, s
     }
     write_json_atomic(str(source / 'provenance.json'), provenance, indent=2, encoding='utf-8', newline='\n',
                       trailing_newline=True)
+    skin_pieces = [skin_pieces[name] for name in sorted(skin_pieces)]
     document = {
         'schema': 'mattekar.ui.skin',
         'version': 1,
         'name': 'acui',
         'about': 'Generated by tools/interface_art/acui_kit.py from ' + UPSTREAM_URL + ' at ' + commit
-                 + '. size, margins: texels; pad: layout units the art overhangs its box on every side.',
+                 + '. size, margins: texels; pad: layout units the art overhangs its box on every side. sets: the'
+                 + ' same pieces at other densities, each piece\'s size and margins there under its set.',
         'assetRoot': ASSET_ROOT,
         'texturePrefix': TEXTURE_PREFIX,
         'texelsPerUnit': texture_set / 100.0,
         'premultiplied': True,
+        'sets': [{'set': value, 'texelsPerUnit': value / 100.0, 'assetRoot': f'{ASSET_ROOT}/{set_folder_name(value)}'}
+                 for value in other_sets],
         'pieces': skin_pieces,
     }
     skin = Path(skin)
@@ -288,25 +341,50 @@ def validate_source(source=SOURCE):
     return manifest
 
 
+def _asset_root(texture):
+    return f"{ASSET_ROOT}/{set_folder_name(texture['set'])}" if 'set' in texture else ASSET_ROOT
+
+
 def import_textures(source=SOURCE):
-    """Import every piece into ASSET_ROOT with the UI settings and delete textures no longer in it. Editor only."""
+    """Import every piece of every set into its folder under ASSET_ROOT with the UI settings, and delete textures no
+    longer in it. Editor only."""
     import unreal  # noqa: PLC0415 -- only inside the editor
 
     manifest = validate_source(source)
+    roots = {}
+    for texture in manifest['textures']:
+        roots.setdefault(_asset_root(texture), []).append(texture)
+    saved = []
     with tempfile.TemporaryDirectory(prefix='acui_premul_') as staging:
         staged = _stage_premultiplied(manifest, Path(source), Path(staging))
-        saved = glyph_textures.import_textures(manifest, staged, ASSET_ROOT, texture_name, LABEL)
-    wanted = {texture_name(texture['name']) for texture in manifest['textures']}
-    for asset in unreal.EditorAssetLibrary.list_assets(ASSET_ROOT, recursive=False):
+        for root, textures in roots.items():
+            saved += glyph_textures.import_textures(dict(manifest, textures=textures), staged, root, texture_name,
+                                                    LABEL)
+    # Everything under the kit's folder is this tool's: a texture the manifest no longer lists goes, a whole set
+    # dropped from the import included.
+    wanted = {f"{_asset_root(texture)}/{texture_name(texture['name'])}" for texture in manifest['textures']}
+    for asset in unreal.EditorAssetLibrary.list_assets(ASSET_ROOT, recursive=True):
         package = asset.split('.')[0]
-        if package.rsplit('/', 1)[-1] not in wanted:
+        if package not in wanted:
             unreal.EditorAssetLibrary.delete_asset(package)
+    for folder in unreal.EditorAssetLibrary.list_assets(ASSET_ROOT, recursive=False, include_folder=True):
+        folder = folder.rstrip('/')
+        if folder.rsplit('/', 1)[-1].startswith(set_folder_name('')) and folder not in roots \
+                and not unreal.EditorAssetLibrary.list_assets(folder, recursive=True):
+            unreal.EditorAssetLibrary.delete_directory(folder)
     return saved
 
 
 def scrub_textures(source=SOURCE):
     """Strip the dev box's paths from the imported pieces (after import_textures)."""
-    return glyph_textures.scrub_textures(validate_source(source), ASSET_ROOT, texture_name, LABEL)
+    manifest = validate_source(source)
+    roots = {}
+    for texture in manifest['textures']:
+        roots.setdefault(_asset_root(texture), []).append(texture)
+    report = []
+    for root, textures in roots.items():
+        report += glyph_textures.scrub_textures(dict(manifest, textures=textures), root, texture_name, LABEL)
+    return report
 
 
 def main(argv=None):
@@ -321,7 +399,8 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     if arguments.command == 'build':
         document = build(arguments.upstream, arguments.overlay, arguments.texture_set, commit=arguments.commit)
-        print(f"acui kit: {len(document['pieces'])} pieces from set {arguments.texture_set}")
+        others = ', '.join(str(entry['set']) for entry in document['sets'])
+        print(f"acui kit: {len(document['pieces'])} pieces from set {arguments.texture_set}, also drawn from {others}")
         return 0
     manifest = validate_source()
     print(f"acui kit: {len(manifest['textures'])} payloads match provenance.json")

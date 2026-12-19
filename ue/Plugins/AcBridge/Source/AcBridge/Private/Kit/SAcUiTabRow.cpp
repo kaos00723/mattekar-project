@@ -31,11 +31,13 @@ void SAcUiTabRow::ClearTabs()
 	Invalidate(EInvalidateWidgetReason::Layout);
 }
 
-void SAcUiTabRow::SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth, float InLineGap)
+void SAcUiTabRow::SetSpacing(float InSpacing, float InCompactSpacing, float InSpareWidth, float InLineGap,
+	float InIntermediateWidth)
 {
 	Spacing = InSpacing;
 	CompactSpacing = InCompactSpacing;
 	SpareWidth = InSpareWidth;
+	IntermediateWidth = InIntermediateWidth;
 	LineGap = InLineGap;
 	Invalidate(EInvalidateWidgetReason::Layout);
 }
@@ -56,7 +58,7 @@ EAcUiTabRowFit SAcUiTabRow::GetFit() const
 }
 
 FAcUiTabRowLayout SAcUiTabRow::Plan(TConstArrayView<FVector2D> Desired, float Width, float InSpacing,
-	float InCompactSpacing, float InSpareWidth, bool bInSingleLine, float InLineGap)
+	float InCompactSpacing, float InSpareWidth, bool bInSingleLine, float InLineGap, float InIntermediateWidth)
 {
 	FAcUiTabRowLayout Layout;
 	const int32 Count = Desired.Num();
@@ -74,9 +76,15 @@ FAcUiTabRowLayout SAcUiTabRow::Plan(TConstArrayView<FVector2D> Desired, float Wi
 		Tallest = FMath::Max(Tallest, static_cast<float>(Size.Y));
 	}
 	const float Gaps = static_cast<float>(Count - 1);
-	const float RoomyWidth = CompactWidth + InSpareWidth * static_cast<float>(Count) + InSpacing * Gaps;
+	float RoomyWidth = CompactWidth + InSpareWidth * static_cast<float>(Count) + InSpacing * Gaps;
 	// A hundredth of a unit of slack: a row laid out at exactly its own width stays on one line.
 	constexpr float Slack = 0.01f;
+	if (InIntermediateWidth > 0.0f && Width > 0.0f && RoomyWidth > Width + Slack)
+	{
+		// All tabs step down together, before falling back to the compressed widths they carry.
+		InSpareWidth = InIntermediateWidth;
+		RoomyWidth = CompactWidth + InSpareWidth * static_cast<float>(Count) + InSpacing * Gaps;
+	}
 	if (Width <= 0.0f || RoomyWidth <= Width + Slack)
 	{
 		// A single line (one control, its segments on one track) given more room than it needs fills
@@ -436,7 +444,7 @@ FAcUiTabRowLayout SAcUiTabRow::PlanFor(float Width, TArray<int32>& OutShown) con
 			Desired.Add(Tab.GetDesiredSize());
 		}
 	}
-	return Plan(Desired, Width, Spacing, CompactSpacing, SpareWidth, bSingleLine, LineGap);
+	return Plan(Desired, Width, Spacing, CompactSpacing, SpareWidth, bSingleLine, LineGap, IntermediateWidth);
 }
 
 void SAcUiTabRow::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)

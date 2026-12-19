@@ -236,7 +236,7 @@ void UAcJournalWidget::ApplyTheme()
 	}
 	if (ContractDetail != nullptr)
 	{
-		AcUiKitStyle::ApplyScrollBar(*ContractDetail, bHighContrast, EAcUiSurface::Vellum);
+		AcUiKitStyle::ApplyScrollBar(*ContractDetail, bHighContrast, EAcUiSurface::Sheet);
 	}
 	// #8689: the theme sets the coordinates' decimals; the open page's location line follows it.
 	if (ActiveTab == 1)
@@ -289,9 +289,11 @@ UWidget* UAcJournalWidget::BuildContractSheet()
 {
 	using namespace AcJournalWidgetParts;
 	UWidgetTree& Tree = *WidgetTree;
-	// ADR 0046 section 3: contract text is a document, so the selected contract sits on vellum.
+	// ADR 0046 section 3: contract text is a document, so the selected contract sits on its sheet: vellum, or the
+	// window's inset under ACUI (#8689).
 	ContractSheet = Tree.ConstructWidget<UAcUiPage>(UAcUiPage::StaticClass(), TEXT("JournalContractSheet"));
 	UOverlay* SheetArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("JournalContractSheetArea"));
+	ContractSheet->SetSurface(EAcUiSurface::Sheet);
 	ContractSheet->SetContent(SheetArea);
 	ContractDetail = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("JournalContractDetail"));
 	ContractDetail->SetScrollbarThickness(FVector2D(AcUiKitMetrics::ListScrollBarThickness));
@@ -301,7 +303,7 @@ UWidget* UAcJournalWidget::BuildContractSheet()
 		DetailSlot->SetVerticalAlignment(VAlign_Fill);
 	}
 	ContractName = UAcUiPage::MakeText(Tree, TEXT("JournalContractName"), FText::GetEmpty(),
-		AcTextStyle::EAcTextRole::Heading);
+		AcTextStyle::EAcTextRole::Heading, false, true, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 	ContractDetail->AddChild(ContractName);
 	// Its facts, a caption beside each value (the retail detail's fields).
 	UGridPanel* Facts = Tree.ConstructWidget<UGridPanel>(UGridPanel::StaticClass(), TEXT("JournalContractFacts"));
@@ -309,12 +311,13 @@ UWidget* UAcJournalWidget::BuildContractSheet()
 	const auto AddFact = [&Tree, Facts](int32 Row, FName Name, const FText& Caption)
 	{
 		UTextBlock* CaptionText = UAcUiPage::MakeText(Tree, FName(*(Name.ToString() + TEXT("Caption"))), Caption,
-			AcTextStyle::EAcTextRole::Body, true, false);
+			AcTextStyle::EAcTextRole::Body, true, false, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 		if (UGridSlot* CaptionSlot = Facts->AddChildToGrid(CaptionText, Row, 0))
 		{
 			CaptionSlot->SetPadding(FMargin(0.0f, RowGap, CaptionGap, RowGap));
 		}
-		UTextBlock* Value = UAcUiPage::MakeText(Tree, Name, FText::GetEmpty());
+		UTextBlock* Value = UAcUiPage::MakeText(Tree, Name, FText::GetEmpty(), AcTextStyle::EAcTextRole::Body, false, true,
+			AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 		if (UGridSlot* ValueSlot = Facts->AddChildToGrid(Value, Row, 1))
 		{
 			ValueSlot->SetPadding(FMargin(0.0f, RowGap));
@@ -334,15 +337,15 @@ UWidget* UAcJournalWidget::BuildContractSheet()
 		FactsSlot->SetPadding(FMargin(0.0f, HeaderGap * 2.0f, 0.0f, 0.0f));
 	}
 	if (UScrollBoxSlot* RuleSlot = Cast<UScrollBoxSlot>(ContractDetail->AddChild(
-		UAcUiPage::MakeRule(Tree, TEXT("JournalContractRule")))))
+		UAcUiPage::MakeRule(Tree, TEXT("JournalContractRule"), EAcUiSurface::Sheet))))
 	{
 		RuleSlot->SetPadding(FMargin(0.0f, ControlGap));
 	}
 	ContractText = UAcUiPage::MakeText(Tree, TEXT("JournalContractText"), FText::GetEmpty(),
-		AcTextStyle::EAcTextRole::Lore);
+		AcTextStyle::EAcTextRole::Lore, false, true, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 	ContractDetail->AddChild(ContractText);
 	ContractNone = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("JournalContractNone"));
-	ContractNone->SetSurface(EAcUiSurface::Vellum);
+	ContractNone->SetSurface(EAcUiSurface::Sheet);
 	ContractNone->SetState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarJournal", "NoContractSelected",
 		"No contract selected"), NSLOCTEXT("MattekarJournal", "SelectContract", "Select a contract to see its details."));
 	if (UOverlaySlot* NoneSlot = SheetArea->AddChildToOverlay(ContractNone))

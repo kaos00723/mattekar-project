@@ -9,6 +9,7 @@
 #include "AcTextStyle.h"
 #include "AcUiInventoryModel.h"
 #include "AcUiSkin.h"
+#include "Kit/AcUiKitHeading.h"
 #include "Kit/AcUiSkinBorder.h"
 #include "Kit/AcUiSkinScrollBar.h"
 #include "Kit/AcUiStateBlock.h"
@@ -46,47 +47,14 @@ static void AddInformationHeading(UWidgetTree& Tree, UVerticalBox& Parent, const
 	bool bAcui)
 {
 	const float TopPadding = bFirstGroup ? (bAcui ? 6.0f : 2.0f) : GInfoGroupGap;
-	const AcUiSkin::FPiece* Marker = bAcui ? AcUiSkin::Find(TEXT("heading_marker")) : nullptr;
-	const AcUiSkin::FPiece* Line = bAcui ? AcUiSkin::Find(TEXT("heading_line")) : nullptr;
-	if (Marker && Line)
+	if (bAcui && AcUiKitHeading::IsSkinned())
 	{
-		UHorizontalBox* HeaderRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		const FVector2D MarkerBox = Marker->GetBoxSize();
-		USizeBox* MarkerSize = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		MarkerSize->SetWidthOverride(static_cast<float>(FMath::Max(7.0, MarkerBox.X)));
-		MarkerSize->SetHeightOverride(static_cast<float>(FMath::Max(16.0, MarkerBox.Y)));
-		UAcUiSkinBorder* MarkerArt = Tree.ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass());
-		MarkerArt->SetSkinFamily(TEXT("heading_marker"));
-		MarkerSize->AddChild(MarkerArt);
-		if (UHorizontalBoxSlot* MarkerSlot = HeaderRow->AddChildToHorizontalBox(MarkerSize))
-		{
-			MarkerSlot->SetVerticalAlignment(VAlign_Center);
-			MarkerSlot->SetPadding(FMargin(0.0f, 0.0f, 6.0f, 0.0f));
-		}
-
-		UTextBlock* TitleBlock = AcTextStyle::MakeText(&Tree, NAME_None, Title,
-			AcTextStyle::EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Hud);
-		TitleBlock->SetColorAndOpacity(FSlateColor(AcTextStyle::Accent()));
-		if (UHorizontalBoxSlot* TitleSlot = HeaderRow->AddChildToHorizontalBox(TitleBlock))
-		{
-			TitleSlot->SetVerticalAlignment(VAlign_Center);
-		}
-
-		USizeBox* LineSize = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		LineSize->SetHeightOverride(FMath::Max(2.0f, static_cast<float>(Line->GetBoxSize().Y)));
-		UAcUiSkinBorder* LineArt = Tree.ConstructWidget<UAcUiSkinBorder>(UAcUiSkinBorder::StaticClass());
-		LineArt->SetSkinFamily(TEXT("heading_line"));
-		LineSize->AddChild(LineArt);
-		if (UHorizontalBoxSlot* LineSlot = HeaderRow->AddChildToHorizontalBox(LineSize))
-		{
-			LineSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			LineSlot->SetVerticalAlignment(VAlign_Center);
-			LineSlot->SetPadding(FMargin(10.0f, 0.0f, 0.0f, 0.0f));
-		}
-
+		UTextBlock* TitleBlock = nullptr;
+		UHorizontalBox* HeaderRow = AcUiKitHeading::Make(Tree, NAME_None, Title, TitleBlock);
 		if (UVerticalBoxSlot* HeaderSlot = Parent.AddChildToVerticalBox(HeaderRow))
 		{
-			HeaderSlot->SetPadding(FMargin(8.0f, TopPadding, 8.0f, GInfoHeadingBottomGap));
+			HeaderSlot->SetPadding(FMargin(AcUiKitHeading::GInset, TopPadding, AcUiKitHeading::GInset,
+				GInfoHeadingBottomGap));
 		}
 		return;
 	}

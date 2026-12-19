@@ -69,10 +69,12 @@ TSharedRef<SWidget> UAcBookWidget::RebuildWidget()
 		WindowChrome->SetTitle(LOCTEXT("WindowTitle", "Book"));
 		Frame->AddChild(WindowChrome);
 
-		// ADR 0046 section 3: a book's page is a document, so it sits on vellum and fills the window.
+		// ADR 0046 section 3: a book's page is a document, so it sits on its sheet (vellum, or the window's inset under
+		// ACUI, #8689) and fills the window.
 		Sheet = Tree.ConstructWidget<UAcUiPage>(UAcUiPage::StaticClass(), TEXT("BookPage"));
 		WindowChrome->AddChild(Sheet);
 		UOverlay* Area = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("BookPageArea"));
+		Sheet->SetSurface(EAcUiSurface::Sheet);
 		Sheet->SetContent(Area);
 		PageScroll = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("BookPageScroll"));
 		PageScroll->SetScrollbarThickness(FVector2D(AcUiKitMetrics::ListScrollBarThickness));
@@ -81,10 +83,12 @@ TSharedRef<SWidget> UAcBookWidget::RebuildWidget()
 			ScrollSlot->SetHorizontalAlignment(HAlign_Fill);
 			ScrollSlot->SetVerticalAlignment(VAlign_Fill);
 		}
-		PageText = UAcUiPage::MakeText(Tree, TEXT("BookPageText"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Lore);
+		PageText = UAcUiPage::MakeText(Tree, TEXT("BookPageText"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Lore,
+			false, true, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 		PageScroll->AddChild(PageText);
 		TruncatedNote = UAcUiPage::MakeText(Tree, TEXT("BookPageCutShort"),
-			LOCTEXT("CutShort", "This page is too long to show in full."), AcTextStyle::EAcTextRole::Body, true);
+			LOCTEXT("CutShort", "This page is too long to show in full."), AcTextStyle::EAcTextRole::Body, true, true,
+			AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 		if (UScrollBoxSlot* NoteSlot = Cast<UScrollBoxSlot>(PageScroll->AddChild(TruncatedNote)))
 		{
 			NoteSlot->SetPadding(FMargin(0.0f, GAcBookAfterTextGap, 0.0f, 0.0f));
@@ -92,7 +96,7 @@ TSharedRef<SWidget> UAcBookWidget::RebuildWidget()
 		// Retail names each page by its author alone (gmBookUI::UpdateMenu's page list): the name, muted, under the
 		// page as its signature.
 		AuthorText = UAcUiPage::MakeText(Tree, TEXT("BookPageAuthor"), FText::GetEmpty(), AcTextStyle::EAcTextRole::Body,
-			true);
+			true, true, AcTextStyle::EAcTextSurface::Hud, EAcUiSurface::Sheet);
 		AuthorText->SetJustification(ETextJustify::Right);
 		if (UScrollBoxSlot* AuthorSlot = Cast<UScrollBoxSlot>(PageScroll->AddChild(AuthorText)))
 		{
@@ -100,16 +104,16 @@ TSharedRef<SWidget> UAcBookWidget::RebuildWidget()
 			AuthorSlot->SetHorizontalAlignment(HAlign_Fill);
 		}
 		PageState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("BookPageState"));
-		PageState->SetSurface(EAcUiSurface::Vellum);
+		PageState->SetSurface(EAcUiSurface::Sheet);
 		if (UOverlaySlot* StateSlot = Area->AddChildToOverlay(PageState))
 		{
 			StateSlot->SetHorizontalAlignment(HAlign_Fill);
 			StateSlot->SetVerticalAlignment(VAlign_Top);
 		}
-		// v160: a page the player may write on is the kit's text area, drawn for the vellum, filling the page. It
+		// v160: a page the player may write on is the kit's text area, drawn for the sheet, filling the page. It
 		// takes the keyboard only when clicked into.
 		PageEditor = Tree.ConstructWidget<UAcUiTextArea>(UAcUiTextArea::StaticClass(), TEXT("BookPageEditor"));
-		PageEditor->SetSurface(EAcUiSurface::Vellum);
+		PageEditor->SetSurface(EAcUiSurface::Sheet);
 		PageEditor->SetVisibility(ESlateVisibility::Collapsed);
 		PageEditor->OnTextChanged.AddUniqueDynamic(this, &UAcBookWidget::HandleEditorTextChanged);
 		if (UOverlaySlot* EditorSlot = Area->AddChildToOverlay(PageEditor))
@@ -155,7 +159,7 @@ void UAcBookWidget::NativeConstruct()
 	{
 		KeepScrollBarRoom(*PageScroll);
 	}
-	// The scroll bar is drawn for the vellum and follows the theme and contrast.
+	// The scroll bar is drawn for the sheet and follows the theme and contrast.
 	AcTextStyle::OnPresentationRefresh().RemoveAll(this);
 	AcTextStyle::OnPresentationRefresh().AddWeakLambda(this, [this]()
 	{
@@ -176,7 +180,7 @@ void UAcBookWidget::ApplyTheme()
 {
 	if (PageScroll)
 	{
-		AcUiKitStyle::ApplyScrollBar(*PageScroll, AcUiPresentation::IsHighContrast(), EAcUiSurface::Vellum);
+		AcUiKitStyle::ApplyScrollBar(*PageScroll, AcUiPresentation::IsHighContrast(), EAcUiSurface::Sheet);
 	}
 	const float BottomPad = AcUiKitStyle::FooterBottomExtra();
 	if (PreviousButton)

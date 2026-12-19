@@ -100,7 +100,7 @@ void SAcUiWindowFrame::Construct(const FArguments& InArgs)
 		]
 		+ SVerticalBox::Slot()
 		.AutoHeight()
-		.Padding(GAcUiFrameTabsPadding)
+		.Padding(TAttribute<FMargin>::CreateSP(this, &SAcUiWindowFrame::GetTabsPadding))
 		[
 			AcUiFrameSlotOrNull(InArgs._Tabs)
 		]
@@ -247,7 +247,8 @@ void SAcUiWindowFrame::SetSeams(TConstArrayView<FAcUiFrameSeam> InSeams, bool bI
 {
 	Seams = TArray<FAcUiFrameSeam>(InSeams);
 	bDrawsSeamLine = bInDrawsSeamLine;
-	Invalidate(EInvalidateWidgetReason::Paint);
+	// A seam side's tab row runs to the edge (GetTabsPadding).
+	Invalidate(EInvalidateWidgetReason::Layout);
 }
 
 void SAcUiWindowFrame::SetDockTarget(const FAcUiFrameSeam* InTarget)
@@ -550,6 +551,49 @@ void SAcUiWindowFrame::SetClassicPanel(FName PanelId)
 		bHudPanel = bHud;
 		Invalidate(EInvalidateWidgetReason::Layout);
 	}
+}
+
+FMargin SAcUiWindowFrame::GetTabsPadding() const
+{
+	// #8689: a skin's window frame starts its tab rows at the frame's inside edge, as gvbz's main menu window does
+	// (standards/windows/main_menu_window.md: "Tabs start at the inside's left", the row line "across the whole
+	// width"): the first tab's side meets the frame and tab_line runs frame to frame, with no bare strip or second
+	// gold line between them.
+	if (!IsSkinWindowFrame())
+	{
+		return GAcUiFrameTabsPadding;
+	}
+	// A docked guest leaves its seam sides to its host's frame (PaintWindowFrame's clips): where a seam runs past the
+	// tab row there is no frame, so the row runs to that edge.
+	const float RowTop = GetTitleRowHeight() + RuleBandHeight;
+	const float RowBottom = RowTop + (TabsWidget ? static_cast<float>(TabsWidget->GetDesiredSize().Y) : 0.0f);
+	const auto SideInset = [this, RowTop, RowBottom](EAcUiFrameSide Side)
+	{
+		return IsSeamAlong(Side, RowTop, RowBottom) ? 0.0f : AcUiSkinFrame::FrameBand;
+	};
+	return FMargin(SideInset(EAcUiFrameSide::Left), GAcUiFrameTabsPadding.Top, SideInset(EAcUiFrameSide::Right),
+		GAcUiFrameTabsPadding.Bottom);
+}
+
+bool SAcUiWindowFrame::IsSeamAlong(EAcUiFrameSide Side, float From, float To) const
+{
+	if (bDrawsSeamLine)
+	{
+		return false;
+	}
+	for (const FAcUiFrameSeam& Seam : Seams)
+	{
+		if (Seam.Side == Side && Seam.From < To && Seam.To > From)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SAcUiWindowFrame::IsSkinWindowFrame() const
+{
+	return !bHudPanel && !IsClassicFrame() && AcUiSkinFrame::IsShown();
 }
 
 FMargin SAcUiWindowFrame::GetBodyPadding() const

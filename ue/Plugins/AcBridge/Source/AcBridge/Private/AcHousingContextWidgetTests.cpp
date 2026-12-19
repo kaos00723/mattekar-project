@@ -648,10 +648,11 @@ bool FAcHousingProxyMaintenanceAsksFirstTest::RunTest(const FString& Parameters)
 	Window.UseMarker(0x50000099u);
 	TestTrue(TEXT("another player's house shows the payment"), Window.Domain->IsPayingForAnother() && State &&
 		!State->IsVisible() && Pay && Pay->GetLabel().ToString() == TEXT("Pay"));
-	TestTrue(TEXT("and whose it is"), Header && Header->GetText().ToString() == TEXT("Cottage owned by another player"));
-	Window.UseMarker(0x50000099u, 1u, 1u, 0, TEXT("Aerlinthe"));
+	TestTrue(TEXT("and whose it is"), Header &&
+		Header->GetText().ToString().Equals(TEXT("Cottage Owned by Another Player"), ESearchCase::CaseSensitive));
+	Window.UseMarker(0x50000099u, 1u, 1u, 0, TEXT("Aerlinthe the bold"));
 	TestTrue(TEXT("by name when the game gives one (#2086)"), Header &&
-		Header->GetText().ToString() == TEXT("Cottage owned by Aerlinthe"));
+		Header->GetText().ToString().Equals(TEXT("Cottage Owned by Aerlinthe the bold"), ESearchCase::CaseSensitive));
 	TestTrue(TEXT("it stages the player's pyreals"), Window.Stage(PyrealsIid) && Pay->GetIsEnabled());
 	FString Reason;
 	TestFalse(TEXT("unasked, the domain sends nothing"), Window.Domain->CanSubmitStaged(false, Reason));

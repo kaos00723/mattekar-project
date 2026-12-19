@@ -20,6 +20,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/Widget.h"
+#include "Kit/AcUiKitHeading.h"
 #include "Kit/AcUiKitTypes.h"
 
 namespace AcCharacterSheetPrivate
@@ -250,6 +251,17 @@ namespace AcCharacterSheetPrivate
 	/** A small heading over the lines under it, in Title Case. */
 	inline void AddHeading(UWidgetTree& Tree, UVerticalBox& Content, const FText& Heading, float TopPadding = 14.0f)
 	{
+		if (AcUiKitHeading::IsSkinned())
+		{
+			// #8689: ACUI's group heading is its marker, title and line.
+			UTextBlock* Title = nullptr;
+			UHorizontalBox* Row = AcUiKitHeading::Make(Tree, NAME_None, Heading, Title);
+			if (UVerticalBoxSlot* RowSlot = Content.AddChildToVerticalBox(Row))
+			{
+				RowSlot->SetPadding(FMargin(AcUiKitHeading::GInset, TopPadding, AcUiKitHeading::GInset, 4.0f));
+			}
+			return;
+		}
 		UTextBlock* Header = MakeCharacterText(&Tree, NAME_None, Heading, 12, AcTextStyle::Accent());
 		if (UVerticalBoxSlot* HeaderSlot = Content.AddChildToVerticalBox(Header))
 		{

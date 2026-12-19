@@ -1296,9 +1296,10 @@ bool FAcUiSkinTitleBarLineContinuityTest::RunTest(const FString& Parameters)
 	{
 		return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
 	};
-	const FSlateShaderResourceProxy* TitleProxy = ProxyOf(TitleBar->Brush);
-	const FSlateShaderResourceProxy* FrameProxy = ProxyOf(FrameThin->Brush);
-	const FSlateShaderResourceProxy* TabLineProxy = ProxyOf(TabLine->Brush);
+	// Painted at layout scale 1: each piece's set for 1 pixel a unit.
+	const FSlateShaderResourceProxy* TitleProxy = ProxyOf(*TitleBar->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* FrameProxy = ProxyOf(*FrameThin->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* TabLineProxy = ProxyOf(*TabLine->PickSet(1.0f).Brush);
 
 	UAcUiWindowFrame* Frame = NewObject<UAcUiWindowFrame>(GetTransientPackage(),
 		MakeUniqueObjectName(GetTransientPackage(), UAcUiWindowFrame::StaticClass(), TEXT("SkinTitleBarFrame")));

@@ -231,6 +231,13 @@ private:
 	void RestorePageScroll();
 	/** Keyboard focus to the rail button of the active category. */
 	void FocusActiveCategoryButton();
+	/** The rail button of the active category (Interface's for an unknown one); null before the layout is built. */
+	UAcUiButton* GetActiveCategoryButton() const;
+	/**
+	 * #8689: under a skin with window art (ACUI) the active category's rail button shows red and held down, so the open page
+	 * reads as selected (gvbz standards/05_controls.md "Tabs"). Mattekar and Classic keep every rail button at rest.
+	 */
+	void ApplyCategorySelection();
 	/**
 	 * Build Category's page's widgets into a new rows box, out of the tree and collapsed, and keep it (ShowSettingsPage
 	 * puts it in the tree). The shown page's rows pointer, focus lists and title are left as they were.

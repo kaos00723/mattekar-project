@@ -39,6 +39,16 @@ namespace AcUiSkin
 		TileY,
 	};
 
+	/** A piece's texels in one of its skin's other texture sets (FSkinSpec::Sets). */
+	struct FPieceSetSpec
+	{
+		/** Index into FSkinSpec::Sets. */
+		int32 SetIndex = INDEX_NONE;
+		FVector2D SizeTexels{FVector2D::ZeroVector};
+		/** A nine-slice's fixed margins, in texels of that set's texture (pad included). */
+		FMargin MarginTexels{0.0f};
+	};
+
 	/** One piece as its skin file describes it. */
 	struct FPieceSpec
 	{
@@ -54,6 +64,15 @@ namespace AcUiSkin
 		FMargin MarginTexels{0.0f};
 		/** Layout units its art overhangs its box by on every side. */
 		float Pad = 0.0f;
+		/** The same piece in the skin's other sets; its display size and pad stay the layout at every one. */
+		TArray<FPieceSetSpec> Sets;
+	};
+
+	/** One of a skin's texture sets besides its base one: the same pieces at another density, in their own folder. */
+	struct FSetSpec
+	{
+		double TexelsPerUnit = 1.0;
+		FString AssetRoot;
 	};
 
 	/** A skin file, parsed. */
@@ -67,6 +86,8 @@ namespace AcUiSkin
 		double TexelsPerUnit = 1.0;
 		/** Textures were imported with sRGB-premultiplied RGB, so Draw uses PreMultipliedAlpha blending. */
 		bool bPremultipliedAlpha = false;
+		/** Its other texture sets (ACUI's 80 to 140 beside the base 160): Draw picks one by screen scale. */
+		TArray<FSetSpec> Sets;
 		TArray<FPieceSpec> Pieces;
 	};
 
@@ -80,6 +101,20 @@ namespace AcUiSkin
 	 */
 	const FPieceSpec* Resolve(const FSkinSpec& Skin, FName Family, FName State);
 
+	/** A piece's picture at one density: its brush (at the piece's display size) and that density. */
+	struct FPieceSet
+	{
+		FSlateBrush Brush;
+		float TexelsPerUnit = 1.0f;
+	};
+
+	/** The picture a draw uses: one of a piece's sets (the brush lives in the piece). */
+	struct FPickedSet
+	{
+		const FSlateBrush* Brush = nullptr;
+		float TexelsPerUnit = 1.0f;
+	};
+
 	/** A resolved piece: a brush at its display size (pad included) and the room its art overhangs its box by. */
 	struct FPiece
 	{
@@ -92,8 +127,18 @@ namespace AcUiSkin
 		float Pad = 0.0f;
 		float TexelsPerUnit = 1.0f;
 		bool bPremultipliedAlpha = false;
+		/**
+		 * The same picture at the skin's other densities, the same display size and pad: Brush and TexelsPerUnit above
+		 * are the base set's, which layout reads.
+		 */
+		TArray<FPieceSet, TInlineAllocator<4>> Sets;
 		/** Its layout box at its own size: the display size less the pad on every side. */
 		FVector2D GetBoxSize() const;
+		/**
+		 * The picture to draw at PixelsPerUnit screen pixels a layout unit: of the base set and Sets, the least dense at
+		 * or above it, so it is only ever scaled down a little, else the densest. The base set when it has no others.
+		 */
+		FPickedSet PickSet(float PixelsPerUnit) const;
 	};
 
 	/** The brush a spec draws as in Skin: the margins as fractions of its display size at the skin's texel density. */
@@ -115,8 +160,15 @@ namespace AcUiSkin
 	const FSkinSpec* FindSkin(FName Skin);
 
 	/**
+	 * Screen pixels a layout unit of Piece's texels cover when drawn over a box of Size in Geometry: the geometry's
+	 * scale (UI scale and DPI), times the stretch of a whole picture drawn larger than its own box (one sized by text).
+	 */
+	float GetPixelsPerUnit(const FPiece& Piece, const FGeometry& Geometry, const FVector2f& Size);
+
+	/**
 	 * Draw Piece over the box at Position (local to Geometry) of Size, grown by its pad on every side, so a glow
-	 * overhangs the box without moving it. A nine-slice's edges and a tile's repeat draw at the skin's density.
+	 * overhangs the box without moving it. The picture comes from the set matching the screen scale (PickSet,
+	 * GetPixelsPerUnit); a nine-slice's edges and a tile's repeat keep their layout size at every set.
 	 */
 	void Draw(const FPiece& Piece, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FGeometry& Geometry,
 		const FVector2f& Position, const FVector2f& Size, ESlateDrawEffect Effect, const FLinearColor& Tint);

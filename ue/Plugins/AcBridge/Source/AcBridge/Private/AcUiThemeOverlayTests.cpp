@@ -262,24 +262,29 @@ bool FAcUiThemeOverlayLegibilityTest::RunTest(const FString& Parameters)
 	using namespace AcUiThemeOverlayTests;
 	UAcUiThemeOverlay* Overlay = MakeOverlay(TEXT("DarkText"));
 	SetColor(*Overlay, TEXT("color.textMuted"), TEXT("#2a2017"), TEXT(""));
-	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on color.panel"), ELogVerbosity::Warning,
+	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on color.panel is"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
 	// The same dark mark is lost on a toggled button's plate and hover card cells too.
 	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on color.accentPlate"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
 	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on hoverCard.cellFill"), ELogVerbosity::Warning,
 		EAutomationExpectedMessageFlags::Contains, 1, false);
+	// #8689: and on the inset an ACUI window's own page stands on.
+	AddExpectedMessage(TEXT("Theme: legibility: color.textMuted (normal) on color.panelInset"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1, false);
 	const TSharedRef<const FAcUiResolvedTheme> Theme = Merge({Overlay});
 	TestEqual(TEXT("the unreadable value still applies"), Theme->Get(TEXT("color.textMuted"), false), Hex(TEXT("2a2017")));
 	TestEqual(TEXT("it is not a rejection"), Theme->Rejected.Num(), 0);
 	const FString OverlayTag = FString::Printf(TEXT("[%s]"), *Overlay->GetPathName());
-	TestTrue(TEXT("it is a warning naming the overlay, one per ground it is lost on"), Theme->Warnings.Num() == 3 &&
+	TestTrue(TEXT("it is a warning naming the overlay, one per ground it is lost on"), Theme->Warnings.Num() == 4 &&
 		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
-			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on color.panel")); }) &&
+			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on color.panel is")); }) &&
 		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
 			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on color.accentPlate")); }) &&
 		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
 			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on hoverCard.cellFill")); }) &&
+		Theme->Warnings.ContainsByPredicate([](const FString& Entry)
+			{ return Entry.StartsWith(TEXT("color.textMuted (normal) on color.panelInset")); }) &&
 		!Theme->Warnings.ContainsByPredicate([&OverlayTag](const FString& Entry) { return !Entry.EndsWith(OverlayTag); }));
 	TestEqual(TEXT("a theme with no overlay is not checked"), Merge({})->Warnings.Num(), 0);
 

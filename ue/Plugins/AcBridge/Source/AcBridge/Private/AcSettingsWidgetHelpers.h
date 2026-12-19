@@ -31,9 +31,12 @@ namespace AcSettingsWidgetPrivate
 	void RefreshHeadingTexts();
 	/**
 	 * A plain section heading over a group of a page's rows (#2534), in Graphics' ADVANCED QUALITY style: the
-	 * heading face, never collapsible. The first child of a page sits at its top; any other has room above it.
+	 * heading face, never collapsible. The first child of a page sits at its top; any other has room above it. It sits
+	 * in a row named Name + "Row", which ACUI dresses with its heading marker and line (AcUiKitHeading::Dress).
 	 */
 	UTextBlock* AddSectionHeading(UWidgetTree* Tree, UVerticalBox* Box, FName Name, const FText& Title);
+	/** Heading (a heading-face text block) into Box at Padding, in a dressed row as AddSectionHeading's. */
+	void AddHeadingRow(UWidgetTree* Tree, UVerticalBox* Box, UTextBlock* Heading, const FMargin& Padding);
 	void SetSettingsAccessibleText(UWidget* Widget, const FText& Text);
 	FText CategoryDisplayName(FName CategoryId);
 	FText OnOffText(bool bValue);

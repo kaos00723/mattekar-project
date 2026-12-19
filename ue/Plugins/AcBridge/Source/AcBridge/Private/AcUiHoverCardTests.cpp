@@ -8,6 +8,7 @@
 #include "AcMagicDomain.h"
 #include "AcMagicModel.h"
 #include "AcMagicWidget.h"
+#include "AcPaperDollPortrait.h"
 #include "AcSpellIconArt.h"
 #include "AcTooltipWidget.h"
 #include "AcUiInventoryModel.h"
@@ -490,13 +491,16 @@ bool FAcUiHoverCardMultiDamageWeaponTest::RunTest(const FString& Parameters)
 			[](const FAcUiHoverCardRow& Row) { return Row.Label.ToString() == TEXT("Damage"); });
 		if (TestNotNull(TEXT("a Damage row"), DamageRow))
 		{
-			TestEqual(TEXT("the Damage figure is the range alone"), DamageRow->Value.ToString(), TEXT("20.9-38"));
+			TestEqual(TEXT("the Damage figure is the range alone"), DamageRow->Value.ToString(), TEXT("20.9 - 38"));
+			TestEqual(TEXT("the damage types are the line under it"), DamageRow->SubValue.ToString(),
+				TEXT("Slashing/Piercing/Fire"));
 		}
-		TestTrue(TEXT("the damage types follow the kind in the subtitle"),
-			Card.Subtitle.ToString().Contains(TEXT("Slashing, piercing and fire")));
-		TestTrue(TEXT("the material is in the subtitle"), Card.Subtitle.ToString().Contains(TEXT("Sapphire")));
-		TestTrue(TEXT("the workmanship is in the subtitle"),
-			Card.Subtitle.ToString().Contains(TEXT("Nearly flawless (6)")));
+		const FString Plain = AcUiHoverCard::ToText(Card).ToString();
+		TestTrue(TEXT("the card's text names the damage types with the range"),
+			Plain.Contains(TEXT("Damage: 20.9 - 38, Slashing/Piercing/Fire")));
+		TestTrue(TEXT("the card's text reads plain spaces"), Plain.Contains(TEXT("Nearly flawless (6)")));
+		TestEqual(TEXT("kind, material and workmanship, dot-separated"), Card.Subtitle.ToString(),
+			FString(TEXT("Weapon  \u00B7  Sapphire  \u00B7  Nearly\u00A0flawless\u00A0(6)")));
 
 		// Nothing on the card is wider than the card: a long text wraps instead of being cut with "...".
 		TArray<TSharedPtr<FSlateBrush>> Brushes;
@@ -507,14 +511,77 @@ bool FAcUiHoverCardMultiDamageWeaponTest::RunTest(const FString& Parameters)
 		TArray<TSharedRef<STextBlock>> Blocks;
 		CollectTextBlocks(*Widget, Blocks);
 		bool bSawSubtitle = false;
+		bool bSawTypes = false;
 		for (const TSharedRef<STextBlock>& Block : Blocks)
 		{
 			const FString Text = Block->GetText().ToString();
-			bSawSubtitle |= Text == Card.Subtitle.ToString();
+			bSawSubtitle |= Text.Replace(TEXT("\n"), TEXT("  \u00B7  ")) == Card.Subtitle.ToString();
+			bSawTypes |= Text == TEXT("Slashing/Piercing/Fire");
 			TestTrue(FString::Printf(TEXT("at %.1f, '%s' (%.0f wide) fits in %.0f"), Scale, *Text,
 				Block->GetDesiredSize().X, InnerWidth), Block->GetDesiredSize().X <= InnerWidth + 0.5f);
 		}
 		TestTrue(TEXT("the subtitle is shown whole"), bSawSubtitle);
+		TestTrue(TEXT("the damage types are drawn under the figure"), bSawTypes);
+
+		// However narrow the card, the subtitle breaks between pieces and drops the dot there.
+		const FSlateFontInfo SubtitleFont = FCoreStyle::GetDefaultFontStyle("Regular", FMath::RoundToInt32(14 * Scale));
+		for (const float Width : {60.0f, 120.0f, 180.0f, 240.0f, 400.0f})
+		{
+			const FString Broken = AcUiHoverCard::BreakAtSeparators(Card.Subtitle, Width * Scale, SubtitleFont).ToString();
+			TArray<FString> Lines;
+			Broken.ParseIntoArray(Lines, TEXT("\n"), false);
+			for (const FString& Line : Lines)
+			{
+				const FString Trimmed = Line.TrimStartAndEnd();
+				TestFalse(FString::Printf(TEXT("at %.0f, '%s' starts or ends with a dot"), Width, *Line),
+					Trimmed.StartsWith(TEXT("\u00B7")) || Trimmed.EndsWith(TEXT("\u00B7")));
+			}
+			TestEqual(FString::Printf(TEXT("at %.0f, every piece is kept"), Width),
+				FString::Join(Lines, TEXT("  \u00B7  ")), Card.Subtitle.ToString());
+			if (Width <= 60.0f)
+			{
+				TestTrue(TEXT("a narrow card breaks the line"), Lines.Num() > 1);
+			}
+			if (Width >= 400.0f)
+			{
+				TestEqual(TEXT("a wide card keeps one line"), Lines.Num(), 1);
+			}
+		}
+	}
+
+	// Armor says only what it covers; salvage gives its kind and average workmanship.
+	FAcUiInventoryItem Coat;
+	Coat.Iid = 0x80001102;
+	Coat.Name = TEXT("Sapphire Coat");
+	Coat.ItemType = 0x00000002;
+	FAcUiInventoryDetail CoatDetail = Detail;
+	CoatDetail.AppraisalPresentMask = AcAppraisalField::Workmanship;
+	CoatDetail.Extras.Lines.ValidLocations = AcPaperDollPortrait::ChestRegion | AcPaperDollPortrait::UpperArmsRegion;
+	CoatDetail.Extras.Lines.ClothingPriority = 0x0408u | 0x1020u;
+	AcItemExamineLines::FContext CoatContext{Coat, &CoatDetail, nullptr, nullptr, nullptr, nullptr, false};
+	const FAcUiRichTooltipContent CoatRich = AcHoverCardBuilder::BuildItemCard(
+		CoatContext, FAcUiItemArt(), FAcUiRichTooltipContent(), AcHoverCardBuilder::FItemStatus(), NoIcon);
+	if (TestTrue(TEXT("the coat card is built"), CoatRich.HoverCard.IsValid()))
+	{
+		TestEqual(TEXT("armor's line is its coverage alone"), CoatRich.HoverCard->Subtitle.ToString(),
+			FString(TEXT("Covers Chest, Upper\u00A0Arms")));
+	}
+
+	FAcUiInventoryItem Bag;
+	Bag.Iid = 0x80001103;
+	Bag.Name = TEXT("Salvage (85)");
+	FAcUiInventoryDetail BagDetail = Detail;
+	BagDetail.AppraisalPresentMask = AcAppraisalField::Workmanship;
+	BagDetail.Workmanship = 21;
+	BagDetail.Extras.Lines.Present = AC_ITEM_LINES_SALVAGED;
+	BagDetail.Extras.Lines.SalvagedCount = 4;
+	AcItemExamineLines::FContext BagContext{Bag, &BagDetail, nullptr, nullptr, nullptr, nullptr, false};
+	const FAcUiRichTooltipContent BagRich = AcHoverCardBuilder::BuildItemCard(
+		BagContext, FAcUiItemArt(), FAcUiRichTooltipContent(), AcHoverCardBuilder::FItemStatus(), NoIcon);
+	if (TestTrue(TEXT("the salvage card is built"), BagRich.HoverCard.IsValid()))
+	{
+		TestEqual(TEXT("salvage's line is its kind and average workmanship"), BagRich.HoverCard->Subtitle.ToString(),
+			FString(TEXT("Salvage  \u00B7  Magnificent\u00A0(5.25)")));
 	}
 	return true;
 }

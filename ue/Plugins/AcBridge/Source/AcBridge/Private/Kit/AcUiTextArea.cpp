@@ -39,7 +39,7 @@ bool UAcUiTextArea::IsScrollBarSkinFitted() const
 
 bool UAcUiTextArea::IsSkinDrawn() const
 {
-	return Surface != EAcUiSurface::Vellum && AcUiKitSkin::HasFamily(TEXT("input"));
+	return AcUiKitStyle::ResolveSurface(Surface) != EAcUiSurface::Vellum && AcUiKitSkin::HasFamily(TEXT("input"));
 }
 
 int32 UAcUiTextArea::PaintSkinWell(const SMultiLineEditableTextBox& Box, FSlateWindowElementList& OutDrawElements,
@@ -91,7 +91,7 @@ TSharedRef<SWidget> UAcUiTextArea::RebuildWidget()
 			]);
 	}
 	const EAcUiScrollLook Look = bUseChainScrollBar ? EAcUiScrollLook::Chain : EAcUiScrollLook::Standard;
-	SyncScrollBars(Surface == EAcUiSurface::Panel && AcUiSkinScrollBar::HasPieces(Look));
+	SyncScrollBars(AcUiKitStyle::ResolveSurface(Surface) == EAcUiSurface::Panel && AcUiSkinScrollBar::HasPieces(Look));
 	if (!IsTemplate() && !IsDesignTime() && !PresentationRefreshHandle.IsValid())
 	{
 		// Text Scale, High Contrast and a theme reload repaint the area (AcTextStyle).
@@ -195,7 +195,8 @@ void UAcUiTextArea::ApplyTheme()
 		WidgetStyle.SetBackgroundImageReadOnly(None);
 	}
 	const EAcUiScrollLook Look = bUseChainScrollBar ? EAcUiScrollLook::Chain : EAcUiScrollLook::Standard;
-	const bool bSkinScroll = Surface == EAcUiSurface::Panel && AcUiSkinScrollBar::HasPieces(Look);
+	const bool bSkinScroll = AcUiKitStyle::ResolveSurface(Surface) == EAcUiSurface::Panel &&
+		AcUiSkinScrollBar::HasPieces(Look);
 	WidgetStyle.SetScrollBarStyle(bSkinScroll ? AcUiKitStyle::MakeSkinScrollBarNoDrawStyle()
 		: AcUiKitStyle::MakeScrollBarStyle(bHighContrast, Surface));
 	if (MyEditableTextBlock.IsValid())

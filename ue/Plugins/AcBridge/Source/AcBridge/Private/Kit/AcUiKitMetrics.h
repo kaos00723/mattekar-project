@@ -83,9 +83,10 @@ namespace AcUiKitMetrics
 	inline constexpr float TabSpacing = 4.0f;
 	inline constexpr float TabCompactSpacing = 2.0f;
 	/**
-	 * #8689: a skinned page tab's compressed horizontal padding (clear of the frame's side bevel) and
-	 * symmetric vertical padding (centres labels and keeps descenders clear of tab_line across text scales).
+	 * #8689: Skinned page tabs try 16 per side, then TabPaddingX, then the minimum clear of the bevel.
+	 * Symmetric vertical padding centres labels and keeps descenders clear of tab_line across text scales.
 	 */
+	inline constexpr float SkinTabPaddingX = 16.0f;
 	inline constexpr float SkinTabCompactPaddingX = 5.0f;
 	inline constexpr float SkinTabPaddingY = 7.0f;
 

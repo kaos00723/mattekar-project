@@ -453,7 +453,7 @@ UWidget* UAcMapWindow::BuildSettingsMenuItems()
 	UWidgetTree& Tree = *WidgetTree;
 	UVerticalBox* Items = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MapSettingsItems"));
 	MapClickZoom = Tree.ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("MapClickZoom"));
-	MapClickZoom->SetLabel(LOCTEXT("ClickZoomLabel", "Zoom in when I click a location"));
+	MapClickZoom->SetLabel(LOCTEXT("ClickZoomLabel", "Zoom in When I Click a Location"));
 	MapClickZoom->SetIsChecked(true);
 	UAcTooltipWidget::Apply(MapClickZoom, LOCTEXT("ClickZoomTip",
 		"A click on a location or marker centers the map on it and zooms in. Off, the click shows its details and the map stays put."));
@@ -705,10 +705,10 @@ void UAcMapWindow::Refresh()
 		const FText Position = FText::FromString(AcMapCoordinates::Format(
 			BoundModel->GetPlayerCoordinateNorthSouth(), BoundModel->GetPlayerCoordinateEastWest()));
 		Coordinates = BoundModel->IsPlayerPositionApproximate()
-			? FText::Format(LOCTEXT("PositionApproximate", "Your position: {0} (approximate)"), Position)
+			? FText::Format(LOCTEXT("PositionApproximate", "Your Position: {0} (approximate)"), Position)
 			: (BoundModel->IsPlayerCoordinateQueryValid()
-				? FText::Format(LOCTEXT("Position", "Your position: {0}"), Position)
-				: FText::Format(LOCTEXT("PositionEstimated", "Your position: {0} (estimated)"), Position));
+				? FText::Format(LOCTEXT("Position", "Your Position: {0}"), Position)
+				: FText::Format(LOCTEXT("PositionEstimated", "Your Position: {0} (estimated)"), Position));
 	}
 	else
 	{

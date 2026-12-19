@@ -5,6 +5,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiSkinFrame.h"
 
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBox.h"
@@ -184,6 +185,8 @@ void UAcUiStateBlock::ApplyTheme()
 	RuleBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
 	if (RuleWidget.IsValid())
 	{
+		// #8689: a skin with window art (ACUI) has no such rule; its empty states are words only.
+		RuleWidget->SetVisibility(AcUiSkinFrame::IsShown() ? EVisibility::Collapsed : EVisibility::Visible);
 		RuleWidget->Invalidate(EInvalidateWidgetReason::Paint);
 	}
 	if (TitleBlock.IsValid())

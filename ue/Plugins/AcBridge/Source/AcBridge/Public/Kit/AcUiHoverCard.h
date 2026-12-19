@@ -23,11 +23,14 @@ struct ACBRIDGE_API FAcUiHoverCardRow
 	bool bLargeValue = false;
 	bool bStandalone = false;
 	TObjectPtr<UTexture2D> Icon = nullptr;
+	/** A muted line right-aligned under the value (a weapon's damage types, "Slashing/Piercing"); empty for none. */
+	FText SubValue;
 
 	bool operator==(const FAcUiHoverCardRow& Other) const
 	{
 		return Tone == Other.Tone && bLargeValue == Other.bLargeValue && bStandalone == Other.bStandalone &&
-			Icon == Other.Icon && Label.EqualTo(Other.Label) && Value.EqualTo(Other.Value);
+			Icon == Other.Icon && Label.EqualTo(Other.Label) && Value.EqualTo(Other.Value) &&
+			SubValue.EqualTo(Other.SubValue);
 	}
 };
 
@@ -259,4 +262,10 @@ namespace AcUiHoverCard
 
 	/** Shorten Text to at most MaxLines wrapped lines at MaxWidth with "..." using Font. */
 	ACBRIDGE_API FText ShortenToLines(const FText& Text, int32 MaxLines, float MaxWidth, const FSlateFontInfo& Font);
+
+	/**
+	 * Lay a dot-separated line ("A  \u00B7  B  \u00B7  C") out at MaxWidth: pieces fill each line, and a line
+	 * breaks only between pieces, where the separator is dropped, so no line starts or ends with a dot.
+	 */
+	ACBRIDGE_API FText BreakAtSeparators(const FText& Text, float MaxWidth, const FSlateFontInfo& Font);
 }

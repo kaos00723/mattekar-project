@@ -709,13 +709,13 @@ void UAcHousingContextWidget::ApplyHeader()
 	const FText TypeName = HouseTypeName(Type);
 	if (HeaderText)
 	{
-		HeaderText->SetText(bBuying ? FText::Format(LOCTEXT("ForSale", "{0} for sale"), TypeName)
+		HeaderText->SetText(bBuying ? FText::Format(LOCTEXT("ForSale", "{0} for Sale"), TypeName)
 			: HousingModel->GetContextOwnerIid() == HousingModel->GetPlayerIid()
-				? FText::Format(LOCTEXT("OwnedByYou", "{0} owned by you"), TypeName)
+				? FText::Format(LOCTEXT("OwnedByYou", "{0} Owned by You"), TypeName)
 				: HousingModel->GetContextOwnerName().IsEmpty()
-					? FText::Format(LOCTEXT("OwnedByOther", "{0} owned by another player"), TypeName)
+					? FText::Format(LOCTEXT("OwnedByOther", "{0} Owned by Another Player"), TypeName)
 					// Retail's slumlord window names the owner (#2086); the name is the game's own.
-					: FText::Format(LOCTEXT("OwnedByNamed", "{0} owned by {1}"), TypeName,
+					: FText::Format(LOCTEXT("OwnedByNamed", "{0} Owned by {1}"), TypeName,
 						FText::FromString(HousingModel->GetContextOwnerName())));
 	}
 	if (RulesText)

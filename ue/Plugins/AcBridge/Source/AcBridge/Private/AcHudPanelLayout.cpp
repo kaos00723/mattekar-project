@@ -1,6 +1,7 @@
 #include "AcHudPanel.h"
 
 #include "AcEditHudDomain.h"
+#include "AcEditHudNameBarPlacement.h"
 #include "AcInventoryHelpers.h"
 #include "AcLayoutProfileStore.h"
 #include "AcTextStyle.h"
@@ -285,7 +286,7 @@ void UAcHudPanel::SyncAuthoredHandleSettings()
 	UOverlaySlot* SettingsSlot = Cast<UOverlaySlot>(HudElementSettingsBox->Slot);
 	if (SettingsSlot && GetFrameCanvasRect(Frame))
 	{
-		// No higher than the canvas's top, as the name bar (over the frame's top edge when there is less room). The
+		// No higher than the canvas's top (over the frame's top edge when there is less room). The
 		// padding is in the frame's own units, which its element scale (ADR 0046 P5-3) enlarges on the canvas.
 		const float Scale = FMath::Max(0.01f, static_cast<float>(AppliedElementScale));
 		const float Above = GAcEditHudNameBarMinHeight + GAcEditHudNameBarGap;
@@ -296,6 +297,8 @@ void UAcHudPanel::SyncAuthoredHandleSettings()
 
 void UAcHudPanel::SyncEditHudNameBar(const FVector2D& CanvasSize)
 {
+	EditHudRowCanvasRect = FBox2D(ForceInit);
+	EditHudGripCanvasRect = FBox2D(ForceInit);
 	USizeBox* HandleBox = Cast<USizeBox>(HudDragHandle.Get());
 	if (!HudDragHandleText || !HandleBox)
 	{
@@ -362,143 +365,83 @@ void UAcHudPanel::SyncEditHudNameBar(const FVector2D& CanvasSize)
 	{
 		HudElementSettingsBox->SetHeightOverride(Height);
 	}
-	// #2584: the resize grip, at least as tall as the bar; a top-right one joins the bar's row above the frame.
+	// #2584: the resize grip, at least as tall as the bar; a top-right one (the bars) joins the name bar's row.
 	const bool bGripShown = HudResizeHandle && HudResizeHandle->GetVisibility() == ESlateVisibility::Visible;
 	const float GripSize = bGripShown ? SyncHudResizeGripSize(Height) : 0.0f;
-	const float GripRow = bGripShown && GetResizeCorner() == EAcHudResizeCorner::TopRight
-		? GripSize + GAcEditHudSettingsGap : 0.0f;
-	// Its side: above the frame and from its left edge. With less room above than the bar's height (an element at the
-	// top edge), it rises only to the canvas's top and covers the frame's top by the rest; from the right edge when it
-	// would run off the canvas on the right (the link status dot). When another HUD element sits immediately above
-	// this one (Menu bar under Item shortcuts) and room below is clear, drop the name bar below the frame instead.
+	const bool bTopGrip = bGripShown && GetResizeCorner() == EAcHudResizeCorner::TopRight;
+	UOverlaySlot* GripSlot = bGripShown ? Cast<UOverlaySlot>(HudResizeHandle->Slot) : nullptr;
+	if (GripSlot && !bTopGrip)
+	{
+		// Chat's grip keeps its place: inside the frame's bottom-right corner.
+		AcSetOverlaySlot(*GripSlot, HAlign_Right, VAlign_Bottom, FMargin(0.0f));
+	}
 	FBox2D Frame(ForceInit);
 	if (!GetFrameCanvasRect(Frame) || CanvasSize.X <= 1.0 || CanvasSize.Y <= 1.0)
 	{
 		return;
 	}
-	const float SettingsWidth = bSettings && HudElementSettingsBox
-		? FMath::Max(Height, static_cast<float>(HudElementSettingsBox->GetDesiredSize().X)) + GAcEditHudSettingsGap : 0.0f;
-	// The frame's rect is on the canvas, scaled; the bar's sizes and padding are in the frame's own units (P5-3 scale).
+	// #8721: the row, left to right: the name bar, the settings button, a top-right grip, in the frame's own units (its
+	// rect is on the canvas, scaled by the element's Size %, ADR 0046 P5-3). It goes where it covers no other element and
+	// no earlier element's row (UAcUiWindowManager::GatherEditHudChromeObstacles): above the frame where there is room,
+	// else beside it, below it, or over its own top edge (AcEditHudNameBarPlacement::Place).
+	const float SettingsButton = bSettings && HudElementSettingsBox
+		? FMath::Max(Height, static_cast<float>(HudElementSettingsBox->GetDesiredSize().X)) : 0.0f;
+	const float NameRowWidth = Width + (SettingsButton > 0.0f ? GAcEditHudSettingsGap + SettingsButton : 0.0f);
+	const float GripLeftInRow = NameRowWidth + GAcEditHudSettingsGap;
+	const float RowWidth = bTopGrip ? GripLeftInRow + GripSize : NameRowWidth;
+	const float RowHeight = bTopGrip ? FMath::Max(Height, GripSize) : Height;
 	const float Scale = FMath::Max(0.01f, static_cast<float>(AppliedElementScale));
-	const double Span = (Width + SettingsWidth + GripRow) * Scale;
-	bool bRight = Frame.Min.X + Span > CanvasSize.X && Frame.Max.X - Span >= 0.0;
-	const double RowSpan = (Width + SettingsWidth) * Scale;
-	const double RowLeft = bRight ? Frame.Max.X - RowSpan : Frame.Min.X;
-	const double RowRight = RowLeft + RowSpan;
-	const float AboveOutside = FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(Frame.Min.Y)) / Scale);
 	const UAcUiWindowManager* WindowManager = PresentingWindowManager.Get();
-	bool bPlaceBelow = false;
-	if (WindowManager && !bGripShown)
+	TArray<FBox2D> Obstacles;
+	if (WindowManager)
 	{
-		const FBox2D AboveRect(
-			FVector2D(RowLeft, Frame.Min.Y - AboveOutside * Scale),
-			FVector2D(RowRight, Frame.Min.Y));
-		if (WindowManager->DoesRectOverlapOtherHudPanel(*this, AboveRect))
+		WindowManager->GatherEditHudChromeObstacles(*this, Obstacles);
+	}
+	const FAcEditHudNameBarPlacement Placement = AcEditHudNameBarPlacement::Place(Frame,
+		FVector2D(RowWidth, RowHeight) * Scale, GAcEditHudNameBarGap * Scale, CanvasSize, Obstacles);
+	const FVector2D RowTopLeft = (Placement.Rect.Min - Frame.Min) / Scale;
+	// The pieces share the row's bottom (the grip may be taller than the bar).
+	const float BarTop = static_cast<float>(RowTopLeft.Y) + RowHeight - Height;
+	float GripLeft = static_cast<float>(RowTopLeft.X) + GripLeftInRow;
+	float GripTop = static_cast<float>(RowTopLeft.Y) + RowHeight - GripSize;
+	FBox2D RowRect = Placement.Rect;
+	if (bTopGrip && Placement.Side == EAcEditHudNameBarSide::Above && !Placement.bFromRight)
+	{
+		// Above a frame wider than the row, the grip sits at the frame's top-right corner, the corner it resizes from
+		// (the experience bar's width grip at its right end), where that is clear too.
+		const float FrameWidth = static_cast<float>(Frame.GetSize().X) / Scale;
+		const float CornerLeft = FrameWidth - GripSize;
+		const FBox2D Corner(Frame.Min + FVector2D(CornerLeft, GripTop) * Scale,
+			Frame.Min + FVector2D(CornerLeft + GripSize, GripTop + GripSize) * Scale);
+		if (CornerLeft > static_cast<float>(RowTopLeft.X) + GripLeftInRow && Corner.Max.X <= CanvasSize.X &&
+			AcEditHudNameBarPlacement::IsClear(Corner, Obstacles))
 		{
-			const double RoomBelow = (CanvasSize.Y - Frame.Max.Y) / Scale;
-			if (RoomBelow >= Height - 4.0f)
-			{
-				const float BelowOffset = FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(RoomBelow)));
-				const FBox2D BelowPrimary(
-					FVector2D(RowLeft, Frame.Max.Y),
-					FVector2D(RowRight, Frame.Max.Y + BelowOffset * Scale));
-				if (!WindowManager->DoesRectOverlapOtherHudPanel(*this, BelowPrimary))
-				{
-					bPlaceBelow = true;
-				}
-				else
-				{
-					// Try the opposite horizontal end below the frame (e.g. Menu bar's right end clears Experience).
-					const bool bAltRight = !bRight;
-					const double AltLeft = bAltRight ? Frame.Max.X - RowSpan : Frame.Min.X;
-					const double AltRight = AltLeft + RowSpan;
-					if (AltLeft >= 0.0 && AltRight <= CanvasSize.X)
-					{
-						const FBox2D BelowAlt(
-							FVector2D(AltLeft, Frame.Max.Y),
-							FVector2D(AltRight, Frame.Max.Y + BelowOffset * Scale));
-						if (!WindowManager->DoesRectOverlapOtherHudPanel(*this, BelowAlt))
-						{
-							bPlaceBelow = true;
-							bRight = bAltRight;
-						}
-					}
-				}
-			}
+			GripLeft = CornerLeft;
+			RowRect.Max.X = RowRect.Min.X + NameRowWidth * Scale;
+			EditHudGripCanvasRect = Corner;
 		}
 	}
-	const EHorizontalAlignment Horizontal = bRight ? HAlign_Right : HAlign_Left;
-	const EVerticalAlignment Vertical = bPlaceBelow ? VAlign_Bottom : VAlign_Top;
-	const float Outside = bPlaceBelow
-		? -FMath::Min(Height + GAcEditHudNameBarGap, FMath::Max(0.0f, static_cast<float>(CanvasSize.Y - Frame.Max.Y)) / Scale)
-		: -AboveOutside;
-	// The far side's negative padding lets the bar run past a frame narrower than it (the link status dot).
-	const float Reach = -(Width + SettingsWidth + GripRow + GAcEditHudNameBarMinHeight);
-	const auto SidePadding = [bRight, bPlaceBelow, Outside, Reach](float Inset)
+	EditHudRowCanvasRect = RowRect;
+	// Each piece at its place in the frame's overlay; the far sides' negative padding keeps it out of the frame's
+	// desired size (and lets it run past a frame narrower than the row, the link status dot).
+	const auto PlacePiece = [](UWidget& Piece, float Left, float Top, float PieceWidth, float PieceHeight)
 	{
-		return FMargin(bRight ? Reach : Inset, bPlaceBelow ? 0.0f : Outside, bRight ? Inset : Reach, bPlaceBelow ? Outside : 0.0f);
+		if (UOverlaySlot* PieceSlot = Cast<UOverlaySlot>(Piece.Slot))
+		{
+			AcSetOverlaySlot(*PieceSlot, HAlign_Left, VAlign_Top,
+				FMargin(Left, Top, -(Left + PieceWidth), -(Top + PieceHeight)));
+		}
 	};
-	// From its edge: the name bar, then the settings button (on the right, the grip, then the button, are at the edge).
-	if (UOverlaySlot* HandleSlot = Cast<UOverlaySlot>(HandleBox->Slot))
+	PlacePiece(*HandleBox, static_cast<float>(RowTopLeft.X), BarTop, Width, Height);
+	if (HudElementSettingsBox)
 	{
-		AcSetOverlaySlot(*HandleSlot, Horizontal, Vertical, SidePadding(bRight ? SettingsWidth + GripRow : 0.0f));
+		PlacePiece(*HudElementSettingsBox, static_cast<float>(RowTopLeft.X) + Width + GAcEditHudSettingsGap, BarTop,
+			FMath::Max(SettingsButton, Height), Height);
 	}
-	if (UOverlaySlot* SettingsSlot = HudElementSettingsBox ? Cast<UOverlaySlot>(HudElementSettingsBox->Slot) : nullptr)
+	if (GripSlot && bTopGrip)
 	{
-		AcSetOverlaySlot(*SettingsSlot, Horizontal, Vertical, SidePadding(bRight ? GripRow : Width + GAcEditHudSettingsGap));
+		PlacePiece(*HudResizeHandle, GripLeft, GripTop, GripSize, GripSize);
 	}
-	if (bGripShown)
-	{
-		PlaceHudResizeGrip(Frame, CanvasSize, GripSize, Width + SettingsWidth,
-			bPlaceBelow ? 0.0f : Outside + Height + GAcEditHudNameBarGap, bRight);
-	}
-}
-
-void UAcHudPanel::PlaceHudResizeGrip(const FBox2D& Frame, const FVector2D& CanvasSize, float GripSize,
-	float NameRowWidth, float NameRowBottom, bool bRight)
-{
-	UOverlaySlot* GripSlot = HudResizeHandle ? Cast<UOverlaySlot>(HudResizeHandle->Slot) : nullptr;
-	if (!GripSlot)
-	{
-		return;
-	}
-	if (GetResizeCorner() != EAcHudResizeCorner::TopRight)
-	{
-		// Chat's grip keeps its place: inside the frame's bottom-right corner.
-		AcSetOverlaySlot(*GripSlot, HAlign_Right, VAlign_Bottom, FMargin(0.0f));
-		return;
-	}
-	// The overlay is the whole frame (the padding around the slot area is inside it), in the frame's own units.
-	const float Scale = FMath::Max(0.01f, static_cast<float>(AppliedElementScale));
-	const float FrameWidth = static_cast<float>(Frame.GetSize().X) / Scale;
-	const float Gap = GAcEditHudSettingsGap;
-	float Left = 0.0f;
-	float Top = 0.0f;
-	const float AboveLeft = bRight ? FrameWidth - GripSize : FMath::Max(FrameWidth - GripSize, NameRowWidth + Gap);
-	const UAcUiWindowManager* WindowManager = PresentingWindowManager.Get();
-	const FBox2D AboveGripRect(
-		FVector2D(Frame.Min.X + AboveLeft * Scale, Frame.Min.Y - (GripSize + GAcEditHudNameBarGap) * Scale),
-		FVector2D(Frame.Min.X + (AboveLeft + GripSize) * Scale, Frame.Min.Y));
-	const bool bRoomAbove = static_cast<float>(Frame.Min.Y) / Scale >= GripSize + GAcEditHudNameBarGap &&
-		(!WindowManager || !WindowManager->DoesRectOverlapOtherHudPanel(*this, AboveGripRect));
-	if (bRoomAbove)
-	{
-		// Above the frame, its bottom on the name bar's: at the frame's right edge, or past the name bar and its settings
-		// button when the frame is narrower than them (on a right-aligned row the grip is at the edge, before them).
-		Top = -(GripSize + GAcEditHudNameBarGap);
-		Left = AboveLeft;
-	}
-	else
-	{
-		// No room above (an element at the canvas's top, or another HUD panel like JumpBar directly above it):
-		// beside the frame, right of it (else left of it), under the name bar's row, so it is never over a slot,
-		// the name bar, or a neighbouring element's text.
-		Top = FMath::Max(0.0f, NameRowBottom);
-		const bool bRoomRight = Frame.Max.X + (Gap + GripSize) * Scale <= CanvasSize.X;
-		Left = bRoomRight ? FrameWidth + Gap : -(GripSize + Gap);
-	}
-	// The far sides' negative padding keeps the grip out of the frame's desired size (it must never hold a resize).
-	AcSetOverlaySlot(*GripSlot, HAlign_Left, VAlign_Top, FMargin(Left, Top, -(Left + GripSize), -(Top + GripSize)));
 }
 
 void UAcHudPanel::SetHudDragHandle(UWidget* InDragHandle)
@@ -1092,6 +1035,23 @@ void UAcHudPanel::RestoreDefaultLayout()
 	bDockPlaced = false;
 	PlacementOrigin = EAcHudPlacementOrigin::Authored;
 	RequestLayoutSettle();
+}
+
+bool UAcHudPanel::AbsoluteToFrameCanvas(const FBox2D& AbsoluteRect, FBox2D& OutCanvasRect) const
+{
+	OutCanvasRect = FBox2D(ForceInit);
+	if (HudLayoutRoot == nullptr || HudLayoutRoot->GetParent() == nullptr || !AbsoluteRect.bIsValid)
+	{
+		return false;
+	}
+	const FGeometry& ParentGeometry = HudLayoutRoot->GetParent()->GetCachedGeometry();
+	if (ParentGeometry.GetLocalSize().X <= 1.0f)
+	{
+		return false;
+	}
+	OutCanvasRect = FBox2D(FVector2D(ParentGeometry.AbsoluteToLocal(FVector2f(AbsoluteRect.Min))),
+		FVector2D(ParentGeometry.AbsoluteToLocal(FVector2f(AbsoluteRect.Max))));
+	return true;
 }
 
 bool UAcHudPanel::GetFrameCanvasRect(FBox2D& OutRect) const

@@ -15,11 +15,15 @@
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "HAL/IConsoleManager.h"
+#include "Input/HittestGrid.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/Geometry.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Rendering/DrawElements.h"
+#include "Types/PaintArgs.h"
 #include "UObject/Package.h"
+#include "Widgets/SVirtualWindow.h"
 
 // #8779: a table's head row stands over its rows outside a list_box frame (as a vertical box of the two) and sits
 // inside the frame under ACUI's kit, at its top, with the rows starting under it and the frame running its full height.
@@ -45,15 +49,15 @@ namespace AcUiHeadedListTests
 		}
 	}
 
-	static TMap<const SWidget*, FSlateRect> LayOut(const TSharedRef<SWidget>& Root)
+	static TMap<const SWidget*, FSlateRect> LayOut(const TSharedRef<SWidget>& Root, float Scale = 1.0f)
 	{
 		// Two passes: the scroll box's head room reads the head row's desired height from the pass before.
 		TMap<const SWidget*, FSlateRect> Rects;
 		for (int32 Pass = 0; Pass < 2; ++Pass)
 		{
-			Root->SlatePrepass(1.0f);
+			Root->SlatePrepass(Scale);
 			Rects.Reset();
-			const FGeometry Geometry = FGeometry::MakeRoot(Size, FSlateLayoutTransform());
+			const FGeometry Geometry = FGeometry::MakeRoot(Size, FSlateLayoutTransform(Scale));
 			Arrange(Root, Geometry, Geometry, Rects);
 		}
 		return Rects;
@@ -81,6 +85,34 @@ namespace AcUiHeadedListTests
 			}
 		}
 		return nullptr;
+	}
+
+	// Below 1:1 the layout still reserves one unit, but the painted rule must cover a whole pixel.
+	static void CheckFractionalRule(FAutomationTestBase& Test, const TSharedRef<SWidget>& Header)
+	{
+		constexpr float Scale = 0.6f;
+		const TMap<const SWidget*, FSlateRect> Rects = LayOut(Header, Scale);
+		const SWidget* Rule = FindOfType(Header, TEXT("SAcUiHeaderRule"));
+		if (!Test.TestNotNull(TEXT("the unframed header has a rule"), Rule))
+		{
+			return;
+		}
+		const FVector2D RuleSize = Rects.FindRef(Rule).GetSize();
+		Near(Test, TEXT("the rule keeps one unit in the layout"), RuleSize.Y, 1.0);
+		Near(Test, TEXT("the unframed rule spans the header"), RuleSize.X, Size.X);
+		const TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow).Size(Size);
+		FHittestGrid Grid;
+		const FPaintArgs Args(nullptr, Grid, FVector2D::ZeroVector, 0.0, 0.0f);
+		FSlateWindowElementList Elements(Window);
+		Rule->Paint(Args, FGeometry::MakeRoot(RuleSize, FSlateLayoutTransform(Scale)), FSlateRect(0, 0, 400, 300),
+			Elements, 0, FWidgetStyle(), true);
+		const auto& Boxes = Elements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>();
+		if (Test.TestEqual(TEXT("the rule paints a solid box"), Boxes.Num(), 1))
+		{
+			const FSlateBoxElement& Box = Boxes[0];
+			Near(Test, TEXT("the rule paints one screen pixel"),
+				Box.GetRenderTransform().TransformVector(Box.GetLocalSize()).Y, 1.0);
+		}
 	}
 }
 
@@ -190,7 +222,7 @@ bool FAcUiHeadedListLayoutTest::RunTest(const FString& Parameters)
 		Near(*this, FString::Printf(TEXT("ACUI %s: the state block lies under the head row"), When),
 			Rects.FindRef(StateSlate).Top, HeaderRect.Bottom + StatePadding.Top);
 		// gvbz 05_controls: the head rule runs from the box's rim to the bar (or the far rim with no bar).
-		const SWidget* RuleSlate = FindOfType(Header->GetCachedWidget().ToSharedRef(), TEXT("SImage"));
+		const SWidget* RuleSlate = FindOfType(Header->GetCachedWidget().ToSharedRef(), TEXT("SAcUiHeaderRule"));
 		if (TestNotNull(FString::Printf(TEXT("ACUI %s: the head row has a rule"), When), RuleSlate))
 		{
 			const FSlateRect RuleRect = Rects.FindRef(RuleSlate);
@@ -217,6 +249,15 @@ bool FAcUiHeadedListLayoutTest::RunTest(const FString& Parameters)
 		Near(*this, TEXT("leaving ACUI: the rows start Gap under the head row"), RowsRect.Top,
 			Rects.FindRef(HeaderSlate).Bottom + Gap);
 		Near(*this, TEXT("leaving ACUI: the rows start at their box's top"), Rects.FindRef(PanelSlate).Top, RowsRect.Top);
+	}
+	if (FApp::CanEverRender())
+	{
+		AcUiPresentation::SetUiStyleOverride(EAcUiStyle::Acui);
+		AcUiTheme::Reload();
+		UAcUiListRow* Unframed = UAcUiListRow::MakeHeader(*Tree, TEXT("UnframedHeader"), Columns,
+			{FText::FromString(TEXT("Requirement"))});
+		CheckFractionalRule(*this, Unframed->TakeWidget());
+		Unframed->ReleaseSlateResources(true);
 	}
 	return true;
 }

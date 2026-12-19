@@ -73,6 +73,7 @@ protected:
 private:
 	friend class FAcLobbyScreenLayoutTest;
 	friend class FAcLobbyScreenBrowseOrderTest;
+	friend class FAcLobbyScreenRulesTest;
 	friend class FAcUiKitSkinRemainingScrollBoxesTest;
 
 	void BuildLayout();
@@ -83,6 +84,13 @@ private:
 	void PaintCodexSurfaces();
 	/** Fit or restore every lobby scroll bar's skin painter (returns true when skinning changed). */
 	bool ApplyScrollBarTheme();
+	/** A lobby rule (the title's, Play's footer, the page footer): the theme's accent band, or a skin's hairline. */
+	UBorder* MakeLobbyRule(FName Name);
+	/**
+	 * #8689: under a skin with the hairline piece (ACUI) each lobby rule is that piece at its own height, with no
+	 * room around it; the other themes keep the 1-unit accent band and its border's room.
+	 */
+	void ApplyRuleTheme();
 	/** Step BrowseHeader in by BrowseList's scroll bar room so its columns stand over the rows'. */
 	void AlignBrowseHeader();
 	/** The dimmed map of Dereth behind the frame, when the pre-world art is installed. */
@@ -274,6 +282,7 @@ private:
 	FString EditServerId;
 	FString EditAccountId;
 	UPROPERTY(Transient) TArray<TObjectPtr<UScrollBox>> LobbyScrolls;
+	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> LobbyRules;
 	FString ShownStatus;
 	bool bFocusPending = true;
 	bool bScrollBarsSkinned = false;

@@ -925,8 +925,8 @@ bool FAcUiKitSkinScrollBarCapsTest::RunTest(const FString& Parameters)
 			{
 				return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
 			};
-			const FSlateShaderResourceProxy* TrackProxy = ProxyOf(TrackPiece->Brush);
-			const FSlateShaderResourceProxy* ThumbProxy = ProxyOf(ThumbPiece->Brush);
+			const FSlateShaderResourceProxy* TrackProxy = ProxyOf(*TrackPiece->PickSet(1.0f).Brush);
+			const FSlateShaderResourceProxy* ThumbProxy = ProxyOf(*ThumbPiece->PickSet(1.0f).Brush);
 			const int32 Axis = bHorizontal ? 0 : 1;
 			const int32 CrossAxis = bHorizontal ? 1 : 0;
 			const float CapLen = static_cast<float>(StartCapPiece->GetBoxSize()[Axis]);
@@ -950,9 +950,9 @@ bool FAcUiKitSkinScrollBarCapsTest::RunTest(const FString& Parameters)
 				else if (Box.GetResourceProxy() == ThumbProxy)
 				{
 					bSawThumb = true;
-					// Leading pad in set 160 is 22 texels (= 13.75 units) and total drawn cross size is 67 texels
-					// (= 41.875 units), so the 22-texel handle sits at [0, Thickness] with zero shift.
-					const float Density = ThumbPiece->TexelsPerUnit > 0.0f ? ThumbPiece->TexelsPerUnit : 1.0f;
+					// Drawn from the set for this scale: the handle sits at [0, Thickness] whatever that set's rounding
+					// of the pad (set 160: 22 leading of 45 pad texels; set 100: 14 of 28).
+					const float Density = ThumbPiece->PickSet(1.0f).TexelsPerUnit;
 					const float TotalPadTexels = FMath::RoundToFloat(2.0f * ThumbPiece->Pad * Density);
 					const float LeadingUnits = FMath::FloorToFloat(TotalPadTexels * 0.5f) / Density;
 					const float TrailingUnits = (TotalPadTexels - FMath::FloorToFloat(TotalPadTexels * 0.5f)) / Density;
@@ -1202,8 +1202,8 @@ bool FAcUiKitSkinListBoxFrameTest::RunTest(const FString& Parameters)
 		{
 			return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
 		};
-		const FSlateShaderResourceProxy* ListBoxProxy = ListBoxPiece ? ProxyOf(ListBoxPiece->Brush) : nullptr;
-		const FSlateShaderResourceProxy* RowProxy = SelectedRowPiece ? ProxyOf(SelectedRowPiece->Brush) : nullptr;
+		const FSlateShaderResourceProxy* ListBoxProxy = ListBoxPiece ? ProxyOf(*ListBoxPiece->PickSet(1.0f).Brush) : nullptr;
+		const FSlateShaderResourceProxy* RowProxy = SelectedRowPiece ? ProxyOf(*SelectedRowPiece->PickSet(1.0f).Brush) : nullptr;
 		int32 MaxListBoxLayer = INDEX_NONE;
 		int32 MinRowLayer = MAX_int32;
 		for (const FSlateBoxElement& Box : Elements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())
@@ -1434,8 +1434,8 @@ bool FAcUiSkinTabGeometryAndDescendersTest::RunTest(const FString& Parameters)
 	{
 		return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
 	};
-	const FSlateShaderResourceProxy* LineProxy = ProxyOf(TabLine->Brush);
-	const FSlateShaderResourceProxy* SelectedProxy = SelectedFrame ? ProxyOf(SelectedFrame->Brush) : nullptr;
+	const FSlateShaderResourceProxy* LineProxy = ProxyOf(*TabLine->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* SelectedProxy = SelectedFrame ? ProxyOf(*SelectedFrame->PickSet(1.0f).Brush) : nullptr;
 	int32 MaxLineLayer = INDEX_NONE;
 	int32 MinSelectedLayer = MAX_int32;
 	for (const FSlateBoxElement& Box : Elements.GetUncachedDrawElements().Get<static_cast<uint8>(EElementType::ET_Box)>())

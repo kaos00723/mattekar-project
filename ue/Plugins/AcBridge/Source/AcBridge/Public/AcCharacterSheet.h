@@ -163,6 +163,11 @@ private:
 	UTextBlock* PlacePageText(FName Name, const FText& Text, int32 Size, const FLinearColor& Color,
 		const FMargin& ChildPadding);
 	/**
+	 * A kept group heading of a page by name, placed under Content: a skin with heading pieces (ACUI) draws its
+	 * marker, title and line (AcUiKitHeading); any other is PlacePageText's accent text at size 12.
+	 */
+	UWidget* PlacePageHeading(FName Name, const FText& Text, const FMargin& ChildPadding);
+	/**
 	 * Show the pooled state block (CharacterState) in the content, in Kind, with an optional
 	 * action ("Clear search"); an empty ActionLabel shows none.
 	 */
@@ -398,6 +403,8 @@ private:
 	UPROPERTY(Transient) TMap<uint64, TObjectPtr<UAcUiListRow>> RowPool;
 	/** The pages' kept text blocks by name (PlacePageText). */
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<UTextBlock>> PageTextPool;
+	/** The pages' kept skinned group headings by name (PlacePageHeading). */
+	UPROPERTY(Transient) TMap<FName, TObjectPtr<UHorizontalBox>> PageHeadingPool;
 	/** The Property tab's guest rows by slot (CharacterGuestRow<n>), under their header (CharacterGuestHeader). */
 	UPROPERTY(Transient) TArray<TObjectPtr<UAcUiListRow>> GuestRowPool;
 	UPROPERTY(Transient) TObjectPtr<UAcUiListRow> GuestHeader = nullptr;

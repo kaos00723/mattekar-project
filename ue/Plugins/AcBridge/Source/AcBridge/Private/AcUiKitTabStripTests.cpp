@@ -379,6 +379,19 @@ bool FAcUiKitTabStripOverflowWrapsTest::RunTest(const FString& Parameters)
 		Narrow.Sizes[3].Equals(FVector2D(100.0, 20.0)) && Lefts(Narrow) == TEXT("0,0 0,22 0,44 0,66"));
 	TestTrue(TEXT("no tabs, no room"), SAcUiTabRow::Plan({}, 300.0f, 4.0f, 2.0f, 12.0f).Size.IsZero());
 
+	// Each 100-wide tab already includes 5 per side. The whole row must fit at 16, then 10, then 5.
+	const auto SkinPlanAt = [&Desired](float Width)
+	{
+		return SAcUiTabRow::Plan(Desired, Width, 0.0f, 0.0f, 22.0f, false, 2.0f, 10.0f);
+	};
+	TestEqual(TEXT("exact fit at 16"), SkinPlanAt(488.0f).Size.X, 488.0);
+	TestEqual(TEXT("all tabs step down to 10 together"), Lefts(SkinPlanAt(487.0f)),
+		FString(TEXT("0,0 110,0 220,0 330,0")));
+	TestEqual(TEXT("exact fit at 10"), SkinPlanAt(440.0f).Size.X, 440.0);
+	TestEqual(TEXT("compact before wrapping"), SkinPlanAt(439.0f).Size.X, 400.0);
+	TestEqual(TEXT("wrapped tabs keep 5 and the line gap"), Lefts(SkinPlanAt(399.0f)),
+		FString(TEXT("0,0 100,0 200,0 0,22")));
+
 	if (!FApp::CanEverRender())
 	{
 		AddWarning(TEXT("No renderer: the painted Social strip checks are skipped"));

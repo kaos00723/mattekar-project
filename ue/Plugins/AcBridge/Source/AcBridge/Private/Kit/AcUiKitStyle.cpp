@@ -306,11 +306,20 @@ namespace AcUiKitStyle
 		}
 	}
 
+	EAcUiSurface ResolveSurface(EAcUiSurface Surface)
+	{
+		if (Surface != EAcUiSurface::Sheet)
+		{
+			return Surface;
+		}
+		return AcTextStyle::IsSheetOnWindowGround() ? EAcUiSurface::Panel : EAcUiSurface::Vellum;
+	}
+
 	FTextFieldPaint ResolveTextField(bool bHighContrast, EAcUiSurface Surface)
 	{
 		const FAcUiResolvedTheme& Theme = AcUiTheme::Get();
 		FTextFieldPaint Paint;
-		if (Surface == EAcUiSurface::Vellum)
+		if (ResolveSurface(Surface) == EAcUiSurface::Vellum)
 		{
 			const auto Document = [bHighContrast](EAcPaletteRole Role) { return AcTextStyle::PaletteColor(Role, bHighContrast); };
 			const FLinearColor Ground = Document(EAcPaletteRole::DocumentGround);
@@ -775,8 +784,9 @@ namespace AcUiKitStyle
 		return true;
 	}
 
-	FScrollBarStyle MakeScrollBarStyle(bool bHighContrast, EAcUiSurface Surface)
+	FScrollBarStyle MakeScrollBarStyle(bool bHighContrast, EAcUiSurface InSurface)
 	{
+		const EAcUiSurface Surface = ResolveSurface(InSurface);
 		const bool bVellum = Surface == EAcUiSurface::Vellum;
 		const FLinearColor Muted = AcTextStyle::PaletteColor(bVellum ? EAcPaletteRole::DocumentInkMuted
 			: EAcPaletteRole::TextMuted, bHighContrast);
@@ -822,8 +832,9 @@ namespace AcUiKitStyle
 		return Style;
 	}
 
-	float ScrollBarThickness(EAcUiSurface Surface)
+	float ScrollBarThickness(EAcUiSurface InSurface)
 	{
+		const EAcUiSurface Surface = ResolveSurface(InSurface);
 		if (const AcUiSkin::FPiece* Track = Surface == EAcUiSurface::Panel ? AcUiSkin::Find(TEXT("scroll_track")) : nullptr;
 			Track && AcUiSkin::Find(TEXT("scroll_thumb")))
 		{
@@ -838,7 +849,7 @@ namespace AcUiKitStyle
 
 	void ApplyScrollBar(UScrollBox& ScrollBox, bool bHighContrast, EAcUiSurface Surface, EAcUiScrollLook Look)
 	{
-		if (Surface == EAcUiSurface::Panel && ApplyScrollBarSkin(ScrollBox, Look))
+		if (ResolveSurface(Surface) == EAcUiSurface::Panel && ApplyScrollBarSkin(ScrollBox, Look))
 		{
 			return;
 		}
@@ -883,7 +894,7 @@ namespace AcUiKitStyle
 	{
 		const auto Palette = [bHighContrast](EAcPaletteRole Role) { return AcTextStyle::PaletteColor(Role, bHighContrast); };
 		FStateBlockPaint Paint;
-		if (Surface == EAcUiSurface::Vellum)
+		if (ResolveSurface(Surface) == EAcUiSurface::Vellum)
 		{
 			Paint.Detail = Palette(EAcPaletteRole::DocumentInkMuted);
 			switch (Kind)
@@ -1052,11 +1063,14 @@ namespace AcUiKitStyle
 		return Style;
 	}
 
-	FPagePaint ResolvePage(bool bHighContrast)
+	FPagePaint ResolvePage(bool bHighContrast, EAcUiSurface Surface)
 	{
+		const bool bSheet = Surface == EAcUiSurface::Sheet;
 		FPagePaint Paint;
-		Paint.Ground = AcTextStyle::PaletteColor(EAcPaletteRole::DocumentGround, bHighContrast);
-		Paint.Edge = AcTextStyle::PaletteColor(EAcPaletteRole::DocumentRule, bHighContrast);
+		Paint.Ground = AcTextStyle::PaletteColor(bSheet ? EAcPaletteRole::SheetGround : EAcPaletteRole::DocumentGround,
+			bHighContrast);
+		Paint.Edge = AcTextStyle::PaletteColor(bSheet ? EAcPaletteRole::SheetRule : EAcPaletteRole::DocumentRule,
+			bHighContrast);
 		return Paint;
 	}
 

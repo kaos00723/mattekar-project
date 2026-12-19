@@ -37,8 +37,43 @@ class AcuiKitTests(unittest.TestCase):
     def tearDown(self):
         self._directory.cleanup()
 
-    def _build(self, overlays=()):
-        return acui_kit.build(self.upstream, overlays, 160, source=self.out, skin=self.skin, commit='abc123')
+    def _build(self, overlays=(), other_sets=()):
+        return acui_kit.build(self.upstream, overlays, 160, source=self.out, skin=self.skin, commit='abc123',
+                              other_sets=other_sets)
+
+    def test_other_sets_carry_their_texel_sizes_beside_the_base_layout(self):
+        for texture_set in (80, 160):
+            scale = texture_set / 100
+            frame = _piece('frame_thin', 'nine-slice', pad=8)
+            frame.update(w=round(40 * scale), h=round(30 * scale), margins=[round(12 * scale)] * 4)
+            pieces = {'frame_thin': frame, 'tab_ready': _piece('tab_ready', 'nine-slice', family='tab', state='ready')}
+            if texture_set == 80:
+                pieces['only_small'] = _piece('only_small')
+            _write_set(self.upstream, texture_set, pieces)
+            (self.upstream / f'assets/{texture_set}/tab_ready.png').write_bytes(
+                png_rgba.encode(1, 1, bytes([0x90, 0x78, 0x54, 0xFF])))
+        overlay = self.root / 'art'
+        for texture_set in (80, 160):
+            _write_set(overlay, texture_set, {'toast': _piece('toast', 'nine-slice')})
+        document = self._build([overlay], other_sets=(80,))
+
+        self.assertEqual(document['sets'], [{'set': 80, 'texelsPerUnit': 0.8, 'assetRoot': '/Game/Mattekar/UI/AcuiKit/Set80'}])
+        pieces = {entry['name']: entry for entry in document['pieces']}
+        self.assertNotIn('only_small', pieces)
+        self.assertEqual(pieces['frame_thin']['size'], [64, 48])
+        self.assertEqual(pieces['frame_thin']['sets'], {'80': {'size': [32, 24], 'margins': [10, 10, 10, 10]}})
+        self.assertIn('80', pieces['toast']['sets'])
+        self.assertIn('80', pieces['tab_ready_frame']['sets'])
+        textures = {(texture['name'], texture.get('set')): texture for texture in acui_kit.validate_source(self.out)['textures']}
+        self.assertEqual(textures[('frame_thin', 80)]['file'], 'Set80/frame_thin.png')
+        self.assertEqual(textures[('toast', 80)]['origin'], 'overlay0')
+        self.assertNotIn(('only_small', 80), textures)
+        self.assertFalse((self.out / 'Set80/only_small.png').exists())
+        self.assertEqual((self.out / 'Set80/toast.png').read_bytes(), (overlay / 'assets/80/toast.png').read_bytes())
+
+        # A set dropped from the import takes its folder with it.
+        self._build([overlay])
+        self.assertFalse((self.out / 'Set80').exists())
 
     def test_import_merges_overlay_and_excludes_retail_and_logo(self):
         _write_set(self.upstream, 160, {

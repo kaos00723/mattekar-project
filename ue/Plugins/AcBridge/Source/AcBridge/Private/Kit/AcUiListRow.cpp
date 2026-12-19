@@ -45,6 +45,29 @@
 /** A row that acts asks for the action cursor at the item slot's priority (ADR 0023). */
 static constexpr int32 AcUiListRowCursorPriority = 500;
 
+namespace
+{
+	/** ACUI thin lines use whole screen pixels. Keep the row layout at its usual height. */
+	class SAcUiHeaderRule final : public SImage
+	{
+	public:
+		int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+			FSlateWindowElementList& Elements, int32 LayerId, const FWidgetStyle& Style, bool bParentEnabled) const override
+		{
+			const float Pixels = Geometry.GetAbsoluteSize().Y;
+			if (AcUiTheme::GetStyle() == EAcUiStyle::Acui && Pixels > 0.0f)
+			{
+				// Otherwise the two edges can snap to the same pixel below 1:1.
+				FVector2f Size = Geometry.GetLocalSize();
+				Size.Y *= FMath::Max(1, FMath::RoundToInt(Pixels)) / Pixels;
+				return SImage::OnPaint(Args, Geometry.MakeChild(Size, FSlateLayoutTransform()), CullingRect,
+					Elements, LayerId, Style, bParentEnabled);
+			}
+			return SImage::OnPaint(Args, Geometry, CullingRect, Elements, LayerId, Style, bParentEnabled);
+		}
+	};
+}
+
 /**
  * #8689: true when the skin in effect has every state of the row family (ready, hover, held, selected). The row's
  * Slate button then paints them through AcUiSkin::Draw at the skin's density instead of SButton's style plates.
@@ -715,7 +738,7 @@ void UAcUiListRow::BuildCells()
 		HeaderRule = SNew(SBox)
 			.HeightOverride(AcUiKitMetrics::ListHeaderRuleHeight)
 			[
-				SNew(SImage).Image(&HeaderRuleBrush)
+				SNew(SAcUiHeaderRule).Image(&HeaderRuleBrush)
 			];
 		// #8689 (F04): the labels and the rule step in by the room the list's bar takes this frame (FollowScrollBarRoom).
 		const TWeakObjectPtr<UAcUiListRow> WeakThis(this);
@@ -734,17 +757,17 @@ void UAcUiListRow::BuildCells()
 				+ SVerticalBox::Slot().AutoHeight()[Row]
 				+ SVerticalBox::Slot().AutoHeight().Padding(TAttribute<FMargin>::CreateLambda([WeakThis]()
 					{
-						// #8779: inside a list_box frame the rule runs the table's full width (gvbz 05_controls):
-						// out through the row's and the button's padding to the frame's rim, and on the right through
-						// the bar's own padding up to the bar.
+						// ACUI rules span the row and button padding even without a list_box (gvbz 05_controls).
+						// In a frame, also span the scrollbar padding up to the bar.
 						const UAcUiListRow* Self = WeakThis.Get();
 						const UScrollBox* Source = Self ? Self->ScrollBarRoomSource.Get() : nullptr;
-						if (!Source || !Self->bHeadsListBox || !AcUiSkinScrollBar::HasListBoxFrame(*Source))
+						const bool bFramed = Source && Self->bHeadsListBox && AcUiSkinScrollBar::HasListBoxFrame(*Source);
+						if (!bFramed && AcUiTheme::GetStyle() != EAcUiStyle::Acui)
 						{
 							return FMargin(0.0f, AcUiKitMetrics::ListHeaderRuleGap, 0.0f, 0.0f);
 						}
 						const float Out = AcUiKitMetrics::ListRowPaddingX + AcUiKitMetrics::ListRowButtonPaddingX;
-						const float BarGap = AcUiTextWrap::ScrollBarRoomNow(*Source) > 0.0f
+						const float BarGap = bFramed && AcUiTextWrap::ScrollBarRoomNow(*Source) > 0.0f
 							? Source->GetScrollbarPadding().Left : 0.0f;
 						return FMargin(-Out, AcUiKitMetrics::ListHeaderRuleGap, -(Out + BarGap), 0.0f);
 					}))
@@ -783,9 +806,10 @@ void UAcUiListRow::ApplyTheme()
 		{
 			StaticCastSharedPtr<SAcUiListRowButton>(MyButton)->SetSkinRow(false, false);
 		}
-		// A square-cornered procedural box: a solid line with no texture behind it.
+		// A solid brush keeps ACUI's single pixel at full tint even at fractional scales.
 		HeaderRuleBrush = FSlateBrush();
-		HeaderRuleBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		HeaderRuleBrush.DrawAs = AcUiTheme::GetStyle() == EAcUiStyle::Acui
+			? ESlateBrushDrawType::Image : ESlateBrushDrawType::RoundedBox;
 		HeaderRuleBrush.TintColor = FSlateColor(AcUiKitStyle::ListHeaderRule(bHighContrast));
 		HeaderRuleBrush.OutlineSettings.CornerRadii = FVector4(0.0f, 0.0f, 0.0f, 0.0f);
 		HeaderRuleBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;

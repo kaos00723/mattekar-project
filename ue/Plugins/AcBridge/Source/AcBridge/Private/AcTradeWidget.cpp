@@ -290,7 +290,7 @@ void UAcTradeWidget::Refresh()
 	const bool bHighContrast = AcUiPresentation::IsHighContrast();
 	SelfTitle->SetText(LOCTEXT("SelfTitle", "Your Offer"));
 	PartnerTitle->SetText(PartnerName.IsEmpty() ? LOCTEXT("PartnerTitleUnnamed", "Their Offer")
-		: FText::Format(LOCTEXT("PartnerTitle", "{0}'s offer"), FText::FromString(PartnerName)));
+		: FText::Format(LOCTEXT("PartnerTitle", "{0}'s Offer"), FText::FromString(PartnerName)));
 	for (UTextBlock* Title : {SelfTitle.Get(), PartnerTitle.Get()})
 	{
 		Title->SetColorAndOpacity(FSlateColor(AcTextStyle::Accent()));

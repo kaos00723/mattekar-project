@@ -122,7 +122,21 @@ namespace AcTextStyle
 		DocumentInkMuted,
 		DocumentRule,
 		DocumentLink,
+		/**
+		 * #8689: a window's own page (UAcUiPage on EAcUiSurface::Sheet: the Journal's, the Book's). The document
+		 * group's vellum and ink, but under ACUI the window's dark inset and its text (IsSheetOnWindowGround).
+		 */
+		SheetGround,
+		SheetInk,
+		SheetInkMuted,
+		SheetRule,
 	};
+
+	/**
+	 * #8689: a window's own page (EAcUiSurface::Sheet, the Sheet roles) stands on the window's dark inset in place of
+	 * vellum: under ACUI only (gvbz standards/windows/quests.md), never under Mattekar or Classic.
+	 */
+	ACBRIDGE_API bool IsSheetOnWindowGround();
 
 	/** A role's colour in the given contrast variant of the current theme. */
 	ACBRIDGE_API FLinearColor PaletteColor(EAcPaletteRole Role, bool bHighContrast);
@@ -252,8 +266,11 @@ namespace AcTextStyle
 		UWidgetTree* Tree, FName Name, const FLinearColor& Fill,
 		const FMargin& Padding, UClass* Class = nullptr);
 
-	/** A one-pixel horizontal accent rule. */
-	ACBRIDGE_API UBorder* MakeRule(UWidgetTree* Tree, FName Name);
+	/**
+	 * A one-pixel horizontal accent rule. Class: a UBorder subclass to make (UAcUiSkinBorder for a rule a skin draws
+	 * as its own piece).
+	 */
+	ACBRIDGE_API UBorder* MakeRule(UWidgetTree* Tree, FName Name, UClass* Class = nullptr);
 
 	/** The pre-world's scale-and-tint focus cue, for a focusable button with no plate edge (a town marker). */
 	ACBRIDGE_API void ApplyFocus(UButton* Button, bool bFocused);

@@ -722,7 +722,7 @@ bool FAcJournalWidgetEmptyStatesTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestTrue(TEXT("nothing selected: the sheet asks for a selection"), Sheet->IsVisible() && None->IsVisible() &&
-		!Detail->IsVisible() && None->GetKind() == EAcUiStateKind::Empty && None->GetSurface() == EAcUiSurface::Vellum);
+		!Detail->IsVisible() && None->GetKind() == EAcUiStateKind::Empty && None->GetSurface() == EAcUiSurface::Sheet);
 	Open.Journal->ActivateContract(101);
 	TestTrue(TEXT("a selection shows its detail instead"), Detail->IsVisible() && !None->IsVisible());
 	const auto Shown = [&Open](const TCHAR* Name)
@@ -755,8 +755,8 @@ bool FAcJournalWidgetEmptyStatesTest::RunTest(const FString& Parameters)
 		ReadOnly->GetKind() == EAcUiStateKind::Unavailable && ReadOnly->GetDetail().ToString() == Reason);
 	TestTrue(TEXT("and its fields and New page are off"), !Label->GetIsEnabled() && !Notes->GetIsEnabled() &&
 		!NewPage->GetIsEnabled());
-	TestTrue(TEXT("the page's fields are drawn for vellum"), Label->GetSurface() == EAcUiSurface::Vellum &&
-		Notes->GetSurface() == EAcUiSurface::Vellum);
+	TestTrue(TEXT("the page's fields are drawn for the sheet"), Label->GetSurface() == EAcUiSurface::Sheet &&
+		Notes->GetSurface() == EAcUiSurface::Sheet);
 	TestTrue(TEXT("the status line does not say it twice"), Open.Journal->GetWindowFrame()->GetStatus().IsEmpty());
 	Open.Journal->SetActiveTabForVerification(2);
 	TestEqual(TEXT("the Pages tab's status line carries the reason"),

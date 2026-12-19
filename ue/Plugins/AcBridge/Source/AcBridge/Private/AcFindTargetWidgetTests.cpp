@@ -4,14 +4,20 @@
 
 #include "AcFindTargetDomain.h"
 #include "AcHudLayoutTestViewport.h"
+#include "AcTextStyle.h"
 #include "AcUiKitConformance.h"
+#include "AcUiPresentation.h"
 #include "AcUiTextCheck.h"
+#include "AcUiTheme.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiWindowFrame.h"
+#include "Components/Image.h"
+#include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "MattekarPlayerSettings.h"
 
@@ -246,7 +252,27 @@ bool FAcFindTargetNearbyWindowTest::RunTest(const FString& Parameters)
 		Window->GetNearbyToggle(0)->GetVisibility() == ESlateVisibility::Visible);
 	UAcUiButton* Arrow = Window->GetNearbyToggle(2);
 	TestTrue(TEXT("a group row has its arrow"), Arrow->GetVisibility() == ESlateVisibility::Visible);
+	const TSharedRef<const FAcUiResolvedTheme> SavedTheme = AcUiTheme::GetShared();
+	ON_SCOPE_EXIT { AcUiTheme::Apply(SavedTheme); };
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+	Fixture.Paint();
+	if (const UImage* Triangle = Arrow->GetLabelImage())
+	{
+		const FVector2D Size = Triangle->GetCachedGeometry().GetLocalSize();
+		TestTrue(TEXT("the icon padding leaves the full triangle"), Size.Equals(FVector2D(10.0, 7.0), 0.01));
+		TestEqual(TEXT("the closed triangle points right"), Triangle->GetRenderTransformAngle(), -90.0f);
+	}
+	else
+	{
+		AddError(TEXT("switching to ACUI should give the group a triangle"));
+	}
 	Arrow->OnPayloadClicked().Broadcast(*Arrow, Arrow->GetPayload());
+	if (const UImage* Triangle = Arrow->GetLabelImage())
+	{
+		TestEqual(TEXT("the open triangle points down"), Triangle->GetRenderTransformAngle(), 0.0f);
+	}
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Mattekar));
+	TestNull(TEXT("leaving ACUI restores the text glyph"), Arrow->GetLabelImage());
 	TestEqual(TEXT("its arrow opens it: the members follow"), Window->GetShownNearbyRows(), 5);
 	TestEqual(TEXT("the nearer portal first"), Label(3), FString(TEXT("Portal to Holtburg")));
 	Fixture.BuildNearby(1.0);
@@ -324,6 +350,109 @@ bool FAcFindTargetOptionsWindowTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("and the footer says why"), Window->GetWindowChrome()->GetStatus().IsEmpty());
 	TestEqual(TEXT("the sound is unchanged"), Window->GetSoundNameText()->GetText().ToString(),
 		FString(TEXT("Default Chime")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFindTargetContrastTest,
+	"Mattekar.UI.FindTarget.Options.Contrast",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcFindTargetContrastTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the contrast switch checks are skipped"));
+		return true;
+	}
+	const TSharedRef<const FAcUiResolvedTheme> SavedTheme = AcUiTheme::GetShared();
+	const TOptional<bool> SavedContrast = AcUiPresentation::GetHighContrastOverride();
+	ON_SCOPE_EXIT
+	{
+		AcUiPresentation::SetHighContrastOverride(SavedContrast);
+		AcUiTheme::Apply(SavedTheme);
+	};
+	AcUiPresentation::SetHighContrastOverride(false);
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+	AcFindTargetWidgetTests::FFixture Fixture;
+	UAcFindTargetWidget* Window = Fixture.Open();
+	if (!TestNotNull(TEXT("the window"), Window))
+	{
+		return false;
+	}
+	Window->ShowTab(UAcFindTargetWidget::OptionsTab);
+	AcUiPresentation::SetHighContrastOverride(true);
+	AcUiPresentation::SetHighContrastOverride(false);
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Mattekar));
+	for (const TCHAR* Name : {TEXT("FindTargetRangeLabel"), TEXT("FindTargetRangeValue"),
+		TEXT("FindTargetVolumeLabel"), TEXT("FindTargetVolumeValue")})
+	{
+		const UTextBlock* Block = Cast<UTextBlock>(Window->GetWidgetFromName(FName(Name)));
+		if (TestNotNull(Name, Block))
+		{
+			TestEqual(Name, Block->GetColorAndOpacity().GetSpecifiedColor(), AcTextStyle::Text());
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFindTargetLargeTextTest,
+	"Mattekar.UI.FindTarget.LargeText",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcFindTargetLargeTextTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	if (!FApp::CanEverRender())
+	{
+		AddWarning(TEXT("No renderer: the large text checks are skipped"));
+		return true;
+	}
+	const TSharedRef<const FAcUiResolvedTheme> SavedTheme = AcUiTheme::GetShared();
+	const TOptional<float> SavedScale = AcUiPresentation::GetTextScaleOverride();
+	ON_SCOPE_EXIT
+	{
+		AcUiPresentation::SetTextScaleOverride(SavedScale);
+		AcUiTheme::Apply(SavedTheme);
+	};
+	AcUiPresentation::SetTextScaleOverride(1.5f);
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+	AcFindTargetWidgetTests::FFixture Fixture;
+	UAcFindTargetWidget* Window = Fixture.Open();
+	if (!TestNotNull(TEXT("the window"), Window))
+	{
+		return false;
+	}
+	const UWidget* Pages = Window->GetWidgetFromName(TEXT("FindTargetPages"));
+	UScrollBox* Options = Cast<UScrollBox>(Window->GetWidgetFromName(TEXT("FindTargetOptionsScroll")));
+	if (!TestNotNull(TEXT("the page area"), Pages) || !TestNotNull(TEXT("scrollable options"), Options))
+	{
+		return false;
+	}
+	const auto Fits = [Pages](const UWidget& Control)
+	{
+		const FGeometry& Area = Pages->GetCachedGeometry();
+		const FGeometry& Box = Control.GetCachedGeometry();
+		const FVector2D Offset = Area.AbsoluteToLocal(Box.GetAbsolutePosition());
+		const FVector2D Size = Box.GetLocalSize();
+		return Size.X > 0.0 && Size.Y > 0.0 && Size.X + 1.0 >= Control.GetDesiredSize().X &&
+			Offset.X >= -1.0 && Offset.Y >= -1.0 && Offset.X + Size.X <= Area.GetLocalSize().X + 1.0 &&
+			Offset.Y + Size.Y <= Area.GetLocalSize().Y + 1.0;
+	};
+	Fixture.Paint();
+	TestTrue(TEXT("the selected sort fits"), Fits(*Window->GetNearbyOrder()));
+	TestTrue(TEXT("Other fits"), Fits(*Window->GetShowOtherCheck()));
+	Window->ShowTab(UAcFindTargetWidget::WatchListTab);
+	Fixture.Paint();
+	Fixture.Paint();
+	TestTrue(TEXT("Remove fits"), Fits(*Window->GetRemoveButton()));
+	Window->ShowTab(UAcFindTargetWidget::OptionsTab);
+	Fixture.Paint();
+	Fixture.Paint();
+	Options->ScrollToEnd();
+	Fixture.Paint();
+	TestTrue(TEXT("the sound controls fit"), Fits(*Window->GetChooseSoundButton()) && Fits(*Window->GetTestSoundButton()));
+	TestTrue(TEXT("Alert Volume is reachable"), Fits(*Window->GetVolumeSlider()));
 	return true;
 }
 

@@ -192,6 +192,8 @@ namespace AcInventoryHelpers
 	FText InspectLabel();
 	/** The damage types in an appraisal's damage-type mask, named ("Slashing and fire"); empty when none. */
 	FText DamageTypeLabel(int64 DamageTypeMask);
+	/** The same damage types one word each, in the game's order and lower case ("slashing", "fire"). */
+	TArray<FText> DamageTypeNames(int64 DamageTypeMask);
 	uint32 ItemTypeBackdropDid(int64 ItemType);
 	uint32 UiEffectDid(int64 UiEffects);
 	/**

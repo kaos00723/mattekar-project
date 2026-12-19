@@ -434,8 +434,9 @@ bool FAcUiSkinListRowPaintTest::RunTest(const FString& Parameters)
 	{
 		return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
 	};
-	const FSlateShaderResourceProxy* ReadyProxy = ProxyOf(Ready->Brush);
-	const FSlateShaderResourceProxy* SelectedProxy = ProxyOf(Selected->Brush);
+	// Painted at layout scale 1, so each piece draws from the set for 1 pixel a unit.
+	const FSlateShaderResourceProxy* ReadyProxy = ProxyOf(*Ready->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* SelectedProxy = ProxyOf(*Selected->PickSet(1.0f).Brush);
 
 	TArray<FSlateBoxElement> Boxes;
 	TArray<FSlateRoundedBoxElement> RoundedBoxes;
@@ -453,8 +454,9 @@ bool FAcUiSkinListRowPaintTest::RunTest(const FString& Parameters)
 	{
 		const FSlateBoxElement& Plate = Boxes[0];
 		TestEqual(TEXT("idle row draws row_ready"), Plate.GetResourceProxy(), ReadyProxy);
-		const FVector2f ExpectedTexelSize(static_cast<float>(RowExtent.X) * Ready->TexelsPerUnit,
-			static_cast<float>(RowExtent.Y) * Ready->TexelsPerUnit);
+		const float Density = Ready->PickSet(1.0f).TexelsPerUnit;
+		const FVector2f ExpectedTexelSize(static_cast<float>(RowExtent.X) * Density,
+			static_cast<float>(RowExtent.Y) * Density);
 		TestTrue(TEXT("drawn in texel space for skin density, not 1 texel per unit"),
 			FVector2f(Plate.GetLocalSize()).Equals(ExpectedTexelSize, 0.1f));
 		const FVector2f Rendered = Plate.GetRenderTransform().TransformPoint(FVector2f(Plate.GetLocalSize()))
@@ -615,10 +617,11 @@ bool FAcUiSkinSlotDrawOrderTest::RunTest(const FString& Parameters)
 		Brush.ImageSize = FVector2D(40.0, 40.0);
 		return Brush.GetRenderingResource(Brush.ImageSize, 1.0f).GetResourceProxy();
 	};
-	const FSlateShaderResourceProxy* FilledProxy = ProxyOf(FilledPiece->Brush);
-	const FSlateShaderResourceProxy* SelectedProxy = ProxyOf(SelectedPiece->Brush);
-	const FSlateShaderResourceProxy* DropProxy = ProxyOf(DropPiece->Brush);
-	const FSlateShaderResourceProxy* ProtectedProxy = ProxyOf(ProtectedPiece->Brush);
+	// Painted at layout scale 1, each piece at its own box: the set for 1 pixel a unit.
+	const FSlateShaderResourceProxy* FilledProxy = ProxyOf(*FilledPiece->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* SelectedProxy = ProxyOf(*SelectedPiece->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* DropProxy = ProxyOf(*DropPiece->PickSet(1.0f).Brush);
+	const FSlateShaderResourceProxy* ProtectedProxy = ProxyOf(*ProtectedPiece->PickSet(1.0f).Brush);
 	const FSlateShaderResourceProxy* UnderlayProxy = TextureProxy(Art.Underlay);
 	const FSlateShaderResourceProxy* BaseProxy = TextureProxy(Art.Base);
 	if (!TestNotNull(TEXT("underlay proxy"), UnderlayProxy) || !TestNotNull(TEXT("base proxy"), BaseProxy)
@@ -708,8 +711,8 @@ bool FAcUiSkinSlotDrawOrderTest::RunTest(const FString& Parameters)
 	const FPainted Selected = Paint();
 	TestNotNull(TEXT("selected slot draws slot_selected"), Selected.FindBox(SelectedProxy));
 	TestNull(TEXT("replacing slot_filled"), Selected.FindBox(FilledProxy));
-	if (const FSlateBoxElement* SelBox = Selected.FindBox(SelectedProxy);
-		const FSlateBoxElement* SelBase = Selected.FindBox(BaseProxy))
+	const FSlateBoxElement* SelBox = Selected.FindBox(SelectedProxy);
+	if (const FSlateBoxElement* SelBase = Selected.FindBox(BaseProxy); SelBox && SelBase)
 	{
 		TestTrue(TEXT("slot_selected sits under the inset icon"), SelBox->GetLayer() < SelBase->GetLayer());
 	}

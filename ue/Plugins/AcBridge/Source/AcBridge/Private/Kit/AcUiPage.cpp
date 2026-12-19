@@ -20,8 +20,9 @@ UAcUiPage::UAcUiPage(const FObjectInitializer& ObjectInitializer)
 }
 
 UTextBlock* UAcUiPage::MakeText(UWidgetTree& Tree, FName Name, const FText& Text, AcTextStyle::EAcTextRole Role,
-	bool bMuted, bool bWrap, AcTextStyle::EAcTextSurface Surface)
+	bool bMuted, bool bWrap, AcTextStyle::EAcTextSurface Surface, EAcUiSurface PageSurface)
 {
+	const bool bSheet = PageSurface == EAcUiSurface::Sheet;
 	UTextBlock* Block = Tree.ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
 	Block->SetText(Text);
 	Block->SetAutoWrapText(bWrap);
@@ -35,17 +36,20 @@ UTextBlock* UAcUiPage::MakeText(UWidgetTree& Tree, FName Name, const FText& Text
 	// registry, which repaints a block by matching the colour it was painted in.
 	const bool bHudProse = bProse && Surface == AcTextStyle::EAcTextSurface::Hud;
 	AcTextStyle::RegisterControlFont(Block, Role, Surface, bHudProse ? AcUiKitMetrics::PageProseSize : 0);
-	AcTextStyle::RegisterTextColor(Block, bMuted ? AcTextStyle::EAcPaletteRole::DocumentInkMuted
-		: AcTextStyle::EAcPaletteRole::DocumentInk);
+	using AcTextStyle::EAcPaletteRole;
+	AcTextStyle::RegisterTextColor(Block, bMuted
+		? (bSheet ? EAcPaletteRole::SheetInkMuted : EAcPaletteRole::DocumentInkMuted)
+		: (bSheet ? EAcPaletteRole::SheetInk : EAcPaletteRole::DocumentInk));
 	return Block;
 }
 
-UWidget* UAcUiPage::MakeRule(UWidgetTree& Tree, FName Name)
+UWidget* UAcUiPage::MakeRule(UWidgetTree& Tree, FName Name, EAcUiSurface PageSurface)
 {
 	UBorder* Rule = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), Name);
 	Rule->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Rule->SetPadding(FMargin(0.0f));
-	AcTextStyle::RegisterBrushColor(Rule, AcTextStyle::EAcPaletteRole::DocumentRule);
+	AcTextStyle::RegisterBrushColor(Rule, PageSurface == EAcUiSurface::Sheet ? AcTextStyle::EAcPaletteRole::SheetRule
+		: AcTextStyle::EAcPaletteRole::DocumentRule);
 	USizeBox* Height = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(),
 		FName(*(Name.ToString() + TEXT("Height"))));
 	Height->SetHeightOverride(AcUiKitMetrics::PageRuleHeight);
@@ -73,12 +77,20 @@ void UAcUiPage::SynchronizeProperties()
 	Super::SynchronizeProperties();
 }
 
+void UAcUiPage::SetSurface(EAcUiSurface InSurface)
+{
+	Surface = InSurface;
+	ApplyTheme();
+}
+
 void UAcUiPage::ApplyTheme()
 {
-	// The brush carries the colours; nothing tints it again. Classic writes on its parchment (#7687).
-	const FSlateBrush* Parchment = AcUiClassicArt::FindParchment();
+	// The brush carries the colours; nothing tints it again. Classic writes on its parchment (#7687); a window's own
+	// page under ACUI stands on the window's inset (#8689).
+	const FSlateBrush* Parchment = AcUiKitStyle::ResolveSurface(Surface) == EAcUiSurface::Vellum
+		? AcUiClassicArt::FindParchment() : nullptr;
 	SetBrush(Parchment ? *Parchment
-		: AcUiKitStyle::MakePagePlate(AcUiKitStyle::ResolvePage(AcUiPresentation::IsHighContrast())));
+		: AcUiKitStyle::MakePagePlate(AcUiKitStyle::ResolvePage(AcUiPresentation::IsHighContrast(), Surface)));
 	SetBrushColor(FLinearColor::White);
 }
 

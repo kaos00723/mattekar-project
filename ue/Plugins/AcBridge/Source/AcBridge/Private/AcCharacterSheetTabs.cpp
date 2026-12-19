@@ -120,8 +120,8 @@ void UAcCharacterSheetWidget::BuildSkills()
 			Matches += Skill.AdvancementClass == Class && SkillMatchesSearch(Skill) ? 1 : 0;
 		}
 		TotalMatches += Matches;
-		UTextBlock* Heading = PlacePageText(FName(*FString::Printf(TEXT("CharacterSkillHeading%s"), Key)), Label, 12,
-			AcTextStyle::Accent(), FMargin(0.0f, bFirstHeading ? 2.0f : 12.0f, 0.0f, 3.0f));
+		UWidget* Heading = PlacePageHeading(FName(*FString::Printf(TEXT("CharacterSkillHeading%s"), Key)), Label,
+			FMargin(0.0f, bFirstHeading ? 2.0f : 12.0f, 0.0f, 3.0f));
 		bFirstHeading = false;
 		const ESlateVisibility HeadingVisibility = SkillSearchText.IsEmpty() || Matches > 0
 			? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
@@ -239,10 +239,8 @@ void UAcCharacterSheetWidget::BuildTitles()
 			NSLOCTEXT("MattekarCharacter", "NoTitlesDetail", "Titles you earn appear here."));
 		return;
 	}
-	// The headings as AcCharacterSheetPrivate::AddHeading makes them.
-	PlacePageText(TEXT("CharacterTitlesCurrentHeading"),
-		NSLOCTEXT("MattekarCharacter", "CurrentTitleHeading", "Current Title"), 12, AcTextStyle::Accent(),
-		FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+	PlacePageHeading(TEXT("CharacterTitlesCurrentHeading"),
+		NSLOCTEXT("MattekarCharacter", "CurrentTitleHeading", "Current Title"), FMargin(0.0f, 0.0f, 0.0f, 4.0f));
 	const FString CurrentName = TitleModel->GetCurrentTitleName();
 	PlacePageText(TEXT("CharacterTitlesCurrent"),
 		CurrentName.IsEmpty() ? NSLOCTEXT("MattekarCharacter", "NoTitle", "No title") : FText::FromString(CurrentName),
@@ -252,9 +250,9 @@ void UAcCharacterSheetWidget::BuildTitles()
 	{
 		MatchCount += TitleMatchesSearch(Value) ? 1 : 0;
 	}
-	PlacePageText(TEXT("CharacterTitlesEarnedHeading"),
+	PlacePageHeading(TEXT("CharacterTitlesEarnedHeading"),
 		FText::Format(NSLOCTEXT("MattekarCharacter", "EarnedTitlesHeading", "Earned Titles ({0})"),
-			FText::AsNumber(MatchCount)), 12, AcTextStyle::Accent(), FMargin(0.0f, 14.0f, 0.0f, 4.0f));
+			FText::AsNumber(MatchCount)), FMargin(0.0f, 14.0f, 0.0f, 4.0f));
 	for (const FAcTitleValue& Value : Values)
 	{
 		AddRow(Content, EAcCharacterSheetRowKind::Title, Value.Id,

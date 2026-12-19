@@ -169,12 +169,14 @@ namespace AcUiSkinScrollBar
 	/**
 	 * Align a padded nine-slice thumb whose Pad * Density is fractional (e.g. ACUI set 160: pad 14 * 1.6 = 22.4 texels,
 	 * while the texture has 22 leading and 23 trailing pad texels around its 22-texel handle) so its art edges sit flush
-	 * with the track and caps on all four sides. A no-op when Pad * Density is already an integer.
+	 * with the track and caps on all four sides. A no-op when Pad * Density is already an integer. Density is the set
+	 * AcUiSkin::Draw picks for the thumb in Geometry.
 	 */
-	static void AlignPaddedThumbBox(const AcUiSkin::FPiece& Piece, const FVector2f& ThumbSize,
+	static void AlignPaddedThumbBox(const AcUiSkin::FPiece& Piece, const FGeometry& Geometry, const FVector2f& ThumbSize,
 		FVector2f& OutPosition, FVector2f& OutSize)
 	{
-		const float Density = Piece.TexelsPerUnit > 0.0f ? Piece.TexelsPerUnit : 1.0f;
+		const float Picked = Piece.PickSet(AcUiSkin::GetPixelsPerUnit(Piece, Geometry, ThumbSize)).TexelsPerUnit;
+		const float Density = Picked > 0.0f ? Picked : 1.0f;
 		const float PadTexels = Piece.Pad * Density;
 		const float TotalPadTexels = FMath::RoundToFloat(2.0f * PadTexels);
 		const float LeadingPadTexels = FMath::FloorToFloat(TotalPadTexels * 0.5f);
@@ -216,7 +218,7 @@ namespace AcUiSkinScrollBar
 		const FVector2f ThumbSize(ThumbGeometry.GetLocalSize());
 		FVector2f ThumbPosition = FVector2f::ZeroVector;
 		FVector2f ThumbDrawSize = ThumbSize;
-		AlignPaddedThumbBox(*ThumbPiece, ThumbSize, ThumbPosition, ThumbDrawSize);
+		AlignPaddedThumbBox(*ThumbPiece, ThumbGeometry, ThumbSize, ThumbPosition, ThumbDrawSize);
 		AcUiSkin::Draw(*ThumbPiece, OutDrawElements, LayerId, ThumbGeometry, ThumbPosition, ThumbDrawSize, Effect,
 			Tint);
 		const AcUiSkin::FPiece* Ridges = Families.Ridges.IsNone() ? nullptr : AcUiSkin::Find(Families.Ridges);

@@ -856,8 +856,6 @@ bool FAcExperienceAcuiRenderingTest::RunTest(const FString& Parameters)
 		Bar->GetFillColorForDiagnostics().Equals(AcUiTheme::Get().Get(TEXT("meter.xp"), false), 0.001f));
 
 	const AcUiSkin::FPiece* XpFull = AcUiSkin::Find(TEXT("meter_xp"), TEXT("full"));
-	const FSlateShaderResourceProxy* XpFullProxy = XpFull
-		? XpFull->Brush.GetRenderingResource(XpFull->Brush.ImageSize, 1.0f).GetResourceProxy() : nullptr;
 
 	struct FPaintCase
 	{
@@ -875,6 +873,10 @@ bool FAcExperienceAcuiRenderingTest::RunTest(const FString& Parameters)
 		PaintHudLayoutTestViewport(Viewport, Case.Size, nullptr, Case.Scale);
 		const FAcHudPanelLayoutFacts Facts = Bar->MeasureLayoutFacts();
 		const FString Label = FString::Printf(TEXT("%dx%d@%.2f"), Case.Size.X, Case.Size.Y, Case.Scale);
+		// The meter draws from the set for this scale.
+		const FSlateBrush* XpFullBrush = XpFull ? XpFull->PickSet(Case.Scale).Brush : nullptr;
+		const FSlateShaderResourceProxy* XpFullProxy = XpFullBrush
+			? XpFullBrush->GetRenderingResource(XpFullBrush->ImageSize, 1.0f).GetResourceProxy() : nullptr;
 		TestTrue(Label + TEXT(": ACUI single bar is 8u tall (matches Mattekar/Classic, clear of Chat)"),
 			Facts.bHasLiveRect && FMath::IsNearlyEqual(Facts.LiveRectLocal.GetSize().Y, AcUiHudZones::GExperienceHeight, 0.01));
 

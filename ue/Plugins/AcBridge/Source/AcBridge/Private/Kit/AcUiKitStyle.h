@@ -105,6 +105,9 @@ namespace AcUiKitStyle
 		FLinearColor TextSelection = FLinearColor::Black;
 	};
 
+	/** #8689: the surface a control paints as: Sheet is Panel under ACUI, else Vellum; any other is itself. */
+	EAcUiSurface ResolveSurface(EAcUiSurface Surface);
+
 	FTextFieldPaint ResolveTextField(bool bHighContrast, EAcUiSurface Surface = EAcUiSurface::Panel);
 
 	/** The text box style that draws Paint (the well, its edges, the text and its padding). */
@@ -311,7 +314,8 @@ namespace AcUiKitStyle
 		FLinearColor Edge = FLinearColor::Black;
 	};
 
-	FPagePaint ResolvePage(bool bHighContrast);
+	/** Surface: Vellum (the document group) or Sheet (a window's own page; the window's inset under ACUI). */
+	FPagePaint ResolvePage(bool bHighContrast, EAcUiSurface Surface = EAcUiSurface::Vellum);
 
 	/** The page's brush: its ground in a 1 px rule edge, slightly rounded. */
 	FSlateBrush MakePagePlate(const FPagePaint& Paint);

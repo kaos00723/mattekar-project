@@ -4,11 +4,15 @@
 #include "AcPlayerOptionCatalog.h"
 #include "AcTextStyle.h"
 #include "AcUiTheme.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiKitHeading.h"
 #include "Widgets/SWidget.h"
 
 using AcTextStyle::EAcTextRole;
@@ -194,13 +198,28 @@ namespace AcSettingsWidgetPrivate
 		}
 	}
 
+	void AddHeadingRow(UWidgetTree* Tree, UVerticalBox* Box, UTextBlock* Heading, const FMargin& Padding)
+	{
+		// #8689: a row of its own (Name + "Row"), the words filling it, which a skin with the heading pieces (ACUI)
+		// dresses with its marker and line; the other themes show the words alone, as before.
+		UHorizontalBox* Row = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),
+			*(Heading->GetName() + TEXT("Row")));
+		if (UHorizontalBoxSlot* TitleSlot = Row->AddChildToHorizontalBox(Heading))
+		{
+			TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			TitleSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		AcUiKitHeading::Dress(*Tree, *Row, *Heading);
+		AddVertical(Box, Row, Padding);
+	}
+
 	UTextBlock* AddSectionHeading(UWidgetTree* Tree, UVerticalBox* Box, FName Name, const FText& Title)
 	{
 		UTextBlock* Heading = AcTextStyle::MakeText(Tree, Name, Title, EAcTextRole::Heading,
 			AcTextStyle::EAcTextSurface::Settings);
 		RegisterHeadingText(Heading, Title);
 		const float Above = Box->GetChildrenCount() == 0 ? 4.0f : 14.0f;
-		AddVertical(Box, Heading, FMargin(0.0f, Above, 0.0f, 4.0f));
+		AddHeadingRow(Tree, Box, Heading, FMargin(0.0f, Above, 0.0f, 4.0f));
 		return Heading;
 	}
 

@@ -244,7 +244,7 @@ bool FAcUiAcuiStepperAndAppearanceTest::RunTest(const FString& Parameters)
 	Editor->Initialize(*Tree, *Panel, true);
 
 	FAcPreWorldCreationChoiceRow ShadeRow;
-	ShadeRow.Label = TEXT("Skin shade");
+	ShadeRow.Label = TEXT("Skin Shade");
 	ShadeRow.Value = TEXT("Shade 10 of 25");
 	ShadeRow.Field = EAcPreWorldCreationField::SkinShade;
 	ShadeRow.bCanDecrease = true;

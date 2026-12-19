@@ -14,6 +14,7 @@
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiCurrency.h"
 #include "Kit/AcUiDropdown.h"
+#include "Kit/AcUiKitHeading.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
@@ -558,7 +559,9 @@ UWidget* UAcVendorWidget::BuildGoods()
 		TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		TitleSlot->SetVerticalAlignment(VAlign_Center);
 	}
-	CategoryDropdown = Tree.ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("VendorCategory"));
+	// #8689: ACUI's heading marker and line (05_controls.md "Headings and rules").
+	AcUiKitHeading::Dress(Tree, *HeadingRow, *Heading);
+	CategoryDropdown =Tree.ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("VendorCategory"));
 	// #8689: ACUI 05_controls uses the green dropdown set for the vendor's category filter.
 	CategoryDropdown->SetSkinFamilies(FName(TEXT("drop_green")), FName(TEXT("drop_green_list")),
 		FName(TEXT("drop_green_row")));
@@ -608,6 +611,7 @@ UWidget* UAcVendorWidget::BuildTrade()
 		TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		TitleSlot->SetVerticalAlignment(VAlign_Center);
 	}
+	AcUiKitHeading::Dress(Tree, *Header, *Title);
 	const auto MakeTotal = [&Tree, Header](const TCHAR* Name, const FText& Label, const TCHAR* TotalName,
 		TObjectPtr<UAcUiCurrency>& OutTotal, float TrailingPadding)
 	{

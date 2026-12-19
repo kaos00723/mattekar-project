@@ -41,6 +41,8 @@ namespace AcUiSkinPrivate
 	struct FLoadedPiece
 	{
 		TStrongObjectPtr<UTexture2D> Texture;
+		/** The other sets' textures, as Piece.Sets draws them. */
+		TArray<TStrongObjectPtr<UTexture2D>, TInlineAllocator<4>> SetTextures;
 		AcUiSkin::FPiece Piece;
 	};
 
@@ -66,6 +68,33 @@ namespace AcUiSkinPrivate
 		}
 		OutPair = FVector2D((*Values)[0]->AsNumber(), (*Values)[1]->AsNumber());
 		return true;
+	}
+
+	static void ReadMargins(const TSharedPtr<FJsonObject>& Object, FMargin& OutMargins)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Margins = nullptr;
+		if (Object->TryGetArrayField(TEXT("margins"), Margins) && Margins->Num() == 4)
+		{
+			OutMargins = FMargin(static_cast<float>((*Margins)[0]->AsNumber()),
+				static_cast<float>((*Margins)[1]->AsNumber()), static_cast<float>((*Margins)[2]->AsNumber()),
+				static_cast<float>((*Margins)[3]->AsNumber()));
+		}
+	}
+
+	/** Load a piece's texture, finished building (the editor builds one in the background); null when missing. */
+	static UTexture2D* LoadPieceTexture(const FString& AssetRoot, const FString& Texture)
+	{
+		const FString Asset = FString::Printf(TEXT("%s/%s.%s"), *AssetRoot, *Texture, *Texture);
+		UTexture2D* Loaded = LoadObject<UTexture2D>(nullptr, *Asset, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+		// The editor builds a loaded texture in the background and shows a small stand-in meanwhile; a brush made then
+		// kept drawing the stand-in. Finish it first.
+		if (Loaded && Loaded->IsCompiling())
+		{
+			FTextureCompilingManager::Get().FinishCompilation({Loaded});
+		}
+#endif
+		return Loaded;
 	}
 
 	static bool ReadDraw(const FString& Draw, AcUiSkin::EDraw& OutDraw)
@@ -138,6 +167,27 @@ namespace AcUiSkin
 			OutError = TEXT("assetRoot or texelsPerUnit missing");
 			return false;
 		}
+		// The other texture sets, keyed for the pieces by their number ("80").
+		TMap<FString, int32> SetIndexByKey;
+		const TArray<TSharedPtr<FJsonValue>>* Sets = nullptr;
+		if (Root->TryGetArrayField(TEXT("sets"), Sets))
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Sets)
+			{
+				const TSharedPtr<FJsonObject>* Object = nullptr;
+				FSetSpec Set;
+				double Key = 0.0;
+				if (!Value.IsValid() || !Value->TryGetObject(Object) || !(*Object)->TryGetNumberField(TEXT("set"), Key)
+					|| !(*Object)->TryGetNumberField(TEXT("texelsPerUnit"), Set.TexelsPerUnit)
+					|| !(*Object)->TryGetStringField(TEXT("assetRoot"), Set.AssetRoot) || Set.TexelsPerUnit <= 0.0
+					|| Set.AssetRoot.IsEmpty())
+				{
+					UE_LOG(LogAcUi, Warning, TEXT("Skin %s: a set skipped (no set, texelsPerUnit or assetRoot)"), *Name);
+					continue;
+				}
+				SetIndexByKey.Add(FString::FromInt(FMath::RoundToInt32(Key)), OutSkin.Sets.Add(MoveTemp(Set)));
+			}
+		}
 		const TArray<TSharedPtr<FJsonValue>>* Pieces = nullptr;
 		if (!Root->TryGetArrayField(TEXT("pieces"), Pieces))
 		{
@@ -177,16 +227,29 @@ namespace AcUiSkin
 				}
 				Spec.Display = Size / OutSkin.TexelsPerUnit;
 			}
-			const TArray<TSharedPtr<FJsonValue>>* Margins = nullptr;
-			if ((*Object)->TryGetArrayField(TEXT("margins"), Margins) && Margins->Num() == 4)
-			{
-				Spec.MarginTexels = FMargin(static_cast<float>((*Margins)[0]->AsNumber()),
-					static_cast<float>((*Margins)[1]->AsNumber()), static_cast<float>((*Margins)[2]->AsNumber()),
-					static_cast<float>((*Margins)[3]->AsNumber()));
-			}
+			AcUiSkinPrivate::ReadMargins(*Object, Spec.MarginTexels);
 			double Pad = 0.0;
 			(*Object)->TryGetNumberField(TEXT("pad"), Pad);
 			Spec.Pad = static_cast<float>(Pad);
+			const TSharedPtr<FJsonObject>* PieceSets = nullptr;
+			if ((*Object)->TryGetObjectField(TEXT("sets"), PieceSets))
+			{
+				for (const TPair<FString, TSharedPtr<FJsonValue>>& Entry : (*PieceSets)->Values)
+				{
+					const int32* SetIndex = SetIndexByKey.Find(Entry.Key);
+					const TSharedPtr<FJsonObject>* SetObject = nullptr;
+					FPieceSetSpec Set;
+					if (!SetIndex || !Entry.Value.IsValid() || !Entry.Value->TryGetObject(SetObject)
+						|| !AcUiSkinPrivate::ReadPair(*SetObject, TEXT("size"), Set.SizeTexels)
+						|| Set.SizeTexels.X <= 0.0 || Set.SizeTexels.Y <= 0.0)
+					{
+						continue;
+					}
+					Set.SetIndex = *SetIndex;
+					AcUiSkinPrivate::ReadMargins(*SetObject, Set.MarginTexels);
+					Spec.Sets.Add(Set);
+				}
+			}
 			OutSkin.Pieces.Add(Spec);
 		}
 		return true;
@@ -222,6 +285,42 @@ namespace AcUiSkin
 	FVector2D FPiece::GetBoxSize() const
 	{
 		return Brush.ImageSize - FVector2D(2.0 * Pad, 2.0 * Pad);
+	}
+
+	FPickedSet FPiece::PickSet(float PixelsPerUnit) const
+	{
+		// A hair under a set's density still takes it: a UI scale of 1 must not reach for the next set up.
+		constexpr float Tolerance = 0.01f;
+		FPickedSet Best{&Brush, TexelsPerUnit};
+		FPickedSet Densest = Best;
+		bool bFound = TexelsPerUnit + Tolerance >= PixelsPerUnit;
+		for (const FPieceSet& Set : Sets)
+		{
+			if (Set.TexelsPerUnit > Densest.TexelsPerUnit)
+			{
+				Densest = {&Set.Brush, Set.TexelsPerUnit};
+			}
+			if (Set.TexelsPerUnit + Tolerance >= PixelsPerUnit && (!bFound || Set.TexelsPerUnit < Best.TexelsPerUnit))
+			{
+				Best = {&Set.Brush, Set.TexelsPerUnit};
+				bFound = true;
+			}
+		}
+		return bFound ? Best : Densest;
+	}
+
+	float GetPixelsPerUnit(const FPiece& Piece, const FGeometry& Geometry, const FVector2f& Size)
+	{
+		float PixelsPerUnit = Geometry.GetAccumulatedLayoutTransform().GetScale();
+		const FVector2D Box = Piece.GetBoxSize();
+		if (Piece.Brush.DrawAs == ESlateBrushDrawType::Image && Piece.Brush.Tiling == ESlateBrushTileType::NoTile
+			&& Box.X > 0.0 && Box.Y > 0.0)
+		{
+			// A whole picture fills its box, so one drawn larger than its own needs that many more texels.
+			PixelsPerUnit *= FMath::Max(1.0f, FMath::Max(Size.X / static_cast<float>(Box.X),
+				Size.Y / static_cast<float>(Box.Y)));
+		}
+		return PixelsPerUnit;
 	}
 
 	void MakeBrush(const FSkinSpec& Skin, const FPieceSpec& Spec, FSlateBrush& OutBrush)
@@ -315,21 +414,12 @@ namespace AcUiSkin
 			return nullptr;
 		}
 		const FString Texture = Spec->TexturePrefix + PieceSpec->Name.ToString();
-		const FString Asset = FString::Printf(TEXT("%s/%s.%s"), *Spec->AssetRoot, *Texture, *Texture);
-		UTexture2D* Loaded = LoadObject<UTexture2D>(nullptr, *Asset, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		UTexture2D* Loaded = LoadPieceTexture(Spec->AssetRoot, Texture);
 		if (!Loaded)
 		{
 			SkinState.Misses.Add(PieceSpec->Name, Now);
 			return nullptr;
 		}
-#if WITH_EDITOR
-		// The editor builds a loaded texture in the background and shows a small stand-in meanwhile; a brush made then
-		// kept drawing the stand-in. Finish it first.
-		if (Loaded->IsCompiling())
-		{
-			FTextureCompilingManager::Get().FinishCompilation({Loaded});
-		}
-#endif
 		TUniquePtr<FLoadedPiece> Piece = MakeUnique<FLoadedPiece>();
 		Piece->Texture.Reset(Loaded);
 		Piece->Piece.Brush.SetResourceObject(Loaded);
@@ -337,6 +427,27 @@ namespace AcUiSkin
 		Piece->Piece.Pad = PieceSpec->Pad;
 		Piece->Piece.TexelsPerUnit = static_cast<float>(Spec->TexelsPerUnit);
 		Piece->Piece.bPremultipliedAlpha = Spec->bPremultipliedAlpha;
+		// The other sets draw the same box: the base brush with their texture and their margins' share of it. A set
+		// whose texture is missing is left out, and its draws take the nearest set there is.
+		for (const FPieceSetSpec& SetSpec : PieceSpec->Sets)
+		{
+			UTexture2D* SetTexture = Spec->Sets.IsValidIndex(SetSpec.SetIndex)
+				? LoadPieceTexture(Spec->Sets[SetSpec.SetIndex].AssetRoot, Texture) : nullptr;
+			if (!SetTexture)
+			{
+				continue;
+			}
+			FPieceSet& Set = Piece->Piece.Sets.AddDefaulted_GetRef();
+			Set.Brush = Piece->Piece.Brush;
+			Set.Brush.SetResourceObject(SetTexture);
+			Set.Brush.Margin = FMargin(SetSpec.MarginTexels.Left / SetSpec.SizeTexels.X,
+				SetSpec.MarginTexels.Top / SetSpec.SizeTexels.Y, SetSpec.MarginTexels.Right / SetSpec.SizeTexels.X,
+				SetSpec.MarginTexels.Bottom / SetSpec.SizeTexels.Y);
+			Set.TexelsPerUnit = static_cast<float>(Spec->Sets[SetSpec.SetIndex].TexelsPerUnit);
+			Piece->SetTextures.Emplace(SetTexture);
+		}
+		Piece->Piece.Sets.Sort([](const FPieceSet& Left, const FPieceSet& Right)
+			{ return Left.TexelsPerUnit < Right.TexelsPerUnit; });
 		SkinState.Misses.Remove(PieceSpec->Name);
 		return &SkinState.Loaded.Add(PieceSpec->Name, MoveTemp(Piece))->Piece;
 	}
@@ -376,7 +487,8 @@ namespace AcUiSkin
 		// Drawn in texel space and scaled down, so a nine-slice's edges and a tile's repeat (both of which Slate sizes
 		// from the texture itself) come out at the skin's density; a whole picture just fills its box either way.
 		const FVector2f Origin = Position - FVector2f(Piece.Pad, Piece.Pad);
-		const float Density = Piece.TexelsPerUnit > 0.0f ? Piece.TexelsPerUnit : 1.0f;
+		const FPickedSet Set = Piece.PickSet(GetPixelsPerUnit(Piece, Geometry, Size));
+		const float Density = Set.TexelsPerUnit > 0.0f ? Set.TexelsPerUnit : 1.0f;
 		ESlateDrawEffect EffectiveEffect = Effect;
 		FLinearColor EffectiveTint = Tint;
 		if (Piece.bPremultipliedAlpha)
@@ -406,7 +518,7 @@ namespace AcUiSkin
 			}
 		}
 		FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
-			Geometry.ToPaintGeometry(Grown * Density, FSlateLayoutTransform(1.0f / Density, Origin)), &Piece.Brush,
+			Geometry.ToPaintGeometry(Grown * Density, FSlateLayoutTransform(1.0f / Density, Origin)), Set.Brush,
 			EffectiveEffect, EffectiveTint);
 	}
 }

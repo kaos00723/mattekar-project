@@ -160,7 +160,7 @@ bool FAcBookEditablePageTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the player's own page shows it"), Fixture.Domain->IsPageEditable() &&
 		Fixture.Window->IsEditorShown() && !Fixture.Window->IsStateShown() && !Fixture.Window->IsAuthorShown());
 	TestEqual(TEXT("holding the page's text"), EditorText(Fixture), FString(TEXT("My first words.")));
-	TestTrue(TEXT("drawn for the vellum"), Editor->GetSurface() == EAcUiSurface::Vellum);
+	TestTrue(TEXT("drawn for the book's sheet"), Editor->GetSurface() == EAcUiSurface::Sheet);
 	TestFalse(TEXT("it does not take the keyboard by itself"), Editor->HasKeyboardFocus());
 	TestFalse(TEXT("and can be written in"), Editor->GetIsReadOnly());
 

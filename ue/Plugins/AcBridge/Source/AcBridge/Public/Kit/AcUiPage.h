@@ -2,6 +2,7 @@
 
 #include "AcTextStyle.h"
 #include "Components/Border.h"
+#include "Kit/AcUiKitTypes.h"
 
 #include "AcUiPage.generated.h"
 
@@ -45,10 +46,18 @@ public:
 	 */
 	static UTextBlock* MakeText(UWidgetTree& Tree, FName Name, const FText& Text,
 		AcTextStyle::EAcTextRole Role = AcTextStyle::EAcTextRole::Body, bool bMuted = false, bool bWrap = true,
-		AcTextStyle::EAcTextSurface Surface = AcTextStyle::EAcTextSurface::Hud);
+		AcTextStyle::EAcTextSurface Surface = AcTextStyle::EAcTextSurface::Hud,
+		EAcUiSurface PageSurface = EAcUiSurface::Vellum);
 
-	/** A 1 px rule across a page (document.rule), between its parts. */
-	static UWidget* MakeRule(UWidgetTree& Tree, FName Name);
+	/** A 1 px rule across a page (document.rule), between its parts. PageSurface: as MakeText's. */
+	static UWidget* MakeRule(UWidgetTree& Tree, FName Name, EAcUiSurface PageSurface = EAcUiSurface::Vellum);
+
+	/**
+	 * #8689: what the page is: Vellum (the default; a document, the pre-world's lore) or Sheet, a window's own page
+	 * (the Journal's, the Book's), which under ACUI stands on the window's dark inset with the window's text. Its
+	 * words and rule take the same PageSurface (MakeText, MakeRule), and its controls SetSurface(Sheet). C++ only.
+	 */
+	void SetSurface(EAcUiSurface InSurface);
 
 	//~ UWidget
 	virtual void SynchronizeProperties() override;
@@ -64,4 +73,5 @@ private:
 	void ApplyTheme();
 
 	FDelegateHandle PresentationRefreshHandle;
+	EAcUiSurface Surface = EAcUiSurface::Vellum;
 };

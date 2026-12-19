@@ -87,11 +87,12 @@ TSharedPtr<const FAcUiHoverCardData> AcUiHoverCard::MakeSideCard(const FAcUiHove
 FText AcUiHoverCard::ToText(const FAcUiHoverCardData& Data)
 {
 	TArray<FString> Parts;
+	// The card keeps a subtitle piece's words together with no-break spaces; its text reads them as spaces.
 	const auto AddLine = [&Parts](const FText& Text)
 	{
 		if (!Text.IsEmpty())
 		{
-			Parts.Add(Text.ToString());
+			Parts.Add(Text.ToString().Replace(TEXT("\u00A0"), TEXT(" ")));
 		}
 	};
 	const auto AddRow = [&Parts](const FAcUiHoverCardRow& Row)
@@ -110,7 +111,10 @@ FText AcUiHoverCard::ToText(const FAcUiHoverCardData& Data)
 		}
 		else
 		{
-			Parts.Add(FString::Printf(TEXT("%s: %s"), *Row.Label.ToString(), *Row.Value.ToString()));
+			Parts.Add(Row.SubValue.IsEmpty()
+				? FString::Printf(TEXT("%s: %s"), *Row.Label.ToString(), *Row.Value.ToString())
+				: FString::Printf(TEXT("%s: %s, %s"), *Row.Label.ToString(), *Row.Value.ToString(),
+					*Row.SubValue.ToString()));
 		}
 	};
 

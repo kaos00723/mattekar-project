@@ -454,7 +454,7 @@ namespace AcInventoryHelpers
 		return NSLOCTEXT("MattekarInventory", "ItemInspect", "Inspect");
 	}
 
-	FText DamageTypeLabel(int64 DamageTypeMask)
+	TArray<FText> DamageTypeNames(int64 DamageTypeMask)
 	{
 		// The appraisal's DamageType bits (retail DAMAGE_TYPE), in the order the game lists them.
 		struct FDamageName { uint32 Bit; FText Name; };
@@ -476,6 +476,12 @@ namespace AcInventoryHelpers
 				Found.Add(Name.Name);
 			}
 		}
+		return Found;
+	}
+
+	FText DamageTypeLabel(int64 DamageTypeMask)
+	{
+		const TArray<FText> Found = DamageTypeNames(DamageTypeMask);
 		if (Found.IsEmpty())
 		{
 			return FText::GetEmpty();

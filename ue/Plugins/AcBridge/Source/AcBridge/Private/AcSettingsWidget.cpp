@@ -153,6 +153,7 @@ void UAcSettingsWidget::NativeConstruct()
 		{
 			ApplyFooterSpacing();
 			ApplyHeaderRuleTheme();
+			ApplyCategorySelection();
 			AcSettingsWidgetPrivate::RefreshHeadingTexts();
 			if (ApplyScrollBarTheme())
 			{

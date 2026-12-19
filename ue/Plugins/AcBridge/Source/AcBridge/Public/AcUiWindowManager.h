@@ -428,10 +428,12 @@ public:
 	/** Present was called for this panel (and it has not been garbage collected). */
 	bool IsPresented(const UAcHudPanel* Panel) const;
 	/**
-	 * #8689: true when CanvasRect overlaps another currently shown HUD element's frame on the canvas (used by Edit
-	 * HUD to keep name bars and resize grips clear of neighbouring HUD panels like ItemShortcuts and JumpBar).
+	 * #8721: what Panel's Edit HUD chrome (its name bar row and grip) must keep clear of, on the canvas: every other
+	 * shown HUD element's frame (but its host's or guest's, the link status dot in the radar's corner), the Edit HUD
+	 * toolbar, and the rows and grips of the HUD elements presented before Panel. Only earlier rows count, so each row
+	 * settles on rows that do not move for it.
 	 */
-	bool DoesRectOverlapOtherHudPanel(const UAcHudPanel& Except, const FBox2D& CanvasRect) const;
+	void GatherEditHudChromeObstacles(const UAcHudPanel& Panel, TArray<FBox2D>& OutObstacles) const;
 
 	/**
 	 * A HUD element that follows a drag (a chat tab's window while its tab is dragged) paints in the

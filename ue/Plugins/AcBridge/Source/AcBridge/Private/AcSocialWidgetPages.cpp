@@ -10,12 +10,14 @@
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiHeadedList.h"
+#include "Kit/AcUiKitHeading.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiTextField.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "Components/TextBlock.h"
@@ -24,6 +26,23 @@
 
 namespace AcSocialWidgetPages
 {
+	/**
+	 * A page's heading in its own row (RowName), dressed with ACUI's heading marker and line (#8689); the row is what
+	 * shows and hides with the heading. Other themes show the heading alone, filling the row.
+	 */
+	UHorizontalBox* AddHeading(UWidgetTree& Tree, UVerticalBox& Page, UTextBlock& Heading, const TCHAR* RowName)
+	{
+		UHorizontalBox* Row = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), FName(RowName));
+		Page.AddChildToVerticalBox(Row);
+		if (UHorizontalBoxSlot* HeadingSlot = Row->AddChildToHorizontalBox(&Heading))
+		{
+			HeadingSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			HeadingSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		AcUiKitHeading::Dress(Tree, *Row, Heading);
+		return Row;
+	}
+
 	/** A state block, first in a list (in place of its rows while it has none). */
 	UAcUiStateBlock* MakeState(UWidgetTree& Tree, const TCHAR* Name)
 	{
@@ -127,7 +146,7 @@ UWidget* UAcSocialWidget::BuildAllegiancePage()
 	// The allegiance's name and the player's place in it (retail's Followers and Rank).
 	AllegianceHeading = MakeText(WidgetTree, TEXT("AllegianceHeading"), FText::GetEmpty(),
 		AcTextStyle::EAcTextRole::Heading);
-	AllegiancePage->AddChildToVerticalBox(AllegianceHeading);
+	AllegianceHeadingRow = AddHeading(Tree, *AllegiancePage, *AllegianceHeading, TEXT("AllegianceHeadingRow"));
 	AllegianceSummary = MakeText(WidgetTree, TEXT("AllegianceSummary"), FText::GetEmpty());
 	AllegiancePage->AddChildToVerticalBox(AllegianceSummary);
 	UTextBlock* InviteLine = nullptr;
@@ -199,7 +218,7 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 		UVerticalBox::StaticClass(), TEXT("FellowshipPage"));
 	FellowshipHeading = MakeText(WidgetTree, TEXT("FellowshipHeading"), FText::GetEmpty(),
 		AcTextStyle::EAcTextRole::Heading);
-	FellowshipPage->AddChildToVerticalBox(FellowshipHeading);
+	FellowshipHeadingRow = AddHeading(Tree, *FellowshipPage, *FellowshipHeading, TEXT("FellowshipHeadingRow"));
 	UTextBlock* InviteLine = nullptr;
 	UAcUiButton* Accept = nullptr;
 	UAcUiButton* Decline = nullptr;
@@ -222,7 +241,7 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 		NSLOCTEXT("MattekarSocial", "FellowshipName", "Fellowship Name"));
 	CreateArea->AddChildToVerticalBox(FellowshipNameInput);
 	ShareXpCheck = MakeCheck(WidgetTree, TEXT("SocialShareXp"),
-		NSLOCTEXT("MattekarSocial", "ShareXp", "Share fellowship experience and luminance"));
+		NSLOCTEXT("MattekarSocial", "ShareXp", "Share Fellowship Experience and Luminance"));
 	CreateArea->AddChildToVerticalBox(ShareXpCheck);
 	IgnoreFellowshipCheck = MakeCheck(WidgetTree, TEXT("SocialIgnoreFellowship"),
 		NSLOCTEXT("MattekarSocial", "IgnoreFellowship", "Ignore Fellowship Requests"));

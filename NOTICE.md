@@ -101,8 +101,8 @@ grounds and its typeface choice are taken from the kit's `assets/tokens.json` in
 is recorded in `provenance.json` beside each import. ACUI's `assets/game/` (retail Turbine art, not MIT) and
 its `sym_wiki` piece are not imported. Quattrocento, the kit's typeface, is listed under the fonts below.
 ACUI's MIT licence text ships with the bundle under `licenses/third_party/acui/`.
-`tools/interface_art/acui_kit.py` imports the included set 160 textures into
-`ue/SourceArt/Mattekar/UI/AcuiKit/` and `/Game/Mattekar/UI/AcuiKit/`. It copies the upstream pieces
+`tools/interface_art/acui_kit.py` imports the included texture sets (160, and 80 to 140 in `Set<N>/`
+subfolders) into `ue/SourceArt/Mattekar/UI/AcuiKit/` and `/Game/Mattekar/UI/AcuiKit/`. It copies the upstream pieces
 unchanged and derives tab frames and face masks. A Mattekar-authored overlay adds 27 pieces
 (stepper, toast, Edit HUD handles, colour wheel ring) in ACUI's style (MIT). The source folder includes
 ACUI's MIT notice and records the overlay and the derived pieces in `provenance.json`.

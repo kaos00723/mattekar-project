@@ -36,6 +36,7 @@
 using AcTextStyle::EAcTextRole;
 #include "MattekarSettingsSubsystem.h"
 
+using AcSettingsWidgetPrivate::AddHeadingRow;
 using AcSettingsWidgetPrivate::AddSectionHeading;
 using AcSettingsWidgetPrivate::AddVertical;
 using AcSettingsWidgetPrivate::MakeBody;
@@ -224,7 +225,7 @@ void UAcSettingsWidget::RebuildPresentationRows()
 			"Your requested choices are retained. Unavailable content may use a safe fallback."),
 		true), FMargin(0.0f, 2.0f, 0.0f, 12.0f));
 	AddSeasonRows();
-	AddVertical(SettingsRows, AcTextStyle::MakeText(
+	AddHeadingRow(WidgetTree, SettingsRows, AcTextStyle::MakeText(
 		WidgetTree, TEXT("PresentationAdvancedTitle"),
 		NSLOCTEXT("MattekarSettings", "PresentationAdvancedTitle",
 			"Advanced Family Overrides"),
@@ -392,7 +393,7 @@ void UAcSettingsWidget::RebuildControlsRows()
 		NSLOCTEXT("MattekarSettings", "InvertVerticalDescription", "Reverses vertical camera motion on this machine."),
 		InvertVerticalCheckBox), FMargin(0.0f, 6.0f));
 	AddDefaultCameraDistanceRows();
-	AddVertical(SettingsRows, AcTextStyle::MakeText(WidgetTree,
+	AddHeadingRow(WidgetTree, SettingsRows, AcTextStyle::MakeText(WidgetTree,
 		TEXT("BindingsHeading"),
 		NSLOCTEXT("MattekarSettings", "BindingsTitle", "Action Bindings"),
 		EAcTextRole::Heading, AcTextStyle::EAcTextSurface::Settings),

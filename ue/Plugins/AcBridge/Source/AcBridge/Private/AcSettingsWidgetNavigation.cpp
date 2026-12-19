@@ -7,6 +7,7 @@
 #include "AcSettingsModel.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Kit/AcUiSkinFrame.h"
 #include "Components/HorizontalBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
@@ -111,6 +112,7 @@ void UAcSettingsWidget::ShowSettingsPage()
 	{
 		return;
 	}
+	ApplyCategorySelection();
 	// A layout question belongs to the page it was asked on: a page switch answers it no, as the rebuild that went
 	// with every switch did. The answer hands focus back to the asking button, on the page going away, so the shown
 	// page's category takes it instead.
@@ -233,14 +235,7 @@ void UAcSettingsWidget::FocusInitialControl()
 		{
 			return;
 		}
-		UButton* CategoryButton = Shell.ActiveCategory == TEXT("Presentation")
-			? PresentationButton : Shell.ActiveCategory == TEXT("Graphics")
-			? GraphicsButton : Shell.ActiveCategory == TEXT("Controls")
-			? ControlsButton : Shell.ActiveCategory == TEXT("Accessibility")
-			? AccessibilityButton : Shell.ActiveCategory == TEXT("Audio")
-				? AudioButton : Shell.ActiveCategory == TEXT("Gameplay")
-					? GameplayButton : InterfaceButton;
-		if (CategoryButton != nullptr) { CategoryButton->SetKeyboardFocus(); }
+		FocusActiveCategoryButton();
 		return;
 	}
 	if (Shell.bShowingCredits && CreditsBackButton != nullptr)
@@ -290,15 +285,44 @@ void UAcSettingsWidget::ShowSettings(bool bDirectEntry, FName CategoryId)
 	FocusActiveCategoryButton();
 }
 
-void UAcSettingsWidget::FocusActiveCategoryButton()
+UAcUiButton* UAcSettingsWidget::GetActiveCategoryButton() const
 {
-	UButton* CategoryButton = Shell.ActiveCategory == TEXT("Presentation") ? PresentationButton
+	return Shell.ActiveCategory == TEXT("Presentation") ? PresentationButton
 		: Shell.ActiveCategory == TEXT("Graphics") ? GraphicsButton
 		: Shell.ActiveCategory == TEXT("Controls") ? ControlsButton
 		: Shell.ActiveCategory == TEXT("Accessibility") ? AccessibilityButton
 		: Shell.ActiveCategory == TEXT("Audio") ? AudioButton
 		: Shell.ActiveCategory == TEXT("Gameplay") ? GameplayButton : InterfaceButton;
-	if (CategoryButton) { CategoryButton->SetKeyboardFocus(); }
+}
+
+void UAcSettingsWidget::FocusActiveCategoryButton()
+{
+	if (UAcUiButton* CategoryButton = GetActiveCategoryButton())
+	{
+		CategoryButton->SetKeyboardFocus();
+	}
+}
+
+void UAcSettingsWidget::ApplyCategorySelection()
+{
+	// The open category draws on ACUI's red plate, held down: the grey plate held down is too close to its rest to
+	// read as selected. A word button's toggle also draws held down on Classic's bar, so only a skin with window art
+	// sets either: Classic and Mattekar keep the rail as it was.
+	const UAcUiButton* Active = AcUiSkinFrame::IsShown() ? GetActiveCategoryButton() : nullptr;
+	for (UAcUiButton* Button : {InterfaceButton.Get(), PresentationButton.Get(), GraphicsButton.Get(),
+		ControlsButton.Get(), AccessibilityButton.Get(), AudioButton.Get(), GameplayButton.Get()})
+	{
+		if (Button)
+		{
+			const bool bSelected = Button == Active;
+			const EAcUiButtonRole Role = bSelected ? EAcUiButtonRole::Primary : EAcUiButtonRole::Secondary;
+			if (Button->GetRole() != Role)
+			{
+				Button->SetRole(Role);
+			}
+			Button->SetToggled(bSelected);
+		}
+	}
 }
 
 bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
