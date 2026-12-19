@@ -525,8 +525,7 @@ void UAcChatDomain::AnnounceNewestLine(TOptional<uint32> RetailSequence, TOption
 	// strip counts; a window of one tab shows it, so counts nothing), unless the tab counts none (#2621).
 	for (const FAcLayoutChatTab& Tab : Tabs)
 	{
-		if ((!Newest.LocalCommandTab || *Newest.LocalCommandTab == Tab.Id) && !IsShownTab(Tab) &&
-			AcChatTabs::CountsUnread(Tab) && AcChatTabs::Selects(Tab.Filters, Newest.Kind))
+		if (!IsShownTab(Tab) && AcChatTabs::CountsUnread(Tab) && Newest.ShowsIn(Tab.Id, Tab.Filters))
 		{
 			++UnreadCounts.FindOrAdd(Tab.Id);
 			if (Newest.Kind == EAcChatKind::Tell)

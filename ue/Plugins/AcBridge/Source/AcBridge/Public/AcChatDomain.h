@@ -340,10 +340,17 @@ public:
 	/** Tests: take Folder as the installed client's folder for /log's names. */
 	void SetLogFolderForTesting(const FString& Folder) { LogFolderForTesting = Folder; }
 	/**
-	 * #8743: a line the client writes itself (Find Target's alert), never sent: a game line of type 0 (green), shown
-	 * where the game's system lines show, in the main Chat tab by default.
+	 * #8743, #8790: a line the client writes itself (Find Target's alert), never sent: a game line of type 0 (green),
+	 * shown only in the tab ResolveNoticeTab(TabId) names, whatever its filters say, and in retail's main chat window.
 	 */
-	void PostLocalNotice(const FString& Text) { PostLogNotice(Text); }
+	void PostTabNotice(const FString& Text, const FString& TabId);
+	/** Main Chat: the Chat window's main tab (the first on its strip), or empty with no tabs. */
+	FString GetMainChatTabId() const;
+	/**
+	 * Where a notice for TabId goes: that tab while it exists and its window is shown, else Main Chat (an empty TabId
+	 * is Main Chat).
+	 */
+	FString ResolveNoticeTab(const FString& TabId) const;
 
 private:
 	friend class UAcChatWidget;

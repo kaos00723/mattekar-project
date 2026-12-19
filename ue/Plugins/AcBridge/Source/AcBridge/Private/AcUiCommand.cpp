@@ -182,7 +182,7 @@ static bool FindUiActionFields(const FString& Action, TArray<FString>& OutFields
 	if (Action == TEXT("world_tooltip"))
 	{
 		OutFields = {TEXT("op"), TEXT("iid"), TEXT("anchor"), TEXT("x"), TEXT("y"), TEXT("label"), TEXT("kind"),
-			TEXT("health"), TEXT("settle_frames")};
+			TEXT("health"), TEXT("level"), TEXT("settle_frames")};
 		return true;
 	}
 #endif

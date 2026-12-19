@@ -1211,6 +1211,7 @@ UAcSetupLightService::EDungeonTreatment UAcSetupLightService::ResolveDungeonTrea
 		}
 		if (*bOwns) { return EDungeonTreatment::Retired; }
 		if (Entry.bMarker && (AcRetiredMarkers::IsGradeMarker(Entry.SetupId) || Entry.SetupId == 0x02000363 ||
+			Entry.SetupId == AcRetiredMarkers::GalleryMarker ||
 			Entry.SetupId == AcRetiredMarkers::GreenPassageMarker || Entry.SetupId == AcRetiredMarkers::WarmChamberMarker) &&
 			Owner && IsWorldArtRemastered(*Owner))
 		{

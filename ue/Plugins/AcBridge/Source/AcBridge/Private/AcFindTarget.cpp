@@ -1,5 +1,6 @@
 #include "AcFindTarget.h"
 
+#include "AcLayoutProfileStore.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Serialization/JsonReader.h"
@@ -115,6 +116,10 @@ FString AcFindTarget::Encode(const TConstArrayView<FWatchName> List, const FOpti
 	{
 		OptionsObject->SetStringField(TEXT("sound"), Options.SoundName);
 	}
+	if (AcLayoutProfileFormat::IsValidChatTabId(Options.ChatTabId))
+	{
+		OptionsObject->SetStringField(TEXT("chat_tab"), Options.ChatTabId);
+	}
 	Root->SetObjectField(TEXT("options"), OptionsObject);
 	TArray<TSharedPtr<FJsonValue>> Names;
 	for (const FWatchName& Name : List)
@@ -168,6 +173,13 @@ bool AcFindTarget::Decode(const FString& Text, TArray<FWatchName>& OutList, FOpt
 		{
 			// Only a name to show: the sound itself is the client's own copy beside the list.
 			OutOptions.SoundName = Sound.TrimStartAndEnd().Left(MaxSoundNameLength);
+		}
+		// #8790: a tab id that is not one is Main Chat. A valid id the profile no longer has is kept: the alert falls
+		// back to Main Chat while that tab is gone.
+		if (FString ChatTab; (*OptionsObject)->TryGetStringField(TEXT("chat_tab"), ChatTab) &&
+			AcLayoutProfileFormat::IsValidChatTabId(ChatTab))
+		{
+			OutOptions.ChatTabId = ChatTab;
 		}
 		FString Order;
 		if ((*OptionsObject)->TryGetStringField(TEXT("order"), Order))

@@ -113,8 +113,16 @@ namespace AcUiKitMetrics
 	inline constexpr float ListRowPaddingX = 8.0f;
 	inline constexpr float ListRowPaddingY = 3.0f;
 	inline constexpr float ListColumnGap = 8.0f;
+	/** A list row's button content padding (SButton's own default, set explicitly so a head rule can reach past it). */
+	inline constexpr float ListRowButtonPaddingX = 4.0f;
+	inline constexpr float ListRowButtonPaddingY = 2.0f;
 	/** A list's scroll bar (and its gutter while the list scrolls). */
 	inline constexpr float ListScrollBarThickness = 6.0f;
+	/**
+	 * #8689: how far a list framed in ACUI's list_box sets its rows, bar and head row in from the box's edge (2 u
+	 * clears the frame's 1.25..1.875 u gold rim on all four sides).
+	 */
+	inline constexpr float ListBoxContentInset = 2.0f;
 	/** An icon cell's icon (square), which Text Scale leaves alone. */
 	inline constexpr float ListIconSize = 24.0f;
 	/** An item cell's tile (square): retail's item art at its own size, which Text Scale leaves alone. */

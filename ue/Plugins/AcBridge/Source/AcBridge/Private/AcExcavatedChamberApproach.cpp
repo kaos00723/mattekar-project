@@ -213,12 +213,14 @@ struct FChamberSample
 };
 }
 
-// Small rooms use the same centre as the large vault. Rotate each
+using AcExcavatedPassageMesh::FChamberDoors;
+
+// Both room sizes use the same centre as the large vault. Rotate each
 // real doorway onto the entry sculpt, then bend its tread into the room.
-static FChamberSample SampleChamber(const FVector& P, uint8 SmallOpenings)
+static FChamberSample SampleChamber(const FVector& P, FChamberDoors Doors)
 {
 	FChamberSample Sample;
-	if (!SmallOpenings)
+	if (!Doors.Corners && !Doors.Sides)
 	{
 		Sample.MouthPoint = P;
 		Sample.Track = TrackDistance(P);
@@ -235,12 +237,14 @@ static FChamberSample SampleChamber(const FVector& P, uint8 SmallOpenings)
 	const FVector Axes[] = {FVector::XAxisVector, FVector::YAxisVector, -FVector::XAxisVector, -FVector::YAxisVector};
 	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
-		if (!(SmallOpenings & (1u << Corner))) { continue; }
+		const bool bSide = (Doors.Sides & (1u << ((Corner + 1) % 4))) != 0;
+		if (!bSide && !(Doors.Corners & (1u << Corner))) { continue; }
 		const FVector Across = Axes[Corner], Inward = Axes[(Corner + 1) % 4];
-		const double Side = FVector::DotProduct(Relative, Across) + 500.;
-		const double Depth = FVector::DotProduct(Relative, Inward) + 1000.;
+		const double Side = FVector::DotProduct(Relative, Across) + (bSide ? 0. : 500.);
+		const double Depth = FVector::DotProduct(Relative, Inward) + (bSide ? 1500. : 1000.);
 		const double Bend = FMath::SmoothStep(330., 1000., Depth);
-		const double Lane = FVector2D(Side - 500. * Bend, FMath::Max(0., Depth - 1000.)).Size();
+		const double Lane = bSide ? FVector2D(Side, FMath::Max(0., Depth - 1500.)).Size() :
+			FVector2D(Side - 500. * Bend, FMath::Max(0., Depth - 1000.)).Size();
 		Sample.Track = FMath::Min(Sample.Track, Lane);
 		const double Distance = FVector2D(Side, Depth).Size();
 		if (Distance < Sample.Distance)
@@ -389,7 +393,7 @@ static FVector RoundMouthBanks(const FChamberSample& Sample, FVector* InOutNorma
 }
 
 static FVector ChamberOffset(const FVector& P, double& OutCut, FChamberFloor& OutFloor,
-	uint8 SmallOpenings = 0, FVector* InOutNormal = nullptr)
+	FChamberDoors Doors = {}, FVector* InOutNormal = nullptr)
 {
 	const double X = P.X - 1000., Y = P.Y - 1000.;
 	const double WeightX = FMath::SmoothStep(-260., 260., FMath::Abs(X) - FMath::Abs(Y));
@@ -436,10 +440,10 @@ static FVector ChamberOffset(const FVector& P, double& OutCut, FChamberFloor& Ou
 		FVector2D(P.X - 1295., P.Y - 620.).Size());
 	const double Ledges = Roof * (Shelf * FaultReach * (28. + 31. * Island) + 19. * Break + 12. * Fold);
 	const double Vault = 10. + (73. + 22. * Island) * Fault + 10. * Fold + 8. * Break + Plates * Seat * FaultReach + Ledges;
-	const FChamberSample Sample = SampleChamber(P, SmallOpenings);
+	const FChamberSample Sample = SampleChamber(P, Doors);
 	const double Keep = 1. - Sample.Opening * Fade(375., 443., P.Z);
 	OutCut = FMath::Lerp(FMath::Clamp(Cut, 0., 1.) * Bank, Fault, Crown) * Keep;
-	OutFloor = FitTerraceFloor(P, Sample, SmallOpenings != 0);
+	OutFloor = FitTerraceFloor(P, Sample, Doors.Corners != 0);
 	// Native banks can be walked right up to their 3 m crest. Recess the
 	// wall above that crest until the rock is above a standing character.
 	const double Wall = FMath::SmoothStep(300., 390., P.Z);
@@ -489,7 +493,7 @@ double AcExcavatedPassageMesh::ChamberRoofHeight(const FVector& Native)
 	return Native.Z + ChamberOffset(Native, Cut, Floor).Z;
 }
 
-static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalNormal, const FTransform& Frame, uint8 SmallOpenings)
+static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalNormal, const FTransform& Frame, FChamberDoors Doors)
 {
 	const FVector P = Frame.TransformPosition(Local);
 	const double X = P.X - 1000., Y = P.Y - 1000.;
@@ -497,26 +501,26 @@ static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalN
 	const FVector Facing = FVector(-FMath::Sign(X) * WeightX, -FMath::Sign(Y) * (1. - WeightX), 0.).GetSafeNormal();
 	const double Pitch = FMath::SmoothStep(0., 53., P.Z) * FMath::Lerp(.52, .997, FMath::SmoothStep(240., 365., P.Z));
 	const FVector Lower = Facing * Pitch + FVector::UpVector * FMath::Sqrt(1. - Pitch * Pitch);
-	const double RoofPitch = .54 * FMath::SmoothStep(SmallOpenings ? 400. : 900., SmallOpenings ? 920. : 1420., FMath::Max(FMath::Abs(X), FMath::Abs(Y)));
+	const double RoofPitch = .54 * FMath::SmoothStep(Doors.Corners ? 400. : 900., Doors.Corners ? 920. : 1420., FMath::Max(FMath::Abs(X), FMath::Abs(Y)));
 	const FVector Roof = Facing * RoofPitch - FVector::UpVector * FMath::Sqrt(1. - RoofPitch * RoofPitch);
 	const FVector Sculpt = FMath::Lerp(Lower, Roof, FMath::SmoothStep(540., 665., P.Z)).GetSafeNormal();
 	const FVector Host = Frame.TransformVectorNoScale(LocalNormal);
-	const FChamberSample Sample = SampleChamber(P, SmallOpenings);
+	const FChamberSample Sample = SampleChamber(P, Doors);
 	const FChamberMouth Mouth = FitChamberMouth(Sample.MouthPoint);
 	const double Reveal = FMath::Max(Fade(215., 355., Sample.Track) * Fade(345., 418., P.Z),
 		FMath::SmoothStep(0., 18., Mouth.Overhang));
 	FVector Base = FMath::Lerp(Sculpt, Host, FMath::Lerp(.20, 1., Reveal)).GetSafeNormal();
 	double Cut = 0., Unused = 0.;
 	FChamberFloor Floor;
-	const FVector Offset = ChamberOffset(P, Cut, Floor, SmallOpenings, &Base);
+	const FVector Offset = ChamberOffset(P, Cut, Floor, Doors, &Base);
 	const FVector Along = AcEnvCellPatch::Along(Base);
 	const FVector Rise = FVector::CrossProduct(Base, Along);
 	// Transform the surface tangents by the same displacement that forms the ledge.
 	const auto Bent = [&](const FVector& Tangent)
 	{
 		FChamberFloor UnusedFloor;
-		const FVector Ahead = ChamberOffset(P + Tangent * 6., Unused, UnusedFloor, SmallOpenings);
-		const FVector Behind = ChamberOffset(P - Tangent * 6., Unused, UnusedFloor, SmallOpenings);
+		const FVector Ahead = ChamberOffset(P + Tangent * 6., Unused, UnusedFloor, Doors);
+		const FVector Behind = ChamberOffset(P - Tangent * 6., Unused, UnusedFloor, Doors);
 		return Tangent + (Ahead - Behind) / 12.;
 	};
 	const FVector BedNormal = FVector::CrossProduct(Bent(Along), Bent(Rise)).GetSafeNormal();
@@ -533,7 +537,7 @@ static FProcMeshVertex ChamberVertex(const FVector& Local, const FVector& LocalN
 	V.UV0 = FVector2D(Sample.Track * (1. - .25 * ChamberWear(P, Sample.Track)), SurfaceHeight) / 100.;
 	// The bank toe is one tile from the room centre. Below the arch use
 	// the negative half of the shoulder channel for sediment and seepage.
-	const double Toe = FMath::SmoothStep(SmallOpenings ? 185. : 685., SmallOpenings ? 495. : 995., FMath::Max(FMath::Abs(X), FMath::Abs(Y))) *
+	const double Toe = FMath::SmoothStep(Doors.Corners ? 185. : 685., Doors.Corners ? 495. : 995., FMath::Max(FMath::Abs(X), FMath::Abs(Y))) *
 		Fade(10., 104., P.Z) * FMath::SmoothStep(165., 316., Sample.Track);
 	V.UV1 = FVector2D(FMath::Max(Mouth.Recess, Mouth.Reveal), Mouth.Shoulder - Toe);
 	return V;
@@ -607,7 +611,7 @@ void AcExcavatedPassageMesh::AddChamberPanel(TArray<FProcMeshSection>& Levels, c
 // Only a sloped face with an edge on the native floor owns a deposit.
 // Ignore horizontal tile seams and the openings at both ends of the lane.
 static void AddChamberScree(TArray<FProcMeshSection>& Levels, TConstArrayView<FVector> Points,
-	const FVector& Normal, const FTransform& Frame, uint8 SmallOpenings)
+	const FVector& Normal, const FTransform& Frame, FChamberDoors Doors)
 {
 	const FVector Inward = Normal.GetSafeNormal2D();
 	for (int32 Edge = 0; Edge < Points.Num(); ++Edge)
@@ -621,8 +625,8 @@ static void AddChamberScree(TArray<FProcMeshSection>& Levels, TConstArrayView<FV
 		// A steep return sheds a small fan at its chamber end. Its other
 		// floor edges run to the socket and should not get a row of stones.
 		const bool bReturn = Normal.Z < .25;
-		const double StartRange = SampleChamber(Start, SmallOpenings).Distance;
-		const double EndRange = SampleChamber(End, SmallOpenings).Distance;
+		const double StartRange = SampleChamber(Start, Doors).Distance;
+		const double EndRange = SampleChamber(End, Doors).Distance;
 		if (bReturn && FMath::Max(StartRange, EndRange) < 500.) { continue; }
 		const double First = bReturn ? Random.FRandRange(36.f, 82.f) : Random.FRandRange(20.f, 94.f);
 		for (double Run = First; Run < Length; Run += (bReturn ? Length : Random.FRandRange(85.f, 228.f)))
@@ -638,7 +642,7 @@ static void AddChamberScree(TArray<FProcMeshSection>& Levels, TConstArrayView<FV
 				if (Station < Radius || Station + Radius > Length) { continue; }
 				const double Drift = Reach * FMath::Square(Random.FRand()) * (1. - .7 * Size);
 				const FVector Center = A + Station * Along + (Radius + Drift) * Inward;
-				if (!bReturn && SampleChamber(Frame.TransformPosition(Center), SmallOpenings).Track < 206. + Radius) { continue; }
+				if (!bReturn && SampleChamber(Frame.TransformPosition(Center), Doors).Track < 206. + Radius) { continue; }
 				const uint32 Seed = Random.GetUnsignedInt();
 				for (int32 Level = 0; Level < Levels.Num(); ++Level)
 				{
@@ -652,10 +656,10 @@ static void AddChamberScree(TArray<FProcMeshSection>& Levels, TConstArrayView<FV
 	}
 }
 
-TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, uint8 SmallOpenings)
+TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, FChamberDoors Doors)
 {
 	FTransform Frame = EntranceFrame;
-	if (SmallOpenings) { Frame.AddToTranslation(FVector(500., 500., 0.)); }
+	if (Doors.Corners) { Frame.AddToTranslation(FVector(500., 500., 0.)); }
 	TArray<FProcMeshSection> Levels;
 	Levels.SetNum(3);
 	for (const FAcEnvCellPatch& Patch : Cell.Patches)
@@ -672,11 +676,11 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamber(const FAcEnvCell& 
 		const double Spacing = Normal.Z > .99 ? 23. : (Normal.Z > .1 && Normal.Z < .25 ? 12. : 19.);
 		AddChamberPanel(Levels, Points, Spacing, 24., [&](const FVector& Point)
 		{
-			return ChamberVertex(Point, Normal, Frame, SmallOpenings);
+			return ChamberVertex(Point, Normal, Frame, Doors);
 		});
 		if (Normal.Z > .1 && Normal.Z < .99)
 		{
-			AddChamberScree(Levels, Points, Normal, Frame, SmallOpenings);
+			AddChamberScree(Levels, Points, Normal, Frame, Doors);
 		}
 	}
 	return Levels;

@@ -8,6 +8,7 @@
 #include "AcTextStyle.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiSlider.h"
 #include "Kit/AcUiWindowFrame.h"
@@ -33,6 +34,10 @@ static const FName GAcFindTargetChooseSound(TEXT("ChooseSound"));
 static const FName GAcFindTargetUseDefault(TEXT("UseDefault"));
 static const FName GAcFindTargetTestSound(TEXT("TestSound"));
 static constexpr float GAcFindTargetSliderWidth = 236.0f;
+/** Chat Alert's drop-down (standards/windows/find_target.md: 188 wide). */
+static constexpr float GAcFindTargetChatTabWidth = 188.0f;
+/** Main Chat's key: no chat tab id starts with @ (AcLayoutProfileFormat::IsValidChatTabId). */
+static const FName GAcFindTargetMainChatKey(TEXT("@MainChat"));
 /** The sound buttons share the row, this far apart (standards/windows/find_target.md). */
 static constexpr float GAcFindTargetSoundButtonGap = 12.0f;
 
@@ -106,7 +111,25 @@ UWidget* UAcFindTargetWidget::BuildOptionsPage()
 		LOCTEXT("ChatAlertNote", "A green line in Chat names each new target and how far away it is. Only you see it."),
 		GAcFindTargetChatOption);
 	ChatAlertCheck->OnPayloadCheckChanged().AddUObject(this, &UAcFindTargetWidget::HandleOptionChecked);
-	AddStacked(*Page, ChatAlertCheck, AcFindTargetWidgetParts::Gap);
+	// #8790: its chat tab, a drop-down ending at the content's right (standards/windows/find_target.md).
+	UHorizontalBox* ChatRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("FindTargetChatRow"));
+	if (UHorizontalBoxSlot* CheckSlot = ChatRow->AddChildToHorizontalBox(ChatAlertCheck))
+	{
+		CheckSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		CheckSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	USizeBox* ChatTabWidth = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("FindTargetChatTabWidth"));
+	ChatTabWidth->SetWidthOverride(GAcFindTargetChatTabWidth);
+	ChatTabDropdown = Tree.ConstructWidget<UAcUiDropdown>(UAcUiDropdown::StaticClass(), TEXT("FindTargetChatTab"));
+	ChatTabDropdown->SetAccessibleLabel(LOCTEXT("ChatTabLabel", "Alert Chat Tab"));
+	ChatTabDropdown->OnDropdownKeyChanged().AddUObject(this, &UAcFindTargetWidget::HandleChatTabChanged);
+	ChatTabWidth->AddChild(ChatTabDropdown);
+	if (UHorizontalBoxSlot* TabSlot = ChatRow->AddChildToHorizontalBox(ChatTabWidth))
+	{
+		TabSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
+		TabSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	AddStacked(*Page, ChatRow, AcFindTargetWidgetParts::Gap);
 
 	UHorizontalBox* SoundRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("FindTargetSoundRow"));
 	SoundAlertCheck = MakeOptionCheck(Tree, TEXT("FindTargetSoundAlert"), LOCTEXT("SoundAlert", "Sound Alert"),
@@ -181,6 +204,7 @@ void UAcFindTargetWidget::RefreshOptions()
 	WatchCheck->SetIsChecked(Options.bWatch);
 	MarkCheck->SetIsChecked(Options.bMarkInWorld);
 	ChatAlertCheck->SetIsChecked(Options.bChatAlert);
+	RefreshChatTabChoices();
 	SoundAlertCheck->SetIsChecked(Options.bSoundAlert);
 	RangeSlider->SetValue(static_cast<float>(Options.DetectionRange));
 	RangeValue->SetText(FText::FromString(AcFindTarget::FormatDistance(Options.DetectionRange)));
@@ -226,6 +250,53 @@ void UAcFindTargetWidget::HandleOptionChecked(UAcUiCheckBox& CheckBox, const boo
 	else if (Payload.Key == GAcFindTargetSoundOption)
 	{
 		Options.bSoundAlert = bChecked;
+	}
+	Domain->SetOptions(Options);
+}
+
+void UAcFindTargetWidget::RefreshChatTabChoices()
+{
+	// Main Chat (the Chat window's main tab), then each other tab by the player's name for it; a name two tabs share
+	// is told apart by its place, as the dropdown's labels must differ.
+	TArray<FAcUiDropdownOption> Choices;
+	Choices.Add({GAcFindTargetMainChatKey, LOCTEXT("MainChat", "Main Chat")});
+	TSet<FString> Used = {Choices[0].Label.ToString()};
+	for (const AcFindTarget::FChatTabChoice& Tab : Domain->GetChatTabChoices())
+	{
+		FString Label = Tab.Name;
+		for (int32 Suffix = 2; Used.Contains(Label); ++Suffix)
+		{
+			Label = FString::Printf(TEXT("%s (%d)"), *Tab.Name, Suffix);
+		}
+		Used.Add(Label);
+		Choices.Add({FName(*Tab.TabId), FText::FromString(Label)});
+	}
+	ChatTabDropdown->SetOptions(Choices);
+	// A saved tab that is gone shows as Main Chat, where its lines go; the choice is kept until the player makes another.
+	const FString& Saved = Domain->GetOptions().ChatTabId;
+	if (Saved.IsEmpty() || !ChatTabDropdown->SetSelectedKey(FName(*Saved)))
+	{
+		ChatTabDropdown->SetSelectedKey(GAcFindTargetMainChatKey);
+	}
+}
+
+void UAcFindTargetWidget::HandleChatTabChanged(UAcUiDropdown& Dropdown, const FName Key)
+{
+	(void)Dropdown;
+	if (bRefreshing || !Domain)
+	{
+		return;
+	}
+	AcFindTarget::FOptions Options = Domain->GetOptions();
+	Options.ChatTabId.Reset();
+	// The tab's own id, not the key's spelling (an FName keeps the case it was first made with).
+	for (const AcFindTarget::FChatTabChoice& Tab : Domain->GetChatTabChoices())
+	{
+		if (Key != GAcFindTargetMainChatKey && FName(*Tab.TabId) == Key)
+		{
+			Options.ChatTabId = Tab.TabId;
+			break;
+		}
 	}
 	Domain->SetOptions(Options);
 }

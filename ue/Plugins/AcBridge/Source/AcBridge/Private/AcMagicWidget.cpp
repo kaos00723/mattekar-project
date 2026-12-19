@@ -10,6 +10,7 @@
 #include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
@@ -254,15 +255,13 @@ void UAcMagicWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	// #2475: the lists keep their scroll bar's room whether or not they scroll, so a list growing past the view
-	// moves nothing (under ACUI, #8689 F04, a list in list_box gives it up while nothing scrolls), and each header
-	// steps in by the room its list's bar takes to stay over its columns.
-	const TPair<UScrollBox*, UAcUiListRow*> Lists[] = {{SpellRows, SpellHeader}, {EffectRows, EffectHeader}, {ComponentRows, ComponentHeader}};
-	for (const TPair<UScrollBox*, UAcUiListRow*>& List : Lists)
+	// moves nothing (under ACUI, #8689 F04, a list in list_box gives it up while nothing scrolls); each header
+	// follows its list's bar (UAcUiHeadedList).
+	for (UScrollBox* List : {SpellRows.Get(), EffectRows.Get(), ComponentRows.Get()})
 	{
-		if (List.Key != nullptr && List.Value != nullptr)
+		if (List)
 		{
-			KeepScrollBarRoom(*List.Key);
-			List.Value->FollowScrollBarRoom(*List.Key);
+			KeepScrollBarRoom(*List);
 		}
 	}
 	SetMagicDomain(Domain);
@@ -444,29 +443,18 @@ UWidget* UAcMagicWidget::BuildSpellbookPage()
 	SpellHeader = UAcUiListRow::MakeHeader(Tree, TEXT("MagicSpellHeader"), AcMagicWidgetParts::SpellColumns(),
 		{FText::GetEmpty(), NSLOCTEXT("MattekarMagic", "SpellColumn", "Spell"),
 			NSLOCTEXT("MattekarMagic", "SchoolColumn", "School"), NSLOCTEXT("MattekarMagic", "LevelColumn", "Level")});
-	if (UVerticalBoxSlot* HeaderSlot = Page->AddChildToVerticalBox(SpellHeader))
-	{
-		HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, GAcMagicHeaderGap));
-	}
-	UOverlay* ListArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("SpellListArea"));
+	SpellRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("SpellRows"));
+	SpellRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	// #8779: the header stands over its rows (inside their list_box under ACUI) and keeps the bar's room (#2475).
+	UAcUiHeadedList* ListArea = UAcUiHeadedList::Make(Tree, TEXT("SpellListArea"), *SpellHeader, *SpellRows,
+		GAcMagicHeaderGap, true);
 	if (UVerticalBoxSlot* AreaSlot = Page->AddChildToVerticalBox(ListArea))
 	{
 		AreaSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	SpellRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("SpellRows"));
-	SpellRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
-	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(SpellRows))
-	{
-		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
-		RowsSlot->SetVerticalAlignment(VAlign_Fill);
-	}
 	SpellState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("MagicSpellState"));
 	SpellState->OnPayloadActionClicked().AddUObject(this, &UAcMagicWidget::HandleStateAction);
-	if (UOverlaySlot* StateSlot = ListArea->AddChildToOverlay(SpellState))
-	{
-		StateSlot->SetHorizontalAlignment(HAlign_Fill);
-		StateSlot->SetVerticalAlignment(VAlign_Top);
-	}
+	ListArea->AddOverlay(*SpellState);
 
 	PagingRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("SpellPaging"));
 	if (UVerticalBoxSlot* PagingSlot = Page->AddChildToVerticalBox(PagingRow))
@@ -571,29 +559,17 @@ UWidget* UAcMagicWidget::BuildEffectsPage()
 	EffectHeader = UAcUiListRow::MakeHeader(Tree, TEXT("MagicEffectHeader"), AcMagicWidgetParts::EffectColumns(),
 		{FText::GetEmpty(), NSLOCTEXT("MattekarMagic", "EffectColumn", "Effect"),
 			NSLOCTEXT("MattekarMagic", "RemainingColumn", "Time Left")});
-	if (UVerticalBoxSlot* HeaderSlot = Page->AddChildToVerticalBox(EffectHeader))
-	{
-		HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, GAcMagicHeaderGap));
-	}
-	UOverlay* ListArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("EffectListArea"));
+	EffectRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EffectRows"));
+	EffectRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	UAcUiHeadedList* ListArea = UAcUiHeadedList::Make(Tree, TEXT("EffectListArea"), *EffectHeader, *EffectRows,
+		GAcMagicHeaderGap, true);
 	if (UVerticalBoxSlot* AreaSlot = Page->AddChildToVerticalBox(ListArea))
 	{
 		AreaSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	EffectRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EffectRows"));
-	EffectRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
-	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(EffectRows))
-	{
-		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
-		RowsSlot->SetVerticalAlignment(VAlign_Fill);
-	}
 	EffectState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("MagicEffectState"));
 	EffectState->OnPayloadActionClicked().AddUObject(this, &UAcMagicWidget::HandleStateAction);
-	if (UOverlaySlot* StateSlot = ListArea->AddChildToOverlay(EffectState))
-	{
-		StateSlot->SetHorizontalAlignment(HAlign_Fill);
-		StateSlot->SetVerticalAlignment(VAlign_Top);
-	}
+	ListArea->AddOverlay(*EffectState);
 	EffectDetail = BuildDetail(TEXT("MagicEffectDetail"), EffectDetailName, EffectDetailMeta, EffectDetailBody);
 	if (UVerticalBoxSlot* DetailSlot = Page->AddChildToVerticalBox(EffectDetail))
 	{

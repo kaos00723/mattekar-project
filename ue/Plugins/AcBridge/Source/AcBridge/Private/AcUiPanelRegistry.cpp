@@ -190,6 +190,17 @@ TConstArrayView<FAcUiPanelDescriptor> AcUiPanels::GetDescriptors()
 	return MakeArrayView(Descriptors);
 }
 
+EAcUiZone AcUiPanels::FindPlacementZone(FName Id, bool bFramed)
+{
+	const FAcUiPanelDescriptor* Descriptor = FindDescriptor(Id);
+	return Descriptor != nullptr ? Descriptor->DefaultZone : bFramed ? EAcUiZone::WindowBand : EAcUiZone::None;
+}
+
+bool AcUiPanels::IsWindowZone(EAcUiZone Zone)
+{
+	return Zone == EAcUiZone::WindowBand || Zone == EAcUiZone::BesideInventory;
+}
+
 const FAcUiPanelDescriptor* AcUiPanels::FindDescriptor(FName Id)
 {
 	for (const FAcUiPanelDescriptor& Descriptor : GetDescriptors())

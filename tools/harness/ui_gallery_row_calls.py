@@ -576,12 +576,15 @@ ROW_CALLS = {
         setup=(_MAP_DERETH_TAB, _console("ac.Map.MarkerMenu spot 12.5 -34.5"),
                _console("ac.Ui click Map MapMarkerMenu/Item1"),
                _console("ac.Ui click Map MapMarkerSave"), _console("ac.Map.MarkerMenu selected"))),
-    # #2902: Escape answers the dialog after its capture (OK, or No), so the next row's is the one showing.
+    # #2902: Escape dismisses a popup after its capture (OK), so the next row's is the one showing. A question's
+    # rows press nothing: on the synthetic section no answer can reach a bridge (the input writer opens none), so
+    # its No is refused and the player-facing warning would land in the next capture (#8775). The next publish
+    # withdraws the question instead, as the bridge does when a question closes.
     # #3019: an ended trade's window stays up until the player closes it, so the last Trade row closes it.
     ("Trade", "long_lists"): RowCall("ac_ui", {"action": "list"}, "Trade",
                                      ({"action": "close", "id": "Trade"},), "closed"),
     **{("ServerDialog", state): RowCall("ac_ui", {"action": "list"}, "ServerDialog", ({"action": "escape"},),
-                                        "AcServerDialogDomain") for state in ("notice", "question", "long_text")},
+                                        "AcServerDialogDomain") for state in ("notice", "long_text")},
     ("Map", "settings"): RowCall(
         "ac_ui", {"action": "click", "id": "Map", "widget": "MapSettings"}, "clicked",
         ({"action": "escape"},), "Menus(dismissed)",

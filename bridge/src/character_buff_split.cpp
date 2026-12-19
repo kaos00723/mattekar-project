@@ -38,14 +38,12 @@ namespace {
     const uint32_t NODE_NEXT = 0x50;
     const uint32_t NODE_PREV = 0x54;
     const uint32_t ENCHANT_RAW_ID = 0x04;
-    const uint32_t ENCHANT_STAT_TYPE = 0x44;
 
     typedef int (__thiscall* InqValueFn)(void* self, uint32_t id, uint32_t* out, int32_t raw);
 
     struct SourceNode {
         uintptr_t address;
         uint32_t list;          // 0 mult, 1 add
-        uint32_t stat_mod_type;
         bool helpful;
     };
 
@@ -77,7 +75,6 @@ namespace {
             SourceNode& source = g_sources[(*count)++];
             source.address = node;
             source.list = list_index;
-            source.stat_mod_type = *reinterpret_cast<uint32_t*>(node + ENCHANT_STAT_TYPE);
             const uint32_t spell_id = *reinterpret_cast<uint32_t*>(node + ENCHANT_RAW_ID) & 0xFFFFu;
             if (!AcBridge_FindSpellHelpful(module_base, spell_id, &source.helpful)) {
                 *out_flags |= AC_CHARACTER_BUFF_SPLIT_UNKNOWN_SPELL;
@@ -91,7 +88,7 @@ namespace {
 
     // Point the scratch qualities at a scratch registry holding the nodes this pass keeps.
     void BuildPass(uintptr_t qualities, uintptr_t registry, uint32_t source_count,
-                   uint32_t kind, uint32_t pass) {
+                   uint32_t pass) {
         memcpy(g_qualities, reinterpret_cast<const void*>(qualities), QUALITIES_SIZE);
         memcpy(g_registry, reinterpret_cast<const void*>(registry), REGISTRY_SIZE);
         const uintptr_t real_lists[2] = {
@@ -110,7 +107,7 @@ namespace {
                 for (uint32_t index = 0; index < source_count; ++index) {
                     const SourceNode& source = g_sources[index];
                     if (source.list != list ||
-                        !AcBuffSplit_KeepNode(kind, pass, source.helpful, source.stat_mod_type)) {
+                        !AcBuffSplit_KeepNode(pass, source.helpful)) {
                         continue;
                     }
                     const uintptr_t copy = reinterpret_cast<uintptr_t>(g_nodes[used++]);
@@ -177,7 +174,9 @@ namespace {
             for (uint32_t i = 0; i < header.skill_count; ++i) {
                 const AcCharacterSkillRecord& skill = snapshot.skills[i];
                 if (skill.flags & AC_CHARACTER_RECORD_UNAVAILABLE) continue;
-                AcBuffSplit_FillUnenchanted(skill.id, skill.effective_value, &out->skills[i]);
+                AcBuffSplit_FillSkillRecord(skill.id, skill.effective_value, skill.base_value,
+                    skill.effective_value, skill.effective_value, skill.effective_value,
+                    &out->skills[i]);
             }
             return true;
         }
@@ -194,7 +193,7 @@ namespace {
         const uint32_t vital_base = AC_CHARACTER_PRIMARY_COUNT;
         const uint32_t skill_base = AC_CHARACTER_PRIMARY_COUNT + AC_CHARACTER_VITAL_COUNT;
         for (uint32_t pass = 0; pass < AC_BUFF_SPLIT_PASS_COUNT; ++pass) {
-            BuildPass(qualities, registry, source_count, AC_BUFF_SPLIT_KIND_STAT, pass);
+            BuildPass(qualities, registry, source_count, pass);
             for (uint32_t i = 0; i < header.primary_count; ++i) {
                 present[pass][i] = Query(inq_attribute, snapshot.primaries[i].id, &values[pass][i]);
             }
@@ -203,18 +202,25 @@ namespace {
                 present[pass][vital_base + i] =
                     Query(inq_vital, snapshot.vitals[i].id, &values[pass][vital_base + i]);
             }
-            BuildPass(qualities, registry, source_count, AC_BUFF_SPLIT_KIND_SKILL, pass);
             for (uint32_t i = 0; i < header.skill_count; ++i) {
                 const AcCharacterSkillRecord& skill = snapshot.skills[i];
                 present[pass][skill_base + i] = !(skill.flags & AC_CHARACTER_RECORD_UNAVAILABLE) &&
                     Query(inq_skill, skill.id, &values[pass][skill_base + i]);
             }
         }
+        // A skill passes its published base (the raw skill); a primary or vital passes nullptr.
         const auto fill = [&](uint32_t slot, uint32_t id, uint32_t effective,
+                              const uint32_t* skill_base_value,
                               AcCharacterBuffSplitRecord* record) {
             if (!present[AC_BUFF_SPLIT_PASS_NEUTRAL][slot] ||
                 !present[AC_BUFF_SPLIT_PASS_HELPFUL][slot] ||
                 !present[AC_BUFF_SPLIT_PASS_HARMFUL][slot]) {
+                return;
+            }
+            if (skill_base_value) {
+                AcBuffSplit_FillSkillRecord(id, effective, *skill_base_value,
+                    values[AC_BUFF_SPLIT_PASS_NEUTRAL][slot], values[AC_BUFF_SPLIT_PASS_HELPFUL][slot],
+                    values[AC_BUFF_SPLIT_PASS_HARMFUL][slot], record);
                 return;
             }
             AcBuffSplit_FillRecord(id, effective, values[AC_BUFF_SPLIT_PASS_NEUTRAL][slot],
@@ -222,16 +228,16 @@ namespace {
                 record);
         };
         for (uint32_t i = 0; i < header.primary_count; ++i) {
-            fill(i, snapshot.primaries[i].id, snapshot.primaries[i].effective_value,
+            fill(i, snapshot.primaries[i].id, snapshot.primaries[i].effective_value, nullptr,
                  &out->primaries[i]);
         }
         for (uint32_t i = 0; i < header.vital_count; ++i) {
-            fill(vital_base + i, snapshot.vitals[i].id, snapshot.vitals[i].effective_value,
+            fill(vital_base + i, snapshot.vitals[i].id, snapshot.vitals[i].effective_value, nullptr,
                  &out->vitals[i]);
         }
         for (uint32_t i = 0; i < header.skill_count; ++i) {
             fill(skill_base + i, snapshot.skills[i].id, snapshot.skills[i].effective_value,
-                 &out->skills[i]);
+                 &snapshot.skills[i].base_value, &out->skills[i]);
         }
         return true;
     }

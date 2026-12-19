@@ -936,9 +936,12 @@ private:
 	 * the canvas (CanvasSize, layout units, as ResolveDefaultPlacement reads it), so the combat cluster
 	 * and the chat follow the narrow rule as the viewport changes. Only while the frame is placed
 	 * Authored, with no saved anchor and no drag or resize: a saved or dragged place always wins, and
-	 * a reset (RestoreDefaultLayout) returns the panel to its zone. Placement only; never saved.
+	 * a reset (RestoreDefaultLayout) returns the panel to its zone. Placement only; never saved. A framed
+	 * window with no zone keeps its authored point-anchored slot on the canvas instead (#8785).
 	 */
 	void ApplyHudZoneDefault(const FVector2D& CanvasSize);
+	/** The authored point-anchored slot's frame of Size on a canvas of CanvasSize (layout units), unclamped. */
+	FBox2D ComputeAuthoredSlotRect(const FVector2D& CanvasSize, const FVector2D& Size) const;
 	/**
 	 * ADR 0046 P3 docking, before any other placement each tick: docking's place for the frame on a
 	 * canvas of CanvasSize (UAcUiWindowManager::ResolveDockedPlacement), or the end of a docked

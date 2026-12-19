@@ -319,6 +319,12 @@ private:
 	TWeakObjectPtr<UScrollBox> ScrollBarRoomSource;
 	/** FollowScrollBarRoom's bOnlyInListBox. */
 	bool bScrollBarRoomOnlyInListBox = false;
+	/**
+	 * #8779: the head row of a UAcUiHeadedList: while its list is framed in list_box (the header then sits inside the
+	 * frame), its rule runs out through the row's padding, from the frame's rim to the bar.
+	 */
+	bool bHeadsListBox = false;
+	friend class UAcUiHeadedList;
 	/** The rule's brush, which the Slate image points at (so it lives with the row). */
 	FSlateBrush HeaderRuleBrush;
 

@@ -361,7 +361,9 @@ bool FAcRadarAcuiCompassTest::RunTest(const FString& Parameters)
 		const USizeBox* PlateFrame = Cast<USizeBox>(Radar->WidgetTree->FindWidget(TEXT("RadarCoordinatesPlateFrame")));
 		const UBorder* PlateInner = Cast<UBorder>(Radar->WidgetTree->FindWidget(TEXT("RadarCoordinatesPlate")));
 		const UTextBlock* CoordText = Cast<UTextBlock>(Radar->WidgetTree->FindWidget(TEXT("RadarCoordinates")));
-		const UVerticalBoxSlot* CoordSlot = PlateFrame ? Cast<UVerticalBoxSlot>(PlateFrame->Slot) : nullptr;
+		// #8743: the plates stand in the navigation row; the gap above the plate is that row's slot.
+		const UWidget* NavigationRow = Radar->WidgetTree->FindWidget(TEXT("RadarNavigationRow"));
+		const UVerticalBoxSlot* CoordSlot = NavigationRow ? Cast<UVerticalBoxSlot>(NavigationRow->Slot) : nullptr;
 		if (TestTrue(TEXT("coordinates plate widgets exist"),
 			SurfaceFrame && PlateFrame && PlateInner && CoordText && CoordSlot))
 		{

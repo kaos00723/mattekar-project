@@ -152,6 +152,9 @@ int32 UAcFindTargetWidget::AcquireNearbyRow(const int32 Index)
 		UAcUiButton* Toggle = WidgetTree->ConstructWidget<UAcUiButton>(UAcUiButton::StaticClass(),
 			FName(*FString::Printf(TEXT("FindTargetNearbyToggle%d"), RowIndex)));
 		Toggle->SetRole(EAcUiButtonRole::Icon);
+		// A group's row names its group (RefreshNearby); until then, and on a member's row where the arrow is
+		// hidden, the glyph still says what it is for.
+		Toggle->SetAccessibleLabel(LOCTEXT("NearbyGroupToggle", "Show or hide the group"));
 		// The glyph takes the whole room: the button's default label padding would squeeze it out.
 		Toggle->SetLabelRoom(FMargin(0.0f));
 		Toggle->OnPayloadClicked().AddUObject(this, &UAcFindTargetWidget::HandleNearbyToggleClicked);

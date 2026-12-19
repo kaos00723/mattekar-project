@@ -2,12 +2,14 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcBridgeSubsystem.h"
 #include "AcEscapeDismissable.h"
 #include "AcHudLayoutTestViewport.h"
 #include "AcHudPanel.h"
 #include "AcMagicWidget.h"
 #include "AcSettingsModel.h"
 #include "AcUiHudZones.h"
+#include "AcUiCommand.h"
 #include "AcUiModel.h"
 #include "AcUiModelTestAccess.h"
 #include "AcUiPanelRegistry.h"
@@ -24,6 +26,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/ScopeExit.h"
 #include "Blueprint/WidgetTree.h"
+#include "Dom/JsonObject.h"
 
 // #2209 (ADR 0046 P4, WT-1): the world tooltip. The hover state, the lines and the placement are pure and
 // tested on plain values; the surface test paints the widget to show it places itself on its zone and
@@ -785,6 +788,60 @@ bool FAcWorldTooltipHidesOverHudTest::RunTest(const FString& Parameters)
 	Magic->SetMagicOpen(false);
 	TestEqual(TEXT("a closed window does not hide it (dwell)"), Domain->UpdateShownForPointer(12.0, Door, OverHud, false, false), 0u);
 	TestEqual(TEXT("(named over the closed window's place)"), Domain->UpdateShownForPointer(12.2, Door, OverHud, false, false), Door);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldTooltipUiCommandTest,
+	"Mattekar.UI.WorldTooltip.UiCommand",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8772: the public `ac_ui world_tooltip` dispatch takes every field the tool documents (the gallery's
+// synthetic poses pass level), poses the tooltip and ends it.
+bool FAcWorldTooltipUiCommandTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	FHudLayoutTestViewport Fixture(UGameViewportClient::StaticClass(), EWorldType::Game);
+	UAcBridgeSubsystem* Bridge = Fixture.World->GetSubsystem<UAcBridgeSubsystem>();
+	UAcWorldTooltipDomain* Domain = Bridge ? Bridge->GetDomain<UAcWorldTooltipDomain>() : nullptr;
+	if (!TestNotNull(TEXT("world tooltip domain"), Domain))
+	{
+		return false;
+	}
+	const auto Run = [&Fixture](const TFunctionRef<void(FJsonObject&)> Fill, FString& OutError)
+	{
+		FJsonObject Params;
+		Params.SetStringField(TEXT("action"), TEXT("world_tooltip"));
+		Fill(Params);
+		AcUiCommand::FUiActionResult Result;
+		return AcUiCommand::Execute(*Fixture.World, Params, Result, OutError);
+	};
+	const auto Pose = [](FJsonObject& Params, double Level)
+	{
+		Params.SetStringField(TEXT("op"), TEXT("pose"));
+		Params.SetStringField(TEXT("iid"), TEXT("0x50000123"));
+		Params.SetStringField(TEXT("anchor"), TEXT("at_cursor"));
+		Params.SetNumberField(TEXT("x"), 400.0);
+		Params.SetNumberField(TEXT("y"), 300.0);
+		Params.SetStringField(TEXT("label"), TEXT("Synthetic Drudge Skulker"));
+		Params.SetStringField(TEXT("kind"), TEXT("creature"));
+		Params.SetNumberField(TEXT("health"), 72.0);
+		Params.SetNumberField(TEXT("level"), Level);
+		Params.SetNumberField(TEXT("settle_frames"), 2.0);
+	};
+
+	FString Error;
+	TestTrue(FString::Printf(TEXT("a pose with every documented field is taken (%s)"), *Error),
+		Run([&Pose](FJsonObject& Params) { Pose(Params, 12.0); }, Error));
+	TestTrue(TEXT("and holds the pose"), Domain->IsPosed());
+
+	Error.Reset();
+	TestFalse(TEXT("the level is read: 0 is refused"), Run([&Pose](FJsonObject& Params) { Pose(Params, 0.0); }, Error));
+	TestTrue(FString::Printf(TEXT("by the level check (%s)"), *Error), Error.Contains(TEXT("level must be")));
+
+	Error.Reset();
+	TestTrue(FString::Printf(TEXT("op=end is taken (%s)"), *Error),
+		Run([](FJsonObject& Params) { Params.SetStringField(TEXT("op"), TEXT("end")); }, Error));
+	TestFalse(TEXT("and clears the pose"), Domain->IsPosed());
 	return true;
 }
 

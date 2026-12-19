@@ -25,6 +25,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Styling/CoreStyle.h"
+#include "Widgets/Text/STextBlock.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiHoverCardThemeFlagTest,
 	"Mattekar.UI.HoverCard.ThemeFlagSelectsLayout",
@@ -416,6 +417,104 @@ bool FAcUiHoverCardEdgeCasesTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(TEXT("spell card room X"), SpellCard.HoverCard->AvailableRoom.X, 800.0, 0.01);
 		TestEqual(TEXT("spell card room Y"), SpellCard.HoverCard->AvailableRoom.Y, 600.0, 0.01);
+	}
+	return true;
+}
+
+/** Every text block under Widget, depth first. */
+static void CollectTextBlocks(SWidget& Widget, TArray<TSharedRef<STextBlock>>& Out)
+{
+	if (Widget.GetType() == FName(TEXT("STextBlock")))
+	{
+		Out.Add(StaticCastSharedRef<STextBlock>(Widget.AsShared()));
+	}
+	FChildren* Children = Widget.GetChildren();
+	for (int32 Index = 0; Children != nullptr && Index < Children->Num(); ++Index)
+	{
+		CollectTextBlocks(*Children->GetChildAt(Index), Out);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiHoverCardMultiDamageWeaponTest,
+	"Mattekar.UI.HoverCard.MultiDamageWeaponLosesNothing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiHoverCardMultiDamageWeaponTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	const TSharedRef<const FAcUiResolvedTheme> SavedTheme = AcUiTheme::GetShared();
+	const TOptional<float> SavedScale = AcUiPresentation::GetTextScaleOverride();
+	ON_SCOPE_EXIT
+	{
+		AcUiPresentation::SetTextScaleOverride(SavedScale);
+		AcUiTheme::Apply(SavedTheme);
+	};
+	AcUiTheme::Apply(AcUiTheme::LoadFromDisk(EAcUiStyle::Acui));
+
+	// #8827: a rapier with three damage types, a gem material and a long workmanship word.
+	FAcUiInventoryItem Item;
+	Item.Iid = 0x80001101;
+	Item.Name = TEXT("Sapphire Rapier");
+	Item.ItemType = 0x00000001;
+	Item.MetadataFlags = AC_INVENTORY_META_BURDEN_VALUE;
+	Item.BaseValue = 9000;
+	Item.BaseBurden = 180;
+	FAcUiInventoryDetail Detail;
+	Detail.Iid = Item.Iid;
+	Detail.AppraisalState = EAcUiInventoryDetailState::Known;
+	Detail.AppraisalPresentMask = AcAppraisalField::Value | AcAppraisalField::Encumbrance |
+		AcAppraisalField::Workmanship | AcAppraisalField::Weapon;
+	Detail.Value = 9000;
+	Detail.Encumbrance = 180;
+	Detail.Workmanship = 6;
+	Detail.WeaponDamage = 38;
+	Detail.DamageVariance = 0.45f;
+	Detail.DamageType = 0x13;
+	Detail.Values.SetNumZeroed(AC_ITEM_DETAIL_VALUE_COUNT);
+	Detail.ValuePresentMask = 1 << AC_ITEM_DETAIL_VALUE_MATERIAL_TYPE;
+	Detail.Values[AC_ITEM_DETAIL_VALUE_MATERIAL_TYPE] = 39;
+
+	const auto NoIcon = [](int64, bool) -> UTexture2D* { return nullptr; };
+	for (const float Scale : {1.0f, 1.5f})
+	{
+		AcUiPresentation::SetTextScaleOverride(Scale);
+		AcItemExamineLines::FContext Context{Item, &Detail, nullptr, nullptr, nullptr, nullptr, false};
+		const FAcUiRichTooltipContent Rich = AcHoverCardBuilder::BuildItemCard(
+			Context, FAcUiItemArt(), FAcUiRichTooltipContent(), AcHoverCardBuilder::FItemStatus(), NoIcon);
+		if (!TestTrue(TEXT("the weapon card is built"), Rich.HoverCard.IsValid()))
+		{
+			return false;
+		}
+		const FAcUiHoverCardData& Card = *Rich.HoverCard;
+		const FAcUiHoverCardRow* DamageRow = Card.MainFigures.FindByPredicate(
+			[](const FAcUiHoverCardRow& Row) { return Row.Label.ToString() == TEXT("Damage"); });
+		if (TestNotNull(TEXT("a Damage row"), DamageRow))
+		{
+			TestEqual(TEXT("the Damage figure is the range alone"), DamageRow->Value.ToString(), TEXT("20.9-38"));
+		}
+		TestTrue(TEXT("the damage types follow the kind in the subtitle"),
+			Card.Subtitle.ToString().Contains(TEXT("Slashing, piercing and fire")));
+		TestTrue(TEXT("the material is in the subtitle"), Card.Subtitle.ToString().Contains(TEXT("Sapphire")));
+		TestTrue(TEXT("the workmanship is in the subtitle"),
+			Card.Subtitle.ToString().Contains(TEXT("Nearly flawless (6)")));
+
+		// Nothing on the card is wider than the card: a long text wraps instead of being cut with "...".
+		TArray<TSharedPtr<FSlateBrush>> Brushes;
+		const TSharedRef<SWidget> Widget = AcUiHoverCard::BuildWidget(Card, Brushes);
+		Widget->SlatePrepass(1.0f);
+		const float InnerWidth = (AcUiTheme::Get().Refs.HoverCardLayout.Width -
+			2.0f * AcUiTheme::Get().Refs.HoverCardLayout.SideMargin) * AcUiPresentation::GetTextScale();
+		TArray<TSharedRef<STextBlock>> Blocks;
+		CollectTextBlocks(*Widget, Blocks);
+		bool bSawSubtitle = false;
+		for (const TSharedRef<STextBlock>& Block : Blocks)
+		{
+			const FString Text = Block->GetText().ToString();
+			bSawSubtitle |= Text == Card.Subtitle.ToString();
+			TestTrue(FString::Printf(TEXT("at %.1f, '%s' (%.0f wide) fits in %.0f"), Scale, *Text,
+				Block->GetDesiredSize().X, InnerWidth), Block->GetDesiredSize().X <= InnerWidth + 0.5f);
+		}
+		TestTrue(TEXT("the subtitle is shown whole"), bSawSubtitle);
 	}
 	return true;
 }

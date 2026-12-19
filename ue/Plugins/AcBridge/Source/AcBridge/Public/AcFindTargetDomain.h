@@ -13,6 +13,7 @@ class UAcBridgeInput;
 class UGameViewportClient;
 class USoundWave;
 class UAcBridgeSubsystem;
+class UAcChatDomain;
 class UAcFindTargetWidget;
 class UAcUiWindowManager;
 struct FAcUiRadarState;
@@ -63,6 +64,13 @@ public:
 	void RemoveWatchName(int32 Index);
 	void SetWatchNameEnabled(int32 Index, bool bEnabled);
 	void SetOptions(const AcFindTarget::FOptions& InOptions);
+	/**
+	 * #8790: the chat tabs Chat Alert may name besides Main Chat (the Chat window's main tab), in Chat's tab order: every
+	 * other tab, attached or in its own window. Empty without Chat.
+	 */
+	TArray<AcFindTarget::FChatTabChoice> GetChatTabChoices() const;
+	/** The tab the next alert line would go to now: the chosen one while it is there and shown, else Main Chat. */
+	FString ResolveAlertTab() const;
 	/** A row's click: select the object and make where it is now the destination (false: it is no longer known). */
 	bool ActivateTarget(int64 ObjectIid);
 
@@ -106,6 +114,10 @@ public:
 	void LookForTesting(double Now, TConstArrayView<AcFindTarget::FCandidate> Candidates);
 	/** Tests: the next alert line the queue would send at Now. */
 	bool PopAlertForTesting(double Now, FString& OutLine) { return AlertQueue.Pop(Now, OutLine); }
+	/** Tests: the Chat the alert lines go to (a live session finds the subsystem's). */
+	void SetChatForTesting(UAcChatDomain* Chat) { ChatForTesting = Chat; BindChatTabs(); }
+	/** Tests: send the next alert line due at Now, as a tick would. */
+	void SendAlertsForTesting(double Now) { SendAlerts(Now); }
 	/** Tests: the character's list is read from, and saved to, Path. */
 	void UseStoreForTesting(int64 PlayerIid, const FString& Path);
 	/** Tests: build Nearby at Now from these objects, as a tick would. */
@@ -138,6 +150,9 @@ private:
 	/** Drop the native list (disabled, out of world, another character): only a newer one is read again. */
 	void ForgetNativeObjects();
 	UAcUiWindowManager* GetWindowManager() const;
+	UAcChatDomain* FindChat() const;
+	/** Follow Chat's tab changes, so the Options tab offers the tabs as they are (Chat ticks after this domain). */
+	void BindChatTabs();
 	/** AcFindTargetDomainAlerts.cpp: the alert sound and the world marks. */
 	bool PlayAlertSound();
 	/** A dialog's answer, applied only while Request is still the open one (no character change, no new store). */
@@ -154,6 +169,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcFindTargetWidget> Window = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UWorld> TestWorld = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiWindowManager> TestWindowManager = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcChatDomain> ChatForTesting = nullptr;
+	TWeakObjectPtr<UAcChatDomain> BoundChat;
+	FDelegateHandle ChatTabsHandle;
 
 	TArray<AcFindTarget::FWatchName> WatchList;
 	AcFindTarget::FOptions Options;

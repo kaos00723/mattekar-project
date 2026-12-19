@@ -246,11 +246,8 @@ int32 UAcUiWindowManager::NextFreeCascadeStep(const TSet<int32>& Held)
 void UAcUiWindowManager::PlaceWindowIfUnplaced(UAcHudPanel& Panel, int32 CascadeIndex)
 {
 	const FName Id = Panel.GetHudPanelId();
-	const FAcUiPanelDescriptor* Descriptor = AcUiPanels::FindDescriptor(Id);
 	// A framed mod window has no descriptor and is placed like any window.
-	const EAcUiZone Zone = Descriptor != nullptr ? Descriptor->DefaultZone
-		: Panel.GetWindowFrame() != nullptr ? EAcUiZone::WindowBand : EAcUiZone::None;
-	if (Zone != EAcUiZone::WindowBand)
+	if (AcUiPanels::FindPlacementZone(Id, Panel.GetWindowFrame() != nullptr) != EAcUiZone::WindowBand)
 	{
 		return;
 	}

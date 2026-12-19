@@ -10,9 +10,10 @@ The projection starts with a complete PlayerDescription for the current player
 and follows private quality and enchantment updates. The core derives effective
 attributes, skill values and vital maxima using the installed portal
 DAT. It reads current vitals and advancement totals from the wire state. The
-helpful and harmful breakdown uses the spells' helpful flag. Governing
-attribute enchantments stay active when isolating a skill's own modifiers, and
-vitae counts as harmful.
+helpful and harmful breakdown uses the spells' helpful flag, and vitae counts as
+harmful. A skill's base is the raw skill (unbuffed attributes, no enchantment,
+no vitae), so a governing attribute's enchantment shows in the skill's helpful
+or harmful side.
 
 Retail still supplies the snapshot identity, advancement quotes, augmentation
 catalog rows and the XP remaining until the next percentage of vitae recovers.

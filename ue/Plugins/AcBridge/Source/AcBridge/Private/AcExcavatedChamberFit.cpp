@@ -1,0 +1,290 @@
+#include "AcExcavatedChamberFit.h"
+
+#include "AcDarkChamber.h"
+#include "AcExcavatedPassageMesh.h"
+#include "AcWorldStreamerTypes.h"
+
+bool AcChamberFit::Reciprocal(const FAcEnvCell& Other, uint32 Id, const FAcEnvCellPortal& Portal, const FAcEnvCell& Cell)
+{
+	const FVector Center = Cell.AcPos + Cell.AcRot.RotateVector((Portal.Min + Portal.Max) * .5);
+	return Other.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Back) {
+		return Back.OtherCell == (Id & 0xffff) && Back.bHasBounds &&
+		       Center.Equals(Other.AcPos + Other.AcRot.RotateVector((Back.Min + Back.Max) * .5), .02);
+	});
+}
+
+bool AcChamberFit::FitsConnectorFrame(const FAcEnvCell& Bay, const FTransform& Frame, const FAcEnvCell& Connector)
+{
+	const FVector ToAc(1., -1., 1.);
+	const FVector Offset = Bay.AcRot.UnrotateVector(Connector.AcPos - Bay.AcPos);
+	const FQuat Turn = Bay.AcRot.Inverse() * Connector.AcRot;
+	return Offset.Equals(Frame.GetTranslation() * ToAc / 100., .005) &&
+		Turn.RotateVector(FVector::XAxisVector).Equals(Frame.TransformVectorNoScale(FVector::XAxisVector) * ToAc, .0005) &&
+		Turn.RotateVector(FVector::UpVector).Equals(FVector::UpVector, .0005);
+}
+
+FTransform AcChamberFit::ChamberFrame(int32 Key)
+{
+	const int32 Tile = Key / 4;
+	return FTransform(FRotator(0., (Key % 4) * 90., 0.),
+		FVector((Tile % 3) * 1000., ((Tile / 3) % 3) * 1000., (Tile / 9) * 600.));
+}
+
+// Four corner tiles face outwards, each with its own cap. An open
+// corner has a separate lower cheek under the lintel. Match the drawn
+// finishes only: a closed corner can also occur in unrelated palettes.
+bool AcChamberFit::HasOchreCorner(const FAcEnvCell& Cell)
+{
+	constexpr uint32 Stone[] = {0x08000246, 0x08000249, 0, 0x08000248, 0x08000246, 0x08000247};
+	uint32 Slots = 0;
+	for (const FAcEnvCellPatch& Patch : Cell.Patches)
+	{
+		if (Patch.Slot >= UE_ARRAY_COUNT(Stone) || !Cell.Surfaces.IsValidIndex(Patch.Slot)) { return false; }
+		uint32 Finish = Stone[Patch.Slot];
+		if (Cell.ShapeKey == 0x02970000 && Patch.Slot < 2) { Finish = Stone[1 - Patch.Slot]; }
+		if (Cell.ShapeKey == 0x02860000 || Cell.ShapeKey == 0x02990000) { Finish = 0x08000251; }
+		if (Cell.Surfaces[Patch.Slot] != Finish) { return false; }
+		Slots |= 1u << Patch.Slot;
+	}
+	switch (Cell.ShapeKey)
+	{
+	case 0x01EC0000: return Slots == 3 && Cell.Portals.Num() == 5;
+	case 0x01EC0001: return Slots == 56 && Cell.Portals.Num() == 2;
+	case 0x02970000: return Slots == 3 && Cell.Portals.Num() == 3;
+	case 0x02860000:
+	case 0x02990000: return Slots == 1 && Cell.Portals.Num() == 3;
+	default: return false;
+	}
+}
+
+uint8 AcChamberFit::MeasureSmallChamber(uint32 EntryId, TFunctionRef<const FAcEnvCell*(uint32)> FindCell,
+	TMap<uint32, int32>& OutFrames)
+{
+	const FAcEnvCell& Entry = *FindCell(EntryId);
+	TArray<uint32> Pending{EntryId};
+	uint8 Floors = 0, Caps = 0, Doors = 0, Cheeks = 0, OpenCaps = 0;
+	while (!Pending.IsEmpty())
+	{
+		const uint32 Id = Pending.Pop(EAllowShrinking::No);
+		if (OutFrames.Contains(Id)) { continue; }
+		const FAcEnvCell& Cell = *FindCell(Id);
+		if (!AcChamberFit::HasOchreCorner(Cell)) { return 0; }
+		const bool bRoof = Cell.ShapeKey == 0x02860000 || Cell.ShapeKey == 0x02990000;
+		const bool bCheek = Cell.ShapeKey == 0x01EC0001;
+		constexpr int32 Tiles[] = {0, 1, 4, 3};
+		int32 Corner = 0;
+		for (; Corner < 4; ++Corner)
+		{
+			const int32 Key = (Tiles[Corner] + (bRoof ? 9 : 0)) * 4 + Corner;
+			if (AcChamberFit::FitsConnectorFrame(Entry, AcChamberFit::ChamberFrame(Key), Cell))
+			{
+				OutFrames.Add(Id, Key);
+				break;
+			}
+		}
+		if (Corner == 4) { return 0; }
+		const uint8 Bit = 1u << Corner;
+		uint8& Occupied = bRoof ? Caps : bCheek ? Cheeks : Floors;
+		if (Occupied & Bit) { return 0; }
+		Occupied |= Bit;
+		if (Cell.ShapeKey == 0x01EC0000) { Doors |= Bit; }
+		if (Cell.ShapeKey == 0x02860000) { OpenCaps |= Bit; }
+		for (const FAcEnvCellPortal& Portal : Cell.Portals)
+		{
+			if (!Portal.bHasBounds) { return 0; }
+			const uint32 Other = (Id & 0xffff0000u) | Portal.OtherCell;
+			const FAcEnvCell* Neighbor = FindCell(Other);
+			if (!Neighbor) { return 0; }
+			// Outside, a single tunnel portal may span both door polygons.
+			if ((bCheek || Cell.ShapeKey == 0x01EC0000) && FMath::IsNearlyEqual(Portal.Min.Y, 5., .002) &&
+				FMath::IsNearlyEqual(Portal.Max.Y, 5., .002))
+			{
+				FTransform RoomChart = FTransform::Identity;
+				FTransform HallChart = FTransform::Identity;
+				if (!AcExcavatedPassageMesh::FindMouthFrames(Id, Cell, Portal, *Neighbor, RoomChart, HallChart))
+				{
+					return 0;
+				}
+				continue;
+			}
+			if (!AcChamberFit::Reciprocal(*Neighbor, Id, Portal, Cell)) { return 0; }
+			Pending.Add(Other);
+		}
+	}
+	return Floors == 15 && Caps == 15 && Doors == Cheeks && Doors == OpenCaps ? Doors : 0;
+}
+
+// One pocket per vault. Prefer the first opening after a closed corner,
+// breaking ties by cell index so rotating the whole room preserves the seat.
+bool AcExcavatedPassageMesh::FindSmallChamberLight(const FAcEnvCell& Entry,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, TArray<uint16>& OutMembers)
+{
+	if (Entry.ShapeKey != 0x01EC0000) { return false; }
+	// The lower cheek shares the entry's frame. Its back link identifies
+	// this cell even when the light survey is visiting an unloaded room.
+	uint16 Index = 0;
+	for (const FAcEnvCellPortal& Portal : Entry.Portals)
+	{
+		const FAcEnvCell* Cheek = FindCell(Portal.OtherCell);
+		if (!Cheek || Cheek->ShapeKey != 0x01EC0001) { continue; }
+		for (const FAcEnvCellPortal& Back : Cheek->Portals)
+		{
+			if (FindCell(Back.OtherCell) == &Entry) { Index = Back.OtherCell; break; }
+		}
+		if (Index) { break; }
+	}
+	if (!Index) { return false; }
+	TMap<uint32, int32> Found;
+	const uint8 Doors = AcChamberFit::MeasureSmallChamber(Index, [&FindCell](uint32 Id) { return FindCell(Id); }, Found);
+	if (!Doors || (Doors != 15 && (Doors & 8))) { return false; }
+	for (const TPair<uint32, int32>& Member : Found)
+	{
+		const int32 Previous = (Member.Value + 3) % 4;
+		if (Member.Key < Index && FindCell(Member.Key)->ShapeKey == 0x01EC0000 &&
+			(Doors == 15 || !(Doors & (1u << Previous)))) { return false; }
+	}
+	for (const TPair<uint32, int32>& Member : Found)
+	{
+		if (Member.Key != Index) { OutMembers.Add(Member.Key); }
+	}
+	return true;
+}
+
+// A nine-bay vault can have a folded or a flat crown. Start in the
+// middle so the fit and the worn lanes do not depend on the first door.
+bool AcChamberFit::IsSideChamberCenter(const FAcEnvCell& Cell)
+{
+	return Cell.ShapeKey == 0x02800000 && Cell.Surfaces.Contains(AcDarkChamber::OchreFloor);
+}
+
+uint8 AcChamberFit::MeasureSideChamber(uint32 CenterId, TFunctionRef<const FAcEnvCell*(uint32)> FindCell,
+	TMap<uint32, int32>& OutFrames)
+{
+	const FAcEnvCell& Center = *FindCell(CenterId);
+	if (!AcChamberFit::IsSideChamberCenter(Center)) { return 0; }
+	const FAcEnvCellPortal* Up = Center.Portals.FindByPredicate([](const FAcEnvCellPortal& Portal)
+	{
+		return Portal.bHasBounds && FMath::IsNearlyEqual(Portal.Min.Z, 6., .002);
+	});
+	const uint32 Block = CenterId & 0xffff0000u;
+	const FAcEnvCell* Crown = Up ? FindCell(Block | Up->OtherCell) : nullptr;
+	if (!Crown) { return 0; }
+	const bool bFold = Crown->ShapeKey == 0x027E0000;
+	TArray<uint32> Pending{CenterId};
+	uint32 Occupied = 0;
+	uint8 Doors = 0, Cheeks = 0;
+	while (!Pending.IsEmpty())
+	{
+		const uint32 Id = Pending.Pop(EAllowShrinking::No);
+		if (OutFrames.Contains(Id)) { continue; }
+		const FAcEnvCell& Part = *FindCell(Id);
+		const FVector Local = Center.AcRot.UnrotateVector(Part.AcPos - Center.AcPos);
+		const int32 X = FMath::RoundToInt(Local.X / 10.);
+		const int32 Y = FMath::RoundToInt(-Local.Y / 10.);
+		if (FMath::Abs(X) > 1 || FMath::Abs(Y) > 1) { return 0; }
+		const bool bRoof = Local.Z > 3.;
+		const bool bMiddle = !X && !Y;
+		const bool bCorner = X && Y;
+		const int32 Tile = 4 + X + 3 * Y + (bRoof ? 9 : 0);
+		constexpr int32 Turns[] = {0, 1, 1, 0, 0, 2, 3, 3, 2};
+		const int32 Turn = Turns[Tile % 9];
+		const int32 Key = 4 * Tile + Turn;
+		FTransform Frame = AcChamberFit::ChamberFrame(Key);
+		Frame.AddToTranslation(FVector(-1000., -1000., 0.));
+		if (!AcChamberFit::FitsConnectorFrame(Center, Frame, Part)) { return 0; }
+
+		const bool bDoor = !bRoof && !bCorner && !bMiddle && (Part.ShapeKey >> 16) == 0x028B;
+		const bool bCheek = bDoor && Part.ShapeKey == 0x028B0000;
+		const uint32 RoofShape = bFold ? (bMiddle ? 0x027E0000 : bCorner ? 0x02980000 : 0x028E0000) :
+			(bMiddle ? 0x02810000 : bCorner ? 0x02990000 : 0x02AE0000);
+		const uint32 FloorShape = bMiddle ? 0x02800000 : bCorner ? 0x02970000 :
+			bDoor ? (bCheek ? 0x028B0000 : 0x028B0001) : 0x02940000;
+		if (Part.ShapeKey != (bRoof ? RoofShape : FloorShape) || Part.Patches.IsEmpty()) { return 0; }
+		for (const FAcEnvCellPatch& Patch : Part.Patches)
+		{
+			if (!Part.Surfaces.IsValidIndex(Patch.Slot) || Patch.Outline.Num() < 3) { return 0; }
+			const uint32 Finish = bRoof ? AcDarkChamber::OchreRoof :
+				(bCheek && Patch.Slot == 2) ? 0x08000247u :
+				Patch.Normal.Z > .5 ? AcDarkChamber::OchreFloor : AcDarkChamber::OchreWall;
+			if (Part.Surfaces[Patch.Slot] != Finish) { return 0; }
+		}
+		const uint32 Bit = 1u << (bCheek ? 18 + Turn : Tile);
+		if (Occupied & Bit) { return 0; }
+		Occupied |= Bit;
+		if (bDoor) { (bCheek ? Cheeks : Doors) |= 1u << Turn; }
+		OutFrames.Add(Id, Key);
+		const int32 Links = bMiddle ? 5 : bCorner ? 3 : bCheek ? 2 : bDoor ? 6 : 4;
+		if (Part.Portals.Num() != Links) { return 0; }
+		for (const FAcEnvCellPortal& Portal : Part.Portals)
+		{
+			const uint32 Next = Block | Portal.OtherCell;
+			const FAcEnvCell* Other = FindCell(Next);
+			if (!Other || !Portal.bHasBounds) { return 0; }
+			if (bDoor && FMath::IsNearlyEqual(Portal.Min.X, -5., .002) && FMath::IsNearlyEqual(Portal.Max.X, -5., .002))
+			{
+				FTransform Room = FTransform::Identity, Hall = FTransform::Identity;
+				if (!AcExcavatedPassageMesh::FindMouthFrames(Id, Part, Portal, *Other, Room, Hall)) { return 0; }
+				continue;
+			}
+			if (!AcChamberFit::Reciprocal(*Other, Id, Portal, Part)) { return 0; }
+			Pending.Add(Next);
+		}
+	}
+	return (Occupied & 0x3ffffu) == 0x3ffffu && Doors == Cheeks ? Doors : 0;
+}
+
+// One vein in each high bank and one in the vault. A fixture at the
+// pedestal can take over the middle without putting the corners out.
+bool AcExcavatedPassageMesh::FindSideChamberLight(const FAcEnvCell& Cell,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers)
+{
+	const bool bRoof = Cell.ShapeKey == 0x027E0000 || Cell.ShapeKey == 0x02810000;
+	if (bRoof ? !Cell.Surfaces.Contains(AcDarkChamber::OchreRoof) :
+		Cell.ShapeKey != 0x02970000 || !Cell.Surfaces.Contains(AcDarkChamber::OchreWall)) { return false; }
+	const auto CenterLink = [&](const FAcEnvCell& Part)
+	{
+		return Part.Portals.FindByPredicate([&](const FAcEnvCellPortal& Link)
+		{
+			const FAcEnvCell* Other = FindCell(Link.OtherCell);
+			return Other && AcChamberFit::IsSideChamberCenter(*Other);
+		});
+	};
+	const FAcEnvCellPortal* Center = bRoof ? CenterLink(Cell) : nullptr;
+	if (!bRoof)
+	{
+		for (const FAcEnvCellPortal& Link : Cell.Portals)
+		{
+			const FAcEnvCell* Bank = FindCell(Link.OtherCell);
+			if (!Bank) { continue; }
+			Center = CenterLink(*Bank);
+			if (Center) { break; }
+		}
+	}
+	if (!Center) { return false; }
+	TMap<uint32, int32> Frames;
+	if (!AcChamberFit::MeasureSideChamber(Center->OtherCell, [&](uint32 Id) { return FindCell(static_cast<uint16>(Id)); }, Frames)) { return false; }
+	int32 Anchor = INDEX_NONE;
+	for (const TPair<uint32, int32>& Pair : Frames)
+	{
+		if (FindCell(static_cast<uint16>(Pair.Key)) == &Cell) { Anchor = Pair.Value; break; }
+	}
+	if (Anchor == INDEX_NONE) { return false; }
+	bOutCeiling = bRoof;
+	if (bRoof)
+	{
+		const FVector Seat(1115., 931., 900.);
+		OutMount = FTransform(FRotator(0., -32., 90.), FVector(115., -69., ChamberRoofHeight(Seat) - 600.), FVector(2.6, 1., 1.));
+		OutMembers.Add(Center->OtherCell);
+	}
+	else
+	{
+		const int32 Turn = Anchor % 4;
+		const bool bCool = Turn == 1 || Turn == 3;
+		OutMount = FTransform(FRotator(0., -90., 0.), FVector(-502., 313., 417.), FVector(bCool ? 1.21 : 1.55, 1., 1.));
+		for (const FAcEnvCellPortal& Link : Cell.Portals)
+		{
+			if (Frames.Contains(Link.OtherCell)) { OutMembers.Add(Link.OtherCell); }
+		}
+	}
+	return true;
+}

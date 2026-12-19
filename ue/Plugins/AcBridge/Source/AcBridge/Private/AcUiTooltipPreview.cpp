@@ -33,21 +33,18 @@ namespace
 	bool RenderUiTooltipPixels(const TSharedRef<SWidget>& Widget, const FIntPoint& RenderSize, float RenderScale,
 		TArray<FColor>& OutPixels)
 	{
-		// Linear rendering into an sRGB target reads back the bytes the screen would show.
-		FWidgetRenderer* Renderer = new FWidgetRenderer(false);
-		UTextureRenderTarget2D* Target = nullptr;
-		const bool bScaled = !FMath::IsNearlyEqual(RenderScale, 1.0f, 0.001f);
-		if (bScaled)
+		// Slate paints linear colour and the target is an sRGB surface, so the GPU encodes once on write and the
+		// bytes read back are the sRGB the screen shows, as a panel capture's are (#8773). CreateTargetFor's
+		// bUseGammaCorrection=true is what makes the surface sRGB; false gives a linear one (linear bytes in the
+		// PNG), and a gamma-space renderer into this surface would encode twice.
+		FWidgetRenderer* Renderer = new FWidgetRenderer(/*bUseGammaCorrection*/ false);
+		UTextureRenderTarget2D* Target = FWidgetRenderer::CreateTargetFor(FVector2D(RenderSize), TF_Bilinear,
+			/*bUseGammaCorrection: an sRGB surface*/ true);
+		if (Target != nullptr)
 		{
-			Target = FWidgetRenderer::CreateTargetFor(FVector2D(RenderSize), TF_Bilinear, false);
-			if (Target != nullptr)
-			{
-				Renderer->DrawWidget(Target, Widget, RenderScale, FVector2D(RenderSize), 0.0f);
-			}
-		}
-		else
-		{
-			Target = Renderer->DrawWidget(Widget, FVector2D(RenderSize));
+			// A scale the caller treats as 1 (RenderSize is then the unscaled size) draws at exactly 1.
+			const float DrawScale = FMath::IsNearlyEqual(RenderScale, 1.0f, 0.001f) ? 1.0f : RenderScale;
+			Renderer->DrawWidget(Target, Widget, DrawScale, FVector2D(RenderSize), 0.0f);
 		}
 		FlushRenderingCommands();
 		bool bRead = false;
@@ -57,10 +54,7 @@ namespace
 			{
 				bRead = Resource->ReadPixels(OutPixels) && OutPixels.Num() == RenderSize.X * RenderSize.Y;
 			}
-			if (bScaled)
-			{
-				Target->ReleaseResource();
-			}
+			Target->ReleaseResource();
 		}
 		BeginCleanup(Renderer);
 		return bRead;

@@ -479,8 +479,7 @@ void UAcChatWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 void UAcChatWidget::HandleChatLogLine(const FAcChatLogLine& Line)
 {
 	AppendRetailLine(Line);
-	if ((!Line.LocalCommandTab || *Line.LocalCommandTab == GetShownTabId()) &&
-		AcChatTabs::Selects(GetShownFilters(), Line.Kind))
+	if (Line.ShowsIn(GetShownTabId(), GetShownFilters()))
 	{
 		RefreshText(bLogFollowsEnd);
 	}

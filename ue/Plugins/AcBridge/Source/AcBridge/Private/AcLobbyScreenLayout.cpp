@@ -29,6 +29,7 @@
 #include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiPage.h"
 #include "Kit/AcUiStateBlock.h"
@@ -111,25 +112,38 @@ static UScrollBox* AcLobbyTwoColumns(UWidgetTree& Tree, UWidgetSwitcher& Pages, 
 	return RightScroll;
 }
 
-/** The list half: an optional heading row, the scrolling list, and its state block in its place when empty. */
-static UScrollBox* AcLobbyList(UWidgetTree& Tree, UVerticalBox& Column, const TCHAR* Name, UAcUiStateBlock*& OutEmpty)
+/**
+ * The list half: the scrolling list, under Header when there is one, and its state block in its place when empty.
+ * #8779: a header stands HeaderGap over the rows (inside their list_box under ACUI) and keeps the bar's room.
+ */
+static UScrollBox* AcLobbyList(UWidgetTree& Tree, UVerticalBox& Column, const TCHAR* Name, UAcUiStateBlock*& OutEmpty,
+	UAcUiListRow* Header = nullptr, float HeaderGap = 0.0f)
 {
-	UOverlay* Stack = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), FName(FString(Name) + TEXT("Stack")));
-	Column.AddChildToVerticalBox(Stack)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	const FMargin EmptyPadding(0.0f, 24.0f, 0.0f, 0.0f);
 	UScrollBox* List = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), FName(Name));
+	OutEmpty = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(),
+		FName(FString(Name) + TEXT("State")));
+	OutEmpty->SetVisibility(ESlateVisibility::Collapsed);
+	const FName StackName(FString(Name) + TEXT("Stack"));
+	if (Header)
+	{
+		UAcUiHeadedList* Stack = UAcUiHeadedList::Make(Tree, StackName, *Header, *List, HeaderGap, true);
+		Column.AddChildToVerticalBox(Stack)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		Stack->AddOverlay(*OutEmpty, EmptyPadding);
+		return List;
+	}
+	UOverlay* Stack = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), StackName);
+	Column.AddChildToVerticalBox(Stack)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	if (UOverlaySlot* ListSlot = Stack->AddChildToOverlay(List))
 	{
 		ListSlot->SetHorizontalAlignment(HAlign_Fill);
 		ListSlot->SetVerticalAlignment(VAlign_Fill);
 	}
-	OutEmpty = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(),
-		FName(FString(Name) + TEXT("State")));
-	OutEmpty->SetVisibility(ESlateVisibility::Collapsed);
 	if (UOverlaySlot* EmptySlot = Stack->AddChildToOverlay(OutEmpty))
 	{
 		EmptySlot->SetHorizontalAlignment(HAlign_Fill);
 		EmptySlot->SetVerticalAlignment(VAlign_Top);
-		EmptySlot->SetPadding(FMargin(0.0f, 24.0f, 0.0f, 0.0f));
+		EmptySlot->SetPadding(EmptyPadding);
 	}
 	return List;
 }
@@ -366,16 +380,11 @@ bool UAcLobbyScreen::ApplyScrollBarTheme()
 void UAcLobbyScreen::AlignBrowseHeader()
 {
 	// The community list keeps its bar's room whether or not it scrolls (under ACUI, #8689 F04, a list in list_box
-	// gives it up while nothing scrolls), and its header steps in by the room the bar takes, so the header's columns
+	// gives it up while nothing scrolls); its header follows the bar (UAcUiHeadedList), so the header's columns
 	// stand over the rows'.
-	if (BrowseList && BrowseHeader)
+	if (BrowseList)
 	{
 		AcUiTextWrap::ReserveScrollBarRoom(*BrowseList);
-		BrowseHeader->FollowScrollBarRoom(*BrowseList);
-		if (UVerticalBoxSlot* HeaderSlot = Cast<UVerticalBoxSlot>(BrowseHeader->Slot))
-		{
-			HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 2.0f));
-		}
 	}
 }
 
@@ -521,9 +530,8 @@ void UAcLobbyScreen::BuildBrowsePage()
 		NSLOCTEXT("MattekarLobby", "BrowseColumnType", "Type"),
 		NSLOCTEXT("MattekarLobby", "BrowseColumnSoftware", "Software"),
 		NSLOCTEXT("MattekarLobby", "BrowseColumnStatus", "Status")});
-	Left->AddChildToVerticalBox(BrowseHeader)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 2.0f));
 	UAcUiStateBlock* Empty = nullptr;
-	BrowseList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyBrowseServers"), Empty);
+	BrowseList = AcLobbyList(*WidgetTree, *Left, TEXT("LobbyBrowseServers"), Empty, BrowseHeader, 2.0f);
 	LobbyScrolls.Add(BrowseList);
 	BrowseEmpty = Empty;
 

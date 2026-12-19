@@ -8,7 +8,7 @@
 #include "Templates/Function.h"
 
 struct FAcEnvCell;
-namespace AcDarkChamber { class FMineSurvey; }
+namespace AcDarkChamber { class FChamberSurvey; }
 
 /**
  * Dungeon light rules (docs/dungeon-lighting-rules.md): how a dungeon set lights the rooms it is built from, as data on
@@ -122,5 +122,5 @@ struct FRuleRoom
  * own (for the hall torch's lit-above test). FindCell gives another cell of the landblock by index, built or not.
  */
 void Generate(const FRuleSet& Rules, const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	TFunctionRef<bool(const FAcEnvCell&)> IsLit, TArray<FRuleRoom>& OutRooms, AcDarkChamber::FMineSurvey* MineSurvey = nullptr);
+	TFunctionRef<bool(const FAcEnvCell&)> IsLit, TArray<FRuleRoom>& OutRooms, AcDarkChamber::FChamberSurvey* ChamberSurvey = nullptr);
 }

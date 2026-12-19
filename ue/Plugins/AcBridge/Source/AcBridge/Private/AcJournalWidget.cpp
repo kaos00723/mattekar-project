@@ -10,6 +10,7 @@
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiPage.h"
 #include "Kit/AcUiStateBlock.h"
@@ -252,35 +253,19 @@ UWidget* UAcJournalWidget::BuildContractsPage()
 	UAcUiListRow* Header = UAcUiListRow::MakeHeader(Tree, TEXT("JournalContractHeader"), ContractColumns(),
 		{NSLOCTEXT("MattekarJournal", "ContractColumn", "Contract"),
 			NSLOCTEXT("MattekarJournal", "StatusColumn", "Status")});
-	if (UVerticalBoxSlot* HeaderSlot = Page->AddChildToVerticalBox(Header))
-	{
-		HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, HeaderGap));
-	}
-	UOverlay* ListArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("ContractListArea"));
-	if (UVerticalBoxSlot* AreaSlot = Page->AddChildToVerticalBox(ListArea))
-	{
-		AreaSlot->SetSize(AcJournalWidgetParts::FillShare(ContractListFill));
-	}
 	ContractRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("ContractRows"));
 	ContractRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
-	// #8689 (F04): under ACUI the list gives up its bar's room while nothing scrolls; the header follows the bar.
-	Header->FollowScrollBarRoom(*ContractRows, true);
-	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(ContractRows))
+	// #8779: the header stands over its rows, inside their list_box under ACUI, following the bar there (#8689 F04).
+	UAcUiHeadedList* ListArea = UAcUiHeadedList::Make(Tree, TEXT("ContractListArea"), *Header, *ContractRows,
+		HeaderGap, false);
+	if (UVerticalBoxSlot* AreaSlot = Page->AddChildToVerticalBox(ListArea))
 	{
-		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
-		RowsSlot->SetVerticalAlignment(VAlign_Fill);
+		AreaSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
 	ContractState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("JournalContractState"));
-	if (UOverlaySlot* StateSlot = ListArea->AddChildToOverlay(ContractState))
-	{
-		StateSlot->SetHorizontalAlignment(HAlign_Fill);
-		StateSlot->SetVerticalAlignment(VAlign_Top);
-	}
-	if (UVerticalBoxSlot* SheetSlot = Page->AddChildToVerticalBox(BuildContractSheet()))
-	{
-		SheetSlot->SetSize(AcJournalWidgetParts::FillShare(ContractSheetFill));
-		SheetSlot->SetPadding(FMargin(0.0f, ControlGap, 0.0f, 0.0f));
-	}
+	ListArea->AddOverlay(*ContractState);
+	// The sheet shares the height the header leaves with the list (the header is not part of either share).
+	ListArea->SetBelow(*BuildContractSheet(), ContractListFill, ContractSheetFill, ControlGap);
 	// ADR 0046 P3 kit: Abandon asks first, in place (JournalAbandonPrompt/Confirm answers it).
 	AbandonPrompt = Tree.ConstructWidget<UAcUiConfirmation>(UAcUiConfirmation::StaticClass(),
 		TEXT("JournalAbandonPrompt"));

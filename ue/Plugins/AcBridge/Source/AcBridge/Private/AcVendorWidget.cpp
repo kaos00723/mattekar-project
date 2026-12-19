@@ -15,6 +15,7 @@
 #include "Kit/AcUiCurrency.h"
 #include "Kit/AcUiDropdown.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiStepper.h"
@@ -571,28 +572,16 @@ UWidget* UAcVendorWidget::BuildGoods()
 	}
 	UAcUiListRow* Header = UAcUiListRow::MakeHeader(Tree, TEXT("VendorStockHeader"), AcVendorWidgetParts::ListColumns(),
 		{FText::GetEmpty(), LOCTEXT("ItemColumn", "Item"), LOCTEXT("PriceColumn", "Price")});
-	Column->AddChildToVerticalBox(Header);
-	UOverlay* Area = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("VendorStockArea"));
+	StockList = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("VendorStockList"));
+	StockList->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	// #8779: the header stands over the goods, inside their list_box under ACUI, following the bar there (#8689 F04).
+	UAcUiHeadedList* Area = UAcUiHeadedList::Make(Tree, TEXT("VendorStockArea"), *Header, *StockList, 2.0f, false);
 	if (UVerticalBoxSlot* AreaSlot = Column->AddChildToVerticalBox(Area))
 	{
 		AreaSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		AreaSlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
-	}
-	StockList = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("VendorStockList"));
-	StockList->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
-	// #8689 (F04): in ACUI's list_box the header steps in by the room the goods' bar takes while they scroll.
-	Header->FollowScrollBarRoom(*StockList, true);
-	if (UOverlaySlot* ListSlot = Area->AddChildToOverlay(StockList))
-	{
-		ListSlot->SetHorizontalAlignment(HAlign_Fill);
-		ListSlot->SetVerticalAlignment(VAlign_Fill);
 	}
 	StockState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("VendorStockState"));
-	if (UOverlaySlot* StateSlot = Area->AddChildToOverlay(StockState))
-	{
-		StateSlot->SetHorizontalAlignment(HAlign_Fill);
-		StateSlot->SetVerticalAlignment(VAlign_Top);
-	}
+	Area->AddOverlay(*StockState);
 	return Column;
 }
 

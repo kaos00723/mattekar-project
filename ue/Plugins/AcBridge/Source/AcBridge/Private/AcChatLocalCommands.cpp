@@ -117,13 +117,10 @@ bool UAcChatWidget::HandleLocalChatCommand(UEditableTextBox& Entry, const FStrin
 
 TArray<FAcChatLogLine> UAcChatDomain::SelectChatLines(const FString& TabId, TConstArrayView<FString> Filters) const
 {
-	TArray<FAcChatLogLine> Lines = ChatLog.SelectLines(Filters);
+	TArray<FAcChatLogLine> Lines = ChatLog.SelectTabLines(TabId, Filters);
 	const uint64* TabSerial = ClearedTabSerials.Find(TabId);
 	const uint64 Serial = FMath::Max(AllTabsClearedSerial, TabSerial ? *TabSerial : uint64{0});
-	Lines.RemoveAll([Serial, &TabId](const FAcChatLogLine& Line)
-	{
-		return Line.Serial <= Serial || (Line.LocalCommandTab && *Line.LocalCommandTab != TabId);
-	});
+	Lines.RemoveAll([Serial](const FAcChatLogLine& Line) { return Line.Serial <= Serial; });
 	const FAcLayoutChatTab* Tab = FindTab(TabId);
 	if (Tab && Tab->bShowTimestamps)
 	{
@@ -193,6 +190,30 @@ void UAcChatDomain::ClearChatView(const FString& TabId, TOptional<int32> RetailW
 	{
 		MainChatWidget->RefreshRetailHistory(true);
 	}
+}
+
+FString UAcChatDomain::GetMainChatTabId() const
+{
+	const TArray<FString> Attached = GetAttachedTabIds();
+	return Attached.IsEmpty() ? FString() : Attached[0];
+}
+
+FString UAcChatDomain::ResolveNoticeTab(const FString& TabId) const
+{
+	// A tab's window is shown while it is on the viewport and not hidden (Edit HUD's Hide, a window not yet made).
+	const UAcChatWidget* Window = TabId.IsEmpty() ? nullptr : FindWindow(GetTabWindow(TabId));
+	if (FindTab(TabId) && Window && Window->IsInViewport() && Window->IsVisible() && !Window->IsElementHidden())
+	{
+		return FindTab(TabId)->Id;
+	}
+	return GetMainChatTabId();
+}
+
+void UAcChatDomain::PostTabNotice(const FString& Text, const FString& TabId)
+{
+	ChatLog.AddTabNotice(Text, ResolveNoticeTab(TabId));
+	// On retail's surface (Original View), its main chat window only: bit 0 of the window routes.
+	AnnounceNewestLine({}, uint8{1});
 }
 
 void UAcChatDomain::AddLocalCommandText(const FString& Text, int32 FloatingIndex, const FString& TabId)

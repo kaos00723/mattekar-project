@@ -527,6 +527,7 @@ TSharedRef<SWidget> UAcUiListRow::RebuildWidget()
 		.OnSlateButtonDragOver(BIND_UOBJECT_DELEGATE(FOnDragOver, SlateHandleDragOver))
 		.OnSlateButtonDrop(BIND_UOBJECT_DELEGATE(FOnDrop, SlateHandleDrop))
 		.ButtonStyle(&WidgetStyle)
+		.ContentPadding(FMargin(AcUiKitMetrics::ListRowButtonPaddingX, AcUiKitMetrics::ListRowButtonPaddingY))
 		.ClickMethod(ClickMethod)
 		.TouchMethod(TouchMethod)
 		.PressMethod(PressMethod)
@@ -731,7 +732,22 @@ void UAcUiListRow::BuildCells()
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()[Row]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, AcUiKitMetrics::ListHeaderRuleGap, 0.0f, 0.0f))
+				+ SVerticalBox::Slot().AutoHeight().Padding(TAttribute<FMargin>::CreateLambda([WeakThis]()
+					{
+						// #8779: inside a list_box frame the rule runs the table's full width (gvbz 05_controls):
+						// out through the row's and the button's padding to the frame's rim, and on the right through
+						// the bar's own padding up to the bar.
+						const UAcUiListRow* Self = WeakThis.Get();
+						const UScrollBox* Source = Self ? Self->ScrollBarRoomSource.Get() : nullptr;
+						if (!Source || !Self->bHeadsListBox || !AcUiSkinScrollBar::HasListBoxFrame(*Source))
+						{
+							return FMargin(0.0f, AcUiKitMetrics::ListHeaderRuleGap, 0.0f, 0.0f);
+						}
+						const float Out = AcUiKitMetrics::ListRowPaddingX + AcUiKitMetrics::ListRowButtonPaddingX;
+						const float BarGap = AcUiTextWrap::ScrollBarRoomNow(*Source) > 0.0f
+							? Source->GetScrollbarPadding().Left : 0.0f;
+						return FMargin(-Out, AcUiKitMetrics::ListHeaderRuleGap, -(Out + BarGap), 0.0f);
+					}))
 				[
 					HeaderRule.ToSharedRef()
 				]

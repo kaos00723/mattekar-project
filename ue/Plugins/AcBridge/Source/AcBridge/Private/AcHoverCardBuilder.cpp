@@ -234,6 +234,16 @@ static FText BuildItemSubtitle(const AcItemExamineLines::FContext& Context)
 	{
 		Parts.Add(ItemKindLabel(Item, Detail));
 	}
+	// #8827: a weapon's damage types follow its kind, as ACUI's card lists them, so the Damage figure stays the
+	// range alone and is never cut short by three of them.
+	if (Detail != nullptr && IsStatPresent(*Detail, EAcComparableStat::WeaponDamage))
+	{
+		const FText Types = AcInventoryHelpers::DamageTypeLabel(Detail->DamageType);
+		if (!Types.IsEmpty())
+		{
+			Parts.Add(Types);
+		}
+	}
 	if (Detail != nullptr)
 	{
 		const FText Material = AcItemTooltipText::MaterialName(
@@ -393,25 +403,14 @@ static void PopulateMainFigures(const AcItemExamineLines::FContext& Context, FAc
 		}
 		else if (Detail->WeaponDamage > 0)
 		{
-			FText Damage = AcItemTooltipText::DamageRange(Detail->WeaponDamage, Detail->DamageVariance, false);
-			FString Types = AcInventoryHelpers::DamageTypeLabel(Detail->DamageType).ToString();
-			if (!Types.IsEmpty())
-			{
-				Types[0] = FChar::ToLower(Types[0]);
-				Damage = FText::Format(LOCTEXT("DamageTypeFmt", "{0}, {1}"), Damage, FText::FromString(Types));
-			}
-			AddRow(Card.MainFigures, LOCTEXT("LabelDamage", "Damage"), Damage, DamageTone, true);
+			// The damage types are in the subtitle (#8827).
+			AddRow(Card.MainFigures, LOCTEXT("LabelDamage", "Damage"),
+				AcItemTooltipText::DamageRange(Detail->WeaponDamage, Detail->DamageVariance, false), DamageTone, true);
 		}
 		if (Lines.Has(AC_ITEM_LINES_ELEMENTAL_BONUS))
 		{
-			FString Types = AcInventoryHelpers::DamageTypeLabel(Detail->DamageType).ToString();
-			FText Bonus = FText::Format(LOCTEXT("PlusNumber", "+{0}"), FText::AsNumber(Lines.ElementalDamageBonus));
-			if (!Types.IsEmpty())
-			{
-				Types[0] = FChar::ToLower(Types[0]);
-				Bonus = FText::Format(LOCTEXT("BonusTypeFmt", "{0}, {1}"), Bonus, FText::FromString(Types));
-			}
-			AddRow(Card.MainFigures, LOCTEXT("LabelElementalBonus", "Elemental Bonus"), Bonus);
+			AddRow(Card.MainFigures, LOCTEXT("LabelElementalBonus", "Elemental Bonus"),
+				FText::Format(LOCTEXT("PlusNumber", "+{0}"), FText::AsNumber(Lines.ElementalDamageBonus)));
 		}
 		if (Detail->DamageMod > 0.0f && !AcItemTooltipText::IsNoBonus(Detail->DamageMod))
 		{

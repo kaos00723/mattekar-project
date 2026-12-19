@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Containers/Array.h"
 #include "Math/Transform.h"
 #include "Templates/Function.h"
@@ -8,6 +9,7 @@
 
 struct FAcEnvCell;
 struct FProcMeshSection;
+struct FProcMeshVertex;
 namespace AcDungeonGeneration { struct FBlockSnapshot; }
 
 namespace AcDarkChamber
@@ -39,7 +41,7 @@ struct FWallCorner
 	double Top = 0.;
 };
 
-enum class EGallery : uint8 { None, Tiered, Low, Shaft, OchreMine, DarkMine };
+enum class EGallery : uint8 { None, Tiered, Low, Shaft, OchreMine, DarkMine, Deep, Ravine };
 
 struct FTile
 {
@@ -47,17 +49,24 @@ struct FTile
 	uint8 OpenSides = 0;
 	bool bTallOctagon = false;
 	bool bDroppedCenter = false;
+	bool bFlooded = false;
+	// Pool centres in room centimetres whose reflected light reaches this lid.
+	TArray<FVector> ReflectedPools;
 	EGallery Gallery = EGallery::None;
 	TArray<FPanel> Panels;
 	TArray<FWallCorner> Corners;
 	TArray<FVector> Exits;
 
 	bool IsGallery() const { return Gallery != EGallery::None; }
+	bool UsesPoolLight() const { return bFlooded || !ReflectedPools.IsEmpty(); }
 	bool IsMine() const { return Gallery == EGallery::OchreMine || Gallery == EGallery::DarkMine; }
-	bool IsOchre() const { return bDroppedCenter || (IsGallery() && Gallery != EGallery::DarkMine); }
+	bool IsRavine() const { return Gallery == EGallery::Ravine; }
+	bool IsOchre() const { return bDroppedCenter || (IsGallery() && Gallery != EGallery::DarkMine && !IsRavine()); }
 	double RoofHeight() const
 	{
 		if (Gallery == EGallery::Shaft) { return 1800.; }
+		if (Gallery == EGallery::Deep) { return 2200.; }
+		if (IsRavine()) { return 2400.; }
 		if (Gallery == EGallery::Tiered) { return 1600.; }
 		return bTallOctagon || bDroppedCenter ? 1000. : 600.;
 	}
@@ -65,29 +74,39 @@ struct FTile
 
 struct FMineRun;
 
-/** One immutable landblock's light survey. A mine can span hundreds of bays. */
-class FMineSurvey
+/** One immutable landblock's light survey. Measure connected rooms once. */
+class FChamberSurvey
 {
 public:
 	const FMineRun* FindRun(uint16 Floor, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
+	const FTile* FindGalleryLight(uint16 Anchor, uint16 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
+	const FTile* FindRavineLight(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+		bool& bOutCeiling, TArray<uint16>& OutMembers);
 
 private:
 	TMap<uint16, TSharedPtr<const FMineRun>> RunsByFloor;
+	TMap<uint32, FTile> GalleryTiles;
+	TMap<uint32, FTile> RavineTiles;
+	TSet<uint32> DeepRimLights;
 };
 
 void FindWallCorners(FTile& Tile, TConstArrayView<FPanel> Panels);
 bool IsGallerySeed(const FAcEnvCell& Cell);
 bool IsLowEntrance(const FAcEnvCell& Cell);
 bool IsMineSeed(const FAcEnvCell& Cell);
+bool IsBridgeDeck(const FAcEnvCell& Cell);
+void AddBridgePanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points, const FVector& Host,
+	const FTransform& Frame, TFunctionRef<FProcMeshVertex(const FVector&)> MakeVertex);
+void MeasureRavine(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell, TMap<uint32, FTile>& OutTiles);
 void MeasureMine(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell, TMap<uint32, FTile>& OutTiles);
 bool FindMineSeat(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
 	FTile& OutTile, FVector& OutPoint, FVector& OutStrike, bool& bOutCeiling, TArray<uint16>& OutMembers,
-	FMineSurvey* Survey);
+	FChamberSurvey* Survey);
 void MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell, TMap<uint32, FTile>& OutTiles);
 bool IsCenter(const FAcEnvCell& Cell);
 void Measure(const AcDungeonGeneration::FBlockSnapshot& Block, uint32 CenterId, TMap<uint32, FTile>& OutTiles);
 /** Fit a wall or ceiling seam and return the cells sharing its lighting. */
 bool FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FMineSurvey* Survey = nullptr);
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FChamberSurvey* Survey = nullptr);
 TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, const FTile& Tile, TConstArrayView<FTransform> Openings = {});
 }

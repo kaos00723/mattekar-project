@@ -219,8 +219,13 @@ struct FAcChatLogLine
 	FString SpeakerName;
 	/** The line's place in its log's arrival order (unique per log, never reused): a selection keeps to its line. */
 	uint64 Serial = 0;
-	/** Local command errors belong to one Remastered tab, or only retail windows when the value is empty. */
-	TOptional<FString> LocalCommandTab;
+	/**
+	 * The one Remastered tab that shows the line (a local command's error, a Find Target alert), or only retail windows
+	 * when the value is empty; unset, every tab its filters select.
+	 */
+	TOptional<FString> OnlyTab;
+	/** #8790: OnlyTab shows the line whatever its filters say (find_target.md: "whatever that window's filters say"). */
+	bool bOnlyTabIgnoresFilters = false;
 	/**
 	 * The line as retail's chat window prints it (re/wire/ui-chat.md), when that differs from Line: the client's
 	 * own sentence for speech and tells. Empty for a line retail prints as it is (system and combat lines).
@@ -248,6 +253,8 @@ struct FAcChatLogLine
 	TArray<FAcChatLink> Links;
 
 	bool HasSpeaker() const { return SpeakerLength > 0; }
+	/** The tab TabId, whose filters are Filters, shows the line. */
+	bool ShowsIn(const FString& TabId, TConstArrayView<FString> Filters) const;
 	/**
 	 * The line as the native log shows it (#2319): an actionable speaker's name in square brackets
 	 * ("[Ann]: Well met."), its span covering the brackets so the whole bracketed name is the click and
@@ -288,6 +295,8 @@ public:
 	bool AddCombat(const FAcUiCombatHit& Hit);
 	void Add(EAcChatKind Kind, FString Line, int32 ChatType = -1);
 	void AddLocalCommand(FString Line, const FString& TabId);
+	/** #8790: a local line (chat.system) only TabId's tab shows, whatever its filters say. */
+	void AddTabNotice(FString Line, const FString& TabId);
 	/** Stamp the line just added. Retail excludes centre-screen text. */
 	void SetNewestRetailTimestamp(const FDateTime& LocalTime);
 	/** #7805: record the line just added's arrival time (ArrivalTimestamp); centre-screen text keeps none. */
@@ -303,6 +312,9 @@ public:
 	const TArray<FAcChatLogLine>& GetLines() const { return Lines; }
 	/** The newest MaxLines lines Filters select, oldest first. */
 	TArray<FAcChatLogLine> SelectLines(TConstArrayView<FString> Filters, int32 MaxLines = MaxViewLines) const;
+	/** The newest MaxLines lines the tab TabId (with Filters) shows (FAcChatLogLine::ShowsIn), oldest first. */
+	TArray<FAcChatLogLine> SelectTabLines(const FString& TabId, TConstArrayView<FString> Filters,
+		int32 MaxLines = MaxViewLines) const;
 	/** As SelectLines, their text alone. */
 	TArray<FString> Select(TConstArrayView<FString> Filters, int32 MaxLines = MaxViewLines) const;
 

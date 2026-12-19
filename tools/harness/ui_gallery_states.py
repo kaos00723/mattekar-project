@@ -188,8 +188,9 @@ STATES = {
         ("long_name", {"allegiance": {"invite_from": ui.abi_max_text(ac.AC_SOCIAL_NAME_MAX)}}, None),
     ],
     # #2902: the server's dialogs on the HUD (SHOWN_BY_DATA: a new dialog shows it), centred a little high: the
-    # welcome popup (OK), a barber's question (Yes and No) and a popup at the ABI's widest text. Each row's Escape
-    # (ROW_CALLS) answers it after the capture, so the next row's dialog is the one showing.
+    # welcome popup (OK), a barber's question (Yes and No) and a popup at the ABI's widest text. A popup's Escape
+    # (ROW_CALLS) dismisses it after the capture; the next publish withdraws a question, so the next row's dialog
+    # is the one showing.
     "ServerDialog": [
         ("notice", {"server_dialogs": {"dialogs": (("notice", _WELCOME_POPUP),)}}, None),
         ("question", {"server_dialogs": {"dialogs": (("question", _BARBER_QUESTION),)}}, None),

@@ -21,8 +21,15 @@ void JoinFittedEnd(FProcMeshSection& Section, const FVector& End);
 /** Turn only the shading of a diagonal bank into its adjoining straight rim. */
 void BlendBendNormals(FProcMeshSection& Section, uint8 MixedEnds);
 TArray<FProcMeshSection> BuildApproach(const FAcEnvCell& Cell, const FTransform& EntranceFrame);
-/** In a two-by-two room, bits name open corners clockwise from the anchor. Zero keeps the large room. */
-TArray<FProcMeshSection> BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, uint8 SmallOpenings = 0);
+/** Quarter turns from the reference tile. Empty retains the original two-door route. */
+struct FChamberDoors
+{
+	uint8 Corners = 0; // 2 x 2, corner entrances
+	uint8 Sides = 0;   // 3 x 3, entrances midway along each bank
+};
+TArray<FProcMeshSection> BuildChamber(const FAcEnvCell& Cell, const FTransform& EntranceFrame, FChamberDoors Doors = {});
+bool FindSideChamberLight(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers);
 /** Tessellate a convex panel with a fixed boundary at every detail level. */
 void AddChamberPanel(TArray<FProcMeshSection>& Levels, const TArray<FVector>& Points, double Spacing,
 	double EdgeSpacing, TFunctionRef<FProcMeshVertex(const FVector&)> MakeVertex,

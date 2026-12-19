@@ -988,11 +988,45 @@ void UAcHudPanel::ApplyHudZoneDefault(const FVector2D& CanvasSize)
 	{
 		ParentSize = CanvasSize;
 	}
-	if (ParentSize.X > 1.0 && ParentSize.Y > 1.0)
+	if (ParentSize.X <= 1.0 || ParentSize.Y <= 1.0)
 	{
-		// By id, so a mod's skin (a subclass with its own tree) takes its zone too; for the HUD's options (#2402).
-		AcUiHudZones::ApplySlot(*CanvasSlot, GetHudPanelId(), ParentSize, GetHudZoneOptions());
+		return;
 	}
+	// By id, so a mod's skin (a subclass with its own tree) takes its zone too; for the HUD's options (#2402).
+	if (AcUiHudZones::ApplySlot(*CanvasSlot, GetHudPanelId(), ParentSize, GetHudZoneOptions()) ||
+		!AcUiPanels::IsWindowZone(AcUiPanels::FindPlacementZone(GetHudPanelId(), GetWindowFrame() != nullptr)) ||
+		!bCapturedDefaultLayout || DefaultAnchors.Minimum != DefaultAnchors.Maximum)
+	{
+		return;
+	}
+	// #8785: a window at its authored slot (a contextual window docking does not place: its host closed, Original
+	// View, or no room beside it) is kept on the canvas, as ComputeUndockedRect and the layout check model it. A slot
+	// authored for a wide screen (Housing's at 58% across, 500 wide) otherwise hangs off a 1024x768 one at UI Scale 1.5.
+	FVector2D Size = FVector2D(HudLayoutRoot->GetDesiredSize());
+	if ((Size.X <= 1.0 || Size.Y <= 1.0) && HudLayoutRoot->GetVisibility() != ESlateVisibility::Collapsed)
+	{
+		HudLayoutRoot->ForceLayoutPrepass();
+		Size = FVector2D(HudLayoutRoot->GetDesiredSize());
+	}
+	if (Size.X <= 1.0 || Size.Y <= 1.0)
+	{
+		return;
+	}
+	const FBox2D Authored = ComputeAuthoredSlotRect(ParentSize, Size);
+	const FVector2D Position = FVector2D(DefaultOffsets.Left, DefaultOffsets.Top) +
+		AcUiKeepOnViewportShift(Authored, ParentSize);
+	if (!CanvasSlot->GetPosition().Equals(Position, 0.001))
+	{
+		CanvasSlot->SetPosition(Position);
+	}
+}
+
+FBox2D UAcHudPanel::ComputeAuthoredSlotRect(const FVector2D& CanvasSize, const FVector2D& Size) const
+{
+	// A point anchor: the slot's position from it, less its alignment's share of the frame.
+	const FVector2D TopLeft = FVector2D(DefaultAnchors.Minimum) * CanvasSize +
+		FVector2D(DefaultOffsets.Left, DefaultOffsets.Top) - DefaultAlignment * Size;
+	return FBox2D(TopLeft, TopLeft + Size);
 }
 
 void UAcHudPanel::ApplyViewportRelativeLayout(const FVector2D& CanvasSize)
@@ -1137,9 +1171,8 @@ bool UAcHudPanel::ComputeUndockedRect(const FVector2D& CanvasSize, FBox2D& OutRe
 	{
 		// The authored slot: a point anchor, the slot's position from it, and its alignment; kept on the canvas
 		// (#8764: at 1024x768 at UI Scale 1.5 a slot authored for a wide screen hung off its right edge).
-		TopLeft = FVector2D(DefaultAnchors.Minimum) * CanvasSize + FVector2D(DefaultOffsets.Left, DefaultOffsets.Top) -
-			DefaultAlignment * Size;
-		TopLeft += AcUiKeepOnViewportShift(FBox2D(TopLeft, TopLeft + Size), CanvasSize);
+		const FBox2D Authored = ComputeAuthoredSlotRect(CanvasSize, Size);
+		TopLeft = Authored.Min + AcUiKeepOnViewportShift(Authored, CanvasSize);
 	}
 	else
 	{

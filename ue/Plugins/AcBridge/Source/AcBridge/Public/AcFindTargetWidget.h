@@ -86,6 +86,8 @@ public:
 	UAcUiButton* GetRemoveButton() const { return RemoveButton; }
 	UAcUiCheckBox* GetWatchCheck() const { return WatchCheck; }
 	UAcUiCheckBox* GetChatAlertCheck() const { return ChatAlertCheck; }
+	/** #8790: Chat Alert's chat tab: Main Chat, then the player's other chat tabs by name. */
+	UAcUiDropdown* GetChatTabDropdown() const { return ChatTabDropdown; }
 	UAcUiSlider* GetRangeSlider() const { return RangeSlider; }
 	UAcUiCheckBox* GetMarkCheck() const { return MarkCheck; }
 	UAcUiCheckBox* GetSoundAlertCheck() const { return SoundAlertCheck; }
@@ -140,6 +142,9 @@ private:
 	void HandleWatchRowChecked(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
 	void HandleExactChanged(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
 	void HandleOptionChecked(UAcUiCheckBox& CheckBox, bool bChecked, const FAcUiPayload& Payload);
+	void HandleChatTabChanged(UAcUiDropdown& Dropdown, FName Key);
+	/** The chat tab choices as the dropdown offers them, the saved one shown (Main Chat when it is not offered). */
+	void RefreshChatTabChoices();
 	void HandleAddNameClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
 	void HandleAddSelectedClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
 	void HandleRemoveClicked(UAcUiButton& Button, const FAcUiPayload& Payload);
@@ -176,6 +181,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> RangeSlider = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> RangeValue = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> ChatAlertCheck = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiDropdown> ChatTabDropdown = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> MarkCheck = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> SoundAlertCheck = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> SoundNameText = nullptr;

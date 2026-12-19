@@ -610,14 +610,31 @@ static TSharedRef<SWidget> BuildKeyValueRow(const FCardStyle& Style, const FAcUi
 			]
 		];
 	}
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f * Style.TextScale, 0.0f))
+	const float LabelGap = 8.0f * Style.TextScale;
+	Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, LabelGap, 0.0f))
 	[
 		MakeCardText(Style, RowData.Label, Style.BodyFont, Style.Muted)
 	];
+	// #8827: a value too long for the room the label leaves wraps under itself, right-aligned, rather than
+	// losing its end to "...". The room is measured, not left to AutoWrapText: the card is measured before
+	// it has a width to wrap at.
+	const FSlateFontInfo& ValueFont = RowData.bLargeValue ? Style.LargeValueFont : Style.BodyBoldFont;
+	const TSharedRef<STextBlock> ValueBlock = MakeCardText(Style, RowData.Value, ValueFont,
+		ColorForTone(Style, RowData.Tone), false);
+	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer() != nullptr)
+	{
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		float Room = Style.InnerWidth - Measure->Measure(RowData.Label, Style.BodyFont).X - LabelGap;
+		if (RowData.Icon != nullptr)
+		{
+			Room -= Style.SmallIconSize + 6.0f * Style.TextScale;
+		}
+		ValueBlock->SetWrapTextAt(FMath::Max(40.0f * Style.TextScale, Room - 1.0f));
+		ValueBlock->SetJustification(ETextJustify::Right);
+	}
 	Row->AddSlot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
 	[
-		MakeCardText(Style, RowData.Value, RowData.bLargeValue ? Style.LargeValueFont : Style.BodyBoldFont,
-			ColorForTone(Style, RowData.Tone))
+		ValueBlock
 	];
 	return SNew(SBox)
 		.MinDesiredHeight(MinHeight)
@@ -697,6 +714,8 @@ namespace
 	};
 }
 
+static constexpr int32 MaxSubtitleLines = 3;
+
 static TSharedRef<SWidget> BuildHeadSection(const FCardStyle& Style, const FAcUiHoverCardData& Data,
 	TArray<TSharedPtr<FSlateBrush>>& OutBrushes)
 {
@@ -723,9 +742,17 @@ static TSharedRef<SWidget> BuildHeadSection(const FCardStyle& Style, const FAcUi
 	TitleCol->AddSlot().AutoHeight()[TitleBlock];
 	if (!Data.Subtitle.IsEmpty())
 	{
+		// #8827: the muted line wraps (a weapon's kind, damage types, material and workmanship need two lines
+		// on a narrow card) rather than cutting its end; only past three lines is it shortened.
+		const FText ShortSubtitle = AcUiHoverCard::ShortenToLines(Data.Subtitle, MaxSubtitleLines, TextWidth,
+			Style.SubtitleFont);
+		const TSharedRef<STextBlock> SubtitleBlock = MakeCardText(Style, ShortSubtitle, Style.SubtitleFont,
+			Style.Muted, false);
+		SubtitleBlock->SetAutoWrapText(true);
+		SubtitleBlock->SetWrapTextAt(TextWidth);
 		TitleCol->AddSlot().AutoHeight().Padding(FMargin(0.0f, 1.0f * Style.TextScale, 0.0f, 0.0f))
 		[
-			MakeCardText(Style, Data.Subtitle, Style.SubtitleFont, Style.Muted)
+			SubtitleBlock
 		];
 	}
 

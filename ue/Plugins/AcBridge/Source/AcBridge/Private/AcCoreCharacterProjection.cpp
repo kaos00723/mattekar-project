@@ -31,15 +31,18 @@ static IntegerType AcReadCharacterInteger(const std::map<uint32_t, IntegerType>&
 	return Entry == Entries.end() ? 0 : Entry->second;
 }
 
-static void AcAddCharacterSplit(uint32 Id, uint32 Effective, uint32 Neutral, uint32 Helpful,
+// Base is the value the record starts from; Neutral is the pass with no enchantment. They differ only for a
+// skill, whose base is the raw skill (InqSkill raw = 1): the terms the raw skill leaves out but no enchantment
+// brings (Jack of All Trades, specialized luminance) count with the helpful side.
+static void AcAddCharacterSplit(uint32 Id, uint32 Effective, uint32 Base, uint32 Neutral, uint32 Helpful,
 	uint32 Harmful, TArray<FAcCharacterBuffSplitRecordState>& OutRecords)
 {
 	FAcCharacterBuffSplitRecordState& Record = OutRecords.AddDefaulted_GetRef();
 	Record.Id = Id;
 	Record.bValid = true;
-	Record.NeutralValue = static_cast<int32>(FMath::Min<uint32>(Neutral, MAX_int32));
+	Record.NeutralValue = static_cast<int32>(FMath::Min<uint32>(Base, MAX_int32));
 	Record.HelpfulDelta = static_cast<int32>(FMath::Clamp<int64>(
-		static_cast<int64>(Helpful) - Neutral, MIN_int32, MAX_int32));
+		static_cast<int64>(Helpful) - Base, MIN_int32, MAX_int32));
 	Record.HarmfulDelta = static_cast<int32>(FMath::Clamp<int64>(
 		static_cast<int64>(Harmful) - Neutral, MIN_int32, MAX_int32));
 	Record.bExact = static_cast<int64>(Record.NeutralValue) + Record.HelpfulDelta + Record.HarmfulDelta == Effective;
@@ -52,16 +55,10 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 {
 	const AcCore::FDerivedQualities Effective(Wire, Registry, Tables.Qualities);
 	const auto NoSpell = [](const AcCore::FPlayerDescriptionEnchantment&) { return false; };
-	const auto IsAttribute = [](const AcCore::FPlayerDescriptionEnchantment& Effect)
-	{
-		return (Effect.StatModifierType & static_cast<uint32>(AcCore::EEnchantmentQuality::Attribute)) != 0;
-	};
 	const AcCore::FEnchantmentRegistry NeutralRegistry = Registry.Filter(false, NoSpell);
-	const AcCore::FEnchantmentRegistry NeutralSkillRegistry = Registry.Filter(false, IsAttribute);
 	const AcCore::FDerivedQualities Neutral(Wire, NeutralRegistry, Tables.Qualities);
-	const AcCore::FDerivedQualities NeutralSkill(Wire, NeutralSkillRegistry, Tables.Qualities);
 	bool bKnownSpells = true;
-	const auto FilterSide = [&](bool bHelpful, bool bSkill)
+	const auto FilterSide = [&](bool bHelpful)
 	{
 		return Registry.Filter(!bHelpful, [&](const AcCore::FPlayerDescriptionEnchantment& Effect)
 		{
@@ -72,17 +69,13 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 				return false;
 			}
 			const bool bSpellHelpful = (Spell->second.Flags & 0x04u) != 0;
-			return (bSkill && IsAttribute(Effect)) || bSpellHelpful == bHelpful;
+			return bSpellHelpful == bHelpful;
 		});
 	};
-	const AcCore::FEnchantmentRegistry HelpfulRegistry = FilterSide(true, false);
-	const AcCore::FEnchantmentRegistry HarmfulRegistry = FilterSide(false, false);
-	const AcCore::FEnchantmentRegistry HelpfulSkillRegistry = FilterSide(true, true);
-	const AcCore::FEnchantmentRegistry HarmfulSkillRegistry = FilterSide(false, true);
+	const AcCore::FEnchantmentRegistry HelpfulRegistry = FilterSide(true);
+	const AcCore::FEnchantmentRegistry HarmfulRegistry = FilterSide(false);
 	const AcCore::FDerivedQualities Helpful(Wire, HelpfulRegistry, Tables.Qualities);
 	const AcCore::FDerivedQualities Harmful(Wire, HarmfulRegistry, Tables.Qualities);
-	const AcCore::FDerivedQualities HelpfulSkill(Wire, HelpfulSkillRegistry, Tables.Qualities);
-	const AcCore::FDerivedQualities HarmfulSkill(Wire, HarmfulSkillRegistry, Tables.Qualities);
 
 	Character.bFromCore = true;
 	const auto& Integers = Wire.Properties.Integers.Entries;
@@ -134,7 +127,8 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 		Stat.InvestedXp = Wire.Attributes.Attributes[Stat.Id - 1].PointsSpent;
 		Stat.InnateValue = Wire.Attributes.Attributes[Stat.Id - 1].InitialLevel;
 		Stat.bInnateKnown = true;
-		AcAddCharacterSplit(Stat.Id, *Value, Neutral.GetAttribute(Stat.Id).value(),
+		const uint32 NeutralAttribute = Neutral.GetAttribute(Stat.Id).value();
+		AcAddCharacterSplit(Stat.Id, *Value, NeutralAttribute, NeutralAttribute,
 			Helpful.GetAttribute(Stat.Id).value(), Harmful.GetAttribute(Stat.Id).value(), Split.Primaries);
 	}
 	for (FAcCharacterStatState& Stat : Character.Vitals)
@@ -149,7 +143,8 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 		Stat.EffectiveValue = *Maximum;
 		Stat.CurrentValue = *Current;
 		Stat.InvestedXp = Wire.Attributes.Vitals[(Stat.Id - 1) / 2].Attribute.PointsSpent;
-		AcAddCharacterSplit(Stat.Id, *Maximum, Neutral.GetVital(Stat.Id).value(),
+		const uint32 NeutralVital = Neutral.GetVital(Stat.Id).value();
+		AcAddCharacterSplit(Stat.Id, *Maximum, NeutralVital, NeutralVital,
 			Helpful.GetVital(Stat.Id).value(), Harmful.GetVital(Stat.Id).value(), Split.Vitals);
 	}
 	for (FAcCharacterSkillState& Skill : Character.Skills)
@@ -159,8 +154,11 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 			continue;
 		}
 		const std::optional<uint32> Value = Effective.GetSkill(Skill.Id);
-		const std::optional<uint32> Base = NeutralSkill.GetSkill(Skill.Id);
-		if (!Value || !Base)
+		// Base is retail's raw skill (InqSkill raw = 1): unbuffed attributes, no skill enchantment, no vitae,
+		// so it is the number a wield requirement on base skill checks (#8810).
+		const std::optional<uint32> Base = Effective.GetSkill(Skill.Id, true);
+		const std::optional<uint32> Unenchanted = Neutral.GetSkill(Skill.Id);
+		if (!Value || !Base || !Unenchanted)
 		{
 			return false;
 		}
@@ -185,8 +183,8 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 		Skill.EffectiveValue = *Value;
 		Skill.Level = Effective.GetSkillLevel(Skill.Id);
 		Skill.bLevelKnown = true;
-		AcAddCharacterSplit(Skill.Id, *Value, *Base, HelpfulSkill.GetSkill(Skill.Id).value(),
-			HarmfulSkill.GetSkill(Skill.Id).value(), Split.Skills);
+		AcAddCharacterSplit(Skill.Id, *Value, *Base, *Unenchanted, Helpful.GetSkill(Skill.Id).value(),
+			Harmful.GetSkill(Skill.Id).value(), Split.Skills);
 	}
 
 	OutCharacter = MoveTemp(Character);

@@ -6,6 +6,7 @@
 #include "Components/ScrollBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Containers/Ticker.h"
+#include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitSkin.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/SAcUiSkinPaint.h"
@@ -57,6 +58,17 @@ namespace AcUiSkinScrollBar
 		bool bPaddingApplied = false;
 		FMargin OriginalPadding = FMargin(0.0f);
 		TWeakPtr<SWidget> ScrollBox;
+		/** #8779: the height of the head row drawn inside the frame above the rows (SetListHead); unset for none. */
+		TAttribute<float> HeadHeight;
+		/** #8779: true once the scroll panel's slot pads its top by HeadHeight while the frame shows. */
+		bool bHeadRoomInstalled = false;
+	};
+
+	/** #8779: a list whose head row sits inside its list_box frame (SetListHead). */
+	struct FListHead
+	{
+		TWeakObjectPtr<UScrollBox> Box;
+		TAttribute<float> Height;
 	};
 
 	/** SScrollBarTrack's thumb slot in its children (its own THUMB_SLOT_INDEX, protected). */
@@ -67,8 +79,8 @@ namespace AcUiSkinScrollBar
 	static const FName ListBoxFamily(TEXT("list_box"));
 	/** #8689: ZOrder strictly below ScrollPanel's 0 and != INDEX_NONE (-1), which SOverlay::AddSlot appends at top. */
 	static constexpr int32 ListBoxZOrder = -2;
-	/** #8689: inset inside list_box's gold rim (2 u clears the 1.25..1.875 u border on all four sides). */
-	static constexpr float ListBoxContentInset = 2.0f;
+	/** #8689: inset inside list_box's gold rim. */
+	static constexpr float ListBoxContentInset = AcUiKitMetrics::ListBoxContentInset;
 	/**
 	 * #8689: list_box carries pad 4.0 and its gold rim sits 2.5..4.375 u in from the texture edge, so drawing
 	 * +1.5 u inside SScrollBox's bounds keeps the full border inside [0..Size] (unclipped by ClipToBounds parents).
@@ -78,6 +90,7 @@ namespace AcUiSkinScrollBar
 	static TArray<FWatched> Watched;
 	static TArray<TSharedRef<FBarState>> FittedBars;
 	static TArray<TSharedRef<FListBoxState>> FittedListBoxes;
+	static TArray<FListHead> ListHeads;
 	static FTSTicker::FDelegateHandle TickerHandle;
 
 	struct FFamilies
@@ -431,18 +444,14 @@ namespace AcUiSkinScrollBar
 		return LayerId;
 	}
 
-	/** Attach a list_box painter at ListBoxZOrder (-2) inside SScrollBox's content overlay (idempotent per SScrollBox). */
-	static TSharedPtr<FListBoxState> FitListBox(const TSharedRef<SWidget>& Root)
+	/** SScrollBox Root's content overlay (its scroll panel and shadows, beside the bar), or null. */
+	static TSharedPtr<SOverlay> FindContentOverlay(const SWidget& Root)
 	{
-		if (const TSharedPtr<FListBoxState> Existing = FindFittedListBox(Root.Get()))
-		{
-			return Existing;
-		}
-		if (Root->GetType() != TEXT("SScrollBox"))
+		if (Root.GetType() != TEXT("SScrollBox"))
 		{
 			return nullptr;
 		}
-		FChildren* Outer = Root->GetChildren();
+		FChildren* Outer = const_cast<SWidget&>(Root).GetChildren();
 		if (!Outer || Outer->Num() < 1)
 		{
 			return nullptr;
@@ -458,7 +467,71 @@ namespace AcUiSkinScrollBar
 		{
 			return nullptr;
 		}
-		const TSharedRef<SOverlay> Overlay = StaticCastSharedRef<SOverlay>(FirstChild);
+		return StaticCastSharedRef<SOverlay>(FirstChild);
+	}
+
+	/** #8779: the head row height SetListHead gave Box, or unset. */
+	static TAttribute<float> FindListHead(const UScrollBox& Box)
+	{
+		ListHeads.RemoveAllSwap([](const FListHead& Each) { return !Each.Box.IsValid(); });
+		const FListHead* Head = ListHeads.FindByPredicate([&Box](const FListHead& Each) { return Each.Box.Get() == &Box; });
+		return Head ? Head->Height : TAttribute<float>();
+	}
+
+	/**
+	 * #8779: pad the top of State's scroll panel by its head row's height while the frame shows, so the rows start
+	 * under a head row drawn inside the frame and the bar beside them runs the frame's full height (once per SScrollBox;
+	 * the padding reads the state each frame, so a theme without list_box gets the panel's own padding back).
+	 */
+	static void InstallHeadRoom(const TSharedRef<FListBoxState>& State)
+	{
+		if (State->bHeadRoomInstalled)
+		{
+			return;
+		}
+		const TSharedPtr<SWidget> ScrollBox = State->ScrollBox.Pin();
+		const TSharedPtr<SOverlay> Overlay = ScrollBox ? FindContentOverlay(*ScrollBox) : nullptr;
+		if (!Overlay)
+		{
+			return;
+		}
+		using FOverlayChildren = TPanelChildren<SOverlay::FOverlaySlot>;
+		FOverlayChildren* Slots = static_cast<FOverlayChildren*>(Overlay->GetChildren());
+		for (int32 Index = 0; Index < Slots->Num(); ++Index)
+		{
+			if (Slots->GetChildAt(Index)->GetType() != TEXT("SScrollPanel"))
+			{
+				continue;
+			}
+			SOverlay::FOverlaySlot& PanelSlot = (*Slots)[Index];
+			const FMargin Original = PanelSlot.GetPadding();
+			const TWeakPtr<FListBoxState> WeakState = State;
+			PanelSlot.SetPadding(TAttribute<FMargin>::CreateLambda([WeakState, Original]()
+				{
+					const TSharedPtr<FListBoxState> Each = WeakState.Pin();
+					if (!Each || !Each->bActive || !Each->bListBox || !Each->HeadHeight.IsSet())
+					{
+						return Original;
+					}
+					return Original + FMargin(0.0f, FMath::Max(0.0f, Each->HeadHeight.Get(0.0f)), 0.0f, 0.0f);
+				}));
+			State->bHeadRoomInstalled = true;
+			return;
+		}
+	}
+
+	/** Attach a list_box painter at ListBoxZOrder (-2) inside SScrollBox's content overlay (idempotent per SScrollBox). */
+	static TSharedPtr<FListBoxState> FitListBox(const TSharedRef<SWidget>& Root)
+	{
+		if (const TSharedPtr<FListBoxState> Existing = FindFittedListBox(Root.Get()))
+		{
+			return Existing;
+		}
+		const TSharedPtr<SOverlay> Overlay = FindContentOverlay(Root.Get());
+		if (!Overlay)
+		{
+			return nullptr;
+		}
 		const TSharedRef<FListBoxState> Shared = MakeShared<FListBoxState>();
 		Shared->ScrollBox = Root;
 		FittedListBoxes.Add(Shared);
@@ -494,8 +567,10 @@ namespace AcUiSkinScrollBar
 			AcUiTextWrap::RefreshScrollBarRoom(Box);
 			return;
 		}
+		// #8779: a list with its head row inside the frame is framed whether or not it has rows (gvbz's empty table).
+		const TAttribute<float> Head = FindListHead(Box);
 		const bool bWantListBox = AcUiSkin::Find(ListBoxFamily) != nullptr &&
-			(bForceListBox || IsListContainer(Box));
+			(bForceListBox || Head.IsSet() || IsListContainer(Box));
 		TSharedPtr<FListBoxState> State = FindFittedListBox(Root.Get());
 		if (!State)
 		{
@@ -512,6 +587,11 @@ namespace AcUiSkinScrollBar
 		const bool bWasShown = State->bActive && State->bListBox;
 		State->bActive = true;
 		State->bListBox = bWantListBox;
+		State->HeadHeight = Head;
+		if (Head.IsSet())
+		{
+			InstallHeadRoom(State.ToSharedRef());
+		}
 		SetListBoxPadding(*State, bWantListBox);
 		if (bWasShown != bWantListBox)
 		{
@@ -1069,6 +1149,19 @@ namespace AcUiSkinScrollBar
 		if (FWatched* Entry = Watched.FindByPredicate([&ScrollBox](const FWatched& Each) { return Each.Box.Get() == &ScrollBox; }))
 		{
 			Entry->bForceListBox = bForceListBox;
+			FitWatched(*Entry);
+		}
+	}
+
+	void SetListHead(UScrollBox& ScrollBox, TAttribute<float> HeadHeight)
+	{
+		ListHeads.RemoveAllSwap([&ScrollBox](const FListHead& Each) { return !Each.Box.IsValid() || Each.Box.Get() == &ScrollBox; });
+		if (HeadHeight.IsSet())
+		{
+			ListHeads.Add({&ScrollBox, MoveTemp(HeadHeight)});
+		}
+		if (FWatched* Entry = Watched.FindByPredicate([&ScrollBox](const FWatched& Each) { return Each.Box.Get() == &ScrollBox; }))
+		{
 			FitWatched(*Entry);
 		}
 	}

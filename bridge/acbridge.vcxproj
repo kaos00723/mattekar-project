@@ -229,7 +229,6 @@
     <ClInclude Include="src\character_buff_split_policy.h" />
     <ClInclude Include="src\character_capture.h" />
     <ClInclude Include="src\character_recovery.h" />
-    <ClInclude Include="src\character_skill_base_policy.h" />
     <ClInclude Include="src\item_shortcut.h" />
     <ClInclude Include="src\player_options.h" />
     <ClInclude Include="src\retail_ui_layout.h" />

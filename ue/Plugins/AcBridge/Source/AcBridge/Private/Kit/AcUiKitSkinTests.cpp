@@ -19,6 +19,7 @@
 #include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiDropdown.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiKitButton.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
@@ -665,11 +666,11 @@ bool FAcUiKitSkinRemainingScrollBoxesTest::RunTest(const FString& Parameters)
 			Entry.Scroll->GetScrollbarThickness().X, SkinThickness);
 	}
 	TestFalse(TEXT("ACUI PreWorldLoreScroll stays on vellum (not skin-fitted)"), AcUiSkinScrollBar::IsFitted(*LoreScroll));
-	// #8689 (F04): the header keeps no fixed room of its own; it steps in by the room the list's bar takes this frame
-	// (UAcUiListRow::FollowScrollBarRoom), which is none while the list in list_box does not scroll.
-	if (UVerticalBoxSlot* HeaderSlot = Cast<UVerticalBoxSlot>(BrowseHeader->Slot))
+	// #8779: the community list's header sits inside its list's list_box (UAcUiHeadedList).
+	const UAcUiHeadedList* BrowseTable = Cast<UAcUiHeadedList>(BrowseHeader->GetParent());
+	if (TestNotNull(TEXT("LobbyBrowseColumns heads a table"), BrowseTable))
 	{
-		TestEqual(TEXT("ACUI LobbyBrowseColumns keeps no fixed bar room"), HeaderSlot->GetPadding().Right, 0.0f, 0.01f);
+		TestTrue(TEXT("ACUI puts LobbyBrowseColumns inside its list's list_box"), BrowseTable->IsHeadInListBox());
 	}
 
 	SkinVariable->Set(TEXT(""), ECVF_SetByConsole);

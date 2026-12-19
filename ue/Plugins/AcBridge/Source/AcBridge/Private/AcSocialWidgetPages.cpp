@@ -9,6 +9,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiCheckBox.h"
 #include "Kit/AcUiConfirmation.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiStateBlock.h"
 #include "Kit/AcUiTextField.h"
@@ -45,6 +46,25 @@ namespace AcSocialWidgetPages
 		else if (UScrollBoxSlot* ListSlot = Cast<UScrollBoxSlot>(HeaderSlot))
 		{
 			ListSlot->SetPadding(Gap);
+		}
+		return Header;
+	}
+
+	/**
+	 * #8779: a list (OutList, ListName) under its column header, together taking the room Page leaves. Under ACUI the
+	 * header sits inside the list's list_box and steps in by the bar's room while the list scrolls (#8689 F04).
+	 */
+	UAcUiListRow* AddHeadedList(UWidgetTree& Tree, UVerticalBox& Page, const TCHAR* HeaderName,
+		const TArray<FAcUiListColumn>& Columns, const TArray<FText>& Labels, const TCHAR* ListName, UScrollBox*& OutList)
+	{
+		UAcUiListRow* Header = UAcUiListRow::MakeHeader(Tree, FName(HeaderName), Columns, Labels);
+		OutList = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), FName(ListName));
+		UAcUiHeadedList* Table = UAcUiHeadedList::Make(Tree, FName(FString(ListName) + TEXT("Table")), *Header,
+			*OutList, AcSocialWidgetParts::RowGap, false);
+		if (UVerticalBoxSlot* TableSlot = Page.AddChildToVerticalBox(Table))
+		{
+			TableSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			TableSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 		}
 		return Header;
 	}
@@ -233,11 +253,12 @@ UWidget* UAcSocialWidget::BuildFellowshipPage()
 	{
 		ActiveBoxSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	FellowHeader = AddHeader(Tree, *ActiveArea, TEXT("SocialFellowHeader"), FellowColumns(),
+	UScrollBox* FellowList = nullptr;
+	FellowHeader = AddHeadedList(Tree, *ActiveArea, TEXT("SocialFellowHeader"), FellowColumns(),
 		{NSLOCTEXT("MattekarSocial", "FellowColumn", "Fellow"),
 			NSLOCTEXT("MattekarSocial", "LevelColumn", "Level"),
-			NSLOCTEXT("MattekarSocial", "XpShareColumn", "XP Share")});
-	Roster = AddList(Tree, *ActiveArea, TEXT("FellowshipRoster"));
+			NSLOCTEXT("MattekarSocial", "XpShareColumn", "XP Share")}, TEXT("FellowshipRoster"), FellowList);
+	Roster = FellowList;
 	UVerticalBox* Controls = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),
 		TEXT("FellowshipControls"));
 	UHorizontalBox* Controls1 = Tree.ConstructWidget<UHorizontalBox>(
@@ -277,10 +298,11 @@ UWidget* UAcSocialWidget::BuildFriendsPage()
 	using namespace AcSocialWidgetPages;
 	UWidgetTree& Tree = *WidgetTree;
 	UVerticalBox* FriendsPage = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("FriendsPage"));
-	FriendHeader = AddHeader(Tree, *FriendsPage, TEXT("SocialFriendHeader"), FriendColumns(),
+	UScrollBox* FriendList = nullptr;
+	FriendHeader = AddHeadedList(Tree, *FriendsPage, TEXT("SocialFriendHeader"), FriendColumns(),
 		{NSLOCTEXT("MattekarSocial", "FriendColumn", "Friend"),
-			NSLOCTEXT("MattekarSocial", "StatusColumn", "Status")});
-	FriendsRoster = AddList(Tree, *FriendsPage, TEXT("FriendsRoster"));
+			NSLOCTEXT("MattekarSocial", "StatusColumn", "Status")}, TEXT("FriendsRoster"), FriendList);
+	FriendsRoster = FriendList;
 	FriendsState = MakeState(Tree, TEXT("SocialFriendsState"));
 	FriendsRoster->AddChild(FriendsState);
 	AppearOfflineCheck = MakeCheck(WidgetTree, TEXT("SocialAppearOffline"),
@@ -319,10 +341,11 @@ UWidget* UAcSocialWidget::BuildSquelchPage()
 	using namespace AcSocialWidgetPages;
 	UWidgetTree& Tree = *WidgetTree;
 	UVerticalBox* SquelchPage = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("SquelchPage"));
-	SquelchHeader = AddHeader(Tree, *SquelchPage, TEXT("SocialSquelchHeader"), SquelchColumns(),
+	UScrollBox* SquelchList = nullptr;
+	SquelchHeader = AddHeadedList(Tree, *SquelchPage, TEXT("SocialSquelchHeader"), SquelchColumns(),
 		{NSLOCTEXT("MattekarSocial", "SquelchColumn", "Squelch"),
-			NSLOCTEXT("MattekarSocial", "TypeColumn", "Type")});
-	SquelchRoster = AddList(Tree, *SquelchPage, TEXT("SquelchRoster"));
+			NSLOCTEXT("MattekarSocial", "TypeColumn", "Type")}, TEXT("SquelchRoster"), SquelchList);
+	SquelchRoster = SquelchList;
 	SquelchState = MakeState(Tree, TEXT("SocialSquelchState"));
 	SquelchRoster->AddChild(SquelchState);
 	SquelchRemoveButton = MakeButton(WidgetTree, TEXT("SocialSquelchRemove"),

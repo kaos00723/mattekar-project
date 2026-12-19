@@ -134,6 +134,19 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	Bend->ComponentTags.Remove(TEXT("gray_narrow"));
 	Bend->ComponentTags.Add(TEXT("dark_chamber"));
 	Bend->SetVisibility(true);
+	const auto IsGalleryCovered = [&]()
+	{
+		return AcRetiredMarkers::IsCoveredByQuartz(*Shell, AcRetiredMarkers::GalleryMarker, WarmMarker);
+	};
+	TestFalse(TEXT("Other chambers keep the green pool"), IsGalleryCovered());
+	Bend->ComponentTags.Add(TEXT("deep_gallery"));
+	TestTrue(TEXT("Live gallery quartz replaces the central marker"), IsGalleryCovered());
+	TestFalse(TEXT("An offset green light still counts"),
+		AcRetiredMarkers::CanReplaceWithQuartz(*Shell, AcRetiredMarkers::GalleryMarker, FVector(120., 0., 3.)));
+	Quartz->SetVisibility(false);
+	TestFalse(TEXT("A blocked mineral restores the gallery pool"), IsGalleryCovered());
+	Quartz->SetVisibility(true);
+	Bend->ComponentTags.Remove(TEXT("deep_gallery"));
 	TestTrue(TEXT("The fitted dark floor loses the warm marker's reflection"),
 		AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000360, WarmMarker));
 	TestFalse(TEXT("A raised warm emitter keeps its reflection"),

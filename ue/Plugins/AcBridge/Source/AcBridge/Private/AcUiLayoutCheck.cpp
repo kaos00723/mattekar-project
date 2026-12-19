@@ -1,5 +1,6 @@
 #include "AcUiLayoutCheck.h"
 #include "AcUiHudZones.h"
+#include "AcUiPanelRegistry.h"
 #include "AcUiWindowManager.h"
 #include "AcUiWindowManagerPlacementInternal.h"
 
@@ -208,9 +209,10 @@ bool AcUiLayoutCheck::Place(const FPanelInput& Input, const FVector2D& ParentSiz
 		return true;
 	}
 	OutRect = PlaceFacts(Input.Id, Input.Facts, ParentSize, Source);
-	if (Source == ESource::Default && Input.DefaultZone == EAcUiZone::BesideInventory)
+	if (AcUiPanels::IsWindowZone(Input.DefaultZone))
 	{
-		// #8764: one with no room to dock opens at its authored slot kept on the viewport (UAcHudPanel::ComputeUndockedRect).
+		// #8764, #8785: a window at its authored slot (one docking does not place) is kept on the viewport
+		// (UAcHudPanel::ApplyHudZoneDefault); a saved or default place is already on it, so this moves only that slot.
 		OutRect = OutRect.ShiftBy(AcUiKeepOnViewportShift(OutRect, ParentSize));
 	}
 	return true;

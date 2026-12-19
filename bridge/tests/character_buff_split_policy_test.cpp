@@ -4,25 +4,14 @@
 #include "item_detail_extras.h"
 
 int main() {
-    const uint32_t attribute_mod = 0x9001u;  // Strength raising / lowering (type & 0x1)
-    const uint32_t skill_mod = 0x9010u;      // a skill enchantment
-
-    // Primaries and vitals: each side keeps only its own enchantments; neutral keeps none.
-    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_STAT, AC_BUFF_SPLIT_PASS_NEUTRAL, true, attribute_mod)) return 1;
-    if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_STAT, AC_BUFF_SPLIT_PASS_HELPFUL, true, attribute_mod)) return 2;
-    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_STAT, AC_BUFF_SPLIT_PASS_HELPFUL, false, attribute_mod)) return 3;
-    if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_STAT, AC_BUFF_SPLIT_PASS_HARMFUL, false, attribute_mod)) return 4;
-    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_STAT, AC_BUFF_SPLIT_PASS_HARMFUL, true, skill_mod)) return 5;
-
-    // Skills: attribute enchantments stay in every pass (the skill base is computed from the
-    // enchanted attributes); skill enchantments split like any other.
-    for (uint32_t pass = 0; pass < AC_BUFF_SPLIT_PASS_COUNT; ++pass) {
-        if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_SKILL, pass, false, attribute_mod)) return 6;
-        if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_SKILL, pass, true, attribute_mod)) return 7;
-    }
-    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_SKILL, AC_BUFF_SPLIT_PASS_NEUTRAL, true, skill_mod)) return 8;
-    if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_SKILL, AC_BUFF_SPLIT_PASS_HELPFUL, true, skill_mod)) return 9;
-    if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_KIND_SKILL, AC_BUFF_SPLIT_PASS_HARMFUL, false, skill_mod)) return 10;
+    // Each side keeps only its own enchantments; neutral keeps none. A skill's attribute
+    // enchantments split the same way, since its base is the raw skill (#8810).
+    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_PASS_NEUTRAL, true)) return 1;
+    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_PASS_NEUTRAL, false)) return 2;
+    if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_PASS_HELPFUL, true)) return 3;
+    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_PASS_HELPFUL, false)) return 4;
+    if (!AcBuffSplit_KeepNode(AC_BUFF_SPLIT_PASS_HARMFUL, false)) return 5;
+    if (AcBuffSplit_KeepNode(AC_BUFF_SPLIT_PASS_HARMFUL, true)) return 6;
 
     // Vitae is harmful only.
     if (AcBuffSplit_KeepVitae(AC_BUFF_SPLIT_PASS_NEUTRAL) || AcBuffSplit_KeepVitae(AC_BUFF_SPLIT_PASS_HELPFUL) ||
@@ -44,6 +33,16 @@ int main() {
     AcBuffSplit_FillUnenchanted(6u, 42u, &record);
     if (record.neutral_value != 42 || record.helpful_delta != 0 || record.harmful_delta != 0 ||
         !(record.flags & AC_CHARACTER_BUFF_SPLIT_RECORD_EXACT)) return 16;
+
+    // A skill starts from its raw base (#8810): Melee Defense 200 raw, a Coordination item buff
+    // adds 14, Jack of All Trades adds 5 (in every non-raw pass), a harmful spell takes 10.
+    AcBuffSplit_FillSkillRecord(6u, 209u, 200u, 205u, 219u, 195u, &record);
+    if (record.neutral_value != 200 || record.helpful_delta != 19 || record.harmful_delta != -10 ||
+        !(record.flags & AC_CHARACTER_BUFF_SPLIT_RECORD_EXACT)) return 18;
+    // An unenchanted skill with Jack of All Trades: the +5 still shows as helpful.
+    AcBuffSplit_FillSkillRecord(6u, 205u, 200u, 205u, 205u, 205u, &record);
+    if (record.neutral_value != 200 || record.helpful_delta != 5 || record.harmful_delta != 0 ||
+        !(record.flags & AC_CHARACTER_BUFF_SPLIT_RECORD_EXACT)) return 19;
 
     // A delta saturates rather than wrapping.
     if (AcBuffSplit_Delta(0xFFFFFFFFu, 0u) != INT32_MAX) return 17;

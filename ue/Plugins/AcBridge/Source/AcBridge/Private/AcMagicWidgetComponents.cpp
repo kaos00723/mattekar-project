@@ -16,6 +16,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiDropdown.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiKitStyle.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiStateBlock.h"
@@ -89,24 +90,15 @@ UWidget* UAcMagicWidget::BuildComponentsPage()
 		NSLOCTEXT("MattekarMagic", "ComponentName", "Component"),
 		NSLOCTEXT("MattekarMagic", "ComponentCarried", "Carried"),
 		NSLOCTEXT("MattekarMagic", "ComponentDesired", "Desired")});
-	Page->AddChildToVerticalBox(ComponentHeader);
-	UOverlay* ListArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("MagicComponentListArea"));
-	Page->AddChildToVerticalBox(ListArea)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ComponentRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("MagicComponentRows"));
 	AcUiKitStyle::ApplyScrollBar(*ComponentRows, AcUiPresentation::IsHighContrast());
-	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(ComponentRows))
-	{
-		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
-		RowsSlot->SetVerticalAlignment(VAlign_Fill);
-	}
+	UAcUiHeadedList* ListArea = UAcUiHeadedList::Make(Tree, TEXT("MagicComponentListArea"), *ComponentHeader,
+		*ComponentRows, 0.0f, true);
+	Page->AddChildToVerticalBox(ListArea)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ComponentState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("MagicComponentState"));
 	ComponentState->OnPayloadActionClicked().AddUObject(this, &UAcMagicWidget::HandleStateAction);
 	ComponentState->SetVisibility(ESlateVisibility::Collapsed);
-	if (UOverlaySlot* StateSlot = ListArea->AddChildToOverlay(ComponentState))
-	{
-		StateSlot->SetHorizontalAlignment(HAlign_Fill);
-		StateSlot->SetVerticalAlignment(VAlign_Top);
-	}
+	ListArea->AddOverlay(*ComponentState);
 
 	UHorizontalBox* EditRow = Tree.ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MagicComponentEdit"));
 	ComponentLevel = Tree.ConstructWidget<UAcUiTextField>(UAcUiTextField::StaticClass(), TEXT("MagicComponentLevel"));

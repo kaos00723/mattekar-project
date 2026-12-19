@@ -251,15 +251,15 @@ void UAcPrefabLightService::AssignRules(uint32 FullCellId, const FAcEnvCell& Cel
 	};
 	TArray<AcDungeonLightRules::FRuleRoom> Generated;
 	const uint64 GeometryRevision = Streamer ? Streamer->GetDatRoomGeometryRevision() : 0;
-	if (Landblock != MineLandblock || GeometryRevision != MineGeometryRevision)
+	if (Landblock != ChamberLandblock || GeometryRevision != ChamberGeometryRevision)
 	{
-		ActiveMineSurvey = {};
-		MineLandblock = Landblock;
-		MineGeometryRevision = GeometryRevision;
+		ActiveChamberSurvey = {};
+		ChamberLandblock = Landblock;
+		ChamberGeometryRevision = GeometryRevision;
 	}
 	for (const TSharedPtr<const AcDungeonLightRules::FRuleSet>& Rules : TestFindCell ? TestRules : Dressing->GetLightRules())
 	{
-		AcDungeonLightRules::Generate(*Rules, Cell, FindCell, IsLit, Generated, TestFindCell ? nullptr : &ActiveMineSurvey);
+		AcDungeonLightRules::Generate(*Rules, Cell, FindCell, IsLit, Generated, TestFindCell ? nullptr : &ActiveChamberSurvey);
 	}
 	if (!Generated.IsEmpty() && UAcDungeonDressing::RoomUsesGreyMasonry(Cell, FindCell))
 	{
@@ -1025,7 +1025,7 @@ void UAcPrefabLightService::Reset()
 	Rooms.Reset();
 	RoomKeyByCell.Reset();
 	RuleRoomsByCell.Reset();
-	ActiveMineSurvey = {};
+	ActiveChamberSurvey = {};
 	SanctuarySpireKeys.Reset();
 	Carried.Reset();
 	LastServerScanSeconds = -1.0e9;

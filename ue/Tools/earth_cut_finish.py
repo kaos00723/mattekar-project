@@ -23,6 +23,7 @@ def build(import_texture):
     transition = build_master(textures, EARTH_ROOT, 'M_MossTransition', axial=True, masked=True)
     build_chamber(textures)
     build_dark_chamber()
+    build_dark_chamber(flooded=True)
     return passage, transition, turn_instance(crossing)
 
 
@@ -36,7 +37,7 @@ def build_chamber(textures=None):
     return build_master(textures, ROOT, 'M_ChamberEarth', chamber=True)
 
 
-def build_dark_chamber():
+def build_dark_chamber(*, flooded=False):
     require_no_play_session('Building the dark Earthen chamber')
     rock = '/Game/Mattekar/Rendition/WorldArt/Dungeons/DrudgeCitadel/Textures/'
     textures = dict(Stone=unreal.load_asset(rock + 'T_rockface_r29_albedo'),
@@ -44,10 +45,11 @@ def build_dark_chamber():
                     Clay=unreal.load_asset(ROOT + 'T_clay_Color'),
                     Gravel=unreal.load_asset(ROOT + 'T_gravel_Color'),
                     EarthFloor=unreal.load_asset(EARTH_ROOT + 'T_Earth_floor'))
-    return build_master(textures, ROOT, 'M_DarkChamber', dark=True)
+    name = 'M_FloodedChamber' if flooded else 'M_DarkChamber'
+    return build_master(textures, ROOT, name, dark=True, flooded=flooded)
 
 
-def build_master(textures, root, name, *, axial=False, masked=False, chamber=False, dark=False):
+def build_master(textures, root, name, *, axial=False, masked=False, chamber=False, dark=False, flooded=False):
     material = asset_material(root, name)
     edit = unreal.MaterialEditingLibrary
 
@@ -95,6 +97,9 @@ def build_master(textures, root, name, *, axial=False, masked=False, chamber=Fal
         elif dark:
             code = portal_finish(code, bindings, node)
             code = mineral_finish(code, bindings, node)
+            if flooded:
+                bindings['PoolTime'] = node(unreal.MaterialExpressionTime)
+                code += '\n' + (SOURCE / 'pool-light.hlsl').read_text('ascii')
         elif axial:
             code = '#define CUT_EARTH_AXIAL\n' + code
             if masked:

@@ -40,7 +40,15 @@ void AcDarkChamber::MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(u
 	// A shaft starts at the uninterrupted middle course. Its upper
 	// doors open onto separate jumping platforms, never a floor.
 	const bool bJump = Start->ShapeKey == 0x00640000 && Lid && Lid->ShapeKey == 0x005B0000;
-	const int32 CapLevel = bJump ? 2 : 1;
+	// A deep gallery can be measured from the wall below the rim or
+	// from a light on the rim. Count both levels relative to the lid.
+	const bool bBelowRim = Lid && Lid->ShapeKey == 0x006B0000 && IsGallerySeed(*Start);
+	const int32 CapLevel = bJump || bBelowRim ? 2 : 1;
+	const int32 RimLevel = CapLevel - 1;
+	TArray<uint32> Voids;
+	bool bLowerDoor = false;
+	bool bRimDoor = false;
+	bool bDeepProfile = true;
 	int32 Doors = 0;
 	TMap<uint32, FTile> Tiles;
 	TArray<uint32> Pending{Seed};
@@ -61,13 +69,15 @@ void AcDarkChamber::MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(u
 		const int32 Quarter = FMath::RoundToInt(Cell->AcRot.Rotator().Yaw / 90.);
 		const FQuat Rotation = FRotator(0., Quarter * 90., 0.).Quaternion();
 		if (bLow && (Key.Z < 0 || Tiles.Num() >= 8)) { return; }
-		if (Grid.Contains(Key) || Key.Z < -1 || Key.Z > CapLevel || !Delta.Equals(Origin, .005) ||
+		if (Grid.Contains(Key) || Key.Z < CapLevel - 3 || Key.Z > CapLevel || !Delta.Equals(Origin, .005) ||
 			!Rotation.Equals(Cell->AcRot, .0001)) { return; }
 		Grid.Add(Key, Id);
 		const bool bCap = Key.Z == CapLevel;
 		const bool bFloor = Cell->Surfaces.Contains(OchreFloor);
-		if ((bCap && bFloor) || (Key.Z == -1 && !bFloor) || Cell->Surfaces.Contains(OchreRoof) != bCap) { return; }
-		bHasBalcony |= bFloor && !Key.Z;
+		if ((bCap && bFloor) || Cell->Surfaces.Contains(OchreRoof) != bCap) { return; }
+		if (Key.Z == CapLevel - 3 && !bFloor) { return; }
+		if (Key.Z == RimLevel - 1 && bFloor) { bDeepProfile = false; }
+		bHasBalcony |= bFloor && Key.Z == RimLevel;
 		bHasShaft |= !Key.Z && IsGallerySeed(*Cell);
 		if (bLow && !bCap && (!bFloor || (Cell->ShapeKey != 0x00940000 && !IsLowEntrance(*Cell)))) { return; }
 		if (bJump && (Key.X || Key.Y || bFloor != (Key.Z == -1) ||
@@ -138,12 +148,20 @@ void AcDarkChamber::MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(u
 			}
 			if (bDoor)
 			{
+				if (bFloor && Key.Z == CapLevel - 3) { bLowerDoor = true; }
+				else if (bFloor && Key.Z == RimLevel) { bRimDoor = true; }
+				else { bDeepProfile = false; }
 				if (bLow || bJump)
 				{
 					if ((bLow && !IsLowEntrance(*Cell)) || !Connect(Door, false)) { return; }
 					++Doors;
 				}
-				else { Openings.Add(Door); }
+				else if (!Connect(Door, false))
+				{
+					// Older tiered rooms allow a doorway without a fitted return.
+					bDeepProfile = false;
+					Openings.Add(Door);
+				}
 			}
 			Bounds += Full.Min * Mirror;
 			Bounds += Full.Max * Mirror;
@@ -153,19 +171,44 @@ void AcDarkChamber::MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(u
 		// Four corners, each joined to two others, form a closed 2x2 loop.
 		if (bLow && Tile.Exits.Num() != (IsLowEntrance(*Cell) ? 3 : 2)) { return; }
 		if (bJump && Cell->Portals.Num() != (bFloor ? 3 : Key.Z == 0 ? 2 : 4)) { return; }
-		if (Openings.Num() != Cell->Portals.Num() || !AcEnvCellProfile::Matches(*Cell, Faces, Bounds, Openings)) { return; }
+		if (Openings.Num() != Cell->Portals.Num()) { return; }
+		if (Faces.IsEmpty())
+		{
+			// Traverse all six reciprocal openings, but never draw over the drop.
+			if (bLow || bJump || Cell->ShapeKey != 0x006B0000 || !Cell->Patches.IsEmpty() || Openings.Num() != 6) { return; }
+			Voids.Add(Id);
+		}
+		else if (!AcEnvCellProfile::Matches(*Cell, Faces, Bounds, Openings)) { return; }
 	}
+	const bool bDeep = !Voids.IsEmpty();
+	if (bDeep)
+	{
+		if (!bDeepProfile || !bLowerDoor || !bRimDoor) { return; }
+		for (uint32 Id : Voids) { Tiles.Remove(Id); }
+	}
+	else if (bBelowRim || Minimum.Z < 0.) { return; }
 	if (bJump)
 	{
 		if (Tiles.Num() != 4 || Doors != 4) { return; }
 	}
-	else if (bLow ? (Tiles.Num() != 8 || Doors != 1) : (!bHasBalcony || !bHasShaft)) { return; }
+	else if (bLow ? (Tiles.Num() != 8 || Doors != 1) : (!bHasBalcony || (!bDeep && !bHasShaft))) { return; }
 
 	// The same edges must see the same rock, whichever floor or upper
 	// gallery we entered first. Limit each tile to touching neighbours.
 	for (TPair<uint32, FTile>& Pair : Tiles)
 	{
 		FTile& Tile = Pair.Value;
+		if (bDeep)
+		{
+			Tile.Gallery = EGallery::Deep;
+			// The shallow water is a separate placed plane, also used outside these rooms.
+			const FAcEnvCell& Cell = *FindCell(Pair.Key);
+			Tile.bFlooded = Cell.Statics.ContainsByPredicate([&Cell](const FAcScenePlacement& Placement)
+			{
+				return Placement.ModelId == 0x0100404C &&
+					Placement.AcPos.Equals(Cell.AcPos + FVector(0., 0., .3), .01);
+			});
+		}
 		const FVector Base = Tile.Frame.GetTranslation();
 		Tile.Frame.AddToTranslation(-Minimum);
 		for (FVector& Exit : Tile.Exits) { Exit -= Minimum; }
@@ -178,5 +221,110 @@ void AcDarkChamber::MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(u
 		}
 		FindWallCorners(Tile, Tile.Panels);
 	}
+	if (bDeep)
+	{
+		// Only open water can throw light past the walk. Let it spread to
+		// neighbouring roof panels, including the edge above the walkway.
+		for (const TPair<FIntVector, uint32>& Pair : Grid)
+		{
+			if (Pair.Key.Z != CapLevel) { continue; }
+			FTile& LidTile = Tiles.FindChecked(Pair.Value);
+			for (int32 Y = -1; Y <= 1; ++Y)
+			{
+				for (int32 X = -1; X <= 1; ++X)
+				{
+					const FIntVector Column = Pair.Key + FIntVector(X, Y, -1);
+					if (!Voids.Contains(Grid.FindRef(Column))) { continue; }
+					const FTile* Bed = Tiles.Find(Grid.FindRef(Column - FIntVector(0, 0, 2)));
+					if (Bed && Bed->bFlooded) { LidTile.ReflectedPools.Add(Bed->Frame.GetTranslation()); }
+				}
+			}
+		}
+	}
 	OutTiles.Append(MoveTemp(Tiles));
+}
+
+// Center one seam over each long straight bank. A doorway splits the
+// usable seats, but still counts towards the length of the walk.
+static void SelectDeepRimLights(const TMap<uint32, AcDarkChamber::FTile>& Tiles, TSet<uint32>& OutLights)
+{
+	using namespace AcDarkChamber;
+	TMap<FIntPoint, uint32> Banks;
+	TMap<FIntPoint, uint32> Walk;
+	for (const TPair<uint32, FTile>& Pair : Tiles)
+	{
+		const FTile& Tile = Pair.Value;
+		const FVector Base = Tile.Frame.GetTranslation();
+		const FIntPoint Position(FMath::RoundToInt(Base.X / 1000.), FMath::RoundToInt(Base.Y / 1000.));
+		if (Base.Z == 1200.) { Walk.Add(Position, Pair.Key); }
+		if (Base.Z != 1800.) { continue; }
+		const FVector Below = Base - FVector::UpVector * 600.;
+		int32 Walls = 0;
+		bool bDoor = false;
+		for (const FPanel& Panel : Tile.Panels)
+		{
+			if (Panel.Height && (Panel.Base + Panel.Normal * 500.).Equals(Below, .01))
+			{
+				++Walls;
+				bDoor |= Panel.bDoor;
+			}
+		}
+		if (Walls == 2 && !bDoor) { OutLights.Add(Pair.Key); }
+		if (Walls == 1)
+		{
+			Banks.Add(Position, bDoor ? 0u : Pair.Key);
+		}
+	}
+	for (const TPair<FIntPoint, uint32>& Pair : Banks)
+	{
+		for (const FIntPoint Step : {FIntPoint(1, 0), FIntPoint(0, 1)})
+		{
+			if (Banks.Contains(Pair.Key - Step)) { continue; }
+			TArray<uint32, TInlineAllocator<8>> Run;
+			for (FIntPoint Key = Pair.Key; Banks.Contains(Key); Key += Step) { Run.Add(Banks.FindChecked(Key)); }
+			if (Run.Num() < 4) { continue; }
+			int32 Best = INDEX_NONE;
+			for (int32 Index = 0; Index < Run.Num(); ++Index)
+			{
+				if (Run[Index] && (Best == INDEX_NONE ||
+					FMath::Abs(Index * 2 + 1 - Run.Num()) < FMath::Abs(Best * 2 + 1 - Run.Num())))
+				{
+					Best = Index;
+				}
+			}
+			if (Best == INDEX_NONE) { continue; }
+			OutLights.Add(Run[Best]);
+			// The ceiling is ten metres up. Rake the walk between its
+			// pool and either corner where they are at least 30 m apart.
+			for (const int32 End : {-1, Run.Num()})
+			{
+				if (FMath::Abs(End - Best) < 3) { continue; }
+				const int32 Seat = End + (Best - End) / 2;
+				if (Run[Seat])
+				{
+					if (const uint32* Id = Walk.Find(Pair.Key + Step * Seat)) { OutLights.Add(*Id); }
+				}
+			}
+		}
+	}
+}
+
+const AcDarkChamber::FTile* AcDarkChamber::FChamberSurvey::FindGalleryLight(uint16 Anchor, uint16 Seed,
+	TFunctionRef<const FAcEnvCell*(uint32)> FindCell)
+{
+	if (!GalleryTiles.Contains(Anchor))
+	{
+		TMap<uint32, FTile> Room;
+		MeasureGallery(Seed, FindCell, Room);
+		const FTile* Tile = Room.Find(Anchor);
+		if (!Tile) { return nullptr; }
+		if (Tile->Gallery == EGallery::Deep) { SelectDeepRimLights(Room, DeepRimLights); }
+		GalleryTiles.Append(MoveTemp(Room));
+	}
+	const FTile& Tile = GalleryTiles.FindChecked(Anchor);
+	if (Tile.Gallery == EGallery::Deep && Tile.Frame.GetTranslation().Z >= 1200. && !DeepRimLights.Contains(Anchor))
+	{
+		return nullptr;
+	}
+	return &Tile;
 }

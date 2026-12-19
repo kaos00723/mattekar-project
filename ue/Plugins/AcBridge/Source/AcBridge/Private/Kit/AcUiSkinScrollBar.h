@@ -2,6 +2,7 @@
 
 #include "Kit/AcUiKitStyle.h"
 #include "Math/Vector2D.h"
+#include "Misc/Attribute.h"
 #include "Misc/Optional.h"
 #include "Templates/SharedPointer.h"
 #include "Types/SlateEnums.h"
@@ -42,6 +43,13 @@ namespace AcUiSkinScrollBar
 	 * rows rather than clickable UAcUiListRow widgets (e.g. Character sheet's Information tab).
 	 */
 	void SetListBoxOverride(UScrollBox& ScrollBox, bool bForceListBox);
+
+	/**
+	 * #8779: ScrollBox is a table whose head row is drawn inside its list_box frame, above the rows (UAcUiHeadedList):
+	 * while the skin has list_box the box is framed whether or not it has rows, and its rows start HeadHeight below the
+	 * frame's top, beside a bar that runs the frame's full height. An unset HeadHeight clears it.
+	 */
+	void SetListHead(UScrollBox& ScrollBox, TAttribute<float> HeadHeight);
 
 	/**
 	 * Fit Bar with the painter in Look (idempotent: a bar already fitted updates its look and activates without

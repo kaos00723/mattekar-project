@@ -29,6 +29,7 @@ namespace AcRetiredMarkers
 	inline const FName Tag(TEXT("MattekarRetiredDungeonMarker"));
 
 	inline constexpr uint32 GreenPassageMarker = 0x0200080E;
+	inline constexpr uint32 GalleryMarker = 0x0200081E;
 	inline constexpr uint32 WarmChamberMarker = 0x02000360;
 	inline constexpr uint32 LowGradeMarker = 0x0200027E;
 

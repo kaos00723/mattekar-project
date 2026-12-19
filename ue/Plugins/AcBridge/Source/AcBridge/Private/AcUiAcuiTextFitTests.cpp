@@ -351,8 +351,12 @@ bool FAcUiAcuiMusicLabStackedStatusTest::RunTest(const FString& Parameters)
 	Window->ShowGalleryPose(TEXT("automatic"));
 	ON_SCOPE_EXIT { Window->RemoveFromParent(); };
 
-	PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
-	PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+	// Three paints, as a player's first frames: the status stacks once the row's width is known, and a wrapped
+	// paragraph (the help) wraps at the width its box had the frame before, so it settles a paint later still.
+	for (int32 Paint = 0; Paint < 3; ++Paint)
+	{
+		PaintHudLayoutTestViewport(Viewport, FIntPoint(1920, 1080));
+	}
 
 	const UTextBlock* Stacked = Cast<UTextBlock>(Window->WidgetTree->FindWidget(TEXT("MusicLabStackedStatus")));
 	TestTrue(TEXT("status stacks to full row at ACUI Text 1.5"),

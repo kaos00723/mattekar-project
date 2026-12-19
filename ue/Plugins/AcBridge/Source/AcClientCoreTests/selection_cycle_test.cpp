@@ -140,6 +140,30 @@ struct FScene
 		PutU32(Bytes, Id);
 		Consume(Bytes);
 	}
+
+	/** Someone picks the object up: a PickupEvent at the object's instance (0) with a newer position stamp. */
+	void Pickup(uint32_t Id)
+	{
+		std::vector<uint8_t> Bytes;
+		PutU32(Bytes, AcCore::PickupEventMessageType);
+		PutU32(Bytes, Id);
+		PutU16(Bytes, 0);
+		PutU16(Bytes, 1);
+		Consume(Bytes);
+	}
+
+	/** The parent wields the child in its right hand. */
+	void Wield(uint32_t ParentId, uint32_t ChildId)
+	{
+		std::vector<uint8_t> Bytes;
+		for (const uint32_t Word : {AcCore::ParentEventMessageType, ParentId, ChildId, 1u, 1u})
+		{
+			PutU32(Bytes, Word);
+		}
+		PutU16(Bytes, 0);
+		PutU16(Bytes, 1);
+		Consume(Bytes);
+	}
 };
 
 static void VerifySelectionRange()
@@ -268,6 +292,25 @@ int main()
 	assert(Key(ESelectionKey::ClosestItem, 0) == Item);
 	assert(Key(ESelectionKey::NextItem, Item) == NearCorpse);
 	assert(Key(ESelectionKey::NextItem, FarCorpse) == Portal);
+
+	// An item another player picks up or wields has left the world, though the cell it lay in stays recorded: no
+	// item key reaches it, from either end of the cycle (#8813).
+	constexpr uint32_t PickedUp = 0x8000000Fu;
+	constexpr uint32_t Taken = 0x80000010u;
+	Scene.Place(PickedUp, 1.0f, 1, 0, 0);
+	Scene.Place(Taken, 1.5f, 1, 0, 0);
+	assert(Key(ESelectionKey::ClosestItem, 0) == PickedUp);
+	Scene.Pickup(PickedUp);
+	assert(Scene.World.GetObjects().at(PickedUp).Description.Physics.Position.CellId == Cell);
+	assert(Key(ESelectionKey::ClosestItem, 0) == Taken);
+	Scene.Wield(OtherPlayer, Taken);
+	assert(Key(ESelectionKey::ClosestItem, 0) == Item);
+	assert(Key(ESelectionKey::PreviousItem, Item) == Portal);
+	assert(Key(ESelectionKey::NextItem, Portal) == Item);
+	assert(!Key(ESelectionKey::LastAttacker, 0));
+	Scene.SetAttacker(PickedUp);
+	assert(!Key(ESelectionKey::LastAttacker, 0));
+	Scene.SetAttacker(0);
 
 	// Unopened corpses: only objects with the corpse bit, skipping those already opened this session.
 	assert(Key(ESelectionKey::ClosestUnopenedCorpse, 0) == NearCorpse);

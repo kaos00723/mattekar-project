@@ -141,18 +141,6 @@ void UAcSocialWidget::NativeConstruct()
 			KeepScrollBarRoom(*List);
 		}
 	}
-	// #8689 (F04): under ACUI a list in list_box gives up its bar's room while nothing scrolls, so a header above
-	// its list steps in by the room the bar takes. The allegiance headers scroll inside their list (#8779).
-	const TPair<UScrollBox*, UAcUiListRow*> HeadedLists[] = {
-		{Roster.Get(), FellowHeader.Get()}, {FriendsRoster.Get(), FriendHeader.Get()},
-		{SquelchRoster.Get(), SquelchHeader.Get()}};
-	for (const TPair<UScrollBox*, UAcUiListRow*>& List : HeadedLists)
-	{
-		if (List.Key && List.Value)
-		{
-			List.Value->FollowScrollBarRoom(*List.Key, true);
-		}
-	}
 	SetSocialDomain(Domain);
 	SetSocialOpen(bSocialOpen);
 }

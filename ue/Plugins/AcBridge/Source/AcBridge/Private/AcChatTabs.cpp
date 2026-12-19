@@ -804,7 +804,23 @@ void FAcChatLog::Add(EAcChatKind Kind, FString Line, int32 ChatType)
 void FAcChatLog::AddLocalCommand(FString Line, const FString& TabId)
 {
 	Add(EAcChatKind::System, MoveTemp(Line), 0);
-	Lines.Last().LocalCommandTab = TabId;
+	Lines.Last().OnlyTab = TabId;
+}
+
+void FAcChatLog::AddTabNotice(FString Line, const FString& TabId)
+{
+	Add(EAcChatKind::System, MoveTemp(Line), 0);
+	Lines.Last().OnlyTab = TabId;
+	Lines.Last().bOnlyTabIgnoresFilters = true;
+}
+
+bool FAcChatLogLine::ShowsIn(const FString& TabId, TConstArrayView<FString> Filters) const
+{
+	if (OnlyTab && !OnlyTab->Equals(TabId, ESearchCase::IgnoreCase))
+	{
+		return false;
+	}
+	return (OnlyTab && bOnlyTabIgnoresFilters) || AcChatTabs::Selects(Filters, Kind);
 }
 
 FString FAcChatLog::FormatTimestamp(const FDateTime& LocalTime)
@@ -860,6 +876,21 @@ TArray<FAcChatLogLine> FAcChatLog::SelectLines(TConstArrayView<FString> Filters,
 	for (int32 Index = Lines.Num() - 1; Index >= 0 && Selected.Num() < MaxLines; --Index)
 	{
 		if (AcChatTabs::Selects(Filters, Lines[Index].Kind))
+		{
+			Selected.Add(Lines[Index]);
+		}
+	}
+	Algo::Reverse(Selected);
+	return Selected;
+}
+
+TArray<FAcChatLogLine> FAcChatLog::SelectTabLines(const FString& TabId, TConstArrayView<FString> Filters,
+	int32 MaxLines) const
+{
+	TArray<FAcChatLogLine> Selected;
+	for (int32 Index = Lines.Num() - 1; Index >= 0 && Selected.Num() < MaxLines; --Index)
+	{
+		if (Lines[Index].ShowsIn(TabId, Filters))
 		{
 			Selected.Add(Lines[Index]);
 		}

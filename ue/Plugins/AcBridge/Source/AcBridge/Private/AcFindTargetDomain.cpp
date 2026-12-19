@@ -53,6 +53,12 @@ void UAcFindTargetDomain::Deinitialize()
 		Window->SetDomain(nullptr);
 		Window = nullptr;
 	}
+	if (UAcChatDomain* Chat = BoundChat.Get())
+	{
+		Chat->OnTabsChanged().Remove(ChatTabsHandle);
+	}
+	BoundChat.Reset();
+	ChatTabsHandle.Reset();
 	Input = nullptr;
 	Subsystem = nullptr;
 }
@@ -85,6 +91,7 @@ UAcUiWindowManager* UAcFindTargetDomain::GetWindowManager() const
 void UAcFindTargetDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	(void)Dt;
+	BindChatTabs();
 	const bool bEnabled = IsEnabled();
 	// The key does nothing while Find Target is off (find_target.md "The window"); it is taken either way.
 	if (Input && Input->ConsumeActionPressed(GAcFindTargetAction) && bEnabled && Ctx.bInWorld)
@@ -351,10 +358,67 @@ void UAcFindTargetDomain::SendAlerts(const double Now)
 	{
 		return;
 	}
-	if (UAcChatDomain* Chat = Subsystem ? Subsystem->GetDomain<UAcChatDomain>() : nullptr)
+	// Only in the chosen chat tab, whatever its filters say; in Main Chat while that tab is gone or its window hidden
+	// (find_target.md "Alerts").
+	if (UAcChatDomain* Chat = FindChat())
 	{
-		Chat->PostLocalNotice(Line);
+		Chat->PostTabNotice(Line, Options.ChatTabId);
 	}
+}
+
+UAcChatDomain* UAcFindTargetDomain::FindChat() const
+{
+	if (ChatForTesting)
+	{
+		return ChatForTesting;
+	}
+	return Subsystem ? Subsystem->GetDomain<UAcChatDomain>() : nullptr;
+}
+
+void UAcFindTargetDomain::BindChatTabs()
+{
+	UAcChatDomain* Chat = FindChat();
+	if (BoundChat.Get() == Chat)
+	{
+		return;
+	}
+	if (UAcChatDomain* Old = BoundChat.Get())
+	{
+		Old->OnTabsChanged().Remove(ChatTabsHandle);
+	}
+	ChatTabsHandle.Reset();
+	BoundChat = Chat;
+	if (Chat)
+	{
+		// A tab added, renamed, removed or moved: the Options tab's list follows.
+		ChatTabsHandle = Chat->OnTabsChanged().AddWeakLambda(this, [this]() { Changed(); });
+	}
+	Changed();
+}
+
+TArray<AcFindTarget::FChatTabChoice> UAcFindTargetDomain::GetChatTabChoices() const
+{
+	TArray<AcFindTarget::FChatTabChoice> Choices;
+	const UAcChatDomain* Chat = FindChat();
+	if (!Chat)
+	{
+		return Choices;
+	}
+	const FString MainTab = Chat->GetMainChatTabId();
+	for (const FAcLayoutChatTab& Tab : Chat->GetTabs())
+	{
+		if (!Tab.Id.Equals(MainTab, ESearchCase::IgnoreCase))
+		{
+			Choices.Add({Tab.Id, Tab.Name});
+		}
+	}
+	return Choices;
+}
+
+FString UAcFindTargetDomain::ResolveAlertTab() const
+{
+	const UAcChatDomain* Chat = FindChat();
+	return Chat ? Chat->ResolveNoticeTab(Options.ChatTabId) : FString();
 }
 
 void UAcFindTargetDomain::StopWatching()

@@ -407,6 +407,13 @@ namespace AcUiPanels
 	 * only a player's drag creates, #2590). Null for anything else.
 	 */
 	ACBRIDGE_API const FAcUiPanelDescriptor* FindDescriptor(FName Id);
+	/**
+	 * Where Id's window first opens: its descriptor's zone, else (a framed mod window, bFramed) the window band, else
+	 * none. UAcUiWindowManager::PlaceWindowIfUnplaced, the authored-slot clamp and the layout check all read it.
+	 */
+	ACBRIDGE_API EAcUiZone FindPlacementZone(FName Id, bool bFramed);
+	/** A window zone (the window band, or beside the Inventory): its frame is kept on the viewport where it opens. */
+	ACBRIDGE_API bool IsWindowZone(EAcUiZone Zone);
 	/** Id is one of GetDescriptors' rows (a player's chat tab window, Chat.t..., is not). */
 	ACBRIDGE_API bool IsListedPanelId(FName Id);
 	/** `Chat.` and a valid chat tab id (ADR 0046 P3): a chat tab's own window, Chat.Combat included. */

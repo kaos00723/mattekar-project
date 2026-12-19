@@ -30,8 +30,11 @@ namespace AcCore
 		const uint32_t ChangedId = Parent ? Parent->ChildId : Message.ObjectId;
 		if (!bRecordedDrive && ChangedId && ChangedId != World.GetPlayerId())
 		{
+			// A departed object has left the world (#8244): a later message for it must not put its collision back,
+			// or it blocks the player as an invisible wall until it expires (#8813). It returns with its object.
 			const auto Found = World.GetObjects().find(ChangedId);
-			Dat.ObserveObject(ChangedId, Found == World.GetObjects().end() ? nullptr : &Found->second.Description);
+			const bool bInWorld = Found != World.GetObjects().end() && !Found->second.VisibilityExpiry;
+			Dat.ObserveObject(ChangedId, bInWorld ? &Found->second.Description : nullptr);
 		}
 		if (!ObjectId)
 		{

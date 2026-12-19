@@ -189,8 +189,9 @@ bool FAcFindTargetWindowTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the close hook closes it (the frame's close, Escape)"),
 		Fixture.Manager->RunWindowHook(TEXT("FindTarget"), EAcUiControlDecision::CallClose, INDEX_NONE, Outcome) &&
 		!Fixture.Domain->IsWindowOpen());
+	// A tab is honoured by CallShowTab (the menu's tab entries); CallOpen opens on the window's own tab.
 	TestTrue(TEXT("the open hook opens it on a tab"),
-		Fixture.Manager->RunWindowHook(TEXT("FindTarget"), EAcUiControlDecision::CallOpen,
+		Fixture.Manager->RunWindowHook(TEXT("FindTarget"), EAcUiControlDecision::CallShowTab,
 			UAcFindTargetWidget::OptionsTab, Outcome) && Window->GetActiveTab() == UAcFindTargetWidget::OptionsTab);
 
 	UMattekarPlayerSettings::Get()->SetEnableFindTarget(false);

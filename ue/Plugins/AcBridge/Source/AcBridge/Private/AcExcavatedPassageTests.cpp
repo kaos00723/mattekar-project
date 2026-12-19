@@ -213,7 +213,7 @@ bool FAcSmallChamberTest::RunTest(const FString&)
 	const FTransform Turn(FRotator(0., 180., 0.), FVector(1000., 1000., 0.));
 	for (const uint8 Doors : {3, 7})
 	{
-		const TArray<FProcMeshSection> Levels = AcExcavatedPassageMesh::BuildChamber(Cell, Turn, Doors);
+		const TArray<FProcMeshSection> Levels = AcExcavatedPassageMesh::BuildChamber(Cell, Turn, {Doors, 0});
 		TestEqual(TEXT("all detail levels"), Levels.Num(), 3);
 		for (const FProcMeshSection& Level : Levels)
 		{
@@ -225,6 +225,20 @@ bool FAcSmallChamberTest::RunTest(const FString&)
 			TestEqual(TEXT("wear follows the actual opening"), Sill->UV0.X < .01, Doors == 7);
 			TestTrue(TEXT("floor height follows retail throughout"), FMath::Abs(Level.SectionLocalBox.Min.Z) < .01 &&
 				FMath::Abs(Level.SectionLocalBox.Max.Z) < .01);
+		}
+	}
+	const FTransform Side(FVector(1000., 0., 0.));
+	for (const uint8 Doors : {8, 10})
+	{
+		const TArray<FProcMeshSection> Levels = AcExcavatedPassageMesh::BuildChamber(Cell, Side, {0, Doors});
+		for (const FProcMeshSection& Level : Levels)
+		{
+			const FProcMeshVertex* Sill = Level.ProcVertexBuffer.FindByPredicate([](const FProcMeshVertex& Vertex)
+			{
+				return Vertex.Position.Equals(FVector(0., -500., 0.), .01);
+			});
+			if (!TestNotNull(TEXT("Centred doorway meets the tunnel floor"), Sill)) { return false; }
+			TestEqual(TEXT("Only open banks carry wear to the sill"), Sill->UV0.X < .01, Doors == 10);
 		}
 	}
 	return true;
@@ -1449,7 +1463,7 @@ bool FAcMineGalleryTest::RunTest(const FString&)
 		++Reads;
 		return Find(Id);
 	};
-	FMineSurvey Survey;
+	FChamberSurvey Survey;
 	Members.Reset();
 	TestTrue(TEXT("the bank starts the survey"), FindPocket(Parts[0], Find, Mount, bCeiling, Members, &Survey));
 	Members.Reset();

@@ -115,10 +115,18 @@ namespace AcCore
 		return Found == World.GetObjects().end() || Found->second.VisibilityExpiry ? nullptr : &Found->second;
 	}
 
+	// An object in the world: retail's leave_world takes out what another player picks up (PickupEvent clears its
+	// position) or wields (ParentEvent), though the last cell it stood in stays recorded (#8813).
 	static const FShadowObject* FindPlaced(const FShadowState& World, uint32_t Id)
 	{
 		const FShadowObject* Object = FindVisibleObject(World, Id);
-		if (!Object || !Object->Description.Physics.Position.CellId)
+		if (!Object)
+		{
+			return nullptr;
+		}
+		const FPhysicsDesc& Physics = Object->Description.Physics;
+		if ((Physics.Flags & (PhysicsDescFlags::HasPosition | PhysicsDescFlags::HasParent)) !=
+				PhysicsDescFlags::HasPosition || Physics.Parent.ObjectId || !Physics.Position.CellId)
 		{
 			return nullptr;
 		}

@@ -1,8 +1,8 @@
 // character_buff_split_policy.h -- the pure rules of the v107 helpful/harmful buff split (#1926).
 //
 // character_buff_split.cpp runs the client's own stat getters on a scratch copy of the player's
-// CACQualities three times per stat kind, each time with an enchantment registry that keeps only
-// the nodes these rules accept. Header-only so bridge/tests can prove the rules without a client.
+// CACQualities three times, each time with an enchantment registry that keeps only the nodes these
+// rules accept. Header-only so bridge/tests can prove the rules without a client.
 #pragma once
 
 #include <stdint.h>
@@ -15,24 +15,13 @@ enum AcBuffSplitPass : uint32_t {
     AC_BUFF_SPLIT_PASS_COUNT = 3,
 };
 
-enum AcBuffSplitStatKind : uint32_t {
-    AC_BUFF_SPLIT_KIND_STAT = 0,  // primaries and vitals: every enchantment splits
-    AC_BUFF_SPLIT_KIND_SKILL = 1, // skills: attribute enchantments stay in every pass
-    AC_BUFF_SPLIT_KIND_COUNT = 2,
-};
-
-// StatMod::type bit 0x1: the enchantment modifies an attribute (a skill's governing attributes).
-static const uint32_t AC_BUFF_SPLIT_ATTRIBUTE_MOD = 0x1u;
-
 // The most mult + add nodes the bridge's scratch registry holds. More than this is OVERFLOW.
 static const uint32_t AC_BUFF_SPLIT_MAX_NODES = 256u;
 
 // Keep an enchantment-registry node in a pass? `helpful` is the spell's CSpellBase bitfield 0x04.
-static inline bool AcBuffSplit_KeepNode(uint32_t kind, uint32_t pass, bool helpful,
-                                        uint32_t stat_mod_type) {
-    if (kind == AC_BUFF_SPLIT_KIND_SKILL && (stat_mod_type & AC_BUFF_SPLIT_ATTRIBUTE_MOD) != 0u) {
-        return true;
-    }
+// Every stat splits the same way: a skill's attribute enchantments go to their own side too, since the
+// skill's published base is the raw skill (#8810).
+static inline bool AcBuffSplit_KeepNode(uint32_t pass, bool helpful) {
     if (pass == AC_BUFF_SPLIT_PASS_HELPFUL) return helpful;
     if (pass == AC_BUFF_SPLIT_PASS_HARMFUL) return !helpful;
     return false;
@@ -63,6 +52,24 @@ static inline void AcBuffSplit_FillRecord(uint32_t id, uint32_t effective_value,
     out->harmful_delta = AcBuffSplit_Delta(harmful_value, neutral_value);
     const int64_t sum = static_cast<int64_t>(neutral_value) + out->helpful_delta +
         out->harmful_delta;
+    if (sum == static_cast<int64_t>(effective_value)) {
+        out->flags |= AC_CHARACTER_BUFF_SPLIT_RECORD_EXACT;
+    }
+}
+
+// A skill's record starts from its published base, the raw skill (InqSkill raw = 1, #8810), not the
+// neutral pass: the terms the raw skill leaves out that no enchantment brings (Jack of All Trades,
+// specialized luminance) count with the helpful side. The harmful side is still measured from the
+// neutral pass.
+static inline void AcBuffSplit_FillSkillRecord(uint32_t id, uint32_t effective_value,
+                                               uint32_t base_value, uint32_t neutral_value,
+                                               uint32_t helpful_value, uint32_t harmful_value,
+                                               AcCharacterBuffSplitRecord* out) {
+    AcBuffSplit_FillRecord(id, effective_value, base_value, helpful_value, harmful_value, out);
+    out->harmful_delta = AcBuffSplit_Delta(harmful_value, neutral_value);
+    const int64_t sum = static_cast<int64_t>(out->neutral_value) + out->helpful_delta +
+        out->harmful_delta;
+    out->flags = AC_CHARACTER_BUFF_SPLIT_RECORD_VALID;
     if (sum == static_cast<int64_t>(effective_value)) {
         out->flags |= AC_CHARACTER_BUFF_SPLIT_RECORD_EXACT;
     }

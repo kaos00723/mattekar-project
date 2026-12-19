@@ -77,6 +77,7 @@ bool FAcFindTargetDocumentTest::RunTest(const FString& Parameters)
 	Options.bSoundAlert = true;
 	Options.AlertVolume = 35;
 	Options.SoundName = TEXT("bell.wav");
+	Options.ChatTabId = TEXT("t0a1b2c3d");
 
 	TArray<FWatchName> ReadList;
 	FOptions ReadOptions;
@@ -104,6 +105,12 @@ bool FAcFindTargetDocumentTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("an order this version does not know keeps the default"), Decode(
 		TEXT("{\"version\":1,\"options\":{\"order\":\"loudest\"}}"), ReadList, ReadOptions));
 	TestTrue(TEXT("unknown order"), ReadOptions.NearbyOrder == ENearbyOrder::Relevance);
+	TestTrue(TEXT("a file without a chat tab reads"), Decode(TEXT("{\"version\":1,\"options\":{}}"), ReadList, ReadOptions));
+	TestTrue(TEXT("and alerts go to Main Chat"), ReadOptions.ChatTabId.IsEmpty());
+	TestTrue(TEXT("an edited chat tab that is no tab id reads"), Decode(
+		TEXT("{\"version\":1,\"options\":{\"chat_tab\":\"../Main\"}}"), ReadList, ReadOptions));
+	TestTrue(TEXT("and is dropped: Main Chat"), ReadOptions.ChatTabId.IsEmpty());
+	TestFalse(TEXT("Main Chat writes no chat tab"), Encode(List, FOptions()).Contains(TEXT("chat_tab")));
 	return true;
 }
 

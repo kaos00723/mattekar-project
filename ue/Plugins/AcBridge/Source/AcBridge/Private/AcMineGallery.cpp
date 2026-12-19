@@ -134,7 +134,7 @@ static bool ReadMine(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCe
 	return true;
 }
 
-const FMineRun* FMineSurvey::FindRun(uint16 Floor, TFunctionRef<const FAcEnvCell*(uint32)> FindCell)
+const FMineRun* FChamberSurvey::FindRun(uint16 Floor, TFunctionRef<const FAcEnvCell*(uint32)> FindCell)
 {
 	if (const TSharedPtr<const FMineRun>* Seen = RunsByFloor.Find(Floor)) { return Seen->Get(); }
 	// Only index complete runs. Missing links may arrive later in a streamed block.
@@ -237,7 +237,7 @@ void MeasureMine(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell, 
 // break up the long runs. Count retail lights in both halves of the bay.
 bool FindMineSeat(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
 	FTile& OutTile, FVector& OutPoint, FVector& OutStrike, bool& bOutCeiling, TArray<uint16>& OutMembers,
-	FMineSurvey* Survey)
+	FChamberSurvey* Survey)
 {
 	const bool bBank = IsMineSeed(Cell);
 	const bool bFlat = Cell.ShapeKey == 0x00CA0000 && Cell.Portals.Num() == 1;
@@ -281,7 +281,7 @@ bool FindMineSeat(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)
 	if (!Back) { return false; }
 	const uint16 Seed = bBank ? Back->OtherCell : Link->OtherCell;
 	const auto Find = [&](uint32 Id) { return FindCell(static_cast<uint16>(Id)); };
-	FMineSurvey Local;
+	FChamberSurvey Local;
 	const FMineRun* Run = (Survey ? *Survey : Local).FindRun(Seed, Find);
 	if (!Run || !Run->bFolded) { return false; }
 	OutTile = MineTile(Run->KeyAt(Floor.AcPos), *Run, Find);

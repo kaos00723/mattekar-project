@@ -916,6 +916,54 @@ bool FAcUiDockingHousingBesideInventoryTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8785: where docking does not place Housing (here Original View, which leaves the Inventory the player's), it opens at
+// its authored slot, kept on the viewport: on 1024x768 at UI Scale 1.5 that slot (58% across, 500 wide) hung 96.5 units
+// off the right edge. On a viewport it fits, it is the authored slot unmoved.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiHousingUndockedStaysOnViewportTest,
+	"Mattekar.UI.WindowManager.Docking.HousingUndockedStaysOnViewport",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiHousingUndockedStaysOnViewportTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcUiDockingRuntimeTests;
+	using namespace AcHousingContextWidgetTests;
+	const FName GHousing(TEXT("HousingContext"));
+	FDockFixture Fixture;
+	if (!Fixture.Open(*this))
+	{
+		return false;
+	}
+	Fixture.WindowManager->SetOriginalViewPresentedForTesting(true);
+	UAcHousingContextWidget* Housing = CreateWidget<UAcHousingContextWidget>(Fixture.Viewport.World,
+		UAcHousingContextWidget::StaticClass());
+	if (!TestNotNull(TEXT("the Housing window is created"), Housing))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Housing->RemoveFromParent(); };
+	UAcHousingDomain* Domain = FAcUiModelTestAccess::MakeHousingDomain();
+	Attach(*Domain, *Fixture.Domain, *Fixture.WindowManager, *Housing);
+	// Layout units: 1024x768 at UI Scale 1.5, 1280x720 and 1920x1080 at 1.0.
+	const FVector2D Small(960.8, 720.6);
+	FAcUiModelTestAccess::SetHousingProfile(*Domain->GetModel(), 1u, 5u, true, 0u, 1u, Purchase(), Maintenance());
+	Fixture.Settle(Small);
+	TestTrue(TEXT("Housing opens, the Inventory left closed"), Housing->IsVisible() && !Fixture.Inventory->IsVisible());
+	TestFalse(TEXT("undocked"), Fixture.Dock(GHousing).bDocked);
+	for (const FVector2D& View : {Small, FVector2D(1280.0, 720.0), FVector2D(1920.0, 1080.0)})
+	{
+		Fixture.Settle(View);
+		const FBox2D Frame = FrameRect(*Housing, TEXT("HousingFrame"), View);
+		TestTrue(FString::Printf(TEXT("%.0fx%.0f: the whole frame on the viewport, %s"), View.X, View.Y, *Describe(Frame)),
+			Frame.GetSize().X > 1.0 && Frame.Min.X >= -0.01 && Frame.Min.Y >= -0.01 &&
+			Frame.Max.X <= View.X + 0.01 && Frame.Max.Y <= View.Y + 0.01);
+	}
+	const FBox2D Wide = FrameRect(*Housing, TEXT("HousingFrame"));
+	TestTrue(FString::Printf(TEXT("1920x1080: its authored slot, %s"), *Describe(Wide)),
+		Wide.Min.Equals(FVector2D(0.58 * 1920.0, 0.12 * 1080.0), 0.05));
+	return true;
+}
+
 // #2009: retail's payment list gives an item back when it is dragged out (gmSlumlordUI's ItemListBeginDrag), as
 // Salvage's does. A payment tile's drag is Housing's own: released over the Inventory or the world it takes the item
 // back out and sends nothing; dropped back on the window it stays; Escape keeps it; while a payment is in flight

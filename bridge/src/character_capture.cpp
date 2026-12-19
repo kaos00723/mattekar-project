@@ -13,7 +13,6 @@
 #include "character_buff_split.h"
 #include "character_operation.h"
 #include "character_recovery.h"
-#include "character_skill_base_policy.h"
 #include "MinHook.h"
 #include "diag_log.h"
 
@@ -28,7 +27,6 @@ namespace {
     const uint32_t WEENIE_QUALITIES = 0x14C;
     const uint32_t QUALITIES_BASE = 0x38;
     const uint32_t ATTRIBUTE_CACHE = 0x60;
-    const uint32_t QUALITIES_SIZE = 0x90;
     const uint32_t QUALITIES_ENCHANTMENT_REGISTRY = 0x70;
 
     const uint32_t INQ_INT_RVA = 0x190C20;
@@ -37,7 +35,6 @@ namespace {
     const uint32_t INQ_SKILL_RECORD_RVA = 0x192AF0;
     const uint32_t INQ_SKILL_CLASS_RVA = 0x192B70;
     const uint32_t INQ_ATTRIBUTE_2ND_RVA = 0x192D20;
-    const uint32_t INQ_SKILL_BASE_RVA = 0x192E60;
     const uint32_t INQ_SKILL_RVA = 0x193380;
     const uint32_t RESOURCE_GET_RVA = 0x015730;
     const uint32_t SKILL_BASE_GET_RVA = 0x09B8B0;
@@ -121,9 +118,6 @@ namespace {
     uint32_t g_primary_levels_from_xp[AC_CHARACTER_PRIMARY_COUNT]{};
     uint32_t g_vital_levels_from_xp[AC_CHARACTER_VITAL_COUNT]{};
     uint32_t g_skill_levels_from_xp[AC_CHARACTER_MAX_SKILLS]{};
-    // The player's CACQualities with no enchantment registry, for the skill base (#1999). The
-    // client's getters read a copy safely (re/offsets/character-advancement.md "Buff split").
-    __declspec(align(8)) uint8_t g_unenchanted_qualities[QUALITIES_SIZE]{};
     AcCharacterSnapshot g_last{};
     // v107 (#1926): each stat's helpful/harmful split, published with the snapshot's generation.
     AcCharacterBuffSplit g_split_scratch{};
@@ -383,8 +377,7 @@ namespace {
         return true;
     }
 
-    bool GatherSkill(uintptr_t base, void* qualities, void* unenchanted_qualities,
-                     void* skill_table, uint32_t available_credits,
+    bool GatherSkill(uintptr_t base, void* qualities, void* skill_table, uint32_t available_credits,
                      uint32_t id, uint32_t index) {
         SkillBaseGetFn get_definition =
             reinterpret_cast<SkillBaseGetFn>(base + SKILL_BASE_GET_RVA);
@@ -405,8 +398,6 @@ namespace {
             reinterpret_cast<InqSkillRecordFn>(base + INQ_SKILL_RECORD_RVA);
         InqSkillClassFn inq_class =
             reinterpret_cast<InqSkillClassFn>(base + INQ_SKILL_CLASS_RVA);
-        InqValueFn inq_base =
-            reinterpret_cast<InqValueFn>(base + INQ_SKILL_BASE_RVA);
         InqValueFn inq_effective =
             reinterpret_cast<InqValueFn>(base + INQ_SKILL_RVA);
         if (!inq_record(qualities, id, skill_record)) {
@@ -415,19 +406,12 @@ namespace {
         if (!inq_class(qualities, id, &record.advancement_class)) {
             return false;
         }
-        // The base is InqSkill before the skill's own enchantments, with the governing
-        // attributes enchanted (character_skill_base_policy.h): init_level, the level from XP
-        // and the augmentation terms all count, so Buffs shows only enchantments.
-        uint32_t unenchanted_value = 0u;
-        uint32_t formula_enchanted = 0u;
-        uint32_t formula_raw = 0u;
+        // The base is the client's raw skill, InqSkill(raw = 1) (#8810): unenchanted
+        // attributes, no skill enchantment and no vitae -- the number the client's own skill
+        // window compares the effective skill against, and what a base-skill wield
+        // requirement means.
         if (!InqUnsignedValue(
-                inq_effective, unenchanted_qualities, id, 0,
-                &unenchanted_value) ||
-            !InqUnsignedValue(
-                inq_base, qualities, id, 0, &formula_enchanted) ||
-            !InqUnsignedValue(
-                inq_base, qualities, id, 1, &formula_raw)) {
+                inq_effective, qualities, id, 1, &record.base_value)) {
             return false;
         }
         if (!InqUnsignedValue(
@@ -444,10 +428,6 @@ namespace {
             *reinterpret_cast<uint32_t*>(skill_record + 8);
         const uint32_t level_from_xp =
             *reinterpret_cast<uint32_t*>(skill_record + 16);
-        if (!AcCharacterSkillBase(unenchanted_value, formula_enchanted,
-                                  formula_raw, &record.base_value)) {
-            return false;
-        }
         g_skill_levels_from_xp[index] = level_from_xp;
         Split64(invested, &record.invested_xp_lo, &record.invested_xp_hi);
 
@@ -605,17 +585,8 @@ namespace {
                 result = 0;
                 __leave;
             }
-            // A NULL registry is the client's own "no enchantments" state (every
-            // CACQualities::Enchant* returns unchanged), so InqSkill on this copy is the skill
-            // with no enchantment and no vitae.
-            memcpy(g_unenchanted_qualities, reinterpret_cast<const void*>(qualities),
-                   QUALITIES_SIZE);
-            *reinterpret_cast<uintptr_t*>(
-                reinterpret_cast<uintptr_t>(g_unenchanted_qualities) +
-                QUALITIES_ENCHANTMENT_REGISTRY) = 0;
             for (uint32_t id = 1; id <= TARGET_SKILL_COUNT; ++id) {
-                if (!GatherSkill(base, reinterpret_cast<void*>(qualities),
-                                 g_unenchanted_qualities, skill_table,
+                if (!GatherSkill(base, reinterpret_cast<void*>(qualities), skill_table,
                                  header.available_skill_credits,
                                  id, id - 1u)) {
                     header.invalid_reason =

@@ -12,6 +12,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitMetrics.h"
+#include "Kit/AcUiHeadedList.h"
 #include "Kit/AcUiListRow.h"
 #include "Kit/AcUiPage.h"
 #include "Kit/AcUiStateBlock.h"
@@ -273,33 +274,19 @@ UWidget* UAcJournalWidget::BuildPagesPage()
 	UAcUiListRow* Header = UAcUiListRow::MakeHeader(Tree, TEXT("JournalPageHeader"), PageColumns(),
 		{NSLOCTEXT("MattekarJournal", "PageNumberColumn", "#"), NSLOCTEXT("MattekarJournal", "TitleColumn", "Title"),
 			NSLOCTEXT("MattekarJournal", "TimerColumn", "Timer"), NSLOCTEXT("MattekarJournal", "LabelColumn", "Label")});
-	if (UVerticalBoxSlot* HeaderSlot = Page->AddChildToVerticalBox(Header))
-	{
-		HeaderSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, HeaderGap));
-	}
-	UOverlay* ListArea = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("PageListArea"));
+	PageRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("JournalPageRows"));
+	PageRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
+	// #8779: the header stands over its rows, inside their list_box under ACUI, following the bar there (#8689 F04).
+	UAcUiHeadedList* ListArea = UAcUiHeadedList::Make(Tree, TEXT("PageListArea"), *Header, *PageRows, HeaderGap, false);
 	if (UVerticalBoxSlot* AreaSlot = Page->AddChildToVerticalBox(ListArea))
 	{
 		AreaSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	}
-	PageRows = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("JournalPageRows"));
-	PageRows->SetScrollbarThickness(FVector2D(AcUiKitStyle::ScrollBarThickness()));
-	// #8689 (F04): under ACUI the list gives up its bar's room while nothing scrolls; the header follows the bar.
-	Header->FollowScrollBarRoom(*PageRows, true);
-	if (UOverlaySlot* RowsSlot = ListArea->AddChildToOverlay(PageRows))
-	{
-		RowsSlot->SetHorizontalAlignment(HAlign_Fill);
-		RowsSlot->SetVerticalAlignment(VAlign_Fill);
 	}
 	// A search that matches no page says so, and offers to clear itself.
 	PageState = Tree.ConstructWidget<UAcUiStateBlock>(UAcUiStateBlock::StaticClass(), TEXT("JournalPageState"));
 	PageState->SetVisibility(ESlateVisibility::Collapsed);
 	PageState->OnPayloadActionClicked().AddUObject(this, &UAcJournalWidget::HandlePageStateAction);
-	if (UOverlaySlot* StateSlot = ListArea->AddChildToOverlay(PageState))
-	{
-		StateSlot->SetHorizontalAlignment(HAlign_Fill);
-		StateSlot->SetVerticalAlignment(VAlign_Top);
-	}
+	ListArea->AddOverlay(*PageState);
 	// ADR 0046 P3 kit: Delete asks first, in place, for a page with writing on it.
 	DeletePrompt = Tree.ConstructWidget<UAcUiConfirmation>(UAcUiConfirmation::StaticClass(), TEXT("JournalDeletePrompt"));
 	DeletePrompt->SetCancelLabel(NSLOCTEXT("MattekarJournal", "KeepPage", "Keep"));

@@ -328,10 +328,31 @@ static bool FitLandingVein(const AcDarkChamber::FTile& Tile, bool bRaisedFloor, 
 	return true;
 }
 
+// Light the turns of the upper walk. Below, a blind end folds back
+// on itself within two bays. Pick one corner of each such pair.
+static bool HasLowerWallLight(const AcDarkChamber::FTile& Tile, const AcDarkChamber::FPanel& Bank)
+{
+	const FVector Base = Tile.Frame.GetTranslation();
+	const bool bCorner = Tile.Exits.Num() == 2;
+	for (const AcDarkChamber::FPanel& Other : Tile.Panels)
+	{
+		if (!Other.Height) { continue; }
+		// Light both flanks of a projecting pedestal just behind its outer turn.
+		if (!bCorner && !Other.bDoor && FVector::DotProduct(Other.Normal, Bank.Normal) == 0. &&
+			Other.Base.Equals(Bank.Base + (Other.Normal - Bank.Normal) * 500., .01)) { return true; }
+		// Rake the lower exit from the opposite face, clear of its opening.
+		if (Other.bDoor && Other.Normal == -Bank.Normal &&
+			Other.Base.Equals(Bank.Base + Bank.Normal * 2000., .01)) { return true; }
+		if (bCorner && (Other.Base - Base).Equals(Other.Normal * -1500., .01) &&
+			(FMath::RoundToInt((Base.X + Base.Y) / 1000.) & 1) == 0) { return true; }
+	}
+	return false;
+}
+
 // Keep the lower wall and the landing on separate lighting budgets.
 // Count retained lights in the anchor and its vertical neighbour.
 static bool FindGalleryPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers)
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, AcDarkChamber::FChamberSurvey* Survey)
 {
 	using namespace AcDarkChamber;
 	const bool bRoof = Cell.Surfaces.Contains(OchreRoof);
@@ -341,36 +362,43 @@ static bool FindGalleryPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvC
 	{
 		if (!Portal.bHasBounds || !FMath::IsNearlyEqual(Portal.Min.Z, Portal.Max.Z, .002)) { return false; }
 		const FAcEnvCell* Other = FindCell(Portal.OtherCell);
-		return Other && (IsGallerySeed(*Other) || (!bRoof && Other->Surfaces.Contains(OchreRoof)));
+		return Other && (IsGallerySeed(*Other) || (!bRoof && Other->Surfaces.Contains(OchreRoof)) ||
+			(bRoof && (Cell.ShapeKey == 0x00D90000 || Cell.ShapeKey == 0x00950000) && Other->Surfaces.Contains(OchreFloor)));
 	});
 	if (!Link) { return false; }
 	const FAcEnvCell* Neighbor = FindCell(Link->OtherCell);
-	const bool bLanding = Neighbor && Neighbor->Surfaces.Contains(OchreRoof);
-	uint32 Seed = Link->OtherCell;
-	const bool bUpperDoor = Neighbor && Neighbor->ShapeKey == 0x005B0000;
-	const bool bMiddle = Cell.ShapeKey == 0x00640000 && bUpperDoor;
-	if (bLanding || bMiddle || (bRoof && bUpperDoor))
+	if (!Neighbor) { return false; }
+	const FAcEnvCellPortal* Return = Neighbor->Portals.FindByPredicate([&](const FAcEnvCellPortal& Portal)
 	{
-		// A shaft's lid looks down through the upper doorway to the
-		// same seed as the wall light. A landing uses its own roof's return.
+		return FindCell(Portal.OtherCell) == &Cell;
+	});
+	if (!Return) { return false; }
+	const uint16 Anchor = Return->OtherCell;
+	const bool bLanding = Neighbor->Surfaces.Contains(OchreRoof);
+	const bool bRimRoof = bRoof && Neighbor->Surfaces.Contains(OchreFloor);
+	const bool bUpperDoor = Neighbor->ShapeKey == 0x005B0000;
+	const bool bMiddle = Cell.ShapeKey == 0x00640000 && bUpperDoor;
+	uint16 Seed = bLanding || bMiddle ? Anchor : Link->OtherCell;
+	if (bRoof && bUpperDoor)
+	{
+		// A shaft's lid looks down through the upper doorway to the same seed as the wall light.
 		const FAcEnvCellPortal* Back = Neighbor->Portals.FindByPredicate([&](const FAcEnvCellPortal& Portal)
 		{
-			if (bRoof && bUpperDoor)
-			{
-				const FAcEnvCell* Below = FindCell(Portal.OtherCell);
-				return Below && Below->ShapeKey == 0x00640000;
-			}
-			return FindCell(Portal.OtherCell) == &Cell;
+			const FAcEnvCell* Below = FindCell(Portal.OtherCell);
+			return Below && Below->ShapeKey == 0x00640000;
 		});
 		if (!Back) { return false; }
 		Seed = Back->OtherCell;
 	}
-	TMap<uint32, FTile> Tiles;
-	MeasureGallery(Seed, [&](uint32 Id) { return FindCell(static_cast<uint16>(Id)); }, Tiles);
-	for (const TPair<uint32, FTile>& Pair : Tiles)
+	FChamberSurvey Local;
+	if (const FTile* Measured = (Survey ? *Survey : Local).FindGalleryLight(Anchor, Seed,
+		[&](uint32 Id) { return FindCell(static_cast<uint16>(Id)); }))
 	{
-		if (FindCell(static_cast<uint16>(Pair.Key)) != &Cell) { continue; }
-		const FTile& Tile = Pair.Value;
+		const FTile& Tile = *Measured;
+		const bool bDeep = Tile.Gallery == EGallery::Deep;
+		if (bRimRoof && !bDeep) { return false; }
+		// Seat the upper corner vein on the same course as the bare marker it replaces.
+		const bool bCornerBank = bDeep && bRimRoof && Cell.ShapeKey == 0x00950000;
 		const FVector Base = Tile.Frame.GetTranslation();
 		const int32 Phase = FMath::RoundToInt((Base.X + 2. * Base.Y) / 1000.);
 		const FPanel* Bank = nullptr;
@@ -393,12 +421,22 @@ static bool FindGalleryPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvC
 			const FVector Seat = Tile.Frame.InverseTransformPosition(Point + DarkRelief(Point, Tile, {}, Rib));
 			OutMount = FTransform(Tile.Frame.InverseTransformVectorNoScale(Along).Rotation(), Seat, FVector(1.55, 1., 1.));
 			bOutCeiling = false;
-			OutMembers.Add(static_cast<uint16>(Pair.Key));
+			OutMembers.Add(Anchor);
 			return true;
 		}
-		if (bRoof)
+		if (bDeep && (!bRoof || bCornerBank))
 		{
-			if (!bShaft && !Doors && Phase % 3 != 2) { return false; }
+			if (!Bank || Doors || (!bCornerBank && (!bFloor || (!bLanding && !HasLowerWallLight(Tile, *Bank))))) { return false; }
+			const FVector Along = FVector::CrossProduct(Bank->Normal, FVector::UpVector);
+			const double Height = bCornerBank ? 96. : bLanding ? 258. : Tile.Exits.Num() == 2 ? 214. : 364.;
+			const FVector Point = Bank->Base + Along * ((Phase & 1) ? -119. : 87.) + FVector::UpVector * Height;
+			double Rib = 0.;
+			const FVector Seat = Tile.Frame.InverseTransformPosition(Point + DarkRelief(Point, Tile, {}, Rib));
+			OutMount = FTransform(Tile.Frame.InverseTransformVectorNoScale(Along).Rotation(), Seat, FVector(1.67, 1., 1.));
+		}
+		else if (bRoof)
+		{
+			if (!bDeep && !bShaft && !Doors && Phase % 3 != 2) { return false; }
 			const FVector Point(Base.X + 93., Base.Y - 76., Tile.RoofHeight());
 			double Rib = 0.;
 			const FVector Seat = Tile.Frame.InverseTransformPosition(Point + DarkRelief(Point, Tile, {}, Rib));
@@ -426,8 +464,8 @@ static bool FindGalleryPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvC
 			OutMount = FTransform(FRotator(0., Across.Rotation().Yaw + 90., -90.), Across * 283.);
 		}
 		else { return false; }
-		bOutCeiling = bRoof;
-		OutMembers.Add(static_cast<uint16>(Pair.Key));
+		bOutCeiling = bRoof && !bCornerBank;
+		OutMembers.Add(Anchor);
 		// The shaft lid is a separate cell six metres above the jump.
 		// A lamp in the approach below doesn't light the cap.
 		if (!bShaft) { OutMembers.Add(Link->OtherCell); }
@@ -437,8 +475,31 @@ static bool FindGalleryPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvC
 }
 
 bool AcDarkChamber::FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FMineSurvey* Survey)
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FChamberSurvey* Survey)
 {
+	FChamberSurvey LocalSurvey;
+	if (const FTile* Ravine = (Survey ? *Survey : LocalSurvey).FindRavineLight(Cell, FindCell, bOutCeiling, OutMembers))
+	{
+		const FVector Base = Ravine->Frame.GetTranslation();
+		const double Phase = (Base.X + 3. * Base.Y) / 1000.;
+		FVector Point = Base + FVector(110. * FMath::Sin(Phase * 2.), 104. * FMath::Cos(Phase), 0.);
+		FRotator Turn(0., 35. + 49. * Phase, 90.);
+		if (!bOutCeiling)
+		{
+			const FPanel* Bank = Ravine->Panels.FindByPredicate([&](const FPanel& Panel)
+			{
+				return !Panel.bDoor && (Panel.Base + Panel.Normal * 500.).Equals(Base, .01);
+			});
+			if (!Bank) { OutMembers.Reset(); return false; }
+			const FVector Along = FVector::CrossProduct(Bank->Normal, FVector::UpVector);
+			Point = Bank->Base + Along * (130. * FMath::Sin(Phase)) + FVector::UpVector * 220.;
+			Turn = Ravine->Frame.InverseTransformVectorNoScale(Along).Rotation();
+		}
+		double Rib = 0.;
+		const FVector Seat = Ravine->Frame.InverseTransformPosition(Point + DarkRelief(Point, *Ravine, {}, Rib));
+		OutMount = FTransform(Turn, Seat, FVector(bOutCeiling ? 2.6 : 1.67, 1., 1.));
+		return true;
+	}
 	FTile Mine;
 	FVector MinePoint = FVector::ZeroVector;
 	FVector MineStrike = FVector::ZeroVector;
@@ -451,7 +512,7 @@ bool AcDarkChamber::FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnv
 		OutMount = FTransform(MineTurn, MineSeat, FVector(bOutCeiling ? 2. : 1.55, 1., 1.));
 		return true;
 	}
-	if (FindGalleryPocket(Cell, FindCell, OutMount, bOutCeiling, OutMembers)) { return true; }
+	if (FindGalleryPocket(Cell, FindCell, OutMount, bOutCeiling, OutMembers, Survey)) { return true; }
 	const FAcEnvCell* Neighbor = DarkPocketNeighbor(Cell, FindCell, bOutCeiling);
 	if (!Neighbor) { return false; }
 	for (const FAcEnvCellPortal& Link : Neighbor->Portals)
@@ -603,6 +664,11 @@ struct FGallerySample
 static FGallerySample SampleGallery(const FVector& P, const AcDarkChamber::FTile& Tile)
 {
 	FGallerySample Sample;
+	if (Tile.IsRavine())
+	{
+		// Both the lower walk and the bridge tread meet fixed collision.
+		Sample.Floor = FMath::Min(FMath::Abs(P.Z), FMath::Abs(P.Z - 600.));
+	}
 	for (const AcDarkChamber::FPanel& Panel : Tile.Panels)
 	{
 		const FVector D = P - Panel.Base;
@@ -744,7 +810,7 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 	}
 	// Rotate the whole octagon's grain so both X + Y and X - Y vary
 	// along each diagonal. Keep the original strike (1.38 X + .67 Y).
-	const FVector Grain = Tile.bTallOctagon || Tile.IsMine()
+	const FVector Grain = Tile.bTallOctagon || Tile.IsMine() || Tile.IsRavine()
 		? FVector(1.025 * P.X - .355 * P.Y, .355 * P.X + 1.025 * P.Y, P.Z)
 		: P;
 	const double Along = Grain.X + Grain.Y;
@@ -795,7 +861,7 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 		const double FreeWall = FMath::SmoothStep(170., 340., FMath::Min(P.Z, FMath::Abs(P.Z - 1200.)));
 		Relief = FMath::Clamp(11. + .48 * Relief, 1. + 4. * OutRib, 9. + 26. * FreeWall);
 	}
-	if (Tile.IsMine())
+	if (Tile.IsMine() || Tile.IsRavine())
 	{
 		// The two sides of a mine bank can belong to separate runs.
 		// Keep the rock on this side and the walking line clear.
@@ -821,8 +887,8 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 		Base.Z *= FMath::SmoothStep(0., 153., FromDoor);
 		// A broken band immediately under a ledge gives its thin edge
 		// some weight. Nothing at or above the tread moves with it.
-		const double Below = 600. - P.Z;
-		if (!bJump && !Tile.IsMine() && Below > 0. && Below < 161.)
+		const double Below = (Tile.Gallery == AcDarkChamber::EGallery::Deep ? 1200. : 600.) - P.Z;
+		if (!bJump && !Tile.IsMine() && !Tile.IsRavine() && Below > 0. && Below < 161.)
 		{
 			const double Spur = FMath::SmoothStep(-.26, .39, Fault + .48 * Buckle + .26 * Split);
 			const double Skirt = FMath::SmoothStep(0., 19. + 21. * Spur, Below) *
@@ -859,7 +925,7 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 	const FVector Local = P - Tile.Frame.GetTranslation();
 	const double Join = Tile.IsGallery() ? Gallery.Join : FromDoor;
 	if (Tile.IsGallery() && (Local.Z < 210. || Join >= 135.)) { return Base; }
-	const double Across = Tile.IsMine() ? FMath::Min(FMath::Abs(Local.X), FMath::Abs(Local.Y)) :
+	const double Across = (Tile.IsMine() || Tile.IsRavine()) ? FMath::Min(FMath::Abs(Local.X), FMath::Abs(Local.Y)) :
 		FMath::Abs(EdgeX < EdgeY ? Local.Y : Local.X);
 	const double Corner = FMath::SmoothStep(42., 181., Across + 19. * Split);
 	const double Lintel = FMath::SmoothStep(.01, 32., Join) * (1. - FMath::SmoothStep(43., 135., Join)) *
@@ -939,17 +1005,30 @@ static FProcMeshVertex DarkVertex(const FVector& Local, const FVector& Host, con
 		FootHeight = Sample.Floor;
 		// Green 32..112 blends into the floor on either level. Above
 		// 112 it measures the first three metres away from the bank.
-		if (Tile.IsOchre() || (Tile.IsMine() && bFloor))
+		if (Tile.IsOchre() || ((Tile.IsMine() || Tile.IsRavine()) && bFloor))
 		{
 			Course = FMath::RoundToInt(bFloor ? 112. + .36 * FMath::Min(300., Sample.Edge) :
 				112. - 80. * FMath::SmoothStep(0., 25., Sample.Floor));
 		}
 	}
-	Vertex.Color = FColor(Host.Z == 0. ? 255 : 0, Course, Route,
+	const bool bUpright = Tile.IsRavine() ? FMath::Abs(Host.Z) < .7 : Host.Z == 0.;
+	Vertex.Color = FColor(bUpright ? 255 : 0, Course, Route,
 		FMath::RoundToInt(255. * Rib));
 	Vertex.UV0 = FVector2D(P.X, P.Y) / 100.;
 	Vertex.UV1 = FVector2D(P.Z / 100., FMath::Min(300., Door) / 100.);
-	if (Tile.IsMine())
+	if (Host.Z < -.99 && !Tile.ReflectedPools.IsEmpty())
+	{
+		// Door distance ends at three metres. Encode the reflected footprint
+		// above that range on the lid only. At 15 m the next tile cannot see
+		// this pool, so its contribution must already be zero at that edge.
+		double Exposure = 0.;
+		for (const FVector& Pool : Tile.ReflectedPools)
+		{
+			Exposure += 1. - FMath::SmoothStep(0., 1450., FVector::Dist2D(P, Pool));
+		}
+		Vertex.UV1.Y = 3. + FMath::Min(1., Exposure * .55);
+	}
+	if (Tile.IsMine() || Tile.IsRavine())
 	{
 		// Wall UVs sum the two axes. Turn the whole chart by half an
 		// octant so neither diagonal collapses to one column of texels.
@@ -988,6 +1067,7 @@ TArray<FProcMeshSection> AcDarkChamber::Build(const FAcEnvCell& Cell, const FTil
 	}
 	TArray<FProcMeshSection> Levels;
 	Levels.SetNum(3);
+	const bool bBridge = Tile.IsRavine() && Tile.Frame.GetTranslation().Z == 0. && Cell.Surfaces.Contains(0x0800017Cu);
 	for (const FAcEnvCellPatch& Patch : Cell.Patches)
 	{
 		const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
@@ -998,11 +1078,16 @@ TArray<FProcMeshSection> AcDarkChamber::Build(const FAcEnvCell& Cell, const FTil
 			Points.Add((Patch.Normal * Patch.Distance + Along * UV.X + Up * UV.Y) * FVector(100., -100., 100.));
 		}
 		const FVector Normal = Patch.Normal * FVector(1., -1., 1.);
-		const double Spacing = Normal.Z > .99 ? 73. : Normal.Z < -.99 ? 32. : Tile.IsMine() ? 26. : 15.;
-		AcExcavatedPassageMesh::AddChamberPanel(Levels, Points, Spacing, Tile.IsMine() ? 24. : 16., [&](const FVector& Local)
+		const auto MakeVertex = [&](const FVector& Local) { return DarkVertex(Local, Normal, Tile, RoomCharts); };
+		// The lower walk and outer walls still meet neighbouring cells.
+		if (bBridge && !FMath::IsNearlyEqual(Patch.Distance, -5., .002) &&
+			(Normal.Z < .99 || Patch.Distance > 5.) && Points.Num() >= 3)
 		{
-			return DarkVertex(Local, Normal, Tile, RoomCharts);
-		}, Rim);
+			AddBridgePanel(Levels, Points, Normal, Tile.Frame, MakeVertex);
+			continue;
+		}
+		const double Spacing = Normal.Z > .99 ? 73. : Normal.Z < -.99 ? 32. : (Tile.IsMine() || Tile.IsRavine()) ? 26. : 15.;
+		AcExcavatedPassageMesh::AddChamberPanel(Levels, Points, Spacing, (Tile.IsMine() || Tile.IsRavine()) ? 24. : 16., MakeVertex, Rim);
 	}
 	return Levels;
 }

@@ -59,7 +59,10 @@ bool AcRetiredMarkers::IsDiffuseFill(const USceneComponent& Shell, uint32 SetupI
 bool AcRetiredMarkers::CanReplaceWithQuartz(const USceneComponent& Shell, uint32 SetupId, const FVector& Local)
 {
 	const bool bGrade = IsGradeMarker(SetupId);
-	if (!bGrade && SetupId != 0x02000363) { return false; }
+	const bool bGallery = SetupId == GalleryMarker;
+	if (!bGrade && !bGallery && SetupId != 0x02000363) { return false; }
+	// Only the bare pools at the centre of a fitted gallery course.
+	if (bGallery && (Local.SizeSquared2D() > 100. || Local.Z > 10.)) { return false; }
 	const double Height = Local.Z + (bGrade ? .6 * (Local.Y + 500.) : 0.);
 	// The same warm marker also lights walls and vaults. Only replace its
 	// floor placements, measured from the sloping tread in shell space.
@@ -67,6 +70,11 @@ bool AcRetiredMarkers::CanReplaceWithQuartz(const USceneComponent& Shell, uint32
 	for (const USceneComponent* Child : Shell.GetAttachChildren())
 	{
 		if (!IsValid(Child) || !Child->IsVisible() || !Child->ComponentHasTag(TEXT("MattekarEarthTunnelJunction"))) { continue; }
+		if (bGallery)
+		{
+			if (Child->ComponentHasTag(TEXT("deep_gallery"))) { return true; }
+			continue;
+		}
 		if (bGrade ? Child->ComponentHasTag(TEXT("gray_descent")) || Child->ComponentHasTag(TEXT("warm_descent"))
 			: Child->ComponentHasTag(TEXT("warm_passage")) || Child->ComponentHasTag(TEXT("gray_bend")))
 		{

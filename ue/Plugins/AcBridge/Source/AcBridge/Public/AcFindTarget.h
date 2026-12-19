@@ -72,6 +72,8 @@ namespace AcFindTarget
 		bool bWatch = true;
 		int32 DetectionRange = MaxDetectionRange;
 		bool bChatAlert = true;
+		/** #8790: the chat tab the alert line goes to (find_target.md's chat window); empty: Main Chat. */
+		FString ChatTabId;
 		ENearbyOrder NearbyOrder = ENearbyOrder::Relevance;
 		bool bExpandAll = false;
 		bool bShowPlayers = false;
@@ -86,11 +88,18 @@ namespace AcFindTarget
 		bool operator==(const FOptions& Other) const
 		{
 			return bWatch == Other.bWatch && DetectionRange == Other.DetectionRange && bChatAlert == Other.bChatAlert &&
-				NearbyOrder == Other.NearbyOrder && bExpandAll == Other.bExpandAll &&
+				ChatTabId.Equals(Other.ChatTabId, ESearchCase::CaseSensitive) && NearbyOrder == Other.NearbyOrder && bExpandAll == Other.bExpandAll &&
 				bShowPlayers == Other.bShowPlayers && bShowMonsters == Other.bShowMonsters &&
 				bShowOther == Other.bShowOther && bMarkInWorld == Other.bMarkInWorld &&
 				bSoundAlert == Other.bSoundAlert && AlertVolume == Other.AlertVolume && SoundName == Other.SoundName;
 		}
+	};
+
+	/** #8790: a chat tab the alert may go to, as the Options tab offers it: its id and the player's name for it. */
+	struct FChatTabChoice
+	{
+		FString TabId;
+		FString Name;
 	};
 
 	/** What a watched name added now would be: added, or why not. */
@@ -143,7 +152,8 @@ namespace AcFindTarget
 	/**
 	 * The saved document: {"version":1,"options":{...},"names":[{"text","exact","on"}]}. The options are watch, range,
 	 * chat, and Nearby's order ("default", "distance", "name", "relevance"), expand_all, players, monsters, other, then
-	 * world_marks, sound_alert, volume and sound (the chosen sound's name; absent for the default chime).
+	 * world_marks, sound_alert, volume and sound (the chosen sound's name; absent for the default chime), then chat_tab
+	 * (#8790: the alert's chat tab id; absent for Main Chat).
 	 */
 	FString Encode(TConstArrayView<FWatchName> List, const FOptions& Options);
 	/** False on a document that is not one; a bad name or option is dropped or clamped, never fatal. */

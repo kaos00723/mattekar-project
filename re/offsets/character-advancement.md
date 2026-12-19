@@ -65,10 +65,14 @@ the advancement fields.
 Every `CACQualities::Enchant*` wrapper returns the value unchanged when `_enchantment_reg`
 (`+0x70`) is NULL, the state of a player who has never had an enchantment.
 
-The published skill base (#1999) is this value without the skill's own enchantments and
-vitae, with the attributes still enchanted (the buff split's neutral value): `InqSkill(raw =
-0)` on a copy of the qualities with a NULL registry, plus `InqSkillBaseLevel(raw = 0) -
-InqSkillBaseLevel(raw = 1)` on the real one. Nothing is re-derived in the bridge.
+The published skill base (#8810) is `InqSkill(raw = 1)`: steps 1-5 with `raw = 1`, so the
+governing attributes are unenchanted and no skill enchantment, vitae, Jack of All Trades or
+specialized luminance counts. It is retail's own reference value: `SkillInfoRegion_Update`
+(`0x4F2740`) colours a skill as buffed or debuffed by comparing `InqSkill(raw = 0)` against
+`InqSkill(raw = 1)`, and it is the number a base-skill wield requirement means. (#1999 had kept
+the attributes enchanted, which showed a gear Coordination buff as Melee Defense base.) The
+bridge asks the client for it; the native projection computes the same with
+`FDerivedQualities::GetSkill(id, raw = true)`.
 
 ## Experience and credit properties
 
@@ -172,8 +176,11 @@ enchantment-registry pointer is swapped for a scratch registry.
   VI (-35, harmful), 428 Heavy Weapon Ineptitude Other V (-30, harmful), then one death
   (`@smite +Dw`, `@sticky on` first; vitae 0.95). Published: Strength neutral 100, +35, -35;
   Heavy Weapons neutral 85, +35, -34 (vitae then -30); Health 31, 0, -2; every record EXACT.
-- A skill's split neutral equals its published `base_value` (#1999; "The skill value"
-  above).
+- Skills split like primaries and vitals: a governing attribute's enchantment goes to its own
+  side. A skill's record starts from its published `base_value`, the raw skill ("The skill
+  value" above), not the neutral pass: the helpful delta is the helpful pass minus that base
+  (so it carries Jack of All Trades and specialized luminance, which every `raw = 0` pass
+  adds), and the harmful delta is the harmful pass minus the neutral pass (#8810).
 
 ## Vitae (v148, #3311)
 

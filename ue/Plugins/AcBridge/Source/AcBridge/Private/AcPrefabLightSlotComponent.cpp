@@ -595,6 +595,7 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 		{
 			if (!IsValid(Child) || !Child->IsVisible()) { continue; }
 			const bool bHost = bRecessedQuartz ? (Child->ComponentHasTag(TEXT("dark_chamber")) ||
+				(bChamberQuartz && Child->ComponentHasTag(TEXT("excavated_chamber"))) ||
 				Child->ComponentHasTag(TEXT("gray_vault")) || Child->ComponentHasTag(TEXT("warm_vault"))) :
 				bChamberQuartz ? Child->ComponentHasTag(TEXT("excavated_chamber")) :
 				Child->ComponentHasTag(TEXT("gray_straight")) || Child->ComponentHasTag(TEXT("gray_descent")) ||
