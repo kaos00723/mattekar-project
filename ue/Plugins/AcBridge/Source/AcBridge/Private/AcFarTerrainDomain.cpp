@@ -56,7 +56,10 @@ static UTexture2D* CreateFarTerrainTileTexture(UObject* Outer, int32 Size, bool 
 	Texture->Filter = TF_Bilinear;
 	Texture->AddressX = TA_Clamp;
 	Texture->AddressY = TA_Clamp;
+#if WITH_EDITORONLY_DATA
+	// MipGenSettings is editor-only data; the transient texture has a single mip either way.
 	Texture->MipGenSettings = TMGS_NoMipmaps;
+#endif
 	Texture->NeverStream = true;
 	Texture->CompressionSettings = TC_Default;
 	if (Outer)
