@@ -11,6 +11,7 @@
 #include "AcFrameContext.h"
 #include "AcObjectMirror.h"
 #include "AcCharacterPresentationDomain.h"
+#include "AcSeasonDomain.h"
 #include "AcWeatherDomain.h"
 #include "AcWorldStreamer.h"
 #include "MattekarRenditionSubsystem.h"
@@ -105,7 +106,10 @@ void UAcSurfaceResponseDomain::UpdateStaticSnowHistory()
 		Record->DryIntegral = TerrainSnowDryIntegral;
 		Record->LastSeenIntegral = TerrainSnowTotalIntegral;
 		Record->bBound = true;
-		const float Normalized = AcSurfaceMath::Clamp01(Record->DepthM / 0.22f);
+		// A placement with no roof slab still rests under the season's cover between snowfalls.
+		const float WinterWeight = Season ? Season->GetWinterWeight() : 0.0f;
+		const float Normalized = AcSurfaceMath::StaticSnowHistory(Record->DepthM,
+			WinterWeight * Placement.WinterRestingFloor);
 		if (!FMath::IsNearlyEqual(Record->Published, Normalized, 1.0f / 255.0f) &&
 			Streamer->SetStaticSurfaceSnowHistory(Placement.LandblockWord,
 				Placement.PlacementId, Normalized, 2))

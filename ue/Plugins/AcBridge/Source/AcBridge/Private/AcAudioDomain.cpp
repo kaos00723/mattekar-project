@@ -755,6 +755,47 @@ void UAcAudioDomain::ConsumeDrainedEvents(const TArray<AcSoundEvent>& Events, co
 	}
 	// Off / Idle / Direct: drain-and-discard (the read cursor already advanced). Direct deliberately
 	// renders nothing because the client is the audible owner.
+	else if (Count > 0u && Ctx.bInWorld && Ctx.Reader && Ctx.Reader->IsNative() &&
+		(Ownership == EOwnership::Off || Ownership == EOwnership::Idle))
+	{
+		// #8949: on native nothing else voices these, so an unarmed owner is a silent game. Name the gate.
+		WarnDroppedSound(EAcAudioDropClass::NotArmed, DescribeNativeArmBlock(Ctx));
+	}
+}
+
+FString UAcAudioDomain::DescribeNativeArmBlock(const FAcFrameContextV2& Ctx) const
+{
+	return FString::Printf(
+		TEXT("native audio owner is not armed (%s): latched=%d bus_graph=%d registry=%d/%d requested=%d failed=%d ")
+		TEXT("pending_loads=%d archive_ready=%d cookless=%d output_usable=%d sound_epoch=%u"),
+		GetOwnershipStateName(), bOwnershipLatched ? 1 : 0, HasBusGraph() ? 1 : 0, CountResidentRegistryWaves(),
+		GetRegistryEntryCount(), bRegistryPrewarmRequested ? 1 : 0, bRegistryPrewarmFailed ? 1 : 0,
+		PendingLoads.Num(), bRuntimeSoundReady ? 1 : 0, bRuntimeSoundCookless ? 1 : 0,
+		IsAudioOutputUsable(Ctx) ? 1 : 0, SoundEpoch);
+}
+
+FString UAcAudioDomain::DescribeOwnerForReport() const
+{
+	return FString(GetOwnershipStateName()).ToLower();
+}
+
+FString UAcAudioDomain::DescribeRegistryForReport() const
+{
+	return FString::Printf(TEXT("%d/%d%s archive=%s"), CountResidentRegistryWaves(), GetRegistryEntryCount(),
+		bRegistryPrewarmFailed ? TEXT(" failed") : TEXT(""), bRuntimeSoundReady ? TEXT("ready") : TEXT("missing"));
+}
+
+void UAcAudioDomain::WarnDroppedSound(EAcAudioDropClass Class, const FString& Detail)
+{
+	static const TCHAR* const ClassNames[] = {
+		TEXT("not-armed"), TEXT("unresolved"), TEXT("device-declined"), TEXT("emitter-lost"), TEXT("muted")};
+	static_assert(UE_ARRAY_COUNT(ClassNames) == static_cast<int32>(EAcAudioDropClass::Count));
+	uint64 Count = 0;
+	if (DropWarnings[static_cast<int32>(Class)].Admit(FPlatformTime::Seconds(), Count))
+	{
+		UE_LOG(LogAcAudio, Warning, TEXT("[audio] sound not heard (%s, %llu since the last warning): %s"),
+			ClassNames[static_cast<int32>(Class)], static_cast<unsigned long long>(Count), *Detail);
+	}
 }
 
 void UAcAudioDomain::UpdateCertifiedReadiness(const FAcAudioControlState& Control, bool bControlValid,

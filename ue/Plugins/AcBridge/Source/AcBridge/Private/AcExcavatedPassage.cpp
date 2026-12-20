@@ -22,42 +22,9 @@
 
 namespace
 {
-enum class EPart : uint8
-{
-	None,
-	Center,
-	PositiveX,
-	NegativeX,
-	PositiveY,
-	Bend,
-	Connector,
-	Descent,
-	GrayStraight,
-	GrayElbow,
-	ElbowNorthMouth,
-	ElbowToConnector,
-	Reducer,
-	Landing,
-	LandingNorth,
-	LandingEntry,
-	LandingSouth,
-	LandingFar,
-	Narrow,
-	DarkChamber,
-	ChamberEntry,
-	ChamberThroat,
-	ChamberBank,
-	ChamberFloor,
-	ChamberExit,
-	ChamberExitThroat,
-	ChamberCorner,
-	ChamberCapCorner,
-	ChamberCapEdge,
-	ChamberCapEntry,
-	ChamberCapCenter,
-	ChamberBody,
-	VaultedChamber
-};
+using AcChamberFit::EPart;
+using AcChamberFit::FGradeFit;
+
 struct FPassageProfile
 {
 	EPart Part = EPart::None;
@@ -993,6 +960,42 @@ static const TCHAR* ChamberMaterial(const AcDarkChamber::FTile* Tile)
 	return TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_DarkChamber");
 }
 
+static TMap<uint32, uint32> FindCrownVariants(const AcDungeonGeneration::FBlockSnapshot& Block,
+	TConstArrayView<uint32> Cells, const TMap<uint32, EPart>& Accepted)
+{
+	// One ledge can span the center and a mouth. Both must pick the
+	// same cut, even when they use different wall-foot scatter.
+	TMap<uint32, uint32> CrownVariants;
+	for (const uint32 Id : Cells)
+	{
+		const EPart Part = Accepted.FindChecked(Id);
+		if (Part == EPart::Center || Part == EPart::Landing)
+		{
+			const uint32 Variant = Id & 3u;
+			CrownVariants.Add(Id, Variant);
+			for (const FAcEnvCellPortal& Portal : Block.Find(Id)->Portals)
+			{
+				CrownVariants.Add((Id & 0xffff0000u) | Portal.OtherCell, Variant);
+			}
+		}
+	}
+	return CrownVariants;
+}
+
+static void WriteGradeKey(AcDungeonGeneration::FKeyWriter& Writer, const FGradeFit* Grade)
+{
+	Writer.Word(Grade ? Grade->Ends.Num() : 0);
+	if (Grade)
+	{
+		Writer.Word(Grade->FlightIndex);
+		for (const AcExcavatedPassageMesh::FGradeEnd& End : Grade->Ends)
+		{
+			Writer.Word(PassageEndBit(End.Rim / FVector(100., -100., 100.)) |
+				(End.bLower ? 16u : 0u) | (End.bContinuous ? 32u : 0u));
+		}
+	}
+}
+
 static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGeneration::FBlockSnapshot& Block,
                                                              AcDungeonRecipeGenerator::FSession& Session)
 {
@@ -1137,23 +1140,9 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 	TArray<uint32> Cells;
 	Accepted.GetKeys(Cells);
 	Cells.Sort();
-	// One ledge can span the center and a mouth. Both must pick the
-	// same cut, even when they use different wall-foot scatter.
-	TMap<uint32, uint32> CrownVariants;
-	for (const uint32 Id : Cells)
-	{
-		const EPart Part = Accepted.FindChecked(Id);
-		if (Part == EPart::Center || Part == EPart::Landing)
-		{
-			const uint32 Variant = Id & 3u;
-			CrownVariants.Add(Id, Variant);
-			for (const FAcEnvCellPortal& Portal : Block.Find(Id)->Portals)
-			{
-				CrownVariants.Add((Id & 0xffff0000u) | Portal.OtherCell, Variant);
-			}
-		}
-	}
+	const TMap<uint32, uint32> CrownVariants = FindCrownVariants(Block, Cells, Accepted);
 	const TMap<uint32, TArray<FVector>> FittedEnds = FindFittedEnds(Block, Accepted, WarmCandidates);
+	const TMap<uint32, FGradeFit> GradeFits = AcChamberFit::FindGradeFits(Block, Accepted, JoinedSockets);
 	TArray<FSHAHash> Keys;
 	// Break up repeating banks in adjacent halls while keeping the fitted set bounded.
 	const auto RockfallVariant = [&Accepted](uint32 Id) -> uint32
@@ -1172,6 +1161,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		Writer.Word(MixedEnds.FindRef(Id));
 		Writer.Word(static_cast<uint32>(Extensions.FindRef(Id)));
 		Writer.Word(JoinedSockets.Contains(Id) ? 1u : 0u);
+		WriteGradeKey(Writer, GradeFits.Find(Id));
 		const TArray<FVector>* Ends = FittedEnds.Find(Id);
 		Writer.Word(Ends ? Ends->Num() : 0);
 		if (Ends)
@@ -1318,6 +1308,13 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 			for (FProcMeshSection& Level : Levels)
 			{
 				AcExcavatedPassageMesh::BlendBendNormals(Level, MixedEnds.FindChecked(Cells[Index]));
+			}
+		}
+		if (const FGradeFit* Grade = GradeFits.Find(Cells[Index]))
+		{
+			for (FProcMeshSection& Level : Levels)
+			{
+				AcExcavatedPassageMesh::BlendGradeEnds(Level, Grade->Ends, bDescent, Grade->FlightIndex);
 			}
 		}
 		if (const TArray<FVector>* Ends = FittedEnds.Find(Cells[Index]))

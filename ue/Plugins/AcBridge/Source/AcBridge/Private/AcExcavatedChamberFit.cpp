@@ -1,8 +1,69 @@
 #include "AcExcavatedChamberFit.h"
 
 #include "AcDarkChamber.h"
+#include "AcDungeonGeneration.h"
 #include "AcExcavatedPassageMesh.h"
 #include "AcWorldStreamerTypes.h"
+#include "Containers/Set.h"
+
+TMap<uint32, AcChamberFit::FGradeFit> AcChamberFit::FindGradeFits(const AcDungeonGeneration::FBlockSnapshot& Block,
+	const TMap<uint32, EPart>& Accepted, const TSet<uint32>& JoinedSockets)
+{
+	TMap<uint32, FGradeFit> Fits;
+	TMap<uint32, uint32> NextGrade;
+	TSet<uint32> HasPrevious;
+	for (const TPair<uint32, EPart>& Pair : Accepted)
+	{
+		if (Pair.Value != EPart::Descent) { continue; }
+		const FAcEnvCell& Grade = *Block.Find(Pair.Key);
+		for (const FAcEnvCellPortal& Link : Grade.Portals)
+		{
+			const uint32 Id = (Pair.Key & 0xffff0000u) | Link.OtherCell;
+			const EPart Part = Accepted.FindRef(Id);
+			const bool bContinuous = Part == EPart::Descent;
+			// FitFourWay also accepts standalone crossings. Only the joined
+			// entry shares its sculpted rim with the foot of this descent.
+			const bool bLanding = Part == EPart::LandingEntry && JoinedSockets.Contains(Id) && JoinedSockets.Contains(Pair.Key);
+			if (!Link.bHasBounds || (!bContinuous && !bLanding && Part != EPart::GrayStraight && Part != EPart::Bend &&
+				Part != EPart::GrayElbow && Part != EPart::ElbowToConnector)) { continue; }
+			const bool bLower = Link.Min.Z < -5.;
+			const FAcEnvCell& Other = *Block.Find(Id);
+			if (!AcChamberFit::Reciprocal(Other, Pair.Key, Link, Grade)) { continue; }
+			const FVector Rim(0., bLower ? 500. : -500., bLower ? -600. : 0.);
+			if (bContinuous)
+			{
+				// Visit this seam only from above. A straight flight loses
+				// exactly one storey per tile, so it cannot form a cycle.
+				if (!bLower || !AcChamberFit::FitsConnectorFrame(Grade, FTransform(FVector(0., 1000., -600.)), Other)) { continue; }
+				NextGrade.Add(Pair.Key, Id);
+				HasPrevious.Add(Id);
+				Fits.FindOrAdd(Id).Ends.Add({FVector(0., -500., 0.), false, true});
+			}
+			else
+			{
+				// Express the same end in the landing's frame. A turned
+				// socket can meet either arm of the elbow.
+				const FVector Scale(100., -100., 100.);
+				const FVector Center = Grade.AcPos + Grade.AcRot.RotateVector(Rim / Scale);
+				const FVector Local = Other.AcRot.UnrotateVector(Center - Other.AcPos) * Scale;
+				const FVector End = Local.GridSnap(500.);
+				if (!Local.Equals(End, .5) || End.Z != 0. || End.SizeSquared2D() != 250000.) { continue; }
+				Fits.FindOrAdd(Id).Ends.Add({End, bLower, false});
+			}
+			Fits.FindOrAdd(Pair.Key).Ends.Add({Rim, bLower, bContinuous});
+		}
+	}
+	for (const TPair<uint32, uint32>& Pair : NextGrade)
+	{
+		if (HasPrevious.Contains(Pair.Key)) { continue; }
+		int32 Index = 0;
+		for (uint32 Id = Pair.Value; Id; Id = NextGrade.FindRef(Id))
+		{
+			Fits.FindChecked(Id).FlightIndex = ++Index;
+		}
+	}
+	return Fits;
+}
 
 bool AcChamberFit::Reciprocal(const FAcEnvCell& Other, uint32 Id, const FAcEnvCellPortal& Portal, const FAcEnvCell& Cell)
 {

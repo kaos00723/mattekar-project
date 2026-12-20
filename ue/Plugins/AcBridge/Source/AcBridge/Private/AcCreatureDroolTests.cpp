@@ -1,9 +1,13 @@
 #include "AcCreatureDrool.h"
 #include "AcCreatureBindings.h"
 #include "AcCreaturePilotFx.h"
+#include "AcCreaturePilotMaterial.h"
 #include "AcCreaturePilotPayload.h"
 #include "AcRuntimeSkeletalMesh.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreatureDroolTest,
@@ -243,6 +247,31 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 		Mesh.Vertices[0].Color.R == 128 && Mesh.Vertices[2].Color.R == 255);
 	TestFalse(TEXT("rows of mixed width are refused"),AcReadCreaturePilotPayload(MeshJson(TEXT(",0.5"),TEXT("")),Mesh,Error));
 	TestFalse(TEXT("a sway weight outside 0-1 is refused"),AcReadCreaturePilotPayload(MeshJson(TEXT(",0.5"),TEXT(",1.5")),Mesh,Error));
+
+	// Per-instance corpse material cloning unwraps a shared MID to its non-dynamic parent and preserves overrides.
+	UMaterial* DefaultMat = UMaterial::GetDefaultMaterial(MD_Surface);
+	UMaterialInstanceDynamic* SharedMid = UMaterialInstanceDynamic::Create(DefaultMat, GetTransientPackage());
+	if (TestNotNull(TEXT("shared MID created for clone test"), SharedMid))
+	{
+		SharedMid->SetScalarParameterValue(TEXT("EmissiveStrength"), 1.0f);
+		SharedMid->SetScalarParameterValue(TEXT("SurfaceSpecular"), 0.68f);
+		UMaterialInstanceDynamic* CorpseMid = AcCloneCreaturePilotMaterialInstance(SharedMid, GetTransientPackage());
+		if (TestNotNull(TEXT("corpse MID clones from shared MID without warning"), CorpseMid))
+		{
+			TestTrue(TEXT("corpse MID parents to non-dynamic master"), CorpseMid->Parent == DefaultMat);
+			float Specular = 0.0f;
+			TestTrue(TEXT("corpse MID preserves scalar overrides"),
+				CorpseMid->GetScalarParameterValue(TEXT("SurfaceSpecular"), Specular) &&
+				FMath::IsNearlyEqual(Specular, 0.68f, 1e-4f));
+			CorpseMid->SetScalarParameterValue(TEXT("EmissiveStrength"), 0.0f);
+			float SharedGlow = 0.0f;
+			float CorpseGlow = 1.0f;
+			SharedMid->GetScalarParameterValue(TEXT("EmissiveStrength"), SharedGlow);
+			CorpseMid->GetScalarParameterValue(TEXT("EmissiveStrength"), CorpseGlow);
+			TestTrue(TEXT("extinguishing corpse MID leaves shared living MID lit"),
+				FMath::IsNearlyEqual(SharedGlow, 1.0f, 1e-4f) && FMath::IsNearlyEqual(CorpseGlow, 0.0f, 1e-4f));
+		}
+	}
 	return true;
 }
 #endif

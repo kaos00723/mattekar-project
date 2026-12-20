@@ -21,6 +21,17 @@ def tile(shape, finish=STONE):
 
 
 class RoomTest(unittest.TestCase):
+    def test_climbs_include_split_turns_and_stop_at_branches(self):
+        grade, elbow, hall, hub = 0x012A0000, 0x01250000, 0x01290000, 0x01830000
+        cells = {i: (shape, (STONE,)) for i, shape in enumerate(
+            (grade, grade, elbow, elbow + 1, hall, hub, grade, hall, hall, hall), 1)}
+        parts = [(1,), (2,), (3, 4), (5,), (6,), (7,), (8,), (9,), (10,)]
+        links = {1: [(0, 2)], 2: [(0, 1), (1, 3)], 3: [(0, 2), (1, 4)], 4: [(0, 3), (1, 5)],
+                 5: [(0, 4), (1, 6)], 6: [(0, 5), (1, 7), (2, 9)], 7: [(0, 6), (1, 8)],
+                 8: [(0, 7), (1, 9)], 9: [(0, 6), (1, 10)], 10: [(0, 9)]}
+        # 8 -> 9 has no return. The level run on the far side is not a climb.
+        self.assertEqual(list(rooms.earthen_climbs(parts, cells, links)), [(1, 2, 3, 4, 5), (7, 8)])
+
     def test_resumed_survey_uses_only_current_probes(self):
         with tempfile.TemporaryDirectory() as temp:
             report = Path(temp)

@@ -26,6 +26,7 @@ temperate_broadleaf_material = importlib.reload(temperate_broadleaf_material)
 
 ROOT = '/Game/Mattekar/Rendition/WorldArt/'
 MASTERS = (
+    ('SnowTrees/M_DarkmossFir', 'darkmoss-fir'),
     ('TemperateCorner/M_PerkyTieredFir', 'temperate-perky-tiered-fir'),
     ('TemperateCorner/M_PerkyGreenFir', 'temperate-perky-green-fir'),
     ('TemperateCorner/M_PerkySapling', 'temperate-perky-sapling'),

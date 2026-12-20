@@ -606,7 +606,7 @@ void UAcWorldStreamer::ApplySurfaceWeatherMaterials(
 		if (VegetationWind) { VegetationWind->AddWorldArt(*Static, SnowBindingClass == 2); }
 		// Authored trees and bushes take the prop share of the traced ambient, not the fill sized
 		// for retail's textures: the flat night fill lit every leaf alike and flattened the canopy.
-		if (AcVegetationWind::ClassifyWorldArt(MeshPath) != AcVegetationWind::EClass::None &&
+		if (AcVegetationWind::IsWindFamily(MeshPath) &&
 			GetLightingChannelMaskForStruct(Static->LightingChannels) == AcDungeonAmbientChannels::Native)
 		{
 			AcDungeonAmbientChannels::SelectProp(*Static);

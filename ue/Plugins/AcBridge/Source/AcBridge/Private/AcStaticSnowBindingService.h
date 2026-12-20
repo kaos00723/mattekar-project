@@ -38,6 +38,8 @@ public:
 
 	/** Re-collect each material-driven binding's MIDs from what its component (and followers) wear. */
 	void RefreshMaterialInstances();
+	/** Source's placement rests under Floor of winter cover in clear weather (no roof slab fits it). */
+	void SetWinterRestingFloor(const UMeshComponent& Source, float Floor);
 	/** The binding whose primary component is Source, or null. */
 	FAcStaticSnowBinding* FindBindingForComponent(const UMeshComponent& Source);
 	void CollectMaterialInstances(TSet<UMaterialInstanceDynamic*>& OutMaterialInstances) const;

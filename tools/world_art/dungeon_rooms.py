@@ -121,9 +121,46 @@ def evidence(groups, finishes, roles, rows, statuses, standable, direct):
     return families, findings
 
 
-def layouts(families, cells, frames, boxes, patches, portals):
+def earthen_climbs(rooms, cells, portals):
+    """Trace complete flights through straights, turns, reducers and dead ends.
+
+    Open bays have already joined the separate panels of each turn. Stop at
+    chambers and junctions, so two branches never claim the same approach.
+    """
+    grade = 0x12A
+    profiles = {grade, 0x125, 0x128, 0x129, 0x17F, 0x41C}
+    pieces = {room[0]: room for room in rooms if all(cells[c][0] >> 16 in profiles for c in room)}
+    owner = {c: key for key, piece in pieces.items() for c in piece}
+    links = {}
+    for key, piece in pieces.items():
+        # Both halves of a split doorway can face the same opening.
+        exits = {(c, poly, other) for c in piece for poly, other in portals.get(c, ())
+                 if owner.get(other) != key}
+        if len({(c, poly) for c, poly, _ in exits}) <= 2:
+            neighbours = {owner[other] for _, _, other in exits if other in owner}
+            if len(neighbours) <= 2:
+                links[key] = neighbours
+    remaining = set(links)
+    for key in sorted(links):
+        if key not in remaining:
+            continue
+        remaining.remove(key)
+        run = [key]
+        for node in run:
+            for other in links[node]:
+                if other in remaining and node in links[other]:
+                    remaining.remove(other)
+                    run.append(other)
+        if len(run) > 1 and any(cells[c][0] >> 16 == grade for node in run for c in pieces[node]):
+            yield tuple(sorted(c for node in run for c in pieces[node]))
+
+
+def layouts(families, cells, frames, boxes, patches, portals, *, climbs=False):
     result = defaultdict(list)
-    for room in connected_rooms(families, cells, frames, boxes, patches, portals):
+    rooms = connected_rooms(families, cells, frames, boxes, patches, portals)
+    if climbs:
+        rooms = earthen_climbs(rooms, cells, portals)
+    for room in rooms:
         # Include undrawn connecting tiles in the geometry, never as survey gaps.
         identities = {c: families.get(c, (cells[c][0], ())) for c in room}
         result[layout_key(room, identities, frames, portals)].append(tuple(c for c in room if c in families))
@@ -291,6 +328,8 @@ def main():
     parser.add_argument("report", type=Path)
     parser.add_argument("--assets", type=Path, default=profile.DEFAULT_ASSETS)
     parser.add_argument("--out", type=Path, help="default: a rooms directory under the run")
+    parser.add_argument("--earthen-climbs", action="store_true",
+                        help="group full-length Earthen ramps and their approaches between junctions")
     parser.add_argument("--direct", type=Path, action="append", default=[], help="cell-level checks CSV, last wins")
     parser.add_argument("--check", type=int, default=0, help="sample up to three floors per top layout in PIE")
     parser.add_argument("--check-layout", type=lambda value: int(value, 16), action="append", default=[],
@@ -298,7 +337,7 @@ def main():
     args = parser.parse_args()
     if args.check < 0:
         parser.error("--check must be nonnegative")
-    folder = args.out or args.report / "rooms"
+    folder = args.out or args.report / ("climbs" if args.earthen_climbs else "rooms")
     meta = runs.load_meta(args.report)
     current = runs.stamp(assets=args.assets)
     finishes = {int(s, 16) for s in meta["finishes"]}
@@ -320,7 +359,7 @@ def main():
     statuses = marks.load(meta["set"])
     stops = atlas_numbers(args.report)
     families, findings = evidence(groups, finishes, roles, rows, statuses, standable, direct)
-    ordered = ranked(layouts(families, cells, frames, boxes, patches, portals), findings)
+    ordered = ranked(layouts(families, cells, frames, boxes, patches, portals, climbs=args.earthen_climbs), findings)
     folder.mkdir(parents=True, exist_ok=True)
     if args.check or args.check_layout:
         selected = list(targets(ordered, findings, families, stops, args.check, set(args.check_layout)))

@@ -346,14 +346,27 @@ void UAcAudioDomain::TickCooklessRegistryPrewarm(double Now, bool bReaderConnect
 		const bool bCanAttempt = bRuntimeSoundReady &&
 			RenditionSubsystem != nullptr && !RenditionSubsystem->IsTransitionActive();
 		uint32 ProbeDid = 0;
-		if (bCanAttempt)
+		if (bCanAttempt && SoundRegistry->Waves.Num() > 0)
 		{
+			// #8949: probe one registry wave a tick, moving on when the player's archive lacks it, so a single
+			// missing wave cannot stall the sweep until the deadline fails the whole registry.
+			const int32 ProbeIndex = RuntimeRegistryProbeIndex % SoundRegistry->Waves.Num();
+			int32 Index = 0;
 			for (const TPair<int32, TSoftObjectPtr<USoundWave>>& Entry : SoundRegistry->Waves)
 			{
-				if (Entry.Key > 0) { ProbeDid = static_cast<uint32>(Entry.Key); break; }
+				if (Index++ == ProbeIndex)
+				{
+					ProbeDid = Entry.Key > 0 ? static_cast<uint32>(Entry.Key) : 0u;
+					break;
+				}
 			}
 		}
-		if (bCanAttempt && ProbeDid != 0 && EnsureRuntimeWaveResident(ProbeDid) != nullptr)
+		const bool bProbeResident = bCanAttempt && ProbeDid != 0 && EnsureRuntimeWaveResident(ProbeDid) != nullptr;
+		if (bCanAttempt && !bProbeResident)
+		{
+			++RuntimeRegistryProbeIndex;
+		}
+		if (bProbeResident)
 		{
 			// Route is ready: resolve the registry waves through the runtime archive, a few milliseconds of
 			// them a tick (#8327). In one pass the 786 waves stalled the world-entry frame by ~130 ms.

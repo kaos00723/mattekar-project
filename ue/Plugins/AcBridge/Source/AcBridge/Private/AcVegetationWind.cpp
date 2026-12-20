@@ -40,36 +40,98 @@ static TAutoConsoleVariable<float> CVarGroundCoverWindRadius(
 	TEXT("distance and trees keep only their per-instance 150 m range). Applies live. 80 was ")
 	TEXT("judged live in Holtburg on 2026-09-24."), ECVF_Scalability);
 
-EClass ClassifyWorldArt(const FString& MeshPath)
+// A crown this tall reads as a tree whatever its family or name. Nothing authored as ground cover comes
+// near it (giant mushrooms, the tallest, are 7.9 m), while small trees start at about 4 m, so below it
+// only the family or the name can say "tree".
+static constexpr double TreeHeightCm = 800.0;
+
+struct FWindFamily
 {
-	// The fitted crown shares the TemperateCorner apple's wind radius and seasonal shadow refresh.
-	if (MeshPath == AcSeasonAssets::AppleBlossomMesh ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/")))
+	const TCHAR* Root = nullptr;
+	/** Every mesh in the family is a tree, however short (the 5 m desert thicket, the 7.9 m wind broadleaf). */
+	bool bTrees = false;
+};
+
+// The authored WorldArt setup families whose wind this budget owns. Regional kits and dressing placed by
+// their own streams budget their wind there, and Winter's bare trees swap onto components tracked here.
+// Mattekar.SurfaceResponse.VegetationWindCoverage fails when a biome-motion mesh falls outside these.
+static const FWindFamily WindFamilies[] = {
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/BankPlants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/MossBlooms/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/MarshRushes/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/MarshParasols/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/MarshSnags/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/FlowerStalks/Plants/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/AcademyFern/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/UprightFern/")},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/BeachPalm/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicLichenConifer/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateBroadleaf/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/TallForks/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/JungleCanopy/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/RedGiants/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/SnowTrees/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/GiantFlowers/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/CandethKeep/ThreeMakersTree/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateWind/"), true},
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/DesertShrubs/"), true},
+};
+
+static const FWindFamily* FindWindFamily(const FString& MeshPath)
+{
+	for (const FWindFamily& Family : WindFamilies)
+	{
+		if (MeshPath.StartsWith(Family.Root))
+		{
+			return &Family;
+		}
+	}
+	return nullptr;
+}
+
+static bool IsNamedTree(const FString& Name)
+{
+	TArray<FString> Words;
+	Name.ParseIntoArray(Words, TEXT("-"));
+	return Words.Contains(TEXT("tree")) || Words.Contains(TEXT("fir")) || Words.Contains(TEXT("sapling"));
+}
+
+bool IsWindFamily(const FString& MeshPath)
+{
+	return MeshPath == AcSeasonAssets::AppleBlossomMesh || FindWindFamily(MeshPath) != nullptr;
+}
+
+EClass ClassifyWorldArt(const FString& MeshPath, double MeshHeightCm)
+{
+	const FWindFamily* Family = FindWindFamily(MeshPath);
+	const FString Name = FPackageName::ObjectPathToObjectName(MeshPath);
+	// The fitted blossom shares its apple's ground-cover wind radius and seasonal shadow refresh.
+	if (MeshPath == AcSeasonAssets::AppleBlossomMesh || (Family && Name == TEXT("yaraq-apple-tree")))
 	{
 		return EClass::GroundCover;
 	}
-	if (MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateBroadleaf/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/JungleCanopy/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/RedGiants/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/GiantFlowers/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CandethKeep/ThreeMakersTree/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateWind/")) ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/DesertShrubs/")))
-	{
-		return EClass::Tree;
-	}
-	if (!MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/")))
+	if (!Family)
 	{
 		return EClass::None;
 	}
-	const FString Name = FPackageName::ObjectPathToObjectName(MeshPath);
-	if (Name.EndsWith(TEXT("-fir")) || Name.EndsWith(TEXT("-sapling")) ||
-		Name.EndsWith(TEXT("-broadleaf-tree")) || Name.EndsWith(TEXT("-evergreen-tree")))
-	{
-		return EClass::Tree;
-	}
-	return EClass::GroundCover;
+	return Family->bTrees || MeshHeightCm >= TreeHeightCm || IsNamedTree(Name) ? EClass::Tree : EClass::GroundCover;
+}
+
+double AuthoredHeightCm(const UStaticMesh& Mesh)
+{
+	// The mesh's own bounds, before any bounds extension the wind asks for.
+	const FStaticMeshRenderData* RenderData = Mesh.GetRenderData();
+	const FBoxSphereBounds Bounds = RenderData ? RenderData->Bounds : Mesh.GetBounds();
+	return Bounds.BoxExtent.Z * 2.0;
+}
+
+EClass ClassifyWorldArt(const UStaticMesh& Mesh)
+{
+	const FString Path = Mesh.GetPathName();
+	return IsWindFamily(Path) ? ClassifyWorldArt(Path, AuthoredHeightCm(Mesh)) : EClass::None;
 }
 
 bool HasVisibleMotion(float MotionStrength)
@@ -398,22 +460,30 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 		return FString::Printf(TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/%s/StaticMeshes/%s.%s"),
 			Name, Name, Name);
 	};
-	TestTrue(TEXT("fir"), ClassifyWorldArt(Corner(TEXT("temperate-green-fir"))) == EClass::Tree);
-	const EClass Apple = ClassifyWorldArt(Corner(TEXT("yaraq-apple-tree")));
-	TestTrue(TEXT("Blossom is tracked with the same wind budget as its apple"),
-		Apple != EClass::None && ClassifyWorldArt(AcSeasonAssets::AppleBlossomMesh) == Apple);
-	TestTrue(TEXT("any sapling"), ClassifyWorldArt(Corner(TEXT("snow-laden-large-sapling"))) == EClass::Tree);
-	TestTrue(TEXT("broadleaf tree"), ClassifyWorldArt(Corner(TEXT("temperate-open-broadleaf-tree"))) == EClass::Tree);
-	TestTrue(TEXT("bent evergreen uses canopy wind"),
-		ClassifyWorldArt(Corner(TEXT("temperate-bent-evergreen-tree"))) == EClass::Tree);
-	TestTrue(TEXT("wind conifer"), ClassifyWorldArt(TEXT(
-		"/Game/Mattekar/Rendition/WorldArt/TemperateWind/temperate-wind-conifer/StaticMeshes/temperate-wind-conifer.temperate-wind-conifer"))
-		== EClass::Tree);
-	TestTrue(TEXT("shrub"), ClassifyWorldArt(Corner(TEXT("temperate-woodland-shrub"))) == EClass::GroundCover);
-	const EClass GiantShrub = ClassifyWorldArt(TEXT(
+	// Real meshes, so each class comes from the authored height the game reads.
+	const auto Classify = [this](const FString& Path)
+	{
+		const UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *Path);
+		return TestNotNull(*Path, Mesh) ? ClassifyWorldArt(*Mesh) : EClass::None;
+	};
+	// #8917: tall TemperateCorner crowns whose names say nothing of trees sway as far as any tree.
+	for (const TCHAR* Name : {TEXT("temperate-twin-trunk-broadleaf"), TEXT("temperate-small-twin-broadleaf"),
+		TEXT("temperate-marae-broadleaf"), TEXT("temperate-autumn-birch"), TEXT("temperate-swamp-large-green-tree"),
+		TEXT("forked-water-tree"), TEXT("temperate-forked-weeping-tree")})
+	{
+		TestTrue(FString::Printf(TEXT("%s uses the canopy wind budget"), Name), Classify(Corner(Name)) == EClass::Tree);
+	}
+	// #8890 pinned the 42 m spotted crowns to ground cover only because their folder was ground cover.
+	const EClass Crown = Classify(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_MintCrown.SM_MintCrown"));
+	TestTrue(TEXT("giant spotted crowns use the canopy wind budget"), Crown == EClass::Tree);
+	TestTrue(TEXT("small broadleaf trees keep the canopy budget below the height rule"),
+		Classify(Corner(TEXT("temperate-open-broadleaf-tree"))) == EClass::Tree);
+	TestTrue(TEXT("fir"), Classify(Corner(TEXT("temperate-green-fir"))) == EClass::Tree);
+	TestTrue(TEXT("any sapling"), Classify(Corner(TEXT("snow-laden-large-sapling"))) == EClass::Tree);
+	const EClass GiantShrub = Classify(TEXT(
 		"/Game/Mattekar/Rendition/WorldArt/DesertShrubs/giant-desert-shrub/StaticMeshes/giant-desert-shrub.giant-desert-shrub"));
-	TestTrue(TEXT("giant shrub uses the canopy wind budget"), GiantShrub == EClass::Tree);
-	const EClass GiantFlower = ClassifyWorldArt(TEXT(
+	TestTrue(TEXT("the giant desert thicket uses the canopy wind budget"), GiantShrub == EClass::Tree);
+	const EClass GiantFlower = Classify(TEXT(
 		"/Game/Mattekar/Rendition/WorldArt/GiantFlowers/giant-ruby/StaticMeshes/giant-ruby.giant-ruby"));
 	TestTrue(TEXT("tree-height flower heads use the canopy cutoff"),
 		GiantFlower == EClass::Tree && Resolve(GiantFlower, true, 15000.0f, 8000.0f, 10000.0, false).DisableDistanceCm == 15000);
@@ -424,29 +494,54 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 		NearShrub.bEvaluate && NearShrub.DisableDistanceCm == 15000);
 	TestFalse(TEXT("distant giant shrub stops evaluating wind"),
 		Resolve(GiantShrub, true, 15000.0f, 8000.0f, 20000.0, true).bEvaluate);
-	TestTrue(TEXT("fern stones"), ClassifyWorldArt(Corner(TEXT("temperate-fern-stones"))) == EClass::GroundCover);
-	const EClass CloudPlant = ClassifyWorldArt(TEXT(
-		"/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/SM_UprightTuft.SM_UprightTuft"));
+
+	// Ground cover and flowers stay on the ground-cover budget, the tallest of them included.
+	for (const TCHAR* Name : {TEXT("temperate-woodland-shrub"), TEXT("temperate-fern-stones"),
+		TEXT("academy-yellow-wildflower"), TEXT("giant-mushroom-parasol")})
+	{
+		TestTrue(FString::Printf(TEXT("%s uses the ground-cover wind budget"), Name),
+			Classify(Corner(Name)) == EClass::GroundCover);
+	}
+	const EClass Apple = Classify(Corner(TEXT("yaraq-apple-tree")));
+	TestTrue(TEXT("the apple keeps its blossom's ground-cover wind budget"),
+		Apple == EClass::GroundCover && ClassifyWorldArt(AcSeasonAssets::AppleBlossomMesh, 0.0) == Apple);
+	// #8897: the folded Moss blooms were untracked, so they evaluated wind at any distance.
+	const EClass Moss = Classify(TEXT("/Game/Mattekar/Rendition/WorldArt/MossBlooms/Plants/SM_MossAmber.SM_MossAmber"));
+	TestTrue(TEXT("Moss blooms use the ground-cover wind budget"), Moss == EClass::GroundCover);
+	TestFalse(TEXT("Moss blooms stop evaluating beyond the radius"),
+		Resolve(Moss, true, 15000.0f, 8000.0f, 9000.0, true).bEvaluate);
+	const EClass BankPlant = ClassifyWorldArt(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/BankPlants/bank-turf/StaticMeshes/bank-turf.bank-turf"), 40.0);
+	TestTrue(TEXT("bank plants use the short wind budget"), BankPlant == EClass::GroundCover &&
+		Resolve(BankPlant, true, 15000.0f, 8000.0f, 1000.0, false).DisableDistanceCm == 8000);
+	TestFalse(TEXT("distant bank plants stop swaying"),
+		Resolve(BankPlant, true, 15000.0f, 8000.0f, 11000.0, true).bEvaluate);
+	const EClass CloudPlant = Classify(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/SM_UprightTuft.SM_UprightTuft"));
 	TestTrue(TEXT("cloud plants use the ground-cover wind budget"), CloudPlant == EClass::GroundCover);
+	TestTrue(TEXT("marsh rushes share the finite ground-cover wind budget"), Classify(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/MarshRushes/Plants/SM_CrimsonRush.SM_CrimsonRush")) == EClass::GroundCover);
+	TestTrue(TEXT("marsh parasols use the ground-cover wind budget"), Classify(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/MarshParasols/Plants/SM_MarshParasol.SM_MarshParasol")) == EClass::GroundCover);
+	TestTrue(TEXT("the low snag uses its visible height despite its taller collision cylinder"), Classify(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/MarshSnags/Plants/SM_LowWeepingSnag.SM_LowWeepingSnag")) == EClass::GroundCover);
+	TestTrue(TEXT("the raised crown reaches the tree wind budget"), Classify(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/MarshSnags/Plants/SM_WeepingSnag.SM_WeepingSnag")) == EClass::Tree);
 	const FSetting NearCloudPlant = Resolve(CloudPlant, true, 15000.0f, 8000.0f, 1000.0, false);
 	TestTrue(TEXT("cloud plants have a finite instance range"),
 		NearCloudPlant.bEvaluate && NearCloudPlant.DisableDistanceCm == 8000);
 	TestFalse(TEXT("cloud plants stop evaluating well beyond the radius"),
 		Resolve(CloudPlant, true, 15000.0f, 8000.0f, 9000.0, true).bEvaluate);
-	const EClass Rosette = ClassifyWorldArt(TEXT(
-		"/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_CoralRosette.SM_CoralRosette"));
-	const EClass Crown = ClassifyWorldArt(TEXT(
-		"/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_MintCrown.SM_MintCrown"));
-	TestTrue(TEXT("both spotted fan forms use the ground-cover wind budget"),
-		Rosette == EClass::GroundCover && Crown == EClass::GroundCover);
+	const EClass Rosette = Classify(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_CoralRosette.SM_CoralRosette"));
+	TestTrue(TEXT("spotted rosettes use the ground-cover wind budget"), Rosette == EClass::GroundCover);
 	TestTrue(TEXT("near spotted fans have a finite instance range"),
 		Resolve(Rosette, true, 15000.0f, 8000.0f, 1000.0, false).DisableDistanceCm == 8000);
-	TestFalse(TEXT("distant spotted crowns stop evaluating wind"),
-		Resolve(Crown, true, 15000.0f, 8000.0f, 9000.0, true).bEvaluate);
-	TestTrue(TEXT("cloud rocks remain rigid"), ClassifyWorldArt(TEXT(
-		"/Game/Mattekar/Rendition/WorldArt/CloudScenery/Rocks/SM_DarkMound.SM_DarkMound")) == EClass::None);
+
+	TestTrue(TEXT("cloud rocks remain rigid"),
+		Classify(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Rocks/SM_DarkMound.SM_DarkMound")) == EClass::None);
+	TestTrue(TEXT("a tall mesh outside the wind families stays rigid"), ClassifyWorldArt(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/CloudScenery/Rocks/SM_DarkMound.SM_DarkMound"), 5000.0) == EClass::None);
 	TestTrue(TEXT("biome dressing"), ClassifyWorldArt(TEXT(
-		"/Game/Mattekar/Rendition/Biome/P2/SM_HoltburgFineGrass.SM_HoltburgFineGrass")) == EClass::None);
+		"/Game/Mattekar/Rendition/Biome/P2/SM_HoltburgFineGrass.SM_HoltburgFineGrass"), 0.0) == EClass::None);
 
 	TestFalse(TEXT("rigid dressing"), HasVisibleMotion(0.0f));
 	TestFalse(TEXT("hill fern"), HasVisibleMotion(0.02f));

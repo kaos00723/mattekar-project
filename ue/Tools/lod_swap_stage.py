@@ -5,13 +5,16 @@ Driven by mcp/lod_capture.py through the editor console; nothing is saved. Comma
     py <checkout>/ue/Tools/lod_swap_stage.py stage --mesh <path> [--lod N] [--at X,Y,Z] [--ahead-m M]
                                                   [--dither asset|on|off] [--lod-scale S]
     py <checkout>/ue/Tools/lod_swap_stage.py clear
+    py <checkout>/ue/Tools/lod_swap_stage.py pause on|off
 
 stage replaces any staged copy with one instance of the mesh: --lod N draws exactly level N
 (a plain instanced copy), -1 picks levels as the game does (a hierarchical copy, so
 foliage.LODDistanceScale applies as it does to placed art). --at is absolute centimetres (the
 copy's origin); without it the copy stands on the ground --ahead-m in front of the view.
 --dither on/off overrides the materials' dithered LOD transition on transient instances;
-asset keeps the mesh's own materials. Prints LOD_SWAP {json} with what the capture needs.
+asset keeps the mesh's own materials. pause on holds the play world's game time, so wind and any
+other material or actor motion keeps one pose while a pair of stills is taken; rendering goes on.
+Prints LOD_SWAP {json} with what the capture needs.
 """
 import argparse
 import json
@@ -137,12 +140,17 @@ def main(argv=None):
                          help='with --lod -1: multiplies the copy\'s LOD distance scale (and so '
                               'foliage.LODDistanceScale) for this copy alone')
     commands.add_parser('clear')
+    pausing = commands.add_parser('pause')
+    pausing.add_argument('state', choices=('on', 'off'))
     args = parser.parse_args(argv)
     try:
         world = game_world()
         if args.command == 'clear':
             clear(world)
             result = dict(ok=True, cleared=True)
+        elif args.command == 'pause':
+            unreal.GameplayStatics.set_game_paused(world, args.state == 'on')
+            result = dict(ok=True, paused=unreal.GameplayStatics.is_game_paused(world))
         else:
             at = [float(value) for value in args.at.split(',')] if args.at else None
             result = dict(ok=True, **stage(world, args.mesh, args.lod, at, args.ahead_m, args.dither,

@@ -389,6 +389,23 @@ class GeneratedBaseTests(unittest.TestCase):
             "expected_class": "/Script/Engine.StaticMesh",
         })
         expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/IceTrees/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in ("ice-cleft", "ice-sail", "ice-ledge", "ice-antler", "ice-antler-floe", "ice-sail-floe"))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/SnowRocks/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in ("snow-crag-pair", "snow-crag", "floe-crag-pair", "floe-bluff-pair", "floe-crag"))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/DarkCrags/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in ("violet-spike", "banded-spike", "moss-crater"))
+        expected.append({
+            "object_path": "/Game/Mattekar/Rendition/WorldArt/SnowTrees/darkmoss-fir/"
+                           "StaticMeshes/darkmoss-fir.darkmoss-fir",
+            "expected_class": "/Script/Engine.StaticMesh",
+        })
+        expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/RedGiants/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in ("red-snag", "red-spire", "red-fir"))
@@ -400,6 +417,30 @@ class GeneratedBaseTests(unittest.TestCase):
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/RibbedPods/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in temperate_tree_catalog.RIBBED_PODS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/BankPlants/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.BANK_PLANTS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/NaturalDeadwood/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.NATURAL_DEADWOOD.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/PaleCliffs/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.PALE_CLIFFS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/MossBlocks/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in map(temperate_tree_catalog.moss_mesh_name, temperate_tree_catalog.MOSS_BLOCKS))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/{folder}/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for folder, asset in temperate_tree_catalog.DRY_BROADLEAVES.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/TallForks/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.TALL_FORKS.values())
         expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/TemperateCorner/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",

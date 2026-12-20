@@ -105,9 +105,18 @@ void UAcAudioDomain::DriveNativeOwnership(const FAcFrameContextV2& Ctx)
 	{
 		ResetOwnershipKeepLatch(TEXT("native_session_epoch"));
 	}
+	// #8949: the native owner is the only voice the session has. Arm on what the registry prewarm settled on, not
+	// only on a complete one: a player whose archive lacked one registry wave otherwise heard no sound at all.
+	const int32 RegistryWaves = GetRegistryEntryCount();
+	const int32 ResidentWaves = CountResidentRegistryWaves();
+	// Only the cookless sweep settles later (complete, failed or timed out); a cooked prewarm has settled once its
+	// loads land, and a missing registry has nothing to wait for (ResolveSound still tries the runtime route).
+	const bool bCooklessPrewarmRunning = IsCooklessPrewarmRunning(bRuntimeSoundCookless, SoundRegistry != nullptr,
+		bRegistryPrewarmRequested, bRegistryPrewarmFailed, ResidentWaves, RegistryWaves);
+	const bool bAssetsArmable = IsNativeArmable(HasBusGraph(), PendingLoads.Num(), bCooklessPrewarmRunning);
 	if (Ownership == EOwnership::Off || Ownership == EOwnership::Idle)
 	{
-		if (bOwnershipLatched && AreRequiredAssetsReady() && IsAudioOutputUsable(Ctx) && Ctx.bInWorld &&
+		if (bOwnershipLatched && bAssetsArmable && IsAudioOutputUsable(Ctx) && Ctx.bInWorld &&
 			SoundEpoch != 0u && SoundLastSeq != ~0u)
 		{
 			RenderBaselineSeq = SoundLastSeq;
@@ -117,9 +126,27 @@ void UAcAudioDomain::DriveNativeOwnership(const FAcFrameContextV2& Ctx)
 			Ownership = EOwnership::Active;
 			UE_LOG(LogAcAudio, Log, TEXT("[audio] NATIVE ARMED: baseline seq=%u epoch=%u"), RenderBaselineSeq,
 				RenderEpoch);
+			if (ResidentWaves != RegistryWaves)
+			{
+				UE_LOG(LogAcAudio, Warning,
+					TEXT("[audio] native audio armed with an incomplete sound registry: %d/%d waves resident ")
+					TEXT("(archive_ready=%d) -- the sounds whose waves are missing stay silent"),
+					ResidentWaves, RegistryWaves, bRuntimeSoundReady ? 1 : 0);
+			}
 		}
 	}
-	bAudioReady = Ownership == EOwnership::Active && AreRequiredAssetsReady() && IsAudioOutputUsable(Ctx);
+	bAudioReady = Ownership == EOwnership::Active && bAssetsArmable && IsAudioOutputUsable(Ctx);
+}
+
+bool UAcAudioDomain::IsCooklessPrewarmRunning(bool bCookless, bool bHasRegistry, bool bRequested, bool bFailed,
+	int32 ResidentWaves, int32 RegistryWaves)
+{
+	return bCookless && bHasRegistry && bRequested && !bFailed && ResidentWaves != RegistryWaves;
+}
+
+bool UAcAudioDomain::IsNativeArmable(bool bBusGraph, int32 PendingLoads, bool bCooklessPrewarmRunning)
+{
+	return bBusGraph && PendingLoads == 0 && !bCooklessPrewarmRunning;
 }
 
 void UAcAudioDomain::DriveOwnership(const FAcAudioControlState& Control, const FAcFrameContextV2& Ctx, double Now)

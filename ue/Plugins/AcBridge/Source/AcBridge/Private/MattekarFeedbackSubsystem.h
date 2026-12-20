@@ -129,6 +129,7 @@ private:
 	void ForgetUnsentReport();
 	AcFeedback::FRedactor MakeRedactor() const;
 	void FillReport(AcFeedback::FReport& Report) const;
+	void AddAudioTags(const UWorld* World, const class UAcAudioDomain* Audio, AcFeedback::FReport& Report) const;
 	void Finish(EAcFeedbackSendResult Result, bool bReachedServer);
 	void LoadHistory();
 	void SaveHistory() const;

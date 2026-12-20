@@ -4,6 +4,7 @@
 #include "Math/Box.h"
 #include "Math/Vector.h"
 
+class UStaticMesh;
 namespace AcWindWake { struct FState; }
 
 /**
@@ -35,8 +36,16 @@ namespace AcVegetationWind
 		bool bWritesVelocity = true;
 	};
 
-	/** Classifies authored world art by its static mesh path. */
-	EClass ClassifyWorldArt(const FString& MeshPath);
+	/** Whether the mesh belongs to an authored WorldArt family whose wind this budget owns. */
+	bool IsWindFamily(const FString& MeshPath);
+	/**
+	 * Classifies authored world art by its family, its name and its own height (the static mesh's
+	 * bounds, unscaled): any crown 8 m or taller is a tree, so a new tall family needs no rule here.
+	 */
+	EClass ClassifyWorldArt(const FString& MeshPath, double MeshHeightCm);
+	EClass ClassifyWorldArt(const UStaticMesh& Mesh);
+	/** The static mesh's own height in cm, without bounds extensions. */
+	double AuthoredHeightCm(const UStaticMesh& Mesh);
 	/** Authored biome motion below this strength cannot be seen, so it is not worth WPO. */
 	bool HasVisibleMotion(float MotionStrength);
 	/** The live ac.vegetation.GroundCoverWindRadiusM in cm: < 0 is the pre-#1604 baseline. */

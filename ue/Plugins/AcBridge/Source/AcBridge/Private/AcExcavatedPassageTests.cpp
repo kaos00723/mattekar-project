@@ -1,7 +1,9 @@
 #include "AcExcavatedPassageMesh.h"
 
 #include "AcDarkChamber.h"
+#include "AcDungeonGeneration.h"
 #include "AcEnvCellPatch.h"
+#include "AcExcavatedChamberFit.h"
 #include "AcNarrowPassage.h"
 #include "AcWorldStreamerTypes.h"
 #include "Misc/AutomationTest.h"
@@ -747,6 +749,63 @@ bool FAcExcavatedWallFootTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcGradeFlightTest, "Mattekar.WorldStream.EarthTunnel.Junction.GradeFlight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcGradeFlightTest::RunTest(const FString&)
+{
+	using namespace AcChamberFit;
+	AcDungeonGeneration::FBlockSnapshot Block;
+	TMap<uint32, EPart> Parts;
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const uint32 Id = 0x100 + Index;
+		FAcEnvCell Cell;
+		Cell.AcPos = FVector(0., -10. * Index, -6. * Index);
+		Cell.AcRot = Index == 2 ? FRotator(0., -90., 0.).Quaternion() : FQuat::Identity;
+		Parts.Add(Id, Index == 2 ? EPart::GrayElbow : EPart::Descent);
+		Block.Cells.Emplace(Id, MoveTemp(Cell));
+	}
+	Block.Index();
+	const auto Link = [&Block](int32 From, int32 To, const FVector& Center)
+	{
+		FAcEnvCellPortal& Door = Block.Cells[From].Value.Portals.AddDefaulted_GetRef();
+		Door.OtherCell = 0x100 + To;
+		Door.bHasBounds = true;
+		Door.Min = Center;
+		Door.Max = Center + FVector(0., 0., 3.75);
+	};
+	Link(0, 1, FVector(0., -5., -6.));
+	Link(1, 0, FVector(0., 5., 0.));
+	Link(1, 2, FVector(0., -5., -6.));
+	const TMap<uint32, FGradeFit> Open = FindGradeFits(Block, Parts, {});
+	TestFalse(TEXT("One-way exit leaves the rim alone"), Open.Contains(0x102));
+	Link(2, 1, FVector(-5., 0., 0.));
+	const TMap<uint32, FGradeFit> Fit = FindGradeFits(Block, Parts, {});
+	if (!TestEqual(TEXT("Both grades and the turn"), Fit.Num(), 3)) { return false; }
+	TestEqual(TEXT("First grade starts the chart"), Fit[0x100].FlightIndex, 0);
+	TestEqual(TEXT("Lower grade continues it"), Fit[0x101].FlightIndex, 1);
+	TestEqual(TEXT("Continuation and landing"), Fit[0x101].Ends.Num(), 2);
+	TestTrue(TEXT("Foot of the slope meets the rotated west arm"),
+		Fit[0x102].Ends[0].bLower && Fit[0x102].Ends[0].Rim.Equals(FVector(-500., 0., 0.)));
+
+	// A four-way landing presents its +X mouth to the same descent.
+	Parts[0x102] = EPart::LandingEntry;
+	FAcEnvCell& Entry = Block.Cells[2].Value;
+	Entry.AcRot = FRotator(0., 90., 0.).Quaternion();
+	Entry.Portals.Reset();
+	Link(2, 1, FVector(5., 0., 0.));
+	Link(2, 3, FVector(4.335, 0., 0.));
+	TestFalse(TEXT("Standalone crossing retains the native rim"), FindGradeFits(Block, Parts, {}).Contains(0x102));
+	const TMap<uint32, FGradeFit> Joined = FindGradeFits(Block, Parts, {0x101, 0x102});
+	if (!TestTrue(TEXT("Joined four-way entry shares the ramp fit"), Joined.Contains(0x102) &&
+		Joined[0x102].Ends.Num() == 1 && Joined[0x101].Ends.Num() == 2)) { return false; }
+	const AcExcavatedPassageMesh::FGradeEnd& Mouth = Joined[0x102].Ends[0];
+	TestTrue(TEXT("Landing bisects the grade at the east arm"), Mouth.bLower && !Mouth.bContinuous &&
+		Mouth.Rim.Equals(FVector(500., 0., 0.)));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcExcavatedDescentTest, "Mattekar.WorldStream.EarthTunnel.Junction.Descent",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -766,15 +825,28 @@ bool FAcExcavatedDescentTest::RunTest(const FString&)
 	for (const FTransform* Bay : Frames)
 	{
 		using AcExcavatedPassageMesh::ELowerFit;
-		for (const FProcMeshSection& Level : AcExcavatedPassageMesh::Build(Cell, false, Bay, true,
+		for (FProcMeshSection& Level : AcExcavatedPassageMesh::Build(Cell, false, Bay, true,
 			Bay ? ELowerFit::None : ELowerFit::Straight))
 		{
+			const AcExcavatedPassageMesh::FGradeEnd Ends[] = {
+				{ FVector(0., -500., 0.), false, true }, { FVector(0., 500., -600.), true, false }
+			};
+			AcExcavatedPassageMesh::BlendGradeEnds(Level, Ends, true, 1);
 			TestTrue(TEXT("Upper and lower landings keep their elevations"),
 				FMath::IsNearlyEqual(Level.SectionLocalBox.Min.Z, -600., .02) && FMath::Abs(Level.SectionLocalBox.Max.Z) < .02);
 			for (const FProcMeshVertex& V : Level.ProcVertexBuffer)
 			{
 				if (!TestTrue(TEXT("Traffic lane follows the playable grade"),
 					FMath::Abs(V.Position.Z + .6 * (V.Position.Y + 500.)) < .02 && V.Color.G == 255 && V.Color.B == 255)) { return false; }
+				if (FMath::Abs(V.Position.Y + 500.) < .02)
+				{
+					TestTrue(TEXT("Full pitch and continuous shale at the upper join"),
+						V.Normal.Equals(FVector(0., .6, 1.).GetSafeNormal(), .001) && V.UV1.Equals(FVector2D(1., 1.)));
+				}
+				if (FMath::Abs(V.Position.Y - 500.) < .02)
+				{
+					TestTrue(TEXT("Bisect the landing angle"), FMath::IsNearlyEqual(V.Normal.Y, .267, .002));
+				}
 			}
 		}
 	}

@@ -1632,6 +1632,10 @@
       "weenie_class_id": 34607,
       "corpse_appearance": "2c513f149e737ec4063fc1d37aee9beabc4b4bbf",
       "corpse_scale": 1.399999976158142
+    },
+    {
+      "setup_id": "0x020007CB",
+      "directory": "golem-magma"
     }
   ]
 }

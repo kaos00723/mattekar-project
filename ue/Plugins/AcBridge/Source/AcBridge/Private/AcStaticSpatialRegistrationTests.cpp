@@ -332,4 +332,58 @@ bool FAcStaticSnowBindingDeltaTest::RunTest(const FString& Parameters)
 		Domain->StaticSnowHistory.FindChecked(Key1).bBound);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcStaticSnowRestingFloorDeltaTest,
+	"Mattekar.Environment.P2C.StaticSnowRestingFloorDelta",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8931: a placement the winter roof slab cannot capture hands its affinity to its snow binding,
+// and the surface domain sees it as a changed placement on the next delta.
+bool FAcStaticSnowRestingFloorDeltaTest::RunTest(const FString& Parameters)
+{
+	UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
+	UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Streamer);
+	UStaticMeshComponent* Unbound = NewObject<UStaticMeshComponent>(Streamer);
+	// Two instances of one instanced component: one binding each.
+	for (const uint32 PlacementId : {5u, 6u})
+	{
+		FAcStaticSnowBinding Binding;
+		Binding.Component = Component;
+		Binding.InstanceIndex = static_cast<int32>(PlacementId) - 5;
+		Binding.StableGroupKey = 0x80003333000000DDull;
+		Binding.StreamGeneration = 40;
+		Binding.GroupPlacementCount = 2;
+		Streamer->AddStaticSnowBinding(0x3333, PlacementId, MoveTemp(Binding));
+	}
+
+	uint64 Revision = 0;
+	bool bFull = false;
+	TArray<FAcStaticSnowPlacementSample> Upserts;
+	TArray<uint64> Removed;
+	Streamer->GetStaticSurfaceSnowPlacementChanges(Revision, bFull, Upserts, Removed);
+	TestEqual(TEXT("both instances are bound"), Upserts.Num(), 2);
+	for (const FAcStaticSnowPlacementSample& Sample : Upserts)
+	{
+		TestEqual(TEXT("a new binding rests on no winter floor"), Sample.WinterRestingFloor, 0.0f);
+	}
+
+	Streamer->SetStaticSurfaceSnowRestingFloor(*Unbound, 0.5f);
+	TestFalse(TEXT("an unbound component changes nothing"),
+		Streamer->GetStaticSurfaceSnowPlacementChanges(Revision, bFull, Upserts, Removed));
+
+	Streamer->SetStaticSurfaceSnowRestingFloor(*Component, 0.7f);
+	TestTrue(TEXT("the floor publishes a change"),
+		Streamer->GetStaticSurfaceSnowPlacementChanges(Revision, bFull, Upserts, Removed));
+	TestFalse(TEXT("the change is a delta"), bFull);
+	TestEqual(TEXT("every instance of the component changed"), Upserts.Num(), 2);
+	for (const FAcStaticSnowPlacementSample& Sample : Upserts)
+	{
+		TestEqual(TEXT("the instance carries the floor"), Sample.WinterRestingFloor, 0.7f);
+	}
+
+	Streamer->SetStaticSurfaceSnowRestingFloor(*Component, 0.7f);
+	TestFalse(TEXT("the same floor again publishes nothing"),
+		Streamer->GetStaticSurfaceSnowPlacementChanges(Revision, bFull, Upserts, Removed));
+	return true;
+}
 #endif

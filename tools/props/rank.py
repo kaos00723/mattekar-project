@@ -215,10 +215,15 @@ def _block(text, start, end):
     return re.sub(r'//[^\n]*', '', body[:body.index(end)])
 
 
+def role_entries(text):
+    """{id: role} from AcAuthoredPropPolicy.h's RoleEntries, comments skipped."""
+    return {int(ident, 16): role for ident, role in _ROLE_ENTRY.findall(_block(text, 'RoleEntries[] =', '};'))}
+
+
 def policy_tables(text):
     """What AcAuthoredPropPolicy.h maps: ({id: role} from RoleEntries, the bare parts EffectsSetup lights as their
     setup)."""
-    roles = {int(ident, 16): role for ident, role in _ROLE_ENTRY.findall(_block(text, 'RoleEntries[] =', '};'))}
+    roles = role_entries(text)
     lit_bare = {int(case, 16) for case in _CASE_ID.findall(_block(text, 'inline uint32_t EffectsSetup(', 'default:'))}
     return roles, lit_bare
 

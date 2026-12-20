@@ -58,6 +58,8 @@ struct FAcStaticSnowPlacementSample
 	// Conservative authored-response seam. P6A material ownership can replace 1.0 per placement/slot
 	// later without changing history identity or falling back to player-local state.
 	float ResponseRetention = 1.0f;
+	/** FAcStaticSnowBinding::WinterRestingFloor. */
+	float WinterRestingFloor = 0.0f;
 };
 
 /** WorldStreamer-owned original component offered to ADR 0030 for motion-field opt-in only. */

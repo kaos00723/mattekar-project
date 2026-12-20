@@ -44,7 +44,7 @@ DUSTED_CONIFERS = (
     'temperate-perky-tiered-fir', 'temperate-perky-green-fir', 'temperate-perky-sapling',
     'temperate-perky-large-sapling', 'temperate-perky-blue-fir', 'temperate-weathered-ochre-fir',
     'temperate-hanging-great-fir', 'temperate-perky-tall-fir', 'temperate-perky-giant-fir',
-    'jungle-canopy', 'red-snag', 'red-spire', 'red-fir')
+    'jungle-canopy', 'red-snag', 'red-spire', 'red-fir', 'darkmoss-fir')
 # Leaf-only masters without a sky bake: exposure from the card's world normal.
 NORMAL_DUSTED_CONIFERS = ('temperate-bent-evergreen-leaves',)
 # Broadleaf crowns whose leaves classify by vertex colour (green above red).
@@ -1106,8 +1106,8 @@ def _wetland_shed_mask(material, mel, inputs):
     assert mel.connect_material_property(node, '', unreal.MaterialProperty.MP_OPACITY_MASK)
 
 
-def spotted_fan(material, surface):
-    """Evergreen waxy paddles. Keep the spots visible through local winter frost."""
+def standing_frost(material, surface):
+    """Retain the pigment of evergreen fans and dead snags under local frost."""
     mel = unreal.MaterialEditingLibrary
     winter, cover = season_inputs(material, 2500, 1900)
     static = _wetland_static_affinity(material, mel)
@@ -1120,12 +1120,11 @@ float Frost = Load * (.13 + .54 * smoothstep(.18, .93, Facing.z));
 float Value = dot(Pigment, float3(.27, .61, .12));
 return lerp(Pigment, float3(.73, .82, .88) * (.42 + .56 * sqrt(saturate(Value))), Frost);
 '''
-    return custom_node(material, 'Spotted fan frost', code, bindings,
+    return custom_node(material, 'Local frost on standing growth', code, bindings,
                        unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 1900)
 
 
-def moss_bloom(material, surface):
-    """Tint the pigment before the foliage transmission and weather stages."""
+def _wetland_bindings(material, surface):
     mel = unreal.MaterialEditingLibrary
     winter, cover = season_inputs(material, 2500, 1900)
     static = _wetland_static_affinity(material, mel)
@@ -1137,6 +1136,53 @@ def moss_bloom(material, surface):
         weight.set_editor_property('collection', unreal.load_asset(WORLD_MPC))
         weight.set_editor_property('parameter_name', 'Season' + name)
         bindings.append((name, weight, ''))
+    return bindings
+
+
+def marsh_rush(material, surface):
+    """Keep the stems standing. Bleach only the winter-admitted clumps."""
+    bindings = _wetland_bindings(material, surface)
+    code = '''
+float3 Fresh = Pigment * float3(.96, 1.23, 1.06);
+float3 Aged = Pigment * float3(1.16, .89, .73);
+float3 Colour = lerp(lerp(Pigment, Fresh, Spring), Aged, Autumn);
+float Value = dot(Colour, float3(.27, .61, .12));
+float Frost = Winter * smoothstep(.015, .50, max(Cover, Affinity));
+return lerp(Colour, Value * float3(1.29, 1.08, .83) + .045, .72 * Frost);
+'''
+    return custom_node(material, 'Standing rush seasons', code, bindings,
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 1900)
+
+
+def yellow_wall_vine(material, surface):
+    """Keep the blooms gold in shade. Frost collects on exposed curled lips."""
+    mel = unreal.MaterialEditingLibrary
+    bindings = _wetland_bindings(material, surface)
+    # The shared stalk atlas has stem at U 0-.25 and petals at .25-.5.
+    uv = mel.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate, 2500, 2300)
+    normal = mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, 2500, 2400)
+    bindings.extend([('Atlas', uv, ''), ('Facing', normal, '')])
+    code = '''
+float Petal = step(.25, Atlas.x);
+float3 Fresh = Pigment * lerp(float3(.96, 1.23, 1.06), float3(1.12, 1.01, .94), Petal);
+float3 Aged = Pigment * float3(1.16, .89, .73);
+float3 Colour = lerp(lerp(Pigment, Fresh, Spring), Aged, Autumn);
+float Load = Winter * smoothstep(.015, .50, max(Cover, Affinity));
+float3 Olive = Pigment * float3(1.28, .78, .75) + float3(.014, .008, .001);
+float3 Straw = Pigment * float3(1.02, .76, .70) + float3(.023, .012, .004);
+float3 Dry = lerp(Olive, Straw, Petal);
+float Rim = smoothstep(.72, .98, abs(cos(6.2831853 * ((Atlas.x * 1024 - 264) / 240))));
+float Edge = max(Rim, smoothstep(.84, .98, 1.0 - Atlas.y));
+float Frost = smoothstep(.31, .93, Facing.z) * lerp(.14, .24 * Edge, Petal);
+return lerp(Colour, lerp(Dry, float3(.71, .80, .88), Frost), Load);
+'''
+    return custom_node(material, 'Seasonal wall vine', code, bindings,
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 1900)
+
+
+def moss_bloom(material, surface):
+    """Tint the pigment before the foliage transmission and weather stages."""
+    bindings = _wetland_bindings(material, surface)
     code = '''
 float3 Fresh = Pigment * float3(1.04, 1.18, 1.09);
 float3 Aged = Pigment * float3(1.08, .84, .72);

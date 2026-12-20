@@ -22,7 +22,9 @@ ROOT = '/Game/_LocalArtAuditions/CloudVegetation'
 PREPARED = '_cloud_vegetation_prepared'
 STATE = '_cloud_vegetation_preview'
 WEATHER = '/Game/Mattekar/RuntimeContent/MPC_AcWeather.MPC_AcWeather'
-FOLIAGE = ('020003F7','02001292','020007A6',*catalog.MOSS_BLOOMS,*catalog.SPOTTED_FANS)
+FOLIAGE = ('020003F7','02001292','020007A6',*catalog.MOSS_BLOOMS,*catalog.SPOTTED_FANS,
+           *catalog.MARSH_RUSHES,*catalog.MARSH_PARASOLS,*catalog.MARSH_SNAGS,*catalog.FLOWER_STALKS,
+           *catalog.GARDEN,catalog.SILVER)
 
 
 def custom(candidate,description,code,bindings,kind=unreal.CustomMaterialOutputType.CMOT_FLOAT3):
@@ -127,13 +129,20 @@ def finish(path,record,level):
 
 def build_surface(maps,record):
     grounded = record.get('contact_mode')=='ground'
-    spotted = record['setup_id'] in catalog.SPOTTED_FANS
+    snag = record['setup_id'] in catalog.MARSH_SNAGS
+    # Ice keeps its cyan pigment under frost. Wall vines freshen and age
+    # with the standing herbs and remain rooted along their walls in winter.
+    standing = (snag or record['setup_id'] in catalog.SPOTTED_FANS or record['setup_id']=='02000E8F'
+                or record['setup_id'] in catalog.GARDEN)
+    vine = record['setup_id'] in ('020003F9','0100113C')
+    marsh = record['setup_id'] in catalog.MARSH_RUSHES or record['setup_id'] in catalog.MARSH_PARASOLS
+    tangent_space = standing or marsh or vine
     code = '''
 float3 Colour=Texture2DSample(LeafBase,LeafBaseSampler,UV.xy).rgb;
 float3 N=Texture2DSample(LeafNormal,LeafNormalSampler,UV.xy).rgb*2.0-1.0;
 '''
-    if spotted:
-        # The same pore relief follows every rolled blade and both growth forms.
+    if tangent_space:
+        # Local relief follows the sweep of each blade.
         code += 'float3 Normal=normalize(TransformTangentVectorToWorld(Parameters.TangentToWorld,N));\n'
     else:
         code += '''
@@ -213,7 +222,7 @@ float AO=1.0, Metallic=0.0;
             link(body_turn,body_interpolator,'')
             bindings.append(('BodyTurn',body_interpolator))
         basis = (('Origin',(0,0,0)),('BasisX',(100,0,0)),('BasisY',(0,100,0)),('BasisZ',(0,0,100)))
-        for name,point in (() if spotted else basis):
+        for name,point in (() if tangent_space else basis):
             constant = node(unreal.MaterialExpressionConstant3Vector)
             quiet(constant,'constant',unreal.LinearColor(*point,0))
             bindings.append((name,instance_world(constant)))
@@ -224,16 +233,30 @@ float AO=1.0, Metallic=0.0;
         quiet(surface,'inputs',surface_pins)
         for name,value in bindings:
             link(value,surface,name)
-        quiet(candidate,'shading_model',unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+        if snag:
+            # Roughness G splits the closed moss bundles into individual cords.
+            # Bark fills that channel so the standing wood stays opaque.
+            candidate.set_editor_property('blend_mode',unreal.BlendMode.BLEND_MASKED)
+            candidate.set_editor_property('opacity_mask_clip_value',.38)
+            coverage = node(unreal.MaterialExpressionTextureSample)
+            coverage.set_editor_property('texture',maps['rough'])
+            coverage.set_editor_property('sampler_type',unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+            if not editing.connect_material_property(coverage,'G',unreal.MaterialProperty.MP_OPACITY_MASK):
+                raise RuntimeError('Cannot bind marsh strand coverage')
+        else:
+            quiet(candidate,'shading_model',unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
         quiet(candidate,'dithered_lod_transition',True)
         base = editing.get_material_property_input_node(candidate,unreal.MaterialProperty.MP_BASE_COLOR)
-        if spotted or record.get('seasonal_response')=='moss_bloom':
+        if tangent_space or record.get('seasonal_response')=='moss_bloom' or record['setup_id']==catalog.SILVER:
             import seasonal_vegetation_material
-            tint = seasonal_vegetation_material.spotted_fan if spotted else seasonal_vegetation_material.moss_bloom
+            tint = (seasonal_vegetation_material.yellow_wall_vine if vine else
+                    seasonal_vegetation_material.standing_frost if standing else
+                    seasonal_vegetation_material.marsh_rush if marsh else seasonal_vegetation_material.moss_bloom)
             base = tint(candidate,base)
             if not editing.connect_material_property(base,'',unreal.MaterialProperty.MP_BASE_COLOR):
                 raise RuntimeError('Cannot bind foliage seasons')
-        editing.connect_material_property(base,'',unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+        if not snag:
+            editing.connect_material_property(base,'',unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(candidate,True):
             raise RuntimeError('Cannot compose current foliage weather')
         if record['setup_id'] in ('020007A5','020007A6'):
@@ -332,13 +355,14 @@ def prepare(directory):
 
 
 def validate_import(mesh,record):
-    expected_roots = [item['root_m'] for item in record['reports'] if item['lod']==0]
-    expected_roots = [(p[0],-p[1],p[2]) for p in expected_roots]
     lo,hi = record['source_bounds_m']
     expected_bounds = [[lo[0]*100,-hi[1]*100,lo[2]*100],
                        [hi[0]*100,-lo[1]*100,hi[2]*100]]
     levels = []
     for level in range(4):
+        # A level can have its own fit to the native bounds, including its pivots.
+        expected_roots = [item['root_m'] for item in record['reports'] if item['lod']==level]
+        expected_roots = [(p[0],-p[1],p[2]) for p in expected_roots]
         description = mesh.get_static_mesh_description(level)
         if not description:
             raise RuntimeError('Cloud foliage lost its source description')

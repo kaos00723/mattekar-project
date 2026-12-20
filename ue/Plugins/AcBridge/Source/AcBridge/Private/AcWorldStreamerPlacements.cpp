@@ -945,7 +945,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			P.AcPos.Z);
 		const FVector Location = AcUtil::AcWorldToUe(AcWorld, World);
 		const FQuat Rotation(P.AcRot.X, -P.AcRot.Y, P.AcRot.Z, -P.AcRot.W);
-		const FTransform SpawnTransform(Rotation, Location);
+		const FTransform SpawnTransform(Rotation, Location, FVector(P.Scale));
 		// A static standing inside a building cell is an interior fixture (it keeps its light by
 		// day); its particles still follow retail's outdoor parent cell below.
 		const uint32 ObjectCell = bDatPlacement ? 0 : State().SceneObjectCells.FindCell(LandblockWord, P.PlacementId);
@@ -998,6 +998,8 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		Actor->SetActorTransform(SpawnTransform);
 		Mesh->SetMobility(EComponentMobility::Static);
 		Mesh->SetStaticMesh(MeshAsset);
+		AcSeasonVegetation::FitLargeTwinTrunk(*Mesh, P.ModelId);
+		if (bOutdoor && !bDatPlacement && P.ModelId == 0x02001964) { AcSeasonVegetation::FitGardenLotus(*Mesh, LandblockWord, P.PlacementId, P.AcPos); }
 		// Single-sided AC building shells must occlude from both sides or interior/buried
 		// authored lights shine through them (see the EnvCell spawn note).
 		Mesh->bCastShadowAsTwoSided = true;
@@ -1107,9 +1109,11 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		// After every owner above has begun dressing it: the slab waits for the dressing to settle.
 		// A candle replaced by a lantern has no matching shell. Its wax tray
 		// crosses the new panes and its tip floats above the hood. Decide here
-		// even if the fixture streams in after the slab would have settled.
+		// even if the fixture streams in after the slab would have settled. A fungus
+		// keeps its material snow cap and wears no slab (#8937).
 		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated &&
-			!UAcHoltburgFixtureComponent::ReplacesCandle(P.ModelId, ObjectCell))
+			!UAcHoltburgFixtureComponent::ReplacesCandle(P.ModelId, ObjectCell) &&
+			!AcAuthoredProp::IsFungus(AcAuthoredProp::Role(P.ModelId)))
 		{
 			const float DockDistanceM = DockRamp ? static_cast<float>(FVector::Dist(P.AcPos, DockRamp->AcPos)) : -1.0f;
 			const bool bBridge = AcRiverBridge::IsSupported(P.ModelId) ||
@@ -1355,7 +1359,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				Hism->SetCustomPrimitiveDataFloat(AcSeasonVegetation::GroundFlowerPrimitiveData, 1.0f);
 				// Authored plants already participate in seasonal shadow refresh. The
 				// runtime flower cards need the same refresh, without enabling wind.
-				if (VegetationWind && AcVegetationWind::ClassifyWorldArt(MeshAsset->GetPathName()) == AcVegetationWind::EClass::None)
+				if (VegetationWind && !AcVegetationWind::IsWindFamily(MeshAsset->GetPathName()))
 				{
 					VegetationWind->AddGroundCover(*Hism, false);
 				}

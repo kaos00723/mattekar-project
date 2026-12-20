@@ -264,7 +264,7 @@ void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bShel
 {
 	const UStaticMesh* Asset = Mesh.GetStaticMesh();
 	const AcVegetationWind::EClass Class = Asset
-		? AcVegetationWind::ClassifyWorldArt(Asset->GetPathName()) : AcVegetationWind::EClass::None;
+		? AcVegetationWind::ClassifyWorldArt(*Asset) : AcVegetationWind::EClass::None;
 	if (Class == AcVegetationWind::EClass::None)
 	{
 		return;
@@ -287,7 +287,7 @@ void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bShel
 void UAcVegetationWindDomain::AddEnclosedWorldArt(UStaticMeshComponent& Mesh)
 {
 	const UStaticMesh* Asset = Mesh.GetStaticMesh();
-	if (!Asset || AcVegetationWind::ClassifyWorldArt(Asset->GetPathName()) == AcVegetationWind::EClass::None)
+	if (!Asset || !AcVegetationWind::IsWindFamily(Asset->GetPathName()))
 	{
 		return;
 	}

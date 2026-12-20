@@ -6,6 +6,8 @@
 #include "AcSandstoneVariation.h"
 #include "AcSeasonCover.ush"
 #include "Util/AcBareCrownShelter.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -110,12 +112,40 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcSeasonVegetationResponseTest,
 
 bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 {
+	const FVector UpperLotus(96.396, 86.465, 21.262);
+	TestTrue(TEXT("upper lotus pad reaches the water"), FMath::IsNearlyEqual(
+		AcSeasonVegetation::GardenLotusLiftCm(0xB36F, 0x40000070, UpperLotus), 9.8, 0.001));
+	TestTrue(TEXT("high lower-basin root settles back onto the water"), FMath::IsNearlyEqual(
+		AcSeasonVegetation::GardenLotusLiftCm(0xB36F, 0x4000006A, FVector(95.277, 86.324, 20.632)), -6.7, 0.001));
+	TestEqual(TEXT("unrelated lotus keeps its authored offset"),
+		AcSeasonVegetation::GardenLotusLiftCm(0xB36F, 0x40000080, UpperLotus), 0.0);
+	TestEqual(TEXT("placement ids are local to a block"),
+		AcSeasonVegetation::GardenLotusLiftCm(0x1234, 0x40000070, UpperLotus), 0.0);
+	TestTrue(TEXT("the larger twin also sheds its crown"), AcSeasonVegetation::IsWinterBroadleaf(0x02000325));
+	UStaticMeshComponent* Twin = NewObject<UStaticMeshComponent>();
+	const FVector Root(350.0, 20.0, 75.0);
+	Twin->SetWorldTransform(FTransform(FQuat::Identity, Root, FVector(0.8)));
+	Twin->SetStaticMesh(NewObject<UStaticMesh>(Twin));
+	AcSeasonVegetation::FitLargeTwinTrunk(*Twin, 0x02000325);
+	TestTrue(TEXT("fallback keeps native size"), Twin->GetComponentScale().Equals(FVector(0.8)));
+	Twin->SetStaticMesh(NewObject<UStaticMesh>(Twin, TEXT("temperate-twin-trunk-broadleaf")));
+	AcSeasonVegetation::FitLargeTwinTrunk(*Twin, 0x02000251);
+	TestTrue(TEXT("donor keeps placement scale"), Twin->GetComponentScale().Equals(FVector(0.8)));
+	AcSeasonVegetation::FitLargeTwinTrunk(*Twin, 0x02000325);
+	TestTrue(TEXT("large twin scales around its root"),
+		Twin->GetComponentScale().Equals(FVector(1.2)) && Twin->GetComponentLocation().Equals(Root));
+
 	// A conifer, the wind broadleaf, a leaf-atlas broadleaf, the small twin's alias, a wetland tree, a bush, the
 	// large green wetland tree and the Sho apple tree (#7943), the world fern, the shrub-stones brush (#8578).
 	for (const uint32 Model : {0x020002DAu, 0x02000246u, 0x02000240u, 0x020002DCu, 0x020012FDu, 0x020007A3u,
 		0x020014A5u, 0x020014B1u, 0x020014AAu, 0x020017E8u, 0x01003C0Cu,
+		0x020010CCu, 0x020010D0u, 0x020010CBu, 0x0100104Eu,
+		0x020010C8u, 0x020010CFu, 0x020010C9u, 0x020010CEu,
+		0x020010C5u, 0x020010C7u, 0x020010CDu,
+		0x02000E8Fu, 0x020003F9u, 0x0100113Cu,
+		0x020013D2u, 0x02000214u, 0x02000C85u, 0x02001964u, 0x02000F76u, 0x010012B1u,
 		0x020003EEu, 0x02000322u, 0x02001064u, 0x020007A5u, 0x020007A6u, 0x0200035Fu,
-		0x02000A37u, 0x02000B2Eu, 0x02001293u, 0x02001294u, 0x0200129Au, 0x0200129Bu, 0x020012FEu})
+		0x02000A37u, 0x02000B2Eu, 0x02000C65u, 0x02001293u, 0x02001294u, 0x0200129Au, 0x0200129Bu, 0x020012FEu})
 	{
 		TestTrue(FString::Printf(TEXT("%08X responds to winter"), Model),
 			AcSeasonVegetation::IsWinterResponsiveScenery(Model));

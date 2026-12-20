@@ -9,6 +9,7 @@
 #include "AcRetailUserPreferences.h"
 #include "AcFaithfulVoiceRing.h" // PR-E: section-8 rotating-cursor ring (plain struct, holds TWeakObjectPtr)
 #include "AcDiagnosticHistory.h"
+#include "AcAudioDropWarning.h"
 #include "AcAudioDomain.generated.h"
 
 class FAcBridgeReader;
@@ -124,6 +125,20 @@ public:
 	bool IsReplayReadyForOriginalView() const;
 	/** Read-only, machine-parseable detail for readiness diagnostics. */
 	FString DescribeOwnershipReadiness() const;
+	/**
+	 * #8949: whether the native backend may arm its audio owner. Native has no client audio to fall back to, so a
+	 * registry prewarm that settled incomplete (the player's DATs lack some registry waves, or the sound archive is
+	 * missing, or no registry at all) arms anyway and plays what resolves, where retail keeps the client emitting
+	 * instead. It still waits while loads are in flight or the cookless sweep is running (that sweep always ends,
+	 * complete, failed or timed out), so the first sounds of a session are not dropped as unresolved.
+	 */
+	static bool IsNativeArmable(bool bBusGraph, int32 PendingLoads, bool bCooklessPrewarmRunning);
+	/** Whether the cookless registry sweep is still to settle; a cooked prewarm settles once its loads land. */
+	static bool IsCooklessPrewarmRunning(bool bCookless, bool bHasRegistry, bool bRequested, bool bFailed,
+		int32 ResidentWaves, int32 RegistryWaves);
+	/** #8949: the audio owner for a /bug report's tags: its state, registry residency and whether the archive bound. */
+	FString DescribeOwnerForReport() const;
+	FString DescribeRegistryForReport() const;
 	/**
 	 * The newest Limit voices this domain routed, oldest first, as `audio_voice_events {json}`: each with its
 	 * Wave DID, emitter, flags and terminal disposition. ac.audio.Events prints it; the scene diff reads it (#7225).
@@ -488,6 +503,11 @@ private:
 	// not ambient/interface) log its identity + disposition on one line, so a war-magic cast is isolated
 	// deterministically past the ambient-saturated ring (issue #1472).
 	void RenderVoice(const FAcSoundVoice& Voice, const FAcFrameContextV2& Ctx);
+	// #8949: one rate-limited Warning per failure class for a requested sound that did not play (or played muted).
+	FAcAudioDropWarning DropWarnings[static_cast<int32>(EAcAudioDropClass::Count)];
+	void WarnDroppedSound(EAcAudioDropClass Class, const FString& Detail);
+	void WarnIfVoiceDropped(const FAcSoundVoice& Voice, EVoiceDisposition Disposition);
+	FString DescribeNativeArmBlock(const FAcFrameContextV2& Ctx) const;
 
 	// The outcome of a spawn attempt, so RenderVoice can account each event in exactly one terminal
 	// category: Played -> rendered (accept-granularity, see NOTE), DeviceDeclined -> DeviceDropped,
@@ -680,7 +700,10 @@ private:
 	double RuntimeRegistryPrewarmDeadlineSeconds = 0.0;
 	// Cookless only: the registry entry the sliced prewarm resumes at next tick (#8327).
 	int32 RuntimeRegistryPrewarmCursor = 0;
-	uint64 SoundsResolved = 0;           // returned a resident wave
+	// Cookless only (#8949): the registry entry that probes the runtime route. It moves on when the probe wave is
+	// absent from the player's archive, so one missing wave cannot hold the whole prewarm back until the deadline.
+	int32 RuntimeRegistryProbeIndex = 0;
+	uint64 SoundsResolved = 0;          // returned a resident wave
 	uint64 SoundsPending = 0;            // async load kicked / in flight (voice dropped this frame)
 	uint64 SoundsMissing = 0;            // not in the registry, or permanently unresolvable
 	int32  LastResolveTestDid = 0;       // ac.audio.ResolveTest edge-detect (fire once per new value)

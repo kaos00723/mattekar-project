@@ -237,6 +237,10 @@ UMaterial* UAcHoltburgPreviewLibrary::PromoteHoltburgMaterial(UMaterial* Source,
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/AncientMenhirs/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/MossBlooms/Materials/")) &&
+		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/MarshRushes/Materials/")) &&
+		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/MarshParasols/Materials/")) &&
+		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/MarshSnags/Materials/")) &&
+		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/FlowerStalks/Materials/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Materials/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/BeachPalm/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CrystalPlatforms/")) &&
@@ -400,6 +404,7 @@ static UStaticMesh* CreatePreviewMesh(
            !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/LichenPillars/")) &&
            !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/FringedBulbs/")) &&
             !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/AncientMenhirs/")) &&
+            !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/MossBlocks/")) &&
              !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/BeachPalm/")) &&
 			!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Sho/FoldingScreen/")) &&
 			!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Sho/LowTable/")) &&
@@ -638,6 +643,16 @@ UStaticMesh* UAcHoltburgPreviewLibrary::CreatePreviewMeshLods(
 	return Mesh;
 }
 
+// PerInstanceRandom hashes the component's seed with the instance index. Left at zero, the engine seeds a new
+// component from its object path, which differs with every spawn, so two copies of one mesh staged in turn (a
+// LOD capture's finer and coarser stills) drew different tints and patterns (#8903). Seeding from the mesh gives
+// every preview copy of a mesh the same variation, run after run.
+static int32 PreviewInstancingSeed(const UStaticMesh& Mesh)
+{
+	const int32 Seed = static_cast<int32>(GetTypeHash(Mesh.GetPathName()));
+	return Seed != 0 ? Seed : 1;
+}
+
 // The instanced copy both preview builders share. The component takes Frame; Transforms are world-space
 // instances, stored relative to it.
 static UInstancedStaticMeshComponent* SpawnInstancedPreview(UWorld* World, UStaticMesh* Mesh, const FTransform& Frame,
@@ -664,6 +679,8 @@ static UInstancedStaticMeshComponent* SpawnInstancedPreview(UWorld* World, UStat
 	UInstancedStaticMeshComponent* Component = ForcedLod < 0 ?
 		NewObject<UHierarchicalInstancedStaticMeshComponent>(Actor, NAME_None, RF_Transient) :
 		NewObject<UInstancedStaticMeshComponent>(Actor, NAME_None, RF_Transient);
+	// Before registration and the first instance: the engine only picks a seed while this is zero.
+	Component->InstancingRandomSeed = PreviewInstancingSeed(*Mesh);
 	Component->SetForcedLodModel(ForcedLod + 1);
 	if (ForcedLod >= 0)
 	{

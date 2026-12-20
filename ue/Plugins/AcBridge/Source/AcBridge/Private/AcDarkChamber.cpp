@@ -1167,9 +1167,9 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 	const double Shelf = FMath::Abs(FMath::Sin((P.Y - .42 * P.X + 118. * Fault + 14. * Split) / 130.));
 	const double Vault = 33. + 27. * Fault + 43. * FMath::SmoothStep(.04, .86, Shelf) + 66. * Rim;
 	const bool bLowVault = Tile.IsShaftHall() || Tile.IsFlatRoom();
-	// Arch the low rooms and octagons between their shoulders. Keep
+	// Arch the galleries and octagons between their shoulders. Keep
 	// the broken bedding at full depth where it meets the wall.
-	const bool bArch = Tile.Gallery == AcDarkChamber::EGallery::Low ||
+	const bool bArch = Tile.Gallery == AcDarkChamber::EGallery::Low || Tile.Gallery == AcDarkChamber::EGallery::Deep ||
 		(Tile.Gallery == AcDarkChamber::EGallery::None && !Tile.bDroppedCenter);
 	const double Arch = bArch ? (1. - FMath::SmoothStep(.04, .95, Rim)) * (51. + 14. * Fault) : 0.;
 	const double RoofDrop = Crown * (Vault - Arch) * (bJump ? .32 : Tile.IsMine() ? .34 : bLowVault ? .23 : 1.);

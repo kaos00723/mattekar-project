@@ -4,7 +4,10 @@ Joins the DAT-side source report written by `datpipe export-scenery-audit`
 (every model the scenery generator places or a LandblockInfo entry instantiates,
 with per-model placement, landblock, scale, terrain, surface, bounds, collision
 facts and geometry fingerprints) against the committed rendition catalog's World
-Art (Remastered) bindings, Setup and GfxObj records alike. Every model gets a
+Art (Remastered) bindings, Setup and GfxObj records alike, and against the authored-prop
+roles AcAuthoredPropPolicy.h assigns by model ID (a placed model with a role, or a
+splittable composite whose parts have roles, draws the authored prop and hides retail's).
+Every model gets a
 replacement category -- replaced, binding-only, material-variant, partial or
 unreplaced -- plus its scenery class, its closest bound sibling and any exact-fit
 replaced model, and is written as JSON plus a short Markdown table. The DAT half
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -30,6 +34,7 @@ if str(ROOT) not in sys.path:
 
 from tools.rendition import catalog_v1 as catalog  # noqa: E402
 from tools.rendition import catalog_v2  # noqa: E402
+from tools.props import rank as prop_rank  # noqa: E402
 
 REPORT_SCHEMA = 'mattekar.unreplaced-scenery-audit.v2'
 SOURCE_SCHEMA = 'mattekar.scenery-audit-source.v1'
@@ -78,6 +83,34 @@ def bound_world_art_models(catalog_bytes: bytes) -> dict[int, list[str]]:
         slug = bundle.identity.value if bundle.identity.kind == catalog.IdentityKind.PROJECT_SLUG else ''
         bound.setdefault(int(target.identity.value), []).append(str(slug))
     return {did: sorted(set(slugs)) for did, slugs in bound.items()}
+
+
+# The Olthoi room fixtures draw only inside a hive cell the whole-room remaster owns
+# (AcAuthoredPropComponent::Attach needs its room shell), never on outdoor scenery.
+_ROOM_ONLY_PREDICATES = ('IsOlthoiRoomFixture', 'RequiresOlthoiCellPlacement', 'IsFittedFlowstone')
+_ROLE_NAME = re.compile(r'ERole::(\w+)')
+# Kits UAcAuthoredPropComponent::LoadParts refuses on every landblock placement, which keeps
+# its native presentation: a road sign needs the server object's weenie class (the streamer
+# passes none), the flame pillar needs a Part00 frame a scenery static does not have, and
+# the dark crystal spire's static route is the World Art catalog's.
+NATIVE_ON_LANDBLOCK_ROLES = frozenset({'RoadArrowSign', 'FlamePillar', 'DarkCrystalSpire'})
+# Kits it refuses on an instanced batch only: the generator's copies of these stay native.
+NATIVE_WHEN_INSTANCED_ROLES = frozenset({'OlthoiAcidBasin', 'OlthoiAcidGeyser'})
+
+
+def _predicate_roles(policy_text: str, name: str) -> set[str]:
+    start = policy_text.index(f'inline bool {name}(')
+    return set(_ROLE_NAME.findall(policy_text[start:policy_text.index('\n}', start)]))
+
+
+def authored_prop_roles(policy_text: str) -> dict[int, str]:
+    """Model DID -> authored-prop role for every RoleEntries line in AcAuthoredPropPolicy.h
+    whose kit can draw on a landblock placement. A bare GfxObj with a role draws its kit
+    where it is placed on its own; a Setup with a role draws it wherever that Setup is placed."""
+    roles = prop_rank.role_entries(policy_text)
+    room_only = set().union(*(_predicate_roles(policy_text, name) for name in _ROOM_ONLY_PREDICATES))
+    return {did: role for did, role in roles.items()
+            if role not in room_only and role not in NATIVE_ON_LANDBLOCK_ROLES}
 
 
 def load_source(path: Path) -> dict:
@@ -183,20 +216,39 @@ def same_material(row: dict, other: dict) -> bool:
     return bool(row.get('material_hash')) and row.get('material_hash') == other.get('material_hash')
 
 
-def replacement(row: dict, bound: dict[int, list[str]]) -> tuple[str, list[str], list[str]]:
-    """Category from the catalog alone (replaced, partial or unreplaced), the bundle
-    slugs that replace it, and the drawn part DIDs no binding covers."""
+def replacement(row: dict, bound: dict[int, list[str]],
+                roles: dict[int, str] | None = None) -> tuple[str, list[str], list[str]]:
+    """Category (replaced, partial or unreplaced), the bundle slugs or `authored-prop:<Role>`
+    sources that replace it, and the drawn part DIDs nothing covers.
+
+    A model with an authored-prop role of its own is replaced wherever it is placed. A
+    Setup with no role of its own splits into its parts when two or more of them have
+    roles' kits (UAcAuthoredCompositeComponent), but only on a placement drawn by its own
+    mesh: an instanced batch of generated scenery cannot hide one copy's merged mesh, so
+    a Setup that still has generated placements is at best partial through its parts' roles."""
+    roles = roles or {}
     did = _did(row)
     if did in bound:
         return 'replaced', bound[did], []
+    if did in roles:
+        instanced_gap = roles[did] in NATIVE_WHEN_INSTANCED_ROLES and int(row['generated_placements'])
+        return ('partial' if instanced_gap else 'replaced'), [f'authored-prop:{roles[did]}'], []
     if row['kind'] != 'setup':
         return 'unreplaced', [], [row['model']]
+    all_parts = [int(part, 16) for part in row.get('parts', ())]
+    composite = len(all_parts) >= 2 and any(part in roles for part in all_parts)
     parts = drawn_parts(row)
-    covered = [part for part in parts if part in bound]
-    missing = [f'0x{part:08X}' for part in parts if part not in bound]
-    assets = sorted({slug for part in covered for slug in bound[part]})
+
+    def source(part: int) -> list[str]:
+        if part in bound:
+            return bound[part]
+        return [f'authored-prop:{roles[part]}'] if composite and part in roles else []
+    covered = [part for part in parts if source(part)]
+    missing = [f'0x{part:08X}' for part in parts if not source(part)]
+    assets = sorted({slug for part in covered for slug in source(part)})
     if parts and not missing:
-        return 'replaced', assets, []
+        instanced_gap = int(row['generated_placements']) and any(part not in bound for part in covered)
+        return ('partial' if instanced_gap else 'replaced'), assets, []
     return ('partial' if covered else 'unreplaced'), assets, missing
 
 
@@ -216,10 +268,11 @@ def exact_fits(row: dict, replaced_rows: list[dict], assets: dict[str, list[str]
     return [fit for fit, _ in sorted(fits, key=lambda item: item[1])]
 
 
-def audit(source: dict, bound: dict[int, list[str]]) -> dict:
+def audit(source: dict, bound: dict[int, list[str]], roles: dict[int, str] | None = None) -> dict:
+    roles = roles or {}
     names = list(source['terrain_names'])
     rows = list(source['models'])
-    status = {row['model']: replacement(row, bound) for row in rows}
+    status = {row['model']: replacement(row, bound, roles) for row in rows}
     replaced_rows = [row for row in rows if status[row['model']][0] == 'replaced']
     assets = {row['model']: status[row['model']][1] for row in replaced_rows}
     slugs = {_did(row): assets[row['model']] for row in replaced_rows}
@@ -232,6 +285,12 @@ def audit(source: dict, bound: dict[int, list[str]]) -> dict:
         others = [candidate for candidate in replaced_rows if candidate['model'] != row['model']]
         sibling = None if category == 'replaced' else closest_bound_sibling(row, others, slugs)
         kind, reasons = scenery_class(row, sibling)
+        if category == 'partial' and not missing:
+            # Every drawn part is covered, but by a kit the runtime cannot hang on an instanced
+            # batch. A generated copy with a default animation is its own skeletal component and
+            # does split; the source report does not say which setups animate, so check in game.
+            reasons.append('generated copies keep retail where the scenery batch is instanced '
+                           '(an animated generated copy splits)')
         size = extents(row)
         entries.append({
             'model': row['model'],
@@ -268,6 +327,7 @@ def audit(source: dict, bound: dict[int, list[str]]) -> dict:
         'source_schema': source['schema'],
         'landblock_count': source['landblock_count'],
         'bound_world_art_models': len(bound),
+        'authored_prop_models': len(roles),
         'bound_models_without_outdoor_placements': sorted(f'0x{did:08X}' for did in bound if did not in placed),
         'category_counts': {category: sum(1 for entry in entries if entry['category'] == category)
                             for category in CATEGORY_ORDER},
@@ -281,7 +341,8 @@ def audit(source: dict, bound: dict[int, list[str]]) -> dict:
 def markdown(report: dict, top: int) -> str:
     lines = ['# Unreplaced outdoor scenery', '',
              f"Outdoor models by replacement category, from {report['landblock_count']} landblocks against "
-             f"{report['bound_world_art_models']} World Art (Remastered) Setup and GfxObj bindings. "
+             f"{report['bound_world_art_models']} World Art (Remastered) Setup and GfxObj bindings and "
+             f"{report.get('authored_prop_models', 0)} authored-prop model roles. "
              'Regenerate with `tools/world_art/audit_unreplaced_scenery.py`.', '']
     lines.append('| Category | Models |')
     lines.append('|---|---:|')
@@ -331,10 +392,13 @@ def main(argv: list[str] | None = None) -> int:
                         help='scenery_audit_source.json from datpipe export-scenery-audit')
     parser.add_argument('--catalog', type=Path, default=DEFAULT_CATALOG,
                         help='rendition_catalog.bin whose World Art bindings count as replaced')
+    parser.add_argument('--policy', type=Path, default=prop_rank.POLICY,
+                        help='AcAuthoredPropPolicy.h whose model-ID roles count as replaced')
     parser.add_argument('--out', type=Path, default=None, help='output directory (default: beside --source)')
     parser.add_argument('--top', type=int, default=40, help='rows in the Markdown table')
     args = parser.parse_args(argv)
-    report = audit(load_source(args.source), bound_world_art_models(args.catalog.read_bytes()))
+    report = audit(load_source(args.source), bound_world_art_models(args.catalog.read_bytes()),
+                   authored_prop_roles(args.policy.read_text(encoding='utf-8')))
     json_path, md_path = write_report(report, args.out or args.source.parent, args.top)
     counts = ', '.join(f'{count} {category}' for category, count in report['category_counts'].items())
     print(f"audit-unreplaced-scenery: {len(report['models'])} models ({counts}) -> {json_path}, {md_path}")

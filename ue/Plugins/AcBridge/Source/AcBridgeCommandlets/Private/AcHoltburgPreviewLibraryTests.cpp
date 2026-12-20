@@ -1,6 +1,9 @@
 #include "AcHoltburgPreviewLibrary.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Interfaces/Interface_CollisionDataProvider.h"
 #include "Materials/Material.h"
 #include "MeshUVChannelInfo.h"
@@ -401,6 +404,50 @@ bool FAcHoltburgPreviewMeshTextureDensityTest::RunTest(const FString& Parameters
 	TestEqual(TEXT("A multi-level projection keeps its repeat"), Density(LeveledProjected).LocalUVDensities[0], 460.0f);
 	TestNull(TEXT("A multi-level negative repeat is refused"),
 		UAcHoltburgPreviewLibrary::CreatePreviewMeshLods(Levels, Material, -1.0f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreviewCopyInstancingSeedTest,
+	"Mattekar.Holtburg.PreviewCopyInstancingSeed",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPreviewCopyInstancingSeedTest::RunTest(const FString& Parameters)
+{
+	// A LOD capture stages one copy per still, each a new component. PerInstanceRandom must not change between
+	// them (#8903), so every copy of a mesh carries the same nonzero seed, forced level or automatic.
+	UWorld* World = UWorld::CreateWorld(EWorldType::PIE, false);
+	if (!TestNotNull(TEXT("A play world for the preview"), World)) { return false; }
+	FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::PIE);
+	Context.SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	};
+	UMaterialInterface* Material = UMaterial::GetDefaultMaterial(MD_Surface);
+	const TArray<FAcPreviewMeshLod> Levels = {MakePreviewStrip(8, 1.0f), MakePreviewStrip(2, 0.25f)};
+	UStaticMesh* Mesh = UAcHoltburgPreviewLibrary::CreatePreviewMeshLods(Levels, Material);
+	UStaticMesh* Other = UAcHoltburgPreviewLibrary::CreatePreviewMeshLods(Levels, Material);
+	if (!TestNotNull(TEXT("Preview mesh builds"), Mesh) || !TestNotNull(TEXT("Second preview mesh builds"), Other))
+	{
+		return false;
+	}
+	const TArray<FTransform> One = {FTransform::Identity};
+	int32 Seeds[3] = {0, 0, 0};
+	const int32 ForcedLods[3] = {0, 1, -1};
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		UInstancedStaticMeshComponent* Copy =
+			UAcHoltburgPreviewLibrary::CreateGrassPreview(World, Mesh, One, true, ForcedLods[Index]);
+		if (!TestNotNull(TEXT("The staged copy spawns"), Copy)) { return false; }
+		Seeds[Index] = Copy->InstancingRandomSeed;
+	}
+	TestNotEqual(TEXT("The seed is set"), Seeds[0], 0);
+	TestEqual(TEXT("The coarser still's copy keeps the finer one's seed"), Seeds[1], Seeds[0]);
+	TestEqual(TEXT("The walk's automatic copy keeps it too"), Seeds[2], Seeds[0]);
+	UInstancedStaticMeshComponent* OtherCopy = UAcHoltburgPreviewLibrary::CreateGrassPreview(World, Other, One, true, 0);
+	if (!TestNotNull(TEXT("The other mesh's copy spawns"), OtherCopy)) { return false; }
+	TestNotEqual(TEXT("Another mesh varies on its own"), OtherCopy->InstancingRandomSeed, Seeds[0]);
 	return true;
 }
 

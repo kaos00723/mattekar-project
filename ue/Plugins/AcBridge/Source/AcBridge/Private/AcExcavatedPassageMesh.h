@@ -20,6 +20,14 @@ TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, bool bBend, const FTransf
 void JoinFittedEnd(FProcMeshSection& Section, const FVector& End);
 /** Turn only the shading of a diagonal bank into its adjoining straight rim. */
 void BlendBendNormals(FProcMeshSection& Section, uint8 MixedEnds);
+/** A reciprocal join in this tile's frame. Lower means the foot of the grade on either side. */
+struct FGradeEnd
+{
+	FVector Rim = FVector::ZeroVector;
+	bool bLower = false;
+	bool bContinuous = false;
+};
+void BlendGradeEnds(FProcMeshSection& Section, TConstArrayView<FGradeEnd> Ends, bool bGrade, int32 FlightIndex);
 TArray<FProcMeshSection> BuildApproach(const FAcEnvCell& Cell, const FTransform& EntranceFrame);
 /** Quarter turns from the reference tile. Empty retains the original two-door route. */
 struct FChamberDoors

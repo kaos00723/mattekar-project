@@ -10,6 +10,10 @@ from tools.rendition import catalog_v1 as catalog
 SOURCE = Path(__file__).resolve().parents[2]/'ue/SourceArt/Mattekar/Rendition/WorldArt/CloudScenery'
 ASSET_ROOT = '/Game/Mattekar/Rendition/WorldArt/CloudScenery'
 RECIPE = 'mattekar-cloud-scenery-v1'
+GARDEN = {'02000214':'Plants/SM_BroadPalm','02000C85':'Plants/SM_Sunflower',
+          '02001964':'Plants/SM_PinkLotus','02000F76':'Plants/SM_DryGrain',
+          '010012B1':'Plants/SM_BareTree'}
+SILVER = '020013D2'
 MOSS_BLOOMS = {'02000A37':'Plants/SM_MossAmber','02000B2D':'Plants/SM_MossPink',
                '02000B2E':'Plants/SM_MossPurple','02000B2F':'Plants/SM_MossVermilion'}
 LARGE_FANS = {
@@ -25,15 +29,39 @@ SPOTTED_BUDS = {
     '01003C0C':'Plants/SM_SeaFin','01003C0D':'Plants/SM_SeaDrop',
 }
 SPOTTED_FANS = {**LARGE_FANS,**SPOTTED_BUDS}
+FLOWER_STALKS = {
+    '02000E8F':'Plants/SM_IceFlower',
+    # The setup translates its part 3 cm along local Y. Keep both origins.
+    '020003F9':'Plants/SM_YellowWallVine','0100113C':'Plants/SM_YellowWallVinePart',
+}
+MARSH_SNAGS = {
+    '020010C7':'Plants/SM_LowWeepingSnag','020010CD':'Plants/SM_WeepingSnag',
+    '020010C5':'Plants/SM_GiantMarshSnag',
+}
+MARSH_PARASOLS = {
+    '020010C9':'Plants/SM_MarshParasol','020010CF':'Plants/SM_LowMarshParasol',
+    '020010C8':'Plants/SM_MarshSpire','020010CE':'Plants/SM_BentMarshSpire',
+}
+MARSH_RUSHES = {
+    '020010CC':'Plants/SM_CrimsonRush','020010C6':'Plants/SM_DryRush',
+    '020010D0':'Plants/SM_DryRushPatch','020010C4':'Plants/SM_DryCattails',
+    '020010CB':'Plants/SM_MarshCycad','0100104E':'Plants/SM_SeaCattails',
+}
 FAN_ROSETTE = {'020014A5':'020014AF','020014A7':'020014B0','020014A8':'020014B1'}
 BUD_PIGMENT = {**dict.fromkeys(SPOTTED_BUDS,'020014AB'),
                '020014A9':'020014A9','020017E8':'020014A9','020014AA':'020014AA','020017ED':'020014AA'}
 ROUTES = {'020003E3':'Rocks/SM_DarkMound','020003F7':'Plants/SM_SparseStalk',
           '02001292':'Plants/SM_UprightTuft','020007A6':'Plants/SM_YellowGroundcover',
-          '020007A5':'Plants/SM_OrangeGroundcover',**MOSS_BLOOMS,**SPOTTED_FANS}
+          '020007A5':'Plants/SM_OrangeGroundcover',**MOSS_BLOOMS,**SPOTTED_FANS,**MARSH_RUSHES,
+          **MARSH_PARASOLS,**MARSH_SNAGS,**FLOWER_STALKS,**GARDEN,SILVER:'Plants/SM_MossSilver'}
 SOURCE_HASHES = {
+    **dict.fromkeys([*GARDEN,SILVER],'6affa4e29880b03e633d3a8748c79615af77b7ce23ca3118521fc2cbebb4c6bb'),
+    **dict.fromkeys(FLOWER_STALKS,'f29f8afabaca9b8269d700f42014fea2e93eb404afc1f5667a67ebaf109179f4'),
+    **dict.fromkeys(MARSH_SNAGS,'cc825b94013d3b5ed4d3a03c89d2d435782a8641a10b465c461c485c485802dc'),
+    **dict.fromkeys(MARSH_PARASOLS,'64eb60790dfb5219c11827d35ba61e7788a5562dd8cf9cf810c8d17049127fbb'),
     **dict.fromkeys(LARGE_FANS,'66414abdd00958a648e01dedc4b53ad06acc05c9faf4f99dfcb712942302af80'),
     **dict.fromkeys(SPOTTED_BUDS,'c57a6ca14666febdb8fd0931da6fe045689244b9efe8eda853cdccec1f9be6d0'),
+    **dict.fromkeys(MARSH_RUSHES,'0b36b24b9f881508698755bee00591640e28e957792155395ffbb5e7c7ea2732'),
     **dict.fromkeys(MOSS_BLOOMS,'f62d3a924499d1d6a6a35ed305bfe601f02ce4104fa64bd12d40cccef0ef5f64'),
     '020007A5':'b00587175c72a80eade7f187cdbfba2a37716567e05bb0586a8435e38cede2c7',
     '020003E3':'5447e96051d64c029d120d70a6cbe30181d5482b5b8192f673cef6c9a07d8485',
@@ -45,11 +73,19 @@ SOURCE_HASHES = {
 # its payload under their own bundle and keep their own native collision and scripts (0x02001A22 runs
 # its default script). 0x01001085 is a bare GfxObj placement of the dark mound.
 ALIASES = {0x02001A22:'020003E3',0x01001085:'020003E3',
+           0x010032CD:'020010CC',
            0x02000ACA:'02000B2E',0x02000ACB:'02000B2D',0x02000ACC:'02000B2F'}
 COLLISION = {setup:({'sphere_center_cm':[0,0,110],'sphere_radius_cm':110}
                     if setup=='020003F7' else {}) for setup in ROUTES}
 for setup in MOSS_BLOOMS:
     COLLISION[setup] = {'capsule_radius_cm':24.8001,'capsule_height_cm':102.4}
+COLLISION['020010C7'] = {'capsule_radius_cm':75.1,'capsule_height_cm':954.8}
+COLLISION['020010CD'] = {'capsule_radius_cm':75.1,'capsule_height_cm':877.6}
+COLLISION['020010C5'] = {'capsule_radius_cm':212.1,'capsule_height_cm':1711.0}
+COLLISION['02000E8F'] = {'sphere_center_cm':[0,0,14.5],'sphere_radius_cm':14.6}
+COLLISION['02000C85'] = COLLISION['02000E8F']
+COLLISION['02000214'] = {'capsule_radius_cm':110.9,'capsule_height_cm':777,'capsule_base_cm':-5}
+COLLISION[SILVER] = {'sphere_center_cm':[0,0,50],'sphere_radius_cm':50}
 for setup in FAN_ROSETTE:
     COLLISION[setup] = {'capsule_radius_cm':363.9,'capsule_height_cm':4093.2,'capsule_base_cm':-619.614}
 for setup in ('020014AA','020014A9','020014AB','020017EC','020017ED'):
@@ -63,21 +99,39 @@ COLLISION['020017E8'] = {'capsule_radius_cm':108.9,'capsule_height_cm':421.6,
 
 
 def asset_root(setup):
+    if setup in FLOWER_STALKS:
+        return '/Game/Mattekar/Rendition/WorldArt/FlowerStalks'
+    if setup in MARSH_SNAGS:
+        return '/Game/Mattekar/Rendition/WorldArt/MarshSnags'
+    if setup in MARSH_PARASOLS:
+        return '/Game/Mattekar/Rendition/WorldArt/MarshParasols'
+    if setup in MARSH_RUSHES:
+        return '/Game/Mattekar/Rendition/WorldArt/MarshRushes'
     if setup in SPOTTED_FANS:
         return '/Game/Mattekar/Rendition/WorldArt/SpottedFans'
-    return '/Game/Mattekar/Rendition/WorldArt/MossBlooms' if setup in MOSS_BLOOMS else ASSET_ROOT
+    return '/Game/Mattekar/Rendition/WorldArt/MossBlooms' if setup in MOSS_BLOOMS or setup==SILVER else ASSET_ROOT
 
 
 def atlas_count(setup):
-    return 1 if setup in SPOTTED_FANS or setup in MOSS_BLOOMS or setup in ('020003E3','020007A5') else 4
+    return 1 if (setup in SPOTTED_FANS or setup in MOSS_BLOOMS or setup in MARSH_RUSHES
+                 or setup in MARSH_PARASOLS or setup in MARSH_SNAGS or setup in FLOWER_STALKS
+                 or setup in GARDEN or setup in ('020003E3','020007A5',SILVER)) else 4
 
 
 def atlas_owner(setup,channel):
+    if setup in FLOWER_STALKS:
+        return '02000E8F'
+    if setup in MARSH_SNAGS:
+        return '020010C7'
+    if setup in MARSH_PARASOLS:
+        return '020010C9'
+    if setup in MARSH_RUSHES:
+        return '020010CC'
     if setup in SPOTTED_BUDS:
         return BUD_PIGMENT[setup] if channel=='base' else '020014AA'
     if setup in LARGE_FANS:
         return FAN_ROSETTE.get(setup,setup) if channel=='base' else '020014AF'
-    return '02000A37' if setup in MOSS_BLOOMS and channel!='base' else setup
+    return '02000A37' if (setup in MOSS_BLOOMS or setup==SILVER) and channel!='base' else setup
 
 
 def glb_document(path):
@@ -140,9 +194,12 @@ def validate_source(source=SOURCE):
                     or angle<=0 or record['maximum_local_displacement_cm']<displacement):
                 raise ValueError('Cloud motion bounds do not contain the supported deformation')
         screens,counts = record['screen_sizes'],record['triangles']
+        # Keep the separated, opaque strands of the three marsh crowns through
+        # the last swap. Smaller plants retain their existing budgets.
+        first_limit,last_limit = (24000,2200) if setup in MARSH_SNAGS or setup=='010012B1' else (12000,640)
         if (len(screens)!=4 or len(counts)!=4 or not all(math.isfinite(v) and 0<v<=1 for v in screens)
                 or any(a<=b for a,b in zip(screens,screens[1:]))
-                or not 0<counts[-1]<=640 or counts[0]>12000
+                or not 0<counts[-1]<=last_limit or counts[0]>first_limit
                 or any(type(v)!=int or v<=0 for v in counts)
                 or any(a<=b for a,b in zip(counts,counts[1:]))):
             raise ValueError('Invalid cloud LOD budget')

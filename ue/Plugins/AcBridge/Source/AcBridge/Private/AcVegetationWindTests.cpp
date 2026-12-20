@@ -1,8 +1,13 @@
 #include "AcVegetationWindDomain.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcVegetationWind.h"
+#include "Algo/AnyOf.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
 
@@ -49,6 +54,82 @@ bool FAcVegetationWindShelterTest::RunTest(const FString&)
 	UStaticMeshComponent* Other = Place(Cube);
 	Wind->AddWorldArt(*Other, true);
 	TestTrue(TEXT("Shelter leaves meshes that are not world art alone"), Other->bEvaluateWorldPositionOffset);
+	return true;
+}
+
+// Named for the content gate (tools/ue_content_gate.py), which runs it before WorldArt is pushed: #8897's Moss
+// blooms shipped in a family the wind budget did not know, so they evaluated wind at any distance.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcVegetationWindCoverageTest, "Mattekar.SurfaceResponse.VegetationWindCoverage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAcVegetationWindCoverageTest::RunTest(const FString&)
+{
+	static const TCHAR* const WorldArtRoot = TEXT("/Game/Mattekar/Rendition/WorldArt/");
+	// These families are placed by their own owners, which budget their wind there.
+	static const TCHAR* const OwnBudget[] = {
+		// Regional streams and their kits.
+		TEXT("/Game/Mattekar/Rendition/WorldArt/NorthernDirelands/"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/DesertCoast/"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/Wetland/"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/Tundra/"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/BarrenMountains/"),
+		// Authored props and biome or dungeon dressing.
+		TEXT("/Game/Mattekar/Rendition/WorldArt/FarmedPines/"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/ForestTallFern/"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/ForestFernClump/"),
+		// Winter's bare trees, which UAcVegetationWindDomain swaps onto the components it already tracks.
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WinterTrees/"),
+	};
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+	Registry.WaitForCompletion();
+	// Every material that sways in the wind calls MF_AcBiomeMotion, directly or through a parent material.
+	TArray<FName> Pending{FName(TEXT("/Game/Mattekar/RuntimeContent/MF_AcBiomeMotion"))};
+	TSet<FName> Seen(Pending);
+	TArray<FString> Missing;
+	int32 Meshes = 0;
+	while (!Pending.IsEmpty())
+	{
+		TArray<FName> Referencers;
+		Registry.GetReferencers(Pending.Pop(), Referencers, UE::AssetRegistry::EDependencyCategory::Package,
+			UE::AssetRegistry::EDependencyQuery::Hard);
+		for (const FName Package : Referencers)
+		{
+			if (Seen.Contains(Package))
+			{
+				continue;
+			}
+			Seen.Add(Package);
+			TArray<FAssetData> Assets;
+			Registry.GetAssetsByPackageName(Package, Assets);
+			for (const FAssetData& Asset : Assets)
+			{
+				const UClass* Class = Asset.GetClass();
+				if (Class && Class->IsChildOf(UMaterialInterface::StaticClass()))
+				{
+					Pending.Add(Package);
+				}
+				else if (Class && Class->IsChildOf(UStaticMesh::StaticClass()))
+				{
+					const FString Path = Asset.GetObjectPathString();
+					if (!Path.StartsWith(WorldArtRoot) ||
+						Algo::AnyOf(OwnBudget, [&Path](const TCHAR* Root) { return Path.StartsWith(Root); }))
+					{
+						continue;
+					}
+					++Meshes;
+					if (!AcVegetationWind::IsWindFamily(Path))
+					{
+						Missing.Add(Path);
+					}
+				}
+			}
+		}
+	}
+	TestTrue(TEXT("the walk finds the authored trees and plants"), Meshes > 50);
+	for (const FString& Path : Missing)
+	{
+		AddError(FString::Printf(TEXT("%s sways in the wind but no wind family budgets it (AcVegetationWind.cpp WindFamilies)"),
+			*Path));
+	}
 	return true;
 }
 

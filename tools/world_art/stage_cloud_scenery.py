@@ -12,7 +12,9 @@ from ue.Tools.manifest_io import write_json_atomic
 def stage(pilot,output=contract.SOURCE,only=None):
     pilot,output = Path(pilot),Path(output)
     assets = json.loads((output/'payload.json').read_bytes())['assets'] if only else {}
-    groups = {'moss':contract.MOSS_BLOOMS,'fans':contract.LARGE_FANS,'buds':contract.SPOTTED_BUDS}
+    groups = {'moss':contract.MOSS_BLOOMS,'fans':contract.LARGE_FANS,'buds':contract.SPOTTED_BUDS,
+              'rushes':contract.MARSH_RUSHES,'parasols':contract.MARSH_PARASOLS,'snags':contract.MARSH_SNAGS,
+              'stalks':contract.FLOWER_STALKS,'garden':[*contract.GARDEN,contract.SILVER]}
     selected = groups.get(only,[only]) if only else contract.ROUTES
     for setup in selected:
         if setup=='020003E3':
@@ -57,6 +59,6 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pilot',type=Path)
     parser.add_argument('--output',type=Path,default=contract.SOURCE)
-    parser.add_argument('--setup',choices=[*contract.ROUTES,'moss','fans','buds'])
+    parser.add_argument('--setup',choices=[*contract.ROUTES,'moss','fans','buds','rushes','parasols','snags','stalks','garden'])
     args = parser.parse_args()
     stage(args.pilot,args.output,args.setup)

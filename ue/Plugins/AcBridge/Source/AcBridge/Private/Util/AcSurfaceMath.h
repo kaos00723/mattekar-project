@@ -139,6 +139,14 @@ namespace AcSurfaceMath
 	// roughly 29 seconds (#8432).
 	constexpr float DynamicSnowFullDepthM = 0.22f;
 	constexpr float DynamicIndoorMeltPerSec = 0.0075f;
+	// The SurfaceSnowHistory a static placement publishes: its weather-driven snow depth against the
+	// same full-cover depth, never below the winter cover it rests under between snowfalls (#8931).
+	constexpr float StaticSnowHistory(float DepthM, float RestingFloor)
+	{
+		const float Weather = Clamp01(DepthM / DynamicSnowFullDepthM);
+		const float Floor = Clamp01(RestingFloor);
+		return Weather > Floor ? Weather : Floor;
+	}
 	constexpr float DynamicShelterExposureThreshold = 0.5f;
 
 	constexpr float SmoothStep01(float Edge0, float Edge1, float Value)
@@ -427,6 +435,10 @@ namespace AcSurfaceMath
 	}
 
 	// Compile-time fixtures (ADR 0016 P0/P4) -- the offline coverage for the scalar math.
+	static_assert(StaticSnowHistory(0.0f, 0.0f) == 0.0f, "no snow and no winter rest stays bare");
+	static_assert(StaticSnowHistory(0.0f, 0.6f) == 0.6f, "clear winter rests at the floor");
+	static_assert(StaticSnowHistory(0.22f, 0.6f) == 1.0f, "a full snowfall covers past the floor");
+	static_assert(StaticSnowHistory(0.11f, 0.0f) == 0.5f, "outside winter only the weather counts");
 	static_assert(WetnessTarget(0.0f, 1.0f) == 0.0f, "no rain leaves a surface dry");
 	static_assert(WetnessTarget(1.0f, 0.0f) == 0.0f, "a fully sheltered surface never wets");
 	static_assert(WetnessTarget(1.0f, 1.0f) == 1.0f, "full rain on open sky fully wets");

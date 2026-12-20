@@ -2,6 +2,7 @@
 
 #include "AcWorldStreamerTypes.h"
 #include "Misc/AutomationTest.h"
+#include "ProceduralMeshComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -125,6 +126,18 @@ bool FAcDeepGalleryTest::RunTest(const FString&)
 	TestTrue(TEXT("a low wall light bridges the longer gap"),
 		FindPocket(Cells[Ids.FindChecked(FIntVector(4, 0, 2))], Find, Mount, bCeiling, Members, &Survey) &&
 		!bCeiling && Mount.GetTranslation().Z < 300.);
+	Members.Reset();
+	TestTrue(TEXT("the single bay between two high lights gets a low seam"),
+		FindPocket(Cells[Ids.FindChecked(FIntVector(1, 0, 2))], Find, Mount, bCeiling, Members, &Survey) &&
+		!bCeiling && Members.Contains(Ids.FindChecked(FIntVector(1, 0, 3))));
+	const TArray<FProcMeshSection> Roof = Build(Cells[Ids.FindChecked(FIntVector(1, 1, 3))], OverWater);
+	if (!TestFalse(TEXT("built the vault over open water"), Roof.IsEmpty())) { return false; }
+	for (const FProcMeshSection& Level : Roof)
+	{
+		TestTrue(TEXT("the arch crosses the retail ceiling and preserves relief"),
+			Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex) { return Vertex.Position.Z > 405.; }) &&
+			Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex) { return Vertex.Position.Z < 390.; }));
+	}
 	Tiles.Reset();
 	Cells[Void].Portals.Pop();
 	MeasureGallery(Middle, Find, Tiles);

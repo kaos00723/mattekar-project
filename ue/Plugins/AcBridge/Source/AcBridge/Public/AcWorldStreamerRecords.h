@@ -66,6 +66,9 @@ struct FAcStaticSnowBinding
 	FVector AcLocalOrigin = FVector::ZeroVector;
 	float OrientationRetention = 1.0f;
 	float ResponseRetention = 1.0f;
+	/** Winter cover the placement rests under in clear weather when no roof slab can be built for it
+	 *  (its mesh keeps no CPU geometry): the slab's affinity, scaled by the season's winter weight. */
+	float WinterRestingFloor = 0.0f;
 	uint64 StableGroupKey = 0;
 	uint64 StreamGeneration = 0;
 	uint32 GroupPlacementCount = 0;

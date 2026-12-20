@@ -244,7 +244,7 @@ void AcDarkChamber::MeasureGallery(uint32 Seed, TFunctionRef<const FAcEnvCell*(u
 	OutTiles.Append(MoveTemp(Tiles));
 }
 
-// Center one seam over each long straight bank. A doorway splits the
+// Center a seam over each long straight bank. A doorway splits the
 // usable seats, but still counts towards the length of the walk.
 static void SelectDeepRimLights(const TMap<uint32, AcDarkChamber::FTile>& Tiles, TSet<uint32>& OutLights)
 {
@@ -294,15 +294,23 @@ static void SelectDeepRimLights(const TMap<uint32, AcDarkChamber::FTile>& Tiles,
 			}
 			if (Best == INDEX_NONE) { continue; }
 			OutLights.Add(Run[Best]);
-			// The ceiling is ten metres up. Rake the walk between its
-			// pool and either corner where they are at least 30 m apart.
+			// Both the high corner veins and the ten-metre lid barely
+			// reach the tread. Rake even a single intervening solid bay.
 			for (const int32 End : {-1, Run.Num()})
 			{
-				if (FMath::Abs(End - Best) < 3) { continue; }
+				if (FMath::Abs(End - Best) < 2) { continue; }
 				const int32 Seat = End + (Best - End) / 2;
 				if (Run[Seat])
 				{
 					if (const uint32* Id = Walk.Find(Pair.Key + Step * Seat)) { OutLights.Add(*Id); }
+				}
+				// A door can push the lid seam off centre. If the midpoint
+				// rake still leaves 20 m to the turn, catch the approach
+				// from above instead of repeating the wall vein beside it.
+				if (FMath::Abs(End - Seat) >= 2)
+				{
+					const int32 Approach = End < 0 ? 0 : Run.Num() - 1;
+					if (Run[Approach]) { OutLights.Add(Run[Approach]); }
 				}
 			}
 		}

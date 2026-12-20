@@ -267,9 +267,7 @@ static FString PropName(AcAuthoredProp::ERole Role)
 	case ERole::OrnateChair: return TEXT("ornate_chair");
 	case ERole::Bedroll: return TEXT("bedroll");
 	case ERole::PurpleMushrooms: return TEXT("purple_mushrooms");
-	case ERole::ParasolMushroom: return TEXT("umbrella_mushroom");
 	case ERole::GiantParasolMushroom: return TEXT("giant_umbrella_mushroom");
-	case ERole::ShortParasolMushroom: return TEXT("short_umbrella_mushroom");
 	case ERole::Scroll: return TEXT("scroll");
 	case ERole::RolledScroll: return TEXT("rolled_scroll");
 	case ERole::Sack: case ERole::CrimsonSack: case ERole::BlackSack: return TEXT("sack");
@@ -606,9 +604,7 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	case ERole::OrnateChair: return {TEXT("ornate_chair")};
 	case ERole::Bedroll: return {TEXT("bedroll")};
 	case ERole::PurpleMushrooms: return {TEXT("purple_mushrooms")};
-	case ERole::ParasolMushroom: return {TEXT("umbrella_mushroom")};
 	case ERole::GiantParasolMushroom: return {TEXT("giant_umbrella_mushroom")};
-	case ERole::ShortParasolMushroom: return {TEXT("short_umbrella_mushroom")};
 	// Batch-06 town market goods and fixtures. The tub and well are empty vessels: their water is the
 	// contained-water kit's (UAcContainedWaterComponent, #4180).
 	case ERole::Scroll: return {TEXT("scroll")};
@@ -808,6 +804,10 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 
 FString PropAsset(AcAuthoredProp::ERole Role, const FString& Part)
 {
+	if (Role == AcAuthoredProp::ERole::MenhirStump)
+	{
+		return TEXT("/Game/Mattekar/Rendition/WorldArt/DarkCrags/cleft-menhir/StaticMeshes/cleft-menhir");
+	}
 	if (Role == AcAuthoredProp::ERole::FarmedSnowPine)
 	{
 		return FString::Printf(TEXT("/Game/Mattekar/Rendition/WorldArt/FarmedPines/%s/StaticMeshes/%s"), *Part, *Part);

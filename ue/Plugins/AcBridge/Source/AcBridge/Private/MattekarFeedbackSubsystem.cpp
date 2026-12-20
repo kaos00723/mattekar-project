@@ -1,7 +1,11 @@
 #include "MattekarFeedbackSubsystem.h"
 
+#include "AcAudioDomain.h"
 #include "AcBridgeInput.h"
 #include "AcBridgeLog.h"
+#include "AudioDevice.h"
+#include "AudioMixerDevice.h"
+#include "AudioThread.h"
 #include "AcHeldKeyReport.h"
 #include "AcBridgeSubsystem.h"
 #include "AcBugSnapshot.h"
@@ -170,6 +174,45 @@ TArray<FString> UMattekarFeedbackSubsystem::BuildLogExcerpt() const
 	return MakeRedactor().RedactLog(AcBugSnapshot::ReadLogTail());
 }
 
+void UMattekarFeedbackSubsystem::AddAudioTags(const UWorld* World, const UAcAudioDomain* Audio,
+	AcFeedback::FReport& Report) const
+{
+	FString Device = TEXT("none");
+	FAudioDevice* const AudioDevice = World ? World->GetAudioDeviceRaw() : nullptr;
+	if (AudioDevice)
+	{
+		// Every UE5 audio device is the mixer. Its device info is rewritten on the audio thread when the output
+		// device swaps, so copy it there behind a fence (inline when there is no audio thread).
+		const Audio::FMixerDevice* const Mixer = static_cast<Audio::FMixerDevice*>(AudioDevice);
+		Audio::FAudioPlatformDeviceInfo Info;
+		FAudioThread::RunCommandOnAudioThread([Mixer, &Info]() { Info = Mixer->GetPlatformDeviceInfo(); });
+		FAudioCommandFence Fence;
+		Fence.BeginFence();
+		Fence.Wait();
+		// A device name can carry the Windows user or computer name: redacted as the log is.
+		Device = FString::Printf(TEXT("%s (%d ch, %d Hz)"), Info.Name.IsEmpty() ? TEXT("<unnamed>") : *Info.Name,
+			Info.NumChannels, Info.SampleRate);
+		Device = MakeRedactor().Redact(Device);
+	}
+	Report.Tags.Emplace(TEXT("audio_device"), Device.Left(200));
+	if (const UMattekarPlayerSettings* Settings = UMattekarPlayerSettings::Get())
+	{
+		Report.Tags.Emplace(TEXT("audio_volume"), FString::Printf(
+			TEXT("master=%.2f world=%.2f ambience=%.2f weather=%.2f interface=%.2f music=%.2f unfocused=%.2f"),
+			Settings->GetMattekarEffectsVolume(), Settings->GetWorldVolume(), Settings->GetAmbienceVolume(),
+			Settings->GetWeatherVolume(), Settings->GetInterfaceVolume(), Settings->GetMusicVolume(),
+			FApp::GetUnfocusedVolumeMultiplier()));
+	}
+	if (Audio)
+	{
+		Report.Tags.Emplace(TEXT("audio_owner"), Audio->DescribeOwnerForReport());
+		Report.Tags.Emplace(TEXT("audio_registry"), Audio->DescribeRegistryForReport());
+		// The full readiness line goes to the attached log, which is read from the file next.
+		UE_LOG(LogAcUi, Log, TEXT("Feedback: audio at report: %s"), *Audio->DescribeOwnershipReadiness());
+		GLog->Flush();
+	}
+}
+
 void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 {
 	FString Channel;
@@ -231,6 +274,8 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 		AcFeedback::AddPresentation(Rendition->GetStatusSnapshotRef(),
 			Characters ? TOptional<bool>(Characters->IsCreatureReplacementRemastered()) : TOptional<bool>(), Report);
 	}
+	// #8949: why a game would be silent while music plays: the output device, the audio owner and the volumes.
+	AddAudioTags(World, Bridge ? Bridge->GetDomain<UAcAudioDomain>() : nullptr, Report);
 	// #8410: a key the engine holds while the OS says it is up lost its release somewhere, and its next press does
 	// nothing. The tag names each such key; the log line has every held key's layers and the hold-run state.
 	if (const UAcBridgeInput* Input = Bridge ? Bridge->GetInputSource() : nullptr)

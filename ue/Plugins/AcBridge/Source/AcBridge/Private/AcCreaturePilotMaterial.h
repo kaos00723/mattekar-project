@@ -6,6 +6,7 @@
 #include "Templates/UniquePtr.h"
 
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 
 /** Whether payload map Name (a .png file name) ships, as the PNG or its baked .dds (#4394): a game build
  *  stages only the .dds of a baked map. */
@@ -67,3 +68,5 @@ UMaterialInstanceDynamic* AcCreateCreaturePilotMaterial(const FAcCreaturePilotMa
 	float Translucency = 0.0f);
 /** Both, on the game thread. */
 UMaterialInstanceDynamic* AcLoadCreaturePilotMaterial(const FString& Directory, FString& Error, float Translucency = 0.0f);
+/** Clone Source onto a fresh dynamic instance for one pilot without parenting a MID to another MID. */
+UMaterialInstanceDynamic* AcCloneCreaturePilotMaterialInstance(UMaterialInterface* Source, UObject* Outer);

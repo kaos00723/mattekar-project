@@ -66,6 +66,7 @@ bool UAcStaticSnowBindingService::GetPlacementChanges(uint64& InOutRevision,
 		Sample.AcLocalOrigin = Binding.AcLocalOrigin;
 		Sample.OrientationRetention = Binding.OrientationRetention;
 		Sample.ResponseRetention = Binding.ResponseRetention;
+		Sample.WinterRestingFloor = Binding.WinterRestingFloor;
 	};
 	if (bOutFullSnapshot)
 	{
@@ -260,6 +261,21 @@ void UAcStaticSnowBindingService::RefreshMaterialInstances()
 			if (const UMeshComponent* Mesh = Follower.Get()) { Collect(*Mesh); }
 		}
 	}
+}
+
+void UAcStaticSnowBindingService::SetWinterRestingFloor(const UMeshComponent& Source, float Floor)
+{
+	const float Clamped = FMath::Clamp(Floor, 0.0f, 1.0f);
+	bool bChanged = false;
+	// An instanced component carries one binding per instance: every one rests under the floor.
+	for (TPair<uint64, FAcStaticSnowBinding>& Pair : Bindings)
+	{
+		if (Pair.Value.Component.Get() != &Source || Pair.Value.WinterRestingFloor == Clamped) { continue; }
+		Pair.Value.WinterRestingFloor = Clamped;
+		ChangedKeys.Add(Pair.Key);
+		bChanged = true;
+	}
+	if (bChanged) { PublishChange(); }
 }
 
 FAcStaticSnowBinding* UAcStaticSnowBindingService::FindBindingForComponent(const UMeshComponent& Source)

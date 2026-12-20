@@ -1,8 +1,6 @@
 """Verify saved family assets and live native placement/variation bindings."""
-import hashlib
 import json
 from pathlib import Path
-import struct
 import sys
 
 import unreal
@@ -14,6 +12,8 @@ from tools.world_art.desert_sandstone_catalog import ASSET_ROOT, mesh_path, vali
 from art_preview_session import TAG
 
 # A mirrored rock renders above its native placement by at most the road-paving rise.
+# Live mode (`py verify_desert_sandstone.py live [AcAssets dir]`) checks every resident
+# copy's seed against its native placement (sandstone_seed_check).
 MAX_PRESENTATION_LIFT_CM = 100
 
 
@@ -56,14 +56,15 @@ def saved():
     print('SANDSTONE_SAVED_PASS',len(payload['assets']),'meshes,',len(surfaces),'material shader maps')
 
 
-def live():
+def live(asset_root=None):
+    from sandstone_seed_check import Rendered, check, landblocks_near, load_natives
     payload = validate_source()
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world()
     if not world:
         raise RuntimeError('Start PIE before inspecting permanent placement bindings')
     origin = unreal.GameplayStatics.get_world_origin_location(world)
     routes = {'AcSource_0x'+key:(int(key,16),mesh_path(asset)) for key,asset in payload['routes'].items()}
-    records = []
+    rendered = []
     for actor in unreal.GameplayStatics.get_all_actors_of_class(world,unreal.Actor):
         if TAG in [str(tag) for tag in actor.tags]:
             raise RuntimeError('Temporary art preview is still active')
@@ -88,43 +89,39 @@ def live():
                 raise RuntimeError('Sandstone lost native snow channels or its appended seed')
             for index in range(component.get_instance_count() if instanced else 1):
                 transform = component.get_instance_transform(index,True) if instanced else component.get_world_transform()
-                absolute = [getattr(transform.translation,axis)+getattr(origin,axis) for axis in ('x','y','z')]
-                actual = values[index*width+2] if instanced else values[7]
-                records.append((identity,absolute,actual))
-    # Streamed copies render at their native placement, so their seed hashes their own
-    # transform. A mirrored rock may render road-lifted or a float sum away from it, but
-    # must carry the seed of the native copy the streamer hides beneath it.
-    native,presented = [],[]
-    for identity,absolute,actual in records:
-        coordinates = tuple(round(value) for value in absolute)
-        message = struct.pack('<I3q',identity,*coordinates)
-        expected = int.from_bytes(hashlib.blake2s(message,digest_size=4).digest(),'little')&0xffff
-        (native if actual==expected else presented).append((identity,absolute,actual,coordinates))
-    for identity,absolute,actual,coordinates in presented:
-        if not any(identity==other and actual==seed and abs(absolute[0]-at[0])<=1 and
-                abs(absolute[1]-at[1])<=1 and -1<=absolute[2]-at[2]<=MAX_PRESENTATION_LIFT_CM
-                for other,at,seed,_ in native):
-            raise RuntimeError(f'Placement seed mismatch {identity:08X} {coordinates}: {actual} '
-                'matches neither its transform nor a native copy beneath it')
-    placements,identities = {},{}
-    for identity,_,actual,coordinates in native:
-        key = str(identity)+':'+','.join(str(value) for value in coordinates)
-        # The streamer hides a static copy while its mirrored object is authoritative.
-        if key in placements:
-            continue
-        placements[key] = actual
-        identities[f'{identity:08X}'] = identities.get(f'{identity:08X}',0)+1
-    if not placements:
+                absolute = tuple(getattr(transform.translation,axis)+getattr(origin,axis) for axis in ('x','y','z'))
+                slot = index*width+2 if instanced else 7
+                # A static's seed is primitive slot 7; a shorter array never had it bound.
+                seed = int(values[slot]) if slot<len(values) else None
+                rendered.append(Rendered(identity,absolute,seed,
+                    f'actor {actor.get_name()} component {component.get_name()} '
+                    f'{"instance "+str(index)+" " if instanced else ""}slot {slot} of {len(values)} {values[:8]}'))
+    if not rendered:
         raise RuntimeError('No resident family placements to verify')
+    root = Path(asset_root) if asset_root else Path(unreal.Paths.project_content_dir())/'AcAssets'
+    outdoor,cells = load_natives(root,{copy.identity for copy in rendered},
+        landblocks_near(copy.absolute for copy in rendered))
+    result = check(rendered,outdoor,cells,MAX_PRESENTATION_LIFT_CM)
+    for line in result.cell_statics:
+        print('SANDSTONE_CELL_STATIC_UNSEEDED',line)
+    for line in result.server_only:
+        print('SANDSTONE_SERVER_ONLY_UNVERIFIED',line)
+    if result.errors:
+        raise RuntimeError(f'{len(result.errors)} sandstone seed failure(s):\n'+'\n'.join(result.errors))
+    placements = result.placements
+    identities = {}
+    for key in placements:
+        name = f'{int(key.split(":")[0]):08X}'
+        identities[name] = identities.get(name,0)+1
     old_path = Path(unreal.Paths.project_saved_dir())/'ArtPreview/desert-sandstone-seeds.json'
     previous = json.loads(old_path.read_bytes()) if old_path.is_file() else {}
     common = placements.keys()&previous.keys()
     if any(placements[key]!=previous[key] for key in common):
         raise RuntimeError('Permanent promotion rerolled an accepted placement')
     print('SANDSTONE_LIVE_PASS',json.dumps(dict(placements=len(placements),identities=identities,
-        distinct_seeds=len(set(placements.values())),presented_copies=len(presented),
-        accepted_seeds_preserved=len(common))))
+        distinct_seeds=len(set(placements.values())),presented_copies=result.presented,
+        cell_statics=len(result.cell_statics),server_only_unverified=len(result.server_only),accepted_seeds_preserved=len(common))))
 
 
 if __name__=='__main__':
-    live() if len(sys.argv)>1 and sys.argv[1]=='live' else saved()
+    live(sys.argv[2] if len(sys.argv)>2 else None) if len(sys.argv)>1 and sys.argv[1]=='live' else saved()

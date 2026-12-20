@@ -3,6 +3,7 @@
 // sparse inner sparks, and velocity-gated falling stone dust (AcCreatureBindings.h).
 
 #include "AcCreaturePilotComponent.h"
+#include "AcCreaturePilotMaterial.h"
 #include "AcBridgeLog.h"
 #include "AcHoltburgDetailMesh.h"
 #include "AcPresentationFrameDomain.h"
@@ -263,6 +264,28 @@ void UAcCreaturePilotComponent::UpdateBindings(float DeltaTime)
 			}
 		}
 	}
+	const auto Frame = Presentation.IsValid() ? Presentation->GetPresentationFrame() : nullptr;
+	const bool bDying = Frame.IsValid() && Frame->DyingCreatures.Contains(TargetObjectId);
+	const bool bAlive = (TargetClassId != CorpseWeenieClassId) && !bDying;
+	if (!bAlive && !bFailed && IsVisible())
+	{
+		// Extinguish baked socket glow and eyes on this dying instance alone (never mutate a shared payload MID).
+		// Defer cloning while creature review owns slot 0 (contrast overlays); clone from GetMaterial(0) once live
+		// so any per-pilot overrides on slot 0 are preserved while unwrapping the shared MID.
+		if (!TintMaterial && !bReviewRecording)
+		{
+			if (UMaterialInstanceDynamic* Cloned = AcCloneCreaturePilotMaterialInstance(GetMaterial(0), this))
+			{
+				TintMaterial = Cloned;
+				SetMaterial(0, TintMaterial);
+			}
+		}
+		if (TintMaterial)
+		{
+			TintMaterial->SetScalarParameterValue(TEXT("EmissiveStrength"), 0.0f);
+		}
+	}
+
 	const bool bDraw = bWithinDistance && !bFailed && IsVisible() && !LastPose.IsEmpty() &&
 		CVarCreatureBindings.GetValueOnGameThread() != 0;
 	if (!bDraw)
@@ -276,25 +299,6 @@ void UAcCreaturePilotComponent::UpdateBindings(float DeltaTime)
 	}
 
 	const double Scale = FMath::Max(GetComponentScale().X,0.05);
-	const auto Frame = Presentation.IsValid() ? Presentation->GetPresentationFrame() : nullptr;
-	const bool bDying = Frame.IsValid() && Frame->DyingCreatures.Contains(TargetObjectId);
-	const bool bAlive = (TargetClassId != CorpseWeenieClassId) && !bDying;
-	if (!bAlive)
-	{
-		// Extinguish baked socket glow and eyes on this dying instance alone (never mutate a shared payload MID).
-		if (!TintMaterial)
-		{
-			if (UMaterialInterface* CurrentMat = GetMaterial(0))
-			{
-				TintMaterial = UMaterialInstanceDynamic::Create(CurrentMat,this);
-				SetMaterial(0,TintMaterial);
-			}
-		}
-		if (TintMaterial)
-		{
-			TintMaterial->SetScalarParameterValue(TEXT("EmissiveStrength"),0.0f);
-		}
-	}
 
 	TArray<FAcCreatureBindingsSim::FLinkPose, TInlineAllocator<FAcCreaturePilotFx::MaxBindingLinks>> LinkPoses;
 	for (const FAcCreaturePilotBindingLink& Link : BindingLinks)

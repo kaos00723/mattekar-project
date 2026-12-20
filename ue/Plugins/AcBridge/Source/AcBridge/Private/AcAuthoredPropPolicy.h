@@ -31,7 +31,7 @@ enum class ERole
 	// Household goods and dungeon growths and remains with no placed prop before batch-04.
 	Bench, Amphora, Couch, Apple, OrangeMushroom, BlueMushroom, Skeleton,
 	// Tombs, seats and cave fungi with no placed prop before batch-05.
-	Sarcophagus, CoffinLid, StoneBench, Throne, OrnateChair, Bedroll, PurpleMushrooms, ParasolMushroom, GiantParasolMushroom, ShortParasolMushroom,
+	Sarcophagus, CoffinLid, StoneBench, Throne, OrnateChair, Bedroll, PurpleMushrooms, GiantParasolMushroom,
 	// Town market goods and fixtures with no placed prop before batch-06.
 	Scroll, RolledScroll, Sack, CrimsonSack, BlackSack, TiedSack, Bucket, OilLamp, PotionBottle, PurpleBook, GoldRing, JewelRing, PlainRing, Necklace, RoastFowl, CakeSlice, Ham, Fish,
 	// The wall fountain (a carved face on the wall pouring into a stone basin), drawn retail before batch-07.
@@ -179,6 +179,14 @@ inline bool IsThinLightHousing(ERole Role)
 inline bool IsGlowingMushroom(uint32_t Id)
 {
 	return Id == 0x02001140 || Id == 0x0200113F || Id == 0x02001142 || Id == 0x02001141;
+}
+
+// A fungus is a living cap, not a roof: the roof-snow slab captured from its dome floats over it as a puck or
+// shelf the cap pokes through (#8937). It keeps the material snow cap every outdoor static wears.
+inline bool IsFungus(ERole Role)
+{
+	return Role == ERole::OrangeMushroom || Role == ERole::BlueMushroom || Role == ERole::PurpleMushrooms ||
+		Role == ERole::GiantParasolMushroom;
 }
 
 // The authored lantern glass/flame "LampGlow" (custom primitive data 0) follows its retained
@@ -398,9 +406,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02001139, ERole::PurpleMushrooms}, {0x0200113C, ERole::PurpleMushrooms}, {0x0200113A, ERole::PurpleMushrooms}, {0x0200113B, ERole::PurpleMushrooms}, {0x0200113D, ERole::PurpleMushrooms},
 	// The same cluster without the setup light (#4283).
 	{0x0200114A, ERole::PurpleMushrooms}, {0x02001137, ERole::PurpleMushrooms},
-	{0x020010C9, ERole::ParasolMushroom},
 	{0x02001135, ERole::GiantParasolMushroom},
-	{0x020010CF, ERole::ShortParasolMushroom},
 	{0x0200018A, ERole::Scroll}, {0x02000B55, ERole::Scroll},
 	{0x02000158, ERole::RolledScroll}, {0x010006D1, ERole::RolledScroll},
 	{0x02000181, ERole::Sack}, {0x0100029A, ERole::Sack},
@@ -531,8 +537,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02000355, ERole::TallBrazier}, {0x02000356, ERole::TallBrazier}, {0x02000357, ERole::TallBrazier}, {0x02000358, ERole::TallBrazier},
 	{0x020015CE, ERole::DarkCrystalSpire},
 	{0x02000BC9, ERole::FarmedSnowPine}, {0x02000BCA, ERole::FlowerWreath}, {0x02000BD0, ERole::FlowerWreath},
-	// A bushier snow pine (#4882): as tall as 0x02000BC9's and up to 1.5x wider in places; drawn as the farmed pine, a
-	// little narrow, which the stand's deliberate variation already allows.
+	// The taller twin of 0x02000BC9 uses the same farmed pine with a vertical fit in PartMount.
 	{0x02000BD1, ERole::FarmedSnowPine},
 	// The monolith is also the Stone Sign, the Portal Linkspot and a few town signs (server objects).
 	{0x0200031D, ERole::StoneSign}, {0x01000D90, ERole::StoneSign}, {0x020007D6, ERole::StoneSign},

@@ -56,6 +56,14 @@ bool FAcAuthoredPropPolicyTest::RunTest(const FString& Parameters)
 		Role(0x02001208) == ERole::Chandelier && AcFixtureLight::FindLamp(0x02001208, true) == AcFixtureLight::FindLamp(0x02000081, true) &&
 		AcFixtureLight::FindLamp(0x02001208, true) != nullptr);
 	TestTrue(TEXT("Chandelier identity is exact"), Role(0x02000081) == ERole::Chandelier && Role(0x02000082) == ERole::None);
+	// Every Setup alias of an outdoor mushroom resolves to a fungus, which wears no roof-snow slab (#8937); a
+	// lamp and a model with no role (any building shell) are not fungi.
+	for (const uint32 Mushroom : {0x02001411u, 0x02000175u, 0x02001138u, 0x0200114Bu, 0x02001139u, 0x02001135u})
+	{
+		TestTrue(FString::Printf(TEXT("0x%08X is a fungus"), Mushroom), IsFungus(Role(Mushroom)));
+	}
+	TestFalse(TEXT("a chandelier is not a fungus"), IsFungus(Role(0x02000081)));
+	TestFalse(TEXT("an unknown model is not a fungus"), IsFungus(Role(0x0100067C)));
 	TestTrue(TEXT("The hall post (its GfxObj and the setup round the same slab) and its upper piece route by identity; the castle platform that lays the post on its side does not"),
 		Role(0x010000DE) == ERole::HallPost && Role(0x02000382) == ERole::HallBrace && Role(0x010000DF) == ERole::HallBrace &&
 		Role(0x02000201) == ERole::HallCorner && Role(0x02000200) == ERole::HallCorner && Role(0x0200088D) == ERole::None && Role(0x02000202) == ERole::HallPost);

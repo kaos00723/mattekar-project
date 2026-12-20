@@ -29,6 +29,7 @@ namespace AcSceneryExactAliases
 		case 0x02000ACA: return 0x02000B2E; // purple Moss bloom
 		case 0x02000ACB: return 0x02000B2D; // pink Moss bloom
 		case 0x02000ACC: return 0x02000B2F; // vermilion Moss bloom
+		case 0x010032CD: return 0x020010CC; // crimson marsh rush
 		default: return 0;
 		}
 	}

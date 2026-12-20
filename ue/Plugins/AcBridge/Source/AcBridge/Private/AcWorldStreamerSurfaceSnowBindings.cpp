@@ -25,6 +25,11 @@ bool UAcWorldStreamer::SetStaticSurfaceSnowHistory(uint32 LandblockWord, uint32 
 	return StaticSnow->SetHistory(LandblockWord, PlacementId, History, Mode);
 }
 
+void UAcWorldStreamer::SetStaticSurfaceSnowRestingFloor(const UMeshComponent& Mesh, float Floor)
+{
+	StaticSnow->SetWinterRestingFloor(Mesh, Floor);
+}
+
 bool UAcWorldStreamer::GetStaticSurfaceSnowPlacementChanges(uint64& InOutRevision,
 	bool& bOutFullSnapshot, TArray<FAcStaticSnowPlacementSample>& OutUpserts,
 	TArray<uint64>& OutRemovedKeys)

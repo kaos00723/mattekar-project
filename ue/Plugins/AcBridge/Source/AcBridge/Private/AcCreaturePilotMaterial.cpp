@@ -328,3 +328,34 @@ UMaterialInstanceDynamic* AcLoadCreaturePilotMaterial(const FString& Directory, 
 	return AcReadCreaturePilotMaterialMaps(Directory, Maps, Error) ? AcCreateCreaturePilotMaterial(Maps, Error, Translucency)
 		: nullptr;
 }
+
+UMaterialInstanceDynamic* AcCloneCreaturePilotMaterialInstance(UMaterialInterface* Source, UObject* Outer)
+{
+	if (!Source)
+	{
+		return nullptr;
+	}
+	// A dynamic instance cannot parent another: walk to the nearest non-dynamic parent and copy overrides.
+	UMaterialInterface* Parent = Source;
+	while (UMaterialInstanceDynamic* Dynamic = Cast<UMaterialInstanceDynamic>(Parent))
+	{
+		if (!Dynamic->Parent)
+		{
+			return nullptr;
+		}
+		Parent = Dynamic->Parent;
+	}
+	UMaterialInstanceDynamic* Clone = UMaterialInstanceDynamic::Create(Parent, Outer);
+	if (!Clone)
+	{
+		return nullptr;
+	}
+	if (Parent != Source)
+	{
+		if (UMaterialInstance* Instance = Cast<UMaterialInstance>(Source))
+		{
+			Clone->CopyParameterOverrides(Instance);
+		}
+	}
+	return Clone;
+}

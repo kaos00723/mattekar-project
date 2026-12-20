@@ -558,6 +558,7 @@ bool UAcAudioDomain::PlayNativeOriginalViewInterfaceSound(EAcInterfaceSoundCue C
 			Voice.SoundId, Voice.ClientGain, VoiceDispositionName(Disposition));
 	}
 	RecordVoice(Voice, Disposition);
+	WarnIfVoiceDropped(Voice, Disposition);
 	if (Disposition == EVoiceDisposition::OriginalViewPlayed)
 	{
 		++InterfaceRendered;
@@ -597,9 +598,59 @@ const TCHAR* UAcAudioDomain::VoiceDispositionName(EVoiceDisposition Disposition)
 	return TEXT("?");
 }
 
+void UAcAudioDomain::WarnIfVoiceDropped(const FAcSoundVoice& Voice, EVoiceDisposition Disposition)
+{
+	const FString Identity = FString::Printf(TEXT("did=0x%08X obj=0x%08X flags=0x%02X"),
+		Voice.SoundId, Voice.ObjectId, Voice.Flags);
+	switch (Disposition)
+	{
+	case EVoiceDisposition::Unresolved:
+		WarnDroppedSound(EAcAudioDropClass::Unresolved, FString::Printf(
+			TEXT("%s -- no playable wave (registry=%d/%d archive_ready=%d ov=%d)"), *Identity,
+			CountResidentRegistryWaves(), GetRegistryEntryCount(), bRuntimeSoundReady ? 1 : 0, Voice.bOriginalView ? 1 : 0));
+		return;
+	case EVoiceDisposition::OriginalViewDeviceDeclined:
+	case EVoiceDisposition::FaithfulDeviceDeclined:
+	case EVoiceDisposition::CenterDeviceDeclined:
+	case EVoiceDisposition::ClientResolvedDeviceDeclined:
+	case EVoiceDisposition::MirroredDeviceDeclined:
+		WarnDroppedSound(EAcAudioDropClass::DeviceDeclined, FString::Printf(
+			TEXT("%s -- the audio device declined the voice (use_sound=%d)"), *Identity,
+			(GEngine && GEngine->UseSound()) ? 1 : 0));
+		return;
+	case EVoiceDisposition::EmitterLost:
+		WarnDroppedSound(EAcAudioDropClass::EmitterLost, Identity + TEXT(" -- no position for the emitting object"));
+		return;
+	case EVoiceDisposition::FaithfulPlayed:
+	case EVoiceDisposition::CenterPlayed:
+	case EVoiceDisposition::ClientResolvedPlayed:
+	case EVoiceDisposition::PublishedPlayed:
+	case EVoiceDisposition::MirroredPlayed:
+		break;
+	default:
+		// Out of world, mode-scoped, boundary, zero-DID and policy culls are by design, and Original View plays
+		// on its own bus with no player volume of its own.
+		return;
+	}
+	const UMattekarPlayerSettings* const Settings = UMattekarPlayerSettings::Get();
+	if (!Settings)
+	{
+		return;
+	}
+	const bool bAmbience = (Voice.Flags & AC_SOUND_AMBIENT) != 0u;
+	const float Master = Settings->GetMattekarEffectsVolume();
+	const float BusVolume = bAmbience ? Settings->GetAmbienceVolume() : Settings->GetWorldVolume();
+	if (Master <= 0.0f || BusVolume <= 0.0f)
+	{
+		WarnDroppedSound(EAcAudioDropClass::Muted, FString::Printf(TEXT("%s -- played at zero volume (master=%.2f %s=%.2f)"),
+			*Identity, Master, bAmbience ? TEXT("ambience") : TEXT("world"), BusVolume));
+	}
+}
+
 void UAcAudioDomain::RenderVoice(const FAcSoundVoice& Voice, const FAcFrameContextV2& Ctx)
 {
 	const EVoiceDisposition Disposition = RenderVoiceInternal(Voice, Ctx);
+	WarnIfVoiceDropped(Voice, Disposition);
 	if (const TSharedPtr<FAcNativePresentationAudit, ESPMode::ThreadSafe> Audit =
 		Ctx.Reader ? Ctx.Reader->GetNativePresentationAudit() : nullptr)
 	{

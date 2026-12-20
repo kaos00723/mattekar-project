@@ -3,6 +3,42 @@
 #include "AcSeasonDomain.h"
 #include "AcWorldStreamer.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/Actor.h"
+
+void AcSeasonVegetation::FitGardenLotus(UStaticMeshComponent& Mesh, uint32 LandblockWord,
+	uint32 PlacementId, const FVector& LocalMeters)
+{
+	const double Lift = GardenLotusLiftCm(LandblockWord, PlacementId, LocalMeters);
+	if (Lift == 0.0 || !Mesh.GetStaticMesh() || Mesh.GetStaticMesh()->GetFName() != TEXT("SM_PinkLotus"))
+	{
+		return;
+	}
+	// Preserve the placement root. Only the visual child follows the authored water plane.
+	AActor* Actor = Mesh.GetOwner();
+	const FTransform Placement = Mesh.GetComponentTransform();
+	USceneComponent* Anchor = NewObject<USceneComponent>(Actor);
+	Anchor->SetMobility(EComponentMobility::Static);
+	Actor->SetRootComponent(Anchor);
+	Actor->SetActorTransform(Placement);
+	Anchor->RegisterComponent();
+	Mesh.SetupAttachment(Anchor);
+	Mesh.SetRelativeTransform(FTransform(FVector(0.0, 0.0, Lift)));
+}
+
+void AcSeasonVegetation::FitLargeTwinTrunk(UStaticMeshComponent& Mesh, uint32 ModelId)
+{
+	// Only the shared 0251 mesh needs scaling. A native fallback already has the
+	// larger dimensions. Keep the placement root and 0325's own collision cylinders.
+	if (ModelId == LargeTwinTrunk)
+	{
+		if (const UStaticMesh* Asset = Mesh.GetStaticMesh();
+			Asset && Asset->GetFName() == TEXT("temperate-twin-trunk-broadleaf"))
+		{
+			Mesh.SetWorldScale3D(Mesh.GetComponentScale() * 1.5);
+		}
+	}
+}
 
 // #8578: a watered deciduous tree keeps the seasons of its oasis, not of the dry country around it, which the Winter
 // shelter treats as protected. The landblocks that keep their own climate outright (the tropical islands, the
@@ -42,17 +78,20 @@ void AcSeasonVegetation::BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWo
 	uint32 LandblockWord, uint32 ModelId, bool bOasisRoot)
 {
 	// Select the wetland finish even in protected climates. The fork still follows normal crown admission.
-	if (ModelId == OliveWeepingTree)
+	if (ModelId == OliveWeepingTree || ModelId == GoldenSwampTree)
 	{
 		Mesh.SetCustomPrimitiveDataFloat(SpringPaletteIndex, 1.0f);
 	}
-	// Mounds and giant flowers change colour but never feed the canopy leaf-drift emitter.
-	if (IsFloweringMound(ModelId) || IsGiantFlower(ModelId))
+	// Mounds, giant flowers and bank plants change colour but never feed the canopy leaf-drift emitter.
+	if (IsFloweringMound(ModelId) || IsGiantFlower(ModelId) || IsBankPlant(ModelId))
 	{
 		Mesh.SetCustomPrimitiveDataFloat(SpringPaletteIndex, Streamer.IsWinterClimateProtected(LandblockWord) ? 0.0f : 1.0f);
 		return;
 	}
-	const bool bCrown = IsWinterBroadleaf(ModelId);
+	// The round saplings in each fir stand share the autumn palette.
+	// Keep the composite out of bare winter mesh selection.
+	const bool bMixedStand = ModelId == 0x02001C39 || ModelId == 0x02001C3A;
+	const bool bCrown = IsWinterBroadleaf(ModelId) || bMixedStand;
 	if (!bCrown && !IsWaterLily(ModelId))
 	{
 		return;

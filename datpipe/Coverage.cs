@@ -56,7 +56,20 @@ internal static class Coverage
     private const float RoofMinDzM = 0.6f;
     private const float SdfBandTexels = 1.5f;   // SDF slope: +-this many coverage texels spans R in [0,1]
     private const float LayerMergeEpsilonM = 0.15f; // coplanar overlap is one roof, not two levels
+    // A placed model's faces are classified by which way they face; a near-vertical face crosses a
+    // vertical sample line only at a grazing sliver and says nothing about inside or outside.
+    private const float FacingMinNz = 0.02f;
+    // Two faces of one facing at the same sample this close in height are one surface hit twice (the
+    // sample lies on the edge they share), not a way in and a way back out.
+    private const float SharedEdgeEpsilonM = 0.001f;
     private readonly record struct RoofTri(Vector3 A, Vector3 B, Vector3 C);
+    // One face of a placed model, posed into the landblock, with its outward unit normal N; Roof when it
+    // passes the roof test on its own (RoofMinNz and RoofMinDzM at its centroid).
+    private readonly record struct SolidTri(Vector3 A, Vector3 B, Vector3 C, Vector3 N, bool Roof)
+    {
+        public bool Down => N.Z < 0f;
+        public bool CrossesVertical => MathF.Abs(N.Z) >= FacingMinNz;
+    }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -153,6 +166,7 @@ internal static class Coverage
         var terrainZ = EnvCells.BuildHeightSampler(word, heightTable);
         var roofTris = new List<PathD>();
         var roofHeightTris = new List<RoofTri>();
+        var solids = new List<List<SolidTri>>();
 
         // EnvCell roofs (inverse of the cutout floor band): the block's SeenOutside interior cells.
         if (cellKeys is not null)
@@ -173,15 +187,17 @@ internal static class Coverage
         if (Dats.Cell!.Contains(infoId))
         {
             var info = Dats.Cell!.Get<DatLandblockInfo>(infoId);
+            // A building shell has no floor of its own (the terrain is its floor), so its walls would
+            // read as a solid's: its roof faces shelter as they are. Every other placed object is a solid.
             foreach (var b in info.Buildings)
-                AddPlacementRoofTris(roofTris, roofHeightTris, b.ModelId, b.Frame, terrainZ);
+                AddPlacementRoofTris(roofTris, roofHeightTris, null, b.ModelId, b.Frame, terrainZ);
             foreach (var s in info.Objects)
-                AddPlacementRoofTris(roofTris, roofHeightTris, s.Id, s.Frame, terrainZ);
+                AddPlacementRoofTris(roofTris, roofHeightTris, solids, s.Id, s.Frame, terrainZ);
         }
 
         if (roofTris.Count == 0 || !TerrainClip.HasFootprint(roofTris)) return null;
 
-        var (rgba, uniform, ur, ug, ub, ua, roofBaseM, roofRangeM) = BakeBlock(roofHeightTris);
+        var (rgba, uniform, ur, ug, ub, ua, roofBaseM, roofRangeM) = BakeBlock(roofHeightTris, solids, terrainZ);
         // A footprint that rasterised to NO covered texels (a degenerate sub-texel roof) bakes to a
         // uniform fully-open plane. Emitting it would bind a coverageRes^2 texture identical to no
         // entry -- so skip it: a missing entry already reads as open (R below the material's edge).
@@ -212,11 +228,14 @@ internal static class Coverage
         }
     }
 
-    /// <summary>Add the roof triangles of a placed Setup (0x02) or GfxObj (0x01) at a landblock-local Frame.
-    /// The Setup parts are posed by Exporter.CanonicalFrames (Resting ?? Default), the same at-rest pose the
-    /// mesh exporter bakes, then the whole model is posed by the building placement Frame -- all in AC Z-up
-    /// landblock-local metres (no glTF Y-up swap).</summary>
+    /// <summary>Add a placed Setup (0x02) or GfxObj (0x01) at a landblock-local Frame. With solids, every
+    /// face joins one solid with its outward normal and whether it passes the roof test, so the raster can
+    /// tell a model's own top from a roof over open air (RasterRoofLayers); without, its roof faces go to
+    /// heightTris as plain roofs. Either way its roof faces' footprint goes to roofTris. The Setup parts are posed by Exporter.CanonicalFrames (Resting ??
+    /// Default), the same at-rest pose the mesh exporter bakes, then the whole model is posed by the
+    /// placement Frame -- all in AC Z-up landblock-local metres (no glTF Y-up swap).</summary>
     private static void AddPlacementRoofTris(List<PathD> roofTris, List<RoofTri> heightTris,
+                                             List<List<SolidTri>>? solids,
                                              uint modelId, DatFrame frame,
                                              Func<float, float, float> terrainZ)
     {
@@ -225,9 +244,13 @@ internal static class Coverage
         if (Markers.IsMarker(modelId)) return;                // client-hidden markers (see Markers.cs)
         var bq = frame.Orientation;
         var bp = frame.Origin;
+        var solid = new List<SolidTri>();
+        bool anyRoof = false;
         void EmitGfx(DatGfxObj g, (Quaternion rot, Vector3 scale, Vector3 trans)? part)
         {
             var verts = g.VertexArray.Vertices;
+            // A mirroring part scale reverses the winding, and with it which way each face looks.
+            bool mirrored = part is { } m && m.scale.X * m.scale.Y * m.scale.Z < 0f;
             foreach (var poly in g.Polygons.Values)
             {
                 var ids = poly.VertexIds;
@@ -245,12 +268,14 @@ internal static class Coverage
                     var n = Vector3.Cross(b - a, cc - a);
                     if (n.Length() < 1e-6f) continue;
                     n = Vector3.Normalize(n);
-                    if (MathF.Abs(n.Z) < RoofMinNz) continue;
                     float cx = (a.X + b.X + cc.X) / 3f, cy = (a.Y + b.Y + cc.Y) / 3f, cz = (a.Z + b.Z + cc.Z) / 3f;
-                    float dz = cz - terrainZ(cx, cy);
-                    if (dz <= RoofMinDzM) continue;
+                    bool roof = MathF.Abs(n.Z) >= RoofMinNz && cz - terrainZ(cx, cy) > RoofMinDzM;
+                    // The fan's right-handed normal points out of the model (a rock's top reads up).
+                    if (solids is not null) solid.Add(new SolidTri(a, b, cc, mirrored ? -n : n, roof));
+                    if (!roof) continue;
+                    anyRoof = true;
+                    if (solids is null) heightTris.Add(new RoofTri(a, b, cc));
                     roofTris.Add(new PathD { new(a.X, a.Y), new(b.X, b.Y), new(cc.X, cc.Y) });
-                    heightTris.Add(new RoofTri(a, b, cc));
                 }
             }
         }
@@ -285,6 +310,7 @@ internal static class Coverage
         {
             Console.Error.WriteLine($"  coverage: skip model 0x{modelId:X8}: {ex.Message}");
         }
+        if (anyRoof && solids is not null) solids.Add(solid);
     }
 
     /// <summary>Rasterise roof triangles into the two lowest distinct height layers at every sample,
@@ -292,12 +318,13 @@ internal static class Coverage
     /// Returns the interleaved bytes, uniform texel, and the shared height remap.</summary>
     private static (byte[] rgba, bool uniform, byte ur, byte ug, byte ub, byte ua,
                     float roofBaseM, float roofRangeM)
-        BakeBlock(List<RoofTri> heightTris)
+        BakeBlock(List<RoofTri> heightTris, List<List<SolidTri>>? solids = null,
+                  Func<float, float, float>? terrainZ = null)
     {
         const int fine = Fine;
         var scratch = t_scratch ??= new BakeScratch();
         var (fineLower, fineUpper) = (scratch.Lower, scratch.Upper);
-        RasterRoofLayers(heightTris, fine, fineLower, fineUpper);
+        RasterRoofLayers(heightTris, solids ?? new(), terrainZ ?? ((_, _) => 0f), fine, fineLower, fineUpper);
         var lowerSdf = SignedDistanceTexels(fineLower, fine, scratch);
         var upperSdf = SignedDistanceTexels(fineUpper, fine, scratch);
 
@@ -411,7 +438,60 @@ internal static class Coverage
         var eave = Texel(96 + 7, 96);
         if (!Inside(eave, 0) || MathF.Abs(Height(eave, 1) - 25) > quantum || Inside(eave, 2))
             return Fail("eave texel should carry the roof alone");
-        Console.WriteLine("coverage-self-test: ok (stacked tower keeps its roof over the deck)");
+        // A placed solid (issue #8943): its top only shelters what is under its raised underside.
+        static List<SolidTri> Box(float half, float bottom, float top, bool floor = true, bool walls = true)
+        {
+            var middle = new Vector3(96, 96, (bottom + top) / 2f);
+            var faces = new List<SolidTri>();
+            void Quad(params Vector3[] q)
+            {
+                foreach (var (a, b, c) in new[] { (q[0], q[1], q[2]), (q[0], q[2], q[3]) })
+                {
+                    var n = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+                    var centroid = (a + b + c) / 3f;
+                    if (Vector3.Dot(n, centroid - middle) < 0f) n = -n;   // outward
+                    bool roof = MathF.Abs(n.Z) >= RoofMinNz && centroid.Z > RoofMinDzM;
+                    faces.Add(new SolidTri(a, b, c, n, roof));
+                }
+            }
+            Vector3 P(float x, float y, float z) => new(96 + x, 96 + y, z);
+            float h = half;
+            Quad(P(-h, -h, top), P(h, -h, top), P(h, h, top), P(-h, h, top));
+            if (floor) Quad(P(-h, -h, bottom), P(h, -h, bottom), P(h, h, bottom), P(-h, h, bottom));
+            if (walls)
+            {
+                Quad(P(-h, -h, bottom), P(h, -h, bottom), P(h, -h, top), P(-h, -h, top));
+                Quad(P(h, -h, bottom), P(h, h, bottom), P(h, h, top), P(h, -h, top));
+                Quad(P(h, h, bottom), P(-h, h, bottom), P(-h, h, top), P(h, h, top));
+                Quad(P(-h, h, bottom), P(-h, -h, bottom), P(-h, -h, top), P(-h, h, top));
+            }
+            return faces;
+        }
+        var noOpen = new List<RoofTri>();
+        static float Ground(float x, float y) => 0f;
+        var grounded = BakeBlock(noOpen, new() { Box(6, -0.5f, 5f) }, Ground);
+        if (grounded.rgba[center * 4] >= 128)
+            return Fail("a closed box resting on the ground sheltered its own top");
+        var shell = BakeBlock(noOpen, new() { Box(6, -0.5f, 5f, floor: false) }, Ground);
+        if (shell.rgba[center * 4] >= 128)
+            return Fail("a bottomless shell resting on the ground sheltered its own top");
+        var raised = BakeBlock(noOpen, new() { Box(6, 3f, 3.5f) }, Ground);
+        foreach (var solid in new[] { Box(6, 3f, 3.5f), Box(6, -0.5f, 5f, floor: false), Box(6, 3f, 4f, floor: false, walls: false) })
+        {
+            var forward = BakeBlock(noOpen, new() { solid }, Ground).rgba;
+            var backward = BakeBlock(noOpen, new() { Enumerable.Reverse(solid).ToList() }, Ground).rgba;
+            if (!forward.SequenceEqual(backward))
+                return Fail("a solid bakes differently by face order");
+        }
+        float RaisedHeight(int texel) => raised.roofBaseM + raised.rgba[texel * 4 + 1] / 255f * raised.roofRangeM;
+        if (raised.rgba[center * 4] < 128 || MathF.Abs(RaisedHeight(center) - 3f) > raised.roofRangeM / 255f + 1e-4f)
+            return Fail($"a raised slab should shelter below its 3 m underside, got {RaisedHeight(center)}");
+        var sheet = Box(6, 3f, 4f, floor: false, walls: false);
+        var oneSided = BakeBlock(noOpen, new() { sheet }, Ground);
+        float SheetHeight(int texel) => oneSided.roofBaseM + oneSided.rgba[texel * 4 + 1] / 255f * oneSided.roofRangeM;
+        if (oneSided.rgba[center * 4] < 128 || MathF.Abs(SheetHeight(center) - 4f) > oneSided.roofRangeM / 255f + 1e-4f)
+            return Fail("a one-sided roof sheet lost its shelter");
+        Console.WriteLine("coverage-self-test: ok (stacked tower keeps its roof over the deck; solids shelter below their underside)");
         return 0;
     }
 
@@ -437,46 +517,183 @@ internal static class Coverage
     /// distinct absolute AC Z values at every sample. The shader treats a point as sheltered when any
     /// stored layer lies above it, so the topmost layer must survive: keeping the two LOWEST let a
     /// tower's interior ceiling and watch-deck floor fill both slots and drop the roof over the deck
-    /// (issue #2443). Intermediate layers add no shelter that the topmost one does not already give.</summary>
-    private static void RasterRoofLayers(List<RoofTri> tris, int res, float[] lower, float[] upper)
+    /// (issue #2443). Intermediate layers add no shelter that the topmost one does not already give.
+    ///
+    /// A placed model is walked as a solid (issue #8943): up each sample line its faces alternate
+    /// between a way in (a down-facing face) and a way out. Only the surface that first meets the
+    /// sky from below shelters anything: the underside of a lump that hangs above the ground, or a
+    /// one-sided sheet. The top of a rock or a log resting on the ground covers nothing but the
+    /// model itself, and recording it there left a remastered replacement that sits a little lower
+    /// than the retail top bare of snow and dry in the rain.</summary>
+    private static void RasterRoofLayers(List<RoofTri> tris, List<List<SolidTri>> solids,
+                                         Func<float, float, float> terrainZ,
+                                         int res, float[] lower, float[] upper)
     {
         Array.Fill(lower, float.NaN);
         Array.Fill(upper, float.NaN);
         float scale = res / BlockMeters;
-        foreach (var tri in tris)
+        void Contribute(int idx, float z)
         {
-            float minX = MathF.Min(tri.A.X, MathF.Min(tri.B.X, tri.C.X));
-            float maxX = MathF.Max(tri.A.X, MathF.Max(tri.B.X, tri.C.X));
-            float minY = MathF.Min(tri.A.Y, MathF.Min(tri.B.Y, tri.C.Y));
-            float maxY = MathF.Max(tri.A.Y, MathF.Max(tri.B.Y, tri.C.Y));
-            int x0 = Math.Clamp((int)MathF.Floor(minX * scale), 0, res - 1);
-            int x1 = Math.Clamp((int)MathF.Ceiling(maxX * scale), 0, res - 1);
-            int y0 = Math.Clamp((int)MathF.Floor(minY * scale), 0, res - 1);
-            int y1 = Math.Clamp((int)MathF.Ceiling(maxY * scale), 0, res - 1);
-            float den = (tri.B.Y - tri.C.Y) * (tri.A.X - tri.C.X) +
-                        (tri.C.X - tri.B.X) * (tri.A.Y - tri.C.Y);
-            if (MathF.Abs(den) < 1e-8f) continue;
-            for (int y = y0; y <= y1; y++)
-                for (int x = x0; x <= x1; x++)
+            // Plain extrema keep the result independent of triangle order.
+            if (!float.IsFinite(lower[idx]) || z < lower[idx]) { lower[idx] = z; }
+            if (!float.IsFinite(upper[idx]) || z > upper[idx]) { upper[idx] = z; }
+        }
+        foreach (var tri in tris)
+            RasterTri(tri.A, tri.B, tri.C, res, scale, (idx, z) => Contribute(idx, z));
+
+        var crossings = new List<(int Idx, float Z, bool Down, bool Roof)>();
+        var merged = new List<(int Idx, float Z, bool Down, bool Roof)>();
+        foreach (var solid in solids)
+        {
+            crossings.Clear();
+            foreach (var tri in solid)
+                if (tri.CrossesVertical)
+                    RasterTri(tri.A, tri.B, tri.C, res, scale, (idx, z) => crossings.Add((idx, z, tri.Down, tri.Roof)));
+            // Bottom up per sample; at one height a way in sorts before a way out, so a face the
+            // sample grazes on a seam does not close the solid before it opens.
+            crossings.Sort((p, q) => p.Idx != q.Idx ? p.Idx.CompareTo(q.Idx)
+                                   : p.Z != q.Z ? p.Z.CompareTo(q.Z)
+                                   : q.Down.CompareTo(p.Down));
+            int start = 0;
+            while (start < crossings.Count)
+            {
+                int idx = crossings[start].Idx;
+                int end = start;
+                while (end < crossings.Count && crossings[end].Idx == idx) end++;
+                float px = (idx % res + 0.5f) / scale, py = (idx / res + 0.5f) / scale;
+                float ground = terrainZ(px, py);
+                // One surface met twice on a shared edge is one hit at its lowest height, a roof when
+                // either face is, so the result does not depend on which face came first.
+                merged.Clear();
+                for (int i = start; i < end; i++)
                 {
-                    float px = (x + 0.5f) / scale, py = (y + 0.5f) / scale;
-                    float wa = ((tri.B.Y - tri.C.Y) * (px - tri.C.X) +
-                                (tri.C.X - tri.B.X) * (py - tri.C.Y)) / den;
-                    float wb = ((tri.C.Y - tri.A.Y) * (px - tri.C.X) +
-                                (tri.A.X - tri.C.X) * (py - tri.C.Y)) / den;
-                    float wc = 1f - wa - wb;
-                    if (wa < -1e-5f || wb < -1e-5f || wc < -1e-5f) continue;
-                    float z = wa * tri.A.Z + wb * tri.B.Z + wc * tri.C.Z;
-                    int idx = y * res + x;
-                    // Plain extrema keep the result independent of triangle order.
-                    if (!float.IsFinite(lower[idx]) || z < lower[idx]) { lower[idx] = z; }
-                    if (!float.IsFinite(upper[idx]) || z > upper[idx]) { upper[idx] = z; }
+                    var c = crossings[i];
+                    if (merged.Count > 0 && merged[^1] is var last && last.Down == c.Down &&
+                        c.Z - last.Z <= SharedEdgeEpsilonM)
+                    {
+                        merged[^1] = last with { Roof = last.Roof || c.Roof };
+                        continue;
+                    }
+                    merged.Add(c);
                 }
+                int depth = 0;
+                float entryZ = 0f;
+                bool entryRoof = false;
+                foreach (var c in merged)
+                {
+                    if (c.Down)
+                    {
+                        if (depth++ == 0) { entryZ = c.Z; entryRoof = c.Roof; }
+                    }
+                    else if (depth == 0)
+                    {
+                        // An up-facing face met from below with no way in under it: the top of a
+                        // bottomless shell (most rocks and logs) when the ground under it lies inside
+                        // the model's walls, else a one-sided sheet such as an eave.
+                        float probeZ = MathF.Min(ground + ShellProbeRiseM, c.Z - ShellProbeRiseM);
+                        if (c.Roof && !IsInsideShell(solid, new Vector3(px, py, probeZ)))
+                            Contribute(idx, c.Z);
+                    }
+                    else if (--depth == 0 && (entryRoof || (c.Roof && entryZ - ground > RoofMinDzM)))
+                    {
+                        Contribute(idx, entryZ);                   // the underside of a raised lump
+                    }
+                }
+                if (depth > 0 && entryRoof) Contribute(idx, entryZ);  // an unclosed shell keeps its underside
+                start = end;
+            }
         }
         // Coplanar overlap is one roof, not two levels.
         for (int i = 0; i < upper.Length; i++)
             if (float.IsFinite(upper[i]) && upper[i] - lower[i] <= LayerMergeEpsilonM)
                 upper[i] = float.NaN;
+    }
+
+    /// <summary>Visit every sample (centre of a 1/scale m pixel) inside a triangle's XY projection with
+    /// the triangle's height there.</summary>
+    private static void RasterTri(Vector3 a, Vector3 b, Vector3 c, int res, float scale, Action<int, float> visit)
+    {
+        float minX = MathF.Min(a.X, MathF.Min(b.X, c.X));
+        float maxX = MathF.Max(a.X, MathF.Max(b.X, c.X));
+        float minY = MathF.Min(a.Y, MathF.Min(b.Y, c.Y));
+        float maxY = MathF.Max(a.Y, MathF.Max(b.Y, c.Y));
+        int x0 = Math.Clamp((int)MathF.Floor(minX * scale), 0, res - 1);
+        int x1 = Math.Clamp((int)MathF.Ceiling(maxX * scale), 0, res - 1);
+        int y0 = Math.Clamp((int)MathF.Floor(minY * scale), 0, res - 1);
+        int y1 = Math.Clamp((int)MathF.Ceiling(maxY * scale), 0, res - 1);
+        float den = (b.Y - c.Y) * (a.X - c.X) + (c.X - b.X) * (a.Y - c.Y);
+        if (MathF.Abs(den) < 1e-8f) return;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                float px = (x + 0.5f) / scale, py = (y + 0.5f) / scale;
+                float wa = ((b.Y - c.Y) * (px - c.X) + (c.X - b.X) * (py - c.Y)) / den;
+                float wb = ((c.Y - a.Y) * (px - c.X) + (a.X - c.X) * (py - c.Y)) / den;
+                float wc = 1f - wa - wb;
+                if (wa < -1e-5f || wb < -1e-5f || wc < -1e-5f) continue;
+                visit(y * res + x, wa * a.Z + wb * b.Z + wc * c.Z);
+            }
+    }
+
+    /// <summary>Whether a point lies inside a placed model's shell: along the four horizontal axes, most
+    /// of the first faces hit look away from the point (are met from their back). A bottomless shell has
+    /// no face under its top, but its walls still enclose the space beneath it.</summary>
+    private static bool IsInsideShell(List<SolidTri> solid, Vector3 point)
+    {
+        Span<float> nearest = stackalloc float[4];
+        Span<bool> back = stackalloc bool[4];
+        nearest.Fill(float.PositiveInfinity);
+        foreach (var tri in solid)
+        {
+            // Most faces of a model lie wholly above or below the probe, or off its four axis lines.
+            float minZ = MathF.Min(tri.A.Z, MathF.Min(tri.B.Z, tri.C.Z));
+            float maxZ = MathF.Max(tri.A.Z, MathF.Max(tri.B.Z, tri.C.Z));
+            if (point.Z < minZ || point.Z > maxZ) continue;
+            float minX = MathF.Min(tri.A.X, MathF.Min(tri.B.X, tri.C.X));
+            float maxX = MathF.Max(tri.A.X, MathF.Max(tri.B.X, tri.C.X));
+            float minY = MathF.Min(tri.A.Y, MathF.Min(tri.B.Y, tri.C.Y));
+            float maxY = MathF.Max(tri.A.Y, MathF.Max(tri.B.Y, tri.C.Y));
+            bool onXLine = point.Y >= minY && point.Y <= maxY;
+            bool onYLine = point.X >= minX && point.X <= maxX;
+            if (!onXLine && !onYLine) continue;
+            for (int d = 0; d < ShellProbeDirections.Length; d++)
+            {
+                if (d < 2 ? !onXLine : !onYLine) continue;
+                var dir = ShellProbeDirections[d];
+                float t = RayHit(point, dir, tri);
+                if (t < nearest[d]) { nearest[d] = t; back[d] = Vector3.Dot(tri.N, dir) > 0f; }
+            }
+        }
+        int inside = 0, outside = 0;
+        for (int d = 0; d < nearest.Length; d++)
+        {
+            if (float.IsFinite(nearest[d])) { if (back[d]) inside++; else outside++; }
+        }
+        return inside > outside;
+    }
+
+    private static readonly Vector3[] ShellProbeDirections =
+        { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY };
+    // The inside probe starts this far over the ground (and under the face), clear of both.
+    private const float ShellProbeRiseM = 0.25f;
+
+    /// <summary>Distance along dir (a unit vector) to a triangle, or +infinity (Moller-Trumbore).</summary>
+    private static float RayHit(Vector3 origin, Vector3 dir, SolidTri tri)
+    {
+        var e1 = tri.B - tri.A;
+        var e2 = tri.C - tri.A;
+        var pv = Vector3.Cross(dir, e2);
+        float det = Vector3.Dot(e1, pv);
+        if (MathF.Abs(det) < 1e-9f) return float.PositiveInfinity;
+        float inv = 1f / det;
+        var tv = origin - tri.A;
+        float u = Vector3.Dot(tv, pv) * inv;
+        if (u < 0f || u > 1f) return float.PositiveInfinity;
+        var qv = Vector3.Cross(tv, e1);
+        float v = Vector3.Dot(dir, qv) * inv;
+        if (v < 0f || u + v > 1f) return float.PositiveInfinity;
+        float t = Vector3.Dot(e2, qv) * inv;
+        return t > 1e-4f ? t : float.PositiveInfinity;
     }
 
     private const int Fine = CoverageRes * Super;

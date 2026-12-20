@@ -199,6 +199,54 @@ void AcExcavatedPassageMesh::BlendBendNormals(FProcMeshSection& Section, uint8 M
 	}
 }
 
+// Both sides shade the same section without moving a single rim or tread
+// vertex. Keep the full pitch between grades and bisect it at a landing.
+void AcExcavatedPassageMesh::BlendGradeEnds(FProcMeshSection& Section, TConstArrayView<FGradeEnd> Ends,
+	bool bGrade, int32 FlightIndex)
+{
+	FPassageField Profile;
+	Profile.LowerFit = ELowerFit::Straight;
+	int32 Continuing = 0;
+	for (const FGradeEnd& End : Ends)
+	{
+		if (End.bContinuous) { Continuing |= End.bLower ? 2 : 1; }
+	}
+	for (FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+	{
+		if (Vertex.UV0.X > 20.) { continue; }
+		if (bGrade && Continuing)
+		{
+			// The shader carries the shale chart down the entire flight.
+			Vertex.UV1 = FVector2D(FlightIndex, Continuing);
+		}
+		for (const FGradeEnd& End : Ends)
+		{
+			const FVector Down = End.Rim.GetSafeNormal2D() * (End.bLower == bGrade ? 1. : -1.);
+			const FVector Delta = Vertex.Position - End.Rim;
+			const double Run = FVector::DotProduct(Down, Delta);
+			const double Fade = Ease(106., 0., FMath::Abs(Run));
+			if (Fade <= 0.) { continue; }
+			const FVector Side(Down.Y, -Down.X, 0.);
+			const double Across = FVector::DotProduct(Side, Delta);
+			const double Height = Delta.Z + (bGrade ? .6 * Run : 0.);
+			FVector Point(Across, 0., Height);
+			FVector Normal = FVector::UpVector;
+			Profile.RoundJunction(Point, Normal);
+			const FVector Level = Side * Normal.X + FVector::UpVector * Normal.Z;
+			const FVector Sloped = (Level + Down * (.6 * Normal.Z)).GetSafeNormal();
+			const FVector Target = End.bContinuous ? Sloped : (Level + Sloped).GetSafeNormal();
+			Vertex.Normal = FMath::Lerp(Vertex.Normal, Target, Fade).GetSafeNormal();
+			Vertex.Tangent.TangentX = FVector::VectorPlaneProject(Vertex.Tangent.TangentX, Vertex.Normal).GetSafeNormal();
+			const double Crown = Ease(-14., 15., Height - 211. - 9. * FMath::Sin(Across / 88.));
+			Vertex.Color.A = FMath::RoundToInt(FMath::Lerp(double(Vertex.Color.A), 255. * Crown, Fade));
+			if (Height < 64.)
+			{
+				Vertex.Color.G = FMath::RoundToInt(FMath::Lerp(double(Vertex.Color.G), 255. * Ease(.28, .92, Normal.Z), Fade));
+			}
+		}
+	}
+}
+
 // Broad pockets open into the rock, with a broken lip above each cut.
 // Use one continuous field through both walls and the arch. The floor and
 // outer rings stay pinned and the dressed walkable width never shrinks.

@@ -134,7 +134,7 @@ namespace AcAutumnLeafMesh
 
 	FCrownSeason FCrownSeason::ForTree(FName Asset)
 	{
-		// Mirror AUTUMN_COLOURS in seasonal_vegetation_material.py. The six
+		// Mirror AUTUMN_COLOURS in seasonal_vegetation_material.py. The
 		// wetland meshes all use the same M_SwampYellowLeaves leaf master.
 		static constexpr FCrownSeason Wetland{-0.23f, 0.08f};
 		static const TMap<FName, FCrownSeason> Seasons = {
@@ -154,6 +154,9 @@ namespace AcAutumnLeafMesh
 			{TEXT("temperate-compact-yellow-wetland"), Wetland},
 			{TEXT("temperate-low-green-wetland"), Wetland},
 			{TEXT("forked-water-tree"), Wetland},
+			{TEXT("high-fan-water-tree"), Wetland},
+			{TEXT("split-fan-water-tree"), Wetland},
+			{TEXT("red-bole-fork-tree"), Wetland},
 		};
 		return Seasons.FindRef(Asset);
 	}

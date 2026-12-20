@@ -38,10 +38,14 @@ CONIFER_ALIASES = {
     0x02000F06: 'temperate-perky-green-fir',
 }
 
-# This half-size sibling shares the accepted family visuals while retaining its
-# own two native collision cylinders (020002D7 has a single native cylinder).
 BROADLEAF_ALIASES = {
+    # The extra three crown pieces fit inside 12FD's tiers and share their yellow leaf finish.
+    0x0200009D: 'temperate-swamp-yellow-tree',
+    # The small twin retains two native cylinders (020002D7 has one).
     0x020002DC: 'temperate-small-twin-broadleaf',
+    # Same three visual parts as 0251 at 1.5x. Only the object mesh gets
+    # the scale in AcWorldStreamerPlacements. Both 48 m cylinders belong to 0325.
+    0x02000325: 'temperate-twin-trunk-broadleaf',
     # Same fork and bare crown as 04BE. The placement selects its olive finish.
     0x020012FF: 'temperate-forked-weeping-tree',
 }
@@ -64,6 +68,84 @@ RIBBED_PODS = {
     0x02000A34: 'ribbed-pod-shore',
 }
 
+# These are individual dry Setups. Their leafy siblings and the desert shrub
+# aliases keep their own seasonal bindings and geometry.
+DRY_BROADLEAVES = {
+    0x02000BAC: ('TemperateCorner', 'dry-open-broadleaf-tree'),
+    0x02000BAD: ('TemperateCorner', 'dry-upright-broadleaf-tree'),
+    0x02000BAE: ('DesertShrubs', 'dry-desert-shrub'),
+}
+
+# The two water trees are direct GfxObj placements alongside Setup 0A38.
+TALL_FORKS = {
+    0x02000A67: 'red-bole-fork-tree',
+    0x010021BC: 'high-fan-water-tree',
+    0x010021BD: 'split-fan-water-tree',
+}
+
+BANK_PLANTS = {
+    0x02000A59: 'bank-turf',
+    0x01000A6F: 'bank-shrub',
+}
+
+PALE_CLIFFS = {
+    0x0100361E: 'cliff-ridge',
+    0x0100361F: 'cliff-hook',
+    0x01003620: 'cliff-hill',
+    0x01003621: 'cliff-effigy',
+    0x01003622: 'cliff-shelf',
+}
+
+NATURAL_DEADWOOD = {
+    0x010036D8: 'deadwood-silver',
+    0x010036D9: 'deadwood-russet',
+    0x01004DA4: 'deadwood-arch',
+    0x01004DA6: 'deadwood-cleft',
+    0x01004DA7: 'deadwood-lean',
+    0x01004D9E: 'deadwood-bridge',
+    0x01004D9F: 'deadwood-barrel',
+    0x01004DA0: 'deadwood-flare',
+    0x01004DA1: 'deadwood-small-flare',
+    0x01004DA2: 'deadwood-open-trough',
+    0x01004DA3: 'deadwood-small-barrel',
+    0x01004DA8: 'deadwood-splinter',
+    0x01004DA9: 'deadwood-low-root',
+    0x01004DAA: 'deadwood-high-root',
+    0x01004DAB: 'deadwood-swept-root',
+    0x01004DAC: 'deadwood-buttress-root',
+    0x01004DAD: 'deadwood-crooked-root',
+    0x01004DAE: 'deadwood-return-root',
+}
+
+# Each Setup uses one of three parts at a uniform DefaultScale. Static
+# scenery applies placement scale only, so bake each size into its mesh.
+MOSS_BLOCKS = {
+    0x02000D93: ('moss-wedge', .532),
+    0x02000D94: ('moss-block', 1.),
+    0x02000D95: ('moss-spire', .54),
+    0x02000D96: ('moss-block', .542),
+    0x02000D97: ('moss-spire', .35),
+    0x02000D98: ('moss-spire', 1.),
+    0x02000D99: ('moss-wedge', .704),
+    0x02000D9A: ('moss-block', .766),
+    0x02000D9B: ('moss-spire', .728),
+    0x02000D9C: ('moss-wedge', 1.),
+    0x02000D9D: ('moss-wedge', .852),
+    0x02000D9E: ('moss-block', .30),
+    0x02000D9F: ('moss-block', .124),
+    0x02000DA0: ('moss-block', .0580003),
+    0x02000DA1: ('moss-wedge', .164),
+    0x02000DA2: ('moss-wedge', .0920003),
+    0x02000DA3: ('moss-spire', .192),
+    0x02000DA4: ('moss-spire', .0760001),
+}
+
+
+def moss_mesh_name(setup):
+    asset, scale = MOSS_BLOCKS[setup]
+    return asset if scale == 1. else f'{asset}-{setup:08x}'
+
+
 GIANT_FLOWERS = {
     0x02000583: 'giant-blades',
     0x020004C1: 'giant-violet',
@@ -75,7 +157,21 @@ FLOWERING_MOUNDS = {
     0x02001294: 'temperate-gold-mound',
 }
 
+DARKMOSS_SCENERY = {
+    0x02001C39: 'darkmoss-fir-row',
+    0x02001C3A: 'darkmoss-fir-bend',
+    0x02001C37: 'fern-hummock',
+    0x01003888: 'high-cattail-clumps',
+    0x01003889: 'low-cattail-fringe',
+    0x01004DDB: 'darkmoss-crescent',
+    0x01004DDC: 'darkmoss-cushion',
+    0x01004DDD: 'darkmoss-lobe',
+    0x01004DA5: 'root-island',
+    0x01004E10: 'flared-shrub',
+}
+
 CORNER_FOLIAGE = {
+    **DARKMOSS_SCENERY,
     **JUNGLE_FANS,
     **FLOWERING_MOUNDS,
     0x020003EA: 'temperate-bent-evergreen-tree',
@@ -203,7 +299,9 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
         validate_shrub_stone_surface(source)
     if (asset == 'academy-low-open-fern' or asset in JUNGLE_FANS.values()
             or asset in FLOWERING_MOUNDS.values() or asset in GIANT_FLOWERS.values()
-            or asset in RIBBED_PODS.values()):
+            or asset in RIBBED_PODS.values() or asset in BANK_PLANTS.values()
+            or asset in NATURAL_DEADWOOD.values() or asset in PALE_CLIFFS.values()
+            or setup_did in MOSS_BLOCKS):
         surface = provenance['surface']
         if (_content_sha256(source / surface['shader']) != surface['shader_sha256']
                 or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
@@ -215,7 +313,7 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
                                 catalog.AssetIdentity.project_slug(slug))
     bundle_key = project(bundle_slug or asset)
     record = catalog.RecordSpec(
-        payload_key=project(asset + '-payload'),
+        payload_key=project((moss_mesh_name(setup_did) if setup_did in MOSS_BLOCKS else asset) + '-payload'),
         target_key=catalog.AssetKey(catalog.Namespace.AC_PORTAL,
                                    catalog.AssetKind.GFX_OBJ if setup_did >> 24 == 1 else catalog.AssetKind.SETUP,
                                    catalog.AssetIdentity.did32(setup_did)),
@@ -259,6 +357,37 @@ def build_specs():
                          'mattekar-hooked-volcanic-v1', 1)
     records += hooked[0]
     bundles += hooked[1]
+    # The two floe models share profiles but have distinct placement origins.
+    for asset, did in (('ice-cleft', 0x020007E1), ('ice-sail', 0x020007E2),
+                       ('ice-ledge', 0x020007E3), ('ice-antler', 0x020007E4),
+                       ('ice-antler-floe', 0x01001B2A), ('ice-sail-floe', 0x01001BB2)):
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/IceTrees/{asset}/StaticMeshes/{asset}.{asset}'
+        ice = _tree_specs(SOURCE.with_name('IceTrees'), asset, mesh, did,
+                          'mattekar-ice-trees-v1', 1)
+        records += ice[0]
+        bundles += ice[1]
+    for asset, did in (('snow-crag-pair', 0x010036AD), ('snow-crag', 0x010036AE),
+                       ('floe-crag-pair', 0x01003A6B), ('floe-bluff-pair', 0x01003A6C),
+                       ('floe-crag', 0x01003A6D)):
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/SnowRocks/{asset}/StaticMeshes/{asset}.{asset}'
+        stone = _tree_specs(SOURCE.with_name('SnowRocks'), asset, mesh, did,
+                            'mattekar-snow-rocks-v1', 1)
+        records += stone[0]
+        bundles += stone[1]
+    # The cleft menhir in this folder remains an authored prop.
+    for asset, did in (('violet-spike', 0x020008E2), ('banded-spike', 0x020008DE),
+                       ('moss-crater', 0x0100424B)):
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/DarkCrags/{asset}/StaticMeshes/{asset}.{asset}'
+        stone = _tree_specs(SOURCE.with_name('DarkCrags'), asset, mesh, did,
+                            'mattekar-dark-crags-v1', 1)
+        records += stone[0]
+        bundles += stone[1]
+    # Only the green fir. The two farmed snow pines remain authored props.
+    fir = _tree_specs(SOURCE.with_name('SnowTrees'), 'darkmoss-fir',
+                      '/Game/Mattekar/Rendition/WorldArt/SnowTrees/darkmoss-fir/StaticMeshes/darkmoss-fir.darkmoss-fir',
+                      0x02000C65, 'mattekar-darkmoss-fir-v1', 1)
+    records += fir[0]
+    bundles += fir[1]
     for asset, setup in (('red-snag', 0x020012FE), ('red-spire', 0x0200129A), ('red-fir', 0x0200129B)):
         mesh = f'/Game/Mattekar/Rendition/WorldArt/RedGiants/{asset}/StaticMeshes/{asset}.{asset}'
         giant = _tree_specs(SOURCE.with_name('RedGiants'), asset, mesh, setup,
@@ -271,6 +400,53 @@ def build_specs():
                           'mattekar-ribbed-pods-v1', 1)
         records += pod[0]
         bundles += pod[1]
+    for setup, (folder, asset) in DRY_BROADLEAVES.items():
+        source = SOURCE.with_name(folder)
+        provenance = json.loads((source / (asset + '.provenance.json')).read_bytes())
+        if (_content_sha256(SOURCE.with_name('TemperateCorner') / 'dry_bark.hlsl') != provenance['surface']['shader_sha256']
+                or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
+            raise ValueError(asset + ' dry bark or mesh payload does not match provenance')
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/{folder}/{asset}/StaticMeshes/{asset}.{asset}'
+        dry = _tree_specs(source, asset, mesh, setup, 'mattekar-dry-broadleaf-v1', 1)
+        records += dry[0]
+        bundles += dry[1]
+    for model, asset in TALL_FORKS.items():
+        source = SOURCE.with_name('TallForks')
+        provenance = json.loads((source / (asset + '.provenance.json')).read_bytes())
+        bark = 'red_bole.hlsl' if model == 0x02000A67 else 'river_bark.hlsl'
+        if (_content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']
+                or _content_sha256(source / bark) != provenance['surface']['shader_sha256']
+                or _content_sha256(source / 'fork_leaf.hlsl') != provenance['surface']['leaf_sha256']):
+            raise ValueError(asset + ' surface or mesh payload does not match provenance')
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/TallForks/{asset}/StaticMeshes/{asset}.{asset}'
+        forks = _tree_specs(source, asset, mesh, model, 'mattekar-tall-forks-v1', 1)
+        records += forks[0]
+        bundles += forks[1]
+    for model, asset in BANK_PLANTS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/BankPlants/{asset}/StaticMeshes/{asset}.{asset}'
+        plants = _tree_specs(SOURCE.with_name('BankPlants'), asset, mesh, model,
+                             'mattekar-bank-plants-v1', 1)
+        records += plants[0]
+        bundles += plants[1]
+    for model, asset in PALE_CLIFFS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/PaleCliffs/{asset}/StaticMeshes/{asset}.{asset}'
+        cliffs = _tree_specs(SOURCE.with_name('PaleCliffs'), asset, mesh, model,
+                             'mattekar-pale-cliffs-v1', 1)
+        records += cliffs[0]
+        bundles += cliffs[1]
+    for model, asset in NATURAL_DEADWOOD.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/NaturalDeadwood/{asset}/StaticMeshes/{asset}.{asset}'
+        wood = _tree_specs(SOURCE.with_name('NaturalDeadwood'), asset, mesh, model,
+                           'mattekar-natural-deadwood-v1', 1)
+        records += wood[0]
+        bundles += wood[1]
+    for setup, (asset, _) in MOSS_BLOCKS.items():
+        name = moss_mesh_name(setup)
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/MossBlocks/{name}/StaticMeshes/{name}.{name}'
+        stones = _tree_specs(SOURCE.with_name('MossBlocks'), asset, mesh, setup,
+                             'mattekar-moss-blocks-v1', 1, bundle_slug=name)
+        records += stones[0]
+        bundles += stones[1]
     for setup, asset in GIANT_FLOWERS.items():
         mesh = f'/Game/Mattekar/Rendition/WorldArt/GiantFlowers/{asset}/StaticMeshes/{asset}.{asset}'
         flowers = _tree_specs(SOURCE.with_name('GiantFlowers'), asset, mesh, setup,

@@ -3,6 +3,40 @@ import unreal
 from material_graph_edit import batch, quiet
 
 
+def golden_variant(material, role):
+    """Static 009D shares 12FD's geometry and wind. CPD 13 selects its paler wood and golden leaf."""
+    import seasonal_vegetation_material as seasons
+    editing = unreal.MaterialEditingLibrary
+    pigment = seasons.find_custom(material, 'Wetland '+role+' saved surface')
+    code = pigment.get_editor_property('code')
+    if 'GoldenTree' in code:
+        return
+    palette = editing.create_material_expression(material, unreal.MaterialExpressionScalarParameter)
+    quiet(palette, 'parameter_name', 'GoldenSwampTree')
+    quiet(palette, 'default_value', 0.)
+    quiet(palette, 'use_custom_primitive_data', True)
+    quiet(palette, 'primitive_data_index', seasons.SPRING_PALETTE_INDEX)
+    seasons._ensure_custom_pin(material, editing, pigment, 'GoldenTree', palette)
+    if role == 'Leaves':
+        # Keep the vein mask and the darker leaves beneath each tier.
+        code = code.replace('return Color.rgb', 'float3 Green=Color.rgb')
+        code += """
+float Value=saturate(2.5*dot(Green,float3(.48,.50,.02)));
+float3 Gold=float3(.98,.85,.086)*(.21+.79*sqrt(Value));
+return lerp(Green,Gold,GoldenTree);"""
+        normal = seasons.find_custom(material, 'Wetland Leaves normal')
+        seasons._ensure_custom_pin(material, editing, normal, 'GoldenTree', palette)
+        # Bias the fine leaf normals toward the top of the spray.
+        normal.set_editor_property('code', 'return normalize(Normal+float3(0,0,.54*GoldenTree));')
+    else:
+        code = code.replace('return float4(bark,height);', """
+float3 Pale=saturate(pow(max(bark,.001),.67)*float3(2.91,2.66,1.84));
+return float4(lerp(bark,Pale,GoldenTree),height);""")
+    if 'GoldenTree' not in code:
+        raise RuntimeError('Cannot find wetland pigment output')
+    pigment.set_editor_property('code', code)
+
+
 def build(material,role,bark_texture,leaf_texture,bark_code):
     from autumn_birch_material import build as build_tree
     if role not in ('Bark','Leaves'):
@@ -64,6 +98,7 @@ def build(material,role,bark_texture,leaf_texture,bark_code):
                 quiet(node,'description','Wetland '+role+' normal')
             elif description=='Only leaves transmit light' and role=='Bark':
                 quiet(node,'code','return float3(0,0,0);')
+        golden_variant(material,role)
         # Last, over the finished colour and motion: the winter bare crown and its frosted limbs (ADR 0062).
         import seasonal_vegetation_material
         seasonal_vegetation_material.apply(material, 'temperate-wetland-leaves' if role=='Leaves'

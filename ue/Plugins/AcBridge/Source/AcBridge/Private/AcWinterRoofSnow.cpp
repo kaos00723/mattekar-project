@@ -652,6 +652,14 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 	}
 	if (Parts.IsEmpty())
 	{
+		// No geometry to build a slab from: an authored replacement cooked without CPU buffers
+		// over a shell that draws nothing else. Its material snow carries the season instead (#8931).
+		const UMeshComponent* Root = Cast<UMeshComponent>(Actor.GetRootComponent());
+		UAcWorldStreamer* Streamer = GetTypedOuter<UAcWorldStreamer>();
+		if (Root && Streamer && bMissing)
+		{
+			Streamer->SetStaticSurfaceSnowRestingFloor(*Root, Placement.Affinity);
+		}
 		Placement.State = EState::Bare;
 		return;
 	}

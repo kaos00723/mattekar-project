@@ -405,6 +405,9 @@ public:
 	/** Change-driven P6A static-snow update. Mode 0 forces dry, 1 uses conservative fallback,
 	 *  and 2 consumes History. Returns false while the placement is not streamed/bound. */
 	bool SetStaticSurfaceSnowHistory(uint32 LandblockWord, uint32 PlacementId, float History, uint8 Mode);
+	/** The static placement drawn by Mesh rests under Floor of winter cover in clear weather: the
+	 *  winter roof slab could not read its geometry, so its material snow carries the season (#8931). */
+	void SetStaticSurfaceSnowRestingFloor(const UMeshComponent& Mesh, float Floor);
 	/** Refresh Out only when the binding revision changes; steady frames are O(1). */
 	bool GetStaticSurfaceSnowPlacementChanges(uint64& InOutRevision, bool& bOutFullSnapshot,
 		TArray<FAcStaticSnowPlacementSample>& OutUpserts, TArray<uint64>& OutRemovedKeys);
@@ -546,6 +549,7 @@ private:
 	friend class FAcWorldStreamerBuildingCellTest;
 	friend class FAcOlthoiWholeRoomLightTest;
 	friend class FAcStaticSnowBindingDeltaTest;
+	friend class FAcStaticSnowRestingFloorDeltaTest;
 	friend class FAcSmithExteriorTest;
 	friend class FAcAuthoredSurfaceTierTest;
 	friend class FAcAuthoredSurfaceTierAsyncTest;

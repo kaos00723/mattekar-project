@@ -32,13 +32,16 @@ def build(material, asset):
                 quiet(node,'code',Path(__file__).with_name('twin_trunk_tree_fields.hlsl').read_text(encoding='ascii'))
                 quiet(node,'description','Old corky swamp bark, damp moss and green leaf veins')
                 changed.add('pigment')
+            elif description=='Fine bark relief follows pigment features':
+                quiet(node,'code',Path(__file__).with_name('twin_trunk_tree_relief.hlsl').read_text(encoding='ascii'))
+                changed.add('relief')
             elif description=='Rooted branch spring turn':
                 code=node.get_editor_property('code')
                 original='.20*tanh(A/45.0)'
                 if original not in code:raise RuntimeError('Base tree spring expression changed')
                 quiet(node,'code',code.replace(original,'.30*tanh(A/28.0)'))
                 changed.add('wind')
-        if changed!={'pigment','wind'}:raise RuntimeError('Missing base tree material expressions')
+        if changed!={'pigment','wind','relief'}:raise RuntimeError('Missing base tree material expressions')
         # Apply the seasonal crown over the finished colour and motion.
         import seasonal_vegetation_material
         seasonal_vegetation_material.apply(material, asset)

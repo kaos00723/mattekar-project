@@ -116,6 +116,81 @@ def _hex(model):
     return f'0x{model:08X}'
 
 
+# Authored-prop roles: a bare GfxObj rock and a Setup stump with roles of their own; a
+# two-part cairn Setup with no role whose parts both have one, placed once by a static
+# object and once (as SCATTER) by the scenery generator; and a hive egg, whose kit draws
+# only in an Olthoi cell.
+FLAT_ROCK, STUMP, CAIRN_TOP, CAIRN_BASE = 0x01000401, 0x02000402, 0x01000403, 0x01000404
+CAIRN, SCATTER, HIVE_EGG = 0x02000405, 0x02000406, 0x02000407
+# A road sign (drawn only for a server object with its weenie class) and an acid geyser
+# (refused on an instanced batch), placed by the generator.
+ROAD_SIGN, ACID_GEYSER = 0x02000408, 0x02000409
+POLICY = f"""
+inline bool IsFittedFlowstone(ERole Role)
+{{
+	return Role == ERole::OlthoiFlowstonePair;
+}}
+
+inline bool RequiresOlthoiCellPlacement(ERole Role)
+{{
+	return Role == ERole::OlthoiHiveEgg;
+}}
+
+inline bool IsOlthoiRoomFixture(ERole Role)
+{{
+	return Role == ERole::OlthoiDripstoneHanging || RequiresOlthoiCellPlacement(Role) || IsFittedFlowstone(Role);
+}}
+
+inline constexpr FRoleEntry RoleEntries[] =
+{{
+	// {{0x0200FFFF, ERole::Commented}},
+	{{0x{FLAT_ROCK:08X}, ERole::FlatRock}},
+	{{0x{STUMP:08X}, ERole::TreeStump}}, {{0x{CAIRN_TOP:08X}, ERole::StoneCairn}},
+	{{0x{CAIRN_BASE:08X}, ERole::RockPile}},
+	{{0x{HIVE_EGG:08X}, ERole::OlthoiHiveEgg}},
+	{{0x{ROAD_SIGN:08X}, ERole::RoadArrowSign}}, {{0x{ACID_GEYSER:08X}, ERole::OlthoiAcidGeyser}},
+}};
+"""
+
+
+class AuthoredPropRoleTests(unittest.TestCase):
+    def setUp(self):
+        self.roles = audit.authored_prop_roles(POLICY)
+        source = _source()
+        cairn_parts = [_hex(CAIRN_TOP), _hex(CAIRN_BASE)]
+        source['models'] = [
+            _row(FLAT_ROCK, generated=31, size=(2.0, 2.0, 0.4)),
+            _row(STUMP, objects=3, parts=['0x01000499'], size=(1.0, 1.0, 0.6)),
+            _row(CAIRN, objects=2, parts=cairn_parts, size=(1.0, 1.0, 1.5)),
+            _row(SCATTER, generated=7, objects=1, parts=cairn_parts, size=(1.0, 1.0, 1.5)),
+            _row(HIVE_EGG, objects=1, size=(1.0, 1.0, 1.0)),
+            _row(ROAD_SIGN, objects=4, size=(1.0, 1.0, 2.0)),
+            _row(ACID_GEYSER, generated=3, objects=1, size=(1.0, 1.0, 1.0)),
+        ]
+        self.by_model = {entry['model']: entry for entry in audit.audit(source, {}, self.roles)['models']}
+
+    def test_policy_roles_skip_comments_and_room_only_fixtures(self):
+        self.assertEqual(self.roles, {FLAT_ROCK: 'FlatRock', STUMP: 'TreeStump', CAIRN_TOP: 'StoneCairn',
+                                      CAIRN_BASE: 'RockPile', ACID_GEYSER: 'OlthoiAcidGeyser'})
+
+    def test_a_model_with_its_own_role_is_replaced(self):
+        for model, role in ((FLAT_ROCK, 'FlatRock'), (STUMP, 'TreeStump')):
+            entry = self.by_model[_hex(model)]
+            self.assertEqual((entry['category'], entry['replaced_by']), ('replaced', [f'authored-prop:{role}']))
+        self.assertEqual(self.by_model[_hex(HIVE_EGG)]['category'], 'unreplaced')
+        # The runtime refuses these kits on landblock placements, or on the generator's batches.
+        self.assertEqual(self.by_model[_hex(ROAD_SIGN)]['category'], 'unreplaced')
+        self.assertEqual(self.by_model[_hex(ACID_GEYSER)]['category'], 'partial')
+
+    def test_a_composite_of_role_parts_is_replaced_only_where_it_can_split(self):
+        cairn = self.by_model[_hex(CAIRN)]
+        self.assertEqual(cairn['category'], 'replaced')
+        self.assertEqual(cairn['replaced_by'], ['authored-prop:RockPile', 'authored-prop:StoneCairn'])
+        # The generator's instanced copies keep retail's merged mesh.
+        self.assertEqual(self.by_model[_hex(SCATTER)]['category'], 'partial')
+        self.assertIn('instanced', self.by_model[_hex(SCATTER)]['reasons'][-1])
+
+
 class AuditUnreplacedSceneryTests(unittest.TestCase):
     def setUp(self):
         self.bound = audit.bound_world_art_models(_catalog_bytes())
