@@ -5,12 +5,15 @@
 #include "MattekarMapRuntimeShared.h"
 #include "Util/AcAutumnGround.h"
 #include "Util/AcFrameMath.h"
+#include "Util/AcTerrainMath.h"
 #include "Util/AcWinterShelter.h"
 
 namespace AcFarTerrainMesh
 {
-	/** One grid step (half a landblock), in UE cm. */
+	/** One grid step (48 m at SamplesPerBlock = 4), in UE cm. */
 	static constexpr float GridStepCm = AcUtil::AcLandblockMeters * AcUtil::AcToUe / SamplesPerBlock;
+	/** Authored 24 m cell step, in UE cm. */
+	static constexpr float CellStepCm = AcUtil::AcLandblockMeters * AcUtil::AcToUe / 8.0f;
 	/** Authored vertices between grid points (a landblock is 8 cells). */
 	static constexpr int32 VerticesPerStep = 8 / SamplesPerBlock;
 
@@ -48,7 +51,36 @@ namespace AcFarTerrainMesh
 		return false;
 	}
 
+	/** Same edge-fallback lookup on the full 24 m authored vertex lattice (8 cells per landblock). */
+	static bool SampleFineGrid(int32 FineX, int32 FineY, FVertexWordSampler SampleWord, float& OutHeightCm, uint16& OutWord)
+	{
+		const int32 BlockX = FloorDiv(FineX, 8);
+		const int32 BlockY = FloorDiv(FineY, 8);
+		const int32 VertexX = FineX - BlockX * 8;
+		const int32 VertexY = FineY - BlockY * 8;
+		for (int32 StepX = 0; StepX <= (VertexX == 0 ? 1 : 0); ++StepX)
+		{
+			for (int32 StepY = 0; StepY <= (VertexY == 0 ? 1 : 0); ++StepY)
+			{
+				const int32 X = BlockX - StepX;
+				const int32 Y = BlockY - StepY;
+				if (InWorld(X, Y) && SampleWord((static_cast<uint32>(X) << 8) | static_cast<uint32>(Y),
+					StepX ? 8 : VertexX, StepY ? 8 : VertexY, OutHeightCm, OutWord))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	uint64 DrawnBlocks(int32 TileX, int32 TileY, const FBlockRect& Window, const FBlockRect& Far)
+	{
+		return DrawnBlocks(TileX, TileY, Window, Far, [](uint32) { return true; });
+	}
+
+	uint64 DrawnBlocks(int32 TileX, int32 TileY, const FBlockRect& Window, const FBlockRect& Far,
+		FBlockRealized IsRealized)
 	{
 		uint64 Drawn = 0;
 		for (int32 LocalX = 0; LocalX < TileBlocks; ++LocalX)
@@ -57,13 +89,47 @@ namespace AcFarTerrainMesh
 			{
 				const int32 X = TileX * TileBlocks + LocalX;
 				const int32 Y = TileY * TileBlocks + LocalY;
-				if (InWorld(X, Y) && Far.Contains(X, Y) && !Window.Contains(X, Y))
+				if (!InWorld(X, Y) || !Far.Contains(X, Y))
+				{
+					continue;
+				}
+				const uint32 Word = (static_cast<uint32>(X) << 8) | static_cast<uint32>(Y);
+				if (!Window.Contains(X, Y) || !IsRealized(Word))
 				{
 					Drawn |= 1ull << (LocalX * TileBlocks + LocalY);
 				}
 			}
 		}
 		return Drawn;
+	}
+
+	float WoodlandCanopy(uint16 TerrainWord)
+	{
+		const uint8 Type = static_cast<uint8>((TerrainWord >> 2) & 0x1fu);
+		const bool bIsWater = (Type >= 16 && Type <= 20) || Type == 22;
+		const bool bIsRoad = (TerrainWord & 3u) != 0;
+		if (bIsWater || bIsRoad)
+		{
+			return 0.0f;
+		}
+		if (Type == 21)
+		{
+			return 1.0f; // ForestFloor
+		}
+		if (Type == 4)
+		{
+			return 0.40f; // MarshSparseSwamp scrub/trees
+		}
+		const uint32 Level = AcAutumnGround::WoodlandVertex(TerrainWord);
+		if (Level >= 3)
+		{
+			return 0.92f; // Broadleaf / dense fir woodland stands
+		}
+		if (Level == 2)
+		{
+			return 0.65f; // Mixed woods
+		}
+		return 0.0f;
 	}
 
 	FLinearColor TypeColor(uint8 Type)
@@ -124,8 +190,13 @@ namespace AcFarTerrainMesh
 		Out.SpringMeadow.Reserve(TileVerts * TileVerts);
 		Out.AutumnMeadow.Reserve(TileVerts * TileVerts);
 		Out.WaterMask.Reserve(TileVerts * TileVerts);
+		Out.TileUV.Reserve(TileVerts * TileVerts);
+		constexpr double InvTileSpan = 1.0 / static_cast<double>(TileVerts - 1);
+		constexpr double MapSpan = static_cast<double>(MapResolution - 1);
+		constexpr double InvMapRes = 1.0 / static_cast<double>(MapResolution);
 		for (int32 I = 0; I < TileVerts; ++I)
 		{
+			const double TileU = (static_cast<double>(I) * InvTileSpan * MapSpan + 0.5) * InvMapRes;
 			for (int32 J = 0; J < TileVerts; ++J)
 			{
 				const int32 Index = BorderIndex(I, J);
@@ -161,14 +232,24 @@ namespace AcFarTerrainMesh
 				const bool bIsWater = (Type >= 16 && Type <= 20) || Type == 22;
 				const bool bIsSea = Type >= 18 && Type <= 20;
 				Out.WaterMask.Emplace(bIsWater ? 1.0 : 0.0, bIsSea ? 1.0 : 0.0);
+				const double TileV = (static_cast<double>(J) * InvTileSpan * MapSpan + 0.5) * InvMapRes;
+				Out.TileUV.Emplace(TileU, TileV);
 			}
 		}
 		const auto Vertex = [](int32 I, int32 J) { return I * TileVerts + J; };
 		// UE draws a triangle's front where (B - A) x (C - A), as FVector::CrossProduct computes it, points away
 		// from the viewer (its left-handed axes), so ground seen from above winds with that product pointing down.
-		const auto AddQuad = [&Out](int32 A, int32 B, int32 C, int32 D)
+		// Respect AC's authored diagonal split (AcTerrainMath::AcSplitDir): true = NW-SE (B-D), false = SW-NE (A-C).
+		const auto AddQuad = [&Out](int32 A, int32 B, int32 C, int32 D, bool bSplitNwSe)
 		{
-			Out.Triangles.Append({A, B, C, A, C, D});
+			if (bSplitNwSe)
+			{
+				Out.Triangles.Append({A, B, D, B, C, D});
+			}
+			else
+			{
+				Out.Triangles.Append({A, B, C, A, C, D});
+			}
 		};
 		const auto AddSkirt = [&Out](int32 Top0, int32 Top1)
 		{
@@ -186,18 +267,22 @@ namespace AcFarTerrainMesh
 			const FVector2D Autumn1 = Out.AutumnMeadow[Top1];
 			const FVector2D Water0 = Out.WaterMask[Top0];
 			const FVector2D Water1 = Out.WaterMask[Top1];
+			const FVector2D TileUv0 = Out.TileUV[Top0];
+			const FVector2D TileUv1 = Out.TileUV[Top1];
 			const int32 Bottom0 = Out.Positions.Add(Position0 - Drop);
 			Out.Normals.Add(Normal0);
 			Out.Colors.Add(Color0);
 			Out.SpringMeadow.Add(Meadow0);
 			Out.AutumnMeadow.Add(Autumn0);
 			Out.WaterMask.Add(Water0);
+			Out.TileUV.Add(TileUv0);
 			const int32 Bottom1 = Out.Positions.Add(Position1 - Drop);
 			Out.Normals.Add(Normal1);
 			Out.Colors.Add(Color1);
 			Out.SpringMeadow.Add(Meadow1);
 			Out.AutumnMeadow.Add(Autumn1);
 			Out.WaterMask.Add(Water1);
+			Out.TileUV.Add(TileUv1);
 			// Both faces: the skirt is seen from the window on whichever side of the block it hangs.
 			Out.Triangles.Append({Top0, Top1, Bottom1, Top0, Bottom1, Bottom0});
 			Out.Triangles.Append({Top0, Bottom1, Top1, Top0, Bottom0, Bottom1});
@@ -224,15 +309,19 @@ namespace AcFarTerrainMesh
 				{
 					continue;
 				}
-				for (int32 I = I0; I < I0 + SamplesPerBlock; ++I)
-				{
-					for (int32 J = J0; J < J0 + SamplesPerBlock; ++J)
-					{
-						AddQuad(Vertex(I, J), Vertex(I + 1, J), Vertex(I + 1, J + 1), Vertex(I, J + 1));
-					}
-				}
 				const int32 X = TileX * TileBlocks + LocalX;
 				const int32 Y = TileY * TileBlocks + LocalY;
+				for (int32 SubX = 0; SubX < SamplesPerBlock; ++SubX)
+				{
+					for (int32 SubY = 0; SubY < SamplesPerBlock; ++SubY)
+					{
+						const int32 I = I0 + SubX;
+						const int32 J = J0 + SubY;
+						const bool bSplitNwSe = AcTerrainMath::AcSplitDir(
+							X, Y, SubX * VerticesPerStep, SubY * VerticesPerStep);
+						AddQuad(Vertex(I, J), Vertex(I + 1, J), Vertex(I + 1, J + 1), Vertex(I, J + 1), bSplitNwSe);
+					}
+				}
 				for (int32 Step = 0; Step < SamplesPerBlock; ++Step)
 				{
 					if (Window.Contains(X - 1, Y)) { AddSkirt(Vertex(I0, J0 + Step), Vertex(I0, J0 + Step + 1)); }
@@ -251,6 +340,96 @@ namespace AcFarTerrainMesh
 		if (Out.Triangles.IsEmpty())
 		{
 			Out = FTileMesh{};
+		}
+	}
+
+	void BuildTileMaps(int32 TileX, int32 TileY, FVertexWordSampler SampleWord, FTileMaps& OutMaps)
+	{
+		constexpr int32 Pad = 4; // 4-cell (96 m) border so normals & cavity match identically across tile seams.
+		constexpr int32 GridDim = MapResolution + Pad * 2;
+		TArray<float> Heights;
+		TArray<uint16> Words;
+		TArray<uint8> Valid;
+		Heights.SetNumZeroed(GridDim * GridDim);
+		Words.SetNumZeroed(GridDim * GridDim);
+		Valid.SetNumZeroed(GridDim * GridDim);
+
+		const int32 FineOriginX = TileX * TileBlocks * 8;
+		const int32 FineOriginY = TileY * TileBlocks * 8;
+		for (int32 GX = 0; GX < GridDim; ++GX)
+		{
+			for (int32 GY = 0; GY < GridDim; ++GY)
+			{
+				const int32 Idx = GX * GridDim + GY;
+				Valid[Idx] = SampleFineGrid(FineOriginX + GX - Pad, FineOriginY + GY - Pad,
+					SampleWord, Heights[Idx], Words[Idx]) ? 1 : 0;
+			}
+		}
+
+		const auto GridIdx = [](int32 I, int32 J) { return (I + Pad) * GridDim + (J + Pad); };
+		const auto HeightAt = [&](int32 I, int32 J, float Fallback) -> float
+		{
+			const int32 Idx = GridIdx(I, J);
+			return Valid[Idx] ? Heights[Idx] : Fallback;
+		};
+
+		OutMaps.NormalCanopyPixels.SetNumUninitialized(MapResolution * MapResolution);
+		OutMaps.AlbedoFeaturePixels.SetNumUninitialized(MapResolution * MapResolution);
+
+		const FColor RoadTint(146, 134, 112, 255);
+		static constexpr int32 CavityOffsets[8][2] = {
+			{ -2, 0 }, { 2, 0 }, { 0, -2 }, { 0, 2 },
+			{ -4, -4 }, { 4, -4 }, { -4, 4 }, { 4, 4 }
+		};
+
+		for (int32 J = 0; J < MapResolution; ++J)
+		{
+			for (int32 I = 0; I < MapResolution; ++I)
+			{
+				const int32 Idx = GridIdx(I, J);
+				const float H = Heights[Idx];
+				const uint16 Word = Words[Idx];
+				const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1fu);
+
+				// Sharp 24 m central-difference world normal (UE Y opposes AC Y).
+				const float SlopeX = (HeightAt(I + 1, J, H) - HeightAt(I - 1, J, H)) / (2.0f * CellStepCm);
+				const float SlopeY = -(HeightAt(I, J + 1, H) - HeightAt(I, J - 1, H)) / (2.0f * CellStepCm);
+				const FVector Normal = FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
+
+				// Macro terrain cavity / ridge exposure over ~48 m and ~96 m rings.
+				float AvgH = 0.0f;
+				for (int32 Ring = 0; Ring < 8; ++Ring)
+				{
+					AvgH += HeightAt(I + CavityOffsets[Ring][0], J + CavityOffsets[Ring][1], H);
+				}
+				AvgH *= 0.125f;
+				const float DeltaMeters = (H - AvgH) / AcUtil::AcToUe;
+				const float Cavity = FMath::Clamp(0.5f + DeltaMeters / 28.0f, 0.0f, 1.0f);
+
+				const float Canopy = WoodlandCanopy(Word);
+
+				const uint8 NormR = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt((static_cast<float>(Normal.X) * 0.5f + 0.5f) * 255.0f), 0, 255));
+				const uint8 NormG = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt((static_cast<float>(Normal.Y) * 0.5f + 0.5f) * 255.0f), 0, 255));
+				const uint8 CanopyB = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Canopy * 255.0f), 0, 255));
+				const uint8 CavityA = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Cavity * 255.0f), 0, 255));
+
+				// Texture memory row = J (V / AC North), col = I (U / AC East).
+				const int32 PixelIdx = J * MapResolution + I;
+				OutMaps.NormalCanopyPixels[PixelIdx] = FColor(NormR, NormG, CanopyB, CavityA);
+
+				FColor BaseCol = MattekarMapRuntimePrivate::TerrainColor(Type);
+				const bool bIsWater = (Type >= 16 && Type <= 20) || Type == 22;
+				const bool bIsSea = Type >= 18 && Type <= 20;
+				const bool bIsRoad = !bIsWater && (Word & 3u) != 0;
+				if (bIsRoad)
+				{
+					BaseCol.R = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp(static_cast<float>(BaseCol.R), static_cast<float>(RoadTint.R), 0.72f)));
+					BaseCol.G = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp(static_cast<float>(BaseCol.G), static_cast<float>(RoadTint.G), 0.72f)));
+					BaseCol.B = static_cast<uint8>(FMath::RoundToInt(FMath::Lerp(static_cast<float>(BaseCol.B), static_cast<float>(RoadTint.B), 0.72f)));
+				}
+				const uint8 FeatureA = bIsSea ? 255 : (bIsWater ? 128 : 0);
+				OutMaps.AlbedoFeaturePixels[PixelIdx] = FColor(BaseCol.R, BaseCol.G, BaseCol.B, FeatureA);
+			}
 		}
 	}
 }

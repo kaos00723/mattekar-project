@@ -233,9 +233,8 @@ occlusion and picking all read it through `AcUtil::IsOpaqueCameraBlocker`:
   tufts, road paving (flush on terrain that already blocks), the default-animated rig and Remastered
   items.
 - A hidden mesh blocks only if it carries `MattekarCameraProxy`, used where the drawn art cannot
-  carry a body: the Holtburg building shell under its fast-built detail mesh, the tree under its
-  foliage crown, the static mesh under a default-animated rig, and the native prop under an authored
-  prop. Any other source a remaster hides (`ReplaceSource`, the town well) hands the camera to its
+  carry a body: the Holtburg building shell under its fast-built detail mesh, the static mesh under a
+  default-animated rig, and the native prop under an authored prop. Any other source a remaster hides (`ReplaceSource`, the town well) hands the camera to its
   replacement, so the camera agrees with what is drawn. It leaves `ECC_Camera` queries entirely while
   hidden (`AcUtil::ReleaseSourceCamera`; weather shelter keeps it): rejecting its hit is not enough,
   because the camera's walk steps a centimetre past a rejected hit and so skips a replacement face laid
@@ -255,10 +254,27 @@ occlusion and picking all read it through `AcUtil::IsOpaqueCameraBlocker`:
 - Packaged builds. A cooked game cannot cook collision on demand, so the camera can trace a saved mesh
   only if its triangles were cooked. Every static mesh under `/Game/Mattekar/Rendition` must keep them
   in the cook (a body setup, not simple-as-complex, not "never cook", collision triangles in its
-  collision LOD). The data validator `UAcAuthoredMeshCollisionValidator` checks this on save; to audit
+  collision LOD), unless it carries a simple-as-complex core such as the foliage trunk core below. The data validator `UAcAuthoredMeshCollisionValidator` checks this on save; to audit
   everything already saved, run Validate Assets on that folder.
   `Mattekar.Rendering.Presentation.AuthoredMeshCollision` tests the rule on a probe mesh and one saved
   sample, not the whole content set.
+- Foliage: trunks block, leaves do not. A mesh with any `MSM_TwoSidedFoliage` material slot (trees,
+  palms, ferns, shrubs, rushes, their winter `SM_Bare_*` variants) would otherwise stop the camera on
+  every leaf card, frond and twig, which made it pop constantly under trees. Saving such a mesh under
+  `/Game/Mattekar/Rendition` derives a trunk core instead (`AcFoliageCameraCore`, the same save hook):
+  horizontal slices of LOD0 are chained upward from the base into solid trunk and limb loops at least
+  8 cm in radius, and each chain becomes convex hulls named `MattekarTrunkCore`, simple-as-complex.
+  A plant with no such trunk (fern, shrub, rush) gets an empty core and the camera passes through it.
+  An authored simple-as-complex core (a capsule an importer built) is kept. The validator refuses
+  foliage that still traces render triangles; `Mattekar.Rendering.Presentation.FoliageCameraCore`
+  tests the derivation on a synthetic tree. Masked two-sided art that is not foliage-shaded (doors,
+  reed shades, town dressing) keeps its render-triangle body. The leaves still keep the rain off: the
+  same save stores a canopy (`UAcFoliageCanopy`, the lowest and highest leaf over a 16x16 grid of the
+  leaf footprint), and the weather shelter test and rain drops find a tree by its trunk body on
+  `WeatherBlocker` and test its canopy (`FAcWeatherCanopies`); the validator also refuses foliage with
+  no canopy. A trunkless plant has no body to be found by, so it is no cover (it is lower than the
+  shelter test's head-height start anyway). Native DAT-exported trees (`Rendition/Local`) are not saved
+  through the editor and still trace their leaves.
 - Collision LOD (#3510). The cooked body is a second copy of the collision LOD's triangles, so a mesh
   over 10,000 triangles cooks it from its deepest LOD that keeps a twentieth of LOD0's triangles
   (`AcAuthoredMeshCollision::WantedCollisionLod`; never a distant bake). The camera does not need
@@ -292,7 +308,7 @@ inward if traced. So:
 - The camera trace still passes through render-only faces and ignores hits on invisible
   components or translucent material sections before choosing the nearest real
   occluder. `ac.CameraCollisionDebug 1` logs accepted and rejected hits (actor,
-  component, face index, distance; two reports per second), and the pivot's own
+  component, face index, distance, mesh path; two reports per second; `face=-1` is a simple body), and the pivot's own
   overlaps (`camera collision pivot PUSH`), which push the camera with no hit along the arm. `datpipe inspect-cell`
   prints a cell's drawing, portal and physics polygon counts and portal flags (cell
   `0x016C01C3` is a good test: four translucent `NoPos` portal polygons).

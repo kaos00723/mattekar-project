@@ -1,5 +1,6 @@
 #include "AcCore/AcShadowState.h"
 #include "AcShadowStateConstants.h"
+#include "AcCore/AcVendorTradeGameplay.h"
 
 #include <algorithm>
 #include <array>
@@ -671,6 +672,12 @@ namespace AcCore
 		}
 		case Type::VendorInfo:
 			Vendor = std::move(std::get<FVendorInfo>(Event.Payload));
+			if (Vendor->CurrencyDataId)
+			{
+				Vendor->CurrencyHeldAtProfile = CountOwnedVendorCurrency(*this, Vendor->CurrencyDataId);
+				Vendor->CurrencySpentBeforeProfile = PendingVendorCharge;
+			}
+			PendingVendorCharge = 0;
 			break;
 		case Type::RegisterTrade:
 		{

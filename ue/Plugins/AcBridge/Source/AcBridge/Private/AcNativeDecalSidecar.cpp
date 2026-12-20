@@ -6,6 +6,8 @@
 #include "AcNotificationsDomain.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/DateTime.h"
 #include "Logging/LogMacros.h"
@@ -60,6 +62,34 @@ FString FAcNativeDecalSidecar::FindExecutable()
 #endif
 }
 
+FString FAcNativeDecalSidecar::GetCrashDumpDirectory()
+{
+	FString Directory = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("DecalHostDumps")));
+	FPaths::MakePlatformFilename(Directory);
+	return Directory;
+}
+
+FString FAcNativeDecalSidecar::FindRecentCrashDump(const FString& Directory, const FDateTime& NowUtc)
+{
+	TArray<FString> Names;
+	IFileManager& Files = IFileManager::Get();
+	Files.FindFiles(Names, *FPaths::Combine(Directory, TEXT("DecalHost-*.dmp")), true, false);
+	FString Newest;
+	FDateTime NewestTime = FDateTime::MinValue();
+	for (const FString& Name : Names)
+	{
+		const FString Path = FPaths::Combine(Directory, Name);
+		const FDateTime Written = Files.GetTimeStamp(*Path);
+		if (Written != FDateTime::MinValue() && Written > NewestTime && Written <= NowUtc
+			&& NowUtc - Written <= CrashDumpMaximumAge)
+		{
+			Newest = Path;
+			NewestTime = Written;
+		}
+	}
+	return Newest;
+}
+
 bool FAcNativeDecalSidecar::Start(const FString& Endpoint)
 {
 	if (Process.IsValid() || Endpoint.IsEmpty())
@@ -103,6 +133,8 @@ bool FAcNativeDecalSidecar::Start(const FString& Endpoint)
 				static_cast<uint32>(ViewportSize.Y));
 		}
 	}
+	// #8961: the host inherits the game's environment; this names where it writes a crash dump.
+	FPlatformMisc::SetEnvironmentVar(TEXT("MATTEKAR_DECAL_DUMP_DIR"), *GetCrashDumpDirectory());
 	const FString Arguments = FString::Printf(TEXT("--native-actions %s %s"), *Endpoint, SidecarUnbounded);
 	uint32 ProcessId = 0;
 	Process = FPlatformProcess::CreateProc(*Executable, *Arguments, false, true, true, &ProcessId, 0,

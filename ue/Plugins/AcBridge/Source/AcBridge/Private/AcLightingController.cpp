@@ -415,6 +415,10 @@ void UAcLightingController::Deinitialize()
 	WeatherPostProcessVolume = nullptr;
 	ExposureGradeVolume = nullptr;
 	SunRaysMaterial = nullptr;
+	CloudShadowMID = nullptr;
+	bCloudShadowMaterialMissing = false;
+	bCloudShadowAttached = false;
+	LastAppliedCloudShadowFadeCm = -1.0f;
 	SeasonGradeVolume = nullptr;
 	SeasonGradeMaterial = nullptr;
 	DungeonViewerLight = nullptr;
@@ -1094,6 +1098,11 @@ void UAcLightingController::UpdateAcSun(
 			bHasSunDirection, WeatherOverlay);
 		ApplyAtmosphereSunLight(GeomToLight, bHasSunDirection ? &ToSunAc : nullptr, AmbSourceColor, SunColor, DayBlend,
 			bSecondMoonLit);
+		UpdateCloudShadows(GeomToLight, MoonBlend, false);
+	}
+	else
+	{
+		UpdateCloudShadows(FVector::UpVector, 0.0f, true);
 	}
 
 	// Cool the shade against the warm indirect bounce. Split the blue lift

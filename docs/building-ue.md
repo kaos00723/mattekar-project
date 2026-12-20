@@ -259,6 +259,16 @@ written.
     trace, the high-quality aerial-perspective path or the late composition (local fog volumes
     still apply). The weather fog's cutoff can then stand past the far terrain (#4719) instead of
     stopping at 2.5 km to keep the clouds clear. Renderer only, no shader change.
+  - `feature/dof-sky-cutoff` -- two sky/cloud presentation controls for `#8814`:
+    `r.DOF.SkyCutoffDistance` (default 0; `AcDepthOfField::ApplySkyTranslucency` holds 20 km in
+    gameplay) zeroes Diaphragm DOF CoC and depth blur beyond that world depth so volumetric clouds
+    stay as sharp as `MTP_AfterDOF` stars and moons while far terrain keeps its distance blur;
+    `r.VolumetricCloud.WindVelocityX` / `WindVelocityY` (default 0; `UAcWeatherDomain` writes its
+    smoothed cloud advection cm/s) run a sky-only velocity pass after cloud composition with a 5x5
+    foreground-silhouette depth guard so DLSS, TSR, and FSR receive true 2D cloud motion vectors
+    in open sky without bleeding wind motion onto foreground trees or roofs.
+    Changes `DiaphragmDOF.{h,cpp}`, `DOFCommon.ush`, `VolumetricRenderTarget.{h,cpp,usf}`, and
+    `DeferredShadingRenderer.cpp`: rebuild Renderer.
   - `fix/runtime-df-memory-resident-streaming` -- non-editor
     `FDistanceFieldSceneData::AsyncUpdate` streams mips from resident bulk data, which
     MattekarMeshRepresentation builds at runtime with in-memory `StreamableMips`. Without

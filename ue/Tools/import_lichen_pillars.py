@@ -28,7 +28,7 @@ def import_map(channel):
     texture = unreal.load_asset(ASSET_ROOT+'/'+name)
     if not texture:
         raise RuntimeError('Cannot import '+name)
-    # Pigment contains linear masks, including a separate lichen growth channel.
+    # Linear masks, including cavity-darkened value and green inclusions.
     texture.set_editor_property('srgb',False)
     texture.set_editor_property('compression_settings',unreal.TextureCompressionSettings.TC_BC7)
     texture.set_editor_property('never_stream',False)
@@ -94,12 +94,13 @@ def build_mesh(asset,spec,surface):
     print('LICHEN_SAVED',asset,counts)
 
 
-def build():
+def build(*, surface_only=False):
     require_no_play_session('importing lichen pillars')
     payload = validate_source()
     surface = finish()
-    for asset,spec in payload['assets'].items():
-        build_mesh(asset,spec,surface)
+    if not surface_only:
+        for asset,spec in payload['assets'].items():
+            build_mesh(asset,spec,surface)
     print('LICHEN_IMPORT_PASS')
 
 

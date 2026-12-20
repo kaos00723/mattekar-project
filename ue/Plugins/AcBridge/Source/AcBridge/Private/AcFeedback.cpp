@@ -418,6 +418,15 @@ bool AcFeedback::FRedactor::SummarizeDecalHostLine(const FString& Line, FString&
 		OutSummary = Head + ExceptionMatcher.GetCaptureGroup(1) + Exception;
 		return true;
 	}
+	// #8961: the host's crash (tools/decal_plugin_host/CrashDump.cpp): the exception, the faulting module's file name and
+	// offset, and the dump's file name. Its "crash dump path:" line, which names the player's folders, is dropped.
+	static const FRegexPattern Crashed(TEXT("^Decal plugin host crashed: exception 0x[0-9A-Fa-f]{8} at [A-Za-z0-9._-]{1,63}")
+		TEXT("\\+0x[0-9A-Fa-f]{1,8}; crash dump (?:DecalHost-[0-9]{8}-[0-9]{6}-[0-9]{1,10}\\.dmp|not written \\(error [0-9]{1,10}\\))$"));
+	if (FRegexMatcher(Crashed, Text).FindNext())
+	{
+		OutSummary = Head + Text;
+		return true;
+	}
 	// #7814: a failed start's top frames, as code names (namespace, type, method, parameter types) and nothing else.
 	static const FRegexPattern StartFrame(TEXT("^start frame: at [A-Za-z_<][A-Za-z0-9_.`<>+$]{0,200}")
 		TEXT("\\((?:[A-Za-z_][A-Za-z0-9_.`<>+\\[\\]&*]{0,80}(?:, [A-Za-z_][A-Za-z0-9_.`<>+\\[\\]&*]{0,80}){0,15})?\\)$"));

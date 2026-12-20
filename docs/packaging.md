@@ -62,6 +62,14 @@ With the log goes `decal-host.txt` when the native Decal plugin host ran this lo
 summarized lines (below) from the whole login, not just the log's tail, since a plugin fails at
 login and the tail is the last minutes (#7498). It keeps the first 150 and last 100 lines and
 says how many between them it left out.
+With the log also goes `decal-host.dmp.gz` when the plugin host crashed within the last day
+(#8961): the host writes a minidump (stacks, the memory they point at, thread and module lists;
+`tools/decal_plugin_host/CrashDump.cpp`) to `Saved/DecalHostDumps` when it dies of an unhandled
+native exception, keeps the newest three, and logs a `Decal plugin host crashed: exception
+0x... at module+0x...; crash dump DecalHost-....dmp` line, which `decal-host.txt` keeps. The
+report sends the newest one gzipped, and leaves it out (tag `decal_dump=too_large`) when it would
+push the report past its 2 MB limit; `decal_dump=attached` says it went. Open it with
+`gunzip` and then WinDbg or Visual Studio against the release's host binaries.
 With the log also goes `operation-history.txt` (#8679): the last 200 player operations and
 answers this run (`FAcOperationHistory`), each with its UTC time, oldest first, as the log's tail
 loses them within minutes of play. It holds the native session's sent raises, trains, casts,
@@ -172,7 +180,10 @@ limit of its own, so these and the Sentry plan's quota and spike protection are 
 > it also includes a screenshot of
 > the game as it was when you opened this window and a short excerpt of the game's log. Before
 > anything is sent, the excerpt has your account name, character names, password, IP
-> addresses, server addresses, your Windows user name and chat removed. If you say how to reach
+> addresses, server addresses, your Windows user name and chat removed. If Mattekar's Decal
+> plugin host crashed in the last day, the log comes with a crash dump of that program: a
+> snapshot of part of its memory, which is not filtered and may hold names or chat it was
+> handling. If you say how to reach
 > you, that is sent too, and kept on this computer for your next report. Reports are kept for
 > up to 90 days. Nothing is sent unless you press Send.
 

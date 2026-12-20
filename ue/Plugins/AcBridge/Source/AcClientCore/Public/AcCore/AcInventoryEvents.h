@@ -134,6 +134,12 @@ namespace AcCore
 		int32_t CurrencyCount = 0;
 		std::string CurrencyName;
 		std::vector<FItemProfile> Items;
+		// Not on the wire: how much of the currency the player held as items when the shadow state took this profile.
+		// CurrencyCount above that is a balance the server keeps outside the packs (#8968).
+		uint32_t CurrencyHeldAtProfile = 0;
+		// Not on the wire: the charge of the purchase this profile answers. ACE charges first and then sends a profile
+		// whose CurrencyCount still includes that charge (#8972); retail subtracts it too (trade_num - m_last_sale).
+		uint32_t CurrencySpentBeforeProfile = 0;
 	};
 
 	// The vendor ItemProfile amount occupies the signed low 24 bits of its word.

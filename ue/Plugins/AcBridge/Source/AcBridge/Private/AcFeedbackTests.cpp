@@ -4,7 +4,11 @@
 
 #include "Dom/JsonObject.h"
 #include "Misc/AutomationTest.h"
+#include "HAL/FileManager.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
+#include "Misc/Paths.h"
 #include "Misc/Parse.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -403,6 +407,19 @@ bool FAcFeedbackDecalFailureLineTest::RunTest(const FString& Parameters)
 		TestFalse(FString::Printf(TEXT("a VVS storage line with no known status is dropped: '%s'"), Leaky),
 			AcFeedback::FRedactor::SummarizeDecalHostLine(Leaky, Summary));
 	}
+	// #8961: the host's crash line reaches the report; the line with the dump's full path does not.
+	const FString Crashed(TEXT("[t]LogAcDecalHost: Decal plugin host crashed: exception 0xC0000005 at VirindiViewService.dll")
+		TEXT("+0x1A2B3; crash dump DecalHost-20261220-183210-13500.dmp"));
+	TestTrue(TEXT("a crash line is kept"), AcFeedback::FRedactor::SummarizeDecalHostLine(Crashed, Summary));
+	TestEqual(TEXT("whole"), Summary, Crashed);
+	TestTrue(TEXT("a crash with no dump is kept"), AcFeedback::FRedactor::SummarizeDecalHostLine(TEXT("[t]LogAcDecalHost: ")
+		TEXT("Decal plugin host crashed: exception 0xC00000FD at unknown+0x77001234; crash dump not written (error 5)"), Summary));
+	for (const TCHAR* Leaky : {TEXT("[t]LogAcDecalHost: crash dump path: C:\\Users\\Friend\\DecalHost-20261220-183210-13500.dmp"),
+		TEXT("[t]LogAcDecalHost: Decal plugin host crashed: exception 0xC0000005 at Friend's.dll+0x1; crash dump x.dmp")})
+	{
+		TestFalse(FString::Printf(TEXT("a crash line with more than the host wrote is dropped: '%s'"), Leaky),
+			AcFeedback::FRedactor::SummarizeDecalHostLine(Leaky, Summary));
+	}
 	for (const TCHAR* Other : {TEXT("plugin Virindi Tank: Initialize"), TEXT("plugin stop failed; dropped: x"),
 		TEXT("audit service {DBAC9286-B38D-4570-961F-D4D9349AE3D4}: Initialize"), TEXT("[VTank] plugin x {y}: failed to start ("),
 		TEXT("filter x {y}: failed to start (0x80004005)"), TEXT("audit filter ACManager: Initialize")})
@@ -799,6 +816,38 @@ bool FAcFeedbackPresentationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a failure is flagged"), FailedField && FailedField->Value == TEXT("true"));
 	TestFalse(TEXT("its reason is not sent"), Failed.Presentation.ContainsByPredicate(
 		[](const TPair<FString, FString>& Field) { return Field.Value.Contains(TEXT("Users")); }));
+	return true;
+}
+
+// #8961: a report attaches the plugin host's newest crash dump from the last day, not an older one or another file.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFeedbackDecalCrashDumpTest,
+	"Mattekar.Feedback.FindsRecentDecalCrashDump",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcFeedbackDecalCrashDumpTest::RunTest(const FString& Parameters)
+{
+	const FString Folder = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("DecalCrashDump"),
+		FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	IFileManager& Files = IFileManager::Get();
+	const FDateTime Now = FDateTime::UtcNow();
+	TestEqual(TEXT("no folder, no dump"), FAcNativeDecalSidecar::FindRecentCrashDump(Folder, Now), FString());
+	TestTrue(TEXT("the folder is made"), Files.MakeDirectory(*Folder, true));
+	auto Write = [&](const TCHAR* Name, const FTimespan Age)
+	{
+		const FString Path = FPaths::Combine(Folder, Name);
+		TestTrue(FString::Printf(TEXT("%s is written"), Name), FFileHelper::SaveStringToFile(TEXT("MDMP"), *Path));
+		Files.SetTimeStamp(*Path, Now - Age);
+		return Path;
+	};
+	Write(TEXT("DecalHost-20261219-000000-1.dmp"), FTimespan::FromDays(2.0));
+	TestEqual(TEXT("one older than a day is left out"), FAcNativeDecalSidecar::FindRecentCrashDump(Folder, Now), FString());
+	const FString Recent = Write(TEXT("DecalHost-20261220-100000-2.dmp"), FTimespan::FromHours(2.0));
+	Write(TEXT("DecalHost-20261220-090000-3.dmp"), FTimespan::FromHours(3.0));
+	Write(TEXT("Other-20261220-120000-4.dmp"), FTimespan::FromMinutes(1.0));
+	// A clock set back leaves a dump dated ahead of now: its age is unknown, so it is left out.
+	Write(TEXT("DecalHost-20261221-000000-5.dmp"), -FTimespan::FromHours(1.0));
+	TestEqual(TEXT("the newest host dump"), FAcNativeDecalSidecar::FindRecentCrashDump(Folder, Now), Recent);
+	Files.DeleteDirectory(*Folder, false, true);
 	return true;
 }
 

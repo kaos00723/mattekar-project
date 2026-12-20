@@ -139,13 +139,80 @@ void MeasureRavine(uint32 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell
 	OutTiles.Append(MoveTemp(Tiles));
 }
 
+// A bridge divides the bottom of a column into several separate cells.
+// Use one solid outer bank for the path below, never the deck or arch.
+static bool FitRavineFoot(const FAcEnvCell& Cell, const FAcEnvCell& Above,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, const TMap<uint32, FTile>& Tiles,
+	FTransform& OutMount, TArray<uint16>& OutMembers)
+{
+	const FTile* Seat = nullptr;
+	const FAcEnvCellPatch* Bank = nullptr;
+	double Width = 0.;
+	double Center = 0.;
+	uint16 Anchor = 0;
+	for (const FAcEnvCellPortal& Link : Above.Portals)
+	{
+		const FTile* Tile = Tiles.Find(Link.OtherCell);
+		if (!Tile || Tile->Frame.GetTranslation().Z != 0.) { continue; }
+		const FAcEnvCell* Foot = FindCell(Link.OtherCell);
+		if (!Foot || IsBridgeDeck(*Foot)) { continue; }
+		for (const FAcEnvCellPatch& Patch : Foot->Patches)
+		{
+			if (Patch.Outline.Num() != 4 || !FMath::IsNearlyEqual(Patch.Distance, -5., .002) ||
+				FMath::Abs(Patch.Normal.Z) > .001) { continue; }
+			// A broad wall can be split at the abutment. Require a solid
+			// strip wide enough for the seam from the floor to the deck.
+			double Left = -5.;
+			double Right = 5.;
+			for (const double Height : {0., 6.})
+			{
+				double Min = 5.;
+				double Max = -5.;
+				for (const FVector2D& Point : Patch.Outline)
+				{
+					if (!FMath::IsNearlyEqual(Point.Y, Height, .002)) { continue; }
+					Min = FMath::Min(Min, Point.X);
+					Max = FMath::Max(Max, Point.X);
+				}
+				Left = FMath::Max(Left, Min);
+				Right = FMath::Min(Right, Max);
+			}
+			if (Right - Left < 2.8 || Right - Left <= Width) { continue; }
+			Width = Right - Left;
+			Center = (Left + Right) * 50.;
+			Anchor = Link.OtherCell;
+			Bank = &Patch;
+			Seat = Tile;
+		}
+	}
+	if (!Seat || !Bank || FindCell(Anchor) != &Cell) { return false; }
+	const FVector Base = Seat->Frame.GetTranslation();
+	const double Phase = .0031 * Base.X + .0047 * Base.Y;
+	const FVector Normal = Bank->Normal * FVector(1., -1., 1.);
+	const FVector Along = FVector::CrossProduct(Normal, FVector::UpVector);
+	const double Offset = Center + FMath::Min(115., Width * 50. - 130.) * FMath::Sin(Phase);
+	const FVector Point = -500. * Normal + Along * Offset + FVector::UpVector * (192. + 41. * FMath::Cos(Phase));
+	OutMount = FTransform(Along.Rotation(), Seat->LocalSeat(Seat->Frame.TransformPosition(Point)),
+		FVector(Width < 4. ? 1.36 : 1.55, 1., 1.));
+	OutMembers.Reset();
+	OutMembers.Add(Anchor);
+	// A lantern under the arch can live in a different cell from its bank.
+	for (const FAcEnvCellPortal& Link : Cell.Portals)
+	{
+		const FTile* Other = Tiles.Find(Link.OtherCell);
+		if (Other && Other->Frame.GetTranslation().Equals(Base, .01)) { OutMembers.AddUnique(Link.OtherCell); }
+	}
+	return true;
+}
+
 // Alternate high cold seams with smaller wall pockets below them. Each
 // checks for a retained fixture in its own course and the adjoining one.
-const FTile* FChamberSurvey::FindRavineLight(const FAcEnvCell& Cell,
-	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, bool& bOutCeiling, TArray<uint16>& OutMembers)
+bool FChamberSurvey::FindRavineLight(const FAcEnvCell& Cell,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers)
 {
 	const bool bLid = IsRavineLid(Cell);
-	if (!bLid && !Cell.Surfaces.Contains(RavineWall)) { return nullptr; }
+	const bool bFoot = Cell.Surfaces.Contains(FloorSurface) && Cell.Surfaces.Contains(0x0800017B);
+	if (!bLid && !bFoot && !Cell.Surfaces.Contains(RavineWall)) { return false; }
 	const auto Vertical = [](const FAcEnvCell& Part, double Height)
 	{
 		return Part.Portals.FindByPredicate([Height](const FAcEnvCellPortal& Portal)
@@ -156,24 +223,56 @@ const FTile* FChamberSurvey::FindRavineLight(const FAcEnvCell& Cell,
 	};
 	const FAcEnvCellPortal* Link = Vertical(Cell, bLid ? 0. : 6.);
 	const FAcEnvCell* Upper = Link ? FindCell(Link->OtherCell) : nullptr;
-	if (!Upper || !Upper->Surfaces.Contains(RavineWall)) { return nullptr; }
+	if (!Upper || !Upper->Surfaces.Contains(RavineWall)) { return false; }
+	const FAcEnvCell* First = Upper;
+	if (bFoot)
+	{
+		// Follow the two additional courses to the same measured lid.
+		for (int32 Course = 0; Course < 2; ++Course)
+		{
+			const FAcEnvCellPortal* Next = Vertical(*Upper, 6.);
+			Upper = Next ? FindCell(Next->OtherCell) : nullptr;
+			if (!Upper || !Upper->Surfaces.Contains(RavineWall)) { return false; }
+		}
+	}
 	const FAcEnvCellPortal* Top = Vertical(*Upper, 6.);
 	const FAcEnvCell* Lid = Top ? FindCell(Top->OtherCell) : nullptr;
-	if (!Lid || !IsRavineLid(*Lid)) { return nullptr; }
-	const FAcEnvCellPortal* Anchor = bLid ? Top : Vertical(*Upper, 0.);
-	if (!Anchor || FindCell(Anchor->OtherCell) != &Cell) { return nullptr; }
+	if (!Lid || !IsRavineLid(*Lid)) { return false; }
 	if (!RavineTiles.Contains(Top->OtherCell))
 	{
 		MeasureRavine(Top->OtherCell, [&](uint32 Id) { return FindCell(static_cast<uint16>(Id)); }, RavineTiles);
 	}
+	if (bFoot)
+	{
+		bOutCeiling = false;
+		return FitRavineFoot(Cell, *First, FindCell, RavineTiles, OutMount, OutMembers);
+	}
+	const FAcEnvCellPortal* Anchor = bLid ? Top : Vertical(*Upper, 0.);
+	if (!Anchor || FindCell(Anchor->OtherCell) != &Cell) { return false; }
 	const FTile* Tile = RavineTiles.Find(Anchor->OtherCell);
-	if (!Tile) { return nullptr; }
+	if (!Tile) { return false; }
 	const FVector Base = Tile->Frame.GetTranslation();
-	const int32 Phase = FMath::RoundToInt((Base.X + Base.Y) / 1000.);
-	if (bLid != ((Phase & 1) == 0)) { return nullptr; }
+	const int32 Column = FMath::RoundToInt((Base.X + Base.Y) / 1000.);
+	if (bLid != ((Column & 1) == 0)) { return false; }
+	const double Phase = (Base.X + 3. * Base.Y) / 1000.;
+	FVector Point = Base + FVector(110. * FMath::Sin(Phase * 2.), 104. * FMath::Cos(Phase), 0.);
+	FRotator Turn(0., 35. + 49. * Phase, 90.);
+	if (!bLid)
+	{
+		const FPanel* Bank = Tile->Panels.FindByPredicate([&](const FPanel& Panel)
+		{
+			return !Panel.bDoor && (Panel.Base + Panel.Normal * 500.).Equals(Base, .01);
+		});
+		if (!Bank) { return false; }
+		const FVector Along = FVector::CrossProduct(Bank->Normal, FVector::UpVector);
+		Point = Bank->Base + Along * (130. * FMath::Sin(Phase)) + FVector::UpVector * 220.;
+		Turn = Tile->Frame.InverseTransformVectorNoScale(Along).Rotation();
+	}
+	OutMount = FTransform(Turn, Tile->LocalSeat(Point), FVector(bLid ? 2.6 : 1.67, 1., 1.));
 	bOutCeiling = bLid;
+	OutMembers.Reset();
 	OutMembers.Add(Anchor->OtherCell);
 	OutMembers.Add(Link->OtherCell);
-	return Tile;
+	return true;
 }
 }

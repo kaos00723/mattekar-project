@@ -49,7 +49,9 @@ static FText PrivacyNote()
 		"you load Decal and which Decal plugins failed to load, and where you were in the game world. With the "
 		"boxes ticked (a bug report ticks them for you), it also includes a screenshot of the game as it was when you opened this window and a short excerpt of "
 		"the game's log. Before anything is sent, the excerpt has your account name, character names, password, IP "
-		"addresses, server addresses, your Windows user name and chat removed. If you say how to reach you, that is "
+		"addresses, server addresses, your Windows user name and chat removed. If Mattekar's Decal plugin host crashed "
+		"in the last day, the log comes with a crash dump of that program: a snapshot of part of its memory, which "
+		"is not filtered and may hold names or chat it was handling. If you say how to reach you, that is "
 		"sent too, and kept on this computer for your next report. Reports are kept for up to 90 days. Nothing is sent "
 		"unless you press Send.");
 }
@@ -166,7 +168,8 @@ TSharedRef<SWidget> UAcFeedbackWidget::RebuildWidget()
 		LogCheck = Tree.ConstructWidget<UAcUiCheckBox>(UAcUiCheckBox::StaticClass(), TEXT("FeedbackAttachLog"));
 		LogCheck->SetLabel(LOCTEXT("AttachLog", "Attach Part of the Game's Log"));
 		LogCheck->SetToolTipText(LOCTEXT("AttachLogTooltip",
-			"The last few hundred lines, with names, addresses and chat removed. It helps us find what went wrong."));
+			"The last few hundred lines, with names, addresses and chat removed, and a crash dump of the Decal plugin "
+			"host if it crashed in the last day. It helps us find what went wrong."));
 		LogCheck->OnPayloadCheckChanged().AddUObject(this, &UAcFeedbackWidget::HandleLogChanged);
 		AddRow(*Stack, LogCheck);
 		AttachWarningText = MakeWindowText(Tree, TEXT("FeedbackAttachWarning"), FText::GetEmpty(),

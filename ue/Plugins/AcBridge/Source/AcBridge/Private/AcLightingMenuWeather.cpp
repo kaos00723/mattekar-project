@@ -82,6 +82,8 @@ static const TCHAR* const GWeatherStateOverrides[] = {
 	TEXT("ac.weather.ForcePrecipitation"),
 	TEXT("ac.weather.ForceIntensity"),
 	TEXT("ac.weather.ForceLightning"),
+	TEXT("ac.weather.ForceSkyCharacter"),
+	TEXT("ac.weather.ForceSkyDrift"),
 	TEXT("ac.weather.surface.ForceWetness"),
 	TEXT("ac.weather.surface.ForceSnow"),
 	TEXT("ac.weather.surface.ForceSnowClimate"),
@@ -120,6 +122,87 @@ int32 AcLightingMenuWeather::ClearConsoleOverrides()
 		}
 	}
 	return Cleared;
+}
+
+static void SetConsoleInt(const TCHAR* Name, int32 Value)
+{
+	if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name))
+	{
+		Variable->Set(Value, ECVF_SetByConsole);
+	}
+}
+
+static void SetConsoleFloat(const TCHAR* Name, float Value)
+{
+	if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name))
+	{
+		Variable->Set(Value, ECVF_SetByConsole);
+	}
+}
+
+bool AcLightingMenuWeather::ApplyPhasePreset(EPhasePreset Preset, FString& OutStatus)
+{
+	ClearConsoleOverrides();
+
+	switch (Preset)
+	{
+	case EPhasePreset::Cumulus:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 0);
+		SetConsoleFloat(TEXT("ac.weather.ForceSkyCharacter"), 0.10f);
+		SetConsoleFloat(TEXT("ac.weather.ForceSkyDrift"), 0.25f);
+		OutStatus = TEXT("preset: Sunny fair-weather cumulus");
+		return true;
+	case EPhasePreset::Cirrus:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 0);
+		SetConsoleFloat(TEXT("ac.weather.ForceSkyCharacter"), 0.95f);
+		SetConsoleFloat(TEXT("ac.weather.ForceSkyDrift"), -0.35f);
+		OutStatus = TEXT("preset: Sunny sweeping cirrus veil");
+		return true;
+	case EPhasePreset::Cloudy:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 1);
+		SetConsoleFloat(TEXT("ac.weather.ForceSkyCharacter"), 0.50f);
+		SetConsoleFloat(TEXT("ac.weather.ForceSkyDrift"), 0.20f);
+		OutStatus = TEXT("preset: Cloudy stratocumulus");
+		return true;
+	case EPhasePreset::Rain:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 2);
+		SetConsoleInt(TEXT("ac.weather.ForcePrecipitation"), 1);
+		SetConsoleFloat(TEXT("ac.weather.ForceIntensity"), 0.70f);
+		OutStatus = TEXT("preset: Ordinary rain (nimbostratus)");
+		return true;
+	case EPhasePreset::Storm:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 3);
+		SetConsoleInt(TEXT("ac.weather.ForcePrecipitation"), 1);
+		SetConsoleFloat(TEXT("ac.weather.ForceIntensity"), 1.00f);
+		SetConsoleInt(TEXT("ac.weather.ForceLightning"), 1);
+		OutStatus = TEXT("preset: Thunderstorm + sheet lightning");
+		return true;
+	case EPhasePreset::Snow:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 2);
+		SetConsoleInt(TEXT("ac.weather.ForcePrecipitation"), 2);
+		SetConsoleFloat(TEXT("ac.weather.ForceIntensity"), 0.35f);
+		OutStatus = TEXT("preset: Light snow");
+		return true;
+	case EPhasePreset::Blizzard:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 2);
+		SetConsoleInt(TEXT("ac.weather.ForcePrecipitation"), 2);
+		SetConsoleFloat(TEXT("ac.weather.ForceIntensity"), 1.00f);
+		OutStatus = TEXT("preset: Blizzard whiteout");
+		return true;
+	case EPhasePreset::Dust:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 0);
+		SetConsoleInt(TEXT("ac.weather.ForcePrecipitation"), 3);
+		SetConsoleFloat(TEXT("ac.weather.ForceIntensity"), 0.90f);
+		OutStatus = TEXT("preset: Desert dust clouds");
+		return true;
+	case EPhasePreset::Ash:
+		SetConsoleInt(TEXT("ac.weather.ForceState"), 1);
+		SetConsoleInt(TEXT("ac.weather.ForcePrecipitation"), 4);
+		SetConsoleFloat(TEXT("ac.weather.ForceIntensity"), 0.90f);
+		OutStatus = TEXT("preset: Volcanic ash plumes");
+		return true;
+	}
+	return false;
 }
 
 static IConsoleVariable* FindNativeDayPhaseHold()

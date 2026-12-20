@@ -50,7 +50,23 @@ namespace AcCore
 				return static_cast<uint32_t>(std::max<int32_t>(0, CoinValue->second));
 			}
 		}
-		return CountOwnedVendorCurrency(World, CurrencyClass);
+		const uint32_t Owned = CountOwnedVendorCurrency(World, CurrencyClass);
+		if (CurrencyClass == PyrealClass)
+		{
+			return Owned;
+		}
+		// #8968: retail checks an alternate-currency purchase against the vendor profile's count (trade_num), which
+		// the server fills in and which can count a currency it keeps outside the packs (Dreamweave's Class Ability
+		// Points). ACE counts only the items held, and currency items can come and go between profiles, so the items
+		// are counted live and the profile adds only what it counted beyond the items held when it arrived. A carried-out
+		// purchase is answered by a fresh profile (re/offsets/vendor.md "Transactions") whose count still includes the
+		// purchase's charge although the charge was already taken (#8972), so that charge comes off it, as retail takes
+		// m_last_sale off trade_num.
+		const uint64_t ProfileCount = static_cast<uint64_t>(std::max<int32_t>(0, Vendor.CurrencyCount));
+		const uint64_t Accounted = static_cast<uint64_t>(Vendor.CurrencyHeldAtProfile) + Vendor.CurrencySpentBeforeProfile;
+		const uint32_t OutsidePacks = ProfileCount > Accounted ? static_cast<uint32_t>(ProfileCount - Accounted) : 0u;
+		return static_cast<uint32_t>(std::min<uint64_t>(static_cast<uint64_t>(Owned) + OutsidePacks,
+			std::numeric_limits<uint32_t>::max()));
 	}
 
 	uint32_t CountOwnedVendorCurrency(const FShadowState& World, uint32_t CurrencyClass)

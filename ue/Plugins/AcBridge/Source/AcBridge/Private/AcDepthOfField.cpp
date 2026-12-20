@@ -8,15 +8,15 @@ static TAutoConsoleVariable<int32> CVarDepthOfField(TEXT("ac.DepthOfField"), 1,
 	TEXT("Developer switch for the follow camera's depth of field (0 = off whatever the player setting)."));
 // The distance blur reaches half strength past the full-detail ground (#4734): the window's edge ahead,
 // (Radius + 0.5) landblocks (AcGroundWindow, the Land Distance setting), times the Post Processing
-// quality's reach: 1 on Medium and High, 2 on Ultra (user-tuned live), at most 3 px. So the coarse far
-// terrain (#4719) past the edge is always the softer part, and a longer window holds its sharpness
-// farther. 0.2 km / 6 px read as a miniature (tilt-shift): blur that builds through the middle
-// distance shrinks the world; the nearest edge, 1 km at Low, keeps it well past that. Low needs no
-// row: the engine's Post Processing Low sets r.DepthOfFieldQuality 0, which turns depth of field off.
+// quality's reach: 1 on Medium and High, 2 on Ultra (user-tuned live), at most 0.5 px (#8816: lowered
+// from 3 px once far terrain upgraded to native 24 m peaks with rock/snow detail). 0.2 km / 6 px read
+// as a miniature (tilt-shift): blur that builds through the middle distance shrinks the world; the
+// nearest edge, 1 km at Low, keeps it well past that. Low needs no row: the engine's Post Processing
+// Low sets r.DepthOfFieldQuality 0, which turns depth of field off.
 // The cvars override the derived values for tuning; -1 (default) follows them.
 static TAutoConsoleVariable<float> CVarDofBlurRadius(TEXT("ac.DofBlurRadius"), -1.0f,
 	TEXT("Largest distance blur, in pixels at 1920 wide, reached far beyond the half distance (0 = none).\n")
-	TEXT("-1 (default) uses 3."));
+	TEXT("-1 (default) uses 0.5."));
 static TAutoConsoleVariable<float> CVarDofBlurKm(TEXT("ac.DofBlurKm"), -1.0f,
 	TEXT("Distance in km at which the distance blur reaches half of its largest radius.\n")
 	TEXT("-1 (default) follows the Post Processing quality."));
@@ -30,7 +30,7 @@ void AcDepthOfField::GetDistanceBlur(int32 PostProcessQuality, int32 GroundRadiu
 {
 	const float WindowEdgeKm = (FMath::Max(0, GroundRadius) + 0.5f) * AcUtil::AcLandblockMeters / 1000.0f;
 	OutHalfDistanceKm = WindowEdgeKm * (PostProcessQuality >= 3 ? 2.0f : 1.0f);
-	OutRadiusPixels = 3.0f;
+	OutRadiusPixels = 0.5f;
 	const float KmOverride = CVarDofBlurKm.GetValueOnGameThread();
 	if (KmOverride >= 0.0f)
 	{
@@ -88,19 +88,30 @@ void AcDepthOfField::ApplySkyTranslucency(const UObject& Owner, EAcDepthOfFieldS
 	{
 		return;
 	}
-	IConsoleVariable* AutoBeforeDof = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Translucency.AutoBeforeDOF"));
-	if (!AutoBeforeDof)
-	{
-		return;
-	}
 	// The hold is its own SetByCode layer: a value typed at the console still wins, and Unset
 	// drops only this layer, so the cvar returns to whatever value and priority it had before.
-	if (bHeld)
+	// r.DOF.SkyCutoffDistance (engine fork feature/dof-sky-cutoff, #8814) zeroes DOF at sky depth
+	// (> 20 km, safely past max far terrain) so volumetric clouds stay as sharp as stars and moons.
+	if (IConsoleVariable* AutoBeforeDof = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Translucency.AutoBeforeDOF")))
 	{
-		AutoBeforeDof->Set(TEXT("-1"), ECVF_SetByCode);
+		if (bHeld)
+		{
+			AutoBeforeDof->Set(TEXT("-1"), ECVF_SetByCode);
+		}
+		else
+		{
+			AutoBeforeDof->Unset(ECVF_SetByCode);
+		}
 	}
-	else
+	if (IConsoleVariable* SkyCutoff = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DOF.SkyCutoffDistance")))
 	{
-		AutoBeforeDof->Unset(ECVF_SetByCode);
+		if (bHeld)
+		{
+			SkyCutoff->Set(TEXT("2000000"), ECVF_SetByCode);
+		}
+		else
+		{
+			SkyCutoff->Unset(ECVF_SetByCode);
+		}
 	}
 }

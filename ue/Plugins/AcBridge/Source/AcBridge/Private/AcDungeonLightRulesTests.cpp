@@ -285,6 +285,25 @@ bool FAcDarkChamberLightTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Opposite faces of the upper ring carry the other two seams"), Rooms.Num(), 3);
 	Rooms.Reset();
+	for (const int32 Index : {9, 11, 15, 17})
+	{
+		AcDungeonLightRules::Generate(Set, Parts[Index], Find, [](const FAcEnvCell&) { return false; }, Rooms);
+	}
+	if (!TestEqual(TEXT("Two corners light the high roof around the drop"), Rooms.Num(), 2)) { return false; }
+	for (const AcDungeonLightRules::FRuleRoom& Corner : Rooms)
+	{
+		const FAcLightSlot& Pocket = Corner.Room.Slots[0];
+		TestTrue(TEXT("The outer light hangs beneath a vein in the high roof"),
+			Pocket.bCeilingQuartz && Pocket.Mount.GetLocation().Z > 300. &&
+			Pocket.LightLocation().Z < Pocket.Mount.GetLocation().Z);
+		TestTrue(TEXT("A retained lamp in the same bay takes precedence"),
+			Corner.LightReach.Num() == 2 &&
+			AcPrefabLightSlots::Resolve(Corner.Room, RetainedLights, {}).States[0] == EAcLightSlotState::Suppressed);
+	}
+	TestTrue(TEXT("The outer seams cover opposite bays clear of the adjacent doorway lamps"),
+		Rooms[0].LightReach.Contains(0x109) && Rooms[0].LightReach.Contains(0x100) &&
+		Rooms[1].LightReach.Contains(0x111) && Rooms[1].LightReach.Contains(0x108));
+	Rooms.Reset();
 	AcDungeonLightRules::Generate(Set, Parts[2], Find, [](const FAcEnvCell&) { return false; }, Rooms);
 	TestTrue(TEXT("A return counts the nearest doorway along its wall, never the opposite wall"),
 		Rooms.Num() == 1 && Rooms[0].LightReach.Num() == 4 && Rooms[0].LightReach.Contains(0x102) &&

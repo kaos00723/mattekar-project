@@ -155,6 +155,9 @@ namespace AcCore
 		bool IsCooldownOrVitae(uint32_t Id) const { return CooldownAndVitaeIds.count(Id) != 0; }
 		const std::optional<FVendorInfo>& GetVendor() const { return Vendor; }
 		AC_CORE_API bool CloseVendor(uint32_t VendorId);
+		// The charge of a purchase sent and not yet answered, 0 for none. The vendor profile that answers it still
+		// counts the currency it spent (retail's trade_num - m_last_sale), so that profile takes the charge (#8972).
+		void SetPendingVendorCharge(uint32_t Charge) { PendingVendorCharge = Charge; }
 		// Writes one of the player's integer qualities from the client's own side, as retail keeps a value it set
 		// (ClientCombatSystem::SetCombatMode) until the server's quality changes it. False before the player's
 		// description arrives.
@@ -255,6 +258,7 @@ namespace AcCore
 		std::map<uint32_t, FPlayerDescriptionEnchantment> Enchantments;
 		std::set<uint32_t> CooldownAndVitaeIds;
 		std::optional<FVendorInfo> Vendor;
+		uint32_t PendingVendorCharge = 0;
 		FShadowTrade Trade;
 		std::optional<std::map<uint32_t, FShadowFriend>> Friends;
 		std::map<uint32_t, FInboundMessageType> RemovedFriends;

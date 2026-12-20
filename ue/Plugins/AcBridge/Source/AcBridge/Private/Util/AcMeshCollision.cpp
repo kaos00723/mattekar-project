@@ -21,8 +21,9 @@ namespace AcUtil
 		{
 			return;
 		}
-		const bool bAuthoredCore = BodySetup->CollisionTraceFlag == CTF_UseSimpleAsComplex &&
-			BodySetup->AggGeom.GetElementCount() > 0;
+		// A saved simple-as-complex body is the mesh's deliberate camera core, an empty one included: a
+		// foliage mesh with no trunk thick enough to stop the camera (AcFoliageCameraCore) saves it so.
+		const bool bAuthoredCore = BodySetup->CollisionTraceFlag == CTF_UseSimpleAsComplex;
 		if (!bAuthoredCore && BodySetup->CollisionTraceFlag != CTF_UseComplexAsSimple)
 		{
 			BodySetup->CollisionTraceFlag = CTF_UseComplexAsSimple;

@@ -188,4 +188,121 @@ bool FAcSkyCharacterTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("A raining profile never drifts"), AcSkyCharacter::IsDriftAllowed(false, EFamily::Snow, 0.0f));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCloudPhaseProfileTest, "AcBridge.Weather.CloudPhaseProfiles",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCloudPhaseProfileTest::RunTest(const FString& Parameters)
+{
+	using namespace AcSkyCharacter;
+	const float NeutralChar = 0.5f;
+	const float LowChar = 0.0f;
+	const float HighChar = 1.0f;
+	const float ClearDrift = -1.0f;
+	const float CloudDrift = 1.0f;
+
+	// Sunny clear vs Cloudy dry stay visually distinct even at full clearing drift.
+	FCloudPhaseInput SunnyIn;
+	SunnyIn.AuthoredCoverage = 0.2f;
+	SunnyIn.ForceCharacter = &HighChar;
+	SunnyIn.ForceDrift = &ClearDrift;
+	const FCloudVisualProfile SunnyClear = ResolveCloudProfile(SunnyIn);
+
+	FCloudPhaseInput CloudyIn;
+	CloudyIn.AuthoredCoverage = 0.7f;
+	CloudyIn.bCloudyKind = true;
+	CloudyIn.ForceCharacter = &NeutralChar;
+	CloudyIn.ForceDrift = &ClearDrift;
+	const FCloudVisualProfile CloudyCleared = ResolveCloudProfile(CloudyIn);
+
+	TestEqual(TEXT("Sunny clears to an empty lower deck at full negative drift"), SunnyClear.Coverage, 0.0f);
+	TestTrue(TEXT("Sunny carries high wispy cirrus when character favors upper veil"), SunnyClear.CirrusAmount > 0.5f);
+	TestTrue(TEXT("Pure Cloudy retains a moody cloud floor instead of clearing empty"), CloudyCleared.Coverage >= 0.35f);
+	TestTrue(TEXT("Cloudy undersides are cooler/darker than Sunny"),
+		CloudyCleared.BaseAlbedo.R < SunnyClear.BaseAlbedo.R && CloudyCleared.UndersideAO < SunnyClear.UndersideAO);
+
+	// Ordinary rain vs thunderstorm: rain is low broad stratus; storm is taller, denser, darker with anvil.
+	FCloudPhaseInput RainIn;
+	RainIn.AuthoredCoverage = 0.82f;
+	RainIn.bDriftAllowed = false;
+	RainIn.RainIntensity = 0.72f;
+	const FCloudVisualProfile Rain = ResolveCloudProfile(RainIn);
+
+	FCloudPhaseInput StormIn;
+	StormIn.AuthoredCoverage = 1.0f;
+	StormIn.bDriftAllowed = false;
+	StormIn.bStormCapable = true;
+	StormIn.RainIntensity = 1.0f;
+	const FCloudVisualProfile Storm = ResolveCloudProfile(StormIn);
+
+	TestTrue(TEXT("Rain is broken nimbostratus with distant sky breaks and no cirrus"),
+		Rain.Coverage >= 0.52f && Rain.Coverage <= 0.72f && Rain.CirrusAmount == 0.0f);
+	TestTrue(TEXT("Rain is more stratiform than Storm"), Rain.CloudType > Storm.CloudType);
+	TestTrue(TEXT("Storm towers higher and denser with an anvil"),
+		Storm.LayerHeightKm > Rain.LayerHeightKm && Storm.Density > Rain.Density && Storm.AnvilStrength > 0.7f);
+	TestTrue(TEXT("Storm undersides are darker and more occluded than ordinary rain"),
+		Storm.BaseAlbedo.R < Rain.BaseAlbedo.R && Storm.UndersideAO < Rain.UndersideAO);
+	TestTrue(TEXT("Storm keeps heavy thunderhead cover while leaving distant breaks"),
+		Storm.Coverage >= 0.60f && Storm.Coverage <= 0.72f);
+
+	// Blizzard vs Storm: both heavy, but blizzard is low bright diffuse snow squalls, not dark thunderhead.
+	FCloudPhaseInput BlizzardIn;
+	BlizzardIn.AuthoredCoverage = 1.0f;
+	BlizzardIn.bDriftAllowed = false;
+	BlizzardIn.SnowIntensity = 1.0f;
+	BlizzardIn.BlizzardBlend = 1.0f;
+	const FCloudVisualProfile Blizzard = ResolveCloudProfile(BlizzardIn);
+
+	TestTrue(TEXT("Blizzard drops lower than rain while keeping horizon breaks"),
+		Blizzard.Coverage >= 0.75f && Blizzard.Coverage < 0.90f && Blizzard.LayerBottomKm < Rain.LayerBottomKm);
+	TestTrue(TEXT("Blizzard is bright diffuse multi-scattering vs dark storm"),
+		Blizzard.BaseAlbedo.R > Storm.BaseAlbedo.R + 0.3f &&
+		Blizzard.MultiScatterContribution > Storm.MultiScatterContribution + 0.15f);
+
+	// Desert dust warms albedo; volcanic ash darkens and adds plume anvil.
+	FCloudPhaseInput DustIn;
+	DustIn.AuthoredCoverage = 0.35f;
+	DustIn.bDriftAllowed = false;
+	DustIn.DustActivity = 1.0f;
+	const FCloudVisualProfile Dust = ResolveCloudProfile(DustIn);
+	TestTrue(TEXT("Desert dust warms cloud undersides (R > B)"), Dust.BaseAlbedo.R > Dust.BaseAlbedo.B + 0.15f);
+
+	FCloudPhaseInput AshIn;
+	AshIn.AuthoredCoverage = 0.35f;
+	AshIn.bDriftAllowed = false;
+	AshIn.AshActivity = 1.0f;
+	const FCloudVisualProfile Ash = ResolveCloudProfile(AshIn);
+	TestTrue(TEXT("Volcanic ash darkens cloud tops and adds plume spread"),
+		Ash.TopAlbedo.R < SunnyClear.TopAlbedo.R - 0.25f && Ash.AnvilStrength > 0.3f);
+
+	// Moon-sprite altitude budget (< 15 km) holds across every phase and game clock hour.
+	const FCloudVisualProfile Phases[] = { SunnyClear, CloudyCleared, Rain, Storm, Blizzard, Dust, Ash };
+	for (const FCloudVisualProfile& P : Phases)
+	{
+		TestTrue(TEXT("Phase cloud top stays within 15 km moon budget"), P.LayerBottomKm + P.LayerHeightKm <= 15.0f);
+		TestTrue(TEXT("Phase coverage stays in [0, 1]"), P.Coverage >= 0.0f && P.Coverage <= 1.0f);
+		TestTrue(TEXT("Phase density stays positive"), P.Density > 0.0f);
+	}
+	for (int32 Hour = 0; Hour < 24; ++Hour)
+	{
+		FCloudPhaseInput ClockIn;
+		ClockIn.GameSeconds = Hour * 3600.0;
+		ClockIn.AuthoredCoverage = 0.35f;
+		const FCloudVisualProfile P = ResolveCloudProfile(ClockIn);
+		TestTrue(TEXT("Clock cloud top stays within 15 km"), P.LayerBottomKm + P.LayerHeightKm <= 15.0f);
+	}
+	// Character sweep shifts cumulus vs cirrus cleanly.
+	FCloudPhaseInput SweepLow;
+	SweepLow.AuthoredCoverage = 0.35f;
+	SweepLow.ForceCharacter = &LowChar;
+	SweepLow.ForceDrift = &CloudDrift;
+	FCloudPhaseInput SweepHigh = SweepLow;
+	SweepHigh.ForceCharacter = &HighChar;
+	const FCloudVisualProfile Cumulus = ResolveCloudProfile(SweepLow);
+	const FCloudVisualProfile CirrusHeavy = ResolveCloudProfile(SweepHigh);
+	TestTrue(TEXT("Character sweep moves from low dense cumulus to higher wispy cirrus"),
+		Cumulus.Density > CirrusHeavy.Density && Cumulus.LayerBottomKm < CirrusHeavy.LayerBottomKm &&
+		CirrusHeavy.CirrusAmount > Cumulus.CirrusAmount + 0.4f);
+	return true;
+}
 #endif

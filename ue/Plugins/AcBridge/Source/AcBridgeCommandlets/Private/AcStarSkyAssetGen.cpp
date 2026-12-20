@@ -15,6 +15,7 @@
 #include "Materials/MaterialExpressionSceneTexture.h"
 #include "Materials/MaterialExpressionSkyAtmosphereViewLuminance.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTextureObject.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionTime.h"
 #include "Materials/MaterialExpressionTransform.h"
@@ -22,6 +23,10 @@
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionViewProperty.h"
+#include "Materials/MaterialExpressionCloudLayer.h"
+#include "Materials/MaterialExpressionVolumetricAdvancedMaterialInput.h"
+#include "Materials/MaterialExpressionVolumetricAdvancedMaterialOutput.h"
+#include "Engine/VolumeTexture.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "UObject/Package.h"
@@ -239,65 +244,24 @@ static bool BuildFarTerrainMaterial()
 	Material->BlendMode = BLEND_Opaque;
 	Material->SetShadingModel(MSM_DefaultLit);
 	Material->TwoSided = false;
+	// Direct world-space normal output from the baked 24 m normal map + procedural cliff/canopy relief (#8816).
+	Material->bTangentSpaceNormal = false;
+	Material->MaxWorldPositionOffsetDisplacement = 2800.0f;
 	const FAcSkyMaterialGraph Graph{ *Material };
-	UMaterialExpressionScalarParameter* Haze = Graph.Scalar(TEXT("Haze"), 0.0f);
-	// The camera-to-pixel range, not the view depth: the thresholds are ranges from the player, and a view depth
-	// would fade off-axis ground later and shift the fade as the camera turns.
-	UMaterialExpressionDistance* Range = AddSkyExpression<UMaterialExpressionDistance>(*Material);
-	Range->A.Connect(0, AddSkyExpression<UMaterialExpressionWorldPosition>(*Material));
-	Range->B.Connect(0, AddSkyExpression<UMaterialExpressionCameraPositionWS>(*Material));
-	UMaterialExpressionCustom* Fade = Graph.Custom(TEXT("Far terrain: 0 at the window's edge, 1 at the far edge"),
-		CMOT_Float1, TEXT("float T = saturate((Range - FadeStart) / max(FadeEnd - FadeStart, 1.0));\n")
-			TEXT("return T * T * (3.0 - 2.0 * T);"),
-		{ { TEXT("Range"), Range },
-		  { TEXT("FadeStart"), Graph.Scalar(TEXT("FadeStartCm"), 140000.0f) },
-		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) } });
-	// Only Winter adds distant snow. A 96 m grid cannot resolve Spring's narrow
-	// melt fringe, which fades out on the splat before the far tiles take over.
+	UMaterialExpressionWorldPosition* WorldPos = AddSkyExpression<UMaterialExpressionWorldPosition>(*Material);
+	UMaterialExpressionWorldPosition* WorldPosNoWpo = AddSkyExpression<UMaterialExpressionWorldPosition>(*Material);
+	WorldPosNoWpo->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
+	UMaterialExpressionCameraPositionWS* CameraPos = AddSkyExpression<UMaterialExpressionCameraPositionWS>(*Material);
+	UMaterialExpressionCameraVectorWS* CameraVec = AddSkyExpression<UMaterialExpressionCameraVectorWS>(*Material);
 	UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(*Material);
-	UMaterialExpressionTextureCoordinate* WaterMaskUv = Graph.TexCoord(2);
-	UMaterialExpressionCustom* Albedo = Graph.Custom(TEXT("Far terrain: the type colour toned to the ground's, hazed"),
-		CMOT_Float3, TEXT("float Settled = Cover * saturate(Winter);\n")
-			TEXT("float3 Ground = Color.rgb;\n")
-			TEXT("if (Spring > 0.0) Ground = lerp(Ground, AcSpringMeadowColor(Ground, Meadow.y, 0, 0), Spring * Meadow.x);\n")
-			TEXT("if (Autumn > 0.0) Ground = lerp(Ground, AcAutumnMeadowColor(Ground, Dry.y, 0), Autumn * Dry.x);\n")
-			TEXT("Ground = lerp(Ground, Snow.rgb, Settled);\n")
-			TEXT("float Grey = dot(Ground, float3(0.299, 0.587, 0.114));\n")
-			TEXT("float3 Toned = lerp(Grey.xxx, Ground, Saturation * (1.0 - HazeDesaturation * Fade)) * Albedo;\n")
-			TEXT("Toned = Settled > 0.0 ? AcSnowShadeAlbedo(Toned, Normal, Settled, Parameters.CameraVector) : Toned;\n")
-			TEXT("float WaterShare = saturate(WaterMask.x);\n")
-			TEXT("if (WaterShare > 0.001)\n")
-			TEXT("{\n")
-			TEXT("  float SeaShare = saturate(WaterMask.y);\n")
-			TEXT("  float3 WaterBody = lerp(float3(0.005, 0.014, 0.016), float3(0.0022, 0.0098, 0.021), SeaShare);\n")
-			TEXT("  float3 WaterHoriz = lerp(float3(0.008, 0.014, 0.016), float3(0.020, 0.046, 0.068), SeaShare);\n")
-			TEXT("  float WaterFresnel = lerp(0.03, 1.0, pow(1.0 - saturate(abs(Parameters.CameraVector.z)), 3.5)) * 0.90;\n")
-			TEXT("  float3 WaterCol = lerp(WaterBody, WaterHoriz * saturate(WaterHorizonTintScale), WaterFresnel);\n")
-			TEXT("  Toned = lerp(Toned, WaterCol, WaterShare);\n")
-			TEXT("}\n")
-			TEXT("float HazeBlend = lerp(Haze, 1.0, WaterShare) * Fade;\n")
-			TEXT("return Toned * (1.0 - HazeBlend);"),
-		{ { TEXT("Color"), VertexColor }, { TEXT("Cover"), VertexColor },
-		  { TEXT("Normal"), AddSkyExpression<UMaterialExpressionVertexNormalWS>(*Material) },
-		  { TEXT("Snow"), Graph.Vector(TEXT("SettledSnowColor"), FLinearColor::White) },
-		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
-		  { TEXT("Spring"), Graph.Scalar(TEXT("SeasonSpring"), 0.0f) },
-		  { TEXT("Meadow"), Graph.TexCoord(0) },
-		  { TEXT("Autumn"), Graph.Scalar(TEXT("SeasonAutumn"), 0.0f) },
-		  { TEXT("Dry"), Graph.TexCoord(1) },
-		  { TEXT("WaterMask"), WaterMaskUv },
-		  { TEXT("WaterHorizonTintScale"), Graph.Scalar(TEXT("WaterHorizonTintScale"), 1.0f) },
-		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
-		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
-		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },
-		  { TEXT("Haze"), Haze }, { TEXT("Fade"), Fade } });
-	// The vertex colour's alpha (output 4) is the snow cover; Color reads its RGB.
-	Albedo->Inputs[1].Input.Connect(4, VertexColor);
-	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
-	Albedo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcAutumnMeadow.ush"));
+	UMaterialExpressionVertexNormalWS* VertexNormal = AddSkyExpression<UMaterialExpressionVertexNormalWS>(*Material);
+	UMaterialExpressionTextureObjectParameter* NormalCanopyMap = Graph.Texture(TEXT("NormalCanopyMap"));
+	UMaterialExpressionTextureObjectParameter* AlbedoFeatureMap = Graph.Texture(TEXT("AlbedoFeatureMap"));
+	UMaterialExpressionTextureCoordinate* WaterMaskCoord = Graph.TexCoord(2);
+	UMaterialExpressionScalarParameter* FadeStartParam = Graph.Scalar(TEXT("FadeStartCm"), 140000.0f);
 	UMaterialExpressionCustom* Direction = Graph.Custom(
 		TEXT("Far terrain: this compass direction, just above the horizon"), CMOT_Float3, HorizonDirectionCode(),
-		{ { TEXT("ViewDirection"), AddSkyExpression<UMaterialExpressionCameraVectorWS>(*Material) } });
+		{ { TEXT("ViewDirection"), CameraVec } });
 	UMaterialExpressionSkyAtmosphereViewLuminance* Horizon =
 		AddSkyExpression<UMaterialExpressionSkyAtmosphereViewLuminance>(*Material);
 	// WorldDirection is private on the engine class; it is the node's only input.
@@ -305,26 +269,80 @@ static bool BuildFarTerrainMaterial()
 	{
 		WorldDirection->Connect(0, Direction);
 	}
-	UMaterialExpressionCustom* Distance = Graph.Custom(TEXT("Far terrain: the horizon taking over with distance"),
-		CMOT_Float3, TEXT("return Horizon * (lerp(Haze, 1.0, saturate(WaterMask.x)) * Fade);"),
-		{ { TEXT("Horizon"), Horizon }, { TEXT("Haze"), Haze }, { TEXT("Fade"), Fade },
-		  { TEXT("WaterMask"), WaterMaskUv } });
-	UMaterialExpressionCustom* FarRoughness = Graph.Custom(
-		TEXT("Far terrain: matte land, reflective near water fading into horizon sky"), CMOT_Float1,
-		TEXT("float WaterFade = saturate(WaterMask.x) * (1.0 - Fade);\n")
-		TEXT("return lerp(LandRoughness, 0.16, WaterFade);"),
-		{ { TEXT("LandRoughness"), Graph.Scalar(TEXT("Roughness"), 1.0f) },
-		  { TEXT("WaterMask"), WaterMaskUv }, { TEXT("Fade"), Fade } });
-	UMaterialExpressionCustom* FarSpecular = Graph.Custom(
-		TEXT("Far terrain: fade distant water specular out at the horizon ring"), CMOT_Float1,
-		TEXT("return LandSpecular * (1.0 - saturate(WaterMask.x) * Fade);"),
-		{ { TEXT("LandSpecular"), Graph.Scalar(TEXT("Specular"), 0.25f) },
-		  { TEXT("WaterMask"), WaterMaskUv }, { TEXT("Fade"), Fade } });
+	UMaterialExpressionCustom* Wpo = Graph.Custom(
+		TEXT("Far terrain: distance-faded alpine peak silhouette cragging (#8816)"),
+		CMOT_Float3,
+		TEXT("return AcFarEvaluateWpo(WorldPos, CameraPos, VertexNormal, WaterMask, FadeStart);"),
+		{ { TEXT("WorldPos"), WorldPosNoWpo },
+		  { TEXT("CameraPos"), CameraPos },
+		  { TEXT("VertexNormal"), VertexNormal },
+		  { TEXT("WaterMask"), WaterMaskCoord },
+		  { TEXT("FadeStart"), FadeStartParam } });
+	Wpo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcFarTerrain.ush"));
+	UMaterialExpressionCustom* Eval = Graph.Custom(
+		TEXT("Far terrain: 24 m maps, slope cliffs, woodland canopy, cavity, water and weather-reconciled horizon (#8816)"),
+		CMOT_Float3,
+		TEXT("float3 BaseCol = 0.0f;\n")
+		TEXT("float3 WorldNorm = float3(0.0f, 0.0f, 1.0f);\n")
+		TEXT("float3 Emissive = 0.0f;\n")
+		TEXT("float Rough = 1.0f;\n")
+		TEXT("float Spec = 0.25f;\n")
+		TEXT("AcFarEvaluateSurface(WorldPos, CameraPos, CameraVec, Color.rgb, Cover, VertexNormal, ")
+		TEXT("Meadow, Dry, WaterMask, TileUV, NormalCanopyMap, NormalCanopyMapSampler, ")
+		TEXT("AlbedoFeatureMap, AlbedoFeatureMapSampler, Snow.rgb, Winter, Spring, Autumn, ")
+		TEXT("WaterHorizonTintScale, Saturation, Albedo, HazeDesaturation, Haze, WeatherFogStrength, ")
+		TEXT("LandRoughness, LandSpecular, FadeStart, FadeEnd, Horizon.rgb, ")
+		TEXT("BaseCol, WorldNorm, Emissive, Rough, Spec);\n")
+		TEXT("OutWorldNormal = WorldNorm;\n")
+		TEXT("OutEmissive = Emissive;\n")
+		TEXT("OutRoughness = Rough;\n")
+		TEXT("OutSpecular = Spec;\n")
+		TEXT("return BaseCol;"),
+		{ { TEXT("WorldPos"), WorldPos },
+		  { TEXT("CameraPos"), CameraPos },
+		  { TEXT("CameraVec"), CameraVec },
+		  { TEXT("Color"), VertexColor },
+		  { TEXT("Cover"), VertexColor },
+		  { TEXT("VertexNormal"), VertexNormal },
+		  { TEXT("Meadow"), Graph.TexCoord(0) },
+		  { TEXT("Dry"), Graph.TexCoord(1) },
+		  { TEXT("WaterMask"), WaterMaskCoord },
+		  { TEXT("TileUV"), Graph.TexCoord(3) },
+		  { TEXT("NormalCanopyMap"), NormalCanopyMap },
+		  { TEXT("AlbedoFeatureMap"), AlbedoFeatureMap },
+		  { TEXT("Snow"), Graph.Vector(TEXT("SettledSnowColor"), FLinearColor::White) },
+		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
+		  { TEXT("Spring"), Graph.Scalar(TEXT("SeasonSpring"), 0.0f) },
+		  { TEXT("Autumn"), Graph.Scalar(TEXT("SeasonAutumn"), 0.0f) },
+		  { TEXT("WaterHorizonTintScale"), Graph.Scalar(TEXT("WaterHorizonTintScale"), 1.0f) },
+		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 1.0f) },
+		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 1.0f) },
+		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.0f) },
+		  { TEXT("Haze"), Graph.Scalar(TEXT("Haze"), 0.0f) },
+		  { TEXT("WeatherFogStrength"), Graph.Scalar(TEXT("WeatherFogStrength"), 0.0f) },
+		  { TEXT("LandRoughness"), Graph.Scalar(TEXT("Roughness"), 0.92f) },
+		  { TEXT("LandSpecular"), Graph.Scalar(TEXT("Specular"), 0.25f) },
+		  { TEXT("FadeStart"), FadeStartParam },
+		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) },
+		  { TEXT("Horizon"), Horizon } });
+	// VertexColor alpha (output 4) carries winter snow cover; Color reads RGB.
+	Eval->Inputs[4].Input.Connect(4, VertexColor);
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcAutumnMeadow.ush"));
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcFarTerrain.ush"));
+	Eval->AdditionalOutputs.Add({ TEXT("OutWorldNormal"), CMOT_Float3 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutEmissive"), CMOT_Float3 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutRoughness"), CMOT_Float1 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutSpecular"), CMOT_Float1 });
+	Eval->RebuildOutputs();
+
 	UMaterialEditorOnlyData& Inputs = *Material->GetEditorOnlyData();
-	Inputs.BaseColor.Connect(0, Albedo);
-	Inputs.EmissiveColor.Connect(0, Distance);
-	Inputs.Roughness.Connect(0, FarRoughness);
-	Inputs.Specular.Connect(0, FarSpecular);
+	Inputs.BaseColor.Connect(0, Eval);
+	Inputs.Normal.Connect(1, Eval);
+	Inputs.EmissiveColor.Connect(2, Eval);
+	Inputs.Roughness.Connect(3, Eval);
+	Inputs.Specular.Connect(4, Eval);
+	Inputs.WorldPositionOffset.Connect(0, Wpo);
 	if (!UAcWorldMaterialWeatherLibrary::SetWeatherExemption(Material, TEXT("distant-terrain")))
 	{
 		return false;
@@ -715,6 +733,268 @@ static bool BuildWinterGrade()
 	});
 }
 
+// ---- M_AcVolumetricCloud: dual-layer phase-driven volumetric clouds (UAcWeatherDomain, #8814) ----
+// Volume material using the shared 2D macro coverage field in AcCloudField.ush (also shared by
+// simulated directional cloud shadows in #8815) plus UE's cooked 3D Perlin-Worley shape and
+// erosion volumes. Evaluates a lower cumulus/stratus/cumulonimbus deck and an independent upper
+// wispy cirrus veil in one raymarch, with conservative-density empty-space skipping.
+static bool BuildVolumetricCloudMaterial()
+{
+	const TCHAR* const AssetName = TEXT("M_AcVolumetricCloud");
+	const FString PackageName = FString(SkyPackageRoot) + AssetName;
+	UMaterial* Material = LoadObject<UMaterial>(nullptr, *(PackageName + TEXT(".") + AssetName));
+	UPackage* Package = Material ? Material->GetOutermost() : CreatePackage(*PackageName);
+	if (!Package)
+	{
+		return false;
+	}
+	const bool bCreated = Material == nullptr;
+	if (!Material)
+	{
+		Material = NewObject<UMaterial>(Package, AssetName, RF_Public | RF_Standalone | RF_Transactional);
+	}
+	if (!Material)
+	{
+		return false;
+	}
+	UVolumeTexture* ShapeTex = LoadObject<UVolumeTexture>(nullptr,
+		TEXT("/Engine/EngineSky/VolumetricClouds/T_VolumeNoiseShape128.T_VolumeNoiseShape128"));
+	UVolumeTexture* ErosionTex = LoadObject<UVolumeTexture>(nullptr,
+		TEXT("/Engine/EngineSky/VolumetricClouds/T_VolumeNoiseErosion32.T_VolumeNoiseErosion32"));
+	if (!ShapeTex || !ErosionTex)
+	{
+		UE_LOG(LogAcStarSkyGen, Error, TEXT("M_AcVolumetricCloud: missing engine cloud volume textures"));
+		return false;
+	}
+
+	Material->GetExpressionCollection().Empty();
+	Material->MaterialDomain = MD_Volume;
+	Material->BlendMode = BLEND_Additive;
+	Material->SetShadingModel(MSM_DefaultLit);
+	Material->bUsedWithVolumetricCloud = true;
+
+	const FAcSkyMaterialGraph Graph{ *Material };
+	UMaterialExpressionWorldPosition* WorldPos = AddSkyExpression<UMaterialExpressionWorldPosition>(*Material);
+	UMaterialExpressionCameraPositionWS* CameraPos = AddSkyExpression<UMaterialExpressionCameraPositionWS>(*Material);
+	UMaterialExpressionCloudSampleAttribute* CloudAttr = AddSkyExpression<UMaterialExpressionCloudSampleAttribute>(*Material);
+	UMaterialExpressionVectorParameter* CloudTravel = Graph.Vector(TEXT("CloudTravel"), FLinearColor(0.0f, 0.0f, 900000.0f));
+	UMaterialExpressionVectorParameter* WindDirection = Graph.Vector(TEXT("WindDirection"), FLinearColor(0.819f, 0.574f, 0.0f));
+	UMaterialExpressionScalarParameter* Coverage = Graph.Scalar(TEXT("Coverage"), 0.38f);
+	UMaterialExpressionScalarParameter* CloudType = Graph.Scalar(TEXT("CloudType"), 0.25f);
+	UMaterialExpressionScalarParameter* Density = Graph.Scalar(TEXT("Density"), 0.028f);
+	UMaterialExpressionScalarParameter* Erosion = Graph.Scalar(TEXT("Erosion"), 0.78f);
+	UMaterialExpressionScalarParameter* LowerTopFrac = Graph.Scalar(TEXT("LowerTopFrac"), 0.48f);
+	UMaterialExpressionScalarParameter* AnvilStrength = Graph.Scalar(TEXT("AnvilStrength"), 0.0f);
+	UMaterialExpressionScalarParameter* CirrusAmount = Graph.Scalar(TEXT("CirrusAmount"), 0.35f);
+	UMaterialExpressionVectorParameter* BaseAlbedo = Graph.Vector(TEXT("BaseAlbedo"), FLinearColor(0.90f, 0.92f, 0.95f));
+	UMaterialExpressionVectorParameter* TopAlbedo = Graph.Vector(TEXT("TopAlbedo"), FLinearColor(0.99f, 0.99f, 1.0f));
+	UMaterialExpressionScalarParameter* UndersideAO = Graph.Scalar(TEXT("UndersideAO"), 0.72f);
+	UMaterialExpressionScalarParameter* PhaseG = Graph.Scalar(TEXT("PhaseG"), 0.68f);
+	UMaterialExpressionScalarParameter* PhaseG2 = Graph.Scalar(TEXT("PhaseG2"), -0.28f);
+	UMaterialExpressionScalarParameter* PhaseBlend = Graph.Scalar(TEXT("PhaseBlend"), 0.55f);
+	UMaterialExpressionScalarParameter* MultiScatterContribution = Graph.Scalar(TEXT("MultiScatterContribution"), 0.72f);
+	UMaterialExpressionScalarParameter* MultiScatterOcclusion = Graph.Scalar(TEXT("MultiScatterOcclusion"), 0.42f);
+	UMaterialExpressionScalarParameter* MultiScatterEccentricity = Graph.Scalar(TEXT("MultiScatterEccentricity"), 0.55f);
+	UMaterialExpressionVectorParameter* LightningFlashPosKm = Graph.Vector(TEXT("LightningFlashPosKm"), FLinearColor::Black);
+	UMaterialExpressionScalarParameter* LightningFlashIntensity = Graph.Scalar(TEXT("LightningFlashIntensity"), 0.0f);
+	UMaterialExpressionVectorParameter* HorizonMistColor = Graph.Vector(TEXT("HorizonMistColor"), FLinearColor(0.45f, 0.50f, 0.55f));
+	UMaterialExpressionScalarParameter* HorizonMistStrength = Graph.Scalar(TEXT("HorizonMistStrength"), 0.0f);
+
+	UMaterialExpressionTextureObject* ShapeVolume = AddSkyExpression<UMaterialExpressionTextureObject>(*Material);
+	ShapeVolume->Texture = ShapeTex;
+	ShapeVolume->AutoSetSampleType();
+	UMaterialExpressionTextureObject* ErosionVolume = AddSkyExpression<UMaterialExpressionTextureObject>(*Material);
+	ErosionVolume->Texture = ErosionTex;
+	ErosionVolume->AutoSetSampleType();
+
+	// Conservative 2D macro evaluation: skips 3D fetches and leaps across empty sky/inter-layer/horizon gaps.
+	UMaterialExpressionCustom* Conservative = Graph.Custom(
+		TEXT("Volumetric clouds: conservative 2D macro coverage and height envelope"),
+		CMOT_Float4,
+		TEXT("return AcCloudEvaluateConservative(WorldPos, CameraPos, NormAltitude, ")
+		TEXT("CloudTravel.xy, CloudTravel.z, Coverage, CloudType, LowerTopFrac, AnvilStrength, ")
+		TEXT("CirrusAmount, WindDirection.xy);"),
+		{ { TEXT("WorldPos"), WorldPos },
+		  { TEXT("CameraPos"), CameraPos },
+		  { TEXT("NormAltitude"), CloudAttr },
+		  { TEXT("CloudTravel"), CloudTravel },
+		  { TEXT("WindDirection"), WindDirection },
+		  { TEXT("Coverage"), Coverage },
+		  { TEXT("CloudType"), CloudType },
+		  { TEXT("LowerTopFrac"), LowerTopFrac },
+		  { TEXT("AnvilStrength"), AnvilStrength },
+		  { TEXT("CirrusAmount"), CirrusAmount } });
+	// Output 2 of CloudSampleAttribute is NormAltitudeInLayer (guarded for non-cloud passes).
+	Conservative->Inputs[2].Input.Connect(2, CloudAttr);
+	Conservative->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcCloudField.ush"));
+
+	UMaterialExpressionVolumetricAdvancedMaterialOutput* VolOut =
+		AddSkyExpression<UMaterialExpressionVolumetricAdvancedMaterialOutput>(*Material);
+	VolOut->PerSamplePhaseEvaluation = false;
+	VolOut->MultiScatteringApproximationOctaveCount = 2;
+	VolOut->bGroundContribution = false;
+	VolOut->bGrayScaleMaterial = false;
+	VolOut->bRayMarchVolumeShadow = true;
+	VolOut->bClampMultiScatteringContribution = true;
+	VolOut->PhaseG.Connect(0, PhaseG);
+	VolOut->PhaseG2.Connect(0, PhaseG2);
+	VolOut->PhaseBlend.Connect(0, PhaseBlend);
+	VolOut->MultiScatteringContribution.Connect(0, MultiScatterContribution);
+	VolOut->MultiScatteringOcclusion.Connect(0, MultiScatterOcclusion);
+	VolOut->MultiScatteringEccentricity.Connect(0, MultiScatterEccentricity);
+	VolOut->ConservativeDensity.Connect(0, Conservative);
+
+	// Main volume evaluation consumes cached conservative data (output 1 = float4).
+	UMaterialExpressionVolumetricAdvancedMaterialInput* VolIn =
+		AddSkyExpression<UMaterialExpressionVolumetricAdvancedMaterialInput>(*Material);
+	UMaterialExpressionCustom* Eval = Graph.Custom(
+		TEXT("Volumetric clouds: dual-layer 3D shaping, albedo gradient, AO and sheet lightning"),
+		CMOT_Float3,
+		TEXT("float3 Extinction = 0.0f;\n")
+		TEXT("float3 Albedo = 1.0f;\n")
+		TEXT("float3 Emissive = 0.0f;\n")
+		TEXT("float AO = 1.0f;\n")
+		TEXT("AcCloudEvaluateVolume(WorldPos, CameraPos, NormAltitude, ConservativeData, ")
+		TEXT("ShapeVolume, ShapeVolumeSampler, ErosionVolume, ErosionVolumeSampler, ")
+		TEXT("CloudTravel.xy, CloudTravel.z, WindDirection.z, CloudType, Density, Erosion, AnvilStrength, ")
+		TEXT("BaseAlbedo, TopAlbedo, UndersideAO, float4(LightningFlashPosKm, LightningFlashIntensity), ")
+		TEXT("HorizonMistColor, HorizonMistStrength, Extinction, Albedo, Emissive, AO);\n")
+		TEXT("OutAlbedo = Albedo;\n")
+		TEXT("OutEmissive = Emissive;\n")
+		TEXT("OutAO = AO;\n")
+		TEXT("return Extinction;"),
+		{ { TEXT("WorldPos"), WorldPos },
+		  { TEXT("CameraPos"), CameraPos },
+		  { TEXT("NormAltitude"), CloudAttr },
+		  { TEXT("ConservativeData"), VolIn },
+		  { TEXT("ShapeVolume"), ShapeVolume },
+		  { TEXT("ErosionVolume"), ErosionVolume },
+		  { TEXT("CloudTravel"), CloudTravel },
+		  { TEXT("WindDirection"), WindDirection },
+		  { TEXT("CloudType"), CloudType },
+		  { TEXT("Density"), Density },
+		  { TEXT("Erosion"), Erosion },
+		  { TEXT("AnvilStrength"), AnvilStrength },
+		  { TEXT("BaseAlbedo"), BaseAlbedo },
+		  { TEXT("TopAlbedo"), TopAlbedo },
+		  { TEXT("UndersideAO"), UndersideAO },
+		  { TEXT("LightningFlashPosKm"), LightningFlashPosKm },
+		  { TEXT("LightningFlashIntensity"), LightningFlashIntensity },
+		  { TEXT("HorizonMistColor"), HorizonMistColor },
+		  { TEXT("HorizonMistStrength"), HorizonMistStrength } });
+	// Reconnect NormAltitude (output 2) and ConservativeData (output 1 = float4).
+	Eval->Inputs[2].Input.Connect(2, CloudAttr);
+	Eval->Inputs[3].Input.Connect(1, VolIn);
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcCloudField.ush"));
+	Eval->AdditionalOutputs.Add({ TEXT("OutAlbedo"), CMOT_Float3 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutEmissive"), CMOT_Float3 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutAO"), CMOT_Float1 });
+	Eval->RebuildOutputs();
+
+	UMaterialEditorOnlyData& Inputs = *Material->GetEditorOnlyData();
+	Inputs.SubsurfaceColor.Connect(0, Eval); // Extinction in MD_Volume (VolumetricCloud.usf)
+	Inputs.BaseColor.Connect(1, Eval);       // OutAlbedo
+	Inputs.EmissiveColor.Connect(2, Eval);   // OutEmissive (sheet lightning)
+	Inputs.AmbientOcclusion.Connect(3, Eval); // OutAO (per-deck underside occlusion)
+
+	Material->PostEditChange();
+	Material->MarkPackageDirty();
+	if (bCreated)
+	{
+		FAssetRegistryModule::AssetCreated(Material);
+	}
+	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	Args.SaveFlags = SAVE_NoError;
+	const bool bSaved = UPackage::SavePackage(Package, Material, *Filename, Args);
+	UE_LOG(LogAcStarSkyGen, Display, TEXT("%s %s"), bSaved ? TEXT("Generated") : TEXT("FAILED"), *PackageName);
+	return bSaved;
+}
+
+// ---- M_AcCloudShadows: simulated rolling cloud shadows (UAcLightingController, #8815) ----
+// Light function material attached to the overworld geometry directional sun light(s).
+// Reuses AcCloudEvaluateShadow in AcCloudField.ush so rolling ground shadows stay 1:1 locked to
+// M_AcVolumetricCloud's sky gaps with zero volumetric shadow raymarching cost.
+static bool BuildCloudShadowMaterial()
+{
+	const TCHAR* const AssetName = TEXT("M_AcCloudShadows");
+	const FString PackageName = FString(SkyPackageRoot) + AssetName;
+	UMaterial* Material = LoadObject<UMaterial>(nullptr, *(PackageName + TEXT(".") + AssetName));
+	UPackage* Package = Material ? Material->GetOutermost() : CreatePackage(*PackageName);
+	const bool bCreated = !Material;
+	if (!Material)
+	{
+		Material = NewObject<UMaterial>(Package, AssetName, RF_Public | RF_Standalone);
+	}
+	UVolumeTexture* ShapeTex = LoadObject<UVolumeTexture>(nullptr,
+		TEXT("/Engine/EngineSky/VolumetricClouds/T_VolumeNoiseShape128.T_VolumeNoiseShape128"));
+	if (!ShapeTex)
+	{
+		UE_LOG(LogAcStarSkyGen, Error, TEXT("M_AcCloudShadows: missing T_VolumeNoiseShape128"));
+		return false;
+	}
+
+	Material->GetExpressionCollection().Empty();
+	Material->MaterialDomain = MD_LightFunction;
+	Material->BlendMode = BLEND_Opaque;
+	Material->SetShadingModel(MSM_Unlit);
+
+	const FAcSkyMaterialGraph Graph{ *Material };
+	UMaterialExpressionWorldPosition* WorldPos = AddSkyExpression<UMaterialExpressionWorldPosition>(*Material);
+	UMaterialExpressionTextureObject* ShapeVolume = AddSkyExpression<UMaterialExpressionTextureObject>(*Material);
+	ShapeVolume->Texture = ShapeTex;
+	ShapeVolume->AutoSetSampleType();
+	UMaterialExpressionVectorParameter* CloudTravel = Graph.Vector(
+		TEXT("CloudTravel"), FLinearColor(0.0f, 0.0f, 620000.0f, 0.0f));
+	UMaterialExpressionVectorParameter* SunDirection = Graph.Vector(
+		TEXT("SunDirection"), FLinearColor(0.0f, 0.0f, 1.0f, 0.0f));
+	UMaterialExpressionVectorParameter* WindDirection = Graph.Vector(
+		TEXT("WindDirection"), FLinearColor(0.819f, 0.574f, 0.0f, 0.0f));
+	UMaterialExpressionScalarParameter* Coverage = Graph.Scalar(TEXT("Coverage"), 0.0f);
+	UMaterialExpressionScalarParameter* CloudType = Graph.Scalar(TEXT("CloudType"), 0.25f);
+	UMaterialExpressionScalarParameter* AnvilStrength = Graph.Scalar(TEXT("AnvilStrength"), 0.0f);
+	UMaterialExpressionScalarParameter* CloudShadowHeightCm = Graph.Scalar(TEXT("CloudShadowHeightCm"), 280000.0f);
+	UMaterialExpressionScalarParameter* CloudShadowThicknessCm = Graph.Scalar(TEXT("CloudShadowThicknessCm"), 450000.0f);
+	UMaterialExpressionScalarParameter* ShadowStrength = Graph.Scalar(TEXT("ShadowStrength"), 0.0f);
+	UMaterialExpressionScalarParameter* ShadowMinTransmittance = Graph.Scalar(TEXT("ShadowMinTransmittance"), 0.12f);
+
+	UMaterialExpressionCustom* Eval = Graph.Custom(
+		TEXT("Simulated directional cloud shadows locked to AcCloudField.ush (#8815)"),
+		CMOT_Float3,
+		TEXT("return AcCloudEvaluateShadow(WorldPos, ShapeVolume, ShapeVolumeSampler, CloudTravel.xy, ")
+		TEXT("CloudTravel.z, WindDirection.z, Coverage, CloudType, AnvilStrength, WindDirection.xy, ")
+		TEXT("SunDirection.xyz, CloudShadowHeightCm, CloudShadowThicknessCm, ShadowStrength, ShadowMinTransmittance);"),
+		{ { TEXT("WorldPos"), WorldPos },
+		  { TEXT("ShapeVolume"), ShapeVolume },
+		  { TEXT("CloudTravel"), CloudTravel },
+		  { TEXT("SunDirection"), SunDirection },
+		  { TEXT("WindDirection"), WindDirection },
+		  { TEXT("Coverage"), Coverage },
+		  { TEXT("CloudType"), CloudType },
+		  { TEXT("AnvilStrength"), AnvilStrength },
+		  { TEXT("CloudShadowHeightCm"), CloudShadowHeightCm },
+		  { TEXT("CloudShadowThicknessCm"), CloudShadowThicknessCm },
+		  { TEXT("ShadowStrength"), ShadowStrength },
+		  { TEXT("ShadowMinTransmittance"), ShadowMinTransmittance } });
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcCloudField.ush"));
+	Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Eval);
+
+	Material->PostEditChange();
+	Material->MarkPackageDirty();
+	if (bCreated)
+	{
+		FAssetRegistryModule::AssetCreated(Material);
+	}
+	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	Args.SaveFlags = SAVE_NoError;
+	const bool bSaved = UPackage::SavePackage(Package, Material, *Filename, Args);
+	UE_LOG(LogAcStarSkyGen, Display, TEXT("%s %s"), bSaved ? TEXT("Generated") : TEXT("FAILED"), *PackageName);
+	return bSaved;
+}
+
 int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 {
 	if (FParse::Param(*Params, TEXT("AuroraOnly")))
@@ -729,8 +1009,18 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 	{
 		return BuildWinterGrade() ? 0 : 1;
 	}
+	if (FParse::Param(*Params, TEXT("VolumetricCloudOnly")))
+	{
+		return BuildVolumetricCloudMaterial() ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("CloudShadowsOnly")))
+	{
+		return BuildCloudShadowMaterial() ? 0 : 1;
+	}
 	bool bOk = true;
 	bOk &= BuildFarTerrainMaterial();
+	bOk &= BuildVolumetricCloudMaterial();
+	bOk &= BuildCloudShadowMaterial();
 	bOk &= BuildWinterAurora();
 	bOk &= BuildSkyMaterial(TEXT("M_AcHorizonFill"), BLEND_Translucent, MTP_BeforeDOF, [](const FAcSkyMaterialGraph& Graph)
 	{

@@ -145,4 +145,52 @@ bool FAcDeepGalleryTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcGalleryArchTest, "Mattekar.WorldStream.EarthTunnel.Chamber.GalleryArch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcGalleryArchTest::RunTest(const FString&)
+{
+	using namespace AcDarkChamber;
+	// A high bay beside the hanging block and one above a balcony
+	// both have four metres of wall between the upper sill and lid.
+	for (const bool bDropped : {false, true})
+	{
+		FTile Bay;
+		Bay.bDroppedCenter = bDropped;
+		Bay.Gallery = bDropped ? EGallery::None : EGallery::Tiered;
+		const double Sill = bDropped ? 600. : 1200.;
+		Bay.Frame.SetTranslation(FVector(1000., 0., Sill));
+		if (!bDropped)
+		{
+			Bay.Panels.Add(FPanel{FVector(1500., 0., Sill), -FVector::XAxisVector, 400.});
+		}
+		FAcEnvCell Cell;
+		FAcEnvCellPatch& Lid = Cell.Patches.AddDefaulted_GetRef();
+		Lid.Slot = Cell.Surfaces.Add(OchreRoof);
+		Lid.Normal = -FVector::UpVector;
+		Lid.Distance = -4.;
+		Lid.Outline = {{-5., -5.}, {5., -5.}, {5., 5.}, {-5., 5.}};
+		const TArray<FProcMeshSection> Roof = Build(Cell, Bay);
+		if (!TestFalse(TEXT("Built the upper bay"), Roof.IsEmpty())) { return false; }
+		for (const FProcMeshSection& Level : Roof)
+		{
+			TestTrue(TEXT("The vault rises toward the original plane between shoulders"),
+				Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+					{ return FMath::Abs(Vertex.Position.X) < 250. && Vertex.Position.Z > 380.; }));
+			TestTrue(TEXT("The outer shoulder keeps its depth"),
+				Level.ProcVertexBuffer.ContainsByPredicate([](const FProcMeshVertex& Vertex)
+					{ return Vertex.Position.X > 350. && Vertex.Position.Z < 330.; }));
+		}
+		if (!bDropped)
+		{
+			Bay.Panels[0].bDoor = true;
+			const FVector Head = Bay.LocalSeat(FVector(1500., 0., Sill + 300.));
+			const FVector Crown = Bay.LocalSeat(FVector(1500., 0., Sill + 400.));
+			TestTrue(TEXT("Leave the high opening clear and keep rock above it"),
+				Head.Z > 275. && Crown.Z - Head.Z > 50.);
+		}
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

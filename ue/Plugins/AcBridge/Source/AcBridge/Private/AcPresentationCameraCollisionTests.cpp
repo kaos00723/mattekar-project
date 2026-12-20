@@ -248,6 +248,14 @@ bool FAcPresentationCameraCoreTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Camera sphere passes through outer render branches"), World->SweepSingleByChannel(Hit,
 		FVector(200, 50, 0), FVector(-200, 50, 0), FQuat::Identity, ECC_Camera,
 		FCollisionShape::MakeSphere(10.0f), Query));
+	// A plant with no trunk saves an empty core (AcFoliageCameraCore): it stays empty, and the camera passes.
+	Body->AggGeom.EmptyElements();
+	Body->InvalidatePhysicsData();
+	Body->CreatePhysicsMeshes();
+	AcUtil::EnableCameraCollision(Component);
+	TestEqual(TEXT("An empty saved core survives reconciliation"), Body->CollisionTraceFlag.GetValue(), CTF_UseSimpleAsComplex);
+	TestNull(TEXT("Camera passes through a plant with an empty core"),
+		PresentationCameraFirstBlocker(*World, FVector(200, 0, 0), FVector(-200, 0, 0)));
 	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }

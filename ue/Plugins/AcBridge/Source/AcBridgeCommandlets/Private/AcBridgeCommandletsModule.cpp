@@ -1,5 +1,6 @@
 #include "Modules/ModuleManager.h"
 #include "AcAuthoredMeshCollision.h"
+#include "AcFoliageCameraCore.h"
 #include "AcReducedLodSectionsSaveGuard.h"
 #include "AcSurfaceTierSaveHook.h"
 #include "AcRenditionCommandletLog.h"
@@ -33,6 +34,13 @@ static void AcApplyCollisionLodOnSave(UObject* Object, FObjectPreSaveContext Con
 	if (!AcAuthoredMeshCollision::IsInScope(PackageName))
 	{
 		return;
+	}
+	// Foliage answers the camera only at its trunk and keeps the rain off with its leaves, whichever
+	// importer or editor action wrote it.
+	if (AcFoliageCameraCore::ApplyFoliageCollision(*Mesh))
+	{
+		UE_LOG(LogAcRenditionCommandlet, Display, TEXT("%s saves its foliage canopy and a camera core of %d hull(s)."),
+			*Mesh->GetPathName(), Mesh->GetBodySetup() ? Mesh->GetBodySetup()->AggGeom.ConvexElems.Num() : 0);
 	}
 	const int32 Before = Mesh->LODForCollision;
 	if (AcAuthoredMeshCollision::ApplyWantedCollisionLod(*Mesh))

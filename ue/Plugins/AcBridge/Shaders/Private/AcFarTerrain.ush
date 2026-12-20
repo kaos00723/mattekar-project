@@ -1,0 +1,393 @@
+// Distant terrain surface shading (issue #8816).
+// Samples per-tile runtime-baked 24 m maps (NormalCanopyMap, AlbedoFeatureMap) and adds
+// slope-driven cliff rock strata, dappled distant forest canopy massing, macro terrain cavity,
+// 24 m water/road precision, and square-aligned horizon blending reconciled with weather fog.
+#pragma once
+
+float AcFarHash12(float2 P)
+{
+	float3 P3 = frac(float3(P.xyx) * 0.1031f);
+	P3 += dot(P3, P3.yzx + 33.33f);
+	return frac((P3.x + P3.y) * P3.z);
+}
+
+float AcFarNoise2D(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 U = F * F * (3.0f - 2.0f * F);
+	float A = AcFarHash12(I);
+	float B = AcFarHash12(I + float2(1.0f, 0.0f));
+	float C = AcFarHash12(I + float2(0.0f, 1.0f));
+	float D = AcFarHash12(I + float2(1.0f, 1.0f));
+	return lerp(lerp(A, B, U.x), lerp(C, D, U.x), U.y);
+}
+
+float AcFarFbm2(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float Sum = 0.65f * AcFarNoise2D(P);
+	P = mul(Rot, P) * 2.07f + float2(13.1f, 7.7f);
+	Sum += 0.35f * AcFarNoise2D(P);
+	return Sum;
+}
+
+// Sharp ridged multi-fractal noise for alpine crags, rocky buttresses, and snow-filled gullies.
+float AcFarRidged2(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float N0 = 1.0f - abs(AcFarNoise2D(P) * 2.0f - 1.0f);
+	float R0 = N0 * N0;
+	P = mul(Rot, P) * 2.13f + float2(17.3f, 9.1f);
+	float N1 = 1.0f - abs(AcFarNoise2D(P) * 2.0f - 1.0f);
+	float R1 = N1 * N1 * (0.55f + 0.45f * R0);
+	P = mul(Rot, P) * 2.09f + float2(31.7f, 19.4f);
+	float N2 = 1.0f - abs(AcFarNoise2D(P) * 2.0f - 1.0f);
+	return saturate(R0 * 0.56f + R1 * 0.30f + (N2 * N2) * 0.14f);
+}
+
+// Combined alpine crag & broken geological rock relief height (in metres) for crisp distant normals.
+// Uses non-periodic warped ridged noise (no repeating horizontal sine stripes) so rock faces look fractured.
+float AcFarMountainRelief(float2 WorldM, float WorldZM, float MacroWeight, float MesoWeight)
+{
+	float2 Warp = float2(
+		AcFarNoise2D(WorldM * 0.0042f + float2(4.2f, 9.1f)),
+		AcFarNoise2D(WorldM * 0.0042f + float2(19.7f, 3.3f))) - 0.5f;
+	// Macro alpine buttresses & gullies (~140 m scale) + meso rock ribs (~45 m scale) + fine fracture (~18 m).
+	float MacroCrag = AcFarRidged2(WorldM * 0.0072f + Warp * 0.75f);
+	float MesoCrag = AcFarRidged2(WorldM * 0.022f + float2(Warp.y, -Warp.x) * 0.55f + float2(7.1f, 15.3f));
+	float FineCrag = AcFarNoise2D(WorldM * 0.052f + float2(11.3f, 27.9f));
+	// Non-periodic tilted fracture planes (varied spacing and tilt, never cake-layer zebra stripes).
+	float Fracture = AcFarFbm2(float2(
+		(WorldM.x * 0.0065f + WorldM.y * 0.0048f) + Warp.x * 1.4f,
+		WorldZM * 0.038f + MacroCrag * 1.6f + Warp.y * 1.2f));
+	return MacroCrag * MacroWeight + (MesoCrag * 0.62f + Fracture * 0.24f + FineCrag * 0.14f) * MesoWeight;
+}
+
+// Distance-faded deterministic alpine silhouette cragging (WorldPositionOffset, #8816).
+// Zero within and near the streamed window (no pop as terrain streams in), zero on lowlands/water/plateaus,
+// and pure function of world XY (zero tile-edge seams). Breaks rounded 1999 heightfield summit domes into
+// craggy alpine ridges and notched peaks matching AcFarEvaluateSurface's rock ribs.
+float3 AcFarEvaluateWpo(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float3 VertexNormalWS,
+	float2 WaterMask,
+	float FadeStartCm)
+{
+	float2 DeltaXY = abs(WorldPosCm.xy - CameraPosCm.xy);
+	float Chebyshev = max(DeltaXY.x, DeltaXY.y);
+	// Strictly zero inside the streamed window + 300 m margin; smoothly engages across 300 m..1.3 km past it.
+	float DistGate = smoothstep(FadeStartCm + 30000.0f, FadeStartCm + 130000.0f, Chebyshev);
+	float WorldZM = WorldPosCm.z * 0.01f;
+	// Only displace tall mountain masses (> 55 m high) on non-flat slopes, never plains, valleys, or water.
+	float PeakGate = smoothstep(55.0f, 140.0f, WorldZM);
+	float SlopeGate = smoothstep(0.10f, 0.30f, length(VertexNormalWS.xy));
+	float DryGate = 1.0f - saturate(WaterMask.x * 2.0f);
+	float Mask = DistGate * PeakGate * SlopeGate * DryGate;
+	if (Mask <= 0.0001f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+	float2 WorldM = WorldPosCm.xy * 0.01f;
+	// Lean 3-noise-eval ridged crag (runs in both PrePass and BasePass vertex shaders) aligned with
+	// AcFarMountainRelief's macro/meso crag frequencies so peak silhouettes match pixel-shader rock ribs.
+	float N0 = 1.0f - abs(AcFarNoise2D(WorldM * 0.0072f) * 2.0f - 1.0f);
+	float N1 = 1.0f - abs(AcFarNoise2D(WorldM * 0.0165f + float2(17.3f, 9.1f)) * 2.0f - 1.0f);
+	float N2 = 1.0f - abs(AcFarNoise2D(WorldM * 0.032f + float2(7.1f, 15.3f)) * 2.0f - 1.0f);
+	float Crag = (N0 * N0) * 0.56f + (N1 * N1) * 0.28f + (N2 * N2) * 0.16f;
+	// Sharpen summit teeth (+16.5 m spires on convex crags) while limiting downward dips (-3.5 m)
+	// so flat-topped plateau rims (e.g. Obsidian Plains) never get deep notches cut out of their edge.
+	float OffsetZCm = clamp((Crag - 0.36f) * 2600.0f, -350.0f, 1650.0f) * Mask;
+	return float3(0.0f, 0.0f, OffsetZCm);
+}
+
+// Square-aligned distance fade matching the square streamed landblock window so diagonal corners
+// start at Fade = 0 right outside the window edge instead of prematurely hazing at the seam.
+float AcFarComputeFade(float3 WorldPosCm, float3 CameraPosCm, float FadeStartCm, float FadeEndCm)
+{
+	float2 DeltaXY = abs(WorldPosCm.xy - CameraPosCm.xy);
+	float Chebyshev = max(DeltaXY.x, DeltaXY.y);
+	float Euclidean = length(DeltaXY);
+	// Square at the near window edge (no diagonal seam), easing smoothly to circular near the far ring.
+	float SquareT = saturate((Chebyshev - FadeStartCm) / max(FadeEndCm - FadeStartCm, 1.0f));
+	float Dist = lerp(Chebyshev, Euclidean, SquareT * 0.45f);
+	float T = saturate((Dist - FadeStartCm) / max(FadeEndCm - FadeStartCm, 1.0f));
+	return T * T * (3.0f - 2.0f * T);
+}
+
+// Full per-pixel evaluation for M_AcFarTerrain (World-Space Normal output, bTangentSpaceNormal = false).
+void AcFarEvaluateSurface(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float3 CameraVector,
+	float3 VertexColorRgb,
+	float VertexSnowCover,
+	float3 VertexNormalWS,
+	float2 SpringMeadow,
+	float2 AutumnMeadow,
+	float2 VertexWaterMask,
+	float2 TileUV,
+	Texture2D NormalCanopyMap,
+	SamplerState NormalCanopySampler,
+	Texture2D AlbedoFeatureMap,
+	SamplerState AlbedoFeatureSampler,
+	float3 SettledSnowColor,
+	float SeasonWinter,
+	float SeasonSpring,
+	float SeasonAutumn,
+	float WaterHorizonTintScale,
+	float Saturation,
+	float AlbedoScale,
+	float HazeDesaturation,
+	float Haze,
+	float WeatherFogStrength,
+	float LandRoughness,
+	float LandSpecular,
+	float FadeStartCm,
+	float FadeEndCm,
+	float3 HorizonLuminance,
+	out float3 OutBaseColor,
+	out float3 OutWorldNormal,
+	out float3 OutEmissive,
+	out float OutRoughness,
+	out float OutSpecular)
+{
+	float Fade = AcFarComputeFade(WorldPosCm, CameraPosCm, FadeStartCm, FadeEndCm);
+
+	// Sample runtime-baked 24 m tile maps (texel-centered TileUV so tile edges stitch seamlessly).
+	float4 NormCanopy = Texture2DSample(NormalCanopyMap, NormalCanopySampler, TileUV);
+	float4 AlbedoFeat = Texture2DSample(AlbedoFeatureMap, AlbedoFeatureSampler, TileUV);
+
+	// Reconstruct sharp 24 m world normal (falls back gracefully to VertexNormalWS if unbound/flat).
+	float2 EncXY = NormCanopy.rg * 2.0f - 1.0f;
+	float NZ = sqrt(saturate(1.0f - dot(EncXY, EncXY)));
+	float3 BakedNormal = normalize(float3(EncXY.x, EncXY.y, max(NZ, 0.05f)));
+	float3 NormalWS = normalize(lerp(VertexNormalWS, BakedNormal, 0.92f));
+
+	float CanopyMask = saturate(NormCanopy.b);
+	float Cavity = saturate(NormCanopy.a); // 0.5 = neutral, <0.5 = valley/gully, >0.5 = ridge
+
+	// 24 m water/sea feature mask packed in AlbedoFeat.a (0 = land, 0.5 = freshwater, 1.0 = sea).
+	float MapWaterShare = smoothstep(0.22f, 0.44f, AlbedoFeat.a);
+	float MapSeaShare = smoothstep(0.62f, 0.86f, AlbedoFeat.a);
+	float WaterShare = max(MapWaterShare, saturate(VertexWaterMask.x) * 0.5f);
+	float SeaShare = max(MapSeaShare, saturate(VertexWaterMask.y) * MapWaterShare);
+
+	// Fast path for pure open water (Inner Sea, ocean, wide lakes): skips all land/mountain/canopy ALU.
+	[branch] if (WaterShare >= 0.999f)
+	{
+		float3 WaterBody = lerp(float3(0.005f, 0.014f, 0.016f), float3(0.0022f, 0.0098f, 0.021f), SeaShare);
+		float3 WaterHoriz = lerp(float3(0.008f, 0.014f, 0.016f), float3(0.020f, 0.046f, 0.068f), SeaShare);
+		float WaterFresnel = lerp(0.03f, 1.0f, pow(1.0f - saturate(abs(CameraVector.z)), 3.5f)) * 0.90f;
+		float3 WaterCol = lerp(WaterBody, WaterHoriz * saturate(WaterHorizonTintScale), WaterFresnel);
+		OutBaseColor = WaterCol * (1.0f - Fade);
+		OutWorldNormal = float3(0.0f, 0.0f, 1.0f);
+		OutEmissive = HorizonLuminance * Fade;
+		OutRoughness = lerp(LandRoughness, 0.14f, 1.0f - Fade);
+		OutSpecular = LandSpecular * (1.0f - Fade);
+		return;
+	}
+
+	// World-space procedural multi-scale detail (metres). Macro alpine crags stay legible out to 12 km;
+	// meso rock strata/canopy clumps fade gently past 4-8.5 km so distant peaks stay crisp without shimmer.
+	float DistCm = length(WorldPosCm.xy - CameraPosCm.xy);
+	float MacroDetailFade = 1.0f - smoothstep(750000.0f, 1300000.0f, DistCm);
+	float MesoDetailFade = 1.0f - smoothstep(420000.0f, 880000.0f, DistCm);
+	float2 WorldM = WorldPosCm.xy * 0.01f;
+	float WorldZM = WorldPosCm.z * 0.01f;
+	float MacroBreakup = AcFarFbm2(WorldM * 0.0085f);
+	float MidDetail = AcFarFbm2(WorldM * 0.032f + float2(19.4f, 41.2f));
+
+	// Start from full 24 m baked terrain color (includes 24 m road traces & terrain boundaries).
+	float3 Ground = AlbedoFeat.rgb;
+	// Fallback guard if a default texture was bound.
+	if (dot(Ground, float3(1.0f, 1.0f, 1.0f)) < 0.001f)
+	{
+		Ground = VertexColorRgb;
+	}
+
+	// Preserve ADR 0062 seasonal Spring/Autumn meadow response on open grassland.
+	if (SeasonSpring > 0.0f)
+	{
+		Ground = lerp(Ground, AcSpringMeadowColor(Ground, SpringMeadow.y, 0.0f, 0.0f), SeasonSpring * SpringMeadow.x);
+	}
+	if (SeasonAutumn > 0.0f)
+	{
+		Ground = lerp(Ground, AcAutumnMeadowColor(Ground, AutumnMeadow.y, 0.0f), SeasonAutumn * AutumnMeadow.x);
+	}
+
+	// Detect naturally snowy/alpine terrain types (bright and cool/neutral, B >= 0.92*R so warm
+	// pale desert sand like sand-grey never matches) so steep snowy faces break into granite crags.
+	float MaxCh = max(Ground.r, max(Ground.g, Ground.b));
+	float MinCh = min(Ground.r, min(Ground.g, Ground.b));
+	float GroundLuma = dot(Ground, float3(0.299f, 0.587f, 0.114f));
+	float GroundSat = (MaxCh - MinCh) / max(MaxCh, 0.001f);
+	float CoolNeutral = smoothstep(0.88f, 0.96f, Ground.b / max(Ground.r, 0.001f));
+	float NativeSnowMask = smoothstep(0.45f, 0.68f, GroundLuma) * (1.0f - smoothstep(0.08f, 0.24f, GroundSat))
+		* CoolNeutral * (1.0f - WaterShare);
+
+	// AC's 24 m heightfield mountains sit mostly in 14..38 deg (sin(theta) = 0.24..0.62).
+	float SlopeSin = length(NormalWS.xy);
+	float SlopeMask = smoothstep(0.20f, 0.52f, SlopeSin) * (1.0f - WaterShare);
+	float MountainMass = saturate(SlopeMask + smoothstep(65.0f, 160.0f, WorldZM) * 0.45f) * (1.0f - WaterShare);
+
+	float CragBase = 0.5f;
+	float RockFracture = 0.5f;
+	float Couloir = 0.5f;
+	float RockRib = 0.5f;
+	float TotalRockMask = 0.0f;
+	float2 SlopeDir = float2(1.0f, 0.0f);
+	float2 SlopeTangent = float2(0.0f, 1.0f);
+	float AcrossSlope = 0.0f;
+	float DownSlope = 0.0f;
+	bool bHasReliefSample = false;
+
+	// Skip ridged mountain crag & couloir evaluation on flat lowland plains without snow or steep slopes.
+	[branch] if (SlopeSin > 0.08f || NativeSnowMask > 0.01f || MountainMass > 0.01f)
+	{
+		CragBase = AcFarMountainRelief(WorldM, WorldZM, 0.60f, 0.40f * MesoDetailFade);
+		bHasReliefSample = true;
+		RockFracture = AcFarFbm2(float2(
+			WorldM.x * 0.009f - WorldM.y * 0.007f + MacroBreakup * 1.8f,
+			WorldZM * 0.042f + CragBase * 1.9f));
+
+		// Directional ridge/couloir noise stretched vertically along mountain slopes so snow streaks
+		// and dark rock ribs run naturally down steep faces like real alpine couloirs.
+		SlopeDir = SlopeSin > 0.01f ? (NormalWS.xy / SlopeSin) : float2(1.0f, 0.0f);
+		SlopeTangent = float2(-SlopeDir.y, SlopeDir.x);
+		AcrossSlope = dot(WorldM, SlopeTangent);
+		DownSlope = dot(WorldM, SlopeDir);
+		Couloir = AcFarRidged2(float2(AcrossSlope * 0.019f + MacroBreakup * 1.6f, DownSlope * 0.0075f + WorldZM * 0.009f));
+		RockRib = saturate(CragBase * 0.52f + Couloir * 0.48f);
+
+		float CliffBreakup = smoothstep(0.26f, 0.68f, RockRib * 0.74f + RockFracture * 0.26f);
+		float NonSnowRockMix = saturate(SlopeMask * lerp(0.45f, 1.18f, CliffBreakup));
+
+		// Dark weathered slate/granite on alpine snow peaks; rugged layered biome rock on lower ranges.
+		float3 AlpineGranite = lerp(float3(0.042f, 0.048f, 0.062f), float3(0.19f, 0.195f, 0.21f),
+			smoothstep(0.18f, 0.84f, RockFracture * 0.48f + RockRib * 0.52f));
+		float3 BiomeRock = lerp(float3(0.062f, 0.060f, 0.058f), Ground * 0.66f + float3(0.045f, 0.045f, 0.045f), 0.45f)
+			* lerp(0.55f, 1.45f, RockFracture * 0.45f + RockRib * 0.55f);
+		float3 RockColor = lerp(BiomeRock, AlpineGranite, NativeSnowMask);
+
+		// On snowy alpine peaks: straddle the snow/rock threshold across real AC peak slopes (0.20..0.75)
+		// so both sharp peaks and upper domes show crisp white snow couloirs, patches, and sunlit caps
+		// interlocking with dark charcoal-slate granite buttresses.
+		float RockTrigger = RockRib * 0.86f
+			+ (SlopeSin - 0.34f) * 0.42f
+			+ (Cavity - 0.50f) * 0.28f
+			+ (0.50f - RockFracture) * 0.26f;
+		float AlpineRockExposure = NativeSnowMask * smoothstep(0.08f, 0.26f, SlopeSin)
+			* smoothstep(0.42f, 0.55f, RockTrigger);
+		TotalRockMask = max(NonSnowRockMix * (1.0f - NativeSnowMask) * 0.86f, AlpineRockExposure * 0.95f);
+
+		// Crisp cool-shaded alpine snow on snowfields & couloirs (bright sunlit caps, cool blue shadows).
+		if (NativeSnowMask > 0.01f)
+		{
+			float3 SnowClean = lerp(float3(0.58f, 0.70f, 0.86f), float3(0.98f, 0.99f, 1.00f),
+				smoothstep(0.22f, 0.78f, Cavity * 0.55f + (1.0f - RockRib) * 0.45f));
+			Ground = lerp(Ground, SnowClean, NativeSnowMask);
+		}
+		Ground = lerp(Ground, RockColor, TotalRockMask);
+	}
+
+	// Distant forest canopy massing: wooded hills (from AC scenery slots + forest floor) read as
+	// dark, textured conifer/broadleaf canopies rather than bare smooth hillsides.
+	float EffectiveCanopy = CanopyMask * (1.0f - TotalRockMask * 0.90f) * (1.0f - NativeSnowMask * 0.85f) * (1.0f - WaterShare);
+	float CanopyClump = 0.5f;
+	[branch] if (EffectiveCanopy > 0.01f)
+	{
+		CanopyClump = AcFarFbm2(WorldM * 0.068f + float2(7.3f, 23.9f));
+		float ClumpTone = smoothstep(0.22f, 0.82f, CanopyClump * 0.72f + MidDetail * 0.28f);
+		// Deep conifer/broadleaf canopy palette matching Holtburg/Dereth streamed trees.
+		float3 SummerCanopy = lerp(float3(0.032f, 0.056f, 0.028f), float3(0.082f, 0.125f, 0.054f), ClumpTone);
+		float3 AutumnCanopy = lerp(float3(0.052f, 0.050f, 0.024f), float3(0.185f, 0.112f, 0.042f), ClumpTone);
+		float3 CanopyCol = lerp(SummerCanopy, AutumnCanopy, saturate(SeasonAutumn) * 0.65f);
+		// Blend canopy darkness onto the ground with subtle variation so stands look natural.
+		Ground = lerp(Ground, CanopyCol, EffectiveCanopy * lerp(0.62f, 0.90f, ClumpTone));
+	}
+
+	// Macro surface variation breaks up large flat grass/sand/rock fields (gentler on clean snow).
+	float BreakupAmt = lerp(1.0f, 0.22f, NativeSnowMask * (1.0f - TotalRockMask));
+	Ground *= lerp(1.0f, lerp(0.82f, 1.18f, MacroBreakup * 0.55f + MidDetail * 0.45f), BreakupAmt);
+
+	// Winter snow settles on flatter slopes and dusts forest canopy crowns.
+	float Settled = VertexSnowCover * saturate(SeasonWinter);
+	if (Settled > 0.0f)
+	{
+		float CanopySnow = lerp(1.0f, 0.58f + 0.32f * CanopyClump, EffectiveCanopy);
+		float CliffSnow = lerp(1.0f, 0.18f, TotalRockMask);
+		Ground = lerp(Ground, SettledSnowColor, saturate(Settled * CanopySnow * CliffSnow));
+	}
+
+	// Macro valley cavity & ridge exposure + sharp ridged crag crevice shadowing (sculpts peaks even under overcast).
+	float CragCrevice = lerp(0.54f, 1.20f, smoothstep(0.15f, 0.82f, RockRib));
+	float CavityFactor = lerp(0.58f, 1.18f, Cavity) * lerp(1.0f, CragCrevice, saturate(MountainMass * 0.85f + TotalRockMask * 0.50f));
+	CavityFactor = lerp(CavityFactor, lerp(0.82f, 1.10f, Cavity), Settled);
+	Ground *= CavityFactor;
+
+	// Tone toward the streamed ground's saturation/albedo envelope, desaturating gently with distance.
+	float Grey = dot(Ground, float3(0.299f, 0.587f, 0.114f));
+	// Canopy and exposed alpine rock/snow already sit in balanced linear reflectance; preserve their contrast.
+	float PreserveContrast = saturate(EffectiveCanopy * 0.75f + NativeSnowMask * 0.85f + TotalRockMask * 0.70f);
+	float EffectiveAlbedo = lerp(AlbedoScale, max(AlbedoScale, 0.96f), PreserveContrast);
+	float EffectiveSat = lerp(Saturation, max(Saturation, 0.86f), EffectiveCanopy * 0.65f + NativeSnowMask * 0.50f);
+	float3 Toned = lerp(Grey.xxx, Ground, EffectiveSat * (1.0f - HazeDesaturation * Fade)) * EffectiveAlbedo;
+	Toned = Settled > 0.0f ? AcSnowShadeAlbedo(Toned, NormalWS, Settled, CameraVector) : Toned;
+
+	// Bold true-metric finite-difference gradient of the multi-scale ridged crag + couloir + fracture field
+	// so mountain faces catch sharp sunlit facets and deep cool shadowed gullies at 2-10 km range.
+	// Reuses CragBase as R0 and skips entirely on flat unwooded plains or past macro detail distance.
+	OutWorldNormal = NormalWS;
+	[branch] if (MacroDetailFade > 0.01f && (bHasReliefSample || EffectiveCanopy > 0.01f))
+	{
+		float StepM = lerp(8.0f, 18.0f, saturate(DistCm / 800000.0f));
+		float R0 = bHasReliefSample ? CragBase : AcFarMountainRelief(WorldM, WorldZM, 0.60f, 0.40f * MesoDetailFade);
+		float RX = AcFarMountainRelief(WorldM + float2(StepM, 0.0f), WorldZM, 0.60f, 0.40f * MesoDetailFade);
+		float RY = AcFarMountainRelief(WorldM + float2(0.0f, StepM), WorldZM, 0.60f, 0.40f * MesoDetailFade);
+		float CouloirGrad = 0.0f;
+		[branch] if (SlopeMask > 0.01f || TotalRockMask > 0.01f)
+		{
+			float CT = AcFarRidged2(float2((AcrossSlope + StepM) * 0.019f + MacroBreakup * 1.6f, DownSlope * 0.0075f + WorldZM * 0.009f));
+			CouloirGrad = ((Couloir - CT) / StepM) * (40.0f * SlopeMask + 24.0f * TotalRockMask) * MacroDetailFade;
+		}
+		float ReliefAmpM = (4.0f + 46.0f * SlopeMask + 32.0f * TotalRockMask + 9.0f * EffectiveCanopy)
+			* MacroDetailFade * (1.0f - WaterShare);
+		float GradX = ((R0 - RX) / StepM) * ReliefAmpM + SlopeTangent.x * CouloirGrad;
+		float GradY = ((R0 - RY) / StepM) * ReliefAmpM + SlopeTangent.y * CouloirGrad;
+		float LedgeTilt = (RockFracture - 0.5f) * 0.45f * TotalRockMask * MesoDetailFade;
+		float3 Perturb = float3(
+			clamp(GradX + SlopeDir.x * LedgeTilt, -0.95f, 0.95f),
+			clamp(GradY + SlopeDir.y * LedgeTilt, -0.95f, 0.95f),
+			0.0f);
+		OutWorldNormal = normalize(NormalWS + Perturb);
+	}
+
+	// Crisp 24 m distant water (lakes, rivers, coastlines, ocean) with Fresnel sky reflection.
+	if (WaterShare > 0.001f)
+	{
+		float3 WaterBody = lerp(float3(0.005f, 0.014f, 0.016f), float3(0.0022f, 0.0098f, 0.021f), SeaShare);
+		float3 WaterHoriz = lerp(float3(0.008f, 0.014f, 0.016f), float3(0.020f, 0.046f, 0.068f), SeaShare);
+		float WaterFresnel = lerp(0.03f, 1.0f, pow(1.0f - saturate(abs(CameraVector.z)), 3.5f)) * 0.90f;
+		float3 WaterCol = lerp(WaterBody, WaterHoriz * saturate(WaterHorizonTintScale), WaterFresnel);
+		Toned = lerp(Toned, WaterCol, WaterShare);
+		OutWorldNormal = normalize(lerp(OutWorldNormal, float3(0.0f, 0.0f, 1.0f), WaterShare));
+	}
+
+	// Reconcile horizon sky emissive blend with active ExponentialHeightFog AND elevation:
+	// ExponentialHeightFog already provides physically-correct valley mist; keep manual emissive haze
+	// restrained on tall peaks so directional sun/shadow relief stays crisp, converging smoothly in the far tail.
+	float PeakRelief = smoothstep(55.0f, 180.0f, WorldZM) * (1.0f - WaterShare);
+	float LandHaze = Haze * (1.0f - saturate(WeatherFogStrength) * 0.72f) * (1.0f - PeakRelief * 0.58f);
+	float EdgeMerge = Fade * Fade * 0.85f * (1.0f - saturate(WeatherFogStrength) * 0.65f);
+	float HazeBlend = saturate(lerp(max(LandHaze * Fade, EdgeMerge), Fade, WaterShare));
+
+	OutBaseColor = Toned * (1.0f - HazeBlend);
+	OutEmissive = HorizonLuminance * HazeBlend;
+
+	float WaterFade = WaterShare * (1.0f - Fade);
+	float CanopyRough = lerp(LandRoughness, 0.96f, EffectiveCanopy);
+	OutRoughness = lerp(CanopyRough, 0.14f, WaterFade);
+	OutSpecular = lerp(LandSpecular, 0.12f, EffectiveCanopy * 0.7f) * (1.0f - WaterShare * Fade);
+}

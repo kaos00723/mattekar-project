@@ -43,6 +43,8 @@ static TAutoConsoleVariable<float> CVarCloudCoverage(TEXT("ac.CloudCoverage"), -
 static TAutoConsoleVariable<float> CVarCloudViewSampleScale(TEXT("ac.CloudViewSampleScale"), 0.5f,
 	TEXT("Volumetric cloud view sample count scale (1 = the engine's stock count)."),
 	ECVF_Scalability);
+static TAutoConsoleVariable<int32> CVarCloudPerSampleTransmittance(TEXT("ac.weather.CloudPerSampleTransmittance"), 1,
+	TEXT("1 = evaluate atmospheric light transmittance per cloud sample for richer sunrise/sunset gradients."));
 static TAutoConsoleVariable<float> CVarFogScale(TEXT("ac.weather.FogDensityScale"), 1.0f,
 	TEXT("Developer multiplier for client-authored weather fog density."));
 static TAutoConsoleVariable<float> CVarNightFogDensity(TEXT("ac.weather.NightFogDensity"), 0.1f,
@@ -51,9 +53,10 @@ static TAutoConsoleVariable<float> CVarNightFogStartM(TEXT("ac.weather.NightFogS
 	TEXT("Clear-air distance in metres before night haze begins; closer weather fog keeps its own start."));
 // Tunable fog layers (docs/weather.md "Fog"). The time-of-day haze blends a day and a night
 // anchor by the lighting night blend; the weather layer floors the client-authored fog by
-// rain and cloud cover. The haze and anchor defaults are the 2026-09 retune; the rain/overcast
-// floors and the moonlit mist default off.
-static TAutoConsoleVariable<float> CVarDayFogDensity(TEXT("ac.weather.DayFogDensity"), 0.015f,
+// rain and cloud cover. The day haze uses a gentle height falloff anchored at the player's
+// feet (#8816) so deep canyons/plateaus (e.g. Obsidian Plains) keep readable aerial depth
+// instead of blowing up exponentially below eye level.
+static TAutoConsoleVariable<float> CVarDayFogDensity(TEXT("ac.weather.DayFogDensity"), 0.008f,
 	TEXT("Outdoor distance haze density at the day anchor (0..0.1, 0 disables). Fades out by night."));
 static TAutoConsoleVariable<float> CVarDayFogStartM(TEXT("ac.weather.DayFogStartM"), 700.0f,
 	TEXT("Clear-air distance in metres before day haze begins."));
@@ -75,12 +78,12 @@ static TAutoConsoleVariable<float> CVarWeatherFogBrightness(TEXT("ac.weather.Wea
 	TEXT("Weather fog inscattering as a multiple of the client-authored fog color."));
 static TAutoConsoleVariable<float> CVarFogHeightFalloff(TEXT("ac.weather.FogHeightFalloff"), 0.15f,
 	TEXT("Weather fog height falloff (0.001..2; higher hugs the ground, lower fills the air)."));
-static TAutoConsoleVariable<float> CVarHazeHeightFalloff(TEXT("ac.weather.HazeHeightFalloff"), 0.25f,
+static TAutoConsoleVariable<float> CVarHazeHeightFalloff(TEXT("ac.weather.HazeHeightFalloff"), 0.045f,
 	TEXT("Day/night haze height falloff (0.001..2; 0.001 is uniform, higher settles into valleys)."));
 static TAutoConsoleVariable<int32> CVarFogFollowPlayer(TEXT("ac.weather.FogFollowPlayer"), 1,
 	TEXT("1 = anchor the fog's height to the player (plus ac.weather.FogHeightOffsetM); 0 = world zero,\n")
 	TEXT("where the falloff thins the weather fog to almost nothing on high ground."));
-static TAutoConsoleVariable<float> CVarFogHeightOffsetM(TEXT("ac.weather.FogHeightOffsetM"), 40.0f,
+static TAutoConsoleVariable<float> CVarFogHeightOffsetM(TEXT("ac.weather.FogHeightOffsetM"), 0.0f,
 	TEXT("With ac.weather.FogFollowPlayer, the fog base height in metres relative to the player's feet."));
 // Volumetric god rays (the lighting controller's UpdateLightShafts owns which suns light the
 // fog). Real haze scatters mostly forward, so the light reads strongest looking toward the sun
@@ -121,18 +124,46 @@ void UAcWeatherDomain::SetupAtmosphere()
 		if (UVolumetricCloudComponent* Cloud = VolumetricCloud->FindComponentByClass<UVolumetricCloudComponent>())
 		{
 			UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr,
-				TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
+				TEXT("/Game/Mattekar/Rendition/Sky/M_AcVolumetricCloud.M_AcVolumetricCloud"));
+			bUsingCustomCloudMaterial = Base != nullptr;
+			if (!Base)
+			{
+				UE_LOG(LogAcWeather, Warning,
+					TEXT("AC weather: M_AcVolumetricCloud missing, falling back to stock volumetric cloud material"));
+				Base = LoadObject<UMaterialInterface>(nullptr,
+					TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
+			}
 			if (Base)
 			{
 				CloudMID = UMaterialInstanceDynamic::Create(Base, this);
-				// Disable the stock independent time-driven noise drift. Shared placement
-				// below moves layout and detail together in the prevailing weather direction.
-				CloudMID->SetVectorParameterValue(TEXT("Layout_WindControls"), FLinearColor(0, 0, 0, 0));
-				float LayoutScaleKm = 256.0f;
-				Base->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Layout_CloudGlobalScale")), LayoutScaleKm);
-				CloudLayoutScaleCm = FMath::Max(LayoutScaleKm, 0.001f) * 100000.0f;
+				if (bUsingCustomCloudMaterial)
+				{
+					CloudLayoutScaleCm = 620000.0f;
+					// Focus the 10 shadow-ray samples across the tightened cloud shell instead of 15 km.
+					Cloud->SetShadowTracingDistance(8.0f);
+				}
+				else
+				{
+					// Disable the stock independent time-driven noise drift. Shared placement
+					// below moves layout and detail together in the prevailing weather direction.
+					CloudMID->SetVectorParameterValue(TEXT("Layout_WindControls"), FLinearColor(0, 0, 0, 0));
+					float LayoutScaleKm = 256.0f;
+					Base->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Layout_CloudGlobalScale")), LayoutScaleKm);
+					CloudLayoutScaleCm = FMath::Max(LayoutScaleKm, 0.001f) * 100000.0f;
+				}
 				CloudTravelCm = FVector::ZeroVector;
+				CloudDetailPhase = 0.0f;
 				CloudInitialWorldOrigin = World->OriginLocation;
+				LastAppliedCloudCoverage = -1000.0f;
+				LastAppliedSkyDensity = -1.0f;
+				LastAppliedSkyErosion = -1.0f;
+				LastAppliedSkyLayerBottomKm = -1.0f;
+				LastAppliedSkyLayerHeightKm = -1.0f;
+				LastAppliedCloudViewSampleScale = -1.0f;
+				LastAppliedCloudGroundAlbedo = FColor(0, 0, 0, 0);
+				LastAppliedPerSampleTransmittance = -1;
+				LastAppliedCloudWindVelocity = FVector2D(1e30, 1e30);
+				LastAppliedLightningFlash = -1.0f;
 				Cloud->SetMaterial(CloudMID);
 			}
 		}
@@ -178,9 +209,33 @@ void UAcWeatherDomain::ApplyClouds(float Coverage, bool bVisible)
 {
 	if (!VolumetricCloud) { return; }
 	VolumetricCloud->SetActorHiddenInGame(!bVisible);
+	if (!bVisible)
+	{
+		ApplyCloudWindVelocity(FVector2D::ZeroVector);
+		CloudFieldState.bVisible = false;
+		CloudFieldState.AppliedCoverage = 0.0f;
+	}
+	if (!CloudMID) { return; }
+	if (bUsingCustomCloudMaterial)
+	{
+		// DefaultGame.ini persists ac.CloudCoverage=-0.3 as the historical neutral point for the
+		// stock material; treat -0.3 as zero bias on M_AcVolumetricCloud so existing configs stay neutral.
+		const float Bias = CVarCloudCoverage.GetValueOnGameThread() + 0.3f;
+		const float MaterialCoverage = FMath::Clamp(Coverage + Bias, 0.0f, 1.0f);
+		CloudFieldState.bVisible = bVisible;
+		CloudFieldState.AppliedCoverage = bVisible ? MaterialCoverage : 0.0f;
+		if (!FMath::IsNearlyEqual(MaterialCoverage, LastAppliedCloudCoverage, 0.001f))
+		{
+			LastAppliedCloudCoverage = MaterialCoverage;
+			CloudMID->SetScalarParameterValue(TEXT("Coverage"), MaterialCoverage);
+		}
+		return;
+	}
+	CloudFieldState.bVisible = false;
+	CloudFieldState.AppliedCoverage = 0.0f;
 	const float MaterialCoverage = FMath::Clamp(
 		Coverage + CVarCloudCoverage.GetValueOnGameThread(), -1.0f, 1.0f);
-	if (CloudMID && !FMath::IsNearlyEqual(MaterialCoverage, LastAppliedCloudCoverage, 0.001f))
+	if (!FMath::IsNearlyEqual(MaterialCoverage, LastAppliedCloudCoverage, 0.001f))
 	{
 		LastAppliedCloudCoverage = MaterialCoverage;
 		CloudMID->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), MaterialCoverage);
@@ -190,10 +245,76 @@ void UAcWeatherDomain::ApplyClouds(float Coverage, bool bVisible)
 void UAcWeatherDomain::ApplySkyLook()
 {
 	if (!VolumetricCloud) { return; }
-	// Material side: density and the primary erosion strength (Noise_Strength.r; g/b/a keep the
-	// stock instance values). Component side: layer bottom altitude and thickness, in km.
-	// Change-gated like coverage: the smoothed values move every frame by tiny amounts, and a
-	// component altitude write dirties the cloud's render state.
+	const float ViewSampleScale = FMath::Clamp(CVarCloudViewSampleScale.GetValueOnGameThread(), 0.05f, 4.0f);
+	if (bUsingCustomCloudMaterial)
+	{
+		if (CloudMID)
+		{
+			CloudMID->SetVectorParameterValue(TEXT("CloudTravel"),
+				FLinearColor(CloudFieldState.MacroTravelUV.X, CloudFieldState.MacroTravelUV.Y,
+					CloudFieldState.MacroScaleCm, 0.0f));
+			CloudMID->SetVectorParameterValue(TEXT("WindDirection"),
+				FLinearColor(CloudFieldState.WindDir.X, CloudFieldState.WindDir.Y,
+					CloudFieldState.DetailPhase, 0.0f));
+			CloudMID->SetScalarParameterValue(TEXT("CloudType"), CloudFieldState.CloudType);
+			CloudMID->SetScalarParameterValue(TEXT("Density"), CloudFieldState.Density);
+			CloudMID->SetScalarParameterValue(TEXT("Erosion"), CloudFieldState.Erosion);
+			CloudMID->SetScalarParameterValue(TEXT("LowerTopFrac"), CloudFieldState.LowerTopFrac);
+			CloudMID->SetScalarParameterValue(TEXT("AnvilStrength"), CloudFieldState.AnvilStrength);
+			CloudMID->SetScalarParameterValue(TEXT("CirrusAmount"), CloudFieldState.CirrusAmount);
+			CloudMID->SetVectorParameterValue(TEXT("BaseAlbedo"), CloudFieldState.BaseAlbedo);
+			CloudMID->SetVectorParameterValue(TEXT("TopAlbedo"), CloudFieldState.TopAlbedo);
+			CloudMID->SetScalarParameterValue(TEXT("UndersideAO"), CloudFieldState.UndersideAO);
+			CloudMID->SetScalarParameterValue(TEXT("PhaseG"), CloudFieldState.PhaseG);
+			CloudMID->SetScalarParameterValue(TEXT("PhaseG2"), CloudFieldState.PhaseG2);
+			CloudMID->SetScalarParameterValue(TEXT("PhaseBlend"), CloudFieldState.PhaseBlend);
+			CloudMID->SetScalarParameterValue(TEXT("MultiScatterContribution"),
+				CloudFieldState.MultiScatterContribution);
+			CloudMID->SetScalarParameterValue(TEXT("MultiScatterOcclusion"),
+				CloudFieldState.MultiScatterOcclusion);
+			CloudMID->SetScalarParameterValue(TEXT("MultiScatterEccentricity"),
+				CloudFieldState.MultiScatterEccentricity);
+			CloudMID->SetVectorParameterValue(TEXT("HorizonMistColor"), CloudFieldState.HorizonMistColor);
+			CloudMID->SetScalarParameterValue(TEXT("HorizonMistStrength"), CloudFieldState.HorizonMistStrength);
+		}
+		const int32 PerSample = CVarCloudPerSampleTransmittance.GetValueOnGameThread() != 0 ? 1 : 0;
+		const FColor TargetGroundAlbedo = CloudFieldState.GroundAlbedo.ToFColor(true);
+		const bool bGroundChanged =
+			FMath::Abs(int32(TargetGroundAlbedo.R) - int32(LastAppliedCloudGroundAlbedo.R)) >= 2 ||
+			FMath::Abs(int32(TargetGroundAlbedo.G) - int32(LastAppliedCloudGroundAlbedo.G)) >= 2 ||
+			FMath::Abs(int32(TargetGroundAlbedo.B) - int32(LastAppliedCloudGroundAlbedo.B)) >= 2;
+		// Keep altitude threshold sub-pixel smooth (0.002 km = 2 m, not 50 m) so weather transitions
+		// glide vertically instead of stepping, while still doing zero proxy updates in steady state.
+		if (!FMath::IsNearlyEqual(CloudFieldState.LayerBottomKm, LastAppliedSkyLayerBottomKm, 0.002f) ||
+			!FMath::IsNearlyEqual(CloudFieldState.LayerHeightKm, LastAppliedSkyLayerHeightKm, 0.002f) ||
+			ViewSampleScale != LastAppliedCloudViewSampleScale ||
+			PerSample != LastAppliedPerSampleTransmittance ||
+			bGroundChanged)
+		{
+			if (UVolumetricCloudComponent* Cloud = VolumetricCloud->FindComponentByClass<UVolumetricCloudComponent>())
+			{
+				LastAppliedSkyLayerBottomKm = CloudFieldState.LayerBottomKm;
+				LastAppliedSkyLayerHeightKm = CloudFieldState.LayerHeightKm;
+				LastAppliedCloudViewSampleScale = ViewSampleScale;
+				LastAppliedPerSampleTransmittance = PerSample;
+				LastAppliedCloudGroundAlbedo = TargetGroundAlbedo;
+				Cloud->SetLayerBottomAltitude(CloudFieldState.LayerBottomKm);
+				Cloud->SetLayerHeight(CloudFieldState.LayerHeightKm);
+				Cloud->SetViewSampleCountScale(ViewSampleScale);
+				Cloud->SetShadowViewSampleCountScale(FMath::Clamp(ViewSampleScale, 0.45f, 1.0f));
+				Cloud->SetGroundAlbedo(TargetGroundAlbedo);
+				Cloud->bUsePerSampleAtmosphericLightTransmittance = (PerSample != 0);
+				Cloud->MarkRenderStateDirty();
+			}
+		}
+		if (!VolumetricCloud->IsHidden())
+		{
+			ApplyCloudWindVelocity(CloudFieldState.WindVelocityCmPerSec);
+		}
+		return;
+	}
+	ApplyCloudWindVelocity(FVector2D::ZeroVector);
+	// Fallback stock material path: density and primary erosion strength (Noise_Strength.r).
 	const bool bMaterialChanged = CloudMID &&
 		(!FMath::IsNearlyEqual(CurrentSkyDensity, LastAppliedSkyDensity, 0.00005f) ||
 			!FMath::IsNearlyEqual(CurrentSkyErosion, LastAppliedSkyErosion, 0.002f));
@@ -205,7 +326,6 @@ void UAcWeatherDomain::ApplySkyLook()
 		CloudMID->SetVectorParameterValue(TEXT("Noise_Strength"),
 			FLinearColor(CurrentSkyErosion, 0.08f, 0.03f, 2.5f));
 	}
-	const float ViewSampleScale = FMath::Clamp(CVarCloudViewSampleScale.GetValueOnGameThread(), 0.05f, 4.0f);
 	if (!FMath::IsNearlyEqual(CurrentSkyLayerBottomKm, LastAppliedSkyLayerBottomKm, 0.01f) ||
 		!FMath::IsNearlyEqual(CurrentSkyLayerHeightKm, LastAppliedSkyLayerHeightKm, 0.01f) ||
 		ViewSampleScale != LastAppliedCloudViewSampleScale)
@@ -219,6 +339,52 @@ void UAcWeatherDomain::ApplySkyLook()
 			Cloud->SetLayerHeight(CurrentSkyLayerHeightKm);
 			Cloud->SetViewSampleCountScale(ViewSampleScale);
 		}
+	}
+}
+
+void UAcWeatherDomain::ApplyCloudWindVelocity(const FVector2D& VelocityCmPerSec)
+{
+	const FVector2D Clamped(
+		FMath::IsFinite(VelocityCmPerSec.X) ? VelocityCmPerSec.X : 0.0,
+		FMath::IsFinite(VelocityCmPerSec.Y) ? VelocityCmPerSec.Y : 0.0);
+	if (FMath::IsNearlyEqual(Clamped.X, LastAppliedCloudWindVelocity.X, 0.1) &&
+		FMath::IsNearlyEqual(Clamped.Y, LastAppliedCloudWindVelocity.Y, 0.1))
+	{
+		return;
+	}
+	LastAppliedCloudWindVelocity = Clamped;
+	if (IConsoleVariable* VelX = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricCloud.WindVelocityX")))
+	{
+		VelX->Set(static_cast<float>(Clamped.X), ECVF_SetByCode);
+	}
+	if (IConsoleVariable* VelY = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricCloud.WindVelocityY")))
+	{
+		VelY->Set(static_cast<float>(Clamped.Y), ECVF_SetByCode);
+	}
+}
+
+void UAcWeatherDomain::ApplyCloudLightning(const FAcFrameContextV2& Ctx)
+{
+	if (!bUsingCustomCloudMaterial || !CloudMID) { return; }
+	const float FlashIntensity = bLightningActive
+		? FMath::Max(0.0f, LightningEnvelope) * (EffectiveReducedFlashes() ? 0.45f : 1.0f)
+		: 0.0f;
+	if (FlashIntensity <= 0.001f && LastAppliedLightningFlash <= 0.001f)
+	{
+		return;
+	}
+	LastAppliedLightningFlash = FlashIntensity;
+	CloudMID->SetScalarParameterValue(TEXT("LightningFlashIntensity"), FlashIntensity);
+	if (FlashIntensity > 0.001f)
+	{
+		const FVector Anchor = PrecipitationViewCenter(Ctx);
+		// XY relative to the active camera in UE origin-relative space; Z sits inside the cloud deck.
+		const FVector StrikeKm(
+			(Anchor.X + LightningStrikeOffsetCm.X) * 0.00001,
+			(Anchor.Y + LightningStrikeOffsetCm.Y) * 0.00001,
+			LightningStrikeOffsetCm.Z * 0.00001);
+		CloudMID->SetVectorParameterValue(TEXT("LightningFlashPosKm"),
+			FLinearColor(StrikeKm.X, StrikeKm.Y, StrikeKm.Z, 0.0f));
 	}
 }
 
@@ -382,7 +548,8 @@ void UAcWeatherDomain::ApplyFog(const FAcFrameContextV2& Context, const FAcWeath
 		FMath::Clamp(CVarFogForwardScatter.GetValueOnGameThread(), 0.0f, 0.9f));
 	Fog->SetSkyAtmosphereAmbientContributionColorScale(
 		Defaults->SkyAtmosphereAmbientContributionColorScale * (1.0f - NightHaze));
-	Fog->SetFogMaxOpacity(FMath::Lerp(0.85f, 0.98f, Haze));
+	const float HazeMaxOpacity = FMath::Lerp(0.78f, 0.98f, NightShare);
+	Fog->SetFogMaxOpacity(FMath::Lerp(0.85f, HazeMaxOpacity, Haze));
 	// Airborne snow fills mountain elevations as well as valleys. No far cutoff:
 	// distant ridges must not pop clear again beyond the storm's visibility range.
 	// The caldera is hundreds of metres above sea level; valley falloff leaves its
@@ -416,7 +583,13 @@ void UAcWeatherDomain::ApplyFog(const FAcFrameContextV2& Context, const FAcWeath
 		FMath::Max(0.0f, CVarNightMistBrightness.GetValueOnGameThread());
 	const FLinearColor HazeColor = FMath::Lerp(
 		BaseColor * FMath::Max(0.0f, CVarDayFogBrightness.GetValueOnGameThread()), MistColor, NightShare);
-	Fog->SetFogInscatteringColor(FMath::Lerp(WeatherColor, HazeColor, Haze));
+	const FLinearColor FinalFogColor = FMath::Lerp(WeatherColor, HazeColor, Haze);
+	Fog->SetFogInscatteringColor(FinalFogColor);
+	// Share active daytime weather fog with M_AcVolumetricCloud and M_AcFarTerrain so distant
+	// horizon clouds dissolve naturally into rainy/snowy mist instead of cutting dark behind fogged hills.
+	CloudFieldState.HorizonMistStrength = bDisableDistanceFog ? 0.0f
+		: FMath::Clamp(CurrentFogDensity / 0.024f, 0.0f, 1.0f) * (1.0f - Night);
+	CloudFieldState.HorizonMistColor = FinalFogColor;
 }
 
 void UAcWeatherDomain::UpdateFogAnchor(bool bHavePlayer, double PlayerZ)

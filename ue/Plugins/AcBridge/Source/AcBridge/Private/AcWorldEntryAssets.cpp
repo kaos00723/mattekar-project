@@ -6,10 +6,13 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 	static const TCHAR* const Paths[] =
 	{
 		// UAcWeatherDomain: atmosphere, precipitation rig and horizon fill.
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcVolumetricCloud.M_AcVolumetricCloud"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcCloudShadows.M_AcCloudShadows"),
 		TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"),
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherOccludedSprite.M_AcWeatherOccludedSprite"),
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherRainSprite.M_AcWeatherRainSprite"),
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherSnowSprite.M_AcWeatherSnowSprite"),
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherDustSprite.M_AcWeatherDustSprite"),
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherRain.NS_AcWeatherRain"),
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherSnow.NS_AcWeatherSnow"),
 		TEXT("/Game/Mattekar/Weather/NS_AcWeatherDust.NS_AcWeatherDust"),

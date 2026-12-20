@@ -115,7 +115,8 @@ static void CheckLiveVendorCurrency()
 	ApplyMessage(World, {0xF7B0, Player, 4, 0x22, SecondToken, Bag, 0, 0});
 	AcCore::FVendorInfo Vendor;
 	Vendor.CurrencyDataId = TokenClass;
-	Vendor.CurrencyCount = 99; // Last vendor profile predates the inventory changes.
+	Vendor.CurrencyCount = 5; // ACE's profile counts the items held, and predates the inventory changes below.
+	Vendor.CurrencyHeldAtProfile = 5;
 	assert(AcCore::GetVendorCurrency(World, Vendor) == 5);
 	ApplyMessage(World, {0xF7B0, Player, 5, 0x197, 1, FirstToken, 1, 1});
 	assert(AcCore::GetVendorCurrency(World, Vendor) == 3);
@@ -199,11 +200,86 @@ static void CheckZeroAmountStockIsUnlimited()
 	Order.Items.back().Amount = 6;
 	assert(CheckVendorOrder(World, Order, 6 * Price, false) == AcCore::EVendorRefusal::InsufficientCurrency);
 
+	// #8968: ACE's profile counts the tokens held. When tokens leave before another profile arrives, the balance
+	// follows the tokens, not the profile.
+	assert(World.GetVendor()->CurrencyHeldAtProfile == 10 && AcCore::GetVendorCurrency(World, *World.GetVendor()) == 10);
+	ApplyMessage(World, {0x0024, Tokens});
+	assert(AcCore::GetVendorCurrency(World, *World.GetVendor()) == 0);
+	Order.Items.back().Amount = 1;
+	assert(CheckVendorOrder(World, Order, Price, false) == AcCore::EVendorRefusal::InsufficientCurrency);
+
 	AcCore::FItemProfile Finite;
 	Finite.Amount = 1;
 	assert(!AcCore::IsUnlimitedVendorStock(Finite));
 	Finite.Amount = -1;
 	assert(AcCore::IsUnlimitedVendorStock(Finite));
+}
+
+// #8968: Dreamweave keeps its Class Ability Points outside the packs and counts them in the vendor profile, as
+// retail's vendor window reads them. Native counted only the items held, saw none and refused the purchase.
+static void CheckServerTrackedAlternateCurrency()
+{
+	constexpr uint32_t Player = 0x50001234;
+	constexpr uint32_t Vendor = 0x70001234;
+	constexpr uint32_t Stock = 0x80000002;
+	constexpr uint32_t PointsClass = 54321;
+	constexpr uint32_t Price = 1;
+	AcCore::FShadowState World;
+	ApplyMessage(World, {0xF7B0, Player, 1, 0x13, 0, 1, 0, Player, 0, 0, 0, 0, 0});
+	ApplyMessage(World, {0xF745, Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 4});
+	ApplyMessage(World, {0xF745, Vendor, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0});
+	ApplyMessage(World, {0xF7B0, Player, 2, 0x62, Vendor, 1, 0, 25000, 1, 0x3F800000, 0x3F800000, PointsClass, 1, 0, 1,
+		0xFF000000, Stock, 8, 0, 308, 1, 0, Price});
+	assert(World.GetVendor() && World.GetVendor()->CurrencyCount == 1 && World.GetVendor()->CurrencyHeldAtProfile == 0);
+	assert(AcCore::CountOwnedVendorCurrency(World, PointsClass) == 0);
+	assert(AcCore::GetVendorCurrency(World, *World.GetVendor()) == 1);
+
+	AcCore::FVendorOrder Order;
+	Order.VendorId = Vendor;
+	Order.CurrencyDataId = PointsClass;
+	Order.Items.emplace_back().ItemId = Stock;
+	Order.Items.back().Amount = 1;
+	assert(CheckVendorOrder(World, Order, Price, false) == AcCore::EVendorRefusal::None);
+	Order.Items.back().Amount = 2;
+	assert(CheckVendorOrder(World, Order, 2 * Price, false) == AcCore::EVendorRefusal::InsufficientCurrency);
+}
+
+// #8972: ACE charges a purchase and then answers with a profile whose count still includes the charge (traced live:
+// 98 coins, buy 1, the stack goes to 97, the profile says 98). Native read the extra coin as a balance outside the packs
+// and showed 98. The profile that answers a purchase takes its charge, as retail's trade_num - m_last_sale does.
+static void CheckProfileAnsweringPurchase()
+{
+	constexpr uint32_t Player = 0x50001234;
+	constexpr uint32_t Vendor = 0x70001234;
+	constexpr uint32_t Coins = 0x80000001;
+	constexpr uint32_t CoinClass = 12345;
+	constexpr uint32_t PointsClass = 54321;
+	AcCore::FShadowState World;
+	const auto Profile = [&World](uint32_t Sequence, uint32_t CurrencyClass, uint32_t Count) -> uint32_t
+	{
+		ApplyMessage(World, {0xF7B0, 0x50001234u, Sequence, 0x62u, 0x70001234u, 1u, 0u, 25000u, 1u, 0x3F800000u,
+			0x3F800000u, CurrencyClass, Count, 0u, 1u, 0xFF000000u, 0x80000002u, 8u, 0u, 308u, 1u, 0u, 1u});
+		return AcCore::GetVendorCurrency(World, *World.GetVendor());
+	};
+	ApplyMessage(World, {0xF7B0, Player, 1, 0x13, 0, 1, 0, Player, 0, 0, 0, 0, 0});
+	ApplyMessage(World, {0xF745, Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 4});
+	ApplyMessage(World, {0xF745, Vendor, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0});
+	ApplyMessage(World, {0xF745, Coins, 0x11, 0, 0, 0, 0, 0, 0, 0, 0x3008, 0, CoinClass, 1, 0, 98, (100u << 16) | 98});
+	ApplyMessage(World, {0xF7B0, Player, 2, 0x22, Coins, Player, 0, 0});
+	assert(Profile(3, CoinClass, 98) == 98);
+
+	World.SetPendingVendorCharge(1);
+	ApplyMessage(World, {0xF7B0, Player, 4, 0x197, 1, Coins, 97, 97});
+	assert(AcCore::GetVendorCurrency(World, *World.GetVendor()) == 97);
+	assert(Profile(5, CoinClass, 98) == 97);
+	World.SetPendingVendorCharge(0);
+	assert(Profile(6, CoinClass, 97) == 97); // Reopened: this profile answers no purchase.
+
+	// A balance kept outside the packs: the answering profile still counts the 1 point spent.
+	ApplyMessage(World, {0x0024, Coins});
+	assert(Profile(7, PointsClass, 5) == 5);
+	World.SetPendingVendorCharge(1);
+	assert(Profile(8, PointsClass, 5) == 4);
 }
 
 static void CheckWieldedVendorSale()
@@ -218,7 +294,6 @@ static void CheckWieldedVendorSale()
 	ApplyMessage(World, {0xF745, Item, 0x11, 0, 0, 0, 0, 0, 0, 0, 8, 0, AlternateCurrency, 1, 0, 20});
 	AcCore::FVendorInfo AlternateVendor;
 	AlternateVendor.CurrencyDataId = AlternateCurrency;
-	AlternateVendor.CurrencyCount = 3;
 	assert(AcCore::CountOwnedVendorCurrency(World, AlternateCurrency) == 0);
 	ApplyMessage(World, {0xF7B0, Player, 2, 0x23, Item, 1u << 20});
 	assert(AcCore::CountOwnedVendorCurrency(World, AlternateCurrency) == 1);
@@ -356,6 +431,8 @@ int main()
 	CheckLiveVendorCurrency();
 	CheckPyrealVendorCurrency();
 	CheckZeroAmountStockIsUnlimited();
+	CheckServerTrackedAlternateCurrency();
+	CheckProfileAnsweringPurchase();
 	CheckWieldedVendorSale();
 	AcCore::FVendorInfo Vendor;
 	Vendor.VendorId = 10021;

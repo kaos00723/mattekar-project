@@ -313,6 +313,45 @@ float UAcWorldStreamer::RenderTerrainHeight(uint32 Word, int32 X, int32 Y, const
 	return State().WorldHeightTable[Terrain.Height[X * State().WorldVertexDim + Y]] * AcToUe;
 }
 
+bool UAcWorldStreamer::GetTerrainVertex(
+	uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType) const
+{
+	uint16 Word = 0;
+	if (!GetTerrainVertexWord(LandblockWord, VertexX, VertexY, OutHeightCm, Word))
+	{
+		return false;
+	}
+	OutType = static_cast<uint8>((Word >> 2) & 0x1f);
+	return true;
+}
+
+bool UAcWorldStreamer::GetTerrainVertexWord(
+	uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord) const
+{
+	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);
+	const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
+	const int32 Count = Dimension * Dimension;
+	if (!Terrain || VertexX < 0 || VertexY < 0 || VertexX >= Dimension ||
+		VertexY >= Dimension || Terrain->Height.Num() != Count || Terrain->Terrain.Num() != Count)
+	{
+		return false;
+	}
+	const int32 Index = VertexX * Dimension + VertexY;
+	if (!UsesDatOutdoorTerrain(LandblockWord) && !State().WorldHeightTable.IsValidIndex(Terrain->Height[Index]))
+	{
+		return false;
+	}
+	OutHeightCm = RenderTerrainHeight(LandblockWord, VertexX, VertexY, *Terrain);
+	OutWord = Terrain->Terrain[Index];
+	return true;
+}
+
+bool UAcWorldStreamer::HasRealizedTerrainBlock(uint32 LandblockWord) const
+{
+	const TWeakObjectPtr<AActor>* Found = State().TerrainActors.Find(LandblockWord);
+	return Found && Found->IsValid();
+}
+
 void UAcWorldStreamer::ApplyDatTerrainMaterial(UStaticMeshComponent& Component, uint32 Word)
 {
 	if (!State().DatOutdoorTiles)

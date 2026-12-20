@@ -144,6 +144,8 @@ bool FAcLightingMenuWeatherOverridesTest::RunTest(const FString& Parameters)
 	const FAcLightingWeatherCvarScope Precipitation(TEXT("ac.weather.ForcePrecipitation"));
 	const FAcLightingWeatherCvarScope Intensity(TEXT("ac.weather.ForceIntensity"));
 	const FAcLightingWeatherCvarScope Lightning(TEXT("ac.weather.ForceLightning"));
+	const FAcLightingWeatherCvarScope SkyChar(TEXT("ac.weather.ForceSkyCharacter"));
+	const FAcLightingWeatherCvarScope SkyDrift(TEXT("ac.weather.ForceSkyDrift"));
 	const FAcLightingWeatherCvarScope Wetness(TEXT("ac.weather.surface.ForceWetness"));
 	const FAcLightingWeatherCvarScope Snow(TEXT("ac.weather.surface.ForceSnow"));
 	const FAcLightingWeatherCvarScope SnowClimate(TEXT("ac.weather.surface.ForceSnowClimate"));
@@ -168,6 +170,48 @@ bool FAcLightingMenuWeatherOverridesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the state follows the weather again"), State.Variable->GetInt(), UnforcedState);
 	TestEqual(TEXT("nothing is left to show"), AcLightingMenuWeather::DescribeConsoleOverrides(), FString());
 	TestEqual(TEXT("the fog tuning stays at the console's value"), Fog.Variable->GetFloat(), 1.25f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLightingMenuWeatherPhasePresetsTest,
+	"Mattekar.Lighting.MenuWeatherPhasePresets",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcLightingMenuWeatherPhasePresetsTest::RunTest(const FString& Parameters)
+{
+	const FAcLightingWeatherCvarScope State(TEXT("ac.weather.ForceState"));
+	const FAcLightingWeatherCvarScope Precipitation(TEXT("ac.weather.ForcePrecipitation"));
+	const FAcLightingWeatherCvarScope Intensity(TEXT("ac.weather.ForceIntensity"));
+	const FAcLightingWeatherCvarScope Lightning(TEXT("ac.weather.ForceLightning"));
+	const FAcLightingWeatherCvarScope SkyChar(TEXT("ac.weather.ForceSkyCharacter"));
+	const FAcLightingWeatherCvarScope SkyDrift(TEXT("ac.weather.ForceSkyDrift"));
+	if (!TestNotNull(TEXT("ac.weather.ForceState exists"), State.Variable) ||
+		!TestNotNull(TEXT("ac.weather.ForceSkyCharacter exists"), SkyChar.Variable))
+	{
+		return false;
+	}
+
+	FString Status;
+	TestTrue(TEXT("Storm preset applies"), AcLightingMenuWeather::ApplyPhasePreset(
+		AcLightingMenuWeather::EPhasePreset::Storm, Status));
+	TestEqual(TEXT("Storm forces state 3"), State.Variable->GetInt(), 3);
+	TestEqual(TEXT("Storm forces rain precipitation"), Precipitation.Variable->GetInt(), 1);
+	TestEqual(TEXT("Storm enables lightning"), Lightning.Variable->GetInt(), 1);
+
+	TestTrue(TEXT("Cirrus preset replaces Storm cleanly"), AcLightingMenuWeather::ApplyPhasePreset(
+		AcLightingMenuWeather::EPhasePreset::Cirrus, Status));
+	TestEqual(TEXT("Cirrus forces clear state 0"), State.Variable->GetInt(), 0);
+	TestTrue(TEXT("Cirrus clears prior precipitation override"),
+		(Precipitation.Variable->GetFlags() & ECVF_SetByMask) != ECVF_SetByConsole);
+	TestTrue(TEXT("Cirrus clears prior lightning override"),
+		(Lightning.Variable->GetFlags() & ECVF_SetByMask) != ECVF_SetByConsole);
+	TestTrue(TEXT("Cirrus pushes sky character toward upper veil"), SkyChar.Variable->GetFloat() > 0.9f);
+
+	TestTrue(TEXT("ClearConsoleOverrides clears the active preset"), AcLightingMenuWeather::ClearConsoleOverrides() >= 3);
+	TestTrue(TEXT("ClearConsoleOverrides unsets ForceSkyCharacter"),
+		(SkyChar.Variable->GetFlags() & ECVF_SetByMask) != ECVF_SetByConsole);
+	TestTrue(TEXT("ClearConsoleOverrides unsets ForceSkyDrift"),
+		(SkyDrift.Variable->GetFlags() & ECVF_SetByMask) != ECVF_SetByConsole);
 	return true;
 }
 

@@ -17,6 +17,7 @@
 #include "AcLegacyViewDomain.h"
 #include "AcLobbyDomain.h"
 #include "AcLobbyStore.h"
+#include "AcNativeDecalSidecar.h"
 #include "AcNativeOperationHistory.h"
 #include "AcNativeSessionTypes.h"
 #include "AcPresentationFrame.h"
@@ -39,6 +40,7 @@
 #include "Interfaces/IHttpResponse.h"
 #include "Misc/App.h"
 #include "Misc/Char.h"
+#include "Misc/Compression.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/DateTime.h"
@@ -63,6 +65,27 @@ static TAutoConsoleVariable<FString> CVarFeedbackDevDsn(TEXT("ac.Feedback.DevDsn
 static int64 NowUnix()
 {
 	return FDateTime::UtcNow().ToUnixTimestamp();
+}
+
+// #8961: a Decal plugin host crash dump as a report carries it, gzipped (about a third of its size): false when it
+// cannot be read or compressed.
+static bool LoadCrashDump(const FString& Path, AcFeedback::FAttachment& OutAttachment)
+{
+	TArray<uint8> Dump;
+	if (!FFileHelper::LoadFileToArray(Dump, *Path, FILEREAD_Silent) || Dump.IsEmpty())
+	{
+		return false;
+	}
+	int32 Size = FCompression::CompressMemoryBound(NAME_Gzip, Dump.Num());
+	TArray<uint8> Compressed;
+	Compressed.SetNumUninitialized(Size);
+	if (!FCompression::CompressMemory(NAME_Gzip, Compressed.GetData(), Size, Dump.GetData(), Dump.Num()))
+	{
+		return false;
+	}
+	Compressed.SetNum(Size);
+	OutAttachment = {TEXT("decal-host.dmp.gz"), TEXT("application/gzip"), MoveTemp(Compressed)};
+	return true;
 }
 
 // The release the host named (-MattekarRelease, -MattekarChannel), validated as the crash reports' tag is
@@ -359,6 +382,8 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	AcFeedback::FRedactor Redactor = Draft.bIncludeLog ? MakeRedactor() : AcFeedback::FRedactor();
 	// #7498: the plugin host's lines for the whole login, which the log's tail misses when it failed at the start.
 	TArray<FString> DecalHostLines;
+	// #8961: the plugin host's newest crash dump, when it crashed within the last day (this run or the one before).
+	FString DecalDumpPath;
 	if (Draft.bIncludeLog)
 	{
 		const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
@@ -367,6 +392,8 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 		{
 			DecalHostLines = Lobby->GetDecalReportLines();
 		}
+		DecalDumpPath = FAcNativeDecalSidecar::FindRecentCrashDump(FAcNativeDecalSidecar::GetCrashDumpDirectory(),
+			FDateTime::UtcNow());
 	}
 	// #7892: the adapter, swapchain and XeSS / XeLL / XeFG start-up lines with the SDK's result codes, which the log's
 	// tail misses because they come first.
@@ -390,9 +417,10 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	const TWeakObjectPtr<UMattekarFeedbackSubsystem> WeakThis(this);
 	UE::Tasks::Launch(UE_SOURCE_LOCATION,
 		[WeakThis, Dsn, Report = MoveTemp(Report), Redactor = MoveTemp(Redactor), bIncludeLog = Draft.bIncludeLog,
-			DecalHostLines = MoveTemp(DecalHostLines), XessLines = MoveTemp(XessLines),
+			DecalHostLines = MoveTemp(DecalHostLines), DecalDumpPath = MoveTemp(DecalDumpPath), XessLines = MoveTemp(XessLines),
 			OperationLines = MoveTemp(OperationLines), EventId = PendingEventId]() mutable
 		{
+			bool bDecalDumpAttached = false;
 			if (bIncludeLog)
 			{
 				const FString Excerpt = FString::Join(Redactor.RedactLog(AcBugSnapshot::ReadLogTail()), TEXT("\n")) + TEXT("\n");
@@ -418,8 +446,32 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 						AcFeedback::BuildLineExcerpt(Redactor, OperationLines)};
 					Report.Attachments.Add(MoveTemp(Operations));
 				}
+				if (!DecalDumpPath.IsEmpty())
+				{
+					AcFeedback::FAttachment Dump;
+					if (LoadCrashDump(DecalDumpPath, Dump))
+					{
+						Report.Attachments.Add(MoveTemp(Dump));
+						Report.Tags.Emplace(TEXT("decal_dump"), TEXT("attached"));
+						bDecalDumpAttached = true;
+					}
+					else
+					{
+						Report.Tags.Emplace(TEXT("decal_dump"), TEXT("unreadable"));
+					}
+				}
 			}
 			TArray<uint8> Envelope = AcFeedback::BuildEnvelope(Report, EventId, NowUnix());
+			// The dump is the one attachment the report can go without: one too large for the rest is left out.
+			if (bDecalDumpAttached && Envelope.Num() > AcFeedback::MaximumEnvelopeBytes)
+			{
+				Report.Attachments.Pop();
+				Report.Tags.FindByPredicate([](const TPair<FString, FString>& Tag)
+				{
+					return Tag.Key == TEXT("decal_dump");
+				})->Value = TEXT("too_large");
+				Envelope = AcFeedback::BuildEnvelope(Report, EventId, NowUnix());
+			}
 			AsyncTask(ENamedThreads::GameThread, [WeakThis, Dsn, Envelope = MoveTemp(Envelope), Report = MoveTemp(Report),
 				EventId]() mutable
 			{

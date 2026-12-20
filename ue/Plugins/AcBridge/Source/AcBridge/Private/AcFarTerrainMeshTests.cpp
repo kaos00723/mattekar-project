@@ -42,14 +42,17 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 
 	FTileMesh Mesh;
 	BuildTile(12, 12, Drawn, Window, Sample, NoCover, Mesh);
-	// Eight triangles a drawn block. The window (98..102 square) lies inside the tile, so each of its four sides
-	// hangs 5 blocks x 2 segments of skirt from the blocks beside it, 4 triangles a segment (both faces).
-	const int32 GroundTriangles = (64 - 25) * 8;
+	// SamplesPerBlock^2 * 2 triangles per drawn block (32 triangles at SamplesPerBlock = 4). The window (98..102
+	// square) lies inside the tile, so each of its four sides hangs 5 blocks x SamplesPerBlock segments of skirt
+	// from the blocks beside it, 4 triangles a segment (both faces).
+	const int32 TrisPerBlock = SamplesPerBlock * SamplesPerBlock * 2;
+	const int32 GroundTriangles = (64 - 25) * TrisPerBlock;
 	const int32 SkirtTriangles = 4 * 5 * SamplesPerBlock * 4;
 	TestEqual(TEXT("ground and skirt triangles"), Mesh.Triangles.Num() / 3, GroundTriangles + SkirtTriangles);
 	if (!TestEqual(TEXT("spring data reaches every skirt vertex"), Mesh.SpringMeadow.Num(), Mesh.Positions.Num()) ||
 		!TestEqual(TEXT("autumn data reaches every skirt vertex"), Mesh.AutumnMeadow.Num(), Mesh.Positions.Num()) ||
-		!TestEqual(TEXT("water mask reaches every skirt vertex"), Mesh.WaterMask.Num(), Mesh.Positions.Num()))
+		!TestEqual(TEXT("water mask reaches every skirt vertex"), Mesh.WaterMask.Num(), Mesh.Positions.Num()) ||
+		!TestEqual(TEXT("tile UV reaches every skirt vertex"), Mesh.TileUV.Num(), Mesh.Positions.Num()))
 	{
 		return false;
 	}
@@ -95,14 +98,15 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		// UE's front face: the product points away from a viewer above (its left-handed axes).
 		bAllUp &= FVector::CrossProduct(Mesh.Positions[IB] - Mesh.Positions[IA], Mesh.Positions[IC] - Mesh.Positions[IA]).Z < 0.0;
 	}
-	TestEqual(TEXT("eight ground triangles a drawn block"), Ground, GroundTriangles);
+	TestEqual(TEXT("ground triangles match block count"), Ground, GroundTriangles);
 	TestTrue(TEXT("ground triangles face a viewer above them"), bAllUp);
-	// Grid vertex (I, J) of tile (12, 12) is AC (96*192 + I*96 m, 96*192 + J*96 m), at UE (x, -y) in the tile.
+	// Grid vertex (I, J) of tile (12, 12) lies on exact StepM = 192 / SamplesPerBlock metres spacing.
+	constexpr double StepM = AcUtil::AcLandblockMeters / SamplesPerBlock;
 	const FVector Corner = Mesh.Positions[3 * TileVerts + 5];
-	TestEqual(TEXT("a vertex lies on its AC position"), Corner.X, 3 * 9600.0);
-	TestEqual(TEXT("UE y runs against AC y"), Corner.Y, -5 * 9600.0);
+	TestEqual(TEXT("a vertex lies on its AC position"), Corner.X, 3.0 * StepM * AcUtil::AcToUe);
+	TestEqual(TEXT("UE y runs against AC y"), Corner.Y, -5.0 * StepM * AcUtil::AcToUe);
 	TestEqual(TEXT("at the authored height"), static_cast<float>(Corner.Z),
-		HeightCm(96 * 192.0 + 3 * 96.0, 96 * 192.0 + 5 * 96.0), 0.01f);
+		HeightCm(96 * 192.0 + 3.0 * StepM, 96 * 192.0 + 5.0 * StepM), 0.01f);
 
 	// The next tile east starts where this one ends, at the same height.
 	FTileMesh East;
@@ -133,13 +137,80 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 	BuildTile(4, 3, ~0ull, FBlockRect{}, Lowland, NoCover, Study);
 	const int32 EastEdge = 3 * SamplesPerBlock * TileVerts + 5 * SamplesPerBlock;
 	TestEqual(TEXT("the last desert vertex keeps its colour"), Study.AutumnMeadow[EastEdge].X, 0.0);
-	TestEqual(TEXT("colour eases back outside the basin"), Study.AutumnMeadow[EastEdge + TileVerts].X, 0.5);
+	TestEqual(TEXT("colour eases back outside the basin"), Study.AutumnMeadow[EastEdge + TileVerts].X,
+		1.0 / static_cast<double>(SamplesPerBlock));
+	TestEqual(TEXT("colour reaches half outside the basin at half a block"),
+		Study.AutumnMeadow[EastEdge + (SamplesPerBlock / 2) * TileVerts].X, 0.5);
+
+	// Residency-aware cutout keeps far terrain drawn under unrealized window blocks until they realize (#8816).
+	const uint64 DrawnWithUnrealized = DrawnBlocks(12, 12, Window, Far, [](uint32 Word)
+	{
+		return Word != ((100u << 8) | 100u);
+	});
+	TestTrue(TEXT("unrealized window block stays drawn in far terrain"),
+		(DrawnWithUnrealized & (1ull << (4 * TileBlocks + 4))) != 0);
+	TestEqual(TEXT("one unrealized block adds exactly one bit"), FMath::CountBits(DrawnWithUnrealized), 64 - 24);
+
+	// 24 m tile map baking: normals, canopy, valley cavity, road tint, and water/sea mask (#8816).
+	{
+		const auto SampleWord = [&](uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord)
+		{
+			const int32 Bx = static_cast<int32>((Word >> 8) & 0xFF);
+			const int32 By = static_cast<int32>(Word & 0xFF);
+			const int32 Fx = Bx * 8 + VertexX;
+			const int32 Fy = By * 8 + VertexY;
+			// Create a ridge along Fx == 12*64 + 16 and a valley along Fx == 12*64 + 40.
+			const int32 LocalX = Fx - 12 * 64;
+			const float Ridge = (LocalX == 16) ? 2000.0f : 0.0f;
+			const float Dip = (LocalX == 40) ? -2000.0f : 0.0f;
+			OutHeightCm = 1000.0f + Ridge + Dip;
+			if (LocalX == 8 && (Fy - 12 * 64) == 8)
+			{
+				OutWord = static_cast<uint16>((21u << 2)); // ForestFloor
+			}
+			else if (LocalX == 24 && (Fy - 12 * 64) == 8)
+			{
+				OutWord = static_cast<uint16>((16u << 2)); // WaterRunning
+			}
+			else if (LocalX == 32 && (Fy - 12 * 64) == 8)
+			{
+				OutWord = static_cast<uint16>((20u << 2)); // WaterDeepSea
+			}
+			else if (LocalX == 48 && (Fy - 12 * 64) == 8)
+			{
+				OutWord = static_cast<uint16>((1u << 2) | 1u); // Grassland + road bit
+			}
+			else
+			{
+				OutWord = static_cast<uint16>(1u << 2); // Grassland
+			}
+			return true;
+		};
+		FTileMaps Maps;
+		BuildTileMaps(12, 12, SampleWord, Maps);
+		if (TestEqual(TEXT("normal/canopy map size is 65x65"), Maps.NormalCanopyPixels.Num(), MapResolution * MapResolution) &&
+			TestEqual(TEXT("albedo/feature map size is 65x65"), Maps.AlbedoFeaturePixels.Num(), MapResolution * MapResolution))
+		{
+			const int32 Row = 8 * MapResolution;
+			TestTrue(TEXT("forest floor encodes dense canopy"), Maps.NormalCanopyPixels[Row + 8].B > 220);
+			TestEqual(TEXT("freshwater encodes 128 in feature alpha"), Maps.AlbedoFeaturePixels[Row + 24].A, static_cast<uint8>(128));
+			TestEqual(TEXT("deep sea encodes 255 in feature alpha"), Maps.AlbedoFeaturePixels[Row + 32].A, static_cast<uint8>(255));
+			TestEqual(TEXT("road cell clears canopy"), Maps.NormalCanopyPixels[Row + 48].B, static_cast<uint8>(0));
+			TestTrue(TEXT("ridge encodes higher cavity than valley"),
+				Maps.NormalCanopyPixels[Row + 16].A > Maps.NormalCanopyPixels[Row + 40].A + 80);
+			// Neighboring east tile edge matches texel-for-texel.
+			FTileMaps EastMaps;
+			BuildTileMaps(13, 12, SampleWord, EastMaps);
+			TestEqual(TEXT("normal/canopy matches across east tile edge"),
+				Maps.NormalCanopyPixels[Row + (MapResolution - 1)], EastMaps.NormalCanopyPixels[Row + 0]);
+		}
+	}
 
 	// A landblock without terrain draws nothing; a tile with none draws nothing at all.
 	Missing.Add((97u << 8) | 96u);
 	BuildTile(12, 12, Drawn, Window, Sample, NoCover, Mesh);
 	TestEqual(TEXT("a missing landblock drops its triangles"), Mesh.Triangles.Num() / 3,
-		GroundTriangles + SkirtTriangles - 8);
+		GroundTriangles + SkirtTriangles - TrisPerBlock);
 	Missing.Reset();
 	for (int32 X = 0; X < 0x100; ++X)
 	{

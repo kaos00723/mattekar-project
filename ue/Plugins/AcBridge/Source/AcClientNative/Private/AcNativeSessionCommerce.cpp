@@ -150,6 +150,12 @@ void FAcNativeSessionWorker::SendVendor(const FAcNativeVendorCommand& Command, d
 	PendingInventory = {AcCore::EInventoryRefusal::None, Type, Command.Order};
 	PendingInventoryItem = VendorId;
 	InventoryDeadline = Now + InventoryResponseSeconds;
+	if (!Command.bSell)
+	{
+		// #8972: the profile that answers this purchase still counts its charge.
+		FScopeLock Lock(&UpdateMutex);
+		WorldState.SetPendingVendorCharge(Command.Quote);
+	}
 	const bool bSent = !bCloseRequested.load() && Send(GameQueue, std::move(Bytes));
 	if (bSent)
 	{

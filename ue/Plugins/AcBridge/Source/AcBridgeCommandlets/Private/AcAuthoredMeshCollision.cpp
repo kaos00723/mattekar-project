@@ -1,4 +1,5 @@
 #include "AcAuthoredMeshCollision.h"
+#include "AcFoliageCameraCore.h"
 
 #include "Engine/StaticMesh.h"
 #include "PhysicsEngine/BodySetup.h"
@@ -27,14 +28,27 @@ FString AcAuthoredMeshCollision::Check(const UStaticMesh& Mesh)
 		return FString::Printf(TEXT("%s is marked never to need cooked collision, so a packaged build has "
 			"no triangles for the camera to trace."), *Mesh.GetPathName());
 	}
+	const bool bFoliage = AcFoliageCameraCore::IsFoliageMesh(Mesh);
+	if (bFoliage && !AcFoliageCameraCore::FindCanopy(Mesh))
+	{
+		return FString::Printf(TEXT("%s is foliage with no saved canopy, so its leaves keep no rain off. Save it in "
+			"the editor to derive its canopy and trunk core (AcFoliageCameraCore)."), *Mesh.GetPathName());
+	}
 	if (BodySetup->GetCollisionTraceFlag() == CTF_UseSimpleAsComplex)
 	{
-		if (BodySetup->AggGeom.GetElementCount() > 0)
+		// A plant with no trunk thick enough to stop the camera saves an empty core on purpose.
+		if (BodySetup->AggGeom.GetElementCount() > 0 || bFoliage)
 		{
 			return FString();
 		}
 		return FString::Printf(TEXT("%s uses simple collision as complex without a simple camera body; "
 			"add an authored core or use complex-as-simple."), *Mesh.GetPathName());
+	}
+	if (bFoliage)
+	{
+		return FString::Printf(TEXT("%s is foliage that traces its render triangles, so every leaf, frond and twig "
+			"stops the camera. Save it in the editor to derive its trunk core and canopy (AcFoliageCameraCore), or give it "
+			"an authored simple-as-complex core."), *Mesh.GetPathName());
 	}
 	if (!Mesh.ContainsPhysicsTriMeshData(BodySetup->bMeshCollideAll))
 	{

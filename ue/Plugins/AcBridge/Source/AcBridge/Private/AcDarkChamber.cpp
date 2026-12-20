@@ -234,20 +234,23 @@ static const FAcEnvCell* DarkPocketNeighbor(const FAcEnvCell& Cell, TFunctionRef
 {
 	bOutCeiling = ((Cell.Portals.Num() == 1 || Cell.Portals.Num() == 5) && Cell.Surfaces.Contains(0x0800017Cu)) ||
 		(Cell.Portals.Num() == 1 && Cell.Surfaces.Contains(OchreRoof));
-	// An inner face of the hanging rock belongs to a ring cell. The
-	// square below it has the link to the centre of the room.
+	// Descend from the upper ring before tracing the full-height links.
+	// At a corner the path to the centre also crosses a side bay.
+	const FAcEnvCell* Floor = &Cell;
 	if (Cell.Portals.Num() == 3 && Cell.Surfaces.Contains(OchreUpperWall) && Cell.Surfaces.Contains(OchreRoof))
 	{
-		for (const FAcEnvCellPortal& Link : Cell.Portals)
+		const FAcEnvCellPortal* Below = Cell.Portals.FindByPredicate([](const FAcEnvCellPortal& Link)
 		{
-			if (Link.bHasBounds && FMath::IsNearlyZero(Link.Max.Z, .002)) { return FindCell(Link.OtherCell); }
-		}
-		return nullptr;
+			return Link.bHasBounds && FMath::IsNearlyZero(Link.Max.Z, .002);
+		});
+		Floor = Below ? FindCell(Below->OtherCell) : nullptr;
 	}
-	// The middle lid links straight down to the centre. In a tall room
-	// it also has four horizontal links to the upper course.
-	if (bOutCeiling && Cell.Portals.Num() == 5) { return &Cell; }
-	const FAcEnvCell* Floor = bOutCeiling ? FindCell(Cell.Portals[0].OtherCell) : &Cell;
+	else if (bOutCeiling)
+	{
+		// A tall middle lid has four horizontal links as well as the drop.
+		if (Cell.Portals.Num() == 5) { return &Cell; }
+		Floor = FindCell(Cell.Portals[0].OtherCell);
+	}
 	if (!Floor) { return nullptr; }
 	if (bOutCeiling && AcDarkChamber::IsCenter(*Floor)) { return &Cell; }
 	const bool bOchre = Floor->Surfaces.Contains(OchreFloor);
@@ -622,8 +625,9 @@ FVector AcDarkChamber::FTile::LocalSeat(const FVector& Point) const
 }
 
 bool AcDarkChamber::FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FChamberSurvey* Survey)
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FChamberSurvey* Survey, bool* bOutVisibleLightsOnly)
 {
+	if (bOutVisibleLightsOnly) { *bOutVisibleLightsOnly = false; }
 	FTile Passage;
 	if (MeasureWidePassage(Cell, FindCell, Passage))
 	{
@@ -705,26 +709,11 @@ bool AcDarkChamber::FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnv
 	{
 		return FitBankedPocket(Cell, Passage, FindCell, OutMount, bOutCeiling, OutMembers);
 	}
-	if (const FTile* Ravine = (Survey ? *Survey : LocalSurvey).FindRavineLight(Cell, FindCell, bOutCeiling, OutMembers))
+	if ((Survey ? *Survey : LocalSurvey).FindRavineLight(Cell, FindCell, OutMount, bOutCeiling, OutMembers))
 	{
-		const FVector Base = Ravine->Frame.GetTranslation();
-		const double Phase = (Base.X + 3. * Base.Y) / 1000.;
-		FVector Point = Base + FVector(110. * FMath::Sin(Phase * 2.), 104. * FMath::Cos(Phase), 0.);
-		FRotator Turn(0., 35. + 49. * Phase, 90.);
-		if (!bOutCeiling)
-		{
-			const FPanel* Bank = Ravine->Panels.FindByPredicate([&](const FPanel& Panel)
-			{
-				return !Panel.bDoor && (Panel.Base + Panel.Normal * 500.).Equals(Base, .01);
-			});
-			if (!Bank) { OutMembers.Reset(); return false; }
-			const FVector Along = FVector::CrossProduct(Bank->Normal, FVector::UpVector);
-			Point = Bank->Base + Along * (130. * FMath::Sin(Phase)) + FVector::UpVector * 220.;
-			Turn = Ravine->Frame.InverseTransformVectorNoScale(Along).Rotation();
-		}
-		double Rib = 0.;
-		const FVector Seat = Ravine->Frame.InverseTransformPosition(Point + DarkRelief(Point, *Ravine, {}, Rib));
-		OutMount = FTransform(Turn, Seat, FVector(bOutCeiling ? 2.6 : 1.67, 1., 1.));
+		// The bare markers at the foot of the ravine light small patches
+		// of tread. Keep their pools, but only yield the bank to a fixture.
+		if (bOutVisibleLightsOnly) { *bOutVisibleLightsOnly = Cell.Surfaces.Contains(FloorSurface); }
 		return true;
 	}
 	FTile Mine;
@@ -754,7 +743,24 @@ bool AcDarkChamber::FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnv
 			const FTransform& Frame = Pair.Value.Frame;
 			const FVector Side = Frame.GetTranslation();
 			const int32 Turn = (Link.OtherCell >> 2) & 3;
-			if (Pair.Value.bDroppedCenter && Side.Z > 0.)
+			if (Pair.Value.bDroppedCenter && Side.Z > 0. && Side.X != 0. && Side.Y != 0.)
+			{
+				// The low centre occludes the high outer roof. Stagger a long
+				// seam and a smaller one across a single diagonal of the ring.
+				const FRotator Rotation(0., -90. * Turn, 0.);
+				const FVector Corner = Rotation.UnrotateVector(Side);
+				if (Corner.X * Corner.Y < 0.) { return false; }
+				const bool bLong = Corner.X < 0.;
+				const FVector Offset = bLong ? FVector(-108., 67., 0.) : FVector(-65., 122., 0.);
+				FVector Point = Side + Rotation.RotateVector(Offset);
+				Point.Z = Pair.Value.RoofHeight();
+				const FVector Strike = Rotation.RotateVector(bLong ? FVector(1., -.55, 0.) : FVector(.39, 1., 0.));
+				const double Yaw = Frame.InverseTransformVectorNoScale(Strike).Rotation().Yaw;
+				bOutCeiling = true;
+				OutMount = FTransform(FRotator(0., Yaw, 90.), Pair.Value.LocalSeat(Point),
+					FVector(bLong ? 2.65 : 2.2, 1., bLong ? 1.18 : .88));
+			}
+			else if (Pair.Value.bDroppedCenter && Side.Z > 0.)
 			{
 				// Seat one seam in the underside and two on opposite exposed
 				// faces. Use the actual surface displacement for each mount.
@@ -870,11 +876,13 @@ static FVector OverhangOffset(const FVector& P, double Shelf, double Fracture, d
 	const double Corner = P.Size2D() - Radius;
 	const double Fault = FMath::PerlinNoise2D(FVector2D((P.X + .42 * P.Z) / 219., (P.Y - .23 * P.Z) / 182.));
 	const double Lobe = 42. * Fault + 19. * Fold + 22. * (Fracture - .6);
-	const double Flare = FMath::Lerp(-47., 121., Foot) + Lobe - .69 * Corner;
+	const double Flare = FMath::Lerp(-47., 84., Foot) + Lobe - .69 * Corner;
 	// Undercut the bottom course and let the top merge into the outer roof.
 	const double Band = 29. * FMath::Sin((P.Z + Lobe) / 54.) * FMath::Sin(UE_DOUBLE_PI * Foot);
-	const double Drop = 59. + 54. * Fault + 38. * Shelf - Edge * (76. + 32. * Fold);
-	const double Rise = FMath::Lerp(-Drop, -Edge * (48. + 15. * Fold), Foot);
+	// Keep the low face distinct, then taper the extra drop where
+	// the top of the overhang already follows the arched roof.
+	const double Drop = 35. + 40. * Fault + 25. * Shelf - Edge * (53. + 32. * Fold);
+	const double Rise = FMath::Lerp(-Drop, -Edge * (27. + 12. * Fold), Foot);
 	return P.GetSafeNormal2D() * (Edge * (Flare + Band)) + FVector::UpVector * Rise;
 }
 
@@ -888,6 +896,7 @@ struct FGallerySample
 	double Floor = 1000.;
 	double Door = 1000.;
 	double Join = 1000.;
+	double HeaderScale = 1.;
 };
 
 static FGallerySample SampleGallery(const FVector& P, const AcDarkChamber::FTile& Tile)
@@ -924,6 +933,15 @@ static FGallerySample SampleGallery(const FVector& P, const AcDarkChamber::FTile
 			const double Taper = bTapered ? .2 * FMath::Clamp(D.Z, 0., Panel.DoorHeight) : 0.;
 			const double Distance = FMath::Max3(Depth, Across - Panel.HalfWidth + Taper, FMath::Max(-D.Z, D.Z - Panel.DoorHeight));
 			Sample.Door = FMath::Min(Sample.Door, Distance);
+			// A high door can have just one metre of rock above it. Carry
+			// the reduced relief across the roof as well as the wall so
+			// both faces still meet, including between two adjacent doors.
+			if (Tile.Gallery == AcDarkChamber::EGallery::Tiered && Panel.Height - Panel.DoorHeight <= 100.)
+			{
+				const double Near = 1. - FMath::SmoothStep(60., 240., FMath::Max(Depth, Across - Panel.HalfWidth));
+				const double High = FMath::SmoothStep(0., Panel.DoorHeight, D.Z);
+				Sample.HeaderScale = FMath::Min(Sample.HeaderScale, 1. - .8 * Near * High);
+			}
 			// The wall below a high sill must meet the sill, but does not
 			// own the opening's tunnel material or projecting lintel.
 			if (FMath::IsNearlyEqual(Panel.Base.Z, Tile.Frame.GetTranslation().Z, .01))
@@ -1160,17 +1178,19 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 		// Keep the rock on this side and the walking line clear.
 		Relief = FMath::Clamp(10. + .55 * Relief, 1. + 3. * OutRib, 9. + 31. * Clearance);
 	}
-	const double Depth = FMath::SmoothStep(0., 45., FootHeight) * Return * Relief;
-	const double Crown = FMath::SmoothStep(RoofHeight - 190., RoofHeight + 10., P.Z);
+	const double Depth = FMath::SmoothStep(0., 45., FootHeight) * Return * Relief * Gallery.HeaderScale;
+	const double Crown = FMath::SmoothStep(RoofHeight - 190., RoofHeight + 10., P.Z) * Gallery.HeaderScale;
 	const double Rim = 1. - FMath::SmoothStep(0., 230., Edge);
 	const double Fault = FMath::PerlinNoise2D(FVector2D(P.X / 312., P.Y / 235.));
 	const double Shelf = FMath::Abs(FMath::Sin((P.Y - .42 * P.X + 118. * Fault + 14. * Split) / 130.));
 	const double Vault = 33. + 27. * Fault + 43. * FMath::SmoothStep(.04, .86, Shelf) + 66. * Rim;
 	const bool bLowVault = Tile.IsShaftHall() || Tile.IsFlatRoom();
-	// Arch the galleries and octagons between their shoulders. Keep
+	// Arch the galleries, ravines and octagons between their shoulders. Keep
 	// the broken bedding at full depth where it meets the wall.
-	const bool bArch = Tile.Gallery == AcDarkChamber::EGallery::Low || Tile.Gallery == AcDarkChamber::EGallery::Deep ||
-		(Tile.Gallery == AcDarkChamber::EGallery::None && !Tile.bDroppedCenter);
+	const bool bArch = Tile.IsRavine() || Tile.Gallery == AcDarkChamber::EGallery::Low ||
+		Tile.Gallery == AcDarkChamber::EGallery::Tiered ||
+		Tile.Gallery == AcDarkChamber::EGallery::Deep ||
+		Tile.Gallery == AcDarkChamber::EGallery::None;
 	const double Arch = bArch ? (1. - FMath::SmoothStep(.04, .95, Rim)) * (51. + 14. * Fault) : 0.;
 	const double RoofDrop = Crown * (Vault - Arch) * (bJump ? .32 : Tile.IsMine() ? .34 : bLowVault ? .23 : 1.);
 	FVector Base = Inward * Depth * (1. - FMath::SmoothStep(0., 290., Edge)) - FVector::UpVector * RoofDrop;
@@ -1254,7 +1274,7 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 	const double Lintel = FMath::SmoothStep(.01, 32., Join) * (1. - FMath::SmoothStep(43., 135., Join)) *
 		FMath::SmoothStep(210., 310., Tile.IsGallery() ? Local.Z : P.Z) *
 		(Tile.IsMine() || bLowVault ? 1. - FMath::SmoothStep(540., 600., P.Z) : 1.);
-	const double Projection = bLowVault ? .61 : 1.;
+	const double Projection = bLowVault ? .61 : Gallery.HeaderScale;
 	const double Lip = Projection * Lintel * (33. + 30. * Corner + 17. * Split);
 	const double Drop = Projection * Lintel * (10. + 72. * Corner + 12. * Buckle);
 	if (bJump)
@@ -1268,6 +1288,22 @@ static FVector DarkRelief(const FVector& P, const AcDarkChamber::FTile& Tile, TC
 	return Base + Inward * Lip - FVector::UpVector * Drop;
 }
 
+// Keep the tangential roll of a doorway. Only ease the depth back to
+// the original mounting plane around the bracket, flame and emitter.
+static FVector FittedRelief(const FVector& Point, const AcDarkChamber::FTile& Tile,
+	TConstArrayView<FTransform> Openings, double& OutRib)
+{
+	FVector Offset = DarkRelief(Point, Tile, Openings, OutRib);
+	for (const AcDarkChamber::FWallFixture& Fixture : Tile.WallFixtures)
+	{
+		FVector Delta = (Point - Fixture.Plate) / Fixture.Scale;
+		Delta.Z -= FMath::Clamp(Delta.Z, -40., 72.);
+		const double Blend = 1. - FMath::SmoothStep(27., 105., Delta.Size());
+		Offset -= Fixture.Normal * (Blend * FVector::DotProduct(Offset, Fixture.Normal));
+	}
+	return Offset;
+}
+
 static FProcMeshVertex DarkVertex(const FVector& Local, const FVector& Host, const AcDarkChamber::FTile& Tile,
 	TConstArrayView<FTransform> Openings)
 {
@@ -1275,15 +1311,15 @@ static FProcMeshVertex DarkVertex(const FVector& Local, const FVector& Host, con
 	const FVector P = Frame.TransformPosition(Local);
 	const bool bFloor = Host.Z > .99;
 	double Rib = 1.;
-	const FVector Offset = bFloor ? FVector::ZeroVector : DarkRelief(P, Tile, Openings, Rib);
+	const FVector Offset = bFloor ? FVector::ZeroVector : FittedRelief(P, Tile, Openings, Rib);
 	FVector Normal = Frame.TransformVectorNoScale(Host);
 	if (!bFloor)
 	{
 		const auto Bent = [&](const FVector& Axis)
 		{
 			double Unused = 0.;
-			const FVector Ahead = DarkRelief(P + Axis * 8., Tile, Openings, Unused);
-			const FVector Behind = DarkRelief(P - Axis * 8., Tile, Openings, Unused);
+			const FVector Ahead = FittedRelief(P + Axis * 8., Tile, Openings, Unused);
+			const FVector Behind = FittedRelief(P - Axis * 8., Tile, Openings, Unused);
 			return Axis + (Ahead - Behind) / 16.;
 		};
 		// At the shared edge take the finite differences in the same

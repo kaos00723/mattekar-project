@@ -52,8 +52,33 @@ bool FAcBridgeRavineTest::RunTest(const FString&)
 	FTransform Mount = FTransform::Identity;
 	bool bCeiling = false;
 	TArray<uint16> Members;
-	TestTrue(TEXT("Find ceiling seam from the lid"), FindPocket(Cells.FindChecked(0x104), Find, Mount, bCeiling, Members));
+	bool bVisibleOnly = true;
+	TestTrue(TEXT("Find ceiling seam from the lid"),
+		FindPocket(Cells.FindChecked(0x104), Find, Mount, bCeiling, Members, nullptr, &bVisibleOnly));
+	TestFalse(TEXT("High markers still count in the vault"), bVisibleOnly);
 	TestTrue(TEXT("Seam shares the top course"), bCeiling && Members.Contains(0x103) && Members.Contains(0x104));
+	// A separate path under the bridge can carry a lantern. The floor
+	// below must account for it without taking light from the upper bays.
+	FAcEnvCell& Under = Cells.Add(0x106);
+	Under.AcPos = FVector::ZeroVector;
+	Under.AcRot = FQuat::Identity;
+	Under.Surfaces.Add(FloorSurface);
+	Under.Patches.Add(Cells.FindChecked(0x105).Patches[0]);
+	Link(0x105, 0x106, {2., -5., 0.}, {2., 5., 4.});
+	Link(0x106, 0x105, {2., -5., 0.}, {2., 5., 4.});
+	FAcEnvCell& Foot = Cells.FindChecked(0x105);
+	FAcEnvCellPatch& Bank = Foot.Patches.AddDefaulted_GetRef();
+	Bank.Slot = Foot.Surfaces.Add(0x0800017Bu);
+	Bank.Normal = FVector::RightVector;
+	Bank.Distance = -5.;
+	Bank.Outline = {{2., 0.}, {5., 0.}, {5., 6.}, {2., 6.}};
+	TestTrue(TEXT("Fit the solid bank beside the arch"), FindPocket(Foot, Find, Mount, bCeiling, Members, nullptr, &bVisibleOnly));
+	TestTrue(TEXT("Yield the lower bank to a fixture, not a bare floor pool"), bVisibleOnly);
+	TestTrue(TEXT("Stay on the strip below the deck"), !bCeiling && Mount.GetTranslation().X < -200. &&
+		Mount.GetTranslation().X > -500. && Mount.GetTranslation().Z < 300.);
+	TestTrue(TEXT("Share only lower fixtures"), Members.Contains(0x105) && Members.Contains(0x106) && Members.Num() == 2);
+	Bank.Outline[2].X = 3.;
+	TestFalse(TEXT("Skip a bank that narrows over the opening"), FindPocket(Foot, Find, Mount, bCeiling, Members));
 	Tiles.Reset();
 	Cells.FindChecked(0x104).Portals.Reset();
 	MeasureRavine(0x100, Find, Tiles);

@@ -298,6 +298,10 @@ public:
 	bool GetTerrainHeightAtAcCm(double AcXcm, double AcYcm, float& OutHeightCm) const;
 	/** A landblock's terrain vertex (0..8 along AC x/y): UE cm height, type; false without a record (#4719). */
 	bool GetTerrainVertex(uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType) const;
+	/** Same vertex with its full 16-bit AC terrain word (road bits 0..1, type bits 2..6, scenery bits 11..15) (#8816). */
+	bool GetTerrainVertexWord(uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord) const;
+	/** True while the streamed full-detail terrain actor for LandblockWord is realized in the world (#8816). */
+	bool HasRealizedTerrainBlock(uint32 LandblockWord) const;
 	/** Which terrain GetTerrainVertex reads for a landblock: changes when a world DAT overlay's record replaces the
 	 *  installed world's, or that overlay goes. Consumers that cache per-block terrain rebuild on a change. */
 	uint64 GetTerrainSourceStamp(uint32 LandblockWord) const;

@@ -42,41 +42,20 @@ bool AcHoltburgTrees::ReplaceCrown(UInstancedStaticMeshComponent& Component,
         if (!Component.GetInstanceTransform(Index, Transform, false)) { return false; }
         OriginalTransforms.Add(Transform);
     }
-    // Keep the exact source mesh and instance transforms for camera traces.
-    // The client continues to own all character collision and gameplay physics.
-    UInstancedStaticMeshComponent* Collision =
-        NewObject<UInstancedStaticMeshComponent>(Component.GetOwner(), NAME_None, RF_Transient);
-    Collision->SetupAttachment(Component.GetAttachParent());
-    Collision->SetMobility(Component.GetMobility());
-    Collision->SetRelativeTransform(Component.GetRelativeTransform());
-    Collision->SetStaticMesh(Original);
-    for (int32 Slot = 0; Slot < Component.GetNumMaterials(); ++Slot)
-    { Collision->SetMaterial(Slot, Component.GetMaterial(Slot)); }
-    Collision->SetCollisionProfileName(Component.GetCollisionProfileName());
-    Collision->SetCollisionObjectType(Component.GetCollisionObjectType());
-    Collision->SetCollisionResponseToChannels(Component.GetCollisionResponseToChannels());
-    Collision->SetCollisionEnabled(Component.GetCollisionEnabled());
-    Collision->SetGenerateOverlapEvents(false);
-    Collision->SetCanEverAffectNavigation(false);
-    Collision->SetVisibility(false);
-    Collision->SetCastShadow(false);
-    Collision->ComponentTags.Add(AcUtil::CameraProxyTag);
-    Collision->RegisterComponent();
-    Collision->AddInstances(OriginalTransforms, false, false, false);
-
     // Registered static components refuse mesh changes. Re-register around the
     // one-time presentation swap, and keep the source intact if it is rejected.
     Component.UnregisterComponent();
     if (!Component.SetStaticMesh(Crown))
     {
         Component.RegisterComponent();
-        Collision->DestroyComponent();
         return false;
     }
     Component.EmptyOverrideMaterials();
-    Component.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    // The fir answers the camera with its saved trunk core, fitted with the crown. The native
+    // tree it replaces would stop the camera at every leaf. The client continues to own all
+    // character collision and gameplay physics.
+    AcUtil::EnableCameraCollision(&Component);
     Component.ComponentTags.Add(TEXT("HoltburgTreeCrown"));
-    Component.ComponentTags.Add(AcUtil::NoCameraCollisionTag);
     const double WidthFit=(Landblock & 255)==0xB2 ? 1.0 : 1.45;
     const FVector Fit(WidthFit * OldBounds.BoxExtent.X / NewBounds.BoxExtent.X,
         WidthFit * OldBounds.BoxExtent.Y / NewBounds.BoxExtent.Y, OldTop / NewTop);
@@ -87,7 +66,7 @@ bool AcHoltburgTrees::ReplaceCrown(UInstancedStaticMeshComponent& Component,
         Component.UpdateInstanceTransform(Index, Visual, false, false, true);
     }
     Component.RegisterComponent();
-    UE_LOG(LogAcWorldStream, Log, TEXT("Holtburg tree crowns: block=%04X surface=%08X count=%d; source collision retained"),
+    UE_LOG(LogAcWorldStream, Log, TEXT("Holtburg tree crowns: block=%04X surface=%08X count=%d; camera stops at the fir trunks"),
         Landblock, Surface, OriginalTransforms.Num());
     return true;
 }

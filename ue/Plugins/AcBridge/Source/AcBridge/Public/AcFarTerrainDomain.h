@@ -6,18 +6,21 @@
 
 class AActor;
 class UAcSeasonDomain;
+class UAcWeatherDomain;
 class UAcWorldStreamer;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UProceduralMeshComponent;
+class UTexture2D;
 
 /**
- * The far terrain (#4719): coarse ground past the streamed window, so distant land stands on the horizon instead
- * of the horizon ring. It draws the authored heights on every fourth vertex in the terrain types' flat colours
- * (AcFarTerrainMesh) out to the Landscape tier's far radius (AcGroundWindow::GetFarRadius), in tiles of 8x8
- * landblocks rebuilt only where the player's block, the window or the far radius changed what they draw. Ground
- * only: no objects, collision, shadows or Lumen. The weather fog reaches it (the cutoff stands past it) and the
- * horizon ring stands behind it. Hidden indoors, in portal space and out of world.
+ * The far terrain (#4719, #8816): ground past the streamed window, so distant land stands on the horizon instead
+ * of the horizon ring. It draws 48 m terrain meshes (respecting AC authored cell split diagonals) paired with
+ * per-tile runtime-baked 24 m surface maps (normals, woodland canopy, valley cavity, albedo/roads, water/sea)
+ * out to the Landscape tier's far radius (AcGroundWindow::GetFarRadius), in tiles of 8x8 landblocks rebuilt
+ * only where the player's block, residency, window or far radius changed what they draw. Ground only: no
+ * objects, collision, shadows or Lumen. The weather fog reaches it (the cutoff stands past it) and the horizon
+ * ring stands behind it. Hidden indoors, in portal space and out of world.
  * Registered after the world streamer, whose terrain record it reads, and the season domain, whose settled cover
  * colours the tiles (a season change rebuilds them).
  */
@@ -37,15 +40,25 @@ public:
 	int32 GetTileCount() const { return TileMeshes.Num(); }
 
 private:
+	struct FTileRenderResources
+	{
+		TObjectPtr<UMaterialInstanceDynamic> Material = nullptr;
+		TObjectPtr<UTexture2D> NormalCanopyTex = nullptr;
+		TObjectPtr<UTexture2D> AlbedoFeatureTex = nullptr;
+	};
+
 	bool EnsureRig(UWorld& World);
-	/** Queue the tiles the player's block, window or far radius now draw differently; drop those past the far edge. */
+	/** Queue the tiles the player's block, residency, window or far radius now draw differently; drop those past the far edge. */
 	void Rebuild(int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius);
 	/** Build queued tiles, nearest first, for up to TileBuildBudgetSeconds (at least one). */
 	void BuildPendingTiles(UWorld& World);
 	void SetVisible(bool bVisible);
 	/** Push the tone (ac.FarTerrain.*) and the fade distances (the window's and the far edge) to the tiles'
-	 *  material when they change. */
+	 *  materials when they change. */
+	struct FTone;
 	void ApplyTone(int32 WindowRadius, int32 FarRadius);
+	void ApplyToneToMaterial(UMaterialInstanceDynamic& Mid, const FTone& Tone) const;
+	void DestroyTile(const FIntPoint& Key);
 	void DestroyAll();
 
 	UPROPERTY(Transient)
@@ -53,16 +66,25 @@ private:
 	/** The season, whose terrain cover colours the tiles (ADR 0062); registered before this domain. */
 	UPROPERTY(Transient)
 	TObjectPtr<UAcSeasonDomain> Season = nullptr;
-	/** The tiles' one material: M_AcFarTerrain with the tone the cvars set. */
+	/** Weather fog state, so far terrain avoids double-hazing with active ExponentialHeightFog. */
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> Material = nullptr;
+	TObjectPtr<UAcWeatherDomain> Weather = nullptr;
+	/** Shared parent material asset: M_AcFarTerrain. Each tile owns a lightweight MID binding its 24 m maps. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> ParentMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> Rig = nullptr;
 	/** One component a tile, at the tile's AC origin. */
 	UPROPERTY(Transient)
 	TMap<FIntPoint, TObjectPtr<UProceduralMeshComponent>> TileMeshes;
+	/** Per-tile MID + 65x65 24 m baked textures; kept alive via GC-visible arrays below. */
+	TMap<FIntPoint, FTileRenderResources> TileResources;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UObject>> OwnedRenderObjects;
 	/** What each tile was built for (its drawn blocks and the window edge beside it); equal means current. */
 	TMap<FIntPoint, uint64> TileSignatures;
+	/** Whether each tile's static 24 m maps have already been baked (maps depend only on TileX, TileY). */
+	TSet<FIntPoint> TilesWithMaps;
 	/** A tile the last rebuild queued: its drawn blocks and the signature it is built for. */
 	struct FPendingTile
 	{
@@ -78,6 +100,7 @@ private:
 	int32 BuiltPlayerY = -1;
 	int32 BuiltWindowRadius = -1;
 	int32 BuiltFarRadius = -1;
+	uint64 BuiltResidencyRevision = 0;
 	/** The material parameters last set; -1 = none. */
 	struct FTone
 	{
@@ -85,6 +108,7 @@ private:
 		float Saturation = -1.0f;
 		float Haze = -1.0f;
 		float HazeDesaturation = -1.0f;
+		float WeatherFogStrength = -1.0f;
 		float FadeStartCm = -1.0f;
 		float FadeEndCm = -1.0f;
 		/** The season's winter weight (ADR 0062): how far the tiles' winter cover whitens them. */

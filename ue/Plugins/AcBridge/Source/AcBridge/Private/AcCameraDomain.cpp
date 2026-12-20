@@ -26,6 +26,8 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "CoreGlobals.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -113,6 +115,13 @@ namespace
 	bool IsCameraOccluder(const FHitResult& Hit)
 	{
 		return AcUtil::IsOpaqueCameraBlocker(Hit);
+	}
+
+	// ac.CameraCollisionDebug names the mesh asset a hit lands on: component names alone are generated.
+	FString DescribeCameraHitMesh(const FHitResult& Hit)
+	{
+		const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Hit.GetComponent());
+		return Mesh && Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetPathName() : FString(TEXT("-"));
 	}
 }
 
@@ -315,9 +324,9 @@ bool UAcCameraDomain::ResolveCollision(UWorld* World, const FVector& Pivot, cons
 		const bool bBlocks = IsCameraOccluder(Hit);
 		if (bLogThisTrace)
 		{
-			UE_LOG(LogAcCamera, Log, TEXT("camera collision ray %s: distance=%.1f actor=%s component=%s face=%d"),
+			UE_LOG(LogAcCamera, Log, TEXT("camera collision ray %s: distance=%.1f actor=%s component=%s face=%d mesh=%s"),
 				bBlocks ? TEXT("BLOCK") : TEXT("IGNORE"), FVector::Distance(Pivot, Hit.Location),
-				*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Hit.FaceIndex);
+				*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Hit.FaceIndex, *DescribeCameraHitMesh(Hit));
 		}
 		if (bBlocks)
 		{
@@ -355,9 +364,9 @@ bool UAcCameraDomain::ResolveCollision(UWorld* World, const FVector& Pivot, cons
 				{
 					// The pivot's own overlap pushes the camera off a wall with no hit along the arm, so the
 					// ray and sweep lines above never name it.
-					UE_LOG(LogAcCamera, Log, TEXT("camera collision pivot %s: depth=%.1f actor=%s component=%s"),
+					UE_LOG(LogAcCamera, Log, TEXT("camera collision pivot %s: depth=%.1f actor=%s component=%s mesh=%s"),
 						bPushes ? TEXT("PUSH") : TEXT("IGNORE"), Hit.PenetrationDepth,
-						*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()));
+						*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), *DescribeCameraHitMesh(Hit));
 				}
 				if (bPushes)
 				{
@@ -372,9 +381,9 @@ bool UAcCameraDomain::ResolveCollision(UWorld* World, const FVector& Pivot, cons
 			const bool bBlocks = IsCameraOccluder(Hit);
 			if (bLogThisTrace)
 			{
-				UE_LOG(LogAcCamera, Log, TEXT("camera collision sweep %s: distance=%.1f actor=%s component=%s face=%d"),
+				UE_LOG(LogAcCamera, Log, TEXT("camera collision sweep %s: distance=%.1f actor=%s component=%s face=%d mesh=%s"),
 					bBlocks ? TEXT("BLOCK") : TEXT("IGNORE"), Hit.Distance,
-					*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Hit.FaceIndex);
+					*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Hit.FaceIndex, *DescribeCameraHitMesh(Hit));
 			}
 			if (bBlocks)
 			{

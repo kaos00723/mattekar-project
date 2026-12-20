@@ -673,6 +673,7 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 	TArray<uint16> Members;
 	const bool bDark = Rule.Selector == AcDungeonLightRules::ESelector::DarkEarthChamber;
 	const bool bVault = Rule.Selector == AcDungeonLightRules::ESelector::VaultedEarthChamber;
+	bool bVisibleLightsOnly = false;
 	bool bCeiling = false;
 	FTransform Mount = Rule.Slots[0].Mount;
 	if (bVault)
@@ -694,7 +695,7 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 	else if (bDark)
 	{
 		if (!AcExcavatedPassageMesh::FindSideChamberLight(Cell, FindCell, Mount, bCeiling, Members) &&
-			!AcDarkChamber::FindPocket(Cell, FindCell, Mount, bCeiling, Members, ChamberSurvey)) { return; }
+			!AcDarkChamber::FindPocket(Cell, FindCell, Mount, bCeiling, Members, ChamberSurvey, &bVisibleLightsOnly)) { return; }
 	}
 	else
 	{
@@ -741,7 +742,7 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 			AddAlternate(FVector::UpVector * 168., TEXT("-upper"));
 		}
 	}
-	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
+	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly || bVisibleLightsOnly;
 	Out.Reach = Members;
 	Out.LightReach = MoveTemp(Members);
 }

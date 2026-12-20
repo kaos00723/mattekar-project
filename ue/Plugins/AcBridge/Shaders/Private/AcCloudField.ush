@@ -1,0 +1,516 @@
+// Shared volumetric cloud field and macro weather-map math (issue #8814).
+// Used by M_AcVolumetricCloud (MD_Volume) and designed to be reused directly by
+// simulated directional cloud shadows (issue #8815) so sky gaps and ground shadows stay locked.
+#pragma once
+
+float AcCloudRemap(float Value, float OldMin, float OldMax, float NewMin, float NewMax)
+{
+	return NewMin + (Value - OldMin) * (NewMax - NewMin) / max(OldMax - OldMin, 1e-5f);
+}
+
+// Precision-safe 2D hash (Dave Hoskins style; avoids sin() banding at large world coordinates).
+float AcCloudHash12(float2 P)
+{
+	float3 P3 = frac(float3(P.xyx) * 0.1031f);
+	P3 += dot(P3, P3.yzx + 33.33f);
+	return frac((P3.x + P3.y) * P3.z);
+}
+
+float AcCloudNoise2D(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	// Quintic Hermite keeps derivatives continuous so large cloud banks show no grid creases.
+	float2 U = F * F * F * (F * (F * 6.0f - 15.0f) + 10.0f);
+	float A = AcCloudHash12(I);
+	float B = AcCloudHash12(I + float2(1.0f, 0.0f));
+	float C = AcCloudHash12(I + float2(0.0f, 1.0f));
+	float D = AcCloudHash12(I + float2(1.0f, 1.0f));
+	return lerp(lerp(A, B, U.x), lerp(C, D, U.x), U.y);
+}
+
+float AcCloudFbm2(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float Sum = 0.64f * AcCloudNoise2D(P);
+	P = mul(Rot, P) * 2.03f + float2(13.7f, 7.1f);
+	Sum += 0.36f * AcCloudNoise2D(P);
+	return Sum;
+}
+
+float AcCloudFbm3(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float Sum = 0.54f * AcCloudNoise2D(P);
+	P = mul(Rot, P) * 2.02f + float2(19.3f, 11.9f);
+	Sum += 0.30f * AcCloudNoise2D(P);
+	P = mul(Rot, P) * 2.04f + float2(5.4f, 27.1f);
+	Sum += 0.16f * AcCloudNoise2D(P);
+	return Sum;
+}
+
+float AcCloudRidged3(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float R0 = 1.0f - abs(2.0f * AcCloudNoise2D(P) - 1.0f);
+	P = mul(Rot, P) * 2.12f + float2(9.2f, 21.6f);
+	float R1 = 1.0f - abs(2.0f * AcCloudNoise2D(P) - 1.0f);
+	P = mul(Rot, P) * 2.24f + float2(27.4f, 6.3f);
+	float R2 = 1.0f - abs(2.0f * AcCloudNoise2D(P) - 1.0f);
+	return R0 * R0 * 0.50f + R1 * R1 * 0.32f + R2 * R2 * 0.18f;
+}
+
+// 2D macro coverage & upper cirrus field.
+// WorldPosXYCm: UE origin-relative world XY in cm.
+// MacroTravelUV: rebase-compensated (CloudTravelCm - OriginDelta) / MacroScaleCm.
+// WindDirXY: normalized wind travel direction (used to shear upper cirrus streaks).
+// Outputs:
+//   LowerMacro: 0..1 lower-deck macro cloud coverage
+//   LocalTopScale: 0.42..1.0 per-cloud height multiplier (breaks up flat ruler tops)
+//   CirrusMask: 0..1 wispy high-altitude cirrus/cirrostratus veil
+//   StormCell: 0..1 convective core intensity (drives storm anvil spread & overcast texture)
+void AcCloudSampleMacro(
+	float2 WorldPosXYCm,
+	float2 MacroTravelUV,
+	float MacroScaleCm,
+	float Coverage,
+	float CloudType,
+	float CirrusAmount,
+	float2 WindDirXY,
+	out float LowerMacro,
+	out float LocalTopScale,
+	out float CirrusMask,
+	out float StormCell)
+{
+	float InvScale = 1.0f / max(MacroScaleCm, 100000.0f);
+	float2 P = WorldPosXYCm * InvScale - MacroTravelUV;
+
+	// Mild domain warp bends cloud banks into natural sweeping fronts and cloud streets.
+	float2 Warp = float2(
+		AcCloudNoise2D(P * 0.65f + float2(17.3f, 5.1f)),
+		AcCloudNoise2D(P * 0.65f + float2(43.1f, 29.7f))) - 0.5f;
+
+	float BroadFront = AcCloudFbm2(P * 0.42f + Warp * 0.34f);
+	float MediumBanks = AcCloudFbm3(P * 1.15f + Warp * 0.58f);
+	float CumulusPuffs = AcCloudFbm2(P * 2.85f + Warp * 0.90f + float2(11.4f, 37.9f));
+
+	// CloudType 0 = crisp scattered fair-weather cumulus fleets; 1 = broad undulating stratus banks.
+	float Type = saturate(CloudType);
+	float CumulusField = BroadFront * 0.18f + MediumBanks * 0.38f + CumulusPuffs * 0.44f;
+	float StratusField = BroadFront * 0.50f + MediumBanks * 0.34f + CumulusPuffs * 0.16f;
+	float RawField = lerp(CumulusField, StratusField, Type);
+	// Expand contrast around 0.5 so Coverage maps cleanly across 0..1 instead of saturating into a
+	// solid sealed blanket above ~0.70 with no sky breaks in the distance.
+	float Contrasted = saturate((RawField - 0.5f) * 1.55f + 0.5f);
+
+	float Cov = saturate(Coverage);
+	float Softness = lerp(0.18f, 0.28f, Type);
+	float Threshold = lerp(0.76f, 0.14f, Cov);
+	float BaseCov = saturate((Contrasted - (Threshold - Softness * 0.5f)) / max(Softness, 0.05f));
+	BaseCov *= smoothstep(0.0f, 0.035f, Cov);
+
+	// Carve dramatic clearing lanes and undulating billow troughs into rain/storm/snow decks
+	// so overcast skies never flatten into a featureless ceiling -- while severe whiteouts
+	// (Blizzard, Cov >= 0.78) lift the rift floor into a continuous, churning snow-squall blanket.
+	float RiftField = MediumBanks * 0.54f + CumulusPuffs * 0.30f + BroadFront * 0.16f;
+	float RiftLane = smoothstep(0.40f, 0.62f, RiftField);
+	float WaveSignal = smoothstep(0.28f, 0.76f, MediumBanks * 0.48f + CumulusPuffs * 0.52f);
+	float OvercastWave = lerp(0.16f, 1.0f, WaveSignal);
+	float WhiteoutSeal = smoothstep(0.68f, 0.78f, Cov);
+	float SealedRift = lerp(RiftLane, lerp(0.64f, 1.0f, RiftLane), WhiteoutSeal);
+	float SealedWave = lerp(OvercastWave, lerp(0.58f, 1.0f, WaveSignal), WhiteoutSeal);
+	LowerMacro = lerp(BaseCov, BaseCov * SealedRift * SealedWave, smoothstep(0.48f, 0.78f, Cov));
+
+	// Vary cloud top heights across regional weather cells with a gentle plateau across puffs
+	// (avoiding peaked BaseCov pyramids while 3D Worley lobes sculpt rounded cauliflower tops).
+	LocalTopScale = saturate(0.62f + 0.08f * sqrt(BaseCov) + 0.28f * (BroadFront - 0.5f) + 0.16f * (MediumBanks - 0.5f));
+	StormCell = smoothstep(0.36f, 0.80f, BroadFront * 0.52f + MediumBanks * 0.48f) * BaseCov;
+
+	// Upper-level wispy cirrus veil: fine 4:1 wind-sheared ice strands and delicate mare's-tails.
+	CirrusMask = 0.0f;
+	if (CirrusAmount > 0.005f)
+	{
+		float2 Dir = length(WindDirXY) > 0.001f ? normalize(WindDirXY) : float2(0.819f, 0.574f);
+		// Rotate +24 deg for upper-troposphere wind shear.
+		float2 ShearDir = float2(Dir.x * 0.914f - Dir.y * 0.407f, Dir.x * 0.407f + Dir.y * 0.914f);
+		float2 ShearPerp = float2(-ShearDir.y, ShearDir.x);
+
+		// Match world-space advection rate with the lower deck so one wind velocity vector tracks both layers.
+		float2 CirrusP = (WorldPosXYCm * InvScale - MacroTravelUV) * 0.58f;
+		float2 Aligned = float2(dot(CirrusP, ShearDir), dot(CirrusP, ShearPerp));
+		float2 BroadCurl = float2(
+			AcCloudFbm2(Aligned * float2(0.55f, 0.95f) + float2(7.3f, 19.1f)),
+			AcCloudFbm2(Aligned * float2(0.55f, 0.95f) + float2(31.7f, 11.4f))) - 0.5f;
+
+		float2 Feathered = Aligned * float2(0.72f, 1.85f) + BroadCurl * float2(0.95f, 0.80f);
+		float Filaments = AcCloudRidged3(Feathered * 1.85f);
+		float FineWisps = AcCloudRidged3(Feathered * 3.80f + BroadCurl * 1.25f + float2(41.2f, 17.8f));
+		float Strands = saturate(Filaments * 0.55f + FineWisps * 0.55f);
+
+		float Patches = AcCloudFbm2(Aligned * float2(0.36f, 0.56f) + BroadCurl * 0.55f + float2(53.2f, 14.8f));
+		float PatchGate = smoothstep(0.40f, 0.72f, Patches + (CirrusAmount - 0.5f) * 0.26f);
+		CirrusMask = saturate(smoothstep(0.42f, 0.86f, Strands) * PatchGate * CirrusAmount);
+	}
+}
+
+// Conservative upper-bound density for UE's VolumetricCloud empty-space acceleration.
+// Returns float4(ConservativeDensity, LowerMacroWithAnvil, EffectiveTop, CirrusMask).
+// Returning x = 0 skips the 3D volume texture evaluation and lets the raymarcher stride forward.
+float4 AcCloudEvaluateConservative(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float NormAltitude,
+	float2 MacroTravelUV,
+	float MacroScaleCm,
+	float Coverage,
+	float CloudType,
+	float LowerTopFrac,
+	float AnvilStrength,
+	float CirrusAmount,
+	float2 WindDirXY)
+{
+	// Skip grazing sea-horizon dead-band and beyond-horizon rays right in the conservative pass
+	// so UE's empty-space skipper strides past them without invoking the 3D volume evaluator.
+	float3 FromCamCm = WorldPosCm - CameraPosCm;
+	float HorizDistKm = length(FromCamCm.xy) * 0.00001f;
+	float SinRay = FromCamCm.z / max(length(FromCamCm), 1.0f);
+	if (SinRay <= 0.004f || HorizDistKm >= 62.0f)
+	{
+		return float4(0.0f, 0.0f, 0.5f, 0.0f);
+	}
+
+	float LowerMacro = 0.0f;
+	float LocalTopScale = 0.5f;
+	float CirrusMask = 0.0f;
+	float StormCell = 0.0f;
+
+	// Avoid computing cirrus when the sample is well below the upper ice sheet.
+	float ActiveCirrus = (NormAltitude > 0.86f) ? CirrusAmount : 0.0f;
+	AcCloudSampleMacro(WorldPosCm.xy, MacroTravelUV, MacroScaleCm, Coverage, CloudType,
+		ActiveCirrus, WindDirXY, LowerMacro, LocalTopScale, CirrusMask, StormCell);
+
+	float TopFrac = clamp(LowerTopFrac, 0.18f, 0.98f);
+	// Keep fair-weather cumulus graceful and expansive rather than towering overhead boulders,
+	// while stratus decks and convective thunderheads (AnvilStrength) fill their full vertical budget.
+	float CumulusHeightCap = lerp(0.42f, 1.0f, saturate(CloudType * 0.75f + AnvilStrength));
+	float EffectiveTop = TopFrac * CumulusHeightCap * lerp(LocalTopScale, 1.0f, saturate(CloudType * 0.55f + AnvilStrength * 0.5f));
+	float LowerNormH = NormAltitude / max(EffectiveTop, 0.08f);
+
+	// Convective anvil spread flares horizontally near the upper third of towering storm clouds.
+	float AnvilBell = smoothstep(0.58f, 0.80f, LowerNormH) * (1.0f - smoothstep(0.86f, 1.0f, LowerNormH));
+	float LowerWithAnvil = saturate(LowerMacro + AnvilStrength * 0.30f * StormCell * AnvilBell);
+
+	float LowerPresent = (LowerNormH > 0.002f && LowerNormH < 0.998f && LowerWithAnvil > 0.002f) ? 1.0f : 0.0f;
+	float CirrusPresent = (NormAltitude > 0.87f && NormAltitude < 0.975f && CirrusMask > 0.004f) ? 1.0f : 0.0f;
+	float Conservative = max(LowerPresent * LowerWithAnvil, CirrusPresent * CirrusMask);
+
+	return float4(Conservative, LowerWithAnvil, EffectiveTop, CirrusMask);
+}
+
+// Full dual-layer volumetric cloud sample: lower cumulus/stratus/cumulonimbus + upper wispy cirrus.
+void AcCloudEvaluateVolume(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float NormAltitude,
+	float4 ConservativeData,
+	Texture3D ShapeVolume,
+	SamplerState ShapeVolumeSampler,
+	Texture3D ErosionVolume,
+	SamplerState ErosionVolumeSampler,
+	float2 MacroTravelUV,
+	float MacroScaleCm,
+	float DetailPhase,
+	float CloudType,
+	float Density,
+	float ErosionStrength,
+	float AnvilStrength,
+	float3 BaseAlbedoColor,
+	float3 TopAlbedoColor,
+	float UndersideAO,
+	float4 LightningFlashPos,
+	float3 HorizonMistColor,
+	float HorizonMistStrength,
+	out float3 OutExtinction,
+	out float3 OutAlbedo,
+	out float3 OutEmissive,
+	out float OutAO)
+{
+	float LowerMacro = ConservativeData.y;
+	float EffectiveTop = max(ConservativeData.z, 0.08f);
+	float CirrusMask = ConservativeData.w;
+
+	float3 FromCamCm = WorldPosCm - CameraPosCm;
+	float HorizDistKm = length(FromCamCm.xy) * 0.00001f;
+	float DistCm = max(length(FromCamCm), 1.0f);
+	float SinRay = FromCamCm.z / DistCm;
+
+	// Grazing-angle & far-horizon atmospheric attenuation (#8814): keeps clouds out of the 1-pixel
+	// half-res depth seam right on the sea horizon (~0.2..1.4 deg) while letting overcast/rain decks
+	// extend naturally all the way to the cloud layer's tracing horizon.
+	float HorizonElevFade = smoothstep(0.004f, 0.025f, SinRay);
+	float HorizonDistFade = 1.0f - smoothstep(46.0f, 62.0f, HorizDistKm);
+	float HorizonVisibility = HorizonElevFade * HorizonDistFade;
+	if (HorizonVisibility <= 0.001f)
+	{
+		OutExtinction = float3(0.0f, 0.0f, 0.0f);
+		OutAlbedo = TopAlbedoColor;
+		OutEmissive = float3(0.0f, 0.0f, 0.0f);
+		OutAO = 1.0f;
+		return;
+	}
+
+	float LowerExtinction = 0.0f;
+	float LowerNormH = saturate(NormAltitude / EffectiveTop);
+
+	if (NormAltitude < EffectiveTop && LowerMacro > 0.002f && Density > 1e-5f)
+	{
+		// Soft vaporous condensation base on cumulus (softer on stratus) + rounded multi-lobed domes.
+		// Lift thin seams slightly higher than thick rain bellies so overcast decks keep 3D relief.
+		float BaseSoft = lerp(0.16f, 0.26f, saturate(CloudType));
+		float TopSoft = lerp(0.45f, 0.68f, saturate(CloudType));
+		float BaseLift = lerp(0.14f, 0.0f, saturate(LowerMacro)) * saturate(CloudType);
+		float BaseFade = smoothstep(BaseLift, BaseLift + BaseSoft, LowerNormH);
+		float TopFade = 1.0f - smoothstep(TopSoft, 1.0f, LowerNormH);
+		float HeightProfile = BaseFade * TopFade;
+
+		// Keep anvil canopy slightly flatter and denser across its upper shelf.
+		float AnvilShelf = smoothstep(0.62f, 0.80f, LowerNormH) * (1.0f - smoothstep(0.88f, 1.0f, LowerNormH));
+		HeightProfile = max(HeightProfile, AnvilShelf * AnvilStrength * 0.72f);
+
+		if (HeightProfile > 0.002f)
+		{
+			// Fixed 3D noise scales prevent UV swimming when CloudType blends during transitions.
+			// Pre-filter 3D shape mip gently past 14 km so distant low-angle clouds stay alias-free on pitch
+			// while keeping rolling cloud billows legible out over open sea.
+			const float ShapeScaleCm = 280000.0f;
+			const float ErosionScaleCm = 75000.0f;
+			float ShapeMip = saturate((HorizDistKm - 14.0f) / 28.0f) * 1.15f;
+			float2 ShapeTravelUV = frac(MacroTravelUV * (MacroScaleCm / ShapeScaleCm));
+			float3 ShapeUVW = float3(WorldPosCm.xy / ShapeScaleCm - ShapeTravelUV,
+				WorldPosCm.z / (ShapeScaleCm * 0.75f))
+				+ float3(0.0f, 0.0f, -DetailPhase * 0.04f);
+			float4 ShapeSample = Texture3DSampleLevel(ShapeVolume, ShapeVolumeSampler, ShapeUVW, ShapeMip);
+
+			// Carve real 3D Perlin-Worley lobes so cell voids reach zero and sculpt bulbous cumulus
+			// silhouettes; relax slightly in heavy overcast/storm decks so banks stay substantial.
+			float LowFreqFbm = ShapeSample.g * 0.625f + ShapeSample.b * 0.25f + ShapeSample.a * 0.125f;
+			float ShapeCarve = lerp(0.50f, 0.44f, saturate(CloudType * 0.55f + smoothstep(0.55f, 0.85f, LowerMacro) * 0.45f));
+			float BaseShape = saturate(AcCloudRemap(ShapeSample.r, (1.0f - LowFreqFbm) * ShapeCarve, 1.0f, 0.0f, 1.0f));
+
+			// Shape base cloud against vertical profile and 2D macro coverage.
+			float Shaped = saturate(BaseShape * HeightProfile);
+			float BaseCloud = saturate((Shaped - (1.0f - LowerMacro)) / max(LowerMacro, 0.24f));
+			BaseCloud *= smoothstep(0.0f, 0.14f, LowerMacro);
+
+			if (BaseCloud > 0.002f)
+			{
+				// Advect 3D Worley erosion coherently with the base shape so cauliflower billows stay
+				// locked to the wind velocity vector without temporal slicing. Fade high-frequency erosion
+				// past 12..26 km so distant horizon puffs do not alias across half-res VRT rows on pitch.
+				float ErosionDistFade = 1.0f - smoothstep(12.0f, 26.0f, HorizDistKm);
+				float Carved = BaseCloud;
+				if (ErosionDistFade > 0.01f)
+				{
+					float2 ErosionTravelUV = frac(MacroTravelUV * (MacroScaleCm / ErosionScaleCm));
+					float3 ErosionUVW = float3(WorldPosCm.xy / ErosionScaleCm - ErosionTravelUV,
+						WorldPosCm.z / (ErosionScaleCm * 0.85f))
+						+ float3(DetailPhase * 0.05f, DetailPhase * 0.025f, -DetailPhase * 0.07f);
+					float ErosionMip = 0.15f + (1.0f - ErosionDistFade) * 1.4f;
+					float3 ErosionSample = Texture3DSampleLevel(ErosionVolume, ErosionVolumeSampler, ErosionUVW, ErosionMip).rgb;
+					float HighFreqFbm = ErosionSample.r * 0.625f + ErosionSample.g * 0.25f + ErosionSample.b * 0.125f;
+
+					// Wispy streaks near cloud bases, sculpted cauliflower billows across sunlit sides & tops.
+					// Remap [Erosion..1] -> [0..1] carves crisp puffy silhouettes while keeping sunlit cores dense.
+					float HighFreqMod = lerp(HighFreqFbm, 1.0f - HighFreqFbm, saturate(LowerNormH * 2.5f));
+					float RimGuard = smoothstep(0.03f, 0.14f, BaseCloud);
+					float CoreProtect = lerp(1.0f, 0.56f, smoothstep(0.45f, 0.92f, BaseCloud));
+					float ErosionWeight = clamp(ErosionStrength, 0.0f, 1.4f) * 0.44f * RimGuard * CoreProtect * ErosionDistFade;
+					Carved = saturate(AcCloudRemap(BaseCloud, HighFreqMod * ErosionWeight, 1.0f, 0.0f, 1.0f));
+				}
+
+				// Airy translucent bases so multi-scattered skylight softens horizon undersides,
+				// building to natural sunlit cauliflower domes above.
+				float HeightDensityBias = lerp(0.38f, 1.05f, smoothstep(0.0f, 0.55f, LowerNormH));
+				LowerExtinction = Carved * Density * HeightDensityBias;
+			}
+		}
+	}
+
+	// Thin high-altitude icy cirrus veil (~450 m thick so shallow view rays do not smear filaments).
+	float CirrusExtinction = 0.0f;
+	if (NormAltitude > 0.87f && NormAltitude < 0.975f && CirrusMask > 0.004f)
+	{
+		float CirrusHeight = smoothstep(0.875f, 0.915f, NormAltitude)
+			* (1.0f - smoothstep(0.935f, 0.972f, NormAltitude));
+		CirrusExtinction = CirrusMask * CirrusHeight * 0.0042f;
+	}
+
+	float TotalExtinction = (LowerExtinction + CirrusExtinction) * HorizonVisibility;
+	OutExtinction = float3(TotalExtinction, TotalExtinction, TotalExtinction);
+
+	// Height-graded albedo: cool sky-matched undersides blending to soft sunlit crowns; delicate cirrus.
+	float CirrusShare = TotalExtinction > 1e-6f ? saturate(CirrusExtinction / TotalExtinction) : 0.0f;
+	float3 LowerAlbedo = lerp(BaseAlbedoColor, TopAlbedoColor, pow(LowerNormH, 0.62f));
+	float3 CirrusAlbedo = float3(0.80f, 0.82f, 0.86f);
+	OutAlbedo = lerp(LowerAlbedo, CirrusAlbedo, CirrusShare);
+
+	// Per-deck ambient occlusion: keep thin seams and rift edges bright silver-grey while dense
+	// storm/rain cores stay dimensional slate (never pitch-black ink), without darkening high cirrus.
+	float CoreDensityWeight = smoothstep(0.18f, 0.78f, LowerMacro);
+	float BaseAO = lerp(min(UndersideAO + 0.24f, 0.95f), clamp(UndersideAO, 0.62f, 1.0f), CoreDensityWeight);
+	float LowerAO = lerp(BaseAO, 1.0f, smoothstep(0.0f, 0.68f, LowerNormH));
+	OutAO = lerp(LowerAO, 1.0f, CirrusShare);
+
+	// Localized in-cloud sheet lightning glow around the active strike anchor (km-scale storm cell).
+	OutEmissive = float3(0.0f, 0.0f, 0.0f);
+	float FlashIntensity = LightningFlashPos.w;
+	if (FlashIntensity > 0.001f && LowerExtinction > 1e-5f)
+	{
+		float3 SampleKm = WorldPosCm * 0.00001f;
+		float3 DeltaKm = SampleKm - LightningFlashPos.xyz;
+		// Flatter horizontal spread (sheet lightning travels wide through the cloud deck).
+		float DistSq = dot(DeltaKm.xy, DeltaKm.xy) * 0.032f + DeltaKm.z * DeltaKm.z * 0.25f;
+		float Glow = exp(-DistSq) * FlashIntensity;
+		float ScatterMask = saturate(LowerExtinction * 120.0f) * smoothstep(0.0f, 0.22f, LowerNormH);
+		OutEmissive = float3(0.76f, 0.88f, 1.25f) * (Glow * ScatterMask * 22.0f);
+	}
+
+	// Soft weather-mist horizon blend (Rain/Snow/Blizzard/Dust/Ash during daytime; 0 in clear weather
+	// and at night): gently eases far low-angle clouds toward the active fog hue via albedo/AO only
+	// (no additive emissive, which accumulates along shallow grazing rays into a glowing white band).
+	if (HorizonMistStrength > 0.005f && TotalExtinction > 1e-5f)
+	{
+		float MistDist = smoothstep(10.0f, 30.0f, HorizDistKm);
+		float MistElev = 1.0f - smoothstep(0.02f, 0.16f, SinRay);
+		float MistWeight = saturate(MistDist * MistElev * HorizonMistStrength);
+		if (MistWeight > 0.001f)
+		{
+			float3 MistTint = clamp(HorizonMistColor, float3(0.18f, 0.20f, 0.23f), float3(0.55f, 0.58f, 0.62f));
+			OutAlbedo = lerp(OutAlbedo, MistTint, MistWeight * 0.40f);
+			OutAO = lerp(OutAO, min(OutAO + 0.18f, 0.78f), MistWeight * 0.60f);
+		}
+	}
+}
+
+// Simulated directional cloud shadow transmittance (issue #8815).
+// Marches along the sun ray through the exact lower cloud deck volume using the same
+// AcCloudSampleMacro + 3D Perlin-Worley ShapeVolume + vertical HeightProfile as
+// M_AcVolumetricCloud so every sculpted cumulus billow and open sky hole casts a crisp,
+// 1:1 sky-locked shadow on the terrain at ~0.2 ms GPU.
+float3 AcCloudEvaluateShadow(
+	float3 WorldPosCm,
+	Texture3D ShapeVolume,
+	SamplerState ShapeVolumeSampler,
+	float2 MacroTravelUV,
+	float MacroScaleCm,
+	float DetailPhase,
+	float Coverage,
+	float CloudType,
+	float AnvilStrength,
+	float2 WindDirXY,
+	float3 SunDirToLight,
+	float CloudShadowHeightCm,
+	float CloudShadowThicknessCm,
+	float ShadowStrength,
+	float ShadowMinTransmittance)
+{
+	if (ShadowStrength <= 0.001f || Coverage <= 0.01f)
+	{
+		return float3(1.0f, 1.0f, 1.0f);
+	}
+	// Focus on the dense lower-mid belly (SlabFrac 0.05..0.64) of the exact lower cloud ceiling
+	// (LayerHeightKm * LowerTopFrac * CumulusHeightCap). Starting at the condensation base (0.05)
+	// locks shadow arrival to the visible cloud edge with zero lag, while sampling the exact 3D
+	// Perlin-Worley ShapeVolume carves crisp ~300-700 m cumulus billows and sunlit sky holes
+	// instead of giant smooth macro blankets.
+	float SinElev = max(SunDirToLight.z, 0.08f);
+	float2 RaySlopeXY = SunDirToLight.xy / SinElev;
+	float Type = saturate(CloudType);
+	float Anvil = saturate(AnvilStrength);
+	float CumulusHeightCap = lerp(0.42f, 1.0f, saturate(Type * 0.75f + Anvil));
+	float MaxThicknessCm = max(CloudShadowThicknessCm, 120000.0f) * CumulusHeightCap;
+	float BaseSoft = lerp(0.16f, 0.26f, Type);
+	float TopSoft = lerp(0.45f, 0.68f, Type);
+
+	const float ShapeScaleCm = 280000.0f;
+	float2 ShapeTravelUV = frac(MacroTravelUV * (MacroScaleCm / ShapeScaleCm));
+
+	const int NumSteps = 4;
+	const float SlabStart = 0.05f;
+	const float SlabEnd = 0.64f;
+	// Normalize optical step weight across sun elevations (clamped so high noon and low-angle sun
+	// both reach crisp full shade across ~150-200 m of solid cloud; scaled for 4-step cadence).
+	float ElevPathScale = clamp(0.65f / max(SinElev, 0.22f), 0.75f, 1.65f);
+	float StepOpacityGain = lerp(2.00f, 1.55f, Type) * ElevPathScale;
+
+	float OpticalDepth = 0.0f;
+	float PeakStorm = 0.0f;
+	for (int StepIdx = 0; StepIdx < NumSteps; ++StepIdx)
+	{
+		if (OpticalDepth >= 1.5f)
+		{
+			break;
+		}
+		float SlabFrac = lerp(SlabStart, SlabEnd, ((float)StepIdx + 0.5f) / (float)NumSteps);
+		float SampleZ = CloudShadowHeightCm + SlabFrac * MaxThicknessCm;
+		float DeltaZ = max(SampleZ - WorldPosCm.z, 10000.0f);
+		float2 OffsetXY = RaySlopeXY * DeltaZ;
+		// Match UE's spherical planet cloud shell (R = 6360 km) at low sun angles.
+		float CurvatureDropCm = dot(OffsetXY, OffsetXY) / 1272000000.0f;
+		float2 ProjectedXY = WorldPosCm.xy + RaySlopeXY * max(DeltaZ - CurvatureDropCm, 10000.0f);
+
+		float ShadowMacro = 0.0f;
+		float LocalTopScale = 0.5f;
+		float CirrusMask = 0.0f;
+		float StormCell = 0.0f;
+		AcCloudSampleMacro(ProjectedXY, MacroTravelUV, MacroScaleCm,
+			Coverage, CloudType, 0.0f, WindDirXY, ShadowMacro, LocalTopScale, CirrusMask, StormCell);
+
+		float EffectiveFrac = lerp(LocalTopScale, 1.0f, saturate(Type * 0.55f + Anvil * 0.5f));
+		float LowerNormH = SlabFrac / max(EffectiveFrac, 0.15f);
+		float AnvilBell = smoothstep(0.58f, 0.80f, LowerNormH) * (1.0f - smoothstep(0.86f, 1.0f, LowerNormH));
+		float MacroWithAnvil = saturate(ShadowMacro + Anvil * 0.30f * StormCell * AnvilBell);
+
+		if (LowerNormH > 0.002f && LowerNormH < 0.998f && MacroWithAnvil > 0.12f)
+		{
+			float BaseFade = smoothstep(0.0f, BaseSoft, LowerNormH);
+			float TopFade = 1.0f - smoothstep(TopSoft, 1.0f, LowerNormH);
+			float HeightProfile = BaseFade * TopFade;
+			float AnvilShelf = smoothstep(0.62f, 0.80f, LowerNormH) * (1.0f - smoothstep(0.88f, 1.0f, LowerNormH));
+			HeightProfile = max(HeightProfile, AnvilShelf * Anvil * 0.72f);
+
+			if (HeightProfile > 0.01f)
+			{
+				// Exact same 3D Perlin-Worley ShapeVolume sampling as AcCloudEvaluateVolume so
+				// every sculpted cloud lobe and clear-sky hole matches 1:1 on the ground.
+				float3 ShapeUVW = float3(ProjectedXY / ShapeScaleCm - ShapeTravelUV,
+					SampleZ / (ShapeScaleCm * 0.75f))
+					+ float3(0.0f, 0.0f, -DetailPhase * 0.04f);
+				float4 ShapeSample = Texture3DSampleLevel(ShapeVolume, ShapeVolumeSampler, ShapeUVW, 0.0f);
+				float LowFreqFbm = ShapeSample.g * 0.625f + ShapeSample.b * 0.25f + ShapeSample.a * 0.125f;
+				float ShapeCarve = lerp(0.50f, 0.36f, saturate(Type * 0.55f + smoothstep(0.55f, 0.85f, MacroWithAnvil) * 0.45f));
+				float BaseShape = saturate(AcCloudRemap(ShapeSample.r, (1.0f - LowFreqFbm) * ShapeCarve, 1.0f, 0.0f, 1.0f));
+
+				float Shaped = saturate(BaseShape * HeightProfile);
+				float BaseCloud = saturate((Shaped - (1.0f - MacroWithAnvil)) / max(MacroWithAnvil, 0.24f));
+				BaseCloud *= smoothstep(0.0f, 0.14f, MacroWithAnvil);
+				if (BaseCloud > 0.04f)
+				{
+					float HeightDensityBias = lerp(0.55f, 1.18f, smoothstep(0.0f, 0.45f, LowerNormH));
+					OpticalDepth += BaseCloud * HeightDensityBias * StepOpacityGain;
+					PeakStorm = max(PeakStorm, StormCell);
+				}
+			}
+		}
+	}
+
+	// Crisp penumbra curve: thin translucent cloud wisps stay fully sunlit; solid cumulus billows
+	// drop swiftly into deep shade so rolling cloud edges read clearly across terrain and water.
+	float PenumbraLow = lerp(0.26f, 0.18f, Type);
+	float PenumbraHigh = lerp(0.76f, 0.96f, Type);
+	float CrispShade = smoothstep(PenumbraLow, PenumbraHigh, OpticalDepth);
+	float CoreBoost = lerp(1.0f, 1.12f, PeakStorm);
+	float Atten = saturate(CrispShade * CoreBoost * ShadowStrength);
+	float Transmittance = lerp(1.0f, clamp(ShadowMinTransmittance, 0.05f, 1.0f), Atten);
+	return float3(Transmittance, Transmittance, Transmittance);
+}

@@ -89,6 +89,8 @@ namespace
 	constexpr float RainImpactAnchorGrid = 1000.0f;
 	constexpr float RainImpactFieldHalfExtent = 1000.0f;
 	constexpr float RainImpactSpawnHeight = 1400.0f;
+	// How far below the anchor a drop's trace reaches; the canopy search covers the same depth.
+	constexpr float RainDropTraceDepth = 5000.0f;
 
 	TAutoConsoleVariable<int32> CVarForcePrecipitation(TEXT("ac.weather.ForcePrecipitation"), -1,
 		TEXT("Force the VISIBLE precipitation field for testing "
@@ -282,6 +284,23 @@ void UAcWeatherDomain::UpdateRainImpacts(const FAcFrameContextV2& Ctx, float Rai
 		ViewForward = FVector2D(CameraForward.X, CameraForward.Y).GetSafeNormal();
 		ViewRight = FVector2D(-ViewForward.Y, ViewForward.X);
 	}
+	// Drops land on tree canopies too. The canopies around the drop field change slowly, so gather them a
+	// few times a second rather than per drop: over the whole spawn footprint (up to 1900 cm ahead and
+	// 0.72 of that to either side, so within 2400 cm of the camera at any heading). A drop whose wind-drifted
+	// path still leaves that region gathers again over both.
+	const FCollisionQueryParams CanopyQuery(SCENE_QUERY_STAT(AcRainDropCanopies), false, EffectsActor);
+	RainDropCanopyCountdown -= Dt;
+	if (RainDropCanopyCountdown <= 0.0f)
+	{
+		RainDropCanopyCountdown = 0.25f;
+		const FVector2D FieldCenter = ViewForward.IsNearlyZero() ? FVector2D(RainImpactAnchor.X, RainImpactAnchor.Y) : ViewOrigin;
+		const double FieldHalfExtent = ViewForward.IsNearlyZero() ? RainImpactFieldHalfExtent : 2400.0;
+		RainDropCanopies.Gather(*Ctx.World,
+			FBox(FVector(FieldCenter.X - FieldHalfExtent, FieldCenter.Y - FieldHalfExtent, RainImpactAnchor.Z - RainDropTraceDepth),
+				FVector(FieldCenter.X + FieldHalfExtent, FieldCenter.Y + FieldHalfExtent,
+					RainImpactAnchor.Z + RainImpactSpawnHeight)),
+			CanopyQuery);
+	}
 	const float SpawnRate = FMath::Lerp(8.0f, RainImpactPublishRate,
 		FMath::Clamp(RainIntensity, 0.0f, 1.0f));
 	RainDropSpawnBudget = FMath::Min(RainDropSpawnBudget + SpawnRate * Dt,
@@ -318,13 +337,32 @@ void UAcWeatherDomain::UpdateRainImpacts(const FAcFrameContextV2& Ctx, float Rai
 		const FVector DropVelocity = AcRainGustMath::Velocity(SurfaceWind,
 			TraceStart + FVector(Origin), Ctx.World->GetTimeSeconds(), WindPhaseOffset);
 		const float TraceSeconds = AcRainMath::FallSeconds(
-			TraceStart.Z, RainImpactAnchor.Z - 5000.0f);
+			TraceStart.Z, RainImpactAnchor.Z - RainDropTraceDepth);
 		const FVector TraceEnd = TraceStart + DropVelocity * TraceSeconds;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(AcRainDropSource), false, EffectsActor);
 		FHitResult Hit;
 		RainDropSpawnBudget -= 1.0f;
-		if (!Ctx.World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd,
-			ECC_GameTraceChannel1, Query))
+		bool bLands = Ctx.World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_GameTraceChannel1, Query);
+		const FBox DropPath = FBox(TraceStart.ComponentMin(TraceEnd), TraceStart.ComponentMax(TraceEnd));
+		if (!RainDropCanopies.HoldsFootprint(DropPath))
+		{
+			// Widen past this path too, so the next drifted drops do not each gather again.
+			const FBox Footprint = DropPath.ExpandBy(FVector(1000.0, 1000.0, 0.0));
+			FBox Wider = RainDropCanopies.GetRegion();
+			Wider = Wider.IsValid
+				? FBox(FVector(FMath::Min(Wider.Min.X, Footprint.Min.X), FMath::Min(Wider.Min.Y, Footprint.Min.Y), Wider.Min.Z),
+					FVector(FMath::Max(Wider.Max.X, Footprint.Max.X), FMath::Max(Wider.Max.Y, Footprint.Max.Y), Wider.Max.Z))
+				: Footprint;
+			RainDropCanopies.Gather(*Ctx.World, Wider, CanopyQuery);
+		}
+		double CanopyFraction = 1.0;
+		if (RainDropCanopies.Intersect(TraceStart, TraceEnd, CanopyFraction) &&
+			(!bLands || CanopyFraction * (TraceEnd - TraceStart).Size() < Hit.Distance))
+		{
+			bLands = true;
+			Hit.ImpactPoint = FMath::Lerp(TraceStart, TraceEnd, CanopyFraction);
+		}
+		if (!bLands)
 		{
 			continue;
 		}
@@ -378,6 +416,9 @@ void UAcWeatherDomain::UpdateShelter(const FAcFrameContextV2& Ctx, float Dt)
 			const FVector Center = Ctx.PresentationFrame().bHavePlayerPose
 				? Ctx.PresentationFrame().PlayerUeLocation + FVector(0.0f, 0.0f, 150.0f)
 				: Camera->GetActorLocation();
+			// A tree's leaves are cover too, though its collision body is only its trunk.
+			ShelterCanopies.Gather(*World, FBox(Center - FVector(150.0, 150.0, 2000.0),
+				Center + FVector(150.0, 150.0, 5000.0)), Query);
 			int32 Covered = 0;
 			for (int32 X = -1; X <= 1; ++X)
 			{
@@ -386,7 +427,14 @@ void UAcWeatherDomain::UpdateShelter(const FAcFrameContextV2& Ctx, float Dt)
 					const FVector Start = Center + FVector(X * 150.0f, Y * 150.0f, 0.0f);
 					const FVector End = Start + FVector(0.0f, 0.0f, 100000.0f);
 					FHitResult Hit;
-					const bool bCovered = World->LineTraceSingleByChannel(Hit, Start, End, Channel, Query);
+					bool bCovered = World->LineTraceSingleByChannel(Hit, Start, End, Channel, Query);
+					double CanopyFraction = 1.0;
+					if (ShelterCanopies.Intersect(Start, End, CanopyFraction) &&
+						(!bCovered || CanopyFraction * (End - Start).Size() < Hit.Distance))
+					{
+						bCovered = true;
+						Hit.ImpactPoint = FMath::Lerp(Start, End, CanopyFraction);
+					}
 					Covered += bCovered ? 1 : 0;
 					if (CVarDebugShelter.GetValueOnGameThread() != 0)
 					{
@@ -402,9 +450,9 @@ void UAcWeatherDomain::UpdateShelter(const FAcFrameContextV2& Ctx, float Dt)
 			if (CVarDebugShelter.GetValueOnGameThread() != 0)
 			{
 				UE_LOG(LogAcWeather, Log,
-					TEXT("AC weather shelter: covered %.2f smoothed %.2f path %s local_exposure %.2f exterior_exposure %.2f"),
+					TEXT("AC weather shelter: covered %.2f smoothed %.2f path %s canopies %d local_exposure %.2f exterior_exposure %.2f"),
 					ShelterCoveredFraction, ShelterAmount,
-					bShelterUsesFallback ? TEXT("Visibility") : TEXT("WeatherBlocker"),
+					bShelterUsesFallback ? TEXT("Visibility") : TEXT("WeatherBlocker"), ShelterCanopies.Num(),
 					1.0f - ShelterAmount, FMath::Max(0.18f, 1.0f - ShelterAmount));
 			}
 		}

@@ -134,6 +134,7 @@ private:
 	double WeatherPendingSince = 0.0;
 	FString WeatherStatus = TEXT("idle");
 	bool   bNativeWeatherApplied = false;    // the native pin was set this session -> release on close
+	bool   bPhasePresetApplied = false;      // a quick weather/cloud preset was clicked -> clear on close
 	// -- cloud sweep (drives the ac.weather.ForceSky* test cvars) --
 	bool   bCloudSweep = false;
 	float  CloudSweepSeconds = 60.0f;
@@ -299,6 +300,8 @@ private:
 	void RequestWeather(int32 DayGroup)
 	{
 		AcLightingMenuWeather::ClearConsoleOverrides();
+		ReleaseCloudForces();
+		bPhasePresetApplied = false;
 		if (AcLightingMenuWeather::RequestNative(DayGroup, WeatherStatus))
 		{
 			bNativeWeatherApplied = DayGroup != INDEX_NONE;
@@ -306,6 +309,67 @@ private:
 		}
 		WeatherQueuedGroup = DayGroup;
 		bWeatherDirty = true;
+	}
+
+	void ApplyWeatherPhasePreset(AcLightingMenuWeather::EPhasePreset Preset)
+	{
+		bCloudSweep = false;
+		if (AcLightingMenuWeather::ApplyPhasePreset(Preset, WeatherStatus))
+		{
+			bPhasePresetApplied = true;
+		}
+	}
+
+	void AddWeatherPhasePresetRows(TSharedRef<SVerticalBox>& Weather)
+	{
+		Weather->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
+		[
+			SNew(STextBlock)
+				.Text(FText::FromString(TEXT("Cloud & weather presets (console overrides)")))
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+		];
+
+		struct FPresetButton
+		{
+			const TCHAR* Label;
+			const TCHAR* Tip;
+			AcLightingMenuWeather::EPhasePreset Preset;
+		};
+		auto AddButtonRow = [this, &Weather](TArrayView<const FPresetButton> Buttons)
+		{
+			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+			for (const FPresetButton& Entry : Buttons)
+			{
+				const AcLightingMenuWeather::EPhasePreset Preset = Entry.Preset;
+				Row->AddSlot().FillWidth(1.0f).Padding(1.0f, 0.0f)
+				[
+					SNew(SButton).Text(FText::FromString(Entry.Label)).HAlign(HAlign_Center)
+						.ToolTipText(FText::FromString(Entry.Tip))
+						.OnClicked_Lambda([this, Preset]()
+						{
+							ApplyWeatherPhasePreset(Preset);
+							return FReply::Handled();
+						})
+				];
+			}
+			Weather->AddSlot().AutoHeight().Padding(0.0f, 2.0f)[Row];
+		};
+
+		const FPresetButton Row1[] = {
+			{ TEXT("Cumulus"), TEXT("Sunny fair-weather cumulus (ForceState=0, Character=0.10, Drift=0.25)"), AcLightingMenuWeather::EPhasePreset::Cumulus },
+			{ TEXT("Cirrus"),  TEXT("Sunny sweeping upper cirrus veil (ForceState=0, Character=0.95, Drift=-0.35)"), AcLightingMenuWeather::EPhasePreset::Cirrus },
+			{ TEXT("Cloudy"),  TEXT("Moody broken-to-overcast stratocumulus (ForceState=1, Character=0.50, Drift=0.20)"), AcLightingMenuWeather::EPhasePreset::Cloudy },
+			{ TEXT("Rain"),    TEXT("Low steel-grey nimbostratus + rain (ForceState=2, Precip=1, Intensity=0.70)"), AcLightingMenuWeather::EPhasePreset::Rain },
+		};
+		const FPresetButton Row2[] = {
+			{ TEXT("Storm"),    TEXT("Towering cumulonimbus + anvil + sheet lightning (ForceState=3, Precip=1, Intensity=1, Lightning=1)"), AcLightingMenuWeather::EPhasePreset::Storm },
+			{ TEXT("Snow"),     TEXT("Broken cold-blue winter clouds + light snow (ForceState=2, Precip=2, Intensity=0.35)"), AcLightingMenuWeather::EPhasePreset::Snow },
+			{ TEXT("Blizzard"), TEXT("Low bright diffuse whiteout ceiling (ForceState=2, Precip=2, Intensity=1)"), AcLightingMenuWeather::EPhasePreset::Blizzard },
+			{ TEXT("Dust"),     TEXT("Warm desert dust-haze clouds (ForceState=0, Precip=3, Intensity=0.90)"), AcLightingMenuWeather::EPhasePreset::Dust },
+			{ TEXT("Ash"),      TEXT("Dark charcoal-umber volcanic ash plumes (ForceState=1, Precip=4, Intensity=0.90)"), AcLightingMenuWeather::EPhasePreset::Ash },
+		};
+		AddButtonRow(Row1);
+		AddButtonRow(Row2);
 	}
 
 	bool SettlePendingWeather()
@@ -548,6 +612,11 @@ private:
 		{
 			AcLightingMenuWeather::PinNative(INDEX_NONE);
 			bNativeWeatherApplied = false;
+		}
+		if (bPhasePresetApplied)
+		{
+			AcLightingMenuWeather::ClearConsoleOverrides();
+			bPhasePresetApplied = false;
 		}
 		if (bNativeClockApplied)
 		{
@@ -1194,6 +1263,7 @@ private:
 			}
 			AddRow(Weather, Row);
 		}
+		AddWeatherPhasePresetRows(Weather);
 		{
 			// The console's weather overrides outrank the day group: say so, and offer to clear them (#8137).
 			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
@@ -1220,8 +1290,10 @@ private:
 					.IsEnabled_Lambda([]() { return !AcLightingMenuWeather::DescribeConsoleOverrides().IsEmpty(); })
 					.OnClicked_Lambda([this]()
 					{
-						WeatherStatus = FString::Printf(TEXT("cleared %d console override(s)"),
-							AcLightingMenuWeather::ClearConsoleOverrides());
+						const int32 Cleared = AcLightingMenuWeather::ClearConsoleOverrides();
+						ReleaseCloudForces();
+						bPhasePresetApplied = false;
+						WeatherStatus = FString::Printf(TEXT("cleared %d console override(s)"), Cleared);
 						return FReply::Handled();
 					})
 			];

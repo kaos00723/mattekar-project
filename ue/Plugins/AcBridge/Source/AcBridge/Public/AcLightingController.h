@@ -115,6 +115,9 @@ private:
 	 *  visible disc is kept only while GeomToLight still points at it. */
 	void ApplyAtmosphereSunLight(const FVector& GeomToLight, const FVector* RealToSun, const FLinearColor& AmbSourceColor,
 		const FLinearColor& SunColor, float DayBlend, bool bSecondMoonLit);
+	/** Issue #8815: attach and update M_AcCloudShadows on the geometry sun light(s) from
+	 *  UAcWeatherDomain's live cloud field so rolling ground shadows match the sky clouds 1:1. */
+	void UpdateCloudShadows(const FVector& GeomToLight, float MoonBlend, bool bIndoors);
 	void UpdateWorldAmbientSkyLight(const FLinearColor& AmbColor, float NightBlend, bool bIndoors,
 		const FAcWeatherLightingOverlay& WeatherOverlay, const FAcSeasonLightingOverlay& SeasonOverlay);
 	void ApplyWorldAmbientSkyLight(const FLinearColor& Color, float Scale);
@@ -214,6 +217,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UMaterialInstanceDynamic> SunRaysMaterial = nullptr;
 	bool bSunRaysMaterialMissing = false; // log the absent M_AcSunRays once, then stop looking
+	/** Simulated directional cloud-shadow light function attached to SunLights (#8815). */
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> CloudShadowMID = nullptr;
+	bool bCloudShadowMaterialMissing = false;
+	bool bCloudShadowAttached = false;
+	float LastAppliedCloudShadowFadeCm = -1.0f;
 	/** The season's grade (ADR 0062 section 9), enabled only while a season asks for it. */
 	UPROPERTY(Transient)
 	TObjectPtr<class APostProcessVolume> SeasonGradeVolume = nullptr;

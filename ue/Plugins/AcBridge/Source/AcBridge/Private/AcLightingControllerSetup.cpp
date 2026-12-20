@@ -175,6 +175,8 @@ void UAcLightingController::CacheOrSpawnSuns(UWorld& World)
 	// shadows once content is rendered near the origin.
 	SunLights.Reset();
 	AtmosphereSun = nullptr;
+	bCloudShadowAttached = false;
+	LastAppliedCloudShadowFadeCm = -1.0f;
 	for (TActorIterator<ADirectionalLight> It(&World); It; ++It)
 	{
 		if (It->ActorHasTag(FName(TEXT("AcAtmosphereSun"))))

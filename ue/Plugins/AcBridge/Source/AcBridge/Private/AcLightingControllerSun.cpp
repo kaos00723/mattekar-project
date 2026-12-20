@@ -1,11 +1,15 @@
 #include "AcLightingController.h"
 
+#include "AcBridgeLog.h"
+#include "AcBridgeSubsystem.h"
 #include "AcLightingControllerMoonShared.h"
 #include "AcLightingControllerRigShared.h"
 #include "AcWeatherDomain.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Util/AcLightingMath.h"
 
 // Live day/night (protocol v33+ AcLighting): the bridge publishes the client's sun
@@ -57,6 +61,15 @@ static TAutoConsoleVariable<float> CVarMoonSpecularScale(TEXT("ac.MoonSpecularSc
 static TAutoConsoleVariable<float> CVarShadowLightStepDegrees(TEXT("ac.ShadowLightStepDeg"), 0.05f,
 	TEXT("Degrees the sun or moon moves before its shadow-casting light turns to follow it (0 = every frame)."),
 	ECVF_Scalability);
+static TAutoConsoleVariable<int32> CVarCloudShadows(TEXT("ac.weather.CloudShadows"), 1,
+	TEXT("1 = simulated rolling cloud shadows on the overworld directional sun light (#8815); 0 = off."),
+	ECVF_Scalability);
+static TAutoConsoleVariable<float> CVarCloudShadowStrength(TEXT("ac.weather.CloudShadowStrength"), 1.0f,
+	TEXT("Overall strength multiplier (0..1) for simulated directional cloud shadows."));
+static TAutoConsoleVariable<float> CVarCloudShadowMin(TEXT("ac.weather.CloudShadowMin"), 0.28f,
+	TEXT("Minimum direct-sun transmittance inside simulated cloud shade (0.05..1; lower = deeper shade)."));
+static TAutoConsoleVariable<float> CVarCloudShadowFadeKm(TEXT("ac.weather.CloudShadowFadeKm"), 8.0f,
+	TEXT("Distance in kilometres over which simulated directional cloud shadows fade out."));
 
 static void TurnShadowLight(ADirectionalLight& Light, const FRotator& Target)
 {
@@ -303,4 +316,112 @@ void UAcLightingController::RestoreSunBaseline()
 		}
 		ApplyCloudLuminanceScale(LastDayNightCloudScale);
 	}
+	if (CloudShadowMID)
+	{
+		CloudShadowMID->SetScalarParameterValue(TEXT("ShadowStrength"), 0.0f);
+	}
+}
+
+void UAcLightingController::UpdateCloudShadows(const FVector& GeomToLight, float MoonBlend, bool bIndoors)
+{
+	if (SunLights.IsEmpty())
+	{
+		return;
+	}
+	if (!CloudShadowMID && !bCloudShadowMaterialMissing)
+	{
+		UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr,
+			TEXT("/Game/Mattekar/Rendition/Sky/M_AcCloudShadows.M_AcCloudShadows"));
+		if (Base)
+		{
+			CloudShadowMID = UMaterialInstanceDynamic::Create(Base, this);
+		}
+		else
+		{
+			bCloudShadowMaterialMissing = true;
+			UE_LOG(LogAcLighting, Warning,
+				TEXT("AC lighting: M_AcCloudShadows missing, simulated cloud shadows disabled"));
+		}
+	}
+	if (!CloudShadowMID)
+	{
+		return;
+	}
+
+	const UAcWeatherDomain* Weather = Subsystem ? Subsystem->GetDomain<UAcWeatherDomain>() : nullptr;
+	const bool bEnabled = !bIndoors && Weather && CVarCloudShadows.GetValueOnGameThread() != 0;
+	const FAcCloudFieldState* FieldPtr = bEnabled ? &Weather->GetCloudFieldState() : nullptr;
+	const FVector SunDir = GeomToLight.GetSafeNormal();
+	const float UserScale = FMath::Clamp(CVarCloudShadowStrength.GetValueOnGameThread(), 0.0f, 1.0f);
+	const float Strength = FieldPtr
+		? AcLightingMath::CloudShadowStrength(
+			static_cast<float>(SunDir.Z), MoonBlend, FieldPtr->AppliedCoverage, FieldPtr->bVisible, UserScale)
+		: 0.0f;
+
+	// Detach the light function completely whenever shadows are inactive (indoors, night, clear sky,
+	// or Low EffectsQuality) so UE skips both the deferred and volumetric-fog light function passes (0 ms).
+	if (Strength <= 0.001f)
+	{
+		if (bCloudShadowAttached)
+		{
+			for (const TObjectPtr<ADirectionalLight>& Sun : SunLights)
+			{
+				if (Sun)
+				{
+					if (ULightComponent* Light = Sun->GetLightComponent())
+					{
+						Light->SetLightFunctionMaterial(nullptr);
+					}
+				}
+			}
+			bCloudShadowAttached = false;
+			LastAppliedCloudShadowFadeCm = -1.0f;
+		}
+		CloudShadowMID->SetScalarParameterValue(TEXT("ShadowStrength"), 0.0f);
+		return;
+	}
+
+	const float FadeKm = FMath::Clamp(CVarCloudShadowFadeKm.GetValueOnGameThread(), 0.5f, 40.0f);
+	const float FadeCm = FadeKm * 100000.0f;
+	if (!bCloudShadowAttached || !FMath::IsNearlyEqual(FadeCm, LastAppliedCloudShadowFadeCm, 100.0f))
+	{
+		for (const TObjectPtr<ADirectionalLight>& Sun : SunLights)
+		{
+			if (Sun)
+			{
+				if (ULightComponent* Light = Sun->GetLightComponent())
+				{
+					if (!bCloudShadowAttached)
+					{
+						Light->SetLightFunctionMaterial(CloudShadowMID);
+						Light->SetLightFunctionDisabledBrightness(1.0f);
+					}
+					Light->SetLightFunctionFadeDistance(FadeCm);
+				}
+			}
+		}
+		bCloudShadowAttached = true;
+		LastAppliedCloudShadowFadeCm = FadeCm;
+	}
+
+	const FAcCloudFieldState& Field = *FieldPtr;
+	const float MinTransmittance = FMath::Clamp(CVarCloudShadowMin.GetValueOnGameThread(), 0.05f, 1.0f);
+	// Project shadows through the exact lower cloud deck base and thickness so every 3D sculpted
+	// cloud lobe and sky gap casts a crisp, 1:1 matched shadow across all weather phases.
+	const float ShadowBaseHeightCm = Field.LayerBottomKm * 100000.0f;
+	const float ShadowThicknessCm = Field.LayerHeightKm * FMath::Clamp(Field.LowerTopFrac, 0.18f, 0.98f) * 100000.0f;
+
+	CloudShadowMID->SetVectorParameterValue(TEXT("CloudTravel"),
+		FLinearColor(Field.MacroTravelUV.X, Field.MacroTravelUV.Y, Field.MacroScaleCm, 0.0f));
+	CloudShadowMID->SetVectorParameterValue(TEXT("SunDirection"),
+		FLinearColor(SunDir.X, SunDir.Y, SunDir.Z, 0.0f));
+	CloudShadowMID->SetVectorParameterValue(TEXT("WindDirection"),
+		FLinearColor(Field.WindDir.X, Field.WindDir.Y, Field.DetailPhase, 0.0f));
+	CloudShadowMID->SetScalarParameterValue(TEXT("Coverage"), Field.AppliedCoverage);
+	CloudShadowMID->SetScalarParameterValue(TEXT("CloudType"), Field.CloudType);
+	CloudShadowMID->SetScalarParameterValue(TEXT("AnvilStrength"), Field.AnvilStrength);
+	CloudShadowMID->SetScalarParameterValue(TEXT("CloudShadowHeightCm"), ShadowBaseHeightCm);
+	CloudShadowMID->SetScalarParameterValue(TEXT("CloudShadowThicknessCm"), ShadowThicknessCm);
+	CloudShadowMID->SetScalarParameterValue(TEXT("ShadowStrength"), Strength);
+	CloudShadowMID->SetScalarParameterValue(TEXT("ShadowMinTransmittance"), MinTransmittance);
 }

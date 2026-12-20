@@ -32,8 +32,9 @@ namespace AcUtil
 	// A hidden component that still answers for the camera, audio occlusion and picking.
 	bool IsHiddenCameraBody(const UPrimitiveComponent& Component);
 
-	// Render triangles answer queries unless an authored simple-as-complex body supplies a deliberate
-	// camera core (foliage must not stop the camera at every leaf). Bodies remain
+	// Render triangles answer queries unless a saved simple-as-complex body supplies a deliberate
+	// camera core: foliage saves its trunk (AcFoliageCameraCore), so it does not stop the camera at every
+	// leaf, and a plant with no trunk saves an empty core. Bodies remain
 	// two-sided: DAT world geometry is frequently authored as a one-sided interior shell, the rendered
 	// material is visible from both sides, and camera sweeps approach buildings from outside. Set on the
 	// shared mesh asset's BodySetup once -- guarded so we don't re-dirty the asset on every spawn.

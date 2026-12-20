@@ -52,14 +52,62 @@ namespace
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherRainSprite.M_AcWeatherRainSprite");
 	constexpr const TCHAR* SnowWeatherMaterialPath =
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherSnowSprite.M_AcWeatherSnowSprite");
+	constexpr const TCHAR* DustWeatherMaterialPath =
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherDustSprite.M_AcWeatherDustSprite");
 
 	using AcNiagaraGen::AddMaterialExpression;
 	using AcNiagaraGen::FindModule;
 	using AcNiagaraGen::FindOrAddModule;
 
+	void ConnectWeatherEmissive(UMaterial& Material, UMaterialExpression& Rgb, bool bDisplayReferred)
+	{
+		UMaterialExpressionScalarParameter* EmissiveBoost =
+			AddMaterialExpression<UMaterialExpressionScalarParameter>(Material);
+		EmissiveBoost->ParameterName = TEXT("EmissiveBoost");
+		EmissiveBoost->DefaultValue = 1.7f;
+		UMaterialExpressionMultiply* BoostedRgb = AddMaterialExpression<UMaterialExpressionMultiply>(Material);
+		BoostedRgb->A.Connect(0, &Rgb);
+		BoostedRgb->B.Connect(0, EmissiveBoost);
+		if (bDisplayReferred)
+		{
+			// Dust renders in MTP_AfterMotionBlur (composited after TSR/DLSS and tonemap via
+			// r.Translucency.AfterMotionBlur.Display=1) so fast low-alpha veils never corrupt
+			// temporal upscaler history of clouds behind them (#8959). Tone-map and sRGB-encode
+			// here, then divide out View.PreExposure so the display composite matches the HDR
+			// day/night brightness curve.
+			UMaterialExpressionCustom* DisplayColor = AddMaterialExpression<UMaterialExpressionCustom>(Material);
+			DisplayColor->Description = TEXT("Display-referred ACES filmic + sRGB + PreExposure cancel");
+			DisplayColor->OutputType = CMOT_Float3;
+			DisplayColor->Code = TEXT(
+				"float3 x = max(0.0, Color);\n"
+				"float3 filmic = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);\n"
+				"return pow(saturate(filmic), 1.0 / 2.2) * View.OneOverPreExposure;");
+			FCustomInput& ColorInput = DisplayColor->Inputs.AddDefaulted_GetRef();
+			ColorInput.InputName = TEXT("Color");
+			ColorInput.Input.Connect(0, BoostedRgb);
+			Material.GetEditorOnlyData()->EmissiveColor.Connect(0, DisplayColor);
+			return;
+		}
+		// The precipitation sprites are Unlit emissive but still pass through the scene
+		// tonemapper and auto-exposure (eye adaptation). Against bright, auto-exposed
+		// daylight the low-key emissive is crushed and the particles read as too dark
+		// (visibly fine only in the Unlit view-mode, which bypasses adaptation).
+		// Boost the emissive, then divide it back out by the current eye adaptation so
+		// the sprites hold a constant on-screen brightness independent of scene exposure.
+		UMaterialExpressionScalarParameter* ExposureInvariance =
+			AddMaterialExpression<UMaterialExpressionScalarParameter>(Material);
+		ExposureInvariance->ParameterName = TEXT("ExposureInvariance");
+		// 1.0 = fully exposure-invariant (constant screen brightness); 0.0 = raw emissive.
+		ExposureInvariance->DefaultValue = 1.0f;
+		UMaterialExpressionEyeAdaptationInverse* ExposureInvariant =
+			AddMaterialExpression<UMaterialExpressionEyeAdaptationInverse>(Material);
+		ExposureInvariant->LightValueInput.Connect(0, BoostedRgb);
+		ExposureInvariant->AlphaInput.Connect(0, ExposureInvariance);
+		Material.GetEditorOnlyData()->EmissiveColor.Connect(0, ExposureInvariant);
+	}
 
 	UMaterial* BuildWeatherMaterial(const TCHAR* ObjectPath, const TCHAR* PackageName,
-		const TCHAR* ObjectName, bool bResponsiveAA, bool bSnow = false)
+		const TCHAR* ObjectName, bool bResponsiveAA, bool bSnow = false, bool bDust = false)
 	{
 		UMaterial* Material = LoadObject<UMaterial>(nullptr, ObjectPath);
 		UPackage* Package = Material ? Material->GetOutermost() : CreatePackage(PackageName);
@@ -77,9 +125,15 @@ namespace
 		Material->TwoSided = true;
 		Material->bUsedWithNiagaraSprites = true;
 		// Snow's separate material rejects stale crystal silhouettes and supplies
-		// particle motion vectors. Dust/ash/contact retain their shared history policy.
+		// particle motion vectors. Dust renders after temporal upscaling (MTP_AfterMotionBlur)
+		// so wide low-alpha sheets cannot destabilize cloud history under TSR/DLSS (#8959).
 		Material->bEnableResponsiveAA = bResponsiveAA || bSnow;
 		if (bSnow) { Material->bOutputTranslucentVelocity = true; }
+		if (bDust)
+		{
+			Material->TranslucencyPass = MTP_AfterMotionBlur;
+			Material->bUseTranslucencyVertexFog = false;
+		}
 
 		UMaterialExpressionTextureObjectParameter* RoofTexture =
 			AddMaterialExpression<UMaterialExpressionTextureObjectParameter>(*Material);
@@ -170,7 +224,7 @@ namespace
 			UMaterialExpressionScalarParameter* ClimateFamily =
 				AddMaterialExpression<UMaterialExpressionScalarParameter>(*Material);
 			ClimateFamily->ParameterName = TEXT("ClimateFamily");
-			ClimateFamily->DefaultValue = bSnow ? 3.0f : 0.0f;
+			ClimateFamily->DefaultValue = bSnow ? 3.0f : (bDust ? 1.0f : 0.0f);
 			AddInput(TEXT("ClimateFamily"), ClimateFamily);
 			AddInput(TEXT("ViewDepth"), AddMaterialExpression<UMaterialExpressionPixelDepth>(*Material));
 			AddInput(TEXT("Random"), AddMaterialExpression<UMaterialExpressionParticleRandom>(*Material));
@@ -316,29 +370,7 @@ namespace
 		Alpha->A = true;
 		Alpha->Input.Connect(0, Occlusion);
 
-		// The precipitation sprites are Unlit emissive but still pass through the scene
-		// tonemapper and auto-exposure (eye adaptation). Against bright, auto-exposed
-		// daylight the low-key emissive is crushed and the particles read as too dark
-		// (visibly fine only in the Unlit view-mode, which bypasses adaptation).
-		// Boost the emissive, then divide it back out by the current eye adaptation so
-		// the sprites hold a constant on-screen brightness independent of scene exposure.
-		UMaterialExpressionScalarParameter* EmissiveBoost =
-			AddMaterialExpression<UMaterialExpressionScalarParameter>(*Material);
-		EmissiveBoost->ParameterName = TEXT("EmissiveBoost");
-		EmissiveBoost->DefaultValue = 1.7f;
-		UMaterialExpressionMultiply* BoostedRgb = AddMaterialExpression<UMaterialExpressionMultiply>(*Material);
-		BoostedRgb->A.Connect(0, Rgb);
-		BoostedRgb->B.Connect(0, EmissiveBoost);
-		UMaterialExpressionScalarParameter* ExposureInvariance =
-			AddMaterialExpression<UMaterialExpressionScalarParameter>(*Material);
-		ExposureInvariance->ParameterName = TEXT("ExposureInvariance");
-		// 1.0 = fully exposure-invariant (constant screen brightness); 0.0 = raw emissive.
-		ExposureInvariance->DefaultValue = 1.0f;
-		UMaterialExpressionEyeAdaptationInverse* ExposureInvariant =
-			AddMaterialExpression<UMaterialExpressionEyeAdaptationInverse>(*Material);
-		ExposureInvariant->LightValueInput.Connect(0, BoostedRgb);
-		ExposureInvariant->AlphaInput.Connect(0, ExposureInvariance);
-		Material->GetEditorOnlyData()->EmissiveColor.Connect(0, ExposureInvariant);
+		ConnectWeatherEmissive(*Material, *Rgb, bDust);
 		Material->GetEditorOnlyData()->Opacity.Connect(0, Alpha);
 		Material->PostEditChange();
 		Material->MarkPackageDirty();
@@ -647,13 +679,17 @@ static int32 GenerateWeather(bool bRainOnly, bool bClimateOnly, bool bSnowOnly =
 	UMaterial* WeatherMaterial = (bRainOnly || bSnowOnly) ? nullptr : BuildWeatherMaterial(WeatherMaterialPath,
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherOccludedSprite"),
 		TEXT("M_AcWeatherOccludedSprite"), false);
+	UMaterial* DustWeatherMaterial = (bRainOnly || bSnowOnly) ? nullptr : BuildWeatherMaterial(DustWeatherMaterialPath,
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherDustSprite"),
+		TEXT("M_AcWeatherDustSprite"), false, false, true);
 	UMaterial* RainWeatherMaterial = (bClimateOnly || bSnowOnly) ? nullptr : BuildWeatherMaterial(RainWeatherMaterialPath,
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherRainSprite"),
 		TEXT("M_AcWeatherRainSprite"), true);
 	UMaterial* SnowWeatherMaterial = (bRainOnly || bClimateOnly) ? nullptr : BuildWeatherMaterial(SnowWeatherMaterialPath,
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherSnowSprite"),
 		TEXT("M_AcWeatherSnowSprite"), false, true);
-	if ((!bRainOnly && !bSnowOnly && !WeatherMaterial) || (!bClimateOnly && !bSnowOnly && !RainWeatherMaterial) ||
+	if ((!bRainOnly && !bSnowOnly && (!WeatherMaterial || !DustWeatherMaterial)) ||
+		(!bClimateOnly && !bSnowOnly && !RainWeatherMaterial) ||
 		(!bRainOnly && !bClimateOnly && !SnowWeatherMaterial))
 	{
 		UE_LOG(LogAcWeatherNiagaraGen, Error, TEXT("failed to generate weather sprite materials"));
@@ -676,7 +712,8 @@ static int32 GenerateWeather(bool bRainOnly, bool bClimateOnly, bool bSnowOnly =
 		if (bRainOnly && !bRain) { continue; }
 		if (bClimateOnly && !bDust && !bAsh) { continue; }
 		if (bSnowOnly && !bSnow) { continue; }
-		UMaterial* SpecMaterial = bRain ? RainWeatherMaterial : (bSnow ? SnowWeatherMaterial : WeatherMaterial);
+		UMaterial* SpecMaterial = bRain ? RainWeatherMaterial
+			: (bSnow ? SnowWeatherMaterial : (bDust ? DustWeatherMaterial : WeatherMaterial));
 		UE_LOG(LogAcWeatherNiagaraGen, Display, TEXT("configuring %s"), Spec.AssetName);
 		UNiagaraSystem* System = LoadOrDuplicateSystem(*Source, Spec);
 		if (!System)

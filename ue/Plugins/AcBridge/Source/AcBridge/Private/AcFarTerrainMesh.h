@@ -20,8 +20,12 @@
 namespace AcFarTerrainMesh
 {
 	constexpr int32 TileBlocks = 8;
-	constexpr int32 SamplesPerBlock = 2;
+	/** Full native 24 m AC vertex spacing (8 quads per 192 m landblock, 128 tris/block, TileVerts = 65):
+	 *  zero skipped mountain summit vertices and 1:1 alignment with the 65x65 baked maps (#8816). */
+	constexpr int32 SamplesPerBlock = 8;
 	constexpr int32 TileVerts = TileBlocks * SamplesPerBlock + 1;
+	/** Full authored 24 m vertex resolution across an 8x8 landblock tile (65x65 texels, texel-center aligned). */
+	constexpr int32 MapResolution = TileBlocks * 8 + 1;
 	/** How far a skirt hangs below the coarse edge: past the deepest dip a full-detail edge makes under it. */
 	constexpr float SkirtDepthCm = 3000.0f;
 
@@ -45,6 +49,10 @@ namespace AcFarTerrainMesh
 
 	/** A landblock vertex's height (UE cm) and terrain type; false when the landblock has no terrain. */
 	using FVertexSampler = TFunctionRef<bool(uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType)>;
+	/** Same vertex with its full 16-bit AC terrain word (road bits 0..1, type bits 2..6, scenery bits 11..15). */
+	using FVertexWordSampler = TFunctionRef<bool(uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord)>;
+	/** True when a landblock inside the streamed window already has a realized full-detail terrain actor. */
+	using FBlockRealized = TFunctionRef<bool(uint32 Word)>;
 	/** A terrain type's winter cover, 0..1 (AcSeasonTerrainCover::Winter, whatever the season). */
 	using FCoverAffinity = TFunctionRef<float(uint8 Type)>;
 
@@ -54,6 +62,15 @@ namespace AcFarTerrainMesh
 	 *  show; it lands within ~15% of the near snow at the window edge. The vertex alpha carries the cover, which
 	 *  M_AcFarTerrain's shared snow shading reads. */
 	inline const FLinearColor SettledSnowColor(0.868f, 0.921f, 1.0f);
+
+	/** Per-tile runtime-baked 24 m maps (65x65, row = AC North / J, col = AC East / I).
+	 *  - NormalCanopyPixels (linear RGBA8): R,G = 24 m world normal XY, B = woodland canopy massing, A = valley cavity.
+	 *  - AlbedoFeaturePixels (sRGB RGB + linear A): RGB = 24 m terrain + road color, A = water/sea mask (0/128/255). */
+	struct FTileMaps
+	{
+		TArray<FColor> NormalCanopyPixels;
+		TArray<FColor> AlbedoFeaturePixels;
+	};
 
 	/** A tile's mesh, positions relative to its AC origin (TileX, TileY) x TileBlocks landblocks, in UE axes
 	 *  (x = AC x, y = -AC y, z = height). */
@@ -69,6 +86,8 @@ namespace AcFarTerrainMesh
 		/** UV2 carries water surface flags (X = 1 for water types, Y = 1 for sea types) so
 		 *  M_AcFarTerrain matches M_AcWaterSurface across the streamed window edge (#8354). */
 		TArray<FVector2D> WaterMask;
+		/** UV3 carries texel-centered tile UV for the 65x65 24 m NormalCanopy / AlbedoFeature maps (#8816). */
+		TArray<FVector2D> TileUV;
 		TArray<int32> Triangles;
 	};
 
@@ -81,6 +100,9 @@ namespace AcFarTerrainMesh
 	/** Which of a tile's landblocks it draws: bit (LocalX * TileBlocks + LocalY), inside Far, outside Window and
 	 *  inside the world's 0..255 grid. */
 	uint64 DrawnBlocks(int32 TileX, int32 TileY, const FBlockRect& Window, const FBlockRect& Far);
+	/** Residency-aware cutout: keeps far terrain drawn under a Window block until IsRealized(Word) returns true. */
+	uint64 DrawnBlocks(int32 TileX, int32 TileY, const FBlockRect& Window, const FBlockRect& Far,
+		FBlockRealized IsRealized);
 
 	/** #8111: Spring aridity at an absolute AC position in metres (UAcWorldStreamer::SampleSpringAridity). */
 	using FSpringArid = TFunctionRef<float(double AcXM, double AcYM)>;
@@ -94,6 +116,12 @@ namespace AcFarTerrainMesh
 	/** The same with no arid or sheltered ground. */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
 		FCoverAffinity CoverAffinity, FTileMesh& Out);
+
+	/** Bake the tile's 65x65 24 m Normal/Canopy/Cavity and Albedo/Road/Water maps from full terrain words (#8816). */
+	void BuildTileMaps(int32 TileX, int32 TileY, FVertexWordSampler SampleWord, FTileMaps& OutMaps);
+
+	/** Woodland canopy density (0..1) from an AC terrain word, excluding water and road cells. */
+	float WoodlandCanopy(uint16 TerrainWord);
 
 	/** The flat colour of a terrain type, linear (the map's palette). */
 	FLinearColor TypeColor(uint8 Type);

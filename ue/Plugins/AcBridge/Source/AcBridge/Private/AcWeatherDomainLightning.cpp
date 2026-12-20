@@ -71,7 +71,17 @@ void UAcWeatherDomain::TriggerLightning(const FVector& CameraLocation, bool bRed
 {
 	LightningRemaining = bReduced ? 0.10f : 0.24f;
 	if (EffectsActor) { EffectsActor->SetActorLocation(CameraLocation + FVector(0.0f, 0.0f, 25000.0f)); }
-	LightningDistanceMeters = AcWeatherMath::LightningDistanceMeters(WeatherEpoch, LightningEventIndex++);
+	const uint32 StrikeIndex = LightningEventIndex++;
+	LightningDistanceMeters = AcWeatherMath::LightningDistanceMeters(WeatherEpoch, StrikeIndex);
+	// Deterministic strike cell inside the storm cloud deck for localized sheet-lightning glow (#8814).
+	const uint32 AzimuthHash = (WeatherEpoch * 2654435761u) ^ (StrikeIndex * 2246822519u);
+	const float AzimuthRad = (static_cast<float>(AzimuthHash & 0xffffu) / 65536.0f) * (2.0f * PI);
+	const float StrikeRangeCm = FMath::Clamp(LightningDistanceMeters * 400.0f, 350000.0f, 1100000.0f);
+	const float StrikeAltCm = (CloudFieldState.LayerBottomKm + CloudFieldState.LayerHeightKm * 0.35f) * 100000.0f;
+	LightningStrikeOffsetCm = FVector(
+		FMath::Cos(AzimuthRad) * StrikeRangeCm,
+		FMath::Sin(AzimuthRad) * StrikeRangeCm,
+		StrikeAltCm);
 	// PR-F: schedule the thunder by ENQUEUEING a record (was: overwrite the single ThunderDelay scalar,
 	// which lost the first strike when TriggerLightning fired twice in one UpdateLightning tick). Due time
 	// = now + distance delay; exposure sampled at the strike (the exterior exposure the old rig applied).

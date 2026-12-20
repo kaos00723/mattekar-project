@@ -244,12 +244,17 @@ static bool MeasureCover(const UStaticMeshComponent& Shell, const TSet<int32>& R
 		const FVector A = ToWorld.TransformPosition(Corners[Triangle * 3]);
 		const FVector Edge1 = ToWorld.TransformPosition(Corners[Triangle * 3 + 1]) - A;
 		const FVector Edge2 = ToWorld.TransformPosition(Corners[Triangle * 3 + 2]) - A;
-		const double AreaCm2 = 0.5 * FVector::CrossProduct(Edge1, Edge2).Size();
-		const FVector Normal = ToWorld.TransformVector(Normals[Triangle]).GetSafeNormal();
-		if (AreaCm2 < 1.0 || Normal.IsNearlyZero())
+		const FVector Face = FVector::CrossProduct(Edge1, Edge2);
+		const double AreaCm2 = 0.5 * Face.Size();
+		if (AreaCm2 < 1.0 || Normals[Triangle].IsNearlyZero())
 		{
 			continue;
 		}
+		// Smoothing across an opening can tip a flat ceiling's shading
+		// normal into the wall. Use it only to choose the inward side.
+		// Both the surface role and the probe follow the triangle plane.
+		const FVector Inward = ToWorld.TransformVectorNoScale(Normals[Triangle]);
+		const FVector Normal = (FVector::DotProduct(Face, Inward) < 0. ? -Face : Face) / (2. * AreaCm2);
 		FAcEnvCellShellView::FCover& Role = Normal.Z >= CoverFloorNormalZ ? OutView.Floor :
 			Normal.Z <= -CoverFloorNormalZ ? OutView.Ceiling : OutView.Wall;
 		Role.Area += AreaCm2 / 10000.0;

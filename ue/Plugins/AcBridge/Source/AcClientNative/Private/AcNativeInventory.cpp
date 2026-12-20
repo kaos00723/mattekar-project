@@ -692,6 +692,8 @@ void FAcNativeSessionWorker::FinishInventory(uint32 ResultState, uint32 ResultEr
 			++DecalVendorStage.Revision;
 		}
 		CompleteVendorStageLocked(ResultState);
+		// A purchase's answering profile has arrived by now (it completes the purchase), and a refusal has none.
+		WorldState.SetPendingVendorCharge(0);
 		if (UseId && ResultState != AC_INVENTORY_OPERATION_SUCCEEDED)
 		{
 			ExternalContainer.FailUse(UseId, bPendingExternalClose);

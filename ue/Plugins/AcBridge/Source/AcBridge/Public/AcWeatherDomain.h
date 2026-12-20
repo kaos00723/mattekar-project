@@ -5,6 +5,7 @@
 #include "AcAssetLibrary.h"
 #include "AcEnvironmentPresentationTypes.h"
 #include "AcVolcanicSteam.h"
+#include "AcWeatherCanopies.h"
 #include "AcWeatherDomain.generated.h"
 
 class AActor;
@@ -33,6 +34,40 @@ struct ACBRIDGE_API FAcWeatherLightingOverlay
 	float ExposureOffset = 0.0f;
 	float ColorGradeWeight = 0.0f;
 	float LightningEnvelope = 0.0f;
+};
+
+/** Smoothed volumetric cloud field state (#8814; shared with simulated cloud shadows in #8815). */
+struct ACBRIDGE_API FAcCloudFieldState
+{
+	float Coverage = 0.35f;
+	float CloudType = 0.22f;
+	float Density = 0.028f;
+	float Erosion = 0.78f;
+	float LowerTopFrac = 0.55f;
+	float AnvilStrength = 0.0f;
+	float CirrusAmount = 0.35f;
+	float LayerBottomKm = 2.5f;
+	float LayerHeightKm = 6.8f;
+	FLinearColor BaseAlbedo = FLinearColor(0.90f, 0.92f, 0.96f, 1.0f);
+	FLinearColor TopAlbedo = FLinearColor(1.00f, 0.995f, 0.985f, 1.0f);
+	float UndersideAO = 0.76f;
+	float PhaseG = 0.70f;
+	float PhaseG2 = -0.28f;
+	float PhaseBlend = 0.55f;
+	float MultiScatterContribution = 0.78f;
+	float MultiScatterOcclusion = 0.38f;
+	float MultiScatterEccentricity = 0.55f;
+	FLinearColor GroundAlbedo = FLinearColor(0.45f, 0.51f, 0.41f, 1.0f);
+	FVector2D MacroTravelUV = FVector2D::ZeroVector;
+	float MacroScaleCm = 900000.0f;
+	FVector2D WindDir = FVector2D(0.819f, 0.574f);
+	FVector2D WindVelocityCmPerSec = FVector2D::ZeroVector;
+	float DetailPhase = 0.0f;
+	float AppliedCoverage = 0.0f;
+	/** Daytime weather fog mist strength (0..1) and color for blending distant horizon clouds into rain/snow mist. */
+	float HorizonMistStrength = 0.0f;
+	FLinearColor HorizonMistColor = FLinearColor(0.45f, 0.50f, 0.55f, 1.0f);
+	bool bVisible = false;
 };
 
 enum class EAcRainImpactConfidenceV1 : uint8
@@ -137,6 +172,7 @@ public:
 	int32 GetEffectiveQuality() const { return EffectiveQuality(); }
 	const FAcRainImpactFrame& GetRainImpactFrame() const { return RainImpactFrame; }
 	const FAcWeatherLightingOverlay& GetLightingOverlay() const { return LightingOverlay; }
+	const FAcCloudFieldState& GetCloudFieldState() const { return CloudFieldState; }
 	/** #8701: keeps Actor (the examine preview's capture-only stand-in above the player) out of the roof and rain depth
 	 *  views, which draw every scene primitive and would take it for a roof; false lets it back. */
 	void SetHiddenFromDepthCaptures(AActor& Actor, bool bHidden);
@@ -179,9 +215,12 @@ private:
 	/** The area's terrain climate, held across a boundary until the area has moved on (#7158). */
 	EAcTerrainClimate SettledTerrainClimate = EAcTerrainClimate::None;
 	void ApplyClouds(float Coverage, bool bVisible);
-	/** Write the smoothed sky-character cloud type (density, erosion, layer altitude and
-	 *  thickness; AcSkyCharacter.h) to the cloud material and component, change-gated. */
+	/** Write the smoothed cloud profile (AcSkyCharacter.h) to the cloud material and component. */
 	void ApplySkyLook();
+	/** Push world-space cloud advection velocity to the renderer for temporal upscaler motion vectors. */
+	void ApplyCloudWindVelocity(const FVector2D& VelocityCmPerSec);
+	/** Push localized in-cloud sheet lightning position and flash intensity to M_AcVolumetricCloud. */
+	void ApplyCloudLightning(const FAcFrameContextV2& Ctx);
 	void ApplyFog(const FAcFrameContextV2& Context, const FAcWeatherProfile& Profile, bool bVisible, float Dt, bool bCaldera = false);
 	float AutumnMistDensity(const FAcFrameContextV2& Context, float Rain, float& OutHeightOffset);
 	/** Anchor the fog's height at world zero, or at the player (ac.weather.FogFollowPlayer). */
@@ -358,8 +397,10 @@ private:
 	bool bHavePrecipitationAnchor = false;
 	bool bHaveRainImpactAnchor = false;
 	float LastAppliedCloudCoverage = -1000.0f;
-	// Sky character (AcSkyCharacter.h): the smoothed cloud type, and what was last written.
-	// Start at the stock look so the first frames are the pre-change clouds.
+	// Smoothed phase-driven cloud field (M_AcVolumetricCloud, #8814) and stock fallback values.
+	FAcCloudFieldState CloudFieldState;
+	bool bUsingCustomCloudMaterial = false;
+	bool bCloudFieldInitialized = false;
 	float CurrentSkyDensity = 0.008f;
 	float CurrentSkyErosion = 0.8f;
 	float CurrentSkyLayerBottomKm = 5.0f;
@@ -369,6 +410,11 @@ private:
 	float LastAppliedSkyLayerBottomKm = -1.0f;
 	float LastAppliedSkyLayerHeightKm = -1.0f;
 	float LastAppliedCloudViewSampleScale = -1.0f;
+	FColor LastAppliedCloudGroundAlbedo = FColor(0, 0, 0, 0);
+	int32 LastAppliedPerSampleTransmittance = -1;
+	FVector2D LastAppliedCloudWindVelocity = FVector2D(1e30, 1e30);
+	float LastAppliedLightningFlash = -1.0f;
+	FVector LightningStrikeOffsetCm = FVector(0.0, 0.0, 400000.0);
 	float CurrentCloudStormBreakup = 0.0f;
 	float CurrentSnowStormAtmosphere = 0.0f;
 	float CurrentSnowWindBlend = 0.0f;
@@ -376,7 +422,8 @@ private:
 	// Integrated advection, independent of player travel and weather profile changes.
 	FVector CloudTravelCm = FVector::ZeroVector;
 	FIntVector CloudInitialWorldOrigin = FIntVector::ZeroValue;
-	float CloudLayoutScaleCm = 25600000.0f;
+	float CloudLayoutScaleCm = 900000.0f;
+	float CloudDetailPhase = 0.0f;
 	uint32 LastWeatherEpoch = 0;
 	uint8 CurrentTerrainType = 0xff;
 	// Exterior snow-climate at the player's landblock, resolved every frame independent of EnvCell
@@ -389,6 +436,11 @@ private:
 	float ShelterTraceCountdown = 0.0f;
 	float ShelterAmount = 0.0f;
 	float ShelterCoveredFraction = 0.0f;
+	// Tree canopies count as cover though a tree's collision body is only its trunk: the shelter test and
+	// the rain drops each test the canopies around them (FAcWeatherCanopies).
+	FAcWeatherCanopies ShelterCanopies;
+	FAcWeatherCanopies RainDropCanopies;
+	float RainDropCanopyCountdown = 0.0f;
 	bool bShelterUsesFallback = false;
 	bool bWarnedShelterFallback = false;
 	float NextLightningSeconds = 0.0f;
@@ -405,7 +457,7 @@ private:
 	bool bLightningActive = false; // thunder scheduling eligible this frame (see IsLightningActive)
 	bool bWeatherFrameValid = false;
 	// The eased values UpdateTransitionResidual compares frame to frame, each over its range.
-	static constexpr int32 TransitionValueCount = 16;
+	static constexpr int32 TransitionValueCount = 19;
 	float LastEasedValues[TransitionValueCount] = {};
 	bool bHaveEasedValues = false;
 	float TransitionResidual = 1.0f;

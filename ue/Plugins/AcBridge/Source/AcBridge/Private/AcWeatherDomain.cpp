@@ -98,6 +98,7 @@ namespace
 		TEXT("ac.weather.SkyTypeAmount"),
 		TEXT("ac.weather.ForceSkyCharacter"),
 		TEXT("ac.weather.ForceSkyDrift"),
+		TEXT("ac.weather.CloudPerSampleTransmittance"),
 		TEXT("ac.weather.FogDensityScale"),
 		TEXT("ac.weather.NightFogDensity"),
 		TEXT("ac.weather.NightFogStartM"),
@@ -252,6 +253,61 @@ namespace
 			static_cast<float>(Color & 0xff) / 255.0f, 1.0f);
 	}
 
+	FLinearColor ToLinearRgb(const AcSkyCharacter::FCloudRgb& C)
+	{
+		return FLinearColor(C.R, C.G, C.B, 1.0f);
+	}
+
+	void InterpCloudState(FAcCloudFieldState& State, const AcSkyCharacter::FCloudVisualProfile& Target,
+		float Dt, float Speed, bool bSnap)
+	{
+		if (bSnap)
+		{
+			State.Coverage = Target.Coverage;
+			State.CloudType = Target.CloudType;
+			State.Density = Target.Density;
+			State.Erosion = Target.Erosion;
+			State.LowerTopFrac = Target.LowerTopFrac;
+			State.AnvilStrength = Target.AnvilStrength;
+			State.CirrusAmount = Target.CirrusAmount;
+			State.LayerBottomKm = Target.LayerBottomKm;
+			State.LayerHeightKm = Target.LayerHeightKm;
+			State.BaseAlbedo = ToLinearRgb(Target.BaseAlbedo);
+			State.TopAlbedo = ToLinearRgb(Target.TopAlbedo);
+			State.UndersideAO = Target.UndersideAO;
+			State.PhaseG = Target.PhaseG;
+			State.PhaseG2 = Target.PhaseG2;
+			State.PhaseBlend = Target.PhaseBlend;
+			State.MultiScatterContribution = Target.MultiScatterContribution;
+			State.MultiScatterOcclusion = Target.MultiScatterOcclusion;
+			State.MultiScatterEccentricity = Target.MultiScatterEccentricity;
+			State.GroundAlbedo = ToLinearRgb(Target.GroundAlbedo);
+			return;
+		}
+		State.Coverage = FMath::FInterpTo(State.Coverage, Target.Coverage, Dt, Speed);
+		State.CloudType = FMath::FInterpTo(State.CloudType, Target.CloudType, Dt, Speed);
+		State.Density = FMath::FInterpTo(State.Density, Target.Density, Dt, Speed);
+		State.Erosion = FMath::FInterpTo(State.Erosion, Target.Erosion, Dt, Speed);
+		State.LowerTopFrac = FMath::FInterpTo(State.LowerTopFrac, Target.LowerTopFrac, Dt, Speed);
+		State.AnvilStrength = FMath::FInterpTo(State.AnvilStrength, Target.AnvilStrength, Dt, Speed);
+		State.CirrusAmount = FMath::FInterpTo(State.CirrusAmount, Target.CirrusAmount, Dt, Speed);
+		State.LayerBottomKm = FMath::FInterpTo(State.LayerBottomKm, Target.LayerBottomKm, Dt, Speed);
+		State.LayerHeightKm = FMath::FInterpTo(State.LayerHeightKm, Target.LayerHeightKm, Dt, Speed);
+		State.BaseAlbedo = FMath::CInterpTo(State.BaseAlbedo, ToLinearRgb(Target.BaseAlbedo), Dt, Speed);
+		State.TopAlbedo = FMath::CInterpTo(State.TopAlbedo, ToLinearRgb(Target.TopAlbedo), Dt, Speed);
+		State.UndersideAO = FMath::FInterpTo(State.UndersideAO, Target.UndersideAO, Dt, Speed);
+		State.PhaseG = FMath::FInterpTo(State.PhaseG, Target.PhaseG, Dt, Speed);
+		State.PhaseG2 = FMath::FInterpTo(State.PhaseG2, Target.PhaseG2, Dt, Speed);
+		State.PhaseBlend = FMath::FInterpTo(State.PhaseBlend, Target.PhaseBlend, Dt, Speed);
+		State.MultiScatterContribution = FMath::FInterpTo(
+			State.MultiScatterContribution, Target.MultiScatterContribution, Dt, Speed);
+		State.MultiScatterOcclusion = FMath::FInterpTo(
+			State.MultiScatterOcclusion, Target.MultiScatterOcclusion, Dt, Speed);
+		State.MultiScatterEccentricity = FMath::FInterpTo(
+			State.MultiScatterEccentricity, Target.MultiScatterEccentricity, Dt, Speed);
+		State.GroundAlbedo = FMath::CInterpTo(State.GroundAlbedo, ToLinearRgb(Target.GroundAlbedo), Dt, Speed);
+	}
+
 }
 
 namespace AcWeatherDomainInternal
@@ -285,6 +341,11 @@ void UAcWeatherDomain::Deinitialize()
 	Assets = nullptr;
 	VolumetricCloud = nullptr;
 	CloudMID = nullptr;
+	bUsingCustomCloudMaterial = false;
+	bCloudFieldInitialized = false;
+	CloudDetailPhase = 0.0f;
+	CloudFieldState.WindVelocityCmPerSec = FVector2D::ZeroVector;
+	ApplyCloudWindVelocity(FVector2D::ZeroVector);
 	HeightFog = nullptr;
 	if (EffectsActor) { EffectsActor->Destroy(); }
 	EffectsActor = nullptr;
@@ -401,6 +462,10 @@ void UAcWeatherDomain::OnBridgeLost()
 	CaptureMotionFrameIndex = 0;
 	CaptureMotionCountdown = 0.0f;
 	bHaveEasedValues = false;
+	bCloudFieldInitialized = false;
+	CloudDetailPhase = 0.0f;
+	CloudFieldState.WindVelocityCmPerSec = FVector2D::ZeroVector;
+	ApplyCloudWindVelocity(FVector2D::ZeroVector);
 	TransitionResidual = 1.0f;
 }
 
@@ -499,6 +564,8 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		CurrentWeatherExposureOffset = 0.0f;
 		// The eased values were just reset, so the next valid frame seeds a new baseline.
 		bHaveEasedValues = false;
+		bCloudFieldInitialized = false;
+		CloudDetailPhase = 0.0f;
 		TransitionResidual = 1.0f;
 		return;
 	}
@@ -517,40 +584,30 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (bProfile) { MsResolve = (FPlatformTime::Seconds() - ResolveStart) * 1000.0; }
 	const float Seconds = FMath::Max(0.01f, AcWeatherDomainInternal::CVarTransitionSeconds.GetValueOnGameThread());
 	const float Speed = 1.0f / Seconds;
-	// Sky character: coverage drift only on non-precipitating groups (rain keeps
-	// its authored/cycle coverage so it still reads as rain); the cloud type fades out with
-	// rain intensity so a storm never sits under a thin high sheet. Everything rides the same
-	// transition smoothing as coverage, so a clock jump (login, teleport, the lighting-menu
-	// clock) eases in rather than popping.
 	const bool bLightingValid = (Lighting.flags & AC_LIGHTING_STATE_VALID) != 0;
 	const double SkySeconds = bLightingValid ? Lighting.game_time : -1.0;
-	// "Non-precipitating" means the profile AND the resolved local family: dust, ash and snow
-	// are climate-selected -- and ac.weather.ForcePrecipitation applied -- by
-	// UpdatePrecipitation later this tick, so read last tick's CurrentPrecipitation (the
-	// smoothing hides the one-frame lag). Snow at zero intensity is not falling (IsDriftAllowed). A forced clear/cloudy state (ac.weather.ForceState
-	// 0/1) still drifts -- it is how a calibration pass turns the rain off to look at the
-	// clouds -- while the forced rain/storm states carry RainIntensity and are gated by it.
-	// The drift blends in and out through the same transition, so the gate flipping never
-	// steps the sky.
-	const bool bDriftAllowed = bMaster && AcSkyCharacter::IsDriftAllowed(
-		Profile.Kind != EAcWeatherKind::Rain && Profile.RainIntensity <= 0.0f,
-		CurrentPrecipitation, CurrentPrecipitationIntensity);
 	const float ForcedCharacter = CVarForceSkyCharacter.GetValueOnGameThread();
 	const float ForcedDrift = CVarForceSkyDrift.GetValueOnGameThread();
-	const AcSkyCharacter::FSkyLook SkyLook = AcSkyCharacter::Resolve(SkySeconds,
-		Profile.CloudCoverage,
-		bDriftAllowed ? CVarSkyDriftAmplitude.GetValueOnGameThread() : 0.0f,
-		bMaster ? FMath::Clamp(CVarSkyTypeAmount.GetValueOnGameThread(), 0.0f, 1.0f) *
-			(1.0f - FMath::Clamp(Profile.RainIntensity, 0.0f, 1.0f)) : 0.0f,
-		ForcedCharacter >= 0.0f ? &ForcedCharacter : nullptr,
-		ForcedDrift >= -1.0f ? &ForcedDrift : nullptr);
-	CurrentCloudCoverage = FMath::FInterpTo(CurrentCloudCoverage, SkyLook.Coverage, Dt, Speed);
-	CurrentSkyDensity = FMath::FInterpTo(CurrentSkyDensity, SkyLook.Density, Dt, Speed);
-	CurrentSkyErosion = FMath::FInterpTo(CurrentSkyErosion, SkyLook.Erosion, Dt, Speed);
-	CurrentSkyLayerBottomKm = FMath::FInterpTo(CurrentSkyLayerBottomKm, SkyLook.LayerBottomKm, Dt, Speed);
-	CurrentSkyLayerHeightKm = FMath::FInterpTo(CurrentSkyLayerHeightKm, SkyLook.LayerHeightKm, Dt, Speed);
-	CurrentCloudStormBreakup = FMath::FInterpTo(CurrentCloudStormBreakup,
-		AcWeatherMath::CloudStormBreakup(Profile.RainIntensity, Profile.bStormCapable), Dt, Speed);
+	if (!bUsingCustomCloudMaterial)
+	{
+		const bool bDriftAllowed = bMaster && AcSkyCharacter::IsDriftAllowed(
+			Profile.Kind != EAcWeatherKind::Rain && Profile.RainIntensity <= 0.0f,
+			CurrentPrecipitation, CurrentPrecipitationIntensity);
+		const AcSkyCharacter::FSkyLook SkyLook = AcSkyCharacter::Resolve(SkySeconds,
+			Profile.CloudCoverage,
+			bDriftAllowed ? CVarSkyDriftAmplitude.GetValueOnGameThread() : 0.0f,
+			bMaster ? FMath::Clamp(CVarSkyTypeAmount.GetValueOnGameThread(), 0.0f, 1.0f) *
+				(1.0f - FMath::Clamp(Profile.RainIntensity, 0.0f, 1.0f)) : 0.0f,
+			ForcedCharacter >= 0.0f ? &ForcedCharacter : nullptr,
+			ForcedDrift >= -1.0f ? &ForcedDrift : nullptr);
+		CurrentCloudCoverage = FMath::FInterpTo(CurrentCloudCoverage, SkyLook.Coverage, Dt, Speed);
+		CurrentSkyDensity = FMath::FInterpTo(CurrentSkyDensity, SkyLook.Density, Dt, Speed);
+		CurrentSkyErosion = FMath::FInterpTo(CurrentSkyErosion, SkyLook.Erosion, Dt, Speed);
+		CurrentSkyLayerBottomKm = FMath::FInterpTo(CurrentSkyLayerBottomKm, SkyLook.LayerBottomKm, Dt, Speed);
+		CurrentSkyLayerHeightKm = FMath::FInterpTo(CurrentSkyLayerHeightKm, SkyLook.LayerHeightKm, Dt, Speed);
+		CurrentCloudStormBreakup = FMath::FInterpTo(CurrentCloudStormBreakup,
+			AcWeatherMath::CloudStormBreakup(Profile.RainIntensity, Profile.bStormCapable), Dt, Speed);
+	}
 	// Keep clouds and lightning alive for views through EnvCell openings, but do not inject
 	// exterior height fog into a fully enclosed dungeon interior. The selected caldera gets a
 	// restrained clear-weather ash haze in Remastered World Art. It uses the Weather-owned fog
@@ -595,14 +652,29 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		AcDomainProfile::FScopedMs Scope(bProfile, MsClouds);
 		// Accepted 400 m/s storm pace, with a quadratic falloff for lighter wind. Integrating
 		// displacement avoids the time * current-velocity jump during heading changes.
-		CloudTravelCm += FVector(WeatherWind.X, WeatherWind.Y, 0.0) *
-			(AcWeatherMath::CloudTravelScale(WeatherWind.Size()) * FMath::Max(Dt, 0.0f));
+		const float WindStrength = WeatherWind.Size();
+		const float TravelScale = AcWeatherMath::CloudTravelScale(WindStrength);
+		const FVector2D CloudWindVelCmPerSec = WeatherWind * TravelScale;
+		CloudTravelCm += FVector(CloudWindVelCmPerSec.X, CloudWindVelCmPerSec.Y, 0.0) * FMath::Max(Dt, 0.0f);
+		// Subtle wind-scaled boiling/shear phase; pauses when ForceWindStrength=0 for static captures.
+		CloudDetailPhase += TravelScale * WindStrength * FMath::Max(Dt, 0.0f) / 2500000.0f;
 		const FVector OriginDelta = FVector(Subsystem->GetWorld()->OriginLocation) - FVector(CloudInitialWorldOrigin);
-		// The stock material samples WorldPosition / scale - placement, including
-		// all three noise layers. Compensate rebasing without moving the cloud bank.
 		const FVector Placement = (CloudTravelCm - OriginDelta) / CloudLayoutScaleCm;
-		CloudMID->SetVectorParameterValue(TEXT("Layout_GlobalTexturePlacement"),
-			FLinearColor(Placement.X, Placement.Y, Placement.Z, 0.0f));
+		CloudFieldState.MacroTravelUV = FVector2D(Placement.X, Placement.Y);
+		CloudFieldState.MacroScaleCm = CloudLayoutScaleCm;
+		CloudFieldState.WindVelocityCmPerSec = CloudWindVelCmPerSec;
+		CloudFieldState.DetailPhase = CloudDetailPhase;
+		if (WindStrength > 0.001f)
+		{
+			CloudFieldState.WindDir = WeatherWind / WindStrength;
+		}
+		if (!bUsingCustomCloudMaterial)
+		{
+			// The stock material samples WorldPosition / scale - placement, including
+			// all three noise layers. Compensate rebasing without moving the cloud bank.
+			CloudMID->SetVectorParameterValue(TEXT("Layout_GlobalTexturePlacement"),
+				FLinearColor(Placement.X, Placement.Y, Placement.Z, 0.0f));
+		}
 	}
 	{ AcDomainProfile::FScopedMs Scope(bProfile, MsShelter); UpdateShelter(Ctx, Dt); }
 	{ AcDomainProfile::FScopedMs Scope(bProfile, MsPrecip); UpdatePrecipitation(Ctx, Profile, Dt); }
@@ -614,6 +686,43 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		? AcClimateWeather::DustStorm(WeatherWind.Size()) : 0.0f, Dt, Speed);
 	CurrentAshHaze = FMath::FInterpTo(CurrentAshHaze, CurrentPrecipitation == EPrecipitation::Ash
 		? FMath::Clamp((CurrentPrecipitationIntensity - 0.4f) / 0.6f, 0.0f, 1.0f) : 0.0f, Dt, Speed);
+	if (bUsingCustomCloudMaterial)
+	{
+		// Resolve per-phase cloud visual profile after UpdatePrecipitation so snow, rain, storm,
+		// dust and volcanic ash all reflect this frame's exact precipitation family with zero lag.
+		const bool bProfileDry = Profile.Kind != EAcWeatherKind::Rain && Profile.RainIntensity <= 0.0f;
+		const bool bDriftAllowed = bMaster && AcSkyCharacter::IsDriftAllowed(
+			bProfileDry, CurrentPrecipitation, CurrentPrecipitationIntensity);
+		AcSkyCharacter::FCloudPhaseInput PhaseInput;
+		PhaseInput.GameSeconds = SkySeconds;
+		PhaseInput.AuthoredCoverage = Profile.CloudCoverage;
+		PhaseInput.DriftAmplitude = CVarSkyDriftAmplitude.GetValueOnGameThread();
+		PhaseInput.TypeAmount = bMaster ? FMath::Clamp(CVarSkyTypeAmount.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f;
+		PhaseInput.bDriftAllowed = bDriftAllowed;
+		PhaseInput.bCloudyKind = Profile.Kind == EAcWeatherKind::Cloudy;
+		PhaseInput.bStormCapable = Profile.bStormCapable;
+		PhaseInput.RainIntensity = CurrentPrecipitation == EPrecipitation::Snow ? 0.0f : Profile.RainIntensity;
+		PhaseInput.SnowIntensity = CurrentPrecipitation == EPrecipitation::Snow
+			? FMath::Max(SurfaceSnowIntensity, CurrentPrecipitationIntensity) : SurfaceSnowIntensity;
+		PhaseInput.BlizzardBlend = FMath::Max(CurrentSnowStormAtmosphere,
+			AcWeatherMath::SnowStormAtmosphere(PhaseInput.SnowIntensity));
+		PhaseInput.DustActivity = CurrentPrecipitation == EPrecipitation::Dust
+			? FMath::Max(CurrentDustHaze, 0.35f) : 0.0f;
+		PhaseInput.AshActivity = CurrentPrecipitation == EPrecipitation::Ash
+			? FMath::Max(AshActivity, 0.45f) : (bVolcanicAtmosphere ? 0.35f : 0.0f);
+		PhaseInput.ForceCharacter = ForcedCharacter >= 0.0f ? &ForcedCharacter : nullptr;
+		PhaseInput.ForceDrift = ForcedDrift >= -1.0f ? &ForcedDrift : nullptr;
+
+		const AcSkyCharacter::FCloudVisualProfile TargetCloud = AcSkyCharacter::ResolveCloudProfile(PhaseInput);
+		InterpCloudState(CloudFieldState, TargetCloud, Dt, Speed, !bCloudFieldInitialized);
+		bCloudFieldInitialized = true;
+		CurrentCloudCoverage = CloudFieldState.Coverage;
+		CurrentSkyDensity = CloudFieldState.Density;
+		CurrentSkyErosion = CloudFieldState.Erosion;
+		CurrentSkyLayerBottomKm = CloudFieldState.LayerBottomKm;
+		CurrentSkyLayerHeightKm = CloudFieldState.LayerHeightKm;
+		CurrentCloudStormBreakup = 0.0f;
+	}
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsFog);
 		UpdateFogAnchor(Ctx.PresentationFrame().bHavePlayerPose, Ctx.PresentationFrame().PlayerUeLocation.Z);
@@ -624,8 +733,11 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsClouds);
 		const bool bCloudsVisible = bMaster && CVarClouds.GetValueOnGameThread() != 0;
-		ApplyClouds(FMath::Lerp(CurrentCloudCoverage - CurrentCloudStormBreakup - SnowCloudOpening,
-			1.1f, CurrentSnowStormAtmosphere), bCloudsVisible);
+		const float EffectiveCloudCoverage = bUsingCustomCloudMaterial
+			? CloudFieldState.Coverage
+			: FMath::Lerp(CurrentCloudCoverage - CurrentCloudStormBreakup - SnowCloudOpening,
+				1.1f, CurrentSnowStormAtmosphere);
+		ApplyClouds(EffectiveCloudCoverage, bCloudsVisible);
 		ApplySkyLook();
 	}
 	// UpdatePrecipitation has just resolved this frame's exterior snow-climate at the player's
@@ -644,7 +756,7 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		? AcSurfaceMath::SnowfallRate(Profile.RainIntensity, CurrentCloudCoverage, Profile.bStormCapable,
 			bPlayerRegionSnowClimate)
 		: 0.0f;
-	{ AcDomainProfile::FScopedMs Scope(bProfile, MsLightning); UpdateLightning(Ctx, Profile, Dt); }
+	{ AcDomainProfile::FScopedMs Scope(bProfile, MsLightning); UpdateLightning(Ctx, Profile, Dt); ApplyCloudLightning(Ctx); }
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsOverlay);
 		UpdateLightingOverlay(Profile, bMaster, bVolcanicAtmosphere, Dt);
@@ -714,10 +826,13 @@ void UAcWeatherDomain::UpdateTransitionResidual(float Dt, float Speed)
 	// for the cloud type; the rest are shares, multipliers or EV).
 	const float Values[TransitionValueCount] = {
 		CurrentCloudCoverage,
-		CurrentSkyDensity / 0.008f,
+		CurrentSkyDensity / (bUsingCustomCloudMaterial ? 0.04f : 0.008f),
 		CurrentSkyErosion,
 		CurrentSkyLayerBottomKm / 4.0f,
-		CurrentSkyLayerHeightKm / 4.0f,
+		CurrentSkyLayerHeightKm / 6.0f,
+		CloudFieldState.CloudType,
+		CloudFieldState.CirrusAmount,
+		CloudFieldState.BaseAlbedo.R,
 		CurrentCloudStormBreakup,
 		CurrentSnowStormAtmosphere,
 		CurrentDustHaze,
@@ -848,10 +963,18 @@ void UAcWeatherDomain::SetupEffects()
 	UMaterialInterface* SnowWeatherMaterial = LoadObject<UMaterialInterface>(nullptr,
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherSnowSprite.M_AcWeatherSnowSprite"));
 	UMaterialInterface* SnowOrSharedMaterial = SnowWeatherMaterial ? SnowWeatherMaterial : WeatherMaterial;
+	UMaterialInterface* DustWeatherMaterial = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/Weather/M_AcWeatherDustSprite.M_AcWeatherDustSprite"));
+	UMaterialInterface* DustOrSharedMaterial = DustWeatherMaterial ? DustWeatherMaterial : WeatherMaterial;
 	if (!SnowWeatherMaterial && WeatherMaterial)
 	{
 		UE_LOG(LogAcWeather, Warning,
 			TEXT("AC weather: snow material unavailable; using shared precipitation material"));
+	}
+	if (!DustWeatherMaterial && WeatherMaterial)
+	{
+		UE_LOG(LogAcWeather, Warning,
+			TEXT("AC weather: dust material unavailable; using shared precipitation material"));
 	}
 	if (!RainWeatherMaterial && WeatherMaterial)
 	{
@@ -892,7 +1015,7 @@ void UAcWeatherDomain::SetupEffects()
 		TEXT("/Game/Mattekar/Weather/NS_AcFireflies.NS_AcFireflies"));
 	FireflyPulseSystem = LoadObject<UNiagaraSystem>(nullptr,
 		TEXT("/Game/Mattekar/Weather/NS_AcFireflyPulse.NS_AcFireflyPulse"));
-	auto MakeLayerComponent = [this, WeatherMaterial, RainOrSharedMaterial, SnowOrSharedMaterial](UNiagaraSystem* System, int32 FamilyIndex, int32 LayerIndex, int32 Slot)
+	auto MakeLayerComponent = [this, WeatherMaterial, RainOrSharedMaterial, SnowOrSharedMaterial, DustOrSharedMaterial](UNiagaraSystem* System, int32 FamilyIndex, int32 LayerIndex, int32 Slot)
 	{
 		UNiagaraComponent* Layer = NewObject<UNiagaraComponent>(EffectsActor,
 			*FString::Printf(TEXT("AcWeatherPrecipitation%d_%d_%d"), FamilyIndex, LayerIndex, Slot));
@@ -901,7 +1024,8 @@ void UAcWeatherDomain::SetupEffects()
 		// Each slot owns its own dynamic material so it can cross-fade independently through
 		// LayerOpacity; the roof mask is shared but pushed onto every instance.
 		UMaterialInterface* LayerMaterial = FamilyIndex == RainFamilyIndex
-			? RainOrSharedMaterial : (FamilyIndex == 1 ? SnowOrSharedMaterial : WeatherMaterial);
+			? RainOrSharedMaterial
+			: (FamilyIndex == 1 ? SnowOrSharedMaterial : (FamilyIndex == 2 ? DustOrSharedMaterial : WeatherMaterial));
 		UMaterialInstanceDynamic* Mid = LayerMaterial
 			? UMaterialInstanceDynamic::Create(LayerMaterial, EffectsActor) : nullptr;
 		if (Mid)

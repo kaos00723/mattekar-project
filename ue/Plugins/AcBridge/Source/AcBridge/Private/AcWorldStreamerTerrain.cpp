@@ -1194,27 +1194,6 @@ void UAcWorldStreamer::DebugInspectTerrainSlope()
 		LLGate, LRGate, TLGate, TRGate, BaseGate);
 }
 
-bool UAcWorldStreamer::GetTerrainVertex(
-	uint32 LandblockWord, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType) const
-{
-	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);
-	const int32 Dimension = State().WorldVertexDim > 1 ? State().WorldVertexDim : 9;
-	const int32 Count = Dimension * Dimension;
-	if (!Terrain || VertexX < 0 || VertexY < 0 || VertexX >= Dimension ||
-		VertexY >= Dimension || Terrain->Height.Num() != Count || Terrain->Terrain.Num() != Count)
-	{
-		return false;
-	}
-	const int32 Index = VertexX * Dimension + VertexY;
-	if (!UsesDatOutdoorTerrain(LandblockWord) && !State().WorldHeightTable.IsValidIndex(Terrain->Height[Index]))
-	{
-		return false;
-	}
-	OutHeightCm = RenderTerrainHeight(LandblockWord, VertexX, VertexY, *Terrain);
-	OutType = static_cast<uint8>((Terrain->Terrain[Index] >> 2) & 0x1f);
-	return true;
-}
-
 uint32 UAcWorldStreamer::GetOriginalViewSurfaceCode(uint32 LandblockWord, int32 X, int32 Y, int32 Step) const
 {
 	const FAcLandblockTerrain* Terrain = FindRenderTerrain(LandblockWord);

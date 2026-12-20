@@ -862,6 +862,13 @@ static void WriteChamberKey(AcDungeonGeneration::FKeyWriter& Writer, const AcDar
 	Writer.Word(Tile.bTallOctagon ? 1u : 0u);
 	Writer.Word(Tile.bDroppedCenter ? 1u : 0u);
 	Writer.Word(static_cast<uint32>(Tile.Gallery));
+	Writer.Word(Tile.WallFixtures.Num());
+	for (const AcDarkChamber::FWallFixture& Fixture : Tile.WallFixtures)
+	{
+		Writer.Vector(Fixture.Plate);
+		Writer.Vector(Fixture.Normal);
+		Writer.Number(Fixture.Scale);
+	}
 	if (Tile.IsBankedRoom())
 	{
 		Writer.Word(Tile.bPinnedPortals ? 1u : 0u);
@@ -1112,6 +1119,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 	Accepted.Append(MoveTemp(Ochre));
 	FitNarrowPassages(Block, Narrow, Accepted);
 	AcDarkChamber::CenterWidePassageCharts(DarkTiles);
+	AcDarkChamber::FitWallFixtures(Block, DarkTiles);
 	for (const TPair<uint32, AcDarkChamber::FTile>& Tile : DarkTiles)
 	{
 		Accepted.Add(Tile.Key, EPart::DarkChamber);

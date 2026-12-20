@@ -2,7 +2,7 @@
 
 #include "AcBridgeReaderScratch.h"
 #include "AcCore/AcShadowState.h"
-#include "AcCore/AcVendorTradeGameplay.h"
+#include "AcCore/AcInventoryEvents.h"
 #include "AcCoreCommerceProjection.h"
 #include "AcDomainSources.h"
 #include "Containers/Map.h"
@@ -108,9 +108,9 @@ void FAcBridgeReader::PublishCoreVendor(const AcCore::FShadowState& State)
 	Snapshot.header.response_generation = RetailVendor.ResponseGeneration;
 	if (Snapshot.header.flags & AC_VENDOR_SNAPSHOT_ALTERNATE_CURRENCY)
 	{
-		// VendorInfo's currency count can precede the inventory moves that pay a
-		// vendor. The retail vendor snapshot counts the currency currently held.
-		Snapshot.header.available_currency = AcCore::CountOwnedVendorCurrency(State, Snapshot.header.currency_wcid);
+		// The retail client sent this session's purchases, so the core never saw their charges (#8972); its own
+		// balance, trade_num - m_last_sale, is the one retail checks a purchase against.
+		Snapshot.header.available_currency = RetailVendor.AvailableCurrency;
 	}
 	uint32 Sequence = 0;
 	if (DecodeVendorSnapshot(&Snapshot, CommerceBridgeEpoch, Sequence, CoreVendor))

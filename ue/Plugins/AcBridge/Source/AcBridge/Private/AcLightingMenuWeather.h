@@ -44,4 +44,21 @@ namespace AcLightingMenuWeather
 
 	/** Hands each of those back to what set it before the console, as ac.weather.ResetOverrides does. Returns how many. */
 	int32 ClearConsoleOverrides();
+
+	/** Quick cloud/weather phase previews for the lighting menu (#8814). */
+	enum class EPhasePreset : uint8
+	{
+		Cumulus,
+		Cirrus,
+		Cloudy,
+		Rain,
+		Storm,
+		Snow,
+		Blizzard,
+		Dust,
+		Ash,
+	};
+
+	/** Applies one quick phase preset via console overrides (clears prior weather/sky forces first). */
+	bool ApplyPhasePreset(EPhasePreset Preset, FString& OutStatus);
 }

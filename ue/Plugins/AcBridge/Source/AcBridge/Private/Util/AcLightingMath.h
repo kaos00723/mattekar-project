@@ -261,5 +261,27 @@ namespace AcLightingMath
 	static_assert(IlluminatedFraction(0.0f) == 0.5f, "at right angles is a half moon");
 	static_assert(PhaseLightScale(0.0f, 0.35f) == 0.35f, "a new moon lights at the floor");
 	static_assert(PhaseLightScale(1.0f, 0.35f) == 1.0f, "a full moon lights in full");
+	// Strength multiplier (0..1) for the simulated directional cloud-shadow light function (#8815).
+	// Fades smoothly out near horizon grazing angles (where ray projection would stretch),
+	// softens under moonlight so night stays legible, and disables when clouds are hidden or empty.
+	constexpr float CloudShadowStrength(float SunDirZ, float MoonBlend, float Coverage, bool bVisible, float UserScale)
+	{
+		if (!bVisible || Coverage <= 0.01f || UserScale <= 0.0f) { return 0.0f; }
+		const float ElevT = Clamp((SunDirZ - 0.05f) / 0.19f, 0.0f, 1.0f);
+		const float ElevFade = ElevT * ElevT * (3.0f - 2.0f * ElevT);
+		const float NightScale = 1.0f - 0.55f * Clamp(MoonBlend, 0.0f, 1.0f);
+		const float CovFade = Clamp((Coverage - 0.01f) / 0.08f, 0.0f, 1.0f);
+		return Clamp(ElevFade * NightScale * CovFade * UserScale, 0.0f, 1.0f);
+	}
+
 	static_assert(PhaseLightScale(0.5f, 0.0f) == 0.5f, "no floor is a plain phase scale");
+	static_assert(CloudShadowStrength(0.6f, 0.0f, 0.4f, true, 1.0f) == 1.0f,
+		"midday clouds cast full simulated cloud shadow strength");
+	static_assert(CloudShadowStrength(0.6f, 0.0f, 0.4f, false, 1.0f) == 0.0f,
+		"hidden clouds cast no ground shadow");
+	static_assert(CloudShadowStrength(0.03f, 0.0f, 0.4f, true, 1.0f) == 0.0f,
+		"grazing horizon sun fades cloud shadows out cleanly");
+	static_assert(CloudShadowStrength(0.6f, 1.0f, 0.4f, true, 1.0f) > 0.44f
+		&& CloudShadowStrength(0.6f, 1.0f, 0.4f, true, 1.0f) < 0.46f,
+		"moonlight softens cloud shadow strength to 45%");
 }

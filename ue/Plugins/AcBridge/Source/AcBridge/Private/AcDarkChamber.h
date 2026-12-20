@@ -61,6 +61,14 @@ struct FWalkFold
 	bool bBankFoot = false;
 };
 
+// A retail mounting face in the same room centimetres as the relief.
+struct FWallFixture
+{
+	FVector Plate = FVector::ZeroVector;
+	FVector Normal = FVector::ZeroVector;
+	double Scale = 1.;
+};
+
 struct FTile
 {
 	FTransform Frame = FTransform::Identity;
@@ -80,6 +88,7 @@ struct FTile
 	TArray<FLedge> Ledges;
 	TArray<FWalkFold> WalkFolds;
 	TArray<FWallCorner> Corners;
+	TArray<FWallFixture> WallFixtures;
 	TArray<FVector> Exits;
 	// The room crown drives shared wall relief. Light mounts follow the local lid.
 	double FlatCrown = 600.;
@@ -125,8 +134,8 @@ public:
 	bool MeasureFlatRoom(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 	const FMineRun* FindRun(uint16 Floor, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
 	const FTile* FindGalleryLight(uint16 Anchor, uint16 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
-	const FTile* FindRavineLight(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-		bool& bOutCeiling, TArray<uint16>& OutMembers);
+	bool FindRavineLight(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+		FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers);
 
 private:
 	TMap<uint16, TSharedPtr<const FMineRun>> RunsByFloor;
@@ -166,10 +175,12 @@ bool FitFlatPocket(const FAcEnvCell& Cell, const FTile& Tile, FTransform& OutMou
 	bool& bOutCeiling, TArray<uint16>& OutMembers);
 bool MeasureShaftHall(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 void CenterWidePassageCharts(TMap<uint32, FTile>& Tiles);
+void FitWallFixtures(const AcDungeonGeneration::FBlockSnapshot& Block, TMap<uint32, FTile>& Tiles);
 bool MeasureWidePassage(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 void Measure(const AcDungeonGeneration::FBlockSnapshot& Block, uint32 CenterId, TMap<uint32, FTile>& OutTiles);
 /** Fit a wall or ceiling seam and return the cells sharing its lighting. */
 bool FindPocket(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FChamberSurvey* Survey = nullptr);
+	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers, FChamberSurvey* Survey = nullptr,
+	bool* bOutVisibleLightsOnly = nullptr);
 TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, const FTile& Tile, TConstArrayView<FTransform> Openings = {});
 }

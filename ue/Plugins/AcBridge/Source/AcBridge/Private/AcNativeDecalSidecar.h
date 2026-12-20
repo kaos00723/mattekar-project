@@ -3,7 +3,9 @@
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/DateTime.h"
 #include "Misc/Optional.h"
+#include "Misc/Timespan.h"
 
 class UAcBridgeSubsystem;
 
@@ -23,6 +25,15 @@ public:
 
 	/** The plugin host this install carries (DecalHost beside the game, out/decal_plugin_host in a checkout); empty when absent. */
 	static FString FindExecutable();
+
+	/**
+	 * #8961: where the host writes a minidump when it dies of an unhandled exception (Saved/DecalHostDumps, given to
+	 * it as MATTEKAR_DECAL_DUMP_DIR; tools/decal_plugin_host/CrashDump.cpp keeps the newest few).
+	 */
+	static FString GetCrashDumpDirectory();
+	/** #8961: the newest host crash dump in Directory written within CrashDumpMaximumAge of NowUtc; empty when none. */
+	static FString FindRecentCrashDump(const FString& Directory, const FDateTime& NowUtc);
+	static inline const FTimespan CrashDumpMaximumAge = FTimespan::FromHours(24.0);
 
 	/** Start the host for Endpoint; false when it is already running or could not start. */
 	bool Start(const FString& Endpoint);
