@@ -755,4 +755,58 @@ bool FAcEditHudRadarTargetNoOverlapTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #8902: the radar is an Edit HUD element on every theme: it has a movable frame (the Compass menu beside it on the
+// root canvas must not hide it from the base), Edit HUD hides it, and Done keeps it hidden and writes it. No renderer
+// needed, so it runs headless too.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcEditHudRadarHideableTest,
+	"Mattekar.UI.EditHud.Elements.RadarIsHideableElement",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcEditHudRadarHideableTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcEditHudElementTests;
+	FElementMode Mode;
+	UAcRadarWidget* Radar = CreateWidget<UAcRadarWidget>(Mode.Viewport.World, UAcRadarWidget::StaticClass());
+	if (!TestNotNull(TEXT("the radar is created"), Radar))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Radar->RemoveFromParent(); };
+	Mode.WindowManager->Present(Radar);
+	Radar->SetRadarVisible(true);
+	UWidget* Frame = Radar->WidgetTree->FindWidget(TEXT("RadarPanel"));
+	if (!TestNotNull(TEXT("the radar's frame is built"), Frame))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the radar has a movable frame"), Radar->GetHudPanelDiagnostics().bHasFrame);
+	// Taken off and shown again, it rebuilds on its kept tree (NativeDestruct cleared the frame): the frame comes back.
+	Radar->RemoveFromParent();
+	Radar->AddToViewport();
+	TestTrue(TEXT("rebuilt, the radar keeps its movable frame"), Radar->GetHudPanelDiagnostics().bHasFrame);
+	TestNotNull(TEXT("with an Edit HUD name bar"), Radar->WidgetTree->FindWidget(TEXT("HudDragHandle")));
+	TestTrue(TEXT("it takes an element's look"), Radar->TakesElementAppearance());
+	TestTrue(TEXT("and can be hidden"), Radar->CanHideElement());
+	if (!TestTrue(TEXT("Edit HUD opens"), Mode.Domain->Begin()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Edit HUD hides the radar"), Mode.Domain->SetElementVisible(TEXT("Radar"), false));
+	TestTrue(TEXT("it is hidden"), Radar->IsElementHidden());
+	TestTrue(TEXT("Done"), Mode.Domain->Done());
+	Mode.Tick();
+	TestTrue(TEXT("out of Edit HUD it collapses"), Radar->IsElementCollapsed());
+	TestTrue(TEXT("Done wrote it"), ReadText(Mode.Root.CharacterFile()).Contains(TEXT("\"visible\": false")));
+	// The frame collapses on the panel's next tick, which needs a painted window.
+	if (FApp::CanEverRender())
+	{
+		const AcUiPointerTests::FUiPointerTestWindow Window(Mode.Viewport.Layer, FIntPoint(1920, 1080));
+		Window.Paint();
+		Window.Paint();
+		TestEqual(TEXT("its frame with it"), Frame->GetVisibility(), ESlateVisibility::Collapsed);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

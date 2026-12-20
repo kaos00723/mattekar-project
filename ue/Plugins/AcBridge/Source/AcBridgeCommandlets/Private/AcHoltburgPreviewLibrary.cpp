@@ -232,8 +232,12 @@ UMaterial* UAcHoltburgPreviewLibrary::PromoteHoltburgMaterial(UMaterial* Source,
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/DrudgeCitadel/")) &&
             !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/OlthoiMembraneDoor/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/DesertSandstone/")) &&
+        !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/LichenPillars/")) &&
+        !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/FringedBulbs/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/AncientMenhirs/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/")) &&
+        !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/MossBlooms/Materials/")) &&
+        !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Materials/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/BeachPalm/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CrystalPlatforms/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SettlementPortalMarker/")) &&
@@ -393,6 +397,8 @@ static UStaticMesh* CreatePreviewMesh(
             !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/OlthoiMembraneDoor/")) &&
             !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/OlthoiCeiling/")) &&
            !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/DesertSandstone/")) &&
+           !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/LichenPillars/")) &&
+           !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/FringedBulbs/")) &&
             !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/AncientMenhirs/")) &&
              !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/BeachPalm/")) &&
 			!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Sho/FoldingScreen/")) &&

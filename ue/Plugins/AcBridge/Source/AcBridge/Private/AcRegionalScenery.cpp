@@ -8,6 +8,7 @@
 #include "AcBarrenMountainStream.h"
 #include "AcBiomeDressingMaterial.h"
 #include "AcCanyonRelief.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcRegionalSceneryData.h"
 #include "AcSeasonCollisionGuard.h"
 #include "AcInstancedLod.h"
@@ -593,6 +594,7 @@ void UAcRegionalScenerySubsystem::BuildGroup(FCellState& Cell, AActor& Actor, UA
 	Component->SetCastShadow(Group.bCastShadow);
 	Component->SetCastContactShadow(Group.bCastContactShadow);
 	Component->SetStaticMesh(Group.Mesh);
+	AcDungeonAmbientChannels::SelectPropIfAuthored(*Component, *Group.Mesh);
 	if (Group.bPinnedToGround)
 	{
 		Component->SetEvaluateWorldPositionOffset(false);

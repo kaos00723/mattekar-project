@@ -66,6 +66,28 @@ void UAcCreaturePilotComponent::LoadFx()
 			Anchor.Position = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference,Bone).InverseTransformPosition(Point.Position);
 			Anchor.Style = Point.Style;
 		}
+		if (Fx && Fx->Bindings.IsSet())
+		{
+			for (const FAcCreaturePilotBindingLink& Link : Fx->Bindings->Links)
+			{
+				const int32 BoneA = Reference.FindBoneIndex(Link.BoneA);
+				const int32 BoneB = Reference.FindBoneIndex(Link.BoneB);
+				FAcCreaturePilotBindingLink& Local = BindingLinks.AddDefaulted_GetRef();
+				Local.BoneA = Link.BoneA;
+				Local.PositionA = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference,BoneA).InverseTransformPosition(Link.PositionA);
+				Local.BoneB = Link.BoneB;
+				Local.PositionB = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference,BoneB).InverseTransformPosition(Link.PositionB);
+				Local.RestLengthCm = Link.RestLengthCm;
+			}
+			for (const FAcCreaturePilotDustPoint& Point : Fx->Bindings->DustPoints)
+			{
+				const int32 Bone = Reference.FindBoneIndex(Point.Bone);
+				FAcCreaturePilotDustPoint& Local = BindingDustPoints.AddDefaulted_GetRef();
+				Local.Bone = Point.Bone;
+				Local.Position = FAnimationRuntime::GetComponentSpaceTransformRefPose(Reference,Bone).InverseTransformPosition(Point.Position);
+				Local.RadiusCm = Point.RadiusCm;
+			}
+		}
 	}
 }
 

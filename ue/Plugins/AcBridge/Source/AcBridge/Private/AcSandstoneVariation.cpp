@@ -34,8 +34,9 @@ bool AcSandstoneVariation::IsSupported(uint32 ModelId)
 {
 	switch (ModelId)
 	{
-	case 0x020003E2: case 0x020005CA: case 0x020005CC: case 0x020005CE:
-	case 0x020005CF: case 0x0200068B: case 0x020006C8: case 0x020006C9:
+	case 0x020003CB: case 0x020003E2: case 0x020004BF:
+	case 0x020005CA: case 0x020005CC: case 0x020005CE:
+	case 0x020005CF: case 0x020005D0: case 0x0200068B: case 0x020006C8: case 0x020006C9:
 	case 0x020006CB: case 0x020006D0: case 0x020006D1:
 	case 0x01000F9F: case 0x01000FA0:
 		return true;

@@ -5,6 +5,7 @@
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -122,6 +123,34 @@ bool FAcSceneryAmbientReceiverTest::RunTest(const FString&)
 		ReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
 	TestTrue(TEXT("a retail-derived mesh keeps the native ambient"),
 		ReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
+	// A landblock or cell static placed whole (the Holtburg menhirs were left on the native share).
+	const auto StaticReceiverOf = [&](UStaticMesh& Mesh)
+	{
+		UStaticMeshComponent* Placed = NewObject<UStaticMeshComponent>(Actor);
+		Placed->SetStaticMesh(&Mesh);
+		AcWorldStreamerPrivate::SelectStaticAmbient(Mesh, *Placed, *Placed, /*bInDungeonCell=*/false);
+		return AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Placed->LightingChannels));
+	};
+	TestTrue(TEXT("an authored static takes the prop ambient"),
+		StaticReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
+	TestTrue(TEXT("a retail-derived static keeps the native ambient"),
+		StaticReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
+	// A landblock placement standing in a dungeon cell keeps the dungeon's policy, as a cell's own statics do.
+	UStaticMeshComponent* Underground = NewObject<UStaticMeshComponent>(Actor);
+	AcWorldStreamerPrivate::SelectStaticAmbient(*Cube, *Underground, *Underground, /*bInDungeonCell=*/true);
+	TestTrue(TEXT("a static in a dungeon cell is marked as one"), AcDungeonAmbientChannels::IsInDungeonCell(*Underground));
+	// Regional scenery and biome ground cover (#8872): authored art takes the prop share, retail art keeps native.
+	const auto DressingReceiverOf = [&](UStaticMesh& Mesh)
+	{
+		UInstancedStaticMeshComponent* Dressing = NewObject<UInstancedStaticMeshComponent>(Actor);
+		Dressing->SetStaticMesh(&Mesh);
+		AcDungeonAmbientChannels::SelectPropIfAuthored(*Dressing, Mesh);
+		return AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Dressing->LightingChannels));
+	};
+	TestTrue(TEXT("authored set dressing takes the prop ambient"),
+		DressingReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
+	TestTrue(TEXT("retail-derived set dressing keeps the native ambient"),
+		DressingReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
 	return true;
 }
 

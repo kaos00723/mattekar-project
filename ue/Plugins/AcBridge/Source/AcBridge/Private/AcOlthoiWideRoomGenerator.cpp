@@ -599,9 +599,20 @@ FGeneratedBlock GenerateBlock(const FBlockSnapshot& Block, const FAcOlthoiWideRo
 		const FSeedRoom& Room = Seeds[Job];
 		return FitRoom(Room.Rows, *Inputs, [&Room, &Inputs](FOwners& OutOwners, FString& OutError)
 		{
-			if (!Room.Groups.IsEmpty()) { return FitSingleMouthGallery(Room.Rows, Room.Groups, Inputs->Fit, OutOwners, OutError); }
-			if (Room.Bank) { return FitOffsetGallery(Room.Rows, Room.Frame, *Room.Bank, Inputs->Fit, OutOwners, OutError); }
-			return FitWideRoom(Room.Rows, Room.Frame, Inputs->Fit, Room.Layout == BankFilletLayout, OutOwners, OutError);
+			// FitWideRoom logs its own fit failure: its missing ramp context is the bake's skip, not one.
+			if (Room.Groups.IsEmpty() && !Room.Bank)
+			{
+				return FitWideRoom(Room.Rows, Room.Frame, Inputs->Fit, Room.Layout == BankFilletLayout, OutOwners, OutError);
+			}
+			const bool bFitted = !Room.Groups.IsEmpty()
+				? FitSingleMouthGallery(Room.Rows, Room.Groups, Inputs->Fit, OutOwners, OutError)
+				: FitOffsetGallery(Room.Rows, Room.Frame, *Room.Bank, Inputs->Fit, OutOwners, OutError);
+			if (!bFitted)
+			{
+				// The release rehearsal fails its spot on this line (tools/rehearsal_launch.py generated_family).
+				UE_LOG(LogAcWorldStream, Warning, TEXT("OlthoiWideRoom: room at %08X fit failed: %s"), Room.Rows[0].Cell, *OutError);
+			}
+			return bFitted;
 		});
 	}, &bFitted);
 	if (!Seeds.IsEmpty())

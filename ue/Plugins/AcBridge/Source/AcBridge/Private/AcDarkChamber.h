@@ -43,6 +43,24 @@ struct FWallCorner
 
 enum class EGallery : uint8 { None, Tiered, Low, Shaft, OchreMine, DarkMine, Deep, Ravine, WidePassage, WideJunction, ShaftHall, FlatRoom, OchreFlatRoom, BankedRoom, OchreBankedRoom };
 
+// A convex junction of a horizontal face and the wall across an open bay.
+struct FLedge
+{
+	FVector Center = FVector::ZeroVector;
+	FVector Outward = FVector::ZeroVector;
+	double HalfWidth = 0.;
+	bool bCeiling = false;
+};
+
+// Shared segment of two walking faces, in room centimetres.
+struct FWalkFold
+{
+	FVector Start = FVector::ZeroVector;
+	FVector End = FVector::ZeroVector;
+	FVector Normal = FVector::ZeroVector;
+	bool bBankFoot = false;
+};
+
 struct FTile
 {
 	FTransform Frame = FTransform::Identity;
@@ -52,10 +70,15 @@ struct FTile
 	bool bTallOctagon = false;
 	bool bDroppedCenter = false;
 	bool bFlooded = false;
+	// An irregular chamber keeps the exact edge of every retail opening.
+	bool bPinnedPortals = false;
+	bool bIronBank = false;
 	// Pool centres in room centimetres whose reflected light reaches this lid.
 	TArray<FVector> ReflectedPools;
 	EGallery Gallery = EGallery::None;
 	TArray<FPanel> Panels;
+	TArray<FLedge> Ledges;
+	TArray<FWalkFold> WalkFolds;
 	TArray<FWallCorner> Corners;
 	TArray<FVector> Exits;
 	// The room crown drives shared wall relief. Light mounts follow the local lid.
@@ -98,6 +121,7 @@ class FChamberSurvey
 {
 public:
 	bool MeasureBankedRoom(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
+	bool MeasureConnectedRoom(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 	bool MeasureFlatRoom(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTile& OutTile);
 	const FMineRun* FindRun(uint16 Floor, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
 	const FTile* FindGalleryLight(uint16 Anchor, uint16 Seed, TFunctionRef<const FAcEnvCell*(uint32)> FindCell);
@@ -107,6 +131,8 @@ public:
 private:
 	TMap<uint16, TSharedPtr<const FMineRun>> RunsByFloor;
 	TMap<uint16, FTile> BankedTiles;
+	TMap<uint16, FTile> ConnectedTiles;
+	TSet<uint16> CheckedConnections;
 	TMap<uint16, FTile> FlatTiles;
 	TMap<uint32, FTile> GalleryTiles;
 	TMap<uint32, FTile> RavineTiles;
@@ -131,6 +157,7 @@ bool IsWidePassageCandidate(const FAcEnvCell& Cell);
 bool IsShaftHallCenter(const FAcEnvCell& Cell);
 double BankGrain(const FVector& Point, double Height);
 bool IsBankedRoomCandidate(const FAcEnvCell& Cell);
+bool HasFittedChamber(TConstArrayView<uint16> Members, TFunctionRef<const FAcEnvCell*(uint16)> FindCell);
 bool FitBankedPocket(const FAcEnvCell& Cell, const FTile& Tile, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
 	FTransform& OutMount, bool& bOutCeiling, TArray<uint16>& OutMembers);
 TArray<FProcMeshSection> BuildBankedRoom(const FAcEnvCell& Cell, const FTile& Tile, TConstArrayView<FTransform> Openings);

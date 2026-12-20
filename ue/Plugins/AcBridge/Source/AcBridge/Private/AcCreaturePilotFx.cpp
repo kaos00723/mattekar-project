@@ -88,20 +88,216 @@ static bool ReadBoundedNumber(const FJsonObject& Object, const TCHAR* Field, dou
 		OutValue >= Min && OutValue <= Max;
 }
 
+// An authored #RRGGBB sRGB colour converted to linear, like the creature effect table's tints.
+static bool ReadHexColour(const FJsonObject& Object, const TCHAR* Field, FLinearColor& OutColour)
+{
+	FString Colour;
+	if (!Object.TryGetStringField(Field,Colour) || Colour.Len() != 7 || Colour[0] != TCHAR('#'))
+	{
+		return false;
+	}
+	for (int32 Index = 1; Index < Colour.Len(); ++Index)
+	{
+		if (!FChar::IsHexDigit(Colour[Index]))
+		{
+			return false;
+		}
+	}
+	OutColour = FLinearColor::FromSRGBColor(FColor::FromHex(Colour));
+	return true;
+}
+
+static bool ReadWholeInt(const FJsonObject& Object, const TCHAR* Field, int32 Min, int32 Max, int32& OutValue)
+{
+	double Value = 0.0;
+	if (!ReadBoundedNumber(Object,Field,static_cast<double>(Min),static_cast<double>(Max),Value))
+	{
+		return false;
+	}
+	const double Rounded = FMath::RoundToDouble(Value);
+	if (FMath::Abs(Value - Rounded) > 1e-6)
+	{
+		return false;
+	}
+	OutValue = static_cast<int32>(Rounded);
+	return true;
+}
+
+static bool ReadNamedAnchor(const FJsonObject& Object, const TCHAR* BoneField, const TCHAR* PositionField,
+	TConstArrayView<FName> BoneNames, const TCHAR* What, FName& OutBone, FVector& OutPosition, FString& OutError)
+{
+	FString Bone;
+	const TArray<TSharedPtr<FJsonValue>>* Position = nullptr;
+	if (!Object.TryGetStringField(BoneField,Bone) || !Object.TryGetArrayField(PositionField,Position) ||
+		Position->Num() != 3)
+	{
+		OutError = FString::Printf(TEXT("an fx.json %s needs %s and a three-number %s"),What,BoneField,PositionField);
+		return false;
+	}
+	OutBone = FName(*Bone);
+	if (!BoneNames.Contains(OutBone))
+	{
+		OutError = FString::Printf(TEXT("fx.json %s names %s, which the mesh does not have"),What,*Bone);
+		return false;
+	}
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		double Coordinate = 0.0;
+		if (!(*Position)[Axis] || !(*Position)[Axis]->TryGetNumber(Coordinate) || !FMath::IsFinite(Coordinate) ||
+			FMath::Abs(Coordinate) > 1000.0)
+		{
+			OutError = FString::Printf(TEXT("fx.json %s positions are finite centimetres within 10 m"),What);
+			return false;
+		}
+		OutPosition[Axis] = Coordinate;
+	}
+	return true;
+}
+
+static bool ReadBindingLink(const TSharedPtr<FJsonValue>& Value, TConstArrayView<FName> BoneNames,
+	FAcCreaturePilotBindingLink& OutLink, FString& OutError)
+{
+	const TSharedPtr<FJsonObject>* Object = nullptr;
+	if (!Value || !Value->TryGetObject(Object) || (*Object)->Values.Num() != 4)
+	{
+		OutError = TEXT("an fx.json binding link needs bone_a, position_a, bone_b and position_b");
+		return false;
+	}
+	if (!ReadNamedAnchor(**Object,TEXT("bone_a"),TEXT("position_a"),BoneNames,TEXT("binding link"),
+			OutLink.BoneA,OutLink.PositionA,OutError) ||
+		!ReadNamedAnchor(**Object,TEXT("bone_b"),TEXT("position_b"),BoneNames,TEXT("binding link"),
+			OutLink.BoneB,OutLink.PositionB,OutError))
+	{
+		return false;
+	}
+	OutLink.RestLengthCm = FVector::Dist(OutLink.PositionA,OutLink.PositionB);
+	return true;
+}
+
+static bool ReadDustPoint(const TSharedPtr<FJsonValue>& Value, TConstArrayView<FName> BoneNames,
+	FAcCreaturePilotDustPoint& OutPoint, FString& OutError)
+{
+	const TSharedPtr<FJsonObject>* Object = nullptr;
+	if (!Value || !Value->TryGetObject(Object) || (*Object)->Values.Num() != 3)
+	{
+		OutError = TEXT("an fx.json dust point needs bone, position and radius_cm");
+		return false;
+	}
+	if (!ReadAnchor(**Object,BoneNames,TEXT("dust point"),OutPoint.Bone,OutPoint.Position,OutError))
+	{
+		return false;
+	}
+	double Radius = 0.0;
+	if (!ReadBoundedNumber(**Object,TEXT("radius_cm"),FAcCreaturePilotFx::MinDustRadiusCm,
+			FAcCreaturePilotFx::MaxDustRadiusCm,Radius))
+	{
+		OutError = TEXT("an fx.json dust point radius_cm is 1 to 80");
+		return false;
+	}
+	OutPoint.RadiusCm = static_cast<float>(Radius);
+	return true;
+}
+
+static bool ReadBindings(const FJsonObject& Object, TConstArrayView<FName> BoneNames,
+	FAcCreaturePilotBindings& OutBindings, FString& OutError)
+{
+	if (Object.Values.Num() != 10)
+	{
+		OutError = TEXT("fx.json bindings needs colour, strength, width_cm, strands, dust_colour, dust_rate, "
+			"pebble_colour, pebble_count, links and dust_points");
+		return false;
+	}
+	double Strength = 0.0;
+	double WidthCm = 0.0;
+	double DustRate = 0.0;
+	int32 Strands = 0;
+	int32 PebbleCount = 0;
+	if (!ReadHexColour(Object,TEXT("colour"),OutBindings.Colour))
+	{
+		OutError = TEXT("fx.json bindings colour is #RRGGBB");
+		return false;
+	}
+	if (!ReadBoundedNumber(Object,TEXT("strength"),0.0,FAcCreaturePilotFx::MaxBindingStrength,Strength))
+	{
+		OutError = TEXT("fx.json bindings strength is 0 to 8");
+		return false;
+	}
+	if (!ReadBoundedNumber(Object,TEXT("width_cm"),FAcCreaturePilotFx::MinBindingWidthCm,
+			FAcCreaturePilotFx::MaxBindingWidthCm,WidthCm))
+	{
+		OutError = TEXT("fx.json bindings width_cm is 0.5 to 20");
+		return false;
+	}
+	if (!ReadWholeInt(Object,TEXT("strands"),1,FAcCreaturePilotFx::MaxBindingStrands,Strands))
+	{
+		OutError = TEXT("fx.json bindings strands is an integer from 1 to 4");
+		return false;
+	}
+	if (!ReadHexColour(Object,TEXT("dust_colour"),OutBindings.DustColour))
+	{
+		OutError = TEXT("fx.json bindings dust_colour is #RRGGBB");
+		return false;
+	}
+	if (!ReadBoundedNumber(Object,TEXT("dust_rate"),0.0,FAcCreaturePilotFx::MaxBindingDustRate,DustRate))
+	{
+		OutError = TEXT("fx.json bindings dust_rate is 0 to 4");
+		return false;
+	}
+	if (!ReadHexColour(Object,TEXT("pebble_colour"),OutBindings.PebbleColour))
+	{
+		OutError = TEXT("fx.json bindings pebble_colour is #RRGGBB");
+		return false;
+	}
+	if (!ReadWholeInt(Object,TEXT("pebble_count"),0,FAcCreaturePilotFx::MaxBindingPebblesPerLink,PebbleCount))
+	{
+		OutError = TEXT("fx.json bindings pebble_count is an integer from 0 to 16");
+		return false;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* Links = nullptr;
+	if (!Object.TryGetArrayField(TEXT("links"),Links) || Links->IsEmpty() ||
+		Links->Num() > FAcCreaturePilotFx::MaxBindingLinks)
+	{
+		OutError = TEXT("fx.json bindings links is a list of 1 to 16 bone pairs");
+		return false;
+	}
+	for (const TSharedPtr<FJsonValue>& Link : *Links)
+	{
+		if (!ReadBindingLink(Link,BoneNames,OutBindings.Links.AddDefaulted_GetRef(),OutError))
+		{
+			return false;
+		}
+	}
+	const TArray<TSharedPtr<FJsonValue>>* DustPoints = nullptr;
+	if (!Object.TryGetArrayField(TEXT("dust_points"),DustPoints) ||
+		DustPoints->Num() > FAcCreaturePilotFx::MaxBindingDustPoints)
+	{
+		OutError = TEXT("fx.json bindings dust_points is a list of at most 16 points");
+		return false;
+	}
+	for (const TSharedPtr<FJsonValue>& Point : *DustPoints)
+	{
+		if (!ReadDustPoint(Point,BoneNames,OutBindings.DustPoints.AddDefaulted_GetRef(),OutError))
+		{
+			return false;
+		}
+	}
+	OutBindings.Strength = static_cast<float>(Strength);
+	OutBindings.WidthCm = static_cast<float>(WidthCm);
+	OutBindings.Strands = Strands;
+	OutBindings.DustRate = static_cast<float>(DustRate);
+	OutBindings.PebbleCount = PebbleCount;
+	return true;
+}
+
 static bool ReadFlare(const TSharedPtr<FJsonValue>& Value, TConstArrayView<FName> BoneNames, FAcCreaturePilotFlare& OutFlare,
 	FString& OutError)
 {
 	const TSharedPtr<FJsonObject>* Object = nullptr;
-	FString Colour;
-	if (!Value || !Value->TryGetObject(Object) || (*Object)->Values.Num() != 5 ||
-		!(*Object)->TryGetStringField(TEXT("colour"),Colour))
+	if (!Value || !Value->TryGetObject(Object) || (*Object)->Values.Num() != 5)
 	{ OutError = TEXT("an fx.json flare is a bone, a position, a colour, size_cm and strength"); return false; }
 	if (!ReadAnchor(**Object,BoneNames,TEXT("flare"),OutFlare.Bone,OutFlare.Position,OutError)) { return false; }
-	// Authored as sRGB, like the creature effect table's tints.
-	bool bHex = Colour.Len() == 7 && Colour[0] == TCHAR('#');
-	for (int32 Index = 1; bHex && Index < Colour.Len(); ++Index) { bHex = FChar::IsHexDigit(Colour[Index]); }
-	if (!bHex) { OutError = TEXT("an fx.json flare colour is #RRGGBB"); return false; }
-	OutFlare.Colour = FLinearColor::FromSRGBColor(FColor::FromHex(Colour));
+	if (!ReadHexColour(**Object,TEXT("colour"),OutFlare.Colour))
+	{ OutError = TEXT("an fx.json flare colour is #RRGGBB"); return false; }
 	double Size = 0;
 	double Strength = 0;
 	if (!ReadBoundedNumber(**Object,TEXT("size_cm"),FAcCreaturePilotFx::MinFlareSizeCm,FAcCreaturePilotFx::MaxFlareSizeCm,Size))
@@ -117,15 +313,17 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 {
 	TSharedPtr<FJsonObject> Root;
 	FString Format;
-	// fx-2 adds marking_glow, fx-3 translucency, fx-4 flares, fx-5 glow_pulse, fx-6 biological surface response;
-	// earlier formats stay valid without them.
+	// fx-2 adds marking_glow, fx-3 translucency, fx-4 flares, fx-5 glow_pulse, fx-6 biological surface response,
+	// fx-7 floating-construct bindings/dust/pebbles; earlier formats stay valid without them.
 	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Root) || !Root ||
 		!Root->TryGetStringField(TEXT("format"),Format) ||
 		(Format != TEXT("mattekar-authored-creature-fx-1") && Format != TEXT("mattekar-authored-creature-fx-2") &&
 			Format != TEXT("mattekar-authored-creature-fx-3") && Format != TEXT("mattekar-authored-creature-fx-4") &&
-			Format != TEXT("mattekar-authored-creature-fx-5") && Format != TEXT("mattekar-authored-creature-fx-6")))
-	{ OutError = TEXT("fx.json needs format mattekar-authored-creature-fx-1 to -6"); return false; }
-	const bool bFx6 = Format == TEXT("mattekar-authored-creature-fx-6");
+			Format != TEXT("mattekar-authored-creature-fx-5") && Format != TEXT("mattekar-authored-creature-fx-6") &&
+			Format != TEXT("mattekar-authored-creature-fx-7")))
+	{ OutError = TEXT("fx.json needs format mattekar-authored-creature-fx-1 to -7"); return false; }
+	const bool bFx7 = Format == TEXT("mattekar-authored-creature-fx-7");
+	const bool bFx6 = bFx7 || Format == TEXT("mattekar-authored-creature-fx-6");
 	const bool bFx5 = bFx6 || Format == TEXT("mattekar-authored-creature-fx-5");
 	const bool bFx4 = bFx5 || Format == TEXT("mattekar-authored-creature-fx-4");
 	const bool bFx3 = bFx4 || Format == TEXT("mattekar-authored-creature-fx-3");
@@ -137,7 +335,8 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 			!(bFx4 && Field.Key == TEXT("flares")) && !(bFx5 && Field.Key == TEXT("glow_pulse")) &&
 			!(bFx6 && (Field.Key == TEXT("surface_specular") || Field.Key == TEXT("emissive_tint_cloth") ||
 				Field.Key == TEXT("glow_wave_speed") || Field.Key == TEXT("wet_coat") ||
-				Field.Key == TEXT("drool_style"))))
+				Field.Key == TEXT("drool_style"))) &&
+			!(bFx7 && Field.Key == TEXT("bindings")))
 		{ OutError = FString::Printf(TEXT("fx.json has an unknown field %s"),*Field.Key); return false; }
 	}
 	FAcCreaturePilotFx Parsed;
@@ -242,6 +441,15 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 		{
 			if (!ReadDroolPoint(Point,BoneNames,bFx6,Parsed.DroolStyle,Parsed.Drool.AddDefaulted_GetRef(),OutError)) { return false; }
 		}
+	}
+	if (Root->HasField(TEXT("bindings")))
+	{
+		const TSharedPtr<FJsonObject>* BindingsObject = nullptr;
+		if (!Root->TryGetObjectField(TEXT("bindings"),BindingsObject))
+		{ OutError = TEXT("fx.json bindings must be an object"); return false; }
+		FAcCreaturePilotBindings Bindings;
+		if (!ReadBindings(**BindingsObject,BoneNames,Bindings,OutError)) { return false; }
+		Parsed.Bindings = MoveTemp(Bindings);
 	}
 	OutFx = MoveTemp(Parsed);
 	return true;

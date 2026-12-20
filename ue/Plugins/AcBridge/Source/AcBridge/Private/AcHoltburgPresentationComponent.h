@@ -240,6 +240,8 @@ private:
 	bool bSourceDungeonAmbient = false;
 	bool bSourceLightingChannel0 = true;
 	bool bSourceLightingChannel1 = false;
+	/** The source took the prop receiver (an authored static) before it was marked architecture. */
+	bool bSourcePropAmbient = false;
 	/** The replaced source blocked the camera before it handed the camera to its replacement. */
 	bool bSourceBlockedCamera = false;
 	TArray<float> LastPrimitiveData;

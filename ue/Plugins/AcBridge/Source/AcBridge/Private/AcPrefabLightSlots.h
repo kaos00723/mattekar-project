@@ -139,7 +139,7 @@ struct FAcLightRoom
 	TArray<FAcLightSlot> Slots;
 
 	/** Fit the copy before testing light coverage and prop clearance. */
-	void FitPassageQuartz(uint32 AnchorCell);
+	void FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Props = {});
 };
 
 enum class EAcLightSlotState : uint8

@@ -43,7 +43,8 @@ VANISH_PERMISSION_INDEX = 23
 DUSTED_CONIFERS = (
     'temperate-perky-tiered-fir', 'temperate-perky-green-fir', 'temperate-perky-sapling',
     'temperate-perky-large-sapling', 'temperate-perky-blue-fir', 'temperate-weathered-ochre-fir',
-    'temperate-hanging-great-fir', 'temperate-perky-tall-fir', 'temperate-perky-giant-fir')
+    'temperate-hanging-great-fir', 'temperate-perky-tall-fir', 'temperate-perky-giant-fir',
+    'jungle-canopy', 'red-snag', 'red-spire', 'red-fir')
 # Leaf-only masters without a sky bake: exposure from the card's world normal.
 NORMAL_DUSTED_CONIFERS = ('temperate-bent-evergreen-leaves',)
 # Broadleaf crowns whose leaves classify by vertex colour (green above red).
@@ -63,8 +64,8 @@ LEAF_ONLY_BROADLEAF = DUSTED_WETLAND_LEAVES
 # The wetland bark masters (M_SwampYellowBark, also worn by the forked water tree, and M_SwampLargeGreenBark): a frost
 # line on the upper limbs of a tree that goes bare (#8598).
 WETLAND_BARK = ('temperate-wetland-bark',)
-# The flowering bushes (0x020007A2/A3/A4).
-BLOOM_BUSHES = ('temperate-low-bush', 'temperate-violet-bush', 'temperate-gold-bush')
+# The flowering bushes (0x020007A2/A3/A4) and shared mound master (0x02001293/94).
+BLOOM_BUSHES = ('temperate-low-bush', 'temperate-violet-bush', 'temperate-gold-bush', 'flowering-mounds')
 # The tall fern (M_ForestTallFern), worn by the biome fern clumps and the scenery world fern.
 FERNS = ('forest-tall-fern',)
 # The shrub-stones brush's fronds (M_temperate_world_fern, 0x0200035F, #8578): they stay in place and frost and brown
@@ -104,6 +105,7 @@ DUSTING_CODE = '''
     return AcSpringNeedle(Surface,Tip.x*Needle,Flush,Transmission);
 }
 float3 Snow=AcSnowShadeAlbedo(AcSnowAlbedo*1.15,Parameters.TangentToWorld[2],0.6,Parameters.CameraVector);
+LEAF_DETAIL
 return lerp(Surface,Snow*Gain,W);
 '''
 # The dusting is the shared settled snow (AcSnowShading.ush, #7939), a little brighter on the needle tips, with a
@@ -309,17 +311,34 @@ SPRING_ORCHARD = '''
     return Young*lerp(1.0,float3(0.78,0.93,1.12)*Shade,Growth.x);
 }
 '''
+# The frost line on the upper faces of bare limbs (BARE_CODE, WETLAND_FROST_CODE): Snow (0..1) and its brightness
+# Load. The line follows the smooth vertex normal, its threshold broken by a smooth 18 cm value noise, so ledges and
+# forks get a soft, uneven snowline. The flat per-triangle slope only rejects near-vertical faces: the trunk shares
+# smoothed normals with the crotch, and without it the first fork grew a white collar. Gating on that slope across
+# its whole range made every ledge triangle one value, hard plates along the mesh edges.
+LIMB_SNOW = '''\
+float3 Cell=floor(Local/18.0);
+float3 Blend=frac(Local/18.0);
+Blend=Blend*Blend*(3.0-2.0*Blend);
+float Noise=0.0;
+for (int Corner=0; Corner<8; Corner++)
+{
+    float3 Offset=float3(Corner&1,(Corner>>1)&1,(Corner>>2)&1);
+    float3 Weight=lerp(1.0-Blend,Blend,Offset);
+    Noise+=Weight.x*Weight.y*Weight.z*frac(sin(dot(Cell+Offset,float3(12.9898,78.233,37.719)))*43758.5453);
+}
+float3 Face=cross(ddx(Local),ddy(Local));
+float Slope=abs(Face.z)*rsqrt(max(dot(Face,Face),1e-12));
+float Snow=smoothstep(0.46,0.82,N.z+(Noise-0.5)*0.3)*smoothstep(0.05,0.30,Slope)*smoothstep(45.0,110.0,Local.z);
+float Load=lerp(0.68,0.90,Noise);
+'''
 # Upper edges of the limbs take a narrow line of frost. The residual leaves stay dark on both sides.
 BARE_CODE = '''\
 float3 N=normalize(Normal);
 float V=frac(sin(dot(floor(Local/24.0),float3(12.9898,78.233,37.719)))*43758.5453);
 float3 Dead=float3(0.095,0.045,0.018)*lerp(0.68,1.24,V);
-// The trunk shares smoothed normals with the crotch. Reject vertical faces
-// even there, so it cannot grow a white collar at the first fork.
-float3 Face=cross(ddx(Local),ddy(Local));
-float Slope=abs(Face.z)*rsqrt(max(dot(Face,Face),1e-12));
-float Snow=smoothstep(0.46,0.82,min(N.z,Slope))*smoothstep(45.0,110.0,Local.z);
-float3 Bark=lerp(TIMBER,float3(0.74,0.79,0.84),Snow*lerp(0.68,0.90,V));
+''' + LIMB_SNOW + '''\
+float3 Bark=lerp(TIMBER,float3(0.74,0.79,0.84),Snow*Load);
 return lerp(Surface,lerp(Bark,Dead,LEAF),saturate(Winter));
 '''
 BARE_TRANSMISSION_CODE = '''\
@@ -663,12 +682,38 @@ def _fir_tips(material):
     return tip
 
 
-def dust_conifer(material, sky=True):
+UMBRELLA_SKY = 'Sky access and leaflet snow retention'
+UMBRELLA_LOAD = '''
+// Sky.x holds the sheltered spray exposure. Curled margins and individual
+// blades shed a different share of that load. Keep the mask on the glints too.
+W*=smoothstep(.21,.82,Sky.y+.13*(Bough-.5));
+'''
+UMBRELLA_SNOW = '''
+// Keep the leaflet's shading visible through the settled layer.
+Snow*=float3(1.25,1.16,1.04)*lerp(.66,1.23,Sky.z);
+'''
+
+
+CONIFER_ROOT_COVER = 'Conifer winter cover on generated and static placements'
+
+
+def conifer_root_cover(material, instance):
+    """The same asset can be a scenery instance or a statically placed tree."""
+    static = _wetland_static_affinity(material, unreal.MaterialEditingLibrary)
+    return custom_node(material, CONIFER_ROOT_COVER, 'return max(Instance,Static);',
+                       [('Instance', instance, ''), ('Static', static, '')],
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT1, 2800, 900)
+
+
+def dust_conifer(material, sky=True, umbrella_sky=None):
     """Sky-exposed needle dusting on base and transmission colour. Without a sky bake, the card's world normal
     stands in for its exposure and every texel of the (leaf-only) master is a needle."""
     weight = (DUSTING_WEIGHT.replace('NEEDLE', 'step(Color.r,Color.g)' if sky else '1.0')
               .replace('EXPOSED', SKY_EXPOSURE if sky else NORMAL_EXPOSURE))
-    dust = _dusting_colour(material, sky, weight + DUSTING_CODE)
+    colour = DUSTING_CODE.replace('LEAF_DETAIL', UMBRELLA_SNOW if umbrella_sky is not None else '')
+    if umbrella_sky is not None:
+        weight += UMBRELLA_LOAD
+    dust = _dusting_colour(material, sky, weight + colour, umbrella_sky)
     mel = unreal.MaterialEditingLibrary
     # Share the exact mask with colour, without pulling the base colour graph into the normal path.
     inputs = {str(name): source for name, source in zip(mel.get_material_expression_input_names(dust),
@@ -689,7 +734,7 @@ def dust_conifer(material, sky=True):
     apply_surface_glints(material, rest_position, weight, inputs)
 
 
-def _dusting_colour(material, sky, code):
+def _dusting_colour(material, sky, code, umbrella_sky):
     mel = unreal.MaterialEditingLibrary
 
     def shader(transmission):
@@ -710,8 +755,13 @@ def _dusting_colour(material, sky, code):
             node.set_editor_property('code', shader(transmission))
         return existing
     season, cover = season_inputs(material, 2600, 900)
+    root_cover = find_custom(material, CONIFER_ROOT_COVER)
+    if root_cover is not None:
+        cover = root_cover
     color = mel.create_material_expression(material, unreal.MaterialExpressionVertexColor, 2600, 1060)
-    if sky:
+    if umbrella_sky is not None:
+        exposure = umbrella_sky
+    elif sky:
         exposure = mel.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate, 2600, 1140)
         exposure.set_editor_property('coordinate_index', 3)
     else:
@@ -1056,6 +1106,49 @@ def _wetland_shed_mask(material, mel, inputs):
     assert mel.connect_material_property(node, '', unreal.MaterialProperty.MP_OPACITY_MASK)
 
 
+def spotted_fan(material, surface):
+    """Evergreen waxy paddles. Keep the spots visible through local winter frost."""
+    mel = unreal.MaterialEditingLibrary
+    winter, cover = season_inputs(material, 2500, 1900)
+    static = _wetland_static_affinity(material, mel)
+    up = mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, 2500, 2300)
+    bindings = [('Pigment', surface, ''), ('Winter', winter, ''), ('Cover', cover, ''),
+                ('Affinity', static, ''), ('Facing', up, '')]
+    code = '''
+float Load = Winter * smoothstep(.015, .62, max(Cover, Affinity));
+float Frost = Load * (.13 + .54 * smoothstep(.18, .93, Facing.z));
+float Value = dot(Pigment, float3(.27, .61, .12));
+return lerp(Pigment, float3(.73, .82, .88) * (.42 + .56 * sqrt(saturate(Value))), Frost);
+'''
+    return custom_node(material, 'Spotted fan frost', code, bindings,
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 1900)
+
+
+def moss_bloom(material, surface):
+    """Tint the pigment before the foliage transmission and weather stages."""
+    mel = unreal.MaterialEditingLibrary
+    winter, cover = season_inputs(material, 2500, 1900)
+    static = _wetland_static_affinity(material, mel)
+    bindings = [('Pigment', surface, ''), ('Winter', winter, ''),
+                ('Cover', cover, ''), ('Affinity', static, '')]
+    for index, name in enumerate(('Spring', 'Autumn')):
+        weight = mel.create_material_expression(material, unreal.MaterialExpressionCollectionParameter,
+                                               2500, 2100 + index*100)
+        weight.set_editor_property('collection', unreal.load_asset(WORLD_MPC))
+        weight.set_editor_property('parameter_name', 'Season' + name)
+        bindings.append((name, weight, ''))
+    code = '''
+float3 Fresh = Pigment * float3(1.04, 1.18, 1.09);
+float3 Aged = Pigment * float3(1.08, .84, .72);
+float3 Colour = lerp(lerp(Pigment, Fresh, Spring), Aged, Autumn);
+float Value = dot(Colour, float3(.27, .61, .12));
+float Dormancy = Winter * smoothstep(.01, .34, max(Cover, Affinity));
+return lerp(Colour, Value * float3(1.19, .92, .61), .91 * Dormancy);
+'''
+    return custom_node(material, 'Folded Moss bloom seasons', code, bindings,
+                       unreal.CustomMaterialOutputType.CMOT_FLOAT3, 2900, 1900)
+
+
 def _wetland_static_affinity(material, mel):
     for node in mel.get_material_expressions(material):
         if (isinstance(node, unreal.MaterialExpressionScalarParameter) and
@@ -1158,11 +1251,8 @@ WETLAND_FROST_CODE = '''
 float Bare=saturate(Season)*step(0.16,max(Cover,Static));
 if (Bare<=0.0) return Surface;
 float3 N=normalize(Normal);
-float V=frac(sin(dot(floor(Local/24.0),float3(12.9898,78.233,37.719)))*43758.5453);
-float3 Face=cross(ddx(Local),ddy(Local));
-float Slope=abs(Face.z)*rsqrt(max(dot(Face,Face),1e-12));
-float Snow=smoothstep(0.46,0.82,min(N.z,Slope))*smoothstep(45.0,110.0,Local.z);
-return lerp(Surface,float3(0.74,0.79,0.84),Bare*Snow*lerp(0.68,0.90,V));
+''' + LIMB_SNOW + '''\
+return lerp(Surface,float3(0.74,0.79,0.84),Bare*Snow*Load);
 '''
 
 
@@ -1192,7 +1282,8 @@ def apply(material, asset):
     """The seasonal response for asset (its catalog slug, or the shared wetland/bent-evergreen leaf master's
     key above), if it has one."""
     if asset in DUSTED_CONIFERS:
-        dust_conifer(material)
+        umbrella = find_custom(material, UMBRELLA_SKY)
+        dust_conifer(material, umbrella_sky=umbrella)
     elif asset in NORMAL_DUSTED_CONIFERS:
         dust_conifer(material, sky=False)
     elif asset in VERTEX_LEAF_BROADLEAF:

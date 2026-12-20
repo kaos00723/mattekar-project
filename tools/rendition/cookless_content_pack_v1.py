@@ -365,11 +365,12 @@ def cookless_export_steps(dat, loose_root, source_dir):
         # rig + idle loop (idle normalized per-Setup), so live characters/creatures render as animated
         # bodies instead of cubes -- superseding the single-DID runtime-rig-0x02000001 slice. The
         # harvested motion-table map broadens creature coverage well past the DAT-stored tables.
+        # V2: player bodies bake every player table of their skeleton (#8914).
         step("runtime rig corpus",
              dp(["export-runtime-rig-corpus", "--map",
                  str(REPO / "re" / "tools" / "data" / "setup_motiontable.world.json"), "--out", lr]),
              [loose_root / "runtime-rig-corpus.accontent"],
-             inputs=[REPO / "re" / "tools" / "data" / "setup_motiontable.world.json"]),
+             inputs=[REPO / "re" / "tools" / "data" / "setup_motiontable.world.json"], version=2),
         # --- the small runtime corpora and DAT-authored semantics ---
         step("runtime terrain array", dp(["export-runtime-terrain-array", "--out", lr]),
              [loose_root / "runtime-terrain-array.acta"]),

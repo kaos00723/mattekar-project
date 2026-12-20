@@ -11,6 +11,8 @@ import sys
 import unreal
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from tools.world_art import cloud_scenery_catalog as catalog
 from art_preview_session import Session,world
 from biome_motion_material import biome_motion_mf_state,world_art_pins
 from material_graph_edit import quiet
@@ -20,11 +22,7 @@ ROOT = '/Game/_LocalArtAuditions/CloudVegetation'
 PREPARED = '_cloud_vegetation_prepared'
 STATE = '_cloud_vegetation_preview'
 WEATHER = '/Game/Mattekar/RuntimeContent/MPC_AcWeather.MPC_AcWeather'
-SOURCE_HASHES = {
-    '020003F7':'a3ec7dccbcbdcfa7aecfef0507fcab092c2566210be71ec6985b9f2bad487590',
-    '02001292':'6c3599ad05b30776385712492c34e5d8f703fea3ad1f2b14682c127585f6224a',
-    '020007A6':'cd88304adb622b5f06054e488b0626d8b70f602adc9f44bcdbe49dc66a80f43d',
-}
+FOLIAGE = ('020003F7','02001292','020007A6',*catalog.MOSS_BLOOMS,*catalog.SPOTTED_FANS)
 
 
 def custom(candidate,description,code,bindings,kind=unreal.CustomMaterialOutputType.CMOT_FLOAT3):
@@ -129,12 +127,21 @@ def finish(path,record,level):
 
 def build_surface(maps,record):
     grounded = record.get('contact_mode')=='ground'
+    spotted = record['setup_id'] in catalog.SPOTTED_FANS
     code = '''
 float3 Colour=Texture2DSample(LeafBase,LeafBaseSampler,UV.xy).rgb;
 float3 N=Texture2DSample(LeafNormal,LeafNormalSampler,UV.xy).rgb*2.0-1.0;
+'''
+    if spotted:
+        # The same pore relief follows every rolled blade and both growth forms.
+        code += 'float3 Normal=normalize(TransformTangentVectorToWorld(Parameters.TangentToWorld,N));\n'
+    else:
+        code += '''
 N.y=-N.y;
 float3 X=BasisX-Origin, Y=BasisY-Origin, Z=BasisZ-Origin;
 float3 Normal=normalize(N.x*X/max(dot(X,X),0.0001)+N.y*Y/max(dot(Y,Y),0.0001)+N.z*Z/max(dot(Z,Z),0.0001));
+'''
+    code += '''
 float S=sin(Turn.w), C=cos(Turn.w);
 Normal=normalize(Normal*C+cross(Turn.xyz,Normal)*S+Turn.xyz*dot(Turn.xyz,Normal)*(1-C));
 float Roughness=Texture2DSample(LeafRough,LeafRoughSampler,UV.xy).r;
@@ -205,7 +212,8 @@ float AO=1.0, Metallic=0.0;
             body_interpolator = node(unreal.MaterialExpressionVertexInterpolator)
             link(body_turn,body_interpolator,'')
             bindings.append(('BodyTurn',body_interpolator))
-        for name,point in (('Origin',(0,0,0)),('BasisX',(100,0,0)),('BasisY',(0,100,0)),('BasisZ',(0,0,100))):
+        basis = (('Origin',(0,0,0)),('BasisX',(100,0,0)),('BasisY',(0,100,0)),('BasisZ',(0,0,100)))
+        for name,point in (() if spotted else basis):
             constant = node(unreal.MaterialExpressionConstant3Vector)
             quiet(constant,'constant',unreal.LinearColor(*point,0))
             bindings.append((name,instance_world(constant)))
@@ -219,10 +227,16 @@ float AO=1.0, Metallic=0.0;
         quiet(candidate,'shading_model',unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
         quiet(candidate,'dithered_lod_transition',True)
         base = editing.get_material_property_input_node(candidate,unreal.MaterialProperty.MP_BASE_COLOR)
+        if spotted or record.get('seasonal_response')=='moss_bloom':
+            import seasonal_vegetation_material
+            tint = seasonal_vegetation_material.spotted_fan if spotted else seasonal_vegetation_material.moss_bloom
+            base = tint(candidate,base)
+            if not editing.connect_material_property(base,'',unreal.MaterialProperty.MP_BASE_COLOR):
+                raise RuntimeError('Cannot bind foliage seasons')
         editing.connect_material_property(base,'',unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(candidate,True):
             raise RuntimeError('Cannot compose current foliage weather')
-        if record['setup_id'] == '020007A6':
+        if record['setup_id'] in ('020007A5','020007A6'):
             import winter_ground_flowers
             winter_ground_flowers.apply(candidate, authored=True)
         # These sources already have closed tissue. Drawing both faces exposes
@@ -241,8 +255,10 @@ def prepare(directory):
     path = Path(directory).resolve()
     record = json.loads((path/'payload.json').read_bytes())
     setup = record['setup_id']
-    if record['source_sha256']!=SOURCE_HASHES.get(setup):
+    if setup not in FOLIAGE or record['source_sha256']!=catalog.SOURCE_HASHES[setup]:
         raise ValueError('Wrong approved cloud foliage source/version')
+    if setup in catalog.MOSS_BLOOMS:
+        record['seasonal_response'] = 'moss_bloom'
     if biome_motion_mf_state(WEATHER)!='current':
         raise RuntimeError('Resolve the saved biome motion function state before import')
     for name,digest in record['files'].items():
@@ -282,14 +298,16 @@ def prepare(directory):
         mesh.set_editor_property('nanite_settings',settings)
         editor.remove_collisions(mesh)
         meshes.append(mesh)
-        surfaces.append(finish(path,record,level))
+        if level<catalog.atlas_count(setup):
+            surfaces.append(finish(path,record,level))
     mesh = meshes[0]
     mesh.set_editor_property('static_materials',[unreal.StaticMaterial(material_interface=m,material_slot_name='LeafLOD'+str(i)) for i,m in enumerate(surfaces)])
     for level in range(1,4):
         if editor.set_lod_from_static_mesh(mesh,level,meshes[level],0,True)!=level:
             raise RuntimeError('Cannot install cloud leaf LOD '+str(level))
-    for level in range(4):
-        editor.set_lod_material_slot(mesh,level,level,0)
+    slots = [0]*4 if len(surfaces)==1 else list(range(4))
+    for level,slot in enumerate(slots):
+        editor.set_lod_material_slot(mesh,slot,level,0)
         build = editor.get_lod_build_settings(mesh,level)
         if not build.use_full_precision_u_vs or build.generate_lightmap_u_vs:
             raise RuntimeError('Cloud leaf pivot UV precision changed')
@@ -298,10 +316,10 @@ def prepare(directory):
     if not editor.set_lod_screen_sizes(mesh,record['screen_sizes']):
         raise RuntimeError('Cloud leaf LOD screen sizes failed')
     # Copying an imported level also appends its default material. Keep exactly
-    # the four authored finishes after every section has its final slot.
+    # the authored finishes after every section has its final slot.
     mesh.set_editor_property('static_materials',[unreal.StaticMaterial(material_interface=m,
         material_slot_name='LeafLOD'+str(i)) for i,m in enumerate(surfaces)])
-    if [editor.get_lod_material_slot(mesh,i,0) for i in range(4)]!=list(range(4)):
+    if [editor.get_lod_material_slot(mesh,i,0) for i in range(4)]!=slots:
         raise RuntimeError('Cloud leaf LOD material mapping changed')
     bound = record['maximum_local_displacement_cm']
     mesh.set_editor_property('positive_bounds_extension',unreal.Vector(bound,bound,bound))

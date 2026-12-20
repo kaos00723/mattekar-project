@@ -132,8 +132,22 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	Bend->SetVisibility(false);
 	TestFalse(TEXT("Hiding the narrow passage restores the green light"), IsFill());
 	Bend->ComponentTags.Remove(TEXT("gray_narrow"));
+	const auto IsRedFill = [&](const FVector& Local)
+	{
+		return AcRetiredMarkers::IsDiffuseFill(*Shell, 0x020007FB, Shell->GetComponentTransform().TransformPosition(Local));
+	};
+	const FVector Landing(1.6, -.7, 10.33);
+	TestTrue(TEXT("The cap can light above dim red fill while other floor lights still count"),
+		AcRetiredMarkers::IsRedChamberFill(0x020007FB, Landing.Z) &&
+		!AcRetiredMarkers::IsRedChamberFill(AcRetiredMarkers::WarmChamberMarker, 3.) &&
+		!AcRetiredMarkers::IsRedChamberFill(0, 3.));
 	Bend->ComponentTags.Add(TEXT("dark_chamber"));
+	TestFalse(TEXT("A hidden chamber restores the red pool"), IsRedFill(Landing));
 	Bend->SetVisibility(true);
+	TestTrue(TEXT("The red landing pool loses its reflection"), IsRedFill(Landing));
+	TestTrue(TEXT("The red pool down the bank follows the same rule"), IsRedFill(FVector(-475., 474., -573.75)));
+	TestFalse(TEXT("A raised red light stays intact"), IsRedFill(FVector(0., 0., 80.)));
+	TestFalse(TEXT("A red pool below the drop is outside the chamber"), IsRedFill(FVector(0., 0., -610.)));
 	const auto IsFloorFill = [&]() { return AcRetiredMarkers::IsDiffuseFill(*Shell, 0x02000363, WarmMarker); };
 	TestFalse(TEXT("Other chambers retain their marker response"), IsFloorFill());
 	Bend->ComponentTags.Add(TEXT("flat_room"));

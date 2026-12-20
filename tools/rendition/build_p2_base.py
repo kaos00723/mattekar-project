@@ -20,6 +20,7 @@ from tools.biome import provider_catalog_v1 as biome_provider_catalog
 from tools.water import p2_catalog as water_p2_catalog
 from tools.world_art import restored_terrain_catalog, temperate_tree_catalog, volcanic_pillar_catalog, volcanic_deadwood_catalog
 from tools.world_art import desert_cactus_catalog, desert_shrub_catalog, desert_sandstone_catalog, beach_palm_catalog, short_palm_catalog
+from tools.world_art import lichen_pillar_catalog, fringed_bulb_catalog
 from tools.world_art import cave_boulder_catalog, ancient_menhir_catalog, cloud_scenery_catalog, corner_palm_catalog, sho_screen_catalog
 from tools.world_art import volcanic_vent_catalog, volcanic_conifer_catalog, cobalt_crystal_catalog
 from tools.world_art import ancient_head_catalog, sanctuary_tablet_catalog
@@ -207,6 +208,8 @@ def _content(authored_runtime_source: Path) -> tuple:
     cactus_records, cactus_bundles = desert_cactus_catalog.build_specs()
     shrub_records, shrub_bundles = desert_shrub_catalog.build_specs()
     sandstone_records, sandstone_bundles = desert_sandstone_catalog.build_specs()
+    lichen_records, lichen_bundles = lichen_pillar_catalog.build_specs()
+    bulb_records, bulb_bundles = fringed_bulb_catalog.build_specs()
     palm_records, palm_bundles = beach_palm_catalog.build_specs()
     short_palm_records, short_palm_bundles = short_palm_catalog.build_specs()
     corner_palm_records, corner_palm_bundles = corner_palm_catalog.build_specs()
@@ -230,9 +233,9 @@ def _content(authored_runtime_source: Path) -> tuple:
     crystal_records, crystal_bundles = cobalt_crystal_catalog.build_specs()
     drop_records, drop_bundles = remastered_drop_marks.build_specs()
     icon_records, icon_bundles = remastered_item_icons.build_specs()
-    records = [record, *screen_records, *head_records, *tablet_records, *crystal_records, *conifer_records, *vent_records, *cloud_records, *menhir_records, *cave_boulder_records, *short_palm_records, *corner_palm_records, *palm_records, *sandstone_records, *shrub_records, *cactus_records, *deadwood_records, *biome_records, *water_records, *portal_records, *tree_records, *pillar_records, *drop_records,
+    records = [record, *screen_records, *head_records, *tablet_records, *crystal_records, *conifer_records, *vent_records, *cloud_records, *menhir_records, *cave_boulder_records, *short_palm_records, *corner_palm_records, *palm_records, *sandstone_records, *lichen_records, *bulb_records, *shrub_records, *cactus_records, *deadwood_records, *biome_records, *water_records, *portal_records, *tree_records, *pillar_records, *drop_records,
                *icon_records]
-    bundles = [bundle, *screen_bundles, *head_bundles, *tablet_bundles, *crystal_bundles, *conifer_bundles, *vent_bundles, *cloud_bundles, *menhir_bundles, *cave_boulder_bundles, *short_palm_bundles, *corner_palm_bundles, *palm_bundles, *sandstone_bundles, *shrub_bundles, *cactus_bundles, *deadwood_bundles, *biome_bundles, *water_bundles, *portal_bundles, *tree_bundles, *pillar_bundles, *drop_bundles,
+    bundles = [bundle, *screen_bundles, *head_bundles, *tablet_bundles, *crystal_bundles, *conifer_bundles, *vent_bundles, *cloud_bundles, *menhir_bundles, *cave_boulder_bundles, *short_palm_bundles, *corner_palm_bundles, *palm_bundles, *sandstone_bundles, *lichen_bundles, *bulb_bundles, *shrub_bundles, *cactus_bundles, *deadwood_bundles, *biome_bundles, *water_bundles, *portal_bundles, *tree_bundles, *pillar_bundles, *drop_bundles,
                *icon_bundles]
     records.extend(table_records)
     bundles.extend(table_bundles)
@@ -314,7 +317,7 @@ def _content(authored_runtime_source: Path) -> tuple:
             *(authority.ExactOverride(
                 portal_record.target_key, portal_record.family, portal_record.rendition,
                 authority.AuthorityMode.BASE_ONLY,
-            ) for portal_record in (*screen_records, *head_records, *tablet_records, *crystal_records, *conifer_records, *vent_records, *cloud_records, *menhir_records, *portal_records, *tree_records, *cave_boulder_records, *short_palm_records, *corner_palm_records, *palm_records, *sandstone_records, *shrub_records, *cactus_records, *pillar_records, *deadwood_records, *drop_records)),
+            ) for portal_record in (*screen_records, *head_records, *tablet_records, *crystal_records, *conifer_records, *vent_records, *cloud_records, *menhir_records, *portal_records, *tree_records, *cave_boulder_records, *short_palm_records, *corner_palm_records, *palm_records, *sandstone_records, *lichen_records, *bulb_records, *shrub_records, *cactus_records, *pillar_records, *deadwood_records, *drop_records)),
             *(authority.ExactOverride(
                 prop_record.target_key, prop_record.family, prop_record.rendition,
                 authority.AuthorityMode.BASE_ONLY,

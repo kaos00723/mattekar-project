@@ -27,6 +27,8 @@ namespace AcSeasonVegetation
 	inline constexpr float BareTreeRootCoverThreshold = 0.16f;
 	/** The Sho apple tree, the orchard placed in Shoushi and the oases. */
 	inline constexpr uint32 ShoAppleTree = 0x02000322;
+	/** Wetland pigment on the forked weeping tree, including its bare wood. */
+	inline constexpr uint32 OliveWeepingTree = 0x020012FF;
 	/**
 	 * Whether a bare-crown broadleaf at landblock-local Root (metres) stands on an oasis and so keeps the oasis's
 	 * seasons in a Winter-sheltered block (#8578). The outright climate-protected landblocks veto it, except for
@@ -52,7 +54,7 @@ namespace AcSeasonVegetation
 	inline constexpr uint32 ShrubStonesBrush = 0x0200035F;
 	inline constexpr int32 SceneryFernStandCustomData = 3;
 
-	/** Primitive data, shared by all placements of a Setup. Mirrors seasonal_vegetation_material.SPRING_PALETTE_INDEX. */
+	/** Spring tree variant, olive fork or mound climate admission, on disjoint meshes. */
 	inline constexpr int32 SpringPaletteIndex = 13;
 
 	// Eligible broadleaves and their leaf drifts. Mirrors seasonal_vegetation_material.AUTUMN_CROWN_INDEX.
@@ -89,6 +91,8 @@ namespace AcSeasonVegetation
 		case 0x02000256: case 0x02000257: case 0x02000258: case 0x020002D3: case 0x02000F06:
 		case 0x020002D8: case 0x020002D9: case 0x020002DA: case 0x020002DB: case 0x020003A1:
 		case 0x020003EA: case 0x020003EB:
+		// Red giants and the seven surviving boughs of the thinning snag.
+		case 0x0200129A: case 0x0200129B: case 0x020012FE:
 			return true;
 		default:
 			return false;
@@ -108,10 +112,21 @@ namespace AcSeasonVegetation
 		case 0x02000246: case 0x02000240: case 0x020002F1: case 0x020002F2: case 0x020002F3:
 		case 0x020002F4: case 0x020002F5: case 0x02000251: case 0x020002D7: case 0x020002DC:
 		case 0x020004BE: case 0x0200062B: case 0x0200062C: case 0x02000322: case 0x02000A35:
+		case OliveWeepingTree:
 			return true;
 		default:
 			return false;
 		}
+	}
+
+	inline bool IsFloweringMound(uint32 ModelId)
+	{
+		return ModelId == 0x02001293 || ModelId == 0x02001294;
+	}
+
+	inline bool IsGiantFlower(uint32 ModelId)
+	{
+		return ModelId == 0x02000583 || ModelId == 0x020004C1 || ModelId == 0x020004C2;
 	}
 
 	/** Whether ModelId's Remastered material reads the winter cover in SceneryWinterCoverCustomData. */
@@ -121,15 +136,25 @@ namespace AcSeasonVegetation
 		{
 		// Flowering bushes (bloom cull).
 		case 0x020007A2: case 0x020007A3: case 0x020007A4:
+		// Folded Moss blooms keep their silhouette and fade to ochre at covered roots.
+		case 0x02000A37: case 0x02000B2D: case 0x02000B2E: case 0x02000B2F:
+		// Spotted fans keep their crowns and frost only where the root admits snow.
+		case 0x020014A5: case 0x020014A7: case 0x020014A8:
+		case 0x020014AF: case 0x020014B0: case 0x020014B1:
+		case 0x020014A9: case 0x020014AA: case 0x020014AB: case 0x020014AE:
+		case 0x020017E8: case 0x020017EC: case 0x020017ED:
+		case 0x01003C05: case 0x01003C0A: case 0x01003C0B: case 0x01003C0C: case 0x01003C0D:
 		// The world fern (dieback, M_ForestTallFern). The fern beside the boulder (0x02001065) stays out: its
 		// stone section is M_BiomeStone, which reads float 2 as the dressing's variation seed.
 		case WorldFern:
 		// The shrub-stones brush's fronds frost and brown (#8578).
 		case ShrubStonesBrush:
+		// Evergreen umbrella sprays outside Aphus Lassel and the Vesayen Isles.
+		case 0x020007D4:
 			return true;
 		default:
-			return IsWinterBroadleaf(ModelId) || IsDustedConifer(ModelId) ||
-				IsGroundFlower(ModelId);
+			return IsFloweringMound(ModelId) || IsWinterBroadleaf(ModelId) || IsDustedConifer(ModelId) ||
+				IsGroundFlower(ModelId) || IsGiantFlower(ModelId);
 		}
 	}
 

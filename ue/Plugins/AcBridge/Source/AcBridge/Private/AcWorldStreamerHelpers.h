@@ -16,9 +16,11 @@ class UAcCharacterPresentationDomain;
 class UAcEffectsDomain;
 class UAcStaticParticleComponent;
 class UInstancedStaticMeshComponent;
+class UMeshComponent;
 class UPrimitiveComponent;
 class USceneComponent;
 class UStaticMesh;
+class UStaticMeshComponent;
 
 namespace AcWorldStreamerPrivate
 {
@@ -36,6 +38,10 @@ namespace AcWorldStreamerPrivate
 	void TagSourceModel(USceneComponent& Component, uint32 ModelId);
 	/** Whether any of the actor's components carries TagSourceModel's stamp for ModelId. */
 	bool HasSourceModel(const AActor& Actor, uint32 ModelId);
+	/** A placed static's ambient policy, before any presentation owner copies or replaces it: one standing in a dungeon
+	 *  cell is marked so (it keeps the dungeon's policy), and a Remastered static drawn whole (a tree, a menhir) is lit
+	 *  like any authored prop, its placed mesh and the component presenting it taking the prop receiver. */
+	void SelectStaticAmbient(const UStaticMesh& Asset, UStaticMeshComponent& Mesh, UMeshComponent& Presented, bool bInDungeonCell);
 
 	/** Create and configure the instanced component for one landblock scenery model batch. */
 	UInstancedStaticMeshComponent* CreateSceneryInstancedComponent(

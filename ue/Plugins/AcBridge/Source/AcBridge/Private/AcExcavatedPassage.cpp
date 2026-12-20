@@ -895,9 +895,33 @@ static void WriteChamberKey(AcDungeonGeneration::FKeyWriter& Writer, const AcDar
 	Writer.Word(Tile.bTallOctagon ? 1u : 0u);
 	Writer.Word(Tile.bDroppedCenter ? 1u : 0u);
 	Writer.Word(static_cast<uint32>(Tile.Gallery));
+	if (Tile.IsBankedRoom())
+	{
+		Writer.Word(Tile.bPinnedPortals ? 1u : 0u);
+		Writer.Word(Tile.bIronBank ? 1u : 0u);
+		Writer.Word(Tile.WalkFolds.Num());
+		for (const AcDarkChamber::FWalkFold& Fold : Tile.WalkFolds)
+		{
+			Writer.Vector(Fold.Start);
+			Writer.Vector(Fold.End);
+			Writer.Vector(Fold.Normal);
+			Writer.Word(Fold.bBankFoot ? 1u : 0u);
+		}
+		Writer.Word(Tile.Ledges.Num());
+		for (const AcDarkChamber::FLedge& Ledge : Tile.Ledges)
+		{
+			Writer.Vector(Ledge.Center);
+			Writer.Vector(Ledge.Outward);
+			Writer.Word(FMath::RoundToInt(Ledge.HalfWidth));
+			Writer.Word(Ledge.bCeiling ? 1u : 0u);
+		}
+	}
 	if (Tile.IsFlatRoom())
 	{
 		Writer.Word(FMath::RoundToInt(Tile.FlatCrown));
+	}
+	if (Tile.IsFlatRoom() || Tile.IsBankedRoom())
+	{
 		Writer.Word(Tile.LowerLids.Num());
 		for (const FVector& Lid : Tile.LowerLids) { Writer.Vector(Lid); }
 	}
@@ -956,6 +980,19 @@ static void FitGalleries(const AcDungeonGeneration::FBlockSnapshot& Block, uint3
 	}
 }
 
+static const TCHAR* ChamberMaterial(const AcDarkChamber::FTile* Tile)
+{
+	if (Tile && Tile->UsesPoolLight())
+	{
+		return TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_FloodedChamber");
+	}
+	if (Tile && Tile->bIronBank)
+	{
+		return TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_IronBank");
+	}
+	return TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_DarkChamber");
+}
+
 static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGeneration::FBlockSnapshot& Block,
                                                              AcDungeonRecipeGenerator::FSession& Session)
 {
@@ -981,7 +1018,8 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		if (AcDarkChamber::MeasureWidePassage(Pair.Value, FindPart, Passage) ||
 			AcDarkChamber::MeasureShaftHall(Pair.Value, FindPart, Passage) ||
 			ChamberSurvey.MeasureFlatRoom(Pair.Value, FindPart, Passage) ||
-			ChamberSurvey.MeasureBankedRoom(Pair.Value, FindPart, Passage))
+			ChamberSurvey.MeasureBankedRoom(Pair.Value, FindPart, Passage) ||
+			ChamberSurvey.MeasureConnectedRoom(Pair.Value, FindPart, Passage))
 		{
 			DarkTiles.Add(Pair.Key, MoveTemp(Passage));
 			continue;
@@ -1246,9 +1284,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		const FTransform Frame = bConnector ? PassageToBay(Direction, Part) : FTransform::Identity;
 		const TSharedRef<FJsonObject> Piece = MakeShared<FJsonObject>();
 		Piece->SetStringField(TEXT("name"), Name);
-		const bool bPoolLight = bDark && DarkTiles.FindChecked(Cells[Index]).UsesPoolLight();
-		Piece->SetStringField(TEXT("material"), bPoolLight ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_FloodedChamber") :
-			bDark || (bVault && !bWarm) ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_DarkChamber") :
+		Piece->SetStringField(TEXT("material"), bDark || (bVault && !bWarm) ? ChamberMaterial(DarkTiles.Find(Cells[Index])) :
 			bChamber || bVault ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/CutEarth/M_ChamberEarth") :
 			bApron ? TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/M_MossTransition") :
 			AcEarthTunnel::PassageMaterial);

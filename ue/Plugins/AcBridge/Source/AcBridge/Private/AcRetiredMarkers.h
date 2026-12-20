@@ -31,6 +31,7 @@ namespace AcRetiredMarkers
 	inline constexpr uint32 GreenPassageMarker = 0x0200080E;
 	inline constexpr uint32 GalleryMarker = 0x0200081E;
 	inline constexpr uint32 WarmChamberMarker = 0x02000360;
+	inline constexpr uint32 RedChamberMarker = 0x020007FB;
 	inline constexpr uint32 LowGradeMarker = 0x0200027E;
 
 	inline bool IsGradeMarker(uint32 SetupId)
@@ -38,7 +39,16 @@ namespace AcRetiredMarkers
 		return SetupId == 0x02000362 || SetupId == LowGradeMarker;
 	}
 
-	/** A fitted EarthTunnel floor can keep a marker as diffuse fill. It still counts as a light. */
+	/** A low red marker supplies only faint bounce in a fitted dark chamber.
+	 * Measure in the marker cell, even when the vein sits on the shell above. */
+	inline bool IsRedChamberFill(uint32 SetupId, double LocalHeight)
+	{
+		// The pools sit 3-11 cm above the landings and down both banks
+		// of the six-metre drop. Ramp origins are at the upper landing.
+		return SetupId == RedChamberMarker && LocalHeight >= -600. && LocalHeight <= 12.;
+	}
+
+	/** A fitted EarthTunnel floor can keep a marker as diffuse fill. */
 	bool IsDiffuseFill(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation);
 
 	/** Exclude the marker being replaced from the quartz decision, even before the mount exists. */

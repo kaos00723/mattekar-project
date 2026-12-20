@@ -18,6 +18,8 @@ class VolcanicPillarCatalogTests(unittest.TestCase):
             0x020003C1: 'obelisk', 0x02000B2C: 'obelisk', 0x020015CE: 'obelisk',
             0x02001790: 'obelisk-tip', 0x02001799: 'obelisk-side-half',
             0x0200179A: 'obelisk-side-full',
+            # Exact geometry aliases of the short and medium pillars.
+            0x020003BF: 'short', 0x020003C0: 'medium',
         }
         self.assertEqual(len(records), len(expected))
         self.assertEqual(len(bundles), len(expected))

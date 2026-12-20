@@ -762,20 +762,10 @@ bool UAcWorldStreamer::IsDefaultAnimationPending(uint32 ModelId)
 UAcDefaultAnimatedSceneryComponent* UAcWorldStreamer::PresentDefaultAnimation(
 	UStaticMeshComponent& Static, uint32 ModelId)
 {
-	FVector3f AngularVelocity = FVector3f::ZeroVector;
-	bool bPending = false;
-	AActor* Owner = Static.GetOwner();
-	if (CharacterPresentation == nullptr || Owner == nullptr ||
-		!UAcDefaultAnimatedSceneryComponent::ResolveDefaultAnimation(
-			*CharacterPresentation, ModelId, AngularVelocity, bPending))
+	UAcDefaultAnimatedSceneryComponent* Animated = UAcDefaultAnimatedSceneryComponent::CreateForPlacement(
+		CharacterPresentation, Static, ModelId);
+	if (Animated)
 	{
-		return nullptr;
-	}
-	UAcDefaultAnimatedSceneryComponent* Animated = UAcDefaultAnimatedSceneryComponent::CreateBound(
-		*CharacterPresentation, *Owner, ModelId, AngularVelocity);
-	if (Animated != nullptr)
-	{
-		Animated->PresentOver(Static);
 		State().AnimatedScenery.Add(Animated);
 	}
 	return Animated;
@@ -1026,9 +1016,12 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		ApplyVolcanicPillarMaterial(Mesh, LandblockWord, PresentationModelId);
 		// Before registration, so a hidden static never builds a render proxy.
 		UAcDefaultAnimatedSceneryComponent* Animated = PresentDefaultAnimation(*Mesh, P.ModelId);
-		UMeshComponent& Presented = Animated != nullptr
+		UStaticMeshComponent* FloatingStone = Animated ? Animated->AttachFloatingStone(*MeshAsset, P.ModelId) : nullptr;
+		UMeshComponent& Source = Animated
 			? static_cast<UMeshComponent&>(*Animated) : static_cast<UMeshComponent&>(*Mesh);
+		UMeshComponent& Presented = FloatingStone ? *FloatingStone : Source;
 		if (!bOutdoor) { Presented.SetReceivesDecals(false); }
+		AcWorldStreamerPrivate::SelectStaticAmbient(*MeshAsset, *Mesh, Presented, !bOutdoor && TryGetCellSeenOutside(ObjectCell, bCellSeenOutside) && !bCellSeenOutside);
 		const bool bAirborneOrbiter = Animated != nullptr && Animated->IsAirborneOrbiter();
 		// Airborne ambient orbiters never wear settled snow in any season (#8466).
 		ApplySurfaceWeatherMaterials(&Presented, LandblockWord,
@@ -1067,6 +1060,10 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		if (Animated != nullptr)
 		{
 			Animated->RegisterComponent();
+		}
+		if (FloatingStone)
+		{
+			FloatingStone->RegisterComponent();
 		}
 		UAcAuthoredPropComponent::Attach(Presented, P.ModelId);
 		UAcGharundimTerracePropComponent::Attach(Presented, P.ModelId);

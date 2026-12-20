@@ -1,25 +1,25 @@
 {
-  "artifact_table_sha256": "86f867c6ceabfedf76b92e22715fceda1a801034706e4a9a75904bb2fb5ef06f",
-  "catalog_bytes": 7365169,
+  "artifact_table_sha256": "222df6f1c6b1f67b7720e66958b0a7a8ddf4e1d9df14c2fcafc41fb224fb150c",
+  "catalog_bytes": 7408896,
   "catalog_schema": 2,
-  "catalog_sha256": "73450a57ba880966c383d4d086450f58dde045e2d8a97844b4c8f9a9a496449f",
+  "catalog_sha256": "e3a1ab25f9399d7798646254e344b065df9ee16d7cd73c1cdfaca9948f84f942",
   "content_contract_max": 8,
   "content_contract_min": 8,
   "counts": {
-    "bundles": 11707,
+    "bundles": 11777,
     "compatibility": 6,
     "composite_preimages": 1,
-    "coverage": 11792,
+    "coverage": 11862,
     "dependencies": 0,
-    "keys": 35264,
-    "members": 11792,
-    "path_refs": 11792,
-    "records": 11792,
-    "representations": 11707,
-    "strings": 11673
+    "keys": 35457,
+    "members": 11862,
+    "path_refs": 11862,
+    "records": 11862,
+    "representations": 11777,
+    "strings": 11738
   },
-  "envelope_core_hash": "5fdb64d6e65297e28539b0b70c2cd4b849b9ff8d14593d3b70f39e5e77098a40",
-  "pack_content_id": "c8bac451fa3a11641a321c99ec461b48362ccc59fb2a13b0cc3c78f4906e5670",
+  "envelope_core_hash": "889c827632cc75ff4d8d19872dd4f966c119603f4f5ff46457223938b76c4da9",
+  "pack_content_id": "d9abfe94c75dce9d442131bf9e016fcc5a7e63bbaf8f2967085847f4415d0a11",
   "pack_id": "mattekar-p2-base",
   "producer_id": "mattekar-tools",
   "producer_version": "1.0.0",
@@ -27,7 +27,7 @@
     "clean_room": 0,
     "derived_dat": 0,
     "direct_dat": 0,
-    "project_authored": 11792
+    "project_authored": 11862
   },
   "role": 0,
   "schema": "mattekar.rendition-pack.v2"

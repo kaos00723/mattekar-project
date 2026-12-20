@@ -7,7 +7,8 @@ import unreal
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 sys.path.insert(0,str(HERE.parents[1]))
-from tools.world_art.cloud_scenery_catalog import SOURCE,ASSET_ROOT,ROUTES,validate_source
+from tools.world_art.cloud_scenery_catalog import (
+    MOSS_BLOOMS,SOURCE,ROUTES,asset_root,atlas_count,atlas_owner,validate_source)
 from import_shared_town_art import save_material
 import preview_cloud_dark_mound as mound
 import preview_cloud_vegetation as vegetation
@@ -19,9 +20,11 @@ def import_maps(setup,level):
     maps = {}
     for channel in ('base','rough','normal'):
         stem = ('mound' if setup=='020003E3' else 'lod'+str(level))+'_'+channel
+        # Each setup can import the shared maps even before its siblings exist.
+        owner = atlas_owner(setup,channel)
         task = unreal.AssetImportTask()
-        for key,value in dict(filename=str(SOURCE/setup/(stem+'.png')),
-                destination_path=ASSET_ROOT+'/Textures/'+setup,destination_name='T_'+stem,
+        for key,value in dict(filename=str(SOURCE/owner/(stem+'.png')),
+                destination_path=asset_root(setup)+'/Textures/'+owner,destination_name='T_'+stem,
                 automated=True,replace_existing=True,save=False,factory=unreal.TextureFactory()).items():
             task.set_editor_property(key,value)
         unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
@@ -39,12 +42,14 @@ def import_maps(setup,level):
 
 
 def surfaces(setup,record):
+    if setup in MOSS_BLOOMS:
+        record = dict(record,seasonal_response='moss_bloom')
     name = ROUTES[setup].rsplit('/',1)[1].replace('SM_','M_',1)
     materials = []
-    for level in range(1 if setup=='020003E3' else 4):
+    for level in range(atlas_count(setup)):
         maps = import_maps(setup,level)
         candidate = mound.build_surface(maps) if setup=='020003E3' else vegetation.build_surface(maps,record)
-        path = ASSET_ROOT+'/Materials/'+name+('' if setup=='020003E3' else '_LOD'+str(level))
+        path = asset_root(setup)+'/Materials/'+name+('' if setup=='020003E3' else '_LOD'+str(level))
         materials.append(save_material(candidate,path))
     return materials
 
@@ -94,11 +99,25 @@ def collision(mesh,record):
     body = mesh.get_editor_property('body_setup')
     geometry = unreal.KAggregateGeom()
     contract = record['collision']
-    if contract:
-        sphere = unreal.KSphereElem()
-        sphere.set_editor_property('center',unreal.Vector(*contract['sphere_center_cm']))
-        sphere.set_editor_property('radius',contract['sphere_radius_cm'])
-        geometry.set_editor_property('sphere_elems',[sphere])
+    if 'capsule_radius_cm' in contract:
+        radius = contract['capsule_radius_cm']
+        height = contract['capsule_height_cm']
+        capsules = []
+        for y in contract.get('capsule_offsets_y_cm',[0]):
+            capsule = unreal.KSphylElem()
+            capsule.set_editor_property('center',unreal.Vector(0,y,contract.get('capsule_base_cm',0)+height/2))
+            capsule.set_editor_property('radius',radius)
+            capsule.set_editor_property('length',height-2*radius)
+            capsules.append(capsule)
+        geometry.set_editor_property('sphyl_elems',capsules)
+    elif contract:
+        spheres = []
+        for center in contract.get('sphere_centers_cm') or [contract['sphere_center_cm']]:
+            sphere = unreal.KSphereElem()
+            sphere.set_editor_property('center',unreal.Vector(*center))
+            sphere.set_editor_property('radius',contract['sphere_radius_cm'])
+            spheres.append(sphere)
+        geometry.set_editor_property('sphere_elems',spheres)
     body.set_editor_property('agg_geom',geometry)
     # Keep the native analytic core where one exists. Other scenery uses the
     # project's existing camera/weather triangle queries, never player physics.
@@ -111,7 +130,7 @@ def collision(mesh,record):
 def build_mesh(setup,record,materials):
     editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     levels = [import_level(setup,i) for i in range(4)]
-    path = ASSET_ROOT+'/'+ROUTES[setup]
+    path = asset_root(setup)+'/'+ROUTES[setup]
     mesh = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
     if not mesh:
         mesh = unreal.EditorAssetLibrary.duplicate_asset(levels[0].get_path_name(),path)
@@ -128,11 +147,11 @@ def build_mesh(setup,record,materials):
     mesh.set_editor_property('static_materials',[unreal.StaticMaterial(material_interface=m,
         material_slot_name='Surface'+str(i)) for i,m in enumerate(materials)])
     for level in range(4):
-        slot = 0 if setup=='020003E3' else level
+        slot = 0 if len(materials)==1 else level
         editor.set_lod_material_slot(mesh,slot,level,0)
         if editor.get_lod_material_slot(mesh,level,0)!=slot:
             raise RuntimeError('Cloud LOD surface atlas assignment failed')
-    if setup!='020003E3':
+    if len(materials)>1:
         # Declare the per-LOD atlases for the reduced-LOD section rule (#3548).
         unreal.EditorAssetLibrary.set_metadata_tag(mesh,'MattekarLodSurfaces','PerLodAtlas')
     if not editor.set_lod_screen_sizes(mesh,record['screen_sizes']):
@@ -149,16 +168,20 @@ def build_mesh(setup,record,materials):
     return mesh
 
 
-def build():
+def build(only=None):
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError('Stop PIE before importing permanent cloud scenery')
     payload = validate_source()
+    if only and only not in ROUTES:
+        raise ValueError('Unknown cloud setup '+only)
     if vegetation.biome_motion_mf_state(vegetation.WEATHER)!='current':
         raise RuntimeError('Saved biome motion function is not current')
     for setup,record in payload['assets'].items():
+        if only and setup!=only:
+            continue
         materials = surfaces(setup,record)
         build_mesh(setup,record,materials)
-    print('CLOUD_SCENERY_IMPORT_PASS',list(payload['routes']))
+    print('CLOUD_SCENERY_IMPORT_PASS',[only] if only else list(payload['routes']))
 
 
 if __name__=='__main__':

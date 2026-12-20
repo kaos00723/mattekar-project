@@ -78,7 +78,10 @@ bool FAcArchitectureLightingTest::RunTest(const FString&)
 	TestTrue(TEXT("authored dungeon piece selects its ambient without losing normal fixtures"),
 		Body->LightingChannels.bChannel0 && Body->LightingChannels.bChannel1);
 	TestTrue(TEXT("fully restyled dungeon shell selects authored ambient"), Shell->LightingChannels.bChannel1);
-	TestTrue(TEXT("ambient marking preserves the source's other channels"), Shell->LightingChannels.bChannel2);
+	// The source started on the prop set (channels 0 and 2); keeping channel 2 would make it the occupant set.
+	TestTrue(TEXT("a prop-lit source marked architecture takes the architecture ambient"),
+		AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Shell->LightingChannels)) ==
+		AcDungeonAmbientChannels::EReceiver::Architecture);
 	TestFalse(TEXT("authored dungeon additions do not receive the portal key light"), Body->LightingChannels.bChannel2);
 	TestTrue(TEXT("shared owner configures back-face shadows"), Body->bCastShadowAsTwoSided);
 	TestFalse(TEXT("complete source relinquishes DF automatically"), Shell->bAffectDistanceFieldLighting);
@@ -91,7 +94,7 @@ bool FAcArchitectureLightingTest::RunTest(const FString&)
 	Owner->Present(true);
 	TestTrue(TEXT("bad late piece restores original source bindings"), Shell->GetMaterial(0) == Original);
 	TestFalse(TEXT("bad late piece restores native ambient selection"), Shell->LightingChannels.bChannel1);
-	TestTrue(TEXT("fallback preserves unrelated lighting channels"), Shell->LightingChannels.bChannel2);
+	TestTrue(TEXT("fallback restores the source's prop channels"), Shell->LightingChannels.bChannel2);
 	TestTrue(TEXT("bad late piece restores native DF and GI"), Shell->bAffectDistanceFieldLighting && Shell->bAffectDynamicIndirectLighting);
 	TestTrue(TEXT("bad architecture keeps native camera collision"), Shell->GetCollisionResponseToChannel(ECC_Camera) == ECR_Block);
 	TestFalse(TEXT("bad architecture hides the entire replacement bundle"), Body->IsVisible() || (Invalid && Invalid->IsVisible()));

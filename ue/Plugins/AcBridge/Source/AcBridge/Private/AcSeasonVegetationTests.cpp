@@ -113,13 +113,20 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 	// A conifer, the wind broadleaf, a leaf-atlas broadleaf, the small twin's alias, a wetland tree, a bush, the
 	// large green wetland tree and the Sho apple tree (#7943), the world fern, the shrub-stones brush (#8578).
 	for (const uint32 Model : {0x020002DAu, 0x02000246u, 0x02000240u, 0x020002DCu, 0x020012FDu, 0x020007A3u,
-		0x020003EEu, 0x02000322u, 0x02001064u, 0x020007A5u, 0x020007A6u, 0x0200035Fu})
+		0x020014A5u, 0x020014B1u, 0x020014AAu, 0x020017E8u, 0x01003C0Cu,
+		0x020003EEu, 0x02000322u, 0x02001064u, 0x020007A5u, 0x020007A6u, 0x0200035Fu,
+		0x02000A37u, 0x02000B2Eu, 0x02001293u, 0x02001294u, 0x0200129Au, 0x0200129Bu, 0x020012FEu})
 	{
 		TestTrue(FString::Printf(TEXT("%08X responds to winter"), Model),
 			AcSeasonVegetation::IsWinterResponsiveScenery(Model));
 		// Scenery float 2 carries either the sandstone seed or the winter cover, never both.
 		TestFalse(FString::Printf(TEXT("%08X is not a sandstone model"), Model),
 			AcSandstoneVariation::IsSupported(Model));
+	}
+	for (const uint32 Mound : {0x02001293u, 0x02001294u})
+	{
+		TestTrue(TEXT("flowering mound takes seasonal pigment"), AcSeasonVegetation::IsFloweringMound(Mound));
+		TestFalse(TEXT("mound keeps its leaves in winter"), AcSeasonVegetation::IsWinterBroadleaf(Mound));
 	}
 	for (const uint32 Flower : {0x020007A5u, 0x020007A6u})
 	{
@@ -132,7 +139,8 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 			AcSeasonVegetation::IsWaterLily(Lily));
 	}
 	TestFalse(TEXT("cattails are not water lilies"), AcSeasonVegetation::IsWaterLily(0x020003D3u));
-	for (const uint32 Wetland : {0x020003EDu, 0x020003EEu, 0x020003EFu, 0x02000A38u, 0x020012FCu, 0x020012FDu})
+	for (const uint32 Wetland : {0x020003EDu, 0x020003EEu, 0x020003EFu, 0x02000A38u, 0x020012FCu, 0x020012FDu,
+		0x020004BEu, 0x020012FFu})
 	{
 		TestTrue(FString::Printf(TEXT("%08X swaps to a bare crown"), Wetland),
 			AcSeasonVegetation::IsWinterBroadleaf(Wetland));
@@ -140,6 +148,9 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 			AcSeasonVegetation::IsWinterResponsiveScenery(Wetland));
 	}
 	TestFalse(TEXT("a flowering bush keeps its branches"), AcSeasonVegetation::IsGroundFlower(0x020007A4));
+	TestFalse(TEXT("Moss blooms retain their stems under snow"), AcSeasonVegetation::IsGroundFlower(0x02000A37));
+	TestFalse(TEXT("Spotted fan rosettes retain their paddles"), AcSeasonVegetation::IsGroundFlower(0x020014AF));
+	TestFalse(TEXT("Spotted fan giants retain their crowns"), AcSeasonVegetation::IsWinterBroadleaf(0x020014A8));
 	TestFalse(TEXT("a snow-laden fir keeps its authored snow"),
 		AcSeasonVegetation::IsWinterResponsiveScenery(0x020003A4));
 	TestFalse(TEXT("a giant mushroom has no winter look"),

@@ -7,6 +7,7 @@
 class UAcBridgeSubsystem;
 class UAcCharacterPresentationDomain;
 class UAcSeasonDomain;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 /**
@@ -39,6 +40,13 @@ public:
 	 * camera/weather collision and placement but stops drawing; this attaches at its origin.
 	 */
 	void PresentOver(UStaticMeshComponent& Static);
+
+	/** Resolve and bind a placed object's default loop before its camera proxy registers. */
+	static UAcDefaultAnimatedSceneryComponent* CreateForPlacement(
+		UAcCharacterPresentationDomain* Presentation, UStaticMeshComponent& Static, uint32 ModelId);
+
+	/** Put an authored floating stone on the live rig. Register the returned visual after this component. */
+	UStaticMeshComponent* AttachFloatingStone(UStaticMesh& Asset, uint32 ModelId);
 
 	/**
 	 * Procedural scenery only (an ambient orbiter, not a placed windmill): stop drawing, and so

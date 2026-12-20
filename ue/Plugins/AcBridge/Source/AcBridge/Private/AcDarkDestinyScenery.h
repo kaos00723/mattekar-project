@@ -25,7 +25,8 @@ namespace AcDarkDestinyScenery
 
 	/**
 	 * The Setup the per-model presentation checks (winter cover, sandstone variation, the volcanic treatments) key
-	 * on: the retail Setup a mapped Dark Destiny Setup presents as, else SetupId itself.
+	 * on: the retail Setup a mapped Dark Destiny Setup presents as, then the donor of a retail exact alias
+	 * (AcSceneryExactAliases), else SetupId itself.
 	 */
 	uint32 PresentationSetup(uint32 SetupId);
 

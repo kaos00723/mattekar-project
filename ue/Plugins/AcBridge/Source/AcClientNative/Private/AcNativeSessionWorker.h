@@ -500,6 +500,8 @@ private:
 	void SendHousingPayment(const FAcNativeHousingPayment& Payment, double Now);
 	void SendHousingManagement(const FAcNativeHousingManagement& Request, double Now);
 	void SendInventory(const FAcNativeInventoryCommand& Command, double Now);
+	// Sends the deferred use once ItemUseInterval has passed since the last one.
+	void PumpDeferredItemUse(double Now);
 	void PostInventoryUseNotice(uint32 ItemId, uint32 TargetId = 0);
 	void CreateItemShortcut(uint32 ObjectId, TOptional<double> PickupTime, uint32 OpenPackId = 0);
 	void FinishInventory(uint32 ResultState, uint32 ResultError, uint32 ServerError, const TCHAR* Text = nullptr);
@@ -1096,6 +1098,11 @@ private:
 	bool bUseDoneUncertain = false;
 	double UseDoneUncertainDeadline = 0.0;
 	double LastItemUse = -ItemUseInterval;
+	uint32 LastItemUseId = 0;
+	// Worker thread: a use of another object that arrived inside ItemUseInterval, sent once the interval passes
+	// (#8878). It holds the inventory route meanwhile, with its plugin ticket still unanswered.
+	TOptional<FAcNativeInventoryCommand> DeferredItemUse;
+	uint64 DeferredItemUseTicket = 0;
 	bool bInventoryQueued = false;
 	// UpdateMutex: the pending action is a sent direct Use that only waits for its UseDone, and the next action
 	// queued behind it will release that wait.

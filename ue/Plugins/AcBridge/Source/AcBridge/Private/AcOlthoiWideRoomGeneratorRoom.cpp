@@ -527,8 +527,9 @@ bool FitWideRoom(TConstArrayView<FRow> Rows, const FFrame& Frame, const FFitInpu
 	FString& OutError)
 {
 	FRampContext Context;
-	if (!RampContext(Rows, Context, OutError)) { return false; }
-	if (!Context.Ramp) { OutError = TEXT("no ramp context"); return false; }
+	const bool bHasContext = RampContext(Rows, Context, OutError);
+	// No ramp context at all is the bake's skip, not a failure: it stays quiet.
+	if (bHasContext && !Context.Ramp) { OutError = TEXT("no ramp context"); return false; }
 	OutOwners.Items.Reset();
 	double Seconds[6] = {};
 	double Clock = FPlatformTime::Seconds();
@@ -539,13 +540,19 @@ bool FitWideRoom(TConstArrayView<FRow> Rows, const FFrame& Frame, const FFitInpu
 		Clock = Now;
 		return true;
 	};
-	const bool bFitted = FitSurfaces(Rows, Context.Ramp->Cell, Frame, Inputs, OutOwners, OutError) && Lap(Seconds[0]) &&
+	const bool bFitted = bHasContext && FitSurfaces(Rows, Context.Ramp->Cell, Frame, Inputs, OutOwners, OutError) && Lap(Seconds[0]) &&
 		FitSpines(OutOwners, Rows, Frame, Inputs, OutError) && Lap(Seconds[1]) && FitEntrances(OutOwners, Rows, Inputs, OutError) &&
 		Lap(Seconds[2]) && FitRamp(OutOwners, Rows, Frame, Inputs, OutError) && Lap(Seconds[3]) &&
 		FitFloorGrowth(OutOwners, Rows, Frame, Inputs, OutError) && Lap(Seconds[4]) && FitWallSpans(OutOwners, Rows, Inputs, OutError) &&
 		(!bBankFillet || FitBankFillet(OutOwners, Frame, Inputs, OutError)) && Lap(Seconds[5]);
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("OlthoiWideRoom: fit phases surfaces %.3f spines %.3f entrances %.3f ramp %.3f growth %.3f walls %.3f s"),
 		Seconds[0], Seconds[1], Seconds[2], Seconds[3], Seconds[4], Seconds[5]);
+	if (!bFitted)
+	{
+		// An ambiguous ramp context or a failed phase leaves the room's cells native: the release rehearsal
+		// fails its spot on this line (tools/rehearsal_launch.py generated_family).
+		UE_LOG(LogAcWorldStream, Warning, TEXT("OlthoiWideRoom: room at %08X fit failed: %s"), Rows[0].Cell, *OutError);
+	}
 	return bFitted;
 }
 }

@@ -41,6 +41,17 @@ float AcSeasonVegetation::OasisWinterCover(const UAcWorldStreamer& Streamer, uin
 void AcSeasonVegetation::BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWorldStreamer& Streamer,
 	uint32 LandblockWord, uint32 ModelId, bool bOasisRoot)
 {
+	// Select the wetland finish even in protected climates. The fork still follows normal crown admission.
+	if (ModelId == OliveWeepingTree)
+	{
+		Mesh.SetCustomPrimitiveDataFloat(SpringPaletteIndex, 1.0f);
+	}
+	// Mounds and giant flowers change colour but never feed the canopy leaf-drift emitter.
+	if (IsFloweringMound(ModelId) || IsGiantFlower(ModelId))
+	{
+		Mesh.SetCustomPrimitiveDataFloat(SpringPaletteIndex, Streamer.IsWinterClimateProtected(LandblockWord) ? 0.0f : 1.0f);
+		return;
+	}
 	const bool bCrown = IsWinterBroadleaf(ModelId);
 	if (!bCrown && !IsWaterLily(ModelId))
 	{

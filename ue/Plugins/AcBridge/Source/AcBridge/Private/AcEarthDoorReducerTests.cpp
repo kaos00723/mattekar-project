@@ -1,4 +1,5 @@
 #include "AcEarthDoorReducer.h"
+#include "AcDungeonLightRules.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcEarthTunnel.h"
@@ -318,8 +319,33 @@ bool FAcEarthTaperTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the rectangular throat may belong to another kit"), Measure());
 	TestTrue(TEXT("the taper identifies both banks and both exits"),
 		!Passage.bOchre && Passage.Banks.Num() == 2 && Passage.Mouth == 0x104 && Passage.Throat == 0x103);
+	AcDungeonLightRules::FRuleSet Rules;
+	Rules.Name = TEXT("EarthTunnel");
+	Rules.bRetailLightsFirst = true;
+	AcDungeonLightRules::FRule& Rule = Rules.Rules.AddDefaulted_GetRef();
+	Rule.Selector = AcDungeonLightRules::ESelector::NarrowPassage;
+	Rule.Id = TEXT("narrow");
+	Rule.Minimum = 1;
+	Rule.Slots.AddDefaulted_GetRef().bRequired = false;
+	TArray<AcDungeonLightRules::FRuleRoom> Rooms;
+	const auto LightTaper = [&]()
+	{
+		Rooms.Reset();
+		AcDungeonLightRules::Generate(Rules, Parts[0], [&](uint16 Id) -> const FAcEnvCell*
+		{
+			return Id >= 0x100 && Id <= 0x104 ? &Parts[Id - 0x100] : nullptr;
+		}, [](const FAcEnvCell&) { return false; }, Rooms);
+	};
+	LightTaper();
+	TestTrue(TEXT("A foreign throat leaves one pocket on the taper, respecting lamps in all its returns"),
+		Rooms.Num() == 1 && Rooms[0].Room.bRetailLightsFirst && Rooms[0].LightReach.Num() == 4 &&
+		Rooms[0].LightReach.Contains(0x103) && Rooms[0].Room.Slots.Num() == 2 &&
+		Rooms[0].Room.Slots[0].Mount.GetUnitAxis(EAxis::Y).X < -.97 &&
+		Rooms[0].Room.Slots[1].Mount.GetUnitAxis(EAxis::Y).X > .97);
 	Parts[1].Patches[0].Slot = 4;
 	TestFalse(TEXT("a foreign finish on a bank leaves the group alone"), Measure());
+	LightTaper();
+	TestTrue(TEXT("No pocket on an unrecognised taper"), Rooms.IsEmpty());
 	Parts[1].Patches[0].Slot = 2;
 	Parts[4].Portals[0].Max.Z += .5;
 	TestFalse(TEXT("a mismatched return opening leaves the group alone"), Measure());

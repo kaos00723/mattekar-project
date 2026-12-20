@@ -765,6 +765,427 @@ def build_blood_drool():
     print('CREATURE_BLOOD_DROOL_READY ' + material.get_path_name())
 
 
+def build_binding():
+    """M_CreatureBinding: recessed volumetric amber-gold core glow tucked inside fractured floating-construct
+    joints (fx-7 bindings, AcCreaturePilotBindings). Camera-independent soft volumetric sphere falloff with
+    depth fade and slow churning turbulence so warm light shines through the irregular cracks between the
+    floating granite chunks without forming ropes, rings, or outer smoke."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureBinding')
+    if material is None:
+        material = tools.create_asset('M_CreatureBinding', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    glow_code = r'''
+struct CoreNoise
+{
+    float Hash(float2 p)
+    {
+        return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+    }
+    float Noise(float2 p)
+    {
+        float2 i = floor(p);
+        float2 f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(Hash(i), Hash(i + float2(1, 0)), f.x),
+                    lerp(Hash(i + float2(0, 1)), Hash(i + float2(1, 1)), f.x), f.y);
+    }
+};
+CoreNoise n;
+float NdotV = saturate(dot(normalize(NormalWS), normalize(ToEye)));
+float3 L = normalize(LocalNormal);
+float S = Seed * 41.0;
+float2 Coord = float2(atan2(L.y, L.x) * 1.1 + Clock * 0.22 + S, L.z * 2.4 - Clock * 0.35 + S * 0.7);
+float N1 = n.Noise(Coord * 1.8);
+float N2 = n.Noise(Coord * 4.1 - Clock * 0.4 + N1 * 1.2);
+float Turb = 0.62 + 0.56 * (N1 * 0.6 + N2 * 0.4);
+float Contact = saturate((SceneDepth - PixelDepth) / 14.0);
+float Pulse = 0.90 + 0.10 * sin(Clock * 2.6 + PulsePhase);
+float HotCore = pow(NdotV, 5.2) * CoreHeat * 0.62;
+float WarmBody = pow(NdotV, 2.8) * lerp(0.18, 0.30, CoreHeat) * Turb;
+float3 HotGold = saturate(Color.rgb * 1.25 + float3(0.42, 0.38, 0.28));
+float3 SoftGold = float3(Color.r * 0.72, Color.g * 0.58, Color.b * 0.24);
+float3 Rgb = lerp(SoftGold, Color.rgb, saturate(NdotV * 1.15 + Turb * 0.15));
+Rgb = lerp(Rgb, HotGold, saturate(HotCore * 1.15));
+return Rgb * (HotCore + WarmBody) * Contact * Pulse * Alpha * Strength;
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_ADDITIVE)
+        quiet(material, 'shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+        quiet(material, 'two_sided', False)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        colour = node(material, unreal.MaterialExpressionVectorParameter, -700, -180)
+        colour.set_editor_property('parameter_name', 'BindingColour')
+        colour.set_editor_property('default_value', unreal.LinearColor(0.96, 0.60, 0.12, 1.0))
+        strength = scalar(material, 'BindingStrength', 1.05, -700, -20)
+        clock = node(material, unreal.MaterialExpressionTime, -700, 80)
+        normal_ws = node(material, unreal.MaterialExpressionVertexNormalWS, -860, 160)
+        local_nrm = node(material, unreal.MaterialExpressionTransform, -640, 160)
+        local_nrm.set_editor_property('transform_source_type',
+                                      unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+        local_nrm.set_editor_property('transform_type',
+                                      unreal.MaterialVectorCoordTransform.TRANSFORM_INSTANCE)
+        wire(normal_ws, '', local_nrm, '')
+        to_eye = node(material, unreal.MaterialExpressionCameraVectorWS, -700, 260)
+        def inst(index, y):
+            expr = node(material, unreal.MaterialExpressionPerInstanceCustomData, -700, y)
+            expr.set_editor_property('data_index', index)
+            return expr
+        alpha = inst(0, 340)
+        seed = inst(1, 400)
+        core_heat = inst(2, 460)
+        pulse_phase = inst(3, 520)
+        scene_depth = node(material, unreal.MaterialExpressionSceneDepth, -700, 580)
+        pixel_depth = node(material, unreal.MaterialExpressionPixelDepth, -700, 640)
+        glow = custom(material, 'Binding recessed core glow', glow_code,
+                      unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                      {'NormalWS': normal_ws, 'LocalNormal': local_nrm, 'ToEye': to_eye, 'Clock': clock,
+                       'Color': (colour, ''), 'Strength': strength, 'Alpha': alpha, 'Seed': seed,
+                       'CoreHeat': core_heat, 'PulsePhase': pulse_phase,
+                       'SceneDepth': scene_depth, 'PixelDepth': pixel_depth}, -220, 180)
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 80, 180)
+        wire(glow, '', exposure, 'LightValueInput')
+        if not edit.connect_material_property(exposure, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+            raise RuntimeError('Failed binding emissive connection')
+    if graph.errors:
+        raise RuntimeError('Binding material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureBinding')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_BINDING_READY ' + material.get_path_name())
+
+
+def build_magic_mote():
+    """M_CreatureMagicMote: tiny twinkling incandescent starlight motes spiraling inward around floating
+    construct joint gaps (fx-7 bindings, AcCreaturePilotBindings). Pinpoint white-gold core + soft amber
+    halo so it reads cleanly as swirling arcane sparks from every angle."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureMagicMote')
+    if material is None:
+        material = tools.create_asset('M_CreatureMagicMote', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    mote_code = r'''
+float NdotV = saturate(dot(normalize(NormalWS), normalize(ToEye)));
+float Core = pow(NdotV, 6.5);
+float Halo = pow(NdotV, 2.0) * 0.34;
+float Shimmer = 0.78 + 0.22 * sin(Clock * 13.0 + Seed * 57.0);
+float3 HotCore = saturate(Color.rgb * 1.45 + float3(0.55, 0.48, 0.30));
+float3 Rgb = lerp(Color.rgb, HotCore, saturate(Core * 1.6));
+return Rgb * (Core * 2.8 + Halo) * Shimmer * Alpha * Strength;
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_ADDITIVE)
+        quiet(material, 'shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+        quiet(material, 'two_sided', False)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        colour = node(material, unreal.MaterialExpressionVectorParameter, -680, -140)
+        colour.set_editor_property('parameter_name', 'MoteColour')
+        colour.set_editor_property('default_value', unreal.LinearColor(0.95, 0.62, 0.16, 1.0))
+        strength = scalar(material, 'MoteStrength', 1.15, -680, 20)
+        clock = node(material, unreal.MaterialExpressionTime, -680, 120)
+        normal_ws = node(material, unreal.MaterialExpressionVertexNormalWS, -680, 200)
+        to_eye = node(material, unreal.MaterialExpressionCameraVectorWS, -680, 280)
+        alpha = node(material, unreal.MaterialExpressionPerInstanceCustomData, -680, 360)
+        alpha.set_editor_property('data_index', 0)
+        seed = node(material, unreal.MaterialExpressionPerInstanceCustomData, -680, 420)
+        seed.set_editor_property('data_index', 1)
+        glow = custom(material, 'Binding magic mote starlight', mote_code,
+                      unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                      {'NormalWS': normal_ws, 'ToEye': to_eye, 'Clock': clock,
+                       'Color': (colour, ''), 'Strength': strength, 'Alpha': alpha, 'Seed': seed}, -220, 140)
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 80, 140)
+        wire(glow, '', exposure, 'LightValueInput')
+        if not edit.connect_material_property(exposure, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+            raise RuntimeError('Failed magic mote emissive connection')
+    if graph.errors:
+        raise RuntimeError('Magic mote material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureMagicMote')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_MAGIC_MOTE_READY ' + material.get_path_name())
+
+
+def build_stone_dust():
+    """M_CreatureStoneDust: feathery dry granite-flour wisps shedding off floating construct undersides
+    (fx-7 bindings, AcCreaturePilotBindings). Samples Unreal's 3D Perlin-Worley volumetric cloud textures
+    with wide soft ramps so dust breaks into organic billows with neither circular-billboard edges nor
+    grid-noise camo patches; falling mineral grit is rendered as real 3D cleaved rock crumbs."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureStoneDust')
+    if material is None:
+        material = tools.create_asset('M_CreatureStoneDust', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    shape_vol = unreal.load_asset('/Engine/EngineSky/VolumetricClouds/T_VolumeNoiseShape64')
+    erode_vol = unreal.load_asset('/Engine/EngineSky/VolumetricClouds/T_VolumeNoiseErosion32')
+    if shape_vol is None or erode_vol is None:
+        raise RuntimeError('Missing Engine volumetric cloud noise textures for M_CreatureStoneDust')
+    opacity_code = r'''
+float NdotV = saturate(dot(normalize(NormalWS), normalize(ToEye)));
+float d = 1.0 - NdotV;
+float Contact = saturate((SceneDepth - PixelDepth) / 14.0);
+float3 SeedOff = float3(Seed * 3.71, Seed * 2.13, Seed * 5.29);
+float3 WNorm = AnchoredPos / 512.0;
+float3 Drift = float3(0.0, 0.0, Clock * 0.08 + Life * 0.22);
+float4 Shape = ShapeVol.SampleLevel(ShapeVolSampler, WNorm * 9.0 + Drift + SeedOff, 0.0);
+float3 Warp = (Shape.rgb - 0.5) * 0.34;
+float4 Erode = ErodeVol.SampleLevel(ErodeVolSampler, WNorm * 27.0 + Warp + Drift * 1.35 + SeedOff * 1.7, 0.0);
+float Cloud = Shape.r * 0.52 + Shape.g * 0.28 + Erode.r * 0.20;
+float Fine = Erode.r * 0.50 + Erode.g * 0.32 + Erode.b * 0.18;
+// Wide feathery transitions (never steep thresholds, never a flat solid center disc).
+float Edge = 1.0 - smoothstep(0.06, 0.94, d + (Cloud - 0.5) * 0.72);
+float Wisps = smoothstep(0.18 + Life * 0.34, 0.84 + Life * 0.12, Cloud * 0.62 + Fine * 0.38);
+float Thick = Edge * Wisps;
+return saturate(Thick * Opacity * Contact);
+'''
+    color_code = r'''
+float Tone = 0.80 + 0.20 * frac(Seed * 19.73);
+float TopShade = 0.76 + 0.32 * saturate(normalize(NormalWS).z * 0.5 + 0.5);
+return Color.rgb * Tone * TopShade;
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
+        quiet(material, 'translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_NON_DIRECTIONAL)
+        quiet(material, 'two_sided', False)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        colour = node(material, unreal.MaterialExpressionVectorParameter, -640, -160)
+        colour.set_editor_property('parameter_name', 'DustColour')
+        colour.set_editor_property('default_value', unreal.LinearColor(0.48, 0.44, 0.38, 1.0))
+        import precision_field
+        normal_ws = node(material, unreal.MaterialExpressionVertexNormalWS, -820, -20)
+        anchored_pos = precision_field.add_tile_anchored_position_cm(
+            lambda cls, x, y: node(material, cls, x, y), WORLD_MPC, 512.0, -640, -80)
+        shape_tex = node(material, unreal.MaterialExpressionTextureObject, -820, 500)
+        shape_tex.set_editor_property('texture', shape_vol)
+        shape_tex.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        erode_tex = node(material, unreal.MaterialExpressionTextureObject, -820, 620)
+        erode_tex.set_editor_property('texture', erode_vol)
+        erode_tex.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        def inst(index, y):
+            expr = node(material, unreal.MaterialExpressionPerInstanceCustomData, -640, y)
+            expr.set_editor_property('data_index', index)
+            return expr
+        life = inst(0, 140)
+        seed = inst(1, 200)
+        opacity_in = inst(2, 260)
+        base_col = custom(material, 'Stone dust tint', color_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                          {'Color': (colour, ''), 'NormalWS': normal_ws, 'Seed': seed},
+                          -240, -120)
+        alpha_out = custom(material, 'Stone dust cloud', opacity_code, unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                           {'NormalWS': normal_ws, 'AnchoredPos': anchored_pos,
+                            'ToEye': node(material, unreal.MaterialExpressionCameraVectorWS, -640, 60),
+                            'Clock': node(material, unreal.MaterialExpressionTime, -640, 100),
+                            'Life': life, 'Seed': seed, 'Opacity': opacity_in,
+                            'SceneDepth': node(material, unreal.MaterialExpressionSceneDepth, -640, 390),
+                            'PixelDepth': node(material, unreal.MaterialExpressionPixelDepth, -640, 450),
+                            'ShapeVol': shape_tex, 'ErodeVol': erode_tex},
+                           -240, 180)
+        roughness = node(material, unreal.MaterialExpressionConstant, -240, 360)
+        roughness.set_editor_property('r', 0.96)
+        specular = node(material, unreal.MaterialExpressionConstant, -240, 430)
+        specular.set_editor_property('r', 0.14)
+        for source, prop in ((base_col, unreal.MaterialProperty.MP_BASE_COLOR),
+                             (alpha_out, unreal.MaterialProperty.MP_OPACITY),
+                             (roughness, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (specular, unreal.MaterialProperty.MP_SPECULAR)):
+            if not edit.connect_material_property(source, '', prop):
+                raise RuntimeError('Failed stone dust connection')
+    if graph.errors:
+        raise RuntimeError('Stone dust material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureStoneDust')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_STONE_DUST_READY ' + material.get_path_name())
+
+
+def build_stone_chip():
+    """M_CreatureStoneChip: high-contrast fractured granite mineral grain and 3D procedural bump relief on the
+    craggy cleaved rock shard mesh (fx-7 bindings, AcCreaturePilotBindings). Local 3D coordinates are packed into
+    VertexColor.rgb so grain and micro-bump stay seamless and rigid as each shard tumbles."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureStoneChip')
+    if material is None:
+        material = tools.create_asset('M_CreatureStoneChip', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    granite_code = r'''
+struct RockNoise
+{
+    float Hash(float3 p)
+    {
+        return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453);
+    }
+    float Noise(float3 p)
+    {
+        float3 i = floor(p);
+        float3 f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float n000 = Hash(i + float3(0, 0, 0));
+        float n100 = Hash(i + float3(1, 0, 0));
+        float n010 = Hash(i + float3(0, 1, 0));
+        float n110 = Hash(i + float3(1, 1, 0));
+        float n001 = Hash(i + float3(0, 0, 1));
+        float n101 = Hash(i + float3(1, 0, 1));
+        float n011 = Hash(i + float3(0, 1, 1));
+        float n111 = Hash(i + float3(1, 1, 1));
+        float nx00 = lerp(n000, n100, f.x);
+        float nx10 = lerp(n010, n110, f.x);
+        float nx01 = lerp(n001, n101, f.x);
+        float nx11 = lerp(n011, n111, f.x);
+        return lerp(lerp(nx00, nx10, f.y), lerp(nx01, nx11, f.y), f.z);
+    }
+};
+RockNoise n;
+float3 P = (LocalPos * 2.0 - 1.0) * 14.0 + float3(Seed * 23.0, Seed * 41.0, Seed * 17.0);
+float Macro = n.Noise(P * 0.55);
+float Mid = n.Noise(P * 1.8 + 5.1);
+float Fine = n.Noise(P * 4.8 + 11.7);
+float Grit = n.Noise(P * 12.0 + 2.3);
+float Fbm = Macro * 0.34 + Mid * 0.30 + Fine * 0.24 + Grit * 0.12;
+// High-contrast dark charcoal-obsidian granite + crisp pale quartz/feldspar mineral flecks matching the main boulders.
+float Crack = smoothstep(0.20, 0.03, abs(Macro - 0.5) * 1.45 + abs(Mid - 0.5) * 0.65);
+float Biotite = smoothstep(0.44, 0.12, Fine * 0.60 + Grit * 0.40);
+float QuartzSpeck = smoothstep(0.70, 0.86, Grit * 0.56 + Fine * 0.44);
+float MicroVein = smoothstep(0.06, 0.01, abs(Mid - 0.52 + (Fine - 0.5) * 0.25)) * smoothstep(0.45, 0.75, Macro);
+float Shade = lerp(0.14, 0.96, pow(Fbm, 1.35)) * (1.0 - Biotite * 0.68) * (1.0 - Crack * 0.76);
+float3 Base = Color.rgb * Shade;
+float3 Mineral = float3(0.42, 0.40, 0.37);
+float3 Rgb = lerp(Base, Mineral, saturate(QuartzSpeck * 0.62 + MicroVein * 0.55));
+float Rough = lerp(0.92, 0.30, saturate(QuartzSpeck * 0.85 + MicroVein * 0.75 + smoothstep(0.64, 0.88, Fine) * 0.28));
+Rough = lerp(Rough, 0.96, Crack);
+return float4(Rgb, Rough);
+'''
+    bounce_code = r'''
+float3 CoreVec = float3(CoreX, CoreY, CoreZ);
+float Intensity = length(CoreVec);
+if (Intensity < 0.001) { return float3(0.0, 0.0, 0.0); }
+float3 CoreDir = CoreVec / Intensity;
+// Strictly illuminate ONLY the inner/core-facing fractured planes in pure arcane gold (never molten red-orange).
+float Facing = saturate(dot(normalize(LocalNormal), CoreDir));
+float Rim = pow(1.0 - saturate(dot(normalize(NormalWS), normalize(ToEye))), 2.2);
+float Bounce = (pow(Facing, 2.8) * 0.78 + pow(Facing, 1.8) * Rim * 0.45) * Intensity;
+float3 HotEdge = saturate(GlowColor.rgb * 1.25 + float3(0.40, 0.36, 0.26));
+float3 SoftGold = float3(GlowColor.r * 0.72, GlowColor.g * 0.58, GlowColor.b * 0.24);
+float3 Rgb = lerp(SoftGold, GlowColor.rgb, saturate(Facing * 1.15));
+Rgb = lerp(Rgb, HotEdge, saturate(pow(Facing, 3.0) * 0.65 + Rim * Facing * 0.40));
+return Rgb * Bounce;
+'''
+    bump_code = r'''
+struct BumpNoise
+{
+    float Hash(float3 p)
+    {
+        return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453);
+    }
+    float Noise(float3 p)
+    {
+        float3 i = floor(p);
+        float3 f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float n000 = Hash(i + float3(0, 0, 0));
+        float n100 = Hash(i + float3(1, 0, 0));
+        float n010 = Hash(i + float3(0, 1, 0));
+        float n110 = Hash(i + float3(1, 1, 0));
+        float n001 = Hash(i + float3(0, 0, 1));
+        float n101 = Hash(i + float3(1, 0, 1));
+        float n011 = Hash(i + float3(0, 1, 1));
+        float n111 = Hash(i + float3(1, 1, 1));
+        float nx00 = lerp(n000, n100, f.x);
+        float nx10 = lerp(n010, n110, f.x);
+        float nx01 = lerp(n001, n101, f.x);
+        float nx11 = lerp(n011, n111, f.x);
+        return lerp(lerp(nx00, nx10, f.y), lerp(nx01, nx11, f.y), f.z);
+    }
+    float H(float3 p)
+    {
+        return Noise(p) * 0.55 + Noise(p * 2.5 + 4.3) * 0.30 + Noise(p * 6.0 + 9.1) * 0.15;
+    }
+};
+BumpNoise n;
+float3 P = (LocalPos * 2.0 - 1.0) * 13.0 + float3(Seed * 23.0, Seed * 41.0, Seed * 17.0);
+float E = 0.08;
+float H0 = n.H(P);
+float3 Grad = float3(n.H(P + float3(E, 0, 0)) - H0, n.H(P + float3(0, E, 0)) - H0, n.H(P + float3(0, 0, E)) - H0) / E;
+return Grad * 0.48;
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+        quiet(material, 'tangent_space_normal', False)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        colour = node(material, unreal.MaterialExpressionVectorParameter, -640, -140)
+        colour.set_editor_property('parameter_name', 'PebbleColour')
+        colour.set_editor_property('default_value', unreal.LinearColor(0.12, 0.11, 0.10, 1.0))
+        glow_col = node(material, unreal.MaterialExpressionVectorParameter, -640, -320)
+        glow_col.set_editor_property('parameter_name', 'CoreGlowColour')
+        glow_col.set_editor_property('default_value', unreal.LinearColor(0.96, 0.60, 0.12, 1.0))
+        vcol = node(material, unreal.MaterialExpressionVertexColor, -640, 40)
+        def inst(index, y):
+            expr = node(material, unreal.MaterialExpressionPerInstanceCustomData, -640, y)
+            expr.set_editor_property('data_index', index)
+            return expr
+        seed = inst(0, 160)
+        core_x = inst(1, 220)
+        core_y = inst(2, 280)
+        core_z = inst(3, 340)
+        rock = custom(material, 'Granite chip 3D grain', granite_code, unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+                      {'Color': (colour, ''), 'LocalPos': (vcol, ''), 'Seed': seed}, -280, -40)
+        rgb = node(material, unreal.MaterialExpressionComponentMask, -40, -80)
+        for ch in 'rgba':
+            rgb.set_editor_property(ch, ch != 'a')
+        wire(rock, '', rgb, '')
+        rough = node(material, unreal.MaterialExpressionComponentMask, -40, 40)
+        for ch in 'rgba':
+            rough.set_editor_property(ch, ch == 'a')
+        wire(rock, '', rough, '')
+        bump_local = custom(material, 'Granite chip 3D bump', bump_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                            {'LocalPos': (vcol, ''), 'Seed': seed}, -340, 420)
+        bump_ws = node(material, unreal.MaterialExpressionTransform, -140, 420)
+        bump_ws.set_editor_property('transform_source_type',
+                                    unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE)
+        bump_ws.set_editor_property('transform_type',
+                                    unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+        wire(bump_local, '', bump_ws, '')
+        nrm_ws = node(material, unreal.MaterialExpressionVertexNormalWS, -340, 540)
+        nrm_add = node(material, unreal.MaterialExpressionAdd, 40, 460)
+        wire(nrm_ws, '', nrm_add, 'A')
+        wire(bump_ws, '', nrm_add, 'B')
+        nrm_out = node(material, unreal.MaterialExpressionNormalize, 180, 460)
+        wire(nrm_add, '', nrm_out, '')
+        nrm_local = node(material, unreal.MaterialExpressionTransform, 320, 460)
+        nrm_local.set_editor_property('transform_source_type',
+                                      unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+        nrm_local.set_editor_property('transform_type',
+                                      unreal.MaterialVectorCoordTransform.TRANSFORM_INSTANCE)
+        wire(nrm_out, '', nrm_local, '')
+        to_eye = node(material, unreal.MaterialExpressionCameraVectorWS, -340, 620)
+        bounce = custom(material, 'Granite chip core bounce', bounce_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                        {'GlowColor': (glow_col, ''), 'LocalNormal': nrm_local, 'NormalWS': nrm_out, 'ToEye': to_eye,
+                         'CoreX': core_x, 'CoreY': core_y, 'CoreZ': core_z}, 480, 260)
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 680, 260)
+        wire(bounce, '', exposure, 'LightValueInput')
+        specular = node(material, unreal.MaterialExpressionConstant, -40, 160)
+        specular.set_editor_property('r', 0.54)
+        for source, prop in ((rgb, unreal.MaterialProperty.MP_BASE_COLOR),
+                             (rough, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (specular, unreal.MaterialProperty.MP_SPECULAR),
+                             (nrm_out, unreal.MaterialProperty.MP_NORMAL),
+                             (exposure, unreal.MaterialProperty.MP_EMISSIVE_COLOR)):
+            if not edit.connect_material_property(source, '', prop):
+                raise RuntimeError('Failed stone chip connection')
+    if graph.errors:
+        raise RuntimeError('Stone chip material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureStoneChip')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_STONE_CHIP_READY ' + material.get_path_name())
+
+
 def build():
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     edit = unreal.MaterialEditingLibrary
@@ -922,3 +1343,7 @@ if __name__ == '__main__':
     build_saliva()
     build_acid_drool()
     build_blood_drool()
+    build_binding()
+    build_magic_mote()
+    build_stone_dust()
+    build_stone_chip()

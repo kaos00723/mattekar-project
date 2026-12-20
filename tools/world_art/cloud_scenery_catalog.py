@@ -10,16 +10,74 @@ from tools.rendition import catalog_v1 as catalog
 SOURCE = Path(__file__).resolve().parents[2]/'ue/SourceArt/Mattekar/Rendition/WorldArt/CloudScenery'
 ASSET_ROOT = '/Game/Mattekar/Rendition/WorldArt/CloudScenery'
 RECIPE = 'mattekar-cloud-scenery-v1'
+MOSS_BLOOMS = {'02000A37':'Plants/SM_MossAmber','02000B2D':'Plants/SM_MossPink',
+               '02000B2E':'Plants/SM_MossPurple','02000B2F':'Plants/SM_MossVermilion'}
+LARGE_FANS = {
+    '020014AF':'Plants/SM_CoralRosette','020014B0':'Plants/SM_MintRosette',
+    '020014B1':'Plants/SM_TurquoiseRosette','020014A5':'Plants/SM_CoralCrown',
+    '020014A7':'Plants/SM_MintCrown','020014A8':'Plants/SM_TurquoiseCrown',
+}
+SPOTTED_BUDS = {
+    '020014AA':'Plants/SM_CoralBud','020014A9':'Plants/SM_MintBud','020014AB':'Plants/SM_TurquoiseBud',
+    '020014AE':'Plants/SM_TurquoiseWedge','020017E8':'Plants/SM_JadeFin',
+    '020017EC':'Plants/SM_TurquoiseShoreBud','020017ED':'Plants/SM_CoralShoreBud',
+    '01003C05':'Plants/SM_SeaWedge','01003C0A':'Plants/SM_SeaBud','01003C0B':'Plants/SM_SeaFork',
+    '01003C0C':'Plants/SM_SeaFin','01003C0D':'Plants/SM_SeaDrop',
+}
+SPOTTED_FANS = {**LARGE_FANS,**SPOTTED_BUDS}
+FAN_ROSETTE = {'020014A5':'020014AF','020014A7':'020014B0','020014A8':'020014B1'}
+BUD_PIGMENT = {**dict.fromkeys(SPOTTED_BUDS,'020014AB'),
+               '020014A9':'020014A9','020017E8':'020014A9','020014AA':'020014AA','020017ED':'020014AA'}
 ROUTES = {'020003E3':'Rocks/SM_DarkMound','020003F7':'Plants/SM_SparseStalk',
-          '02001292':'Plants/SM_UprightTuft','020007A6':'Plants/SM_YellowGroundcover'}
+          '02001292':'Plants/SM_UprightTuft','020007A6':'Plants/SM_YellowGroundcover',
+          '020007A5':'Plants/SM_OrangeGroundcover',**MOSS_BLOOMS,**SPOTTED_FANS}
 SOURCE_HASHES = {
+    **dict.fromkeys(LARGE_FANS,'66414abdd00958a648e01dedc4b53ad06acc05c9faf4f99dfcb712942302af80'),
+    **dict.fromkeys(SPOTTED_BUDS,'c57a6ca14666febdb8fd0931da6fe045689244b9efe8eda853cdccec1f9be6d0'),
+    **dict.fromkeys(MOSS_BLOOMS,'f62d3a924499d1d6a6a35ed305bfe601f02ce4104fa64bd12d40cccef0ef5f64'),
+    '020007A5':'b00587175c72a80eade7f187cdbfba2a37716567e05bb0586a8435e38cede2c7',
     '020003E3':'5447e96051d64c029d120d70a6cbe30181d5482b5b8192f673cef6c9a07d8485',
     '020003F7':'a3ec7dccbcbdcfa7aecfef0507fcab092c2566210be71ec6985b9f2bad487590',
     '02001292':'6c3599ad05b30776385712492c34e5d8f703fea3ad1f2b14682c127585f6224a',
     '020007A6':'cd88304adb622b5f06054e488b0626d8b70f602adc9f44bcdbe49dc66a80f43d',
 }
+# Exact geometry aliases of a route (the scenery audit's same-geometry-same-texture fits): they reuse
+# its payload under their own bundle and keep their own native collision and scripts (0x02001A22 runs
+# its default script). 0x01001085 is a bare GfxObj placement of the dark mound.
+ALIASES = {0x02001A22:'020003E3',0x01001085:'020003E3',
+           0x02000ACA:'02000B2E',0x02000ACB:'02000B2D',0x02000ACC:'02000B2F'}
 COLLISION = {setup:({'sphere_center_cm':[0,0,110],'sphere_radius_cm':110}
                     if setup=='020003F7' else {}) for setup in ROUTES}
+for setup in MOSS_BLOOMS:
+    COLLISION[setup] = {'capsule_radius_cm':24.8001,'capsule_height_cm':102.4}
+for setup in FAN_ROSETTE:
+    COLLISION[setup] = {'capsule_radius_cm':363.9,'capsule_height_cm':4093.2,'capsule_base_cm':-619.614}
+for setup in ('020014AA','020014A9','020014AB','020017EC','020017ED'):
+    radius = 68.5 if setup.startswith('020017') else 16.1
+    COLLISION[setup] = {'sphere_center_cm':[0,0,radius],'sphere_radius_cm':radius}
+# Native local coordinates converted to UE centimetres, including reflected Y.
+COLLISION['020014AE'] = {'sphere_centers_cm':[[-4.48011,21.6925,23.6],[-4.48011,-7.7313,23.6]],
+                         'sphere_radius_cm':23.6}
+COLLISION['020017E8'] = {'capsule_radius_cm':108.9,'capsule_height_cm':421.6,
+                         'capsule_offsets_y_cm':[-88.8324,88.583]}
+
+
+def asset_root(setup):
+    if setup in SPOTTED_FANS:
+        return '/Game/Mattekar/Rendition/WorldArt/SpottedFans'
+    return '/Game/Mattekar/Rendition/WorldArt/MossBlooms' if setup in MOSS_BLOOMS else ASSET_ROOT
+
+
+def atlas_count(setup):
+    return 1 if setup in SPOTTED_FANS or setup in MOSS_BLOOMS or setup in ('020003E3','020007A5') else 4
+
+
+def atlas_owner(setup,channel):
+    if setup in SPOTTED_BUDS:
+        return BUD_PIGMENT[setup] if channel=='base' else '020014AA'
+    if setup in LARGE_FANS:
+        return FAN_ROSETTE.get(setup,setup) if channel=='base' else '020014AF'
+    return '02000A37' if setup in MOSS_BLOOMS and channel!='base' else setup
 
 
 def glb_document(path):
@@ -90,9 +148,15 @@ def validate_source(source=SOURCE):
             raise ValueError('Invalid cloud LOD budget')
         expected = {'lod'+str(i)+'.glb' for i in range(4)}
         expected |= ({'mound_'+c+'.png' for c in ('base','rough','normal')} if setup=='020003E3'
-                     else {'lod'+str(i)+'_'+c+'.png' for i in range(4) for c in ('base','rough','normal')})
+                     else {'lod'+str(i)+'_'+c+'.png' for i in range(atlas_count(setup))
+                           for c in ('base','rough','normal')})
         if set(record['files'])!=expected:
             raise ValueError('Incomplete cloud runtime payload')
+        for channel in ('base','rough','normal'):
+            owner = atlas_owner(setup,channel)
+            name = 'lod0_'+channel+'.png'
+            if owner!=setup and record['files'][name]!=payload['assets'][owner]['files'][name]:
+                raise ValueError('Shared cloud atlas differs from its owner: '+setup+'/'+name)
         for name,digest in record['files'].items():
             path = source/setup/name
             if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
@@ -103,7 +167,7 @@ def validate_source(source=SOURCE):
 
 
 def mesh_path(setup):
-    path = ASSET_ROOT+'/'+ROUTES[setup]
+    path = asset_root(setup)+'/'+ROUTES[setup]
     return path+'.'+path.rsplit('/',1)[1]
 
 
@@ -114,13 +178,15 @@ def build_specs():
         return catalog.AssetKey(catalog.Namespace.MATTEKAR,catalog.AssetKind.SETUP,
                                 catalog.AssetIdentity.project_slug(slug))
     records,bundles = [],[]
-    for setup in payload['routes']:
+    routes = [(int(setup,16),setup) for setup in payload['routes']]
+    routes += sorted(ALIASES.items())
+    for model,setup in routes:
+        kind = catalog.AssetKind.GFX_OBJ if model>>24==1 else catalog.AssetKind.SETUP
         record = catalog.RecordSpec(payload_key=project('cloud-scenery-'+setup.lower()),
-            target_key=catalog.AssetKey(catalog.Namespace.AC_PORTAL,catalog.AssetKind.SETUP,
-                                       catalog.AssetIdentity.did32(int(setup,16))),
+            target_key=catalog.AssetKey(catalog.Namespace.AC_PORTAL,kind,catalog.AssetIdentity.did32(model)),
             family=catalog.PresentationFamily.WORLD_ART,rendition=catalog.Rendition.REMASTERED,
             expected_class='/Script/Engine.StaticMesh',paths=(mesh_path(setup),),
-            bundle_key=project('cloud-scenery-for-'+setup.lower()),source_hash=digest,authoring_hash=digest,
+            bundle_key=project(f'cloud-scenery-for-{model:08x}'),source_hash=digest,authoring_hash=digest,
             recipe_id=RECIPE,recipe_revision=1,provenance=catalog.ProvenanceKind.PROJECT_AUTHORED,
             license_id='MIT',relation=catalog.ProvidesRelation.EQUIVALENT_PAYLOAD,
             provides_contract='WorldArtSetupMeshV1',provides_contract_revision=1)

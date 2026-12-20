@@ -71,6 +71,13 @@ internal static partial class Exporter
         try { cg = Dats.Portal.Get<DatCharGen>(DatCharGen.FileId); }
         catch (Exception ex) { Console.Error.WriteLine($"chargen 0x{DatCharGen.FileId:X8}: read failed ({ex.Message}); skipping race seed"); return; }
         int added = 0;
+        var playerTables = new Dictionary<uint, SortedSet<uint>>();
+        void NotePlayerTable(uint setup, uint table)
+        {
+            if (!playerTables.TryGetValue(setup, out var tables))
+                playerTables[setup] = tables = new SortedSet<uint>();
+            tables.Add(table);
+        }
         foreach (var hg in cg.HeritageGroups.Values)
             foreach (var sex in hg.Genders.Values)
             {
@@ -78,6 +85,7 @@ internal static partial class Exporter
                              sex.SetupId, sex.MotionTable, sex.HairStyleList.Select(h => h.AlternateSetup)))
                 {
                     if (!Dats.Portal.Contains(setup)) continue;
+                    NotePlayerTable(setup, table);
                     var displaced = map.Primary.TryGetValue(setup, out var world) && world != table ? world : 0u;
                     if (!map.SetPlayerPrimary(setup, table)) continue;
                     Console.WriteLine($"  chargen: {hg.Name}/{sex.Name} {source} 0x{setup:X8} -> 0x{table:X8}" +
@@ -86,10 +94,64 @@ internal static partial class Exporter
                 }
                 if (ServerAssignedPlayerTables.TryGetValue(sex.SetupId, out var serverTables))
                     foreach (var table in serverTables)
-                        if (Dats.Portal.Contains(table) && map.AddAlternate(sex.SetupId, table))
+                    {
+                        if (!Dats.Portal.Contains(table)) continue;
+                        NotePlayerTable(sex.SetupId, table);
+                        if (map.AddAlternate(sex.SetupId, table))
                             Console.WriteLine($"  chargen: {hg.Name}/{sex.Name} server table 0x{sex.SetupId:X8} +0x{table:X8}");
+                    }
             }
         if (added > 0) Console.WriteLine($"seeded {added} playable-body setup->table pair(s) from CharGen");
+
+        var bodies = new Dictionary<uint, SetupBody>();
+        foreach (var setup in playerTables.Keys)
+        {
+            try
+            {
+                var record = Dats.Portal.Get<DatSetup>(setup);
+                bodies[setup] = new SetupBody(record.Parts, record.ParentIndex, record.DefaultMotionTable != 0);
+            }
+            catch (Exception)
+            {
+                // An unreadable setup bakes no rig either way.
+            }
+        }
+        var shared = 0;
+        foreach (var (setup, table) in PlayerSkeletonTables(bodies,
+                     playerTables.ToDictionary(kv => kv.Key, kv => (IReadOnlyCollection<uint>)kv.Value)))
+            if (map.AddAlternate(setup, table))
+                shared++;
+        if (shared > 0) Console.WriteLine($"shared {shared} player table(s) across player bodies of one skeleton");
+    }
+
+    /// <summary>For every player body, each player table that a player body of the same skeleton
+    /// (part count and parent hierarchy) is paired with. The server owns a player's motion table and
+    /// can pair a body with another body's table: ACE swaps an Empyrean between float and bound, and
+    /// a custom server's heritage change keeps the old table on the new body. The runtime plays the
+    /// server's animations by raw id per (setup, animation), so a body baked from its own CharGen table
+    /// alone stood still for every animation only the other table holds: a Penumbraen given the bound
+    /// table swung no unarmed attack (#8914). Pairs come out sorted by setup, then table.</summary>
+    internal static IEnumerable<(uint Setup, uint Table)> PlayerSkeletonTables(
+        IReadOnlyDictionary<uint, SetupBody> bodies,
+        IReadOnlyDictionary<uint, IReadOnlyCollection<uint>> playerTables)
+    {
+        foreach (var setup in playerTables.Keys.OrderBy(id => id))
+        {
+            if (!bodies.TryGetValue(setup, out var body) || body.Parts.Count < 2)
+                continue;
+            var tables = new SortedSet<uint>();
+            foreach (var (other, otherTables) in playerTables)
+            {
+                if (!bodies.TryGetValue(other, out var otherBody) ||
+                    otherBody.Parts.Count != body.Parts.Count ||
+                    !otherBody.ParentIndex.SequenceEqual(body.ParentIndex))
+                    continue;
+                tables.UnionWith(otherTables);
+            }
+            tables.ExceptWith(playerTables[setup]);
+            foreach (var table in tables)
+                yield return (setup, table);
+        }
     }
 
     /// <summary>DAT-independent check of the player seed over the CharGen shapes that matter: the
@@ -173,6 +235,33 @@ internal static partial class Exporter
         Expect(unreached.Count == 4 && unreached[0x03000009] == 0,
             "a DefaultAnimation the Setup's tables do not reach is attributed to table 0");
         Expect(WithDefaultAnimation(union, 0).Count == 3, "no DefaultAnimation adds nothing");
+
+        // #8914: a player body bakes every player table of its skeleton, so a Penumbraen the server
+        // gives the bound table (0x0900020E, which holds the unarmed swing 0x03000C78) still swings.
+        uint[] Humanoid(uint first) => Enumerable.Range(0, 17).Select(i => first + (uint)i).ToArray();
+        var humanoidParents = Enumerable.Range(0, 17).Select(i => i == 0 ? 0xFFFFFFFFu : 0u).ToArray();
+        var playerBodies = new Dictionary<uint, SetupBody>
+        {
+            [0x02001A5D] = new(Humanoid(0x01000100), humanoidParents, false),        // Penumbraen male, no crown
+            [0x02001A16] = new(Humanoid(0x01000200), humanoidParents, false),        // Empyrean male
+            [0x02001A12] = new(Humanoid(0x01000300).Take(16).ToArray(),              // Lugian female: other skeleton
+                humanoidParents.Take(16).ToArray(), false),
+        };
+        var playerTables = new Dictionary<uint, IReadOnlyCollection<uint>>
+        {
+            [0x02001A5D] = new uint[] { 0x09000001 },
+            [0x02001A16] = new uint[] { 0x0900020B, 0x0900020E },
+            [0x02001A12] = new uint[] { 0x09000213 },
+        };
+        var skeletonTables = PlayerSkeletonTables(playerBodies, playerTables).ToList();
+        Expect(skeletonTables.Where(p => p.Setup == 0x02001A5D).Select(p => p.Table)
+                   .SequenceEqual(new uint[] { 0x0900020B, 0x0900020E }),
+            "Penumbraen male must also bake the Empyrean float and bound tables");
+        Expect(skeletonTables.Where(p => p.Setup == 0x02001A16).Select(p => p.Table)
+                   .SequenceEqual(new uint[] { 0x09000001 }),
+            "Empyrean male must also bake the humanoid table, and not its own tables again");
+        Expect(skeletonTables.All(p => p.Setup != 0x02001A12 && p.Table != 0x09000213),
+            "a body of another skeleton neither gives nor takes a table");
 
         foreach (var failure in failures) Console.Error.WriteLine($"player-setup-seed-self-test: FAIL {failure}");
         if (failures.Count > 0) return 1;

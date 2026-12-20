@@ -239,53 +239,51 @@ bool FindMineSeat(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)
 	FTile& OutTile, FVector& OutPoint, FVector& OutStrike, bool& bOutCeiling, TArray<uint16>& OutMembers,
 	FChamberSurvey* Survey)
 {
-	const bool bBank = IsMineSeed(Cell);
-	const bool bFlat = Cell.ShapeKey == 0x00CA0000 && Cell.Portals.Num() == 1;
-	const bool bRaised = !bBank && !bFlat && Cell.ShapeKey != 0x016F0000 &&
-		(Cell.Surfaces.Contains(OchreRoof) || Cell.Surfaces.Contains(0x0800017Cu)) &&
-		Cell.Patches.ContainsByPredicate([](const FAcEnvCellPatch& Patch)
-		{
-			return Patch.Normal.Z < -.99 && FMath::IsNearlyEqual(Patch.Distance, -4., .002);
-		});
-	if (!bBank && !bFlat && !bRaised) { return false; }
+	const bool bLower = Cell.Surfaces.Contains(OchreFloor) || Cell.Surfaces.Contains(FloorSurface);
+	if (!bLower && !Cell.Surfaces.Contains(OchreRoof) && !Cell.Surfaces.Contains(0x0800017Cu)) { return false; }
 	const FAcEnvCellPortal* Link = Cell.Portals.FindByPredicate([](const FAcEnvCellPortal& Portal)
 	{
-		return Portal.bHasBounds && FMath::IsNearlyEqual(Portal.Min.Z, Portal.Max.Z, .002);
+		return Portal.bHasBounds && (Portal.Max - Portal.Min).Equals(FVector(10., 10., 0.), .002);
 	});
 	if (!Link) { return false; }
 	const FAcEnvCell* Other = FindCell(Link->OtherCell);
 	if (!Other) { return false; }
-	const FAcEnvCell& Floor = bBank ? Cell : *Other;
+	const FAcEnvCell& Floor = bLower ? Cell : *Other;
+	const FAcEnvCell& Cap = bLower ? *Other : Cell;
+	const bool bBank = IsMineSeed(Floor);
+	const bool bRaised = Cap.Patches.ContainsByPredicate([](const FAcEnvCellPatch& Patch)
+	{
+		return Patch.Normal.Z < -.99 && FMath::IsNearlyEqual(Patch.Distance, -4., .002);
+	});
+	if (!bBank && !bRaised && Cap.ShapeKey != 0x00CA0000) { return false; }
 	const int32 X = FMath::RoundToInt(Floor.AcPos.X / 10.);
 	const int32 Y = FMath::RoundToInt(Floor.AcPos.Y / 10.);
 	const uint32 Phase = HashCombineFast(GetTypeHash(X), GetTypeHash(Y));
-	if (bBank)
-	{
-		// Consecutive half-bays often face one another across a bend.
-		if (((X + Y) & 1) && Floor.Portals.ContainsByPredicate([&](const FAcEnvCellPortal& Portal)
-		{
-			const FAcEnvCell* Adjacent = FindCell(Portal.OtherCell);
-			return Adjacent && IsMineSeed(*Adjacent);
-		})) { return false; }
-	}
-	else
-	{
-		if (!bRaised && Floor.ShapeKey != 0x00650000 && Floor.ShapeKey != 0x00BD0000 &&
-			Floor.ShapeKey != 0x00D80000 && Floor.ShapeKey != 0x00940000) { return false; }
-		if (((X + Y) & 1) && Floor.ShapeKey != 0x00650000 && Cell.Portals.Num() != 2) { return false; }
-	}
+	// Every bay has a seat. Offset alternating seams onto intact banks
+	// to rake the walk between ceiling pools. Never seat one in a gate.
+	const bool bSide = !bBank && ((X + Y) & 1) == 0;
+	if (bBank && !bLower) { return false; }
+	if (!bBank && bLower && !bSide) { return false; }
 	const FAcEnvCellPortal* Back = Other->Portals.FindByPredicate([&](const FAcEnvCellPortal& Portal)
 	{
 		return FindCell(Portal.OtherCell) == &Cell;
 	});
 	if (!Back) { return false; }
-	const uint16 Seed = bBank ? Back->OtherCell : Link->OtherCell;
+	const uint16 Seed = bLower ? Back->OtherCell : Link->OtherCell;
 	const auto Find = [&](uint32 Id) { return FindCell(static_cast<uint16>(Id)); };
 	FChamberSurvey Local;
 	const FMineRun* Run = (Survey ? *Survey : Local).FindRun(Seed, Find);
 	if (!Run || !Run->bFolded) { return false; }
+	const FMineColumn* Column = Run->Grid.Find(Run->KeyAt(Floor.AcPos));
+	if (!Column || Find(Column->Cap) != &Cap) { return false; }
 	OutTile = MineTile(Run->KeyAt(Floor.AcPos), *Run, Find);
-	const double Along = (Phase & 1) ? -129. : 103.;
+	const FVector Base = OutTile.Frame.GetTranslation();
+	const FPanel* Side = bSide ? OutTile.Panels.FindByPredicate([&](const FPanel& Panel)
+	{
+		return Panel.Height && !Panel.bDoor && (Panel.Base + Panel.Normal * 500.).Equals(Base, .1);
+	}) : nullptr;
+	if (bLower != (bBank || Side)) { return false; }
+	const double Along = 154. * FMath::Sin(Floor.AcPos.X * .387 + Floor.AcPos.Y * .243);
 	if (bBank)
 	{
 		const FVector Normal = OutTile.Frame.TransformVectorNoScale(FVector(1., 1., 0.).GetSafeNormal());
@@ -293,13 +291,19 @@ bool FindMineSeat(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)
 		OutStrike = OutTile.Frame.InverseTransformVectorNoScale(Strike);
 		OutPoint = OutTile.Frame.GetTranslation() + Along * Strike + FVector::UpVector * (218. + 39. * ((Phase >> 1) & 3));
 	}
+	else if (Side)
+	{
+		const FVector Strike = FVector::CrossProduct(Side->Normal, FVector::UpVector);
+		OutStrike = OutTile.Frame.InverseTransformVectorNoScale(Strike);
+		OutPoint = Side->Base + Along * Strike + FVector::UpVector * (165. + 34. * ((Phase >> 2) & 3));
+	}
 	else
 	{
 		OutTile.Frame = MineFrame(Cell, Run->Origin);
 		OutPoint = OutTile.Frame.GetTranslation() + FVector(Along, (Phase & 2) ? 112. : -78., bRaised ? 400. : 0.);
 		OutStrike = FRotator(0., Phase % 180, 0.).Vector();
 	}
-	bOutCeiling = !bBank;
+	bOutCeiling = !bLower;
 	OutMembers.Add(Back->OtherCell);
 	OutMembers.Add(Link->OtherCell);
 	return true;

@@ -80,4 +80,14 @@ namespace AcDungeonAmbientChannels
 	{
 		return Asset.GetPathName().StartsWith(TEXT("/Game/Mattekar/"));
 	}
+
+	/** Gives outdoor set dressing drawn from authored art (regional scenery, biome ground cover) the prop share
+	 *  of the ambient (#8872); retail-derived art keeps the native share. */
+	inline void SelectPropIfAuthored(UPrimitiveComponent& Component, const UObject& Asset)
+	{
+		if (IsAuthoredArt(Asset))
+		{
+			SelectProp(Component);
+		}
+	}
 }

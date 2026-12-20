@@ -9,10 +9,12 @@ from tools.world_art import cloud_scenery_catalog as contract
 from ue.Tools.manifest_io import write_json_atomic
 
 
-def stage(pilot,output=contract.SOURCE):
+def stage(pilot,output=contract.SOURCE,only=None):
     pilot,output = Path(pilot),Path(output)
-    assets = {}
-    for setup in contract.ROUTES:
+    assets = json.loads((output/'payload.json').read_bytes())['assets'] if only else {}
+    groups = {'moss':contract.MOSS_BLOOMS,'fans':contract.LARGE_FANS,'buds':contract.SPOTTED_BUDS}
+    selected = groups.get(only,[only]) if only else contract.ROUTES
+    for setup in selected:
         if setup=='020003E3':
             path = pilot/'rock/permanent-export'
             data = json.loads((path/'mound.mesh.json').read_bytes())
@@ -55,5 +57,6 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pilot',type=Path)
     parser.add_argument('--output',type=Path,default=contract.SOURCE)
+    parser.add_argument('--setup',choices=[*contract.ROUTES,'moss','fans','buds'])
     args = parser.parse_args()
-    stage(args.pilot,args.output)
+    stage(args.pilot,args.output,args.setup)

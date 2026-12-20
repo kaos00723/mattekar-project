@@ -311,6 +311,12 @@ pillows on rails and posts. Ground patches have no collision, navigation or
 camera effect. Open snow stays ankle deep. Only a narrow band along sampled
 walls and rails gets a higher crest. Bounds-only fallbacks stay shallow.
 
+Where Winter's climate shelter (`Util/AcWinterShelter.h`) leaves the ground bare,
+roof caps, roof snow, drifts and crown dusting stay bare too: every placement
+reads its load through that one field. The field covers warm regions, palm
+groves, the desert's aridity and the Northern Direlands canyon around Fort
+Tethana, whose Remastered ground reads dry in Winter.
+
 Drift height uses the local snow load before it is clamped to a cover fraction.
 Latitude and elevation can fill a bank without raising its height limit. The
 material samples the terrain thaw field at ground elevation to lower vertices

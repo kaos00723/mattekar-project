@@ -104,6 +104,11 @@ bool FAcNarrowPassageTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Half a back is not an end"), AcNarrowPassage::Measure(Cell, Run));
 	Face(3, FVector(0., -1., 0.), 2., 1.6667, 0., 1.5);
 	if (!TestTrue(TEXT("Closed ochre end"), AcNarrowPassage::Measure(Cell, Run) && Run.Count == 1)) { return false; }
+	FAcEnvCellPortal Cheek = Mouth;
+	Cheek.OtherCell = 0x102;
+	Cell.Portals.Add(Cheek);
+	if (!TestTrue(TEXT("Two returns share the same blind mouth"),
+		AcNarrowPassage::Measure(Cell, Run) && Run.Count == 1)) { return false; }
 	Run.Ends[0].bJoined = true;
 	for (const FProcMeshSection& Level : AcNarrowPassage::Build(Run, 1))
 	{

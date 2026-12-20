@@ -2,6 +2,7 @@
 
 #include "AcBridgeSubsystem.h"
 #include "AcCharacterPresentationDomain.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcRuntimeAnimSequence.h"
 #include "AcSeasonCollisionGuard.h"
 #include "AcSeasonDomain.h"
@@ -10,6 +11,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAsset.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "Engine/StaticMesh.h"
 #include "Util/AcMeshCollision.h"
 
 // Retail generates landscape scenery only on its full-detail landblocks next to the viewer, so an
@@ -86,6 +88,27 @@ UAcDefaultAnimatedSceneryComponent* UAcDefaultAnimatedSceneryComponent::CreateBo
 	return Component;
 }
 
+UAcDefaultAnimatedSceneryComponent* UAcDefaultAnimatedSceneryComponent::CreateForPlacement(
+	UAcCharacterPresentationDomain* Presentation, UStaticMeshComponent& Static, uint32 ModelId)
+{
+	FVector3f AngularVelocity = FVector3f::ZeroVector;
+	bool bPending = false;
+	AActor* Owner = Static.GetOwner();
+	if (!Presentation || !Owner ||
+		!UAcDefaultAnimatedSceneryComponent::ResolveDefaultAnimation(
+			*Presentation, ModelId, AngularVelocity, bPending))
+	{
+		return nullptr;
+	}
+	UAcDefaultAnimatedSceneryComponent* Animated = UAcDefaultAnimatedSceneryComponent::CreateBound(
+		*Presentation, *Owner, ModelId, AngularVelocity);
+	if (Animated)
+	{
+		Animated->PresentOver(Static);
+	}
+	return Animated;
+}
+
 void UAcDefaultAnimatedSceneryComponent::PresentOver(UStaticMeshComponent& Static)
 {
 	SetupAttachment(&Static);
@@ -99,6 +122,29 @@ void UAcDefaultAnimatedSceneryComponent::PresentOver(UStaticMeshComponent& Stati
 	Static.SetVisibility(false);
 	// Hidden, it still occludes the camera and audio for the skeletal rig (AcUtil::IsOpaqueCameraBlocker).
 	Static.ComponentTags.AddUnique(AcUtil::CameraProxyTag);
+}
+
+UStaticMeshComponent* UAcDefaultAnimatedSceneryComponent::AttachFloatingStone(UStaticMesh& Asset, uint32 ModelId)
+{
+	// Both C6EA stones have one part with an identity bind frame. The actor
+	// retains its source setup, particle script and hidden camera proxy.
+	const FName Socket(TEXT("Part00"));
+	if ((ModelId != 0x020015D8 && ModelId != 0x020015D9) ||
+		!AcDungeonAmbientChannels::IsAuthoredArt(Asset) || !DoesSocketExist(Socket))
+	{
+		return nullptr;
+	}
+
+	UStaticMeshComponent* Stone = NewObject<UStaticMeshComponent>(GetOwner());
+	Stone->SetupAttachment(this, Socket);
+	Stone->SetMobility(EComponentMobility::Movable);
+	Stone->SetStaticMesh(&Asset);
+	Stone->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Stone->SetGenerateOverlapEvents(false);
+	Stone->SetCanEverAffectNavigation(false);
+	AcWorldStreamerPrivate::TagSourceModel(*Stone, ModelId);
+	SetVisibility(false);
+	return Stone;
 }
 
 void UAcDefaultAnimatedSceneryComponent::LimitAmbientDrawDistance()

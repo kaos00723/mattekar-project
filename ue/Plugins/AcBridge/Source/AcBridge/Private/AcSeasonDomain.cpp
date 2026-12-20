@@ -290,8 +290,10 @@ bool UAcSeasonDomain::IsSeasonalSnowClimate(uint8 TerrainType, uint32 LandblockW
 		return false;
 	}
 	const UAcWorldStreamer* Streamer = Subsystem ? Subsystem->GetDomain<UAcWorldStreamer>() : nullptr;
+	// Without the streamer's field, a snowless named region (#8907) still keeps its Winter bare.
 	return AcSeasonTerrainCover::IsSeasonalSnowClimate(false, GetTerrainCoverAffinity(TerrainType),
-		Streamer ? Streamer->IsWinterClimateProtected(LandblockWord) : IsClimateProtectedLandblock(LandblockWord));
+		Streamer ? Streamer->IsWinterClimateProtected(LandblockWord) : (IsClimateProtectedLandblock(LandblockWord) ||
+			AcWinterShelter::IsSnowlessRegion(AcWinterShelter::RegionAt(LandblockWord))));
 }
 
 bool UAcSeasonDomain::IsClimateProtectedLandblock(uint32 LandblockWord)

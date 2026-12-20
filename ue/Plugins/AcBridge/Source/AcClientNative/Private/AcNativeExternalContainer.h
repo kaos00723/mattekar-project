@@ -14,6 +14,7 @@ public:
 	static uint32 ReadHouseStorageClassId(AcCore::FDatContainer& Portal);
 	void SetHouseStorageClassId(uint32 ClassId);
 	uint32 GetOpenId() const { return OpenId; }
+	bool IsOpening() const { return OpeningId != 0; }
 	bool HasCorpseBeenOpened(uint32 ObjectId) const { return OpenedCorpses.Contains(ObjectId); }
 	void BeginUse(const AcCore::FShadowState& World, uint32 ItemId, bool bExplicitClose, double Deadline);
 	void FailUse(uint32 ItemId, bool bExplicitClose);

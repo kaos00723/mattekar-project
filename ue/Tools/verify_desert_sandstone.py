@@ -10,7 +10,7 @@ import unreal
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 sys.path.insert(0,str(HERE.parents[1]))
-from tools.world_art.desert_sandstone_catalog import SOURCE, ASSET_ROOT, mesh_path, validate_source, validate_cluster_grounding
+from tools.world_art.desert_sandstone_catalog import ASSET_ROOT, mesh_path, validate_source, validate_cluster_grounding, stone_finish
 from art_preview_session import TAG
 
 # A mirrored rock renders above its native placement by at most the road-paving rise.
@@ -28,7 +28,7 @@ def saved():
             raise RuntimeError('Saved sandstone topology mismatch '+asset)
         if mesh.get_editor_property('nanite_settings').enabled:
             raise RuntimeError('Unexpected Nanite build '+asset)
-        if spec['canonical_identity']=='0200068B':
+        if spec['canonical_identity'] in ('0200068B','020004BF'):
             for level in range(4):
                 description = mesh.get_static_mesh_description(level)
                 points = [description.get_vertex_position(unreal.VertexID(index))
@@ -40,18 +40,20 @@ def saved():
                     vertices=[(p.x,p.y,p.z) for p in points],triangles=indices))
                 print('SANDSTONE_CLUSTER_CONTACT',level,ranges)
         for slot in range(len(mesh.get_editor_property('static_materials'))):
-            if not mesh.get_material(slot).get_path_name().startswith(ASSET_ROOT+'/M_DesertSandstone'):
+            expected = '/'+stone_finish(spec['canonical_identity'])
+            if not mesh.get_material(slot).get_path_name().startswith(ASSET_ROOT+expected):
                 raise RuntimeError('Unexpected saved material '+asset)
     import surface_shader_variants as contract
-    master = ASSET_ROOT+'/M_DesertSandstone'
-    surfaces = [master]+[contract.authored_variant_path(master,tier) for tier in contract.TIERS]
+    surfaces = []
+    for master in sorted({ASSET_ROOT+'/'+stone_finish(s['canonical_identity']) for s in payload['assets'].values()}):
+        surfaces.extend([master]+[contract.authored_variant_path(master,tier) for tier in contract.TIERS])
     for path in surfaces:
         surface = unreal.load_asset(path)
         errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(surface)
         if errors:
             raise RuntimeError(path+': '+str(errors))
         print('SANDSTONE_SHADER',path,unreal.MaterialEditingLibrary.get_statistics(surface))
-    print('SANDSTONE_SAVED_PASS',len(payload['assets']),'meshes, 44 LODs, 5 material shader maps')
+    print('SANDSTONE_SAVED_PASS',len(payload['assets']),'meshes,',len(surfaces),'material shader maps')
 
 
 def live():
@@ -70,9 +72,16 @@ def live():
             if not route:
                 continue
             identity,expected_path = route
+            instanced = isinstance(component,unreal.InstancedStaticMeshComponent)
+            # The island presenter fits a mineral crown over generated vents.
+            # Its transform is no longer the seed position. Object vents stay native.
+            if (identity==0x020003CB and instanced and component.static_mesh and
+                    component.static_mesh.get_path_name() ==
+                    '/Game/Mattekar/Rendition/Biome/P2/SM_VolcanicFractureCrown.SM_VolcanicFractureCrown'):
+                print('SANDSTONE_GEYSER_CROWN',component.get_instance_count())
+                continue
             if not component.static_mesh or component.static_mesh.get_path_name()!=expected_path:
                 raise RuntimeError('Native route did not select saved sandstone '+hex(identity))
-            instanced = isinstance(component,unreal.InstancedStaticMeshComponent)
             width = component.get_editor_property('num_custom_data_floats') if instanced else 0
             values = list(component.get_editor_property('per_instance_sm_custom_data')) if instanced else list(unreal.AcHoltburgPreviewLibrary.get_custom_primitive_data(component))
             if instanced and width!=3:

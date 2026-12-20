@@ -957,12 +957,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				UAcDefaultAnimatedSceneryComponent* Animated = PresentDefaultAnimation(*Mesh, S.ModelId);
 				UMeshComponent& Presented = Animated != nullptr
 					? static_cast<UMeshComponent&>(*Animated) : static_cast<UMeshComponent&>(*Mesh);
-				// A Remastered static drawn whole (a tree, a bush) is lit like any authored prop.
-				if (AcDungeonAmbientChannels::IsAuthoredArt(*PropMesh))
-				{
-					AcDungeonAmbientChannels::SelectProp(*Mesh);
-					AcDungeonAmbientChannels::SelectProp(Presented);
-				}
+				AcWorldStreamerPrivate::SelectStaticAmbient(*PropMesh, *Mesh, Presented, /*bInDungeonCell=*/false); // tagged above
 				if (Animated != nullptr)
 				{
 					ApplySurfaceWeatherMaterials(Animated, FullCellId >> 16,

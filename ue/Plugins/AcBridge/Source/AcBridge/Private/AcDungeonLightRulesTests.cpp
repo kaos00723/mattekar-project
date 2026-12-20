@@ -202,6 +202,22 @@ bool FAcDarkChamberLightTest::RunTest(const FString&)
 			AcPrefabLightSlots::Resolve(Rule.Room, Retail, {}, false, Held).States[0] == EAcLightSlotState::Suppressed);
 	}
 	TestEqual(TEXT("The ceiling keeps its corner vein alongside the central seam"), CeilingCount, 2);
+	const AcDungeonLightRules::FRuleRoom* WithReturn = Rooms.FindByPredicate([](const AcDungeonLightRules::FRuleRoom& Rule)
+	{
+		return !Rule.Room.Slots[0].bCeilingQuartz && Rule.Room.Slots.Num() > 1;
+	});
+	if (!TestNotNull(TEXT("An uninterrupted bank has another valid seat"), WithReturn)) { return false; }
+	const FAcLightRoom& Bank = WithReturn->Room;
+	const FVector Center = Bank.Slots[0].PrefabClearance().GetCenter();
+	const FVector HalfSize(20., 20., 100.);
+	const TArray<FBox> Stack{FBox(Center - HalfSize, Center + HalfSize)};
+	const FAcLightSlotResolution Shifted = AcPrefabLightSlots::Resolve(Bank, {}, Stack);
+	TestTrue(TEXT("Move a blocked vein along its bank without adding a second source"),
+		Shifted.States[0] == EAcLightSlotState::Blocked && Shifted.LightCount == 1 &&
+		Shifted.States.Contains(EAcLightSlotState::Lit));
+	const TArray<FVector> Torch{Center};
+	TestFalse(TEXT("A retained torch suppresses the alternate too"),
+		AcPrefabLightSlots::Resolve(Bank, Torch, Stack).States.Contains(EAcLightSlotState::Lit));
 
 	// Open both walls of the same corner, one at a time. The passages
 	// are outside the room even when their links precede the interior ones.

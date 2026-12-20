@@ -541,10 +541,12 @@ void UAcHoltburgPresentationComponent::UpdateDungeonAmbient(bool bEnabled)
 	{
 		bSourceLightingChannel0 = Source->LightingChannels.bChannel0;
 		bSourceLightingChannel1 = Source->LightingChannels.bChannel1;
+		bSourcePropAmbient = GetLightingChannelMaskForStruct(Source->LightingChannels) == AcDungeonAmbientChannels::PropExact;
 	}
 	const bool bChannel0 = AcidPoolLight ? !bMarked && bSourceLightingChannel0 : Source->LightingChannels.bChannel0;
-	Source->SetLightingChannels(bChannel0, bMarked || bSourceLightingChannel1,
-		Source->LightingChannels.bChannel2);
+	// A prop's channel 2 would make architecture the occupant set (channels 0-2): it leaves while marked.
+	const bool bChannel2 = bSourcePropAmbient ? !bMarked : Source->LightingChannels.bChannel2;
+	Source->SetLightingChannels(bChannel0, bMarked || bSourceLightingChannel1, bChannel2);
 	bSourceDungeonAmbient = bMarked;
 }
 

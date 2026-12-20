@@ -44,11 +44,15 @@ EClass ClassifyWorldArt(const FString& MeshPath)
 {
 	// The fitted crown shares the TemperateCorner apple's wind radius and seasonal shadow refresh.
 	if (MeshPath == AcSeasonAssets::AppleBlossomMesh ||
-		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")))
+		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")) ||
+		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/")))
 	{
 		return EClass::GroundCover;
 	}
 	if (MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateBroadleaf/")) ||
+		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/JungleCanopy/")) ||
+		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/RedGiants/")) ||
+		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/GiantFlowers/")) ||
 		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/CandethKeep/ThreeMakersTree/")) ||
 		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateWind/")) ||
 		MeshPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/DesertShrubs/")))
@@ -409,6 +413,12 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 	const EClass GiantShrub = ClassifyWorldArt(TEXT(
 		"/Game/Mattekar/Rendition/WorldArt/DesertShrubs/giant-desert-shrub/StaticMeshes/giant-desert-shrub.giant-desert-shrub"));
 	TestTrue(TEXT("giant shrub uses the canopy wind budget"), GiantShrub == EClass::Tree);
+	const EClass GiantFlower = ClassifyWorldArt(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/GiantFlowers/giant-ruby/StaticMeshes/giant-ruby.giant-ruby"));
+	TestTrue(TEXT("tree-height flower heads use the canopy cutoff"),
+		GiantFlower == EClass::Tree && Resolve(GiantFlower, true, 15000.0f, 8000.0f, 10000.0, false).DisableDistanceCm == 15000);
+	TestFalse(TEXT("distant giant flowers stop swaying"),
+		Resolve(GiantFlower, true, 15000.0f, 8000.0f, 20000.0, true).bEvaluate);
 	const FSetting NearShrub = Resolve(GiantShrub, true, 15000.0f, 8000.0f, 1000.0, false);
 	TestTrue(TEXT("near giant shrub sways with a finite instance range"),
 		NearShrub.bEvaluate && NearShrub.DisableDistanceCm == 15000);
@@ -423,6 +433,16 @@ bool FAcVegetationWindTest::RunTest(const FString&)
 		NearCloudPlant.bEvaluate && NearCloudPlant.DisableDistanceCm == 8000);
 	TestFalse(TEXT("cloud plants stop evaluating well beyond the radius"),
 		Resolve(CloudPlant, true, 15000.0f, 8000.0f, 9000.0, true).bEvaluate);
+	const EClass Rosette = ClassifyWorldArt(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_CoralRosette.SM_CoralRosette"));
+	const EClass Crown = ClassifyWorldArt(TEXT(
+		"/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_MintCrown.SM_MintCrown"));
+	TestTrue(TEXT("both spotted fan forms use the ground-cover wind budget"),
+		Rosette == EClass::GroundCover && Crown == EClass::GroundCover);
+	TestTrue(TEXT("near spotted fans have a finite instance range"),
+		Resolve(Rosette, true, 15000.0f, 8000.0f, 1000.0, false).DisableDistanceCm == 8000);
+	TestFalse(TEXT("distant spotted crowns stop evaluating wind"),
+		Resolve(Crown, true, 15000.0f, 8000.0f, 9000.0, true).bEvaluate);
 	TestTrue(TEXT("cloud rocks remain rigid"), ClassifyWorldArt(TEXT(
 		"/Game/Mattekar/Rendition/WorldArt/CloudScenery/Rocks/SM_DarkMound.SM_DarkMound")) == EClass::None);
 	TestTrue(TEXT("biome dressing"), ClassifyWorldArt(TEXT(

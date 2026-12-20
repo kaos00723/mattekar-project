@@ -41,7 +41,10 @@ A setup can be used with more than one table. The world map keeps each setup's m
 table under `map` and the rest under `alternates`: the human NPC setup alone is paired with 19
 tables. A player body's CharGen table becomes its primary, and a world-weenie table it
 displaces becomes an alternate, as for the Gear Knight male and the Empyreans. Empyreans also
-get the bound table the server swaps in. The idle comes from the primary table. The raw
+get the bound table the server swaps in. The server owns a player's table and can pair a body
+with another body's (a custom server's heritage change keeps the old table), so every player
+body also bakes the player tables of every other player body with the same skeleton (part
+count and parent hierarchy). The idle comes from the primary table. The raw
 animation descriptors cover every table, so a server-driven clip from any of them plays.
 `datpipe player-setup-seed-self-test` pins these rules without DAT files. Regenerate the
 committed map with `re/tools/extract_world_motiontables.py`, or use the live motion-table

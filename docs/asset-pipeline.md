@@ -209,6 +209,42 @@ fresh `MF_AcSurfaceWeather` while the function is restored loses its inputs (a g
 world). The exception is a regen whose only change is a master that does not call the
 function. After a live `recompile_material`, wait about 30 s before judging a frame.
 
+## Ambient channel audit
+
+Outside dungeons each primitive takes a share of the traced ambient by its lighting
+channels (`AcDungeonAmbientChannels`): channels 0+2 (mask 5) is the prop receiver,
+scaled by `ac.RemasteredPropWorldAmbientScale`; channel 1 is Remastered architecture;
+channel 0 alone is native, sized for retail's textures. Remastered scenery, statics,
+regional scenery and biome ground cover take the prop receiver; retail art does not.
+Volcanic walls and terrain outcrops wear the terrain's material and keep its native share
+(they are not audited). To check an area, enter the world
+in PIE (native backend), stand in it, and run in the console:
+
+```
+ac.SceneryAmbientAudit radius=150
+```
+
+It lists every generated scenery batch, landblock and building-cell static, presentation
+piece, biome ground-cover batch and regional scenery batch within the radius (dungeon cells
+are skipped), with its setup, component class, mesh, channel mask, receiver and each material
+slot (and the asset the slot's runtime instance was made from). JSON goes to
+`ue/Saved/SceneryAmbientAudit/` (or `out=<file>`); the console prints a count per receiver
+and the flagged groups. Flags:
+
+- `remastered_not_prop`: Mattekar art off the prop receiver (a placed static may instead
+  take architecture).
+- `retail_on_prop`: retail art (a DAT mesh, or one in the `MI_AcSurfaceRuntime*` /
+  `M_RuntimeContent*` masters that carry DAT textures) on the prop receiver.
+- `retail_material`: a slot of a Mattekar mesh wearing a retail master.
+- `season_winter_channel`, `season_winter_retail_material`, `season_winter_missing`: what
+  the Winter bare-tree swap would put on the component does not fit its channels (a swap
+  keeps the component), wears a retail slot, or does not load.
+
+Unlit and translucent pieces (fire, smoke, particles) are listed but not judged. In Winter a
+snow roof and its generated caps take the native share on purpose, to match the snow cover
+(#7986); they carry a `note`. To audit another season, force it first (`ac.Seasons.ForceWinter
+1`, `ac.Seasons.ForceAutumn 1`, or `ac.Seasons.ForceWinter 0` for none) and let it ease in.
+
 ## Gotchas / lessons
 
 - **Every lit world master either gets wet or says why not (#2770).** A lit opaque/masked

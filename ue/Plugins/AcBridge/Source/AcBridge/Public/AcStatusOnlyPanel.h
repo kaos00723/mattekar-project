@@ -85,6 +85,11 @@ struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 	bool bLatencyValid = false;
 	int32 LatencyMs = 0;
 
+	/** Burden (#8884): the Inventory model's carried weight and capacity; capacity 0 while unknown. */
+	bool bBurdenValid = false;
+	int32 BurdenCurrent = 0;
+	int32 BurdenCapacity = 0;
+
 	bool bVramValid = false;
 	float VramUsedMb = 0.0f;
 	float VramBudgetMb = 0.0f;
@@ -103,6 +108,10 @@ struct ACBRIDGE_API FAcStatusOnlyPanelSnapshot
 	FText FormatLocation() const;
 	FText FormatLink() const;
 	FText FormatVram() const;
+	/** "6,120 / 6,000 (102%)", or "Unavailable"; the percent is the Inventory burden meter's. */
+	FText FormatBurden() const;
+	/** Text below a full load, Warning past it (slowed), Negative at twice it; muted while unknown. */
+	FLinearColor GetBurdenColor() const;
 	FText FormatRendererPhase() const;
 };
 
@@ -132,6 +141,8 @@ public:
 	FText GetLocationText() const;
 	FText GetLinkText() const;
 	FText GetVramText() const;
+	FText GetBurdenText() const;
+	FLinearColor GetBurdenTextColor() const;
 	bool IsComponentsBlockShown() const;
 	/** The shown chip's "label count" text (empty when that chip is not shown), and its count's colour. */
 	FText GetComponentChipText(bool bScarab, int32 Index) const;
@@ -190,6 +201,8 @@ private:
 	TSharedPtr<STextBlock> TargetValueText;
 	TSharedPtr<STextBlock> StanceLabelText;
 	TSharedPtr<STextBlock> StanceValueText;
+	TSharedPtr<STextBlock> BurdenLabelText;
+	TSharedPtr<STextBlock> BurdenValueText;
 	TSharedPtr<STextBlock> LocationLabelText;
 	TSharedPtr<STextBlock> LocationValueText;
 	TSharedPtr<STextBlock> LinkLabelText;

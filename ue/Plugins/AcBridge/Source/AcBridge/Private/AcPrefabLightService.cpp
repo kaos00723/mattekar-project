@@ -685,6 +685,7 @@ void UAcPrefabLightService::Gather(const FRoomState& State, TArray<FVector>& Out
 	const bool bVisibleOnly = State.bVisibleLightsOnly;
 	const FAcLightRoom* Room = RoomOf(State);
 	const bool bQuartz = Room && Room->bRetailLightsFirst && Room->Prefab == TEXT("EarthTunnel");
+	const bool bDarkChamber = bQuartz && Room->Name == TEXT("dark-chamber");
 	OutLights = bVisibleOnly ? State.ServerVisibleLights : State.ServerLights;
 	OutProps.Append(State.ServerProps);
 	OutAnchor = nullptr;
@@ -711,7 +712,11 @@ void UAcPrefabLightService::Gather(const FRoomState& State, TArray<FVector>& Out
 			const UStaticMeshComponent* Shell = bQuartz ? Cell->Shell.Get() : nullptr;
 			for (const FCellLight& Light : Cell->Lights)
 			{
+				// The dim red floor bounce cannot light the wall or cap above it.
+				// Resolve gates the vein on the fitted anchor, which may stream
+				// independently of the cell holding the marker.
 				if (Light.MarkerSetup && (bVisibleOnly ||
+					(bDarkChamber && AcRetiredMarkers::IsRedChamberFill(Light.MarkerSetup, Light.Location.Z)) ||
 					(Shell && AcRetiredMarkers::CanReplaceWithQuartz(*Shell, Light.MarkerSetup, Light.Location))))
 				{
 					continue;
@@ -782,12 +787,6 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	const FAcLightRoom* Room = RoomOf(State);
 	if (!Room) { return; }
 	FAcLightRoom FittedRoom;
-	if (Room->Prefab == TEXT("EarthTunnel") && !Room->Name.StartsWith(TEXT("gray-chamber-")))
-	{
-		FittedRoom = *Room;
-		FittedRoom.FitPassageQuartz(State.AnchorCell);
-		Room = &FittedRoom;
-	}
 	if (!State.RuleRoom && Room->Name == StraightTorchRoom && State.ExpectedCells.Num() == 2)
 	{
 		// Set the torch 70 cm inside the anchor's end, near the middle of the pair.
@@ -812,6 +811,12 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	uint32 AnchorCell = 0;
 	Gather(State, Lights, Props, Anchor, AnchorCell, &Chandeliers);
 	if (!Anchor) { return; }
+	if (Room->Prefab == TEXT("EarthTunnel") && !Room->Name.StartsWith(TEXT("gray-chamber-")))
+	{
+		if (Room != &FittedRoom) { FittedRoom = *Room; }
+		FittedRoom.FitPassageQuartz(State.AnchorCell, Props);
+		Room = &FittedRoom;
+	}
 	// Additional passage slots only have seats where the generator drew the
 	// matching kit. Keep the original standalone warm bend rule as authored.
 	const bool bNeedsPassage = Room->Prefab == TEXT("EarthTunnel") &&

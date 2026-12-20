@@ -15,6 +15,7 @@
 #include "Engine/Engine.h"
 #include "Engine/HitResult.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
@@ -169,6 +170,28 @@ bool FAcDefaultAnimatedPlacementTest::RunTest(const FString& Parameters)
 
 	TestNull(TEXT("a setup without a default loop keeps its static mesh"),
 		UAcDefaultAnimatedSceneryComponent::CreateBound(*Domain, *Actor, 0x02000002, FVector3f::ZeroVector));
+
+	// A single-part floating stone follows the live hub, leaving the placement
+	// and its camera collision alone. Original art keeps the visible rig.
+	UStaticMesh* Stone = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/WorldArt/LichenPillars/SM_LichenLow.SM_LichenLow"));
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (TestNotNull(TEXT("authored stone"), Stone) && TestNotNull(TEXT("native stand-in"), Cube))
+	{
+		TestNull(TEXT("other loops keep their rig"), Animated->AttachFloatingStone(*Stone, SetupId));
+		TestNull(TEXT("native stones keep their rig"), Animated->AttachFloatingStone(*Cube, 0x020015D9));
+		TestTrue(TEXT("fallback still draws"), Animated->IsVisible());
+		UStaticMeshComponent* Visual = Animated->AttachFloatingStone(*Stone, 0x020015D9);
+		if (TestNotNull(TEXT("the floating stone replaces the rig visual"), Visual))
+		{
+			Visual->RegisterComponent();
+			TestTrue(TEXT("one stone draws"), Visual->IsVisible() && !Animated->IsVisible() && !Static->IsVisible());
+			TestTrue(TEXT("the authored stone rides the posed hub"),
+				Visual->GetAttachParent() == Animated && Visual->GetAttachSocketName() == FName(TEXT("Part00")));
+			TestEqual(TEXT("no second collision"), Visual->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+			Visual->DestroyComponent();
+		}
+	}
 
 	Animated->DestroyComponent();
 	Domain->ReconcileRuntimeSkeletalBindings();

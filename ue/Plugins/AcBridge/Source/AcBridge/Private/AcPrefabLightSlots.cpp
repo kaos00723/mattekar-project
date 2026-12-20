@@ -42,7 +42,17 @@ uint32 AcPrefabLightSlots::MineralSeed(uint32 CellId, const FString& SlotId)
 	return HashCombineFast(CellId, GetTypeHash(SlotId));
 }
 
-void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell)
+static bool IsSlotBlocked(const FAcLightSlot& Slot, TConstArrayView<FBox> Props)
+{
+	const FBox Clearance = Slot.PrefabClearance();
+	for (const FBox& Prop : Props)
+	{
+		if (AcPrefabLightSlots::IsBlockingProp(Prop) && Prop.Intersect(Clearance)) { return true; }
+	}
+	return false;
+}
+
+void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Props)
 {
 	FRandomStream Random(static_cast<int32>(AnchorCell * 2654435769u));
 	for (FAcLightSlot& Slot : Slots)
@@ -84,6 +94,18 @@ void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell)
 			(AcPrefabLightSlots::MineralSeed(AnchorCell, Slot.Id) & 1u) == 0;
 		const double Width = bLandmark || (bWarmCrossing && Slot.bCeilingQuartz) ? Spread + .85 : Spread;
 		Slot.Mount.SetScale3D(FVector(Width, 1., .65 + .41 * Spread));
+		// Only these banks are symmetric at the same height and station.
+		// Refit the same optional slot before resolving the retail minimum.
+		if (bRetailLightsFirst && !Slot.bRequired && (bGrade || Name.EndsWith(TEXT("-straight"))) &&
+			IsSlotBlocked(Slot, Props))
+		{
+			const FTransform Original = Slot.Mount;
+			FVector Root = Original.GetLocation();
+			Root.X = -Root.X;
+			Slot.Mount.SetLocation(Root);
+			Slot.Mount.SetRotation(FRotator(0., Root.X > 0. ? 90. : -90., 0.).Quaternion());
+			if (IsSlotBlocked(Slot, Props)) { Slot.Mount = Original; }
+		}
 
 		// Short alcoves often frame an active portal. Keep their spill on the side bank.
 		Slot.MoodyQuartzSpill = Name == TEXT("narrow-end") ? .18f : 1.f;
@@ -116,15 +138,7 @@ FAcLightSlotResolution AcPrefabLightSlots::Resolve(const FAcLightRoom& Room, TCo
 		const FAcLightSlot& Right = Room.Slots[B];
 		return Left.Priority != Right.Priority ? Left.Priority < Right.Priority : Left.Id < Right.Id;
 	});
-	auto IsBlocked = [Props](const FAcLightSlot& Slot)
-	{
-		const FBox Clearance = Slot.PrefabClearance();
-		for (const FBox& Prop : Props)
-		{
-			if (IsBlockingProp(Prop) && Prop.Intersect(Clearance)) { return true; }
-		}
-		return false;
-	};
+	const auto IsBlocked = [Props](const FAcLightSlot& Slot) { return IsSlotBlocked(Slot, Props); };
 	auto IsCoveredByChandelier = [Chandeliers](const FAcLightSlot& Slot)
 	{
 		const FVector Location = Slot.LightLocation();

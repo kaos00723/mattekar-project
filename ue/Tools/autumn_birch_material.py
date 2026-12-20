@@ -43,7 +43,7 @@ def feed_leaf_mask(material,uv,shared_vertex):
         editing.delete_material_expression(material,previous)
 
 
-def build(material,leaf_mask_from_uv=False):
+def build(material,leaf_mask_from_uv=False,*,finish=None):
     editing=unreal.MaterialEditingLibrary
     with batch(material) as graph:
         clear_expressions(material)
@@ -97,7 +97,19 @@ def build(material,leaf_mask_from_uv=False):
             'return R*(C-1)+cross(Turn.xyz,R)*S+Turn.xyz*dot(Turn.xyz,R)*(1-C);',
             [('P',position,''),('Pivot',pivot_world,''),('Turn',turn,'')])
         editing.connect_material_property(offset,'',unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
-        pigment=custom(material,'Ivory bark with horizontal lenticels; autumn leaf veins',r'''
+        editing.connect_material_property(scalar(.20),'',unreal.MaterialProperty.MP_SPECULAR)
+        normal=node(unreal.MaterialExpressionVertexNormalWS)
+        interpolator=node(unreal.MaterialExpressionVertexInterpolator)
+        link(turn,interpolator,'')
+        moved=custom(material,'Surface normal follows its branch',
+            'float3 N=normalize(Normal); float S=sin(Turn.w),C=cos(Turn.w); '
+            'return normalize(N*C+cross(Turn.xyz,N)*S+Turn.xyz*dot(Turn.xyz,N)*(1-C));',
+            [('Normal',normal,''),('Turn',interpolator,'')])
+        # The forked tree shares the wind frames but supplies its own dry surface.
+        if finish is not None:
+            finish(vertex,uv,turn,moved,position)
+        else:
+            pigment=custom(material,'Ivory bark with horizontal lenticels; autumn leaf veins',r'''
 struct BirchNoise {
  float hash(float2 p) { return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453); }
  float noise(float2 p) {
@@ -139,28 +151,20 @@ ivory=lerp(ivory,ivory*float3(.60,.64,.50),stain*.60);
 float torn=dark*smoothstep(.12,.65,peeling+.25);
 return lerp(ivory,float3(.055,.052,.038),torn*.86);
 ''',[('UV',uv,''),('Color',vertex,'')])
-        editing.connect_material_property(pigment,'',unreal.MaterialProperty.MP_BASE_COLOR)
-        transmission=custom(material,'Only leaves transmit light',
-            'return Color*.38*(1-step(1.5,UV.x))*step(0,UV.y)*step(UV.y,1.01);',
-            [('Color',pigment,''),('UV',uv,'')])
-        editing.connect_material_property(transmission,'',unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
-        editing.connect_material_property(scalar(.84),'',unreal.MaterialProperty.MP_ROUGHNESS)
-        editing.connect_material_property(scalar(.20),'',unreal.MaterialProperty.MP_SPECULAR)
-        normal=node(unreal.MaterialExpressionVertexNormalWS)
-        interpolator=node(unreal.MaterialExpressionVertexInterpolator)
-        link(turn,interpolator,'')
-        moved=custom(material,'Surface normal follows its branch',
-            'float3 N=normalize(Normal); float S=sin(Turn.w),C=cos(Turn.w); '
-            'return normalize(N*C+cross(Turn.xyz,N)*S+Turn.xyz*dot(Turn.xyz,N)*(1-C));',
-            [('Normal',normal,''),('Turn',interpolator,'')])
-        relief=custom(material,'Fine bark relief follows pigment features',
-            'float3 N=normalize(Normal); float3 X=ddx(P),Y=ddy(P); '
-            'float3 S=cross(Y,N),T=cross(N,X); float D=dot(X,S); '
-            'float H=dot(Pigment,float3(.22,.71,.07))*.7*step(1.5,UV.x); '
-            'float3 G=(S*ddx(H)+T*ddy(H))*sign(D)/max(abs(D),.0001); '
-            'return normalize(N-G);',
-            [('Normal',moved,''),('P',position,''),('Pigment',pigment,''),('UV',uv,'')])
-        editing.connect_material_property(relief,'',unreal.MaterialProperty.MP_NORMAL)
+            editing.connect_material_property(pigment,'',unreal.MaterialProperty.MP_BASE_COLOR)
+            transmission=custom(material,'Only leaves transmit light',
+                'return Color*.38*(1-step(1.5,UV.x))*step(0,UV.y)*step(UV.y,1.01);',
+                [('Color',pigment,''),('UV',uv,'')])
+            editing.connect_material_property(transmission,'',unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+            editing.connect_material_property(scalar(.84),'',unreal.MaterialProperty.MP_ROUGHNESS)
+            relief=custom(material,'Fine bark relief follows pigment features',
+                'float3 N=normalize(Normal); float3 X=ddx(P),Y=ddy(P); '
+                'float3 S=cross(Y,N),T=cross(N,X); float D=dot(X,S); '
+                'float H=dot(Pigment,float3(.22,.71,.07))*.7*step(1.5,UV.x); '
+                'float3 G=(S*ddx(H)+T*ddy(H))*sign(D)/max(abs(D),.0001); '
+                'return normalize(N-G);',
+                [('Normal',moved,''),('P',position,''),('Pigment',pigment,''),('UV',uv,'')])
+            editing.connect_material_property(relief,'',unreal.MaterialProperty.MP_NORMAL)
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material,True):
             raise RuntimeError('Cannot compose shared vegetation weather')
         if leaf_mask_from_uv:

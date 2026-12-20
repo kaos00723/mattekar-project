@@ -7,6 +7,11 @@ import unreal
 # Each atlas file keeps its own texture asset; the broadleaf leaf atlas must not
 # overwrite the conifer needle atlas the conifer materials already sample.
 ATLAS_NAMES = {'fine-fir-needles.png': 'T_FineFirNeedles',
+               'T_UmbrellaSpray.png': 'T_UmbrellaSpray',
+               'T_UmbrellaRelief.png': 'T_UmbrellaRelief',
+               'T_RedGiantNeedles.png': 'T_RedGiantNeedles',
+               'T_RedGiantBark.png': 'T_RedGiantBark',
+               'T_RedGiantRelief.png': 'T_RedGiantRelief',
                'leaf-atlas.png': 'T_BroadleafLeafAtlas',
                'columnar-leaf-atlas.png': 'T_ColumnarBroadleafLeafAtlas',
                'academy-leaf-atlas.png': 'T_AcademyUprightLeafAtlas'}
@@ -60,9 +65,11 @@ def import_needle_atlas(tools, root, atlas_file):
     if not isinstance(texture, unreal.Texture2D):
         raise RuntimeError('Needle atlas import failed: ' + path)
     # Assigning a property marks the package dirty even when the value is unchanged.
-    if not texture.get_editor_property('do_scale_mips_for_alpha_coverage'):
-        texture.set_editor_property('do_scale_mips_for_alpha_coverage', True)
-    if not _thresholds_match(texture.get_editor_property('alpha_coverage_thresholds')):
+    # Bark alpha stores roughness, not silhouette coverage.
+    coverage = name != 'T_RedGiantBark'
+    if texture.get_editor_property('do_scale_mips_for_alpha_coverage') != coverage:
+        texture.set_editor_property('do_scale_mips_for_alpha_coverage', coverage)
+    if coverage and not _thresholds_match(texture.get_editor_property('alpha_coverage_thresholds')):
         texture.set_editor_property('alpha_coverage_thresholds',
                                     unreal.Vector4(*ALPHA_COVERAGE_THRESHOLDS))
     if not library.save_loaded_asset(texture, only_if_is_dirty=True):

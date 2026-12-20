@@ -21,6 +21,9 @@ SETUPS = {
 }
 # Both setups use the upright part frame. 0x020015CE is also a server-spawned creature.
 OBELISK_ALIASES = (0x02000B2C, 0x020015CE)
+# Exact geometry aliases of the short and medium pillars (the scenery audit's same-geometry-same-texture
+# fits). They keep their own native 0.1 m collision spheres, never the donors' cylinders.
+EXACT_ALIASES = {0x020003BF: 'short', 0x020003C0: 'medium'}
 
 
 def mesh_path(size):
@@ -64,6 +67,7 @@ def build_specs(source=SOURCE):
 
     routes = [(size, setup, '') for size, setup in SETUPS.items()]
     routes.extend(('obelisk', setup, f'-{setup:08x}') for setup in OBELISK_ALIASES)
+    routes.extend((size, setup, f'-{setup:08x}') for setup, size in EXACT_ALIASES.items())
     for size, setup, alias_suffix in routes:
         asset = validated[size]['asset_id'] + alias_suffix
         path = mesh_path(size)

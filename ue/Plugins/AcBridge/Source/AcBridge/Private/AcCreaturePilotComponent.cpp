@@ -482,8 +482,8 @@ void UAcCreaturePilotComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	}
 	if (bFailed) { return; }
-	// Every way out of this tick (hidden, failed, posed) leaves the drool and flares matching what is drawn.
-	ON_SCOPE_EXIT { QUICK_SCOPE_CYCLE_COUNTER(STAT_AcCreaturePilot_Drool); UpdateDrool(DeltaTime); UpdateFlares(); };
+	// Every way out of this tick (hidden, failed, posed) leaves drool, flares and bindings matching what is drawn.
+	ON_SCOPE_EXIT { QUICK_SCOPE_CYCLE_COUNTER(STAT_AcCreaturePilot_Drool); UpdateDrool(DeltaTime); UpdateFlares(); UpdateBindings(DeltaTime); };
 	UpdateEmissiveStrength();
 	if (!AcCreaturePilotRemastered(GetWorld()))
 	{ SetVisibility(false); RestoreSource(); Source.Reset(); return; }
@@ -968,6 +968,7 @@ void UAcCreaturePilotComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
 {
 	DestroyDrool();
 	DestroyFlares();
+	DestroyBindings();
 	ReleaseAttachments();
 	RestoreSource();
 	Super::OnComponentDestroyed(bDestroyingHierarchy);

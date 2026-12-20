@@ -1,6 +1,7 @@
 #include "AcRynthWorldGeometry.h"
 
 #include "Containers/Map.h"
+#include "ProceduralMeshComponent.h"
 #include "Util/AcFrameMath.h"
 
 namespace RynthShapes = AcCore::RynthLink::Shapes;
@@ -124,6 +125,32 @@ namespace AcRynthWorld
 		}
 		Meshes.RemoveAll([](const FMesh& Mesh) { return Mesh.Indices.IsEmpty(); });
 		return Meshes;
+	}
+
+	int32 FillShapeMesh(UProceduralMeshComponent& ShapeMesh, const AcCore::RynthLink::FDraw3D& Shapes, const FIntVector& OriginCm)
+	{
+		const TArray<FMesh> Meshes = BuildMeshes(Shapes, OriginCm);
+		TArray<FVector> Vertices;
+		TArray<int32> Indices;
+		TArray<FColor> Colors;
+		for (const FMesh& Mesh : Meshes)
+		{
+			const int32 Base = Vertices.Num();
+			Vertices.Append(Mesh.Vertices);
+			Colors.SetNum(Vertices.Num());
+			for (int32 Vertex = Base; Vertex < Vertices.Num(); ++Vertex)
+			{
+				Colors[Vertex] = Mesh.Color;
+			}
+			for (const int32 Index : Mesh.Indices)
+			{
+				Indices.Add(Base + Index);
+			}
+		}
+		ShapeMesh.SetWorldTransform(FTransform::Identity);
+		// The vertex colour carries the ARGB's bytes as sent; M_RynthShape draws them as display values.
+		ShapeMesh.CreateMeshSection(0, Vertices, Indices, {}, {}, Colors, {}, false);
+		return Meshes.Num();
 	}
 
 	FAcNativeRynthCamera MakeCamera(const FMatrix& UeViewProjection, const FVector& ViewOriginUe, const FIntVector& OriginCm,

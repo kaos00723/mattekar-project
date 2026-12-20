@@ -153,6 +153,53 @@ bool FAcStatusOnlyPanelWidgetTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcStatusOnlyBurdenRowTest,
+	"Mattekar.UI.StatusOnly.BurdenRow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcStatusOnlyBurdenRowTest::RunTest(const FString&)
+{
+	TSharedRef<SAcStatusOnlyPanel> Panel = SNew(SAcStatusOnlyPanel);
+	FAcStatusOnlyPanelSnapshot Snapshot;
+	Panel->UpdateSnapshot(Snapshot);
+	TestEqual(TEXT("unknown burden reads Unavailable"), Panel->GetBurdenText().ToString(), FString(TEXT("Unavailable")));
+	TestEqual(TEXT("unknown burden is muted"), Panel->GetBurdenTextColor(), AcTextStyle::TextMuted());
+
+	Snapshot.bBurdenValid = true;
+	Snapshot.BurdenCurrent = 3000;
+	Snapshot.BurdenCapacity = 6000;
+	Panel->UpdateSnapshot(Snapshot);
+	TestEqual(TEXT("a light load shows weight over capacity and the percent"),
+		Panel->GetBurdenText().ToString(), FString(TEXT("3,000 / 6,000 (50%)")));
+	TestEqual(TEXT("a light load reads as plain text"), Panel->GetBurdenTextColor(), AcTextStyle::Text());
+
+	Snapshot.BurdenCurrent = 6000;
+	Panel->UpdateSnapshot(Snapshot);
+	TestEqual(TEXT("exactly a full load is not flagged"), Panel->GetBurdenTextColor(), AcTextStyle::Text());
+
+	Snapshot.BurdenCurrent = 8040;
+	Panel->UpdateSnapshot(Snapshot);
+	TestEqual(TEXT("over capacity shows past 100%"), Panel->GetBurdenText().ToString(), FString(TEXT("8,040 / 6,000 (134%)")));
+	TestEqual(TEXT("over capacity is flagged in the warning colour"), Panel->GetBurdenTextColor(), AcTextStyle::Warning());
+
+	Snapshot.BurdenCurrent = 12000;
+	Panel->UpdateSnapshot(Snapshot);
+	TestEqual(TEXT("twice the capacity is flagged in the negative colour"),
+		Panel->GetBurdenTextColor(), AcTextStyle::Negative());
+
+	// The flag follows a contrast change, as the other rows do.
+	const TOptional<bool> PriorHighContrast = AcUiPresentation::GetHighContrastOverride();
+	ON_SCOPE_EXIT
+	{
+		AcUiPresentation::SetHighContrastOverride(PriorHighContrast);
+	};
+	AcUiPresentation::SetHighContrastOverride(true);
+	Panel->RefreshTheme();
+	TestEqual(TEXT("high contrast keeps the flag in that theme's negative colour"),
+		Panel->GetBurdenTextColor(), AcTextStyle::Negative());
+	return true;
+}
+
 static FString AcStatusOnlyDescribeCounts(const TArray<FAcStatusOnlyComponentCount>& Counts)
 {
 	TArray<FString> Parts;

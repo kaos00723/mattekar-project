@@ -1097,8 +1097,9 @@ void UAcSetupLightService::UpdateSpawnedLights()
 		const bool bTorchChanged = Torch.bApplied != Entry.bWarmTorch;
 		Entry.bWarmTorch = Torch.bApplied;
 		const float OrganGain = bOrganStyle ? OrganLuminance(Colour) / FMath::Max(.001f, OrganLuminance(OrganLook.Colour)) : 1.f;
-		const bool bDimPassage = bDiffuseFill && Entry.SetupId == AcRetiredMarkers::GreenPassageMarker;
-		const float DungeonScale = Treatment == EDungeonTreatment::Retired ? 0.f : bDimPassage ? .07f : 1.f;
+		const bool bDimFill = bDiffuseFill && (Entry.SetupId == AcRetiredMarkers::GreenPassageMarker ||
+			Entry.SetupId == AcRetiredMarkers::RedChamberMarker);
+		const float DungeonScale = Treatment == EDungeonTreatment::Retired ? 0.f : bDimFill ? .07f : 1.f;
 		const float Intensity = PolicyIntensity * ScheduleLit * PortalPulse * SignLamp * AcidPulse * OrganGain *
 			Torch.IntensityScale * DungeonScale;
 		// The pulse moves every tick while a portal presents, so it rewrites intensity alone.
@@ -1211,7 +1212,7 @@ UAcSetupLightService::EDungeonTreatment UAcSetupLightService::ResolveDungeonTrea
 		}
 		if (*bOwns) { return EDungeonTreatment::Retired; }
 		if (Entry.bMarker && (AcRetiredMarkers::IsGradeMarker(Entry.SetupId) || Entry.SetupId == 0x02000363 ||
-			Entry.SetupId == AcRetiredMarkers::GalleryMarker ||
+			Entry.SetupId == AcRetiredMarkers::GalleryMarker || Entry.SetupId == AcRetiredMarkers::RedChamberMarker ||
 			Entry.SetupId == AcRetiredMarkers::GreenPassageMarker || Entry.SetupId == AcRetiredMarkers::WarmChamberMarker) &&
 			Owner && IsWorldArtRemastered(*Owner))
 		{

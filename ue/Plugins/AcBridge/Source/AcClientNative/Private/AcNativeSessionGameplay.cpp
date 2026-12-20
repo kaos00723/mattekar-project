@@ -30,6 +30,7 @@ void FAcNativeSessionWorker::PumpGameplay(double Now)
 	ResumeConfirmedCraftUse(Now);
 	ExpireSpellCast(Now);
 	ExpireInventory(Now);
+	PumpDeferredItemUse(Now);
 	PumpHeldSpellCast();
 	FAcNativeGameplayCommand Command;
 	uint32 Selection = 0;

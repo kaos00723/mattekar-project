@@ -390,6 +390,15 @@ FAcStatusOnlyPanelSnapshot UAcStatusOnlyDomain::BuildPanelSnapshot(const FAcFram
 		Snapshot.VramBudgetMb = static_cast<float>(static_cast<double>(Vram.BudgetBytes) / BytesPerMb);
 	}
 
+	// #8884: burden, from the Inventory model the Character sheet's Information tab and the Inventory meter read.
+	if (const UAcUiInventoryModel* Inventory = Subsystem ? Subsystem->GetInventoryModel() : nullptr;
+		Inventory && Inventory->IsValid() && Inventory->GetMaximumBurden() > 0)
+	{
+		Snapshot.bBurdenValid = true;
+		Snapshot.BurdenCurrent = Inventory->GetCurrentBurden();
+		Snapshot.BurdenCapacity = Inventory->GetMaximumBurden();
+	}
+
 	// #8700: the spell component counts, while the inventory snapshot is whole (a partial one would undercount).
 	if (const UAcUiInventoryModel* Inventory = Subsystem ? Subsystem->GetInventoryModel() : nullptr;
 		Inventory && Inventory->IsValid() && Inventory->IsComplete())

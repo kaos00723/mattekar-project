@@ -55,6 +55,7 @@ MASTERS = (
     ('TemperateCorner/M_temperate_low_bush', 'temperate-low-bush'),
     ('TemperateCorner/M_temperate_violet_bush', 'temperate-violet-bush'),
     ('TemperateCorner/M_temperate_gold_bush', 'temperate-gold-bush'),
+    ('TemperateCorner/M_FloweringMounds', 'flowering-mounds'),
     ('TemperateCorner/M_YaraqAppleTree', 'yaraq-apple-tree'),
     ('ForestTallFern/M_ForestTallFern', 'forest-tall-fern'),
     ('TemperateCorner/M_temperate_world_fern', 'temperate-world-fern'),

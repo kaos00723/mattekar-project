@@ -54,10 +54,11 @@ def compose_exterior(mat, weather):
     return mat
 
 
-def compose(mat, response=ACCEPTED_RESPONSE, *, walls=False, owner_gate=None):
+def compose(mat, response=ACCEPTED_RESPONSE, *, walls=False, owner_gate=None, allow_snow=False):
     """walls=False shades only the upward skin (roofs); walls=True keeps the vertical and
     exterior-wall response in `response`. owner_gate names a scalar (default 0) that must be set
-    on the bound wrapper before any of the response shows."""
+    on the bound wrapper before any of the response shows. allow_snow lets settled snow show; its
+    slope gate reads the authored (smooth, relief-mapped) normal, not the per-triangle rain one."""
     mel = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
     channels = (prop.MP_BASE_COLOR, prop.MP_ROUGHNESS, prop.MP_SPECULAR, prop.MP_NORMAL)
@@ -105,10 +106,32 @@ def compose(mat, response=ACCEPTED_RESPONSE, *, walls=False, owner_gate=None):
         if not mel.connect_material_expressions(node,'',geometry_normal,name):
             raise RuntimeError('Cannot resolve authored roof surface direction')
 
+    # The face normal above is constant per triangle, so snow gated on it is faceted and its
+    # snowline follows the mesh edges. Snow reads the authored world normal instead, turned into
+    # the face normal's hemisphere so a shell whose vertex normals point inward still snows on
+    # its visible skin.
+    snow_normal = None
+    if allow_snow:
+        snow_normal = mel.create_material_expression(mat, unreal.MaterialExpressionCustom)
+        snow_normal.set_editor_property('description', 'Authored snow surface direction')
+        snow_normal.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+        snow_normal.set_editor_property('code',
+            'float3 N=normalize(Authored); return dot(N,Face)<0?-N:N;')
+        inputs = []
+        for name in ('Authored', 'Face'):
+            entry = unreal.CustomInput()
+            entry.set_editor_property('input_name', name)
+            inputs.append(entry)
+        snow_normal.set_editor_property('inputs', inputs)
+        authored_world = dry_normal if world_normal else transform(dry_normal, True)
+        for source, name in ((authored_world, 'Authored'), (geometry_normal, 'Face')):
+            if not mel.connect_material_expressions(source, '', snow_normal, name):
+                raise RuntimeError('Cannot resolve authored snow surface direction')
+
     weather.compose_wet_only(mat, dry_color, '', RUNTIME+'/MF_AcSurfaceWeather',
-        RUNTIME+'/MPC_AcWorld', RUNTIME+'/T_AcCoverageDefault', allow_snow=False,
+        RUNTIME+'/MPC_AcWorld', RUNTIME+'/T_AcCoverageDefault', allow_snow=allow_snow,
         dry_roughness_source=dry_roughness, dry_specular_source=dry_specular,
-        world_normal_source=geometry_normal)
+        world_normal_source=geometry_normal, snow_normal_source=snow_normal)
     # Roof materials cover complete roof solids, including dry undersides.
     # Rain belongs to their upward-facing skin; walls keep their own response.
     for node in mel.get_material_expressions(mat):

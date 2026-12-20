@@ -5,6 +5,7 @@
 #include "AcDrudgeGallery.h"
 #include "AcDrudgeHall.h"
 #include "AcEarthDoorReducer.h"
+#include "AcEnvCellPatch.h"
 #include "AcExcavatedPassageMesh.h"
 #include "AcNarrowPassage.h"
 #include "AcVaultedChamber.h"
@@ -631,6 +632,40 @@ static void AcGenerateHall(const FString& Set, const AcDungeonLightRules::FRule&
 	}
 }
 
+// A blocked fissure can move along the same bank. Keep both seats
+// inside one convex patch, clear of its ends, jump lips and doorways.
+static bool CanShiftVein(const FAcEnvCell& Cell, const FTransform& Mount, const FVector& Shift)
+{
+	const FVector Mirror(1., -1., 1.);
+	const FVector Normal = Mount.GetUnitAxis(EAxis::Y) * Mirror;
+	const FVector Start = Mount.GetTranslation() * Mirror * .01;
+	const FVector End = Start + Shift * Mirror * .01;
+	for (const FAcEnvCellPatch& Patch : Cell.Patches)
+	{
+		if (Patch.Outline.Num() < 3 || FVector::DotProduct(Patch.Normal, Normal) < .999 ||
+			FMath::Abs(FVector::DotProduct(Start, Patch.Normal) - Patch.Distance) > .55) { continue; }
+		const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
+		const FVector Up = FVector::CrossProduct(Patch.Normal, Along);
+		const auto Inside = [&](const FVector& Point)
+		{
+			const FVector2D Chart(FVector::DotProduct(Point, Along), FVector::DotProduct(Point, Up));
+			double Sign = 0.;
+			FVector2D Previous = Patch.Outline.Last();
+			for (const FVector2D& Corner : Patch.Outline)
+			{
+				const FVector2D Edge = (Corner - Previous).GetSafeNormal();
+				const double Distance = FVector2D::CrossProduct(Edge, Chart - Previous);
+				if (FMath::Abs(Distance) < .8 || Sign * Distance < 0.) { return false; }
+				Sign = Distance;
+				Previous = Corner;
+			}
+			return true;
+		};
+		if (Inside(Start) && Inside(End)) { return true; }
+	}
+	return false;
+}
+
 static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules::FRule& Rule, const FAcEnvCell& Cell,
 	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, TArray<AcDungeonLightRules::FRuleRoom>& OutRooms,
 	AcDarkChamber::FChamberSurvey* ChamberSurvey)
@@ -677,6 +712,35 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 	Pocket.bRecessedQuartz = bDark || bVault;
 	Pocket.bCeilingQuartz = bCeiling;
 	Pocket.Mount = Mount;
+	if (bDark && Rule.Minimum == 1 && !Pocket.bRequired)
+	{
+		// The standard resolver tries these only when the first position
+		// is obstructed. They share its budget and retail light reach.
+		const auto AddAlternate = [&](const FVector& Shift, const TCHAR* Suffix)
+		{
+			if (!CanShiftVein(Cell, Mount, Shift)) { return; }
+			FAcLightSlot Alternate = Out.Room.Slots[0];
+			Alternate.Id += Suffix;
+			Alternate.Priority += Out.Room.Slots.Num();
+			Alternate.Mount.AddToTranslation(Shift);
+			Out.Room.Slots.Add(MoveTemp(Alternate));
+		};
+		const FVector Along = Mount.GetUnitAxis(EAxis::X);
+		AddAlternate(Along * -286., TEXT("-left"));
+		AddAlternate(Along * 286., TEXT("-right"));
+		// Long props can span the whole row. Try the other direction
+		// on a broad cap, or climb the same wall above an obstruction.
+		if (bCeiling)
+		{
+			const FVector Across = Mount.GetUnitAxis(EAxis::Z);
+			AddAlternate(Across * -235., TEXT("-near"));
+			AddAlternate(Across * 235., TEXT("-far"));
+		}
+		else if (FMath::Abs(Mount.GetUnitAxis(EAxis::Y).Z) < .001)
+		{
+			AddAlternate(FVector::UpVector * 168., TEXT("-upper"));
+		}
+	}
 	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
 	Out.Reach = Members;
 	Out.LightReach = MoveTemp(Members);
@@ -686,6 +750,50 @@ static void AcGenerateNarrowPassage(const FString& Set, const AcDungeonLightRule
 	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, TArray<AcDungeonLightRules::FRuleRoom>& OutRooms)
 {
 	AcNarrowPassage::FRun Run;
+	// A different kit can own the rectangular throat. Only then move
+	// the pocket to the taper. Count fixtures throughout the five
+	// pieces, stopping short of the room on either side of the door.
+	if (Cell.ShapeKey == 0x017F0000)
+	{
+		for (const FAcEnvCellPortal& Link : Cell.Portals)
+		{
+			const FAcEnvCell* Throat = FindCell(Link.OtherCell);
+			if (!Throat || Throat->ShapeKey != 0x017F0003) { continue; }
+			if (AcNarrowPassage::Measure(*Throat, Run)) { return; }
+			for (const FAcEnvCellPortal& Back : Throat->Portals)
+			{
+				AcEarthDoorReducer::FPassage Passage;
+				if (FindCell(Back.OtherCell) != &Cell || !AcEarthDoorReducer::Measure(Back.OtherCell, FindCell, Passage) ||
+					Passage.Throat != Link.OtherCell) { continue; }
+				AcDungeonLightRules::FRuleRoom& Out = OutRooms.AddDefaulted_GetRef();
+				Out.Key = Set + TEXT("/") + Rule.Id;
+				Out.Room.Prefab = Set;
+				Out.Room.Name = Rule.Id + TEXT("-end");
+				Out.Room.Minimum = Rule.Minimum;
+				Out.Room.Slots = Rule.Slots;
+				// The reducer opens from 333 to 461 cm. Seat the root
+				// three centimetres inside its slanted bank at mid-run.
+				const FVector Inward = FVector(-1., -.191, 0.).GetSafeNormal();
+				Out.Room.Slots[0].Mount = FTransform(FRotator(0., Inward.Rotation().Yaw - 90., 0.),
+					FVector(198.5, 0., 222.) - 3. * Inward);
+				if (Rule.Minimum == 1 && !Out.Room.Slots[0].bRequired)
+				{
+					FAcLightSlot Opposite = Out.Room.Slots[0];
+					Opposite.Id += TEXT("-opposite");
+					++Opposite.Priority;
+					const FVector Mirror(-1., 1., 1.);
+					Opposite.Mount = FTransform(FRotator(0., (Inward * Mirror).Rotation().Yaw - 90., 0.),
+						Opposite.Mount.GetLocation() * Mirror);
+					Out.Room.Slots.Add(MoveTemp(Opposite));
+				}
+				Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
+				AcPortalReach(Cell, Out.Reach);
+				Out.LightReach = Out.Reach;
+				return;
+			}
+		}
+		return;
+	}
 	if (!AcNarrowPassage::Measure(Cell, Run) || (!Run.bHub && !Run.bFan && Run.Count > 2)) { return; }
 	// A turn or fork lights from its interior pieces. A neighboring
 	// room can use the same frame without being part of the passage.
@@ -708,6 +816,21 @@ static void AcGenerateNarrowPassage(const FString& Set, const AcDungeonLightRule
 	Out.Room.Minimum = Rule.Minimum;
 	Out.Room.Slots = Rule.Slots;
 	Out.Room.Slots[0].Mount = AcNarrowPassage::QuartzMount(Run);
+	// On a blind end or straight grade, either bank has the same
+	// profile at this station. A prop can block one without forcing
+	// the other into darkness. A turn has no such symmetry.
+	if (!Run.bHub && !Run.bFan && Rule.Minimum == 1 && !Out.Room.Slots[0].bRequired &&
+		(Run.Count == 1 || Run.Ends[0].HalfSpan.Equals(Run.Ends[1].HalfSpan, .01)))
+	{
+		FAcLightSlot Opposite = Out.Room.Slots[0];
+		const FVector Across = Run.Ends[0].HalfSpan.GetSafeNormal();
+		const double Lateral = FVector::DotProduct(Opposite.Mount.GetLocation() - Run.Ends[0].Center, Across);
+		Opposite.Id += TEXT("-opposite");
+		++Opposite.Priority;
+		Opposite.Mount.AddToTranslation(-2. * Lateral * Across);
+		Opposite.Mount.SetRotation(FRotator(0., Opposite.Mount.Rotator().Yaw + 180., 0.).Quaternion());
+		Out.Room.Slots.Add(MoveTemp(Opposite));
+	}
 	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
 	AcPortalReach(Cell, Out.Reach);
 	// A lamp in the flare already lights the short throat. Do not count a

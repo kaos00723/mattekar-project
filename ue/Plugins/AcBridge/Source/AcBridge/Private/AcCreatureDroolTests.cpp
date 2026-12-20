@@ -1,4 +1,5 @@
 #include "AcCreatureDrool.h"
+#include "AcCreatureBindings.h"
 #include "AcCreaturePilotFx.h"
 #include "AcCreaturePilotPayload.h"
 #include "AcRuntimeSkeletalMesh.h"
@@ -158,6 +159,74 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 	{
 		TestFalse(FString::Printf(TEXT("the flare %s is refused"),Invalid),AcReadCreaturePilotFx(FlareJson(TEXT("4"),Invalid),Bones,Fx,Error));
 	}
+
+	// fx-7 adds floating-construct bindings (filaments, orbiting pebbles, velocity-reactive dust); fx-6 may not carry them.
+	const TCHAR* const ValidBindingsJson =
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"bindings\":{"
+			"\"colour\":\"#E69E4A\",\"strength\":1.4,\"width_cm\":3.2,\"strands\":3,"
+			"\"dust_colour\":\"#8C8378\",\"dust_rate\":1.0,\"pebble_colour\":\"#524E49\",\"pebble_count\":2,"
+			"\"links\":[{\"bone_a\":\"Bone_003\",\"position_a\":[0,0,100],\"bone_b\":\"Bone_004\",\"position_b\":[0,0,125]}],"
+			"\"dust_points\":[{\"bone\":\"Bone_004\",\"position\":[0,0,124],\"radius_cm\":16}]}}");
+	TestTrue(TEXT("fx-7 reads bindings"),AcReadCreaturePilotFx(ValidBindingsJson,Bones,Fx,Error) &&
+		Fx.Bindings.IsSet() && Fx.Bindings->Strands == 3 && Fx.Bindings->PebbleCount == 2 &&
+		Fx.Bindings->Links.Num() == 1 && FMath::IsNearlyEqual(Fx.Bindings->Links[0].RestLengthCm,25.0) &&
+		Fx.Bindings->DustPoints.Num() == 1 && FMath::IsNearlyEqual(Fx.Bindings->DustPoints[0].RadiusCm,16.0f));
+	TestFalse(TEXT("fx-6 carries no bindings"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"bindings\":{"
+			"\"colour\":\"#E69E4A\",\"strength\":1.4,\"width_cm\":3.2,\"strands\":3,"
+			"\"dust_colour\":\"#8C8378\",\"dust_rate\":1.0,\"pebble_colour\":\"#524E49\",\"pebble_count\":2,"
+			"\"links\":[{\"bone_a\":\"Bone_003\",\"position_a\":[0,0,100],\"bone_b\":\"Bone_004\",\"position_b\":[0,0,125]}],"
+			"\"dust_points\":[]}}"),
+		Bones,Fx,Error));
+	TestFalse(TEXT("bindings link naming an unknown bone is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"bindings\":{"
+			"\"colour\":\"#E69E4A\",\"strength\":1.4,\"width_cm\":3.2,\"strands\":3,"
+			"\"dust_colour\":\"#8C8378\",\"dust_rate\":1.0,\"pebble_colour\":\"#524E49\",\"pebble_count\":2,"
+			"\"links\":[{\"bone_a\":\"Bone_003\",\"position_a\":[0,0,100],\"bone_b\":\"MissingBone\",\"position_b\":[0,0,125]}],"
+			"\"dust_points\":[]}}"),
+		Bones,Fx,Error));
+
+	// FAcCreatureBindingsSim: intact links swirl curved ribbons, motes and physical shards; collapse snuffs them out; dust is velocity-gated.
+	FAcCreatureBindingsSim BindSim;
+	TArray<FAcCreatureBindingsSim::FLinkPose> Links = {{FVector(0,0,100), FVector(0,0,125), 25.0}};
+	TArray<FAcCreatureBindingsSim::FDustSource> DustSrc = {{FVector(0,0,124), 16.0}};
+	BindSim.Reset(Links,DustSrc,8,3,1.0,42,true);
+	BindSim.Step(Links,DustSrc,FVector::ZeroVector,1.0f,8,3,1.0,1.0 / 60.0,true);
+	TArray<FAcCreatureBindingsSim::FVortexRibbonInstance> Ribbons;
+	TArray<FAcCreatureBindingsSim::FVortexMoteInstance> Motes;
+	TArray<FAcCreatureBindingsSim::FPebbleInstance> Chips;
+	BindSim.GetVortexRibbons(6.5f,1.0,Ribbons);
+	BindSim.GetVortexMotes(1.0,Motes);
+	BindSim.GetPebbles(1.0,Chips);
+	TestTrue(TEXT("intact link emits curved swirling magic ribbons"),Ribbons.Num() > 0);
+	TestTrue(TEXT("intact link emits twinkling arcane motes"),Motes.Num() > 0);
+	TestEqual(TEXT("intact link holds 8 physical swirling granite shards"),Chips.Num(),8);
+	TestEqual(TEXT("stationary idle starts without excess dust"),BindSim.NumDustPuffs(),0);
+	// Move the boulder rapidly across 0.5 s and confirm velocity-gated dust spawns and falls.
+	for (int32 Frame = 0; Frame < 30; ++Frame)
+	{
+		DustSrc[0].Position.X += 4.0;
+		BindSim.Step(Links,DustSrc,FVector::ZeroVector,1.0f,8,3,1.0,1.0 / 60.0,true);
+	}
+	TestTrue(TEXT("moving limb sheds falling dust puffs"),BindSim.NumDustPuffs() > 0);
+	// Extending punch (100 cm) stays actively bound; rubble collapse (220 cm) snuffs the vortex off immediately.
+	Links[0].PointB = FVector(0,0,200);
+	BindSim.Step(Links,DustSrc,FVector::ZeroVector,1.0f,8,3,1.0,1.0 / 60.0,true);
+	BindSim.GetVortexRibbons(6.5f,1.0,Ribbons);
+	TestTrue(TEXT("extending punch stays actively bound"),Ribbons.Num() > 0);
+	Links[0].PointB = FVector(0,0,320);
+	BindSim.Step(Links,DustSrc,FVector::ZeroVector,1.0f,8,3,1.0,1.0 / 60.0,true);
+	BindSim.GetVortexRibbons(6.5f,1.0,Ribbons);
+	TestEqual(TEXT("collapsed rubble gap snuffs ribbons off"),Ribbons.Num(),0);
+	// Corpse state starts with zero live ribbons, motes or hovering shards.
+	Links[0].PointB = FVector(0,0,125);
+	BindSim.Reset(Links,DustSrc,8,3,1.0,42,false);
+	BindSim.GetVortexRibbons(6.5f,1.0,Ribbons);
+	BindSim.GetVortexMotes(1.0,Motes);
+	BindSim.GetPebbles(1.0,Chips);
+	TestEqual(TEXT("corpse starts with no vortex ribbons"),Ribbons.Num(),0);
+	TestEqual(TEXT("corpse starts with no vortex motes"),Motes.Num(),0);
+	TestEqual(TEXT("corpse starts with no hovering shards"),Chips.Num(),0);
 
 	// mesh.json: a 21st value per vertex row is the fur sway weight, carried in the vertex colour.
 	auto MeshJson = [](const TCHAR* Extra, const TCHAR* LastExtra)

@@ -48,6 +48,16 @@ namespace AcWinterShelter
 		return Region == EAcMusicNamedRegion::AphusLassel || Region == EAcMusicNamedRegion::VesayenIsles;
 	}
 
+	/**
+	 * #8907: a named region whose land Winter leaves bare, counted as warm land below. The tropical islands, and the
+	 * Northern Direlands: the Remastered canyon and wash biome around Fort Tethana, whose ground reads dry in Winter.
+	 * Its roofs, wall tops, crowns, footsteps and weather follow that ground through this one shelter field.
+	 */
+	inline bool IsSnowlessRegion(EAcMusicNamedRegion Region)
+	{
+		return IsTropicalIsland(Region) || Region == EAcMusicNamedRegion::NorthernDirelands;
+	}
+
 	// Marae Lassel uses SemiBarrenRock (14) even in the upland meadow.
 	// The Region's scenery slots distinguish broadleaves (2), firs (10)
 	// and ferns (19) from lowland scrub (22/23) and swamp trees (30).
@@ -80,7 +90,7 @@ namespace AcWinterShelter
 	}
 
 	/**
-	 * A landblock's ground as fractions of its own vertices: land (not water), warm land (in a warm region or carrying
+	 * A landblock's ground as fractions of its own vertices: land (not water), warm land (in a snowless region or carrying
 	 * a tropical grove), and grove land alone. Arid desert shelter stays exclusively in AcSpringAridity.
 	 */
 	struct FBlockClimate
@@ -119,7 +129,7 @@ namespace AcWinterShelter
 				{
 					++Grove;
 				}
-				if (IsTropicalIsland(Region) || bGrove)
+				if (IsSnowlessRegion(Region) || bGrove)
 				{
 					++Warm;
 				}

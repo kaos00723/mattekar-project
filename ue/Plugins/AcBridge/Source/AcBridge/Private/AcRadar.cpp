@@ -1493,6 +1493,6 @@ TSharedRef<SWidget> UAcRadarWidget::RebuildWidget()
 		BuildNavigation(*Stack, *Plates);
 		BuildCompassMenu(*Canvas);
 	}
-
+	SetHudLayoutRoot(RadarPanelFrame); // #8902: every build; the Compass menu's canvas hides the frame from the base.
 	return Super::RebuildWidget();
 }

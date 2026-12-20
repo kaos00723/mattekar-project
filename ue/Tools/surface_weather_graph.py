@@ -324,7 +324,8 @@ return lerp(1.0, Exposure, saturate(HasHeight));
 def compose_wet_only(mat, base_color, base_pin, mf_obj, world_mpc_obj, coverage_default_obj,
                      x=-200, y=0, allow_snow=True, dry_roughness_source=None,
                      dry_specular_source=None, world_normal_source=None,
-                     coverage_height_bias_m=0.0, snow_override_weight=None):
+                     coverage_height_bias_m=0.0, snow_override_weight=None,
+                     snow_normal_source=None):
     """Compose the coverage-aware non-terrain damp and settled-snow response.
 
     Terrain keeps the richer MF_AcSurfaceWeather path. Live verification showed that function-call
@@ -336,6 +337,9 @@ def compose_wet_only(mat, base_color, base_pin, mf_obj, world_mpc_obj, coverage_
     do not erase an already visible wet or snow response.
     The response preserves the dry material's broad roughness instead of replacing it with a smooth
     shell: a low roughness target made live roofs read as glass, while macro breakup read as mold.
+    snow_normal_source, when given, is the world normal the snow slope gate and its breakup
+    projection read in place of world_normal_source: a per-triangle rain normal would give every
+    face one snow value and a snowline along the mesh edges.
     """
     mel = unreal.MaterialEditingLibrary
     mp = unreal.MaterialProperty
@@ -348,6 +352,13 @@ def compose_wet_only(mat, base_color, base_pin, mf_obj, world_mpc_obj, coverage_
     normal_z.set_editor_property("r", False); normal_z.set_editor_property("g", False)
     normal_z.set_editor_property("b", True); normal_z.set_editor_property("a", False)
     mel.connect_material_expressions(normal, "", normal_z, "")
+    snow_normal, snow_normal_z = normal, normal_z
+    if snow_normal_source:
+        snow_normal = snow_normal_source
+        snow_normal_z = _expr(mat, unreal.MaterialExpressionComponentMask, x - 260, y + 140)
+        for channel, keep in (("r", False), ("g", False), ("b", True), ("a", False)):
+            snow_normal_z.set_editor_property(channel, keep)
+        mel.connect_material_expressions(snow_normal, "", snow_normal_z, "")
     normal_xy = _expr(mat, unreal.MaterialExpressionComponentMask, x - 420, y + 300)
     normal_xy.set_editor_property("r", True); normal_xy.set_editor_property("g", True)
     normal_xy.set_editor_property("b", False); normal_xy.set_editor_property("a", False)
@@ -944,7 +955,7 @@ return saturate(lerp(Fallback, History, UseHistory) * Enabled);
     snow_upward = _expr(mat, unreal.MaterialExpressionSmoothStep, x + 2900, y + 620)
     mel.connect_material_expressions(_const(mat, 0.35, x + 2740, y + 700), "", snow_upward, "Min")
     mel.connect_material_expressions(_const(mat, 0.82, x + 2740, y + 750), "", snow_upward, "Max")
-    mel.connect_material_expressions(normal_z, "", snow_upward, "Value")
+    mel.connect_material_expressions(snow_normal_z, "", snow_upward, "Value")
     snow_vertical_response = _expr(mat, unreal.MaterialExpressionScalarParameter, x + 2900, y + 780)
     snow_vertical_response.set_editor_property("parameter_name", "SurfaceSnowVerticalResponse")
     snow_vertical_response.set_editor_property("default_value", 0.0)
@@ -1057,7 +1068,7 @@ return saturate(lerp(0.72, 1.0, lerp(0.5, AnimatedShape, AnimatedFade)));
 """)
     mel.connect_material_expressions(snow_texture_uv, "", snow_breakup, "UV")
     mel.connect_material_expressions(absolute_pos, "", snow_breakup, "WorldPos")
-    mel.connect_material_expressions(normal, "", snow_breakup, "WorldNormal")
+    mel.connect_material_expressions(snow_normal, "", snow_breakup, "WorldNormal")
     mel.connect_material_expressions(snow_world_projection, "", snow_breakup, "UseWorld")
     mel.connect_material_expressions(snow_alpha, "", snow_breakup, "Gate")
     textured_snow_alpha = _expr(mat, unreal.MaterialExpressionMultiply, x + 4180, y + 620)

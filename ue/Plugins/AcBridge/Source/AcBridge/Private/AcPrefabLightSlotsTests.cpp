@@ -500,6 +500,19 @@ bool FAcPassageQuartzTest::RunTest(const FString&)
 	Props.Add(Slot.PrefabClearance());
 	TestTrue(TEXT("A prop at the fitted root blocks the light"),
 		AcPrefabLightSlots::Resolve(Room, {}, Props).States[0] == EAcLightSlotState::Blocked);
+	const FTransform Preferred = Slot.Mount;
+	Room.bRetailLightsFirst = true;
+	Room.FitPassageQuartz(8, Props);
+	const FVector Reflected = Preferred.GetLocation() * FVector(-1., 1., 1.);
+	TestTrue(TEXT("A blocked grade keeps its station on the opposite bank"),
+		Slot.Mount.GetLocation().Equals(Reflected) && AcPrefabLightSlots::Resolve(Room, {}, Props).LightCount == 1);
+	TestTrue(TEXT("A retail torch also suppresses the opposite bank"),
+		AcPrefabLightSlots::Resolve(Room, LandingTorch, Props).States[0] == EAcLightSlotState::Suppressed);
+	Props.Add(Slot.PrefabClearance());
+	Room.FitPassageQuartz(8, Props);
+	TestTrue(TEXT("Two obstructions keep the original blocked slot"),
+		Slot.Mount.Equals(Preferred) && AcPrefabLightSlots::Resolve(Room, {}, Props).LightCount == 0);
+	Room.bRetailLightsFirst = false;
 
 	Room.Name = TEXT("narrow-end");
 	Room.FitPassageQuartz(1);

@@ -100,30 +100,10 @@ void UAcRynthWorldDomain::Redraw(UWorld& World)
 		ShapeMesh->SetCastShadow(false);
 		ShapeMesh->RegisterComponentWithWorld(&World);
 	}
-	const TArray<AcRynthWorld::FMesh> Meshes = AcRynthWorld::BuildMeshes(*Shapes, World.OriginLocation);
-	TArray<FVector> Vertices;
-	TArray<int32> Indices;
-	TArray<FColor> Colors;
-	for (const AcRynthWorld::FMesh& Mesh : Meshes)
-	{
-		const int32 Base = Vertices.Num();
-		Vertices.Append(Mesh.Vertices);
-		Colors.SetNum(Vertices.Num());
-		for (int32 Vertex = Base; Vertex < Vertices.Num(); ++Vertex)
-		{
-			Colors[Vertex] = Mesh.Color;
-		}
-		for (const int32 Index : Mesh.Indices)
-		{
-			Indices.Add(Base + Index);
-		}
-	}
-	// The vertex colour carries the ARGB's bytes as sent; M_RynthShape draws them as display values.
-	ShapeMesh->CreateMeshSection(0, Vertices, Indices, {}, {}, Colors, {}, false);
+	const int32 MeshCount = AcRynthWorld::FillShapeMesh(*ShapeMesh, *Shapes, World.OriginLocation);
 	ShapeMesh->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, ShapeMaterialPath));
-	UE_LOG(LogAcRynthWorld, Verbose, TEXT("Rynth shapes: %d in landblock 0x%08X as %d meshes, first vertex %s."),
-		static_cast<int32>(Shapes->Shapes.size()), Shapes->Landblock, Meshes.Num(),
-		Meshes.Num() > 0 && Meshes[0].Vertices.Num() > 0 ? *Meshes[0].Vertices[0].ToString() : TEXT("none"));
+	UE_LOG(LogAcRynthWorld, Verbose, TEXT("Rynth shapes: %d in landblock 0x%08X as %d meshes, bounds %s."),
+		static_cast<int32>(Shapes->Shapes.size()), Shapes->Landblock, MeshCount, *ShapeMesh->Bounds.GetBox().ToString());
 	DrawnOrigin = World.OriginLocation;
 	bDrawn = true;
 }

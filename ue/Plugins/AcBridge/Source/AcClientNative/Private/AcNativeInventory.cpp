@@ -891,7 +891,20 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 	const bool bEndowment = Intent.Kind == AcCore::EInventoryIntent::UseEndowment;
 	const bool bUse = Intent.Kind == AcCore::EInventoryIntent::Use || Intent.Kind == AcCore::EInventoryIntent::UseOnTarget ||
 		bEndowment;
-	if (Combat.IsAttacking() || (bUse && (bUseDoneUncertain || Now < LastItemUse + ItemUseInterval)))
+	const bool bPaced = bUse && Now < LastItemUse + ItemUseInterval;
+	if (bPaced && !Combat.IsAttacking() && !bUseDoneUncertain && !RynthSend.bActive && Intent.ItemId != LastItemUseId)
+	{
+		// Retail's ItemHolder::UseObject (0x5898B0) drops a use inside 0.2 s of the last one, but a plugin is told it
+		// went (#5643) and waits for a reply that never comes (#8878). Send a use of another object once the interval
+		// passes instead; a repeat on the same object is still dropped, so a double use cannot open and close a corpse.
+		DeferredItemUse = Command;
+		DeferredItemUseTicket = DecalInventoryTicket;
+		DecalInventoryTicket = 0;
+		PendingInventoryRequestId = 0;
+		bPendingExternalClose = false;
+		return;
+	}
+	if (Combat.IsAttacking() || (bUse && (bUseDoneUncertain || bPaced)))
 	{
 		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0,
 			Combat.IsAttacking() ? TEXT("You cannot move or use an item while attacking.") : TEXT("Wait before using another item."));
@@ -957,6 +970,7 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 	if (bUse && WorldState.GetObjects().count(Intent.ItemId) != 0)
 	{
 		LastItemUse = Now;
+		LastItemUseId = Intent.ItemId;
 	}
 	if (PendingInventory.Refusal != AcCore::EInventoryRefusal::None)
 	{
@@ -1045,6 +1059,19 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 			PostGameplayNotice(*SentNotice);
 		}
 	}
+}
+
+void FAcNativeSessionWorker::PumpDeferredItemUse(double Now)
+{
+	if (!DeferredItemUse || Now < LastItemUse + ItemUseInterval || bCloseRequested.load())
+	{
+		return;
+	}
+	const FAcNativeInventoryCommand Command = MoveTemp(*DeferredItemUse);
+	DeferredItemUse.Reset();
+	DecalInventoryTicket = DeferredItemUseTicket;
+	DeferredItemUseTicket = 0;
+	SendInventory(Command, Now);
 }
 
 bool FAcNativeSessionWorker::SendInventoryDecision(uint32 ItemId, double Now, bool bObserveWorldUse)

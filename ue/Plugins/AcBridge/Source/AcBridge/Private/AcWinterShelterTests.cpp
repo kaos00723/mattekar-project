@@ -7,6 +7,7 @@
 #include "AcFarTerrainMesh.h"
 #include "AcMusicNamedRegionTable.h"
 #include "AcSeasonCover.ush"
+#include "Util/AcWinterCap.h"
 #include "Util/AcWinterShelter.h"
 
 #include "Misc/AutomationTest.h"
@@ -120,6 +121,45 @@ bool FAcWinterShelterRegionsTest::RunTest(const FString&)
 	TestFalse(TEXT("Holtburg, 0xA9B4, keeps its Winter"), IsWarm(0xA9B4));
 	TestFalse(TEXT("the Halaetan Isles keep their snow"),
 		AcWinterShelter::IsTropicalIsland(EAcMusicNamedRegion::HalaetanIsles));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterShelterSnowlessCanyonTest,
+	"Mattekar.Seasons.WinterShelter.SnowlessCanyon",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterShelterSnowlessCanyonTest::RunTest(const FString&)
+{
+	using namespace AcWinterShelter;
+	FAcMusicNamedRegionTable Table;
+	FString Error;
+	if (!TestTrue(TEXT("the shipped named-region table loads"), Table.LoadShipped(Error)))
+	{
+		AddError(Error);
+		return false;
+	}
+	// #8907: Fort Tethana's bare rock (type 0), under the Remastered canyon whose ground stays dry in Winter, against
+	// the same rock at Holtburg. Each block's window is its own region's ground.
+	TArray<uint16> Rock;
+	Rock.Init(0, 81);
+	const auto ShelterIn = [&Rock](EAcMusicNamedRegion Region)
+	{
+		return BlockValue(0, 0, [&Rock, Region](int32, int32) { return CountBlock(Rock, 9, Region); });
+	};
+	const EAcMusicNamedRegion Tethana = Table.Find(0x2581);
+	TestTrue(TEXT("Fort Tethana, 0x2581, is in the Northern Direlands"), Tethana == EAcMusicNamedRegion::NorthernDirelands);
+	TestEqual(TEXT("the canyon's ground is sheltered from Winter"), ShelterIn(Tethana), 1.0f);
+	const float Holtburg = ShelterIn(Table.Find(0xA9B4));
+	TestEqual(TEXT("Holtburg's ground is not"), Holtburg, 0.0f);
+
+	// The gate every roof cap, wall top and roof snow slab passes (AcWinterCap::ResolveAffinity), at the load the same
+	// rock carries at Fort Tethana's height in full Winter.
+	constexpr float RockLoad = 0.528f;
+	TestEqual(TEXT("a roof in the canyon takes no Winter snow"),
+		AcWinterCap::ResolveAffinity(Apply(RockLoad, ShelterIn(Tethana)), 1.0f, ShelterIn(Tethana)), 0.0f);
+	TestEqual(TEXT("a roof at Holtburg keeps its snow"),
+		AcWinterCap::ResolveAffinity(Apply(RockLoad, Holtburg), 1.0f, Holtburg), RockLoad);
+	TestFalse(TEXT("the Halaetan Isles keep their snow"), IsSnowlessRegion(EAcMusicNamedRegion::HalaetanIsles));
 	return true;
 }
 

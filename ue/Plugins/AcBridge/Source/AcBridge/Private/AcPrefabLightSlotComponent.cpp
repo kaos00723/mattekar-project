@@ -193,17 +193,19 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 	float MineralRadiusCm = 12.f;
 	float MineralFalloff = 2.4f;
 	FVector ScatterOffset = FVector::ZeroVector;
-	const bool bFloorQuartz = bRecessedQuartz && Mount.GetUnitAxis(EAxis::Y).Z > .99;
+	const FVector MineralNormal = Mount.GetUnitAxis(EAxis::Y);
+	const bool bFloorQuartz = bRecessedQuartz && !bCeilingQuartz && MineralNormal.Z > .8;
 	if (bFloorQuartz)
 	{
-		// Lift the diffuse pool just enough to pick out the arch. The
-		// embedded facets supply the highlights on the walking surface.
+		// Cast along the face normal so the pool reaches the toe of a
+		// steep flight. The embedded facets supply the highlights.
+		const bool bOnSlope = MineralNormal.Z < .99;
 		MineralTint = FLinearColor(1.f, .61f, .32f);
-		MineralIntensity = 35.f;
-		MineralReachCm = 970.f;
-		MineralRadiusCm = 45.f;
-		MineralFalloff = 2.8f;
-		ScatterOffset = FVector::UpVector * 122. - Mount.TransformVector(AcQuartzGlowOffset);
+		MineralIntensity = bOnSlope ? 88.f : 35.f;
+		MineralReachCm = bOnSlope ? 1190.f : 970.f;
+		MineralRadiusCm = bOnSlope ? 64.f : 45.f;
+		MineralFalloff = bOnSlope ? 2.2f : 2.8f;
+		ScatterOffset = MineralNormal * (bOnSlope ? 200. : 122.) - Mount.TransformVector(AcQuartzGlowOffset);
 	}
 	else if (bRecessedQuartz && bCeilingQuartz)
 	{
@@ -215,6 +217,12 @@ bool UAcPrefabLightSlotComponent::BuildWallTorch(UStaticMeshComponent& Anchor)
 		MineralIntensity = bCentral ? 99.f : bExits ? 77.f : 60.f;
 		MineralReachCm = bCentral ? 1275.f + FMath::Max(0.f, static_cast<float>(Mount.GetLocation().Z) + 66.f) :
 			bExits ? 1060.f : 1130.f;
+		// The tilted lid over the landing rises another three metres
+		// from its low edge to the centre. Keep the toe inside the pool.
+		if (bCentral && MineralNormal.Z > -.99 && MineralNormal.Z < -.8)
+		{
+			MineralReachCm += 300.f;
+		}
 		MineralRadiusCm = 38.f;
 		ScatterOffset = Mount.TransformVectorNoScale(FVector(13., 66., 42.));
 	}
@@ -653,7 +661,7 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 	// A junction can show a bank and a vault simultaneously. Each slot
 	// clears only its own two vectors as the room streams or changes view.
 	// The vault chart projects onto the horizontal plane in either direction.
-	const bool bHorizontal = bCeilingQuartz || (bRecessedQuartz && Mount.GetUnitAxis(EAxis::Y).Z > .99);
+	const bool bHorizontal = bCeilingQuartz || (bRecessedQuartz && Mount.GetUnitAxis(EAxis::Y).Z > .8);
 	const int32 DataIndex = bHorizontal ? 8 : 0;
 	if (UStaticMeshComponent* Previous = MineralWall.Get())
 	{
@@ -667,7 +675,10 @@ void UAcPrefabLightSlotComponent::UpdateMineral(bool bEnabled)
 		// Both finishes read the mount and strike in the generated tile's
 		// local centimetres. A zero strike leaves the ordinary rock untouched.
 		const FTransform Local = Mount.GetRelativeTransform(Wall->GetRelativeTransform());
-		const FVector Strike = Local.GetUnitAxis(EAxis::X);
+		// The ceiling shader projects both axes from this vector. X
+		// scale selects the light profile, Z sizes just the fracture.
+		const double VeinScale = bRecessedQuartz && bCeilingQuartz ? Mount.GetScale3D().Z : 1.;
+		const FVector Strike = Local.GetUnitAxis(EAxis::X) / FMath::Max(.1, VeinScale);
 		const double Seed = 1. + static_cast<double>(AnchorCellId % 127u) / 127.;
 		const double Growth = bCoolQuartz ? (bSeam ? .74 : Width > 2. ? 1.4 : 1.) : 0.;
 		Wall->SetCustomPrimitiveDataVector4(DataIndex, FVector4(Local.GetTranslation(), Growth));

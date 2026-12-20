@@ -10,6 +10,7 @@
 #include "AcHoltburgCommonStones.h"
 #include "AcBiomeDressingDomain.h"
 #include "AcBiomeLawnClumps.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcVolcanicWallDressing.h"
 #include "AcBiomeAuthoredMotion.h"
@@ -314,6 +315,12 @@ bool UAcBiomeDressingDomain::StartBlock(uint32 Landblock, UWorld& World)
 		const bool bWall = AcVolcanicWall::IsSpecies(Group.Binding->SpeciesKey);
 		const bool bTerrainOutcrop = Group.Binding->SpeciesKey.StartsWith(TEXT("species/terrain-outcrop-"));
 		if (bTerrainOutcrop) { Component->ComponentTags.Add(TEXT("terrain-outcrop")); }
+		// Walls and outcrops wear the landblock's terrain material (BindTerrain), so they keep its native share.
+		const UStaticMesh* DrawnMesh = Component->GetStaticMesh();
+		if (!bWall && !bTerrainOutcrop && DrawnMesh)
+		{
+			AcDungeonAmbientChannels::SelectPropIfAuthored(*Component, *DrawnMesh);
+		}
 		if (bWall)
 		{
 			Component->ComponentTags.Add(TEXT("volcanic-wall"));

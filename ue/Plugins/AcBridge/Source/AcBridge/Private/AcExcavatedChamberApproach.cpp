@@ -477,7 +477,9 @@ static FVector ChamberOffset(const FVector& P, double& OutCut, FChamberFloor& Ou
 
 		// Keep the overhead quartz bed and the two mouth returns in place.
 		// A cap on the drop leaves headroom above the highest walkable bank.
-		const double Drop = Roof * Upper * (53. * Block - 6. + 21. * Split);
+		// The high beds cut back into the crown as far as the low
+		// beds project. Leave the fault, quartz seat and returns intact.
+		const double Drop = Roof * Upper * (53. * Block - 35. + 21. * Split - 36. * Fault);
 		Offset.Z -= FMath::Min(Drop, FMath::Max(0., P.Z + Offset.Z - 580.));
 		OutCut = FMath::Lerp(OutCut, Block, Upper);
 	}

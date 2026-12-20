@@ -235,5 +235,7 @@ ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/MossGarden/modules.mesh.json f
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/SanctuaryEarthen/trial.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/GrayBoulders/*.mesh.json filter=lfs diff=lfs merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/FarmedPines/*.mesh.json filter=lfs -diff merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/WorldArt/JungleCanopy/*.mesh.json filter=lfs -diff merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/WorldArt/RedGiants/*.mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Sho/FoldingScreen/*.mesh.json filter=lfs diff=lfs merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Sho/LowTable/*.mesh.json filter=lfs diff=lfs merge=lfs -text

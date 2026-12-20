@@ -1,4 +1,4 @@
-"""Validated public sandstone payload and thirteen permanent World Art routes."""
+"""Validated public sandstone payload and World Art routes."""
 import hashlib
 import json
 from pathlib import Path
@@ -8,8 +8,16 @@ from tools.rendition import catalog_v1 as catalog
 SOURCE = Path(__file__).resolve().parents[2]/'ue/SourceArt/Mattekar/Rendition/WorldArt/DesertSandstone'
 ASSET_ROOT = '/Game/Mattekar/Rendition/WorldArt/DesertSandstone'
 RECIPE = 'mattekar-desert-sandstone-family-v1'
-IDENTITIES = {0x020003E2,0x020005CA,0x020005CC,0x020005CE,0x020005CF,0x0200068B,
+IDENTITIES = {0x020003CB,0x020003E2,0x020004BF,0x020005CA,0x020005CC,0x020005CE,0x020005CF,0x020005D0,0x0200068B,
               0x020006C8,0x020006C9,0x020006CB,0x020006D0,0x020006D1,0x01000F9F,0x01000FA0}
+
+
+def stone_finish(identity):
+    if identity=='020003CB':
+        return 'M_VolcanicBasalt'
+    if identity in ('020005D0','020004BF'):
+        return 'M_PaleGneiss'
+    return 'M_DesertSandstone'
 
 
 def validate_cluster_grounding(geometry):
@@ -41,11 +49,12 @@ def validate_source(source=SOURCE):
             or payload['spdx_license']!='MIT' or payload['generated_collision']!='None'
             or payload['coordinate_system']!='UE-local-centimetres-clockwise'
             or {int(value,16) for value in payload['routes']}!=IDENTITIES
-            or len(payload['assets'])!=11
+            or len(payload['assets'])!=14
             or set(payload['routes'].values())!=set(payload['assets'])):
         raise ValueError('Invalid sandstone payload identity/license/routes')
     expected = {spec['file'] for spec in payload['assets'].values()} | {
-        'sandstone.hlsl','sandstone-base.png','sandstone-surface.png'}
+        'sandstone.hlsl','sandstone-base.png','sandstone-surface.png',
+        'gneiss.hlsl','gneiss-base.png','gneiss-surface.png','basalt.hlsl'}
     if set(payload['files'])!=expected:
         raise ValueError('Incomplete sandstone payload')
     for name,digest in payload['files'].items():

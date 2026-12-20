@@ -1,5 +1,6 @@
 #include "AcStatusOnlyPanel.h"
 
+#include "AcInventoryWidgetParts.h"
 #include "AcMapRetailLayout.h"
 #include "AcTextStyle.h"
 #include "AcUiPresentation.h"
@@ -142,6 +143,28 @@ FText FAcStatusOnlyPanelSnapshot::FormatVram() const
 		FText::AsNumber(UsedRounded));
 }
 
+FText FAcStatusOnlyPanelSnapshot::FormatBurden() const
+{
+	if (!bBurdenValid || BurdenCapacity <= 0)
+	{
+		return NSLOCTEXT("AcStatusOnly", "BurdenUnavailable", "Unavailable");
+	}
+	const AcInventoryWidgetParts::FBurden Burden = AcInventoryWidgetParts::DescribeBurden(BurdenCurrent, BurdenCapacity);
+	return FText::Format(NSLOCTEXT("AcStatusOnly", "BurdenValue", "{0} / {1} ({2}%)"),
+		FText::AsNumber(FMath::Max(0, BurdenCurrent)), FText::AsNumber(BurdenCapacity), FText::AsNumber(Burden.Percent));
+}
+
+FLinearColor FAcStatusOnlyPanelSnapshot::GetBurdenColor() const
+{
+	if (!bBurdenValid || BurdenCapacity <= 0)
+	{
+		return AcTextStyle::TextMuted();
+	}
+	const AcInventoryWidgetParts::FBurden Burden = AcInventoryWidgetParts::DescribeBurden(BurdenCurrent, BurdenCapacity);
+	return Burden.bHeavilyEncumbered ? AcTextStyle::Negative()
+		: Burden.bEncumbered ? AcTextStyle::Warning() : AcTextStyle::Text();
+}
+
 FText FAcStatusOnlyPanelSnapshot::FormatRendererPhase() const
 {
 	return bRendererHibernated
@@ -211,11 +234,13 @@ void SAcStatusOnlyPanel::Construct(const FArguments& InArgs)
 		TargetLabelText, TargetValueText);
 	AddDetailRow(*DetailsGrid, 1, NSLOCTEXT("AcStatusOnly", "Stance", "Stance"),
 		StanceLabelText, StanceValueText);
-	AddDetailRow(*DetailsGrid, 2, NSLOCTEXT("AcStatusOnly", "Location", "Location"),
+	AddDetailRow(*DetailsGrid, 2, NSLOCTEXT("AcStatusOnly", "Burden", "Burden"),
+		BurdenLabelText, BurdenValueText);
+	AddDetailRow(*DetailsGrid, 3, NSLOCTEXT("AcStatusOnly", "Location", "Location"),
 		LocationLabelText, LocationValueText);
-	AddDetailRow(*DetailsGrid, 3, NSLOCTEXT("AcStatusOnly", "Link", "Link"),
+	AddDetailRow(*DetailsGrid, 4, NSLOCTEXT("AcStatusOnly", "Link", "Link"),
 		LinkLabelText, LinkValueText);
-	AddDetailRow(*DetailsGrid, 4, NSLOCTEXT("AcStatusOnly", "VideoMemory", "Video Memory"),
+	AddDetailRow(*DetailsGrid, 5, NSLOCTEXT("AcStatusOnly", "VideoMemory", "Video Memory"),
 		VramLabelText, VramValueText);
 
 	ChildSlot
@@ -415,7 +440,8 @@ void SAcStatusOnlyPanel::AddVitalRow(SGridPanel& Grid, int32 Row, const FText& L
 void SAcStatusOnlyPanel::AddDetailRow(SGridPanel& Grid, int32 Row, const FText& Label,
 	TSharedPtr<STextBlock>& OutLabel, TSharedPtr<STextBlock>& OutValue)
 {
-	const float BottomPad = Row < 4 ? 4.0f : 0.0f;
+	constexpr int32 LastDetailRow = 5;
+	const float BottomPad = Row < LastDetailRow ? 4.0f : 0.0f;
 	Grid.AddSlot(0, Row)
 		.VAlign(VAlign_Top)
 		.Padding(FMargin(0.0f, 0.0f, 16.0f, BottomPad))
@@ -649,7 +675,7 @@ void SAcStatusOnlyPanel::RefreshTheme()
 
 	const TSharedPtr<STextBlock> MutedLabels[] = {
 		HealthLabelText, StaminaLabelText, ManaLabelText,
-		TargetLabelText, StanceLabelText, LocationLabelText, LinkLabelText, VramLabelText,
+		TargetLabelText, StanceLabelText, BurdenLabelText, LocationLabelText, LinkLabelText, VramLabelText,
 		TapersLabelText, ScarabsLabelText,
 		ActivityHeadingText, ActivityEmptyText, ComponentsHeadingText,
 	};
@@ -679,6 +705,11 @@ void SAcStatusOnlyPanel::RefreshTheme()
 	{
 		TargetValueText->SetFont(BodyFont);
 		TargetValueText->SetColorAndOpacity(LastSnapshot.bHasTarget ? Text : TextMuted);
+	}
+	if (BurdenValueText)
+	{
+		BurdenValueText->SetFont(BodyFont);
+		BurdenValueText->SetColorAndOpacity(LastSnapshot.GetBurdenColor());
 	}
 	if (LinkValueText)
 	{
@@ -767,6 +798,11 @@ void SAcStatusOnlyPanel::UpdateSnapshot(const FAcStatusOnlyPanelSnapshot& InSnap
 	{
 		StanceValueText->SetText(FAcStatusOnlyPanelSnapshot::FormatStance(LastSnapshot.CombatMode));
 	}
+	if (BurdenValueText)
+	{
+		BurdenValueText->SetText(LastSnapshot.FormatBurden());
+		BurdenValueText->SetColorAndOpacity(LastSnapshot.GetBurdenColor());
+	}
 	if (LocationValueText)
 	{
 		LocationValueText->SetText(LastSnapshot.FormatLocation());
@@ -852,6 +888,16 @@ FText SAcStatusOnlyPanel::GetLinkText() const
 FText SAcStatusOnlyPanel::GetVramText() const
 {
 	return VramValueText ? VramValueText->GetText() : FText::GetEmpty();
+}
+
+FText SAcStatusOnlyPanel::GetBurdenText() const
+{
+	return BurdenValueText ? BurdenValueText->GetText() : FText::GetEmpty();
+}
+
+FLinearColor SAcStatusOnlyPanel::GetBurdenTextColor() const
+{
+	return BurdenValueText ? BurdenValueText->GetColorAndOpacity().GetSpecifiedColor() : FLinearColor::Transparent;
 }
 
 bool SAcStatusOnlyPanel::IsComponentsBlockShown() const

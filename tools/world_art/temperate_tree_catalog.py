@@ -42,9 +42,42 @@ CONIFER_ALIASES = {
 # own two native collision cylinders (020002D7 has a single native cylinder).
 BROADLEAF_ALIASES = {
     0x020002DC: 'temperate-small-twin-broadleaf',
+    # Same fork and bare crown as 04BE. The placement selects its olive finish.
+    0x020012FF: 'temperate-forked-weeping-tree',
+}
+
+JUNGLE_FANS = {
+    0x02000E71: 'jungle-split-evergreen-tree',
+    0x02000E72: 'jungle-folded-evergreen-tree',
+    0x020007DA: 'jungle-high-evergreen-tree',
+    0x020007BF: 'jungle-striped-evergreen-tree',
+}
+
+# Same visible parts, shorter native cylinders.
+JUNGLE_ALIASES = {
+    0x020007BE: JUNGLE_FANS[0x02000E71],
+    0x020007DB: JUNGLE_FANS[0x02000E72],
+}
+
+RIBBED_PODS = {
+    0x020014B7: 'ribbed-pod-drift',
+    0x02000A34: 'ribbed-pod-shore',
+}
+
+GIANT_FLOWERS = {
+    0x02000583: 'giant-blades',
+    0x020004C1: 'giant-violet',
+    0x020004C2: 'giant-ruby',
+}
+
+FLOWERING_MOUNDS = {
+    0x02001293: 'temperate-violet-mound',
+    0x02001294: 'temperate-gold-mound',
 }
 
 CORNER_FOLIAGE = {
+    **JUNGLE_FANS,
+    **FLOWERING_MOUNDS,
     0x020003EA: 'temperate-bent-evergreen-tree',
     0x020003EB: 'temperate-small-bent-evergreen-tree',
     0x020003ED: 'temperate-low-green-wetland',
@@ -92,6 +125,22 @@ CORNER_FOLIAGE = {
     0x02001064: 'temperate-world-fern',
     0x0200035F: 'temperate-shrub-stones',
     0x02001065: 'temperate-fern-stones',
+}
+
+
+# Exact geometry aliases (the scenery audit's same-geometry-same-texture fits): retail models whose
+# drawn faces, UVs and surfaces equal a bound model's under other part DIDs. They reuse its payload
+# under their own bundle; native collision, scale, scripts and gameplay identity stay their own
+# (0x02001067 has no collision sphere where 0x02001064 has one). 0x010031AF is a bare GfxObj
+# placement of the fern-stones geometry.
+EXACT_ALIASES = {
+    0x020007D9: 'temperate-small-bent-evergreen-tree',
+    0x02001067: 'temperate-world-fern',
+    0x02001C36: 'temperate-open-broadleaf-tree',
+    0x02001C34: 'academy-upright-broadleaf-tree',
+    0x02001C31: 'temperate-woodland-broadleaf-tree',
+    0x02001003: 'temperate-round-broadleaf-tree',
+    0x010031AF: 'temperate-fern-stones',
 }
 
 
@@ -152,11 +201,13 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
         raise ValueError('Temperate tree must have original MIT provenance')
     if asset == 'temperate-shrub-stones':
         validate_shrub_stone_surface(source)
-    if asset == 'academy-low-open-fern':
+    if (asset == 'academy-low-open-fern' or asset in JUNGLE_FANS.values()
+            or asset in FLOWERING_MOUNDS.values() or asset in GIANT_FLOWERS.values()
+            or asset in RIBBED_PODS.values()):
         surface = provenance['surface']
         if (_content_sha256(source / surface['shader']) != surface['shader_sha256']
                 or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
-            raise ValueError('Academy fern surface or mesh payload does not match provenance')
+            raise ValueError(asset + ' surface or mesh payload does not match provenance')
     if _content_sha256(source / (asset + '.glb')) != provenance['export']['sha256']:
         raise ValueError('Temperate tree GLB does not match provenance')
     def project(slug):
@@ -165,7 +216,8 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
     bundle_key = project(bundle_slug or asset)
     record = catalog.RecordSpec(
         payload_key=project(asset + '-payload'),
-        target_key=catalog.AssetKey(catalog.Namespace.AC_PORTAL,catalog.AssetKind.SETUP,
+        target_key=catalog.AssetKey(catalog.Namespace.AC_PORTAL,
+                                   catalog.AssetKind.GFX_OBJ if setup_did >> 24 == 1 else catalog.AssetKind.SETUP,
                                    catalog.AssetIdentity.did32(setup_did)),
         family=catalog.PresentationFamily.WORLD_ART,
         rendition=catalog.Rendition.REMASTERED,
@@ -189,8 +241,45 @@ def build_specs():
                             'temperate-wind-broadleaf', BROADLEAF_MESH_PATH, 0x02000246,
                             'mattekar-temperate-wind-broadleaf-v1', 1)
     records, bundles = broadleaf
+    asset = 'jungle-canopy'
+    mesh = f'/Game/Mattekar/Rendition/WorldArt/JungleCanopy/{asset}/StaticMeshes/{asset}.{asset}'
+    canopy = _tree_specs(SOURCE.with_name('JungleCanopy'), asset, mesh, 0x020007D4,
+                         'mattekar-jungle-canopy-v1', 3)
+    records += canopy[0]
+    bundles += canopy[1]
+    asset = 'olthoi-spire'
+    mesh = f'/Game/Mattekar/Rendition/WorldArt/OlthoiSpire/{asset}/StaticMeshes/{asset}.{asset}'
+    spire = _tree_specs(SOURCE.with_name('OlthoiSpire'), asset, mesh, 0x02000AB6,
+                        'mattekar-olthoi-spire-v1', 1)
+    records += spire[0]
+    bundles += spire[1]
+    asset = 'hooked-volcanic'
+    mesh = f'/Game/Mattekar/Rendition/WorldArt/HookedVolcanic/{asset}/StaticMeshes/{asset}.{asset}'
+    hooked = _tree_specs(SOURCE.with_name('HookedVolcanic'), asset, mesh, 0x020007BC,
+                         'mattekar-hooked-volcanic-v1', 1)
+    records += hooked[0]
+    bundles += hooked[1]
+    for asset, setup in (('red-snag', 0x020012FE), ('red-spire', 0x0200129A), ('red-fir', 0x0200129B)):
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/RedGiants/{asset}/StaticMeshes/{asset}.{asset}'
+        giant = _tree_specs(SOURCE.with_name('RedGiants'), asset, mesh, setup,
+                            'mattekar-red-forest-giants-v1', 1)
+        records += giant[0]
+        bundles += giant[1]
+    for setup, asset in RIBBED_PODS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/RibbedPods/{asset}/StaticMeshes/{asset}.{asset}'
+        pod = _tree_specs(SOURCE.with_name('RibbedPods'), asset, mesh, setup,
+                          'mattekar-ribbed-pods-v1', 1)
+        records += pod[0]
+        bundles += pod[1]
+    for setup, asset in GIANT_FLOWERS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/GiantFlowers/{asset}/StaticMeshes/{asset}.{asset}'
+        flowers = _tree_specs(SOURCE.with_name('GiantFlowers'), asset, mesh, setup,
+                              'mattekar-giant-flowers-v1', 1)
+        records += flowers[0]
+        bundles += flowers[1]
     aliases = {setup: (asset, f'{asset}-for-{setup:08x}')
-               for setup, asset in (CONIFER_ALIASES | BROADLEAF_ALIASES | MUSHROOM_ALIASES).items()}
+               for setup, asset in (CONIFER_ALIASES | BROADLEAF_ALIASES | MUSHROOM_ALIASES
+                                    | JUNGLE_ALIASES | EXACT_ALIASES).items()}
     primary = {setup: (asset, None) for setup, asset in (CORNER_CONIFERS | CORNER_FOLIAGE).items()}
     for setup, (asset, bundle_slug) in (primary | aliases).items():
         mesh = f'/Game/Mattekar/Rendition/WorldArt/TemperateCorner/{asset}/StaticMeshes/{asset}.{asset}'

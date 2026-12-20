@@ -257,7 +257,14 @@ bool AcNarrowPassage::Measure(const FAcEnvCell& Cell, FRun& OutRun)
 	const bool bOchre = Cell.Surfaces.Contains(0x08000247u);
 	if (!bOchre && !Cell.Surfaces.Contains(0x080003B8u)) { return false; }
 	OutRun = FRun();
-	if (Count == 1) { return MeasurePassageEnd(Cell, bOchre, OutRun); }
+	// Where a blind end abuts both cheeks of a split gate, retail
+	// repeats the same opening for each destination. The end profile
+	// still checks every portal and the whole fan of backing faces.
+	if (Count == 1 || (Count == 2 && Cell.Portals[0].Min.Equals(Cell.Portals[1].Min, .002) &&
+		Cell.Portals[0].Max.Equals(Cell.Portals[1].Max, .002)))
+	{
+		return MeasurePassageEnd(Cell, bOchre, OutRun);
+	}
 	if (MeasureSquareHub(Cell, bOchre, OutRun)) { return true; }
 	if (Count == 4) { return false; }
 

@@ -73,6 +73,20 @@ void AcWorldStreamerPrivate::TagSourceModel(USceneComponent& Component, uint32 M
 	Component.ComponentTags.AddUnique(SourceModelTag(ModelId));
 }
 
+void AcWorldStreamerPrivate::SelectStaticAmbient(
+	const UStaticMesh& Asset, UStaticMeshComponent& Mesh, UMeshComponent& Presented, bool bInDungeonCell)
+{
+	if (bInDungeonCell)
+	{
+		Mesh.ComponentTags.AddUnique(AcDungeonAmbientChannels::DungeonCellTag);
+	}
+	if (AcDungeonAmbientChannels::IsAuthoredArt(Asset))
+	{
+		AcDungeonAmbientChannels::SelectProp(Mesh);
+		AcDungeonAmbientChannels::SelectProp(Presented);
+	}
+}
+
 bool AcWorldStreamerPrivate::HasSourceModel(const AActor& Actor, uint32 ModelId)
 {
 	const FName Tag = SourceModelTag(ModelId);

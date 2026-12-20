@@ -2,6 +2,7 @@
 
 #include "AcCore/AcClientRuleProfile.h"
 #include "AcWorldSet.h"
+#include "Util/AcSceneryExactAliases.h"
 #include "Util/AcSeasonVegetation.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
@@ -114,7 +115,9 @@ uint32 AcDarkDestinyScenery::FindRetailSetupForWorld(uint32 SetupId)
 uint32 AcDarkDestinyScenery::PresentationSetup(uint32 SetupId)
 {
 	const uint32 RetailSetup = FindRetailSetupForWorld(SetupId);
-	return RetailSetup != 0 ? RetailSetup : SetupId;
+	const uint32 Model = RetailSetup != 0 ? RetailSetup : SetupId;
+	const uint32 Donor = AcSceneryExactAliases::FindDonor(Model);
+	return Donor != 0 ? Donor : Model;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -158,6 +161,18 @@ bool FAcDarkDestinySceneryTest::RunTest(const FString&)
 	TestTrue(TEXT("fit keeps the root and narrows the crown"),
 		Visual.GetTranslation().Equals(Anchor) && Visual.GetScale3D().X < 0.8);
 	TestEqual(TEXT("no new instance floats"), Trees->NumCustomDataFloats, 3);
+
+	// Retail exact aliases present as their donors (a retail session here: no Dark Destiny mapping applies).
+	TestEqual(TEXT("bent evergreen alias presents as the small one, not the large"),
+		PresentationSetup(0x020007D9), 0x020003EBu);
+	TestTrue(TEXT("alias keeps the conifer dusting"), AcSeasonVegetation::IsDustedConifer(PresentationSetup(0x020007D9)));
+	TestEqual(TEXT("fern alias takes the world fern's stand data"), PresentationSetup(0x02001067),
+		AcSeasonVegetation::WorldFern);
+	TestTrue(TEXT("broadleaf alias sheds in winter"),
+		AcSeasonVegetation::IsWinterBroadleaf(PresentationSetup(0x02001C36)));
+	TestEqual(TEXT("GfxObj alias presents as its Setup donor"), PresentationSetup(0x01001085), 0x020003E3u);
+	TestEqual(TEXT("a donor is itself"), PresentationSetup(0x020003EB), 0x020003EBu);
+	TestEqual(TEXT("an unrelated model is itself"), PresentationSetup(0x020003EA), 0x020003EAu);
 
 	TestTrue(TEXT("Dark Destiny 1.3"), IsDarkDestinySource(TEXT("10086-10009-10002")));
 	TestFalse(TEXT("retail"), IsDarkDestinySource(TEXT("2072-982-994")));

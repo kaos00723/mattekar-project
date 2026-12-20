@@ -11,6 +11,7 @@
 #include "AcCreatureVariantTint.h"
 #include "AcCreaturePilotFaces.h"
 #include "AcCreatureDrool.h"
+#include "AcCreatureBindings.h"
 #include "AcCreaturePilotFx.h"
 #include "AcCreatureCoveredBodies.h"
 #include "ReferenceSkeleton.h"
@@ -284,6 +285,9 @@ private:
 	/** fx.json's flares riding their bones while the pilot is drawn (AcCreaturePilotFlares.cpp). */
 	void UpdateFlares();
 	void DestroyFlares();
+	/** fx-7 floating-construct bindings, orbiting pebbles and falling dust (AcCreaturePilotBindings.cpp). */
+	void UpdateBindings(float DeltaTime);
+	void DestroyBindings();
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UNiagaraComponent>> FlareComponents;
 	bool bFxLoaded = false;
@@ -295,6 +299,27 @@ private:
 	/** One instanced mesh per active drool style (indexed by EAcCreatureDroolStyle; null when unused). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> DroolMeshes;
+	/** Bone-local binding links and underside dust points (fx-7 bindings). */
+	TArray<FAcCreaturePilotBindingLink> BindingLinks;
+	TArray<FAcCreaturePilotDustPoint> BindingDustPoints;
+	FAcCreatureBindingsSim BindingsSim;
+	bool bBindingsLive = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> BindingFilamentMesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> BindingMoteMesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> BindingPebbleMesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> BindingDustMesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BindingFilamentMaterial = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BindingMoteMaterial = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BindingPebbleMaterial = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BindingDustMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialParameterCollection> WeatherCollection = nullptr;
 };

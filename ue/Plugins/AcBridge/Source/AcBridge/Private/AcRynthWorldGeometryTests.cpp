@@ -1,10 +1,14 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcRynthWorldGeometry.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "Math/InverseRotationMatrix.h"
 #include "Math/PerspectiveMatrix.h"
 #include "Math/TranslationMatrix.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "ProceduralMeshComponent.h"
 
 // RynthLink "draw3d" (re/wire/native-rynthlink.md "Shapes in the world"): Rynth's shapes placed in UE, and the camera
 // Rynth projects with.
@@ -78,6 +82,54 @@ bool FAcRynthWorldShapesTest::RunTest(const FString&)
 	TestEqual(TEXT("it lands where UE's camera puts it (y)"), ClipY / ClipW, Expected.Y / Expected.W, 1e-3);
 	TestEqual(TEXT("depth runs 0 at the near plane to w far away"), ClipZ / ClipW, 1.0 - Expected.Z / Expected.W, 1e-3);
 	TestTrue(TEXT("dead ahead is the middle of the view"), FMath::Abs(ClipX / ClipW) < 1e-3 && FMath::Abs(ClipY / ClipW) < 1e-3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRynthWorldShapesRebaseTest, "Mattekar.NativeCore.RynthLink.WorldShapesRebase",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcRynthWorldShapesRebaseTest::RunTest(const FString&)
+{
+	// #8906: a world origin rebase moves the shape mesh (an owner-less component of the world), and a set drawn after
+	// it, placed for the new origin, landed the rebase's distance away: a portal into a dungeon lost every shape.
+	UWorld::InitializationValues Initialization;
+	Initialization.AllowAudioPlayback(false).RequiresHitProxies(false).CreatePhysicsScene(false)
+		.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false)
+		.SetTransactional(false).CreateFXSystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false, NAME_None, nullptr,
+		true, ERHIFeatureLevel::Num, &Initialization);
+	GEngine->CreateNewWorldContext(EWorldType::EditorPreview).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	};
+	UProceduralMeshComponent* ShapeMesh = NewObject<UProceduralMeshComponent>(World, NAME_None, RF_Transient);
+	ShapeMesh->RegisterComponentWithWorld(World);
+
+	// A ring around a point of landblock 0x8C04 (an Olthoi dungeon's), first in Holtburg's rebased frame.
+	AcCore::RynthLink::FDraw3D Shapes;
+	Shapes.Landblock = 0x8C040000;
+	Shapes.Shapes.push_back({RynthShapes::Ring, 0xC000FFFF, {180.0f, -6.0f, -210.0f, 2.0f, 0.15f, 0.5f}});
+	auto RingCenter = [&]()
+	{
+		return AcRynthWorld::ToUe(Shapes.Landblock, 180.0f, -6.0f, -210.0f, World->OriginLocation);
+	};
+	auto DrawnCenter = [&]()
+	{
+		const FBox Box = ShapeMesh->Bounds.GetBox();
+		return FVector(Box.GetCenter().X, Box.GetCenter().Y, Box.Min.Z);
+	};
+	TestTrue(TEXT("a rebase away from the shapes"), World->SetNewWorldOrigin(FIntVector(3253200, -3456710, 0)));
+	AcRynthWorld::FillShapeMesh(*ShapeMesh, Shapes, World->OriginLocation);
+	TestTrue(TEXT("the ring is drawn where it is"), DrawnCenter().Equals(RingCenter(), 1.0));
+
+	// The portal: the view moves to the dungeon and the origin follows it.
+	TestTrue(TEXT("a rebase to the dungeon"), World->SetNewWorldOrigin(FIntVector(2692000, -65800, 0)));
+	TestTrue(TEXT("the rebase carries the drawn ring with it"), DrawnCenter().Equals(RingCenter(), 1.0));
+	AcRynthWorld::FillShapeMesh(*ShapeMesh, Shapes, World->OriginLocation);
+	TestTrue(TEXT("the set drawn after the rebase is where it is, not shifted by the rebase again"),
+		DrawnCenter().Equals(RingCenter(), 1.0));
 	return true;
 }
 

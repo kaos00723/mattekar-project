@@ -8,9 +8,11 @@
 #include "Math/Matrix.h"
 #include "Math/Vector.h"
 
+class UProceduralMeshComponent;
+
 /**
  * Rynth's shapes in the world (RynthLink's "draw3d"; re/wire/native-rynthlink.md "Shapes in the world") as UE
- * geometry, and the camera Rynth projects its labels with. Pure: no world, no session.
+ * geometry, and the camera Rynth projects its labels with. No session; only FillShapeMesh touches a component.
  */
 namespace AcRynthWorld
 {
@@ -35,6 +37,14 @@ namespace AcRynthWorld
 	 * height, a triangle itself. Every face is emitted both ways round, so it shows from either side.
 	 */
 	TArray<FMesh> BuildMeshes(const AcCore::RynthLink::FDraw3D& Shapes, const FIntVector& OriginCm);
+
+	/**
+	 * Replaces ShapeMesh's section 0 with the shapes, coloured per vertex with their ARGB, placed for the world origin
+	 * OriginCm. The vertices already carry the placement, so the component goes back to the identity transform: a
+	 * world origin rebase moves an owner-less component of the world (UWorld::SetNewWorldOrigin), and left there it
+	 * would shift the next set by the rebase a second time (#8906). Returns the number of meshes (colours) drawn.
+	 */
+	int32 FillShapeMesh(UProceduralMeshComponent& ShapeMesh, const AcCore::RynthLink::FDraw3D& Shapes, const FIntVector& OriginCm);
 
 	/**
 	 * CAMERA from UE's view-projection (world to clip, reversed Z): the landblock under the view origin, and the

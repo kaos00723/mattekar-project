@@ -103,12 +103,18 @@ void FAcNativeSessionWorker::SendDecalInventory(const AcCore::FInventoryIntent& 
 {
 	{
 		FScopeLock Lock(&UpdateMutex);
-		if (bInventoryQueued || bUseDoneUncertain || bCloseRequested.load())
+		// Retail gates a use only on its 0.2 s pacing, never on an earlier use's UseDone, so a plugin's use goes on
+		// behind a sent use as the player's does (#6549, #8878). Other item actions still wait for that UseDone, and so
+		// does a use behind a container still opening: the tracker follows one opening, which a loot plugin relies on.
+		const bool bUseIntent = Intent.Kind == AcCore::EInventoryIntent::Use ||
+			Intent.Kind == AcCore::EInventoryIntent::UseOnTarget || Intent.Kind == AcCore::EInventoryIntent::UseEndowment;
+		const bool bBusy = bUseIntent && !ExternalContainer.IsOpening() ? IsInventoryBusyLocked() : bInventoryQueued;
+		if (bBusy || bUseDoneUncertain || bCloseRequested.load())
 		{
 			Decal->Reply(Ticket, AcDecal::EResult::Busy);
 			return;
 		}
-		bInventoryQueued = true;
+		HoldInventoryLocked();
 	}
 	DecalInventoryTicket = Ticket;
 	SendInventory(FAcNativeInventoryCommand{Intent, 0}, Now);

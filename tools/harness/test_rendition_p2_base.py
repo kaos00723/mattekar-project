@@ -16,7 +16,7 @@ from tools.interface_art import remastered_item_icons
 from tools.water import p2_catalog as water_p2_catalog
 from tools.world_art import restored_terrain_catalog, desert_cactus_catalog, desert_shrub_catalog
 from tools.world_art import temperate_tree_catalog, volcanic_pillar_catalog, volcanic_deadwood_catalog
-from tools.world_art import desert_sandstone_catalog, beach_palm_catalog, short_palm_catalog
+from tools.world_art import desert_sandstone_catalog, beach_palm_catalog, short_palm_catalog, lichen_pillar_catalog, fringed_bulb_catalog
 from tools.world_art import cave_boulder_catalog, ancient_menhir_catalog, cloud_scenery_catalog, corner_palm_catalog, sho_screen_catalog
 from tools.world_art import ancient_head_catalog, sanctuary_tablet_catalog
 from tools.world_art import sho_table_catalog, sho_urn_catalog, sho_scroll_catalog
@@ -195,7 +195,7 @@ class GeneratedBaseTests(unittest.TestCase):
         policy = authority.parse((root / authority.SIDECAR_NAME).read_bytes())
         from tools.world_art import volcanic_conifer_catalog, cobalt_crystal_catalog
         for record in (*sho_scroll_catalog.build_specs()[0], *sho_urn_catalog.build_specs()[0], *sho_table_catalog.build_specs()[0], *sho_screen_catalog.build_specs()[0], *short_palm_catalog.build_specs()[0], *corner_palm_catalog.build_specs()[0], *cave_boulder_catalog.build_specs()[0],
-                        *volcanic_conifer_catalog.build_specs()[0], *cobalt_crystal_catalog.build_specs()[0]):
+                        *lichen_pillar_catalog.build_specs()[0], *fringed_bulb_catalog.build_specs()[0], *volcanic_conifer_catalog.build_specs()[0], *cobalt_crystal_catalog.build_specs()[0]):
             self.assertEqual(policy.resolve(record.target_key, record.family, record.rendition),
                              authority.AuthorityMode.BASE_ONLY)
         expected = [
@@ -343,6 +343,11 @@ class GeneratedBaseTests(unittest.TestCase):
             "object_path": desert_sandstone_catalog.mesh_path(asset),
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in desert_sandstone_catalog.validate_source()['assets'])
+        for family in (lichen_pillar_catalog,fringed_bulb_catalog):
+            expected.extend({
+                "object_path": family.mesh_path(asset),
+                "expected_class": "/Script/Engine.StaticMesh",
+            } for asset in set(family.ROUTES.values()))
         expected.extend({"object_path": spec['mesh'],
                          "expected_class": "/Script/Engine.StaticMesh"}
                         for spec in ancient_head_catalog.variants().values())
@@ -368,6 +373,33 @@ class GeneratedBaseTests(unittest.TestCase):
               "object_path": temperate_tree_catalog.BROADLEAF_MESH_PATH,
               "expected_class": "/Script/Engine.StaticMesh",
           })
+        expected.append({
+            "object_path": "/Game/Mattekar/Rendition/WorldArt/JungleCanopy/jungle-canopy/"
+                           "StaticMeshes/jungle-canopy.jungle-canopy",
+            "expected_class": "/Script/Engine.StaticMesh",
+        })
+        expected.append({
+            "object_path": "/Game/Mattekar/Rendition/WorldArt/OlthoiSpire/olthoi-spire/"
+                           "StaticMeshes/olthoi-spire.olthoi-spire",
+            "expected_class": "/Script/Engine.StaticMesh",
+        })
+        expected.append({
+            "object_path": "/Game/Mattekar/Rendition/WorldArt/HookedVolcanic/hooked-volcanic/"
+                           "StaticMeshes/hooked-volcanic.hooked-volcanic",
+            "expected_class": "/Script/Engine.StaticMesh",
+        })
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/RedGiants/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in ("red-snag", "red-spire", "red-fir"))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/GiantFlowers/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.GIANT_FLOWERS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/RibbedPods/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.RIBBED_PODS.values())
         expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/TemperateCorner/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",

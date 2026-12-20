@@ -66,7 +66,8 @@ def refresh():
     require_no_play_session('Refreshing Winter ground flowers')
     runtime = '/Game/Mattekar/RuntimeContent/M_RuntimeContentSurface'
     yellow = '/Game/Mattekar/Rendition/WorldArt/CloudScenery/Materials/M_YellowGroundcover_LOD'
-    for path in [runtime] + [yellow + str(level) for level in range(4)]:
+    orange = '/Game/Mattekar/Rendition/WorldArt/CloudScenery/Materials/M_OrangeGroundcover_LOD0'
+    for path in [runtime, orange] + [yellow + str(level) for level in range(4)]:
         material = unreal.load_asset(path)
         with batch(material) as build:
             apply(material, authored=path != runtime)
